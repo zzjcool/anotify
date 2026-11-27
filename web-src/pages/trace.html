@@ -502,14 +502,26 @@
       } catch (error) {
         if (graph?.destroy) graph.destroy();
         content.replaceChildren();
-        errorBox.replaceChildren(error && error.traceMissingId
-          ? stateNode({
+        /* 缺参用 #582 那句指向 `?traceUID=evt_…` 的说明（四语文案与用例都钉住了）；
+           404 走 #576 的共享「找不到」组件。 */
+        if (error && error.traceMissingId) {
+          errorBox.replaceChildren(stateNode({
             icon: ICON_UNLINK,
             title: t("trace.no_id_title", "链接里缺少链路 ID"),
             desc: t("trace.no_id", NO_ID),
             back: { href: "events.html", text: t("trace.back", "返回事件流") },
-          })
-          : failureState(error, load));
+          }));
+        } else if (error && error.status === 404) {
+          errorBox.replaceChildren(A.notFoundState({
+            kind: t("common.notfound.kind.trace", "链路"),
+            name: uid,
+            retention: true,
+            back: A.listHref(),
+            backLabel: t("trace.back", "返回事件流"),
+          }));
+        } else {
+          errorBox.replaceChildren(failureState(error, load));
+        }
       } finally {
         content.removeAttribute("aria-busy");
         button.disabled = false;
