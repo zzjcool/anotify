@@ -28,9 +28,9 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export const BASELINE = {
 	"schemaVersion": 2,
 	"measuredAt": "2026-11-29",
-	"commentLines": 42816,
-	"codeLines": 306100,
-	"files": 807,
+	"commentLines": 42815,
+	"codeLines": 306700,
+	"files": 810,
 	"dirs": {
 		".": 86,
 		".github/workflows": 107,
@@ -110,7 +110,7 @@ export const BASELINE = {
 		"web-src": 3,
 		"web-src/layouts": 98,
 		"web-src/locales": 49,
-		"web-src/pages": 2283,
+		"web-src/pages": 2282,
 		"web/fonts": 31
 	},
 	"dense": {

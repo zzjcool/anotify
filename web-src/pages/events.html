@@ -308,7 +308,7 @@
           <input id="ev-source" class="input" autocomplete="off" />
         </div>
         <div class="field">
-          <label class="field-label" for="ev-trace">Trace UID</label>
+          <label class="field-label" for="ev-trace">{{t "events.filter.trace"}}</label>
           <input id="ev-trace" class="input" autocomplete="off" />
         </div>
         <div class="field">
@@ -444,7 +444,7 @@
          deliveryId 是投递层内部标识，进「明细」折叠（与 signature/payload 同一处）。 */
       const facts = el("dl", { class: "ev-facts" },
         fact(t("uxaudit.dev.event_id"), event.uid),
-        fact("Trace UID", event.traceUID), fact(t("events.v4.source"), event.involvedObject?.name),
+        fact(t("events.filter.trace"), event.traceUID), fact(t("events.v4.source"), event.involvedObject?.name),
         fact(t("events.v4.received"), fmtTime(event.creationTimestamp)));
       const details = el("details", { class: "ev-details" },
         el("summary", null, t("events.v4.details")));
