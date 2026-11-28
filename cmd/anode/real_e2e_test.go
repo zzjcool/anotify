@@ -7,12 +7,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,16 +32,22 @@ type binaryFixture struct {
 	conns                        chan *websocket.Conn
 	server                       *httptest.Server
 	binary, data, config, socket string
+	home                         string
+	cmd                          *exec.Cmd
 	done                         chan error
 	logs                         *os.File
 	ackResults                   bool
+	hubDown                      atomic.Bool // #707：中枢不可达开关（模拟断网要能踢掉在线会话）
+	dropAttempts                 chan struct{}
+	connMu                       sync.Mutex
+	accepted                     []*websocket.Conn
 }
 
 func realFixture(t *testing.T, a *artifact.Artifact, newBinary []byte) *binaryFixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	root := t.TempDir()
-	f := &binaryFixture{t: t, ctx: ctx, cancel: cancel, conns: make(chan *websocket.Conn, 4), binary: filepath.Join(root, "anode"), data: filepath.Join(root, "data"), config: filepath.Join(root, "anode.yaml"), socket: filepath.Join(shortTmpDir(t), "emit.sock"), done: make(chan error, 1), ackResults: true}
+	f := &binaryFixture{t: t, ctx: ctx, cancel: cancel, conns: make(chan *websocket.Conn, 4), binary: filepath.Join(root, "anode"), data: filepath.Join(root, "data"), config: filepath.Join(root, "anode.yaml"), socket: filepath.Join(shortTmpDir(t), "emit.sock"), home: root, dropAttempts: make(chan struct{}, 1), ackResults: true}
 	b, err := os.ReadFile(builtOld)
 	if err != nil {
 		t.Fatal(err)
@@ -53,10 +63,21 @@ func realFixture(t *testing.T, a *artifact.Artifact, newBinary []byte) *binaryFi
 		}
 		switch {
 		case r.URL.Path == protocol.NodeStreamPath:
+			if f.hubDown.Load() {
+				select {
+				case f.dropAttempts <- struct{}{}:
+				default:
+				}
+				http.Error(w, "hub unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			conn, err := websocket.Accept(w, r, nil)
 			if err != nil {
 				return
 			}
+			f.connMu.Lock()
+			f.accepted = append(f.accepted, conn)
+			f.connMu.Unlock()
 			select {
 			case f.conns <- conn:
 			case <-ctx.Done():
@@ -83,23 +104,9 @@ func realFixture(t *testing.T, a *artifact.Artifact, newBinary []byte) *binaryFi
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, f.binary, "serve", "--config", f.config, "--data", f.data)
-	// Keep only service baseline; a random credential must NOT become a task variable.
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + root, "N3_UNLISTED_SECRET=not-authorized"}
-	cmd.Stdout = f.logs
-	cmd.Stderr = f.logs
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	go func() { f.done <- cmd.Wait(); close(f.done) }()
+	f.startNode()
 	t.Cleanup(func() {
-		_ = cmd.Process.Signal(os.Interrupt)
-		select {
-		case <-f.done:
-		case <-time.After(8 * time.Second):
-			cancel()
-			<-f.done
-		}
+		_ = f.stopNodeSignal(os.Interrupt, 8*time.Second)
 		cancel()
 		f.server.Close()
 		f.logs.Close()
@@ -109,6 +116,67 @@ func realFixture(t *testing.T, a *artifact.Artifact, newBinary []byte) *binaryFi
 		}
 	})
 	return f
+}
+
+func (f *binaryFixture) startNode() {
+	f.t.Helper()
+	cmd := exec.CommandContext(f.ctx, f.binary, "serve", "--config", f.config, "--data", f.data)
+	// Keep only service baseline; a random credential must NOT become a task variable.
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + f.home, "N3_UNLISTED_SECRET=not-authorized"}
+	cmd.Stdout = f.logs
+	cmd.Stderr = f.logs
+	if err := cmd.Start(); err != nil {
+		f.t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	f.done = done
+	f.cmd = cmd
+	go func() { done <- cmd.Wait(); close(done) }()
+}
+
+func (f *binaryFixture) stopNodeSignal(sig os.Signal, wait time.Duration) error {
+	f.t.Helper()
+	if f.cmd == nil {
+		return nil
+	}
+	done := f.done
+	if err := f.cmd.Process.Signal(sig); err != nil {
+		return err
+	}
+	select {
+	case err := <-done:
+		f.cmd = nil
+		return err
+	case <-time.After(wait):
+		_ = f.cmd.Process.Kill()
+		<-done
+		f.cmd = nil
+		return fmt.Errorf("node 收到 %v 后 %s 内没有退出", sig, wait)
+	}
+}
+
+func (f *binaryFixture) setHubDown(down bool) {
+	f.hubDown.Store(down)
+	if !down {
+		return
+	}
+	f.connMu.Lock()
+	conns := append([]*websocket.Conn(nil), f.accepted...)
+	f.connMu.Unlock()
+	for _, c := range conns {
+		_ = c.CloseNow()
+	}
+}
+
+func (f *binaryFixture) waitHubDownAttempt() {
+	f.t.Helper()
+	select {
+	case <-f.dropAttempts:
+	case err := <-f.done:
+		f.t.Fatalf("binary exited while waiting for the offline retry: %v", err)
+	case <-time.After(20 * time.Second):
+		f.t.Fatal("node did not retry the hub stream while the hub was down")
+	}
 }
 func (f *binaryFixture) conn() *websocket.Conn {
 	f.t.Helper()
@@ -389,7 +457,6 @@ func TestRealCurrentBinaryBadSHAKeepsOldProcessAndFile(t *testing.T) {
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("bad SHA replaced current binary")
 	}
-	// Same old connection remains responsive; no restart/reconnect may be reported.
 	f.write(c, &protocol.LogsRequestFrame{Type: protocol.FrameLogsRequest, TaskID: "none", RequestID: "after-bad"})
 	f.until(c, func(v any) bool { r, ok := v.(*protocol.LogsResponseFrame); return ok && r.RequestID == "after-bad" }, nil)
 	select {
@@ -402,4 +469,117 @@ func TestRealCurrentBinaryBadSHAKeepsOldProcessAndFile(t *testing.T) {
 		t.Fatalf("old binary lost: %d %s", code, out)
 	}
 	t.Log("bad SHA: ACK bad_sha, old executable unchanged, same old WS still responsive, no reconnect")
+}
+
+type nodeTaskMeta struct {
+	TaskID   string `json:"taskId"`
+	Attempt  int    `json:"attempt"`
+	Slot     *int   `json:"slot"`
+	LeaseID  string `json:"leaseId"`
+	Phase    string `json:"phase"`
+	Reaped   bool   `json:"reaped"`
+	AckSent  bool   `json:"ackSent"`
+	Finished string `json:"finishedAt"`
+}
+
+func findNodeTaskMeta(t *testing.T, dataDir string) (string, nodeTaskMeta) {
+	t.Helper()
+	var (
+		path string
+		rec  nodeTaskMeta
+	)
+	err := filepath.WalkDir(filepath.Join(dataDir, "results"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != "meta.json" {
+			return err
+		}
+		raw, readErr := os.ReadFile(p)
+		if readErr != nil {
+			return readErr
+		}
+		if jsonErr := json.Unmarshal(raw, &rec); jsonErr != nil {
+			return jsonErr
+		}
+		path = p
+		return fs.SkipAll
+	})
+	if err != nil {
+		t.Fatalf("读取 attempt meta: %v", err)
+	}
+	if path == "" {
+		t.Fatal("节点的 --data 下没有 attempt meta.json")
+	}
+	return path, rec
+}
+
+func waitAckSent(t *testing.T, dataDir string) nodeTaskMeta {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		path, rec := findNodeTaskMeta(t, dataDir)
+		if rec.AckSent {
+			return rec
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("补发的回执没有落「已送达」标记：%s → %+v", path, rec)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// #707：中枢不可达时 SIGTERM → 重启 → 中枢恢复后补发 reaped 回执，且旧执行不报 busy。
+func TestRealNodeRestartResendsPersistedReapAck(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "running")
+	script := fmt.Sprintf("#!/bin/sh\n: > '%s'\nexec sleep 60\n", marker)
+	a, digest := makeCapability(t, script)
+	f := realFixture(t, a, nil)
+	c := f.conn()
+	f.welcome(c)
+	f.deploy(c, digest)
+	f.grant(c, digest, 1)
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("脚本没有开始执行：拿不到真实运行中的进程组")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	f.setHubDown(true)
+	f.waitHubDownAttempt()
+
+	if err := f.stopNodeSignal(syscall.SIGTERM, 30*time.Second); err != nil {
+		t.Fatalf("节点没有优雅退出：%v", err)
+	}
+	metaPath, rec := findNodeTaskMeta(t, f.data)
+	if !rec.Reaped || rec.AckSent || rec.Slot == nil || *rec.Slot != 0 || rec.LeaseID != "lease-1" {
+		t.Fatalf("退出后的 meta 必须是「已回收、回执未送达」：%s → %+v", metaPath, rec)
+	}
+
+	f.setHubDown(false)
+	f.startNode()
+	next := f.conn()
+	hello := f.until(next, func(v any) bool { _, ok := v.(*protocol.HelloFrame); return ok }, nil).(*protocol.HelloFrame)
+	if len(hello.Instances) == 0 {
+		t.Fatal("重启的 hello 必须报告生效配置里的物理槽位（否则下面的 busy 断言是空转）")
+	}
+	for _, slot := range hello.Instances {
+		if slot.Busy == nil || *slot.Busy {
+			t.Fatalf("重启不得把已回收的旧执行报成 busy：%+v", slot)
+		}
+	}
+	f.write(next, &protocol.WelcomeFrame{Type: protocol.FrameWelcome, ConfigRevision: "r1", Namespaces: []string{"default"}, NodeVars: map[string]string{}, NodeLimits: protocol.Limits{Total: 1}})
+	reapedAck := func(v any) bool {
+		ack, ok := v.(*protocol.CancelAckFrame)
+		return ok && ack.TaskID == "logical-task" && ack.Attempt == 1 && ack.LeaseID == "lease-1" &&
+			ack.Slot != nil && *ack.Slot == 0 && ack.ProcessGroupReaped
+	}
+	ack := f.until(next, reapedAck, nil).(*protocol.CancelAckFrame)
+	if ack.LeaseID != "lease-1" || !ack.ProcessGroupReaped {
+		t.Fatalf("补发的回执绑定不对：%+v", ack)
+	}
+	waitAckSent(t, f.data) // 送达标记落盘：下次启动不再补发，GC 也能按 TTL 回收
+	t.Log("hub unreachable + SIGTERM → 盘上 reaped=true/未送达 → 重启只补发回执、不占槽、送达后落标记")
 }

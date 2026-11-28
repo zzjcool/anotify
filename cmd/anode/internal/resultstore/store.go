@@ -51,8 +51,9 @@ const (
 	ExportRootPrefix = "export-"
 )
 
-// MetaFileName 是 attempt 元数据文件名。
 const MetaFileName = "meta.json"
+
+const AckWatermarkFileName = "ack-watermark"
 
 // LogsDirName / StdoutFileName / StderrFileName 是双流日志布局。
 const (
@@ -91,6 +92,8 @@ type Record struct {
 	LeaseID string `json:"leaseId,omitempty"`
 	PGID    int    `json:"pgid,omitempty"`
 	Reaped  bool   `json:"reaped,omitempty"`
+	// AckSent = reaped 回执已送达中枢；未送达的记录不许 GC，重启后补发（#707）。
+	AckSent bool `json:"ackSent,omitempty"`
 
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt time.Time  `json:"finishedAt,omitempty"`
@@ -111,7 +114,6 @@ type Store struct {
 	live   map[string]*LogRecorder
 }
 
-// registerLive 登记一个本进程打开的日志索引写入者。
 func (s *Store) registerLive(key string, r *LogRecorder) {
 	if s == nil || key == "" || r == nil {
 		return
@@ -146,7 +148,6 @@ func (s *Store) liveLogRecorder(key string) *LogRecorder {
 	return s.live[key]
 }
 
-// New 构造（目录可尚不存在）。
 func New(root, workRoot string) *Store { return &Store{Root: root, WorkRoot: workRoot} }
 
 // Attempt 是一次 attempt 的结果目录句柄。
@@ -162,10 +163,8 @@ type Attempt struct {
 	openIndexPublished func(*LogRecorder)
 }
 
-// Dir 返回 attempt 结果目录（绝对路径）。
 func (a *Attempt) Dir() string { return a.dir }
 
-// Record 返回当前元数据拷贝。
 func (a *Attempt) Record() Record {
 	out := a.record
 	out.Manifest = append([]Manifest(nil), a.record.Manifest...)
@@ -254,7 +253,6 @@ func (a *Attempt) OpenLogFile(name string) (*os.File, error) {
 	return f, nil
 }
 
-// Finish 写入终态与（可选的）托管 manifest。
 func (a *Attempt) Finish(phase string, manifest []Manifest, finishedAt time.Time) error {
 	a.record.Phase = phase
 	a.record.FinishedAt = finishedAt
@@ -304,34 +302,33 @@ func (a *Attempt) writeMeta() error {
 	return nil
 }
 
-// SetSlot 持久记录本次执行的物理槽位（A3）。
 func (a *Attempt) SetSlot(slot *int) error {
 	a.record.Slot = slot
 	return a.writeMeta()
 }
 
-// SetLeaseID 持久记录本次执行的 leaseId（重启/历史回收用）。
 func (a *Attempt) SetLeaseID(id string) error {
 	a.record.LeaseID = id
 	return a.writeMeta()
 }
 
-// SetPGID 在 spawn 后把进程组 id 写进 meta（重启核查用）。
 func (a *Attempt) SetPGID(pgid int) error {
 	a.record.PGID = pgid
 	return a.writeMeta()
 }
 
-// SetReaped 在 Finish 前记录回收事实（Finish 会一起落盘）。
 func (a *Attempt) SetReaped(reaped bool) { a.record.Reaped = reaped }
 
-// MarkReaped 持久记录「进程组是否已确认回收」。
 func (a *Attempt) MarkReaped(reaped bool) error {
 	a.record.Reaped = reaped
 	return a.writeMeta()
 }
 
-// RunningRecords returns records whose task phase is running.
+// needsAckDelivery = 还欠中枢一条 reaped 回执。缺 slot 构造不出合法回执，不进补发集。
+func needsAckDelivery(rec Record) bool {
+	return rec.Reaped && !rec.AckSent && rec.Slot != nil
+}
+
 func (s *Store) RunningRecords() ([]Record, error) {
 	return s.scanRecords(func(rec Record) bool { return rec.Phase == "running" })
 }
@@ -340,6 +337,13 @@ func (s *Store) RunningRecords() ([]Record, error) {
 // of task phase. A terminal task can still own a live process group.
 func (s *Store) UnreapedRecords() ([]Record, error) {
 	return s.scanRecords(func(rec Record) bool { return !rec.Reaped })
+}
+
+// PendingAckRecords = 已回收、回执未送达且 FinishedAt 不早于水位 since 的记录（无水位则升级会重发全部历史）。
+func (s *Store) PendingAckRecords(since time.Time) ([]Record, error) {
+	return s.scanRecords(func(rec Record) bool {
+		return needsAckDelivery(rec) && !rec.FinishedAt.Before(since)
+	})
 }
 
 func (s *Store) scanRecords(include func(Record) bool) ([]Record, error) {
@@ -378,6 +382,25 @@ func (s *Store) scanRecords(include func(Record) bool) ([]Record, error) {
 
 // MarkReaped 是恢复扫描用的便捷入口（按 taskId/attempt 更新 meta 的回收事实）。
 func (s *Store) MarkReaped(taskID string, attempt int, reaped bool) error {
+	return s.mutateMeta(taskID, attempt, func(rec *Record) {
+		rec.Reaped = reaped
+		if reaped && rec.Phase == "running" {
+			rec.Phase = "failed"
+			rec.FinishedAt = time.Now().UTC()
+		}
+	})
+}
+
+// MarkAckSent 持久记录 reaped 回执是否已送达；记录不存在（迟到回执 / 已被 GC）返回 nil。
+func (s *Store) MarkAckSent(taskID string, attempt int, sent bool) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.AckSent = sent })
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) mutateMeta(taskID string, attempt int, mutate func(*Record)) error {
 	dir := filepath.Join(s.Root, hexName(taskID), strconv.Itoa(attempt))
 	metaPath := filepath.Join(dir, MetaFileName)
 	raw, err := os.ReadFile(metaPath)
@@ -388,11 +411,7 @@ func (s *Store) MarkReaped(taskID string, attempt int, reaped bool) error {
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return err
 	}
-	rec.Reaped = reaped
-	if reaped && rec.Phase == "running" {
-		rec.Phase = "failed"
-		rec.FinishedAt = time.Now().UTC()
-	}
+	mutate(&rec)
 	data, err := json.Marshal(&rec)
 	if err != nil {
 		return err
@@ -417,6 +436,46 @@ func (s *Store) MarkReaped(taskID string, attempt int, reaped bool) error {
 		return err
 	}
 	return os.Rename(tmpName, metaPath)
+}
+
+// EnsureAckWatermark 返回并（首次）落盘升级水位；建水位前把当时 reaped&&!ackSent 的记录封成已送达。
+func (s *Store) EnsureAckWatermark(now time.Time) (time.Time, error) {
+	path := filepath.Join(s.Root, AckWatermarkFileName)
+	data, err := os.ReadFile(path)
+	if err == nil {
+		watermark, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(data)))
+		if parseErr != nil {
+			// 读不懂的水位不猜：宁可这次不补发，也不能拿零值当水位重发全部历史。
+			return time.Time{}, fmt.Errorf("resultstore: 解析升级水位 %s: %w", path, parseErr)
+		}
+		return watermark, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, err
+	}
+	if err := s.sealLegacyAcks(); err != nil {
+		return time.Time{}, err
+	}
+	if err := os.MkdirAll(s.Root, 0o700); err != nil {
+		return time.Time{}, fmt.Errorf("resultstore: 创建结果根: %w", err)
+	}
+	if err := writeAtomic(path, []byte(now.UTC().Format(time.RFC3339Nano)+"\n")); err != nil {
+		return time.Time{}, fmt.Errorf("resultstore: 写升级水位 %s: %w", path, err)
+	}
+	return now.UTC(), nil
+}
+
+func (s *Store) sealLegacyAcks() error {
+	records, err := s.scanRecords(func(rec Record) bool { return rec.Reaped && !rec.AckSent })
+	if err != nil {
+		return err
+	}
+	for _, rec := range records {
+		if err := s.MarkAckSent(rec.TaskID, rec.Attempt, true); err != nil {
+			return fmt.Errorf("resultstore: 封存历史回执 %s/%d: %w", rec.TaskID, rec.Attempt, err)
+		}
+	}
+	return nil
 }
 
 // NewExportDir 创建本 attempt 专属的系统导出目录（A2）。
@@ -697,6 +756,10 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 			if active[rec.TaskID] {
 				continue
 			}
+			// 已回收但回执未送达：删了 meta 就没依据补发（#707）。
+			if needsAckDelivery(rec) {
+				continue
+			}
 			if rec.TTL <= 0 {
 				continue
 			}
@@ -793,6 +856,31 @@ func under(root, target string) bool {
 		return false
 	}
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func writeAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	_, writeErr := tmp.Write(data)
+	if writeErr == nil {
+		writeErr = tmp.Chmod(0o600)
+	}
+	if writeErr == nil {
+		writeErr = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr == nil {
+		writeErr = os.Rename(tmpName, path)
+	}
+	if writeErr != nil {
+		_ = os.Remove(tmpName)
+	}
+	return writeErr
 }
 
 // TTLFor 返回产物生命周期里钉住的结果保留期（秒）。
