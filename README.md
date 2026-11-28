@@ -13,15 +13,15 @@ Passkey 无密码登录（也可选用密码登录）、单二进制易自托管
 
 ## 🚀 3 分钟跑起来
 
-只要 Docker：不用 clone 仓库，也不用装 Go / Node / cloudflared。
+只要 Docker：不用装 Go / Node / cloudflared；镜像能拉到时连仓库都不用 clone。
 
 ```bash
 docker run -d --name anotify -p 8080:8080 -v anotify-data:/data \
   ghcr.io/zzjcool/anotify:latest
 ```
 
-> 拉取报 `unauthorized`（GHCR 拉取受限）也行：本地构建同一个镜像即可，构建全在容器里完成，
-> 本机仍然不需要 Go / Node：
+> 拉取报 `unauthorized`（GHCR 包目前还不是 public）时走本机构建：需要 clone 一次仓库，
+> 但构建全在容器里完成，本机仍然不需要 Go / Node：
 >
 > ```bash
 > git clone --depth 1 https://github.com/zzjcool/anotify.git && cd anotify
@@ -52,7 +52,8 @@ make up                        # = docker compose up -d（从 GHCR 拉官方镜�
 make down                      # 停止并移除容器（SQLite 数据卷保留）
 ```
 
-`.env.compose.example` 里的 `notify.example.com` 是**占位符**：不改就起不来（compose 会直接报缺值）。
+`.env.compose.example` 里的 `notify.example.com` 是**占位符**：`cp` 完不改也能起来（变量非空，
+compose 不会拦），但容器会以占位域名对外——Passkey 注册/登录一定失败。务必先把两个值改成你自己的域名。
 
 方式二：直接 `docker run`，反向代理 / 隧道自己接：
 
@@ -68,22 +69,22 @@ docker run -d --name anotify -p 8080:8080 -v anotify-data:/data \
 ## 📮 接入你的 Agent
 
 在控制台建一个源（事件的入口：定时 / Webhook / 手动触发），再到 API Keys 页新建一把
-`notify:send` 的 Key（前缀 `ant_live_`，明文只显示一次），然后把事件 POST 进中枢：
+`notify:send` 的 Key（前缀 `ant_send_`，明文只显示一次），然后把事件 POST 进中枢：
 
 ```bash
 curl -X POST https://你的域名/v1/namespaces/{namespace}/events \
-  -H "Authorization: Bearer ant_live_..." \
+  -H "Authorization: Bearer ant_send_..." \
   -H "Content-Type: application/json" \
   -d '{"source":"github","type":"pull_request.opened","id":"pr-1234-opened","payload":{"pr":1234,"repo":"acme/api"}}'
 ```
 
 - `source` 必填，是命名空间里的**源名**（不是 id、不是 token）；`type` 省略时回落成源名
-- `id` 是外部投递幂等键：保留窗口内同 `id` 只算一条事件（回执 `duplicate: true`、不重复派发），窗口外同 `id` 按新事件收
+- `id` 是外部投递幂等键：**同一源内**、保留窗口内同 `id` 只算一条事件（去重键 = 命名空间 + 源的稳定 id + `id`，跨源不互相去重；回执 `duplicate: true`、不重复派发），窗口外同 `id` 按新事件收
 - `payload` 是任意 JSON 对象（一层覆盖源配置里的打底载荷，不做深合并）
 - API Key 只存 argon2id 哈希，scope 目前只有 `notify:send`（它护的就是这个入口）
 
-控制台首页「接入你的 Agent」给出各客户端的推荐路径（例如 pi 用 `pi install npm:pi-anotify`）；
-`/docs` 页有同一份可复制片段，字段与错误码的正本是 `api/ingress.yaml`。
+控制台首页「接入你的 Agent」给出 pi 插件的安装命令：`pi install npm:pi-anotify`；
+`/docs.html` 页有同一份可复制片段，字段与错误码的正本是 `api/ingress.yaml`。
 
 ## 🖥 节点（anode）
 
@@ -209,7 +210,8 @@ ANOTIFY_TUNNEL=named ANOTIFY_TUNNEL_NAME=anotify make dev   # 改走命名隧道
 ```
 
 `ANOTIFY_TUNNEL=named` 会让 `scripts/dev.sh` 起 `cloudflared tunnel run anotify`（读上面的 `config.yml`），
-并以 `ANOTIFY_RP_ORIGIN` 作为打印出来的访问地址。临时隧道（`cloudflared tunnel --url`）只适合一次性真机验证：
+并以 `ANOTIFY_RP_ORIGIN` 作为打印出来的访问地址（该变量没设时回退打印 `https://dev.openaaas.org`，
+所以命名隧道要显式设它）。临时隧道（`cloudflared tunnel --url`）只适合一次性真机验证：
 URL 每次都变，Passkey 随即失效。
 
 ### 测试
@@ -283,7 +285,7 @@ scripts/integration.sh / ws_test.mjs                 测试脚本
 ## API（/v1）
 
 > v4 的权威定义是 `api/` 下五份 spec（agent / auth / events / ingress / resource），
-> 文档页由 `make sitegen` 生成（访问 `/docs`）。下表是 v3 的扁平端点，部分已随 v4 资源面
+> 文档页由 `make sitegen` 生成（访问 `/docs.html`）。下表是 v3 的扁平端点，部分已随 v4 资源面
 > 退役（`/v1/notify`、`/v1/stream`、`/v1/notifications`），仅作历史对照。
 
 | 端点 | 说明 |
