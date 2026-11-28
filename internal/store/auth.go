@@ -550,13 +550,25 @@ func (d *DB) ListAPIKeysByUser(userID string) ([]*APIKey, error) {
 	return out, rows.Err()
 }
 
-// RevokeAPIKey 停用一个 Key（enabled=0）。
-func (d *DB) RevokeAPIKey(id string) error {
-	_, err := d.Exec(`UPDATE api_keys SET enabled = 0 WHERE id = ?`, id)
+// RevokeAPIKeyForUser 停用 userID 名下的一条 Key（enabled=0）。
+//
+// 归属判断**写在 WHERE 里**，不是「先读后写」：单条 UPDATE 是原子的，没有
+// 「查的时候还是我的、写的时候已经变了」的 TOCTOU 窗口；`RowsAffected` 同时回答
+// 「这个 id 存在吗」和「它是这个人的吗」，两者都不成立都返 false，由 handler 统一
+// 回 404（**不区分** 403/404，避免把状态码差异做成「这个 id 存在吗」的探针）。
+//
+// 不带 userID 的旧入口已删除：它的存在本身就是 #608 的根因——「调用方会先判归属」
+// 的假设从来没有人落实过。
+func (d *DB) RevokeAPIKeyForUser(userID, id string) (bool, error) {
+	res, err := d.Exec(`UPDATE api_keys SET enabled = 0 WHERE id = ? AND user_id = ?`, id, userID)
 	if err != nil {
-		return fmt.Errorf("revoke api key: %w", err)
+		return false, fmt.Errorf("revoke api key: %w", err)
 	}
-	return nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("revoke api key rows: %w", err)
+	}
+	return n == 1, nil
 }
 
 // nullableInt64 把 sql.NullInt64 转为可存 NULL 的 driver 值。

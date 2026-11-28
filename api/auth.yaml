@@ -624,12 +624,18 @@ paths:
   /v1/keys/{id}/revoke:
     post:
       tags: [keys]
-      summary: 吊销 API Key（同步失效验证缓存）
+      summary: 吊销 API Key（仅限自己的 Key；同步失效验证缓存）
       description: |
         走 `KeyManager.RevokeKey`（DB 写成功后**同步**让本进程的验证缓存失效）——不直接调 store，
         否则被吊销的 Key 还能继续用到缓存 TTL 结束（默认 60s），那是真实的安全回归。
 
-        幂等：id 不存在也 `200`。写库失败 `500`。
+        **归属在一条 SQL 里判**：`UPDATE api_keys SET enabled=0 WHERE id=? AND user_id=?`
+        （#608）。这个 id 不存在、或属于**别的用户**，两种情况的回答都是 `404`，库里一个
+        字节都不会变（也不用 `403`：404/403 的差异会把本端点变成「这个 id 存在吗」的探针）。
+        不属于自己时不失效验证缓存——缓存被误清同样会泄露「这个 id 存在」。
+
+        对**自己的** Key 幂等：已停用的 Key 再吊销仍是 `200`。写库失败 `500`（错误文本
+        只进服务端日志，不把底层 SQL 错误回给客户端）。
       operationId: revokeAPIKey
       security: [{ session: [] }]
       parameters:
@@ -640,11 +646,12 @@ paths:
           description: API Key 的 id（`api_keys.id`，不是明文）
       responses:
         "200":
-          description: 已吊销
+          description: 已吊销（只可能是当前用户名下的 Key）
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OkResult" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "404": { $ref: "./resource.yaml#/components/responses/AuthError404" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
 
