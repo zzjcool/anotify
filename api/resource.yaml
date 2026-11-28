@@ -3412,8 +3412,7 @@ components:
           enum: [ok, blocked, disabled]
         targetsResolved: {type: boolean}
         lastError:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: |
             最近一次失败的人话（脱敏；`kind: poll` 落库）。没有失败事实时恒 `null`。
             非 poll 源目前没有这个落库事实，恒 `null`。
@@ -3659,8 +3658,7 @@ components:
         sources: {$ref: '#/components/schemas/PlaybookSourceStatus'}
         lastInstallId: {type: string}
         source:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: "OCI 来源的只读投影（`oci://…@sha256:…`）；手传包体时是 `null`"
     PlaybookVersionEntry:
       type: object
@@ -4357,8 +4355,7 @@ components:
           type: string
           description: "实例身份（`nins_…`），**不是** wire 上的 slot"
         task:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: "该槽此刻的任务；`null` = 空闲"
         busy: {type: boolean}
     NodeStatus:
@@ -4608,14 +4605,11 @@ components:
       properties:
         traceUID: {type: string}
         parentRef:
-          allOf: [{$ref: '#/components/schemas/TaskRef'}]
-          nullable: true
+          oneOf: [{$ref: '#/components/schemas/TaskRef'}, {type: 'null'}]
         parentTaskId:
-          type: string
-          nullable: true
+          type: [string, 'null']
         capability:
-          allOf: [{$ref: '#/components/schemas/TaskCapabilityRef'}]
-          nullable: true
+          oneOf: [{$ref: '#/components/schemas/TaskCapabilityRef'}, {type: 'null'}]
         params:
           type: object
           additionalProperties: true
@@ -4637,8 +4631,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/TaskArtifactRef'}
         error:
-          allOf: [{$ref: '#/components/schemas/TaskResultError'}]
-          nullable: true
+          oneOf: [{$ref: '#/components/schemas/TaskResultError'}, {type: 'null'}]
     TaskResultError:
       type: object
       required: [reason]
@@ -4690,31 +4683,25 @@ components:
           type: string
           description: "pending / waiting_for_slot / running / succeeded / failed / cancelled / abandoned"
         waitingReason:
-          type: string
-          nullable: true
+          type: [string, 'null']
         nextAttemptAt:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
         nodeName:
-          type: string
-          nullable: true
+          type: [string, 'null']
         attempt:
           type: integer
           description: "只有 lease.grant 生效才递增；未派发即失败的任务恒为 0"
         maxAttempts: {type: integer}
         leaseExpiresAt:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
         startedAt:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
         finishedAt:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
         configRevision: {type: string}
         namespaceVarsRevision: {type: string}
         result: {$ref: '#/components/schemas/TaskResult'}
@@ -4794,8 +4781,7 @@ components:
           type: integer
           description: "省略 = 未声明且未解析（不公开哨兵 0）"
         taskId:
-          type: string
-          nullable: true
+          type: [string, 'null']
         id:
           type: string
           description: "调用方给的幂等键（可重复请求但只留一条事实）"
@@ -4803,7 +4789,7 @@ components:
           # 与 PruneFact（route.Prune）**不是**同一个 DTO：emit 的剪枝回执来自节点侧的
           # protocol.EmitPruned，只有 reason/detail —— 目标在本次 emit 的 `to` 上，
           # 没有「解析出来的能力」可报（`taskEmissionItemOf` 只搬 reason/detail）。
-          allOf:
+          oneOf:
             - type: object
               required: [reason]
               properties:
@@ -4817,7 +4803,7 @@ components:
                 detail:
                   type: string
                   description: "人话补充（缺哪个参数/字段），不参与判定"
-          nullable: true
+            - type: 'null'
     TaskEmissions:
       type: object
       description: "emissions 子资源（例外文档：没有 apiVersion/kind）"

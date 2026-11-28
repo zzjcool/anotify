@@ -16,7 +16,8 @@
   E2  camelCase：**任何层级**的 `properties` 键名（含内联嵌套对象）必须是 camelCase。
       例外只有**冻结的 snake_case 实现形状**（背压 503 的 4 个字段），且必须在这里具名
       登记——例外面可见，才不会被当成新的自由。
-  E3  数组纪律：`type: array` 必须有 `items`，且数组不许 `nullable: true`
+  E3  数组纪律：`type: array` 必须有 `items`，且数组不许可空——
+      `type: [array, 'null']`（3.1 的可空写法）与 3.0 残留的 `nullable: true` 都算违规
       （空集合恒 `[]` 而不是 `null` 的 schema 侧对应约束）。
   E4  `ObjectMeta` 是封闭集合：属性只能是 api-conventions §3.2 那七个，且
       `additionalProperties: false`（防 `labels`/`annotations`/`generation` 被加回来）。
@@ -363,14 +364,20 @@ def check_documents(docs: dict[str, dict]) -> list[str]:
                             f"{where}.properties.resourceVersion: 必须是字符串"
                             "（不透明令牌，前端不得 parseInt）"
                         )
-            if node.get("type") == "array":
+            node_types = node.get("type")
+            if not isinstance(node_types, list):
+                node_types = [node_types]
+            if "array" in node_types:
                 if "items" not in node:
                     errors.append(
                         f"{where}: type: array 但没有 items"
                         "（无 items 的数组在生成客户端里是 any[]，也说明 schema 没想清元素形状）"
                     )
-                if node.get("nullable") is True:
-                    errors.append(f"{where}: 数组不许 nullable —— 空集合必须是 []，不是 null（不变量 I9）")
+                if "null" in node_types or node.get("nullable") is True:
+                    errors.append(
+                        f"{where}: 数组不许可空（`type: [array, 'null']`）—— "
+                        "空集合必须是 []，不是 null（不变量 I9）"
+                    )
             # E7 也要看参数名：`?before=` / `?sinceId=` 是同一类旧契约残留（审计时间游标除外）。
             params = node.get("parameters")
             if isinstance(params, list):
@@ -612,7 +619,9 @@ def self_test() -> list[str]:
         schemas(docs)["ThingList"]["properties"]["items"] = {"type": "array"}
 
     def nullable_array(docs):
-        schemas(docs)["ThingList"]["properties"]["items"]["nullable"] = True
+        # 3.1 的可空写法（3.0 的 `nullable: true` 已被 check_openapi.py 全局禁掉，
+        # 但 E3 仍然把两种写法都视为「数组可空」——规则不依赖具体写法）
+        schemas(docs)["ThingList"]["properties"]["items"]["type"] = ["array", "null"]
 
     def object_meta_leaks(docs):
         schemas(docs)["ObjectMeta"]["properties"]["annotations"] = {"type": "object"}
@@ -676,7 +685,7 @@ def self_test() -> list[str]:
     expect("列表 properties 缺 items", list_missing_items, "properties 里没有")
     expect("嵌套属性 snake_case", nested_snake_case, "不是 camelCase")
     expect("数组缺 items", array_without_items, "没有 items")
-    expect("数组 nullable", nullable_array, "不许 nullable")
+    expect("数组可空（type: [array, 'null']）", nullable_array, "不许可空")
     expect("ObjectMeta 泄漏 annotations", object_meta_leaks, "§3.2 之外")
     expect("Status.status 枚举错", status_bad_status_enum, "必须枚举为 [Failure]")
     expect("错误响应族指错 schema", error_family_mismatch, "按族名应为")

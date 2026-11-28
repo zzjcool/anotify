@@ -30,6 +30,11 @@ v4 的真源是且只是这五份文件（`internal/sitegen/openapi.go`
   6. 错误信封：每个 4xx/5xx 响应必须 `$ref` 一个**具名**的错误响应组件，名字必须与状态码
      对齐（`Status<code>` / `AuthError<code>` / `NodeUploadError<code>`），不允许「缺 schema
      蒙过去」——例外面必须显式列名，这与 api-conventions A23 的纪律一致。
+  7. 可空写法：禁止 OpenAPI 3.0 的 `nullable` 关键字。五份 spec 声明 `openapi: 3.1.0`
+     且没有 `jsonSchemaDialect`，方言是 JSON Schema 2020-12——`nullable` 在那里**不是
+     关键字**，会被静默忽略，于是契约对外声称「不可能为 null」，而服务端在这些字段上
+     恒返 `null`（#623）。3.1 的写法是标量 `type: [string, 'null']`、`$ref` 写成
+     `oneOf: [{$ref: …}, {type: 'null'}]`。
 
 **不查**的东西（分开是为了不重复实现同一套判据）：
   - 真实路由/handler/DTO 双向对账、security 与中间件的实测一致性：
@@ -37,6 +42,9 @@ v4 的真源是且只是这五份文件（`internal/sitegen/openapi.go`
   - 信封字段级规则（status 只读、camelCase、`[]`、cursor、CAS、writeOnly）：
     `scripts/check_envelope.py`（由 check_contract.py 串接）。
   - schema.sql 的不变量（A2/A4/A5/A6/A7）：`scripts/check_contract.py`。
+  - 3.1 可空语义的**运行期**校验（用 2020-12 校验器对真实 GET 响应做 schema 校验）：
+    静态门禁只保证写法正确（禁 `nullable` 关键字），不保证每份 spec 都能被某个具体
+    校验器完整装载。
 
 自测（`self_test`）在每次运行时都跑：它对内存里的最小 fixture 逐条注入**故意写错**的
 文档，断言每类错误都被抓住。检查器坏了要立刻红，而不是假绿——这条纪律沿用
@@ -314,6 +322,28 @@ def exact_five_errors(api_dir: Path) -> list[str]:
     return exact_five_errors_from_names(names)
 
 
+def nullable_keyword_errors(filename: str, doc: object) -> list[str]:
+    """禁止 3.0 的 `nullable` 关键字（3.1 / 2020-12 里它不是关键字，会被静默忽略）。"""
+    errors: list[str] = []
+
+    def walk(node: object, path: str) -> None:
+        if isinstance(node, dict):
+            if "nullable" in node:
+                errors.append(
+                    f"{filename}:{path or '/'} 出现 `nullable` 关键字"
+                    "（3.0 写法；本文件声明 openapi 3.1.0，方言 JSON Schema 2020-12 会静默忽略它）"
+                    "—— 标量写 `type: [string, 'null']`，$ref 写 `oneOf: [{$ref: …}, {type: 'null'}]`"
+                )
+            for key, value in node.items():
+                walk(value, f"{path}/{key}")
+        elif isinstance(node, list):
+            for idx, value in enumerate(node):
+                walk(value, f"{path}/{idx}")
+
+    walk(doc, "")
+    return errors
+
+
 def check_documents(docs: dict[str, dict], files: dict[str, list[str]] | None = None) -> list[str]:
     """纯函数：给定五份文档（+ 可选的 api/ 目录清单）返回全部错误。
 
@@ -358,6 +388,9 @@ def check_documents(docs: dict[str, dict], files: dict[str, list[str]] | None = 
         if not declared_tags:
             errors.append(f"{filename}: 顶层 tags 必须声明本文件用到的标签")
         declared_schemes = ((doc.get("components") or {}).get("securitySchemes") or {})
+
+        # 7. 可空写法：声明 3.1 就用 3.1 的写法（`nullable` 在 2020-12 里会被忽略）
+        errors.extend(nullable_keyword_errors(filename, doc))
 
         # ---------- 3. path / path item / operation ----------
         seen_local: dict[tuple[str, str], str] = {}
@@ -921,6 +954,9 @@ def self_test() -> list[str]:
             {"session": []},
         ]
 
+    def nullable_keyword(docs: dict) -> None:
+        docs["resource"]["components"]["schemas"]["Status"]["nullable"] = True
+
     expect("重复 method+path 跨文件", dup_method_path, "已被")
     expect("重复 method+path 同文件（{ns} 改名绕不过）", dup_method_path_same_file, "重复（同文件同 method+path）")
     expect("重复 operationId", dup_operation_id, "operationId")
@@ -944,6 +980,7 @@ def self_test() -> list[str]:
     expect("spec 里出现非 spec 路由", non_spec_route, "显式排除清单")
     expect("用了未在顶层声明的 tag", undeclared_tag, "未在顶层 tags 声明")
     expect("匿名与具名方案混写", mixed_anonymous_security, "同时出现匿名项")
+    expect("3.0 的 nullable 关键字", nullable_keyword, "3.0 写法")
 
     # alias/rest 两个「负向目录清单」case：第六文件与旧单文件
     expect(

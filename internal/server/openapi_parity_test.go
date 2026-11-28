@@ -445,6 +445,32 @@ func TestOpenAPIParityMutations(t *testing.T) {
 		requireOnlyProblem(t, "断跨文件 $ref", problems, dirBrokenRef, []string{dirGoOnly, dirSchemaOnly})
 	})
 
+	t.Run("可空联合写成多类型（`[string, integer]`）→ checkType 必须红", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		props, ok := schemaForMutation(t, docs, "resource.yaml", "NodeInstanceRef")["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("变异失败：NodeInstanceRef 没有 properties")
+		}
+		props["task"] = map[string]any{"type": []any{"string", "integer"}}
+		problems := dtoProblems(docs, parityPairs(), wideSchemas)
+		requireProblem(t, "type 多类型联合", problems, "可空写法只允许")
+	})
+
+	t.Run("可空联合多出一个分支 → resolveSchemaNode 必须红（不得静默放宽）", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		props, ok := schemaForMutation(t, docs, "resource.yaml", "TaskSpec")["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("变异失败：TaskSpec 没有 properties")
+		}
+		props["parentRef"] = map[string]any{"oneOf": []any{
+			map[string]any{"$ref": "#/components/schemas/TaskRef"},
+			map[string]any{"type": "null"},
+			map[string]any{"type": "object"},
+		}}
+		problems := dtoProblems(docs, parityPairs(), wideSchemas)
+		requireProblem(t, "可空联合分支数不对", problems, "必须是")
+	})
+
 	t.Run("宽投影未登记（从 wideSchemas 删一条）→ DTO 必须红", func(t *testing.T) {
 		docs := mustReloadDocs(t)
 		wide := map[string]schemaWitness{}
@@ -1091,10 +1117,16 @@ func (d specDocs) resolveRefFrom(currentFile, ref string) (any, string, error) {
 	return node, targetFile, nil
 }
 
-// resolveSchemaNode 沿着 `$ref` 链下钻（环上限 maxRefDepth）并合并 `allOf` 的 properties。
+// resolveSchemaNode 沿着 `$ref` 链下钻（环上限 maxRefDepth），并把「组合写法」折成一份
+// 可直接比对的 schema：
 //
-// `allOf` 是 OpenAPI 3.0 里「给 $ref 加兄弟键」（`nullable: true` 就是这么写的）的标准
-// 写法；不合并就会读到一份没有 properties 的 schema，那种失败信息会把人指向错误方向。
+//   - `allOf: [...]`：合并各分支的 properties（同键后者覆盖），兄弟键补缺；
+//   - 3.1 的可空联合 `oneOf/anyOf: [<非 null 分支>, {type: 'null'}]`：只留非 null 分支再
+//     展开。3.1 的方言是 JSON Schema 2020-12，`nullable: true`（3.0 关键字）在那里不是
+//     关键字、会被静默忽略 —— spec 里已禁止出现（见 `scripts/check_openapi.py` 的守卫）。
+//
+// 不展开就会读到一份没有 properties 的 schema（`TaskSpec.parentRef` 之类），那种失败
+// 信息会把人指向错误方向，字段级比对也会退化成零检查。
 func (d specDocs) resolveSchemaNode(file string, schema map[string]any) (map[string]any, string, error) {
 	seen := map[string]bool{}
 	for i := 0; i < maxRefDepth; i++ {
@@ -1120,8 +1152,11 @@ func (d specDocs) resolveSchemaNode(file string, schema map[string]any) (map[str
 		return nil, file, fmt.Errorf("$ref 链超过 %d 层：%s", maxRefDepth, ref)
 	}
 
-	parts, ok := schema["allOf"].([]any)
-	if !ok {
+	parts, wrapper, err := schemaParts(schema)
+	if err != nil {
+		return nil, file, err
+	}
+	if wrapper == "" {
 		return schema, file, nil
 	}
 	merged := map[string]any{}
@@ -1129,7 +1164,7 @@ func (d specDocs) resolveSchemaNode(file string, schema map[string]any) (map[str
 	for _, part := range parts {
 		pm, _ := part.(map[string]any)
 		if pm == nil {
-			return nil, file, fmt.Errorf("allOf 里有非对象元素")
+			return nil, file, fmt.Errorf("%s 里有非对象元素", wrapper)
 		}
 		sub, _, err := d.resolveSchemaNode(file, pm)
 		if err != nil {
@@ -1150,7 +1185,7 @@ func (d specDocs) resolveSchemaNode(file string, schema map[string]any) (map[str
 		}
 	}
 	for k, v := range schema {
-		if k == "allOf" || k == "properties" {
+		if k == wrapper || k == "properties" {
 			continue
 		}
 		if _, exists := merged[k]; !exists {
@@ -1161,6 +1196,62 @@ func (d specDocs) resolveSchemaNode(file string, schema map[string]any) (map[str
 		merged["properties"] = props
 	}
 	return merged, file, nil
+}
+
+// schemaParts 挑出需要展开的组合写法，返回分支与键名（没有就返回空串）。
+//
+// 只有「恰一个非 null 分支 + 恰一个 `{type: 'null'}`」才算可空联合：形状不对直接报错，
+// 而不是静默当成无约束。不是可空联合的 `oneOf`（例如 `AuthFlow` 的两种错误体、
+// `CapabilityEnvValue` 的 string|object）原样返回，由调用方按自己的判据处理。
+func schemaParts(schema map[string]any) ([]any, string, error) {
+	if parts, ok := schema["allOf"].([]any); ok {
+		return parts, "allOf", nil
+	}
+	for _, key := range []string{"oneOf", "anyOf"} {
+		raw, ok := schema[key]
+		if !ok {
+			continue
+		}
+		parts, ok := raw.([]any)
+		if !ok {
+			return nil, "", fmt.Errorf("%s 不是列表", key)
+		}
+		branches := make([]any, 0, len(parts))
+		nulls := 0
+		for _, part := range parts {
+			pm, ok := part.(map[string]any)
+			if !ok {
+				return nil, "", fmt.Errorf("%s 里有非对象元素", key)
+			}
+			if isNullSchema(pm) {
+				nulls++
+				continue
+			}
+			branches = append(branches, pm)
+		}
+		switch {
+		case nulls == 0:
+			return nil, "", nil
+		case nulls == 1 && len(branches) == 1:
+			return branches, key, nil
+		default:
+			return nil, "", fmt.Errorf(
+				"%s 的可空联合必须是 `[<非 null 分支>, {type: 'null'}]`，实际 %d 个分支 / %d 个 null 分支",
+				key, len(parts), nulls)
+		}
+	}
+	return nil, "", nil
+}
+
+// isNullSchema 判断一个分支是不是「只接受 null」。
+func isNullSchema(node map[string]any) bool {
+	switch typ := node["type"].(type) {
+	case string:
+		return typ == "null"
+	case []any:
+		return len(typ) == 1 && typ[0] == "null"
+	}
+	return false
 }
 
 // refIntegrityProblems 解开**所有**文件里出现的每一个 `$ref`（不限于被 parityPairs 用到的
@@ -3584,12 +3675,40 @@ func (c *dtoChecker) compareValue(goType reflect.Type, schema map[string]any, fi
 }
 
 // checkType 核对 `type`（文档没写 type 时不判：本仓库有几处宽松写法）。
+//
+// 3.1 的可空写法是 type 列表（`[string, 'null']`）：列表只允许「一个具体类型 + null」，
+// 其它组合（多类型联合、缺 null 的单元素列表）都是契约噪音 —— 生成客户端会按联合类型
+// 生成，消费方拿不到确切形状，所以按错误报出来。
 func (c *dtoChecker) checkType(schema map[string]any, want, goPath string) {
-	got, declared := schema["type"].(string)
-	if !declared || got == want {
+	switch got := schema["type"].(type) {
+	case nil:
 		return
+	case string:
+		if got == want {
+			return
+		}
+		c.addf("%s：openapi 声明 type=%s，Go 那边是 %s —— 两边说的不是同一种值", goPath, got, want)
+		return
+	case []any:
+		types := make([]string, 0, len(got))
+		for _, entry := range got {
+			s, ok := entry.(string)
+			if !ok {
+				c.addf("%s：openapi 的 type 列表里有非字符串项 %v —— 声明不合法", goPath, entry)
+				return
+			}
+			types = append(types, s)
+		}
+		if len(types) == 2 && (types[1] == "null" || types[0] == "null") &&
+			(types[0] == want || types[1] == want) {
+			return
+		}
+		c.addf("%s：openapi 声明 type=%v —— 可空写法只允许 `[%s, 'null']`，多类型联合会让生成客户端失去确切形状",
+			goPath, types, want)
+		return
+	default:
+		c.addf("%s：openapi 的 type 既不是字符串也不是列表（%v）—— 声明不合法", goPath, got)
 	}
-	c.addf("%s：openapi 声明 type=%s，Go 那边是 %s —— 两边说的不是同一种值", goPath, got, want)
 }
 
 // wideSchema 报告 schema 是否用 additionalProperties 表达了「宽投影」（没有 properties）。
