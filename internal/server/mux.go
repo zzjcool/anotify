@@ -131,7 +131,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		RPID:          cfg.RPID,
 		RPOrigins:     []string{cfg.RPOrigin},
 		SessionTTL:    7 * 24 * time.Hour,
-		SecureCookie:  cfg.RPOrigin != "" && len(cfg.RPOrigin) > 8 && cfg.RPOrigin[:5] == "https",
+		SecureCookie:  secureOrigin(cfg.RPOrigin),
 		// 鉴权热路径缓存（#227 / #241）：额度由 env 决定，0=默认、负数=关闭。
 		// 两条缓存必须分开传入（失效策略不同，见各自构造器注释）。
 		SessionCacheTTL: cfg.SessionCacheTTL,
@@ -573,7 +573,10 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	// 丢掉那条 happens-before，让 db.Close() 与派发 / GC 并发。
 	app.Spool = spool
 	app.ArtifactGC = artifactGC
-	app.Handler = gzipJSON(accessLog(mux))
+	// 生产请求链的唯一装配点在 security.go 的 wrapHandler：安全头 → gzip → accessLog
+	// → 跨站校验（CSRF）→ mux。上面那段「gzip 必须在 accessLog 外侧」的约束在那里
+	// 仍然成立，安全头在最外层（否则 404/429/下载拿不到头）。#615
+	app.Handler = wrapHandler(mux, secureOrigin(cfg.RPOrigin))
 	return app
 }
 

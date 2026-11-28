@@ -63,7 +63,11 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req usernameReq
-	if err := readJSON(r, &req); err != nil || req.Username == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 username")
+		return
+	}
+	if req.Username == "" {
 		writeErr(w, 400, "缺少 username")
 		return
 	}
@@ -118,7 +122,11 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req usernameReq
-	_ = readJSON(r, &req) // username 可空（discoverable）
+	// body 可缺（discoverable 登录），但「有 body 却不是 JSON」不静默吞掉（#615）。
+	if err := readOptionalJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "请求体解析失败")
+		return
+	}
 	var (
 		opts any
 		err  error
@@ -455,7 +463,11 @@ func (h *authHandler) renamePasskey(w http.ResponseWriter, r *http.Request, id s
 	var req struct {
 		Name string `json:"name"`
 	}
-	if err := readJSON(r, &req); err != nil || req.Name == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 name")
+		return
+	}
+	if req.Name == "" {
 		writeErr(w, 400, "缺少 name")
 		return
 	}
@@ -557,7 +569,11 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if err := readJSON(r, &req); err != nil || req.Username == "" || req.Password == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 username 或 password")
+		return
+	}
+	if req.Username == "" || req.Password == "" {
 		writeErr(w, 400, "缺少 username 或 password")
 		return
 	}
@@ -610,7 +626,11 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 		Password    string `json:"password"`
 		DisplayName string `json:"displayName"`
 	}
-	if err := readJSON(r, &req); err != nil || req.Username == "" || req.Password == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 username 或 password")
+		return
+	}
+	if req.Username == "" || req.Password == "" {
 		writeErr(w, 400, "缺少 username 或 password")
 		return
 	}
@@ -683,7 +703,11 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 		CurrentPassword string `json:"currentPassword"`
 		NewPassword     string `json:"newPassword"`
 	}
-	if err := readJSON(r, &req); err != nil || req.NewPassword == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 newPassword")
+		return
+	}
+	if req.NewPassword == "" {
 		writeErr(w, 400, "缺少 newPassword")
 		return
 	}
@@ -708,7 +732,11 @@ func (h *authHandler) passwordRemove(w http.ResponseWriter, r *http.Request, uid
 		CurrentPassword string `json:"currentPassword"`
 	}
 	// body 可缺：未设置密码时移除是幂等的，前端可能根本不带 body。
-	_ = readJSON(r, &req)
+	// 但「有 body 却不是 JSON」要报错（不再 `_ =` 静默丢弃，#615）。
+	if err := readOptionalJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "请求体解析失败")
+		return
+	}
 	if err := h.svc.RemovePassword(uid, req.CurrentPassword); err != nil {
 		if errors.Is(err, auth.ErrLastAuthMethod) {
 			writeErr(w, 409, err.Error())
@@ -738,7 +766,11 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Code     string `json:"code"`
 	}
-	if err := readJSON(r, &req); err != nil || req.Username == "" || req.Code == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 username 或 code")
+		return
+	}
+	if req.Username == "" || req.Code == "" {
 		writeErr(w, 400, "缺少 username 或 code")
 		return
 	}

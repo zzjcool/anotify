@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 
 	"github.com/zzjcool/anotify/internal/logging"
@@ -76,7 +75,9 @@ func main() {
 		"log_format", cfg.LogFormat,
 		"version", version.String(),
 	)
-	if err := http.ListenAndServe(cfg.Addr, mux); err != nil {
+	// 超时不能靠 ListenAndServe 的默认值（那四个字段全是 0，见 server.NewHTTPServer 的注释）。
+	srv := server.NewHTTPServer(cfg.Addr, mux)
+	if err := srv.ListenAndServe(); err != nil {
 		slog.Error("server listen failed",
 			"event", "server.fatal",
 			"error", err.Error(),

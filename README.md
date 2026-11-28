@@ -138,6 +138,15 @@ docker run -p 8080:8080 \
   anotify
 ```
 
+### 放在反向代理 / CDN 后面
+
+- **反代不要覆盖或删除中枢的响应头**：`Content-Security-Policy`、`X-Frame-Options`、
+  `X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`（https 部署多一个
+  `Strict-Transport-Security`）由中枢自己下发，是点击劫持/XSS 兜底的那一层；在 nginx/CDN 上
+  再写一份只会漂移（例如把 `frame-ancestors 'none'` 改成 `SAMEORIGIN`）。
+- `ANOTIFY_RP_ORIGIN` 必须写成**公网实际访问的** `https://` 地址：它同时决定 Session Cookie 的
+  `Secure` 属性与 HSTS 是否下发（进程自己不看 `r.TLS`，TLS 在反代终结）。
+
 ## 节点（anode）
 
 中枢只负责派发，**真正执行能力的是节点** `anode`（独立二进制，跑在你自己的机器上；
