@@ -1,14 +1,5 @@
 package server
 
-// 凭证作废（轮换令牌 / 删除节点）必须**立刻**关掉现有节点会话（#619）。
-//
-// 覆盖的契约点：
-//   - POST /v1/nodes/{name}/tokens 成功后 1s 内旧会话被关闭，GET /v1/nodes/{name} 的
-//     status.online 变 false（页面不再显示「在线」）；
-//   - DELETE /v1/nodes/{name} 成功后 1s 内会话被关闭（节点进程的 TCP 不会一直挂着）；
-//   - 两条路径都走**真** hub + 真 WebSocket 会话（hub_fixture_test.go 的收尾屏障）：
-//     撤销不彻底的症状是「会话还活着」，只在真会话上才看得见。
-
 import (
 	"context"
 	"net/http"
@@ -20,16 +11,14 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// sessionClosedWithin 断言会话在 d 内被服务端关闭（读到错误而不是帧）。
-func sessionClosedWithin(t *testing.T, conn *websocket.Conn, d time.Duration) {
+func sessionClosedWithin(t *testing.T, conn *websocket.Conn, d time.Duration) { // 断言会话在 d 内被服务端关闭（读到错误而不是帧）
 	t.Helper()
 	if _, err := upgradeReadFrame(t, conn, d); err == nil {
 		t.Fatal("作废后会话仍然活着：读回了一帧而不是断开（旧连接还能收下行帧）")
 	}
 }
 
-// nodeOnline 读 GET /v1/nodes/{name} 的 status.online（页面上的「在线/离线」就是这个）。
-func nodeOnline(t *testing.T, f *upgradeFixture) bool {
+func nodeOnline(t *testing.T, f *upgradeFixture) bool { // 读 GET /v1/nodes/{name} 的 status.online（页面上的「在线/离线」就是这个）
 	t.Helper()
 	rr := f.do(t, http.MethodGet, "/v1/nodes/"+f.node.Name, nil)
 	if rr.Code != http.StatusOK {
@@ -42,11 +31,7 @@ func nodeOnline(t *testing.T, f *upgradeFixture) bool {
 	return online
 }
 
-// TestRotateTokenClosesLiveSession：轮换身份令牌 = 旧凭证立刻失去一切访问。
-//
-// 「旧会话也失去新授权」这句话必须字面成立：只改库不断连接时，旧连接照样收
-// task.dispatch（带 params / namespaceVars），只是 accept 时才被发现。
-func TestRotateTokenClosesLiveSession(t *testing.T) {
+func TestRotateTokenClosesLiveSession(t *testing.T) { // 轮换身份令牌 = 旧凭证立刻失去一切访问（#619），真 hub + 真 WS 会话
 	f := newUpgradeFixture(t, false)
 	conn := f.connectNode(t, "v9.9.9+rotate")
 	if !nodeOnline(t, f) {
@@ -58,20 +43,16 @@ func TestRotateTokenClosesLiveSession(t *testing.T) {
 		t.Fatalf("POST tokens = %d, want 200 (body=%s)", rr.Code, rr.Body.String())
 	}
 
-	sessionClosedWithin(t, conn, time.Second)
+	sessionClosedWithin(t, conn, time.Second) // POST /tokens 成功后 1s 内旧会话必须被关：只改库不断连接时旧连接照样收 task.dispatch（带 params/namespaceVars），只是 accept 时才发现
 	if f.hub.Online(f.node.ID) {
 		t.Fatal("轮换令牌后 hub 仍认为节点在线（会继续往旧会话投 task.dispatch）")
 	}
-	if waitForSeconds(func() bool { return !nodeOnline(t, f) }, time.Second) == false {
-		t.Fatal("轮换令牌后 status.online 仍为 true（页面会一直显示在线）")
-	}
+	waitUntil(t, "轮换令牌后 status.online 变 false（页面会一直显示在线）", func() bool {
+		return !nodeOnline(t, f)
+	}, time.Second)
 }
 
-// TestDeleteNodeClosesLiveSession：删掉一台在线节点后，它的会话必须断开。
-//
-// 不关会话时节点进程的连接一直是 ESTABLISHED、中枢日志没有 node disconnected，
-// 而且同名重登会得到一台「离线」的新行 + 一条挂在已删除 nodeID 上的旧连接。
-func TestDeleteNodeClosesLiveSession(t *testing.T) {
+func TestDeleteNodeClosesLiveSession(t *testing.T) { // 删掉一台在线节点后，它的会话必须断开（#619）
 	f := newUpgradeFixture(t, false)
 	conn := f.connectNode(t, "v9.9.9+delete")
 
@@ -86,25 +67,11 @@ func TestDeleteNodeClosesLiveSession(t *testing.T) {
 		t.Fatalf("DELETE node = %d, want 204 (body=%s)", rr.Code, rr.Body.String())
 	}
 
-	sessionClosedWithin(t, conn, time.Second)
+	sessionClosedWithin(t, conn, time.Second) // DELETE 成功后 1s 内必须断开：不关时节点进程连接一直 ESTABLISHED、中枢没有 node disconnected，同名重登还会得到挂在已删除 nodeID 上的旧连接
 	if f.hub.Online(f.node.ID) {
 		t.Fatal("节点已删除但 hub 仍有它的会话（旧连接继续挂着已删除的 nodeID）")
 	}
 	if rr := f.do(t, http.MethodGet, "/v1/nodes/"+f.node.Name, nil); rr.Code != http.StatusNotFound {
 		t.Fatalf("删除后 GET node = %d, want 404", rr.Code)
-	}
-}
-
-// waitForSeconds 轮询一个条件直到 d 到期（「最终必须成立」的异步断言）。
-func waitForSeconds(cond func() bool, d time.Duration) bool {
-	deadline := time.Now().Add(d)
-	for {
-		if cond() {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return cond()
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
