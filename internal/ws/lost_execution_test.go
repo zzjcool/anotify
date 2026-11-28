@@ -8,6 +8,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 )
@@ -20,29 +21,12 @@ func TestHelloReclaimsExecutionLostByNodeRestart(t *testing.T) {
 	e := newEnv(t)
 	capability := e.capability(t, "implement", "", false, nil)
 	conn := e.dial(t)
-	task, dispatch := e.dispatchOne(t, conn, capability)
-	e.send(t, conn, &protocol.TaskAcceptFrame{
-		Type: protocol.FrameTaskAccept, TaskID: task.ID, AssignmentID: dispatch.AssignmentID,
-		ProposedAttempt: dispatch.ProposedAttempt, Node: "node-1", Slot: intPtr(0),
-	})
-	if _, ok := e.read(t, conn).(*protocol.LeaseGrantFrame); !ok {
-		t.Fatal("应收到 lease.grant")
-	}
-	if got := e.task(t, task.ID).Phase; got != store.TaskRunning {
-		t.Fatalf("grant 之后任务应 running，得到 %q", got)
-	}
+	task, _, _ := e.grantOnSlot0(t, conn, capability)
 
 	// 重启：旧连接断开（中枢判 offline）→ 新进程重连，对 slot 0 只知道「空闲」。
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 	if left, ok := e.settle.wait(sessionSettleLimit); !ok {
 		t.Fatalf("关连接后仍有 %d 条会话没退出", left)
-	}
-	node, err := e.db.GetNode(context.Background(), e.node.ID)
-	if err != nil {
-		t.Fatalf("读节点: %v", err)
-	}
-	if node.Status != store.NodeStatusOffline {
-		t.Fatalf("重连前节点必须已被判 offline（这是重启判据的输入），得到 %q", node.Status)
 	}
 	e.reconnect(t, []protocol.HelloInstance{{Slot: intPtr(0), Busy: boolPtr(false)}})
 
@@ -66,6 +50,115 @@ func TestHelloReclaimsExecutionLostByNodeRestart(t *testing.T) {
 	if att.ReapedAt == nil {
 		t.Fatalf("必须补 reaped 事实（#660 的两本账）：%+v", att)
 	}
+}
+
+// TestHelloSupersedingOnlineSessionStillReconciles：hello 早于旧会话 detach 也要对账。
+func TestHelloSupersedingOnlineSessionStillReconciles(t *testing.T) {
+	e := newEnv(t)
+	capability := e.capability(t, "implement", "", false, nil)
+	conn := e.dial(t)
+	task, _, _ := e.grantOnSlot0(t, conn, capability)
+	if node, err := e.db.GetNode(context.Background(), e.node.ID); err != nil || node.Status != store.NodeStatusOnline {
+		t.Fatalf("前提：旧会话在线（hello 之前的状态位是 online），得到 %+v / %v", node, err)
+	}
+
+	// 不关旧连接：新连接直接顶上（supersede 窗口）。hello 仍把 slot 0 报成空闲。
+	e.reconnect(t, []protocol.HelloInstance{{Slot: intPtr(0), Busy: boolPtr(false)}})
+	_ = conn.CloseNow() // 旧会话已被顶掉：立刻断开，别让 close 握手拖满 5s 屏障
+	if got := e.task(t, task.ID); got.Phase != store.TaskPending {
+		t.Fatalf("新会话的 hello 必须对账（review r1 第 3 条的窗口），得到 phase=%q", got.Phase)
+	}
+}
+
+// TestRehelloDoesNotReclaimLiveExecution：同一连接的 rehello 不证明旧进程已死。
+func TestRehelloDoesNotReclaimLiveExecution(t *testing.T) {
+	e := newEnv(t)
+	capability := e.capability(t, "implement", "", false, nil)
+	conn := e.dial(t)
+	task, _, leaseID := e.grantOnSlot0(t, conn, capability)
+
+	e.send(t, conn, &protocol.HelloFrame{
+		Type: protocol.FrameHello, Name: e.node.Name, Token: e.token,
+		Namespaces: []string{"default"},
+		Instances:  []protocol.HelloInstance{{Slot: intPtr(0), Busy: boolPtr(false)}},
+	})
+	if _, ok := e.read(t, conn).(*protocol.WelcomeFrame); !ok {
+		t.Fatal("rehello 应回 welcome")
+	}
+	got := e.task(t, task.ID)
+	if got.Phase != store.TaskRunning || got.LeaseID != leaseID {
+		t.Fatalf("rehello 不得回收执行，得到 phase=%q lease=%q（want running/%q）",
+			got.Phase, got.LeaseID, leaseID)
+	}
+	if busy := e.instances(t); len(busy) != 1 || busy[0].BusyTask == nil {
+		t.Fatalf("rehello 之后槽账不得变化：%+v", busy)
+	}
+}
+
+// TestConfigAppliedDoesNotReclaimLiveExecution：config.applied 的实例快照不对账。
+func TestConfigAppliedDoesNotReclaimLiveExecution(t *testing.T) {
+	e := newEnv(t)
+	capability := e.capability(t, "implement", "", false, nil)
+	conn := e.dial(t)
+	task, _, leaseID := e.grantOnSlot0(t, conn, capability)
+
+	e.send(t, conn, &protocol.ConfigAppliedFrame{
+		Type: protocol.FrameConfigApplied, Revision: "1", Hash: "h",
+		Instances: []protocol.HelloInstance{{Slot: intPtr(0), Busy: boolPtr(false)}},
+	})
+	e.handled(t, conn) // 有序屏障：config.applied 的 handler 已返回
+	got := e.task(t, task.ID)
+	if got.Phase != store.TaskRunning || got.LeaseID != leaseID {
+		t.Fatalf("config.applied 不得回收执行，得到 phase=%q lease=%q", got.Phase, got.LeaseID)
+	}
+}
+
+// TestHelloAbandonedLostExecutionRunsFailureBackstop：abandoned 要补失败兜底。
+func TestHelloAbandonedLostExecutionRunsFailureBackstop(t *testing.T) {
+	e := newEnv(t)
+	one := 1
+	capability := e.capability(t, "once", "", false, nil,
+		func(spec *artifact.Spec) { spec.Lifecycle.MaxAttempts = &one })
+	conn := e.dial(t)
+	task, _, _ := e.grantOnSlot0(t, conn, capability)
+
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+	if left, ok := e.settle.wait(sessionSettleLimit); !ok {
+		t.Fatalf("关连接后仍有 %d 条会话没退出", left)
+	}
+	e.reconnect(t, []protocol.HelloInstance{{Slot: intPtr(0), Busy: boolPtr(false)}})
+
+	if got := e.task(t, task.ID); got.Phase != store.TaskAbandoned {
+		t.Fatalf("预算用尽的丢失执行必须终局，得到 phase=%q", got.Phase)
+	}
+	if !waitFor(t, 2*time.Second, func() bool {
+		var n int
+		row := e.db.QueryRow(`SELECT COUNT(*) FROM events
+			WHERE namespace_id = ? AND trace_id = ? AND type = ?
+			  AND json_extract(payload, '$.taskId') = ?`,
+			e.ns.ID, task.TraceID, protocol.ReasonTaskFailed, task.ID)
+		return row.Scan(&n) == nil && n == 1
+	}) {
+		t.Fatalf("abandoned 必须补失败兜底（review r1 第 5 条第 4 点）")
+	}
+}
+
+// grantOnSlot0 走一轮真实派发 → accept → grant。
+func (e *env) grantOnSlot0(t *testing.T, conn *websocket.Conn, capability *store.CapabilityVersion) (*store.Task, int, string) {
+	t.Helper()
+	task, dispatch := e.dispatchOne(t, conn, capability)
+	e.send(t, conn, &protocol.TaskAcceptFrame{
+		Type: protocol.FrameTaskAccept, TaskID: task.ID, AssignmentID: dispatch.AssignmentID,
+		ProposedAttempt: dispatch.ProposedAttempt, Node: e.node.Name, Slot: intPtr(0),
+	})
+	grant, ok := e.read(t, conn).(*protocol.LeaseGrantFrame)
+	if !ok {
+		t.Fatal("应收到 lease.grant")
+	}
+	if got := e.task(t, task.ID).Phase; got != store.TaskRunning {
+		t.Fatalf("grant 之后任务应 running，得到 %q", got)
+	}
+	return task, grant.Attempt, grant.LeaseID
 }
 
 // reconnect 用同一节点身份建一条新会话，hello 里直接带槽位事实。

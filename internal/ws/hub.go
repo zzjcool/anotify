@@ -274,7 +274,7 @@ func (h *Hub) handshake(ctx context.Context, sess *Session) error {
 	if err := h.authenticate(ctx, sess, hello); err != nil {
 		return err
 	}
-	if err := h.applyHello(ctx, sess, hello); err != nil {
+	if err := h.applyHello(ctx, sess, hello, true); err != nil {
 		return err
 	}
 	if err := h.sendWelcome(ctx, sess); err != nil {
@@ -312,12 +312,14 @@ func (h *Hub) authenticate(ctx context.Context, sess *Session, hello *protocol.H
 
 // applyHello 落一次 hello 上报（facts/能力/ns/本机配置）并处理槽位事实。rehello 走同一
 // 条路径：只更新事实，不假定旧占用已回收（旧 busy 只能被节点事实或 cancel.ack 清掉）。
-func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.HelloFrame) error {
-	// 先读旧状态：UpdateNodeStatus(online) 之后就分不清「续上」与「重启后重连」。
+func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.HelloFrame, firstOfConn bool) error {
+	// 会话纪元是「进程重连」的唯一判据：本连接的第一次 hello 才是新会话（同一连接的
+	// rehello != 旧进程已死）；从未 hello 过的节点（last_seen_at 空）没有旧绑定可对账。
 	prev, err := h.db.GetNode(ctx, sess.nodeID)
 	if err != nil {
 		return err
 	}
+	reconnected := firstOfConn && prev.LastSeenAt != nil
 	if err := h.db.RecordHello(ctx, sess.nodeID, hello.Facts, hello.Capabilities,
 		hello.Namespaces, hello.LocalVars, limitsToMap(hello.LocalLimits),
 		hello.AgentVersion, hello.AgentCommit); err != nil {
@@ -334,22 +336,16 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 			}
 		}
 	}
-	if err := h.applyInstances(ctx, sess.nodeID, hello.Instances, prev.Status != store.NodeStatusOnline); err != nil {
-		return err
-	}
-	return nil
+	return h.applyInstances(ctx, sess.nodeID, hello.Instances, reconnected)
 }
 
-// applyInstances 处理 hello / config.applied 附带的物理槽位事实。
-//
-// 规则（A3）：
+// applyInstances 处理 hello / config.applied 附带的物理槽位事实（A3）。
 //   - slot 必须 presence 且 ≥0（0 合法），缺失/负数/重复项不更新账本；
-//   - 申报的 slot 集合 upsert 成真实槽位（这是「本机有几格」，不是「哪格空闲」）；
-//   - Busy 三态原样交给 store.ReclaimStaleSlots/ReclaimLostExecutions：nil/缺
-//     instances 都是未知，绝不折算成 idle；
-//   - **时间只采样一次**：upsert（写 node_instances.updated_at）与回收判据
-//     （ObservedAt）共用同一个 now。两处各采一次会让两次采样窗口内的合法 idle
-//     被当成旧快照静默丢弃（生产是微秒级窗口：节点明确回报空闲、中枢却不回收）。
+//   - 申报的 slot 集合 upsert 成真实槽位（「本机有几格」，不是「哪格空闲」）；
+//   - Busy 三态原样交给 store.ReclaimStaleSlots/ReclaimLostExecutions：nil/缺 instances
+//     都是未知，绝不折算成 idle；
+//   - **时间只采样一次**：upsert（updated_at）与回收判据（ObservedAt）共用同一个 now，
+//     否则窗口内的合法 idle 会被当成旧快照静默丢弃。
 func (h *Hub) applyInstances(ctx context.Context, nodeID string, instances []protocol.HelloInstance, reconnected bool) error {
 	if len(instances) == 0 {
 		return nil
@@ -386,9 +382,10 @@ func (h *Hub) applyInstances(ctx context.Context, nodeID string, instances []pro
 	if err != nil {
 		return err
 	}
-	if lost.Executions > 0 || lost.Reservations > 0 {
+	if lost.Executions > 0 || lost.Released > 0 || lost.Reservations > 0 || len(lost.Conflicts) > 0 {
 		h.log.Warn("node lost in-flight slots; reclaimed without waiting for lease TTL",
-			"node_id", nodeID, "reaped", lost.Executions, "reservations", lost.Reservations,
+			"node_id", nodeID, "reaped", lost.Executions, "released_without_fact", lost.Released,
+			"reservations", lost.Reservations, "conflicts", len(lost.Conflicts),
 			"requeued", len(lost.Requeued), "abandoned", len(lost.Abandoned))
 	}
 	for _, taskID := range lost.Abandoned {
@@ -421,11 +418,9 @@ func (h *Hub) sendWelcome(ctx context.Context, sess *Session) error {
 }
 
 // DispatchOnce 扫描一批可派发任务，为每条任务**稳定**记录一个候选（assignment）并把
-// task.dispatch 推给在线节点。安全性/稳定性（R1-C2）：
-//   - 候选写入走 store.ProposeTaskAssignment：未到期的同 Task 提案原样返回（多 sweep 不 churn），
-//     到期才换绑定；派发**不授执行权**（没有 lease / attempt / token / slot，accept 后才 grant）。
-//   - ConfigRevision 与 welcome 同源（真实 node_configs.revision，不是 nodes.resource_version）：
-//     取错会让所有派发永远 stale。选点按预算余量排（#681，见 dispatchCandidates）。
+// task.dispatch 推给在线节点（R1-C2）：候选走 store.ProposeTaskAssignment（未到期原样返回，
+// 到期才换绑定；派发不授执行权）。ConfigRevision 与 welcome 同源（不是 resource_version）。
+// 选点按预算余量排（#681，见 dispatchCandidates）。
 func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 	now := h.Now()
 	tasks, err := h.db.ListDispatchableTasks(ctx, now, limit)
@@ -603,10 +598,8 @@ func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 }
 
 // CancelTask 记录取消意图，并在任务仍在跑时按**完整历史绑定**把 task.cancel 推给
-// 执行它的节点（taskId+attempt+leaseId+slot）。
-//
-// pending 的取消由 store 直接终结（没有执行者，不需要 ack）；running 的终态由
-// cancel.ack（processGroupReaped=true）裁定——这里不假装释放槽位。
+// 执行它的节点（taskId+attempt+leaseId+slot）。pending 的取消由 store 直接终结；
+// running 的终态由 cancel.ack 裁定——这里不假装释放槽位。
 func (h *Hub) CancelTask(ctx context.Context, namespaceID, taskID, reason string, graceSec int) error {
 	if !protocol.CancelReason(reason).Valid() {
 		reason = string(protocol.CancelReasonUser)
@@ -791,14 +784,10 @@ type LogsResult struct {
 	Structured bool
 }
 
-// RequestLogs 向执行过目标 attempt 的节点要一次日志回包。
-//
-// attempt>0 = 指定历史 attempt；attempt==0 = 任务当前 attempt；previous=true 时忽略
-// attempt 并取「上一次执行」（没有上一次 → Empty=true 的真空结果）。节点按
-// task_attempts 的历史 node 定位，不拿当前节点冒充另一次执行。
-//
-// tailLines/sinceSeconds 是**节点侧**的真实查询参数（共享 LogsRequestFrame 字段）：
-// 中枢只转发，不拼 raw、不重编号、不按 server 时钟二次过滤。
+// RequestLogs 向执行过目标 attempt 的节点要一次日志回包。attempt>0 = 指定历史 attempt；
+// attempt==0 = 当前 attempt；previous=true 取「上一次执行」（没有 → Empty=true）。
+// 节点按 task_attempts 的历史 node 定位，不拿当前节点冒充另一次执行。
+// tailLines/sinceSeconds 是**节点侧**查询参数：中枢只转发，不拼 raw、不重编号、不二次过滤。
 func (h *Hub) RequestLogs(ctx context.Context, namespaceID, taskID string, attempt int, previous bool, tailLines, sinceSeconds int, timeout time.Duration) (*LogsResult, error) {
 	task, err := h.db.GetTask(ctx, namespaceID, taskID)
 	if err != nil {
@@ -987,13 +976,9 @@ func validateLogsResponse(frame *protocol.LogsResponseFrame, wantAttempt int) er
 }
 
 // detachSessionOnWriteFailure 在写失败时立刻下线该会话（读循环随后也会退出）。
-//
-// 两类「不是写失败」的错误必须放过，否则调用方就间接拥有了拆会话的权力：
-//   - ErrSessionClosed：连接本来就关了，没有可拆的东西；
-//   - ErrSendCanceled：调用方在写之前就取消/超时，**一帧都没写出去**（session.go 的
-//     入口 guard），节点连接本身完好——把这种错误当写失败会误关一条健康会话。
-//
-// 真实写失败（含写超时、EPIPE、协议层关闭）仍然关会话：那才是「这条连接已经不可用」。
+// 两类「不是写失败」的错误必须放过（否则调用方就间接拥有拆会话的权力）：ErrSessionClosed
+// （连接本来就关了）；ErrSendCanceled（写之前就取消，**一帧都没写出去**，连接完好）。
+// 真实写失败（写超时、EPIPE、协议层关闭）仍然关会话。
 func (h *Hub) detachSessionOnWriteFailure(sess *Session, err error) {
 	if errors.Is(err, ErrSessionClosed) || errors.Is(err, ErrSendCanceled) {
 		return

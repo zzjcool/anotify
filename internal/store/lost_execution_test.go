@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
+
+	"github.com/zzjcool/anotify/internal/artifact"
 )
 
 // idleOnly 是重启后的节点唯一能给出的槽位事实：明确空闲、不带任何引用（#675）。
@@ -242,5 +245,236 @@ func TestReclaimLostExecutionsSettlesRequeuedTaskSlot(t *testing.T) {
 	}
 	if att.ReapedAt == nil || att.ReclaimReason != ReclaimReasonLostExecution {
 		t.Fatalf("必须补 reaped 事实（%q），得到 %+v", ReclaimReasonLostExecution, att)
+	}
+}
+
+// staleLiveGrant 造出「旧 attempt 的槽还绑着、任务已在别处跑 attempt 2」的形态。
+func staleLiveGrant(t *testing.T, db *DB, nodeA, nodeB *Node, task *Task) (oldSlot int, lease2 string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, _, att1 := v4Grant(t, db, task.ID, nodeA.ID, "asg-old"); att1 != 1 {
+		t.Fatalf("first attempt = %d", att1)
+	}
+	oldSlot = busySlot(t, db, nodeA.ID)
+	running := v4MustPhase(t, db, task.NamespaceID, task.ID, TaskRunning)
+	if _, _, err := db.RecoverLostLeases(ctx, *running.LeaseUntil+1); err != nil {
+		t.Fatalf("租约巡检: %v", err)
+	}
+	v4MustPhase(t, db, task.NamespaceID, task.ID, TaskPending)
+	lease2, _, att2 := v4Grant(t, db, task.ID, nodeB.ID, "asg-new")
+	if att2 != 2 {
+		t.Fatalf("second attempt = %d", att2)
+	}
+	v4MustPhase(t, db, task.NamespaceID, task.ID, TaskRunning)
+	return oldSlot, lease2
+}
+
+// TestReclaimLostExecutionsIgnoresStaleBindingOfLiveAttempt：旧绑定不得重排活着的执行。
+func TestReclaimLostExecutionsIgnoresStaleBindingOfLiveAttempt(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	two := 2
+	spec := v4Spec("", nil, "")
+	spec.Concurrency = artifact.Concurrency{MaxPerNode: &two}
+	c := v4CapWith(t, db, &CapabilityVersion{NamespaceID: nsID, Name: "stale-same", Version: 1, Spec: spec})
+	node := v4Node(t, db, "stale-same-node", 2)
+	task := v4Task(t, db, nsID, c, "tr_stale_same", "")
+	oldSlot, lease2 := staleLiveGrant(t, db, node, node, task)
+
+	yes := true
+	out, err := db.ReclaimLostExecutions(ctx, node.ID, true, []SlotObservation{
+		idleOnly(oldSlot, Now()),
+		{Slot: 1, Busy: &yes, TaskID: task.ID, Attempt: 2, LeaseID: lease2, ObservedAt: Now()},
+	}, Now())
+	if err != nil {
+		t.Fatalf("对账: %v", err)
+	}
+	got := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
+	if got.Attempt != 2 || got.LeaseID != lease2 {
+		t.Fatalf("活着的 attempt 2 被改坏：attempt=%d lease=%q（want 2/%q）", got.Attempt, got.LeaseID, lease2)
+	}
+	if len(out.Requeued) != 0 || len(out.Abandoned) != 0 || out.Executions != 1 {
+		t.Fatalf("只该收敛旧槽与 reaped，得到 %+v", out)
+	}
+	if busy := v4BusySlots(t, db, node.ID); busy != 1 {
+		t.Fatalf("旧槽必须收敛、新槽保持占用，得到 busy=%d", busy)
+	}
+	att, err := db.GetTaskAttempt(ctx, task.ID, 1)
+	if err != nil || att.ReapedAt == nil || att.ReclaimReason != ReclaimReasonLostExecution {
+		t.Fatalf("旧 attempt 要补 reaped 事实，得到 %+v / %v", att, err)
+	}
+}
+
+// TestReclaimLostExecutionsIgnoresStaleBindingOnOtherNode：A 掉线→任务重排到 B→A 回来。
+func TestReclaimLostExecutionsIgnoresStaleBindingOnOtherNode(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4CapWith(t, db, &CapabilityVersion{NamespaceID: nsID, Name: "stale-cross", Version: 1})
+	nodeA := v4Node(t, db, "stale-a", 1)
+	nodeB := v4Node(t, db, "stale-b", 1)
+	task := v4Task(t, db, nsID, c, "tr_stale_cross", "")
+	oldSlot, lease2 := staleLiveGrant(t, db, nodeA, nodeB, task)
+
+	out, err := db.ReclaimLostExecutions(ctx, nodeA.ID, true, []SlotObservation{idleOnly(oldSlot, Now())}, Now())
+	if err != nil {
+		t.Fatalf("对账: %v", err)
+	}
+	got := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
+	if got.NodeID == nil || *got.NodeID != nodeB.ID || got.LeaseID != lease2 {
+		t.Fatalf("节点 B 上正在跑的执行被改坏：node=%v lease=%q（want %s/%q）", got.NodeID, got.LeaseID, nodeB.ID, lease2)
+	}
+	if len(out.Requeued) != 0 || out.Executions != 1 || v4BusySlots(t, db, nodeA.ID) != 0 {
+		t.Fatalf("A 的悬挂槽只该收敛，得到 %+v / busyA=%d", out, v4BusySlots(t, db, nodeA.ID))
+	}
+	if busy := v4BusySlots(t, db, nodeB.ID); busy != 1 {
+		t.Fatalf("B 的执行不得被动，得到 busyB=%d", busy)
+	}
+}
+
+// TestReclaimLostExecutionsSettlesSlotWhenTaskRowGone：任务行已删（级联带走 attempt 行）。
+func TestReclaimLostExecutionsSettlesSlotWhenTaskRowGone(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4CapWith(t, db, &CapabilityVersion{NamespaceID: nsID, Name: "no-task", Version: 1})
+	node := v4Node(t, db, "no-task-node", 1)
+	task := v4Task(t, db, nsID, c, "tr_no_task", "")
+	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-no-task")
+	if _, err := db.Exec(`DELETE FROM tasks WHERE id = ?`, task.ID); err != nil {
+		t.Fatalf("删任务行: %v", err)
+	}
+
+	out, err := db.ReclaimLostExecutions(ctx, node.ID, true, []SlotObservation{idleOnly(0, Now())}, Now())
+	if err != nil {
+		t.Fatalf("对账: %v", err)
+	}
+	if out.Executions != 0 || out.Released != 1 || len(out.Requeued) != 0 || len(out.Abandoned) != 0 {
+		t.Fatalf("任务行缺失只该释槽、不写 reaped，得到 %+v", out)
+	}
+	if busy := v4BusySlots(t, db, node.ID); busy != 0 {
+		t.Fatalf("槽必须释放，得到 busy=%d", busy)
+	}
+	if _, err := db.GetTaskAttempt(ctx, task.ID, attempt); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("级联应带走 attempt 行，得到 %v", err)
+	}
+}
+
+// TestReclaimLostExecutionsReleasesSlotWithoutAttemptFact：没事实可写时只释槽，不谎报回收。
+func TestReclaimLostExecutionsReleasesSlotWithoutAttemptFact(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4CapWith(t, db, &CapabilityVersion{NamespaceID: nsID, Name: "no-attempt", Version: 1})
+	node := v4Node(t, db, "no-attempt-node", 1)
+	task := v4Task(t, db, nsID, c, "tr_no_attempt", "")
+	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-no-attempt")
+	if _, err := db.Exec(`DELETE FROM task_attempts WHERE task_id = ? AND attempt = ?`, task.ID, attempt); err != nil {
+		t.Fatalf("删 attempt 行: %v", err)
+	}
+
+	out, err := db.ReclaimLostExecutions(ctx, node.ID, true, []SlotObservation{idleOnly(0, Now())}, Now())
+	if err != nil {
+		t.Fatalf("对账: %v", err)
+	}
+	if out.Executions != 0 || out.Released != 1 || v4BusySlots(t, db, node.ID) != 0 {
+		t.Fatalf("应只释槽、不计已回收，得到 %+v / busy=%d", out, v4BusySlots(t, db, node.ID))
+	}
+	v4MustPhase(t, db, nsID, task.ID, TaskRunning)
+}
+
+// TestReclaimLostExecutionsCancelledInFlight：取消在飞的丢失执行终局为 cancelled。
+func TestReclaimLostExecutionsCancelledInFlight(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4CapWith(t, db, &CapabilityVersion{NamespaceID: nsID, Name: "lost-cancel", Version: 1})
+	node := v4Node(t, db, "lost-cancel-node", 1)
+	task := v4Task(t, db, nsID, c, "tr_lost_cancel", "")
+	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-lost-cancel")
+	if err := db.RequestCancel(ctx, task.ID, "用户取消", Now()); err != nil {
+		t.Fatalf("记录取消意图: %v", err)
+	}
+
+	out, err := db.ReclaimLostExecutions(ctx, node.ID, true, []SlotObservation{idleOnly(0, Now())}, Now())
+	if err != nil {
+		t.Fatalf("对账: %v", err)
+	}
+	if len(out.Requeued) != 0 || len(out.Abandoned) != 0 || out.Executions != 1 {
+		t.Fatalf("取消的丢失执行只该终局，得到 %+v", out)
+	}
+	got := v4MustPhase(t, db, nsID, task.ID, TaskCancelled)
+	if got.Error != "用户取消" {
+		t.Fatalf("原因码保留用户原因，得到 %q", got.Error)
+	}
+	att, aerr := db.GetTaskAttempt(ctx, task.ID, attempt)
+	if aerr != nil {
+		t.Fatalf("读 attempt: %v", aerr)
+	}
+	if att.Phase != TaskCancelled || att.ReapedAt == nil || att.ReclaimReason != ReclaimReasonLostExecution {
+		t.Fatalf("attempt 事实应为「用户取消 + 节点证明 reaped」，得到 %+v", att)
+	}
+}
+
+// TestReclaimLostExecutionsConflictsOnMismatchedBinding：对不上的绑定整条跳过。
+func TestReclaimLostExecutionsConflictsOnMismatchedBinding(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4CapWith(t, db, &CapabilityVersion{NamespaceID: nsID, Name: "lost-conflict", Version: 1})
+	node := v4Node(t, db, "lost-conflict-node", 1)
+	task := v4Task(t, db, nsID, c, "tr_lost_conflict", "")
+	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-lost-conflict")
+	if _, err := db.Exec(`UPDATE node_instances SET busy_lease_id = 'lse_bogus'
+		WHERE node_id = ? AND busy_task = ?`, node.ID, task.ID); err != nil {
+		t.Fatalf("篡改槽绑定: %v", err)
+	}
+
+	out, err := db.ReclaimLostExecutions(ctx, node.ID, true, []SlotObservation{idleOnly(0, Now())}, Now())
+	if err != nil {
+		t.Fatalf("对账: %v", err)
+	}
+	if len(out.Conflicts) != 1 || out.Executions != 0 || out.Released != 0 {
+		t.Fatalf("对不上的绑定必须整条跳过，得到 %+v", out)
+	}
+	if v4BusySlots(t, db, node.ID) != 1 {
+		t.Fatalf("对不上的绑定不得释槽")
+	}
+	att, aerr := db.GetTaskAttempt(ctx, task.ID, attempt)
+	if aerr != nil || att.ReapedAt != nil {
+		t.Fatalf("没有证明就不许写 reaped，得到 %+v / %v", att, aerr)
+	}
+}
+
+// TestReclaimLostExecutionsRejectsUnknownNode：节点行不存在要报 ErrNotFound，不能静默。
+func TestReclaimLostExecutionsRejectsUnknownNode(t *testing.T) {
+	db := newTestDB(t)
+	if _, err := db.ReclaimLostExecutions(context.Background(), "nod_missing", true,
+		[]SlotObservation{idleOnly(0, Now())}, Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("未知节点必须 ErrNotFound，得到 %v", err)
+	}
+}
+
+// TestReclaimLostExecutionsIgnoresStaleObservation：采样早于绑定建立的 idle 不得回收。
+func TestReclaimLostExecutionsIgnoresStaleObservation(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4CapWith(t, db, &CapabilityVersion{NamespaceID: nsID, Name: "lost-stale", Version: 1})
+	node := v4Node(t, db, "lost-stale-node", 1)
+	task := v4Task(t, db, nsID, c, "tr_lost_stale", "")
+	v4Grant(t, db, task.ID, node.ID, "asg-lost-stale")
+	now := Now()
+	if _, err := db.Exec(`UPDATE node_instances SET updated_at = ?
+		WHERE node_id = ?`, now+10, node.ID); err != nil {
+		t.Fatalf("推后绑定时刻: %v", err)
+	}
+	out, err := db.ReclaimLostExecutions(ctx, node.ID, true, []SlotObservation{idleOnly(0, now)}, now)
+	if err != nil {
+		t.Fatalf("对账: %v", err)
+	}
+	if out.Executions != 0 || v4BusySlots(t, db, node.ID) != 1 {
+		t.Fatalf("旧快照不得回收它没看见的绑定，得到 %+v", out)
 	}
 }
