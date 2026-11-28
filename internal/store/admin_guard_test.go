@@ -1,13 +1,6 @@
 package store
 
-// #597：「至少保留一个**启用的**超级管理员」守卫的 store 侧用例。
-//
-// 旧实现是 AdminCount() → UpdateUserRole() 两次池操作（池 = 8，store.go:38），
-// 两条并发请求之间没有串行化。本文件的用例分两层：
-//
-//  1. 单元语义：条件写的口径（只数**启用的** admin）、放行/拒绝的边界；
-//  2. 确定性并发：用一条独立连接持住写锁，把「两条写都读到写前状态、
-//     再排队落库」这一交错固定下来（不靠调度器运气）。
+// #597 的 store 侧用例：口径/边界 + 持写锁的确定性并发回归。
 
 import (
 	"context"
@@ -18,7 +11,6 @@ import (
 	"time"
 )
 
-// mkGuardUser 建一个指定角色/禁用态的用户（守卫用例不关心命名空间）。
 func mkGuardUser(t *testing.T, db *DB, name, role string, disabled bool) *User {
 	t.Helper()
 	u := &User{
@@ -31,7 +23,6 @@ func mkGuardUser(t *testing.T, db *DB, name, role string, disabled bool) *User {
 	return u
 }
 
-// enabledAdminCount 数「**启用的** admin」——#597 的不变量口径。
 func enabledAdminCount(t *testing.T, db *DB) int {
 	t.Helper()
 	var n int
@@ -42,7 +33,6 @@ func enabledAdminCount(t *testing.T, db *DB) int {
 	return n
 }
 
-// mustRole 读回用户的当前角色（断言「被拒绝的写真的没落库」）。
 func mustRole(t *testing.T, db *DB, id string) string {
 	t.Helper()
 	u, err := db.GetUserByID(id)
@@ -52,13 +42,10 @@ func mustRole(t *testing.T, db *DB, id string) string {
 	return u.Role
 }
 
-// TestUpdateUserRoleGuarded 验证降权守卫的口径与边界（#597）。
 func TestUpdateUserRoleGuarded(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 
-	// 场景 A：唯一**启用的** admin 降权 → 拒绝。
-	// c 是已禁用的 admin：它进不了后台，不能算成「还有别的 admin」（旧 AdminCount 就是这么错的）。
 	a := mkGuardUser(t, db, "a", RoleAdmin, false)
 	c := mkGuardUser(t, db, "c", RoleAdmin, true)
 	m := mkGuardUser(t, db, "m", RoleMember, false)
@@ -70,11 +57,9 @@ func TestUpdateUserRoleGuarded(t *testing.T) {
 		t.Errorf("被拒绝的降权不能落库, role=%q", got)
 	}
 
-	// 目标不是 admin：不需要守卫（幂等，不减少启用 admin 数）
 	if err := db.UpdateUserRoleGuarded(ctx, m.ID, RoleMember); err != nil {
 		t.Errorf("降权 member 应成功, got %v", err)
 	}
-	// 提权不加守卫（提权只增加启用 admin 数）
 	if err := db.UpdateUserRoleGuarded(ctx, m.ID, RoleAdmin); err != nil {
 		t.Fatalf("提权应成功, got %v", err)
 	}
@@ -82,7 +67,6 @@ func TestUpdateUserRoleGuarded(t *testing.T) {
 		t.Errorf("提权后 role 应为 admin, got %q", got)
 	}
 
-	// 场景 B：两个启用的 admin → 降权其中一个允许，再降最后一个被拒。
 	b := mkGuardUser(t, db, "b", RoleAdmin, false)
 	if err := db.UpdateUserRoleGuarded(ctx, b.ID, RoleMember); err != nil {
 		t.Fatalf("降权 b（还有 a、m 是启用 admin）应成功, got %v", err)
@@ -97,18 +81,15 @@ func TestUpdateUserRoleGuarded(t *testing.T) {
 		t.Errorf("应仍有 1 个启用 admin, got %d", n)
 	}
 
-	// 目标是被禁用的 admin：降权它不减少启用 admin 数（a 仍启用）→ 允许
 	if err := db.UpdateUserRoleGuarded(ctx, c.ID, RoleMember); err != nil {
 		t.Errorf("降权已禁用的 admin（a 仍启用）应成功, got %v", err)
 	}
 
-	// 不存在
 	if err := db.UpdateUserRoleGuarded(ctx, "usr_ghost", RoleMember); !errors.Is(err, ErrNotFound) {
 		t.Errorf("不存在用户应 ErrNotFound, got %v", err)
 	}
 }
 
-// TestUpdateUserDisabledGuarded 验证禁用守卫的口径与边界（#597）。
 func TestUpdateUserDisabledGuarded(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -117,49 +98,34 @@ func TestUpdateUserDisabledGuarded(t *testing.T) {
 	c := mkGuardUser(t, db, "c", RoleAdmin, true)   // 已禁用的 admin：不算「还有别的」
 	m := mkGuardUser(t, db, "m", RoleMember, false) // 普通用户
 
-	// 禁用非 admin 与不变量无关
 	if err := db.UpdateUserDisabledGuarded(ctx, m.ID, true); err != nil {
 		t.Errorf("禁用 member 应成功, got %v", err)
 	}
-	// 唯一启用的 admin → 拒绝
 	if err := db.UpdateUserDisabledGuarded(ctx, a.ID, true); !errors.Is(err, ErrLastAdmin) {
 		t.Fatalf("禁用唯一启用的 admin 应 ErrLastAdmin, got %v", err)
 	}
-	// 重复禁用已禁用的 admin → 允许（幂等，不减少启用 admin 数）
 	if err := db.UpdateUserDisabledGuarded(ctx, c.ID, true); err != nil {
 		t.Errorf("重复禁用已禁用 admin 应成功, got %v", err)
 	}
-	// 再加一个启用的 admin 后，禁用 a 允许
 	b := mkGuardUser(t, db, "b", RoleAdmin, false)
 	if err := db.UpdateUserDisabledGuarded(ctx, a.ID, true); err != nil {
 		t.Fatalf("还有 b 启用时禁用 a 应成功, got %v", err)
 	}
-	// 现在只剩 b 启用：禁用 b → 拒绝
 	if err := db.UpdateUserDisabledGuarded(ctx, b.ID, true); !errors.Is(err, ErrLastAdmin) {
 		t.Fatalf("禁用最后一个启用 admin 应 ErrLastAdmin, got %v", err)
 	}
 	if n := enabledAdminCount(t, db); n != 1 {
 		t.Errorf("应仍有 1 个启用 admin, got %d", n)
 	}
-	// 启用不加守卫
 	if err := db.UpdateUserDisabledGuarded(ctx, a.ID, false); err != nil {
 		t.Fatalf("启用应成功, got %v", err)
 	}
-	// 不存在
 	if err := db.UpdateUserDisabledGuarded(ctx, "usr_ghost", true); !errors.Is(err, ErrNotFound) {
 		t.Errorf("不存在用户应 ErrNotFound, got %v", err)
 	}
 }
 
-// TestGuardedRoleChange_ConcurrentDemoteHeldWriteLock 是 #597 的确定性回归。
-//
-// 形状与 issue 里的复现一致：**文件库 + 生产同款连接池 8**，先用一条独立连接
-// BEGIN IMMEDIATE 持住写锁（生产里 lease 巡检 / retention / 事件接收每 30s 都在做），
-// 再让两条「互相降权」并发跑。WAL 下读不被写锁挡住，两条 UPDATE 都先在
-// busy_timeout 里排队，放锁后依次落库 —— 这正是修复前 0 个 admin 的那条路径。
-//
-// 修复前：UPDATE 的 WHERE 只有 id，两条都生效 → 0 个 admin（本用例红）。
-// 修复后：守卫与被守卫的写是同一条语句，后一条一定看到前一条的结果 → 恰好一条被拒。
+// TestGuardedRoleChange_ConcurrentDemoteHeldWriteLock 是 #597 的确定性回归（修复前两条都落库 → 0 个 admin）。
 func TestGuardedRoleChange_ConcurrentDemoteHeldWriteLock(t *testing.T) {
 	db, err := OpenWithConns(filepath.Join(t.TempDir(), "lastadmin.db"), 8)
 	if err != nil {
@@ -195,9 +161,7 @@ func TestGuardedRoleChange_ConcurrentDemoteHeldWriteLock(t *testing.T) {
 	}
 }
 
-// TestGuardedDisabledChange_ConcurrentDisableHeldWriteLock 是降权版的禁用场景，
-// 并覆盖 issue 里的 C 场景：{A 启用, B 启用, C 已禁用} 里 A、B 并发互禁 ——
-// 已禁用的 C 不能被算成「还有别的 admin」，否则两个都放行 → 0 个启用 admin。
+// TestGuardedDisabledChange_ConcurrentDisableHeldWriteLock 是禁用版，并覆盖 issue 的 C 场景。
 func TestGuardedDisabledChange_ConcurrentDisableHeldWriteLock(t *testing.T) {
 	db, err := OpenWithConns(filepath.Join(t.TempDir(), "lastadmin-disable.db"), 8)
 	if err != nil {
@@ -234,16 +198,7 @@ func TestGuardedDisabledChange_ConcurrentDisableHeldWriteLock(t *testing.T) {
 	}
 }
 
-// concurrentHeldLock 在**持住写锁**的前提下跑 f1/f2，返回各自的错误。
-//
-// 交错是**按顺序摆出来的**，不靠调度器运气（issue 里「不持锁 50 轮 0 次撞上」那条观测）：
-//
-//  1. 先起 f1，等它借出连接 —— 也就是它已经越过「读前状态」那一步，写正排在写锁上；
-//  2. 再起 f2 —— 此时 f1 的写仍被锁挡着、没有落库，f2 读到的必然是**写前**状态；
-//  3. 等 f2 也借出连接，两条写都在写锁上排队，放锁后依次落库。
-//
-// 为什么必须先起 f1：若两条同时起，f1 完全可能在 f2 读之前就把写做完 —— 那就是
-// 顺序执行，旧实现（check-then-act）也会给出「一条成功一条被拒」，用例就失去了牙。
+// concurrentHeldLock 持住写锁、按顺序摆出交错（先起 f1 等它就位再起 f2），不靠调度器运气。
 func concurrentHeldLock(t *testing.T, db *DB, f1, f2 func() error) [2]error {
 	t.Helper()
 	ctx := context.Background()
@@ -273,18 +228,7 @@ func concurrentHeldLock(t *testing.T, db *DB, f1, f2 func() error) [2]error {
 	return errs
 }
 
-// waitConnInUse 等到「同时借出的连接数 ≥ n」，超过上限就判红 —— 等的是**条件**，
-// 不是「睡一会儿再看」。
-//
-// 为什么这个信号是确定的：驱动在 SQLite 的 busy handler 里等写锁时，语句还没开始
-// 执行，但连接已经借出（db.Stats().InUse 数得到）。所以 InUse 达标 = 这些写都已经
-// 越过「读前状态」、正排队等写锁；此时放锁，它们必然依次落库（SQLite 单写者），
-// 交错由锁决定而不是调度器。
-//
-// 为什么不是 time.Sleep：测试纪律棘轮（scripts/check-test-discipline.mjs 的
-// go/time.Sleep ≤ 37）禁止新增裸 sleep，而裸 sleep 在慢机器上要么假绿要么假红。
-// 这里的 limit 只是轮询上限，必须远小于 DSN 的 busy_timeout(5000ms)——否则还没等
-// 到条件，被挡住的写自己就先报 database is locked 了。
+// waitConnInUse 等「同时借出的连接数 ≥ n」：等在 busy handler 里排队时连接已借出，是确定性信号。
 func waitConnInUse(t *testing.T, db *DB, n int, what string) {
 	t.Helper()
 	const limit = 2 * time.Second

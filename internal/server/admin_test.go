@@ -201,10 +201,7 @@ func TestAdmin_ChangeRole(t *testing.T) {
 	// 这里验证 applyRoleChange 对 last-admin 的拦截：构造一个 admin 改另一个 admin 的场景。
 }
 
-// TestAdmin_LastAdminDemotion 验证角色变更的「不能改自己」与正常降权路径。
-//
-// 「降权最后一个启用 admin」的守卫无法用**单条**串行请求触发（见函数末尾注释），
-// 它的确定性回归在 admin_lastadmin_race_test.go（#597）。
+// TestAdmin_LastAdminDemotion 验证「不能改自己」与正常降权路径（并发回归见 admin_lastadmin_race_test.go）。
 func TestAdmin_LastAdminDemotion(t *testing.T) {
 	env := newAdminTestEnv(t)
 	// 此时只有 admin 一个超管（member 是 member）。
@@ -223,11 +220,8 @@ func TestAdmin_LastAdminDemotion(t *testing.T) {
 	if rec.Code != 200 {
 		t.Errorf("降权 member（剩 1 admin）应 200, got %d", rec.Code)
 	}
-	// 注：顺序执行时这条守卫本来就不可能命中——发起者必须是**启用的 admin**
-	// （auth/admin.go 的 AdminMiddleware）、且不能改自己（本节 applyRoleChange 开头），
-	// 所以目标也是 admin 时库里至少还有发起者这一个启用 admin。
-	// 它唯一能起作用的场景是**并发**：两个 admin 互改时两边都不是在改自己，
-	// 而其中一个的权限可能已被对方先一步改掉。确定性回归见 admin_lastadmin_race_test.go（#597）。
+	// 顺序执行时这个判定不可能命中：发起者是启用 admin 且不能改自己，所以目标也是
+	// admin 时库里至少还有发起者。它只在**并发**（两个 admin 互改）下才需要成立。
 }
 
 // TestAdmin_DisableEnable 验证禁用/启用用户。

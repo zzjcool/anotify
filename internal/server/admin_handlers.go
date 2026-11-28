@@ -11,8 +11,7 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// adminHandler 包装管理后台的 /v1/admin/* HTTP 端点。
-// 所有端点要求登录会话（sessMW）+ 超管权限（AdminMiddleware），
+// adminHandler 包装管理后台的 /v1/admin/* 端点：登录会话（sessMW）+ 超管权限（AdminMiddleware），
 // 由 mux 装配时统一套上（见 mux.go）。
 type adminHandler struct {
 	db  *store.DB
@@ -228,8 +227,7 @@ type adminErr struct {
 
 func (e adminErr) Error() string { return e.msg }
 
-// adminWriteErr 把 store 的带守卫写（#597）的错误映射成 HTTP 状态：
-// ErrNotFound → 404，ErrLastAdmin → 409（msg 由调用方给，禁用/降权的文案不同），其余 → 500。
+// adminWriteErr 把条件写（#597）的错误映射成 404 / 409 / 500（msg 由调用方给）。
 func adminWriteErr(err error, lastAdminMsg string) *adminErr {
 	switch {
 	case err == nil:
@@ -247,11 +245,8 @@ func adminWriteErr(err error, lastAdminMsg string) *adminErr {
 // - 角色必须是 admin/member
 // - 不能改自己的角色（防误操作把自己降权锁死）
 // - 降权会留下 0 个**启用的** admin → 409
-//
-// #597：守卫与写必须是**同一条条件 UPDATE**（store.UpdateUserRoleGuarded）。
-// 旧写法先 AdminCount() 再 UpdateUserRole()，是跳两次池操作的 check-then-act：
-// 池 = 8，两次之间没有串行化，两个 admin 并发互相降权时两边都读到旧计数、
-// 两条 UPDATE 都落库，最后库里 0 个 admin（产品内无法恢复）。
+// #597：防降权到 0 个超管的判定必须与写在同一条 UPDATE（store.UpdateUserRoleGuarded），否则两个 admin
+// 并发互降时两边都读到旧计数、两条 UPDATE 都落库 → 0 个 admin。
 func (h *adminHandler) applyRoleChange(r *http.Request, id, role string, actorID string) *adminErr {
 	switch role {
 	case store.RoleAdmin, store.RoleMember:
@@ -286,9 +281,7 @@ func (h *adminHandler) setDisabled(w http.ResponseWriter, r *http.Request, id st
 // applyDisabledChange 执行禁用/启用校验与持久化。
 // - 不能禁用自己
 // - 禁用会留下 0 个**启用的** admin → 409
-//
-// #597：同 applyRoleChange，守卫与写必须是一条条件 UPDATE
-// （store.UpdateUserDisabledGuarded），否则两个 admin 并发互禁会双双落库。
+// #597：同 applyRoleChange（store.UpdateUserDisabledGuarded）。
 func (h *adminHandler) applyDisabledChange(r *http.Request, id string, disabled bool, actorID string) *adminErr {
 	if id == actorID {
 		return &adminErr{409, "不能禁用自己的账户"}
