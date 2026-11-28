@@ -518,19 +518,12 @@ func (s *Service) RenamePasskey(id, name string) error {
 	return s.db.RenamePasskey(id, name)
 }
 
-// DeletePasskey 删除凭证。
-//
-// **不带护栏**（等价于 store.DeletePasskey）：删最后一个凭证前必须确认还有password，
-// 而那个确认只有与删除同处一个写事务才有效。HTTP 路径请用 DeletePasskeyGuarded。
+// DeletePasskey 删除凭证（不带护栏）。产品路径请用 DeletePasskeyGuarded。
 func (s *Service) DeletePasskey(id string) error {
 	return s.db.DeletePasskey(id)
 }
 
-// DeletePasskeyGuarded 删除凭证，并在同一个写事务里确认账号还留着别的登录方式。
-//
-// 返回值：store.ErrNotFound（不存在或不属于 userID，调用方转 404）、
-// store.ErrLastAuthMethod（最后一个凭证且未设置password，调用方转 409）
-// 或其它的库错误。
+// DeletePasskeyGuarded 删除凭证，并在同一个写事务里确认账号还留着别的登录方式：ErrNotFound → 404；ErrLastAuthMethod → 409。
 func (s *Service) DeletePasskeyGuarded(id, userID string) error {
 	return s.db.DeletePasskeyGuarded(id, userID)
 }

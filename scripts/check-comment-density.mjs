@@ -152,7 +152,6 @@ export const BASELINE = {
 		"internal/store/ids.go": 48,
 		"internal/store/ref.go": 52,
 		"internal/store/stmt.go": 157,
-		"internal/store/store.go": 125,
 		"internal/store/txexec.go": 27,
 		"internal/store/v4test/doc.go": 19,
 		"internal/version/version.go": 35,

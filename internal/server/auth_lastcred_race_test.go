@@ -16,17 +16,7 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// 本文件是 issue #609 的 HTTP 层回归：
-//
-//	A. 并发删两个 Passkey（两个标签页 / 双击）不能再把账号删到 0 个登录方式；
-//	B. 「重新生成恢复码」双击之后，账号恰好留下**一批**（8 个）未用码，而不是 16 个。
-//
-// 两条的根因都是跨池 check-then-act：连接池是 8（store.go:38），"先查后写"的两个请求
-// 各自看到对方变更前的状态，双双放行。修法是把守卫与写入放进 store 的同一个
-// BEGIN IMMEDIATE 事务（store.DeletePasskeyGuarded / store.ReplaceUnusedRecoveryCodes）。
-//
-// **必须用文件库**：`:memory:` 在 store.Open 里被强制成单连接（每连接一份内存库），
-// 那条路径天然串行，测不出这类 bug。
+// #609 的 HTTP 层回归：A 并发删两个 Passkey；B 双击「重新生成恢复码」。都必须用文件库（:memory: 被压成单连接）。
 
 type lastCredEnv struct {
 	mux    http.Handler
@@ -54,7 +44,6 @@ func newLastCredEnv(t *testing.T) *lastCredEnv {
 		t.Fatalf("new service: %v", err)
 	}
 
-	// 无密码账号：只剩 Passkey 这一种登录方式。
 	uid, err := db.InsertUser(context.Background(), "", "lastcred", "Last Cred")
 	if err != nil {
 		t.Fatalf("insert user: %v", err)
@@ -80,7 +69,6 @@ func newLastCredEnv(t *testing.T) *lastCredEnv {
 	}
 }
 
-// do 发一个已登录请求，返回 (状态码, 解码后的 body 里 recoveryCodes)。
 func (e *lastCredEnv) do(t *testing.T, method, path string) (int, []string) {
 	t.Helper()
 	req := httptest.NewRequest(method, path, bytes.NewReader(nil))
@@ -94,13 +82,10 @@ func (e *lastCredEnv) do(t *testing.T, method, path string) (int, []string) {
 	return rec.Code, body.RecoveryCodes
 }
 
-// holdWriteLock 在另一条连接上拿住写锁，返回 release。
-//
-// 这是把"并发窗口"变成确定交错点的工具（与 issue 复现同法）：写者会排在
-// busy_timeout 里，等 release 之后才开事务。
+// holdWriteLock 在另一条连接上拿住写锁（`_txlock=immediate` → BEGIN IMMEDIATE），返回 release。
 func (e *lastCredEnv) holdWriteLock(t *testing.T) (release func()) {
 	t.Helper()
-	tx, err := e.db.BeginTx(context.Background(), nil) // _txlock=immediate → BEGIN IMMEDIATE
+	tx, err := e.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("持写锁: %v", err)
 	}
@@ -108,6 +93,22 @@ func (e *lastCredEnv) holdWriteLock(t *testing.T) (release func()) {
 	release = func() { once.Do(func() { _ = tx.Rollback() }) }
 	t.Cleanup(release)
 	return release
+}
+
+// waitQueued 等到持锁者 + n 个请求都拿到连接（= 每个请求都已走进写事务），替代"睡一会儿再看"。
+func (e *lastCredEnv) waitQueued(t *testing.T, n int) {
+	t.Helper()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for e.db.Stats().InUse < n {
+		select {
+		case <-deadline.C:
+			t.Fatalf("等不到 %d 条连接进入写事务（当前 %d）", n, e.db.Stats().InUse)
+		case <-tick.C:
+		}
+	}
 }
 
 func (e *lastCredEnv) addPasskey(t *testing.T, id string) {
@@ -120,13 +121,9 @@ func (e *lastCredEnv) addPasskey(t *testing.T, id string) {
 	}
 }
 
-// TestDeletePasskey_ConcurrentLastTwoKeepsOneMethod 是 #609 A 的回归。
-//
-// 两个并发 DELETE 至多一个 200，另一个 409；账号始终留着 ≥1 种登录方式。
-// 修好之前这里是两个 200 + 0 Passkey + 0 密码（账号只能靠恢复码进）。
+// 是 #609 A 的端到端回归：两个并发 DELETE 至多一个 200、另一个 409，账号始终留着 ≥1 种登录方式。
 func TestDeletePasskey_ConcurrentLastTwoKeepsOneMethod(t *testing.T) {
-	const rounds = 3
-	for round := 0; round < rounds; round++ {
+	for round := 0; round < 6; round++ {
 		e := newLastCredEnv(t)
 		e.addPasskey(t, "pk-a")
 		e.addPasskey(t, "pk-b")
@@ -151,7 +148,7 @@ func TestDeletePasskey_ConcurrentLastTwoKeepsOneMethod(t *testing.T) {
 			}(i, id)
 		}
 		close(start)
-		time.Sleep(300 * time.Millisecond) // 两个请求都已推进到写锁之前
+		e.waitQueued(t, 3) // 两个请求都已推进到写锁之前
 		release()
 		wg.Wait()
 
@@ -195,14 +192,9 @@ func recoveryPrefix(code string) string {
 	return n
 }
 
-// TestRecoveryRegenerate_DoubleClickLeavesOneBatch 是 #609 B 的回归。
-//
-// 双击「重新生成恢复码」= 同时发两次 POST。修好之前 10/10 轮都留下 16 个未用码，
-// 而用户只看得到其中一批——另一批明文已经下发过、用户却以为它作废了。
-// 修好后账号恰好持有**最后一次返回的那 8 个**码（页面确认框的原话）。
+// 是 #609 B 的端到端回归：同时发两次 POST，修好之前每轮都留下 16 个未用码。
 func TestRecoveryRegenerate_DoubleClickLeavesOneBatch(t *testing.T) {
-	const rounds = 5
-	for round := 0; round < rounds; round++ {
+	for round := 0; round < 5; round++ {
 		e := newLastCredEnv(t)
 		var (
 			wg      sync.WaitGroup
@@ -236,7 +228,6 @@ func TestRecoveryRegenerate_DoubleClickLeavesOneBatch(t *testing.T) {
 		if n != 8 {
 			t.Fatalf("round %d: 未用恢复码 = %d, 期望恰好 8（并发两次重签不能留两批）", round, n)
 		}
-		// 更进一步：留下的必须是**同一批**的 8 个，不能是两批混在一起。
 		live, err := e.db.ListUnusedRecoveryCodesByUser(e.userID)
 		if err != nil {
 			t.Fatalf("round %d: list: %v", round, err)

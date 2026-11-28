@@ -11,11 +11,7 @@ import (
 // ErrNotFound 表示记录不存在。
 var ErrNotFound = errors.New("store: record not found")
 
-// ErrLastAuthMethod 表示这次写会抹掉账号的**最后一种**登录方式
-// （既没有别的 Passkey，也没有password）。
-//
-// 它是「跨表不变量」的守卫结果：passkeys 与 users.password_hash 必须至少有一边非空。
-// 检测只有在写事务内做才有意义——池是 8 条连接，先查后写的两个请求互相看不见（#609）。
+// ErrLastAuthMethod：这次写会抹掉账号的最后一种登录方式（passkeys 与 users.password_hash 至少留一边，#609）。
 var ErrLastAuthMethod = errors.New("store: 账号至少保留一种登录方式")
 
 // Role: admin | member；Disabled: 超管禁用某用户（禁止登录）。
@@ -128,13 +124,7 @@ func (d *DB) GetUserByID(id string) (*User, error) {
 // ---------- User Password ----------
 
 // UserPassword 是 users 表的密码列（迁移 8：第二套登录模型，与 Passkey 并存）。
-//
-// 为什么单独一个类型、而不是给 User 加字段：/v1/auth/me 与 admin 用户列表都会直接
-// 序列化 User，密码哈希一旦挂上去就是一次真实泄露。哈希只走这条专用通道，
-// 只在认证服务内部读一次、用完即弃。
-//
-// 空串 Hash = 未设置密码（纯 Passkey 账号）；UpdatedAt = 最近一次设置/修改的 unix 秒，
-// 0 表示从未设置。
+// 哈希挂上去就是一次真实泄露。空串 Hash = 未设置密码；UpdatedAt = 最近一次设置/修改的 unix 秒。
 type UserPassword struct {
 	Hash      string
 	UpdatedAt int64
@@ -155,8 +145,7 @@ func (d *DB) GetUserPassword(userID string) (*UserPassword, error) {
 	return &p, nil
 }
 
-// SetUserPassword 写 hash + updatedAt（设置与修改同一个入口）。
-// 0 行受影响（用户不存在）→ ErrNotFound；上层据此回「用户不存在」。
+// SetUserPassword 写 hash + updatedAt（设置与修改同一个入口）。 0 行受影响（用户不存在）→ ErrNotFound；上层据此回「用户不存在」。
 func (d *DB) SetUserPassword(userID, hash string, updatedAt int64) error {
 	res, err := d.Exec(
 		`UPDATE users SET password_hash = ?, password_updated_at = ? WHERE id = ?`,
@@ -175,8 +164,7 @@ func (d *DB) SetUserPassword(userID, hash string, updatedAt int64) error {
 // ClearUserPassword 清空密码（hash 置空、updated_at 归零）。对不存在的用户无副作用
 // （幂等：重复移除不报错，符合「移除密码」的产品语义）。
 //
-// **不带护栏**：调用方必须先自己确认账号还留着别的登录方式，而且那个确认必须与本次清空
-// 在同一个事务里 —— 否则就是 check-then-act。产品路径请用 ClearUserPasswordGuarded。
+// 不带护栏：只做单条 UPDATE，产品路径请用 ClearUserPasswordGuarded。
 func (d *DB) ClearUserPassword(userID string) error {
 	_, err := d.Exec(
 		`UPDATE users SET password_hash = '', password_updated_at = 0 WHERE id = ?`, userID,
@@ -187,10 +175,7 @@ func (d *DB) ClearUserPassword(userID string) error {
 	return nil
 }
 
-// hasPasswordTx 在事务内读「这个账号有没有password」（非空 hash）。
-//
-// 必须走 tx（queryExec）：事务外的读落在池里另一条连接、另一个快照上，
-// 「检查时成立、提交后不成立」的窗口就是 #609 的根因。用户不存在 → ErrNotFound。
+// hasPasswordTx 在事务内读「这个账号有没有password」；必须走 tx，池上的读是另一个快照（txexec.go）。
 func hasPasswordTx(ctx context.Context, ex queryExec, userID string) (bool, error) {
 	var hash string
 	err := ex.queryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, userID).Scan(&hash)
@@ -203,14 +188,8 @@ func hasPasswordTx(ctx context.Context, ex queryExec, userID string) (bool, erro
 	return hash != "", nil
 }
 
-// ClearUserPasswordGuarded 在**一个**写事务里完成「至少还有一个 Passkey → 清空password」。
-//
-// 守卫与清空必须是同一个 BEGIN IMMEDIATE 事务：拆成上位机的
-// ListPasskeysByUser + ClearUserPassword 时，并发的「删最后一个 Passkey」与「移除password」
-// 各自看到对方**变更前**的状态，双双放行 → 账号 0 Passkey + 0 password（#609 A 的镜像路径）。
-//
-// 用户不存在 → 幂等成功（与 ClearUserPassword 同语义，无副作用）。
-// 没有 Passkey → ErrLastAuthMethod，且一行都不改。
+// ClearUserPasswordGuarded 在**一个**写事务里完成「至少还有一个 Passkey → 清空password」（#609 A 的镜像路径）。
+// 用户不存在 → 幂等成功；没有 Passkey → ErrLastAuthMethod，且一行都不改。
 func (d *DB) ClearUserPasswordGuarded(userID string) error {
 	ctx := context.Background()
 	tx, err := d.BeginTx(ctx, nil) // DSN `_txlock=immediate`：写锁在事务起点就拿到
@@ -324,8 +303,7 @@ func (d *DB) GetPasskeyByID(id string) (*Passkey, error) {
 	return &p, nil
 }
 
-// RenamePasskey 重命名凭证（仅改 name，不动 sign_count/transports/backup 等）。
-// 不存在的凭证返回 ErrNotFound，由上层转 404。
+// RenamePasskey 重命名凭证（仅改 name，不动 sign_count/transports/backup 等）。 不存在的凭证返回 ErrNotFound，由上层转 404。
 func (d *DB) RenamePasskey(id string, name string) error {
 	res, err := d.Exec(`UPDATE passkeys SET name = ? WHERE id = ?`, name, id)
 	if err != nil {
@@ -341,8 +319,7 @@ func (d *DB) RenamePasskey(id string, name string) error {
 // DeletePasskey 删除一个凭证。
 // 不存在的凭证返回 ErrNotFound，由上层转 404（也可由上层幂等忽略）。
 //
-// **不带护栏**：删最后一个凭证前必须确认还有password，而那个确认
-// 只有与本次删除同处一个写事务才有效。产品路径请用 DeletePasskeyGuarded。
+// 不带护栏：只做单条 DELETE，产品路径请用 DeletePasskeyGuarded。
 func (d *DB) DeletePasskey(id string) error {
 	res, err := d.Exec(`DELETE FROM passkeys WHERE id = ?`, id)
 	if err != nil {
@@ -355,16 +332,9 @@ func (d *DB) DeletePasskey(id string) error {
 	return nil
 }
 
-// DeletePasskeyGuarded 在**一个**写事务里完成「归属校验 → 最后一种登录方式校验 → 删除」。
-//
-// 为什么不能拆成上位机的 GetPasskey/ListPasskeys/PasswordStatus + DeletePasskey：那些读
-// 走的是池里另一条连接（池 8），两个并发 DELETE 各自看到「还有 2 个」→ 都 200 →
-// 账号 0 Passkey + 0 password（#609 A）。事务化（BEGIN IMMEDIATE）后两个删除串行化，
-// 后一个读得到前一个已提交的结果，于是它看到 `others == 0` 再查password。
-//
-// 不属于该用户的凭证一律 ErrNotFound（调用方转 404，不泄露凭证存在性）。
-// 是最后一个凭证且未设置password → ErrLastAuthMethod，一行都不删。
-// 读password失败同样拒绝（fail-closed：宁可拒删，不可把账号锁死）。
+// DeletePasskeyGuarded 在**一个**写事务里完成「归属校验 → 最后一种登录方式校验 → 删除」（#609 A）。
+// 拆成上位机的读 + DeletePasskey 时，两个并发 DELETE 各自看到「还有 2 个」→ 都 200 → 账号 0 种登录方式。
+// 不属于该用户的凭证 → ErrNotFound；最后一个凭证且未设password（或读不出来）→ ErrLastAuthMethod，一行不删。
 func (d *DB) DeletePasskeyGuarded(passkeyID, userID string) error {
 	ctx := context.Background()
 	tx, err := d.BeginTx(ctx, nil)
@@ -433,12 +403,7 @@ func (d *DB) CreateSession(s *Session) error {
 	return nil
 }
 
-// GetSession 按 ID 查会话。
-//
-// 走语句缓存（#242）：这是每个已登录请求都要打的点，SQL 文本恒定，
-// 复用一个 *sql.Stmt 就不必每次重新 `newStmt`（见 stmt.go 的实测结论：
-// v1.34.5 上 parse 本身仍会发生，收益要等驱动升到 ≥v1.45.0）。
-// 本函数没有 ctx 参数（public 签名不动），用 Background。
+// GetSession 按 ID 查会话（走语句缓存，理由见 stmt.go；签名不带 ctx，用 Background）。
 func (d *DB) GetSession(id string) (*Session, error) {
 	var s Session
 	err := d.cachedQueryRowContext(context.Background(),
@@ -491,8 +456,7 @@ func (d *DB) ListSessionsByUser(userID string) ([]*Session, error) {
 	return out, rows.Err()
 }
 
-// ListAPIKeysByUserPage 是 ListAPIKeysByUser 的 keyset 分页版（#377）：同一排序
-// (created_at DESC, id DESC)。`afterID == ""` 表示第一页。
+// ListAPIKeysByUserPage 是 ListAPIKeysByUser 的 keyset 分页版（#377）：同一排序 (created_at DESC, id DESC)。`afterID == ""` 表示第一页。
 func (d *DB) ListAPIKeysByUserPage(ctx context.Context, userID string, afterAt int64, afterID string, limit int) ([]*APIKey, error) {
 	query := `SELECT id, user_id, name, key_hash, prefix, scopes, enabled, created_at, last_used_at
 		 FROM api_keys WHERE user_id = ?`
@@ -525,13 +489,8 @@ func (d *DB) ListAPIKeysByUserPage(ctx context.Context, userID string, afterAt i
 	return out, rows.Err()
 }
 
-// ListSessionsByUserPage 是会话列表的 keyset 分页版（#377）：排序
-// (created_at DESC, id DESC)，**只含未过期会话**（与 admin.ListAllSessions 同一口径
-// `expires_at > now`）。
-//
-// 为什么过滤放在 SQL 而不是让前端按 expiresAt 自己判：分页之后「本页恰好全过期」
-// 会让客户端拿不到任何可用行却还有 continue，前端得写「跳过整页再拉」的循环；
-// 而且过期行本来就不该出现在「我的登录会话」里。
+// ListSessionsByUserPage 是会话列表的 keyset 分页版（#377）：created_at DESC, id DESC，只含未过期会话。
+// 过滤放在 SQL：分页后「本页恰好全过期」会让客户端拿到空页却还有 continue。
 func (d *DB) ListSessionsByUserPage(ctx context.Context, userID string, afterAt int64, afterID string, limit int) ([]*Session, error) {
 	query := `SELECT id, user_id, device_name, created_at, expires_at, last_seen
 		 FROM sessions WHERE user_id = ? AND expires_at > strftime('%s','now')`
@@ -558,8 +517,7 @@ func (d *DB) ListSessionsByUserPage(ctx context.Context, userID string, afterAt 
 	return out, rows.Err()
 }
 
-// ListPasskeysByUserPage 是 ListPasskeysByUser 的 keyset 分页版（#377）：同一排序
-// (created_at ASC, id ASC)。`afterID == ""` 表示第一页。
+// ListPasskeysByUserPage 是 ListPasskeysByUser 的 keyset 分页版（#377）：同一排序 (created_at ASC, id ASC)。`afterID == ""` 表示第一页。
 func (d *DB) ListPasskeysByUserPage(ctx context.Context, userID string, afterAt int64, afterID string, limit int) ([]*Passkey, error) {
 	query := `SELECT id, user_id, public_key, sign_count, name, transports, backup_eligible, created_at, last_used_at
 		 FROM passkeys WHERE user_id = ?`
@@ -715,10 +673,7 @@ func (d *DB) CreateRecoveryCode(c *RecoveryCode) error {
 	return nil
 }
 
-// CreateRecoveryCodes 一次事务插入整批恢复码：要么全部进库，要么一个都没有。
-//
-// 逐条 CreateRecoveryCode 的写法在中途失败时会留下「不足一批、但明文已经下发给用户」
-// 的半批（#609 B 的收尾）：用户手里有码、库里没有对应行。
+// CreateRecoveryCodes 一次事务插入整批恢复码：要么全部进库，要么一个都没有（不留「明文已下发、库里没行」的半批）。
 func (d *DB) CreateRecoveryCodes(codes []*RecoveryCode) error {
 	ctx := context.Background()
 	tx, err := d.BeginTx(ctx, nil)
@@ -741,13 +696,8 @@ func (d *DB) CreateRecoveryCodes(codes []*RecoveryCode) error {
 	return nil
 }
 
-// ReplaceUnusedRecoveryCodes 在**一个**写事务里「作废该用户全部未用旧码 + 插入新一批」。
-//
-// 这是「重新生成恢复码」的唯一正确形状：拆成 DeleteUnusedRecoveryCodesByUser + CreateRecoveryCodes
-// 时，双击 / 两个标签页的两个请求各自 DELETE 再各自 INSERT（每个码要先跑一次 argon2id，
-// 几十 ms 的窗口必然错开）→ **16 个码同时有效**，而用户只看得到其中一批（#609 B）。
-// BEGIN IMMEDIATE 串行化后，后一个事务的 DELETE 把前一批一起作废，最终只剩最后一批。
-//
+// ReplaceUnusedRecoveryCodes 在**一个**写事务里「作废该用户全部未用旧码 + 插入新一批」（#609 B）。
+// 拆成 Delete + Create 时，双击的两个请求各自 DELETE 再各自 INSERT → 16 个码同时有效，而用户只看得到其中一批。
 // 返回作废的旧码数量。用户不存在 → ErrNotFound（且不插入任何行）。
 func (d *DB) ReplaceUnusedRecoveryCodes(userID string, codes []*RecoveryCode) (int64, error) {
 	ctx := context.Background()
@@ -834,8 +784,7 @@ func (d *DB) ListUnusedRecoveryCodesByPrefix(prefix string) ([]*RecoveryCode, er
 	return out, rows.Err()
 }
 
-// MarkRecoveryCodeUsed 将恢复码标记为已使用（一次性兑换）。
-// 仅当 used_at IS NULL 时更新；返回是否实际作废了一条。
+// MarkRecoveryCodeUsed 将恢复码标记为已使用（一次性兑换）。 仅当 used_at IS NULL 时更新；返回是否实际作废了一条。
 func (d *DB) MarkRecoveryCodeUsed(id string, usedAt int64) (bool, error) {
 	res, err := d.Exec(
 		`UPDATE recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL`,

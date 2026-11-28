@@ -14,10 +14,7 @@ import (
 
 // 密码登录（第二套登录模型，契约 §3）：与 Passkey 并存，不替代它。
 //
-// 不变量：**每个账号至少保留一种登录方式**（≥1 Passkey 或已设置密码）。
-// 删除最后一个 Passkey 与移除密码这两条路径各自守一半，守卫与写入在 store 的
-// **同一个写事务**里完成（store.DeletePasskeyGuarded / store.ClearUserPasswordGuarded）
-// ——拆成「先查后写」时池里两条连接会各自看到对方变更前的状态，两边都放行（#609）。
+// 不变量：**每个账号至少保留一种登录方式**（≥1 Passkey 或已设置密码）；两条路径的判定与写入都在 store 的同一个写事务里（#609）。
 
 const (
 	// PasswordMinLen / PasswordMaxLen 按 **rune** 计（中文密码 8 个汉字即合格）。
@@ -153,9 +150,7 @@ func (s *Service) SetPassword(userID, currentPassword, newPassword string) (*Pas
 // 守卫顺序：用户存在 → 已有密码（未设置即幂等成功）→ 旧密码正确 →
 // **至少还有一个 Passkey**（否则账号就彻底进不去了）→ 清空。
 //
-// 最后一步（守卫 + 清空）必须在同一个写事务里（store.ClearUserPasswordGuarded）：
-// 拆成 ListPasskeysByUser + ClearUserPassword 时，并发的「删最后一个 Passkey」与
-// 本路径各自看到对方变更前的状态，双放松行 → 0 Passkey + 0 password（#609 A 的镜像）。
+// 最后一步（判定 + 清空）在同一个写事务里（store.ClearUserPasswordGuarded），拆成两步时两个请求互相看不见（#609 A 的镜像）。
 func (s *Service) RemovePassword(userID, currentPassword string) error {
 	rec, err := s.db.GetUserPassword(userID)
 	if err != nil {
@@ -177,7 +172,7 @@ func (s *Service) RemovePassword(userID, currentPassword string) error {
 			// 最后一种登录方式：拒绝。前端按 409 展示 ErrLastAuthMethod 的文案。
 			return ErrLastAuthMethod
 		}
-		return err
+		return fmt.Errorf("auth: 移除password失败: %w", err)
 	}
 	slog.Info("password removed",
 		"event", "auth.password.removed",

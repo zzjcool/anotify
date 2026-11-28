@@ -471,13 +471,7 @@ func (h *authHandler) renamePasskey(w http.ResponseWriter, r *http.Request, id s
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// deletePasskey DELETE /v1/auth/passkeys/{id} —— 删除。
-// 越权（删别人的凭证）转 404。删最后一个时的判定见下面的不变量（有密码才允许）。
-//
-// 不变量与删除必须原子：原来的 GetPasskey → ListPasskeys → PasswordStatus → DeletePasskey
-// 是跨池的 check-then-act（池 8），两个并发 DELETE 各自看到「还有 2 个」→ 都 200 →
-// 账号 0 Passkey + 0 password（#609 A）。现在守卫与删除在 store 的同一个
-// BEGIN IMMEDIATE 事务里（store.DeletePasskeyGuarded），第二个请求读到已提交的结果。
+// deletePasskey DELETE /v1/auth/passkeys/{id}：判定与删除在同一个写事务里（#609 A）；越权/不存在都转 404。
 func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodDelete {
 		writeErr(w, 405, "method not allowed")
@@ -496,11 +490,7 @@ func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id s
 		writeErr(w, 404, "凭证不存在")
 		return
 	case errors.Is(err, store.ErrLastAuthMethod):
-		// 不变量：每个账号至少保留一种登录方式（≥1 Passkey **或**已设置密码）。
-		//
-		// 老实现无条件拒绝删最后一个 Passkey，那在只有 Passkey 的年代是对的；
-		// 现在密码也是合法登录方式——"有密码"时删掉最后一个 Passkey 不能把人锁在外面。
-		// 失败方向选 fail-closed：读不到密码状态也拒删（store 侧同理）。
+		// 不变量：每个账号至少留一种登录方式；有密码时删最后一个 Passkey 合法，读不到密码状态也拒删（fail-closed）。
 		slog.Warn("passkey delete blocked: last credential and no password",
 			"event", "auth.passkey.delete_last_blocked",
 			"user_id", uid,
