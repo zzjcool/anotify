@@ -66,7 +66,8 @@ type Options struct {
 	// Results 是系统结果目录（日志 / 托管副本 / meta / GC）。
 	Results *resultstore.Store
 	// Upload 是产物上行客户端（nil = 不上传；测试可注入 fake）。
-	Upload       *upload.Client
+	Upload *upload.Client
+	// EmitEndpoint 是注入任务的 ANOTIFY_EMIT_ENDPOINT。
 	EmitEndpoint string
 	// DecisionBase 是中枢 HTTP 根（ws:// → http://）：决策 URL 由它拼出。
 	DecisionBase string
@@ -74,7 +75,8 @@ type Options struct {
 	WorkRoot string
 	// Clock 是时钟（默认真实时钟；测试注入假时钟推进 20/60/5）。
 	Clock clock.Clock
-	Logf  func(format string, args ...any)
+	// Logf 是诊断日志（可选）。
+	Logf func(format string, args ...any)
 
 	// LeaseTTL / RenewInterval / TermGrace 默认取协议常量（生产不得缩小）。LeaseTTL 只是
 	// **兜底**：正常路径的 deadline 来自中枢给的 expiresAt（见 leaseDeadline）。
@@ -84,6 +86,7 @@ type Options struct {
 	IdleTimeout   time.Duration // 节点默认（anode.yaml idleTimeoutSec）；0 = 关闭。
 }
 
+// EmitBinding 是 emit 网关需要的「当前运行 attempt」视图。
 type EmitBinding struct {
 	TaskID       string
 	Attempt      int
@@ -115,6 +118,7 @@ type slotEntry struct {
 	reaped       bool // 历史回收事实（重启恢复的 unknown 记录 reaped=false）
 }
 
+// slotRecord 是历史回收账本的一条（late cancel/ack 用）。
 type slotRecord struct {
 	taskID  string
 	attempt int
@@ -242,6 +246,7 @@ func (r *Runner) ActiveTasks() map[string]bool {
 	return out
 }
 
+// Draining 报告是否已进入 drain（升级 / 退出）。
 func (r *Runner) Draining() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -337,15 +342,12 @@ func (r *Runner) Recover() error {
 		r.mu.Unlock()
 		r.logf("runner: 重启恢复：task=%s attempt=%d slot=%d 的进程组 %d 仍活着，保持 busy", rec.TaskID, rec.Attempt, *rec.Slot, rec.PGID)
 	}
-	// #707：已回收但回执未送达的旧执行只装回内存等重连补发（不核查进程、不占槽）。
 	if err := r.recoverPendingAcks(); err != nil {
 		r.logf("runner: 恢复待补发 cancel.ack 失败（下次启动再试）：%v", err)
 	}
 	return nil
 }
 
-// recoverPendingAcks 把盘上「欠一条 reaped 回执」的执行装回内存等 SessionUp 补发：不复活旧执行、
-// 不把槽位报成 busy（A3）；历史绑定让迟到的 cancel 也匹配到同一条回执。
 func (r *Runner) recoverPendingAcks() error {
 	records, err := r.opts.Results.PendingAckRecords()
 	if err != nil {
@@ -403,6 +405,7 @@ func (r *Runner) reapRecovered(rec resultstore.Record) {
 	r.sendCancelAck(&protocol.CancelAckFrame{Type: protocol.FrameCancelAck, TaskID: rec.TaskID, Attempt: rec.Attempt, LeaseID: rec.LeaseID, Slot: intPtr(*rec.Slot), ProcessGroupReaped: true})
 }
 
+// HandleDispatch 处理 task.dispatch：只做校验与真实槽位预留，不发 token、不执行。
 func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 	if err := protocol.ValidateDispatch(f); err != nil {
 		r.logf("runner: 忽略不合法的 task.dispatch：%v", err)
@@ -678,7 +681,6 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 			}
 			// Fence authorization synchronously; process reap/ACK remains async.
 			att.stopForCancel(f.Reason, grace)
-			// 回执 goroutine 归 wg 管：否则 Close 返回后它还会写 meta，与结果目录清理相撞（#707）。
 			r.mu.Lock()
 			if r.closed {
 				r.mu.Unlock()
@@ -776,6 +778,8 @@ func (r *Runner) SessionUp() {
 	}
 }
 
+// LookupEmit 按令牌查「当前运行」的 attempt（emit 网关的本地预检）。
+//
 // token 一旦 attempt 终止/取消就移除：迟到的 emit 得 task_not_running（I8）。
 func (r *Runner) LookupEmit(token string) (EmitBinding, bool) {
 	if token == "" {
@@ -833,6 +837,7 @@ func (r *Runner) Drain(ctx context.Context) {
 	}
 }
 
+// Close 等待所有 attempt 收尾（进程组回收）。
 func (r *Runner) Close(ctx context.Context) {
 	r.mu.Lock()
 	if !r.closed {
@@ -848,6 +853,7 @@ func (r *Runner) Close(ctx context.Context) {
 	}
 }
 
+// budgetLocked 返回当前有效总槽数（缩预算后仍保留存量占用记录）。
 func (r *Runner) budgetLocked() (int, protocol.Limits) {
 	total, limits, _ := r.budgetTotalLocked()
 	return total, limits
@@ -869,6 +875,7 @@ func (r *Runner) budgetTotalLocked() (int, protocol.Limits, bool) {
 	return total, limits, true
 }
 
+// ensureSlotLocked 保证槽位记录存在（不缩容、不丢存量）。
 func (r *Runner) ensureSlotLocked(index int) *slotEntry {
 	for len(r.slots) <= index {
 		r.slots = append(r.slots, &slotEntry{index: len(r.slots)})
@@ -1086,6 +1093,7 @@ func (r *Runner) send(frame any) error {
 	return s.Send(frame)
 }
 
+// dropToken 立刻关闭 emit 授权（任务结束 / 取消 / 租约失效）。
 func (r *Runner) dropToken(att *Attempt) {
 	r.mu.Lock()
 	if cur, ok := r.tokens[att.token]; ok && cur == att {
@@ -1107,7 +1115,7 @@ func (r *Runner) sendCancelAck(frame *protocol.CancelAckFrame) {
 	r.markAckSent(frame)
 }
 
-// markAckOwed 在发送前落盘「欠一条 reaped 回执」：只有真产生过回执的执行才置位。
+// markAckOwed 在发送前置位（含离线尝试）：所以补发的真实保证是「至少尝试发过一次」，finishRecord 落 reaped 到 close(done) 之间被强杀则盘上不欠账（毫秒窗口）。
 func (r *Runner) markAckOwed(frame *protocol.CancelAckFrame) {
 	if frame == nil || !frame.ProcessGroupReaped {
 		return // reaped=false 不是可补发的物理事实
@@ -1117,7 +1125,6 @@ func (r *Runner) markAckOwed(frame *protocol.CancelAckFrame) {
 	}
 }
 
-// markAckSent 落盘回执已送达（GC 与重启补发都看它）；写失败最坏只是多补发一条幂等回执。
 func (r *Runner) markAckSent(frame *protocol.CancelAckFrame) {
 	if frame == nil || !frame.ProcessGroupReaped {
 		return // reaped=false 不是可补发的物理事实

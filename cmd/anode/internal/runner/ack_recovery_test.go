@@ -11,7 +11,6 @@ import (
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
-// beginReapedRecord 造一条 cancel 路径的盘上形状：已确认回收 + 欠一条 reaped 回执。
 func beginReapedRecord(t *testing.T, h *harness, taskID, leaseID string, slot, ttl int) *resultstore.Attempt {
 	t.Helper()
 	rec, err := h.results.Begin(resultstore.Record{
@@ -48,7 +47,6 @@ func countCancelAcks(frames []any) int {
 	return n
 }
 
-// #707：重启后补发未送达的 reaped 回执，且不把旧执行重新报成 busy。
 func TestRecoverResendsPersistedAckWithoutOccupyingSlot(t *testing.T) {
 	h := newHarness(t)
 	rec := beginReapedRecord(t, h, "restart-ack", "lease-restart", 0, 60)
@@ -93,7 +91,6 @@ func TestRecoverResendsPersistedAckWithoutOccupyingSlot(t *testing.T) {
 	}
 }
 
-// #707：中枢不可达时回执留在盘上（GC 不许删），恢复后重连补发并落送达标记。
 func TestOfflineAckStaysUndeliveredAndGCProtectedUntilResent(t *testing.T) {
 	h := newHarness(t)
 	beginReapedRecord(t, h, "offline-ack", "lease-offline", 1, 1)
@@ -130,7 +127,6 @@ func TestOfflineAckStaysUndeliveredAndGCProtectedUntilResent(t *testing.T) {
 	}
 }
 
-// #707 现实路径：Drain 确认回收、socket 还活着时发出回执 → 送达标记必须落盘。
 func TestDrainAckPersistsDeliveryMark(t *testing.T) {
 	h := newHarness(t)
 	const taskID, leaseID = "drain-ack", "lease-drain"
@@ -186,7 +182,6 @@ func TestDrainAckPersistsDeliveryMark(t *testing.T) {
 	}
 }
 
-// #707 review 回归：正常成功也写 reaped=true，但它**不欠回执** —— 否则结果目录永不回收、重启还会补发错误帧。
 func TestNormalSuccessOwesNoAck(t *testing.T) {
 	h := newHarness(t)
 	a, digest := h.artifact(func(a *artifact.Artifact) {
@@ -230,7 +225,6 @@ func TestNormalSuccessOwesNoAck(t *testing.T) {
 	}
 }
 
-// #707 review 回归（升级窗口）：Recover 补记 reaped 时还没有 WS 发送器，盘上不许直接写成「已送达」。
 func TestRecoverReapedLegacyRecordStaysUndeliveredOnDisk(t *testing.T) {
 	h := newHarness(t)
 	h.r.SetSender(nil) // 生产顺序：Recover 在 WS 首次连接之前

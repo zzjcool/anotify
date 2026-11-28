@@ -457,6 +457,7 @@ func TestRealCurrentBinaryBadSHAKeepsOldProcessAndFile(t *testing.T) {
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("bad SHA replaced current binary")
 	}
+	// Same old connection remains responsive; no restart/reconnect may be reported.
 	f.write(c, &protocol.LogsRequestFrame{Type: protocol.FrameLogsRequest, TaskID: "none", RequestID: "after-bad"})
 	f.until(c, func(v any) bool { r, ok := v.(*protocol.LogsResponseFrame); return ok && r.RequestID == "after-bad" }, nil)
 	select {
@@ -527,7 +528,6 @@ func waitAckSent(t *testing.T, dataDir string) nodeTaskMeta {
 	}
 }
 
-// #707：中枢不可达时 SIGTERM → 重启 → 中枢恢复后补发 reaped 回执，且旧执行不报 busy。
 func TestRealNodeRestartResendsPersistedReapAck(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "running")
 	script := fmt.Sprintf("#!/bin/sh\n: > '%s'\nexec sleep 60\n", marker)

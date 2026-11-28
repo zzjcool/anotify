@@ -51,6 +51,7 @@ const (
 	ExportRootPrefix = "export-"
 )
 
+// MetaFileName 是 attempt 元数据文件名。
 const MetaFileName = "meta.json"
 
 // LogsDirName / StdoutFileName / StderrFileName 是双流日志布局。
@@ -90,10 +91,8 @@ type Record struct {
 	LeaseID string `json:"leaseId,omitempty"`
 	PGID    int    `json:"pgid,omitempty"`
 	Reaped  bool   `json:"reaped,omitempty"`
-	// AckOwed = 这次执行真的欠中枢一条 reaped 回执（cancel 路径才置位）：Reaped 是物理事实，
-	// 正常成功也会 true 但不欠账，拿它当欠账判据会让结果目录永远删不掉（#707 review）。
+	// AckOwed/AckSent = 欠一条 reaped 回执 / 它是否已送达（cancel 路径才欠）；只许经 Store.MarkAckOwed/MarkAckSent 写：Attempt.writeMeta 整体覆盖会把它冲掉。
 	AckOwed bool `json:"ackOwed,omitempty"`
-	// AckSent = reaped 回执已送达中枢；欠账未送达的记录不许 GC，重启后补发（#707）。
 	AckSent bool `json:"ackSent,omitempty"`
 
 	CreatedAt  time.Time  `json:"createdAt"`
@@ -115,6 +114,7 @@ type Store struct {
 	live   map[string]*LogRecorder
 }
 
+// registerLive 登记一个本进程打开的日志索引写入者。
 func (s *Store) registerLive(key string, r *LogRecorder) {
 	if s == nil || key == "" || r == nil {
 		return
@@ -139,6 +139,7 @@ func (s *Store) unregisterLive(key string, r *LogRecorder) {
 	}
 }
 
+// liveLogRecorder 返回登记在该 logs 目录上的活跃写入者（没有 = nil）。
 func (s *Store) liveLogRecorder(key string) *LogRecorder {
 	if s == nil || key == "" {
 		return nil
@@ -148,6 +149,7 @@ func (s *Store) liveLogRecorder(key string) *LogRecorder {
 	return s.live[key]
 }
 
+// New 构造（目录可尚不存在）。
 func New(root, workRoot string) *Store { return &Store{Root: root, WorkRoot: workRoot} }
 
 // Attempt 是一次 attempt 的结果目录句柄。
@@ -163,8 +165,10 @@ type Attempt struct {
 	openIndexPublished func(*LogRecorder)
 }
 
+// Dir 返回 attempt 结果目录（绝对路径）。
 func (a *Attempt) Dir() string { return a.dir }
 
+// Record 返回当前元数据拷贝。
 func (a *Attempt) Record() Record {
 	out := a.record
 	out.Manifest = append([]Manifest(nil), a.record.Manifest...)
@@ -253,6 +257,7 @@ func (a *Attempt) OpenLogFile(name string) (*os.File, error) {
 	return f, nil
 }
 
+// Finish 写入终态与（可选的）托管 manifest。
 func (a *Attempt) Finish(phase string, manifest []Manifest, finishedAt time.Time) error {
 	a.record.Phase = phase
 	a.record.FinishedAt = finishedAt
@@ -263,6 +268,7 @@ func (a *Attempt) Finish(phase string, manifest []Manifest, finishedAt time.Time
 	return a.writeMeta()
 }
 
+// writeMeta 原子写 meta（0600）。
 func (a *Attempt) writeMeta() error {
 	data, err := json.Marshal(a.record)
 	if err != nil {
@@ -301,33 +307,38 @@ func (a *Attempt) writeMeta() error {
 	return nil
 }
 
+// SetSlot 持久记录本次执行的物理槽位（A3）。
 func (a *Attempt) SetSlot(slot *int) error {
 	a.record.Slot = slot
 	return a.writeMeta()
 }
 
+// SetLeaseID 持久记录本次执行的 leaseId（重启/历史回收用）。
 func (a *Attempt) SetLeaseID(id string) error {
 	a.record.LeaseID = id
 	return a.writeMeta()
 }
 
+// SetPGID 在 spawn 后把进程组 id 写进 meta（重启核查用）。
 func (a *Attempt) SetPGID(pgid int) error {
 	a.record.PGID = pgid
 	return a.writeMeta()
 }
 
+// SetReaped 在 Finish 前记录回收事实（Finish 会一起落盘）。
 func (a *Attempt) SetReaped(reaped bool) { a.record.Reaped = reaped }
 
+// MarkReaped 持久记录「进程组是否已确认回收」。
 func (a *Attempt) MarkReaped(reaped bool) error {
 	a.record.Reaped = reaped
 	return a.writeMeta()
 }
 
-// needsAckDelivery = 欠中枢一条 reaped 回执：真产生过回执（AckOwed）、未送达；缺 slot 构造不出合法回执。
 func needsAckDelivery(rec Record) bool {
 	return rec.AckOwed && rec.Reaped && !rec.AckSent && rec.Slot != nil
 }
 
+// RunningRecords returns records whose task phase is running.
 func (s *Store) RunningRecords() ([]Record, error) {
 	return s.scanRecords(func(rec Record) bool { return rec.Phase == "running" })
 }
@@ -338,8 +349,7 @@ func (s *Store) UnreapedRecords() ([]Record, error) {
 	return s.scanRecords(func(rec Record) bool { return !rec.Reaped })
 }
 
-// PendingAckRecords = 欠一条 reaped 回执且还没送达的记录（重启后按盘上事实补发）。
-// 老版本 meta 没有 AckOwed（零值 = 不欠），所以升级不会重发历史回执，也不需要升级水位。
+// PendingAckRecords 返回欠一条 reaped 回执、还没送达、且带 slot 的记录（重启后按盘上事实补发；老 meta 无 AckOwed = 不欠）。
 func (s *Store) PendingAckRecords() ([]Record, error) {
 	return s.scanRecords(needsAckDelivery)
 }
@@ -389,7 +399,6 @@ func (s *Store) MarkReaped(taskID string, attempt int, reaped bool) error {
 	})
 }
 
-// MarkAckOwed 持久记录「欠一条 reaped 回执」；必须在尝试发送**之前**写（记录不存在返回 nil）。
 func (s *Store) MarkAckOwed(taskID string, attempt int, owed bool) error {
 	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.AckOwed = owed })
 	if errors.Is(err, os.ErrNotExist) {
@@ -398,7 +407,6 @@ func (s *Store) MarkAckOwed(taskID string, attempt int, owed bool) error {
 	return err
 }
 
-// MarkAckSent 持久记录 reaped 回执是否已送达；记录不存在（迟到回执 / 已被 GC）返回 nil。
 func (s *Store) MarkAckSent(taskID string, attempt int, sent bool) error {
 	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.AckSent = sent })
 	if errors.Is(err, os.ErrNotExist) {
@@ -723,7 +731,6 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 			if active[rec.TaskID] {
 				continue
 			}
-			// 已回收但回执未送达：删了 meta 就没依据补发（#707）。
 			if needsAckDelivery(rec) {
 				continue
 			}
@@ -825,6 +832,7 @@ func under(root, target string) bool {
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// TTLFor 返回产物生命周期里钉住的结果保留期（秒）。
 func TTLFor(a *artifact.Artifact) int {
 	if a == nil {
 		return artifact.DefaultResultTTLSec

@@ -266,7 +266,6 @@ func TestSetPGIDAndRunningRecords(t *testing.T) {
 	}
 }
 
-// reapedRecord 造一条已确认回收的终态记录：slot/lease 齐全。
 func reapedRecord(t *testing.T, s *Store, taskID string, slot int, ttl int, createdAt, finishedAt time.Time) *Attempt {
 	t.Helper()
 	att, err := s.Begin(Record{
@@ -283,7 +282,6 @@ func reapedRecord(t *testing.T, s *Store, taskID string, slot int, ttl int, crea
 	return att
 }
 
-// owedRecord 在 reapedRecord 之上落「这次执行欠一条 reaped 回执」（cancel 路径的盘上形状）。
 func owedRecord(t *testing.T, s *Store, taskID string, slot, ttl int, createdAt, finishedAt time.Time) *Attempt {
 	t.Helper()
 	att := reapedRecord(t, s, taskID, slot, ttl, createdAt, finishedAt)
@@ -293,7 +291,6 @@ func owedRecord(t *testing.T, s *Store, taskID string, slot, ttl int, createdAt,
 	return att
 }
 
-// #707：ackOwed / ackSent 必须往返一致，且是 PendingAckRecords 的判据。
 func TestAckOwedRoundTripAndPendingAckRecords(t *testing.T) {
 	s := newStore(t)
 	now := time.Now().UTC()
@@ -333,12 +330,10 @@ func TestAckOwedRoundTripAndPendingAckRecords(t *testing.T) {
 	}
 }
 
-// #707：补发集只认「欠回执 + 已回收 + 未送达 + 有 slot」。
 func TestPendingAckRecordsRequiresOwedReapedSlot(t *testing.T) {
 	s := newStore(t)
 	now := time.Now().UTC()
 
-	// 缺 slot：构造不出合法回执，不进补发集（否则永远不发送也不回收）。
 	slotless, err := s.Begin(Record{TaskID: "slotless", Node: "node-a", Attempt: 1, Capability: "echo",
 		Digest: "sha256:aa", TTL: 60, Phase: "cancelled", LeaseID: "lease-slotless",
 		CreatedAt: now, FinishedAt: now, Manifest: []Manifest{}})
@@ -351,7 +346,6 @@ func TestPendingAckRecordsRequiresOwedReapedSlot(t *testing.T) {
 	if err := s.MarkAckOwed("slotless", 1, true); err != nil {
 		t.Fatal(err)
 	}
-	// 欠回执但进程组还活着：归 Recover 的槽位分支，不按 reaped 补发。
 	unreapedOwed := owedRecord(t, s, "unreaped-owed", 1, 60, now, now)
 	if err := unreapedOwed.MarkReaped(false); err != nil {
 		t.Fatal(err)
@@ -361,7 +355,6 @@ func TestPendingAckRecordsRequiresOwedReapedSlot(t *testing.T) {
 	if err := s.MarkAckSent("owed-sent", 1, true); err != nil {
 		t.Fatal(err)
 	}
-	// 老版本 upgrade 形状（cancelled + reaped，盘上没有 AckOwed）与正常完成：都不欠回执，不许重发。
 	legacy, err := s.Begin(Record{TaskID: "legacy-cancel", Node: "node-a", Attempt: 1, Capability: "echo",
 		Digest: "sha256:aa", TTL: 60, Phase: "cancelled", Slot: &[]int{5}[0], LeaseID: "lease-legacy",
 		CreatedAt: now, FinishedAt: now, Manifest: []Manifest{}})
@@ -390,7 +383,6 @@ func TestPendingAckRecordsRequiresOwedReapedSlot(t *testing.T) {
 	}
 }
 
-// #707 review 回归：正常成功（reaped=true、不欠回执）必须能按 TTL 回收；只有欠回执未送达才受 GC 保护。
 func TestCollectKeepsOwedAckButReclaimsNormalCompletion(t *testing.T) {
 	s := newStore(t)
 	now := time.Now().UTC()
