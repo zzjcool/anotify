@@ -1418,9 +1418,15 @@ func (a *capabilityAPI) deployedState(ctx context.Context, row *store.Capability
 	)
 	nodeState := make(map[string]capabilityNodeState, len(rows))
 	nodeRank := make(map[string]int, len(rows))
+	failedReason := make(map[string]string, len(rows))
 	for _, deployment := range rows {
 		if deployment == nil || deployment.NodeID == "" {
 			continue
+		}
+		if deployment.State == store.DeploymentFailed {
+			if text := nodeStateReason(deployment.Reason); text != "" {
+				failedReason[deployment.NodeID] = text
+			}
 		}
 		state, rank := capabilityNodeMissing, rankMissing
 		if deployment.State == store.DeploymentApplied {
@@ -1436,6 +1442,13 @@ func (a *capabilityAPI) deployedState(ctx context.Context, row *store.Capability
 		nodeRank[deployment.NodeID] = rank
 		nodeState[deployment.NodeID] = capabilityNodeState{
 			Name: a.nodeName(ctx, deployment.NodeID), State: state,
+		}
+	}
+	for nodeID, text := range failedReason {
+		if nodeState[nodeID].State == capabilityNodeMissing {
+			entry := nodeState[nodeID]
+			entry.Reason = text
+			nodeState[nodeID] = entry
 		}
 	}
 	nodes := make([]capabilityNodeState, 0, len(nodeState))
@@ -1529,6 +1542,23 @@ type capabilityCondition struct {
 type capabilityNodeState struct {
 	Name  string `json:"name"`
 	State string `json:"state"`
+	// Reason 只在节点拒收过包体时给出（#722：state=missing 时它才是「为什么」）。
+	Reason string `json:"reason,omitempty"`
+}
+
+// capabilityNodeTooOld 是 nodes[].reason 的短码：节点报 unknown_field 只能是它比中枢旧
+// （不按版本号判，#670；中枢写入期已用同一份严格解析过）。
+const capabilityNodeTooOld = "node_too_old"
+
+func nodeStateReason(deploymentReason string) string {
+	text := strings.TrimSpace(deploymentReason)
+	if text == "" {
+		return ""
+	}
+	if strings.HasPrefix(text, artifact.CodeUnknownField+":") {
+		return capabilityNodeTooOld
+	}
+	return text
 }
 
 // capabilityDeployCandidate 是「这台能力能部署到哪台机器」的一个目标（**部署**判据，

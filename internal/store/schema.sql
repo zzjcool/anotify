@@ -373,7 +373,7 @@ CREATE INDEX IF NOT EXISTS idx_event_deliveries_expiry
 
 -- 任务：一个**逻辑 task 一行**。attempt 只是计数器（lease.grant 生效时 +1）。
 -- phase ∈ pending | running | succeeded | failed | cancelled | abandoned。
--- waiting_reason ∈ waiting_for_slot | retry_backoff | waiting_for_config（只有 pending 有意义）。
+-- waiting_reason ∈ waiting_for_slot | retry_backoff | waiting_for_config | not_deployed | no_eligible_node（只有 pending 有意义，#722）。
 -- lease_id / lease_until / attempt_token_hash 是执行授权事实（token 只存 sha256）。
 -- lease_instance_id 是**这一次 attempt 绑定的物理槽位**（node_instances.id）：换 attempt
 -- 重试时可能同时占着旧 attempt 的槽，释放只能按「node + 这个 attempt 绑的槽」精确释放，

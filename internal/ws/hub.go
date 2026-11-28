@@ -128,6 +128,7 @@ type Hub struct {
 
 	steer      slotSteer       // 「这台节点刚说过这个能力没槽」的调度建议（#681，见 steer.go）
 	dispatched staleDispatches // 刚派出去的候选（#739，见 stale_dispatch.go）
+	blocked    noCandidates    // 派不出去的任务的告警节奏（#722，见 dispatch_blocked.go）
 }
 
 // NewHub 构造 Hub（不启动后台循环；调度由调用方驱动 DispatchOnce 或 RunDispatchLoop）。
@@ -146,13 +147,10 @@ func NewHub(db *store.DB, router *route.Router, opts ...Option) *Hub {
 	return h
 }
 
-// DB 返回底层 store。
 func (h *Hub) DB() *store.DB { return h.db }
 
-// Router 返回共享路由器。
 func (h *Hub) Router() *route.Router { return h.router }
 
-// Now 返回当前秒级时刻。
 func (h *Hub) Now() int64 {
 	if h.now == nil {
 		return store.Now()
@@ -424,12 +422,13 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 		if task.CancelRequestedAt != nil {
 			continue
 		}
-		nodes, _, err := h.db.EligibleNodesForTask(ctx, task)
+		nodes, reasons, err := h.db.EligibleNodesForTask(ctx, task)
 		if err != nil {
 			h.log.Warn("eligible nodes failed", "task_id", task.ID, "err", err)
 			continue
 		}
 		if len(nodes) == 0 {
+			h.noteNoCandidate(ctx, task, reasons, now)
 			continue
 		}
 		free, err := h.db.FreeSlotsByNode(ctx, nodeIDs(nodes))
@@ -506,6 +505,12 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 				continue
 			}
 			h.noteDispatched(task.ID, node.ID, proposal.AssignmentID, proposal.ProposedAttempt, now)
+			if task.WaitingReason != "" {
+				if _, cerr := h.db.SetTaskWaitingReason(ctx, task.ID, ""); cerr != nil {
+					h.log.Warn("clear waiting reason failed", "task_id", task.ID, "err", cerr)
+				}
+				h.blocked.forget(task.ID)
+			}
 			dispatched++
 			break
 		}

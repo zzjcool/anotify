@@ -1426,3 +1426,44 @@ func TestCapabilityResourceYAMLFullSpec(t *testing.T) {
 		t.Fatalf("未登录 GET /yaml 的 Cache-Control = %q, want no-store", got)
 	}
 }
+
+// TestCapabilityStatusNodesReasonForRejectedDeployment 节点拒收包体时 nodes[] 必须说出为什么（#722）。
+func TestCapabilityStatusNodesReasonForRejectedDeployment(t *testing.T) {
+	env := newCapTestEnv(t)
+	env.createCapabilityVersion(t, env.nsA, "rejected-cap", 1, "#!/bin/sh\necho r\n")
+	env.deployNode(t, "node-old", "", nil)
+	env.deployNode(t, "node-broken", "", nil)
+	env.deployNode(t, "node-ok", "", nil)
+
+	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-old")
+	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-broken")
+	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-ok")
+	env.markDeploymentResult(t, env.nsA, "rejected-cap", 1, store.DeploymentFailed,
+		`unknown_field: json: unknown field "concurrency"`, "node-old")
+	env.markDeploymentResult(t, env.nsA, "rejected-cap", 1, store.DeploymentFailed,
+		"artifact_digest_mismatch", "node-broken")
+	env.markDeploymentApplied(t, env.nsA, "rejected-cap", 1, "node-ok")
+
+	status := env.capabilityStatus(t, env.nsA, "rejected-cap")
+	reasons := map[string]string{}
+	for _, item := range capArray(t, status["nodes"], "status.nodes") {
+		node := capObject(t, item, "status.nodes[]")
+		name := capString(t, node, "name")
+		if raw, ok := node["reason"]; ok {
+			text, isString := raw.(string)
+			if !isString {
+				t.Fatalf("status.nodes[] %s 的 reason 不是字符串: %#v", name, raw)
+			}
+			reasons[name] = text
+		}
+	}
+	if got := reasons["node-old"]; got != "node_too_old" {
+		t.Fatalf("老节点拒收 unknown_field 时 reason = %q，want node_too_old（不能只留一句 missing）", got)
+	}
+	if got := reasons["node-broken"]; got != "artifact_digest_mismatch" {
+		t.Fatalf("非字段类拒收要原样给出：reason = %q", got)
+	}
+	if got, ok := reasons["node-ok"]; ok {
+		t.Fatalf("部署成功的节点不该带 reason，得到 %q", got)
+	}
+}

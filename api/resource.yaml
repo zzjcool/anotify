@@ -2764,6 +2764,13 @@ components:
         state:
           type: string
           description: "节点侧该 digest 的部署状态（deployed / pending / offline / …）"
+        reason:
+          type: string
+          description: |
+            "节点侧不可用的可读原因：只在 state=missing 且这台节点**拒收过**包体时给出。
+            节点报的拒收原因是 unknown_field（它不认识某字段）时归一成 `node_too_old` ——
+            中枢写入期用同一份严格解析校验过，所以这只能是节点二进制比中枢旧（#722）；
+            其它拒收原话按节点自述原样给出。"
     CapabilityResolvedNext:
       type: object
       required: [name]
@@ -4716,6 +4723,10 @@ components:
           description: "pending / waiting_for_slot / running / succeeded / failed / cancelled / abandoned"
         waitingReason:
           type: [string, 'null']
+          description: |
+            "pending 的原因（封闭集合）：waiting_for_slot / retry_backoff / waiting_for_config /
+            not_deployed（任务钉住的 digest 没有任何节点持有 applied 副本，含节点拒收包体）/
+            no_eligible_node（没有一个节点满足派发判据）。null = 没有等待事实。"
         nextAttemptAt:
           type: [string, 'null']
           format: date-time

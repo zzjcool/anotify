@@ -55,9 +55,11 @@ func IsTerminalPhase(phase string) bool {
 
 // 等待原因（capability.md §8.3）。等待态不占槽位、不耗租约、不计 attempt，也不进 failed。
 const (
-	WaitingForSlot      = string(protocol.WaitingForSlot)
-	WaitingRetryBackoff = string(protocol.WaitingRetryBackoff)
-	WaitingForConfig    = string(protocol.WaitingForConfig)
+	WaitingForSlot        = string(protocol.WaitingForSlot)
+	WaitingRetryBackoff   = string(protocol.WaitingRetryBackoff)
+	WaitingForConfig      = string(protocol.WaitingForConfig)
+	WaitingNotDeployed    = string(protocol.WaitingNotDeployed)
+	WaitingNoEligibleNode = string(protocol.WaitingNoEligibleNode)
 )
 
 // 任务相关的哨兵错误。
@@ -687,6 +689,31 @@ func (d *DB) ListDispatchableTasks(ctx context.Context, now int64, limit int) ([
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// SetTaskWaitingReason 记录 pending 的等待原因，返回是否真的落盘（调用方据此定告警节奏）。
+// 「没变就不写」是硬要求：派发扫描每 250ms 一轮，稳定态必须写 0 行（#722）；判据写在同一句
+// UPDATE 里（只有 pending 且未请求取消才改），reason 传 "" 即清空。
+func (d *DB) SetTaskWaitingReason(ctx context.Context, taskID, reason string) (bool, error) {
+	if taskID == "" {
+		return false, fmt.Errorf("set waiting reason: taskID required")
+	}
+	if reason != "" && !protocol.WaitingReason(reason).Valid() {
+		return false, fmt.Errorf("set waiting reason: %q 不在封闭集合", reason)
+	}
+	res, err := d.execContext(ctx,
+		`UPDATE tasks SET waiting_reason = ?
+		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL
+		    AND waiting_reason <> ?`,
+		reason, taskID, TaskPending, reason)
+	if err != nil {
+		return false, fmt.Errorf("set waiting reason %s: %w", taskID, err)
+	}
+	n, rerr := res.RowsAffected()
+	if rerr != nil {
+		return false, fmt.Errorf("set waiting reason %s: rows: %w", taskID, rerr)
+	}
+	return n > 0, nil
 }
 
 // AssignTask 记录**派发候选**：这次想派给哪个节点。
