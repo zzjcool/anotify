@@ -162,7 +162,12 @@
     </section>
     <div class="c2-grid"><section class="card card-pad"><div class="card-title">{{t "nodes.v4.artifacts"}}</div><div id="node-deployments"></div></section><section class="card card-pad"><div class="card-title">{{t "nodes.v4.tasks"}}</div><div id="node-tasks"></div></section></div>
     <section class="card card-pad"><div class="card-title">{{t "nodes.v4.slots"}}</div><div id="node-slots"></div></section>
-    <section class="card card-pad"><div class="code-block"><div class="code-head">{{t "nodes.v4.bootstrap_title"}}</div><pre class="code-body nd-code">curl -fsSL https://&lt;your-hub&gt;/install-anode.sh | sh -s -- --name &lt;node&gt; --server https://&lt;your-hub&gt; --token &lt;node-token&gt;</pre></div></section>
+    <!-- 离线才给「重新安装」入口：占位命令没人填得出来，令牌也拿不回来。 -->
+    <section class="card card-pad" id="node-reinstall-card" hidden>
+      <div class="card-title">{{t "nodes.v4.wizard_reinstall_title"}}</div>
+      <p class="c2-note">{{t "nodes.v4.wizard_reinstall_hint"}}</p>
+      <div class="c2-actions"><button id="node-reinstall" class="btn" type="button">{{t "nodes.v4.wizard_reinstall"}}</button></div>
+    </section>
   </div>
 </div></div>
 {{end}}
@@ -547,6 +552,7 @@
   /* ---------- ND-5：顶部事实条 ---------- */
   function renderFacts() {
     $('head-name').textContent = n.name; document.title = n.name + ' · Anotify';
+    $('node-reinstall-card').hidden = n.status.online !== false;
     const facts = $('node-facts'); facts.replaceChildren();
     facts.append(statusBadge());
     facts.append(chip(x('hostname'), n.status.hostname, 'hostname'));
@@ -690,6 +696,7 @@
     catch (e) { msg('node-action-state', errorText(e), true); } finally { $('node-rotate').disabled = false; }
   };
   $('node-token-close').onclick = () => { $('node-token').textContent = ''; $('node-token-result').hidden = true; };
+  $('node-reinstall').onclick = () => { location.href = 'nodes.html?reinstall=' + encodeURIComponent(name); };
   /* #546：后台刷新（切回标签页）—— 非用户主动，所以走守卫；不脏时照旧按服务端事实重建。 */
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && n) refreshVars();
