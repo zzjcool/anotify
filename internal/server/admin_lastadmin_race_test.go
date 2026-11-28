@@ -28,10 +28,11 @@ import (
 
 // adminRaceEnv 是并发用例的环境：文件库（池 8）+ 共用的 mux + 会话管理器。
 type adminRaceEnv struct {
-	t   *testing.T
-	mux http.Handler
-	db  *store.DB
-	sm  *auth.SessionManager
+	t    *testing.T
+	mux  http.Handler
+	db   *store.DB
+	sm   *auth.SessionManager
+	gate chan struct{} // 「已越过会话 + 超管中间件」的到达通知，见 awaitGate
 }
 
 func newAdminRaceEnv(t *testing.T) *adminRaceEnv {
@@ -50,11 +51,31 @@ func newAdminRaceEnv(t *testing.T) *adminRaceEnv {
 		t.Fatalf("new auth svc: %v", err)
 	}
 	adminH := &adminHandler{db: db, svc: svc}
-	adminMW := sm.Middleware(svc.AdminMiddleware(http.HandlerFunc(adminH.ServeHTTP)))
+	// gate 插在「中间件之后、handler 之前」：请求越过会话 + 超管中间件时登记一次。
+	//
+	// 为什么需要它：中间件里的角色/禁用态检查也是**库读**。若放锁前不确认两条请求都
+	// 已越过中间件，先落库的那条会让另一条在中间件就被 403/401——那是顺序执行，
+	// 不是 #597 的「两条都读到写前状态」，断言 200/409 就退化成假红。
+	gate := make(chan struct{}, 8)
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gate <- struct{}{}
+		adminH.ServeHTTP(w, r)
+	})
+	adminMW := sm.Middleware(svc.AdminMiddleware(inner))
 	mux := http.NewServeMux()
 	mux.Handle("/v1/admin", noStore(adminMW))
 	mux.Handle("/v1/admin/", noStore(adminMW))
-	return &adminRaceEnv{t: t, mux: mux, db: db, sm: sm}
+	return &adminRaceEnv{t: t, mux: mux, db: db, sm: sm, gate: gate}
+}
+
+// awaitGate 等一条请求越过中间件（上限 queueLimit，超时判红而不是挂到 go test 总超时）。
+func (e *adminRaceEnv) awaitGate(what string) {
+	e.t.Helper()
+	select {
+	case <-e.gate:
+	case <-time.After(queueLimit):
+		e.t.Fatalf("等 %s 超时（%v）：请求没有越过中间件", what, queueLimit)
+	}
 }
 
 // addAdmin 建一个超管（可带禁用态）并给它一个已登录会话。
@@ -111,14 +132,20 @@ func (e *adminRaceEnv) warm(cookie *http.Cookie) {
 	if code, body := e.do("GET", "/v1/admin", nil, cookie); code != http.StatusOK {
 		e.t.Fatalf("预热会话失败: %d %s", code, body)
 	}
+	<-e.gate // 预热那次请求也越过了中间件，消耗掉它的到达通知
 }
 
 // race 持写锁并发跑两个请求，返回各自的状态码。
 //
-// 持锁的目的不是制造竞争，而是把交错**固定**下来：WAL 下读不被写锁挡住，
-// 两条请求都能穿过 AdminMiddleware（各自读到写前状态），随后两条条件写
-// 在 busy_timeout 里排队等锁，放锁后依次落库。issue 里
-// 「不持锁 50 轮 0 次撞上」正是因为窗口只有几百微秒。
+// 持锁的目的不是「制造竞争」，而是把交错**固定**下来；顺序是构造出来的：
+//
+//  1. 起 f1，等它越过中间件（gate）——中间件的会话/角色检查已经读完、不会再变；
+//  2. 起 f2，等它也越过中间件；
+//  3. 等两条都借出连接（= handler 里的库调用已经开始，写正排在写锁上）；
+//  4. 放锁，两条写在 SQLite 里依次落库。
+//
+// ①②④ 保证「两条都读到写前状态」，③ 保证放锁时它们已经在写路径上。issue 里
+// 「不持锁 50 轮 0 次撞上」正是因为窗口只有几百微秒；这里把窗口换成锁的持有时长。
 func (e *adminRaceEnv) race(f1, f2 func() (int, string)) (int, int) {
 	e.t.Helper()
 	ctx := context.Background()
@@ -133,19 +160,32 @@ func (e *adminRaceEnv) race(f1, f2 func() (int, string)) (int, int) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	base := int(e.db.Stats().InUse) // 上面那条持锁连接已经借出
 	var c1, c2 int
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); c1, _ = f1() }()
+	e.awaitGate("第一条请求越过中间件")
 	go func() { defer wg.Done(); c2, _ = f2() }()
-	// 等两条请求都走到「条件写在等写锁」（远小于 busy_timeout 的 5000ms）
-	time.Sleep(500 * time.Millisecond)
+	e.awaitGate("第二条请求越过中间件")
+	waitUntil(e.t, "两条请求都在写路径上（写锁排队）", func() bool {
+		return int(e.db.Stats().InUse) >= base+2
+	}, queueLimit)
 	if err := tx.Rollback(); err != nil {
 		e.t.Fatalf("release lock: %v", err)
 	}
 	wg.Wait()
 	return c1, c2
 }
+
+// queueLimit 是「等请求进入写锁排队」的轮询上限，**不是**「等一会儿」。
+//
+// 判据用的是 db.Stats().InUse：驱动在 SQLite 的 busy handler 里等写锁时，语句还没开始
+// 执行但连接已经借出。所以 InUse 达标 = 请求已经越过中间件、正排在写锁上。
+// issue 里的复现用 time.Sleep(500ms) 表达同一件事，但裸 sleep 在慢机器上要么假绿
+// 要么假红，而且测试纪律棘轮（scripts/check-test-discipline.mjs 的 go/time.Sleep）
+// 不允许新增。上限必须远小于 DSN 的 busy_timeout(5000ms)，否则写自己先报锁超时。
+const queueLimit = 2 * time.Second
 
 // assertOneAcceptedOneRejected 断言「恰好一条 200、一条 409」。
 func assertOneAcceptedOneRejected(t *testing.T, what string, a, b int) {

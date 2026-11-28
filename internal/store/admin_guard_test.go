@@ -234,10 +234,16 @@ func TestGuardedDisabledChange_ConcurrentDisableHeldWriteLock(t *testing.T) {
 	}
 }
 
-// concurrentHeldLock 在**持住写锁**的前提下并发跑 f1/f2，返回各自的错误。
+// concurrentHeldLock 在**持住写锁**的前提下跑 f1/f2，返回各自的错误。
 //
-// 两条写都先启动、再放锁：读锁之外的守卫读发生在写前，交错的顺序由锁决定而不是
-// 调度器（issue 里「不持锁 50 轮 0 次撞上」的那条观测）。
+// 交错是**按顺序摆出来的**，不靠调度器运气（issue 里「不持锁 50 轮 0 次撞上」那条观测）：
+//
+//  1. 先起 f1，等它借出连接 —— 也就是它已经越过「读前状态」那一步，写正排在写锁上；
+//  2. 再起 f2 —— 此时 f1 的写仍被锁挡着、没有落库，f2 读到的必然是**写前**状态；
+//  3. 等 f2 也借出连接，两条写都在写锁上排队，放锁后依次落库。
+//
+// 为什么必须先起 f1：若两条同时起，f1 完全可能在 f2 读之前就把写做完 —— 那就是
+// 顺序执行，旧实现（check-then-act）也会给出「一条成功一条被拒」，用例就失去了牙。
 func concurrentHeldLock(t *testing.T, db *DB, f1, f2 func() error) [2]error {
 	t.Helper()
 	ctx := context.Background()
@@ -252,16 +258,48 @@ func concurrentHeldLock(t *testing.T, db *DB, f1, f2 func() error) [2]error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	base := int(db.Stats().InUse) // 上面那条持锁连接已经借出
 	var errs [2]error
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); errs[0] = f1() }()
+	waitConnInUse(t, db, base+1, "f1 进入写锁排队")
 	go func() { defer wg.Done(); errs[1] = f2() }()
-	// 等两条写都在写锁上排队（busy_timeout 是 5000ms，这里远小于它）
-	time.Sleep(500 * time.Millisecond)
+	waitConnInUse(t, db, base+2, "f2 也进入写锁排队")
 	if err := tx.Rollback(); err != nil {
 		t.Fatalf("release lock: %v", err)
 	}
 	wg.Wait()
 	return errs
+}
+
+// waitConnInUse 等到「同时借出的连接数 ≥ n」，超过上限就判红 —— 等的是**条件**，
+// 不是「睡一会儿再看」。
+//
+// 为什么这个信号是确定的：驱动在 SQLite 的 busy handler 里等写锁时，语句还没开始
+// 执行，但连接已经借出（db.Stats().InUse 数得到）。所以 InUse 达标 = 这些写都已经
+// 越过「读前状态」、正排队等写锁；此时放锁，它们必然依次落库（SQLite 单写者），
+// 交错由锁决定而不是调度器。
+//
+// 为什么不是 time.Sleep：测试纪律棘轮（scripts/check-test-discipline.mjs 的
+// go/time.Sleep ≤ 37）禁止新增裸 sleep，而裸 sleep 在慢机器上要么假绿要么假红。
+// 这里的 limit 只是轮询上限，必须远小于 DSN 的 busy_timeout(5000ms)——否则还没等
+// 到条件，被挡住的写自己就先报 database is locked 了。
+func waitConnInUse(t *testing.T, db *DB, n int, what string) {
+	t.Helper()
+	const limit = 2 * time.Second
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	expire := time.After(limit)
+	for {
+		if inUse := int(db.Stats().InUse); inUse >= n {
+			return
+		}
+		select {
+		case <-expire:
+			t.Fatalf("等 %s 超时（%v）：同时借出的连接只有 %d 个（要 %d 个）",
+				what, limit, db.Stats().InUse, n)
+		case <-tick.C:
+		}
+	}
 }
