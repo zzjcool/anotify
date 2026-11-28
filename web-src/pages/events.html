@@ -207,9 +207,9 @@
     }
   }
   @media (min-width: 900px) {
-    /* 宽屏一行排满：4 个控件等分，右侧不留大片空白 */
+    /* 宽屏一行排满：#573 删掉「命名空间」下拉后剩 3 个控件等分（源 / Trace / 每页数量），右侧不留大片空白 */
     .ev-filters {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
   }
 
@@ -249,6 +249,15 @@
     justify-content: space-between;
     gap: 12px;
   }
+
+  .ev-scope-line {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--muted); /* 只读范围行（#573）：上下文而非控件，改范围去侧栏 */
+  }
+  .ev-scope-line:empty {
+    display: none;
+  }
 </style>
 {{end}}
 {{define "content"}}
@@ -258,6 +267,7 @@
       <div>
         <h2 class="page-title font-display">{{t "events.title"}}</h2>
         <p class="page-sub">{{t "events.v4.dedup"}}</p>
+        <p class="ev-scope-line" id="ev-scope-line"></p><!-- #573：范围全站只剩侧栏一个控件；这一行只**只读**写出数据取自哪个 ns（与 requestPath 同一个读数） -->
       </div>
       <button id="ev-refresh" class="btn btn-ghost" type="button">{{t "events.v4.refresh"}}</button>
     </div>
@@ -293,10 +303,6 @@
         </svg>
       </button>
       <div id="ev-filters-fields" class="ev-filters-fields">
-        <div class="field">
-          <label class="field-label" for="ev-namespace">{{t "events.v4.namespace"}}</label>
-          <select id="ev-namespace" class="select"></select>
-        </div>
         <div class="field">
           <label class="field-label" for="ev-source">{{t "events.v4.source"}}</label>
           <input id="ev-source" class="input" autocomplete="off" />
@@ -344,9 +350,7 @@
   (function () {
     "use strict";
     const A = window.Anotify;
-    const { el, api, ready, readScope, saveScope, model, t, copyText, loadErrorNode, pruneReason } = A;
-    const query = new URLSearchParams(location.search);
-    if (query.get("namespace")) saveScope({ namespace: query.get("namespace") });
+    const { el, api, ready, readScope, model, t, copyText, loadErrorNode, pruneReason } = A;
     A.mountLayout({ active: "events", title: t("events.title") });
     const node = id => document.getElementById(id);
     const list = node("ev-list");
@@ -574,10 +578,15 @@
       applyFiltersCollapse(!open, true);
     });
     applyFiltersCollapse(readFiltersOpen(), false);
-    node("ev-namespace").addEventListener("change", () => {
-      saveScope({ namespace: node("ev-namespace").value });
-      reset();
-    });
+    function paintScopeLine() { // #573：本页不改范围，只写**实际生效的范围**（与 requestPath 同一读数），范围在别处变 ⇒ 整页重来
+      const line = node("ev-scope-line");
+      if (!line) return;
+      const ns = readScope().namespace || "";
+      line.textContent = t(
+        "events.v4.scope_line",
+        "范围：{ns} · 在左侧切换",
+      ).replace("{ns}", ns || "—");
+    }
     /* 其余三个控件：change 即生效（select 选完就查，输入框是回车/失焦后查）。 */
     for (const id of ["ev-source", "ev-trace", "ev-limit"]) {
       node(id).addEventListener("change", () => reset());
@@ -588,12 +597,7 @@
     async function start() {
       try {
         await ready();
-        const doc = await api("/v1/namespaces");
-        if (!Array.isArray(doc.items)) throw new Error("malformed NamespaceList");
-        node("ev-namespace").replaceChildren(...doc.items.map(resource => el("option", {
-          value: resource.metadata.name, text: resource.metadata.name,
-        })));
-        node("ev-namespace").value = readScope().namespace;
+        paintScopeLine();
         await reset();
       } catch (error) {
         list.removeAttribute("aria-busy");

@@ -291,6 +291,9 @@ scope:
   deployment_wide: "Deployment-wide"
   all_namespaces: "All namespaces"
   all_sub: "Summed over every namespace"
+  deployment_scope: "Deployment-wide"
+  no_namespace_here: "This page isn't scoped to a namespace"
+  healed: "The namespace you were in was deleted; switched to {ns}"
   deployment_wide_hint: "This page is the same across the whole deployment — it does not change with the namespace"
 graph:
   zoom_in: Zoom in
@@ -1082,7 +1085,7 @@ events:
   v4:
     dedup: "Delivery ID deduplicates within the 30-day retention window; acceptance does not guarantee downstream success."
     refresh: "Refresh"
-    namespace: "Namespace"
+    scope_line: "Scope: {ns} · change it in the sidebar"
     source: "Involved object / source"
     limit: "Page size"
     filters: "Filters"
@@ -1643,6 +1646,8 @@ nodes:
     tasks: 'Recent tasks in the current namespace'
     tasks_all: 'Show all {n}'
     artifacts: "Reported capability deployments"
+    deployments_ns: "{ns}: deployments reported by this node"
+    tasks_ns: "{ns}: tasks that ran on this node"
     batch_hint: "Edit configurations individually. The batch API is atomic per node and permits partial success."
 
     node_subtitle: 'This node: connection state, running capabilities and config'
