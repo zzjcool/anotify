@@ -478,6 +478,7 @@ type nodeTaskMeta struct {
 	LeaseID  string `json:"leaseId"`
 	Phase    string `json:"phase"`
 	Reaped   bool   `json:"reaped"`
+	AckOwed  bool   `json:"ackOwed"`
 	AckSent  bool   `json:"ackSent"`
 	Finished string `json:"finishedAt"`
 }
@@ -554,8 +555,8 @@ func TestRealNodeRestartResendsPersistedReapAck(t *testing.T) {
 		t.Fatalf("节点没有优雅退出：%v", err)
 	}
 	metaPath, rec := findNodeTaskMeta(t, f.data)
-	if !rec.Reaped || rec.AckSent || rec.Slot == nil || *rec.Slot != 0 || rec.LeaseID != "lease-1" {
-		t.Fatalf("退出后的 meta 必须是「已回收、回执未送达」：%s → %+v", metaPath, rec)
+	if !rec.Reaped || !rec.AckOwed || rec.AckSent || rec.Slot == nil || *rec.Slot != 0 || rec.LeaseID != "lease-1" {
+		t.Fatalf("退出后的 meta 必须是「已回收、欠一条回执、未送达」：%s → %+v", metaPath, rec)
 	}
 
 	f.setHubDown(false)

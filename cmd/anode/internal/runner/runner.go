@@ -344,14 +344,10 @@ func (r *Runner) Recover() error {
 	return nil
 }
 
-// recoverPendingAcks 把未送达的 reaped 事实装回内存等 SessionUp 补发：不复活旧执行、
+// recoverPendingAcks 把盘上「欠一条 reaped 回执」的执行装回内存等 SessionUp 补发：不复活旧执行、
 // 不把槽位报成 busy（A3）；历史绑定让迟到的 cancel 也匹配到同一条回执。
 func (r *Runner) recoverPendingAcks() error {
-	watermark, err := r.opts.Results.EnsureAckWatermark(r.clk.Now())
-	if err != nil {
-		return err
-	}
-	records, err := r.opts.Results.PendingAckRecords(watermark)
+	records, err := r.opts.Results.PendingAckRecords()
 	if err != nil {
 		return err
 	}
@@ -407,7 +403,6 @@ func (r *Runner) reapRecovered(rec resultstore.Record) {
 	r.sendCancelAck(&protocol.CancelAckFrame{Type: protocol.FrameCancelAck, TaskID: rec.TaskID, Attempt: rec.Attempt, LeaseID: rec.LeaseID, Slot: intPtr(*rec.Slot), ProcessGroupReaped: true})
 }
 
-// HandleDispatch 处理 task.dispatch：只做校验与真实槽位预留，不发 token、不执行。
 func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 	if err := protocol.ValidateDispatch(f); err != nil {
 		r.logf("runner: 忽略不合法的 task.dispatch：%v", err)
@@ -683,7 +678,16 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 			}
 			// Fence authorization synchronously; process reap/ACK remains async.
 			att.stopForCancel(f.Reason, grace)
+			// 回执 goroutine 归 wg 管：否则 Close 返回后它还会写 meta，与结果目录清理相撞（#707）。
+			r.mu.Lock()
+			if r.closed {
+				r.mu.Unlock()
+				return
+			}
+			r.wg.Add(1)
+			r.mu.Unlock()
 			go func() {
+				defer r.wg.Done()
 				<-att.done
 				r.sendCancelAck(&protocol.CancelAckFrame{
 					Type: protocol.FrameCancelAck, TaskID: att.taskID, Attempt: att.attempt,
@@ -772,8 +776,6 @@ func (r *Runner) SessionUp() {
 	}
 }
 
-// LookupEmit 按令牌查「当前运行」的 attempt（emit 网关的本地预检）。
-//
 // token 一旦 attempt 终止/取消就移除：迟到的 emit 得 task_not_running（I8）。
 func (r *Runner) LookupEmit(token string) (EmitBinding, bool) {
 	if token == "" {
@@ -831,7 +833,6 @@ func (r *Runner) Drain(ctx context.Context) {
 	}
 }
 
-// Close 等待所有 attempt 收尾（进程组回收）。
 func (r *Runner) Close(ctx context.Context) {
 	r.mu.Lock()
 	if !r.closed {
@@ -1095,6 +1096,7 @@ func (r *Runner) dropToken(att *Attempt) {
 
 // sendCancelAck 发送取消回执；离线时保留事实（重连只重发，不重新收进程）。
 func (r *Runner) sendCancelAck(frame *protocol.CancelAckFrame) {
+	r.markAckOwed(frame)
 	if err := r.send(frame); err != nil {
 		r.mu.Lock()
 		r.pendingCxl[resultKey(frame.TaskID, frame.Attempt)] = frame
@@ -1103,6 +1105,16 @@ func (r *Runner) sendCancelAck(frame *protocol.CancelAckFrame) {
 		return
 	}
 	r.markAckSent(frame)
+}
+
+// markAckOwed 在发送前落盘「欠一条 reaped 回执」：只有真产生过回执的执行才置位。
+func (r *Runner) markAckOwed(frame *protocol.CancelAckFrame) {
+	if frame == nil || !frame.ProcessGroupReaped {
+		return // reaped=false 不是可补发的物理事实
+	}
+	if err := r.opts.Results.MarkAckOwed(frame.TaskID, frame.Attempt, true); err != nil {
+		r.logf("runner: task=%s attempt=%d 记录 cancel.ack 欠账失败：%v", frame.TaskID, frame.Attempt, err)
+	}
 }
 
 // markAckSent 落盘回执已送达（GC 与重启补发都看它）；写失败最坏只是多补发一条幂等回执。
@@ -1182,7 +1194,6 @@ func (r *Runner) sendResultFrame(p *pendingResult, generation uint64) error {
 	return err
 }
 
-// pendingResultCount 是测试/诊断用的待确认结果数。
 func (r *Runner) pendingResultCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -266,7 +266,7 @@ func TestSetPGIDAndRunningRecords(t *testing.T) {
 	}
 }
 
-// reapedRecord 造一条已确认回收的终态记录：slot/lease 齐全，回执未送达。
+// reapedRecord 造一条已确认回收的终态记录：slot/lease 齐全。
 func reapedRecord(t *testing.T, s *Store, taskID string, slot int, ttl int, createdAt, finishedAt time.Time) *Attempt {
 	t.Helper()
 	att, err := s.Begin(Record{
@@ -283,17 +283,27 @@ func reapedRecord(t *testing.T, s *Store, taskID string, slot int, ttl int, crea
 	return att
 }
 
-// #707：ackSent 必须往返一致，且是 PendingAckRecords 的唯一送达判据。
-func TestAckSentRoundTripAndPendingAckRecords(t *testing.T) {
-	s := newStore(t)
-	watermark := time.Now().UTC()
-	reapedRecord(t, s, "t1", 0, 60, watermark, watermark.Add(time.Minute))
-
-	pending, err := s.PendingAckRecords(watermark) // 已回收未送达应在补发集里
-	if err != nil || len(pending) != 1 {
-		t.Fatalf("已回收未送达应在补发集里：%+v err=%v", pending, err)
+// owedRecord 在 reapedRecord 之上落「这次执行欠一条 reaped 回执」（cancel 路径的盘上形状）。
+func owedRecord(t *testing.T, s *Store, taskID string, slot, ttl int, createdAt, finishedAt time.Time) *Attempt {
+	t.Helper()
+	att := reapedRecord(t, s, taskID, slot, ttl, createdAt, finishedAt)
+	if err := s.MarkAckOwed(taskID, 1, true); err != nil {
+		t.Fatalf("MarkAckOwed(%s): %v", taskID, err)
 	}
-	if got := pending[0]; got.AckSent || !got.Reaped || got.Slot == nil || *got.Slot != 0 || got.LeaseID != "lease-t1" {
+	return att
+}
+
+// #707：ackOwed / ackSent 必须往返一致，且是 PendingAckRecords 的判据。
+func TestAckOwedRoundTripAndPendingAckRecords(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+	owedRecord(t, s, "t1", 0, 60, now, now)
+
+	pending, err := s.PendingAckRecords() // 欠回执且未送达应在补发集里
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("欠回执且未送达应在补发集里：%+v err=%v", pending, err)
+	}
+	if got := pending[0]; !got.AckOwed || got.AckSent || !got.Reaped || got.Slot == nil || *got.Slot != 0 || got.LeaseID != "lease-t1" {
 		t.Fatalf("补发记录的事实不全：%+v", got)
 	}
 
@@ -301,133 +311,125 @@ func TestAckSentRoundTripAndPendingAckRecords(t *testing.T) {
 		t.Fatalf("MarkAckSent: %v", err)
 	}
 	reopened := New(s.Root, s.WorkRoot) // 往返一致性：重开 store 读回刚写的标记
-	if pending, err := reopened.PendingAckRecords(watermark); err != nil || len(pending) != 0 {
+	if pending, err := reopened.PendingAckRecords(); err != nil || len(pending) != 0 {
 		t.Fatalf("送达后不能再补发：%+v err=%v", pending, err)
 	}
 	records, err := reopened.scanRecords(func(Record) bool { return true })
-	if err != nil || len(records) != 1 || !records[0].AckSent {
-		t.Fatalf("ackSent 没有落盘：%+v err=%v", records, err)
+	if err != nil || len(records) != 1 || !records[0].AckSent || !records[0].AckOwed {
+		t.Fatalf("ackOwed/ackSent 没有落盘：%+v err=%v", records, err)
 	}
 	if err := reopened.MarkAckSent("t1", 1, false); err != nil {
 		t.Fatalf("MarkAckSent(false): %v", err)
 	}
 	records, _ = reopened.scanRecords(func(Record) bool { return true })
-	if len(records) != 1 || records[0].AckSent {
+	if len(records) != 1 || records[0].AckSent || !records[0].AckOwed {
 		t.Fatalf("ackSent=false 也要往返：%+v", records)
 	}
-	if err := reopened.MarkAckSent("no-such-task", 1, true); err != nil { // 缺记录不是错误
+	if err := reopened.MarkAckOwed("no-such-task", 1, true); err != nil { // 缺记录不是错误
+		t.Fatalf("MarkAckOwed 缺记录应静默忽略：%v", err)
+	}
+	if err := reopened.MarkAckSent("no-such-task", 1, true); err != nil {
 		t.Fatalf("MarkAckSent 缺记录应静默忽略：%v", err)
 	}
 }
 
-// #707：补发集只认「已回收 + 未送达 + 有 slot + 不早于升级水位」。
-func TestPendingAckRecordsRequiresSlotAndWatermark(t *testing.T) {
+// #707：补发集只认「欠回执 + 已回收 + 未送达 + 有 slot」。
+func TestPendingAckRecordsRequiresOwedReapedSlot(t *testing.T) {
 	s := newStore(t)
-	watermark := time.Now().UTC()
-	after, before := watermark.Add(time.Minute), watermark.Add(-time.Minute)
+	now := time.Now().UTC()
 
 	// 缺 slot：构造不出合法回执，不进补发集（否则永远不发送也不回收）。
 	slotless, err := s.Begin(Record{TaskID: "slotless", Node: "node-a", Attempt: 1, Capability: "echo",
 		Digest: "sha256:aa", TTL: 60, Phase: "cancelled", LeaseID: "lease-slotless",
-		CreatedAt: before, FinishedAt: after, Manifest: []Manifest{}})
+		CreatedAt: now, FinishedAt: now, Manifest: []Manifest{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := slotless.MarkReaped(true); err != nil {
 		t.Fatal(err)
 	}
-	reapedRecord(t, s, "before-watermark", 0, 60, before, before)
-	reapedRecord(t, s, "after-watermark", 1, 60, after, after)
-	reapedRecord(t, s, "already-sent", 2, 60, after, after)
-	if err := s.MarkAckSent("already-sent", 1, true); err != nil {
+	if err := s.MarkAckOwed("slotless", 1, true); err != nil {
 		t.Fatal(err)
 	}
-	// 未回收（进程组还在）归 Recover 的槽位分支。
-	if _, err := s.Begin(Record{TaskID: "unreaped", Node: "node-a", Attempt: 1, Capability: "echo",
-		Digest: "sha256:aa", TTL: 60, Phase: "failed", Slot: &[]int{3}[0], LeaseID: "lease-unreaped",
-		CreatedAt: after, FinishedAt: after, Manifest: []Manifest{}}); err != nil {
+	// 欠回执但进程组还活着：归 Recover 的槽位分支，不按 reaped 补发。
+	unreapedOwed := owedRecord(t, s, "unreaped-owed", 1, 60, now, now)
+	if err := unreapedOwed.MarkReaped(false); err != nil {
+		t.Fatal(err)
+	}
+	owedRecord(t, s, "owed", 2, 60, now, now)
+	owedRecord(t, s, "owed-sent", 3, 60, now, now)
+	if err := s.MarkAckSent("owed-sent", 1, true); err != nil {
+		t.Fatal(err)
+	}
+	// 老版本 upgrade 形状（cancelled + reaped，盘上没有 AckOwed）与正常完成：都不欠回执，不许重发。
+	legacy, err := s.Begin(Record{TaskID: "legacy-cancel", Node: "node-a", Attempt: 1, Capability: "echo",
+		Digest: "sha256:aa", TTL: 60, Phase: "cancelled", Slot: &[]int{5}[0], LeaseID: "lease-legacy",
+		CreatedAt: now, FinishedAt: now, Manifest: []Manifest{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.MarkReaped(true); err != nil {
+		t.Fatal(err)
+	}
+	normal, err := s.Begin(Record{TaskID: "normal", Node: "node-a", Attempt: 1, Capability: "echo",
+		Digest: "sha256:aa", TTL: 60, Phase: "succeeded", Slot: &[]int{4}[0], LeaseID: "lease-normal",
+		CreatedAt: now, FinishedAt: now, Manifest: []Manifest{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := normal.MarkReaped(true); err != nil {
 		t.Fatal(err)
 	}
 
-	pending, err := s.PendingAckRecords(watermark)
+	pending, err := s.PendingAckRecords()
 	if err != nil {
 		t.Fatalf("PendingAckRecords: %v", err)
 	}
-	if len(pending) != 1 || pending[0].TaskID != "after-watermark" {
-		t.Fatalf("补发集只应有 after-watermark：%+v", pending)
+	if len(pending) != 1 || pending[0].TaskID != "owed" {
+		t.Fatalf("补发集只应有 owed：%+v", pending)
 	}
 }
 
-// #707：回执没送达前 GC 不许删掉这条 meta（删了就再也没依据补发）。
-func TestCollectKeepsRecordsWhoseAckIsUndelivered(t *testing.T) {
+// #707 review 回归：正常成功（reaped=true、不欠回执）必须能按 TTL 回收；只有欠回执未送达才受 GC 保护。
+func TestCollectKeepsOwedAckButReclaimsNormalCompletion(t *testing.T) {
 	s := newStore(t)
 	now := time.Now().UTC()
-	att := reapedRecord(t, s, "pending-ack", 0, 1, now.Add(-48*time.Hour), now.Add(-47*time.Hour))
+	owed := owedRecord(t, s, "owed-ack", 0, 1, now.Add(-48*time.Hour), now.Add(-47*time.Hour))
+	normal, err := s.Begin(Record{TaskID: "normal-success", Node: "node-a", Attempt: 1, Capability: "echo",
+		Digest: "sha256:aa", TTL: 1, Phase: "succeeded", Slot: &[]int{1}[0], LeaseID: "lease-normal",
+		CreatedAt: now.Add(-48 * time.Hour), FinishedAt: now.Add(-47 * time.Hour), Manifest: []Manifest{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := normal.MarkReaped(true); err != nil { // 正常成功的终态也会写 reaped=true
+		t.Fatal(err)
+	}
 
 	removed, errs := s.Collect(now, map[string]bool{})
 	for _, err := range errs {
 		t.Fatalf("Collect: %v", err)
 	}
-	if len(removed) != 0 {
-		t.Fatalf("回执未送达的过期记录不能被删：%+v", removed)
+	if len(removed) != 1 || removed[0] != normal.Dir() {
+		t.Fatalf("只有不欠回执的正常完成该被回收：%+v", removed)
 	}
-	if _, err := os.Stat(att.Dir()); err != nil {
+	if _, err := os.Stat(normal.Dir()); !os.IsNotExist(err) {
+		t.Fatalf("正常完成的过期档案应被删除：%v", err)
+	}
+	if _, err := os.Stat(owed.Dir()); err != nil {
 		t.Fatalf("待补发的 attempt 目录必须还在：%v", err)
 	}
 
-	if err := s.MarkAckSent("pending-ack", 1, true); err != nil {
+	if err := s.MarkAckSent("owed-ack", 1, true); err != nil {
 		t.Fatal(err)
 	}
 	removed, errs = s.Collect(now, map[string]bool{})
 	for _, err := range errs {
 		t.Fatalf("Collect: %v", err)
 	}
-	if len(removed) != 1 {
+	if len(removed) != 1 || removed[0] != owed.Dir() {
 		t.Fatalf("送达后应按 TTL 正常回收：%+v", removed)
 	}
-	if _, err := os.Stat(att.Dir()); !os.IsNotExist(err) {
+	if _, err := os.Stat(owed.Dir()); !os.IsNotExist(err) {
 		t.Fatalf("送达且过期的档案应被删除：%v", err)
-	}
-}
-
-// #707：水位只写一次，且首次写之前封死老版本的零值（否则升级会重发全部历史回执）。
-func TestEnsureAckWatermarkSealsLegacyAcksOnce(t *testing.T) {
-	s := newStore(t)
-	now := time.Now().UTC()
-	legacy := reapedRecord(t, s, "legacy", 0, 60, now.Add(-72*time.Hour), now.Add(-71*time.Hour))
-
-	if pending, err := s.PendingAckRecords(time.Time{}); err != nil || len(pending) != 1 {
-		t.Fatalf("水位之前的历史记录确实满足 reaped && !ackSent：%+v err=%v", pending, err)
-	}
-
-	watermark, err := s.EnsureAckWatermark(now)
-	if err != nil {
-		t.Fatalf("EnsureAckWatermark: %v", err)
-	}
-	if !watermark.Equal(now.UTC()) {
-		t.Fatalf("首次水位应是当前时间：%v != %v", watermark, now)
-	}
-	records, err := s.scanRecords(func(rec Record) bool { return rec.TaskID == "legacy" })
-	if err != nil || len(records) != 1 || !records[0].AckSent {
-		t.Fatalf("老记录必须被封存成已送达：%+v err=%v", records, err)
-	}
-	if pending, err := s.PendingAckRecords(watermark); err != nil || len(pending) != 0 {
-		t.Fatalf("升级不能重发历史回执：%+v err=%v", pending, err)
-	}
-	if _, errs := s.Collect(now.Add(48*time.Hour), map[string]bool{}); len(errs) != 0 {
-		t.Fatalf("Collect: %v", errs)
-	}
-	if _, err := os.Stat(legacy.Dir()); !os.IsNotExist(err) {
-		t.Fatalf("封存后的历史记录应能正常回收：%v", err)
-	}
-
-	later := now.Add(24 * time.Hour) // 水位只写一次：用新时间调用仍拿回第一次的
-	if again, err := s.EnsureAckWatermark(later); err != nil || !again.Equal(watermark) {
-		t.Fatalf("水位必须幂等且不前进：%v err=%v", again, err)
-	}
-	reapedRecord(t, s, "fresh", 1, 60, later, later.Add(time.Second)) // 水位后的新记录照常补发
-	pending, err := s.PendingAckRecords(watermark)
-	if err != nil || len(pending) != 1 || pending[0].TaskID != "fresh" {
-		t.Fatalf("水位后的新记录必须能补发：%+v err=%v", pending, err)
 	}
 }
