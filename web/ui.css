@@ -232,6 +232,32 @@ body {
 .scope-trigger[aria-expanded="true"] .scope-chevron {
 	transform: rotate(180deg);
 }
+.scope-trigger--static,
+.scope-trigger--static:hover {
+	background: transparent;
+	border-color: transparent;
+	cursor: default; /* 集群级页面（#573）：静态徽标 —— 无菜单/无可点态/无 hover，免得像是能切范围 */
+}
+.scope-trigger--static .scope-ns {
+	color: var(--muted);
+}
+.scope-block--static {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+.scope-block--static .scope-group-btn {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 6px;
+}
+.scope-block--static .scope-group-btn:hover {
+	background: var(--surface-2);
+}
 .scope-avatar {
 	flex: none;
 	width: 22px;
