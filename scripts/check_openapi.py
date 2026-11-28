@@ -32,9 +32,8 @@ v4 的真源是且只是这五份文件（`internal/sitegen/openapi.go`
      蒙过去」——例外面必须显式列名，这与 api-conventions A23 的纪律一致。
   7. 可空写法：禁止 OpenAPI 3.0 的 `nullable` 关键字。五份 spec 声明 `openapi: 3.1.0`
      且没有 `jsonSchemaDialect`，方言是 JSON Schema 2020-12——`nullable` 在那里**不是
-     关键字**，会被静默忽略，于是契约对外声称「不可能为 null」，而服务端在这些字段上
-     恒返 `null`（#623）。3.1 的写法是标量 `type: [string, 'null']`、`$ref` 写成
-     `oneOf: [{$ref: …}, {type: 'null'}]`。
+     关键字**，会被静默忽略，于是契约声称「不可能为 null」而服务端恒返 `null`（#623）。
+     3.1 的写法是标量 `type: [string, 'null']`、`$ref` 写成 `oneOf: [{$ref: …}, {type: 'null'}]`。
 
 **不查**的东西（分开是为了不重复实现同一套判据）：
   - 真实路由/handler/DTO 双向对账、security 与中间件的实测一致性：
@@ -322,8 +321,15 @@ def exact_five_errors(api_dir: Path) -> list[str]:
     return exact_five_errors_from_names(names)
 
 
+DATA_PAYLOAD_KEYS = frozenset({"example", "examples", "default", "const", "enum"})
+
+
 def nullable_keyword_errors(filename: str, doc: object) -> list[str]:
-    """禁止 3.0 的 `nullable` 关键字（3.1 / 2020-12 里它不是关键字，会被静默忽略）。"""
+    """禁止 3.0 的 `nullable` 关键字（3.1 / 2020-12 里它不是关键字，会被静默忽略）。
+
+    `DATA_PAYLOAD_KEYS` 下装的是示例/默认值这类任意数据，不是 schema：业务键叫
+    `nullable` 不该被判红（只跳过这些子树，不跳过 `properties` 里的真 schema）。
+    """
     errors: list[str] = []
 
     def walk(node: object, path: str) -> None:
@@ -335,7 +341,8 @@ def nullable_keyword_errors(filename: str, doc: object) -> list[str]:
                     "—— 标量写 `type: [string, 'null']`，$ref 写 `oneOf: [{$ref: …}, {type: 'null'}]`"
                 )
             for key, value in node.items():
-                walk(value, f"{path}/{key}")
+                if key not in DATA_PAYLOAD_KEYS:
+                    walk(value, f"{path}/{key}")
         elif isinstance(node, list):
             for idx, value in enumerate(node):
                 walk(value, f"{path}/{idx}")
@@ -389,7 +396,6 @@ def check_documents(docs: dict[str, dict], files: dict[str, list[str]] | None = 
             errors.append(f"{filename}: 顶层 tags 必须声明本文件用到的标签")
         declared_schemes = ((doc.get("components") or {}).get("securitySchemes") or {})
 
-        # 7. 可空写法：声明 3.1 就用 3.1 的写法（`nullable` 在 2020-12 里会被忽略）
         errors.extend(nullable_keyword_errors(filename, doc))
 
         # ---------- 3. path / path item / operation ----------
@@ -957,6 +963,10 @@ def self_test() -> list[str]:
     def nullable_keyword(docs: dict) -> None:
         docs["resource"]["components"]["schemas"]["Status"]["nullable"] = True
 
+    def nullable_in_example(docs: dict) -> None:
+        docs["resource"]["components"]["schemas"]["Status"]["example"] = {"nullable": True}
+        docs["resource"]["components"]["schemas"]["Status"]["examples"] = [{"nullable": True}]
+
     expect("重复 method+path 跨文件", dup_method_path, "已被")
     expect("重复 method+path 同文件（{ns} 改名绕不过）", dup_method_path_same_file, "重复（同文件同 method+path）")
     expect("重复 operationId", dup_operation_id, "operationId")
@@ -981,6 +991,10 @@ def self_test() -> list[str]:
     expect("用了未在顶层声明的 tag", undeclared_tag, "未在顶层 tags 声明")
     expect("匿名与具名方案混写", mixed_anonymous_security, "同时出现匿名项")
     expect("3.0 的 nullable 关键字", nullable_keyword, "3.0 写法")
+    example_docs = copy.deepcopy(base)
+    nullable_in_example(example_docs)
+    if any("3.0 写法" in err for err in check_documents(example_docs)):
+        failures.append("自测 示例 payload 里的 `nullable` 业务键被误报（守卫口径偏宽）")
 
     # alias/rest 两个「负向目录清单」case：第六文件与旧单文件
     expect(

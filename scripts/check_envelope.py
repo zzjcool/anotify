@@ -619,9 +619,10 @@ def self_test() -> list[str]:
         schemas(docs)["ThingList"]["properties"]["items"] = {"type": "array"}
 
     def nullable_array(docs):
-        # 3.1 的可空写法（3.0 的 `nullable: true` 已被 check_openapi.py 全局禁掉，
-        # 但 E3 仍然把两种写法都视为「数组可空」——规则不依赖具体写法）
         schemas(docs)["ThingList"]["properties"]["items"]["type"] = ["array", "null"]
+
+    def nullable_array_legacy(docs):
+        schemas(docs)["ThingList"]["properties"]["items"]["nullable"] = True
 
     def object_meta_leaks(docs):
         schemas(docs)["ObjectMeta"]["properties"]["annotations"] = {"type": "object"}
@@ -686,6 +687,7 @@ def self_test() -> list[str]:
     expect("嵌套属性 snake_case", nested_snake_case, "不是 camelCase")
     expect("数组缺 items", array_without_items, "没有 items")
     expect("数组可空（type: [array, 'null']）", nullable_array, "不许可空")
+    expect("数组可空（3.0 的 nullable: true）", nullable_array_legacy, "不许可空")
     expect("ObjectMeta 泄漏 annotations", object_meta_leaks, "§3.2 之外")
     expect("Status.status 枚举错", status_bad_status_enum, "必须枚举为 [Failure]")
     expect("错误响应族指错 schema", error_family_mismatch, "按族名应为")
