@@ -445,7 +445,8 @@ components:
           type: string
           nullable: true
           description: |
-            外部投递幂等键（投递体的 `id`）。恒存在：没有就是 `null`。
+            外部投递幂等键（投递体的 `id`；webhook 源配了 `github-sha256` 且未配
+            `envelope.deliveryId` 时是 `X-GitHub-Delivery` 头）。恒存在：没有就是 `null`。
             窗口内同 `deliveryId` 只算一条事件（重复投递返回原 event/trace）。
         payload:
           type: object

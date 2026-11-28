@@ -210,7 +210,6 @@ type HookBody struct {
 	Header func(string) string `json:"-"`
 }
 
-// header 读一个请求头（Header 未注入时返回空串，不 panic）。
 func (b HookBody) header(name string) string {
 	if b.Header == nil {
 		return ""
@@ -252,6 +251,14 @@ func HookSecret(src *store.Source) string {
 		return ""
 	}
 	return sourcespec.ParseConfig(src.Kind, src.Config).Secret
+}
+
+// HookBodyLimit 返回该源的投递体上限：config.maxBodyBytes（缺省 4 MiB，只能调小，#622）。
+func HookBodyLimit(src *store.Source) int64 {
+	if src == nil || src.Kind != sourcespec.KindWebhook {
+		return sourcespec.DefaultWebhookMaxBodyBytes
+	}
+	return sourcespec.ParseConfig(src.Kind, src.Config).HookBodyLimit()
 }
 
 // PreviewTarget 是试运行预览里的一条目标（source.md §5.3）。

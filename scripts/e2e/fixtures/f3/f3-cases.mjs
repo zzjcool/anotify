@@ -227,7 +227,7 @@ add('source-auth-dedup',async d=>{
   /* 真实 ingress 的鉴权面（#355 起强制验签）：配了 `config.secret` 的源，投递必须带
      `X-Anotify-Signature: sha256=<64 位小写 hex>`，值是 HMAC-SHA256(secret, 原始 body 字节)
      —— 对**实际发出的那个字符串**算（payload 首尾各有一个空格，JSON.stringify 之后再算必假失败）。
-     入口顺序：限流 429 → 读 raw 413 → token 定源 404 → 验签 401 → 解 JSON 400 → 接收 200；
+     入口顺序：限流 429 → token 定源 404 → 读 raw 413 → 验签 401 → 解 JSON 400 → 接收 200；
      未签名 / 格式错 / 不匹配一律 401（同码同文案、错误体不含 secret），且**不产生任何写入**。
      真实现场能断言的真事：
        ① 未签名 → 401、错签名 → 401，且两次的 Status 逐字段相同（同码 / 同 reason / 同文案，
