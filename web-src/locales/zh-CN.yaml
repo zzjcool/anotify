@@ -292,6 +292,7 @@ scope:
   deployment_wide_hint: "这一页的内容不随命名空间切换变化"
   all_namespaces: "全部命名空间"
   all_sub: "所有命名空间汇总"
+  shared_note: "这个部署里的命名空间由所有成员共用"
 graph:
   zoom_in: 放大
   replay: 重播动画

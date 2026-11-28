@@ -291,6 +291,7 @@ scope:
   deployment_wide: "デプロイ全体で共通"
   all_namespaces: "すべてのネームスペース"
   all_sub: "すべてのネームスペースの合計"
+  shared_note: "このデプロイのネームスペースは全メンバーで共有されます"
   deployment_wide_hint: "このページはデプロイ全体で共通で、名前空間の切り替えでは変わりません"
 graph:
   zoom_in: 拡大

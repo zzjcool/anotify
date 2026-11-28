@@ -291,6 +291,7 @@ scope:
   deployment_wide: "Deployment-wide"
   all_namespaces: "All namespaces"
   all_sub: "Summed over every namespace"
+  shared_note: "Namespaces in this deployment are shared by all members"
   deployment_wide_hint: "This page is the same across the whole deployment — it does not change with the namespace"
 graph:
   zoom_in: Zoom in

@@ -1108,6 +1108,13 @@
 				return;
 			}
 			for (const ns of list) menu.append(item(ns));
+			menu.append(el("div", { class: "scope-divider" }));
+			menu.append(
+				el("p", {
+					class: "scope-shared-note",
+					text: t("scope.shared_note", "这个部署里的命名空间由所有成员共用"), // #621：一套部署只有一个 default，全团队共用（用户正好在这里问「哪个是我的」）
+				}),
+			);
 		};
 
 		const onDocClick = (ev) => {

@@ -109,10 +109,10 @@ CREATE TABLE IF NOT EXISTS org_members (
 CREATE INDEX IF NOT EXISTS idx_org_members_user ON org_members(user_id);
 ```
 
-**首次注册自动建 `default` 命名空间**（baseline）：注册事务内建用户 +
-建 `default` 命名空间 + 播种内置能力（`store.RegisterUser`，同一事务）。
-原文的 `INSERT orgs` + `INSERT org_members(role='owner')` 随组织层一起删除。
-**代码里不存在「没有组织」的分支。**
+**只有首次注册建 `default` 命名空间**（#621）：注册事务内建用户；本部署还没有命名空间时
+再建 `default` + 播种内置能力（`store.RegisterUser`，同一事务），之后的注册者不建
+（一套部署只有一个 `default`，全体成员共用，见 §2.1.1）。
+原文的 `INSERT orgs` + `INSERT org_members(role='owner')` 随组织层一起删除（代码里没有「没有组织」的分支）。
 
 #### 2.1.1 命名空间
 
@@ -144,9 +144,9 @@ CREATE INDEX IF NOT EXISTS idx_namespaces_org ON namespaces(org_id, created_at);
 **内置能力必须按命名空间播种**：新建命名空间时同事务插内置能力（否则新命名空间里
 连 `notify.phone` 都没有），内置能力升版时遍历所有命名空间各插一行。
 **首次注册时同事务建 `default` 命名空间**（slug `default`，名「默认」）——
-注册走 `store.RegisterUser`，建用户 + 建 `default` 命名空间 + 播种
-在**同一个事务**里完成，不再留「用户建好了但命名空间没建」的半成品。
-**代码里不存在「没有命名空间」的分支。**
+注册走 `store.RegisterUser`，建用户 + 建 `default` + 播种在**同一个事务**里完成，
+不留「用户建好了但命名空间没建」的半成品；#621 起只有首次注册建它，之后注册的
+成员不建（一套部署一个 `default`，`createDefaultNamespaceOnceTx`），不存在「没有命名空间」的部署。
 
 **上面的 DDL 是组织层还在时的形状**（`org_id` + `UNIQUE(org_id, slug)`），只作历史记录。
 **baseline 的 `namespaces`**：没有 `org_id`，唯一键是 **`UNIQUE(slug)`**
@@ -1338,7 +1338,7 @@ sources ──< source_targets(source_id, capability_id, params) >── capabil
 
 | # | 断言 | 怎么测 |
 |---|---|---|
-| A1 | 注册即得命名空间 | 新用户注册后 `namespaces` 里有他的 `default` 一行且内置能力已播种（`store.RegisterUser` 同事务；组织层已删） |
+| A1 | 首注册即得命名空间 | 空库首个注册后 `namespaces` 里恰好一个 `default` 且内置能力已播种；之后的注册不新增（#621，`store.RegisterUser` 同事务） |
 | A2 | 无 argv 可存 | `grep -ri 'argv\|shell\|script' internal/store/schema.sql` = 0 |
 | A3 | 能力必须先定义 | 节点报了一条中枢没有的 `name@version` → **握手成功**，该项进 `welcome.prune` 由节点删缓存；**不写 node_capabilities**（中枢不从缓存推断归属）。只有空能力名这类形状坏了才 `bad_frame` |
 | A4 | `kind` 不落库 | `grep -E '^\s*kind\s' internal/store/schema.sql` = 0（注意别被 `capability` 误命中） |

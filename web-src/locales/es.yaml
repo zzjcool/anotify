@@ -291,6 +291,7 @@ scope:
   deployment_wide: "Todo el despliegue"
   all_namespaces: "Todos los espacios de nombres"
   all_sub: "Suma de todos los espacios de nombres"
+  shared_note: "Los espacios de nombres de este despliegue son compartidos por todos los miembros"
   deployment_wide_hint: "Esta página es común a todo el despliegue y no cambia al cambiar de espacio de nombres"
 graph:
   zoom_in: Acercar

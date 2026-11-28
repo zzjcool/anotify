@@ -102,7 +102,7 @@ Anotify 是「Agent 完成即通知」平台：Agent 任务结束后通过事件
   username / password 双维度限速 10/min。
 - **注册也有两条路**：Passkey ceremony（`/v1/auth/register[/options]`）或
   `POST /v1/auth/password/login/register`（用户名 + 密码，IP 10/min）。密码路径在
-  **同一个事务**里写用户行、默认命名空间、内置能力与密码哈希（失败不留半成品），
+  **同一个事务**里写用户行、默认命名空间（首个注册才建）、内置能力与密码哈希（失败不留半成品），
   成功后同样一次性展示 8 个恢复码。首用户自动 admin 的判定仍由
   `store.RegisterUser*` 在事务内完成（`RoleAuto`），两条路语义一致。
 - **不变量：每个账号至少保留一种登录方式**（≥1 Passkey 或已设置密码）。

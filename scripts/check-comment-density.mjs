@@ -28,7 +28,7 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export const BASELINE = {
 	"schemaVersion": 2,
 	"measuredAt": "2026-11-28",
-	"commentLines": 42820,
+	"commentLines": 42818,
 	"codeLines": 300680,
 	"files": 796,
 	"dirs": {
@@ -84,7 +84,7 @@ export const BASELINE = {
 		"internal/sitegen/testdata/specs": 40,
 		"internal/source": 151,
 		"internal/sourcespec": 294,
-		"internal/store": 6727,
+		"internal/store": 6725,
 		"internal/store/v4test": 1193,
 		"internal/trigger": 25,
 		"internal/version": 48,
