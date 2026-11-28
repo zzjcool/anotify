@@ -4645,7 +4645,7 @@ components:
       properties:
         reason:
           type: string
-          description: "封闭失败码（`script_failed` / `downstream_missing` / `max_attempts_exceeded` / …）"
+          description: "封闭失败码（`script_failed` / `downstream_missing` / `max_attempts_exceeded` / `dispatch_unreachable` / …）；`dispatch_unreachable` 是派发层判死（连派 N 次都只回一条过期/不匹配的拒绝，`attempt` 恒为 0）"
         message: {type: string}
     TaskDecisionRequest:
       type: object
