@@ -291,6 +291,9 @@ scope:
   deployment_wide: "デプロイ全体で共通"
   all_namespaces: "すべてのネームスペース"
   all_sub: "すべてのネームスペースの合計"
+  deployment_scope: "デプロイ全体"
+  no_namespace_here: "このページは名前空間に分かれていません"
+  healed: "以前の名前空間は削除されたため、{ns} に切り替えました"
   deployment_wide_hint: "このページはデプロイ全体で共通で、名前空間の切り替えでは変わりません"
 graph:
   zoom_in: 拡大
@@ -1082,7 +1085,7 @@ events:
   v4:
     dedup: "配信 ID は30日の保持期間内で重複排除されます。受理は下流タスクの成功を保証しません。"
     refresh: "更新"
-    namespace: "名前空間"
+    scope_line: "スコープ：{ns} · 左側で切り替え"
     source: "関連オブジェクト / ソース"
     limit: "ページ件数"
     filters: "絞り込み条件"
@@ -1643,6 +1646,8 @@ nodes:
     tasks: '現在の名前空間の最近のタスク'
     tasks_all: '{n} 件をすべて表示'
     artifacts: "能力デプロイの実際の状態"
+    deployments_ns: "{ns}：このノードが報告したデプロイ"
+    tasks_ns: "{ns}：このノードで実行されたタスク"
     batch_hint: "設定は各ノードで編集できます。バッチ API はノード単位で原子的で、部分成功を許します。"
 
     node_subtitle: 'このノード：接続状態・稼働中の能力・設定'
