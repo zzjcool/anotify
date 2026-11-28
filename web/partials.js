@@ -1857,7 +1857,8 @@
 					url.searchParams.set("namespace", next);
 					history.replaceState(null, "", url.pathname + url.search + url.hash);
 				}
-			} catch (e) { /* 没有 URL/history 的环境：直接重载，scope 从存储里读新值 */ }
+			} catch (e) { /* 没有 URL/history 的环境：直接重载，scope 从存储里读新值 */
+			}
 			location.reload();
 		});
 
@@ -2061,7 +2062,8 @@
 				SCOPE_HEAL_KEY,
 				JSON.stringify({ from: from, to: to }),
 			);
-		} catch (e) { /* 隐私模式 / 单测 sandbox 没有 sessionStorage：照样自愈，只是少一道防循环 */ }
+		} catch (e) { /* 隐私模式 / 单测 sandbox 没有 sessionStorage：照样自愈，只是少一道防循环 */
+		}
 		return true;
 	}
 	function takeScopeHeal() {
