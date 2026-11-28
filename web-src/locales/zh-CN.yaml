@@ -1537,7 +1537,7 @@ nodes:
     token_warning: "明文只返回本次；这是长期身份凭证，不是一次性 bootstrap，无 expiresAt。丢失请显式轮换；旧令牌及旧会话失去授权。勿放入 URL、日志或 vars。"
     rotate: "轮换身份令牌"
     more: '更多操作'
-    rotate_confirm: "轮换 {name} 的身份令牌？旧令牌立即失效，旧会话也失去新授权。须在本机更新配置。"
+    rotate_confirm: "轮换 {name} 的身份令牌？轮换后这台节点会立刻断开，直到你用新令牌重装或更新 anode.yaml 并重启。"
     bootstrap_title: "一条命令安装节点"
     bootstrap_hint: "这条命令会下载并校验节点二进制、向中枢预检身份、写入配置与服务单元，然后启动服务；需要特权时脚本自己问你密码，不要在命令前加 sudo。明文令牌只在本面板显示一次，关闭后不可再取回。"
     copy_bootstrap: "复制安装命令"
