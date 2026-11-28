@@ -25,14 +25,13 @@ const (
 )
 
 var (
-	// ErrPasswordNotSet：账号存在但没有设置密码（只能走 Passkey）。
+	// ErrInvalidCredentials：登录失败的唯一对外说法——不区分「用户不存在 / 密码错 /
+	// 未设置密码」，避免枚举。
 	//
-	// ⚠️ 登录失败路径**不再**返回它（#618）：旧实现把它包成「该账户未设置密码，
-	// 请使用 Passkey 登录」并只回给密码登录入口，而这一句只有用户名正确才看得到
-	// —— 等于一个「这个账号存在且用 Passkey」的枚举信号。现在统一 ErrInvalidCredentials。
-	// 保留导出值是因为「有没有密码」本身仍是一个真实状态（见 PasswordStatus）。
-	ErrPasswordNotSet = errors.New("auth: 该账户未设置密码")
-	// ErrInvalidCredentials：登录失败的唯一对外说法——不区分「用户不存在 / 密码错」，避免枚举。
+	// 曾经有一个 ErrPasswordNotSet（「该账户未设置密码，请使用 Passkey 登录」），
+	// #618 后登录路径不再返回它，全仓库零生产者 —— 已随这次 review 一并删除，
+	// 而不是留一个会被后来的代码“顺手返回”的死导出值（那句话只有用户名正确才看得到，
+	// 等于一个「这个账号存在且用 Passkey」的枚举信号）。
 	ErrInvalidCredentials = errors.New("auth: 用户名或密码错误")
 	// ErrLastAuthMethod：会抹掉最后一种登录方式的操作被拒绝。
 	ErrLastAuthMethod = errors.New("auth: 至少保留一种登录方式：请先添加 Passkey 再移除密码")

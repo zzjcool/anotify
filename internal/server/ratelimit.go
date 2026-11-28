@@ -276,7 +276,7 @@ func rateLimited(w http.ResponseWriter, rl *fixedWindow, key string) bool {
 	if ok {
 		return false
 	}
-	writeRateLimited(w, "key", retryAfter)
+	writeRateLimited(w, "key", retryAfter, rl.window)
 	return true
 }
 
@@ -287,6 +287,12 @@ func rateLimited(w http.ResponseWriter, rl *fixedWindow, key string) bool {
 // TestWebAuthnAnonEndpoints_AreRateLimited 遍历它逐条打 11 次，第 11 次必须是
 // 429 + Retry-After。所以新增匿名子路由时，**先在这里登记**，再在 handler 里调
 // 对应的 rateLimitedWebAuthn* 闸门；只写 handler 不登记的话，守卫测不到它。
+//
+// 每一档（PerMinIP / PerHourIP / PerMinUser）都由
+// TestWebAuthnAnonEndpoints_PerDimension **单独**断言：那条用例把其它维度放宽，
+// 用「互不相同的 username」（IP 维）或「同一 username 的大小写变体」（username 维）
+// 去打，所以两维不可能互相掩护（#618 review 第 1 条：固定 username 连打 11 次时，
+// 删掉任一维测试都还是绿的）。这三档不是文档，是断言过的额度。
 //
 // 为什么不是「遍历 mux 里不带 sessMW 的路由」：Go 1.22 的 ServeMux 不暴露已注册
 // 的 pattern（没有 Walk/Patterns 之类），枚举只能靠这张登记表。
@@ -352,7 +358,7 @@ func rateLimitedHook(w http.ResponseWriter, r *http.Request) bool {
 	// 此时真正的防线是下面的 token 维 —— 两维并存就是为了让「绕过一维」不至于全盘失守。
 	if rlHookIP != nil {
 		if ok, retryAfter := rlHookIP.allowWithRetry(clientIP(r)); !ok {
-			writeRateLimited(w, "hook:ip", retryAfter)
+			writeRateLimited(w, "hook:ip", retryAfter, rlHookIP.window)
 			return true
 		}
 	}
@@ -361,7 +367,7 @@ func rateLimitedHook(w http.ResponseWriter, r *http.Request) bool {
 		// 会被一个乱扫把后面正常的 404 也变成 429）。
 		if token := r.PathValue("token"); token != "" {
 			if ok, retryAfter := rlHookToken.allowWithRetry(token); !ok {
-				writeRateLimited(w, "hook:token", retryAfter)
+				writeRateLimited(w, "hook:token", retryAfter, rlHookToken.window)
 				return true
 			}
 		}
@@ -375,8 +381,9 @@ func rateLimitedHook(w http.ResponseWriter, r *http.Request) bool {
 // 每个 429 双写；c=16 打满时 10 秒能刷出 75MB 日志（issue #245）。
 // 现在只由 accessLog 写**唯一一行**，代价是维度信息要靠 statusWriter 往外传。
 // 故意**不**加响应头暴露维度名：那是内部实现细节，只进日志。
-func writeRateLimited(w http.ResponseWriter, scope string, retryAfter time.Duration) {
-	secs := retryAfterSeconds(retryAfter)
+// window 是该维度的窗口长度（`fixedWindow.window`）：Retry-After 的上界就是它。
+func writeRateLimited(w http.ResponseWriter, scope string, retryAfter, window time.Duration) {
+	secs := retryAfterSeconds(retryAfter, window)
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	if sw, ok := w.(*statusWriter); ok {
 		sw.retryAfter = secs
@@ -385,17 +392,25 @@ func writeRateLimited(w http.ResponseWriter, scope string, retryAfter time.Durat
 	writeErr(w, 429, "请求过于频繁，请稍后再试")
 }
 
-// retryAfterSeconds 把窗口剩余时长换算成 Retry-After 秒，并夹到 [1,60]。
+// retryAfterSeconds 把窗口剩余时长换算成 Retry-After 秒，并夹到 [1, 窗口长度]。
 //
 // 向上取整：剩余 0.2s 也要让调用方至少等 1s，否则立刻重试只会再吃一次 429。
-// 上限 60 对应固定窗口的长度（窗口是个配置常量，将来调长再改这里）。
-func retryAfterSeconds(d time.Duration) int {
+//
+// 上限必须是**该维度的窗口长度**，不能写死 60（#618 review 第 2 条）：
+// rlWebAuthnRegisterIPHour 是仓库里第一个非分钟窗口（time.Hour），写死 60 会让
+// 命中小时额度的调用方按 60s 循环重试、一直吃 429，直到真实窗口重置（可能还有 3599s）。
+// 剩余时长天然 ≤ 窗口长度，所以这个上限只是兜底（时钟/取整误差），不会截短真相。
+func retryAfterSeconds(d, window time.Duration) int {
 	secs := int(math.Ceil(d.Seconds()))
 	if secs < 1 {
 		return 1
 	}
-	if secs > 60 {
-		return 60
+	maxSecs := int(math.Ceil(window.Seconds()))
+	if maxSecs < 1 {
+		maxSecs = 1
+	}
+	if secs > maxSecs {
+		return maxSecs
 	}
 	return secs
 }

@@ -69,7 +69,10 @@ func (c *challengeStore) store(key string, data webauthn.SessionData) {
 	defer c.mu.Unlock()
 	now := c.now()
 	c.sweepLocked(now)
-	if len(c.entries) >= c.max {
+	// 只有**新** key 才会让表变大；覆盖已存在的 key 不该淘汰别人（#618 review 第 3 条）。
+	// 反例：表满时同一个人反复 register/options（同 key 覆盖）会白白踢掉另一条未过期的
+	// challenge，把正在进行的一个 ceremony 打掉 —— 匿名可触发的 DoS。
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= c.max {
 		c.evictOldestLocked(now)
 	}
 	c.entries[key] = &sessionEntry{data: data, expiresAt: now.Add(c.ttl)}
