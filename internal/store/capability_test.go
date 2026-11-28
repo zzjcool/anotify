@@ -311,6 +311,50 @@ func TestCapabilityValidation(t *testing.T) {
 	}
 }
 
+func TestCapabilitySharedWorkDirConcurrencyRejected(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+
+	perNode := 2
+	spec := v4Spec("", nil, "")
+	spec.Run.WorkDir = "/srv/repo"
+	spec.Concurrency.MaxPerNode = &perNode
+	err := db.CreateCapability(ctx, &CapabilityVersion{NamespaceID: nsID, Name: "shared-dir", Version: 1, Spec: spec})
+	if !errors.Is(err, ErrCapabilityInvalid) {
+		t.Fatalf("共享目录 + maxPerNode=2 应当以 ErrCapabilityInvalid 被拒，实际 %v", err)
+	}
+	if got := artifact.Code(err); got != artifact.CodeConcurrencyInvalid {
+		t.Fatalf("期望短码 %q，实际 %q（%v）", artifact.CodeConcurrencyInvalid, got, err)
+	}
+
+	spec.Concurrency.MaxPerNode = nil
+	if err := db.CreateCapability(ctx, &CapabilityVersion{NamespaceID: nsID, Name: "shared-dir", Version: 1, Spec: spec}); err != nil {
+		t.Fatalf("maxPerNode 省略（= 1）应当可写：%v", err)
+	}
+	back, err := db.GetCapability(ctx, nsID, "shared-dir", 1)
+	if err != nil {
+		t.Fatalf("get shared-dir: %v", err)
+	}
+	if back.Spec.Run.WorkDir != "/srv/repo" || back.Spec.Concurrency.EffectiveMaxPerNode() != 1 {
+		t.Fatalf("往返 mismatch: workDir=%q maxPerNode=%d", back.Spec.Run.WorkDir, back.Spec.Concurrency.EffectiveMaxPerNode())
+	}
+
+	three := 3
+	spec.Run.WorkDir = ""
+	spec.Concurrency.MaxPerNode = &three
+	if err := db.CreateCapability(ctx, &CapabilityVersion{NamespaceID: nsID, Name: "per-task-dir", Version: 1, Spec: spec}); err != nil {
+		t.Fatalf("留空 workDir + 并发 3 应当可写：%v", err)
+	}
+	got, err := db.GetCapability(ctx, nsID, "per-task-dir", 1)
+	if err != nil {
+		t.Fatalf("get per-task-dir: %v", err)
+	}
+	if got.Spec.Concurrency.EffectiveMaxPerNode() != 3 {
+		t.Fatalf("非默认 maxPerNode 往返 = %d", got.Spec.Concurrency.EffectiveMaxPerNode())
+	}
+}
+
 // TestLifecycleIdempotentDefault 省略 = 显式默认（归一化在落库前完成）。
 func TestLifecycleIdempotentDefault(t *testing.T) {
 	db := newTestDB(t)

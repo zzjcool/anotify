@@ -778,6 +778,41 @@ func TestConcurrencyValidation(t *testing.T) {
 	}
 }
 
+func TestValidateConcurrencyIsolation(t *testing.T) {
+	perNode := func(n int) *int { return &n }
+	cases := map[string]struct {
+		spec Spec
+		want string
+	}{
+		"共享目录并发2": {Spec{Run: Run{WorkDir: "/srv/repo"}, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
+		"共享目录并发1": {Spec{Run: Run{WorkDir: "/srv/repo"}, Concurrency: Concurrency{MaxPerNode: perNode(1)}}, ""},
+		"共享目录省略值": {Spec{Run: Run{WorkDir: "$(vars.SOURCE_ROOT)"}}, ""},
+		"每任务独立目录": {Spec{Concurrency: Concurrency{MaxPerNode: perNode(3)}}, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			spec := tc.spec
+			err := ValidateConcurrencyIsolation(&spec)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("期望放行，实际 %v", err)
+				}
+				return
+			}
+			if got := codeOf(t, err); got != tc.want {
+				t.Fatalf("期望 %q，实际 %q（%v）", tc.want, got, err)
+			}
+			var e *Error
+			if !errors.As(err, &e) || len(e.Fields) != 1 || e.Fields[0] != "spec.concurrency.maxPerNode" {
+				t.Fatalf("causes[].field 应为 spec.concurrency.maxPerNode，实际 %+v", e)
+			}
+		})
+	}
+	if err := ValidateConcurrencyIsolation(nil); err != nil {
+		t.Fatalf("nil spec 应放行：%v", err)
+	}
+}
+
 // TestParamEnvCollision：两个参数名归一后撞同一个 ANOTIFY_PARAM_* 必须写入期拒。
 func TestParamEnvCollision(t *testing.T) {
 	doc := strings.Replace(minimalYAML, "spec:\n",

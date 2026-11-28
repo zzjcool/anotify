@@ -355,6 +355,9 @@ func insertInstalledCapabilityOn(ctx context.Context, ex queryExec, namespaceID,
 	if verr := artifact.Validate(norm); verr != nil {
 		return fmt.Errorf("%w: %s", ErrCapabilityInvalid, verr.Error())
 	}
+	if ierr := artifact.ValidateConcurrencyIsolation(&norm.Spec); ierr != nil {
+		return fmt.Errorf("%w: %w", ErrCapabilityInvalid, ierr)
+	}
 	if err := validateFallbackParamsOn(ctx, ex, namespaceID, norm.Spec); err != nil {
 		return err
 	}

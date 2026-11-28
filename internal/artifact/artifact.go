@@ -1306,6 +1306,24 @@ func validateConcurrency(c *Concurrency) []string {
 	return nil
 }
 
+func ValidateConcurrencyIsolation(spec *Spec) error { // 写入期专用判据（#737）：形状校验不判这条，节点侧旧行照旧可跑
+	if spec == nil || spec.Run.WorkDir == "" {
+		return nil
+	}
+	n := spec.Concurrency.EffectiveMaxPerNode()
+	if n <= 1 {
+		return nil
+	}
+	return &Error{
+		Problems: []string{fmt.Sprintf("%s: concurrency.maxPerNode = %d，但 run.workDir = %q 非空"+
+			"—— 节点不创建 workDir，同一节点上的每个任务都在这个目录里启动，"+
+			"并发 >1 时两个任务会在同一棵检出上切换分支（并发只限流，不提供隔离）。"+
+			"要么把 maxPerNode 改成 1，要么留空 run.workDir（节点为每个任务建独立目录）",
+			CodeConcurrencyInvalid, n, spec.Run.WorkDir)},
+		Fields: []string{"spec.concurrency.maxPerNode"},
+	}
+}
+
 // digestDocument 是 digest 的 canonical 文档：{name, version, 内容字段}。
 type digestDocument struct {
 	Name        string          `json:"name"`

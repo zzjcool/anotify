@@ -2682,7 +2682,12 @@ components:
         maxPerNode:
           type: integer
           minimum: 1
-          description: "该节点上最多同时跑几个；省略 = 1。超了不失败（停在 waiting_for_slot）"
+          description: |
+            该节点上最多同时跑几个；省略 = 1。超了不失败（停在 waiting_for_slot）。
+            这是并发**限流**，不是隔离：`run.workDir` 非空 = 同一节点上的每个任务都在同一个目录
+            里启动，此时写入期直接拒绝 `maxPerNode > 1`（两个任务会在同一棵检出上切分支，见 #737）；
+            留空 `workDir` 才是每个任务一个独立目录。它也只约束**同一能力**，不阻止别的能力
+            同时占用同一份机器事实。
     CapabilitySpec:
       type: object
       description: "能力的全部内容（六个字段；字段顺序参与 digest）"

@@ -135,6 +135,9 @@ func normalizeCapabilityWith(c *CapabilityVersion, validate func(*artifact.Artif
 	if verr := validate(norm); verr != nil {
 		return artifact.Artifact{}, fmt.Errorf("%w: %w", ErrCapabilityInvalid, verr)
 	}
+	if ierr := artifact.ValidateConcurrencyIsolation(&norm.Spec); ierr != nil {
+		return artifact.Artifact{}, fmt.Errorf("%w: %w", ErrCapabilityInvalid, ierr)
+	}
 	return *norm, nil
 }
 
