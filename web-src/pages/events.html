@@ -207,8 +207,7 @@
     }
   }
   @media (min-width: 900px) {
-    /* 宽屏一行排满：3 个控件等分，右侧不留大片空白（#573 删掉了「命名空间」
-       下拉 —— 范围只在侧栏切换，这里只剩源 / Trace / 每页数量）。 */
+    /* 宽屏一行排满：#573 删掉「命名空间」下拉后剩 3 个控件等分（源 / Trace / 每页数量），右侧不留大片空白 */
     .ev-filters {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
@@ -251,12 +250,10 @@
     gap: 12px;
   }
 
-  /* 只读范围行（#573）：写法与 .page-sub 同层，弱一档颜色 —— 它是上下文，
-     不是控件（改范围去侧栏）。 */
   .ev-scope-line {
     margin-top: 6px;
     font-size: 12px;
-    color: var(--muted);
+    color: var(--muted); /* 只读范围行（#573）：上下文而非控件，改范围去侧栏 */
   }
   .ev-scope-line:empty {
     display: none;
@@ -270,10 +267,7 @@
       <div>
         <h2 class="page-title font-display">{{t "events.title"}}</h2>
         <p class="page-sub">{{t "events.v4.dedup"}}</p>
-        <!-- #573：范围全站只有一个控件（侧栏切换器）。这一页以前多一个「命名空间」
-             下拉，改它会静默改掉全站 scope 而顶栏/侧栏还写着旧的 ns —— 删掉，
-             只留一行只读的范围说明（数据取自哪个 ns 必须与控件同值）。 -->
-        <p class="ev-scope-line" id="ev-scope-line"></p>
+        <p class="ev-scope-line" id="ev-scope-line"></p><!-- #573：范围全站只剩侧栏一个控件；这一行只**只读**写出数据取自哪个 ns（与 requestPath 同一个读数） -->
       </div>
       <button id="ev-refresh" class="btn btn-ghost" type="button">{{t "events.v4.refresh"}}</button>
     </div>
@@ -584,10 +578,7 @@
       applyFiltersCollapse(!open, true);
     });
     applyFiltersCollapse(readFiltersOpen(), false);
-    /* #573：本页不再改范围，只把**实际生效的范围**写出来（与 requestPath 同一个
-       读数）。范围在别处变了 ⇒ 整页重新加载，这一行跟着重画，不存在「列表是 A、
-       这行写着 B」的中间态。 */
-    function paintScopeLine() {
+    function paintScopeLine() { // #573：本页不改范围，只写**实际生效的范围**（与 requestPath 同一读数），范围在别处变 ⇒ 整页重来
       const line = node("ev-scope-line");
       if (!line) return;
       const ns = readScope().namespace || "";

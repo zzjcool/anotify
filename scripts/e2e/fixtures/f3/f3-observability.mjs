@@ -73,10 +73,7 @@ export async function observability(d, mode) {
     assert.ok(filtered.url.includes('source=' + encodeURIComponent(d.fx('source'))) && filtered.url.includes('traceId=' + encodeURIComponent(d.fx('defaultTrace'))));
     assert.ok(!filtered.url.includes('continue='));
     assert.ok(filtered.response.items.every(event => event.spec.traceUID === d.fx('defaultTrace')));
-    /* #573：事件流页**不再有页内「命名空间」下拉** —— 范围全站只有侧栏切换器一个
-       控件，改范围 = 整页重载（URL 是范围的深链形式）。下面走真实的侧栏切换：
-       这既验证了「换范围后数据跟着换」，也让游标隔离断言落在真实路径上。 */
-    await page.locator('#scope-switcher .scope-trigger').click();
+    await page.locator('#scope-switcher .scope-trigger').click(); // #573：范围只有侧栏一个入口，切范围 = 整页重载
     await page.locator('#scope-switcher [data-ns-id="prod"]').click();
     await page.waitForURL('**namespace=prod');
     await page.waitForFunction(() => (document.getElementById('ev-scope-line')?.textContent || '').includes('prod'), null, { timeout: 15000 });
@@ -95,9 +92,8 @@ export async function observability(d, mode) {
     // 400（真实 reason 是 BadRequest，"它就是不属于这次查询"），不是静默回第一页。
     assert.equal(foreign.status, 400);
     assert.match(String(foreign.body.message), /continue token/);
-    /* 反向：侧栏切回 default ⇒ 新文档里的查询用的是 default，列表回到非空（空→非空）。 */
     await page.locator('#scope-switcher .scope-trigger').click();
-    await page.locator('#scope-switcher [data-ns-id="default"]').click();
+    await page.locator('#scope-switcher [data-ns-id="default"]').click(); // 反向：切回 default ⇒ 列表回到非空（空→非空）
     await page.waitForURL('**namespace=default');
     await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length > 0, null, { timeout: 15000 });
     const backList = (await calls()).findLast(c => c.url.includes('/console/events'));

@@ -619,11 +619,7 @@
   async function loadRelated() {
     const namespace = A.readScope().namespace || '';
     if (!namespace) return;
-    /* #573（审计 u3-infra 第一轮）：节点是集群级资源，但下面这两块**确实**按范围
-       过滤（`deployments?nodeId=` / `tasks?nodeId=` 都挂在某个命名空间下）。
-       所以标题直接把范围写出来：读者不用回头看侧栏才知道这些行属于哪个命名空间，
-       也不会把「这台节点的部署」误读成「整个部署的部署」。 */
-    const depTitle = $('node-deployments-title'), taskTitle = $('node-tasks-title');
+    const depTitle = $('node-deployments-title'), taskTitle = $('node-tasks-title'); // #573：两块都按 ns 过滤（deployments/tasks?nodeId=）⇒ 标题直接写出范围
     if (depTitle) depTitle.textContent = t('deployments_ns').replace('{ns}', namespace);
     if (taskTitle) taskTitle.textContent = t('tasks_ns').replace('{ns}', namespace);
     const base = '/v1/namespaces/' + encodeURIComponent(namespace);

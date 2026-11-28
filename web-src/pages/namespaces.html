@@ -33,10 +33,7 @@
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('namespaces.v4.' + key);
-  /* #573：命名空间列表本身就是部署级的（它列的就是所有命名空间，不可能是某一个
-     命名空间的子集）。标 scopeLevel 让顶栏画「全部署通用」徽标，侧栏槽位变成静态
-     徽标 + 「新建命名空间」入口 —— 不再给一个点了什么都不会变的切换器。 */
-  A.mountLayout({ active: 'namespaces', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' });
+  A.mountLayout({ active: 'namespaces', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：列表本身是部署级的 ⇒ 侧栏给静态徽标，不再给点了什么都不变的切换器
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
   const unk = () => A.t('common.unknown');
   const count = (status, key) => {

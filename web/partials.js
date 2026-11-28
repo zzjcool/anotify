@@ -842,8 +842,7 @@
 		const switcher = opts || {};
 		const showAll = !!switcher.scopeAll;
 		const allActive = showAll && !!switcher.scopeAllActive;
-		/* 集群级页面：这一页没有范围可切（见 mountDeploymentScope）。 */
-		if (switcher.scopeLevel === "deployment") return mountDeploymentScope(box, slot);
+		if (switcher.scopeLevel === "deployment") return mountDeploymentScope(box, slot); // 集群级页面：没有范围可切（见 mountDeploymentScope）
 		/* 失败路径：骨架让位（不再预留 53px）。侧栏一次性上移，用户看到的就是
 		 * 「没有切换器」—— 与今天「加载失败就不渲染」的行为一致（已知遗留）。 */
 		const giveUp = () => {
@@ -895,11 +894,7 @@
 				? storedNs
 				: (list[0] || {}).name || "";
 
-		/* #573：scope 指向的命名空间**已经不在了**（换账号 / 被别人删掉）。
-		 * 以前只有切换器悄悄回落到 default：同一屏里控件说 default、主区仍按已删的
-		 * team-a 取数（404 namespace not found），用户无法判断自己到底在哪。
-		 * 现在把回落真正写进 scope 并整页重载一次 —— 数据、面包屑、切换器用同一个
-		 * 范围重新取。提示在刷新后弹（见 scope.healed）。 */
+		/* #573 自愈：scope 的 ns 已不在列表里 ⇒ 回落写进 scope + 整页重载（否则控件说 default、主区按已删的 ns 取数 404）。 */
 		if (storedNs && nsId && !list.some((n) => n.name === storedNs)) {
 			saveScope({ namespace: nsId });
 			if (
@@ -1023,8 +1018,7 @@
 			}
 		}
 
-		// 新建：建完落在新 ns 上（切换器存在的前提就是「范围可切」）。
-		const plus = el("button", {
+		const plus = el("button", { // 新建：建完落在新 ns 上（切换器存在的前提就是「范围可切」）
 			type: "button",
 			class: "scope-group-btn",
 			title: t("scope.new_ns", "新建命名空间"),
@@ -1135,9 +1129,7 @@
 			if (ev.key === "Escape" && !menu.classList.contains("hidden")) close();
 		});
 
-		/* 刷新前记下的「范围被自动换掉了」提示：等新的这一份文档画完再弹，
-		 * 否则 toast 会跟着旧文档一起被丢弃。 */
-		const healed = takeScopeHeal();
+		const healed = takeScopeHeal(); // 刷新前记下的提示：等新文档画完再弹，否则 toast 跟着旧文档一起被丢弃
 		if (healed) {
 			toast(
 				t(
@@ -1173,12 +1165,7 @@
 		return { syncScope };
 	}
 
-	/* 新建命名空间：返回新建的 name（用户取消或失败返回空串，提示已经弹过）。
-	 *
-	 * v4 信封 `{apiVersion,kind,metadata:{name,displayName},spec:{}}`；name 就是路径里的
-	 * {namespace}（slug 语义），组织已经不是前端概念。
-	 * 调用方决定建完之后去哪：切换器落在新 ns 上，集群级页面落在它的详情页。 */
-	async function createNamespace() {
+	async function createNamespace() { // 返回新建的 name（取消/失败返回空串，提示已弹）；调用方决定建完去哪（切换器 or 详情页）
 		const slug = String(
 			window.prompt(
 				t("scope.new_ns_prompt", "新命名空间 slug（小写字母 / 数字 / 连字符）"),
@@ -1200,16 +1187,13 @@
 			});
 			const j = await r.json().catch(() => null);
 			if (!r.ok) {
-				// 失败原因在 Status.message（不再是 {error}）
-				window.alert(
+				window.alert( // 失败原因在 Status.message（不再是 {error}）
 					(j && (j.message || j.error)) || t("scope.new_ns_failed", "创建失败"),
 				);
 				return "";
 			}
 			const created = j && j.metadata && j.metadata.name;
-			if (!created) {
-				// 2xx 但回包里没有 metadata.name：不是“建好了”。报错、不 reload，
-				// 否则用户会看到一个空刷新，以为成功但什么也没变。
+			if (!created) { // 2xx 但回包里没有 metadata.name：不算建好，报错不 reload（否则用户看到空刷新以为成功）
 				window.alert(
 					(j && (j.message || j.error)) || t("scope.new_ns_failed", "创建失败"),
 				);
@@ -1222,13 +1206,7 @@
 		}
 	}
 
-	/* 集群级页面（节点 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）。
-	 *
-	 * 这些页面的内容**不随命名空间变化**（`node.html` 连 `?namespace=` 都忽略），
-	 * 但过去它们照样渲染一个可点的切换器：点一下整页 reload，内容一字不变，顶栏
-	 * 徽标还写着「全部署通用」—— 用户会以为「节点 / Key 是按命名空间分的」。
-	 * 现在这里是一个**静态**徽标：不给可点控件、不给菜单。只留「新建命名空间」
-	 * 这一个与范围无关的动作（它建的是一个部署级对象），建完直接进它的详情页。 */
+	/* 集群级页面（节点 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
 	function mountDeploymentScope(box, slot) {
 		const skel = slot ? slot.querySelector(".scope-skel") : null;
 		if (skel) skel.remove();
@@ -1252,9 +1230,7 @@
 				"aria-disabled": "true",
 				title: t("scope.no_namespace_here", "这一页不分命名空间"),
 			},
-			/* 折叠态只剩这枚记号（`.scope-text` 在折叠时 display:none），
-			 * 所以它不能是 `#`：那会读成「真的有一个命名空间」。 */
-			el("span", { class: "scope-hash", text: "✦" }),
+			el("span", { class: "scope-hash", text: "✦" }), // 折叠态只剩它（.scope-text 折叠时隐藏）⇒ 不能是 #（会读成真的有一个 ns）
 			el(
 				"span",
 				{ class: "scope-text" },
@@ -1266,9 +1242,7 @@
 		);
 		box.append(el("div", { class: "scope-block scope-block--static" }, badge, plus));
 		box.classList.remove("hidden");
-		/* 与真切换器同一个形状：syncScope 是空操作（这一页没有可切换的范围），
-		 * 但 namespace.html 的 setScope() 不关心目标是哪种槽位。 */
-		return { syncScope() {} };
+		return { syncScope() {} }; // 与真切换器同形：syncScope 空操作（无范围可切），但 namespace.html 的 setScope() 不关心槽位种类
 	}
 
 	/* 导航 id → 所属分组标题。顶栏上下文（SH-4）用：一个页面属于“工作台 / 资源 / 管理”，
@@ -1865,14 +1839,8 @@
 		 * 否则正常加载会先按预排版排一帧、再被真正的 .app-main 排一遍（双倍 padding）。 */
 		document.documentElement.dataset.shellReady = "1";
 
-		/* 其它标签页改了范围（#573「全站同步」）：本页的控件与数据就不再同口径，
-		 * 只能整页重来 —— 范围是数据请求的入参，不是一条可以就地重画的本地状态。
-		 *   · 本页 URL 用 `?namespace=` 表达范围 ⇒ 先把 URL 改成新值（URL 是范围的
-		 *     深链形式），再重载 —— 否则 adoptUrlNamespace() 会用旧 URL 把刚跟随的
-		 *     范围顶回去，两个标签页互相回写就成了死循环；
-		 *   · 页面自带范围参数（namespace.html 的 `?name=`：那是**这一页要编辑的对象**，
-		 *     不是范围）⇒ 不跟，避免把编辑目标换掉；
-		 *   · 空 / 畸形新值 / 值没变 ⇒ 忽略。 */
+		/* #573 全站同步：别的标签页换了范围 ⇒ 本页控件与数据不再同口径，只能整页重来（范围是请求入参，
+		 * 不是能就地重画的本地状态）。先改 URL 再 reload —— 否则 adoptUrlNamespace() 会把刚跟随的范围顶回去。 */
 		window.addEventListener("storage", (ev) => {
 			if (!ev || ev.key !== SCOPE_KEY) return;
 			if (scopeParam && scopeParam !== "namespace") return;
@@ -1889,9 +1857,7 @@
 					url.searchParams.set("namespace", next);
 					history.replaceState(null, "", url.pathname + url.search + url.hash);
 				}
-			} catch (e) {
-				/* 没有 URL/history 的环境：直接重载，scope 从存储里读新值 */
-			}
+			} catch (e) { /* 没有 URL/history 的环境：直接重载，scope 从存储里读新值 */ }
 			location.reload();
 		});
 
@@ -2079,39 +2045,23 @@
 		} catch (e) {
 			/* 隐私模式下写不进去：退化成"本次会话有效"，不影响功能 */
 		}
-		/* #573：范围是**全站唯一**的状态，而它有两个显示面（顶栏面包屑 + 侧栏
-		 * 切换器）。所有写盘都必须让两个显示面跟上 —— 页面的深链采纳、引导落盘、
-		 * 页内控件（namespace.html 的 setScope）走的是同一个出口，于是「存储已经
-		 * 变了、面包屑还写着旧 ns」这类脱节从结构上不再可能。
-		 * 注册之前（mountLayout 首帧）两个钩子都是 null，这里是空操作。 */
-		if (scopeCrumbPaint) scopeCrumbPaint();
+		if (scopeCrumbPaint) scopeCrumbPaint(); // #573：写盘后两个显示面（面包屑 + 侧栏切换器）同帧跟上，深链采纳/引导落盘/页内 setScope 走同一出口
 		if (scopeSwitcherSync && next && typeof next.namespace === "string") {
 			scopeSwitcherSync(next.namespace);
 		}
 	}
 
-	/* 「scope 指向的命名空间已不存在」的自愈记账（#573，审计 u3-infra 第一轮）。
-	 *
-	 * 现象：用 API 删掉当前 ns 之后，切换器会发现它不在 `/v1/namespaces` 里、悄悄
-	 * 回落到 default，而同一屏的主区仍然按 team-a 取数（404 namespace not found）。
-	 * 同一份 scope，一个面说 default、一个面说 team-a。
-	 *
-	 * 现在统一自愈：把回落写进 scope 并整页重载一次，让数据与控件用同一个范围。
-	 * sessionStorage 里记「谁被换成了谁」：刷新后据此弹一条提示，同时保证同一条
-	 * 边不会反复触发刷新（列表抖动时的死循环护栏）。 */
+	/* #573 自愈记账：sessionStorage 记「谁被换成了谁」，刷新后弹提示；同一条边只刷新一次（列表抖动时不无限重载）。 */
 	const SCOPE_HEAL_KEY = "anotify.scope.heal";
 	function markScopeHeal(from, to) {
 		try {
 			const prev = JSON.parse(sessionStorage.getItem(SCOPE_HEAL_KEY) || "null");
-			/* 同一条边已经处理过 ⇒ 不再刷新（否则列表只要一直说「不在」，就会无限重载）。 */
-			if (prev && prev.from === from) return false;
+			if (prev && prev.from === from) return false; // 同一条边只处理一次，否则列表一直说「不在」就会无限重载
 			sessionStorage.setItem(
 				SCOPE_HEAL_KEY,
 				JSON.stringify({ from: from, to: to }),
 			);
-		} catch (e) {
-			/* 隐私模式 / 单测 sandbox 没有 sessionStorage：照样自愈，只是少一道防循环 */
-		}
+		} catch (e) { /* 隐私模式 / 单测 sandbox 没有 sessionStorage：照样自愈，只是少一道防循环 */ }
 		return true;
 	}
 	function takeScopeHeal() {
