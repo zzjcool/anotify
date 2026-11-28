@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -20,8 +19,17 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// challengeTTL 是 WebAuthn challenge 的有效期。
-const challengeTTL = 5 * time.Minute
+// ErrLoginUserUnavailable 是「按用户名登录 Passkey」对外的**唯一**失败说法。
+//
+// 为什么不区分原因（#618）：旧实现把三种情况分成了三种可见回答 ——
+//   - 查无用户  → "auth: 用户不存在"
+//   - 有用户但没凭证 → 库的原始错误 "begin login: Found no credentials for user"
+//   - 有凭证 → 200 + options
+//
+// 前两条都是 400，于是把用户名喂给 login/options 就能逐个确认「这个账号在不在」。
+// 现在「查无用户 / 没凭证 / 库故障」统一回这一句（状态码、文案、响应形状都相同），
+// 具体的库错误只进日志。它的字面含义对两种情况都成立，不泄露存在性。
+var ErrLoginUserUnavailable = errors.New("auth: 该用户名没有可用的 Passkey，登录失败")
 
 // webAuthnUser 适配 store.User + 其凭证到 webauthn.User 接口。
 type webAuthnUser struct {
@@ -39,12 +47,6 @@ func (u *webAuthnUser) WebAuthnDisplayName() string {
 }
 func (u *webAuthnUser) WebAuthnCredentials() []webauthn.Credential { return u.credentials }
 
-// sessionEntry 暂存一次注册/登录的 challenge（内存实现，单进程够用）。
-type sessionEntry struct {
-	data      webauthn.SessionData
-	expiresAt time.Time
-}
-
 // Service 是认证服务，聚合 WebAuthn、会话、API Key。
 type Service struct {
 	wa   *webauthn.WebAuthn
@@ -52,8 +54,8 @@ type Service struct {
 	sess *SessionManager
 	keys *KeyManager
 
-	mu         sync.Mutex
-	challenges map[string]*sessionEntry // key: challenge 标识（注册用 username，登录用 username 或 discoverable token）
+	// challenges 是匿名可写的一次性 challenge 表（容量 / 清扫见 challenge.go）。
+	challenges *challengeStore
 }
 
 // Config 是 Relying Party 配置。
@@ -93,7 +95,7 @@ func NewService(db *store.DB, cfg Config) (*Service, error) {
 		db:         db,
 		sess:       NewSessionManagerTuned(db, cfg.SessionTTL, cfg.SecureCookie, cfg.SessionCacheTTL),
 		keys:       NewKeyManagerTuned(db, cfg.KeyCacheTTL),
-		challenges: make(map[string]*sessionEntry),
+		challenges: newChallengeStore(maxChallenges),
 	}
 	return s, nil
 }
@@ -109,24 +111,12 @@ func (s *Service) GetUser(id string) (*store.User, error) { return s.db.GetUserB
 
 // storeChallenge 暂存 challenge。
 func (s *Service) storeChallenge(key string, data webauthn.SessionData) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.challenges[key] = &sessionEntry{data: data, expiresAt: time.Now().Add(challengeTTL)}
+	s.challenges.store(key, data)
 }
 
 // takeChallenge 取出并删除 challenge（一次性）。
 func (s *Service) takeChallenge(key string) (webauthn.SessionData, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e, ok := s.challenges[key]
-	if !ok {
-		return webauthn.SessionData{}, errors.New("auth: challenge 不存在或已使用")
-	}
-	delete(s.challenges, key)
-	if time.Now().After(e.expiresAt) {
-		return webauthn.SessionData{}, errors.New("auth: challenge 已过期")
-	}
-	return e.data, nil
+	return s.challenges.take(key)
 }
 
 // loadWebAuthnUser 加载用户及其所有凭证，组装成 webauthn.User。
@@ -345,24 +335,45 @@ func (s *Service) FinishAddCredential(userID, name string, r *http.Request) erro
 // ---------- 登录 ----------
 
 // BeginLogin 开始 Passkey 登录（指定用户名）。返回 assertion options。
+//
+// 错误纪律（#618）：查无用户 / 有用户但没有凭证 / 库故障 一律 ErrLoginUserUnavailable，
+// 文案与状态码完全相同 —— 否则 login/options 就是一个用户名枚举器。
+// 原始原因只进日志（slog），不回给匿名调用方。
 func (s *Service) BeginLogin(username string) (*protocol.CredentialAssertion, error) {
 	user, err := s.db.GetUserByUsername(username)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, errors.New("auth: 用户不存在")
+		if !errors.Is(err, store.ErrNotFound) {
+			slog.Error("webauthn: begin login lookup failed",
+				"event", "auth.login.lookup_failed",
+				"error", err.Error(),
+			)
 		}
-		return nil, fmt.Errorf("auth: 登录失败，请稍后重试: %w", err)
+		return nil, ErrLoginUserUnavailable
 	}
 	if user.Disabled {
 		return nil, errors.New("auth: 账户已被禁用")
 	}
 	waUser, err := s.loadWebAuthnUser(user)
 	if err != nil {
-		return nil, err
+		slog.Error("webauthn: begin login load credentials failed",
+			"event", "auth.login.load_credentials_failed",
+			"user_id", user.ID,
+			"error", err.Error(),
+		)
+		return nil, ErrLoginUserUnavailable
+	}
+	if len(waUser.credentials) == 0 {
+		// 没有凭证 = 这条登录路径对他不可用；与「查无用户」同一句（见 ErrLoginUserUnavailable）。
+		return nil, ErrLoginUserUnavailable
 	}
 	assertion, session, err := s.wa.BeginLogin(waUser)
 	if err != nil {
-		return nil, fmt.Errorf("begin login: %w", err)
+		slog.Error("webauthn: begin login failed",
+			"event", "auth.login.begin_failed",
+			"user_id", user.ID,
+			"error", err.Error(),
+		)
+		return nil, ErrLoginUserUnavailable
 	}
 	s.storeChallenge(loginKey(username), *session)
 	return assertion, nil
@@ -372,10 +383,13 @@ func (s *Service) BeginLogin(username string) (*protocol.CredentialAssertion, er
 func (s *Service) FinishLogin(username string, r *http.Request) (sessionID string, err error) {
 	user, err := s.db.GetUserByUsername(username)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return "", errors.New("auth: 用户不存在")
+		if !errors.Is(err, store.ErrNotFound) {
+			slog.Error("webauthn: finish login lookup failed",
+				"event", "auth.login.lookup_failed",
+				"error", err.Error(),
+			)
 		}
-		return "", fmt.Errorf("auth: 登录失败，请稍后重试: %w", err)
+		return "", ErrLoginUserUnavailable
 	}
 	session, err := s.takeChallenge(loginKey(username))
 	if err != nil {
@@ -383,10 +397,19 @@ func (s *Service) FinishLogin(username string, r *http.Request) (sessionID strin
 	}
 	waUser, err := s.loadWebAuthnUser(user)
 	if err != nil {
-		return "", err
+		slog.Error("webauthn: finish login load credentials failed",
+			"event", "auth.login.load_credentials_failed",
+			"user_id", user.ID,
+			"error", err.Error(),
+		)
+		return "", ErrLoginUserUnavailable
+	}
+	if len(waUser.credentials) == 0 {
+		return "", ErrLoginUserUnavailable
 	}
 	cred, err := s.wa.FinishLogin(waUser, session, r)
 	if err != nil {
+		// 断言无效 / 认证器重放：文案是校验结果，不含账号存在性（login 是 401）。
 		return "", fmt.Errorf("finish login: %w", err)
 	}
 	// 更新签名计数（防重放）。
@@ -576,9 +599,7 @@ func (s *Service) verifyEnrollToken(sessionID, token string) bool {
 
 // deleteEnrollToken 删除 registrationToken（complete 成功后调用）。
 func (s *Service) deleteEnrollToken(sessionID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.challenges, "enrolltoken:"+sessionID)
+	s.challenges.drop("enrolltoken:" + sessionID)
 }
 
 // sha256Hex 计算字符串的 sha256 hex 摘要。

@@ -26,6 +26,11 @@ const (
 
 var (
 	// ErrPasswordNotSet：账号存在但没有设置密码（只能走 Passkey）。
+	//
+	// ⚠️ 登录失败路径**不再**返回它（#618）：旧实现把它包成「该账户未设置密码，
+	// 请使用 Passkey 登录」并只回给密码登录入口，而这一句只有用户名正确才看得到
+	// —— 等于一个「这个账号存在且用 Passkey」的枚举信号。现在统一 ErrInvalidCredentials。
+	// 保留导出值是因为「有没有密码」本身仍是一个真实状态（见 PasswordStatus）。
 	ErrPasswordNotSet = errors.New("auth: 该账户未设置密码")
 	// ErrInvalidCredentials：登录失败的唯一对外说法——不区分「用户不存在 / 密码错」，避免枚举。
 	ErrInvalidCredentials = errors.New("auth: 用户名或密码错误")
@@ -188,10 +193,13 @@ func (s *Service) RemovePassword(userID, currentPassword string) error {
 // LoginWithPassword 用 username + password 登录，返回会话 ID（调用方种 Cookie）。
 //
 // 错误纪律（防枚举 + 防计时侧信道）：
-//   - 「用户不存在 / 查库失败 / 验证器异常 / 密码错」一律 ErrInvalidCredentials；
+//   - 「用户不存在 / 查库失败 / 验证器异常 / 密码错 / **未设置密码**」一律 ErrInvalidCredentials；
+//     最后一项是 #618 改的：旧实现把「未设置密码」单独回一句「请使用 Passkey 登录」，
+//     而那句只有用户名正确才看得到 —— 拿密码登录当探针就能枚举出哪些账号存在。
+//     引导用户用 Passkey 靠登录页上的入口，不靠错误文案。
 //   - 失败路径都跑过一次 argon2id（真哈希或 dummy 哈希），耗时与成功路径同量级；
-//   - 「未设置密码」「账户已禁用」是**另一类**错误：它们只有拿到正确用户名才看得到，
-//     且用户需要据此换一条路（Passkey / 找管理员），不给提示等于制造死胡同。
+//   - 「账户已禁用」仍是**另一类**错误：它确实泄露存在性，但产品上必须告诉本人
+//     （否则就是无法解释的死胡同）；它只有拿对用户名 + 密码才能看到，靠限流兑。
 func (s *Service) LoginWithPassword(username, password, deviceName string) (sessionID string, err error) {
 	if username == "" || password == "" {
 		return "", ErrInvalidCredentials
@@ -223,8 +231,11 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 		return "", fmt.Errorf("auth: 登录失败，请稍后重试: %w", err)
 	}
 	if rec.Hash == "" {
-		// 文案带"请使用 Passkey 登录"：这条错误是给真人看的，必须告诉他还剩哪条路。
-		return "", fmt.Errorf("%w，请使用 Passkey 登录", ErrPasswordNotSet)
+		// 没设置密码：与「用户不存在 / 密码错」**同一句**（#618）。
+		// 耗时也抹平：跑一次 dummy 校验，否则这条分支会明显快于真哈希校验，
+		// 秒表照样能把「这个账号存在但没密码」量出来。
+		verifyDummyPassword(password)
+		return "", ErrInvalidCredentials
 	}
 	ok, verr := verifyKey(password, rec.Hash)
 	if verr != nil || !ok {
