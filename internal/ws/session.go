@@ -97,6 +97,24 @@ func (s *Session) close(code websocket.StatusCode, reason string) {
 	_ = s.conn.Close(code, reason)
 }
 
+// revoke 立刻断开会话，但**不等**对端的 close 回执。
+//
+// 为什么不直接用 close：coder/websocket 的 Close 先写 close 帧、再等对端回执，
+// 上限是它内部的 closeHandshakeTimeout（5s）。凭证作废入口（POST /tokens、DELETE node）
+// 就在 HTTP handler 里调它，同步等就会让一次轮换/删除请求卡 5s（实测 5.08s），
+// 而节点侧真正关心的「原因」就在 close 帧里，一旦写出去对方就读到了。
+// 回执的晚到不影响「这条会话不会再收到任何下行帧」（它已从注册表摘除）。
+func (s *Session) revoke(code websocket.StatusCode, reason string) {
+	s.stateMu.Lock()
+	if s.isClosed {
+		s.stateMu.Unlock()
+		return
+	}
+	s.isClosed = true
+	s.stateMu.Unlock()
+	go func() { _ = s.conn.Close(code, reason) }()
+}
+
 // closedFlag 把会话标记成关闭（不重复 Close：读循环退出时连接已经不可用）。
 func (s *Session) closedFlag() {
 	s.stateMu.Lock()

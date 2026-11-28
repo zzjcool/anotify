@@ -449,9 +449,19 @@ func (a *nodeAPI) patch(w http.ResponseWriter, r *http.Request) {
 //
 // 没有请求体：CAS 令牌的唯一承载是 query（§3.4 / W1）。删除只删该对象（槽位 / 节点
 // 配置 / 部署随 FK 级联），不级联改引用方。
+//
+// 删成功后必须关掉**还挂着**的会话（#619）：否则节点页显示在线、中枢继续往一条已不存在
+// 的节点投 task.dispatch（带 params / namespaceVars），节点进程的 TCP 连接也一直 ESTABLISHED。
 func (a *nodeAPI) delete(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PathValue("name"))
 	rv, err := casTokenFromQuery(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	// 先取 id：删除之后就没有名字可查了，而关会话要用 id。取不到就是 404，与删除本身的
+	// 未命中语义一致（同走 ErrNotFound → 404 node_not_found）。
+	n, err := a.nodeByName(r.Context(), name)
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -460,7 +470,19 @@ func (a *nodeAPI) delete(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	a.revokeSession(n.ID, "node deleted")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// revokeSession 通知 Hub 立刻关掉该节点当前的已认证会话（#619）。
+//
+// 调用时机固定为「库写**成功**之后」：写失败时旧凭证仍然有效，先断会话只会把一台正常的
+// 节点踢下线。Hub 未接线（仅测试构造可能的 nil）时静默跳过。
+func (a *nodeAPI) revokeSession(nodeID, reason string) {
+	if a.d.Hub == nil || nodeID == "" {
+		return
+	}
+	a.d.Hub.Revoke(nodeID, reason)
 }
 
 // ---------- 身份令牌（W4） ----------
@@ -469,8 +491,8 @@ func (a *nodeAPI) delete(w http.ResponseWriter, r *http.Request) {
 //
 // 顺序与语义（W4）：
 //   - 节点不存在 → 404（**不隐式创建**节点，也不隐式选 ns）；
-//   - 每次 POST = 显式轮换：旧令牌立刻失效（库里换 sha256，已建立的会话在下一次
-//     授权写入口重新比对当前哈希时失效）；
+//   - 每次 POST = 显式轮换：旧令牌立刻失效，且该节点**现有会话立即被关闭**
+//     （Hub.Revoke，1008 credential rotated）；只在新令牌重连后才回到在线；
 //   - 明文只在这个响应里出现**一次**，之后任何读端点都不会回显；
 //   - body 可为 `{}` / 空（本端点没有可写字段）。
 func (a *nodeAPI) issueToken(w http.ResponseWriter, r *http.Request) {
@@ -492,6 +514,9 @@ func (a *nodeAPI) issueToken(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	// 库写成功 ⇒ 旧凭证已作废：立刻关掉旧会话（#619）。只改库不断连接时，旧连接照样
+	// 收 task.dispatch（含 params / namespaceVars），「旧会话也失去新授权」就只是句口号。
+	a.revokeSession(n.ID, "credential rotated")
 	// 只记 id：令牌绝不进日志（日志会被收集、转发、贴进工单）。
 	a.d.logger().Info("node token issued",
 		"event", "api.nodes.token_issued", "node_id", n.ID)

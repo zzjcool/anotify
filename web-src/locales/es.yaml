@@ -1532,7 +1532,7 @@ nodes:
     token_warning: "El texto plano se devuelve solo ahora. Identidad duradera, no bootstrap de un uso ni expiresAt. La rotación invalida tokens y sesiones anteriores. No lo incluya en URL, registros ni vars."
     rotate: "Rotar token de identidad"
     more: 'Más acciones'
-    rotate_confirm: "¿Rotar identidad de {name}? El token y la autorización de sesiones antiguas se invalidan inmediatamente. Actualice la configuración local."
+    rotate_confirm: "¿Rotar la identidad de {name}? El nodo se desconecta de inmediato y seguirá desconectado hasta que lo reinstales con el token nuevo o actualices anode.yaml y lo reinicies."
     bootstrap_title: "Instalación con un solo comando (ejecútelo en el host del nodo)"
     bootstrap_hint: "Este comando descarga y verifica el binario del nodo, hace una precomprobación de identidad contra el hub, escribe la configuración y la unidad de servicio, y después arranca el servicio. Cuando necesita privilegios, el propio script le pide la contraseña: no anteponga sudo al comando. El token en claro solo se muestra en este panel y no se puede recuperar una vez cerrado."
     copy_bootstrap: "Copiar comando de instalación"

@@ -207,16 +207,20 @@ func (h *Hub) detach(sess *Session) {
 	}
 	h.mu.Unlock()
 	sess.closedFlag()
-	if current != sess {
+	if current != nil && current != sess {
 		// 被新连接顶掉的旧读循环：不唤醒日志 waiter（它们属于当前会话），
 		// 也不把刚上线的新会话标 offline。
 		return
 	}
+	// current == nil：要么正常退出（上面刚摘掉自己），要么被 Revoke 事先摘掉（#619）。
+	// 两种都必须照常落 offline / slots dead —— 少了这一支，被作废的会话退出时节点会
+	// 一直停在 online。「有新会话在顶上」才是唯一该跳过的情形。
 	// 断开即唤醒该节点上所有在飞的日志请求（真实错误，不是等超时）。
 	h.wakeLogsForNode(sess.nodeID, ErrNodeOffline)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := h.db.MarkNodeOffline(ctx, sess.nodeID, h.Now()); err != nil {
+	if err := h.db.MarkNodeOffline(ctx, sess.nodeID, h.Now()); err != nil && !errors.Is(err, store.ErrNotFound) {
+		// ErrNotFound = 节点行已被删除（#619 的 DELETE 路径）：没有状态可标，不是故障。
 		h.log.Warn("mark node offline failed", "node_id", sess.nodeID, "err", err)
 	}
 	if err := h.db.MarkInstancesDead(ctx, sess.nodeID); err != nil {
@@ -234,6 +238,39 @@ func (h *Hub) session(nodeID string) *Session {
 
 // Online 报告节点当前是否有已认证连接。
 func (h *Hub) Online(nodeID string) bool { return h.session(nodeID) != nil }
+
+// Revoke 立刻关闭某节点当前的已认证会话，并把它从注册表移除。
+//
+// 为什么需要它（#619）：库里的凭证作废（轮换 token_hash / 删除节点）只改库，而**下行
+// 投递**（dispatch / capability.deploy / upgrade / logs_request）走的是这张内存会话表。
+// 不主动关连接，旧凭证就能继续收到 task.dispatch 里的 params 与 namespaceVars —— 轮换
+// 令牌本该是「立刻失去一切访问」的标准动作，不能只在节点自己发起写操作时才生效。
+//
+// 边界：
+//   - 摘注册表在这里做（Online 立刻变 false，页面立刻显示离线），不等读循环回来；
+//   - 「节点转 offline + 槽位标 dead」仍由 detach 在会话退出时同步落库——这里不重复写，
+//     否则同一事实两处写，迟早不一致；
+//   - 幂等：没有会话时什么也不做（返回 false）。
+func (h *Hub) Revoke(nodeID, reason string) bool {
+	if nodeID == "" {
+		return false
+	}
+	h.mu.Lock()
+	sess := h.sessions[nodeID]
+	delete(h.sessions, nodeID)
+	h.mu.Unlock()
+	if sess == nil {
+		return false
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "credential revoked"
+	}
+	h.log.Info("node session revoked",
+		"node_id", nodeID, "node", sess.nodeName, "reason", reason)
+	// 1008（policy violation）：主体/凭证已作废，不是正常收工，也不是服务端故障。
+	sess.revoke(websocket.StatusPolicyViolation, reason)
+	return true
+}
 
 // handshake 完成首帧 hello 的认证与状态落库，然后回 welcome。
 func (h *Hub) handshake(ctx context.Context, sess *Session) error {
@@ -434,6 +471,17 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 			}
 			sess := h.session(node.ID)
 			if sess == nil {
+				continue
+			}
+			// 兜底（#619）：会话在 hello 时固定的 tokenHash 与库里当前哈希不一致 ⇒ 凭证
+			// 已作废。库改完忘了通知 Hub 的入口（未来新增的作废路径、直接改库的运维脚本）
+			// 也会在这里被拦住：关会话 + 跳过这台，不再把 params/namespaceVars 投给旧凭证。
+			// candidates 里的 node 来自 EligibleNodesForTask（nodeColumns 含 token_hash），
+			// 每轮都是新读，所以这条比对不需要额外查询。
+			if node.TokenHash != "" && node.TokenHash != sess.tokenHash {
+				h.log.Warn("dispatch skipped: session credential revoked",
+					"task_id", task.ID, "node_id", node.ID)
+				h.Revoke(node.ID, "credential rotated")
 				continue
 			}
 			proposal, perr := h.db.ProposeTaskAssignment(ctx, store.AssignmentProposalInputs{
