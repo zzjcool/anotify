@@ -26,8 +26,8 @@
  *   H. 取消：task.cancel 带完整历史绑定（taskId+attempt+leaseId+slot+reason+grace）/
  *      错绑定的 cancel.ack 不清槽 / 正确绑定 → cancelled + 槽位真释放 /
  *      pending 取消直接终态（attempt=0）/ 重复取消 → 409
- *   I. 帧边界：未知帧不断连（后续 config.get 仍工作）/ 坏 JSON → 1003 /
- *      方向错误（节点发下行帧）→ 1008 / 超大帧 → 连接被断（1 MiB 软上限）
+ *   I. 帧边界：未知帧不断连（后续 config.get 仍工作）/ 已认证会话里坏 JSON → 1003 /
+ *      握手期协议违例（首帧坏 JSON、方向错误）→ 1002 / 超大帧 → 连接被断（1 MiB 软上限）
  *
  * 纪律：所有「等一帧」都有上限；「不该来」的断言用有界窗口（并明确写出窗口），
  * 不用 sleep 猜状态。
@@ -634,11 +634,11 @@ async function partFrameBoundaries(base, session, node) {
 		mock.close();
 	}
 	// 坏 JSON 分两种时机，答案不同（都是真事实，各自钉住）：
-	//   ① 握手期（首帧就不是 JSON）：连 hello 都没解出来 → 1008 handshake failed；
+	//   ① 握手期（首帧就不是 JSON）：连 hello 都没解出来 → 1002（协议违例，#590 起不再回身份类 1008）；
 	//   ② 已认证会话里：读循环判 bad_frame → 1003（UnsupportedData）。
 	{
 		const closed = await closeExpect(base, node, (m) => m.conn.sendRaw("{not-json"));
-		H.eq("首帧坏 JSON（握手期）→ 1008 handshake failed", closed?.code, 1008);
+		H.eq("首帧坏 JSON（握手期）→ 1002 handshake failed: protocol", closed?.code, 1002);
 	}
 	{
 		const closed = await closeExpect(base, node, (m) => {
@@ -647,10 +647,10 @@ async function partFrameBoundaries(base, session, node) {
 		});
 		H.eq("已认证会话里的坏 JSON → 1003 bad_frame", closed?.code, 1003);
 	}
-	// 方向错误：节点发了只该由中枢下发的帧（task.dispatch）→ 1008。
+	// 方向错误：握手期首帧就是只该由中枢下发的帧（task.dispatch）→ 1002（协议违例，#590）。
 	{
 		const closed = await closeExpect(base, node, (m) => m.conn.send({ type: "task.dispatch", taskId: "x" }));
-		H.eq("节点发下行帧 → 1008（方向错误是协议违例）", closed?.code, 1008);
+		H.eq("节点发下行帧 → 1002（握手期方向错误是协议违例）", closed?.code, 1002);
 	}
 	// accept 形状不合法（缺 slot / slot 负数 / node 不是自己）→ 1008。
 	for (const [label, frame] of [

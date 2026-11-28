@@ -28,9 +28,9 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export const BASELINE = {
 	"schemaVersion": 2,
 	"measuredAt": "2026-11-29",
-	"commentLines": 42816,
-	"codeLines": 306100,
-	"files": 807,
+	"commentLines": 42814,
+	"codeLines": 306786,
+	"files": 811,
 	"dirs": {
 		".": 86,
 		".github/workflows": 107,
@@ -44,7 +44,7 @@ export const BASELINE = {
 		"cmd/anode/internal/emitgw": 43,
 		"cmd/anode/internal/execenv": 99,
 		"cmd/anode/internal/hostenv": 34,
-		"cmd/anode/internal/hub": 134,
+		"cmd/anode/internal/hub": 132,
 		"cmd/anode/internal/install": 112,
 		"cmd/anode/internal/listen": 29,
 		"cmd/anode/internal/node": 70,
