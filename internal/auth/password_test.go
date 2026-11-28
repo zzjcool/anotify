@@ -71,8 +71,7 @@ func TestPassword_SetThenStatusAndLogin(t *testing.T) {
 	if st.HasPassword || st.UpdatedAt != 0 {
 		t.Fatalf("新用户状态 = %+v，期望 {false 0}", st)
 	}
-	// 未设置密码时登录 → 与「用户不存在 / 密码错」**同一句**（#618）：
-	// 旧文案「请使用 Passkey 登录」只有用户名正确才看得到，是个枚举信号。
+	// 未设置密码时登录 → 与「用户不存在 / 密码错」**同一句**（#618）：旧文案只有用户名正确才看得到。
 	if _, err := svc.LoginWithPassword("pwuser", "whatever-1", "UA"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("未设置密码登录 err = %v, 期望 ErrInvalidCredentials", err)
 	} else if strings.Contains(err.Error(), "Passkey") {

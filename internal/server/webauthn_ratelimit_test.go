@@ -18,13 +18,9 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// 匿名认证面的限流 + 反枚举守卫（#618）。
-//
-// 装配方式对齐 passkeys_test.go / recovery_test.go：真 store(:memory:) + 真 auth.Service，
-// 手搭一个与生产 mux.go 同形的路由表（/v1/auth/ 兜底 + 显式密码路由），不启动真服务。
-//
-// 所有用例共用一个 httptest 的 RemoteAddr → 同一个 IP 桶，所以每个 env 都要重置
-// Passkey 的四个限速器，否则前一个用例的请求会把后一个顶成 429。
+// 匿名认证面的限流与反枚举用例（#618）：装配对齐 recovery_test.go（真 store(:memory:) + 真
+// auth.Service + 与 mux.go 同形的手搭路由表）。所有用例共用一个 RemoteAddr，所以每个 env
+// 都要重置四个限速器，否则前一个用例会把后一个顶成 429。
 
 type webauthnTestEnv struct {
 	mux http.Handler
@@ -43,8 +39,7 @@ func resetWebAuthnRateLimits() {
 func newWebAuthnTestEnv(t *testing.T) *webauthnTestEnv {
 	t.Helper()
 	resetWebAuthnRateLimits()
-	// 用例可能把某一维改成临时额度（PerDimension 逐维隔离就是这么做的）：
-	// 收尾必须重置，否则 `-shuffle=on` 下漏到后面的用例里（全局单例，见 ratelimit.go）。
+	// 用例会改某一维额度（PerDimension 逐维隔离）：收尾重置，否则 -shuffle 下漏给后面的用例。
 	t.Cleanup(resetWebAuthnRateLimits)
 
 	db, err := store.Open(":memory:")
@@ -84,8 +79,7 @@ func webauthnReq(t *testing.T, env *webauthnTestEnv, method, path string, body a
 	return rr
 }
 
-// webauthnProbeReq 打一次匿名 Passkey 请求：options 两跳的 username 在 body 里，
-// finish 两跳在 query 里（契约如此）。
+// webauthnProbeReq 打一次匿名 Passkey 请求：options 的 username 在 body 里，finish 在 query 里。
 func webauthnProbeReq(t *testing.T, env *webauthnTestEnv, route, username string) *httptest.ResponseRecorder {
 	t.Helper()
 	path := "/v1/auth/" + route
@@ -99,14 +93,9 @@ func webauthnProbeReq(t *testing.T, env *webauthnTestEnv, route, username string
 	return webauthnReq(t, env, http.MethodPost, path, body)
 }
 
-// TestWebAuthnAnonEndpoints_AreRateLimited 四个匿名 Passkey 端点各自第 (额度+1) 次回 429。
-//
-// 遍历 anonAuthRouteLimits（限流声明表）：新增匿名子路由时先在表里登记，
-// 这条用例才会覆盖到它。
-//
-// 每次请求换一个**互不相同**的 username：这样 username 维桶永远是新的，第 11 次的 429
-// 只可能来自 IP 维。否则两维互相掩护，删掉任一维这条用例都还是绿的
-// （#618 review 第 1 条的变异测试就是这样把两个洞都藏住的）。
+// TestWebAuthnAnonEndpoints_AreRateLimited 遍历限流声明表：每个匿名端点第 (额度+1) 次回 429。
+// 每次换一个互不相同的 username，username 维桶永远是新的 —— 否则两维互相掩护，
+// 删掉任一维这条用例还是绿的（#618 review 第 1 条的变异测试）。
 func TestWebAuthnAnonEndpoints_AreRateLimited(t *testing.T) {
 	for _, rt := range anonAuthRouteLimits {
 		t.Run(rt.Route, func(t *testing.T) {
@@ -132,11 +121,9 @@ func TestWebAuthnAnonEndpoints_AreRateLimited(t *testing.T) {
 	}
 }
 
-// TestLoginOptions_SameResponseForUnknownAndNoCredential 匿名 login/options 不能区分
-// 「查无用户」与「有用户但没有 Passkey」——状态码与 body 必须完全相同（#618）。
+// TestLoginOptions_SameResponseForUnknownAndNoCredential 匿名 login/options 不能区分「查无用户」与「没有 Passkey」（#618）。
 func TestLoginOptions_SameResponseForUnknownAndNoCredential(t *testing.T) {
 	env := newWebAuthnTestEnv(t)
-	// 只有密码、没有 Passkey 的用户。
 	u := &store.User{ID: store.NewUserID(), Username: "pwonly", CreatedAt: store.Now()}
 	if err := env.db.CreateUser(u); err != nil {
 		t.Fatalf("create user: %v", err)
@@ -154,14 +141,12 @@ func TestLoginOptions_SameResponseForUnknownAndNoCredential(t *testing.T) {
 		t.Fatalf("响应体不同会枚举用户名:\n 查无用户 = %s\n 无凭证   = %s",
 			unknown.Body.String(), noCred.Body.String())
 	}
-	// 也不能回库的原始错误（老实现：begin login: Found no credentials for user）。
 	if strings.Contains(noCred.Body.String(), "Found no credentials") {
 		t.Errorf("响应体泄露了库的原始错误: %s", noCred.Body.String())
 	}
 }
 
-// TestPasswordLogin_SameMessageForNoPasswordAccount 密码登录不能把「存在但未设密码」
-// 与「用户不存在 / 密码错」区分开（#618）——那句提示只有用户名正确才看得到，等于枚举信号。
+// TestPasswordLogin_SameMessageForNoPasswordAccount 密码登录不区分「存在但未设密码」与「用户不存在 / 密码错」（#618）。
 func TestPasswordLogin_SameMessageForNoPasswordAccount(t *testing.T) {
 	env := newPasswordTestEnv(t) // 该 env 里的 pwuser 没有设置密码
 
@@ -181,42 +166,28 @@ func TestPasswordLogin_SameMessageForNoPasswordAccount(t *testing.T) {
 	}
 }
 
-// anonAuthExempt 是 authHandler.ServeHTTP 里**不登记在限流表**的匿名 case 及其理由。
-//
-// 每个条目的理由都必须是**可核对的装配事实**：#618 review 第 5 条就是这个栏位失效的样本
-// —— 它曾把 logout 写成「路由级 sessMW（mux.go 兜底 + 显式会话校验）」，而 mux.go 的
-// /v1/auth/ 兜底**没有** sessMW，logout 也不校验会话（没 Cookie 也回 200）。一句假理由
-// 等于给自己开了一个看不见的口子。
+// anonAuthExempt 是 authHandler.ServeHTTP 里不登记在限流表的匿名 case 及其理由；理由必须是
+// 可核对的装配事实（#618 review 第 5 条：一句假理由等于开一个看不见的口子）。
 type anonAuthExempt struct {
 	reason string
-	// needsSession: true = 该路由在 mux.go 里显式包了 sessMW，匿名请求在中间件就被拒。
-	// 这类条目不只是「理由里声称」，还由 TestAnonAuthRoutes_SessionGatedRefuseAnonymous
-	// 机检：摘掉 sessMW 直接打 handler，匿名也必须 401（纵深防御）。
+	// needsSession: true = mux.go 里显式包了 sessMW（匿名在中间件就 401），且由
+	// TestAnonAuthRoutes_SessionGatedRefuseAnonymous 机检「摘掉 sessMW 打 handler 也必须 401」。
 	needsSession bool
 }
 
-// anonAuthExemptRoutes 见 anonAuthExempt 的注释。
 var anonAuthExemptRoutes = map[string]anonAuthExempt{
-	// 需要登录会话：mux.go 显式路由 + sessMW（不走 /v1/auth/ 兜底）。
 	"me":       {reason: "mux.go 显式路由 + sessMW（匿名 401）", needsSession: true},
 	"sessions": {reason: "mux.go 显式路由 + sessMW（匿名 401）", needsSession: true},
 	"password": {reason: "mux.go 显式路由 + sessMW（匿名 401）", needsSession: true},
-	// 匿名、但没有任何可被放大的面：走 /v1/auth/ 兜底（mux.go 里**没有** sessMW）。
-	// logout 的实现是「有 Cookie 就吊销、没 Cookie 也回 200」：不查库找用户、不算 argon2、
-	// 不签发凭据，唯一的写是一次按主键的 DELETE —— 既不能枚举、也烧不动 CPU，
-	// 所以不设限流；把真理由写在这里比抄一句“需要会话”诚实。
+	// logout 走匿名兜底（mux.go 里没有 sessMW）：幂等清 Cookie，不查用户、不算 argon2、不签发凭据。
 	"logout": {reason: "匿名兜底（无 sessMW）：幂等清 Cookie，无枚举/算力放大面"},
 	// 已有限流（不是 Passkey 的四个端点，限速器在 handler 里）：
 	"recovery/login": {reason: "rlRecoveryLoginIP + rlRecoveryLoginUser"},
 	"password/login": {reason: "rlPasswordLoginIP + rlPasswordLoginUser"},
 }
 
-// TestAnonAuthRoutes_AllDeclared authHandler.ServeHTTP 的每个匿名 case 都必须登记在
-// 限流声明表（anonAuthRouteLimits）里，否则这条用例红（#618 的「路由级机检」）。
-//
-// 为什么扫源码而不是遍历 mux：Go 1.22 的 ServeMux 不暴露已注册 pattern，
-// 匿名面只能按 handler 里的 case 标签枚举。豁免项必须写明理由（会话中间件 / 已有限流 /
-// 无可放大面），新增匿名 case 时要么登记限流，要么补一条豁免理由 —— 两种都会被 review 看到。
+// TestAnonAuthRoutes_AllDeclared 扫 auth_handlers.go 的 case 标签：每个匿名子路由要么登记在
+// anonAuthRouteLimits，要么在豁免表写明理由（ServeMux 不暴露已注册 pattern，只能扫源码）。
 func TestAnonAuthRoutes_AllDeclared(t *testing.T) {
 	src, err := os.ReadFile("auth_handlers.go")
 	if err != nil {
@@ -248,9 +219,7 @@ func TestAnonAuthRoutes_AllDeclared(t *testing.T) {
 	}
 }
 
-// TestAnonAuthRoutes_SessionGatedRefuseAnonymous needsSession 豁免的证据不是「理由里写了
-// sessMW」，而是 handler 自己也会拒匿名：本 env 的 mux 就是 /v1/auth/ 兜底（没有会话
-// 中间件），直接打过去必须 401（#618 review 第 5 条：豁免理由要与装配一致，且能被机检）。
+// TestAnonAuthRoutes_SessionGatedRefuseAnonymous needsSession 的证据是 handler 自己也会拒匿名（#618 review 第 5 条）。
 func TestAnonAuthRoutes_SessionGatedRefuseAnonymous(t *testing.T) {
 	env := newWebAuthnTestEnv(t)
 	checked := 0
@@ -269,11 +238,8 @@ func TestAnonAuthRoutes_SessionGatedRefuseAnonymous(t *testing.T) {
 	}
 }
 
-// webAuthnDimWindowPtr 返回 (route, dim) 对应的**生产**限速器变量地址；该路由族没有
-// 这一维时返回 nil（声明了就是漂移，用例会报错）。
-//
-// 这是「声明表 ↔ 实现」的接缝：PerDimension 用它核对「声明写了几次」与「handler 到底
-// 拿哪个窗口计数」是同一个对象。
+// webAuthnDimWindowPtr 返回 (route, dim) 对应的生产限速器变量地址，没有这一维时返回 nil：
+// PerDimension 用它核对「声明」与「handler 到底拿哪个窗口计数」是同一个对象。
 func webAuthnDimWindowPtr(route, dim string) **fixedWindow {
 	login := strings.HasPrefix(route, "login")
 	switch dim {
@@ -296,9 +262,8 @@ func webAuthnDimWindowPtr(route, dim string) **fixedWindow {
 	return nil
 }
 
-// probeUserFor 造第 i 次的探针用户名。
-//   - username 维：同一用户名的三种大小写变体（不归一化时各有一个桶，第 limit+1 次就拦不住）；
-//   - IP 维：每次换一个用户名，避免 username 维替它挡枪。
+// probeUserFor 造第 i 次的探针用户名：username 维取同一名字的三种大小写变体（不归一化时各有
+// 一个桶），IP 维每次换一个名字，避免 username 维替它挡枪。
 func probeUserFor(dim string, i int) string {
 	if dim != "PerMinUser" {
 		return fmt.Sprintf("rldim%d", i)
@@ -306,18 +271,10 @@ func probeUserFor(dim string, i int) string {
 	return []string{"rldimuser", "RLDIMUSER", "RlDimUser"}[i%3]
 }
 
-// TestWebAuthnAnonEndpoints_PerDimension 把声明表里的**每一档**单独验红（#618 review 第 1 条）。
-//
-// 背景（review 的变异测试）：固定 username 连打 11 次时，login/login/options 的 IP 维与
-// username 维会同时满 —— 删掉任一维、甚至把 username 维的 key 写成不归一化，测试都还是绿的。
-// 这里逐维隔离：
-//   - IP 维（PerMinIP / PerHourIP）：其它维度放宽到等于没有，且**每次请求换 username**，
-//     username 维不会帮忙；
-//   - username 维（PerMinUser）：IP 维放宽，同一 username 的三种大小写变体必须共用一个桶。
-//
-// 额度和窗口都取**声明表 + 生产限速器**（不另写小数字）：断言的是「声明 = 实现」，
-// 而不是「某个临时数字能拦住」。原 TestWebAuthnRegister_HourlyBudget 只打 register/options
-// 且不断言 Retry-After，已被这条用例取代：register 两跳都会各自跑一遍小时维。
+// TestWebAuthnAnonEndpoints_PerDimension 把声明表里的每一档单独验红（#618 review 第 1 条：
+// 固定 username 连打时两维同时满，删掉任一维测试还是绿的）。逐维隔离：被测维度之外全部放宽，
+// IP 维每次换 username，username 维打三种大小写变体；额度与窗口都取声明表 + 生产限速器。
+// register 两跳各跑一遍小时维，并断言 Retry-After 落在 [1, 窗口长度]。
 func TestWebAuthnAnonEndpoints_PerDimension(t *testing.T) {
 	const relaxedLimit = 1 << 20 // “放宽到等于没有”
 	for _, rt := range anonAuthRouteLimits {
@@ -344,7 +301,6 @@ func TestWebAuthnAnonEndpoints_PerDimension(t *testing.T) {
 				if w.limit != declared {
 					t.Fatalf("声明 %s=%d，生产限速器额度 = %d：声明表与实现漂移了", dim, declared, w.limit)
 				}
-				// 其它维度放宽：第 declared+1 次的 429 只可能来自被测维度。
 				for _, other := range []string{"PerMinIP", "PerHourIP", "PerMinUser"} {
 					if other == dim {
 						continue
@@ -380,11 +336,29 @@ func TestWebAuthnAnonEndpoints_PerDimension(t *testing.T) {
 	}
 }
 
-// TestRetryAfterSeconds_ClampedToWindow 秒数上界是该维度的窗口长度，不是写死的 60
-// （#618 review 第 2 条）。
-//
-// 背景：rlWebAuthnRegisterIPHour 是仓库里第一个 time.Hour 窗口，写死 60 会把「还要等
-// 3599s」说成「等 60s」，客户端就按 60s 一轮地循环吃 429。
+// TestWebAuthnLoginUserDim_SameBucketAcrossHops options 与 login 的 username 维必须共用一个桶（任一跳归一化不一致就会把额度拆成两份）。
+func TestWebAuthnLoginUserDim_SameBucketAcrossHops(t *testing.T) {
+	env := newWebAuthnTestEnv(t)
+	rlWebAuthnLoginIP = newFixedWindow(1<<20, time.Minute) // 放宽 IP 维
+	rlWebAuthnLoginUser = newFixedWindow(3, time.Minute)
+
+	seq := []struct{ route, user string }{
+		{"login/options", "rlbucket"},
+		{"login", "RLBUCKET"},
+		{"login/options", "RlBucket"},
+	}
+	for i, s := range seq {
+		if rr := webauthnProbeReq(t, env, s.route, s.user); rr.Code == http.StatusTooManyRequests {
+			t.Fatalf("第 %d 次（%s/%s）就 429 了：两跳用了不同的桶", i+1, s.route, s.user)
+		}
+	}
+	if rr := webauthnProbeReq(t, env, "login", "rLbUcKeT"); rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("第 4 次 status = %d, want 429：options 与 login 必须共用 username 桶", rr.Code)
+	}
+}
+
+// TestRetryAfterSeconds_ClampedToWindow 秒数上界是窗口长度，不是写死的 60（#618 review 第 2 条）：
+// rlWebAuthnRegisterIPHour 是第一个 time.Hour 窗口，写死 60 会把「还要等 3599s」说成「等 60s」。
 func TestRetryAfterSeconds_ClampedToWindow(t *testing.T) {
 	cases := []struct {
 		name   string

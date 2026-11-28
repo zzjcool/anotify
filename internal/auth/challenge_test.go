@@ -8,15 +8,12 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 )
 
-// TestChallengeStore_BoundedAndSwept 匿名可写的 challenge 表必须有上限 + 主动清扫（#618）。
-//
-// 旧实现只有「被取走时」才检查过期：没人取的条目永不回收，而每个匿名
-// register/options 都会写一条 —— 单 IP 就能把它撑成一张无界内存表。
+// TestChallengeStore_BoundedAndSwept 匿名可写的 challenge 表必须有上限 + 主动清扫（#618）：
+// 旧实现只在被取走时检查过期，每个匿名 register/options 都能永久占一条。
 func TestChallengeStore_BoundedAndSwept(t *testing.T) {
 	const max = 100
 	base := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 
-	// 1) 灌满 N+1 条：总数必须 ≤ N（淘汰而不是无限增长）。
 	cs := newChallengeStore(max)
 	now := base
 	cs.now = func() time.Time { return now }
@@ -33,7 +30,6 @@ func TestChallengeStore_BoundedAndSwept(t *testing.T) {
 	if _, err := cs.take(regKey(fmt.Sprintf("u%d", max))); err != nil {
 		t.Errorf("最新一条被淘汰了（应淘汰最早的）: %v", err)
 	}
-	// 最早一条已被淘汰。
 	if _, err := cs.take(regKey("u0")); err == nil {
 		t.Errorf("最早的一条应已被淘汰")
 	}
@@ -48,7 +44,6 @@ func TestChallengeStore_BoundedAndSwept(t *testing.T) {
 	if got := cs2.len(); got != 50 {
 		t.Fatalf("插入后条目数 = %d，期望 50", got)
 	}
-	// 把时钟推过 TTL + 清扫间隔，再写一条新的。
 	now = base.Add(challengeTTL + challengeSweepInterval + time.Second)
 	cs2.store(loginKey("fresh"), webauthn.SessionData{})
 	if got := cs2.len(); got != 1 {
@@ -60,11 +55,8 @@ func TestChallengeStore_BoundedAndSwept(t *testing.T) {
 }
 
 // TestChallengeStore_OverwriteDoesNotEvict 覆盖已存在的 key 不能淘汰别人的 challenge
-// （#618 review 第 3 条）。
-//
-// 反例（review 指出的）：表满时对同一 username 反复 register/options 是同 key 覆盖，
-// 表尺寸不会增长，但旧代码照样跑一次淘汰 —— 白踢掉一条**未过期**的正常 challenge，
-// 把正在进行的一个 ceremony 打掉。这个 DoS 匿名用户就能触发，所以是安全面。
+// （#618 review 第 3 条）：表满时同一 username 反复 register/options 尺寸不增长，
+// 旧代码照样跑一次淘汰，白踢掉一条未过期的正常 challenge（匿名可触发的 DoS）。
 func TestChallengeStore_OverwriteDoesNotEvict(t *testing.T) {
 	const max = 4
 	base := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -80,9 +72,8 @@ func TestChallengeStore_OverwriteDoesNotEvict(t *testing.T) {
 		t.Fatalf("条目数 = %d，期望 %d", got, max)
 	}
 
-	// 覆盖**最新**的那一条（尺寸不增长）→ 不许踢掉任何别人。
-	// 必须覆盖最新的：旧实现淘汰的是「最早写入」，覆盖最早那条时它会把自己删掉再加回来，
-	// 表面上什么都没丢，变异测试测不出来（本用例第一版就是这么错的）。
+	// 覆盖**最新**那条（尺寸不增长）→ 不许踢掉任何别人。必须覆盖最新的：旧实现淘汰最早
+	// 写入，覆盖最早那条时它把自己删掉再加回来，表面什么都没丢（本用例第一版就这么错的）。
 	now = base.Add(10 * time.Second)
 	cs.store(regKey("u3"), webauthn.SessionData{})
 	if got := cs.len(); got != max {

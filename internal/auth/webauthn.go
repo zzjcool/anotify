@@ -19,16 +19,10 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// ErrLoginUserUnavailable 是「按用户名登录 Passkey」对外的**唯一**失败说法。
-//
-// 为什么不区分原因（#618）：旧实现把三种情况分成了三种可见回答 ——
-//   - 查无用户  → "auth: 用户不存在"
-//   - 有用户但没凭证 → 库的原始错误 "begin login: Found no credentials for user"
-//   - 有凭证 → 200 + options
-//
-// 前两条都是 400，于是把用户名喂给 login/options 就能逐个确认「这个账号在不在」。
-// 现在「查无用户 / 没凭证 / 库故障」统一回这一句（状态码、文案、响应形状都相同），
-// 具体的库错误只进日志。它的字面含义对两种情况都成立，不泄露存在性。
+// ErrLoginUserUnavailable 是「按用户名登录 Passkey」对外的**唯一**失败说法（#618）：
+// 旧实现把「查无用户」与库的原始错误「Found no credentials」分成两种可见回答，两者
+// 都是 400，喂用户名就能确认账号在不在。现在查无用户 / 没凭证 / 库故障统一回这一句，
+// 原始原因只进 slog。
 var ErrLoginUserUnavailable = errors.New("auth: 该用户名没有可用的 Passkey，登录失败")
 
 // webAuthnUser 适配 store.User + 其凭证到 webauthn.User 接口。
@@ -66,10 +60,8 @@ type Config struct {
 	SessionTTL    time.Duration
 	SecureCookie  bool
 
-	// SessionCacheTTL 是会话验证结果的进程内缓存存活时间（#241）。
-	//   >0 → 原值；0 → 用 auth 包的默认值（10s）；<0 → 关闭缓存（全走 DB）。
-	// 为什么缓存 TTL 要能从外面调：它直接等价于「超管禁用用户后多久真正生效」
-	// （并且所有失效钩子都在本进程内），部署方需要能根据合规要求自己选。
+	// SessionCacheTTL 是会话验证结果的进程内缓存存活时间（#241）：>0 原值；0 用默认 10s；
+	// <0 关闭。它能从外面调是因为它等价于「禁用用户后多久真正生效」的合规选择。
 	SessionCacheTTL time.Duration
 
 	// KeyCacheTTL 是 API Key 验证结果的进程内缓存存活时间（#227）。
@@ -158,8 +150,6 @@ func credentialFromStore(p *store.Passkey) (webauthn.Credential, error) {
 	}, nil
 }
 
-// ---------- 注册 ----------
-
 // BeginRegister 开始 Passkey 注册，返回 creation options（直接 JSON 给前端）。
 // 若用户名已存在则报错（注册新用户）。
 func (s *Service) BeginRegister(username, displayName string) (*protocol.CredentialCreation, error) {
@@ -171,8 +161,7 @@ func (s *Service) BeginRegister(username, displayName string) (*protocol.Credent
 	// 用一个临时 user（尚未入库）生成 options；WebAuthnID 用即将创建的用户 ID。
 	tmp := &store.User{ID: store.NewUserID(), Username: username, DisplayName: displayName}
 	waUser := &webAuthnUser{user: tmp, credentials: nil}
-	// 强制 resident key（可发现凭据）：免用户名登录（discoverable login）依赖它——
-	// 认证器里存有 resident 凭据，登录时才能不输入用户名直接选择。
+	// 强制 resident key（可发现凭据）：免用户名登录（discoverable）依赖它。
 	creation, session, err := s.wa.BeginRegistration(waUser, webauthn.WithAuthenticatorSelection(
 		protocol.AuthenticatorSelection{
 			ResidentKey:      protocol.ResidentKeyRequirementRequired,
@@ -223,11 +212,8 @@ func (s *Service) FinishRegister(username string, r *http.Request) (sessionID st
 	return sess.ID, codes, nil
 }
 
-// ensureRegisteredUser 把「刚校验完 attestation 的用户」落库：
-// 已存在（同 ID 重复提交 / 并发注册同一条）则复用已有的行，否则建用户。
-//
-// 抽成独立方法是为了让「首用户 → admin」这条判定能在单测里被直接驱动：
-// 真正的 FinishRegister 需要构造一份可验证的 attestation，成本高到没人会写并发用例。
+// ensureRegisteredUser 把「刚校验完 attestation 的用户」落库：已存在则复用，否则建用户。
+// 抽成独立方法是为了让「首用户 → admin」判定能在单测里被直接驱动（真 attestation 成本太高）。
 func (s *Service) ensureRegisteredUser(ctx context.Context, u *store.User) (*store.User, error) {
 	existing, err := s.db.GetUserByID(u.ID)
 	if err == nil {
@@ -237,23 +223,13 @@ func (s *Service) ensureRegisteredUser(ctx context.Context, u *store.User) (*sto
 		return nil, err
 	}
 	u.CreatedAt = store.Now()
-	// 首个注册的用户自动成为超级管理员：这条判定交给 RegisterUser，在它建用户的
-	// **同一个事务**里完成（store.RoleAuto → 事务内 `SELECT COUNT(*)`，0 ⇒ admin）。
-	//
-	// 为什么不能让这里先查后写（旧实现就是那样）：UserCount() 与 RegisterUser() 是
-	// 两次独立的**连接池操作**，中间没有事务。池只有 1 条连接时它们碰巧被串行化，
-	// 于是写得像“对”的；#240 把池放开到 8（store.go defaultMaxOpenConns）之后这个
-	// 不变量就不存在了 —— 两个并发首注册都读到 count=0，于是**双双拿到 admin**。
-	// 造出两个互不知情的超管，是安全缺陷而不是排序问题。
-	// （回归护栏：first_admin_test.go 的 TestConcurrentFirstRegister_ExactlyOneAdmin）
+	// 首个注册的用户自动成为超级管理员：判定交给 RegisterUser，在它建用户的**同一个事务**
+	// 里完成（store.RoleAuto → 事务内 COUNT(*)，0 ⇒ admin）。旧实现先查后写，两个并发首
+	// 注册都读到 count=0、双双拿到 admin（#240 放开连接池后暴露）；护栏见
+	// first_admin_test.go 的 TestConcurrentFirstRegister_ExactlyOneAdmin。
 	u.Role = store.RoleAuto
-	// 建用户 + `default` 命名空间 + 播种内置能力，**在同一个事务里**完成（#204 A1 / #207）。
-	//
-	// 与旧实现的语义差别（是加强，不是放宽）：旧路径是「CreateUser 先建好用户，
-	// 再 EnsureOrgForUser 补救」，补救失败时用户已经落库，只能记日志、留一个没有
-	// 命名空间的半成品（此后所有资源端点无处安放，而没人会发现）。RegisterUser 是
-	// 原子的：建命名空间或播种失败会整体回滚，不会留下半成品用户 —— 所以这里把失败
-	// 当成**致命错**返回给调用方让它重试注册，而不是继续往下签发一个空壳账号。
+	// 建用户 + `default` 命名空间 + 播种内置能力，**在同一个事务里**完成（#204 A1 / #207）：
+	// 任一步失败整体回滚，不留「没有命名空间的半成品用户」，所以失败是**致命错**（让调用方重试）。
 	ns, nerr := s.db.RegisterUser(ctx, u)
 	if nerr != nil {
 		slog.Error("register: register user with namespace failed",
@@ -278,10 +254,7 @@ func (s *Service) ensureRegisteredUser(ctx context.Context, u *store.User) (*sto
 	return u, nil
 }
 
-// ---------- 已登录用户补建凭证 ----------
-
-// addCredKey 是「已登录用户补建凭证」的 challenge 暂存 key 命名空间，
-// 与 reg:/login:/disc: 隔离，避免与注册新用户流程混淆。
+// addCredKey 是「已登录用户补建凭证」的 challenge key 命名空间（与 reg:/login:/disc: 隔离）。
 func addCredKey(userID string) string { return "addcred:" + userID }
 
 // BeginAddCredential 已登录用户补建一个 Passkey（不创建新用户，不新建会话）。
@@ -332,13 +305,9 @@ func (s *Service) FinishAddCredential(userID, name string, r *http.Request) erro
 	return s.saveCredential(userID, cred, name)
 }
 
-// ---------- 登录 ----------
-
 // BeginLogin 开始 Passkey 登录（指定用户名）。返回 assertion options。
-//
-// 错误纪律（#618）：查无用户 / 有用户但没有凭证 / 库故障 一律 ErrLoginUserUnavailable，
-// 文案与状态码完全相同 —— 否则 login/options 就是一个用户名枚举器。
-// 原始原因只进日志（slog），不回给匿名调用方。
+// 错误纪律（#618）：查无用户 / 没有凭证 / 库故障一律 ErrLoginUserUnavailable，文案与状态码
+// 相同（否则 login/options 就是用户名枚举器），原始原因只进 slog。
 func (s *Service) BeginLogin(username string) (*protocol.CredentialAssertion, error) {
 	user, err := s.db.GetUserByUsername(username)
 	if err != nil {
@@ -431,9 +400,8 @@ func (s *Service) BeginDiscoverableLogin(token string) (*protocol.CredentialAsse
 	return assertion, nil
 }
 
-// lookupUserByHandle 是 FinishDiscoverableLogin 的 userHandle 定位逻辑，
-// 抽出为独立方法以便单测（构造真实 WebAuthn assertion 成本高）。
-// userHandle 失配（=认证器里残留过期/孤儿 Passkey）时打诊断日志并返回中性文案。
+// lookupUserByHandle 是 FinishDiscoverableLogin 的 userHandle 定位逻辑，抽出以便单测。
+// userHandle 失配（认证器里残留过期/孤儿 Passkey）时打诊断日志并返回中性文案。
 func (s *Service) lookupUserByHandle(userHandle []byte) (webauthn.User, error) {
 	user, err := s.db.GetUserByID(string(userHandle))
 	if err != nil {
@@ -469,13 +437,11 @@ func (s *Service) FinishDiscoverableLogin(token string, r *http.Request) (sessio
 
 // ---------- Passkey 设备授权补建凭证（匿名） ----------
 
-// enrollCredKey 是「Passkey 设备授权补建凭证」的 challenge 暂存 key 命名空间，
-// 以 sessionId 为维度（不撞 addcred:<userID>），支持同一 user 并发 enroll。
+// enrollCredKey 是 Passkey 设备授权补建的 challenge key 命名空间（按 sessionId，支持并发）。
 func enrollCredKey(sessionID string) string { return "enroll:" + sessionID }
 
-// BeginEnrollCredential 为已批准的 passkey-enroll 会话生成 WebAuthn creation options。
-// target userID 取自 session.user_id（approve 时回填）。challenge key 绑 sessionId。
-// 调用方负责校验 session 状态为 approved 且 kind=passkey。
+// BeginEnrollCredential 为已批准的 passkey-enroll 会话生成 creation options（target userID 取自
+// session.user_id）；调用方负责校验 session 状态为 approved 且 kind=passkey。
 func (s *Service) BeginEnrollCredential(sessionID, userID string) (*protocol.CredentialCreation, error) {
 	user, err := s.db.GetUserByID(userID)
 	if err != nil {
@@ -498,9 +464,8 @@ func (s *Service) BeginEnrollCredential(sessionID, userID string) (*protocol.Cre
 	return creation, nil
 }
 
-// FinishEnrollCredential 完成 Passkey 设备授权补建凭证：校验 attestation → 存凭证。
-// challenge 从 enrollCredKey(sessionID) 取（一次性）。不建会话（匿名流程）。
-// 调用方负责校验 registrationToken 并执行原子 consume。
+// FinishEnrollCredential 完成 Passkey 设备授权补建凭证：challenge 从 enrollCredKey 取（一次性），
+// 不建会话；调用方负责校验 registrationToken 并执行原子 consume。
 func (s *Service) FinishEnrollCredential(sessionID, userID, name string, r *http.Request) error {
 	session, err := s.takeChallenge(enrollCredKey(sessionID))
 	if err != nil {
@@ -573,11 +538,8 @@ func regKey(username string) string   { return "reg:" + username }
 func loginKey(username string) string { return "login:" + username }
 func discKey(token string) string     { return "disc:" + token }
 
-// ---------- Passkey 设备授权 registrationToken 暂存 ----------
-//
-// registrationToken 是 complete 端点的凭证（替代登录 Cookie）。
-// poll 在 approved 首次返回时生成，存储其 sha256 hash（明文不落库）。
-// complete 时常量时间校验后删除（一次性）。
+// registrationToken 是 complete 端点的凭证（替代登录 Cookie）：poll 在 approved 首次返回时
+// 生成，库里只存 sha256 hash，complete 时常量时间校验后删除（一次性）。
 
 // storeEnrollToken 暂存 registrationToken 的 hash（key=sessionId）。
 func (s *Service) storeEnrollToken(sessionID, tokenHash string) {
@@ -608,8 +570,7 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// userHandlePrefix 返回 userHandle 的 hex 前 8 字符，用于诊断日志。
-// 仅含前缀（不含完整 handle、不含 username），避免日志泄露用户标识。
+// userHandlePrefix 返回 userHandle 的 hex 前 8 字符用于诊断日志（不含完整 handle / username），
 // 空输入返回空串。
 func userHandlePrefix(b []byte) string {
 	if len(b) == 0 {

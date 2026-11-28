@@ -425,7 +425,7 @@ func TestBeginLogin_UnknownUser(t *testing.T) {
 	if err == nil {
 		t.Fatalf("不存在的用户登录应失败")
 	}
-	// #618：不能再回「用户不存在」——那是匿名可读的用户名枚举信号。
+	// #618：不能再回「用户不存在」——那是匿名可读的用户名枚举信号；库原始错误也不许透出。
 	if strings.Contains(err.Error(), "用户不存在") {
 		t.Errorf("不应回「用户不存在」（会枚举用户名）, got %q", err.Error())
 	}
