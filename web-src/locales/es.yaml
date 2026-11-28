@@ -114,11 +114,13 @@ common:
     login_copyright: © 2026 Anotify · Licencia MIT · Solo Passkey
   time:
     just_now: ahora mismo
-    minutes_ago: hace {n} min
-    hours_ago: hace {n} h
-    days_ago: hace {n} d
     never: Nunca usado
-    weeks_ago: hace {n} sem
+    tz_hint: '(hora local {tz})'
+    unparsable: Hora no válida
+    field:
+      created: Creado
+      started: Iniciado
+      finished: Finalizado
   ttl:
     day: '{n} d'
     hour: '{n} h'
@@ -359,6 +361,7 @@ message:
     pending_unknown: "Ahora ningún nodo puede ejecutar esta versión."
     pending_next: "Abrir la capacidad para desplegar"
     pending_hint: "Cuando esta versión esté desplegada, la tarea se despachará en la siguiente ronda."
+    elapsed_ms: "Duró {ms} ms"
     attempt: "Intento / máximo"
     cancel: "Cancelar tarea"
     abandon: "Abandonar tarea"

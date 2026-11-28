@@ -114,11 +114,13 @@ common:
     login_copyright: © 2026 Anotify · MIT License · Passkey-only
   time:
     just_now: just now
-    minutes_ago: '{n} min ago'
-    hours_ago: '{n} h ago'
-    days_ago: '{n} d ago'
     never: Never used
-    weeks_ago: '{n} w ago'
+    tz_hint: '(local time {tz})'
+    unparsable: Unparsable time
+    field:
+      created: Created
+      started: Started
+      finished: Finished
   ttl:
     day: '{n} d'
     hour: '{n} h'
@@ -359,6 +361,7 @@ message:
     pending_unknown: "No node can run this version right now."
     pending_next: "Open the capability to deploy"
     pending_hint: "Once this version is deployed, the task is dispatched on the next round."
+    elapsed_ms: "Took {ms} ms"
     attempt: "Attempt / maximum"
     cancel: "Cancel task"
     abandon: "Abandon task"
