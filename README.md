@@ -52,8 +52,8 @@ make up                        # = docker compose up -d（从 GHCR 拉官方镜�
 make down                      # 停止并移除容器（SQLite 数据卷保留）
 ```
 
-`.env.compose.example` 里的 `notify.example.com` 是**占位符**：`cp` 完不改也能起来（变量非空，
-compose 不会拦），但容器会以占位域名对外——Passkey 注册/登录一定失败。务必先把两个值改成你自己的域名。
+`.env.compose.example` 里的 `notify.example.com` 是**占位符**：`cp` 完不改，compose 的必填校验不会拦（变量非空），
+但容器会以占位域名对外——Passkey 注册/登录一定失败。务必先把两个值改成你自己的域名。
 
 方式二：直接 `docker run`，反向代理 / 隧道自己接：
 

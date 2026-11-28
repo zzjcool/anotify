@@ -62,9 +62,9 @@ make up                        # = docker compose up -d (pulls the official imag
 make down                      # stop and remove the container (the SQLite volume survives)
 ```
 
-`notify.example.com` in `.env.compose.example` is a **placeholder**: `cp` it as-is and compose still
-starts (the variables are non-empty, so `docker compose` does not complain) — but the hub then serves
-the placeholder domain and every Passkey registration/login fails. Change both values to your own
+`notify.example.com` in `.env.compose.example` is a **placeholder**: `cp` it as-is and compose's
+required-variable check passes (the variables are non-empty) — but the hub then serves the
+placeholder domain and every Passkey registration/login fails. Change both values to your own
 domain first.
 
 Option 2: plain `docker run`, with your own reverse proxy / tunnel in front:
