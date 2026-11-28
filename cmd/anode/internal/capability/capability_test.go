@@ -371,8 +371,6 @@ func TestFetchBadRef(t *testing.T) {
 	}
 }
 
-// ---------- cache ----------
-
 func TestCacheStoreLoadRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	cache := NewCache(filepath.Join(root, "capabilities"))
@@ -518,8 +516,6 @@ func TestCacheEntriesKeepsGoodSkipsCorrupt(t *testing.T) {
 	}
 }
 
-// ---------- deploy ----------
-
 func newDeployFixture(t *testing.T, status int) (*Deployer, *Cache, protocol.CapabilityDeployFrame, string, int32) {
 	t.Helper()
 	a, digest, data := testArtifact(t, "greeter", 3, []string{"sh"})
@@ -619,6 +615,35 @@ func TestDeployFailureAckSameRefs(t *testing.T) {
 	}
 	if cache.Has(digest) {
 		t.Fatal("失败不应缓存")
+	}
+}
+
+// TestDeployUnknownFieldAckPinsWireReason 钉住未知字段拒收的回执原话：中枢靠这段文本
+// 归一 node_too_old（internal/server/resource_capability.go 的 nodeStateReason，#722）。
+func TestDeployUnknownFieldAckPinsWireReason(t *testing.T) {
+	body := []byte("apiVersion: anotify/v1\nkind: capability\nmetadata:\n  name: greeter\n  version: 3\nspec:\n  bogusTop: 1\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	fetcher, err := NewFetcher("ws"+strings.TrimPrefix(srv.URL, "http"), "node-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployer := &Deployer{Fetcher: fetcher, Cache: NewCache(t.TempDir())}
+	ack := deployer.Handle(context.Background(), &protocol.CapabilityDeployFrame{
+		Type:      protocol.FrameCapabilityDeploy,
+		RequestID: "req-1",
+		DeployRefs: protocol.DeployRefs{
+			Namespace: "default", Name: "greeter", Version: 3,
+			Digest: "sha256:" + strings.Repeat("a", 64),
+		},
+	})
+	if ack.Status != protocol.DeployStatusFailed {
+		t.Fatalf("未知字段包体必须回 failed（不能静默）: %+v", ack)
+	}
+	if !strings.HasPrefix(ack.Error, "bad_artifact（HTTP 200）：unknown_field:") {
+		t.Fatalf("回执原因 = %q，中枢按 unknown_field 归一 node_too_old，形状不能变", ack.Error)
 	}
 }
 

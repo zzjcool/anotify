@@ -1048,8 +1048,6 @@ func TestCapabilityDeployNodesOmittedUsesDeployCandidates(t *testing.T) {
 	}
 }
 
-// ---------- 8) edges 投影 与 capability-templates ----------
-
 func TestCapabilityResourceEdgesAndTemplates(t *testing.T) {
 	env := newCapTestEnv(t)
 	env.createCapability(t, env.nsA, "downstream", "#!/bin/sh\necho d\n")
@@ -1094,8 +1092,6 @@ func TestCapabilityResourceEdgesAndTemplates(t *testing.T) {
 	}
 }
 
-// ---------- 9) 未登录一律 401 ----------
-
 func TestCapabilityResourceRequiresSession(t *testing.T) {
 	env := newCapTestEnv(t)
 	req := httptest.NewRequest(http.MethodGet, env.capPath(env.nsA, "", ""), nil)
@@ -1109,8 +1105,6 @@ func TestCapabilityResourceRequiresSession(t *testing.T) {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
 }
-
-// ---------- 10) 空列表纪律 ----------
 
 func TestCapabilityResourceEmptyLists(t *testing.T) {
 	env := newCapTestEnv(t)
@@ -1325,8 +1319,6 @@ func TestCapabilityStatusNodesEmptyWhenNeverDeployed(t *testing.T) {
 	}
 }
 
-// ---------- 12) /yaml：存储定义的规范化重建（完整 spec + 最高版本） ----------
-
 // TestCapabilityResourceYAMLFullSpec 钉住三条契约边界（CONTRACT-capability-yaml §1.1）：
 //
 //	① 序列化的是**完整** spec（`run.files` 全文）—— 默认读面剥正文的纪律不适用于这个端点；
@@ -1427,21 +1419,32 @@ func TestCapabilityResourceYAMLFullSpec(t *testing.T) {
 	}
 }
 
+// nodeRejectionUnknownField 是节点对未知字段包体的**实际回执**（cmd/anode/internal/capability
+// 的 Error() 形态，由那边的 TestDeployUnknownFieldAckPinsWireReason 钉住）：上一轮这里自造了
+// 裸 `unknown_field: …`，与线上形状不符，前缀判于是永远不中、验收 1 落空（#722 返工点）。
+const nodeRejectionUnknownField = `bad_artifact（HTTP 200）：unknown_field: json: unknown field "concurrency"`
+
 // TestCapabilityStatusNodesReasonForRejectedDeployment 节点拒收包体时 nodes[] 必须说出为什么（#722）。
 func TestCapabilityStatusNodesReasonForRejectedDeployment(t *testing.T) {
 	env := newCapTestEnv(t)
 	env.createCapabilityVersion(t, env.nsA, "rejected-cap", 1, "#!/bin/sh\necho r\n")
 	env.deployNode(t, "node-old", "", nil)
+	env.deployNode(t, "node-fieldpath", "", nil)
 	env.deployNode(t, "node-broken", "", nil)
 	env.deployNode(t, "node-ok", "", nil)
 
 	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-old")
+	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-fieldpath")
 	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-broken")
 	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-ok")
 	env.markDeploymentResult(t, env.nsA, "rejected-cap", 1, store.DeploymentFailed,
-		`unknown_field: json: unknown field "concurrency"`, "node-old")
+		nodeRejectionUnknownField, "node-old")
+	// unknown_field_path 是 fieldPath 不在封闭集合（作者错），不是节点旧：不能归一成 node_too_old。
+	pathReject := `bad_artifact（HTTP 200）：unknown_field_path: fieldPath "status.foo" 不在封闭集合里`
 	env.markDeploymentResult(t, env.nsA, "rejected-cap", 1, store.DeploymentFailed,
-		"artifact_digest_mismatch", "node-broken")
+		pathReject, "node-fieldpath")
+	env.markDeploymentResult(t, env.nsA, "rejected-cap", 1, store.DeploymentFailed,
+		"digest_mismatch（HTTP 200）：请求 sha256:aa，响应 sha256:bb", "node-broken")
 	env.markDeploymentApplied(t, env.nsA, "rejected-cap", 1, "node-ok")
 
 	status := env.capabilityStatus(t, env.nsA, "rejected-cap")
@@ -1460,8 +1463,11 @@ func TestCapabilityStatusNodesReasonForRejectedDeployment(t *testing.T) {
 	if got := reasons["node-old"]; got != "node_too_old" {
 		t.Fatalf("老节点拒收 unknown_field 时 reason = %q，want node_too_old（不能只留一句 missing）", got)
 	}
-	if got := reasons["node-broken"]; got != "artifact_digest_mismatch" {
-		t.Fatalf("非字段类拒收要原样给出：reason = %q", got)
+	if got := reasons["node-fieldpath"]; got != pathReject {
+		t.Fatalf("unknown_field_path 是作者错，不能算节点旧：reason = %q", got)
+	}
+	if want := "digest_mismatch（HTTP 200）：请求 sha256:aa，响应 sha256:bb"; reasons["node-broken"] != want {
+		t.Fatalf("非字段类拒收要原样给出：reason = %q", reasons["node-broken"])
 	}
 	if got, ok := reasons["node-ok"]; ok {
 		t.Fatalf("部署成功的节点不该带 reason，得到 %q", got)

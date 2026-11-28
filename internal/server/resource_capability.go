@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,8 +114,6 @@ func (a *capabilityAPI) register(mux *http.ServeMux) {
 		mux.Handle(rt.pattern, noStore(a.d.session(rt.h)))
 	}
 }
-
-// ---------- 读端点 ----------
 
 // list 处理 GET …/capabilities：命名空间内全部能力行，按 name 升序、同名内版本降序。
 // `limit`/`continue` 是 keyset 分页（排序键 (name, version)，与对外顺序一致）。
@@ -357,8 +356,6 @@ func (a *capabilityAPI) templates(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"templates": templates})
 }
-
-// ---------- 写端点 ----------
 
 // create 处理 POST …/capabilities。版本分配交给 store（capability.md §3）：省略 `metadata.version` =
 // **内容寻址**（先按 foldKey 复用，没有才分配 max+1）。这里刻意不预填 NextCapabilityVersion——那会绕过
@@ -1058,8 +1055,6 @@ func decodeCapabilityActionBody(r *http.Request, dst any) error {
 	return nil
 }
 
-// ---------- 信封与 status 派生 ----------
-
 // envelope 组装一个 Capability 信封（四键齐全；status 恒非 null）。
 func (a *capabilityAPI) envelope(ctx context.Context, row *store.CapabilityVersion, includeBody bool) (apiEnvelope, error) {
 	if row == nil {
@@ -1497,8 +1492,6 @@ func capabilityArtifact(row *store.CapabilityVersion) *artifact.Artifact {
 	return &doc
 }
 
-// ---------- 输入解析 ----------
-
 // capabilityDeployRequest 是 POST …/deploy 的请求体（api-conventions §7.1）。
 type capabilityDeployRequest struct {
 	Version int      `json:"version,omitempty"`
@@ -1550,12 +1543,19 @@ type capabilityNodeState struct {
 // （不按版本号判，#670；中枢写入期已用同一份严格解析过）。
 const capabilityNodeTooOld = "node_too_old"
 
+// nodeUnknownField 认 artifact 的 unknown_field 码本身，不吞 unknown_field_path（那是作者错，不是节点旧）。
+var nodeUnknownField = regexp.MustCompile(`(^|[^a-z0-9_])` + artifact.CodeUnknownField + `([^a-z0-9_]|$)`)
+
+// nodeStateReason 把节点自述的拒收原因投影成 nodes[].reason。
+//
+// 按「码本身出现」判、不按前缀：节点的原因形如 `bad_artifact（HTTP 200）：unknown_field: …`
+// （cmd/anode/internal/capability 的 Error()，码在包装层中间），前缀判会让老节点只剩一句 missing。
 func nodeStateReason(deploymentReason string) string {
 	text := strings.TrimSpace(deploymentReason)
 	if text == "" {
 		return ""
 	}
-	if strings.HasPrefix(text, artifact.CodeUnknownField+":") {
+	if nodeUnknownField.MatchString(text) {
 		return capabilityNodeTooOld
 	}
 	return text
@@ -1797,8 +1797,6 @@ func decodeCapabilityDeployBody(r *http.Request) (capabilityDeployRequest, error
 	}
 	return body, nil
 }
-
-// ---------- 版本族工具（ListCapabilities 之后重排） ----------
 
 // orderedCapabilityVersions 把 store 的 (name, version) 升序结果重排成
 // 「name 升序、同名内 version 降序」（契约：每个 name 的版本族，新 → 旧）。

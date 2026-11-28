@@ -2770,6 +2770,8 @@ components:
             "节点侧不可用的可读原因：只在 state=missing 且这台节点**拒收过**包体时给出。
             节点报的拒收原因是 unknown_field（它不认识某字段）时归一成 `node_too_old` ——
             中枢写入期用同一份严格解析校验过，所以这只能是节点二进制比中枢旧（#722）；
+            判据是错误码本身，不假定节点的包装层形状（节点回执原话形如
+            `bad_artifact（HTTP 200）：unknown_field: …`），也不把 unknown_field_path 算进去。
             其它拒收原话按节点自述原样给出。"
     CapabilityResolvedNext:
       type: object
