@@ -210,8 +210,11 @@ func TestPassword_LoginNoPasswordAccount(t *testing.T) {
 	if rr.Code != 401 {
 		t.Fatalf("无密码账号登录应 401, got %d", rr.Code)
 	}
-	if m := decodeBody(t, rr); !strings.Contains(m["error"].(string), "未设置密码") {
-		t.Errorf("文案 = %v, 期望提示未设置密码", m["error"])
+	// #618：文案不能再指向「未设置密码 / 用 Passkey 登录」——那句只有用户名正确才
+	// 看得到，与「用户不存在」并列就是一个用户名枚举器。现在与凭据错误同一句。
+	if m := decodeBody(t, rr); strings.Contains(m["error"].(string), "未设置密码") ||
+		strings.Contains(m["error"].(string), "Passkey") {
+		t.Errorf("文案 = %v，泄露了「账号存在但未设密码」", m["error"])
 	}
 }
 

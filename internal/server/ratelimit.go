@@ -31,6 +31,23 @@ const (
 	// 它不需要猜），username 维留给登录那两条路径。这里要拦的是“一台机器批量
 	// 灌号”与“argon2 计算洪泛”——两条都是 IP 维能盖住、username 维盖不住的。
 	rlPasswordRegisterPerMin = 10 // 10/min/IP
+
+	// Passkey(WebAuthn) 四个匿名端点：register/options、register、login/options、login。
+	//
+	// 为什么现在才补（#618）：限流是逐端点加的（#33 恢复码、密码登录），WebAuthn
+	// 四端点写得更早、一直没有闸门。匿名 register 第二跳会写 users 行并签发 8 个
+	// argon2 恢复码，login/options 则可以被当成用户名枚举器用 —— 两者都是单 IP
+	// 就能持续放大的入口。
+	//
+	// 口径与密码登录一致（10/min/IP），另外两处加严：
+	//   - 登录多一维 username（小写）：IP 维管单机狂刷，username 维管「换 IP 不换
+	//     用户名」的分布式撞库（与 rlPasswordLoginUser 同一个理由）；
+	//   - 注册多一档 IP 小时额度：10/min 的分钟窗口允许单机一分钟内连开 5 个号，
+	//     再加一档小时额度（60/hour ≈ 1/min 均值）才拦得住持续灌号。
+	rlWebAuthnRegisterPerMin       = 10 // 10/min/IP
+	rlWebAuthnRegisterPerIPPerHour = 60 // 60/hour/IP
+	rlWebAuthnLoginPerMin          = 10 // 10/min/IP
+	rlWebAuthnLoginUserPerMin      = 10 // 10/min/username（小写）
 )
 
 var (
@@ -48,6 +65,12 @@ var (
 
 	// 密码注册只有 IP 维（见上面的常量注释）。
 	rlPasswordRegisterIP = newFixedWindow(rlPasswordRegisterPerMin, time.Minute)
+
+	// Passkey 四个匿名端点（见上面常量注释）。
+	rlWebAuthnRegisterIP     = newFixedWindow(rlWebAuthnRegisterPerMin, time.Minute)
+	rlWebAuthnRegisterIPHour = newFixedWindow(rlWebAuthnRegisterPerIPPerHour, time.Hour)
+	rlWebAuthnLoginIP        = newFixedWindow(rlWebAuthnLoginPerMin, time.Minute)
+	rlWebAuthnLoginUser      = newFixedWindow(rlWebAuthnLoginUserPerMin, time.Minute)
 
 	// hooks 入口是**双维度**限流（见 rateLimitedHook 的注释）。
 	// nil 表示该维度被显式关闭（配置为负数，见 configureHookRateLimit）。
@@ -255,6 +278,58 @@ func rateLimited(w http.ResponseWriter, rl *fixedWindow, key string) bool {
 	}
 	writeRateLimited(w, "key", retryAfter)
 	return true
+}
+
+// anonAuthRouteLimit 是「匿名 /v1/auth/* 子路由 → 限流口径」的一条**声明**。
+//
+// 为什么要表：internal/server/AGENTS.md §5 只写了「新增匿名端点必须带限流」，
+// 那是文字纪律，靠人记。这张表是它的机检锚点——
+// TestWebAuthnAnonEndpoints_AreRateLimited 遍历它逐条打 11 次，第 11 次必须是
+// 429 + Retry-After。所以新增匿名子路由时，**先在这里登记**，再在 handler 里调
+// 对应的 rateLimitedWebAuthn* 闸门；只写 handler 不登记的话，守卫测不到它。
+//
+// 为什么不是「遍历 mux 里不带 sessMW 的路由」：Go 1.22 的 ServeMux 不暴露已注册
+// 的 pattern（没有 Walk/Patterns 之类），枚举只能靠这张登记表。
+type anonAuthRouteLimit struct {
+	Route      string // authHandler.ServeHTTP 的 sub（路径去掉 /v1/auth/ 与尾斜杠）
+	Method     string
+	PerMinIP   int // IP 维：每分钟次数；0 = 没有该维度
+	PerHourIP  int // IP 维：每小时次数；0 = 没有该维度
+	PerMinUser int // username 维：每分钟次数；0 = 没有该维度
+}
+
+// anonAuthRouteLimits 是匿名 /v1/auth/* 子路由的限流声明表（见上面的类型注释）。
+var anonAuthRouteLimits = []anonAuthRouteLimit{
+	{Route: "register/options", Method: http.MethodPost, PerMinIP: rlWebAuthnRegisterPerMin, PerHourIP: rlWebAuthnRegisterPerIPPerHour},
+	{Route: "register", Method: http.MethodPost, PerMinIP: rlWebAuthnRegisterPerMin, PerHourIP: rlWebAuthnRegisterPerIPPerHour},
+	{Route: "login/options", Method: http.MethodPost, PerMinIP: rlWebAuthnLoginPerMin, PerMinUser: rlWebAuthnLoginUserPerMin},
+	{Route: "login", Method: http.MethodPost, PerMinIP: rlWebAuthnLoginPerMin, PerMinUser: rlWebAuthnLoginUserPerMin},
+}
+
+// rateLimitedWebAuthnRegister 是匿名 Passkey **注册**两跳共用的闸门：IP 维（分钟 + 小时）。
+//
+// 两跳都过闸（options 与 finish）：只闸 options 的话，attacker 可以反复 POST
+// register（finish）去撞 argon2/恢复码；只闸 finish 的话，challenge 表照样能被灌。
+func rateLimitedWebAuthnRegister(w http.ResponseWriter, r *http.Request) bool {
+	if rateLimited(w, rlWebAuthnRegisterIP, clientIP(r)) {
+		return true
+	}
+	return rateLimited(w, rlWebAuthnRegisterIPHour, clientIP(r))
+}
+
+// rateLimitedWebAuthnLogin 是匿名 Passkey **登录**两跳共用的闸门：IP 维 + username 维。
+//
+// username 为空（discoverable 登录，不带用户名）时只走 IP 维：那一跳本来就没有
+// 「猜某个用户名」的语义，按空串记一个桶只会把所有匿名用户挤在一起。
+// key 统一小写：大小写变体不能换额度（与密码登录 / 恢复码登录同口径）。
+func rateLimitedWebAuthnLogin(w http.ResponseWriter, r *http.Request, username string) bool {
+	if rateLimited(w, rlWebAuthnLoginIP, clientIP(r)) {
+		return true
+	}
+	if username == "" {
+		return false
+	}
+	return rateLimited(w, rlWebAuthnLoginUser, strings.ToLower(username))
 }
 
 // rateLimitedHook 是 POST /v1/hooks/{token} 的双维度限流入口。

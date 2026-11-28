@@ -62,6 +62,11 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
+	// 匿名端点：IP 维限流**先于读 body**（与密码登录 / 恢复码登录同一顺序）。
+	// 这一跳会往 challenge 表里放一条，没有闸门就是匿名可增长的内存表（#618）。
+	if rateLimitedWebAuthnRegister(w, r) {
+		return
+	}
 	var req usernameReq
 	if err := readJSON(r, &req); err != nil || req.Username == "" {
 		writeErr(w, 400, "缺少 username")
@@ -82,6 +87,10 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
+		return
+	}
+	// 匿名写入口：第二跳会写 users 行并签发 8 个 argon2 恢复码，必须与 options 同闸门。
+	if rateLimitedWebAuthnRegister(w, r) {
 		return
 	}
 	// username 从 query 传（WebAuthn 断言在 body）
@@ -117,6 +126,10 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
+	// 匿名端点：IP 维限流先于读 body（#618：这一跳曾是零限流的用户名枚举面）。
+	if rateLimited(w, rlWebAuthnLoginIP, clientIP(r)) {
+		return
+	}
 	var req usernameReq
 	_ = readJSON(r, &req) // username 可空（discoverable）
 	var (
@@ -126,6 +139,12 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 	if req.Username != "" {
 		if verr := auth.ValidateUsername(req.Username); verr != nil {
 			writeErr(w, 400, verr.Error())
+			return
+		}
+		// per-username 维：key 在 ValidateUsername 之后取，保证桶的 key 都是合法用户名。
+		// 注意只能取 username 维 —— IP 维在上面已经扣过一次，这里再走
+		// rateLimitedWebAuthnLogin 会把同一请求算两票，等于把额度腰斩。
+		if rateLimited(w, rlWebAuthnLoginUser, strings.ToLower(req.Username)) {
 			return
 		}
 		opts, err = h.svc.BeginLogin(req.Username)
@@ -146,6 +165,10 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	username := r.URL.Query().Get("username")
 	token := r.URL.Query().Get("token")
+	// 匿名端点：IP 维 + username 维（带用户名时）。IP 维先于读 body。
+	if rateLimitedWebAuthnLogin(w, r, username) {
+		return
+	}
 	var (
 		sessID string
 		err    error
@@ -567,7 +590,8 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	sessID, err := h.svc.LoginWithPassword(req.Username, req.Password, auth.DeviceNameFromUA(r.UserAgent()))
 	if err != nil {
-		// 文案不区分「用户不存在 / 密码错 / 未设置密码」以外的细节；也不记 username/明文。
+		// 文案不区分「用户不存在 / 密码错 / 未设置密码」；也不记 username/明文。
+		// （未设置密码从 #618 起也走同一句 ErrInvalidCredentials，旧文案是个枚举信号。）
 		slog.Warn("password login failed",
 			"event", "auth.password.login_fail",
 			"ip", clientIP(r),
