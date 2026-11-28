@@ -52,6 +52,9 @@ func (d *DB) GetUserPassword(userID string) (*UserPassword, error)
 func (d *DB) SetUserPassword(userID, hash string, updatedAt int64) error
 // ClearUserPassword 清空（hash=''、updated_at=0）。对不存在用户无副作用。
 func (d *DB) ClearUserPassword(userID string) error
+// ClearUserPasswordGuarded 事务内「至少还有一个 Passkey → 清空」（#609）。
+// 没有 Passkey → ErrLastAuthMethod，且一行都不改；用户不存在 → 幂等成功。
+func (d *DB) ClearUserPasswordGuarded(userID string) error
 ```
 
 ## 2. HTTP 契约（冻结）
@@ -112,7 +115,9 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
   返回最新状态。**不吊销已有会话**（本轮契约）。
 - `RemovePassword`：用户不存在 → `用户不存在`；未设置 → 幂等成功
   （`hasPassword=false`）；已设置时校验 `currentPassword`；
-  `ListPasskeysByUser` 为空 → `ErrLastAuthMethod`；然后 `ClearUserPassword`。
+  `ClearUserPasswordGuarded` 在**一个写事务**（BEGIN IMMEDIATE）里复查
+  「至少还有一个 Passkey」再清空 —— 与「删最后一个 Passkey」并发时也只会有一方成功，
+  没有 Passkey → `ErrLastAuthMethod`（#609 A 的镜像路径）。
 - `LoginWithPassword`：
   - 空 username/password → `ErrInvalidCredentials`；`ValidateUsername` 失败同样。
   - 查无用户 / 查库出错：**先对一个进程内惰性预计算的 dummy argon2id 哈希做一次
@@ -126,10 +131,13 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 
 ## 4. Passkey 删除护栏改造（`internal/server/auth_handlers.go`）
 
-`deletePasskey`：`len(list) <= 1` 时不再无条件 409，而是查 `PasswordStatus(uid)`：
-- 已设置密码 → 允许删除（200）。
-- 未设置密码 → 409，文案改为：
-  `至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。`
+`deletePasskey` 的守卫与删除必须是**一个事务**（`store.DeletePasskeyGuarded`，BEGIN IMMEDIATE），
+不再是 handler 里的 `GetPasskey` → `ListPasskeys` → `PasswordStatus` → `DeletePasskey`：
+那是跨池 check-then-act（池 8），两个并发 DELETE 各自看到「还有 2 个」→ 都 200 →
+账号 0 Passkey + 0 密码（#609 A）。语义不变：
+- 已设置密码 → 允许删掉最后一个 Passkey（200）。
+- 未设置密码 → 409，文案：`至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。`
+- 不存在 / 不属于当前用户的凭证 → 404（不泄露凭证存在性）。
 
 ## 5. Go 测试（必须新增/覆盖）
 
@@ -150,6 +158,9 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
   - 登录限速：同一 username 连续 11 次错误 → 第 11 次 429（测试包内可直接重置
     `rlPasswordLoginIP/rlPasswordLoginUser` 为新窗口，避免与其它用例串扰）；
   - `deletePasskey`：设置密码后删除唯一 Passkey → 200；未设置 → 409。
+- `internal/store/credential_guard_test.go` / `internal/server/auth_lastcred_race_test.go`：
+  #609 回归（文件库 + 池 8，`BEGIN IMMEDIATE` 制造确定交错）：并发删两个 Passkey →
+  恰好一个 200 / 一个 409 且账号仍 ≥1 种登录方式；双击「重新生成恢复码」→ 恰好 8 个未用码。
 
 ## 6. 前端（冻结 DOM / i18n）
 

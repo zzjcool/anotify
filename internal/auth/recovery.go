@@ -21,61 +21,86 @@ const (
 
 // IssueRecoveryCodes 为用户签发一批恢复码。
 // 返回明文 codes（仅此一次）；库内只存 argon2id 哈希。
-// 不自动作废旧码——调用方（Regenerate）应先 DeleteUnused。
+// 不自动作废旧码——调用方（Regenerate）应先作废旧集合。
+//
+// 整批一个事务写入（store.CreateRecoveryCodes）：不会留下「不足一批但明文已下发」的半批。
 func (s *Service) IssueRecoveryCodes(userID string) ([]string, error) {
+	plaintexts, recs, err := recoveryBatch(userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.db.CreateRecoveryCodes(recs); err != nil {
+		return nil, err
+	}
+	return plaintexts, nil
+}
+
+// recoveryBatch 生成一批恢复码的明文与库行（不含任何写操作）。
+//
+// 哈希（argon2id，每个几十 ms）必须在写事务**之外**算完：8 个码 ≈ 数百 ms，
+// 放进事务里就是把写锁按住这么久，别的写者会直接撞 busy_timeout（5s）边缘。
+func recoveryBatch(userID string) ([]string, []*store.RecoveryCode, error) {
 	if userID == "" {
-		return nil, errors.New("auth: 缺少 userID")
+		return nil, nil, errors.New("auth: 缺少 userID")
 	}
 	plaintexts := make([]string, 0, recoveryCodeCount)
+	recs := make([]*store.RecoveryCode, 0, recoveryCodeCount)
 	now := store.Now()
 	for i := 0; i < recoveryCodeCount; i++ {
 		raw, err := randomRecoveryRaw()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		display := formatRecoveryCode(raw)
 		norm := normalizeRecoveryCode(display)
 		hash, err := hashKey(norm)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		prefix := norm
 		if len(prefix) > recoveryPrefixLen {
 			prefix = prefix[:recoveryPrefixLen]
 		}
-		rec := &store.RecoveryCode{
+		recs = append(recs, &store.RecoveryCode{
 			ID:        store.NewRecoveryCodeID(),
 			UserID:    userID,
 			CodeHash:  hash,
 			Prefix:    prefix,
 			CreatedAt: now,
-		}
-		if err := s.db.CreateRecoveryCode(rec); err != nil {
-			return nil, err
-		}
+		})
 		plaintexts = append(plaintexts, display)
 	}
-	return plaintexts, nil
+	return plaintexts, recs, nil
 }
 
 // RegenerateRecoveryCodes 作废该用户全部未用旧码，再签发新一批。
+//
+// 「作废旧码」与「插入新码」必须在**一个**写事务里（store.ReplaceUnusedRecoveryCodes）：
+// 分成两步时，双击「重新生成」的两个请求会各自 DELETE 再各自 INSERT，留下 16 个都有效的码，
+// 而用户只看得到其中一批（#609 B）。事务化后后一个请求把前一批一起作废，
+// 账号最终恰好持有**最后一次返回给用户的那 8 个**未用码。
 func (s *Service) RegenerateRecoveryCodes(userID string) ([]string, error) {
+	// 快速失败（省掉 8 次 argon2id）；权威判定在下面的事务里。
 	if _, err := s.db.GetUserByID(userID); err != nil {
 		return nil, errors.New("auth: 用户不存在")
 	}
-	if _, err := s.db.DeleteUnusedRecoveryCodesByUser(userID); err != nil {
+	plaintexts, recs, err := recoveryBatch(userID)
+	if err != nil {
 		return nil, err
 	}
-	codes, err := s.IssueRecoveryCodes(userID)
-	if err != nil {
+	if _, err := s.db.ReplaceUnusedRecoveryCodes(userID, recs); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// 快速失败与写事务之间用户被删了：与上面同一文案。
+			return nil, errors.New("auth: 用户不存在")
+		}
 		return nil, err
 	}
 	slog.Info("recovery codes regenerated",
 		"event", "auth.recovery.regenerated",
 		"user_id", userID,
-		"count", len(codes),
+		"count", len(plaintexts),
 	)
-	return codes, nil
+	return plaintexts, nil
 }
 
 // LoginWithRecoveryCode 用 username + 恢复码登录：校验哈希 → 作废该码 → 建会话。
