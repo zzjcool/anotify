@@ -3421,11 +3421,23 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   assert.match(filtered, /source=deploy-hook/);
   assert.match(filtered, /traceId=trace_mock_t1/);
   assert.equal(filtered.includes('continue='), false);
-  run.get('ev-namespace').value = 'prod';
-  await run.get('ev-namespace').fire('change'); await run.settle();
-  assert.match(run.calls.at(-1).url, /namespace=prod/);
-  assert.equal(run.calls.at(-1).url.includes('continue='), false);
-  assert.match(b2Text(run.get('ev-list')), /events.v4.empty/);
+  /* #573：事件流页不再有页内「命名空间」下拉 —— 范围全站只有侧栏切换器一个控件。
+     这里钉两件事：① 模板里不存在第二个能改 scope 的入口；② 只读范围行写出的
+     就是**实际生效的范围**（页面发出去的请求用的也是它）。换范围的路径变成
+     「换文档」：新范围的深链进场 ⇒ 第一发请求就是新 ns、不带上一页的游标。 */
+  assert.equal(
+    /id="ev-namespace"/.test(readFileSync(path.join(ROOT, 'web-src/pages/events.html'), 'utf8')),
+    false,
+    '事件流页不得再有页内命名空间控件（#573）',
+  );
+  assert.match(b2Text(run.get('ev-scope-line')), /default/, '范围行必须写出真实范围');
+  assert.equal(run.A.readScope().namespace, 'default');
+  const prodRun = await b2Page('events', '?namespace=prod');
+  const prodCall = prodRun.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(prodCall.url, /namespace=prod/);
+  assert.equal(prodCall.url.includes('continue='), false);
+  assert.ok(prodRun.get('ev-list').children.length > 0, '深链进场后列表按新范围渲染（不是旧范围的残留）');
+  assert.match(b2Text(prodRun.get('ev-scope-line')), /prod/);
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {

@@ -291,6 +291,9 @@ scope:
   deployment_wide: "Todo el despliegue"
   all_namespaces: "Todos los espacios de nombres"
   all_sub: "Suma de todos los espacios de nombres"
+  deployment_scope: "Todo el despliegue"
+  no_namespace_here: "Esta página no depende del espacio de nombres"
+  healed: "El espacio de nombres en el que estabas se eliminó; se cambió a {ns}"
   deployment_wide_hint: "Esta página es común a todo el despliegue y no cambia al cambiar de espacio de nombres"
 graph:
   zoom_in: Acercar
@@ -1082,7 +1085,7 @@ events:
   v4:
     dedup: "El ID de entrega deduplica durante la retención de 30 días; aceptar no garantiza éxito posterior."
     refresh: "Actualizar"
-    namespace: "Espacio de nombres"
+    scope_line: "Ámbito: {ns} · cámbialo en la barra lateral"
     source: "Objeto / fuente"
     limit: "Tamaño de página"
     filters: "Filtros"
@@ -1643,6 +1646,8 @@ nodes:
     tasks: 'Tareas recientes del espacio de nombres actual'
     tasks_all: 'Ver los {n}'
     artifacts: "Estado real de despliegues de capacidades"
+    deployments_ns: "{ns}: despliegues reportados por este nodo"
+    tasks_ns: "{ns}: tareas ejecutadas en este nodo"
     batch_hint: "Edite cada nodo. El API por lotes es atómico por nodo y permite éxito parcial."
 
     node_subtitle: 'Este nodo: estado de conexión, capacidades en marcha y configuración'

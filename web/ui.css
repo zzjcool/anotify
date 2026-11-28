@@ -232,6 +232,36 @@ body {
 .scope-trigger[aria-expanded="true"] .scope-chevron {
 	transform: rotate(180deg);
 }
+/* 集群级页面（#573）：这一页不分命名空间，所以侧栏这里是**静态**徽标 ——
+ * 没有菜单、没有可点状态、也没有 hover 反馈（看起来可点却什么都不会变，
+ * 正是「节点 / Key 是按命名空间分的」那层误解的来源）。
+ * 只剩「新建命名空间」这一个与范围无关的入口。 */
+.scope-trigger--static,
+.scope-trigger--static:hover {
+	background: transparent;
+	border-color: transparent;
+	cursor: default;
+}
+.scope-trigger--static .scope-ns {
+	color: var(--muted);
+}
+.scope-block--static {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+.scope-block--static .scope-group-btn {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 6px;
+}
+.scope-block--static .scope-group-btn:hover {
+	background: var(--surface-2);
+}
 .scope-avatar {
 	flex: none;
 	width: 22px;

@@ -160,7 +160,7 @@
       <p class="c2-note">{{t "nodes.v4.ns_hint"}}</p>
       <div class="c2-actions"><a id="node-open-namespace" class="btn btn-ghost" href="namespaces.html">{{t "nodes.v4.open_namespace"}}</a></div>
     </section>
-    <div class="c2-grid"><section class="card card-pad"><div class="card-title">{{t "nodes.v4.artifacts"}}</div><div id="node-deployments"></div></section><section class="card card-pad"><div class="card-title">{{t "nodes.v4.tasks"}}</div><div id="node-tasks"></div></section></div>
+    <div class="c2-grid"><section class="card card-pad"><div class="card-title" id="node-deployments-title">{{t "nodes.v4.artifacts"}}</div><div id="node-deployments"></div></section><section class="card card-pad"><div class="card-title" id="node-tasks-title">{{t "nodes.v4.tasks"}}</div><div id="node-tasks"></div></section></div>
     <section class="card card-pad"><div class="card-title">{{t "nodes.v4.slots"}}</div><div id="node-slots"></div></section>
     <section class="card card-pad"><div class="code-block"><div class="code-head">{{t "nodes.v4.bootstrap_title"}}</div><pre class="code-body nd-code">curl -fsSL https://&lt;your-hub&gt;/install-anode.sh | sh -s -- --name &lt;node&gt; --server https://&lt;your-hub&gt; --token &lt;node-token&gt;</pre></div></section>
   </div>
@@ -619,6 +619,13 @@
   async function loadRelated() {
     const namespace = A.readScope().namespace || '';
     if (!namespace) return;
+    /* #573（审计 u3-infra 第一轮）：节点是集群级资源，但下面这两块**确实**按范围
+       过滤（`deployments?nodeId=` / `tasks?nodeId=` 都挂在某个命名空间下）。
+       所以标题直接把范围写出来：读者不用回头看侧栏才知道这些行属于哪个命名空间，
+       也不会把「这台节点的部署」误读成「整个部署的部署」。 */
+    const depTitle = $('node-deployments-title'), taskTitle = $('node-tasks-title');
+    if (depTitle) depTitle.textContent = t('deployments_ns').replace('{ns}', namespace);
+    if (taskTitle) taskTitle.textContent = t('tasks_ns').replace('{ns}', namespace);
     const base = '/v1/namespaces/' + encodeURIComponent(namespace);
     const results = await Promise.allSettled([
       A.api(base + '/deployments?nodeId=' + encodeURIComponent(nodeId)),

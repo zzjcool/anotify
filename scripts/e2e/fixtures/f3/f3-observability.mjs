@@ -73,12 +73,20 @@ export async function observability(d, mode) {
     assert.ok(filtered.url.includes('source=' + encodeURIComponent(d.fx('source'))) && filtered.url.includes('traceId=' + encodeURIComponent(d.fx('defaultTrace'))));
     assert.ok(!filtered.url.includes('continue='));
     assert.ok(filtered.response.items.every(event => event.spec.traceUID === d.fx('defaultTrace')));
-    await page.locator('#ev-namespace').selectOption('prod');
-    await page.waitForFunction(() => document.querySelector('#ev-list').textContent.includes('No events'));
-    assert.ok((await calls()).findLast(c => c.url.includes('/console/events')).url.includes('namespace=prod'));
-    await page.locator('#ev-source').fill(''); await fireChange('#ev-source');
-    await page.locator('#ev-trace').fill(''); await fireChange('#ev-trace');
-    await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length === 2);
+    /* #573：事件流页**不再有页内「命名空间」下拉** —— 范围全站只有侧栏切换器一个
+       控件，改范围 = 整页重载（URL 是范围的深链形式）。下面走真实的侧栏切换：
+       这既验证了「换范围后数据跟着换」，也让游标隔离断言落在真实路径上。 */
+    await page.locator('#scope-switcher .scope-trigger').click();
+    await page.locator('#scope-switcher [data-ns-id="prod"]').click();
+    await page.waitForURL('**namespace=prod');
+    await page.waitForFunction(() => (document.getElementById('ev-scope-line')?.textContent || '').includes('prod'), null, { timeout: 15000 });
+    await page.waitForFunction(() => window.__f3Calls.some(c => c.url.includes('/console/events') && c.url.includes('namespace=prod') && !!c.response), null, { timeout: 15000 });
+    await settledList();
+    assert.equal(await page.locator('#ev-namespace').count(), 0, '事件流页不得再有页内命名空间控件（#573）');
+    assert.match(await page.locator('#ev-scope-line').innerText(), /prod/, '只读范围行必须写出真实范围');
+    const prodList = (await calls()).findLast(c => c.url.includes('/console/events'));
+    assert.ok(prodList.url.includes('namespace=prod'));
+    assert.equal(prodList.url.includes('continue='), false, '换范围后的首屏不带上一页游标');
     const foreign = await page.evaluate(async token => {
       const response = await fetch('/v1/console/events?namespace=prod&continue=' + encodeURIComponent(token));
       return { status: response.status, body: await response.json() };
@@ -87,6 +95,14 @@ export async function observability(d, mode) {
     // 400（真实 reason 是 BadRequest，"它就是不属于这次查询"），不是静默回第一页。
     assert.equal(foreign.status, 400);
     assert.match(String(foreign.body.message), /continue token/);
+    /* 反向：侧栏切回 default ⇒ 新文档里的查询用的是 default，列表回到非空（空→非空）。 */
+    await page.locator('#scope-switcher .scope-trigger').click();
+    await page.locator('#scope-switcher [data-ns-id="default"]').click();
+    await page.waitForURL('**namespace=default');
+    await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length > 0, null, { timeout: 15000 });
+    const backList = (await calls()).findLast(c => c.url.includes('/console/events'));
+    assert.ok(backList.url.includes('namespace=default'));
+    assert.equal(backList.url.includes('continue='), false, '切回后也不带游标');
     await page.locator('#ev-list details').first().locator('summary').click();
     /* 点击本身可能刚触发一轮查询（点走焦点 ⇒ 文本框补 change ⇒ 页面 change 即查询）：
      * 等这一轮画完再读面板，否则读到骨架行（空串）。 */
@@ -104,7 +120,7 @@ export async function observability(d, mode) {
     assert.equal(emptyChips, 0, '事件行不得有空的 chip（v4 没有 severity 字段）');
     // #374：deliveryId 是投递层内部标识，收进行内「明细」折叠 —— 断言改读 textContent（含折叠内容）
     assert.match(await page.locator('#ev-list').textContent(), /deliveryId/);
-    check('Actual source+trace filter reset and namespace cursor isolation/empty-to-nonempty');
+    check('Actual source+trace filter reset, sidebar-only namespace switch (reload), and cursor isolation across namespaces (empty→nonempty)');
     await shot('pagination-filters-scope'); await clean('events interaction');
   }
   if (mode === 'index') {
