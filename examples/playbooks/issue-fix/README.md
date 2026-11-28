@@ -43,7 +43,7 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
 
 ## agent 的契约：只认文件，不解析屏幕
 
-每个能力都做三件事：把 prompt 交给 agent（`values.agentCmd` + `values.agentArgs`，默认 `pi -p`）、
+每个能力都做三件事：把 prompt 交给 agent（`values.agentCmd` + `values.agentArgs`，默认 `pi -p --no-extensions`）、
 等它退出、读它写的裁决文件。
 
 ```
@@ -64,7 +64,7 @@ fix        {"ok": true|false, "reason": "..."}
 
 | 依赖 | 为什么 |
 | --- | --- |
-| `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p` 走非交互 |
+| `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p --no-extensions`：非交互 + **不加载用户装的全局扩展**（`pi-async` 到点续跑会换会话，`anotify` 扩展持的旧 ctx 随即 stale 抛错，整跳变 `script_failed`；要留某几个扩展就写 `-e <path>` 白名单） |
 | `git` + 已登录的 `gh` | 建分支、开 PR、`gh issue close/comment` |
 | 节点变量 `REPO_DIR` 指到的检出（见下节） | agent 在里面改；脚本 `cd` 进去，不自己 clone |
 | 模型凭据（pi 自己的配置） | 否则 agent 起不来，`agent.log` 里会有真原因 |
