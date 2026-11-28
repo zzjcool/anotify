@@ -29,7 +29,7 @@ func (h *Hub) handleConfigApplied(ctx context.Context, sess *Session, f *protoco
 	if err := h.db.RecordApplied(ctx, sess.nodeID, revision, f.Hash); err != nil {
 		return err
 	}
-	return h.applyInstances(ctx, sess.nodeID, f.Instances)
+	return h.applyInstances(ctx, sess.nodeID, f.Instances, false)
 }
 
 // handleAccept 处理 task.accept：只有这里（节点接受 + 真实 slot）才可能授权执行。

@@ -310,11 +310,14 @@ func (h *Hub) authenticate(ctx context.Context, sess *Session, hello *protocol.H
 	return nil
 }
 
-// applyHello 落一次 hello 上报（facts/能力/ns/本机配置）并处理槽位事实。
-//
-// rehello 走同一条路径：只更新事实，**不**因为重连而假定旧占用已回收
-// （旧 busy 只能被明确的 SlotObservation 或 cancel.ack 清掉）。
+// applyHello 落一次 hello 上报（facts/能力/ns/本机配置）并处理槽位事实。rehello 走同一
+// 条路径：只更新事实，不假定旧占用已回收（旧 busy 只能被节点事实或 cancel.ack 清掉）。
 func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.HelloFrame) error {
+	// 先读旧状态：UpdateNodeStatus(online) 之后就分不清「续上」与「重启后重连」。
+	prev, err := h.db.GetNode(ctx, sess.nodeID)
+	if err != nil {
+		return err
+	}
 	if err := h.db.RecordHello(ctx, sess.nodeID, hello.Facts, hello.Capabilities,
 		hello.Namespaces, hello.LocalVars, limitsToMap(hello.LocalLimits),
 		hello.AgentVersion, hello.AgentCommit); err != nil {
@@ -331,7 +334,7 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 			}
 		}
 	}
-	if err := h.applyInstances(ctx, sess.nodeID, hello.Instances); err != nil {
+	if err := h.applyInstances(ctx, sess.nodeID, hello.Instances, prev.Status != store.NodeStatusOnline); err != nil {
 		return err
 	}
 	return nil
@@ -342,12 +345,12 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 // 规则（A3）：
 //   - slot 必须 presence 且 ≥0（0 合法），缺失/负数/重复项不更新账本；
 //   - 申报的 slot 集合 upsert 成真实槽位（这是「本机有几格」，不是「哪格空闲」）；
-//   - Busy 三态原样交给 store.ReclaimStaleSlots：nil/缺 instances 都是未知，
-//     绝不折算成 idle；
+//   - Busy 三态原样交给 store.ReclaimStaleSlots/ReclaimLostExecutions：nil/缺
+//     instances 都是未知，绝不折算成 idle；
 //   - **时间只采样一次**：upsert（写 node_instances.updated_at）与回收判据
 //     （ObservedAt）共用同一个 now。两处各采一次会让两次采样窗口内的合法 idle
 //     被当成旧快照静默丢弃（生产是微秒级窗口：节点明确回报空闲、中枢却不回收）。
-func (h *Hub) applyInstances(ctx context.Context, nodeID string, instances []protocol.HelloInstance) error {
+func (h *Hub) applyInstances(ctx context.Context, nodeID string, instances []protocol.HelloInstance, reconnected bool) error {
 	if len(instances) == 0 {
 		return nil
 	}
@@ -378,6 +381,18 @@ func (h *Hub) applyInstances(ctx context.Context, nodeID string, instances []pro
 	}
 	if _, err := h.db.ReclaimStaleSlots(ctx, nodeID, observations, now); err != nil {
 		return err
+	}
+	lost, err := h.db.ReclaimLostExecutions(ctx, nodeID, reconnected, observations, now)
+	if err != nil {
+		return err
+	}
+	if lost.Executions > 0 || lost.Reservations > 0 {
+		h.log.Warn("node lost in-flight slots; reclaimed without waiting for lease TTL",
+			"node_id", nodeID, "reaped", lost.Executions, "reservations", lost.Reservations,
+			"requeued", len(lost.Requeued), "abandoned", len(lost.Abandoned))
+	}
+	for _, taskID := range lost.Abandoned {
+		h.dispatchTerminalOutcome(ctx, taskID)
 	}
 	return nil
 }

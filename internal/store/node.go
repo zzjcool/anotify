@@ -1018,14 +1018,151 @@ func (d *DB) ReclaimStaleSlots(ctx context.Context, nodeID string, observations 
 	return released, nil
 }
 
-// LeaseSlot 把一个任务的**具体 attempt** 绑到一个**已指定的**槽位上（CAS：busy_task IS NULL）。
-//
-// 正常执行路径必须走 GrantLease（消费节点 task.accept 回报的真实 slot，同事务映射
-// node+slot → instance）；中枢**不**自行随机挑槽。这个公开原语只留给运维/测试直接
-// 验证绑定行为；它同样写入 busy_attempt / busy_lease_id，不允许产生「不知道属于
-// 哪一代」的占用。
-//
-// 返回 instance_id；slot 不存在/不存活/已被占 → ErrSlotUnavailable。
+type LostExecutionReclaim struct {
+	Executions   int      // 已写 reaped 并释放槽的执行数
+	Reservations int      // 清掉的失效预约数（无 attempt 事实，不伪造 reaped）
+	Requeued     []string // 已回 pending 等重派
+	Abandoned    []string // 预算用尽已终局（调用方补失败兜底）
+}
+
+// ReclaimLostExecutions 对账「节点说这一格空着，中枢账本却还绑着执行/预约」（#675）。
+// 预约只在节点内存里：重启后的进程对重启前的 grant 既不执行也不回告，只能等租约 TTL；
+// 还在跑的进程会把预约/执行报成 busy，所以「明确空闲且不带引用」= 本进程没有这次执行
+// （带引用的 idle 归 ReclaimStaleSlots，同一连接的 rehello 整条不做对账）。
+func (d *DB) ReclaimLostExecutions(ctx context.Context, nodeID string, reconnected bool,
+	observations []SlotObservation, now int64) (LostExecutionReclaim, error) {
+	out := LostExecutionReclaim{}
+	if nodeID == "" {
+		return out, fmt.Errorf("reclaim lost executions: empty node_id")
+	}
+	if !reconnected {
+		return out, nil
+	}
+	if now == 0 {
+		now = Now()
+	}
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return out, fmt.Errorf("reclaim lost executions: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var one int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM nodes WHERE id = ?`, nodeID).Scan(&one); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return out, ErrNotFound
+		}
+		return out, fmt.Errorf("reclaim lost executions: read node: %w", err)
+	}
+
+	ex := txExec{tx: tx}
+	type binding struct {
+		instanceID string
+		taskID     string
+		attempt    int
+		leaseID    string
+	}
+	var lost []binding
+	for _, obs := range observations {
+		if obs.Busy == nil || *obs.Busy || obs.Slot < 0 || obs.TaskID != "" ||
+			obs.AssignmentID != "" || obs.Attempt > 0 || obs.LeaseID != "" {
+			continue
+		}
+		var (
+			instanceID string
+			busyTask   string
+			busyAtt    int
+			busyLease  string
+			busyAssign string
+		)
+		err := ex.queryRowContext(ctx,
+			`SELECT id, COALESCE(busy_task,''), busy_attempt, busy_lease_id, busy_assignment_id
+			   FROM node_instances WHERE node_id = ? AND slot = ?`, nodeID, obs.Slot).
+			Scan(&instanceID, &busyTask, &busyAtt, &busyLease, &busyAssign)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return out, fmt.Errorf("reclaim lost executions: read instance: %w", err)
+		}
+		if busyTask == "" {
+			continue
+		}
+		if busyLease == "" {
+			res, uerr := ex.execContext(ctx,
+				`UPDATE node_instances
+				    SET busy_task = NULL, busy_attempt = 0, busy_lease_id = '',
+				        busy_assignment_id = '', busy_expires_at = 0, updated_at = ?
+				  WHERE id = ? AND busy_task = ? AND busy_attempt = ? AND busy_lease_id = ''
+				    AND busy_assignment_id = ?`,
+				now, instanceID, busyTask, busyAtt, busyAssign)
+			if uerr != nil {
+				return out, fmt.Errorf("reclaim lost executions: clear reservation: %w", uerr)
+			}
+			if n, rerr := res.RowsAffected(); rerr != nil {
+				return out, fmt.Errorf("reclaim lost executions: reservation rows: %w", rerr)
+			} else if n > 0 {
+				out.Reservations++
+			}
+			continue
+		}
+		lost = append(lost, binding{instanceID: instanceID, taskID: busyTask, attempt: busyAtt, leaseID: busyLease})
+	}
+
+	for _, b := range lost {
+		requeued, abandoned, berr := d.reclaimLostBinding(ctx, tx, nodeID, b.instanceID,
+			b.taskID, b.attempt, b.leaseID, now)
+		if berr != nil {
+			return out, berr
+		}
+		out.Executions++
+		if abandoned {
+			out.Abandoned = append(out.Abandoned, b.taskID)
+		} else if requeued {
+			out.Requeued = append(out.Requeued, b.taskID)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return out, fmt.Errorf("reclaim lost executions: commit: %w", err)
+	}
+	return out, nil
+}
+
+// reclaimLostBinding 处理一条「节点已明确没有这次执行」的绑定（调用方持有事务）。
+func (d *DB) reclaimLostBinding(ctx context.Context, tx *sql.Tx, nodeID, instanceID, taskID string,
+	attempt int, leaseID string, now int64) (requeued, abandoned bool, err error) {
+	ex := txExec{tx: tx}
+	if t, terr := getTaskByIDOn(ctx, ex, taskID); terr == nil {
+		before := t.Phase
+		if requeued, err = d.recoverOneTx(ctx, tx, t, now); err != nil {
+			return false, false, err
+		}
+		if !requeued && before == TaskRunning {
+			after, serr := getTaskByIDOn(ctx, ex, taskID)
+			if serr != nil {
+				return false, false, serr
+			}
+			abandoned = after.Phase == TaskAbandoned
+		}
+	} else if !errors.Is(terr, ErrNotFound) {
+		return false, false, terr
+	}
+	// 物理回收是已知事实（重排分支不会写）：写 reaped + 精确释放，已回收/行缺失都幂等。
+	if _, rerr := reapAttemptOn(ctx, ex, taskID, attempt, nodeID, leaseID, instanceID,
+		now, ReclaimReasonLostExecution); rerr != nil &&
+		!errors.Is(rerr, ErrNotFound) && !errors.Is(rerr, ErrLeaseMismatch) {
+		return false, false, rerr
+	}
+	if _, rerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, taskID, attempt, now); rerr != nil {
+		return false, false, rerr
+	}
+	return requeued, abandoned, nil
+}
+
+// LeaseSlot 把一个任务的**具体 attempt** 绑到**已指定的**槽位（CAS：busy_task IS NULL）。
+// 正常执行路径必须走 GrantLease（消费节点 accept 回报的真实 slot，中枢不随机挑槽）；
+// 这个公开原语只留给运维/测试。返回 instance_id；槽不可用 → ErrSlotUnavailable。
 func (d *DB) LeaseSlot(ctx context.Context, nodeID, taskID string, attempt int, leaseID string, slot int) (string, error) {
 	if taskID == "" || attempt <= 0 || leaseID == "" || slot < 0 {
 		return "", fmt.Errorf("lease slot: taskID/attempt/leaseID/slot required")
@@ -1035,14 +1172,11 @@ func (d *DB) LeaseSlot(ctx context.Context, nodeID, taskID string, attempt int, 
 }
 
 // bindSlotOn 是「把一次具体执行绑到指定 slot」的唯一 SQL 点（tx 内 / 池上共用）。
-//
-// 不随机挑槽：slot 是节点 task.accept 预留的真实空闲槽；中枢只复核它属于这台
-// 节点、存活、且此刻没有其它绑定，再用 CAS 写上执行身份。
+// slot 是节点 accept 预留的真实槽，中枢只复核归属/存活/空闲再 CAS 写身份。
 //
 // grant 路径（proposedAttempt>0）只能消费**本次候选自己**的 reservation：task +
-// proposed + assignment 三项都得对上。旧 assignment 的预约即使同 task/同 proposed
-// 也不能被新候选复用（否则新执行占着旧预约，预算与回收都会错位）。LeaseSlot 原语
-// （proposedAttempt=0）只接空槽。
+// proposed + assignment 三项都得对上（旧 assignment 的预约不可复用，否则预算与回收
+// 都会错位）。LeaseSlot 原语（proposedAttempt=0）只接空槽。
 func bindSlotOn(ctx context.Context, ex queryExec, nodeID string, slot int, taskID string,
 	attempt int, leaseID, assignmentID string, proposedAttempt int, now int64) (string, error) {
 	var instanceID string
@@ -1086,11 +1220,9 @@ func bindSlotOn(ctx context.Context, ex queryExec, nodeID string, slot int, task
 	return instanceID, nil
 }
 
-// ReleaseSlot 精确释放一次占槽：instance + task + attempt 三者都对上才清。
-//
-// 为什么必须带 attempt：同一逻辑任务换 attempt 重试时可能同时占着旧 attempt 的槽，
-// 只按 (instance, task) 释放会把旧进程还在用的槽放给下一个任务。attempt 对不上的
-// 绑定（槽已归新 attempt）一行都不动。
+// ReleaseSlot 精确释放一次占槽：instance + task + attempt 三者都对上才清。必须带
+// attempt：同一任务换 attempt 重试时可能同时占着旧 attempt 的槽，只按 (instance, task)
+// 释放会把旧进程还在用的槽放给下一个任务。
 func (d *DB) ReleaseSlot(ctx context.Context, nodeID, instanceID, taskID string, attempt int) error {
 	_, err := releaseSlotBindingOn(ctx, d, nodeID, instanceID, taskID, attempt, Now())
 	return err
