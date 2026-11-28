@@ -4,20 +4,16 @@
 //
 // 三条与 store 的分工不能越界：
 //
-//   - **会话只证明「这是哪台机器」**：连接第一次 hello 里的 token 换成当前
-//     nodes.token_hash，NodeAuthorization{NodeID, NodeTokenHash} 从这一刻起固定；
-//     之后每个授权写入口（grant/renew/result/cancel-ack/emit）都把它交给 store 的
-//     *Authorized 事务重新比对库里的当前哈希与 ns 授权。会话不做 TOCTOU 预检后
-//     直接写库，也不从请求体取 caller 自报的 nodeId。
-//   - **dispatch 不是授权**：派发帧只带 assignmentId / proposedAttempt / 30s 窗口；
-//     lease/token 只由 GrantLeaseAuthorized 生成，slot 只能回带节点 accept 的同一个。
-//   - **物理回收只认事实**：缺 busy / 空 instances / 未知都**不是** idle；rehello 与
-//     断连都不假释放 busy，只有 cancel.ack 的 processGroupReaped=true 或明确的
-//     SlotObservation 才落 reaped。
+//   - **会话只证明「这是哪台机器」**：hello 里的 token 换成当前 nodes.token_hash 后固定；
+//     之后每个授权写入口（grant/renew/result/cancel-ack/emit）都交给 store 的 *Authorized
+//     事务重新比对当前哈希与 ns 授权，会话不做 TOCTOU 预检后直接写库，也不从请求体取 nodeId。
+//   - **dispatch 不是授权**：派发帧只带 assignmentId / proposedAttempt / 30s 窗口；lease/token
+//     只由 GrantLeaseAuthorized 生成，slot 只能回带节点 accept 的同一个。
+//   - **物理回收只认事实**：缺 busy / 空 instances / 未知都不是 idle，rehello 与断连都不假释放
+//     busy，只有 cancel.ack 的 processGroupReaped=true 或明确的 SlotObservation 才落 reaped。
 //
-// 共享 wire 定义只在 internal/protocol（T3 唯一作者）。本包不复制镜像结构、不写
-// 第二个 Decode，也不向 wire 增加私有字段；未知帧按协议忽略，方向错误的帧断开连接
-// （没有 T3 定义过的 error 帧可回，不发明一个）。
+// 共享 wire 定义只在 internal/protocol（T3 唯一作者）：本包不复制镜像结构、不写第二个 Decode、
+// 不向 wire 加私有字段；未知帧按协议忽略，方向错误的帧断开连接。
 package ws
 
 import (
@@ -117,7 +113,6 @@ type logRequest struct {
 	ch      chan logResponse
 }
 
-// Hub 是节点会话的注册表与运行期编排入口。
 type Hub struct {
 	db     *store.DB
 	router *route.Router
@@ -131,7 +126,8 @@ type Hub struct {
 	sessions map[string]*Session // nodeID → session（同一节点只保留最新连接）
 	logs     map[string]*logRequest
 
-	steer slotSteer // 「这台节点刚说过这个能力没槽」的调度建议（#681，见 steer.go）
+	steer      slotSteer       // 「这台节点刚说过这个能力没槽」的调度建议（#681，见 steer.go）
+	dispatched staleDispatches // 刚派出去的候选（#739，见 stale_dispatch.go）
 }
 
 // NewHub 构造 Hub（不启动后台循环；调度由调用方驱动 DispatchOnce 或 RunDispatchLoop）。
@@ -483,6 +479,7 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 				h.detachSessionOnWriteFailure(sess, err)
 				continue
 			}
+			h.noteDispatched(task.ID, node.ID, proposal.AssignmentID, proposal.ProposedAttempt, now)
 			dispatched++
 			break
 		}

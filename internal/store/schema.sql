@@ -842,3 +842,7 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_uploads_object
 -- 到期扫描里还有一个按 task 的 EXISTS（u.task_id=t.id）：没有它同样是每行一次 uploads 全表扫（顺带覆盖 tasks 级联删除的子表查找）。
 CREATE INDEX IF NOT EXISTS idx_task_artifact_uploads_task
     ON task_artifact_uploads(task_id);
+
+-- +migration 16 dispatch_stale_rejects
+-- #739：连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable。
+ALTER TABLE tasks ADD COLUMN dispatch_stale_rejects INTEGER NOT NULL DEFAULT 0;
