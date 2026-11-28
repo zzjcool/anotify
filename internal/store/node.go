@@ -1739,10 +1739,10 @@ func commandMissing(declared []DeclaredCapability, capName string, capVersion in
 
 // NodeAvailabilityReason 把 EligibleNodes 的逐节点原因汇总成 NodesAvailable condition 的 reason。
 //
-// 返回 "" = 至少一台可用（condition True / reason Valid）；
-// 否则取**最具体**的那一个（NodeOffline 排在在线节点的原因之后，只在全部离线时报）：
+// 返回 "" = 至少一台可用（condition True / reason Valid）；否则取**最具体**的那一个：
 // NamespaceUnauthorized > ConfigPending > NotDeployed > CommandMissing > ValueMissing > NodeOffline。
-// 一个节点都没有（reasons 为空）→ NoMatchingNode（capability.md §2.4 的兜底 reason）。
+// NodeOffline 排在在线节点的原因之后、只在全部离线时报 —— 它只对单台节点最具体，混进汇总会把
+// 「1 台离线 + 1 台在线待应用」说成「没有在线节点」。一个节点都没有 → NoMatchingNode（capability.md §2.4 兜底）。
 func NodeAvailabilityReason(reasons map[string]string) string {
 	precedence := []string{
 		protocol.ConditionReasonNamespaceUnauthorized,
@@ -1753,21 +1753,33 @@ func NodeAvailabilityReason(reasons map[string]string) string {
 		protocol.ConditionReasonNodeOffline,
 	}
 	sawEligible := false
-	seen := make(map[string]bool, len(precedence))
+	seenOnline := make(map[string]bool, len(precedence))
+	offline := 0
 	for _, reason := range reasons {
 		if reason == "" {
 			sawEligible = true
 			continue
 		}
-		seen[reason] = true
+		if reason == protocol.ConditionReasonNodeOffline {
+			offline++
+			continue
+		}
+		seenOnline[reason] = true
 	}
 	if sawEligible {
 		return ""
 	}
-	for _, reason := range precedence {
-		if seen[reason] {
-			return reason
+	if len(seenOnline) > 0 {
+		for _, reason := range precedence {
+			if seenOnline[reason] {
+				return reason
+			}
 		}
+		// 在线节点的原因不在封闭集合里（脏数据）：不伪造具体原因。
+		return protocol.ConditionReasonNoMatchingNode
+	}
+	if offline > 0 {
+		return protocol.ConditionReasonNodeOffline
 	}
 	return protocol.ConditionReasonNoMatchingNode
 }
