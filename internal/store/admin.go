@@ -2,9 +2,16 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrLastAdmin 是「至少保留一个**启用的**超级管理员」这条不变量的具名拒绝（#597）。
+//
+// 它只由 UpdateUserRoleGuarded / UpdateUserDisabledGuarded 返回，语义是
+// 「这条写会把部署变成 0 个启用 admin」，调用方映射成 409。
+var ErrLastAdmin = errors.New("store: 至少保留一个启用的超级管理员")
 
 // ---------- Admin 查询（超管后台用） ----------
 
@@ -17,7 +24,14 @@ func (d *DB) UserCount(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// AdminCount 返回 admin 角色用户数（用于防误删最后一个 admin）。
+// AdminCount 返回 **admin 角色**用户数（**包含已禁用的**）。
+//
+// 它是展示/统计口径，**不能**拿来当「还有别的超管吗」的守卫依据（#597 的根因之一）：
+//   - 它把已禁用的 admin 也算进去，而不变量是「至少一个**启用的** admin」——
+//     {A 启用, B 启用, C 已禁用} 里 A、B 并发互禁时，C 会被误算成「还有别人」；
+//   - 更根本的是「先读计数、再写」本身跨了两次池操作（池 = 8，store.go:38），
+//     两次之间没有任何串行化。守卫必须与被守卫的写合成**同一条语句**，
+//     见 UpdateUserRoleGuarded / UpdateUserDisabledGuarded。
 func (d *DB) AdminCount(ctx context.Context) (int64, error) {
 	var n int64
 	if err := d.QueryRowContext(ctx,
@@ -230,7 +244,11 @@ func (d *DB) SystemStats(ctx context.Context, sinceSec int64) (*SystemStats, err
 	return s, nil
 }
 
-// UpdateUserRole 更新某用户的角色（admin/member）。返回受影响行数（0=不存在）。
+// UpdateUserRole 是**不带守卫**的无条件写：直接改角色，不校验「是否最后一个 admin」。
+// 返回受影响行数（0=不存在）。
+//
+// 只给开发工具（cmd/devseed）与测试用——它们本来就要能强制改角色。
+// 任何面向用户的写路径（HTTP 后台）必须走 UpdateUserRoleGuarded（#597）。
 func (d *DB) UpdateUserRole(ctx context.Context, id, role string) (int64, error) {
 	res, err := d.ExecContext(ctx,
 		`UPDATE users SET role = ? WHERE id = ?`, role, id)
@@ -241,7 +259,9 @@ func (d *DB) UpdateUserRole(ctx context.Context, id, role string) (int64, error)
 	return n, nil
 }
 
-// UpdateUserDisabled 设置某用户的禁用状态。返回受影响行数（0=不存在）。
+// UpdateUserDisabled 是 UpdateUserRole 的禁用版（无条件写，不校验最后一个 admin）。
+// 返回受影响行数（0=不存在）。同样只给开发工具与测试用；
+// 面向用户的写路径必须走 UpdateUserDisabledGuarded（#597）。
 func (d *DB) UpdateUserDisabled(ctx context.Context, id string, disabled bool) (int64, error) {
 	v := 0
 	if disabled {
@@ -254,6 +274,76 @@ func (d *DB) UpdateUserDisabled(ctx context.Context, id string, disabled bool) (
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+// lastAdminGuard 是「除目标（?）外还有 ≥1 个**启用的** admin」这一条件。
+//
+// 口径必须是「启用的」，不能沿用 AdminCount 的「全部 admin 角色」（含已禁用）：
+// 不变量是「任何时刻 ≥1 个**启用的** admin」——已禁用的 admin 进不了后台，
+// 把它算成「还有别的 admin」会让 {A 启用, B 启用, C 已禁用} 里 A、B 并发互禁
+// 变成 0 个启用 admin（#597 场景 C）。
+//
+// 参数顺序：目标 id、RoleAdmin。`role <> ?` 是短路条件：目标是 member 时无需守卫
+// （降权一个非 admin 不减少启用 admin 数）；目标已是 admin 时才去数「除它之外」。
+const lastAdminGuard = `(role <> ? OR (SELECT COUNT(*) FROM users o ` +
+	`WHERE o.id <> ? AND o.role = ? AND o.disabled = 0) >= 1)`
+
+// UpdateUserRoleGuarded 改角色，并把「至少保留一个启用的 admin」守卫合进**同一条** UPDATE。
+//
+// 为什么必须是单语句（#597）：旧写法是 AdminCount() → UpdateUserRole() 两次池操作，
+// 池放开到 8 之后两者之间没有任何串行化（store.go:38；同形状的历史事故见 identity.go 的
+// RoleAuto）。两个 admin 并发互相降权时，两边都读到「库里还有 2 个 admin」，
+// 两条 UPDATE 依次落库 → 0 个 admin，而产品内没有「恢复超管」的入口
+// （只能停服手改 SQLite）。单条 UPDATE 在 SQLite 里是原子的（单写者 + 语句级），
+// 后一个写者一定看到前一个的结果。
+//
+// 返回：nil = 已写入；ErrNotFound = 用户不存在；
+// ErrLastAdmin = 这次降权会留下 0 个启用的 admin。提权不减少启用 admin 数，因此不加守卫。
+func (d *DB) UpdateUserRoleGuarded(ctx context.Context, id, role string) error {
+	query := `UPDATE users SET role = ? WHERE id = ?`
+	args := []any{role, id}
+	if role == RoleMember {
+		query += ` AND ` + lastAdminGuard
+		args = append(args, RoleAdmin, id, RoleAdmin)
+	}
+	return d.execGuardedWrite(ctx, "update user role guarded", query, args, id)
+}
+
+// UpdateUserDisabledGuarded 设置禁用状态，守卫语义与 UpdateUserRoleGuarded 相同：
+// 禁用会留下 0 个**启用的** admin → ErrLastAdmin。启用不减少启用 admin 数，不加守卫。
+func (d *DB) UpdateUserDisabledGuarded(ctx context.Context, id string, disabled bool) error {
+	v := 0
+	if disabled {
+		v = 1
+	}
+	query := `UPDATE users SET disabled = ? WHERE id = ?`
+	args := []any{v, id}
+	if disabled {
+		query += ` AND ` + lastAdminGuard
+		args = append(args, RoleAdmin, id, RoleAdmin)
+	}
+	return d.execGuardedWrite(ctx, "update user disabled guarded", query, args, id)
+}
+
+// execGuardedWrite 执行一条带守卫的条件写，并把「0 行」区分成 404 / 409。
+//
+// 0 行只有两种原因：**用户不存在**，或**守卫命中**。这里的再读只用来决定回哪个状态码，
+// 不参与不变量判定（不变量已经由刚才那条语句自己的原子性保证了），所以走连接池即可。
+func (d *DB) execGuardedWrite(ctx context.Context, op, query string, args []any, id string) error {
+	res, err := d.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	if _, err := d.GetUserByID(id); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("%s: re-read target: %w", op, err)
+	}
+	return ErrLastAdmin
 }
 
 // AdminGlobalMessages 是管理后台全局消息流的一行（跨用户）。
