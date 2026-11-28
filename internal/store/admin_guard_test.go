@@ -228,21 +228,29 @@ func concurrentHeldLock(t *testing.T, db *DB, f1, f2 func() error) [2]error {
 	return errs
 }
 
-// waitConnInUse 等「同时借出的连接数 ≥ n」：等在 busy handler 里排队时连接已借出，是确定性信号。
+// waitConnInUse 等「同时借出的连接 ≥ n」连续 20 个 tick：等锁时连接已借出是确定性信号，连续命中才排除旧实现条件读的瞬时借出。
 func waitConnInUse(t *testing.T, db *DB, n int, what string) {
 	t.Helper()
-	const limit = 2 * time.Second
+	const (
+		limit  = 2 * time.Second
+		stable = 20 // 连续 20 个 1ms tick
+	)
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
 	expire := time.After(limit)
+	held := 0
 	for {
 		if inUse := int(db.Stats().InUse); inUse >= n {
-			return
+			if held++; held >= stable {
+				return
+			}
+		} else {
+			held = 0
 		}
 		select {
 		case <-expire:
-			t.Fatalf("等 %s 超时（%v）：同时借出的连接只有 %d 个（要 %d 个）",
-				what, limit, db.Stats().InUse, n)
+			t.Fatalf("等 %s 超时（%v）：同时借出的连接只有 %d 个（要 %d 个且稳定 %dms）",
+				what, limit, db.Stats().InUse, n, stable)
 		case <-tick.C:
 		}
 	}

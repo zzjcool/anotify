@@ -109,7 +109,7 @@ func (e *adminRaceEnv) warm(cookie *http.Cookie) {
 	<-e.gate // 预热那次请求也越过了中间件，消耗掉它的到达通知
 }
 
-// race 持写锁跑两个请求：起 f1 → 等它越过中间件 → 起 f2 → 等两条都借出连接 → 放锁。
+// race 持写锁跑两个请求：起 f1 → 等它越过中间件 → 起 f2 → 等两条都借出连接并稳定 20ms → 放锁。
 func (e *adminRaceEnv) race(f1, f2 func() (int, string)) (int, int) {
 	e.t.Helper()
 	ctx := context.Background()
@@ -132,9 +132,23 @@ func (e *adminRaceEnv) race(f1, f2 func() (int, string)) (int, int) {
 	e.awaitGate("第一条请求越过中间件")
 	go func() { defer wg.Done(); c2, _ = f2() }()
 	e.awaitGate("第二条请求越过中间件")
-	waitUntil(e.t, "两条请求都在写路径上（写锁排队）", func() bool {
-		return int(e.db.Stats().InUse) >= base+2
-	}, queueLimit)
+	held := 0                                // 连续命中计数：瞬时命中可能是旧实现的条件读（微秒级），不是等写锁
+	tick := time.NewTicker(time.Millisecond) // 「卡在写锁上」会一直保持到我放锁，20ms 远小于 busy_timeout(5000ms)
+	defer tick.Stop()
+	expire := time.After(queueLimit)
+	for held < 20 {
+		if int(e.db.Stats().InUse) >= base+2 {
+			held++
+		} else {
+			held = 0
+		}
+		select {
+		case <-expire:
+			e.t.Fatalf("等两条请求在写锁上排队超时（%v）：同时借出的连接只有 %d 个（要 %d 个且稳定 20ms）",
+				queueLimit, e.db.Stats().InUse, base+2)
+		case <-tick.C:
+		}
+	}
 	if err := tx.Rollback(); err != nil {
 		e.t.Fatalf("release lock: %v", err)
 	}
