@@ -204,7 +204,7 @@ $ go vet ./internal/store/ ./internal/ws/ ./cmd/anode/internal/runner/   # 空
 ```
 $ node scripts/check-comment-density.mjs
    实现注释 34535 / 基线 34535（零余量，超与降都算不一致）
-   doc 注释 8314 / 下限 8295（只守下限，不设上限）
+   doc 注释 8315 / 下限 8295（只守下限，不设上限）
    目录：80 个有基线，0 个与基线不一致
 ✅ 实现注释与基线完全一致
 
