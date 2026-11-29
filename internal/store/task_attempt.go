@@ -33,6 +33,8 @@ const (
 	// ReclaimReasonLeaseAbandon / ReclaimReasonSweepConverge 是 #660 的两条收敛口径。
 	ReclaimReasonLeaseAbandon  = "lease_abandon"
 	ReclaimReasonSweepConverge = "sweep_converge"
+	// ReclaimReasonLostExecution：节点明确申报空闲、中枢却还绑着这次执行（#675）。
+	ReclaimReasonLostExecution = "node_lost_execution"
 )
 
 // attempt 级诊断相位（**不是**任务状态机）：grant 时 running，结束/重排时落成对应值。

@@ -1154,6 +1154,19 @@ func (d *DB) recoverOne(ctx context.Context, t *Task, now int64) (requeued bool,
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	requeued, err = d.recoverOneTx(ctx, tx, t, now)
+	if err != nil {
+		return false, err
+	}
+	if cerr := tx.Commit(); cerr != nil {
+		return false, fmt.Errorf("recover lease %s: commit: %w", t.ID, cerr)
+	}
+	return requeued, nil
+}
+
+// recoverOneTx 是 recoverOne 的事务内核心：槽位事实与相位决策必须同事务，否则中间
+// 窗口会出现「任务已 pending、槽还绑着旧 attempt」，而终态收敛只看终态。
+func (d *DB) recoverOneTx(ctx context.Context, tx *sql.Tx, t *Task, now int64) (requeued bool, err error) {
 	var (
 		phase        string
 		attempt      int
@@ -1252,9 +1265,6 @@ func (d *DB) recoverOne(ctx context.Context, t *Task, now int64) (requeued bool,
 		if _, rerr := releaseSlotBindingOn(ctx, txExec{tx: tx}, nodeID.String, instanceID, t.ID, attempt, now); rerr != nil {
 			return false, fmt.Errorf("recover lease %s: %w", t.ID, rerr)
 		}
-	}
-	if cerr := tx.Commit(); cerr != nil {
-		return false, fmt.Errorf("recover lease %s: commit: %w", t.ID, cerr)
 	}
 	return requeued, nil
 }
@@ -1391,7 +1401,12 @@ func (d *DB) GetTaskByID(ctx context.Context, taskID string) (*Task, error) {
 
 // getTaskByID 是不带命名空间的读（内部路径用：taskID 全局唯一）。
 func (d *DB) getTaskByID(ctx context.Context, taskID string) (*Task, error) {
-	rows, err := d.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, taskID)
+	return getTaskByIDOn(ctx, d, taskID)
+}
+
+// getTaskByIDOn 是同一份读的事务内版本（决策要与回收事实看同一个快照）。
+func getTaskByIDOn(ctx context.Context, ex queryExec, taskID string) (*Task, error) {
+	rows, err := ex.queryContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("get task %s: %w", taskID, err)
 	}
