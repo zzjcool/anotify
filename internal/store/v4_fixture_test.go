@@ -184,6 +184,8 @@ func v4Node(t *testing.T, db *DB, name string, slots int) *Node {
 		}
 		putV4NodeCfg(t, db, n.ID, []string{"*"}, nil, map[string]any{"total": slots})
 		v4RecordApplied(t, db, n.ID)
+	} else {
+		putV4NodeCfg(t, db, n.ID, []string{"*"}, nil, nil)
 	}
 	return n
 }
