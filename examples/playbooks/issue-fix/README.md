@@ -43,7 +43,7 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
 
 ## agent 的契约：只认文件，不解析屏幕
 
-每个能力都做三件事：把 prompt 交给 agent（`values.agentCmd` + `values.agentArgs`，默认 `pi -p --mode json`）、
+每个能力都做三件事：把 prompt 交给 agent（`values.agentCmd` + `values.agentArgs`，默认 `pi -p --no-extensions --mode json`）、
 等它退出、读它写的裁决文件。
 
 ```
@@ -64,7 +64,7 @@ fix        {"ok": true|false, "reason": "..."}
 
 | 依赖 | 为什么 |
 | --- | --- |
-| `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p --mode json`：非交互且逐行流式输出，日志不会攒到退出才写（否则 `no_progress` 会把在干活的任务判成挂死） |
+| `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p --no-extensions --mode json`：非交互 + **不加载用户装的全局扩展**（`pi-async` 续跑会换会话，`anotify` 扩展的旧 ctx 随即 stale 抛错，整跳变 `script_failed`；要留就写 `-e <path>` 白名单）+ **逐行流式输出**（否则日志攒到退出才写，`no_progress` 会把在干活的任务判成挂死） |
 | `git` + 已登录的 `gh` | 建分支、开 PR、`gh issue close/comment` |
 | 节点变量 `REPO_DIR` 指到的检出（见下节） | agent 在里面改；脚本 `cd` 进去，不自己 clone |
 | 模型凭据（pi 自己的配置） | 否则 agent 起不来，`agent.log` 里会有真原因 |

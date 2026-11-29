@@ -127,6 +127,52 @@ func TestExamplePackagesRender(t *testing.T) {
 	}
 }
 
+func TestIssueFixAgentArgsDisableExtensionDiscovery(t *testing.T) {
+	dir := "../../examples/playbooks/issue-fix"
+	files := map[string]string{}
+	_ = filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return err
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	res, err := Render(pkg, map[string]any{"project": "anotify", "repo": "zzjcool/anotify"})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if got, _ := res.Values["agentArgs"].(string); !strings.Contains(got, "--no-extensions") {
+		t.Fatalf("values.agentArgs 默认值是 %q，没关扩展发现：链上 agent 会继承用户装的全局扩展，"+
+			"一次 newSession 就能把整跳拖成 script_failed（#752 / #597）", got)
+	}
+	for _, c := range res.Capabilities {
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, "${AGENT_ARGS") {
+			continue
+		}
+		if v := c.Spec.Run.Env["AGENT_ARGS"].Value; !strings.Contains(v, "--no-extensions") {
+			t.Fatalf("%s 的 run.env.AGENT_ARGS 是 %q，没关扩展发现（#752）", c.Metadata.Name, v)
+		}
+		if !strings.Contains(body, "${AGENT_ARGS:--p --no-extensions}") {
+			t.Fatalf("%s 的脚本兜底值没关扩展发现：AGENT_ARGS 缺省时 agent 仍会加载全局扩展（#752）", c.Metadata.Name)
+		}
+	}
+}
+
 func TestRecordPinsReviewMarkerOnPullRequest(t *testing.T) {
 	dir := "../../examples/playbooks/issue-fix"
 	raw, err := os.ReadFile(filepath.Join(dir, "values.demo.json"))

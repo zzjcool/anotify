@@ -64,7 +64,7 @@ spec:
 
         repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
         agent=${AGENT_CMD:-pi}
-        agent_args=${AGENT_ARGS:--p --mode json}
+        agent_args=${AGENT_ARGS:--p --no-extensions --mode json}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         verdict="$art_dir/agent-verdict.json"
         log_file="$art_dir/agent.log"
