@@ -3421,11 +3421,19 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   assert.match(filtered, /source=deploy-hook/);
   assert.match(filtered, /traceId=trace_mock_t1/);
   assert.equal(filtered.includes('continue='), false);
-  run.get('ev-namespace').value = 'prod';
-  await run.get('ev-namespace').fire('change'); await run.settle();
-  assert.match(run.calls.at(-1).url, /namespace=prod/);
-  assert.equal(run.calls.at(-1).url.includes('continue='), false);
-  assert.match(b2Text(run.get('ev-list')), /events.v4.empty/);
+  assert.equal(
+    /id="ev-namespace"/.test(readFileSync(path.join(ROOT, 'web-src/pages/events.html'), 'utf8')),
+    false,
+    '事件流页不得再有页内命名空间控件（#573）',
+  );
+  assert.match(b2Text(run.get('ev-scope-line')), /default/, '范围行必须写出真实范围');
+  assert.equal(run.A.readScope().namespace, 'default');
+  const prodRun = await b2Page('events', '?namespace=prod'); // 换范围 = 换文档：深链进场，第一发请求就是新 ns、不带游标
+  const prodCall = prodRun.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(prodCall.url, /namespace=prod/);
+  assert.equal(prodCall.url.includes('continue='), false);
+  assert.ok(prodRun.get('ev-list').children.length > 0, '深链进场后列表按新范围渲染（不是旧范围的残留）');
+  assert.match(b2Text(prodRun.get('ev-scope-line')), /prod/);
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {
@@ -3461,6 +3469,94 @@ test("F2b2 message controller: diagnostics mask env, actual previous logs/emissi
   assert.match(b2Text(expired.get('task-result')), /message.v4.artifact_expired/);
 });
 
+test('#586 message logs render real plain-text lines (stderr kept, no JSON quoting) and a never-run task asks for no logs', async () => {
+  const run = await b2Page('message', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
+    Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
+      { sequence: 1, stream: 'stdout', text: 'checking PR #99 of acme/api', at: '2026-11-24T22:45:58.254702693Z' },
+      { sequence: 2, stream: 'stderr', text: 'lint failed: 3 errors in src/main.go', at: '2026-11-24T22:45:58.256989324Z' },
+    ];
+  });
+  const pre = b2Find(run.get('task-logs'), n => n.tagName === 'PRE')[0];
+  assert.ok(pre, 'logs render in their own <pre>');
+  assert.match(String(pre.className), /(^| )log-body( |$)/, 'plain-text log body, not the JSON component');
+  const rows = b2Find(pre, n => /(^| )log-line( |$)/.test(String(n.className)));
+  assert.equal(rows.length, 2, 'one span per log line');
+  const text = rows.map(row => b2Text(row)).join('');
+  assert.equal(text.trimStart().startsWith('"'), false, 'no JSON quote wrapper: ' + text);
+  assert.equal(text.includes('\\n'), false, 'newlines are real, not the literal \\n');
+  assert.equal((text.match(/\n/g) || []).length, 2, 'every rendered line keeps a real newline');
+  assert.ok(text.indexOf('lint failed: 3 errors in src/main.go') > text.indexOf('checking PR #99 of acme/api'), 'stderr line stays last and visible: ' + text);
+  assert.equal(String(rows[0].className).includes('is-stderr'), false);
+  assert.equal(String(rows[1].className).includes('is-stderr'), true, 'stderr rows are marked for the failure colour');
+  assert.match(text, /22:45:58\.254/, 'timestamps shrink to HH:MM:SS.mmm');
+  const seqs = b2Find(pre, n => /(^| )log-seq( |$)/.test(String(n.className))).map(node => b2Text(node).trim());
+  assert.deepEqual(seqs, ['1', '2'], 'sequence numbers stay visible (the only evidence of gaps after tail/since trims)');
+  const clips = [];
+  run.sandbox.navigator.clipboard.writeText = async value => { clips.push(value); };
+  const copy = b2Find(run.get('task-logs'), n => n.tagName === 'BUTTON' && String(n.className).includes('copy-btn'))[0];
+  assert.ok(copy, 'the log block still has its copy button');
+  await copy.fire('click');
+  assert.equal(clips.length, 1);
+  assert.equal(clips[0].includes('\\n'), false, 'copy is not an escaped JSON string: ' + clips[0]);
+  assert.equal(clips[0].split('\n').length, 2, 'copy is two real lines: ' + clips[0]);
+  assert.match(clips[0].split('\n')[1], /\[stderr\] lint failed: 3 errors in src\/main\.go/);
+  assert.match(clips[0].split('\n')[0], /^1 2026-11-24T22:45:58\.254702693Z \[stdout\] checking PR #99 of acme\/api$/, 'copy keeps sequence + full ISO (the display may shorten, the pasted text must not): ' + clips[0]);
+
+  const never = await b2Page('message', '?namespace=default&id=tsk_mock_5', ({ Mock }) => {
+    const task = Mock.state.tasks.find(x => x.name === 'tsk_mock_5');
+    task.attempt = 0; task.startedAt = null; task.phase = 'pending';
+  });
+  assert.equal(never.calls.filter(c => String(c.url).includes('/logs')).length, 0, 'a task that never ran must not ask for logs at all');
+  const empty = b2Text(never.get('logs-output'));
+  assert.match(empty, /任务还没开始执行/);
+  assert.equal(/内容已过期|载入失败/.test(empty), false, 'never-ran is not "expired": ' + empty);
+  assert.equal(b2Text(never.get('logs-status')).trim(), '');
+});
+
+test('#586 message logs: 410 is not always "expired" — finished says the archive is gone, running says there is none yet', async () => {
+  const expired = await b2Page('message', '?namespace=default&id=tsk_mock_3');
+  assert.equal(expired.calls.filter(c => String(c.url).includes('/logs')).length, 1, 'a finished task without an archive still asks once');
+  const expiredText = b2Text(expired.get('logs-output'));
+  assert.match(expiredText, /日志档案已不可用/);
+  assert.match(expiredText, /7 天/, 'the pinned version keeps logs 604800s = 7 days: ' + expiredText);
+  assert.equal(/内容已过期|载入失败/.test(expiredText), false, 'the bare 410 mapping must not win: ' + expiredText);
+
+  const unknownTtl = await b2Page('message', '?namespace=default&id=tsk_mock_3', ({ Mock }) => {
+    Mock.state.capabilities.find(c => c.name === 'lint-fix' && c.version === 1).spec.lifecycle.resultTtlSec = 3600;
+  });
+  const unknownText = b2Text(unknownTtl.get('logs-output'));
+  assert.match(unknownText, /日志档案已不可用/);
+  assert.equal(/\d+(\.\d+)? 天/.test(unknownText), false, 'no day count when the pinned version does not carry one: ' + unknownText);
+
+  const running = await b2Page('message', '?namespace=default&id=tsk_mock_6');
+  const runningText = b2Text(running.get('logs-output'));
+  assert.match(runningText, /这次执行还没有日志档案/);
+  assert.equal(/已过保留期|档案已不可用|内容已过期/.test(runningText), false, 'a running task has no archive yet, it is not expired: ' + runningText);
+});
+
+test('#586 message logs: an ended-but-never-run task is not "still waiting", and a day change stays visible', async () => {
+  const closed = await b2Page('message', '?namespace=default&id=tsk_mock_3', ({ Mock }) => {
+    const task = Mock.state.tasks.find(x => x.name === 'tsk_mock_3');
+    task.attempt = 0; task.startedAt = null; task.phase = 'failed'; task.finishedAt = '2026-11-24T22:50:00Z';
+  });
+  assert.equal(closed.calls.filter(c => String(c.url).includes('/logs')).length, 0, 'never ran = nothing to archive, so no /logs request');
+  const closedText = b2Text(closed.get('logs-output'));
+  assert.match(closedText, /任务已结束，且从未执行/);
+  assert.equal(/还没开始执行|正在等待/.test(closedText), false, 'an ended task is not waiting for anything: ' + closedText);
+
+  const rollover = await b2Page('message', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
+    Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
+      { sequence: 1, stream: 'stdout', text: 'before midnight', at: '2026-11-24T23:59:59.500Z' },
+      { sequence: 2, stream: 'stdout', text: 'after midnight', at: '2026-11-25T00:00:01.250Z' },
+    ];
+  });
+  const rows = b2Find(rollover.get('task-logs'), n => /(^| )log-line( |$)/.test(String(n.className)));
+  assert.equal(rows.length, 2);
+  assert.match(b2Text(rows[0]), /23:59:59\.500/);
+  assert.equal(/11-24/.test(b2Text(rows[0])), false, 'first line: no date prefix needed');
+  assert.match(b2Text(rows[1]), /11-25 00:00:01\.250/, 'day change is visible, so midnight cannot look like a reversed order');
+});
+
 test("F2b2 trace/index controllers: actual namespace Trace graph and task deep links, stats only", async () => {
   const trace = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1');
   assert.equal(trace.calls.filter(c => c.url.includes('/traces/')).length, 1);
@@ -3492,8 +3588,19 @@ test("F2b2 trace/index controllers: actual namespace Trace graph and task deep l
  * DOMContentLoaded 的时序由测试精确控制，图库在“defer 脚本执行”那一刻才注入。
  * ------------------------------------------------------------------ */
 function traceStartup(options = {}) {
-  const run = loadMock({ graphs: false, search: '?namespace=default&traceUID=trace_mock_t1' });
+  const run = loadMock({
+    graphs: false,
+    pathname: options.pathname || '/index.html',
+    search: options.search || '?namespace=default&traceUID=trace_mock_t1',
+  });
   const nodes = new Map();
+  const replacements = []; // #582：vm 沙箱没有 history（真浏览器有），记下真实写入并同步 location.search —— 断言看「改写成什么」
+  run.sandbox.history = {
+    replaceState(_, __, url) {
+      replacements.push(String(url));
+      run.sandbox.location.search = new URL(String(url), 'http://localhost').search;
+    },
+  };
   function element(tag) {
     const node = fakeNode(tag);
     const listeners = new Map();
@@ -3563,7 +3670,7 @@ function traceStartup(options = {}) {
     state.readyState = 'complete';
   };
   const traceCalls = () => calls.filter(c => c.url.includes('/traces/')).length;
-  return { ...run, nodes, calls, state, domReady, settle, fireDomReady, loadGraphs, traceCalls, get: id => run.sandbox.document.getElementById(id) };
+  return { ...run, nodes, calls, state, domReady, replacements, settle, fireDomReady, loadGraphs, traceCalls, get: id => run.sandbox.document.getElementById(id) };
 }
 
 test("TRACE-STARTUP barrier: first render waits for the deferred graph library instead of reading taskChain too early", async () => {
@@ -3635,6 +3742,58 @@ test("TRACE-STARTUP loaded path: already interactive/complete documents render w
   }
 });
 
+test("TRACE missing-id (#582): the empty state names the parameter and the prefix the page actually reads", async () => {
+  const run = traceStartup({ graphs: true, pathname: '/trace.html', search: '?namespace=default' });
+  await run.settle();
+  await run.fireDomReady();
+  await run.settle();
+  assert.equal(run.traceCalls(), 0, 'no id means no Trace GET');
+  assert.deepEqual(run.replacements, [], 'an id-less link has nothing to normalize');
+  const text = b2Text(run.get('trace-error'));
+  assert.match(text, /\?traceUID=evt_…/, 'the hint names the real parameter and the real prefix: ' + text);
+  assert.doesNotMatch(text, /traceId=|trace_xxx/, 'the hint must not teach a URL shape this page cannot open: ' + text);
+});
+
+test("TRACE alias (#582): ?traceId= opens the trace and the address is normalized to traceUID", async () => {
+  const run = traceStartup({ // 场景：从 API 文档 / CLI 回执拿到 traceId，手动拼 ?traceId=…（页面实际只读 traceUID）
+    graphs: true, pathname: '/trace.html', search: '?namespace=default&traceId=trace_mock_t1',
+  });
+  await run.settle();
+  await run.fireDomReady();
+  await run.settle();
+  assert.equal(run.traceCalls(), 1, 'the alias really drives the Trace GET');
+  assert.equal(run.get('trace-tasks').children.length, 7, 'an ?traceId= link renders the trace instead of the missing-id state');
+  assert.equal(b2Text(run.get('trace-error')), '', 'no missing-id empty state for the alias');
+  assert.deepEqual(
+    run.replacements,
+    ['/trace.html?namespace=default&traceUID=trace_mock_t1'],
+    'the address is rewritten to the canonical traceUID and keeps the other params',
+  );
+  assert.equal(run.sandbox.location.search, '?namespace=default&traceUID=trace_mock_t1');
+  const canonical = traceStartup({ // 规范形（traceUID）不得再改写一次 —— 否则每次刷新都会 replaceState
+    graphs: true, pathname: '/trace.html', search: '?namespace=default&traceUID=trace_mock_t1',
+  });
+  await canonical.settle();
+  await canonical.fireDomReady();
+  await canonical.settle();
+  assert.deepEqual(canonical.replacements, [], 'the canonical form is left alone');
+  assert.equal(canonical.get('trace-tasks').children.length, 7);
+});
+
+test("TRACE copy (#582): all four locales point at ?traceUID=evt_… and never at the unroutable ?traceId=trace_xxx", async () => {
+  const { LANGS, parseLocale } = await import(path.join(ROOT, 'scripts', 'check-i18n-keys.mjs'));
+  for (const lang of LANGS) {
+    const file = path.join(ROOT, 'web-src/locales', lang + '.yaml');
+    const { entries } = parseLocale(readFileSync(file, 'utf8'), file);
+    const noId = entries.get('trace.no_id');
+    const title = entries.get('trace.no_id_title');
+    assert.ok(noId && title, lang + ': trace.no_id / trace.no_id_title must exist');
+    assert.match(noId.value, /\?traceUID=evt_…/, lang + ': the hint must name traceUID with the real evt_ prefix: ' + noId.value);
+    assert.doesNotMatch(noId.value, /traceId=|trace_xxx/, lang + ': the old hint taught a URL this page cannot open: ' + noId.value);
+    assert.doesNotMatch(title.value, /traceId|trace_xxx/, lang + ': the title must not name the unroutable parameter: ' + title.value);
+  }
+});
+
 test("TRACE-STARTUP native: delayed defer graph library, missing-script retry recovery and loaded page", { timeout: 55000 }, () => {
   let rejected, output;
   try {
@@ -3647,7 +3806,7 @@ test("TRACE-STARTUP native: delayed defer graph library, missing-script retry re
   console.log(output || '');
   if (rejected) console.log(rejected.stderr);
   assert.equal(rejected, undefined, 'the native startup dependency cases must pass (see stderr/output above)');
-  for (const id of ['trace-startup-delayed-graphs', 'trace-startup-missing-graphs', 'trace-startup-loaded-page']) {
+  for (const id of ['trace-startup-delayed-graphs', 'trace-startup-missing-graphs', 'trace-startup-loaded-page', 'trace-startup-traceid-alias']) {
     assert.match(output, new RegExp('TRACE-STARTUP PASS ' + id));
   }
   assert.match(output, /TRACE-STARTUP OK /, 'the helper reports its own source epoch and runId');
@@ -5427,6 +5586,210 @@ test('G1 Silk pan defers capture for native clicks and retains horizontal/vertic
   const before = captured.length; ctx.down({ ...event(50), pointerType: 'touch' }); assert.equal(captured.length, before, 'native touch scrolling remains uncaptured');
 });
 
+function silkTextLayer() {
+  const source = readFileSync(path.join(ROOT, 'web/flograph.js'), 'utf8');
+  const start = source.indexOf('\tfunction silkFmtClock('), end = source.indexOf('\tfunction silkDurOf(', start);
+  assert.ok(start > 0 && end > start, 'slice silkFmtClock → silkDurOf exists');
+  const dict = {};
+  for (const line of readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8').split('\n')) {
+    const m = /^  (silk_meta_(?:run|ok|failed|pending|done_none|done)|silk_preview_done): '?([^']*)'?$/.exec(line);
+    if (m) dict['graph.' + m[1]] = m[2];
+  }
+  const tt = (k, d) => dict[k] || d;
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    source.slice(start, end) +
+      '\n globalThis.silkTally = silkTally; globalThis.silkRunMeta = silkRunMeta; globalThis.silkOutcome = silkOutcome;',
+    ctx,
+  );
+  const text = (beats, totalSec) => {
+    const tally = ctx.silkTally(beats);
+    const meta = ctx.silkRunMeta(tally, tt, totalSec);
+    const out = ctx.silkOutcome(false, tally, tt, meta);
+    return { tally, meta: out.meta, done: out.done, cls: out.cls, reset: [...out.reset] };
+  };
+  return { source, ctx, tt, text };
+}
+
+const TERMINAL_PHASES = ['succeeded', 'failed', 'cancelled', 'abandoned'];
+function cardPhases(sandbox, tasks) {
+  return tasks.map((tk) => sandbox.Anotify.model.task(tk).phase);
+}
+
+test('#579 HUD 完成比与条前缀都按任务卡数、与回放拍同源（trace_mock_t1 = 4/7）', async () => {
+  const { req, sandbox } = loadMock({ graphs: true });
+  const G = sandbox.AnotifyGraphs;
+  const [srcRes, capRes, edgeRes, trace] = await Promise.all([
+    req('/v1/namespaces/default/sources'),
+    req('/v1/namespaces/default/capabilities'),
+    req('/v1/namespaces/default/edges'),
+    req('/v1/namespaces/default/traces/trace_mock_t1'),
+  ]);
+  const src = srcRes.body.items.find((s) => s.metadata.name === 'deploy-hook');
+  const topology = G.sourceTopology({ sources: [src], source: src, capabilities: capRes.body.items, edges: edgeRes.body.items });
+  const host = sandbox.document.createElement('div');
+  G.taskChain(host, { tasks: trace.body.tasks, baseGraph: topology, sourceLabel: 'deploy-hook', t: (k, d) => d || k, animate: false });
+  const spec = host._mountSpec;
+  assert.equal(spec.nodes.filter((n) => n.kind !== 'trigger' && n.kind !== 'pruned').length, 5,
+    '有底图时节点按能力折叠（run-tests 两张卡 → 一个节点）—— 这正是按节点数会少算的现场');
+  const cards = cardPhases(sandbox, trace.body.tasks);
+  const open = cards.filter((p) => !TERMINAL_PHASES.includes(p)).length;
+  assert.equal(cards.length, 7, 'fixture：7 张任务卡');
+  assert.equal(open, 3, 'fixture：tsk_mock_5/6/7 还没结束');
+  assert.equal(spec.beats.length, cards.length, '一拍一张卡');
+  assert.deepEqual(spec.beats.map((b) => b.kind).sort(), ['end', 'end', 'end', 'failed', 'pipe', 'pipe', 'running'],
+    '拍的 kind 走 kindForStatus，不是节点的 worst()');
+  const { tally, meta, done } = silkTextLayer().text(spec.beats, spec.beats.length * 0.5);
+  assert.deepEqual([tally.tasks, tally.closed, tally.failed, tally.pending], [7, 4, 1, 3]);
+  assert.equal(meta, cards.length + ' 个任务 · 回放 3.5s · 1 个失败', '条前缀的任务数与「回放 3.5s」同源（7 拍 × 0.5s）');
+  assert.equal(done, '回放结束 · ' + (cards.length - open) + '/' + cards.length + ' 个任务已结束 · 1 个失败',
+    'HUD 完成比 = 页面上真实未结束的卡数（4/7），不是图节点数（4/5）');
+});
+
+test('#579 同一能力两拍（一失败一未完成）不折叠：条与 HUD 都按 2 张卡说话', () => {
+  const { sandbox } = loadMock({ graphs: true });
+  const task = (name, phase) => ({
+    metadata: { name },
+    spec: { traceUID: 'trace_dup_cap', parentTaskId: null, capability: { name: 'r', version: 1 }, params: {} },
+    status: { phase, attempt: 1, maxAttempts: 1 },
+  });
+  const host = sandbox.document.createElement('div');
+  sandbox.AnotifyGraphs.taskChain(host, {
+    tasks: [task('tsk_dup_1', 'failed'), task('tsk_dup_2', 'pending')],
+    baseGraph: { nodes: [{ id: 'r', label: 'r', kind: 'pipe' }], edges: [] },
+    sourceLabel: 'hook',
+    t: (k, d) => d || k,
+    animate: false,
+  });
+  const spec = host._mountSpec;
+  assert.equal(spec.nodes.filter((n) => n.id === 'r').length, 1, '染色仍按节点：一个能力一个点');
+  assert.equal(spec.nodes.find((n) => n.id === 'r').kind, 'failed', '节点状态仍取 worst()');
+  const { tally, meta, done } = silkTextLayer().text(spec.beats, spec.beats.length * 0.5);
+  assert.deepEqual([tally.tasks, tally.closed, tally.pending], [2, 1, 1]);
+  assert.equal(meta, '2 个任务 · 回放 1.0s · 1 个失败');
+  assert.equal(done, '回放结束 · 1/2 个任务已结束 · 1 个失败', '分母 2、分子 1 —— 还有一张卡在 pending');
+});
+
+test('#579 六态分档走 kindForStatus：waiting_* 算未完成，取消/放弃算失败', () => {
+  const { sandbox } = loadMock({ graphs: true });
+  const phases = ['succeeded', 'failed', 'cancelled', 'abandoned', 'running', 'waiting_for_slot'];
+  const tasks = phases.map((phase, i) => ({
+    metadata: { name: 'tsk_phase_' + i },
+    spec: { traceUID: 'trace_phases', parentTaskId: null, capability: { name: 'cap' + i, version: 1 }, params: {} },
+    status: { phase, attempt: 1, maxAttempts: 1 },
+  }));
+  const host = sandbox.document.createElement('div');
+  sandbox.AnotifyGraphs.taskChain(host, { tasks, t: (k, d) => d || k, animate: false });
+  const spec = host._mountSpec;
+  assert.deepEqual(spec.beats.map((b) => b.kind), ['end', 'failed', 'failed', 'failed', 'running', 'pipe'],
+    '六态 → 三档视觉分组（succeeded=end；failed/cancelled/abandoned=failed；其余未结束）');
+  const { tally, meta, done } = silkTextLayer().text(spec.beats, spec.beats.length * 0.5);
+  assert.deepEqual([tally.tasks, tally.closed, tally.failed, tally.pending, tally.state], [6, 4, 3, 2, 'failed']);
+  assert.equal(meta, '6 个任务 · 回放 3.0s · 3 个失败');
+  assert.equal(done, '回放结束 · 4/6 个任务已结束 · 3 个失败');
+});
+
+test('#579 silk outcome keeps pending/running out of "all succeeded" and wires texts/lamps/done/replay', () => {
+  const { source, ctx, tt, text } = silkTextLayer();
+  const beats = (...kinds) => kinds.map((kind, i) => ({ cap: 'b' + i, from: '', port: '', kind }));
+  const outcomeOf = (preview, prefix, ...kinds) => {
+    const o = ctx.silkOutcome(preview, ctx.silkTally(beats(...kinds)), tt, prefix);
+    return { ...o, reset: [...o.reset] };
+  };
+  assert.deepEqual(outcomeOf(false, '回放 0.5s', 'trigger', 'pipe'), {
+    meta: '回放 0.5s · 1 个未完成', cls: 'is-warn', done: '回放结束 · 0/1 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(outcomeOf(false, '回放 0.5s', 'end', 'running'), {
+    meta: '回放 0.5s · 1 个未完成', cls: 'is-warn', done: '回放结束 · 1/2 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(outcomeOf(false, '回放 0.5s', 'trigger', 'end', 'end'), {
+    meta: '回放 0.5s · 全部成功', cls: '', done: '回放结束 · 2/2 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(outcomeOf(false, '回放 0.5s', 'end', 'failed'), {
+    meta: '回放 0.5s · 1 个失败', cls: 'is-fail', done: '回放结束 · 2/2 个任务已结束 · 1 个失败', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(outcomeOf(false, '回放 0.5s', 'trigger', 'end', 'pruned', 'pruned'), {
+    meta: '回放 0.5s · 全部成功', cls: '', done: '回放结束 · 1/1 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(outcomeOf(true, '预览', 'pipe', 'end'), {
+    meta: '预览 · 预览完成', cls: '', done: '预览完成', reset: ['is-fail', 'is-warn'],
+  });
+  const none = text([], 0.5);
+  assert.deepEqual([none.meta, none.done, none.cls, none.reset], ['0 个任务 · 回放 0.5s', '回放结束', '', ['is-fail', 'is-warn']]);
+  assert.deepEqual([none.tally.tasks, none.tally.state], [0, 'ok']);
+  const t = ctx.silkTally(beats('trigger', 'end', 'pipe', 'failed', 'pruned'));
+  assert.deepEqual([t.closed, t.tasks, t.pending, t.state], [2, 3, 1, 'failed']);
+  assert.deepEqual(Object.keys({ ...t }).sort(), ['closed', 'ended', 'failed', 'pending', 'state', 'tasks']);
+  const withPrefix = (...kinds) => {
+    const tally = ctx.silkTally(beats(...kinds));
+    const meta = ctx.silkRunMeta(tally, tt, 2);
+    const o = ctx.silkOutcome(false, tally, tt, meta);
+    return { meta: o.meta, done: o.done, cls: o.cls, reset: [...o.reset] };
+  };
+  assert.deepEqual(withPrefix('trigger', 'end', 'end', 'end'), {
+    meta: '3 个任务 · 回放 2.0s · 全部成功', cls: '', done: '回放结束 · 3/3 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(withPrefix('trigger', 'end', 'pipe', 'pruned'), {
+    meta: '2 个任务 · 回放 2.0s · 1 个未完成', cls: 'is-warn', done: '回放结束 · 1/2 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(withPrefix('trigger', 'pruned'), {
+    meta: '0 个任务 · 回放 2.0s', cls: '', done: '回放结束', reset: ['is-fail', 'is-warn'],
+  });
+
+  const settleStart = source.indexOf('\t\tconst barMetaFinal = outcome.meta;');
+  const settleEnd = source.indexOf('\t\tconst barSpacer =', settleStart);
+  assert.ok(settleStart > 0 && settleEnd > settleStart, 'settleBar slice exists');
+  const settleCase = (...kinds) => {
+    const added = [];
+    const meta = { textContent: 'prefix' };
+    const c = vm.createContext({
+      outcome: ctx.silkOutcome(false, ctx.silkTally(beats(...kinds)), tt, 'prefix'),
+      barMeta: meta,
+      barDot: { classList: { add: (cls) => added.push(cls) } },
+      barMetaPrefix: 'prefix',
+    });
+    vm.runInContext(source.slice(settleStart, settleEnd) + '\n globalThis.settleBar = settleBar;', c);
+    c.settleBar(); c.settleBar();
+    return { text: meta.textContent, added };
+  };
+  assert.deepEqual(settleCase('trigger', 'pipe'), { text: 'prefix · 1 个未完成', added: ['is-warn'] });
+  assert.deepEqual(settleCase('trigger', 'end'), { text: 'prefix · 全部成功', added: [] });
+  assert.deepEqual(settleCase('end', 'failed'), { text: 'prefix · 1 个失败', added: ['is-fail'] });
+
+  const doneStart = source.indexOf('\t\tconst doneLabel = () =>');
+  const doneEnd = source.indexOf('\n\t\tsetProgress(0);', doneStart);
+  assert.ok(doneStart > 0 && doneEnd > doneStart, 'doneLabel slice exists');
+  const doneLabelOf = (preview, ...kinds) => {
+    const c = vm.createContext({ outcome: ctx.silkOutcome(preview, ctx.silkTally(beats(...kinds)), tt, 'prefix') });
+    vm.runInContext(source.slice(doneStart, doneEnd).trimEnd() + '\n globalThis.doneLabel = doneLabel;', c);
+    return c.doneLabel();
+  };
+  assert.equal(doneLabelOf(false, 'trigger', 'pipe'), '回放结束 · 0/1 个任务已结束');
+  assert.equal(doneLabelOf(false, 'trigger', 'pruned'), '回放结束');
+  assert.equal(doneLabelOf(true, 'pipe'), '预览完成');
+
+  const replayStart = source.indexOf('\t\t\tif (barSettled) {');
+  const replayClose = source.indexOf('\n\t\t\t}', replayStart);
+  const replayEnd = replayClose + '\n\t\t\t}'.length;
+  assert.ok(replayStart > 0 && replayClose > replayStart, 'replay branch slice exists');
+  const replaySlice = source.slice(replayStart, replayEnd);
+  const replayCase = (settled) => {
+    const classes = new Set(['is-fail', 'is-warn']);
+    const meta = { textContent: 'old conclusion' };
+    const c = vm.createContext({
+      barSettled: settled,
+      barMeta: meta,
+      barDot: { classList: { remove: (...cs) => cs.forEach((cls) => classes.delete(cls)) } },
+      barMetaPrefix: 'running',
+      outcome: ctx.silkOutcome(false, ctx.silkTally(beats('trigger', 'pipe')), tt, 'running'),
+    });
+    vm.runInContext(replaySlice, c);
+    return { text: meta.textContent, classes: [...classes] };
+  };
+  assert.deepEqual(replayCase(false), { text: 'old conclusion', classes: ['is-fail', 'is-warn'] });
+  assert.deepEqual(replayCase(true), { text: 'running', classes: [] });
+});
+
 test('G1 M3 condition provenance masks a private versioned-next derived name without masking equal public next or unrelated conditions', async () => {
   const { req } = g1Mock();
   const files = playbookFiles({ edit: d => {
@@ -6103,7 +6466,7 @@ test('E1b all 53 ACTUAL frontend registered IDs exactly once: UNIT records, not 
 });
 
 // S1: execute the actual mount, including delayed auth/me, not a source-order regex.
-test('S1 sidebar DOM mount keeps primary nav before the same role-gated admin section', async () => {
+test('S1 sidebar DOM mount keeps primary nav before the same role-gated admin section in one scroll container', async () => {
   for (const role of ['admin', 'member', 'guest']) {
     let resolveMe;
     const me = new Promise(resolve => { resolveMe = resolve; });
@@ -6143,18 +6506,22 @@ test('S1 sidebar DOM mount keeps primary nav before the same role-gated admin se
       const section = ids.get('admin-nav-section'), sidebar = ids.get('sidebar');
       assert.ok(sidebar && section, 'actual mount must create both nodes');
       const column = sidebar.children[0];
-      const nav = column.children.find(n => n.tagName === 'NAV');
+      const scroll = column.children[2];
+      assert.ok(scroll && String(scroll.className).includes('app-nav-scroll'), 'existing sidebar has one nav scroll container');
+      const nav = scroll.children.find(n => n.tagName === 'NAV');
       assert.ok(nav, 'actual primary nav exists');
       assert.equal(column.children[1], ids.get('scope-slot'));
-      assert.ok(column.children[2] === nav, 'primary nav precedes late privileged section');
-      assert.equal(column.children[3], section, 'existing admin section stays before footer');
-      assert.ok(column.children[4].className.includes('app-sidebar-foot'));
+      assert.equal(scroll.children[0], nav, 'primary nav precedes late privileged section');
+      assert.equal(scroll.children[1], section, 'existing admin section stays in the same scroll container');
+      assert.ok(column.children[3].className.includes('app-sidebar-foot'), 'footer stays outside the scroll container');
+      assert.equal(column.children.length, 4, 'brand + scope + scroll container + footer, nothing else');
       assert.equal(section.classList.contains('hidden'), true, 'no privileged entry before identity');
       resolveMe(role === 'guest' ? jsonResponse({ error: 'unauthorized' }, 401)
         : jsonResponse({ id: role, username: role, role }));
       for (let i = 0; i < 8; i++) await new Promise(setImmediate);
       assert.equal(ids.get('admin-nav-section'), section, 'auth retains the same section');
-      assert.equal(column.children[2], nav, 'auth retains the same primary nav');
+      assert.equal(scroll.children[0], nav, 'auth retains the same primary nav');
+      assert.equal(scroll.children[1], section, 'auth keeps the admin section in that same scroll container');
       const links = section.children.filter(n => n.tagName === 'A');
       assert.equal(section.classList.contains('hidden'), role !== 'admin');
       assert.equal(links.length, role === 'admin' ? 1 : 0);

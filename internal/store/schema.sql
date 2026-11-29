@@ -818,3 +818,37 @@ CREATE INDEX IF NOT EXISTS idx_playbook_install_audit_release
 -- +migration 12 task_retention_index
 CREATE INDEX IF NOT EXISTS idx_tasks_retain_from
     ON tasks(COALESCE(result_accepted_at, CASE WHEN reported=0 THEN finished_at END));
+
+-- +migration 13 capability_ref_indexes
+-- #628：tombstone 回收判据与外键 RESTRICT 检查的三个引用列；计划断言见 retention_purge_index_test.go。
+-- 不做部分索引：外键检查那条语句没有谓词，部分索引用不上。
+CREATE INDEX IF NOT EXISTS idx_tasks_capability_id ON tasks(capability_id);
+CREATE INDEX IF NOT EXISTS idx_task_attempts_capability ON task_attempts(capability_id);
+CREATE INDEX IF NOT EXISTS idx_task_artifact_manifests_capability
+    ON task_artifact_manifests(capability_id);
+-- 产物对象行两段扫描各配一个部分索引：到期扫描（purged_at IS NULL，按 created_at,id 取前 N）
+-- 与回收扫描（purged_at 非空）都以索引前缀为工作集；uploads 的 NOT EXISTS 复核靠 object_id 索引。
+-- +migration 14 artifact_object_reclaim
+-- 对象行两段扫描（到期 / 回收）各配一个部分索引：代价跟工作集走，不跟历史上传总数走（到期扫描的过滤与排序都落在索引上）。
+CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_live
+    ON task_artifact_objects(created_at, id) WHERE purged_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_purged
+    ON task_artifact_objects(purged_at, id) WHERE purged_at IS NOT NULL;
+-- 两个扫描的 NOT EXISTS 都按 object_id 复核 uploads；没有它每行一次全表扫。
+CREATE INDEX IF NOT EXISTS idx_task_artifact_uploads_object
+    ON task_artifact_uploads(object_id);
+
+-- +migration 15 artifact_upload_task_index
+-- 到期扫描里还有一个按 task 的 EXISTS（u.task_id=t.id）：没有它同样是每行一次 uploads 全表扫（顺带覆盖 tasks 级联删除的子表查找）。
+CREATE INDEX IF NOT EXISTS idx_task_artifact_uploads_task
+    ON task_artifact_uploads(task_id);
+
+-- +migration 16 dispatch_stale_rejects
+-- #739：连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable。
+ALTER TABLE tasks ADD COLUMN dispatch_stale_rejects INTEGER NOT NULL DEFAULT 0;
+
+-- +migration 17 node_auth_backfill
+INSERT INTO node_configs (node_id, namespaces, updated_at)
+SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
+  FROM nodes n
+ WHERE NOT EXISTS (SELECT 1 FROM node_configs c WHERE c.node_id = n.id);

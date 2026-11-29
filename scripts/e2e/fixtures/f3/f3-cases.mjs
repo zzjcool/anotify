@@ -28,13 +28,13 @@ const add=(id,run,options={})=>definitions.push({id,run,options});
  * error，driver 一律当 fatal。用例必须自己声明 {status, path[, exact/pathSuffix], note}，
  * 只放行「这个状态 + 这个请求」；没声明的 4xx/5xx 仍然红。
  * 五类已知的预期拒绝：
- *   · no_local_archive —— 任务没有本地日志归档时 GET …/logs 是 410；
+ *   · no_local_archive —— **跑过**的任务档案不在（被 GC / 在别的机器上）时 GET …/logs 是 410；
  *   · slug_taken —— playbook 的 slug 已被占用（POST 409）；
  *   · resource_version_conflict —— CAS 旧 rv（409，PATCH/PUT/DELETE 都会出现）；
  *   · values_missing —— render 缺 values（400）；
  *   · version_content_immutable —— install 的版本内容不可变（400）；
  *   · immutable_field —— PATCH 改不可变字段（400）。 */
-const LOGS_410=[{status:410,path:'/v1/namespaces/',pathSuffix:'/logs',note:'no_local_archive：任务没有本地日志归档时 GET …/logs 是 410，页面按“无归档”显示'}];
+const LOGS_410=[{status:410,path:'/v1/namespaces/',pathSuffix:'/logs',note:'no_local_archive：跑过的任务档案不在（保留期 GC / 别的机器）时 GET …/logs 是 410，页面按“档案不可用”显示'}];
 add('scope-bootstrap',bootstrap,{scope:''});
 // capability-actions 故意触发三类真实拒绝（每条都断言页面把原因显示出来）：
 //   · CAS 409（用例 3 并发写后旧 rv 保存 / 用例 8 并发写后删旧 rv）—— PATCH、DELETE 各一次；
@@ -92,15 +92,13 @@ add('capability-save-causes',capabilitySaveCauses,{lang:'zh-CN',expectHttpStatus
 add('editor-dirty-guard',editorDirtyGuard,{lang:'zh-CN'});
 add('source-poll-edit-unreadable',sourcePollEditUnreadable,{lang:'zh-CN'});
 add('observe-index-all',overviewAll);
-// observe-errors：pending 任务没有日志档案（410 no_local_archive）；并发取消之后再放弃
-// 必须 409（task_not_running）——两条都是用例要的拒绝路径。
-add('observe-errors',d=>observability(d,'errors'),{expectHttpStatus:[LOGS_410[0],
+// observe-errors：pending 任务**不请求** /logs（#586）；并发取消之后再放弃必须 409（task_not_running）。
+add('observe-errors',d=>observability(d,'errors'),{expectHttpStatus:[
   {status:409,path:'/v1/namespaces/default/tasks/',pathSuffix:'/abandon',note:'task_not_running：并发取消之后放弃必须 409，页面显示原因且不做乐观终态'},
 ]});
-// observe-message 故意走两条「预期内的 410」：未 grant 的任务没有日志档案
-// （no_local_archive），以及产物副本被保留期清掉后的下载（artifact_expired）。
-add('observe-message',d=>observability(d,'message'),{expectHttpStatus:[
-  {status:410,path:'/v1/namespaces/',pathSuffix:'/logs',note:'no_local_archive：未 grant/无档案的任务取日志必须 410，页面按“无档案”显示'},
+// observe-message 故意走两条「预期内的 410」，两条都落在**跑过**的任务上：过期任务的日志档案被
+// 保留期带走（no_local_archive），以及它的产物副本同样被清掉（artifact_expired）。
+add('observe-message',d=>observability(d,'message'),{expectHttpStatus:[LOGS_410[0],
   {status:410,path:'/v1/namespaces/default/tasks/',note:'artifact_expired：产物副本被保留期清掉后下载必须 410（元数据仍在）'},
 ]});
 // upload-edit / delete / errors 需要声明预期 4xx（见下面单独的 add），不能在这里重复注册。
@@ -384,14 +382,14 @@ for(const lang of LANGS)add('pages-21-'+lang,async d=>{
     }
   }
   assert.deepEqual(d.report.errors,[],'All 21 pages must pass; failed pages never suppress later page assertions');
-},{lang,expectHttpStatus:LOGS_410});
+},{lang});
 for(const file of ['capabilities','sources','nodes','message'])add('views-'+file,async d=>{
-  // message 视图会读任务日志：真服务对没有本地归档的任务回 410（no_local_archive）。
+  // message 视图的日志区只对**跑过**的任务请求 /logs；这个 fixture 任务是 pending，页面直接说“还没开始执行”。
   for(const size of [{name:'desktop',width:1440,height:900},{name:'mobile',width:390,height:844}])for(const theme of ['dark','light']){
     await d.page.setViewportSize(size);await d.goto(file,queryFor(file,d));await d.page.evaluate(t=>Anotify.theme.set(t),theme);
     await d.page.locator(pageAnchors[file]).first().waitFor();await d.clean(file+' '+size.name+' '+theme);await d.shot(size.name+'-'+theme);
   }
-},{expectHttpStatus:file==='message'?LOGS_410:[]});
+});
 /* node-deployments：节点页「已部署能力的实际状态」读 `GET /v1/namespaces/{ns}/deployments`。
    契约（resource.yaml · DeploymentList）是**裸 `{deployments:[…]}`**，不是 `*List` 信封；
    行身份是 `nodeId`（不是节点名），过滤参数也是 nodeId。页面对照 mock 旧信封写了
@@ -455,7 +453,7 @@ add('graph-prod-node-click',async d=>{
   await d.page.waitForFunction(id=>__f3Calls.some(c=>c.url==='/v1/namespaces/prod/tasks/'+id&&c.result?.metadata?.name===id),id);
   assert.equal(await d.page.locator('#msg-sub').innerText(),'prod · '+id);
   d.check('F3-GRAPH real physical node click -> exact original-namespace Task GET and displayed Task.name');
-},{expectHttpStatus:LOGS_410});
+});
 export const CASES=Object.freeze(definitions);
 export async function runCase(id){
   const item=CASES.find(c=>c.id===id);assert.ok(item,'Unknown registered F3 case: '+id);

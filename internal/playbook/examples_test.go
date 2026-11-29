@@ -126,3 +126,158 @@ func TestExamplePackagesRender(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueFixAgentArgsDisableExtensionDiscovery(t *testing.T) {
+	dir := "../../examples/playbooks/issue-fix"
+	files := map[string]string{}
+	_ = filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return err
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	res, err := Render(pkg, map[string]any{"project": "anotify", "repo": "zzjcool/anotify"})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if got, _ := res.Values["agentArgs"].(string); !strings.Contains(got, "--no-extensions") {
+		t.Fatalf("values.agentArgs 默认值是 %q，没关扩展发现：链上 agent 会继承用户装的全局扩展，"+
+			"一次 newSession 就能把整跳拖成 script_failed（#752 / #597）", got)
+	}
+	for _, c := range res.Capabilities {
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, "${AGENT_ARGS") {
+			continue
+		}
+		if v := c.Spec.Run.Env["AGENT_ARGS"].Value; !strings.Contains(v, "--no-extensions") {
+			t.Fatalf("%s 的 run.env.AGENT_ARGS 是 %q，没关扩展发现（#752）", c.Metadata.Name, v)
+		}
+		if !strings.Contains(body, "${AGENT_ARGS:--p --no-extensions --mode json}") {
+			t.Fatalf("%s 的脚本兜底值没关扩展发现：AGENT_ARGS 缺省时 agent 仍会加载全局扩展（#752）", c.Metadata.Name)
+		}
+	}
+}
+
+func TestRecordPinsReviewMarkerOnPullRequest(t *testing.T) {
+	dir := "../../examples/playbooks/issue-fix"
+	raw, err := os.ReadFile(filepath.Join(dir, "values.demo.json"))
+	if err != nil {
+		t.Fatalf("读 values.demo.json: %v", err)
+	}
+	var values map[string]any
+	if err := json.Unmarshal(raw, &values); err != nil {
+		t.Fatalf("values.demo.json: %v", err)
+	}
+	files := map[string]string{}
+	_ = filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return err
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	res, err := Render(pkg, values)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	var script string
+	for _, c := range res.Capabilities {
+		if strings.HasSuffix(c.Metadata.Name, "-record") {
+			script = c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		}
+	}
+	if script == "" {
+		t.Fatal("渲染后找不到 record 能力")
+	}
+	for _, want := range []string{"anotify:review-approved", "anotify:review-rejected", "gh pr comment"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("record 渲染后必须含 %q（合并闸靠它判断 review 结论）：\n%s", want, script)
+		}
+	}
+}
+
+// #772 review：只改脚本兜底等于没改 —— install 先按 schema default 落成 values.agentArgs，
+// 再内插进 run.env.AGENT_ARGS，兜底走不到。这里只给必填的 project/repo 渲染，复现装包路径。
+func TestIssueFixAgentArgsDefaultStreamsJSON(t *testing.T) {
+	const dir = "../../examples/playbooks/issue-fix"
+	files := map[string]string{}
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return nil
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("读 %s: %v", dir, err)
+	}
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	res, err := Render(pkg, map[string]any{"project": "demo", "repo": "zzjcool/anotify"})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	const want = "-p --no-extensions --mode json"
+	if got, _ := res.Values["agentArgs"].(string); got != want {
+		t.Fatalf("values.agentArgs 的有效默认值 = %q，期望 %q：schema default 会内插进 "+
+			"run.env.AGENT_ARGS，脚本里的 ${AGENT_ARGS:-…} 兜底永远走不到（#772）", got, want)
+	}
+	if len(res.Capabilities) == 0 {
+		t.Fatal("渲染后没有能力")
+	}
+	for _, c := range res.Capabilities {
+		env, ok := c.Spec.Run.Env["AGENT_ARGS"]
+		if !ok {
+			continue // record 不跑 agent
+		}
+		if env.Value != want {
+			t.Fatalf("%s 的 run.env.AGENT_ARGS = %q，与 schema 默认值 %q 不一致",
+				c.Metadata.Name, env.Value, want)
+		}
+		if body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]; !strings.Contains(body, "agent_args=${AGENT_ARGS:-"+want+"}") {
+			t.Fatalf("%s 的脚本兜底与 schema 默认值 %q 不一致：直接跑脚本的人会拿到另一个参数",
+				c.Metadata.Name, want)
+		}
+	}
+}

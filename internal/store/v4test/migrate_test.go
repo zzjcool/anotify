@@ -1,6 +1,7 @@
 package v4test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,10 +11,7 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// 迁移机制的外部验收（v4：baseline + 按编号追加的增量块 + 旧库拒绝）。
-//
-// 白盒部分（parseMigrations 的编号校验、注入坏迁移后的回滚）需要包内访问，在 G1-6 内部测试迁移时补；
-// 这里用**公开面**验收用户真正会遇到的三件事：新建库版本正确、重开幂等、旧库被明确拒绝且数据不被删。
+// 迁移机制的外部验收（v4：baseline + 按编号追加的增量块 + 旧库拒绝）；白盒部分在包内测试补。
 
 // TestMigrationSchemaVersion 新建库应用 baseline + 全部增量块，每块记一行账。
 func TestMigrationSchemaVersion(t *testing.T) {
@@ -22,22 +20,22 @@ func TestMigrationSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema version: %v", err)
 	}
-	if v != 12 {
-		t.Fatalf("v4 库版本 = %d, want 12", v)
+	if v != 17 {
+		t.Fatalf("v4 库版本 = %d, want 17", v)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 12 {
-		t.Fatalf("schema_version 行数 = %d, want 12（每块只记账一次）", n)
+	if n != 17 {
+		t.Fatalf("schema_version 行数 = %d, want 17（每块只记账一次）", n)
 	}
 	var version int
 	if err := db.QueryRow(`SELECT max(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("read version: %v", err)
 	}
-	if version != 12 {
-		t.Fatalf("记账最高版本 = %d, want 12", version)
+	if version != 17 {
+		t.Fatalf("记账最高版本 = %d, want 17", version)
 	}
 }
 
@@ -71,8 +69,8 @@ func TestMigrationIdempotent(t *testing.T) {
 	if err := db2.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count after reopen: %v", err)
 	}
-	if n != 12 {
-		t.Fatalf("重开后 schema_version 行数 = %d, want 12（每块一行，不重复记账）", n)
+	if n != 17 {
+		t.Fatalf("重开后 schema_version 行数 = %d, want 17（每块一行，不重复记账）", n)
 	}
 	if after := snapshotDatabase(t, path); after != snapshot {
 		t.Fatalf("重开改变了行值/DDL/marker:\n before %s\n after %s", snapshot, after)
@@ -204,5 +202,108 @@ func TestSchemaSQLStaticDiscipline(t *testing.T) {
 	}
 	if !strings.Contains(string(src), "-- +migration 1 baseline") {
 		t.Error("schema.sql 缺 `-- +migration 1 baseline` 分块头")
+	}
+}
+
+// TestMigration13IndexesReachLibraryRecordedAt12 #628：记着 1..12 的库重开后拿到块 13 的三条索引。
+func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
+	indexes := []string{
+		"idx_tasks_capability_id",
+		"idx_task_attempts_capability",
+		"idx_task_artifact_manifests_capability",
+	}
+	hasIndex := func(db *store.DB, name string) bool {
+		var n int
+		if err := db.QueryRow(
+			`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, name).Scan(&n); err != nil {
+			t.Fatalf("查索引 %s: %v", name, err)
+		}
+		return n > 0
+	}
+
+	db, path := openTestDBWithPath(t)
+	for _, idx := range indexes {
+		if !hasIndex(db, idx) {
+			t.Fatalf("新库缺 %s（块 13 没建出来）", idx)
+		}
+	}
+	// 退回「只应用了 1..12」的存量库：块 13 的产物就是这三条索引。
+	for _, idx := range indexes {
+		if _, err := db.Exec(`DROP INDEX ` + idx); err != nil {
+			t.Fatalf("drop %s: %v", idx, err)
+		}
+	}
+	for _, idx := range []string{
+		"idx_task_artifact_objects_live", "idx_task_artifact_objects_purged",
+		"idx_task_artifact_uploads_object", "idx_task_artifact_uploads_task",
+	} {
+		if _, err := db.Exec(`DROP INDEX ` + idx); err != nil {
+			t.Fatalf("drop %s: %v", idx, err)
+		}
+	}
+	if _, err := db.Exec(`ALTER TABLE tasks DROP COLUMN dispatch_stale_rejects`); err != nil {
+		t.Fatalf("drop column dispatch_stale_rejects: %v", err)
+	}
+	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 13`); err != nil {
+		t.Fatalf("delete ledger 13..16: %v", err)
+	}
+	if v, err := db.SchemaVersion(); err != nil || v != 12 {
+		t.Fatalf("退回后的版本 = %d, %v; want 12", v, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	db2, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("reopen 1..12 库: %v", err)
+	}
+	defer func() { _ = db2.Close() }()
+	if v, err := db2.SchemaVersion(); err != nil || v != 17 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 17", v, err)
+	}
+	for _, idx := range indexes {
+		if !hasIndex(db2, idx) {
+			t.Errorf("存量库重开后缺 %s（索引只在 baseline 里，没进增量块？）", idx)
+		}
+	}
+}
+func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
+	db, path := openTestDBWithPath(t)
+	legacy := newClusterNode(t, db, "legacy-node")
+	tight := newClusterNode(t, db, "tight-node")
+	putNodeCfg(t, db, tight.ID, []string{"team-a"}, nil, nil)
+
+	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 17`); err != nil {
+		t.Fatalf("rollback ledger: %v", err)
+	}
+	if v, err := db.SchemaVersion(); err != nil || v != 16 {
+		t.Fatalf("退回后的版本 = %d, %v; want 16", v, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	db2, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("reopen 1..16 库: %v", err)
+	}
+	defer func() { _ = db2.Close() }()
+	if v, err := db2.SchemaVersion(); err != nil || v != 17 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 17", v, err)
+	}
+	backfilled, err := db2.GetNodeConfig(context.Background(), legacy.ID)
+	if err != nil {
+		t.Fatalf("get legacy node config: %v", err)
+	}
+	if !sameStrings(backfilled.Namespaces, []string{"*"}) {
+		t.Fatalf("存量节点的回填授权 = %v, want [*]（升级不改变已在线节点的行为）", backfilled.Namespaces)
+	}
+	tightened, err := db2.GetNodeConfig(context.Background(), tight.ID)
+	if err != nil {
+		t.Fatalf("get tight node config: %v", err)
+	}
+	if !sameStrings(tightened.Namespaces, []string{"team-a"}) {
+		t.Fatalf("已有配置被回填覆盖: %v, want [team-a]", tightened.Namespaces)
 	}
 }
