@@ -172,11 +172,15 @@ type budgetExclusion struct {
 // budgetBusyOn 是三层执行预算**唯一**的占用口径（授权与选点共用）：未回收的真实执行（已终态任务不算 #660）+ 未过窗口、任务未终态的真实 busy 预约（#739）；纯中枢侧 assignment 只进选点的软占用层。
 func budgetBusyOn(ctx context.Context, ex queryExec, nodeID, namespaceID, capability string,
 	excl *budgetExclusion, want budgetLayers, now int64) (budgetUsage, error) {
-	// 未回收执行：每行 attempt 都仍可能占着物理槽；**已终态的任务不算**（#660）。
+	// 未回收执行：按**物理槽**去重计占用（同槽多行 = 一条执行，不是多格）；已终态的任务不算（#660 #798）。
 	termIn, termArgs := terminalPhaseIn()
 	countUnreaped := func(where string, args ...any) (int, error) {
 		var n int
-		q := `SELECT COUNT(*) FROM task_attempts a JOIN tasks t ON t.id = a.task_id
+		q := `SELECT COUNT(DISTINCT CASE
+		               WHEN a.instance_id <> '' THEN a.instance_id
+		               WHEN a.slot >= 0 THEN 'slot:' || a.slot
+		               ELSE 'attempt:' || a.task_id || ':' || a.attempt END)
+		        FROM task_attempts a JOIN tasks t ON t.id = a.task_id
 		       WHERE a.node_id = ? AND a.reaped_at IS NULL AND t.phase NOT IN (` + termIn + `)` + where
 		base := append([]any{nodeID}, termArgs...)
 		if err := ex.queryRowContext(ctx, q, append(base, args...)...).Scan(&n); err != nil {
@@ -385,6 +389,16 @@ func (m *DispatchBudgetMemo) realOn(ctx context.Context, ex queryExec, nodeID, n
 	}
 	m.real[key] = used
 	return used, nil
+}
+
+// InvalidateNode 丢掉某台节点的 real 占用缓存：本轮向它派出一单之后，它随时可能把这一单
+// 落成真实的未回收执行（accept → grant），继续用旧计数就是向已满节点超发候选（#798）。
+func (m *DispatchBudgetMemo) InvalidateNode(nodeID string) {
+	for key := range m.real {
+		if key.nodeID == nodeID {
+			delete(m.real, key)
+		}
+	}
 }
 
 // DispatchBudgetsMemoized 同 DispatchBudgets，但共享 memo（nil = 不共享）。
@@ -653,6 +667,11 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		}
 		return "", "", "", 0, 0, fmt.Errorf("%w: 节点 %s 的机器配置尚未 apply（revision %d, applied %d, hash %q != %q）",
 			ErrConfigNotApplied, auth.NodeID, snap.revision, snap.appliedRevision, snap.appliedHash, snap.hash)
+	}
+
+	// 节点 accept 这一格本身就是「旧一代不在这格上」的事实（#798），先收敛再算预算。
+	if rerr := replaceSupersededSlotOn(ctx, ex, auth.NodeID, slot, taskID, nextAttempt, now); rerr != nil {
+		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, rerr)
 	}
 
 	// ⑤ 三层执行预算（同事务内统计 + 拒绝；缩小预算不假释放存量 busy）。

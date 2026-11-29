@@ -42,17 +42,32 @@ func TestConvergeTerminalLedgersReleasesTerminalSlots(t *testing.T) {
 				t.Fatalf("grant 之后应恰好占 1 个槽，得到 %d", busy)
 			}
 			now := Now()
+			finishedAt := now - tc.cancelAgeSec
 			var cancelAt any
 			if tc.cancelAgeSec > 0 {
-				cancelAt = now - tc.cancelAgeSec
+				cancelAt = finishedAt
 			}
 			if _, err := db.Exec( // 终态是事实，占槽是没收回去的旧绑定
 				`UPDATE tasks SET phase = ?, finished_at = ?, cancel_requested_at = ? WHERE id = ?`,
-				tc.phase, now, cancelAt, task.ID); err != nil {
+				tc.phase, finishedAt, cancelAt, task.ID); err != nil {
 				t.Fatalf("造终局仍占槽的行: %v", err)
 			}
 
-			first, err := db.ConvergeTerminalLedgers(ctx, now)
+			at := now
+			if tc.cancelAgeSec <= terminalSlotGrace {
+				held, herr := db.ConvergeTerminalLedgers(ctx, at)
+				if herr != nil {
+					t.Fatalf("宽限内收敛: %v", herr)
+				}
+				if held.AttemptsReaped != 0 || held.SlotsReleased != 0 {
+					t.Fatalf("终态行在宽限内不得被收敛（#798），得到 %+v", held)
+				}
+				if busy := v4BusySlots(t, db, node.ID); busy != 1 {
+					t.Fatalf("宽限内槽位必须原样留着，得到 busy=%d", busy)
+				}
+				at += terminalSlotGrace + 1
+			}
+			first, err := db.ConvergeTerminalLedgers(ctx, at)
 			if err != nil {
 				t.Fatalf("首次收敛: %v", err)
 			}
@@ -73,7 +88,7 @@ func TestConvergeTerminalLedgersReleasesTerminalSlots(t *testing.T) {
 				t.Fatalf("终态任务必须清槽账 busy_*（#682：否则这一格永久消失），仍有 %d 个槽被占", busy)
 			}
 
-			second, err := db.ConvergeTerminalLedgers(ctx, now+1)
+			second, err := db.ConvergeTerminalLedgers(ctx, at+1)
 			if err != nil {
 				t.Fatalf("二次收敛: %v", err)
 			}
@@ -172,7 +187,15 @@ func TestConvergeTerminalLedgersRecoversSlotLeakedByRetry(t *testing.T) {
 		t.Fatalf("重排不写 reaped（旧进程可能还在跑，等节点事实），此处应仍为 NULL：%+v", leaked)
 	}
 
-	got, err := db.ConvergeTerminalLedgers(ctx, Now())
+	if held, herr := db.ConvergeTerminalLedgers(ctx, Now()); herr != nil {
+		t.Fatalf("宽限内收敛: %v", herr)
+	} else if held.AttemptsReaped != 0 || held.SlotsReleased != 0 {
+		t.Fatalf("终态行在宽限内不得被收敛（#798），得到 %+v", held)
+	}
+	if busy := v4BusySlots(t, db, node.ID); busy != 1 {
+		t.Fatalf("宽限内旧 attempt 的槽必须继续压着，得到 busy=%d", busy)
+	}
+	got, err := db.ConvergeTerminalLedgers(ctx, Now()+terminalSlotGrace+1)
 	if err != nil {
 		t.Fatalf("收敛: %v", err)
 	}

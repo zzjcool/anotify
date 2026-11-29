@@ -515,6 +515,7 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 				continue
 			}
 			h.noteDispatched(task.ID, node.ID, proposal.AssignmentID, proposal.ProposedAttempt, now)
+			memo.InvalidateNode(node.ID)
 			dispatched++
 			break
 		}

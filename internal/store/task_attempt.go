@@ -35,6 +35,8 @@ const (
 	ReclaimReasonSweepConverge = "sweep_converge"
 	// ReclaimReasonLostExecution：节点明确申报空闲、中枢却还绑着这次执行（#675）。
 	ReclaimReasonLostExecution = "node_lost_execution"
+	// ReclaimReasonSlotAccept：节点在自己的槽账本里接受了这一格，旧一代不可能还在这一格上跑（#798）。
+	ReclaimReasonSlotAccept = "node_slot_accept"
 )
 
 // attempt 级诊断相位（**不是**任务状态机）：grant 时 running，结束/重排时落成对应值。

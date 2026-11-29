@@ -10,10 +10,15 @@ type LedgerConvergence struct {
 	SlotsReleased  int64 `json:"slotsReleased"`
 }
 
-// 取消在飞等 cancel.ack 的宽限（秒）：宽限内 ack 才是权威事实（#660），过宽限仍占槽 = ack 不会再来（#682）。
+// 终态任务等物理回收事实（cancel.ack / 节点 idle）的统一宽限（秒）：宽限才是权威事实（#660），过宽限仍占槽 = 事实不会再来（#682 #798）。
 const terminalSlotGrace int64 = 600
 
-// ConvergeTerminalLedgers 收敛终态任务遗留的两本账，幂等；判据/边界见 docs/reports/issue-682-terminal-ledger-converge.md。
+// ConvergeTerminalLedgers 收敛终态任务遗留的两本账，幂等。
+//
+// 宽限锚点按「中枢知道它终态了」的先后取 cancel_requested_at → finished_at → result_accepted_at（#798）：
+// 取消在飞要等 cancel.ack，没有取消请求的终态（max_attempts_exceeded / dispatch_unreachable / 节点直接
+// 报结果）同样要等物理回收证明——零宽限立刻补 reaped + 释槽，等于巡检替节点宣布它没做过的事。
+// 判据与逐条边界见 docs/reports/issue-798-slot-ledger-liveness.md、issue-682-terminal-ledger-converge.md。
 func (d *DB) ConvergeTerminalLedgers(ctx context.Context, now int64) (LedgerConvergence, error) {
 	var out LedgerConvergence
 	if now == 0 {
@@ -29,7 +34,7 @@ func (d *DB) ConvergeTerminalLedgers(ctx context.Context, now int64) (LedgerConv
 	phases, phaseArgs := terminalPhaseIn() // 终态只有一份事实（IsTerminalPhase）
 	stale := `SELECT id FROM tasks
 	            WHERE phase IN (` + phases + `)
-	              AND (cancel_requested_at IS NULL OR cancel_requested_at <= ?)`
+	              AND COALESCE(cancel_requested_at, finished_at, result_accepted_at, 0) <= ?`
 
 	reapArgs := append([]any{now, ReclaimReasonSweepConverge, now}, phaseArgs...)
 	reapArgs = append(reapArgs, now-terminalSlotGrace)
