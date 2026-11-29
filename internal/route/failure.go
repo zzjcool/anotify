@@ -63,11 +63,7 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 	if fallback == nil || !fallbackApplies(fallback, reason) {
 		return fact, nil
 	}
-	data, err := fallbackData(task.Params, fallback.Params, reason)
-	if err != nil {
-		return fact, err
-	}
-	plan, err := r.PlanFromEmit(ctx, task, fallback.To, data)
+	plan, err := r.fallbackPlan(ctx, task, fallback, reason)
 	if err != nil {
 		return fact, err
 	}
@@ -117,6 +113,35 @@ func (r *Router) failureFallback(ctx context.Context, task *store.Task) (*artifa
 }
 
 const FallbackReasonParam = "failure_reason"
+
+// fallbackPlan 解析兜底派发。目标参数契约可能拒收平台注入的失败码（additionalProperties:false
+// 且没声明这个键）：PrepareParams 对未声明键不是「丢掉」而是整条剪枝（params.go undeclaredKey
+// → param_type），无条件注入会把兜底本身剪掉 —— 那正是 #771 的症状。判据不另写一套：第一次
+// 计划若正好剪在 `params.failure_reason` 这一格，就撤掉平台码重算一次。
+func (r *Router) fallbackPlan(ctx context.Context, task *store.Task, fallback *artifact.Fallback, reason string) (*Plan, error) {
+	data, err := fallbackData(task.Params, fallback.Params, reason)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := r.PlanFromEmit(ctx, task, fallback.To, data)
+	if err != nil || reason == "" || !prunedOnReasonParam(plan) {
+		return plan, err
+	}
+	if data, err = fallbackData(task.Params, fallback.Params, ""); err != nil {
+		return nil, err
+	}
+	return r.PlanFromEmit(ctx, task, fallback.To, data)
+}
+
+// prunedOnReasonParam 判剪枝是否正好落在平台注入的那个键上（根级关键词剪枝的 Field 是 params）。
+func prunedOnReasonParam(plan *Plan) bool {
+	for _, prune := range plan.Pruned {
+		if prune.Field == "params."+FallbackReasonParam {
+			return true
+		}
+	}
+	return false
+}
 
 func fallbackData(parent json.RawMessage, declared map[string]any, reason string) (json.RawMessage, error) {
 	merged := map[string]any{}

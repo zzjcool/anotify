@@ -2677,7 +2677,10 @@ components:
           description: |
             **字面**参数（不接受 `$(…)` 模板）：与父任务 `params` 同名合并，这里优先。
             于是 `repo` / `issue` 这类上下文由父任务带过来，声明里只补「这一步是兜底」。
-            平台另行注入 `failure_reason`（真实失败码，优先级最高：同名声明会被它覆盖，病因不许由声明静态写死）；下游要在 `spec.params.properties` 里声明这个键才看得见它（未声明的键会被 `PrepareParams` 丢掉）。
+            平台另行注入 `failure_reason`（真实失败码，优先级最高：同名声明会被它覆盖，病因不许由声明静态写死）。
+            下游要在 `spec.params.properties` 里声明这个键才看得见它；没声明（或声明成不相容的类型、
+            `additionalProperties: false`）时平台**撤掉这个键**而不是让整条兜底被判成 `param_type` 剪掉——
+            拿不到病因可以退化，兜底本身不能不跑（否则 issue 上就又只剩一条观测行）。
             写入期还会检查下游 `params.required` 是否能被「父能力 params + 这里的字面值」满足。
     CapabilityConcurrency:
       type: object

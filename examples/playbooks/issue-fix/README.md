@@ -141,8 +141,9 @@ emit 到不存在的下游         → 包校验期就会红（渲染后查 unre
 
 兜底参数里，平台会注入 `failure_reason` = 真实失败码，优先级高于 `onFailure.params` 里
 的同名声明（病因不许由静态文案写死）。`record` 在 `spec.params.properties` 里声明了它，
-脚本按码分话术：`ANOTIFY_PARAM_FAILURE_REASON`。**没在目标能力 `params` 里声明的键会被
-`PrepareParams` 丢掉**，所以别的能力想读它就得自己声明。
+脚本按码分话术：`ANOTIFY_PARAM_FAILURE_REASON`。目标能力没在 `params.properties` 里声明
+这个键（或声明成不相容的类型）时，平台**撤掉它**而不是让 `additionalProperties: false`
+把整条兜底剪成一条 `param_type` 观测——拿不到病因可以退化，record 不能不跑。
 
 `node_lost` 没有生产者，已从失败码闭集里删掉（此前只活在文档里）。
 
