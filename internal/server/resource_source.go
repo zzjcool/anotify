@@ -370,9 +370,8 @@ func (a *sourceAPI) remove(w http.ResponseWriter, r *http.Request) {
 
 // ---------- 动作入口：fire / dry-run ----------
 
-// fire 处理 POST …/sources/{name}/fire：手动触发一次，返回与 /events、/hooks 同一份回执。
-//
-// 省略 payload → 用源 config.payload 打底（source.md §5.2）；不新增 manual 专属幂等键。
+// fire 处理 POST …/sources/{name}/fire：手动触发一次，返回与 /events、/hooks 同一份回执，
+// 并推进 status.lastFiredAt；省略 payload → 用源 config.payload 打底（source.md §5.2），不新增 manual 幂等键。
 func (a *sourceAPI) fire(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -723,9 +722,8 @@ type srcSpecView struct {
 }
 
 // srcStatusView 是 Source 的只读派生面（api-conventions §7.2）。
-//
-// cursor / lastPollAt / consecutiveFailures / skippedOverlaps 只有 kind=poll 会写（#532）：
-// 直接投 sources 行的落库事实。lastError 没有失败事实时仍是 null。
+// cursor / lastPollAt / consecutiveFailures / skippedOverlaps 只有 kind=poll 会写（#532）；
+// lastFiredAt 则由每一次被接受的投递推进（#606；poll 仍只算成功轮）。lastError 无失败事实时仍为 null。
 type srcStatusView struct {
 	HookURL             string  `json:"hookUrl"`
 	LastFiredAt         string  `json:"lastFiredAt,omitempty"`

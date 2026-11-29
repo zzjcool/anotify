@@ -842,6 +842,7 @@
 		const switcher = opts || {};
 		const showAll = !!switcher.scopeAll;
 		const allActive = showAll && !!switcher.scopeAllActive;
+		if (switcher.scopeLevel === "deployment") return mountDeploymentScope(box, slot); // 集群级页面：没有范围可切（见 mountDeploymentScope）
 		/* 失败路径：骨架让位（不再预留 53px）。侧栏一次性上移，用户看到的就是
 		 * 「没有切换器」—— 与今天「加载失败就不渲染」的行为一致（已知遗留）。 */
 		const giveUp = () => {
@@ -886,11 +887,24 @@
 		// 存着的选择可能已经失效（换了账号、删了这个命名空间），回落到第一个。
 		// 全部模式下**不回落**：视图是「全部命名空间」，没有任何具体 ns 被选中
 		// （回落会把 #prod 画成选中态，与 KPI / 事件流的聚合口径自相矛盾）。
+		const storedNs = allActive ? "" : scopeNamespace();
 		let nsId = allActive
 			? ""
-			: list.some((n) => n.name === scopeNamespace())
-				? scopeNamespace()
+			: list.some((n) => n.name === storedNs)
+				? storedNs
 				: (list[0] || {}).name || "";
+
+		/* #573 自愈：scope 的 ns 已不在列表里 ⇒ 回落写进 scope + 整页重载（否则控件说 default、主区按已删的 ns 取数 404）。 */
+		if (storedNs && nsId && !list.some((n) => n.name === storedNs)) {
+			saveScope({ namespace: nsId });
+			if (
+				markScopeHeal(storedNs, nsId) &&
+				typeof location.reload === "function"
+			) {
+				location.reload();
+				return { syncScope() {} };
+			}
+		}
 
 		const nsOf = () => list.find((n) => n.name === nsId) || list[0] || null;
 
@@ -1004,61 +1018,17 @@
 			}
 		}
 
-		// 新建：v4 信封 `{apiVersion,kind,metadata:{name,displayName},spec:{}}`。
-		// name 就是路径里的 {namespace}（slug 语义）；组织已经不是前端概念。
-		async function createNamespace() {
-			const slug = String(
-				window.prompt(
-					t("scope.new_ns_prompt", "新命名空间 slug（小写字母 / 数字 / 连字符）"),
-					"",
-				) || "",
-			).trim();
-			if (!slug) return;
-			try {
-				const r = await fetch("/v1/namespaces", {
-					method: "POST",
-					credentials: "include",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify({
-						apiVersion: "anotify/v1",
-						kind: "Namespace",
-						metadata: { name: slug, displayName: slug },
-						spec: {},
-					}),
-				});
-				const j = await r.json().catch(() => null);
-				if (!r.ok) {
-					// 失败原因在 Status.message（不再是 {error}）
-					window.alert(
-						(j && (j.message || j.error)) ||
-							t("scope.new_ns_failed", "创建失败"),
-					);
-					return;
-				}
-				const created = j && j.metadata && j.metadata.name;
-				if (!created) {
-					// 2xx 但回包里没有 metadata.name：不是“建好了”。报错、不 reload，
-					// 否则用户会看到一个空刷新，以为成功但什么也没变。
-					window.alert(
-						(j && (j.message || j.error)) ||
-							t("scope.new_ns_failed", "创建失败"),
-					);
-					return;
-				}
-				switchScope(created);
-			} catch (e) {
-				window.alert(t("scope.new_ns_failed", "创建失败"));
-			}
-		}
-
-		const plus = el("button", {
+		const plus = el("button", { // 新建：建完落在新 ns 上（切换器存在的前提就是「范围可切」）
 			type: "button",
 			class: "scope-group-btn",
 			title: t("scope.new_ns", "新建命名空间"),
 			"aria-label": t("scope.new_ns", "新建命名空间"),
 			text: "+",
 		});
-		plus.addEventListener("click", createNamespace);
+		plus.addEventListener("click", async () => {
+			const created = await createNamespace();
+			if (created) switchScope(created);
+		});
 
 		// 空态：一个命名空间都没有时**替代**列表，绝不渲染空下拉 ——
 		// 空下拉只会让人以为界面坏了，看不出「先新建一个」这个下一步。
@@ -1067,7 +1037,10 @@
 			class: "scope-empty-cta",
 			text: t("scope.new_ns", "新建命名空间"),
 		});
-		emptyCta.addEventListener("click", createNamespace);
+		emptyCta.addEventListener("click", async () => {
+			const created = await createNamespace();
+			if (created) switchScope(created);
+		});
 		const empty = el(
 			"div",
 			{ class: "scope-empty" },
@@ -1156,6 +1129,16 @@
 			if (ev.key === "Escape" && !menu.classList.contains("hidden")) close();
 		});
 
+		const healed = takeScopeHeal(); // 刷新前记下的提示：等新文档画完再弹，否则 toast 跟着旧文档一起被丢弃
+		if (healed) {
+			toast(
+				t(
+					"scope.healed",
+					"你之前所在的命名空间已被删除，已切换到 {ns}",
+				).replace("{ns}", healed.to),
+				"warn",
+			);
+		}
 		box.append(el("div", { class: "scope-block" }, trigger, menu));
 		/* 拆骨架与揭盖必须在**同一个同步块**里：中间只要有一帧只有骨架或只剩空槽
 		 * （或者反过来「block 已插入但还 hidden」），nav 就会先上移再下移 —— 那正是
@@ -1180,6 +1163,86 @@
 			paint();
 		}
 		return { syncScope };
+	}
+
+	async function createNamespace() { // 返回新建的 name（取消/失败返回空串，提示已弹）；调用方决定建完去哪（切换器 or 详情页）
+		const slug = String(
+			window.prompt(
+				t("scope.new_ns_prompt", "新命名空间 slug（小写字母 / 数字 / 连字符）"),
+				"",
+			) || "",
+		).trim();
+		if (!slug) return "";
+		try {
+			const r = await fetch("/v1/namespaces", {
+				method: "POST",
+				credentials: "include",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					apiVersion: "anotify/v1",
+					kind: "Namespace",
+					metadata: { name: slug, displayName: slug },
+					spec: {},
+				}),
+			});
+			const j = await r.json().catch(() => null);
+			if (!r.ok) {
+				window.alert( // 失败原因在 Status.message（不再是 {error}）
+					(j && (j.message || j.error)) || t("scope.new_ns_failed", "创建失败"),
+				);
+				return "";
+			}
+			const created = j && j.metadata && j.metadata.name;
+			if (!created) { // 2xx 但回包里没有 metadata.name：不算建好，报错不 reload（否则用户看到空刷新以为成功）
+				window.alert(
+					(j && (j.message || j.error)) || t("scope.new_ns_failed", "创建失败"),
+				);
+				return "";
+			}
+			return String(created);
+		} catch (e) {
+			window.alert(t("scope.new_ns_failed", "创建失败"));
+			return "";
+		}
+	}
+
+	/* 集群级页面（节点 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
+	function mountDeploymentScope(box, slot) {
+		const skel = slot ? slot.querySelector(".scope-skel") : null;
+		if (skel) skel.remove();
+		const plus = el("button", {
+			type: "button",
+			class: "scope-group-btn",
+			title: t("scope.new_ns", "新建命名空间"),
+			"aria-label": t("scope.new_ns", "新建命名空间"),
+			text: "+",
+		});
+		plus.addEventListener("click", async () => {
+			const created = await createNamespace();
+			if (created) {
+				location.assign("namespace.html?name=" + encodeURIComponent(created));
+			}
+		});
+		const badge = el(
+			"div",
+			{
+				class: "scope-trigger scope-trigger--static",
+				"aria-disabled": "true",
+				title: t("scope.no_namespace_here", "这一页不分命名空间"),
+			},
+			el("span", { class: "scope-hash", text: "✦" }), // 折叠态只剩它（.scope-text 折叠时隐藏）⇒ 不能是 #（会读成真的有一个 ns）
+			el(
+				"span",
+				{ class: "scope-text" },
+				el("span", {
+					class: "scope-ns",
+					text: t("scope.deployment_scope", "全部署"),
+				}),
+			),
+		);
+		box.append(el("div", { class: "scope-block scope-block--static" }, badge, plus));
+		box.classList.remove("hidden");
+		return { syncScope() {} }; // 与真切换器同形：syncScope 空操作（无范围可切），但 namespace.html 的 setScope() 不关心槽位种类
 	}
 
 	/* 导航 id → 所属分组标题。顶栏上下文（SH-4）用：一个页面属于“工作台 / 资源 / 管理”，
@@ -1307,10 +1370,9 @@
 		}
 
 		/* 折叠态的可访问性兜底：CSS 把文字收起来了（display:none / font-size:0），
-		 * 但鼠标悬停与屏幕阅读器仍需拿到名字——折叠时补 title，展开时移除
-		 * （展开态已有可见文字，再挂 title 只会多一层系统 tooltip 噪音）。
-		 * 这里的 title 是 .side-link[data-tip]::after 自定义 tooltip 的后备：
-		 * 后者在导航内部滚动或极窄屏下会被裁切，title 永远能出。 */
+		 * 但鼠标悬停与屏幕阅读器仍需拿到名字——折叠时补 title，展开时移除（展开态
+		 * 已有可见文字，多挂 title 只是噪音）。title 也是唯一手段：滚动容器会裁掉
+		 * ::after tooltip，且 admin 链接在 loadMe 之后注入，注入路径要再调一次。 */
 		function paintCollapsedHints() {
 			const links = root.querySelectorAll("a.side-link");
 			for (const a of links) {
@@ -1339,10 +1401,11 @@
 			id: "admin-nav-section",
 			/* 初始 hidden（member 用户保持隐藏，e2e 断言 classList 含 hidden）；
 			   超管由 loadMe 去 hidden 并注入 .side-label + a.side-link[admin.html]。
-			   它在 <nav> 之外：e2e 的 `#sidebar nav .side-label` 只该看到两个分组标签。
+			   它在 <nav> 之外：e2e 的 `#sidebar nav .side-label` 只该看到两个分组标签，
+			   但它和 nav 同属 .app-nav-scroll（#578）：分开放时只有 nav 能收缩/滚动。
 			   **不加 px-\***：这一组和 nav 里的 .side-group 必须同基线，多一层 12px
 			   内边距会让「管理」标题和「管理后台」文字整体右移（用户反馈的对齐问题）。 */
-			class: "hidden side-group pt-4",
+			class: "hidden side-group",
 		});
 		const nav = el("nav", { class: "app-nav" });
 		for (const group of NAV) {
@@ -1360,9 +1423,9 @@
 				const a = el("a", {
 					href: item.href,
 					class: `side-link ${isActive ? "active" : ""}`,
-					/* data-tip：折叠态的自定义 tooltip（ui.css 里
-a.side-link[data-tip]::after），文本节点仍在，tooltip 只是视觉层。
-					   data-label 保留为历史名字（wave 1 的 CSS 与外部脚本可能引用）。 */
+					/* data-tip：折叠态 title 兜底的取名来源（折叠提示只走 title —— 导航
+					   滚动容器会裁掉绝对定位的 tooltip）。data-label 保留为历史名字
+					   （wave 1 的 CSS 与外部脚本可能引用）。 */
 					"data-tip": label,
 					"data-label": label,
 				});
@@ -1495,8 +1558,7 @@ a.side-link[data-tip]::after），文本节点仍在，tooltip 只是视觉层�
 				{ class: "flex h-full flex-col" },
 				brandRow,
 				scopeSlot,
-				nav,
-				adminNav,
+				el("div", { class: "app-nav-scroll" }, nav, adminNav),
 				el(
 					"div",
 					{ class: "app-sidebar-foot" },
@@ -1777,6 +1839,29 @@ a.side-link[data-tip]::after），文本节点仍在，tooltip 只是视觉层�
 		 * 否则正常加载会先按预排版排一帧、再被真正的 .app-main 排一遍（双倍 padding）。 */
 		document.documentElement.dataset.shellReady = "1";
 
+		/* #573 全站同步：别的标签页换了范围 ⇒ 本页控件与数据不再同口径，只能整页重来（范围是请求入参，
+		 * 不是能就地重画的本地状态）。先改 URL 再 reload —— 否则 adoptUrlNamespace() 会把刚跟随的范围顶回去。 */
+		window.addEventListener("storage", (ev) => {
+			if (!ev || ev.key !== SCOPE_KEY) return;
+			if (scopeParam && scopeParam !== "namespace") return;
+			let next = "";
+			try {
+				next = (JSON.parse(ev.newValue || "{}") || {}).namespace || "";
+			} catch (e) {
+				return; // 畸形值：不猜，本页保持现状
+			}
+			if (!next || next === scopeNamespace()) return;
+			try {
+				const url = new URL(location.href);
+				if (url.searchParams.has("namespace")) {
+					url.searchParams.set("namespace", next);
+					history.replaceState(null, "", url.pathname + url.search + url.hash);
+				}
+			} catch (e) { /* 没有 URL/history 的环境：直接重载，scope 从存储里读新值 */
+			}
+			location.reload();
+		});
+
 		/* 首帧把折叠态与主题按钮画好（persist=false：这次只是回放已存的状态） */
 		applyCollapsed(collapsedNow, false);
 		paintThemeToggle(readThemeMode());
@@ -1877,6 +1962,7 @@ a.side-link[data-tip]::after），文本节点仍在，tooltip 只是视觉层�
 					label,
 				);
 				section.append(a);
+				paintCollapsedHints();
 			}
 
 			/* 超管：顶栏头像菜单里补一条「管理后台」（插在退出登录之前） */
@@ -1959,6 +2045,36 @@ a.side-link[data-tip]::after），文本节点仍在，tooltip 只是视觉层�
 			localStorage.setItem(SCOPE_KEY, JSON.stringify(scope));
 		} catch (e) {
 			/* 隐私模式下写不进去：退化成"本次会话有效"，不影响功能 */
+		}
+		if (scopeCrumbPaint) scopeCrumbPaint(); // #573：写盘后两个显示面（面包屑 + 侧栏切换器）同帧跟上，深链采纳/引导落盘/页内 setScope 走同一出口
+		if (scopeSwitcherSync && next && typeof next.namespace === "string") {
+			scopeSwitcherSync(next.namespace);
+		}
+	}
+
+	/* #573 自愈记账：sessionStorage 记「谁被换成了谁」，刷新后弹提示；同一条边只刷新一次（列表抖动时不无限重载）。 */
+	const SCOPE_HEAL_KEY = "anotify.scope.heal";
+	function markScopeHeal(from, to) {
+		try {
+			const prev = JSON.parse(sessionStorage.getItem(SCOPE_HEAL_KEY) || "null");
+			if (prev && prev.from === from) return false; // 同一条边只处理一次，否则列表一直说「不在」就会无限重载
+			sessionStorage.setItem(
+				SCOPE_HEAL_KEY,
+				JSON.stringify({ from: from, to: to }),
+			);
+		} catch (e) { /* 隐私模式 / 单测 sandbox 没有 sessionStorage：照样自愈，只是少一道防循环 */
+		}
+		return true;
+	}
+	function takeScopeHeal() {
+		try {
+			const raw = sessionStorage.getItem(SCOPE_HEAL_KEY);
+			if (!raw) return null;
+			sessionStorage.removeItem(SCOPE_HEAL_KEY);
+			const note = JSON.parse(raw);
+			return note && typeof note.to === "string" && note.to ? note : null;
+		} catch (e) {
+			return null;
 		}
 	}
 

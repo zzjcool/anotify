@@ -291,6 +291,9 @@ scope:
   deployment_wide: "Deployment-wide"
   all_namespaces: "All namespaces"
   all_sub: "Summed over every namespace"
+  deployment_scope: "Deployment-wide"
+  no_namespace_here: "This page isn't scoped to a namespace"
+  healed: "The namespace you were in was deleted; switched to {ns}"
   deployment_wide_hint: "This page is the same across the whole deployment — it does not change with the namespace"
 graph:
   zoom_in: Zoom in
@@ -313,7 +316,9 @@ graph:
   silk_meta_run: '{n} tasks · replay {t}'
   silk_meta_ok: 'all succeeded'
   silk_meta_failed: '{n} failed'
-  silk_meta_done: '{n} tasks done'
+  silk_meta_pending: '{n} not finished'
+  silk_meta_done: 'replay ended · {done}/{n} tasks finished'
+  silk_meta_done_none: replay ended
   silk_clock: 'replay {t}'
 
 message:
@@ -1080,7 +1085,7 @@ events:
   v4:
     dedup: "Delivery ID deduplicates within the 30-day retention window; acceptance does not guarantee downstream success."
     refresh: "Refresh"
-    namespace: "Namespace"
+    scope_line: "Scope: {ns} · change it in the sidebar"
     source: "Involved object / source"
     limit: "Page size"
     filters: "Filters"
@@ -1530,7 +1535,7 @@ nodes:
     token_warning: "Plaintext is returned only this time. This is a long-lived identity, not one-use bootstrap; no expiresAt. Explicit rotation invalidates old tokens and sessions. Keep it out of URLs, logs and vars."
     rotate: "Rotate identity token"
     more: 'More actions'
-    rotate_confirm: "Rotate identity for {name}? The old token immediately becomes invalid, including new authorization on old sessions. Update local configuration."
+    rotate_confirm: "Rotate identity for {name}? The node is disconnected immediately and stays offline until you reinstall anode with the new token or update anode.yaml and restart it."
     bootstrap_title: "One-command install (run it on the node host)"
     bootstrap_hint: "This command downloads and verifies the node binary, preflights the identity against the hub, writes the config and the service unit, then starts the service. When it needs privileges the script asks for your password itself — do not prefix the command with sudo. The plaintext token is shown in this panel only and cannot be retrieved once you close it."
     copy_bootstrap: "Copy install command"
@@ -1641,6 +1646,8 @@ nodes:
     tasks: 'Recent tasks in the current namespace'
     tasks_all: 'Show all {n}'
     artifacts: "Reported capability deployments"
+    deployments_ns: "{ns}: deployments reported by this node"
+    tasks_ns: "{ns}: tasks that ran on this node"
     batch_hint: "Edit configurations individually. The batch API is atomic per node and permits partial success."
 
     node_subtitle: 'This node: connection state, running capabilities and config'
@@ -1950,8 +1957,8 @@ trace:
   back: Back to events
   refresh: Refresh
   loading: Loading trace…
-  no_id: No traceId in the URL. Open this from "view chain" in the event stream, or pass ?traceId=trace_xxx.
-  no_id_title: Missing traceId
+  no_id: 'Open it from "Open trace" in the event stream, or add ?traceUID=evt_… (the Trace UID shown on each event).'
+  no_id_title: The link is missing a trace ID
   copy: Copy
   copied: Copied
   copy_failed: Copy failed
