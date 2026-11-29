@@ -33,7 +33,7 @@
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('namespaces.v4.' + key);
-  A.mountLayout({ active: 'namespaces', title: t('title'), subtitle: t('subtitle') });
+  A.mountLayout({ active: 'namespaces', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：列表本身是部署级的 ⇒ 侧栏给静态徽标，不再给点了什么都不变的切换器
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
   const unk = () => A.t('common.unknown');
   const count = (status, key) => {

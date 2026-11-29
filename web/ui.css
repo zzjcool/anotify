@@ -232,6 +232,32 @@ body {
 .scope-trigger[aria-expanded="true"] .scope-chevron {
 	transform: rotate(180deg);
 }
+.scope-trigger--static,
+.scope-trigger--static:hover {
+	background: transparent;
+	border-color: transparent;
+	cursor: default; /* 集群级页面（#573）：静态徽标 —— 无菜单/无可点态/无 hover，免得像是能切范围 */
+}
+.scope-trigger--static .scope-ns {
+	color: var(--muted);
+}
+.scope-block--static {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+.scope-block--static .scope-group-btn {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 6px;
+}
+.scope-block--static .scope-group-btn:hover {
+	background: var(--surface-2);
+}
 .scope-avatar {
 	flex: none;
 	width: 22px;
@@ -754,6 +780,20 @@ body {
 	overflow-x: auto;
 	color: var(--code-text);
 	white-space: pre;
+}
+.log-body { /* #586：日志行自带真换行，靠 pre-wrap 折行（.code-body 的 pre 会横向滚动） */
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+.log-seq,
+.log-at,
+.log-tag {
+	color: var(--faint);
+}
+.log-line.is-stderr,
+.log-line.is-stderr .log-tag { /* [stderr] 前缀也要上色：扫日志时先看到的就是它 */
+	color: var(--error);
 }
 .tk-key {
 	color: var(--accent-strong);

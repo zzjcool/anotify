@@ -29,7 +29,7 @@ spec:
     idempotent: false
     maxAttempts: 1  # 重跑会 reset 到基线再建同名分支 pi-subagent/issue-<n>-r<round>，与上一轮的推送撞车（#669）
     timeoutSec: 3600
-    idleTimeoutSec: 900
+    idleTimeoutSec: 1800
     onFailure:
       to: '{{values.project}}-record'
       reasons: [timeout, no_progress]
@@ -75,7 +75,7 @@ spec:
 
         repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
         agent=${AGENT_CMD:-pi}
-        agent_args=${AGENT_ARGS:--p}
+        agent_args=${AGENT_ARGS:--p --no-extensions --mode json}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         verdict="$art_dir/agent-verdict.json"
         log_file="$art_dir/agent.log"
