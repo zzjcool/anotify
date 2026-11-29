@@ -291,6 +291,9 @@ scope:
   deployment_wide: "デプロイ全体で共通"
   all_namespaces: "すべてのネームスペース"
   all_sub: "すべてのネームスペースの合計"
+  deployment_scope: "デプロイ全体"
+  no_namespace_here: "このページは名前空間に分かれていません"
+  healed: "以前の名前空間は削除されたため、{ns} に切り替えました"
   deployment_wide_hint: "このページはデプロイ全体で共通で、名前空間の切り替えでは変わりません"
 graph:
   zoom_in: 拡大
@@ -350,6 +353,12 @@ message:
     current: 現在
   v4:
     diagnostics: "実行診断"
+    pending_title: "待機中 · まだ配信されていません"
+    pending_checking: "原因を確認しています…"
+    pending_reason_label: "原因："
+    pending_unknown: "現在このバージョンを実行できるノードがありません。"
+    pending_next: "能力の詳細を開いてデプロイ"
+    pending_hint: "このバージョンがデプロイされると、次の配信ラウンドでこのタスクが実行されます。"
     attempt: "試行 / 上限"
     cancel: "タスクを取消"
     abandon: "タスクを放棄"
@@ -368,6 +377,15 @@ message:
     truncated: "切り詰め済み"
     complete: "切り詰めなし"
     logs_empty: "この試行のログがない、または前の試行がありません。"
+    logs_not_started: "このタスクはまだ実行されていないため、ログはありません。"
+    logs_not_started_hint: "待機理由は実行診断にあります。"
+    logs_never_ran: "このタスクは一度も実行されずに終了したため、ログはありません。"
+    logs_never_ran_hint: "実行されなかった理由は実行診断にあります。"
+    logs_expired: "ログアーカイブは利用できません"
+    logs_expired_ttl: "ログの保持期間は {n} 日で、期限を過ぎたかノードが破棄したため、元には戻りません。"
+    logs_expired_gone: "保持期間を過ぎたかノードが破棄したため、元には戻りません。"
+    logs_not_archived: "この実行のログアーカイブはまだありません"
+    logs_not_archived_hint: "ノードがまだ実行中か、ログがまだアーカイブされていません。終了後に再読み込みしてください。"
     emissions: "emit 記録（拒否を含む）"
     missing: "URL にタスク id がありません。"
     not_found: "タスクがない、削除済み、または別の名前空間です。"
@@ -466,6 +484,7 @@ login:
     continue: 保存した · ワークスペースへ
     warn: 表示は今回限りです。コードがなく、すべての Passkey 端末を失うとログインできません。
     ack: リカバリーコードを保存しました
+    ack_required: 先にリカバリーコードを保存し、チェックを入れてから進んでください。
   trust:
     data_local: データはあなたのサーバーにのみ保存
     webauthn: WebAuthn 標準
@@ -1082,7 +1101,7 @@ events:
   v4:
     dedup: "配信 ID は30日の保持期間内で重複排除されます。受理は下流タスクの成功を保証しません。"
     refresh: "更新"
-    namespace: "名前空間"
+    scope_line: "スコープ：{ns} · 左側で切り替え"
     source: "関連オブジェクト / ソース"
     limit: "ページ件数"
     filters: "絞り込み条件"
@@ -1168,6 +1187,17 @@ caps:
     submitting: 'デプロイ中…'
     title: '手動デプロイ {name}'
     version: '対象バージョン'
+    banner_title: 'v{v} はまだどのノードにもデプロイされていません'
+    banner_body: '裸の名前で参照しているソースと上流の能力は常に最新バージョンを解決します：このバージョンがデプロイされるまで、それらの新しいタスクは待ち続けます。'
+    banner_deploy: 'v{v} をデプロイ'
+    pick_nodes: 'ノードを選ぶ…'
+  save:
+    and_deploy: '保存して {n} 台のノードにデプロイ'
+    only: '保存のみ（デプロイしない）'
+    warn_title: '保存すると新しいバージョンができます：ノードはまだ旧バージョンを実行しています'
+    warn_text: '{nodes} は v{old} を実行しています。裸の名前で参照しているソースと上流の能力は常に最新バージョンを配信します：それらの新しいタスクは新しいバージョンがデプロイされるまで実行されません。'
+    warn_no_online: '現在オンラインのデプロイ候補がありません：保存後も参照元の新しいタスクは待ち続けます。'
+    deploy_failed_title: 'デプロイに失敗しました：{reason}'
   detail:
     back: '能力一覧に戻る'
     btn: '詳細'
@@ -1532,7 +1562,7 @@ nodes:
     token_warning: "平文は今回のみ返されます。長期識別用で一回限りの bootstrap ではなく、expiresAt はありません。再発行で旧トークンとセッションは無効になります。URL、ログ、vars に記載しないでください。"
     rotate: "識別トークンを再発行"
     more: 'その他の操作'
-    rotate_confirm: "{name} の識別トークンを再発行しますか？旧トークンとセッションの新規認可は直ちに無効になります。本機の設定を更新してください。"
+    rotate_confirm: "{name} の識別トークンを再発行しますか？このノードは直ちに切断され、新しいトークンで再インストールするか anode.yaml を更新して再起動するまでオフラインのままです。"
     bootstrap_title: "コマンド 1 本でインストール（ノードのホストで実行）"
     bootstrap_hint: "このコマンドはノードのバイナリをダウンロードして検証し、ハブに対して身元を事前確認し、設定とサービスユニットを書き込んでからサービスを起動します。特権が必要なときはスクリプト自身がパスワードを尋ねるので、コマンドの前に sudo を付けないでください。平文トークンはこのパネルでのみ表示され、閉じると再取得できません。"
     copy_bootstrap: "インストールコマンドをコピー"
@@ -1643,6 +1673,8 @@ nodes:
     tasks: '現在の名前空間の最近のタスク'
     tasks_all: '{n} 件をすべて表示'
     artifacts: "能力デプロイの実際の状態"
+    deployments_ns: "{ns}：このノードが報告したデプロイ"
+    tasks_ns: "{ns}：このノードで実行されたタスク"
     batch_hint: "設定は各ノードで編集できます。バッチ API はノード単位で原子的で、部分成功を許します。"
 
     node_subtitle: 'このノード：接続状態・稼働中の能力・設定'
@@ -1952,8 +1984,8 @@ trace:
   back: イベント一覧へ戻る
   refresh: 更新
   loading: トレースを読み込み中…
-  no_id: URL に traceId がありません。イベント一覧の「チェーンを表示」から開くか、?traceId=trace_xxx を指定してください。
-  no_id_title: traceId がありません
+  no_id: 'イベント一覧の「トレースを開く」から開くか、アドレスに ?traceUID=evt_…（各イベントの Trace UID）を追加してください。'
+  no_id_title: リンクにトレース ID がありません
   copy: コピー
   copied: コピーしました
   copy_failed: コピーに失敗
@@ -2374,6 +2406,7 @@ uxaudit:
       no_param: 'リンクにノード名がありません（?id= が無い）。ノード一覧から詳細を開いてください。'
       no_param_title: 'ノードが指定されていません'
       none: 'なし'
+      wildcard_warn: 'すべての名前空間を許可（*）：どの名前空間のタスクとログもこのマシンに届きます。'
     sources:
       dedup_summary: '配信の重複排除とその期間'
       group_basic: '基本'

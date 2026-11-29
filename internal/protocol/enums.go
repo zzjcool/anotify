@@ -144,7 +144,7 @@ const (
 
 	// 运行期：可判定失败（默认终态，不自动重试）。
 	ReasonMaxAttemptsExceeded = "max_attempts_exceeded"
-	ReasonNoProgress          = "no_progress" // 日志与导出目录连续无新字节的提前终态（#700）。
+	ReasonNoProgress          = "no_progress" // 管道、导出目录与进程组 CPU 连续无变化的提前终态（#700 / #772）。
 	// ReasonTimeout 是 lifecycle.timeoutSec 到点（capability.md §2.3：failed，不自动重跑）。
 	ReasonTimeout            = "timeout"
 	ReasonScriptFailed       = "script_failed"

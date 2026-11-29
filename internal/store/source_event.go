@@ -21,7 +21,7 @@ import (
 //	当前源身份/版本 CAS + namespace 输入 pin
 //	→ 投递窗判定（event_deliveries）
 //	→ 事件行（含 receipt 快照）+ 正常任务批 + 失败 Task/错误事件 + 剪枝事件
-//	→ commit
+//	→ 源的 last_fired_at（#606）+ commit
 //
 // 重复投递在有效窗口内返回**第一次**持久化的 receipt 字节（first=false），
 // 不建新任务、不占新窗、也绝不第二次查询当前可变资源重算回执。
@@ -155,11 +155,12 @@ func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.
 	// ① 当前源身份 + namespace 命中 + spec 版本 CAS。
 	var (
 		sourceName string
+		sourceKind string
 		sourceRV   int64
 	)
 	err = ex.queryRowContext(ctx,
-		`SELECT name, resource_version FROM sources WHERE namespace_id = ? AND id = ?`,
-		in.NamespaceID, in.SourceID).Scan(&sourceName, &sourceRV)
+		`SELECT name, kind, resource_version FROM sources WHERE namespace_id = ? AND id = ?`,
+		in.NamespaceID, in.SourceID).Scan(&sourceName, &sourceKind, &sourceRV)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, fmt.Errorf("%w: source %s@%s", ErrSourceNotFound, in.NamespaceID, in.SourceID)
 	}
@@ -292,7 +293,7 @@ func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.
 		return nil, false, fmt.Errorf("accept source event: marshal receipt: %w", err)
 	}
 
-	// ⑥ 一个事务写全部事实：任一点真实失败（ctx/约束/触发）→ 全回滚（含 window）。
+	// ⑥ 一个事务写全部事实：任一点真实失败（ctx/约束/触发）→ 全回滚（含 window 与 last_fired_at）。
 	if err := insertIngestEventOn(ctx, ex, event, payload, receiptJSON); err != nil {
 		return nil, false, err
 	}
@@ -322,6 +323,14 @@ func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.
 		}
 		if err := insertPruneFactEventOn(ctx, ex, ev); err != nil {
 			return nil, false, err
+		}
+	}
+	// ⑦ 被接受的投递 = 这个源的「最近触发时间」（#606）；重复投递在上面 ④ 就返回了，只覆盖 first=true。
+	if sourceKind != SourceKindPoll { // poll 例外：口径是「最近一次成功轮」，由 MarkSourcePolled 独占
+		if _, err := ex.execContext(ctx,
+			`UPDATE sources SET last_fired_at = ? WHERE namespace_id = ? AND id = ?`,
+			in.Now, in.NamespaceID, in.SourceID); err != nil {
+			return nil, false, fmt.Errorf("accept source event: mark source fired: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
