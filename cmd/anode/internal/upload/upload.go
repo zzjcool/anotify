@@ -23,8 +23,12 @@ import (
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
-// RequestTimeout 是单次上传的**无进展**上限：连续这么久既没有字节从托管副本发出、
-// 也没有等到响应头才判超时（#796）。固定整包超时会让合法的 16 MiB 在慢链路上必败。
+// RequestTimeout 是单次上传的**无进展**上限：连续这么久没有从托管副本读到字节才判超时（#796）。
+// 计时只有「读到字节」这一个事件源 —— 响应头到达、响应体读取都不刷新它。文件尾部整段灌进
+// socket 缓冲后（小文件是整包，大文件是最后几 MB，实测 loopback 上约 3 MB）再没有读事件，
+// 于是这一阶段等价于「最后一次读副本 + RequestTimeout（+25%，看门狗每 1/4 周期查一次）」的
+// 截止；它是旧的整包 30s 的超集（旧包超时从发请求算起），等响应头那一段另有 client 的
+// ResponseHeaderTimeout。固定整包超时会让合法的 16 MiB 在慢链路上必败。
 const RequestTimeout = 30 * time.Second
 
 // DefaultRetries 是传输层重试的额外次数：共 7 次尝试，退避 1s→2s→4s→8s→16s→30s（±10% 抖动），
@@ -58,7 +62,10 @@ func IsCode(err error, code string) bool {
 // Client 是上传客户端。
 //
 // Retries / Backoff 决定传输失败的重试窗口（默认 1s 起翻倍、封顶 30s、±10% 抖动，约 61s）；
-// StallTimeout 覆盖 RequestTimeout（0 取 RequestTimeout）；Logf 是可选的诊断输出（绝不打印凭证）。
+// StallTimeout 只覆盖 body 的「无进展」上限（0 取 RequestTimeout），**不**覆盖「等响应头」的预算：
+// 那一段归 client 的 ResponseHeaderTimeout 管 —— 注入 client 时按它自己的设置，走默认 client 时
+// 恒为 RequestTimeout（包级单例，与 StallTimeout 无关，把 StallTimeout 调大也拉不长它）。
+// Logf 是可选诊断输出（每次重试一条 + 最终放弃一条；只打非敏感字段，凭证绝不进日志）。
 type Client struct {
 	// BaseURL 是中枢 HTTP 根（ws:// → http://）。
 	BaseURL string
@@ -118,10 +125,12 @@ func (c *Client) Upload(ctx context.Context, req Request) (*protocol.ArtifactUpl
 		retries = 0
 	}
 	var lastErr error
+	tries := 0
 	for attempt := 0; attempt <= retries; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		tries++
 		resp, retryable, err := c.once(ctx, url, req)
 		if err == nil {
 			return resp, nil
@@ -136,6 +145,7 @@ func (c *Client) Upload(ctx context.Context, req Request) (*protocol.ArtifactUpl
 			return nil, err
 		}
 	}
+	c.logGiveUp(req, tries, lastErr)
 	return nil, lastErr
 }
 
@@ -150,6 +160,19 @@ func (c *Client) logRetry(req Request, attempt, retries int, wait time.Duration,
 	}
 	c.Logf("upload: 重试 task=%s path=%s attempt=%d try=%d/%d status=%d backoff=%s",
 		req.TaskID, req.Path, req.Attempt, attempt+1, retries+1, status, wait)
+}
+
+func (c *Client) logGiveUp(req Request, tries int, err error) {
+	if c.Logf == nil {
+		return
+	}
+	code, reason, status := "transport", "未分类失败", 0
+	var uploadErr *Error
+	if errors.As(err, &uploadErr) {
+		code, reason, status = uploadErr.Code, uploadErr.Message, uploadErr.Status
+	}
+	c.Logf("upload: 放弃 task=%s path=%s attempt=%d tries=%d code=%s status=%d err=%s",
+		req.TaskID, req.Path, req.Attempt, tries, code, status, reason)
 }
 
 func (c *Client) once(ctx context.Context, url string, req Request) (*protocol.ArtifactUploadResponse, bool, error) {

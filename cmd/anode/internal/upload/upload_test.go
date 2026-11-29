@@ -570,3 +570,216 @@ func TestUploadRejectsInvalidInput(t *testing.T) {
 		t.Fatalf("大小/摘要不一致应拒绝：%v", err)
 	}
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDefaultHTTPHasNoWholeRequestTimeout(t *testing.T) {
+	client := newDefaultHTTP()
+	if client.Timeout != 0 {
+		t.Fatalf("默认 client 不得有整包超时（#796 根因 2），实际 Timeout=%v", client.Timeout)
+	}
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("默认 transport 必须是 *http.Transport，实际 %T", client.Transport)
+	}
+	if transport.ResponseHeaderTimeout != RequestTimeout {
+		t.Fatalf("ResponseHeaderTimeout = %v，期望 %v", transport.ResponseHeaderTimeout, RequestTimeout)
+	}
+}
+
+// HTTP 留空是生产装配（app.Assemble 只注入测试 client），这条接缝必须真的走 defaultHTTP。
+func TestOnceUsesDefaultClientWhenInjectedClientAbsent(t *testing.T) {
+	srv, _ := newServer(t, func(_ int, c captured, w http.ResponseWriter) {
+		code, body := okResponse(c)
+		w.WriteHeader(code)
+		if err := json.NewEncoder(w).Encode(body); err != nil {
+			t.Error(err)
+		}
+	})
+	var used atomic.Int32
+	original := defaultHTTP
+	defaultHTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		used.Add(1)
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	t.Cleanup(func() { defaultHTTP = original })
+	local, sha, size := writeCopy(t, "payload")
+	client := &Client{BaseURL: srv.URL, NodeToken: "t", Retries: 0}
+	if _, err := client.Upload(context.Background(), Request{TaskID: "t1", Attempt: 1, LeaseID: "l",
+		AttemptToken: "tok", Path: "a", SHA256: sha, Size: size, LocalPath: local}); err != nil {
+		t.Fatalf("HTTP 为空时必须能上传：%v", err)
+	}
+	if used.Load() != 1 {
+		t.Fatalf("HTTP 为空时必须用 defaultHTTP（生产 client），实际命中 %d 次", used.Load())
+	}
+}
+
+// 请求体必须经 progressReader 读，否则「有进展就不超时」整条机制失效：对端慢慢消费 body、
+// 传输总耗时远超 stall，仍必须成功。把 once 里的请求体换回裸 *os.File（不再刷新进展时间戳），
+// 看门狗在 stall 到点就 cancel，本用例立刻红。
+//
+// 为什么用可控 RoundTripper 而不是真实网络：loopback 的发送/接收缓冲能吞下好几 MB，文件尾部
+// 灌进内核后就没有读事件可刷新（那是 RequestTimeout 注释里写明的尾部截止），实测真实套接字
+// 无法为「进展刷新」给出确定性断言。
+func TestStallWatchTracksBodyReadsOnSlowPeer(t *testing.T) {
+	const stall = 60 * time.Millisecond
+	var chunks atomic.Int32
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		sha := strings.TrimPrefix(r.URL.Path, "/v1/node/tasks/t1/artifacts/")
+		path, _ := protocol.DecodeArtifactPathHeader(r.Header.Get(protocol.ArtifactHeaderArtifactPath))
+		buf := make([]byte, 32<<10)
+		var total int64
+		for {
+			n, err := r.Body.Read(buf)
+			if n > 0 {
+				total += int64(n)
+				chunks.Add(1)
+				select {
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				case <-time.After(stall / 3):
+				}
+			}
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		encoded, err := json.Marshal(protocol.ArtifactUploadResponse{
+			TaskID: "t1", Attempt: 1, Path: path, SHA256: sha, Size: total,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusCreated, Header: http.Header{},
+			Body: io.NopCloser(strings.NewReader(string(encoded)))}, nil
+	})
+
+	local, sha, size := writeCopy(t, strings.Repeat("a", 512<<10))
+	client := &Client{BaseURL: "http://upload.invalid", NodeToken: "t", Retries: 0,
+		HTTP: &http.Client{Transport: transport}, StallTimeout: stall}
+	start := time.Now()
+	resp, err := client.Upload(context.Background(), Request{TaskID: "t1", Attempt: 1, LeaseID: "l",
+		AttemptToken: "tok", Path: "a", SHA256: sha, Size: size, LocalPath: local})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("对端慢但在收字节时不得判超时（已读 %d 块）：%v", chunks.Load(), err)
+	}
+	if resp.Size != size || chunks.Load() < 8 {
+		t.Fatalf("确认大小 %d / 读过 %d 块，期望 %d 字节分多块慢读", resp.Size, chunks.Load(), size)
+	}
+	if elapsed <= stall {
+		t.Fatalf("耗时 %v 未超过 stall=%v，用例没覆盖「进展中不判超时」", elapsed, stall)
+	}
+}
+
+// 生产 client（HTTP 留空 = app.Assemble 的装配）+ 慢读服务端：服务端每 64 KiB 停 8ms，整包 256ms
+// 才收完，必须成功 —— 这条守的是生产 defaultHTTP 与慢链路之间那条接缝（#796 第 2 点），
+// 以及响应头/确认解析仍然正常。机制层的「进展刷新」由上面的 TestStallWatchTracksBodyReadsOnSlowPeer
+// 确定性守住。
+func TestSlowPeerWithDefaultClientCompletesUpload(t *testing.T) {
+	const chunk = 64 << 10
+	pause := 8 * time.Millisecond
+	stall := 600 * time.Millisecond
+	var received atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sha := strings.TrimPrefix(r.URL.Path, "/v1/node/tasks/t1/artifacts/")
+		path, _ := protocol.DecodeArtifactPathHeader(r.Header.Get(protocol.ArtifactHeaderArtifactPath))
+		buf := make([]byte, chunk)
+		var total int64
+		for {
+			n, err := r.Body.Read(buf)
+			if n > 0 {
+				total += int64(n)
+				received.Store(total)
+				<-time.After(pause)
+			}
+			if err != nil {
+				break
+			}
+		}
+		w.WriteHeader(http.StatusCreated)
+		if encErr := json.NewEncoder(w).Encode(protocol.ArtifactUploadResponse{
+			TaskID: "t1", Attempt: 1, Path: path, SHA256: sha, Size: total,
+		}); encErr != nil {
+			t.Error(encErr)
+		}
+	}))
+	defer srv.Close()
+
+	payload := make([]byte, 2<<20)
+	for i := range payload {
+		payload[i] = byte(i)
+	}
+	local := filepath.Join(t.TempDir(), "slow.bin")
+	if err := os.WriteFile(local, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(payload)
+
+	client := &Client{BaseURL: srv.URL, NodeToken: "t", Retries: 0, StallTimeout: stall}
+	start := time.Now()
+	resp, err := client.Upload(context.Background(), Request{TaskID: "t1", Attempt: 1, LeaseID: "l",
+		AttemptToken: "tok", Path: "a", SHA256: hex.EncodeToString(sum[:]),
+		Size: int64(len(payload)), LocalPath: local})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("慢但对端在收字节时不得判超时（服务端已收 %d 字节，耗时 %v）：%v", received.Load(), elapsed, err)
+	}
+	if resp.Size != int64(len(payload)) || received.Load() != int64(len(payload)) {
+		t.Fatalf("确认大小 %d / 服务端收到 %d，期望 %d", resp.Size, received.Load(), len(payload))
+	}
+	if elapsed < 200*time.Millisecond {
+		t.Fatalf("耗时 %v 太短，服务端慢读没有生效", elapsed)
+	}
+}
+
+func TestUploadLogsFinalGiveUp(t *testing.T) {
+	cases := []struct {
+		name                string
+		status, retries     int
+		wantTries, wantLogs int
+	}{
+		{"重试用尽", http.StatusServiceUnavailable, 2, 3, 2},
+		{"终态不重试", http.StatusConflict, 2, 1, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, records := newServer(t, func(_ int, _ captured, w http.ResponseWriter) {
+				w.WriteHeader(tc.status)
+			})
+			var logs []string
+			local, sha, size := writeCopy(t, "x")
+			client := &Client{BaseURL: srv.URL, NodeToken: "private-node-token", HTTP: srv.Client(),
+				Retries: tc.retries,
+				Backoff: func(int) time.Duration { return time.Millisecond },
+				Logf:    func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }}
+			if _, err := client.Upload(context.Background(), Request{TaskID: "t1", Attempt: 1, LeaseID: "l",
+				AttemptToken: "private-attempt-token", Path: "a", SHA256: sha, Size: size, LocalPath: local}); err == nil {
+				t.Fatal("全部尝试失败必须报错")
+			}
+			if len(*records) != tc.wantTries {
+				t.Fatalf("请求 %d 次，期望 %d 次", len(*records), tc.wantTries)
+			}
+			if len(logs) != tc.wantTries {
+				t.Fatalf("日志 %d 条（%d 次重试 + 1 次放弃），实际 %q", len(logs), tc.wantTries-1, logs)
+			}
+			final := logs[len(logs)-1]
+			for _, want := range []string{"放弃", "task=t1", "path=a",
+				fmt.Sprintf("tries=%d", tc.wantTries), fmt.Sprintf("status=%d", tc.status)} {
+				if !strings.Contains(final, want) {
+					t.Fatalf("最终放弃日志缺 %q：%q", want, final)
+				}
+			}
+			for _, line := range logs {
+				if strings.Contains(line, "private-node-token") || strings.Contains(line, "private-attempt-token") {
+					t.Fatalf("日志泄露凭证：%q", line)
+				}
+			}
+		})
+	}
+}
