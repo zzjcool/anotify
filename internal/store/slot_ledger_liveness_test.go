@@ -251,7 +251,6 @@ func TestSupersededResultReapsOnlyTheSupersededBinding(t *testing.T) {
 		name    string
 		mutate  func(t *testing.T, db *DB, taskID, leaseID string) (string, int, string)
 		reason  string
-		wantOK  bool
 		wantBus int
 	}{
 		{

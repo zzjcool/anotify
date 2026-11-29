@@ -1,4 +1,4 @@
-<!-- snapshot-doc: 2026-12-15 #798 交付时的定格（含第 1 轮 review 后的修订；判据、边界与八条变异输出的原样截取；数字只属于本文这一次交付） -->
+<!-- snapshot-doc: 2026-11-30 #798 交付时的定格（含第 1、2 轮 review 后的修订；判据、边界与九条变异输出的原样截取；数字只属于本文这一次交付） -->
 
 # #798 · 槽位账本的两处反向缺陷（pending 自死锁 + 终态零宽限提前释槽）
 
@@ -14,6 +14,14 @@ review 的三条 finding 都改在代码里（不是只改说法）。
 | 问题 1（主要）：自死锁只被打破「节点 accept 的是同一个 slot」这一种形状；多槽节点上幽灵在别的格时 #798 原样复现（探针：2 槽 + `maxPerNode=1`，幽灵 slot 0、accept slot 1 → `slot_unavailable` 死循环） | 两条都做了：①**说法收窄**到「同一格」（§2.1 末尾写清哪些形状仍不收敛、为什么不能凭 accept 回收别的格），review 的探针形状钉成边界用例 `TestSupersededAttemptOnAnotherSlotNeedsItsOwnEvidence`；②另给一条**有证据的**收敛路径（§2.6）：节点为已换代的 attempt 报回 `task.result` 时，那条执行的子进程已经退出，按它自己的 lease 精确回收——不再依赖「accept 落在哪一格」，多槽/幽灵在别格的真实序列（旧进程跑完 → 结果被当成 stale 丢掉 → 下一次 accept 落到更低的空格）由此收敛 |
 | 问题 2（需补）：`DispatchBudgetMemo.InvalidateNode` 的生产接线无覆盖（删掉 `hub.go` 那行，`go test ./internal/ws/ ./internal/server/` 全绿） | 巡检体抽成 `Hub.dispatchTasks`（`DispatchOnce` = 取列表 + 一次调用，loop 体一字未改），用例用**同一个 memo** 分两次走同一条路径，中间做一次真实 grant。删掉那行 → 红（§5 变异 5） |
 | 问题 3（边界/建议）：去重回退键 `'slot:' \|\| slot` 不带任务限定；`with_attempt` 的四个边界分支无用例 | 回退键加 task（`TestBudgetKeepsUnidentifiedSlotsOfDifferentTasksApart`）；四个分支逐个钉住（`TestGrantNeedsSupersededAttemptEvidenceToFreeSlot` 的四个子用例），其中「已 reaped 但槽仍绑着」这条遗留行同时改成**补释槽**：reaped 是节点给过的回收事实，绑着不放就是 #660 说的永久满负荷 |
+
+## 0.1 第 2 轮 review 的处理
+
+| finding | 处理 |
+| --- | --- |
+| **major**：宽限锚点先取 `tasks.finished_at`，而结果路径恰好用它承载**节点时钟**——节点时钟超前则这一格在中枢追上之前不收敛，落后则 600s 宽限被整个绕掉 | 顺序改成 `COALESCE(cancel_requested_at, result_accepted_at, finished_at, 0)`（§2.2 重写）；新增 `TestConvergeTerminalLedgersAnchorsResultsOnHubClock`（`result_accepted_at=中枢 now`，`finished_at=now±86400` 两个方向）：宽限内都不得收敛，中枢时钟过宽限后都必须收敛。把顺序退回旧值，超前方向「宽限后 0/0」、落后方向「宽限内 1/1」双红（§5 变异 9） |
+| minor：只收 `phase=requeued` 的换代 attempt；取消终局（attempt 相位是 cancelled/abandoned）自己报回结果时不回收，只能等 600s 宽限 | 有意保留并在 §2.6 写明不覆盖的形状与理由：取消终局的槽位权威释放事实是 `cancel.ack`（#660），结果帧只证明那次执行退出、不证明节点已把这一格记成空闲；不是本 PR 引入的回归，宽限有界 |
+| minor：`slot_ledger_liveness_test.go` 的 `wantOK` 声明未使用；`ledger_terminal_converge_test.go` 用 `tc.cancelAgeSec <= terminalSlotGrace` 隐式决定是否断言「宽限内」 | 删掉 `wantOK`；表驱动改成显式 `wantHeld` 字段（四个终态逐行写明宽限内是否必须原样保留） |
 
 试过的另一条路（已回退，记录在此）：把 accept 的结论放大成「本节点没有本任务的活执行」，据此在
 grant 事务里回收**本节点任意格**上的更小 attempt。它要求「节点不会把同一个任务领两次」这条只存在于
@@ -92,21 +100,25 @@ node_instances(node_id, slot = 节点刚 accept 的那一格, alive=1) 的 busy_
 ### 2.2 终态收敛宽限统一（`internal/store/ledger_converge.go`）
 
 ```
-COALESCE(cancel_requested_at, finished_at, result_accepted_at, 0) <= now - terminalSlotGrace
+COALESCE(cancel_requested_at, result_accepted_at, finished_at, 0) <= now - terminalSlotGrace
 ```
 
-锚点是「中枢知道它终态了」的最早可信时刻，三级回退都对得上一条真实写路径：
+锚点是「**中枢**知道它终态了」的最早中枢时刻，三级回退都对得上一条真实写路径：
 
 | 终态来源 | 锚点 | 写在哪 |
 | --- | --- | --- |
-| 取消在飞（等 `cancel.ack`） | `cancel_requested_at` | `RequestCancel` |
-| `max_attempts_exceeded` / 租约用尽 / 取消终局 | `finished_at` | `finishTxGuarded`（`task.go:1375`） |
-| 节点报结果（`succeeded` / `failed`） | `result_accepted_at` | `completeTaskAuthorized`（`execution_auth.go:1109`） |
+| 取消在飞（等 `cancel.ack`） | `cancel_requested_at` | `RequestCancel`（中枢 now） |
+| 节点报结果（`succeeded` / `failed`） | `result_accepted_at` | `completeTaskAuthorized`（`execution_auth.go:1109`，中枢 now） |
+| `max_attempts_exceeded` / 租约用尽 / 取消终局 | `finished_at` | `finishTxGuarded`（`task.go:1375`，中枢 now） |
 
-为什么需要第三级：结果路径会用**节点上报的** `finished_at` 覆盖 `tasks.finished_at`，节点没报就是 NULL
-（实测：`CompleteTaskAuthorized` 之后 `finished_at IS NULL`、`result_accepted_at = 中枢 now`）。
-只写 `COALESCE(cancel_requested_at, finished_at, 0)` 会让这类行回退成零宽限，等于这条修复对最常见的
-成功路径不生效。三级都没有的存量行仍然立即收敛（旧行为，不制造新的永远不收）。
+为什么 `result_accepted_at` 必须排在 `finished_at` 前面：结果路径会用**节点上报的** `finished_at` 覆盖
+`tasks.finished_at`（`execution_auth.go:1092`），节点没报就是 NULL——那是**节点时钟**，可以很旧或很未来。
+`retention.go` 的 `taskRetainFromSQL` 早已写明同一口径（收到 Node 结果用 `result_accepted_at`，节点报告的
+进程 finish 不驱动保留期）。顺序反了就会两头出错：节点时钟超前 → 这一格在中枢追上之前永不收敛（偏差多大
+就拖多久，无上界）；节点时钟落后 → 同一轮巡检立即 1/1，600s 宽限被整个绕掉，等于 #798 要修的提前释槽
+原样存在（`TestConvergeTerminalLedgersAnchorsResultsOnHubClock` 两个方向各钉住一条）。`result_accepted_at`
+为空（`reported=0`）时回退到中枢写的 `finished_at`；三级都没有的存量行仍然立即收敛（旧行为，不制造新的
+永远不收）。
 
 600s 的取法与理由沿用 #682（`docs/reports/issue-682-terminal-ledger-converge.md`）：巡检间隔 30s 的 20 倍，
 远大于 TERM→KILL 的 5s 与结果上报窗口；它只影响「ack / idle 永远不会再来」的病态行。
@@ -164,6 +176,16 @@ attempt 行存在、node == 报结果的节点、lease == 帧里的 leaseId、re
 仍然不收敛、留给节点事实的形状：旧一代的进程**被杀掉但没有结果帧、也没有 cancel.ack**（例如节点掉电）。
 那种形状只在 hello / `config.applied` 的槽位快照里才有证据（`node_instance_idle`），中枢不替它猜。
 
+**本函数有意不覆盖的第二种形状（第 2 轮 review）**：取消终局时 `recoverOne` 的 cancel 分支用
+`finishAttemptOn(..., finalPhase, ..., reaped=false)` 保留槽（`task.go:1210-1216`），attempt 行相位因此是
+`cancelled` / `abandoned` 而不是 `requeued`；旧进程随后自己报回 `task.result` 时，`handleResult` 的
+`ErrInvalidTransition` 分支虽然会调用本入口，但判据按「已换代」拒绝，这一格只能等 `cancel.ack` / 节点 idle /
+600s 宽限。有意如此：取消终局的槽位权威释放事实是 **`cancel.ack`**（节点对「这一格已回收」的确认，#660），
+结果帧只证明那次执行退出、不证明节点已把这一格记成空闲；用结果帧提前放格会越过 cancel 的裁定顺序。
+这不是本 PR 引入的回归（旧行为同样等宽限），且宽限有界（600s）；若未来要收这条形状，需要单独判据
+（取消终局的 attempt + 本 attempt 自己的结果帧）与「cancel.ack 缺失」的现场夹具，不能把本入口的
+`requeued` 判据直接放宽到所有非 running 相位。
+
 ## 3. 有意不做
 
 - **不**给非终态任务的陈旧 attempt 加「长超时自动写 reaped」。那是替节点宣布它没做过的事，`#660` 明令禁止；
@@ -177,34 +199,32 @@ attempt 行存在、node == 报结果的节点、lease == 帧里的 leaseId、re
 - 选择侧的 `DispatchBudgets` 保持「所有未回收执行都算占用」的保守口径：单候选时它本来就不参与
   （`hub.go` 的 `len(nodes) > 1` 分支），多候选时保守只会绕开那台有幽灵的机器，不会死锁。
 
-## 4. 验证（本机实跑，第 1 轮 review 后重跑）
+## 4. 验证（本机实跑，第 2 轮 review 后重跑）
 
 ```
 $ go test ./internal/store/... -count=1
-ok  	github.com/zzjcool/anotify/internal/store	33.160s
-ok  	github.com/zzjcool/anotify/internal/store/v4test	61.077s
-$ go test ./internal/ws/ ./internal/lease/ ./internal/server/ ./internal/protocol/ ./cmd/anode/... -count=1
-ok  	github.com/zzjcool/anotify/internal/ws	9.525s
-ok  	github.com/zzjcool/anotify/internal/lease	5.134s
-ok  	github.com/zzjcool/anotify/internal/server	74.249s
-ok  	github.com/zzjcool/anotify/internal/protocol	0.110s
-ok  	github.com/zzjcool/anotify/cmd/anode	88.986s
-ok  	github.com/zzjcool/anotify/cmd/anode/internal/runner	5.367s
-FAIL	github.com/zzjcool/anotify/cmd/anode/internal/install	0.147s
-    install_test.go:94: 配置目录 ... 权限 0700，期望 0755
+ok  	github.com/zzjcool/anotify/internal/store	31.818s
+ok  	github.com/zzjcool/anotify/internal/store/v4test	59.117s
+$ go test ./internal/ws/ ./internal/lease/ ./internal/protocol/ -count=1
+ok  	github.com/zzjcool/anotify/internal/ws	8.975s
+ok  	github.com/zzjcool/anotify/internal/lease	5.072s
+ok  	github.com/zzjcool/anotify/internal/protocol	0.047s
+$ go test ./internal/server/ ./cmd/anode/internal/runner/ -count=1
+ok  	github.com/zzjcool/anotify/internal/server	73.410s
+ok  	github.com/zzjcool/anotify/cmd/anode/internal/runner	5.491s
 $ gofmt -l internal/store internal/ws cmd/anode/internal/runner   # 空
 $ go vet ./internal/store/ ./internal/ws/ ./cmd/anode/internal/runner/   # 空
 ```
 
-`cmd/anode/internal/install` 那条是环境预存问题：第 1 轮 review 已在 base `389bba09`
-（`/tmp/rv-817-main`）上复现同样失败，与本 PR 无关。
+`cmd/anode/internal/install` 那条是环境预存问题（第 1 轮 review 已在 base `389bba09` 的
+`/tmp/rv-817-main` 上复现同样失败），本轮未重跑该包。
 
 三条仓库级守卫（未上调任何基线）：
 
 ```
 $ node scripts/check-comment-density.mjs
    实现注释 34535 / 基线 34535（零余量，超与降都算不一致）
-   doc 注释 8315 / 下限 8295（只守下限，不设上限）
+   doc 注释 8321 / 下限 8295（只守下限，不设上限）
    目录：80 个有基线，0 个与基线不一致
 ✅ 实现注释与基线完全一致
 
@@ -218,7 +238,7 @@ $ node scripts/check-test-discipline.mjs
 ✅ 五项全部与基线一致
 ```
 
-## 5. 变异自证（八条都必红，跑完还原）
+## 5. 变异自证（九条都必红，跑完还原）
 
 ```
 # 变异 1「grant 不收敛旧 attempt」：删掉 replaceSupersededSlotOn 调用
@@ -260,6 +280,14 @@ $ node scripts/check-test-discipline.mjs
 --- FAIL: TestGrantNeedsSupersededAttemptEvidenceToFreeSlot/attempt_已_reaped_而槽仍绑着：补释槽 (0.07s)
     slot_ledger_liveness_test.go:391: 已回收的绑定必须补释槽后照常授权: slot_unavailable:
       node nd_BCxBybwzzH6M5MLNgu slot 0 已有未回收的占用
+
+# 变异 9「宽限锚点退回先取 finished_at」：COALESCE(cancel_requested_at, result_accepted_at, finished_at, 0)
+#       换回 COALESCE(cancel_requested_at, finished_at, result_accepted_at, 0)
+--- FAIL: TestConvergeTerminalLedgersAnchorsResultsOnHubClock (0.11s)
+    --- FAIL: .../node_clock_ahead (0.07s)
+        ledger_terminal_converge_test.go:160: 中枢时钟过了宽限就必须收敛，得到 {AttemptsReaped:0 SlotsReleased:0}
+    --- FAIL: .../node_clock_behind (0.03s)
+        ledger_terminal_converge_test.go:142: 中枢时钟仍在宽限内，节点时钟不得驱动收敛，得到 {AttemptsReaped:1 SlotsReleased:1}
 ```
 
 ## 6. 用例清单（`internal/store/slot_ledger_liveness_test.go` / `internal/ws/superseded_result_test.go` 为本次新增）
@@ -277,7 +305,8 @@ $ node scripts/check-test-discipline.mjs
 | `TestDispatchBudgetMemoInvalidateNodeRereadsReal` | invalidate 前读到旧计数、invalidate 后重读到 1 |
 | `TestDispatchSweepRereadsRealUsageAfterItsOwnDispatch`（ws） | 同一个 memo 走两次 `dispatchTasks`，中间一次真实 grant：第二单不得再挤到刚满的节点（删掉 `InvalidateNode` 即红） |
 | `TestStaleResultReapsItsOwnSupersededAttempt`（ws） | 过 websocket 报一条重排后 attempt 的结果：该 attempt 补 `superseded_result`、那一格空出来 |
-| `TestConvergeTerminalLedgersReleasesTerminalSlots`（改） | 宽限内 `0/0` 且槽仍占 → 宽限后 `1/1` → 幂等 `0/0`（含无取消终态） |
+| `TestConvergeTerminalLedgersReleasesTerminalSlots`（改） | 宽限内 `0/0` 且槽仍占 → 宽限后 `1/1` → 幂等 `0/0`（含无取消终态；每行显式 `wantHeld`） |
+| `TestConvergeTerminalLedgersAnchorsResultsOnHubClock`（新） | `result_accepted_at` 是中枢 now、`finished_at` 是节点时钟 ±1 天：宽限内都 `0/0`，中枢时钟过宽限后都 `1/1`（顺序退回旧值即双红） |
 | `TestConvergeTerminalLedgersRecoversSlotLeakedByRetry`（改） | 重排泄露的那一格在宽限内不得被收，宽限后收回来 |
 | `TestConvergeTerminalLedgersIsIdempotent`（改） | 遗留 `abandoned` 行的 `finished_at` 挪到宽限之外，取消在飞那一格仍留着 |
 | `internal/lease` `TestRunOnceConvergesTerminalTaskSlots`（改） | 巡检接线不变：一小时前的终态行仍会在这一轮被收敛 |
