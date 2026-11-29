@@ -926,7 +926,7 @@ async function main() {
 	H.eq("#585 刷新后控件仍是 q", await page.locator("#src-search").inputValue(), target);
 	H.eq("#585 刷新后结果仍是筛过的（1 行）", await rowCount(), 1);
 
-	// ④ 「加载更多」的深度也进 URL：翻一页 → 刷新 → 仍在第 2 页（20 → 40 行）。
+	// ④ 「加载更多」的深度也进 URL：翻一页 → 刷新 → 仍在第 2 页（页深翻倍）。
 	await page.fill("#src-search", "");
 	await page.waitForFunction((n) => document.querySelectorAll("#src-list > div[data-name]").length === n, PAGE, { timeout: 10000 });
 	await page.locator("#src-load-more").click();
