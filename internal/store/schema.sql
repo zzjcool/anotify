@@ -852,3 +852,6 @@ INSERT INTO node_configs (node_id, namespaces, updated_at)
 SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
   FROM nodes n
  WHERE NOT EXISTS (SELECT 1 FROM node_configs c WHERE c.node_id = n.id);
+
+-- +migration 18 task_rerun
+ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
