@@ -855,3 +855,6 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
+
+-- +migration 19 poll_lease
+ALTER TABLE sources ADD COLUMN poll_lease_until INTEGER; -- 跨进程轮询租约（#805）：持租到期时刻（unix 秒），空 = 无人持租

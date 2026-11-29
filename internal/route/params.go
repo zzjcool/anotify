@@ -3,6 +3,7 @@ package route
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -56,7 +57,9 @@ func parseParamSchema(raw json.RawMessage) (*paramSchema, *Prune) {
 // PrepareParams 把一份输入对齐到下游能力的参数契约（emit 同名直取 / 源模板求值后共用）。
 //
 // 返回：规范化后的 params（JSON 对象字节）或一条剪枝。空 schema 表示「怎么传都过」，
-// 此时输入原样成为 params（仍会序列化成对象）。
+// 此时输入原样成为 params（仍会序列化成对象）；只写 `type: object` 而不写 properties 的
+// schema（也没设 additionalProperties:false）同样原样透传（#805）。值无法序列化时报
+// param_type，而不是带着 `{}` 建出一条丢了参数的任务。
 func PrepareParams(raw json.RawMessage, input map[string]any) (json.RawMessage, *Prune) {
 	s, prune := parseParamSchema(raw)
 	if prune != nil {
@@ -67,17 +70,17 @@ func PrepareParams(raw json.RawMessage, input map[string]any) (json.RawMessage, 
 		for name, value := range input {
 			out[name] = value
 		}
-		return marshalObject(out), nil
+		return marshalParams(out)
 	}
 	missing := []string{}
 	for _, name := range s.Order {
 		prop := s.Properties[name]
 		if value, ok := input[name]; ok {
 			if issue := prop.Check(name, value); issue != nil {
-				return nil, &Prune{Reason: protocol.ReasonParamType, Detail: issue.Detail, Field: "params." + issue.Field}
+				return nil, issuePrune(issue)
 			}
 			if issue := prop.CheckKeywords(name, value); issue != nil {
-				return nil, &Prune{Reason: protocol.ReasonParamType, Detail: issue.Detail, Field: "params." + issue.Field}
+				return nil, issuePrune(issue)
 			}
 			out[name] = value
 			continue
@@ -90,11 +93,22 @@ func PrepareParams(raw json.RawMessage, input map[string]any) (json.RawMessage, 
 			missing = append(missing, name)
 		}
 	}
+	if s.PassThrough {
+		for name, value := range input {
+			if _, declared := s.Properties[name]; !declared {
+				out[name] = value
+			}
+		}
+	}
 	undeclared := make([]string, 0)
 	for name := range s.Required {
-		if _, declared := s.Properties[name]; !declared {
-			undeclared = append(undeclared, name)
+		if _, declared := s.Properties[name]; declared {
+			continue
 		}
+		if _, given := input[name]; given && s.PassThrough { // 没声明 properties：required 只查键存不存在（与 ValidatePayload 同口径）
+			continue
+		}
+		undeclared = append(undeclared, name)
 	}
 	sort.Strings(undeclared)
 	missing = append(missing, undeclared...)
@@ -110,7 +124,23 @@ func PrepareParams(raw json.RawMessage, input map[string]any) (json.RawMessage, 
 	if msg := rootKeywords(s, out, "params"); msg != "" { // 根对象本身：enum / min·maxProperties / type
 		return nil, &Prune{Reason: protocol.ReasonParamType, Detail: msg, Field: "params"}
 	}
-	return marshalObject(out), nil
+	return marshalParams(out)
+}
+
+func issuePrune(issue *schema.Issue) *Prune {
+	reason := protocol.ReasonParamType
+	if issue.Missing {
+		reason = protocol.ReasonParamMissing
+	}
+	return &Prune{Reason: reason, Detail: issue.Detail, Field: "params." + issue.Field}
+}
+
+func marshalParams(out map[string]any) (json.RawMessage, *Prune) {
+	raw, err := marshalObject(out)
+	if err != nil {
+		return nil, &Prune{Reason: protocol.ReasonParamType, Detail: err.Error(), Field: "params"}
+	}
+	return raw, nil
 }
 
 func rootKeywords(s *paramSchema, obj map[string]any, prefix string) string {
@@ -197,16 +227,16 @@ func ValidatePayload(raw json.RawMessage, payload map[string]any) *Prune {
 
 // marshalObject 把 map 序列成 JSON 对象（确定性：encoding/json 对 map 键排序）。
 //
-// 空 map 输出 `{}` 而不是 `null`：空参数是「没有参数」，不是「没有值」。
-func marshalObject(m map[string]any) json.RawMessage {
+// 空 map 输出 `{}`；序列化失败返回错误，不吞成 `{}`（#805）。
+func marshalObject(m map[string]any) (json.RawMessage, error) {
 	if m == nil {
-		return json.RawMessage(`{}`)
+		return json.RawMessage(`{}`), nil
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {
-		return json.RawMessage(`{}`)
+		return nil, fmt.Errorf("参数无法编码成 JSON: %w", err)
 	}
-	return raw
+	return raw, nil
 }
 
 // DecodePayload 把一段 JSON 解成对象（UseNumber：数字保留原写法，参数原样透传）。

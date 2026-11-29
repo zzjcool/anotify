@@ -304,8 +304,7 @@ func checkSourceTargetsOn(ctx context.Context, ex queryExec, s *Source) error {
 		capability, err := resolveRefOn(ctx, ex, s.NamespaceID, ref)
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
-				// 「引用写错了」必须可判别（server 据此翻 400）；裸 error 会落 default 500，
-				// 把调用方的参数问题报成服务端故障。
+				// 「引用写错了」必须可判别（server 据此翻 400）；裸 error 会落 default 500，把参数问题报成服务端故障。
 				return fmt.Errorf("%w: 出口能力 %s 不存在（targets 引用必须在本命名空间内可解析）", ErrSourceTargetInvalid, ref)
 			}
 			// 查库失败等真故障原样上抛：它不该被当成「引用写错了」。
@@ -764,6 +763,34 @@ func (d *DB) MarkSourcePolled(ctx context.Context, id string, out PollOutcome) e
 		  WHERE id = ?`,
 		cursor, out.PolledAt, out.Failures, lastErr, out.KeepNextFire, out.NextFire, firedAt, id); err != nil {
 		return fmt.Errorf("mark source polled: %w", err)
+	}
+	return nil
+}
+
+// ClaimSourcePollLease 抢一轮 poll 的跨进程租约：until 之前别人再抢会得到 false。
+//
+// 租约不参与排期（next_fire_at 不动），所以抢不到的那家仍会在 due 列表里看到这个源、
+// 把这次提次记成 skipped_overlaps —— 重叠可见，而不是静默消失。租约写失败时调用方按
+// “照旧跑”处理：在飞判定的第一道门仍是进程内 in-flight 集合。
+func (d *DB) ClaimSourcePollLease(ctx context.Context, id string, now, until int64) (bool, error) {
+	res, err := d.ExecContext(ctx,
+		`UPDATE sources SET poll_lease_until = ?
+		  WHERE id = ? AND enabled = 1 AND (poll_lease_until IS NULL OR poll_lease_until <= ?)`,
+		until, id, now)
+	if err != nil {
+		return false, fmt.Errorf("claim source poll lease: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("claim source poll lease: %w", err)
+	}
+	return n == 1, nil
+}
+
+// ReleaseSourcePollLease 放掉本轮的租约（跑完/失败都放；崩在轮内则由until 自然过期）。
+func (d *DB) ReleaseSourcePollLease(ctx context.Context, id string) error {
+	if _, err := d.ExecContext(ctx, `UPDATE sources SET poll_lease_until = NULL WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("release source poll lease: %w", err)
 	}
 	return nil
 }

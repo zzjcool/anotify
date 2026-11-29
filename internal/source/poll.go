@@ -21,11 +21,13 @@ const (
 	PollDefaultBatch = 100
 	pollBackoffCap   = 30 * time.Minute
 	pollNeverFire    = 366 * 24 * time.Hour
+	pollLeaseMargin  = 60 * time.Second
 )
 
 // Poller 是唯一的轮询执行器（单实例、无 leader 选举），靠进程内 in-flight 集合保证不重叠。
-// 三条不变量：① 游标只在整轮成功后前进（失败沿用旧游标，下一轮重抓同一批、靠 deliveryId 幂等去重）；
-// ② 上一轮没结束的 tick 只记 skippedOverlaps，不排队不并发；③ 退避 min(间隔<<(failures-1), 30min) 叠 ±10% 抖动再裁到 30min，Retry-After 优先。
+// 四条不变量：① 游标只在整轮成功后前进（失败沿用旧游标，下一轮重抓同一批、靠 deliveryId 幂等去重）；
+// ② 上一轮没结束的 tick 只记 skippedOverlaps，不排队不并发；③ 退避 min(间隔<<(failures-1), 30min) 叠 ±10% 抖动再裁到 30min，Retry-After 优先；
+// ④ 每轮先抢 sources.poll_lease_until 的租约：双进程/误启双实例时只一家跑，抢不到的那家记 skipped_overlaps（#805）。
 type Poller struct {
 	db       *store.DB
 	services *Service
@@ -37,6 +39,7 @@ type Poller struct {
 
 	mu       sync.Mutex
 	inflight map[string]struct{}
+	warned   map[string]struct{}
 }
 
 type Option func(*Poller)
@@ -62,6 +65,7 @@ func NewPoller(db *store.DB, services *Service, log *slog.Logger, opts ...Option
 		strict:   &http.Client{Transport: strictTransport(), CheckRedirect: sameHostRedirect},
 		insecure: &http.Client{Transport: &http.Transport{Proxy: nil}, CheckRedirect: sameHostRedirect},
 		inflight: map[string]struct{}{},
+		warned:   map[string]struct{}{},
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -108,18 +112,68 @@ func (r *Poller) Sweep(ctx context.Context) (int, error) {
 	started := 0
 	for _, src := range sources {
 		if !r.begin(src.ID) {
-			if err := r.db.BumpSourceSkippedOverlaps(ctx, src.ID); err != nil {
-				r.log.Warn("poll skip record failed", "source", src.Name, "err", err)
-			}
+			r.skip(ctx, src)
+			continue
+		}
+		if !r.claim(ctx, src) {
+			r.done(src.ID)
+			r.skip(ctx, src)
 			continue
 		}
 		started++
 		go func(src *store.Source) {
 			defer r.done(src.ID)
+			defer r.release(ctx, src)
 			r.round(ctx, src)
 		}(src)
 	}
 	return started, nil
+}
+
+func (r *Poller) skip(ctx context.Context, src *store.Source) {
+	if err := r.db.BumpSourceSkippedOverlaps(ctx, src.ID); err != nil {
+		r.log.Warn("poll skip record failed", "source", src.Name, "err", err)
+	}
+}
+
+func (r *Poller) claim(ctx context.Context, src *store.Source) bool {
+	if r.db == nil {
+		return true
+	}
+	cfg := sourcespec.ParseConfig(sourcespec.KindPoll, src.Config)
+	until := r.now().Add(time.Duration(cfg.TimeoutMs)*time.Millisecond + pollLeaseMargin)
+	ok, err := r.db.ClaimSourcePollLease(ctx, src.ID, r.now().Unix(), until.Unix())
+	if err != nil {
+		r.log.Warn("poll lease claim failed", "source", src.Name, "err", err)
+		return true
+	}
+	return ok
+}
+
+func (r *Poller) release(ctx context.Context, src *store.Source) {
+	if r.db == nil {
+		return
+	}
+	if err := r.db.ReleaseSourcePollLease(context.WithoutCancel(ctx), src.ID); err != nil {
+		r.log.Warn("poll lease release failed", "source", src.Name, "err", err)
+	}
+}
+
+func (r *Poller) warnContentHash(src *store.Source, cfg sourcespec.Config) {
+	if cfg.Envelope != nil && cfg.Envelope.DeliveryID != nil {
+		return
+	}
+	r.mu.Lock()
+	_, seen := r.warned[src.ID]
+	if !seen {
+		r.warned[src.ID] = struct{}{}
+	}
+	r.mu.Unlock()
+	if seen {
+		return
+	}
+	r.log.Warn("poll 上游没有 ETag / Last-Modified 也没配 envelope.deliveryId：从本轮起按 item 内容哈希去重（#805）",
+		"source", src.Name, "namespace", src.NamespaceID)
 }
 
 func (r *Poller) begin(id string) bool {
@@ -153,7 +207,7 @@ type PollResult struct {
 }
 
 // PollOnce 同步跑一轮「立即拉取一次」：**同一把** in-flight 锁（在飞 → ErrPollInFlight，
-// 不排队）+ **同一份** roundOnce（本轮失败 → error，游标不动）。
+// 不排队）+ **同一份** roundOnce（本轮失败 → error，游标不动）+ 同一张跨进程租约。
 func (r *Poller) PollOnce(ctx context.Context, src *store.Source) (PollResult, error) {
 	if src == nil {
 		return PollResult{}, fmt.Errorf("source: 缺少源行")
@@ -162,6 +216,10 @@ func (r *Poller) PollOnce(ctx context.Context, src *store.Source) (PollResult, e
 		return PollResult{}, ErrPollInFlight
 	}
 	defer r.done(src.ID)
+	if !r.claim(ctx, src) {
+		return PollResult{}, ErrPollInFlight
+	}
+	defer r.release(ctx, src)
 	return r.roundOnce(ctx, src, true)
 }
 
@@ -178,6 +236,9 @@ func (r *Poller) roundOnce(ctx context.Context, src *store.Source, manual bool) 
 	res := PollResult{}
 	fetched, err := r.fetch(ctx, src, cfg)
 	res.NotModified = fetched.notModified
+	if err == nil && !fetched.notModified && !fetched.validated {
+		r.warnContentHash(src, cfg)
+	}
 	if err == nil && !fetched.notModified {
 		var items []any
 		if items, err = r.items(cfg, fetched.doc); err == nil {

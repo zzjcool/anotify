@@ -1,6 +1,8 @@
 package source
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 
@@ -9,31 +11,32 @@ import (
 )
 
 // inputFor 把一条 item 翻成一次标准入站：三个指针在 item 内部取值，缺省同 #515
-// （type → 源名、deliveryId → 不去重、payload → 整个 item）。
+// （type → 源名、deliveryId → item 内容哈希、payload → 整个 item）。
 func inputFor(src *store.Source, cfg sourcespec.Config, item any) (Input, error) {
 	in := Input{Source: src, Type: src.Name}
 	env := cfg.Envelope
-	if env == nil {
-		raw, err := marshalItem(item)
+	value := item
+	if env != nil {
+		if text, ok := fieldText(item, env.Type); ok {
+			in.Type = text
+		}
+		if text, ok := fieldText(item, env.DeliveryID); ok {
+			in.DeliveryID = text
+		}
+		if env.Payload != nil && !env.Payload.Whole {
+			found, ok := sourcespec.LookupIn(item, env.Payload.Pointer)
+			if !ok {
+				return Input{}, fmt.Errorf("payload 指针 %q 在该条 item 上取不到", env.Payload.Pointer)
+			}
+			value = found
+		}
+	}
+	if in.DeliveryID == "" {
+		id, err := contentDeliveryID(item)
 		if err != nil {
 			return Input{}, err
 		}
-		in.Payload = raw
-		return in, nil
-	}
-	if text, ok := fieldText(item, env.Type); ok {
-		in.Type = text
-	}
-	if text, ok := fieldText(item, env.DeliveryID); ok {
-		in.DeliveryID = text
-	}
-	value := item
-	if env.Payload != nil && !env.Payload.Whole {
-		found, ok := sourcespec.LookupIn(item, env.Payload.Pointer)
-		if !ok {
-			return Input{}, fmt.Errorf("payload 指针 %q 在该条 item 上取不到", env.Payload.Pointer)
-		}
-		value = found
+		in.DeliveryID = id
 	}
 	raw, err := marshalItem(value)
 	if err != nil {
@@ -41,6 +44,15 @@ func inputFor(src *store.Source, cfg sourcespec.Config, item any) (Input, error)
 	}
 	in.Payload = raw
 	return in, nil
+}
+
+func contentDeliveryID(item any) (string, error) {
+	raw, err := json.Marshal(item)
+	if err != nil {
+		return "", fmt.Errorf("item 算不出内容哈希: %w", err)
+	}
+	sum := sha256.Sum256(raw)
+	return "pollhash:" + hex.EncodeToString(sum[:16]), nil
 }
 
 func fieldText(item any, field *sourcespec.FieldSource) (string, bool) {

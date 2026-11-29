@@ -32,7 +32,6 @@ package schema
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -190,15 +189,7 @@ func TypeMatches(want string, v any) bool {
 	case "number":
 		return IsNumber(v)
 	case "integer":
-		switch n := v.(type) {
-		case int, int64:
-			return true
-		case float64:
-			return n == math.Trunc(n)
-		case json.Number: // 与 param.go 的 valueMatchesType 同一口径：`e`/`E`/小数点都不是整数
-			return !strings.ContainsAny(string(n), ".eE")
-		}
-		return false
+		return isIntegerValue(v)
 	}
 	return false
 }
