@@ -167,7 +167,7 @@ func TestIssueFixAgentArgsDisableExtensionDiscovery(t *testing.T) {
 		if v := c.Spec.Run.Env["AGENT_ARGS"].Value; !strings.Contains(v, "--no-extensions") {
 			t.Fatalf("%s 的 run.env.AGENT_ARGS 是 %q，没关扩展发现（#752）", c.Metadata.Name, v)
 		}
-		if !strings.Contains(body, "${AGENT_ARGS:--p --no-extensions}") {
+		if !strings.Contains(body, "${AGENT_ARGS:--p --no-extensions --mode json}") {
 			t.Fatalf("%s 的脚本兜底值没关扩展发现：AGENT_ARGS 缺省时 agent 仍会加载全局扩展（#752）", c.Metadata.Name)
 		}
 	}
@@ -258,7 +258,7 @@ func TestIssueFixAgentArgsDefaultStreamsJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	const want = "-p --mode json"
+	const want = "-p --no-extensions --mode json"
 	if got, _ := res.Values["agentArgs"].(string); got != want {
 		t.Fatalf("values.agentArgs 的有效默认值 = %q，期望 %q：schema default 会内插进 "+
 			"run.env.AGENT_ARGS，脚本里的 ${AGENT_ARGS:-…} 兜底永远走不到（#772）", got, want)
