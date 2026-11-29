@@ -180,7 +180,7 @@ func (h *Hub) dispatchFrame(ctx context.Context, sess *Session, frame any) error
 		if err := h.authenticate(ctx, sess, f); err != nil {
 			return errProtocolViolation
 		}
-		if err := h.applyHello(ctx, sess, f); err != nil {
+		if err := h.applyHello(ctx, sess, f, false); err != nil {
 			return err
 		}
 		if err := h.sendWelcome(ctx, sess); err != nil {
