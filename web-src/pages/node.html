@@ -154,6 +154,7 @@
       <div class="card-title" id="node-ns-title">{{t "nodes.v4.authorized_title"}}</div>
       <p class="c2-note">{{t "nodes.v4.authorized_note"}}</p>
       <div id="node-authorized" class="nd-sum-chips"></div>
+      <div id="node-wildcard-warning" class="nd-drift" role="status" data-wildcard="authorized" hidden></div>
       <div class="card-title">{{t "nodes.v4.effective_title"}}</div>
       <p class="c2-note">{{t "nodes.v4.effective_hint"}}</p>
       <div id="node-effective-namespaces" class="nd-sum-chips"></div>
@@ -540,6 +541,9 @@
     const authorized = n.spec?.namespaces || [], effective = n.effectiveNamespaces || [];
     chipList('node-authorized', authorized, t('none'));
     chipList('node-effective-namespaces', effective, t('none'));
+    const warn = $('node-wildcard-warning'), wildcard = authorized.includes('*');
+    warn.hidden = !wildcard;
+    if (wildcard) warn.replaceChildren(make('span', 'nd-drift-ico', '!'), make('span', null, x('wildcard_warn')));
     const link = $('node-open-namespace');
     const single = authorized.length === 1 && authorized[0] !== '*' ? authorized[0] : '';
     link.href = single ? 'namespace.html?name=' + encodeURIComponent(single) : 'namespaces.html';

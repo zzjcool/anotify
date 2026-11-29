@@ -2379,6 +2379,7 @@ uxaudit:
       no_param: 'リンクにノード名がありません（?id= が無い）。ノード一覧から詳細を開いてください。'
       no_param_title: 'ノードが指定されていません'
       none: 'なし'
+      wildcard_warn: 'すべての名前空間を許可（*）：どの名前空間のタスクとログもこのマシンに届きます。'
     sources:
       dedup_summary: '配信の重複排除とその期間'
       group_basic: '基本'

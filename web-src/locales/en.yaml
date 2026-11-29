@@ -2379,6 +2379,7 @@ uxaudit:
       no_param: 'The link has no node name (missing ?id=). Open the detail from the node list.'
       no_param_title: 'No node specified'
       none: 'None'
+      wildcard_warn: 'Authorized for all namespaces (*): tasks and logs from every namespace can land on this machine.'
     sources:
       dedup_summary: 'Delivery deduplication and its window'
       group_basic: 'Basics'
