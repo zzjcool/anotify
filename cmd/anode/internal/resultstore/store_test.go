@@ -181,8 +181,6 @@ func TestCollectRespectsTTLActiveAndUserWorkDir(t *testing.T) {
 	if err := active.Finish("succeeded", nil, now); err != nil {
 		t.Fatal(err)
 	}
-	// active 的元数据也是 1s TTL 且创建于过去？改用显式过期时间：直接改 CreatedAt 不方便，
-	// 用现在时间创建 TTL 1 秒，Collect 用 now 判断不会过期。
 
 	removed, errs := s.Collect(now, map[string]bool{"active": true})
 	for _, err := range errs {
@@ -265,5 +263,165 @@ func TestSetPGIDAndRunningRecords(t *testing.T) {
 	records, _ = s.RunningRecords()
 	if len(records) != 0 {
 		t.Fatalf("终态后不能再算 running：%+v", records)
+	}
+}
+
+func reapedRecord(t *testing.T, s *Store, taskID string, slot int, ttl int, createdAt, finishedAt time.Time) *Attempt {
+	t.Helper()
+	att, err := s.Begin(Record{
+		TaskID: taskID, Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+		TTL: ttl, Phase: "cancelled", Slot: &slot, LeaseID: "lease-" + taskID,
+		CreatedAt: createdAt, FinishedAt: finishedAt, Manifest: []Manifest{},
+	})
+	if err != nil {
+		t.Fatalf("Begin(%s): %v", taskID, err)
+	}
+	if err := att.MarkReaped(true); err != nil {
+		t.Fatalf("MarkReaped(%s): %v", taskID, err)
+	}
+	return att
+}
+
+func owedRecord(t *testing.T, s *Store, taskID string, slot, ttl int, createdAt, finishedAt time.Time) *Attempt {
+	t.Helper()
+	att := reapedRecord(t, s, taskID, slot, ttl, createdAt, finishedAt)
+	if err := s.MarkAckOwed(taskID, 1, true); err != nil {
+		t.Fatalf("MarkAckOwed(%s): %v", taskID, err)
+	}
+	return att
+}
+
+func TestAckOwedRoundTripAndPendingAckRecords(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+	owedRecord(t, s, "t1", 0, 60, now, now)
+
+	pending, err := s.PendingAckRecords() // 欠回执且未送达应在补发集里
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("欠回执且未送达应在补发集里：%+v err=%v", pending, err)
+	}
+	if got := pending[0]; !got.AckOwed || got.AckSent || !got.Reaped || got.Slot == nil || *got.Slot != 0 || got.LeaseID != "lease-t1" {
+		t.Fatalf("补发记录的事实不全：%+v", got)
+	}
+
+	if err := s.MarkAckSent("t1", 1, true); err != nil {
+		t.Fatalf("MarkAckSent: %v", err)
+	}
+	reopened := New(s.Root, s.WorkRoot) // 往返一致性：重开 store 读回刚写的标记
+	if pending, err := reopened.PendingAckRecords(); err != nil || len(pending) != 0 {
+		t.Fatalf("送达后不能再补发：%+v err=%v", pending, err)
+	}
+	records, err := reopened.scanRecords(func(Record) bool { return true })
+	if err != nil || len(records) != 1 || !records[0].AckSent || !records[0].AckOwed {
+		t.Fatalf("ackOwed/ackSent 没有落盘：%+v err=%v", records, err)
+	}
+	if err := reopened.MarkAckSent("t1", 1, false); err != nil {
+		t.Fatalf("MarkAckSent(false): %v", err)
+	}
+	records, _ = reopened.scanRecords(func(Record) bool { return true })
+	if len(records) != 1 || records[0].AckSent || !records[0].AckOwed {
+		t.Fatalf("ackSent=false 也要往返：%+v", records)
+	}
+	if err := reopened.MarkAckOwed("no-such-task", 1, true); err != nil { // 缺记录不是错误
+		t.Fatalf("MarkAckOwed 缺记录应静默忽略：%v", err)
+	}
+	if err := reopened.MarkAckSent("no-such-task", 1, true); err != nil {
+		t.Fatalf("MarkAckSent 缺记录应静默忽略：%v", err)
+	}
+}
+
+func TestPendingAckRecordsRequiresOwedReapedSlot(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+
+	slotless, err := s.Begin(Record{TaskID: "slotless", Node: "node-a", Attempt: 1, Capability: "echo",
+		Digest: "sha256:aa", TTL: 60, Phase: "cancelled", LeaseID: "lease-slotless",
+		CreatedAt: now, FinishedAt: now, Manifest: []Manifest{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := slotless.MarkReaped(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkAckOwed("slotless", 1, true); err != nil {
+		t.Fatal(err)
+	}
+	unreapedOwed := owedRecord(t, s, "unreaped-owed", 1, 60, now, now)
+	if err := unreapedOwed.MarkReaped(false); err != nil {
+		t.Fatal(err)
+	}
+	owedRecord(t, s, "owed", 2, 60, now, now)
+	owedRecord(t, s, "owed-sent", 3, 60, now, now)
+	if err := s.MarkAckSent("owed-sent", 1, true); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := s.Begin(Record{TaskID: "legacy-cancel", Node: "node-a", Attempt: 1, Capability: "echo",
+		Digest: "sha256:aa", TTL: 60, Phase: "cancelled", Slot: &[]int{5}[0], LeaseID: "lease-legacy",
+		CreatedAt: now, FinishedAt: now, Manifest: []Manifest{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.MarkReaped(true); err != nil {
+		t.Fatal(err)
+	}
+	normal, err := s.Begin(Record{TaskID: "normal", Node: "node-a", Attempt: 1, Capability: "echo",
+		Digest: "sha256:aa", TTL: 60, Phase: "succeeded", Slot: &[]int{4}[0], LeaseID: "lease-normal",
+		CreatedAt: now, FinishedAt: now, Manifest: []Manifest{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := normal.MarkReaped(true); err != nil {
+		t.Fatal(err)
+	}
+
+	pending, err := s.PendingAckRecords()
+	if err != nil {
+		t.Fatalf("PendingAckRecords: %v", err)
+	}
+	if len(pending) != 1 || pending[0].TaskID != "owed" {
+		t.Fatalf("补发集只应有 owed：%+v", pending)
+	}
+}
+
+func TestCollectKeepsOwedAckButReclaimsNormalCompletion(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+	owed := owedRecord(t, s, "owed-ack", 0, 1, now.Add(-48*time.Hour), now.Add(-47*time.Hour))
+	normal, err := s.Begin(Record{TaskID: "normal-success", Node: "node-a", Attempt: 1, Capability: "echo",
+		Digest: "sha256:aa", TTL: 1, Phase: "succeeded", Slot: &[]int{1}[0], LeaseID: "lease-normal",
+		CreatedAt: now.Add(-48 * time.Hour), FinishedAt: now.Add(-47 * time.Hour), Manifest: []Manifest{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := normal.MarkReaped(true); err != nil { // 正常成功的终态也会写 reaped=true
+		t.Fatal(err)
+	}
+
+	removed, errs := s.Collect(now, map[string]bool{})
+	for _, err := range errs {
+		t.Fatalf("Collect: %v", err)
+	}
+	if len(removed) != 1 || removed[0] != normal.Dir() {
+		t.Fatalf("只有不欠回执的正常完成该被回收：%+v", removed)
+	}
+	if _, err := os.Stat(normal.Dir()); !os.IsNotExist(err) {
+		t.Fatalf("正常完成的过期档案应被删除：%v", err)
+	}
+	if _, err := os.Stat(owed.Dir()); err != nil {
+		t.Fatalf("待补发的 attempt 目录必须还在：%v", err)
+	}
+
+	if err := s.MarkAckSent("owed-ack", 1, true); err != nil {
+		t.Fatal(err)
+	}
+	removed, errs = s.Collect(now, map[string]bool{})
+	for _, err := range errs {
+		t.Fatalf("Collect: %v", err)
+	}
+	if len(removed) != 1 || removed[0] != owed.Dir() {
+		t.Fatalf("送达后应按 TTL 正常回收：%+v", removed)
+	}
+	if _, err := os.Stat(owed.Dir()); !os.IsNotExist(err) {
+		t.Fatalf("送达且过期的档案应被删除：%v", err)
 	}
 }
