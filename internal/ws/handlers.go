@@ -173,14 +173,22 @@ func (h *Hub) handleRenew(ctx context.Context, sess *Session, f *protocol.LeaseR
 	})
 }
 
-// rejectReason 把授权拒绝翻成 wire 原因码；final=false = 可重试的内部错误（不回帧，节点重试）。
+// rejectReason 把确定性业务拒绝翻成 wire 原因码；final=false = 可重试的内部错误（不回帧）。漏一个 sentinel 就会复活 #791。
 func rejectReason(err error) (string, bool) {
 	switch {
-	case errors.Is(err, store.ErrLeaseMismatch), errors.Is(err, store.ErrAttemptTokenInvalid):
+	case errors.Is(err, store.ErrLeaseMismatch),
+		errors.Is(err, store.ErrAttemptTokenInvalid),
+		errors.Is(err, store.ErrNamespaceRequired),
+		errors.Is(err, store.ErrEmitNamespaceDenied):
 		return protocol.LeaseRejectAuthorization, true
 	case errors.Is(err, store.ErrTaskNotRunning), errors.Is(err, store.ErrNotFound):
 		return protocol.LeaseRejectNotRunning, true
-	case errors.Is(err, store.ErrInvalidTransition):
+	case errors.Is(err, store.ErrInvalidTransition),
+		errors.Is(err, store.ErrArtifactReference),
+		errors.Is(err, store.ErrArtifactPathInvalid),
+		errors.Is(err, store.ErrArtifactHashMismatch),
+		errors.Is(err, store.ErrArtifactTooLarge),
+		errors.Is(err, store.ErrArtifactConflict):
 		return protocol.LeaseRejectInvalid, true
 	}
 	return "", false

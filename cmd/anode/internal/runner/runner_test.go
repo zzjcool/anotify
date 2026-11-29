@@ -703,13 +703,25 @@ func TestRejectedLeaseAckStopsAttempt(t *testing.T) {
 	h.r.mu.Unlock()
 
 	rejected := false
+	assertStillRunning := func(why string) {
+		t.Helper()
+		att.mu.Lock()
+		terminating := att.terminating
+		att.mu.Unlock()
+		if terminating || !att.authorized() || findResult(h.sender.snapshot(), "t1", 1) != nil {
+			t.Fatal(why)
+		}
+	}
 	h.r.HandleLeaseAck(&protocol.LeaseAckFrame{
 		Type: protocol.FrameLeaseAck, TaskID: "t1", Attempt: 1, LeaseID: "lease-other",
 		Accepted: &rejected, Reason: protocol.LeaseRejectAuthorization,
 	})
-	if !att.authorized() || findResult(h.sender.snapshot(), "t1", 1) != nil {
-		t.Fatal("错绑定的否定回执不得停任何执行（fail closed）")
-	}
+	assertStillRunning("错 lease 的否定回执不得停任何执行（fail closed）")
+	h.r.HandleLeaseAck(&protocol.LeaseAckFrame{
+		Type: protocol.FrameLeaseAck, TaskID: "t1", Attempt: 2, LeaseID: "lease-1",
+		Accepted: &rejected, Reason: protocol.LeaseRejectAuthorization,
+	})
+	assertStillRunning("错 attempt 的否定回执不得停任何执行（fail closed）")
 
 	h.r.HandleLeaseAck(&protocol.LeaseAckFrame{
 		Type: protocol.FrameLeaseAck, TaskID: "t1", Attempt: 1, LeaseID: "lease-1",
@@ -720,6 +732,9 @@ func TestRejectedLeaseAckStopsAttempt(t *testing.T) {
 		return ok && ack.TaskID == "t1" && ack.Attempt == 1 && ack.LeaseID == "lease-1" &&
 			ack.Slot != nil && *ack.Slot == att.slot && ack.ProcessGroupReaped
 	}, 2*protocol.LeaseTermGrace, 10*time.Second)
+	if got := h.r.pendingResultCount(); got != 0 {
+		t.Fatalf("被否定的执行不得残留待发 result: %d", got)
+	}
 	rework2AssertExpiredArchive(t, h, att)
 }
 

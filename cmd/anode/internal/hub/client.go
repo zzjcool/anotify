@@ -393,7 +393,7 @@ func (c *Client) keepalive(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-// noteInbound 记录「收到一帧」，并只清掉这条帧真正回执的那个槽。
+// noteInbound 记录「收到一帧」，并只清掉这条帧对应的等待槽（按帧类型配对）。
 func (c *Client) noteInbound(frame any) {
 	c.lastFrame.Store(time.Now().UnixNano())
 	if slot := c.replySlot(frame); slot != nil {
@@ -408,7 +408,7 @@ func (c *Client) noteAwaitAck(frame any) {
 	}
 }
 
-// awaitSlot / replySlot 是同一张映射的两侧：只有配对的回执才清零（#791）；task.emit 有自己的 30s 有界等待。
+// awaitSlot / replySlot 只按帧类型配对（#791）；task.emit 有独立的 30s 有界等待，具体 task/attempt 绑定由 runner 判定。
 func (c *Client) awaitSlot(frame any) *atomic.Int64 {
 	switch frame.(type) {
 	case *protocol.LeaseRenewFrame:

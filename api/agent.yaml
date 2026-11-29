@@ -988,7 +988,7 @@ components:
         到期自行 TERM，5s 后 KILL 整个进程组。
 
         `accepted=false` 是**显式否定**（授权已作废：旧 attempt/lease、任务已不归本节点、
-        已请求取消或租约已过期）。节点收到后必须立刻收敛本地执行，不再续租、不再重发，
+        节点对任务所属命名空间的授权被撤销、已请求取消或租约已过期）。节点收到后必须立刻收敛本地执行，不再续租、不再重发，
         并且**不得**把它当成链路故障去拆连接。省略 `accepted`（旧中枢不带这个键）按接受处理：
         中枢对可重试的内部错误仍然不回帧，节点据「没有回执」重试。
       required: [type, taskId, attempt, accepted]
@@ -1093,7 +1093,8 @@ components:
       type: object
       description: |
         **下行** · 中枢对结果上报的权威确认。`accepted=false` 表示中枢拒绝了这次结果
-        （旧 attempt / lease 对不上 / token 作废 / 取消在飞 / 未知任务），节点收到后**不得**
+        （旧 attempt / lease 对不上 / token 作废 / 命名空间授权被撤销 / 取消在飞 / 未知任务 /
+        结果清单与已上传产物不符），节点收到后**不得**
         据此改本地已结束的事实，只用于诊断与本地清理——但必须停止重发：显式否定是终局。
         中枢对可重试的内部错误仍然不回帧，节点据「没有回执」重试。
       required: [type, taskId, attempt, accepted]

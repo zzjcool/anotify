@@ -433,7 +433,7 @@ async function partExecution(base, session, seeded, node, cap, capSource) {
 	const resultNacks = mock.framesOf("result.ack");
 	H.eq("错 attempt / 错 lease 的 result 各回一条显式否定", resultNacks.length, 2);
 	H.check("否定回执都不是 accepted=true 且带原因",
-		resultNacks.every((f) => f.accepted === false && !!f.reason), JSON.stringify(resultNacks));
+		resultNacks.every((f) => f.accepted === false && f.reason === "authorization_revoked"), JSON.stringify(resultNacks));
 	{
 		const t = await getTask(base, session, taskId);
 		H.eq("被拒的 result 没有改动任务相位（仍 running）", t.status?.phase, "running");
@@ -585,7 +585,7 @@ async function partCancel(base, session, seeded, mock, capSource, pendingSource)
 	const cancelRace = mock.framesOf("result.ack");
 	H.eq("取消在飞时的 result 回一条显式否定", cancelRace.length, 1);
 	H.check("否定原因说明它已不可能被接受",
-		cancelRace[0]?.accepted === false && !!cancelRace[0]?.reason, JSON.stringify(cancelRace));
+		cancelRace[0]?.accepted === false && cancelRace[0]?.reason === "task_not_running", JSON.stringify(cancelRace));
 
 	// 错绑定的 cancel.ack：不清槽、不改相位（fail closed）。
 	const bogus = { ...{ type: "cancel.ack", taskId, attempt: grant.attempt, slot: 0, processGroupReaped: true } };
