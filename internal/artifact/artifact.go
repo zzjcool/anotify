@@ -107,8 +107,9 @@ const (
 	// CodeKindMismatch 是 kind 不是 Capability。
 	CodeKindMismatch = "kind_mismatch"
 
-	// CodeEntrypointNoShebang 是 entrypoint 缺失 / 不在 files 里 / 内容不以 #! 开头。
-	CodeEntrypointNoShebang = "entrypoint_no_shebang"
+	CodeEntrypointMissing    = "entrypoint_missing"      // run.entrypoint 缺失（空串）
+	CodeEntrypointNotInFiles = "entrypoint_not_in_files" // run.entrypoint 不是 run.files 的一个 key
+	CodeEntrypointNoShebang  = "entrypoint_no_shebang"   // 入口文件正文不以 #! 开头
 	// CodeFilesInvalid 是 files 的路径形状或限额不合格（写入期不解析符号链接）。
 	CodeFilesInvalid = "files_invalid"
 	// CodeEnvInvalid 是 env 的键名、保留前缀、PATH 覆盖或 HOME 字面量不合格。
@@ -666,6 +667,16 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 			fields = append(fields, "")
 		}
 	}
+	addLocated := func(problems, located []string) {
+		for i, problem := range problems {
+			p = append(p, problem)
+			field := ""
+			if i < len(located) {
+				field = located[i]
+			}
+			fields = append(fields, field)
+		}
+	}
 
 	if a.APIVersion != APIVersion {
 		add(CodeBadRequest, "apiVersion 期望 %q，实际 %q", APIVersion, a.APIVersion)
@@ -698,7 +709,8 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 	}
 	addProblems(validateNext(a.Spec.Next))
 	addProblems(validateRequires(&a.Spec.Requires))
-	addProblems(validateRun(&a.Spec, params))
+	runProblems, runFields := validateRun(&a.Spec, params)
+	addLocated(runProblems, runFields)
 	addProblems(validateLifecycle(&a.Spec.Lifecycle))
 	addProblems(validateOnFailure(&a.Spec.Lifecycle, a.Spec.Next))
 	addProblems(validateConcurrency(&a.Spec.Concurrency))
@@ -956,11 +968,18 @@ func trimVarPrefix(fieldPath string) (string, bool) {
 }
 
 // validateRun 校验 run：files / entrypoint / env / workDir。
-func validateRun(spec *Spec, params paramInfo) []string {
+// 第二个返回值与 problems 平行：能定位到字段的问题给 field（供 details.causes[]）。
+func validateRun(spec *Spec, params paramInfo) ([]string, []string) {
 	run := &spec.Run
 	var p []string
+	var fields []string
 	add := func(code, format string, args ...any) {
 		p = append(p, code+": "+fmt.Sprintf(format, args...))
+		fields = append(fields, "")
+	}
+	addAt := func(field, code, format string, args ...any) {
+		p = append(p, code+": "+fmt.Sprintf(format, args...))
+		fields = append(fields, field)
 	}
 
 	// files：路径形状 + 限额。写入期**只校验字符串/限额**，不解析符号链接
@@ -993,18 +1012,25 @@ func validateRun(spec *Spec, params paramInfo) []string {
 	}
 
 	// entrypoint：必须在 files 里，且以 #! 开头。
+	const entrypointField = "spec.run.entrypoint"
 	if run.Entrypoint == "" {
-		add(CodeEntrypointNoShebang, "run.entrypoint 必填（必须是 files 里的一个 key）")
+		addAt(entrypointField, CodeEntrypointMissing, "run.entrypoint 必填（必须是 files 里的一个 key）")
 	} else if body, ok := run.Files[run.Entrypoint]; !ok {
-		add(CodeEntrypointNoShebang, "run.entrypoint %q 不在 files 里", run.Entrypoint)
+		addAt(entrypointField, CodeEntrypointNotInFiles, "run.entrypoint %q 不在 files 里", run.Entrypoint)
 	} else if !strings.HasPrefix(body, "#!") {
-		add(CodeEntrypointNoShebang, "入口文件 %q 必须以 #! 开头（执行方式是直接 exec，不经 shell）",
+		addAt(entrypointField, CodeEntrypointNoShebang, "入口文件 %q 必须以 #! 开头（执行方式是直接 exec，不经 shell）",
 			run.Entrypoint)
 	}
 
-	p = append(p, validateEnv(run, &spec.Requires)...)
-	p = append(p, validateWorkDir(run, params)...)
-	return p
+	for _, problem := range validateEnv(run, &spec.Requires) {
+		p = append(p, problem)
+		fields = append(fields, "")
+	}
+	for _, problem := range validateWorkDir(run, params) {
+		p = append(p, problem)
+		fields = append(fields, "")
+	}
+	return p, fields
 }
 
 // filePathProblem 校验产物体内的相对路径，返回空串表示合法。

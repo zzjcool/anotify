@@ -694,7 +694,7 @@ func decodeConfigWrite(r *http.Request, wantKind, payloadKey string, payloadDst 
 		d := json.NewDecoder(bytes.NewReader(rawPayload))
 		d.DisallowUnknownFields()
 		if err := d.Decode(payloadDst); err != nil {
-			return meta, unknownFieldError(err)
+			return meta, strictJSONError(err, rawPayload, payloadDst, payloadKey)
 		}
 	}
 	return meta, nil

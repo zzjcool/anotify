@@ -84,6 +84,14 @@ paths:
       tags: [capabilities]
       security: [{session: []}]
       summary: "创建能力版本（省略 version 时按内容折叠复用已有行）"
+      description: |
+        请求体解码失败一律 400，细节在 `details.causes[]`（`field` 是完整字段路径）：
+
+        - 不是合法 JSON（截断 / 少逗号）→ `invalid_json`，`message` 带出错字节位置；
+        - 未知字段 → `unknown_field`，`causes[0].field` 如 `spec.run.shell`，`message`
+          附该层允许的键（与 `…/yaml` 入口同形，后者多带行号）；
+        - 类型不符 → `value_invalid`，`message` 用 JSON 词汇（必须是数组 / 整数 / 对象，
+          实际是字符串 / 对象 …），不出现 Go 类型名。
       requestBody:
         required: true
         content:
@@ -2468,7 +2476,7 @@ components:
           description: "HTTP 状态码（与响应行一致）"
         reason:
           type: string
-          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）"
+          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）。写入口的请求体解码：不是合法 JSON → `invalid_json`、未知字段 → `unknown_field`、类型不符 → `value_invalid`，三者都带 `details.causes[]`（`field` 是完整字段路径）"
         message: {type: string}
         details: {$ref: '#/components/schemas/StatusDetails'}
     AuthError:
@@ -2583,7 +2591,7 @@ components:
       properties:
         entrypoint:
           type: string
-          description: "必须是 `files` 里的一个 key，且正文以 `#!` 开头（直接 exec，不经 shell）"
+          description: "必须是 `files` 里的一个 key，且正文以 `#!` 开头（直接 exec，不经 shell）。三种问题各有机器码：缺失 → `entrypoint_missing`、不在 `files` 里 → `entrypoint_not_in_files`、正文无 shebang → `entrypoint_no_shebang`；均带 `details.causes[].field=spec.run.entrypoint`"
         files:
           type: object
           description: "相对路径 → 正文（全部展开进工作目录，0600；入口额外 0700）"
