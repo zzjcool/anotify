@@ -3336,8 +3336,7 @@
 		 * bead 同步循环；终点相位与起点一致，不会跳到中间。
 		 */
 		function startFlow(e, len, drawMs) {
-			/* 减少动效下不建这条 iterations:Infinity 的 shim：它会一直跑、永不进终态；
-			 * is-flow 的两个 CSS 消费方在 reduce 下本就 display:none，跳过零视觉损失。 */
+			/* reduce 下不建这条 iterations:Infinity 的 shim（一直跑、永不进终态）：is-flow 的两个 CSS 消费方本就 display:none。 */
 			if (reduceNow()) return;
 			if (!e.g || !e.core) return;
 			// shim 的循环速度跟着拍长走（0.5× 更慢），但 loop 本身是**无缝**的：
@@ -3364,8 +3363,7 @@
 			}
 		}
 
-		/* 运行中切到减少动效：startFlow 的提前返回只管新建，停掉已在跑的 shim 靠这段。
-		 * 取舍：切回 no-preference 不重建（反推相位会闪），等下次 reveal/replay 自然恢复。 */
+		/* 运行中切到减少动效：startFlow 的提前返回只管新建，停掉已在跑的 shim 靠这段（切回 no-preference 不重建：反推相位会闪，等下次 reveal/replay 恢复）。 */
 		const reduceMq = window.matchMedia
 			? window.matchMedia("(prefers-reduced-motion: reduce)")
 			: null;

@@ -27,10 +27,10 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 /* BASELINE-BEGIN（`--init` / `--update` 只改这一段） */
 export const BASELINE = {
 	"schemaVersion": 2,
-	"measuredAt": "2026-11-28",
-	"commentLines": 42820,
-	"codeLines": 300680,
-	"files": 796,
+	"measuredAt": "2026-11-29",
+	"commentLines": 42811,
+	"codeLines": 306398,
+	"files": 808,
 	"dirs": {
 		".": 86,
 		".github/workflows": 107,
@@ -90,7 +90,7 @@ export const BASELINE = {
 		"internal/version": 48,
 		"internal/ws": 669,
 		"internal/yamldoc": 262,
-		"scripts": 3560,
+		"scripts": 3559,
 		"scripts/demo": 16,
 		"scripts/e2e": 632,
 		"scripts/e2e/fixtures": 0,
@@ -110,7 +110,7 @@ export const BASELINE = {
 		"web-src": 3,
 		"web-src/layouts": 98,
 		"web-src/locales": 49,
-		"web-src/pages": 2283,
+		"web-src/pages": 2275,
 		"web/fonts": 31
 	},
 	"dense": {
