@@ -22,7 +22,6 @@ import (
 )
 
 // mkCap 造一个未落库的能力行：正文是真实脚本（run.sh），不是 handler 镜像。
-//
 func mkCap(nsID, name string, version int, next []string) *CapabilityVersion {
 	return &CapabilityVersion{
 		NamespaceID: nsID,
