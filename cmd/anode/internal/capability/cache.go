@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/artifact"
 )
@@ -205,6 +206,100 @@ func (c *Cache) Entries() ([]Entry, []error) {
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Digest < entries[j].Digest })
 	return entries, problems
+}
+
+// Collect 回收长期没被部署、也没被当前执行引用的缓存条目（#797）。
+//
+// 现场证据：一台跑了十余天的 dev 节点在 capabilities/ 里积了 68 个历史版本，
+// 之前没有任何清理逻辑。判据：最近部署时间（artifact.yaml 的 mtime）距今
+// >= ttl 就回收；maxEntries 是**容量上限**而不是保留底数——TTL 内的条目超过
+// 这个数时最旧的那批也回收，所以短时间大量部署同样不会把缓存顶成无界。
+// ttl <= 0 = 不按时间回收；maxEntries <= 0 = 不设容量上限；两者都关掉时无副作用。
+//
+// keep 是调用方给的「现在还需要」的 digest 集（正在执行的任务随后要按 digest
+// 读产物），它永远不删。只处理根目录下名字是合法 hex、内容能通过完整校验的
+// 条目：损坏/被替换/符号链接一律跳过并计入 errors，绝不猜着删。
+func (c *Cache) Collect(now time.Time, keep map[string]bool, ttl time.Duration, maxEntries int) ([]string, []error) {
+	if ttl <= 0 && maxEntries <= 0 {
+		return nil, nil
+	}
+	root, err := c.resolvedRoot()
+	if err != nil {
+		return nil, []error{err}
+	}
+	names, err := os.ReadDir(root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, []error{fmt.Errorf("capability: 读取缓存根 %s: %w", root, err)}
+	}
+	type candidate struct {
+		dir     string
+		digest  string
+		addedAt time.Time
+	}
+	var cands []candidate
+	var errs []error
+	for _, name := range names {
+		if !hexDigestName(name.Name()) {
+			continue
+		}
+		dir := filepath.Join(root, name.Name())
+		info, lerr := os.Lstat(dir)
+		if lerr != nil {
+			errs = append(errs, fmt.Errorf("capability: 查看缓存条目 %s: %w", dir, lerr))
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			errs = append(errs, fmt.Errorf("capability: 缓存条目 %s 不是普通目录，跳过回收", dir))
+			continue
+		}
+		digest := artifact.DigestPrefix + name.Name()
+		if _, lerr := c.Load(digest); lerr != nil {
+			errs = append(errs, lerr)
+			continue
+		}
+		addedAt := info.ModTime()
+		if finfo, ferr := os.Lstat(filepath.Join(dir, artifactFileName)); ferr == nil {
+			addedAt = finfo.ModTime()
+		}
+		cands = append(cands, candidate{dir: dir, digest: digest, addedAt: addedAt})
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if !cands[i].addedAt.Equal(cands[j].addedAt) {
+			return cands[i].addedAt.After(cands[j].addedAt)
+		}
+		return cands[i].digest > cands[j].digest
+	})
+	var doomed []candidate
+	retained := 0
+	for _, cand := range cands {
+		if keep[cand.digest] {
+			continue
+		}
+		if ttl <= 0 || now.Sub(cand.addedAt) < ttl {
+			retained++
+			if maxEntries <= 0 || retained <= maxEntries {
+				continue
+			}
+		}
+		doomed = append(doomed, cand)
+	}
+	var removed []string
+	for _, cand := range doomed {
+		info, lerr := os.Lstat(cand.dir)
+		if lerr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			errs = append(errs, fmt.Errorf("capability: 回收前复核失败 %s: %v", cand.dir, lerr))
+			continue
+		}
+		if rerr := os.RemoveAll(cand.dir); rerr != nil {
+			errs = append(errs, fmt.Errorf("capability: 回收缓存条目 %s: %w", cand.dir, rerr))
+			continue
+		}
+		removed = append(removed, cand.dir)
+	}
+	return removed, errs
 }
 
 // resolvedRoot 创建（如需要）并解析缓存根；根本身允许是符号链接（用户数据目录），

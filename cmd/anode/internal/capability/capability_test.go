@@ -641,3 +641,94 @@ func TestDeployNilFrame(t *testing.T) {
 		t.Fatalf("ack = %+v", ack)
 	}
 }
+
+func cacheEntryFile(t *testing.T, root, digest string) string {
+	t.Helper()
+	return filepath.Join(root, strings.TrimPrefix(digest, artifact.DigestPrefix), artifactFileName)
+}
+
+func TestCacheCollectReclaimsOnlyExpiredUnreferencedEntries(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "capabilities")
+	c := NewCache(root)
+	oldArt, oldDigest, _ := testArtifact(t, "greeter", 1, []string{"sh"})
+	newArt, newDigest, _ := testArtifact(t, "greeter", 2, []string{"sh"})
+	for _, st := range []struct {
+		a      *artifact.Artifact
+		digest string
+	}{{oldArt, oldDigest}, {newArt, newDigest}} {
+		if _, err := c.Store(st.a, st.digest); err != nil {
+			t.Fatalf("Store(v%d): %v", st.a.Metadata.Version, err)
+		}
+	}
+	now := time.Now()
+	ttl := 7 * 24 * time.Hour
+	removed, errs := c.Collect(now, nil, ttl, 0)
+	if len(removed) != 0 || len(errs) != 0 {
+		t.Fatalf("TTL 内一个都不能删：%+v %+v", removed, errs)
+	}
+	old := now.Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(cacheEntryFile(t, root, oldDigest), old, old); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	removed, errs = c.Collect(now, map[string]bool{oldDigest: true}, ttl, 0)
+	if len(removed) != 0 || len(errs) != 0 {
+		t.Fatalf("活跃执行引用的 digest 不能被当成历史版本：%+v %+v", removed, errs)
+	}
+	if removed, errs = c.Collect(now, map[string]bool{}, ttl, 0); len(errs) != 0 {
+		t.Fatalf("Collect: %+v", errs)
+	} else if len(removed) != 1 || !strings.Contains(removed[0], strings.TrimPrefix(oldDigest, artifact.DigestPrefix)) {
+		t.Fatalf("只该回收过期且无引用的那一条：%+v", removed)
+	}
+	if c.Has(oldDigest) {
+		t.Fatal("过期版本必须真的从缓存里消失")
+	}
+	if !c.Has(newDigest) {
+		t.Fatal("仍在 TTL 内的版本不能删")
+	}
+	if removed, errs = c.Collect(now, map[string]bool{}, 0, 0); len(removed) != 0 || len(errs) != 0 {
+		t.Fatalf("两个上限都没给时不许有副作用：%+v %+v", removed, errs)
+	}
+}
+
+func TestCacheCollectCapsEntryCountAndSkipsCorrupt(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "capabilities")
+	c := NewCache(root)
+	digests := make([]string, 0, 3)
+	for _, version := range []int{1, 2, 3} {
+		a, digest, _ := testArtifact(t, "greeter", version, []string{"sh"})
+		if _, err := c.Store(a, digest); err != nil {
+			t.Fatalf("Store(%d): %v", version, err)
+		}
+		stamp := time.Now().Add(time.Duration(version+1) * time.Hour)
+		if err := os.Chtimes(cacheEntryFile(t, root, digest), stamp, stamp); err != nil {
+			t.Fatalf("Chtimes: %v", err)
+		}
+		digests = append(digests, digest)
+	}
+	corrupt := strings.Repeat("ab", 32)
+	if err := os.MkdirAll(filepath.Join(root, corrupt), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, corrupt, artifactFileName), []byte("not: [valid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, errs := c.Collect(time.Now(), map[string]bool{}, 0, 1)
+	if len(errs) != 1 {
+		t.Fatalf("损坏条目必须报错而不是被删：%+v", errs)
+	}
+	if len(removed) != 2 {
+		t.Fatalf("容量上限只留最新 1 条：%+v", removed)
+	}
+	if !c.Has(digests[2]) {
+		t.Fatal("最新的版本必须在容量上限里活下来")
+	}
+	for _, gone := range digests[:2] {
+		if c.Has(gone) {
+			t.Fatalf("超出容量上限的旧版本应被回收：%s", gone)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, corrupt, artifactFileName)); err != nil {
+		t.Fatalf("校验不过的条目不能被删（不能凭猜测回收）：%v", err)
+	}
+}

@@ -312,6 +312,8 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 // Recover 从持久 attempt 记录恢复物理槽位账本（重启/崩溃后调用）。
 //
 // 未确认 reaped 的旧执行保持 busy/unknown：不能因为新进程内存为空就报 idle。pgid 还活着 → 占用该槽；pgid 已消失 → 记录为已回收（安全可释放）。
+// 「活着」必须带身份核验（ResultRecord.OwnsProcessGroup）：宿主机重启过或
+// pgid 被回绕复用后，同号的进程组是别人的，只能判历史执行已消亡（#797）。
 func (r *Runner) Recover() error {
 	records, err := r.opts.Results.UnreapedRecords()
 	if err != nil {
@@ -321,7 +323,11 @@ func (r *Runner) Recover() error {
 		if rec.Slot == nil || *rec.Slot < 0 {
 			continue
 		}
-		if rec.PGID <= 0 || !groupAlive(rec.PGID) {
+		if !groupAlive(rec.PGID) || rec.ProcessGroupReused() {
+			if groupAlive(rec.PGID) {
+				r.logf("runner: 重启恢复：task=%s attempt=%d 的进程组 %d 已被别人占用（boot_id/starttime 不符，#797），按已回收处理，不 kill",
+					rec.TaskID, rec.Attempt, rec.PGID)
+			}
 			r.reapRecovered(rec)
 			continue
 		}
@@ -389,7 +395,7 @@ func (r *Runner) watchRecovered(rec resultstore.Record) {
 		case <-r.recoveryStop:
 			return
 		case <-ticker.C:
-			if !groupAlive(rec.PGID) {
+			if !groupAlive(rec.PGID) || rec.ProcessGroupReused() {
 				r.reapRecovered(rec)
 				return
 			}
@@ -397,9 +403,14 @@ func (r *Runner) watchRecovered(rec resultstore.Record) {
 				continue
 			}
 			reclaimed = true
+			if !rec.OwnsProcessGroup() {
+				r.logf("runner: 历史进程组 %d（task=%s attempt=%d）认不出身份（leader 已消失），只观察不动手（#797）",
+					rec.PGID, rec.TaskID, rec.Attempt)
+				continue
+			}
 			r.logf("runner: 历史进程组 %d（task=%s attempt=%d slot=%d phase=%s）超过期限仍在，强制回收（#750）",
 				rec.PGID, rec.TaskID, rec.Attempt, slotOf(rec), rec.Phase)
-			r.reclaimGroup(rec.PGID)
+			r.reclaimGroup(rec)
 		}
 	}
 }
@@ -420,8 +431,9 @@ func slotOf(rec resultstore.Record) int {
 }
 
 // reclaimGroup 是 #750 对「重启后无从跟踪的孤儿」唯一的收割路径：恢复记录没有内存 Attempt。
-func (r *Runner) reclaimGroup(pgid int) {
-	if pgid <= 0 {
+func (r *Runner) reclaimGroup(rec resultstore.Record) {
+	pgid := rec.PGID
+	if pgid <= 0 || !groupAlive(pgid) || !rec.OwnsProcessGroup() {
 		return
 	}
 	grace := r.opts.TermGrace
@@ -433,6 +445,9 @@ func (r *Runner) reclaimGroup(pgid int) {
 	go func() {
 		defer r.wg.Done()
 		if waitGroupGone(pgid, grace, reapConfirmInterval, r.recoveryStop) {
+			return
+		}
+		if !rec.OwnsProcessGroup() {
 			return
 		}
 		_ = syscall.Kill(-pgid, syscall.SIGKILL)
@@ -455,6 +470,25 @@ func (r *Runner) reapRecovered(rec resultstore.Record) {
 	}
 	r.mu.Unlock()
 	r.sendCancelAck(&protocol.CancelAckFrame{Type: protocol.FrameCancelAck, TaskID: rec.TaskID, Attempt: rec.Attempt, LeaseID: rec.LeaseID, Slot: intPtr(*rec.Slot), ProcessGroupReaped: true})
+}
+
+// ActiveDigests 返回当前执行/已预留任务钉住的产物 digest（缓存 GC 的 keep 集）：
+// 这些产物随后还要读，不能被当成「历史版本」回收（#797）。
+func (r *Runner) ActiveDigests() map[string]bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[string]bool, len(r.running)+len(r.reservations))
+	for _, att := range r.running {
+		if att.ref.Digest != "" {
+			out[att.ref.Digest] = true
+		}
+	}
+	for _, res := range r.reservations {
+		if res.ref.Digest != "" {
+			out[res.ref.Digest] = true
+		}
+	}
+	return out
 }
 
 // HandleDispatch 处理 task.dispatch：只做校验与真实槽位预留，不发 token、不执行。

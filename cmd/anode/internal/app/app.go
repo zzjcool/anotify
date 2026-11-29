@@ -285,6 +285,15 @@ func (a *App) CollectGarbage(now time.Time) []string {
 	for _, p := range removed {
 		a.logf("app: GC 删除已过期系统路径: %s", p)
 	}
+	if a.node != nil {
+		versions, cacheErrs := a.node.CollectCapabilityCache(now, a.runner.ActiveDigests())
+		for _, err := range cacheErrs {
+			a.logf("app: 能力缓存 GC 跳过/失败: %v", err)
+		}
+		for _, p := range versions {
+			a.logf("app: 能力缓存 GC 删除历史版本: %s", p)
+		}
+	}
 	return removed
 }
 

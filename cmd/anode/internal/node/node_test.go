@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/applied"
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
@@ -477,5 +478,54 @@ func TestCorruptAppliedIsNotTrustedOnRestart(t *testing.T) {
 	}
 	if loaded.Revision != "rev-2" {
 		t.Fatalf("revision = %q", loaded.Revision)
+	}
+}
+
+func TestCollectCapabilityCacheReclaimsOnlyStaleVersions(t *testing.T) {
+	f := newFixture(t, "wss://hub.example", "")
+	digests := make([]string, 0, 2)
+	for _, version := range []int{1, 2} {
+		a := &artifact.Artifact{
+			APIVersion: artifact.APIVersion,
+			Kind:       artifact.KindCapability,
+			Metadata:   artifact.Metadata{Name: "greeter", Version: version},
+			Spec: artifact.Spec{
+				Params: json.RawMessage(`{}`),
+				Next:   []string{},
+				Run: artifact.Run{
+					Entrypoint: "run.sh",
+					Files:      map[string]string{"run.sh": "#!/bin/sh\necho ok\n"},
+				},
+				Requires: artifact.Requires{Commands: []string{"sh"}, Values: []string{}},
+			},
+		}
+		data, err := artifact.MarshalYAML(a)
+		if err != nil {
+			t.Fatalf("MarshalYAML: %v", err)
+		}
+		parsed, digest, err := artifact.Decode(data)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if _, err := f.node.cache.Store(parsed, digest); err != nil {
+			t.Fatalf("Store(v%d): %v", version, err)
+		}
+		digests = append(digests, digest)
+	}
+	stale := time.Now().Add(-30 * 24 * time.Hour)
+	staleEntry := filepath.Join(f.node.cache.Root, strings.TrimPrefix(digests[0], artifact.DigestPrefix), "artifact.yaml")
+	if err := os.Chtimes(staleEntry, stale, stale); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+
+	removed, errs := f.node.CollectCapabilityCache(time.Now(), map[string]bool{})
+	if len(errs) != 0 || len(removed) != 1 {
+		t.Fatalf("只该回收那个历史版本：removed=%+v errs=%+v", removed, errs)
+	}
+	if f.node.HasCapability(digests[0]) {
+		t.Fatal("过期版本必须从缓存里消失（hello.capabilities 不再申报它）")
+	}
+	if !f.node.HasCapability(digests[1]) {
+		t.Fatal("TTL 内的版本不能被回收")
 	}
 }

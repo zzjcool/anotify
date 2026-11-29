@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/applied"
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
@@ -250,6 +251,18 @@ func (n *Node) ApplyWelcome(welcome protocol.WelcomeFrame) (*protocol.ConfigAppl
 
 // HasCapability 报告某个 digest 是否已安全缓存（存在且通过完整校验）。
 func (n *Node) HasCapability(digest string) bool { return n.cache.Has(digest) }
+
+const (
+	capabilityCacheTTL        = 7 * 24 * time.Hour // 历史能力版本的保留期（#797）
+	capabilityCacheMaxEntries = 128                // TTL 内的条目也最多留这么多（#797）
+)
+
+// CollectCapabilityCache 回收长期没部署的产物缓存条目（#797）。
+//
+// keep 必须包含当前活跃执行引用的 digest：那些任务随后还要按 digest 读产物。
+func (n *Node) CollectCapabilityCache(now time.Time, keep map[string]bool) ([]string, []error) {
+	return n.cache.Collect(now, keep, capabilityCacheTTL, capabilityCacheMaxEntries)
+}
 
 // MachineState 返回机器级生效配置快照（revision + local>node 合并后的 vars/limits）。
 //
