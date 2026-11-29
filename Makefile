@@ -121,7 +121,7 @@ check-test-discipline: ## 测试纪律棘轮：waitForTimeout/吞异常/t.Skip/t
 	node scripts/check-test-discipline.mjs --self-test
 	node scripts/check-test-discipline.mjs
 
-check-comment-density: ## 注释/文档棘轮：目录与总量注释行冻结、单文件密度阈值、docs 面只许收缩（docs/lint-guards.md L12）
+check-comment-density: ## 注释/文档棘轮：目录与总量只数实现注释、单文件密度阈值、doc 注释只守下限、docs 面只许收缩（docs/lint-guards.md L12）
 	node scripts/check-comment-density.mjs --self-test
 	node scripts/check-comment-density.mjs
 
