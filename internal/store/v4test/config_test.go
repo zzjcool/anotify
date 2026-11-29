@@ -301,9 +301,9 @@ func TestConfigNodeCASAndApplied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get default node config: %v", err)
 	}
-	if len(cfg.Namespaces) != 1 || cfg.Namespaces[0] != "*" ||
+	if len(cfg.Namespaces) != 0 ||
 		cfg.Revision != 0 || cfg.ResourceVersion != 1 || len(cfg.Vars) != 0 {
-		t.Fatalf("空默认 = %+v, want namespaces [*] / revision 0 / rv 1", cfg)
+		t.Fatalf("空默认 = %+v, want namespaces []（默认拒绝）/ revision 0 / rv 1", cfg)
 	}
 	if cfg.AppliedRevision != 0 || cfg.AppliedHash != "" || cfg.AppliedAt != nil {
 		t.Fatalf("applied 默认 = %+v", cfg)
