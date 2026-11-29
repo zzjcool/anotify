@@ -517,17 +517,17 @@
 
 	/* ---------- 语言习惯的本机记忆（localStorage） ----------
 	 *
-	 * 语言提示条（.lang-hint）全站按「浏览器首选语言 ≠ 当前页语言」出现，所以需要
-	 * 一份“用户自己表态过”的记忆，否则会一直唠叨：
+	 * 语言提示条（.lang-hint）按「浏览器首选语言 ≠ 当前页语言」出现，所以要记住用户表过态的：
 	 *
-	 *   chosen    用户主动选过的语言（侧栏/登录页语言切换器，或点过横幅的「切换」）。
-	 *             有它就不再拿浏览器语言去劝，反而以它为准；它等于当前页语言时完全不弹。
-	 *   dismissed 用户 X 掉的目标语言列表（按语言码记，不是全局静音）：
-	 *             关掉英文提示后，若浏览器首选语言换成日文，新的日文提示仍然有效。
+	 *   chosen    主动选过的语言：切换器点任一项（**含当前语言**＝「保持」）、横幅的「切换」
+	 *             或「保持」。它等于当前页语言时完全不弹，也不拿浏览器语言去劝他换。
+	 *   dismissed 用户 X 掉的目标语言列表（按语言码记，不是全局静音）：关掉英文提示后，
+	 *             若浏览器首选语言换成日文，新的日文提示仍然有效。
 	 *
 	 * 存储形状：{ "chosen": "en", "dismissed": ["en"] }，键名 anotify-lang-hint。
-	 * localStorage 不可用（隐私模式/配额）时全部退化成“每次重新判断”，不影响渲染。 */
+	 * 会话内只提示一次（LANG_HINT_SESSION_KEY）；localStorage 不可用时退化成每会话一次。 */
 	const LANG_HINT_KEY = "anotify-lang-hint";
+	const LANG_HINT_SESSION_KEY = LANG_HINT_KEY + "-shown";
 	function readLangHintState() {
 		const empty = { chosen: "", dismissed: [] };
 		try {
@@ -564,6 +564,22 @@
 		state.chosen = code;
 		writeLangHintState(state);
 	}
+	function langHintShownThisSession() {
+		try {
+			return sessionStorage.getItem(LANG_HINT_SESSION_KEY) === "1";
+		} catch (_) {
+			return false;
+		}
+	}
+	function markLangHintShown() {
+		try {
+			sessionStorage.setItem(LANG_HINT_SESSION_KEY, "1");
+		} catch (_) {
+			/* 写不进去：同一标签页后面的页面还会再弹，仅此而已 */
+		}
+	}
+	/* 语言菜单里点当前语言 = 「保持」：要顺手收起横幅（由 mountLangHint 注册） */
+	let langHintRemove = null;
 
 	/* ---------- Language switcher dropdown (shared builder) ----------
 	 * Creates a trigger button + popup menu from language data.
@@ -655,11 +671,17 @@
 				el("span", { text: item.label }),
 			);
 			if (item.isCurrent) a.setAttribute("aria-current", "true");
-			/* 用户自己选了语言 = 语言习惯（见 LANG_HINT_KEY）：以后一切以这次选择为准，
-			 * 不再按浏览器语言劝他换 —— 否则“手动切到英文站”之后，英文页面上
-			 * 反而会弹“本网站提供简体中文版本”。只在点非当前语言时记。 */
-			if (!item.isCurrent)
-				a.addEventListener("click", () => rememberChosenLang(item.code));
+			/* 点任一项都算语言习惯（LANG_HINT_KEY）：只在点非当前语言时记的话，
+			 * 「我就要中文」这个最明确的表态会被忽略。点当前语言＝「保持」：
+			 * 记下、收起横幅、不跳转（当前语言项的 href 指向本页）。 */
+			a.addEventListener("click", (e) => {
+				rememberChosenLang(item.code);
+				if (!item.isCurrent) return;
+				e.preventDefault();
+				if (langHintRemove) langHintRemove();
+				closeMenu();
+				trigger.focus();
+			});
 			menuItems.push(a);
 			menu.append(a);
 		}
@@ -5173,12 +5195,9 @@
 	 * Shows a dismissible top banner when the visitor's browser language
 	 * differs from the current page language AND the site has that language.
 	 * Pure client-side: no redirect, no build-time DOM.
-	 * Must run AFTER mountLayout (which prepends the layout root) so the
-	 * banner lands as body's first child.
-	 *
-	 * 全站生效（含 login）：早期只白名单了 login/index，用户反馈“别的页面看不到提示”。
-	 * 现在由“浏览器首选语言 ≠ 当前页语言”决定，不再看页名；是否骚扰由本机记忆兜着
-	 * （主动选过的语言 + 关掉过的目标语言，见 LANG_HINT_KEY）。 */
+	 * Full-site (incl. login): decided by "browser language ≠ page language", not by page
+	 * name. Must run AFTER mountLayout so the banner lands as body's first child. How much
+	 * it nags is bounded by LANG_HINT_KEY (chosen / dismissed) plus one hint per session. */
 	function mountLangHint() {
 		/* Idempotent: don't double-insert */
 		if (document.querySelector(".lang-hint")) return;
@@ -5272,11 +5291,27 @@
 		const textKey = "common.lang.hint.text." + target.code;
 		const actionKey = "common.lang.hint.action." + target.code;
 		const dismissKey = "common.lang.hint.dismiss." + target.code;
+		const keepKey = "common.lang.hint.keep." + target.code;
 		const text = t(textKey);
 		const action = t(actionKey);
 		const dismiss = t(dismissKey);
-		if (text === textKey || action === actionKey || dismiss === dismissKey)
+		/* 「保持中文」要叫得出当前语言：名字取自已挂载的语言菜单 */
+		const currentCode = lowerToCanon[currentLower] || currentLower;
+		const currentName = (
+			document.querySelector('.lang-menu a[hreflang="' + currentCode + '"]')
+				?.textContent || currentCode
+		).trim();
+		const keep = t(keepKey).replace("{lang}", currentName);
+		if (
+			text === textKey ||
+			action === actionKey ||
+			dismiss === dismissKey ||
+			keep === keepKey
+		)
 			return; /* i18n not loaded (file://) — silent */
+
+		/* 本会话已经提示过一次：后续页面不再弹（跨会话不记，记的是 chosen/dismissed） */
+		if (langHintShownThisSession()) return;
 
 		/* 5) Build DOM (el(), no innerHTML) */
 		const globe = icon(
@@ -5316,6 +5351,20 @@
 		 * 不只在 dismissed 里记：否则回到原语言页会又弹一次，等于没记住用户的选择。 */
 		actionEl.addEventListener("click", () => rememberChosenLang(target.code));
 
+		/* 「保持」= 在当前语言上表态：记 chosen（不是 dismissed：别的语言页仍该提示）。 */
+		const keepBtn = el(
+			"button",
+			{
+				class: "lang-hint-keep shrink-0 rounded-full px-3 py-1 text-[13px]",
+				type: "button",
+			},
+			document.createTextNode(keep),
+		);
+		keepBtn.addEventListener("click", () => {
+			rememberChosenLang(currentCode);
+			removeBanner();
+		});
+
 		const inner = el(
 			"div",
 			{
@@ -5330,6 +5379,7 @@
 				document.createTextNode(text),
 			),
 			actionEl,
+			keepBtn,
 			closeBtn,
 		);
 
@@ -5345,6 +5395,7 @@
 		);
 
 		document.body.prepend(banner);
+		markLangHintShown();
 
 		/* 5b) F8：提示条在流内（不是 overlay），会把整页推下去。侧栏是
 		 * height:100dvh 的 sticky 元素，不修正就会比视口多出一条提示条的高度，
@@ -5416,15 +5467,12 @@
 
 		/* 6) Close：一次性瞬时收起（不跑过渡帧）：偏移归零 + 移除同步完成。
 		 * 保留焦点转移：关掉横幅后焦点不能丢在 body 上。 */
-		function closeHint() {
+		function removeBanner() {
+			langHintRemove = null;
 			window.removeEventListener("resize", onResize);
 			window.removeEventListener("scroll", onScroll);
 			clearTimeout(resizeTimer);
 			if (scrollRaf) cancelAnimationFrame(scrollRaf);
-			/* 用户明确拒绝了这个目标语言 → 记在本机，以后不再弹同一个提示。
-			 * 必须在 banner.remove() 前写：target 是外层的语言对象，别和下面
-			 * 的 focusTarget 搞混。 */
-			rememberDismissedLang(target.code);
 			/* 提示条消失 = 顶部偏移归零，侧栏恢复满高 */
 			document.documentElement.style.setProperty("--shell-top-offset", "0px");
 			banner.remove();
@@ -5435,14 +5483,21 @@
 				) || null;
 			if (focusTarget) focusTarget.focus();
 		}
+		/* 点 × = 明确拒绝这个目标语言：记本机，以后不再弹同一个提示。
+		 * 必须在 banner.remove() 前写：target 是外层的语言对象。 */
+		function dismissHint() {
+			rememberDismissedLang(target.code);
+			removeBanner();
+		}
+		langHintRemove = removeBanner;
 
-		closeBtn.addEventListener("click", closeHint);
+		closeBtn.addEventListener("click", dismissHint);
 
 		/* Esc closes when focus is within the banner */
 		banner.addEventListener("keydown", (e) => {
 			if (e.key === "Escape") {
 				e.preventDefault();
-				closeHint();
+				dismissHint();
 			}
 		});
 	}

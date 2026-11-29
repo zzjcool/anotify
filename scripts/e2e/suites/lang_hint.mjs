@@ -13,17 +13,13 @@
  *   AC-4   traditional Chinese prefix-match (zh-TW → zh-CN target per coordinator ruling)
  *   AC-5   click action navigates to same page in target lang, query+hash preserved
  *   AC-6   关掉后记住（本机 localStorage）：刷新不再弹；清掉记忆后再弹
+ *   AC-12  一个会话只提示一次；在**当前语言**上表态（菜单 / 「保持」）也算表态
  *   AC-7   build-time HTML has zero banner markup (crawler/SEO safe)
- *   AC-9   mobile 390 viewport: no horizontal overflow
+ *   AC-9   mobile 390/360 viewport: no horizontal overflow
  *   scope  全站生效：keys/events 等工作台页也弹（不再只 login/index）
  *   AC-11  横幅滚出视口后侧栏与顶栏重新对齐（F8 不复发）
  *
- * NOTE on copy: the design doc (lang-hint-design.md §6.2) is the source of
- * truth for banner text. The requirements doc §5.1 suggested shorter copy
- * ("View this page in English?") but the design finalized longer copy
- * ("This site is also available in English"). Tests assert the design-doc
- * copy (what the implementation shipped). This is a documentation note, not
- * a product bug.
+ * NOTE on copy: banner text follows lang-hint-design.md §6.2, not requirements §5.1.
  *
  * Red line: this suite reports product bugs; it never weakens assertions.
  */
@@ -575,8 +571,11 @@ async function main() {
 			!(await getBanner(pg)),
 			"banner reappeared after dismiss",
 		);
-		/* 清掉记忆 → 回到“从没看过”的状态 */
-		await pg.evaluate(() => localStorage.clear());
+		/* 清掉记忆（含本会话的「已提示」标记）→ 回到“从没看过”的状态 */
+		await pg.evaluate(() => {
+			localStorage.clear();
+			sessionStorage.clear();
+		});
 		await pg.reload({ waitUntil: "load" });
 		await H.waitForAppReady(pg, "login");
 		H.check(
@@ -587,8 +586,7 @@ async function main() {
 		await ctx.close();
 	}
 	{
-		/* AC-6.4: 记忆是按目标语言记的，不是一个全局静音开关：
-		 * 关掉英文提示之后，若浏览器首选语言换成了日文（目标 ja），新的提示仍然出。 */
+		/* AC-6.4: 记忆按目标语言记，不是全局静音；同会话已提示过，故开新标签页。 */
 		const { pg, ctx } = await openWithLocale(
 			browser,
 			server.base,
@@ -603,22 +601,24 @@ async function main() {
 			});
 			Object.defineProperty(navigator, "language", { get: () => "ja-JP" });
 		});
-		await pg.goto(server.base + "/login.html", { waitUntil: "load" });
-		await H.waitForAppReady(pg, "login");
-		const other = await getBanner(pg);
+		const pgJa = await ctx.newPage();
+		await pgJa.goto(server.base + "/login.html", { waitUntil: "load" });
+		await H.waitForAppReady(pgJa, "login");
+		const other = await getBanner(pgJa);
 		H.check(
 			"AC-6.4 换了一个目标语言（ja）→ 新提示照弹",
 			!!other,
 			"no banner for a different target language",
 		);
 		if (other) {
-			const text = (await pg.textContent(".lang-hint-text")) || "";
+			const text = (await pgJa.textContent(".lang-hint-text")) || "";
 			H.check(
 				"AC-6.4 新提示文案是日文",
 				text.includes(BANNER_TEXT.ja),
 				`got "${text.trim()}"`,
 			);
 		}
+		await pgJa.close();
 		await ctx.close();
 	}
 	{
@@ -649,13 +649,15 @@ async function main() {
 				!(await getBanner(pg)),
 				"banner shown on the accepted language page",
 			);
-			await pg.goto(server.base + "/login.html", { waitUntil: "load" });
-			await H.waitForAppReady(pg, "login");
+			const backPg = await ctx.newPage();
+			await backPg.goto(server.base + "/login.html", { waitUntil: "load" });
+			await H.waitForAppReady(backPg, "login");
 			H.check(
 				"AC-6.5 回到原语言页仍提供切回英文（不是默默丢掉选择）",
-				!!(await getBanner(pg)),
+				!!(await getBanner(backPg)),
 				"no banner on the original-language page after accepting the switch",
 			);
+			await backPg.close();
 		}
 		await ctx.close();
 	}
@@ -706,29 +708,34 @@ async function main() {
 				!(await getBanner(pg)),
 				"banner shown on the language the user picked",
 			);
-			/* 回中文页：提示以“他选的英文”为准 */
-			await pg.goto(server.base + "/", { waitUntil: "load" });
-			await H.waitForAppReady(pg, "workspace");
-			const back = await getBanner(pg);
+			/* 回中文页：提示以“他选的英文”为准（新标签页 = 新会话，同 localStorage） */
+			const backPg = await ctx.newPage();
+			await backPg.goto(server.base + "/", { waitUntil: "load" });
+			await H.waitForAppReady(backPg, "workspace");
+			const back = await getBanner(backPg);
 			H.check(
 				"AC-6.6 回中文页时提示回他选的英文",
 				!!back,
 				"no banner towards the chosen language",
 			);
 			if (back) {
-				const text = (await pg.textContent(".lang-hint-text")) || "";
+				const text = (await backPg.textContent(".lang-hint-text")) || "";
 				H.check(
 					"AC-6.6 提示文案是英文（chosen 而不是浏览器语言）",
 					text.includes(BANNER_TEXT.en),
 					`got "${text.trim()}"`,
 				);
-				const innerLang = await pg.getAttribute(".lang-hint-inner", "lang");
+				const innerLang = await backPg.getAttribute(
+					".lang-hint-inner",
+					"lang",
+				);
 				H.check(
 					"AC-6.6 提示 lang=en",
 					innerLang === "en",
 					`got "${innerLang}"`,
 				);
 			}
+			await backPg.close();
 		}
 		await ctx.close();
 	}
@@ -748,12 +755,25 @@ async function main() {
 		if (closeBtn) {
 			const ariaLabel = await closeBtn.getAttribute("aria-label");
 			H.check(
-				`AC-8.1 close button aria-label is English dismiss`,
-				ariaLabel === "Dismiss language hint",
+				`AC-8.1 close button aria-label is don't-show-again`,
+				ariaLabel === "Don't show again",
 				`got "${ariaLabel}"`,
 			);
 		} else {
 			H.bad("AC-8.1 close button not found");
+		}
+		/* AC-8.4: 「保持」是 <button>，名字叫得出当前语言 */
+		const keepBtn = await pg.$(".lang-hint-keep");
+		H.check("AC-8.4 keep button exists", !!keepBtn, "no keep button");
+		if (keepBtn) {
+			const tag = await keepBtn.evaluate((b) => b.tagName);
+			const keepText = (await keepBtn.textContent()) || "";
+			H.check("AC-8.4 keep is a <button>", tag === "BUTTON", `tag=${tag}`);
+			H.check(
+				"AC-8.4 keep 文案带当前语言名",
+				keepText.includes("中文"),
+				`got "${keepText}"`,
+			);
 		}
 		/* AC-8.3: keyboard Tab reaches the action link */
 		await pg.keyboard.press("Tab");
@@ -770,13 +790,13 @@ async function main() {
 	}
 
 	/* =========================================================
-	 * AC-9: mobile 390 viewport — no horizontal overflow
+	 * AC-9: mobile 390/360 viewport — no horizontal overflow
 	 * ========================================================= */
-	console.log("--- AC-9: mobile 390 no horizontal overflow ---");
-	{
+	console.log("--- AC-9: mobile 390/360 no horizontal overflow ---");
+	for (const width of [390, 360]) {
 		const ctx = await browser.newContext({
 			locale: "en-US",
-			viewport: { width: 390, height: 844 },
+			viewport: { width, height: 844 },
 		});
 		await H.mockExternalCdn(ctx);
 		const pg = await ctx.newPage();
@@ -789,29 +809,32 @@ async function main() {
 			);
 		});
 		H.check(
-			`AC-9 mobile 390 no horizontal overflow`,
+			`AC-9 mobile ${width} no horizontal overflow`,
 			overflow <= 1,
 			`overflow=${overflow}px`,
 		);
-		/* Verify banner is visible and close/action are clickable on mobile */
+		/* 三个控件（切换 / 保持 / ×）窄屏可换行，但都必须可见且不出视口 */
 		const banner = await getBanner(pg);
-		H.check("AC-9 banner visible on mobile", !!banner, "no banner on mobile");
+		H.check(`AC-9 banner visible on mobile ${width}`, !!banner, "no banner");
 		if (banner) {
-			const actionBox = await pg
-				.$eval(".lang-hint-action", (el) => {
+			for (const sel of [
+				".lang-hint-action",
+				".lang-hint-keep",
+				".lang-hint-close",
+			]) {
+				const node = await pg.$(sel);
+				H.check(`AC-9 ${sel} exists at ${width}`, !!node, `${sel} missing`);
+				if (!node) continue;
+				const box = await node.evaluate((el) => {
 					const r = el.getBoundingClientRect();
-					return {
-						w: r.width,
-						h: r.height,
-						visible: r.width > 0 && r.height > 0,
-					};
-				})
-				.catch(() => null);
-			H.check(
-				"AC-9 action button visible on mobile",
-				actionBox && actionBox.visible,
-				"action not visible",
-			);
+					return { w: r.width, h: r.height, right: r.right };
+				});
+				H.check(
+					`AC-9 ${sel} visible inside viewport at ${width}`,
+					box.w > 0 && box.h > 0 && box.right <= width + 1,
+					JSON.stringify(box),
+				);
+			}
 		}
 		await ctx.close();
 	}
@@ -836,8 +859,8 @@ async function main() {
 				httpOnly: true,
 			},
 		]);
-		const pg = await ctx.newPage();
 		for (const path of ["/keys.html", "/events.html"]) {
+			const pg = await ctx.newPage();
 			await pg.goto(server.base + path, { waitUntil: "load" });
 			await H.waitForAppReady(pg, "workspace");
 			const banner = await getBanner(pg);
@@ -854,15 +877,18 @@ async function main() {
 					`got "${text.trim()}"`,
 				);
 			}
+			await pg.close();
 		}
-		/* 当前语言页不弹：/en/keys.html + en-US 浏览器 */
-		await pg.goto(server.base + "/en/keys.html", { waitUntil: "load" });
-		await H.waitForAppReady(pg, "workspace");
+		/* 当前语言页不弹：/en/keys.html + en-US 浏览器（新标签页，别被会话标记掩盖） */
+		const pgEn = await ctx.newPage();
+		await pgEn.goto(server.base + "/en/keys.html", { waitUntil: "load" });
+		await H.waitForAppReady(pgEn, "workspace");
 		H.check(
 			"scope /en/keys.html (en-US browser) → no banner",
-			!(await getBanner(pg)),
+			!(await getBanner(pgEn)),
 			"banner shown on matching-language page",
 		);
+		await pgEn.close();
 		await ctx.close();
 	}
 
@@ -1124,6 +1150,147 @@ async function main() {
 				`sidebar.height=${far.sidebar.height} vh=${far.vh} bottom=${far.sidebar.bottom}`,
 			);
 		}
+		await ctx.close();
+	}
+
+	/* AC-12 (#591): 每会话一次；在**当前语言**上表态（菜单 / 「保持」）也算表态 */
+	console.log("--- AC-12: 每会话一次 + 在当前语言上表态 ---");
+	{
+		const { pg, ctx } = await openWithLocale(
+			browser,
+			server.base,
+			"/login.html",
+			"en-US",
+		);
+		H.check(
+			"AC-12.1 第一页出现横幅",
+			!!(await getBanner(pg)),
+			"no banner on the first page",
+		);
+		await pg.goto(server.base + "/login.html?p=2", { waitUntil: "load" });
+		await H.waitForAppReady(pg, "login");
+		H.check(
+			"AC-12.1 同一会话第二页不再出现",
+			!(await getBanner(pg)),
+			"banner shown again in the same tab",
+		);
+		const fresh = await ctx.newPage();
+		await fresh.goto(server.base + "/login.html", { waitUntil: "load" });
+		await H.waitForAppReady(fresh, "login");
+		H.check(
+			"AC-12.1 新会话再提示一次（不是每台机器一次）",
+			!!(await getBanner(fresh)),
+			"no banner in a fresh session",
+		);
+		await fresh.close();
+		await ctx.close();
+	}
+	{
+		/* AC-12.2: 侧栏语言菜单点「中文」（当前语言）=「保持」 */
+		const ctx = await browser.newContext({ locale: "en-US" });
+		await H.mockExternalCdn(ctx);
+		const u = new URL(server.base);
+		await ctx.addCookies([
+			{
+				name: "anotify_session",
+				value: seedData.session,
+				domain: u.hostname,
+				path: "/",
+				httpOnly: true,
+			},
+		]);
+		const pg = await ctx.newPage();
+		await pg.goto(server.base + "/", { waitUntil: "load" });
+		await H.waitForAppReady(pg, "workspace");
+		H.check(
+			"AC-12.2 前置：中文首页上有英文横幅",
+			!!(await getBanner(pg)),
+			"no banner on the zh index",
+		);
+		await pg.click(".app-sidebar .lang-trigger");
+		await pg.click('.app-sidebar .lang-menu a[hreflang="zh-CN"]');
+		const gone = await pg
+			.waitForSelector(".lang-hint", { state: "detached", timeout: 4000 })
+			.then(
+				() => true,
+				() => false,
+			);
+		H.check("AC-12.2 点当前语言后横幅立即消失", gone, "banner still present");
+		const state = await pg.evaluate(() => ({
+			path: location.pathname,
+			stored: JSON.parse(localStorage.getItem("anotify-lang-hint") || "null"),
+		}));
+		H.check(
+			"AC-12.2 记下 chosen=zh-CN",
+			!!state.stored && state.stored.chosen === "zh-CN",
+			`storage=${JSON.stringify(state.stored)}`,
+		);
+		H.check(
+			"AC-12.2 不跳转（还停在同一页）",
+			state.path === "/",
+			`path=${state.path}`,
+		);
+		const again = await ctx.newPage();
+		await again.goto(server.base + "/", { waitUntil: "load" });
+		await H.waitForAppReady(again, "workspace");
+		H.check(
+			"AC-12.2 新会话也不再出现",
+			!(await getBanner(again)),
+			"banner reappeared after choosing the current language",
+		);
+		await again.close();
+		await ctx.close();
+	}
+	{
+		/* AC-12.3: 横幅「保持」按钮 */
+		const { pg, ctx } = await openWithLocale(
+			browser,
+			server.base,
+			"/login.html",
+			"en-US",
+		);
+		await pg.click(".lang-hint-keep");
+		const gone = await pg
+			.waitForSelector(".lang-hint", { state: "detached", timeout: 4000 })
+			.then(
+				() => true,
+				() => false,
+			);
+		H.check("AC-12.3 点保持后横幅消失", gone, "banner still present");
+		const stored = await pg.evaluate(() =>
+			JSON.parse(localStorage.getItem("anotify-lang-hint") || "null"),
+		);
+		H.check(
+			"AC-12.3 记下 chosen=zh-CN",
+			!!stored && stored.chosen === "zh-CN",
+			`storage=${JSON.stringify(stored)}`,
+		);
+		const fresh = await ctx.newPage();
+		await fresh.goto(server.base + "/login.html", { waitUntil: "load" });
+		await H.waitForAppReady(fresh, "login");
+		H.check(
+			"AC-12.3 新会话也不再出现",
+			!(await getBanner(fresh)),
+			"banner reappeared after keep",
+		);
+		/* 保持 ≠ 全局静音：别的语言页仍提示他选的语言 */
+		await fresh.goto(server.base + "/en/login.html", { waitUntil: "load" });
+		await H.waitForAppReady(fresh, "login");
+		const back = await getBanner(fresh);
+		H.check(
+			"AC-12.3 在 /en/ 上仍提示中文（保持 ≠ 全局静音）",
+			!!back,
+			"no banner on /en/ after keep",
+		);
+		if (back) {
+			const innerLang = await fresh.getAttribute(".lang-hint-inner", "lang");
+			H.check(
+				"AC-12.3 提示 lang=zh-CN",
+				innerLang === "zh-CN",
+				`got "${innerLang}"`,
+			);
+		}
+		await fresh.close();
 		await ctx.close();
 	}
 
