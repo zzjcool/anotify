@@ -149,3 +149,46 @@ func TestStaleRejectFromUnrelatedNodeIsNotCounted(t *testing.T) {
 		t.Fatalf("对得上候选的拒绝必须被接受（不计 #739 的账）：%+v", accepted)
 	}
 }
+
+// #750 ②：迟到的拒绝在下一次派发之后才到，按 task 存单条会让它永远归因失败。
+func TestStaleRejectStillCountedAfterNextDispatchOverwroteMark(t *testing.T) {
+	e := newEnv(t)
+	capability := e.pinnedCapability(t, "impl-750", 1)
+	conn := e.dialWithSlots(t, e.node.Name, e.token, 0, 1)
+	twoSlotNode(t, e, conn)
+	e.deployApplied(t, capability)
+	occupySlot(t, e, capability)
+
+	task := e.pendingTask(t, capability)
+	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
+		t.Fatalf("第 1 次 DispatchOnce = %d, %v", n, err)
+	}
+	first := e.expectDispatch(t, conn, task.ID)
+	e.send(t, conn, &protocol.TaskAcceptFrame{
+		Type: protocol.FrameTaskAccept, TaskID: task.ID, AssignmentID: first.AssignmentID,
+		ProposedAttempt: first.ProposedAttempt, Node: e.node.Name, Slot: intPtr(1),
+	})
+	e.handled(t, conn)
+
+	// 第二次派发：归因标记被新 assignment 覆盖（这就是现场的顺序）。
+	e.now += store.SlotUnavailableBackoff(0) + 1
+	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
+		t.Fatalf("第 2 次 DispatchOnce = %d, %v", n, err)
+	}
+	second := e.expectDispatch(t, conn, task.ID)
+	if second.AssignmentID == first.AssignmentID {
+		t.Fatal("第二次派发必须是新的 assignment")
+	}
+
+	// 现在才补第一条候选的拒绝：必须仍能归因并计数。
+	e.send(t, conn, &protocol.TaskRejectFrame{
+		Type: protocol.FrameTaskReject, TaskID: task.ID,
+		AssignmentID: first.AssignmentID, ProposedAttempt: first.ProposedAttempt,
+		Node: e.node.Name, Reason: store.TaskRejectSlotUnavailable,
+	})
+	e.handled(t, conn)
+	if got := e.task(t, task.ID); got.DispatchStaleRejects != 1 {
+		t.Fatalf("迟到一条候选的拒绝后计数 = %d, want 1（按 task 存单条会让它永远归因失败）",
+			got.DispatchStaleRejects)
+	}
+}
