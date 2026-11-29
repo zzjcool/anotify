@@ -15,6 +15,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -432,5 +433,32 @@ func TestEmitAuthorizedPlannedRejectionReasonIsClosed(t *testing.T) {
 	}
 	if len(emits) != 0 {
 		t.Fatalf("非法拒绝码不得留事实，得到 %d 行", len(emits))
+	}
+}
+
+// TestEmissionReadSanitizesLegacyInvalidUTF8 #799 之前落库的 emits.data 坏字节不能透给严格
+// UTF-8 消费端：读侧归一成 U+FFFD，行本身不改写。
+func TestEmissionReadSanitizesLegacyInvalidUTF8(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	_, _, task, _, _ := emitFixture(t, db, nsID, "review", "sanitize-node", "tr_sanitize")
+	if _, err := db.Exec(`INSERT INTO emits (id, task_id, emit_id, to_ref, data, result, created_at)
+		VALUES ('evt_legacy_utf8', ?, 'legacy-1', 'fix', ?, '{}', 1700000000)`,
+		task.ID, "{\"note\":\"\xe8\xa1\"}"); err != nil {
+		t.Fatalf("insert legacy emit: %v", err)
+	}
+	emits, err := db.ListEmits(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("list emits: %v", err)
+	}
+	if len(emits) != 1 {
+		t.Fatalf("emits = %d, want 1", len(emits))
+	}
+	if !utf8.Valid(emits[0].Data) || !json.Valid(emits[0].Data) {
+		t.Fatalf("读侧必须返回合法 UTF-8 JSON，得到 %q", string(emits[0].Data))
+	}
+	if !strings.Contains(string(emits[0].Data), "\uFFFD") {
+		t.Fatalf("坏字节应归一成 U+FFFD: %q", string(emits[0].Data))
 	}
 }

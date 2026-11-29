@@ -829,7 +829,6 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_manifests_capability
 -- 产物对象行两段扫描各配一个部分索引：到期扫描（purged_at IS NULL，按 created_at,id 取前 N）
 -- 与回收扫描（purged_at 非空）都以索引前缀为工作集；uploads 的 NOT EXISTS 复核靠 object_id 索引。
 -- +migration 14 artifact_object_reclaim
--- 对象行两段扫描（到期 / 回收）各配一个部分索引：代价跟工作集走，不跟历史上传总数走（到期扫描的过滤与排序都落在索引上）。
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_live
     ON task_artifact_objects(created_at, id) WHERE purged_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_purged
@@ -855,3 +854,29 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
+
+-- +migration 19 attempt_time_type
+UPDATE task_attempts
+   SET reaped_at = unixepoch(reaped_at)
+ WHERE typeof(reaped_at) = 'text'
+   AND unixepoch(reaped_at) IS NOT NULL;
+
+CREATE TRIGGER IF NOT EXISTS trg_task_attempts_time_insert
+BEFORE INSERT ON task_attempts
+WHEN typeof(NEW.started_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.finished_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.reaped_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.result_accepted_at) NOT IN ('integer', 'null')
+BEGIN
+    SELECT RAISE(ABORT, 'task_attempts 时间列必须是 unix 秒 INTEGER（#799）');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_task_attempts_time_update
+BEFORE UPDATE OF started_at, finished_at, reaped_at, result_accepted_at ON task_attempts
+WHEN typeof(NEW.started_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.finished_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.reaped_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.result_accepted_at) NOT IN ('integer', 'null')
+BEGIN
+    SELECT RAISE(ABORT, 'task_attempts 时间列必须是 unix 秒 INTEGER（#799）');
+END;

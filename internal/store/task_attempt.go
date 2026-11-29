@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -118,15 +120,16 @@ func scanTaskAttempt(rows *sql.Rows) (*TaskAttempt, error) {
 		rawVars      string
 		rawSources   string
 		rawLimits    string
-		startedAt    sql.NullInt64
-		finishedAt   sql.NullInt64
-		reapedAt     sql.NullInt64
+		startedAt    sql.NullString
+		finishedAt   sql.NullString
+		reapedAt     sql.NullString
+		acceptedAt   sql.NullString
 		err          error
 	)
 	if err := rows.Scan(&a.TaskID, &a.Attempt, &a.NodeID, &a.NodeName, &a.InstanceID, &a.Slot,
 		&a.LeaseID, &a.AttemptTokenHash, &a.ConfigRevision, &a.ConfigHash, &rawVars,
 		&rawSources, &rawLimits, &a.NamespaceVarsRevision, &a.Phase, &a.Error,
-		&startedAt, &finishedAt, &reapedAt, &a.ReclaimReason, &a.CapabilityID, &rawArtifacts, &rawResult, &a.ResultAcceptedAt); err != nil {
+		&startedAt, &finishedAt, &reapedAt, &a.ReclaimReason, &a.CapabilityID, &rawArtifacts, &rawResult, &acceptedAt); err != nil {
 		return nil, fmt.Errorf("scan task attempt: %w", err)
 	}
 	a.Artifacts = []protocol.TaskArtifact{}
@@ -153,19 +156,27 @@ func scanTaskAttempt(rows *sql.Rows) (*TaskAttempt, error) {
 	if a.MachineLimits, err = decodeAnyMap(rawLimits); err != nil {
 		return nil, fmt.Errorf("decode attempt machine limits: %w", err)
 	}
-	if startedAt.Valid {
-		v := startedAt.Int64
-		a.StartedAt = &v
-	}
-	if finishedAt.Valid {
-		v := finishedAt.Int64
-		a.FinishedAt = &v
-	}
-	if reapedAt.Valid {
-		v := reapedAt.Int64
-		a.ReapedAt = &v
-	}
+	a.StartedAt = unixSecondsFact(startedAt)
+	a.FinishedAt = unixSecondsFact(finishedAt)
+	a.ReapedAt = unixSecondsFact(reapedAt)
+	a.ResultAcceptedAt = unixSecondsFact(acceptedAt)
 	return &a, nil
+}
+
+func unixSecondsFact(v sql.NullString) *int64 {
+	if !v.Valid || v.String == "" {
+		return nil
+	}
+	if sec, err := strconv.ParseInt(v.String, 10, 64); err == nil {
+		return &sec
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05"} {
+		if ts, err := time.Parse(layout, v.String); err == nil {
+			sec := ts.Unix()
+			return &sec
+		}
+	}
+	return nil
 }
 
 // getTaskAttemptOn 在给定句柄上按 (task_id, attempt) 读一行；未命中 ErrNotFound。

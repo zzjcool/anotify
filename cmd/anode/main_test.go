@@ -318,3 +318,19 @@ func TestBinaryEmitUnix(t *testing.T) {
 		t.Fatalf("Unix emit: %d %s %s", code, out, stderr)
 	}
 }
+
+// TestEmitInvalidUTF8IsParamType 非法 UTF-8 的 --data 在本地就按 param_type 拒绝（#799），
+// 不发请求、也不把它改写成 U+FFFD。
+func TestEmitInvalidUTF8IsParamType(t *testing.T) {
+	var out, stderr bytes.Buffer
+	code := emit([]string{"sink", "--data", "{\"note\":\"\xe8\xa1\"}"}, &out, &stderr)
+	if code != 2 {
+		t.Fatalf("非法 UTF-8 => 退出码 %d，期望 2: %s / %s", code, out.String(), stderr.String())
+	}
+	var got struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Error != protocol.ReasonParamType {
+		t.Fatalf("=> %q（解析错误 %v），期望 param_type", out.String(), err)
+	}
+}

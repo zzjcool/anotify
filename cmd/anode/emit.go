@@ -89,6 +89,9 @@ func emitWithTimeout(args []string, out, errOut io.Writer, timeout time.Duration
 	if err := json.Unmarshal([]byte(payload), &obj); err != nil || obj == nil {
 		return emitFailure(out, errOut, protocol.ReasonParamType, "--data must be a JSON object", 2)
 	}
+	if err := protocol.ValidateEmitDataUTF8([]byte(payload)); err != nil {
+		return emitFailure(out, errOut, protocol.ReasonParamType, err.Error(), 2)
+	}
 	token := os.Getenv(protocol.EnvTaskToken)
 	if token == "" {
 		return emitFailure(out, errOut, protocol.ReasonTokenInvalid, "task token is missing or invalid", 3)

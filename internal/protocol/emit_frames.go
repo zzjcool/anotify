@@ -92,6 +92,9 @@ type TaskEmitAckFrame struct {
 // **不要求 to**：缺 to 必须继续走到中枢的 HTTP 语义（missing_target → 400 / CLI 2），
 // 在这里拒绝等于把可回答的请求变成断连。也不校验 to 是否在本能力 next 里——那是
 // 中枢权威（target_not_declared）。
+//
+// data 的字节必须是合法 UTF-8：它会被原样写进 emits.data 并回给消费端，坏字节落库后
+// 又会以 U+FFFD 出现在子任务 params 里（#799）。
 func (f *TaskEmitFrame) Validate() error {
 	if f.RequestID == "" {
 		return fmt.Errorf("protocol: task.emit 缺 requestId（RPC 关联必填）")
@@ -110,6 +113,9 @@ func (f *TaskEmitFrame) Validate() error {
 	}
 	if len(f.Data) > 0 && !isJSONObject(f.Data) {
 		return fmt.Errorf("protocol: task.emit data 必须是 JSON 对象，实际是 %s", jsonValueKind(f.Data))
+	}
+	if err := ValidateEmitDataUTF8(f.Data); err != nil {
+		return fmt.Errorf("protocol: task.emit %w", err)
 	}
 	return nil
 }

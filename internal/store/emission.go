@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -597,7 +598,7 @@ func (d *DB) ListEmits(ctx context.Context, taskID string) ([]*EmitRecord, error
 // emitColumns 是统一的列顺序，scanEmit 依赖它。
 const emitColumns = `id, task_id, emit_id, to_ref, data, result, created_at`
 
-// scanEmit 从一行结果解析 EmitRecord。
+// scanEmit 从一行结果解析 EmitRecord；data 里的非法 UTF-8 归一成 U+FFFD（#799 之前落库的坏行仍在）。
 func scanEmit(rows *sql.Rows) (*EmitRecord, error) {
 	var (
 		rec    EmitRecord
@@ -612,7 +613,7 @@ func scanEmit(rows *sql.Rows) (*EmitRecord, error) {
 		v := emitID.String
 		rec.EmitID = &v
 	}
-	rec.Data = json.RawMessage(data)
+	rec.Data = json.RawMessage(strings.ToValidUTF8(data, "\uFFFD"))
 	if len(rec.Data) == 0 {
 		rec.Data = json.RawMessage("{}")
 	}

@@ -614,3 +614,20 @@ func TestTaskEmitAckPrunedSuccess(t *testing.T) {
 		t.Fatalf("剪枝原因丢了：%#v", got.Response)
 	}
 }
+
+// TestTaskEmitRejectsInvalidUTF8 携带非法 UTF-8 的 data 是坏帧：这些字节会原样落进
+// emits.data，再以 U+FFFD 出现在子任务 params 里，同一次 emit 留下两份事实（#799）。
+func TestTaskEmitRejectsInvalidUTF8(t *testing.T) {
+	f := &TaskEmitFrame{
+		Type: FrameTaskEmit, RequestID: "ereq_1", TaskID: "tsk_1", Attempt: 1,
+		LeaseID: "lease_1", AttemptToken: "tok_1",
+		EmitRequest: EmitRequest{To: "fixer", Data: json.RawMessage("{\"note\":\"\xe8\xa1\"}")},
+	}
+	if err := f.Validate(); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatalf("非法 UTF-8 的 data 必须被 Validate 拒绝，得到 %v", err)
+	}
+	f.EmitRequest.Data = json.RawMessage(`{"note":"行"}`)
+	if err := f.Validate(); err != nil {
+		t.Fatalf("合法 UTF-8 的对象 data 必须通过：%v", err)
+	}
+}
