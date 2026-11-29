@@ -344,10 +344,23 @@ func (r *Router) PlanFromEmit(ctx context.Context, parent *store.Task, to string
 
 // PlanFromFallback 是 onFailure 兜底专用的规划入口（#801）：解析规则与 PlanFromEmit
 // 完全一致，只在派发预算上多一档兜底收尾配额（FallbackClosingQuota），让「链刚跑满
-// 预算就失败」时收尾任务仍能建出来。配额只作用于这一跳：兜底任务自己再失败时，
-// 它的兜底回到正常上限，兜底链不会无限递归。
+// 预算就失败」时收尾任务仍能建出来。
+//
+// 配额**只买一跳**：父任务本身就是兜底派发建出来的（失败事实 payload.fallbackTasks 记着它，
+// 见 store.DB.FallbackDispatched）→ 配额已经花在这一跳上，回到正常上限。兜底链因此最多越过
+// 正常上限一层，而不是每层都 +1、一路爬到 max_hops。
 func (r *Router) PlanFromFallback(ctx context.Context, parent *store.Task, to string, data json.RawMessage) (*Plan, error) {
-	return r.planFromEmit(ctx, parent, to, data, FallbackClosingQuota)
+	quota := FallbackClosingQuota
+	if parent != nil && parent.ParentTaskID != nil && *parent.ParentTaskID != "" {
+		born, err := r.db.FallbackDispatched(ctx, parent.NamespaceID, parent.TraceID, parent.ID)
+		if err != nil {
+			return nil, err
+		}
+		if born {
+			quota = 0
+		}
+	}
+	return r.planFromEmit(ctx, parent, to, data, quota)
 }
 
 func (r *Router) planFromEmit(ctx context.Context, parent *store.Task, to string, data json.RawMessage, quota int) (*Plan, error) {

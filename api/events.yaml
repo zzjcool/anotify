@@ -74,7 +74,8 @@ paths:
             "为什么没跑"就在这里面，所以它不被过滤掉。
           - `tasks`：按建行顺序（时间线按它走）的任务信封。
           - `pruned`：`events` 里**纯剪枝**的那些行（事件收到了但没派发）。
-            **失败事实行**（`downstream_missing` / `task_failed`）是 failed Task 的伴随行，
+            **失败事实行**（`downstream_missing` / `task_failed`）是终态失败 Task（`failed` /
+            `abandoned` / `cancelled`）的伴随行，
             不是剪枝，因此不出现在 `pruned` 里（capability.md §6.2）。`router_failed`
             沿用 #522 的既有语义，仍按剪枝投影。
 
@@ -424,7 +425,7 @@ components:
             `task_failed`）——store 把观察行统一写成 `Pruned`，照抄会把"任务失败"报告成
             "剪枝"，所以宁可不给。这些行的失败码看 `spec.eventType`；`task_failed` 的
             payload 把任务失败码放在 `failureReason`（`reason` 这个键属于剪枝留痕，
-            两边不同义）。
+            两边不同义），并用 `fallbackTasks`（任务 id 数组）列出这次兜底派发建出的任务。
         eventType:
           type: string
           description: |
@@ -496,8 +497,9 @@ components:
                 **恒为 `null`**：全量就在同一份响应里，再给一个「代表」会让读者以为这条
                 事件被剪了（按行数剪枝事实的客户端也会翻倍）。
 
-            **失败事实行**（`downstream_missing` / `task_failed`，都是 failed Task 的
-            伴随行）不是剪枝，所以它们自己的 `pruned` 恒为 `null`（也不占用「首条代表」）。
+            **失败事实行**（`downstream_missing` / `task_failed`，都是终态失败 Task
+            （`failed` / `abandoned` / `cancelled`）的伴随行）不是剪枝，所以它们自己的
+            `pruned` 恒为 `null`（也不占用「首条代表」）。
 
             形状保持对象（`{reason, detail}`）而不是数组：既有客户端（trace 视图、
             控制台展开明细）按对象读；条数由 `prunedCount` 承担，全量逐条走 trace 视图。
@@ -530,7 +532,8 @@ components:
             它进 `pruned[]` 是为了让「为什么下游没跑」可查，不表示这次 emit 被接受）。
 
             **失败事实行不在此列**：`downstream_missing`（未解析派发失败）与
-            `task_failed`（普通任务终态失败）都是 failed Task 的伴随行，不是剪枝 ——
+            `task_failed`（普通任务终态失败：`failed` / `abandoned` / `cancelled`）都是
+            终态失败 Task 的伴随行，不是剪枝 ——
             `pruned[]` / `prunedCount` / `status.pruned` 会把它们过滤掉（见 trace 响应里
             `prunedCount` 的口径）。`router_failed` 仍属于剪枝观察码。
         detail:

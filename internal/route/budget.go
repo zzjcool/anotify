@@ -16,8 +16,9 @@ const (
 
 // FallbackClosingQuota 是 onFailure 兜底在预算到顶时的收尾配额（#801）：
 // 迭代循环刚好把 max_hops 或 trace 任务数跑满时，兜底（收尾 record / 告警）自身
-// 也会被剪掉，整条 trace 于是静默停在半路。配额只加给兜底那一次派发；
-// 兜底任务自己再失败时，它的兜底回到正常上限，兜底链不会因此无限递归。
+// 也会被剪掉，整条 trace 于是静默停在半路。配额只加给兜底那一次派发：
+// 兜底任务自己再失败时，它的兜底回到正常上限（判据是失败事实 `payload.fallbackTasks`
+// 里有没有它，见 `Router.PlanFromFallback`），兜底链不会因此每层 +1 爬到 max_hops。
 const FallbackClosingQuota = 1
 
 // Budget 是一次派发的两个预算（<= 0 回落默认值：被关掉的预算等于没有防线）。

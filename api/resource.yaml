@@ -2702,7 +2702,7 @@ components:
       required: [to]
       additionalProperties: false
       description: |
-        终态失败的兜底动作（#700）：任务 failed 后由**中枢**按一次平台发起的 emit 派发 `to`。
+        终态失败的兜底动作（#700）：任务进入终态失败（`failed` / `abandoned` / `cancelled`）后由**中枢**按一次平台发起的 emit 派发 `to`。
 
         为什么必须由中枢做：被 `timeoutSec` 杀掉的是整个进程组，脚本里那些
         `anode emit` / `gh issue comment` 一行都执行不到 —— 回写不能依赖被杀的那一方。

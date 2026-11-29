@@ -668,7 +668,7 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 	for _, e := range rows {
 		env := eventEnvelope(e, a.d.namespaceDisplay(r.Context(), e.NamespaceID), summary, false)
 		view.Events = append(view.Events, env)
-		// pruned[] 只收**纯剪枝**；失败事实行（failed Task 的伴随行）算进来会让 trace 自相矛盾。
+		// pruned[] 只收**纯剪枝**；失败事实行（终态失败 Task 的伴随行，含 cancelled/abandoned）算进来会让 trace 自相矛盾。
 		if e.Source == store.EventPruneSource && !eventIsFailureFact(e) {
 			view.Pruned = append(view.Pruned, env)
 		}
