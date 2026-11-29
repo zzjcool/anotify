@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
@@ -104,9 +105,8 @@ type pendingResult struct {
 
 // slotEntry 是一条**物理槽位**记录（A3）。
 type slotEntry struct {
-	index      int
-	capability string
-	// 已执行：task/attempt/lease；未 grant 的 reservation：task/assignment/proposed。
+	index        int
+	capability   string
 	taskID       string
 	assignmentID string
 	proposed     int
@@ -175,6 +175,13 @@ const maxHistory = 1024
 const (
 	reapWatchWindow   = 30 * time.Second
 	reapWatchInterval = 20 * time.Millisecond
+)
+
+// 恢复出来的历史进程组是终态后的残留，不是还在跑的任务（#750：一条 10 小时前的 pi 进程
+// 仍占着 implement 的唯一槽）；两档期限只差在「工作是否可能还有价值」。
+const (
+	recoveredResidueReclaimAfter = 60 * time.Second
+	recoveredRunningReclaimAfter = 10 * time.Minute
 )
 
 func New(opts Options) (*Runner, error) {
@@ -271,7 +278,6 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 		}
 	}
 	if n == 0 {
-		// 冷启动没有 applied、也没有恢复的物理占用：不伪造槽位（未知 ≠ 空闲）。
 		return nil
 	}
 	out := make([]protocol.HelloInstance, 0, n)
@@ -374,8 +380,10 @@ func (r *Runner) recoverPendingAcks() error {
 // and reports the historical binding, even if the task was already terminal.
 func (r *Runner) watchRecovered(rec resultstore.Record) {
 	defer r.wg.Done()
-	ticker := time.NewTicker(20 * time.Millisecond)
+	ticker := time.NewTicker(reapWatchInterval)
 	defer ticker.Stop()
+	deadline := r.clk.Now().Add(recoveredReclaimDeadline(rec))
+	reclaimed := false
 	for {
 		select {
 		case <-r.recoveryStop:
@@ -385,8 +393,53 @@ func (r *Runner) watchRecovered(rec resultstore.Record) {
 				r.reapRecovered(rec)
 				return
 			}
+			if reclaimed || r.clk.Now().Before(deadline) {
+				continue
+			}
+			reclaimed = true
+			r.logf("runner: 历史进程组 %d（task=%s attempt=%d slot=%d phase=%s）超过期限仍在，强制回收（#750）",
+				rec.PGID, rec.TaskID, rec.Attempt, slotOf(rec), rec.Phase)
+			r.reclaimGroup(rec.PGID)
 		}
 	}
+}
+
+// recoveredReclaimDeadline 按「工作是否可能还有价值」选期限。
+func recoveredReclaimDeadline(rec resultstore.Record) time.Duration {
+	if rec.Phase == "running" {
+		return recoveredRunningReclaimAfter
+	}
+	return recoveredResidueReclaimAfter
+}
+
+func slotOf(rec resultstore.Record) int {
+	if rec.Slot == nil {
+		return -1
+	}
+	return *rec.Slot
+}
+
+// reclaimGroup 是 #750 对「重启后无从跟踪的孤儿」唯一的收割路径：恢复记录没有内存 Attempt。
+func (r *Runner) reclaimGroup(pgid int) {
+	if pgid <= 0 {
+		return
+	}
+	grace := r.opts.TermGrace
+	if grace <= 0 {
+		grace = 5 * time.Second
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		if waitGroupGone(pgid, grace, reapConfirmInterval, r.recoveryStop) {
+			return
+		}
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		if !waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, r.recoveryStop) {
+			r.logf("runner: 历史进程组 %d SIGKILL 后仍未确认消失（#750），下次启动再查", pgid)
+		}
+	}()
 }
 
 func (r *Runner) reapRecovered(rec resultstore.Record) {
@@ -397,7 +450,6 @@ func (r *Runner) reapRecovered(rec resultstore.Record) {
 	delete(r.recovering, resultKey(rec.TaskID, rec.Attempt))
 	r.addHistoryLocked(&slotRecord{taskID: rec.TaskID, attempt: rec.Attempt, leaseID: rec.LeaseID, slot: *rec.Slot, reaped: true})
 	slot := r.ensureSlotLocked(*rec.Slot)
-	// An old physical ACK cannot release a slot now owned by another binding.
 	if slot.taskID == rec.TaskID && slot.attempt == rec.Attempt && slot.leaseID == rec.LeaseID && slot.running {
 		r.releaseSlotLocked(*rec.Slot, rec.Capability)
 	}
@@ -417,7 +469,6 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 		return
 	}
 	r.pruneReservationsLocked()
-	// 同一有效 assignment 重复 dispatch/accept 幂等回同一 reservation，不占第二槽。
 	if res, ok := r.reservations[f.TaskID]; ok {
 		if res.assignmentID == f.AssignmentID && res.proposed == f.ProposedAttempt {
 			slot := res.slot
