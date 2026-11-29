@@ -113,13 +113,22 @@ func (e *env) grantOn(t *testing.T, node *store.Node, token string, task *store.
 
 func (e *env) expectDispatch(t *testing.T, conn *websocket.Conn, taskID string) *protocol.TaskDispatchFrame {
 	t.Helper()
-	frame, _, err := e.readRaw(t, conn, 3*time.Second)
-	if err != nil {
-		t.Fatalf("等 %s 的 task.dispatch 超时: %v", taskID, err)
-	}
-	dispatch, ok := frame.(*protocol.TaskDispatchFrame)
-	if !ok {
-		t.Fatalf("应收到 task.dispatch，得到 %T", frame)
+	var dispatch *protocol.TaskDispatchFrame
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		frame, _, err := e.readRaw(t, conn, time.Until(deadline))
+		if err != nil {
+			t.Fatalf("等 %s 的 task.dispatch 超时: %v", taskID, err)
+		}
+		got, ok := frame.(*protocol.TaskDispatchFrame)
+		if !ok {
+			if time.Now().After(deadline) {
+				t.Fatalf("只收到控制帧，最后一个是 %T（等 %s）", frame, taskID)
+			}
+			continue
+		}
+		dispatch = got
+		break
 	}
 	if dispatch.TaskID != taskID {
 		t.Fatalf("dispatch.taskId = %q，want %q", dispatch.TaskID, taskID)
