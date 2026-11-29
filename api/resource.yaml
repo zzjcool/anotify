@@ -2637,11 +2637,13 @@ components:
           minimum: 0
           maximum: 86400
           description: |
-            「无进展」上限（秒）：管道与 `$ANOTIFY_ARTIFACT_DIR` 连续这么久没有新字节 →
-            节点按 `no_progress` 提前终止，而不是干等到 `timeoutSec`。省略 = 节点配置的
+            「无进展」上限（秒）：管道、`$ANOTIFY_ARTIFACT_DIR` 与进程组的累计 CPU 连续
+            这么久都没有变化 → 节点按 `no_progress` 提前终止，而不是干等到 `timeoutSec`。
+            三个面一起看是因为「不打印」不等于「挂死」：agent 的输出常被重定向进文件，
+            非 TTY 时还可能整段缓冲，只看输出就是把在干活的任务判死。省略 = 节点配置的
             `idleTimeoutSec`（节点 `anode.yaml` 的同名键，见 `docs/anode-install.md` §10；
-            节点缺省 0 = 关闭）；显式 0 = 关闭。默认关闭是因为参考 playbook
-            把 agent 输出重定向进文件、管道长期静默，默认开启会误杀正常执行。
+            节点缺省 0 = 关闭）；显式 0 = 关闭。默认关闭是因为 agent 有合法的长时间静默
+            （等外部依赖、等人工），默认开启仍会误杀。
         onFailure:
           $ref: '#/components/schemas/CapabilityFailureFallback'
     CapabilityFailureFallback:

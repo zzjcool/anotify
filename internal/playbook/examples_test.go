@@ -178,3 +178,60 @@ func TestRecordPinsReviewMarkerOnPullRequest(t *testing.T) {
 		}
 	}
 }
+
+// #772 review：只改脚本兜底等于没改 —— install 先按 schema default 落成 values.agentArgs，
+// 再内插进 run.env.AGENT_ARGS，兜底走不到。这里只给必填的 project/repo 渲染，复现装包路径。
+func TestIssueFixAgentArgsDefaultStreamsJSON(t *testing.T) {
+	const dir = "../../examples/playbooks/issue-fix"
+	files := map[string]string{}
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return nil
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("读 %s: %v", dir, err)
+	}
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	res, err := Render(pkg, map[string]any{"project": "demo", "repo": "zzjcool/anotify"})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	const want = "-p --mode json"
+	if got, _ := res.Values["agentArgs"].(string); got != want {
+		t.Fatalf("values.agentArgs 的有效默认值 = %q，期望 %q：schema default 会内插进 "+
+			"run.env.AGENT_ARGS，脚本里的 ${AGENT_ARGS:-…} 兜底永远走不到（#772）", got, want)
+	}
+	if len(res.Capabilities) == 0 {
+		t.Fatal("渲染后没有能力")
+	}
+	for _, c := range res.Capabilities {
+		env, ok := c.Spec.Run.Env["AGENT_ARGS"]
+		if !ok {
+			continue // record 不跑 agent
+		}
+		if env.Value != want {
+			t.Fatalf("%s 的 run.env.AGENT_ARGS = %q，与 schema 默认值 %q 不一致",
+				c.Metadata.Name, env.Value, want)
+		}
+		if body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]; !strings.Contains(body, "agent_args=${AGENT_ARGS:-"+want+"}") {
+			t.Fatalf("%s 的脚本兜底与 schema 默认值 %q 不一致：直接跑脚本的人会拿到另一个参数",
+				c.Metadata.Name, want)
+		}
+	}
+}
