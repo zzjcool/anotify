@@ -15,6 +15,7 @@ spec:
       outcome:  { type: string }
       pr:       { type: string }
       findings: { type: string }
+      failure_reason: { type: string }
   next: []
   requires:
     commands: [gh]
@@ -33,6 +34,7 @@ spec:
         outcome=${ANOTIFY_PARAM_OUTCOME:-unknown}
         pr=${ANOTIFY_PARAM_PR:-}
         findings=${ANOTIFY_PARAM_FINDINGS:-}
+        failure_reason=${ANOTIFY_PARAM_FAILURE_REASON:-}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
@@ -42,11 +44,17 @@ spec:
           escalate) line="三轮 review 仍未通过，需要人接手${pr:+：$pr}" ;;
           stuck)    line="执行体没能完成：$findings" ;;
           timeout)  line="因超时或无进展终止：$findings" ;;
+          interrupted)
+            case "$failure_reason" in
+              timeout|no_progress)   line="因超时或无进展终止（$failure_reason）：$findings" ;;
+              max_attempts_exceeded) line="重试预算用尽：上面那一步中途掉线/被回收，链不再重派，需要人接手。$findings" ;;
+              *)                     line="平台终结了这一步（${failure_reason:-未给失败码}）。$findings" ;;
+            esac ;;
           *)        line="流程结束：$outcome" ;;
         esac
 
-        printf '{"repo":"%s","issue":%s,"outcome":"%s","pr":"%s","line":"%s"}\n' \
-          "$repo" "$issue" "$outcome" "$pr" "$line" > "$art_dir/record.json"
+        printf '{"repo":"%s","issue":%s,"outcome":"%s","pr":"%s","failureReason":"%s","line":"%s"}\n' \
+          "$repo" "$issue" "$outcome" "$pr" "$failure_reason" "$line" > "$art_dir/record.json"
 
         gh issue comment "$issue" --repo "$repo" --body "$line" || echo "写回 issue 失败（不改变结论）" >&2
 

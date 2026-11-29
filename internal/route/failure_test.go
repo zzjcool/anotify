@@ -23,7 +23,8 @@ func newFailureFixture(t *testing.T, fallback *artifact.Fallback) *failureFixtur
 	record := testCapability(t, db, ns.ID, "issue-record", 1, capOpts{
 		Params: `{"type":"object","required":["repo","issue"],
 			"properties":{"repo":{"type":"string"},"issue":{"type":"integer"},
-			"outcome":{"type":"string"},"findings":{"type":"string"}}}`,
+			"outcome":{"type":"string"},"findings":{"type":"string"},
+			"failure_reason":{"type":"string"}}}`,
 	})
 	impl := testCapability(t, db, ns.ID, "issue-implement", 1, capOpts{
 		Params: `{"type":"object","required":["repo","issue"],
@@ -119,6 +120,39 @@ func TestDispatchFailureRecordsFactAndRunsDeclaredFallback(t *testing.T) {
 	}
 	if params["outcome"] != "timeout" || params["findings"] != "因超时终止" {
 		t.Fatalf("兜底要带上声明的字面参数，实际 %v", params)
+	}
+	if params[FallbackReasonParam] != protocol.ReasonTimeout {
+		t.Fatalf("兜底要带上平台判定的失败码，实际 %v", params)
+	}
+}
+
+func TestFallbackParamsTakePlatformReasonOverDeclaration(t *testing.T) {
+	f := newFailureFixture(t, &artifact.Fallback{
+		To:     "issue-record",
+		Params: map[string]any{"outcome": "interrupted", FallbackReasonParam: protocol.ReasonTimeout},
+	})
+	task := f.seedFailed(t, protocol.ReasonMaxAttemptsExceeded)
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("失败兜底: %v", err)
+	}
+	var child *store.Task
+	for _, it := range traceTasks(t, f.db, f.ns.ID, task.TraceID) {
+		if it.ID != task.ID {
+			child = it
+		}
+	}
+	if child == nil {
+		t.Fatal("兜底必须建一条下游任务")
+	}
+	var params map[string]any
+	if err := json.Unmarshal(child.Params, &params); err != nil {
+		t.Fatalf("兜底参数不是对象: %v", err)
+	}
+	if params[FallbackReasonParam] != protocol.ReasonMaxAttemptsExceeded {
+		t.Fatalf("平台判定的失败码必须盖过声明里的静态值，实际 %v", params)
+	}
+	if params["outcome"] != "interrupted" {
+		t.Fatalf("声明里的其它字面值照旧生效，实际 %v", params)
 	}
 }
 

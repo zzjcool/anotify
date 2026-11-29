@@ -2665,18 +2665,19 @@ components:
             type: string
           description: |
             触发兜底的任务失败码（闭集见 `internal/protocol/enums.go`）：省略 = **任何**失败都触发。
-            示例 `[timeout, no_progress]` 防止 `script_failed` 等其它失败也套用「因超时终止」的文案。
+            示例 `[timeout, no_progress, max_attempts_exceeded]` 防止 `script_failed` 等其它失败也套用「因超时终止」的文案。
 
             省略时也包括**人主动结束的那几种**：`cancelled_by_user`（用户 cancel）、
-            `abandoned_by_user`（用户 abandon）、`node_lost`、`lease_expired` 都是合法失败码。
+            `abandoned_by_user`（用户 abandon）、`lease_expired` 都是合法失败码。
             于是一次手工 remove/abandon 也会跑兜底；不需要这种联动就把作用域写窄
-            （参考 playbook 用的是 `[timeout, no_progress]`）。
+            （参考 playbook 用的是 `[timeout, no_progress, max_attempts_exceeded]`）。
         params:
           type: object
           additionalProperties: true
           description: |
             **字面**参数（不接受 `$(…)` 模板）：与父任务 `params` 同名合并，这里优先。
             于是 `repo` / `issue` 这类上下文由父任务带过来，声明里只补「这一步是兜底」。
+            平台另行注入 `failure_reason`（真实失败码，优先级最高：同名声明会被它覆盖，病因不许由声明静态写死）；下游要在 `spec.params.properties` 里声明这个键才看得见它（未声明的键会被 `PrepareParams` 丢掉）。
             写入期还会检查下游 `params.required` 是否能被「父能力 params + 这里的字面值」满足。
     CapabilityConcurrency:
       type: object

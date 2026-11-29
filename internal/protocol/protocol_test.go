@@ -772,7 +772,7 @@ func TestReasonSets(t *testing.T) {
 	if IsPruneReason(ReasonStaleConfig) {
 		t.Fatal("stale_config 不是剪枝原因")
 	}
-	for _, r := range []string{ReasonNodeLost, ReasonLeaseExpired, ReasonInfraTransient} {
+	for _, r := range []string{ReasonLeaseExpired, ReasonInfraTransient} {
 		if !IsRetryableInfra(r) {
 			t.Fatalf("%q 应当是可重试的短暂基础设施失败", r)
 		}
@@ -789,7 +789,7 @@ func TestReasonSets(t *testing.T) {
 	if !IsTaskRejectReason(ReasonStaleConfig) {
 		t.Fatal("stale_config 是 task.reject 的合法理由")
 	}
-	for _, r := range []string{ReasonNodeLost, ReasonMissingRequirement, ConditionReasonValueMissing} {
+	for _, r := range []string{ReasonMissingRequirement, ConditionReasonValueMissing} {
 		if IsTaskRejectReason(r) {
 			t.Fatalf("%q 不该出现在 task.reject 里", r)
 		}

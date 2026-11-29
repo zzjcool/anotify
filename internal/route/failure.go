@@ -63,7 +63,7 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 	if fallback == nil || !fallbackApplies(fallback, reason) {
 		return fact, nil
 	}
-	data, err := fallbackData(task.Params, fallback.Params)
+	data, err := fallbackData(task.Params, fallback.Params, reason)
 	if err != nil {
 		return fact, err
 	}
@@ -116,7 +116,9 @@ func (r *Router) failureFallback(ctx context.Context, task *store.Task) (*artifa
 	return capability.Spec.Lifecycle.OnFailure, nil
 }
 
-func fallbackData(parent json.RawMessage, declared map[string]any) (json.RawMessage, error) {
+const FallbackReasonParam = "failure_reason"
+
+func fallbackData(parent json.RawMessage, declared map[string]any, reason string) (json.RawMessage, error) {
 	merged := map[string]any{}
 	if len(parent) > 0 {
 		if err := json.Unmarshal(parent, &merged); err != nil {
@@ -125,6 +127,9 @@ func fallbackData(parent json.RawMessage, declared map[string]any) (json.RawMess
 	}
 	for name, value := range declared {
 		merged[name] = value
+	}
+	if reason != "" {
+		merged[FallbackReasonParam] = reason
 	}
 	data, err := json.Marshal(merged)
 	if err != nil {

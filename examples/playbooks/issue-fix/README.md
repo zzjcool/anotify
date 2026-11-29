@@ -128,7 +128,23 @@ agent 没写裁决文件          → 任务失败（不猜结果）
 gh issue close 失败         → triage 仍是成功、但 record 里记下（不吞）
 emit 到不存在的下游         → 包校验期就会红（渲染后查 unreachable）
 同一 issue 重复投递         → 会真的再跑一遍：这是"重投"不是"重试"，由人决定要不要投
+平台在脚本之外终结这一步    → 派 record（outcome=interrupted，带 failure_reason 真实失败码）
 ```
+
+兜底的作用域是 `[timeout, no_progress, max_attempts_exceeded]`：前两个是这一步跑太久，
+第三个是**节点中途掉线 → 租约被回收 → attempt 预算用尽**（`internal/store/task.go` 里
+`abandoned` + `max_attempts_exceeded`）。第三种也是「这条 issue 再也不会被这条链处理」的
+时刻，所以同样落 record；否则人只看到一条 `task_failed` 观测行，issue 和 PR 上什么都没有。
+
+`lease_expired` 故意留在作用域外：它是 `IsRetryableInfra` 的病因码，正常路径随即重派，
+不是结论（只有 `maxAttempts<=0` 的存量行才会因它终局）。
+
+兜底参数里，平台会注入 `failure_reason` = 真实失败码，优先级高于 `onFailure.params` 里
+的同名声明（病因不许由静态文案写死）。`record` 在 `spec.params.properties` 里声明了它，
+脚本按码分话术：`ANOTIFY_PARAM_FAILURE_REASON`。**没在目标能力 `params` 里声明的键会被
+`PrepareParams` 丢掉**，所以别的能力想读它就得自己声明。
+
+`node_lost` 没有生产者，已从失败码闭集里删掉（此前只活在文档里）。
 
 ## 已知边界
 
@@ -141,3 +157,6 @@ emit 到不存在的下游         → 包校验期就会红（渲染后查 unre
 4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
    就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
    写在包结构里而不是藏在一个参数后面。
+5. **`outcome=interrupted` 不写 PR marker**：超时/掉线是平台侧终结，review 没给过结论，
+   所以不留 `anotify:review-approved` / `anotify:review-rejected`；这条失败只在 issue 评论与
+   `record.json` 里留痕（`record.json` 里带 `failureReason`）。

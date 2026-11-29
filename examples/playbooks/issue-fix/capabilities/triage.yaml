@@ -29,10 +29,10 @@ spec:
     idleTimeoutSec: 900
     onFailure:
       to: '{{values.project}}-record'
-      reasons: [timeout, no_progress]
+      reasons: [timeout, no_progress, max_attempts_exceeded]
       params:
-        outcome: timeout
-        findings: '因超时或无进展终止：lifecycle.timeoutSec / idleTimeoutSec 到点被平台终止'
+        outcome: interrupted
+        findings: '现场见 artifacts/agent.log 与 trace'
   run:
     entrypoint: run.sh
     files:
