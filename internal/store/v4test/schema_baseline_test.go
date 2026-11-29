@@ -243,6 +243,7 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 		"lease_id", "lease_until", "attempt_token_hash", "waiting_reason",
 		"next_attempt_at", "reported", "digest", "phase", "result_json", "result_accepted_at",
 		"outcomes", "decision", "decision_at", "decision_token_hash", "decision_expires_at",
+		"dispatch_stale_rejects",
 	} {
 		if !tasks[col] {
 			t.Errorf("tasks 缺列 %q", col)
@@ -306,6 +307,14 @@ func TestSchemaBaselineIndexes(t *testing.T) {
 		{name: "idx_sources_due", table: "sources", cols: []string{"enabled", "next_fire_at"}},
 		{name: "idx_task_artifact_objects", table: "task_artifact_manifests", cols: []string{"object_id"}},
 		{name: "idx_task_artifact_upload_expiry", table: "task_artifact_uploads", cols: []string{"expires_at"}},
+		{name: "idx_tasks_capability_id", table: "tasks", cols: []string{"capability_id"}},
+		{name: "idx_task_attempts_capability", table: "task_attempts", cols: []string{"capability_id"}},
+		{name: "idx_task_artifact_manifests_capability", table: "task_artifact_manifests", cols: []string{"capability_id"}},
+		// 迁移块 14：对象行两段扫描（到期 / 物理回收）各配一个部分索引。
+		{name: "idx_task_artifact_objects_live", table: "task_artifact_objects", cols: []string{"created_at", "id"}, predicate: "purged_at is null"},
+		{name: "idx_task_artifact_objects_purged", table: "task_artifact_objects", cols: []string{"purged_at", "id"}, predicate: "purged_at is not null"},
+		{name: "idx_task_artifact_uploads_object", table: "task_artifact_uploads", cols: []string{"object_id"}},
+		{name: "idx_task_artifact_uploads_task", table: "task_artifact_uploads", cols: []string{"task_id"}},
 	}
 	for _, want := range indexes {
 		t.Run(want.name, func(t *testing.T) {
@@ -610,15 +619,15 @@ func TestSchemaBaselineLayoutMarkerIsSeparateFromLedger(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("新库 PRAGMA user_version = %d, want 4（v4 布局格式标记）", got)
 	}
-	if v, err := db.SchemaVersion(); err != nil || v != 12 {
-		t.Fatalf("SchemaVersion = %d, %v; want 12（记账 = 块数，不是布局标记）", v, err)
+	if v, err := db.SchemaVersion(); err != nil || v != 17 {
+		t.Fatalf("SchemaVersion = %d, %v; want 17（记账 = 块数，不是布局标记）", v, err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 12 {
-		t.Fatalf("schema_version 行数 = %d, want 12（baseline + release + 卸载标记 + 包版本历史 + router 结局表 + 轮询状态 + 依赖索引 + 安装时快照 + 凭据审计 + 手动拉取审计 + 复原审计 + 保留期表达式索引）", n)
+	if n != 17 {
+		t.Fatalf("schema_version 行数 = %d, want 17（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填）", n)
 	}
 }
 

@@ -61,6 +61,7 @@ func newDecisionAPIEnv(t *testing.T) *decisionAPIEnv {
 	if err := db.UpdateNodeStatus(ctx, stored.ID, store.NodeStatusOnline); err != nil {
 		t.Fatalf("节点上线: %v", err)
 	}
+	grantNodeNamespaces(t, db, stored.ID, "default")
 	task := &store.Task{
 		NamespaceID: ns.ID, TraceID: "trace-api-decision",
 		CapabilityID: router.ID, Capability: router.Name,
