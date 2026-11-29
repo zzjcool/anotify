@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -67,8 +69,7 @@ type Attempt struct {
 	copiesDone       chan struct{}
 	groupReaped      bool
 	groupMu          sync.Mutex
-	// pipesClosed 是「回收路径自己关掉了读端」的显式状态（受 mu 保护）：
-	// 只有它能区分 intentional close 与真实的日志复制错误（V4-10）。
+	// pipesClosed 是「回收路径自己关掉了读端」（受 mu 保护），把 intentional close 与真实复制错误（V4-10）分开。
 	pipesClosed bool
 	// reapWatchOnce 保证「终态未确认回收」的后台复核每个 attempt 只启动一次。
 	reapWatchOnce sync.Once
@@ -329,15 +330,12 @@ func (a *Attempt) resolveWorkDir() error {
 
 // spawnRetries 是 ETXTBSY 的退避序列（总量有界，≈26ms）。
 //
-// 为什么需要：Linux 的 execve 在目标 inode 仍有写句柄时返回 ETXTBSY
-// （deny_write_access）。本节点在 prepare 阶段把入口脚本写进 workDir、随后 exec，
-// 而**另一个并发任务**的 fork 会把这份刚写完的写句柄复制进自己的子进程：CLOEXEC
-// 只在 execve 那一刻才关，fork→execve 这段窗口里 i_writecount 仍 > 0。于是
-// b 的 execve 偶发撞上 a 的 fork，健康任务被判成 script_failed（实测带负载
-// -count=100 约 1%：anotify#490 的 CI 红就是这个）。
+// 为什么需要：execve 在目标 inode 仍有写句柄时返回 ETXTBSY。入口脚本在 prepare 阶段写进
+// workDir 后立刻 exec，而**另一个并发任务**的 fork 会复制这份写句柄：CLOEXEC 只在 execve
+// 那刻才关，fork→execve 窗口里 i_writecount 仍 > 0，健康任务偶发被判 script_failed
+// （实测带负载 -count=100 约 1%：anotify#490 的 CI 红）。
 //
-// 窗口是微秒级、与脚本本身无关，所以正确答案不是「等更久」也不是「容忍失败」，
-// 而是退避重试到窗口关闭；重试仍失败才如实上报 script_failed。
+// 窗口是微秒级、与脚本无关，所以正确答案是退避重试到窗口关闭，重试仍失败才如实上报 script_failed。
 var spawnRetries = []time.Duration{
 	200 * time.Microsecond,
 	time.Millisecond,
@@ -417,9 +415,8 @@ func (a *Attempt) spawn() error {
 	a.groupMu.Lock()
 	a.groupReaped = false
 	a.groupMu.Unlock()
-	// 父进程关掉**写端**，否则读端永远等不到 EOF。
-	// （写端必须在 Start 之后关；ETXTBSY 重试全程复用同一条管道，重试期间
-	// 未向管道写入任何字节，所以不需要重建。）
+	// 父进程关掉**写端**，否则读端永远等不到 EOF。写端必须在 Start 之后关；
+	// ETXTBSY 重试复用同一条管道（重试期间没写过字节），不需要重建。
 	_ = stdoutW.Close()
 	_ = stderrW.Close()
 	_ = stdoutLog.Close()
@@ -473,11 +470,9 @@ func (a *Attempt) spawn() error {
 	return nil
 }
 
-// copyLog 把一条流写进本机档案；滚动写入，不把全文留在内存。
-//
-// raw 文件先写，结构化记录 writer 再消费同一批字节；后者对外永远返回成功，
-// 所以旁路索引故障不会让 io.Copy 提前结束（raw 保持完整），也不会经 copyErr
-// 改变任务的终态/进程退出事实。
+// copyLog 把一条流写进本机档案；滚动写入，不把全文留在内存。raw 先写、结构化 writer 再消费
+// 同一批字节，后者对外永远成功：旁路索引故障既不提前结束 io.Copy（raw 完整），也不经 copyErr
+// 改变终态/进程退出事实。
 func (a *Attempt) copyLog(src *os.File, rec *resultstore.Attempt, name, stream string,
 	recorder *resultstore.LogRecorder, wg *sync.WaitGroup) {
 	defer wg.Done()
@@ -507,8 +502,8 @@ func (a *Attempt) copyLog(src *os.File, rec *resultstore.Attempt, name, stream s
 	}
 }
 
-// closePipes 是回收路径的有意关闭：先置显式状态，再关读端，让正阻塞在
-// io.Copy 上的日志复制能把 read 的 os.ErrClosed 认成「自己关的」。
+// closePipes 是回收路径的有意关闭：先置显式状态再关读端，让卡在 io.Copy 上的复制把
+// read 的 os.ErrClosed 认成「自己关的」。
 func (a *Attempt) closePipes() {
 	a.mu.Lock()
 	a.pipesClosed = true
@@ -521,7 +516,6 @@ func (a *Attempt) closePipes() {
 	}
 }
 
-// pipesClosedIntentionally 报告读端是否已被回收路径主动关闭。
 func (a *Attempt) pipesClosedIntentionally() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -615,7 +609,7 @@ func (a *Attempt) idleTimeout() time.Duration {
 }
 
 func (a *Attempt) idleLoop(d time.Duration) {
-	last := a.artifactActivity()
+	last := a.livenessFingerprint()
 	for {
 		timer := a.r.clk.NewTimer(d)
 		select {
@@ -625,16 +619,75 @@ func (a *Attempt) idleLoop(d time.Duration) {
 		case <-a.activity:
 			timer.Stop()
 		case <-timer.C():
-			if now := a.artifactActivity(); now != last { // 导出目录也算进展（agent.log）
+			if now := a.livenessFingerprint(); now != last {
 				last = now
 				continue
 			}
-			a.r.logf("runner: task=%s attempt=%d 无进展（日志与导出目录连续 %s 无新字节），TERM/KILL 进程组",
+			a.r.logf("runner: task=%s attempt=%d 无进展（日志、导出目录与进程组 CPU 连续 %s 无变化），TERM/KILL 进程组",
 				a.taskID, a.attempt, d)
 			a.stop(protocol.ReasonNoProgress, a.r.opts.TermGrace)
 			return
 		}
 	}
+}
+
+// livenessFingerprint = 日志/导出目录的字节 + 进程组累计 CPU：无输出不等于挂死（#772）。
+func (a *Attempt) livenessFingerprint() string {
+	return fmt.Sprintf("exp=%s;cpu=%d;", a.artifactActivity(), a.cpuActivity())
+}
+
+// cpuActivityStep 是 CPU 累计量的量化单位（jiffies，USER_HZ 约 100）。
+const cpuActivityStep = 10
+
+// cpuActivity 把进程组累计 CPU 压成每 cpuActivityStep 个 jiffy 一档：fork/exec 的启动抖动
+// 只有几毫秒，不该顶掉一个 idle 窗口；一个窗口里真在干活的一跳远不止这么点。
+func (a *Attempt) cpuActivity() int64 {
+	a.mu.Lock()
+	pgid := a.pgid
+	a.mu.Unlock()
+	if pgid <= 0 {
+		return 0
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return 0
+	}
+	var cpu int64
+	for _, e := range entries {
+		pid, cerr := strconv.Atoi(e.Name())
+		if cerr != nil {
+			continue
+		}
+		if pgrp, ticks, ok := statSample(pid); ok && pgrp == pgid {
+			cpu += ticks
+		}
+	}
+	return cpu / cpuActivityStep
+}
+
+// statSample 读 /proc/<pid>/stat 的进程组号与累计 CPU 时间（jiffies）。
+func statSample(pid int) (pgrp int, cpuTicks int64, ok bool) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, 0, false
+	}
+	// 按最后一个 ')' 切：comm 里可能有空格和括号；切完 fields[0] 是 state，故 pgrp=[2]、
+	// utime/stime=[11]/[12]。
+	i := bytes.LastIndexByte(raw, ')')
+	if i < 0 {
+		return 0, 0, false
+	}
+	fields := strings.Fields(string(raw[i+1:]))
+	if len(fields) < 13 {
+		return 0, 0, false
+	}
+	pgrp, e1 := strconv.Atoi(fields[2])
+	utime, e2 := strconv.ParseInt(fields[11], 10, 64)
+	stime, e3 := strconv.ParseInt(fields[12], 10, 64)
+	if e1 != nil || e2 != nil || e3 != nil {
+		return 0, 0, false
+	}
+	return pgrp, utime + stime, true
 }
 
 func (a *Attempt) artifactActivity() string { // 路径 + 大小 + mtime 指纹（不读内容）。

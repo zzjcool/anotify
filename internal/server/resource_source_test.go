@@ -1462,3 +1462,84 @@ func TestSourceErrorMessageDropsInternalPrefixes(t *testing.T) {
 	assertClean(t, env.doc(rr), "invalid_source_kind",
 		"invalid source kind", "pollz", "cron", "webhook", "manual", "poll")
 }
+
+// TestSourceLastFiredAtTracksAcceptedTriggers 是 #606 的验收：webhook / manual 源被接受的投递必须写
+// status.lastFiredAt（此前只有 cron 与成功轮 poll 写，UI 永远是「—」）；401 / 503 与窗口内重投不写。
+func TestSourceLastFiredAtTracksAcceptedTriggers(t *testing.T) {
+	env := newSourceResEnv(t)
+	const (
+		hookName   = "ts-hook"
+		hookToken  = "src_ts_TOKEN"
+		hookSecret = "ts-secret"
+		manualName = "ts-manual"
+		rejectName = "ts-reject"
+	)
+	hookCreateSecretSource(t, env, hookName, hookToken, hookSecret)
+	env.createSource(map[string]any{"kind": "manual"}, map[string]any{"name": manualName})
+	hookCreateSecretSource(t, env, rejectName, "src_reject_TOKEN", hookSecret)
+
+	statusOf := func(name string) map[string]any {
+		rr := env.request(http.MethodGet, env.sourcePath(name), nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s 期望 200，得到 %d：%s", name, rr.Code, rr.Body.String())
+		}
+		return sourceResObj(t, env.doc(rr)["status"])
+	}
+	for _, name := range []string{hookName, manualName, rejectName} {
+		if got, ok := statusOf(name)["lastFiredAt"]; ok {
+			t.Fatalf("%s 还没收到任何投递，status.lastFiredAt 不该出现：%v", name, got)
+		}
+	}
+
+	raw := []byte(`{"type":"pull_request.opened","id":"delivery-ts","payload":{"number":51}}`)
+	if rr := hookPost(t, env, hookToken, raw, hookSign(hookSecret, raw)); rr.Code != http.StatusOK {
+		t.Fatalf("合法投递期望 200，得到 %d：%s", rr.Code, rr.Body.String())
+	}
+	want := srcTimestamp(sourceResClock)
+	if got := sourceResString(t, statusOf(hookName)["lastFiredAt"]); got != want {
+		t.Fatalf("webhook 投递后 status.lastFiredAt = %q，want %q", got, want)
+	}
+
+	if rr := env.request(http.MethodPost, env.sourcePath(manualName)+"/fire", nil); rr.Code != http.StatusOK {
+		t.Fatalf("手动触发期望 200，得到 %d：%s", rr.Code, rr.Body.String())
+	}
+	if got := sourceResString(t, statusOf(manualName)["lastFiredAt"]); got != want {
+		t.Fatalf("手动触发后 status.lastFiredAt = %q，want %q", got, want)
+	}
+
+	old := int64(sourceResClock - 3600) // 重复投递不推进：钉一个可辨识的旧值，再重投同一个 deliveryId
+	if _, err := env.db.ExecContext(context.Background(),
+		`UPDATE sources SET last_fired_at = ? WHERE namespace_id = ? AND name = ?`, old, env.nsID, hookName); err != nil {
+		t.Fatalf("钉旧 last_fired_at：%v", err)
+	}
+	dup := hookPost(t, env, hookToken, raw, hookSign(hookSecret, raw))
+	if dup.Code != http.StatusOK || env.doc(dup)["duplicate"] != true {
+		t.Fatalf("窗口内重投应为 duplicate=true：%d %s", dup.Code, dup.Body.String())
+	}
+	if got := sourceResString(t, statusOf(hookName)["lastFiredAt"]); got != srcTimestamp(old) {
+		t.Fatalf("重复投递不该推进 lastFiredAt，得到 %q，want %q", got, srcTimestamp(old))
+	}
+
+	if rr := hookPost(t, env, "src_reject_TOKEN", raw, hookSign("wrong-secret", raw)); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("错误签名期望 401，得到 %d：%s", rr.Code, rr.Body.String())
+	}
+	if got, ok := statusOf(rejectName)["lastFiredAt"]; ok {
+		t.Fatalf("401 不得写 lastFiredAt：%v", got)
+	}
+
+	age := newFakeAgeSource(t)
+	age.set(newTestClock().oldestFor(bpMaxAge+time.Minute), nil)
+	g := newBackpressureGuard(age, backpressureOptions{MaxAge: bpMaxAge})
+	sampleOrFail(t, g)
+	req := httptest.NewRequest(http.MethodPost, srcHookPathPrefix+hookToken, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(hookSigHeader, hookSign(hookSecret, raw))
+	rec := httptest.NewRecorder()
+	g.Wrap(env.mux).ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("积压超阈期望 503，得到 %d：%s", rec.Code, rec.Body.String())
+	}
+	if got := sourceResString(t, statusOf(hookName)["lastFiredAt"]); got != srcTimestamp(old) {
+		t.Fatalf("503 不得推进 lastFiredAt，得到 %q，want %q", got, srcTimestamp(old))
+	}
+}

@@ -196,6 +196,10 @@ export function seedNodeRows(
 			`INSERT INTO nodes (id, name, tags, status, token_hash, created_at)
 			 VALUES (?, ?, '[]', 'offline', ?, ?)`,
 		).run(nodeId, name, sha256(token), now);
+		db.prepare(
+			`INSERT INTO node_configs (node_id, namespaces, updated_at) VALUES (?, '["*"]', ?)
+			 ON CONFLICT(node_id) DO UPDATE SET namespaces = excluded.namespaces`,
+		).run(nodeId, now);
 		for (let slot = 0; slot < slots; slot++) {
 			db.prepare(
 				`INSERT INTO node_instances (id, node_id, slot, alive, updated_at)
