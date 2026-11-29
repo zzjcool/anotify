@@ -754,6 +754,7 @@ func TestCapabilityResourceDeployToOfflineNode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get node: %v", err)
 	}
+	grantNodeNamespaces(t, env.db, node.ID, "*")
 
 	rec := env.do(t, http.MethodPost, env.capPath(env.nsA, "deploy-target", "deploy"),
 		map[string]any{"nodes": []string{node.ID}})
@@ -822,6 +823,7 @@ func (e *capTestEnv) deployNode(t *testing.T, name, status string, declared []st
 	if err != nil {
 		t.Fatalf("get node %q: %v", name, err)
 	}
+	grantNodeNamespaces(t, e.db, node.ID, declared...)
 	return node
 }
 
@@ -973,6 +975,7 @@ func TestCapabilityDeployNodesOmittedUsesDeployCandidates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create node: %v", err)
 	}
+	grantNodeNamespaces(t, env.db, node.ID, "*")
 	srv := newHubServer(t, env.deps.Hub)
 	conn := srv.dial(t)
 	hello := &protocol.HelloFrame{Type: protocol.FrameHello, Name: node.Name, Token: token, Namespaces: []string{"*"}}

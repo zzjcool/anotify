@@ -91,6 +91,11 @@ func testNode(t *testing.T, db *store.DB) (*store.Node, string) {
 	if err := db.UpdateNodeStatus(testCtx(), stored.ID, store.NodeStatusOnline); err != nil {
 		t.Fatalf("节点上线: %v", err)
 	}
+	if _, err := db.Exec(
+		`INSERT INTO node_configs (node_id, namespaces, updated_at) VALUES (?, '["default"]', ?)`,
+		stored.ID, store.Now()); err != nil {
+		t.Fatalf("授权节点: %v", err)
+	}
 	return stored, token
 }
 
