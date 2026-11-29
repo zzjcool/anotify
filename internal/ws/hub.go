@@ -131,6 +131,10 @@ type Hub struct {
 
 	steer      slotSteer       // 「这台节点刚说过这个能力没槽」的调度建议（#681，见 steer.go）
 	dispatched staleDispatches // 刚派出去的候选（#739，见 stale_dispatch.go）
+
+	cursorMu sync.Mutex
+	cursor   dispatchCursor
+	sent     dispatchSends
 }
 
 // NewHub 构造 Hub（不启动后台循环；调度由调用方驱动 DispatchOnce 或 RunDispatchLoop）。
@@ -420,9 +424,18 @@ func (h *Hub) sendWelcome(ctx context.Context, sess *Session) error {
 // task.dispatch 推给在线节点（R1-C2）：候选走 store.ProposeTaskAssignment（未到期原样返回，
 // 到期才换绑定；派发不授执行权）。ConfigRevision 与 welcome 同源（不是 resource_version）。
 // 选点按预算余量排（#681，见 dispatchCandidates）。
+//
+// 【同一未到期候选只发一次（#792 ①）】未到期提案在每个 sweep 都被原样返回（Reused），
+// 而派发循环是 250ms：照原样逐 tick 重发，节点每秒收到 4~5 条重复 dispatch（现场 1049 条
+// 「已在执行，忽略重复 dispatch」）。所以 (task, assignment) 记住「刚发给哪个会话、什么时候」，
+// 5s 窗口内不再重发，也不再为它跑候选查询；会话换了（重连）或窗口过了才补发一次——
+// 补发的仍是同一 assignment/proposedAttempt/窗口，不 churn 绑定。
+//
+// 【扫描带游标（#792 ③）】只取「最老的 limit 条」时，前 100 条里落不了地的任务会把
+// 后面可执行的新任务永久饿死；这里按 (created_at, id) 翻页、到底回到起点。
 func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 	now := h.Now()
-	tasks, err := h.db.ListDispatchableTasks(ctx, now, limit)
+	tasks, err := h.dispatchBatch(ctx, now, limit)
 	if err != nil {
 		return 0, err
 	}
@@ -431,6 +444,9 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 	memo := &store.DispatchBudgetMemo{} // 一次 sweep 内共享：机器/能力侧读不变，在飞候选按任务重算
 	for _, task := range tasks {
 		if task.CancelRequestedAt != nil {
+			continue
+		}
+		if h.dispatchFrameFresh(task, now) {
 			continue
 		}
 		nodes, _, err := h.db.EligibleNodesForTask(ctx, task)
@@ -515,6 +531,7 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 				continue
 			}
 			h.noteDispatched(task.ID, node.ID, proposal.AssignmentID, proposal.ProposedAttempt, now)
+			h.noteDispatchSent(task.ID, node.ID, proposal.AssignmentID, sess, now)
 			dispatched++
 			break
 		}

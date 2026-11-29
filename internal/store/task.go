@@ -665,15 +665,25 @@ func (d *DB) AncestorDepth(ctx context.Context, namespaceID, taskID string) (int
 // 且**没有取消在飞**（cancel_requested_at IS NULL）：已请求取消的任务永不再进派发候选。
 // 退避中的与等待配置的任务不会被捞出来——它们的 next_attempt_at 在未来。
 func (d *DB) ListDispatchableTasks(ctx context.Context, now int64, limit int) ([]*Task, error) {
+	return d.ListDispatchableTasksAfter(ctx, now, limit, 0, "")
+}
+
+// ListDispatchableTasksAfter 是带游标的同一判据（#792 ③：派发扫描的队头阻塞）。
+//
+// 只要「最老的 limit 条」时，前 100 条里任何一条长期落不了地（节点满槽 / 未部署 /
+// 静默拒绝）就会把第 101 条以后可立即执行的新任务永久饿死。调用方拿上一批最后一条的
+// (createdAt, id) 作游标翻页、到底后回到起点，保证每个仍可派发的任务都在有限轮内被扫到。
+// 排序键不变（created_at, id），游标是同一个元组的严格后继，不会漏也不会重。
+func (d *DB) ListDispatchableTasksAfter(ctx context.Context, now int64, limit int, afterCreatedAt int64, afterID string) ([]*Task, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+taskColumns+` FROM tasks
 		  WHERE phase = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-		    AND cancel_requested_at IS NULL
+		    AND cancel_requested_at IS NULL AND (created_at, id) > (?, ?)
 		  ORDER BY created_at, id
-		  LIMIT ?`, TaskPending, now, limit)
+		  LIMIT ?`, TaskPending, now, afterCreatedAt, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list dispatchable tasks: %w", err)
 	}
