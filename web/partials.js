@@ -660,6 +660,7 @@
 					href: item.href,
 					hreflang: item.code,
 					lang: item.code,
+					"data-lang-label": item.label, // 原生名：「保持」文案要用它，不能读 <a>.textContent（含 ✓）
 					class:
 						"lang-menu-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm",
 					role: "menuitem",
@@ -675,6 +676,8 @@
 			 * 「我就要中文」这个最明确的表态会被忽略。点当前语言＝「保持」：
 			 * 记下、收起横幅、不跳转（当前语言项的 href 指向本页）。 */
 			a.addEventListener("click", (e) => {
+				if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+					return; // 修饰键/非左键＝开新标签，不是表态，也别吞掉当前项的默认跳转
 				rememberChosenLang(item.code);
 				if (!item.isCurrent) return;
 				e.preventDefault();
@@ -5198,6 +5201,19 @@
 	 * Full-site (incl. login): decided by "browser language ≠ page language", not by page
 	 * name. Must run AFTER mountLayout so the banner lands as body's first child. How much
 	 * it nags is bounded by LANG_HINT_KEY (chosen / dismissed) plus one hint per session. */
+
+	function langNativeName(code) { // 当前页语言的原生名：优先 data-lang-label，无切换器时退回 Intl / 语言码
+		const fromMenu = document
+			.querySelector('.lang-menu a[hreflang="' + code + '"]')
+			?.getAttribute("data-lang-label");
+		if (fromMenu) return fromMenu;
+		try {
+			const name = new Intl.DisplayNames([code], { type: "language" }).of(code);
+			if (name) return name;
+		} catch (_) { /* Intl.DisplayNames 不可用（或拿不到名字）：退回语言码 */ }
+		return code;
+	}
+
 	function mountLangHint() {
 		/* Idempotent: don't double-insert */
 		if (document.querySelector(".lang-hint")) return;
@@ -5295,12 +5311,9 @@
 		const text = t(textKey);
 		const action = t(actionKey);
 		const dismiss = t(dismissKey);
-		/* 「保持中文」要叫得出当前语言：名字取自已挂载的语言菜单 */
+		/* 「保持中文」要叫得出当前语言（原生名，不含菜单的 ✓ 勾选） */
 		const currentCode = lowerToCanon[currentLower] || currentLower;
-		const currentName = (
-			document.querySelector('.lang-menu a[hreflang="' + currentCode + '"]')
-				?.textContent || currentCode
-		).trim();
+		const currentName = langNativeName(currentCode);
 		const keep = t(keepKey).replace("{lang}", currentName);
 		if (
 			text === textKey ||

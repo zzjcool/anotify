@@ -1044,7 +1044,7 @@ body {
 	print-color-adjust: exact;
 }
 .lang-hint.lang-hint--open {
-	max-height: 8rem;
+	max-height: 12rem; /* 320px 下三个控件折三行（内容 143px）：8rem=128px 会裁掉 ×，12rem 留出余量 */
 	opacity: 1;
 }
 /* 横幅内层是 e2e 的 lang 钩子（.lang-hint-inner），同时是 flex 子项：
