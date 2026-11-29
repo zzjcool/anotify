@@ -84,6 +84,8 @@ export async function observability(d, mode) {
     const prodList = (await calls()).findLast(c => c.url.includes('/console/events'));
     assert.ok(prodList.url.includes('namespace=prod'));
     assert.equal(prodList.url.includes('continue='), false, '换范围后的首屏不带上一页游标');
+    assert.ok(page.url().includes('source='), '#585：筛选写进 URL 后换范围仍保留，列表才可能为空');
+    assert.equal(await page.locator('#ev-list .empty button').count(), 1, '#585：筛出 0 条必须给「清除筛选」，不是首次使用的空态');
     const foreign = await page.evaluate(async token => {
       const response = await fetch('/v1/console/events?namespace=prod&continue=' + encodeURIComponent(token));
       return { status: response.status, body: await response.json() };
