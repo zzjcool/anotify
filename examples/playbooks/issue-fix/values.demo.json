@@ -3,6 +3,6 @@
   "repo": "zzjcool/anotify",
   "baseBranch": "main",
   "agentCmd": "pi",
-  "agentArgs": "-p",
+  "agentArgs": "-p --mode json",
   "roundLimit": "2"
 }
