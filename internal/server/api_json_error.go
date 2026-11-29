@@ -11,10 +11,22 @@ import (
 	"strings"
 )
 
-// strictJSONError 把 encoding/json 的严格解码错误翻成 400 Status：语法错 / 未知字段 /
-// 类型错三类分开报，都带 details.causes[] 与字段路径，且不透传 Go 原文与反射类型名（#599）。
-// 定位不到字段时退化成不带 field 的同类错误；reason 与「不透传原文」这两条永不退化。
+type decodeCodedError interface { // 解码期自带 reason / 字段 / 人话的错误（#599）
+	error
+	Code() string    // 直接当 reason（env_invalid / requires_invalid / …）
+	Field() string   // 相对自身的字段路径，调用方拼前缀
+	Message() string // 已剔除 encoding/json 原文，可直接回给客户端
+}
+
+// strictJSONError 把 encoding/json 的严格解码错误翻成 400 Status：语法错 / 未知字段 / 类型错三类
+// 分开报，都带 causes[] 与字段路径、不透传 Go 原文；自定义 UnmarshalJSON 的分类优先，reason 永不丢。
 func strictJSONError(err error, raw []byte, dst any, prefix string) error {
+	var coded decodeCodedError
+	if errors.As(err, &coded) {
+		field := joinJSONPath(locateJSONDecodeField(raw, dst, prefix), coded.Field())
+		msg := coded.Message()
+		return jsonStatusError(coded.Code(), jsonLocated(field, msg), field, msg)
+	}
 	var syn *json.SyntaxError
 	if errors.As(err, &syn) {
 		msg := "请求体不是合法 JSON"
@@ -41,8 +53,69 @@ func strictJSONError(err error, raw []byte, dst any, prefix string) error {
 		msg := jsonUnknownFieldMessage(name, allowed)
 		return jsonStatusError(reasonUnknownField, jsonLocated(field, msg), field, msg)
 	}
-	msg := "请求体不是合法 JSON"
-	return jsonStatusError(reasonInvalidJSON, msg, "", msg)
+	msg := "请求体里有一处取值不符合要求" // 没带分类：JSON 已解出来，不能谎报 invalid_json
+	return jsonStatusError(reasonValueInvalid, jsonLocated(prefix, msg), prefix, msg)
+}
+
+// locateJSONDecodeField 重放解码，定位报带码错误的那条路径（自定义 Unmarshaler 不回填 Field）。
+func locateJSONDecodeField(raw []byte, dst any, prefix string) string {
+	if field, ok := walkJSONDecodeField(raw, reflect.TypeOf(dst), prefix, 0); ok {
+		return field
+	}
+	return prefix
+}
+
+func walkJSONDecodeField(raw []byte, t reflect.Type, path string, depth int) (string, bool) {
+	if t == nil || len(raw) == 0 || depth > 32 {
+		return "", false
+	}
+	for t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+	if hasJSONUnmarshaler(t) {
+		var coded decodeCodedError
+		err := json.Unmarshal(raw, reflect.New(t).Interface())
+		return path, err != nil && errors.As(err, &coded)
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) != nil {
+			return "", false
+		}
+		keys := jsonStructKeys(t)
+		for _, k := range sortedJSONKeys(obj) {
+			if ft, ok := keys[k]; ok {
+				if p, hit := walkJSONDecodeField(obj[k], ft, joinJSONPath(path, k), depth+1); hit {
+					return p, true
+				}
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		var arr []json.RawMessage
+		if json.Unmarshal(raw, &arr) != nil {
+			return "", false
+		}
+		for i, item := range arr {
+			if p, hit := walkJSONDecodeField(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i), depth+1); hit {
+				return p, true
+			}
+		}
+	case reflect.Map:
+		if t.Key().Kind() != reflect.String {
+			return "", false
+		}
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) != nil {
+			return "", false
+		}
+		for _, k := range sortedJSONKeys(obj) {
+			if p, hit := walkJSONDecodeField(obj[k], t.Elem(), joinJSONPath(path, k), depth+1); hit {
+				return p, true
+			}
+		}
+	}
+	return "", false
 }
 
 func jsonStatusError(reason, message, field, causeMessage string) error {

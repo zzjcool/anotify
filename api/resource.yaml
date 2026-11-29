@@ -91,7 +91,11 @@ paths:
         - 未知字段 → `unknown_field`，`causes[0].field` 如 `spec.run.shell`，`message`
           附该层允许的键（与 `…/yaml` 入口同形，后者多带行号）；
         - 类型不符 → `value_invalid`，`message` 用 JSON 词汇（必须是数组 / 整数 / 对象，
-          实际是字符串 / 对象 …），不出现 Go 类型名。
+          实际是字符串 / 对象 …），不出现 Go 类型名；
+        - 自带严格解码的结构化字段（`spec.run.env` / `spec.requires` /
+          `spec.lifecycle.onFailure` / `spec.concurrency`）形状不对 → 该字段自己的码
+          （`env_invalid` / `requires_invalid` / `BadRequest` / `concurrency_invalid`），
+          `causes[0].field` 指到出错的子键（如 `spec.run.env.JOBS`）。
       requestBody:
         required: true
         content:
@@ -2476,7 +2480,7 @@ components:
           description: "HTTP 状态码（与响应行一致）"
         reason:
           type: string
-          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）。写入口的请求体解码：不是合法 JSON → `invalid_json`、未知字段 → `unknown_field`、类型不符 → `value_invalid`，三者都带 `details.causes[]`（`field` 是完整字段路径）"
+          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）。写入口的请求体解码：不是合法 JSON → `invalid_json`、未知字段 → `unknown_field`、类型不符 → `value_invalid`；自带严格解码的结构化字段保持自己的码（如 `env_invalid`）。三类都带 `details.causes[]`（`field` 是完整字段路径），解码错误不出现 Go 原文与类型名"
         message: {type: string}
         details: {$ref: '#/components/schemas/StatusDetails'}
     AuthError:
