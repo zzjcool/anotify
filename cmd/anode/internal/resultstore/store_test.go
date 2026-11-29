@@ -624,6 +624,15 @@ func TestOwnsProcessGroupRequiresSameBootAndLeaderStart(t *testing.T) {
 	if (Record{PGID: 0}).OwnsProcessGroup() {
 		t.Fatal("pgid=0 不能认领")
 	}
+	if !legacy.ReclaimableGroup() {
+		t.Fatal("老记录没有复用证据，仍应可回收（缺身份字段不能变成槽位永久泄漏）")
+	}
+	if otherStart.ReclaimableGroup() || otherBoot.ReclaimableGroup() {
+		t.Fatal("号已被别人占用（boot_id/starttime 不符）时绝不能回收")
+	}
+	if (Record{PGID: 0}).ReclaimableGroup() {
+		t.Fatal("pgid=0 不可回收")
+	}
 }
 
 func patchMeta(t *testing.T, dir string, patch func(map[string]any)) {

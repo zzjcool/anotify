@@ -213,14 +213,19 @@ func (c *Cache) Entries() ([]Entry, []error) {
 // 现场证据：一台跑了十余天的 dev 节点在 capabilities/ 里积了 68 个历史版本，
 // 之前没有任何清理逻辑。判据分两层：
 //
-//   - 每份能力（按 name）里 version 最大的那条是**当前版本**，永远不按时间回收：
-//     TTL 量的是 artifact.yaml 的 mtime，而它只在 capability.deploy 落盘时写（
-//     运行/派发期都不刷新，见 deploy.go），所以「超过 ttl」的真实含义是「距上次
-//     显式部署超过 ttl」。一台空闲节点的当前版本几个月不被重新部署是正常的，
-//     按时间删掉它只会让中枢把同一份字节再推一遍。
+//   - 每个能力（按 name）留一条「当前版本」，永远不按时间回收：TTL 量的是 artifact.yaml 的
+//     mtime，而它只在 capability.deploy 落盘时写（运行/派发期都不刷新，见 deploy.go），
+//     所以「超过 ttl」的真实含义是「距上次显式部署超过 ttl」。一台空闲节点的当前版本
+//     几个月不被重新部署是正常的，按时间删掉它只会让中枢把同一份字节再推一遍。
 //   - 其余历史版本：超过 ttl 回收；ttl 内超过 maxEntries 时最旧的也回收（容量上限
 //     只管历史版本，当前版本不占预算）。ttl <= 0 = 不按时间回收；maxEntries <= 0 =
 //     不设容量上限；两者都关掉时无副作用。
+//
+// 「当前版本 = 最近一次落盘的那条」是**启发式**，不是中枢事实：中枢可以把能力从 v2
+// 回滚到 v1，回滚那一跳会重写 v1 的 artifact.yaml，所以按 mtime 取「最新」跟着回滚走；
+// 按 version 取最大则会把正在用的 v1 当历史版本，每 ttl 删一次 → hello 打回 pending
+// → 重推（#797 review）。启发式仍可能猜错（例：同一份能力的两版被外部工具改了 mtime），
+// 猜错的代价是中枢多推一次：hello 对账会把真实状态收敛回去，见下方 keep 段。
 //
 // keep 是调用方给的「现在还需要」的 digest 集（正在执行的任务随后要按 digest 读
 // 产物），它永远不删。已经不是本地能判断的事了——中枢仍然想要的版本被这里删掉后，
@@ -280,10 +285,12 @@ func (c *Cache) Collect(now time.Time, keep map[string]bool, ttl time.Duration, 
 			dir: dir, digest: digest, name: entry.Name, version: entry.Version, addedAt: addedAt,
 		})
 	}
-	newest := make(map[string]int, len(cands))
+	current := make(map[string]candidate, len(cands))
 	for _, cand := range cands {
-		if v, ok := newest[cand.name]; !ok || cand.version > v {
-			newest[cand.name] = cand.version
+		cur, ok := current[cand.name]
+		if !ok || cand.addedAt.After(cur.addedAt) ||
+			(cand.addedAt.Equal(cur.addedAt) && cand.version > cur.version) {
+			current[cand.name] = cand
 		}
 	}
 	sort.Slice(cands, func(i, j int) bool {
@@ -295,7 +302,7 @@ func (c *Cache) Collect(now time.Time, keep map[string]bool, ttl time.Duration, 
 	var doomed []candidate
 	retained := 0
 	for _, cand := range cands {
-		if keep[cand.digest] || cand.version == newest[cand.name] {
+		if keep[cand.digest] || cand.digest == current[cand.name].digest {
 			continue
 		}
 		if ttl <= 0 || now.Sub(cand.addedAt) < ttl {

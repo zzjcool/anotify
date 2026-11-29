@@ -316,7 +316,7 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 // pgid 被回绕复用后，同号的进程组是别人的，只能判历史执行已消亡（#797）。
 //
 // 强制回收只在 SIGTERM **之前**核验身份：组里还有成员时 pgid 不可能被内核回收复用，所以
-// TERM 前那一次就够；TERM 之后不能再核验，否则 leader 被打死就再也发不出 SIGKILL（#750）。
+// TERM 前那一次就够（判据是 ReclaimableGroup，含 leader 已退出但有成员）；TERM 后不能再核验（#750）。
 func (r *Runner) Recover() error {
 	records, err := r.opts.Results.UnreapedRecords()
 	if err != nil {
@@ -406,13 +406,18 @@ func (r *Runner) watchRecovered(rec resultstore.Record) {
 				continue
 			}
 			reclaimed = true
-			if !rec.OwnsProcessGroup() {
-				r.logf("runner: 历史进程组 %d（task=%s attempt=%d）认不出身份（leader 已消失），只观察不动手（#797）",
+			if !rec.ReclaimableGroup() {
+				r.logf("runner: 历史进程组 %d（task=%s attempt=%d）的号已被别人占用（boot_id/starttime 不符），放弃强制回收，等它自己消失（#797）",
 					rec.PGID, rec.TaskID, rec.Attempt)
 				continue
 			}
-			r.logf("runner: 历史进程组 %d（task=%s attempt=%d slot=%d phase=%s）超过期限仍在，强制回收（#750）",
-				rec.PGID, rec.TaskID, rec.Attempt, slotOf(rec), rec.Phase)
+			if !rec.OwnsProcessGroup() {
+				r.logf("runner: 历史进程组 %d（task=%s attempt=%d slot=%d phase=%s）的 leader 已退出但组里还有成员，pgid 仍被该组占用，照 #750 强制回收",
+					rec.PGID, rec.TaskID, rec.Attempt, slotOf(rec), rec.Phase)
+			} else {
+				r.logf("runner: 历史进程组 %d（task=%s attempt=%d slot=%d phase=%s）超过期限仍在，强制回收（#750）",
+					rec.PGID, rec.TaskID, rec.Attempt, slotOf(rec), rec.Phase)
+			}
 			r.reclaimGroup(rec)
 		}
 	}
@@ -436,7 +441,7 @@ func slotOf(rec resultstore.Record) int {
 // reclaimGroup 是 #750 对「重启后无从跟踪的孤儿」唯一的收割路径：恢复记录没有内存 Attempt。
 func (r *Runner) reclaimGroup(rec resultstore.Record) {
 	pgid := rec.PGID
-	if pgid <= 0 || !groupAlive(pgid) || !rec.OwnsProcessGroup() {
+	if pgid <= 0 || !groupAlive(pgid) || !rec.ReclaimableGroup() {
 		return
 	}
 	grace := r.opts.TermGrace

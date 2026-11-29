@@ -746,3 +746,40 @@ func TestCacheCollectCapsHistoryAndSkipsCorrupt(t *testing.T) {
 		t.Fatalf("校验不过的条目不能被删（不能凭猜测回收）：%v", err)
 	}
 }
+
+// TestCacheCollectKeepsRolledBackVersion 钉住回滚场景（#797 review）：中枢把能力从 v2 部署
+// 回 v1 时，v1 的 artifact.yaml 是最近一次写盘的那份。按「version 最大」取当前版本会把
+// 正在用的 v1 当历史版本，每 TTL 删一次 → hello 打回 pending → 中枢重推（v2 反而永不回收）。
+func TestCacheCollectKeepsRolledBackVersion(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "capabilities")
+	c := NewCache(root)
+	v1, v1Digest, _ := testArtifact(t, "greeter", 1, []string{"sh"})
+	v2, v2Digest, _ := testArtifact(t, "greeter", 2, []string{"sh"})
+	for _, st := range []struct {
+		a      *artifact.Artifact
+		digest string
+	}{{v1, v1Digest}, {v2, v2Digest}} {
+		if _, err := c.Store(st.a, st.digest); err != nil {
+			t.Fatalf("Store(v%d): %v", st.a.Metadata.Version, err)
+		}
+	}
+	now := time.Now()
+	old := now.Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(cacheEntryFile(t, root, v2Digest), old, old); err != nil {
+		t.Fatalf("Chtimes v2: %v", err)
+	}
+	if err := os.Chtimes(cacheEntryFile(t, root, v1Digest), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatalf("Chtimes v1: %v", err)
+	}
+
+	removed, errs := c.Collect(now, map[string]bool{}, 7*24*time.Hour, 0)
+	if len(errs) != 0 {
+		t.Fatalf("Collect: %+v", errs)
+	}
+	if len(removed) != 1 || !strings.Contains(removed[0], strings.TrimPrefix(v2Digest, artifact.DigestPrefix)) {
+		t.Fatalf("回滚后只该回收版本更高但已过期的 v2：%+v", removed)
+	}
+	if !c.Has(v1Digest) {
+		t.Fatal("正在用的 v1（最近一次部署）被当成历史版本回收了：中枢会每 TTL 重推一次")
+	}
+}

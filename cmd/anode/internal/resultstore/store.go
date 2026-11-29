@@ -341,9 +341,13 @@ func (a *Attempt) SetPGID(pgid int) error {
 
 // OwnsProcessGroup 报告 rec 记下的进程组是否仍是本节点当初启动的那一个。
 //
-// 判据：开机标识相同、leader 的 starttime 相同。任一条拿不到（记录老、leader
-// 已退出、/proc 不可读）或对不上都返回 false —— 它回答的是「能不能对它动手」
-// （kill(-pgid)），不是「它还在不在」；认不出身份就不许 kill，这是 #797 的取舍。
+// 判据：开机标识相同、leader 的 starttime 相同。leader 自己已退出（/proc/<pgid>
+// 读不到 starttime）或两条对不上都返回 false。**缺身份字段的老记录**（升级前写的
+// meta，BootID 与 LeaderStart 都是空）退回「只看 pgid 存活」的旧判据：pgid>0 且没被
+// 判成复用就返回 true。
+//
+// 它回答的是「能不能证明它就是我的」，不是「还要不要回收」：leader 退出但组里还有
+// 成员时也返回 false，而那种组仍然可以（也应该）被回收，见 ReclaimableGroup。
 func (rec Record) OwnsProcessGroup() bool {
 	if rec.PGID <= 0 {
 		return false
@@ -380,6 +384,24 @@ func (rec Record) ProcessGroupReused() bool {
 		}
 	}
 	return false
+}
+
+// ReclaimableGroup 报告 rec 的进程组能否被 kill(-pgid) **安全回收**（#750 的期限收割
+// 用它，而不是 OwnsProcessGroup）。
+//
+// 比 OwnsProcessGroup 宽一档的根据：进程组里还有成员时，内核不会回收这个 pgid
+// （leader 已退出也一样），所以「同一次开机 + 没有 starttime 冲突」已经足够证明
+// 这个组是本节点当初创建的那个。按 OwnsProcessGroup 卡会出事：leader 先死、子进程
+// 忽略 SIGTERM 是保留残渣的典型形态，那种组会被判「认不出身份」而永远不收，槽位
+// 无声泄漏（#797 review）。
+//
+// 仍有防护：boot_id 变了（重启过）或 leader 的 starttime 不同（号被回绕复用）时返回
+// false——那两种情况组已经不是我们的，绝不能 kill。调用方还需确认组真的还活着。
+func (rec Record) ReclaimableGroup() bool {
+	if rec.PGID <= 0 {
+		return false
+	}
+	return !rec.ProcessGroupReused()
 }
 
 // SetReaped 在 Finish 前记录回收事实（Finish 会一起落盘）。
