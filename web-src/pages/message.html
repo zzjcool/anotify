@@ -465,11 +465,6 @@
       row.append(link, status);
       return row;
     }
-    /* ---------- #575：pending 任务的「原因 + 下一步」 ----------
-       任务停在 pending 且 waitingReason 为空 = 中枢找不到能派发的节点。旧版这里只列
-       「未设置 waitingReason」，用户看不出该修什么。这里读一次能力的 NodesAvailable
-       条件（服务端已按**每台节点**给出原因），把真实原因原样带出来，并给一条直达
-       能力详情的入口（那里有部署按钮）。读不到就如实说找不到，不编原因。 */
     let diagnosisRequest = 0;
     function pendingDiagnosis() {
       const box = el("div", { class: "grid gap-4", id: "task-pending-diagnosis" });
@@ -550,8 +545,6 @@
           el("span", { text: unset.join(" · ") })));
       }
       facts.append(devFold(devEntries));
-      /* #575：pending 且没有任何等待原因 = 中枢找不到能执行这个版本的节点。
-         旧版这里只显示「未设置 waitingReason」，排障链就断在这里。 */
       if (task.phase === "pending" && !task.attempt && !task.waitingReason) facts.append(pendingDiagnosis());
       const actions = el("div", { class: "flex flex-wrap gap-2" });
       for (const kind of ["cancel", "abandon"]) {

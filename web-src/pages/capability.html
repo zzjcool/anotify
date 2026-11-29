@@ -581,8 +581,6 @@
          版本历史开关留在 [data-sec="versions"] 里（与改造前的语义一致）。 -->
     <div id="cap-actions" class="cap-actions"></div>
 
-    <!-- #575：保存出新版本但没有节点持有它时的**常驻**横幅（不是 toast）——
-         内容由 renderDeployBanner 填；不部署就一直挂着，因为引用方的新任务会一直等待。 -->
     <div id="cap-deploy-banner" class="cap-banner hidden" role="alert">
       <span id="cap-deploy-banner-title" class="cap-banner-title"></span>
       <span id="cap-deploy-banner-text"></span>
@@ -755,8 +753,6 @@
           </div>
         </details>
 
-        <!-- #575：保存会生成新版本的后果（只在「编辑既有能力 + 内容真的变了 + 有节点持有旧版本」时出现）。
-             文案由 refreshSaveAffordance 填：版本号与节点名都是服务端事实，不在这里写死。 -->
         <div id="cap-version-warn" class="cap-banner hidden" role="note">
           <span id="cap-version-warn-title" class="cap-banner-title"></span>
           <span id="cap-version-warn-text"></span>
@@ -2213,12 +2209,9 @@
         const holder = $("cap-banner-text");
         if (holder) holder.replaceChildren();
       }
-      /* #575：详情页顶部的**常驻**横幅（与编辑弹层里的 #cap-banner 是两个宿主：
-         弹层关了以后，后果还得看得见）。 */
       function showDeployBanner(title, text, actions) {
         const banner = $("cap-deploy-banner");
         if (!banner) return;
-        // is-warn 在 JS 里挂（与 showBanner 同形）：静态 HTML 里写它会被死类守卫判成「没有定义」。
         banner.className = "cap-banner is-warn";
         $("cap-deploy-banner-title").textContent = title == null ? "" : String(title);
         $("cap-deploy-banner-text").textContent = text == null ? "" : String(text);
@@ -2233,8 +2226,6 @@
         if (box) box.replaceChildren();
       }
 
-      /* deployVersion 发一次人工部署（不带 nodes = 服务端按现有策略选在线候选），
-         返回实际下发的台数（0 台不是「成功」，调用方要如实报）。 */
       async function deployVersion(name, version) {
         if (!name || !Number.isInteger(version) || version < 1) return 0;
         const out = await api(nsPath("capabilities", name) + "/deploy", writeOpts("POST", { version }));
@@ -2242,10 +2233,6 @@
         return rows.length;
       }
 
-      /* #575：版本已保存、但没有节点持有它 = 引用方（裸名恒解析到最新版）的新任务派给一个
-         没人跑得动的版本，它们会一直 pending（等久了还把整个实例的写入口压成 503）。
-         所以这条路必须看得见，并且给一条一步就能恢复的路径：部署当前版本。
-         只在「曾经部署过」（status.nodes 非空）时挂：从没部署过的能力没必要被这条横幅占位。 */
       function renderDeployBanner(m) {
         if (!m || !m.name || m.version == null || !Array.isArray(m.nodes) || m.nodes.length === 0) {
           hideDeployBanner();
@@ -2345,9 +2332,6 @@
         showBanner("error", sub(t("caps.error.title", "保存失败：{reason}"), { reason }), statusLine(e), []);
       }
 
-      /* #575：内容变了 = 保存会生成**新版本**（内容寻址）。引用方（裸名恒用最新版）的
-         新任务会派给这个新版本，而部署是人工动作 —— 两者组合就是「只保存 = 断流」。
-         所以内容一变就把后果写进表单，并把「保存并部署」做成主按钮。 */
       function editorContentChanged(form) {
         if (!EDIT || !EDIT.res) return false;
         if (!form || form.error) return null; // 输入还没变得可判（错误另由 field 提示）
@@ -2365,7 +2349,6 @@
         const online = m && Array.isArray(m.deployCandidates) ? m.deployCandidates.filter((n) => n.online) : [];
         const changed = editorContentChanged(readForm());
         const show = changed === true && holders.length > 0;
-        // is-warn 在 JS 里拼（与 showBanner 同形）：静态 class 属性里写它会被死类守卫判成「没有定义」。
         warn.className = "cap-banner is-warn" + (show ? "" : " hidden");
         if (show) {
           $("cap-version-warn-title").textContent = t(
@@ -2423,8 +2406,6 @@
               try {
                 deployed = await deployVersion(form.name, newVersion);
               } catch (e) {
-                // 版本已经保存成功：不能把一次**部署**失败说成保存失败，也不能丢掉「已保存」这个事实。
-                // 关掉弹层后由常驻横幅继续提示（横幅的可操作性比一条 toast 强得多）。
                 closeEditor();
                 await load();
                 showDeployBanner(
@@ -2462,8 +2443,6 @@
         } finally {
           BUSY = false;
           btn.disabled = false;
-          // 失败时输入全部保留：按钮文案也回到当前内容该有的样子（#575：可能是
-          // 「只保存（暂不部署）」+ 生成新版本的提示，而不是笼统的「保存」）。
           refreshSaveAffordance();
         }
       }
@@ -3097,8 +3076,6 @@
         });
         $("cap-submit").addEventListener("click", () => submitEditor("save"));
         $("cap-save-deploy").addEventListener("click", () => submitEditor("deploy"));
-        // 内容一改就把「保存会生成新版本」的后果与「保存并部署」摆出来（#575）：
-        // 输入、勾选、行增删都会改变内容，所以三个事件都接；重算本身是幂等的。
         for (const kind of ["input", "change", "click"]) {
           $("cap-modal").addEventListener(kind, () => refreshSaveAffordance());
         }
