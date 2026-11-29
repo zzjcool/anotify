@@ -1836,3 +1836,105 @@ func TestRunTreatsPreWelcomePolicyViolationAsTerminal(t *testing.T) {
 		t.Fatalf("welcome 前 1008 不应退避重连，sleep %d 次", got)
 	}
 }
+
+// TestNewSessionDropsPreviousWaits 钉住 resetHeartbeat 的**接线**（review 第 2 轮）：只直接
+// 调 resetHeartbeat 的用例测的是函数本身，删掉 runSession 里那一行仍然全绿。这里把上一代的
+// 等回执时刻写进两个槽再连：新会话不得因此被心跳判死，且看门狗本身必须仍然活着。
+func TestNewSessionDropsPreviousWaits(t *testing.T) {
+	const heartbeat = 150 * time.Millisecond
+	var conns atomic.Int64
+	connected := make(chan struct{}, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != StreamPath {
+			http.NotFound(w, r)
+			return
+		}
+		conn := acceptWS(t, w, r)
+		if conn == nil {
+			return
+		}
+		conns.Add(1)
+		connected <- struct{}{}
+		defer conn.Close(websocket.StatusNormalClosure, "done")
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		defer cancel()
+		for { // 收帧不回
+			if _, err := readFrame(ctx, conn); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	client, err := New(wsURL(srv.URL), "node-secret-token", testNode(t, wsURL(srv.URL), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.HeartbeatTimeout = heartbeat
+	client.HeartbeatInterval = 20 * time.Millisecond
+	client.Logf = t.Logf
+	client.Sleep = func(ctx context.Context, d time.Duration) error {
+		if d > 20*time.Millisecond {
+			d = 20 * time.Millisecond
+		}
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	}
+	stale := time.Now().Add(-10 * heartbeat).UnixNano()
+	client.awaitRenew.Store(stale)
+	client.awaitResult.Store(stale)
+	client.lastFrame.Store(stale)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		_ = client.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-runDone:
+		case <-time.After(testTimeout):
+			t.Error("Run 未退出")
+		}
+	})
+
+	select {
+	case <-connected:
+	case <-time.After(testTimeout):
+		t.Fatal("首连未建立")
+	}
+	select {
+	case <-connected:
+		t.Fatalf("上一代的等回执被搬进了新会话：%s 内就被判死重连（连接数 %d）",
+			2*heartbeat, conns.Load())
+	case <-time.After(2 * heartbeat):
+	}
+	if got := conns.Load(); got != 1 {
+		t.Fatalf("新会话不该重连，连接数 = %d", got)
+	}
+
+	renew := &protocol.LeaseRenewFrame{
+		Type: protocol.FrameLeaseRenew, TaskID: "fresh", Attempt: 1, LeaseID: "lease-fresh",
+	}
+	tick := time.NewTicker(2 * time.Millisecond)
+	defer tick.Stop()
+	for attempt := 0; attempt < 500; attempt++ {
+		if err := client.Send(renew); err == nil {
+			break
+		}
+		<-tick.C
+	}
+	select {
+	case <-connected:
+	case <-time.After(3 * heartbeat):
+		t.Fatalf("本会话的续租等不到回执却没断连（看门狗失效，连接数 %d）", conns.Load())
+	}
+}

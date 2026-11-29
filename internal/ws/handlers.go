@@ -152,6 +152,12 @@ func (h *Hub) handleRenew(ctx context.Context, sess *Session, f *protocol.LeaseR
 		if !final {
 			return nil
 		}
+		if !sess.supportsLeaseReject() {
+			// 旧节点不认 accepted，会把零值 expiresAt 读成一次续租成功 ⇒ 对它保持旧契约（#791）。
+			h.log.Warn("renew rejected: node does not declare lease reject feature, staying silent",
+				"node_id", sess.nodeID, "task_id", f.TaskID, "reason", reason)
+			return nil
+		}
 		accepted := false
 		return sess.Send(ctx, &protocol.LeaseAckFrame{
 			Type:     protocol.FrameLeaseAck,
@@ -247,11 +253,9 @@ func (h *Hub) handleResult(ctx context.Context, sess *Session, f *protocol.TaskR
 		})
 	}
 	if disposition != store.TaskResultRecorded && disposition != store.TaskResultDuplicate {
+		// 未知 disposition 可能是将来的「可重试」，翻成终局否定会静默丢弃本可接受的结果（#791）。
 		h.log.Warn("result disposition not ackable", "task_id", f.TaskID, "disposition", disposition)
-		return sess.Send(ctx, &protocol.ResultAckFrame{
-			Type: protocol.FrameResultAck, TaskID: f.TaskID, Attempt: f.Attempt,
-			Accepted: false, Reason: protocol.LeaseRejectInvalid,
-		})
+		return nil
 	}
 	// #522：结局只对 Recorded 执行（Duplicate 是幂等重放，再派一次会多出一组子任务）。放在 ack 之前：让「节点看到 accepted」蕴含「下游已建好」；失败只记日志，不拖垮 ack。
 	if disposition == store.TaskResultRecorded {

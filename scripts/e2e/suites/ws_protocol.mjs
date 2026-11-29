@@ -28,6 +28,7 @@
  *      pending 取消直接终态（attempt=0）/ 重复取消 → 409
  *   I. 帧边界：未知帧不断连（后续 config.get 仍工作）/ 坏 JSON → 1003 /
  *      方向错误（节点发下行帧）→ 1008 / 超大帧 → 连接被断（1 MiB 软上限）
+ *   J. 兼容：没声明 lease.ack.reject 的旧节点续租被拒时保持旧契约（静默、不断连）
  *
  * 纪律：所有「等一帧」都有上限；「不该来」的断言用有界窗口（并明确写出窗口），
  * 不用 sleep 猜状态。
@@ -85,7 +86,6 @@ async function mkMock(base, name, token) {
 		async waitFrame(type, pred = () => true, timeoutMs = 6000) {
 			return pollUntil(`收到 ${type} 帧`, async () => frames.find((f) => f.type === type && pred(f)), { timeoutMs });
 		},
-		// framesOf 取某类帧的全部实例（诊断用）。
 		framesOf(type) {
 			return frames.filter((f) => f.type === type);
 		},
@@ -628,6 +628,22 @@ async function partCancel(base, session, seeded, mock, capSource, pendingSource)
 	}
 }
 
+async function partLegacyLeaseNack(base, node) {
+	console.log("--- J. 旧节点（hello 没有 protocolFeatures）的续租被拒：旧契约 = 静默 ---");
+	const mock = await mkMock(base, node.name, node.token);
+	const hello = N.nodeHello({ name: node.name, token: node.token, namespaces: [NS], slots: 1 });
+	delete hello.protocolFeatures;
+	mock.conn.send(hello);
+	await mock.waitFrame("welcome", () => true, 5000);
+	mock.reset();
+	mock.conn.send({ type: "lease.renew", taskId: "tsk_legacy_none", attempt: 1, leaseId: "lse_legacy_none" });
+	mock.conn.send({ type: "config.get" });
+	await mock.waitFrame("welcome", () => true, 5000);
+	H.eq("旧节点收不到续租否定回执（否则它读成续租成功）", mock.framesOf("lease.ack").length, 0);
+	H.check("旧节点会话没有被业务拒绝拆掉", mock.closed() === null, JSON.stringify(mock.closed()));
+	mock.close();
+}
+
 // ---------- I. 帧边界 ----------
 async function partFrameBoundaries(base, session, node) {
 	console.log("--- I. 帧边界：未知帧不断连 / 坏 JSON 1003 / 方向错误 1008 ---");
@@ -730,6 +746,9 @@ async function main() {
 		// I. 帧边界（用独立节点，避免影响前面的会话）
 		const edgeNode = await mkNode(server.base, session, "ws-edge-node");
 		await partFrameBoundaries(server.base, session, edgeNode);
+
+		const legacyNode = await mkNode(server.base, session, "ws-legacy-node");
+		await partLegacyLeaseNack(server.base, legacyNode);
 	} finally {
 		for (const m of mocks) {
 			try {

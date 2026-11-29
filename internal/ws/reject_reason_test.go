@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/coder/websocket"
+
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 )
@@ -115,5 +117,85 @@ func TestResultNamespaceRevokedIsNacked(t *testing.T) {
 	e.handled(t, conn)
 	if after := captureResultFacts(t, e, task.ID, grant.Attempt); before != after {
 		t.Fatalf("被撤销的结果必须 0 写:\n before=%+v\n after =%+v", before, after)
+	}
+}
+
+// TestRenewRejectNackRequiresDeclaredFeature 钉住 review 第 2 轮的兼容方向：否定回执只发给
+// 声明了 lease.ack.reject 的节点。旧节点不认 accepted，会把「授权已作废」读成一次续租成功
+// （零值 expiresAt 退回 now + LeaseTTL），于是被撤销的授权被它自己续命（#791）。
+func TestRenewRejectNackRequiresDeclaredFeature(t *testing.T) {
+	renewFor := func(t *testing.T, features []string) (*env, *websocket.Conn, *store.Task, *protocol.LeaseGrantFrame) {
+		t.Helper()
+		return liveAttemptFor(t, features)
+	}
+	renew := func(t *testing.T, e *env, conn *websocket.Conn, task *store.Task, grant *protocol.LeaseGrantFrame) {
+		t.Helper()
+		e.send(t, conn, &protocol.LeaseRenewFrame{
+			Type: protocol.FrameLeaseRenew, TaskID: task.ID, Attempt: grant.Attempt, LeaseID: grant.LeaseID,
+		})
+	}
+
+	t.Run("legacy node stays silent and keeps the old contract", func(t *testing.T) {
+		e, conn, task, grant := renewFor(t, nil)
+		before := e.task(t, task.ID)
+		revokeNodeNamespace(t, e)
+		renew(t, e, conn, task, grant)
+		e.handled(t, conn) // 有序屏障：回了任何帧就不是 welcome
+		after := e.task(t, task.ID)
+		if ptrFacts(after.LeaseUntil) != ptrFacts(before.LeaseUntil) {
+			t.Fatalf("旧节点不得延长被撤销的授权: before=%s after=%s",
+				ptrFacts(before.LeaseUntil), ptrFacts(after.LeaseUntil))
+		}
+		if after.Phase != store.TaskRunning {
+			t.Fatalf("旧契约下拒绝续租不得改相位: %+v", after)
+		}
+	})
+
+	t.Run("unknown feature names are ignored", func(t *testing.T) {
+		e, conn, task, grant := renewFor(t, []string{"some.future.feature"})
+		revokeNodeNamespace(t, e)
+		renew(t, e, conn, task, grant)
+		e.handled(t, conn)
+	})
+
+	t.Run("declaring node gets the explicit rejection", func(t *testing.T) {
+		e, conn, task, grant := renewFor(t, []string{protocol.FeatureLeaseReject})
+		revokeNodeNamespace(t, e)
+		renew(t, e, conn, task, grant)
+		ack, ok := e.read(t, conn).(*protocol.LeaseAckFrame)
+		if !ok || !ack.Rejected() || ack.Reason != protocol.LeaseRejectAuthorization {
+			t.Fatalf("声明了 lease.ack.reject 的节点必须收到显式否定，得到 %+v", ack)
+		}
+	})
+}
+
+// TestRenewTransientStoreErrorStaysSilent 是 rejectReason 表的**接线**测试（review 第 2 轮）：
+// 可重试的内部错误必须真的不回帧，且会话仍然可用。只测纯函数表挡不住「把 !final 分支删掉」。
+//
+// 注入方式：把 lease_until 写成一个非整数文本，RenewLeaseAuthorized 的 Scan 报错 → 包装成
+// 非 sentinel 的 "renew lease …: read: …"（可重试），而不是任何业务拒绝。还原后同一条续租
+// 必须成功，才证明刚才的「没回帧」是静默而不是终局否定把授权丢掉了。
+func TestRenewTransientStoreErrorStaysSilent(t *testing.T) {
+	e, conn, task, grant := liveAttempt(t)
+	before := e.task(t, task.ID)
+	renew := &protocol.LeaseRenewFrame{
+		Type: protocol.FrameLeaseRenew, TaskID: task.ID, Attempt: grant.Attempt, LeaseID: grant.LeaseID,
+	}
+	if _, err := e.db.Exec(`UPDATE tasks SET lease_until = 'poison' WHERE id = ?`, task.ID); err != nil {
+		t.Fatalf("注入可重试的内部错误: %v", err)
+	}
+	e.send(t, conn, renew)
+	e.handled(t, conn) // 屏障兼断言：此前那条被拒的续租不得回任何帧，连接也没断
+
+	if _, err := e.db.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`, *before.LeaseUntil, task.ID); err != nil {
+		t.Fatalf("还原 lease_until: %v", err)
+	}
+	e.send(t, conn, renew)
+	ack, ok := e.read(t, conn).(*protocol.LeaseAckFrame)
+	if !ok || ack.Rejected() || ack.Accepted == nil || !*ack.Accepted {
+		t.Fatalf("可重试错误过后同一条续租必须被接受（会话仍可用），得到 %+v", ack)
+	}
+	if ack.ExpiresAt.IsZero() {
+		t.Fatalf("成功续租必须带新的到期时刻: %+v", ack)
 	}
 }

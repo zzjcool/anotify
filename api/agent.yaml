@@ -693,6 +693,19 @@ components:
             派发授槽仍由 lease 协议决定。
           items:
             $ref: '#/components/schemas/HelloInstance'
+        protocolFeatures:
+          type: array
+          description: |
+            本机**声明**的协议特性（能力协商，不是配置、不走 revision；未知值一律忽略）。
+            中枢据此选择下行语义，避免把新帧交给只会按旧语义解码的节点：
+
+            | 特性名 | 含义 |
+            | --- | --- |
+            | `lease.ack.reject` | 节点理解 `lease.ack{accepted=false}`：立刻收敛执行，不再续租/重发（#791） |
+
+            没声明 `lease.ack.reject` 的节点收不到续租否定回执（旧契约：静默）。
+          items:
+            type: string
     WelcomeFrame:
       type: object
       description: |
@@ -991,7 +1004,12 @@ components:
         节点对任务所属命名空间的授权被撤销、已请求取消或租约已过期）。节点收到后必须立刻收敛本地执行，不再续租、不再重发，
         并且**不得**把它当成链路故障去拆连接。省略 `accepted`（旧中枢不带这个键）按接受处理：
         中枢对可重试的内部错误仍然不回帧，节点据「没有回执」重试。
-      required: [type, taskId, attempt, accepted]
+
+        **反方向（新中枢 + 旧节点）**：不认 `accepted` 的节点会把这条否定回执读成「续租成功」
+        （零值 `expiresAt` 退回 `now + LeaseTTL`），于是已作废的授权被节点自己续命。所以中枢只对
+        `hello.protocolFeatures` 里声明了 `lease.ack.reject` 的节点发否定回执；没声明的节点保持旧契约
+        （静默：按最后一次 ACK + 本地 deadline 自行停止），绝不会把否定当成一次续租。
+      required: [type, taskId, attempt]
       properties:
         type:
           type: string
@@ -1009,7 +1027,9 @@ components:
           description: 续租后的到期时间（中枢时钟，UTC）；否定回执里是零值，节点不得据此判活
         accepted:
           type: boolean
-          description: 中枢是否接受这次续租
+          description: |
+            中枢是否接受这次续租。新中枢的每一条 `lease.ack` 都带它；**不在 required 里**，因为旧中枢
+            与旧帧形状不带这个键（省略 ＝ 接受），生成的客户端不得假定必填。
         reason:
           type: string
           description: |

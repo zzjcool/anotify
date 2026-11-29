@@ -123,12 +123,13 @@ func frameFixtures() []frameFixture {
 					Name: "review", Version: 2, Digest: "sha256:abc",
 					Commands: []HelloCommand{{Name: "git", Found: true, Path: "/usr/bin/git"}},
 				}},
-				Instances: []HelloInstance{{Slot: intPtrTest(0), Busy: boolPtrTest(true), TaskID: "tsk_1", Attempt: 2, LeaseID: "lease_1"}},
+				Instances:        []HelloInstance{{Slot: intPtrTest(0), Busy: boolPtrTest(true), TaskID: "tsk_1", Attempt: 2, LeaseID: "lease_1"}},
+				ProtocolFeatures: []string{FeatureLeaseReject},
 			},
 			wantKeys: []string{
 				"agentCommit", "agentVersion", "appliedHash", "appliedRevision",
 				"capabilities", "facts", "instances", "localLimits", "localVars",
-				"name", "namespaces", "token", "type",
+				"name", "namespaces", "protocolFeatures", "token", "type",
 			},
 		},
 		{
@@ -1026,5 +1027,44 @@ func TestAckRejectionIsExplicitOnTheWire(t *testing.T) {
 	if rawOK, err := Encode(&ResultAckFrame{Type: FrameResultAck, TaskID: "tsk_1", Attempt: 2, Accepted: true}); err != nil ||
 		bytes.Contains(rawOK, []byte(`"reason"`)) {
 		t.Fatalf("接受的 result.ack 不得多出 reason 键（%s, %v）", rawOK, err)
+	}
+}
+
+// TestHelloProtocolFeaturesAndLegacyShape 钉住 #791 review 第 2 轮的协商键：声明的节点带
+// protocolFeatures，旧节点的 hello 里**不出现**这个键（omitempty）——中枢据此区分「新节点
+// 认 lease.ack 否定回执」与「旧节点会把否定读成续租成功」。
+func TestHelloProtocolFeaturesAndLegacyShape(t *testing.T) {
+	modern := &HelloFrame{
+		Type: FrameHello, Name: "node-a", Token: "tok",
+		ProtocolFeatures: []string{FeatureLeaseReject, "some.future.feature"},
+	}
+	raw, err := Encode(modern)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	decoded, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	got, ok := decoded.(*HelloFrame)
+	if !ok {
+		t.Fatalf("Decode 返回 %T", decoded)
+	}
+	if len(got.ProtocolFeatures) != 2 || !HasProtocolFeature(got.ProtocolFeatures, FeatureLeaseReject) {
+		t.Fatalf("protocolFeatures 往返丢了：%v", got.ProtocolFeatures)
+	}
+	if !HasProtocolFeature(got.ProtocolFeatures, "some.future.feature") {
+		t.Fatalf("未知特性必须原样保留（两端各自升级）：%v", got.ProtocolFeatures)
+	}
+
+	legacy, err := Encode(&HelloFrame{Type: FrameHello, Name: "node-a", Token: "tok"})
+	if err != nil {
+		t.Fatalf("Encode legacy: %v", err)
+	}
+	if bytes.Contains(legacy, []byte(`"protocolFeatures"`)) {
+		t.Fatalf("旧节点的 hello 不得多出 protocolFeatures 键（%s）", legacy)
+	}
+	if HasProtocolFeature(nil, FeatureLeaseReject) {
+		t.Fatal("没有声明特性的节点不得被当成声明了 lease.ack.reject")
 	}
 }

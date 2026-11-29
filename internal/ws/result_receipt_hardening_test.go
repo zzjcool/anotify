@@ -34,9 +34,14 @@ import (
 // liveAttempt 走完整一轮 dispatch → accept，返回一条真实 running 任务与它的 grant。
 func liveAttempt(t *testing.T) (*env, *websocket.Conn, *store.Task, *protocol.LeaseGrantFrame) {
 	t.Helper()
+	return liveAttemptFor(t, []string{protocol.FeatureLeaseReject})
+}
+
+func liveAttemptFor(t *testing.T, features []string) (*env, *websocket.Conn, *store.Task, *protocol.LeaseGrantFrame) {
+	t.Helper()
 	e := newEnv(t)
 	capability := e.capability(t, "analyze", "", false, nil)
-	conn := e.dial(t)
+	conn := e.dialNodeWithFeatures(t, e.node.Name, e.token, features)
 	task, dispatch := e.dispatchOne(t, conn, capability)
 	e.send(t, conn, &protocol.TaskAcceptFrame{
 		Type: protocol.FrameTaskAccept, TaskID: task.ID, AssignmentID: dispatch.AssignmentID,
