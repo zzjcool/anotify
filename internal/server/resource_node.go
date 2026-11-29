@@ -456,11 +456,24 @@ func (a *nodeAPI) delete(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	n, err := a.nodeByName(r.Context(), name) // 先取 id：删除之后就没有名字可查了，而关会话要用 id；取不到即 404，与删除本身的未命中语义一致（ErrNotFound → 404 node_not_found）
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	if err := a.d.DB.DeleteNodeByName(r.Context(), name, rv); err != nil {
 		writeAPIError(w, err)
 		return
 	}
+	a.revokeSession(n.ID, "node deleted") // 删成功后必须关掉还挂着的会话（#619）：否则节点页仍显示在线、中枢继续往已删节点投 task.dispatch，TCP 也一直 ESTABLISHED
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *nodeAPI) revokeSession(nodeID, reason string) { // 通知 Hub 立刻关掉该节点当前的已认证会话（#619）；只在库写**成功**后调：写失败时旧凭证仍有效，先断只会误踢正常节点
+	if a.d.Hub == nil || nodeID == "" { // Hub 未接线（仅测试构造可能的 nil）时静默跳过
+		return
+	}
+	a.d.Hub.Revoke(nodeID, reason)
 }
 
 // ---------- 身份令牌（W4） ----------
@@ -469,8 +482,8 @@ func (a *nodeAPI) delete(w http.ResponseWriter, r *http.Request) {
 //
 // 顺序与语义（W4）：
 //   - 节点不存在 → 404（**不隐式创建**节点，也不隐式选 ns）；
-//   - 每次 POST = 显式轮换：旧令牌立刻失效（库里换 sha256，已建立的会话在下一次
-//     授权写入口重新比对当前哈希时失效）；
+//   - 每次 POST = 显式轮换：旧令牌立刻失效，且该节点**现有会话立即被关闭**
+//     （Hub.Revoke，1008 credential rotated）；只在新令牌重连后才回到在线；
 //   - 明文只在这个响应里出现**一次**，之后任何读端点都不会回显；
 //   - body 可为 `{}` / 空（本端点没有可写字段）。
 func (a *nodeAPI) issueToken(w http.ResponseWriter, r *http.Request) {
@@ -492,6 +505,7 @@ func (a *nodeAPI) issueToken(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	a.revokeSession(n.ID, "credential rotated") // 库写成功 ⇒ 旧凭证已作废，立刻关旧会话（#619）：只改库不断连接时旧连接照样收 task.dispatch（含 params/namespaceVars）
 	// 只记 id：令牌绝不进日志（日志会被收集、转发、贴进工单）。
 	a.d.logger().Info("node token issued",
 		"event", "api.nodes.token_issued", "node_id", n.ID)
@@ -529,7 +543,7 @@ func (a *nodeAPI) configGet(w http.ResponseWriter, r *http.Request) {
 // appliedHash 是只读派生字段（提交它们 → 400 unknown_field，而不是静默忽略：
 // 静默忽略会让人以为"我把 revision 设成 7 了"）。
 //
-// 省略某个可写字段 = 用缺省值（namespaces→["*"]、vars/limits→{}）：PUT 是全量替换，
+// 省略某个可写字段 = 用缺省值（namespaces→[]（默认拒绝）、vars/limits→{}）：PUT 是全量替换，
 // 只有 PATCH 才是 merge。只改部分字段的调用方应该用 POST /config/batch（那里省略=不动）。
 func (a *nodeAPI) configPut(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PathValue("name"))
@@ -582,7 +596,7 @@ func (a *nodeAPI) configPut(w http.ResponseWriter, r *http.Request) {
 //   - 请求体合法 → 200 + items[]，逐台 ok / Status。
 //
 // 省略的字段 = 不动（沿用当前值）：只改 vars 的批量编辑绝不能被解释成
-// "把 namespaces 重置成 ['*']"（那是权限扩张，不可接受）。
+// "把 namespaces 重置成别的值"（那是权限变更，不可接受）。
 func (a *nodeAPI) configBatch(w http.ResponseWriter, r *http.Request) {
 	var in nodeConfigBatchRequest
 	if err := nodeDecodeConfigStrictJSON(r, &in); err != nil {
