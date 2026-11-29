@@ -647,6 +647,7 @@ func TestDeployNotifiesOnlineAndReplaysOnReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("回读第二台节点: %v", err)
 	}
+	authorizeTestNode(t, e.db, stored2.ID, "default")
 	outcomes2, err := e.hub.Deploy(context.Background(), e.ns.ID, "analyze", 1, []string{stored2.ID})
 	if err != nil {
 		t.Fatalf("离线部署: %v", err)

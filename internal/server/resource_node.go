@@ -543,7 +543,7 @@ func (a *nodeAPI) configGet(w http.ResponseWriter, r *http.Request) {
 // appliedHash 是只读派生字段（提交它们 → 400 unknown_field，而不是静默忽略：
 // 静默忽略会让人以为"我把 revision 设成 7 了"）。
 //
-// 省略某个可写字段 = 用缺省值（namespaces→["*"]、vars/limits→{}）：PUT 是全量替换，
+// 省略某个可写字段 = 用缺省值（namespaces→[]（默认拒绝）、vars/limits→{}）：PUT 是全量替换，
 // 只有 PATCH 才是 merge。只改部分字段的调用方应该用 POST /config/batch（那里省略=不动）。
 func (a *nodeAPI) configPut(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PathValue("name"))
@@ -596,7 +596,7 @@ func (a *nodeAPI) configPut(w http.ResponseWriter, r *http.Request) {
 //   - 请求体合法 → 200 + items[]，逐台 ok / Status。
 //
 // 省略的字段 = 不动（沿用当前值）：只改 vars 的批量编辑绝不能被解释成
-// "把 namespaces 重置成 ['*']"（那是权限扩张，不可接受）。
+// "把 namespaces 重置成别的值"（那是权限变更，不可接受）。
 func (a *nodeAPI) configBatch(w http.ResponseWriter, r *http.Request) {
 	var in nodeConfigBatchRequest
 	if err := nodeDecodeConfigStrictJSON(r, &in); err != nil {
