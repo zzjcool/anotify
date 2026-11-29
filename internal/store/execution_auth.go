@@ -169,9 +169,9 @@ type budgetExclusion struct {
 	proposedAttempt int
 }
 
-// budgetBusyOn 是三层执行预算**唯一**的占用口径（授权与选点共用）：未回收的真实执行（已终态任务不算 #660）+ 节点已接住的真实 busy 预约；纯中枢侧 assignment 只进选点的软占用层。
+// budgetBusyOn 是三层执行预算**唯一**的占用口径（授权与选点共用）：未回收的真实执行（已终态任务不算 #660）+ 未过窗口、任务未终态的真实 busy 预约（#739）；纯中枢侧 assignment 只进选点的软占用层。
 func budgetBusyOn(ctx context.Context, ex queryExec, nodeID, namespaceID, capability string,
-	excl *budgetExclusion, want budgetLayers) (budgetUsage, error) {
+	excl *budgetExclusion, want budgetLayers, now int64) (budgetUsage, error) {
 	// 未回收执行：每行 attempt 都仍可能占着物理槽；**已终态的任务不算**（#660）。
 	termIn, termArgs := terminalPhaseIn()
 	countUnreaped := func(where string, args ...any) (int, error) {
@@ -184,12 +184,16 @@ func budgetBusyOn(ctx context.Context, ex queryExec, nodeID, namespaceID, capabi
 		}
 		return n, nil
 	}
-	// 真实 busy reservation：节点已接受（Busy=true）并落进**真实槽账本**的候选。
+	// 真实 busy reservation：节点已接受并落进槽账本的候选。窗口过了的预约不是占用（节点自己的
+	// 预约同一截止时刻已撤、bindSlotOn 也按可替换处理），终态任务的同理（#739）。
 	countReserved := func(where string, args ...any) (int, error) {
 		var n int
 		q := `SELECT COUNT(*) FROM node_instances i JOIN tasks t ON t.id = i.busy_task
-		       WHERE i.node_id = ? AND i.busy_task IS NOT NULL AND i.busy_lease_id = ''`
-		base := []any{nodeID}
+		       WHERE i.node_id = ? AND i.busy_task IS NOT NULL AND i.busy_lease_id = ''
+		         AND t.phase NOT IN (` + termIn + `)
+		         AND (i.busy_expires_at <= 0 OR i.busy_expires_at > ?)`
+		base := append([]any{nodeID}, termArgs...)
+		base = append(base, now)
 		if excl != nil {
 			q += ` AND NOT (i.slot = ? AND i.busy_task = ? AND i.busy_attempt = ?
 		                AND i.busy_assignment_id = ?)`
@@ -212,8 +216,7 @@ func budgetBusyOn(ctx context.Context, ex queryExec, nodeID, namespaceID, capabi
 		return unreaped + reserved, nil
 	}
 
-	// countUnreaped/countReserved 都是「在固定参数后追加 where 参数」，
-	// 因此同一个 where 片段可以同时用于两张查询。
+	// 两张查询都只追加固定参数后的 where，同一个片段可以两处共用。
 	var out budgetUsage
 	var err error
 	if want.total {
@@ -368,7 +371,7 @@ func (m *DispatchBudgetMemo) snapshotOn(ctx context.Context, ex queryExec, nodeI
 }
 
 func (m *DispatchBudgetMemo) realOn(ctx context.Context, ex queryExec, nodeID, namespaceID, capability string,
-	want budgetLayers) (budgetUsage, error) {
+	want budgetLayers, now int64) (budgetUsage, error) {
 	key := dispatchRealKey{nodeID: nodeID, namespaceID: namespaceID, capability: capability, layers: want}
 	if m.real == nil {
 		m.real = map[dispatchRealKey]budgetUsage{}
@@ -376,7 +379,7 @@ func (m *DispatchBudgetMemo) realOn(ctx context.Context, ex queryExec, nodeID, n
 	if used, ok := m.real[key]; ok {
 		return used, nil
 	}
-	used, err := budgetBusyOn(ctx, ex, nodeID, namespaceID, capability, nil, want)
+	used, err := budgetBusyOn(ctx, ex, nodeID, namespaceID, capability, nil, want, now)
 	if err != nil {
 		return budgetUsage{}, err
 	}
@@ -417,7 +420,7 @@ func (d *DB) DispatchBudgetsMemoized(ctx context.Context, t *Task, nodeIDs []str
 			return nil, fmt.Errorf("dispatch budgets: node %s: %w", nodeID, lerr)
 		}
 		shape := budgetShapeFor(limits, t.Capability, maxPerNode)
-		real, uerr := memo.realOn(ctx, d, nodeID, t.NamespaceID, t.Capability, shape.layers())
+		real, uerr := memo.realOn(ctx, d, nodeID, t.NamespaceID, t.Capability, shape.layers(), now)
 		if uerr != nil {
 			return nil, fmt.Errorf("dispatch budgets: %w", uerr)
 		}
@@ -440,16 +443,15 @@ func (d *DB) DispatchBudgetsMemoized(ctx context.Context, t *Task, nodeIDs []str
 }
 
 // grantBudgetOn 在同一授权事务里执行三层独立的预算（G1-6C3 / D6）：机器总量（limits.total，跨 ns、
-// 跨能力）、按能力名（跨 ns 同名，无单列则 "*"）、pinned maxPerNode（同 ns + 同能力名）。
-// 占用口径见 budgetBusyOn（本次自己的同槽预约只排除一次：五项全等）；拒绝只返回 ErrSlotUnavailable，
-// 调用方放回 pending + waiting_for_slot。
+// 跨能力）、按能力名（跨 ns 同名，无单列则 "*"）、pinned maxPerNode（同 ns + 同能力名）。占用口径见
+// budgetBusyOn（本次自己的同槽预约只排除一次）；拒绝只返回 ErrSlotUnavailable，调用方放回 waiting_for_slot。
 func grantBudgetOn(ctx context.Context, ex queryExec, nodeID, taskID, assignmentID string,
 	proposedAttempt, slot int, namespaceID, capability string,
-	maxPerNode int, limits protocol.Limits) error {
+	maxPerNode int, limits protocol.Limits, now int64) error {
 	shape := budgetShapeFor(limits, capability, maxPerNode)
 	used, err := budgetBusyOn(ctx, ex, nodeID, namespaceID, capability, &budgetExclusion{
 		slot: slot, taskID: taskID, assignmentID: assignmentID, proposedAttempt: proposedAttempt,
-	}, shape.layers())
+	}, shape.layers(), now)
 	if err != nil {
 		return err
 	}
@@ -663,7 +665,7 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, merr)
 	}
 	if berr := grantBudgetOn(ctx, ex, auth.NodeID, taskID, assignmentID, proposedAttempt, slot,
-		namespaceID, capability, pinnedMaxPerNode, typedLimits); berr != nil {
+		namespaceID, capability, pinnedMaxPerNode, typedLimits, now); berr != nil {
 		if _, uerr := tx.ExecContext(ctx,
 			`UPDATE tasks
 			    SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
@@ -760,7 +762,7 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		        idempotent = ?, max_attempts = ?, node_id = ?, node_name = ?, config_revision = ?,
 		        lease_id = ?, lease_until = ?, lease_instance_id = ?, attempt_token_hash = ?,
 		        decision_token_hash = ?, decision_expires_at = ?,
-		        waiting_reason = '', next_attempt_at = NULL,
+		        waiting_reason = '', next_attempt_at = NULL, dispatch_stale_rejects = 0,
 		        started_at = COALESCE(started_at, ?)
 		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL`,
 		TaskRunning, nextAttempt, boolToInt(lc.Idempotent), maxAttempts, auth.NodeID, nodeName, snap.revision,

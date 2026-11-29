@@ -139,12 +139,8 @@ type InstanceSpec struct {
 // - busy=false 时必须带相符的历史 taskId/attempt/(leaseId)：无匹配引用的 idle 记录
 // 不能清旧 busy（rehello / 缺字段都不等于进程已死）。
 //
-// C3a 起 Busy=true 的 reservation 事实会落进**真实槽账本**（node_instances：
-// busy_task + busy_attempt=proposedAttempt + busy_lease_id 为空 + busy_assignment_id
-// + busy_expires_at），前提是能对上中枢当前候选（pending/同节点/同 assignment/同 proposed/
-// 窗口有效）。预算统计因此能看见「节点已经接住、但还没 grant」的真实占用；节点谎报一条
-// 对不上候选的 reservation 只会被忽略（不制造容量）。执行类的 Busy=true 不重绑：节点
-// 不能凭一句 busy 重新定义某次历史执行的绑定。
+// Busy=true 的 reservation 落账形态与「只接受对得上当前候选的事实」见 recordReservationOn；
+// 执行类的 Busy=true 不重绑：节点不能凭一句 busy 重新定义某次历史执行的绑定。
 //
 // `nil` 数组 / 空数组 / 没提到某个 slot 都**不表示空闲**。
 type SlotObservation struct {
@@ -843,8 +839,8 @@ func (d *DB) MarkNodeOffline(ctx context.Context, nodeID string, now int64) erro
 //
 // 只接受能对上中枢当前候选的事实（taskId + assignmentId + proposedAttempt + 同节点 +
 // pending + 窗口未过 + 未取消）：节点不能凭一句 busy 就制造一笔占预算的幽灵预约。
-// 写入形态：busy_task=taskID、busy_attempt=proposedAttempt、busy_lease_id 为空
-// （**不伪造 lease**）、busy_assignment_id=assignmentId、busy_expires_at=该候选的有界窗口。
+// 写入形态：busy_task/busy_attempt=proposedAttempt/busy_lease_id 为空（**不伪造 lease**）/
+// busy_assignment_id/busy_expires_at=该候选的有界窗口。
 //
 // 同一物理槽上的旧占用只能被三种情况替换：空槽、**同一个 assignment** 自己的重复观测
 // （幂等刷新），或一条**已过 recorded 窗口的 lease-free reservation**（它从未 grant、
@@ -1597,17 +1593,17 @@ func commandMissing(declared []DeclaredCapability, capName string, capVersion in
 // NodeAvailabilityReason 把 EligibleNodes 的逐节点原因汇总成 NodesAvailable condition 的 reason。
 //
 // 返回 "" = 至少一台可用（condition True / reason Valid）；
-// 否则取**最具体**的那一个（anode.md §6：同时存在离线与解析不出值时先报 NodeOffline）：
-// NodeOffline > NamespaceUnauthorized > ConfigPending > NotDeployed > CommandMissing > ValueMissing。
+// 否则取**最具体**的那一个（NodeOffline 排在在线节点的原因之后，只在全部离线时报）：
+// NamespaceUnauthorized > ConfigPending > NotDeployed > CommandMissing > ValueMissing > NodeOffline。
 // 一个节点都没有（reasons 为空）→ NoMatchingNode（capability.md §2.4 的兜底 reason）。
 func NodeAvailabilityReason(reasons map[string]string) string {
 	precedence := []string{
-		protocol.ConditionReasonNodeOffline,
 		protocol.ConditionReasonNamespaceUnauthorized,
 		protocol.ConditionReasonConfigPending,
 		protocol.ConditionReasonNotDeployed,
 		protocol.ConditionReasonCommandMissing,
 		protocol.ConditionReasonValueMissing,
+		protocol.ConditionReasonNodeOffline,
 	}
 	sawEligible := false
 	seen := make(map[string]bool, len(precedence))

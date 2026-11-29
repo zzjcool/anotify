@@ -89,7 +89,7 @@ type Source struct {
 	// Targets 是出口声明：能力引用 + 参数模板（source.md §4）。多行 = 扇出。
 	Targets []sourcespec.Target `json:"targets"`
 	Enabled bool                `json:"enabled"`
-	// LastFiredAt / NextFireAt 只有 cron 与 poll 有意义（其它 kind 为 nil）。
+	// LastFiredAt 每次被接受的投递都写（kind=poll 只在成功轮写）；NextFireAt 只有 cron 与 poll 有。
 	LastFiredAt *int64 `json:"lastFiredAt"`
 	NextFireAt  *int64 `json:"nextFireAt"`
 	// 以下五个是 kind=poll 的轮询状态（#532），只有 Poller 写它们。
@@ -722,8 +722,7 @@ func (d *DB) ListDueSourcesOfKind(ctx context.Context, kind string, now int64, l
 	return out, rows.Err()
 }
 
-// 用 nextFire 作为参数而不是「从现在算」：调度器可能延迟醒来，
-// 从「上次计划时刻」往后推才不会漏掉或堆积。
+// 用 nextFire 作参数而不是「从现在算」：调度器延迟醒来时，从「上次计划时刻」往后推才不会漏掉或堆积。
 func (d *DB) MarkSourceFired(ctx context.Context, id string, firedAt, nextFire int64) error {
 	if _, err := d.ExecContext(ctx,
 		`UPDATE sources SET last_fired_at = ?, next_fire_at = ? WHERE id = ?`,
@@ -735,8 +734,7 @@ func (d *DB) MarkSourceFired(ctx context.Context, id string, firedAt, nextFire i
 
 // PollOutcome 是一轮轮询的终局（Poll 是唯一写者）：Cursor / NextFireAt 只在 Success 时前进。
 //
-// KeepNextFire 是「立即拉取一次」（#555）的唯一差别：手动触发不改排期，nextFireAt 原样保留
-// （失败退避也不写），其余事实（游标、lastPollAt、lastFiredAt、失败计数与错误）照常记。
+// KeepNextFire 是「立即拉取一次」（#555）的唯一差别：手动触发不改排期（失败退避也不写），游标 / lastPollAt / lastFiredAt / 失败计数与错误照常记。
 type PollOutcome struct {
 	Success      bool
 	Cursor       string
