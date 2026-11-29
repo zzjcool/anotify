@@ -685,12 +685,21 @@ func TestCacheCollectReclaimsOnlyExpiredUnreferencedEntries(t *testing.T) {
 	if !c.Has(newDigest) {
 		t.Fatal("仍在 TTL 内的版本不能删")
 	}
+	if err := os.Chtimes(cacheEntryFile(t, root, newDigest), old, old); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	if removed, errs = c.Collect(now, map[string]bool{}, ttl, 0); len(removed) != 0 || len(errs) != 0 {
+		t.Fatalf("当前版本不按时间回收：%+v %+v", removed, errs)
+	}
+	if !c.Has(newDigest) {
+		t.Fatal("当前版本必须留着（否则中枢每 7 天重推一次同样的字节）")
+	}
 	if removed, errs = c.Collect(now, map[string]bool{}, 0, 0); len(removed) != 0 || len(errs) != 0 {
 		t.Fatalf("两个上限都没给时不许有副作用：%+v %+v", removed, errs)
 	}
 }
 
-func TestCacheCollectCapsEntryCountAndSkipsCorrupt(t *testing.T) {
+func TestCacheCollectCapsHistoryAndSkipsCorrupt(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "capabilities")
 	c := NewCache(root)
 	digests := make([]string, 0, 3)
@@ -713,20 +722,25 @@ func TestCacheCollectCapsEntryCountAndSkipsCorrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	removed, errs := c.Collect(time.Now(), map[string]bool{}, 0, 1)
+	removed, errs := c.Collect(time.Now(), map[string]bool{digests[0]: true}, 0, 1)
 	if len(errs) != 1 {
 		t.Fatalf("损坏条目必须报错而不是被删：%+v", errs)
 	}
-	if len(removed) != 2 {
-		t.Fatalf("容量上限只留最新 1 条：%+v", removed)
+	if len(removed) != 0 {
+		t.Fatalf("keep 钉住的 digest 不能被容量上限挤掉：%+v", removed)
+	}
+	removed, errs = c.Collect(time.Now(), map[string]bool{}, 0, 1)
+	if len(errs) != 1 {
+		t.Fatalf("损坏条目必须报错而不是被删：%+v", errs)
+	}
+	if len(removed) != 1 || !strings.Contains(removed[0], strings.TrimPrefix(digests[0], artifact.DigestPrefix)) {
+		t.Fatalf("容量上限=1 只该回收最旧的历史版本 v1：%+v", removed)
+	}
+	if !c.Has(digests[1]) {
+		t.Fatal("最新的历史版本要吃掉那一个预算位")
 	}
 	if !c.Has(digests[2]) {
-		t.Fatal("最新的版本必须在容量上限里活下来")
-	}
-	for _, gone := range digests[:2] {
-		if c.Has(gone) {
-			t.Fatalf("超出容量上限的旧版本应被回收：%s", gone)
-		}
+		t.Fatal("当前版本必须在容量上限里活下来")
 	}
 	if _, err := os.Stat(filepath.Join(root, corrupt, artifactFileName)); err != nil {
 		t.Fatalf("校验不过的条目不能被删（不能凭猜测回收）：%v", err)

@@ -312,8 +312,11 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 // Recover 从持久 attempt 记录恢复物理槽位账本（重启/崩溃后调用）。
 //
 // 未确认 reaped 的旧执行保持 busy/unknown：不能因为新进程内存为空就报 idle。pgid 还活着 → 占用该槽；pgid 已消失 → 记录为已回收（安全可释放）。
-// 「活着」必须带身份核验（ResultRecord.OwnsProcessGroup）：宿主机重启过或
+// 「活着」必须带身份核验（resultstore.Record.OwnsProcessGroup）：宿主机重启过或
 // pgid 被回绕复用后，同号的进程组是别人的，只能判历史执行已消亡（#797）。
+//
+// 强制回收只在 SIGTERM **之前**核验身份：组里还有成员时 pgid 不可能被内核回收复用，所以
+// TERM 前那一次就够；TERM 之后不能再核验，否则 leader 被打死就再也发不出 SIGKILL（#750）。
 func (r *Runner) Recover() error {
 	records, err := r.opts.Results.UnreapedRecords()
 	if err != nil {
@@ -447,9 +450,6 @@ func (r *Runner) reclaimGroup(rec resultstore.Record) {
 		if waitGroupGone(pgid, grace, reapConfirmInterval, r.recoveryStop) {
 			return
 		}
-		if !rec.OwnsProcessGroup() {
-			return
-		}
 		_ = syscall.Kill(-pgid, syscall.SIGKILL)
 		if !waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, r.recoveryStop) {
 			r.logf("runner: 历史进程组 %d SIGKILL 后仍未确认消失（#750），下次启动再查", pgid)
@@ -474,6 +474,9 @@ func (r *Runner) reapRecovered(rec resultstore.Record) {
 
 // ActiveDigests 返回当前执行/已预留任务钉住的产物 digest（缓存 GC 的 keep 集）：
 // 这些产物随后还要读，不能被当成「历史版本」回收（#797）。
+//
+// 只含内存账本里的 running + reservation。重启后 Recover 出来的执行只在槽位账本里
+// （它们不再读产物），所以不进来；缓存 GC 要保护的是「还没开始读 / 正在读」的这两类。
 func (r *Runner) ActiveDigests() map[string]bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -327,6 +327,23 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 	if err := h.db.UpdateNodeStatus(ctx, sess.nodeID, store.NodeStatusOnline); err != nil {
 		return err
 	}
+	// 空数组 = 本机什么都没持有；缺省 = 没有新断言（不动任何行）。打回 pending 的行由
+	// 紧随其后的 replayDeployments 重推（#797）。
+	var held map[string]bool
+	if hello.Capabilities != nil {
+		held = make(map[string]bool, len(hello.Capabilities))
+		for _, c := range hello.Capabilities {
+			if c.Digest != "" {
+				held[c.Digest] = true
+			}
+		}
+	}
+	if facts, err := h.db.ReconcileHeldDigestDeployments(ctx, sess.nodeID, held, h.Now()); err != nil {
+		return err
+	} else if facts.Reset > 0 || facts.Promoted > 0 {
+		h.log.Info("deployments reconciled against node-held digests",
+			"node_id", sess.nodeID, "reset_to_pending", facts.Reset, "promoted", facts.Promoted)
+	}
 	if hello.AppliedRevision != "" {
 		revision, err := strconv.ParseInt(strings.TrimPrefix(hello.AppliedRevision, "rev-"), 10, 64)
 		if err == nil && revision >= 0 {
@@ -729,11 +746,9 @@ func (h *Hub) Deploy(ctx context.Context, namespaceID, name string, version int,
 	return out, nil
 }
 
-// replayDeployments 在节点（重）连后重放**已明确请求**的未完成部署。
-//
-// 只发 state=pending 的行：这是「部署动作已经发生、节点当时离线」的补推，不是
-// 通用 reconciler（applied 不发、failed 不自动重试、也不因为 digest 不一致自己
-// 建意图）。
+// replayDeployments 在节点（重）连后重放未完成的部署：只发 state=pending 的行（applied
+// 不发、failed 不自动重试、也不自己建意图）。applied 行由 applyHello 的持有集对账打回
+// pending（#797），所以这里同时是「节点本地 GC 掉了中枢还要的产物」的补推路径。
 func (h *Hub) replayDeployments(ctx context.Context, sess *Session) error {
 	authorized, err := h.db.AuthorizedNamespaces(ctx, sess.nodeID)
 	if err != nil {

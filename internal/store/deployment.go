@@ -719,6 +719,91 @@ func (d *DB) ReconcileNode(ctx context.Context, nodeID string, applied []Applied
 	return stats, nil
 }
 
+// HeldDigestStats 汇总一次「节点自报持有哪些 digest」的对账结果：Promoted 是节点确认持有、
+// 中枢据此从 pending 改回 applied 的行数，Reset 是中枢仍标 applied、节点已不再持有的行数。
+type HeldDigestStats struct {
+	Promoted int
+	Reset    int
+}
+
+// ReconcileHeldDigestDeployments 用节点 hello 自报的 digest 集对账它名下的部署行（#797）。
+//
+// 为什么需要它：applied 在中枢的含义是「这台机器持有这份字节」，而节点本地 GC 会回收
+// 历史能力版本（cmd/anode 的 capability.Cache.Collect）。中枢若继续按 applied 派发，
+// 节点取不到产物只能静默丢帧，任务再也等不到结果。这里把「节点已不再持有」的 applied
+// 行打回 pending，紧随 hello 的 replayDeployments 就会重新下发（节点重新取包并回执）。
+//
+// 反方向（节点持有、行还是 pending）一并收敛成 applied：回执可能丢在换连接的隧道里，
+// 让节点为一份它已经验证过的字节再下一次没有意义。
+//
+// 判据只用 deployments.digest —— 那一列是中枢要求这台机器持有的字节，也是派发判据
+// （EligibleNodes 的 applied 行）用的同一列。failed 行不碰：那是节点明确拒绝的结论。
+//
+// held == nil 表示这次 hello 没有申报 inventory（字段缺省）：不动任何行。非 nil 才是断言，
+// 空 map = 「本机现在什么都没持有」。两者不能混，否则对上旧节点就是每次重连全量重推。
+func (d *DB) ReconcileHeldDigestDeployments(ctx context.Context, nodeID string, held map[string]bool, now int64) (HeldDigestStats, error) {
+	var stats HeldDigestStats
+	if nodeID == "" {
+		return stats, fmt.Errorf("reconcile held digests: empty node_id")
+	}
+	if held == nil {
+		return stats, nil
+	}
+	if now == 0 {
+		now = Now()
+	}
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return stats, fmt.Errorf("reconcile held digests: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, digest, state FROM deployments WHERE node_id = ? AND state IN (?, ?)`,
+		nodeID, DeploymentApplied, DeploymentPending)
+	if err != nil {
+		return stats, fmt.Errorf("reconcile held digests: read deployments: %w", err)
+	}
+	type row struct{ id, digest, state string }
+	var all []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.digest, &r.state); err != nil {
+			rows.Close()
+			return stats, fmt.Errorf("reconcile held digests: scan deployment: %w", err)
+		}
+		all = append(all, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return stats, fmt.Errorf("reconcile held digests: iterate deployments: %w", err)
+	}
+	rows.Close()
+
+	for _, r := range all {
+		state, reason := DeploymentPending, ""
+		switch {
+		case held[r.digest] && r.state == DeploymentPending:
+			state = DeploymentApplied
+			stats.Promoted++
+		case !held[r.digest] && r.state == DeploymentApplied:
+			reason = fmt.Sprintf("missing: 节点已不再持有 %s（本地缓存回收，等重推）", r.digest)
+			stats.Reset++
+		default:
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE deployments SET state = ?, reason = ?, updated_at = ? WHERE id = ?`,
+			state, reason, now, r.id); err != nil {
+			return stats, fmt.Errorf("reconcile held digests: mark deployment: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return stats, fmt.Errorf("reconcile held digests: commit: %w", err)
+	}
+	return stats, nil
+}
+
 // DeploymentDelivery 是「把一份产物推给某台节点」所需的全部信息（行 + 产物原文）。
 //
 // 为什么单独开一个形状：deploy 帧要的是 canonical JSON（整份产物），而 Deployment

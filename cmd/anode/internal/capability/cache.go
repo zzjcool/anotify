@@ -208,17 +208,26 @@ func (c *Cache) Entries() ([]Entry, []error) {
 	return entries, problems
 }
 
-// Collect 回收长期没被部署、也没被当前执行引用的缓存条目（#797）。
+// Collect 回收历史能力版本的缓存条目（#797）。
 //
 // 现场证据：一台跑了十余天的 dev 节点在 capabilities/ 里积了 68 个历史版本，
-// 之前没有任何清理逻辑。判据：最近部署时间（artifact.yaml 的 mtime）距今
-// >= ttl 就回收；maxEntries 是**容量上限**而不是保留底数——TTL 内的条目超过
-// 这个数时最旧的那批也回收，所以短时间大量部署同样不会把缓存顶成无界。
-// ttl <= 0 = 不按时间回收；maxEntries <= 0 = 不设容量上限；两者都关掉时无副作用。
+// 之前没有任何清理逻辑。判据分两层：
 //
-// keep 是调用方给的「现在还需要」的 digest 集（正在执行的任务随后要按 digest
-// 读产物），它永远不删。只处理根目录下名字是合法 hex、内容能通过完整校验的
-// 条目：损坏/被替换/符号链接一律跳过并计入 errors，绝不猜着删。
+//   - 每份能力（按 name）里 version 最大的那条是**当前版本**，永远不按时间回收：
+//     TTL 量的是 artifact.yaml 的 mtime，而它只在 capability.deploy 落盘时写（
+//     运行/派发期都不刷新，见 deploy.go），所以「超过 ttl」的真实含义是「距上次
+//     显式部署超过 ttl」。一台空闲节点的当前版本几个月不被重新部署是正常的，
+//     按时间删掉它只会让中枢把同一份字节再推一遍。
+//   - 其余历史版本：超过 ttl 回收；ttl 内超过 maxEntries 时最旧的也回收（容量上限
+//     只管历史版本，当前版本不占预算）。ttl <= 0 = 不按时间回收；maxEntries <= 0 =
+//     不设容量上限；两者都关掉时无副作用。
+//
+// keep 是调用方给的「现在还需要」的 digest 集（正在执行的任务随后要按 digest 读
+// 产物），它永远不删。已经不是本地能判断的事了——中枢仍然想要的版本被这里删掉后，
+// 会由 hello 对账打回 pending 重推（internal/ws 的 ReconcileHeldDigestDeployments，
+// 节点在 GC 后主动重报一次 hello，见 cmd/anode/internal/app 的 rehello）。
+// 只处理根目录下名字是合法 hex、内容能通过完整校验的条目：损坏/被替换/符号链接
+// 一律跳过并计入 errors，绝不猜着删。
 func (c *Cache) Collect(now time.Time, keep map[string]bool, ttl time.Duration, maxEntries int) ([]string, []error) {
 	if ttl <= 0 && maxEntries <= 0 {
 		return nil, nil
@@ -237,6 +246,8 @@ func (c *Cache) Collect(now time.Time, keep map[string]bool, ttl time.Duration, 
 	type candidate struct {
 		dir     string
 		digest  string
+		name    string
+		version int
 		addedAt time.Time
 	}
 	var cands []candidate
@@ -256,7 +267,8 @@ func (c *Cache) Collect(now time.Time, keep map[string]bool, ttl time.Duration, 
 			continue
 		}
 		digest := artifact.DigestPrefix + name.Name()
-		if _, lerr := c.Load(digest); lerr != nil {
+		entry, lerr := c.Load(digest)
+		if lerr != nil {
 			errs = append(errs, lerr)
 			continue
 		}
@@ -264,7 +276,15 @@ func (c *Cache) Collect(now time.Time, keep map[string]bool, ttl time.Duration, 
 		if finfo, ferr := os.Lstat(filepath.Join(dir, artifactFileName)); ferr == nil {
 			addedAt = finfo.ModTime()
 		}
-		cands = append(cands, candidate{dir: dir, digest: digest, addedAt: addedAt})
+		cands = append(cands, candidate{
+			dir: dir, digest: digest, name: entry.Name, version: entry.Version, addedAt: addedAt,
+		})
+	}
+	newest := make(map[string]int, len(cands))
+	for _, cand := range cands {
+		if v, ok := newest[cand.name]; !ok || cand.version > v {
+			newest[cand.name] = cand.version
+		}
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if !cands[i].addedAt.Equal(cands[j].addedAt) {
@@ -275,7 +295,7 @@ func (c *Cache) Collect(now time.Time, keep map[string]bool, ttl time.Duration, 
 	var doomed []candidate
 	retained := 0
 	for _, cand := range cands {
-		if keep[cand.digest] {
+		if keep[cand.digest] || cand.version == newest[cand.name] {
 			continue
 		}
 		if ttl <= 0 || now.Sub(cand.addedAt) < ttl {

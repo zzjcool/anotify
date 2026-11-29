@@ -254,12 +254,17 @@ func (n *Node) HasCapability(digest string) bool { return n.cache.Has(digest) }
 
 const (
 	capabilityCacheTTL        = 7 * 24 * time.Hour // 历史能力版本的保留期（#797）
-	capabilityCacheMaxEntries = 128                // TTL 内的条目也最多留这么多（#797）
+	capabilityCacheMaxEntries = 128                // 历史版本的数量上限（#797）
 )
 
-// CollectCapabilityCache 回收长期没部署的产物缓存条目（#797）。
+// CollectCapabilityCache 回收历史能力版本的产物缓存条目（#797）。
 //
-// keep 必须包含当前活跃执行引用的 digest：那些任务随后还要按 digest 读产物。
+// 只回收历史版本：每个能力 version 最大的那条永远留着（TTL 量的是「距上次显式部署
+// 多久」，不是「最近使用」，见 cache.Collect 的注释）。keep 必须包含当前活跃执行
+// 引用的 digest：那些任务随后还要按 digest 读产物。
+//
+// 中枢仍然想要的版本被回收后不会永久卡住：调用方在回收后重报一次 hello，中枢按
+// 节点自报的持有集把对应部署行打回 pending 重推。
 func (n *Node) CollectCapabilityCache(now time.Time, keep map[string]bool) ([]string, []error) {
 	return n.cache.Collect(now, keep, capabilityCacheTTL, capabilityCacheMaxEntries)
 }

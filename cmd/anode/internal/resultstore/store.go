@@ -752,8 +752,8 @@ func readLog(path string) ([]byte, bool, error) {
 //
 // 清空后静置超过 pruneParentMinAge 的 <hex> 父目录一并回收（#797：只删 attempt
 // 子目录会让 work/ 与 results/ 各留下永不消失的空父目录，实测各 18 个）。返回被
-// 删除的系统路径（诊断用，不含这些父目录）。读不懂的 meta、越界路径、符号链接一律
-// 跳过并计入错误。
+// 删除的系统路径（诊断用，不含这些父目录）。读不懂的 meta、越界路径、符号链接、
+// 名字不是 <hex> 的目录（不是本节点建的）一律跳过并计入错误。
 func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []error) {
 	var removed []string
 	var errs []error
@@ -826,6 +826,18 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 
 const pruneParentMinAge = 10 * time.Minute // 空父目录至少静置这么久才回收：新建目录（Begin 正在填）不算
 
+func isHexDirName(name string) bool {
+	if name == "" || len(name)%2 != 0 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func pruneEmptyDirs(root string, now time.Time) []error {
 	if strings.TrimSpace(root) == "" {
 		return nil
@@ -839,7 +851,7 @@ func pruneEmptyDirs(root string, now time.Time) []error {
 	}
 	var errs []error
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() || !isHexDirName(e.Name()) {
 			continue
 		}
 		dir := filepath.Join(root, e.Name())

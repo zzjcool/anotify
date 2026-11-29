@@ -248,7 +248,15 @@ func TestSetPGIDAndRunningRecords(t *testing.T) {
 	slot := 0
 	rec.SetSlot(&slot)
 	rec.SetLeaseID("lease-1")
-	if err := rec.SetPGID(4242); err != nil {
+	cmd := exec.Command("sleep", "30")
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start sleep: %v", err)
+	}
+	pgid := cmd.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
+	if err := rec.SetPGID(pgid); err != nil {
 		t.Fatalf("SetPGID: %v", err)
 	}
 	records, err := s.RunningRecords()
@@ -256,8 +264,21 @@ func TestSetPGIDAndRunningRecords(t *testing.T) {
 		t.Fatalf("running 记录：%+v err=%v", records, err)
 	}
 	got := records[0]
-	if got.PGID != 4242 || got.LeaseID != "lease-1" || got.Slot == nil || *got.Slot != 0 {
+	if got.PGID != pgid || got.LeaseID != "lease-1" || got.Slot == nil || *got.Slot != 0 {
 		t.Fatalf("持久事实不对：%+v", got)
+	}
+	start, ok := ProcStartTime(pgid)
+	if !ok {
+		t.Fatalf("ProcStartTime(%d) 读不到", pgid)
+	}
+	if got.BootID == "" || got.BootID != BootID() {
+		t.Fatalf("bootId 没有往返（空 = 写盘/读盘丢了它）：%+v", got)
+	}
+	if got.LeaderStart != start {
+		t.Fatalf("leaderStart 没有往返：got %d want %d", got.LeaderStart, start)
+	}
+	if !got.OwnsProcessGroup() {
+		t.Fatalf("往返后的记录必须还能认领自己启动的进程组：%+v", got)
 	}
 	if err := rec.Finish("succeeded", nil, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -265,6 +286,25 @@ func TestSetPGIDAndRunningRecords(t *testing.T) {
 	records, _ = s.RunningRecords()
 	if len(records) != 0 {
 		t.Fatalf("终态后不能再算 running：%+v", records)
+	}
+}
+
+func TestIsHexDirName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"":                 false,
+		"abc":              false, // 奇数位不是 hexName 的输出形状
+		"abcdef":           true,
+		"deadbeef":         true,
+		"DEADBEEF":         false, // hexName 只产小写
+		"user-notes":       false,
+		"6a2b":             true,
+		"6a2b-":            false,
+		"6a2b\u00e9":       false,
+		"0123456789abcdef": true,
+	} {
+		if got := isHexDirName(name); got != want {
+			t.Fatalf("isHexDirName(%q) = %v, want %v", name, got, want)
+		}
 	}
 }
 
@@ -474,6 +514,19 @@ func TestCollectPrunesEmptiedParentsAndReadsUnknownMetaFields(t *testing.T) {
 	if err := os.MkdirAll(fresh, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	foreign := filepath.Join(s.Root, "user-notes")
+	if err := os.MkdirAll(foreign, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(foreign, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.WorkRoot, "user-notes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(s.WorkRoot, "user-notes"), stale, stale); err != nil {
+		t.Fatal(err)
+	}
 
 	removed, errs := s.Collect(now, map[string]bool{})
 	if len(errs) != 1 {
@@ -485,13 +538,19 @@ func TestCollectPrunesEmptiedParentsAndReadsUnknownMetaFields(t *testing.T) {
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatalf("刚建的目录（可能正在被 Begin 填）不能回收：%v", err)
 	}
+	for _, dir := range []string{foreign, filepath.Join(s.WorkRoot, "user-notes")} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("名字不是 <hex> 的空目录不是本节点建的，不能删：%s（err=%v）", dir, err)
+		}
+	}
 	if _, err := os.Stat(expired.Dir()); !os.IsNotExist(err) {
 		t.Fatalf("过期目录应被回收：%v", err)
 	}
 	if _, err := os.Stat(expired.Record().SystemWorkDir); !os.IsNotExist(err) {
 		t.Fatalf("系统 workDir 应随档案清理：%v", err)
 	}
-	emptied := []string{ // 刚清空的父目录要等静置够久（下一轮）才回收，避免和 Begin 抢建目录filepath.Dir(expired.Dir()), filepath.Dir(future.Dir()),
+	emptied := []string{ // 刚清空的父目录要等静置够久（下一轮）才回收，避免和 Begin 抢建目录
+		filepath.Dir(expired.Dir()), filepath.Dir(future.Dir()),
 		filepath.Dir(expired.Record().SystemWorkDir)}
 	for _, dir := range emptied {
 		if _, err := os.Stat(dir); err != nil {
@@ -504,6 +563,11 @@ func TestCollectPrunesEmptiedParentsAndReadsUnknownMetaFields(t *testing.T) {
 	for _, dir := range emptied {
 		if _, err := os.Stat(dir); !os.IsNotExist(err) {
 			t.Fatalf("静置够久的空父目录下一轮必须被回收：%s（err=%v）", dir, err)
+		}
+	}
+	for _, dir := range []string{foreign, filepath.Join(s.WorkRoot, "user-notes")} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("非 <hex> 目录无论静置多久都不能被 GC 碰到：%s（err=%v）", dir, err)
 		}
 	}
 	if _, err := os.Stat(kept.Dir()); err != nil {
