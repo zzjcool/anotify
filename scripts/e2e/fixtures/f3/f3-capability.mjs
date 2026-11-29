@@ -170,7 +170,6 @@ async function fillCreateForm(page) {
 	const rows3 = page.locator("#cap-env .cap-env-row");
 	await rows3.nth(1).locator("input.input").nth(1).fill("vars.SOURCE_ROOT");
 
-	// lifecycle
 	await page.check("#cap-idempotent");
 	await page.fill("#cap-max-attempts", "2");
 	await page.fill("#cap-result-ttl", "604800");
@@ -413,7 +412,6 @@ export async function capability(d){
 			assert.equal(await page.inputValue("#cap-version"), "2", "400 后输入保留");
 			assert.equal(await page.locator("#cap-modal:not(.hidden)").count(), 1);
 			await shot(page, "04-version-immutable-400");
-			// 版本切换：显式改成 3 再存
 			await page.fill("#cap-version", "3");
 			await takeRec(page);
 			await page.click("#cap-submit");
