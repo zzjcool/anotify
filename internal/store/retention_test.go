@@ -296,6 +296,61 @@ func TestRetentionPrimitiveLimits(t *testing.T) {
 	}
 }
 
+func TestRetentionDefersEventsOfJustConvergedTrace(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "ret-defer", 1)
+	v4SetRetention(t, db, 100, 100, 0)
+	e := v4InsertEvent(t, db, v4Event(nsID, "github", "push"), 1_000, 0)
+	seedTerminalTask(t, db, nsID, c, e.TraceID, TaskFailed, 1_000)
+
+	stats, err := db.RunRetention(ctx, 2_000)
+	if err != nil {
+		t.Fatalf("run retention: %v", err)
+	}
+	if stats.TasksDeleted != 1 || stats.EventsDeleted != 0 {
+		t.Fatalf("同一轮里任务行与它 trace 的观测行不许一起消失: %+v", stats)
+	}
+	if _, err := db.GetEvent(ctx, nsID, e.ID); err != nil {
+		t.Fatalf("trace 刚收敛的那一轮，过期事件必须还在（下一轮才回收）: %v", err)
+	}
+	if _, err := db.RunRetention(ctx, 2_000); err != nil {
+		t.Fatalf("second retention: %v", err)
+	}
+	if _, err := db.GetEvent(ctx, nsID, e.ID); err == nil {
+		t.Fatal("任务行消失后下一轮事件仍被保护")
+	}
+}
+
+func TestRetentionArtifactUploadGuardUsesInjectedClock(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "ret-clock", 1)
+	v4SetRetention(t, db, 0, 100, 0)
+	now := Now() - 100_000
+	task := seedTerminalTask(t, db, nsID, c, "tr_clock", TaskSucceeded, now-1_000)
+	mustExec(t, db, `INSERT INTO task_attempts(task_id,attempt,node_id,reaped_at) VALUES (?,?,?,?)`,
+		task.ID, 1, "node-clock", now)
+	seedArtifactObjectRow(t, db, "obj_clock", now, now+1_000, nil)
+	mustExec(t, db, `INSERT INTO task_artifact_uploads
+		   (id,task_id,attempt,path,sha256,size,object_id,expires_at)
+		   VALUES (?,?,?,?,?,?,?,?)`,
+		"upl_clock", task.ID, 1, "out/ticket.md", strings.Repeat("c", 64), 1, "obj_clock", now+1_000)
+
+	stats, err := db.RunRetention(ctx, now)
+	if err != nil {
+		t.Fatalf("run retention: %v", err)
+	}
+	if stats.TasksDeleted != 0 {
+		t.Fatalf("票据在注入时钟下未过期，任务却被删了（保护判据用了 SQLite 实时钟）: %+v", stats)
+	}
+	if _, err := db.GetTask(ctx, nsID, task.ID); err != nil {
+		t.Fatalf("任务行被删: %v", err)
+	}
+}
+
 func TestTerminalPhaseInMatchesIsTerminalPhase(t *testing.T) {
 	phases, args := terminalPhaseIn()
 	if strings.Count(phases, "?") != len(args) {

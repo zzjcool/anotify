@@ -957,14 +957,14 @@ func TestMaxAttemptsExceededAbandons(t *testing.T) {
 	})
 	node := v4Node(t, db, "node-budget", 1)
 	task := v4Task(t, db, nsID, c, "tr_budget", "")
-	// 建行时是默认预算（3）；真正的值在**派发时**从钉住的能力正文里取。
-	if task.MaxAttempts != artifact.DefaultMaxAttempts {
-		t.Fatalf("建任务时默认 maxAttempts = %d, want %d", task.MaxAttempts, artifact.DefaultMaxAttempts)
+	// 预算在**建行**时就从钉住的能力正文里取（#800）：之后任何一步都不再回读 spec。
+	if task.MaxAttempts != 1 || !task.Idempotent {
+		t.Fatalf("建任务时应钉住 spec 的 maxAttempts=1/idempotent，得到 %d/%v", task.MaxAttempts, task.Idempotent)
 	}
 	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-budget-1")
 	dispatched := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
-	if dispatched.MaxAttempts != 1 {
-		t.Fatalf("派发时应钉住 spec 的 maxAttempts=1，得到 %d", dispatched.MaxAttempts)
+	if dispatched.MaxAttempts != 1 || !dispatched.Idempotent {
+		t.Fatalf("派发后预算/幂等声明应保持钉住值 1/true，得到 %d/%v", dispatched.MaxAttempts, dispatched.Idempotent)
 	}
 	if attempt != 1 {
 		t.Fatalf("首次 grant attempt = %d, want 1", attempt)
@@ -986,6 +986,61 @@ func TestMaxAttemptsExceededAbandons(t *testing.T) {
 	// 终局后不可再派发（预算用尽的事实已经落库）。
 	if err := db.AssignTask(ctx, task.ID, node.ID, "asg-budget-2", 2); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("abandoned 任务再 assign 应报 ErrInvalidTransition，得到 %v", err)
+	}
+}
+
+// TestTaskBudgetPinnedAtCreation 验建行即钉版（#800）：能力正文之后怎么变，
+// 在途任务的预算/幂等声明都不变（propose/assign/grant 一律不回读 spec）。
+func TestTaskBudgetPinnedAtCreation(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	one := 1
+	c := v4CapWith(t, db, &CapabilityVersion{
+		NamespaceID: nsID, Name: "pinned", Version: 1,
+		Spec: artifact.Spec{
+			Params: json.RawMessage(`{}`),
+			Run:    artifact.Run{Entrypoint: "run.sh", Files: map[string]string{"run.sh": "#!/bin/sh\nexit 0\n"}},
+			Lifecycle: artifact.Lifecycle{
+				Idempotent:  true,
+				MaxAttempts: &one,
+			},
+		},
+	})
+	node := v4Node(t, db, "node-pinned", 1)
+	task := v4Task(t, db, nsID, c, "tr_pinned", "")
+	if task.MaxAttempts != 1 || !task.Idempotent {
+		t.Fatalf("建行应钉住 spec 的预算/幂等声明，得到 %d/%v", task.MaxAttempts, task.Idempotent)
+	}
+	drifted := c.Spec
+	five := 5
+	drifted.Lifecycle.MaxAttempts = &five
+	drifted.Lifecycle.Idempotent = false
+	raw, err := json.Marshal(drifted)
+	if err != nil {
+		t.Fatalf("marshal drifted spec: %v", err)
+	}
+	mustExec(t, db, `UPDATE capability_versions SET spec=? WHERE id=?`, string(raw), c.ID)
+	if err := db.AssignTask(ctx, task.ID, node.ID, "asg-pinned", 1); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+	assigned, err := db.GetTask(ctx, nsID, task.ID)
+	if err != nil {
+		t.Fatalf("read assigned task: %v", err)
+	}
+	if assigned.MaxAttempts != 1 || !assigned.Idempotent {
+		t.Fatalf("派发时回读了漂移后的 spec：%d/%v", assigned.MaxAttempts, assigned.Idempotent)
+	}
+	slot := v4FreeSlot(t, db, node.ID)
+	if _, _, _, attempt, _, gerr := db.GrantLeaseAuthorized(ctx, v4Auth(t, db, node.ID),
+		task.ID, "asg-pinned", 1, slot, Now()); gerr != nil {
+		t.Fatalf("grant: %v", gerr)
+	} else if attempt != 1 {
+		t.Fatalf("first grant attempt = %d, want 1", attempt)
+	}
+	running := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
+	if running.MaxAttempts != 1 || !running.Idempotent {
+		t.Fatalf("grant 时回读了漂移后的 spec：%d/%v", running.MaxAttempts, running.Idempotent)
 	}
 }
 

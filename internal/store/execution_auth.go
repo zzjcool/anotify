@@ -598,12 +598,10 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		return "", "", "", 0, 0, err
 	}
 
-	lc, lerr := lifecycleOn(ctx, ex, capabilityID.String)
-	if lerr != nil {
-		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, lerr)
-	}
 	nextAttempt := rowAttempt + 1
-	maxAttempts = lc.EffectiveMaxAttempts()
+	if maxAttempts <= 0 {
+		maxAttempts = artifact.DefaultMaxAttempts
+	}
 
 	if nextAttempt > maxAttempts {
 		// 预算用尽：不再授租约，直接终态。错误码是调度层的 max_attempts_exceeded，
@@ -759,13 +757,13 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		`UPDATE tasks
 		    SET phase = ?, attempt = ?, assignment_id = '', proposed_attempt = 0,
 		        assignment_expires_at = NULL,
-		        idempotent = ?, max_attempts = ?, node_id = ?, node_name = ?, config_revision = ?,
+		        node_id = ?, node_name = ?, config_revision = ?,
 		        lease_id = ?, lease_until = ?, lease_instance_id = ?, attempt_token_hash = ?,
 		        decision_token_hash = ?, decision_expires_at = ?,
 		        waiting_reason = '', next_attempt_at = NULL, dispatch_stale_rejects = 0,
 		        started_at = COALESCE(started_at, ?)
 		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL`,
-		TaskRunning, nextAttempt, boolToInt(lc.Idempotent), maxAttempts, auth.NodeID, nodeName, snap.revision,
+		TaskRunning, nextAttempt, auth.NodeID, nodeName, snap.revision,
 		leaseID, expiresAt, instanceID, tokenHash, decisionHash, decisionExpiresAt, now, taskID, TaskPending)
 	if err != nil {
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: write: %w", taskID, err)
@@ -1071,7 +1069,8 @@ func (d *DB) completeTaskAuthorized(ctx context.Context, auth NodeAuthorization,
 		return err
 	}
 	startedAt, finishedAt := resultTimeSeconds(result.StartedAt), resultTimeSeconds(result.FinishedAt)
-	if _, err := tx.ExecContext(ctx, `UPDATE task_attempts SET artifacts=?,result_json=?,started_at=?,finished_at=?,result_accepted_at=COALESCE(result_accepted_at,?) WHERE task_id=? AND attempt=?`, string(artifactsJSON), string(resultJSON), startedAt, finishedAt, now, taskID, attempt); err != nil {
+	// started_at 只回填不覆盖：grant 已落中枢权威启动时刻，节点零值/时钟漂移不得把它抹成 NULL（#800）。
+	if _, err := tx.ExecContext(ctx, `UPDATE task_attempts SET artifacts=?,result_json=?,started_at=COALESCE(?,started_at),finished_at=?,result_accepted_at=COALESCE(result_accepted_at,?) WHERE task_id=? AND attempt=?`, string(artifactsJSON), string(resultJSON), startedAt, finishedAt, now, taskID, attempt); err != nil {
 		return fmt.Errorf("record attempt result: %w", err)
 	}
 	for _, a := range result.Artifacts {
@@ -1087,7 +1086,7 @@ func (d *DB) completeTaskAuthorized(ctx context.Context, auth NodeAuthorization,
 		return fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, taskID)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE tasks SET reported = 1, error = ?, result_json = ?, started_at = ?, finished_at = ?, result_accepted_at = COALESCE(result_accepted_at, ?) WHERE id = ?`, normalizeTaskError(result), string(resultJSON), startedAt, finishedAt, now, taskID); err != nil {
+		`UPDATE tasks SET reported = 1, error = ?, result_json = ?, started_at = COALESCE(?,started_at), finished_at = ?, result_accepted_at = COALESCE(result_accepted_at, ?) WHERE id = ?`, normalizeTaskError(result), string(resultJSON), startedAt, finishedAt, now, taskID); err != nil {
 		return fmt.Errorf("complete task %s: write result: %w", taskID, err)
 	}
 
