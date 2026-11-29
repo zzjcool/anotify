@@ -144,13 +144,32 @@ func TestLogsResponseTruncatedWithinLimit(t *testing.T) {
 }
 
 type fakeDrainer struct {
-	mu     sync.Mutex
-	called bool
+	mu       sync.Mutex
+	called   bool
+	block    bool
+	busy     map[string]bool
+	canceled []string
 }
 
 func (f *fakeDrainer) Drain(ctx context.Context) {
 	f.mu.Lock()
 	f.called = true
+	block := f.block
+	f.mu.Unlock()
+	if block {
+		<-ctx.Done()
+	}
+}
+
+func (f *fakeDrainer) ActiveTasks() map[string]bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.busy
+}
+
+func (f *fakeDrainer) CancelDrain(reason string) {
+	f.mu.Lock()
+	f.canceled = append(f.canceled, reason)
 	f.mu.Unlock()
 }
 

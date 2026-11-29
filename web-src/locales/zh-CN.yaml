@@ -1500,6 +1500,7 @@ nodes:
       bad_sha: 服务端二进制可能被改动，已拒绝
       download_failed: 节点下载 agent 二进制失败
       not_supported: 这个平台不支持自替换（例如容器内只读文件系统）
+      drain_unconfirmed: '节点排空未完成（还有进程组未确认退出），本次不替换二进制，节点已恢复接单'
       node_offline: 节点离线，连不上它
       agent_binary_unavailable: 服务端没带 agent 二进制
   status:

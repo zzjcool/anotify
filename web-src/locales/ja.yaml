@@ -1498,6 +1498,7 @@ nodes:
       bad_sha: ハブのバイナリが改変された可能性があるため拒否しました
       download_failed: ノードが agent バイナリをダウンロードできませんでした
       not_supported: このプラットフォームは自己置き換えに対応していません（コンテナ内の読み取り専用 FS など）
+      drain_unconfirmed: 'ノードのドレインが完了しませんでした（プロセスグループの終了を確認できず）。バイナリは置換されず、ノードはタスク受付を再開しています'
       node_offline: ノードがオフラインのため接続できません
       agent_binary_unavailable: ハブに agent バイナリが含まれていません
   status:

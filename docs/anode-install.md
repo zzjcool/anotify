@@ -384,7 +384,7 @@ GC 默认 7 天，grant/冻结 artifact 的 resultTtlSec 可覆盖，**0 永不�
 
 ## 13. 自升级与容器
 
-升级是 drain→确认物理组 reaped（历史 lease/slot ACK）→同源 Node Bearer 下载 raw binary→sha 校验→下载二进制实际 `--version` 自检→同目录 atomic replace→ACK **实际 version+commit**→真实 exec 同 argv/service env 重启→新 hello。自检输出有界/10s 超时，环境只有 PATH/HOME，不继承任务 run.env 或宿主凭证。bad_sha/自检失败不替换、不重启；目标目录权限不足明确 `need_root`，不把 Linux 一概伪装成 not_supported。不确认 reaped 不释放真实物理槽位、不升级；缩预算也保留活存量。升级失败时已经进入 drain，不自动恢复派发或重跑旧任务；管理员修复下载摘要/权限后重启 serve 恢复接任务。
+升级是 drain→确认物理组 reaped（历史 lease/slot ACK）→同源 Node Bearer 下载 raw binary→sha 校验→下载二进制实际 `--version` 自检→同目录 atomic replace→ACK **实际 version+commit**→真实 exec 同 argv/service env 重启→新 hello。自检输出有界/10s 超时，环境只有 PATH/HOME，不继承任务 run.env 或宿主凭证。bad_sha/自检失败不替换、不重启；目标目录权限不足明确 `need_root`，不把 Linux 一概伪装成 not_supported。不确认 reaped 不释放真实物理槽位、不升级；缩预算也保留活存量。顺序上**下载+sha 校验+`--version` 自检全部在 drain 之前**：任何前置步骤失败节点根本不会进入 draining（#795）。drain 未确认（超时或仍有未回收物理槽位）或原子替换失败会立即撤销 draining 恢复接单，错误码 `drain_unconfirmed`（与 `download_failed` 区分）；已进入终态的旧 attempt 不会重跑。停服 Drain 也回收重启恢复出来的残留在占的进程组，未确认退出的会逐条列出 `(taskId, attempt, pgid)`；unit 里 `TimeoutStopSec=60s` 大于应用层 45s 收尾预算，避免 systemd 在 drain 末尾 SIGKILL。
 
 这条自升级是**在线**路径；离线机器用 §7 的"重跑安装命令"升级（脚本负责停旧实例/预检/重启），两者不重复执行同一次替换。
 

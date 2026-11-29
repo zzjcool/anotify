@@ -85,7 +85,7 @@ type AgentUpgrade struct {
 	Status string `json:"status"`
 	// TargetVersion 是这次尝试的目标版本（中枢当时的 agent 版本）。
 	TargetVersion string `json:"targetVersion"`
-	// Error 是失败短码（need_root / bad_sha / download_failed / not_supported）；空 = 无错误。
+	// Error 是失败短码（need_root / bad_sha / download_failed / not_supported / drain_unconfirmed）；空 = 无错误。
 	Error string `json:"error"`
 	// At 是 sent/ok/failed 那一刻的 unix 秒。
 	At int64 `json:"at"`
