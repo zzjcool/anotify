@@ -66,6 +66,10 @@ var (
 //
 // JSON 面只暴露诊断安全的身份/版本/时间：机器 vars 值、机器 limits 值、token hash
 // 都不回显（它们是内部执行输入/凭证摘要）。MachineVarSources 只有名字 → 来源层。
+//
+// 时间列在库里的唯一合法表示是 unix 秒 INTEGER 或 NULL：带外写入的 ISO-8601 TEXT 读出来仍归一成秒，
+// 解析不了的读成 nil（不编造值）；SQL 侧的 `reaped_at IS NULL` 却仍把后者算「已回收」，所以回收路径
+// 会用真实时间覆盖它（#799）。
 type TaskAttempt struct {
 	CapabilityID string                  `json:"-"`
 	Artifacts    []protocol.TaskArtifact `json:"artifacts"`
@@ -468,7 +472,8 @@ func reapAttemptOn(ctx context.Context, ex queryExec, taskID string, attempt int
 	res, err := ex.execContext(ctx,
 		`UPDATE task_attempts
 		    SET reaped_at = ?, reclaim_reason = ?, finished_at = CASE WHEN result_json = '' THEN COALESCE(finished_at, ?) ELSE finished_at END
-		  WHERE task_id = ? AND attempt = ? AND reaped_at IS NULL`,
+		  WHERE task_id = ? AND attempt = ?
+		    AND (reaped_at IS NULL OR typeof(reaped_at) <> 'integer')`,
 		now, reason, now, taskID, attempt)
 	if err != nil {
 		return false, fmt.Errorf("reap task attempt %s/%d: %w", taskID, attempt, err)
@@ -519,6 +524,8 @@ type ReapedInputs struct {
 //
 // 旧 attempt 的 result / emit 仍由 CompleteTask / EmitAuthorized 拒（它们核对的是
 // **当前** attempt + lease + 未过期租约）；本入口不放行任何业务提交。
+//
+// 非整数的 reaped_at（迁移归一不了的历史 TEXT）会被写成真实回收时间，不是静默 no-op（#799）。
 func (d *DB) ReapTaskAttempt(ctx context.Context, in ReapedInputs) (bool, error) {
 	if in.TaskID == "" || in.Attempt <= 0 {
 		return false, fmt.Errorf("reap task attempt: taskID/attempt required")

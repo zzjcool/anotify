@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// TestTaskAttemptReadsLegacyTextTimes 历史 TEXT 时间戳（ISO-8601）不能让整批读取失败：
-// 旧实现按整型扫描时间列，一行坏值就让 ReclaimStaleSlots 中止整批槽位回收（#799）。
+// TestTaskAttemptReadsLegacyTextTimes 历史 ISO-8601 TEXT 不能让整批读取失败：一行坏值曾让 ReclaimStaleSlots 中止（#799）。
 func TestTaskAttemptReadsLegacyTextTimes(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -49,8 +48,8 @@ func TestTaskAttemptReadsLegacyTextTimes(t *testing.T) {
 	}
 }
 
-// TestTaskAttemptUnparseableTimeIsNotFatal 连解析不了的 TEXT 也不能变成硬错误：
-// 读成「没有这个时间事实」（保守：仍算未回收），而不是抛出 invalid syntax 拖垮调用方（#799）。
+// TestTaskAttemptUnparseableTimeIsNotFatal 连解析不了的 TEXT 也不能变成硬错误：读成 nil（不编造值）。
+// 这不是「保守地算未回收」——SQL 仍把这种行算已回收，回收路径会覆盖成真实时间（TestReapTaskAttemptRepairsUnparseableReapedAt）。
 func TestTaskAttemptUnparseableTimeIsNotFatal(t *testing.T) {
 	db := newTestDB(t)
 	nsID, _ := newTestNS(t, db)
@@ -75,9 +74,8 @@ func TestTaskAttemptUnparseableTimeIsNotFatal(t *testing.T) {
 	}
 }
 
-// TestTaskAttemptTimeTriggerRejectsText 新建库上的类型约束：时间列只收 unix 秒整数或 NULL。
-// 用触发器而不是 CHECK，是因为给既有表加 CHECK 要重建表，而重建过程中关 foreign_keys
-// 在迁移事务里做不到（#799）。
+// TestTaskAttemptTimeTriggerRejectsText 新建库上的类型约束：时间列只收 unix 秒整数或 NULL（用触发器是因为
+// 给既有表加 CHECK 要重建表，而重建过程中关 foreign_keys 在迁移事务里做不到，#799）。
 func TestTaskAttemptTimeTriggerRejectsText(t *testing.T) {
 	db := newTestDB(t)
 	nsID, _ := newTestNS(t, db)
@@ -103,14 +101,9 @@ func TestTaskAttemptTimeTriggerRejectsText(t *testing.T) {
 	}
 }
 
-// TestMigrationNormalizesAllAttemptTimeColumns 存量库的四列 TEXT 在 Open 时一起归一成 unix 秒整数
-// （块 19 只修 reaped_at，留一列 TEXT 就会让这行再也改不动：整行四列都会被触发器判类型，#799）。
-//
-// fixture 造的是「记账到 19 的库」这个现场：先停在 18 写进四列 TEXT（那时还没有触发器），再补跑块 19
-// ——于是只剩 reaped_at 是整数，其余三列仍是 TEXT，正是 review 指出的残留态；再 Open 只该补跑块 20。
-// 版本连续是 parseMigrations 的硬约束，所以块 N 就在 set[N-1]。
+// TestMigrationNormalizesAllAttemptTimeColumns 存量库四列 TEXT 在 Open 时一起归一：触发器按整行判类型，漏一列就再也改不动（#799）。
 func TestMigrationNormalizesAllAttemptTimeColumns(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "v19-attempt.db")
+	path := filepath.Join(t.TempDir(), "v18-attempt.db")
 	set, err := parseMigrations(schemaSQL)
 	if err != nil {
 		t.Fatalf("parse schema.sql: %v", err)
@@ -137,27 +130,13 @@ func TestMigrationNormalizesAllAttemptTimeColumns(t *testing.T) {
 		 VALUES ('tsk_legacy_time', 1, 'node_legacy',
 		         '2026-11-26T19:37:22Z', '2026-11-26 19:37:23', '2026-11-26T19:37:22Z',
 		         '2026-11-26T19:37:24Z', 'node_report')`)
-	if err := applyMigration(raw, set[18], nil); err != nil {
-		t.Fatalf("apply migration 19: %v", err)
-	}
-	legacyCols := []string{"started_at", "finished_at", "result_accepted_at"}
-	for _, col := range legacyCols {
-		var typ string
-		if err := raw.QueryRow(`SELECT typeof(` + col + `) FROM task_attempts WHERE task_id = 'tsk_legacy_time'`).
-			Scan(&typ); err != nil {
-			t.Fatalf("probe %s: %v", col, err)
-		}
-		if typ != "text" {
-			t.Fatalf("前置：块 19 之后 %s 仍是 text 才对（块 19 只归一 reaped_at），得到 %s", col, typ)
-		}
-	}
 	if err := raw.Close(); err != nil {
 		t.Fatalf("close raw: %v", err)
 	}
 
 	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("open v19 db（只该补跑块 20）: %v", err)
+		t.Fatalf("open v18 db（该补跑块 19）: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	if v, err := db.SchemaVersion(); err != nil || v != headVersion {
@@ -168,7 +147,7 @@ func TestMigrationNormalizesAllAttemptTimeColumns(t *testing.T) {
 		t.Fatalf("count schema_version: %v", err)
 	}
 	if blocks != headVersion {
-		t.Fatalf("schema_version 行数 = %d，want %d（块 19 已在账上，不能再记一次）", blocks, headVersion)
+		t.Fatalf("schema_version 行数 = %d，want %d（每块只记一次）", blocks, headVersion)
 	}
 	want := []struct {
 		col string
@@ -209,7 +188,7 @@ func TestMigrationNormalizesAllAttemptTimeColumns(t *testing.T) {
 		t.Fatalf("probe triggers: %v", err)
 	}
 	if triggers != 2 {
-		t.Fatalf("head 块应建出 2 个时间列类型触发器，找到 %d 个", triggers)
+		t.Fatalf("块 19 应建出 2 个时间列类型触发器，找到 %d 个", triggers)
 	}
 	if _, err := db.Exec(`UPDATE task_attempts SET finished_at = '2026-11-26 19:37:23' WHERE task_id = 'tsk_legacy_time'`); err == nil {
 		t.Fatal("迁移后的库仍必须拒绝 TEXT 时间戳")
@@ -237,13 +216,8 @@ func TestMigrationNormalizesAllAttemptTimeColumns(t *testing.T) {
 	}
 }
 
-// TestReapTaskAttemptToleratesLegacyTextTime 一行带外写入的 TEXT 时间戳不能让合法更新失败：
-// 「只 SET reaped_at/finished_at 的回收」曾被整行另一列的 TEXT 拦下（ReclaimStaleSlots 因此整批
-// 中止，#799 的现场）。归一不了的 TEXT（unixepoch 返回 NULL）迁移后会留在行上，所以 UPDATE 触发器
-// 只能按「本次真的改了这一列」判类型；下面先按真实重开的样子把块 20 的语句再执行一遍
-// （DROP + 归一 + 重建触发器），再走 ReapTaskAttempt；也顺带钉住 sweep / AckResult 两条写形状
-// （COALESCE 对 TEXT 仍返回 TEXT，只有「值没变」才放过）。版本连续是 parseMigrations 的硬约束，
-// 所以块 N 就在 set[N-1]。
+// TestReapTaskAttemptToleratesLegacyTextTime 带外写入的 TEXT 不能让合法更新失败：「只 SET reaped_at 的回收」曾
+// 被另一列的 TEXT 拦下（整批槽位回收中止）。归一不了的 TEXT 会留在行上，所以 UPDATE 触发器只按「本次改了的列」判类型。
 func TestReapTaskAttemptToleratesLegacyTextTime(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -267,7 +241,7 @@ func TestReapTaskAttemptToleratesLegacyTextTime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse schema.sql: %v", err)
 	}
-	mustExec(t, db, set[19].body)
+	mustExec(t, db, set[18].body)
 
 	now := Now()
 	if _, err := db.Exec(`UPDATE task_attempts SET finished_at = COALESCE(finished_at, ?) WHERE task_id = ? AND attempt = ?`,
@@ -303,5 +277,62 @@ func TestReapTaskAttemptToleratesLegacyTextTime(t *testing.T) {
 	if _, err := db.Exec(`UPDATE task_attempts SET started_at = 'not-a-time' WHERE task_id = ? AND attempt = ?`,
 		task.ID, attempt); err == nil {
 		t.Fatal("改了列且写 TEXT 仍必须被拒绝")
+	}
+}
+
+// TestReapTaskAttemptRepairsUnparseableReapedAt 归一不了的历史 reaped_at 读成 nil、SQL 里却不是 NULL：回收必须写成真实时间，否则 CAS 永远 0 行。
+func TestReapTaskAttemptRepairsUnparseableReapedAt(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "garbage-reap", 1)
+	node := v4Node(t, db, "garbage-reap-node", 1)
+	task := v4Task(t, db, nsID, c, "tr_garbage_reap", "")
+	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-"+task.ID)
+
+	if _, err := db.Exec(`DROP TRIGGER trg_task_attempts_time_update`); err != nil {
+		t.Fatalf("drop update trigger: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE task_attempts SET reaped_at = 'not-a-time', finished_at = 'cut by cut -c1-19'
+		WHERE task_id = ? AND attempt = ?`, task.ID, attempt); err != nil {
+		t.Fatalf("write garbage times: %v", err)
+	}
+	set, err := parseMigrations(schemaSQL)
+	if err != nil {
+		t.Fatalf("parse schema.sql: %v", err)
+	}
+	mustExec(t, db, set[18].body)
+
+	reaped, err := db.ReapTaskAttempt(ctx, v4ReapInput(t, db, node.ID, task.ID, attempt))
+	if err != nil {
+		t.Fatalf("回收不得因为非整数的 reaped_at 失败: %v", err)
+	}
+	if !reaped {
+		t.Fatal("非整数的 reaped_at 必须被改写成真实回收时间，而不是静默 no-op")
+	}
+	var (
+		typ string
+		sec int64
+	)
+	if err := db.QueryRow(`SELECT typeof(reaped_at), reaped_at FROM task_attempts WHERE task_id = ? AND attempt = ?`,
+		task.ID, attempt).Scan(&typ, &sec); err != nil {
+		t.Fatalf("read reaped_at: %v", err)
+	}
+	if typ != "integer" {
+		t.Fatalf("reaped_at 仍是 %s（%d）：回收必须把非整数覆盖成真实时间", typ, sec)
+	}
+	got, err := db.GetTaskAttempt(ctx, task.ID, attempt)
+	if err != nil {
+		t.Fatalf("read attempt: %v", err)
+	}
+	if got.ReapedAt == nil || *got.ReapedAt != sec {
+		t.Fatalf("Go 侧读到的 reapedAt = %v，SQL 侧是 %d：两边必须一致", got.ReapedAt, sec)
+	}
+	var unreaped int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM task_attempts WHERE reaped_at IS NULL`).Scan(&unreaped); err != nil {
+		t.Fatalf("count unreaped: %v", err)
+	}
+	if unreaped != 0 {
+		t.Fatalf("回收后未回收计数 = %d，want 0", unreaped)
 	}
 }

@@ -436,9 +436,8 @@ func TestEmitAuthorizedPlannedRejectionReasonIsClosed(t *testing.T) {
 	}
 }
 
-// TestEmissionReadSanitizesLegacyInvalidUTF8 #799 之前落库的 emits.data 坏字节不能透给严格
-// UTF-8 消费端：读侧归一成 U+FFFD，行本身不改写。
-func TestEmissionReadSanitizesLegacyInvalidUTF8(t *testing.T) {
+// TestEmissionReadSanitizesLegacyBadData 历史 emits 坏行不能炸掉读侧：非法 UTF-8 归一成 U+FFFD、非 JSON 包成字符串，整行仍可序列化。
+func TestEmissionReadSanitizesLegacyBadData(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	nsID, _ := newTestNS(t, db)
@@ -448,17 +447,34 @@ func TestEmissionReadSanitizesLegacyInvalidUTF8(t *testing.T) {
 		task.ID, "{\"note\":\"\xe8\xa1\"}"); err != nil {
 		t.Fatalf("insert legacy emit: %v", err)
 	}
+	if _, err := db.Exec(`INSERT INTO emits (id, task_id, emit_id, to_ref, data, result, created_at)
+		VALUES ('evt_legacy_json', ?, 'legacy-2', 'fix', ?, ?, 1700000001)`,
+		task.ID, `{"a":`, "not-json"); err != nil {
+		t.Fatalf("insert non-json emit: %v", err)
+	}
 	emits, err := db.ListEmits(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("list emits: %v", err)
 	}
-	if len(emits) != 1 {
-		t.Fatalf("emits = %d, want 1", len(emits))
+	if len(emits) != 2 {
+		t.Fatalf("emits = %d, want 2", len(emits))
 	}
-	if !utf8.Valid(emits[0].Data) || !json.Valid(emits[0].Data) {
-		t.Fatalf("读侧必须返回合法 UTF-8 JSON，得到 %q", string(emits[0].Data))
+	for _, rec := range emits {
+		if !utf8.Valid(rec.Data) || !json.Valid(rec.Data) {
+			t.Fatalf("读侧必须返回合法 UTF-8 JSON，得到 %q", string(rec.Data))
+		}
+		if !json.Valid(rec.Result) {
+			t.Fatalf("result 也必须是合法 JSON，得到 %q", string(rec.Result))
+		}
+		if _, err := json.Marshal(rec); err != nil {
+			t.Fatalf("整行必须可序列化（否则整个响应 500）: %v", err)
+		}
 	}
 	if !strings.Contains(string(emits[0].Data), "\uFFFD") {
 		t.Fatalf("坏字节应归一成 U+FFFD: %q", string(emits[0].Data))
+	}
+	var asString string
+	if err := json.Unmarshal(emits[1].Data, &asString); err != nil || asString != `{"a":` {
+		t.Fatalf("非 JSON 的历史 data 必须降级成等值字符串，得到 %q（%v）", string(emits[1].Data), err)
 	}
 }
