@@ -25,6 +25,11 @@ services:
     # 不指定 target = Dockerfile 最后一个阶段（生产 runtime，只带 server 二进制）
     build:
       context: .
+      # 构建来源写进镜像 label：运行中的容器必须能被反查「是哪份代码构建的」，
+      # 否则「部署成功」只是动作回执（2026-11-29：节点二进制落后 35 个提交却查不出来）。
+      labels:
+        org.opencontainers.image.revision: ${ANOTIFY_GIT_SHA:-unknown}
+        org.opencontainers.image.version: ${ANOTIFY_VERSION:-dev}
       args:
         # 版本注入（CONTRACT-agent-upgrade §1）：中枢与它自带的 /app/anode（v3 叫 /app/agent）必须是
         # 同一份构建，否则节点升上来还报 dev，控制台会一直提示「过期」。
