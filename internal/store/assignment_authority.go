@@ -10,18 +10,14 @@ import (
 )
 
 // assignment_authority.go 是派发候选（proposal）与候选拒绝（reject）的**事务授权**补口
-// （S1-D4）。
+// （S1-D4）；`GrantLeaseAuthorized`（真正的执行授权）不在这里。
 //
-// G2 review 已证旧 `AssignTask` 每个 sweep 都覆写 assignment：同一 Task 在窗口内被不同
-// 候选轮换，节点侧 reservation 与中枢账本相互打架；`task.reject` 也没有当前凭证/
-// namespaced 绑定与目标 Node 校验，一条旧请求能改掉新候选。
-//
-// 这里只补两个入口，`GrantLeaseAuthorized`（真正的执行授权）不重构：
 //   - ProposeTaskAssignment：候选是**不授执行权**的提案；未到期的同 Task 提案原样返回
 //     （多 sweep 不 churn），到期才允许换绑定；不写 lease/attempt/busy。
 //   - RejectAssignmentAuthorized：同事务核当前 credential hash / namespace 许可 /
-//     目标 Node + assignment + proposedAttempt + 未过期，才回 pending + bounded backoff；
-//     不满足一律 0 写，不损伤新提案。
+//     目标 Node + assignment + proposedAttempt + 未过期，才回 pending + bounded backoff。
+//     不满足一律 0 写（旧 token / 另一 Node / 撤销 ns / 旧 assignment / 过期提案都改不掉
+//     当前新提案）；被丢的这些过期拒绝由 ws 按派发标记记账，给 #739 的循环上界。
 
 // AssignmentProposalInputs 是一次候选提案请求（中枢调度器构造，不是节点 wire）。
 type AssignmentProposalInputs struct {
@@ -293,7 +289,8 @@ func (d *DB) RejectAssignmentAuthorized(ctx context.Context, auth NodeAuthorizat
 	res, err := ex.execContext(ctx,
 		`UPDATE tasks
 		    SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
-		        node_id = NULL, node_name = '', waiting_reason = ?, next_attempt_at = ?
+		        node_id = NULL, node_name = '', waiting_reason = ?, next_attempt_at = ?,
+		        dispatch_stale_rejects = 0
 		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL
 		    AND assignment_id = ? AND node_id = ? AND proposed_attempt = ?
 		    AND assignment_expires_at > ?`,
