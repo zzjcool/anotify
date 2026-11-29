@@ -1089,17 +1089,22 @@
           txt("span", null, c.type ? t("caps.cond." + c.type, String(c.type)) : "—"),
         );
         const body = el("div", { class: "cap-cond-body" });
-        body.append(txt("span", "cap-kv-val", c.status == null ? "—" : String(c.status)));
-        if (c.reason) body.append(txt("span", "cap-mono", String(c.reason)));
-        /* condition 的 message 由**服务端**生成（v4 未做服务端 i18n），属 API 数据：
-           用 data-raw-content 的纯文本 span 豁免，而不是把中文当界面文案删掉。 */
+        body.append(txt("span", "cap-kv-val", A.codeLabel("condStatus", c.status) || "—"));
+        if (c.reason) body.append(txt("span", "cap-mono", A.codeLabel("condReason", c.reason)));
+        row.append(type, body);
+        /* 服务端 message 是 API 数据（v4 没有服务端 i18n，文种随服务端写死），
+           不摆在首屏：收进「开发者信息」，用 data-raw-content 纯文本 span 豁免。 */
         if (c.message) {
+          const dev = el("details", { class: "devf" });
+          dev.append(el("summary", null, t("uxaudit.dev.summary", "开发者信息")));
+          const devBody = el("div", { class: "devf-body" });
           const message = el("span");
           message.setAttribute("data-raw-content", "");
           message.textContent = String(c.message);
-          body.append(message);
+          devBody.append(message);
+          dev.append(devBody);
+          row.append(dev);
         }
-        row.append(type, body);
         return row;
       }
       function resolvedLine(r) {
@@ -1586,7 +1591,7 @@
         }
         body.append(idsec);
 
-        // 四条 condition：type / status / reason / message 全显示
+        // 四条 condition：type / status / reason 显示人话，服务端 message 收进开发者信息
         const csec = section("caps.cond.title", "conditions");
         if (!m.conditions.length) csec.append(txt("p", "cap-detail-empty", t("caps.cond.none", "服务端没有返回条件")));
         for (const c of m.conditions) csec.append(condRow(c));

@@ -335,16 +335,6 @@ message:
   back_events: 'Volver a eventos'
   missing_id_hint: Los enlaces directos deben incluir el id de la tarea, por ejemplo message.html?id=tsk_xxx.
   not_found_hint: Esta tarea no existe; puede que se haya eliminado o que pertenezca a otro espacio de nombres.
-  task_state:
-    pending: En cola
-    assigned: Asignada
-    acked: Aceptada
-    running: En ejecución
-    succeeded: Completada
-    failed: Fallida
-    canceled: Cancelada
-    abandoned: Abandonada
-    lease_expired: 'Autorización de ejecución expirada'
   node:
     central: Ejecutada por el hub
   chain:
@@ -1448,20 +1438,43 @@ caps:
     cancel: 'Cancelar'
     created: 'Capacidad creada desde YAML'
     empty: 'Primero pega un documento YAML'
+code:
+  event_reason:
+    Ingested: Recibido
+    Pruned: Purgado
+  cond_status:
+    "True": Correcto
+    "False": No cumplido
+    Unknown: Desconocido
+  cond_reason:
+    Valid: Correcto
+    Invalid: Definición no válida
+    NoMatchingNode: Ningún nodo declara esta capacidad
+    CommandMissing: No hay comando de arranque configurado
+    ValueMissing: Falta un valor obligatorio
+    ConfigPending: La configuración aún no llegó al nodo
+    NodeOffline: Ningún nodo en línea puede ejecutarla
+    NamespaceUnauthorized: El nodo no está autorizado en este espacio de nombres
+    NotFound: La capacidad de destino no existe
+    NotDeployed: Aún no está desplegada en ningún nodo
+    Stale: La versión del nodo está desactualizada
+  item_state:
+    ok: Correcto
+    no_node: Sin nodo disponible
+  deploy_state:
+    applied: Desplegada
+    pending: Desplegando
+    failed: Despliegue fallido
 prune:
-  no_edge: sin candidato conectado
   no_target: 'La fuente no tiene destinos'
-  no_capability: la capacidad destino no existe
-  param_schema: los parámetros no cumplen el contrato destino
-  param_missing: falta un parámetro obligatorio
-  param_type: el tipo de parámetro no coincide
-  no_node: la capacidad destino no tiene nodo en línea
-  foreign_user: cruza espacio de nombres/usuario
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
-  target_not_declared: 'el destino no está declarado en el next de esta capacidad'
+  param_schema: los parámetros no cumplen el contrato destino
+  param_type: el tipo de parámetro no coincide
+  param_missing: falta un parámetro obligatorio
+  capability_disabled: la capacidad destino está desactivada
+  no_match: el tipo de evento no está en match.types del destino
   max_hops: presupuesto de saltos agotado (cadena demasiado profunda)
   budget: este trace superó su presupuesto de tareas
-  no_impl: el destino es un marcador (noop) — el hub no lo ejecutará
 nodes:
   title: Nodos
   subtitle: 'Un nodo sabe cómo ejecutar una capacidad; el hub solo le dice qué hacer.'
@@ -1594,7 +1607,7 @@ nodes:
     offline: "Sin conexión"
     unknown: "Desconocido (sin declaración local explícita)"
     occupied: "Ocupado (ejecución, reserva o recuperación)"
-    idle: "Libre (busy=false)"
+    idle: "Libre"
     slots: "Estado físico de ranuras"
     slot_note: "Solo busy=false en una ranura válida implica libre; slot 0 es válido. Una tarea terminal no prueba recuperación física. La ausencia de busy/instances nunca implica libre."
     effective_namespaces: "Namespaces efectivos (declarado ∩ permitido)"

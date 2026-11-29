@@ -377,13 +377,14 @@
       $("pb-conditions").replaceChildren();
       for (const condition of state.conditions) {
         const item = el("div", "pb-check"); item.dataset.condition = condition.type;
-        item.append(el("span", "badge " + (condition.status === "True" ? "badge-success" : "badge-warn"), condition.type + " · " + condition.status), el("p", "field-hint", [condition.reason, condition.message, (condition.members || []).join(", ")].filter(Boolean).join(" · ")));
+        const condHuman = [Anotify.codeLabel("cond", condition.type), Anotify.codeLabel("condStatus", condition.status)];
+        item.append(dom("span", { class: "badge " + (condition.status === "True" ? "badge-success" : "badge-warn"), text: condHuman.filter(Boolean).join(" · "), title: condition.type }), el("p", "field-hint", [Anotify.codeLabel("condReason", condition.reason), (condition.members || []).join(", ")].filter(Boolean).join(" · ")));
         $("pb-conditions").append(item);
       }
       $("pb-items").replaceChildren();
       for (const row of state.items) {
         const item = el("div", "pb-check"); item.dataset.kind = row.kind; item.dataset.state = row.state;
-        item.append(resourceLink(row.kind, row.name + (row.version ? "@" + row.version : "")), el("span", "badge " + (row.state === "ok" ? "badge-neutral" : "badge-warn"), row.state));
+        item.append(resourceLink(row.kind, row.name + (row.version ? "@" + row.version : "")), dom("span", { class: "badge " + (row.state === "ok" ? "badge-neutral" : "badge-warn"), text: Anotify.codeLabel("itemState", row.state), title: Anotify.codeTitle("itemState", row.state) }));
         if (row.targets) item.append(code(row.targets));
         $("pb-items").append(item);
       }

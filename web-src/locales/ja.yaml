@@ -335,16 +335,6 @@ message:
   back_events: 'イベント一覧に戻る'
   missing_id_hint: ディープリンクにはタスク id が必要です（例：message.html?id=tsk_xxx）。
   not_found_hint: このタスクは存在しません。削除されたか、別のネームスペースに属している可能性があります。
-  task_state:
-    pending: 待機中
-    assigned: 割り当て済み
-    acked: 受付済み
-    running: 実行中
-    succeeded: 成功
-    failed: 失敗
-    canceled: キャンセル済み
-    abandoned: 放棄
-    lease_expired: '実行権限の期限切れ'
   node:
     central: ハブが実行
   chain:
@@ -1448,20 +1438,43 @@ caps:
     cancel: 'キャンセル'
     created: 'YAML からケイパビリティを作成しました'
     empty: '先に YAML ドキュメントを貼り付けてください'
+code:
+  event_reason:
+    Ingested: 受信済み
+    Pruned: 剪枝済み
+  cond_status:
+    "True": 正常
+    "False": 未達
+    Unknown: 不明
+  cond_reason:
+    Valid: 正常
+    Invalid: 定義が不正です
+    NoMatchingNode: この能力を宣言するノードがありません
+    CommandMissing: 起動コマンドが設定されていません
+    ValueMissing: 必須の値がありません
+    ConfigPending: 設定がまだノードに届いていません
+    NodeOffline: 実行できるオンラインノードがありません
+    NamespaceUnauthorized: ノードがこのネームスペースに許可されていません
+    NotFound: 参照先の能力が存在しません
+    NotDeployed: まだどのノードにも配備されていません
+    Stale: ノード上の版が古くなっています
+  item_state:
+    ok: 正常
+    no_node: 利用可能なノードなし
+  deploy_state:
+    applied: 配備済み
+    pending: 配備中
+    failed: 配備失敗
 prune:
-  no_edge: 候補が接続されていません
   no_target: 'ソースにターゲットがない'
-  no_capability: 対象の能力が存在しません
-  param_schema: パラメータが対象の契約を満たしていません
-  param_missing: 必須パラメータがありません
-  param_type: パラメータの型が一致しません
-  no_node: 対象の能力にオンラインノードがありません
-  foreign_user: ネームスペース/ユーザーをまたいでいます
   event_schema: 'イベントのペイロードがソースの宣言した契約に適合していません'
-  target_not_declared: '対象がこの能力の next に宣言されていません'
+  param_schema: パラメータが対象の契約を満たしていません
+  param_type: パラメータの型が一致しません
+  param_missing: 必須パラメータがありません
+  capability_disabled: 対象の能力が無効になっています
+  no_match: イベント種別が対象の match.types にありません
   max_hops: hop 予算を超過（チェーンが深すぎます）
   budget: この trace のタスク数が予算を超過しました
-  no_impl: 宛先はプレースホルダー（noop）です — ハブは実行しません
 nodes:
   title: ノード
   subtitle: 'ノードは能力の実行方法を知っており、ハブは「何をするか」だけを伝えます。'
@@ -1594,7 +1607,7 @@ nodes:
     offline: "オフライン"
     unknown: "不明（本機の明示的報告なし）"
     occupied: "使用中（実行・予約・回収中）"
-    idle: "空き（busy=false）"
+    idle: "空き"
     slots: "物理スロットの状態"
     slot_note: "有効な slot の busy=false のみ空きです。slot 0 は有効です。Task の終端状態はプロセス回収の証拠ではなく、busy/instances の欠落は空きとみなしません。"
     effective_namespaces: "有効な名前空間（申告 ∩ 許可）"

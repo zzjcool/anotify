@@ -335,16 +335,6 @@ message:
   back_events: 'Back to events'
   missing_id_hint: Deep links must carry a task id, for example message.html?id=tsk_xxx.
   not_found_hint: This task does not exist — it may have been cleaned up, or it belongs to another namespace.
-  task_state:
-    pending: Queued
-    assigned: Assigned
-    acked: Accepted
-    running: Running
-    succeeded: Succeeded
-    failed: Failed
-    canceled: Canceled
-    abandoned: Abandoned
-    lease_expired: 'Execution grant expired'
   node:
     central: Executed by hub
   chain:
@@ -1448,20 +1438,43 @@ caps:
     cancel: 'Cancel'
     created: 'Capability created from YAML'
     empty: 'Paste a YAML document first'
+code:
+  event_reason:
+    Ingested: Received
+    Pruned: Pruned
+  cond_status:
+    "True": OK
+    "False": Not met
+    Unknown: Unknown
+  cond_reason:
+    Valid: OK
+    Invalid: Invalid definition
+    NoMatchingNode: No node declares this capability
+    CommandMissing: No start command configured
+    ValueMissing: A required value is missing
+    ConfigPending: Config not yet pushed to the node
+    NodeOffline: No online node can run it
+    NamespaceUnauthorized: The node is not authorized for this namespace
+    NotFound: The downstream capability does not exist
+    NotDeployed: Not deployed to any node yet
+    Stale: The version on the node is out of date
+  item_state:
+    ok: OK
+    no_node: No available node
+  deploy_state:
+    applied: Deployed
+    pending: Deploying
+    failed: Deploy failed
 prune:
-  no_edge: no candidate connected
   no_target: 'The source has no targets'
-  no_capability: target capability does not exist
-  param_schema: params do not satisfy the target contract
-  param_missing: missing required param
-  param_type: param type mismatch
-  no_node: target capability has no online node
-  foreign_user: crosses namespace/user
   event_schema: 'The event payload does not match the payload contract the source declares'
-  target_not_declared: "The target is not declared in this capability's next"
+  param_schema: params do not satisfy the target contract
+  param_type: param type mismatch
+  param_missing: missing required param
+  capability_disabled: the target capability is disabled
+  no_match: the event type is not in the target's match.types
   max_hops: hop budget exhausted (chain too deep)
-  budget: this trace hit its task budget
-  no_impl: the target is a placeholder (noop) — the hub will not run it
+  budget: this trace hits its task budget
 nodes:
   title: Nodes
   subtitle: 'A node knows how to run a capability; the hub only tells it what to do.'
@@ -1594,7 +1607,7 @@ nodes:
     offline: "Offline"
     unknown: "Unknown (no explicit local assertion)"
     occupied: "Occupied (running, reserved or reaping)"
-    idle: "Idle (busy=false)"
+    idle: "Idle"
     slots: "Physical slot facts"
     slot_note: "Only busy=false on a valid slot means idle; slot 0 is valid. A terminal Task is not evidence of physical reaping. Missing busy/instances never implies idle."
     effective_namespaces: "Effective namespaces (declared ∩ allowed)"

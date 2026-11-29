@@ -1086,7 +1086,7 @@
         const label = condTypeLabel(type) + (c ? (ok ? " ✓" : " ✗") : " ·");
         chip.setAttribute("aria-label", label);
         chip.title = c
-          ? [c.type, c.status, c.reason || "", c.message || ""].filter(Boolean).join(" · ")
+          ? [condTypeLabel(type), A.codeLabel("condReason", c.reason)].filter(Boolean).join(" · ")
           : label;
         return chip;
       }

@@ -40,12 +40,33 @@
 		return fallback !== undefined ? fallback : key;
 	}
 
-	// 剪枝原因 → 人话。原因集合以 internal/route/prune.go 为准：
-	// 契约 §6 删掉了 path，新增 max_hops / budget。
-	// 缺 key 时回落原机器串（宁可露出英文，也不要显示空白）。
+	/* 机器码 → 人话：全站唯一入口（Anotify.codeLabel）。kind 决定词条前缀，
+	 * 前缀后就是 wire 上的原始码，不另造一套前端码。查不到的码原样显示、由
+	 * codeTitle 给出悬停说明 —— 宁可露出英文，也不要显示空白。 */
+	const CODE_PREFIX = {
+		phase: "message.v4.phase.",
+		eventReason: "code.event_reason.",
+		prune: "prune.",
+		cond: "caps.cond.",
+		condStatus: "code.cond_status.",
+		condReason: "code.cond_reason.",
+		itemState: "code.item_state.",
+		deployState: "code.deploy_state.",
+	};
+	function codeLabel(kind, code) {
+		const raw = code == null ? "" : String(code);
+		const prefix = CODE_PREFIX[kind];
+		return prefix && raw ? t(prefix + raw, raw) : raw;
+	}
+	function codeTitle(kind, code) {
+		const raw = code == null ? "" : String(code);
+		const prefix = CODE_PREFIX[kind];
+		const dict = window.AnotifyI18n;
+		if (!raw || !prefix || !dict) return null;
+		return Object.hasOwn(dict, prefix + raw) ? null : "未知状态码：" + raw;
+	}
 	function pruneReason(reason) {
-		const r = String(reason || "");
-		return t("prune." + r, r);
+		return codeLabel("prune", reason);
 	}
 
 	/* ---------- 减少动效（JS 侧） ----------
@@ -5103,6 +5124,8 @@
 		focusCause,
 		toast,
 		t,
+		codeLabel,
+		codeTitle,
 		pruneReason,
 		upgradeErrorCode,
 		upgradeErrorText,

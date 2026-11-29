@@ -584,7 +584,9 @@
     for (const [i, inst] of (n.instances || []).entries()) {
       const row = make('div', 'c2-row nd-slot');
       const head = make('span', 'nd-slot-head', dev('instance').replace('{n}', String(i + 1)));
-      head.append(make('span', 'badge ' + (inst.occupancy === 'occupied' ? 'badge-accent' : 'badge-neutral'), t(inst.occupancy)));
+      const occ = make('span', 'badge ' + (inst.occupancy === 'occupied' ? 'badge-accent' : 'badge-neutral'), t(inst.occupancy));
+      occ.title = inst.occupancy || '';
+      head.append(occ);
       row.append(head);
       row.dataset.slot = String(i); row.dataset.occupancy = inst.occupancy; if (inst.id) row.dataset.instanceId = inst.id; if (inst.task) row.dataset.task = inst.task;
       $('node-slots').appendChild(row);
@@ -643,8 +645,9 @@
         /* #374：已部署能力首屏只给「能力名 + 状态 + 原因」，digest 指纹（sha256:<64>）进开发者信息 */
         const cap = x.spec?.capability?.name || x.capability || '—';
         row.classList.add('nd-dep');
-        row.append(make('span', 'nd-dep-name', cap),
-          make('span', 'badge badge-neutral', x.state || t('unknown')));
+        const depState = make('span', 'badge badge-neutral', A.codeLabel('deployState', x.state) || t('unknown'));
+        depState.title = A.codeTitle('deployState', x.state) || '';
+        row.append(make('span', 'nd-dep-name', cap), depState);
         if (x.reason) row.append(make('span', 'c2-note', x.reason));
         depDev.push([cap + ' · digest', x.digest || '']);
         $(id).appendChild(row);
@@ -663,7 +666,7 @@
     if (!TASKS.length) { host.appendChild(make('div', 'c2-note', t('none'))); return; }
     const shown = tasksAll ? TASKS : TASKS.slice(0, TASK_ROWS);
     for (const task of shown) {
-      const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + ' · ' + task.status.phase);
+      const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + ' · ' + (A.codeLabel('phase', task.status.phase) || '—'));
       link.href = 'message.html?namespace=' + encodeURIComponent(namespace) + '&id=' + encodeURIComponent(task.metadata.name);
       row.appendChild(link); host.appendChild(row);
     }
