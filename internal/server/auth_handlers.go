@@ -73,7 +73,7 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	opts, err := h.svc.BeginRegister(req.Username, req.DisplayName)
 	if err != nil {
-		writeErr(w, 400, err.Error())
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	writeJSON(w, 200, opts)
@@ -97,7 +97,7 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 			"ip", clientIP(r),
 			"error", err.Error(),
 		)
-		writeErr(w, 400, err.Error())
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -133,7 +133,7 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 		opts, err = h.svc.BeginDiscoverableLogin(req.Token)
 	}
 	if err != nil {
-		writeErr(w, 400, err.Error())
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	writeJSON(w, 200, opts)
@@ -161,7 +161,7 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 			"ip", clientIP(r),
 			"error", err.Error(),
 		)
-		writeErr(w, 401, err.Error())
+		writeErr(w, 401, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -573,7 +573,7 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 			"ip", clientIP(r),
 			"error", err.Error(),
 		)
-		writeErr(w, 401, err.Error())
+		writeErr(w, 401, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -624,7 +624,7 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 			"ip", clientIP(r),
 			"error", err.Error(),
 		)
-		writeErr(w, 400, err.Error())
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -754,7 +754,7 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 			"error", err.Error(),
 		)
 		// 账户禁用用 401；其余统一 401（不区分用户/码错误）。
-		writeErr(w, 401, err.Error())
+		writeErr(w, 401, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)

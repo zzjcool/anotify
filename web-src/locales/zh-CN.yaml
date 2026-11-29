@@ -425,6 +425,7 @@ login:
   tab:
     login: 登录
     signup: 注册
+    label: 登录或注册
   login:
     hint: 点击下方按钮，用本机的 Passkey（Face ID / 指纹 / 设备密钥）直接登录，无需输入用户名。
     button: 用 Passkey 登录
@@ -441,10 +442,13 @@ login:
     busy: 正在登录…
     hint: 密码是 Passkey 之外的第二套登录方式，可在「安全与登录」页设置或修改；尚未设置密码的账号请继续用 Passkey 登录。
     err_empty: 请填写用户名和密码。
-    err_failed: 密码登录失败：{msg}
+    err_failed: '{msg}'
     err_rate_limited: 尝试过于频繁，请稍后再试。
     success: 登录成功，正在进入工作台…
   signup:
+    title: 创建你的 <em>Anotify</em> 账号
+    subtitle: 用 Passkey 或用户名 + 密码注册，大约 30 秒
+    lede: 注册后，Agent 完成任务时你会第一时间知道
     username_label: 选择用户名
     username_placeholder: 给自己起个名字
     username_hint: 2–32 位，字母 / 数字 / _ / - / .，且不能以符号开头结尾
@@ -487,7 +491,7 @@ login:
     button: 用恢复码登录
     busy: 正在登录…
     err_empty: 请填写用户名和恢复码。
-    err_failed: 恢复码登录失败：{msg}
+    err_failed: '{msg}'
     success: 登录成功，请尽快为本机补建 Passkey…
   first_run:
     hint: "第一次使用这个实例？先注册 —— 如果这是本实例的第一个账号，它会自动成为管理员。"
@@ -522,8 +526,8 @@ login:
     uncertain_signup: 未能创建 Passkey。如果没有看到系统提示，请换一台已设置指纹、Face ID 或 Windows Hello 的设备。如果刚才取消了提示，请重试并在提示中允许创建。
     security: 浏览器阻止了 Passkey（页面不是安全来源，或域名与站点配置不一致）。请用 https 或 localhost 打开。
     need_username: 先给自己起个用户名。
-    login_failed: 登录失败：{msg}
-    signup_failed: 注册失败：{msg}
+    login_failed: '{msg}'
+    signup_failed: '{msg}'
     login_success_short: 登录成功，正在进入工作台…
     signup_success_short: 注册成功！正在进入工作台…
     need_username_short: 先给自己起个用户名。

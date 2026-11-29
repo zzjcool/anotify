@@ -425,6 +425,7 @@ login:
   tab:
     login: Entrar
     signup: Registrarse
+    label: Entrar o registrarse
   login:
     hint: Toca el botón para entrar con un Passkey (Face ID / huella / llave de dispositivo) en este equipo. No necesitas nombre de usuario.
     button: Entrar con Passkey
@@ -441,10 +442,13 @@ login:
     busy: Entrando…
     hint: La contraseña es la segunda forma de entrar, junto al Passkey; se configura en la página Seguridad y acceso. Las cuentas sin contraseña siguen usando Passkey.
     err_empty: Introduce el usuario y la contraseña.
-    err_failed: 'Error al entrar con contraseña: {msg}'
+    err_failed: '{msg}'
     err_rate_limited: Demasiados intentos. Espera un momento y vuelve a intentarlo.
     success: Sesión iniciada — entrando al espacio…
   signup:
+    title: Crea tu cuenta de <em>Anotify</em>
+    subtitle: Regístrate con Passkey o usuario + contraseña — unos 30 segundos
+    lede: Tras registrarte, sabrás al instante cuándo termina tu agent
     username_label: Elige un nombre de usuario
     username_placeholder: Ponte un nombre
     username_hint: '2–32 caracteres: letras, dígitos, _ -. (sin símbolos en los extremos)'
@@ -487,7 +491,7 @@ login:
     button: Entrar con código de recuperación
     busy: Entrando…
     err_empty: Introduce el usuario y el código de recuperación.
-    err_failed: 'Error al entrar con código: {msg}'
+    err_failed: '{msg}'
     success: Sesión iniciada — añade un Passkey en este dispositivo pronto…
   first_run:
     hint: "¿Primera vez en esta instancia? Regístrate primero: si es la primera cuenta de la instancia, pasará a ser administradora automáticamente."
@@ -522,8 +526,8 @@ login:
     uncertain_signup: No se pudo crear el Passkey. Si no viste ningún aviso, usa un dispositivo con huella, Face ID o Windows Hello. Si cerraste un aviso, reintenta y permite la creación ahí.
     security: El navegador bloqueó Passkey (la página no es un origen seguro, o el dominio no coincide con la configuración del sitio). Ábrela con https o localhost.
     need_username: Primero elige un nombre de usuario.
-    login_failed: 'Error al iniciar sesión: {msg}'
-    signup_failed: 'Error al registrarse: {msg}'
+    login_failed: '{msg}'
+    signup_failed: '{msg}'
     login_success_short: Sesión iniciada — entrando al workspace…
     signup_success_short: ¡Cuenta creada! — entrando al workspace…
     need_username_short: Por favor elige un usuario primero.

@@ -19,6 +19,8 @@ const (
 	recoveryPrefixLen    = 8                                  // 规范化明文前缀长度（定位候选）
 )
 
+var errRecoveryCodeInvalid = errors.New("auth: 恢复码无效")
+
 // IssueRecoveryCodes 为用户签发一批恢复码。
 // 返回明文 codes（仅此一次）；库内只存 argon2id 哈希。
 // 不自动作废旧码——调用方（Regenerate）应先 DeleteUnused。
@@ -78,8 +80,7 @@ func (s *Service) RegenerateRecoveryCodes(userID string) ([]string, error) {
 	return codes, nil
 }
 
-// LoginWithRecoveryCode 用 username + 恢复码登录：校验哈希 → 作废该码 → 建会话。
-// 返回会话 ID（调用方种 Cookie）。错误信息不区分「用户不存在 / 码错误」以防枚举。
+// LoginWithRecoveryCode 用 username + 恢复码登录；错误不区分「用户不存在 / 码错误」以防枚举。
 func (s *Service) LoginWithRecoveryCode(username, code, deviceName string) (sessionID string, err error) {
 	if username == "" || code == "" {
 		return "", errors.New("auth: 缺少 username 或 code")
@@ -90,16 +91,16 @@ func (s *Service) LoginWithRecoveryCode(username, code, deviceName string) (sess
 	user, err := s.db.GetUserByUsername(username)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return "", errors.New("auth: 恢复码无效")
+			return "", errRecoveryCodeInvalid
 		}
-		return "", fmt.Errorf("auth: 登录失败，请稍后重试: %w", err)
+		return "", fmt.Errorf("%w: %w", errLoginUnavailable, err)
 	}
 	if user.Disabled {
-		return "", errors.New("auth: 账户已被禁用")
+		return "", errSessionDisabled
 	}
 	norm := normalizeRecoveryCode(code)
 	if len(norm) != recoveryCodeRawLen {
-		return "", errors.New("auth: 恢复码无效")
+		return "", errRecoveryCodeInvalid
 	}
 	prefix := norm
 	if len(prefix) > recoveryPrefixLen {
@@ -126,7 +127,7 @@ func (s *Service) LoginWithRecoveryCode(username, code, deviceName string) (sess
 			"event", "auth.recovery.login_fail",
 			"username", username,
 		)
-		return "", errors.New("auth: 恢复码无效")
+		return "", errRecoveryCodeInvalid
 	}
 	// 一次性：先作废再发会话（防并发双兑）。
 	ok, err := s.db.MarkRecoveryCodeUsed(matched.ID, store.Now())
@@ -134,7 +135,7 @@ func (s *Service) LoginWithRecoveryCode(username, code, deviceName string) (sess
 		return "", err
 	}
 	if !ok {
-		return "", errors.New("auth: 恢复码无效")
+		return "", errRecoveryCodeInvalid
 	}
 	if deviceName == "" {
 		deviceName = "Recovery · Unknown"

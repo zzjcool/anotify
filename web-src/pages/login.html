@@ -612,7 +612,12 @@
 
     <div class="auth-brand-inner">
       <h2 class="auth-headline font-display">{{t "common.brand.tagline"}}</h2>
-      <p class="auth-lede">{{t "login.login.hint"}}</p>
+      <p class="auth-lede">
+        <span id="auth-lede-login">{{t "login.login.hint"}}</span>
+        <span id="auth-lede-signup" class="hidden"
+          >{{t "login.signup.lede"}}</span
+        >
+      </p>
 
       <ul class="auth-props">
         <li>
@@ -690,16 +695,38 @@
       </span>
 
       <h1 class="auth-title font-display">
-        {{t "login.welcome"}} <em>Anotify</em>
+        <span id="auth-title-login">{{t "login.welcome"}} <em>Anotify</em></span>
+        <span id="auth-title-signup" class="hidden"
+          >{{tHTML "login.signup.title"}}</span
+        >
       </h1>
-      <p class="auth-sub">{{t "login.subtitle"}}</p>
+      <p class="auth-sub">
+        <span id="auth-sub-login">{{t "login.subtitle"}}</span>
+        <span id="auth-sub-signup" class="hidden"
+          >{{t "login.signup.subtitle"}}</span
+        >
+      </p>
 
-      <!-- 登录 / 注册切换：.tabs/.tab 组件类 + 旧 .tab-btn（e2e 与页面 JS 都用它） -->
-      <div class="tabs auth-tabs">
-        <button type="button" class="tab tab-btn active" id="tab-login">
+      <!-- 登录 / 注册切换：.tabs/.tab 组件类 + 旧 .tab-btn（e2e 与页面 JS 都用它）。 -->
+      <div class="tabs auth-tabs" role="tablist" aria-label="{{t "login.tab.label"}}">
+        <button
+          type="button"
+          class="tab tab-btn active"
+          id="tab-login"
+          role="tab"
+          aria-selected="true"
+          aria-controls="login-panel"
+        >
           {{t "login.tab.login"}}
         </button>
-        <button type="button" class="tab tab-btn" id="tab-signup">
+        <button
+          type="button"
+          class="tab tab-btn"
+          id="tab-signup"
+          role="tab"
+          aria-selected="false"
+          aria-controls="signup-panel"
+        >
           {{t "login.tab.signup"}}
         </button>
       </div>
@@ -712,7 +739,7 @@
 
       <!-- 登录面板：Passkey 一键登录（主路径，无需输入用户名）
            + 可收起的「用密码登录」表单（第二套登录模型）。 -->
-      <div id="login-panel" class="auth-panel">
+      <div id="login-panel" class="auth-panel" role="tabpanel" aria-labelledby="tab-login">
         <button
           id="login-btn"
           type="button"
@@ -787,7 +814,12 @@
       </div>
 
       <!-- 注册面板 -->
-      <div id="signup-panel" class="auth-panel hidden">
+      <div
+        id="signup-panel"
+        class="auth-panel hidden"
+        role="tabpanel"
+        aria-labelledby="tab-signup"
+      >
         <div class="field">
           <label class="field-label" for="new-username"
             >{{t "login.signup.username_label"}}</label
@@ -835,8 +867,8 @@
 
         <!-- 或：用用户名 + 密码注册（第二套注册方式，不要求 WebAuthn ——
              没有 Passkey 的浏览器也能注册）。默认收起，展开前不占高度；
-             #password-signup-panel 初值带 hidden，由 JS 切显隐并同步 aria-expanded。
-             上面 #signup-btn 的 Passkey ceremony 一行都不动。 -->
+             #password-signup-panel 初值带 hidden，由 JS 切显隐并同步 aria-expanded；上面的
+             Passkey ceremony 一行都不动。 -->
         <div class="auth-or">
           <span>{{t "login.signup.password.or"}}</span>
         </div>
@@ -852,7 +884,6 @@
         <form
           id="password-signup-panel"
           class="auth-password hidden"
-          novalidate
         >
           <div class="field">
             <label class="field-label" for="signup-password"
@@ -863,8 +894,14 @@
               class="input"
               type="password"
               autocomplete="new-password"
+              minlength="8"
+              maxlength="128"
+              aria-describedby="signup-password-hint"
               placeholder="{{t "login.signup.password.password_placeholder"}}"
             />
+            <p id="signup-password-hint" class="field-hint">
+              {{t "login.signup.password.hint"}}
+            </p>
           </div>
           <div class="field">
             <label class="field-label" for="signup-password-confirm"
@@ -885,7 +922,6 @@
           >
             {{t "login.signup.password.button"}}
           </button>
-          <p class="field-hint">{{t "login.signup.password.hint"}}</p>
         </form>
 
         <div class="auth-note">
@@ -920,7 +956,7 @@
       </div>
 
       <!-- 恢复码登录（#29 · 接 #24 后端） -->
-      <div class="auth-recovery">
+      <div class="auth-recovery" id="recovery-block">
         <button
           type="button"
           id="recovery-toggle"
@@ -1024,17 +1060,30 @@
         "use strict";
         const { b64urlToBuf, bufToB64url, t } = window.Anotify;
 
-        /* ---------- Tab 切换 ---------- */
+        /* ---------- Tab 切换：注册 tab 上「欢迎回到」与「用恢复码登录」都是噪音（#592）---------- */
         const tabLogin = document.getElementById("tab-login");
         const tabSignup = document.getElementById("tab-signup");
         const loginPanel = document.getElementById("login-panel");
         const signupPanel = document.getElementById("signup-panel");
+        const TAB_PARTS = {
+          login: ["auth-title-login", "auth-sub-login", "auth-lede-login", "recovery-block"],
+          signup: ["auth-title-signup", "auth-sub-signup", "auth-lede-signup"],
+        };
         function switchTab(tab) {
           const isLogin = tab === "login";
           tabLogin.classList.toggle("active", isLogin);
           tabSignup.classList.toggle("active", !isLogin);
+          tabLogin.setAttribute("aria-selected", isLogin ? "true" : "false");
+          tabSignup.setAttribute("aria-selected", isLogin ? "false" : "true");
           loginPanel.classList.toggle("hidden", !isLogin);
           signupPanel.classList.toggle("hidden", isLogin);
+          for (const key of ["login", "signup"]) {
+            const hide = key !== tab;
+            for (const id of TAB_PARTS[key]) {
+              const el = document.getElementById(id);
+              if (el) el.classList.toggle("hidden", hide);
+            }
+          }
           // 用户一旦手动选过 tab，首跑提示就不再需要（否则它会在切回登录后仍挂着）。
           const firstRunHint = document.getElementById("first-run-hint");
           if (firstRunHint) firstRunHint.classList.add("hidden");

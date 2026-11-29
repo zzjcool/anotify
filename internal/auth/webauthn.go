@@ -174,7 +174,7 @@ func credentialFromStore(p *store.Passkey) (webauthn.Credential, error) {
 // 若用户名已存在则报错（注册新用户）。
 func (s *Service) BeginRegister(username, displayName string) (*protocol.CredentialCreation, error) {
 	if _, err := s.db.GetUserByUsername(username); err == nil {
-		return nil, errors.New("auth: 用户名已存在")
+		return nil, errUsernameTaken
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}

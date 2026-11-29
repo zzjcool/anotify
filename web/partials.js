@@ -852,6 +852,10 @@
 		};
 		let list = [];
 		try {
+			if ((await bootMe()).status === 401) {
+				giveUp();
+				return;
+			}
 			const r = await fetch("/v1/namespaces", { credentials: "include" });
 			if (!r.ok) {
 				giveUp();
@@ -2256,7 +2260,9 @@
 	}
 
 	/** `ready()`：页面在拼 ns 路径、渲染 ns 相关数据前先 `await ready()`。 */
-	function ready() {
+	async function ready() {
+		const gate = await bootMe();
+		if (gate.status === 401) return scope;
 		return ensureScope();
 	}
 
@@ -2456,13 +2462,43 @@
 		location.href = loginHref();
 	}
 
-	// 一次 401 只跳一次登录页：页面上多个并发请求（me / namespaces / 列表）会各自
-	// 拿到 401，重复写 location.href 会让浏览器反复取消/重启同一个导航（表现为
-	// net::ERR_ABORTED，登录页反而可能没加载完）。首个 401 负责跳转，其余只抛错。
+	// 一次 401 只跳一次登录页：并发请求各自拿到 401，重复写 location.href 会让浏览器
+	// 反复取消/重启同一个导航（net::ERR_ABORTED）。首个 401 负责跳转，其余只抛错。
 	let loginRedirecting = false;
+
+	// 会话门闩（#592）：先取一次 me，401 立即跳登录页，不让页面白打四条 401。
+	function bootMe() {
+		if (!isAuthedPage) return Promise.resolve({ status: 0, me: null });
+		if (meGate) return meGate;
+		meGate = fetch("/v1/auth/me", { credentials: "include" })
+			.then(async (res) => {
+				if (res.status === 401) {
+					if (!loginRedirecting) {
+						loginRedirecting = true;
+						redirectToLogin();
+					}
+					return { status: 401, me: null };
+				}
+				if (!res.ok) return { status: res.status, me: null };
+				return { status: res.status, me: await res.json().catch(() => null) };
+			})
+			.catch(() => {
+				meGate = null;
+				return { status: 0, me: null };
+			});
+		return meGate;
+	}
+
+	let meGate = null;
 
 	async function api(path, opts) {
 		const o = opts || {};
+		const gate = await bootMe();
+		if (gate.status === 401) {
+			const unauthorized = new Error("HTTP 401");
+			unauthorized.status = 401;
+			throw unauthorized;
+		}
 		// scope 引导顺手做一次（cluster 路径、保留域页面也受益；ensureScope 内部
 		// 已 catch，不会 reject）。但它**改不了已经求值过的 path** —— ns 私有资源
 		// 必须走 `nsApi`/`nsList`，先引导再拼路径。
@@ -2517,6 +2553,10 @@
 	/* ---------- 当前用户 / 登出 ---------- */
 	// loadMe 获取当前登录用户（/v1/auth/me）；未登录返回 null（api 会在 401 跳登录）。
 	async function loadMe() {
+		if (isAuthedPage) {
+			const gate = await bootMe();
+			return gate.me;
+		}
 		try {
 			return await api("/v1/auth/me");
 		} catch {
