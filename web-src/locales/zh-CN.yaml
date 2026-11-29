@@ -548,7 +548,7 @@ keys:
     name_placeholder: 例如：本地开发 / CI 流水线 / 生产 Agent
     scope_label: 权限范围（可多选，最小化原则）
     scope_send_label: 上报
-    scope_send_desc: Agent / CI 用来 POST 通知。前缀 ant_live_
+    scope_send_desc: Agent / CI 用来 POST 通知。前缀 ant_send_
     scope_hint: 权限最小化：上报与接收分开，泄露一个 Key 不会波及另一头。
     cancel: 取消
     generate: 生成 Key
@@ -779,7 +779,7 @@ docs:
     intro: Anotify 的核心场景：<b class="doc-em">Agent 完成任务后，把通知自动送到你的所有设备</b>。接入只需两步——创建一个上报 Key，然后在任务结束时发一个 POST 请求。
     step1:
       title: 创建上报 Key
-      desc: 到 <a href="keys.html" class="doc-link">API Keys</a> 页新建一个 <code class="doc-code">notify:send</code> 权限的 Key（前缀 <code class="doc-code">ant_live_</code>），立即保存。
+      desc: 到 <a href="keys.html" class="doc-link">API Keys</a> 页新建一个 <code class="doc-code">notify:send</code> 权限的 Key（前缀 <code class="doc-code">ant_send_</code>），立即保存。
     step2:
       title: 任务结束时上报
       desc: 在 Agent 结束事件（如 pi 的 <code class="doc-code">agent_settled</code>）或脚本末尾，携带 Key 发 <code class="doc-code">POST /v1/namespaces/{namespace}/events</code>（namespace 换成你的命名空间）。
@@ -2678,12 +2678,12 @@ release:
   restore: 按快照重装
   restore_confirm_title: 按快照重装这个实例
   restore_confirm_body: "将按快照重建这些能力：{caps}。涉及的源 {sources} 个。"
-  restore_confirm_note: "源不会被重建：缺任何一个源，重装都会被拒绝（409）。"
+  restore_confirm_note: "源也会重建：按快照里的包版本和这次安装的值重新渲染，重建不出来时才会被拒绝（409）。"
   restore_confirm_ok: 按快照重装
   restore_list_sep: 、
   restore_more: "…等 {n} 个"
   restore_no_snapshot: 这次安装没有留下快照，无法按快照重装。
   restore_already_installed: 这个实例还在生效中，不需要重装。
   restore_pinned_gone: 快照里的能力版本已被删除，无法重装。
-  restore_pin_missing_source: 快照里的源在这个命名空间里不存在，请先建好源再重装。
+  restore_pin_missing_source: 这个源无法按快照里的包版本重建，请先建好这个源再重装。
   restore_conflict: 同名同版本的能力已存在，内容却与快照不同，无法重装。
