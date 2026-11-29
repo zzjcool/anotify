@@ -131,6 +131,9 @@ const (
 	ReasonTokenInvalid      = "token_invalid"
 	ReasonTaskNotRunning    = "task_not_running"
 	ReasonEmitIDConflict    = "emit_id_conflict"
+	// ReasonParamsTooLarge 是 emit 的 data 超过中枢 params 硬上限（413）：确定性拒绝、零写入；
+	// 并进 emit_unreachable 会把「永远失败」报成「可能已派发」（#571）。
+	ReasonParamsTooLarge = "params_too_large"
 	// 结果未知（可能已派发）：只用于本地 emit 网关的 CLI 退出码 5，不是任务失败码。
 	ReasonEmitUnreachable = "emit_unreachable"
 
@@ -143,9 +146,6 @@ const (
 	ReasonMaxAttemptsExceeded = "max_attempts_exceeded"
 	ReasonNoProgress          = "no_progress" // 日志与导出目录连续无新字节的提前终态（#700）。
 	// ReasonTimeout 是 lifecycle.timeoutSec 到点（capability.md §2.3：failed，不自动重跑）。
-	//
-	// 注意：capability.md §6.2 的表里没有单列这个码（只说「到点 → failed」），
-	// 任务卡要求把它作为可判别原因保留，故在此显式定义（见 DONE 报告的契约说明）。
 	ReasonTimeout            = "timeout"
 	ReasonScriptFailed       = "script_failed"
 	ReasonFilesEscape        = "files_escape"
@@ -166,6 +166,10 @@ const (
 	// ReasonSlotUnavailable 是 accept 前的容量拒绝（A3）：本机没有真实空槽 /
 	// 预算吃满 / 已有占用。不计 attempt、不授 lease，中枢回 pending(waiting_for_slot)。
 	ReasonSlotUnavailable = "slot_unavailable"
+	// ReasonDispatchUnreachable 是「连派 N 次都只回一条过期/不匹配的拒绝」的终态原因（#739）：
+	// 派发不出去，任务不再重排（failed，attempt 仍为 0）。它不是执行失败（没有进程跑过，
+	// 也没有 infra 事实），所以不归 abandoned。
+	ReasonDispatchUnreachable = "dispatch_unreachable"
 
 	// 派发期观察原因（剪枝，不是任务失败）。
 	ReasonDownstreamMissing = "downstream_missing"
@@ -273,6 +277,7 @@ var taskFailureReasons = []string{
 	ReasonAbandonedByUser,
 	ReasonStaleConfig,
 	ReasonSlotUnavailable,
+	ReasonDispatchUnreachable,
 }
 
 func IsTaskFailureReason(reason string) bool {
