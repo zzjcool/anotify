@@ -2406,6 +2406,7 @@ uxaudit:
       no_param: 'El enlace no trae nombre de nodo (falta ?id=). Abre el detalle desde la lista de nodos.'
       no_param_title: 'No se indicó ningún nodo'
       none: 'Ninguno'
+      wildcard_warn: 'Autorizado para todos los espacios de nombres (*): las tareas y registros de cualquier espacio de nombres pueden llegar a esta máquina.'
     sources:
       dedup_summary: 'Deduplicación de entregas y su ventana'
       group_basic: 'Básico'

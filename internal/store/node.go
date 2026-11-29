@@ -18,7 +18,7 @@ import (
 )
 
 // 节点领域（v4，anode.md §0/§2/§3.3/§6，api-conventions §7.4）。节点是**集群级**对象：不绑命名空间。一台机器能服务哪些 ns 由两份列表的交集回答：
-//	node_configs.namespaces      管理员授权（缺省 ["*"]）
+//	node_configs.namespaces      管理员授权（缺省 [] = 不授权）
 //	nodes.declared_namespaces    本机申报（hello 上报，缺省 ["default"]）
 // 生效 = 申报 ∩ 授权（权限只能收紧，不做「本地优先」）。节点的身份令牌不绑 ns。执行资格由 hello 上报的事实（facts / declared_capabilities / appliedRevision）
 // 与中枢配置（node_configs.revision）+ 部署事实共同决定：见 EligibleNodes。
@@ -1328,7 +1328,7 @@ func (d *DB) DeployCandidateNodes(ctx context.Context, namespaceID string) ([]*N
 	}
 	rows.Close()
 
-	// 授权列表在 node_configs.namespaces（缺配置行 = 缺省 ["*"]，与授权判定同一默认）。
+	// 授权列表在 node_configs.namespaces（缺配置行 = 缺省 []，与授权判定同一默认）。
 	authored := map[string][]string{}
 	crows, err := d.queryContext(ctx, `SELECT node_id, namespaces FROM node_configs`)
 	if err != nil {
@@ -1361,7 +1361,7 @@ func (d *DB) DeployCandidateNodes(ctx context.Context, namespaceID string) ([]*N
 		}
 		authorized, ok := authored[n.ID]
 		if !ok {
-			authorized = []string{NamespaceWildcard}
+			authorized = []string{}
 		}
 		if !namespacesAllow(intersectNamespaces(authorized, n.DeclaredNamespaces), namespaceName) {
 			continue
@@ -1507,7 +1507,7 @@ func (d *DB) nodeEligibility(ctx context.Context, namespaceID, namespaceName str
 		cfg, hasCfg := configs[n.ID]
 		if !hasCfg {
 			cfg = nodeConfigSnapshot{
-				namespaces: []string{NamespaceWildcard},
+				namespaces: []string{},
 				vars:       map[string]string{},
 				localVars:  map[string]string{},
 			}

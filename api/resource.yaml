@@ -4357,7 +4357,7 @@ components:
       properties:
         namespaces:
           type: array
-          description: "授权列表（与本机申报取交集，只能收紧）"
+          description: "授权列表（缺省 [] = 不授权任何命名空间；与本机申报取交集，只能收紧；显式 [\"*\"] = 全部）"
           items: {type: string}
         vars:
           type: object

@@ -27,6 +27,7 @@ func (e *env) addNode(t *testing.T, name string) (*store.Node, string) {
 	if err != nil {
 		t.Fatalf("回读节点 %s: %v", name, err)
 	}
+	authorizeTestNode(t, e.db, stored.ID, "default")
 	return stored, token
 }
 

@@ -2410,6 +2410,7 @@ uxaudit:
       no_param: '链接里没有节点名（缺 ?id=）。请从节点列表打开详情。'
       no_param_title: '没有指定节点'
       none: '无'
+      wildcard_warn: '已授权全部命名空间（*）：任何命名空间的任务与日志都可能落到这个节点上。'
     sources:
       dedup_summary: '投递去重与窗口'
       group_basic: '基本'
