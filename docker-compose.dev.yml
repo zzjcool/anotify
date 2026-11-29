@@ -25,8 +25,7 @@ services:
     # 不指定 target = Dockerfile 最后一个阶段（生产 runtime，只带 server 二进制）
     build:
       context: .
-      # 构建来源写进镜像 label：运行中的容器必须能被反查「是哪份代码构建的」，
-      # 否则「部署成功」只是动作回执（2026-11-29：节点二进制落后 35 个提交却查不出来）。
+      # 构建来源 label：容器要能被反查「哪份代码构建的」，否则部署成功只是动作回执（#789）。
       labels:
         org.opencontainers.image.revision: ${ANOTIFY_GIT_SHA:-unknown}
         org.opencontainers.image.version: ${ANOTIFY_VERSION:-dev}
@@ -38,8 +37,7 @@ services:
         BUILT_AT: ${ANOTIFY_BUILT_AT:-}
     container_name: anotify-dev
     restart: unless-stopped
-    # 默认只绑回环：隧道在同一个 docker 网络里走 anotify:8080，不需要对外开端口。
-    # 想让局域网直连就设 ANOTIFY_DEV_BIND=0.0.0.0。
+    # 只绑回环：隧道走 docker 网络（anotify:8080），不需要对外开端口。
     ports:
       - "${ANOTIFY_DEV_BIND:-127.0.0.1}:${ANOTIFY_DEV_PORT:-8080}:8080"
     env_file:
