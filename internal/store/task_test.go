@@ -1042,7 +1042,7 @@ func TestTaskBudgetPinnedAtCreation(t *testing.T) {
 }
 
 // TestUnpinnedMaxAttemptsConvergesOnFirstGrant 守 #800：行上预算 <=0 时 grant 不能只把兜底值
-// 留在局部变量——那样同一行「grant 放行 1/3、租约丢失回收按 attempt>=0 判死」。
+// 留在局部变量——那样 grant 会放行 attempt 1，租约丢失回收却因 `1 < 0` 不成立直接判死。
 func TestUnpinnedMaxAttemptsConvergesOnFirstGrant(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()

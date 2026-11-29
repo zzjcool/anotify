@@ -371,7 +371,7 @@ func TestMigrationPlaybookReleaseBackfill(t *testing.T) {
 
 // TestMigrationTaskBudgetBackfill 是块 19 的存量回填验收（#800）。
 //
-// 旧版本建行只写默认 3/0，新代码改为建行即钉住 spec：不回来，升级瞬间那些还没被 propose 过的
+// 旧版本建行只写默认 3/0，新代码改为建行即钉住 spec：不回填的话，升级瞬间那些还没被 propose 过的
 // pending 行会按 3 次预算跑（spec 的 maxAttempts:1 正是「绝不重跑」的表达）；而 attempt>0 的行
 // 预算已在 grant 时钉住，回填它们等于追溯改写正在执行的任务。
 //
