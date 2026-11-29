@@ -191,8 +191,8 @@ func (a *Attempt) run() {
 	a.waitResultAck()
 }
 
-// waitResultAck holds the same slot and authorization through authoritative
-// result.ack (accepted or rejected). Cancel/deadline fences the pending fact.
+// waitResultAck holds the slot through result.ack, bounded by ResultAckWait so a
+// result the hub silently drops cannot pin it; with the lease gone the fact is fenced.
 func (a *Attempt) waitResultAck() {
 	a.r.mu.Lock()
 	p := a.r.pending[resultKey(a.taskID, a.attempt)]
@@ -201,6 +201,8 @@ func (a *Attempt) waitResultAck() {
 	if !waiting {
 		return
 	}
+	timer := a.r.clk.NewTimer(a.r.opts.ResultAckWait)
+	defer timer.Stop()
 	select {
 	case <-a.resultAck:
 	case <-a.uploadCtx.Done():
@@ -209,14 +211,27 @@ func (a *Attempt) waitResultAck() {
 			return
 		default:
 		}
-		a.r.mu.Lock()
-		key := resultKey(a.taskID, a.attempt)
-		if p := a.r.pending[key]; p != nil && p.att == a && p.frame.LeaseID == a.leaseID {
-			delete(a.r.pending, key)
+		a.fencePendingResult()
+	case <-timer.C():
+		if a.authorized() {
+			a.r.detachPendingResult(a.taskID, a.attempt, a.leaseID)
+			return
 		}
-		a.r.mu.Unlock()
-		a.r.sendCancelAck(&protocol.CancelAckFrame{Type: protocol.FrameCancelAck, TaskID: a.taskID, Attempt: a.attempt, LeaseID: a.leaseID, Slot: intPtr(a.slot), ProcessGroupReaped: a.groupReapedNow()})
+		a.fencePendingResult()
 	}
+}
+
+func (a *Attempt) fencePendingResult() {
+	a.r.mu.Lock()
+	key := resultKey(a.taskID, a.attempt)
+	if p := a.r.pending[key]; p != nil && p.att == a && p.frame.LeaseID == a.leaseID {
+		delete(a.r.pending, key)
+	}
+	a.r.mu.Unlock()
+	if err := a.r.opts.Results.DiscardResultOwed(a.taskID, a.attempt); err != nil {
+		a.r.logf("runner: task=%s attempt=%d 撤销 result 欠账失败：%v", a.taskID, a.attempt, err)
+	}
+	a.r.sendCancelAck(&protocol.CancelAckFrame{Type: protocol.FrameCancelAck, TaskID: a.taskID, Attempt: a.attempt, LeaseID: a.leaseID, Slot: intPtr(a.slot), ProcessGroupReaped: a.groupReapedNow()})
 }
 
 // prepare 做 grant 之后、启动之前的全部校验（错误都已计 attempt）。
@@ -836,7 +851,7 @@ func (a *Attempt) finalizeResult() {
 	if terminating && isCancelReason(termReason) {
 		// 取消走 cancel.ack，不再发 task.result（中枢已按取消推进）。
 		a.setPhase(protocol.TaskPhaseCancelled, termReason, "")
-		a.finishRecord(protocol.TaskPhaseCancelled)
+		a.finishRecord(protocol.TaskPhaseCancelled, nil)
 		return
 	}
 
@@ -899,8 +914,6 @@ func (a *Attempt) finalizeResult() {
 	}
 
 	a.setPhase(phase, reasonCode, message)
-	a.finishRecord(phase)
-	frame := a.resultFrame(phase, reasonCode, message, startedAt, finishedAt, exitCode)
 	// Cancellation/deadline can arrive during export or a blocked upload. Do not
 	// publish a result assembled under the old snapshot of leaseOK/terminating.
 	if !a.authorized() {
@@ -915,13 +928,15 @@ func (a *Attempt) finalizeResult() {
 			reason = protocol.ReasonLeaseExpired
 		}
 		a.setPhase(phase, reason, "产物/结果阶段授权已停止")
-		a.finishRecord(phase)
+		a.finishRecord(phase, nil)
 		a.r.sendCancelAck(&protocol.CancelAckFrame{
 			Type: protocol.FrameCancelAck, TaskID: a.taskID, Attempt: a.attempt,
 			LeaseID: a.leaseID, Slot: intPtr(a.slot), ProcessGroupReaped: a.groupReapedNow(),
 		})
 		return
 	}
+	frame := a.resultFrame(phase, reasonCode, message, startedAt, finishedAt, exitCode)
+	a.finishRecord(phase, frame)
 	if frame != nil {
 		a.r.sendResult(frame)
 	}
@@ -965,8 +980,8 @@ func (a *Attempt) setPhase(phase protocol.TaskPhase, reason, message string) {
 	a.mu.Unlock()
 }
 
-// finishRecord 把终态与（本机）托管清单写进 meta（重启后 GC 的唯一依据）。
-func (a *Attempt) finishRecord(phase protocol.TaskPhase) {
+// finishRecord 写入终态、托管清单与待确认的 task.result（同一次写，重启后能原样补发）。
+func (a *Attempt) finishRecord(phase protocol.TaskPhase, frame *protocol.TaskResultFrame) {
 	if a.record == nil {
 		return
 	}
@@ -974,7 +989,7 @@ func (a *Attempt) finishRecord(phase protocol.TaskPhase) {
 	finishedAt := a.finishedAt
 	a.mu.Unlock()
 	a.record.SetReaped(a.groupReapedNow())
-	if err := a.record.Finish(string(phase), a.manifest, finishedAt); err != nil {
+	if err := a.record.FinishResult(string(phase), a.manifest, finishedAt, frame); err != nil {
 		a.r.logf("runner: 写 attempt meta 失败：%v", err)
 	}
 }

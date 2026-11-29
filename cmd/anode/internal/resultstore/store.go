@@ -70,6 +70,10 @@ type Manifest struct {
 }
 
 // Record 是 attempt 元数据（重启后 GC / ops 读取的唯一事实源）。
+//
+// ResultFrame/ResultAckOwed/ResultAckSent 与 AckOwed/AckSent 同形：前一组是已算出的
+// task.result 事实与它是否已被 result.ack 确认，后一组是 cancel.ack。两组都只许经
+// Store.Mark* 写——Attempt.writeMeta 是整体覆盖，先改内存字段再 Finish 会把标记冲掉。
 type Record struct {
 	TaskID     string `json:"taskId"`
 	Node       string `json:"node"`
@@ -94,6 +98,10 @@ type Record struct {
 	// AckOwed/AckSent = 欠一条 reaped 回执 / 它是否已送达（cancel 路径才欠）；只许经 Store.MarkAckOwed/MarkAckSent 写：Attempt.writeMeta 整体覆盖会把它冲掉。
 	AckOwed bool `json:"ackOwed,omitempty"`
 	AckSent bool `json:"ackSent,omitempty"`
+
+	ResultFrame   *protocol.TaskResultFrame `json:"resultFrame,omitempty"`
+	ResultAckOwed bool                      `json:"resultAckOwed,omitempty"`
+	ResultAckSent bool                      `json:"resultAckSent,omitempty"`
 
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt time.Time  `json:"finishedAt,omitempty"`
@@ -259,12 +267,23 @@ func (a *Attempt) OpenLogFile(name string) (*os.File, error) {
 
 // Finish 写入终态与（可选的）托管 manifest。
 func (a *Attempt) Finish(phase string, manifest []Manifest, finishedAt time.Time) error {
+	return a.FinishResult(phase, manifest, finishedAt, nil)
+}
+
+// FinishResult 写入终态、托管 manifest 与还没拿到 result.ack 的 task.result 事实。
+//
+// 三件事必须在同一次写里落盘：分两步写会在中间窗口丢掉唯一一份已完成结果，重启后
+// 中枢只能等租约过期按 maxAttempts 重跑（重副作用 + 算力浪费）。frame 非空即记一条欠账，
+// 重启由 Store.PendingResultAckRecords 取回原文补发——中枢对同事实重放是幂等的。
+func (a *Attempt) FinishResult(phase string, manifest []Manifest, finishedAt time.Time, frame *protocol.TaskResultFrame) error {
 	a.record.Phase = phase
 	a.record.FinishedAt = finishedAt
 	if manifest == nil {
 		manifest = []Manifest{}
 	}
 	a.record.Manifest = manifest
+	a.record.ResultFrame = frame
+	a.record.ResultAckOwed = frame != nil
 	return a.writeMeta()
 }
 
@@ -338,6 +357,10 @@ func needsAckDelivery(rec Record) bool {
 	return rec.AckOwed && rec.Reaped && !rec.AckSent && rec.Slot != nil
 }
 
+func needsResultDelivery(rec Record) bool {
+	return rec.ResultAckOwed && !rec.ResultAckSent && rec.ResultFrame != nil
+}
+
 // RunningRecords returns records whose task phase is running.
 func (s *Store) RunningRecords() ([]Record, error) {
 	return s.scanRecords(func(rec Record) bool { return rec.Phase == "running" })
@@ -352,6 +375,11 @@ func (s *Store) UnreapedRecords() ([]Record, error) {
 // PendingAckRecords 返回欠一条 reaped 回执、还没送达、且带 slot 的记录（重启后按盘上事实补发；老 meta 无 AckOwed = 不欠）。
 func (s *Store) PendingAckRecords() ([]Record, error) {
 	return s.scanRecords(needsAckDelivery)
+}
+
+// PendingResultAckRecords 返回已算出、还没被 result.ack 确认、且带完整 frame 的记录（老 meta 无标记 = 不欠）。
+func (s *Store) PendingResultAckRecords() ([]Record, error) {
+	return s.scanRecords(needsResultDelivery)
 }
 
 func (s *Store) scanRecords(include func(Record) bool) ([]Record, error) {
@@ -409,6 +437,29 @@ func (s *Store) MarkAckOwed(taskID string, attempt int, owed bool) error {
 
 func (s *Store) MarkAckSent(taskID string, attempt int, sent bool) error {
 	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.AckSent = sent })
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// DiscardResultOwed 撤掉一条再也不会被接受的 task.result 欠账（取消 / 失租约之后中枢不再收它），
+// 连同 frame 一起清掉：留下它会让重启后的补发与中枢的裁定对撞。
+func (s *Store) DiscardResultOwed(taskID string, attempt int) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) {
+		rec.ResultAckOwed = false
+		rec.ResultAckSent = false
+		rec.ResultFrame = nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// MarkResultAckSent 持久记录「这条 task.result 已被 result.ack 确认」（accepted 真假都算确认）。
+func (s *Store) MarkResultAckSent(taskID string, attempt int, sent bool) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.ResultAckSent = sent })
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -731,7 +782,7 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 			if active[rec.TaskID] {
 				continue
 			}
-			if needsAckDelivery(rec) {
+			if needsAckDelivery(rec) || needsResultDelivery(rec) {
 				continue
 			}
 			if rec.TTL <= 0 {
