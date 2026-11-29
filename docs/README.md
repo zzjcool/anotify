@@ -1,6 +1,7 @@
 # docs · 文档入口
 
 > 一句话：**行为的唯一权威是代码、测试与 `docs/contracts/`。**
+> **我是用户，只想把中枢跑起来？** → [`../README.md`](../README.md) 的「3 分钟跑起来」：一条 `docker run`，不用 clone、不用 Go。
 > 文档只解释「为什么」和「怎么用」，本身不是行为的判据。
 
 ## 1. 权威顺序
@@ -40,7 +41,7 @@ git show <sha>:<path>                                          # 具体某一份
 
 | 文档 | 读者 | 用途 |
 | --- | --- | --- |
-| [`../README.md`](../README.md) | 使用者 | 产品定位、快速开始 |
+| [`../README.md`](../README.md) | 使用者 | 产品定位、3 分钟跑起来（`docker run` 一条命令） |
 | [`agent-install.md`](agent-install.md) · [`anode-install.md`](anode-install.md) | 运维 | 节点/agent 的安装、自升级、退出码与排查 |
 | [`dev-docker.md`](dev-docker.md) | 开发者 | 用容器起一套本地服务 |
 | [`lint-guards.md`](lint-guards.md) | 贡献者 | 静态检查总账：哪条纪律由哪个检查负责 |
@@ -57,8 +58,7 @@ git show <sha>:<path>                                          # 具体某一份
 2. **再同步契约**：把行为写进 `docs/contracts/` 的对应条目（不变量、wire 字段、决策号）。
    `@decision` 锚点解析到决策索引：`internal/decisions/decisions.go` 与 `docs/contracts/`
    （探测顺序见 `scripts/check-annotations.mjs`）。
-3. **不要写「愿景文档」**：没有执行者的计划不入库。要做的事进 issue/PR；已经定的事进契约并挂锚点。
-   落笔前问一句：**这段话有没有执行者？** 没有就不要写。
+3. **不要写「愿景文档」**：没有执行者的计划不入库。要做的事进 issue/PR；已经定的事进契约并挂锚点 —— 落笔前先问「这段话有没有执行者？」，没有就不要写。
 4. **文档里的路径 / 命令 / 端点都必须是可解析的外键**：`make ci` 会跑
    `check-annotations`（引用与锚点）、`check-doc-endpoints`（端点）、`check-doc-links`
    （协调者工作区引用），写错的路径当场红。
