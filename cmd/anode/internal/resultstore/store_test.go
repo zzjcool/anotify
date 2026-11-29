@@ -518,7 +518,14 @@ func TestResultFrameRoundTripIsByteExact(t *testing.T) {
 		t.Fatalf("补发计数要往返：%v %+v", err, all)
 	}
 
-	if err := s.DiscardResultOwed("t1", 1); err != nil {
+	if err := s.DiscardResultOwed("t1", 1, "lease-other"); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := s.PendingResultAckRecords(); err != nil || len(pending) != 1 {
+		t.Fatalf("别的租约不能撤掉这条事实（判据只能一套）：%v %d", err, len(pending))
+	}
+
+	if err := s.DiscardResultOwed("t1", 1, "lease-t1"); err != nil {
 		t.Fatal(err)
 	}
 	if pending, err := s.PendingResultAckRecords(); err != nil || len(pending) != 0 {
@@ -532,7 +539,7 @@ func TestResultFrameRoundTripIsByteExact(t *testing.T) {
 	if err := s.MarkResultAckSent("missing", 1, true); err != nil {
 		t.Fatalf("缺记录不是错误：%v", err)
 	}
-	if err := s.DiscardResultOwed("missing", 1); err != nil {
+	if err := s.DiscardResultOwed("missing", 1, ""); err != nil {
 		t.Fatalf("缺记录不是错误：%v", err)
 	}
 	if err := s.MarkResultReplay("missing", 1, 3); err != nil {
@@ -555,7 +562,7 @@ func TestPendingResultRecordsRequireOwedFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	finishedResultRecord(t, s, "discarded", 0, 60, now, resultFrame(t, "discarded", now, nil))
-	if err := s.DiscardResultOwed("discarded", 1); err != nil {
+	if err := s.DiscardResultOwed("discarded", 1, "lease-discarded"); err != nil {
 		t.Fatal(err)
 	}
 	if err := beginAttempt(t, s, "no-frame", 1, 60).Finish("succeeded", nil, now); err != nil {
@@ -579,16 +586,18 @@ func TestPendingResultRecordsRequireOwedFrame(t *testing.T) {
 	}
 }
 
-func TestCollectKeepsUnackedResultUntilAcked(t *testing.T) {
+// 未确认的结果在送达期限内有 GC 保护；过了期限由 GC 撤销欠账，改由 resultTtlSec 决定去留。
+func TestCollectKeepsUnackedResultUntilAckedOrDeadline(t *testing.T) {
 	s := newStore(t)
 	now := time.Now().UTC()
-	at := now.Add(-48 * time.Hour)
-	owed := finishedResultRecord(t, s, "owed-result", 0, 60, at, resultFrame(t, "owed-result", at, nil))
+	fresh := finishedResultRecord(t, s, "fresh-owed", 0, 60, now.Add(-2*time.Minute), resultFrame(t, "fresh-owed", now.Add(-2*time.Minute), nil))
+	expired := finishedResultRecord(t, s, "expired-owed", 0, 60, now.Add(-48*time.Hour), resultFrame(t, "expired-owed", now.Add(-48*time.Hour), nil))
+	longTTL := finishedResultRecord(t, s, "long-ttl", 0, 604800, now.Add(-48*time.Hour), resultFrame(t, "long-ttl", now.Add(-48*time.Hour), nil))
 	plain := beginAttempt(t, s, "plain", 1, 60)
 	if err := plain.MarkReaped(true); err != nil {
 		t.Fatal(err)
 	}
-	if err := plain.Finish("succeeded", nil, at); err != nil {
+	if err := plain.Finish("succeeded", nil, now.Add(-48*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -596,21 +605,51 @@ func TestCollectKeepsUnackedResultUntilAcked(t *testing.T) {
 	for _, err := range errs {
 		t.Fatalf("Collect: %v", err)
 	}
-	if len(removed) != 1 || removed[0] != plain.Dir() {
-		t.Fatalf("只回收没有欠账的那条：%+v", removed)
+	sort.Strings(removed)
+	want := []string{expired.Dir(), plain.Dir()}
+	sort.Strings(want)
+	if len(removed) != 2 || removed[0] != want[0] || removed[1] != want[1] {
+		t.Fatalf("期限内保护欠账，过期后交回 TTL：%+v", removed)
 	}
-	if _, err := os.Stat(owed.Dir()); err != nil {
-		t.Fatalf("未确认的结果目录必须还在：%v", err)
+	if _, err := os.Stat(fresh.Dir()); err != nil {
+		t.Fatalf("期限内未确认的结果目录必须还在：%v", err)
+	}
+	if _, err := os.Stat(longTTL.Dir()); err != nil {
+		t.Fatalf("TTL 未到时档案不该删：%v", err)
+	}
+	if meta, err := readMeta(longTTL.Dir()); err != nil || meta.ResultFrame != nil || meta.ResultAckOwed {
+		t.Fatalf("过期的欠账要撤掉（frame/欠账都清）：%v %+v", err, meta)
+	}
+	if pending, err := s.PendingResultAckRecords(); err != nil || len(pending) != 1 || pending[0].TaskID != "fresh-owed" {
+		t.Fatalf("只剩期限内那一条还欠：%v %+v", err, pending)
 	}
 
-	if err := s.MarkResultAckSent("owed-result", 1, true); err != nil {
+	if err := s.MarkResultAckSent("fresh-owed", 1, true); err != nil {
 		t.Fatal(err)
 	}
 	removed, errs = s.Collect(now, map[string]bool{})
 	for _, err := range errs {
 		t.Fatalf("Collect: %v", err)
 	}
-	if len(removed) != 1 || removed[0] != owed.Dir() {
+	if len(removed) != 1 || removed[0] != fresh.Dir() {
 		t.Fatalf("确认之后按 TTL 正常回收：%+v", removed)
+	}
+}
+
+// 收尾写不是撤销通道：frame 已落盘后再来一次 frame=nil 的 Finish 不能擦掉这份唯一副本。
+func TestFinishWithoutFrameKeepsPersistedResult(t *testing.T) {
+	s := newStore(t)
+	at := time.Now().UTC()
+	att := finishedResultRecord(t, s, "kept", 0, 60, at, resultFrame(t, "kept", at, nil))
+	if err := att.FinishResult("failed", nil, at.Add(time.Second), nil); err != nil {
+		t.Fatalf("FinishResult: %v", err)
+	}
+	pending, err := s.PendingResultAckRecords()
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("收尾写不能擦掉已落盘的结果事实：%v %d", err, len(pending))
+	}
+	meta, err := readMeta(att.Dir())
+	if err != nil || meta.Phase != "failed" || meta.ResultFrame == nil || !meta.ResultAckOwed {
+		t.Fatalf("终态要更新、结果事实要保留：%v %+v", err, meta)
 	}
 }

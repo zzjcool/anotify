@@ -348,6 +348,10 @@ func TestRecoverReplaysPersistedResultWithoutHoldingSlot(t *testing.T) {
 		t.Fatalf("补发必须原样重放同一份事实：\nwant %s\ngot  %s", frameJSON(t, frame), frameJSON(t, sent))
 	}
 	h.waitUntil(t, "ack cleared the recovered fact", func() bool { return h.r.pendingResultCount() == 0 }, testWaitLimit)
+	h.waitUntil(t, "ack mark reached the meta file", func() bool {
+		pending, err := h.results.PendingResultAckRecords()
+		return err == nil && len(pending) == 0
+	}, testWaitLimit)
 	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
 		t.Fatalf("确认之后盘上不再欠账：%v %d", err, len(pending))
 	}
@@ -448,6 +452,10 @@ func TestConfirmReapKeepsAckedResultOffTheWire(t *testing.T) {
 	if h.r.pendingResultCount() != 0 {
 		t.Fatalf("result.ack 之后不该还挂着结果：%d", h.r.pendingResultCount())
 	}
+	h.waitUntil(t, "ack mark reached the meta file", func() bool {
+		pending, err := h.results.PendingResultAckRecords()
+		return err == nil && len(pending) == 0
+	}, testWaitLimit)
 
 	att := &Attempt{
 		r: h.r, taskID: "acked", attempt: 1, leaseID: "lease-acked", slot: 0,
@@ -470,8 +478,9 @@ func TestConfirmReapKeepsAckedResultOffTheWire(t *testing.T) {
 	}
 }
 
-// 授权没了（租约到点/取消）时两条出口落到同一个结论：事实不再可交付 ⇒ 撤销欠账。
-func TestResultAckWaitFencesFactWhenLeaseIsGone(t *testing.T) {
+// 租约到点不代表中枢收到过：断网时本地租约先到点，盘上这份结果可能从未发出。#794 的病状就是
+// 在这里删掉唯一副本；现在只摘执行绑定并宣告回收，交付交给有界补发与中枢的裁定。
+func TestResultAckWaitKeepsFactWhenLeaseIsGone(t *testing.T) {
 	h := newHarness(t)
 	h.sender.onResult = nil
 	a, digest := h.artifact(nil)
@@ -482,25 +491,31 @@ func TestResultAckWaitFencesFactWhenLeaseIsGone(t *testing.T) {
 	// 默认 ResultAckWait=180s，租约窗口 60s：先到的是租约。
 	h.clk.Advance(protocol.LeaseTTL + time.Second)
 	h.waitUntil(t, "lease gone released the slot", func() bool { return !h.r.ActiveTasks()["late"] }, testWaitLimit)
-	if h.r.pendingResultCount() != 0 {
-		t.Fatalf("失租约后不该继续挂着这份事实：%d", h.r.pendingResultCount())
+	if h.r.pendingResultCount() != 1 {
+		t.Fatalf("失租约不能丢掉唯一一份已完成结果：%d", h.r.pendingResultCount())
 	}
-	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
-		t.Fatalf("失租约后中枢不会再收它，盘上也不能再欠：%v %d", err, len(pending))
+	h.r.mu.Lock()
+	p := h.r.pending[resultKey("late", 1)]
+	h.r.mu.Unlock()
+	if p == nil || p.att != nil {
+		t.Fatalf("失租约后事实应摘掉执行绑定、继续补发：%+v", p)
+	}
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 1 {
+		t.Fatalf("盘上欠账不能跟着租约一起消失：%v %d", err, len(pending))
 	}
 	ack := findCancelAck(h.sender.snapshot(), "late", 1)
 	if ack == nil || !ack.ProcessGroupReaped {
-		t.Fatalf("撤销事实要在同一个出口补 reaped cancel.ack：%+v", ack)
+		t.Fatalf("失租约要在同一个出口宣告进程组已回收：%+v", ack)
 	}
 	before := len(h.sender.snapshot())
 	h.r.SessionUp()
-	if findResult(h.sender.snapshot()[before:], "late", 1) != nil {
-		t.Fatal("撤销之后不能重发这份事实")
+	if findResult(h.sender.snapshot()[before:], "late", 1) == nil {
+		t.Fatal("重连后应补发这份从未送达的事实")
 	}
 }
 
-// 定时器到点时授权可能已经没了：这条出口和租约撤销判据相同，不按「定时器=保留」留事实。
-func TestSettleResultAckFencesWhenTimerFindsAuthorizationGone(t *testing.T) {
+// 定时器到点时授权可能已经没了：上界只决定节点不再等，不决定销毁事实（与租约撤销同判据）。
+func TestSettleResultAckKeepsFactWhenTimerFindsAuthorizationGone(t *testing.T) {
 	h := newHarness(t)
 	frame := succeededResult("expired", "lease-expired", h)
 	rec := persistedResultRecord(t, h, "expired", "lease-expired", 0, 60, frame)
@@ -516,14 +531,14 @@ func TestSettleResultAckFencesWhenTimerFindsAuthorizationGone(t *testing.T) {
 
 	att.settleResultAck()
 
-	if h.r.pendingResultCount() != 0 {
-		t.Fatalf("授权已到点还留着待发事实：%d", h.r.pendingResultCount())
+	if h.r.pendingResultCount() != 1 {
+		t.Fatalf("授权已到点也不能丢事实：%d", h.r.pendingResultCount())
 	}
-	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
-		t.Fatalf("授权已到点还欠着结果：%v %d", err, len(pending))
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 1 {
+		t.Fatalf("授权已到点仍要留着盘上欠账：%v %d", err, len(pending))
 	}
 	if ack := findCancelAck(h.sender.snapshot(), att.taskID, att.attempt); ack == nil || !ack.ProcessGroupReaped {
-		t.Fatalf("fence 必须补 reaped cancel.ack：%+v", ack)
+		t.Fatalf("撤销/失租约的出口都必须补 reaped cancel.ack：%+v", ack)
 	}
 }
 
@@ -547,9 +562,10 @@ func TestCancelDiscardsDetachedResult(t *testing.T) {
 	if h.r.pendingResultCount() != 0 {
 		t.Fatalf("取消之后不该再挂着结果：%d", h.r.pendingResultCount())
 	}
-	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
-		t.Fatalf("取消之后盘上不能再欠：%v %d", err, len(pending))
-	}
+	h.waitUntil(t, "cancel cleared the durable fact", func() bool {
+		pending, err := h.results.PendingResultAckRecords()
+		return err == nil && len(pending) == 0
+	}, testWaitLimit)
 	before := len(h.sender.snapshot())
 	h.r.SessionUp()
 	if findResult(h.sender.snapshot()[before:], "killed", 1) != nil {
@@ -703,5 +719,113 @@ func TestDetachedResultReplayIsBounded(t *testing.T) {
 	}
 	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
 		t.Fatalf("放弃的事实不该留在盘上欠账：%v %d", err, len(pending))
+	}
+}
+
+// 送不出去的事实不能无限补发：过了送达期限（与 GC 同一条界），内存与盘上一起收掉。
+func TestDetachedResultPastDeliveryDeadlineIsDropped(t *testing.T) {
+	h := newHarness(t)
+	frame := succeededResult("stale", "lease-stale", h)
+	old := h.clk.Now().Add(-resultstore.DefaultResultOwedMaxAge - time.Second)
+	frame.StartedAt, frame.FinishedAt = old, old
+	persistedResultRecord(t, h, "stale", "lease-stale", 0, 60, frame)
+	if err := h.r.Recover(); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if h.r.pendingResultCount() != 1 {
+		t.Fatalf("恢复后应挂着一条待确认结果：%d", h.r.pendingResultCount())
+	}
+	h.r.SessionUp()
+	if findResult(h.sender.snapshot(), "stale", 1) != nil {
+		t.Fatal("过了送达期限不该再补发")
+	}
+	if h.r.pendingResultCount() != 0 {
+		t.Fatalf("过期的事实要从待发队列移除：%d", h.r.pendingResultCount())
+	}
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
+		t.Fatalf("过期的事实不该留在盘上欠账：%v %d", err, len(pending))
+	}
+}
+
+// 取消的租约与 pending 不匹配时内存与盘上都不许动：判据只能一套，否则重启后事实消失。
+func TestCancelWithOtherLeaseKeepsPendingAndDurableFact(t *testing.T) {
+	h := newHarness(t)
+	frame := succeededResult("kept", "lease-kept", h)
+	persistedResultRecord(t, h, "kept", "lease-kept", 0, 60, frame)
+	if err := h.r.Recover(); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	h.r.HandleCancel(&protocol.TaskCancelFrame{
+		Type: protocol.FrameTaskCancel, TaskID: "kept", Attempt: 1,
+		LeaseID: "lease-other", Slot: intPtr(0), Reason: protocol.CancelReasonUser,
+	})
+	if h.r.pendingResultCount() != 1 {
+		t.Fatalf("别的租约不能撤掉内存里这份事实：%d", h.r.pendingResultCount())
+	}
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 1 {
+		t.Fatalf("别的租约不能撤掉盘上这份事实：%v %d", err, len(pending))
+	}
+}
+
+// 本机没有这条事实的痕迹时取消不写盘：WS 读循环不为无关的取消读一次 meta，盘上事实交给送达期限收尾。
+func TestCancelWithoutLocalTraceSkipsMetaWrite(t *testing.T) {
+	h := newHarness(t)
+	frame := succeededResult("elsewhere", "lease-elsewhere", h)
+	persistedResultRecord(t, h, "elsewhere", "lease-elsewhere", 0, 60, frame)
+	h.r.HandleCancel(&protocol.TaskCancelFrame{
+		Type: protocol.FrameTaskCancel, TaskID: "elsewhere", Attempt: 1,
+		LeaseID: "lease-elsewhere", Slot: intPtr(0), Reason: protocol.CancelReasonUser,
+	})
+	if h.r.pendingResultCount() != 0 {
+		t.Fatalf("内存里本来就没有这条事实：%d", h.r.pendingResultCount())
+	}
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 1 {
+		t.Fatalf("没有内存痕迹时不该盲写盘：%v %d", err, len(pending))
+	}
+}
+
+// 断网时算出的结果在本地租约到点后仍要留在盘上，重连即补发（#794 的原始症状是这里删掉了唯一副本）。
+func TestOfflineResultSurvivesLeaseExpiryAndReplaysAfterReconnect(t *testing.T) {
+	h := newHarness(t)
+	h.r.SetSender(nil)
+	a, digest := h.artifact(nil)
+	h.dispatch("offline", 1, a, digest)
+	h.grant("offline", 1, "lease-offline", "token-offline")
+	h.waitUntil(t, "result awaiting ACK", func() bool { return h.r.pendingResultCount() == 1 }, testWaitLimit)
+	h.clk.Advance(protocol.LeaseTTL + time.Second)
+	h.waitUntil(t, "lease gone released the slot", func() bool { return !h.r.ActiveTasks()["offline"] }, testWaitLimit)
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 1 {
+		t.Fatalf("断网时算出的结果不能随租约到期一起消失：%v %d", err, len(pending))
+	}
+	h.r.SetSender(h.sender)
+	h.r.SessionUp()
+	if findResult(h.sender.snapshot(), "offline", 1) == nil {
+		t.Fatal("重连后应补发断网期间算出的结果")
+	}
+	h.waitUntil(t, "ack cleared the durable fact", func() bool {
+		pending, err := h.results.PendingResultAckRecords()
+		return err == nil && len(pending) == 0
+	}, testWaitLimit)
+}
+
+// drain 是计划内重启，不是中枢取消：已算出的结果必须留着，重启后照样补发。
+func TestDrainKeepsComputedResultForRestart(t *testing.T) {
+	h := newHarness(t)
+	h.sender.onResult = nil
+	a, digest := h.artifact(nil)
+	h.dispatch("drained", 1, a, digest)
+	h.grant("drained", 1, "lease-drained", "token-drained")
+	h.waitUntil(t, "result awaiting ACK", func() bool { return h.r.pendingResultCount() == 1 }, testWaitLimit)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h.r.Drain(ctx)
+	if h.r.ActiveTasks()["drained"] {
+		t.Fatal("drain 必须释放槽位")
+	}
+	if h.r.pendingResultCount() != 1 {
+		t.Fatalf("drain 不能丢掉已算出的结果：%d", h.r.pendingResultCount())
+	}
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 1 {
+		t.Fatalf("drain 之后盘上仍应欠这条结果：%v %d", err, len(pending))
 	}
 }
