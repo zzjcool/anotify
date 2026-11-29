@@ -1,6 +1,7 @@
 package v4test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -19,22 +20,22 @@ func TestMigrationSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema version: %v", err)
 	}
-	if v != 15 {
-		t.Fatalf("v4 库版本 = %d, want 15", v)
+	if v != 17 {
+		t.Fatalf("v4 库版本 = %d, want 17", v)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 15 {
-		t.Fatalf("schema_version 行数 = %d, want 14（每块只记账一次）", n)
+	if n != 17 {
+		t.Fatalf("schema_version 行数 = %d, want 17（每块只记账一次）", n)
 	}
 	var version int
 	if err := db.QueryRow(`SELECT max(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("read version: %v", err)
 	}
-	if version != 15 {
-		t.Fatalf("记账最高版本 = %d, want 15", version)
+	if version != 17 {
+		t.Fatalf("记账最高版本 = %d, want 17", version)
 	}
 }
 
@@ -68,8 +69,8 @@ func TestMigrationIdempotent(t *testing.T) {
 	if err := db2.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count after reopen: %v", err)
 	}
-	if n != 15 {
-		t.Fatalf("重开后 schema_version 行数 = %d, want 14（每块一行，不重复记账）", n)
+	if n != 17 {
+		t.Fatalf("重开后 schema_version 行数 = %d, want 17（每块一行，不重复记账）", n)
 	}
 	if after := snapshotDatabase(t, path); after != snapshot {
 		t.Fatalf("重开改变了行值/DDL/marker:\n before %s\n after %s", snapshot, after)
@@ -240,8 +241,11 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 			t.Fatalf("drop %s: %v", idx, err)
 		}
 	}
+	if _, err := db.Exec(`ALTER TABLE tasks DROP COLUMN dispatch_stale_rejects`); err != nil {
+		t.Fatalf("drop column dispatch_stale_rejects: %v", err)
+	}
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 13`); err != nil {
-		t.Fatalf("delete ledger 13..15: %v", err)
+		t.Fatalf("delete ledger 13..16: %v", err)
 	}
 	if v, err := db.SchemaVersion(); err != nil || v != 12 {
 		t.Fatalf("退回后的版本 = %d, %v; want 12", v, err)
@@ -255,12 +259,51 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 		t.Fatalf("reopen 1..12 库: %v", err)
 	}
 	defer func() { _ = db2.Close() }()
-	if v, err := db2.SchemaVersion(); err != nil || v != 15 {
-		t.Fatalf("存量库重开后的版本 = %d, %v; want 15", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 17 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 17", v, err)
 	}
 	for _, idx := range indexes {
 		if !hasIndex(db2, idx) {
 			t.Errorf("存量库重开后缺 %s（索引只在 baseline 里，没进增量块？）", idx)
 		}
+	}
+}
+func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
+	db, path := openTestDBWithPath(t)
+	legacy := newClusterNode(t, db, "legacy-node")
+	tight := newClusterNode(t, db, "tight-node")
+	putNodeCfg(t, db, tight.ID, []string{"team-a"}, nil, nil)
+
+	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 17`); err != nil {
+		t.Fatalf("rollback ledger: %v", err)
+	}
+	if v, err := db.SchemaVersion(); err != nil || v != 16 {
+		t.Fatalf("退回后的版本 = %d, %v; want 16", v, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	db2, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("reopen 1..16 库: %v", err)
+	}
+	defer func() { _ = db2.Close() }()
+	if v, err := db2.SchemaVersion(); err != nil || v != 17 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 17", v, err)
+	}
+	backfilled, err := db2.GetNodeConfig(context.Background(), legacy.ID)
+	if err != nil {
+		t.Fatalf("get legacy node config: %v", err)
+	}
+	if !sameStrings(backfilled.Namespaces, []string{"*"}) {
+		t.Fatalf("存量节点的回填授权 = %v, want [*]（升级不改变已在线节点的行为）", backfilled.Namespaces)
+	}
+	tightened, err := db2.GetNodeConfig(context.Background(), tight.ID)
+	if err != nil {
+		t.Fatalf("get tight node config: %v", err)
+	}
+	if !sameStrings(tightened.Namespaces, []string{"team-a"}) {
+		t.Fatalf("已有配置被回填覆盖: %v, want [team-a]", tightened.Namespaces)
 	}
 }

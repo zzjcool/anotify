@@ -82,8 +82,8 @@ func (h *Hub) handleAccept(ctx context.Context, sess *Session, f *protocol.TaskA
 
 // handleReject 处理 task.reject：只接受封闭集合的两个 pre-grant 理由。
 //
-// 授权判定全在 store.RejectAssignmentAuthorized 同一事务：当前 credential hash /
-// namespace 仍可用 / 目标 Node + assignment + proposedAttempt 精确匹配 / 提案未过期。会话层只做形状与 wire node 名校验，不 Get-precheck 后裸 Reject。
+// 授权判定全在 store.RejectAssignmentAuthorized 同一事务（当前 credential hash / namespace 仍可用 /
+// 目标 Node + assignment + proposedAttempt 精确匹配 / 未过期）。会话层只做形状与 wire node 名校验。
 func (h *Hub) handleReject(ctx context.Context, sess *Session, f *protocol.TaskRejectFrame) error {
 	if !protocol.IsTaskRejectReason(f.Reason) {
 		return fmt.Errorf("%w: 未知 reject reason %q", errProtocolViolation, f.Reason)
@@ -109,6 +109,23 @@ func (h *Hub) handleReject(ctx context.Context, sess *Session, f *protocol.TaskR
 			return nil
 		}
 		// 错/旧/撤销/过期：0 写、不伤新提案；没有 ack 帧可回。
+		now := h.Now()
+		if errors.Is(err, store.ErrNoAssignment) &&
+			h.takeDispatched(f.TaskID, sess.nodeID, f.AssignmentID, f.ProposedAttempt, now) {
+			// 对得上本进程刚派出去的候选、到达时它已被清掉/换掉（#739）：记账并给循环上界。
+			streak, failed, rerr := h.db.RecordStaleAssignmentReject(ctx, f.TaskID, now)
+			switch {
+			case rerr != nil:
+				h.log.Warn("record stale reject failed", "task_id", f.TaskID, "err", rerr)
+			case failed:
+				h.log.Warn("dispatch unreachable", "task_id", f.TaskID, "node_id", sess.nodeID,
+					"streak", streak, "assignment", f.AssignmentID)
+				h.dispatchTerminalOutcome(ctx, f.TaskID)
+			default:
+				h.log.Info("stale reject counted", "task_id", f.TaskID, "node_id", sess.nodeID,
+					"streak", streak)
+			}
+		}
 		h.log.Warn("reject assignment refused", "node_id", sess.nodeID, "task_id", f.TaskID,
 			"assignment", f.AssignmentID, "err", err)
 		return nil
