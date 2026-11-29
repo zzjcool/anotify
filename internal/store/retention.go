@@ -76,9 +76,8 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 	stats.TaskTTLSec = cfg.RetentionTaskTTLSec
 	stats.ResultTTLSec = cfg.RetentionResultTTLSec
 
-	// ① 事件（含剪枝留痕），按**引用组安全**保守清理：trace 上还有任务行的事件不删
-	// （见 DeleteExpiredEvents）。这一阶段必须排在任务阶段之前（#800）：保护判据读的是
-	// 任务行本身，先删任务会让同 trace 的过期事件在同一轮就失去保护、跟着一起被抹掉。
+	// ① 事件（含剪枝留痕）先于任务：保护判据读的是任务行，反过来先删任务会让同 trace 的过期事件
+	// 在同一轮失去保护、一起被抹掉（#800）。
 	if stats.EventTTLSec <= 0 {
 		stats.EventsSkipped = true
 	} else {
@@ -142,8 +141,7 @@ func (d *DB) DeleteExpiredTasks(ctx context.Context, cutoff int64, limit int) (i
 	return d.deleteExpiredTasksAt(ctx, cutoff, Now(), limit)
 }
 
-// deleteExpiredTasksAt 的 now 只用于「artifact 上传票据未过期」那条保护：票据的期限是中枢
-// 自己铸的，拿 SQLite 的 unixepoch() 比对会在注入时钟/回放时就地分叉（#800）。
+// deleteExpiredTasksAt 的 now 只喂「上传票据未过期」保护：用 SQLite unixepoch() 会在注入时钟/回放下分叉（#800）。
 func (d *DB) deleteExpiredTasksAt(ctx context.Context, cutoff, now int64, limit int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil

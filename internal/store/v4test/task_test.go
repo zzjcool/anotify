@@ -1046,7 +1046,7 @@ func TestTaskGrantBudgetExhaustedReleasesSlot(t *testing.T) {
 	c := lifeCycleCap(t, db, ns, "idem", true, 1)
 	node := newNode(t, db, "node-a", 1)
 	task := newTask(t, db, ns, c, "trace-1", "")
-	// 制造「attempt 已用掉一次、任务又回到 pending」的真实形状（能力预算被改小后重排）。
+	// 手工造「attempt 已用掉一次、任务又回到 pending」的形状（#800 之后预算不随 spec 变，没有原生路径）。
 	if _, err := db.Exec(`UPDATE tasks SET attempt = 1 WHERE id = ?`, task.ID); err != nil {
 		t.Fatalf("seed attempt: %v", err)
 	}

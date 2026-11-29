@@ -957,7 +957,6 @@ func TestMaxAttemptsExceededAbandons(t *testing.T) {
 	})
 	node := v4Node(t, db, "node-budget", 1)
 	task := v4Task(t, db, nsID, c, "tr_budget", "")
-	// 预算在**建行**时就从钉住的能力正文里取（#800）：之后任何一步都不再回读 spec。
 	if task.MaxAttempts != 1 || !task.Idempotent {
 		t.Fatalf("建任务时应钉住 spec 的 maxAttempts=1/idempotent，得到 %d/%v", task.MaxAttempts, task.Idempotent)
 	}
@@ -969,9 +968,7 @@ func TestMaxAttemptsExceededAbandons(t *testing.T) {
 	if attempt != 1 {
 		t.Fatalf("首次 grant attempt = %d, want 1", attempt)
 	}
-	// 租约过期并被回收：这次 attempt 已经用尽预算（attempt 1 / 预算 1）→
-	// 回收直接把任务置终局 abandoned，原因码 = max_attempts_exceeded
-	// （不再排一次注定被拒的 grant：预算是钉住的正文事实）。
+	// 租约过期并被回收：attempt 1 / 预算 1 → 回收直接终局 abandoned，原因码 = max_attempts_exceeded。
 	granted := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
 	if granted.LeaseUntil == nil {
 		t.Fatal("grant 后应有 leaseUntil")
@@ -1042,6 +1039,34 @@ func TestTaskBudgetPinnedAtCreation(t *testing.T) {
 	if running.MaxAttempts != 1 || !running.Idempotent {
 		t.Fatalf("grant 时回读了漂移后的 spec：%d/%v", running.MaxAttempts, running.Idempotent)
 	}
+}
+
+// TestUnpinnedMaxAttemptsConvergesOnFirstGrant 守 #800：行上预算 <=0 时 grant 不能只把兜底值
+// 留在局部变量——那样同一行「grant 放行 1/3、租约丢失回收按 attempt>=0 判死」。
+func TestUnpinnedMaxAttemptsConvergesOnFirstGrant(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "unpinned", 1)
+	node := v4Node(t, db, "node-unpinned", 1)
+	task := v4Task(t, db, nsID, c, "tr_unpinned", "")
+	mustExec(t, db, `UPDATE tasks SET max_attempts = 0 WHERE id = ?`, task.ID)
+	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-unpinned")
+	if attempt != 1 {
+		t.Fatalf("零预算行的首轮 grant attempt = %d, want 1", attempt)
+	}
+	running := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
+	if running.MaxAttempts != artifact.DefaultMaxAttempts {
+		t.Fatalf("grant 用的预算没写回行：行上仍是 %d（租约回收会按它判死）", running.MaxAttempts)
+	}
+	if running.LeaseUntil == nil {
+		t.Fatal("grant 后应有 leaseUntil")
+	}
+	if _, _, err := db.RecoverLostLeases(ctx, *running.LeaseUntil+1); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	// attempt 1 < 回填后的 3 → 排下一次（旧形状会在这里 abandoned + lease_expired）。
+	v4MustPhase(t, db, nsID, task.ID, TaskPending)
 }
 
 // TestTaskAttemptSnapshotRoundTrip attempt 快照（machine vars/limits/slot/lease）可回读。

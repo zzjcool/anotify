@@ -349,6 +349,14 @@ func TestRetentionArtifactUploadGuardUsesInjectedClock(t *testing.T) {
 	if _, err := db.GetTask(ctx, nsID, task.ID); err != nil {
 		t.Fatalf("任务行被删: %v", err)
 	}
+
+	stats, err = db.RunRetention(ctx, now+2_000) // 票据按注入时钟过期后保护必须失效，否则它等于恒真
+	if err != nil {
+		t.Fatalf("run retention after ticket expiry: %v", err)
+	}
+	if stats.TasksDeleted != 1 {
+		t.Fatalf("票据已过期，任务仍被保护: %+v", stats)
+	}
 }
 
 func TestTerminalPhaseInMatchesIsTerminalPhase(t *testing.T) {

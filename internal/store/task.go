@@ -329,8 +329,7 @@ func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 			// 建任务只能落在 pending：其它相位必须经 grant / 终态入口推进。
 			return fmt.Errorf("create tasks: task %d must start as pending, got %q", i, t.Phase)
 		}
-		// 建行即钉版（#800）：budget 与幂等声明在建行事务里从该版本的 spec 取一次，
-		// 之后 propose/assign/grant 都不再回读能力，改 spec 不追溯在途任务的剩余预算。
+		// 建行即钉版（#800）：budget/幂等声明只在这一步从该版本 spec 取一次，之后改正文不追溯在途任务。
 		lc, ok := lcCache[t.CapabilityID]
 		if !ok {
 			loaded, lerr := lifecycleOn(ctx, txExec{tx: tx}, t.CapabilityID)
