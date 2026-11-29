@@ -139,10 +139,21 @@ emit 到不存在的下游         → 包校验期就会红（渲染后查 unre
 
 `outcome` 只能写成一个字面量（`onFailure.params` 是静态声明，平台不把真实失败码注进兜底
 任务）：所以这一档统一叫 `failure`，真实失败码与错误在 trace 的 `task_failed` 观测行里
-（payload 的 `failureReason` / `error`）。要按码区分评论文案，得先让平台把失败码注进兜底参数。
+（payload 的 `failureReason` / `error`）。要按码区分评论文案，得先让平台把失败码注进兜底参数
+（跟踪：#771）。
 
-人主动取消/放弃、节点丢失、租约过期**不在** `reasons` 里：那是「人叫停」或「机器抖了」，
-不是这条链对 issue 的结论，它们仍只留失败事实行。
+这一段带守卫：`internal/playbook/examples_test.go` 会把渲染出的 record 脚本用 stub `gh`
+**真跑**一遍（不是 grep 脚本），断言 `failure` 落在「这一跳没能完成」与 PR 上的
+`anotify:review-rejected`；`onFailure.params.outcome` 必须就是字面量 `failure`（四个能力
+改成 `timeout` 会红 —— 那等于把脚本非零退出记成超时）。脚本里 `timeout)` 那一臂留着是
+**兼容**：线上手工打的 v3/v10/v11 还在用 `outcome=timeout`，删掉它们会把在跑的包弄坏。
+
+人主动取消/放弃（`cancelled_by_user` / `abandoned_by_user`）、预算用尽 / 租约回收
+（`max_attempts_exceeded` / `lease_expired`）**不在** `reasons` 里：那是「人叫停」或
+「机器抖了」，不是这条链对 issue 的结论，它们仍只留失败事实行。预算用尽这一档终局后
+issue 上同样没有结论，和 #760 是同一个症状（触发码不同），要不要落 record 单独决策 ——
+见 #771。`node_lost` 是同类的保留码，但当前全仓没有生产者（只有枚举定义），别拿它当
+这一档的代表。
 
 ## 已知边界
 
@@ -158,3 +169,4 @@ emit 到不存在的下游         → 包校验期就会红（渲染后查 unre
 5. **失败码不进兜底参数**：`onFailure.params` 与父任务 params 合并（同名键声明侧胜出）后按
    record 的 schema 裁剪，那个静态 `findings` 还会覆盖父任务的同名字段；真实失败码只落在
    trace 的观测行，兜底任务读不到（`internal/route/failure.go` 的 `fallbackData` 不收 reason）。
+   跟踪：#771。
