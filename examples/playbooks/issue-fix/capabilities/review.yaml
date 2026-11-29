@@ -31,10 +31,10 @@ spec:
     idleTimeoutSec: 900
     onFailure:
       to: '{{values.project}}-record'
-      reasons: [timeout, no_progress]
+      reasons: [timeout, no_progress, script_failed, files_escape, workdir_unavailable, home_unavailable, missing_requirement, artifact_export_invalid]
       params:
-        outcome: timeout
-        findings: '因超时或无进展终止：lifecycle.timeoutSec / idleTimeoutSec 到点被平台终止'
+        outcome: failure
+        findings: '本跳没能完成：超时/无进展，或脚本非零退出/环境不满足；真实失败码与错误见这条任务的 task_failed 观测行'
   run:
     entrypoint: run.sh
     files:
