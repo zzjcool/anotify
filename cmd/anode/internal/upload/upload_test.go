@@ -537,9 +537,13 @@ func TestUploadAbortsRetryWhenLeaseCanceled(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("取消后不得再发请求：%d", calls.Load())
 	}
-	if len(logs) != 1 || !strings.Contains(logs[0], "task=t1") || !strings.Contains(logs[0], "path=a") ||
-		!strings.Contains(logs[0], "backoff=10s") {
-		t.Fatalf("重试日志必须带 task/path/退避：%q", logs)
+	if len(logs) != 2 || !strings.Contains(logs[0], "task=t1") || !strings.Contains(logs[0], "path=a") ||
+		!strings.Contains(logs[0], "backoff=10s") || !strings.Contains(logs[0], "等待重试") {
+		t.Fatalf("重试日志必须带 task/path/退避、且只声称「等待重试」：%q", logs)
+	}
+	if !strings.Contains(logs[1], "中止") || !strings.Contains(logs[1], "tries=1") ||
+		!strings.Contains(logs[1], "context canceled") {
+		t.Fatalf("取消必须补一条终态行（不能停在一句没发生的重试上）：%q", logs)
 	}
 	for _, text := range append(append([]string{}, logs...), err.Error()) {
 		if strings.Contains(text, "private-node-token") || strings.Contains(text, "private-attempt-token") {
@@ -575,6 +579,17 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func guardNoRequestDeadline(t *testing.T, next roundTripFunc) roundTripFunc {
+	t.Helper()
+	return func(r *http.Request) (*http.Response, error) {
+		if deadline, ok := r.Context().Deadline(); ok {
+			t.Errorf("单次上传的请求 ctx 不得有 deadline（整包 %v 超时是 #796 根因 2），实际截止还剩 %v",
+				RequestTimeout, time.Until(deadline).Round(time.Millisecond))
+		}
+		return next(r)
+	}
+}
+
 func TestDefaultHTTPHasNoWholeRequestTimeout(t *testing.T) {
 	client := newDefaultHTTP()
 	if client.Timeout != 0 {
@@ -600,7 +615,7 @@ func TestOnceUsesDefaultClientWhenInjectedClientAbsent(t *testing.T) {
 	})
 	var used atomic.Int32
 	original := defaultHTTP
-	defaultHTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	defaultHTTP = &http.Client{Transport: guardNoRequestDeadline(t, func(r *http.Request) (*http.Response, error) {
 		used.Add(1)
 		return http.DefaultTransport.RoundTrip(r)
 	})}
@@ -626,7 +641,7 @@ func TestOnceUsesDefaultClientWhenInjectedClientAbsent(t *testing.T) {
 func TestStallWatchTracksBodyReadsOnSlowPeer(t *testing.T) {
 	const stall = 60 * time.Millisecond
 	var chunks atomic.Int32
-	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	transport := guardNoRequestDeadline(t, func(r *http.Request) (*http.Response, error) {
 		sha := strings.TrimPrefix(r.URL.Path, "/v1/node/tasks/t1/artifacts/")
 		path, _ := protocol.DecodeArtifactPathHeader(r.Header.Get(protocol.ArtifactHeaderArtifactPath))
 		buf := make([]byte, 32<<10)
@@ -680,11 +695,12 @@ func TestStallWatchTracksBodyReadsOnSlowPeer(t *testing.T) {
 // 生产 client（HTTP 留空 = app.Assemble 的装配）+ 慢读服务端：服务端每 64 KiB 停 8ms，整包 256ms
 // 才收完，必须成功 —— 这条守的是生产 defaultHTTP 与慢链路之间那条接缝（#796 第 2 点），
 // 以及响应头/确认解析仍然正常。机制层的「进展刷新」由上面的 TestStallWatchTracksBodyReadsOnSlowPeer
-// 确定性守住。
+// 确定性守住。stall 取 2s（≈期望耗时的 7.8x）：loopback 可能把整包吞进内核缓冲，那种情况下
+// 判死时刻退化成「最后一次读 + stall」，余量太薄就是高负载 CI 上的假红。
 func TestSlowPeerWithDefaultClientCompletesUpload(t *testing.T) {
 	const chunk = 64 << 10
 	pause := 8 * time.Millisecond
-	stall := 600 * time.Millisecond
+	stall := 2 * time.Second
 	var received atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sha := strings.TrimPrefix(r.URL.Path, "/v1/node/tasks/t1/artifacts/")
@@ -781,5 +797,83 @@ func TestUploadLogsFinalGiveUp(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// NewClient 是生产装配的唯一入口（app.Assemble 只覆盖 HTTP/Logf）：Retries 恒来自这里的默认值。
+// 把它改成 2 就等于把 #796 的重试窗口从约 61s 退回 1.2s，而任何装配点都不会覆盖它。
+func TestNewClientSeedsDefaultRetryBudget(t *testing.T) {
+	client, err := NewClient("ws://127.0.0.1:8443/ws", "node-token")
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	if client.Retries != DefaultRetries {
+		t.Fatalf("NewClient.Retries = %d，期望 %d（#796 的重试窗口由它决定）", client.Retries, DefaultRetries)
+	}
+	if client.BaseURL != "http://127.0.0.1:8443" {
+		t.Fatalf("BaseURL = %q，期望 ws→http 换算后的根", client.BaseURL)
+	}
+}
+
+// 单次尝试的绝对上限：小文件取下限 TransferFloor，大文件按 MinTransferRate 推导，显式赋值优先。
+func TestTransferTimeoutDerivedFromSize(t *testing.T) {
+	client := &Client{}
+	if got := client.transferTimeout(1 << 10); got != TransferFloor {
+		t.Fatalf("小文件的绝对上限 = %v，期望下限 %v", got, TransferFloor)
+	}
+	size := protocol.MaxArtifactTransferBytes
+	want := time.Duration(size/MinTransferRate) * time.Second
+	if want <= TransferFloor {
+		t.Fatalf("测试前提不成立：16 MiB 的按速率上限 %v 不大于下限 %v", want, TransferFloor)
+	}
+	if got := client.transferTimeout(size); got != want {
+		t.Fatalf("16 MiB 的绝对上限 = %v，期望 %v", got, want)
+	}
+	if got := (&Client{TransferTimeout: 5 * time.Second}).transferTimeout(size); got != 5*time.Second {
+		t.Fatalf("TransferTimeout 覆盖值没生效：%v", got)
+	}
+}
+
+// 绝对上限：对端每次只腾一小段接收窗口，读字节一直有进展（无进展看门狗永不触发），
+// 只有 TransferTimeout 能终止一次尝试。缺了它，1 KiB/2ms 级的 trickle 就能让一次上传
+// 无限期占着槽位 —— leaseLoop 只要控制面健康就一直续租（#796 第 2 轮 review 的边界项）。
+func TestUploadAttemptStopsAtAbsoluteCap(t *testing.T) {
+	const limit = 150 * time.Millisecond
+	var read atomic.Int64
+	transport := guardNoRequestDeadline(t, func(r *http.Request) (*http.Response, error) {
+		buf := make([]byte, 1<<10)
+		for {
+			n, err := r.Body.Read(buf)
+			if n > 0 {
+				read.Add(int64(n))
+				select {
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				case <-time.After(2 * time.Millisecond):
+				}
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+	})
+	local, sha, size := writeCopy(t, strings.Repeat("a", 1<<20))
+	client := &Client{BaseURL: "http://upload.invalid", NodeToken: "t", Retries: 0,
+		HTTP: &http.Client{Transport: transport}, StallTimeout: time.Second,
+		TransferTimeout: limit}
+	start := time.Now()
+	_, err := client.Upload(context.Background(), Request{TaskID: "t1", Attempt: 1, LeaseID: "l",
+		AttemptToken: "tok", Path: "a", SHA256: sha, Size: size, LocalPath: local})
+	elapsed := time.Since(start)
+	var uploadErr *Error
+	if !errors.As(err, &uploadErr) || uploadErr.Code != "transport" ||
+		!strings.Contains(strings.ToLower(uploadErr.Message), "timeout") {
+		t.Fatalf("超绝对上限必须按传输超时失败（已读 %d/%d 字节，耗时 %v）：%v", read.Load(), size, elapsed, err)
+	}
+	if elapsed < limit {
+		t.Fatalf("耗时 %v 未到绝对上限 %v，判死的不是上限", elapsed, limit)
+	}
+	if read.Load() >= size {
+		t.Fatalf("整包 %d 字节已读完，用例没有停在半途", size)
 	}
 }

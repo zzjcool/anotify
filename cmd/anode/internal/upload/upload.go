@@ -35,6 +35,15 @@ const RequestTimeout = 30 * time.Second
 // 窗口约 61s，覆盖反向代理/隧道 5~30s 的瞬时 502/503/504/530；真正的上限是租约 uploadCtx（#796）。
 const DefaultRetries = 6
 
+// MinTransferRate 是单次尝试绝对上限推导用的最低上行速率（#796 第 2 轮 review 的边界项）：
+// 对端每次只腾出一点接收窗口时读字节一直有进展、无进展看门狗永不触发，只有绝对上限能收尾。
+// 16 MiB 在它上面需要约 256s。
+const MinTransferRate = 64 << 10
+
+// TransferFloor 是单次尝试绝对上限的下限；上限 = max(TransferFloor, Size/MinTransferRate)。
+// 它必须远大于旧整包的 RequestTimeout 窗口，否则慢链路上的合法大文件又会必败。
+const TransferFloor = 2 * time.Minute
+
 // maxResponseBytes 是响应体上限（响应只是五字段确认）。
 const maxResponseBytes = 64 << 10
 
@@ -65,7 +74,10 @@ func IsCode(err error, code string) bool {
 // StallTimeout 只覆盖 body 的「无进展」上限（0 取 RequestTimeout），**不**覆盖「等响应头」的预算：
 // 那一段归 client 的 ResponseHeaderTimeout 管 —— 注入 client 时按它自己的设置，走默认 client 时
 // 恒为 RequestTimeout（包级单例，与 StallTimeout 无关，把 StallTimeout 调大也拉不长它）。
-// Logf 是可选诊断输出（每次重试一条 + 最终放弃一条；只打非敏感字段，凭证绝不进日志）。
+// TransferTimeout 是单次尝试的绝对上限（0 = 按 max(TransferFloor, Size/MinTransferRate) 推导），
+// 兜住「对端每次只腾一点窗口」的 trickle —— 那种对端让看门狗永不触发；它只限制一次尝试，
+// 整条上传的最坏耗时仍是「尝试数 × 上限」，硬上限依旧是租约链。
+// Logf 是可选诊断输出（每次重试一条 + 中止/最终放弃一条；只打非敏感字段，凭证绝不进日志）。
 type Client struct {
 	// BaseURL 是中枢 HTTP 根（ws:// → http://）。
 	BaseURL string
@@ -76,9 +88,10 @@ type Client struct {
 	// Retries 是传输失败的重试次数（额外次数）。
 	Retries int
 	// Backoff 是两次重试之间的等待（默认 1s 起翻倍、封顶 30s、带 ±10% 抖动）。
-	Backoff      func(attempt int) time.Duration
-	Logf         func(format string, args ...any)
-	StallTimeout time.Duration
+	Backoff         func(attempt int) time.Duration
+	Logf            func(format string, args ...any)
+	StallTimeout    time.Duration
+	TransferTimeout time.Duration
 }
 
 // NewClient 用节点配置的 server/token 构造（server 必须是 ws:// / wss://）。
@@ -128,6 +141,7 @@ func (c *Client) Upload(ctx context.Context, req Request) (*protocol.ArtifactUpl
 	tries := 0
 	for attempt := 0; attempt <= retries; attempt++ {
 		if err := ctx.Err(); err != nil {
+			c.logAbort(req, tries, err)
 			return nil, err
 		}
 		tries++
@@ -142,6 +156,7 @@ func (c *Client) Upload(ctx context.Context, req Request) (*protocol.ArtifactUpl
 		wait := c.backoff(attempt)
 		c.logRetry(req, attempt, retries, wait, err)
 		if err := sleepCtx(ctx, wait); err != nil {
+			c.logAbort(req, tries, err)
 			return nil, err
 		}
 	}
@@ -158,8 +173,16 @@ func (c *Client) logRetry(req Request, attempt, retries int, wait time.Duration,
 	if errors.As(err, &uploadErr) {
 		status = uploadErr.Status
 	}
-	c.Logf("upload: 重试 task=%s path=%s attempt=%d try=%d/%d status=%d backoff=%s",
+	c.Logf("upload: 等待重试 task=%s path=%s attempt=%d try=%d/%d status=%d backoff=%s",
 		req.TaskID, req.Path, req.Attempt, attempt+1, retries+1, status, wait)
+}
+
+func (c *Client) logAbort(req Request, tries int, err error) {
+	if c.Logf == nil {
+		return
+	}
+	c.Logf("upload: 中止 task=%s path=%s attempt=%d tries=%d err=%s",
+		req.TaskID, req.Path, req.Attempt, tries, err)
 }
 
 func (c *Client) logGiveUp(req Request, tries int, err error) {
@@ -201,6 +224,8 @@ func (c *Client) once(ctx context.Context, url string, req Request) (*protocol.A
 
 	stopStallWatch := watchStall(requestCtx, cancel, &lastProgress, c.stallTimeout())
 	defer stopStallWatch()
+	stopTransferLimit := time.AfterFunc(c.transferTimeout(req.Size), cancel)
+	defer stopTransferLimit.Stop()
 
 	httpReq, err := http.NewRequestWithContext(requestCtx, http.MethodPut, url, &progressReader{r: f, last: &lastProgress})
 	if err != nil {
@@ -290,6 +315,16 @@ func (c *Client) stallTimeout() time.Duration {
 		return c.StallTimeout
 	}
 	return RequestTimeout
+}
+
+func (c *Client) transferTimeout(size int64) time.Duration {
+	if c.TransferTimeout > 0 {
+		return c.TransferTimeout
+	}
+	if bySize := time.Duration(size/MinTransferRate) * time.Second; bySize > TransferFloor {
+		return bySize
+	}
+	return TransferFloor
 }
 
 type progressReader struct {
