@@ -353,6 +353,12 @@ message:
     current: Current
   v4:
     diagnostics: "Execution diagnostics"
+    pending_title: "Pending · not dispatched yet"
+    pending_checking: "Checking the reason…"
+    pending_reason_label: "Reason: "
+    pending_unknown: "No node can run this version right now."
+    pending_next: "Open the capability to deploy"
+    pending_hint: "Once this version is deployed, the task is dispatched on the next round."
     attempt: "Attempt / maximum"
     cancel: "Cancel task"
     abandon: "Abandon task"
@@ -371,6 +377,15 @@ message:
     truncated: "Truncated"
     complete: "Not truncated"
     logs_empty: "No lines for this attempt (or no previous attempt)."
+    logs_not_started: "This task hasn't started yet, so there are no logs."
+    logs_not_started_hint: "The execution diagnostics show what it is waiting for."
+    logs_never_ran: "This task ended without ever running, so there are no logs."
+    logs_never_ran_hint: "The execution diagnostics show why it never started."
+    logs_expired: "The log archive is no longer available"
+    logs_expired_ttl: "Logs are kept for {n} days; the archive has passed that window or the node dropped it, and it will not come back."
+    logs_expired_gone: "The archive has passed its retention window or the node dropped it, and it will not come back."
+    logs_not_archived: "No log archive for this attempt yet"
+    logs_not_archived_hint: "The node is still running, or the logs have not been archived yet; reload when it finishes."
     emissions: "Emit facts (rejections included)"
     missing: "URL is missing task id."
     not_found: "Task not found, cleaned up, or outside this namespace."
@@ -469,6 +484,7 @@ login:
     continue: Saved — enter workspace
     warn: This is the only time these codes are shown. Without them, losing every Passkey device means you cannot sign in.
     ack: I've saved these recovery codes
+    ack_required: Save your recovery codes first, then tick the box to continue.
   trust:
     data_local: Your data stays on your server
     webauthn: WebAuthn standard
@@ -1170,6 +1186,17 @@ caps:
     submitting: 'Deploying…'
     title: 'Manual deploy of {name}'
     version: 'Target version'
+    banner_title: "v{v} isn't deployed to any node yet"
+    banner_body: 'Sources and upstream capabilities that reference it by bare name always resolve to the newest version: their new tasks keep waiting until this version is deployed.'
+    banner_deploy: 'Deploy v{v}'
+    pick_nodes: 'Pick nodes…'
+  save:
+    and_deploy: 'Save and deploy to {n} node(s)'
+    only: "Save only (don't deploy)"
+    warn_title: 'Saving creates a new version: nodes still run the old one'
+    warn_text: '{nodes} run v{old}. Sources and upstream capabilities that reference it by bare name always dispatch the newest version: their new tasks wait until it is deployed.'
+    warn_no_online: 'No deploy candidate is online right now: after saving, referencing tasks will wait too.'
+    deploy_failed_title: 'Deploy failed: {reason}'
   detail:
     back: 'Back to capabilities'
     btn: 'Details'
@@ -1956,8 +1983,8 @@ trace:
   back: Back to events
   refresh: Refresh
   loading: Loading trace…
-  no_id: No traceId in the URL. Open this from "view chain" in the event stream, or pass ?traceId=trace_xxx.
-  no_id_title: Missing traceId
+  no_id: 'Open it from "Open trace" in the event stream, or add ?traceUID=evt_… (the Trace UID shown on each event).'
+  no_id_title: The link is missing a trace ID
   copy: Copy
   copied: Copied
   copy_failed: Copy failed
@@ -2378,6 +2405,7 @@ uxaudit:
       no_param: 'The link has no node name (missing ?id=). Open the detail from the node list.'
       no_param_title: 'No node specified'
       none: 'None'
+      wildcard_warn: 'Authorized for all namespaces (*): tasks and logs from every namespace can land on this machine.'
     sources:
       dedup_summary: 'Delivery deduplication and its window'
       group_basic: 'Basics'

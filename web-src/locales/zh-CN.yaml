@@ -353,6 +353,12 @@ message:
     current: 当前
   v4:
     diagnostics: "执行诊断"
+    pending_title: "待执行 · 还没有派发出去"
+    pending_checking: "正在确认原因…"
+    pending_reason_label: "原因："
+    pending_unknown: "中枢暂时找不到能执行这个版本的节点。"
+    pending_next: "到能力详情查看并部署"
+    pending_hint: "部署这个版本后，这条任务会在下一轮派发时被执行。"
     attempt: "尝试 / 上限"
     cancel: "取消任务"
     abandon: "放弃任务"
@@ -371,6 +377,15 @@ message:
     truncated: "已截断"
     complete: "未截断"
     logs_empty: "此尝试没有日志（或没有上一次尝试）。"
+    logs_not_started: "任务还没开始执行，暂无日志。"
+    logs_not_started_hint: "执行诊断里有它正在等待的原因。"
+    logs_never_ran: "任务已结束，且从未执行，没有日志。"
+    logs_never_ran_hint: "执行诊断里有它没能跑起来的原因。"
+    logs_expired: "日志档案已不可用"
+    logs_expired_ttl: "这个能力的日志保留期是 {n} 天；档案已过保留期清理，或被节点丢弃，不会再恢复。"
+    logs_expired_gone: "档案已过保留期清理，或被节点丢弃，不会再恢复。"
+    logs_not_archived: "这次执行还没有日志档案"
+    logs_not_archived_hint: "节点还在执行，或日志刚生成尚未归档；结束后再刷新。"
     emissions: "emit 事实（含被拒绝的调用）"
     missing: "URL 缺少任务 id。"
     not_found: "任务不存在、已清理或不属于此命名空间。"
@@ -469,6 +484,7 @@ login:
     continue: 已保存，进入工作台
     warn: 这是唯一一次展示机会。没有恢复码且丢失全部 Passkey 设备时，将无法登录。
     ack: 我已保存这些恢复码
+    ack_required: 请先保存恢复码，勾选后再继续。
   trust:
     data_local: 数据仅存于你的服务器
     webauthn: WebAuthn 标准
@@ -1170,6 +1186,17 @@ caps:
     submitting: '部署中…'
     title: '人工部署 {name}'
     version: '目标版本'
+    banner_title: 'v{v} 还没有部署到任何节点'
+    banner_body: '用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。'
+    banner_deploy: '部署 v{v}'
+    pick_nodes: '选择节点…'
+  save:
+    and_deploy: '保存并部署到 {n} 台节点'
+    only: '只保存（暂不部署）'
+    warn_title: '保存会生成新版本：节点上跑的仍是当前版本'
+    warn_text: '{nodes} 上跑的是 v{old}。引用它的源与上游能力总是派发最新版本：它们的新任务会等新版本部署后才执行。'
+    warn_no_online: '当前没有在线的部署候选节点：保存后引用方的新任务也会一直等待。'
+    deploy_failed_title: '部署没有成功：{reason}'
   detail:
     back: '返回能力列表'
     btn: '详情'
@@ -1958,8 +1985,8 @@ trace:
   back: 返回事件流
   refresh: 刷新
   loading: 正在加载链路…
-  no_id: URL 里没有 traceId。从事件流点「查看链路」进来，或手动填 ?traceId=trace_xxx。
-  no_id_title: 缺少 traceId
+  no_id: 从事件流点「查看链路」打开，或在地址后加上 ?traceUID=evt_…（事件流每行的 Trace UID）。
+  no_id_title: 链接里缺少链路 ID
   copy: 复制
   copied: 已复制
   copy_failed: 复制失败
@@ -2382,6 +2409,7 @@ uxaudit:
       no_param: '链接里没有节点名（缺 ?id=）。请从节点列表打开详情。'
       no_param_title: '没有指定节点'
       none: '无'
+      wildcard_warn: '已授权全部命名空间（*）：任何命名空间的任务与日志都可能落到这个节点上。'
     sources:
       dedup_summary: '投递去重与窗口'
       group_basic: '基本'
