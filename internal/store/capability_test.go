@@ -409,7 +409,7 @@ func TestCapabilityLegacySharedDirStillWritable(t *testing.T) {
 		t.Fatalf("displayName 未更新：%q", cur.DisplayName)
 	}
 	empty := []string{}
-	cur, err = db.UpdateCapability(ctx, nsID, "legacy-shared", 1,
+	_, err = db.UpdateCapability(ctx, nsID, "legacy-shared", 1,
 		CapabilityPatch{Next: &empty}, ResourceVersion(cur.ID, cur.ResourceVersion))
 	if err != nil {
 		t.Fatalf("存量行 PATCH next 不应被新判据拦：%v", err)

@@ -6,9 +6,7 @@ import (
 	"github.com/zzjcool/anotify/internal/artifact"
 )
 
-// CheckPublishConcurrencyIsolation 是 #737 的发布期判据（并发 >1 + 共享执行根）。
-// 判在发布期而不是安装期：包版本不可变，安装期重判会让升级前的包装不上也复原不了。
-// 模板值（maxPerNode / workDir 含 {{…}}）发布期判不了，跳过。
+// CheckPublishConcurrencyIsolation 是 #737 的发布期判据（并发 >1 + 共享执行根）：必须在发布期判——包版本不可变，安装期重判会让升级前的包装不上；含 {{…}} 的模板值判不了，跳过。
 func CheckPublishConcurrencyIsolation(pkg *Package) error {
 	if pkg == nil {
 		return nil
@@ -33,7 +31,6 @@ func CheckPublishConcurrencyIsolation(pkg *Package) error {
 	return nil
 }
 
-// checkCapabilityConcurrency 把未渲染的 spec 树投影成判据的入参。
 func checkCapabilityConcurrency(spec map[string]any, where string) error {
 	limit := artifact.DefaultMaxPerNode
 	if conc, ok := spec["concurrency"].(map[string]any); ok {

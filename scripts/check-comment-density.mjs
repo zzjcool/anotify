@@ -121,7 +121,7 @@ export const BASELINE = {
 		"internal/auth/apikey_cache.go": 124,
 		"internal/auth/postclose_guard_test.go": 82,
 		"internal/auth/session_cache.go": 116,
-		"internal/playbook/playbook.go": 114,
+		"internal/playbook/playbook.go": 113,
 		"internal/playbook/sensitive.go": 180,
 		"internal/protocol/applied.go": 20,
 		"internal/protocol/config_frames.go": 99,
