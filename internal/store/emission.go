@@ -455,8 +455,8 @@ func authorizeEmitOn(ctx context.Context, ex queryExec, auth EmitAuth) error {
 	}
 
 	// ③ 命名空间授权：申报 ∩ 授权必须覆盖任务所属 ns。
-	// 缺失 node_configs 行时默认 ["*"]（与 AuthorizedNamespaces 同口径）。
-	authorized := []string{NamespaceWildcard}
+	// 缺失 node_configs 行时默认 []（默认拒绝，与 AuthorizedNamespaces 同口径）。
+	authorized := []string{}
 	var rawAuthorized string
 	qerr := ex.queryRowContext(ctx,
 		`SELECT namespaces FROM node_configs WHERE node_id = ?`, auth.NodeID).Scan(&rawAuthorized)

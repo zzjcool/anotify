@@ -393,7 +393,7 @@ SCENARIOS.set('capability-actions', async (server, fixtures) => {
   }
   // 用例 9 切到 prod 后要看的也是两件 mock 种子同名的真实事实：
   //   · report.send：`next` 里有一个解析不到的 ghost-cap（DownstreamResolved = NotFound）；
-  //   · prod-deploy：NodesAvailable = NodeOffline（仓里登记的节点不在线，离线优先于其它原因）。
+  //   · prod-deploy：NodesAvailable = NamespaceUnauthorized（在线的 f3-deploy-target 没申报 prod；#575 之后离线节点不再盖掉在线节点的原因）。
   await ensureCapability(server, s, PROD, 'report.send', ['ghost-cap']);
   await ensureCapability(server, s, PROD, 'prod-deploy');
   // report.send 的「最近一次运行」：经真实源投一条 prod 事件，让中枢自己长出 report.send 的
@@ -508,7 +508,7 @@ async function chainScenario(server, fixtures) {
 //   2. 在跑任务：持有真实 lease（页面显示真 leaseExpiresAt/attempt），日志档案由
 //      节点回答 logs_request（truncated=true）
 //   3. 还未派发的 pending 任务（cancel 的 CAS 对象）
-//   4. 产物被保留期清掉的成功任务（元数据在、副本不在 → 410 artifact_expired）
+//   4. 产物与日志档案都被保留期清掉的成功任务（元数据在、副本/档案不在 → 410 artifact_expired 与 410 no_local_archive）
 SCENARIOS.set('observe-message', async (server, fixtures) => messageScenario(server, fixtures));
 
 async function messageScenario(server, fixtures) {
@@ -552,18 +552,19 @@ async function messageScenario(server, fixtures) {
     const uploaded = await node.uploadArtifact(doneGrant, { path: 'artifacts/report.md', bytes: artifactBytes });
     assert.ok([200, 201].includes(uploaded.status), '产物上传必须被接受，实际 ' + uploaded.status);
     assert.equal(await node.result(doneGrant, { summary: '实际完成的报告', artifacts: [{ path: 'artifacts/report.md', sha256: uploaded.sha256 }], exitCode: 0 }).then(Boolean), true, '成功结果必须被 ack');
-    // ---- 2) 产物被保留期清掉：上传 → 结果成功 → 删掉 spool 副本（保留期 GC 的等价删法） ----
+    // ---- 2) 产物与日志档案被保留期清掉：上传 → 结果成功 → 删 spool 副本与本次日志档案（GC 的等价删法） ----
     const expired = await fireFixture(server, fixtures.sendKey, DEFAULT_NS, 'msg-hook');
     const expiredGrant = await node.lease(expired.taskId);
     const expiredBytes = Buffer.from('expired artifact body\n', 'utf8');
     const expiredUpload = await node.uploadArtifact(expiredGrant, { path: 'artifacts/old.txt', bytes: expiredBytes });
     assert.ok([200, 201].includes(expiredUpload.status), '过期产物也必须先真实上传');
     assert.equal(await node.result(expiredGrant, { summary: '产物稍后被保留期清掉', artifacts: [{ path: 'artifacts/old.txt', sha256: expiredUpload.sha256 }] }).then(Boolean), true, '结果必须被 ack');
+    node.dropLogs(expired.taskId, expiredGrant.attempt);
     // ---- 3) 在跑任务：lease + 日志档案（truncated） ----
     const running = await fireFixture(server, fixtures.sendKey, DEFAULT_NS, 'msg-hook');
     const runningGrant = await node.lease(running.taskId);
     const logLines = ['f3 fixture log: attempt 1 started', 'f3 fixture log: infra_transient while fetching toolchain', 'f3 fixture log: retrying'];
-    node.archiveLogs(runningGrant.attempt, logLines, { truncated: true });
+    node.archiveLogs(running.taskId, runningGrant.attempt, logLines, { truncated: true });
     // ---- 4) pending 任务（不接派发：它是 cancel 的 CAS 对象） ----
     const pending = await fireFixture(server, fixtures.sendKey, DEFAULT_NS, 'msg-hook');
     // 产物副本落在中枢自己的 spool 里（resultspool 的 object id 是内部 id，不是 sha256），

@@ -104,6 +104,18 @@ func newBenchEnv(tb testing.TB) *benchEnv {
 	if _, err := db.UpsertInstances(ctx, node.ID, []store.InstanceSpec{{Slot: 0}}); err != nil {
 		tb.Fatalf("upsert instances: %v", err)
 	}
+	if err := db.PutNodeConfig(ctx, &store.NodeConfig{
+		NodeID: node.ID, Namespaces: []string{"*"}, ResourceVersion: 1,
+	}); err != nil {
+		tb.Fatalf("authorize node: %v", err)
+	}
+	hash, err := store.MachineConfigHash(map[string]string{}, map[string]any{})
+	if err != nil {
+		tb.Fatalf("machine config hash: %v", err)
+	}
+	if err := db.RecordApplied(ctx, node.ID, 1, hash); err != nil {
+		tb.Fatalf("record applied: %v", err)
+	}
 
 	return &benchEnv{
 		db: db, nsID: ns.ID, capID: capDef.ID, capName: capDef.Name, digest: capDef.Digest,
