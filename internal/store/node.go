@@ -1593,17 +1593,17 @@ func commandMissing(declared []DeclaredCapability, capName string, capVersion in
 // NodeAvailabilityReason 把 EligibleNodes 的逐节点原因汇总成 NodesAvailable condition 的 reason。
 //
 // 返回 "" = 至少一台可用（condition True / reason Valid）；
-// 否则取**最具体**的那一个（anode.md §6：同时存在离线与解析不出值时先报 NodeOffline）：
-// NodeOffline > NamespaceUnauthorized > ConfigPending > NotDeployed > CommandMissing > ValueMissing。
+// 否则取**最具体**的那一个（NodeOffline 排在在线节点的原因之后，只在全部离线时报）：
+// NamespaceUnauthorized > ConfigPending > NotDeployed > CommandMissing > ValueMissing > NodeOffline。
 // 一个节点都没有（reasons 为空）→ NoMatchingNode（capability.md §2.4 的兜底 reason）。
 func NodeAvailabilityReason(reasons map[string]string) string {
 	precedence := []string{
-		protocol.ConditionReasonNodeOffline,
 		protocol.ConditionReasonNamespaceUnauthorized,
 		protocol.ConditionReasonConfigPending,
 		protocol.ConditionReasonNotDeployed,
 		protocol.ConditionReasonCommandMissing,
 		protocol.ConditionReasonValueMissing,
+		protocol.ConditionReasonNodeOffline,
 	}
 	sawEligible := false
 	seen := make(map[string]bool, len(precedence))

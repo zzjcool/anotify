@@ -240,8 +240,25 @@ func TestNodesForCapability(t *testing.T) {
 	if reasons[n1.ID] != protocol.ConditionReasonNodeOffline {
 		t.Fatalf("具体原因应为 %s, 实际 %s", protocol.ConditionReasonNodeOffline, reasons[n1.ID])
 	}
-	if got := NodeAvailabilityReason(reasons); got != protocol.ConditionReasonNodeOffline {
-		t.Fatalf("汇总原因应优先报离线, 实际 %s", got)
+	if got := NodeAvailabilityReason(reasons); got != protocol.ConditionReasonConfigPending {
+		t.Fatalf("汇总原因应报在线节点的 ConfigPending, 实际 %s", got)
+	}
+}
+
+func TestNodeAvailabilityReasonIgnoresUnrelatedOfflineNode(t *testing.T) {
+	reasons := map[string]string{
+		"audit-node": protocol.ConditionReasonNotDeployed,
+		"demo-node":  protocol.ConditionReasonNodeOffline,
+	}
+	if got := NodeAvailabilityReason(reasons); got != protocol.ConditionReasonNotDeployed {
+		t.Fatalf("在线节点未部署 + 无关离线节点 → 汇总 %q, want NotDeployed", got)
+	}
+	allOffline := map[string]string{
+		"a": protocol.ConditionReasonNodeOffline,
+		"b": protocol.ConditionReasonNodeOffline,
+	}
+	if got := NodeAvailabilityReason(allOffline); got != protocol.ConditionReasonNodeOffline {
+		t.Fatalf("全离线 → 汇总 %q, want NodeOffline", got)
 	}
 }
 
