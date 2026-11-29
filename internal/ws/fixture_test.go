@@ -1,9 +1,9 @@
 package ws
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +26,7 @@ func intPtr(v int) *int    { return &v }
 func boolPtr(v bool) *bool { return &v }
 
 type env struct {
+	logs      bytes.Buffer
 	db        *store.DB
 	ns        *store.Namespace
 	node      *store.Node
@@ -99,7 +100,7 @@ func newEnv(t *testing.T) *env {
 		now:       time.Now().Unix(),
 	}
 	e.hub = NewHub(db, route.New(db),
-		WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+		WithLogger(slog.New(slog.NewTextHandler(&e.logs, nil))),
 		WithClock(func() int64 { return e.now }),
 		WithHelloTimeout(2*time.Second),
 		WithWriteTimeout(2*time.Second),

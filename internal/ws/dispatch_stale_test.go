@@ -2,6 +2,8 @@ package ws
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -190,5 +192,42 @@ func TestStaleRejectStillCountedAfterNextDispatchOverwroteMark(t *testing.T) {
 	if got := e.task(t, task.ID); got.DispatchStaleRejects != 1 {
 		t.Fatalf("迟到一条候选的拒绝后计数 = %d, want 1（按 task 存单条会让它永远归因失败）",
 			got.DispatchStaleRejects)
+	}
+}
+
+// #750 ③：中枢只知道自己拒收了一条拒绝，看不到节点为什么拒 —— 现场排查就卡在这里。
+// warn 日志必须带 reason 与 proposed_attempt，否则「为什么拒」只能靠猜。
+func TestRejectRefusedLogCarriesNodeReason(t *testing.T) {
+	e := newEnv(t)
+	capability := e.pinnedCapability(t, "impl-750c", 1)
+	conn := e.dialWithSlots(t, e.node.Name, e.token, 0, 1)
+	twoSlotNode(t, e, conn)
+	e.deployApplied(t, capability)
+	occupySlot(t, e, capability)
+
+	task := e.pendingTask(t, capability)
+	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
+		t.Fatalf("DispatchOnce = %d, %v", n, err)
+	}
+	dispatch := e.expectDispatch(t, conn, task.ID)
+	e.send(t, conn, &protocol.TaskAcceptFrame{
+		Type: protocol.FrameTaskAccept, TaskID: task.ID, AssignmentID: dispatch.AssignmentID,
+		ProposedAttempt: dispatch.ProposedAttempt, Node: e.node.Name, Slot: intPtr(1),
+	})
+	e.handled(t, conn)
+
+	e.send(t, conn, &protocol.TaskRejectFrame{
+		Type: protocol.FrameTaskReject, TaskID: task.ID,
+		AssignmentID: dispatch.AssignmentID, ProposedAttempt: dispatch.ProposedAttempt,
+		Node: e.node.Name, Reason: store.TaskRejectSlotUnavailable,
+	})
+	e.handled(t, conn)
+
+	logs := e.logs.String()
+	if !strings.Contains(logs, "reason="+store.TaskRejectSlotUnavailable) {
+		t.Fatalf("拒绝被拒的日志必须带节点给的 reason，实际日志：\n%s", logs)
+	}
+	if !strings.Contains(logs, "proposed_attempt="+strconv.Itoa(dispatch.ProposedAttempt)) {
+		t.Fatalf("日志必须带 proposed_attempt（否则无法区分是哪一次派发），实际：\n%s", logs)
 	}
 }
