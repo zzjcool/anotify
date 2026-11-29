@@ -140,8 +140,9 @@ emit 到不存在的下游         → 包校验期就会红（渲染后查 unre
    `REPO_DIR` 检出里跑（脚本 `cd "$REPO_DIR"`），并发不会隔离它们，只会让两个 agent 互切分支：
    #737 就是这么撞进别人的分支、再用 force-with-lease 去修的。并发只限流、不提供隔离；真正要并发
    就得给每个任务独立 worktree（留空 `run.workDir` 只是脚本的工作目录，agent 仍会 `cd "$REPO_DIR"`）。
-   写入期还会拒绝「`run.workDir` 非空 + `maxPerNode > 1`」这个组合。同一 issue 同时投两次依旧会
-   并行改同一个仓库 —— 要防就串行触发。
+   写入期（POST 新建 / 发布包）会拒「`maxPerNode > 1` + 共享执行根」：固定 `run.workDir`，
+   或者留空 workDir 但脚本 `cd` 进了 `vars.*` 这类节点目录；已发布的冻结版本不重判（照旧装得上）。
+   同一 issue 同时投两次依旧会并行改同一个仓库 —— 要防就串行触发。
 4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
    就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
    写在包结构里而不是藏在一个参数后面。

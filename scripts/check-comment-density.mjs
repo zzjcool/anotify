@@ -27,10 +27,10 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 /* BASELINE-BEGIN（`--init` / `--update` 只改这一段） */
 export const BASELINE = {
 	"schemaVersion": 2,
-	"measuredAt": "2026-11-28",
-	"commentLines": 42820,
-	"codeLines": 300680,
-	"files": 796,
+	"measuredAt": "2026-11-29",
+	"commentLines": 42816,
+	"codeLines": 302514,
+	"files": 802,
 	"dirs": {
 		".": 86,
 		".github/workflows": 107,
@@ -73,7 +73,7 @@ export const BASELINE = {
 		"internal/decisions": 2,
 		"internal/lease": 36,
 		"internal/logging": 22,
-		"internal/playbook": 1307,
+		"internal/playbook": 1303,
 		"internal/protocol": 1059,
 		"internal/resultspool": 170,
 		"internal/route": 296,
@@ -121,7 +121,7 @@ export const BASELINE = {
 		"internal/auth/apikey_cache.go": 124,
 		"internal/auth/postclose_guard_test.go": 82,
 		"internal/auth/session_cache.go": 116,
-		"internal/playbook/playbook.go": 116,
+		"internal/playbook/playbook.go": 114,
 		"internal/playbook/sensitive.go": 180,
 		"internal/protocol/applied.go": 20,
 		"internal/protocol/config_frames.go": 99,

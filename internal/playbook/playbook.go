@@ -185,9 +185,7 @@ func Code(err error) string {
 
 func IsCode(err error, code string) bool { return Code(err) == code }
 
-// Package 是一个已解析的目录包。
-//
-// **Files 是包体的唯一真相**：它按 `{相对路径: 正文}` 保存原始文件（含 `playbook.yaml`），
+// Package 是一个已解析的目录包：**Files 是包体的唯一真相**：它按 `{相对路径: 正文}` 保存原始文件（含 `playbook.yaml`），
 // store 直接把它当 `playbooks.files` 落库（D-I5），`includeBody` 也原样返回它。
 // 渲染时按 CapabilityPaths / SourcePaths 从 Files 取正文——不另存一份正文副本，
 // 避免"改了 Files 忘了 Docs"这类两份真相。

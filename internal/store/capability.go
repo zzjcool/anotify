@@ -58,7 +58,6 @@ func (e *VersionConflictError) Error() string {
 // Unwrap 让 errors.Is(err, ErrVersionConflict) 成立。
 func (e *VersionConflictError) Unwrap() error { return ErrVersionConflict }
 
-// Code 返回稳定机器码（server 直接用作 Status.reason）。
 func (e *VersionConflictError) Code() string { return CodeVersionContentImmutable }
 
 // CapabilityVersion 是 capability_versions 表的一行：一个 name@version 的定义。
@@ -135,10 +134,16 @@ func normalizeCapabilityWith(c *CapabilityVersion, validate func(*artifact.Artif
 	if verr := validate(norm); verr != nil {
 		return artifact.Artifact{}, fmt.Errorf("%w: %w", ErrCapabilityInvalid, verr)
 	}
-	if ierr := artifact.ValidateConcurrencyIsolation(&norm.Spec); ierr != nil {
-		return artifact.Artifact{}, fmt.Errorf("%w: %w", ErrCapabilityInvalid, ierr)
-	}
 	return *norm, nil
+}
+
+// validateNewCapabilityConcurrency 只判新写的一行（#737）：PATCH 只改 displayName / next、
+// 同内容重发走复用、playbook 安装来自不可变的版本行，这三类都不该在升级后变 400。
+func validateNewCapabilityConcurrency(spec artifact.Spec) error {
+	if ierr := artifact.ValidateConcurrencyIsolation(&spec); ierr != nil {
+		return fmt.Errorf("%w: %w", ErrCapabilityInvalid, ierr)
+	}
+	return nil
 }
 
 // marshalCapabilitySpec 把（已归一的）正文序列成落库字节。
@@ -207,6 +212,9 @@ func createCapabilityTx(ctx context.Context, ex queryExec, c *CapabilityVersion)
 		if err := validateFallbackParamsOn(ctx, ex, c.NamespaceID, norm.Spec); err != nil {
 			return err
 		}
+		if err := validateNewCapabilityConcurrency(norm.Spec); err != nil {
+			return err
+		}
 		return insertCapabilityOn(ctx, ex, c, &norm)
 	}
 
@@ -236,6 +244,9 @@ func createCapabilityTx(ctx context.Context, ex queryExec, c *CapabilityVersion)
 	c.Version = next
 	norm.Metadata.Version = next
 	if err := validateFallbackParamsOn(ctx, ex, c.NamespaceID, norm.Spec); err != nil {
+		return err
+	}
+	if err := validateNewCapabilityConcurrency(norm.Spec); err != nil {
 		return err
 	}
 	return insertCapabilityOn(ctx, ex, c, &norm)

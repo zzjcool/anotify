@@ -23,7 +23,6 @@ import (
 
 // mkCap 造一个未落库的能力行：正文是真实脚本（run.sh），不是 handler 镜像。
 //
-// next 是 v4 的路由声明（v3 的 outputs 端口已删除，同位置参数保留成 next）。
 func mkCap(nsID, name string, version int, next []string) *CapabilityVersion {
 	return &CapabilityVersion{
 		NamespaceID: nsID,
@@ -311,7 +310,28 @@ func TestCapabilityValidation(t *testing.T) {
 	}
 }
 
-func TestCapabilitySharedWorkDirConcurrencyRejected(t *testing.T) {
+func seedCapabilityRow(t *testing.T, db *DB, c *CapabilityVersion) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("seed begin tx: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	a := c.Artifact()
+	norm, err := artifact.Normalize(&a)
+	if err != nil {
+		t.Fatalf("seed normalize: %v", err)
+	}
+	if err := insertCapabilityOn(ctx, txExec{tx: tx}, c, norm); err != nil {
+		t.Fatalf("seed insert: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("seed commit: %v", err)
+	}
+}
+
+func TestCapabilitySharedDirConcurrencyRejected(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	nsID, _ := newTestNS(t, db)
@@ -323,6 +343,19 @@ func TestCapabilitySharedWorkDirConcurrencyRejected(t *testing.T) {
 	err := db.CreateCapability(ctx, &CapabilityVersion{NamespaceID: nsID, Name: "shared-dir", Version: 1, Spec: spec})
 	if !errors.Is(err, ErrCapabilityInvalid) {
 		t.Fatalf("共享目录 + maxPerNode=2 应当以 ErrCapabilityInvalid 被拒，实际 %v", err)
+	}
+	if got := artifact.Code(err); got != artifact.CodeConcurrencyInvalid {
+		t.Fatalf("期望短码 %q，实际 %q（%v）", artifact.CodeConcurrencyInvalid, got, err)
+	}
+
+	// #737 的真实形状：没有 run.workDir，撞目录来自 run.sh 的 cd "$REPO_DIR"。
+	nodeDir := v4Spec("", nil, "#!/bin/sh\nrepo_dir=${REPO_DIR:?没配}\ncd \"$repo_dir\"\n")
+	nodeDir.Run.Env = map[string]artifact.EnvValue{"REPO_DIR": {FieldPath: "vars.REPO_DIR"}}
+	nodeDir.Requires.Values = []string{"vars.REPO_DIR"}
+	nodeDir.Concurrency.MaxPerNode = &perNode
+	err = db.CreateCapability(ctx, &CapabilityVersion{NamespaceID: nsID, Name: "cd-node-dir", Version: 1, Spec: nodeDir})
+	if !errors.Is(err, ErrCapabilityInvalid) {
+		t.Fatalf("脚本 cd 节点目录 + maxPerNode=2 应当被拒，实际 %v", err)
 	}
 	if got := artifact.Code(err); got != artifact.CodeConcurrencyInvalid {
 		t.Fatalf("期望短码 %q，实际 %q（%v）", artifact.CodeConcurrencyInvalid, got, err)
@@ -352,6 +385,49 @@ func TestCapabilitySharedWorkDirConcurrencyRejected(t *testing.T) {
 	}
 	if got.Spec.Concurrency.EffectiveMaxPerNode() != 3 {
 		t.Fatalf("非默认 maxPerNode 往返 = %d", got.Spec.Concurrency.EffectiveMaxPerNode())
+	}
+}
+
+func TestCapabilityLegacySharedDirStillWritable(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+
+	perNode := 2
+	legacy := v4Spec("", []string{"notify"}, "#!/bin/sh\nexit 0\n")
+	legacy.Run.WorkDir = "/srv/repo"
+	legacy.Concurrency.MaxPerNode = &perNode
+	row := &CapabilityVersion{NamespaceID: nsID, Name: "legacy-shared", Version: 1, Spec: legacy}
+	seedCapabilityRow(t, db, row)
+
+	displayName := "旧行改个名"
+	cur, err := db.UpdateCapability(ctx, nsID, "legacy-shared", 1,
+		CapabilityPatch{DisplayName: &displayName}, ResourceVersion(row.ID, row.ResourceVersion))
+	if err != nil {
+		t.Fatalf("存量行 PATCH displayName 不应被新判据拦：%v", err)
+	}
+	if cur.DisplayName != displayName {
+		t.Fatalf("displayName 未更新：%q", cur.DisplayName)
+	}
+	empty := []string{}
+	cur, err = db.UpdateCapability(ctx, nsID, "legacy-shared", 1,
+		CapabilityPatch{Next: &empty}, ResourceVersion(cur.ID, cur.ResourceVersion))
+	if err != nil {
+		t.Fatalf("存量行 PATCH next 不应被新判据拦：%v", err)
+	}
+
+	if err := db.CreateCapability(ctx, &CapabilityVersion{NamespaceID: nsID, Name: "legacy-shared", Spec: row.Spec}); err != nil {
+		t.Fatalf("内容寻址重发同内容应复用，实际 %v", err)
+	}
+	if err := db.CreateCapability(ctx, &CapabilityVersion{NamespaceID: nsID, Name: "legacy-shared", Version: 1, Spec: row.Spec}); err != nil {
+		t.Fatalf("显式 v1 重发同内容应复用，实际 %v", err)
+	}
+	got, err := db.GetCapability(ctx, nsID, "legacy-shared", 1)
+	if err != nil {
+		t.Fatalf("get legacy-shared: %v", err)
+	}
+	if got.Spec.Concurrency.EffectiveMaxPerNode() != 2 || got.Spec.Run.WorkDir != "/srv/repo" {
+		t.Fatalf("存量正文被改写：%+v", got.Spec)
 	}
 }
 
@@ -436,7 +512,6 @@ func TestCapabilityDisplayName(t *testing.T) {
 }
 
 // TestCapabilityDigestMatchesArtifactContent digest 是正文规范字节的摘要
-// （v3 的 content_hash ≡ digest 口径在 v4 由 artifact.Digest 唯一实现）。
 func TestCapabilityDigestMatchesArtifactContent(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -466,8 +541,6 @@ func TestCapabilityDigestMatchesArtifactContent(t *testing.T) {
 // TestCapabilitySameSpecExplicitNewVersionCreatesNewRow 父裁定 #3（B 轮）：
 // 同一份正文 + **显式新版本号** = 合法的新行（新 UID、两行并存）。
 //
-// 两个输入都是「新对象、ID 为空」，只有 version 不同——这正是 v3
-// `TestCapabilityVersionAppendOnly` 的原意，v4 用真实输入/DDL/错误区分：
 //   - 同版不同内容 → ErrVersionConflict（TestCapabilitySameVersionDifferentContentRejected）；
 //   - 同版同内容 → 复用（TestCapabilityIdempotentCreate）；
 //   - 新版同内容 → 建新行（本用例）。
@@ -525,7 +598,6 @@ func TestCapabilitySameSpecExplicitNewVersionCreatesNewRow(t *testing.T) {
 
 // TestCapabilityCreateEdgeWriteFailureRollsBack 拒绝真实 edge INSERT 时，已写下的
 // 能力正文/digest 与第一条边必须整体回滚。两个 target 都存在：这不是输入校验，
-// 也不把 store 允许保存未解析 next 的行为假扮成 v3 的 ErrEdgeRejected guard。
 func TestCapabilityCreateEdgeWriteFailureRollsBack(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
