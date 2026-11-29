@@ -75,7 +75,7 @@ export async function observability(d, mode) {
     assert.ok(filtered.response.items.every(event => event.spec.traceUID === d.fx('defaultTrace')));
     await page.locator('#scope-switcher .scope-trigger').click(); // #573：范围只有侧栏一个入口，切范围 = 整页重载
     await page.locator('#scope-switcher [data-ns-id="prod"]').click();
-    await page.waitForURL('**namespace=prod');
+    await page.waitForFunction(() => new URL(location.href).searchParams.get('namespace') === 'prod'); // #585：URL 还带筛选，按参数判范围不按后缀
     await page.waitForFunction(() => (document.getElementById('ev-scope-line')?.textContent || '').includes('prod'), null, { timeout: 15000 });
     await page.waitForFunction(() => window.__f3Calls.some(c => c.url.includes('/console/events') && c.url.includes('namespace=prod') && !!c.response), null, { timeout: 15000 });
     await settledList();
@@ -96,7 +96,7 @@ export async function observability(d, mode) {
     assert.match(String(foreign.body.message), /continue token/);
     await page.locator('#scope-switcher .scope-trigger').click();
     await page.locator('#scope-switcher [data-ns-id="default"]').click(); // 反向：切回 default ⇒ 列表回到非空（空→非空）
-    await page.waitForURL('**namespace=default');
+    await page.waitForFunction(() => new URL(location.href).searchParams.get('namespace') === 'default');
     await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length > 0, null, { timeout: 15000 });
     const backList = (await calls()).findLast(c => c.url.includes('/console/events'));
     assert.ok(backList.url.includes('namespace=default'));
