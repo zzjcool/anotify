@@ -1260,11 +1260,6 @@ func (a *capabilityAPI) nodesAvailableCondition(ctx context.Context, row *store.
 }
 
 // capabilityNodeAvailabilityMessage 是人话（message 可变、不参与判断）。
-//
-// #575：只给一句汇总原因会把页面引到错的排查方向（一台无关的离线节点就能把「这个版本
-// 没部署到在线节点」盖成「没有在线节点」）。所以在汇总原因后面**按每台节点**列事实：
-// 汇总回答「该找谁」，逐节点明细回答「每台机器各差什么」。最多列 4 台（这是给人看的诊断
-// 视图，不是数据导出），其余折叠成「等 N 台」。
 func capabilityNodeAvailabilityMessage(reason string, eligible int, reasons map[string]string, nameOf func(string) string) string {
 	message := capabilityNodeAvailabilitySummary(reason, eligible)
 	if len(reasons) == 0 {
@@ -1302,7 +1297,6 @@ func capabilityNodeAvailabilityMessage(reason string, eligible int, reasons map[
 	return message + "：" + strings.Join(parts, "；")
 }
 
-// capabilityNodeAvailabilitySummary 是汇总原因那一句。
 func capabilityNodeAvailabilitySummary(reason string, eligible int) string {
 	switch reason {
 	case protocol.ConditionReasonNodeOffline:
@@ -1325,7 +1319,6 @@ func capabilityNodeAvailabilitySummary(reason string, eligible int) string {
 	}
 }
 
-// capabilityNodeReasonText 是逐节点的一短语事实（空串 = 不解释，只列名字）。
 func capabilityNodeReasonText(reason string) string {
 	switch reason {
 	case protocol.ConditionReasonNodeOffline:

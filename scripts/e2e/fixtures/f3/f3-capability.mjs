@@ -618,8 +618,7 @@ export async function capability(d){
 			const dp = await openCap(page, "deploy-preview");
 			const dpConds = await dp.textContent('[data-sec="conditions"]');
 			// #575：汇总原因不再让无关的离线节点盖掉在线节点的事实。这个用例前面建过一台在线的
-			// f3-deploy-target（它没有 deploy-preview），所以真实权威下的原因必须是 NotDeployed
-			// （该去点部署）；旧口径「离线优先」会把它报成 NodeOffline，把人引去查网络。
+			// f3-deploy-target（它没有 deploy-preview），所以真实权威下必须是 NotDeployed（该去点部署）。
 			// 逐节点明细同时要列出离线节点的名字：汇总回答「该找谁」，明细回答每台差什么。
 			assert.match(
 				dpConds,
@@ -764,7 +763,7 @@ export async function capability(d){
 			const pd = await openCap(page, "prod-deploy");
 			const pdConds = await pd.textContent('[data-sec="conditions"]');
 			// #575：prod 的节点申报的是 default，所以在线的 f3-deploy-target 给出 NamespaceUnauthorized
-			// （先解决授权）；旧口径「离线优先」会把它报成 NodeOffline，把人引去查网络。
+			// （先解决授权），而不是把在线节点的事实盖成离线。
 			assert.match(
 				pdConds,
 				d.mock ? /NodeOffline/ : /NamespaceUnauthorized/,
