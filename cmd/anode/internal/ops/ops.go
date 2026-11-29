@@ -40,9 +40,15 @@ const maxUpgradeBytes int64 = 200 << 20
 // UpgradeTimeout 是一次升级下载 + 替换的总等待上限。
 const UpgradeTimeout = 30 * time.Second
 
-// Drainer 是升级/退出前的 drain 入口（runner 实现）。
+// Drainer 是升级/退出前注入的 drain 入口（runner 实现）。三个方法都在接口里，是因为运维帧
+// 要靠它们「失败即恢复接单」：只做运行期类型断言的话，runner 侧重命名或换实现就会静默降级成
+// no-op，升级超时/替换失败后节点永久 draining（#795 review）。Drain 停止授权并等进程组回收；
+// CancelDrain 撤销 draining（升级前置或替换失败后立刻恢复接单）；
+// ActiveTasks 返回仍占着物理槽位的 taskId，非空就不允许替换二进制。
 type Drainer interface {
 	Drain(ctx context.Context)
+	CancelDrain(reason string)
+	ActiveTasks() map[string]bool
 }
 
 // UpgradeConfig 是自我升级的注入点（测试用临时可执行文件 + httptest，不碰宿主）。
@@ -359,11 +365,9 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.U
 			a.cancelDrain("upgrade drain 超时")
 			return fail(protocol.UpgradeErrDrainUnconfirmed, "drain 超时，未确认进程组回收，不替换（已恢复接单）")
 		}
-		if active, ok := a.Runner.(interface{ ActiveTasks() map[string]bool }); ok {
-			if left := len(active.ActiveTasks()); left != 0 {
-				a.cancelDrain("尚有未回收物理槽位")
-				return fail(protocol.UpgradeErrDrainUnconfirmed, fmt.Sprintf("尚有 %d 个未回收物理槽位，不替换（已恢复接单）", left))
-			}
+		if active := a.Runner.ActiveTasks(); len(active) != 0 {
+			a.cancelDrain("尚有未回收物理槽位")
+			return fail(protocol.UpgradeErrDrainUnconfirmed, fmt.Sprintf("尚有 %d 个未回收物理槽位，不替换（已恢复接单）", len(active)))
 		}
 	}
 
@@ -388,8 +392,8 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.U
 }
 
 func (a *Agent) cancelDrain(reason string) {
-	if aborter, ok := a.Runner.(interface{ CancelDrain(string) }); ok {
-		aborter.CancelDrain(reason)
+	if a.Runner != nil {
+		a.Runner.CancelDrain(reason)
 	}
 }
 

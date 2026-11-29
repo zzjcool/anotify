@@ -229,6 +229,9 @@ func TestUpgradeReplacesTargetAndRestarts(t *testing.T) {
 	if !drainer.called {
 		t.Fatal("升级前必须先 drain（停止授权/回收进程组）")
 	}
+	if len(drainer.canceled) != 0 {
+		t.Fatalf("升级成功就不能撤销 drain（重启前重新开闸会接下马上被 exec 变成孤儿的新任务）：%v", drainer.canceled)
+	}
 }
 
 func TestUpgradeBadSHADoesNotReplaceOrRestart(t *testing.T) {

@@ -36,6 +36,8 @@ import (
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
+var _ ops.Drainer = (*runner.Runner)(nil)
+
 // Options 是节点装配参数。
 type Options struct {
 	// Config 是已严格校验的 anode.yaml。
@@ -256,6 +258,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 
 	// 收尾：drain（停止授权 + 等进程组回收 + 报回执）→ 关网关/监听 → 等 attempt 收尾 → 断流。
+	a.runner.MarkTerminating()
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	a.runner.Drain(drainCtx)
 	drainCancel()

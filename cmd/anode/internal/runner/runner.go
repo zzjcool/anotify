@@ -163,6 +163,7 @@ type Runner struct {
 	pendingCxl     map[string]*protocol.CancelAckFrame
 	draining       bool
 	closed         bool
+	terminating    bool
 	lastDrainLog   time.Time
 	wg             sync.WaitGroup
 }
@@ -261,12 +262,22 @@ func (r *Runner) Draining() bool {
 	return r.draining
 }
 
+// MarkTerminating 标记进程已进入停服收尾（SIGTERM 已到）：此后的 CancelDrain 不再恢复接单。
+//
+// 不能用 closed 代替：closed 要等到 Close，而停服先跑 30s Drain + 5s 网关收尾，
+// 那个窗口里还在退出的节点会被一次升级回滚重新开闸（#795 review）。
+func (r *Runner) MarkTerminating() {
+	r.mu.Lock()
+	r.terminating = true
+	r.mu.Unlock()
+}
+
 // CancelDrain 撤销 Drain 置上的 draining：升级没走完（下载/校验/替换失败、drain 未确认）时恢复接单。
 //
 // 已经在退出的节点不恢复：进程马上消失，恢复接单只会接一堆干不完的活。
 func (r *Runner) CancelDrain(reason string) {
 	r.mu.Lock()
-	resumed := r.draining && !r.closed
+	resumed := r.draining && !r.closed && !r.terminating
 	if resumed {
 		r.draining = false
 	}
@@ -471,7 +482,11 @@ func (r *Runner) reclaimGroup(pgid int) {
 		}
 		_ = syscall.Kill(-pgid, syscall.SIGKILL)
 		if !waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, r.recoveryStop) {
-			r.logf("runner: 历史进程组 %d SIGKILL 后仍未确认消失（#750），下次启动再查", pgid)
+			select {
+			case <-r.recoveryStop:
+			default:
+				r.logf("runner: 历史进程组 %d SIGKILL 后仍未确认消失（#750），下次启动再查", pgid)
+			}
 		}
 	}()
 }
@@ -996,9 +1011,19 @@ func drainStopFromCtx(ctx context.Context) (<-chan struct{}, func()) {
 }
 
 // Close 等待所有 attempt 收尾（进程组回收）。
+//
+// 先关 recoveryStop 再等：历史残留观察者只在 recoveryStop 关闭时退出，进程组卡在
+// 「SIGKILL 后仍未消失」时它们永不退出；反过来先等 wg，Close 就要烧满整个 ctx 才换到
+// 同一结论。Drain 已经做过有界确认，确认不了的事实由持久记录（reaped=false + pgid）
+// 交给下次启动核查，所以退出时不等观察者（#795 review）。
 func (r *Runner) Close(ctx context.Context) {
 	r.mu.Lock()
 	r.closed = true
+	select {
+	case <-r.recoveryStop:
+	default:
+		close(r.recoveryStop)
+	}
 	r.mu.Unlock()
 	done := make(chan struct{})
 	go func() { r.wg.Wait(); close(done) }()
@@ -1006,13 +1031,6 @@ func (r *Runner) Close(ctx context.Context) {
 	case <-done:
 	case <-ctx.Done():
 	}
-	r.mu.Lock()
-	select {
-	case <-r.recoveryStop:
-	default:
-		close(r.recoveryStop)
-	}
-	r.mu.Unlock()
 }
 
 func (r *Runner) budgetLocked() (int, protocol.Limits) {
