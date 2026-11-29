@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,14 @@ import (
 
 // SessionCookieName 是会话 Cookie 名。
 const SessionCookieName = "anotify_session"
+
+func writeAuthError(w http.ResponseWriter, code int, message string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(struct {
+		Error string `json:"error"`
+	}{Error: message})
+}
 
 // ctxKey 是 request context 的私有键类型。
 type ctxKey string
@@ -184,17 +193,20 @@ func (m *SessionManager) ClearCookie(w http.ResponseWriter) {
 }
 
 // Middleware 校验会话 Cookie，把 userID 注入 request context。
-// 未登录/会话无效时返回 401。
+//
+// 未登录/会话无效时返回 401，体是 AuthError 形状（`{"error":…}`）：api/auth.yaml 规定
+// 中间件产生的 401 是 AuthError401，handler 产生的才是 Status401。这里用编码器写而不是
+// http.Error —— 后者发 text/plain，客户端按 JSON 解析会先栽在 content-type 上（#806）。
 func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(SessionCookieName)
 		if err != nil || c.Value == "" {
-			slog.Warn("session cookie missing",
+			slog.Debug("session cookie missing",
 				"event", "auth.session.invalid",
 				"reason", "missing_cookie",
 				"path", r.URL.Path,
 			)
-			http.Error(w, `{"error":"未登录"}`, http.StatusUnauthorized)
+			writeAuthError(w, http.StatusUnauthorized, "未登录")
 			return
 		}
 		// 会话校验走缓存热路径：命中时 0 次 DB 往返，未命中才 GetSession+GetUserByID。
@@ -208,7 +220,7 @@ func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 					"path", r.URL.Path,
 				)
 				m.ClearCookie(w)
-				http.Error(w, `{"error":"账户已被禁用"}`, http.StatusUnauthorized)
+				writeAuthError(w, http.StatusUnauthorized, "账户已被禁用")
 				return
 			}
 			slog.Warn("session invalid",
@@ -216,7 +228,7 @@ func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 				"reason", err.Error(),
 				"path", r.URL.Path,
 			)
-			http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusUnauthorized)
+			writeAuthError(w, http.StatusUnauthorized, err.Error())
 			return
 		}
 		// 刷新活跃时间：touchInterval 内（默认 60s 窗口）最多落库一次，且是异步写，

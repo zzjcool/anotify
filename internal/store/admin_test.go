@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -333,5 +334,54 @@ func TestListAllSessions(t *testing.T) {
 	}
 	if sessions[0].Username != "alice" {
 		t.Errorf("username 应为 alice, got %q", sessions[0].Username)
+	}
+}
+
+func TestUserWithStatsByID(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	u := &User{ID: NewUserID(), Username: "stats-" + NewUserID(), DisplayName: "Stats", CreatedAt: Now()}
+	if _, err := db.RegisterUser(ctx, u); err != nil {
+		t.Fatalf("register user: %v", err)
+	}
+	if err := db.CreateSession(&Session{
+		ID: NewSessionID(), UserID: u.ID, DeviceName: "Test", CreatedAt: Now(),
+		ExpiresAt: Now() + 3600, LastSeen: Now(),
+	}); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	got, err := db.UserWithStatsByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("get user with stats: %v", err)
+	}
+	if got.ID != u.ID || got.Username != u.Username || got.DisplayName != "Stats" ||
+		got.Role != u.Role || got.Disabled != u.Disabled || got.CreatedAt != u.CreatedAt {
+		t.Fatalf("往返不一致: got %+v, want %+v", got.User, u)
+	}
+	if got.SessionCount != 1 || got.KeyCount != 0 {
+		t.Fatalf("计数口径不一致: keyCount=%d sessionCount=%d", got.KeyCount, got.SessionCount)
+	}
+
+	list, err := db.ListUsersWithStats(ctx)
+	if err != nil {
+		t.Fatalf("list users with stats: %v", err)
+	}
+	var fromList *UserWithStats
+	for _, cand := range list {
+		if cand.ID == u.ID {
+			fromList = cand
+		}
+	}
+	if fromList == nil {
+		t.Fatal("列表里没有刚建的用户")
+	}
+	if *fromList != *got {
+		t.Fatalf("单行读与列表读计数口径不一致: single %+v, list %+v", got, fromList)
+	}
+
+	if _, err := db.UserWithStatsByID(ctx, "usr_missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在的 id 应 ErrNotFound, got %v", err)
 	}
 }

@@ -108,6 +108,7 @@ type wiringEnv struct {
 	db     *DB
 	userID string
 	nsID   string
+	nsSlug string
 	sessID string
 
 	capID     string
@@ -193,7 +194,7 @@ func newWiringEnv(t *testing.T) *wiringEnv {
 	t.Logf("夹具铺好后清了 %d 条缓存条目（铺库路径自己用过的缓存版读路径）", polluted)
 
 	return &wiringEnv{
-		db: db, userID: u.ID, nsID: ns.ID, sessID: sess.ID,
+		db: db, userID: u.ID, nsID: ns.ID, nsSlug: ns.Slug, sessID: sess.ID,
 		capID: capDef.ID, capName: capDef.Name, capDigest: capDef.Digest,
 		eventID: ev.ID, traceID: ev.TraceID, deliveryID: deliveryID,
 		taskID: task.ID,
@@ -341,6 +342,26 @@ func wiringSteps() []wiringStep {
 			}
 			if ns.ID != e.nsID {
 				return fmt.Errorf("拿到命名空间 %q, want %q", ns.ID, e.nsID)
+			}
+			return nil
+		}},
+		{"namespace.go GetNamespaceBySlug", func(ctx context.Context, e *wiringEnv) error {
+			ns, err := e.db.GetNamespaceBySlug(ctx, e.nsSlug)
+			if err != nil {
+				return err
+			}
+			if ns.ID != e.nsID {
+				return fmt.Errorf("按 slug 拿到命名空间 %q, want %q", ns.ID, e.nsID)
+			}
+			return nil
+		}},
+		{"admin.go UserWithStatsByID", func(ctx context.Context, e *wiringEnv) error {
+			u, err := e.db.UserWithStatsByID(ctx, e.userID)
+			if err != nil {
+				return err
+			}
+			if u.ID != e.userID {
+				return fmt.Errorf("拿到用户 %q, want %q", u.ID, e.userID)
 			}
 			return nil
 		}},

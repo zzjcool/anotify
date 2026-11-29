@@ -4767,7 +4767,7 @@ components:
       properties:
         phase:
           type: string
-          description: "pending / waiting_for_slot / running / succeeded / failed / cancelled / abandoned"
+          description: "pending / running / succeeded / failed / cancelled / abandoned"
         waitingReason:
           type: [string, 'null']
         nextAttemptAt:
