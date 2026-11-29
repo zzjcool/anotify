@@ -68,10 +68,11 @@ git show <sha>:<path>                                          # 具体某一份
 - **注释**只写：非显然的取舍、外部约束（内核/浏览器/协议怪癖）、危险操作警告。复述函数名、
   解释显而易见的 `if`、历史流水账、TODO 式吐槽 —— 一律删。
 - 两道棘轮各管一段：`check-annotations`（L5）管**留下的**注释不许说谎（引用/锚点必须解析）；
-  `check-comment-density`（L12）管**总量**只许降 —— 目录与仓库注释行冻结在基线，
-  单文件上限 = max(12, 代码行 × 0.5)。
+  `check-comment-density`（L12）管**实现注释**总量只许降 —— 目录与仓库实现注释行冻结在基线，
+  单文件上限 = max(12, 代码行 × 0.5)。**导出符号的 doc 注释单列**（#767）：紧贴 `func`/`type`/`const`/`var`
+  或 ESM `export` 声明上方的连续注释块只守下限、不设上限 —— `go doc` 看得见的 API 文档不会因为棘轮而删除。
 - **文档**只留操作手册。`docs/design`、`docs/specs`、`docs/plans` 重建即判红；
   `docs/v4`、`docs/research`、`docs/perf` 已删（重建即判红）；`docs/contracts` 的文件数进了棘轮，只许下调。
   容量与背压的测量快照留在 [`reports/capacity-and-backpressure.md`](reports/capacity-and-backpressure.md)。
-- 删完同批下调基线：`node scripts/check-comment-density.mjs --update`（只降不升；抬高直接拒）。
+- 删完同批下调基线：`node scripts/check-comment-density.mjs --update`（实现注释只降不升，抬高直接拒；doc 下限同批跟着降）。
 - 逐目录判据与分批计划见 [reports/comment-and-doc-ratchet.md](reports/comment-and-doc-ratchet.md)。
