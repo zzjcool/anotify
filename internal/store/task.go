@@ -138,6 +138,8 @@ type Task struct {
 	// 不授执行权；grant 必须带着同一个 assignment_id 来换租约。
 	AssignmentID    string `json:"assignmentId"`
 	ProposedAttempt int    `json:"proposedAttempt"`
+	// DispatchStaleRejects 是「派了但回来的是过期/不匹配的拒绝」的连续次数（#739，与 Attempt 无关）。
+	DispatchStaleRejects int `json:"-"`
 	// AssignmentExpiresAt 是这次候选的**统一有界窗口**（与节点 reservation 同一截止时刻）。
 	// 窗口失效后不得再据它 grant；新派发写新 assignment + 新窗口。
 	AssignmentExpiresAt *int64 `json:"assignmentExpiresAt"`
@@ -200,7 +202,8 @@ const taskColumns = `id, namespace_id, trace_id, parent_task_id, capability_id, 
 	lease_id, lease_until, lease_instance_id, attempt_token_hash, waiting_reason, next_attempt_at,
 	cancel_reason, cancel_requested_at, stop_intent, reported, summary, artifacts, error,
 	created_at, started_at, finished_at, namespace_vars, namespace_vars_revision, result_json, result_accepted_at,
-	outcomes, decision, decision_at, decision_token_hash, decision_expires_at`
+	outcomes, decision, decision_at, decision_token_hash, decision_expires_at,
+	dispatch_stale_rejects`
 
 // scanTask 从一行结果解析 Task（三处 JSON 列在这里一次解完）。
 func scanTask(rows *sql.Rows) (*Task, error) {
@@ -224,6 +227,7 @@ func scanTask(rows *sql.Rows) (*Task, error) {
 		&t.CancelReason, &t.CancelRequestedAt, &t.StopIntent, &reported, &t.Summary, &artifacts, &t.Error,
 		&t.CreatedAt, &t.StartedAt, &t.FinishedAt, &nsVars, &t.NamespaceVarsRevision, &rawResult, &t.ResultAcceptedAt,
 		&outcomes, &decision, &t.DecisionAt, &t.DecisionTokenHash, &t.DecisionExpiresAt,
+		&t.DispatchStaleRejects,
 	); err != nil {
 		return nil, fmt.Errorf("scan task: %w", err)
 	}
@@ -700,9 +704,8 @@ func (d *DB) ListDispatchableTasks(ctx context.Context, now int64, limit int) ([
 //
 // 前面的节点状态读只用于给出准确错误，真正的判定在 UPDATE 的 WHERE 里（原子）。
 //
-// assignment 带**统一有界窗口**（AssignmentWindowSec，初值 30s）：它与节点侧 pending
-// reservation 用同一个截止时刻（task.dispatch.assignmentExpiresAt），窗口失效后 grant
-// 不得再使用它。同一 assignment/节点在窗口内重复 assign 是幂等的（不写第二份 reservation）。
+// assignment 带**统一有界窗口**（AssignmentWindowSec）：它节点侧 pending reservation 同一截止
+// 时刻（task.dispatch.assignmentExpiresAt），窗口失效后 grant 不得再用；窗口内重复 assign 幂等。
 func (d *DB) AssignTask(ctx context.Context, taskID, nodeID, assignmentID string, proposedAttempt int) error {
 	return d.AssignTaskAt(ctx, taskID, nodeID, assignmentID, proposedAttempt, Now())
 }
@@ -806,10 +809,8 @@ const TaskRejectSlotUnavailable = "slot_unavailable"
 
 // RejectAssignment 处理节点的 `task.reject`：合法理由只有两个：
 //
-// - `stale_config`：机器级配置还没 apply 完 → 回 pending + waiting_for_config，
-// 带 5s 起/上限 60s 的退避；
-// - `slot_unavailable`：本机没有真实空槽 / 预算已满 / 已有占用 → 回 pending +
-// waiting_for_slot，同样有界退避。
+// - `stale_config`：机器级配置还没 apply 完 → 回 pending + waiting_for_config + 退避；
+// - `slot_unavailable`：本机没有真实空槽 / 预算已满 / 已有占用 → 回 waiting_for_slot + 退避。
 //
 // 两条路径都**不计 attempt、不占槽、不改 node 归属**：它们不是执行失败（否则一次配置
 // 延迟或一次容量抖动就能把任务打成 abandoned）。未知理由一律 fail-closed。
@@ -1092,6 +1093,11 @@ func cancelPhase(stopIntent, reason string) string {
 //
 // 返回 (重排条数, 直接终态条数)。
 func (d *DB) RecoverLostLeases(ctx context.Context, now int64) (int, int, error) {
+	requeued, abandoned, err := d.RecoverLostLeasesTracking(ctx, now)
+	return requeued, len(abandoned), err
+}
+
+func (d *DB) RecoverLostLeasesTracking(ctx context.Context, now int64) (int, []*Task, error) {
 	if now == 0 {
 		now = Now()
 	}
@@ -1104,24 +1110,25 @@ func (d *DB) RecoverLostLeases(ctx context.Context, now int64) (int, int, error)
 		            SELECT 1 FROM nodes n WHERE n.id = tasks.node_id AND n.status IN (?,?))))`,
 		TaskRunning, now, NodeStatusOnline, NodeStatusDraining)
 	if err != nil {
-		return 0, 0, fmt.Errorf("recover lost leases: %w", err)
+		return 0, nil, fmt.Errorf("recover lost leases: %w", err)
 	}
 	lost := []*Task{}
 	for rows.Next() {
 		t, serr := scanTask(rows)
 		if serr != nil {
 			rows.Close()
-			return 0, 0, serr
+			return 0, nil, serr
 		}
 		lost = append(lost, t)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, 0, fmt.Errorf("recover lost leases: iterate: %w", err)
+		return 0, nil, fmt.Errorf("recover lost leases: iterate: %w", err)
 	}
 	rows.Close()
 
-	requeued, abandoned := 0, 0
+	requeued := 0
+	abandoned := []*Task{}
 	for _, t := range lost {
 		rq, err := d.recoverOne(ctx, t, now)
 		if err != nil {
@@ -1130,7 +1137,7 @@ func (d *DB) RecoverLostLeases(ctx context.Context, now int64) (int, int, error)
 		if rq {
 			requeued++
 		} else {
-			abandoned++
+			abandoned = append(abandoned, t)
 		}
 	}
 	return requeued, abandoned, nil

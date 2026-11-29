@@ -74,8 +74,9 @@ paths:
             "为什么没跑"就在这里面，所以它不被过滤掉。
           - `tasks`：按建行顺序（时间线按它走）的任务信封。
           - `pruned`：`events` 里**纯剪枝**的那些行（事件收到了但没派发）。
-            未解析派发失败（`downstream_missing`）是 failed Task + 观察事件，
-            不是剪枝，因此不出现在 `pruned` 里（capability.md §6.2）。
+            **失败事实行**（`downstream_missing` / `task_failed`）是 failed Task 的伴随行，
+            不是剪枝，因此不出现在 `pruned` 里（capability.md §6.2）。`router_failed`
+            沿用 #522 的既有语义，仍按剪枝投影。
 
         每条 `events[]` 的 `status` 同样带 trace 级 `dispatched`（任务数）与 `prunedCount`
         （纯剪枝条数）；但这里的 `pruned` **只对观察行自身非 `null`**（全量已由 `pruned[]`
@@ -419,8 +420,11 @@ components:
           type: string
           description: |
             观察原因码（与剪枝原因同词表）。**省略**的两种情况：
-            ① 普通事件没有 reason 事实；② 未解析派发失败（`downstream_missing`）的观察行
-            ——store 把它统一写成 `Pruned`，照抄会把"任务失败"报告成"剪枝"，所以宁可不给。
+            ① 普通事件没有 reason 事实；② **失败事实行**（`downstream_missing` /
+            `task_failed`）——store 把观察行统一写成 `Pruned`，照抄会把"任务失败"报告成
+            "剪枝"，所以宁可不给。这些行的失败码看 `spec.eventType`；`task_failed` 的
+            payload 把任务失败码放在 `failureReason`（`reason` 这个键属于剪枝留痕，
+            两边不同义）。
         eventType:
           type: string
           description: |
@@ -438,8 +442,7 @@ components:
             （`POST …/capabilities/{name}/test`）。它不改 trace 全景，只用于展示与事件流过滤
             （`?origin=test`）：统计口径（`/v1/stats` 的事件数）在 store 已经排除 `test`。
         deliveryId:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: |
             外部投递幂等键（投递体的 `id`）。恒存在：没有就是 `null`。
             窗口内同 `deliveryId` 只算一条事件（重复投递返回原 event/trace）。
@@ -479,9 +482,9 @@ components:
             `0` 且 `prunedCount`>0 = 一条都没派发出去；两者都是 0 = 这次投递没留下任务也没有
             剪枝留痕（例如任务行已被保留期清理）。
         pruned:
-          allOf:
+          oneOf:
             - $ref: '#/components/schemas/EventPruneFact'
-          nullable: true
+            - type: 'null'
           description: |
             剪枝观察（事件收到了但没派发）。一个字段两种来源：
 
@@ -493,15 +496,16 @@ components:
                 **恒为 `null`**：全量就在同一份响应里，再给一个「代表」会让读者以为这条
                 事件被剪了（按行数剪枝事实的客户端也会翻倍）。
 
-            未解析派发失败（`downstream_missing`）是 failed Task + 观察事件，不是剪枝，
-            所以它自己的 `pruned` 恒为 `null`（也不占用「首条代表」）。
+            **失败事实行**（`downstream_missing` / `task_failed`，都是 failed Task 的
+            伴随行）不是剪枝，所以它们自己的 `pruned` 恒为 `null`（也不占用「首条代表」）。
 
             形状保持对象（`{reason, detail}`）而不是数组：既有客户端（trace 视图、
             控制台展开明细）按对象读；条数由 `prunedCount` 承担，全量逐条走 trace 视图。
         prunedCount:
           type: integer
           description: |
-            该 trace 的**纯剪枝**条数（`source=route` 且 type 不是 `downstream_missing`）。
+            该 trace 的**纯剪枝**条数（`source=route` 且不是失败事实行：`downstream_missing` /
+            `task_failed`；`router_failed` 沿用 #522 的剪枝口径）。
             `pruned` 只给其中首条；要逐条诊断走 `GET …/traces/{traceId}` 的 `pruned[]`。
       additionalProperties: false
     EventPruneFact:
@@ -519,13 +523,16 @@ components:
             封闭原因码，权威定义在 `internal/protocol/enums.go`：剪枝码 `pruneReasons`
             （`no_target` / `event_schema` / `param_schema` / `param_type` / `param_missing` /
             `capability_disabled` / `no_match` / `max_hops` / `budget`）、决策通道观察码
-            `routeObservationReasons`（`no_decision` / `router_failed` / `outcome_dropped` /
-            `outcome_not_declared`），以及被拒绝的 emit 留下的 `target_not_declared`
+            `routeObservationReasons` 的全部（`no_decision` / `router_failed` /
+            `outcome_dropped` / `outcome_not_declared`），以及被拒绝的 emit 留下的
+            `target_not_declared`
             （调用方拿到 400，闭集见 `internal/store/emission.go` 的 `emitRejectionReasons`；
             它进 `pruned[]` 是为了让「为什么下游没跑」可查，不表示这次 emit 被接受）。
 
-            `downstream_missing` **不在此列**：未解析派发失败是 failed Task + 观察事件，
-            不是剪枝（`pruned[]` 会把它过滤掉，见 trace 响应里 `prunedCount` 的口径）。
+            **失败事实行不在此列**：`downstream_missing`（未解析派发失败）与
+            `task_failed`（普通任务终态失败）都是 failed Task 的伴随行，不是剪枝 ——
+            `pruned[]` / `prunedCount` / `status.pruned` 会把它们过滤掉（见 trace 响应里
+            `prunedCount` 的口径）。`router_failed` 仍属于剪枝观察码。
         detail:
           type: string
           description: 给人看的补充（缺哪个参数、哪个字段类型不对），不参与任何判定
@@ -570,8 +577,8 @@ components:
         pruned:
           type: array
           description: |
-            `events` 里的**纯剪枝**子集（原样给事件信封）。未解析派发失败
-            （`downstream_missing`）不算剪枝，所以不会出现在这里。
+            `events` 里的**纯剪枝**子集（原样给事件信封）。失败事实行
+            （`downstream_missing` / `task_failed`）不算剪枝，所以不会出现在这里。
           items:
             $ref: '#/components/schemas/Event'
       additionalProperties: false
@@ -700,8 +707,7 @@ components:
         traceId:
           type: string
         parentTaskId:
-          type: string
-          nullable: true
+          type: [string, 'null']
         capabilityId:
           type: string
         capability:
@@ -717,8 +723,7 @@ components:
           type: string
           description: 恒 `pending`（孤儿只从 pending 里挑）
         nodeId:
-          type: string
-          nullable: true
+          type: [string, 'null']
         nodeName:
           type: string
         configRevision:
@@ -734,8 +739,7 @@ components:
         proposedAttempt:
           type: integer
         assignmentExpiresAt:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
         idempotent:
           type: boolean
         namespaceVarsRevision:
@@ -744,18 +748,15 @@ components:
         leaseId:
           type: string
         leaseUntil:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
         waitingReason:
           type: string
         nextAttemptAt:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
         cancelReason:
           type: string
         cancelRequestedAt:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
         reported:
           type: boolean
         summary:
@@ -767,17 +768,14 @@ components:
         error:
           type: string
         exitCode:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
         # 时间戳是 **Unix 秒整数**（store 行事实），不是信封里的 RFC3339 字符串。
         createdAt:
           type: integer
         startedAt:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
         finishedAt:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
         # ---- store.OrphanPendingTask 追加的两个判断字段 ----
         idleSec:
           type: integer

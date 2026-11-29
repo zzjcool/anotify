@@ -28,6 +28,13 @@ spec:
   lifecycle:
     idempotent: false
     timeoutSec: 3600
+    idleTimeoutSec: 900
+    onFailure:
+      to: '{{values.project}}-record'
+      reasons: [timeout, no_progress]
+      params:
+        outcome: timeout
+        findings: '因超时或无进展终止：lifecycle.timeoutSec / idleTimeoutSec 到点被平台终止'
   run:
     entrypoint: run.sh
     files:
@@ -60,7 +67,7 @@ spec:
 
         repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
         agent=${AGENT_CMD:-pi}
-        agent_args=${AGENT_ARGS:--p}
+        agent_args=${AGENT_ARGS:--p --no-extensions}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         verdict="$art_dir/agent-verdict.json"
         log_file="$art_dir/agent.log"

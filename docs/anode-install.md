@@ -314,6 +314,7 @@ server: wss://hub.example.com
 token: "REPLACE_WITH_EXISTING_NODE_IDENTITY_TOKEN"
 namespaces: [default]
 listen: tcp://127.0.0.1:0            # 默认仅本机、随机实际端口；可用 unix:///run/anode/emit.sock
+idleTimeoutSec: 0                    # 无进展上限（秒）：连这么久没有新字节就按 no_progress 终止；0/省略 = 关闭
 vars:
   SOURCE_ROOT: /srv/project
 limits:
@@ -323,6 +324,12 @@ limits:
 envPassthrough:
   - API_KEY
 ```
+
+`idleTimeoutSec` 是**节点级**的无进展默认：能力可以在自己的 `spec.lifecycle.idleTimeoutSec`
+里覆盖它（能力省略 = 用本键，本键缺省 0 = **关闭**，显式 `0` 也是关闭）。默认关闭是因为参考
+playbook 把 agent 输出重定向进文件、管道长期静默，默认开启会误杀正常执行；真要防「挂死占槽」
+就显式给一个（如 `600`）。配置是 strict YAML：键名写错/类型不对是**启动失败**，不是静默忽略——
+这台机器上只有这一处能配它。
 
 namespaces 是申报，与中枢授权取交集。机器值 local > node，下游 ns defaults 只在任务内存中合并，不落 applied。修改本机 YAML 需重启。能力仅由管理员 **manual deploy** 请求：Node Bearer GET `/v1/node/capabilities/{digest}` 返回直接 Artifact JSON（无 wrapper），验证 refs/spec/digest 后原子缓存；install 与重连都不是自动部署。
 
@@ -341,12 +348,12 @@ anode emit review --id logical-report --data '{"summary":"ready"}'
 anode emit --to review --data '{}'
 ```
 
-目标可以位置参数或 `--to`（矛盾目标明确失败）；只有 `--id`、`--data`，data 必须是 JSON object。token 只从 `protocol.EnvTaskToken`（`ANOTIFY_TASK_TOKEN`）、端点只从 `protocol.EnvEmitEndpoint`（`ANOTIFY_EMIT_ENDPOINT`）读取；token 只放 Authorization header，**不进 argv/query/payload**。TCP 使用节点实际端点；`unix://path` 自定义 HTTP transport 请求 `/emit`。网关经唯一 E1 task.emit/task.emit.ack WS 向中枢请求，只有中枢授权/幂等/建下游是权威。
+目标可以位置参数或 `--to`（矛盾目标明确失败）；只有 `--id`、`--data`、`--data-file`（`-` = stdin，与 `--data` 二选一），data 必须是 JSON object。token 只从 `protocol.EnvTaskToken`（`ANOTIFY_TASK_TOKEN`）、端点只从 `protocol.EnvEmitEndpoint`（`ANOTIFY_EMIT_ENDPOINT`）读取；token 只放 Authorization header，**不进 argv/query/payload**。TCP 使用节点实际端点；`unix://path` 自定义 HTTP transport 请求 `/emit`。网关经唯一 E1 task.emit/task.emit.ack WS 向中枢请求，只有中枢授权/幂等/建下游是权威。
 
 | 退出码 | 判据 |
 |---|---|
 | 0 | HTTP 200 已接受，包括 taskId:null + eventId/pruned 的剪枝 |
-| 2 | 缺目标/非法参数/HTTP 400 |
+| 2 | 缺目标/非法参数/HTTP 400/HTTP 413（params 超过 120 KiB，确定未派发） |
 | 3 | 缺/无效 attempt token、HTTP 401 |
 | 4 | HTTP 409 task_not_running |
 | 6 | HTTP 409 emit_id_conflict（同逻辑 id 异 body） |
