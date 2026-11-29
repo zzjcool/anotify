@@ -62,6 +62,19 @@ func testDB(t *testing.T) *store.DB {
 	return db
 }
 
+func authorizeTestNode(t *testing.T, db *store.DB, nodeID string, namespaces ...string) {
+	t.Helper()
+	raw, err := json.Marshal(namespaces)
+	if err != nil {
+		t.Fatalf("编码授权列表: %v", err)
+	}
+	if _, err := db.Exec(
+		`INSERT INTO node_configs (node_id, namespaces, updated_at) VALUES (?, ?, ?)`,
+		nodeID, string(raw), store.Now()); err != nil {
+		t.Fatalf("授权节点: %v", err)
+	}
+}
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
@@ -79,6 +92,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatalf("回读节点: %v", err)
 	}
+	authorizeTestNode(t, db, stored.ID, "default")
 	e := &env{
 		db: db, ns: ns, node: stored, token: token,
 		tokenHash: store.HashNodeToken(token),

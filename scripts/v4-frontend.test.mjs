@@ -3469,6 +3469,94 @@ test("F2b2 message controller: diagnostics mask env, actual previous logs/emissi
   assert.match(b2Text(expired.get('task-result')), /message.v4.artifact_expired/);
 });
 
+test('#586 message logs render real plain-text lines (stderr kept, no JSON quoting) and a never-run task asks for no logs', async () => {
+  const run = await b2Page('message', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
+    Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
+      { sequence: 1, stream: 'stdout', text: 'checking PR #99 of acme/api', at: '2026-11-24T22:45:58.254702693Z' },
+      { sequence: 2, stream: 'stderr', text: 'lint failed: 3 errors in src/main.go', at: '2026-11-24T22:45:58.256989324Z' },
+    ];
+  });
+  const pre = b2Find(run.get('task-logs'), n => n.tagName === 'PRE')[0];
+  assert.ok(pre, 'logs render in their own <pre>');
+  assert.match(String(pre.className), /(^| )log-body( |$)/, 'plain-text log body, not the JSON component');
+  const rows = b2Find(pre, n => /(^| )log-line( |$)/.test(String(n.className)));
+  assert.equal(rows.length, 2, 'one span per log line');
+  const text = rows.map(row => b2Text(row)).join('');
+  assert.equal(text.trimStart().startsWith('"'), false, 'no JSON quote wrapper: ' + text);
+  assert.equal(text.includes('\\n'), false, 'newlines are real, not the literal \\n');
+  assert.equal((text.match(/\n/g) || []).length, 2, 'every rendered line keeps a real newline');
+  assert.ok(text.indexOf('lint failed: 3 errors in src/main.go') > text.indexOf('checking PR #99 of acme/api'), 'stderr line stays last and visible: ' + text);
+  assert.equal(String(rows[0].className).includes('is-stderr'), false);
+  assert.equal(String(rows[1].className).includes('is-stderr'), true, 'stderr rows are marked for the failure colour');
+  assert.match(text, /22:45:58\.254/, 'timestamps shrink to HH:MM:SS.mmm');
+  const seqs = b2Find(pre, n => /(^| )log-seq( |$)/.test(String(n.className))).map(node => b2Text(node).trim());
+  assert.deepEqual(seqs, ['1', '2'], 'sequence numbers stay visible (the only evidence of gaps after tail/since trims)');
+  const clips = [];
+  run.sandbox.navigator.clipboard.writeText = async value => { clips.push(value); };
+  const copy = b2Find(run.get('task-logs'), n => n.tagName === 'BUTTON' && String(n.className).includes('copy-btn'))[0];
+  assert.ok(copy, 'the log block still has its copy button');
+  await copy.fire('click');
+  assert.equal(clips.length, 1);
+  assert.equal(clips[0].includes('\\n'), false, 'copy is not an escaped JSON string: ' + clips[0]);
+  assert.equal(clips[0].split('\n').length, 2, 'copy is two real lines: ' + clips[0]);
+  assert.match(clips[0].split('\n')[1], /\[stderr\] lint failed: 3 errors in src\/main\.go/);
+  assert.match(clips[0].split('\n')[0], /^1 2026-11-24T22:45:58\.254702693Z \[stdout\] checking PR #99 of acme\/api$/, 'copy keeps sequence + full ISO (the display may shorten, the pasted text must not): ' + clips[0]);
+
+  const never = await b2Page('message', '?namespace=default&id=tsk_mock_5', ({ Mock }) => {
+    const task = Mock.state.tasks.find(x => x.name === 'tsk_mock_5');
+    task.attempt = 0; task.startedAt = null; task.phase = 'pending';
+  });
+  assert.equal(never.calls.filter(c => String(c.url).includes('/logs')).length, 0, 'a task that never ran must not ask for logs at all');
+  const empty = b2Text(never.get('logs-output'));
+  assert.match(empty, /任务还没开始执行/);
+  assert.equal(/内容已过期|载入失败/.test(empty), false, 'never-ran is not "expired": ' + empty);
+  assert.equal(b2Text(never.get('logs-status')).trim(), '');
+});
+
+test('#586 message logs: 410 is not always "expired" — finished says the archive is gone, running says there is none yet', async () => {
+  const expired = await b2Page('message', '?namespace=default&id=tsk_mock_3');
+  assert.equal(expired.calls.filter(c => String(c.url).includes('/logs')).length, 1, 'a finished task without an archive still asks once');
+  const expiredText = b2Text(expired.get('logs-output'));
+  assert.match(expiredText, /日志档案已不可用/);
+  assert.match(expiredText, /7 天/, 'the pinned version keeps logs 604800s = 7 days: ' + expiredText);
+  assert.equal(/内容已过期|载入失败/.test(expiredText), false, 'the bare 410 mapping must not win: ' + expiredText);
+
+  const unknownTtl = await b2Page('message', '?namespace=default&id=tsk_mock_3', ({ Mock }) => {
+    Mock.state.capabilities.find(c => c.name === 'lint-fix' && c.version === 1).spec.lifecycle.resultTtlSec = 3600;
+  });
+  const unknownText = b2Text(unknownTtl.get('logs-output'));
+  assert.match(unknownText, /日志档案已不可用/);
+  assert.equal(/\d+(\.\d+)? 天/.test(unknownText), false, 'no day count when the pinned version does not carry one: ' + unknownText);
+
+  const running = await b2Page('message', '?namespace=default&id=tsk_mock_6');
+  const runningText = b2Text(running.get('logs-output'));
+  assert.match(runningText, /这次执行还没有日志档案/);
+  assert.equal(/已过保留期|档案已不可用|内容已过期/.test(runningText), false, 'a running task has no archive yet, it is not expired: ' + runningText);
+});
+
+test('#586 message logs: an ended-but-never-run task is not "still waiting", and a day change stays visible', async () => {
+  const closed = await b2Page('message', '?namespace=default&id=tsk_mock_3', ({ Mock }) => {
+    const task = Mock.state.tasks.find(x => x.name === 'tsk_mock_3');
+    task.attempt = 0; task.startedAt = null; task.phase = 'failed'; task.finishedAt = '2026-11-24T22:50:00Z';
+  });
+  assert.equal(closed.calls.filter(c => String(c.url).includes('/logs')).length, 0, 'never ran = nothing to archive, so no /logs request');
+  const closedText = b2Text(closed.get('logs-output'));
+  assert.match(closedText, /任务已结束，且从未执行/);
+  assert.equal(/还没开始执行|正在等待/.test(closedText), false, 'an ended task is not waiting for anything: ' + closedText);
+
+  const rollover = await b2Page('message', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
+    Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
+      { sequence: 1, stream: 'stdout', text: 'before midnight', at: '2026-11-24T23:59:59.500Z' },
+      { sequence: 2, stream: 'stdout', text: 'after midnight', at: '2026-11-25T00:00:01.250Z' },
+    ];
+  });
+  const rows = b2Find(rollover.get('task-logs'), n => /(^| )log-line( |$)/.test(String(n.className)));
+  assert.equal(rows.length, 2);
+  assert.match(b2Text(rows[0]), /23:59:59\.500/);
+  assert.equal(/11-24/.test(b2Text(rows[0])), false, 'first line: no date prefix needed');
+  assert.match(b2Text(rows[1]), /11-25 00:00:01\.250/, 'day change is visible, so midnight cannot look like a reversed order');
+});
+
 test("F2b2 trace/index controllers: actual namespace Trace graph and task deep links, stats only", async () => {
   const trace = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1');
   assert.equal(trace.calls.filter(c => c.url.includes('/traces/')).length, 1);
@@ -3500,8 +3588,19 @@ test("F2b2 trace/index controllers: actual namespace Trace graph and task deep l
  * DOMContentLoaded 的时序由测试精确控制，图库在“defer 脚本执行”那一刻才注入。
  * ------------------------------------------------------------------ */
 function traceStartup(options = {}) {
-  const run = loadMock({ graphs: false, search: '?namespace=default&traceUID=trace_mock_t1' });
+  const run = loadMock({
+    graphs: false,
+    pathname: options.pathname || '/index.html',
+    search: options.search || '?namespace=default&traceUID=trace_mock_t1',
+  });
   const nodes = new Map();
+  const replacements = []; // #582：vm 沙箱没有 history（真浏览器有），记下真实写入并同步 location.search —— 断言看「改写成什么」
+  run.sandbox.history = {
+    replaceState(_, __, url) {
+      replacements.push(String(url));
+      run.sandbox.location.search = new URL(String(url), 'http://localhost').search;
+    },
+  };
   function element(tag) {
     const node = fakeNode(tag);
     const listeners = new Map();
@@ -3571,7 +3670,7 @@ function traceStartup(options = {}) {
     state.readyState = 'complete';
   };
   const traceCalls = () => calls.filter(c => c.url.includes('/traces/')).length;
-  return { ...run, nodes, calls, state, domReady, settle, fireDomReady, loadGraphs, traceCalls, get: id => run.sandbox.document.getElementById(id) };
+  return { ...run, nodes, calls, state, domReady, replacements, settle, fireDomReady, loadGraphs, traceCalls, get: id => run.sandbox.document.getElementById(id) };
 }
 
 test("TRACE-STARTUP barrier: first render waits for the deferred graph library instead of reading taskChain too early", async () => {
@@ -3643,6 +3742,58 @@ test("TRACE-STARTUP loaded path: already interactive/complete documents render w
   }
 });
 
+test("TRACE missing-id (#582): the empty state names the parameter and the prefix the page actually reads", async () => {
+  const run = traceStartup({ graphs: true, pathname: '/trace.html', search: '?namespace=default' });
+  await run.settle();
+  await run.fireDomReady();
+  await run.settle();
+  assert.equal(run.traceCalls(), 0, 'no id means no Trace GET');
+  assert.deepEqual(run.replacements, [], 'an id-less link has nothing to normalize');
+  const text = b2Text(run.get('trace-error'));
+  assert.match(text, /\?traceUID=evt_…/, 'the hint names the real parameter and the real prefix: ' + text);
+  assert.doesNotMatch(text, /traceId=|trace_xxx/, 'the hint must not teach a URL shape this page cannot open: ' + text);
+});
+
+test("TRACE alias (#582): ?traceId= opens the trace and the address is normalized to traceUID", async () => {
+  const run = traceStartup({ // 场景：从 API 文档 / CLI 回执拿到 traceId，手动拼 ?traceId=…（页面实际只读 traceUID）
+    graphs: true, pathname: '/trace.html', search: '?namespace=default&traceId=trace_mock_t1',
+  });
+  await run.settle();
+  await run.fireDomReady();
+  await run.settle();
+  assert.equal(run.traceCalls(), 1, 'the alias really drives the Trace GET');
+  assert.equal(run.get('trace-tasks').children.length, 7, 'an ?traceId= link renders the trace instead of the missing-id state');
+  assert.equal(b2Text(run.get('trace-error')), '', 'no missing-id empty state for the alias');
+  assert.deepEqual(
+    run.replacements,
+    ['/trace.html?namespace=default&traceUID=trace_mock_t1'],
+    'the address is rewritten to the canonical traceUID and keeps the other params',
+  );
+  assert.equal(run.sandbox.location.search, '?namespace=default&traceUID=trace_mock_t1');
+  const canonical = traceStartup({ // 规范形（traceUID）不得再改写一次 —— 否则每次刷新都会 replaceState
+    graphs: true, pathname: '/trace.html', search: '?namespace=default&traceUID=trace_mock_t1',
+  });
+  await canonical.settle();
+  await canonical.fireDomReady();
+  await canonical.settle();
+  assert.deepEqual(canonical.replacements, [], 'the canonical form is left alone');
+  assert.equal(canonical.get('trace-tasks').children.length, 7);
+});
+
+test("TRACE copy (#582): all four locales point at ?traceUID=evt_… and never at the unroutable ?traceId=trace_xxx", async () => {
+  const { LANGS, parseLocale } = await import(path.join(ROOT, 'scripts', 'check-i18n-keys.mjs'));
+  for (const lang of LANGS) {
+    const file = path.join(ROOT, 'web-src/locales', lang + '.yaml');
+    const { entries } = parseLocale(readFileSync(file, 'utf8'), file);
+    const noId = entries.get('trace.no_id');
+    const title = entries.get('trace.no_id_title');
+    assert.ok(noId && title, lang + ': trace.no_id / trace.no_id_title must exist');
+    assert.match(noId.value, /\?traceUID=evt_…/, lang + ': the hint must name traceUID with the real evt_ prefix: ' + noId.value);
+    assert.doesNotMatch(noId.value, /traceId=|trace_xxx/, lang + ': the old hint taught a URL this page cannot open: ' + noId.value);
+    assert.doesNotMatch(title.value, /traceId|trace_xxx/, lang + ': the title must not name the unroutable parameter: ' + title.value);
+  }
+});
+
 test("TRACE-STARTUP native: delayed defer graph library, missing-script retry recovery and loaded page", { timeout: 55000 }, () => {
   let rejected, output;
   try {
@@ -3655,7 +3806,7 @@ test("TRACE-STARTUP native: delayed defer graph library, missing-script retry re
   console.log(output || '');
   if (rejected) console.log(rejected.stderr);
   assert.equal(rejected, undefined, 'the native startup dependency cases must pass (see stderr/output above)');
-  for (const id of ['trace-startup-delayed-graphs', 'trace-startup-missing-graphs', 'trace-startup-loaded-page']) {
+  for (const id of ['trace-startup-delayed-graphs', 'trace-startup-missing-graphs', 'trace-startup-loaded-page', 'trace-startup-traceid-alias']) {
     assert.match(output, new RegExp('TRACE-STARTUP PASS ' + id));
   }
   assert.match(output, /TRACE-STARTUP OK /, 'the helper reports its own source epoch and runId');

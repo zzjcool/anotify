@@ -26,6 +26,14 @@ func deployApplied(t *testing.T, db *store.DB, nsID, nodeID string, c *store.Cap
 	}
 }
 
+func authorizeNode(t *testing.T, db *store.DB, nodeID string) {
+	t.Helper()
+	cfg := putNodeCfg(t, db, nodeID, []string{"*"}, nil, nil)
+	if err := db.RecordApplied(context.Background(), nodeID, cfg.Revision, "sha256:authorized"); err != nil {
+		t.Fatalf("record applied for %s: %v", nodeID, err)
+	}
+}
+
 // declareHello 发一次 hello（声明命令探测结果 + 本机值/申报 ns）。
 func declareHello(t *testing.T, db *store.DB, nodeID string, declaredNamespaces []string,
 	caps []store.DeclaredCapability, localVars map[string]string) {
@@ -183,8 +191,17 @@ func TestNodeAuthorizedNamespaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authorized namespaces: %v", err)
 	}
+	if len(got) != 0 {
+		t.Fatalf("没有授权行时生效 = %v, want []（默认拒绝）", got)
+	}
+
+	putNodeCfg(t, db, n.ID, []string{"*"}, nil, nil)
+	got, err = db.AuthorizedNamespaces(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("authorized namespaces: %v", err)
+	}
 	if !sameStrings(got, []string{"team-a", "team-b"}) {
-		t.Fatalf("授权缺省 [*] 时生效 = %v, want 申报原样", got)
+		t.Fatalf("显式授权 * 时生效 = %v, want 申报原样", got)
 	}
 
 	putNodeCfg(t, db, n.ID, []string{"team-b", "team-c"}, nil, nil)
@@ -279,6 +296,7 @@ func TestEligibleNodesReasons(t *testing.T) {
 	notDeployed := newClusterNode(t, db, "node-notdeployed")
 	nodeOnline(t, db, notDeployed.ID)
 	declareHello(t, db, notDeployed.ID, []string{"*"}, nil, nil)
+	authorizeNode(t, db, notDeployed.ID)
 
 	// ⑤ 缺命令：部署了，但 git 探测 found=false。
 	cmdMissing := newClusterNode(t, db, "node-cmdmissing")
@@ -287,6 +305,7 @@ func TestEligibleNodesReasons(t *testing.T) {
 		Name: "build", Version: cap.Version, Digest: cap.Digest,
 		Commands: []protocol.HelloCommand{{Name: "git", Found: false}},
 	}}, nil)
+	authorizeNode(t, db, cmdMissing.ID)
 	deployApplied(t, db, nsID, cmdMissing.ID, cap)
 
 	// ⑥ 缺值：命令齐了，但三层都没有 SOURCE_ROOT。
@@ -296,6 +315,7 @@ func TestEligibleNodesReasons(t *testing.T) {
 		Name: "build", Version: cap.Version, Digest: cap.Digest,
 		Commands: []protocol.HelloCommand{{Name: "git", Found: true, Path: "/usr/bin/git"}},
 	}}, nil)
+	authorizeNode(t, db, valueMissing.ID)
 	deployApplied(t, db, nsID, valueMissing.ID, cap)
 
 	// ⑦ 命中：本机值解析出 SOURCE_ROOT。
@@ -305,6 +325,7 @@ func TestEligibleNodesReasons(t *testing.T) {
 		Name: "build", Version: cap.Version, Digest: cap.Digest,
 		Commands: []protocol.HelloCommand{{Name: "git", Found: true, Path: "/usr/bin/git"}},
 	}}, map[string]string{"SOURCE_ROOT": "/srv/local", "TOOLCHAIN": "/opt/go"})
+	authorizeNode(t, db, eligibleLocal.ID)
 	deployApplied(t, db, nsID, eligibleLocal.ID, cap)
 
 	// ⑧ 命中：值来自任务 ns 的默认层（证明 ns 层参与匹配）。
@@ -396,12 +417,12 @@ func TestEligibleNodesReasons(t *testing.T) {
 	if got := store.NodeAvailabilityReason(map[string]string{"n1": "NotAReason"}); got != protocol.ConditionReasonNoMatchingNode {
 		t.Errorf("未知 reason 汇总 = %q, want NoMatchingNode", got)
 	}
-	// 混合优先级：离线压住缺值。
+	// 混合优先级（#575）：在线节点的具体原因压住离线 —— 离线解释不了在线节点为什么也没派出去。
 	if got := store.NodeAvailabilityReason(map[string]string{
 		"n1": protocol.ConditionReasonValueMissing,
 		"n2": protocol.ConditionReasonNodeOffline,
-	}); got != protocol.ConditionReasonNodeOffline {
-		t.Fatalf("混合原因汇总 = %q, want NodeOffline", got)
+	}); got != protocol.ConditionReasonValueMissing {
+		t.Fatalf("混合原因汇总 = %q, want ValueMissing", got)
 	}
 	// 有可用节点时汇总为 ""（Valid）。
 	if got := store.NodeAvailabilityReason(map[string]string{
@@ -632,6 +653,7 @@ func TestOrphanPendingTasksUseEligibilityReasons(t *testing.T) {
 	node := newClusterNode(t, db, "node-a")
 	nodeOnline(t, db, node.ID)
 	declareHello(t, db, node.ID, []string{"*"}, nil, nil)
+	authorizeNode(t, db, node.ID)
 	deployApplied(t, db, nsID, node.ID, cap)
 
 	// 任务 1：接受时 ns 还没有 SOURCE_ROOT（钉住的是空快照）。
