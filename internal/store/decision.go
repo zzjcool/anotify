@@ -17,10 +17,11 @@ import (
 // router 的判决与结局派发（#522）。
 
 var (
-	ErrDecisionInvalid      = errors.New("invalid_decision")
-	ErrDecisionNotRouter    = errors.New("not_a_router_task")
-	ErrOutcomeNotDeclared   = errors.New(protocol.ReasonOutcomeNotDeclared)
-	ErrDecisionAlreadyTaken = errors.New(protocol.ReasonDecisionAlreadyTaken)
+	ErrDecisionInvalid          = errors.New("invalid_decision")
+	ErrDecisionNotRouter        = errors.New("not_a_router_task")
+	ErrOutcomeNotDeclared       = errors.New(protocol.ReasonOutcomeNotDeclared)
+	ErrDecisionAlreadyTaken     = errors.New(protocol.ReasonDecisionAlreadyTaken)
+	ErrOutcomeAlreadyDispatched = errors.New("outcome_already_dispatched") // 终态后置动作已落过账（#802）：重放/补偿的第二跳是 no-op，不是错误
 )
 
 type Decision struct {
@@ -179,18 +180,31 @@ type OutcomeDispatchInputs struct {
 	Prunes       []PruneInputs
 }
 
+// CreateOutcomeDispatch 一次落账结局派发的全部行（子任务 / 失败任务 / 剪枝观察）。
+//
+// 同一父任务最多落一次（#802）：先在同一事务里抢占 tasks.outcome_dispatched_at，抢不到就回
+// ErrOutcomeAlreadyDispatched，且一行不建 —— 重放与补偿巡检因此不会多出第二组子任务。
 func (d *DB) CreateOutcomeDispatch(ctx context.Context, in OutcomeDispatchInputs) error {
 	if err := prepareOutcomeDispatch(&in); err != nil {
 		return err
 	}
-	if !in.hasActions() {
-		return nil // 空动作结局（drop）不建行：留痕由调用方单独写
+	if !in.hasActions() && in.ParentTaskID == "" { // 空动作结局（drop）不建行：留痕由调用方单独写
+		return nil
 	}
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("outcome dispatch: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if in.ParentTaskID != "" {
+		claimed, cerr := claimOutcomeDispatch(ctx, tx, in.ParentTaskID, in.Now)
+		if cerr != nil {
+			return cerr
+		}
+		if !claimed {
+			return fmt.Errorf("%w: task %s", ErrOutcomeAlreadyDispatched, in.ParentTaskID)
+		}
+	}
 	if err := d.createOutcomeDispatchTx(ctx, tx, in); err != nil {
 		return err
 	}
@@ -198,6 +212,20 @@ func (d *DB) CreateOutcomeDispatch(ctx context.Context, in OutcomeDispatchInputs
 		return fmt.Errorf("outcome dispatch: commit: %w", err)
 	}
 	return nil
+}
+
+func claimOutcomeDispatch(ctx context.Context, tx *sql.Tx, taskID string, now int64) (bool, error) {
+	res, err := tx.ExecContext(ctx,
+		`UPDATE tasks SET outcome_dispatched_at = ?
+		  WHERE id = ? AND outcome_dispatched_at IS NULL`, now, taskID)
+	if err != nil {
+		return false, fmt.Errorf("outcome dispatch: claim %s: %w", taskID, err)
+	}
+	n, aerr := res.RowsAffected()
+	if aerr != nil {
+		return false, fmt.Errorf("outcome dispatch: claim rows %s: %w", taskID, aerr)
+	}
+	return n == 1, nil
 }
 
 func (in OutcomeDispatchInputs) hasActions() bool {
@@ -267,9 +295,11 @@ func (d *DB) createOutcomeDispatchTx(ctx context.Context, tx *sql.Tx, in Outcome
 }
 
 type FailureFact struct {
-	TaskID      string
-	Observation Event
-	Dispatch    OutcomeDispatchInputs
+	TaskID         string
+	Observation    Event
+	Dispatch       OutcomeDispatchInputs
+	MarkDispatched bool // 兜底计划已解析成功 = 后置动作这一次真的走完了；false 让补偿巡检重试
+	Now            int64
 }
 
 // RecordFailureFact 在同一事务里先证「本任务还没有失败事实」：cancel.ack 无回执，重连即重放（#700）。
@@ -297,7 +327,10 @@ func (d *DB) RecordFailureFact(ctx context.Context, in FailureFact) (bool, error
 		return false, fmt.Errorf("failure fact: 查重: %w", err)
 	}
 	if seen > 0 {
-		return false, nil
+		if err := markOutcomeDispatchedOn(ctx, ex, in.TaskID, in.markAt(), in.MarkDispatched); err != nil {
+			return false, err
+		}
+		return false, commitFailureFact(tx)
 	}
 	event := in.Observation
 	if err := insertPruneFactEventOn(ctx, ex, &event); err != nil {
@@ -308,12 +341,30 @@ func (d *DB) RecordFailureFact(ctx context.Context, in FailureFact) (bool, error
 			return false, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("failure fact: commit: %w", err)
+	if err := markOutcomeDispatchedOn(ctx, ex, in.TaskID, in.markAt(), in.MarkDispatched); err != nil {
+		return false, err
 	}
-	return true, nil
+	return true, commitFailureFact(tx)
 }
 
+func (in FailureFact) markAt() int64 {
+	if in.Now != 0 {
+		return in.Now
+	}
+	return Now()
+}
+
+func commitFailureFact(tx *sql.Tx) error {
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failure fact: commit: %w", err)
+	}
+	return nil
+}
+
+// InsertRouteObservation 写一条 source=route 的决策通道观察行。
+//
+// 同一 (trace, 码, payload) 只留一行（#802）：补偿巡检会重跑同一条任务的留痕，重放不该把
+// trace 刷成一片重复行；已经存在就是成功。
 func (d *DB) InsertRouteObservation(ctx context.Context, namespaceID, traceID, reason string, payload map[string]any) error {
 	if !protocol.IsRouteObservationReason(reason) {
 		return fmt.Errorf("route observation: %q 不是决策通道观察码（允许：%v）",
@@ -323,9 +374,85 @@ func (d *DB) InsertRouteObservation(ctx context.Context, namespaceID, traceID, r
 	if err != nil {
 		return fmt.Errorf("route observation: marshal: %w", err)
 	}
-	return insertPruneFactEventOn(ctx, d, &Event{
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("route observation: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	ex := txExec{tx: tx}
+	var seen int
+	if err := ex.queryRowContext(ctx,
+		`SELECT COUNT(*) FROM events
+		  WHERE namespace_id = ? AND trace_id = ? AND type = ? AND payload = ?`,
+		namespaceID, traceID, reason, string(raw)).Scan(&seen); err != nil {
+		return fmt.Errorf("route observation: 查重: %w", err)
+	}
+	if seen > 0 {
+		return nil
+	}
+	if err := insertPruneFactEventOn(ctx, ex, &Event{
 		NamespaceID: namespaceID, TraceID: traceID, Type: reason, Payload: raw, CreatedAt: Now(),
-	})
+	}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("route observation: commit: %w", err)
+	}
+	return nil
+}
+
+// MarkOutcomeDispatched 把任务标成「终态后置动作已落账」：已标过是 no-op，所以补偿重跑安全。
+func (d *DB) MarkOutcomeDispatched(ctx context.Context, taskID string, now int64) error {
+	return markOutcomeDispatchedOn(ctx, d, taskID, now, true)
+}
+
+func markOutcomeDispatchedOn(ctx context.Context, ex queryExec, taskID string, now int64, mark bool) error {
+	if !mark || taskID == "" {
+		return nil
+	}
+	if now == 0 {
+		now = Now()
+	}
+	if _, err := ex.execContext(ctx,
+		`UPDATE tasks SET outcome_dispatched_at = ?
+		  WHERE id = ? AND outcome_dispatched_at IS NULL`, now, taskID); err != nil {
+		return fmt.Errorf("outcome dispatch: mark %s: %w", taskID, err)
+	}
+	return nil
+}
+
+// PendingTerminalDispatches 是补偿巡检的工作集（#802）：窗口内已终态、却还没落后置动作的任务。
+//
+// 窗口是必要的：超出窗口的失败行属于历史（migration 19 把它们回填成已派发），
+// 永不放弃地扫全库会把「一次崩溃」换成「每一轮都重试一遍历史」。
+func (d *DB) PendingTerminalDispatches(ctx context.Context, now, window int64, limit int) ([]*Task, error) {
+	if window <= 0 || limit <= 0 {
+		return nil, nil
+	}
+	if now == 0 {
+		now = Now()
+	}
+	rows, err := d.queryContext(ctx, `SELECT `+taskColumns+` FROM tasks
+		 WHERE finished_at IS NOT NULL AND finished_at >= ? AND outcome_dispatched_at IS NULL
+		   AND ((phase = ? AND outcomes <> '') OR phase IN (?, ?))
+		 ORDER BY finished_at, id LIMIT ?`,
+		now-window, TaskSucceeded, TaskFailed, TaskAbandoned, limit)
+	if err != nil {
+		return nil, fmt.Errorf("pending terminal dispatch: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]*Task, 0, limit)
+	for rows.Next() {
+		task, serr := scanTask(rows)
+		if serr != nil {
+			return nil, serr
+		}
+		out = append(out, task)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("pending terminal dispatch: rows: %w", err)
+	}
+	return out, nil
 }
 
 func sortedOutcomeNames(outcomes map[string][]sourcespec.OutcomeAction) []string {

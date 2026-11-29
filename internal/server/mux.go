@@ -249,8 +249,14 @@ func NewApp(ctx context.Context, cfg Config) *App {
 			slog.Warn("lease abandon: read task failed", "task_id", taskID, "err", err)
 			return
 		}
-		if err := router.DispatchFailure(ctx, task); err != nil {
-			slog.Warn("lease abandon: failure backstop failed", "task_id", taskID, "err", err)
+		if err := router.DispatchTerminal(ctx, task); err != nil {
+			slog.Warn("lease abandon: terminal dispatch failed", "task_id", taskID, "err", err)
+		}
+	})
+	sweeper.OnTerminalPending(func(ctx context.Context, task *store.Task) {
+		if err := router.DispatchTerminal(ctx, task); err != nil {
+			slog.Warn("lease sweep: terminal dispatch failed",
+				"task_id", task.ID, "trace_id", task.TraceID, "err", err)
 		}
 	})
 

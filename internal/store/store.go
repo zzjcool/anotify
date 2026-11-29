@@ -320,12 +320,12 @@ func refreshDriftedStats(ctx context.Context, q statsQueryer, trigger string) (s
 	return stmt, nil
 }
 
-// stat1RowEstimate 读 sqlite_stat1 里某表的行数估计（= stat 列的第一个整数）。
+// stat1RowEstimate 读 sqlite_stat1 里某表的行数估计（= 表自身那条条目的 stat 首字段）。
 //
-// stat1 每条索引条目都以「该表行数」开头（后面是这个索引各前缀值的平均行数），
-// 所以随便取一条即可。ok=false 表示没有基线（sqlite_stat1 不存在，或该表没有条目）。
+// 必须取 idx IS NULL 那一行：部分索引的条目记的是**它自己**的行数估计（空的部分索引就写 0），
+// 拿它当表行数会把新鲜统计判成漂移、每轮都 ANALYZE 一次（#802 加索引时踩到）。ok=false 表示没有基线。
 func stat1RowEstimate(ctx context.Context, q statsQueryer, table string) (est int64, ok bool, err error) {
-	rows, err := q.QueryContext(ctx, `SELECT stat FROM sqlite_stat1 WHERE tbl = ? LIMIT 1`, table)
+	rows, err := q.QueryContext(ctx, `SELECT stat FROM sqlite_stat1 WHERE tbl = ? AND idx IS NULL LIMIT 1`, table)
 	if err != nil {
 		// 从没跑过 ANALYZE 时 sqlite_stat1 整张表都不存在——这就是「没有基线」，不是错误。
 		if strings.Contains(err.Error(), "no such table") {

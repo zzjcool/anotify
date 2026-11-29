@@ -844,8 +844,7 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_uploads_task
     ON task_artifact_uploads(task_id);
 
 -- +migration 16 dispatch_stale_rejects
--- #739：连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable。
-ALTER TABLE tasks ADD COLUMN dispatch_stale_rejects INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN dispatch_stale_rejects INTEGER NOT NULL DEFAULT 0; -- #739：连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable。
 
 -- +migration 17 node_auth_backfill
 INSERT INTO node_configs (node_id, namespaces, updated_at)
@@ -855,3 +854,10 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
+
+-- +migration 19 outcome_dispatched_at
+ALTER TABLE tasks ADD COLUMN outcome_dispatched_at INTEGER; -- #802：终态后置动作（结局派发 / 失败兜底事实 / 0 任务观察行）已落账的时刻；非空 = 补偿巡检不再重跑
+UPDATE tasks SET outcome_dispatched_at = finished_at -- 存量终态行视为已派过：历史库里它们都跑过当时的派发路径，不补会整库重放
+ WHERE finished_at IS NOT NULL AND phase IN ('succeeded', 'failed', 'abandoned', 'cancelled');
+CREATE INDEX IF NOT EXISTS idx_tasks_outcome_pending -- 补偿扫描（#802）只收「已终态、还没落后置动作」的少量行：代价跟漏账条数走
+    ON tasks(finished_at) WHERE finished_at IS NOT NULL AND outcome_dispatched_at IS NULL;

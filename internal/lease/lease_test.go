@@ -455,6 +455,43 @@ func TestRunOnceNotifiesAbandonedTasks(t *testing.T) {
 	}
 }
 
+// TestRunOnceCompensatesPendingTerminalDispatch 钉住 #802 的崩溃补偿：任务先落终态、结局派发
+// 还没落账就重启的那一段，由巡检在窗口内接上；补完置标记，下一轮不再重派。
+func TestRunOnceCompensatesPendingTerminalDispatch(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	now := store.Now()
+	capability := f.capability(t, "compensate-outcome", true, 3)
+	task := f.newTask(t, capability)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, outcomes = ?, finished_at = ? WHERE id = ?`,
+		store.TaskSucceeded, `{"close":[{"capability":"compensate-outcome"}]}`, now, task.ID); err != nil {
+		t.Fatalf("置终态: %v", err)
+	}
+	var got []string
+	sweeper := NewSweeper(f.db, nil)
+	sweeper.OnTerminalPending(func(ctx context.Context, task *store.Task) {
+		got = append(got, task.ID)
+		if err := f.db.MarkOutcomeDispatched(ctx, task.ID, store.Now()); err != nil {
+			t.Errorf("标记已派发: %v", err)
+		}
+	})
+	report, err := sweeper.RunOnce(ctx, now)
+	if err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if report.TerminalCompensated != 1 || len(got) != 1 || got[0] != task.ID {
+		t.Fatalf("补偿一轮应恰好补 1 条（report=%d got=%v），want %s",
+			report.TerminalCompensated, got, task.ID)
+	}
+	report, err = sweeper.RunOnce(ctx, now)
+	if err != nil {
+		t.Fatalf("RunOnce 第二轮: %v", err)
+	}
+	if report.TerminalCompensated != 0 || len(got) != 1 {
+		t.Fatalf("已落账的任务不该再补：report=%d got=%v", report.TerminalCompensated, got)
+	}
+}
+
 // TestLongTaskAcrossTwoTTLsIsNotAbandoned 是验收 ③：真实长执行跨过 ≥2 个 TTL 仍 running
 // （口径同生产，只缩小量级：TTL=2s、续租 200ms、巡检 50ms、跑 2.25 个 TTL）。
 func TestLongTaskAcrossTwoTTLsIsNotAbandoned(t *testing.T) {

@@ -245,6 +245,7 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 		"outcomes", "decision", "decision_at", "decision_token_hash", "decision_expires_at",
 		"dispatch_stale_rejects",
 		"rerun_of",
+		"outcome_dispatched_at",
 	} {
 		if !tasks[col] {
 			t.Errorf("tasks 缺列 %q", col)
@@ -316,6 +317,7 @@ func TestSchemaBaselineIndexes(t *testing.T) {
 		{name: "idx_task_artifact_objects_purged", table: "task_artifact_objects", cols: []string{"purged_at", "id"}, predicate: "purged_at is not null"},
 		{name: "idx_task_artifact_uploads_object", table: "task_artifact_uploads", cols: []string{"object_id"}},
 		{name: "idx_task_artifact_uploads_task", table: "task_artifact_uploads", cols: []string{"task_id"}},
+		{name: "idx_tasks_outcome_pending", table: "tasks", cols: []string{"finished_at"}, predicate: "finished_at is not null and outcome_dispatched_at is null"}, // 迁移块 19：#802 终态后置动作的补偿扫描
 	}
 	for _, want := range indexes {
 		t.Run(want.name, func(t *testing.T) {
@@ -620,15 +622,15 @@ func TestSchemaBaselineLayoutMarkerIsSeparateFromLedger(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("新库 PRAGMA user_version = %d, want 4（v4 布局格式标记）", got)
 	}
-	if v, err := db.SchemaVersion(); err != nil || v != 18 {
-		t.Fatalf("SchemaVersion = %d, %v; want 18（记账 = 块数，不是布局标记）", v, err)
+	if v, err := db.SchemaVersion(); err != nil || v != 19 {
+		t.Fatalf("SchemaVersion = %d, %v; want 19（记账 = 块数，不是布局标记）", v, err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 18 {
-		t.Fatalf("schema_version 行数 = %d, want 18（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系）", n)
+	if n != 19 {
+		t.Fatalf("schema_version 行数 = %d, want 19（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记）", n)
 	}
 }
 
