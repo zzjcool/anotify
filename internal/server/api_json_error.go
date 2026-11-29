@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,12 +19,14 @@ type decodeCodedError interface { // 解码期自带 reason / 字段 / 人话的
 	Message() string // 已剔除 encoding/json 原文，可直接回给客户端
 }
 
-// strictJSONError 把 encoding/json 的严格解码错误翻成 400 Status：语法错 / 未知字段 / 类型错三类
-// 分开报，都带 causes[] 与字段路径、不透传 Go 原文；自定义 UnmarshalJSON 的分类优先，reason 永不丢。
+// strictJSONError 把严格解码错误翻成 400 Status：语法 / 未知字段 / 类型三类分开报，都带 causes[] 与字段路径，不透传 Go 原文。
 func strictJSONError(err error, raw []byte, dst any, prefix string) error {
 	var coded decodeCodedError
 	if errors.As(err, &coded) {
-		field := joinJSONPath(locateJSONDecodeField(raw, dst, prefix), coded.Field())
+		field := prefix
+		if at, ok := locateJSONDecodeField(raw, dst, prefix, coded); ok {
+			field = joinJSONPath(at, coded.Field())
+		}
 		msg := coded.Message()
 		return jsonStatusError(coded.Code(), jsonLocated(field, msg), field, msg)
 	}
@@ -57,15 +60,13 @@ func strictJSONError(err error, raw []byte, dst any, prefix string) error {
 	return jsonStatusError(reasonValueInvalid, jsonLocated(prefix, msg), prefix, msg)
 }
 
-// locateJSONDecodeField 重放解码，定位报带码错误的那条路径（自定义 Unmarshaler 不回填 Field）。
-func locateJSONDecodeField(raw []byte, dst any, prefix string) string {
-	if field, ok := walkJSONDecodeField(raw, reflect.TypeOf(dst), prefix, 0); ok {
-		return field
-	}
-	return prefix
+// locateJSONDecodeField 复走解码，找出产生 target 的那条路径（自定义 Unmarshaler 不回填 Field）。
+// 多错误并存时按文档序比对码 / 相对字段 / 人话只认同一处，否则会拿 A 的路径拼 B 的字段（review r2）。
+func locateJSONDecodeField(raw []byte, dst any, prefix string, target decodeCodedError) (string, bool) {
+	return walkJSONDecodeField(raw, reflect.TypeOf(dst), prefix, 0, target)
 }
 
-func walkJSONDecodeField(raw []byte, t reflect.Type, path string, depth int) (string, bool) {
+func walkJSONDecodeField(raw []byte, t reflect.Type, path string, depth int, target decodeCodedError) (string, bool) {
 	if t == nil || len(raw) == 0 || depth > 32 {
 		return "", false
 	}
@@ -75,18 +76,22 @@ func walkJSONDecodeField(raw []byte, t reflect.Type, path string, depth int) (st
 	if hasJSONUnmarshaler(t) {
 		var coded decodeCodedError
 		err := json.Unmarshal(raw, reflect.New(t).Interface())
-		return path, err != nil && errors.As(err, &coded)
+		if err != nil && errors.As(err, &coded) && coded.Code() == target.Code() &&
+			coded.Field() == target.Field() && coded.Message() == target.Message() {
+			return path, true
+		}
+		return "", false
 	}
 	switch t.Kind() {
 	case reflect.Struct:
-		var obj map[string]json.RawMessage
-		if json.Unmarshal(raw, &obj) != nil {
+		entries, ok := jsonObjectInOrder(raw)
+		if !ok {
 			return "", false
 		}
 		keys := jsonStructKeys(t)
-		for _, k := range sortedJSONKeys(obj) {
-			if ft, ok := keys[k]; ok {
-				if p, hit := walkJSONDecodeField(obj[k], ft, joinJSONPath(path, k), depth+1); hit {
+		for _, e := range entries {
+			if ft, ok := keys[e.key]; ok {
+				if p, hit := walkJSONDecodeField(e.value, ft, joinJSONPath(path, e.key), depth+1, target); hit {
 					return p, true
 				}
 			}
@@ -97,7 +102,7 @@ func walkJSONDecodeField(raw []byte, t reflect.Type, path string, depth int) (st
 			return "", false
 		}
 		for i, item := range arr {
-			if p, hit := walkJSONDecodeField(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i), depth+1); hit {
+			if p, hit := walkJSONDecodeField(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i), depth+1, target); hit {
 				return p, true
 			}
 		}
@@ -105,17 +110,53 @@ func walkJSONDecodeField(raw []byte, t reflect.Type, path string, depth int) (st
 		if t.Key().Kind() != reflect.String {
 			return "", false
 		}
-		var obj map[string]json.RawMessage
-		if json.Unmarshal(raw, &obj) != nil {
+		entries, ok := jsonObjectInOrder(raw)
+		if !ok {
 			return "", false
 		}
-		for _, k := range sortedJSONKeys(obj) {
-			if p, hit := walkJSONDecodeField(obj[k], t.Elem(), joinJSONPath(path, k), depth+1); hit {
+		for _, e := range entries {
+			if p, hit := walkJSONDecodeField(e.value, t.Elem(), joinJSONPath(path, e.key), depth+1, target); hit {
 				return p, true
 			}
 		}
 	}
 	return "", false
+}
+
+type jsonEntry struct { // 对象的一个键值对；jsonObjectInOrder 保留文档顺序（与 encoding/json 解码同序）
+	key   string
+	value json.RawMessage
+}
+
+func jsonObjectInOrder(raw []byte) ([]jsonEntry, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, false
+	}
+	entries := make([]jsonEntry, 0, 8)
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return nil, false
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return nil, false
+		}
+		entries = append(entries, jsonEntry{key: key, value: value})
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, false
+	}
+	return entries, true
 }
 
 func jsonStatusError(reason, message, field, causeMessage string) error {
@@ -218,12 +259,8 @@ func locateJSONUnknownField(raw []byte, dst any, name, prefix string) (string, [
 	if raw == nil || t == nil {
 		return prefix, nil
 	}
-	var root any
-	if err := json.Unmarshal(raw, &root); err != nil {
-		return prefix, nil
-	}
 	found := make([]jsonUnknownKey, 0, 4)
-	collectUnknownJSONKeys(root, t, prefix, &found)
+	collectUnknownJSONKeys(raw, t, prefix, &found)
 	if len(found) == 0 {
 		return prefix, nil
 	}
@@ -237,8 +274,8 @@ func locateJSONUnknownField(raw []byte, dst any, name, prefix string) (string, [
 	return pick.field, pick.allowed
 }
 
-func collectUnknownJSONKeys(v any, t reflect.Type, path string, out *[]jsonUnknownKey) {
-	if t == nil || len(*out) >= 8 {
+func collectUnknownJSONKeys(raw json.RawMessage, t reflect.Type, path string, out *[]jsonUnknownKey) { // 与 encoding/json 同序：同名字段散在多处时才认对那一处
+	if t == nil || len(raw) == 0 || len(*out) >= 8 {
 		return
 	}
 	for t.Kind() == reflect.Ptr {
@@ -249,7 +286,7 @@ func collectUnknownJSONKeys(v any, t reflect.Type, path string, out *[]jsonUnkno
 	}
 	switch t.Kind() {
 	case reflect.Struct:
-		m, ok := v.(map[string]any)
+		entries, ok := jsonObjectInOrder(raw)
 		if !ok {
 			return
 		}
@@ -259,31 +296,34 @@ func collectUnknownJSONKeys(v any, t reflect.Type, path string, out *[]jsonUnkno
 			allowed = append(allowed, k)
 		}
 		sort.Strings(allowed)
-		for _, k := range sortedJSONKeys(m) {
-			if ft, ok := keys[k]; ok {
-				collectUnknownJSONKeys(m[k], ft, joinJSONPath(path, k), out)
+		for _, e := range entries {
+			if ft, ok := keys[e.key]; ok {
+				collectUnknownJSONKeys(e.value, ft, joinJSONPath(path, e.key), out)
 				continue
 			}
-			*out = append(*out, jsonUnknownKey{key: k, field: joinJSONPath(path, k), allowed: allowed})
+			*out = append(*out, jsonUnknownKey{key: e.key, field: joinJSONPath(path, e.key), allowed: allowed})
 		}
 	case reflect.Slice, reflect.Array:
-		arr, ok := v.([]any)
-		if !ok {
+		var arr []json.RawMessage
+		if json.Unmarshal(raw, &arr) != nil {
 			return
 		}
-		for i, e := range arr {
-			collectUnknownJSONKeys(e, t.Elem(), fmt.Sprintf("%s[%d]", path, i), out)
+		for i, item := range arr {
+			collectUnknownJSONKeys(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i), out)
 			if len(*out) >= 8 {
 				return
 			}
 		}
 	case reflect.Map:
-		m, ok := v.(map[string]any)
-		if !ok || t.Key().Kind() != reflect.String {
+		if t.Key().Kind() != reflect.String {
 			return
 		}
-		for _, k := range sortedJSONKeys(m) {
-			collectUnknownJSONKeys(m[k], t.Elem(), joinJSONPath(path, k), out)
+		entries, ok := jsonObjectInOrder(raw)
+		if !ok {
+			return
+		}
+		for _, e := range entries {
+			collectUnknownJSONKeys(e.value, t.Elem(), joinJSONPath(path, e.key), out)
 			if len(*out) >= 8 {
 				return
 			}

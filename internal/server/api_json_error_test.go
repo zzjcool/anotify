@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -28,6 +29,50 @@ func assertNoJSONLeak(t *testing.T, body string) {
 			t.Fatalf("400 响应泄漏 Go 内部细节 %q：%s", marker, body)
 		}
 	}
+}
+
+func jsonFieldInBody(t *testing.T, body, field string) bool { // field 必须是请求体里真实存在的路（空 = 根）
+	t.Helper()
+	if field == "" {
+		return true
+	}
+	var root any
+	if err := json.Unmarshal([]byte(body), &root); err != nil {
+		return false
+	}
+	cur := root
+	for _, seg := range strings.Split(field, ".") {
+		name, rest := seg, ""
+		if i := strings.IndexByte(seg, '['); i >= 0 {
+			name, rest = seg[:i], seg[i:]
+		}
+		if name != "" {
+			obj, ok := cur.(map[string]any)
+			if !ok {
+				return false
+			}
+			if cur, ok = obj[name]; !ok {
+				return false
+			}
+		}
+		for strings.HasPrefix(rest, "[") {
+			end := strings.IndexByte(rest, ']')
+			if end < 0 {
+				return false
+			}
+			idx, err := strconv.Atoi(rest[1:end])
+			arr, ok := cur.([]any)
+			if err != nil || !ok || idx < 0 || idx >= len(arr) {
+				return false
+			}
+			cur = arr[idx]
+			rest = rest[end+1:]
+		}
+		if rest != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func TestCapabilityWriteJSONDecodeErrors(t *testing.T) {
@@ -74,6 +119,21 @@ func TestCapabilityWriteJSONDecodeErrors(t *testing.T) {
 		{"onFailure 未知子键",
 			`{"metadata":{"name":"c4-c8"},"spec":{"lifecycle":{"onFailure":{"to":"a","zzz":1}},` + run + `}}`,
 			"BadRequest", "spec.lifecycle.onFailure.zzz", "不认识的子键"},
+		{"多错误·requires 在前", // 多错误并存时 field 必须与 reason 同处，且是请求里真实存在的路径（review r2）
+			`{"metadata":{"name":"c4-m1"},"spec":{"requires":{"commands":1},"concurrency":{"maxPerNode":"2"},` + run + `}}`,
+			"requires_invalid", "spec.requires.commands", "requires.commands 必须是字符串数组"},
+		{"多错误·env 在前",
+			`{"metadata":{"name":"c4-m2"},"spec":{"run":{"env":{"JOBS":4},"entrypoint":"run.sh","files":{"run.sh":"#!/bin/sh\n"}},"concurrency":{"maxPerNode":"2"}}}`,
+			"env_invalid", "spec.run.env.JOBS", "env 值必须是字面量字符串或"},
+		{"多错误·同一 env 按文档顺序",
+			`{"metadata":{"name":"c4-m3"},"spec":{"run":{"env":{"LEVEL":4,"JOBS":5},"entrypoint":"run.sh","files":{"run.sh":"#!/bin/sh\n"}}}}`,
+			"env_invalid", "spec.run.env.LEVEL", "env 值必须是字面量字符串或"},
+		{"多错误·onFailure 在前",
+			`{"metadata":{"name":"c4-m4"},"spec":{"lifecycle":{"onFailure":{"to":"a","zzz":1}},"concurrency":{"maxPerNode":"2"},` + run + `}}`,
+			"BadRequest", "spec.lifecycle.onFailure.zzz", "不认识的子键"},
+		{"未知字段·同名字段按文档顺序",
+			`{"metadata":{"name":"c4-m5"},"spec":{"run":{"shell":"bash","entrypoint":"run.sh","files":{"run.sh":"#!/bin/sh\n"}},"lifecycle":{"shell":1}}}`,
+			"unknown_field", "spec.run.shell", "未知字段「shell」"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -92,6 +152,9 @@ func TestCapabilityWriteJSONDecodeErrors(t *testing.T) {
 			assertNoJSONLeak(t, rec.Body.String())
 			if got := causeFieldOf(t, doc); got != c.field {
 				t.Fatalf("details.causes[0].field = %q，want %q（%s）", got, c.field, rec.Body.String())
+			}
+			if !jsonFieldInBody(t, c.body, c.field) {
+				t.Fatalf("details.causes[0].field = %q 在请求体里不存在（凭空拼路径）", c.field)
 			}
 		})
 	}
@@ -132,6 +195,9 @@ func TestSourceWriteJSONDecodeErrors(t *testing.T) {
 			assertNoJSONLeak(t, rec.Body.String())
 			if got := causeFieldOf(t, doc); got != c.field {
 				t.Fatalf("details.causes[0].field = %q，want %q（%s）", got, c.field, rec.Body.String())
+			}
+			if !jsonFieldInBody(t, c.body, c.field) {
+				t.Fatalf("details.causes[0].field = %q 在请求体里不存在（凭空拼路径）", c.field)
 			}
 		})
 	}
