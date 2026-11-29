@@ -122,7 +122,7 @@ func (h *Hub) handleReject(ctx context.Context, sess *Session, f *protocol.TaskR
 			}
 		}
 		h.log.Warn("reject assignment refused", "node_id", sess.nodeID, "task_id", f.TaskID,
-			"assignment", f.AssignmentID, "err", err)
+			"assignment", f.AssignmentID, "reason", f.Reason, "proposed_attempt", f.ProposedAttempt, "err", err)
 		return nil
 	}
 	if f.Reason == store.TaskRejectSlotUnavailable {
