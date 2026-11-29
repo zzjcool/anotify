@@ -1929,6 +1929,9 @@ paths:
         store 路径（`UpdateNode`：同一 CAS、同一配置 revision 语义）。
 
         - 省略的 spec 字段 = **不动**（merge-patch 语义，与 JSON 写入口一致）；
+        - `limits` 里的显式 `null`（`total: null` / `perCapability: null`）= 该维度**不设置**
+          （不压住下层）—— 与 GET 给出的文档一致，所以「取 → 原样贴回」是 200，不是把它写成
+          `0`；`0` / 负数 / 字符串仍按 `limits.total 必须是 ≥1 的整数` 拒绝（不放松正整数校验）；
         - `metadata.resourceVersion` 必填（CAS）；旧值 → 409 `resource_version_conflict`
           （`details.current.resourceVersion` 给当前令牌）；
         - `status` / `metadata.uid` 等只读面 → 400 `status_not_writable` / `unknown_field`；
@@ -3406,7 +3409,7 @@ components:
         lastFiredAt:
           type: string
           format: date-time
-          description: "省略 = 从未触发；`kind: poll` 的语义是最近一次**成功**轮询"
+          description: "省略 = 从未触发。其余口径：`kind: poll` = 最近一次**成功**轮询；cron / webhook / manual = 最近一次被**接受**的触发或投递（被拒的 401 / 404 / 413 / 429 / 503 不算，窗口内重复投递也不推进）"
         nextFireAt:
           type: string
           format: date-time
@@ -3436,8 +3439,7 @@ components:
           enum: [ok, blocked, disabled]
         targetsResolved: {type: boolean}
         lastError:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: |
             最近一次失败的人话（脱敏；`kind: poll` 落库）。没有失败事实时恒 `null`。
             非 poll 源目前没有这个落库事实，恒 `null`。
@@ -3683,8 +3685,7 @@ components:
         sources: {$ref: '#/components/schemas/PlaybookSourceStatus'}
         lastInstallId: {type: string}
         source:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: "OCI 来源的只读投影（`oci://…@sha256:…`）；手传包体时是 `null`"
     PlaybookVersionEntry:
       type: object
@@ -4362,6 +4363,7 @@ components:
         limits:
           type: object
           additionalProperties: true
+          description: "显式 null（total / perCapability / 能力项）= 该项不设置；0 / 负数 / 字符串仍 400"
         tags:
           type: array
           items: {type: string}
@@ -4380,8 +4382,7 @@ components:
           type: string
           description: "实例身份（`nins_…`），**不是** wire 上的 slot"
         task:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: "该槽此刻的任务；`null` = 空闲"
         busy: {type: boolean}
     NodeStatus:
@@ -4489,6 +4490,7 @@ components:
             limits:
               type: object
               additionalProperties: true
+              description: "显式 null（total / perCapability / 能力项）= 该项不设置；0 / 负数 / 字符串仍 400"
             tags:
               type: array
               items: {type: string}
@@ -4511,6 +4513,7 @@ components:
         limits:
           type: object
           additionalProperties: true
+          description: "显式 null（total / perCapability / 能力项）= 该项不设置；0 / 负数 / 字符串仍 400"
         configRevision:
           type: string
           description: "只读（UI 不提交，也不当 CAS 令牌）"
@@ -4530,6 +4533,7 @@ components:
         limits:
           type: object
           additionalProperties: true
+          description: "显式 null（total / perCapability / 能力项）= 该项不设置；0 / 负数 / 字符串仍 400"
       additionalProperties: false
     NodeToken:
       type: object
@@ -4567,6 +4571,7 @@ components:
         limits:
           type: object
           additionalProperties: true
+          description: "显式 null（total / perCapability / 能力项）= 该项不设置；0 / 负数 / 字符串仍 400"
         namespaces:
           type: array
           items: {type: string}
@@ -4627,14 +4632,11 @@ components:
       properties:
         traceUID: {type: string}
         parentRef:
-          allOf: [{$ref: '#/components/schemas/TaskRef'}]
-          nullable: true
+          oneOf: [{$ref: '#/components/schemas/TaskRef'}, {type: 'null'}]
         parentTaskId:
-          type: string
-          nullable: true
+          type: [string, 'null']
         capability:
-          allOf: [{$ref: '#/components/schemas/TaskCapabilityRef'}]
-          nullable: true
+          oneOf: [{$ref: '#/components/schemas/TaskCapabilityRef'}, {type: 'null'}]
         params:
           type: object
           additionalProperties: true
@@ -4656,15 +4658,14 @@ components:
           type: array
           items: {$ref: '#/components/schemas/TaskArtifactRef'}
         error:
-          allOf: [{$ref: '#/components/schemas/TaskResultError'}]
-          nullable: true
+          oneOf: [{$ref: '#/components/schemas/TaskResultError'}, {type: 'null'}]
     TaskResultError:
       type: object
       required: [reason]
       properties:
         reason:
           type: string
-          description: "封闭失败码（`script_failed` / `downstream_missing` / `max_attempts_exceeded` / …）"
+          description: "封闭失败码（`script_failed` / `downstream_missing` / `max_attempts_exceeded` / `dispatch_unreachable` / …）；`dispatch_unreachable` 是派发层判死（连派 N 次都只回一条过期/不匹配的拒绝，`attempt` 恒为 0）"
         message: {type: string}
     TaskDecisionRequest:
       type: object
@@ -4709,31 +4710,25 @@ components:
           type: string
           description: "pending / waiting_for_slot / running / succeeded / failed / cancelled / abandoned"
         waitingReason:
-          type: string
-          nullable: true
+          type: [string, 'null']
         nextAttemptAt:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
         nodeName:
-          type: string
-          nullable: true
+          type: [string, 'null']
         attempt:
           type: integer
           description: "只有 lease.grant 生效才递增；未派发即失败的任务恒为 0"
         maxAttempts: {type: integer}
         leaseExpiresAt:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
         startedAt:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
         finishedAt:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
         configRevision: {type: string}
         namespaceVarsRevision: {type: string}
         result: {$ref: '#/components/schemas/TaskResult'}
@@ -4813,8 +4808,7 @@ components:
           type: integer
           description: "省略 = 未声明且未解析（不公开哨兵 0）"
         taskId:
-          type: string
-          nullable: true
+          type: [string, 'null']
         id:
           type: string
           description: "调用方给的幂等键（可重复请求但只留一条事实）"
@@ -4822,7 +4816,7 @@ components:
           # 与 PruneFact（route.Prune）**不是**同一个 DTO：emit 的剪枝回执来自节点侧的
           # protocol.EmitPruned，只有 reason/detail —— 目标在本次 emit 的 `to` 上，
           # 没有「解析出来的能力」可报（`taskEmissionItemOf` 只搬 reason/detail）。
-          allOf:
+          oneOf:
             - type: object
               required: [reason]
               properties:
@@ -4836,7 +4830,7 @@ components:
                 detail:
                   type: string
                   description: "人话补充（缺哪个参数/字段），不参与判定"
-          nullable: true
+            - type: 'null'
     TaskEmissions:
       type: object
       description: "emissions 子资源（例外文档：没有 apiVersion/kind）"

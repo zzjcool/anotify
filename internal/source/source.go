@@ -83,7 +83,7 @@ type Receipt struct {
 	Pruned    []route.Prune `json:"pruned"`
 }
 
-// Ingest 接收一次事件：单次 store.AcceptSourceEvent 原子落「事件 + 投递窗 + 任务 + 剪枝留痕 + 回执」。
+// Ingest 接收一次事件：单次 store.AcceptSourceEvent 原子落「事件 + 投递窗 + 任务 + 剪枝留痕 + 回执 + 源的 last_fired_at（#606）」。
 // 预编译事实与「源 resource_version CAS + varsRevision pin」同事务校验；窗口内重复投递返回
 // 第一次持久化的**同一份** receipt 字节，不建任务、不重算。
 func (s *Service) Ingest(ctx context.Context, in Input) (*Receipt, error) {
