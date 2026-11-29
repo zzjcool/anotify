@@ -114,6 +114,7 @@ func Assemble(opts Options) (*App, error) {
 		return nil, err
 	}
 	uploadClient.HTTP = opts.HTTPClient
+	uploadClient.Logf = logf
 
 	listener, err := listen.Open(opts.Config.Listen)
 	if err != nil {

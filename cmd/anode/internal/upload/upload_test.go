@@ -435,6 +435,119 @@ func TestUploadAuthFailureIsNotRetried(t *testing.T) {
 	}
 }
 
+func TestUploadDefaultRetryWindowCoversTunnelOutage(t *testing.T) {
+	if DefaultRetries < 5 {
+		t.Fatalf("DefaultRetries = %d，至少 5 才能跨过 5~30s 的隧道抖动", DefaultRetries)
+	}
+	client := &Client{}
+	steps := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second}
+	nominal := time.Duration(0)
+	for i := 0; i <= DefaultRetries; i++ {
+		got := client.backoff(i)
+		want := steps[min(i, len(steps)-1)]
+		if got < want-want/10 || got > want+want/10 {
+			t.Fatalf("backoff(%d) = %v，期望 %v ±10%%", i, got, want)
+		}
+		if i < DefaultRetries {
+			nominal += want
+		}
+	}
+	if nominal < 60*time.Second {
+		t.Fatalf("总重试窗口 %v < 60s，扛不过 530/502 的 5~30s 抖动", nominal)
+	}
+}
+
+func TestUploadStallWithoutProgressTimesOut(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	local, sha, size := writeCopy(t, "stall")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	client := &Client{BaseURL: srv.URL, NodeToken: "t", HTTP: srv.Client(), Retries: 0,
+		StallTimeout: 60 * time.Millisecond}
+	_, err := client.Upload(ctx, Request{TaskID: "t1", Attempt: 1, LeaseID: "l", AttemptToken: "tok",
+		Path: "a", SHA256: sha, Size: size, LocalPath: local})
+	var uploadErr *Error
+	if !errors.As(err, &uploadErr) || uploadErr.Code != "transport" || uploadErr.Status != 0 ||
+		!strings.Contains(strings.ToLower(uploadErr.Message), "timeout") {
+		t.Fatalf("无字节进展必须按超时失败：%v", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("是父 ctx 到期而非 stall 检测：整包超时不许再覆盖 body 传输")
+	}
+}
+
+func TestStallWatchFollowsByteProgress(t *testing.T) {
+	var last atomic.Int64
+	last.Store(time.Now().UnixNano())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := watchStall(ctx, cancel, &last, 200*time.Millisecond)
+	defer stop()
+	for i := 0; i < 10; i++ {
+		select {
+		case <-time.After(20 * time.Millisecond):
+			last.Store(time.Now().UnixNano())
+		case <-ctx.Done():
+			t.Fatal("字节仍在进展时不得取消上传")
+		}
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("进展停止后必须按 stall 上限取消")
+	}
+}
+
+func TestProgressReaderRefreshesStallClock(t *testing.T) {
+	var last atomic.Int64
+	last.Store(1)
+	pr := &progressReader{r: strings.NewReader("payload"), last: &last}
+	buf := make([]byte, 4)
+	if n, err := pr.Read(buf); n != 4 || err != nil {
+		t.Fatalf("read = %d/%v", n, err)
+	}
+	if last.Load() == 1 {
+		t.Fatal("读到字节必须刷新进展时间戳")
+	}
+}
+
+func TestUploadAbortsRetryWhenLeaseCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls atomic.Int32
+	srv, _ := newServer(t, func(_ int, _ captured, w http.ResponseWriter) {
+		calls.Add(1)
+		cancel()
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	var logs []string
+	local, sha, size := writeCopy(t, "x")
+	client := &Client{BaseURL: srv.URL, NodeToken: "private-node-token", HTTP: srv.Client(),
+		Retries: DefaultRetries,
+		Backoff: func(int) time.Duration { return 10 * time.Second },
+		Logf:    func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }}
+	_, err := client.Upload(ctx, Request{TaskID: "t1", Attempt: 1, LeaseID: "l", AttemptToken: "private-attempt-token",
+		Path: "a", SHA256: sha, Size: size, LocalPath: local})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("租约取消必须立刻中止上传：%v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("取消后不得再发请求：%d", calls.Load())
+	}
+	if len(logs) != 1 || !strings.Contains(logs[0], "task=t1") || !strings.Contains(logs[0], "path=a") ||
+		!strings.Contains(logs[0], "backoff=10s") {
+		t.Fatalf("重试日志必须带 task/path/退避：%q", logs)
+	}
+	for _, text := range append(append([]string{}, logs...), err.Error()) {
+		if strings.Contains(text, "private-node-token") || strings.Contains(text, "private-attempt-token") {
+			t.Fatalf("重试日志/错误泄露凭证：%q", text)
+		}
+	}
+}
+
 func TestUploadRejectsInvalidInput(t *testing.T) {
 	local, sha, size := writeCopy(t, "x")
 	client := &Client{BaseURL: "http://127.0.0.1:1", NodeToken: "t", Retries: 0}
