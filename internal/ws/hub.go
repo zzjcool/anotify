@@ -385,7 +385,8 @@ func (h *Hub) applyInstances(ctx context.Context, nodeID string, instances []pro
 		h.log.Warn("node lost in-flight slots; reclaimed without waiting for lease TTL",
 			"node_id", nodeID, "reaped", lost.Executions, "released_without_fact", lost.Released,
 			"reservations", lost.Reservations, "conflicts", len(lost.Conflicts),
-			"requeued", len(lost.Requeued), "abandoned", len(lost.Abandoned))
+			"requeued", len(lost.Requeued), "abandoned", len(lost.Abandoned),
+			"cancelled", len(lost.Cancelled))
 	}
 	for _, taskID := range lost.Abandoned {
 		h.dispatchTerminalOutcome(ctx, taskID)

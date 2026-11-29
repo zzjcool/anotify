@@ -47,6 +47,9 @@ func TaskFailureReason(task *store.Task) string {
 // DispatchFailure 落一条终态失败事实并（声明允许时）派发兜底；幂等判据在 store 同一事务里。
 // 终态含 failed / abandoned / cancelled（#801）：取消也是链的终点，不落事实就等于
 // 整条 trace 静默停摆；是否真的派兜底仍由 onFailure.reasons 的作用域决定。
+//
+// 事实先落、读兜底的错误随后交回（#801 review r2）：两个错误同时存在时用 Join，
+// 落账错误不能顶掉「为什么读不到兜底」这个真因。
 func (r *Router) DispatchFailure(ctx context.Context, task *store.Task) error {
 	if task == nil {
 		return nil
@@ -56,24 +59,22 @@ func (r *Router) DispatchFailure(ctx context.Context, task *store.Task) error {
 	}
 	fact, planErr := r.failureFact(ctx, task)
 	if _, err := r.db.RecordFailureFact(ctx, fact); err != nil {
-		return err
+		return errors.Join(planErr, err)
 	}
 	return planErr
 }
 
-// failureFact 组落账输入；兜底读不出来时仍返回事实（观察行先落），读错误交回调用方。
+// failureFact 组落账输入；观察行先组完再读兜底，读兜底失败时事实照交、错误只作返回值。
 func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.FailureFact, error) {
 	reason := TaskFailureReason(task)
-	fact := store.FailureFact{TaskID: task.ID}
-	fallback, err := r.failureFallback(ctx, task)
-	if err != nil {
-		return fact, err
-	}
 	var (
 		plan    *Plan
 		planErr error
 	)
-	if fallback != nil && fallbackApplies(fallback, reason) {
+	fallback, err := r.failureFallback(ctx, task)
+	if err != nil {
+		planErr = err
+	} else if fallback != nil && fallbackApplies(fallback, reason) {
 		data, derr := fallbackData(task.Params, fallback.Params)
 		if derr != nil {
 			planErr = derr
@@ -82,6 +83,7 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 		}
 	}
 	created := []string{}
+	fact := store.FailureFact{TaskID: task.ID}
 	if plan != nil {
 		tasks := plan.Tasks(task.ID)
 		created = make([]string, 0, len(tasks))

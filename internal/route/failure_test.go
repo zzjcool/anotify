@@ -2,6 +2,7 @@ package route
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/artifact"
@@ -381,6 +382,30 @@ func TestTaskFailureReasonCancelledFallsBackToIntentCode(t *testing.T) {
 	}
 	if got := TaskFailureReason(mustTask(t, f.db, task.ID)); got != protocol.ReasonCancelledByUser {
 		t.Fatalf("人话取消原因应归成 cancelled_by_user，实际 %q", got)
+	}
+}
+
+// TestDispatchFailureKeepsTerminalFactWhenFallbackReadFails：读兜底能力报错（非 ErrNotFound）时，
+// 终态事实照旧落地，交回的必须是读兜底的真因 —— 拿 Observation 全零的事实去落账会得到
+// store 的 ErrNamespaceRequired，真因被顶掉、事实也丢（#801 review r2 阻断 1）。
+func TestDispatchFailureKeepsTerminalFactWhenFallbackReadFails(t *testing.T) {
+	f := newFailureFixture(t, &artifact.Fallback{To: "issue-record"})
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`ALTER TABLE capability_versions RENAME TO capability_versions_probe`); err != nil {
+		t.Fatalf("制造读能力报错: %v", err)
+	}
+	err := New(f.db).DispatchFailure(testCtx(), task)
+	if err == nil {
+		t.Fatal("读兜底失败必须交回错误")
+	}
+	if !strings.Contains(err.Error(), "读取失败任务的能力") {
+		t.Fatalf("交回的必须是读兜底的真因，实际 %v", err)
+	}
+	if strings.Contains(err.Error(), "namespace id required") {
+		t.Fatalf("落账错误顶掉了真因：%v", err)
+	}
+	if events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID); events[protocol.ReasonTaskFailed] != 1 {
+		t.Fatalf("读兜底失败也必须留一条终态事实：%v", events)
 	}
 }
 
