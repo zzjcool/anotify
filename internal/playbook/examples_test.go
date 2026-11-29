@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/artifact"
+	"github.com/zzjcool/anotify/internal/protocol"
+	"github.com/zzjcool/anotify/internal/schema"
 )
 
 var machinePathPrefixes = []string{"/home/", "/Users/", "/root/"}
@@ -278,6 +280,112 @@ func TestIssueFixAgentArgsDefaultStreamsJSON(t *testing.T) {
 		if body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]; !strings.Contains(body, "agent_args=${AGENT_ARGS:-"+want+"}") {
 			t.Fatalf("%s 的脚本兜底与 schema 默认值 %q 不一致：直接跑脚本的人会拿到另一个参数",
 				c.Metadata.Name, want)
+		}
+	}
+}
+
+func loadExample(t *testing.T, dir string) *RenderResult {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "values.demo.json"))
+	if err != nil {
+		t.Fatalf("读 %s/values.demo.json: %v", dir, err)
+	}
+	var values map[string]any
+	if err := json.Unmarshal(raw, &values); err != nil {
+		t.Fatalf("%s/values.demo.json: %v", dir, err)
+	}
+	files := map[string]string{}
+	_ = filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return err
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("%s Parse: %v", dir, err)
+	}
+	res, err := Render(pkg, values)
+	if err != nil {
+		t.Fatalf("%s Render: %v", dir, err)
+	}
+	return res
+}
+
+func TestIssueFixFallbackRoutesEveryFailureToRecord(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	byName := make(map[string]*artifact.Artifact, len(res.Capabilities))
+	for _, c := range res.Capabilities {
+		byName[c.Metadata.Name] = c
+	}
+	var record *artifact.Artifact
+	for _, c := range res.Capabilities {
+		if strings.HasSuffix(c.Metadata.Name, "-record") {
+			record = c
+		}
+	}
+	if record == nil {
+		t.Fatal("渲染后找不到 record 能力")
+	}
+	recordScript := record.Spec.Run.Files[record.Spec.Run.Entrypoint]
+	prefix := strings.TrimSuffix(record.Metadata.Name, "-record")
+	required := []string{
+		protocol.ReasonTimeout,
+		protocol.ReasonNoProgress,
+		protocol.ReasonScriptFailed,
+		protocol.ReasonFilesEscape,
+		protocol.ReasonWorkDirUnavailable,
+		protocol.ReasonHomeUnavailable,
+		protocol.ReasonMissingRequirement,
+		protocol.ReasonArtifactExportInvalid,
+	}
+	for _, suffix := range []string{"-triage", "-implement", "-review", "-fix"} {
+		c := byName[prefix+suffix]
+		if c == nil {
+			t.Fatalf("渲染后找不到能力 %q", prefix+suffix)
+		}
+		fb := c.Spec.Lifecycle.OnFailure
+		if fb == nil {
+			t.Fatalf("%s 没有 lifecycle.onFailure：这一跳失败后 trace 静默终止，issue 上没有任何结论（#760）",
+				c.Metadata.Name)
+		}
+		target, _, _ := schema.SplitRef(fb.To)
+		if target != record.Metadata.Name || byName[target] == nil {
+			t.Fatalf("%s 的 onFailure.to = %q，必须指向本包里的 %q", c.Metadata.Name, fb.To, record.Metadata.Name)
+		}
+		have := make(map[string]bool, len(fb.Reasons))
+		for _, reason := range fb.Reasons {
+			if !protocol.IsTaskFailureReason(reason) {
+				t.Fatalf("%s 的 onFailure.reasons 里的 %q 不是任务失败码（允许：%v）",
+					c.Metadata.Name, reason, protocol.TaskFailureReasons())
+			}
+			have[reason] = true
+		}
+		for _, reason := range required {
+			if !have[reason] {
+				t.Fatalf("%s 的 onFailure.reasons 少了 %q：这种失败不会落 record（#760）",
+					c.Metadata.Name, reason)
+			}
+		}
+		outcome, ok := fb.Params["outcome"].(string)
+		if !ok || strings.TrimSpace(outcome) == "" {
+			t.Fatalf("%s 的 onFailure.params 必须写 outcome（record 靠它选评论文案），实际 %v",
+				c.Metadata.Name, fb.Params["outcome"])
+		}
+		if !strings.Contains(recordScript, outcome+")") {
+			t.Fatalf("%s 的 onFailure.params.outcome = %q，但 record 脚本没有这个分支：结论会掉进默认分支（%q）",
+				c.Metadata.Name, outcome, "流程结束")
 		}
 	}
 }

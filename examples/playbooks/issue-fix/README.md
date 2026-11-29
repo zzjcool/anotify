@@ -125,10 +125,24 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 
 ```
 agent 没写裁决文件          → 任务失败（不猜结果）
+lifecycle 判失败            → record(outcome=failure)，issue 上留一条结论评论（见下节）
 gh issue close 失败         → triage 仍是成功、但 record 里记下（不吞）
 emit 到不存在的下游         → 包校验期就会红（渲染后查 unreachable）
 同一 issue 重复投递         → 会真的再跑一遍：这是"重投"不是"重试"，由人决定要不要投
 ```
+
+四个能力（`triage` / `implement` / `review` / `fix`）的 `lifecycle.onFailure` 都指向本包的
+`record`，`reasons` 列的是「这一跳没法产出」的确定性失败码：`timeout`、`no_progress`、
+`script_failed`、`files_escape`、`workdir_unavailable`、`home_unavailable`、
+`missing_requirement`、`artifact_export_invalid`。少了这一段，一次 `script_failed` 就是
+「那一跳 failed、trace 到此为止」：没有 record、issue 上没有评论、台账上看不出这条被处理过。
+
+`outcome` 只能写成一个字面量（`onFailure.params` 是静态声明，平台不把真实失败码注进兜底
+任务）：所以这一档统一叫 `failure`，真实失败码与错误在 trace 的 `task_failed` 观测行里
+（payload 的 `failureReason` / `error`）。要按码区分评论文案，得先让平台把失败码注进兜底参数。
+
+人主动取消/放弃、节点丢失、租约过期**不在** `reasons` 里：那是「人叫停」或「机器抖了」，
+不是这条链对 issue 的结论，它们仍只留失败事实行。
 
 ## 已知边界
 
@@ -141,3 +155,6 @@ emit 到不存在的下游         → 包校验期就会红（渲染后查 unre
 4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
    就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
    写在包结构里而不是藏在一个参数后面。
+5. **失败码不进兜底参数**：`onFailure.params` 与父任务 params 合并（同名键声明侧胜出）后按
+   record 的 schema 裁剪，那个静态 `findings` 还会覆盖父任务的同名字段；真实失败码只落在
+   trace 的观测行，兜底任务读不到（`internal/route/failure.go` 的 `fallbackData` 不收 reason）。
