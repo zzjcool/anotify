@@ -351,7 +351,7 @@ export async function waitForAppReady(page, pageType, opts = {}) {
 	}
 }
 
-export async function observeCodesModal(page, windowMs = 450) { // #581 恢复码门禁探针：逐帧看弹层是否被关（任何一帧 is-closing/hidden 都算），并收集提示/勾选/可视区几何
+export async function observeCodesModal(page, windowMs = 450) { // #581 恢复码弹层探针：逐帧看弹层是否被关（任何一帧 is-closing/hidden 都算），并收集提示/勾选/可视区几何
 	return page.evaluate(async (ms) => {
 		const modal = document.getElementById("codes-modal");
 		if (!modal) {

@@ -2117,7 +2117,7 @@
             cont.disabled = !ack.checked;
             if (!codesHint) return;
             if (ack.checked) codesHint.classList.add("hidden");
-            else revealCodesHint(); // 取消勾选 = 门禁重新生效：提示不能只在第一次出现（review r1）
+            else revealCodesHint(); // 取消勾选 = 拦截重新生效：提示不能只在第一次出现（review r1）
           };
           cont.onclick = () => {
             if (!ack.checked) return; // 唯一的出口：勾了才走
