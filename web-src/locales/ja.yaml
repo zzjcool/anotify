@@ -291,6 +291,9 @@ scope:
   deployment_wide: "デプロイ全体で共通"
   all_namespaces: "すべてのネームスペース"
   all_sub: "すべてのネームスペースの合計"
+  deployment_scope: "デプロイ全体"
+  no_namespace_here: "このページは名前空間に分かれていません"
+  healed: "以前の名前空間は削除されたため、{ns} に切り替えました"
   deployment_wide_hint: "このページはデプロイ全体で共通で、名前空間の切り替えでは変わりません"
 graph:
   zoom_in: 拡大
@@ -313,7 +316,9 @@ graph:
   silk_meta_run: '{n} 個のタスク · 再生 {t}'
   silk_meta_ok: 'すべて成功'
   silk_meta_failed: '{n} 個失敗'
-  silk_meta_done: '{n} 個のタスク完了'
+  silk_meta_pending: '{n} 個未完了'
+  silk_meta_done: '再生終了 · {done}/{n} 個のタスクが終了'
+  silk_meta_done_none: 再生終了
   silk_clock: '再生 {t}'
 
 message:
@@ -1079,7 +1084,7 @@ events:
   v4:
     dedup: "配信 ID は30日の保持期間内で重複排除されます。受理は下流タスクの成功を保証しません。"
     refresh: "更新"
-    namespace: "名前空間"
+    scope_line: "スコープ：{ns} · 左側で切り替え"
     source: "関連オブジェクト / ソース"
     limit: "ページ件数"
     filters: "絞り込み条件"
@@ -1331,9 +1336,12 @@ caps:
     env: '環境変数（env）'
     files: 'ファイル'
     idempotent: '再実行可能'
+    idle_timeout: '無進捗上限（秒）'
+    idle_timeout_default: 'ノード設定（既定は無効）'
     installed_from: '導入元'
     max_attempts: '最大試行'
     next: '下流（next）'
+    on_failure: '失敗時のフォールバック'
     params: 'パラメータ契約（JSON Schema）'
     result_ttl: '結果保持（秒）'
     timeout: '実行タイムアウト（秒）'
@@ -1526,7 +1534,7 @@ nodes:
     token_warning: "平文は今回のみ返されます。長期識別用で一回限りの bootstrap ではなく、expiresAt はありません。再発行で旧トークンとセッションは無効になります。URL、ログ、vars に記載しないでください。"
     rotate: "識別トークンを再発行"
     more: 'その他の操作'
-    rotate_confirm: "{name} の識別トークンを再発行しますか？旧トークンとセッションの新規認可は直ちに無効になります。本機の設定を更新してください。"
+    rotate_confirm: "{name} の識別トークンを再発行しますか？このノードは直ちに切断され、新しいトークンで再インストールするか anode.yaml を更新して再起動するまでオフラインのままです。"
     bootstrap_title: "コマンド 1 本でインストール（ノードのホストで実行）"
     bootstrap_hint: "このコマンドはノードのバイナリをダウンロードして検証し、ハブに対して身元を事前確認し、設定とサービスユニットを書き込んでからサービスを起動します。特権が必要なときはスクリプト自身がパスワードを尋ねるので、コマンドの前に sudo を付けないでください。平文トークンはこのパネルでのみ表示され、閉じると再取得できません。"
     copy_bootstrap: "インストールコマンドをコピー"
@@ -1637,6 +1645,8 @@ nodes:
     tasks: '現在の名前空間の最近のタスク'
     tasks_all: '{n} 件をすべて表示'
     artifacts: "能力デプロイの実際の状態"
+    deployments_ns: "{ns}：このノードが報告したデプロイ"
+    tasks_ns: "{ns}：このノードで実行されたタスク"
     batch_hint: "設定は各ノードで編集できます。バッチ API はノード単位で原子的で、部分成功を許します。"
 
     node_subtitle: 'このノード：接続状態・稼働中の能力・設定'
@@ -1674,6 +1684,8 @@ sources:
     display: "表示名（任意）"
     kind: 'ソース種別'
     immutable: "作成後は名前と種別を変更できません。削除して再作成してください。"
+    kept_config: 'また {keys} も設定されています。YAML で管理し、保存時はそのまま保持します。'
+    kept_target: 'この行には {keys} もあります。YAML で管理し、保存時はそのまま保持します。'
     expr: "Cron 式（5項目）"
     tz: "IANA タイムゾーン（既定 Local）"
     token: "新しい token（書き込み専用）"

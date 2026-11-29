@@ -59,6 +59,9 @@ func (h *Hub) handleAccept(ctx context.Context, sess *Session, f *protocol.TaskA
 		if errors.Is(err, store.ErrSlotUnavailable) {
 			h.noteSlotFull(ctx, sess.nodeID, f.TaskID, h.Now())
 		}
+		if errors.Is(err, store.ErrMaxAttemptsExceeded) {
+			h.dispatchTerminalOutcome(ctx, f.TaskID)
+		}
 		return nil
 	}
 	h.clearSlotFullSteer(ctx, sess.nodeID, f.TaskID)
@@ -79,8 +82,8 @@ func (h *Hub) handleAccept(ctx context.Context, sess *Session, f *protocol.TaskA
 
 // handleReject 处理 task.reject：只接受封闭集合的两个 pre-grant 理由。
 //
-// 授权判定全在 store.RejectAssignmentAuthorized 同一事务：当前 credential hash /
-// namespace 仍可用 / 目标 Node + assignment + proposedAttempt 精确匹配 / 提案未过期。会话层只做形状与 wire node 名校验，不 Get-precheck 后裸 Reject。
+// 授权判定全在 store.RejectAssignmentAuthorized 同一事务（当前 credential hash / namespace 仍可用 /
+// 目标 Node + assignment + proposedAttempt 精确匹配 / 未过期）。会话层只做形状与 wire node 名校验。
 func (h *Hub) handleReject(ctx context.Context, sess *Session, f *protocol.TaskRejectFrame) error {
 	if !protocol.IsTaskRejectReason(f.Reason) {
 		return fmt.Errorf("%w: 未知 reject reason %q", errProtocolViolation, f.Reason)
@@ -106,6 +109,23 @@ func (h *Hub) handleReject(ctx context.Context, sess *Session, f *protocol.TaskR
 			return nil
 		}
 		// 错/旧/撤销/过期：0 写、不伤新提案；没有 ack 帧可回。
+		now := h.Now()
+		if errors.Is(err, store.ErrNoAssignment) &&
+			h.takeDispatched(f.TaskID, sess.nodeID, f.AssignmentID, f.ProposedAttempt, now) {
+			// 对得上本进程刚派出去的候选、到达时它已被清掉/换掉（#739）：记账并给循环上界。
+			streak, failed, rerr := h.db.RecordStaleAssignmentReject(ctx, f.TaskID, now)
+			switch {
+			case rerr != nil:
+				h.log.Warn("record stale reject failed", "task_id", f.TaskID, "err", rerr)
+			case failed:
+				h.log.Warn("dispatch unreachable", "task_id", f.TaskID, "node_id", sess.nodeID,
+					"streak", streak, "assignment", f.AssignmentID)
+				h.dispatchTerminalOutcome(ctx, f.TaskID)
+			default:
+				h.log.Info("stale reject counted", "task_id", f.TaskID, "node_id", sess.nodeID,
+					"streak", streak)
+			}
+		}
 		h.log.Warn("reject assignment refused", "node_id", sess.nodeID, "task_id", f.TaskID,
 			"assignment", f.AssignmentID, "err", err)
 		return nil
@@ -194,7 +214,7 @@ func (h *Hub) handleResult(ctx context.Context, sess *Session, f *protocol.TaskR
 	}
 	// #522：结局只对 Recorded 执行（Duplicate 是幂等重放，再派一次会多出一组子任务）。放在 ack 之前：让「节点看到 accepted」蕴含「下游已建好」；失败只记日志，不拖垮 ack。
 	if disposition == store.TaskResultRecorded {
-		h.dispatchRouterOutcome(ctx, f.TaskID)
+		h.dispatchTerminalOutcome(ctx, f.TaskID)
 	}
 	return sess.Send(ctx, &protocol.ResultAckFrame{
 		Type:     protocol.FrameResultAck,
@@ -204,11 +224,17 @@ func (h *Hub) handleResult(ctx context.Context, sess *Session, f *protocol.TaskR
 	})
 }
 
-// dispatchRouterOutcome 在任务终态之后执行它的结局表（#522）；非 router 任务立刻返回。
-func (h *Hub) dispatchRouterOutcome(ctx context.Context, taskID string) {
+// dispatchTerminalOutcome：成功走结局表（#522），失败/放弃走兜底（#700）。
+func (h *Hub) dispatchTerminalOutcome(ctx context.Context, taskID string) {
 	task, err := h.db.GetTaskByID(ctx, taskID)
 	if err != nil {
-		h.log.Warn("router outcome: read task failed", "task_id", taskID, "err", err)
+		h.log.Warn("terminal outcome: read task failed", "task_id", taskID, "err", err)
+		return
+	}
+	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned {
+		if err := h.router.DispatchFailure(ctx, task); err != nil {
+			h.log.Warn("terminal outcome: failure backstop failed", "task_id", taskID, "err", err)
+		}
 		return
 	}
 	if len(task.Outcomes) == 0 {
@@ -243,6 +269,10 @@ func (h *Hub) handleCancelAck(ctx context.Context, sess *Session, f *protocol.Ca
 		// 错 lease/slot/缺失历史绑定：fail closed（不清新槽、不改新相位）。
 		h.log.Warn("cancel ack rejected", "node_id", sess.nodeID, "task_id", f.TaskID,
 			"attempt", f.Attempt, "reaped", f.ProcessGroupReaped, "err", err)
+		return nil
+	}
+	if task, err := h.db.GetTaskByID(ctx, f.TaskID); err == nil && task.Phase == store.TaskAbandoned {
+		h.dispatchTerminalOutcome(ctx, f.TaskID)
 	}
 	return nil
 }
