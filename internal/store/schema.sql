@@ -826,8 +826,6 @@ CREATE INDEX IF NOT EXISTS idx_tasks_capability_id ON tasks(capability_id);
 CREATE INDEX IF NOT EXISTS idx_task_attempts_capability ON task_attempts(capability_id);
 CREATE INDEX IF NOT EXISTS idx_task_artifact_manifests_capability
     ON task_artifact_manifests(capability_id);
--- 产物对象行两段扫描各配一个部分索引：到期扫描（purged_at IS NULL，按 created_at,id 取前 N）
--- 与回收扫描（purged_at 非空）都以索引前缀为工作集；uploads 的 NOT EXISTS 复核靠 object_id 索引。
 -- +migration 14 artifact_object_reclaim
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_live
     ON task_artifact_objects(created_at, id) WHERE purged_at IS NULL;
@@ -877,6 +875,44 @@ WHEN typeof(NEW.started_at) NOT IN ('integer', 'null')
   OR typeof(NEW.finished_at) NOT IN ('integer', 'null')
   OR typeof(NEW.reaped_at) NOT IN ('integer', 'null')
   OR typeof(NEW.result_accepted_at) NOT IN ('integer', 'null')
+BEGIN
+    SELECT RAISE(ABORT, 'task_attempts 时间列必须是 unix 秒 INTEGER（#799）');
+END;
+
+-- +migration 20 attempt_time_type_by_column
+-- 块 19 只归一 reaped_at、触发器却按整行四列判类型：只要一列历史 TEXT 残留，这行就再也改不动（#799）。块 19 已记在账上的库不会重跑它，所以四列归一与「WHEN 只看本次真的改了的列」都落在新块里。
+DROP TRIGGER IF EXISTS trg_task_attempts_time_insert;
+DROP TRIGGER IF EXISTS trg_task_attempts_time_update;
+
+UPDATE task_attempts SET started_at = unixepoch(started_at)
+ WHERE typeof(started_at) = 'text'
+   AND unixepoch(started_at) IS NOT NULL;
+UPDATE task_attempts SET finished_at = unixepoch(finished_at)
+ WHERE typeof(finished_at) = 'text'
+   AND unixepoch(finished_at) IS NOT NULL;
+UPDATE task_attempts SET reaped_at = unixepoch(reaped_at)
+ WHERE typeof(reaped_at) = 'text'
+   AND unixepoch(reaped_at) IS NOT NULL;
+UPDATE task_attempts SET result_accepted_at = unixepoch(result_accepted_at)
+ WHERE typeof(result_accepted_at) = 'text'
+   AND unixepoch(result_accepted_at) IS NOT NULL;
+
+CREATE TRIGGER trg_task_attempts_time_insert
+BEFORE INSERT ON task_attempts
+WHEN typeof(NEW.started_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.finished_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.reaped_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.result_accepted_at) NOT IN ('integer', 'null')
+BEGIN
+    SELECT RAISE(ABORT, 'task_attempts 时间列必须是 unix 秒 INTEGER（#799）');
+END;
+
+CREATE TRIGGER trg_task_attempts_time_update
+BEFORE UPDATE OF started_at, finished_at, reaped_at, result_accepted_at ON task_attempts
+WHEN (NEW.started_at IS NOT OLD.started_at AND typeof(NEW.started_at) NOT IN ('integer', 'null'))
+  OR (NEW.finished_at IS NOT OLD.finished_at AND typeof(NEW.finished_at) NOT IN ('integer', 'null'))
+  OR (NEW.reaped_at IS NOT OLD.reaped_at AND typeof(NEW.reaped_at) NOT IN ('integer', 'null'))
+  OR (NEW.result_accepted_at IS NOT OLD.result_accepted_at AND typeof(NEW.result_accepted_at) NOT IN ('integer', 'null'))
 BEGIN
     SELECT RAISE(ABORT, 'task_attempts 时间列必须是 unix 秒 INTEGER（#799）');
 END;

@@ -439,6 +439,48 @@ func TestEmitParamsTooLargeAcksDeterministically(t *testing.T) {
 	}
 }
 
+// TestEmitInvalidUTF8AcksInsteadOfDroppingConnection 非法 UTF-8 的 data 是可回答的坏参数，不是坏帧：
+// 必须回 param_type/400 的 ack 并留在连接上，而不是在 Decode 阶段失败把整条 WS 连接关掉（#799）。
+func TestEmitInvalidUTF8AcksInsteadOfDroppingConnection(t *testing.T) {
+	e := newEnv(t)
+	producer := e.capability(t, "producer", "", false, []string{"consumer"})
+	e.capability(t, "consumer", `{"type":"object","properties":{"file":{"type":"string"}}}`, false, nil)
+	conn := e.dial(t)
+	task := e.pendingTask(t, producer)
+	leaseID, attemptToken := e.directGrant(t, task)
+
+	raw := `{"type":"task.emit","requestId":"bad-utf8-1","taskId":"` + task.ID + `","attempt":1,` +
+		`"leaseId":"` + leaseID + `","attemptToken":"` + attemptToken + `","to":"consumer",` +
+		`"data":{"file":"` + "\xe8\xa1" + `"}}`
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := conn.Write(ctx, websocket.MessageText, []byte(raw)); err != nil {
+		t.Fatalf("写带坏字节的帧: %v", err)
+	}
+	frame := e.read(t, conn)
+	ack, ok := frame.(*protocol.TaskEmitAckFrame)
+	if !ok {
+		t.Fatalf("非法 UTF-8 必须回可读 ack（断连＝节点等到 timeout、CLI 5），得到 %T", frame)
+	}
+	if ack.RequestID != "bad-utf8-1" || ack.HTTPStatus != 400 || ack.Response != nil {
+		t.Fatalf("非法 UTF-8 必须 param_type/400: %+v", ack)
+	}
+	if ack.Error == nil || ack.Error.Error != protocol.ReasonParamType {
+		t.Fatalf("错误码必须 param_type: %+v", ack.Error)
+	}
+	if ack.Error.Message == "" {
+		t.Fatal("拒绝必须带可诊断的人话")
+	}
+	e.handled(t, conn)
+	var emits int
+	if err := e.db.QueryRow(`SELECT count(*) FROM emits`).Scan(&emits); err != nil {
+		t.Fatalf("统计 emits: %v", err)
+	}
+	if emits != 0 {
+		t.Fatalf("拒绝不能留 emit 事实（%d 行）", emits)
+	}
+}
+
 func TestEmitRoundTripAndErrors(t *testing.T) {
 	e := newEnv(t)
 	producer := e.capability(t, "producer", "", false, []string{"consumer"})

@@ -615,19 +615,28 @@ func TestTaskEmitAckPrunedSuccess(t *testing.T) {
 	}
 }
 
-// TestTaskEmitRejectsInvalidUTF8 携带非法 UTF-8 的 data 是坏帧：这些字节会原样落进
-// emits.data，再以 U+FFFD 出现在子任务 params 里，同一次 emit 留下两份事实（#799）。
-func TestTaskEmitRejectsInvalidUTF8(t *testing.T) {
-	f := &TaskEmitFrame{
-		Type: FrameTaskEmit, RequestID: "ereq_1", TaskID: "tsk_1", Attempt: 1,
-		LeaseID: "lease_1", AttemptToken: "tok_1",
-		EmitRequest: EmitRequest{To: "fixer", Data: json.RawMessage("{\"note\":\"\xe8\xa1\"}")},
+// TestTaskEmitKeepsInvalidUTF8ForRouter 非法 UTF-8 的 data 在帧边界不是「坏帧」：Decode 必须原样
+// 保留那些字节（不换成 U+FFFD），好让 route.Emit 按 param_type/400 给出可读 ack——在这里拒绝
+// 等于 Decode 失败，把一条可回答的请求变成整条 WS 连接断开（#799）。
+func TestTaskEmitKeepsInvalidUTF8ForRouter(t *testing.T) {
+	bad := "{\"note\":\"\xe8\xa1\"}"
+	raw := `{"type":"task.emit","requestId":"ereq_1","taskId":"tsk_1","attempt":1,` +
+		`"leaseId":"lease_1","attemptToken":"tok_1","to":"fixer","data":` + bad + `}`
+	decoded, err := Decode([]byte(raw))
+	if err != nil {
+		t.Fatalf("非法 UTF-8 的 data 不得在 Decode 阶段被拒（节点只会得到断连）: %v", err)
 	}
-	if err := f.Validate(); err == nil || !strings.Contains(err.Error(), "UTF-8") {
-		t.Fatalf("非法 UTF-8 的 data 必须被 Validate 拒绝，得到 %v", err)
+	f, ok := decoded.(*TaskEmitFrame)
+	if !ok {
+		t.Fatalf("解码成 %T，want *TaskEmitFrame", decoded)
 	}
-	f.EmitRequest.Data = json.RawMessage(`{"note":"行"}`)
+	if string(f.Data) != bad {
+		t.Fatalf("坏字节必须原样留给路由层判定，得到 %q", string(f.Data))
+	}
 	if err := f.Validate(); err != nil {
-		t.Fatalf("合法 UTF-8 的对象 data 必须通过：%v", err)
+		t.Fatalf("Validate 不该管 UTF-8（权威在 route.Emit）: %v", err)
+	}
+	if err := ValidateEmitDataUTF8(f.Data); err == nil {
+		t.Fatal("ValidateEmitDataUTF8 仍必须识别坏字节")
 	}
 }

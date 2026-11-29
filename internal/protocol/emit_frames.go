@@ -93,8 +93,10 @@ type TaskEmitAckFrame struct {
 // 在这里拒绝等于把可回答的请求变成断连。也不校验 to 是否在本能力 next 里——那是
 // 中枢权威（target_not_declared）。
 //
-// data 的字节必须是合法 UTF-8：它会被原样写进 emits.data 并回给消费端，坏字节落库后
-// 又会以 U+FFFD 出现在子任务 params 里（#799）。
+// 同理不管 data 的字节是不是合法 UTF-8：这两帧「解完即 Validate」，在这里拒绝就是 Decode
+// 失败 → session 关掉整条 WS 连接（StatusUnsupportedData），而这条请求本来能拿到
+// param_type/400 的 ack。UTF-8 边界的权威在 route.Emit——WS 帧与 HTTP 网关的共同入口，
+// 确定性拒绝且零写入（#799）。
 func (f *TaskEmitFrame) Validate() error {
 	if f.RequestID == "" {
 		return fmt.Errorf("protocol: task.emit 缺 requestId（RPC 关联必填）")
@@ -113,9 +115,6 @@ func (f *TaskEmitFrame) Validate() error {
 	}
 	if len(f.Data) > 0 && !isJSONObject(f.Data) {
 		return fmt.Errorf("protocol: task.emit data 必须是 JSON 对象，实际是 %s", jsonValueKind(f.Data))
-	}
-	if err := ValidateEmitDataUTF8(f.Data); err != nil {
-		return fmt.Errorf("protocol: task.emit %w", err)
 	}
 	return nil
 }
