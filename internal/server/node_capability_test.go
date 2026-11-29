@@ -172,15 +172,16 @@ func (e *nodeCapabilityEnv) createNode(name, authorizedNS string) (*store.Node, 
 	if err != nil {
 		e.t.Fatalf("create node %s: %v", name, err)
 	}
-	if authorizedNS != "*" {
-		cfg, cerr := e.db.GetNodeConfig(ctx, n.ID)
-		if cerr != nil {
-			e.t.Fatalf("get node config %s: %v", name, cerr)
-		}
-		cfg.Namespaces = []string{authorizedNS}
-		if perr := e.db.PutNodeConfig(ctx, cfg); perr != nil {
-			e.t.Fatalf("put node config %s: %v", name, perr)
-		}
+	if authorizedNS == "" {
+		authorizedNS = "*"
+	}
+	cfg, cerr := e.db.GetNodeConfig(ctx, n.ID)
+	if cerr != nil {
+		e.t.Fatalf("get node config %s: %v", name, cerr)
+	}
+	cfg.Namespaces = []string{authorizedNS}
+	if perr := e.db.PutNodeConfig(ctx, cfg); perr != nil {
+		e.t.Fatalf("put node config %s: %v", name, perr)
 	}
 	return n, token
 }

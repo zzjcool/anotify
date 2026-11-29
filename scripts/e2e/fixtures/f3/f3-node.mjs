@@ -41,6 +41,8 @@ export function appliedHash(nodeVars, nodeLimits, localVars, localLimits) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// 档案的身份是「哪个任务的第几次执行」：只按 attempt 存会把一个任务的日志当成另一个任务的（410 那条路径就假不出来）。
+const logKey = (taskId, attempt) => taskId + ':' + attempt;
 
 // FixtureNode 持有**一条真实 WS 会话**的全部事实（帧、会话、令牌）。
 export class FixtureNode {
@@ -53,7 +55,7 @@ export class FixtureNode {
     this.frames = frames;
     this.closed = false;
     this.configRevision = '';
-    // 日志档案：attempt → 该次执行打印过的记录（节点侧真实持有的东西）。
+    // 日志档案：taskId:attempt → 该次执行打印过的记录（节点侧真实持有的东西）。
     this.logArchive = new Map();
     // 物理槽账本：同一个 slot 不能被两次 accept 同时占（那是「另一个进程还在跑」）。
     this.busySlots = new Set();
@@ -86,8 +88,8 @@ export class FixtureNode {
     }
     if (frame.type === 'logs_request') {
       this.logsRequests.push(frame);
-      const attempt = frame.attempt || this.latestArchivedAttempt();
-      const archive = this.logArchive.get(attempt);
+      const attempt = frame.attempt || this.latestArchivedAttempt(frame.taskId);
+      const archive = this.logArchive.get(logKey(frame.taskId, attempt));
       if (!archive) {
         // 错误回包**不能**带 lines（中枢把「错误 + 成功记录」当 correlate 失败）。
         this.conn.send({ type: 'logs_response', taskId: frame.taskId, requestId: frame.requestId, stdout: '', stderr: '', truncated: false, bytes: 0, error: 'no_local_archive' });
@@ -121,17 +123,23 @@ export class FixtureNode {
     }
   }
 
-  latestArchivedAttempt() {
-    return Math.max(0, ...this.logArchive.keys());
+  latestArchivedAttempt(taskId) {
+    const prefix = taskId + ':';
+    return Math.max(0, ...[...this.logArchive.keys()].filter((key) => key.startsWith(prefix)).map((key) => Number(key.slice(prefix.length))));
   }
 
-  // archiveLogs 让本节点对某次 attempt 持有日志档案（节点侧的真实事实来源）。
-  archiveLogs(attempt, lines, { truncated = false } = {}) {
+  // archiveLogs 让本节点对「某个任务的某次 attempt」持有日志档案（节点侧的真实事实来源）。
+  archiveLogs(taskId, attempt, lines, { truncated = false } = {}) {
     assert.ok(attempt >= 1, 'attempt 必须 ≥1');
-    this.logArchive.set(attempt, {
+    this.logArchive.set(logKey(taskId, attempt), {
       truncated,
       lines: lines.map((text, index) => ({ sequence: index + 1, stream: 'stdout', text, at: new Date().toISOString() })),
     });
+  }
+
+  // dropLogs 是「档案不在本机 / 被保留期 GC 掉」的等价删法：任务确实跑过，这一次的日志没了 → 410。
+  dropLogs(taskId, attempt) {
+    this.logArchive.delete(logKey(taskId, attempt));
   }
 
   wait(pred, timeoutMs = 8000) {
@@ -191,10 +199,9 @@ export class FixtureNode {
        面板上看不到就只能在日志里翻 —— 这条信息是排查「派发了但接不住」的唯一线索。 */
     assert.ok(grant, `任务 ${taskId} 的 task.accept 没有换来 lease.grant（配置未 apply 或预算拒绝）；最近帧：` +
       JSON.stringify(this.frames.slice(-8).map((f) => ({ type: f.type, taskId: f.taskId, reason: f.reason, err: f.error }))));
-    // 真的跑过这一次执行的节点一定有这次 attempt 的日志档案（哪怕一条都没有）：
-    // 没有档案只可能是「不是这台机器跑的 / 被 GC」——那是 410 的另一条路径，
-    // 不该被夹具的懒省事静默冒充。
-    if (!this.logArchive.has(grant.attempt)) this.archiveLogs(grant.attempt, ['f3 fixture log: attempt ' + grant.attempt + ' finished']);
+    // 真的跑过这一次执行的节点一定有这次 attempt 的日志档案（哪怕一条都没有）：没有档案只可能是
+    // 「不是这台机器跑的 / 被 GC」—— dropLogs 才是那条 410 的入口，夹具不许懒省事冒充。
+    if (!this.logArchive.has(logKey(taskId, grant.attempt))) this.archiveLogs(taskId, grant.attempt, ['f3 fixture log: attempt ' + grant.attempt + ' finished']);
     if (Number.isInteger(grant.slot)) this.busySlots.add(grant.slot);
     return grant;
   }

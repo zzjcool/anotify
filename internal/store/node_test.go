@@ -240,8 +240,25 @@ func TestNodesForCapability(t *testing.T) {
 	if reasons[n1.ID] != protocol.ConditionReasonNodeOffline {
 		t.Fatalf("具体原因应为 %s, 实际 %s", protocol.ConditionReasonNodeOffline, reasons[n1.ID])
 	}
-	if got := NodeAvailabilityReason(reasons); got != protocol.ConditionReasonNodeOffline {
-		t.Fatalf("汇总原因应优先报离线, 实际 %s", got)
+	if got := NodeAvailabilityReason(reasons); got != protocol.ConditionReasonConfigPending {
+		t.Fatalf("汇总原因应报在线节点的 ConfigPending, 实际 %s", got)
+	}
+}
+
+func TestNodeAvailabilityReasonIgnoresUnrelatedOfflineNode(t *testing.T) {
+	reasons := map[string]string{
+		"audit-node": protocol.ConditionReasonNotDeployed,
+		"demo-node":  protocol.ConditionReasonNodeOffline,
+	}
+	if got := NodeAvailabilityReason(reasons); got != protocol.ConditionReasonNotDeployed {
+		t.Fatalf("在线节点未部署 + 无关离线节点 → 汇总 %q, want NotDeployed", got)
+	}
+	allOffline := map[string]string{
+		"a": protocol.ConditionReasonNodeOffline,
+		"b": protocol.ConditionReasonNodeOffline,
+	}
+	if got := NodeAvailabilityReason(allOffline); got != protocol.ConditionReasonNodeOffline {
+		t.Fatalf("全离线 → 汇总 %q, want NodeOffline", got)
 	}
 }
 
@@ -778,8 +795,8 @@ func TestNodeConfigRevisionAndAppliedFacts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get config: %v", err)
 	}
-	if len(cfg.Namespaces) != 1 || cfg.Namespaces[0] != NamespaceWildcard {
-		t.Fatalf("缺省授权应是 [\"*\"]: %v", cfg.Namespaces)
+	if len(cfg.Namespaces) != 0 {
+		t.Fatalf("缺省授权应是 []（默认拒绝），实际 %v", cfg.Namespaces)
 	}
 	if cfg.Revision != 0 || cfg.AppliedRevision != 0 {
 		t.Fatalf("新节点配置 revision/applied 都应为 0: %+v", cfg)
@@ -919,5 +936,72 @@ func TestNodeHidesTokenHash(t *testing.T) {
 	}
 	if strings.Contains(string(raw), got.TokenHash) {
 		t.Fatalf("节点 JSON 里出现了 token hash 原值: %s", raw)
+	}
+}
+func TestNewNodeDefaultsToNoNamespaceAuthorization(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "review", 1)
+
+	node := &Node{Name: "fresh-node", Status: NodeStatusOnline, DeclaredNamespaces: []string{"*"}}
+	if _, err := db.CreateNode(ctx, node); err != nil {
+		t.Fatalf("create node: %v", err)
+	}
+	cfg, err := db.GetNodeConfig(ctx, node.ID)
+	if err != nil {
+		t.Fatalf("get node config: %v", err)
+	}
+	if len(cfg.Namespaces) != 0 {
+		t.Fatalf("新节点授权 = %v, want []（默认拒绝）", cfg.Namespaces)
+	}
+	effective, err := db.AuthorizedNamespaces(ctx, node.ID)
+	if err != nil {
+		t.Fatalf("authorized namespaces: %v", err)
+	}
+	if len(effective) != 0 {
+		t.Fatalf("生效命名空间 = %v, want []", effective)
+	}
+	eligible, reasons, err := db.EligibleNodes(ctx, nsID, c.Spec, c.Digest)
+	if err != nil {
+		t.Fatalf("eligible nodes: %v", err)
+	}
+	for _, got := range eligible {
+		if got.ID == node.ID {
+			t.Fatalf("默认拒绝的节点不得成为派发候选: %+v", got)
+		}
+	}
+	if reasons[node.ID] != protocol.ConditionReasonNamespaceUnauthorized {
+		t.Fatalf("不可用原因 = %q, want %s", reasons[node.ID], protocol.ConditionReasonNamespaceUnauthorized)
+	}
+}
+func TestNodeHelloDeclaringWildcard_WithoutAuthorization_GetsNothing(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "review", 1)
+
+	node := &Node{Name: "wild-node", Status: NodeStatusOnline, DeclaredNamespaces: []string{"*"}}
+	if _, err := db.CreateNode(ctx, node); err != nil {
+		t.Fatalf("create node: %v", err)
+	}
+	if _, err := db.UpsertInstances(ctx, node.ID, []InstanceSpec{{Slot: 0}}); err != nil {
+		t.Fatalf("upsert instances: %v", err)
+	}
+	task := v4Task(t, db, nsID, c, "tr_wild_denied", "")
+	slot := v4FreeSlot(t, db, node.ID)
+	if err := db.AssignTask(ctx, task.ID, node.ID, "asg-wild", 1); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+	_, _, _, _, _, err := db.GrantLeaseAuthorized(ctx, v4Auth(t, db, node.ID),
+		task.ID, "asg-wild", 1, slot, Now())
+	if !errors.Is(err, ErrEmitNamespaceDenied) {
+		t.Fatalf("未授权节点 grant 应报 ErrEmitNamespaceDenied，实际 %v", err)
+	}
+	if busy := v4BusySlots(t, db, node.ID); busy != 0 {
+		t.Fatalf("被拒的 grant 占了 %d 个槽位", busy)
+	}
+	if got := v4MustPhase(t, db, nsID, task.ID, TaskPending); got.LeaseID != "" {
+		t.Fatalf("被拒的 grant 写了租约: %+v", got)
 	}
 }

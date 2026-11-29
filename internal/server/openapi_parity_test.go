@@ -67,6 +67,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -443,6 +444,54 @@ func TestOpenAPIParityMutations(t *testing.T) {
 			"./resource.yaml#/components/schemas/NoSuchSchema")
 		problems := refIntegrityProblems(docs)
 		requireOnlyProblem(t, "断跨文件 $ref", problems, dirBrokenRef, []string{dirGoOnly, dirSchemaOnly})
+	})
+
+	t.Run("可空联合写成多类型（`[string, integer]`）→ checkType 必须红", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		props, ok := schemaForMutation(t, docs, "resource.yaml", "NodeInstanceRef")["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("变异失败：NodeInstanceRef 没有 properties")
+		}
+		props["task"] = map[string]any{"type": []any{"string", "integer"}}
+		problems := dtoProblems(docs, parityPairs(), wideSchemas)
+		requireProblem(t, "type 多类型联合", problems, "可空写法只允许")
+	})
+
+	t.Run("可空联合多出一个分支 → resolveSchemaNode 必须红（不得静默放宽）", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		props, ok := schemaForMutation(t, docs, "resource.yaml", "TaskSpec")["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("变异失败：TaskSpec 没有 properties")
+		}
+		props["parentRef"] = map[string]any{"oneOf": []any{
+			map[string]any{"$ref": "#/components/schemas/TaskRef"},
+			map[string]any{"type": "null"},
+			map[string]any{"type": "object"},
+		}}
+		problems := dtoProblems(docs, parityPairs(), wideSchemas)
+		requireProblem(t, "可空联合分支数不对", problems, "必须是")
+	})
+
+	t.Run("Go 指针字段的 schema 没写可空 → 必须红（#623 的失效模式）", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		props, ok := schemaForMutation(t, docs, "resource.yaml", "NodeInstanceRef")["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("变异失败：NodeInstanceRef 没有 properties")
+		}
+		props["task"] = map[string]any{"type": "string"}
+		problems := dtoProblems(docs, parityPairs(), wideSchemas)
+		requireProblem(t, "指针字段写成非可空", problems, "nil 序列化成 null")
+	})
+
+	t.Run("非指针字段的 schema 写成可空 → 必须红（不得夸大）", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		props, ok := schemaForMutation(t, docs, "resource.yaml", "TaskSpec")["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("变异失败：TaskSpec 没有 properties")
+		}
+		props["traceUID"] = map[string]any{"type": []any{"string", "null"}}
+		problems := dtoProblems(docs, parityPairs(), wideSchemas)
+		requireProblem(t, "非指针字段写成可空", problems, "永远发不出 null")
 	})
 
 	t.Run("宽投影未登记（从 wideSchemas 删一条）→ DTO 必须红", func(t *testing.T) {
@@ -1091,10 +1140,10 @@ func (d specDocs) resolveRefFrom(currentFile, ref string) (any, string, error) {
 	return node, targetFile, nil
 }
 
-// resolveSchemaNode 沿着 `$ref` 链下钻（环上限 maxRefDepth）并合并 `allOf` 的 properties。
-//
-// `allOf` 是 OpenAPI 3.0 里「给 $ref 加兄弟键」（`nullable: true` 就是这么写的）的标准
-// 写法；不合并就会读到一份没有 properties 的 schema，那种失败信息会把人指向错误方向。
+// resolveSchemaNode 沿 `$ref` 链下钻（环上限 maxRefDepth），并把组合写法折成一份可比对的 schema：
+// `allOf` 合并各分支 properties；3.1 的可空联合 `oneOf/anyOf: [<非 null 分支>, {type: 'null'}]` 只留
+// 非 null 分支再展开（`nullable` 在 2020-12 里会被静默忽略，spec 已禁）。不展开就会读到一份没
+// properties 的 schema（`TaskSpec.parentRef` 之类），字段级比对会退化成零检查。
 func (d specDocs) resolveSchemaNode(file string, schema map[string]any) (map[string]any, string, error) {
 	seen := map[string]bool{}
 	for i := 0; i < maxRefDepth; i++ {
@@ -1120,8 +1169,11 @@ func (d specDocs) resolveSchemaNode(file string, schema map[string]any) (map[str
 		return nil, file, fmt.Errorf("$ref 链超过 %d 层：%s", maxRefDepth, ref)
 	}
 
-	parts, ok := schema["allOf"].([]any)
-	if !ok {
+	parts, wrapper, err := schemaParts(schema)
+	if err != nil {
+		return nil, file, err
+	}
+	if wrapper == "" {
 		return schema, file, nil
 	}
 	merged := map[string]any{}
@@ -1129,7 +1181,7 @@ func (d specDocs) resolveSchemaNode(file string, schema map[string]any) (map[str
 	for _, part := range parts {
 		pm, _ := part.(map[string]any)
 		if pm == nil {
-			return nil, file, fmt.Errorf("allOf 里有非对象元素")
+			return nil, file, fmt.Errorf("%s 里有非对象元素", wrapper)
 		}
 		sub, _, err := d.resolveSchemaNode(file, pm)
 		if err != nil {
@@ -1150,7 +1202,7 @@ func (d specDocs) resolveSchemaNode(file string, schema map[string]any) (map[str
 		}
 	}
 	for k, v := range schema {
-		if k == "allOf" || k == "properties" {
+		if k == wrapper || k == "properties" {
 			continue
 		}
 		if _, exists := merged[k]; !exists {
@@ -1161,6 +1213,102 @@ func (d specDocs) resolveSchemaNode(file string, schema map[string]any) (map[str
 		merged["properties"] = props
 	}
 	return merged, file, nil
+}
+
+// schemaParts 挑出需要展开的组合写法，返回分支与键名（没有就返回空串）。恰一个非 null 分支
+// + 恰一个 `{type: 'null'}` 才算可空联合，形状不对直接报错；其它 `oneOf`（`AuthFlow` 的两种
+// 错误体、`CapabilityEnvValue` 的 string|object）原样返回，由调用方自己判。
+func schemaParts(schema map[string]any) ([]any, string, error) {
+	if parts, ok := schema["allOf"].([]any); ok {
+		return parts, "allOf", nil
+	}
+	for _, key := range []string{"oneOf", "anyOf"} {
+		raw, ok := schema[key]
+		if !ok {
+			continue
+		}
+		parts, ok := raw.([]any)
+		if !ok {
+			return nil, "", fmt.Errorf("%s 不是列表", key)
+		}
+		branches := make([]any, 0, len(parts))
+		nulls := 0
+		for _, part := range parts {
+			pm, ok := part.(map[string]any)
+			if !ok {
+				return nil, "", fmt.Errorf("%s 里有非对象元素", key)
+			}
+			if isNullSchema(pm) {
+				nulls++
+				continue
+			}
+			branches = append(branches, pm)
+		}
+		switch {
+		case nulls == 0:
+			return nil, "", nil
+		case nulls == 1 && len(branches) == 1:
+			return branches, key, nil
+		default:
+			return nil, "", fmt.Errorf(
+				"%s 的可空联合必须是 `[<非 null 分支>, {type: 'null'}]`，实际 %d 个分支 / %d 个 null 分支",
+				key, len(parts), nulls)
+		}
+	}
+	return nil, "", nil
+}
+
+// acceptsNull 报告 schema 是否接受 null：`type` 列表含 null、`oneOf/anyOf` 有 null 分支，$ref 跟着走。
+func (d specDocs) acceptsNull(file string, schema map[string]any) bool {
+	for i := 0; i < maxRefDepth && schema != nil; i++ {
+		if schemaNullable(schema) {
+			return true
+		}
+		ref, ok := schema["$ref"].(string)
+		if !ok {
+			return false
+		}
+		target, targetFile, err := d.resolveRefFrom(file, ref)
+		if err != nil {
+			return false // 断链由 refIntegrityProblems 报
+		}
+		schema, file = target.(map[string]any), targetFile
+	}
+	return false
+}
+
+// schemaNullable 只看本层：3.1 的 `type: [X, 'null']` / null 分支，以及 3.0 的 `nullable: true`。
+func schemaNullable(schema map[string]any) bool {
+	if schema["nullable"] == true {
+		return true
+	}
+	if types, ok := schema["type"].([]any); ok {
+		for _, entry := range types {
+			if entry == "null" {
+				return true
+			}
+		}
+	}
+	for _, key := range []string{"oneOf", "anyOf"} {
+		parts, _ := schema[key].([]any)
+		for _, part := range parts {
+			if pm, ok := part.(map[string]any); ok && isNullSchema(pm) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isNullSchema 判断一个分支是不是「只接受 null」。
+func isNullSchema(node map[string]any) bool {
+	switch typ := node["type"].(type) {
+	case string:
+		return typ == "null"
+	case []any:
+		return len(typ) == 1 && typ[0] == "null"
+	}
+	return false
 }
 
 // refIntegrityProblems 解开**所有**文件里出现的每一个 `$ref`（不限于被 parityPairs 用到的
@@ -2111,10 +2259,8 @@ func specToMuxProblems(patterns []routePattern, ops []specOp) []string {
 	return problems
 }
 
-// newProbeMux 把静态收集到的 pattern 全部装进真实 `http.ServeMux`（handler 只是探针）。
-//
-// 用真实 ServeMux 而不是自己写匹配器：Go 1.22 的优先级（最长匹配 / 方法优先 / 裸前缀的
-// 405 语义）本身就是 spec 归属判断的一部分，自己实现一遍必然与生产行为分叉。
+// newProbeMux 把静态收集到的 pattern 全部装进真实 `http.ServeMux`（handler 只是探针）：Go 1.22 的
+// 优先级（最长匹配 / 方法优先 / 裸前缀的 405 语义）本身就是 spec 归属判断的一部分，自己写匹配器必然分叉。
 func newProbeMux(patterns []routePattern) (*http.ServeMux, []string) {
 	mux := http.NewServeMux()
 	var problems []string
@@ -3278,6 +3424,7 @@ func dtoProblems(docs specDocs, pairs []parityPair, wide map[string]schemaWitnes
 		wide:       wide,
 		exclusions: map[reflect.Type]dtoExclusionSet{},
 		wires:      map[string]reflect.Type{},
+		usedNulls:  map[string]bool{},
 	}
 	// 先把 Wire 型 pair 的 Go 形状从产品源码里解出来（失败即 problem，绝不静默跳过）。
 	for _, pair := range pairs {
@@ -3312,6 +3459,11 @@ func dtoProblems(docs specDocs, pairs []parityPair, wide map[string]schemaWitnes
 	for _, pair := range pairs {
 		c.comparePair(pair)
 	}
+	for _, key := range sortedKeys(nullPointerExceptions) {
+		if !c.usedNulls[key] {
+			c.addf("nullPointerExceptions 里的 %q 已过期（不再需要：Go 字段不是无 omitempty 的指针，或 schema 已可空）—— 请删掉这条例外", key)
+		}
+	}
 	return c.problems
 }
 
@@ -3327,8 +3479,10 @@ type dtoChecker struct {
 	wide       map[string]schemaWitness
 	exclusions map[reflect.Type]dtoExclusionSet
 	// wires 是 `goWire.String()` → 从产品源码里解出来的 wire 类型。
-	wires    map[string]reflect.Type
-	problems []string
+	wires map[string]reflect.Type
+	// usedNulls 记下本次真的用到的 nullPointerExceptions 条目（用不到 = 例外已过期）。
+	usedNulls map[string]bool
+	problems  []string
 }
 
 func (c *dtoChecker) addf(format string, args ...any) {
@@ -3494,7 +3648,7 @@ func (c *dtoChecker) compareStruct(goType reflect.Type, schema map[string]any, f
 	}
 	excl := c.exclusions[goType]
 	props, _ := schema["properties"].(map[string]any)
-	fields := jsonFields(goType)
+	fields := jsonFieldShapes(goType)
 
 	for _, req := range stringList(schema["required"]) {
 		if _, ok := props[req]; !ok {
@@ -3514,7 +3668,8 @@ func (c *dtoChecker) compareStruct(goType reflect.Type, schema map[string]any, f
 			continue
 		}
 		propSchema, _ := prop.(map[string]any)
-		c.compareValue(fields[name], propSchema, file, goLabel+"."+name, schemaPath+".properties."+name)
+		c.compareNullable(fields[name], propSchema, file, goLabel+"."+name)
+		c.compareValue(fields[name].Type, propSchema, file, goLabel+"."+name, schemaPath+".properties."+name)
 	}
 
 	// 方向 B：schema 有 → Go 必须有。
@@ -3528,6 +3683,46 @@ func (c *dtoChecker) compareStruct(goType reflect.Type, schema map[string]any, f
 		c.addf("%s.properties.%s 声明了这个字段，但 Go 的 %s 里没有对应的 json tag —— 文档在骗人：照它写的客户端会读一个永远不出现的键",
 			schemaPath, name, goLabel)
 	}
+}
+
+// compareNullable 把「Go 能否发 null」与「schema 是否可空」对上（#623）：无 omitempty 的指针 nil 会序列化成
+// null，schema 必须可空；非指针写可空则是在夸大。
+func (c *dtoChecker) compareNullable(field jsonFieldShape, schema map[string]any, file, goPath string) {
+	specNull := c.docs.acceptsNull(file, schema)
+	if field.Type.Kind() != reflect.Ptr {
+		if specNull && field.Type.Kind() != reflect.Interface {
+			c.addf("%s：schema 声明可空，Go 是 %s（永远发不出 null）—— 文档在夸大，客户端要为不存在的 null 写分支",
+				goPath, field.Type)
+		}
+		return
+	}
+	if field.OmitEmpty || specNull {
+		return
+	}
+	if _, ok := nullPointerExceptions[goPath]; ok {
+		c.usedNulls[goPath] = true
+		return
+	}
+	c.addf("%s：Go 是 %s（nil 序列化成 null），schema 却没写可空 —— 按 3.1 生成的客户端会把 null 当类型错误",
+		goPath, field.Type)
+}
+
+// nullPointerExceptions 登记「指针但 schema 不该写可空」的字段：请求体的指针区分「没给」与给出的零值
+// （服务端不回显请求体），协议帧的 slot 是解码期 presence（发送方恒赋值）；用不到即过期报红。
+var nullPointerExceptions = map[string]string{
+	"namespaceSecretWrite.value":                   "请求体：*string 区分「没给」与空串",
+	"nodeConfigBatchUpdate.namespaces":             "请求体：*[]string 区分「不改」与「改成空列表」",
+	"nodeConfigBatchRequest.updates[].namespaces":  "同上（批量请求体内的同一字段）",
+	"adminHandler.patchUser.role":                  "PATCH 请求体：nil = 不改角色",
+	"adminHandler.patchUser.disabled":              "PATCH 请求体：nil = 不改禁用位",
+	"playbookActionBody.version":                   "请求体：nil = 当前版本，显式 0 要 400",
+	"protocol.HelloInstance.slot":                  "帧 slot：必填且 0 合法，指针只为解码期 presence",
+	"protocol.HelloFrame.instances[].slot":         "同上（hello.instances[]）",
+	"protocol.ConfigAppliedFrame.instances[].slot": "同上（config.applied.instances[]）",
+	"protocol.TaskAcceptFrame.slot":                "同上（中枢下发的授槽帧）",
+	"protocol.LeaseGrantFrame.slot":                "同上",
+	"protocol.TaskCancelFrame.slot":                "同上",
+	"protocol.CancelAckFrame.slot":                 "同上",
 }
 
 // compareValue 按 Go 的类型种类继续下钻。
@@ -3591,13 +3786,38 @@ func (c *dtoChecker) compareValue(goType reflect.Type, schema map[string]any, fi
 	}
 }
 
-// checkType 核对 `type`（文档没写 type 时不判：本仓库有几处宽松写法）。
+// checkType 核对 `type`（文档没写 type 时不判：本仓库有几处宽松写法）；列表只接受
+// 「一个具体类型 + null」，多类型联合会让生成客户端失去确切形状，按错误报。
 func (c *dtoChecker) checkType(schema map[string]any, want, goPath string) {
-	got, declared := schema["type"].(string)
-	if !declared || got == want {
+	switch got := schema["type"].(type) {
+	case nil:
 		return
+	case string:
+		if got == want {
+			return
+		}
+		c.addf("%s：openapi 声明 type=%s，Go 那边是 %s —— 两边说的不是同一种值", goPath, got, want)
+		return
+	case []any:
+		types := make([]string, 0, len(got))
+		for _, entry := range got {
+			s, ok := entry.(string)
+			if !ok {
+				c.addf("%s：openapi 的 type 列表里有非字符串项 %v —— 声明不合法", goPath, entry)
+				return
+			}
+			types = append(types, s)
+		}
+		if len(types) == 2 && (types[1] == "null" || types[0] == "null") &&
+			(types[0] == want || types[1] == want) {
+			return
+		}
+		c.addf("%s：openapi 声明 type=%v —— 可空写法只允许 `[%s, 'null']`，多类型联合会让生成客户端失去确切形状",
+			goPath, types, want)
+		return
+	default:
+		c.addf("%s：openapi 的 type 既不是字符串也不是列表（%v）—— 声明不合法", goPath, got)
 	}
-	c.addf("%s：openapi 声明 type=%s，Go 那边是 %s —— 两边说的不是同一种值", goPath, got, want)
 }
 
 // wideSchema 报告 schema 是否用 additionalProperties 表达了「宽投影」（没有 properties）。
@@ -3617,18 +3837,28 @@ func wideSchema(schema map[string]any) bool {
 	return false
 }
 
-// jsonFields 按 encoding/json 的规则把一个结构体摊成 wire 字段表。
-//
-// - `json:"-"` → 跳过（显式不上 wire 的内部字段）
-// - 没有 tag → 用 Go 字段名（encoding/json 的回落规则）
-// - 匿名内嵌结构体 → 拍平（promoted fields）
-// - `omitempty` → **不影响**：可以缺省不等于可以不声明
-// - 未导出字段 → encoding/json 根本看不到
+type jsonFieldShape struct {
+	Type      reflect.Type
+	OmitEmpty bool
+}
+
+// jsonFields 按 encoding/json 规则摊成 wire 字段表：`json:"-"` 跳过、无 tag 用字段名、匿名内嵌拍平、
+// 未导出看不见；`omitempty` 不影响存在性，只记进 shape 供可空核对。
 func jsonFields(t reflect.Type) map[string]reflect.Type {
+
+	out := map[string]reflect.Type{}
+	for name, shape := range jsonFieldShapes(t) {
+		out[name] = shape.Type
+	}
+	return out
+}
+
+// jsonFieldShapes 是 jsonFields 的完整版：带上 omitempty，可空核对只认「无 omitempty 的指针」。
+func jsonFieldShapes(t reflect.Type) map[string]jsonFieldShape {
 	for t.Kind() == reflect.Ptr {
 		t = t.Elem()
 	}
-	out := map[string]reflect.Type{}
+	out := map[string]jsonFieldShape{}
 	if t.Kind() != reflect.Struct {
 		return out
 	}
@@ -3646,7 +3876,8 @@ func jsonFields(t reflect.Type) map[string]reflect.Type {
 				continue
 			}
 		}
-		name := strings.Split(f.Tag.Get("json"), ",")[0]
+		tag := strings.Split(f.Tag.Get("json"), ",")
+		name := tag[0]
 		if name == "-" {
 			continue
 		}
@@ -3656,7 +3887,7 @@ func jsonFields(t reflect.Type) map[string]reflect.Type {
 				embedded = embedded.Elem()
 			}
 			if embedded.Kind() == reflect.Struct {
-				for k, v := range jsonFields(embedded) {
+				for k, v := range jsonFieldShapes(embedded) {
 					if _, dup := out[k]; !dup {
 						out[k] = v
 					}
@@ -3670,7 +3901,7 @@ func jsonFields(t reflect.Type) map[string]reflect.Type {
 		if _, dup := out[name]; dup {
 			continue
 		}
-		out[name] = f.Type
+		out[name] = jsonFieldShape{Type: f.Type, OmitEmpty: slices.Contains(tag[1:], "omitempty")}
 	}
 	return out
 }
@@ -3926,10 +4157,8 @@ func structTypeOf(st *ast.StructType) (reflect.Type, error) {
 	return reflect.StructOf(fields), nil
 }
 
-// typeOfASTExpr 把类型表达式转成反射类型。
-//
-// 本包内/外部包的自定义类型 → `any`：**键集仍然被核**，只是不做类型判定。
-// 这不是静默放宽——之所以能接受，是因为这几对 pair 要守的是「字段集」（F1 的核心）。
+// typeOfASTExpr 把类型表达式转成反射类型。本包内/外部包的自定义类型 → `any`：**键集仍然被核**，
+// 只是不做类型判定 —— 这几对 pair 要守的是「字段集」（F1 的核心），不是静默放宽。
 func typeOfASTExpr(e ast.Expr) (reflect.Type, error) {
 	switch x := e.(type) {
 	case *ast.Ident:
@@ -4154,10 +4383,8 @@ func fileMustContain(rel, want string) (bool, error) {
 	return strings.Contains(string(parsed.src), want), nil
 }
 
-// assignmentText 返回 srcFile 里 `name := <expr>` / `name = <expr>` 的源码原文。
-//
-// 用途：admin 中间件那两层（sessMW + AdminMiddleware）写在 `adminMW := sessMW(...)`
-// 的定义里，而不是每条 mux.Handle 的注册语句里 —— 判据必须能读到那段定义。
+// assignmentText 返回 srcFile 里 `name := <expr>` / `name = <expr>` 的源码原文：admin 中间件那两层
+// （sessMW + AdminMiddleware）写在 `adminMW := sessMW(...)` 的定义里，判据必须读到那段定义。
 func assignmentText(srcFile, name string) (string, error) {
 	parsed := parseRepoGoFile(filepath.ToSlash(srcFile))
 	if parsed.err != nil {
@@ -4522,10 +4749,8 @@ type specOpDetail struct {
 	HasBody      bool
 }
 
-// collectSpecDetails 走一遍五份 spec，把每条 operation 的参数与响应码摊平成表。
-//
-// 参数要**解 $ref**（`./resource.yaml#/components/parameters/LimitQuery` 这种跨文件引用
-// 在 events/ingress 里到处都是）：不解就是漏检。
+// collectSpecDetails 走一遍五份 spec，把每条 operation 的参数与响应码摊平成表；参数要**解 $ref**
+// （`./resource.yaml#/components/parameters/LimitQuery` 这种跨文件引用在 events/ingress 里到处都是）。
 func collectSpecDetails(docs specDocs) (map[string]specOpDetail, []string) {
 	var problems []string
 	out := map[string]specOpDetail{}
