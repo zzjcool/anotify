@@ -219,6 +219,7 @@ func TestResourceCASCapabilityDeletePinsAndRecreate(t *testing.T) {
 	if _, err := db.Exec(`UPDATE nodes SET declared_namespaces = ? WHERE id = ?`, `["delete-pin"]`, node.ID); err != nil {
 		t.Fatalf("declare node namespace: %v", err)
 	}
+	putNodeCfg(t, db, node.ID, []string{"delete-pin"}, nil, nil)
 	if _, err := db.CreateDeployments(ctx, ns, old.ID, old.Digest, []string{node.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -649,6 +650,7 @@ func TestResourceCASPinnedTaskUsesOldSpecAfterRecreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodeOnline(t, db, node.ID)
+	authorizeNode(t, db, node.ID)
 	deploys, err := db.CreateDeployments(ctx, ns, old.ID, old.Digest, []string{node.ID})
 	if err != nil {
 		t.Fatal(err)
