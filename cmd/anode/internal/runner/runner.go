@@ -342,6 +342,31 @@ func (r *Runner) Recover() error {
 		r.mu.Unlock()
 		r.logf("runner: 重启恢复：task=%s attempt=%d slot=%d 的进程组 %d 仍活着，保持 busy", rec.TaskID, rec.Attempt, *rec.Slot, rec.PGID)
 	}
+	if err := r.recoverPendingAcks(); err != nil {
+		r.logf("runner: 恢复待补发 cancel.ack 失败（下次启动再试）：%v", err)
+	}
+	return nil
+}
+
+func (r *Runner) recoverPendingAcks() error {
+	records, err := r.opts.Results.PendingAckRecords()
+	if err != nil {
+		return err
+	}
+	for _, rec := range records {
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			return nil
+		}
+		r.pendingCxl[resultKey(rec.TaskID, rec.Attempt)] = &protocol.CancelAckFrame{
+			Type: protocol.FrameCancelAck, TaskID: rec.TaskID, Attempt: rec.Attempt,
+			LeaseID: rec.LeaseID, Slot: intPtr(*rec.Slot), ProcessGroupReaped: true,
+		}
+		r.addHistoryLocked(&slotRecord{taskID: rec.TaskID, attempt: rec.Attempt, leaseID: rec.LeaseID, slot: *rec.Slot, reaped: true})
+		r.mu.Unlock()
+		r.logf("runner: 重启恢复：task=%s attempt=%d slot=%d 的回执还没送达，重连后补发（不占槽）", rec.TaskID, rec.Attempt, *rec.Slot)
+	}
 	return nil
 }
 
@@ -656,7 +681,15 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 			}
 			// Fence authorization synchronously; process reap/ACK remains async.
 			att.stopForCancel(f.Reason, grace)
+			r.mu.Lock()
+			if r.closed {
+				r.mu.Unlock()
+				return
+			}
+			r.wg.Add(1)
+			r.mu.Unlock()
 			go func() {
+				defer r.wg.Done()
 				<-att.done
 				r.sendCancelAck(&protocol.CancelAckFrame{
 					Type: protocol.FrameCancelAck, TaskID: att.taskID, Attempt: att.attempt,
@@ -741,6 +774,7 @@ func (r *Runner) SessionUp() {
 		r.mu.Lock()
 		delete(r.pendingCxl, resultKey(c.TaskID, c.Attempt))
 		r.mu.Unlock()
+		r.markAckSent(c)
 	}
 }
 
@@ -1070,11 +1104,33 @@ func (r *Runner) dropToken(att *Attempt) {
 
 // sendCancelAck 发送取消回执；离线时保留事实（重连只重发，不重新收进程）。
 func (r *Runner) sendCancelAck(frame *protocol.CancelAckFrame) {
+	r.markAckOwed(frame)
 	if err := r.send(frame); err != nil {
 		r.mu.Lock()
 		r.pendingCxl[resultKey(frame.TaskID, frame.Attempt)] = frame
 		r.mu.Unlock()
 		r.logf("runner: cancel.ack 发送失败（保留待重连重发）：%v", err)
+		return
+	}
+	r.markAckSent(frame)
+}
+
+// markAckOwed 在发送前置位（含离线尝试）：所以补发的真实保证是「至少尝试发过一次」，finishRecord 落 reaped 到 close(done) 之间被强杀则盘上不欠账（毫秒窗口）。
+func (r *Runner) markAckOwed(frame *protocol.CancelAckFrame) {
+	if frame == nil || !frame.ProcessGroupReaped {
+		return // reaped=false 不是可补发的物理事实
+	}
+	if err := r.opts.Results.MarkAckOwed(frame.TaskID, frame.Attempt, true); err != nil {
+		r.logf("runner: task=%s attempt=%d 记录 cancel.ack 欠账失败：%v", frame.TaskID, frame.Attempt, err)
+	}
+}
+
+func (r *Runner) markAckSent(frame *protocol.CancelAckFrame) {
+	if frame == nil || !frame.ProcessGroupReaped {
+		return // reaped=false 不是可补发的物理事实
+	}
+	if err := r.opts.Results.MarkAckSent(frame.TaskID, frame.Attempt, true); err != nil {
+		r.logf("runner: task=%s attempt=%d 记录 cancel.ack 已送达失败：%v", frame.TaskID, frame.Attempt, err)
 	}
 }
 
@@ -1145,7 +1201,6 @@ func (r *Runner) sendResultFrame(p *pendingResult, generation uint64) error {
 	return err
 }
 
-// pendingResultCount 是测试/诊断用的待确认结果数。
 func (r *Runner) pendingResultCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
