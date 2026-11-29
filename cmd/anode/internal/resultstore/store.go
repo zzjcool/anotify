@@ -74,6 +74,7 @@ type Manifest struct {
 // ResultFrame/ResultAckOwed/ResultAckSent 与 AckOwed/AckSent 同形：前一组是已算出的
 // task.result 事实与它是否已被 result.ack 确认，后一组是 cancel.ack。两组都只许经
 // Store.Mark* 写——Attempt.writeMeta 是整体覆盖，先改内存字段再 Finish 会把标记冲掉。
+// ResultReplays 是这条事实已补发出去的次数（落盘 ⇒ 补发上限跨重启累计）。
 type Record struct {
 	TaskID     string `json:"taskId"`
 	Node       string `json:"node"`
@@ -102,6 +103,7 @@ type Record struct {
 	ResultFrame   *protocol.TaskResultFrame `json:"resultFrame,omitempty"`
 	ResultAckOwed bool                      `json:"resultAckOwed,omitempty"`
 	ResultAckSent bool                      `json:"resultAckSent,omitempty"`
+	ResultReplays int                       `json:"resultReplays,omitempty"`
 
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt time.Time  `json:"finishedAt,omitempty"`
@@ -284,6 +286,7 @@ func (a *Attempt) FinishResult(phase string, manifest []Manifest, finishedAt tim
 	a.record.Manifest = manifest
 	a.record.ResultFrame = frame
 	a.record.ResultAckOwed = frame != nil
+	a.record.ResultReplays = 0
 	return a.writeMeta()
 }
 
@@ -416,15 +419,20 @@ func (s *Store) scanRecords(include func(Record) bool) ([]Record, error) {
 	return out, nil
 }
 
-// MarkReaped 是恢复扫描用的便捷入口（按 taskId/attempt 更新 meta 的回收事实）。
+// MarkReaped 是恢复扫描用的便捷入口（按 taskId/attempt 更新 meta 的回收事实）；记录已被 GC 时不是错误：
+// 没有 meta 就没有可补记的事实。
 func (s *Store) MarkReaped(taskID string, attempt int, reaped bool) error {
-	return s.mutateMeta(taskID, attempt, func(rec *Record) {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) {
 		rec.Reaped = reaped
 		if reaped && rec.Phase == "running" {
 			rec.Phase = "failed"
 			rec.FinishedAt = time.Now().UTC()
 		}
 	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func (s *Store) MarkAckOwed(taskID string, attempt int, owed bool) error {
@@ -444,13 +452,24 @@ func (s *Store) MarkAckSent(taskID string, attempt int, sent bool) error {
 }
 
 // DiscardResultOwed 撤掉一条再也不会被接受的 task.result 欠账（取消 / 失租约之后中枢不再收它），
-// 连同 frame 一起清掉：留下它会让重启后的补发与中枢的裁定对撞。
+// 连同 frame 与补发计数一起清掉：留下它会让重启后的补发与中枢的裁定对撞。
 func (s *Store) DiscardResultOwed(taskID string, attempt int) error {
 	err := s.mutateMeta(taskID, attempt, func(rec *Record) {
 		rec.ResultAckOwed = false
 		rec.ResultAckSent = false
 		rec.ResultFrame = nil
+		rec.ResultReplays = 0
 	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// MarkResultReplay 持久记录这条 task.result 已经补发出去 n 次（跨重启累计的上界，见
+// runner 的 ResultReplayLimit）。
+func (s *Store) MarkResultReplay(taskID string, attempt, n int) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.ResultReplays = n })
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -743,6 +762,9 @@ func readLog(path string) ([]byte, bool, error) {
 }
 
 // Collect 执行一次安全 GC：只删记录在案、已过期、非活动任务的系统目录/副本/日志。
+//
+// 还欠 cancel.ack / task.result 的记录先留着（删了就没有事实可补），但欠账是有界的：
+// 确认到达、或补发上限用尽而丢弃之后，下轮 Collect 就能正常回收。
 //
 // 返回被删除的路径（诊断用）。读不懂的 meta、越界路径、符号链接一律跳过并计入错误。
 func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []error) {

@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -362,7 +365,8 @@ func TestRecoverReplaysPersistedResultWithoutHoldingSlot(t *testing.T) {
 func TestResultAckWaitReleasesSlotAndKeepsDurableFact(t *testing.T) {
 	h := newHarness(t)
 	h.sender.onResult = nil
-	h.r.opts.ResultAckWait = 5 * time.Second
+	// 7s 而不是 5s：TermGrace（copy 宽限）也是 5s，按剩余时间认领定时器时要它唯一。
+	h.r.opts.ResultAckWait = 7 * time.Second
 	a, digest := h.artifact(nil)
 	h.dispatch("wait", 1, a, digest)
 	h.grant("wait", 1, "lease-wait", "token-wait")
@@ -371,7 +375,9 @@ func TestResultAckWaitReleasesSlotAndKeepsDurableFact(t *testing.T) {
 		t.Fatal("确认之前的结果仍持有槽位（失败要能被看见）")
 	}
 
-	h.clk.Advance(6 * time.Second)
+	// 定时器武装后才推进：不赌「attempt goroutine 已经跑到 select」的 2ms 窗口。
+	h.waitTimerArmed(t, "result.ack 等待上界", 7*time.Second, testWaitLimit)
+	h.clk.Advance(7 * time.Second)
 	h.waitUntil(t, "bounded wait released the slot", func() bool { return !h.r.ActiveTasks()["wait"] }, testWaitLimit)
 	if h.r.pendingResultCount() != 1 {
 		t.Fatalf("释放槽位不能丢掉已算出的结果：%d", h.r.pendingResultCount())
@@ -397,6 +403,279 @@ func TestResultAckWaitReleasesSlotAndKeepsDurableFact(t *testing.T) {
 	}, testWaitLimit)
 }
 
+func readMeta(t *testing.T, dir string) resultstore.Record {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, resultstore.MetaFileName))
+	if err != nil {
+		t.Fatalf("读 meta：%v", err)
+	}
+	var rec resultstore.Record
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatalf("解 meta：%v", err)
+	}
+	return rec
+}
+
+func reapedGroup(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("true")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("启动真实进程组：%v", err)
+	}
+	pgid := cmd.Process.Pid
+	_ = cmd.Wait()
+	return pgid
+}
+
+// 回收复核不会把已确认的结果复活：confirmReap 写 meta 走读-改-写，不拿 attempt 的旧快照
+// 整体覆盖（旧写法把 resultAckSent 冲回 false，于是 SessionUp 重发中枢已经确认的事实）。
+// 这条用 att.record（ack 之前的内存快照）+ 真实已回收的进程组复现那个覆盖窗口，断言读的是磁盘。
+func TestConfirmReapKeepsAckedResultOffTheWire(t *testing.T) {
+	h := newHarness(t)
+	h.sender.onResult = nil
+	frame := succeededResult("acked", "lease-acked", h)
+	rec := persistedResultRecord(t, h, "acked", "lease-acked", 0, 60, frame)
+	if err := h.r.Recover(); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if h.r.pendingResultCount() != 1 {
+		t.Fatalf("恢复后应挂着一条待确认结果：%d", h.r.pendingResultCount())
+	}
+	h.r.HandleResultAck(&protocol.ResultAckFrame{
+		Type: protocol.FrameResultAck, TaskID: "acked", Attempt: 1, Accepted: true,
+	})
+	if h.r.pendingResultCount() != 0 {
+		t.Fatalf("result.ack 之后不该还挂着结果：%d", h.r.pendingResultCount())
+	}
+
+	att := &Attempt{
+		r: h.r, taskID: "acked", attempt: 1, leaseID: "lease-acked", slot: 0,
+		record: rec, art: &artifact.Artifact{Metadata: artifact.Metadata{Name: "echo"}},
+	}
+	att.setGroupReaped(true)
+	h.r.confirmReap(att, reapedGroup(t))
+
+	meta := readMeta(t, rec.Dir())
+	if !meta.ResultAckSent || meta.ResultFrame == nil || !meta.Reaped {
+		t.Fatalf("回收复核不能冲掉已确认的 result 事实：%+v", meta)
+	}
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
+		t.Fatalf("已确认的事实不该重新欠账：%v %d", err, len(pending))
+	}
+	before := len(h.sender.snapshot())
+	h.r.SessionUp()
+	if findResult(h.sender.snapshot()[before:], "acked", 1) != nil {
+		t.Fatal("已确认的结果不能在重连后再发一次")
+	}
+}
+
+// 授权没了（租约到点/取消）时两条出口落到同一个结论：事实不再可交付 ⇒ 撤销欠账。
+func TestResultAckWaitFencesFactWhenLeaseIsGone(t *testing.T) {
+	h := newHarness(t)
+	h.sender.onResult = nil
+	a, digest := h.artifact(nil)
+	h.dispatch("late", 1, a, digest)
+	h.grant("late", 1, "lease-late", "token-late")
+	h.waitUntil(t, "result awaiting ACK", func() bool { return h.r.pendingResultCount() == 1 }, testWaitLimit)
+
+	// 默认 ResultAckWait=180s，租约窗口 60s：先到的是租约。
+	h.clk.Advance(protocol.LeaseTTL + time.Second)
+	h.waitUntil(t, "lease gone released the slot", func() bool { return !h.r.ActiveTasks()["late"] }, testWaitLimit)
+	if h.r.pendingResultCount() != 0 {
+		t.Fatalf("失租约后不该继续挂着这份事实：%d", h.r.pendingResultCount())
+	}
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
+		t.Fatalf("失租约后中枢不会再收它，盘上也不能再欠：%v %d", err, len(pending))
+	}
+	ack := findCancelAck(h.sender.snapshot(), "late", 1)
+	if ack == nil || !ack.ProcessGroupReaped {
+		t.Fatalf("撤销事实要在同一个出口补 reaped cancel.ack：%+v", ack)
+	}
+	before := len(h.sender.snapshot())
+	h.r.SessionUp()
+	if findResult(h.sender.snapshot()[before:], "late", 1) != nil {
+		t.Fatal("撤销之后不能重发这份事实")
+	}
+}
+
+// 定时器到点时授权可能已经没了：这条出口和租约撤销判据相同，不按「定时器=保留」留事实。
+func TestSettleResultAckFencesWhenTimerFindsAuthorizationGone(t *testing.T) {
+	h := newHarness(t)
+	frame := succeededResult("expired", "lease-expired", h)
+	rec := persistedResultRecord(t, h, "expired", "lease-expired", 0, 60, frame)
+	att := &Attempt{
+		r: h.r, taskID: "expired", attempt: 1, leaseID: "lease-expired", slot: 0,
+		record: rec, art: &artifact.Artifact{Metadata: artifact.Metadata{Name: "echo"}}, groupReaped: true,
+	}
+	att.leaseOK = true
+	att.deadline = h.clk.Now() // leaseLoop 还没来得及 revoke，但授权已经到点
+	h.r.mu.Lock()
+	h.r.pending[resultKey(att.taskID, att.attempt)] = &pendingResult{frame: frame, att: att}
+	h.r.mu.Unlock()
+
+	att.settleResultAck()
+
+	if h.r.pendingResultCount() != 0 {
+		t.Fatalf("授权已到点还留着待发事实：%d", h.r.pendingResultCount())
+	}
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
+		t.Fatalf("授权已到点还欠着结果：%v %d", err, len(pending))
+	}
+	if ack := findCancelAck(h.sender.snapshot(), att.taskID, att.attempt); ack == nil || !ack.ProcessGroupReaped {
+		t.Fatalf("fence 必须补 reaped cancel.ack：%+v", ack)
+	}
+}
+
+// 中枢已请求取消的任务不会再接受它的结果：detach 的 pending 与盘上欠账都要撤掉。
+func TestCancelDiscardsDetachedResult(t *testing.T) {
+	h := newHarness(t)
+	frame := succeededResult("killed", "lease-killed", h)
+	persistedResultRecord(t, h, "killed", "lease-killed", 0, 60, frame)
+	if err := h.r.Recover(); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if h.r.pendingResultCount() != 1 {
+		t.Fatalf("恢复后应挂着一条待确认结果：%d", h.r.pendingResultCount())
+	}
+
+	h.r.HandleCancel(&protocol.TaskCancelFrame{
+		Type: protocol.FrameTaskCancel, TaskID: "killed", Attempt: 1,
+		LeaseID: "lease-killed", Slot: intPtr(0), Reason: protocol.CancelReasonUser,
+	})
+
+	if h.r.pendingResultCount() != 0 {
+		t.Fatalf("取消之后不该再挂着结果：%d", h.r.pendingResultCount())
+	}
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
+		t.Fatalf("取消之后盘上不能再欠：%v %d", err, len(pending))
+	}
+	before := len(h.sender.snapshot())
+	h.r.SessionUp()
+	if findResult(h.sender.snapshot()[before:], "killed", 1) != nil {
+		t.Fatal("中枢已取消的任务不能再拿结果去撞")
+	}
+}
+
+// 补发上限跨重启累计：只在内存里数，进程重启就把「有界」变成每轮白送 4 次。
+func TestResultReplayBoundSurvivesRestart(t *testing.T) {
+	h := newHarness(t)
+	h.sender.onResult = nil
+	frame := succeededResult("bound", "lease-bound", h)
+	rec := persistedResultRecord(t, h, "bound", "lease-bound", 0, 60, frame)
+	if err := h.r.Recover(); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	assertReplay := func(r *Runner, round int) {
+		t.Helper()
+		before := len(h.sender.snapshot())
+		r.SessionUp()
+		if findResult(h.sender.snapshot()[before:], "bound", 1) == nil {
+			t.Fatalf("第 %d 次补发没有发出结果", round)
+		}
+	}
+	assertReplay(h.r, 1)
+	assertReplay(h.r, 2)
+	if got := readMeta(t, rec.Dir()).ResultReplays; got != 2 {
+		t.Fatalf("补发次数要落盘：%d", got)
+	}
+
+	opts := h.r.opts
+	opts.Results = resultstore.New(h.results.Root, h.workRoot)
+	r, err := New(opts)
+	if err != nil {
+		t.Fatalf("restart New: %v", err)
+	}
+	r.SetSender(h.sender)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		r.Close(ctx)
+	})
+	if err := r.Recover(); err != nil {
+		t.Fatalf("restart Recover: %v", err)
+	}
+	if r.pendingResultCount() != 1 {
+		t.Fatalf("重启后应继续补发同一份事实：%d", r.pendingResultCount())
+	}
+	assertReplay(r, 3)
+	assertReplay(r, 4)
+	before := len(h.sender.snapshot())
+	r.SessionUp()
+	if findResult(h.sender.snapshot()[before:], "bound", 1) != nil {
+		t.Fatal("跨重启累计的上限用尽之后不应再发")
+	}
+	if r.pendingResultCount() != 0 {
+		t.Fatalf("放弃的事实要从待发队列移除：%d", r.pendingResultCount())
+	}
+	if pending, err := h.results.PendingResultAckRecords(); err != nil || len(pending) != 0 {
+		t.Fatalf("放弃的事实不该留在盘上欠账：%v %d", err, len(pending))
+	}
+}
+
+// 只有真正写到传输层的那次才算一次补发：写边界判据拒尽（快照已失效）不消耗额度。
+func TestStaleReplaySnapshotDoesNotConsumeBudget(t *testing.T) {
+	h := newHarness(t)
+	h.sender.onResult = nil
+	frame := succeededResult("stale-snap", "lease-stale-snap", h)
+	rec := persistedResultRecord(t, h, "stale-snap", "lease-stale-snap", 0, 60, frame)
+	if err := h.r.Recover(); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	key := resultKey("stale-snap", 1)
+	h.r.mu.Lock()
+	p := h.r.pending[key]
+	h.r.sendGeneration++ // 另一次 SessionUp 已把这一轮快照变成旧的
+	gen := h.r.sendGeneration
+	h.r.mu.Unlock()
+	if p == nil {
+		t.Fatal("恢复后应挂着一条待发事实")
+	}
+	before := len(h.sender.snapshot())
+	if err := h.r.sendResultFrame(p, gen-1); err != nil {
+		t.Fatalf("失效快照不应报错：%v", err)
+	}
+	if findResult(h.sender.snapshot()[before:], "stale-snap", 1) != nil {
+		t.Fatal("守卫拒尽的快照不该真的发出去")
+	}
+	h.r.mu.Lock()
+	replays := p.replays
+	h.r.mu.Unlock()
+	if replays != 0 {
+		t.Fatalf("没发出去的快照不能吃掉额度：%d", replays)
+	}
+	if got := readMeta(t, rec.Dir()).ResultReplays; got != 0 {
+		t.Fatalf("没发出去的快照不能落盘计数：%d", got)
+	}
+}
+
+// New 的默认化要有断言：新用例都在 New 之后直接改 opts，默认值本身没人看。
+func TestRunnerDefaultsResultWaitAndReplayBounds(t *testing.T) {
+	h := newHarness(t)
+	if h.r.opts.ResultAckWait != protocol.DefaultLeaseTTL {
+		t.Fatalf("ResultAckWait 默认值 = %v，want %v", h.r.opts.ResultAckWait, protocol.DefaultLeaseTTL)
+	}
+	if h.r.opts.ResultResendWindow != DefaultResultResendWindow {
+		t.Fatalf("ResultResendWindow 默认值 = %v", h.r.opts.ResultResendWindow)
+	}
+	if h.r.opts.ResultReplayLimit != DefaultResultReplayLimit {
+		t.Fatalf("ResultReplayLimit 默认值 = %d", h.r.opts.ResultReplayLimit)
+	}
+
+	opts := h.r.opts
+	opts.ResultAckWait = 3 * time.Second
+	opts.ResultResendWindow = time.Second
+	opts.ResultReplayLimit = 2
+	r, err := New(opts)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if r.opts.ResultAckWait != 3*time.Second || r.opts.ResultResendWindow != time.Second || r.opts.ResultReplayLimit != 2 {
+		t.Fatalf("显式值不能被默认化覆盖：%+v", r.opts)
+	}
+}
+
 // 补发不能无限循环：中枢一直不回 result.ack 时，有限次之后放弃这条事实。
 func TestDetachedResultReplayIsBounded(t *testing.T) {
 	h := newHarness(t)
@@ -407,7 +686,7 @@ func TestDetachedResultReplayIsBounded(t *testing.T) {
 		t.Fatalf("Recover: %v", err)
 	}
 
-	for i := 0; i < resultReplayLimit; i++ {
+	for i := 0; i < DefaultResultReplayLimit; i++ {
 		before := len(h.sender.snapshot())
 		h.r.SessionUp()
 		if findResult(h.sender.snapshot()[before:], "stale", 1) == nil {

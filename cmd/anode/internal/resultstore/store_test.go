@@ -510,6 +510,14 @@ func TestResultFrameRoundTripIsByteExact(t *testing.T) {
 		t.Fatalf("撤销确认后应重新欠账：%v %d", err, len(pending))
 	}
 
+	if err := s.MarkResultReplay("t1", 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	all, err = s.scanRecords(func(Record) bool { return true })
+	if err != nil || len(all) != 1 || all[0].ResultReplays != 2 {
+		t.Fatalf("补发计数要往返：%v %+v", err, all)
+	}
+
 	if err := s.DiscardResultOwed("t1", 1); err != nil {
 		t.Fatal(err)
 	}
@@ -517,8 +525,8 @@ func TestResultFrameRoundTripIsByteExact(t *testing.T) {
 		t.Fatalf("撤销欠账后不应再补发：%v %d", err, len(pending))
 	}
 	all, err = s.scanRecords(func(Record) bool { return true })
-	if err != nil || len(all) != 1 || all[0].ResultFrame != nil || all[0].ResultAckOwed {
-		t.Fatalf("撤销后 frame 与欠账都要清掉：%v %+v", err, all)
+	if err != nil || len(all) != 1 || all[0].ResultFrame != nil || all[0].ResultAckOwed || all[0].ResultReplays != 0 {
+		t.Fatalf("撤销后 frame / 欠账 / 补发计数都要清掉：%v %+v", err, all)
 	}
 
 	if err := s.MarkResultAckSent("missing", 1, true); err != nil {
@@ -526,6 +534,12 @@ func TestResultFrameRoundTripIsByteExact(t *testing.T) {
 	}
 	if err := s.DiscardResultOwed("missing", 1); err != nil {
 		t.Fatalf("缺记录不是错误：%v", err)
+	}
+	if err := s.MarkResultReplay("missing", 1, 3); err != nil {
+		t.Fatalf("缺记录不是错误：%v", err)
+	}
+	if err := s.MarkReaped("missing", 1, true); err != nil {
+		t.Fatalf("回收复核晚到（记录已被 GC）不是错误：%v", err)
 	}
 }
 

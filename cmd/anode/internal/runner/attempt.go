@@ -191,8 +191,8 @@ func (a *Attempt) run() {
 	a.waitResultAck()
 }
 
-// waitResultAck holds the slot through result.ack, bounded by ResultAckWait so a
-// result the hub silently drops cannot pin it; with the lease gone the fact is fenced.
+// waitResultAck holds the slot through result.ack. Both exits settle through
+// settleResultAck: a lease revoke and the deadline must agree on the durable fact.
 func (a *Attempt) waitResultAck() {
 	a.r.mu.Lock()
 	p := a.r.pending[resultKey(a.taskID, a.attempt)]
@@ -211,14 +211,18 @@ func (a *Attempt) waitResultAck() {
 			return
 		default:
 		}
-		a.fencePendingResult()
+		a.settleResultAck()
 	case <-timer.C():
-		if a.authorized() {
-			a.r.detachPendingResult(a.taskID, a.attempt, a.leaseID)
-			return
-		}
-		a.fencePendingResult()
+		a.settleResultAck()
 	}
+}
+
+func (a *Attempt) settleResultAck() {
+	if a.authorized() {
+		a.r.detachPendingResult(a.taskID, a.attempt, a.leaseID)
+		return
+	}
+	a.fencePendingResult()
 }
 
 func (a *Attempt) fencePendingResult() {
