@@ -17,10 +17,11 @@ func TestNamespaceNodeCountDerived(t *testing.T) {
 	nsA := newNS(t, db, "team-a")
 	nsB := newNS(t, db, "team-b")
 
-	// 机器 1：申报 team-a，授权缺省 [*]（不额外限制）。
+	// 机器 1：申报 team-a，显式授权 [*]（不额外限制）。
 	n1 := newClusterNode(t, db, "node-1")
 	nodeOnline(t, db, n1.ID)
 	declareHello(t, db, n1.ID, []string{"team-a"}, nil, nil)
+	putNodeCfg(t, db, n1.ID, []string{"*"}, nil, nil)
 
 	// 机器 2：申报 [*]，授权 team-b（只能服务 team-b）。
 	n2 := newClusterNode(t, db, "node-2")

@@ -66,10 +66,10 @@ func authorizeNodeOn(ctx context.Context, ex queryExec, auth NodeAuthorization) 
 
 // namespaceAllowedOn 校验节点对任务所属 namespace 的授权（声明 ∩ 授权）。
 //
-// 缺失 node_configs 行时默认授权 ["*"]（与 AuthorizedNamespaces 同口径），
-// 但节点自己申报的 ns 交集仍然必须覆盖目标 ns。
+// 缺失 node_configs 行时默认授权 []（默认拒绝，与 AuthorizedNamespaces 同口径），
+// 节点自己申报的 ns 交集仍然必须覆盖目标 ns。
 func namespaceAllowedOn(ctx context.Context, ex queryExec, nodeID, rawDeclaredNS, namespaceID string) error {
-	authorized := []string{NamespaceWildcard}
+	authorized := []string{}
 	var rawAuthorized string
 	qerr := ex.queryRowContext(ctx,
 		`SELECT namespaces FROM node_configs WHERE node_id = ?`, nodeID).Scan(&rawAuthorized)

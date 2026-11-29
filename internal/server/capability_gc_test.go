@@ -168,6 +168,7 @@ func TestCapabilityGCKeepsReferencedTombstone(t *testing.T) {
 	if _, err := db.CreateNode(ctx, node); err != nil {
 		t.Fatalf("create node: %v", err)
 	}
+	grantNodeNamespaces(t, db, node.ID, "*")
 	if _, err := db.CreateDeployments(ctx, nsID, c.ID, c.Digest, []string{node.ID}); err != nil {
 		t.Fatalf("create deployments: %v", err)
 	}

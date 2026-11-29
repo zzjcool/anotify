@@ -846,3 +846,9 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_uploads_task
 -- +migration 16 dispatch_stale_rejects
 -- #739：连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable。
 ALTER TABLE tasks ADD COLUMN dispatch_stale_rejects INTEGER NOT NULL DEFAULT 0;
+
+-- +migration 17 node_auth_backfill
+INSERT INTO node_configs (node_id, namespaces, updated_at)
+SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
+  FROM nodes n
+ WHERE NOT EXISTS (SELECT 1 FROM node_configs c WHERE c.node_id = n.id);
