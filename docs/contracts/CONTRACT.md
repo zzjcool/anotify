@@ -1344,7 +1344,7 @@ sources ──< source_targets(source_id, capability_id, params) >── capabil
 | A4 | `kind` 不落库 | `grep -E '^\s*kind\s' internal/store/schema.sql` = 0（注意别被 `capability` 误命中） |
 | A5 | 出口封闭 | `edges.from_port` 不在 `outputs` 里 → 配置期拒绝 |
 | A6 | 候选选择 | 一个 `(cap, port)` 有 3 行边 = 3 个**候选**，一次 emit 只派 1 个（最小 priority 组内轮盘）；`balance: all` 才全派（未实现）。**入口边（源 → 能力）仍然全派**，那是源扇出 |
-| A7 | 环合法 + hop 预算 | `review→fix→review` **允许保存**、第二圈真的跑（不做「同名出现就剪」）；派发时先判 hop 再判 budget（`route.Router.checkBudget`，源入口 / 能力 emit / 判决结局三条路径共用）：本次要建的任务深度（`tasks.parent_task_id` 祖先链长，根 = 1）≥ `ANOTIFY_MAX_HOPS`（默认 16）→ `pruned/max_hops`，同 trace **已存在**任务数 ≥ `ANOTIFY_TRACE_TASK_BUDGET`（默认 512）→ `pruned/budget`；两者都命中只记 hop，回执是 `pruned` 不是 4xx |
+| A7 | 环合法 + hop 预算 | `review→fix→review` **允许保存**、第二圈真的跑（不做「同名出现就剪」）；派发时先判 hop 再判 budget（`route.Router.checkBudget`，源入口 / 能力 emit / 判决结局三条路径共用）：本次要建的任务深度（`tasks.parent_task_id` 祖先链长，根 = 1）≥ `ANOTIFY_MAX_HOPS`（默认 16）→ `pruned/max_hops`，同 trace **已存在**任务数 ≥ `ANOTIFY_TRACE_TASK_BUDGET`（默认 512）→ `pruned/budget`；两者都命中只记 hop，回执是 `pruned` 不是 4xx；`spec.lifecycle.onFailure` 的兜底派发另有一档收尾配额（`route.FallbackClosingQuota`：只作用于兜底那一跳，兜底任务自身再兜底时回到正常上限，#801） |
 | A8 | 产出只走 emit | 0 次 emit → 不派下一跳；emit 的 `port` 按候选选择派发（1:1，见 A6）。result 帧里带 `out` → **忽略**，任务响应里**没有 out 字段**（`tasks.out` 列在 baseline 里就不存在） |
 | A8b | 失败也能继续 | 失败**之前** emit 过 → 那些下游照样建（I4 落地）；失败无 `summary` → 兜底 `"failed"` |
 | A9 | 租约接管 | `kill -9` 节点后 30s 内任务回 `pending` |

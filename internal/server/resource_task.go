@@ -250,10 +250,10 @@ func (a *taskAPI) requestStop(w http.ResponseWriter, r *http.Request, intent sto
 	if gerr != nil {
 		updated = task
 	}
-	if updated.Phase == store.TaskAbandoned && a.d.Router != nil {
+	if (updated.Phase == store.TaskAbandoned || updated.Phase == store.TaskCancelled) && a.d.Router != nil {
 		if derr := a.d.Router.DispatchFailure(r.Context(), updated); derr != nil {
-			a.d.logger().Warn("task abandon: failure backstop failed",
-				"event", "task.abandon.fact_failed",
+			a.d.logger().Warn("task stop: failure backstop failed",
+				"event", "task.stop.fact_failed",
 				"namespace", ns, "task_id", id, "error", derr.Error())
 		}
 	}

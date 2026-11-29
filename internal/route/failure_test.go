@@ -281,3 +281,101 @@ func TestDispatchFailureIsIdempotentForRouterTask(t *testing.T) {
 		t.Fatalf("router 任务的失败事实也必须只落一条：%v", events)
 	}
 }
+
+// TestDispatchFailureRecordsCancelledTaskAndRunsFallback：取消是链的终点，也要落终态事实；
+// 人话取消原因按意图归成 cancelled_by_user，声明了该码的兜底必须被派出来。
+func TestDispatchFailureRecordsCancelledTaskAndRunsFallback(t *testing.T) {
+	f := newFailureFixture(t, &artifact.Fallback{
+		To:      "issue-record",
+		Reasons: []string{protocol.ReasonCancelledByUser},
+		Params:  map[string]any{"outcome": "cancelled", "findings": "被取消"},
+	})
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ?, result_json = '',
+		cancel_reason = ?, stop_intent = ? WHERE id = ?`,
+		store.TaskCancelled, "e2e 运行中取消", "e2e 运行中取消", store.StopIntentCancel, task.ID); err != nil {
+		t.Fatalf("置 cancelled: %v", err)
+	}
+	task = mustTask(t, f.db, task.ID)
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("取消兜底: %v", err)
+	}
+
+	events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID)
+	if events[protocol.ReasonTaskFailed] != 1 {
+		t.Fatalf("cancelled 也必须留一条终态事实：%v", events)
+	}
+	var payload struct {
+		Phase         string `json:"phase"`
+		FailureReason string `json:"failureReason"`
+	}
+	row := f.db.QueryRow(`SELECT payload FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,
+		f.ns.ID, task.TraceID, protocol.ReasonTaskFailed)
+	var raw string
+	if err := row.Scan(&raw); err != nil {
+		t.Fatalf("读观察行: %v", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("观察行不是 JSON: %v", err)
+	}
+	if payload.Phase != store.TaskCancelled || payload.FailureReason != protocol.ReasonCancelledByUser {
+		t.Fatalf("观察行要带 phase=cancelled 与 failureReason=cancelled_by_user，实际 %+v", payload)
+	}
+	tasks := traceTasks(t, f.db, f.ns.ID, task.TraceID)
+	if len(tasks) != 2 {
+		t.Fatalf("声明了 cancelled_by_user 的兜底应当派发，trace 任务数 %d", len(tasks))
+	}
+}
+
+// TestDispatchFailureCancelledHonorsReasonScope：取消原因不在 onFailure.reasons 作用域里时只留事实。
+func TestDispatchFailureCancelledHonorsReasonScope(t *testing.T) {
+	f := newFailureFixture(t, &artifact.Fallback{
+		To:      "issue-record",
+		Reasons: []string{protocol.ReasonTimeout},
+		Params:  map[string]any{"outcome": "timeout"},
+	})
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ?, result_json = '',
+		cancel_reason = ?, stop_intent = ? WHERE id = ?`,
+		store.TaskCancelled, protocol.ReasonCancelledByUser, protocol.ReasonCancelledByUser,
+		store.StopIntentCancel, task.ID); err != nil {
+		t.Fatalf("置 cancelled: %v", err)
+	}
+	task = mustTask(t, f.db, task.ID)
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("取消兜底: %v", err)
+	}
+	if got := len(traceTasks(t, f.db, f.ns.ID, task.TraceID)); got != 1 {
+		t.Fatalf("cancelled 不在 reasons 作用域里，不该派兜底；trace 任务数 %d", got)
+	}
+	if events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID); events[protocol.ReasonTaskFailed] != 1 {
+		t.Fatalf("不在作用域也必须留终态事实：%v", events)
+	}
+}
+
+// TestTaskFailureReasonPrefersAbandonedTerminalCode：abandoned 的结论码比上一次 attempt 的
+// result_json.reason 新，不许拿过时原因去匹配兜底作用域。
+func TestTaskFailureReasonPrefersAbandonedTerminalCode(t *testing.T) {
+	f := newFailureFixture(t, nil)
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ? WHERE id = ?`,
+		store.TaskAbandoned, protocol.ReasonMaxAttemptsExceeded, task.ID); err != nil {
+		t.Fatalf("置 abandoned: %v", err)
+	}
+	if got := TaskFailureReason(mustTask(t, f.db, task.ID)); got != protocol.ReasonMaxAttemptsExceeded {
+		t.Fatalf("abandoned 的失败码应取自 tasks.error，实际 %q", got)
+	}
+}
+
+// TestTaskFailureReasonCancelledFallsBackToIntentCode：取消的人话原因不是封闭码时按意图取码。
+func TestTaskFailureReasonCancelledFallsBackToIntentCode(t *testing.T) {
+	f := newFailureFixture(t, nil)
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ?, result_json = '' WHERE id = ?`,
+		store.TaskCancelled, "e2e 运行中取消", task.ID); err != nil {
+		t.Fatalf("置 cancelled: %v", err)
+	}
+	if got := TaskFailureReason(mustTask(t, f.db, task.ID)); got != protocol.ReasonCancelledByUser {
+		t.Fatalf("人话取消原因应归成 cancelled_by_user，实际 %q", got)
+	}
+}

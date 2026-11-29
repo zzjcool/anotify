@@ -226,7 +226,7 @@ func (h *Hub) dispatchTerminalOutcome(ctx context.Context, taskID string) {
 		h.log.Warn("terminal outcome: read task failed", "task_id", taskID, "err", err)
 		return
 	}
-	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned {
+	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled {
 		if err := h.router.DispatchFailure(ctx, task); err != nil {
 			h.log.Warn("terminal outcome: failure backstop failed", "task_id", taskID, "err", err)
 		}
@@ -266,7 +266,8 @@ func (h *Hub) handleCancelAck(ctx context.Context, sess *Session, f *protocol.Ca
 			"attempt", f.Attempt, "reaped", f.ProcessGroupReaped, "err", err)
 		return nil
 	}
-	if task, err := h.db.GetTaskByID(ctx, f.TaskID); err == nil && task.Phase == store.TaskAbandoned {
+	if task, err := h.db.GetTaskByID(ctx, f.TaskID); err == nil &&
+		(task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled) {
 		h.dispatchTerminalOutcome(ctx, f.TaskID)
 	}
 	return nil

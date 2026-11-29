@@ -11,9 +11,20 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
+// TaskFailureReason 返回一次终态失败的原因码（兜底作用域按它匹配 onFailure.reasons）。
+//
+// 优先级（#801）：abandoned / cancelled 是中枢在终态同一事务里写下的结论（tasks.error），
+// 比上一次 attempt 残留在 result_json 里的 reason 新，所以先看它；其余相位仍先读
+// result_json.reason —— 节点回报的 error 列常是人话（"超时"），机器码只在 result 里。
+// 一路都拿不到封闭码时按终态相位归码：cancelled → cancelled_by_user、
+// abandoned → abandoned_by_user。否则「人话原因取消」会把订阅了该码的兜底挡在门外。
 func TaskFailureReason(task *store.Task) string {
 	if task == nil {
 		return ""
+	}
+	if (task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled) &&
+		protocol.IsTaskFailureReason(task.Error) {
+		return task.Error
 	}
 	if len(task.ResultJSON) > 0 {
 		var result store.TaskResult
@@ -24,12 +35,23 @@ func TaskFailureReason(task *store.Task) string {
 	if protocol.IsTaskFailureReason(task.Error) {
 		return task.Error
 	}
+	switch task.Phase {
+	case store.TaskCancelled:
+		return protocol.ReasonCancelledByUser
+	case store.TaskAbandoned:
+		return protocol.ReasonAbandonedByUser
+	}
 	return ""
 }
 
 // DispatchFailure 落一条终态失败事实并（声明允许时）派发兜底；幂等判据在 store 同一事务里。
+// 终态含 failed / abandoned / cancelled（#801）：取消也是链的终点，不落事实就等于
+// 整条 trace 静默停摆；是否真的派兜底仍由 onFailure.reasons 的作用域决定。
 func (r *Router) DispatchFailure(ctx context.Context, task *store.Task) error {
-	if task == nil || (task.Phase != store.TaskFailed && task.Phase != store.TaskAbandoned) {
+	if task == nil {
+		return nil
+	}
+	if task.Phase != store.TaskFailed && task.Phase != store.TaskAbandoned && task.Phase != store.TaskCancelled {
 		return nil
 	}
 	fact, planErr := r.failureFact(ctx, task)
@@ -67,7 +89,7 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 	if err != nil {
 		return fact, err
 	}
-	plan, err := r.PlanFromEmit(ctx, task, fallback.To, data)
+	plan, err := r.PlanFromFallback(ctx, task, fallback.To, data)
 	if err != nil {
 		return fact, err
 	}

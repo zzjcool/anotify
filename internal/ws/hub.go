@@ -390,6 +390,9 @@ func (h *Hub) applyInstances(ctx context.Context, nodeID string, instances []pro
 	for _, taskID := range lost.Abandoned {
 		h.dispatchTerminalOutcome(ctx, taskID)
 	}
+	for _, taskID := range lost.Cancelled {
+		h.dispatchTerminalOutcome(ctx, taskID)
+	}
 	return nil
 }
 

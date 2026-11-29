@@ -299,3 +299,87 @@ func mustCapability(t *testing.T, db *store.DB, namespaceID, name string) *store
 	}
 	return c
 }
+
+// TestPlanFromFallbackSpendsClosingQuotaOnMaxHops：深度刚好等于 max_hops 的失败兜底要多一档收尾配额。
+func TestPlanFromFallbackSpendsClosingQuotaOnMaxHops(t *testing.T) {
+	db := testDB(t)
+	ns := testNamespace(t, db)
+	testCapability(t, db, ns.ID, "loop", 1, capOpts{Next: []string{"loop"}, MaxPerNode: 4})
+	loop := mustCapability(t, db, ns.ID, "loop")
+	router := New(db).WithBudget(Budget{MaxHops: 3, TraceTaskBudget: 100})
+	parent := chain(t, db, ns, "trace-fb-hop", loop, 2)
+
+	plain, err := router.PlanFromEmit(testCtx(), parent, "loop", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("PlanFromEmit: %v", err)
+	}
+	if len(plain.Pruned) != 1 || plain.Pruned[0].Reason != protocol.ReasonMaxHops {
+		t.Fatalf("普通 emit 在 depth == max_hops 时必须剪成 max_hops，得到 %+v", plain.Pruned)
+	}
+
+	fallback, err := router.PlanFromFallback(testCtx(), parent, "loop", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("PlanFromFallback: %v", err)
+	}
+	if len(fallback.Pruned) != 0 || len(fallback.Ready()) != 1 {
+		t.Fatalf("兜底必须拿到收尾配额建出收尾任务，得到 pruned=%+v ready=%d", fallback.Pruned, len(fallback.Ready()))
+	}
+}
+
+// TestPlanFromFallbackQuotaDoesNotChainRecursively：配额只买一跳，兜底任务自己再兜底回到正常上限。
+func TestPlanFromFallbackQuotaDoesNotChainRecursively(t *testing.T) {
+	db := testDB(t)
+	ns := testNamespace(t, db)
+	testCapability(t, db, ns.ID, "loop", 1, capOpts{Next: []string{"loop"}, MaxPerNode: 4})
+	loop := mustCapability(t, db, ns.ID, "loop")
+	router := New(db).WithBudget(Budget{MaxHops: 3, TraceTaskBudget: 100})
+	deep := chain(t, db, ns, "trace-fb-hop-chain", loop, 4)
+
+	plan, err := router.PlanFromFallback(testCtx(), deep, "loop", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("PlanFromFallback: %v", err)
+	}
+	if len(plan.Pruned) != 1 || plan.Pruned[0].Reason != protocol.ReasonMaxHops {
+		t.Fatalf("兜底任务再兜底必须被剪（配额不叠加），得到 %+v", plan.Pruned)
+	}
+	if len(plan.Ready()) != 0 {
+		t.Fatalf("被剪的兜底不许留 ready target，ready=%d", len(plan.Ready()))
+	}
+}
+
+// TestPlanFromFallbackSpendsClosingQuotaOnTraceBudget：trace 任务数到顶时兜底仍派一次，配额用完即收。
+func TestPlanFromFallbackSpendsClosingQuotaOnTraceBudget(t *testing.T) {
+	db := testDB(t)
+	ns := testNamespace(t, db)
+	testCapability(t, db, ns.ID, "loop", 1, capOpts{Next: []string{"loop"}, MaxPerNode: 4})
+	loop := mustCapability(t, db, ns.ID, "loop")
+	router := New(db).WithBudget(Budget{MaxHops: 100, TraceTaskBudget: 3})
+	parent := chain(t, db, ns, "trace-fb-budget", loop, 3)
+
+	plain, err := router.PlanFromEmit(testCtx(), parent, "loop", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("PlanFromEmit: %v", err)
+	}
+	if len(plain.Pruned) != 1 || plain.Pruned[0].Reason != protocol.ReasonBudget {
+		t.Fatalf("普通 emit 在任务数 == budget 时必须剪成 budget，得到 %+v", plain.Pruned)
+	}
+
+	fallback, err := router.PlanFromFallback(testCtx(), parent, "loop", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("PlanFromFallback: %v", err)
+	}
+	if len(fallback.Pruned) != 0 || len(fallback.Ready()) != 1 {
+		t.Fatalf("兜底必须拿到收尾配额，得到 pruned=%+v ready=%d", fallback.Pruned, len(fallback.Ready()))
+	}
+	if err := db.CreateTasks(testCtx(), fallback.Tasks(parent.ID)); err != nil {
+		t.Fatalf("落兜底任务: %v", err)
+	}
+
+	spent, err := router.PlanFromFallback(testCtx(), parent, "loop", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("PlanFromFallback: %v", err)
+	}
+	if len(spent.Pruned) != 1 || spent.Pruned[0].Reason != protocol.ReasonBudget {
+		t.Fatalf("配额用过之后必须重新被 budget 剪，得到 %+v", spent.Pruned)
+	}
+}
