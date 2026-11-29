@@ -1268,8 +1268,7 @@ components:
       required: [taskId, to]
       properties:
         taskId:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: 本次 emit 创建的任务 id；剪枝回执为 `null`
         eventId:
           type: string

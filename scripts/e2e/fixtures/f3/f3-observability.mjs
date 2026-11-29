@@ -73,12 +73,17 @@ export async function observability(d, mode) {
     assert.ok(filtered.url.includes('source=' + encodeURIComponent(d.fx('source'))) && filtered.url.includes('traceId=' + encodeURIComponent(d.fx('defaultTrace'))));
     assert.ok(!filtered.url.includes('continue='));
     assert.ok(filtered.response.items.every(event => event.spec.traceUID === d.fx('defaultTrace')));
-    await page.locator('#ev-namespace').selectOption('prod');
-    await page.waitForFunction(() => document.querySelector('#ev-list').textContent.includes('No events'));
-    assert.ok((await calls()).findLast(c => c.url.includes('/console/events')).url.includes('namespace=prod'));
-    await page.locator('#ev-source').fill(''); await fireChange('#ev-source');
-    await page.locator('#ev-trace').fill(''); await fireChange('#ev-trace');
-    await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length === 2);
+    await page.locator('#scope-switcher .scope-trigger').click(); // #573：范围只有侧栏一个入口，切范围 = 整页重载
+    await page.locator('#scope-switcher [data-ns-id="prod"]').click();
+    await page.waitForURL('**namespace=prod');
+    await page.waitForFunction(() => (document.getElementById('ev-scope-line')?.textContent || '').includes('prod'), null, { timeout: 15000 });
+    await page.waitForFunction(() => window.__f3Calls.some(c => c.url.includes('/console/events') && c.url.includes('namespace=prod') && !!c.response), null, { timeout: 15000 });
+    await settledList();
+    assert.equal(await page.locator('#ev-namespace').count(), 0, '事件流页不得再有页内命名空间控件（#573）');
+    assert.match(await page.locator('#ev-scope-line').innerText(), /prod/, '只读范围行必须写出真实范围');
+    const prodList = (await calls()).findLast(c => c.url.includes('/console/events'));
+    assert.ok(prodList.url.includes('namespace=prod'));
+    assert.equal(prodList.url.includes('continue='), false, '换范围后的首屏不带上一页游标');
     const foreign = await page.evaluate(async token => {
       const response = await fetch('/v1/console/events?namespace=prod&continue=' + encodeURIComponent(token));
       return { status: response.status, body: await response.json() };
@@ -87,6 +92,13 @@ export async function observability(d, mode) {
     // 400（真实 reason 是 BadRequest，"它就是不属于这次查询"），不是静默回第一页。
     assert.equal(foreign.status, 400);
     assert.match(String(foreign.body.message), /continue token/);
+    await page.locator('#scope-switcher .scope-trigger').click();
+    await page.locator('#scope-switcher [data-ns-id="default"]').click(); // 反向：切回 default ⇒ 列表回到非空（空→非空）
+    await page.waitForURL('**namespace=default');
+    await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length > 0, null, { timeout: 15000 });
+    const backList = (await calls()).findLast(c => c.url.includes('/console/events'));
+    assert.ok(backList.url.includes('namespace=default'));
+    assert.equal(backList.url.includes('continue='), false, '切回后也不带游标');
     await page.locator('#ev-list details').first().locator('summary').click();
     /* 点击本身可能刚触发一轮查询（点走焦点 ⇒ 文本框补 change ⇒ 页面 change 即查询）：
      * 等这一轮画完再读面板，否则读到骨架行（空串）。 */
@@ -104,7 +116,7 @@ export async function observability(d, mode) {
     assert.equal(emptyChips, 0, '事件行不得有空的 chip（v4 没有 severity 字段）');
     // #374：deliveryId 是投递层内部标识，收进行内「明细」折叠 —— 断言改读 textContent（含折叠内容）
     assert.match(await page.locator('#ev-list').textContent(), /deliveryId/);
-    check('Actual source+trace filter reset and namespace cursor isolation/empty-to-nonempty');
+    check('Actual source+trace filter reset, sidebar-only namespace switch (reload), and cursor isolation across namespaces (empty→nonempty)');
     await shot('pagination-filters-scope'); await clean('events interaction');
   }
   if (mode === 'index') {
@@ -379,9 +391,11 @@ export async function observability(d, mode) {
     assert.deepEqual(previous.body.lines, []);
     await page.locator('#task-logs').scrollIntoViewIfNeeded();
     await shot('actual-attempt-logs');
-    // pending 任务：真取消 → cancelled 终态。
+    // pending 任务：真取消 → cancelled 终态。#586：没执行过的任务一次都不请求 /logs（真服务只能回 410 把它说成“已过期”）。
     const pendingTask = d.fx('pendingTask');
     await goto('message', 'namespace=default&id=' + pendingTask);
+    assert.ok(!(await calls()).some(c => c.url.includes('/logs')), '未执行的任务不得请求 /logs');
+    assert.match(await page.locator('#task-logs').innerText(), /hasn.t started yet/, '未执行的任务要直说还没开始，不是“已过期”');
     await acceptDialog(page, () => page.locator('#task-cancel').click());
     await page.waitForFunction(() => document.querySelector('#task-phase').dataset.phase === 'cancelled');
     assert.ok(await page.locator('#task-abandon').isDisabled());
@@ -424,8 +438,9 @@ export async function observability(d, mode) {
     assert.equal(createHash('sha256').update(data).digest('hex'), href.split('/').at(-1));
     check('Actual emissions continue pagination and managed artifact download hash, env names only');
     await shot('emissions-env-managed-artifact');
-    // 产物副本被保留期清掉：元数据在、副本不在 → 410 artifact_expired。
+    // 产物与日志档案被保留期清掉：元数据在、副本不在 → 410 artifact_expired；跑过的任务档案不在 → 410 no_local_archive。
     await goto('message', 'namespace=default&id=' + d.fx('expiredTask'));
+    await page.waitForFunction(() => document.querySelector('#logs-output').textContent.includes('The log archive is no longer available'), null, { timeout: 15000 });
     await page.locator('#task-result a').click();
     await page.waitForFunction(() => document.querySelector('#task-result').textContent.includes('410 artifact_expired'));
     check('Actual expired artifact410 shown while retained manifest remains');
