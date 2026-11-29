@@ -379,9 +379,11 @@ export async function observability(d, mode) {
     assert.deepEqual(previous.body.lines, []);
     await page.locator('#task-logs').scrollIntoViewIfNeeded();
     await shot('actual-attempt-logs');
-    // pending 任务：真取消 → cancelled 终态。
+    // pending 任务：真取消 → cancelled 终态。#586：没执行过的任务一次都不请求 /logs（真服务只能回 410 把它说成“已过期”）。
     const pendingTask = d.fx('pendingTask');
     await goto('message', 'namespace=default&id=' + pendingTask);
+    assert.ok(!(await calls()).some(c => c.url.includes('/logs')), '未执行的任务不得请求 /logs');
+    assert.match(await page.locator('#task-logs').innerText(), /hasn.t started yet/, '未执行的任务要直说还没开始，不是“已过期”');
     await acceptDialog(page, () => page.locator('#task-cancel').click());
     await page.waitForFunction(() => document.querySelector('#task-phase').dataset.phase === 'cancelled');
     assert.ok(await page.locator('#task-abandon').isDisabled());
@@ -424,8 +426,9 @@ export async function observability(d, mode) {
     assert.equal(createHash('sha256').update(data).digest('hex'), href.split('/').at(-1));
     check('Actual emissions continue pagination and managed artifact download hash, env names only');
     await shot('emissions-env-managed-artifact');
-    // 产物副本被保留期清掉：元数据在、副本不在 → 410 artifact_expired。
+    // 产物与日志档案被保留期清掉：元数据在、副本不在 → 410 artifact_expired；跑过的任务档案不在 → 410 no_local_archive。
     await goto('message', 'namespace=default&id=' + d.fx('expiredTask'));
+    await page.waitForFunction(() => document.querySelector('#logs-output').textContent.includes('The log archive is no longer available'), null, { timeout: 15000 });
     await page.locator('#task-result a').click();
     await page.waitForFunction(() => document.querySelector('#task-result').textContent.includes('410 artifact_expired'));
     check('Actual expired artifact410 shown while retained manifest remains');
