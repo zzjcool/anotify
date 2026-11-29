@@ -3421,11 +3421,19 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   assert.match(filtered, /source=deploy-hook/);
   assert.match(filtered, /traceId=trace_mock_t1/);
   assert.equal(filtered.includes('continue='), false);
-  run.get('ev-namespace').value = 'prod';
-  await run.get('ev-namespace').fire('change'); await run.settle();
-  assert.match(run.calls.at(-1).url, /namespace=prod/);
-  assert.equal(run.calls.at(-1).url.includes('continue='), false);
-  assert.match(b2Text(run.get('ev-list')), /events.v4.empty/);
+  assert.equal(
+    /id="ev-namespace"/.test(readFileSync(path.join(ROOT, 'web-src/pages/events.html'), 'utf8')),
+    false,
+    '事件流页不得再有页内命名空间控件（#573）',
+  );
+  assert.match(b2Text(run.get('ev-scope-line')), /default/, '范围行必须写出真实范围');
+  assert.equal(run.A.readScope().namespace, 'default');
+  const prodRun = await b2Page('events', '?namespace=prod'); // 换范围 = 换文档：深链进场，第一发请求就是新 ns、不带游标
+  const prodCall = prodRun.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(prodCall.url, /namespace=prod/);
+  assert.equal(prodCall.url.includes('continue='), false);
+  assert.ok(prodRun.get('ev-list').children.length > 0, '深链进场后列表按新范围渲染（不是旧范围的残留）');
+  assert.match(b2Text(prodRun.get('ev-scope-line')), /prod/);
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {
@@ -5418,6 +5426,210 @@ test('G1 Silk pan defers capture for native clicks and retains horizontal/vertic
   const before = captured.length; ctx.down({ ...event(50), pointerType: 'touch' }); assert.equal(captured.length, before, 'native touch scrolling remains uncaptured');
 });
 
+function silkTextLayer() {
+  const source = readFileSync(path.join(ROOT, 'web/flograph.js'), 'utf8');
+  const start = source.indexOf('\tfunction silkFmtClock('), end = source.indexOf('\tfunction silkDurOf(', start);
+  assert.ok(start > 0 && end > start, 'slice silkFmtClock → silkDurOf exists');
+  const dict = {};
+  for (const line of readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8').split('\n')) {
+    const m = /^  (silk_meta_(?:run|ok|failed|pending|done_none|done)|silk_preview_done): '?([^']*)'?$/.exec(line);
+    if (m) dict['graph.' + m[1]] = m[2];
+  }
+  const tt = (k, d) => dict[k] || d;
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    source.slice(start, end) +
+      '\n globalThis.silkTally = silkTally; globalThis.silkRunMeta = silkRunMeta; globalThis.silkOutcome = silkOutcome;',
+    ctx,
+  );
+  const text = (beats, totalSec) => {
+    const tally = ctx.silkTally(beats);
+    const meta = ctx.silkRunMeta(tally, tt, totalSec);
+    const out = ctx.silkOutcome(false, tally, tt, meta);
+    return { tally, meta: out.meta, done: out.done, cls: out.cls, reset: [...out.reset] };
+  };
+  return { source, ctx, tt, text };
+}
+
+const TERMINAL_PHASES = ['succeeded', 'failed', 'cancelled', 'abandoned'];
+function cardPhases(sandbox, tasks) {
+  return tasks.map((tk) => sandbox.Anotify.model.task(tk).phase);
+}
+
+test('#579 HUD 完成比与条前缀都按任务卡数、与回放拍同源（trace_mock_t1 = 4/7）', async () => {
+  const { req, sandbox } = loadMock({ graphs: true });
+  const G = sandbox.AnotifyGraphs;
+  const [srcRes, capRes, edgeRes, trace] = await Promise.all([
+    req('/v1/namespaces/default/sources'),
+    req('/v1/namespaces/default/capabilities'),
+    req('/v1/namespaces/default/edges'),
+    req('/v1/namespaces/default/traces/trace_mock_t1'),
+  ]);
+  const src = srcRes.body.items.find((s) => s.metadata.name === 'deploy-hook');
+  const topology = G.sourceTopology({ sources: [src], source: src, capabilities: capRes.body.items, edges: edgeRes.body.items });
+  const host = sandbox.document.createElement('div');
+  G.taskChain(host, { tasks: trace.body.tasks, baseGraph: topology, sourceLabel: 'deploy-hook', t: (k, d) => d || k, animate: false });
+  const spec = host._mountSpec;
+  assert.equal(spec.nodes.filter((n) => n.kind !== 'trigger' && n.kind !== 'pruned').length, 5,
+    '有底图时节点按能力折叠（run-tests 两张卡 → 一个节点）—— 这正是按节点数会少算的现场');
+  const cards = cardPhases(sandbox, trace.body.tasks);
+  const open = cards.filter((p) => !TERMINAL_PHASES.includes(p)).length;
+  assert.equal(cards.length, 7, 'fixture：7 张任务卡');
+  assert.equal(open, 3, 'fixture：tsk_mock_5/6/7 还没结束');
+  assert.equal(spec.beats.length, cards.length, '一拍一张卡');
+  assert.deepEqual(spec.beats.map((b) => b.kind).sort(), ['end', 'end', 'end', 'failed', 'pipe', 'pipe', 'running'],
+    '拍的 kind 走 kindForStatus，不是节点的 worst()');
+  const { tally, meta, done } = silkTextLayer().text(spec.beats, spec.beats.length * 0.5);
+  assert.deepEqual([tally.tasks, tally.closed, tally.failed, tally.pending], [7, 4, 1, 3]);
+  assert.equal(meta, cards.length + ' 个任务 · 回放 3.5s · 1 个失败', '条前缀的任务数与「回放 3.5s」同源（7 拍 × 0.5s）');
+  assert.equal(done, '回放结束 · ' + (cards.length - open) + '/' + cards.length + ' 个任务已结束 · 1 个失败',
+    'HUD 完成比 = 页面上真实未结束的卡数（4/7），不是图节点数（4/5）');
+});
+
+test('#579 同一能力两拍（一失败一未完成）不折叠：条与 HUD 都按 2 张卡说话', () => {
+  const { sandbox } = loadMock({ graphs: true });
+  const task = (name, phase) => ({
+    metadata: { name },
+    spec: { traceUID: 'trace_dup_cap', parentTaskId: null, capability: { name: 'r', version: 1 }, params: {} },
+    status: { phase, attempt: 1, maxAttempts: 1 },
+  });
+  const host = sandbox.document.createElement('div');
+  sandbox.AnotifyGraphs.taskChain(host, {
+    tasks: [task('tsk_dup_1', 'failed'), task('tsk_dup_2', 'pending')],
+    baseGraph: { nodes: [{ id: 'r', label: 'r', kind: 'pipe' }], edges: [] },
+    sourceLabel: 'hook',
+    t: (k, d) => d || k,
+    animate: false,
+  });
+  const spec = host._mountSpec;
+  assert.equal(spec.nodes.filter((n) => n.id === 'r').length, 1, '染色仍按节点：一个能力一个点');
+  assert.equal(spec.nodes.find((n) => n.id === 'r').kind, 'failed', '节点状态仍取 worst()');
+  const { tally, meta, done } = silkTextLayer().text(spec.beats, spec.beats.length * 0.5);
+  assert.deepEqual([tally.tasks, tally.closed, tally.pending], [2, 1, 1]);
+  assert.equal(meta, '2 个任务 · 回放 1.0s · 1 个失败');
+  assert.equal(done, '回放结束 · 1/2 个任务已结束 · 1 个失败', '分母 2、分子 1 —— 还有一张卡在 pending');
+});
+
+test('#579 六态分档走 kindForStatus：waiting_* 算未完成，取消/放弃算失败', () => {
+  const { sandbox } = loadMock({ graphs: true });
+  const phases = ['succeeded', 'failed', 'cancelled', 'abandoned', 'running', 'waiting_for_slot'];
+  const tasks = phases.map((phase, i) => ({
+    metadata: { name: 'tsk_phase_' + i },
+    spec: { traceUID: 'trace_phases', parentTaskId: null, capability: { name: 'cap' + i, version: 1 }, params: {} },
+    status: { phase, attempt: 1, maxAttempts: 1 },
+  }));
+  const host = sandbox.document.createElement('div');
+  sandbox.AnotifyGraphs.taskChain(host, { tasks, t: (k, d) => d || k, animate: false });
+  const spec = host._mountSpec;
+  assert.deepEqual(spec.beats.map((b) => b.kind), ['end', 'failed', 'failed', 'failed', 'running', 'pipe'],
+    '六态 → 三档视觉分组（succeeded=end；failed/cancelled/abandoned=failed；其余未结束）');
+  const { tally, meta, done } = silkTextLayer().text(spec.beats, spec.beats.length * 0.5);
+  assert.deepEqual([tally.tasks, tally.closed, tally.failed, tally.pending, tally.state], [6, 4, 3, 2, 'failed']);
+  assert.equal(meta, '6 个任务 · 回放 3.0s · 3 个失败');
+  assert.equal(done, '回放结束 · 4/6 个任务已结束 · 3 个失败');
+});
+
+test('#579 silk outcome keeps pending/running out of "all succeeded" and wires texts/lamps/done/replay', () => {
+  const { source, ctx, tt, text } = silkTextLayer();
+  const beats = (...kinds) => kinds.map((kind, i) => ({ cap: 'b' + i, from: '', port: '', kind }));
+  const outcomeOf = (preview, prefix, ...kinds) => {
+    const o = ctx.silkOutcome(preview, ctx.silkTally(beats(...kinds)), tt, prefix);
+    return { ...o, reset: [...o.reset] };
+  };
+  assert.deepEqual(outcomeOf(false, '回放 0.5s', 'trigger', 'pipe'), {
+    meta: '回放 0.5s · 1 个未完成', cls: 'is-warn', done: '回放结束 · 0/1 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(outcomeOf(false, '回放 0.5s', 'end', 'running'), {
+    meta: '回放 0.5s · 1 个未完成', cls: 'is-warn', done: '回放结束 · 1/2 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(outcomeOf(false, '回放 0.5s', 'trigger', 'end', 'end'), {
+    meta: '回放 0.5s · 全部成功', cls: '', done: '回放结束 · 2/2 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(outcomeOf(false, '回放 0.5s', 'end', 'failed'), {
+    meta: '回放 0.5s · 1 个失败', cls: 'is-fail', done: '回放结束 · 2/2 个任务已结束 · 1 个失败', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(outcomeOf(false, '回放 0.5s', 'trigger', 'end', 'pruned', 'pruned'), {
+    meta: '回放 0.5s · 全部成功', cls: '', done: '回放结束 · 1/1 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(outcomeOf(true, '预览', 'pipe', 'end'), {
+    meta: '预览 · 预览完成', cls: '', done: '预览完成', reset: ['is-fail', 'is-warn'],
+  });
+  const none = text([], 0.5);
+  assert.deepEqual([none.meta, none.done, none.cls, none.reset], ['0 个任务 · 回放 0.5s', '回放结束', '', ['is-fail', 'is-warn']]);
+  assert.deepEqual([none.tally.tasks, none.tally.state], [0, 'ok']);
+  const t = ctx.silkTally(beats('trigger', 'end', 'pipe', 'failed', 'pruned'));
+  assert.deepEqual([t.closed, t.tasks, t.pending, t.state], [2, 3, 1, 'failed']);
+  assert.deepEqual(Object.keys({ ...t }).sort(), ['closed', 'ended', 'failed', 'pending', 'state', 'tasks']);
+  const withPrefix = (...kinds) => {
+    const tally = ctx.silkTally(beats(...kinds));
+    const meta = ctx.silkRunMeta(tally, tt, 2);
+    const o = ctx.silkOutcome(false, tally, tt, meta);
+    return { meta: o.meta, done: o.done, cls: o.cls, reset: [...o.reset] };
+  };
+  assert.deepEqual(withPrefix('trigger', 'end', 'end', 'end'), {
+    meta: '3 个任务 · 回放 2.0s · 全部成功', cls: '', done: '回放结束 · 3/3 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(withPrefix('trigger', 'end', 'pipe', 'pruned'), {
+    meta: '2 个任务 · 回放 2.0s · 1 个未完成', cls: 'is-warn', done: '回放结束 · 1/2 个任务已结束', reset: ['is-fail', 'is-warn'],
+  });
+  assert.deepEqual(withPrefix('trigger', 'pruned'), {
+    meta: '0 个任务 · 回放 2.0s', cls: '', done: '回放结束', reset: ['is-fail', 'is-warn'],
+  });
+
+  const settleStart = source.indexOf('\t\tconst barMetaFinal = outcome.meta;');
+  const settleEnd = source.indexOf('\t\tconst barSpacer =', settleStart);
+  assert.ok(settleStart > 0 && settleEnd > settleStart, 'settleBar slice exists');
+  const settleCase = (...kinds) => {
+    const added = [];
+    const meta = { textContent: 'prefix' };
+    const c = vm.createContext({
+      outcome: ctx.silkOutcome(false, ctx.silkTally(beats(...kinds)), tt, 'prefix'),
+      barMeta: meta,
+      barDot: { classList: { add: (cls) => added.push(cls) } },
+      barMetaPrefix: 'prefix',
+    });
+    vm.runInContext(source.slice(settleStart, settleEnd) + '\n globalThis.settleBar = settleBar;', c);
+    c.settleBar(); c.settleBar();
+    return { text: meta.textContent, added };
+  };
+  assert.deepEqual(settleCase('trigger', 'pipe'), { text: 'prefix · 1 个未完成', added: ['is-warn'] });
+  assert.deepEqual(settleCase('trigger', 'end'), { text: 'prefix · 全部成功', added: [] });
+  assert.deepEqual(settleCase('end', 'failed'), { text: 'prefix · 1 个失败', added: ['is-fail'] });
+
+  const doneStart = source.indexOf('\t\tconst doneLabel = () =>');
+  const doneEnd = source.indexOf('\n\t\tsetProgress(0);', doneStart);
+  assert.ok(doneStart > 0 && doneEnd > doneStart, 'doneLabel slice exists');
+  const doneLabelOf = (preview, ...kinds) => {
+    const c = vm.createContext({ outcome: ctx.silkOutcome(preview, ctx.silkTally(beats(...kinds)), tt, 'prefix') });
+    vm.runInContext(source.slice(doneStart, doneEnd).trimEnd() + '\n globalThis.doneLabel = doneLabel;', c);
+    return c.doneLabel();
+  };
+  assert.equal(doneLabelOf(false, 'trigger', 'pipe'), '回放结束 · 0/1 个任务已结束');
+  assert.equal(doneLabelOf(false, 'trigger', 'pruned'), '回放结束');
+  assert.equal(doneLabelOf(true, 'pipe'), '预览完成');
+
+  const replayStart = source.indexOf('\t\t\tif (barSettled) {');
+  const replayClose = source.indexOf('\n\t\t\t}', replayStart);
+  const replayEnd = replayClose + '\n\t\t\t}'.length;
+  assert.ok(replayStart > 0 && replayClose > replayStart, 'replay branch slice exists');
+  const replaySlice = source.slice(replayStart, replayEnd);
+  const replayCase = (settled) => {
+    const classes = new Set(['is-fail', 'is-warn']);
+    const meta = { textContent: 'old conclusion' };
+    const c = vm.createContext({
+      barSettled: settled,
+      barMeta: meta,
+      barDot: { classList: { remove: (...cs) => cs.forEach((cls) => classes.delete(cls)) } },
+      barMetaPrefix: 'running',
+      outcome: ctx.silkOutcome(false, ctx.silkTally(beats('trigger', 'pipe')), tt, 'running'),
+    });
+    vm.runInContext(replaySlice, c);
+    return { text: meta.textContent, classes: [...classes] };
+  };
+  assert.deepEqual(replayCase(false), { text: 'old conclusion', classes: ['is-fail', 'is-warn'] });
+  assert.deepEqual(replayCase(true), { text: 'running', classes: [] });
+});
+
 test('G1 M3 condition provenance masks a private versioned-next derived name without masking equal public next or unrelated conditions', async () => {
   const { req } = g1Mock();
   const files = playbookFiles({ edit: d => {
@@ -6079,11 +6291,11 @@ test('E1b immutable exactly-once attempt validator: UNIT fake records never brow
   for(const change of [{ok:false},{checks:0},{report:{errors:['501 network failure']}}])assert.throws(()=>e1bEpoch.validateAttempt(id,{...result,...change},exit,id));
   assert.throws(()=>e1bEpoch.validateAttempt(id,result,null,id));
 });
-test('E1b all 51 ACTUAL frontend registered IDs exactly once: UNIT records, not browser PASS', async () => {
+test('E1b all 52 ACTUAL frontend registered IDs exactly once: UNIT records, not browser PASS', async () => {
   const {CASES}=await import('./e2e/fixtures/f3/f3-cases.mjs');
   // 条数 = f3-cases 的直呼项 + 四组循环展开；顺带钉「没有重复注册」（这个数漂过）。
-  assert.equal(CASES.length,51);
-  assert.equal(new Set(CASES.map(x=>x.id)).size,51,'注册 ID 不得重复');
+  assert.equal(CASES.length,52);
+  assert.equal(new Set(CASES.map(x=>x.id)).size,52,'注册 ID 不得重复');
   const attempts=CASES.map(({id},i)=>({suite:'frontend',id,runId:'UNIT-all38',attemptId:'a'+i,cwd:ROOT,mode:'explicit-mock',authority:'explicit-mock',sourceHash:'unitSHA',sourceCodeSHA:'unitCode',fullSourceArtifactSHA:'unitSHA',artifactEpoch:'unitSHA'}));
   const exits=attempts.map(x=>({...x,exitCode:0,signal:null,timedOut:false}));
   const registered=CASES.map(x=>x.id),manifest={registered,attempts};
@@ -6094,7 +6306,7 @@ test('E1b all 51 ACTUAL frontend registered IDs exactly once: UNIT records, not 
 });
 
 // S1: execute the actual mount, including delayed auth/me, not a source-order regex.
-test('S1 sidebar DOM mount keeps primary nav before the same role-gated admin section', async () => {
+test('S1 sidebar DOM mount keeps primary nav before the same role-gated admin section in one scroll container', async () => {
   for (const role of ['admin', 'member', 'guest']) {
     let resolveMe;
     const me = new Promise(resolve => { resolveMe = resolve; });
@@ -6134,18 +6346,22 @@ test('S1 sidebar DOM mount keeps primary nav before the same role-gated admin se
       const section = ids.get('admin-nav-section'), sidebar = ids.get('sidebar');
       assert.ok(sidebar && section, 'actual mount must create both nodes');
       const column = sidebar.children[0];
-      const nav = column.children.find(n => n.tagName === 'NAV');
+      const scroll = column.children[2];
+      assert.ok(scroll && String(scroll.className).includes('app-nav-scroll'), 'existing sidebar has one nav scroll container');
+      const nav = scroll.children.find(n => n.tagName === 'NAV');
       assert.ok(nav, 'actual primary nav exists');
       assert.equal(column.children[1], ids.get('scope-slot'));
-      assert.ok(column.children[2] === nav, 'primary nav precedes late privileged section');
-      assert.equal(column.children[3], section, 'existing admin section stays before footer');
-      assert.ok(column.children[4].className.includes('app-sidebar-foot'));
+      assert.equal(scroll.children[0], nav, 'primary nav precedes late privileged section');
+      assert.equal(scroll.children[1], section, 'existing admin section stays in the same scroll container');
+      assert.ok(column.children[3].className.includes('app-sidebar-foot'), 'footer stays outside the scroll container');
+      assert.equal(column.children.length, 4, 'brand + scope + scroll container + footer, nothing else');
       assert.equal(section.classList.contains('hidden'), true, 'no privileged entry before identity');
       resolveMe(role === 'guest' ? jsonResponse({ error: 'unauthorized' }, 401)
         : jsonResponse({ id: role, username: role, role }));
       for (let i = 0; i < 8; i++) await new Promise(setImmediate);
       assert.equal(ids.get('admin-nav-section'), section, 'auth retains the same section');
-      assert.equal(column.children[2], nav, 'auth retains the same primary nav');
+      assert.equal(scroll.children[0], nav, 'auth retains the same primary nav');
+      assert.equal(scroll.children[1], section, 'auth keeps the admin section in that same scroll container');
       const links = section.children.filter(n => n.tagName === 'A');
       assert.equal(section.classList.contains('hidden'), role !== 'admin');
       assert.equal(links.length, role === 'admin' ? 1 : 0);

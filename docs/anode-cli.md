@@ -99,6 +99,8 @@ anode serve --check --config /etc/anode/anode.yaml --data /var/lib/anode
 ```
 
 - `--config` 是**严格**的 `anode.yaml`：未知字段启动失败，不热更（改配置就重启）。
+  键清单与语义（含 `idleTimeoutSec` 这个无进展默认）见 `anode-install.md` §10 的完整样例：
+  写错键名不会静默忽略，而是启动失败。
 - `--data` 是私有数据目录（缓存的能力产物、执行档案、emit 端点信息）。
 - 启动是**全有或全无**：身份被拒 / 配置不合法就退出，不存在「半在线」。
 - `--check` 是**一次性自检**：握手走到 `welcome` 就退出。成功时 stdout 只有一行
@@ -122,6 +124,10 @@ anode emit deploy-preview --data '{"repo":"acme/x"}'
 
 # 幂等键：同一次任务里重复 emit 用同一个 id
 anode emit --to deploy-preview --id apply-fix --data '{"ok":true}'
+
+# 大 payload 从文件或 stdin 读（argv 有 ARG_MAX：单个参数约 128 KiB 就 E2BIG）
+anode emit --to deploy-preview --data-file ./report.json
+anode emit --to deploy-preview --data-file - < ./report.json
 ```
 
 - 0 次 emit = 到此为止（合法）；失败**之前** emit 过就继续（路由只看出口，不看 status）。
@@ -129,18 +135,30 @@ anode emit --to deploy-preview --id apply-fix --data '{"ok":true}'
   不会静默成功。
 - `--data` 必须是 JSON **对象**（`{}`）：坏 JSON、数组、`null`、字符串都在本地预检就失败，
   回 `param_type`（与节点网关对同类错误的判据一致，不是 `target_not_declared`）。
+- `--data-file <path|->` 是 `--data` 的替代给法（**二选一**，都给是 `param_type`）：
+  `-` 读 stdin。argv 装不下的大 payload 只能走这里。
+- **params 硬上限是 120 KiB**（122880 字节）：中枢把整份 params 放进子进程环境变量（单个
+  env 串的硬上限 131072），超限不是「未知」——中枢立刻回 `params_too_large`（413，退出码 2），
+  一个子任务都不会建。要传更大的东西就传文件引用/摘要，别把整份内容塞进 params。
 
 失败时 stdout 只写一行 `{"error":"<码>","message":"…"}`，stderr 写一行人话，退出码如下：
 
 | `error` | 含义 | 退出码 |
 | --- | --- | --- |
-| `param_type` | `--data` 不是 JSON 对象（本地预检，请求未发出） | 2 |
+| `param_type` | `--data` 不是 JSON 对象 / 两个数据来源同时给了（本地预检，请求未发出） | 2 |
+| `params_too_large` | `data` 超过中枢 params 硬上限 120 KiB（413）；**确定没派发**，重试同样失败 | 2 |
 | `target_not_declared` | 目标不在本次 attempt 钉住的 `spec.next` 里 | 2 |
 | `missing_target` | 没给目标，或给了互相冲突的多个目标 | 2 |
 | `token_invalid` | 任务令牌缺失/无效/过期 | 3 |
 | `task_not_running` | 任务已结束（终态后不要再 emit） | 4 |
 | `emit_unreachable` | 端点不可达/结果未知——**可能已派发**，重发请带同一个 `--id` | 5 |
 | `emit_id_conflict` | 同 `--id` 但 `to`/`data` 不同 | 6 |
+
+被拒绝的 emit（`target_not_declared`）**不是静默的**：中枢会在同一个授权事务里留下
+两样可查询的事实——一行 `emits`（`to` 是真实请求引用，不带 `emit_id`，所以修好 `next`
+后可以带同一个 `--id` 重发）和一行 `source='route'` 的观察事件（`type=target_not_declared`，
+在 trace 的「剪枝留痕」与任务详情的 emissions 里都能看到）。脚本吞掉退出码时，
+用户仍然能回答「为什么下游没跑」。
 
 ## 5. 版本与帮助
 

@@ -291,6 +291,9 @@ scope:
   deployment_wide: "Todo el despliegue"
   all_namespaces: "Todos los espacios de nombres"
   all_sub: "Suma de todos los espacios de nombres"
+  deployment_scope: "Todo el despliegue"
+  no_namespace_here: "Esta página no depende del espacio de nombres"
+  healed: "El espacio de nombres en el que estabas se eliminó; se cambió a {ns}"
   deployment_wide_hint: "Esta página es común a todo el despliegue y no cambia al cambiar de espacio de nombres"
 graph:
   zoom_in: Acercar
@@ -313,7 +316,9 @@ graph:
   silk_meta_run: '{n} tareas · reproducción {t}'
   silk_meta_ok: 'todo correcto'
   silk_meta_failed: '{n} fallidas'
-  silk_meta_done: '{n} tareas completadas'
+  silk_meta_pending: '{n} sin terminar'
+  silk_meta_done: 'reproducción terminada · {done}/{n} tareas finalizadas'
+  silk_meta_done_none: reproducción terminada
   silk_clock: 'reproducción {t}'
 
 message:
@@ -366,7 +371,7 @@ message:
     truncated: "Truncado"
     complete: "Sin truncar"
     logs_empty: "No hay líneas para este intento (o no hay intento anterior)."
-    emissions: "Hechos emit aceptados"
+    emissions: "Hechos emit (incluye rechazos)"
     missing: "Falta el id de tarea en la URL."
     not_found: "Tarea inexistente, eliminada o de otro espacio."
     artifact_download: "Descargar artefacto administrado"
@@ -1080,7 +1085,7 @@ events:
   v4:
     dedup: "El ID de entrega deduplica durante la retención de 30 días; aceptar no garantiza éxito posterior."
     refresh: "Actualizar"
-    namespace: "Espacio de nombres"
+    scope_line: "Ámbito: {ns} · cámbialo en la barra lateral"
     source: "Objeto / fuente"
     limit: "Tamaño de página"
     filters: "Filtros"
@@ -1332,9 +1337,12 @@ caps:
     env: 'Variables de entorno (env)'
     files: 'Archivos'
     idempotent: 'Repetible'
+    idle_timeout: 'Límite sin progreso (segundos)'
+    idle_timeout_default: 'Configuración del nodo (desactivado por defecto)'
     installed_from: 'Origen de instalación'
     max_attempts: 'Intentos máximos'
     next: 'Destinos (next)'
+    on_failure: 'Respaldo en fallo'
     params: 'Contrato de parámetros (JSON Schema)'
     result_ttl: 'Retención del resultado (s)'
     timeout: 'Tiempo de ejecución (s)'
@@ -1405,6 +1413,7 @@ prune:
   no_node: la capacidad destino no tiene nodo en línea
   foreign_user: cruza espacio de nombres/usuario
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
+  target_not_declared: 'el destino no está declarado en el next de esta capacidad'
   max_hops: presupuesto de saltos agotado (cadena demasiado profunda)
   budget: este trace superó su presupuesto de tareas
   no_impl: el destino es un marcador (noop) — el hub no lo ejecutará
@@ -1526,7 +1535,7 @@ nodes:
     token_warning: "El texto plano se devuelve solo ahora. Identidad duradera, no bootstrap de un uso ni expiresAt. La rotación invalida tokens y sesiones anteriores. No lo incluya en URL, registros ni vars."
     rotate: "Rotar token de identidad"
     more: 'Más acciones'
-    rotate_confirm: "¿Rotar identidad de {name}? El token y la autorización de sesiones antiguas se invalidan inmediatamente. Actualice la configuración local."
+    rotate_confirm: "¿Rotar la identidad de {name}? El nodo se desconecta de inmediato y seguirá desconectado hasta que lo reinstales con el token nuevo o actualices anode.yaml y lo reinicies."
     bootstrap_title: "Instalación con un solo comando (ejecútelo en el host del nodo)"
     bootstrap_hint: "Este comando descarga y verifica el binario del nodo, hace una precomprobación de identidad contra el hub, escribe la configuración y la unidad de servicio, y después arranca el servicio. Cuando necesita privilegios, el propio script le pide la contraseña: no anteponga sudo al comando. El token en claro solo se muestra en este panel y no se puede recuperar una vez cerrado."
     copy_bootstrap: "Copiar comando de instalación"
@@ -1637,6 +1646,8 @@ nodes:
     tasks: 'Tareas recientes del espacio de nombres actual'
     tasks_all: 'Ver los {n}'
     artifacts: "Estado real de despliegues de capacidades"
+    deployments_ns: "{ns}: despliegues reportados por este nodo"
+    tasks_ns: "{ns}: tareas ejecutadas en este nodo"
     batch_hint: "Edite cada nodo. El API por lotes es atómico por nodo y permite éxito parcial."
 
     node_subtitle: 'Este nodo: estado de conexión, capacidades en marcha y configuración'
@@ -1674,6 +1685,8 @@ sources:
     display: "Nombre visible (opcional)"
     kind: 'Tipo de fuente'
     immutable: "El nombre y tipo no se pueden cambiar; elimina y vuelve a crear."
+    kept_config: 'También hay {keys}. Se gestionan en YAML y se conservan tal cual al guardar.'
+    kept_target: 'Esta fila también tiene {keys}. Se gestionan en YAML y se conservan tal cual al guardar.'
     expr: "Expresión cron (cinco campos)"
     tz: "Zona IANA (por defecto Local)"
     token: "Nuevo token (solo escritura)"

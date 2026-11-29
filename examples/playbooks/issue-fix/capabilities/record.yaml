@@ -41,6 +41,7 @@ spec:
           approved) line="修复完成，review 通过${pr:+：$pr}（未自动合并，等人看）" ;;
           escalate) line="三轮 review 仍未通过，需要人接手${pr:+：$pr}" ;;
           stuck)    line="执行体没能完成：$findings" ;;
+          timeout)  line="因超时或无进展终止：$findings" ;;
           *)        line="流程结束：$outcome" ;;
         esac
 
@@ -48,5 +49,20 @@ spec:
           "$repo" "$issue" "$outcome" "$pr" "$line" > "$art_dir/record.json"
 
         gh issue comment "$issue" --repo "$repo" --body "$line" || echo "写回 issue 失败（不改变结论）" >&2
+
+        if [ -n "$pr" ]; then
+          num=${pr##*/}
+          case "$outcome" in
+            approved) marker='anotify:review-approved'; text='链上 review 通过' ;;
+            escalate) marker='anotify:review-rejected'; text='链上 review 三轮未通过，需人接手' ;;
+            stuck)    marker='anotify:review-rejected'; text='执行体未完成，review 未发生' ;;
+            *)        marker=''; text='' ;;
+          esac
+          if [ -n "$marker" ]; then
+            gh pr comment "$num" --repo "$repo" --body "<!-- $marker --> $text" \
+              || echo "写回 PR 失败（不改变结论）" >&2
+          fi
+        fi
+
         echo "record: $outcome — $line"
 
