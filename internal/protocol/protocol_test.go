@@ -972,3 +972,59 @@ func TestEmitErrorCodesCoverParamType(t *testing.T) {
 		t.Fatalf("param_type HTTP 状态 = %d，期望 400", got)
 	}
 }
+
+// TestAckRejectionIsExplicitOnTheWire 钉住 #791：否定回执自带 accepted=false + 原因码，省略＝接受。
+func TestAckRejectionIsExplicitOnTheWire(t *testing.T) {
+	if LeaseRejectAuthorization != "authorization_revoked" ||
+		LeaseRejectNotRunning != "task_not_running" ||
+		LeaseRejectInvalid != "invalid_request" {
+		t.Fatalf("拒绝原因码是 wire 契约，不许改名: %q/%q/%q",
+			LeaseRejectAuthorization, LeaseRejectNotRunning, LeaseRejectInvalid)
+	}
+	nack := &LeaseAckFrame{
+		Type: FrameLeaseAck, TaskID: "tsk_1", Attempt: 2, LeaseID: "lease_1",
+		Accepted: boolPtrTest(false), Reason: LeaseRejectAuthorization,
+	}
+	raw, err := Encode(nack)
+	if err != nil {
+		t.Fatalf("编码否定 lease.ack: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("解回 map: %v", err)
+	}
+	if got, ok := decoded["accepted"]; !ok || got != false {
+		t.Fatalf("否定回执必须显式带 accepted=false，实际 %v（%s）", got, raw)
+	}
+	if decoded["reason"] != LeaseRejectAuthorization {
+		t.Fatalf("否定回执必须带封闭原因码，实际 %v（%s）", decoded["reason"], raw)
+	}
+	if !nack.Rejected() {
+		t.Fatal("accepted=false 必须被 Rejected() 认成否定")
+	}
+	legacy := &LeaseAckFrame{
+		Type: FrameLeaseAck, TaskID: "tsk_1", Attempt: 2, LeaseID: "lease_1",
+		ExpiresAt: time.Unix(0, 0).UTC(),
+	}
+	if legacy.Rejected() {
+		t.Fatal("省略 accepted 不得被当成否定")
+	}
+	if rawLegacy, encErr := Encode(legacy); encErr != nil || bytes.Contains(rawLegacy, []byte(`"accepted"`)) {
+		t.Fatalf("旧形状的 lease.ack 不得多出 accepted 键（%s, %v）", rawLegacy, encErr)
+	}
+	if (&LeaseAckFrame{Accepted: boolPtrTest(true)}).Rejected() {
+		t.Fatal("accepted=true 不是否定")
+	}
+	result := &ResultAckFrame{
+		Type: FrameResultAck, TaskID: "tsk_1", Attempt: 2,
+		Accepted: false, Reason: LeaseRejectNotRunning,
+	}
+	rawResult, err := Encode(result)
+	if err != nil || !bytes.Contains(rawResult, []byte(`"reason":"`+LeaseRejectNotRunning+`"`)) {
+		t.Fatalf("否定 result.ack 必须带 reason（%s, %v）", rawResult, err)
+	}
+	if rawOK, err := Encode(&ResultAckFrame{Type: FrameResultAck, TaskID: "tsk_1", Attempt: 2, Accepted: true}); err != nil ||
+		bytes.Contains(rawOK, []byte(`"reason"`)) {
+		t.Fatalf("接受的 result.ack 不得多出 reason 键（%s, %v）", rawOK, err)
+	}
+}

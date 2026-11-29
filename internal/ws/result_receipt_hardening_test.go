@@ -2,20 +2,19 @@ package ws
 
 // result_receipt_hardening_test.go 是 issue #337 R3（ws 侧）的**判别性**回归：
 // 畸形 / 伪造身份的 task.result 不得跨过「解码」与「身份核对」两道闸，因此既不会
-// 产生 result.ack，也不会留下任何结果事实。
+// 产生 accepted=true 的回执，也不会留下任何结果事实。
 //
 // 为什么需要这一组：v4 的 result 回执是「节点据此判定中枢是否接受」的唯一权威信号，
 // 且结果列（phase/reported/result_json/result_accepted_at）一旦写入就不可回滚。
 // 已有测试只覆盖「合法身份的成功/重复 ACK」；「伪造身份必须被拒且 0 写」此前只有
 // store 层单测，ws 这一层的**帧到 handler 之间的闸**（解码失败 → 断连、node 名不符
-// → 协议违例、lease/attempt 不符 → store 拒绝不 ACK）没有判别性覆盖。
+// → 协议违例、lease/attempt 不符 → store 拒绝 + 显式否定回执）没有判别性覆盖。
 //
 // 判别手法（不是「等一会儿看没变」）：
 //   - 会断连的路径（畸形帧、错 node 名）用 e.readRaw 等断开 + 校验真实 close code；
-//   - 不断连的路径（错 leaseId / 错 attempt / 未知 taskId）用 e.handled 的
-//     config.get → welcome 有序屏障：serveSession 单 goroutine 串行处理帧，welcome
-//     到了就说明前面的 result handler 已返回；若它回过 ack，ack 会先于 welcome 到达
-//     （e.handled 直接 Fatal），所以「拿到 welcome」本身就是「没收到 ack」的证据。
+//   - 不断连的路径（错 leaseId / 错 attempt / 未知 taskId）先读那条**显式否定**
+//     （accepted=false + reason），再用 e.handled 的 config.get → welcome 有序屏障：
+//     welcome 到了就说明前面的 result handler 已返回，且中间只有那一帧。
 //   - 「0 写」用事实快照对比：屏障之后的那次快照就是最终事实，字段级比对不变即可
 //     证明写入没发生（而不是靠时间赌 handler 还没跑）。
 
@@ -146,6 +145,16 @@ func taskCount(t *testing.T, e *env) int {
 	return n
 }
 
+// nackOf 读一条 result.ack 并要求它是显式否定（accepted=false + 封闭原因码）。
+func nackOf(t *testing.T, e *env, conn *websocket.Conn) *protocol.ResultAckFrame {
+	t.Helper()
+	ack, ok := e.read(t, conn).(*protocol.ResultAckFrame)
+	if !ok || ack.Accepted || ack.Reason == "" {
+		t.Fatalf("被拒的 result 必须回显式否定（accepted=false + reason），得到 %+v", ack)
+	}
+	return ack
+}
+
 // TestMalformedResultFrameClosesBeforeIdentityCheck 钉住 R3 的第一条事实：
 // 畸形 result 帧在**解码阶段**就被拒（session.go 的 serveSession：Decode 失败 →
 // sess.close(StatusUnsupportedData) + return），handler 根本不被调用，所以：
@@ -201,15 +210,15 @@ func TestMalformedResultFrameClosesBeforeIdentityCheck(t *testing.T) {
 	}
 }
 
-// TestForgedResultIdentityIsRejectedWithoutAckOrWrites 钉住 R3 的第二条事实：
-// 帧能解码、但身份/绑定对不上时，三道闸分别生效，且**都不回 ack、都不写事实**：
+// TestForgedResultIdentityIsRejectedWithNackAndNoWrites 钉住 R3 的第二条事实：
+// 帧能解码、但身份/绑定对不上时，三道闸分别生效，且**都不会写成 accepted=true**：
 //   - 错 node 名  → handlers.handleResult 的会话身份核对 → errProtocolViolation
-//     → 会话被关（StatusPolicyViolation）；
-//   - 错 leaseId / 错 attempt → store 的授权事务拒绝 → 不 ACK（连接保持）。
+//     → 会话被关（StatusPolicyViolation），不回帧；
+//   - 错 leaseId / 错 attempt → store 的授权事务拒绝 → 显式否定回执（连接保持）。
 //
-// 「不 ACK」不是靠超时赌：错 lease/attempt 用 e.handled 的序屏障，拿到 welcome
-// 就说明 handler 已返回且中间没有插进任何 ack 帧。
-func TestForgedResultIdentityIsRejectedWithoutAckOrWrites(t *testing.T) {
+// 「回的是否定而不是接受」不靠超时赌：否定帧必须自己带 accepted=false + reason，
+// 随后屏障拿到 welcome 就证明 handler 已返回且中间只有这一帧。
+func TestForgedResultIdentityIsRejectedWithNackAndNoWrites(t *testing.T) {
 	t.Run("wrong node name", func(t *testing.T) {
 		e, conn, task, grant := liveAttempt(t)
 		before := captureResultFacts(t, e, task.ID, 1)
@@ -233,7 +242,11 @@ func TestForgedResultIdentityIsRejectedWithoutAckOrWrites(t *testing.T) {
 		e, conn, task, grant := liveAttempt(t)
 		before := captureResultFacts(t, e, task.ID, 1)
 		e.send(t, conn, resultFrame(task.ID, grant.Attempt, e.node.Name, "lease_forged"))
-		// 序屏障：拿到 welcome ⇒ 前面的 result handler 已返回，且没有回过 ack。
+		nack := nackOf(t, e, conn)
+		if nack.TaskID != task.ID || nack.Attempt != grant.Attempt || nack.Reason != protocol.LeaseRejectAuthorization {
+			t.Fatalf("否定回执必须定位到这条 attempt 并给出授权原因: %+v", nack)
+		}
+		// 序屏障：拿到 welcome ⇒ 前面的 result handler 已返回，且只回过这一帧。
 		e.handled(t, conn)
 		if after := captureResultFacts(t, e, task.ID, 1); before != after {
 			t.Fatalf("错 leaseId 的 result 必须 0 写:\n before=%+v\n after =%+v", before, after)
@@ -244,7 +257,10 @@ func TestForgedResultIdentityIsRejectedWithoutAckOrWrites(t *testing.T) {
 		e, conn, task, grant := liveAttempt(t)
 		before := captureResultFacts(t, e, task.ID, 1)
 		e.send(t, conn, resultFrame(task.ID, grant.Attempt+1, e.node.Name, grant.LeaseID))
-		// 序屏障：同上，无 ack + handler 已返回。
+		nack := nackOf(t, e, conn)
+		if nack.Attempt != grant.Attempt+1 || nack.Reason != protocol.LeaseRejectAuthorization {
+			t.Fatalf("否定回执必须回带被拒的 attempt 并给出授权原因: %+v", nack)
+		}
 		e.handled(t, conn)
 		if after := captureResultFacts(t, e, task.ID, 1); before != after {
 			t.Fatalf("错 attempt 的 result 必须 0 写:\n before=%+v\n after =%+v", before, after)
@@ -256,10 +272,10 @@ func TestForgedResultIdentityIsRejectedWithoutAckOrWrites(t *testing.T) {
 	})
 }
 
-// TestResultFrameForUnknownTaskIsNotAcked 钉住 R3 的第三条事实：帧完全可解码、
+// TestResultFrameForUnknownTaskIsNacked 钉住 R3 的第三条事实：帧完全可解码、
 // 身份也「像」真的（本会话节点名 + 任意 lease），但 taskId 不存在时 store 事务
-// 拒绝 → 不 ACK，且不凭空造任务/attempt/事件行。
-func TestResultFrameForUnknownTaskIsNotAcked(t *testing.T) {
+// 拒绝 → 显式否定（reason=task_not_running），且不凭空造任务/attempt/事件行。
+func TestResultFrameForUnknownTaskIsNacked(t *testing.T) {
 	e := newEnv(t)
 	conn := e.dial(t)
 	ctx := context.Background()
@@ -267,7 +283,11 @@ func TestResultFrameForUnknownTaskIsNotAcked(t *testing.T) {
 	tasksBefore := taskCount(t, e)
 
 	e.send(t, conn, resultFrame(unknownTaskID, 1, e.node.Name, "lease_forged"))
-	// 序屏障：若 handler 回了 ack，ack 会先于 welcome 到达 → e.handled Fatal。
+	nack := nackOf(t, e, conn)
+	if nack.TaskID != unknownTaskID || nack.Reason != protocol.LeaseRejectNotRunning {
+		t.Fatalf("未知任务必须回 task_not_running 的否定回执: %+v", nack)
+	}
+	// 序屏障：若 handler 多回了帧，它会先于 welcome 到达 → e.handled Fatal。
 	e.handled(t, conn)
 
 	if _, err := e.db.GetTask(ctx, e.ns.ID, unknownTaskID); !errors.Is(err, store.ErrNotFound) {
