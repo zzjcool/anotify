@@ -3382,7 +3382,7 @@ components:
         lastFiredAt:
           type: string
           format: date-time
-          description: "省略 = 从未触发；`kind: poll` 的语义是最近一次**成功**轮询"
+          description: "省略 = 从未触发。其余口径：`kind: poll` = 最近一次**成功**轮询；cron / webhook / manual = 最近一次被**接受**的触发或投递（被拒的 401 / 404 / 413 / 429 / 503 不算，窗口内重复投递也不推进）"
         nextFireAt:
           type: string
           format: date-time
