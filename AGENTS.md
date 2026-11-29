@@ -60,6 +60,17 @@
 - **前端**：纯静态 HTML + Tailwind CDN + `tokens.css`（颜色只用 tokens 变量，不硬编码色值）；无构建框架
   - **class 纪律（硬红线）**：HTML 里的类只允许三种来源——① `ui.css`/`tokens.css` 组件类、② `ui.css`/页面内联 `<style>` 里定义的类、③ Tailwind 工具类。**禁止自造无定义的类**（如 `input-field` 这种不在任何 CSS 里的类，Tailwind CDN 会静默不生效，导致风格脱节）。`make fe`/`make sitegen`/`make dev` 已接入 `scripts/check-classes.mjs` 死类守卫，会拦住这种类；手写新类前先确认它落在上述三个来源内（若想要新组件类，就加进 `ui.css`）。
 - **API 契约**：JSON 字段统一 camelCase（给结构体加 `json` tag）；空列表返回 `[]` 而非 `null`
+- **注释纪律（硬红线，2026-11-29 业主明确要求）**：
+  - **禁止写「代码里的那种注释」**——解释这段代码在做什么、步骤说明、把函数名换个说法重写一遍。
+    这类注释在代码改动后必然过时，而过时的注释比没有注释更有害（它会被当成事实）。
+  - **只有两类注释允许存在**：① 导出符号的 doc 注释（`go doc` 的可见面，说明"这个 API 是什么、怎么用"）；
+    ② 记录**非显而易见的原因**（为什么必须这样、踩过什么坑、契约为什么这么定），且必须带锚点
+    （`#issue` / `docs/` 路径 / `TestXxx` 用例名），见 `docs/lint-guards.md`。
+  - 「怎么做」写在代码里，「为什么」才写成注释。判断标准：**删掉这条注释，读者会不会做出错误决定？**
+    不会 → 删。会 → 留下并带锚点。
+  - 注释密度棘轮（`scripts/check-comment-density.mjs`）对 doc 注释与实现注释分开计量：
+    doc 注释有独立预算（可因 API 增长而增长），实现注释的总量**只许降**。
+
 - **v4 开发期全量切换（用户已批准）**：以 `docs/contracts/v4/CONTRACT.md`（含 V4-D1～D6 决策索引）为本轮契约；不保留 v3 API/协议/旧数据库迁移兼容层。允许把 `schema.sql` 直接重建为 v4 baseline、移除旧迁移 hooks/专属测试；仍须保留新库结构、重开幂等、错误拒绝和字段往返测试。旧库不可用时明确报错，禁止自动删除用户数据。此例外**只属于 v4 开发期，已随 v4 发布（tag）结束**；现状是 baseline 冻结、只追加迁移块（见下一条）。
 - **store 层**：新增字段必加"往返一致性"单测（存什么读什么）。schema 变更的当前规则见
   [`internal/store/AGENTS.md §3.2`](internal/store/AGENTS.md)：**baseline 冻结，只追加迁移块**——
