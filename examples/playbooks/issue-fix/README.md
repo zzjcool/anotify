@@ -36,7 +36,8 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
 深度或同 trace 任务数超限就 `pruned/max_hops` / `pruned/budget`，不是失败）。
 
 但平台预算是最后一道闸（默认可跑很深），所以这条链自己带业务上限：`review` 看到
-`round >= 3` 就不再回 `fix`，直接 `record(escalate)` 交回人。上限定在 3 而不再是 2，
+`round >= values.roundLimit`（默认 3）就不再回 `fix`，直接 `record(escalate)` 交回人。
+上限定在 3 而不再是 2，
 是因为实测中 escalate 后的第 3 轮修还在**人手里**做（读 findings、开 worktree、改、推），
 那一段既不进 trace 也没有分支归属约定 —— 出过一次「人推的补丁被链上 fix 跳覆盖」的事故。
 把第 3 轮收回环里，人和链不再抢同一条分支。
@@ -57,7 +58,7 @@ fix        {"ok": true|false, "reason": "..."}
 三条硬规则：
 
 1. **没有裁决文件 = 任务失败**。脚本不猜、不把屏幕上的话当结论（`no parser on screen`）。
-2. **agent 的完整输出留在 `agent.log`**，作为证据，不参与判断。
+2. **agent 的完整输出同时进 `agent.log` 和任务 stdout**（`tee`），作为证据，不参与判断。
 3. **不自动合并**：`review` 通过只是"这一环过了"，合并要人看（这条链到 `record(approved)` 就停）。
 
 ## 装之前，节点上要有什么
@@ -66,6 +67,7 @@ fix        {"ok": true|false, "reason": "..."}
 | --- | --- |
 | `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p --no-extensions --mode json`：非交互 + **不加载用户装的全局扩展**（`pi-async` 续跑会换会话，`anotify` 扩展的旧 ctx 随即 stale 抛错，整跳变 `script_failed`；要留就写 `-e <path>` 白名单）+ **逐行流式输出**（否则日志攒到退出才写，`no_progress` 会把在干活的任务判成挂死） |
 | `git` + 已登录的 `gh` | 建分支、开 PR、`gh issue close/comment` |
+| `jq` | 解析 `gh --json` 与裁决文件，并把 emit 的 payload 编码成严格 JSON（手拼字符串会被引号/换行打爆） |
 | 节点变量 `REPO_DIR` 指到的检出（见下节） | agent 在里面改；脚本 `cd` 进去，不自己 clone |
 | 模型凭据（pi 自己的配置） | 否则 agent 起不来，`agent.log` 里会有真原因 |
 
@@ -163,9 +165,9 @@ issue 上同样没有结论，和 #760 是同一个症状（触发码不同）�
    review 里要抓（这也是 review 能力存在的理由之一）。
 3. **不做并发保护**：同一 issue 同时投两次会并行改同一个仓库。要防就串行触发，或者等
    `values` 里加一把锁（当前没有）。
-4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
-   就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
-   写在包结构里而不是藏在一个参数后面。
+4. **`roundLimit` 是活的配置**：`review` 里判 `round -lt $ROUND_LIMIT`，`record` 的 escalate 文案也用同一个值；
+   改它等于改环的长度。默认 3（与上一节的口径一致——第 3 轮留在环里）。放宽后环展开的代价是显式的，
+   建议同时把 `docs/reports` 里的时长数据重新测一遍。
 5. **失败码不进兜底参数**：`onFailure.params` 与父任务 params 合并（同名键声明侧胜出）后按
    record 的 schema 裁剪，那个静态 `findings` 还会覆盖父任务的同名字段；真实失败码只落在
    trace 的观测行，兜底任务读不到（`internal/route/failure.go` 的 `fallbackData` 不收 reason）。

@@ -314,7 +314,7 @@ type recordRun struct {
 
 // runRecord 按 params 实跑渲染出的 record 脚本。必须真跑：`failure)` 在脚本里出现两次
 // （issue 结论与 PR 标记），grep 式的「脚本里出现过 failure)」删掉任一条臂都还成立。
-func runRecord(t *testing.T, record *artifact.Artifact, params map[string]string) recordRun {
+func runRecord(t *testing.T, record *artifact.Artifact, params map[string]string, extraEnv ...string) recordRun {
 	t.Helper()
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -341,6 +341,7 @@ func runRecord(t *testing.T, record *artifact.Artifact, params map[string]string
 		"GH_LOG=" + calls,
 		"ANOTIFY_ARTIFACT_DIR=" + artifacts,
 	}
+	cmd.Env = append(cmd.Env, extraEnv...)
 	for _, key := range sortedKeys(params) {
 		cmd.Env = append(cmd.Env, "ANOTIFY_PARAM_"+key+"="+params[key])
 	}
@@ -451,7 +452,7 @@ func TestRecordScriptPublishesEachOutcome(t *testing.T) {
 	}{
 		{"closed", "按自动判定关闭", "", "triage 判定不成立"},
 		{"approved", "修复完成，review 通过", "anotify:review-approved", "review 通过，等人合"},
-		{"escalate", "三轮 review 仍未通过", "anotify:review-rejected", "业务上限用尽"},
+		{"escalate", "第 3 轮 review 仍未通过", "anotify:review-rejected", "业务上限用尽"},
 		{"stuck", "执行体没能完成", "anotify:review-rejected", "agent 没写裁决文件"},
 		{"failure", "这一跳没能完成", "anotify:review-rejected", "lifecycle 失败兜底（#760）"},
 		{"timeout", "因超时或无进展终止", "", "线上 v3/v10/v11 装的包还在用 outcome=timeout，这条臂必须留着"},
@@ -473,5 +474,72 @@ func TestRecordScriptPublishesEachOutcome(t *testing.T) {
 		if !strings.Contains(got.pullComment, tc.marker) {
 			t.Fatalf("outcome=%q（%s）的 PR 评论是 %q，应当含 %q", tc.outcome, tc.why, got.pullComment, tc.marker)
 		}
+	}
+}
+
+// #804：roundLimit 之前是彻底的死配置 —— playbook.yaml 声明了它，review 里却硬编码
+// `round -lt 3`，改 values 一轮都不变。这里把「schema 默认 → run.env → 脚本判据 → escalate
+// 文案」四段钉在一起：断任何一段，roundLimit 就又是空转。
+func TestIssueFixRoundLimitReachesBothScripts(t *testing.T) {
+	const dir = "../../examples/playbooks/issue-fix"
+	files := map[string]string{}
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, walkErr error) error {
+		if walkErr != nil || fi.IsDir() {
+			return walkErr
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("读 %s: %v", dir, err)
+	}
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	res, err := Render(pkg, map[string]any{"project": "demo", "repo": "zzjcool/anotify"})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if got, _ := res.Values["roundLimit"].(string); got != "3" {
+		t.Fatalf("values.roundLimit 的有效默认值 = %q，期望 \"3\"（README 的口径是第 3 轮留在环里）", got)
+	}
+	var record *artifact.Artifact
+	for _, c := range res.Capabilities {
+		if strings.HasSuffix(c.Metadata.Name, "-record") {
+			record = c
+		}
+		if !strings.HasSuffix(c.Metadata.Name, "-review") && !strings.HasSuffix(c.Metadata.Name, "-record") {
+			continue
+		}
+		if got := c.Spec.Run.Env["ROUND_LIMIT"].Value; got != "3" {
+			t.Fatalf("%s 的 run.env.ROUND_LIMIT = %q，没接上 values.roundLimit（#804 死配置）", c.Metadata.Name, got)
+		}
+		if body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]; !strings.Contains(body, "${ROUND_LIMIT:-3}") {
+			t.Fatalf("%s 的脚本没读 ${ROUND_LIMIT}（roundLimit 又变成死配置了）", c.Metadata.Name)
+		}
+	}
+	if record == nil {
+		t.Fatal("渲染后找不到 record 能力")
+	}
+	got := runRecord(t, record, map[string]string{
+		"REPO": "zzjcool/anotify", "ISSUE": "804", "OUTCOME": "escalate",
+		"PR": "https://github.com/zzjcool/anotify/pull/806", "FINDINGS": "",
+	}, "ROUND_LIMIT=5")
+	if !strings.Contains(got.issueComment, "第 5 轮 review 仍未通过") {
+		t.Fatalf("ROUND_LIMIT=5 时 issue 评论是 %q：record 没读配置值，文案与实际上限不一致", got.issueComment)
+	}
+	if !strings.Contains(got.pullComment, "第 5 轮未通过") {
+		t.Fatalf("ROUND_LIMIT=5 时 PR 评论是 %q：record 没读配置值", got.pullComment)
 	}
 }
