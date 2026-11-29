@@ -170,6 +170,36 @@ func TestRotatedCredentialGrantsNothing(t *testing.T) {
 	}
 }
 
+func TestDispatchSkipsRevokedSession(t *testing.T) { // 钉住「下行投递」的兜底（#619）：库里的 token_hash 已换、但没有任何入口通知 Hub；只改库不兜底，旧凭证就能一直收 task.dispatch
+	e := newEnv(t)
+	capability := e.capability(t, "analyze", "", false, nil)
+	conn := e.dial(t)
+	e.deployApplied(t, capability)
+	task := e.pendingTask(t, capability)
+
+	if err := e.db.SetNodeTokenHash(context.Background(), e.node.ID, store.HashNodeToken("rotated")); err != nil { // 只改库、不通知 Hub：模拟「新增了作废入口但忘了 Revoke」的路径
+		t.Fatalf("轮换节点令牌: %v", err)
+	}
+
+	n, err := e.hub.DispatchOnce(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("DispatchOnce: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("DispatchOnce = %d, want 0（旧凭证不得收到派发）", n)
+	}
+	if _, _, err := e.readRaw(t, conn, 2*time.Second); err == nil { // 不只是「跳过」：会话必须被关掉，否则它还能收 deploy / upgrade / logs 下行帧
+		t.Fatal("凭证已作废的会话仍在：读回了一帧而不是断开")
+	}
+	if e.hub.Online(e.node.ID) {
+		t.Fatal("hub 仍认为该节点在线（会继续尝试往这条会话投帧）")
+	}
+	if stored := e.task(t, task.ID); stored.AssignmentID != "" || stored.NodeID != nil { // 兜底拦下的节点不得被记成候选：否则绑定的节点已作废，这条任务要等到期才能换绑定
+		t.Fatalf("跳过作废会话时不得落候选: assignment=%q node=%v",
+			stored.AssignmentID, stored.NodeID)
+	}
+}
+
 func TestNamespaceRevocationGrantsNothing(t *testing.T) {
 	e := newEnv(t)
 	capability := e.capability(t, "analyze", "", false, nil)
@@ -617,6 +647,7 @@ func TestDeployNotifiesOnlineAndReplaysOnReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("回读第二台节点: %v", err)
 	}
+	authorizeTestNode(t, e.db, stored2.ID, "default")
 	outcomes2, err := e.hub.Deploy(context.Background(), e.ns.ID, "analyze", 1, []string{stored2.ID})
 	if err != nil {
 		t.Fatalf("离线部署: %v", err)

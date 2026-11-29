@@ -167,7 +167,7 @@ func ValidateVars(vars map[string]string) error {
 
 // ValidateConfigNamespaces 校验一份 ns 列表（节点申报 / 授权）：元素是 ns 名或 "*"。
 //
-// 允许空列表（显式“谁都不授权”）；缺省值由调用方补 ["*"]（config.md §4.1）。
+// 允许空列表（谁都不授权，也是缺省）；要全部授权必须显式写 "*"（config.md §4.1）。
 func ValidateConfigNamespaces(list []string) error {
 	for _, raw := range list {
 		name := strings.TrimSpace(raw)
@@ -691,7 +691,7 @@ func namespaceExistsOn(ctx context.Context, ex queryExec, namespaceID string) er
 
 // GetNodeConfig 读一台节点的中枢侧默认值与上报快照；没有配置行时返回空默认。
 //
-// 空默认：namespaces = ["*"]（不额外限制，以节点申报为准）、vars/limits 空、
+// 空默认：namespaces = []（默认拒绝，管理员必须显式授权）、vars/limits 空、
 // revision 0、resource_version 1（首次 PUT 的合法前置条件）。
 // 节点不存在 → ErrNotFound（不是「返回空默认」：那会让一次写错 id 的读看起来成功）。
 func (d *DB) GetNodeConfig(ctx context.Context, nodeID string) (*NodeConfig, error) {
@@ -721,11 +721,11 @@ func (d *DB) GetNodeConfig(ctx context.Context, nodeID string) (*NodeConfig, err
 	return cfg, nil
 }
 
-// emptyNodeConfig 是「没有配置行」的默认形状（authorization 缺省 ["*"]）。
+// emptyNodeConfig 是「没有配置行」的默认形状（authorization 缺省 [] = 谁都不授权）。
 func emptyNodeConfig(nodeID string) *NodeConfig {
 	return &NodeConfig{
 		NodeID:          nodeID,
-		Namespaces:      []string{NamespaceWildcard},
+		Namespaces:      []string{},
 		Vars:            map[string]string{},
 		Limits:          map[string]any{},
 		ResourceVersion: 1,
@@ -820,11 +820,7 @@ func (d *DB) PutNodeConfig(ctx context.Context, cfg *NodeConfig) error {
 // Root spec and config writes share this fact and increment its CAS counter once.
 func putNodeConfigOn(ctx context.Context, ex queryExec, cfg *NodeConfig, configChanged bool) error {
 	namespaces := normalizeNamespaceList(cfg.Namespaces)
-	// 只有「没给」（nil）才补缺省 ["*"]：显式空列表 = 谁都不授权。
-	// 反过来（空 → 全授权）是权限扩张，绝不能替调用方做。
-	if cfg.Namespaces == nil {
-		namespaces = []string{NamespaceWildcard}
-	}
+	// nil 与「显式空」同为**谁都不授权**：缺省不扩张权限，全授权只能显式写 "*"。
 	if err := ValidateConfigNamespaces(namespaces); err != nil {
 		return err
 	}
@@ -935,8 +931,8 @@ func (d *DB) RecordApplied(ctx context.Context, nodeID string, revision int64, h
 	now := Now()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO node_configs
-		   (node_id, applied_revision, applied_hash, applied_at, updated_at)
-		 VALUES (?,?,?,?,?)
+		   (node_id, namespaces, applied_revision, applied_hash, applied_at, updated_at)
+		 VALUES (?,'[]',?,?,?,?)
 		 ON CONFLICT(node_id) DO UPDATE SET
 		   applied_revision = excluded.applied_revision,
 		   applied_hash = excluded.applied_hash,
@@ -1039,8 +1035,8 @@ func (d *DB) RecordHello(ctx context.Context, nodeID string, facts NodeFacts,
 		return ErrNotFound
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO node_configs (node_id, local_vars, local_limits, updated_at)
-		 VALUES (?,?,?,?)
+		`INSERT INTO node_configs (node_id, namespaces, local_vars, local_limits, updated_at)
+		 VALUES (?,'[]',?,?,?)
 		 ON CONFLICT(node_id) DO UPDATE SET
 		   local_vars = excluded.local_vars,
 		   local_limits = excluded.local_limits,
@@ -1394,7 +1390,7 @@ func mergeLimits(base, override map[string]any) map[string]any {
 
 // AuthorizedNamespaces 返回一台节点的**生效**命名空间列表（申报 ∩ 授权）。
 //
-// 两边各有一份列表：node_configs.namespaces 是中枢授权（缺省 ["*"]），
+// 两边各有一份列表：node_configs.namespaces 是中枢授权（缺省 [] = 不授权），
 // nodes.declared_namespaces 是本机申报（hello 上报）。任一侧 "*" = 全部；
 // 这是权限，只能收紧，**不做** local 优先（anode.md D7）。
 // 返回 ns 名（slug）或 ["*"]（两边都是 "*"）。
@@ -1421,7 +1417,7 @@ func (d *DB) AuthorizedNamespaces(ctx context.Context, nodeID string) ([]string,
 	if err != nil {
 		return nil, fmt.Errorf("authorized namespaces: %w", err)
 	}
-	authorized := []string{NamespaceWildcard}
+	authorized := []string{}
 	var rawAuthorized string
 	qerr := tx.QueryRowContext(ctx,
 		`SELECT namespaces FROM node_configs WHERE node_id = ?`, nodeID).Scan(&rawAuthorized)

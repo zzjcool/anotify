@@ -6,7 +6,7 @@ package server
 //   - POST /v1/nodes 不回 token（明文只能从 /tokens 拿，W4 顺序固定）；
 //   - POST /v1/nodes/{name}/tokens 回 NodeToken，且明文只出现一次（后续读端点不含它）；
 //   - 对不存在的节点签 token → 404（不隐式创建）；
-//   - config GET 默认 wrapper（namespaces=["*"]、令牌非空）；PUT 缺 CAS 400 / 旧值 409+details.current；
+//   - config GET 默认 wrapper（namespaces=[]（默认拒绝）、令牌非空）；PUT 缺 CAS 400 / 旧值 409+details.current；
 //   - PATCH / DELETE 缺 CAS → 400；
 //   - POST /v1/nodes/config/batch 逐台结果可部分成功（真节点 ok + 不存在节点 ok:false）；
 //   - ?namespace= 时 status 额外给 namespaceVars/effectiveVars 并标 context.namespace；
@@ -117,6 +117,40 @@ func (e *nodeTestEnv) createNode(name string, spec map[string]any) map[string]an
 		e.t.Fatalf("create node %q = %d, want 201 (body=%s)", name, rr.Code, rr.Body.String())
 	}
 	return decodeNodeDoc(e.t, rr)
+}
+
+func grantNodeNamespaces(t *testing.T, db *store.DB, nodeID string, namespaces ...string) {
+	t.Helper()
+	ctx := context.Background()
+	cfg, err := db.GetNodeConfig(ctx, nodeID)
+	if err != nil {
+		t.Fatalf("get node config: %v", err)
+	}
+	cfg.Namespaces = namespaces
+	if err := db.PutNodeConfig(ctx, cfg); err != nil {
+		t.Fatalf("put node config: %v", err)
+	}
+	vars := map[string]string{}
+	for k, v := range cfg.Vars {
+		vars[k] = v
+	}
+	for k, v := range cfg.LocalVars {
+		vars[k] = v
+	}
+	limits := map[string]any{}
+	for k, v := range cfg.Limits {
+		limits[k] = v
+	}
+	for k, v := range cfg.LocalLimits {
+		limits[k] = v
+	}
+	hash, err := store.MachineConfigHash(vars, limits)
+	if err != nil {
+		t.Fatalf("machine config hash: %v", err)
+	}
+	if err := db.RecordApplied(ctx, nodeID, cfg.Revision, hash); err != nil {
+		t.Fatalf("record applied: %v", err)
+	}
 }
 
 // nodeRV 取某台节点当前的 CAS 令牌（读端点给的那一份）。
@@ -251,10 +285,10 @@ func TestNodeResourceCreateReturnsEnvelopeWithoutToken(t *testing.T) {
 	if ns, ok := meta["namespace"]; ok {
 		t.Fatalf("Node 是 cluster 对象，metadata 不该有 namespace: %v", ns)
 	}
-	// 创建默认授权 ["*"]（W4：与本机申报取交集，权限只能收紧）。
+	// 创建后的默认授权是 []（#613：默认拒绝，管理员必须显式授权）。
 	nsList := nodeSlice(t, doc, "spec", "namespaces")
-	if len(nsList) != 1 || nsList[0] != "*" {
-		t.Fatalf("spec.namespaces = %v, want [\"*\"]", nsList)
+	if len(nsList) != 0 {
+		t.Fatalf("spec.namespaces = %v, want []", nsList)
 	}
 	// status 恒存在（无事实给 {}，不是 null）。
 	if _, ok := doc["status"].(map[string]any); !ok {
@@ -349,8 +383,8 @@ func TestNodeResourceConfigDefaults(t *testing.T) {
 	}
 	doc := decodeNodeDoc(t, rr)
 	nsList := nodeSlice(t, doc, "namespaces")
-	if len(nsList) != 1 || nsList[0] != "*" {
-		t.Fatalf("默认 namespaces = %v, want [\"*\"]", nsList)
+	if len(nsList) != 0 {
+		t.Fatalf("默认 namespaces = %v, want []（默认拒绝）", nsList)
 	}
 	if vars := nodeObject(t, doc, "vars"); len(vars) != 0 {
 		t.Fatalf("默认 vars 应为空对象: %v", vars)
@@ -369,6 +403,42 @@ func TestNodeResourceConfigDefaults(t *testing.T) {
 		if _, ok := doc[key]; ok {
 			t.Fatalf("config wrapper 不该有 %q 键: %s", key, rr.Body.String())
 		}
+	}
+}
+func TestNodeConfigGet_ReturnsRealNamespacesNotNull(t *testing.T) {
+	env := newNodeTestEnv(t)
+	env.createNode("node-a", nil)
+
+	rr := env.do(http.MethodGet, "/v1/nodes/node-a/config", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET config = %d, want 200 (body=%s)", rr.Code, rr.Body.String())
+	}
+	if raw := rr.Body.String(); strings.Contains(raw, "\"namespaces\":null") {
+		t.Fatalf("config 的 namespaces 回了 null（[] 与 nil 的语义必须可区分）: %s", raw)
+	}
+	if list := nodeSlice(t, decodeNodeDoc(t, rr), "namespaces"); len(list) != 0 {
+		t.Fatalf("默认 namespaces = %v, want []", list)
+	}
+
+	rr = env.do(http.MethodGet, "/v1/nodes/node-a", nil)
+	if raw := rr.Body.String(); strings.Contains(raw, "\"namespaces\":null") {
+		t.Fatalf("Node.spec.namespaces 回了 null: %s", raw)
+	}
+	if list := nodeSlice(t, decodeNodeDoc(t, rr), "spec", "namespaces"); len(list) != 0 {
+		t.Fatalf("默认 spec.namespaces = %v, want []", list)
+	}
+}
+func TestExplicitWildcardAuthorization_StillWorks(t *testing.T) {
+	env := newNodeTestEnv(t)
+	doc := env.createNode("node-wild", map[string]any{"namespaces": []string{"*"}})
+	nsList := nodeSlice(t, doc, "spec", "namespaces")
+	if len(nsList) != 1 || nsList[0] != "*" {
+		t.Fatalf("spec.namespaces = %v, want [\"*\"]", nsList)
+	}
+	cfg := decodeNodeDoc(t, env.do(http.MethodGet, "/v1/nodes/node-wild/config", nil))
+	authz := nodeSlice(t, cfg, "namespaces")
+	if len(authz) != 1 || authz[0] != "*" {
+		t.Fatalf("config.namespaces = %v, want [\"*\"]", authz)
 	}
 }
 
@@ -508,7 +578,7 @@ func TestNodeResourceDeleteRequiresCAS(t *testing.T) {
 // TestNodeResourceConfigBatchPartialSuccess 钉住「逐台原子、可部分成功」。
 func TestNodeResourceConfigBatchPartialSuccess(t *testing.T) {
 	env := newNodeTestEnv(t)
-	env.createNode("node-a", nil)
+	env.createNode("node-a", map[string]any{"namespaces": []string{"*"}})
 	rv := env.configRV("node-a")
 
 	body := map[string]any{"updates": []any{

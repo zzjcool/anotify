@@ -40,7 +40,7 @@ export async function nodeRetained(d,mode){
     // 刚注册、没有任何会话的节点：online=false、draining=false。
     assert.equal(post.result.status.online, false, 'v4 NodeStatus 必须携带 online（否则页面只能显示 Unknown）');
     assert.equal(post.result.status.draining, false, 'v4 NodeStatus 必须携带 draining');
-    assert.deepEqual(post.result.spec.namespaces, ['*']);
+    assert.deepEqual(post.result.spec.namespaces, [], '新建节点默认拒绝：空授权而不是缺字段');
     const issued = (await calls()).find(c => c.url.endsWith('/browser-new-node/tokens'));
     assert.deepEqual(issued.body, {}); assert.equal(issued.result.kind, 'NodeToken'); assert.deepEqual(Object.keys(issued.result).sort(), ['apiVersion','kind','node','token']);
     // yaml 的 server 行由页面从**当前 origin** 推导（http→ws / https→wss）：真实权威跑在
