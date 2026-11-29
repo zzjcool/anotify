@@ -91,6 +91,9 @@ type Record struct {
 	LeaseID string `json:"leaseId,omitempty"`
 	PGID    int    `json:"pgid,omitempty"`
 	Reaped  bool   `json:"reaped,omitempty"`
+	// AckOwed/AckSent = 欠一条 reaped 回执 / 它是否已送达（cancel 路径才欠）；只许经 Store.MarkAckOwed/MarkAckSent 写：Attempt.writeMeta 整体覆盖会把它冲掉。
+	AckOwed bool `json:"ackOwed,omitempty"`
+	AckSent bool `json:"ackSent,omitempty"`
 
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt time.Time  `json:"finishedAt,omitempty"`
@@ -331,6 +334,10 @@ func (a *Attempt) MarkReaped(reaped bool) error {
 	return a.writeMeta()
 }
 
+func needsAckDelivery(rec Record) bool {
+	return rec.AckOwed && rec.Reaped && !rec.AckSent && rec.Slot != nil
+}
+
 // RunningRecords returns records whose task phase is running.
 func (s *Store) RunningRecords() ([]Record, error) {
 	return s.scanRecords(func(rec Record) bool { return rec.Phase == "running" })
@@ -340,6 +347,11 @@ func (s *Store) RunningRecords() ([]Record, error) {
 // of task phase. A terminal task can still own a live process group.
 func (s *Store) UnreapedRecords() ([]Record, error) {
 	return s.scanRecords(func(rec Record) bool { return !rec.Reaped })
+}
+
+// PendingAckRecords 返回欠一条 reaped 回执、还没送达、且带 slot 的记录（重启后按盘上事实补发；老 meta 无 AckOwed = 不欠）。
+func (s *Store) PendingAckRecords() ([]Record, error) {
+	return s.scanRecords(needsAckDelivery)
 }
 
 func (s *Store) scanRecords(include func(Record) bool) ([]Record, error) {
@@ -378,6 +390,32 @@ func (s *Store) scanRecords(include func(Record) bool) ([]Record, error) {
 
 // MarkReaped 是恢复扫描用的便捷入口（按 taskId/attempt 更新 meta 的回收事实）。
 func (s *Store) MarkReaped(taskID string, attempt int, reaped bool) error {
+	return s.mutateMeta(taskID, attempt, func(rec *Record) {
+		rec.Reaped = reaped
+		if reaped && rec.Phase == "running" {
+			rec.Phase = "failed"
+			rec.FinishedAt = time.Now().UTC()
+		}
+	})
+}
+
+func (s *Store) MarkAckOwed(taskID string, attempt int, owed bool) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.AckOwed = owed })
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) MarkAckSent(taskID string, attempt int, sent bool) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.AckSent = sent })
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) mutateMeta(taskID string, attempt int, mutate func(*Record)) error {
 	dir := filepath.Join(s.Root, hexName(taskID), strconv.Itoa(attempt))
 	metaPath := filepath.Join(dir, MetaFileName)
 	raw, err := os.ReadFile(metaPath)
@@ -388,11 +426,7 @@ func (s *Store) MarkReaped(taskID string, attempt int, reaped bool) error {
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return err
 	}
-	rec.Reaped = reaped
-	if reaped && rec.Phase == "running" {
-		rec.Phase = "failed"
-		rec.FinishedAt = time.Now().UTC()
-	}
+	mutate(&rec)
 	data, err := json.Marshal(&rec)
 	if err != nil {
 		return err
@@ -695,6 +729,9 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 				continue
 			}
 			if active[rec.TaskID] {
+				continue
+			}
+			if needsAckDelivery(rec) {
 				continue
 			}
 			if rec.TTL <= 0 {
