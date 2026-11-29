@@ -125,3 +125,66 @@ func TestDrainReapsRecoveredGroupOnShutdown(t *testing.T) {
 	h.waitFrame(t, func(f any) bool { return isReapedAck(f, taskID, 1, leaseID, 0) }, 5*time.Second)
 	h.waitUntil(t, "回收后释放槽位", func() bool { return !h.r.ActiveTasks()[taskID] }, 10*time.Second)
 }
+
+func addDrainRunningAttempt(t *testing.T, h *harness, taskID string, slot int, finished bool) *Attempt {
+	t.Helper()
+	leaseID := "lease-" + taskID
+	att := newAttempt(h.r, &reservation{
+		taskID: taskID, assignmentID: "assign-" + taskID, namespace: "default", slot: slot,
+		art: &artifact.Artifact{Metadata: artifact.Metadata{Name: "echo"}},
+	}, &protocol.LeaseGrantFrame{Attempt: 1, LeaseID: leaseID, AttemptToken: "token-" + taskID})
+	t.Cleanup(att.cancelUpload)
+	att.done = make(chan struct{})
+	h.r.mu.Lock()
+	entry := h.r.ensureSlotLocked(slot)
+	entry.taskID, entry.attempt, entry.leaseID, entry.running = taskID, 1, leaseID, true
+	h.r.running[taskID] = att
+	h.r.mu.Unlock()
+	if finished {
+		close(att.done)
+	}
+	return att
+}
+
+// ctx 已到期时 done 与 ctx.Done 同时 ready，select 会随机选；已收尾的 attempt 不能
+// 被列成未回收，也不能漏发它的 processGroupReaped ack（#795 review）。
+func TestDrainExpiredCtxKeepsFinishedAttemptsReaped(t *testing.T) {
+	const rounds = 40
+	for round := 0; round < rounds; round++ {
+		h := newHarness(t)
+		var mu sync.Mutex
+		var logs []string
+		h.r.opts.Logf = func(format string, args ...any) {
+			mu.Lock()
+			logs = append(logs, fmt.Sprintf(format, args...))
+			mu.Unlock()
+		}
+
+		for i := 0; i < 3; i++ {
+			addDrainRunningAttempt(t, h, fmt.Sprintf("done-%d", i), i, true)
+		}
+		stuck := addDrainRunningAttempt(t, h, "stuck", 3, false)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		h.r.Drain(ctx)
+		close(stuck.done) // 让 harness 的收尾 Drain 不再等它，否则每轮白等 2s
+
+		mu.Lock()
+		joined := strings.Join(logs, "\n")
+		mu.Unlock()
+		for i := 0; i < 3; i++ {
+			taskID := fmt.Sprintf("done-%d", i)
+			leaseID := "lease-" + taskID
+			if strings.Contains(joined, taskID+"#1") {
+				t.Fatalf("轮 %d：已收尾的 %s 被谎报成未回收：\n%s", round, taskID, joined)
+			}
+			if h.sender.find(func(f any) bool { return isReapedAck(f, taskID, 1, leaseID, i) }) == nil {
+				t.Fatalf("轮 %d：已收尾的 %s 必须发出 processGroupReaped ack（否则中枢槽位不释放）", round, taskID)
+			}
+		}
+		if !strings.Contains(joined, "stuck#1") {
+			t.Fatalf("轮 %d：真正卡住的 attempt 必须被列出：\n%s", round, joined)
+		}
+	}
+}

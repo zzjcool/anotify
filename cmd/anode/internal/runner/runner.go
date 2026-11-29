@@ -927,18 +927,17 @@ func (r *Runner) Drain(ctx context.Context) {
 	}
 	unreaped := make([]string, 0, len(running)+len(recovered))
 	for _, att := range running {
-		select {
-		case <-att.done:
-			// Upgrade/exit drain is also a historical physical reap event. Send it
-			// synchronously before allowing binary replacement and restart.
-			r.sendCancelAck(&protocol.CancelAckFrame{
-				Type: protocol.FrameCancelAck, TaskID: att.taskID, Attempt: att.attempt,
-				LeaseID: att.leaseID, Slot: intPtr(att.slot),
-				ProcessGroupReaped: att.groupReapedNow(),
-			})
-		case <-ctx.Done():
+		if !drainAttemptFinished(att, ctx) {
 			unreaped = append(unreaped, fmt.Sprintf("%s#%d pgid=%d", att.taskID, att.attempt, att.pgidValue()))
+			continue
 		}
+		// Upgrade/exit drain is also a historical physical reap event. Send it
+		// synchronously before allowing binary replacement and restart.
+		r.sendCancelAck(&protocol.CancelAckFrame{
+			Type: protocol.FrameCancelAck, TaskID: att.taskID, Attempt: att.attempt,
+			LeaseID: att.leaseID, Slot: intPtr(att.slot),
+			ProcessGroupReaped: att.groupReapedNow(),
+		})
 	}
 	if len(recovered) > 0 {
 		stop, release := drainStopFromCtx(ctx)
@@ -965,6 +964,26 @@ func (r *Runner) Drain(ctx context.Context) {
 	}
 	if len(unreaped) > 0 {
 		r.logf("runner: drain 未完成：%d 个执行/残留进程组未确认退出（%s）", len(unreaped), strings.Join(unreaped, ", "))
+	}
+}
+
+// drainAttemptFinished 在 ctx 与 done 同时 ready 时收尾优先，否则会随机漏发 processGroupReaped ack（#795 review）。
+func drainAttemptFinished(att *Attempt, ctx context.Context) bool {
+	select {
+	case <-att.done:
+		return true
+	default:
+	}
+	select {
+	case <-att.done:
+		return true
+	case <-ctx.Done():
+	}
+	select {
+	case <-att.done:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -996,7 +1015,6 @@ func (r *Runner) Close(ctx context.Context) {
 	r.mu.Unlock()
 }
 
-// budgetLocked 返回当前有效总槽数（缩预算后仍保留存量占用记录）。
 func (r *Runner) budgetLocked() (int, protocol.Limits) {
 	total, limits, _ := r.budgetTotalLocked()
 	return total, limits

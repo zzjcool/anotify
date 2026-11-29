@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -150,5 +151,52 @@ func TestUpgradeVerifiesBinaryBeforeDrain(t *testing.T) {
 				t.Fatal("校验失败不能重启")
 			}
 		})
+	}
+}
+
+func TestUpgradeAckFailureResumesServingAfterReplace(t *testing.T) {
+	srv := upgradeServer(t, upgradableBinary)
+	target := filepath.Join(t.TempDir(), "anode")
+	if err := os.WriteFile(target, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agent, drainer, _, restarted := upgradeAgent(t, target, srv)
+
+	agent.HandleUpgrade(context.Background(), &protocol.UpgradeFrame{
+		Type: protocol.FrameUpgrade, TargetVersion: "1.5.0", SHA256: shaOf(upgradableBinary),
+	}, func(any) error { return errors.New("hub offline") })
+
+	if data, err := os.ReadFile(target); err != nil || string(data) != string(upgradableBinary) {
+		t.Fatalf("替换已成功时目标必须已是新二进制：%q err=%v", data, err)
+	}
+	if *restarted {
+		t.Fatal("ack 未送达不能触发重启")
+	}
+	if len(drainer.canceled) == 0 {
+		t.Fatal("替换成功后 ack 发送失败也必须恢复接单，否则又变成永久 draining（#795 review）")
+	}
+}
+
+func TestUpgradeWithoutRestartHookResumesServing(t *testing.T) {
+	srv := upgradeServer(t, upgradableBinary)
+	target := filepath.Join(t.TempDir(), "anode")
+	if err := os.WriteFile(target, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agent, drainer, acked, _ := upgradeAgent(t, target, srv)
+	agent.Restart = nil
+
+	upgradeSend(t, agent, acked, &protocol.UpgradeFrame{
+		Type: protocol.FrameUpgrade, TargetVersion: "1.5.0", SHA256: shaOf(upgradableBinary),
+	})
+
+	if len(*acked) != 1 || !(*acked)[0].OK {
+		t.Fatalf("替换成功应回 OK ack：%+v", *acked)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != string(upgradableBinary) {
+		t.Fatalf("目标必须已被替换：%q err=%v", data, err)
+	}
+	if len(drainer.canceled) == 0 {
+		t.Fatal("缺少重启钩子时也必须恢复接单，否则永久 draining（#795 review）")
 	}
 }

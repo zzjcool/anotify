@@ -264,12 +264,21 @@ func (a *Agent) HandleUpgrade(ctx context.Context, f *protocol.UpgradeFrame, sen
 	}
 	if err := send(ack); err != nil {
 		a.logf("ops: 发送 upgrade_ack 失败：%v", err)
+		if ack.OK {
+			a.cancelDrain("upgrade_ack 发送失败")
+		}
 		return
 	}
-	if ack.OK && a.Restart != nil {
-		a.logf("ops: 已替换二进制到 %s，触发重启", a.target())
-		a.Restart()
+	if !ack.OK {
+		return
 	}
+	if a.Restart == nil {
+		a.logf("ops: 已替换二进制到 %s，但没有重启钩子，恢复接单（重启后才生效）", a.target())
+		a.cancelDrain("重启钩子缺失")
+		return
+	}
+	a.logf("ops: 已替换二进制到 %s，触发重启", a.target())
+	a.Restart()
 }
 
 func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.UpgradeAckFrame {
