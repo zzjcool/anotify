@@ -106,7 +106,7 @@ func (r *Router) failureFallback(ctx context.Context, task *store.Task) (*artifa
 	if task.CapabilityID == "" {
 		return nil, nil
 	}
-	capability, err := r.db.GetCapabilityByID(ctx, task.NamespaceID, task.CapabilityID)
+	capability, err := r.db.GetCapabilityByIDIncludingDeleted(ctx, task.NamespaceID, task.CapabilityID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}

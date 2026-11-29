@@ -5,6 +5,7 @@ package server
 // 手工行进 kept[] 不删、三个错误面（404/409/400）；删除语义（同名归属、CAS、边投影）由 store 覆盖。
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/internal/auth"
+	"github.com/zzjcool/anotify/internal/store"
 )
 
 // pbTestUninstallDoc 是卸载响应（动作文档，不套四键信封）。
@@ -228,5 +230,57 @@ func TestPlaybookUninstallErrorSurfaces(t *testing.T) {
 	}
 	if list := env.installs(t, slug); list.Total != 1 {
 		t.Fatalf("报错不该卸载回执, got %+v", list)
+	}
+}
+
+// TestPlaybookUninstallInFlightTaskGuard 守住 #803 的传输面：在飞任务钉着的能力行不被软删
+// （409 in_flight_tasks 且不写库），只有显式的 ?force=true 才放行。
+func TestPlaybookUninstallInFlightTaskGuard(t *testing.T) {
+	env := newPlaybookTestEnv(t)
+	env.withCapabilities(t)
+	slug := "pr-uninstall-flight"
+	env.create(t, slug, pbTestReleaseBundle(slug))
+	if code, raw := env.install(t, slug, "a", pbTestValues("demo")); code != http.StatusOK {
+		t.Fatalf("install a 应 200, got %d: %s", code, raw)
+	}
+
+	ctx := context.Background()
+	pinned, err := env.db.GetCapability(ctx, env.nsID, "a-demo-review", 1)
+	if err != nil {
+		t.Fatalf("读能力: %v", err)
+	}
+	task := &store.Task{
+		NamespaceID: env.nsID, TraceID: store.NewEventID(),
+		CapabilityID: pinned.ID, Capability: pinned.Name, Version: pinned.Version, Digest: pinned.Digest,
+		Params: json.RawMessage(`{}`),
+	}
+	if err := env.db.CreateTasks(ctx, []*store.Task{task}); err != nil {
+		t.Fatalf("建在飞任务: %v", err)
+	}
+
+	rec := env.uninstall(t, slug, "a", "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("在飞任务应 409, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var doc pbTestStatusDoc
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("decode status: %v (%s)", err, rec.Body.String())
+	}
+	if doc.Kind != "Status" || doc.Reason != "in_flight_tasks" {
+		t.Fatalf("应 Status{in_flight_tasks}, got %+v", doc)
+	}
+	if got := env.capabilityStatus(t, "a-demo-review"); got != http.StatusOK {
+		t.Fatalf("被挡住时能力应仍可见, got %d", got)
+	}
+	if list := env.installs(t, slug); list.Total != 1 {
+		t.Fatalf("被挡住时回执不该打卸载时刻, got %+v", list)
+	}
+
+	forced := decodeUninstall(t, env.uninstall(t, slug, "a", "force=true"))
+	if forced.AlreadyUninstalled || len(forced.Removed.Capabilities) != 1 {
+		t.Fatalf("force 卸载应真的撤掉该 release 的行: %+v", forced)
+	}
+	if got := env.capabilityStatus(t, "a-demo-review"); got != http.StatusNotFound {
+		t.Fatalf("force 卸载后能力应 404, got %d", got)
 	}
 }

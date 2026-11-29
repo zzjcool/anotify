@@ -432,8 +432,10 @@ func (a *playbookAPI) uninstallRelease(w http.ResponseWriter, r *http.Request) {
 		writePlaybookAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, "playbook slug and release are required"))
 		return
 	}
-	res, err := a.d.DB.UninstallPlaybookRelease(r.Context(), ns, slug, release,
-		strings.TrimSpace(r.URL.Query().Get("installId")))
+	force := r.URL.Query().Get("force")
+	res, err := a.d.DB.UninstallPlaybookReleaseWithOptions(r.Context(), ns, slug, release,
+		strings.TrimSpace(r.URL.Query().Get("installId")),
+		store.PlaybookUninstallOptions{Force: force == "true" || force == "1"})
 	if err != nil {
 		writePlaybookAPIError(w, err)
 		return
