@@ -207,7 +207,7 @@ func (h *Hub) detach(sess *Session) {
 	}
 	h.mu.Unlock()
 	sess.closedFlag()
-	if current != sess {
+	if current != nil && current != sess { // 「有新会话在顶上」是唯一该跳过的情形；current==nil（自己退出/被 Revoke 先摘掉 #619）仍要照常落 offline+slots dead，否则节点一直停在 online
 		// 被新连接顶掉的旧读循环：不唤醒日志 waiter（它们属于当前会话），
 		// 也不把刚上线的新会话标 offline。
 		return
@@ -216,7 +216,7 @@ func (h *Hub) detach(sess *Session) {
 	h.wakeLogsForNode(sess.nodeID, ErrNodeOffline)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := h.db.MarkNodeOffline(ctx, sess.nodeID, h.Now()); err != nil {
+	if err := h.db.MarkNodeOffline(ctx, sess.nodeID, h.Now()); err != nil && !errors.Is(err, store.ErrNotFound) { // ErrNotFound = 节点行已被删除（#619 的 DELETE 路径），没有状态可标，不是故障
 		h.log.Warn("mark node offline failed", "node_id", sess.nodeID, "err", err)
 	}
 	if err := h.db.MarkInstancesDead(ctx, sess.nodeID); err != nil {
@@ -234,6 +234,26 @@ func (h *Hub) session(nodeID string) *Session {
 
 // Online 报告节点当前是否有已认证连接。
 func (h *Hub) Online(nodeID string) bool { return h.session(nodeID) != nil }
+
+func (h *Hub) Revoke(nodeID, reason string) bool { // #619：下行投递（dispatch / deploy / upgrade / logs）只认这张内存会话表——不关连接，旧凭证仍能收到 task.dispatch 的 params 与 namespaceVars
+	if nodeID == "" {
+		return false
+	}
+	h.mu.Lock()
+	sess := h.sessions[nodeID]
+	delete(h.sessions, nodeID) // 摘即 Online()==false（页面立刻离线），不等读循环回来；落库（offline + slots dead）仍归 detach，同一事实不两处写
+	h.mu.Unlock()
+	if sess == nil { // 幂等：没有会话就什么也不做
+		return false
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "credential revoked"
+	}
+	h.log.Info("node session revoked",
+		"node_id", nodeID, "node", sess.nodeName, "reason", reason)
+	sess.revoke(websocket.StatusPolicyViolation, reason) // 1008 = 主体/凭证已作废（不是正常收工，也不是服务端故障）
+	return true
+}
 
 // handshake 完成首帧 hello 的认证与状态落库，然后回 welcome。
 func (h *Hub) handshake(ctx context.Context, sess *Session) error {
@@ -428,12 +448,18 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 		}
 		nsVars := h.namespaceVarsFor(ctx, task)
 		proposed := task.Attempt + 1
-		for _, node := range h.dispatchCandidates(task, nodes, budgets, now) {
+		for _, node := range h.dispatchCandidates(task, nodes, budgets, now) { // node 来自 EligibleNodesForTask（nodeColumns 含 token_hash，每轮新读），下面的凭证比对不需要额外查询
 			if free[node.ID] <= 0 {
 				continue
 			}
 			sess := h.session(node.ID)
 			if sess == nil {
+				continue
+			}
+			if node.TokenHash != "" && node.TokenHash != sess.tokenHash { // 兜底（#619）：hello 时固定的哈希 ≠ 库里现值 ⇒ 凭证已作废——关会话并跳过；漏调 Revoke 的新入口也在这里被拦住
+				h.log.Warn("dispatch skipped: session credential revoked",
+					"task_id", task.ID, "node_id", node.ID)
+				h.Revoke(node.ID, "credential rotated")
 				continue
 			}
 			proposal, perr := h.db.ProposeTaskAssignment(ctx, store.AssignmentProposalInputs{

@@ -154,13 +154,14 @@
       <div class="card-title" id="node-ns-title">{{t "nodes.v4.authorized_title"}}</div>
       <p class="c2-note">{{t "nodes.v4.authorized_note"}}</p>
       <div id="node-authorized" class="nd-sum-chips"></div>
+      <div id="node-wildcard-warning" class="nd-drift" role="status" data-wildcard="authorized" hidden></div>
       <div class="card-title">{{t "nodes.v4.effective_title"}}</div>
       <p class="c2-note">{{t "nodes.v4.effective_hint"}}</p>
       <div id="node-effective-namespaces" class="nd-sum-chips"></div>
       <p class="c2-note">{{t "nodes.v4.ns_hint"}}</p>
       <div class="c2-actions"><a id="node-open-namespace" class="btn btn-ghost" href="namespaces.html">{{t "nodes.v4.open_namespace"}}</a></div>
     </section>
-    <div class="c2-grid"><section class="card card-pad"><div class="card-title">{{t "nodes.v4.artifacts"}}</div><div id="node-deployments"></div></section><section class="card card-pad"><div class="card-title">{{t "nodes.v4.tasks"}}</div><div id="node-tasks"></div></section></div>
+    <div class="c2-grid"><section class="card card-pad"><div class="card-title" id="node-deployments-title">{{t "nodes.v4.artifacts"}}</div><div id="node-deployments"></div></section><section class="card card-pad"><div class="card-title" id="node-tasks-title">{{t "nodes.v4.tasks"}}</div><div id="node-tasks"></div></section></div>
     <section class="card card-pad"><div class="card-title">{{t "nodes.v4.slots"}}</div><div id="node-slots"></div></section>
     <!-- 离线才给「重新安装」入口：占位命令没人填得出来，令牌也拿不回来。 -->
     <section class="card card-pad" id="node-reinstall-card" hidden>
@@ -545,6 +546,9 @@
     const authorized = n.spec?.namespaces || [], effective = n.effectiveNamespaces || [];
     chipList('node-authorized', authorized, t('none'));
     chipList('node-effective-namespaces', effective, t('none'));
+    const warn = $('node-wildcard-warning'), wildcard = authorized.includes('*');
+    warn.hidden = !wildcard;
+    if (wildcard) warn.replaceChildren(make('span', 'nd-drift-ico', '!'), make('span', null, x('wildcard_warn')));
     const link = $('node-open-namespace');
     const single = authorized.length === 1 && authorized[0] !== '*' ? authorized[0] : '';
     link.href = single ? 'namespace.html?name=' + encodeURIComponent(single) : 'namespaces.html';
@@ -625,6 +629,9 @@
   async function loadRelated() {
     const namespace = A.readScope().namespace || '';
     if (!namespace) return;
+    const depTitle = $('node-deployments-title'), taskTitle = $('node-tasks-title'); // #573：两块都按 ns 过滤（deployments/tasks?nodeId=）⇒ 标题直接写出范围
+    if (depTitle) depTitle.textContent = t('deployments_ns').replace('{ns}', namespace);
+    if (taskTitle) taskTitle.textContent = t('tasks_ns').replace('{ns}', namespace);
     const base = '/v1/namespaces/' + encodeURIComponent(namespace);
     const results = await Promise.allSettled([
       A.api(base + '/deployments?nodeId=' + encodeURIComponent(nodeId)),

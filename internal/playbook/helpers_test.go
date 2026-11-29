@@ -196,14 +196,12 @@ func (b *bundle) pkg(t *testing.T) *Package {
 	return pkg
 }
 
-// pkgErr 解析包体并返回错误（用于拒绝码断言）。
 func (b *bundle) pkgErr(t *testing.T) error {
 	t.Helper()
 	_, err := Parse(b.files())
 	return err
 }
 
-// sortedKeys 返回 map 的键（升序）。
 func sortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
