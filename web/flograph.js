@@ -1609,6 +1609,78 @@
 		);
 	}
 
+	/* #579：结论三态 —— 失败（红）> 未完成（黄）> 全部成功（绿）。只数失败会把「能力没部署、
+	 * 任务永远 pending」画成绿色「全部成功」。数的是**拍**（一张任务卡一拍），不是图节点：
+	 * 有底图时一个能力只有一个节点、状态取 worst()，同一能力的多张卡被折成 1 —— {done}/{n}
+	 * 于是会说「全结束」而屏上还有 pending 卡（实测 4/5 vs 4/7）；拍也是「回放 Xs」的尺子。
+	 * 预览没有执行事实，只落「预览完成」；一拍都没有时不落分母（见 silkDoneText）。
+	 */
+	function silkTally(beats) {
+		const t = { failed: 0, ended: 0, pending: 0 };
+		for (const b of beats || []) {
+			const k = b && b.kind;
+			if (k === "failed") t.failed += 1;
+			else if (k === "end") t.ended += 1;
+			else if (k === "pipe" || k === "running") t.pending += 1;
+		}
+		t.closed = t.failed + t.ended;
+		t.tasks = t.closed + t.pending;
+		t.state = t.failed ? "failed" : t.pending ? "pending" : "ok";
+		return t;
+	}
+
+	function silkVerdict(tally, t) {
+		if (!tally.tasks) return { text: "", cls: "" };
+		if (tally.state === "failed") {
+			return {
+				text: silkFill(t("graph.silk_meta_failed", "{n} 个失败"), { n: tally.failed }),
+				cls: "is-fail",
+			};
+		}
+		if (tally.state === "pending") {
+			return {
+				text: silkFill(t("graph.silk_meta_pending", "{n} 个未完成"), { n: tally.pending }),
+				cls: "is-warn",
+			};
+		}
+		return { text: t("graph.silk_meta_ok", "全部成功"), cls: "" };
+	}
+
+	/** HUD 底部：回放结束 ≠ 任务完成 —— 分子终态任务、分母任务总数；没拍就不写分母（「0/0」把「没有任务」读成「全结束」）。 */
+	function silkDoneText(tally, t) {
+		if (!tally.tasks) return t("graph.silk_meta_done_none", "回放结束");
+		const head = silkFill(t("graph.silk_meta_done", "回放结束 · {done}/{n} 个任务已结束"), {
+			done: tally.closed,
+			n: tally.tasks,
+		});
+		return tally.failed
+			? head + " · " + silkFill(t("graph.silk_meta_failed", "{n} 个失败"), { n: tally.failed })
+			: head;
+	}
+
+	function silkRunMeta(tally, t, totalSec) {
+		return silkFill(t("graph.silk_meta_run", "{n} 个任务 · 回放 {t}"), {
+			n: tally.tasks,
+			t: silkFmtClock(totalSec),
+		});
+	}
+
+	/** 落定结论的全部接线值：条上文案、灯类、HUD 底部、重播要清的类。 */
+	function silkOutcome(preview, tally, t, barMetaPrefix) {
+		const reset = ["is-fail", "is-warn"];
+		if (preview) {
+			const done = t("graph.silk_preview_done", "预览完成");
+			return { meta: barMetaPrefix + " · " + done, cls: "", done: done, reset: reset };
+		}
+		const verdict = silkVerdict(tally, t);
+		return {
+			meta: verdict.text ? barMetaPrefix + " · " + verdict.text : barMetaPrefix,
+			cls: verdict.cls,
+			done: silkDoneText(tally, t),
+			reset: reset,
+		};
+	}
+
 	/** 从副标题（"succeeded · 4.8s · ×2"）里取时长段；没有就留空。 */
 	function silkDurOf(sub) {
 		const parts = String(sub == null ? "" : sub).split(" \u00b7 ");
@@ -1886,7 +1958,7 @@
 		const beatCaps = new Set(Array.from(firstExec.keys()));
 		const execKey = (id) => (firstExec.has(id) ? firstExec.get(id) : 1e9);
 		const stepNoOf = (id) => (firstExec.has(id) ? firstExec.get(id) + 1 : 0);
-		const failedCount = nodes.filter((n) => n.kind === "failed").length;
+		const tally = silkTally(beats);
 		const totalSec = beats.length * 0.5;
 		const reduceNow = () =>
 			!!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -1942,16 +2014,10 @@
 		const barId = document.createElement("span");
 		barId.className = "flograph-bar-id";
 		barId.textContent = trigger ? String(trigger.label || "") : "";
-		// 结论文案（全部成功 / N 失败）是**回放跑完才得出的结论**，不能在第一帧
-		// 就摆出来：丝带还在一条条描出时条上已经写着「全部成功」，用户会以为
-		// 动画已经播完 —— 于是把描到一半的图当成「图缺线、少了东西」。
-		// 播放期间只说规模与时长（3 个任务 · 回放 1.5s），结束时才定性（settleBar）。
-		//
-		// 预览（源详情页）**没有执行事实**：不能说「全部成功」，也不适合叫「任务」
-		// （那是执行事实的节拍）。改成「N 个能力 · M 条下游」，结束时说「预览完成」。
-		//
-		// 两串都走 i18n key（capability-spec-v3 §13.1）：以前是硬编码中文，
-		// 于是 en/ja/es 的图上永远读出一句中文。
+		// 结论要等回放跑完才落定（settleBar）：第一帧就写「全部成功」会让人把描到
+		// 一半的图当成缺线。播放期间只说规模与时长；预览没有执行事实，不说是非，
+		// 只说「N 个能力 · M 条下游」/「预览完成」。两边都走 i18n key：硬编码中文
+		// 会让 en/ja/es 页面永远读出一句中文。
 		const barMeta = document.createElement("span");
 		barMeta.className = "flograph-bar-meta";
 		const barMetaPrefix = preview
@@ -1959,27 +2025,17 @@
 					n: nodes.length,
 					m: edgeItems.length,
 				})
-			: silkFill(tt("graph.silk_meta_run", "{n} 个任务 · 回放 {t}"), {
-					n: beats.length,
-					t: silkFmtClock(totalSec),
-				});
-		const barMetaFinal = preview
-			? barMetaPrefix + " · " + tt("graph.silk_preview_done", "预览完成")
-			: barMetaPrefix +
-				" · " +
-				(failedCount
-					? silkFill(tt("graph.silk_meta_failed", "{n} 个失败"), { n: failedCount })
-					: tt("graph.silk_meta_ok", "全部成功"));
+			: silkRunMeta(tally, tt, totalSec);
+		const outcome = silkOutcome(preview, tally, tt, barMetaPrefix);
+		const barMetaFinal = outcome.meta;
 		barMeta.textContent = barMetaPrefix;
 		let barSettled = false;
 		const settleBar = () => {
 			if (barSettled) return;
 			barSettled = true;
 			barMeta.textContent = barMetaFinal;
-			// 状态灯同理：绿点 = 全部成功的结论，播放期间先保持中性（默认色），
-			// 灯与文案一起落定，否则又是"结论先于事实"。
-			// 预览没有成败：灯保持中性，什么都不加。
-			if (!preview && failedCount) barDot.classList.add("is-fail");
+			// 灯与文案一起落定，播放期间保持中性；绿点只属于「全部成功」。
+			if (outcome.cls) barDot.classList.add(outcome.cls);
 		};
 		const barSpacer = document.createElement("span");
 		barSpacer.className = "flograph-bar-spacer";
@@ -2971,14 +3027,7 @@
 				" / " +
 				silkFmtClock(totalSec);
 		}
-		const doneLabel = () =>
-			preview
-				? tt("graph.silk_preview_done", "\u9884\u89c8\u5b8c\u6210")
-				: silkFill(tt("graph.silk_meta_done", "{n} 个任务完成"), { n: beats.length }) +
-					(failedCount
-						? " · " +
-							silkFill(tt("graph.silk_meta_failed", "{n} 个失败"), { n: failedCount })
-						: "");
+		const doneLabel = () => outcome.done;
 		setProgress(0);
 		hudActive.textContent = tt("graph.silk_ready", "\u51c6\u5907\u56de\u653e");
 
@@ -3502,7 +3551,7 @@
 				// 重播：上一次的结论作废，回到"只说规模"的进行时文案
 				barSettled = false;
 				barMeta.textContent = barMetaPrefix;
-				barDot.classList.remove("is-fail");
+				barDot.classList.remove(...outcome.reset);
 			}
 		}
 

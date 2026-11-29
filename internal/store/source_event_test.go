@@ -553,7 +553,7 @@ func TestSourceEventStrictLayoutAndReopen(t *testing.T) {
 }
 
 // TestAcceptSourceEventPruneReasonClosedSet 钉住源接收入口的剪枝闭集
-// （source_event.go:260-264 的**既有防线**，本条补覆盖 + 变异靶点）：
+// （source_event.go:261-265 的**既有防线**，本条补覆盖 + 变异靶点）：
 //
 //   - downstream_missing 是失败 Task 的观察码，不是剪枝，不能落成 prune 事件；
 //   - 任意失败码（script_failed）同样在写之前拒；
@@ -593,4 +593,56 @@ func TestAcceptSourceEventPruneReasonClosedSet(t *testing.T) {
 	if len(receipt.Pruned) != 1 || receipt.Pruned[0].Reason != protocol.ReasonParamMissing {
 		t.Fatalf("合法剪枝回执 = %+v", receipt.Pruned)
 	}
+}
+
+// TestAcceptSourceEventWritesLastFiredAt 是 #606 的白盒验收：写 / 窗口内重投不写 / poll 不写（此前只有 cron 与 poll 写）。
+func TestAcceptSourceEventWritesLastFiredAt(t *testing.T) {
+	ctx := context.Background()
+	e := newIngressEnv(t)
+	start := e.mustLastFiredAt(t)
+	if start != nil {
+		t.Fatalf("新建源的 last_fired_at 应为 NULL，得到 %d", *start)
+	}
+
+	if _, first, err := e.db.AcceptSourceEvent(ctx, e.inputs("deliver-first", "trace-first", "entry", 2000)); err != nil || !first {
+		t.Fatalf("接收失败: first=%v err=%v", first, err)
+	}
+	if got := e.mustLastFiredAt(t); got == nil || *got != 2000 {
+		t.Fatalf("被接受的投递必须把 last_fired_at 写成投递时刻 2000，得到 %v", got)
+	}
+
+	if _, first, err := e.db.AcceptSourceEvent(ctx, e.inputs("deliver-first", "trace-first-dup", "entry", 3000)); err != nil || first {
+		t.Fatalf("重复投递应 first=false: first=%v err=%v", first, err)
+	}
+	if got := e.mustLastFiredAt(t); got == nil || *got != 2000 { // 窗口内重投：时间只跟着新事件走
+		t.Fatalf("重复投递不得推进 last_fired_at（want 2000），得到 %v", got)
+	}
+
+	pollSrc := &Source{NamespaceID: e.nsID, Name: "poll-entry", Kind: SourceKindPoll, Enabled: true, // poll 例外：口径是成功轮（MarkSourcePolled），这里不碰
+		Config: json.RawMessage(`{"url":"https://example.test/feed","schedule":{"expr":"*/5 * * * *"}}`)}
+	if err := e.db.CreateSource(ctx, pollSrc); err != nil {
+		t.Fatalf("create poll source: %v", err)
+	}
+	in := e.inputs("deliver-poll", "trace-poll", "entry", 4000)
+	in.SourceID = pollSrc.ID
+	in.ExpectedSourceResourceVersion = pollSrc.ResourceVersion
+	if _, first, err := e.db.AcceptSourceEvent(ctx, in); err != nil || !first {
+		t.Fatalf("poll 源接收失败: first=%v err=%v", first, err)
+	}
+	got, err := e.db.GetSourceByName(ctx, e.nsID, pollSrc.Name)
+	if err != nil {
+		t.Fatalf("读回 poll 源: %v", err)
+	}
+	if got.LastFiredAt != nil {
+		t.Fatalf("poll 源的 last_fired_at 只能由成功轮写，接收事务不该碰它，得到 %d", *got.LastFiredAt)
+	}
+}
+
+func (e *ingressEnv) mustLastFiredAt(t *testing.T) *int64 {
+	t.Helper()
+	got, err := e.db.GetSourceByName(context.Background(), e.nsID, e.source.Name)
+	if err != nil {
+		t.Fatalf("读回源 %s: %v", e.source.Name, err)
+	}
+	return got.LastFiredAt
 }
