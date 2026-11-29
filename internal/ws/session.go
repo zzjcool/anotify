@@ -97,6 +97,17 @@ func (s *Session) close(code websocket.StatusCode, reason string) {
 	_ = s.conn.Close(code, reason)
 }
 
+func (s *Session) revoke(code websocket.StatusCode, reason string) { // 立刻断开，但**不等** close 回执：Close 先写帧再等对端（上限 5s）；作废入口在 HTTP handler 同步调会卡 5s（实测 5.08s）
+	s.stateMu.Lock()
+	if s.isClosed {
+		s.stateMu.Unlock()
+		return
+	}
+	s.isClosed = true
+	s.stateMu.Unlock()
+	go func() { _ = s.conn.Close(code, reason) }() // 回执晚到不要紧：原因已随 close 帧写出，对方读到；会话已从注册表摘除，不再收任何下行帧
+}
+
 // closedFlag 把会话标记成关闭（不重复 Close：读循环退出时连接已经不可用）。
 func (s *Session) closedFlag() {
 	s.stateMu.Lock()

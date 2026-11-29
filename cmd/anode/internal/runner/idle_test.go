@@ -48,6 +48,41 @@ func (h *harness) waitExportFile(t *testing.T, taskID, rel string) {
 	}, 5*time.Second)
 }
 
+// 无输出但一直在烧 CPU 的 agent 不是在挂死：日志 0 字节不得判 no_progress（#772）。
+func TestIdleTimeoutKeepsSilentWorkingTask(t *testing.T) {
+	h := newHarness(t)
+	a, digest := h.artifact(func(a *artifact.Artifact) {
+		a.Spec.Run.Files["run.sh"] = "#!/bin/sh\nwhile :; do :; done\n"
+		a.Spec.Lifecycle.IdleTimeoutSec = intPtr(2)
+		a.Spec.Lifecycle.TimeoutSec = 60
+	})
+	h.dispatch("t1", 1, a, digest)
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+	h.grant("t1", 1, "lease-1", "token-1")
+	stopLease := keepLeaseAlive(h, "t1", "lease-1")
+	defer stopLease()
+	h.waitTimerArmed(t, "无进展", 2*time.Second, 3*time.Second)
+
+	h.r.mu.Lock()
+	att := h.r.running["t1"]
+	h.r.mu.Unlock()
+	if att == nil {
+		t.Fatalf("grant 后 attempt 必须在 running；状态：%s", h.describeStateSafe())
+	}
+	for i := 0; i < 4; i++ {
+		base := att.cpuActivity()
+		h.waitUntil(t, "进程组 CPU 增长", func() bool { return att.cpuActivity() != base }, 5*time.Second)
+		h.clk.Advance(3 * time.Second) // 跨过一个 idle 窗口
+	}
+	if r := findResult(h.sender.snapshot(), "t1", 1); r != nil {
+		t.Fatalf("进程组还在消耗 CPU 时不该判无进展：%+v", r)
+	}
+	if !h.r.ActiveTasks()["t1"] {
+		t.Fatalf("进程组还在消耗 CPU 时任务必须还在跑；状态：%s", h.describeStateSafe())
+	}
+	h.cancel("t1", 1, "lease-1")
+}
+
 func TestIdleTimeoutEndsSilentTaskEarly(t *testing.T) {
 	h := newHarness(t)
 	a, digest := h.artifact(func(a *artifact.Artifact) {
