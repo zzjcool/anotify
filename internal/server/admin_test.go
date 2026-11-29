@@ -201,7 +201,7 @@ func TestAdmin_ChangeRole(t *testing.T) {
 	// 这里验证 applyRoleChange 对 last-admin 的拦截：构造一个 admin 改另一个 admin 的场景。
 }
 
-// TestAdmin_LastAdminDemotion 验证「降权最后一个 admin」被拦截（防误删唯一超管）。
+// TestAdmin_LastAdminDemotion 验证「不能改自己」与正常降权路径（并发回归见 admin_lastadmin_race_test.go）。
 func TestAdmin_LastAdminDemotion(t *testing.T) {
 	env := newAdminTestEnv(t)
 	// 此时只有 admin 一个超管（member 是 member）。
@@ -220,14 +220,8 @@ func TestAdmin_LastAdminDemotion(t *testing.T) {
 	if rec.Code != 200 {
 		t.Errorf("降权 member（剩 1 admin）应 200, got %d", rec.Code)
 	}
-	// 再次提权 member，然后尝试降权 admin（actor=admin，target=admin，非自己）
-	// 但 actor 是 admin 自己，target 也是 admin——这里 admin 和 member 都试：
-	// 用 admin（actor）降 member（此时 member 是 member 不是 admin）不触发 last-admin。
-	// 真正触发 last-admin：需一个 admin 降另一个 admin，且降后剩 0。构造：member 提权→admin，
-	// admin(actor) 降 member(target, admin)，降前 adminCount=2，降后=1，不触发。
-	// 要触发「降权最后一个」需降前 adminCount=1。但降前=1 意味着只有一个 admin，
-	// 该 admin 只能降自己（被改自己规则拦截）。所以 last-admin 规则实质由「不能改自己」+「唯一 admin 只能降自己」共同保证，
-	// last-admin 拦截是针对「未来可能引入的批量/其它路径」的防御。这里用 store 层 AdminCount 单测已覆盖计数正确性。
+	// 顺序执行时这个判定不可能命中：发起者是启用 admin 且不能改自己，所以目标也是
+	// admin 时库里至少还有发起者。它只在**并发**（两个 admin 互改）下才需要成立。
 }
 
 // TestAdmin_DisableEnable 验证禁用/启用用户。
