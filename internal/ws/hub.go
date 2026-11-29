@@ -426,9 +426,13 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	dispatched := 0
-	configRevisions := map[string]string{}
 	memo := &store.DispatchBudgetMemo{} // 一次 sweep 内共享：机器/能力侧读不变，在飞候选按任务重算
+	return h.dispatchTasks(ctx, tasks, memo, now, map[string]string{}), nil
+}
+
+func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *store.DispatchBudgetMemo,
+	now int64, configRevisions map[string]string) int {
+	dispatched := 0
 	for _, task := range tasks {
 		if task.CancelRequestedAt != nil {
 			continue
@@ -520,7 +524,7 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 			break
 		}
 	}
-	return dispatched, nil
+	return dispatched
 }
 
 // dispatchCandidates 排本轮试点顺序（#681）：未到期的当前候选节点最前，然后「有余量 > 没余量」

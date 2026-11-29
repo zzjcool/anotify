@@ -1,9 +1,26 @@
-<!-- snapshot-doc: 2026-12-15 #798 交付时的定格（判据、边界与四条变异输出的原样截取；数字只属于本文这一次交付） -->
+<!-- snapshot-doc: 2026-12-15 #798 交付时的定格（含第 1 轮 review 后的修订；判据、边界与八条变异输出的原样截取；数字只属于本文这一次交付） -->
 
 # #798 · 槽位账本的两处反向缺陷（pending 自死锁 + 终态零宽限提前释槽）
 
 分支 `pi-subagent/issue-798-r1`（base `origin/main` @ `389bba09`）。改动面只有 store 的槽位/预算/收敛逻辑 +
-ws 的一条 memo 失效调用；wire、OpenAPI、`schema.sql` 一字未动。
+ws 的一条 memo 失效调用与一条结果回收接线；wire、OpenAPI、`schema.sql` 一字未动。
+
+## 0. 第 1 轮 review 的处理
+
+review 的三条 finding 都改在代码里（不是只改说法）。
+
+| finding | 处理 |
+| --- | --- |
+| 问题 1（主要）：自死锁只被打破「节点 accept 的是同一个 slot」这一种形状；多槽节点上幽灵在别的格时 #798 原样复现（探针：2 槽 + `maxPerNode=1`，幽灵 slot 0、accept slot 1 → `slot_unavailable` 死循环） | 两条都做了：①**说法收窄**到「同一格」（§2.1 末尾写清哪些形状仍不收敛、为什么不能凭 accept 回收别的格），review 的探针形状钉成边界用例 `TestSupersededAttemptOnAnotherSlotNeedsItsOwnEvidence`；②另给一条**有证据的**收敛路径（§2.6）：节点为已换代的 attempt 报回 `task.result` 时，那条执行的子进程已经退出，按它自己的 lease 精确回收——不再依赖「accept 落在哪一格」，多槽/幽灵在别格的真实序列（旧进程跑完 → 结果被当成 stale 丢掉 → 下一次 accept 落到更低的空格）由此收敛 |
+| 问题 2（需补）：`DispatchBudgetMemo.InvalidateNode` 的生产接线无覆盖（删掉 `hub.go` 那行，`go test ./internal/ws/ ./internal/server/` 全绿） | 巡检体抽成 `Hub.dispatchTasks`（`DispatchOnce` = 取列表 + 一次调用，loop 体一字未改），用例用**同一个 memo** 分两次走同一条路径，中间做一次真实 grant。删掉那行 → 红（§5 变异 5） |
+| 问题 3（边界/建议）：去重回退键 `'slot:' \|\| slot` 不带任务限定；`with_attempt` 的四个边界分支无用例 | 回退键加 task（`TestBudgetKeepsUnidentifiedSlotsOfDifferentTasksApart`）；四个分支逐个钉住（`TestGrantNeedsSupersededAttemptEvidenceToFreeSlot` 的四个子用例），其中「已 reaped 但槽仍绑着」这条遗留行同时改成**补释槽**：reaped 是节点给过的回收事实，绑着不放就是 #660 说的永久满负荷 |
+
+试过的另一条路（已回退，记录在此）：把 accept 的结论放大成「本节点没有本任务的活执行」，据此在
+grant 事务里回收**本节点任意格**上的更小 attempt。它要求「节点不会把同一个任务领两次」这条只存在于
+`cmd/anode` 实现里的不变量（`r.running` 甚至还不覆盖重启恢复出来的活执行），并且与 store 自己的一组
+现场夹具冲突——`TestConvergeTerminalLedgersRecoversSlotLeakedByRetry`、`TestAckCancelAuthorizedHistoricalBinding`、
+`TestTaskOldAckCannotReleaseNewAttemptSlot` 等 7 个用例都刻意构造「旧 attempt 仍压着一格 + 新 attempt 在另一格」，
+store 的口径是**只认节点事实**（#660），不认中枢对节点实现的推断。所以那条路被放下，改用 §2.6。
 
 ## 1. issue 的两处缺陷（核对后确认）
 
@@ -39,22 +56,34 @@ ws 的一条 memo 失效调用；wire、OpenAPI、`schema.sql` 一字未动。
 ### 2.1 打破自死锁：`replaceSupersededSlotOn`（`internal/store/node.go`）
 
 grant 事务在算预算**之前**先做一次收敛：节点刚发来 `task.accept`，而 accept 的前提是它自己的槽账本
-（`cmd/anode/internal/runner/runner.go:941` `acquireSlotLocked`）真的拿到了这一格并登了任务——
+（`cmd/anode/internal/runner/runner.go:949` `acquireSlotLocked`）真的拿到了这一格并登了任务——
 **这一格上不可能还有本任务旧一代的进程**。判据收得很紧：
 
 ```
-node_instances(node_id, slot, alive=1) 的 busy_task == 本任务
+node_instances(node_id, slot = 节点刚 accept 的那一格, alive=1) 的 busy_task == 本任务
   且 busy_lease_id <> ''
   且 0 < busy_attempt < nextAttempt
-  且 task_attempts 那一行是 requeued、reaped_at IS NULL、node/lease/instance 三项都对得上
+  且 task_attempts 那一行是 requeued、node/lease/instance 三项都对得上
 ```
 
 命中就 `reapAttemptOn(..., ReclaimReasonSlotAccept)`（`reclaim_reason='node_slot_accept'`）：写 `reaped_at`、
-按 `(busy_task, busy_attempt)` 精确释槽，然后照常走预算 → `bindSlotOn`。
+按 `(busy_task, busy_attempt)` 精确释槽，然后照常走预算 → `bindSlotOn`。同一行如果**已经** reaped、却还绑着
+（历史遗留：回收只写了一处），就只补一次精确释槽——reaped 是节点给过的回收事实，绑着不放就是 #660 的
+永久满负荷（`TestGrantNeedsSupersededAttemptEvidenceToFreeSlot` 的第一条子用例）。
 
-**只碰同一个 task 的更小 attempt**：别的任务挂在同一格上的绑定一律留给节点 idle 事实
-（`node_lost_execution`）——那需要节点明确申报这一格空闲，不是「它被派了新活」能推出的。
-`TestGrantDoesNotReapAnotherTasksSlotBinding` 钉住这条边界（被拒 + 占用者 attempt 一字不动）。
+**说法的边界（第 1 轮 review 要求写清）**：本函数**只证明这一格**。下面这些形状它**不**收敛，也不该收敛：
+
+- 幽灵在**别的格**上：节点 accept 的是 A 格，旧 attempt 的绑定在 B 格 —— 那说明节点可能还在 B 格跑旧一代
+  （节点自己的最低空格分配让它拿到 A，只说明 A 空着），凭「被派了新活」回收 B 就是替节点宣布它没做过的事。
+  边界用例：`TestSupersededAttemptOnAnotherSlotNeedsItsOwnEvidence`。
+- 别的任务挂在同一格上的绑定：留给那台节点自己的 idle 事实（`node_lost_execution`）。
+  边界用例：`TestGrantDoesNotReapAnotherTasksSlotBinding`。
+- **跨节点**：别的节点上的幽灵只有那台节点自己的物理事实能收，预算在那台节点上也本来就该算满。
+- 4 条「没有换代证据」的分支（attempt 仍是 running、槽上绑着更新的 attempt、attempt 行缺失、别的任务的
+  reaped 遗留）：一律不动，`TestGrantNeedsSupersededAttemptEvidenceToFreeSlot` 逐条钉住。
+
+上面第一条（多槽/幽灵在别格）**不是死锁**：它由 §2.6 的第二条证据路径收敛——那条执行自己报回结果时把它
+回收掉。两条路径都不依赖「中枢对节点实现的推断」，只依赖节点报回来的事实。
 
 **为什么不写错的另一个方向**：不放宽预算（不把本任务旧 attempt 从 `countUnreaped` 里减掉）。
 减掉它是「用一个计数上的宽容换活性」，代价是 `maxPerNode` / `limits.total` 对 Retry 幽灵失效；
@@ -95,9 +124,11 @@ attempt 行自己的 attempt。`TestReleaseSlotNeedsExactAttemptIdentity` 钉住
 
 ### 2.4 预算按物理槽去重（`internal/store/execution_auth.go`）
 
-`countUnreaped` 从 `COUNT(*)` 改成按物理槽去重（`instance_id` → `slot` → `task:attempt` 回退）。
+`countUnreaped` 从 `COUNT(*)` 改成按物理槽去重（`instance_id` → `task+slot` → `task:attempt` 回退）。
 同一格上的多行未回收 attempt（A→B→A 弹回同一格、或记账残留）只算一格：一行 attempt 是「一条执行」，
-同槽并存两行不是「两格容量用完」。终态任务仍然整体排除（#660）。
+同槽并存两行不是「两格容量用完」。终态任务仍然整体排除（#660）。回退键带 task 是第 1 轮 review 的
+finding：两行 `instance_id=''` 的同号槽若不看任务就会被并成一格（预算少算 → 反向超发），而计数本身
+已经按 `a.node_id = ?` 过滤过节点，不需要再带 node（`TestBudgetKeepsUnidentifiedSlotsOfDifferentTasksApart`）。
 
 ### 2.5 `DispatchBudgetMemo.InvalidateNode`（`execution_auth.go` + `internal/ws/hub.go`）
 
@@ -107,34 +138,73 @@ issue 的「memo.real 不随本轮 grant 增量更新」：一轮 `DispatchOnce`
 `pendingProposalsOn` 按任务重算（`DispatchBudgetsMemoized`），加一会双算。
 `hub.DispatchOnce` 在 `noteDispatched` 之后调用它；下一台节点同一个 key 的读照样命中缓存。
 
+### 2.6 第二条证据：旧一代报回的结果（`internal/store/task_attempt.go` + `internal/ws/handlers.go`）
+
+`ReapSupersededResultAuthorized`：节点为一条**已换代**的 attempt 报回 `task.result` 时，那条执行的子进程
+已经退出——结果到达即退出这件事，store 对当前 attempt 早就这么认定（`ReclaimReasonResult`），本轮把同一
+口径用在重排后那一代上（`reclaim_reason='superseded_result'`）。判据（全部在同一个 `BEGIN IMMEDIATE` 里
+重做，fail closed）：
+
+```
+attempt 行存在、node == 报结果的节点、lease == 帧里的 leaseId、reaped_at IS NULL、phase == requeued
+```
+
+注意判据是「那行 attempt 已换代」而不是「它不是当前 attempt」：重排后的任务仍记着 `attempt=1`（下一次
+授权才变 2），只有行相位 `requeued` 能把它和正在跑的那一次分开。当前 attempt 的行是 `running`，它的租约
+过期仍可能是活进程，归 cancel / 租约路径裁定（`TestSupersededResultReapsOnlyTheSupersededBinding` 的
+「当前 attempt」「lease 对不上」两条子用例）。
+
+为什么这条路径必要：多槽节点上 `maxPerNode=1` 的真实序列是「旧 attempt 的进程仍在跑 → 结果/取消都没到达
+中枢 → 节点把新单 accept 到更低的空格」——accept 收敛（§2.1）只认得幽灵原来那一格，收不到它。而旧一代自己
+把结果报回来是**必然发生**的事实（runner 的终态一律发 `task.result`），过去被 `result rejected` 的日志丢掉。
+现在在 `handleResult` 的拒绝分支里接上：`ErrLeaseMismatch` / `ErrInvalidTransition` / `ErrTaskNotRunning`
+时报一次（不匹配就是 0 写，不影响对伪造帧的拒绝），回收后按 `(busy_task, busy_attempt)` 精确释槽，预算随之
+退一格。用例：`TestStaleResultReapsItsOwnSupersededAttempt`（过 websocket 走真实接线）。
+
+仍然不收敛、留给节点事实的形状：旧一代的进程**被杀掉但没有结果帧、也没有 cancel.ack**（例如节点掉电）。
+那种形状只在 hello / `config.applied` 的槽位快照里才有证据（`node_instance_idle`），中枢不替它猜。
+
 ## 3. 有意不做
 
 - **不**给非终态任务的陈旧 attempt 加「长超时自动写 reaped」。那是替节点宣布它没做过的事，`#660` 明令禁止；
-  节点重连的对账（`ReclaimLostExecutions(reconnected=true)`）与本次的 accept 收敛已经覆盖两条真实事实来源。
+  节点重连的对账（`ReclaimLostExecutions(reconnected=true)`）与本次的两条事实来源（accept 这一格、旧一代
+  自己报回结果）已经覆盖真实路径。
 - **不**让 grant 的预算把本任务旧 attempt 减掉（见 §2.1）。
-- **不**收敛别的任务挂在同一格上的绑定（见 §2.1 的边界用例）。
+- **不**收敛别的任务挂在同一格上的绑定、也不跨格/跨节点收敛本任务的幽灵（见 §2.1 与 §2.6 的边界）。
+- **不**把 accept 放大成「节点没有本任务的活执行」再去回收别的格：那条结论只成立于 `cmd/anode` 的实现
+  细节（而且重启恢复出来的活执行连那道栅栏都绕过了），store 的口径只认节点事实（试过的版本与它撞红的
+  7 个现场夹具记在 §0 末尾）。
 - 选择侧的 `DispatchBudgets` 保持「所有未回收执行都算占用」的保守口径：单候选时它本来就不参与
   （`hub.go` 的 `len(nodes) > 1` 分支），多候选时保守只会绕开那台有幽灵的机器，不会死锁。
 
-## 4. 验证（本机实跑）
+## 4. 验证（本机实跑，第 1 轮 review 后重跑）
 
 ```
 $ go test ./internal/store/... -count=1
-ok  	github.com/zzjcool/anotify/internal/store	44.038s
-ok  	github.com/zzjcool/anotify/internal/store/v4test	92.369s
-$ go test ./internal/lease/ ./internal/ws/ -count=1
-ok  	github.com/zzjcool/anotify/internal/lease	5.343s
-ok  	github.com/zzjcool/anotify/internal/ws	11.272s
-$ gofmt -l internal/store internal/ws   # 空
-$ go vet ./internal/store/ ./internal/ws/   # 空
+ok  	github.com/zzjcool/anotify/internal/store	33.160s
+ok  	github.com/zzjcool/anotify/internal/store/v4test	61.077s
+$ go test ./internal/ws/ ./internal/lease/ ./internal/server/ ./internal/protocol/ ./cmd/anode/... -count=1
+ok  	github.com/zzjcool/anotify/internal/ws	9.525s
+ok  	github.com/zzjcool/anotify/internal/lease	5.134s
+ok  	github.com/zzjcool/anotify/internal/server	74.249s
+ok  	github.com/zzjcool/anotify/internal/protocol	0.110s
+ok  	github.com/zzjcool/anotify/cmd/anode	88.986s
+ok  	github.com/zzjcool/anotify/cmd/anode/internal/runner	5.367s
+FAIL	github.com/zzjcool/anotify/cmd/anode/internal/install	0.147s
+    install_test.go:94: 配置目录 ... 权限 0700，期望 0755
+$ gofmt -l internal/store internal/ws cmd/anode/internal/runner   # 空
+$ go vet ./internal/store/ ./internal/ws/ ./cmd/anode/internal/runner/   # 空
 ```
 
-三条仓库级守卫（与基线逐字节一致，未上调任何基线）：
+`cmd/anode/internal/install` 那条是环境预存问题：第 1 轮 review 已在 base `389bba09`
+（`/tmp/rv-817-main`）上复现同样失败，与本 PR 无关。
+
+三条仓库级守卫（未上调任何基线）：
 
 ```
 $ node scripts/check-comment-density.mjs
    实现注释 34535 / 基线 34535（零余量，超与降都算不一致）
-   doc 注释 8306 / 下限 8295（只守下限，不设上限）
+   doc 注释 8314 / 下限 8295（只守下限，不设上限）
    目录：80 个有基线，0 个与基线不一致
 ✅ 实现注释与基线完全一致
 
@@ -148,7 +218,7 @@ $ node scripts/check-test-discipline.mjs
 ✅ 五项全部与基线一致
 ```
 
-## 5. 变异自证（四条都必红，跑完 `git checkout --` 还原）
+## 5. 变异自证（八条都必红，跑完还原）
 
 ```
 # 变异 1「grant 不收敛旧 attempt」：删掉 replaceSupersededSlotOn 调用
@@ -171,17 +241,42 @@ $ node scripts/check-test-discipline.mjs
 --- FAIL: TestBudgetCountsPhysicalSlotsNotUnreapedRows (0.14s)
     slot_ledger_liveness_test.go:122: 同一物理槽上的多行未回收 attempt 只能算一格（#798），得到
       {TotalUsed:2 TotalLimit:4 PinnedUsed:2 PinnedLimit:4}
+
+# 变异 5「memo 不随本轮派发失效」：删掉 hub.go 的 memo.InvalidateNode(node.ID)
+--- FAIL: TestDispatchSweepRereadsRealUsageAfterItsOwnDispatch (0.12s)
+    dispatch_spread_test.go:328: 同一轮 sweep 里刚被 accept 的那台已满 1/1，第二单不得再派给它：nd_BCxBEmewhKOYlQskGa
+
+# 变异 6「旧一代的结果不算回收事实」：删掉 handleResult 里的 ReapSupersededResultAuthorized 接线
+--- FAIL: TestStaleResultReapsItsOwnSupersededAttempt (0.09s)
+    superseded_result_test.go:42: 旧一代自己报回结果就是它已结束的事实（#798）：
+      &{... Attempt:1 Slot:0 LeaseID:lse_BCxBkMC4yspUo5htIE ... Phase:requeued ... ReapedAt:<nil>}
+
+# 变异 7「去重回退键不带任务」：'slot:' || task_id || ':' || slot 换回 'slot:' || slot
+--- FAIL: TestBudgetKeepsUnidentifiedSlotsOfDifferentTasksApart (0.07s)
+    slot_ledger_liveness_test.go:432: 没有 instance 身份时不能把不同任务的同号槽并成一格（#798）：
+      {TotalUsed:1 TotalLimit:4 PinnedUsed:1 PinnedLimit:4}
+
+# 变异 8「已 reaped 的遗留绑定不补释槽」：删掉 replaceSupersededSlotOn 的 att.ReapedAt != nil 分支
+--- FAIL: TestGrantNeedsSupersededAttemptEvidenceToFreeSlot/attempt_已_reaped_而槽仍绑着：补释槽 (0.07s)
+    slot_ledger_liveness_test.go:391: 已回收的绑定必须补释槽后照常授权: slot_unavailable:
+      node nd_BCxBybwzzH6M5MLNgu slot 0 已有未回收的占用
 ```
 
-## 6. 用例清单（`internal/store/slot_ledger_liveness_test.go` 为本次新增）
+## 6. 用例清单（`internal/store/slot_ledger_liveness_test.go` / `internal/ws/superseded_result_test.go` 为本次新增）
 
 | 用例 | 判据 |
 | --- | --- |
 | `TestPendingRetryEscapesOwnSupersededSlotDeadlock` | 单槽节点 + `maxPerNode=1`：重排后旧 attempt 仍占格且未回收，节点在**同一格**上 accept 第 2 次执行 → grant 成功、attempt=2、旧 attempt 补 `node_slot_accept` |
+| `TestSupersededAttemptOnAnotherSlotNeedsItsOwnEvidence` | 幽灵在**另一格**、accept 落在别的格 → `ErrSlotUnavailable` 且不写 `reaped`（凭这一格推不出那条执行）；旧一代自己报回结果后才回收，回收后同一单能授权 |
+| `TestSupersededResultReapsOnlyTheSupersededBinding`（两子用例） | 当前 attempt（行相位 `running`）的结果、lease 对不上的结果 → 都不回收、不写 `reaped`、槽不动 |
+| `TestGrantNeedsSupersededAttemptEvidenceToFreeSlot`（四子用例） | 已 reaped 但槽仍绑着 → 补释槽后照常授权；attempt 仍 `running`／槽上绑着更新的 attempt／绑定没有 attempt 行 → 一律不动、`ErrSlotUnavailable` |
+| `TestBudgetKeepsUnidentifiedSlotsOfDifferentTasksApart` | 两个任务、`instance_id=''`、同号槽 → 不能并成一格（`TotalUsed=2`） |
 | `TestGrantDoesNotReapAnotherTasksSlotBinding` | 那一格属于别的任务 → `ErrSlotUnavailable`，别人的 attempt 不写 `reaped`、槽不动 |
 | `TestBudgetCountsPhysicalSlotsNotUnreapedRows` | 同一 `instance_id` 上两代未回收 attempt → `TotalUsed=1`、`PinnedUsed=1` |
 | `TestReleaseSlotNeedsExactAttemptIdentity` | `busy_attempt=0` 的遗留行不被带 attempt 的释放清掉；`attempt=0` 的释放仍生效 |
 | `TestDispatchBudgetMemoInvalidateNodeRereadsReal` | invalidate 前读到旧计数、invalidate 后重读到 1 |
+| `TestDispatchSweepRereadsRealUsageAfterItsOwnDispatch`（ws） | 同一个 memo 走两次 `dispatchTasks`，中间一次真实 grant：第二单不得再挤到刚满的节点（删掉 `InvalidateNode` 即红） |
+| `TestStaleResultReapsItsOwnSupersededAttempt`（ws） | 过 websocket 报一条重排后 attempt 的结果：该 attempt 补 `superseded_result`、那一格空出来 |
 | `TestConvergeTerminalLedgersReleasesTerminalSlots`（改） | 宽限内 `0/0` 且槽仍占 → 宽限后 `1/1` → 幂等 `0/0`（含无取消终态） |
 | `TestConvergeTerminalLedgersRecoversSlotLeakedByRetry`（改） | 重排泄露的那一格在宽限内不得被收，宽限后收回来 |
 | `TestConvergeTerminalLedgersIsIdempotent`（改） | 遗留 `abandoned` 行的 `finished_at` 挪到宽限之外，取消在飞那一格仍留着 |
@@ -195,3 +290,10 @@ $ node scripts/check-test-discipline.mjs
   节点侧槽锁是唯一硬门槛（节点账本清空后不再拦）。
 - 单槽节点上第一次 accept 命中这条路径会多写一次 `reaped_at`（reason 从空变成 `node_slot_accept`），
   这不改变 `busy_*` 的观测量，控制台的占用数不变。
+- `superseded_result` 与 `ReclaimReasonResult` 共用同一条假设：**节点报回结果时那条执行的子进程已经退出**
+  （runner 只在进程结束后发 `task.result`）。据此回收的是旧一代自己那一次绑定，不碰当前 attempt；
+  当前 attempt 的租约过期仍走 cancel / 租约路径（`TestSupersededResultReapsOnlyTheSupersededBinding`）。
+- 两条证据路径都不覆盖「旧一代被杀掉、既没有结果帧也没有 cancel.ack」（节点掉电）——那种形状只能等节点
+  重连的 hello / `config.applied` 槽位快照；节点不回来的话它本来就派不了活，不会形成派发死循环。
+- 结果帧被拒的那条路径现在会多一次写事务（仅在 `ErrLeaseMismatch` / `ErrInvalidTransition` /
+  `ErrTaskNotRunning` 时）；身份不匹配时是 0 写，不会把「拒绝伪造帧」变成「放过伪造帧」。

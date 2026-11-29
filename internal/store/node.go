@@ -1265,8 +1265,16 @@ func replaceSupersededSlotOn(ctx context.Context, ex queryExec, nodeID string, s
 	if aerr != nil {
 		return fmt.Errorf("replace superseded slot: %w", aerr)
 	}
-	if att.Phase != AttemptPhaseRequeued || att.ReapedAt != nil ||
-		att.NodeID != nodeID || att.LeaseID != busyLease || att.InstanceID != instanceID {
+	if att.NodeID != nodeID || att.LeaseID != busyLease || att.InstanceID != instanceID {
+		return nil
+	}
+	if att.ReapedAt != nil {
+		if _, rerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, taskID, busyAttempt, now); rerr != nil {
+			return fmt.Errorf("replace superseded slot: %w", rerr)
+		}
+		return nil
+	}
+	if att.Phase != AttemptPhaseRequeued {
 		return nil
 	}
 	if _, rerr := reapAttemptOn(ctx, ex, taskID, busyAttempt, nodeID, busyLease, instanceID,

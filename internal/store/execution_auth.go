@@ -178,7 +178,7 @@ func budgetBusyOn(ctx context.Context, ex queryExec, nodeID, namespaceID, capabi
 		var n int
 		q := `SELECT COUNT(DISTINCT CASE
 		               WHEN a.instance_id <> '' THEN a.instance_id
-		               WHEN a.slot >= 0 THEN 'slot:' || a.slot
+		               WHEN a.slot >= 0 THEN 'slot:' || a.task_id || ':' || a.slot
 		               ELSE 'attempt:' || a.task_id || ':' || a.attempt END)
 		        FROM task_attempts a JOIN tasks t ON t.id = a.task_id
 		       WHERE a.node_id = ? AND a.reaped_at IS NULL AND t.phase NOT IN (` + termIn + `)` + where
