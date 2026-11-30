@@ -234,7 +234,7 @@ func (a *namespaceAPI) putNamespaceYAML(w http.ResponseWriter, r *http.Request) 
 	dec := json.NewDecoder(bytes.NewReader(res.JSON))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		writeAPIError(w, unknownFieldError(err))
+		writeAPIError(w, strictJSONError(err, res.JSON, &in, ""))
 		return
 	}
 	if in.APIVersion != nil && strings.TrimSpace(*in.APIVersion) != namespaceYAMLHeader {

@@ -11,7 +11,6 @@ import (
 )
 
 // 参数对齐（capability.md §4.2 / §2.3 / source.md §4.1）。
-//
 // v4 的派发期参数只有两条来源：
 //
 //   - 能力 emit：上游 payload 的字段 → 下游 params 的**同名字段**（多余字段忽略）；
@@ -42,7 +41,6 @@ type Prune struct {
 type paramSchema = schema.Params
 
 // parseParamSchema 解析参数 schema 子集；不可用时返回 param_schema 剪枝。
-//
 // **判据只有一处**：schema.ParseParams。写入期（artifact.Validate / sourcespec）拒的
 // 就是这里剪的（#612）——两边各写一套必然漂移，症状是「建得成、永不派发」。
 func parseParamSchema(raw json.RawMessage) (*paramSchema, *Prune) {
@@ -54,7 +52,6 @@ func parseParamSchema(raw json.RawMessage) (*paramSchema, *Prune) {
 }
 
 // PrepareParams 把一份输入对齐到下游能力的参数契约（emit 同名直取 / 源模板求值后共用）。
-//
 // 返回：规范化后的 params（JSON 对象字节）或一条剪枝。空 schema 表示「怎么传都过」，
 // 此时输入原样成为 params（仍会序列化成对象）。
 func PrepareParams(raw json.RawMessage, input map[string]any) (json.RawMessage, *Prune) {
@@ -138,7 +135,6 @@ func undeclaredKey(s *paramSchema, input map[string]any) string { // 排序后�
 }
 
 // ValidatePayload 校验源投递载荷是否符合 `config.payloadSchema`（event_schema 剪枝）。
-//
 // 返回 nil 表示通过；否则 reason 固定是 event_schema（source.md §6）。载荷 schema 不可用时同样按
 // event_schema 拒绝——那不是投递方的错，但不能放一批形状未知的载荷进去（写路径已拒绝坏 schema，这里是防御）。
 func ValidatePayload(raw json.RawMessage, payload map[string]any) *Prune {
@@ -196,7 +192,6 @@ func ValidatePayload(raw json.RawMessage, payload map[string]any) *Prune {
 }
 
 // marshalObject 把 map 序列成 JSON 对象（确定性：encoding/json 对 map 键排序）。
-//
 // 空 map 输出 `{}` 而不是 `null`：空参数是「没有参数」，不是「没有值」。
 func marshalObject(m map[string]any) json.RawMessage {
 	if m == nil {

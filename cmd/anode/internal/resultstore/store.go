@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/zzjcool/anotify/internal/artifact"
@@ -70,6 +71,12 @@ type Manifest struct {
 }
 
 // Record 是 attempt 元数据（重启后 GC / ops 读取的唯一事实源）。
+//
+// ResultFrame/ResultAckOwed/ResultAckSent 与 AckOwed/AckSent 同形：前一组是已算出的
+// task.result 事实与它的送达状态，后一组是 cancel.ack。FinishResult 在同一次原子写里落
+// frame 与欠账，此后只由 Store 的 Mark*/Discard* 改——Attempt.writeMeta 是整体覆盖，先改
+// 内存字段再 Finish 会把标记冲掉。ResultReplays 是这条事实已补发出去的次数（落盘 ⇒
+// 补发上限跨重启累计）。
 type Record struct {
 	TaskID     string `json:"taskId"`
 	Node       string `json:"node"`
@@ -88,12 +95,19 @@ type Record struct {
 	Slot *int `json:"slot,omitempty"`
 	// LeaseID / PGID 是重启后核查「进程组是否真的回收」的持久事实（A3）。
 	// PGID=0 = 尚未 spawn 或未知；Reaped 只在节点确认回收后置 true。
-	LeaseID string `json:"leaseId,omitempty"`
-	PGID    int    `json:"pgid,omitempty"`
-	Reaped  bool   `json:"reaped,omitempty"`
+	LeaseID     string `json:"leaseId,omitempty"`
+	PGID        int    `json:"pgid,omitempty"`
+	BootID      string `json:"bootId,omitempty"`      // /proc/sys/kernel/random/boot_id（#797）
+	LeaderStart int64  `json:"leaderStart,omitempty"` // leader 的 /proc/<pid>/stat 第 22 字段（#797）
+	Reaped      bool   `json:"reaped,omitempty"`
 	// AckOwed/AckSent = 欠一条 reaped 回执 / 它是否已送达（cancel 路径才欠）；只许经 Store.MarkAckOwed/MarkAckSent 写：Attempt.writeMeta 整体覆盖会把它冲掉。
 	AckOwed bool `json:"ackOwed,omitempty"`
 	AckSent bool `json:"ackSent,omitempty"`
+
+	ResultFrame   *protocol.TaskResultFrame `json:"resultFrame,omitempty"`
+	ResultAckOwed bool                      `json:"resultAckOwed,omitempty"`
+	ResultAckSent bool                      `json:"resultAckSent,omitempty"`
+	ResultReplays int                       `json:"resultReplays,omitempty"`
 
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt time.Time  `json:"finishedAt,omitempty"`
@@ -112,9 +126,11 @@ type Store struct {
 	// wire 协议、不跨进程、不落盘。
 	liveMu sync.Mutex
 	live   map[string]*LogRecorder
+
+	// metaMu 串行化 meta 的读-改-写与整体写：写入者分布在读循环、attempt 协程与复核协程里。
+	metaMu sync.Mutex
 }
 
-// registerLive 登记一个本进程打开的日志索引写入者。
 func (s *Store) registerLive(key string, r *LogRecorder) {
 	if s == nil || key == "" || r == nil {
 		return
@@ -139,7 +155,6 @@ func (s *Store) unregisterLive(key string, r *LogRecorder) {
 	}
 }
 
-// liveLogRecorder 返回登记在该 logs 目录上的活跃写入者（没有 = nil）。
 func (s *Store) liveLogRecorder(key string) *LogRecorder {
 	if s == nil || key == "" {
 		return nil
@@ -259,17 +274,36 @@ func (a *Attempt) OpenLogFile(name string) (*os.File, error) {
 
 // Finish 写入终态与（可选的）托管 manifest。
 func (a *Attempt) Finish(phase string, manifest []Manifest, finishedAt time.Time) error {
+	return a.FinishResult(phase, manifest, finishedAt, nil)
+}
+
+// FinishResult 写入终态、托管 manifest 与还没拿到 result.ack 的 task.result 事实。
+//
+// 三件事必须在同一次写里落盘：分两步写会在中间窗口丢掉唯一一份已完成结果，重启后
+// 中枢只能等租约过期按 maxAttempts 重跑（重副作用 + 算力浪费）。frame 非空即记一条欠账，
+// 重启由 Store.PendingResultAckRecords 取回原文补发——中枢对同事实重放是幂等的。
+//
+// frame 为 nil 只写终态，不擦已落盘的事实：收尾写不是撤销通道（重启恢复过的 frame 不能被
+// 一次「授权已停」的收尾抹掉），撤销只走 DiscardResultOwed。
+func (a *Attempt) FinishResult(phase string, manifest []Manifest, finishedAt time.Time, frame *protocol.TaskResultFrame) error {
 	a.record.Phase = phase
 	a.record.FinishedAt = finishedAt
 	if manifest == nil {
 		manifest = []Manifest{}
 	}
 	a.record.Manifest = manifest
+	if frame != nil {
+		a.record.ResultFrame = frame
+		a.record.ResultAckOwed = true
+		a.record.ResultReplays = 0
+	}
 	return a.writeMeta()
 }
 
-// writeMeta 原子写 meta（0600）。
+// writeMeta 原子写 meta（0600）。与 mutateMeta 共用 metaMu：整体覆盖与读-改-写不能交错。
 func (a *Attempt) writeMeta() error {
+	a.store.metaMu.Lock()
+	defer a.store.metaMu.Unlock()
 	data, err := json.Marshal(a.record)
 	if err != nil {
 		return fmt.Errorf("resultstore: 编码 meta: %w", err)
@@ -319,10 +353,86 @@ func (a *Attempt) SetLeaseID(id string) error {
 	return a.writeMeta()
 }
 
-// SetPGID 在 spawn 后把进程组 id 写进 meta（重启核查用）。
+// SetPGID 在 spawn 后把进程组身份写进 meta（重启核查用）。
+//
+// 光有 pgid 不足以在重启后认领进程组：宿主机重启过（boot_id 变了）或长时间
+// 运行让 pid 回绕复用时，同一个 pgid 指向的是别人的进程组（#797）。所以同时记
+// 下开机标识与 leader 的 starttime，Recover 只在两者都对上时才敢 kill(-pgid)。
+// 读不到（非 Linux / 进程已消失）留空，Recover 退回「只看存活」的老判据。
 func (a *Attempt) SetPGID(pgid int) error {
 	a.record.PGID = pgid
+	a.record.BootID = BootID()
+	if start, ok := ProcStartTime(pgid); ok {
+		a.record.LeaderStart = start
+	} else {
+		a.record.LeaderStart = 0
+	}
 	return a.writeMeta()
+}
+
+// OwnsProcessGroup 报告 rec 记下的进程组是否仍是本节点当初启动的那一个。
+//
+// 判据：开机标识相同、leader 的 starttime 相同。leader 自己已退出（/proc/<pgid>
+// 读不到 starttime）或两条对不上都返回 false。**缺身份字段的老记录**（升级前写的
+// meta，BootID 与 LeaderStart 都是空）退回「只看 pgid 存活」的旧判据：pgid>0 且没被
+// 判成复用就返回 true。
+//
+// 它回答的是「能不能证明它就是我的」，不是「还要不要回收」：leader 退出但组里还有
+// 成员时也返回 false，而那种组仍然可以（也应该）被回收，见 ReclaimableGroup。
+func (rec Record) OwnsProcessGroup() bool {
+	if rec.PGID <= 0 {
+		return false
+	}
+	if rec.ProcessGroupReused() {
+		return false
+	}
+	if rec.LeaderStart > 0 {
+		start, ok := ProcStartTime(rec.PGID)
+		if !ok || start != rec.LeaderStart {
+			return false
+		}
+	}
+	return true
+}
+
+// ProcessGroupReused 报告 rec 的进程组号**已经被别人占用了**（#797）：开机标识
+// 换了，或同一次开机内 leader 的 starttime 换了。
+//
+// 这两种情况本节点那条执行都已确定不在（boot_id 变了 = 重启过；starttime 变了 =
+// leader 死了、号被回绕复用），记录只能按「已回收」处理，绝不能 kill(-pgid)。
+func (rec Record) ProcessGroupReused() bool {
+	if rec.PGID <= 0 {
+		return false
+	}
+	if rec.BootID != "" {
+		if boot := BootID(); boot != "" && boot != rec.BootID {
+			return true
+		}
+	}
+	if rec.LeaderStart > 0 {
+		if start, ok := ProcStartTime(rec.PGID); ok && start != rec.LeaderStart {
+			return true
+		}
+	}
+	return false
+}
+
+// ReclaimableGroup 报告 rec 的进程组能否被 kill(-pgid) **安全回收**（#750 的期限收割
+// 用它，而不是 OwnsProcessGroup）。
+//
+// 比 OwnsProcessGroup 宽一档的根据：进程组里还有成员时，内核不会回收这个 pgid
+// （leader 已退出也一样），所以「同一次开机 + 没有 starttime 冲突」已经足够证明
+// 这个组是本节点当初创建的那个。按 OwnsProcessGroup 卡会出事：leader 先死、子进程
+// 忽略 SIGTERM 是保留残渣的典型形态，那种组会被判「认不出身份」而永远不收，槽位
+// 无声泄漏（#797 review）。
+//
+// 仍有防护：boot_id 变了（重启过）或 leader 的 starttime 不同（号被回绕复用）时返回
+// false——那两种情况组已经不是我们的，绝不能 kill。调用方还需确认组真的还活着。
+func (rec Record) ReclaimableGroup() bool {
+	if rec.PGID <= 0 {
+		return false
+	}
+	return !rec.ProcessGroupReused()
 }
 
 // SetReaped 在 Finish 前记录回收事实（Finish 会一起落盘）。
@@ -338,6 +448,17 @@ func needsAckDelivery(rec Record) bool {
 	return rec.AckOwed && rec.Reaped && !rec.AckSent && rec.Slot != nil
 }
 
+func needsResultDelivery(rec Record) bool {
+	return rec.ResultAckOwed && !rec.ResultAckSent && rec.ResultFrame != nil
+}
+
+// DefaultResultOwedMaxAge 是一条未确认 task.result 的自身期限：FinishedAt 之后这么久仍收不到
+// result.ack，GC 就撤掉欠账并交给 resultTtlSec 的常规回收。
+//
+// 取两个中枢默认租约窗口，因为可接受窗口由中枢租约界定（重放只有在剩余租约内才被接受）：
+// 第一个窗口给重启后的第一次补发，第二个窗口给节点自己的 ResultAckWait 摘下来的那次。
+const DefaultResultOwedMaxAge = 2 * protocol.DefaultLeaseTTL
+
 // RunningRecords returns records whose task phase is running.
 func (s *Store) RunningRecords() ([]Record, error) {
 	return s.scanRecords(func(rec Record) bool { return rec.Phase == "running" })
@@ -352,6 +473,11 @@ func (s *Store) UnreapedRecords() ([]Record, error) {
 // PendingAckRecords 返回欠一条 reaped 回执、还没送达、且带 slot 的记录（重启后按盘上事实补发；老 meta 无 AckOwed = 不欠）。
 func (s *Store) PendingAckRecords() ([]Record, error) {
 	return s.scanRecords(needsAckDelivery)
+}
+
+// PendingResultAckRecords 返回已算出、还没被 result.ack 确认、且带完整 frame 的记录（老 meta 无标记 = 不欠）。
+func (s *Store) PendingResultAckRecords() ([]Record, error) {
+	return s.scanRecords(needsResultDelivery)
 }
 
 func (s *Store) scanRecords(include func(Record) bool) ([]Record, error) {
@@ -388,19 +514,28 @@ func (s *Store) scanRecords(include func(Record) bool) ([]Record, error) {
 	return out, nil
 }
 
-// MarkReaped 是恢复扫描用的便捷入口（按 taskId/attempt 更新 meta 的回收事实）。
+// MarkReaped 是恢复扫描用的便捷入口（按 taskId/attempt 更新 meta 的回收事实）；记录已被 GC 时不是错误：
+// 没有 meta 就没有可补记的事实。
 func (s *Store) MarkReaped(taskID string, attempt int, reaped bool) error {
-	return s.mutateMeta(taskID, attempt, func(rec *Record) {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
 		rec.Reaped = reaped
 		if reaped && rec.Phase == "running" {
 			rec.Phase = "failed"
 			rec.FinishedAt = time.Now().UTC()
 		}
+		return true
 	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func (s *Store) MarkAckOwed(taskID string, attempt int, owed bool) error {
-	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.AckOwed = owed })
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
+		rec.AckOwed = owed
+		return true
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -408,14 +543,67 @@ func (s *Store) MarkAckOwed(taskID string, attempt int, owed bool) error {
 }
 
 func (s *Store) MarkAckSent(taskID string, attempt int, sent bool) error {
-	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.AckSent = sent })
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
+		rec.AckSent = sent
+		return true
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	return err
 }
 
-func (s *Store) mutateMeta(taskID string, attempt int, mutate func(*Record)) error {
+// DiscardResultOwed 撤掉一条再也不会被接受的 task.result 欠账（取消 / 失租约 / 超过送达期限），
+// 连同 frame 与补发计数一起清掉：留下它会让重启后的补发与中枢的裁定对撞。
+//
+// leaseID 非空时只撤这条租约的欠账：内存 pending 与盘上事实必须同一个判据，否则会出现
+// 「内存还在补发、盘上已不欠账（重启后事实消失）」的分裂。leaseID 为空 = 无条件（GC 的期限收尾）。
+func (s *Store) DiscardResultOwed(taskID string, attempt int, leaseID string) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
+		if leaseID != "" && rec.LeaseID != leaseID {
+			return false
+		}
+		rec.ResultAckOwed = false
+		rec.ResultAckSent = false
+		rec.ResultFrame = nil
+		rec.ResultReplays = 0
+		return true
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// MarkResultReplay 持久记录这条 task.result 已经补发出去 n 次（跨重启累计的上界，见
+// runner 的 ResultReplayLimit）。
+func (s *Store) MarkResultReplay(taskID string, attempt, n int) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
+		rec.ResultReplays = n
+		return true
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// MarkResultAckSent 持久记录「这条 task.result 已被 result.ack 确认」（accepted 真假都算确认）。
+func (s *Store) MarkResultAckSent(taskID string, attempt int, sent bool) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
+		rec.ResultAckSent = sent
+		return true
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// mutateMeta 是对 meta 的唯一读-改-写入口；mutate 返回 false 表示无需写盘（判据不匹配）。
+func (s *Store) mutateMeta(taskID string, attempt int, mutate func(*Record) bool) error {
+	s.metaMu.Lock()
+	defer s.metaMu.Unlock()
 	dir := filepath.Join(s.Root, hexName(taskID), strconv.Itoa(attempt))
 	metaPath := filepath.Join(dir, MetaFileName)
 	raw, err := os.ReadFile(metaPath)
@@ -426,7 +614,9 @@ func (s *Store) mutateMeta(taskID string, attempt int, mutate func(*Record)) err
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return err
 	}
-	mutate(&rec)
+	if !mutate(&rec) {
+		return nil
+	}
 	data, err := json.Marshal(&rec)
 	if err != nil {
 		return err
@@ -693,7 +883,10 @@ func readLog(path string) ([]byte, bool, error) {
 
 // Collect 执行一次安全 GC：只删记录在案、已过期、非活动任务的系统目录/副本/日志。
 //
-// 返回被删除的路径（诊断用）。读不懂的 meta、越界路径、符号链接一律跳过并计入错误。
+// 清空后静置超过 pruneParentMinAge 的 <hex> 父目录一并回收（#797：只删 attempt
+// 子目录会让 work/ 与 results/ 各留下永不消失的空父目录，实测各 18 个）。返回被
+// 删除的系统路径（诊断用，不含这些父目录）。读不懂的 meta、越界路径、符号链接、
+// 名字不是 <hex> 的目录（不是本节点建的）一律跳过并计入错误。
 func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []error) {
 	var removed []string
 	var errs []error
@@ -734,12 +927,21 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 			if needsAckDelivery(rec) {
 				continue
 			}
-			if rec.TTL <= 0 {
-				continue
-			}
 			reference := rec.FinishedAt
 			if reference.IsZero() {
 				reference = rec.CreatedAt
+			}
+			if needsResultDelivery(rec) {
+				if now.Before(reference.Add(DefaultResultOwedMaxAge)) {
+					continue
+				}
+				if err := s.DiscardResultOwed(rec.TaskID, rec.Attempt, ""); err != nil {
+					errs = append(errs, fmt.Errorf("resultstore: 撤销 %s 的过期结果欠账: %w", dir, err))
+					continue
+				}
+			}
+			if rec.TTL <= 0 {
+				continue
 			}
 			if now.Before(reference.Add(time.Duration(rec.TTL) * time.Second)) {
 				continue
@@ -759,10 +961,55 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 			removed = append(removed, dir)
 		}
 	}
+	errs = append(errs, pruneEmptyDirs(s.Root, now)...)
+	errs = append(errs, pruneEmptyDirs(s.WorkRoot, now)...)
 	return removed, errs
 }
 
-// readMeta 严格读取 attempt 元数据（未知字段 = 不可信，不删）。
+const pruneParentMinAge = 10 * time.Minute // 空父目录至少静置这么久才回收：新建目录（Begin 正在填）不算
+
+func isHexDirName(name string) bool {
+	if name == "" || len(name)%2 != 0 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func pruneEmptyDirs(root string, now time.Time) []error {
+	if strings.TrimSpace(root) == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return []error{err}
+	}
+	var errs []error
+	for _, e := range entries {
+		if !e.IsDir() || !isHexDirName(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		info, lerr := os.Lstat(dir)
+		if lerr != nil || info.Mode()&os.ModeSymlink != 0 || now.Sub(info.ModTime()) < pruneParentMinAge {
+			continue
+		}
+		if rerr := os.Remove(dir); rerr != nil && !errors.Is(rerr, os.ErrNotExist) &&
+			!errors.Is(rerr, syscall.ENOTEMPTY) && !errors.Is(rerr, syscall.EEXIST) {
+			errs = append(errs, fmt.Errorf("resultstore: 清理空父目录 %s: %w", dir, rerr))
+		}
+	}
+	return errs
+}
+
+// readMeta 读取 attempt 元数据：未知字段只忽略（版本演进/回滚留下的旧 meta 仍要能被 GC 认领，#797）。
 func readMeta(dir string) (Record, error) {
 	data, err := os.ReadFile(filepath.Join(dir, MetaFileName))
 	if err != nil {
@@ -770,7 +1017,6 @@ func readMeta(dir string) (Record, error) {
 	}
 	var rec Record
 	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(&rec); err != nil {
 		return Record{}, err
 	}

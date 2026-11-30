@@ -31,6 +31,13 @@ const (
 	// 它不需要猜），username 维留给登录那两条路径。这里要拦的是“一台机器批量
 	// 灌号”与“argon2 计算洪泛”——两条都是 IP 维能盖住、username 维盖不住的。
 	rlPasswordRegisterPerMin = 10 // 10/min/IP
+
+	// Passkey(WebAuthn) 四个匿名端点（#618）：口径同密码登录；登录多一维 username
+	// （小写，拦「换 IP 不换用户名」的撞库），注册多一档 IP 小时额度拦持续灌号。
+	rlWebAuthnRegisterPerMin       = 10 // 10/min/IP
+	rlWebAuthnRegisterPerIPPerHour = 60 // 60/hour/IP
+	rlWebAuthnLoginPerMin          = 10 // 10/min/IP
+	rlWebAuthnLoginUserPerMin      = 10 // 10/min/username（小写）
 )
 
 var (
@@ -48,6 +55,12 @@ var (
 
 	// 密码注册只有 IP 维（见上面的常量注释）。
 	rlPasswordRegisterIP = newFixedWindow(rlPasswordRegisterPerMin, time.Minute)
+
+	// Passkey 四个匿名端点（见上面常量注释）。
+	rlWebAuthnRegisterIP     = newFixedWindow(rlWebAuthnRegisterPerMin, time.Minute)
+	rlWebAuthnRegisterIPHour = newFixedWindow(rlWebAuthnRegisterPerIPPerHour, time.Hour)
+	rlWebAuthnLoginIP        = newFixedWindow(rlWebAuthnLoginPerMin, time.Minute)
+	rlWebAuthnLoginUser      = newFixedWindow(rlWebAuthnLoginUserPerMin, time.Minute)
 
 	// hooks 入口是**双维度**限流（见 rateLimitedHook 的注释）。
 	// nil 表示该维度被显式关闭（配置为负数，见 configureHookRateLimit）。
@@ -104,10 +117,11 @@ func hookWindowOrNil(limit int, dimension, envKey string) *fixedWindow {
 
 // 限速阈值常量（见 cli-auth-plan §0）.
 const (
-	rlCreatePerMin = 10 // 建会话：10/min/IP
-	rlByCodePerMin = 20 // by-code lookup：20/min/user
-	rlQRPerMin     = 30 // qr.txt：30/min/IP
-	pollInterval   = 2  // 轮询最小间隔（秒）
+	rlCreatePerMin   = 10 // 建会话：10/min/IP
+	rlByCodePerMin   = 20 // by-code lookup：20/min/user
+	rlByCodeIPPerMin = 20 // by-code lookup：20/min/IP
+	rlQRPerMin       = 30 // qr.txt：30/min/IP
+	pollInterval     = 2  // 轮询最小间隔（秒）
 )
 
 // fixedWindow 是一个内存固定窗口限速器。
@@ -168,9 +182,10 @@ func (rl *fixedWindow) pruneLocked(now time.Time) {
 
 // 全局限速器实例（进程级）。
 var (
-	rlCreate = newFixedWindow(rlCreatePerMin, time.Minute)
-	rlByCode = newFixedWindow(rlByCodePerMin, time.Minute)
-	rlQR     = newFixedWindow(rlQRPerMin, time.Minute)
+	rlCreate   = newFixedWindow(rlCreatePerMin, time.Minute)
+	rlByCode   = newFixedWindow(rlByCodePerMin, time.Minute)
+	rlByCodeIP = newFixedWindow(rlByCodeIPPerMin, time.Minute)
+	rlQR       = newFixedWindow(rlQRPerMin, time.Minute)
 )
 
 // pollGuard 按 sessionId 记录上次 poll 时间，保证最小间隔。
@@ -210,22 +225,12 @@ func (g *pollGuard) allow(sessionID string) bool {
 // **这个开关直接决定「按 IP 限流」的强度**，见 clientIP 的注释。
 var trustProxyHeaders bool
 
-// clientIP 从请求提取客户端 IP。
-// 默认用 RemoteAddr（去端口）；仅当 trustProxyHeaders=true 时取 X-Forwarded-For 第一段。
+// clientIP 从请求提取客户端 IP：默认 RemoteAddr（去端口），仅当 trustProxyHeaders=true 时取
+// X-Forwarded-For 第一段（见 trustProxyHeaders）。
 //
-// # 可信度（按 IP 限流的前提，务必先读这一段再依赖 IP 维）
-//
-//   - trustProxyHeaders=false（默认）：取 TCP 对端地址，**不可伪造**。IP 维是硬的。
-//     代价：部署在反代/NAT 之后时，所有调用方共用一个出口 IP，等于共用一份额度
-//     （issue #245 §4「未确认」点名的部署假设）。
-//   - trustProxyHeaders=true（ANOTIFY_TRUST_PROXY 非空）：取 X-Forwarded-For 第一段，
-//     而**这个头是客户端可以随便写的**。若前面没有一层可信反代负责覆写它，
-//     攻击者每次请求换一个假 IP 就能拿到无限额度 —— 此时 IP 维**形同虚设**，
-//     真正起作用的只剩 token 维。
-//
-// 所以：启用 ANOTIFY_TRUST_PROXY 的前提是「一定有一层会**覆写**（而不是追加）
-// X-Forwarded-For 的反代」。做不到这一点时宁可不开，接受「反代后共用额度」这个
-// 已知限制（我们的默认额度是 1200/min/IP，比旧值宽 20 倍，共用也不至于打死批量投递）。
+// **这个头可以伪造**：trustProxyHeaders=true 时必须确保前面有一层会覆写（而不是追加）该头的
+// 反代，否则攻击者每次换假 IP 就是无限额度，IP 维形同虚设；做不到就不开，接受「反代后共用
+// 额度」这个已知限制（默认 1200/min/IP，共用也不至于打死批量投递）。
 func clientIP(r *http.Request) string {
 	if trustProxyHeaders {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
@@ -242,9 +247,7 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// rateLimited 检查限速，超限则写 429 并返回 true。
-//
-// 签名保持不变：enroll / recovery / cli-auth 等 6 个调用点不该为了日志细节改动。
+// rateLimited 检查限速，超限则写 429 并返回 true（签名对 6 个调用点保持不变）。
 func rateLimited(w http.ResponseWriter, rl *fixedWindow, key string) bool {
 	if rl == nil { // 该维度被显式关闭
 		return false
@@ -253,31 +256,62 @@ func rateLimited(w http.ResponseWriter, rl *fixedWindow, key string) bool {
 	if ok {
 		return false
 	}
-	writeRateLimited(w, "key", retryAfter)
+	writeRateLimited(w, "key", retryAfter, rl.window)
 	return true
 }
 
-// rateLimitedHook 是 POST /v1/hooks/{token} 的双维度限流入口。
+// anonAuthRouteLimit 是「匿名 /v1/auth/* 子路由 → 限流口径」的声明。
 //
-// 维度与顺序：先 IP 维，再 token 维。任一维拒绝即 429。
-//
-// 为什么先 IP：
-//   - 这个端点的 token 是攻击者可以轮换的东西，「换 token 即绕过」是老实现的洞；
-//   - 先判 IP 能在任何 DB 查询 / 派发动作之前，把「一台机器狂刷」这种最常见、
-//     最便宜的打法挡掉，也让单机脚本无法靠轮换 token 把成本摊薄到各个 token 额度上；
-//   - IP 额度（默认 1200/min）比 token 额度（默认 600/min）宽一倍，所以正常的多源
-//     同 IP 场景不会因为先判 IP 而被误伤，拒的总是更极端的那一侧。
-//
-// 反过来（先 token）唯一的好处是 token 喷洒时能更早地对单个 token 生效，
-// 但那类请求本来就会被 IP 维在下一步拒掉，日志与成本上没有差别。
+// 新增匿名子路由先在 anonAuthRouteLimits 登记，再在 handler 里调对应的闸门：
+// TestWebAuthnAnonEndpoints_AreRateLimited 遍历表逐条打到 429，
+// PerDimension 再逐维隔离（放宽其它维 + 大小写变体）——每一档都是断言过的额度，
+// 不是文档。Go 1.22 的 ServeMux 不暴露已注册 pattern，枚举只能靠这张表。
+type anonAuthRouteLimit struct {
+	Route      string // authHandler.ServeHTTP 的 sub（路径去掉 /v1/auth/ 与尾斜杠）
+	Method     string
+	PerMinIP   int // IP 维：每分钟次数；0 = 没有该维度
+	PerHourIP  int // IP 维：每小时次数；0 = 没有该维度
+	PerMinUser int // username 维：每分钟次数；0 = 没有该维度
+}
+
+// anonAuthRouteLimits 是匿名 /v1/auth/* 子路由的限流声明表（见上面的类型注释）。
+var anonAuthRouteLimits = []anonAuthRouteLimit{
+	{Route: "register/options", Method: http.MethodPost, PerMinIP: rlWebAuthnRegisterPerMin, PerHourIP: rlWebAuthnRegisterPerIPPerHour},
+	{Route: "register", Method: http.MethodPost, PerMinIP: rlWebAuthnRegisterPerMin, PerHourIP: rlWebAuthnRegisterPerIPPerHour},
+	{Route: "login/options", Method: http.MethodPost, PerMinIP: rlWebAuthnLoginPerMin, PerMinUser: rlWebAuthnLoginUserPerMin},
+	{Route: "login", Method: http.MethodPost, PerMinIP: rlWebAuthnLoginPerMin, PerMinUser: rlWebAuthnLoginUserPerMin},
+}
+
+// rateLimitedWebAuthnRegister 是匿名 Passkey 注册两跳共用的闸门：IP 维（分钟 + 小时）。
+// 两跳都得闸：只闸 options 能反复打 finish 撞 argon2/恢复码，只闸 finish 则 challenge 表照样能被灌。
+func rateLimitedWebAuthnRegister(w http.ResponseWriter, r *http.Request) bool {
+	if rateLimited(w, rlWebAuthnRegisterIP, clientIP(r)) {
+		return true
+	}
+	return rateLimited(w, rlWebAuthnRegisterIPHour, clientIP(r))
+}
+
+// rateLimitedWebAuthnLogin 是匿名 Passkey 登录两跳共用的闸门：IP 维 + username 维。
+// username 为空（discoverable）时只走 IP 维；key 统一小写，大小写变体不能换额度。
+func rateLimitedWebAuthnLogin(w http.ResponseWriter, r *http.Request, username string) bool {
+	if rateLimited(w, rlWebAuthnLoginIP, clientIP(r)) {
+		return true
+	}
+	if username == "" {
+		return false
+	}
+	return rateLimited(w, rlWebAuthnLoginUser, strings.ToLower(username))
+}
+
+// rateLimitedHook 是 POST /v1/hooks/{token} 的双维度限流入口：先 IP 维，再 token 维。
+// 先判 IP 是因为 token 可轮换（「换 token 即绕过」是老实现的洞），且 IP 额度比 token 宽
+// 一倍，正常多源同 IP 不会被误伤；反过来先判 token 没有额外收益。
 func rateLimitedHook(w http.ResponseWriter, r *http.Request) bool {
-	// IP 维：强度取决于 trustProxyHeaders（见 clientIP 的长注释）。
-	// 默认（不信任 XFF）时用的是 TCP 对端地址，客户端伪造不了；
-	// 开了 ANOTIFY_TRUST_PROXY 而前面又没有会覆写该头的反代时，这一维会被假 IP 绕过，
-	// 此时真正的防线是下面的 token 维 —— 两维并存就是为了让「绕过一维」不至于全盘失守。
+	// IP 维：强度取决于 trustProxyHeaders（见 clientIP）；开了 ANOTIFY_TRUST_PROXY 而没有
+	// 会覆写该头的反代时假 IP 能绕过，此时真正的防线是下面的 token 维 —— 两维并存正是为此。
 	if rlHookIP != nil {
 		if ok, retryAfter := rlHookIP.allowWithRetry(clientIP(r)); !ok {
-			writeRateLimited(w, "hook:ip", retryAfter)
+			writeRateLimited(w, "hook:ip", retryAfter, rlHookIP.window)
 			return true
 		}
 	}
@@ -286,7 +320,7 @@ func rateLimitedHook(w http.ResponseWriter, r *http.Request) bool {
 		// 会被一个乱扫把后面正常的 404 也变成 429）。
 		if token := r.PathValue("token"); token != "" {
 			if ok, retryAfter := rlHookToken.allowWithRetry(token); !ok {
-				writeRateLimited(w, "hook:token", retryAfter)
+				writeRateLimited(w, "hook:token", retryAfter, rlHookToken.window)
 				return true
 			}
 		}
@@ -295,13 +329,10 @@ func rateLimitedHook(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // writeRateLimited 写 429，并把「等多久 / 哪个维度」塞给最外层 accessLog。
-//
-// 为什么日志不在这里写：老实现限流器写一条 WARN、accessLog 再写一条 WARN，
-// 每个 429 双写；c=16 打满时 10 秒能刷出 75MB 日志（issue #245）。
-// 现在只由 accessLog 写**唯一一行**，代价是维度信息要靠 statusWriter 往外传。
-// 故意**不**加响应头暴露维度名：那是内部实现细节，只进日志。
-func writeRateLimited(w http.ResponseWriter, scope string, retryAfter time.Duration) {
-	secs := retryAfterSeconds(retryAfter)
+// 日志只由 accessLog 写一行（#245：两端都写时 c=16 能刷出 75MB）；维度名只进日志，不进响应头。
+// window 是该维度的窗口长度（`fixedWindow.window`）：Retry-After 的上界就是它。
+func writeRateLimited(w http.ResponseWriter, scope string, retryAfter, window time.Duration) {
+	secs := retryAfterSeconds(retryAfter, window)
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	if sw, ok := w.(*statusWriter); ok {
 		sw.retryAfter = secs
@@ -310,17 +341,21 @@ func writeRateLimited(w http.ResponseWriter, scope string, retryAfter time.Durat
 	writeErr(w, 429, "请求过于频繁，请稍后再试")
 }
 
-// retryAfterSeconds 把窗口剩余时长换算成 Retry-After 秒，并夹到 [1,60]。
-//
+// retryAfterSeconds 把窗口剩余时长换算成 Retry-After 秒，并夹到 [1, 窗口长度]。
 // 向上取整：剩余 0.2s 也要让调用方至少等 1s，否则立刻重试只会再吃一次 429。
-// 上限 60 对应固定窗口的长度（窗口是个配置常量，将来调长再改这里）。
-func retryAfterSeconds(d time.Duration) int {
+// 上界是窗口长度而不是写死的 60（#618）：rlWebAuthnRegisterIPHour 是第一个 time.Hour
+// 窗口，写死 60 会把「还要等 3599s」说成「等 60s」，客户端就 60s 一轮地吃 429。
+func retryAfterSeconds(d, window time.Duration) int {
 	secs := int(math.Ceil(d.Seconds()))
 	if secs < 1 {
 		return 1
 	}
-	if secs > 60 {
-		return 60
+	maxSecs := int(math.Ceil(window.Seconds()))
+	if maxSecs < 1 {
+		maxSecs = 1
+	}
+	if secs > maxSecs {
+		return maxSecs
 	}
 	return secs
 }
