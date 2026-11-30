@@ -20,9 +20,8 @@ import (
 // 组织（org）这一层已经删除：一套部署 = 一个团队，`namespace_id`
 // 是行上唯一的隔离维度，没有比它更粗的过滤锚点了。
 const (
-	// DefaultNamespaceSlug 是注册时给新命名空间取的 slug 基名。
-	// 全局唯一（UNIQUE(slug)），所以第二个及以后的用户拿到
-	// `default-2`、`default-3`…
+	// DefaultNamespaceSlug 是首个注册建出的命名空间 slug（#621：一套部署只建这一个）。
+	// 全局唯一（UNIQUE(slug)）；重算兜底见 createDefaultNamespaceTx。
 	DefaultNamespaceSlug = "default"
 	// DefaultNamespaceName 是默认命名空间的展示名。
 	DefaultNamespaceName = "默认"
@@ -462,9 +461,7 @@ func namespaceSlugWithSuffix(base string, n int) string {
 }
 
 // uniqueNamespaceSlugTx 返回一个**全局未占用**的 slug：base，或 base-2、base-3…
-//
-// slug 是全局唯一的（UNIQUE(slug)），而注册时会固定取 `default` 作基名
-// —— 第二个用户起就必须退让成 `default-2`。
+// `default` 只由首个注册占用（#621）；default-2 这类退让只剩并发兜底价值。
 func uniqueNamespaceSlugTx(ctx context.Context, tx *sql.Tx, base string) (string, error) {
 	for n := 1; n < 10000; n++ {
 		cand := base
@@ -483,14 +480,22 @@ func uniqueNamespaceSlugTx(ctx context.Context, tx *sql.Tx, base string) (string
 	return "", fmt.Errorf("no free namespace slug left for %q", base)
 }
 
-// createDefaultNamespaceTx 在调用方事务内建一个 `default*` 命名空间（**不播种**，
-// 播种由调用方决定顺序：注册要求「用户 + 命名空间 + 内置能力」全在一个事务里）。
-//
-// slug 全局唯一后多了一个竞争点：两个并发注册都可能看到 `default` 空位，
-// 后写者会撞 UNIQUE(slug)。撞了就**重算一次 slug**（`default-2`、`default-3`…），
-// 不把裸的约束错误抛给调用方（那会变成一个莫名其妙的 500）。
-// 重试在同一事务内是安全的：SQLite 的唯一约束失败只回滚那一条语句（ABORT），
-// 事务仍可用 —— 与 InstallPlaybook 里「唯一冲突不是真错误」同一处理方式。
+// createDefaultNamespaceOnceTx 只在本部署还没有命名空间时建 `default`（#621），
+// 已有就返回 (nil, nil) —— 一套部署只一个；判据与并发论证见 registerUser。
+func createDefaultNamespaceOnceTx(ctx context.Context, tx *sql.Tx) (*Namespace, error) {
+	var n int64
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM namespaces`).Scan(&n); err != nil {
+		return nil, fmt.Errorf("count namespaces for default: %w", err)
+	}
+	if n > 0 {
+		return nil, nil
+	}
+	return createDefaultNamespaceTx(ctx, tx)
+}
+
+// createDefaultNamespaceTx 在调用方事务内建一个 `default*` 命名空间（**不播种**，播种顺序由调用方定）。
+// 同一个写锁下 `default` 不会被第二个写者抢走，撞 UNIQUE(slug) 只剩兜底意义：撞了就重算一次
+// slug（`default-2`…）而不是抛裸约束错误（那会变成莫名其妙的 500）；重试在同事务内安全（ABORT）。
 func createDefaultNamespaceTx(ctx context.Context, tx *sql.Tx) (*Namespace, error) {
 	const attempts = 3
 	var lastErr error

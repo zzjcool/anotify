@@ -308,6 +308,7 @@ scope:
   deployment_scope: "全部署"
   no_namespace_here: "这一页不分命名空间"
   healed: "你之前所在的命名空间已被删除，已切换到 {ns}"
+  shared_note: "这个部署里的命名空间由所有成员共用"
 graph:
   zoom_in: 放大
   replay: 重播动画

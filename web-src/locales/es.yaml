@@ -306,6 +306,7 @@ scope:
   deployment_scope: "Todo el despliegue"
   no_namespace_here: "Esta página no depende del espacio de nombres"
   healed: "El espacio de nombres en el que estabas se eliminó; se cambió a {ns}"
+  shared_note: "Los espacios de nombres de este despliegue son compartidos por todos los miembros"
   deployment_wide_hint: "Esta página es común a todo el despliegue y no cambia al cambiar de espacio de nombres"
 graph:
   zoom_in: Acercar

@@ -306,6 +306,7 @@ scope:
   deployment_scope: "デプロイ全体"
   no_namespace_here: "このページは名前空間に分かれていません"
   healed: "以前の名前空間は削除されたため、{ns} に切り替えました"
+  shared_note: "このデプロイのネームスペースは全メンバーで共有されます"
   deployment_wide_hint: "このページはデプロイ全体で共通で、名前空間の切り替えでは変わりません"
 graph:
   zoom_in: 拡大

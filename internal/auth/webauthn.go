@@ -228,8 +228,12 @@ func (s *Service) ensureRegisteredUser(ctx context.Context, u *store.User) (*sto
 	// 注册都读到 count=0、双双拿到 admin（#240 放开连接池后暴露）；护栏见
 	// first_admin_test.go 的 TestConcurrentFirstRegister_ExactlyOneAdmin。
 	u.Role = store.RoleAuto
-	// 建用户 + `default` 命名空间 + 播种内置能力，**在同一个事务里**完成（#204 A1 / #207）：
-	// 任一步失败整体回滚，不留「没有命名空间的半成品用户」，所以失败是**致命错**（让调用方重试）。
+	// 建用户 +（首个注册时）`default` 命名空间，**在同一个事务里**完成（#204 A1 / #207 / #621）。
+	//
+	// 与旧实现的语义差别（是加强，不是放宽）：旧路径「先建用户，再补救命名空间」在
+	// 补救失败时只留一个没有命名空间的半成品（所有资源端点无处安放，没人会发现）。
+	// RegisterUser 是原子的：建 user / namespace 失败会整体回滚 —— 所以这里把失败
+	// 当成**致命错**返回给调用方让它重试注册，而不是继续往下签发一个空壳账号。
 	ns, nerr := s.db.RegisterUser(ctx, u)
 	if nerr != nil {
 		slog.Error("register: register user with namespace failed",
@@ -239,11 +243,14 @@ func (s *Service) ensureRegisteredUser(ctx context.Context, u *store.User) (*sto
 		)
 		return nil, fmt.Errorf("auth: 注册失败（已回滚，未建用户）: %w", nerr)
 	}
-	slog.Info("register: namespace ready",
-		"event", "auth.register.namespace_ready",
-		"user_id", u.ID,
-		"namespace_id", ns.ID,
-	)
+	// #621：只有首个注册建出 default，其余返回 nil（正常值，不是失败）。
+	if ns != nil {
+		slog.Info("register: default namespace ready",
+			"event", "auth.register.namespace_ready",
+			"user_id", u.ID,
+			"namespace_id", ns.ID,
+		)
+	}
 	if u.Role == store.RoleAdmin {
 		slog.Info("first user promoted to admin",
 			"event", "auth.register.first_admin",
