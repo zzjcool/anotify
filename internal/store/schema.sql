@@ -856,15 +856,5 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
 
--- +migration 19 task_budget_backfill
--- #800：旧版本建行只写默认 3/0，新代码改为建行即钉住 spec；只回填**从未执行过**（attempt=0）的 pending 行
--- （attempt>0 的预算已在 grant 时钉住，改它们等于追溯改写正在执行的任务）。json_valid 拦住坏正文（json_extract 遇到它会报错并回滚整次 Open）。
-UPDATE tasks
-   SET max_attempts = COALESCE((SELECT CASE WHEN CAST(json_extract(cv.spec,'$.lifecycle.maxAttempts') AS INTEGER) > 0
-                                            THEN CAST(json_extract(cv.spec,'$.lifecycle.maxAttempts') AS INTEGER) END
-                                 FROM capability_versions cv WHERE cv.id = tasks.capability_id), 3),
-       idempotent = COALESCE((SELECT CASE WHEN json_extract(cv.spec,'$.lifecycle.idempotent') THEN 1 END
-                                FROM capability_versions cv WHERE cv.id = tasks.capability_id), 0)
- WHERE phase = 'pending' AND attempt = 0
-   AND EXISTS (SELECT 1 FROM capability_versions cv
-                WHERE cv.id = tasks.capability_id AND json_valid(cv.spec));
+-- +migration 19 poll_lease
+ALTER TABLE sources ADD COLUMN poll_lease_until INTEGER; -- 跨进程轮询租约（#805）：持租到期时刻（unix 秒），空 = 无人持租
