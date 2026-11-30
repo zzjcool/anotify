@@ -39,6 +39,7 @@ const (
 	reasonImmutableField          = "immutable_field"
 	reasonTooManyRequests         = "TooManyRequests"
 	reasonValueInvalid            = "value_invalid"
+	reasonInvalidJSON             = "invalid_json"
 )
 
 type statusDoc struct {

@@ -1140,7 +1140,7 @@ func srcDecodeJSON(raw []byte, dst any, strict bool) error {
 		dec.DisallowUnknownFields()
 	}
 	if err := dec.Decode(dst); err != nil {
-		return srcDecodeError(err)
+		return strictJSONError(err, raw, dst, "")
 	}
 	if dec.More() {
 		return errStatus(http.StatusBadRequest, reasonBadRequest, "unexpected trailing JSON value")
@@ -1163,20 +1163,6 @@ func srcReadBody(r *http.Request, limit int64) ([]byte, error) {
 		return nil, errStatus(http.StatusRequestEntityTooLarge, reasonBadRequest, "request body is too large")
 	}
 	return raw, nil
-}
-
-// srcDecodeError 只区分三件客户端能据此行动的事：未知字段 / 类型错 / 不是合法 JSON。
-//
-// 不透传解析器的原始文本：它随 Go 版本漂移，且可能把请求片段带进响应。
-func srcDecodeError(err error) error {
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(err, &typeErr) {
-		return unknownFieldError(err)
-	}
-	if strings.Contains(err.Error(), "unknown field") {
-		return errStatus(http.StatusBadRequest, reasonUnknownField, err.Error())
-	}
-	return errStatus(http.StatusBadRequest, reasonBadRequest, "request body is not valid JSON")
 }
 
 // srcPathName 取路径里的 {name}（去空白；空值在 store 侧一律 404）。

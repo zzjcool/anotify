@@ -947,7 +947,7 @@ func nodeDecodeConfigStrictJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return unknownFieldError(err)
+		return strictJSONError(err, raw, dst, "")
 	}
 	return nil
 }
@@ -1012,7 +1012,7 @@ func nodeDecodeOptionalJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return unknownFieldError(err)
+		return strictJSONError(err, trimmed, dst, "")
 	}
 	return nil
 }
