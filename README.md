@@ -64,29 +64,16 @@ docker run -d --name anotify -p 8080:8080 -v anotify-data:/data \
   ghcr.io/zzjcool/anotify:latest
 ```
 
-镜像托管在 GHCR：`ghcr.io/zzjcool/anotify`。推送 main 自动构建 `latest` + `sha-<短hash>`，打 `v*` tag 额外出版本号 tag（CI 见 `.github/workflows/docker.yml`）。拉取受限时把 compose 的 `image:` 换成 `build: .` 就地构建（`make docker` 是本机构建 `anotify` 镜像的入口）。
+### 放在反向代理 / CDN 后面
 
-## 📮 接入你的 Agent
+- **反代不要覆盖或删除中枢的响应头**：`Content-Security-Policy`、`X-Frame-Options`、
+  `X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`（https 部署多一个
+  `Strict-Transport-Security`）由中枢自己下发，是点击劫持/XSS 兜底的那一层；在 nginx/CDN 上
+  再写一份只会漂移（例如把 `frame-ancestors 'none'` 改成 `SAMEORIGIN`）。
+- `ANOTIFY_RP_ORIGIN` 必须写成**公网实际访问的** `https://` 地址：它同时决定 Session Cookie 的
+  `Secure` 属性与 HSTS 是否下发（进程自己不看 `r.TLS`，TLS 在反代终结）。
 
-在控制台建一个源（事件的入口：定时 / Webhook / 手动触发），再到 API Keys 页新建一把
-`notify:send` 的 Key（前缀 `ant_send_`，明文只显示一次），然后把事件 POST 进中枢：
-
-```bash
-curl -X POST https://你的域名/v1/namespaces/{namespace}/events \
-  -H "Authorization: Bearer ant_send_..." \
-  -H "Content-Type: application/json" \
-  -d '{"source":"github","type":"pull_request.opened","id":"pr-1234-opened","payload":{"pr":1234,"repo":"acme/api"}}'
-```
-
-- `source` 必填，是命名空间里的**源名**（不是 id、不是 token）；`type` 省略时回落成源名
-- `id` 是外部投递幂等键：**同一源内**、保留窗口内同 `id` 只算一条事件（去重键 = 命名空间 + 源的稳定 id + `id`，跨源不互相去重；回执 `duplicate: true`、不重复派发），窗口外同 `id` 按新事件收
-- `payload` 是任意 JSON 对象（一层覆盖源配置里的打底载荷，不做深合并）
-- API Key 只存 argon2id 哈希，scope 目前只有 `notify:send`（它护的就是这个入口）
-
-控制台首页「接入你的 Agent」给出 pi 插件的安装命令：`pi install npm:pi-anotify`；
-`/docs.html` 页有同一份可复制片段，字段与错误码的正本是 `api/ingress.yaml`。
-
-## 🖥 节点（anode）
+## 节点（anode）
 
 中枢只负责派发，**真正执行能力的是节点** `anode`（独立二进制，跑在你自己的机器上；
 它连中枢、拉能力、执行脚本、回报结果/emit）。默认走**一条命令**——中枢「节点」页注册节点后

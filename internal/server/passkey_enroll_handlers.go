@@ -74,7 +74,7 @@ func (h *passkeyEnrollHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 func (h *passkeyEnrollHandler) create(w http.ResponseWriter, r *http.Request) {
 	var req enrollCreateReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	uid := auth.UserIDFromContext(r.Context())
@@ -151,7 +151,7 @@ func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id 
 	}
 	var req enrollRequestReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	secret, err := h.mgr.RequestKnock(id, req.DeviceHint)
