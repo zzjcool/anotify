@@ -7,7 +7,7 @@
   .c2-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
   .c2-json { min-height: 110px; font-family: var(--font-mono); }
   .c2-state { margin-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .vars-paused { color: var(--warn); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+  .vars-paused { color: var(--pill-warn-fg); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
   /* 错误态颜色在 ui.css 的「状态语义修饰 is-*」一节（#372）。 */
   .c2-row { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
   .c2-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
@@ -82,14 +82,14 @@
   .nd-dep { align-items: center; gap: 8px; }
   .nd-dep-name { font-family: var(--font-mono); font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
   /* 配置漂移：不是普通文本，是带周界的警示条 */
-  .nd-drift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent); border-radius: var(--r-sm); background: var(--warn-soft); font-size: 12px; line-height: 1.5; color: var(--warn); }
+  .nd-drift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent); border-radius: var(--r-sm); background: var(--warn-soft); font-size: 12px; line-height: 1.5; color: var(--pill-warn-fg); }
   .nd-drift-ico { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; border-radius: var(--r-full); background: var(--warn); color: var(--surface-1); font-size: 11px; font-weight: 700; line-height: 1; }
   @media (max-width: 760px) { .c2-grid { grid-template-columns: minmax(0,1fr); } }
   /* ---------- ② Node YAML：唯一的编辑面（读的是服务端原文，写的是同一份文本） ---------- */
   .yd-block { margin-top: 12px; }
   .yd-pre { max-height: 340px; overflow: auto; margin: 0; }
   .yd-errors { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-  .yd-error { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--error) 38%, transparent); border-radius: var(--r-sm); background: var(--error-soft); font-size: 12px; line-height: 1.5; color: var(--error); overflow-wrap: anywhere; }
+  .yd-error { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--error) 38%, transparent); border-radius: var(--r-sm); background: var(--error-soft); font-size: 12px; line-height: 1.5; color: var(--pill-error-fg); overflow-wrap: anywhere; }
   .yd-error-field { font-family: var(--font-mono); color: var(--text); }
 </style>
 {{end}}
@@ -163,7 +163,12 @@
     </section>
     <div class="c2-grid"><section class="card card-pad"><div class="card-title" id="node-deployments-title">{{t "nodes.v4.artifacts"}}</div><div id="node-deployments"></div></section><section class="card card-pad"><div class="card-title" id="node-tasks-title">{{t "nodes.v4.tasks"}}</div><div id="node-tasks"></div></section></div>
     <section class="card card-pad"><div class="card-title">{{t "nodes.v4.slots"}}</div><div id="node-slots"></div></section>
-    <section class="card card-pad"><div class="code-block"><div class="code-head">{{t "nodes.v4.bootstrap_title"}}</div><pre class="code-body nd-code">curl -fsSL https://&lt;your-hub&gt;/install-anode.sh | sh -s -- --name &lt;node&gt; --server https://&lt;your-hub&gt; --token &lt;node-token&gt;</pre></div></section>
+    <!-- 离线才给「重新安装」入口：占位命令没人填得出来，令牌也拿不回来。 -->
+    <section class="card card-pad" id="node-reinstall-card" hidden>
+      <div class="card-title">{{t "nodes.v4.wizard_reinstall_title"}}</div>
+      <p class="c2-note">{{t "nodes.v4.wizard_reinstall_hint"}}</p>
+      <div class="c2-actions"><button id="node-reinstall" class="btn" type="button">{{t "nodes.v4.wizard_reinstall"}}</button></div>
+    </section>
   </div>
 </div></div>
 {{end}}
@@ -551,6 +556,7 @@
   /* ---------- ND-5：顶部事实条 ---------- */
   function renderFacts() {
     $('head-name').textContent = n.name; document.title = n.name + ' · Anotify';
+    $('node-reinstall-card').hidden = n.status.online !== false;
     const facts = $('node-facts'); facts.replaceChildren();
     facts.append(statusBadge());
     facts.append(chip(x('hostname'), n.status.hostname, 'hostname'));
@@ -584,7 +590,9 @@
     for (const [i, inst] of (n.instances || []).entries()) {
       const row = make('div', 'c2-row nd-slot');
       const head = make('span', 'nd-slot-head', dev('instance').replace('{n}', String(i + 1)));
-      head.append(make('span', 'badge ' + (inst.occupancy === 'occupied' ? 'badge-accent' : 'badge-neutral'), t(inst.occupancy)));
+      const occ = make('span', 'badge ' + (inst.occupancy === 'occupied' ? 'badge-accent' : 'badge-neutral'), t(inst.occupancy));
+      occ.title = inst.occupancy || '';
+      head.append(occ);
       row.append(head);
       row.dataset.slot = String(i); row.dataset.occupancy = inst.occupancy; if (inst.id) row.dataset.instanceId = inst.id; if (inst.task) row.dataset.task = inst.task;
       $('node-slots').appendChild(row);
@@ -643,8 +651,9 @@
         /* #374：已部署能力首屏只给「能力名 + 状态 + 原因」，digest 指纹（sha256:<64>）进开发者信息 */
         const cap = x.spec?.capability?.name || x.capability || '—';
         row.classList.add('nd-dep');
-        row.append(make('span', 'nd-dep-name', cap),
-          make('span', 'badge badge-neutral', x.state || t('unknown')));
+        const depState = make('span', 'badge badge-neutral', A.codeLabel('deployState', x.state) || t('unknown'));
+        depState.title = A.codeTitle('deployState', x.state) || '';
+        row.append(make('span', 'nd-dep-name', cap), depState);
         if (x.reason) row.append(make('span', 'c2-note', x.reason));
         depDev.push([cap + ' · digest', x.digest || '']);
         $(id).appendChild(row);
@@ -663,7 +672,7 @@
     if (!TASKS.length) { host.appendChild(make('div', 'c2-note', t('none'))); return; }
     const shown = tasksAll ? TASKS : TASKS.slice(0, TASK_ROWS);
     for (const task of shown) {
-      const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + ' · ' + task.status.phase);
+      const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + ' · ' + (A.codeLabel('phase', task.status.phase) || '—'));
       link.href = 'message.html?namespace=' + encodeURIComponent(namespace) + '&id=' + encodeURIComponent(task.metadata.name);
       row.appendChild(link); host.appendChild(row);
     }
@@ -697,6 +706,7 @@
     catch (e) { msg('node-action-state', errorText(e), true); } finally { $('node-rotate').disabled = false; }
   };
   $('node-token-close').onclick = () => { $('node-token').textContent = ''; $('node-token-result').hidden = true; };
+  $('node-reinstall').onclick = () => { location.href = 'nodes.html?reinstall=' + encodeURIComponent(name); };
   /* #546：后台刷新（切回标签页）—— 非用户主动，所以走守卫；不脏时照旧按服务端事实重建。 */
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && n) refreshVars();

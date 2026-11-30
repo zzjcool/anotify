@@ -24,6 +24,7 @@ common:
       forbidden: You do not have permission to do this
       not_found: This no longer exists
       conflict: Someone else changed it first
+      in_flight_tasks: Tasks are still running
       gone: This has expired
       throttled: Too many attempts
       rejected: The request was not accepted
@@ -35,6 +36,7 @@ common:
       forbidden: This is permissions, not a bug. Ask the namespace owner for resources inside a namespace, or the instance admin for instance-wide settings.
       not_found: It may have been deleted, or the name in the link is wrong.
       conflict: Reload to get the latest version, then try again.
+      in_flight_tasks: Uninstalling waits for these tasks to finish. To remove it now, use Force uninstall.
       gone: It was cleaned up or passed its retention window. It will not come back.
       throttled: Wait a minute. Retrying immediately is just refused again.
       rejected: Fix the input as described, then try again.
@@ -46,6 +48,11 @@ common:
     reload: Reload
     copy: Copy details
     request_id: 'Request ID: {id}'
+  uninstall_in_flight:
+    title: Tasks are still running
+    body: Uninstalling removes the capabilities and sources this install created, and some of those capabilities still have running tasks.
+    note: A forced uninstall lets them finish on the definition they were started with; only new triggers stop resolving to it. To wait for them, cancel and retry later.
+    confirm: Force uninstall
   dialog:
     title:
       confirm: Confirm
@@ -103,10 +110,15 @@ common:
         ja: 日本語に切り替える
         es: Cambiar a español
       dismiss:
-        zh-CN: 关闭语言提示
-        en: Dismiss language hint
-        ja: 言語のヒントを閉じる
-        es: Cerrar el aviso de idioma
+        zh-CN: 不再提示
+        en: "Don't show again"
+        ja: 今後表示しない
+        es: "No volver a mostrar"
+      keep:
+        zh-CN: '保持{lang}'
+        en: Keep {lang}
+        ja: '{lang}のまま'
+        es: Mantener {lang}
   sidebar:
     deployment: Self-hosted · Main workspace
   footer:
@@ -242,21 +254,21 @@ index:
   quickstart:
     cta: Connect a new Agent
     title: Connect your Agent
-    subtitle: Get notified automatically when your agent finishes
+    subtitle: Agent events · event stream · task chains
     recommended: Recommended
     copy: Copy
-    cmd_install: pi install npm:pi-anotify
-    steps_short: Install → Approve → Get notified
+    cmd_install: 'curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh'
+    steps_short: Sign in → Create source → Report event
     copy_prompt: Copy full guide
     docs: Docs →
     curl_example_title: Deploy done
-    cmd_a: 'Install the anotify notification plugin for me:
+    cmd_a: 'Help me wire Agent completion events into Anotify:
 
-      1. Run pi install npm:pi-anotify
+      1. Run curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh, approve it in the browser when prompted, and the credential is written on this machine
 
-      2. Run sh ~/.pi/agent/npm/node_modules/pi-anotify/common/login.sh
+      2. Create a Manual source named agent on sources.html
 
-      3. Show me the authorization link or code from the terminal — I''ll approve it in the browser and tell you the result
+      3. Follow the example on docs.html#agent to report an event when the Agent finishes
 
       '
   summary: '{total} events total · {today} today.'
@@ -335,16 +347,6 @@ message:
   back_events: 'Back to events'
   missing_id_hint: Deep links must carry a task id, for example message.html?id=tsk_xxx.
   not_found_hint: This task does not exist — it may have been cleaned up, or it belongs to another namespace.
-  task_state:
-    pending: Queued
-    assigned: Assigned
-    acked: Accepted
-    running: Running
-    succeeded: Succeeded
-    failed: Failed
-    canceled: Canceled
-    abandoned: Abandoned
-    lease_expired: 'Execution grant expired'
   node:
     central: Executed by hub
   chain:
@@ -362,6 +364,23 @@ message:
     attempt: "Attempt / maximum"
     cancel: "Cancel task"
     abandon: "Abandon task"
+    rerun: "Run again"
+    rerun_edit: "Edit params and run again"
+    rerun_title: "Run {name} again"
+    rerun_version: "Version"
+    rerun_version_live: "Current v{n} (your latest edit)"
+    rerun_version_live_unknown: "Current version"
+    rerun_version_original: "Original v{n}"
+    rerun_note: "This creates a new task; the original stays unchanged."
+    rerun_params_hint: "Parameters are copied from the original task and aligned to the selected version's params contract (defaults filled, fields outside the contract ignored); a violation is rejected — use \"Edit params and run again\"."
+    rerun_running: "Starting re-run…"
+    rerun_gone: "This capability was deleted or renamed, so it cannot be re-run."
+    rerun_prefill_unavailable: "The browser refused to stash the parameters (storage unavailable); re-enter them on the capability page."
+    rerun_of_prefix: "This is a re-run of "
+    rerun_of_suffix: "."
+    no_retry_attempt: "Attempt {n} · no automatic retry"
+    retry_note: "No automatic retry: \"Allow automatic retries\" is off for this capability."
+    no_retry_none: "No automatic retry"
     confirm_cancel: "Cancel this task? Execution authorization will be revoked and the current execution stopped."
     confirm_abandon: "Abandon this task? Execution stops without an automatic retry."
     params: "Task input parameters"
@@ -458,7 +477,7 @@ login:
       err_rate_limited: Too many sign-up attempts. Wait a moment, then try again.
       success: Account created — taking you to the workspace…
   ios_tip_label: 'iOS users: '
-  ios_tip: to receive push notifications, first open this site in Safari, tap Share → Add to Home Screen, then launch from the home screen icon and sign in.
+  ios_tip: first open this site in Safari, tap Share → Add to Home Screen, then launch from the home screen icon and sign in.
   recovery_soon: ''
   recovery:
     toggle: Can't use Passkey? Sign in with a recovery code
@@ -529,6 +548,8 @@ keys:
     last_used: Last used
     status: Status
     actions: Actions
+  caption:
+    my_keys: My API keys
   security:
     title: Key security best practices
     point1_prefix: 'Key plaintext is '
@@ -546,10 +567,10 @@ keys:
     subtitle: Give it a name and choose its scopes
     name_label: Name
     name_placeholder: e.g. Local dev / CI pipeline / Production Agent
-    scope_label: Scopes (multi-select, least-privilege)
+    scope_label: Scope
     scope_send_label: Send
-    scope_send_desc: For Agents / CI to POST notifications. Prefix ant_live_
-    scope_hint: 'Least privilege: send and receive are separate, so a leaked Key only affects one side.'
+    scope_send_desc: For Agents / CI to POST events. Prefix ant_live_
+    scope_hint: 'This Key can only report events; it cannot read anything in the console.'
     cancel: Cancel
     generate: Generate Key
     generating: Generating…
@@ -700,6 +721,10 @@ docs:
     method: Method
     path: Path
     desc: Description
+  caption:
+    endpoints: Endpoints
+    ops: Operations
+    params: Parameters
   back_top: Back to top
   toc:
     agent: Connect Agent
@@ -753,14 +778,14 @@ docs:
     optional: Optional
     params:
       title: Event fields
-      source: Event source. It doubles as the origin capability name (github, cron, http).
+      source: The source name inside the namespace (not a capability name). The source must already exist, otherwise 404.
       type: Event type, a name meaningful to that source (e.g. pull_request.opened).
       payload: Event payload, passed through verbatim as the downstream task params.
-      idem: 'De-duplication key. The same source + idemKey produces one event only.'
-      trace: Explicit trace id. A new trace is created when omitted.
+      idem: 'De-duplication key. The same source + id produces one event only.'
     note: A 200 is returned as soon as the event is stored. Dispatch failures still return 200 — events are never lost because a downstream step failed; you can replay later.
     curl:
       title: curl example
+      prereq: 'The <code class="doc-code">agent</code> source in the example must exist first (step 1 of Connect Agent); otherwise the copied command returns 404 source not found.'
   node:
     intro: 'Nodes run code. A node connects to the hub, declares which capabilities it can run, then takes assign frames.'
     connect:
@@ -776,17 +801,20 @@ docs:
   your_domain: your-domain
   agent:
     title: Connect Agent
-    intro: 'Anotify''s core scenario: <b class="doc-em">when an Agent finishes a task, the notification is automatically pushed to all your devices</b>. Setup is two steps — create a reporting Key, then send a POST request when the task ends.'
+    intro: 'Anotify''s core scenario: <b class="doc-em">when an Agent finishes a task, that completion becomes an event in the event stream</b>, dispatched to capabilities along the source''s downstream table. Setup is two steps — create a source and a reporting Key, then send a POST request when the task ends.'
     step1:
-      title: Create a reporting Key
-      desc: Go to the <a href="keys.html" class="doc-link">API Keys</a> page and create a Key with <code class="doc-code">notify:send</code> scope (prefix <code class="doc-code">ant_live_</code>). Save it immediately.
+      title: Create a source and a reporting Key
+      desc: Go to <a href="sources.html" class="doc-link">Sources</a> and create a Manual source (the example uses <code class="doc-code">agent</code>); then go to the <a href="keys.html" class="doc-link">API Keys</a> page and create a Key with <code class="doc-code">notify:send</code> scope. Save it immediately.
     step2:
       title: Report when the task ends
       desc: On an Agent completion event (e.g. pi's <code class="doc-code">agent_settled</code>) or at the end of a script, include the Key and <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> (namespace = your namespace).
+    login:
+      title: Or let the script create the Key
+      note: 'Run the command below on your machine and approve it in the browser; the credential is written to <code class="doc-code">~/.config/anotify/credentials.json</code>. Replace <code class="doc-code">ANOTIFY_BASE_URL</code> and the domain in the command with your hub URL (both must match) — the script takes the address from that variable or its first positional argument and exits without one.'
     curl:
-      title: Minimal setup · one curl to push to all devices
+      title: Minimal setup · one curl to report an event
     journey:
-      title: A notification's journey
+      title: An event's journey
   api:
     title: API overview
     base_url: Base URL
@@ -799,22 +827,22 @@ docs:
       tasks: 'Task list (event stream)'
       notifications: Notification history list
       node_stream: Node WebSocket protocol
-      stream: WebSocket long-poll receiving
+      stream: Node long-poll (node protocol)
       keys_list: API Key list
       keys_create: Create API Key
       passkey: Passkey register / login
   auth:
     title: Authentication
-    intro: 'Two credential types, for two kinds of callers. <b class="doc-em">Least privilege</b>: send and receive are separate, so a leaked Key only affects one side.'
+    intro: 'Two credential types, for two kinds of callers. <b class="doc-em">Least privilege</b>: an API Key can only report events; console reads and writes go through the session Cookie.'
     key:
       title: API Key (Bearer)
-      li1: · For Agent reporting / receiver long-poll connections
+      li1: · For Agent and CI event reporting
       li2: '· Header: <code class="doc-code">Authorization: Bearer ant_…</code>'
       li3: '· scope: <code class="doc-code">notify:send</code> (event ingress <code class="doc-code">POST /v1/namespaces/{ns}/events</code>)'
       li4: · Server stores only an argon2id hash; plaintext is shown once at creation
     passkey:
       title: Session Cookie
-      li1: · For workspace browser access (Overview / Devices / Keys management)
+      li1: · For workspace browser access (Overview / Events / Keys management)
       li2: · WebAuthn passwordless login, biometric or device key
       li3: · httpOnly Cookie; multi-device sessions are independent and individually revocable
       li4: '· Cross-device: platform sync / one-time connection guide / recovery code fallback'
@@ -833,6 +861,7 @@ cliauth:
   entry:
     heading: Enter authorization code
     sub: After running the login script in your terminal, enter the 8-character code shown there to authorize it.
+    code_label: 8-character code shown in your terminal
     placeholder: XXXX-XXXX
     hint: Valid for 10 minutes · Case-insensitive · No ambiguous characters like 0/O or 1/I
     continue: Continue
@@ -847,12 +876,8 @@ cliauth:
     switch_prefix: 'Not '
     switch_suffix: '? Sign out and switch account →'
     scopes_label: Permissions (select at least one)
-    scope_send_label: Send notifications
-    scope_send_desc: Allow the agent to send notifications
-    scope_receive_label: Receive notifications
-    scope_receive_desc: Receive / subscribe to notifications
-    scope_read_label: View devices
-    scope_read_desc: View the device list
+    scope_send_label: Report events
+    scope_send_desc: Allow the Agent and CI to report events
     scopes_required: Select at least one permission
     approve: Approve
     deny: Deny
@@ -924,6 +949,7 @@ passkeyenroll:
   entry:
     heading: Enter enrollment code
     sub: After starting enrollment in Security & Login on a signed-in device, enter the 8-character code shown there.
+    code_label: 8-character add code shown on your other device
     continue: Continue
     busy: Looking up session…
     not_found: No session matches this code. Check it and try again.
@@ -999,6 +1025,10 @@ admin:
     users: Users
     messages: Messages
     sessions: Sessions
+  caption:
+    users: Users
+    messages: Messages
+    sessions: Active sessions
   users:
     user: User
     role: Role
@@ -1386,6 +1416,7 @@ caps:
   test:
     title: 'Test run'
     title_named: 'Test capability {name}'
+    rerun_from: "Loaded the parameters of task {task}; the version defaults to the current one."
     hint: 'A test run really creates and dispatches a task (it is not a preview): the event is marked origin=test and excluded from statistics.'
     version: 'Version'
     version_hint: 'Defaults to the current live version; an explicit version must already exist.'
@@ -1430,20 +1461,43 @@ caps:
     cancel: 'Cancel'
     created: 'Capability created from YAML'
     empty: 'Paste a YAML document first'
+code:
+  event_reason:
+    Ingested: Received
+    Pruned: Pruned
+  cond_status:
+    "True": OK
+    "False": Not met
+    Unknown: Unknown
+  cond_reason:
+    Valid: OK
+    Invalid: Invalid definition
+    NoMatchingNode: No node declares this capability
+    CommandMissing: No start command configured
+    ValueMissing: A required value is missing
+    ConfigPending: Config not yet pushed to the node
+    NodeOffline: No online node can run it
+    NamespaceUnauthorized: The node is not authorized for this namespace
+    NotFound: The downstream capability does not exist
+    NotDeployed: Not deployed to any node yet
+    Stale: The version on the node is out of date
+  item_state:
+    ok: OK
+    no_node: No available node
+  deploy_state:
+    applied: Deployed
+    pending: Deploying
+    failed: Deploy failed
 prune:
-  no_edge: no candidate connected
   no_target: 'The source has no targets'
-  no_capability: target capability does not exist
-  param_schema: params do not satisfy the target contract
-  param_missing: missing required param
-  param_type: param type mismatch
-  no_node: target capability has no online node
-  foreign_user: crosses namespace/user
   event_schema: 'The event payload does not match the payload contract the source declares'
-  target_not_declared: "The target is not declared in this capability's next"
+  param_schema: params do not satisfy the target contract
+  param_type: param type mismatch
+  param_missing: missing required param
+  capability_disabled: the target capability is disabled
+  no_match: the event type is not in the target's match.types
   max_hops: hop budget exhausted (chain too deep)
-  budget: this trace hit its task budget
-  no_impl: the target is a placeholder (noop) — the hub will not run it
+  budget: this trace hits its task budget
 nodes:
   title: Nodes
   subtitle: 'A node knows how to run a capability; the hub only tells it what to do.'
@@ -1480,6 +1534,7 @@ nodes:
       bad_sha: The hub binary may have been tampered with — refused
       download_failed: The node could not download the agent binary
       not_supported: This platform does not support replacing itself (e.g. a read-only filesystem inside a container)
+      drain_unconfirmed: 'The node could not finish draining (process groups not yet reaped); the binary was not replaced and the node resumed work'
       node_offline: 'The node is offline — cannot reach it'
       agent_binary_unavailable: The hub does not ship an agent binary
   status:
@@ -1552,31 +1607,59 @@ nodes:
     title: "Nodes & configuration"
     subtitle: "Register nodes · online and configuration state · edit per node"
     register: "Register Node"
-    name: "Cluster-unique name"
-    create: "Create, then issue identity token"
-    cancel: "Close and clear plaintext"
+    name: "Node name"
+    cancel: "Cancel"
     refresh: 'Refresh'
     loading: "Loading…"
-    empty: "No cluster Nodes. Register, issue a token, then install locally."
+    empty: "No nodes yet. A node is the machine that actually runs capabilities — register one to start."
     token: "Node identity token"
-    token_warning: "Plaintext is returned only this time. This is a long-lived identity, not one-use bootstrap; no expiresAt. Explicit rotation invalidates old tokens and sessions. Keep it out of URLs, logs and vars."
+    token_warning: "This token is shown once and acts as the machine's password. Copy it before closing; if lost, rotate it on the node page."
+    wizard_step_env: "Name & environment"
+    wizard_step_cmd: "Install command"
+    wizard_step_wait: "Wait for it to connect"
+    wizard_name_ph: "build-01"
+    wizard_name_hint: "Lowercase letters, digits and - . _, starting with a letter or digit, max 63 characters. e.g. build-01"
+    wizard_name_invalid: "Use lowercase letters, digits and - . _, starting with a letter or digit (max 63 characters). e.g. build-01"
+    wizard_name_taken: "That name is already used by {name}. Pick another, or rotate its token on the node page."
+    wizard_env_legend: "Where it runs"
+    wizard_env_user: "Linux server (normal user; the script uses sudo)"
+    wizard_env_root: "Server or container where you logged in as root"
+    wizard_env_download: "Only download it — I manage the process"
+    wizard_ns_legend: "Namespaces this node serves"
+    wizard_ns_all: "All"
+    wizard_ns_loading: "Loading namespaces…"
+    wizard_ns_none: "No namespaces yet; the node serves all of them."
+    wizard_ns_hint: "With “All”, this machine takes tasks from every namespace. If you pick only some, the hub sends it tasks from those only."
+    wizard_generate: "Generate install command"
+    wizard_creating: "Registering…"
+    wizard_cmd_title: "Run this on {name}"
+    wizard_copy_cmd: "Copy command"
+    wizard_cmd_hint: "Run it as your normal user on that machine; don't add sudo or switch to root. The script downloads, verifies and starts anode, asking for your password when needed."
+    wizard_hint_root: "Logged in as root or inside a container: the command includes --no-systemd. Start anode with the line the script prints at the end."
+    wizard_hint_download: "Download only: files land in ~/anode and no service is installed; start it with the command below."
+    wizard_waiting: "Waiting for {name} to connect… ({elapsed})"
+    wizard_online: "{name} is connected · {host} · {os}/{arch}"
+    wizard_timeout: "Not connected after 10 minutes. Common causes: the command didn't finish, the machine can't reach {hub}, or the token was copied incompletely."
+    wizard_no_namespaces: "This node has no namespace to serve yet: what the hub allows and what the machine itself declares don't overlap. Check the choice in step 1, or the namespace list in this machine's configuration."
+    wizard_later: "Later"
+    wizard_open: "Open node"
+    wizard_manual: "Manual install (optional)"
+    wizard_manual_hint: "Not needed if you use the command above"
+    wizard_manual_setup: "Start it on this machine"
+    wizard_reinstall_title: "This node is offline"
+    wizard_reinstall: "Reinstall this node"
+    wizard_reinstall_hint: "While it is offline you can generate a fresh install command. It issues a new token; the old token and old sessions stop working immediately."
+    wizard_reinstall_confirm: "Reinstall {name}? A new token is issued, the old one stops working immediately, and you have to run the install command on that machine again."
     rotate: "Rotate identity token"
     more: 'More actions'
     rotate_confirm: "Rotate identity for {name}? The node is disconnected immediately and stays offline until you reinstall anode with the new token or update anode.yaml and restart it."
     bootstrap_title: "One-command install (run it on the node host)"
-    bootstrap_hint: "This command downloads and verifies the node binary, preflights the identity against the hub, writes the config and the service unit, then starts the service. When it needs privileges the script asks for your password itself — do not prefix the command with sudo. The plaintext token is shown in this panel only and cannot be retrieved once you close it."
-    copy_bootstrap: "Copy install command"
-    local_setup: "Local setup & three public commands"
     setup_hint: 'Save anode.yaml before running install or serve; installation uses an issued token and never registers on its own. ANOTIFY_ARTIFACT_DIR is node-provided; diagnostics show names/sources, not absolute export paths.'
-    copy_emit: "Copy emit command"
-    emit_hint: "This line uses “{cap}”, a capability that already exists on this instance. emit runs inside a task on the node (the task token is supplied for you) — don’t run it in your own shell."
-    emit_none: "This instance has no capability yet — create one first, then this command becomes runnable."
-    emit_create: "Create a capability →"
     online: "Online"
     offline: "Offline"
     unknown: "Unknown (no explicit local assertion)"
     occupied: "Occupied (running, reserved or reaping)"
-    idle: "Idle (busy=false)"
+    idle: "Idle"
     slots: "Physical slot facts"
     slot_note: "Only busy=false on a valid slot means idle; slot 0 is valid. A terminal Task is not evidence of physical reaping. Missing busy/instances never implies idle."
     effective_namespaces: "Effective namespaces (declared ∩ allowed)"
@@ -2357,7 +2440,7 @@ ui:
     delta_na: No comparison yet
     spark: 7-day trend
   index:
-    quickstart_hint: One line and your agent is set up
+    quickstart_hint: One command to get a reporting key on this machine
     pull_hint: Pull to refresh
     pull_ready: Release to refresh
     pull_loading: Refreshing…

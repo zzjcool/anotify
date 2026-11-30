@@ -138,8 +138,8 @@ func TestAPIKey_RevokedKeyRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create key: %v", err)
 	}
-	if err := svc.db.RevokeAPIKey(rec.ID); err != nil {
-		t.Fatalf("revoke key: %v", err)
+	if ok, err := svc.db.RevokeAPIKeyForUser(user.ID, rec.ID); err != nil || !ok {
+		t.Fatalf("revoke key: ok=%v err=%v", ok, err)
 	}
 	if _, _, err := svc.Keys().ValidateKey(plaintext); err == nil {
 		t.Errorf("已停用的 Key 应被拒绝")

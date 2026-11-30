@@ -94,6 +94,9 @@ func accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rid := logging.NewRequestID()
 		r = r.WithContext(logging.WithRequestID(r.Context(), rid))
+		// 回传同一个 id 给客户端：前端报错要拿它关联服务端日志（#806）。必须在这里写，
+		// 晚于 next.ServeHTTP 就落在 WriteHeader 之后，header 不会再发出去。
+		w.Header().Set("X-Request-Id", rid)
 
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: 0}

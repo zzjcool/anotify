@@ -482,8 +482,7 @@ func (h *authHandler) renamePasskey(w http.ResponseWriter, r *http.Request, id s
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// deletePasskey DELETE /v1/auth/passkeys/{id} —— 删除。
-// 越权（删别人的凭证）转 404。删最后一个时的判定见下面的不变量（有密码才允许）。
+// deletePasskey DELETE /v1/auth/passkeys/{id}：判定与删除在同一个写事务里（#609 A）；越权/不存在都转 404。
 func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodDelete {
 		writeErr(w, 405, "method not allowed")
@@ -494,8 +493,11 @@ func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id s
 		writeErr(w, 401, "未登录")
 		return
 	}
-	p, err := h.svc.GetPasskey(id)
-	if err != nil || p.UserID != uid {
+	// 越权与不存在同一个结果（404），不泄露凭证存在性。
+	err := h.svc.DeletePasskeyGuarded(id, uid)
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, "凭证不存在")
 		return
 	}
