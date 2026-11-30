@@ -3238,6 +3238,7 @@ func parityPairs() []parityPair {
 		{GoLabel: "taskResultDoc", File: "resource.yaml", Schema: "TaskResult", Sample: taskResultDoc{}},
 		{GoLabel: "taskResultErrorDoc", File: "resource.yaml", Schema: "TaskResultError", Sample: taskResultErrorDoc{}},
 		{GoLabel: "taskEnvDiagnostic", File: "resource.yaml", Schema: "TaskEnvDiagnostic", Sample: taskEnvDiagnostic{}},
+		{GoLabel: "taskAttemptDoc", File: "resource.yaml", Schema: "TaskAttempt", Sample: taskAttemptDoc{}},
 		{GoLabel: "taskLogsDoc", File: "resource.yaml", Schema: "TaskLogs", Sample: taskLogsDoc{}},
 		{GoLabel: "protocol.LogLine", File: "resource.yaml", Schema: "TaskLogLine", Sample: protocol.LogLine{}},
 		{GoLabel: "taskEmissionsList", File: "resource.yaml", Schema: "TaskEmissions", Sample: taskEmissionsList{}},

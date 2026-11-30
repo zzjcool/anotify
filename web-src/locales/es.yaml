@@ -71,6 +71,7 @@ common:
     tagline: Notifica cuando tu agente termina
   nav:
     overview: Resumen
+    orphans: Tareas bloqueadas
     events: Flujo de eventos
     capabilities: Capacidades
     playbooks: "Playbooks"
@@ -388,6 +389,18 @@ message:
     error_message: 'Mensaje'
     error_reason: 'Motivo'
     attempts: "Intentos de ejecución retenidos"
+    cancelling: "Deteniendo"
+    cancelling_hint: "Esta ejecución ya recibió la petición de parada; la tarea pasa a un estado final cuando el nodo confirma que el grupo de procesos se liberó, así que no hace falta volver a pulsar cancelar."
+    stop_reason: "Motivo de parada"
+    assignment_window: "Fin de la ventana de asignación"
+    attempts_hint: "Una fila por ejecución: nodo, ranura, tiempo de ejecución y motivo de recolección; \"Registros de este intento\" reproduce solo ese intento."
+    attempt_logs: "Registros de este intento"
+    attempt_running: "En ejecución"
+    slot_label: "Ranura"
+    started_at_label: "Inicio"
+    finished_at_label: "Fin"
+    reclaim_label: "Motivo de recolección"
+    exit_code_label: "Código de salida"
     logs: "Registros de tarea"
     current: "Último registro archivado"
     previous: "Intento de ejecución anterior"
@@ -417,6 +430,7 @@ message:
       failed: "Fallo"
       cancelled: "Cancelada"
       abandoned: "Abandonada"
+      requeued: "Replanificada"
 
 login:
   title: Iniciar sesión
@@ -2700,3 +2714,38 @@ release:
   restore_pinned_gone: Se eliminó una versión de capacidad de la instantánea, así que no se puede restaurar.
   restore_pin_missing_source: Esta fuente no se puede reconstruir con la versión del paquete en la instantánea; cree la fuente y vuelva a restaurar.
   restore_conflict: Ya existe una capacidad con el mismo nombre y versión pero con otro contenido, así que no se puede restaurar.
+
+orphans:
+  title: Tareas bloqueadas
+  subtitle: Tareas atascadas en pendiente, con la causa exacta en el nodo y dónde corregirla
+  window: Atascada desde hace
+  win_2m: Más de 2 minutos
+  win_10m: Más de 10 minutos
+  win_1h: Más de 1 hora
+  win_24h: Más de 24 horas
+  refresh: Actualizar
+  loading: Cargando…
+  empty: Ninguna tarea está atascada en esta ventana.
+  empty_hint: Cuando una tarea se queda en pendiente, aquí aparece la causa exacta en el nodo.
+  footnote: "Solo lectura: las tareas atascadas no se limpian solas; abre la tarea para cancelarla o abandonarla cuando confirmes la causa."
+  count: "{n} atascadas en esta ventana"
+  idle_label: Esperando
+  idle_min: "hace {n} min"
+  idle_hour: "hace {n} h"
+  reason_label: Falta
+  node_reason_label: Lado del nodo
+  fix_deploy: Desplegar esta versión
+  fix_vars: Completar los valores
+  fix_nodes: Ver nodos en línea
+  fix_capability: Ver capacidades
+  reason:
+    no_capability: Esa versión no existe
+    no_online_node: Ningún nodo puede ejecutarla
+  node_reason:
+    NodeOffline: Nodo sin conexión
+    ConfigPending: Configuración del nodo sin aplicar
+    NotDeployed: Versión no desplegada en el nodo
+    CommandMissing: Falta el comando
+    ValueMissing: Falta un valor
+    NoMatchingNode: Ningún nodo coincide
+    NamespaceUnauthorized: El nodo no declara este espacio de nombres

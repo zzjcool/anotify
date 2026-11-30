@@ -99,7 +99,6 @@ const KNOWN_DEAD = new Map([
 	["deliveredAt", "event：契约里没有；模型层保留，没有展示位"],
 	["instanceId", "task：TaskStatus 没有；message.html 那一行已删"],
 	["localLimits", "node：NodeStatus 没有；页面回退到 spec.limits（显示正确）"],
-	["attempts", "task：TaskStatus 没有；message.html 已有诚实的空态（message.v4.attempts_empty）"],
 ]);
 
 let problems = [];

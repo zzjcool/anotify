@@ -127,6 +127,11 @@
 		keys: [
 			"M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4",
 		],
+		orphans: [
+			"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z",
+			"M10 9v6",
+			"M14 9v6",
+		],
 		api: ["M16 18l6-6-6-6", "M8 6l-6 6 6 6"],
 		security: ["M3 11h18v11H3z", "M7 11V7a5 5 0 0 1 10 0v4"],
 		home: ["M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
@@ -188,6 +193,13 @@
 					fallback: "事件流",
 					href: "events.html",
 					icon: "events",
+				},
+				{
+					id: "orphans",
+					labelKey: "common.nav.orphans",
+					fallback: "阻塞任务",
+					href: "orphans.html",
+					icon: "orphans",
 				},
 				{
 					id: "sources",
@@ -4639,8 +4651,13 @@
 			maxAttempts: st.maxAttempts == null ? null : st.maxAttempts,
 			idempotent: st.idempotent === true,
 			leaseExpiresAt: st.leaseExpiresAt == null ? null : st.leaseExpiresAt,
+			assignmentExpiresAt: st.assignmentExpiresAt == null ? null : st.assignmentExpiresAt,
 			startedAt: st.startedAt == null ? null : st.startedAt,
 			finishedAt: st.finishedAt == null ? null : st.finishedAt,
+			cancelRequestedAt: st.cancelRequestedAt == null ? null : st.cancelRequestedAt,
+			cancelReason: st.cancelReason == null ? null : st.cancelReason,
+			stopIntent: st.stopIntent == null ? null : st.stopIntent,
+			dispatchStaleRejects: st.dispatchStaleRejects == null ? null : st.dispatchStaleRejects,
 			configRevision: st.configRevision == null ? null : st.configRevision,
 			namespaceVarsRevision:
 				st.namespaceVarsRevision == null ? null : st.namespaceVarsRevision,
@@ -4660,15 +4677,15 @@
 				.map((a) => ({
 					attempt: a.attempt == null ? null : a.attempt,
 					nodeName: a.nodeName == null ? null : a.nodeName,
-					instanceId: a.instanceId == null ? null : a.instanceId,
-					namespaceVarsRevision: a.namespaceVarsRevision == null ? null : a.namespaceVarsRevision,
-					leaseExpiresAt: a.leaseExpiresAt == null ? null : a.leaseExpiresAt,
-					envDiagnostics: arr(a.envDiagnostics).filter(isObj).map(e => ({ name: e.name, source: e.source })),
-					configRevision: a.configRevision == null ? null : a.configRevision,
+					slot: a.slot == null ? null : a.slot,
 					phase: attemptPhase(a.phase),
+					exitCode: a.exitCode == null ? null : a.exitCode,
+					error: a.error == null ? null : a.error,
 					startedAt: a.startedAt == null ? null : a.startedAt,
 					finishedAt: a.finishedAt == null ? null : a.finishedAt,
-					reason: a.reason == null ? null : a.reason,
+					reapedAt: a.reapedAt == null ? null : a.reapedAt,
+					reclaimReason: a.reclaimReason == null ? null : a.reclaimReason,
+					durationSec: a.durationSec == null ? null : a.durationSec,
 				})),
 		};
 	}

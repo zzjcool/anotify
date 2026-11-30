@@ -71,6 +71,7 @@ common:
     tagline: エージェント完了通知
   nav:
     overview: 概要
+    orphans: 滞留タスク
     events: イベントストリーム
     capabilities: 能力
     playbooks: "プレイブック"
@@ -388,6 +389,18 @@ message:
     error_message: 'メッセージ'
     error_reason: '理由'
     attempts: "保持されている実行試行記録"
+    cancelling: "停止中"
+    cancelling_hint: "この実行は停止要求を受け付けました。ノードがプロセスグループの回収を確認すると終了状態になります。繰り返しキャンセルする必要はありません。"
+    stop_reason: "停止理由"
+    assignment_window: "割り当て期限"
+    attempts_hint: "実行ごとに 1 行：ノード、スロット、実行時間、回収理由。「この実行のログ」でその回だけを表示します。"
+    attempt_logs: "この実行のログ"
+    attempt_running: "実行中"
+    slot_label: "スロット"
+    started_at_label: "開始"
+    finished_at_label: "終了"
+    reclaim_label: "回収理由"
+    exit_code_label: "終了コード"
     logs: "タスクログ"
     current: "最新ログ記録"
     previous: "前の実行試行"
@@ -417,6 +430,7 @@ message:
       failed: "失敗"
       cancelled: "取消済み"
       abandoned: "放棄済み"
+      requeued: "再割り当て"
 
 login:
   title: ログイン
@@ -2700,3 +2714,38 @@ release:
   restore_pinned_gone: スナップショット内のケイパビリティのバージョンが削除済みのため、復元できません。
   restore_pin_missing_source: スナップショット内のソースをパッケージのそのバージョンから作り直せません。先にこのソースを作成してから復元してください。
   restore_conflict: 同じ名前・バージョンのケイパビリティが別の内容で存在するため、復元できません。
+
+orphans:
+  title: 滞留タスクの診断
+  subtitle: 待機のまま止まっているタスクを、ノード側の原因と修正先つきで表示します
+  window: 滞留時間
+  win_2m: 2 分以上
+  win_10m: 10 分以上
+  win_1h: 1 時間以上
+  win_24h: 24 時間以上
+  refresh: 更新
+  loading: 読み込み中…
+  empty: この範囲に滞留しているタスクはありません。
+  empty_hint: タスクが待機で止まると、ここにノード側の正確な原因が出ます。
+  footnote: ここは参照のみです。滞留タスクが自動で片付けられることはありません。原因を確認したらタスク詳細からキャンセルまたは放棄してください。
+  count: この範囲に {n} 件
+  idle_label: 待機
+  idle_min: "{n} 分前"
+  idle_hour: "{n} 時間前"
+  reason_label: 不足
+  node_reason_label: ノード側
+  fix_deploy: このバージョンを配備
+  fix_vars: 値を補う
+  fix_nodes: オンラインノードを見る
+  fix_capability: 能力一覧を見る
+  reason:
+    no_capability: そのバージョンが存在しません
+    no_online_node: 実行できるノードがありません
+  node_reason:
+    NodeOffline: ノードがオフライン
+    ConfigPending: ノード設定が未反映
+    NotDeployed: バージョンがノードに未配備
+    CommandMissing: コマンドが見つからない
+    ValueMissing: 値が未設定
+    NoMatchingNode: 一致するノードがない
+    NamespaceUnauthorized: ノードがこの名前空間を宣言していない

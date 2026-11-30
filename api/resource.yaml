@@ -2216,8 +2216,17 @@ paths:
           required: false
           description: |
             读上一次 attempt 的日志。只有 `true`/`1` 算真值；其它任何值按 `false`
-            处理（**不报 400**，`taskQueryBool` 的既有口径）。
+            处理（**不报 400**，`taskQueryBool` 的既有口径）。与 `attempt` 互斥（同给 → 400）。
           schema: {type: boolean, default: false}
+        - name: attempt
+          in: query
+          required: false
+          description: |
+            读**指定 attempt** 的日志（`Task.status.attempts[].attempt` 的原值）：任意历史
+            attempt 都可回看，不只是上一次。`0` = 当前 attempt。该 attempt 没有执行事实 →
+            `410 no_local_archive`；跑它的节点离线 → `503 node_offline`。与 `previous` 互斥
+            （同给 → 400，不静默让其中一个赢）。
+          schema: {type: integer, minimum: 0}
         - name: tailLines
           in: query
           required: false
@@ -4699,6 +4708,48 @@ components:
         params:
           type: object
           additionalProperties: true
+    TaskAttempt:
+      type: object
+      description: |
+        一次执行（`task_attempts` 一行）。**不是**任务状态机：这里的 `phase` 是 attempt 级
+        诊断（`running` / 终态 / `requeued`），`requeued` 表示这一代被租约巡检作废、进程
+        可能还在跑（等 `reapedAt`）。
+      required: [attempt, nodeName, slot, phase, exitCode, error, startedAt, finishedAt, reapedAt, reclaimReason, durationSec]
+      properties:
+        attempt:
+          type: integer
+          description: "第几次执行（从 1 起；只在 lease.grant 生效时产生）"
+        nodeName:
+          type: string
+          description: "这一代跑在哪台节点（历史行，不是任务当前的 nodeName）"
+        slot:
+          type: integer
+          description: "这一代占的节点实例槽位"
+        phase:
+          type: string
+          description: "running / requeued / succeeded / failed / cancelled / abandoned"
+        exitCode:
+          type: [integer, 'null']
+          description: "结果里的退出码（没有结果事实 → null）"
+        error:
+          type: [string, 'null']
+          description: "这一代的失败事实（封闭码或节点回传的错误）；没有 → null"
+        startedAt:
+          type: [string, 'null']
+          format: date-time
+        finishedAt:
+          type: [string, 'null']
+          format: date-time
+        reapedAt:
+          type: [string, 'null']
+          format: date-time
+          description: "进程组回收事实的时刻（没证明回收 → null，槽位可能还占着）"
+        reclaimReason:
+          type: [string, 'null']
+          description: "回收事实的来源（`result` / `cancel_ack` / `node_instance_idle` / `node_report` / `lease_abandon` / `sweep_converge` / `node_lost_execution`）"
+        durationSec:
+          type: [integer, 'null']
+          description: "运行时长（`finishedAt - startedAt`，秒）；还没结束 → null"
     TaskEnvDiagnostic:
       type: object
       required: [name, source]
@@ -4763,7 +4814,7 @@ components:
     TaskStatus:
       type: object
       description: "全部从 tasks 行派生（S2）。`configRevision`/`namespaceVarsRevision` 是**生效版本**，不是 CAS。"
-      required: [phase, waitingReason, nextAttemptAt, nodeName, attempt, maxAttempts, leaseExpiresAt, startedAt, finishedAt, configRevision, namespaceVarsRevision, result]
+      required: [phase, waitingReason, nextAttemptAt, nodeName, attempt, maxAttempts, leaseExpiresAt, assignmentExpiresAt, startedAt, finishedAt, cancelRequestedAt, cancelReason, stopIntent, dispatchStaleRejects, configRevision, namespaceVarsRevision, result]
       properties:
         phase:
           type: string
@@ -4787,12 +4838,46 @@ components:
         leaseExpiresAt:
           type: [string, 'null']
           format: date-time
+        assignmentExpiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            这次派发候选的**有界窗口**截止时刻（与节点 reservation 同一时刻）。窗口失效后
+            不会再据它 grant；新派发写新窗口。`pending` 且窗口已过 = 这一刻没人在跑它。
         startedAt:
           type: [string, 'null']
           format: date-time
         finishedAt:
           type: [string, 'null']
           format: date-time
+        cancelRequestedAt:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            收到停止意图的时刻。`running` 时有值 = **停止意图已落库、正在等节点确认回收**
+            （节点离线时最长等到租约到期），不是「取消没生效」——控制台据此禁用重复取消按钮。
+        cancelReason:
+          type: [string, 'null']
+          description: "停止的人话原因（或默认封闭码）：`cancelled_by_user` / `abandoned_by_user` / `infra`。意图看 `stopIntent`，不看这里。"
+        stopIntent:
+          type: [string, 'null']
+          enum: [cancel, abandon, null]
+          description: |
+            落库的停止**意图**：`cancel` → 终态 `cancelled`，`abandon` → 终态 `abandoned`。
+            null = 没有停止事实。由端点决定（`/cancel` 与 `/abandon`），不由 `cancelReason` 字面反推。
+        dispatchStaleRejects:
+          type: integer
+          description: |
+            派发层连续收到「过期 / 不匹配」拒绝的次数（`attempt` 不因它递增）。连续多次后才
+            判死为 `dispatch_unreachable`——这里给出「派了几次都只回一条过期拒绝」的实际次数。
+        attempts:
+          type: array
+          items: {$ref: '#/components/schemas/TaskAttempt'}
+          description: |
+            逐次执行的事实（按 `attempt` 升序，含已回收的历史 attempt）。
+
+            **单任务 GET 恒给**（没有执行过 → `[]`）；列表 / 轨迹投影为省掉「每行一次查询」
+            而省略这个键——省略 = 本次没查，不是「没有历史」，两者在 wire 上不能同形。
         configRevision: {type: string}
         namespaceVarsRevision: {type: string}
         result: {$ref: '#/components/schemas/TaskResult'}
