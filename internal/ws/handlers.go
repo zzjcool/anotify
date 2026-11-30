@@ -241,7 +241,18 @@ func (h *Hub) handleResult(ctx context.Context, sess *Session, f *protocol.TaskR
 			sess.close(websocket.StatusPolicyViolation, "node identity changed")
 			return nil
 		}
-		reason, final := rejectReason(err)
+		if errors.Is(err, store.ErrLeaseMismatch) || errors.Is(err, store.ErrInvalidTransition) ||
+			errors.Is(err, store.ErrTaskNotRunning) {
+			reaped, rerr := h.db.ReapSupersededResultAuthorized(ctx, sess.auth,
+				f.TaskID, f.Attempt, f.LeaseID, h.Now())
+			if rerr != nil {
+				h.log.Warn("superseded result reap failed", "node_id", sess.nodeID,
+					"task_id", f.TaskID, "attempt", f.Attempt, "err", rerr)
+			} else if reaped {
+				h.log.Info("superseded attempt reaped by its own result",
+					"task_id", f.TaskID, "attempt", f.Attempt)
+			}
+		}
 		h.log.Warn("result rejected", "node_id", sess.nodeID, "task_id", f.TaskID,
 			"attempt", f.Attempt, "reason", reason, "final", final, "err", err)
 		if !final {
@@ -275,6 +286,9 @@ func (h *Hub) dispatchTerminalOutcome(ctx context.Context, taskID string) {
 	if err != nil {
 		h.log.Warn("terminal outcome: read task failed", "task_id", taskID, "err", err)
 		return
+	}
+	if err := h.router.OnTaskTerminal(ctx, task); err != nil {
+		h.log.Warn("join: settle failed", "task_id", taskID, "err", err)
 	}
 	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled {
 		if err := h.router.DispatchFailure(ctx, task); err != nil {
@@ -357,6 +371,16 @@ func (h *Hub) handleDeployed(ctx context.Context, sess *Session, f *protocol.Cap
 	if f.Status == protocol.DeployStatusFailed {
 		state = store.DeploymentFailed
 		reason = f.Error
+		h.log.Warn("capability deploy failed on node",
+			"event", "hub.capability.deploy_failed",
+			"node_id", sess.nodeID,
+			"namespace", f.Namespace,
+			"capability", f.Name,
+			"version", f.Version,
+			"digest", f.Digest,
+			"deployment_id", deploymentID,
+			"reason", reason,
+		)
 	}
 	// 回执里的命令探测结果是**新事实**：部署落地后节点不会重连，不落账的话中枢会一直
 	// 按旧的 hello 判 CommandMissing（能力部署成功却永远不可派发）。

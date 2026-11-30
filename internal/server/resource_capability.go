@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,8 +114,6 @@ func (a *capabilityAPI) register(mux *http.ServeMux) {
 		mux.Handle(rt.pattern, noStore(a.d.session(rt.h)))
 	}
 }
-
-// ---------- 读端点 ----------
 
 // list 处理 GET …/capabilities：命名空间内全部能力行，按 name 升序、同名内版本降序。
 // `limit`/`continue` 是 keyset 分页（排序键 (name, version)，与对外顺序一致）。
@@ -358,8 +357,6 @@ func (a *capabilityAPI) templates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"templates": templates})
 }
 
-// ---------- 写端点 ----------
-
 // create 处理 POST …/capabilities。版本分配交给 store（capability.md §3）：省略 `metadata.version` =
 // **内容寻址**（先按 foldKey 复用，没有才分配 max+1）。这里刻意不预填 NextCapabilityVersion——那会绕过
 // foldKey 复用，让「同一份内容 POST 两次」长出两个版本。
@@ -469,11 +466,10 @@ func (a *capabilityAPI) createCore(w http.ResponseWriter, r *http.Request, meta 
 	writeEnvelope(w, http.StatusCreated, env)
 }
 
-// patch 处理 PATCH …/capabilities/{name}：只改 `metadata.displayName` 与 `spec.next`。
+// patch 处理 PATCH …/capabilities/{name}：只改 `metadata.displayName` / `spec.next` / `spec.join`。
 //
-// 为什么只改这两项：内容（params/requires/lifecycle/concurrency/run）是版本身份的一部分，
-// 同版改内容必须开新版本（capability.md §3「显式 version 的内容不可变」）。所以这里
-// 对「客户端写了别的 spec 键」直接 400 `immutable_field`——静默忽略会让人以为改生效了。
+// 内容（params/requires/lifecycle/concurrency/run）是版本身份的一部分，同版改内容必须开新版本
+// （capability.md §3）；next / join 是不进 digest 的路由事实，能原地改。别的 spec 键 → 400 `immutable_field`。
 func (a *capabilityAPI) patch(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -525,6 +521,11 @@ func (a *capabilityAPI) patch(w http.ResponseWriter, r *http.Request) {
 	if _, ok := peek.Spec["next"]; ok {
 		next := append([]string{}, specDst.Next...)
 		patch.Next = &next
+	}
+	if _, ok := peek.Spec["join"]; ok {
+		// 只有两种写法：对象 = 新声明（严格解成 *artifact.Join），null = 清除；没写不进这里。
+		join := specDst.Join
+		patch.Join = &store.JoinPatch{Value: join}
 	}
 	updated, err := a.d.DB.UpdateCapability(r.Context(), ns, name, version, patch, rv)
 	if err != nil {
@@ -1060,8 +1061,6 @@ func decodeActionBody(r *http.Request, dst any) error {
 	return nil
 }
 
-// ---------- 信封与 status 派生 ----------
-
 // envelope 组装一个 Capability 信封（四键齐全；status 恒非 null）。
 func (a *capabilityAPI) envelope(ctx context.Context, row *store.CapabilityVersion, includeBody bool) (apiEnvelope, error) {
 	if row == nil {
@@ -1420,9 +1419,15 @@ func (a *capabilityAPI) deployedState(ctx context.Context, row *store.Capability
 	)
 	nodeState := make(map[string]capabilityNodeState, len(rows))
 	nodeRank := make(map[string]int, len(rows))
+	failedReason := make(map[string]string, len(rows))
 	for _, deployment := range rows {
 		if deployment == nil || deployment.NodeID == "" {
 			continue
+		}
+		if deployment.State == store.DeploymentFailed {
+			if text := nodeStateReason(deployment.Reason); text != "" {
+				failedReason[deployment.NodeID] = text
+			}
 		}
 		state, rank := capabilityNodeMissing, rankMissing
 		if deployment.State == store.DeploymentApplied {
@@ -1438,6 +1443,13 @@ func (a *capabilityAPI) deployedState(ctx context.Context, row *store.Capability
 		nodeRank[deployment.NodeID] = rank
 		nodeState[deployment.NodeID] = capabilityNodeState{
 			Name: a.nodeName(ctx, deployment.NodeID), State: state,
+		}
+	}
+	for nodeID, text := range failedReason {
+		if nodeState[nodeID].State == capabilityNodeMissing {
+			entry := nodeState[nodeID]
+			entry.Reason = text
+			nodeState[nodeID] = entry
 		}
 	}
 	nodes := make([]capabilityNodeState, 0, len(nodeState))
@@ -1486,8 +1498,6 @@ func capabilityArtifact(row *store.CapabilityVersion) *artifact.Artifact {
 	return &doc
 }
 
-// ---------- 输入解析 ----------
-
 // capabilityDeployRequest 是 POST …/deploy 的请求体（api-conventions §7.1）。
 type capabilityDeployRequest struct {
 	Version int      `json:"version,omitempty"`
@@ -1531,6 +1541,30 @@ type capabilityCondition struct {
 type capabilityNodeState struct {
 	Name  string `json:"name"`
 	State string `json:"state"`
+	// Reason 只在节点拒收过包体时给出（#722：state=missing 时它才是「为什么」）。
+	Reason string `json:"reason,omitempty"`
+}
+
+// capabilityNodeTooOld 是 nodes[].reason 的短码：节点报 unknown_field 只能是它比中枢旧
+// （不按版本号判，#670；中枢写入期已用同一份严格解析过）。
+const capabilityNodeTooOld = "node_too_old"
+
+// nodeUnknownField 认 artifact 的 unknown_field 码本身，不吞 unknown_field_path（那是作者错，不是节点旧）。
+var nodeUnknownField = regexp.MustCompile(`(^|[^a-z0-9_])` + artifact.CodeUnknownField + `([^a-z0-9_]|$)`)
+
+// nodeStateReason 把节点自述的拒收原因投影成 nodes[].reason。
+//
+// 按「码本身出现」判、不按前缀：节点的原因形如 `bad_artifact（HTTP 200）：unknown_field: …`
+// （cmd/anode/internal/capability 的 Error()，码在包装层中间），前缀判会让老节点只剩一句 missing。
+func nodeStateReason(deploymentReason string) string {
+	text := strings.TrimSpace(deploymentReason)
+	if text == "" {
+		return ""
+	}
+	if nodeUnknownField.MatchString(text) {
+		return capabilityNodeTooOld
+	}
+	return text
 }
 
 // capabilityDeployCandidate 是「这台能力能部署到哪台机器」的一个目标（**部署**判据，
@@ -1722,12 +1756,12 @@ func peekCapabilityWriteBody(r *http.Request) (capabilityWritePeek, error) {
 	return peek, nil
 }
 
-// immutableCapabilitySpecPatch 拦住 PATCH 里除 `next` 之外的 spec 键。
+// immutableCapabilitySpecPatch 拦住 PATCH 里除 `next` / `join` 之外的 spec 键。
 //
-// 内容不可变是版本规则（capability.md §3），不是本 handler 的偏好：静默忽略
-// `run` / `params` 的改动会让调用方以为改生效了，而部署身份（digest）根本没变。
+// 内容不可变是版本规则（capability.md §3）：静默忽略 `run` / `params` 的改动会让调用方以为改生效了。
+// join 与 next 同属不进 digest 的路由事实，所以可原地改（否则 join 根本没有写入/清除路径）。
 func immutableCapabilitySpecPatch(spec map[string]json.RawMessage) error {
-	writable := map[string]bool{"next": true}
+	writable := map[string]bool{"next": true, "join": true}
 	rejected := make([]string, 0, len(spec))
 	for key := range spec {
 		if !writable[key] {
@@ -1739,7 +1773,7 @@ func immutableCapabilitySpecPatch(spec map[string]json.RawMessage) error {
 	}
 	sort.Strings(rejected)
 	return errStatus(http.StatusBadRequest, reasonImmutableField,
-		"PATCH 只接受 spec.next 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec."+
+		"PATCH 只接受 spec.next / spec.join 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec."+
 			strings.Join(rejected, ", spec."))
 }
 
@@ -1769,8 +1803,6 @@ func decodeCapabilityDeployBody(r *http.Request) (capabilityDeployRequest, error
 	}
 	return body, nil
 }
-
-// ---------- 版本族工具（ListCapabilities 之后重排） ----------
 
 // orderedCapabilityVersions 把 store 的 (name, version) 升序结果重排成
 // 「name 升序、同名内 version 降序」（契约：每个 name 的版本族，新 → 旧）。

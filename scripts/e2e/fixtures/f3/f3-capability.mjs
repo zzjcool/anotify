@@ -155,7 +155,7 @@ async function fillCreateForm(page) {
 	await page.fill("#cap-workdir", "$(vars.SOURCE_ROOT)");
 	await page.fill("#cap-requires-commands", "git");
 	await page.fill("#cap-requires-values", "vars.SOURCE_ROOT");
-	await page.fill("#cap-concurrency", "2");
+	await page.fill("#cap-concurrency", "1");
 
 	// env 第一行：字面量
 	await page.click("#cap-env-add");
@@ -210,7 +210,7 @@ export async function capability(d){
 			assert.deepEqual(post.body.spec.next, ["notify"]);
 			assert.deepEqual(post.body.spec.requires, { commands: ["git"], values: ["vars.SOURCE_ROOT"] });
 			assert.deepEqual(post.body.spec.lifecycle, { idempotent: true, maxAttempts: 2, resultTtlSec: 604800, timeoutSec: 300 });
-			assert.deepEqual(post.body.spec.concurrency, { maxPerNode: 2 });
+			assert.deepEqual(post.body.spec.concurrency, { maxPerNode: 1 });
 			const got = await page.evaluate(async () => {
 				const r = await fetch("/v1/namespaces/default/capabilities/f2a-demo");
 				return r.json();
@@ -314,7 +314,7 @@ export async function capability(d){
 
 		/* ---------- 4) 编辑：改内容 → 新版本（POST，内容寻址） ----------
 		 * 真实契约（capability.md §3 / resource_capability.go）：能力的**内容面不可变**，
-		 * PATCH 只接 displayName 与 next；改 run/params/requires/lifecycle/concurrency
+		 * PATCH 只接 displayName 与 next / join；改 run/params/requires/lifecycle/concurrency
 		 * 一律 400 immutable_field。所以"改正文"的唯一合法路径是 **POST 一个新版本**
 		 * （省略 metadata.version = 内容寻址）。CAS 的 resourceVersion 属于 PATCH 那条路
 		 * （只改 displayName/next 时用），在用例 3 里断言。 */

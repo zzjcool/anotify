@@ -77,8 +77,6 @@ func (f *observedFixture) seedPruneEvent(t *testing.T, traceID, eventType, capab
 		NewEventID(), f.nsID, traceID, EventPruneSource, eventType, string(payload), EventReasonPruned, createdAt)
 }
 
-// ---------- 无数据 ----------
-
 // TestObservedForCapabilityEmpty：没有任何事实时必须是**零值**，而且 Emits/Pruned
 // 是空 slice 而不是 nil（契约：空列表不是 null，由 server 决定什么时候写 `{}`）。
 func TestObservedForCapabilityEmpty(t *testing.T) {
@@ -120,8 +118,6 @@ func TestObservedForCapabilityEmpty(t *testing.T) {
 		}
 	}
 }
-
-// ---------- 有事实 ----------
 
 // TestObservedForCapabilityWithFacts：emits 的三列、pruned 的三列、24h 计数都要
 // 从真事实里读出来。emits 的 `ok` 规则用表驱动逐形状钉住——它是唯一一条「从回执

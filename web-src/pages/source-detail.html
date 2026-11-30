@@ -15,11 +15,7 @@
 .sd-loading{padding:24px;color:var(--muted)}
 .sd-skel{display:grid;gap:8px;max-width:520px;margin-bottom:8px}
 .sd-skel .skeleton{height:12px;border-radius:var(--r-sm)}
-.sd-empty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:40px 20px;text-align:center}
-.sd-empty-ico{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:var(--r-full);background:var(--surface-2);border:1px solid var(--line);color:var(--faint)}
-.sd-empty-title{font-size:15px;font-weight:600;color:var(--text)}
-.sd-empty-desc{max-width:46ch;font-size:13px;line-height:1.6;color:var(--muted)}
-.sd-empty-acts{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:4px}
+/* #576：404 / 缺参数的「找不到」空态不再是本页私有样式，统一走共享的 .empty 组件。 */
 /* 区块：独立页没有列表行做层级，区块之间补一条细线，标题抬到正文色 */
 .sd-body{display:flex;flex-direction:column;gap:14px;min-width:0}
 .sd-sec{display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -184,16 +180,8 @@ function txt(tag, cls, text) {
   n.textContent = text == null ? "" : String(text);
   return n;
 }
-function fmtTime(iso) {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
-  try {
-    return d.toLocaleString();
-  } catch (e) {
-    return String(iso);
-  }
-}
+const fmtNode = (value) => A.fmt.time(value, { mode: "absolute" }); // 能收节点的容器（带 datetime/title）
+const fmtText = (value) => A.fmt.text(value, "absolute");
 function statusLine(err) {
   if (!err) return "";
   if (err.reason) return err.reason + (err.message ? " · " + err.message : "");
@@ -229,18 +217,6 @@ function codeBlock(title, body) {
   const pre = el("pre", { class: "code-body mono" });
   pre.append(rawText(body));
   box.append(head, pre);
-  return box;
-}
-const EMPTY_ICON =
-  '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
-function emptyState(title, desc) {
-  const box = el("div", { class: "sd-empty" });
-  const ico = el("div", { class: "sd-empty-ico" });
-  ico.innerHTML = EMPTY_ICON;
-  box.append(ico, txt("div", "sd-empty-title", title), txt("p", "sd-empty-desc", desc));
-  const acts = el("div", { class: "sd-empty-acts" });
-  acts.append(el("a", { class: "btn", href: listHref(), text: t("sources.v4.back", "返回源列表") }));
-  box.append(acts);
   return box;
 }
 function skeleton() {
@@ -387,7 +363,7 @@ function secretHistoryTable(rows) {
     const actor = el("td");
     if (it.actor) actor.append(rawText(String(it.actor)));
     else actor.textContent = t("source_detail.audit_actor_none", "非会话主体");
-    tr.append(txt("td", null, secretActionLabel(it.action)), txt("td", null, fmtTime(it.at)), actor);
+    tr.append(txt("td", null, secretActionLabel(it.action)), el("td", null, fmtNode(it.at)), actor);
     tbody.append(tr);
   }
   table.append(thead, tbody);
@@ -483,8 +459,8 @@ function pollSection(m, secretName) { // 拉取区块：只对 kind: poll 出现
     cursorValue.append(rawText(t("source_detail.poll_cursor_none", "还没有游标")));
   }
   stKv.append(
-    pair(t("source_detail.last_poll", "最近轮询"), m.lastPollAt ? fmtTime(m.lastPollAt) : never, { plain: !m.lastPollAt, muted: !m.lastPollAt }),
-    pair(t("sources.v4.next_fire", "下次触发时间"), fmtTime(m.nextFireAt), { muted: !m.nextFireAt }),
+    pair(t("source_detail.last_poll", "最近轮询"), m.lastPollAt ? fmtNode(m.lastPollAt) : never, { plain: !m.lastPollAt, muted: !m.lastPollAt }),
+    pair(t("sources.v4.next_fire", "下次触发时间"), fmtNode(m.nextFireAt), { muted: !m.nextFireAt }),
     pair(t("source_detail.consecutive_failures", "连续失败"), String(m.consecutiveFailures), { muted: !(m.consecutiveFailures > 0) }),
     pair(t("source_detail.poll_skipped", "跳过重叠"), String(m.skippedOverlaps), { muted: !(m.skippedOverlaps > 0) }),
     pair(t("source_detail.poll_cursor", "游标"), cursorValue, { muted: !cursorRaw }),
@@ -593,7 +569,7 @@ function auditSection(name) {
       row.append(
         txt("span", "badge badge-neutral", auditActionLabel(it.action)),
         txt("span", "sd-audit-sep", "·"),
-        txt("span", "mono", fmtTime(it.at)),
+        el("span", { class: "mono" }, fmtNode(it.at)),
         txt("span", "sd-audit-sep", "·"),
         actor,
       );
@@ -758,7 +734,7 @@ async function loadRecent(name) {
       const nameEl = el("span", { class: "mono" });
       nameEl.append(rawText(m.name == null ? "—" : m.name));
       line.append(nameEl);
-      line.append(rawText([m.eventType || m.reason, fmtTime(m.creationTimestamp)].filter(Boolean).join(" · ")));
+      line.append(rawText([m.eventType || m.reason, fmtText(m.creationTimestamp)].filter(Boolean).join(" · ")));
       /* 有 traceUID 才给「看执行细节」的入口：没有就是纯事件行，不造死链。 */
       if (m.traceUID) {
         const a = el("a", { class: "btn btn-ghost btn-sm", href: traceHref(CUR_RES, m.traceUID) });
@@ -841,8 +817,8 @@ function render(res) {
   kv.append(
     pair(t("sources.v4.namespace", "命名空间"), m.namespace, { muted: !m.namespace }),
     pair(t("source_detail.resolved", "目标解析"), resolved, { plain: true, muted: !m.targetsResolved }),
-    pair(t("sources.v4.last_fire", "最近触发时间"), fmtTime(m.lastFiredAt), { muted: !m.lastFiredAt }),
-    pair(t("source_detail.created", "创建时间"), fmtTime(res && res.metadata ? res.metadata.creationTimestamp : null), {
+    pair(t("sources.v4.last_fire", "最近触发时间"), fmtNode(m.lastFiredAt), { muted: !m.lastFiredAt }),
+    pair(t("source_detail.created", "创建时间"), fmtNode(res && res.metadata ? res.metadata.creationTimestamp : null), {
       muted: !(res && res.metadata && res.metadata.creationTimestamp),
     }),
     /* v4 没有「更新时间」这个落库事实（ObjectMeta 只有 creationTimestamp）：
@@ -955,27 +931,41 @@ const initScope = async () => {
 };
 
 async function load() {
+  const queried = new URLSearchParams(location.search).get("name") || "";
   try {
     await initScope();
     $("src-detail-back").href = listHref();
-    const name = new URLSearchParams(location.search).get("name");
-    if (!name) {
-      // 缺 name：空态（含返回列表），不请求、不编 id。
+    if (!queried) {
+      // 缺 name：「链接不完整」空态（含返回列表），不请求、不编 id。
       paintState(
-        emptyState(
-          t("sources.v4.no_name", "链接里缺少源名。请从源列表重新打开详情。"),
-          t("source_detail.no_name_hint", "从源列表点一个源的名称进来，或在地址里带上 ?namespace=<ns>&name=<name>。"),
-        ),
+        A.notFoundState({
+          incomplete: true,
+          kind: t("common.notfound.kind.source", "源"),
+          back: listHref(),
+          backLabel: t("sources.v4.back", "返回源列表"),
+        }),
       );
       return;
     }
     paintState(skeleton());
-    const res = await nsApi("sources", name);
+    const res = await nsApi("sources", queried);
     render(res);
     /* 深链 `?edit=1`：数据就绪后再打开，避免弹层里先空一下再被填。 */
     if (new URLSearchParams(location.search).get("edit") === "1") await openEditor();
   } catch (err) {
-    // 404 与其它失败走同一套错误态：说清发生了什么，给「重试 / 返回列表」。
+    // 404 不是故障（#576）：统一「找不到」组件 —— 不给「重新加载 / 复制详情」，
+    // 也不印服务端英文原文（`source not found`）。其它失败仍是分级错误态。
+    if (err && err.status === 404) {
+      paintState(
+        A.notFoundState({
+          kind: t("common.notfound.kind.source", "源"),
+          name: queried,
+          back: listHref(),
+          backLabel: t("sources.v4.back", "返回源列表"),
+        }),
+      );
+      return;
+    }
     paintState(loadErrorNode(err, () => load(), { back: listHref() }));
   }
 }

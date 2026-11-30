@@ -371,8 +371,6 @@ func TestFetchBadRef(t *testing.T) {
 	}
 }
 
-// ---------- cache ----------
-
 func TestCacheStoreLoadRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	cache := NewCache(filepath.Join(root, "capabilities"))
@@ -518,8 +516,6 @@ func TestCacheEntriesKeepsGoodSkipsCorrupt(t *testing.T) {
 	}
 }
 
-// ---------- deploy ----------
-
 func newDeployFixture(t *testing.T, status int) (*Deployer, *Cache, protocol.CapabilityDeployFrame, string, int32) {
 	t.Helper()
 	a, digest, data := testArtifact(t, "greeter", 3, []string{"sh"})
@@ -622,6 +618,35 @@ func TestDeployFailureAckSameRefs(t *testing.T) {
 	}
 }
 
+// TestDeployUnknownFieldAckPinsWireReason 钉住未知字段拒收的回执原话：中枢靠这段文本
+// 归一 node_too_old（internal/server/resource_capability.go 的 nodeStateReason，#722）。
+func TestDeployUnknownFieldAckPinsWireReason(t *testing.T) {
+	body := []byte("apiVersion: anotify/v1\nkind: capability\nmetadata:\n  name: greeter\n  version: 3\nspec:\n  bogusTop: 1\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	fetcher, err := NewFetcher("ws"+strings.TrimPrefix(srv.URL, "http"), "node-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployer := &Deployer{Fetcher: fetcher, Cache: NewCache(t.TempDir())}
+	ack := deployer.Handle(context.Background(), &protocol.CapabilityDeployFrame{
+		Type:      protocol.FrameCapabilityDeploy,
+		RequestID: "req-1",
+		DeployRefs: protocol.DeployRefs{
+			Namespace: "default", Name: "greeter", Version: 3,
+			Digest: "sha256:" + strings.Repeat("a", 64),
+		},
+	})
+	if ack.Status != protocol.DeployStatusFailed {
+		t.Fatalf("未知字段包体必须回 failed（不能静默）: %+v", ack)
+	}
+	if !strings.HasPrefix(ack.Error, "bad_artifact（HTTP 200）：unknown_field:") {
+		t.Fatalf("回执原因 = %q，中枢按 unknown_field 归一 node_too_old，形状不能变", ack.Error)
+	}
+}
+
 func TestDeployUnauthorizedNamespaceNoGet(t *testing.T) {
 	deployer, _, frame, _, requests := newDeployFixture(t, http.StatusOK)
 	frame.Namespace = "team-b"
@@ -639,5 +664,147 @@ func TestDeployNilFrame(t *testing.T) {
 	ack := deployer.Handle(context.Background(), nil)
 	if ack == nil || ack.Status != protocol.DeployStatusFailed {
 		t.Fatalf("ack = %+v", ack)
+	}
+}
+
+func cacheEntryFile(t *testing.T, root, digest string) string {
+	t.Helper()
+	return filepath.Join(root, strings.TrimPrefix(digest, artifact.DigestPrefix), artifactFileName)
+}
+
+func TestCacheCollectReclaimsOnlyExpiredUnreferencedEntries(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "capabilities")
+	c := NewCache(root)
+	oldArt, oldDigest, _ := testArtifact(t, "greeter", 1, []string{"sh"})
+	newArt, newDigest, _ := testArtifact(t, "greeter", 2, []string{"sh"})
+	for _, st := range []struct {
+		a      *artifact.Artifact
+		digest string
+	}{{oldArt, oldDigest}, {newArt, newDigest}} {
+		if _, err := c.Store(st.a, st.digest); err != nil {
+			t.Fatalf("Store(v%d): %v", st.a.Metadata.Version, err)
+		}
+	}
+	now := time.Now()
+	ttl := 7 * 24 * time.Hour
+	removed, errs := c.Collect(now, nil, ttl, 0)
+	if len(removed) != 0 || len(errs) != 0 {
+		t.Fatalf("TTL 内一个都不能删：%+v %+v", removed, errs)
+	}
+	old := now.Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(cacheEntryFile(t, root, oldDigest), old, old); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	removed, errs = c.Collect(now, map[string]bool{oldDigest: true}, ttl, 0)
+	if len(removed) != 0 || len(errs) != 0 {
+		t.Fatalf("活跃执行引用的 digest 不能被当成历史版本：%+v %+v", removed, errs)
+	}
+	if removed, errs = c.Collect(now, map[string]bool{}, ttl, 0); len(errs) != 0 {
+		t.Fatalf("Collect: %+v", errs)
+	} else if len(removed) != 1 || !strings.Contains(removed[0], strings.TrimPrefix(oldDigest, artifact.DigestPrefix)) {
+		t.Fatalf("只该回收过期且无引用的那一条：%+v", removed)
+	}
+	if c.Has(oldDigest) {
+		t.Fatal("过期版本必须真的从缓存里消失")
+	}
+	if !c.Has(newDigest) {
+		t.Fatal("仍在 TTL 内的版本不能删")
+	}
+	if err := os.Chtimes(cacheEntryFile(t, root, newDigest), old, old); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	if removed, errs = c.Collect(now, map[string]bool{}, ttl, 0); len(removed) != 0 || len(errs) != 0 {
+		t.Fatalf("当前版本不按时间回收：%+v %+v", removed, errs)
+	}
+	if !c.Has(newDigest) {
+		t.Fatal("当前版本必须留着（否则中枢每 7 天重推一次同样的字节）")
+	}
+	if removed, errs = c.Collect(now, map[string]bool{}, 0, 0); len(removed) != 0 || len(errs) != 0 {
+		t.Fatalf("两个上限都没给时不许有副作用：%+v %+v", removed, errs)
+	}
+}
+
+func TestCacheCollectCapsHistoryAndSkipsCorrupt(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "capabilities")
+	c := NewCache(root)
+	digests := make([]string, 0, 3)
+	for _, version := range []int{1, 2, 3} {
+		a, digest, _ := testArtifact(t, "greeter", version, []string{"sh"})
+		if _, err := c.Store(a, digest); err != nil {
+			t.Fatalf("Store(%d): %v", version, err)
+		}
+		stamp := time.Now().Add(time.Duration(version+1) * time.Hour)
+		if err := os.Chtimes(cacheEntryFile(t, root, digest), stamp, stamp); err != nil {
+			t.Fatalf("Chtimes: %v", err)
+		}
+		digests = append(digests, digest)
+	}
+	corrupt := strings.Repeat("ab", 32)
+	if err := os.MkdirAll(filepath.Join(root, corrupt), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, corrupt, artifactFileName), []byte("not: [valid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, errs := c.Collect(time.Now(), map[string]bool{digests[0]: true}, 0, 1)
+	if len(errs) != 1 {
+		t.Fatalf("损坏条目必须报错而不是被删：%+v", errs)
+	}
+	if len(removed) != 0 {
+		t.Fatalf("keep 钉住的 digest 不能被容量上限挤掉：%+v", removed)
+	}
+	removed, errs = c.Collect(time.Now(), map[string]bool{}, 0, 1)
+	if len(errs) != 1 {
+		t.Fatalf("损坏条目必须报错而不是被删：%+v", errs)
+	}
+	if len(removed) != 1 || !strings.Contains(removed[0], strings.TrimPrefix(digests[0], artifact.DigestPrefix)) {
+		t.Fatalf("容量上限=1 只该回收最旧的历史版本 v1：%+v", removed)
+	}
+	if !c.Has(digests[1]) {
+		t.Fatal("最新的历史版本要吃掉那一个预算位")
+	}
+	if !c.Has(digests[2]) {
+		t.Fatal("当前版本必须在容量上限里活下来")
+	}
+	if _, err := os.Stat(filepath.Join(root, corrupt, artifactFileName)); err != nil {
+		t.Fatalf("校验不过的条目不能被删（不能凭猜测回收）：%v", err)
+	}
+}
+
+// TestCacheCollectKeepsRolledBackVersion 钉住回滚场景（#797 review）：中枢把能力从 v2 部署
+// 回 v1 时，v1 的 artifact.yaml 是最近一次写盘的那份。按「version 最大」取当前版本会把
+// 正在用的 v1 当历史版本，每 TTL 删一次 → hello 打回 pending → 中枢重推（v2 反而永不回收）。
+func TestCacheCollectKeepsRolledBackVersion(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "capabilities")
+	c := NewCache(root)
+	v1, v1Digest, _ := testArtifact(t, "greeter", 1, []string{"sh"})
+	v2, v2Digest, _ := testArtifact(t, "greeter", 2, []string{"sh"})
+	for _, st := range []struct {
+		a      *artifact.Artifact
+		digest string
+	}{{v1, v1Digest}, {v2, v2Digest}} {
+		if _, err := c.Store(st.a, st.digest); err != nil {
+			t.Fatalf("Store(v%d): %v", st.a.Metadata.Version, err)
+		}
+	}
+	now := time.Now()
+	old := now.Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(cacheEntryFile(t, root, v2Digest), old, old); err != nil {
+		t.Fatalf("Chtimes v2: %v", err)
+	}
+	if err := os.Chtimes(cacheEntryFile(t, root, v1Digest), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatalf("Chtimes v1: %v", err)
+	}
+
+	removed, errs := c.Collect(now, map[string]bool{}, 7*24*time.Hour, 0)
+	if len(errs) != 0 {
+		t.Fatalf("Collect: %+v", errs)
+	}
+	if len(removed) != 1 || !strings.Contains(removed[0], strings.TrimPrefix(v2Digest, artifact.DigestPrefix)) {
+		t.Fatalf("回滚后只该回收版本更高但已过期的 v2：%+v", removed)
+	}
+	if !c.Has(v1Digest) {
+		t.Fatal("正在用的 v1（最近一次部署）被当成历史版本回收了：中枢会每 TTL 重推一次")
 	}
 }

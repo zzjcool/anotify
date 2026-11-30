@@ -148,6 +148,11 @@
 		keys: [
 			"M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4",
 		],
+		orphans: [
+			"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z",
+			"M10 9v6",
+			"M14 9v6",
+		],
 		api: ["M16 18l6-6-6-6", "M8 6l-6 6 6 6"],
 		security: ["M3 11h18v11H3z", "M7 11V7a5 5 0 0 1 10 0v4"],
 		home: ["M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
@@ -209,6 +214,13 @@
 					fallback: "事件流",
 					href: "events.html",
 					icon: "events",
+				},
+				{
+					id: "orphans",
+					labelKey: "common.nav.orphans",
+					fallback: "阻塞任务",
+					href: "orphans.html",
+					icon: "orphans",
 				},
 				{
 					id: "sources",
@@ -890,6 +902,10 @@
 		};
 		let list = [];
 		try {
+			if ((await bootMe()).status === 401) {
+				giveUp();
+				return;
+			}
 			const r = await fetch("/v1/namespaces", { credentials: "include" });
 			if (!r.ok) {
 				giveUp();
@@ -2316,7 +2332,9 @@
 	}
 
 	/** `ready()`：页面在拼 ns 路径、渲染 ns 相关数据前先 `await ready()`。 */
-	function ready() {
+	async function ready() {
+		const gate = await bootMe();
+		if (gate.status === 401) return scope;
 		return ensureScope();
 	}
 
@@ -2460,6 +2478,19 @@
 		return err;
 	}
 
+	async function errorMessage(res) { // #587：Status 的 message / 认证域扁平的 error，读不到退回 HTTP <status>
+		const fallback = "HTTP " + ((res && res.status) || 0);
+		if (!res || typeof res.json !== "function") return fallback;
+		try {
+			const body = await res.json();
+			if (!body || typeof body !== "object") return fallback;
+			const msg = body.message || body.error;
+			return typeof msg === "string" && msg ? msg : fallback;
+		} catch (e) {
+			return fallback;
+		}
+	}
+
 	// responseRequestID 读响应头里的 request id（大小写两种写法都试）。
 	// 读失败一律当作“没有”：它只影响详情里的一行，不影响错误本身的语义。
 	function responseRequestID(res) {
@@ -2516,13 +2547,43 @@
 		location.href = loginHref();
 	}
 
-	// 一次 401 只跳一次登录页：页面上多个并发请求（me / namespaces / 列表）会各自
-	// 拿到 401，重复写 location.href 会让浏览器反复取消/重启同一个导航（表现为
-	// net::ERR_ABORTED，登录页反而可能没加载完）。首个 401 负责跳转，其余只抛错。
+	// 一次 401 只跳一次登录页：并发请求各自拿到 401，重复写 location.href 会让浏览器
+	// 反复取消/重启同一个导航（net::ERR_ABORTED）。首个 401 负责跳转，其余只抛错。
 	let loginRedirecting = false;
+
+	// 会话门闩（#592）：先取一次 me，401 立即跳登录页，不让页面白打四条 401。
+	function bootMe() {
+		if (!isAuthedPage) return Promise.resolve({ status: 0, me: null });
+		if (meGate) return meGate;
+		meGate = fetch("/v1/auth/me", { credentials: "include" })
+			.then(async (res) => {
+				if (res.status === 401) {
+					if (!loginRedirecting) {
+						loginRedirecting = true;
+						redirectToLogin();
+					}
+					return { status: 401, me: null };
+				}
+				if (!res.ok) return { status: res.status, me: null };
+				return { status: res.status, me: await res.json().catch(() => null) };
+			})
+			.catch(() => {
+				meGate = null;
+				return { status: 0, me: null };
+			});
+		return meGate;
+	}
+
+	let meGate = null;
 
 	async function api(path, opts) {
 		const o = opts || {};
+		const gate = await bootMe();
+		if (gate.status === 401) {
+			const unauthorized = new Error("HTTP 401");
+			unauthorized.status = 401;
+			throw unauthorized;
+		}
 		// scope 引导顺手做一次（cluster 路径、保留域页面也受益；ensureScope 内部
 		// 已 catch，不会 reject）。但它**改不了已经求值过的 path** —— ns 私有资源
 		// 必须走 `nsApi`/`nsList`，先引导再拼路径。
@@ -2577,6 +2638,10 @@
 	/* ---------- 当前用户 / 登出 ---------- */
 	// loadMe 获取当前登录用户（/v1/auth/me）；未登录返回 null（api 会在 401 跳登录）。
 	async function loadMe() {
+		if (isAuthedPage) {
+			const gate = await bootMe();
+			return gate.me;
+		}
 		try {
 			return await api("/v1/auth/me");
 		} catch {
@@ -3038,28 +3103,154 @@
 		return "other";
 	}
 
-	function timeAgo(isoOrSec) {
-		if (!isoOrSec) return "—";
-		/* NOTE: local must not be named `t` — it would shadow the i18n t(). */
-		const ts =
-			typeof isoOrSec === "number" ? isoOrSec * 1000 : Date.parse(isoOrSec);
-		if (Number.isNaN(ts)) return "—";
-		const diff = Date.now() - ts;
-		if (diff < 60e3) return t("common.time.just_now", "刚刚");
-		if (diff < 3600e3)
-			return t("common.time.minutes_ago", "{n} 分钟前").replace(
-				"{n}",
-				Math.floor(diff / 60e3),
-			);
-		if (diff < 86400e3)
-			return t("common.time.hours_ago", "{n} 小时前").replace(
-				"{n}",
-				Math.floor(diff / 3600e3),
-			);
-		return t("common.time.days_ago", "{n} 天前").replace(
-			"{n}",
-			Math.floor(diff / 86400e3),
+	/* 时间格式化：全站唯一实现（#604）—— 列表走相对、详情走本地绝对、日期取本地、节点带 datetime/title */
+	const MS_THRESHOLD = 1e11; // 秒 vs 毫秒：本仓 API 给秒，1e11 秒 = 5138 年，两个方向都不误判
+	const RELATIVE_MAX_MS = 7 * 86400e3; // 相对时间上限：超过 7 天只说日期，「37 天前」既不准也没人读
+
+	function pad2(n) {
+		return (n < 10 ? "0" : "") + n;
+	}
+
+	function pageLang() { // 页面语言（<html lang>，用户主动选的），不是浏览器语言
+		const root = typeof document === "undefined" ? null : document.documentElement;
+		const lang = root && root.lang ? String(root.lang).trim() : "";
+		return lang || "zh-CN";
+	}
+
+	function timeMs(value) { // 归一化到毫秒；解析不出来给 NaN（调用方原样显示，不静默吞掉）
+		if (value == null || value === "") return NaN;
+		if (Object.prototype.toString.call(value) === "[object Date]")
+			return value.getTime();
+		if (typeof value === "number")
+			return Math.abs(value) >= MS_THRESHOLD ? value : value * 1000;
+		return Date.parse(String(value));
+	}
+
+	function localParts(ms) {
+		const d = new Date(ms);
+		return {
+			y: d.getFullYear(),
+			mo: pad2(d.getMonth() + 1),
+			d: pad2(d.getDate()),
+			h: pad2(d.getHours()),
+			mi: pad2(d.getMinutes()),
+			s: pad2(d.getSeconds()),
+		};
+	}
+
+	function localAbsolute(ms) { // 不调 toLocaleString：那是**浏览器** locale 的格式，/en/ + 中文浏览器会漂
+		const p = localParts(ms);
+		return p.y + "-" + p.mo + "-" + p.d + " " + p.h + ":" + p.mi + ":" + p.s;
+	}
+
+	function localDate(ms) { // 本地时区取年月日：切 ISO 串取的是 UTC 的日期（东八区早上 8 点前差一天）
+		const p = localParts(ms);
+		return p.y + "-" + p.mo + "-" + p.d;
+	}
+
+	function tzLabel(ms) { // 偏移按**那个时刻**算（夏令时不同），输出 UTC+08:00 这种固定宽度
+		const off = -new Date(ms).getTimezoneOffset();
+		const abs = Math.abs(off);
+		return (
+			"UTC" +
+			(off < 0 ? "-" : "+") +
+			pad2(Math.floor(abs / 60)) +
+			":" +
+			pad2(abs % 60)
 		);
+	}
+
+	function isoUtc(ms) {
+		return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+	}
+
+	function timeTitle(ms) { // 悬停的一句话：本地时间 + 时区 + UTC 原文
+		const hint = t("common.time.tz_hint", "（本地时间 {tz}）").replace(
+			"{tz}",
+			tzLabel(ms),
+		);
+		return localAbsolute(ms) + " " + hint + " · " + isoUtc(ms);
+	}
+
+	let RELATIVE_FMT = null;
+	function relativeFormat() {
+		const lang = pageLang();
+		if (RELATIVE_FMT && RELATIVE_FMT.lang === lang) return RELATIVE_FMT.fmt;
+		let fmt;
+		try {
+			fmt = new Intl.RelativeTimeFormat(lang, { numeric: "auto" }); // 单复数与未来时态由它给
+		} catch (e) {
+			fmt = new Intl.RelativeTimeFormat("en", { numeric: "auto" }); // 老浏览器：退回英文，不炸整页
+		}
+		RELATIVE_FMT = { lang, fmt };
+		return fmt;
+	}
+
+	function relativeText(ms) {
+		const diff = Date.now() - ms; // >0 = 过去，<0 = 未来
+		if (Math.abs(diff) < 60e3) return t("common.time.just_now", "刚刚");
+		if (diff > RELATIVE_MAX_MS) return localDate(ms);
+		const rtf = relativeFormat();
+		const abs = Math.abs(diff);
+		if (abs < 3600e3) return rtf.format(Math.round(-diff / 60e3), "minute");
+		if (abs < 86400e3) return rtf.format(Math.round(-diff / 3600e3), "hour");
+		return rtf.format(Math.round(-diff / 86400e3), "day");
+	}
+
+	function timeNode(value, opts) { // mode: relative（列表，默认）| absolute（详情字段）| date（只要日期）
+		const o = opts || {};
+		const empty = o.empty == null ? "—" : o.empty;
+		const cls = o.class ? { class: o.class } : null;
+		if (value == null || value === "") return el("span", Object.assign({ text: empty }, cls || {}));
+		const ms = timeMs(value);
+		if (Number.isNaN(ms))
+			return el(
+				"span",
+				Object.assign(
+					{
+						title: t("common.time.unparsable", "无法解析的时间"),
+						text: String(value),
+					},
+					cls || {},
+				),
+			);
+		const node = el("time", cls);
+		node.setAttribute("datetime", isoUtc(ms));
+		node.setAttribute("title", timeTitle(ms));
+		node.textContent =
+			o.mode === "date"
+				? localDate(ms)
+				: o.mode === "absolute"
+					? localAbsolute(ms)
+					: relativeText(ms);
+		return node;
+	}
+
+	function timeText(value, mode, empty) { // 字符串形态给 i18n 句子；能收节点的位置用 fmt.time
+		if (value == null || value === "") return empty == null ? "—" : empty;
+		const ms = timeMs(value);
+		if (Number.isNaN(ms)) return String(value);
+		if (mode === "date") return localDate(ms);
+		if (mode === "relative") return relativeText(ms);
+		return localAbsolute(ms);
+	}
+
+	const fmt = {
+		time: timeNode,
+		text: timeText,
+		date: (value) => timeText(value, "date"),
+		absolute: (value) => timeText(value, "absolute"),
+		relative: (value) => timeText(value, "relative"),
+		title: (value) => {
+			const ms = timeMs(value);
+			return Number.isNaN(ms) ? "" : timeTitle(ms);
+		},
+		ms: timeMs,
+		tz: tzLabel,
+	};
+
+	function timeAgo(isoOrSec) { // 旧名字：调用点太多，语义没变（相对时间）
+		return timeText(isoOrSec, "relative");
 	}
 
 	/* ---------- 下拉刷新（触屏 / standalone PWA 公共能力） ----------
@@ -3643,6 +3834,170 @@
 		return done;
 	}
 
+	/* 「找不到」组件的图标：放大镜，不是警示三角 —— 失效链接不是故障（#576）。 */
+	const NOTFOUND_ICON =
+		'<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"/><path d="M21 21l-4.35-4.35"/></svg>';
+
+	/**
+	 * notFoundState 渲染「找不到这个资源」（404）与「链接不完整」（缺参数）的统一空态。
+	 *
+	 * 为什么要有它（#576）：8 个详情页原来各写一套 404 空态 —— 8 种标题、8 种说法，
+	 * 其中几套把服务端英文原文（`source not found`、`not found`）印在中文说明下面，
+	 * 还有的留着「重新加载 / 复制详情」。失效链接是**高频正常场景**（推送通知里的任务
+	 * 过了保留期、同事贴的旧链接、删除后按后退），用户此时只需要三件事：
+	 * **东西不在了、为什么可能不在、去哪儿**。把 404 画成「载入失败」会让人以为系统
+	 * 故障去重试；可复制的机器事实（status/reason/requestId）对 404 也没有意义。
+	 *
+	 * 与 loadErrorNode 的分工：401/403/409/410/5xx/网络错误仍走分级错误态（那边有重试、
+	 * 有 requestId）；只有 404 与缺参数走这里。页面级写操作（预案的「安装 / 升级」、
+	 * 能力的「编辑 / 部署 / 停用」）由调用方在 404 态隐藏或禁用 —— 组件不管页面动作条。
+	 *
+	 * @param {{kind?: string, name?: string, namespace?: string, back?: string,
+	 *   backLabel?: string, retention?: boolean, incomplete?: boolean}} [opts]
+	 *   kind     资源类型的**本地化名词**（能力 / 源 / 预案 …）：服务端 reason 是英文协议串，
+	 *            翻译只能由页面给（各页的 t 前缀不同），默认「内容」
+	 *   name     链接里的名字（用户数据，用 <code> 显示，超长省略）
+	 *   namespace 命名空间级资源：显示当前 ns 并给「换一个命名空间」；传 "" 表示不显示
+	 *   back     返回列表的落点（默认 listHref()，已带 ?namespace=）
+	 *   retention 任务 / 事件 / 链路：说明改用「已过保留期被清理」这一句
+	 *   incomplete 缺参数（不是「不存在」）：标题改为「链接不完整：缺少{kind}名」
+	 * @returns {HTMLElement}
+	 */
+	function notFoundState(opts) {
+		const o = opts && typeof opts === "object" ? opts : {};
+		const kind =
+			typeof o.kind === "string" && o.kind
+				? o.kind
+				: t("common.notfound.kind_generic", "内容");
+		const name = o.name == null ? "" : String(o.name);
+		const incomplete = !!o.incomplete;
+		let ns = "";
+		if (o.namespace != null) {
+			ns = String(o.namespace);
+		} else {
+			try {
+				ns = readScope().namespace || "";
+			} catch (e) {
+				ns = "";
+			}
+		}
+
+		const box = document.createElement("div");
+		box.className = "empty";
+		/* 机器可判的标记：e2e 用它断言「8 个页面用的是同一个组件」，比匹配文案稳。 */
+		box.setAttribute("data-not-found", incomplete ? "incomplete" : "missing");
+
+		const mark = document.createElement("span");
+		mark.className = "empty-icon";
+		mark.setAttribute("aria-hidden", "true");
+		mark.innerHTML = NOTFOUND_ICON;
+		box.appendChild(mark);
+
+		const title = document.createElement("p");
+		title.className = "empty-title";
+		if (incomplete) {
+			title.textContent = t(
+				"common.notfound.incomplete",
+				"链接不完整：缺少{kind}名",
+			).replace("{kind}", kind);
+		} else {
+			const tpl = t(
+				name ? "common.notfound.title" : "common.notfound.title_plain",
+				name ? "找不到{kind}「{name}」" : "找不到{kind}",
+			);
+			const at = name ? tpl.indexOf("{name}") : -1;
+			if (at < 0) {
+				title.textContent = tpl
+					.replace("{kind}", kind)
+					.replace("{name}", name);
+			} else {
+				/* 名字是用户数据：单独一个 <code>（等宽 + 超长省略），也是 data-raw-content ——
+				 * 多语言残留扫描不会把用户的名字当成没翻译的界面字。 */
+				const code = document.createElement("code");
+				code.className = "mono nf-name";
+				code.setAttribute("data-raw-content", "");
+				code.textContent = name;
+				title.append(
+					document.createTextNode(tpl.slice(0, at).replace("{kind}", kind)),
+					code,
+					document.createTextNode(
+						tpl.slice(at + "{name}".length).replace("{kind}", kind),
+					),
+				);
+			}
+		}
+		box.appendChild(title);
+
+		const desc = document.createElement("p");
+		desc.className = "empty-desc";
+		desc.textContent = incomplete
+			? t("common.notfound.why_incomplete", "链接里少一个参数，页面没法知道你要看哪一条。")
+			: o.retention
+				? t(
+						"common.notfound.why_retention",
+						"它可能已过保留期被清理，或者链接里的名字不对。",
+					)
+				: t(
+						"common.notfound.why",
+						"它可能已被删除，或者链接里的名字不对。",
+					);
+		box.appendChild(desc);
+
+		/* 当前命名空间：跨 ns 的链接打错 ns 是「找不到」最常见的原因之一，
+		 * 所以把 ns 摆出来（命名空间自己 404 时调用方传 namespace:""）。 */
+		if (ns && !incomplete) {
+			const scopeLine = document.createElement("p");
+			scopeLine.className = "empty-desc";
+			const code = document.createElement("code");
+			code.className = "mono";
+			code.textContent = "#" + ns;
+			scopeLine.append(
+				document.createTextNode(
+					t("common.notfound.ns_label", "命名空间") + " ",
+				),
+				code,
+			);
+			box.appendChild(scopeLine);
+		}
+
+		const actions = document.createElement("div");
+		actions.className = "empty-actions";
+		/* 主动作 = 回对应的列表（带 ?namespace=）：这是用户此刻唯一能继续的路。 */
+		const back = document.createElement("a");
+		back.className = "btn";
+		back.setAttribute("data-notfound-action", "back");
+		back.setAttribute(
+			"href",
+			typeof o.back === "string" && o.back ? o.back : listHref(),
+		);
+		back.textContent =
+			typeof o.backLabel === "string" && o.backLabel
+				? o.backLabel
+				: t("common.err.back_to_list", "返回列表");
+		actions.appendChild(back);
+		/* 「换一个命名空间」：只在这页真的能切的时候给（侧栏切换器由 mountLayout 建，
+		 * 拿不到命名空间列表时它一直是 hidden —— 那就不给一个点了没反应的按钮）。 */
+		const switcher = document.getElementById("scope-switcher");
+		const trigger =
+			switcher && !switcher.classList.contains("hidden")
+				? switcher.querySelector(".scope-trigger")
+				: null;
+		if (ns && !incomplete && trigger) {
+			const other = document.createElement("button");
+			other.type = "button";
+			other.className = "btn btn-ghost";
+			other.setAttribute("data-notfound-action", "switch-ns");
+			other.textContent = t("common.notfound.other_ns", "换一个命名空间");
+			other.addEventListener("click", () => {
+				trigger.focus();
+				trigger.click();
+			});
+			actions.appendChild(other);
+		}
+		box.appendChild(actions);
+		return box;
+	}
+
 	/**
 	 * loadErrorNode 渲染「载入失败 + 为什么 + 下一步」，是一个 DOM 节点，调用方自己塞进合适的位置。
 	 *
@@ -3655,7 +4010,10 @@
 	 *
 	 * @param {*} err 错误对象 / 字符串
 	 * @param {Function} [onRetry] 重试回调
-	 * @param {{back?: string}} [opts] back 覆盖「返回列表」的落点
+	 * @param {{back?: string, backLabel?: string, kind?: string, name?: string,
+	 *   namespace?: string, retention?: boolean, incomplete?: boolean, inline?: boolean}} [opts]
+	 *   back 覆盖「返回列表」的落点；kind/name/namespace/retention/incomplete 只在 404 时
+	 *   用到（见 notFoundState）；inline=true 表示「面板内子资源」，404 也保留分级错误
 	 */
 	function loadErrorNode(err, onRetry, opts) {
 		const o = opts && typeof opts === "object" ? opts : {};
@@ -3670,10 +4028,21 @@
 			(err && typeof err === "object" && Number(err.status)) || 0;
 		const requestId =
 			(err && typeof err === "object" && err.requestId) || "";
-		const reason =
-			(err && typeof err === "object" && typeof err.reason === "string" && err.reason) ||
-			"";
-		const kind = errorKind(status, msg, reason);
+		/* 404 不是「载入失败」：没有可重试的东西，也没有值得报障的机器事实（#576）。
+		 * 面板内的**子资源**（版本正文、依赖表…）用 {inline:true} 保留分级错误 ——
+		 * 一个大号空态塞进小卡片只会把那一块撑成整页。 */
+		if (status === 404 && !o.inline) {
+			return notFoundState({
+				kind: o.kind,
+				name: o.name,
+				namespace: o.namespace,
+				back: o.back,
+				backLabel: o.backLabel,
+				retention: o.retention,
+				incomplete: o.incomplete,
+			});
+		}
+		const kind = errorKind(status, msg);
 
 		const box = document.createElement("div");
 		box.className = "flex flex-col items-center gap-3 px-6 py-10 text-center";
@@ -5080,8 +5449,13 @@
 			maxAttempts: st.maxAttempts == null ? null : st.maxAttempts,
 			idempotent: st.idempotent === true,
 			leaseExpiresAt: st.leaseExpiresAt == null ? null : st.leaseExpiresAt,
+			assignmentExpiresAt: st.assignmentExpiresAt == null ? null : st.assignmentExpiresAt,
 			startedAt: st.startedAt == null ? null : st.startedAt,
 			finishedAt: st.finishedAt == null ? null : st.finishedAt,
+			cancelRequestedAt: st.cancelRequestedAt == null ? null : st.cancelRequestedAt,
+			cancelReason: st.cancelReason == null ? null : st.cancelReason,
+			stopIntent: st.stopIntent == null ? null : st.stopIntent,
+			dispatchStaleRejects: st.dispatchStaleRejects == null ? null : st.dispatchStaleRejects,
 			configRevision: st.configRevision == null ? null : st.configRevision,
 			namespaceVarsRevision:
 				st.namespaceVarsRevision == null ? null : st.namespaceVarsRevision,
@@ -5101,15 +5475,15 @@
 				.map((a) => ({
 					attempt: a.attempt == null ? null : a.attempt,
 					nodeName: a.nodeName == null ? null : a.nodeName,
-					instanceId: a.instanceId == null ? null : a.instanceId,
-					namespaceVarsRevision: a.namespaceVarsRevision == null ? null : a.namespaceVarsRevision,
-					leaseExpiresAt: a.leaseExpiresAt == null ? null : a.leaseExpiresAt,
-					envDiagnostics: arr(a.envDiagnostics).filter(isObj).map(e => ({ name: e.name, source: e.source })),
-					configRevision: a.configRevision == null ? null : a.configRevision,
+					slot: a.slot == null ? null : a.slot,
 					phase: attemptPhase(a.phase),
+					exitCode: a.exitCode == null ? null : a.exitCode,
+					error: a.error == null ? null : a.error,
 					startedAt: a.startedAt == null ? null : a.startedAt,
 					finishedAt: a.finishedAt == null ? null : a.finishedAt,
-					reason: a.reason == null ? null : a.reason,
+					reapedAt: a.reapedAt == null ? null : a.reapedAt,
+					reclaimReason: a.reclaimReason == null ? null : a.reclaimReason,
+					durationSec: a.durationSec == null ? null : a.durationSec,
 				})),
 		};
 	}
@@ -5517,9 +5891,12 @@
 	window.Anotify = {
 		el,
 		loadErrorNode,
+		// #576：404 / 缺参数的统一「找不到」组件（loadErrorNode 也按 404 分流到它）
+		notFoundState,
 		// #378：错误分级 / 持久错误条 / 统一危险弹层 / 已删除·撤销
 		errorBar,
 		errorFacts,
+		errorMessage,
 		confirmDanger,
 		guardDirty,
 		guardUnload,
@@ -5559,6 +5936,7 @@
 		PLATFORM_META,
 		detectPlatform,
 		timeAgo,
+		fmt,
 		loadMe,
 		logout,
 		mountLoginLangSwitcher,

@@ -77,8 +77,32 @@ common:
   brand:
     name: Anotify
     tagline: Agent 完成即通知
+  # #576：404 / 缺参数的统一「找不到」组件（web/partials.js 的 notFoundState）。
+  # title / incomplete 里的 {kind} 是资源类型的本地化名词（见 kind.*），
+  # {name} 是链接里的名字（用户数据，显示成 <code>）。
+  notfound:
+    title: '找不到{kind}「{name}」'
+    title_plain: '找不到{kind}'
+    why: '它可能已被删除，或者链接里的名字不对。'
+    why_retention: '它可能已过保留期被清理，或者链接里的名字不对。'
+    why_incomplete: '链接里少一个参数，页面没法知道你要看哪一条。'
+    other_ns: '换一个命名空间'
+    ns_label: '命名空间'
+    badge: '找不到'
+    incomplete: '链接不完整：缺少{kind}名'
+    kind_generic: '内容'
+    kind:
+      capability: 能力
+      source: 源
+      playbook: 预案
+      release: 实例
+      node: 节点
+      task: 任务
+      trace: 链路
+      namespace: 命名空间
   nav:
     overview: 总览
+    orphans: 阻塞任务
     events: 事件流
     capabilities: 能力
     playbooks: "预案"
@@ -127,11 +151,13 @@ common:
     login_copyright: © 2026 Anotify · MIT License · Passkey 免密
   time:
     just_now: 刚刚
-    minutes_ago: '{n} 分钟前'
-    hours_ago: '{n} 小时前'
-    days_ago: '{n} 天前'
     never: 从未使用
-    weeks_ago: '{n} 周前'
+    tz_hint: '（本地时间 {tz}）'
+    unparsable: 无法解析的时间
+    field:
+      created: 创建
+      started: 开始
+      finished: 结束
   ttl:
     day: '{n} 天'
     hour: '{n} 小时'
@@ -363,6 +389,7 @@ message:
     pending_unknown: "中枢暂时找不到能执行这个版本的节点。"
     pending_next: "到能力详情查看并部署"
     pending_hint: "部署这个版本后，这条任务会在下一轮派发时被执行。"
+    elapsed_ms: "耗时 {ms} ms"
     attempt: "尝试 / 上限"
     cancel: "取消任务"
     abandon: "放弃任务"
@@ -392,6 +419,18 @@ message:
     error_message: '说明'
     error_reason: '原因'
     attempts: "已保留的执行尝试事实"
+    cancelling: "停止中"
+    cancelling_hint: "这次执行已收到停止请求；节点确认回收进程组后进入终态，期间不必重复点取消。"
+    stop_reason: "停止原因"
+    assignment_window: "派发窗口截止"
+    attempts_hint: "每次执行一行：节点、槽位、运行时长与回收原因；「看这次日志」单独回看那一次的输出。"
+    attempt_logs: "看这次日志"
+    attempt_running: "运行中"
+    slot_label: "槽位"
+    started_at_label: "开始"
+    finished_at_label: "结束"
+    reclaim_label: "回收原因"
+    exit_code_label: "退出码"
     logs: "任务日志"
     current: "最近日志档案"
     previous: "上一次执行尝试"
@@ -421,6 +460,7 @@ message:
       failed: "失败"
       cancelled: "已取消"
       abandoned: "已放弃"
+      requeued: "已重排"
 
 login:
   title: 登录
@@ -429,6 +469,7 @@ login:
   tab:
     login: 登录
     signup: 注册
+    label: 登录或注册
   login:
     hint: 点击下方按钮，用本机的 Passkey（Face ID / 指纹 / 设备密钥）直接登录，无需输入用户名。
     button: 用 Passkey 登录
@@ -445,10 +486,13 @@ login:
     busy: 正在登录…
     hint: 密码是 Passkey 之外的第二套登录方式，可在「安全与登录」页设置或修改；尚未设置密码的账号请继续用 Passkey 登录。
     err_empty: 请填写用户名和密码。
-    err_failed: 密码登录失败：{msg}
+    err_failed: '{msg}'
     err_rate_limited: 尝试过于频繁，请稍后再试。
     success: 登录成功，正在进入工作台…
   signup:
+    title: 创建你的 <em>Anotify</em> 账号
+    subtitle: 用 Passkey 或用户名 + 密码注册，大约 30 秒
+    lede: 注册后，Agent 完成任务时你会第一时间知道
     username_label: 选择用户名
     username_placeholder: 给自己起个名字
     username_hint: 2–32 位，字母 / 数字 / _ / - / .，且不能以符号开头结尾
@@ -491,7 +535,7 @@ login:
     button: 用恢复码登录
     busy: 正在登录…
     err_empty: 请填写用户名和恢复码。
-    err_failed: 恢复码登录失败：{msg}
+    err_failed: '{msg}'
     success: 登录成功，请尽快为本机补建 Passkey…
   first_run:
     hint: "第一次使用本站？先注册 —— 如果这是本站的第一个账号，它会自动成为管理员。"
@@ -526,8 +570,8 @@ login:
     uncertain_signup: 未能创建 Passkey。如果没有看到系统提示，请换一台已设置指纹、Face ID 或 Windows Hello 的设备。如果刚才取消了提示，请重试并在提示中允许创建。
     security: 浏览器阻止了 Passkey（页面不是安全来源，或域名与站点配置不一致）。请用 https 或 localhost 打开。
     need_username: 先给自己起个用户名。
-    login_failed: 登录失败：{msg}
-    signup_failed: 注册失败：{msg}
+    login_failed: '{msg}'
+    signup_failed: '{msg}'
     login_success_short: 登录成功，正在进入工作台…
     signup_success_short: 注册成功！正在进入工作台…
     need_username_short: 先给自己起个用户名。
@@ -783,8 +827,7 @@ docs:
       source: 事件来源：命名空间内的源名（不是能力名）。源必须先存在，否则返回 404。
       type: 事件类型，对该来源有意义的名字（如 pull_request.opened）。
       payload: 事件载荷，原样传给下游任务的 params。
-      idem: '去重键。同一 source + idemKey 重复提交只产生一个事件。'
-      trace: 指定链路 ID。不填则新建一条。
+      id: '外部投递的去重键。保留窗口内同 id 重复提交只算一条事件（回执 duplicate: true，不重复派发）；与内部 eventId 是两个字段。idemKey 与 id 同义，仍会被接受。'
     note: 事件入库即返回 200。即使派发失败也是 200——事件不会因为下游出错而丢失，你可以稍后重放。
     curl:
       title: curl 示例
@@ -2777,3 +2820,14 @@ release:
   restore_pinned_gone: 快照里的能力版本已被删除，无法重装。
   restore_pin_missing_source: 这个源无法按快照里的包版本重建，请先建好这个源再重装。
   restore_conflict: 同名同版本的能力已存在，内容却与快照不同，无法重装。
+
+# #576：站点级 404 页（web-src/pages/404.html，由 internal/server/static.go 以 404
+# 状态码回给不存在的路径）。静态页在构建期不知道用户访问的是哪个地址，
+# path_label 后面那段由页面脚本在运行时填（无 JS 时不显示这一行）。
+site:
+  notfound:
+    title: 这个页面不存在
+    body: 你访问的地址不在这个站点上。
+    path_label: 你访问的地址
+    home: 回到总览
+    docs: 打开接入文档

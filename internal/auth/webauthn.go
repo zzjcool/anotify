@@ -154,7 +154,7 @@ func credentialFromStore(p *store.Passkey) (webauthn.Credential, error) {
 // 若用户名已存在则报错（注册新用户）。
 func (s *Service) BeginRegister(username, displayName string) (*protocol.CredentialCreation, error) {
 	if _, err := s.db.GetUserByUsername(username); err == nil {
-		return nil, errors.New("auth: 用户名已存在")
+		return nil, errUsernameTaken
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ func (s *Service) FinishRegister(username string, r *http.Request) (sessionID st
 	if err != nil {
 		return "", nil, fmt.Errorf("auth: 签发恢复码失败: %w", err)
 	}
-	return sess.ID, codes, nil
+	return sess.Token, codes, nil // 交给 handler 写 Cookie 的必须是**令牌原文**（id 只是公开标识）
 }
 
 // ensureRegisteredUser 把「刚校验完 attestation 的用户」落库：已存在则复用，否则建用户。
@@ -397,7 +397,7 @@ func (s *Service) FinishLogin(username string, r *http.Request) (sessionID strin
 	if err != nil {
 		return "", err
 	}
-	return sess.ID, nil
+	return sess.Token, nil // 交给 handler 写 Cookie 的必须是**令牌原文**（id 只是公开标识）
 }
 
 // BeginDiscoverableLogin 开始可发现（conditional / passkey）登录，无需用户名。
@@ -442,7 +442,7 @@ func (s *Service) FinishDiscoverableLogin(token string, r *http.Request) (sessio
 	if err != nil {
 		return "", err
 	}
-	return sess.ID, nil
+	return sess.Token, nil // 交给 handler 写 Cookie 的必须是**令牌原文**（id 只是公开标识）
 }
 
 // ---------- Passkey 设备授权补建凭证（匿名） ----------

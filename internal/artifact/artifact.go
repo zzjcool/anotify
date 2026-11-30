@@ -128,6 +128,8 @@ const (
 	CodeUndefinedParamRef = "undefined_param_ref"
 	// CodeConcurrencyInvalid 是 concurrency.maxPerNode < 1 或不是整数。
 	CodeConcurrencyInvalid = "concurrency_invalid"
+	// CodeJoinInvalid 是 spec.join 不是对象 / 策略不认识 / to 为空或不在 next 里。
+	CodeJoinInvalid = "join_invalid"
 	// CodeParamEnvCollision 是两个参数名归一后撞同一个 ANOTIFY_PARAM_*。
 	CodeParamEnvCollision   = "param_env_collision"
 	CodeParamPatternInvalid = "param_pattern_invalid" // pattern 不是字符串 / 编译不过 / 超长
@@ -164,7 +166,6 @@ var builtinFieldPaths = map[string]bool{
 	"status.homeDir":      true,
 }
 
-// Artifact 是一份能力产物。
 type Artifact struct {
 	APIVersion string   `json:"apiVersion"`
 	Kind       string   `json:"kind"`
@@ -172,8 +173,6 @@ type Artifact struct {
 	Spec       Spec     `json:"spec"`
 }
 
-// Metadata 是产物的身份。
-//
 // version 省略（= 0）表示**内容寻址**：按 (name, 执行正文) 复用已有行；显式给就
 // 永不折叠。displayName 是纯展示，不进 digest。
 type Metadata struct {
@@ -192,6 +191,7 @@ type Spec struct {
 	// Next 是下游引用（`name` 或 `name@version`；省略 = [] = 终端能力）。
 	// 它是路由事实，**不参与 foldKey / digest**。
 	Next []string `json:"next"`
+	Join *Join    `json:"join,omitempty"`
 	// Run 是怎么跑（脚本，唯一实现形式）。
 	Run Run `json:"run"`
 	// Requires 是节点要提供什么。
@@ -202,7 +202,6 @@ type Spec struct {
 	Concurrency Concurrency `json:"concurrency"`
 }
 
-// Run 是「怎么跑」。
 type Run struct {
 	// Entrypoint 必须是 Files 里的一个 key，且内容以 "#!" 开头（直接 exec，不经 shell）。
 	Entrypoint string `json:"entrypoint"`
@@ -405,7 +404,6 @@ func (f *Fallback) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Concurrency 是「这台节点上最多同时跑几个」。
 type Concurrency struct {
 	// MaxPerNode ≥1（默认 1）。超了不失败：任务停在 waiting_for_slot。
 	MaxPerNode *int `json:"maxPerNode,omitempty"`
@@ -741,6 +739,7 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 		}
 	}
 	addProblems(validateNext(a.Spec.Next))
+	addProblems(validateJoin(a.Spec.Join, a.Spec.Next))
 	addProblems(validateRequires(&a.Spec.Requires))
 	runProblems, runFields := validateRun(&a.Spec, params)
 	addLocated(runProblems, runFields)
@@ -991,13 +990,15 @@ func validateRequires(req *Requires) []string {
 	return p
 }
 
+// varsFieldPathPrefix 是节点变量 fieldPath 的前缀（`vars.<NAME>`，NAME 由本机/节点默认/ns 默认提供）。
+const varsFieldPathPrefix = "vars."
+
 // trimVarPrefix 把 `vars.<NAME>` 拆出 NAME（不是 vars. 前缀时 ok=false）。
 func trimVarPrefix(fieldPath string) (string, bool) {
-	const prefix = "vars."
-	if !strings.HasPrefix(fieldPath, prefix) {
+	if !strings.HasPrefix(fieldPath, varsFieldPathPrefix) {
 		return "", false
 	}
-	return strings.TrimPrefix(fieldPath, prefix), true
+	return strings.TrimPrefix(fieldPath, varsFieldPathPrefix), true
 }
 
 // validateRun 校验 run：files / entrypoint / env / workDir。
@@ -1094,7 +1095,6 @@ func filePathProblem(name string) string {
 	return ""
 }
 
-// validateEnv 校验 run.env 的键与值。
 func validateEnv(run *Run, req *Requires) []string {
 	var p []string
 	add := func(code, format string, args ...any) {
@@ -1356,13 +1356,181 @@ func MissingFallbackParams(parentParams, targetParams json.RawMessage, declared 
 	return missing
 }
 
-// validateConcurrency 校验 concurrency.maxPerNode。
 func validateConcurrency(c *Concurrency) []string {
 	if c.MaxPerNode != nil && *c.MaxPerNode < 1 {
 		return []string{fmt.Sprintf("%s: concurrency.maxPerNode 必须 ≥1，实际 %d",
 			CodeConcurrencyInvalid, *c.MaxPerNode)}
 	}
 	return nil
+}
+
+// IsDirClassFieldPath 报告 fieldPath 是否是目录类机器事实（vars.* 或内置目录事实）。
+func IsDirClassFieldPath(fieldPath string) bool {
+	if strings.HasPrefix(fieldPath, varsFieldPathPrefix) {
+		return true
+	}
+	return builtinFieldPaths[fieldPath]
+}
+
+// ValidateConcurrencyIsolation 是写入期判据（#737）：并发 >1 时要求每个任务有独立执行根。
+// 不进 Validate（节点取旧产物、安装已发布的包不能因升级失败），调用点在 store 与 playbook 发布期。
+func ValidateConcurrencyIsolation(spec *Spec) error {
+	if spec == nil {
+		return nil
+	}
+	n := spec.Concurrency.EffectiveMaxPerNode()
+	if n <= 1 {
+		return nil
+	}
+	evidence := ConcurrencyIsolation(n, spec.Run.WorkDir, DirClassEnvNames(spec.Run.Env),
+		spec.Run.Files[spec.Run.Entrypoint])
+	if evidence == "" {
+		return nil
+	}
+	return &Error{
+		Problems: []string{fmt.Sprintf("%s: concurrency.maxPerNode = %d，但 %s"+
+			"—— 同一节点上这个能力的每个任务都会落在同一个执行目录里；并发只限流、不提供隔离，"+
+			"两个任务会在同一棵检出上切分支（#737）。要么把 maxPerNode 改成 1，"+
+			"要么让每个任务有自己的目录（留空 run.workDir，且脚本不要把节点目录当工作目录）",
+			CodeConcurrencyInvalid, n, evidence)},
+		Fields: []string{"spec.concurrency.maxPerNode"},
+	}
+}
+
+// DirClassEnvNames 返回 run.env 里由目录类机器事实提供的变量名（有序，错误文本才稳定）。
+func DirClassEnvNames(env map[string]EnvValue) []string {
+	names := make([]string, 0, len(env))
+	for name, v := range env {
+		if v.IsValueFrom() && IsDirClassFieldPath(v.FieldPath) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ConcurrencyIsolation 是判据本体：返回共享执行根的证据（空串 = 没有可证明的共享）。
+// $(params.X) 与「只读了机器事实」放行 —— 目录按参数分槽，读写从正文看不出来。
+func ConcurrencyIsolation(maxPerNode int, workDir string, dirEnv []string, script string) string {
+	if maxPerNode <= 1 {
+		return ""
+	}
+	if wd := strings.TrimSpace(workDir); wd != "" && !strings.Contains(wd, "$(params.") {
+		return fmt.Sprintf("run.workDir = %q 是固定路径", wd)
+	}
+	if line := chdirIntoMachineDir(script, dirEnv); line != "" {
+		return fmt.Sprintf("入口脚本把节点目录当工作目录（%q）", line)
+	}
+	return ""
+}
+
+func chdirIntoMachineDir(script string, dirEnv []string) string {
+	if len(dirEnv) == 0 || strings.TrimSpace(script) == "" {
+		return ""
+	}
+	names := make(map[string]bool, len(dirEnv))
+	for _, n := range dirEnv {
+		names[n] = true
+	}
+	lines := strings.Split(script, "\n")
+	for round := 0; round < 3; round++ {
+		grew := false
+		for _, line := range lines {
+			name, value, ok := shellAssignment(line)
+			if !ok || names[name] {
+				continue
+			}
+			if mentionsShellVar(value, names) {
+				names[name] = true
+				grew = true
+			}
+		}
+		if !grew {
+			break
+		}
+	}
+	for _, line := range lines {
+		if isWorkingDirCommand(line) && mentionsShellVar(line, names) {
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
+}
+
+func shellAssignment(line string) (name, value string, ok bool) {
+	l := strings.TrimPrefix(strings.TrimSpace(line), "export ")
+	lhs, rhs, found := strings.Cut(l, "=")
+	if !found {
+		return "", "", false
+	}
+	if lhs = strings.TrimSpace(lhs); !isShellName(lhs) {
+		return "", "", false
+	}
+	return lhs, rhs, true
+}
+
+func isShellName(s string) bool {
+	if s == "" || (s[0] >= '0' && s[0] <= '9') {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isShellNameByte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isShellNameByte(b byte) bool {
+	return b == '_' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9'
+}
+
+func mentionsShellVar(s string, names map[string]bool) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '$' {
+			continue
+		}
+		j, braced := i+1, false
+		if j < len(s) && s[j] == '{' {
+			j, braced = j+1, true
+		}
+		start := j
+		for j < len(s) && isShellNameByte(s[j]) {
+			j++
+		}
+		if j == start || !names[s[start:j]] {
+			continue
+		}
+		if braced || j >= len(s) || !isShellNameByte(s[j]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isWorkingDirCommand(line string) bool {
+	segments := strings.FieldsFunc(line, func(r rune) bool { return r == ';' || r == '|' || r == '&' })
+	for _, seg := range segments {
+		fields := strings.Fields(seg)
+		for len(fields) > 0 {
+			switch fields[0] {
+			case "then", "do", "else", "{", "(":
+				fields = fields[1:]
+				continue
+			}
+			break
+		}
+		if len(fields) == 0 {
+			continue
+		}
+		if fields[0] == "cd" || fields[0] == "pushd" {
+			return true
+		}
+		if fields[0] == "git" && len(fields) > 1 && fields[1] == "-C" {
+			return true
+		}
+	}
+	return false
 }
 
 // digestDocument 是 digest 的 canonical 文档：{name, version, 内容字段}。

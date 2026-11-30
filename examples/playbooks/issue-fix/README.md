@@ -156,8 +156,13 @@ emit 到不存在的下游         → 包校验期就会红（渲染后查 unre
    现场留在 `agent.log` —— 这时应当改小任务范围，而不是调大超时。
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
-3. **不做并发保护**：同一 issue 同时投两次会并行改同一个仓库。要防就串行触发，或者等
-   `values` 里加一把锁（当前没有）。
+3. **共享目录 + 并发必错**：`implement` / `review` 的 `maxPerNode` 都是 1 —— 四个能力都在同一份
+   `REPO_DIR` 检出里跑（脚本 `cd "$REPO_DIR"`），并发不会隔离它们，只会让两个 agent 互切分支：
+   #737 就是这么撞进别人的分支、再用 force-with-lease 去修的。并发只限流、不提供隔离；真正要并发
+   就得给每个任务独立 worktree（留空 `run.workDir` 只是脚本的工作目录，agent 仍会 `cd "$REPO_DIR"`）。
+   写入期（POST 新建 / 发布包）会拒「`maxPerNode > 1` + 共享执行根」：固定 `run.workDir`，
+   或者留空 workDir 但脚本 `cd` 进了 `vars.*` 这类节点目录；已发布的冻结版本不重判（照旧装得上）。
+   同一 issue 同时投两次依旧会并行改同一个仓库 —— 要防就串行触发。
 4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
    就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
    写在包结构里而不是藏在一个参数后面。

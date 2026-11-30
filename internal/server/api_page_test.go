@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -446,7 +447,7 @@ func TestAuthSessionsAndPasskeysPagingHTTP(t *testing.T) {
 		}
 		for _, s := range list {
 			id := fmt.Sprint(s.(map[string]any)["id"])
-			if id == expired.ID {
+			if id == auth.SessionPublicID(expired.ID) {
 				t.Fatal("过期会话不该出现在 /v1/auth/sessions")
 			}
 			got = append(got, id)
@@ -471,12 +472,18 @@ func TestAuthSessionsAndPasskeysPagingHTTP(t *testing.T) {
 	// 条数对不等于条对：liveIDs 是本用例自己建的那批会话，每一条都必须真的出现
 	// （否则「漏一条 live + 多一条别的」也能凑够 5 条）。登录会话本身同样必须在。
 	for _, id := range liveIDs {
-		if !seen[id] {
+		if !seen[auth.SessionPublicID(id)] {
 			t.Fatalf("会话翻页漏了未过期会话 %s，got %v", id, got)
 		}
 	}
-	if !seen[env.cookie.Value] {
-		t.Fatalf("会话翻页漏了登录会话本身 %s，got %v", env.cookie.Value, got)
+	// 登录会话本身同样必须在：按它的**公开 id** 找（#589 起 Cookie 是令牌原文，不再是列表 id）。
+	if !seen[env.sessionID] {
+		t.Fatalf("会话翻页漏了登录会话本身 %s，got %v", env.sessionID, got)
+	}
+	// 反过来：列表里出现的 id 不能拿来做 Cookie（否则列表就是一张凭据表）。
+	rr := pkReq(t, env, http.MethodGet, "/v1/auth/me", nil, false)
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("无 Cookie 应 401, got %d", rr.Code)
 	}
 
 	// ---- passkeys：3 条，limit=2 翻两页 ----

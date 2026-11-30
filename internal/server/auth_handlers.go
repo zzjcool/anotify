@@ -51,7 +51,9 @@ func (h *authHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "password":
 		h.password(w, r)
 	default:
-		writeErr(w, 404, "unknown auth endpoint: "+sub)
+		// 回固定文案，不拼 sub：路径里可能带着客户端的凭据（#589 实测：旧版前端把会话令牌
+		// 拼进 DELETE /v1/auth/sessions/<令牌>，这里原样回显给调用方，等于再泄一次）。
+		writeErr(w, 404, "unknown auth endpoint")
 	}
 }
 
@@ -60,9 +62,10 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	// 匿名端点：IP 维限流**先于读 body**（与密码登录 / 恢复码登录同一顺序）。
-	// 这一跳会往 challenge 表里放一条，没有闸门就是匿名可增长的内存表（#618）。
-	if rateLimitedWebAuthnRegister(w, r) {
+	if rateLimited(w, rlPasskeyRegisterIP, clientIP(r)) {
+		return
+	}
+	if !h.registrationGate(w, r) {
 		return
 	}
 	var req usernameReq
@@ -80,7 +83,7 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	opts, err := h.svc.BeginRegister(req.Username, req.DisplayName)
 	if err != nil {
-		writeErr(w, 400, err.Error())
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	writeJSON(w, 200, opts)
@@ -91,8 +94,10 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	// 匿名写入口：第二跳会写 users 行并签发 8 个 argon2 恢复码，必须与 options 同闸门。
-	if rateLimitedWebAuthnRegister(w, r) {
+	if rateLimited(w, rlPasskeyRegisterIP, clientIP(r)) {
+		return
+	}
+	if !h.registrationGate(w, r) {
 		return
 	}
 	// username 从 query 传（WebAuthn 断言在 body）
@@ -103,12 +108,16 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 	}
 	sessID, codes, err := h.svc.FinishRegister(username, r)
 	if err != nil {
+		if errors.Is(err, store.ErrRegistrationClosed) {
+			writeRegistrationClosed(w, r)
+			return
+		}
 		slog.Warn("register failed",
 			"event", "auth.register.fail",
 			"ip", clientIP(r),
 			"error", err.Error(),
 		)
-		writeErr(w, 400, err.Error())
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -156,17 +165,8 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 	} else {
 		opts, err = h.svc.BeginDiscoverableLogin(req.Token)
 	}
-	if err != nil { // 用户面错误回 400 固定文案；库层内部原文只进日志（writeInternal → 500）
-		switch {
-		case errors.Is(err, auth.ErrAccountDisabled):
-			writeErr(w, 400, "账户已被禁用，请联系管理员")
-		case errors.Is(err, auth.ErrLoginUserNotFound):
-			writeErr(w, 400, "用户不存在")
-		case errors.Is(err, auth.ErrNoPasskey):
-			writeErr(w, 400, "该账户还没有 Passkey，请使用密码登录")
-		default:
-			writeInternal(w, err)
-		}
+	if err != nil {
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	writeJSON(w, 200, opts)
@@ -199,7 +199,7 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
-		writeErr(w, 401, "登录失败，请重新发起登录")
+		writeErr(w, 401, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -220,10 +220,11 @@ func (h *authHandler) logout(w http.ResponseWriter, r *http.Request) {
 			// 不能把 500 抛给用户（Cookie 已经要清了，抛错只会让前端卡在“点了没反应”），
 			// 但**绝不能静默吞**：会话行还在库里，谁拿到那个 Cookie 值谁就还能继续用。
 			// 留 Error 级证据让运维能发现（#241 审查发现）。
-			// 只记 session id 的前缀：它本身就是一条 bearer 凭据，不能因日志泄露。
+			// 只记令牌**哈希**的前缀：原文是凭据（现在的会话 id 只是公开标识，拿不到原文），
+			// 记哈希前缀既能定位是哪个会话，又不会把可用凭据写成日志。
 			slog.Error("logout: 会话删除失败（Cookie 已清但会话行可能仍存在）",
 				"event", "auth.logout.revoke_failed",
-				"session_prefix", sessionIDPrefix(c.Value),
+				"token_hash_prefix", sessionIDPrefix(auth.HashSessionToken(c.Value)),
 				"error", rerr.Error(),
 			)
 		}
@@ -257,12 +258,43 @@ func (h *authHandler) me(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sessionIDPrefix 取会话 id 的前缀，用于日志（会话 id 本身是 bearer 凭据，不能整条落日志）。
+// sessionIDPrefix 取会话标识的前缀，用于日志。
+//
+// 调用方传入的必须是**公开 id 或令牌哈希**（两者都不是凭据）；明文令牌不得经过这里（#589）。
 func sessionIDPrefix(id string) string {
 	if len(id) > 12 {
 		return id[:12] + "…"
 	}
 	return id
+}
+
+type sessionOut struct { // 会话列表的对外投影（#587）：id 是公开 id，不是 Cookie 原文
+	ID         string `json:"id"`
+	UserID     string `json:"userId"`
+	DeviceName string `json:"deviceName"`
+	CreatedAt  int64  `json:"createdAt"`
+	ExpiresAt  int64  `json:"expiresAt"`
+	LastSeen   int64  `json:"lastSeen"`
+	Current    bool   `json:"current"`
+}
+
+func toSessionOut(s *store.Session, cookieID string) sessionOut {
+	return sessionOut{
+		ID:         auth.SessionPublicID(s.ID),
+		UserID:     s.UserID,
+		DeviceName: s.DeviceName,
+		CreatedAt:  s.CreatedAt,
+		ExpiresAt:  s.ExpiresAt,
+		LastSeen:   s.LastSeen,
+		Current:    cookieID != "" && s.ID == cookieID,
+	}
+}
+
+func sessionCookieID(r *http.Request) string {
+	if c, err := r.Cookie(auth.SessionCookieName); err == nil {
+		return c.Value
+	}
+	return ""
 }
 
 func (h *authHandler) sessions(w http.ResponseWriter, r *http.Request) {
@@ -286,24 +318,78 @@ func (h *authHandler) sessions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, pageCursorMessage(err))
 		return
 	}
-	afterAt, afterID := int64(0), ""
+	afterAt, afterRowID := int64(0), int64(0)
 	if len(keys) == 2 {
 		if afterAt, err = pageCursorInt64(keys[0]); err != nil {
 			writeErr(w, 400, pageCursorMessage(err))
 			return
 		}
-		afterID = keys[1]
+		if afterRowID, err = pageCursorInt64(keys[1]); err != nil {
+			writeErr(w, 400, pageCursorMessage(err))
+			return
+		}
 	}
-	list, err := h.db.ListSessionsByUserPage(r.Context(), uid, afterAt, afterID, limit+1)
+	list, err := h.db.ListSessionsByUserPage(r.Context(), uid, afterAt, afterRowID, limit+1)
 	if err != nil {
 		writeInternal(w, err)
 		return
 	}
-	list, cont := pageCut(list, limit, binding, func(s *store.Session) []string {
-		return []string{pageKeyInt64(s.CreatedAt), s.ID}
+	list, cont := pageCut(list, limit, binding, func(row store.SessionPageRow) []string {
+		return []string{pageKeyInt64(row.CreatedAt), pageKeyInt64(row.RowID)} // 破局键 rowid，理由见 store.SessionPageRow
 	})
+	cookieID := sessionCookieID(r)
+	out := make([]sessionOut, 0, len(list))
+	for i := range list {
+		out = append(out, toSessionOut(&list[i].Session, cookieID))
+	}
 	// count 是**本页**条数；`continue` 非空表示还有下一页（末页回 ""）。
-	writeJSON(w, 200, map[string]any{"sessions": list, "count": len(list), "continue": cont})
+	writeJSON(w, 200, map[string]any{"sessions": out, "count": len(out), "continue": cont})
+}
+
+func (h *authHandler) sessionsItem(w http.ResponseWriter, r *http.Request) { // DELETE /v1/auth/sessions/{id}（#587）
+	if r.Method != http.MethodDelete {
+		writeErr(w, 405, "method not allowed")
+		return
+	}
+	uid := auth.UserIDFromContext(r.Context())
+	if uid == "" {
+		writeErr(w, 401, "未登录")
+		return
+	}
+	pub := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/auth/sessions/"), "/")
+	if pub == "" || strings.Contains(pub, "/") {
+		writeErr(w, 404, "会话不存在")
+		return
+	}
+	list, err := h.svc.Sessions().ListByUser(uid)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	var target *store.Session
+	for _, s := range list {
+		if auth.SessionPublicID(s.ID) == pub {
+			target = s
+			break
+		}
+	}
+	if target == nil {
+		writeErr(w, 404, "会话不存在")
+		return
+	}
+	if err := h.svc.Sessions().Revoke(target.ID); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if sessionCookieID(r) == target.ID {
+		h.svc.Sessions().ClearCookie(w)
+	}
+	slog.Info("session revoked",
+		"event", "auth.session.revoked",
+		"user_id", uid,
+		"session_prefix", sessionIDPrefix(target.ID),
+	)
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 // passkeysRoot 路由 /v1/auth/passkeys（无尾斜杠）；补建凭证的 options/finish 走 passkeysItem。
@@ -612,14 +698,7 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
-		msg := "用户名或密码错误"
-		switch {
-		case errors.Is(err, auth.ErrPasswordNotSet):
-			msg = "该账户未设置密码，请使用 Passkey 登录"
-		case errors.Is(err, auth.ErrAccountDisabled):
-			msg = "账户已被禁用，请联系管理员"
-		}
-		writeErr(w, http.StatusUnauthorized, msg)
+		writeErr(w, 401, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -643,6 +722,9 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 	if rateLimited(w, rlPasswordRegisterIP, clientIP(r)) {
 		return
 	}
+	if !h.registrationGate(w, r) {
+		return
+	}
 	var req struct {
 		Username    string `json:"username"`
 		Password    string `json:"password"`
@@ -659,13 +741,18 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 	sessID, codes, err := h.svc.RegisterWithPassword(
 		r.Context(), req.Username, req.DisplayName, req.Password, auth.DeviceNameFromUA(r.UserAgent()))
 	if err != nil {
-		// 文案原样回给前端（由 auth 层给定）；不记 username、不记明文、不记哈希。
+		if errors.Is(err, store.ErrRegistrationClosed) {
+			writeRegistrationClosed(w, r)
+			return
+		}
+		// 文案原样回给前端（用户名已存在 / 密码太短 / 用户名不合法都由 auth 层给定）；
+		// 不记 username、不记明文、不记哈希。
 		slog.Warn("password register failed",
 			"event", "auth.register.fail",
 			"ip", clientIP(r),
 			"error", err.Error(),
 		)
-		writeErr(w, 400, err.Error())
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -802,12 +889,8 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
-		// 账户禁用用固定文案（不泄露内部串）；其余统一 401（不区分用户/码错误）。
-		msg := "用户名或恢复码错误"
-		if errors.Is(err, auth.ErrAccountDisabled) {
-			msg = "账户已被禁用，请联系管理员"
-		}
-		writeErr(w, 401, msg)
+		// 账户禁用用 401；其余统一 401（不区分用户/码错误）。
+		writeErr(w, 401, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)

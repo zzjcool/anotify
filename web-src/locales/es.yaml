@@ -76,8 +76,32 @@ common:
   brand:
     name: Anotify
     tagline: Notifica cuando tu agente termina
+  # #576: un único componente «no encontrado» para 404 / falta de parámetros
+  # (notFoundState en web/partials.js). {kind} es el sustantivo localizado del
+  # recurso (ver kind.*), {name} es el nombre del enlace (dato del usuario, <code>).
+  notfound:
+    title: 'No se encontró: {kind} «{name}»'
+    title_plain: 'No se encontró: {kind}'
+    why: 'Puede que se haya eliminado o que el nombre del enlace sea incorrecto.'
+    why_retention: 'Puede que se haya limpiado al superar el periodo de retención o que el nombre del enlace sea incorrecto.'
+    why_incomplete: 'Al enlace le falta un parámetro, así que la página no sabe qué elemento mostrar.'
+    other_ns: 'Probar otro espacio de nombres'
+    ns_label: 'Espacio de nombres'
+    badge: 'No encontrado'
+    incomplete: 'Enlace incompleto: falta el nombre de {kind}'
+    kind_generic: 'elemento'
+    kind:
+      capability: capacidad
+      source: fuente
+      playbook: playbook
+      release: instancia
+      node: nodo
+      task: tarea
+      trace: traza
+      namespace: espacio de nombres
   nav:
     overview: Resumen
+    orphans: Tareas bloqueadas
     events: Flujo de eventos
     capabilities: Capacidades
     playbooks: "Playbooks"
@@ -126,11 +150,13 @@ common:
     login_copyright: © 2026 Anotify · Licencia MIT · Solo Passkey
   time:
     just_now: ahora mismo
-    minutes_ago: hace {n} min
-    hours_ago: hace {n} h
-    days_ago: hace {n} d
     never: Nunca usado
-    weeks_ago: hace {n} sem
+    tz_hint: '(hora local {tz})'
+    unparsable: Hora no válida
+    field:
+      created: Creado
+      started: Iniciado
+      finished: Finalizado
   ttl:
     day: '{n} d'
     hour: '{n} h'
@@ -362,6 +388,7 @@ message:
     pending_unknown: "Ahora ningún nodo puede ejecutar esta versión."
     pending_next: "Abrir la capacidad para desplegar"
     pending_hint: "Cuando esta versión esté desplegada, la tarea se despachará en la siguiente ronda."
+    elapsed_ms: "Duró {ms} ms"
     attempt: "Intento / máximo"
     cancel: "Cancelar tarea"
     abandon: "Abandonar tarea"
@@ -391,6 +418,18 @@ message:
     error_message: 'Mensaje'
     error_reason: 'Motivo'
     attempts: "Intentos de ejecución retenidos"
+    cancelling: "Deteniendo"
+    cancelling_hint: "Esta ejecución ya recibió la petición de parada; la tarea pasa a un estado final cuando el nodo confirma que el grupo de procesos se liberó, así que no hace falta volver a pulsar cancelar."
+    stop_reason: "Motivo de parada"
+    assignment_window: "Fin de la ventana de asignación"
+    attempts_hint: "Una fila por ejecución: nodo, ranura, tiempo de ejecución y motivo de recolección; \"Registros de este intento\" reproduce solo ese intento."
+    attempt_logs: "Registros de este intento"
+    attempt_running: "En ejecución"
+    slot_label: "Ranura"
+    started_at_label: "Inicio"
+    finished_at_label: "Fin"
+    reclaim_label: "Motivo de recolección"
+    exit_code_label: "Código de salida"
     logs: "Registros de tarea"
     current: "Último registro archivado"
     previous: "Intento de ejecución anterior"
@@ -420,6 +459,7 @@ message:
       failed: "Fallo"
       cancelled: "Cancelada"
       abandoned: "Abandonada"
+      requeued: "Replanificada"
 
 login:
   title: Iniciar sesión
@@ -428,6 +468,7 @@ login:
   tab:
     login: Entrar
     signup: Registrarse
+    label: Entrar o registrarse
   login:
     hint: Toca el botón para entrar con un Passkey (Face ID / huella / llave de dispositivo) en este equipo. No necesitas nombre de usuario.
     button: Entrar con Passkey
@@ -444,10 +485,13 @@ login:
     busy: Entrando…
     hint: La contraseña es la segunda forma de entrar, junto al Passkey; se configura en la página Seguridad y acceso. Las cuentas sin contraseña siguen usando Passkey.
     err_empty: Introduce el usuario y la contraseña.
-    err_failed: 'Error al entrar con contraseña: {msg}'
+    err_failed: '{msg}'
     err_rate_limited: Demasiados intentos. Espera un momento y vuelve a intentarlo.
     success: Sesión iniciada — entrando al espacio…
   signup:
+    title: Crea tu cuenta de <em>Anotify</em>
+    subtitle: Regístrate con Passkey o usuario + contraseña — unos 30 segundos
+    lede: Tras registrarte, sabrás al instante cuándo termina tu agent
     username_label: Elige un nombre de usuario
     username_placeholder: Ponte un nombre
     username_hint: '2–32 caracteres: letras, dígitos, _ -. (sin símbolos en los extremos)'
@@ -490,7 +534,7 @@ login:
     button: Entrar con código de recuperación
     busy: Entrando…
     err_empty: Introduce el usuario y el código de recuperación.
-    err_failed: 'Error al entrar con código: {msg}'
+    err_failed: '{msg}'
     success: Sesión iniciada — añade un Passkey en este dispositivo pronto…
   first_run:
     hint: "¿Primera vez en este hub? Regístrate primero: si es la primera cuenta del hub, pasará a ser administradora automáticamente."
@@ -525,8 +569,8 @@ login:
     uncertain_signup: No se pudo crear el Passkey. Si no viste ningún aviso, usa un dispositivo con huella, Face ID o Windows Hello. Si cerraste un aviso, reintenta y permite la creación ahí.
     security: El navegador bloqueó Passkey (la página no es un origen seguro, o el dominio no coincide con la configuración del sitio). Ábrela con https o localhost.
     need_username: Primero elige un nombre de usuario.
-    login_failed: 'Error al iniciar sesión: {msg}'
-    signup_failed: 'Error al registrarse: {msg}'
+    login_failed: '{msg}'
+    signup_failed: '{msg}'
     login_success_short: Sesión iniciada — entrando al workspace…
     signup_success_short: ¡Cuenta creada! — entrando al workspace…
     need_username_short: Por favor elige un usuario primero.
@@ -782,8 +826,7 @@ docs:
       source: El nombre de la fuente dentro del espacio de nombres (no un nombre de capacidad). La fuente debe existir antes; si no, devuelve 404.
       type: Evento tipo, un nombre significativo para ese origen (p. ej. pull_request.opened).
       payload: Carga del evento, se pasa tal cual a los params de las tareas siguientes.
-      idem: 'Clave de deduplicación. El mismo source + idemKey produce un solo evento.'
-      trace: ID de traza explícito. Si se omite, se crea uno nuevo.
+      id: 'Clave de deduplicación de la entrega externa. Dentro de la ventana de retención el mismo id cuenta como un solo evento (recibo duplicate: true, sin reenvío); es un campo distinto del eventId interno. idemKey se acepta como sinónimo de id.'
     note: Devuelve 200 en cuanto el evento se guarda. Un fallo de despacho también devuelve 200 — los eventos no se pierden por un error posterior; puedes reenviarlos luego.
     curl:
       title: ejemplo curl
@@ -2772,3 +2815,15 @@ release:
   restore_pinned_gone: Se eliminó una versión de capacidad de la instantánea, así que no se puede restaurar.
   restore_pin_missing_source: Esta fuente no se puede reconstruir con la versión del paquete en la instantánea; cree la fuente y vuelva a restaurar.
   restore_conflict: Ya existe una capacidad con el mismo nombre y versión pero con otro contenido, así que no se puede restaurar.
+
+# #576: página 404 del sitio (web-src/pages/404.html); internal/server/static.go la
+# devuelve con estado 404 para rutas inexistentes. Una página estática no puede
+# conocer la dirección solicitada en tiempo de compilación, así que el script de
+# la página rellena lo que va tras path_label (esa línea no se muestra sin JS).
+site:
+  notfound:
+    title: Esta página no existe
+    body: Esa dirección no es una página de este sitio.
+    path_label: Dirección
+    home: Volver al resumen
+    docs: Abrir la documentación de integración

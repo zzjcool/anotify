@@ -29,17 +29,36 @@ var (
 	// ErrLastAuthMethod：会抹掉最后一种登录方式的操作被拒绝。
 	ErrLastAuthMethod = errors.New("auth: 至少保留一种登录方式：请先添加 Passkey 再移除密码")
 
-	ErrAccountDisabled = errors.New("auth: 账户已被禁用") // 必须告知用户去找管理员（否则是死胡同），但响应只回固定文案，正文不回 error 原文（#624）
-
-	ErrLoginUserNotFound = errors.New("auth: 用户不存在") // Passkey 登录发起时用户名不存在：契约允许用 400 告知（用户需要去注册），文案固定、不含内部信息
-
-	ErrNoPasskey = errors.New("auth: 该账户还没有 Passkey") // 用户存在但一个 Passkey 都没绑过：同样是用户面 4xx（改走密码登录），不是内部错误
-
-	// errUserNotFound / errCurrentPasswordWrong 是密码管理端点直接展示给用户的文案
-	// （前端把服务端 error 原样贴进弹层），所以措辞固定、不带包前缀。
+	// errUserNotFound / errCurrentPasswordWrong 直接展示给用户（前端原样贴进弹层），不带包前缀。
 	errUserNotFound         = errors.New("用户不存在")
 	errCurrentPasswordWrong = errors.New("当前密码不正确")
+
+	errUsernameTaken    = errors.New("auth: 用户名已存在")
+	errLoginUnavailable = errors.New("auth: 登录失败，请稍后重试")
 )
+
+// UserMessage 把内部错误翻成一句用户文案：哨兵保留 "auth: " 前缀给日志，
+// 而 handler 过去原样回 err.Error()，页面上就出现「…失败：auth: …」（#592）。
+func UserMessage(err error) string {
+	switch {
+	case errors.Is(err, ErrInvalidCredentials):
+		return "用户名或密码错误"
+	case errors.Is(err, ErrPasswordNotSet):
+		return "该账户未设置密码，请使用 Passkey 登录"
+	case errors.Is(err, errRecoveryCodeInvalid):
+		return "恢复码无效或已用过"
+	case errors.Is(err, errUsernameTaken):
+		return "这个用户名已被占用，换一个试试"
+	case errors.Is(err, errSessionDisabled):
+		return "账户已被禁用"
+	case errors.Is(err, errLoginUnavailable):
+		return "服务暂时不可用，请稍后重试"
+	}
+	if err == nil {
+		return ""
+	}
+	return strings.TrimPrefix(err.Error(), "auth: ")
+}
 
 // PasswordStatus 是「这个账号有没有密码」的对外视图（不含哈希）。
 type PasswordStatus struct {
@@ -199,7 +218,7 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 		return "", ErrInvalidCredentials
 	}
 	if user.Disabled {
-		return "", ErrAccountDisabled
+		return "", errSessionDisabled
 	}
 	rec, err := s.db.GetUserPassword(user.ID)
 	if err != nil {
@@ -210,7 +229,7 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 			return "", ErrInvalidCredentials
 		}
 		verifyDummyPassword(password)
-		return "", fmt.Errorf("auth: 登录失败，请稍后重试: %w", err)
+		return "", fmt.Errorf("%w: %w", errLoginUnavailable, err)
 	}
 	if rec.Hash == "" {
 		// 没设置密码：与「用户不存在 / 密码错」同一句（#618），并跑一次 dummy 校验抹平耗时，
@@ -226,7 +245,7 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 	if err != nil {
 		return "", err
 	}
-	return sess.ID, nil
+	return sess.Token, nil // 交给 handler 写 Cookie 的必须是**令牌原文**（id 只是公开标识）
 }
 
 // RegisterWithPassword 用用户名 + 密码注册（不创建 Passkey）：Passkey 仍是主路径，本条只
@@ -259,7 +278,7 @@ func (s *Service) RegisterWithPassword(
 	// 3) 预检重复用户名。真正的唯一性由 users.username UNIQUE 保证——
 	//    这一步只是为了在**最常见的顺序路径**上给出干净文案、不白跑一次 argon2。
 	if _, gerr := s.db.GetUserByUsername(username); gerr == nil {
-		return "", nil, errors.New("auth: 用户名已存在")
+		return "", nil, errUsernameTaken
 	} else if !errors.Is(gerr, store.ErrNotFound) {
 		return "", nil, fmt.Errorf("auth: 查询用户名失败: %w", gerr)
 	}
@@ -284,7 +303,7 @@ func (s *Service) RegisterWithPassword(
 		// 复查一次用户名把「数据库约束失败」统一翻成「用户名已存在」——
 		// 既与 BeginRegister 文案一致，也不把 sqlite 的约束名漏给前端。
 		if _, cerr := s.db.GetUserByUsername(username); cerr == nil {
-			return "", nil, errors.New("auth: 用户名已存在")
+			return "", nil, errUsernameTaken
 		}
 		slog.Error("register: register user with password failed",
 			"event", "auth.register.namespace_failed",
@@ -314,5 +333,5 @@ func (s *Service) RegisterWithPassword(
 	if serr != nil {
 		return "", nil, serr
 	}
-	return sess.ID, codes, nil
+	return sess.Token, codes, nil // 交给 handler 写 Cookie 的必须是**令牌原文**（id 只是公开标识）
 }

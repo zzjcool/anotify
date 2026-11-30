@@ -957,21 +957,18 @@ func TestMaxAttemptsExceededAbandons(t *testing.T) {
 	})
 	node := v4Node(t, db, "node-budget", 1)
 	task := v4Task(t, db, nsID, c, "tr_budget", "")
-	// 建行时是默认预算（3）；真正的值在**派发时**从钉住的能力正文里取。
-	if task.MaxAttempts != artifact.DefaultMaxAttempts {
-		t.Fatalf("建任务时默认 maxAttempts = %d, want %d", task.MaxAttempts, artifact.DefaultMaxAttempts)
+	if task.MaxAttempts != 1 || !task.Idempotent {
+		t.Fatalf("建任务时应钉住 spec 的 maxAttempts=1/idempotent，得到 %d/%v", task.MaxAttempts, task.Idempotent)
 	}
 	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-budget-1")
 	dispatched := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
-	if dispatched.MaxAttempts != 1 {
-		t.Fatalf("派发时应钉住 spec 的 maxAttempts=1，得到 %d", dispatched.MaxAttempts)
+	if dispatched.MaxAttempts != 1 || !dispatched.Idempotent {
+		t.Fatalf("派发后预算/幂等声明应保持钉住值 1/true，得到 %d/%v", dispatched.MaxAttempts, dispatched.Idempotent)
 	}
 	if attempt != 1 {
 		t.Fatalf("首次 grant attempt = %d, want 1", attempt)
 	}
-	// 租约过期并被回收：这次 attempt 已经用尽预算（attempt 1 / 预算 1）→
-	// 回收直接把任务置终局 abandoned，原因码 = max_attempts_exceeded
-	// （不再排一次注定被拒的 grant：预算是钉住的正文事实）。
+	// 租约过期并被回收：attempt 1 / 预算 1 → 回收直接终局 abandoned，原因码 = max_attempts_exceeded。
 	granted := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
 	if granted.LeaseUntil == nil {
 		t.Fatal("grant 后应有 leaseUntil")
@@ -987,6 +984,89 @@ func TestMaxAttemptsExceededAbandons(t *testing.T) {
 	if err := db.AssignTask(ctx, task.ID, node.ID, "asg-budget-2", 2); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("abandoned 任务再 assign 应报 ErrInvalidTransition，得到 %v", err)
 	}
+}
+
+// TestTaskBudgetPinnedAtCreation 验建行即钉版（#800）：能力正文之后怎么变，
+// 在途任务的预算/幂等声明都不变（propose/assign/grant 一律不回读 spec）。
+func TestTaskBudgetPinnedAtCreation(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	one := 1
+	c := v4CapWith(t, db, &CapabilityVersion{
+		NamespaceID: nsID, Name: "pinned", Version: 1,
+		Spec: artifact.Spec{
+			Params: json.RawMessage(`{}`),
+			Run:    artifact.Run{Entrypoint: "run.sh", Files: map[string]string{"run.sh": "#!/bin/sh\nexit 0\n"}},
+			Lifecycle: artifact.Lifecycle{
+				Idempotent:  true,
+				MaxAttempts: &one,
+			},
+		},
+	})
+	node := v4Node(t, db, "node-pinned", 1)
+	task := v4Task(t, db, nsID, c, "tr_pinned", "")
+	if task.MaxAttempts != 1 || !task.Idempotent {
+		t.Fatalf("建行应钉住 spec 的预算/幂等声明，得到 %d/%v", task.MaxAttempts, task.Idempotent)
+	}
+	drifted := c.Spec
+	five := 5
+	drifted.Lifecycle.MaxAttempts = &five
+	drifted.Lifecycle.Idempotent = false
+	raw, err := json.Marshal(drifted)
+	if err != nil {
+		t.Fatalf("marshal drifted spec: %v", err)
+	}
+	mustExec(t, db, `UPDATE capability_versions SET spec=? WHERE id=?`, string(raw), c.ID)
+	if err := db.AssignTask(ctx, task.ID, node.ID, "asg-pinned", 1); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+	assigned, err := db.GetTask(ctx, nsID, task.ID)
+	if err != nil {
+		t.Fatalf("read assigned task: %v", err)
+	}
+	if assigned.MaxAttempts != 1 || !assigned.Idempotent {
+		t.Fatalf("派发时回读了漂移后的 spec：%d/%v", assigned.MaxAttempts, assigned.Idempotent)
+	}
+	slot := v4FreeSlot(t, db, node.ID)
+	if _, _, _, attempt, _, gerr := db.GrantLeaseAuthorized(ctx, v4Auth(t, db, node.ID),
+		task.ID, "asg-pinned", 1, slot, Now()); gerr != nil {
+		t.Fatalf("grant: %v", gerr)
+	} else if attempt != 1 {
+		t.Fatalf("first grant attempt = %d, want 1", attempt)
+	}
+	running := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
+	if running.MaxAttempts != 1 || !running.Idempotent {
+		t.Fatalf("grant 时回读了漂移后的 spec：%d/%v", running.MaxAttempts, running.Idempotent)
+	}
+}
+
+// TestUnpinnedMaxAttemptsConvergesOnFirstGrant 守 #800：行上预算 <=0 时 grant 不能只把兜底值
+// 留在局部变量——那样 grant 会放行 attempt 1，租约丢失回收却因 `1 < 0` 不成立直接判死。
+func TestUnpinnedMaxAttemptsConvergesOnFirstGrant(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "unpinned", 1)
+	node := v4Node(t, db, "node-unpinned", 1)
+	task := v4Task(t, db, nsID, c, "tr_unpinned", "")
+	mustExec(t, db, `UPDATE tasks SET max_attempts = 0 WHERE id = ?`, task.ID)
+	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-unpinned")
+	if attempt != 1 {
+		t.Fatalf("零预算行的首轮 grant attempt = %d, want 1", attempt)
+	}
+	running := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
+	if running.MaxAttempts != artifact.DefaultMaxAttempts {
+		t.Fatalf("grant 用的预算没写回行：行上仍是 %d（租约回收会按它判死）", running.MaxAttempts)
+	}
+	if running.LeaseUntil == nil {
+		t.Fatal("grant 后应有 leaseUntil")
+	}
+	if _, _, err := db.RecoverLostLeases(ctx, *running.LeaseUntil+1); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	// attempt 1 < 回填后的 3 → 排下一次（旧形状会在这里 abandoned + lease_expired）。
+	v4MustPhase(t, db, nsID, task.ID, TaskPending)
 }
 
 // TestTaskAttemptSnapshotRoundTrip attempt 快照（machine vars/limits/slot/lease）可回读。

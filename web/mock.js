@@ -2029,8 +2029,13 @@
 			maxAttempts: row.maxAttempts == null ? 3 : row.maxAttempts,
 			idempotent: taskIdempotent(row),
 			leaseExpiresAt: row.leaseExpiresAt || null,
+			assignmentExpiresAt: row.assignmentExpiresAt || null,
 			startedAt: row.startedAt || null,
 			finishedAt: row.finishedAt || null,
+			cancelRequestedAt: row.cancelRequestedAt || null,
+			cancelReason: row.cancelReason || null,
+			stopIntent: row.stopIntent || null,
+			dispatchStaleRejects: row.dispatchStaleRejects == null ? 0 : row.dispatchStaleRejects,
 			configRevision: row.configRevision == null ? null : String(row.configRevision),
 			namespaceVarsRevision:
 				row.namespaceVarsRevision == null ? null : String(row.namespaceVarsRevision),
@@ -2045,7 +2050,22 @@
 				artifacts: clone((row.result && row.result.artifacts) || []),
 				error: row.result && row.result.error ? clone(row.result.error) : null,
 			},
-			attempts: clone(row.attempts || []),
+			attempts: (row.attempts || []).map((a) => ({
+				attempt: a.attempt,
+				nodeName: a.nodeName || "",
+				slot: a.slot == null ? -1 : a.slot,
+				phase: a.phase || "",
+				exitCode: a.exitCode == null ? null : a.exitCode,
+				error: a.error || null,
+				startedAt: a.startedAt || null,
+				finishedAt: a.finishedAt || null,
+				reapedAt: a.reapedAt || null,
+				reclaimReason: a.reclaimReason || a.reason || null,
+				durationSec:
+					a.startedAt && a.finishedAt && Date.parse(a.finishedAt) >= Date.parse(a.startedAt)
+						? Math.round((Date.parse(a.finishedAt) - Date.parse(a.startedAt)) / 1000)
+						: null,
+			})),
 		};
 	}
 
@@ -4163,19 +4183,26 @@
 			return badRequest("name_immutable", "metadata.name 不可变");
 		}
 		// 内容面不可变（capability.md §3 / resource_capability.go·immutableCapabilitySpecPatch）：
-		// PATCH 只接 `spec.next` 与 `metadata.displayName`；写了别的 spec 键一律 400
+		// PATCH 只接 `spec.next` / `spec.join` 与 `metadata.displayName`；写了别的 spec 键一律 400
 		// immutable_field —— 静默忽略会让人以为改生效了，而部署 digest 根本没变。
-		// 改正文的合法路径是 **POST 新版本**（省略 metadata.version = 内容寻址）。
+		// next / join 不进 digest、可原地改（join: null = 清除）；改正文的合法路径是 POST 新版本。
 		const rejected = Object.keys(pbObject(body.spec) ? body.spec : {})
-			.filter((k) => k !== "next")
+			.filter((k) => k !== "next" && k !== "join")
 			.sort();
 		if (rejected.length) {
 			return badRequest(
 				"immutable_field",
-				"PATCH 只接受 spec.next 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec." +
+				"PATCH 只接受 spec.next / spec.join 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec." +
 					rejected.join(", spec."),
 			);
 		}
+		const applyJoin = (spec) => {
+			if (!pbObject(body.spec) || !("join" in body.spec)) return spec;
+			const next = clone(spec || {});
+			if (body.spec.join == null) delete next.join;
+			else next.join = clone(body.spec.join);
+			return next;
+		};
 		// 显式 metadata.version 只是定位（version 并非 PATCH 的写入面）：对不上任何已存在
 		// 版本就是 404，版本号本身永远不会被 PATCH 改掉。
 		const targeted =
@@ -4192,6 +4219,7 @@
 			if (pbObject(body.spec) && "next" in body.spec) {
 				archived.spec = Object.assign({}, clone(archived.spec || {}), { next: clone(body.spec.next) });
 			}
+			archived.spec = applyJoin(archived.spec);
 			if (body.metadata && "displayName" in body.metadata) row.displayName = body.metadata.displayName || "";
 			row.rv = nextRV();
 			return json(archivedVersionResource(row, archived, includeBody));
@@ -4199,6 +4227,7 @@
 		if (pbObject(body.spec) && "next" in body.spec) {
 			row.spec = Object.assign({}, clone(row.spec || {}), { next: clone(body.spec.next) });
 		}
+		row.spec = applyJoin(row.spec);
 		if (body.metadata && "displayName" in body.metadata) {
 			row.displayName = body.metadata.displayName || "";
 		}
@@ -5187,6 +5216,46 @@
 		const want = requireNamespace(ctx.query);
 		if (want.err) return want.err;
 		return json(statsDoc(want.ns));
+	});
+
+	on("GET", /^\/v1\/orphans$/, (ctx) => {
+		const want = requireNamespace(ctx.query);
+		if (want.err) return want.err;
+		const olderThan = Number.parseInt(ctx.query.get("olderThan") || "", 10) || 3600;
+		const limit = Number.parseInt(ctx.query.get("limit") || "", 10) || 200;
+		const nowMs = Date.now();
+		const rows = state.tasks
+			.filter((row) => (want.ns === "*" || row.ns === want.ns) && row.phase === "pending")
+			.map((row) => {
+				const created = Date.parse(row.createdAt) || nowMs;
+				return {
+					id: row.name,
+					namespaceId: row.ns,
+					traceId: row.traceUID || "",
+					capabilityId: "cap_mock_" + String(row.capability || ""),
+					capability: row.capability || "",
+					version: row.capabilityVersion || 0,
+					phase: row.phase,
+					attempt: row.attempt || 0,
+					maxAttempts: row.maxAttempts || 3,
+					nodeId: null,
+					nodeName: "anode-1",
+					waitingReason: row.waitingReason || null,
+					idleSec: Math.max(0, Math.round((nowMs - created) / 1000)),
+					reason: "no_online_node",
+					nodeReason: "NodeOffline",
+				};
+			})
+			.filter((row) => row.idleSec >= olderThan)
+			.slice(0, limit);
+		return json({
+			orphans: rows,
+			count: rows.length,
+			olderThan: olderThan,
+			namespace: want.ns,
+			allScopes: want.ns === "*",
+			hint: "孤儿任务不会被自动清理：确认后用 POST /v1/namespaces/{ns}/tasks/{id}/abandon 显式处置",
+		});
 	});
 
 	on("GET", /^\/v1\/console\/events$/, (ctx) => {
