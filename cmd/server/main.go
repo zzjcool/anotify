@@ -12,15 +12,19 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/server"
 	"github.com/zzjcool/anotify/internal/version"
 )
+
+const shutdownTimeout = 20 * time.Second
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: anotify")
@@ -29,14 +33,44 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  anotify -h         本帮助")
 }
 
-// versionLine 是 --version 的唯一一行输出：version.String() = Version+Commit，
-// 与节点 anode 的 main.version 注入值同形（中枢拿它当升级目标版本）。
+// versionLine 是 --version 的唯一一行输出（version.String() = Version+Commit；中枢拿它当节点升级的目标版本）。
 func versionLine() string {
 	built := version.BuiltAt
 	if built == "" {
 		built = "unknown"
 	}
 	return fmt.Sprintf("anotify %s (%s)", version.String(), built)
+}
+
+func startPprof(cfg server.Config) (io.Closer, string) { // Pprof 关闭→(nil,"")；监听失败只记 ERROR（event 刻意不是 server.fatal：进程没挂）业务继续
+	if !cfg.Pprof {
+		return nil, ""
+	}
+	ln, err := net.Listen("tcp", cfg.PprofAddr) // 地址来自 ANOTIFY_PPROF_ADDR，默认 127.0.0.1:6060：只绑回环
+	if err != nil {
+		slog.Error("pprof 监听失败（业务服务继续运行）",
+			"event", "server.pprof.listen_failed",
+			"component", "pprof",
+			"addr", cfg.PprofAddr,
+			"error", err.Error(),
+		)
+		return nil, ""
+	}
+	srv := &http.Server{Handler: server.NewPprofMux(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if serr := srv.Serve(ln); serr != nil && !errors.Is(serr, http.ErrServerClosed) {
+			slog.Error("pprof 监听退出（业务服务继续运行）",
+				"event", "server.pprof.serve_failed",
+				"addr", ln.Addr().String(),
+				"error", serr.Error(),
+			)
+		}
+	}()
+	slog.Warn("pprof 已开启（性能评估用，独立监听）",
+		"event", "server.pprof.enabled",
+		"addr", ln.Addr().String(),
+	)
+	return srv, ln.Addr().String()
 }
 
 func main() {
@@ -53,7 +87,6 @@ func main() {
 
 	cfg := server.FromEnv()
 
-	// 初始化结构化日志（在所有其他操作之前）
 	logging.Init(cfg.LogLevel, cfg.LogFormat)
 
 	if err := cfg.Validate(); err != nil {
@@ -64,7 +97,14 @@ func main() {
 		os.Exit(1)
 	}
 
-	mux := server.NewMux(cfg)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := newAppContext()
+	defer cancel()
+
+	if closer, _ := startPprof(cfg); closer != nil {
+		defer closer.Close()
+	}
 
 	slog.Info("server started",
 		"event", "server.start",
@@ -84,4 +124,68 @@ func main() {
 		)
 		os.Exit(1)
 	}
+
+	app := server.NewApp(ctx, cfg)
+
+	slog.Info("server started",
+		"event", "server.start",
+		"addr", ln.Addr().String(),
+		"static_dir", cfg.StaticDir,
+		"cdn_prefix", cfg.CDNPrefix,
+		"log_level", cfg.LogLevel,
+		"log_format", cfg.LogFormat,
+		"version", version.String(),
+	)
+	if err := serve(sigCtx, cancel, app, ln); err != nil {
+		slog.Error("server stopped on error",
+			"event", "server.fatal",
+			"error", err.Error(),
+		)
+		os.Exit(1)
+	}
+}
+
+// serve 在 ln 上起 HTTP 服务并按契约收尾（#259 / #340）：收到信号（或入口自己出错）→ 先关 HTTP 入口 → cancel → WaitBackground → 关库。
+func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener) error {
+	srv := &http.Server{Addr: ln.Addr().String(), Handler: app.Handler}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+
+	var runErr error
+	select {
+	case err := <-serveErr:
+		if !errors.Is(err, http.ErrServerClosed) {
+			runErr = err
+		}
+	case <-sigCtx.Done():
+	}
+
+	slog.Info("server stopping",
+		"event", "server.shutdown.begin",
+		"addr", srv.Addr,
+	)
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	shutdownErr := srv.Shutdown(shutdownCtx)
+	shutdownCancel()
+	if shutdownErr != nil {
+		slog.Warn("in-flight requests still running after shutdown timeout; closing anyway",
+			"event", "server.shutdown.timeout",
+			"addr", srv.Addr,
+			"error", shutdownErr.Error(),
+		)
+	}
+
+	cancel()
+	app.WaitBackground()
+	if closeErr := app.DB.Close(); closeErr != nil {
+		slog.Warn("database close failed",
+			"event", "server.shutdown.db_close_failed",
+			"error", closeErr.Error(),
+		)
+	}
+	slog.Info("server stopped",
+		"event", "server.shutdown.done",
+		"addr", srv.Addr,
+	)
+	return runErr
 }
