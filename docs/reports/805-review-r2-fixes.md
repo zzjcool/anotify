@@ -52,10 +52,10 @@
 `TestNestedRequiredMissingOutsideDeclaredProperties`、`TestPrepareParamsNestedRequiredWithoutProperties`
 未改断言）；`param_type` 的文案一字未动（仍是 `<path>: missing required field "<name>"` 之外那几句）。
 
-## 2. 阻塞 2（读不到）：本轮自查后改掉的三处
+## 2. 阻塞 2（读不到）：本轮自查后改掉的四处
 
 按「本 PR 引入的行为/描述与实现不一致」这一轮审的重点，我把 26f75c1a 改到的文件逐个过了一遍，
-下面三处是真的不一致，一并改掉：
+下面四处是真的不一致，一并改掉：
 
 ### 2.1 轮内续租按 item 条数而不是按耗时
 
@@ -83,6 +83,12 @@
 改名 `TestPassThroughWhenNoPropertiesDeclared`，断言与表一字未动。
 口径记在这里：**没声明任何字段就把入参原样进 params；要拒绝多余键必须显式写
 `additionalProperties:false`**（那种情况报 `param_type`，行为与 #580 一致）。
+
+### 2.4 不变量 ④「双进程只一家跑」在租约写失败时不成立
+
+`internal/source/poll.go` 的 `Poller` doc 写「每轮先抢 `sources.poll_lease_until` 的租约……
+双进程/误启双实例时只一家跑」，但 `claim` 在 DB 写失败时按「照旧跑」返回空租约（第 1 轮阻塞一 a
+要求的行为），那一刻只有进程内 in-flight 在兜。把这句话补进 doc —— 注释不该替实现许下做不到的承诺。
 
 ## 3. 第 1 轮八条的复核
 
