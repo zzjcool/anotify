@@ -11,7 +11,6 @@ import (
 	"github.com/zzjcool/anotify/internal/artifact"
 )
 
-// pinnedSpecOn 读任务钉住的能力版本正文（能力行已删时给空正文，不是「无限」）。
 func pinnedSpecOn(ctx context.Context, ex queryExec, capabilityID string) (*artifact.Spec, error) {
 	var specJSON string
 	err := ex.queryRowContext(ctx,

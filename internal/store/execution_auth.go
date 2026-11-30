@@ -523,9 +523,12 @@ func grantBudgetOn(ctx context.Context, ex queryExec, nodeID, taskID, assignment
 // GrantLeaseAuthorized 授予一次执行租约（**每次执行唯一授权入口**）：认证/授权/预算/绑定/快照都在
 // **同一个 BEGIN IMMEDIATE 事务**里完成，没有「先校验再无条件写」的窗口。顺序：节点身份 → 候选三项
 // 精确匹配（assignmentId + node + proposedAttempt，stale 只被拒）→ ns 交集 → attempt 预算（超了直接
-// 终态）→ 机器配置 applied 事实 → 三层执行预算（grantBudgetOn）→ 绑定节点回报的真实 slot → 落 attempt
-// 机器快照 + 写授权事实。任何失败都不消耗 attempt、不占槽、不伪造 lease；容量拒绝回 pending +
-// waiting_for_slot；decisionToken 只对声明了 outcomes 的 router 任务非空（#522）。
+// 终态）→ 机器配置 applied 事实 → 三层执行预算（grantBudgetOn）→ 节点资源锁闸 → 绑定节点回报的真实
+// slot → 落 attempt 机器快照 + 写授权事实。任何失败都不消耗 attempt、不占槽、不伪造 lease；容量拒绝回
+// pending + waiting_for_slot；decisionToken 只对声明了 outcomes 的 router 任务非空（#522）。
+//
+// 锁闸判断的是任务**钉住**的那一版能力正文（不是当前能力行的最新版）：正文里没声明锁的执行不占锁；
+// 钉住的那一行已被删也一样（没声明就没有锁，不按「无限占用」处理）。
 func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 	taskID, assignmentID string, proposedAttempt, slot int, now int64) (
 	leaseID, attemptToken, decisionToken string, attempt int, expiresAt int64, err error) {

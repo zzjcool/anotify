@@ -164,6 +164,43 @@ func TestLocksConflictSemantics(t *testing.T) {
 	}
 }
 
+func TestLocksConflictKeepsStrongestModeForRepeatedNames(t *testing.T) {
+	ex := Lock{Name: "repo:/srv/a", Mode: LockExclusive}
+	sh := Lock{Name: "repo:/srv/a", Mode: LockShared}
+	if got := lockModes([]Lock{ex, sh})["repo:/srv/a"]; got != LockExclusive {
+		t.Fatalf("同名重复声明必须合并成最强模式（exclusive），实际 %q", got)
+	}
+	if got := lockModes([]Lock{sh, ex})["repo:/srv/a"]; got != LockExclusive {
+		t.Fatalf("合并结果不许依赖书写顺序，实际 %q", got)
+	}
+	cases := []struct {
+		name string
+		a, b []Lock
+	}{
+		{"写锁在前", []Lock{ex, sh}, []Lock{sh}},
+		{"写锁在后", []Lock{sh, ex}, []Lock{sh}},
+		{"对方也重复声明", []Lock{ex, sh}, []Lock{sh, sh}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := LocksConflict(tc.a, tc.b); got != "repo:/srv/a" {
+				t.Fatalf("同一条声明里既写又读时仍是写锁，冲突锁名应为 %q，实际 %q", "repo:/srv/a", got)
+			}
+		})
+	}
+}
+
+func TestResolveLocksConflictAfterExpandCollision(t *testing.T) {
+	vars := map[string]string{"A": "/srv/r", "B": "/srv/r"}
+	held := ResolveLocks([]Lock{
+		{Name: "repo:$(vars.A)", Mode: LockExclusive},
+		{Name: "repo:$(vars.B)", Mode: LockShared},
+	}, vars, nil)
+	if got := LocksConflict(held, []Lock{{Name: "repo:/srv/r", Mode: LockShared}}); got != "repo:/srv/r" {
+		t.Fatalf("两个模板展开成同一名字时写锁必须仍然互斥，冲突锁名应为 %q，实际 %q", "repo:/srv/r", got)
+	}
+}
+
 func TestEffectiveLocksIgnoresEmptyDeclarations(t *testing.T) {
 	var c Concurrency
 	if got := c.EffectiveLocks(); got != nil {

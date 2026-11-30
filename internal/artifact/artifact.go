@@ -586,9 +586,10 @@ func lockModes(locks []Lock) map[string]LockMode {
 		if mode == "" {
 			mode = LockExclusive
 		}
-		if prev, ok := out[l.Name]; !ok || prev == LockExclusive || mode == LockExclusive {
-			out[l.Name] = mode
+		if prev, ok := out[l.Name]; ok && prev == LockExclusive {
+			continue
 		}
+		out[l.Name] = mode
 	}
 	return out
 }
