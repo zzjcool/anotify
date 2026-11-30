@@ -160,7 +160,7 @@
     background: var(--warn-soft);
     font-size: 12px;
     line-height: 1.55;
-    color: var(--warn);
+    color: var(--pill-warn-fg);
     overflow-wrap: anywhere;
   }
   .tr-prune b {
@@ -264,6 +264,7 @@
       history.replaceState(null, "", location.pathname + (canonical ? "?" + canonical : "") + location.hash);
     }
     const NO_ID = "从事件流点「查看链路」打开，或在地址后加上 ?traceUID=evt_…（事件流每行的 Trace UID）。"; // 与 locale 的 trace.no_id 同一句；参数名与前缀按页面真读的写（#582）
+    const backToList = () => A.listBackHref("events.html", "events.html"); // #585：列表带着筛选就回那份筛选
     if (query.get("namespace")) saveScope({ namespace: query.get("namespace") });
     A.mountLayout({ active: "events", title: t("trace.title") });
     const content = document.getElementById("trace-content");
@@ -318,7 +319,7 @@
         title: t("common.load_failed_prefix", "载入失败：") + facts.title,
         desc: facts.hint + (detail ? "\n" + detail : ""),
         retry: facts.retry ? retry : undefined,
-        back: { href: "events.html", text: t("trace.back", "返回事件流") },
+        back: { href: backToList(), text: t("trace.back", "返回事件流") },
       });
     }
     /* 事件事实 / 剪枝诊断里的 JSON：一律走 .code-block 外壳（头 + 复制按钮），
@@ -358,7 +359,7 @@
         el("span", { class: "tr-ver", text: "@" + task.capability.version }),
         el("a", { class: "tr-id", href: taskLink(task.name), text: task.name }),
         el("span", { class: "badge " + (PHASE_BADGE[task.phase] || "badge-neutral"), "data-phase": task.phase,
-          text: t("message.v4.phase." + task.phase, task.phase) })));
+          text: A.codeLabel("phase", task.phase) || "—" })));
       row.append(el("p", { class: "tr-meta", text: t("message.v4.attempt", "尝试 / 上限") + " " +
         task.attempt + "/" + task.maxAttempts + (task.waitingReason ? " · " + task.waitingReason : "") }));
       /* 空值字段不占位（同 MSG-1）：只列真正有值的那几个，不留一屏 '—' */
@@ -414,7 +415,7 @@
           icon: ICON_SEARCH,
           title: t("trace.empty_title", "没有任务"),
           desc: t("trace.v4.empty"),
-          back: { href: "events.html", text: t("trace.back", "返回事件流") },
+          back: { href: backToList(), text: t("trace.back", "返回事件流") },
         }));
         tasks.body.append(el("p", { class: "tr-meta", text: t("trace.v4.empty") }));
       }
@@ -427,8 +428,10 @@
           el("span", { class: "tr-cap", text: event.eventType || "—" }),
           /* #432：链路全景对人工试跑行给可见标记（不静默隐藏：试跑是真实执行）。 */
           event.origin === "test" ? el("span", { class: "badge badge-neutral badge-sm", text: t("common.origin_test") }) : null,
-          el("span", { class: "tr-ver", text: event.reason || "—" }),
-          event.reason ? el("span", { class: "tr-meta", text: event.reason }) : null));
+          event.reason && event.reason !== "Ingested"
+            ? el("span", { class: "tr-ver", text: A.codeLabel("eventReason", event.reason),
+                title: A.codeTitle("eventReason", event.reason) })
+            : null));
         const facts = el("div", { class: "tr-facts" });
         const prune = event.pruned && typeof event.pruned === "object" ? event.pruned : null;
         /* #375 rework：事件行不再重复渲染剪枝整句（B2）——原因码在这里点到为止，
@@ -437,7 +440,7 @@
            恒为空（应修 2），普通事件也不该挂「无剪枝原因」空态（应修 1）；
            原始事实仍可在下面的「查看原始 JSON」里看到。 */
         if (prune) {
-          const line = el("p", { class: "tr-prune" }, el("b", { text: prune.reason || "—" }));
+          const line = el("p", { class: "tr-prune" }, el("b", { text: A.pruneReason(prune.reason) || "—" }));
           if (doc.pruned.length) line.append(" ", el("a", { class: "tr-id", href: "#trace-pruned", text: t("trace.v4.pruned_link") }));
           else line.append(el("span", { "data-raw-content": "", text: ": " + (prune.detail || "") }));
           facts.append(line);
@@ -456,7 +459,8 @@
        * 读 fact.to / fact.reason 是 mock 时代的形状，真实现场只会渲染出 undefined。 */
       doc.pruned.forEach(fact => {
         const prune = fact.status?.pruned || {};
-        const code = fact.spec?.eventType || prune.reason || fact.reason || t("trace.v4.no_pruned");
+        const rawCode = fact.spec?.eventType || prune.reason || fact.reason;
+        const code = rawCode ? A.pruneReason(rawCode) : t("trace.v4.no_pruned");
         pruned.body.append(el("div", { class: "tr-fact" },
           el("code", { class: "mono b2-wrap", text: fact.spec?.involvedObject?.name || fact.to || "—" }),
           el("p", { class: "tr-fact-id", text: code + ": " },
@@ -487,8 +491,7 @@
       content.setAttribute("aria-busy", "true");
       try {
         await ready();
-        /* 副标题 = 命名空间 · traceUID，两边都只拼真实值：
-           空参时只显示命名空间，不留 `default ·` 这种悬挂分隔符（TR-4）。 */
+        /* 副标题 = 命名空间 · 链路 ID；空参时只显示命名空间，不留 `default ·` 这种悬挂分隔符（TR-4）。 */
         document.getElementById("trace-sub").textContent = [readScope().namespace, uid].filter(Boolean).join(" · ");
         if (!uid) {
           /* 缺参不是「载入失败」：它没有可重试的东西，给的是「怎么进这一页」的说明 + 返回事件流。 */
@@ -502,12 +505,14 @@
       } catch (error) {
         if (graph?.destroy) graph.destroy();
         content.replaceChildren();
-        errorBox.replaceChildren(error && error.traceMissingId
-          ? stateNode({
+        /* 缺参用 #582 那句指向 `?traceUID=evt_…` 的说明（四语文案与用例都钉住了）；
+           404 走 #576 的共享「找不到」组件。 */
+        if (error && error.traceMissingId) {
+          errorBox.replaceChildren(stateNode({
             icon: ICON_UNLINK,
             title: t("trace.no_id_title", "链接里缺少链路 ID"),
             desc: t("trace.no_id", NO_ID),
-            back: { href: "events.html", text: t("trace.back", "返回事件流") },
+            back: { href: backToList(), text: t("trace.back", "返回事件流") },
           })
           : failureState(error, load));
       } finally {

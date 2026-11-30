@@ -51,15 +51,34 @@ const (
 	WaitingRetryBackoff WaitingReason = "retry_backoff"
 	// WaitingForConfig 机器级配置还没 applied（stale_config 回 pending，不计 attempt）。
 	WaitingForConfig WaitingReason = "waiting_for_config"
+	// WaitingNotDeployed / WaitingNoEligibleNode 是「派不出去」的真话（#722）：任务钉住的
+	// digest 没有任何节点持有 applied 副本（含节点拒收） / 有节点但没有一台满足派发判据。
+	WaitingNotDeployed    WaitingReason = "not_deployed"
+	WaitingNoEligibleNode WaitingReason = "no_eligible_node"
 )
 
 // Valid 报告等待原因是否在封闭集合里。
 func (w WaitingReason) Valid() bool {
 	switch w {
-	case WaitingForSlot, WaitingRetryBackoff, WaitingForConfig:
+	case WaitingForSlot, WaitingRetryBackoff, WaitingForConfig,
+		WaitingNotDeployed, WaitingNoEligibleNode:
 		return true
 	}
 	return false
+}
+
+// WaitingReasonForNodes 把逐节点判据折叠成任务级等待原因（#722）：有一台缺内容就是缺内容
+// （动作是点部署/升级节点），全都持有仍不可用才是 no_eligible_node；空表按没内容报。
+func WaitingReasonForNodes(nodeReasons map[string]string) WaitingReason {
+	for _, reason := range nodeReasons {
+		if reason == ConditionReasonNotDeployed {
+			return WaitingNotDeployed
+		}
+	}
+	if len(nodeReasons) == 0 {
+		return WaitingNotDeployed
+	}
+	return WaitingNoEligibleNode
 }
 
 // condition 四 type（capability.md §2.4）。读时派生，不落库。
@@ -138,7 +157,6 @@ const (
 	ReasonEmitUnreachable = "emit_unreachable"
 
 	// 运行期：短暂基础设施失败（只有 idempotent: true 才允许自动重试）。
-	ReasonNodeLost       = "node_lost"
 	ReasonLeaseExpired   = "lease_expired"
 	ReasonInfraTransient = "infra_transient"
 
@@ -195,6 +213,7 @@ const (
 	ReasonRouterFailed         = "router_failed"          // router 失败/放弃：不执行结局
 	ReasonOutcomeDropped       = "outcome_dropped"        // 选中空动作结局（drop: []）
 	ReasonTaskFailed           = "task_failed"            // 没有结局表的任务终态失败观察行（payload 带 failureReason）。
+	ReasonOutcomeError         = "outcome_error"          // 结局派发本身失败（#802）：payload 带 error，链已断不再是「全部成功」。
 )
 
 // pruneReasons 是「事件已接收、下游没建 task」的观察原因（capability.md §8.3）。
@@ -220,6 +239,7 @@ var routeObservationReasons = []string{
 	ReasonTaskFailed,
 	ReasonOutcomeDropped,
 	ReasonOutcomeNotDeclared,
+	ReasonOutcomeError,
 }
 
 func IsRouteObservationReason(reason string) bool {
@@ -244,12 +264,11 @@ func PruneReasons() []string {
 	return out
 }
 
-// retryableInfraReasons 是「idempotent: true 时才允许自动重试」的短暂基础设施失败。
+// retryableInfraReasons 是「可进入 maxAttempts 预算重排」的短暂基础设施失败（#669）。
 //
 // 只有运行器结构化判定的事实进得来：脚本退出码（包括 anode emit 的 exit 5）不是
 // infra 事实（capability.md §2.3）。
 var retryableInfraReasons = []string{
-	ReasonNodeLost,
 	ReasonLeaseExpired,
 	ReasonInfraTransient,
 }
@@ -269,7 +288,6 @@ var taskFailureReasons = []string{
 	ReasonMissingRequirement,
 	ReasonArtifactExportInvalid,
 	ReasonMaxAttemptsExceeded,
-	ReasonNodeLost,
 	ReasonLeaseExpired,
 	ReasonInfraTransient,
 	ReasonDownstreamMissing,

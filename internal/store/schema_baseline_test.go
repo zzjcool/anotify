@@ -165,8 +165,6 @@ func TestLegacyDatabaseRejected(t *testing.T) {
 	}
 }
 
-// ---------- 小工具 ----------
-
 // masterDDL 把 sqlite_master 拉平成 `type|name|tbl_name|sql` 的排序切片（形状比对用）。
 //
 // 排除 sqlite_ 内部表：sqlite_stat1 / sqlite_stat4 / sqlite_sequence 是**运行期数据**，

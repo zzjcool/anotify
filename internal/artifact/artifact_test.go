@@ -542,17 +542,21 @@ func manyNames(n int) []string {
 }
 
 func TestEntrypointRules(t *testing.T) {
-	cases := map[string]string{
-		"缺 entrypoint":   strings.Replace(minimalYAML, "    entrypoint: run.sh\n", "", 1),
-		"entrypoint 不存在": strings.Replace(minimalYAML, "    entrypoint: run.sh", "    entrypoint: main.sh", 1),
-		"没有 shebang": strings.Replace(minimalYAML,
-			`      run.sh: "#!/bin/sh\necho hi\n"`, `      run.sh: "echo hi\n"`, 1),
+	cases := map[string]struct {
+		doc  string
+		code string
+	}{
+		"缺 entrypoint": {strings.Replace(minimalYAML, "    entrypoint: run.sh\n", "", 1), CodeEntrypointMissing},
+		"entrypoint 不存在": {strings.Replace(minimalYAML, "    entrypoint: run.sh", "    entrypoint: main.sh", 1),
+			CodeEntrypointNotInFiles},
+		"没有 shebang": {strings.Replace(minimalYAML,
+			`      run.sh: "#!/bin/sh\necho hi\n"`, `      run.sh: "echo hi\n"`, 1), CodeEntrypointNoShebang},
 	}
-	for name, doc := range cases {
+	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := Parse([]byte(doc))
-			if got := codeOf(t, err); got != CodeEntrypointNoShebang {
-				t.Fatalf("期望 %q，实际 %q（%v）", CodeEntrypointNoShebang, got, err)
+			_, err := Parse([]byte(c.doc))
+			if got := codeOf(t, err); got != c.code {
+				t.Fatalf("期望 %q，实际 %q（%v）", c.code, got, err)
 			}
 		})
 	}
@@ -758,6 +762,41 @@ func TestLifecycleValidation(t *testing.T) {
 	}
 }
 
+func TestWarningsNonIdempotentRetry(t *testing.T) {
+	cases := []struct {
+		name      string
+		lifecycle string
+		want      int
+	}{
+		{"非幂等 + 显式预算 3", "  lifecycle: {idempotent: false, maxAttempts: 3}\n", 1},
+		{"非幂等 + 省略预算（默认 3）", "  lifecycle: {idempotent: false}\n", 1},
+		{"非幂等 + 预算 1", "  lifecycle: {idempotent: false, maxAttempts: 1}\n", 0},
+		{"幂等 + 预算 3", "  lifecycle: {idempotent: true, maxAttempts: 3}\n", 0},
+		{"省略 lifecycle（零值非幂等 + 默认 3）", "", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := strings.Replace(minimalYAML, "spec:\n", "spec:\n"+tc.lifecycle, 1)
+			a := mustParse(t, doc)
+			if err := Validate(a); err != nil { // 提示不能变成拒绝
+				t.Fatalf("提示不应拦写入，Validate 却报错：%v", err)
+			}
+			got := Warnings(a)
+			if len(got) != tc.want {
+				t.Fatalf("期望 %d 条提示，实际 %d 条：%v", tc.want, len(got), got)
+			}
+			if tc.want > 0 { // 提示必须点名可操作的写法，不能只报「有问题」
+				if !strings.Contains(got[0], "maxAttempts: 1") {
+					t.Fatalf("提示必须给出「不该重跑就写 maxAttempts: 1」的出路，实际：%s", got[0])
+				}
+			}
+		})
+	}
+	if got := Warnings(nil); got != nil {
+		t.Fatalf("nil 产物应当没有提示，实际 %v", got)
+	}
+}
+
 func TestConcurrencyValidation(t *testing.T) {
 	for name, field := range map[string]string{
 		"0":    "  concurrency: {maxPerNode: 0}\n",
@@ -775,6 +814,61 @@ func TestConcurrencyValidation(t *testing.T) {
 				t.Fatalf("期望 %q，实际 %q（%v）", CodeConcurrencyInvalid, got, err)
 			}
 		})
+	}
+}
+
+func TestValidateConcurrencyIsolation(t *testing.T) {
+	perNode := func(n int) *int { return &n }
+	envRef := func(fp string) EnvValue { return EnvValue{FieldPath: fp} }
+	scriptRun := func(script string) Run {
+		return Run{Entrypoint: "run.sh", Files: map[string]string{"run.sh": script}}
+	}
+	implement := "#!/bin/sh\nset -eu\nrepo_dir=${REPO_DIR:?没配 REPO_DIR}\ncd \"$repo_dir\"\nexit 0\n"
+	implementRun := scriptRun(implement)
+	implementRun.Env = map[string]EnvValue{"REPO_DIR": envRef("vars.REPO_DIR")}
+	sourceRun := scriptRun("#!/bin/sh\necho $SOURCE_ROOT\n")
+	sourceRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
+	gitCRun := scriptRun("#!/bin/sh\ngit -C $SOURCE_ROOT status\n")
+	gitCRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
+	similarNameRun := scriptRun("#!/bin/sh\necho $SOURCE_ROOT_EXTRA\n")
+	similarNameRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
+	cases := map[string]struct {
+		spec Spec
+		want string
+	}{
+		"固定 workDir + 并发2":  {Spec{Run: Run{WorkDir: "/srv/repo"}, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
+		"固定 workDir + 并发1":  {Spec{Run: Run{WorkDir: "/srv/repo"}, Concurrency: Concurrency{MaxPerNode: perNode(1)}}, ""},
+		"vars 目录 + 并发2":     {Spec{Run: Run{WorkDir: "$(vars.SOURCE_ROOT)"}, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
+		"params 目录 + 并发2":   {Spec{Run: Run{WorkDir: "/srv/work/$(params.project)"}, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
+		"每任务目录 + 并发3":       {Spec{Concurrency: Concurrency{MaxPerNode: perNode(3)}}, ""},
+		"省略并发（=1）":          {Spec{Run: Run{WorkDir: "$(vars.SOURCE_ROOT)"}}, ""},
+		"脚本 cd 节点目录 + 并发2":  {Spec{Run: implementRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
+		"脚本 cd 节点目录 + 并发1":  {Spec{Run: implementRun, Concurrency: Concurrency{MaxPerNode: perNode(1)}}, ""},
+		"只读节点目录（不 cd）+ 并发2": {Spec{Run: sourceRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
+		"git -C 节点目录 + 并发2": {Spec{Run: gitCRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
+		"变量名按边界匹配":          {Spec{Run: similarNameRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			spec := tc.spec
+			err := ValidateConcurrencyIsolation(&spec)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("期望放行，实际 %v", err)
+				}
+				return
+			}
+			if got := codeOf(t, err); got != tc.want {
+				t.Fatalf("期望 %q，实际 %q（%v）", tc.want, got, err)
+			}
+			var e *Error
+			if !errors.As(err, &e) || len(e.Fields) != 1 || e.Fields[0] != "spec.concurrency.maxPerNode" {
+				t.Fatalf("causes[].field 应为 spec.concurrency.maxPerNode，实际 %+v", e)
+			}
+		})
+	}
+	if err := ValidateConcurrencyIsolation(nil); err != nil {
+		t.Fatalf("nil spec 应放行：%v", err)
 	}
 }
 

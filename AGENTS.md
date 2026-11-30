@@ -74,7 +74,7 @@
 - **v4 开发期全量切换（用户已批准）**：以 `docs/contracts/v4/CONTRACT.md`（含 V4-D1～D6 决策索引）为本轮契约；不保留 v3 API/协议/旧数据库迁移兼容层。允许把 `schema.sql` 直接重建为 v4 baseline、移除旧迁移 hooks/专属测试；仍须保留新库结构、重开幂等、错误拒绝和字段往返测试。旧库不可用时明确报错，禁止自动删除用户数据。此例外**只属于 v4 开发期，已随 v4 发布（tag）结束**；现状是 baseline 冻结、只追加迁移块（见下一条）。
 - **store 层**：新增字段必加"往返一致性"单测（存什么读什么）。schema 变更的当前规则见
   [`internal/store/AGENTS.md §3.2`](internal/store/AGENTS.md)：**baseline 冻结，只追加迁移块**——
-  `schema.sql` 现在是 `-- +migration 1 baseline` + 增量块（当前到 14），`migrate.go:35` 的
+  `schema.sql` 现在是 `-- +migration 1 baseline` + 增量块（当前到 20），`migrate.go:35` 的
   `headVersion` 必须等于最后一块；加表/加列 = 追加 `-- +migration N` 块（`ALTER TABLE … ADD COLUMN`
   + 回填 + 索引）并把 `headVersion` +1，**禁止原地改 baseline**（已记账到旧版本的库会缺列）。
   参照结构按「已记账到的版本」重放（`schemaLayoutAt`，`migrate.go:494`），所以记着 1..k 的 v4 库
@@ -92,7 +92,8 @@ DONE <任务ID>
 - path/to/file1
 - path/to/file2
 自测命令与结果:
-- go test ./internal/... → PASS (xx tests)
+- 相关包 go test → PASS（反馈，不是放行）
+- make pr-ready → exit 0（推送前唯一放行：先确认 HEAD 包含 origin/main，再 make ci + make e2e-affected；退出码取 make 的，不要经过 tail）
 发现的产品 bug（若有，不要改断言迁就）:
 - xxx
 遗留风险:
@@ -128,7 +129,7 @@ DONE <任务ID>
 - **改 Go 代码**：相关包 `go test` 必须通过
 - **改前端**：`web_verify` 逐页无 JS 错误/溢出；改完 `make build` 重新指纹
 - **纯视觉/样式微调（不改 DOM 契约、Go、API）**：`make fe` + 目标页 dark/light 截图即可迭代；需要时单跑 `./scripts/e2e/run_all.sh --serial frontend`，**不必每轮全量**
-- **push / 合并前**：`make e2e` 全绿（固化门禁）；全量 e2e 只在这里跑
+- **push / 开 PR 前**：工作区必须已经包含 `origin/main`（`git merge-base --is-ancestor origin/main HEAD`），然后 `make pr-ready` 退出码为 0。这是唯一放行口：`make ci` 再加 `make e2e-affected`，与 GitHub PR 相同。相关包的 `go test`、`make fe`、`make test-affected`、`make e2e-quick` 都只是内环反馈，不能代替它（注释棘轮、`check-affected-map`、`test-frontend-v4` 都不在这些命令里）。退出码取 `make` 的，不要写 `make pr-ready 2>&1 | tail`。合入 main 之后又改了，再跑一遍。全量 `make e2e` 只在 nightly / `full-ci` 跑，不要每条 PR 都跑
 - **同机并发**：e2e 矩阵入口有机器级 flock（`${TMPDIR:-/tmp}/anotify-e2e-<uid>.lock`），等锁上限 `E2E_LOCK_WAIT`（默认 900s）、超时 exit 75 并打印持锁者；`E2E_LOCK=0` 是**显式**逃生口（只在确认没有共享资源冲突时用）。锁在**矩阵**层，`--parallel` 的套件照旧并发；语义与自测见 `E2E_TESTING.md`「机器级互斥」
 - **改 Go / API / DOM 契约 / 新功能**：仍跑相关包测试 + 全量
 - **新功能**：必须加对应 E2E 套件或单测覆盖

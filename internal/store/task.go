@@ -55,9 +55,11 @@ func IsTerminalPhase(phase string) bool {
 
 // 等待原因（capability.md §8.3）。等待态不占槽位、不耗租约、不计 attempt，也不进 failed。
 const (
-	WaitingForSlot      = string(protocol.WaitingForSlot)
-	WaitingRetryBackoff = string(protocol.WaitingRetryBackoff)
-	WaitingForConfig    = string(protocol.WaitingForConfig)
+	WaitingForSlot        = string(protocol.WaitingForSlot)
+	WaitingRetryBackoff   = string(protocol.WaitingRetryBackoff)
+	WaitingForConfig      = string(protocol.WaitingForConfig)
+	WaitingNotDeployed    = string(protocol.WaitingNotDeployed)
+	WaitingNoEligibleNode = string(protocol.WaitingNoEligibleNode)
 )
 
 var (
@@ -131,7 +133,7 @@ type Task struct {
 	ConfigRevision int64 `json:"configRevision"`
 	// Attempt 是**已授予的租约数**（只在 grant 生效时 +1）。
 	Attempt int `json:"attempt"`
-	// MaxAttempts 是总尝试预算（派发时从 spec.lifecycle 钉住，默认 3）。
+	// MaxAttempts 是总尝试预算（**建行时**从 spec.lifecycle 钉住，默认 3；之后只读）。
 	MaxAttempts int `json:"maxAttempts"`
 	// AssignmentID / ProposedAttempt 是「这次候选派给谁」的事实：assign 只是记候选，
 	// 不授执行权；grant 必须带着同一个 assignment_id 来换租约。
@@ -142,7 +144,7 @@ type Task struct {
 	// AssignmentExpiresAt 是这次候选的**统一有界窗口**（与节点 reservation 同一截止时刻）。
 	// 窗口失效后不得再据它 grant；新派发写新 assignment + 新窗口。
 	AssignmentExpiresAt *int64 `json:"assignmentExpiresAt"`
-	// Idempotent 是派发时钉住的幂等声明（只做事实记录与对外投影，不回读能力）。
+	// Idempotent 是建行时钉住的幂等声明（只做事实记录与对外投影，不回读能力）。
 	//
 	// 它**不再**决定租约失联是否重试（#661）：重试预算由 maxAttempts 表达，声明
 	// 不可重跑的能力应当写 maxAttempts: 1，而不是靠这个标记去否决预算。
@@ -303,6 +305,7 @@ func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 	}
 	// 同一次扇出里同 ns 的任务共一份快照（同一事务里读，不可能两样）。
 	nsCache := map[string]namespaceInputs{}
+	lcCache := map[string]artifact.Lifecycle{}
 	for i, t := range ts {
 		if t == nil {
 			return fmt.Errorf("create tasks: nil task at index %d", i)
@@ -328,9 +331,18 @@ func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 			// 建任务只能落在 pending：其它相位必须经 grant / 终态入口推进。
 			return fmt.Errorf("create tasks: task %d must start as pending, got %q", i, t.Phase)
 		}
-		if t.MaxAttempts <= 0 {
-			t.MaxAttempts = artifact.DefaultMaxAttempts
+		// 建行即钉版（#800）：budget/幂等声明只在这一步从该版本 spec 取一次，之后改正文不追溯在途任务。
+		lc, ok := lcCache[t.CapabilityID]
+		if !ok {
+			loaded, lerr := lifecycleOn(ctx, txExec{tx: tx}, t.CapabilityID)
+			if lerr != nil {
+				return fmt.Errorf("create tasks: task %d: %w", i, lerr)
+			}
+			lc = loaded
+			lcCache[t.CapabilityID] = lc
 		}
+		t.Idempotent = lc.Idempotent
+		t.MaxAttempts = lc.EffectiveMaxAttempts()
 		if t.CreatedAt == 0 {
 			t.CreatedAt = Now()
 		}
@@ -665,15 +677,25 @@ func (d *DB) AncestorDepth(ctx context.Context, namespaceID, taskID string) (int
 // 且**没有取消在飞**（cancel_requested_at IS NULL）：已请求取消的任务永不再进派发候选。
 // 退避中的与等待配置的任务不会被捞出来——它们的 next_attempt_at 在未来。
 func (d *DB) ListDispatchableTasks(ctx context.Context, now int64, limit int) ([]*Task, error) {
+	return d.ListDispatchableTasksAfter(ctx, now, limit, 0, "")
+}
+
+// ListDispatchableTasksAfter 是带游标的同一判据（#792 ③：派发扫描的队头阻塞）。
+//
+// 只要「最老的 limit 条」时，前 100 条里任何一条长期落不了地（节点满槽 / 未部署 /
+// 静默拒绝）就会把第 101 条以后可立即执行的新任务永久饿死。调用方拿上一批最后一条的
+// (createdAt, id) 作游标翻页、到底后回到起点，保证每个仍可派发的任务都在有限轮内被扫到。
+// 排序键不变（created_at, id），游标是同一个元组的严格后继，不会漏也不会重。
+func (d *DB) ListDispatchableTasksAfter(ctx context.Context, now int64, limit int, afterCreatedAt int64, afterID string) ([]*Task, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+taskColumns+` FROM tasks
 		  WHERE phase = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-		    AND cancel_requested_at IS NULL
+		    AND cancel_requested_at IS NULL AND (created_at, id) > (?, ?)
 		  ORDER BY created_at, id
-		  LIMIT ?`, TaskPending, now, limit)
+		  LIMIT ?`, TaskPending, now, afterCreatedAt, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list dispatchable tasks: %w", err)
 	}
@@ -687,6 +709,31 @@ func (d *DB) ListDispatchableTasks(ctx context.Context, now int64, limit int) ([
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// SetTaskWaitingReason 记录 pending 的等待原因，返回是否真的落盘（调用方据此定告警节奏）。
+// 「没变就不写」是硬要求：派发扫描每 250ms 一轮，稳定态必须写 0 行（#722）；判据写在同一句
+// UPDATE 里（只有 pending 且未请求取消才改），reason 传 "" 即清空。
+func (d *DB) SetTaskWaitingReason(ctx context.Context, taskID, reason string) (bool, error) {
+	if taskID == "" {
+		return false, fmt.Errorf("set waiting reason: taskID required")
+	}
+	if reason != "" && !protocol.WaitingReason(reason).Valid() {
+		return false, fmt.Errorf("set waiting reason: %q 不在封闭集合", reason)
+	}
+	res, err := d.execContext(ctx,
+		`UPDATE tasks SET waiting_reason = ?
+		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL
+		    AND waiting_reason <> ?`,
+		reason, taskID, TaskPending, reason)
+	if err != nil {
+		return false, fmt.Errorf("set waiting reason %s: %w", taskID, err)
+	}
+	n, rerr := res.RowsAffected()
+	if rerr != nil {
+		return false, fmt.Errorf("set waiting reason %s: rows: %w", taskID, rerr)
+	}
+	return n > 0, nil
 }
 
 // AssignTask 记录**派发候选**：这次想派给哪个节点。
@@ -718,10 +765,6 @@ func (d *DB) AssignTaskAt(ctx context.Context, taskID, nodeID, assignmentID stri
 	if now == 0 {
 		now = Now()
 	}
-	spec, err := d.taskLifecycle(ctx, taskID)
-	if err != nil {
-		return fmt.Errorf("assign task %s: %w", taskID, err)
-	}
 	// 槽位已在此前抢过；节点不存在/非 online → 不该选它（EligibleNodes 的硬条件）。
 	var nodeStatus string
 	nerr := d.QueryRowContext(ctx, `SELECT status FROM nodes WHERE id = ?`, nodeID).Scan(&nodeStatus)
@@ -735,9 +778,13 @@ func (d *DB) AssignTaskAt(ctx context.Context, taskID, nodeID, assignmentID stri
 		return fmt.Errorf("%w: node %s is %s（不再接新任务）", ErrInvalidTransition, nodeID, nodeStatus)
 	}
 
+	cur, cerr := d.getTaskByID(ctx, taskID)
+	if cerr != nil {
+		return fmt.Errorf("assign task %s: %w", taskID, cerr)
+	}
 	// 同一身份只可重放有效窗口，过期不得刷新。UPDATE 也排除同一
 	// assignment_id，防止并发写入后把同一 reservation 的 deadline 重开。
-	if cur, cerr := d.getTaskByID(ctx, taskID); cerr == nil && cur.AssignmentID == assignmentID {
+	if cur.AssignmentID == assignmentID {
 		if cur.Phase == TaskPending && cur.CancelRequestedAt == nil &&
 			cur.NodeID != nil && *cur.NodeID == nodeID &&
 			cur.AssignmentExpiresAt != nil && *cur.AssignmentExpiresAt > now {
@@ -749,12 +796,11 @@ func (d *DB) AssignTaskAt(ctx context.Context, taskID, nodeID, assignmentID stri
 	expiresAt := now + AssignmentWindowSec
 	res, err := d.ExecContext(ctx,
 		`UPDATE tasks SET assignment_id = ?, node_id = ?, proposed_attempt = ?,
-		        assignment_expires_at = ?, idempotent = ?, max_attempts = ?
+		        assignment_expires_at = ?
 		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL
 		    AND assignment_id <> ?
 		    AND EXISTS (SELECT 1 FROM nodes WHERE id = ? AND status = ?)`,
 		assignmentID, nodeID, proposedAttempt, expiresAt,
-		boolToInt(spec.Idempotent), spec.EffectiveMaxAttempts(),
 		taskID, TaskPending, assignmentID, nodeID, NodeStatusOnline)
 	if err != nil {
 		return fmt.Errorf("assign task %s: %w", taskID, err)
@@ -767,38 +813,6 @@ func (d *DB) AssignTaskAt(ctx context.Context, taskID, nodeID, assignmentID stri
 		return fmt.Errorf("%w: task %s is not dispatchable（pending 且未取消才可派）", ErrInvalidTransition, taskID)
 	}
 	return nil
-}
-
-// taskLifecycle 读能力 spec 的 lifecycle（派发时钉住 idempotent / maxAttempts 用）。
-//
-// 能力行已被删掉时返回默认值（幂等 false、总尝试 3）：那条任务注定会被孤儿视图看见，
-// 不该因为它连 assign 都做不了——「钉住的默认值 + 找不到能力」比「整个派发失败」更好排查。
-func (d *DB) taskLifecycle(ctx context.Context, taskID string) (artifact.Lifecycle, error) {
-	var specJSON string
-	err := d.QueryRowContext(ctx,
-		`SELECT cv.spec FROM tasks t JOIN capability_versions cv ON cv.id = t.capability_id
-		  WHERE t.id = ?`, taskID).Scan(&specJSON)
-	if errors.Is(err, sql.ErrNoRows) {
-		// 两种可能：任务不存在，或能力行已删。再查一次任务本身以区分。
-		var n int
-		if qerr := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id = ?`, taskID).Scan(&n); qerr != nil {
-			return artifact.Lifecycle{}, fmt.Errorf("probe task: %w", qerr)
-		}
-		if n == 0 {
-			return artifact.Lifecycle{}, ErrNotFound
-		}
-		return artifact.Lifecycle{}, nil
-	}
-	if err != nil {
-		return artifact.Lifecycle{}, fmt.Errorf("read capability lifecycle: %w", err)
-	}
-	var spec artifact.Spec
-	if trimmed := strings.TrimSpace(specJSON); trimmed != "" {
-		if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
-			return artifact.Lifecycle{}, fmt.Errorf("decode capability spec: %w", err)
-		}
-	}
-	return spec.Lifecycle, nil
 }
 
 // TaskRejectSlotUnavailable 是 task.reject.reason 的第二个合法值（A3 正式扩码）。
@@ -1420,7 +1434,7 @@ func getTaskByIDOn(ctx context.Context, ex queryExec, taskID string) (*Task, err
 	return scanTask(rows)
 }
 
-// lifecycleOn 在事务内读能力 spec 的 lifecycle（grant 时钉住幂等/预算用）。
+// lifecycleOn 在事务内读能力 spec 的 lifecycle（建行时钉住幂等/预算用）。
 func lifecycleOn(ctx context.Context, ex queryExec, capabilityID string) (artifact.Lifecycle, error) {
 	var specJSON string
 	err := ex.queryRowContext(ctx, `SELECT spec FROM capability_versions WHERE id = ?`, capabilityID).Scan(&specJSON)

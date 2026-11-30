@@ -1,0 +1,243 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/zzjcool/anotify/internal/protocol"
+)
+
+func joinFixture(t *testing.T, policy, toRef string) (db *DB, nsID string, parent *Task, children []*Task) {
+	t.Helper()
+	db = newTestDB(t)
+	ctx := context.Background()
+	nsID, _ = newTestNS(t, db)
+	c, _, task, auth, _ := emitFixture(t, db, nsID, "fanout", "join-node", "tr_join")
+	child := mkTask(nsID, task.TraceID, c)
+	rec := &EmitRecord{
+		TaskID: task.ID, ToRef: "collect", Data: json.RawMessage(`{}`),
+		PlannedJoin: &EmitJoinFact{Policy: policy, ToRef: toRef},
+	}
+	if _, _, err := db.EmitAuthorized(ctx, auth, rec, []*Task{child}); err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+	return db, nsID, task, []*Task{child}
+}
+
+func TestJoinIntentRoundTrip(t *testing.T) {
+	db, nsID, parent, children := joinFixture(t, "all_settled", "collect")
+	ctx := context.Background()
+
+	intent, err := db.JoinIntentFor(ctx, parent.ID)
+	if err != nil {
+		t.Fatalf("读扇入意图: %v", err)
+	}
+	if intent.NamespaceID != nsID || intent.TraceID != parent.TraceID ||
+		intent.Policy != "all_settled" || intent.ToRef != "collect" {
+		t.Fatalf("意图往返不一致: %+v", intent)
+	}
+	members, err := db.JoinMembers(ctx, parent.ID, 0)
+	if err != nil {
+		t.Fatalf("读成员: %v", err)
+	}
+	if len(members) != 1 || members[0].TaskID != children[0].ID || members[0].Phase != TaskPending {
+		t.Fatalf("成员不一致: %+v", members)
+	}
+	if total, err := db.JoinMemberCount(ctx, parent.ID); err != nil || total != 1 {
+		t.Fatalf("成员数 = %d (err %v)", total, err)
+	}
+}
+
+func TestJoinIntentNeedsMembers(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	_, _, task, auth, _ := emitFixture(t, db, nsID, "fanout", "join-node", "tr_join_empty")
+	rec := &EmitRecord{
+		TaskID: task.ID, ToRef: "collect", Data: json.RawMessage(`{}`),
+		PlannedJoin: &EmitJoinFact{Policy: "all_settled", ToRef: "collect"},
+	}
+	if _, _, err := db.EmitAuthorized(ctx, auth, rec, nil); err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+	if _, err := db.JoinIntentFor(ctx, task.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("没有成员时不该写意图, got %v", err)
+	}
+}
+
+func TestJoinIntentRejectsUnknownPolicy(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c, _, task, auth, _ := emitFixture(t, db, nsID, "fanout", "join-node", "tr_join_bad")
+	rec := &EmitRecord{
+		TaskID: task.ID, ToRef: "collect", Data: json.RawMessage(`{}`),
+		PlannedJoin: &EmitJoinFact{Policy: "whatever", ToRef: "collect"},
+	}
+	if _, _, err := db.EmitAuthorized(ctx, auth, rec, []*Task{mkTask(nsID, task.TraceID, c)}); err == nil {
+		t.Fatal("未知策略应被拒")
+	}
+}
+
+func TestJoinOpenGate(t *testing.T) {
+	cases := []struct {
+		name        string
+		policy      string
+		memberPhase []string
+		parentPhase string
+		want        bool
+	}{
+		{"all_settled 还有成员在跑", "all_settled", []string{TaskSucceeded, TaskRunning}, TaskSucceeded, false},
+		{"all_settled 全部终态", "all_settled", []string{TaskSucceeded, TaskFailed}, TaskSucceeded, true},
+		{"all_settled 父任务还在跑", "all_settled", []string{TaskSucceeded}, TaskRunning, false},
+		{"all_succeeded 有失败", "all_succeeded", []string{TaskSucceeded, TaskFailed}, TaskSucceeded, false},
+		{"all_succeeded 全成功", "all_succeeded", []string{TaskSucceeded, TaskSucceeded}, TaskSucceeded, true},
+		{"first_succeeded 一个成功就开", "first_succeeded", []string{TaskSucceeded, TaskRunning}, TaskRunning, true},
+		{"first_succeeded 都还没成功", "first_succeeded", []string{TaskRunning, TaskPending}, TaskRunning, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newTestDB(t)
+			ctx := context.Background()
+			nsID, _ := newTestNS(t, db)
+			c := v4Cap(t, db, nsID, "fanout", 1)
+			parent := v4Task(t, db, nsID, c, "tr_gate", "")
+			if _, err := db.ExecContext(ctx,
+				`INSERT INTO task_joins (parent_task_id, namespace_id, trace_id, policy, to_ref, created_at)
+				 VALUES (?, ?, ?, ?, 'collect', ?)`,
+				parent.ID, nsID, parent.TraceID, tc.policy, Now()); err != nil {
+				t.Fatalf("写意图: %v", err)
+			}
+			for _, phase := range tc.memberPhase {
+				member := v4Task(t, db, nsID, c, parent.TraceID, "")
+				if _, err := db.ExecContext(ctx,
+					`INSERT INTO task_join_members (parent_task_id, task_id) VALUES (?, ?)`,
+					parent.ID, member.ID); err != nil {
+					t.Fatalf("写成员: %v", err)
+				}
+				if phase != TaskPending {
+					pushToPhase(t, db, member.ID, phase)
+				}
+			}
+			if tc.parentPhase != TaskPending {
+				pushToPhase(t, db, parent.ID, tc.parentPhase)
+			}
+			got, err := db.JoinOpen(ctx, parent.ID)
+			if tc.want {
+				if err != nil || !got {
+					t.Fatalf("屏障应闭合, got=%v err=%v", got, err)
+				}
+				if intents, err := db.OpenJoinIntents(ctx, 10); err != nil || len(intents) != 1 {
+					t.Fatalf("巡检应看到 1 条意图, got %d (err %v)", len(intents), err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrJoinNotOpen) {
+				t.Fatalf("屏障不该闭合, got=%v err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestSettleJoinExactlyOnce(t *testing.T) {
+	db, nsID, parent, _ := joinFixture(t, "all_settled", "collect")
+	ctx := context.Background()
+	collector := v4Cap(t, db, nsID, "collect", 1)
+
+	dispatch := func() JoinSettlement {
+		aggregate := mkTask(nsID, parent.TraceID, collector)
+		aggregate.ParentTaskID = &parent.ID
+		return JoinSettlement{ParentTaskID: parent.ID, Now: Now(),
+			Dispatch: OutcomeDispatchInputs{NamespaceID: nsID, TraceID: parent.TraceID,
+				ParentTaskID: parent.ID, Tasks: []*Task{aggregate}}}
+	}
+	first, err := db.SettleJoin(ctx, dispatch())
+	if err != nil || !first {
+		t.Fatalf("首次结算应成功, got=%v err=%v", first, err)
+	}
+	again, err := db.SettleJoin(ctx, dispatch())
+	if err != nil {
+		t.Fatalf("重复结算: %v", err)
+	}
+	if again {
+		t.Fatal("重复结算不该再派发")
+	}
+	var n int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM tasks WHERE parent_task_id = ? AND capability = 'collect'`, parent.ID).Scan(&n); err != nil {
+		t.Fatalf("统计聚合任务: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("聚合任务数 = %d, want 1", n)
+	}
+}
+
+func TestJoinMembersTruncatesTextAndArtifacts(t *testing.T) {
+	db, _, parent, children := joinFixture(t, "all_settled", "collect")
+	ctx := context.Background()
+	longSummary := strings.Repeat("积", MaxJoinMemberSummaryRunes+10)
+	longError := strings.Repeat("e", MaxJoinMemberErrorRunes+1000)
+	longPath := strings.Repeat("p", MaxJoinMemberPathRunes+10)
+	artifacts := `[`
+	for i := 0; i < MaxJoinMemberArtifacts+3; i++ {
+		if i > 0 {
+			artifacts += ","
+		}
+		artifacts += `{"path":"` + longPath + `","sha256":"abc"}`
+	}
+	artifacts += `]`
+	if _, err := db.ExecContext(ctx,
+		`UPDATE tasks SET phase = ?, summary = ?, error = ?, artifacts = ? WHERE id = ?`,
+		TaskFailed, longSummary, longError, artifacts, children[0].ID); err != nil {
+		t.Fatalf("造成员终态: %v", err)
+	}
+	members, err := db.JoinMembers(ctx, parent.ID, 0)
+	if err != nil {
+		t.Fatalf("读成员: %v", err)
+	}
+	if len(members) != 1 {
+		t.Fatalf("成员数 = %d", len(members))
+	}
+	if got := len([]rune(members[0].Summary)); got != MaxJoinMemberSummaryRunes {
+		t.Fatalf("summary 截断后长度 = %d, want %d", got, MaxJoinMemberSummaryRunes)
+	}
+	if got := len([]rune(members[0].Error)); got != MaxJoinMemberErrorRunes {
+		t.Fatalf("error 截断后长度 = %d, want %d", got, MaxJoinMemberErrorRunes)
+	}
+	if len(members[0].Artifacts) != MaxJoinMemberArtifacts {
+		t.Fatalf("artifacts 条数 = %d, want %d", len(members[0].Artifacts), MaxJoinMemberArtifacts)
+	}
+	if got := len([]rune(members[0].Artifacts[0].Path)); got != MaxJoinMemberPathRunes {
+		t.Fatalf("artifact path 截断后长度 = %d, want %d", got, MaxJoinMemberPathRunes)
+	}
+}
+
+// TestCoarsenJoinMember Ladder 是载荷预算的降级阶梯：先丢产物，再丢错误，最后丢摘要。
+func TestCoarsenJoinMember(t *testing.T) {
+	member := JoinMember{
+		TaskID: "tsk_a", Capability: "collect", Version: 1, Phase: TaskFailed,
+		Summary: "摘要", Error: "错误",
+		Artifacts: []protocol.TaskArtifact{{Path: "out/a.txt", SHA256: "abc"}},
+	}
+	cases := []struct {
+		level                     int
+		artifacts, error, summary bool
+	}{
+		{0, true, true, true},
+		{1, false, true, true},
+		{2, false, false, true},
+		{3, false, false, false},
+	}
+	for _, tc := range cases {
+		got := CoarsenJoinMember(member, tc.level)
+		if (len(got.Artifacts) > 0) != tc.artifacts || (got.Error != "") != tc.error || (got.Summary != "") != tc.summary {
+			t.Fatalf("level %d 降级不对: %+v", tc.level, got)
+		}
+		if got.TaskID != member.TaskID || got.Phase != member.Phase {
+			t.Fatalf("level %d 丢了身份/相位: %+v", tc.level, got)
+		}
+	}
+}

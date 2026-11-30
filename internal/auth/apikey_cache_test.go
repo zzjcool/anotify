@@ -198,14 +198,67 @@ func TestAPIKeyRevokeInvalidatesCache(t *testing.T) {
 		t.Fatalf("revoke 前缓存应为热（1 条）, got %d", entries)
 	}
 
-	if err := km.RevokeKey(rec.ID); err != nil {
-		t.Fatalf("revoke 应成功: %v", err)
+	if ok, err := km.RevokeKey(uid, rec.ID); err != nil || !ok {
+		t.Fatalf("revoke 应成功: ok=%v err=%v", ok, err)
 	}
 	if _, _, err := km.ValidateKey(plaintext); err == nil {
 		t.Fatalf("revoke 后必须立即拒绝，不允许等 TTL 过期")
 	}
 	if entries, _, _ := km.CacheStats(); entries != 0 {
 		t.Fatalf("revoke 后缓存应被清空, got %d 条", entries)
+	}
+}
+
+// TestAPIKeyRevokeOtherUsersKeyKeepsCache 锁住 #608 的另一半：归属不成立时
+// `RevokeKey` 必须 `(false, nil)` —— 库里不动、**缓存也不动**。
+//
+// 为什么缓存也要断言：清缓存 / bump 代数都是**可观测的副作用**（别人的 key 白丢
+// 热条目；调用方能从「之后一次请求变慢」反推「这个 id 真的存在」），所以「没权限」
+// 必须与「没这个 id」在副作用上也连坐。
+func TestAPIKeyRevokeOtherUsersKeyKeepsCache(t *testing.T) {
+	db := openKeyTestDB(t)
+	km := NewKeyManager(db)
+	owner := mustUser(t, db, "revoke-owner")
+	other := mustUser(t, db, "revoke-other")
+	plaintext, rec := mustKey(t, km, owner, []string{ScopeNotifySend})
+
+	if _, _, err := km.ValidateKey(plaintext); err != nil {
+		t.Fatalf("校验应成功: %v", err)
+	}
+	genBefore := km.cache.generation()
+
+	ok, err := km.RevokeKey(other, rec.ID)
+	if err != nil {
+		t.Fatalf("别人的 key 吊销应 (false, nil), got err=%v", err)
+	}
+	if ok {
+		t.Fatalf("别人的 key 不应被吊销（ok 必须为 false）")
+	}
+	if entries, _, _ := km.CacheStats(); entries != 1 {
+		t.Fatalf("越权吊销不得清缓存, got %d 条（应仍为 1）", entries)
+	}
+	if got := km.cache.generation(); got != genBefore {
+		t.Fatalf("越权吊销不得 bump generation, before=%d after=%d", genBefore, got)
+	}
+	// key 仍旧可用（命中缓存与回源两条路径都得过）。
+	if _, _, err := km.ValidateKey(plaintext); err != nil {
+		t.Fatalf("越权吊销不得影响 key 本身: %v", err)
+	}
+	km.InvalidateAll()
+	if _, _, err := km.ValidateKey(plaintext); err != nil {
+		t.Fatalf("越权吊销后回源校验也应通过: %v", err)
+	}
+
+	// 不存在的 id：同样 (false, nil)，同样不碰缓存。
+	genBefore = km.cache.generation()
+	if ok, err := km.RevokeKey(owner, store.NewEventID()); err != nil || ok {
+		t.Fatalf("不存在的 id 应 (false, nil), got ok=%v err=%v", ok, err)
+	}
+	if entries, _, _ := km.CacheStats(); entries != 1 {
+		t.Fatalf("不存在的 id 不得清缓存, got %d 条", entries)
+	}
+	if got := km.cache.generation(); got != genBefore {
+		t.Fatalf("不存在的 id 不得 bump generation, before=%d after=%d", genBefore, got)
 	}
 }
 
@@ -411,8 +464,8 @@ func TestAPIKeyRevokeAfterDBErrorKeepsCache(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatalf("close db: %v", err)
 	}
-	if err := km.RevokeKey(rec.ID); err == nil {
-		t.Fatalf("DB 已关闭时 RevokeKey 必须返回错误")
+	if ok, err := km.RevokeKey(uid, rec.ID); err == nil {
+		t.Fatalf("DB 已关闭时 RevokeKey 必须返回错误, got ok=%v", ok)
 	}
 	if entries2, _, _ := km.CacheStats(); entries2 != entries {
 		t.Fatalf("DB 失败不得清缓存, got %d → %d", entries, entries2)
@@ -699,8 +752,8 @@ func TestAPIKeyRevokeKeyBumpsGeneration(t *testing.T) {
 		t.Fatalf("首次校验应成功: %v", err)
 	}
 	genBefore := km.cache.generation()
-	if err := km.RevokeKey(rec.ID); err != nil {
-		t.Fatalf("revoke: %v", err)
+	if ok, err := km.RevokeKey(uid, rec.ID); err != nil || !ok {
+		t.Fatalf("revoke: ok=%v err=%v", ok, err)
 	}
 	if got := km.cache.generation(); got <= genBefore {
 		t.Fatalf("RevokeKey 必须 bump generation, before=%d after=%d", genBefore, got)
@@ -852,8 +905,8 @@ func TestAPIKeyRevokeDuringCacheMissNotResurrected(t *testing.T) {
 
 		// 等它读完 DB、进到 argon2（此时 key 在库里仍是 enabled）。
 		time.Sleep(5 * time.Millisecond)
-		if err := km.RevokeKey(rec.ID); err != nil {
-			t.Fatalf("第 %d 轮 revoke: %v", attempt, err)
+		if ok, err := km.RevokeKey(uid, rec.ID); err != nil || !ok {
+			t.Fatalf("第 %d 轮 revoke: ok=%v err=%v", attempt, ok, err)
 		}
 
 		// in-flight 那一发允许成功：它读库时 key 确实还有效（只是它稍后写回的

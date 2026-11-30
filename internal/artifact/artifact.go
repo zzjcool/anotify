@@ -107,8 +107,9 @@ const (
 	// CodeKindMismatch 是 kind 不是 Capability。
 	CodeKindMismatch = "kind_mismatch"
 
-	// CodeEntrypointNoShebang 是 entrypoint 缺失 / 不在 files 里 / 内容不以 #! 开头。
-	CodeEntrypointNoShebang = "entrypoint_no_shebang"
+	CodeEntrypointMissing    = "entrypoint_missing"      // run.entrypoint 缺失（空串）
+	CodeEntrypointNotInFiles = "entrypoint_not_in_files" // run.entrypoint 不是 run.files 的一个 key
+	CodeEntrypointNoShebang  = "entrypoint_no_shebang"   // 入口文件正文不以 #! 开头
 	// CodeFilesInvalid 是 files 的路径形状或限额不合格（写入期不解析符号链接）。
 	CodeFilesInvalid = "files_invalid"
 	// CodeEnvInvalid 是 env 的键名、保留前缀、PATH 覆盖或 HOME 字面量不合格。
@@ -127,6 +128,8 @@ const (
 	CodeUndefinedParamRef = "undefined_param_ref"
 	// CodeConcurrencyInvalid 是 concurrency.maxPerNode < 1 或不是整数。
 	CodeConcurrencyInvalid = "concurrency_invalid"
+	// CodeJoinInvalid 是 spec.join 不是对象 / 策略不认识 / to 为空或不在 next 里。
+	CodeJoinInvalid = "join_invalid"
 	// CodeParamEnvCollision 是两个参数名归一后撞同一个 ANOTIFY_PARAM_*。
 	CodeParamEnvCollision   = "param_env_collision"
 	CodeParamPatternInvalid = "param_pattern_invalid" // pattern 不是字符串 / 编译不过 / 超长
@@ -164,7 +167,6 @@ var builtinFieldPaths = map[string]bool{
 	"status.homeDir":      true,
 }
 
-// Artifact 是一份能力产物。
 type Artifact struct {
 	APIVersion string   `json:"apiVersion"`
 	Kind       string   `json:"kind"`
@@ -172,8 +174,6 @@ type Artifact struct {
 	Spec       Spec     `json:"spec"`
 }
 
-// Metadata 是产物的身份。
-//
 // version 省略（= 0）表示**内容寻址**：按 (name, 执行正文) 复用已有行；显式给就
 // 永不折叠。displayName 是纯展示，不进 digest。
 type Metadata struct {
@@ -192,6 +192,7 @@ type Spec struct {
 	// Next 是下游引用（`name` 或 `name@version`；省略 = [] = 终端能力）。
 	// 它是路由事实，**不参与 foldKey / digest**。
 	Next []string `json:"next"`
+	Join *Join    `json:"join,omitempty"`
 	// Run 是怎么跑（脚本，唯一实现形式）。
 	Run Run `json:"run"`
 	// Requires 是节点要提供什么。
@@ -202,7 +203,6 @@ type Spec struct {
 	Concurrency Concurrency `json:"concurrency"`
 }
 
-// Run 是「怎么跑」。
 type Run struct {
 	// Entrypoint 必须是 Files 里的一个 key，且内容以 "#!" 开头（直接 exec，不经 shell）。
 	Entrypoint string `json:"entrypoint"`
@@ -227,7 +227,6 @@ type EnvValue struct {
 	FieldPath string
 }
 
-// IsValueFrom 报告这个 env 值是不是 fieldRef 引用。
 func (v EnvValue) IsValueFrom() bool { return v.FieldPath != "" }
 
 // envFieldRef / envValueFrom / envRefValue 是 wire 上的 k8s 风格引用形状。
@@ -251,10 +250,9 @@ func (v EnvValue) MarshalJSON() ([]byte, error) {
 	return json.Marshal(envRefValue{ValueFrom: envValueFrom{FieldRef: envFieldRef{FieldPath: v.FieldPath}}})
 }
 
-// UnmarshalJSON 解析字面量或 valueFrom 两种形状。
-//
-// 严格拒绝其它形状（含数字/布尔/null）：env 的值类型是 string（capability.md
-// §2.3），把 `JOBS: 4` 静默转成 "4" 会让「类型写错了」变成「跑起来才发现」。
+// UnmarshalJSON 解析字面量或 valueFrom 两种形状；严格拒绝其它形状（含数字/布尔/null）：
+// env 的值类型是 string（capability.md §2.3），把 `JOBS: 4` 静默转成 "4" 会让「类型
+// 写错了」变成「跑起来才发现」。
 func (v *EnvValue) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
@@ -263,7 +261,7 @@ func (v *EnvValue) UnmarshalJSON(data []byte) error {
 	if trimmed[0] == '"' {
 		var s string
 		if err := json.Unmarshal(trimmed, &s); err != nil {
-			return &fieldError{code: CodeEnvInvalid, msg: "env 字面量不是合法字符串: " + err.Error()}
+			return &fieldError{code: CodeEnvInvalid, msg: "env 字面量不是合法字符串"}
 		}
 		*v = EnvValue{Value: s}
 		return nil
@@ -279,7 +277,7 @@ func (v *EnvValue) UnmarshalJSON(data []byte) error {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&ref); err != nil {
 		return &fieldError{code: CodeEnvInvalid,
-			msg: "env 值必须是字面量字符串或 {valueFrom:{fieldRef:{fieldPath}}}: " + err.Error()}
+			msg: "env 值必须是字面量字符串或 {valueFrom:{fieldRef:{fieldPath}}}" + unknownKeySuffix(err)}
 	}
 	if ref.ValueFrom == nil || ref.ValueFrom.FieldRef == nil || ref.ValueFrom.FieldRef.FieldPath == "" {
 		return &fieldError{code: CodeEnvInvalid,
@@ -297,9 +295,8 @@ type Requires struct {
 	Values []string `json:"values"`
 }
 
-// UnmarshalJSON 严格解析 requires：未知子键是 requires_invalid，而不是被静默忽略。
-//
-// 不用 DisallowUnknownFields：整份 spec 的 "unknown field" 会盖掉「requires 里拼错的键」。
+// UnmarshalJSON 严格解析 requires：未知子键是 requires_invalid，而不是被静默忽略。不用
+// DisallowUnknownFields：整份 spec 的 "unknown field" 会盖掉「requires 里拼错的键」。
 func (r *Requires) UnmarshalJSON(data []byte) error {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -311,14 +308,14 @@ func (r *Requires) UnmarshalJSON(data []byte) error {
 		switch key {
 		case "commands":
 			if err := json.Unmarshal(value, &out.Commands); err != nil {
-				return &fieldError{code: CodeRequiresInvalid, msg: "requires.commands 必须是字符串数组"}
+				return &fieldError{code: CodeRequiresInvalid, field: "commands", msg: "requires.commands 必须是字符串数组"}
 			}
 		case "values":
 			if err := json.Unmarshal(value, &out.Values); err != nil {
-				return &fieldError{code: CodeRequiresInvalid, msg: "requires.values 必须是字符串数组"}
+				return &fieldError{code: CodeRequiresInvalid, field: "values", msg: "requires.values 必须是字符串数组"}
 			}
 		default:
-			return &fieldError{code: CodeRequiresInvalid,
+			return &fieldError{code: CodeRequiresInvalid, field: key,
 				msg: fmt.Sprintf("requires 不认识的子键 %q（只有 commands / values）", key)}
 		}
 	}
@@ -332,7 +329,7 @@ func (r *Requires) UnmarshalJSON(data []byte) error {
 // resultTtlSec 省略 = 604800、显式 0 = 永不清理。用 int 吞掉这个区别就会把
 // 「写错了」变成「按默认值跑」。
 type Lifecycle struct {
-	// Idempotent 是「明确幂等」的声明：true 才允许对短暂基础设施失败自动重试。
+	// Idempotent 是「明确幂等」的事实声明，不参与重试判定（#669）：绝不重跑写 maxAttempts: 1。
 	Idempotent bool `json:"idempotent"`
 	// MaxAttempts 是总尝试次数（含第一次，≥1，默认 3）。
 	MaxAttempts *int `json:"maxAttempts,omitempty"`
@@ -389,18 +386,18 @@ func (f *Fallback) UnmarshalJSON(data []byte) error {
 		switch key {
 		case "to":
 			if err := json.Unmarshal(value, &out.To); err != nil {
-				return &fieldError{code: CodeBadRequest, msg: "lifecycle.onFailure.to 必须是字符串"}
+				return &fieldError{code: CodeBadRequest, field: "to", msg: "lifecycle.onFailure.to 必须是字符串"}
 			}
 		case "params":
 			if err := json.Unmarshal(value, &out.Params); err != nil {
-				return &fieldError{code: CodeBadRequest, msg: "lifecycle.onFailure.params 必须是 JSON 对象"}
+				return &fieldError{code: CodeBadRequest, field: "params", msg: "lifecycle.onFailure.params 必须是 JSON 对象"}
 			}
 		case "reasons":
 			if err := json.Unmarshal(value, &out.Reasons); err != nil {
-				return &fieldError{code: CodeBadRequest, msg: "lifecycle.onFailure.reasons 必须是字符串数组"}
+				return &fieldError{code: CodeBadRequest, field: "reasons", msg: "lifecycle.onFailure.reasons 必须是字符串数组"}
 			}
 		default:
-			return &fieldError{code: CodeBadRequest,
+			return &fieldError{code: CodeBadRequest, field: key,
 				msg: fmt.Sprintf("lifecycle.onFailure 不认识的子键 %q（只有 to / params / reasons）", key)}
 		}
 	}
@@ -465,7 +462,7 @@ func (c *Concurrency) UnmarshalJSON(data []byte) error {
 		case "maxPerNode":
 			var n int
 			if err := json.Unmarshal(value, &n); err != nil {
-				return &fieldError{code: CodeConcurrencyInvalid, msg: "concurrency.maxPerNode 必须是整数"}
+				return &fieldError{code: CodeConcurrencyInvalid, field: "maxPerNode", msg: "concurrency.maxPerNode 必须是整数"}
 			}
 			out.MaxPerNode = &n
 		case "locks":
@@ -652,11 +649,31 @@ func parseLocks(data []byte) ([]Lock, error) {
 
 // fieldError 是解码期的带码错误：Parse 把它翻译成对应短码，而不是一律 unknown_field。
 type fieldError struct {
-	code string
-	msg  string
+	code  string
+	field string // 相对自身的字段路径（可空，由调用方拼前缀）
+	msg   string // 不许拼 encoding/json 原文：它会被原样回给客户端
 }
 
-func (e *fieldError) Error() string { return e.code + ": " + e.msg }
+func (e *fieldError) Error() string   { return e.code + ": " + e.msg }
+func (e *fieldError) Code() string    { return e.code }
+func (e *fieldError) Field() string   { return e.field }
+func (e *fieldError) Message() string { return e.msg }
+
+// unknownKeySuffix 把解码器的未知键提成提示：原文（`json: unknown field "x"`）不能回给
+// 客户端，但键名对用户有用（#599）。
+func unknownKeySuffix(err error) string {
+	const marker = `json: unknown field "`
+	text := err.Error()
+	i := strings.Index(text, marker)
+	if i < 0 {
+		return ""
+	}
+	rest := text[i+len(marker):]
+	if j := strings.IndexByte(rest, '"'); j > 0 {
+		return fmt.Sprintf("（不认识的键 %q）", rest[:j])
+	}
+	return ""
+}
 
 // Error 汇总一份产物上的全部问题。
 //
@@ -855,6 +872,22 @@ func Validate(a *Artifact) error { return validateArtifact(a, true) }
 // ValidateMetadataUpdate 跳过 #612 的 params 可用性判据（只改元数据，不判新写入的内容）。
 func ValidateMetadataUpdate(a *Artifact) error { return validateArtifact(a, false) }
 
+// Warnings 返回写入期**非致命**提示（#669）：非幂等 + 预算>1 会重跑；绝不拦写入。
+func Warnings(a *Artifact) []string {
+	if a == nil {
+		return nil
+	}
+	var out []string
+	lc := a.Spec.Lifecycle
+	if attempts := lc.EffectiveMaxAttempts(); !lc.Idempotent && attempts > 1 {
+		out = append(out, fmt.Sprintf(
+			"lifecycle.idempotent=false 且 maxAttempts=%d（含首次）：租约失联会按预算重跑同一次执行，"+
+				"非幂等能力重跑可能重复副作用（固定分支名 / 重复推送）；确实不该重跑请写 maxAttempts: 1",
+			attempts))
+	}
+	return out
+}
+
 func validateArtifact(a *Artifact, checkParamUsable bool) error {
 	if a == nil {
 		return &Error{Problems: []string{CodeBadRequest + ": 产物为空"}}
@@ -869,6 +902,16 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 		for _, problem := range problems {
 			p = append(p, problem)
 			fields = append(fields, "")
+		}
+	}
+	addLocated := func(problems, located []string) {
+		for i, problem := range problems {
+			p = append(p, problem)
+			field := ""
+			if i < len(located) {
+				field = located[i]
+			}
+			fields = append(fields, field)
 		}
 	}
 
@@ -902,8 +945,10 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 		}
 	}
 	addProblems(validateNext(a.Spec.Next))
+	addProblems(validateJoin(a.Spec.Join, a.Spec.Next))
 	addProblems(validateRequires(&a.Spec.Requires))
-	addProblems(validateRun(&a.Spec, params))
+	runProblems, runFields := validateRun(&a.Spec, params)
+	addLocated(runProblems, runFields)
 	addProblems(validateLifecycle(&a.Spec.Lifecycle))
 	addProblems(validateOnFailure(&a.Spec.Lifecycle, a.Spec.Next))
 	addProblems(validateConcurrency(&a.Spec.Concurrency, &a.Spec.Requires))
@@ -1151,21 +1196,30 @@ func validateRequires(req *Requires) []string {
 	return p
 }
 
+// varsFieldPathPrefix 是节点变量 fieldPath 的前缀（`vars.<NAME>`，NAME 由本机/节点默认/ns 默认提供）。
+const varsFieldPathPrefix = "vars."
+
 // trimVarPrefix 把 `vars.<NAME>` 拆出 NAME（不是 vars. 前缀时 ok=false）。
 func trimVarPrefix(fieldPath string) (string, bool) {
-	const prefix = "vars."
-	if !strings.HasPrefix(fieldPath, prefix) {
+	if !strings.HasPrefix(fieldPath, varsFieldPathPrefix) {
 		return "", false
 	}
-	return strings.TrimPrefix(fieldPath, prefix), true
+	return strings.TrimPrefix(fieldPath, varsFieldPathPrefix), true
 }
 
 // validateRun 校验 run：files / entrypoint / env / workDir。
-func validateRun(spec *Spec, params paramInfo) []string {
+// 第二个返回值与 problems 平行：能定位到字段的问题给 field（供 details.causes[]）。
+func validateRun(spec *Spec, params paramInfo) ([]string, []string) {
 	run := &spec.Run
 	var p []string
+	var fields []string
 	add := func(code, format string, args ...any) {
 		p = append(p, code+": "+fmt.Sprintf(format, args...))
+		fields = append(fields, "")
+	}
+	addAt := func(field, code, format string, args ...any) {
+		p = append(p, code+": "+fmt.Sprintf(format, args...))
+		fields = append(fields, field)
 	}
 
 	// files：路径形状 + 限额。写入期**只校验字符串/限额**，不解析符号链接
@@ -1198,18 +1252,25 @@ func validateRun(spec *Spec, params paramInfo) []string {
 	}
 
 	// entrypoint：必须在 files 里，且以 #! 开头。
+	const entrypointField = "spec.run.entrypoint"
 	if run.Entrypoint == "" {
-		add(CodeEntrypointNoShebang, "run.entrypoint 必填（必须是 files 里的一个 key）")
+		addAt(entrypointField, CodeEntrypointMissing, "run.entrypoint 必填（必须是 files 里的一个 key）")
 	} else if body, ok := run.Files[run.Entrypoint]; !ok {
-		add(CodeEntrypointNoShebang, "run.entrypoint %q 不在 files 里", run.Entrypoint)
+		addAt(entrypointField, CodeEntrypointNotInFiles, "run.entrypoint %q 不在 files 里", run.Entrypoint)
 	} else if !strings.HasPrefix(body, "#!") {
-		add(CodeEntrypointNoShebang, "入口文件 %q 必须以 #! 开头（执行方式是直接 exec，不经 shell）",
+		addAt(entrypointField, CodeEntrypointNoShebang, "入口文件 %q 必须以 #! 开头（执行方式是直接 exec，不经 shell）",
 			run.Entrypoint)
 	}
 
-	p = append(p, validateEnv(run, &spec.Requires)...)
-	p = append(p, validateWorkDir(run, params)...)
-	return p
+	for _, problem := range validateEnv(run, &spec.Requires) {
+		p = append(p, problem)
+		fields = append(fields, "")
+	}
+	for _, problem := range validateWorkDir(run, params) {
+		p = append(p, problem)
+		fields = append(fields, "")
+	}
+	return p, fields
 }
 
 // filePathProblem 校验产物体内的相对路径，返回空串表示合法。
@@ -1240,7 +1301,6 @@ func filePathProblem(name string) string {
 	return ""
 }
 
-// validateEnv 校验 run.env 的键与值。
 func validateEnv(run *Run, req *Requires) []string {
 	var p []string
 	add := func(code, format string, args ...any) {
@@ -1544,6 +1604,175 @@ func validateConcurrency(c *Concurrency, req *Requires) []string {
 		}
 	}
 	return p
+}
+
+// IsDirClassFieldPath 报告 fieldPath 是否是目录类机器事实（vars.* 或内置目录事实）。
+func IsDirClassFieldPath(fieldPath string) bool {
+	if strings.HasPrefix(fieldPath, varsFieldPathPrefix) {
+		return true
+	}
+	return builtinFieldPaths[fieldPath]
+}
+
+// ValidateConcurrencyIsolation 是写入期判据（#737）：并发 >1 时要求每个任务有独立执行根。
+// 不进 Validate（节点取旧产物、安装已发布的包不能因升级失败），调用点在 store 与 playbook 发布期。
+func ValidateConcurrencyIsolation(spec *Spec) error {
+	if spec == nil {
+		return nil
+	}
+	n := spec.Concurrency.EffectiveMaxPerNode()
+	if n <= 1 {
+		return nil
+	}
+	evidence := ConcurrencyIsolation(n, spec.Run.WorkDir, DirClassEnvNames(spec.Run.Env),
+		spec.Run.Files[spec.Run.Entrypoint])
+	if evidence == "" {
+		return nil
+	}
+	return &Error{
+		Problems: []string{fmt.Sprintf("%s: concurrency.maxPerNode = %d，但 %s"+
+			"—— 同一节点上这个能力的每个任务都会落在同一个执行目录里；并发只限流、不提供隔离，"+
+			"两个任务会在同一棵检出上切分支（#737）。要么把 maxPerNode 改成 1，"+
+			"要么让每个任务有自己的目录（留空 run.workDir，且脚本不要把节点目录当工作目录）",
+			CodeConcurrencyInvalid, n, evidence)},
+		Fields: []string{"spec.concurrency.maxPerNode"},
+	}
+}
+
+// DirClassEnvNames 返回 run.env 里由目录类机器事实提供的变量名（有序，错误文本才稳定）。
+func DirClassEnvNames(env map[string]EnvValue) []string {
+	names := make([]string, 0, len(env))
+	for name, v := range env {
+		if v.IsValueFrom() && IsDirClassFieldPath(v.FieldPath) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ConcurrencyIsolation 是判据本体：返回共享执行根的证据（空串 = 没有可证明的共享）。
+// $(params.X) 与「只读了机器事实」放行 —— 目录按参数分槽，读写从正文看不出来。
+func ConcurrencyIsolation(maxPerNode int, workDir string, dirEnv []string, script string) string {
+	if maxPerNode <= 1 {
+		return ""
+	}
+	if wd := strings.TrimSpace(workDir); wd != "" && !strings.Contains(wd, "$(params.") {
+		return fmt.Sprintf("run.workDir = %q 是固定路径", wd)
+	}
+	if line := chdirIntoMachineDir(script, dirEnv); line != "" {
+		return fmt.Sprintf("入口脚本把节点目录当工作目录（%q）", line)
+	}
+	return ""
+}
+
+func chdirIntoMachineDir(script string, dirEnv []string) string {
+	if len(dirEnv) == 0 || strings.TrimSpace(script) == "" {
+		return ""
+	}
+	names := make(map[string]bool, len(dirEnv))
+	for _, n := range dirEnv {
+		names[n] = true
+	}
+	lines := strings.Split(script, "\n")
+	for round := 0; round < 3; round++ {
+		grew := false
+		for _, line := range lines {
+			name, value, ok := shellAssignment(line)
+			if !ok || names[name] {
+				continue
+			}
+			if mentionsShellVar(value, names) {
+				names[name] = true
+				grew = true
+			}
+		}
+		if !grew {
+			break
+		}
+	}
+	for _, line := range lines {
+		if isWorkingDirCommand(line) && mentionsShellVar(line, names) {
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
+}
+
+func shellAssignment(line string) (name, value string, ok bool) {
+	l := strings.TrimPrefix(strings.TrimSpace(line), "export ")
+	lhs, rhs, found := strings.Cut(l, "=")
+	if !found {
+		return "", "", false
+	}
+	if lhs = strings.TrimSpace(lhs); !isShellName(lhs) {
+		return "", "", false
+	}
+	return lhs, rhs, true
+}
+
+func isShellName(s string) bool {
+	if s == "" || (s[0] >= '0' && s[0] <= '9') {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isShellNameByte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isShellNameByte(b byte) bool {
+	return b == '_' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9'
+}
+
+func mentionsShellVar(s string, names map[string]bool) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '$' {
+			continue
+		}
+		j, braced := i+1, false
+		if j < len(s) && s[j] == '{' {
+			j, braced = j+1, true
+		}
+		start := j
+		for j < len(s) && isShellNameByte(s[j]) {
+			j++
+		}
+		if j == start || !names[s[start:j]] {
+			continue
+		}
+		if braced || j >= len(s) || !isShellNameByte(s[j]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isWorkingDirCommand(line string) bool {
+	segments := strings.FieldsFunc(line, func(r rune) bool { return r == ';' || r == '|' || r == '&' })
+	for _, seg := range segments {
+		fields := strings.Fields(seg)
+		for len(fields) > 0 {
+			switch fields[0] {
+			case "then", "do", "else", "{", "(":
+				fields = fields[1:]
+				continue
+			}
+			break
+		}
+		if len(fields) == 0 {
+			continue
+		}
+		if fields[0] == "cd" || fields[0] == "pushd" {
+			return true
+		}
+		if fields[0] == "git" && len(fields) > 1 && fields[1] == "-C" {
+			return true
+		}
+	}
+	return false
 }
 
 // digestDocument 是 digest 的 canonical 文档：{name, version, 内容字段}。

@@ -350,11 +350,12 @@ func insertInstalledCapabilityOn(ctx context.Context, ex queryExec, namespaceID,
 	a := *pc.Artifact
 	norm, err := artifact.Normalize(&a)
 	if err != nil {
-		return fmt.Errorf("%w: %s", ErrCapabilityInvalid, err.Error())
+		return fmt.Errorf("%w: %w", ErrCapabilityInvalid, err)
 	}
 	if verr := artifact.Validate(norm); verr != nil {
-		return fmt.Errorf("%w: %s", ErrCapabilityInvalid, verr.Error())
+		return fmt.Errorf("%w: %w", ErrCapabilityInvalid, verr)
 	}
+	// 不判 #737 的组合：这一行来自已发布的包快照（不可变），重判会让旧包装不上也复原不了。
 	if err := validateFallbackParamsOn(ctx, ex, namespaceID, norm.Spec); err != nil {
 		return err
 	}

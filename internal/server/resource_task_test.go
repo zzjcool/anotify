@@ -252,8 +252,6 @@ func (e *taskResEnv) seedEvent(ns, traceID, source, eventType, payload, reason s
 	return id
 }
 
-// ---------- 断言工具 ----------
-
 // trBody 解码响应体。
 func trBody(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
@@ -1758,5 +1756,194 @@ func TestTaskResourceAbandonLeavesTerminalFact(t *testing.T) {
 		http.StatusConflict, reasonConflict)
 	if got := countFacts(); got != 1 {
 		t.Fatalf("重复 abandon 不得落第二条终态事实，实际 %d 条", got)
+	}
+}
+
+func TestTaskResourceStatusAttemptsAndStopFacts(t *testing.T) {
+	env := newTaskResEnv(t)
+	started := store.Now() - 30
+	finished := started + 2
+	reaped := finished + 1
+	cancelAt := store.Now() - 1
+	assignAt := store.Now() + 45
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 2})
+	if _, err := env.db.Exec(
+		`UPDATE tasks SET cancel_requested_at = ?, cancel_reason = ?, stop_intent = ?,
+		    dispatch_stale_rejects = ?, assignment_expires_at = ? WHERE id = ?`,
+		cancelAt, "e2e 运行中取消", store.StopIntentCancel, 3, assignAt, taskID); err != nil {
+		t.Fatalf("seed stop facts: %v", err)
+	}
+	if _, err := env.db.Exec(
+		`INSERT INTO task_attempts
+		   (task_id, attempt, node_id, node_name, instance_id, slot, phase, error,
+		    started_at, finished_at, reaped_at, reclaim_reason, result_json)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		taskID, 1, "nd_hist_a", "node-a", "nins_a", 0, store.AttemptPhaseRequeued, "lease_lost",
+		started, finished, reaped, store.ReclaimReasonLeaseAbandon, `{"exitCode":7}`); err != nil {
+		t.Fatalf("seed attempt 1: %v", err)
+	}
+	if _, err := env.db.Exec(
+		`INSERT INTO task_attempts (task_id, attempt, node_id, node_name, slot, phase, started_at)
+		 VALUES (?,?,?,?,?,?,?)`,
+		taskID, 2, "nd_hist_b", "node-b", 1, store.AttemptPhaseRunning, started+10); err != nil {
+		t.Fatalf("seed attempt 2: %v", err)
+	}
+
+	doc := trWant(t, env.do(http.MethodGet, env.taskPath(env.ns, taskID, ""), nil), http.StatusOK)
+	status := trObject(t, doc, "status")
+	if got := trString(t, status, "stopIntent"); got != store.StopIntentCancel {
+		t.Fatalf("status.stopIntent = %q, want %q", got, store.StopIntentCancel)
+	}
+	if got := trString(t, status, "cancelReason"); got != "e2e 运行中取消" {
+		t.Fatalf("status.cancelReason = %q（人话必须原样，不改写）", got)
+	}
+	if got := trString(t, status, "cancelRequestedAt"); got == "" {
+		t.Fatal("有取消事实时 status.cancelRequestedAt 必须给时间")
+	}
+	if got := trNumber(t, status, "dispatchStaleRejects"); got != 3 {
+		t.Fatalf("status.dispatchStaleRejects = %v, want 3", got)
+	}
+	if got := trString(t, status, "assignmentExpiresAt"); got == "" {
+		t.Fatal("有派发窗口时 status.assignmentExpiresAt 必须给时间")
+	}
+
+	attempts := trArray(t, status, "attempts")
+	if len(attempts) != 2 {
+		t.Fatalf("status.attempts 应有 2 项（含已回收的历史），得到 %d：%v", len(attempts), attempts)
+	}
+	first, ok := attempts[0].(map[string]any)
+	if !ok {
+		t.Fatalf("attempts[0] 不是对象：%T", attempts[0])
+	}
+	if got := trNumber(t, first, "attempt"); got != 1 {
+		t.Fatalf("attempts[0].attempt = %v（必须按 attempt 升序）", got)
+	}
+	if got := trString(t, first, "nodeName"); got != "node-a" {
+		t.Fatalf("attempts[0].nodeName = %q", got)
+	}
+	if got := trNumber(t, first, "slot"); got != 0 {
+		t.Fatalf("attempts[0].slot = %v", got)
+	}
+	if got := trString(t, first, "phase"); got != store.AttemptPhaseRequeued {
+		t.Fatalf("attempts[0].phase = %q", got)
+	}
+	if got := trNumber(t, first, "exitCode"); got != 7 {
+		t.Fatalf("attempts[0].exitCode = %v, want 7", got)
+	}
+	if got := trString(t, first, "error"); got != "lease_lost" {
+		t.Fatalf("attempts[0].error = %q", got)
+	}
+	if got := trString(t, first, "reclaimReason"); got != store.ReclaimReasonLeaseAbandon {
+		t.Fatalf("attempts[0].reclaimReason = %q", got)
+	}
+	if got := trString(t, first, "reapedAt"); got == "" {
+		t.Fatal("已回收的 attempt 必须给 reapedAt")
+	}
+	if got := trNumber(t, first, "durationSec"); got != 2 {
+		t.Fatalf("attempts[0].durationSec = %v, want 2（finished-started）", got)
+	}
+	if _, leaked := first["instanceId"]; leaked {
+		t.Fatalf("attempt 的物理槽身份是内部事实，不该出现在 wire 上：%v", first)
+	}
+	if _, leaked := first["machineVars"]; leaked {
+		t.Fatalf("attempt 的机器 vars 是内部执行输入，不该出现在 wire 上：%v", first)
+	}
+	second, ok := attempts[1].(map[string]any)
+	if !ok {
+		t.Fatalf("attempts[1] 不是对象：%T", attempts[1])
+	}
+	if got := second["finishedAt"]; got != nil {
+		t.Fatalf("没结束的 attempt 的 finishedAt 必须是 null，得到 %v", got)
+	}
+	if got := second["durationSec"]; got != nil {
+		t.Fatalf("没结束的 attempt 的 durationSec 必须是 null，得到 %v", got)
+	}
+	if got := second["exitCode"]; got != nil {
+		t.Fatalf("没有结果事实时 exitCode 必须是 null，得到 %v", got)
+	}
+
+	list := trWant(t, env.do(http.MethodGet, env.tasksPath(), nil), http.StatusOK)
+	items := trArray(t, list, "items")
+	if len(items) != 1 {
+		t.Fatalf("列表应只有 1 条任务，得到 %d", len(items))
+	}
+	item, ok := items[0].(map[string]any)
+	if !ok {
+		t.Fatalf("items[0] 不是对象：%T", items[0])
+	}
+	listStatus := trObject(t, item, "status")
+	if _, present := listStatus["attempts"]; present {
+		t.Fatalf("列表投影没查执行历史，不得发 attempts（省略 = 本次没查，不是「没有历史」）：%v", listStatus["attempts"])
+	}
+}
+
+func TestTaskResourceStatusAttemptsEmptyIsArray(t *testing.T) {
+	env := newTaskResEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskPending})
+	doc := trWant(t, env.do(http.MethodGet, env.taskPath(env.ns, taskID, ""), nil), http.StatusOK)
+	status := trObject(t, doc, "status")
+	raw, present := status["attempts"]
+	if !present {
+		t.Fatal("单任务 GET 必须给 status.attempts 键（没有执行过 → []）")
+	}
+	if got := trArray(t, status, "attempts"); len(got) != 0 {
+		t.Fatalf("没有执行事实时 status.attempts 必须是 []，得到 %v", got)
+	}
+	if _, isNil := raw.([]any); !isNil {
+		t.Fatalf("status.attempts 必须序列化成数组（不是 null），得到 %T", raw)
+	}
+	if got := status["cancelRequestedAt"]; got != nil {
+		t.Fatalf("没有停止事实时 cancelRequestedAt 必须是 null，得到 %v", got)
+	}
+	if got := status["stopIntent"]; got != nil {
+		t.Fatalf("没有停止事实时 stopIntent 必须是 null，得到 %v", got)
+	}
+}
+
+func TestTaskResourceLogsAttemptParamRejects(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 1, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
+
+	trReason(t, env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs")+"?attempt=-1", nil),
+		http.StatusBadRequest, reasonBadRequest)
+	trReason(t, env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs")+"?attempt=1&previous=true", nil),
+		http.StatusBadRequest, reasonBadRequest)
+}
+
+func TestTaskResourceLogsAttemptParamReadsThatAttempt(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 2, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 1, "nd_hist_offline", "node-gone")
+	env.insertAttempt(taskID, 2, env.node.ID, env.node.Name)
+
+	rr := env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs")+"?attempt=1", nil)
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("attempt=1 跑在离线节点上，期望 503，得到 %d：%s", rr.Code, rr.Body.String())
+	}
+
+	var gotReq *protocol.LogsRequestFrame
+	done := taskResReplyLogs(env.conn, func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+		gotReq = req
+		frame := &protocol.LogsResponseFrame{
+			Type: protocol.FrameLogsResponse, TaskID: req.TaskID, RequestID: req.RequestID,
+			Attempt: req.Attempt,
+		}
+		frame.SetLogLines([]protocol.LogLine{{Sequence: 1, Stream: "stdout", Text: "second", At: "2024-01-02T03:04:05Z"}})
+		return frame
+	})
+	rr = env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs")+"?attempt=2", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("节点侧回包失败: %v", err)
+	}
+	if gotReq == nil {
+		t.Fatal("节点没收到 logs.request")
+	}
+	if gotReq.Attempt != 2 {
+		t.Fatalf("logs.request.attempt = %d，want 2（必须回看指定 attempt，不是当前 attempt）", gotReq.Attempt)
+	}
+	body := trWant(t, rr, http.StatusOK)
+	if got := trNumber(t, body, "attempt"); got != 2 {
+		t.Fatalf("logs 文档 attempt = %v，want 2", got)
 	}
 }

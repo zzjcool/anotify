@@ -21,7 +21,7 @@ async function waitHidden(page, sel) {
  * 身份（data-cap）→ 返回**页面级** locator。之后所有 [data-act] / [data-sec] 都相对详情页根，
  * 不再相对列表行（那是内联展开时代的定位方式）。
  *   · 已经在目标详情页 → 直接复用（不重复导航）；
- *   · 停在**别的**详情页 → 先走页面自己的「返回列表」（#cap-back，带 ?restore=1 还原列表状态）
+ *   · 停在**别的**详情页 → 先走页面自己的「返回列表」（#cap-back，带筛选的列表 URL）
  *     再点目标行。用例之间不共享「上一次展开过」这种隐式状态。 */
 async function openCap(page, name) {
 	const here = page.locator('#cap-detail[data-cap="' + name + '"]');
@@ -155,7 +155,7 @@ async function fillCreateForm(page) {
 	await page.fill("#cap-workdir", "$(vars.SOURCE_ROOT)");
 	await page.fill("#cap-requires-commands", "git");
 	await page.fill("#cap-requires-values", "vars.SOURCE_ROOT");
-	await page.fill("#cap-concurrency", "2");
+	await page.fill("#cap-concurrency", "1");
 
 	// env 第一行：字面量
 	await page.click("#cap-env-add");
@@ -210,7 +210,7 @@ export async function capability(d){
 			assert.deepEqual(post.body.spec.next, ["notify"]);
 			assert.deepEqual(post.body.spec.requires, { commands: ["git"], values: ["vars.SOURCE_ROOT"] });
 			assert.deepEqual(post.body.spec.lifecycle, { idempotent: true, maxAttempts: 2, resultTtlSec: 604800, timeoutSec: 300 });
-			assert.deepEqual(post.body.spec.concurrency, { maxPerNode: 2 });
+			assert.deepEqual(post.body.spec.concurrency, { maxPerNode: 1 });
 			const got = await page.evaluate(async () => {
 				const r = await fetch("/v1/namespaces/default/capabilities/f2a-demo");
 				return r.json();
@@ -314,7 +314,7 @@ export async function capability(d){
 
 		/* ---------- 4) 编辑：改内容 → 新版本（POST，内容寻址） ----------
 		 * 真实契约（capability.md §3 / resource_capability.go）：能力的**内容面不可变**，
-		 * PATCH 只接 displayName 与 next；改 run/params/requires/lifecycle/concurrency
+		 * PATCH 只接 displayName 与 next / join；改 run/params/requires/lifecycle/concurrency
 		 * 一律 400 immutable_field。所以"改正文"的唯一合法路径是 **POST 一个新版本**
 		 * （省略 metadata.version = 内容寻址）。CAS 的 resourceVersion 属于 PATCH 那条路
 		 * （只改 displayName/next 时用），在用例 3 里断言。 */
@@ -615,16 +615,27 @@ export async function capability(d){
 
 			const dp = await openCap(page, "deploy-preview");
 			const dpConds = await dp.textContent('[data-sec="conditions"]');
+			/* #572：reason 也是机器码（ValueMissing / NotDeployed / NodeOffline…），界面只说人话。
+			   期望值必须取自运行时字典 `code.cond_reason.<码>`（与上面 A-5 ③ 对 condition.type
+			   用 `caps.cond.<Type>` 同一个口径）；拿 wire 码去 match 界面文本会在本 PR 之后假红。
+			   原码仍由 `data-cond` / API 负责，不由界面文案负责。 */
+			const condDict = await runtimeI18n(d);
+			const reasonLabel = (code) => condDict["code.cond_reason." + code];
+			for (const code of ["ValueMissing", "NotDeployed", "NodeOffline"]) {
+				assert.equal(typeof reasonLabel(code), "string", "字典必须有 code.cond_reason." + code);
+				assert.ok(reasonLabel(code).trim() && reasonLabel(code) !== code, "code.cond_reason." + code + " 必须有真实译文（不能回落成原码）");
+			}
 			// #575：汇总原因不再让无关的离线节点盖掉在线节点的事实。这个用例前面建过一台在线的
 			// f3-deploy-target（它没有 deploy-preview），所以真实权威下必须是 NotDeployed（该去点部署）。
 			// 逐节点明细同时要列出离线节点的名字：汇总回答「该找谁」，明细回答每台差什么。
-			assert.match(
-				dpConds,
-				d.mock ? /ValueMissing/ : /NotDeployed/,
-				(d.mock ? "deploy-preview 的 NodesAvailable 必须给 ValueMissing 原因" : "真实权威下 deploy-preview 的原因是 NotDeployed（在线节点没部署这个版本）") + "；实际：" + String(dpConds).slice(0, 500),
+			const wantReason = d.mock ? "ValueMissing" : "NotDeployed";
+			assert.ok(
+				String(dpConds).includes(reasonLabel(wantReason)),
+				(d.mock ? "deploy-preview 的 NodesAvailable 必须给 ValueMissing 原因" : "真实权威下 deploy-preview 的原因是 NotDeployed（在线节点没部署这个版本）") +
+					"（界面显示人话「" + reasonLabel(wantReason) + "」）；实际：" + String(dpConds).slice(0, 500),
 			);
 			if (!d.mock) {
-				assert.ok(!/NodeOffline/.test(dpConds), "无关的离线节点不得压掉在线节点的 NotDeployed：" + String(dpConds).slice(0, 500));
+				assert.ok(!String(dpConds).includes(reasonLabel("NodeOffline")), "无关的离线节点不得压掉在线节点的 NotDeployed（界面不得出现「" + reasonLabel("NodeOffline") + "」）：" + String(dpConds).slice(0, 500));
 				assert.match(dpConds, /anode-1 离线/, "逐节点明细必须列出离线节点的事实：" + String(dpConds).slice(0, 500));
 			}
 			const dpResolved = await dp.textContent('[data-sec="resolved"]');
@@ -732,7 +743,7 @@ export async function capability(d){
 				0,
 				"删除成功后详情页不得还挂着这个能力的身份（data-cap 必须清空）",
 			);
-			// 回列表（页面自己的「返回列表」带 ?restore=1），这一行必须真的从列表里消失。
+			// 回列表（页面自己的「返回列表」带回筛选），这一行必须真的从列表里消失。
 			// 先等列表渲染出来（fixer 行在），否则「目标行不存在」在骨架屏上恒真，是空断言。
 			await page.locator("#cap-back").click();
 			await page.waitForSelector('[data-cap="fixer"]', { timeout: 15000 });
@@ -762,10 +773,15 @@ export async function capability(d){
 			const pdConds = await pd.textContent('[data-sec="conditions"]');
 			// #575：prod 的节点申报的是 default，所以在线的 f3-deploy-target 给出 NamespaceUnauthorized
 			// （先解决授权），而不是把在线节点的事实盖成离线。
-			assert.match(
-				pdConds,
-				d.mock ? /NodeOffline/ : /NamespaceUnauthorized/,
-				(d.mock ? "prod-deploy 的 NodesAvailable 必须给 NodeOffline" : "prod-deploy 的 NodesAvailable 必须给 NamespaceUnauthorized（在线节点未申报 prod）") + "；实际：" + String(pdConds).slice(0, 300),
+			// #572：reason 走人话（`code.cond_reason.<码>`），拿 wire 码 match 界面文本会假红。
+			const pdDict = await runtimeI18n(d);
+			const pdReason = (code) => pdDict["code.cond_reason." + code];
+			const pdWant = d.mock ? "NodeOffline" : "NamespaceUnauthorized";
+			assert.equal(typeof pdReason(pdWant), "string", "字典必须有 code.cond_reason." + pdWant);
+			assert.ok(
+				String(pdConds).includes(pdReason(pdWant)),
+				(d.mock ? "prod-deploy 的 NodesAvailable 必须给 NodeOffline" : "prod-deploy 的 NodesAvailable 必须给 NamespaceUnauthorized（在线节点未申报 prod）") +
+					"（界面显示人话「" + pdReason(pdWant) + "」）；实际：" + String(pdConds).slice(0, 300),
 			);
 			return "report.send NotFound/pruned；prod-deploy NamespaceUnauthorized（不再被离线节点盖掉）";
 		});

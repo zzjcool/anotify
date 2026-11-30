@@ -46,6 +46,11 @@ type AssignmentProposal struct {
 // 同一 Task 已有**未到期**提案时，无论请求的节点/attempt 是什么，都返回原完整绑定：
 // 这是「多 sweep 不 churn」的唯一实现点（不靠调用方自律）。过期（expiry <= now，
 // 相等也视为到期）才允许写新绑定；新写入用条件 UPDATE 做并发 CAS。
+//
+// 【复用命中走**无事务读**】未到期提案的判定先跑一条无事务 SELECT：`_txlock=immediate`
+// 是 DSN 级开关，`BeginTx(ctx, nil)` 即使一行不写也抢全局写锁，而派发循环每 250ms 对
+// 每条 pending 任务都问一次（#792 ②）。命中即返回原绑定（与事务内读到的行值同源）；
+// 只有确实要写新绑定时才开 BEGIN IMMEDIATE，CAS 判据不变。
 func (d *DB) ProposeTaskAssignment(ctx context.Context, in AssignmentProposalInputs) (AssignmentProposal, error) {
 	if in.TaskID == "" || in.NodeID == "" {
 		return AssignmentProposal{}, fmt.Errorf("propose assignment: taskID/nodeID required")
@@ -55,6 +60,11 @@ func (d *DB) ProposeTaskAssignment(ctx context.Context, in AssignmentProposalInp
 	}
 	if in.Now == 0 {
 		in.Now = Now()
+	}
+	if p, ok, err := d.liveProposal(ctx, in); err != nil {
+		return AssignmentProposal{}, err
+	} else if ok {
+		return p, nil
 	}
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
@@ -129,10 +139,6 @@ func (d *DB) ProposeTaskAssignment(ctx context.Context, in AssignmentProposalInp
 		return AssignmentProposal{}, err
 	}
 
-	lc, lerr := lifecycleOn(ctx, ex, capabilityID.String)
-	if lerr != nil {
-		return AssignmentProposal{}, fmt.Errorf("propose assignment %s: %w", in.TaskID, lerr)
-	}
 	assignmentID := in.AssignmentID
 	if assignmentID == "" {
 		assignmentID = newID("asg")
@@ -140,11 +146,10 @@ func (d *DB) ProposeTaskAssignment(ctx context.Context, in AssignmentProposalInp
 	expiresAt := in.Now + AssignmentWindowSec
 	res, err := ex.execContext(ctx,
 		`UPDATE tasks SET assignment_id = ?, node_id = ?, node_name = ?, proposed_attempt = ?,
-		        assignment_expires_at = ?, idempotent = ?, max_attempts = ?
+		        assignment_expires_at = ?
 		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL
 		    AND (assignment_expires_at IS NULL OR assignment_expires_at <= ?)`,
 		assignmentID, in.NodeID, nodeName, in.ProposedAttempt, expiresAt,
-		boolToInt(lc.Idempotent), lc.EffectiveMaxAttempts(),
 		in.TaskID, TaskPending, in.Now)
 	if err != nil {
 		return AssignmentProposal{}, fmt.Errorf("propose assignment %s: write: %w", in.TaskID, err)
@@ -185,6 +190,38 @@ func (d *DB) ProposeTaskAssignment(ctx context.Context, in AssignmentProposalInp
 		ProposedAttempt: in.ProposedAttempt,
 		ExpiresAt:       expiresAt,
 	}, nil
+}
+
+func (d *DB) liveProposal(ctx context.Context, in AssignmentProposalInputs) (AssignmentProposal, bool, error) {
+	var (
+		phase       string
+		cancelReq   sql.NullInt64
+		rowAssign   string
+		rowExpires  sql.NullInt64
+		rowNode     sql.NullString
+		rowNodeName string
+		rowProposed int
+	)
+	err := d.queryRowContext(ctx,
+		`SELECT phase, cancel_requested_at, assignment_id, assignment_expires_at,
+		        node_id, node_name, proposed_attempt
+		   FROM tasks WHERE id = ?`, in.TaskID).
+		Scan(&phase, &cancelReq, &rowAssign, &rowExpires, &rowNode, &rowNodeName, &rowProposed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AssignmentProposal{}, false, nil
+	}
+	if err != nil {
+		return AssignmentProposal{}, false, fmt.Errorf("propose assignment %s: peek: %w", in.TaskID, err)
+	}
+	if phase != TaskPending || cancelReq.Valid || rowAssign == "" || !rowNode.Valid ||
+		!rowExpires.Valid || rowExpires.Int64 <= in.Now {
+		return AssignmentProposal{}, false, nil
+	}
+	return AssignmentProposal{
+		TaskID: in.TaskID, AssignmentID: rowAssign, NodeID: rowNode.String,
+		NodeName: rowNodeName, ProposedAttempt: rowProposed, ExpiresAt: rowExpires.Int64,
+		Reused: true,
+	}, true, nil
 }
 
 // AssignmentRejectionInputs 是 task.reject 的 typed 事实（节点 wire 的领域形态）。

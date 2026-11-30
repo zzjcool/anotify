@@ -18,7 +18,7 @@ import (
 // 未知字段一律拒：拼错的键（`payloadScheme`）静默保留只会让人以为契约生效了。
 var knownFields = map[string]map[string]bool{
 	KindCron:    {"expr": true, "tz": true, "payload": true, "payloadSchema": true, "sample": true},
-	KindWebhook: {"token": true, "secret": true, "payload": true, "payloadSchema": true, "sample": true, "envelope": true, "signature": true},
+	KindWebhook: {"token": true, "secret": true, "payload": true, "payloadSchema": true, "sample": true, "envelope": true, "signature": true, "maxBodyBytes": true},
 	KindManual:  {"payload": true, "payloadSchema": true, "sample": true},
 	KindPoll: {
 		"url": true, "headers": true, "secretRef": true, "secret": true, "schedule": true,
@@ -48,7 +48,13 @@ type webhookConfig struct {
 	Sample        map[string]any  `json:"sample,omitempty"`
 	Envelope      *Envelope       `json:"envelope,omitempty"`
 	Signature     *Signature      `json:"signature,omitempty"`
+	MaxBodyBytes  int             `json:"maxBodyBytes,omitempty"`
 }
+
+const (
+	DefaultWebhookMaxBodyBytes = 4 << 20
+	MinWebhookMaxBodyBytes     = 1 << 10
+)
 
 // manualConfig 是归一化后的 kind=manual 配置形状。
 type manualConfig struct {
@@ -134,6 +140,17 @@ func NormalizeConfig(kind string, raw json.RawMessage) (json.RawMessage, error) 
 		}
 		if out.Signature, err = normalizeSignature(fields); err != nil {
 			return nil, err
+		}
+		if rawLimit, ok := fields["maxBodyBytes"]; ok && !isNull(rawLimit) {
+			var limit int
+			if err := json.Unmarshal(rawLimit, &limit); err != nil {
+				return nil, errf("config.maxBodyBytes 必须是整数（字节数）")
+			}
+			if limit < MinWebhookMaxBodyBytes || limit > DefaultWebhookMaxBodyBytes {
+				return nil, errf("config.maxBodyBytes 必须在 %d..%d 之间（缺省 %d）",
+					MinWebhookMaxBodyBytes, DefaultWebhookMaxBodyBytes, DefaultWebhookMaxBodyBytes)
+			}
+			out.MaxBodyBytes = limit
 		}
 		return marshal(out)
 

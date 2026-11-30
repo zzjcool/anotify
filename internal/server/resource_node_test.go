@@ -181,8 +181,6 @@ func (e *nodeTestEnv) configRV(name string) string {
 	return rv
 }
 
-// ---------- 小工具（断言用） ----------
-
 func decodeNodeDoc(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
 	var out map[string]any

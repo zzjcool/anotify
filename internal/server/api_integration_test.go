@@ -101,7 +101,7 @@ func newITEnv(t *testing.T) *itEnv {
 	return &itEnv{
 		db:     db,
 		mux:    mux,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID},
+		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
 		nsA:    defaultNS.ID,
 		nsB:    second.ID,
 		slugA:  defaultNS.Slug,
@@ -124,6 +124,10 @@ func (e *itEnv) do(t *testing.T, method, path string, body any) *httptest.Respon
 		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	// #615：readJSON 现在按 Content-Type 判 415，JSON body 必须声明类型。
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.AddCookie(e.cookie)
 	rec := httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, req)

@@ -696,6 +696,56 @@ func TestLeaseAckExtendsDeadline(t *testing.T) {
 	rework2AssertExpiredArchive(t, h, att)
 }
 
+// TestRejectedLeaseAckStopsAttempt 钉住 #791 的节点侧收敛：中枢显式否定续租（accepted=false）
+// 时就地 TERM/KILL，不等 TTL 到点、不再续租、不伪造 result；错绑定的否定帧不动任何东西。
+func TestRejectedLeaseAckStopsAttempt(t *testing.T) {
+	h := newHarness(t)
+	a, digest := h.artifact(func(a *artifact.Artifact) {
+		a.Spec.Run.Files["run.sh"] = "#!/bin/sh\nsleep 30\n"
+	})
+	h.dispatch("t1", 1, a, digest)
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+	h.grant("t1", 1, "lease-1", "token-1")
+	h.r.mu.Lock()
+	att := h.r.running["t1"]
+	h.r.mu.Unlock()
+
+	rejected := false
+	assertStillRunning := func(why string) {
+		t.Helper()
+		att.mu.Lock()
+		terminating := att.terminating
+		att.mu.Unlock()
+		if terminating || !att.authorized() || findResult(h.sender.snapshot(), "t1", 1) != nil {
+			t.Fatal(why)
+		}
+	}
+	h.r.HandleLeaseAck(&protocol.LeaseAckFrame{
+		Type: protocol.FrameLeaseAck, TaskID: "t1", Attempt: 1, LeaseID: "lease-other",
+		Accepted: &rejected, Reason: protocol.LeaseRejectAuthorization,
+	})
+	assertStillRunning("错 lease 的否定回执不得停任何执行（fail closed）")
+	h.r.HandleLeaseAck(&protocol.LeaseAckFrame{
+		Type: protocol.FrameLeaseAck, TaskID: "t1", Attempt: 2, LeaseID: "lease-1",
+		Accepted: &rejected, Reason: protocol.LeaseRejectAuthorization,
+	})
+	assertStillRunning("错 attempt 的否定回执不得停任何执行（fail closed）")
+
+	h.r.HandleLeaseAck(&protocol.LeaseAckFrame{
+		Type: protocol.FrameLeaseAck, TaskID: "t1", Attempt: 1, LeaseID: "lease-1",
+		Accepted: &rejected, Reason: protocol.LeaseRejectAuthorization,
+	})
+	h.waitFrameAdvancing(t, func(f any) bool {
+		ack, ok := f.(*protocol.CancelAckFrame)
+		return ok && ack.TaskID == "t1" && ack.Attempt == 1 && ack.LeaseID == "lease-1" &&
+			ack.Slot != nil && *ack.Slot == att.slot && ack.ProcessGroupReaped
+	}, 2*protocol.LeaseTermGrace, 10*time.Second)
+	if got := h.r.pendingResultCount(); got != 0 {
+		t.Fatalf("被否定的执行不得残留待发 result: %d", got)
+	}
+	rework2AssertExpiredArchive(t, h, att)
+}
+
 func TestTimeoutKillsGroupAndIsFailedTimeout(t *testing.T) {
 	h := newHarness(t)
 	a, digest := h.artifact(func(a *artifact.Artifact) {

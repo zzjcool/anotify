@@ -47,6 +47,8 @@ var baselineTables = []string{
 	"task_artifact_manifests",
 	"task_artifact_objects",
 	"task_artifact_uploads",
+	"task_join_members",
+	"task_joins",
 	"task_attempts",
 	"tasks",
 	"users",
@@ -154,6 +156,10 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 			"id", "namespace_id", "name", "display_name", "version", "spec", "digest",
 			"fold_key", "installed_from", "resource_version", "created_at", "deleted_at",
 		},
+		// 会话：#589 起 id 是**可公开**标识，凭据派生值只有 token_hash（列表/管理接口都不读它）。
+		"sessions": {
+			"id", "user_id", "token_hash", "device_name", "created_at", "expires_at", "last_seen",
+		},
 		"edges": {"namespace_id", "from_is_source", "from_ref", "to_ref", "created_at"},
 		"node_configs": {
 			"node_id", "namespaces", "vars", "limits", "local_vars", "local_limits",
@@ -222,6 +228,7 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 			"id", "namespace_id", "name", "display_name", "kind", "config", "targets", "enabled",
 			"last_fired_at", "next_fire_at", "installed_from", "resource_version", "created_at",
 			"poll_cursor", "last_poll_at", "consecutive_failures", "skipped_overlaps", "last_error",
+			"poll_lease_until",
 		},
 	}
 	for table, want := range wantCols {
@@ -245,6 +252,7 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 		"outcomes", "decision", "decision_at", "decision_token_hash", "decision_expires_at",
 		"dispatch_stale_rejects",
 		"rerun_of",
+		"outcome_dispatched_at",
 	} {
 		if !tasks[col] {
 			t.Errorf("tasks 缺列 %q", col)
@@ -266,11 +274,13 @@ func TestSchemaBaselineIndexes(t *testing.T) {
 	indexes := []struct {
 		name, table string
 		cols        []string
+		expr        string
 		unique      bool
 		predicate   string
 	}{
 		{name: "idx_users_role", table: "users", cols: []string{"role"}},
 		{name: "idx_sessions_user", table: "sessions", cols: []string{"user_id"}},
+		{name: "idx_sessions_token_hash", table: "sessions", cols: []string{"token_hash"}},
 		{name: "idx_apikeys_user", table: "api_keys", cols: []string{"user_id"}},
 		{name: "idx_cli_auth_expires", table: "cli_auth_sessions", cols: []string{"expires_at"}},
 		{name: "idx_recovery_codes_user", table: "recovery_codes", cols: []string{"user_id"}},
@@ -316,6 +326,7 @@ func TestSchemaBaselineIndexes(t *testing.T) {
 		{name: "idx_task_artifact_objects_purged", table: "task_artifact_objects", cols: []string{"purged_at", "id"}, predicate: "purged_at is not null"},
 		{name: "idx_task_artifact_uploads_object", table: "task_artifact_uploads", cols: []string{"object_id"}},
 		{name: "idx_task_artifact_uploads_task", table: "task_artifact_uploads", cols: []string{"task_id"}},
+		{name: "idx_tasks_outcome_pending", table: "tasks", expr: "coalesce(result_accepted_at, finished_at)", predicate: "coalesce(result_accepted_at, finished_at) is not null and outcome_dispatched_at is null"}, // 迁移块 20：#802 补偿扫描锚服务端终态时刻
 	}
 	for _, want := range indexes {
 		t.Run(want.name, func(t *testing.T) {
@@ -328,18 +339,20 @@ func TestSchemaBaselineIndexes(t *testing.T) {
 			if unique != want.unique || partial != (want.predicate != "") {
 				t.Fatalf("%s unique/partial = %v/%v, want %v/%v", want.name, unique, partial, want.unique, want.predicate != "")
 			}
-			if got := indexColumnsOn(t, db, want.table, want.name); strings.Join(got, "\x00") != strings.Join(want.cols, "\x00") {
+			var ddl string
+			if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='index' AND name=?`, want.name).Scan(&ddl); err != nil {
+				t.Fatal(err)
+			}
+			compact := strings.ToLower(strings.Join(strings.Fields(ddl), " "))
+			if want.expr != "" {
+				if !strings.Contains(compact, "("+want.expr+")") {
+					t.Fatalf("%s 索引表达式: %s, want (%s)", want.name, ddl, want.expr)
+				}
+			} else if got := indexColumnsOn(t, db, want.table, want.name); strings.Join(got, "\x00") != strings.Join(want.cols, "\x00") {
 				t.Fatalf("%s ordered columns = %v, want %v", want.name, got, want.cols)
 			}
-			if want.predicate != "" {
-				var ddl string
-				if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='index' AND name=?`, want.name).Scan(&ddl); err != nil {
-					t.Fatal(err)
-				}
-				compact := strings.ToLower(strings.Join(strings.Fields(ddl), " "))
-				if !strings.HasSuffix(compact, " where "+want.predicate) {
-					t.Fatalf("%s partial predicate: %s, want %s", want.name, ddl, want.predicate)
-				}
+			if want.predicate != "" && !strings.HasSuffix(compact, " where "+want.predicate) {
+				t.Fatalf("%s partial predicate: %s, want %s", want.name, ddl, want.predicate)
 			}
 		})
 	}
@@ -620,15 +633,15 @@ func TestSchemaBaselineLayoutMarkerIsSeparateFromLedger(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("新库 PRAGMA user_version = %d, want 4（v4 布局格式标记）", got)
 	}
-	if v, err := db.SchemaVersion(); err != nil || v != 18 {
-		t.Fatalf("SchemaVersion = %d, %v; want 18（记账 = 块数，不是布局标记）", v, err)
+	if v, err := db.SchemaVersion(); err != nil || v != 20 {
+		t.Fatalf("SchemaVersion = %d, %v; want 20（记账 = 块数，不是布局标记）", v, err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 18 {
-		t.Fatalf("schema_version 行数 = %d, want 18（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系）", n)
+	if n != 20 {
+		t.Fatalf("schema_version 行数 = %d, want 20（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点）", n)
 	}
 }
 

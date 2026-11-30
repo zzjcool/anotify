@@ -1,0 +1,161 @@
+{{define "title"}}{{t "orphans.title"}}{{end}}
+{{define "style"}}
+<style>
+  .orp-stack { display: grid; gap: 16px; min-width: 0; }
+  .orp-note { color: var(--muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+  .orp-list { display: grid; min-width: 0; }
+  .orp-row { display: grid; gap: 8px; padding: 14px 16px; border-top: 1px solid var(--line); min-width: 0; }
+  .orp-row:first-child { border-top: 0; }
+  .orp-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+  .orp-id { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+  .orp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .orp-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-1); font-size: 11px; color: var(--muted); }
+  .orp-chip b { color: var(--text); font-weight: 600; }
+  .orp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .orp-message { padding: 16px; }
+</style>
+{{end}}
+{{define "content"}}
+<div id="page-main"><div class="page orp-stack">
+  <div class="page-head">
+    <div class="min-w-0">
+      <h2 class="page-title">{{t "orphans.title"}}</h2>
+      <p class="page-sub">{{t "orphans.subtitle"}}</p>
+    </div>
+    <div class="page-actions">
+      <label class="field-label" for="orp-age">{{t "orphans.window"}}</label>
+      <select id="orp-age" class="input">
+        <option value="120" selected>{{t "orphans.win_2m"}}</option>
+        <option value="600">{{t "orphans.win_10m"}}</option>
+        <option value="3600">{{t "orphans.win_1h"}}</option>
+        <option value="86400">{{t "orphans.win_24h"}}</option>
+      </select>
+      <button id="orp-refresh" class="btn btn-ghost" type="button">{{t "orphans.refresh"}}</button>
+    </div>
+  </div>
+  <section class="card" aria-live="polite">
+    <div id="orp-summary" class="orp-note orp-message"></div>
+    <div id="orp-list" class="orp-list"><div class="orp-note orp-message">{{t "orphans.loading"}}</div></div>
+  </section>
+  <p class="orp-note">{{t "orphans.footnote"}}</p>
+</div></div>
+{{end}}
+{{define "script"}}
+<script>
+(() => {
+  const A = Anotify, $ = id => document.getElementById(id);
+  const t = (key, fallback) => A.t("orphans." + key, fallback);
+  A.mountLayout({ active: "orphans", title: t("title"), subtitle: t("subtitle") });
+  const make = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const list = $("orp-list"), summary = $("orp-summary");
+  let generation = 0;
+
+  const reasonLabel = code => (code ? t("reason." + code, code) : "—");
+  const nodeReasonLabel = code => (code ? t("node_reason." + code, code) : null);
+  const idleText = sec => {
+    const n = Number(sec);
+    if (!Number.isFinite(n) || n < 0) return "—";
+    if (n < 3600) return t("idle_min", "{n} 分钟前").replace("{n}", String(Math.max(1, Math.round(n / 60))));
+    return t("idle_hour", "{n} 小时前").replace("{n}", String(Math.round(n / 3600)));
+  };
+
+  function fix(row, scope) {
+    if (scope === "*") return null;
+    const cap = "capability.html?namespace=" + encodeURIComponent(scope) + "&name=" + encodeURIComponent(row.capability || "");
+    switch (row.nodeReason) {
+      case "NotDeployed":
+      case "CommandMissing":
+        return { href: cap, text: t("fix_deploy", "去部署这个版本") };
+      case "ValueMissing":
+        return { href: "namespace.html?name=" + encodeURIComponent(scope), text: t("fix_vars", "补变量值") };
+      case "NodeOffline":
+      case "NoMatchingNode":
+      case "NamespaceUnauthorized":
+        return { href: "nodes.html", text: t("fix_nodes", "查看在线节点") };
+    }
+    if (row.reason === "no_capability") return { href: "capabilities.html", text: t("fix_capability", "查看能力列表") };
+    return null;
+  }
+
+  function row(res, scope) {
+    const box = make("div", "orp-row");
+    box.dataset.task = res.id || "";
+    const head = make("div", "orp-head");
+    const id = make(scope === "*" ? "span" : "a", "orp-id mono", res.id || "—");
+    if (scope !== "*") id.href = "message.html?namespace=" + encodeURIComponent(scope) + "&id=" + encodeURIComponent(res.id || "");
+    head.append(id);
+    if (res.capability) head.append(make("span", "card-sub", res.capability + "@" + res.version));
+    box.append(head);
+    const chips = make("div", "orp-chips");
+    const chip = (label, value) => {
+      const c = make("span", "orp-chip", label + " ");
+      c.append(make("b", null, value));
+      return c;
+    };
+    chips.append(chip(t("idle_label", "已等待"), idleText(res.idleSec)));
+    chips.append(chip(t("reason_label", "不满足"), reasonLabel(res.reason)));
+    const nr = nodeReasonLabel(res.nodeReason);
+    if (nr) chips.append(chip(t("node_reason_label", "节点侧"), nr));
+    box.append(chips);
+    const actions = make("div", "orp-actions");
+    const target = fix(res, scope);
+    if (target) {
+      const link = make("a", "btn btn-ghost btn-sm", target.text);
+      link.href = target.href;
+      actions.append(link);
+    }
+    box.append(actions);
+    return box;
+  }
+
+  function emptyState(closed) {
+    const box = make("div", "orp-note orp-message");
+    box.append(make("p", null, closed ? t("empty", "窗口内没有卡住的任务。") : t("loading", "正在读取…")));
+    box.append(make("p", null, t("empty_hint", "任务卡在待执行时，这里会给出节点级的精确原因。")));
+    return box;
+  }
+
+  async function load() {
+    const current = ++generation;
+    try {
+      await A.ready();
+    } catch (error) {
+      if (current === generation) list.replaceChildren(A.loadErrorNode(error, load));
+      return;
+    }
+    const scope = A.readScope().namespace;
+    const age = $("orp-age").value;
+    $("orp-refresh").disabled = true;
+    summary.textContent = t("loading", "正在读取…");
+    try {
+      const params = new URLSearchParams({ namespace: scope, olderThan: age, limit: "100" });
+      const doc = await A.api("/v1/orphans?" + params);
+      if (current !== generation) return;
+      const rows = Array.isArray(doc.orphans) ? doc.orphans : [];
+      summary.textContent = t("count", "窗口内卡住 {n} 条").replace("{n}", String(rows.length));
+      list.replaceChildren();
+      if (!rows.length) {
+        list.append(emptyState(true));
+        return;
+      }
+      for (const res of rows) list.append(row(res, scope));
+    } catch (error) {
+      if (current !== generation) return;
+      summary.textContent = "";
+      list.replaceChildren(A.loadErrorNode(error, load));
+    } finally {
+      if (current === generation) $("orp-refresh").disabled = false;
+    }
+  }
+
+  $("orp-refresh").addEventListener("click", load);
+  $("orp-age").addEventListener("change", load);
+  load();
+})();
+</script>
+{{end}}

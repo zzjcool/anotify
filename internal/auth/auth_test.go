@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -137,8 +138,8 @@ func TestAPIKey_RevokedKeyRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create key: %v", err)
 	}
-	if err := svc.db.RevokeAPIKey(rec.ID); err != nil {
-		t.Fatalf("revoke key: %v", err)
+	if ok, err := svc.db.RevokeAPIKeyForUser(user.ID, rec.ID); err != nil || !ok {
+		t.Fatalf("revoke key: ok=%v err=%v", ok, err)
 	}
 	if _, _, err := svc.Keys().ValidateKey(plaintext); err == nil {
 		t.Errorf("已停用的 Key 应被拒绝")
@@ -257,7 +258,14 @@ func TestSession_CreateValidateRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	got, err := svc.Sessions().Validate(sess.ID)
+	if sess.Token == "" || sess.TokenHash != HashSessionToken(sess.Token) {
+		t.Fatalf("Create 必须同时给出明文令牌（只进 Cookie）与它的哈希（落库），got token=%q hash=%q", sess.Token, sess.TokenHash)
+	}
+	// #589：拿公开 id 当 Cookie 必须无效——它不是凭据。
+	if _, err := svc.Sessions().Validate(sess.ID); err == nil {
+		t.Errorf("公开 id 不能当会话令牌用")
+	}
+	got, err := svc.Sessions().Validate(sess.Token)
 	if err != nil {
 		t.Fatalf("validate session: %v", err)
 	}
@@ -266,10 +274,10 @@ func TestSession_CreateValidateRevoke(t *testing.T) {
 	}
 
 	// 吊销后失效。
-	if err := svc.Sessions().Revoke(sess.ID); err != nil {
+	if err := svc.Sessions().Revoke(sess.Token); err != nil {
 		t.Fatalf("revoke session: %v", err)
 	}
-	if _, err := svc.Sessions().Validate(sess.ID); err == nil {
+	if _, err := svc.Sessions().Validate(sess.Token); err == nil {
 		t.Errorf("已吊销会话应无效")
 	}
 }
@@ -289,8 +297,11 @@ func TestSession_Expiry(t *testing.T) {
 		t.Fatalf("create user: %v", err)
 	}
 	// 负 TTL 会被 NewSessionManager 归一化为默认，改为手动构造一个过期会话直接入库。
+	expiredTok := "tok_expired_" + store.NewUserID()
 	expired := &store.Session{
-		ID:        store.NewSessionID() + ".tok",
+		ID:        store.NewSessionID(),
+		Token:     expiredTok,
+		TokenHash: HashSessionToken(expiredTok),
 		UserID:    user.ID,
 		CreatedAt: store.Now() - 7200,
 		ExpiresAt: store.Now() - 3600, // 1 小时前过期
@@ -299,7 +310,7 @@ func TestSession_Expiry(t *testing.T) {
 	if err := db.CreateSession(expired); err != nil {
 		t.Fatalf("create expired session: %v", err)
 	}
-	if _, err := svc.Sessions().Validate(expired.ID); err == nil {
+	if _, err := svc.Sessions().Validate(expired.Token); err == nil {
 		t.Errorf("过期会话应无效")
 	}
 }
@@ -331,7 +342,7 @@ func TestSession_Middleware(t *testing.T) {
 
 	// 有效 Cookie → 200 且注入 userID。
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: sess.ID})
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: sess.Token})
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -372,10 +383,10 @@ func TestChallenge_Expiry(t *testing.T) {
 	svc := newTestService(t)
 	data := fakeSessionData("user2")
 	svc.storeChallenge(loginKey("user2"), data)
-	// 手动把 challenge 置为已过期。
-	svc.mu.Lock()
-	svc.challenges[loginKey("user2")].expiresAt = time.Now().Add(-time.Minute)
-	svc.mu.Unlock()
+	// 手动把「现在」往后拨出 TTL：过期判定由 challengeStore.now 决定。
+	svc.challenges.mu.Lock()
+	svc.challenges.now = func() time.Time { return time.Now().Add(challengeTTL + time.Minute) }
+	svc.challenges.mu.Unlock()
 	if _, err := svc.takeChallenge(loginKey("user2")); err == nil {
 		t.Errorf("过期 challenge 应失败")
 	}
@@ -424,8 +435,50 @@ func TestBeginLogin_UnknownUser(t *testing.T) {
 	if err == nil {
 		t.Fatalf("不存在的用户登录应失败")
 	}
-	if !strings.Contains(err.Error(), "用户不存在") {
-		t.Errorf("未注册用户应提示「用户不存在」, got %q", err.Error())
+	// #618：不能再回「用户不存在」——那是匿名可读的用户名枚举信号；库原始错误也不许透出。
+	if strings.Contains(err.Error(), "用户不存在") {
+		t.Errorf("不应回「用户不存在」（会枚举用户名）, got %q", err.Error())
+	}
+	if !errors.Is(err, ErrLoginUserUnavailable) {
+		t.Errorf("err = %v, 期望 ErrLoginUserUnavailable", err)
+	}
+}
+
+// TestBeginLogin_NoCredentialSameAsUnknown 「用户存在但没有凭证」与「查无用户」必须一模一样（#618）。
+func TestBeginLogin_NoCredentialSameAsUnknown(t *testing.T) {
+	svc := newTestService(t)
+	// 建一个只有密码、没有 Passkey 的用户。
+	u := &store.User{ID: store.NewUserID(), Username: "pwonly", CreatedAt: store.Now()}
+	if err := svc.db.CreateUser(u); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	_, unknownErr := svc.BeginLogin("ghost")
+	_, noCredErr := svc.BeginLogin("pwonly")
+	if unknownErr == nil || noCredErr == nil {
+		t.Fatalf("两条失败路径都应该报错, unknown=%v noCred=%v", unknownErr, noCredErr)
+	}
+	if unknownErr.Error() != noCredErr.Error() {
+		t.Errorf("文案不同会枚举用户名: unknown=%q noCred=%q", unknownErr, noCredErr)
+	}
+	// 也不能泄露库的原始错误（老实现回 "begin login: Found no credentials for user"）。
+	if strings.Contains(noCredErr.Error(), "Found no credentials") || strings.Contains(noCredErr.Error(), "begin login") {
+		t.Errorf("不应回库的原始错误: %q", noCredErr.Error())
+	}
+}
+
+func TestBeginLogin_NoPasskeyIsSentinel(t *testing.T) {
+	svc := newTestService(t)
+	user := &store.User{ID: store.NewUserID(), Username: "nopasskey", CreatedAt: store.Now()}
+	if err := svc.db.CreateUser(user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	opts, err := svc.BeginLogin("nopasskey")
+	if !errors.Is(err, ErrNoPasskey) {
+		t.Fatalf("没有 Passkey 的账号应回 ErrNoPasskey（handler 靠它回 400）, got %v（opts=%v）", err, opts)
+	}
+	if opts != nil {
+		t.Errorf("失败时不该返回 assertion options: %v", opts)
 	}
 }
 

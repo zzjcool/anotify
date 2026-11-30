@@ -7,7 +7,7 @@
   .c2-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
   .c2-json { min-height: 110px; font-family: var(--font-mono); }
   .c2-state { margin-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .vars-paused { color: var(--warn); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+  .vars-paused { color: var(--pill-warn-fg); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
   /* 错误态颜色在 ui.css 的「状态语义修饰 is-*」一节（#372）。 */
   .c2-row { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
   .c2-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
@@ -39,22 +39,7 @@
   .nd-v.is-unknown { color: var(--muted); }
   /* 安装命令：长 URL/令牌不撑破卡片（可换行，保留等宽） */
   .nd-code { white-space: pre-wrap; overflow-wrap: anywhere; }
-  /* 统一空态（无参 / 404）：图标 + 标题 + 说明 + 两个动作 */
-  .nd-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px 20px; text-align: center; }
-  .nd-empty-ico {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: var(--r-full);
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    color: var(--faint);
-  }
-  .nd-empty-title { font-size: 15px; font-weight: 600; color: var(--text); }
-  .nd-empty-desc { max-width: 46ch; font-size: 13px; line-height: 1.6; color: var(--muted); }
-  .nd-empty-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+  /* #576：无参 / 404 不再用本页私有空态，统一走共享的 .empty 组件（A.notFoundState）。 */
   /* 左栅比右栅矮时不要被拉高到等高 */
   .nd-grid-top { align-items: start; }
   /* ---------- #374：开发者信息折叠（内部协议字段不上首屏，一个都不删）---------- */
@@ -82,21 +67,21 @@
   .nd-dep { align-items: center; gap: 8px; }
   .nd-dep-name { font-family: var(--font-mono); font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
   /* 配置漂移：不是普通文本，是带周界的警示条 */
-  .nd-drift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent); border-radius: var(--r-sm); background: var(--warn-soft); font-size: 12px; line-height: 1.5; color: var(--warn); }
+  .nd-drift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent); border-radius: var(--r-sm); background: var(--warn-soft); font-size: 12px; line-height: 1.5; color: var(--pill-warn-fg); }
   .nd-drift-ico { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; border-radius: var(--r-full); background: var(--warn); color: var(--surface-1); font-size: 11px; font-weight: 700; line-height: 1; }
   @media (max-width: 760px) { .c2-grid { grid-template-columns: minmax(0,1fr); } }
   /* ---------- ② Node YAML：唯一的编辑面（读的是服务端原文，写的是同一份文本） ---------- */
   .yd-block { margin-top: 12px; }
   .yd-pre { max-height: 340px; overflow: auto; margin: 0; }
   .yd-errors { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-  .yd-error { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--error) 38%, transparent); border-radius: var(--r-sm); background: var(--error-soft); font-size: 12px; line-height: 1.5; color: var(--error); overflow-wrap: anywhere; }
+  .yd-error { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--error) 38%, transparent); border-radius: var(--r-sm); background: var(--error-soft); font-size: 12px; line-height: 1.5; color: var(--pill-error-fg); overflow-wrap: anywhere; }
   .yd-error-field { font-family: var(--font-mono); color: var(--text); }
 </style>
 {{end}}
 {{define "content"}}
 <div id="page-main"><div class="page c2-stack">
   <div class="page-head"><div class="min-w-0"><h2 class="page-title" id="head-name">{{t "nodes.v4.config"}}</h2><p id="head-sub" class="page-sub">{{t "nodes.v4.node_subtitle"}}</p></div>
-    <div class="page-actions"><a class="btn btn-ghost" href="nodes.html">{{t "nodes.v4.back"}}</a><button id="node-refresh" class="btn btn-ghost" type="button">{{t "nodes.v4.refresh"}}</button></div>
+    <div class="page-actions"><a id="node-back" class="btn btn-ghost" href="nodes.html">{{t "nodes.v4.back"}}</a><button id="node-refresh" class="btn btn-ghost" type="button">{{t "nodes.v4.refresh"}}</button></div>
   </div>
   <div id="node-load-state" role="status"></div>
   <div id="node-body" class="c2-stack" hidden>
@@ -163,7 +148,12 @@
     </section>
     <div class="c2-grid"><section class="card card-pad"><div class="card-title" id="node-deployments-title">{{t "nodes.v4.artifacts"}}</div><div id="node-deployments"></div></section><section class="card card-pad"><div class="card-title" id="node-tasks-title">{{t "nodes.v4.tasks"}}</div><div id="node-tasks"></div></section></div>
     <section class="card card-pad"><div class="card-title">{{t "nodes.v4.slots"}}</div><div id="node-slots"></div></section>
-    <section class="card card-pad"><div class="code-block"><div class="code-head">{{t "nodes.v4.bootstrap_title"}}</div><pre class="code-body nd-code">curl -fsSL https://&lt;your-hub&gt;/install-anode.sh | sh -s -- --name &lt;node&gt; --server https://&lt;your-hub&gt; --token &lt;node-token&gt;</pre></div></section>
+    <!-- 离线才给「重新安装」入口：占位命令没人填得出来，令牌也拿不回来。 -->
+    <section class="card card-pad" id="node-reinstall-card" hidden>
+      <div class="card-title">{{t "nodes.v4.wizard_reinstall_title"}}</div>
+      <p class="c2-note">{{t "nodes.v4.wizard_reinstall_hint"}}</p>
+      <div class="c2-actions"><button id="node-reinstall" class="btn" type="button">{{t "nodes.v4.wizard_reinstall"}}</button></div>
+    </section>
   </div>
 </div></div>
 {{end}}
@@ -179,6 +169,7 @@
   // 页面不再请求任何带 ns 上下文的读面。
   let n, nodeId = '', config;
   A.mountLayout({ active: 'nodes', title: t('config'), subtitle: t('node_subtitle') });
+  $('node-back').href = A.listBackHref('nodes.html', 'nodes.html');
   const make = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const msg = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
   const errorText = e => e.status === 409 && e.reason === 'resource_version_conflict' ? t('stale') : t('error') + ': ' + (e.reason || '') + ' ' + e.message;
@@ -551,6 +542,7 @@
   /* ---------- ND-5：顶部事实条 ---------- */
   function renderFacts() {
     $('head-name').textContent = n.name; document.title = n.name + ' · Anotify';
+    $('node-reinstall-card').hidden = n.status.online !== false;
     const facts = $('node-facts'); facts.replaceChildren();
     facts.append(statusBadge());
     facts.append(chip(x('hostname'), n.status.hostname, 'hostname'));
@@ -584,7 +576,9 @@
     for (const [i, inst] of (n.instances || []).entries()) {
       const row = make('div', 'c2-row nd-slot');
       const head = make('span', 'nd-slot-head', dev('instance').replace('{n}', String(i + 1)));
-      head.append(make('span', 'badge ' + (inst.occupancy === 'occupied' ? 'badge-accent' : 'badge-neutral'), t(inst.occupancy)));
+      const occ = make('span', 'badge ' + (inst.occupancy === 'occupied' ? 'badge-accent' : 'badge-neutral'), t(inst.occupancy));
+      occ.title = inst.occupancy || '';
+      head.append(occ);
       row.append(head);
       row.dataset.slot = String(i); row.dataset.occupancy = inst.occupancy; if (inst.id) row.dataset.instanceId = inst.id; if (inst.task) row.dataset.task = inst.task;
       $('node-slots').appendChild(row);
@@ -593,17 +587,25 @@
     devSlots = slotDev;
     renderDev();
   }
-  /* SRC-5 / CP-4：无参 / 404 都落到同一套空态（图标 + 标题 + 说明 + 返回列表/重试） */
-  const EMPTY_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/><path d="M9 10h6"/></svg>';
-  function emptyState(title, desc, onRetry) {
-    const box = make('div', 'nd-empty'), ico = make('div', 'nd-empty-ico');
-    ico.innerHTML = EMPTY_ICON;
-    const acts = make('div', 'nd-empty-acts'), back = make('a', 'btn', t('back'));
-    back.href = 'nodes.html';
-    acts.append(back);
-    if (onRetry) { const retry = make('button', 'btn btn-ghost', A.t('common.retry', '重试')); retry.type = 'button'; retry.onclick = () => onRetry(); acts.append(retry); }
-    box.append(ico, make('div', 'nd-empty-title', title), make('p', 'nd-empty-desc', desc), acts);
-    return box;
+  /* 节点不存在 / 链接不完整：走共享的「找不到」组件（#576）。
+     节点是 cluster 级资源，没有命名空间维度，所以传 namespace:'' 不显示 #ns 行。 */
+  function nodeNotFound() {
+    return A.notFoundState({
+      kind: A.t('common.notfound.kind.node', '节点'),
+      name,
+      namespace: '',
+      back: A.listHref(),
+      backLabel: t('back'),
+    });
+  }
+  function nodeIncomplete() {
+    return A.notFoundState({
+      incomplete: true,
+      kind: A.t('common.notfound.kind.node', '节点'),
+      namespace: '',
+      back: A.listHref(),
+      backLabel: t('back'),
+    });
   }
   async function loadFacts() {
     // 节点是 cluster 级资源：路径上没有 namespace，读的也不是「某 ns 的有效值」。
@@ -643,8 +645,9 @@
         /* #374：已部署能力首屏只给「能力名 + 状态 + 原因」，digest 指纹（sha256:<64>）进开发者信息 */
         const cap = x.spec?.capability?.name || x.capability || '—';
         row.classList.add('nd-dep');
-        row.append(make('span', 'nd-dep-name', cap),
-          make('span', 'badge badge-neutral', x.state || t('unknown')));
+        const depState = make('span', 'badge badge-neutral', A.codeLabel('deployState', x.state) || t('unknown'));
+        depState.title = A.codeTitle('deployState', x.state) || '';
+        row.append(make('span', 'nd-dep-name', cap), depState);
         if (x.reason) row.append(make('span', 'c2-note', x.reason));
         depDev.push([cap + ' · digest', x.digest || '']);
         $(id).appendChild(row);
@@ -663,7 +666,7 @@
     if (!TASKS.length) { host.appendChild(make('div', 'c2-note', t('none'))); return; }
     const shown = tasksAll ? TASKS : TASKS.slice(0, TASK_ROWS);
     for (const task of shown) {
-      const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + ' · ' + task.status.phase);
+      const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + ' · ' + (A.codeLabel('phase', task.status.phase) || '—'));
       link.href = 'message.html?namespace=' + encodeURIComponent(namespace) + '&id=' + encodeURIComponent(task.metadata.name);
       row.appendChild(link); host.appendChild(row);
     }
@@ -697,12 +700,13 @@
     catch (e) { msg('node-action-state', errorText(e), true); } finally { $('node-rotate').disabled = false; }
   };
   $('node-token-close').onclick = () => { $('node-token').textContent = ''; $('node-token-result').hidden = true; };
+  $('node-reinstall').onclick = () => { location.href = 'nodes.html?reinstall=' + encodeURIComponent(name); };
   /* #546：后台刷新（切回标签页）—— 非用户主动，所以走守卫；不脏时照旧按服务端事实重建。 */
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && n) refreshVars();
   });
   async function boot(force = false) {
-    if (!name) { $('node-load-state').replaceChildren(emptyState(x('no_param_title'), x('no_param'))); return; }
+    if (!name) { $('node-load-state').replaceChildren(nodeIncomplete()); return; }
     $('node-load-state').textContent = t('loading'); $('node-load-state').setAttribute('aria-busy', 'true');
     try {
       await A.ready();
@@ -712,14 +716,13 @@
       await loadConfig(); await loadYAML();
     } catch (e) {
       $('node-body').hidden = true;
-      /* 错误态只给中文标题 + 说明 + 「重试 / 返回列表」：原始 err.reason / err.message 是英文协议词，
-         拼在中文说明后面既读不懂，也解释不了下一步该做什么。 */
-      const notFound = e && e.status === 404;
-      $('node-load-state').replaceChildren(emptyState(
-        notFound ? A.t('common.err.title.not_found', '找不到这个内容') : A.t('common.request_failed'),
-        notFound ? t('not_found') : t('load_failed'),
-        () => boot(true),
-      ));
+      /* 404 就是「节点不在了」（#576）：统一「找不到」组件。其它错误仍是分级错误态 ——
+         原始 err.reason / err.message 是英文协议词，拼在中文说明后面既读不懂，也解释不了下一步。 */
+      $('node-load-state').replaceChildren(
+        e && e.status === 404
+          ? nodeNotFound()
+          : A.loadErrorNode(e, () => boot(true), { back: A.listHref(), backLabel: t('back') }),
+      );
     }
     finally { $('node-load-state').removeAttribute('aria-busy'); }
   }

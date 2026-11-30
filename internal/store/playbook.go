@@ -162,6 +162,10 @@ func (d *DB) CreatePlaybookAs(ctx context.Context, namespaceID, slug string, fil
 	if slug != pkg.Name {
 		return nil, fmt.Errorf("%w: 路径 slug %q ≠ 包内 metadata.name %q", ErrPlaybookSlugMismatch, slug, pkg.Name)
 	}
+	// #737：发布期拦「并发 >1 + 共享执行根」。安装期不重判——版本行不可变，升级后旧包得照旧装得上。
+	if err := playbook.CheckPublishConcurrencyIsolation(pkg); err != nil {
+		return nil, err
+	}
 	rawFiles, err := json.Marshal(pkg.Files)
 	if err != nil {
 		return nil, fmt.Errorf("create playbook: marshal files: %w", err)
@@ -299,6 +303,10 @@ func (d *DB) ReplacePlaybookAs(ctx context.Context, namespaceID, slug string, ex
 	}
 	if slug != pkg.Name {
 		return nil, fmt.Errorf("%w: 路径 slug %q ≠ 包内 metadata.name %q", ErrPlaybookSlugMismatch, slug, pkg.Name)
+	}
+	// #737：发布期拦「并发 >1 + 共享执行根」；已发布过的版本不受影响（只在换包体时判）。
+	if err := playbook.CheckPublishConcurrencyIsolation(pkg); err != nil {
+		return nil, err
 	}
 	rawFiles, err := json.Marshal(pkg.Files)
 	if err != nil {

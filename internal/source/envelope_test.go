@@ -118,3 +118,55 @@ func TestHookScheme(t *testing.T) {
 		t.Fatalf("github-sha256 与缺省口径共用验签实现: %v", err)
 	}
 }
+
+func TestHookInputGitHubSchemeDefaultsDeliveryID(t *testing.T) {
+	raw := json.RawMessage(`{"action":"opened"}`)
+	ghHeaders := githubHeaders(map[string]string{HookGitHubDeliveryHeader: "gh-delivery-1"})
+
+	src := hookSourceWithConfig(t, `{"token":"src_x","signature":{"scheme":"github-sha256"}}`)
+	in, err := hookInput(src, HookBody{Raw: raw, Header: ghHeaders})
+	if err != nil {
+		t.Fatalf("hookInput: %v", err)
+	}
+	if in.DeliveryID != "gh-delivery-1" {
+		t.Fatalf("github-sha256 缺省应取 X-GitHub-Delivery，得到 %q", in.DeliveryID)
+	}
+
+	in, err = hookInput(hookSourceWithConfig(t, `{"token":"src_x"}`), HookBody{Raw: raw, Header: ghHeaders})
+	if err != nil {
+		t.Fatalf("hookInput: %v", err)
+	}
+	if in.DeliveryID != "" {
+		t.Fatalf("缺省口径不该抢读 X-GitHub-Delivery，得到 %q", in.DeliveryID)
+	}
+
+	explicit := hookSourceWithConfig(t, `{"token":"src_x","signature":{"scheme":"github-sha256"},
+		"envelope":{"deliveryId":{"header":"x-gh-n"}}}`)
+	in, err = hookInput(explicit, HookBody{Raw: raw, Header: githubHeaders(map[string]string{
+		"x-gh-n": "n-1", HookGitHubDeliveryHeader: "gh-delivery-1",
+	})})
+	if err != nil {
+		t.Fatalf("hookInput: %v", err)
+	}
+	if in.DeliveryID != "n-1" {
+		t.Fatalf("显式 deliveryId 应优先，得到 %q", in.DeliveryID)
+	}
+
+	in, err = hookInput(src, HookBody{Raw: raw, ID: "body-id-1"})
+	if err != nil {
+		t.Fatalf("hookInput: %v", err)
+	}
+	if in.DeliveryID != "body-id-1" {
+		t.Fatalf("头缺失应回落 body.id，得到 %q", in.DeliveryID)
+	}
+
+	payloadOnly := hookSourceWithConfig(t, `{"token":"src_x","signature":{"scheme":"github-sha256"},
+		"envelope":{"payload":{"whole":true}}}`)
+	in, err = hookInput(payloadOnly, HookBody{Raw: raw, Header: ghHeaders})
+	if err != nil {
+		t.Fatalf("hookInput: %v", err)
+	}
+	if in.DeliveryID != "gh-delivery-1" {
+		t.Fatalf("只有 payload 维的 envelope 也应缺省读 X-GitHub-Delivery，得到 %q", in.DeliveryID)
+	}
+}

@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS passkeys (
     last_used_at    INTEGER
 );
 
--- 登录会话（id 就是下发给浏览器的 token）。
+-- 登录会话。id 是**可公开**的会话标识（列表/吊销路径/日志都允许出现）；
+-- 凭据角色由迁移块 18 加的 token_hash 承担 —— 令牌原文只在 Set-Cookie 里出现过一次。
 CREATE TABLE IF NOT EXISTS sessions (
     id          TEXT PRIMARY KEY,
     user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -373,14 +374,14 @@ CREATE INDEX IF NOT EXISTS idx_event_deliveries_expiry
 
 -- 任务：一个**逻辑 task 一行**。attempt 只是计数器（lease.grant 生效时 +1）。
 -- phase ∈ pending | running | succeeded | failed | cancelled | abandoned。
--- waiting_reason ∈ waiting_for_slot | retry_backoff | waiting_for_config（只有 pending 有意义）。
+-- waiting_reason ∈ waiting_for_slot | retry_backoff | waiting_for_config | not_deployed | no_eligible_node（只有 pending 有意义，#722）。
 -- lease_id / lease_until / attempt_token_hash 是执行授权事实（token 只存 sha256）。
 -- lease_instance_id 是**这一次 attempt 绑定的物理槽位**（node_instances.id）：换 attempt
 -- 重试时可能同时占着旧 attempt 的槽，释放只能按「node + 这个 attempt 绑的槽」精确释放，
 -- 不能按 task_id 一把清掉（否则旧进程还在跑，槽位就被新任务用了）。
 -- assignment_id / proposed_attempt 是「这次派给谁」的候选事实（assign 时不授执行权）；
 -- assignment_expires_at 是候选的**统一有界窗口**（30s，与节点 reservation 同一截止时刻）。
--- idempotent 在派发时从 spec.lifecycle 钉住（重试判定只看这一列，不回读能力）。
+-- max_attempts / idempotent 在建行时从 spec.lifecycle 钉住（此后只读，不回读能力）。
 -- namespace_vars / namespace_vars_revision 是**任务被接受时**钉住的命名空间默认输入快照与
 -- 它的 revision（D2）：排队期间的 ns 更新不影响已接受任务，换节点重试沿用同一份快照；
 -- 只在内部执行输入里用，不进公共 DTO（json:"-"）。
@@ -829,7 +830,6 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_manifests_capability
 -- 产物对象行两段扫描各配一个部分索引：到期扫描（purged_at IS NULL，按 created_at,id 取前 N）
 -- 与回收扫描（purged_at 非空）都以索引前缀为工作集；uploads 的 NOT EXISTS 复核靠 object_id 索引。
 -- +migration 14 artifact_object_reclaim
--- 对象行两段扫描（到期 / 回收）各配一个部分索引：代价跟工作集走，不跟历史上传总数走（到期扫描的过滤与排序都落在索引上）。
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_live
     ON task_artifact_objects(created_at, id) WHERE purged_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_purged
@@ -844,7 +844,7 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_uploads_task
     ON task_artifact_uploads(task_id);
 
 -- +migration 16 dispatch_stale_rejects
--- #739：连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable。
+-- #739 连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable
 ALTER TABLE tasks ADD COLUMN dispatch_stale_rejects INTEGER NOT NULL DEFAULT 0;
 
 -- +migration 17 node_auth_backfill
@@ -855,3 +855,20 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
+
+-- +migration 19 outcome_dispatched_at
+ALTER TABLE tasks ADD COLUMN outcome_dispatched_at INTEGER; -- #802：终态后置动作（结局派发 / 失败兜底事实 / 0 任务观察行）已落账的时刻；非空 = 补偿巡检不再重跑
+UPDATE tasks SET outcome_dispatched_at = finished_at -- 存量终态行视为已派过：历史库里它们都跑过当时的派发路径，不补会整库重放
+ WHERE finished_at IS NOT NULL AND phase IN ('succeeded', 'failed', 'abandoned', 'cancelled');
+CREATE INDEX IF NOT EXISTS idx_tasks_outcome_pending -- 补偿扫描（#802）只收「已终态、还没落后置动作」的少量行：代价跟漏账条数走
+    ON tasks(finished_at) WHERE finished_at IS NOT NULL AND outcome_dispatched_at IS NULL;
+
+-- +migration 20 outcome_dispatch_compensation
+ALTER TABLE tasks ADD COLUMN outcome_dispatch_attempts INTEGER NOT NULL DEFAULT 0; -- #802：补偿巡检已试过几次；到上限留 outcome_error 后置位（永久失败的行不许占住工作集）
+UPDATE tasks SET outcome_dispatched_at = COALESCE(result_accepted_at, finished_at) -- 块 19 只回填了有 finished_at 的行；节点时钟零值写成 NULL 的那批同样是历史，不补会整库重放
+ WHERE outcome_dispatched_at IS NULL AND COALESCE(result_accepted_at, finished_at) IS NOT NULL
+   AND phase IN ('succeeded', 'failed', 'abandoned', 'cancelled');
+DROP INDEX IF EXISTS idx_tasks_outcome_pending;
+CREATE INDEX IF NOT EXISTS idx_tasks_outcome_pending -- 锚服务端终态时刻（节点时钟不可信，finished_at 还可能被零值覆盖成 NULL）
+    ON tasks(COALESCE(result_accepted_at, finished_at))
+ WHERE COALESCE(result_accepted_at, finished_at) IS NOT NULL AND outcome_dispatched_at IS NULL;

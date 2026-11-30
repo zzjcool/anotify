@@ -16,12 +16,8 @@ import (
 )
 
 // 密码登录的 HTTP 面（契约 §2）：状态码、JSON 字段名、Cookie 落地、限速、Passkey 护栏。
-//
-// 装配方式对齐 recovery_test.go / passkeys_test.go：真 store（:memory:）+ 真 auth.Service，
-// 手搭一个与生产 mux.go 同形的路由表（含显式密码路由），不启动真服务。
-//
-// 每个 env 都重置密码登录的两个全局限速器：httptest 的 RemoteAddr 固定，
-// 所有用例共用一个 IP 桶——不重置的话，前一个用例的登录次数会把后一个顶成 429。
+// 装配对齐 recovery_test.go / passkeys_test.go（真 store(:memory:) + 真 auth.Service + 手搭路由表），
+// 每个 env 都重置两个全局限速器：httptest 的 RemoteAddr 固定，不重置会让前一个用例把后一个顶成 429。
 
 type passwordTestEnv struct {
 	mux    http.Handler
@@ -89,7 +85,7 @@ func newPasswordTestEnv(t *testing.T) *passwordTestEnv {
 
 	return &passwordTestEnv{
 		mux: mux, db: db, svc: svc, userID: uid,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID},
+		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
 	}
 }
 
@@ -100,6 +96,10 @@ func pwReq(t *testing.T, env *passwordTestEnv, method, path string, body any, wi
 		_ = json.NewEncoder(&buf).Encode(body)
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	// #615：readJSON 现在按 Content-Type 判 415，JSON body 必须声明类型。
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if withCookie {
 		req.AddCookie(env.cookie)
 	}
@@ -210,8 +210,11 @@ func TestPassword_LoginNoPasswordAccount(t *testing.T) {
 	if rr.Code != 401 {
 		t.Fatalf("无密码账号登录应 401, got %d", rr.Code)
 	}
-	if m := decodeBody(t, rr); !strings.Contains(m["error"].(string), "未设置密码") {
-		t.Errorf("文案 = %v, 期望提示未设置密码", m["error"])
+	// #618：文案不能再指向「未设置密码 / 用 Passkey 登录」——那句只有用户名正确才看得到，与
+	// 「用户不存在」并列就是一个用户名枚举器；现在与凭据错误同一句。
+	if m := decodeBody(t, rr); strings.Contains(m["error"].(string), "未设置密码") ||
+		strings.Contains(m["error"].(string), "Passkey") {
+		t.Errorf("文案 = %v，泄露了「账号存在但未设密码」", m["error"])
 	}
 }
 
@@ -575,8 +578,8 @@ func TestPasswordRegister_DuplicateUsername(t *testing.T) {
 		t.Fatalf("重复用户名应 400, got %d (body=%s)", rr.Code, rr.Body.String())
 	}
 	m := decodeBody(t, rr)
-	if s, _ := m["error"].(string); !strings.Contains(s, "用户名已存在") {
-		t.Errorf("文案 = %v, want 含「用户名已存在」", m["error"])
+	if s, _ := m["error"].(string); s != "这个用户名已被占用，换一个试试" {
+		t.Errorf("文案 = %v, want 「这个用户名已被占用，换一个试试」（不带 auth: 前缀）", m["error"])
 	}
 	// 不能把 sqlite 的约束名/列名漏给前端。
 	if s, _ := m["error"].(string); strings.Contains(s, "UNIQUE") || strings.Contains(s, "insert user") {
@@ -659,5 +662,80 @@ func TestPasswordRegister_RouteUseExplicitPath(t *testing.T) {
 	}
 	if strings.Contains(rr.Body.String(), "unknown auth endpoint") {
 		t.Errorf("注册端点掉进了兜底 handler: %s", rr.Body.String())
+	}
+}
+
+func TestPassword_LoginDisabledAccount(t *testing.T) {
+	env := newPasswordTestEnv(t)
+	if _, err := env.svc.SetPassword(env.userID, "", testPassword); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	if _, err := env.db.UpdateUserDisabled(context.Background(), env.userID, true); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+
+	rr := pwReq(t, env, "POST", passwordLoginPath, map[string]any{"username": "pwuser", "password": testPassword}, false)
+	if rr.Code != 401 {
+		t.Fatalf("禁用账号登录应 401, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	msg, _ := decodeBody(t, rr)["error"].(string)
+	if msg != "账户已被禁用，请联系管理员" {
+		t.Fatalf("禁用账号的文案 = %q，期望固定的「账户已被禁用，请联系管理员」（不能用「用户名或密码错误」抹掉）", msg)
+	}
+	if strings.Contains(msg, "auth:") {
+		t.Fatalf("响应体不得带内部错误前缀：%q", msg)
+	}
+
+	rr = pwReq(t, env, "POST", "/v1/auth/login/options", map[string]any{"username": "pwuser"}, false)
+	if rr.Code != 400 {
+		t.Fatalf("Passkey login/options 对禁用账号应 400（契约）, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	msg, _ = decodeBody(t, rr)["error"].(string)
+	if msg != "账户已被禁用，请联系管理员" {
+		t.Fatalf("Passkey login/options 的文案 = %q，期望与密码登录同一句", msg)
+	}
+}
+
+func TestPasskeyLoginOptions_NoPasskeyIsUserFacing400(t *testing.T) {
+	env := newPasswordTestEnv(t) // 这个账号只有密码，一个 Passkey 都没绑
+
+	rr := pwReq(t, env, "POST", "/v1/auth/login/options", map[string]any{"username": "pwuser"}, false)
+	if rr.Code != 400 {
+		t.Fatalf("没有 Passkey 的账号 login/options 应 400（用户面错误），不得被内部错误脱敏升级成 500，got %d body=%s", rr.Code, rr.Body.String())
+	}
+	msg, _ := decodeBody(t, rr)["error"].(string)
+	if msg != "该账户还没有 Passkey，请使用密码登录" {
+		t.Fatalf("文案 = %q，期望固定文案（指向密码登录）", msg)
+	}
+	for _, leak := range []string{"credentials", "webauthn", "begin login", "auth:"} {
+		if strings.Contains(rr.Body.String(), leak) {
+			t.Errorf("响应体泄露内部串 %q：%s", leak, rr.Body.String())
+		}
+	}
+
+	rr = pwReq(t, env, "POST", "/v1/auth/login/options", map[string]any{"username": "ghost"}, false)
+	if rr.Code != 400 {
+		t.Fatalf("不存在的账号 login/options 应 400, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	if msg, _ := decodeBody(t, rr)["error"].(string); msg != "用户不存在" {
+		t.Errorf("不存在的账号文案 = %q，期望「用户不存在」", msg)
+	}
+}
+
+func TestPasskeyLoginOptions_InternalErrorStays500(t *testing.T) {
+	logs := captureInternalErrorLogs(t) // 这条 database is closed 是故意打的：#259 的竞态检查按日志文本判，先收进缓冲区隔开
+	env := newPasswordTestEnv(t)
+	if err := env.db.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+	rr := pwReq(t, env, "POST", "/v1/auth/login/options", map[string]any{"username": "pwuser"}, false)
+	if rr.Code != 500 {
+		t.Fatalf("库层故障必须仍是 500（未预料的错误不得降级成 4xx，否则产品 bug 被藏起来）, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), "database is closed") {
+		t.Errorf("500 响应体不得带库层原文：%s", rr.Body.String())
+	}
+	if !strings.Contains(logs.String(), "database is closed") {
+		t.Errorf("原文必须进日志（否则系统 500 无法排障）：%s", logs.String())
 	}
 }

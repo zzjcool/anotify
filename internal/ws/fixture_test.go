@@ -28,6 +28,7 @@ func boolPtr(v bool) *bool { return &v }
 type env struct {
 	logs      bytes.Buffer
 	db        *store.DB
+	dbPath    string
 	ns        *store.Namespace
 	node      *store.Node
 	token     string
@@ -53,14 +54,16 @@ func (e *env) sessionCount() int {
 	return len(e.hub.sessions)
 }
 
-func testDB(t *testing.T) *store.DB {
+// testDB 连库路径一起给：用例需要另开句柄模拟「另一个连接持写锁」（#590）。
+func testDB(t *testing.T) (*store.DB, string) {
 	t.Helper()
-	db, err := store.Open(t.TempDir() + "/ws.db")
+	path := t.TempDir() + "/ws.db"
+	db, err := store.Open(path)
 	if err != nil {
 		t.Fatalf("打开测试库: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	return db
+	return db, path
 }
 
 func authorizeTestNode(t *testing.T, db *store.DB, nodeID string, namespaces ...string) {
@@ -79,7 +82,7 @@ func authorizeTestNode(t *testing.T, db *store.DB, nodeID string, namespaces ...
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	db := testDB(t)
+	db, dbPath := testDB(t)
 	ns, err := db.CreateNamespace(ctx, "default", "Default")
 	if err != nil {
 		t.Fatalf("建命名空间: %v", err)
@@ -95,7 +98,7 @@ func newEnv(t *testing.T) *env {
 	}
 	authorizeTestNode(t, db, stored.ID, "default")
 	e := &env{
-		db: db, ns: ns, node: stored, token: token,
+		db: db, dbPath: dbPath, ns: ns, node: stored, token: token,
 		tokenHash: store.HashNodeToken(token),
 		now:       time.Now().Unix(),
 	}
@@ -212,6 +215,11 @@ func (e *env) dial(t *testing.T) *websocket.Conn {
 
 func (e *env) dialNode(t *testing.T, name, token string) *websocket.Conn {
 	t.Helper()
+	return e.dialNodeWithFeatures(t, name, token, []string{protocol.FeatureLeaseReject})
+}
+
+func (e *env) dialNodeWithFeatures(t *testing.T, name, token string, features []string) *websocket.Conn {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(e.server.URL, "http") + "/v1/node/stream"
@@ -222,8 +230,9 @@ func (e *env) dialNode(t *testing.T, name, token string) *websocket.Conn {
 	t.Cleanup(func() { _ = conn.Close(websocket.StatusNormalClosure, "") })
 	e.send(t, conn, &protocol.HelloFrame{
 		Type: protocol.FrameHello, Name: name, Token: token,
-		Namespaces: []string{"default"},
-		Instances:  []protocol.HelloInstance{{Slot: intPtr(0)}},
+		Namespaces:       []string{"default"},
+		Instances:        []protocol.HelloInstance{{Slot: intPtr(0)}},
+		ProtocolFeatures: features,
 	})
 	frame := e.read(t, conn)
 	if _, ok := frame.(*protocol.WelcomeFrame); !ok {

@@ -57,7 +57,7 @@ func newNamespaceTestEnv(t *testing.T) *nsTestEnv {
 
 	return &nsTestEnv{
 		t: t, db: db, mux: mux, sm: sm, userID: user.ID, nsID: ns.ID,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID},
+		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
 	}
 }
 
@@ -567,13 +567,14 @@ func TestNamespaceResourceStats(t *testing.T) {
 	env := newNamespaceTestEnv(t)
 	ctx := context.Background()
 
-	// default 里建一个真实能力；另一个 ns 什么都不建
+	// default 里建一个真实能力（带一条下游引用，让 edges 也有非零真值）；另一个 ns 什么都不建
 	cap := &store.CapabilityVersion{
 		NamespaceID: env.nsID,
 		Name:        "fixer",
 		Version:     1,
 		Spec: artifact.Spec{
 			Params: json.RawMessage(`{"type":"object"}`),
+			Next:   []string{"downstream"},
 			Run: artifact.Run{
 				Entrypoint: "run.sh",
 				Files:      map[string]string{"run.sh": "#!/bin/sh\nexit 0\n"},
@@ -614,11 +615,18 @@ func TestNamespaceResourceStats(t *testing.T) {
 		}
 	}
 
-	// 对象信封里的 status 与 /stats 必须同源（同一份计数口径）
+	// 对象信封里的 status 与 /stats 必须同源；#806 的单行 slug 读靠 resolve 里的 counted() 补回三项计数。
 	obj := nsrJSON(t, env.authed(http.MethodGet, "/v1/namespaces/default", nil), http.StatusOK)
 	objCounts := nsrObj(t, nsrObj(t, obj, "status"), "counts")
 	if got := nsrNum(t, objCounts, "capabilities"); got != 1 {
 		t.Fatalf("GET /v1/namespaces/default status.counts.capabilities = %v, want 1", got)
+	}
+	if got := nsrNum(t, objCounts, "sources"); got != 1 {
+		t.Fatalf("GET /v1/namespaces/default status.counts.sources = %v, want 1", got)
+	}
+	objStats := nsrObj(t, nsrObj(t, obj, "status"), "stats")
+	if got := nsrNum(t, objStats, "edges"); got != 1 {
+		t.Fatalf("GET /v1/namespaces/default status.stats.edges = %v, want 1（counted 漏调会让计数静默变 0）", got)
 	}
 }
 
@@ -662,7 +670,7 @@ func (e *nsTestEnv) memberCookie(t *testing.T) *http.Cookie {
 	if err != nil {
 		t.Fatalf("create member session: %v", err)
 	}
-	return &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID}
+	return &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 }
 
 // TestNamespaceResourceRequiresSession cluster 级资源也要登录（未登录 401，不是 404）。

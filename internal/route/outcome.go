@@ -91,6 +91,10 @@ func (r *Router) PlanFromOutcome(ctx context.Context, parent *store.Task, decisi
 }
 
 // DispatchOutcome 在终态之后执行结局（#522）：三种「没有下游」的情形都留观察行、0 任务。
+//
+// 幂等与补偿（#802）：后置动作落账成功才置 tasks.outcome_dispatched_at，重放撞上它按 no-op
+// 处理；中途失败不置标记，交给租约巡检按窗口补跑。真正的业务失败（结局不在声明表里、
+// 下游解析不到）另留一条 outcome_error 观察行 —— 只写日志会让 UI 把断链读成「全部成功」。
 func (r *Router) DispatchOutcome(ctx context.Context, task *store.Task) error {
 	if task == nil || len(task.Outcomes) == 0 {
 		return nil // 不是 router 任务：没有结局表就没有后置动作
@@ -104,26 +108,25 @@ func (r *Router) DispatchOutcome(ctx context.Context, task *store.Task) error {
 	}
 	decision := store.ParseDecision(task.Decision)
 	if decision == nil {
-		return r.db.InsertRouteObservation(ctx, task.NamespaceID, task.TraceID, protocol.ReasonNoDecision,
+		return r.settleOutcome(ctx, task, protocol.ReasonNoDecision,
 			map[string]any{"taskId": task.ID, "capability": task.Capability})
 	}
 	outcomes := store.ParseOutcomes(task.Outcomes)
 	actions, declared := outcomes[decision.Outcome]
 	if !declared {
-		return fmt.Errorf("%w: %q（task %s）", ErrOutcomeNotDeclaredExec, decision.Outcome, task.ID)
+		return r.outcomeError(ctx, task, fmt.Errorf("%w: %q（task %s）", ErrOutcomeNotDeclaredExec, decision.Outcome, task.ID))
 	}
 	if len(actions) == 0 {
-		return r.db.InsertRouteObservation(ctx, task.NamespaceID, task.TraceID, protocol.ReasonOutcomeDropped,
-			map[string]any{
-				"taskId": task.ID, "capability": task.Capability,
-				"outcome": decision.Outcome, "params": decision.Params,
-			})
+		return r.settleOutcome(ctx, task, protocol.ReasonOutcomeDropped, map[string]any{
+			"taskId": task.ID, "capability": task.Capability,
+			"outcome": decision.Outcome, "params": decision.Params,
+		})
 	}
 	plan, err := r.PlanFromOutcome(ctx, task, decision)
 	if err != nil {
-		return err
+		return r.outcomeError(ctx, task, err)
 	}
-	return r.db.CreateOutcomeDispatch(ctx, store.OutcomeDispatchInputs{
+	err = r.db.CreateOutcomeDispatch(ctx, store.OutcomeDispatchInputs{
 		NamespaceID:  task.NamespaceID,
 		TraceID:      task.TraceID,
 		ParentTaskID: task.ID,
@@ -132,6 +135,54 @@ func (r *Router) DispatchOutcome(ctx context.Context, task *store.Task) error {
 		Failures:     plan.FailureInputs(),
 		Prunes:       plan.PruneInputs(),
 	})
+	if errors.Is(err, store.ErrOutcomeAlreadyDispatched) {
+		return nil
+	}
+	if err != nil {
+		return r.outcomeError(ctx, task, err)
+	}
+	return nil
+}
+
+// DispatchTerminal 是终态后置动作的唯一入口：成功走结局表（#522），失败/放弃走兜底事实（#700）。
+//
+// 结果回报、停止任务、租约巡检的补偿都走这里，所以「哪条链断了」只有一个判据。
+func (r *Router) DispatchTerminal(ctx context.Context, task *store.Task) error {
+	if task == nil {
+		return nil
+	}
+	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned {
+		return r.DispatchFailure(ctx, task)
+	}
+	if len(task.Outcomes) == 0 {
+		return nil
+	}
+	return r.DispatchOutcome(ctx, task)
+}
+
+func (r *Router) settleOutcome(ctx context.Context, task *store.Task, reason string, payload map[string]any) error {
+	if err := r.db.InsertRouteObservation(ctx, task.NamespaceID, task.TraceID, reason, payload); err != nil {
+		return err
+	}
+	return r.db.MarkOutcomeDispatched(ctx, task.ID, r.Now())
+}
+
+func (r *Router) outcomeError(ctx context.Context, task *store.Task, cause error) error {
+	payload := map[string]any{
+		"taskId": task.ID, "capability": task.Capability, "error": cause.Error(),
+	}
+	if decision := store.ParseDecision(task.Decision); decision != nil {
+		payload["outcome"] = decision.Outcome
+	}
+	if oerr := r.db.InsertRouteObservation(ctx, task.NamespaceID, task.TraceID, protocol.ReasonOutcomeError, payload); oerr != nil {
+		return errors.Join(cause, oerr)
+	}
+	if errors.Is(cause, ErrOutcomeNotDeclaredExec) {
+		if merr := r.db.MarkOutcomeDispatched(ctx, task.ID, r.Now()); merr != nil {
+			return errors.Join(cause, merr)
+		}
+	}
+	return cause
 }
 
 func sortedNames(outcomes map[string][]sourcespec.OutcomeAction) []string {

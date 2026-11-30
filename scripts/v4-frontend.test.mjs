@@ -1615,6 +1615,11 @@ test("保留的 UI helper 仍在（el/t/toast/mountLayout/openModal/theme…）"
 		"ready",
 		"nsApi",
 		"nsList",
+		"listHref",
+		"listState",
+		"listBackHref",
+		"noMatchNode",
+		"replayPages",
 	]) {
 		assert.equal(typeof A[name], "function", `${name} 必须仍是函数`);
 	}
@@ -1622,6 +1627,116 @@ test("保留的 UI helper 仍在（el/t/toast/mountLayout/openModal/theme…）"
 	assert.equal(typeof A.theme.cycle, "function");
 	assert.equal(typeof A.api, "function");
 	assert.equal(A.t("nope.key", "fallback"), "fallback");
+});
+
+test("#585 listState：按 URL 填控件，默认值与畸形值不留在 URL", () => {
+	const { A, sandbox, location } = loadAnotify({
+		pathname: "/sources.html",
+		search: "?namespace=default&q=nightly&pages=3&limit=999&restore=1",
+	});
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const writes = [];
+	sandbox.history = {
+		replaceState: (_state, _title, url) => {
+			writes.push(String(url));
+			const next = new URL(String(url), "https://app.example");
+			location.pathname = next.pathname;
+			location.search = next.search;
+		},
+	};
+	const controls = {
+		q: { tagName: "INPUT", value: "" },
+		limit: { tagName: "SELECT", value: "20", options: [{ value: "20" }, { value: "50" }] },
+	};
+	sandbox.document.getElementById = (id) => controls[id] || null;
+	const state = A.listState({
+		page: "sources.html",
+		keys: ["q", "pages", "limit"],
+		defaults: { pages: "1", limit: "20" },
+		bind: { q: "q", limit: "limit" },
+		drop: ["restore"],
+	});
+	assert.equal(state.get("q"), "nightly", "URL 里的筛选必须读出来");
+	assert.equal(controls.q.value, "nightly", "控件按 URL 填好");
+	assert.equal(state.get("limit"), "20", "控件表达不出来的取值回落默认");
+	assert.equal(
+		writes.at(-1),
+		"/sources.html?namespace=default&q=nightly&pages=3",
+		"畸形值与 drop 的旧参数在进页时就被清掉",
+	);
+	state.set("pages", "1");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default&q=nightly", "等于默认值的参数不写进 URL");
+	assert.equal(state.activeCount(), 1, "默认值不算生效中的筛选");
+	state.set("limit", "50");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default&q=nightly&limit=50", "选中合法值才写回");
+	assert.equal(controls.limit.value, "50");
+	state.set("limit", "999");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default&q=nightly", "越界值回落默认并退出 URL");
+	state.set("q", "");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default");
+	state.clear();
+	assert.equal(state.activeCount(), 0);
+	assert.equal(controls.q.value, "", "清除筛选同时清控件");
+});
+
+test("#585 listBackHref：只采纳同源 + 同名页 + 真带筛选的候选，缺的 namespace 补回来", () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: "/source-detail.html", search: "?name=gh" });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const memory = {};
+	sandbox.sessionStorage = {
+		getItem: (k) => (k === "anotify.list.from" ? JSON.stringify(memory) : null),
+		setItem() {},
+		removeItem() {},
+	};
+	location.origin = "https://app.example";
+	location.href = "https://app.example/source-detail.html?name=gh";
+	const back = (fallback = "sources.html") => A.listBackHref("sources.html", { fallback, namespace: "prod" });
+	assert.equal(back(), "sources.html", "没有记忆就回调用方给的干净链接（不补没来由的 namespace）");
+	memory["sources.html"] = "/sources.html?q=nightly";
+	assert.equal(back(), "/sources.html?q=nightly&namespace=prod", "候选缺 namespace 时补回当前范围");
+	memory["sources.html"] = "https://evil.example/sources.html?q=nightly";
+	assert.equal(back(), "sources.html", "跨源候选不采纳");
+	memory["sources.html"] = "nodes.html?q=nightly";
+	assert.equal(back(), "sources.html", "文件名不等的候选不采纳");
+	memory["sources.html"] = "/sources.html?namespace=default";
+	assert.equal(back(), "sources.html", "只有 namespace 没有筛选的候选不采纳");
+	memory["sources.html"] = "/sources.html?q=nightly&namespace=default";
+	assert.equal(back(), "/sources.html?q=nightly&namespace=default", "候选自带 namespace 就不重复追加");
+	memory["sources.html"] = "http://[::1?q=nightly";
+	assert.equal(back("https://app.example/sources.html"), "https://app.example/sources.html", "解析不了的候选继续用 fallback");
+});
+
+test("#585 noMatchNode：筛出 0 条说的是「没有符合筛选条件」，并给清除动作", () => {
+	const { A } = loadAnotify();
+	const node = A.noMatchNode(() => {});
+	assert.equal(node.className, "empty");
+	assert.match(b2Text(node), /没有符合筛选条件的条目/);
+	const button = b2Find(node, (n) => n.tagName === "BUTTON")[0];
+	assert.ok(button, "带清除动作的按钮必须渲染");
+	assert.match(b2Text(button), /清除筛选/);
+	assert.equal(A.noMatchNode().children.length, 1, "没有回调时不给一个点不动的按钮");
+});
+
+test("#585 replayPages：页深夹在 1..20，到底或某页失败即停", async () => {
+	const { A } = loadAnotify();
+	let calls = 0;
+	assert.equal(await A.replayPages(undefined, async () => !!(++calls)), 1);
+	assert.equal(calls, 0, "没有 pages 参数 = 只停在第 1 页");
+	calls = 0;
+	assert.equal(await A.replayPages("30", async () => !!(++calls)), 20, "页深上限 20（手改/陈旧链接不得变成无上限串行请求）");
+	assert.equal(calls, 19);
+	calls = 0;
+	assert.equal(await A.replayPages(5, async () => { calls++; return false; }), 1, "下一发失败/到底就停在当前页深");
+	assert.equal(calls, 1);
+	calls = 0;
+	assert.equal(await A.replayPages(5, async () => { calls++; if (calls > 1) throw new Error("boom"); return true; }), 2, "某页失败就停在那一页");
+	assert.equal(calls, 2);
+	calls = 0;
+	assert.equal(await A.replayPages(5, async () => { calls++; throw new Error("boom"); }), 1, "第一发就失败 = 仍是第 1 页");
+	assert.equal(calls, 1);
+	assert.equal(await A.replayPages("junk", async () => { throw new Error("must not run"); }), 1, "畸形页深当第 1 页");
 });
 
 /* ================================================================== *
@@ -3409,9 +3524,14 @@ function assertBaseGraph(spec, label) {
 }
 
 test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaque cursor and dedup UID", async () => {
-  const run = await b2Page('events', '?namespace=default');
+  const urls = [];
+  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+    sandbox.history = { replaceState: (_state, _title, url) => { urls.push(String(url)); } };
+    sandbox.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  });
   run.get('ev-limit').value = '2';
   await run.get('ev-filters').fire('submit'); await run.settle();
+  assert.match(urls.at(-1), /limit=2/, '#585：每页数量写进 URL');
   assert.equal(run.get('ev-list').children.length, 2);
   await run.get('ev-more').fire('click'); await run.settle();
   assert.equal(run.get('ev-list').children.length, 4);
@@ -3426,6 +3546,8 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   assert.match(filtered, /source=deploy-hook/);
   assert.match(filtered, /traceId=trace_mock_t1/);
   assert.equal(filtered.includes('continue='), false);
+  assert.match(urls.at(-1), /source=deploy-hook/, '#585：筛选写进 URL（不是只在闭包变量里）');
+  assert.match(urls.at(-1), /traceId=trace_mock_t1/);
   assert.equal(
     /id="ev-namespace"/.test(readFileSync(path.join(ROOT, 'web-src/pages/events.html'), 'utf8')),
     false,
@@ -3439,6 +3561,16 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   assert.equal(prodCall.url.includes('continue='), false);
   assert.ok(prodRun.get('ev-list').children.length > 0, '深链进场后列表按新范围渲染（不是旧范围的残留）');
   assert.match(b2Text(prodRun.get('ev-scope-line')), /prod/);
+
+  run.get('ev-source').value = 'no-such-source-zz';
+  run.get('ev-trace').value = '';
+  await run.get('ev-filters').fire('submit'); await run.settle();
+  const clear = b2Find(run.get('ev-list'), n => n.tagName === 'BUTTON' && /清除筛选|paging\.clear_filters/.test(n.textContent));
+  assert.equal(clear.length, 1, '筛出 0 条必须给「清除筛选」按钮（#585）');
+  await clear[0].fire('click'); await run.settle();
+  assert.equal(run.calls.at(-1).url.includes('source='), false, '清除筛选后请求不再带 source');
+  assert.equal(run.calls.at(-1).url.includes('traceId='), false, '清除筛选后请求不再带 traceId');
+  assert.equal(urls.at(-1).includes('source='), false, '清除筛选同时退出 URL');
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {
@@ -3881,7 +4013,10 @@ test("F2b2 controllers: offline/error/empty are distinct, never automatic mock f
   assert.equal(traceFailure.get('trace-content').children.length, 0);
   assert.ok(traceFailure.get('trace-error').children.length);
   const missing = await b2Page('message', '?namespace=prod&id=tsk_mock_2');
-  assert.match(b2Text(missing.get('msg-error')), /不属于此命名空间/);
+  // #576：任务 404 走统一的「找不到」组件 —— 任务说「已过保留期被清理」（推送通知里的旧链接
+  // 就是这条路径），不再是本页私有的一句「不属于此命名空间」。
+  assert.match(b2Text(missing.get('msg-error')), /找不到任务/);
+  assert.match(b2Text(missing.get('msg-error')), /保留期/);
 });
 
 test("F2b2 final index: event read failure is graph error, actual Source root, no invented execution trends", async () => {
@@ -4361,6 +4496,8 @@ test("F2c2: real Node controllers consume apiList.items, bootstrap config, prese
  assert.equal(list.calls.some(c => /\/namespaces\/[^/]+\/config$/.test(c.url)), false, '节点页不再读命名空间配置');
  list.get('reg-name').value = 'controller-new-node'; await list.get('reg-submit').onclick(); await list.settle();
  assert.ok(list.get('reg-token').textContent); assert.ok(list.get('reg-yaml').textContent.includes('wss://controller.example'));
+ assert.match(list.get('reg-bootstrap').textContent, /--token-file \.\/anode\.token/);
+ assert.equal(/--token(?![\w-])/.test(list.get('reg-bootstrap').textContent), false, '令牌不得作为 --token 参数出现');
  list.get('reg-close').onclick(); assert.equal(list.get('reg-token').textContent, '');
  const detail = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock }) => {
   Mock.state.nodes[0].facts.instances = [{ id: 'nins_mock_1', task: 'tsk_mock_4', busy: true }, { id: 'nins_mock_2', task: null, busy: false }];
@@ -4382,6 +4519,52 @@ test("F2c2: real Node controllers consume apiList.items, bootstrap config, prese
  assert.equal(JSON.parse(put.at(-1).opts.body).yaml, yamlDoc, '保存必须把整份 YAML 原样发出去');
  assert.ok(!writes.some(c => c.url === '/v1/nodes/anode-1/config'), '页面不得再写 /config');
  assert.equal(detail.Mock.state.nodes[0].facts.instances[0].busy, true, 'terminal Task does not clear occupied slot');
+});
+
+test("#607 wizard: one command per environment, live name feedback, namespaces to spec", async () => {
+ const page = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.location.origin = 'https://hub.example'; });
+ await page.get('node-register-btn').onclick(); await page.settle();
+ page.get('reg-name').value = 'My Node'; page.get('reg-name').oninput();
+ assert.equal(page.get('reg-submit').disabled, true, '非法名字不能提交');
+ assert.match(b2Text(page.get('reg-name-hint')), /nodes\.v4\.wizard_name_invalid/);
+ assert.equal(page.get('reg-name-ok').hidden, true);
+ page.get('reg-name').value = 'build-01'; page.get('reg-name').oninput();
+ assert.equal(page.get('reg-submit').disabled, false); assert.equal(page.get('reg-name-ok').hidden, false);
+ await page.get('reg-env-download').onclick(); await page.settle();
+ await page.get('reg-submit').onclick(); await page.settle();
+ const download = page.get('reg-bootstrap').textContent;
+ assert.match(download, /--prefix ~\/anode --no-systemd/, '只下载环境必须给对应命令');
+ assert.match(download, /--token-file \.\/anode\.token/);
+ assert.equal(/--token(?![\w-])/.test(download), false, '令牌只走 --token-file');
+ assert.ok(download.startsWith("umask 077; printf '%s' '"), '令牌先落 0600 文件再传路径');
+ await page.get('reg-env-root').onclick(); await page.settle();
+ assert.match(page.get('reg-bootstrap').textContent, /--no-systemd/);
+ assert.equal(page.get('reg-bootstrap').textContent.includes('--prefix'), false);
+ await page.get('reg-env-user').onclick(); await page.settle();
+ assert.equal(page.get('reg-bootstrap').textContent.includes('--no-systemd'), false);
+ assert.deepEqual(JSON.parse(page.calls.find(c => c.url === '/v1/nodes' && c.opts.method === 'POST').opts.body).spec.namespaces, ['*']);
+ page.get('reg-close').onclick();
+ const single = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.location.origin = 'https://hub.example'; });
+ await single.get('node-register-btn').onclick(); await single.settle();
+ await single.get('reg-ns-default').onclick(); await single.settle();
+ single.get('reg-name').value = 'build-02'; single.get('reg-name').oninput();
+ await single.get('reg-submit').onclick(); await single.settle();
+ assert.deepEqual(JSON.parse(single.calls.find(c => c.url === '/v1/nodes' && c.opts.method === 'POST').opts.body).spec.namespaces, ['default'], '选中的命名空间写进中枢授权');
+ single.get('reg-close').onclick();
+});
+
+test("#607 node detail: offline node offers reinstall, online node does not, no placeholder command", async () => {
+ const online = await b2Page('node', '?id=anode-1&namespace=default');
+ assert.equal(online.get('node-reinstall-card').hidden, true, '在线节点不显示重装入口');
+ assert.equal(b2Text(online.get('node-body')).includes('<your-hub>'), false, '不再给带占位符的命令');
+ const offlineName = online.Mock.state.nodes
+  .filter(row => !row.facts.lastSeenAt || Date.parse(row.facts.lastSeenAt) < Date.now() - 5 * 60 * 1000)
+  .map(row => row.name)[0];
+ assert.ok(offlineName, '夹具里要有一台离线节点');
+ const offline = await b2Page('node', '?id=' + encodeURIComponent(offlineName) + '&namespace=default');
+ assert.equal(offline.get('node-reinstall-card').hidden, false, '离线节点显示重装入口');
+ offline.get('node-reinstall').onclick();
+ assert.match(offline.sandbox.location.href, /^nodes\.html\?reinstall=/, '入口回到同一个向导（第 2 步）');
 });
 
 /* ================================================================== *
@@ -6048,7 +6231,7 @@ test('F3b2b aggregate rejects wrong authority/epoch/cwd/attempt, duplicate cells
 });
 
 const L1D_USER = { id: 'usr_mock_demo', username: 'demo', displayName: 'demo', role: 'admin', disabled: false, createdAt: 123 };
-test('L1D AUTH1 cookie-only exact canonical six-field me and anonymous text/plain error', async () => {
+test('L1D AUTH1 cookie-only exact canonical six-field me and anonymous JSON error', async () => {
   const { sandbox, req } = loadMock();
   const me = await req('/v1/auth/me');
   assert.equal(me.status, 200);
@@ -6056,8 +6239,8 @@ test('L1D AUTH1 cookie-only exact canonical six-field me and anonymous text/plai
   assert.equal(me.body.disabled, false); assert.equal(typeof me.body.createdAt, 'number');
   sandbox.document.cookie = 'session=alias; other=ignored';
   const anon = await sandbox.fetch('/v1/auth/me', { headers: { Authorization: 'Bearer mock-key' }, credentials: 'include' });
-  assert.equal(anon.status, 401); assert.match(anon.headers.get('Content-Type'), /^text\/plain/);
-  assert.equal(await anon.text(), '{"error":"未登录"}\n');
+  assert.equal(anon.status, 401); assert.equal(anon.headers.get('Content-Type'), 'application/json; charset=utf-8');
+  assert.equal(await anon.text(), '{"error":"未登录"}');
 });
 test('L1D AUTH1 password exact 400 401 429 error and RAW success cookie without aliases', async () => {
   const { sandbox, req } = loadMock(); const route='/v1/auth/password/login';
@@ -6163,13 +6346,64 @@ for (const lang of ['zh-CN', 'en', 'ja', 'es']) {
   });
 }
 
+test('E1a loadErrorNode 404 routes to the shared not-found component (#576)', () => {
+  const { A } = loadAnotify();
+
+  // ① 不传 kind/name（面板内调用）：仍然是「找不到」，不是「载入失败」，服务端原文不上屏。
+  const bare = A.loadErrorNode({ status: 404, message: 'source not found' }, () => {});
+  assert.equal(bare.getAttribute('data-not-found'), 'missing');
+  assert.doesNotMatch(textOf(bare), /载入失败|source not found/, 'no load-failed wording, no raw server text: ' + textOf(bare));
+  const bareBack = attrNode(bare, 'data-notfound-action', 'back');
+  assert.ok(bareBack, '404 always offers a way back to the list');
+  assert.equal(attrNode(bare, 'data-err-action', 'copy'), null, '404 has no machine facts worth copying');
+  assert.equal(attrNode(bare, 'data-err-action', 'retry'), null, '404 has nothing to retry');
+
+  // ② 带 kind/name：标题是「找不到X「名字」」，名字是用户数据（<code> + data-raw-content）。
+  const box = A.loadErrorNode(
+    { status: 404, message: 'capability not found', requestId: 'rid-404' },
+    () => {},
+    { kind: '能力', name: 'nope-cap', namespace: 'prod', back: 'capabilities.html?namespace=prod', backLabel: '返回能力列表' },
+  );
+  assert.equal(box.getAttribute('data-not-found'), 'missing');
+  const title = findNode(box, n => n.className === 'empty-title');
+  assert.ok(title, '标题是 .empty-title（统一组件，不是分级错误的 <p>）');
+  const titleParts = (title.children || []).map(n => n.textContent || '');
+  assert.equal(titleParts[0], '找不到能力「');
+  assert.equal(titleParts[titleParts.length - 1], '」');
+  const name = (title.children || []).find(n => n.tagName === 'CODE');
+  assert.ok(name, '名字用 <code> 单独成节点（可省略、是用户数据）');
+  assert.equal(name.textContent, 'nope-cap');
+  assert.ok(name.hasAttribute('data-raw-content'));
+  assert.equal(textOf(box).includes('capability not found'), false, '服务端英文原文不进页面');
+  assert.equal(textOf(box).includes('rid-404'), false, '404 不印 requestId（它不是故障）');
+  const back = attrNode(box, 'data-notfound-action', 'back');
+  assert.equal(back.getAttribute('href'), 'capabilities.html?namespace=prod');
+  assert.equal(back.textContent, '返回能力列表');
+  // 命名空间摆在正文里（跨 ns 打错 ns 是 404 最常见的原因）。
+  assert.match(textOf(box), /命名空间 #prod/);
+
+  // ③ 保留期语义（任务 / 事件 / 链路）：说「已过保留期被清理」，不是「系统故障」。
+  const retained = A.loadErrorNode({ status: 404 }, () => {}, { kind: '任务', name: 'tsk_x', retention: true });
+  assert.match(textOf(retained), /保留期/);
+
+  // ④ 缺参数与 404 是同一个组件、不同状态：标题说「链接不完整」，仍然给返回列表。
+  const incomplete = A.loadErrorNode({ status: 404 }, () => {}, { incomplete: true, kind: '预案' });
+  assert.equal(incomplete.getAttribute('data-not-found'), 'incomplete');
+  assert.match(textOf(incomplete), /链接不完整：缺少预案名/);
+
+  // ⑤ 面板内子资源要 opt-in 退回分级错误（{inline:true}）：大号空态塞进小卡片只会撑坏那一块。
+  const inline = A.loadErrorNode({ status: 404, message: 'version body' }, () => {}, { inline: true });
+  assert.equal(inline.getAttribute('data-not-found'), null);
+  assert.equal(inline.children[0].textContent, '载入失败：找不到这个内容');
+});
+
 test('E1a loadErrorNode classifies 401/403/404/409/410/5xx/offline and accepts only message strings', () => {
   const { A } = loadAnotify();
   const cases = [
     // [error, 标题, 下一步提示包含, 必须有, 必须没有]
     [{ status: 401, message: 'identity error' }, '登录已过期', null, 'login', 'retry'],
     [{ status: 403, message: 'forbidden: namespace mismatch' }, '你没有权限执行这个操作', '命名空间所有者', 'copy', 'retry'],
-    [{ status: 404, message: 'not found' }, '找不到这个内容', null, 'back', null],
+    // 404 不再走分级错误：它在下面那条 #576 用例里（notFoundState）。
     [{ status: 409, message: 'conflict' }, '内容已被别人改过', null, 'retry', null],
     [{ status: 410, message: 'task log archive is unavailable or expired' }, '内容已过期', null, 'back', 'retry'],
     [{ status: 503, message: 'upstream unavailable' }, '服务端出错', null, 'retry', null],
@@ -6301,6 +6535,79 @@ test('E4a confirmDanger non-danger flavour uses the primary button and no irreve
   assert.equal(ok.className, 'btn btn-primary');
   assert.equal(ok.textContent, '重载');
   assert.doesNotMatch(textOf(dlg), /不可撤销/);
+});
+
+const failInFlight = () => Object.assign(new Error('review@1（2 个在途任务）'), { status: 409, reason: 'in_flight_tasks' });
+const tick = async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); };
+const dialogOf = sandbox =>
+  (sandbox.document.body.children || []).find(n => n.getAttribute && n.getAttribute('id') === 'anotify-dialog') || null;
+const recordingDocument = sandbox => {
+  const make = tag => {
+    const node = fakeNode(tag);
+    const listeners = new Map();
+    node.addEventListener = (type, callback) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(callback);
+    };
+    node.fire = async type => {
+      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {} });
+    };
+    return node;
+  };
+  sandbox.document.createElement = make;
+  sandbox.document.createElementNS = (_ns, tag) => make(tag);
+};
+
+test('#803 in_flight_tasks gets its own error surface, not the generic 409 conflict', () => {
+  const { A } = loadAnotify();
+  const facts = A.errorFacts({ status: 409, reason: 'in_flight_tasks' });
+  assert.equal(facts.kind, 'in_flight_tasks');
+  assert.equal(facts.retry, false, '重新加载永远不会成功，不能给 retry');
+  assert.match(facts.hint, /强制卸载/, 'hint 要给出真正的出路');
+  assert.equal(A.errorFacts({ status: 409 }).kind, 'conflict');
+  assert.equal(A.errorFacts({ status: 409, reason: 'resource_version_conflict' }).kind, 'conflict');
+});
+
+test('#803 requestUninstall only sends force after the operator confirms', async () => {
+  const { A, sandbox } = loadAnotify();
+  recordingDocument(sandbox);
+  const sends = [];
+  const pending = A.requestUninstall(async force => {
+    sends.push(force);
+    if (!force) throw failInFlight();
+  });
+  await tick();
+  assert.deepEqual(sends, [false], '普通卸载先发一次，不带 force');
+  const dlg = dialogOf(sandbox);
+  assert.ok(dlg, '409 in_flight_tasks 要问一次，而不是把用户丢回列表');
+  assert.equal(attrNode(dlg, 'id', 'anotify-dialog-title').textContent, '还有任务在跑');
+  assert.match(textOf(dlg), /强制卸载/, '确认按钮/说明要写清 force 的语义');
+  await attrNode(dlg, 'data-dialog-ok').fire('click');
+  assert.equal(await pending, true);
+  assert.deepEqual(sends, [false, true], '只有确认之后才带 force 重发');
+});
+
+test('#803 requestUninstall: cancel writes nothing, and non-409 errors never become that dialog', async () => {
+  const { A, sandbox } = loadAnotify();
+  recordingDocument(sandbox);
+  const sends = [];
+  const pending = A.requestUninstall(async force => {
+    sends.push(force);
+    if (!force) throw failInFlight();
+  });
+  await tick();
+  await attrNode(dialogOf(sandbox), 'data-dialog-cancel').fire('click');
+  assert.equal(await pending, false, '取消 = 没卸载');
+  assert.deepEqual(sends, [false], '取消后不得带 force 重发');
+  assert.equal(await A.requestUninstall(async () => {}), true, '没被挡时一次就成');
+
+  const { A: A2, sandbox: sandbox2 } = loadAnotify();
+  recordingDocument(sandbox2);
+  await assert.rejects(
+    A2.requestUninstall(async () => { throw Object.assign(new Error('服务端挂了'), { status: 500 }); }),
+    /服务端挂了/,
+  );
+  assert.equal(dialogOf(sandbox2), null, '不是 in_flight_tasks 的错误原样抛给页面，不弹强制卸载');
 });
 
 test('E4a errorBar is persistent/copyable/closable while success toasts still auto-expire', () => {

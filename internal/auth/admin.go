@@ -20,7 +20,7 @@ func (s *Service) AdminMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		uid := UserIDFromContext(r.Context())
 		if uid == "" {
-			http.Error(w, `{"error":"未登录"}`, http.StatusUnauthorized)
+			writeAuthError(w, http.StatusUnauthorized, "未登录")
 			return
 		}
 		u, err := s.db.GetUserByID(uid)
@@ -29,7 +29,7 @@ func (s *Service) AdminMiddleware(next http.Handler) http.Handler {
 				"event", "auth.admin.user_missing",
 				"user_id", uid,
 			)
-			http.Error(w, `{"error":"用户不存在"}`, http.StatusUnauthorized)
+			writeAuthError(w, http.StatusUnauthorized, "用户不存在")
 			return
 		}
 		if u.Disabled {
@@ -37,7 +37,7 @@ func (s *Service) AdminMiddleware(next http.Handler) http.Handler {
 				"event", "auth.admin.disabled",
 				"user_id", uid,
 			)
-			http.Error(w, `{"error":"账户已被禁用"}`, http.StatusUnauthorized)
+			writeAuthError(w, http.StatusUnauthorized, "账户已被禁用")
 			return
 		}
 		if u.Role != store.RoleAdmin {
@@ -46,7 +46,7 @@ func (s *Service) AdminMiddleware(next http.Handler) http.Handler {
 				"user_id", uid,
 				"role", u.Role,
 			)
-			http.Error(w, `{"error":"需要管理员权限"}`, http.StatusForbidden)
+			writeAuthError(w, http.StatusForbidden, "需要管理员权限")
 			return
 		}
 		ctx := context.WithValue(r.Context(), ctxRoleKey, u.Role)

@@ -76,7 +76,7 @@ func (e *adminRaceEnv) addAdmin(name string, disabled bool) (*store.User, *http.
 	if err != nil {
 		e.t.Fatalf("session %s: %v", name, err)
 	}
-	return u, &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID}
+	return u, &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 }
 
 func (e *adminRaceEnv) do(method, path string, body any, cookie *http.Cookie) (int, string) {
