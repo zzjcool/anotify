@@ -517,17 +517,17 @@
 
 	/* ---------- 语言习惯的本机记忆（localStorage） ----------
 	 *
-	 * 语言提示条（.lang-hint）全站按「浏览器首选语言 ≠ 当前页语言」出现，所以需要
-	 * 一份“用户自己表态过”的记忆，否则会一直唠叨：
+	 * 语言提示条（.lang-hint）按「浏览器首选语言 ≠ 当前页语言」出现，所以要记住用户表过态的：
 	 *
-	 *   chosen    用户主动选过的语言（侧栏/登录页语言切换器，或点过横幅的「切换」）。
-	 *             有它就不再拿浏览器语言去劝，反而以它为准；它等于当前页语言时完全不弹。
-	 *   dismissed 用户 X 掉的目标语言列表（按语言码记，不是全局静音）：
-	 *             关掉英文提示后，若浏览器首选语言换成日文，新的日文提示仍然有效。
+	 *   chosen    主动选过的语言：切换器点任一项（**含当前语言**＝「保持」）、横幅的「切换」
+	 *             或「保持」。它等于当前页语言时完全不弹，也不拿浏览器语言去劝他换。
+	 *   dismissed 用户 X 掉的目标语言列表（按语言码记，不是全局静音）：关掉英文提示后，
+	 *             若浏览器首选语言换成日文，新的日文提示仍然有效。
 	 *
 	 * 存储形状：{ "chosen": "en", "dismissed": ["en"] }，键名 anotify-lang-hint。
-	 * localStorage 不可用（隐私模式/配额）时全部退化成“每次重新判断”，不影响渲染。 */
+	 * 会话内只提示一次（LANG_HINT_SESSION_KEY）；localStorage 不可用时退化成每会话一次。 */
 	const LANG_HINT_KEY = "anotify-lang-hint";
+	const LANG_HINT_SESSION_KEY = LANG_HINT_KEY + "-shown";
 	function readLangHintState() {
 		const empty = { chosen: "", dismissed: [] };
 		try {
@@ -564,6 +564,22 @@
 		state.chosen = code;
 		writeLangHintState(state);
 	}
+	function langHintShownThisSession() {
+		try {
+			return sessionStorage.getItem(LANG_HINT_SESSION_KEY) === "1";
+		} catch (_) {
+			return false;
+		}
+	}
+	function markLangHintShown() {
+		try {
+			sessionStorage.setItem(LANG_HINT_SESSION_KEY, "1");
+		} catch (_) {
+			/* 写不进去：同一标签页后面的页面还会再弹，仅此而已 */
+		}
+	}
+	/* 语言菜单里点当前语言 = 「保持」：要顺手收起横幅（由 mountLangHint 注册） */
+	let langHintRemove = null;
 
 	/* ---------- Language switcher dropdown (shared builder) ----------
 	 * Creates a trigger button + popup menu from language data.
@@ -644,6 +660,7 @@
 					href: item.href,
 					hreflang: item.code,
 					lang: item.code,
+					"data-lang-label": item.label, // 原生名：「保持」文案要用它，不能读 <a>.textContent（含 ✓）
 					class:
 						"lang-menu-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm",
 					role: "menuitem",
@@ -655,11 +672,19 @@
 				el("span", { text: item.label }),
 			);
 			if (item.isCurrent) a.setAttribute("aria-current", "true");
-			/* 用户自己选了语言 = 语言习惯（见 LANG_HINT_KEY）：以后一切以这次选择为准，
-			 * 不再按浏览器语言劝他换 —— 否则“手动切到英文站”之后，英文页面上
-			 * 反而会弹“本网站提供简体中文版本”。只在点非当前语言时记。 */
-			if (!item.isCurrent)
-				a.addEventListener("click", () => rememberChosenLang(item.code));
+			/* 点任一项都算语言习惯（LANG_HINT_KEY）：只在点非当前语言时记的话，
+			 * 「我就要中文」这个最明确的表态会被忽略。点当前语言＝「保持」：
+			 * 记下、收起横幅、不跳转（当前语言项的 href 指向本页）。 */
+			a.addEventListener("click", (e) => {
+				if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+					return; // 修饰键/非左键＝开新标签，不是表态，也别吞掉当前项的默认跳转
+				rememberChosenLang(item.code);
+				if (!item.isCurrent) return;
+				e.preventDefault();
+				if (langHintRemove) langHintRemove();
+				closeMenu();
+				trigger.focus();
+			});
 			menuItems.push(a);
 			menu.append(a);
 		}
@@ -2382,8 +2407,8 @@
 		err.status = status;
 		err.detail = message;
 		// #378：错误详情可复制 —— 把服务端的 request_id 一并留在错误对象上。
-		// 目前中枢只把它写进访问日志（internal/server/middleware.go），响应头里没有；
-		// 所以这里是「有就用」：将来网关/反向代理回 `X-Request-Id`，前端零改动就能显示。
+		// 中枢在 accessLog 里把它同时写进访问日志和 `X-Request-Id` 响应头（#806）；
+		// 这里仍是「有就用」：网关/反向代理若改写或补齐这个头，前端零改动。
 		if (requestId) err.requestId = String(requestId);
 		if (isStatus) {
 			err.code = st.code != null ? st.code : status;
@@ -3336,11 +3361,7 @@
 		return out;
 	}
 
-	/* ---------- 错误分级（#378） ----------
-	 * 用户问的是「我该怎么办」，不是「HTTP 几」。先把状态码收敛成一种**处境**，
-	 * 每种处境给一句人话标题 + 一句下一步（谁去做什么），页面上**不出现裸 HTTP 码**。
-	 * 机器事实（status / reason / requestId / 服务端原文）留在「复制详情」里：报障时
-	 * 需要的是那份文本，而不是让所有人每天读状态码。 */
+	/* ---------- 错误分级（#378） ----------「我该怎么办」不是「HTTP 几」；裸 HTTP 码不上面，机器事实留在「复制详情」里。 */
 	const ERROR_KINDS = [
 		{
 			id: "unauthorized",
@@ -3378,6 +3399,19 @@
 				),
 			retry: true,
 			retryLabel: () => t("common.err.reload", "重新加载"),
+			back: true,
+		},
+		{
+			// #803：409 先看 reason 再看状态码（首个匹配胜出）——被在飞任务挡住时「重新加载」永远不会成功。
+			id: "in_flight_tasks",
+			match: (s, reason) => s === 409 && reason === "in_flight_tasks",
+			title: () => t("common.err.title.in_flight_tasks", "还有任务在跑"),
+			hint: () =>
+				t(
+					"common.err.hint.in_flight_tasks",
+					"这些任务跑完才能卸载它。现在就撤掉，用卸载时的「强制卸载」。",
+				),
+			retry: false,
 			back: true,
 		},
 		{
@@ -3448,11 +3482,10 @@
 		},
 	];
 
-	/* errorKind 状态码 + 原文 → 处境。无 status 时只在原文看起来像网络失败时才叫「连不上」，
-	 * 其余归「请求失败」——不把解析错误、前端异常一并说成后端挂了。 */
-	function errorKind(status, message) {
+	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有原文像网络失败才叫「连不上」，其余归「请求失败」。 */
+	function errorKind(status, message, reason) {
 		const s = Number(status) || 0;
-		for (const kind of ERROR_KINDS) if (kind.match(s)) return kind;
+		for (const kind of ERROR_KINDS) if (kind.match(s, reason)) return kind;
 		if (
 			!s &&
 			/Failed to fetch|NetworkError|load failed|network error/i.test(message)
@@ -3512,9 +3545,7 @@
 	 */
 	function loadErrorNode(err, onRetry, opts) {
 		const o = opts && typeof opts === "object" ? opts : {};
-		/* F2：调用方有时只传 {status}（例如 events.html 早年传的是 {status: r.status}）。
-		 * 直接 String(err) 会把 "[object Object]" 印到页面上。这里只接受
-		 * 字符串 / 带 message 的对象，其余一律当作「没有细节」交给下面的兜底文案。 */
+		/* F2：调用方有时只传 {status}；直接 String(err) 会印出 "[object Object]"，所以只接受字符串 / 带 message 的对象。 */
 		const msg =
 			typeof err === "string"
 				? err
@@ -3525,7 +3556,10 @@
 			(err && typeof err === "object" && Number(err.status)) || 0;
 		const requestId =
 			(err && typeof err === "object" && err.requestId) || "";
-		const kind = errorKind(status, msg);
+		const reason =
+			(err && typeof err === "object" && typeof err.reason === "string" && err.reason) ||
+			"";
+		const kind = errorKind(status, msg, reason);
 
 		const box = document.createElement("div");
 		box.className = "flex flex-col items-center gap-3 px-6 py-10 text-center";
@@ -3648,7 +3682,8 @@
 					? err.message
 					: "";
 		const status = (isObj && Number(err.status)) || 0;
-		const kind = errorKind(status, message);
+		const reason = (isObj && typeof err.reason === "string" && err.reason) || "";
+		const kind = errorKind(status, message, reason);
 		return {
 			kind: kind.id,
 			status,
@@ -4125,13 +4160,14 @@
 	 * 三种码的来源不同，必须都接：
 	 *   · `node_offline` / `agent_binary_unavailable` —— POST 的 409 / 501（Anotify.api 抛出
 	 *     的 err.detail 是响应里的 error 串）；
-	 *   · `need_root` / `bad_sha` / `download_failed` / `not_supported` —— 节点 upgrade_ack
+	 *   · `need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed` —— 节点 upgrade_ack
 	 *     失败后被中枢落库到 `nodes.agent_upgrade.error`，随节点列表读回。 */
 	const UPGRADE_ERROR_CODES = [
 		"need_root",
 		"bad_sha",
 		"download_failed",
 		"not_supported",
+		"drain_unconfirmed",
 		"node_offline",
 		"agent_binary_unavailable",
 	];
@@ -4359,6 +4395,40 @@
 
 	function isConflict(err) {
 		return !!err && err.status === 409 && err.reason === "resource_version_conflict";
+	}
+
+	function isInFlightTasks(err) {
+		return !!err && err.status === 409 && err.reason === "in_flight_tasks";
+	}
+
+	/**
+	 * requestUninstall 发一次卸载；被「还有任务在跑」（409 in_flight_tasks）挡住时问一次再带 force 重发。
+	 * 那些任务真的在跑，重新加载永远不会成功（#803）：出路是显式强制卸载，它只关掉新触发解析。
+	 * @param {(force: boolean) => Promise<*>} send 发卸载请求（force 为真时自带 ?force=true）
+	 * @returns {Promise<boolean>} 真=已卸载（含强制）；假=用户在强制确认里取消
+	 */
+	async function requestUninstall(send) {
+		try {
+			await send(false);
+			return true;
+		} catch (error) {
+			if (!isInFlightTasks(error)) throw error;
+		}
+		const ok = await confirmDanger({
+			title: t("common.uninstall_in_flight.title", "还有任务在跑"),
+			body: t(
+				"common.uninstall_in_flight.body",
+				"卸载会删掉这个实例装出的能力与源，而这些能力上还有在跑的任务。",
+			),
+			note: t(
+				"common.uninstall_in_flight.note",
+				"强制卸载后它们仍按装的时候那份定义跑完，只是新的触发不再命中它。想等它们跑完，就取消、稍后再试。",
+			),
+			confirmLabel: t("common.uninstall_in_flight.confirm", "强制卸载"),
+		});
+		if (!ok) return false;
+		await send(true);
+		return true;
 	}
 
 	/** 编辑 JSON 字段的统一入口；失败抛可显示错误（原文由页面留着，不清空输入）。 */
@@ -4747,6 +4817,7 @@
 			 * 免得以后有人拿它们当真实字段用。 */
 			parentRef: spec.parentRef == null ? null : spec.parentRef,
 			parentTaskId: spec.parentTaskId == null ? null : spec.parentTaskId,
+			rerunOf: spec.rerunOf == null ? null : spec.rerunOf,
 			capability: cap
 				? {
 						name: cap.name == null ? null : cap.name,
@@ -4762,6 +4833,7 @@
 			instanceId: st.instanceId == null ? null : st.instanceId,
 			attempt: st.attempt == null ? null : st.attempt,
 			maxAttempts: st.maxAttempts == null ? null : st.maxAttempts,
+			idempotent: st.idempotent === true,
 			leaseExpiresAt: st.leaseExpiresAt == null ? null : st.leaseExpiresAt,
 			startedAt: st.startedAt == null ? null : st.startedAt,
 			finishedAt: st.finishedAt == null ? null : st.finishedAt,
@@ -5271,6 +5343,7 @@
 		withResourceVersion,
 		deletePath,
 		isConflict,
+		requestUninstall,
 		parseJSON,
 		/* #432：JSON Schema → 表单控件（试跑弹窗按 spec.params 渲染，playbook 的
 		 * valuesForm 是页面内闭包版；这里只放可复用的渲染策略） */
@@ -5298,12 +5371,22 @@
 	 * Shows a dismissible top banner when the visitor's browser language
 	 * differs from the current page language AND the site has that language.
 	 * Pure client-side: no redirect, no build-time DOM.
-	 * Must run AFTER mountLayout (which prepends the layout root) so the
-	 * banner lands as body's first child.
-	 *
-	 * 全站生效（含 login）：早期只白名单了 login/index，用户反馈“别的页面看不到提示”。
-	 * 现在由“浏览器首选语言 ≠ 当前页语言”决定，不再看页名；是否骚扰由本机记忆兜着
-	 * （主动选过的语言 + 关掉过的目标语言，见 LANG_HINT_KEY）。 */
+	 * Full-site (incl. login): decided by "browser language ≠ page language", not by page
+	 * name. Must run AFTER mountLayout so the banner lands as body's first child. How much
+	 * it nags is bounded by LANG_HINT_KEY (chosen / dismissed) plus one hint per session. */
+
+	function langNativeName(code) { // 当前页语言的原生名：优先 data-lang-label，无切换器时退回 Intl / 语言码
+		const fromMenu = document
+			.querySelector('.lang-menu a[hreflang="' + code + '"]')
+			?.getAttribute("data-lang-label");
+		if (fromMenu) return fromMenu;
+		try {
+			const name = new Intl.DisplayNames([code], { type: "language" }).of(code);
+			if (name) return name;
+		} catch (_) { /* Intl.DisplayNames 不可用（或拿不到名字）：退回语言码 */ }
+		return code;
+	}
+
 	function mountLangHint() {
 		/* Idempotent: don't double-insert */
 		if (document.querySelector(".lang-hint")) return;
@@ -5397,11 +5480,24 @@
 		const textKey = "common.lang.hint.text." + target.code;
 		const actionKey = "common.lang.hint.action." + target.code;
 		const dismissKey = "common.lang.hint.dismiss." + target.code;
+		const keepKey = "common.lang.hint.keep." + target.code;
 		const text = t(textKey);
 		const action = t(actionKey);
 		const dismiss = t(dismissKey);
-		if (text === textKey || action === actionKey || dismiss === dismissKey)
+		/* 「保持中文」要叫得出当前语言（原生名，不含菜单的 ✓ 勾选） */
+		const currentCode = lowerToCanon[currentLower] || currentLower;
+		const currentName = langNativeName(currentCode);
+		const keep = t(keepKey).replace("{lang}", currentName);
+		if (
+			text === textKey ||
+			action === actionKey ||
+			dismiss === dismissKey ||
+			keep === keepKey
+		)
 			return; /* i18n not loaded (file://) — silent */
+
+		/* 本会话已经提示过一次：后续页面不再弹（跨会话不记，记的是 chosen/dismissed） */
+		if (langHintShownThisSession()) return;
 
 		/* 5) Build DOM (el(), no innerHTML) */
 		const globe = icon(
@@ -5441,6 +5537,20 @@
 		 * 不只在 dismissed 里记：否则回到原语言页会又弹一次，等于没记住用户的选择。 */
 		actionEl.addEventListener("click", () => rememberChosenLang(target.code));
 
+		/* 「保持」= 在当前语言上表态：记 chosen（不是 dismissed：别的语言页仍该提示）。 */
+		const keepBtn = el(
+			"button",
+			{
+				class: "lang-hint-keep shrink-0 rounded-full px-3 py-1 text-[13px]",
+				type: "button",
+			},
+			document.createTextNode(keep),
+		);
+		keepBtn.addEventListener("click", () => {
+			rememberChosenLang(currentCode);
+			removeBanner();
+		});
+
 		const inner = el(
 			"div",
 			{
@@ -5455,6 +5565,7 @@
 				document.createTextNode(text),
 			),
 			actionEl,
+			keepBtn,
 			closeBtn,
 		);
 
@@ -5470,6 +5581,7 @@
 		);
 
 		document.body.prepend(banner);
+		markLangHintShown();
 
 		/* 5b) F8：提示条在流内（不是 overlay），会把整页推下去。侧栏是
 		 * height:100dvh 的 sticky 元素，不修正就会比视口多出一条提示条的高度，
@@ -5541,15 +5653,12 @@
 
 		/* 6) Close：一次性瞬时收起（不跑过渡帧）：偏移归零 + 移除同步完成。
 		 * 保留焦点转移：关掉横幅后焦点不能丢在 body 上。 */
-		function closeHint() {
+		function removeBanner() {
+			langHintRemove = null;
 			window.removeEventListener("resize", onResize);
 			window.removeEventListener("scroll", onScroll);
 			clearTimeout(resizeTimer);
 			if (scrollRaf) cancelAnimationFrame(scrollRaf);
-			/* 用户明确拒绝了这个目标语言 → 记在本机，以后不再弹同一个提示。
-			 * 必须在 banner.remove() 前写：target 是外层的语言对象，别和下面
-			 * 的 focusTarget 搞混。 */
-			rememberDismissedLang(target.code);
 			/* 提示条消失 = 顶部偏移归零，侧栏恢复满高 */
 			document.documentElement.style.setProperty("--shell-top-offset", "0px");
 			banner.remove();
@@ -5560,14 +5669,21 @@
 				) || null;
 			if (focusTarget) focusTarget.focus();
 		}
+		/* 点 × = 明确拒绝这个目标语言：记本机，以后不再弹同一个提示。
+		 * 必须在 banner.remove() 前写：target 是外层的语言对象。 */
+		function dismissHint() {
+			rememberDismissedLang(target.code);
+			removeBanner();
+		}
+		langHintRemove = removeBanner;
 
-		closeBtn.addEventListener("click", closeHint);
+		closeBtn.addEventListener("click", dismissHint);
 
 		/* Esc closes when focus is within the banner */
 		banner.addEventListener("keydown", (e) => {
 			if (e.key === "Escape") {
 				e.preventDefault();
-				closeHint();
+				dismissHint();
 			}
 		});
 	}

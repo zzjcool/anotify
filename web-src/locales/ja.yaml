@@ -24,6 +24,7 @@ common:
       forbidden: この操作を行う権限がありません
       not_found: この内容は見つかりません
       conflict: 他の人が先に変更しました
+      in_flight_tasks: 実行中のタスクがあります
       gone: この内容は期限切れです
       throttled: 操作が多すぎます
       rejected: リクエストは受け付けられませんでした
@@ -35,6 +36,7 @@ common:
       forbidden: 権限の問題で、故障ではありません。名前空間内のリソースは名前空間の所有者へ、インスタンス設定は管理者へお問い合わせください。
       not_found: 削除されたか、リンクの名前が違う可能性があります。
       conflict: 最新の状態を再読み込みしてから、もう一度お試しください。
+      in_flight_tasks: アンインストールはこれらのタスクの終了を待ちます。今すぐ消すには「強制アンインストール」を使ってください。
       gone: クリーンアップされたか保存期間を過ぎています。復元されません。
       throttled: 1 分待ってからお試しください。すぐ再試行しても拒否されます。
       rejected: 表示に従って入力を直してから再試行してください。
@@ -46,6 +48,11 @@ common:
     reload: 再読み込み
     copy: 詳細をコピー
     request_id: 'リクエスト ID：{id}'
+  uninstall_in_flight:
+    title: 実行中のタスクがあります
+    body: アンインストールすると、このインストールが作成した能力とソースが削除されますが、その能力にはまだ実行中のタスクがあります。
+    note: 強制アンインストールしても、それらはインストール時の定義のまま最後まで実行されます。新しいトリガーだけが解決されなくなります。完了を待つ場合はキャンセルして後で再試行してください。
+    confirm: 強制アンインストール
   dialog:
     title:
       confirm: 操作の確認
@@ -103,10 +110,15 @@ common:
         ja: 日本語に切り替える
         es: Cambiar a español
       dismiss:
-        zh-CN: 关闭语言提示
-        en: Dismiss language hint
-        ja: 言語のヒントを閉じる
-        es: Cerrar el aviso de idioma
+        zh-CN: 不再提示
+        en: "Don't show again"
+        ja: 今後表示しない
+        es: "No volver a mostrar"
+      keep:
+        zh-CN: '保持{lang}'
+        en: Keep {lang}
+        ja: '{lang}のまま'
+        es: Mantener {lang}
   sidebar:
     deployment: セルフホスト · メインワークスペース
   footer:
@@ -365,6 +377,23 @@ message:
     attempt: "試行 / 上限"
     cancel: "タスクを取消"
     abandon: "タスクを放棄"
+    rerun: "再実行"
+    rerun_edit: "パラメータを編集して再実行"
+    rerun_title: "{name} を再実行"
+    rerun_version: "バージョン"
+    rerun_version_live: "現在の v{n}（最新の編集）"
+    rerun_version_live_unknown: "現在のバージョン"
+    rerun_version_original: "元の v{n}"
+    rerun_note: "新しいタスクを作成します。元のタスクは変更されません。"
+    rerun_params_hint: "パラメータは元のタスクからコピーし、選択したバージョンのパラメータ契約に合わせて正規化します（既定値の補完、契約外フィールドの無視）。契約に合わない場合は拒否されるため「パラメータを編集して再実行」を使ってください。"
+    rerun_running: "再実行中…"
+    rerun_gone: "この能力は削除または名前変更されたため、再実行できません。"
+    rerun_prefill_unavailable: "ブラウザがパラメータを保存できませんでした（ストレージ利用不可）。能力ページで入力し直してください。"
+    rerun_of_prefix: "これは "
+    rerun_of_suffix: " の再実行です。"
+    no_retry_attempt: "{n} 回目の実行 · 自動再試行なし"
+    retry_note: "自動再試行はありません：この能力では「自動再試行を許可」がオフです。"
+    no_retry_none: "自動再試行なし"
     confirm_cancel: "タスクを取り消しますか？実行権限を失効し、現在の実行を停止します。"
     confirm_abandon: "タスクを放棄しますか？自動再試行せずに停止します。"
     params: "タスク入力パラメータ"
@@ -1389,6 +1418,7 @@ caps:
   test:
     title: 'テスト実行'
     title_named: '能力 {name} をテスト実行'
+    rerun_from: "タスク {task} のパラメータを読み込みました。バージョンは既定で現在のものです。"
     hint: 'テスト実行は実際にタスクを作成して配信します（プレビューではありません）。イベントには origin=test が付き、統計には含まれません。'
     version: 'バージョン'
     version_hint: '既定は現在の live バージョン。明示する場合は既存のバージョンである必要があります。'
@@ -1483,6 +1513,7 @@ nodes:
       bad_sha: ハブのバイナリが改変された可能性があるため拒否しました
       download_failed: ノードが agent バイナリをダウンロードできませんでした
       not_supported: このプラットフォームは自己置き換えに対応していません（コンテナ内の読み取り専用 FS など）
+      drain_unconfirmed: 'ノードのドレインが完了しませんでした（プロセスグループの終了を確認できず）。バイナリは置換されず、ノードはタスク受付を再開しています'
       node_offline: ノードがオフラインのため接続できません
       agent_binary_unavailable: ハブに agent バイナリが含まれていません
   status:

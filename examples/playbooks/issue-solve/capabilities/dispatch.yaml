@@ -16,7 +16,7 @@ spec:
       note:  { type: string }
   next: []
   requires:
-    commands: [curl, printf]
+    commands: [curl, jq]
   lifecycle:
     idempotent: false
     timeoutSec: 60
@@ -36,36 +36,33 @@ spec:
         mkdir -p "${ANOTIFY_ARTIFACT_DIR}"
         art_dir=${ANOTIFY_ARTIFACT_DIR}
 
-        json_str() {
-          printf '%s' "$1" | tr '\n\t' '  ' | sed 's/\\/\\\\/g; s/"/\\"/g'
-        }
+        jq -n --arg repo "${repo}" --argjson issue "${issue}" \
+          --arg title "${title}" --arg note "${note}" \
+          --arg branch_prefix '{{values.branchPrefix}}' \
+          '{kind: "issue-work-order",
+            repo: $repo,
+            issue: $issue,
+            title: $title,
+            note: $note,
+            constraints: {
+              first_commit_required: true,
+              baseline: "origin/main",
+              never_merge_by_hand: true,
+              stop_for_human_when: ["delete_or_promise", "choose_policy", "touch_others", "retry_over_2"]
+            },
+            expected_output: {
+              branch: $branch_prefix,
+              pr: true,
+              gates: ["typecheck", "test", "e2e-affected"],
+              report: "docs/reports/<slug>.md"
+            }}' \
+          > "${art_dir}/work-order.json"
 
-        work_order=$(printf '{
-          "kind": "issue-work-order",
-          "repo": "%s",
-          "issue": %s,
-          "title": "%s",
-          "note": "%s",
-          "constraints": {
-            "first_commit_required": true,
-            "baseline": "origin/main",
-            "never_merge_by_hand": true,
-            "stop_for_human_when": ["delete_or_promise", "choose_policy", "touch_others", "retry_over_2"]
-          },
-          "expected_output": {
-            "branch": "%s",
-            "pr": true,
-            "gates": ["typecheck", "test", "e2e-affected"],
-            "report": "docs/reports/<slug>.md"
-          }
-        }' "${repo}" "${issue}" "$(json_str "${title}")" "$(json_str "${note}")" '{{values.branchPrefix}}')
-
-        printf '%s\n' "${work_order}" > "${art_dir}/work-order.json"
         echo "dispatch: POST ${url}"
 
-        code=$(printf '%s' "${work_order}" \
-          | curl -sS -m 30 -o "${art_dir}/dispatch-response.txt" -w '%{http_code}' \
-              -X POST -H 'content-type: application/json' --data-binary @- "${url}" || echo 000)
+        code=$(curl -sS -m 30 -o "${art_dir}/dispatch-response.txt" -w '%{http_code}' \
+            -X POST -H 'content-type: application/json' \
+            --data-binary @"${art_dir}/work-order.json" "${url}" || echo 000)
 
         echo "dispatch: HTTP ${code}"
         case "${code}" in

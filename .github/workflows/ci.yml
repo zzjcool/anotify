@@ -337,6 +337,43 @@ jobs:
             echo '```'
           } >> "$summary"
           exit $rc
+
+  pr-ready:
+    name: pr-ready（合并门禁；口径见 DEVELOPMENT.md「PR CI」）
+    needs: [triage, quick, e2e-affected]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 收口（success 与 skipped 算过，failure 才拦）
+        run: |
+          set -euo pipefail
+          triage="${{ needs.triage.result }}"
+          quick="${{ needs.quick.result }}"
+          e2e="${{ needs.e2e-affected.result }}"
+          echo "triage=$triage quick=$quick e2e-affected=$e2e"
+          fail=0
+          if [ "$triage" != "success" ]; then
+            echo "::error::triage 是 $triage：没有可信的 docs-only 分类 ⇒ 判红"
+            fail=1
+          fi
+          for pair in "quick:$quick" "e2e-affected:$e2e"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            case "$result" in
+              success|skipped) ;;
+              *)
+                echo "::error::$name 是 $result（只放行 success / skipped）"
+                fail=1
+                ;;
+            esac
+          done
+          if [ "$triage" = "success" ] && [ "$quick" = "skipped" ] && [ "$e2e" != "skipped" ]; then
+            echo "::error::docs-only 跳过了 quick，但 e2e-affected 是 $e2e（应该同为 skipped）"
+            fail=1
+          fi
+          exit "$fail"
+
   # ── main push：轻量回归（不跑 e2e；全量留给 nightly）───────────────
   regression:
     name: regression（main push：make ci）

@@ -209,7 +209,8 @@ After start:
 | `make dev-local` | dev: local server only, no tunnel |
 | `make build` | build both product binaries: `anotify` (embeds fingerprinted frontend) + `anode` (node) |
 | `make test` | Go unit tests |
-| `make ci` | PR gate: gofmt / vet / build / unit tests (same as GitHub Actions; no e2e) |
+| `make ci` | PR fast gate: contract / ratchets / lint / unit tests (no e2e) |
+| `make pr-ready` | gate before push: `make ci` plus the e2e suites this change selects (same as the GitHub PR) |
 | `make e2e` | full end-to-end tests (~57s, 968 assertions) |
 | `make e2e-one S=auth_flow` | run a single suite |
 
@@ -252,7 +253,8 @@ invalidates every Passkey.
 ### Testing
 
 ```bash
-make ci                  # same as CI: gofmt + embed frontend + vet + build + unit tests
+make ci                  # PR fast gate: contract + ratchets + lint + embed frontend + unit tests
+make pr-ready            # gate before push: the line above plus the selected e2e suites
 make test                # Go unit tests (independent of e2e; default build does not embed dist)
 make e2e                 # full end-to-end tests (~57s, parallel, 968 assertions)
 make e2e-one S=auth_flow # run a single suite

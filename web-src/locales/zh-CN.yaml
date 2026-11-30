@@ -24,6 +24,7 @@ common:
       forbidden: 你没有权限执行这个操作
       not_found: 找不到这个内容
       conflict: 内容已被别人改过
+      in_flight_tasks: 还有任务在跑
       gone: 内容已过期
       throttled: 操作太频繁
       rejected: 请求没有被接受
@@ -35,6 +36,7 @@ common:
       forbidden: 这是权限，不是故障。命名空间内的资源找命名空间所有者，实例级设置找实例管理员。
       not_found: 可能已被删除，也可能链接里的名字不对。
       conflict: 别人先改过它。重新加载拿到最新版本，再改一次。
+      in_flight_tasks: 卸载会等这些任务结束；现在就撤掉，用卸载时的「强制卸载」。
       gone: 已被清理或超过保留期，不会再恢复。
       throttled: 等一分钟再试；连续重试只会继续被拒。
       rejected: 按提示改好输入再试一次。
@@ -46,6 +48,11 @@ common:
     reload: 重新加载
     copy: 复制详情
     request_id: '请求 ID：{id}'
+  uninstall_in_flight:
+    title: 还有任务在跑
+    body: 卸载会删掉这个实例装出的能力与源，而这些能力上还有在跑的任务。
+    note: 强制卸载后它们仍按装的时候那份定义跑完，只是新的触发不再命中它。想等它们跑完，就取消、稍后再试。
+    confirm: 强制卸载
   dialog:
     title:
       confirm: 确认操作
@@ -103,10 +110,15 @@ common:
         ja: 日本語に切り替える
         es: Cambiar a español
       dismiss:
-        zh-CN: 关闭语言提示
-        en: Dismiss language hint
-        ja: 言語のヒントを閉じる
-        es: Cerrar el aviso de idioma
+        zh-CN: 不再提示
+        en: "Don't show again"
+        ja: 今後表示しない
+        es: "No volver a mostrar"
+      keep:
+        zh-CN: '保持{lang}'
+        en: Keep {lang}
+        ja: '{lang}のまま'
+        es: Mantener {lang}
   sidebar:
     deployment: 私有化部署 · 主工作台
   footer:
@@ -365,6 +377,23 @@ message:
     attempt: "尝试 / 上限"
     cancel: "取消任务"
     abandon: "放弃任务"
+    rerun: "重跑"
+    rerun_edit: "修改参数后重跑"
+    rerun_title: "重跑 {name}"
+    rerun_version: "版本"
+    rerun_version_live: "当前 v{n}（你修改后的版本）"
+    rerun_version_live_unknown: "当前版本"
+    rerun_version_original: "原版本 v{n}"
+    rerun_note: "这会新建一个任务，原任务保持不变。"
+    rerun_params_hint: "参数复制自原任务，并按所选版本的参数契约归一（补默认值、忽略契约外的字段）；不合契约会被拒绝，改用「修改参数后重跑」。"
+    rerun_running: "重跑中…"
+    rerun_gone: "这个能力已删除或已改名，无法重跑。"
+    rerun_prefill_unavailable: "浏览器不允许暂存参数（存储不可用），请到能力页手动重填。"
+    rerun_of_prefix: "这是"
+    rerun_of_suffix: "的重跑。"
+    no_retry_attempt: "第 {n} 次执行 · 不会自动重试"
+    retry_note: "不会自动重试：这个能力没有勾选「允许自动重试」。"
+    no_retry_none: "不会自动重试"
     confirm_cancel: "确认取消此任务？将撤销执行授权并停止当前执行。"
     confirm_abandon: "确认放弃此任务？停止执行且不自动重试。"
     params: "任务输入参数"
@@ -1389,6 +1418,7 @@ caps:
   test:
     title: '试跑一次'
     title_named: '试跑能力 {name}'
+    rerun_from: "已带入任务 {task} 的参数；版本默认当前版本。"
     hint: '试跑会真的建任务并派发（不是预览）：事件带 origin=test 标记，统计口径不计入。'
     version: '版本'
     version_hint: '默认当前 live 版本；显式版本必须已存在。'
@@ -1485,6 +1515,7 @@ nodes:
       bad_sha: 服务端二进制可能被改动，已拒绝
       download_failed: 节点下载 agent 二进制失败
       not_supported: 这个平台不支持自替换（例如容器内只读文件系统）
+      drain_unconfirmed: '节点排空未完成（还有进程组未确认退出），本次不替换二进制，节点已恢复接单'
       node_offline: 节点离线，连不上它
       agent_binary_unavailable: 服务端没带 agent 二进制
   status:

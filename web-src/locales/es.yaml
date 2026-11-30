@@ -24,6 +24,7 @@ common:
       forbidden: No tienes permiso para esta acción
       not_found: Esto ya no existe
       conflict: Otra persona lo cambió antes
+      in_flight_tasks: Hay tareas en ejecución
       gone: Esto ha caducado
       throttled: Demasiados intentos
       rejected: La solicitud no fue aceptada
@@ -35,6 +36,7 @@ common:
       forbidden: Es un tema de permisos, no un fallo. Pide al propietario del espacio de nombres para recursos dentro de él, o al administrador para ajustes de la instancia.
       not_found: Puede haberse eliminado, o el nombre del enlace es incorrecto.
       conflict: Recarga para obtener la última versión y vuelve a intentarlo.
+      in_flight_tasks: Desinstalar espera a que estas tareas terminen. Para quitarlo ahora, usa la desinstalación forzada.
       gone: Se limpió o superó su periodo de retención. No volverá.
       throttled: Espera un minuto. Reintentar de inmediato solo será rechazado otra vez.
       rejected: Corrige la entrada como se indica y vuelve a intentarlo.
@@ -46,6 +48,11 @@ common:
     reload: Recargar
     copy: Copiar detalles
     request_id: 'ID de solicitud: {id}'
+  uninstall_in_flight:
+    title: Hay tareas en ejecución
+    body: Desinstalar elimina las capacidades y fuentes que creó esta instalación, y algunas de esas capacidades todavía tienen tareas en ejecución.
+    note: La desinstalación forzada las deja terminar con la definición con la que se iniciaron; solo los disparadores nuevos dejan de resolverla. Para esperarlas, cancela y reintenta más tarde.
+    confirm: Desinstalación forzada
   dialog:
     title:
       confirm: Confirmar
@@ -103,10 +110,15 @@ common:
         ja: 日本語に切り替える
         es: Cambiar a español
       dismiss:
-        zh-CN: 关闭语言提示
-        en: Dismiss language hint
-        ja: 言語のヒントを閉じる
-        es: Cerrar el aviso de idioma
+        zh-CN: 不再提示
+        en: "Don't show again"
+        ja: 今後表示しない
+        es: "No volver a mostrar"
+      keep:
+        zh-CN: '保持{lang}'
+        en: Keep {lang}
+        ja: '{lang}のまま'
+        es: Mantener {lang}
   sidebar:
     deployment: Self-hosted · Espacio principal
   footer:
@@ -365,6 +377,23 @@ message:
     attempt: "Intento / máximo"
     cancel: "Cancelar tarea"
     abandon: "Abandonar tarea"
+    rerun: "Ejecutar de nuevo"
+    rerun_edit: "Editar parámetros y ejecutar"
+    rerun_title: "Ejecutar {name} de nuevo"
+    rerun_version: "Versión"
+    rerun_version_live: "Actual v{n} (tu última edición)"
+    rerun_version_live_unknown: "Versión actual"
+    rerun_version_original: "Original v{n}"
+    rerun_note: "Esto crea una tarea nueva; la original no cambia."
+    rerun_params_hint: "Los parámetros se copian de la tarea original y se ajustan al contrato de la versión elegida (se rellenan los valores por defecto y se ignoran los campos fuera del contrato); si no cumple se rechaza: usa «Editar parámetros y ejecutar»."
+    rerun_running: "Ejecutando de nuevo…"
+    rerun_gone: "Esta capacidad se eliminó o cambió de nombre; no se puede ejecutar de nuevo."
+    rerun_prefill_unavailable: "El navegador no permitió guardar los parámetros (almacenamiento no disponible); vuelve a escribirlos en la página de la capacidad."
+    rerun_of_prefix: "Esta es una reejecución de "
+    rerun_of_suffix: "."
+    no_retry_attempt: "Intento {n} · sin reintento automático"
+    retry_note: "Sin reintento automático: «Permitir reintentos automáticos» está desactivado en esta capacidad."
+    no_retry_none: "Sin reintento automático"
     confirm_cancel: "¿Cancelar esta tarea? Se revoca la autorización y se detiene la ejecución."
     confirm_abandon: "¿Abandonar esta tarea? Se detiene sin reintento automático."
     params: "Parámetros de entrada"
@@ -1389,6 +1418,7 @@ caps:
   test:
     title: 'Ejecución de prueba'
     title_named: 'Probar la capacidad {name}'
+    rerun_from: "Se cargaron los parámetros de la tarea {task}; la versión es la actual por defecto."
     hint: 'Una ejecución de prueba crea y despacha una tarea de verdad (no es una vista previa): el evento se marca origin=test y queda fuera de las estadísticas.'
     version: 'Versión'
     version_hint: 'Por defecto la versión live actual; una versión explícita debe existir.'
@@ -1483,6 +1513,7 @@ nodes:
       bad_sha: 'El binario del hub puede haber sido alterado: rechazado'
       download_failed: El nodo no pudo descargar el binario del agent
       not_supported: Esta plataforma no permite reemplazarse a sí misma (p. ej. un sistema de archivos de solo lectura dentro de un contenedor)
+      drain_unconfirmed: 'El nodo no pudo completar el drenaje (grupos de procesos sin confirmar); no se reemplazó el binario y el nodo volvió a aceptar trabajo'
       node_offline: 'El nodo está desconectado: no se puede contactar'
       agent_binary_unavailable: El hub no incluye el binario del agent
   status:

@@ -14,10 +14,8 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// 本文件是上行帧的业务处理：每一帧先做**形状/方向/身份**校验，再交给 store 的
-// *Authorized 事务。会话层自己不做「先查一次库再写」的 TOCTOU 判定。
+// 本文件是上行帧的业务处理：形状/方向/身份校验后交给 store 的 *Authorized 事务层。
 
-// handleConfigApplied 落一次 config.applied：机器级 revision/hash + 可选实例快照。
 func (h *Hub) handleConfigApplied(ctx context.Context, sess *Session, f *protocol.ConfigAppliedFrame) error {
 	if strings.TrimSpace(f.Revision) == "" {
 		return fmt.Errorf("%w: config.applied 缺 revision", errProtocolViolation)
@@ -29,7 +27,7 @@ func (h *Hub) handleConfigApplied(ctx context.Context, sess *Session, f *protoco
 	if err := h.db.RecordApplied(ctx, sess.nodeID, revision, f.Hash); err != nil {
 		return err
 	}
-	return h.applyInstances(ctx, sess.nodeID, f.Instances)
+	return h.applyInstances(ctx, sess.nodeID, f.Instances, false)
 }
 
 // handleAccept 处理 task.accept：只有这里（节点接受 + 真实 slot）才可能授权执行。
@@ -49,7 +47,6 @@ func (h *Hub) handleAccept(ctx context.Context, sess *Session, f *protocol.TaskA
 		ctx, sess.auth, f.TaskID, f.AssignmentID, f.ProposedAttempt, slot, h.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrNodeIdentityMismatch) {
-			// 令牌已轮换：这条会话的身份不再是当前事实，断开而不是继续服务。
 			h.log.Warn("grant rejected: node identity changed", "node_id", sess.nodeID, "task_id", f.TaskID)
 			sess.close(websocket.StatusPolicyViolation, "node identity changed")
 			return nil
@@ -80,8 +77,6 @@ func (h *Hub) handleAccept(ctx context.Context, sess *Session, f *protocol.TaskA
 	})
 }
 
-// handleReject 处理 task.reject：只接受封闭集合的两个 pre-grant 理由。
-//
 // 授权判定全在 store.RejectAssignmentAuthorized 同一事务（当前 credential hash / namespace 仍可用 /
 // 目标 Node + assignment + proposedAttempt 精确匹配 / 未过期）。会话层只做形状与 wire node 名校验。
 func (h *Hub) handleReject(ctx context.Context, sess *Session, f *protocol.TaskRejectFrame) error {
@@ -127,7 +122,7 @@ func (h *Hub) handleReject(ctx context.Context, sess *Session, f *protocol.TaskR
 			}
 		}
 		h.log.Warn("reject assignment refused", "node_id", sess.nodeID, "task_id", f.TaskID,
-			"assignment", f.AssignmentID, "err", err)
+			"assignment", f.AssignmentID, "reason", f.Reason, "proposed_attempt", f.ProposedAttempt, "err", err)
 		return nil
 	}
 	if f.Reason == store.TaskRejectSlotUnavailable {
@@ -231,7 +226,7 @@ func (h *Hub) dispatchTerminalOutcome(ctx context.Context, taskID string) {
 		h.log.Warn("terminal outcome: read task failed", "task_id", taskID, "err", err)
 		return
 	}
-	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned {
+	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled {
 		if err := h.router.DispatchFailure(ctx, task); err != nil {
 			h.log.Warn("terminal outcome: failure backstop failed", "task_id", taskID, "err", err)
 		}
@@ -271,7 +266,8 @@ func (h *Hub) handleCancelAck(ctx context.Context, sess *Session, f *protocol.Ca
 			"attempt", f.Attempt, "reaped", f.ProcessGroupReaped, "err", err)
 		return nil
 	}
-	if task, err := h.db.GetTaskByID(ctx, f.TaskID); err == nil && task.Phase == store.TaskAbandoned {
+	if task, err := h.db.GetTaskByID(ctx, f.TaskID); err == nil &&
+		(task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled) {
 		h.dispatchTerminalOutcome(ctx, f.TaskID)
 	}
 	return nil
