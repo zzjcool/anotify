@@ -46,7 +46,7 @@ export function withDeadline(label, promise, ms = WAIT_DEADLINE_MS) {
 export const LANGS = ['zh-CN', 'en', 'ja', 'es'];
 // 旧的 source 页已删除（黑盒审计 B-4：两个源详情页重复，只留 source-detail 这一页）；
 // 无参/带参访问 `/source.html` 一律 404（internal/server/static.go 的未知文件路径）。
-export const PAGES = ['admin','capabilities','capability','cli-auth','docs','events','index','keys','login','message','namespace','namespaces','node','nodes','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace'];
+export const PAGES = ['admin','capabilities','capability','cli-auth','docs','events','index','keys','login','message','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace'];
 // 401 → 登录页那条用例覆盖的页面。capability.html 是**受保护的深层链接页**：
 // 它自己的布局挂载就会打 /v1/auth/me，游客必得 401，且它在 partials.js 的
 // loginHref 白名单里（next=capability.html 必须保住 ?namespace=&name=），
@@ -852,7 +852,7 @@ export async function openDriver(id, options = {}) {
             const failure=(code,reason,message)=>new Response(JSON.stringify({apiVersion:'anotify/v1',kind:'Status',status:'Failure',code,reason,message,details:{causes:[]}}),{status:code,headers:{'Content-Type':'application/json'}});
             if(mock && target==='/v1/auth/me' && (sessionStorage.getItem('f3-guest')==='1'||__f3Guest)) {
               MockApi.state.auth.loggedOut=true; sessionStorage.setItem('anotify.mock.loggedOut','1'); document.cookie='anotify_session=; Path=/; Max-Age=0';
-              response=await raw(url,opts); // AUTH1: genuine cookie/state-aligned text/plain {error}401.
+              response=await raw(url,opts); // AUTH1: genuine cookie/state-aligned application/json {error}401.
             }
             else if(mock && target==='/v1/auth/me' && (sessionStorage.getItem('f3-member')==='1'||__f3Member)) response=new Response(JSON.stringify({id:'member-fixture',username:'member',displayName:'Member',role:'member'}),{headers:{'Content-Type':'application/json'}});
             else if(mock && __f3Reject && method!=='GET' && target.includes(__f3Reject)) response=target.startsWith('/v1/auth/')

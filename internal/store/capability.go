@@ -60,6 +60,32 @@ func (e *VersionConflictError) Unwrap() error { return ErrVersionConflict }
 
 func (e *VersionConflictError) Code() string { return CodeVersionContentImmutable }
 
+// ErrRoutingDiffers 表示同版本、同内容的 create 带着**不同的 spec.join**。
+//
+// 路由是**原地可变**的事实（PATCH spec.next / spec.join），不随 create 生效。join 以前在这里被
+// 静默丢弃（digest/foldKey 都不含它，于是新声明默默消失，#812 review r1 阻断 2）；
+// 现在报错，调用方拿着可执行的错误去 PATCH 或抬版本号。
+//
+// next 不同仍按 foldKey 复用（既有契约：next 不参与身份，用例
+// TestCapabilitySpecNextNotInDigest 钉着），改 next 走 PATCH spec.next。
+var ErrRoutingDiffers = errors.New("store: 同版本内容相同但 spec.join 声明不同")
+
+// RoutingDiffersError 带上新旧 join 声明，让调用方知道改什么。
+type RoutingDiffersError struct {
+	Name     string
+	Version  int
+	JoinFrom string
+	JoinTo   string
+}
+
+func (e *RoutingDiffersError) Error() string {
+	return fmt.Sprintf("%s: %s@%d 的 spec.join %s → %s（create 只做幂等复用；请 PATCH spec.join 改指向 / 清空，或抬高 version 开新版本）",
+		ErrRoutingDiffers.Error(), e.Name, e.Version, e.JoinFrom, e.JoinTo)
+}
+
+// Unwrap 让 errors.Is(err, ErrRoutingDiffers) 成立。
+func (e *RoutingDiffersError) Unwrap() error { return ErrRoutingDiffers }
+
 // CapabilityVersion 是 capability_versions 表的一行：一个 name@version 的定义。
 //
 // Spec 是正文（params / next / run / requires / lifecycle / concurrency）。
@@ -357,9 +383,36 @@ func reuseCapabilityOn(ctx context.Context, ex queryExec, c, existing *Capabilit
 	if !sameContent {
 		return &VersionConflictError{NamespaceID: existing.NamespaceID, Name: existing.Name, Version: existing.Version}
 	}
+	if err := reuseRoutingCheck(c.Name, existing, c.Spec); err != nil {
+		return err
+	}
 
 	*c = *existing
 	return nil
+}
+
+func reuseRoutingCheck(name string, existing *CapabilityVersion, incoming artifact.Spec) error {
+	if sameJoin(existing.Spec.Join, incoming.Join) {
+		return nil
+	}
+	return &RoutingDiffersError{
+		Name: name, Version: existing.Version,
+		JoinFrom: joinLabel(existing.Spec.Join), JoinTo: joinLabel(incoming.Join),
+	}
+}
+
+func joinLabel(j *artifact.Join) string {
+	if j == nil {
+		return "未声明"
+	}
+	return j.Policy + "@" + j.To
+}
+
+func sameJoin(a, b *artifact.Join) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Policy == b.Policy && a.To == b.To
 }
 
 // sameStringList 判定两个列表是否逐元素相同（nil 与 [] 视为相同）。
@@ -386,6 +439,14 @@ func sameStringList(a, b []string) bool {
 // version<=0 表示 latest。返回更新后的行。
 func (d *DB) UpdateNext(ctx context.Context, namespaceID, name string, version int, next []string, expectedVersion string) (*CapabilityVersion, error) {
 	return d.UpdateCapability(ctx, namespaceID, name, version, CapabilityPatch{Next: &next}, expectedVersion)
+}
+
+// UpdateJoin 原地替换（或清除）某个能力版本的 spec.join（不产生新版本）。
+//
+// join 是路由事实：与 UpdateNext 同一写入路径（CAS + 重建投影），nil = 清除声明。
+// 新声明仍要满足 `join.to ∈ spec.next`（由 normalizeCapabilityMetadata 校验）。
+func (d *DB) UpdateJoin(ctx context.Context, namespaceID, name string, version int, join *artifact.Join, expectedVersion string) (*CapabilityVersion, error) {
+	return d.UpdateCapability(ctx, namespaceID, name, version, CapabilityPatch{Join: &JoinPatch{Value: join}}, expectedVersion)
 }
 
 // rebuildCapabilityEdgesOn 整体替换一个能力名的出边（无端口，to_ref 原样保存）。
@@ -551,6 +612,16 @@ func getCapabilityOn(ctx context.Context, ex queryExec, namespaceID, name string
 // 必须同时校验 namespace_id（命名空间隔离）。
 func (d *DB) GetCapabilityByID(ctx context.Context, namespaceID, id string) (*CapabilityVersion, error) {
 	return getCapabilityByIDOn(ctx, d, namespaceID, id)
+}
+
+// GetCapabilityByIDIncludingDeleted 按 ID 取能力定义，不过滤 deleted_at：与 GetCapabilityByID 的差别只有那一个谓词。
+//
+// #803：任务行钉住的是一份历史事实（capability_id + digest），软删只该拦住**新的触发解析**，
+// 不该斩断已启动任务的 next 与 onFailure 契约。前置条件与 getPinnedCapabilityByIDOn 相同：
+// 调用方必须已经持有一条真实任务 / attempt / 部署引用，否则就是在用这条读法绕过软删的可见性语义。
+// 未命中（含命名空间不符）返回 ErrNotFound。
+func (d *DB) GetCapabilityByIDIncludingDeleted(ctx context.Context, namespaceID, id string) (*CapabilityVersion, error) {
+	return getPinnedCapabilityByIDOn(ctx, d, namespaceID, id)
 }
 
 // getCapabilityByIDOn 是 GetCapabilityByID 的 ex 版。

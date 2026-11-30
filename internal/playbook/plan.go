@@ -104,8 +104,7 @@ type PlannedCapability struct {
 	// Artifact 是本次要建/已对上的产物。Action=create 时 Metadata.Version 已定（1 或 max+1），
 	// 因此 Digest 可直接落库；Action=reuse 时保持包里写的样子（可能省略 version）。
 	Artifact *artifact.Artifact
-	// Action 决定 INSERT 还是什么都不写。
-	Action Action
+	Action   Action
 	// FoldKey / Digest 是内容身份（create 时都是本次算出的；reuse 时是库里那行的）。
 	FoldKey string
 	Digest  string
@@ -116,8 +115,7 @@ type PlannedCapability struct {
 type PlannedSource struct {
 	Name string
 	// Spec 是渲染后、config 已归一化的源（token 空 = 待生成/保留）。
-	Spec sourcespec.Spec
-	// Action 决定 INSERT 还是什么都不写。
+	Spec   sourcespec.Spec
 	Action Action
 	// GenerateToken 表示"本次新建 webhook 源且包里没给 token"→ store 生成一个随机 token。
 	// 它必须由 store 做（写库副作用），所以是计划里的一个动作标记，不是本包的副作用。

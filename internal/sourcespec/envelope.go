@@ -17,12 +17,21 @@ const (
 )
 
 // Envelope 是 config.envelope（三个维度各自可缺省）。
+//
+// ContentHash 是 poll 的第四个维度，默认关闭：开启后 envelope.deliveryId 取不到的 item 用
+// item 内容 sha256 的前 16 字节当幂等键（#805）。两条口径必须一起看：
+//   - 同一页里内容完全相同的两条 item 会命中同一个键、合并成一条投递（以前是每条都建）；
+//   - 去重窗口 = events 保留期（默认 30 天）：过了窗口同一份内容会再建一次事件与任务。
+//
+// 所以要「上游没有稳定 id 也不重复建任务」就配 deliveryId；这个开关是给没有稳定 id 又愿意
+// 接受上面两条的源用的。
 type Envelope struct {
 	// Items 只在 kind=poll 上有意义：响应里事件数组的位置（"." = 根即数组，#532）。
-	Items      string         `json:"items,omitempty"`
-	Type       *FieldSource   `json:"type,omitempty"`
-	DeliveryID *FieldSource   `json:"deliveryId,omitempty"`
-	Payload    *PayloadSource `json:"payload,omitempty"`
+	Items       string         `json:"items,omitempty"`
+	Type        *FieldSource   `json:"type,omitempty"`
+	DeliveryID  *FieldSource   `json:"deliveryId,omitempty"`
+	Payload     *PayloadSource `json:"payload,omitempty"`
+	ContentHash bool           `json:"contentHash,omitempty"`
 }
 
 // FieldSource 是 type / deliveryId 的来源：header 与 pointer 二选一。
@@ -98,7 +107,7 @@ func envelopeSources(fields map[string]json.RawMessage) (map[string]json.RawMess
 		return nil, errf("config.envelope 必须是 JSON 对象")
 	}
 	if len(obj) == 0 {
-		return nil, errf("config.envelope 不能是空对象（要写 type / deliveryId / payload 之一）")
+		return nil, errf("config.envelope 不能是空对象（至少要留一个维度）")
 	}
 	return obj, nil
 }
@@ -122,6 +131,17 @@ func normalizeEnvelope(fields map[string]json.RawMessage, withItems bool) (*Enve
 			if err = json.Unmarshal(nonNull(obj[key], `""`), &text); err == nil {
 				out.Items, err = ParsePointerOrRoot(text)
 			}
+		case "contentHash":
+			if !withItems { // 不是「不认这个键」：只有 poll 的 items 模式有去重退路，webhook/manual 没有
+				err = errf("config.envelope.contentHash 只在 kind=poll 的 items 上有意义（webhook/manual 不认去重退路）")
+				break
+			}
+			var on bool
+			if json.Unmarshal(nonNull(obj[key], "null"), &on) != nil || !on {
+				err = errf("config.envelope.contentHash 只能是 true（省略即关闭）")
+				break
+			}
+			out.ContentHash = true
 		case "type":
 			out.Type, err = normalizeFieldSource(obj[key], "type", true)
 		case "deliveryId":
@@ -130,7 +150,7 @@ func normalizeEnvelope(fields map[string]json.RawMessage, withItems bool) (*Enve
 			out.Payload, err = normalizePayloadSource(obj[key])
 		default:
 			if withItems {
-				err = errf("config.envelope 不认字段 %q（允许：deliveryId / items / payload / type）", key)
+				err = errf("config.envelope 不认字段 %q（允许：contentHash / deliveryId / items / payload / type）", key)
 			} else {
 				err = errf("config.envelope 不认字段 %q（允许：deliveryId / payload / type）", key)
 			}

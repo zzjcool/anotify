@@ -254,7 +254,7 @@ func TestRunOnceConvergesTerminalTaskSlots(t *testing.T) {
 	capability := f.capability(t, "script-terminal", false, 1)
 	task := f.runningTask(t, capability, now)
 	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, finished_at = ? WHERE id = ?`, // 已终态但仍占槽的现场
-		store.TaskSucceeded, now, task.ID); err != nil {
+		store.TaskSucceeded, now-3600, task.ID); err != nil {
 		t.Fatalf("造终局仍占槽的行: %v", err)
 	}
 	report, err := NewSweeper(f.db, nil).RunOnce(ctx, now)

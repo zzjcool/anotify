@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,8 +72,8 @@ func newAdminTestEnv(t *testing.T) *adminTestEnv {
 
 	return &adminTestEnv{
 		mux: mux, db: db, adminID: adminU.ID, memberID: memberU.ID, adminNSID: adminNS.ID,
-		adminCookie:  &http.Cookie{Name: auth.SessionCookieName, Value: adminSess.ID},
-		memberCookie: &http.Cookie{Name: auth.SessionCookieName, Value: memberSess.ID},
+		adminCookie:  &http.Cookie{Name: auth.SessionCookieName, Value: adminSess.Token},
+		memberCookie: &http.Cookie{Name: auth.SessionCookieName, Value: memberSess.Token},
 	}
 }
 
@@ -83,6 +84,10 @@ func adminReq(t *testing.T, env *adminTestEnv, method, path string, body any, co
 		_ = json.NewEncoder(&buf).Encode(body)
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	// #615：readJSON 现在按 Content-Type 判 415，JSON body 必须声明类型。
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -361,5 +366,24 @@ func TestAdmin_PatchUserCombined(t *testing.T) {
 	}
 	if !u.Disabled {
 		t.Errorf("应已禁用")
+	}
+}
+
+func TestAdminMessagesLimitBounds(t *testing.T) {
+	env := newAdminTestEnv(t)
+
+	rec := adminReq(t, env, "GET", "/v1/admin/messages?limit=abc", nil, env.adminCookie)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("limit=abc 应 400, got %d (body=%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "limit must be an integer") {
+		t.Fatalf("400 文案 = %s", rec.Body.String())
+	}
+
+	for _, q := range []string{"limit=0", "limit=-1", "limit=501", "limit="} {
+		rec := adminReq(t, env, "GET", "/v1/admin/messages?"+q, nil, env.adminCookie)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s 应 200（数值越界按 50/500 钳位，不报错）, got %d (body=%s)", q, rec.Code, rec.Body.String())
+		}
 	}
 }

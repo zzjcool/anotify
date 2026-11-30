@@ -44,18 +44,22 @@ type Attempt struct {
 	startedAt  time.Time
 	finishedAt time.Time
 
-	mu          sync.Mutex
-	leaseOK     bool // 租约授权（上传/结果仍可用）
-	emitOpen    bool // emit 窗口（进程在跑）
-	terminating bool
-	termReason  string
-	grace       time.Duration
-	deadline    time.Time
-	pgid        int
-	proc        *exec.Cmd
+	mu           sync.Mutex
+	leaseOK      bool // 租约授权（上传/结果仍可用）
+	emitOpen     bool // emit 窗口（进程在跑）
+	terminating  bool
+	hubCancelled bool // 中枢请求取消（不是本地 drain）：结果从此不会被接受，欠账要撤
+	termReason   string
+	grace        time.Duration
+	deadline     time.Time
+	pgid         int
+	proc         *exec.Cmd
 
 	uploadCtx    context.Context
 	cancelUpload context.CancelFunc
+
+	cpuMu   sync.Mutex       // 保护 cpuSeen
+	cpuSeen map[string]int64 // pid:starttime → 该进程见过的最大 CPU jiffies（#797）
 
 	ackWake       chan struct{}
 	activity      chan struct{}
@@ -157,7 +161,6 @@ func (a *Attempt) emitAllowed() bool {
 	return a.emitOpen && !a.terminating && a.leaseOK && (a.deadline.IsZero() || a.r.clk.Now().Before(a.deadline))
 }
 
-// run 是一次 attempt 的全部生命周期。
 func (a *Attempt) run() {
 	defer close(a.done)
 	defer a.r.finishAttempt(a)
@@ -191,8 +194,10 @@ func (a *Attempt) run() {
 	a.waitResultAck()
 }
 
-// waitResultAck holds the same slot and authorization through authoritative
-// result.ack (accepted or rejected). Cancel/deadline fences the pending fact.
+// waitResultAck holds the slot through result.ack. Both exits settle through
+// settleResultAck, which only discards the durable fact when the hub cancelled:
+// a local lease expiry can follow a send that never reached the wire, so giving
+// up there deletes the only copy (the replay bound is the place that gives up).
 func (a *Attempt) waitResultAck() {
 	a.r.mu.Lock()
 	p := a.r.pending[resultKey(a.taskID, a.attempt)]
@@ -201,6 +206,8 @@ func (a *Attempt) waitResultAck() {
 	if !waiting {
 		return
 	}
+	timer := a.r.clk.NewTimer(a.r.opts.ResultAckWait)
+	defer timer.Stop()
 	select {
 	case <-a.resultAck:
 	case <-a.uploadCtx.Done():
@@ -209,17 +216,40 @@ func (a *Attempt) waitResultAck() {
 			return
 		default:
 		}
-		a.r.mu.Lock()
-		key := resultKey(a.taskID, a.attempt)
-		if p := a.r.pending[key]; p != nil && p.att == a && p.frame.LeaseID == a.leaseID {
-			delete(a.r.pending, key)
-		}
-		a.r.mu.Unlock()
+		a.settleResultAck()
+	case <-timer.C():
+		a.settleResultAck()
+	}
+}
+
+func (a *Attempt) settleResultAck() {
+	a.mu.Lock()
+	cancelledByHub := a.terminating && a.hubCancelled
+	a.mu.Unlock()
+	if cancelledByHub {
+		a.fencePendingResult()
+		return
+	}
+	// 失租约/停机时中枢可能从未收到它（断网时本地租约先到点）：摘掉执行绑定、保留盘上事实。
+	a.r.detachPendingResult(a.taskID, a.attempt, a.leaseID)
+	if !a.authorized() {
 		a.r.sendCancelAck(&protocol.CancelAckFrame{Type: protocol.FrameCancelAck, TaskID: a.taskID, Attempt: a.attempt, LeaseID: a.leaseID, Slot: intPtr(a.slot), ProcessGroupReaped: a.groupReapedNow()})
 	}
 }
 
-// prepare 做 grant 之后、启动之前的全部校验（错误都已计 attempt）。
+func (a *Attempt) fencePendingResult() {
+	a.r.mu.Lock()
+	key := resultKey(a.taskID, a.attempt)
+	if p := a.r.pending[key]; p != nil && p.att == a && p.frame.LeaseID == a.leaseID {
+		delete(a.r.pending, key)
+	}
+	a.r.mu.Unlock()
+	if err := a.r.opts.Results.DiscardResultOwed(a.taskID, a.attempt, a.leaseID); err != nil {
+		a.r.logf("runner: task=%s attempt=%d 撤销 result 欠账失败：%v", a.taskID, a.attempt, err)
+	}
+	a.r.sendCancelAck(&protocol.CancelAckFrame{Type: protocol.FrameCancelAck, TaskID: a.taskID, Attempt: a.attempt, LeaseID: a.leaseID, Slot: intPtr(a.slot), ProcessGroupReaped: a.groupReapedNow()})
+}
+
 func (a *Attempt) prepare() error {
 	resolved, err := execenv.Resolve(a.r.envInput(a))
 	if err != nil {
@@ -623,7 +653,7 @@ func (a *Attempt) idleLoop(d time.Duration) {
 				last = now
 				continue
 			}
-			a.r.logf("runner: task=%s attempt=%d 无进展（日志、导出目录与进程组 CPU 连续 %s 无变化），TERM/KILL 进程组",
+			a.r.logf("runner: task=%s attempt=%d 无进展（日志、导出目录、workDir 与进程组 CPU 连续 %s 无变化），TERM/KILL 进程组",
 				a.taskID, a.attempt, d)
 			a.stop(protocol.ReasonNoProgress, a.r.opts.TermGrace)
 			return
@@ -631,16 +661,16 @@ func (a *Attempt) idleLoop(d time.Duration) {
 	}
 }
 
-// livenessFingerprint = 日志/导出目录的字节 + 进程组累计 CPU：无输出不等于挂死（#772）。
+// livenessFingerprint = 日志/导出目录的字节 + workDir 采样 + 进程组累计 CPU：无输出不等于挂死（#772/#797）。
 func (a *Attempt) livenessFingerprint() string {
-	return fmt.Sprintf("exp=%s;cpu=%d;", a.artifactActivity(), a.cpuActivity())
+	return fmt.Sprintf("exp=%s;work=%s;cpu=%d;", a.artifactActivity(), a.workActivity(), a.cpuActivity())
 }
 
 // cpuActivityStep 是 CPU 累计量的量化单位（jiffies，USER_HZ 约 100）。
 const cpuActivityStep = 10
 
-// cpuActivity 把进程组累计 CPU 压成每 cpuActivityStep 个 jiffy 一档：fork/exec 的启动抖动
-// 只有几毫秒，不该顶掉一个 idle 窗口；一个窗口里真在干活的一跳远不止这么点。
+// cpuActivity 按 (pid, starttime) 记已见的最大累计 CPU，再每 cpuActivityStep 个 jiffy 一档：
+// 对当前活进程求和会因子进程退出让总和下降、反而被判成「有进展」（#797）。
 func (a *Attempt) cpuActivity() int64 {
 	a.mu.Lock()
 	pgid := a.pgid
@@ -652,42 +682,82 @@ func (a *Attempt) cpuActivity() int64 {
 	if err != nil {
 		return 0
 	}
-	var cpu int64
+	a.cpuMu.Lock()
+	defer a.cpuMu.Unlock()
+	if a.cpuSeen == nil {
+		a.cpuSeen = make(map[string]int64, len(entries))
+	}
 	for _, e := range entries {
 		pid, cerr := strconv.Atoi(e.Name())
 		if cerr != nil {
 			continue
 		}
-		if pgrp, ticks, ok := statSample(pid); ok && pgrp == pgid {
-			cpu += ticks
+		pgrp, start, ticks, ok := statSample(pid)
+		if !ok || pgrp != pgid {
+			continue
 		}
+		key := strconv.Itoa(pid) + ":" + strconv.FormatInt(start, 10)
+		if ticks > a.cpuSeen[key] {
+			a.cpuSeen[key] = ticks
+		}
+	}
+	var cpu int64
+	for _, v := range a.cpuSeen {
+		cpu += v
 	}
 	return cpu / cpuActivityStep
 }
 
-// statSample 读 /proc/<pid>/stat 的进程组号与累计 CPU 时间（jiffies）。
-func statSample(pid int) (pgrp int, cpuTicks int64, ok bool) {
+const workActivityMaxEntries = 256 // workDir 采样上限：idle 每窗口跑一次，代价不能随 workDir 大小走
+
+func (a *Attempt) workActivity() string {
+	if a.workDir == "" {
+		return ""
+	}
+	var b strings.Builder
+	seen := 0
+	_ = filepath.WalkDir(a.workDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
+		}
+		fmt.Fprintf(&b, "%s:%d:%d;", path, info.Size(), info.ModTime().UnixNano())
+		seen++
+		if seen >= workActivityMaxEntries {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return b.String()
+}
+
+// statSample 读 /proc/<pid>/stat 的进程组号、启动时刻与累计 CPU 时间（jiffies）。
+func statSample(pid int) (pgrp int, startTime int64, cpuTicks int64, ok bool) {
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	// 按最后一个 ')' 切：comm 里可能有空格和括号；切完 fields[0] 是 state，故 pgrp=[2]、
-	// utime/stime=[11]/[12]。
+	// starttime=[19]、utime/stime=[11]/[12]。
 	i := bytes.LastIndexByte(raw, ')')
 	if i < 0 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	fields := strings.Fields(string(raw[i+1:]))
-	if len(fields) < 13 {
-		return 0, 0, false
+	if len(fields) < 20 {
+		return 0, 0, 0, false
 	}
 	pgrp, e1 := strconv.Atoi(fields[2])
-	utime, e2 := strconv.ParseInt(fields[11], 10, 64)
-	stime, e3 := strconv.ParseInt(fields[12], 10, 64)
-	if e1 != nil || e2 != nil || e3 != nil {
-		return 0, 0, false
+	start, e2 := strconv.ParseInt(fields[19], 10, 64)
+	utime, e3 := strconv.ParseInt(fields[11], 10, 64)
+	stime, e4 := strconv.ParseInt(fields[12], 10, 64)
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
+		return 0, 0, 0, false
 	}
-	return pgrp, utime + stime, true
+	return pgrp, start, utime + stime, true
 }
 
 func (a *Attempt) artifactActivity() string { // 路径 + 大小 + mtime 指纹（不读内容）。
@@ -820,7 +890,6 @@ func (a *Attempt) waitProcess() {
 	a.setGroupReaped(pgid <= 0 || !groupAlive(pgid))
 }
 
-// finalizeResult 计算终态、导出/上传托管副本并上报 task.result。
 func (a *Attempt) finalizeResult() {
 	a.mu.Lock()
 	terminating := a.terminating
@@ -836,7 +905,7 @@ func (a *Attempt) finalizeResult() {
 	if terminating && isCancelReason(termReason) {
 		// 取消走 cancel.ack，不再发 task.result（中枢已按取消推进）。
 		a.setPhase(protocol.TaskPhaseCancelled, termReason, "")
-		a.finishRecord(protocol.TaskPhaseCancelled)
+		a.finishRecord(protocol.TaskPhaseCancelled, nil)
 		return
 	}
 
@@ -899,8 +968,6 @@ func (a *Attempt) finalizeResult() {
 	}
 
 	a.setPhase(phase, reasonCode, message)
-	a.finishRecord(phase)
-	frame := a.resultFrame(phase, reasonCode, message, startedAt, finishedAt, exitCode)
 	// Cancellation/deadline can arrive during export or a blocked upload. Do not
 	// publish a result assembled under the old snapshot of leaseOK/terminating.
 	if !a.authorized() {
@@ -915,19 +982,20 @@ func (a *Attempt) finalizeResult() {
 			reason = protocol.ReasonLeaseExpired
 		}
 		a.setPhase(phase, reason, "产物/结果阶段授权已停止")
-		a.finishRecord(phase)
+		a.finishRecord(phase, nil)
 		a.r.sendCancelAck(&protocol.CancelAckFrame{
 			Type: protocol.FrameCancelAck, TaskID: a.taskID, Attempt: a.attempt,
 			LeaseID: a.leaseID, Slot: intPtr(a.slot), ProcessGroupReaped: a.groupReapedNow(),
 		})
 		return
 	}
+	frame := a.resultFrame(phase, reasonCode, message, startedAt, finishedAt, exitCode)
+	a.finishRecord(phase, frame)
 	if frame != nil {
 		a.r.sendResult(frame)
 	}
 }
 
-// uploadManifests 逐个上传系统托管副本；只在仍有租约授权时进行。
 func (a *Attempt) uploadManifests(manifest []resultstore.Manifest) error {
 	if len(manifest) == 0 {
 		return nil
@@ -965,8 +1033,8 @@ func (a *Attempt) setPhase(phase protocol.TaskPhase, reason, message string) {
 	a.mu.Unlock()
 }
 
-// finishRecord 把终态与（本机）托管清单写进 meta（重启后 GC 的唯一依据）。
-func (a *Attempt) finishRecord(phase protocol.TaskPhase) {
+// finishRecord 写入终态、托管清单与待确认的 task.result（同一次写，重启后能原样补发）。
+func (a *Attempt) finishRecord(phase protocol.TaskPhase, frame *protocol.TaskResultFrame) {
 	if a.record == nil {
 		return
 	}
@@ -974,7 +1042,7 @@ func (a *Attempt) finishRecord(phase protocol.TaskPhase) {
 	finishedAt := a.finishedAt
 	a.mu.Unlock()
 	a.record.SetReaped(a.groupReapedNow())
-	if err := a.record.Finish(string(phase), a.manifest, finishedAt); err != nil {
+	if err := a.record.FinishResult(string(phase), a.manifest, finishedAt, frame); err != nil {
 		a.r.logf("runner: 写 attempt meta 失败：%v", err)
 	}
 }
@@ -1011,8 +1079,6 @@ func (a *Attempt) resultFrame(phase protocol.TaskPhase, reason, message string,
 	}
 }
 
-// fail 记录启动前错误（HOME/workDir/requirement/files_escape）。
-//
 // 只记录状态：终态上报统一走 finalizeResult，避免同一次 attempt 发两条 result。
 func (a *Attempt) fail(reason, message string) {
 	if reason == "" {
@@ -1041,7 +1107,6 @@ func (a *Attempt) groupReapedNow() bool {
 	return a.groupReaped
 }
 
-// setGroupReaped 记录「进程组是否已确认回收」的物理事实。
 func (a *Attempt) setGroupReaped(reaped bool) {
 	a.groupMu.Lock()
 	a.groupReaped = reaped

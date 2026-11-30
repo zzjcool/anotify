@@ -94,7 +94,7 @@ func newCapTestEnv(t *testing.T) *capTestEnv {
 		db:     db,
 		deps:   deps,
 		mux:    mux,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID},
+		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
 		nsA:    defaultNS.ID,
 		nsB:    secondNS.ID,
 		slugA:  defaultNS.Slug,
@@ -363,6 +363,88 @@ func TestCapabilityResourceCreateAndGet(t *testing.T) {
 	rec = env.do(t, http.MethodGet, env.capPath(env.nsA, "missing-one", ""), nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("GET 不存在: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCapabilityResourceRetryWarning(t *testing.T) {
+	env := newCapTestEnv(t)
+
+	assertWarning := func(t *testing.T, doc map[string]any, want int, what string) string {
+		t.Helper()
+		raw, ok := doc["warnings"]
+		if want == 0 {
+			if ok {
+				t.Fatalf("%s 不应有写入期提示，实际 %#v", what, raw)
+			}
+			return ""
+		}
+		warnings := capArray(t, raw, what+" warnings")
+		if len(warnings) != want {
+			t.Fatalf("%s 应当 %d 条写入期提示，实际 %d 条: %#v", what, want, len(warnings), warnings)
+		}
+		msg, _ := warnings[0].(string)
+		return msg
+	}
+
+	doc := capabilityBody("retryable", 0, "#!/bin/sh\necho retryable\n")
+	doc["spec"].(map[string]any)["lifecycle"] = map[string]any{
+		"idempotent": false, "maxAttempts": 3, "timeoutSec": 60,
+	}
+	rec := env.do(t, http.MethodPost, env.capPath(env.nsA, "", ""), doc)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("非幂等 + maxAttempts:3 必须能写入（提示不是拒绝）: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	created := decodeCapJSON(t, rec)
+	createdMeta := assertCapabilityEnvelope(t, created, "retryable")
+	msg := assertWarning(t, created, 1, "POST 201")
+	if !strings.Contains(msg, "maxAttempts: 1") {
+		t.Fatalf("提示必须给出「不该重跑就写 maxAttempts: 1」的出路，实际: %q", msg)
+	}
+	if !strings.Contains(msg, "idempotent=false") {
+		t.Fatalf("提示必须点名触发条件，实际: %q", msg)
+	}
+
+	rec = env.do(t, http.MethodGet, env.capPath(env.nsA, "retryable", ""), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	assertWarning(t, decodeCapJSON(t, rec), 0, "GET 200") // 读路径不带：写入期提示不是对象上的持久状态
+
+	rec = env.do(t, http.MethodPatch, env.capPath(env.nsA, "retryable", ""), map[string]any{ // 只改 displayName，正文没变
+		"metadata": map[string]any{
+			"displayName":     "可重跑",
+			"resourceVersion": capString(t, createdMeta, "resourceVersion"),
+		},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	assertWarning(t, decodeCapJSON(t, rec), 1, "PATCH 200") // 第二处赋值：PATCH 回执也要带
+
+	yamlDoc := capYAMLDoc("yaml-retryable", 0, "#!/bin/sh\necho yaml-retryable\n") +
+		"  lifecycle: {idempotent: false, maxAttempts: 3, timeoutSec: 60}\n"
+	rec = env.do(t, http.MethodPost, env.capPath(env.nsA, "", "yaml"), yamlBody(yamlDoc))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /yaml: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := assertWarning(t, decodeCapJSON(t, rec), 1, "POST /yaml 201"); got != msg { // 同一个 createCore
+		t.Fatalf("两条写入口的提示必须同一条：\nJSON: %q\nYAML: %q", msg, got)
+	}
+
+	for _, tc := range []struct { // 绝不重跑 / 幂等 → 201 且没有 warnings 键
+		name      string
+		lifecycle map[string]any
+	}{
+		{"once", map[string]any{"idempotent": false, "maxAttempts": 1, "timeoutSec": 60}},
+		{"safe", map[string]any{"idempotent": true, "maxAttempts": 3, "timeoutSec": 60}},
+	} {
+		body := capabilityBody(tc.name, 0, "#!/bin/sh\necho "+tc.name+"\n")
+		body["spec"].(map[string]any)["lifecycle"] = tc.lifecycle
+		rec := env.do(t, http.MethodPost, env.capPath(env.nsA, "", ""), body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: status=%d body=%s", tc.name, rec.Code, rec.Body.String())
+		}
+		assertWarning(t, decodeCapJSON(t, rec), 0, "create "+tc.name)
 	}
 }
 
@@ -1048,8 +1130,6 @@ func TestCapabilityDeployNodesOmittedUsesDeployCandidates(t *testing.T) {
 	}
 }
 
-// ---------- 8) edges 投影 与 capability-templates ----------
-
 func TestCapabilityResourceEdgesAndTemplates(t *testing.T) {
 	env := newCapTestEnv(t)
 	env.createCapability(t, env.nsA, "downstream", "#!/bin/sh\necho d\n")
@@ -1094,8 +1174,6 @@ func TestCapabilityResourceEdgesAndTemplates(t *testing.T) {
 	}
 }
 
-// ---------- 9) 未登录一律 401 ----------
-
 func TestCapabilityResourceRequiresSession(t *testing.T) {
 	env := newCapTestEnv(t)
 	req := httptest.NewRequest(http.MethodGet, env.capPath(env.nsA, "", ""), nil)
@@ -1109,8 +1187,6 @@ func TestCapabilityResourceRequiresSession(t *testing.T) {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
 }
-
-// ---------- 10) 空列表纪律 ----------
 
 func TestCapabilityResourceEmptyLists(t *testing.T) {
 	env := newCapTestEnv(t)
@@ -1325,8 +1401,6 @@ func TestCapabilityStatusNodesEmptyWhenNeverDeployed(t *testing.T) {
 	}
 }
 
-// ---------- 12) /yaml：存储定义的规范化重建（完整 spec + 最高版本） ----------
-
 // TestCapabilityResourceYAMLFullSpec 钉住三条契约边界（CONTRACT-capability-yaml §1.1）：
 //
 //	① 序列化的是**完整** spec（`run.files` 全文）—— 默认读面剥正文的纪律不适用于这个端点；
@@ -1424,5 +1498,60 @@ func TestCapabilityResourceYAMLFullSpec(t *testing.T) {
 	}
 	if got := anon.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("未登录 GET /yaml 的 Cache-Control = %q, want no-store", got)
+	}
+}
+
+// nodeRejectionUnknownField 是节点对未知字段包体的**实际回执**（cmd/anode/internal/capability
+// 的 Error() 形态，由那边的 TestDeployUnknownFieldAckPinsWireReason 钉住）：上一轮这里自造了
+// 裸 `unknown_field: …`，与线上形状不符，前缀判于是永远不中、验收 1 落空（#722 返工点）。
+const nodeRejectionUnknownField = `bad_artifact（HTTP 200）：unknown_field: json: unknown field "concurrency"`
+
+// TestCapabilityStatusNodesReasonForRejectedDeployment 节点拒收包体时 nodes[] 必须说出为什么（#722）。
+func TestCapabilityStatusNodesReasonForRejectedDeployment(t *testing.T) {
+	env := newCapTestEnv(t)
+	env.createCapabilityVersion(t, env.nsA, "rejected-cap", 1, "#!/bin/sh\necho r\n")
+	env.deployNode(t, "node-old", "", nil)
+	env.deployNode(t, "node-fieldpath", "", nil)
+	env.deployNode(t, "node-broken", "", nil)
+	env.deployNode(t, "node-ok", "", nil)
+
+	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-old")
+	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-fieldpath")
+	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-broken")
+	env.deployVersion(t, env.nsA, "rejected-cap", 1, "node-ok")
+	env.markDeploymentResult(t, env.nsA, "rejected-cap", 1, store.DeploymentFailed,
+		nodeRejectionUnknownField, "node-old")
+	// unknown_field_path 是 fieldPath 不在封闭集合（作者错），不是节点旧：不能归一成 node_too_old。
+	pathReject := `bad_artifact（HTTP 200）：unknown_field_path: fieldPath "status.foo" 不在封闭集合里`
+	env.markDeploymentResult(t, env.nsA, "rejected-cap", 1, store.DeploymentFailed,
+		pathReject, "node-fieldpath")
+	env.markDeploymentResult(t, env.nsA, "rejected-cap", 1, store.DeploymentFailed,
+		"digest_mismatch（HTTP 200）：请求 sha256:aa，响应 sha256:bb", "node-broken")
+	env.markDeploymentApplied(t, env.nsA, "rejected-cap", 1, "node-ok")
+
+	status := env.capabilityStatus(t, env.nsA, "rejected-cap")
+	reasons := map[string]string{}
+	for _, item := range capArray(t, status["nodes"], "status.nodes") {
+		node := capObject(t, item, "status.nodes[]")
+		name := capString(t, node, "name")
+		if raw, ok := node["reason"]; ok {
+			text, isString := raw.(string)
+			if !isString {
+				t.Fatalf("status.nodes[] %s 的 reason 不是字符串: %#v", name, raw)
+			}
+			reasons[name] = text
+		}
+	}
+	if got := reasons["node-old"]; got != "node_too_old" {
+		t.Fatalf("老节点拒收 unknown_field 时 reason = %q，want node_too_old（不能只留一句 missing）", got)
+	}
+	if got := reasons["node-fieldpath"]; got != pathReject {
+		t.Fatalf("unknown_field_path 是作者错，不能算节点旧：reason = %q", got)
+	}
+	if want := "digest_mismatch（HTTP 200）：请求 sha256:aa，响应 sha256:bb"; reasons["node-broken"] != want {
+		t.Fatalf("非字段类拒收要原样给出：reason = %q", reasons["node-broken"])
+	}
+	if got, ok := reasons["node-ok"]; ok {
+		t.Fatalf("部署成功的节点不该带 reason，得到 %q", got)
 	}
 }

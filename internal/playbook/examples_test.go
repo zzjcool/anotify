@@ -3,11 +3,16 @@ package playbook
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/zzjcool/anotify/internal/artifact"
+	"github.com/zzjcool/anotify/internal/protocol"
 )
 
 var machinePathPrefixes = []string{"/home/", "/Users/", "/root/"}
@@ -32,41 +37,7 @@ func TestExamplePackagesRender(t *testing.T) {
 		if err != nil || !info.IsDir() {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, "values.demo.json"))
-		if err != nil {
-			t.Fatalf("%s 缺少 values.demo.json（示例必须能一键渲染）: %v", dir, err)
-		}
-		var values map[string]any
-		if err := json.Unmarshal(raw, &values); err != nil {
-			t.Fatalf("%s values.demo.json: %v", dir, err)
-		}
-		files := map[string]string{}
-		root := dir
-		_ = filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
-			if err != nil || fi.IsDir() {
-				return err
-			}
-			switch filepath.Ext(p) {
-			case ".yaml", ".json", ".md":
-			default:
-				return nil
-			}
-			b, rerr := os.ReadFile(p)
-			if rerr != nil {
-				return rerr
-			}
-			rel, _ := filepath.Rel(root, p)
-			files[rel] = string(b)
-			return nil
-		})
-		pkg, err := Parse(files)
-		if err != nil {
-			t.Fatalf("%s Parse: %v", dir, err)
-		}
-		res, err := Render(pkg, values)
-		if err != nil {
-			t.Fatalf("%s Render: %v", dir, err)
-		}
+		res := loadExample(t, dir)
 		for _, c := range res.Capabilities {
 			if strings.TrimSpace(c.Spec.Run.Entrypoint) == "" {
 				t.Fatalf("%s/%s 没有 entrypoint", dir, c.Metadata.Name)
@@ -279,5 +250,72 @@ func TestIssueFixAgentArgsDefaultStreamsJSON(t *testing.T) {
 			t.Fatalf("%s 的脚本兜底与 schema 默认值 %q 不一致：直接跑脚本的人会拿到另一个参数",
 				c.Metadata.Name, want)
 		}
+	}
+}
+
+func TestIssueFixFallbackCarriesFailureReason(t *testing.T) {
+	dir := "../../examples/playbooks/issue-fix"
+	files := map[string]string{}
+	_ = filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return err
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	res, err := Render(pkg, map[string]any{"project": "anotify", "repo": "zzjcool/anotify"})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	var record *artifact.Artifact
+	for _, c := range res.Capabilities {
+		if strings.HasSuffix(c.Metadata.Name, "-record") {
+			record = c
+		}
+		fb := c.Spec.Lifecycle.OnFailure
+		if fb == nil {
+			continue
+		}
+		var covered bool
+		for _, reason := range fb.Reasons {
+			if reason == protocol.ReasonMaxAttemptsExceeded {
+				covered = true
+			}
+		}
+		if !covered {
+			t.Fatalf("%s 的 onFailure.reasons = %v，缺 max_attempts_exceeded：预算用尽后 issue "+
+				"上不会再有结论（#771）", c.Metadata.Name, fb.Reasons)
+		}
+	}
+	if record == nil {
+		t.Fatal("没找到 record 能力")
+	}
+	var schema struct {
+		Properties map[string]any `json:"properties"`
+	}
+	if err := json.Unmarshal(record.Spec.Params, &schema); err != nil {
+		t.Fatalf("record.params 不是对象: %v", err)
+	}
+	const failureReasonParam = "failure_reason"
+	if _, ok := schema.Properties[failureReasonParam]; !ok {
+		t.Fatalf("record.params 没声明 %q：平台注入的真实失败码会被 PrepareParams 丢掉，脚本读不到（#771）",
+			failureReasonParam)
+	}
+	if body := record.Spec.Run.Files[record.Spec.Run.Entrypoint]; !strings.Contains(body, "ANOTIFY_PARAM_FAILURE_REASON") {
+		t.Fatal("record 脚本没读 ANOTIFY_PARAM_FAILURE_REASON：失败码传到了但话术仍只有一句（#771）")
 	}
 }

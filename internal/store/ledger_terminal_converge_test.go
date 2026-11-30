@@ -23,11 +23,12 @@ func TestConvergeTerminalLedgersReleasesTerminalSlots(t *testing.T) {
 		name         string
 		phase        string
 		cancelAgeSec int64 // >0 = 取消在飞但 cancel.ack 永不到来
+		wantHeld     bool  // 宽限内必须原样留着（不收敛、不释槽）
 	}{
-		{name: "succeeded", phase: TaskSucceeded},
-		{name: "failed", phase: TaskFailed},
+		{name: "succeeded", phase: TaskSucceeded, wantHeld: true},
+		{name: "failed", phase: TaskFailed, wantHeld: true},
 		{name: "cancelled_ack_lost", phase: TaskCancelled, cancelAgeSec: terminalSlotGrace + 60},
-		{name: "abandoned", phase: TaskAbandoned},
+		{name: "abandoned", phase: TaskAbandoned, wantHeld: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -42,17 +43,32 @@ func TestConvergeTerminalLedgersReleasesTerminalSlots(t *testing.T) {
 				t.Fatalf("grant 之后应恰好占 1 个槽，得到 %d", busy)
 			}
 			now := Now()
+			finishedAt := now - tc.cancelAgeSec
 			var cancelAt any
 			if tc.cancelAgeSec > 0 {
-				cancelAt = now - tc.cancelAgeSec
+				cancelAt = finishedAt
 			}
 			if _, err := db.Exec( // 终态是事实，占槽是没收回去的旧绑定
 				`UPDATE tasks SET phase = ?, finished_at = ?, cancel_requested_at = ? WHERE id = ?`,
-				tc.phase, now, cancelAt, task.ID); err != nil {
+				tc.phase, finishedAt, cancelAt, task.ID); err != nil {
 				t.Fatalf("造终局仍占槽的行: %v", err)
 			}
 
-			first, err := db.ConvergeTerminalLedgers(ctx, now)
+			at := now
+			if tc.wantHeld {
+				held, herr := db.ConvergeTerminalLedgers(ctx, at)
+				if herr != nil {
+					t.Fatalf("宽限内收敛: %v", herr)
+				}
+				if held.AttemptsReaped != 0 || held.SlotsReleased != 0 {
+					t.Fatalf("终态行在宽限内不得被收敛（#798），得到 %+v", held)
+				}
+				if busy := v4BusySlots(t, db, node.ID); busy != 1 {
+					t.Fatalf("宽限内槽位必须原样留着，得到 busy=%d", busy)
+				}
+				at += terminalSlotGrace + 1
+			}
+			first, err := db.ConvergeTerminalLedgers(ctx, at)
 			if err != nil {
 				t.Fatalf("首次收敛: %v", err)
 			}
@@ -73,7 +89,7 @@ func TestConvergeTerminalLedgersReleasesTerminalSlots(t *testing.T) {
 				t.Fatalf("终态任务必须清槽账 busy_*（#682：否则这一格永久消失），仍有 %d 个槽被占", busy)
 			}
 
-			second, err := db.ConvergeTerminalLedgers(ctx, now+1)
+			second, err := db.ConvergeTerminalLedgers(ctx, at+1)
 			if err != nil {
 				t.Fatalf("二次收敛: %v", err)
 			}
@@ -86,6 +102,66 @@ func TestConvergeTerminalLedgersReleasesTerminalSlots(t *testing.T) {
 			}
 			if *again.ReapedAt != *att.ReapedAt || again.ReclaimReason != att.ReclaimReason {
 				t.Fatalf("二次收敛不得改行：before %+v after %+v", att, again)
+			}
+		})
+	}
+}
+
+// TestConvergeTerminalLedgersAnchorsResultsOnHubClock 钉住宽限用的是中枢时钟：结果路径把节点上报的
+// finished_at 写进 tasks.finished_at（execution_auth.go），中枢时刻只写 result_accepted_at。锚点若先取
+// finished_at：节点时钟超前 → 这一格在中枢追上之前永不收敛；落后 → 600s 宽限被整个绕掉（#798 的提前释槽
+// 风险原样存在）。
+func TestConvergeTerminalLedgersAnchorsResultsOnHubClock(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		finishedAt int64 // 相对中枢 now 的节点时钟偏差（秒）
+	}{
+		{name: "node_clock_ahead", finishedAt: 86400},
+		{name: "node_clock_behind", finishedAt: -86400},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			db := newTestDB(t)
+			ctx := context.Background()
+			nsID, _ := newTestNS(t, db)
+			c := capWithLimits(t, db, nsID, "terminal-clock-"+tc.name, 1, 1)
+			node := v4Node(t, db, "terminal-clock-"+tc.name+"-node", 1)
+			task := v4Task(t, db, nsID, c, "tr_terminal_clock_"+tc.name, "")
+			_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-clock-"+tc.name)
+			now := Now()
+			if _, err := db.Exec(
+				`UPDATE tasks SET phase = ?, reported = 1, result_accepted_at = ?, finished_at = ? WHERE id = ?`,
+				TaskSucceeded, now, now+tc.finishedAt, task.ID); err != nil {
+				t.Fatalf("造节点报结果的终态行: %v", err)
+			}
+
+			held, err := db.ConvergeTerminalLedgers(ctx, now)
+			if err != nil {
+				t.Fatalf("宽限内收敛: %v", err)
+			}
+			if held.AttemptsReaped != 0 || held.SlotsReleased != 0 {
+				t.Fatalf("中枢时钟仍在宽限内，节点时钟不得驱动收敛，得到 %+v", held)
+			}
+			att, err := db.GetTaskAttempt(ctx, task.ID, attempt)
+			if err != nil {
+				t.Fatalf("读 attempt: %v", err)
+			}
+			if att.ReapedAt != nil {
+				t.Fatalf("宽限内不得写 reaped：%+v", att)
+			}
+			if busy := v4BusySlots(t, db, node.ID); busy != 1 {
+				t.Fatalf("宽限内槽位必须原样留着，得到 busy=%d", busy)
+			}
+
+			got, err := db.ConvergeTerminalLedgers(ctx, now+terminalSlotGrace+1)
+			if err != nil {
+				t.Fatalf("宽限后收敛: %v", err)
+			}
+			if got.AttemptsReaped != 1 || got.SlotsReleased != 1 {
+				t.Fatalf("中枢时钟过了宽限就必须收敛，得到 %+v", got)
+			}
+			if busy := v4BusySlots(t, db, node.ID); busy != 0 {
+				t.Fatalf("收敛后槽位必须收回，得到 busy=%d", busy)
 			}
 		})
 	}
@@ -172,7 +248,15 @@ func TestConvergeTerminalLedgersRecoversSlotLeakedByRetry(t *testing.T) {
 		t.Fatalf("重排不写 reaped（旧进程可能还在跑，等节点事实），此处应仍为 NULL：%+v", leaked)
 	}
 
-	got, err := db.ConvergeTerminalLedgers(ctx, Now())
+	if held, herr := db.ConvergeTerminalLedgers(ctx, Now()); herr != nil {
+		t.Fatalf("宽限内收敛: %v", herr)
+	} else if held.AttemptsReaped != 0 || held.SlotsReleased != 0 {
+		t.Fatalf("终态行在宽限内不得被收敛（#798），得到 %+v", held)
+	}
+	if busy := v4BusySlots(t, db, node.ID); busy != 1 {
+		t.Fatalf("宽限内旧 attempt 的槽必须继续压着，得到 busy=%d", busy)
+	}
+	got, err := db.ConvergeTerminalLedgers(ctx, Now()+terminalSlotGrace+1)
 	if err != nil {
 		t.Fatalf("收敛: %v", err)
 	}

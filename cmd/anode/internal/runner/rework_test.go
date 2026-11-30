@@ -317,7 +317,10 @@ func TestReworkTerminalUnreapedRestartProtectsUntilPhysicalDeath(t *testing.T) {
 			if findResult(h.sender.snapshot(), "historical", 3) != nil {
 				t.Fatal("recovery restored old result authority")
 			}
-			removed, errs = opts.Results.Collect(time.Now().Add(2*time.Second), r.ActiveTasks())
+			h.waitUntil(t, "delivery mark persisted, expired record collectable", func() bool {
+				removed, errs = opts.Results.Collect(time.Now().Add(2*time.Second), r.ActiveTasks())
+				return len(removed) > 0 && len(errs) == 0
+			}, testWaitLimit)
 			if len(removed) == 0 || len(errs) != 0 {
 				t.Fatalf("reaped terminal record remains GC protected: %v %v", removed, errs)
 			}

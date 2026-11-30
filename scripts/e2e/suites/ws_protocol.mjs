@@ -18,16 +18,16 @@
  *   D. 派发：task.dispatch **不授执行权**（没有 leaseId/attemptToken）/ proposedAttempt=1 /
  *      configRevision 与 welcome 同源 / assignment 有窗口
  *   E. 授权：accept 用对名字+真实 slot → lease.grant（attempt 才计数）/ lease.renew → lease.ack /
- *      错 lease 的 renew 不回 ack / accept 错节点名或缺失 slot 是协议违例（1008）
- *   F. 结果绑定：错 attempt / 错 lease / 取消在飞 → **不回 result.ack** 且任务不动 /
+ *      错 lease 的 renew 回显式否定（accepted=false） / accept 错节点名或缺失 slot 是协议违例（1008）
+ *   F. 结果绑定：错 attempt / 错 lease / 取消在飞 → **显式否定**（accepted=false）且任务不动 /
  *      正确绑定 → accepted=true，任务终态、槽位释放
  *   G. 日志：GET logs → 中枢发 logs_request → 回 logs_response → 行序/流分开；
  *      没有档案（pending 任务 / 节点回 no_local_archive）→ **410 no_local_archive**
  *   H. 取消：task.cancel 带完整历史绑定（taskId+attempt+leaseId+slot+reason+grace）/
  *      错绑定的 cancel.ack 不清槽 / 正确绑定 → cancelled + 槽位真释放 /
  *      pending 取消直接终态（attempt=0）/ 重复取消 → 409
- *   I. 帧边界：未知帧不断连（后续 config.get 仍工作）/ 坏 JSON → 1003 /
- *      方向错误（节点发下行帧）→ 1008 / 超大帧 → 连接被断（1 MiB 软上限）
+ *   I. 帧边界：未知帧不断连（后续 config.get 仍工作）/ 已认证会话里坏 JSON → 1003 /
+ *      握手期协议违例（首帧坏 JSON、方向错误）→ 1002 / 超大帧 → 连接被断（1 MiB 软上限）
  *
  * 纪律：所有「等一帧」都有上限；「不该来」的断言用有界窗口（并明确写出窗口），
  * 不用 sleep 猜状态。
@@ -85,7 +85,6 @@ async function mkMock(base, name, token) {
 		async waitFrame(type, pred = () => true, timeoutMs = 6000) {
 			return pollUntil(`收到 ${type} 帧`, async () => frames.find((f) => f.type === type && pred(f)), { timeoutMs });
 		},
-		// framesOf 取某类帧的全部实例（诊断用）。
 		framesOf(type) {
 			return frames.filter((f) => f.type === type);
 		},
@@ -403,15 +402,18 @@ async function partExecution(base, session, seeded, node, cap, capSource) {
 	const leaseAck = await mock.waitFrame("lease.ack", (f) => f.taskId === taskId);
 	H.eq("lease.ack 的 attempt 与 grant 一致", leaseAck.attempt, 1);
 	H.eq("lease.ack 的 leaseId 与 grant 一致", leaseAck.leaseId, grant.leaseId);
+	H.eq("续租成功回显式 accepted=true", leaseAck.accepted, true);
 
-	// 错 lease 的续租：不回 ack（节点按最后一次 ACK + 本地 deadline 自行停止）。
+	// 错 lease 的续租：回显式否定（accepted=false + reason），节点据此收敛本地执行。
 	mock.reset();
 	mock.conn.send({ type: "lease.renew", taskId, attempt: grant.attempt, leaseId: "lse_bogus" });
-	await sleep(400);
-	H.eq("错 lease 的 renew 不回 lease.ack（不伪造续租成功）", mock.framesOf("lease.ack").length, 0);
+	const renewNack = await mock.waitFrame("lease.ack", (f) => f.taskId === taskId);
+	H.eq("错 lease 的 renew 回显式否定", renewNack.accepted, false);
+	H.eq("否定回执带封闭原因码", renewNack.reason, "authorization_revoked");
+	H.eq("否定回执只发一条", mock.framesOf("lease.ack").length, 1);
 	H.check("错 lease 的 renew 也不断连（业务拒绝 ≠ 协议违例）", mock.closed() === null, JSON.stringify(mock.closed()));
 
-	console.log("--- F. 结果绑定：错 attempt / 错 lease / 取消在飞都不 ACK ---");
+	console.log("--- F. 结果绑定：错 attempt / 错 lease / 取消在飞都回显式否定 ---");
 	const resultBase = {
 		type: "task.result",
 		taskId,
@@ -427,13 +429,17 @@ async function partExecution(base, session, seeded, node, cap, capSource) {
 	mock.conn.send({ ...resultBase, attempt: 99 });
 	mock.conn.send({ ...resultBase, attempt: grant.attempt, leaseId: "lse_bogus" });
 	await sleep(500);
-	H.eq("错 attempt / 错 lease 的 result 一条 ack 都不回", mock.framesOf("result.ack").length, 0);
+	const resultNacks = mock.framesOf("result.ack");
+	H.eq("错 attempt / 错 lease 的 result 各回一条显式否定", resultNacks.length, 2);
+	H.check("否定回执都不是 accepted=true 且带原因",
+		resultNacks.every((f) => f.accepted === false && f.reason === "authorization_revoked"), JSON.stringify(resultNacks));
 	{
 		const t = await getTask(base, session, taskId);
 		H.eq("被拒的 result 没有改动任务相位（仍 running）", t.status?.phase, "running");
 		H.check("被拒的 result 没有写 summary", (t.status?.result?.summary || "") === "", String(t.status?.result?.summary));
 	}
 
+	mock.reset(); // 前两条否定回执已经断言过：这里只等**这一条** result 的结论。
 	mock.conn.send({ ...resultBase, attempt: grant.attempt });
 	const ack = await mock.waitFrame("result.ack", (f) => f.taskId === taskId);
 	H.eq("正确绑定的 result → accepted=true", ack.accepted, true);
@@ -560,7 +566,7 @@ async function partCancel(base, session, seeded, mock, capSource, pendingSource)
 		H.eq("取消意图落库但任务仍在跑（终态由 cancel.ack 裁定）", t.status?.phase, "running");
 	}
 
-	// 取消在飞时到了 result：不得 ACK（结果由 cancel.ack 裁定，不能被一次 result 抢先定终态）。
+	// 取消在飞时到了 result：不得 accepted=true（结果由 cancel.ack 裁定，不能被一次 result 抢先定终态）。
 	mock.reset();
 	mock.conn.send({
 		type: "task.result",
@@ -575,7 +581,10 @@ async function partCancel(base, session, seeded, mock, capSource, pendingSource)
 		finishedAt: new Date().toISOString(),
 	});
 	await sleep(400);
-	H.eq("取消在飞时的 result 不回 ack", mock.framesOf("result.ack").length, 0);
+	const cancelRace = mock.framesOf("result.ack");
+	H.eq("取消在飞时的 result 回一条显式否定", cancelRace.length, 1);
+	H.check("否定原因说明它已不可能被接受",
+		cancelRace[0]?.accepted === false && cancelRace[0]?.reason === "task_not_running", JSON.stringify(cancelRace));
 
 	// 错绑定的 cancel.ack：不清槽、不改相位（fail closed）。
 	const bogus = { ...{ type: "cancel.ack", taskId, attempt: grant.attempt, slot: 0, processGroupReaped: true } };
@@ -618,6 +627,22 @@ async function partCancel(base, session, seeded, mock, capSource, pendingSource)
 	}
 }
 
+async function partLegacyLeaseNack(base, node) {
+	console.log("--- J. 旧节点（hello 没有 protocolFeatures）的续租被拒：旧契约 = 静默 ---");
+	const mock = await mkMock(base, node.name, node.token);
+	const hello = N.nodeHello({ name: node.name, token: node.token, namespaces: [NS], slots: 1 });
+	delete hello.protocolFeatures;
+	mock.conn.send(hello);
+	await mock.waitFrame("welcome", () => true, 5000);
+	mock.reset();
+	mock.conn.send({ type: "lease.renew", taskId: "tsk_legacy_none", attempt: 1, leaseId: "lse_legacy_none" });
+	mock.conn.send({ type: "config.get" });
+	await mock.waitFrame("welcome", () => true, 5000);
+	H.eq("旧节点收不到续租否定回执（否则它读成续租成功）", mock.framesOf("lease.ack").length, 0);
+	H.check("旧节点会话没有被业务拒绝拆掉", mock.closed() === null, JSON.stringify(mock.closed()));
+	mock.close();
+}
+
 // ---------- I. 帧边界 ----------
 async function partFrameBoundaries(base, session, node) {
 	console.log("--- I. 帧边界：未知帧不断连 / 坏 JSON 1003 / 方向错误 1008 ---");
@@ -634,11 +659,11 @@ async function partFrameBoundaries(base, session, node) {
 		mock.close();
 	}
 	// 坏 JSON 分两种时机，答案不同（都是真事实，各自钉住）：
-	//   ① 握手期（首帧就不是 JSON）：连 hello 都没解出来 → 1008 handshake failed；
+	//   ① 握手期（首帧就不是 JSON）：连 hello 都没解出来 → 1002（协议违例，#590 起不再回身份类 1008）；
 	//   ② 已认证会话里：读循环判 bad_frame → 1003（UnsupportedData）。
 	{
 		const closed = await closeExpect(base, node, (m) => m.conn.sendRaw("{not-json"));
-		H.eq("首帧坏 JSON（握手期）→ 1008 handshake failed", closed?.code, 1008);
+		H.eq("首帧坏 JSON（握手期）→ 1002 handshake failed: protocol", closed?.code, 1002);
 	}
 	{
 		const closed = await closeExpect(base, node, (m) => {
@@ -647,10 +672,10 @@ async function partFrameBoundaries(base, session, node) {
 		});
 		H.eq("已认证会话里的坏 JSON → 1003 bad_frame", closed?.code, 1003);
 	}
-	// 方向错误：节点发了只该由中枢下发的帧（task.dispatch）→ 1008。
+	// 方向错误：握手期首帧就是只该由中枢下发的帧（task.dispatch）→ 1002（协议违例，#590）。
 	{
 		const closed = await closeExpect(base, node, (m) => m.conn.send({ type: "task.dispatch", taskId: "x" }));
-		H.eq("节点发下行帧 → 1008（方向错误是协议违例）", closed?.code, 1008);
+		H.eq("节点发下行帧 → 1002（握手期方向错误是协议违例）", closed?.code, 1002);
 	}
 	// accept 形状不合法（缺 slot / slot 负数 / node 不是自己）→ 1008。
 	for (const [label, frame] of [
@@ -720,6 +745,9 @@ async function main() {
 		// I. 帧边界（用独立节点，避免影响前面的会话）
 		const edgeNode = await mkNode(server.base, session, "ws-edge-node");
 		await partFrameBoundaries(server.base, session, edgeNode);
+
+		const legacyNode = await mkNode(server.base, session, "ws-legacy-node");
+		await partLegacyLeaseNack(server.base, legacyNode);
 	} finally {
 		for (const m of mocks) {
 			try {

@@ -542,17 +542,21 @@ func manyNames(n int) []string {
 }
 
 func TestEntrypointRules(t *testing.T) {
-	cases := map[string]string{
-		"缺 entrypoint":   strings.Replace(minimalYAML, "    entrypoint: run.sh\n", "", 1),
-		"entrypoint 不存在": strings.Replace(minimalYAML, "    entrypoint: run.sh", "    entrypoint: main.sh", 1),
-		"没有 shebang": strings.Replace(minimalYAML,
-			`      run.sh: "#!/bin/sh\necho hi\n"`, `      run.sh: "echo hi\n"`, 1),
+	cases := map[string]struct {
+		doc  string
+		code string
+	}{
+		"缺 entrypoint": {strings.Replace(minimalYAML, "    entrypoint: run.sh\n", "", 1), CodeEntrypointMissing},
+		"entrypoint 不存在": {strings.Replace(minimalYAML, "    entrypoint: run.sh", "    entrypoint: main.sh", 1),
+			CodeEntrypointNotInFiles},
+		"没有 shebang": {strings.Replace(minimalYAML,
+			`      run.sh: "#!/bin/sh\necho hi\n"`, `      run.sh: "echo hi\n"`, 1), CodeEntrypointNoShebang},
 	}
-	for name, doc := range cases {
+	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := Parse([]byte(doc))
-			if got := codeOf(t, err); got != CodeEntrypointNoShebang {
-				t.Fatalf("期望 %q，实际 %q（%v）", CodeEntrypointNoShebang, got, err)
+			_, err := Parse([]byte(c.doc))
+			if got := codeOf(t, err); got != c.code {
+				t.Fatalf("期望 %q，实际 %q（%v）", c.code, got, err)
 			}
 		})
 	}
@@ -755,6 +759,41 @@ func TestLifecycleValidation(t *testing.T) {
 		"spec:\n  lifecycle: {maxAttempts: 1, resultTtlSec: 0, timeoutSec: 86400}\n", 1)
 	if _, err := Parse([]byte(ok)); err != nil {
 		t.Fatalf("边界值应当合法：%v", err)
+	}
+}
+
+func TestWarningsNonIdempotentRetry(t *testing.T) {
+	cases := []struct {
+		name      string
+		lifecycle string
+		want      int
+	}{
+		{"非幂等 + 显式预算 3", "  lifecycle: {idempotent: false, maxAttempts: 3}\n", 1},
+		{"非幂等 + 省略预算（默认 3）", "  lifecycle: {idempotent: false}\n", 1},
+		{"非幂等 + 预算 1", "  lifecycle: {idempotent: false, maxAttempts: 1}\n", 0},
+		{"幂等 + 预算 3", "  lifecycle: {idempotent: true, maxAttempts: 3}\n", 0},
+		{"省略 lifecycle（零值非幂等 + 默认 3）", "", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := strings.Replace(minimalYAML, "spec:\n", "spec:\n"+tc.lifecycle, 1)
+			a := mustParse(t, doc)
+			if err := Validate(a); err != nil { // 提示不能变成拒绝
+				t.Fatalf("提示不应拦写入，Validate 却报错：%v", err)
+			}
+			got := Warnings(a)
+			if len(got) != tc.want {
+				t.Fatalf("期望 %d 条提示，实际 %d 条：%v", tc.want, len(got), got)
+			}
+			if tc.want > 0 { // 提示必须点名可操作的写法，不能只报「有问题」
+				if !strings.Contains(got[0], "maxAttempts: 1") {
+					t.Fatalf("提示必须给出「不该重跑就写 maxAttempts: 1」的出路，实际：%s", got[0])
+				}
+			}
+		})
+	}
+	if got := Warnings(nil); got != nil {
+		t.Fatalf("nil 产物应当没有提示，实际 %v", got)
 	}
 }
 

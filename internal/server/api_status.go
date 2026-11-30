@@ -37,8 +37,10 @@ const (
 	reasonUnknownField            = "unknown_field"
 	reasonStatusNotWritable       = "status_not_writable"
 	reasonImmutableField          = "immutable_field"
+	reasonRoutingDiffers          = "routing_differs"
 	reasonTooManyRequests         = "TooManyRequests"
 	reasonValueInvalid            = "value_invalid"
+	reasonInvalidJSON             = "invalid_json"
 )
 
 type statusDoc struct {
@@ -92,6 +94,15 @@ func writeStatus(w http.ResponseWriter, code int, reason, message string, detail
 	})
 }
 
+// apiNotFound 是 /v1 下**未注册**路径/方法的兜底响应（mux.go 末尾挂在 `/v1/` 前缀上）。
+//
+// 它必须存在：#576 把站点级 404 页接进静态兜底后，没有这条的 /v1 未注册路径会拿到
+// 一整页 HTML（之前是纯文本），而同一个 mux 上已注册端点的 404 全是 Status 信封。
+// 用 Status 而不是 http.Error，客户端才会走与其它错误同一套解析路径。
+func apiNotFound(w http.ResponseWriter, _ *http.Request) {
+	writeStatus(w, http.StatusNotFound, reasonNotFound, "not found", nil)
+}
+
 // writeAPIError 把任意 error 翻成 Status 响应：apiError（handler 显式语义）优先，其次 store
 // 的封闭 sentinel，最后 500——把「我们没预料到」报成 400 会掩盖产品 bug。
 func writeAPIError(w http.ResponseWriter, err error) {
@@ -122,6 +133,14 @@ func writeAPIError(w http.ResponseWriter, err error) {
 	var vc *store.VersionConflictError
 	if errors.As(err, &vc) {
 		writeStatus(w, http.StatusBadRequest, "version_content_immutable", vc.Error(), nil)
+		return
+	}
+
+	var routing *store.RoutingDiffersError
+	if errors.As(err, &routing) {
+		writeStatus(w, http.StatusBadRequest, reasonRoutingDiffers, routing.Error(), &statusDetails{
+			Causes: []statusCause{{Reason: reasonRoutingDiffers, Field: "spec.join", Message: routing.Error()}},
+		})
 		return
 	}
 
@@ -214,6 +233,8 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		writeStatus(w, http.StatusNotFound, "version_not_found", err.Error(), nil)
 	case errors.Is(err, store.ErrPlaybookInstallMismatch):
 		writeStatus(w, http.StatusConflict, "install_conflict", err.Error(), nil)
+	case errors.Is(err, store.ErrPlaybookTasksInFlight):
+		writeStatus(w, http.StatusConflict, "in_flight_tasks", err.Error(), nil)
 	// #551：回执早于「安装时快照」（没有 pinned 行）→ 409 而不是 404：release 存在，只是装得更早。
 	case errors.Is(err, store.ErrPlaybookSnapshotMissing):
 		writeStatus(w, http.StatusConflict, "no_snapshot",
@@ -255,9 +276,11 @@ func writeAPIError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNamespaceInputsChanged):
 		writeStatus(w, http.StatusConflict, reasonConflict, err.Error(), nil)
 	case errors.Is(err, store.ErrSourceEventReceiptMissing):
-		writeStatus(w, http.StatusInternalServerError, reasonInternal, err.Error(), nil)
+		logInternal(w, err)
+		writeStatus(w, http.StatusInternalServerError, reasonInternal, internalErrMsg, nil)
 	default:
-		writeStatus(w, http.StatusInternalServerError, reasonInternal, err.Error(), nil)
+		logInternal(w, err)
+		writeStatus(w, http.StatusInternalServerError, reasonInternal, internalErrMsg, nil)
 	}
 }
 

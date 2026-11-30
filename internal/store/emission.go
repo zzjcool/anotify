@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -79,6 +80,8 @@ func isEmitRejectionReason(reason string) bool {
 //
 // ToRef 是目标引用（`name` / `name@version`），Data 是请求体原样字节，
 // Result 是首次派发的结果 JSON（含建出的 taskIds / 剪枝原因），CreatedAt 是首次落库时刻。
+// Data / Result 读出来必定是合法 UTF-8 JSON：历史坏行在读取时降级（非法 UTF-8 → U+FFFD，
+// 非 JSON → 同值字符串），库里的字节不改写（#799）。
 type EmitRecord struct {
 	ID        string          `json:"id"`
 	TaskID    string          `json:"taskId"`
@@ -92,6 +95,7 @@ type EmitRecord struct {
 	PlannedPrunes    []EmitPruneFact    `json:"-"`
 	PlannedFailures  []EmitFailureFact  `json:"-"`
 	PlannedRejection *EmitRejectionFact `json:"-"` // 「这次 emit 被拒」的观察事实（#636）
+	PlannedJoin      *EmitJoinFact      `json:"-"`
 }
 
 // EmitAuth 是一次 emit 的**授权事实**（store 内部形状，不镜像任何 wire DTO）。
@@ -225,6 +229,9 @@ func (d *DB) EmitAuthorized(ctx context.Context, auth EmitAuth, rec *EmitRecord,
 	}
 
 	if err := d.createTasksTx(ctx, tx, tasks); err != nil {
+		return nil, false, err
+	}
+	if err := d.recordJoinIntentTx(ctx, ex, rec, tasks, auth.Now); err != nil {
 		return nil, false, err
 	}
 	failureTaskIDs, err := d.writeEmitPlannedFactsOn(ctx, ex, rec, auth.Now)
@@ -597,7 +604,6 @@ func (d *DB) ListEmits(ctx context.Context, taskID string) ([]*EmitRecord, error
 // emitColumns 是统一的列顺序，scanEmit 依赖它。
 const emitColumns = `id, task_id, emit_id, to_ref, data, result, created_at`
 
-// scanEmit 从一行结果解析 EmitRecord。
 func scanEmit(rows *sql.Rows) (*EmitRecord, error) {
 	var (
 		rec    EmitRecord
@@ -612,10 +618,22 @@ func scanEmit(rows *sql.Rows) (*EmitRecord, error) {
 		v := emitID.String
 		rec.EmitID = &v
 	}
-	rec.Data = json.RawMessage(data)
-	if len(rec.Data) == 0 {
-		rec.Data = json.RawMessage("{}")
-	}
-	rec.Result = json.RawMessage(result)
+	rec.Data = jsonFactOrString(data)
+	rec.Result = jsonFactOrString(result)
 	return &rec, nil
+}
+
+func jsonFactOrString(raw string) json.RawMessage {
+	if raw == "" {
+		return json.RawMessage("{}")
+	}
+	s := strings.ToValidUTF8(raw, "\uFFFD")
+	if json.Valid([]byte(s)) {
+		return json.RawMessage(s)
+	}
+	quoted, err := json.Marshal(s)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return quoted
 }

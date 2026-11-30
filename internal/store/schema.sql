@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS passkeys (
     last_used_at    INTEGER
 );
 
--- 登录会话（id 就是下发给浏览器的 token）。
+-- 登录会话。id 是**可公开**的会话标识（列表/吊销路径/日志都允许出现）；
+-- 凭据角色由迁移块 18 加的 token_hash 承担 —— 令牌原文只在 Set-Cookie 里出现过一次。
 CREATE TABLE IF NOT EXISTS sessions (
     id          TEXT PRIMARY KEY,
     user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -373,14 +374,14 @@ CREATE INDEX IF NOT EXISTS idx_event_deliveries_expiry
 
 -- 任务：一个**逻辑 task 一行**。attempt 只是计数器（lease.grant 生效时 +1）。
 -- phase ∈ pending | running | succeeded | failed | cancelled | abandoned。
--- waiting_reason ∈ waiting_for_slot | retry_backoff | waiting_for_config（只有 pending 有意义）。
+-- waiting_reason ∈ waiting_for_slot | retry_backoff | waiting_for_config | not_deployed | no_eligible_node（只有 pending 有意义，#722）。
 -- lease_id / lease_until / attempt_token_hash 是执行授权事实（token 只存 sha256）。
 -- lease_instance_id 是**这一次 attempt 绑定的物理槽位**（node_instances.id）：换 attempt
 -- 重试时可能同时占着旧 attempt 的槽，释放只能按「node + 这个 attempt 绑的槽」精确释放，
 -- 不能按 task_id 一把清掉（否则旧进程还在跑，槽位就被新任务用了）。
 -- assignment_id / proposed_attempt 是「这次派给谁」的候选事实（assign 时不授执行权）；
 -- assignment_expires_at 是候选的**统一有界窗口**（30s，与节点 reservation 同一截止时刻）。
--- idempotent 在派发时从 spec.lifecycle 钉住（重试判定只看这一列，不回读能力）。
+-- max_attempts / idempotent 在建行时从 spec.lifecycle 钉住（此后只读，不回读能力）。
 -- namespace_vars / namespace_vars_revision 是**任务被接受时**钉住的命名空间默认输入快照与
 -- 它的 revision（D2）：排队期间的 ns 更新不影响已接受任务，换节点重试沿用同一份快照；
 -- 只在内部执行输入里用，不进公共 DTO（json:"-"）。
@@ -829,7 +830,6 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_manifests_capability
 -- 产物对象行两段扫描各配一个部分索引：到期扫描（purged_at IS NULL，按 created_at,id 取前 N）
 -- 与回收扫描（purged_at 非空）都以索引前缀为工作集；uploads 的 NOT EXISTS 复核靠 object_id 索引。
 -- +migration 14 artifact_object_reclaim
--- 对象行两段扫描（到期 / 回收）各配一个部分索引：代价跟工作集走，不跟历史上传总数走（到期扫描的过滤与排序都落在索引上）。
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_live
     ON task_artifact_objects(created_at, id) WHERE purged_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_purged
@@ -852,3 +852,15 @@ INSERT INTO node_configs (node_id, namespaces, updated_at)
 SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
   FROM nodes n
  WHERE NOT EXISTS (SELECT 1 FROM node_configs c WHERE c.node_id = n.id);
+
+-- +migration 18 task_rerun
+ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
+-- +migration 19 session_token_hash
+-- #589：会话令牌（Cookie anotify_session 的值）只存 sha256 十六进制，库里不再有可直接使用的凭据。
+-- id 承担「可公开标识」的角色（列表接口、吊销路径、访问日志都能出现）；令牌原文只在 Set-Cookie 里。
+-- 旧行一律作废（全部会话失效、重新登录）：SQL 里没有 sha256 可用，无法把「明文 id」
+-- 反推成哈希，留着只会变成一张无法校验、却仍是明文的令牌表。
+ALTER TABLE sessions ADD COLUMN token_hash TEXT NOT NULL DEFAULT '';
+DELETE FROM sessions;
+-- 鉴权热路径按 token_hash 取行，每个已登录请求一次，必须有索引。
+CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
