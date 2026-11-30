@@ -92,7 +92,7 @@
   .msg-state.is-missing .msg-state-mark {
     border-color: color-mix(in srgb, var(--warn) 30%, transparent);
     background: var(--warn-soft);
-    color: var(--warn);
+    color: var(--pill-warn-fg);
   }
   .msg-state-title {
     font-size: 15px;
@@ -690,6 +690,8 @@
         ["createdAt", task.creationTimestamp],
         ["startedAt", task.startedAt],
         ["finishedAt", task.finishedAt],
+        [t("message.v4.stop_reason"), task.cancelReason],
+        [t("message.v4.assignment_window"), task.assignmentExpiresAt],
       ];
       /* #374：configRevision / namespaceVarsRevision / capability.digest / instanceId
          是协议内部字段（sha256 摘要、nins_* 实例号），移到开发者信息折叠；
@@ -702,12 +704,19 @@
       const filled = entries.filter(([, value]) => value != null && value !== "");
       const unset = entries.filter(([, value]) => value == null || value === "").map(([label]) => label);
       /* #379：相位徽章只说当前语言的一种话。原始协议 token 不丢：它仍在
-         data-phase（机器读）、title 与 aria-label（读屏/悬停）里。 */
-      const phaseLabel = t("message.v4.phase." + task.phase);
+         data-phase（机器读）上；title / aria-label 只放人话。 */
+      const phaseLabel = A.codeLabel("phase", task.phase);
       const phaseBadge = el("span", { id: "task-phase", class: "badge msg-phase " + (PHASE_BADGE[task.phase] || "badge-neutral"), "data-phase": task.phase, text: phaseLabel });
       phaseBadge.setAttribute("title", phaseLabel + " · " + task.phase);
       phaseBadge.setAttribute("aria-label", phaseLabel + " · " + task.phase);
-      facts.append(phaseBadge,
+      const stopping = task.cancelRequestedAt != null && !terminal.has(task.phase);
+      const badges = [phaseBadge];
+      if (stopping) {
+        const cancelBadge = el("span", { id: "task-cancelling", class: "badge msg-phase badge-warn", "data-intent": task.stopIntent || "", "data-cancel-requested-at": task.cancelRequestedAt, text: t("message.v4.cancelling") });
+        cancelBadge.setAttribute("title", t("message.v4.cancelling_hint"));
+        badges.push(cancelBadge);
+      }
+      facts.append(...badges,
         el("dl", { class: "grid b2-facts gap-4" }, ...filled.map(([label, value]) => field(label, value))));
       if (unset.length) {
         facts.append(el("p", { class: "msg-unset" },
@@ -726,7 +735,7 @@
       }
       for (const kind of ["cancel", "abandon"]) {
         const button = el("button", { id: "task-" + kind, class: "btn btn-ghost", type: "button", text: t("message.v4." + kind) });
-        button.disabled = terminal.has(task.phase);
+        button.disabled = terminal.has(task.phase) || stopping;
         button.addEventListener("click", () => action(kind));
         actions.append(button);
       }
@@ -751,18 +760,41 @@
       result.append(rawFold("JSON", { summary: task.result.summary, error: task.result.error }));
       if (task.attempts.length) {
         const attempts = section(t("message.v4.attempts"), "task-attempts");
-        task.attempts.forEach((fact, index) => {
-          const { envDiagnostics, ...safeFacts } = fact;
-          /* #374 rework：attempt 的原始事实（configRevision / namespaceVarsRevision 等）默认不进首屏，
-             与任务级「开发者信息」共用同一套折叠语言；多次尝试时用 #n 区分（语言中立，不新增文案）。 */
-          const box = el("details", { class: "devf" });
-          box.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") }),
-            task.attempts.length > 1 ? el("span", { class: "devf-hint", text: "#" + (index + 1) }) : null));
-          const body = el("div", { class: "devf-body" });
-          body.append(json(safeFacts, "JSON"));
-          box.append(body);
+        attempts.append(el("p", { class: "card-sub", text: t("message.v4.attempts_hint") }));
+        const attemptDuration = (fact) => {
+          if (fact.durationSec != null) return fact.durationSec + "s";
+          if (fact.startedAt && fact.finishedAt) {
+            const ms = Date.parse(fact.finishedAt) - Date.parse(fact.startedAt);
+            if (Number.isFinite(ms) && ms >= 0) return Math.round(ms / 1000) + "s";
+          }
+          return t("message.v4.attempt_running");
+        };
+
+        task.attempts.forEach(fact => {
+          const { ...safeFacts } = fact;
+          const box = el("div", { class: "card card-pad grid gap-4", "data-attempt": String(fact.attempt) });
+          const head = el("div", { class: "flex flex-wrap items-center gap-4" },
+            el("span", { class: "badge badge-neutral", text: "#" + fact.attempt }),
+            el("span", { class: "mono b2-wrap", text: fact.nodeName || "—" }),
+            el("span", { class: "card-sub", text: t("message.v4.phase." + fact.phase) }),
+            el("span", { class: "card-sub", text: t("message.v4.slot_label") + " " + (fact.slot == null ? "—" : fact.slot) }),
+            el("span", { class: "card-sub", text: attemptDuration(fact) }));
+          const logsButton = el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("message.v4.attempt_logs") });
+          logsButton.addEventListener("click", () => loadLogs(fact.attempt));
+          head.append(logsButton);
+          box.append(head);
+          const facts = el("dl", { class: "grid gap-4" },
+            field(t("message.v4.started_at_label"), fact.startedAt || "—"),
+            field(t("message.v4.finished_at_label"), fact.finishedAt || "—"),
+            field(t("message.v4.reclaim_label"), fact.reclaimReason || "—"),
+            field(t("message.v4.exit_code_label"), fact.exitCode == null ? "—" : fact.exitCode));
+          box.append(facts);
+          if (fact.error) box.append(el("p", { class: "card-sub mono b2-wrap", text: fact.error }));
+          const fold = el("details", { class: "devf" });
+          fold.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") })),
+            el("div", { class: "devf-body" }, json(safeFacts, "JSON")));
+          box.append(fold);
           attempts.append(box);
-          if (envDiagnostics.length) attempts.append(envRows(envDiagnostics));
         });
       }
       renderLogsControls();
@@ -837,9 +869,10 @@
       }
     }
     let logRequest = 0;
-    async function loadLogs() {
+    async function loadLogs(attempt) {
       const current = revision;
       const request = ++logRequest;
+      const wanted = typeof attempt === "number" && attempt > 0 ? attempt : 0;
       const output = node("logs-output");
       node("logs-status").textContent = "";
       output.replaceChildren(el("p", { class: "card-sub", text: t("events.v4.loading") }));
@@ -854,7 +887,9 @@
           }));
           return;
         }
-        const params = new URLSearchParams({ previous: node("logs-previous").value });
+        const params = new URLSearchParams();
+        if (wanted > 0) params.set("attempt", String(wanted));
+        else params.set("previous", node("logs-previous").value);
         if (node("logs-tail").value !== "") params.set("tailLines", node("logs-tail").value);
         if (node("logs-since").value !== "") params.set("sinceSeconds", node("logs-since").value);
         const doc = await api(nsPath("tasks", name) + "/logs?" + params);

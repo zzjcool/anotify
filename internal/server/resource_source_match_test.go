@@ -37,6 +37,26 @@ var matchWriteRejects = []struct {
 		reason: "invalid_source_config", field: "spec.targets[0].match.any[0].op", says: "不认识的 op",
 	},
 	{
+		name:   "op 空串（落库成恒假的死行）",
+		match:  map[string]any{"all": []any{map[string]any{"field": "n", "op": ""}}},
+		reason: "invalid_source_config", field: "spec.targets[0].match.all[0].op", says: "不能为空",
+	},
+	{
+		name:   "op 纯空白",
+		match:  map[string]any{"any": []any{map[string]any{"field": "n", "op": "   "}}},
+		reason: "invalid_source_config", field: "spec.targets[0].match.any[0].op", says: "不能为空",
+	},
+	{
+		name:   "field 空串",
+		match:  map[string]any{"all": []any{map[string]any{"field": "", "op": "exists"}}},
+		reason: "invalid_source_config", field: "spec.targets[0].match.all[0].field", says: "不能为空",
+	},
+	{
+		name:   "field 纯空白（TrimSpace 后是空串）",
+		match:  map[string]any{"all": []any{map[string]any{"field": "   ", "op": "exists", "negate": true}}},
+		reason: "invalid_source_config", field: "spec.targets[0].match.all[0].field", says: "不能为空",
+	},
+	{
 		name:   "RE2 编不过",
 		match:  map[string]any{"all": []any{map[string]any{"field": "issue.title", "op": "matches", "value": "(unclosed"}}},
 		reason: "invalid_source_config", field: "spec.targets[0].match.all[0].value", says: "RE2",

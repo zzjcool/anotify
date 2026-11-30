@@ -37,8 +37,10 @@ const (
 	reasonUnknownField            = "unknown_field"
 	reasonStatusNotWritable       = "status_not_writable"
 	reasonImmutableField          = "immutable_field"
+	reasonRoutingDiffers          = "routing_differs"
 	reasonTooManyRequests         = "TooManyRequests"
 	reasonValueInvalid            = "value_invalid"
+	reasonInvalidJSON             = "invalid_json"
 )
 
 type statusDoc struct {
@@ -122,6 +124,14 @@ func writeAPIError(w http.ResponseWriter, err error) {
 	var vc *store.VersionConflictError
 	if errors.As(err, &vc) {
 		writeStatus(w, http.StatusBadRequest, "version_content_immutable", vc.Error(), nil)
+		return
+	}
+
+	var routing *store.RoutingDiffersError
+	if errors.As(err, &routing) {
+		writeStatus(w, http.StatusBadRequest, reasonRoutingDiffers, routing.Error(), &statusDetails{
+			Causes: []statusCause{{Reason: reasonRoutingDiffers, Field: "spec.join", Message: routing.Error()}},
+		})
 		return
 	}
 
@@ -257,9 +267,11 @@ func writeAPIError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNamespaceInputsChanged):
 		writeStatus(w, http.StatusConflict, reasonConflict, err.Error(), nil)
 	case errors.Is(err, store.ErrSourceEventReceiptMissing):
-		writeStatus(w, http.StatusInternalServerError, reasonInternal, err.Error(), nil)
+		logInternal(w, err)
+		writeStatus(w, http.StatusInternalServerError, reasonInternal, internalErrMsg, nil)
 	default:
-		writeStatus(w, http.StatusInternalServerError, reasonInternal, err.Error(), nil)
+		logInternal(w, err)
+		writeStatus(w, http.StatusInternalServerError, reasonInternal, internalErrMsg, nil)
 	}
 }
 

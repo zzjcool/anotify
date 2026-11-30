@@ -341,8 +341,11 @@ func TestCapabilityYAMLSemanticInvalid(t *testing.T) {
 	if msg := capString(t, doc, "message"); !strings.Contains(msg, "entrypoint") {
 		t.Fatalf("message 应点出 entrypoint 字段，得到 %q", msg)
 	}
-	if _, has := doc["details"]; has {
-		t.Fatalf("语义层错误沿用既有的 Status 形状（不带 YAML 的 causes），实际带了 details：%s", rec.Body.String())
+	if got := capString(t, doc, "reason"); got != "entrypoint_not_in_files" {
+		t.Fatalf("reason = %q，want entrypoint_not_in_files", got)
+	}
+	if field := capString(t, firstCause(t, doc), "field"); field != "spec.run.entrypoint" {
+		t.Fatalf("details.causes[0].field = %q，want spec.run.entrypoint（%s）", field, rec.Body.String())
 	}
 }
 

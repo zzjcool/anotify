@@ -123,12 +123,13 @@ func frameFixtures() []frameFixture {
 					Name: "review", Version: 2, Digest: "sha256:abc",
 					Commands: []HelloCommand{{Name: "git", Found: true, Path: "/usr/bin/git"}},
 				}},
-				Instances: []HelloInstance{{Slot: intPtrTest(0), Busy: boolPtrTest(true), TaskID: "tsk_1", Attempt: 2, LeaseID: "lease_1"}},
+				Instances:        []HelloInstance{{Slot: intPtrTest(0), Busy: boolPtrTest(true), TaskID: "tsk_1", Attempt: 2, LeaseID: "lease_1"}},
+				ProtocolFeatures: []string{FeatureLeaseReject},
 			},
 			wantKeys: []string{
 				"agentCommit", "agentVersion", "appliedHash", "appliedRevision",
 				"capabilities", "facts", "instances", "localLimits", "localVars",
-				"name", "namespaces", "token", "type",
+				"name", "namespaces", "protocolFeatures", "token", "type",
 			},
 		},
 		{
@@ -772,7 +773,7 @@ func TestReasonSets(t *testing.T) {
 	if IsPruneReason(ReasonStaleConfig) {
 		t.Fatal("stale_config 不是剪枝原因")
 	}
-	for _, r := range []string{ReasonNodeLost, ReasonLeaseExpired, ReasonInfraTransient} {
+	for _, r := range []string{ReasonLeaseExpired, ReasonInfraTransient} {
 		if !IsRetryableInfra(r) {
 			t.Fatalf("%q 应当是可重试的短暂基础设施失败", r)
 		}
@@ -789,7 +790,7 @@ func TestReasonSets(t *testing.T) {
 	if !IsTaskRejectReason(ReasonStaleConfig) {
 		t.Fatal("stale_config 是 task.reject 的合法理由")
 	}
-	for _, r := range []string{ReasonNodeLost, ReasonMissingRequirement, ConditionReasonValueMissing} {
+	for _, r := range []string{ReasonMissingRequirement, ConditionReasonValueMissing} {
 		if IsTaskRejectReason(r) {
 			t.Fatalf("%q 不该出现在 task.reject 里", r)
 		}
@@ -971,5 +972,100 @@ func TestEmitErrorCodesCoverParamType(t *testing.T) {
 	}
 	if got := EmitHTTPStatus(ReasonParamType); got != 400 {
 		t.Fatalf("param_type HTTP 状态 = %d，期望 400", got)
+	}
+}
+
+// TestAckRejectionIsExplicitOnTheWire 钉住 #791：否定回执自带 accepted=false + 原因码，省略＝接受。
+func TestAckRejectionIsExplicitOnTheWire(t *testing.T) {
+	if LeaseRejectAuthorization != "authorization_revoked" ||
+		LeaseRejectNotRunning != "task_not_running" ||
+		LeaseRejectInvalid != "invalid_request" {
+		t.Fatalf("拒绝原因码是 wire 契约，不许改名: %q/%q/%q",
+			LeaseRejectAuthorization, LeaseRejectNotRunning, LeaseRejectInvalid)
+	}
+	nack := &LeaseAckFrame{
+		Type: FrameLeaseAck, TaskID: "tsk_1", Attempt: 2, LeaseID: "lease_1",
+		Accepted: boolPtrTest(false), Reason: LeaseRejectAuthorization,
+	}
+	raw, err := Encode(nack)
+	if err != nil {
+		t.Fatalf("编码否定 lease.ack: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("解回 map: %v", err)
+	}
+	if got, ok := decoded["accepted"]; !ok || got != false {
+		t.Fatalf("否定回执必须显式带 accepted=false，实际 %v（%s）", got, raw)
+	}
+	if decoded["reason"] != LeaseRejectAuthorization {
+		t.Fatalf("否定回执必须带封闭原因码，实际 %v（%s）", decoded["reason"], raw)
+	}
+	if !nack.Rejected() {
+		t.Fatal("accepted=false 必须被 Rejected() 认成否定")
+	}
+	legacy := &LeaseAckFrame{
+		Type: FrameLeaseAck, TaskID: "tsk_1", Attempt: 2, LeaseID: "lease_1",
+		ExpiresAt: time.Unix(0, 0).UTC(),
+	}
+	if legacy.Rejected() {
+		t.Fatal("省略 accepted 不得被当成否定")
+	}
+	if rawLegacy, encErr := Encode(legacy); encErr != nil || bytes.Contains(rawLegacy, []byte(`"accepted"`)) {
+		t.Fatalf("旧形状的 lease.ack 不得多出 accepted 键（%s, %v）", rawLegacy, encErr)
+	}
+	if (&LeaseAckFrame{Accepted: boolPtrTest(true)}).Rejected() {
+		t.Fatal("accepted=true 不是否定")
+	}
+	result := &ResultAckFrame{
+		Type: FrameResultAck, TaskID: "tsk_1", Attempt: 2,
+		Accepted: false, Reason: LeaseRejectNotRunning,
+	}
+	rawResult, err := Encode(result)
+	if err != nil || !bytes.Contains(rawResult, []byte(`"reason":"`+LeaseRejectNotRunning+`"`)) {
+		t.Fatalf("否定 result.ack 必须带 reason（%s, %v）", rawResult, err)
+	}
+	if rawOK, err := Encode(&ResultAckFrame{Type: FrameResultAck, TaskID: "tsk_1", Attempt: 2, Accepted: true}); err != nil ||
+		bytes.Contains(rawOK, []byte(`"reason"`)) {
+		t.Fatalf("接受的 result.ack 不得多出 reason 键（%s, %v）", rawOK, err)
+	}
+}
+
+// TestHelloProtocolFeaturesAndLegacyShape 钉住 #791 review 第 2 轮的协商键：声明的节点带
+// protocolFeatures，旧节点的 hello 里**不出现**这个键（omitempty）——中枢据此区分「新节点
+// 认 lease.ack 否定回执」与「旧节点会把否定读成续租成功」。
+func TestHelloProtocolFeaturesAndLegacyShape(t *testing.T) {
+	modern := &HelloFrame{
+		Type: FrameHello, Name: "node-a", Token: "tok",
+		ProtocolFeatures: []string{FeatureLeaseReject, "some.future.feature"},
+	}
+	raw, err := Encode(modern)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	decoded, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	got, ok := decoded.(*HelloFrame)
+	if !ok {
+		t.Fatalf("Decode 返回 %T", decoded)
+	}
+	if len(got.ProtocolFeatures) != 2 || !HasProtocolFeature(got.ProtocolFeatures, FeatureLeaseReject) {
+		t.Fatalf("protocolFeatures 往返丢了：%v", got.ProtocolFeatures)
+	}
+	if !HasProtocolFeature(got.ProtocolFeatures, "some.future.feature") {
+		t.Fatalf("未知特性必须原样保留（两端各自升级）：%v", got.ProtocolFeatures)
+	}
+
+	legacy, err := Encode(&HelloFrame{Type: FrameHello, Name: "node-a", Token: "tok"})
+	if err != nil {
+		t.Fatalf("Encode legacy: %v", err)
+	}
+	if bytes.Contains(legacy, []byte(`"protocolFeatures"`)) {
+		t.Fatalf("旧节点的 hello 不得多出 protocolFeatures 键（%s）", legacy)
+	}
+	if HasProtocolFeature(nil, FeatureLeaseReject) {
+		t.Fatal("没有声明特性的节点不得被当成声明了 lease.ack.reject")
 	}
 }

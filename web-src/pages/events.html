@@ -63,7 +63,7 @@
   .ev-warn {
     border-color: color-mix(in srgb, var(--warn) 32%, transparent);
     background: var(--warn-soft);
-    color: var(--warn);
+    color: var(--pill-warn-fg);
   }
   .ev-reason {
     min-width: 0;
@@ -308,7 +308,7 @@
           <input id="ev-source" class="input" autocomplete="off" />
         </div>
         <div class="field">
-          <label class="field-label" for="ev-trace">Trace UID</label>
+          <label class="field-label" for="ev-trace">{{t "events.filter.trace"}}</label>
           <input id="ev-trace" class="input" autocomplete="off" />
         </div>
         <div class="field">
@@ -429,8 +429,12 @@
            它不是外部投递 —— 标记由 spec.origin 驱动，不看 source 字面量。 */
         event.origin === "test" ? el("span", { class: "badge badge-neutral badge-sm", text: t("common.origin_test") }) : null,
         outcomeChip(event),
-        /* v4 无 severity 字段：这里原来渲染 spec.type（真实数据恒为空 → 空药丸）。 */
-        event.reason ? el("span", { class: "ev-reason", text: event.reason }) : null,
+        /* 正常投递的 reason 恒为 Ingested（信息量为零），不占药丸位；
+           异常态（剪枝等）才出，并且显示人话而不是 wire 码。 */
+        event.reason && event.reason !== "Ingested"
+          ? el("span", { class: "ev-reason", text: A.codeLabel("eventReason", event.reason),
+              title: A.codeTitle("eventReason", event.reason) })
+          : null,
       );
       const head = el("div", { class: "ev-row-head" }, chips);
       if (event.traceUID) {
@@ -444,7 +448,7 @@
          deliveryId 是投递层内部标识，进「明细」折叠（与 signature/payload 同一处）。 */
       const facts = el("dl", { class: "ev-facts" },
         fact(t("uxaudit.dev.event_id"), event.uid),
-        fact("Trace UID", event.traceUID), fact(t("events.v4.source"), event.involvedObject?.name),
+        fact(t("events.filter.trace"), event.traceUID), fact(t("events.v4.source"), event.involvedObject?.name),
         fact(t("events.v4.received"), fmtTime(event.creationTimestamp)));
       const details = el("details", { class: "ev-details" },
         el("summary", null, t("events.v4.details")));

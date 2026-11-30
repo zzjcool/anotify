@@ -139,10 +139,6 @@ func (d *DB) ProposeTaskAssignment(ctx context.Context, in AssignmentProposalInp
 		return AssignmentProposal{}, err
 	}
 
-	lc, lerr := lifecycleOn(ctx, ex, capabilityID.String)
-	if lerr != nil {
-		return AssignmentProposal{}, fmt.Errorf("propose assignment %s: %w", in.TaskID, lerr)
-	}
 	assignmentID := in.AssignmentID
 	if assignmentID == "" {
 		assignmentID = newID("asg")
@@ -150,11 +146,10 @@ func (d *DB) ProposeTaskAssignment(ctx context.Context, in AssignmentProposalInp
 	expiresAt := in.Now + AssignmentWindowSec
 	res, err := ex.execContext(ctx,
 		`UPDATE tasks SET assignment_id = ?, node_id = ?, node_name = ?, proposed_attempt = ?,
-		        assignment_expires_at = ?, idempotent = ?, max_attempts = ?
+		        assignment_expires_at = ?
 		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL
 		    AND (assignment_expires_at IS NULL OR assignment_expires_at <= ?)`,
 		assignmentID, in.NodeID, nodeName, in.ProposedAttempt, expiresAt,
-		boolToInt(lc.Idempotent), lc.EffectiveMaxAttempts(),
 		in.TaskID, TaskPending, in.Now)
 	if err != nil {
 		return AssignmentProposal{}, fmt.Errorf("propose assignment %s: write: %w", in.TaskID, err)
