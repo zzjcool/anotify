@@ -80,7 +80,7 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	opts, err := h.svc.BeginRegister(req.Username, req.DisplayName)
 	if err != nil {
-		writeErr(w, 400, err.Error())
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	writeJSON(w, 200, opts)
@@ -108,7 +108,7 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 			"ip", clientIP(r),
 			"error", err.Error(),
 		)
-		writeErr(w, 400, err.Error())
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -156,17 +156,8 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 	} else {
 		opts, err = h.svc.BeginDiscoverableLogin(req.Token)
 	}
-	if err != nil { // 用户面错误回 400 固定文案；库层内部原文只进日志（writeInternal → 500）
-		switch {
-		case errors.Is(err, auth.ErrAccountDisabled):
-			writeErr(w, 400, "账户已被禁用，请联系管理员")
-		case errors.Is(err, auth.ErrLoginUserNotFound):
-			writeErr(w, 400, "用户不存在")
-		case errors.Is(err, auth.ErrNoPasskey):
-			writeErr(w, 400, "该账户还没有 Passkey，请使用密码登录")
-		default:
-			writeInternal(w, err)
-		}
+	if err != nil {
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	writeJSON(w, 200, opts)
@@ -199,7 +190,7 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
-		writeErr(w, 401, "登录失败，请重新发起登录")
+		writeErr(w, 401, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -612,14 +603,7 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
-		msg := "用户名或密码错误"
-		switch {
-		case errors.Is(err, auth.ErrPasswordNotSet):
-			msg = "该账户未设置密码，请使用 Passkey 登录"
-		case errors.Is(err, auth.ErrAccountDisabled):
-			msg = "账户已被禁用，请联系管理员"
-		}
-		writeErr(w, http.StatusUnauthorized, msg)
+		writeErr(w, 401, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -665,7 +649,7 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 			"ip", clientIP(r),
 			"error", err.Error(),
 		)
-		writeErr(w, 400, err.Error())
+		writeErr(w, 400, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -802,12 +786,8 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
-		// 账户禁用用固定文案（不泄露内部串）；其余统一 401（不区分用户/码错误）。
-		msg := "用户名或恢复码错误"
-		if errors.Is(err, auth.ErrAccountDisabled) {
-			msg = "账户已被禁用，请联系管理员"
-		}
-		writeErr(w, 401, msg)
+		// 账户禁用用 401；其余统一 401（不区分用户/码错误）。
+		writeErr(w, 401, auth.UserMessage(err))
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)

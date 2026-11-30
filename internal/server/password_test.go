@@ -578,8 +578,8 @@ func TestPasswordRegister_DuplicateUsername(t *testing.T) {
 		t.Fatalf("重复用户名应 400, got %d (body=%s)", rr.Code, rr.Body.String())
 	}
 	m := decodeBody(t, rr)
-	if s, _ := m["error"].(string); !strings.Contains(s, "用户名已存在") {
-		t.Errorf("文案 = %v, want 含「用户名已存在」", m["error"])
+	if s, _ := m["error"].(string); s != "这个用户名已被占用，换一个试试" {
+		t.Errorf("文案 = %v, want 「这个用户名已被占用，换一个试试」（不带 auth: 前缀）", m["error"])
 	}
 	// 不能把 sqlite 的约束名/列名漏给前端。
 	if s, _ := m["error"].(string); strings.Contains(s, "UNIQUE") || strings.Contains(s, "insert user") {

@@ -428,6 +428,7 @@ login:
   tab:
     login: Sign in
     signup: Sign up
+    label: Sign in or sign up
   login:
     hint: Tap the button below to sign in with a Passkey (Face ID / fingerprint / device key) on this device. No username required.
     button: Sign in with Passkey
@@ -444,10 +445,13 @@ login:
     busy: Signing in…
     hint: A password is the second way in besides Passkey — set or change it on the Security & Login page. Accounts without a password keep using Passkey.
     err_empty: Enter both username and password.
-    err_failed: 'Password sign-in failed: {msg}'
+    err_failed: '{msg}'
     err_rate_limited: Too many attempts. Wait a moment, then try again.
     success: Signed in — entering workspace…
   signup:
+    title: Create your <em>Anotify</em> account
+    subtitle: Sign up with a Passkey or username + password — about 30 seconds
+    lede: After signing up, you'll know the moment your agent finishes
     username_label: Choose a username
     username_placeholder: Pick a name for yourself
     username_hint: '2–32 chars: letters, digits, _ -. (no edge symbols)'
@@ -490,7 +494,7 @@ login:
     button: Sign in with recovery code
     busy: Signing in…
     err_empty: Enter both username and recovery code.
-    err_failed: 'Recovery sign-in failed: {msg}'
+    err_failed: '{msg}'
     success: Signed in — please add a Passkey on this device soon…
   first_run:
     hint: "First time on this hub? Register first — if this is the hub’s first account it becomes the administrator automatically."
@@ -525,8 +529,8 @@ login:
     uncertain_signup: Passkey creation didn't finish. If you never saw a system prompt, use a device with fingerprint, Face ID, or Windows Hello. If you dismissed a prompt, try again and allow creation there.
     security: The browser blocked Passkey (the page is not a secure origin, or the domain doesn't match the site configuration). Open it over https or localhost.
     need_username: Please pick a username first.
-    login_failed: 'Sign-in failed: {msg}'
-    signup_failed: 'Sign-up failed: {msg}'
+    login_failed: '{msg}'
+    signup_failed: '{msg}'
     login_success_short: Signed in — entering workspace…
     signup_success_short: Account created — entering workspace…
     need_username_short: Please pick a username first.

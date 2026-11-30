@@ -428,6 +428,7 @@ login:
   tab:
     login: ログイン
     signup: 登録
+    label: ログインまたは登録
   login:
     hint: 下のボタンをタップし、この端末の Passkey（Face ID / 指紋 / デバイスキー）でログイン。ユーザー名は不要です。
     button: Passkey でログイン
@@ -444,10 +445,13 @@ login:
     busy: ログイン中…
     hint: パスワードは Passkey に並ぶ2つ目のログイン手段です。「セキュリティとログイン」ページで設定・変更できます。パスワード未設定のアカウントは Passkey でログインしてください。
     err_empty: ユーザー名とパスワードを入力してください。
-    err_failed: パスワードログインに失敗：{msg}
+    err_failed: '{msg}'
     err_rate_limited: 試行回数が多すぎます。しばらく待ってから再試行してください。
     success: ログイン成功 — ワークスペースに入ります…
   signup:
+    title: <em>Anotify</em> アカウントを作成
+    subtitle: Passkey またはユーザー名 + パスワードで登録（約 30 秒）
+    lede: 登録すると、Agent のタスク完了をいち早く受け取れます
     username_label: ユーザー名を選択
     username_placeholder: 名前を決める
     username_hint: 2〜32文字 · 英字 / 数字 / _ / - / .（記号で始まらない・終わらない）
@@ -490,7 +494,7 @@ login:
     button: リカバリーコードでログイン
     busy: ログイン中…
     err_empty: ユーザー名とリカバリーコードを入力してください。
-    err_failed: リカバリーコードログインに失敗：{msg}
+    err_failed: '{msg}'
     success: ログイン成功。この端末に Passkey を追加してください…
   first_run:
     hint: "このハブを初めて使いますか？まず登録してください。このハブの最初のアカウントであれば、自動的に管理者になります。"
@@ -525,8 +529,8 @@ login:
     uncertain_signup: Passkey を作成できませんでした。システム表示が出なかった場合は、指紋 / Face ID / Windows Hello のある端末を使ってください。案内を閉じた場合は、再試行して作成を許可してください。
     security: ブラウザが Passkey を拒否しました（安全な接続ではないか、ドメインがサイト設定と一致しません）。https または localhost で開いてください。
     need_username: まずユーザー名を決めてください。
-    login_failed: ログイン失敗：{msg}
-    signup_failed: 登録失敗：{msg}
+    login_failed: '{msg}'
+    signup_failed: '{msg}'
     login_success_short: ログイン成功、ワークスペースに移動中…
     signup_success_short: 登録成功！ワークスペースに移動中…
     need_username_short: まずユーザー名を決めてください。
