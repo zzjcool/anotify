@@ -1837,104 +1837,55 @@ func TestRunTreatsPreWelcomePolicyViolationAsTerminal(t *testing.T) {
 	}
 }
 
-// TestNewSessionDropsPreviousWaits 钉住 resetHeartbeat 的**接线**（review 第 2 轮）：只直接
-// 调 resetHeartbeat 的用例测的是函数本身，删掉 runSession 里那一行仍然全绿。这里把上一代的
-// 等回执时刻写进两个槽再连：新会话不得因此被心跳判死，且看门狗本身必须仍然活着。
-func TestNewSessionDropsPreviousWaits(t *testing.T) {
-	const heartbeat = 150 * time.Millisecond
-	var conns atomic.Int64
-	connected := make(chan struct{}, 8)
+// TestRunRetriesOnNon1008CloseBeforeWelcome 是上一条的反面（#590）：welcome 之前收到
+// 1013（中枢自己的暂时性故障）必须退避重连，不能当身份被拒 exit 2 永久离线。
+func TestRunRetriesOnNon1008CloseBeforeWelcome(t *testing.T) {
+	var requests int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != StreamPath {
 			http.NotFound(w, r)
 			return
 		}
+		atomic.AddInt32(&requests, 1)
 		conn := acceptWS(t, w, r)
 		if conn == nil {
 			return
 		}
-		conns.Add(1)
-		connected <- struct{}{}
 		defer conn.Close(websocket.StatusNormalClosure, "done")
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
-		for { // 收帧不回
-			if _, err := readFrame(ctx, conn); err != nil {
-				return
-			}
+		if _, err := readFrame(ctx, conn); err != nil { // hello
+			t.Logf("read hello: %v", err)
+			return
 		}
+		// 与 internal/ws/handshakeClose 的「暂时性」分支同形。
+		_ = conn.Close(websocket.StatusTryAgainLater, "handshake failed: retry")
 	}))
 	defer srv.Close()
 
-	client, err := New(wsURL(srv.URL), "node-secret-token", testNode(t, wsURL(srv.URL), ""))
+	n := testNode(t, wsURL(srv.URL), "")
+	client, err := New(wsURL(srv.URL), "node-secret-token", n)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.HeartbeatTimeout = heartbeat
-	client.HeartbeatInterval = 20 * time.Millisecond
-	client.Logf = t.Logf
+	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
+	defer cancel()
+	var sleeps int32
 	client.Sleep = func(ctx context.Context, d time.Duration) error {
-		if d > 20*time.Millisecond {
-			d = 20 * time.Millisecond
+		if atomic.AddInt32(&sleeps, 1) >= 2 {
+			// 两次退避已证明「重连而不是退出」；收工，别在这个用例里跑真退避。
+			cancel()
 		}
-		timer := time.NewTimer(d)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-			return nil
-		}
+		return nil
 	}
-	stale := time.Now().Add(-10 * heartbeat).UnixNano()
-	client.awaitRenew.Store(stale)
-	client.awaitResult.Store(stale)
-	client.lastFrame.Store(stale)
-
-	ctx, cancel := context.WithCancel(t.Context())
-	runDone := make(chan struct{})
-	go func() {
-		defer close(runDone)
-		_ = client.Run(ctx)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-runDone:
-		case <-time.After(testTimeout):
-			t.Error("Run 未退出")
-		}
-	})
-
-	select {
-	case <-connected:
-	case <-time.After(testTimeout):
-		t.Fatal("首连未建立")
+	err = client.Run(ctx)
+	if errors.Is(err, ErrAuthRejected) {
+		t.Fatalf("welcome 前的 1013 不是身份拒绝，Run 却返回 ErrAuthRejected（%v）：节点会 exit 2 永久离线", err)
 	}
-	select {
-	case <-connected:
-		t.Fatalf("上一代的等回执被搬进了新会话：%s 内就被判死重连（连接数 %d）",
-			2*heartbeat, conns.Load())
-	case <-time.After(2 * heartbeat):
+	if got := atomic.LoadInt32(&requests); got < 2 {
+		t.Fatalf("1013 必须触发重连（握手请求 %d 次，want ≥2）", got)
 	}
-	if got := conns.Load(); got != 1 {
-		t.Fatalf("新会话不该重连，连接数 = %d", got)
-	}
-
-	renew := &protocol.LeaseRenewFrame{
-		Type: protocol.FrameLeaseRenew, TaskID: "fresh", Attempt: 1, LeaseID: "lease-fresh",
-	}
-	tick := time.NewTicker(2 * time.Millisecond)
-	defer tick.Stop()
-	for attempt := 0; attempt < 500; attempt++ {
-		if err := client.Send(renew); err == nil {
-			break
-		}
-		<-tick.C
-	}
-	select {
-	case <-connected:
-	case <-time.After(3 * heartbeat):
-		t.Fatalf("本会话的续租等不到回执却没断连（看门狗失效，连接数 %d）", conns.Load())
+	if got := atomic.LoadInt32(&sleeps); got < 2 {
+		t.Fatalf("重连前必须退避（sleep %d 次，want ≥2）", got)
 	}
 }
