@@ -241,7 +241,18 @@ func (h *Hub) handleResult(ctx context.Context, sess *Session, f *protocol.TaskR
 			sess.close(websocket.StatusPolicyViolation, "node identity changed")
 			return nil
 		}
-		reason, final := rejectReason(err)
+		if errors.Is(err, store.ErrLeaseMismatch) || errors.Is(err, store.ErrInvalidTransition) ||
+			errors.Is(err, store.ErrTaskNotRunning) {
+			reaped, rerr := h.db.ReapSupersededResultAuthorized(ctx, sess.auth,
+				f.TaskID, f.Attempt, f.LeaseID, h.Now())
+			if rerr != nil {
+				h.log.Warn("superseded result reap failed", "node_id", sess.nodeID,
+					"task_id", f.TaskID, "attempt", f.Attempt, "err", rerr)
+			} else if reaped {
+				h.log.Info("superseded attempt reaped by its own result",
+					"task_id", f.TaskID, "attempt", f.Attempt)
+			}
+		}
 		h.log.Warn("result rejected", "node_id", sess.nodeID, "task_id", f.TaskID,
 			"attempt", f.Attempt, "reason", reason, "final", final, "err", err)
 		if !final {

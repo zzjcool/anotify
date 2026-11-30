@@ -1243,6 +1243,52 @@ func bindSlotOn(ctx context.Context, ex queryExec, nodeID string, slot int, task
 	return instanceID, nil
 }
 
+// replaceSupersededSlotOn 用节点「accept 了这一格」的事实回收本任务留在这一格上的旧 attempt（#798）：
+// accept 的前提是节点在自己槽账本里真拿到了这一格 ⇒ 这一格上不可能还有本任务旧一代的进程；不收敛就是
+// 单槽/单并发节点上的 pending 任务被自己那条 requeued 的旧 attempt 永久卡死。只碰同 task 的更小 attempt。
+func replaceSupersededSlotOn(ctx context.Context, ex queryExec, nodeID string, slot int,
+	taskID string, nextAttempt int, now int64) error {
+	var instanceID, busyTask, busyLease string
+	var busyAttempt int
+	err := ex.queryRowContext(ctx,
+		`SELECT id, COALESCE(busy_task,''), busy_attempt, busy_lease_id
+		   FROM node_instances WHERE node_id = ? AND slot = ? AND alive = 1`, nodeID, slot).
+		Scan(&instanceID, &busyTask, &busyAttempt, &busyLease)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("replace superseded slot: read instance: %w", err)
+	}
+	if busyTask != taskID || busyLease == "" || busyAttempt <= 0 || busyAttempt >= nextAttempt {
+		return nil
+	}
+	att, aerr := getTaskAttemptOn(ctx, ex, taskID, busyAttempt)
+	if errors.Is(aerr, ErrNotFound) {
+		return nil
+	}
+	if aerr != nil {
+		return fmt.Errorf("replace superseded slot: %w", aerr)
+	}
+	if att.NodeID != nodeID || att.LeaseID != busyLease || att.InstanceID != instanceID {
+		return nil
+	}
+	if att.ReapedAt != nil {
+		if _, rerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, taskID, busyAttempt, now); rerr != nil {
+			return fmt.Errorf("replace superseded slot: %w", rerr)
+		}
+		return nil
+	}
+	if att.Phase != AttemptPhaseRequeued {
+		return nil
+	}
+	if _, rerr := reapAttemptOn(ctx, ex, taskID, busyAttempt, nodeID, busyLease, instanceID,
+		now, ReclaimReasonSlotAccept); rerr != nil {
+		return fmt.Errorf("replace superseded slot: %w", rerr)
+	}
+	return nil
+}
+
 // ReleaseSlot 精确释放一次占槽：instance + task + attempt 三者都对上才清。必须带
 // attempt：同一任务换 attempt 重试时可能同时占着旧 attempt 的槽，只按 (instance, task)
 // 释放会把旧进程还在用的槽放给下一个任务。
@@ -1251,11 +1297,7 @@ func (d *DB) ReleaseSlot(ctx context.Context, nodeID, instanceID, taskID string,
 	return err
 }
 
-// releaseSlotBindingOn 是精确释槽的唯一 SQL 点（tx 内 / 池上共用）。
-//
-// `busy_attempt = 0` 的防御分支只对待「没有 attempt 身份的遗留行」：那种行没有更具体
-// 的身份可核，而 instance 是全局主键——它上面只可能有一个占用者。v4 grant 永不产生
-// 这种行（每条占用都绑到具体 attempt）。
+// releaseSlotBindingOn 是精确释槽的唯一 SQL 点（tx 内 / 池上共用）；attempt 一律精确匹配（#798）。
 func releaseSlotBindingOn(ctx context.Context, ex queryExec, nodeID, instanceID, taskID string, attempt int, now int64) (int64, error) {
 	if instanceID == "" || taskID == "" {
 		return 0, nil
@@ -1270,7 +1312,7 @@ func releaseSlotBindingOn(ctx context.Context, ex queryExec, nodeID, instanceID,
 		args = append(args, nodeID)
 	}
 	if attempt > 0 {
-		q += ` AND (busy_attempt = ? OR busy_attempt = 0)`
+		q += ` AND busy_attempt = ?`
 		args = append(args, attempt)
 	}
 	res, err := ex.execContext(ctx, q, args...)
