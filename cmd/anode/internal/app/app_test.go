@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +25,7 @@ import (
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
 	"github.com/zzjcool/anotify/cmd/anode/internal/config"
 	"github.com/zzjcool/anotify/cmd/anode/internal/hub"
+	"github.com/zzjcool/anotify/cmd/anode/internal/upload"
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -538,4 +542,80 @@ func testNodeFullChain(t *testing.T, gate *nodeChainResultWriteGate) {
 	if _, err := os.Stat(filepath.Join(dataDir, ".anotify-artifacts")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("不能创建固定 .anotify-artifacts 目录：%v", err)
 	}
+}
+
+// Assemble 是生产装配的唯一入口：上传客户端必须真的拿到节点日志（#796 现场就是靠一条
+// upload: transport (HTTP 530) 定位的），也必须带着默认重试预算 —— 删掉这行接线或把
+// Retries 改小，退避与诊断都会静默失效而其它断言全绿。
+func TestAssembleWiresUploadClientDiagnostics(t *testing.T) {
+	payload := []byte("assembled-upload")
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sha := strings.TrimPrefix(r.URL.Path, "/v1/node/tasks/t1/artifacts/")
+		path, _ := protocol.DecodeArtifactPathHeader(r.Header.Get(protocol.ArtifactHeaderArtifactPath))
+		_, _ = io.Copy(io.Discard, r.Body)
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		if err := json.NewEncoder(w).Encode(protocol.ArtifactUploadResponse{
+			TaskID: "t1", Attempt: 1, Path: path, SHA256: sha, Size: int64(len(payload)),
+		}); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg, err := config.Parse([]byte("name: node-a\nserver: " + wsURL(srv.URL) + "\ntoken: node-token\nnamespaces: [default]\n"))
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+	var mu sync.Mutex
+	var lines []string
+	nodeApp, err := Assemble(Options{Config: cfg, DataDir: t.TempDir(), HTTPClient: srv.Client(),
+		Logf: func(format string, args ...any) {
+			mu.Lock()
+			defer mu.Unlock()
+			lines = append(lines, fmt.Sprintf(format, args...))
+		}})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	t.Cleanup(func() { _ = nodeApp.listener.Close() })
+
+	uploadClient := nodeApp.UploadClient()
+	if uploadClient == nil {
+		t.Fatal("Assemble 必须装配产物上行客户端")
+	}
+	if uploadClient.Logf == nil {
+		t.Fatal("上传客户端没拿到节点日志：重试/放弃日志在 #796 现场是唯一线索")
+	}
+	if uploadClient.Retries != upload.DefaultRetries {
+		t.Fatalf("上传重试预算 = %d，期望 %d（生产装配不再覆盖它）", uploadClient.Retries, upload.DefaultRetries)
+	}
+
+	local := filepath.Join(t.TempDir(), "artifact.bin")
+	if err := os.WriteFile(local, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(payload)
+	uploadClient.Backoff = func(int) time.Duration { return time.Millisecond }
+	if _, err := uploadClient.Upload(context.Background(), upload.Request{
+		TaskID: "t1", Attempt: 1, LeaseID: "lease-1", AttemptToken: "attempt-token",
+		Path: "a", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(payload)), LocalPath: local,
+	}); err != nil {
+		t.Fatalf("503 后必须幂等重试成功：%v", err)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("请求 %d 次，期望 2 次（首 503 + 重试 201）", attempts.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, line := range lines {
+		if strings.Contains(line, "task=t1") && strings.Contains(line, "backoff=") {
+			return
+		}
+	}
+	t.Fatalf("重试日志没有进节点日志（Logf 未接线）：%q", lines)
 }

@@ -22,6 +22,8 @@ var (
 	ErrPlaybookSnapshotMissing = errors.New("store: playbook install snapshot missing")
 	// ErrPlaybookInstallMismatch 表示 installId 不在该 release 的回执里（409 install_conflict）。
 	ErrPlaybookInstallMismatch = errors.New("store: install id does not belong to this release")
+	// ErrPlaybookTasksInFlight 表示该 release 装出的能力上仍有 pending / running 任务钉着（409 in_flight_tasks，#803）；确认要删就带 force。
+	ErrPlaybookTasksInFlight = errors.New("store: playbook release still has tasks in flight")
 )
 
 // PlaybookUninstallNote 是卸载响应的固定说明（回执是审计，不是所有权）。
@@ -57,12 +59,26 @@ type PlaybookUninstallResult struct {
 	Note               string                  `json:"note"`
 }
 
-// UninstallPlaybookRelease 在一个事务里撤掉该 release 装出的对象（契约 §2/§3）。
+// PlaybookUninstallOptions 是卸载的可选开关。
 //
-// 顺序固定：读回执 → already?（0 写返回）→ 找候选行 → 算 kept → 逐行 CAS 软删/删行 →
-// 重算受影响名字的边投影 → 给回执行打 uninstalled_at → COMMIT。pinInstallID 非空时必须
+// Force 跳过在飞任务保护（默认 Force=false 就会挡，见 ErrPlaybookTasksInFlight）：软删照做，
+// 在飞任务仍能按钉住的行读出 next / onFailure，只有新的触发解析不再看见它（#803）。
+type PlaybookUninstallOptions struct {
+	Force bool
+}
+
+// UninstallPlaybookRelease 在一个事务里撤掉该 release 装出的对象（契约 §2/§3）；已卸载过则 0 写返回 already。
+//
+// 在飞任务（pending / running）钉着的行不软删：检查排在逐行 CAS **之前**，所以被挡住的
+// 卸载是 0 写（#803）。命中返回 ErrPlaybookTasksInFlight（HTTP 409 in_flight_tasks），
+// 要显式删掉就改用带 Force 的 UninstallPlaybookReleaseWithOptions。pinInstallID 非空时必须
 // 落在该 release 的回执里，否则 409（「我看到的那次安装」已被别人换掉）。
 func (d *DB) UninstallPlaybookRelease(ctx context.Context, namespaceID, slug, release, pinInstallID string) (*PlaybookUninstallResult, error) {
+	return d.UninstallPlaybookReleaseWithOptions(ctx, namespaceID, slug, release, pinInstallID, PlaybookUninstallOptions{})
+}
+
+// UninstallPlaybookReleaseWithOptions 与 UninstallPlaybookRelease 同语义，opts 可跳过在途任务保护（#803）。
+func (d *DB) UninstallPlaybookReleaseWithOptions(ctx context.Context, namespaceID, slug, release, pinInstallID string, opts PlaybookUninstallOptions) (*PlaybookUninstallResult, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return nil, ErrNamespaceRequired
 	}
@@ -130,6 +146,16 @@ func (d *DB) UninstallPlaybookRelease(ctx context.Context, namespaceID, slug, re
 	sharedCaps, sharedSrcs, err := sharedReleaseRefsOn(ctx, ex, namespaceID, ids)
 	if err != nil {
 		return nil, err
+	}
+
+	if !opts.Force {
+		refs, err := inFlightCapabilityRefsOn(ctx, ex, namespaceID, caps, sharedCaps)
+		if err != nil {
+			return nil, err
+		}
+		if len(refs) > 0 {
+			return nil, fmt.Errorf("%w: %s", ErrPlaybookTasksInFlight, strings.Join(refs, "、"))
+		}
 	}
 
 	now := Now()
@@ -472,6 +498,45 @@ func maxVisibleCapabilityVersionOn(ctx context.Context, ex queryExec, namespaceI
 		return 0, nil
 	}
 	return int(v.Int64), nil
+}
+
+func inFlightCapabilityRefsOn(ctx context.Context, ex queryExec, namespaceID string, caps []uninstallCapabilityRow, shared map[string]string) ([]string, error) {
+	ids, label := []string{}, map[string]string{}
+	for _, c := range caps {
+		ref := FormatRef(c.name, c.version)
+		if _, reused := shared[ref]; reused {
+			continue
+		}
+		ids = append(ids, c.id)
+		label[c.id] = ref
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := ex.queryContext(ctx,
+		`SELECT capability_id, COUNT(*) FROM tasks
+		  WHERE namespace_id = ? AND phase IN (?, ?)
+		    AND capability_id IN (`+placeholdersFor(len(ids))+`)
+		  GROUP BY capability_id`,
+		append([]any{namespaceID, TaskPending, TaskRunning}, anyArgs(ids)...)...)
+	if err != nil {
+		return nil, fmt.Errorf("uninstall playbook: list in-flight tasks: %w", err)
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, fmt.Errorf("uninstall playbook: scan in-flight task count: %w", err)
+		}
+		out = append(out, fmt.Sprintf("%s（%d 个在途任务）", label[id], n))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // stringInSlice 判断字符串在切片里（回执 id 的 pin 校验）。

@@ -164,7 +164,7 @@ components:
           | `cancel.ack` | 取消回收回执（`processGroupReaped` 才等于槽位真的释放） |
           | `task.emit` | 把本机 `POST /emit` 的请求原样转给中枢（权威判定在中枢） |
           | `capability.deployed` | 人工部署回执（`applied` / `failed`） |
-          | `upgrade_ack` | 升级回执（`need_root` / `bad_sha` / `download_failed` / `not_supported`） |
+          | `upgrade_ack` | 升级回执（`need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed`） |
           | `logs_response` | 按 `requestId` 配对的历史日志回包 |
 
           下行（中枢 → 节点）：
@@ -1425,7 +1425,7 @@ components:
           type: string
           description: |
             失败短码（`internal/protocol/ops_frames.go` 的封闭集合；成功时为空串）：
-            `need_root` / `bad_sha` / `download_failed` / `not_supported`。
+            `need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed`。
             未知码落库前会被收敛成空串（原始值只进 WARN 日志）。
     LogsRequestFrame:
       type: object

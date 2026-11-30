@@ -320,16 +320,16 @@ func (m *KeyManager) RequireScope(scope string) func(http.Handler) http.Handler 
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			key := bearerToken(r)
 			if key == "" {
-				http.Error(w, `{"error":"缺少 API Key"}`, http.StatusUnauthorized)
+				writeAuthError(w, http.StatusUnauthorized, "缺少 API Key")
 				return
 			}
 			userID, scopes, err := m.ValidateKey(key)
 			if err != nil {
-				http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusUnauthorized)
+				writeAuthError(w, http.StatusUnauthorized, err.Error())
 				return
 			}
 			if !HasScope(scopes, scope) {
-				http.Error(w, `{"error":"权限不足（需要 `+scope+`）"}`, http.StatusForbidden)
+				writeAuthError(w, http.StatusForbidden, "权限不足（需要 "+scope+"）")
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(withUserID(r.Context(), userID)))

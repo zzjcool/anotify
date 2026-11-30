@@ -1205,12 +1205,23 @@ paths:
 
         `installId` 可选：用「我看到的那次安装」钉住 release，不属于该 release → `409` `install_conflict`。
         删除走逐行 CAS，并发改动某行 → `409` `resource_version_conflict`（不静默删）。
+
+        卸载只是把能力行打成软删，但那些行上可能还有在飞的任务：默认会在软删前先查
+        `pending` / `running` 任务，命中就 `409` `in_flight_tasks` 且一个字都不写（在飞任务的
+        `anode emit` 与 `onFailure` 兜底都靠钉住的 capability_id 读声明，不是靠最新可见版本）。
+        确认要删就带 `force=true`：软删照做，在飞任务仍能按钉住的行读出 `next` / `onFailure`，
+        只是**新的**触发解析不再看见它；`force` 的拼错值（`yes` / `2`）是 `400`，不静默降成不强制。
       parameters:
         - name: installId
           in: query
           required: false
           description: "把这次卸载钉在某一条安装回执上（视图过期的保护；不属于该 release → 409 install_conflict）"
           schema: {type: string}
+        - name: force
+          in: query
+          required: false
+          description: "跳过在途任务保护（#803）：能力行被 pending / running 任务钉着时也照软删，在飞任务仍能读钉住的历史快照。只接受 true / 1（大小写不敏感；false / 0 / 空为不强制），其余值 400 而不是静默当成不强制"
+          schema: {type: boolean, default: false}
       responses:
         '200':
           description: "卸载结果（removed / kept / installIds / note）"
@@ -2148,6 +2159,54 @@ paths:
         '409': {$ref: '#/components/responses/Status409'}
         '500': {$ref: '#/components/responses/Status500'}
 
+  /v1/namespaces/{namespace}/tasks/{taskId}/rerun:
+    parameters:
+      - $ref: '#/components/parameters/NamespacePath'
+      - $ref: '#/components/parameters/TaskIDPath'
+    post:
+      operationId: rerunTask
+      tags: [tasks]
+      security: [{session: []}]
+      summary: "用相同输入新建一条任务（原任务不变）"
+      description: |
+        以原任务钉住的 `capability` + `params` 建一条**新**任务（新 trace、新 taskId，
+        `spec.rerunOf` 指向原任务），原任务的任何字段都不变——重跑不是「让同一条任务
+        再跑一次」，事件与任务行仍然不可改写。
+
+        `params` **不接受入参**（body 里带 `params` 就是 `400 unknown_field`）：webhook 派生的
+        参数（`$(payload.number)` 等）在任务页只能看、带不走，所以输入一律由服务端从原任务
+        复制。要改参数请用能力页的试跑（`POST …/capabilities/{name}/test`，前端会用原参数预填）。
+
+        **复制来的输入要过目标版本的参数契约**：归一（补齐 `spec.params` 里带 `default` 的字段、
+        丢掉契约外的字段）后落进新任务；不合契约（缺必填、类型不符、schema 不可用）→
+        `400`，`reason` 用封闭码 `param_missing` / `param_type` / `param_schema`，
+        `details.causes[].field` 指到 `params.<名字>`。这条边界很重要：版本默认是 live，
+        而「脚本修好了、顺手也改了参数契约」正是重跑的主场景；不校验的话会建出一条注定
+        `script_failed` 的任务（节点侧不校验 schema，用户看不出是哪条参数不合契约）。
+        收到 `400` 时调用方应改走「修改参数后重跑」（能力页试跑 + 原参数预填）。
+
+        `version` 省略 / 0 = 该能力**当前 live 版本**（「脚本修好后再跑一次」正是这个
+        用途）；显式给版本时必须是仍然活着的那个版本——已删除的版本不会被静默换成最新版。
+
+        能力已删除 / 从未存在 → 404（与「任务不存在」同一个回答，不泄露存在性）。
+        任务存在但没有能力名（无法复现输入）→ 409。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TaskRerunRequest'}
+      responses:
+        '200':
+          description: "新建的任务（`spec.rerunOf` 指向原任务）"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Task'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '409': {$ref: '#/components/responses/Status409'}
+        '500': {$ref: '#/components/responses/Status500'}
+
   /v1/namespaces/{namespace}/tasks/{taskId}/logs:
     parameters:
       - $ref: '#/components/parameters/NamespacePath'
@@ -2479,9 +2538,8 @@ components:
       description: |
         身份域（auth / admin / keys / passkey-enroll / cli-auth）的**唯一**
         错误体：`{"error": "<人话或机器码>"}`。它**不是** Status 信封。
-        两种产生点形状相同、`Content-Type` 不同：
-        - 中间件（`internal/auth/*`）用 `http.Error` → `text/plain` 且正文带换行；
-        - handler（`writeErr`）用 `writeJSON` → `application/json`。
+        中间件（`internal/auth/*` 的 `writeAuthError`）与 handler（`writeErr`）都发
+        `application/json; charset=utf-8`。
         列入本文件是为了让 spec 说实话，而不是假装所有错误都是 Status。
       required: [error]
       properties:
@@ -2654,7 +2712,7 @@ components:
       required: [to]
       additionalProperties: false
       description: |
-        终态失败的兜底动作（#700）：任务 failed 后由**中枢**按一次平台发起的 emit 派发 `to`。
+        终态失败的兜底动作（#700）：任务进入终态失败（`failed` / `abandoned` / `cancelled`）后由**中枢**按一次平台发起的 emit 派发 `to`。
 
         为什么必须由中枢做：被 `timeoutSec` 杀掉的是整个进程组，脚本里那些
         `anode emit` / `gh issue comment` 一行都执行不到 —— 回写不能依赖被杀的那一方。
@@ -4640,6 +4698,12 @@ components:
           oneOf: [{$ref: '#/components/schemas/TaskRef'}, {type: 'null'}]
         parentTaskId:
           type: [string, 'null']
+        rerunOf:
+          type: [string, 'null']
+          description: |
+            这条任务是哪条任务的**重跑**（`POST …/tasks/{taskId}/rerun` 建的行）。
+            与 `parentTaskId` 是两件事：后者是业务 emit 的父子关系（路由链的一环），
+            重跑不改链路。null = 不是重跑。
         capability:
           oneOf: [{$ref: '#/components/schemas/TaskCapabilityRef'}, {type: 'null'}]
         params:
@@ -4713,7 +4777,7 @@ components:
       properties:
         phase:
           type: string
-          description: "pending / waiting_for_slot / running / succeeded / failed / cancelled / abandoned"
+          description: "pending / running / succeeded / failed / cancelled / abandoned"
         waitingReason:
           type: [string, 'null']
         nextAttemptAt:
@@ -4725,6 +4789,11 @@ components:
           type: integer
           description: "只有 lease.grant 生效才递增；未派发即失败的任务恒为 0"
         maxAttempts: {type: integer}
+        idempotent:
+          type: boolean
+          description: |
+            派发时钉住的幂等声明（`spec.lifecycle.idempotent`）。控制台据此解释「会不会
+            自动重试」：非幂等能力不再显示「尝试 1/3」这种看起来还能再试的数字。
         leaseExpiresAt:
           type: [string, 'null']
           format: date-time
@@ -4766,6 +4835,18 @@ components:
         reason:
           type: string
           description: "人话原因（可选；写进 cancel_requested 事实）"
+      additionalProperties: false
+    TaskRerunRequest:
+      type: object
+      description: |
+        重跑的动作 body。`params` 刻意**不**在这里（带上就是 `400 unknown_field`）：
+        重跑 = 服务端复制原任务的输入、按目标版本的参数契约归一后派发；改参数走能力页的试跑
+        （前端用原参数预填）。
+      properties:
+        version:
+          type: integer
+          minimum: 0
+          description: "0 / 省略 = 当前 live 版本；> 0 = 明确点名的活版本"
       additionalProperties: false
     TaskLogLine:
       type: object
@@ -4907,7 +4988,9 @@ components:
         `details.causes[0].field = "release"`，可改用 `as=current`）、
         `poll_in_progress`（该源已有一轮拉取在飞：手动与定时共用同一把锁，不排队）、
         `not_poll_source`（`spec.kind` 不是 `poll`，没有可拉取的东西）、
-        `source_disabled`（源已停用：立即拉取是写入口，与 `fire` 同口径）等
+        `source_disabled`（源已停用：立即拉取是写入口，与 `fire` 同口径）、
+        `in_flight_tasks`（该实例装出的能力上仍有 pending / running 任务钉着：卸载默认不软删它们，
+        确认可用 `force=true`）等
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}
@@ -4963,9 +5046,8 @@ components:
           schema: {$ref: '#/components/schemas/Status'}
     AuthError401:
       description: |
-        未登录/凭据无效。`Content-Type` 有两种：中间件用 `http.Error` →
-        `text/plain`（正文带换行），handler 用 `writeErr` → `application/json`；
-        两种的 body 都是 `{"error": "..."}`。
+        未登录/凭据无效。中间件（`writeAuthError`）与 handler（`writeErr`）都发
+        `application/json; charset=utf-8`，body 都是 `{"error": "..."}`。
       content:
         application/json:
           schema: {$ref: '#/components/schemas/AuthError'}
