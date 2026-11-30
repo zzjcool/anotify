@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -263,44 +264,11 @@ func loadExample(t *testing.T, dir string) *RenderResult {
 	if err := json.Unmarshal(raw, &values); err != nil {
 		t.Fatalf("%s/values.demo.json: %v", dir, err)
 	}
-	files := map[string]string{}
-	_ = filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
-		if err != nil || fi.IsDir() {
-			return err
-		}
-		switch filepath.Ext(p) {
-		case ".yaml", ".json", ".md":
-		default:
-			return nil
-		}
-		b, rerr := os.ReadFile(p)
-		if rerr != nil {
-			return rerr
-		}
-		rel, _ := filepath.Rel(dir, p)
-		files[rel] = string(b)
-		return nil
-	})
-	pkg, err := Parse(files)
-	if err != nil {
-		t.Fatalf("%s Parse: %v", dir, err)
-	}
-	res, err := Render(pkg, values)
+	res, err := Render(loadExamplePackage(t, dir), values)
 	if err != nil {
 		t.Fatalf("%s Render: %v", dir, err)
 	}
 	return res
-}
-
-func recordCapability(t *testing.T, res *RenderResult) *artifact.Artifact {
-	t.Helper()
-	for _, c := range res.Capabilities {
-		if strings.HasSuffix(c.Metadata.Name, "-record") {
-			return c
-		}
-	}
-	t.Fatal("渲染后找不到 record 能力")
-	return nil
 }
 
 const ghStub = `#!/bin/sh
@@ -324,10 +292,46 @@ const agentStub = `#!/bin/sh
 : > "$AGENT_CALLED"
 printf 'agent stub: stdout line\n'
 printf 'agent stub: stderr line\n' >&2
+if [ -n "${AGENT_ARGV:-}" ]; then
+  printf '%s\0' "$@" > "$AGENT_ARGV"
+fi
 if [ -n "${AGENT_VERDICT:-}" ]; then
   printf '%s' "$AGENT_VERDICT" > "$ANOTIFY_ARTIFACT_DIR/agent-verdict.json"
 fi
 exit "${AGENT_EXIT:-0}"
+`
+
+const curlStub = `#!/bin/sh
+method=GET
+out=
+posted=
+url=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift 2 ;;
+    -m) shift 2 ;;
+    -H) shift 2 ;;
+    -w) shift 2 ;;
+    -X) method=$2; shift 2 ;;
+    --data-binary) posted=${2#@}; method=POST; shift 2 ;;
+    -*) shift ;;
+    *) url=$1; shift ;;
+  esac
+done
+printf '%s %s %s\n' "$method" "$url" "${posted:--}" >> "$CURL_LOG"
+case "$url" in
+  *"/pulls?"*) src=${CURL_PULLS_FILE:-} ;;
+  *"/branches?"*) src=${CURL_BRANCHES_FILE:-} ;;
+  *"/issues/"*) src=${CURL_ISSUE_FILE:-} ;;
+  *) src= ;;
+esac
+if [ -n "$posted" ] && [ -n "${CURL_POSTED:-}" ]; then
+  cp "$posted" "$CURL_POSTED"
+fi
+if [ -n "$out" ]; then
+  if [ -n "$src" ]; then cp "$src" "$out"; else : > "$out"; fi
+fi
+printf '%s' "${CURL_STATUS:-200}"
 `
 
 const anodeStub = `#!/bin/sh
@@ -361,6 +365,8 @@ exit "${ANODE_EXIT:-0}"
 `
 
 type recordRun struct {
+	exit         int
+	output       string
 	issueComment string
 	pullComment  string
 	recordJSON   string
@@ -399,14 +405,20 @@ func runRecord(t *testing.T, record *artifact.Artifact, params map[string]string
 	for _, key := range sortedKeys(params) {
 		cmd.Env = append(cmd.Env, "ANOTIFY_PARAM_"+key+"="+params[key])
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("record 脚本跑失败：%v\n%s", err, out)
+	out, runErr := cmd.CombinedOutput()
+	got := recordRun{output: string(out)}
+	if runErr != nil {
+		exitErr, ok := runErr.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("record 脚本跑不起来：%v", runErr)
+		}
+		got.exit = exitErr.ExitCode()
 	}
-	body, err := os.ReadFile(filepath.Join(artifacts, "record.json"))
-	if err != nil {
-		t.Fatalf("record 脚本没写 record.json：%v", err)
+	if body, err := os.ReadFile(filepath.Join(artifacts, "record.json")); err == nil {
+		got.recordJSON = string(body)
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("读 record.json: %v", err)
 	}
-	got := recordRun{recordJSON: string(body)}
 	logBody, err := os.ReadFile(calls)
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatalf("读 gh 调用记录: %v", err)
@@ -428,7 +440,7 @@ func runRecord(t *testing.T, record *artifact.Artifact, params map[string]string
 
 func TestIssueFixFallbackRoutesEveryFailureToRecord(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
-	record := recordCapability(t, res)
+	record := capabilityNamed(t, res, "-record")
 	byName := make(map[string]*artifact.Artifact, len(res.Capabilities))
 	for _, c := range res.Capabilities {
 		byName[c.Metadata.Name] = c
@@ -482,6 +494,12 @@ func TestIssueFixFallbackRoutesEveryFailureToRecord(t *testing.T) {
 			"REPO": "zzjcool/anotify", "ISSUE": "760", "OUTCOME": outcome,
 			"PR": "https://github.com/zzjcool/anotify/pull/770", "FINDINGS": "脚本退出码 1",
 		})
+		if got.exit != 0 {
+			t.Fatalf("%s 的 outcome=%q 实跑 record 退出 %d\n%s", c.Metadata.Name, outcome, got.exit, got.output)
+		}
+		if !json.Valid([]byte(got.recordJSON)) {
+			t.Fatalf("%s 的 record.json 不是合法 JSON：%s", c.Metadata.Name, got.recordJSON)
+		}
 		if !strings.Contains(got.issueComment, "这一跳没能完成") || !strings.Contains(got.issueComment, "脚本退出码 1") {
 			t.Fatalf("%s 的 outcome=%q 实跑 record 后 issue 评论是 %q：结论没落在 failure 分支（掉进了默认分支）",
 				c.Metadata.Name, outcome, got.issueComment)
@@ -497,7 +515,7 @@ func TestIssueFixFallbackRoutesEveryFailureToRecord(t *testing.T) {
 }
 
 func TestRecordScriptPublishesEachOutcome(t *testing.T) {
-	record := recordCapability(t, loadExample(t, "../../examples/playbooks/issue-fix"))
+	record := capabilityNamed(t, loadExample(t, "../../examples/playbooks/issue-fix"), "-record")
 	for _, tc := range []struct {
 		outcome string
 		line    string
@@ -516,6 +534,9 @@ func TestRecordScriptPublishesEachOutcome(t *testing.T) {
 			"REPO": "zzjcool/anotify", "ISSUE": "760", "OUTCOME": tc.outcome,
 			"PR": "https://github.com/zzjcool/anotify/pull/770", "FINDINGS": "脚本退出码 1",
 		})
+		if got.exit != 0 {
+			t.Fatalf("outcome=%q（%s）实跑 record 退出 %d\n%s", tc.outcome, tc.why, got.exit, got.output)
+		}
 		if !strings.Contains(got.issueComment, tc.line) {
 			t.Fatalf("outcome=%q（%s）的 issue 评论是 %q，应当含 %q", tc.outcome, tc.why, got.issueComment, tc.line)
 		}
@@ -537,12 +558,16 @@ type emitCall struct {
 }
 
 type capRun struct {
-	exit     int
-	output   string
-	agentLog string
-	agentRan bool
-	emits    []emitCall
-	ghCalls  []string
+	exit      int
+	output    string
+	agentLog  string
+	agentRan  bool
+	agentArgv []byte
+	artifacts string
+	emits     []emitCall
+	ghCalls   []string
+	curlCalls []string
+	posted    string
 }
 
 func fileExists(path string) bool {
@@ -653,6 +678,7 @@ func runCapability(t *testing.T, target *artifact.Artifact, params map[string]st
 	writeExecutable(t, filepath.Join(bin, "gh"), ghStub)
 	writeExecutable(t, filepath.Join(bin, "anode"), anodeStub)
 	writeExecutable(t, filepath.Join(bin, "agent"), agentStub)
+	writeExecutable(t, filepath.Join(bin, "curl"), curlStub)
 	repoDir := filepath.Join(root, "repo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatalf("建 repo 目录: %v", err)
@@ -663,6 +689,9 @@ func runCapability(t *testing.T, target *artifact.Artifact, params map[string]st
 	emitDir := filepath.Join(root, "emits")
 	ghLog := filepath.Join(root, "gh.log")
 	agentCalled := filepath.Join(root, "agent.called")
+	agentArgv := filepath.Join(root, "agent.argv")
+	curlLog := filepath.Join(root, "curl.log")
+	curlPosted := filepath.Join(root, "curl.posted")
 
 	env := map[string]string{
 		"PATH":                 bin + ":" + os.Getenv("PATH"),
@@ -671,8 +700,11 @@ func runCapability(t *testing.T, target *artifact.Artifact, params map[string]st
 		"EMIT_DIR":             emitDir,
 		"ANOTIFY_ARTIFACT_DIR": artifacts,
 		"AGENT_CALLED":         agentCalled,
+		"AGENT_ARGV":           agentArgv,
 		"AGENT_CMD":            filepath.Join(bin, "agent"),
 		"REPO_DIR":             repoDir,
+		"CURL_LOG":             curlLog,
+		"CURL_POSTED":          curlPosted,
 	}
 	for _, key := range sortedKeys(target.Spec.Run.Env) {
 		value := target.Spec.Run.Env[key]
@@ -697,7 +729,7 @@ func runCapability(t *testing.T, target *artifact.Artifact, params map[string]st
 		cmd.Env = append(cmd.Env, key+"="+env[key])
 	}
 	out, runErr := cmd.CombinedOutput()
-	got := capRun{output: string(out), agentRan: fileExists(agentCalled)}
+	got := capRun{output: string(out), agentRan: fileExists(agentCalled), artifacts: artifacts}
 	if runErr != nil {
 		exitErr, ok := runErr.(*exec.ExitError)
 		if !ok {
@@ -706,11 +738,47 @@ func runCapability(t *testing.T, target *artifact.Artifact, params map[string]st
 		got.exit = exitErr.ExitCode()
 	}
 	got.agentLog = string(readFileOrEmpty(filepath.Join(artifacts, "agent.log")))
+	got.agentArgv = readFileOrEmpty(agentArgv)
+	got.posted = string(readFileOrEmpty(curlPosted))
 	got.emits = readEmits(t, emitDir)
 	if log := strings.TrimRight(string(readFileOrEmpty(ghLog)), "\n"); log != "" {
 		got.ghCalls = strings.Split(log, "\n")
 	}
+	if log := strings.TrimRight(string(readFileOrEmpty(curlLog)), "\n"); log != "" {
+		got.curlCalls = strings.Split(log, "\n")
+	}
 	return got
+}
+
+func readArtifact(t *testing.T, run capRun, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(run.artifacts, name))
+	if err != nil {
+		t.Fatalf("读 artifacts/%s: %v\n%s", name, err, run.output)
+	}
+	return string(b)
+}
+
+func agentPrompt(t *testing.T, run capRun) string {
+	t.Helper()
+	if !run.agentRan {
+		t.Fatalf("agent 没被拉起，拿不到 prompt\n%s", run.output)
+	}
+	args := strings.Split(strings.TrimSuffix(string(run.agentArgv), "\x00"), "\x00")
+	if len(args) == 0 || strings.TrimSpace(args[len(args)-1]) == "" {
+		t.Fatalf("agent stub 没收到 prompt：%q\n%s", run.agentArgv, run.output)
+	}
+	return args[len(args)-1]
+}
+
+func curlCalled(run capRun, method, url string) []string {
+	var out []string
+	for _, line := range run.curlCalls {
+		if strings.HasPrefix(line, method+" "+url+" ") {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func readFileOrEmpty(path string) []byte {
@@ -774,6 +842,14 @@ func TestIssueFixRoundLimitReachesBothScripts(t *testing.T) {
 			}, `AGENT_VERDICT={"approved": false, "findings": "还得改"}`)
 			if run.exit != 0 {
 				t.Fatalf("roundLimit=%d round=%d：review 脚本退出 %d\n%s", limit, round, run.exit, run.output)
+			}
+			prompt := agentPrompt(t, run)
+			if !strings.Contains(prompt, "这是第 "+strconv.Itoa(round)+" 轮 review（上限 "+strconv.Itoa(limit)+" 轮") {
+				t.Fatalf("roundLimit=%d round=%d：prompt 没把当前轮次/上限告诉 agent（旧实现第 2、3 轮也说第一轮）\n%s",
+					limit, round, prompt)
+			}
+			if !strings.Contains(prompt, "到第 "+strconv.Itoa(limit)+" 轮仍未通过就交回人") {
+				t.Fatalf("roundLimit=%d：prompt 里的交回人时机与脚本判据（round < limit）差一位\n%s", limit, prompt)
 			}
 			if round < limit {
 				data := oneEmit(t, run, "demo-fix")
@@ -909,6 +985,58 @@ func TestIssueFixCapabilitiesRunScriptPath(t *testing.T) {
 		}
 	})
 
+	t.Run("fix_review_notes_newest_first_and_codepoint_truncated", func(t *testing.T) {
+		bodies := []string{
+			"最旧的一条：" + strings.Repeat("旧", 1400),
+			"中间一条：" + strings.Repeat("中", 1400),
+			"最新一条：\"引号\" 与 \\ 反斜杠\n第二行 " + strings.Repeat("新", 1390),
+		}
+		comments := make([]map[string]string, 0, len(bodies))
+		for _, body := range bodies {
+			comments = append(comments, map[string]string{"body": body})
+		}
+		raw, jsonErr := json.Marshal(map[string]any{"comments": comments})
+		if jsonErr != nil {
+			t.Fatalf("编夹具: %v", jsonErr)
+		}
+		commentsFile := filepath.Join(t.TempDir(), "comments.json")
+		if err := os.WriteFile(commentsFile, raw, 0o600); err != nil {
+			t.Fatalf("写夹具: %v", err)
+		}
+
+		notes := strings.Join([]string{bodies[2], bodies[1], bodies[0]}, "\n---\n")
+		runes := []rune(notes)
+		if len(runes) <= 4000 {
+			t.Fatalf("夹具只有 %d 个字符，不够让截断生效", len(runes))
+		}
+		want := string(runes[:4000])
+		if utf8.Valid([]byte(notes)[:4000]) {
+			t.Fatalf("夹具不敏感：前 4000 字节恰好落在字符边界，按字节截断也能过这个断言")
+		}
+
+		run := runCapability(t, fix, map[string]string{
+			"REPO": repo, "ISSUE": "804", "ROUND": "1", "PR": pr, "BRANCH": branch,
+		}, `AGENT_VERDICT={"ok": true, "reason": "改好了"}`, "GH_VIEW_JSON="+commentsFile)
+		if run.exit != 0 {
+			t.Fatalf("fix 退出 %d\n%s", run.exit, run.output)
+		}
+		if !utf8.Valid(run.agentArgv) {
+			t.Fatalf("agent 的 argv 里有非法 UTF-8（按字节截断中文的病症）")
+		}
+		prompt := agentPrompt(t, run)
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt 里的 review 意见不是「新→旧 + 前 4000 个码点」")
+		}
+		if strings.Contains(prompt, want+string(runes[4000])) {
+			t.Fatalf("prompt 里的 review 意见多截了一个码点（应当恰好 4000 个字符）")
+		}
+		newest, oldest := strings.Index(prompt, "最新一条"), strings.Index(prompt, "最旧的一条")
+		if newest < 0 || oldest < 0 || newest > oldest {
+			t.Fatalf("prompt 里的 review 意见顺序不是新→旧（最新 at %d，最旧 at %d）", newest, oldest)
+		}
+		oneEmit(t, run, "demo-review")
+	})
+
 	t.Run("review_agent_exit_code_reaches_stdout", func(t *testing.T) {
 		run := runCapability(t, review, reviewParams,
 			`AGENT_VERDICT={"approved": true, "findings": ""}`, "AGENT_EXIT=3")
@@ -965,12 +1093,25 @@ func TestIssueFixCapabilitiesRunScriptPath(t *testing.T) {
 }
 
 func TestRecordJSONEscapesFreeText(t *testing.T) {
-	record := recordCapability(t, loadExample(t, "../../examples/playbooks/issue-fix"))
+	record := capabilityNamed(t, loadExample(t, "../../examples/playbooks/issue-fix"), "-record")
 	const pr = `https://github.com/zzjcool/anotify/pull/"825"\x`
-	findings := "他说 \"不行\" \\ 反斜杠\ttab\n第二行"
+	findings := "他说 \"不行\" \\ 反斜杠\ttab\n第二行\x01\x08\x0c\x1b[31mred\x1b[0m\x7f尾\n"
 	got := runRecord(t, record, map[string]string{
 		"REPO": "zzjcool/anotify", "ISSUE": "804", "OUTCOME": "stuck", "PR": pr, "FINDINGS": findings,
 	})
+	for _, bad := range []rune{0x01, 0x08, 0x0c, 0x1b, 0x7f} {
+		if strings.ContainsRune(got.recordJSON, bad) {
+			t.Fatalf("record.json 里落了一个裸控制字符 %#U：JSON 不允许，jq 会判非法", bad)
+		}
+	}
+	if got.exit != 0 {
+		t.Fatalf("record 退出 %d\n%s", got.exit, got.output)
+	}
+	for _, want := range []string{`\u0001`, `\b`, `\f`, `\u001b`, `\u007f`, `\t`, `\n`} {
+		if !strings.Contains(got.recordJSON, want) {
+			t.Fatalf("record.json 缺转义 %q：%s", want, got.recordJSON)
+		}
+	}
 	var rec struct {
 		Repo    string `json:"repo"`
 		Issue   int    `json:"issue"`
@@ -989,5 +1130,308 @@ func TestRecordJSONEscapesFreeText(t *testing.T) {
 	}
 	if rec.Repo != "zzjcool/anotify" || rec.Issue != 804 || rec.Outcome != "stuck" {
 		t.Fatalf("record.json 其余字段错了：%s", got.recordJSON)
+	}
+}
+
+func TestRecordRefusesBrokenJSON(t *testing.T) {
+	record := capabilityNamed(t, loadExample(t, "../../examples/playbooks/issue-fix"), "-record")
+	body := record.Spec.Run.Files[record.Spec.Run.Entrypoint]
+	const escapeStep = "if (c in ctl) out = out ctl[c]"
+	if !strings.Contains(body, escapeStep) {
+		t.Fatalf("record 脚本里没有转义步骤 %q：这个用例靠回退它来验守卫", escapeStep)
+	}
+	broken := *record
+	broken.Spec.Run.Files = map[string]string{
+		record.Spec.Run.Entrypoint: strings.Replace(body, escapeStep, "if (c in ctl) out = out c", 1),
+	}
+	got := runRecord(t, &broken, map[string]string{
+		"REPO": "zzjcool/anotify", "ISSUE": "804", "OUTCOME": "stuck", "PR": "",
+		"FINDINGS": "ANSI \x1b[31mred\x1b[0m 与 \x01",
+	})
+	if got.exit == 0 {
+		t.Fatalf("转义漏了却仍 exit 0：record.json 里就是裸控制字符：%q", got.recordJSON)
+	}
+	if !strings.Contains(got.output, "裸控制字符") {
+		t.Fatalf("失败原因没有指向裸控制字符：%s", got.output)
+	}
+	if !strings.Contains(got.issueComment, "执行体没能完成") {
+		t.Fatalf("证据坏了却把结论也一起丢了：issue 上没写回结论（%q）", got.issueComment)
+	}
+}
+
+func TestRecordRoundLimitOnlyAffectsEscalateText(t *testing.T) {
+	record := capabilityNamed(t, loadExample(t, "../../examples/playbooks/issue-fix"), "-record")
+
+	for _, outcome := range []string{"closed", "approved", "timeout", "failure"} {
+		got := runRecord(t, record, map[string]string{
+			"REPO": "zzjcool/anotify", "ISSUE": "804", "OUTCOME": outcome, "PR": "", "FINDINGS": "脚本退出码 1",
+		}, "ROUND_LIMIT=abc")
+		if got.exit != 0 {
+			t.Fatalf("outcome=%q + ROUND_LIMIT=abc：record 退出 %d，收尾结论被一个纯文案参数打死\n%s",
+				outcome, got.exit, got.output)
+		}
+		if !json.Valid([]byte(got.recordJSON)) {
+			t.Fatalf("outcome=%q + ROUND_LIMIT=abc：record.json 没写成合法 JSON：%q", outcome, got.recordJSON)
+		}
+	}
+
+	for _, bad := range []string{"abc", "0", "-1", "3 "} {
+		got := runRecord(t, record, map[string]string{
+			"REPO": "zzjcool/anotify", "ISSUE": "804", "OUTCOME": "escalate", "PR": "", "FINDINGS": "",
+		}, "ROUND_LIMIT="+bad)
+		if got.exit != 0 {
+			t.Fatalf("escalate + ROUND_LIMIT=%q：record 退出 %d，结论应当照常落盘\n%s", bad, got.exit, got.output)
+		}
+		if !strings.Contains(got.output, "ROUND_LIMIT="+bad) {
+			t.Fatalf("escalate + ROUND_LIMIT=%q：配置坏了却没 warn\n%s", bad, got.output)
+		}
+		if !strings.Contains(got.issueComment, "轮数已达上限") {
+			t.Fatalf("escalate + ROUND_LIMIT=%q：文案没说清是配置问题：%q", bad, got.issueComment)
+		}
+		if strings.Contains(got.issueComment, "轮 review 仍未通过") {
+			t.Fatalf("escalate + ROUND_LIMIT=%q：文案里编了一个轮数：%q", bad, got.issueComment)
+		}
+	}
+
+	got := runRecord(t, record, map[string]string{
+		"REPO": "zzjcool/anotify", "ISSUE": "804", "OUTCOME": "escalate", "PR": "", "FINDINGS": "",
+	}, "ROUND_LIMIT=5")
+	if !strings.Contains(got.issueComment, "第 5 轮 review 仍未通过") {
+		t.Fatalf("escalate + ROUND_LIMIT=5：文案没读上限：%q", got.issueComment)
+	}
+}
+
+func TestIssueSolveCapabilitiesRunScriptPath(t *testing.T) {
+	pkg := loadExamplePackage(t, "../../examples/playbooks/issue-solve")
+	res := mustRender(t, pkg, map[string]any{
+		"project": "demo", "repo": "zzjcool/anotify", "dispatchUrl": "http://127.0.0.1:9999/hook",
+	})
+	claim := capabilityNamed(t, res, "-issue-claim")
+	dispatch := capabilityNamed(t, res, "-issue-dispatch")
+	gate := capabilityNamed(t, res, "-issue-gate")
+
+	writeFixture := func(t *testing.T, name, body string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatalf("写夹具 %s: %v", name, err)
+		}
+		return p
+	}
+	emptyList := func(t *testing.T) string { return writeFixture(t, "empty.json", "[]") }
+	claimEnv := func(t *testing.T, issue, pulls string) []string {
+		return []string{"CURL_ISSUE_FILE=" + issue, "CURL_PULLS_FILE=" + pulls,
+			"CURL_BRANCHES_FILE=" + emptyList(t)}
+	}
+	verdictOf := func(t *testing.T, run capRun) map[string]any {
+		t.Helper()
+		var v map[string]any
+		if err := json.Unmarshal([]byte(readArtifact(t, run, "verdict.json")), &v); err != nil {
+			t.Fatalf("claim 的 verdict.json 不是合法 JSON（%v）：%s", err, readArtifact(t, run, "verdict.json"))
+		}
+		return v
+	}
+
+	t.Run("claim_go_carries_title_and_note", func(t *testing.T) {
+		wantTitle := "他说 \"不行\" 与 \\ 反斜杠\n第二行"
+		issueBody, marshalErr := json.Marshal(map[string]string{"title": wantTitle})
+		if marshalErr != nil {
+			t.Fatalf("编夹具: %v", marshalErr)
+		}
+		wantNote := "备注里也有 \"引号\"\n第二行"
+		run := runCapability(t, claim, map[string]string{
+			"REPO": "zzjcool/anotify", "ISSUE": "804", "NOTE": wantNote,
+		}, claimEnv(t, writeFixture(t, "issue.json", string(issueBody)), emptyList(t))...)
+		if run.exit != 0 {
+			t.Fatalf("claim 退出 %d\n%s", run.exit, run.output)
+		}
+		data := oneEmit(t, run, "demo-issue-dispatch")
+		if data["title"] != wantTitle {
+			t.Fatalf("emit 的 title = %#v，期望 %#v（引号/反斜杠/换行被手拼 JSON 吃掉）", data["title"], wantTitle)
+		}
+		if data["note"] != wantNote {
+			t.Fatalf("emit 的 note = %#v，期望 %#v", data["note"], wantNote)
+		}
+		v := verdictOf(t, run)
+		if v["verdict"] != "go" || v["reason"] != "claimable" {
+			t.Fatalf("claim 的 verdict.json = %v，期望 go/claimable", v)
+		}
+		if v["detail"] != wantTitle {
+			t.Fatalf("verdict.json 的 detail = %#v，期望 %#v", v["detail"], wantTitle)
+		}
+	})
+
+	t.Run("claim_needs_human_emits_gate", func(t *testing.T) {
+		issueFile := writeFixture(t, "issue.json", `{"title":"口径要人定","labels":[{"name":"needs-decision"}]}`)
+		run := runCapability(t, claim, map[string]string{
+			"REPO": "zzjcool/anotify", "ISSUE": "804",
+		}, claimEnv(t, issueFile, emptyList(t))...)
+		if run.exit != 0 {
+			t.Fatalf("claim 退出 %d\n%s", run.exit, run.output)
+		}
+		data := oneEmit(t, run, "demo-issue-gate")
+		if data["reason"] != "needs_human" {
+			t.Fatalf("需裁决时 emit 的 reason = %v，期望 needs_human", data["reason"])
+		}
+		if data["title"] != "口径要人定" {
+			t.Fatalf("需裁决时 emit 的 title = %#v", data["title"])
+		}
+		v := verdictOf(t, run)
+		if v["verdict"] != "gate" || v["reason"] != "needs_human" {
+			t.Fatalf("claim 的 verdict.json = %v，期望 gate/needs_human", v)
+		}
+	})
+
+	t.Run("claim_open_pr_skips_without_emit", func(t *testing.T) {
+		pulls := writeFixture(t, "pulls.json", `[{"number":9,"body":"Closes #804"}]`)
+		run := runCapability(t, claim, map[string]string{
+			"REPO": "zzjcool/anotify", "ISSUE": "804",
+		}, claimEnv(t, writeFixture(t, "issue.json", `{"title":"x"}`), pulls)...)
+		if run.exit != 0 {
+			t.Fatalf("claim 退出 %d\n%s", run.exit, run.output)
+		}
+		if len(run.emits) != 0 {
+			t.Fatalf("已有 open PR 声称关闭时仍 emit 了下游：%+v", run.emits)
+		}
+		v := verdictOf(t, run)
+		if v["verdict"] != "skip" || v["reason"] != "open_pr_exists" {
+			t.Fatalf("claim 的 verdict.json = %v，期望 skip/open_pr_exists", v)
+		}
+	})
+
+	t.Run("claim_unreadable_skips_without_emit", func(t *testing.T) {
+		run := runCapability(t, claim, map[string]string{
+			"REPO": "zzjcool/anotify", "ISSUE": "804",
+		}, append(claimEnv(t, writeFixture(t, "issue.json", `{"title":"x"}`), emptyList(t)), "CURL_STATUS=503")...)
+		if run.exit != 0 {
+			t.Fatalf("HTTP 503 时 claim 退出 %d（收单失败应当 skip 而不是让整条链失败）\n%s", run.exit, run.output)
+		}
+		if len(run.emits) != 0 {
+			t.Fatalf("读不到 issue 时仍 emit 了下游：%+v", run.emits)
+		}
+		v := verdictOf(t, run)
+		if v["verdict"] != "skip" || v["reason"] != "issue_unreadable" {
+			t.Fatalf("claim 的 verdict.json = %v，期望 skip/issue_unreadable", v)
+		}
+	})
+
+	t.Run("dispatch_posts_the_work_order", func(t *testing.T) {
+		wantTitle := "工单标题带 \"引号\" 与 \\ 反斜杠\n第二行"
+		run := runCapability(t, dispatch, map[string]string{
+			"REPO": "zzjcool/anotify", "ISSUE": "804", "TITLE": wantTitle, "NOTE": "备注",
+		})
+		if run.exit != 0 {
+			t.Fatalf("dispatch 退出 %d\n%s", run.exit, run.output)
+		}
+		if len(curlCalled(run, "POST", "http://127.0.0.1:9999/hook")) != 1 {
+			t.Fatalf("dispatch 没把工单 POST 到 values.dispatchUrl：%v", run.curlCalls)
+		}
+		if run.posted != readArtifact(t, run, "work-order.json") {
+			t.Fatalf("POST 出去的 body 与落盘的 work-order.json 不一致：%q", run.posted)
+		}
+		var order map[string]any
+		if err := json.Unmarshal([]byte(run.posted), &order); err != nil {
+			t.Fatalf("work-order.json 不是合法 JSON（%v）：%s", err, run.posted)
+		}
+		if order["title"] != wantTitle {
+			t.Fatalf("work-order 的 title = %#v，期望 %#v", order["title"], wantTitle)
+		}
+		if order["kind"] != "issue-work-order" || order["issue"] != float64(804) {
+			t.Fatalf("work-order 的 kind/issue 错了：%v", order)
+		}
+		constraints, _ := order["constraints"].(map[string]any)
+		if constraints["never_merge_by_hand"] != true {
+			t.Fatalf("work-order 的 constraints 丢了：%v", order["constraints"])
+		}
+		expected, _ := order["expected_output"].(map[string]any)
+		if expected["branch"] != "pi-subagent/" {
+			t.Fatalf("work-order 的 expected_output.branch = %#v，期望 values.branchPrefix 的默认值", expected["branch"])
+		}
+	})
+
+	t.Run("dispatch_non_2xx_fails", func(t *testing.T) {
+		run := runCapability(t, dispatch, map[string]string{
+			"REPO": "zzjcool/anotify", "ISSUE": "804",
+		}, "CURL_STATUS=500")
+		if run.exit == 0 {
+			t.Fatalf("下单返回 500 时 dispatch 仍 exit 0（下单失败被当成功）\n%s", run.output)
+		}
+		if !strings.Contains(run.output, "下单失败") {
+			t.Fatalf("下单失败没有明确原因\n%s", run.output)
+		}
+	})
+
+	t.Run("gate_without_notify_url_only_writes_evidence", func(t *testing.T) {
+		wantTitle := "标题带 \"引号\"\n换行"
+		run := runCapability(t, gate, map[string]string{
+			"REPO": "zzjcool/anotify", "ISSUE": "804", "TITLE": wantTitle,
+			"REASON": "needs_human", "NOTE": "n",
+		})
+		if run.exit != 0 {
+			t.Fatalf("gate 退出 %d\n%s", run.exit, run.output)
+		}
+		if len(run.curlCalls) != 0 {
+			t.Fatalf("notifyUrl 留空却还是发了请求：%v", run.curlCalls)
+		}
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(readArtifact(t, run, "gate.json")), &ev); err != nil {
+			t.Fatalf("gate.json 不是合法 JSON（%v）：%s", err, readArtifact(t, run, "gate.json"))
+		}
+		if ev["title"] != wantTitle || ev["kind"] != "issue-gate" {
+			t.Fatalf("gate.json 的 title/kind 错了：%v", ev)
+		}
+	})
+
+	notifyRes := mustRender(t, pkg, map[string]any{
+		"project": "demo", "repo": "zzjcool/anotify", "dispatchUrl": "http://127.0.0.1:9999/hook",
+		"notifyUrl": "https://alerts.example.com/hook",
+	})
+	t.Run("gate_posts_gate_json_to_notify_url", func(t *testing.T) {
+		wantTitle := "标题带 \"引号\" 与 \\ 反斜杠\n第二行"
+		run := runCapability(t, capabilityNamed(t, notifyRes, "-issue-gate"), map[string]string{
+			"REPO": "zzjcool/anotify", "ISSUE": "804", "TITLE": wantTitle, "REASON": "needs_human",
+		})
+		if run.exit != 0 {
+			t.Fatalf("gate 退出 %d\n%s", run.exit, run.output)
+		}
+		if len(curlCalled(run, "POST", "https://alerts.example.com/hook")) != 1 {
+			t.Fatalf("gate 没把通知 POST 到 values.notifyUrl：%v", run.curlCalls)
+		}
+		if run.posted != readArtifact(t, run, "gate.json") {
+			t.Fatalf("通知体与落盘的 gate.json 不一致：%q", run.posted)
+		}
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(run.posted), &ev); err != nil {
+			t.Fatalf("通知体不是合法 JSON（%v）：%s", err, run.posted)
+		}
+		if ev["title"] != wantTitle {
+			t.Fatalf("通知体的 title = %#v，期望 %#v", ev["title"], wantTitle)
+		}
+	})
+}
+
+func TestPrTriageAuditRecordsThisAttemptOnly(t *testing.T) {
+	res := mustRender(t, loadExamplePackage(t, "../../examples/playbooks/pr-triage-notify"),
+		map[string]any{"project": "demo", "alertUrl": "https://alerts.example.com/hook"})
+	audit := capabilityNamed(t, res, "-audit")
+	params := map[string]string{"REPO": "zzjcool/anotify", "COMMIT": "abcdef1", "CHANGEDLINES": "77"}
+	for attempt := 1; attempt <= 2; attempt++ {
+		run := runCapability(t, audit, params)
+		if run.exit != 0 {
+			t.Fatalf("第 %d 次 audit 退出 %d\n%s", attempt, run.exit, run.output)
+		}
+		log := readArtifact(t, run, "audit.log")
+		if got := strings.Count(log, "\n"); got != 1 {
+			t.Fatalf("第 %d 次 attempt 的 audit.log 有 %d 行：每次 attempt 的 artifact 目录都是新的，"+
+				"统计历史行数会恒为 1 或撒谎（%q）", attempt, got, log)
+		}
+		for _, want := range []string{"zzjcool/anotify", "abcdef1", "77"} {
+			if !strings.Contains(log, want) {
+				t.Fatalf("第 %d 次 attempt 的 audit.log 缺 %q：%q", attempt, want, log)
+			}
+		}
+		if !strings.Contains(run.output, "本次 attempt 第 1 行") {
+			t.Fatalf("第 %d 次 attempt 的 audit 文案没有把「本次 attempt」说清：%q", attempt, run.output)
+		}
 	}
 }
