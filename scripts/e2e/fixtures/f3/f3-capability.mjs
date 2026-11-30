@@ -155,7 +155,7 @@ async function fillCreateForm(page) {
 	await page.fill("#cap-workdir", "$(vars.SOURCE_ROOT)");
 	await page.fill("#cap-requires-commands", "git");
 	await page.fill("#cap-requires-values", "vars.SOURCE_ROOT");
-	await page.fill("#cap-concurrency", "2");
+	await page.fill("#cap-concurrency", "1");
 
 	// env 第一行：字面量
 	await page.click("#cap-env-add");
@@ -210,7 +210,7 @@ export async function capability(d){
 			assert.deepEqual(post.body.spec.next, ["notify"]);
 			assert.deepEqual(post.body.spec.requires, { commands: ["git"], values: ["vars.SOURCE_ROOT"] });
 			assert.deepEqual(post.body.spec.lifecycle, { idempotent: true, maxAttempts: 2, resultTtlSec: 604800, timeoutSec: 300 });
-			assert.deepEqual(post.body.spec.concurrency, { maxPerNode: 2 });
+			assert.deepEqual(post.body.spec.concurrency, { maxPerNode: 1 });
 			const got = await page.evaluate(async () => {
 				const r = await fetch("/v1/namespaces/default/capabilities/f2a-demo");
 				return r.json();

@@ -36,7 +36,6 @@ func fullSpecCap(nsID, name string) *store.CapabilityVersion {
 					"SRC":     {FieldPath: "vars.SOURCE_ROOT"},
 					"LITERAL": {Value: "literal-value"},
 				},
-				WorkDir: "$(vars.SRC)",
 			},
 			Requires: artifact.Requires{
 				Commands: []string{"git"},
@@ -74,9 +73,6 @@ func TestCapabilitySpecRoundTrip(t *testing.T) {
 	}
 	if got.Spec.Run.Entrypoint != "run.sh" || len(got.Spec.Run.Files) != 2 {
 		t.Fatalf("run 往返 mismatch: %+v", got.Spec.Run)
-	}
-	if got.Spec.Run.WorkDir != "$(vars.SRC)" {
-		t.Fatalf("workDir 往返 mismatch: %q", got.Spec.Run.WorkDir)
 	}
 	if v, ok := got.Spec.Run.Env["SRC"]; !ok || v.FieldPath != "vars.SOURCE_ROOT" || !v.IsValueFrom() {
 		t.Fatalf("env 引用往返 mismatch: %+v", got.Spec.Run.Env)

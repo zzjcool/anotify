@@ -112,7 +112,6 @@ type PlannedCapability struct {
 	ReusedVersion int
 }
 
-// PlannedSource 是一条源的执行指令。
 type PlannedSource struct {
 	Name string
 	// Spec 是渲染后、config 已归一化的源（token 空 = 待生成/保留）。
@@ -639,7 +638,6 @@ func (p *PlanResult) conflictError() *Error {
 	})
 }
 
-// InstallMeta 是回执里"这次安装"的元信息。
 type InstallMeta struct {
 	ID        string
 	At        string
