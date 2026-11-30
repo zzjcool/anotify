@@ -17,19 +17,18 @@ import (
 )
 
 const (
-	PollDefaultTick     = 5 * time.Second
-	PollDefaultBatch    = 100
-	pollBackoffCap      = 30 * time.Minute
-	pollNeverFire       = 366 * 24 * time.Hour
-	pollLeaseMargin     = 60 * time.Second
-	pollLeaseRenewEvery = 20
-	pollWarnedCap       = 1024
+	PollDefaultTick  = 5 * time.Second
+	PollDefaultBatch = 100
+	pollBackoffCap   = 30 * time.Minute
+	pollNeverFire    = 366 * 24 * time.Hour
+	pollLeaseMargin  = 60 * time.Second
+	pollWarnedCap    = 1024
 )
 
 // Poller 是唯一的轮询执行器（单实例、无 leader 选举），靠进程内 in-flight 集合保证不重叠。
 // 四条不变量：① 游标只在整轮成功后前进（失败沿用旧游标，下一轮重抓同一批、靠 deliveryId 幂等去重）；
 // ② 上一轮没结束的 tick 只记 skippedOverlaps，不排队不并发；③ 退避 min(间隔<<(failures-1), 30min) 叠 ±10% 抖动再裁到 30min，Retry-After 优先；
-// ④ 每轮先抢 sources.poll_lease_until 的租约、轮内按 item 分块续租，释放按抢到的 until 做 CAS
+// ④ 每轮先抢 sources.poll_lease_until 的租约、轮内过半租期就续租，释放按抢到的 until 做 CAS
 // （只清自己的锁）：双进程/误启双实例时只一家跑，抢不到的那家记 skipped_overlaps（#805）。
 type Poller struct {
 	db       *store.DB
@@ -46,10 +45,11 @@ type Poller struct {
 }
 
 type pollLease struct {
-	id    string
-	until int64
-	ttl   time.Duration
-	lost  bool
+	id        string
+	until     int64
+	ttl       time.Duration
+	renewedAt time.Time
+	lost      bool
 }
 
 type Option func(*Poller)
@@ -163,7 +163,14 @@ func (r *Poller) claim(ctx context.Context, src *store.Source) (*pollLease, bool
 	if !ok {
 		return nil, false
 	}
-	return &pollLease{id: src.ID, until: until, ttl: ttl}, true
+	return &pollLease{id: src.ID, until: until, ttl: ttl, renewedAt: now}, true
+}
+
+func (r *Poller) renewIfDue(ctx context.Context, src *store.Source, lease *pollLease) {
+	if lease == nil || lease.lost || r.now().Sub(lease.renewedAt) < lease.ttl/2 {
+		return
+	}
+	r.renew(ctx, src, lease)
 }
 
 func (r *Poller) renew(ctx context.Context, src *store.Source, lease *pollLease) {
@@ -182,6 +189,7 @@ func (r *Poller) renew(ctx context.Context, src *store.Source, lease *pollLease)
 		return
 	}
 	lease.until = next
+	lease.renewedAt = r.now()
 }
 
 func (r *Poller) release(ctx context.Context, src *store.Source, lease *pollLease) {
@@ -377,9 +385,7 @@ func (r *Poller) items(cfg sourcespec.Config, doc any) ([]any, error) {
 
 func (r *Poller) ingest(ctx context.Context, src *store.Source, cfg sourcespec.Config, items []any, lease *pollLease) (created, duplicates, hashed, missing int, err error) {
 	for i, item := range items {
-		if i > 0 && i%pollLeaseRenewEvery == 0 {
-			r.renew(ctx, src, lease)
-		}
+		r.renewIfDue(ctx, src, lease)
 		in, key, err := inputFor(src, cfg, item)
 		if err != nil {
 			return created, duplicates, hashed, missing, fmt.Errorf("poll: 第 %d 条 item 不合法: %w", i, err)

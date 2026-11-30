@@ -538,3 +538,23 @@ func TestPrepareParamsMarshalFailureIsVisible(t *testing.T) {
 		}
 	}
 }
+
+// TestPrepareParamsReasonCodeCannotBeForgedByValue 是 #805 review 第 2 轮的回归点：原因码只由
+// 结构化的 Missing 决定，不能由入参文本决定——值里含「missing required field」时，嵌套枚举
+// 不符仍必须是 param_type（子串嗅探会把这种输入报成 param_missing）。
+func TestPrepareParamsReasonCodeCannotBeForgedByValue(t *testing.T) {
+	raw := json.RawMessage(`{"type":"object","properties":{"meta":{"type":"object",
+		"properties":{"kind":{"type":"string","enum":["ok"]}}}}}`)
+	params, prune := PrepareParams(raw, map[string]any{"meta": map[string]any{
+		"kind": `x: missing required field "dir"`,
+	}})
+	if prune == nil || prune.Reason != protocol.ReasonParamType {
+		t.Fatalf("枚举不符应为 param_type，得到 prune=%+v params=%s", prune, params)
+	}
+	if prune.Field != "params.meta" {
+		t.Fatalf("field = %q，want params.meta", prune.Field)
+	}
+	if _, prune := PrepareParams(raw, map[string]any{"meta": map[string]any{}}); prune != nil {
+		t.Fatalf("嵌套对象本身没有 required，空对象应通过，得到 %+v", prune)
+	}
+}

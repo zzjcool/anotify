@@ -2775,8 +2775,11 @@ components:
             `enum`/`minProperties`/`maxProperties` 时 = `params`）、派发记
             `pruned[].reason=param_type`（响应仍 200，事件已接收、下游不建 task）。
             `additionalProperties` 在 `spec.params` 根上只支持布尔：省略或 `true` 时
-            多余字段仍按同名直取忽略；显式 `false` 时多余字段是错误（试跑 400 / 派发
+            多余字段按同名直取、不进 `params`；显式 `false` 时多余字段是错误（试跑 400 / 派发
             剪枝），不再悄悄删掉（子 schema 形态只在嵌套对象里有意义，根上写入期 400）。
+            只写 `type: object` 而不断言任何 `properties`（也没设 `additionalProperties:false`）
+            的契约等于「没有字段约束」：未声明的入参原样进 `params`，不再被静默抹成 `{}`；
+            要拒绝多余字段必须显式写 `additionalProperties:false`（#805）。
             `default` 只在 `properties.<name>` 上生效（派发/试跑补缺省值），且必须满足
             该参数的 schema；根 / `items` / `prefixItems` / `additionalProperties` /
             更深层 `properties` 上的 `default` 不会被应用，写入期 400。

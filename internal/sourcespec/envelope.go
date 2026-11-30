@@ -132,8 +132,8 @@ func normalizeEnvelope(fields map[string]json.RawMessage, withItems bool) (*Enve
 				out.Items, err = ParsePointerOrRoot(text)
 			}
 		case "contentHash":
-			if !withItems {
-				err = errf("config.envelope 不认字段 %q（允许：deliveryId / payload / type）", key)
+			if !withItems { // 不是「不认这个键」：只有 poll 的 items 模式有去重退路，webhook/manual 没有
+				err = errf("config.envelope.contentHash 只在 kind=poll 的 items 上有意义（webhook/manual 不认去重退路）")
 				break
 			}
 			var on bool

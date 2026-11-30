@@ -808,3 +808,37 @@ func TestPollWarnedMapIsBounded(t *testing.T) {
 		t.Fatalf("到上限后应整体清空并只留当前源，得到 %d 条", n)
 	}
 }
+
+// TestPollLeaseRenewIsTimeBased 是 #805 review 第 2 轮的返工点：续租按耗时判定，不按 item 条数
+// （旧实现每 20 条续一次，20 条慢到超过租期就丢锁，第二个实例合法进来）。
+func TestPollLeaseRenewIsTimeBased(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	f := newFixture(t, fmt.Sprintf(pollEnvelopeCfg, server.URL))
+	ctx := context.Background()
+	src := f.source(t)
+	lease, ok := f.runs.claim(ctx, src)
+	if !ok || lease == nil {
+		t.Fatalf("首轮应抢到租约：%v %+v", ok, lease)
+	}
+	base := lease.until
+	f.now = f.now.Add(lease.ttl / 3)
+	f.runs.renewIfDue(ctx, src, lease)
+	if lease.until != base {
+		t.Fatalf("不到半个租期不该续租：until %d → %d", base, lease.until)
+	}
+	f.now = f.now.Add(lease.ttl / 3)
+	f.runs.renewIfDue(ctx, src, lease)
+	extended := lease.until
+	if extended <= base {
+		t.Fatalf("过半租期必须续租：until 仍是 %d", extended)
+	}
+	lease.lost = true
+	f.now = f.now.Add(10 * lease.ttl)
+	f.runs.renewIfDue(ctx, src, lease)
+	if lease.until != extended {
+		t.Fatalf("丢锁后不再续租：until %d → %d", extended, lease.until)
+	}
+}

@@ -319,8 +319,8 @@ func (p ParamProperty) CheckKeywords(path string, value any) *Issue {
 	if p.Schema == nil {
 		return nil
 	}
-	if msg := Value(p.Schema, value, path); msg != "" {
-		return &Issue{Field: path, Detail: msg, Missing: MissingRequired(msg)}
+	if vio := ValueViolation(p.Schema, value, path); vio != nil {
+		return &Issue{Field: path, Detail: vio.Msg, Missing: vio.Missing}
 	}
 	return nil
 }

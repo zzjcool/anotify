@@ -805,6 +805,9 @@ func (d *DB) ReleaseSourcePollLease(ctx context.Context, id string, until int64)
 
 // RenewSourcePollLease 把本进程持有的租约从 until 续到 next：租期要盖住整轮（ingest 逐条入库
 // 可能比分页抓取慢得多），只在续租成功时改写到期时刻，CAS 失败 = 租约已被别人抢到（#805）。
+//
+// 调用方要按**耗时**判断什么时候续（过半租期就续），不能按「每 N 条续一次」：一条 Ingest 的耗时
+// 不可预估，N 条慢到超过租期就把锁让给了第二个实例（#805 review 第 2 轮）。
 func (d *DB) RenewSourcePollLease(ctx context.Context, id string, until, next int64) (bool, error) {
 	res, err := d.ExecContext(ctx,
 		`UPDATE sources SET poll_lease_until = ? WHERE id = ? AND poll_lease_until = ?`, next, id, until)

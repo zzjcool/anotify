@@ -407,7 +407,7 @@ func TestIntegerTypeAcceptsAnyWholeNumberRepresentation(t *testing.T) {
 	}
 }
 
-func TestPassThroughOnlyWhenPropertiesAreAbsent(t *testing.T) {
+func TestPassThroughWhenNoPropertiesDeclared(t *testing.T) {
 	cases := []struct {
 		raw  string
 		want bool
