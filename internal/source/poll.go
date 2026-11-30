@@ -30,6 +30,8 @@ const (
 // ② 上一轮没结束的 tick 只记 skippedOverlaps，不排队不并发；③ 退避 min(间隔<<(failures-1), 30min) 叠 ±10% 抖动再裁到 30min，Retry-After 优先；
 // ④ 每轮先抢 sources.poll_lease_until 的租约、轮内过半租期就续租，释放按抢到的 until 做 CAS
 // （只清自己的锁）：双进程/误启双实例时只一家跑，抢不到的那家记 skipped_overlaps（#805）。
+// 租约写失败时按「照旧跑」处理（返回空租约、收尾不碰锁）：那一刻只有进程内 in-flight 在兜，
+// 不装作跨进程互斥还在。
 type Poller struct {
 	db       *store.DB
 	services *Service
