@@ -116,6 +116,10 @@ var (
 	// 语义与 task.reject 的 `slot_unavailable` 同源：不执行、不授 lease、不计 attempt，
 	// 任务回 pending + waiting_for_slot（有界退避）。绝不用 stale_config 伪装容量拒绝。
 	ErrSlotUnavailable = errors.New("slot_unavailable")
+	// ErrResourceLockBusy 是同节点在飞执行占着同名资源锁（#808 review r2-2）：
+	// 与槽满同源（仍按 ErrSlotUnavailable 对外），但槽其实是空的 —— 选点侧的
+	// slot-full 抑制不适用于它，否则「锁被占」会被记成「槽满转向」。
+	ErrResourceLockBusy = fmt.Errorf("%w: 节点资源锁被占", ErrSlotUnavailable)
 	// ErrNodeDraining 节点在排空（不再接新任务）。
 	ErrNodeDraining = errors.New("node_draining")
 	// ErrNodeExists 节点重名（集群内唯一，HTTP 409）。

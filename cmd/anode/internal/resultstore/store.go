@@ -70,6 +70,7 @@ type Manifest struct {
 }
 
 // Record 是 attempt 元数据（重启后 GC / ops 读取的唯一事实源）。
+// Locks 记的是本次执行占着的节点资源锁（已展开的名字 + 模式）：Recover 靠它恢复节点侧第二道闸。
 type Record struct {
 	TaskID     string `json:"taskId"`
 	Node       string `json:"node"`
@@ -85,7 +86,8 @@ type Record struct {
 	// UserWorkDir 是用户指定的目录（仅为诊断记录，GC 永不删除）。
 	UserWorkDir string `json:"userWorkDir,omitempty"`
 	// Slot 是本次执行占用的物理槽位（A3；presence：缺失 = 旧记录/未知）。
-	Slot *int `json:"slot,omitempty"`
+	Slot  *int            `json:"slot,omitempty"`
+	Locks []artifact.Lock `json:"locks,omitempty"`
 	// LeaseID / PGID 是重启后核查「进程组是否真的回收」的持久事实（A3）。
 	// PGID=0 = 尚未 spawn 或未知；Reaped 只在节点确认回收后置 true。
 	LeaseID string `json:"leaseId,omitempty"`

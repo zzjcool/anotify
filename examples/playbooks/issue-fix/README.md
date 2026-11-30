@@ -121,6 +121,25 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 `run.sh` 就会落进用户的 git 检出、并参与 `git status`——而这条链的 agent 正是在这个仓库里
 提 PR。所以保持"默认临时目录 + 脚本自己 `cd "$REPO_DIR"`"，目录来源还是一个值。
 
+## 同一仓库的写执行互斥（`concurrency.locks`）
+
+`concurrency.maxPerNode` 只按**能力名**限流：`triage` / `implement` / `review` / `fix` 是四个
+不同的名字，却都对同一个 `REPO_DIR` 下手。所以这条链自带一把**节点级命名资源锁**（#808）：
+锁以**资源名**为判据，与声明它的能力叫什么无关。
+
+| 能力 | `concurrency.locks` | 为什么 |
+| --- | --- | --- |
+| `triage` | `repo:$(vars.REPO_DIR)` · `mode: shared` | 只读地看这个仓库 |
+| `implement` | `repo:$(vars.REPO_DIR)` | 建分支、reset、提交（写） |
+| `review` | `repo:$(vars.REPO_DIR)` · `mode: shared` | 读代码 + `gh pr view`，不改工作区 |
+| `fix` | `repo:$(vars.REPO_DIR)` | 追加提交（写） |
+
+同名时**任一方是写锁就互斥**，两个读锁可并发；不同 `REPO_DIR` 的项目照旧并行（锁名展开
+成不同字符串）。被锁挡住的那次执行不消耗 attempt：节点不 accept（`slot_unavailable`），
+任务停在 `waiting_for_slot`，按锁那一档退避重试。省略 `mode` 就是 `exclusive`；
+`name` 里的 `$(vars.NAME)` 必须写进 `spec.requires.values`（这里是 `vars.REPO_DIR`，
+上面那一节已经要求了），写漏了是 `undeclared_need`。
+
 ## 失败语义（重要）
 
 ```
@@ -161,8 +180,10 @@ issue 上同样没有结论，和 #760 是同一个症状（触发码不同）�
    现场留在 `agent.log` —— 这时应当改小任务范围，而不是调大超时。
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
-3. **不做并发保护**：同一 issue 同时投两次会并行改同一个仓库。要防就串行触发，或者等
-   `values` 里加一把锁（当前没有）。
+3. **同一仓库的并发写已经互斥，但同一 issue 仍可能被并行处理**：`concurrency.locks`
+   保证 `implement`/`fix` 不会同时改同一个 `REPO_DIR`（上一节），但两次投递的 `triage`
+   是读锁、可以并发，于是可能各自开出一条修复线。要防是**业务层**的事：串行触发，
+   或者在上游按 issue 号去重。
 4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
    就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
    写在包结构里而不是藏在一个参数后面。

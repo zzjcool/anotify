@@ -1461,6 +1461,13 @@ func SlotUnavailableBackoff(attempt int) int64 {
 		protocol.StaleConfigBackoffMax.Seconds(), protocol.RetryBackoffFactor)
 }
 
+// LockUnavailableBackoff 是「同名资源锁被同节点在飞执行占着」回 pending 的退避秒数。
+//
+// 固定一档、不跟 attempt 涨：锁冲突不消耗 attempt（值恒为 0），而持有期由另一次执行的
+// 时长决定。用 SlotUnavailableBackoff 的话永远是 5s 一档，单机单仓库上就是每 5s 一轮
+// accept→grant 拒绝（#808 review r2-2）。
+const LockUnavailableBackoff int64 = 15
+
 // AssignmentWindowSec 是派发候选（assignment）的统一有界窗口（初值 30s）。
 //
 // 它同时是节点侧 pending reservation 的截止时刻（task.dispatch.assignmentExpiresAt）：

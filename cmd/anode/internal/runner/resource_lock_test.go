@@ -1,17 +1,24 @@
 package runner
 
 import (
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/resultstore"
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
 func lockHarnessArtifact(h *harness, name, lockName string, mode artifact.LockMode) (*artifact.Artifact, string) {
+	return lockHarnessArtifactVars(h, name, lockName, mode, "vars.SOURCE_ROOT")
+}
+
+func lockHarnessArtifactVars(h *harness, name, lockName string, mode artifact.LockMode,
+	requires ...string) (*artifact.Artifact, string) {
 	return h.artifact(func(a *artifact.Artifact) {
 		a.Metadata.Name = name
-		a.Spec.Requires.Values = []string{"vars.SOURCE_ROOT"}
+		a.Spec.Requires.Values = requires
 		a.Spec.Concurrency.Locks = []artifact.Lock{{Name: lockName, Mode: mode}}
 	})
 }
@@ -61,5 +68,111 @@ func TestDispatchAllowsDistinctAndSharedResourceLocks(t *testing.T) {
 	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t3") }, 2*time.Second)
 	if findAcceptSlot(h.sender.snapshot(), "t3") == nil {
 		t.Fatal("不同资源名的写锁必须能同时拿槽位")
+	}
+}
+
+// TestDispatchExpandsLockNamesPerFrameVars pins 节点侧按帧里的 ns 变量展开锁名（#808 review r1-4）：
+// 不同 REPO_DIR 必须互不干扰；不展开的话两次不同仓库的执行会静默串行。
+func TestDispatchExpandsLockNamesPerFrameVars(t *testing.T) {
+	h := newHarness(t)
+	h.mu.Lock()
+	h.limits = protocol.Limits{Total: 3, PerCapability: map[string]int{"implement": 3}}
+	h.mu.Unlock()
+
+	implement, digest := lockHarnessArtifactVars(h, "implement", "repo:$(vars.REPO_DIR)",
+		artifact.LockExclusive, "vars.REPO_DIR")
+	h.dispatchVars("a1", 1, implement, digest, map[string]string{"REPO_DIR": "/srv/a"})
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "a1") }, 2*time.Second)
+
+	fix, fixDigest := lockHarnessArtifactVars(h, "fix", "repo:$(vars.REPO_DIR)",
+		artifact.LockExclusive, "vars.REPO_DIR")
+	h.dispatchVars("b1", 1, fix, fixDigest, map[string]string{"REPO_DIR": "/srv/b"})
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "b1") }, 2*time.Second)
+	if findAcceptSlot(h.sender.snapshot(), "b1") == nil {
+		t.Fatal("两个不同 REPO_DIR 的写锁必须能同时拿槽位（展开成不同名字）")
+	}
+
+	h.dispatchVars("a2", 1, implement, digest, map[string]string{"REPO_DIR": "/srv/a"})
+	rej := h.waitFrame(t, func(f any) bool {
+		r, ok := f.(*protocol.TaskRejectFrame)
+		return ok && r.TaskID == "a2"
+	}, 2*time.Second).(*protocol.TaskRejectFrame)
+	if rej.Reason != protocol.ReasonSlotUnavailable {
+		t.Fatalf("同一个 REPO_DIR 的写锁必须 reject slot_unavailable，实际 %q", rej.Reason)
+	}
+}
+
+// TestDispatchOmittedModeAndMissingVars pin 两道保守判据（#808 review r2-7b）：省略 mode = exclusive；
+// 变量缺失时保留引用原文，于是「变量没配好」的两次执行用同一个字面名字互斥，而不是各自拿空名字放行。
+func TestDispatchOmittedModeAndMissingVars(t *testing.T) {
+	t.Run("省略 mode 是写锁", func(t *testing.T) {
+		h := newHarness(t)
+		first, digest := lockHarnessArtifact(h, "echo", "repo:/srv/src", "")
+		h.dispatch("t1", 1, first, digest)
+		h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+		second, secondDigest := lockHarnessArtifact(h, "review", "repo:/srv/src", "")
+		h.dispatch("t2", 1, second, secondDigest)
+		rej := h.waitFrame(t, func(f any) bool {
+			r, ok := f.(*protocol.TaskRejectFrame)
+			return ok && r.TaskID == "t2"
+		}, 2*time.Second).(*protocol.TaskRejectFrame)
+		if rej.Reason != protocol.ReasonSlotUnavailable {
+			t.Fatalf("省略 mode 必须按写锁互斥，实际 %q", rej.Reason)
+		}
+	})
+
+	t.Run("变量缺失保留引用原文", func(t *testing.T) {
+		h := newHarness(t)
+		first, digest := lockHarnessArtifactVars(h, "echo", "repo:$(vars.NO_SUCH_VAR)",
+			artifact.LockExclusive, "vars.NO_SUCH_VAR")
+		h.dispatch("t1", 1, first, digest)
+		h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+		second, secondDigest := lockHarnessArtifactVars(h, "review", "repo:$(vars.NO_SUCH_VAR)",
+			artifact.LockExclusive, "vars.NO_SUCH_VAR")
+		h.dispatch("t2", 1, second, secondDigest)
+		rej := h.waitFrame(t, func(f any) bool {
+			r, ok := f.(*protocol.TaskRejectFrame)
+			return ok && r.TaskID == "t2"
+		}, 2*time.Second).(*protocol.TaskRejectFrame)
+		if rej.Reason != protocol.ReasonSlotUnavailable {
+			t.Fatalf("变量缺失时必须保留引用原文并互斥，实际 %q", rej.Reason)
+		}
+	})
+}
+
+// TestRecoverRestoresSlotResourceLocks pins 重启后的第二道闸（#808 review r1-6 / r2-3）：
+// 孤儿 attempt 的进程组还活着时，槽位账本必须仍然占着它展开后的锁。
+func TestRecoverRestoresSlotResourceLocks(t *testing.T) {
+	h := newHarness(t)
+	rec, err := h.results.Begin(resultstore.Record{
+		TaskID: "orphan", Node: "node-a", Attempt: 1, Capability: "echo",
+		Digest: "sha256:aa", TTL: 0, Phase: "running", Slot: intPtr(0),
+		LeaseID: "lease-orphan", CreatedAt: h.clk.Now(),
+		Locks: []artifact.Lock{{Name: "repo:/srv/a", Mode: artifact.LockExclusive}},
+	})
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	cmd, err := startSleepGroup(t, 60)
+	if err != nil {
+		t.Fatalf("start sleep: %v", err)
+	}
+	pgid := cmd.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
+	if err := rec.SetPGID(pgid); err != nil {
+		t.Fatalf("SetPGID: %v", err)
+	}
+	if err := h.r.Recover(); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	conflicting, digest := lockHarnessArtifact(h, "review", "repo:/srv/a", artifact.LockExclusive)
+	h.dispatch("t9", 1, conflicting, digest)
+	rej := h.waitFrame(t, func(f any) bool {
+		r, ok := f.(*protocol.TaskRejectFrame)
+		return ok && r.TaskID == "t9"
+	}, 2*time.Second).(*protocol.TaskRejectFrame)
+	if rej.Reason != protocol.ReasonSlotUnavailable {
+		t.Fatalf("恢复的孤儿执行必须仍然占着同名锁，实际 %q", rej.Reason)
 	}
 }

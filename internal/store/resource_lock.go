@@ -30,32 +30,29 @@ func pinnedSpecOn(ctx context.Context, ex queryExec, capabilityID string) (*arti
 	return &spec, nil
 }
 
-func declaredLocksOn(ctx context.Context, ex queryExec, capabilityID string,
-	machineVars, namespaceVars map[string]string) ([]artifact.Lock, error) {
-	spec, err := pinnedSpecOn(ctx, ex, capabilityID)
-	if err != nil {
-		return nil, err
-	}
-	return artifact.ResolveLocks(spec.Concurrency.EffectiveLocks(), machineVars, namespaceVars), nil
+func declaredLocks(pinned *artifact.Spec, machineVars, namespaceVars map[string]string) []artifact.Lock {
+	return artifact.ResolveLocks(pinned.Concurrency.EffectiveLocks(), machineVars, namespaceVars)
 }
 
 type heldLock struct {
-	locks []artifact.Lock
+	taskID string
+	locks  []artifact.Lock
 }
 
 type heldLockRow struct {
+	taskID        string
 	capabilityID  string
 	machineJSON   string
 	namespaceJSON string
 }
 
-func nodeHeldLocksOn(ctx context.Context, ex queryExec, nodeID, exceptTaskID string) ([]heldLock, error) {
+func nodeHeldLocksOn(ctx context.Context, ex queryExec, nodeID string) ([]heldLock, error) {
 	termIn, termArgs := terminalPhaseIn()
-	q := `SELECT a.capability_id, a.machine_vars, t.namespace_vars
+	q := `SELECT a.task_id, a.capability_id, a.machine_vars, t.namespace_vars
 	        FROM task_attempts a JOIN tasks t ON t.id = a.task_id
-	       WHERE a.node_id = ? AND a.reaped_at IS NULL AND a.task_id <> ?
+	       WHERE a.node_id = ? AND a.reaped_at IS NULL
 	         AND t.phase NOT IN (` + termIn + `)`
-	args := []any{nodeID, exceptTaskID}
+	args := []any{nodeID}
 	args = append(args, termArgs...)
 	rows, err := ex.queryContext(ctx, q, args...)
 	if err != nil {
@@ -64,7 +61,7 @@ func nodeHeldLocksOn(ctx context.Context, ex queryExec, nodeID, exceptTaskID str
 	var buffered []heldLockRow
 	for rows.Next() {
 		var row heldLockRow
-		if err := rows.Scan(&row.capabilityID, &row.machineJSON, &row.namespaceJSON); err != nil {
+		if err := rows.Scan(&row.taskID, &row.capabilityID, &row.machineJSON, &row.namespaceJSON); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("资源锁: 读节点占用: %w", err)
 		}
@@ -98,21 +95,24 @@ func nodeHeldLocksOn(ctx context.Context, ex queryExec, nodeID, exceptTaskID str
 		if len(locks) == 0 {
 			continue
 		}
-		out = append(out, heldLock{locks: locks})
+		out = append(out, heldLock{taskID: row.taskID, locks: locks})
 	}
 	return out, nil
 }
 
-func locksBlockedOn(ctx context.Context, ex queryExec, nodeID, taskID string,
+func locksBlockedOn(ctx context.Context, ex queryExec, nodeID, exceptTaskID string,
 	want []artifact.Lock) (string, error) {
 	if len(want) == 0 {
 		return "", nil
 	}
-	holders, err := nodeHeldLocksOn(ctx, ex, nodeID, taskID)
+	holders, err := nodeHeldLocksOn(ctx, ex, nodeID)
 	if err != nil {
 		return "", err
 	}
 	for _, holder := range holders {
+		if holder.taskID == exceptTaskID {
+			continue
+		}
 		if name := artifact.LocksConflict(holder.locks, want); name != "" {
 			return name, nil
 		}

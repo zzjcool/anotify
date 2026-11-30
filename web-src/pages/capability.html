@@ -2096,9 +2096,11 @@
           if (!Number.isInteger(version) || version < 1) return { error: t("caps.form.err_version", "版本必须是 ≥1 的整数"), field: "version" };
         }
 
-        // 表单之外的 lifecycle 键（idleTimeoutSec / onFailure）从被编辑版本原样带走，否则保存时静默丢掉。
+        // 表单之外的 lifecycle / concurrency 子键（idleTimeoutSec、onFailure、locks）从被编辑版本原样带走，否则保存时静默丢掉（#808：丢 locks = 悄悄撤销互斥）。
         const edited = EDIT && EDIT.res ? model.capability(EDIT.res) : {};
-        const lc = isObj(edited.spec) && isObj(edited.spec.lifecycle) ? edited.spec.lifecycle : {};
+        const editedSpec = isObj(edited.spec) ? edited.spec : {};
+        const lc = isObj(editedSpec.lifecycle) ? editedSpec.lifecycle : {};
+        const conc = isObj(editedSpec.concurrency) ? editedSpec.concurrency : {};
         const spec = {
           params: params,
           next: next,
@@ -2111,7 +2113,7 @@
             resultTtlSec: resultTtl,
             timeoutSec: timeout,
           },
-          concurrency: { maxPerNode: concurrency },
+          concurrency: { ...conc, maxPerNode: concurrency },
         };
         if (Object.keys(env).length) spec.run.env = env;
         const workDir = String($("cap-workdir").value || "").trim();

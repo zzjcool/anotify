@@ -40,6 +40,7 @@ type Attempt struct {
 	params        []byte
 	nsVars        map[string]string
 	slot          int
+	locks         []artifact.Lock
 
 	startedAt  time.Time
 	finishedAt time.Time
@@ -106,6 +107,7 @@ func newAttempt(r *Runner, res *reservation, grant *protocol.LeaseGrantFrame) *A
 		params:        res.params,
 		nsVars:        res.nsVars,
 		slot:          res.slot,
+		locks:         res.locks,
 		// No process group exists before a successful spawn. Deterministic preparation
 		// failures must release the slot, unlike an actually spawned unreaped group.
 		groupReaped: true,
@@ -250,6 +252,7 @@ func (a *Attempt) prepare() error {
 		SystemWorkDir: systemDirOf(a),
 		UserWorkDir:   userDirOf(a),
 		Slot:          &[]int{a.slot}[0],
+		Locks:         a.locks,
 		LeaseID:       a.leaseID,
 		CreatedAt:     a.r.clk.Now(),
 		Manifest:      []resultstore.Manifest{},

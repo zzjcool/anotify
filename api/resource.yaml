@@ -2749,8 +2749,13 @@ components:
             优先级展开（机器级生效值 > ns 默认值）；缺失或为空时**保留引用原文**，于是变量没配好
             只会让相关执行多互斥，不会让它们各自拿到空名字而互相踩踏。
 
+            `name` 在同一次声明里**不得重复**（重复 = `concurrency_invalid`，不是「合并」）；
+            最多 16 项。
+
             锁被占时与槽满同源：节点不 accept（`slot_unavailable`）、任务停在 `waiting_for_slot`，
-            不消耗 attempt；选点侧的预算表也把冲突节点视为不可再收。
+            不消耗 attempt，退避单列一档（比槽满那一档长：attempt 不增长，跟着槽满走会每 5s
+            重试一轮）。选点侧的预算表把冲突节点标成 `LocksBlocked`（`AdmitsOne=false`），
+            多候选时排到最后 —— 真正的拒收发生在中枢授权闸（单候选节点不计算预算表）。
           items:
             type: object
             required: [name]

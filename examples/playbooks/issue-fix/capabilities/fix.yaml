@@ -6,6 +6,9 @@ metadata:
   displayName: '{{values.project}} 按 review 意见修'
 
 spec:
+  concurrency:
+    locks:
+      - name: 'repo:$(vars.REPO_DIR)'
   params:
     type: object
     required: [repo, issue]

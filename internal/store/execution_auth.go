@@ -278,7 +278,6 @@ type DispatchNodeBudget struct {
 	PinnedLimit int
 
 	LocksBlocked bool
-	LockName     string
 }
 
 // AdmitsOne 报告这台节点这一轮是否还有余量再收一个该能力的候选（三层都还有余量，
@@ -409,7 +408,7 @@ func (m *DispatchBudgetMemo) heldLocksOn(ctx context.Context, ex queryExec, node
 	if held, ok := m.locks[nodeID]; ok {
 		return held, nil
 	}
-	held, err := nodeHeldLocksOn(ctx, ex, nodeID, "")
+	held, err := nodeHeldLocksOn(ctx, ex, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -462,7 +461,7 @@ func (d *DB) DispatchBudgetsMemoized(ctx context.Context, t *Task, nodeIDs []str
 		if lerr != nil {
 			return nil, fmt.Errorf("dispatch budgets: %w", lerr)
 		}
-		blocked := ""
+		blocked := false
 		if len(declared) > 0 {
 			want := artifact.ResolveLocks(declared, snap.vars, t.NamespaceVars)
 			held, herr := memo.heldLocksOn(ctx, d, nodeID)
@@ -470,8 +469,11 @@ func (d *DB) DispatchBudgetsMemoized(ctx context.Context, t *Task, nodeIDs []str
 				return nil, fmt.Errorf("dispatch budgets: %w", herr)
 			}
 			for _, holder := range held {
+				if holder.taskID == t.ID {
+					continue
+				}
 				if name := artifact.LocksConflict(holder.locks, want); name != "" {
-					blocked = name
+					blocked = true
 					break
 				}
 			}
@@ -485,8 +487,7 @@ func (d *DB) DispatchBudgetsMemoized(ctx context.Context, t *Task, nodeIDs []str
 			CapabilityLimited: shape.capLimited,
 			PinnedUsed:        real.pinned + inflight.pinned,
 			PinnedLimit:       shape.pinnedLimit,
-			LocksBlocked:      blocked != "",
-			LockName:          blocked,
+			LocksBlocked:      blocked,
 		}
 	}
 	return out, nil
@@ -714,12 +715,12 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 	if terr != nil {
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, terr)
 	}
-	pinnedMaxPerNode, merr := maxPerNodeOn(ctx, ex, capabilityID.String)
+	pinnedSpec, merr := pinnedSpecOn(ctx, ex, capabilityID.String)
 	if merr != nil {
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, merr)
 	}
 	if berr := grantBudgetOn(ctx, ex, auth.NodeID, taskID, assignmentID, proposedAttempt, slot,
-		namespaceID, capability, pinnedMaxPerNode, typedLimits, now); berr != nil {
+		namespaceID, capability, pinnedSpec.Concurrency.EffectiveMaxPerNode(), typedLimits, now); berr != nil {
 		if _, uerr := tx.ExecContext(ctx,
 			`UPDATE tasks
 			    SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
@@ -737,10 +738,7 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 	if nverr != nil {
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, nverr)
 	}
-	wantLocks, lokerr := declaredLocksOn(ctx, ex, capabilityID.String, snap.vars, namespaceVars)
-	if lokerr != nil {
-		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, lokerr)
-	}
+	wantLocks := declaredLocks(pinnedSpec, snap.vars, namespaceVars)
 	lockName, berr := locksBlockedOn(ctx, ex, auth.NodeID, taskID, wantLocks)
 	if berr != nil {
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, berr)
@@ -751,14 +749,14 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 			    SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
 			        node_id = NULL, node_name = '', waiting_reason = ?, next_attempt_at = ?
 			  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL`,
-			WaitingForSlot, now+SlotUnavailableBackoff(rowAttempt), taskID, TaskPending); uerr != nil {
+			WaitingForSlot, now+LockUnavailableBackoff, taskID, TaskPending); uerr != nil {
 			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: write waiting slot: %w", taskID, uerr)
 		}
 		if cerr := tx.Commit(); cerr != nil {
 			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: commit waiting slot: %w", taskID, cerr)
 		}
 		return "", "", "", 0, 0, fmt.Errorf("%w: node %s 的资源锁 %q 被同节点在飞执行持有",
-			ErrSlotUnavailable, auth.NodeID, lockName)
+			ErrResourceLockBusy, auth.NodeID, lockName)
 	}
 	// slot 上限仍按机器总量判定（真实槽位编号必须落在当前预算内）。
 	effectiveTotal := typedLimits.Total

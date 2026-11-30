@@ -421,7 +421,7 @@ const (
 const (
 	// MaxLocks 是一份产物 concurrency.locks 的元素上限。
 	MaxLocks = 16
-	// MaxLockNameLen 是 locks[].name 的长度上限（模板与展开后的名字都按它算）。
+	// MaxLockNameLen 是 locks[].name **模板**的长度上限（展开后的名字由变量值决定，不设上限）。
 	MaxLockNameLen = 128
 )
 
@@ -431,6 +431,9 @@ const (
 // 与 run.workDir 的 $(vars.NAME) 不同：这里的 NAME 是**变量名**（必须写进
 // spec.requires.values），不是 run.env 的键——节点与中枢都要在**不跑脚本**的前提下
 // 算出同一个锁名，env 求值面在两侧并不对等。
+//
+// 同一次声明里 name 不得重复：重复在**解码期**就是 concurrency_invalid（Normalize 会先
+// 合并同名，放在 validateConcurrency 里就永远打不出来）。
 //
 // **同名即同一份资源**，与声明它的能力叫什么无关——这是跨能力互斥的判据（#808）：
 // issue-fix 这类多跳工作流里不同的能力名共享同一个本地仓库时，写一条同名的锁即可。
@@ -600,6 +603,10 @@ func parseLocks(data []byte) ([]Lock, error) {
 		return nil, &fieldError{code: CodeConcurrencyInvalid,
 			msg: "concurrency.locks 必须是对象数组（[{name, mode}]），实际 " + compactJSON(data)}
 	}
+	if len(items) > MaxLocks {
+		return nil, &fieldError{code: CodeConcurrencyInvalid,
+			msg: fmt.Sprintf("concurrency.locks 最多 %d 项，实际 %d", MaxLocks, len(items))}
+	}
 	out := make([]Lock, 0, len(items))
 	for i, item := range items {
 		var raw map[string]json.RawMessage
@@ -628,6 +635,17 @@ func parseLocks(data []byte) ([]Lock, error) {
 			}
 		}
 		out = append(out, lock)
+	}
+	seen := make(map[string]struct{}, len(out))
+	for i, lock := range out {
+		if lock.Name == "" {
+			continue
+		}
+		if _, dup := seen[lock.Name]; dup {
+			return nil, &fieldError{code: CodeConcurrencyInvalid,
+				msg: fmt.Sprintf("concurrency.locks[%d].name %q 重复（同名即同一份资源，写一条就够）", i, lock.Name)}
+		}
+		seen[lock.Name] = struct{}{}
 	}
 	return out, nil
 }
@@ -1484,22 +1502,17 @@ func MissingFallbackParams(parentParams, targetParams json.RawMessage, declared 
 	return missing
 }
 
-// validateConcurrency 校验 concurrency：maxPerNode 与 locks 的名字/模式/上限/引用声明。
+// validateConcurrency 校验 concurrency：maxPerNode 与 locks 的名字/模式/引用声明。
 func validateConcurrency(c *Concurrency, req *Requires) []string {
 	var p []string
 	if c.MaxPerNode != nil && *c.MaxPerNode < 1 {
 		p = append(p, fmt.Sprintf("%s: concurrency.maxPerNode 必须 ≥1，实际 %d",
 			CodeConcurrencyInvalid, *c.MaxPerNode))
 	}
-	if len(c.Locks) > MaxLocks {
-		p = append(p, fmt.Sprintf("%s: concurrency.locks 最多 %d 项，实际 %d",
-			CodeConcurrencyInvalid, MaxLocks, len(c.Locks)))
-	}
 	declared := make(map[string]struct{}, len(req.Values))
 	for _, v := range req.Values {
 		declared[v] = struct{}{}
 	}
-	seen := make(map[string]struct{}, len(c.Locks))
 	for i, l := range c.Locks {
 		if l.Name == "" {
 			p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].name 不能为空", CodeConcurrencyInvalid, i))
@@ -1518,11 +1531,6 @@ func validateConcurrency(c *Concurrency, req *Requires) []string {
 			p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].mode 只能是 exclusive 或 shared，实际 %q",
 				CodeConcurrencyInvalid, i, l.Mode))
 		}
-		if _, dup := seen[l.Name]; dup {
-			p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].name %q 重复（同名即同一份资源，写一条就够）",
-				CodeConcurrencyInvalid, i, l.Name))
-		}
-		seen[l.Name] = struct{}{}
 		for _, m := range lockVarRefPattern.FindAllStringSubmatch(l.Name, -1) {
 			field := "vars." + m[1]
 			if _, ok := declared[field]; !ok {

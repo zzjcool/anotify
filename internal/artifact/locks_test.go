@@ -43,13 +43,11 @@ spec:
 ` + lockDoc(concurrency)
 }
 
-// TestParseConcurrencyLocksDefaults pins 省略 mode = exclusive、同名合并成最强模式、按名字排序。
+// TestParseConcurrencyLocksDefaults pins 省略 mode = exclusive、按名字排序。
 func TestParseConcurrencyLocksDefaults(t *testing.T) {
 	doc := lockArtifact("    values: [vars.REPO_DIR, vars.ISSUE]\n", `    locks:
       - name: 'repo:$(vars.REPO_DIR)'
       - name: 'issue:$(vars.ISSUE)'
-        mode: shared
-      - name: 'repo:$(vars.REPO_DIR)'
         mode: shared
 `)
 	a, err := Parse([]byte(doc))
@@ -58,13 +56,25 @@ func TestParseConcurrencyLocksDefaults(t *testing.T) {
 	}
 	got := a.Spec.Concurrency.EffectiveLocks()
 	if len(got) != 2 {
-		t.Fatalf("同名锁必须合并成一条，实际 %+v", got)
+		t.Fatalf("两条声名必须原样保留，实际 %+v", got)
 	}
 	if got[0].Name != "issue:$(vars.ISSUE)" || got[0].Mode != LockShared {
 		t.Fatalf("shared 锁应保留读模式并排在前面（按名排序）：%+v", got[0])
 	}
 	if got[1].Name != "repo:$(vars.REPO_DIR)" || got[1].Mode != LockExclusive {
-		t.Fatalf("同名里有 exclusive 时合并结果必须是 exclusive：%+v", got[1])
+		t.Fatalf("省略 mode 必须补成 exclusive：%+v", got[1])
+	}
+}
+
+// TestEffectiveLocksMergesProgrammaticDuplicates pins 同名合并在声明列表上仍然成立（exclusive 胜）：
+// 写入面已在解码时拒绝重复名，但 EffectiveLocks 是导出函数，程序内构造的列表不能因此降级成 shared。
+func TestEffectiveLocksMergesProgrammaticDuplicates(t *testing.T) {
+	got := Concurrency{Locks: []Lock{
+		{Name: "repo:/srv/a", Mode: LockShared},
+		{Name: "repo:/srv/a"},
+	}}.EffectiveLocks()
+	if len(got) != 1 || got[0].Mode != LockExclusive {
+		t.Fatalf("同名里有省略/exclusive 时合并结果必须是 exclusive：%+v", got)
 	}
 }
 
@@ -83,6 +93,8 @@ func TestParseConcurrencyLocksRejects(t *testing.T) {
 		{"只接受 vars 引用", "", "    locks:\n      - name: 'repo:$(params.REPO)'\n", CodeConcurrencyInvalid},
 		{"引用必须声明", "", "    locks:\n      - name: 'repo:$(vars.REPO_DIR)'\n", CodeUndeclaredNeed},
 		{"超过上限", "", "    locks:\n" + lockNames(MaxLocks+1), CodeConcurrencyInvalid},
+		{"同名重复", "", "    locks:\n      - name: a\n      - name: a\n        mode: shared\n", CodeConcurrencyInvalid},
+		{"重复名超过上限", "", "    locks:\n" + strings.Repeat("      - name: same\n", MaxLocks+1), CodeConcurrencyInvalid},
 		{"名字超长", "", "    locks:\n      - name: " + strings.Repeat("a", MaxLockNameLen+1) + "\n", CodeConcurrencyInvalid},
 	}
 	for _, tc := range cases {

@@ -2972,7 +2972,12 @@ test("F2a 静态守卫：能力两页的编辑器都覆盖 params/files/env/work
 		assert.match(text, /run:\s*\{\s*entrypoint:\s*entrypoint,\s*files:\s*files\s*\}/, name + " readForm 必须组装 spec.run.files/entrypoint");
 		assert.match(text, /requires:\s*\{\s*commands:\s*commands,\s*values:\s*values\s*\}/, name + " readForm 必须组装 spec.requires");
 		assert.match(text, /lifecycle:\s*\{[\s\S]*?idempotent:[\s\S]*?maxAttempts:[\s\S]*?resultTtlSec:[\s\S]*?timeoutSec:/, name + " readForm 必须组装 spec.lifecycle");
-		assert.match(text, /concurrency:\s*\{\s*maxPerNode:\s*concurrency\s*\}/, name + " readForm 必须组装 spec.concurrency");
+		if (name === "capability") {
+			assert.match(text, /concurrency:\s*\{\s*\.\.\.conc,\s*maxPerNode:\s*concurrency\s*\}/, name + " readForm 必须带走被编辑版本的 concurrency 子键（locks）");
+			assert.match(text, /const conc = isObj\(editedSpec\.concurrency\)/, name + " readForm 的 conc 必须来自被编辑版本");
+		} else {
+			assert.match(text, /concurrency:\s*\{\s*maxPerNode:\s*concurrency\s*\}/, name + " 新建向导 readForm 必须组装 spec.concurrency");
+		}
 		assert.match(text, /if \(workDir\) spec\.run\.workDir = workDir/, name + " readForm 必须写 spec.run.workDir（空 = 独立目录）");
 		assert.match(text, /spec\.run\.env = env/, name + " readForm 必须写 spec.run.env");
 	}
@@ -6990,3 +6995,39 @@ test('TRACE-ARCHIVE: observer preserves original return Promise, this, arguments
 /* #454 的三个「表单→YAML 草稿」用例已删除：唯一写入口改成 YAML 后，表单序列化路径不复存在，
    这三条测的机制已被设计移除（不是放宽断言）。新路径由 F2c2 的 YAML 保存断言覆盖。 */
 
+
+test('R2 A1 capability editor: 只改 displayName 不走新版本、也不丢 concurrency.locks', async () => {
+	const locks = [{ name: 'repo:$(vars.REPO_DIR)', mode: 'exclusive' }];
+	const seed = ({ Mock }) => {
+		const cap = Mock.state.capabilities.find((c) => c.ns === 'default' && c.name === 'fixer');
+		cap.spec.concurrency = { maxPerNode: 2, locks: plain(locks) };
+	};
+	const openEditorOf = async (run) => {
+		const edit = b2Find(run.get('cap-actions'), (n) => n.getAttribute && n.getAttribute('data-act') === 'edit')[0];
+		assert.ok(edit, '详情页必须有编辑按钮');
+		await edit.fire('click');
+		await run.settle();
+	};
+
+	const run = await b2Page('capability', '?namespace=default&name=fixer', seed);
+	await openEditorOf(run);
+	run.get('cap-display-name').value = '修复入口（改名）';
+	const form = plain(vm.runInContext('readForm()', run.ctx));
+	assert.deepEqual(form.spec.concurrency, { maxPerNode: 2, locks }, 'readForm 必须原样带走 locks');
+
+	await run.get('cap-submit').fire('click');
+	await run.settle();
+	const writes = run.calls.filter((c) => c.opts && c.opts.method && c.opts.method !== 'GET');
+	assert.equal(writes.length, 1, '一次保存只发一个写请求');
+	assert.equal(writes[0].opts.method, 'PATCH', '只改 displayName 是 PATCH（内容没变），不是 POST 新版本');
+
+	const again = await b2Page('capability', '?namespace=default&name=fixer', seed);
+	await openEditorOf(again);
+	again.get('cap-concurrency').value = '3';
+	await again.get('cap-submit').fire('click');
+	await again.settle();
+	const created = again.calls.filter((c) => c.opts && c.opts.method === 'POST').at(-1);
+	assert.ok(created, '改 maxPerNode = 改内容，必须 POST 新版本');
+	assert.deepEqual(plain(JSON.parse(created.opts.body).spec.concurrency), { maxPerNode: 3, locks },
+		'新版本必须带着 locks（否则保存一次就撤销了互斥）');
+});

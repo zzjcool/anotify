@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/artifact"
@@ -30,6 +32,14 @@ func lockNode(t *testing.T, db *DB, name, repoDir string) *Node {
 	return node
 }
 
+func lockNodePlain(t *testing.T, db *DB, name string) *Node {
+	t.Helper()
+	node := v4Node(t, db, name, 4)
+	putV4NodeCfg(t, db, node.ID, []string{"*"}, map[string]string{}, map[string]any{"total": 4})
+	v4RecordApplied(t, db, node.ID)
+	return node
+}
+
 func lockTask(t *testing.T, db *DB, nsID string, c *CapabilityVersion, traceID string) *Task {
 	t.Helper()
 	return v4Task(t, db, nsID, c, traceID, "")
@@ -37,12 +47,17 @@ func lockTask(t *testing.T, db *DB, nsID string, c *CapabilityVersion, traceID s
 
 func lockGrant(t *testing.T, db *DB, taskID, nodeID, assignmentID string) error {
 	t.Helper()
+	return lockGrantProposed(t, db, taskID, nodeID, assignmentID, 1)
+}
+
+func lockGrantProposed(t *testing.T, db *DB, taskID, nodeID, assignmentID string, proposed int) error {
+	t.Helper()
 	ctx := context.Background()
-	if err := db.AssignTask(ctx, taskID, nodeID, assignmentID, 1); err != nil {
+	if err := db.AssignTask(ctx, taskID, nodeID, assignmentID, proposed); err != nil {
 		t.Fatalf("assign task %s: %v", taskID, err)
 	}
 	_, _, _, _, _, err := db.GrantLeaseAuthorized(ctx, v4Auth(t, db, nodeID),
-		taskID, assignmentID, 1, v4FreeSlot(t, db, nodeID), Now())
+		taskID, assignmentID, proposed, v4FreeSlot(t, db, nodeID), Now())
 	return err
 }
 
@@ -67,12 +82,15 @@ func TestGrantRefusesConflictingResourceLock(t *testing.T) {
 
 	blocked := lockTask(t, db, nsID, review, "tr_808_review")
 	err := lockGrant(t, db, blocked.ID, node.ID, "asg_808_review")
-	if !errors.Is(err, ErrSlotUnavailable) {
-		t.Fatalf("同名写锁必须拒绝授权（ErrSlotUnavailable），实际 %v", err)
+	if !errors.Is(err, ErrSlotUnavailable) || !errors.Is(err, ErrResourceLockBusy) {
+		t.Fatalf("同名写锁必须按 ErrSlotUnavailable + ErrResourceLockBusy 拒绝授权，实际 %v", err)
 	}
 	got := v4MustPhase(t, db, nsID, blocked.ID, TaskPending)
 	if got.WaitingReason != WaitingForSlot || got.Attempt != 0 {
 		t.Fatalf("被锁挡回的任务必须回 waiting_for_slot 且不消耗 attempt：%+v", got)
+	}
+	if got.NextAttemptAt == nil || *got.NextAttemptAt < Now()+LockUnavailableBackoff {
+		t.Fatalf("锁冲突必须走锁那一档退避（%ds），实际 nextAttemptAt=%v", LockUnavailableBackoff, got.NextAttemptAt)
 	}
 }
 
@@ -116,7 +134,7 @@ func TestGrantAllowsSharedAndDistinctResourceLocks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dispatch budgets: %v", err)
 	}
-	if !writerBudgets[node.ID].LocksBlocked || writerBudgets[node.ID].LockName != "repo:a" {
+	if !writerBudgets[node.ID].LocksBlocked {
 		t.Fatalf("读锁持有者占着同一份资源时写锁不可派：%+v", writerBudgets[node.ID])
 	}
 	if writerBudgets[elsewhere.ID].LocksBlocked {
@@ -147,5 +165,98 @@ func TestDispatchBudgetsReportLockConflict(t *testing.T) {
 	}
 	if budgets[idle.ID].LocksBlocked || !budgets[idle.ID].AdmitsOne() {
 		t.Fatalf("另一份 REPO_DIR 的节点必须仍有余量：%+v", budgets[idle.ID])
+	}
+}
+
+// TestGrantExpandsLockNamesPerNamespaceOnSameNode pins 同一节点上两个不同仓库并行：
+// 锁只在同名时互斥，而名字由 ns 变量展开 —— 展开不同就互斥不了，展开相同就必须互斥
+// （#808 review r1-4/r1-5 / r2-7a；这是单机上「两个项目照旧并行」的那一半承诺）。
+func TestGrantExpandsLockNamesPerNamespaceOnSameNode(t *testing.T) {
+	db := newTestDB(t)
+	nsID, _ := newTestNS(t, db)
+	implement := lockCap(t, db, nsID, "implement-808", "repo:$(vars.REPO_DIR)", artifact.LockExclusive, 4)
+	node := lockNodePlain(t, db, "lock-node")
+
+	for _, repo := range []string{"/srv/a", "/srv/b"} {
+		task := lockTask(t, db, nsID, implement, "tr_808_same_node_"+repo)
+		lockTaskVars(t, db, task.ID, map[string]string{"REPO_DIR": repo})
+		lockMustGrant(t, db, task.ID, node.ID, "asg_808_same_node_"+repo)
+	}
+
+	same := lockTask(t, db, nsID, implement, "tr_808_same_node_again")
+	lockTaskVars(t, db, same.ID, map[string]string{"REPO_DIR": "/srv/a"})
+	if err := lockGrant(t, db, same.ID, node.ID, "asg_808_same_node_again"); !errors.Is(err, ErrResourceLockBusy) {
+		t.Fatalf("同一个 REPO_DIR 的写锁必须拒绝授权，实际 %v", err)
+	}
+}
+
+func lockTaskVars(t *testing.T, db *DB, taskID string, vars map[string]string) {
+	t.Helper()
+	raw, err := json.Marshal(vars)
+	if err != nil {
+		t.Fatalf("编码 ns 变量: %v", err)
+	}
+	if _, err := db.ExecContext(context.Background(),
+		`UPDATE tasks SET namespace_vars = ? WHERE id = ?`, string(raw), taskID); err != nil {
+		t.Fatalf("写 ns 变量: %v", err)
+	}
+}
+
+// TestGrantRetryNotBlockedByOwnRequeuedAttempt pins 两侧的 except 口径（#808 review r2-5）：
+// 本任务上一代 attempt 还没 reap 又被重排时，不能挡住自己的重试 —— 否则声明了锁的能力
+// 在第一次租约过期后就永远拿不到锁（每轮空转、无终态）。
+func TestGrantRetryNotBlockedByOwnRequeuedAttempt(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	implement := lockCap(t, db, nsID, "implement-808", "repo:$(vars.REPO_DIR)", artifact.LockExclusive, 4)
+	node := lockNode(t, db, "lock-node", "/srv/repo-a")
+
+	task := lockTask(t, db, nsID, implement, "tr_808_retry")
+	lockMustGrant(t, db, task.ID, node.ID, "asg_808_retry_1")
+	if _, err := db.ExecContext(ctx,
+		`UPDATE tasks SET phase = ?, lease_id = '', lease_until = NULL, attempt_token_hash = '',
+		        assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
+		        node_id = NULL, node_name = '', next_attempt_at = 0
+		  WHERE id = ?`, TaskPending, task.ID); err != nil {
+		t.Fatalf("模拟 requeue: %v", err)
+	}
+	var unreaped int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM task_attempts WHERE task_id = ? AND reaped_at IS NULL`, task.ID).
+		Scan(&unreaped); err != nil || unreaped != 1 {
+		t.Fatalf("重排后上一代 attempt 必须还在飞（reaped_at IS NULL），得到 %d err=%v", unreaped, err)
+	}
+	if err := lockGrantProposed(t, db, task.ID, node.ID, "asg_808_retry_2", 2); err != nil {
+		t.Fatalf("同一任务的重试必须不被自己上一代 attempt 挡住，实际 %v", err)
+	}
+	budgets, err := db.DispatchBudgets(ctx, task, []string{node.ID}, Now())
+	if err != nil {
+		t.Fatalf("dispatch budgets: %v", err)
+	}
+	if budgets[node.ID].LocksBlocked {
+		t.Fatalf("预算表也必须排除候选任务自己的重试残留：%+v", budgets[node.ID])
+	}
+}
+
+// TestDeclaredLocksMatchNodeExpansion pins 两层判据的唯一桥（#808 review r2-7c）：同一份
+// 能力正文 + 同一组变量，中枢展开的名字必须与节点侧 artifact.ResolveLocks 逐字相同。
+func TestDeclaredLocksMatchNodeExpansion(t *testing.T) {
+	pinned := &artifact.Spec{Concurrency: artifact.Concurrency{Locks: []artifact.Lock{
+		{Name: "repo:$(vars.REPO_DIR)"},
+		{Name: "issue:$(vars.ISSUE)", Mode: artifact.LockShared},
+	}}}
+	machineVars := map[string]string{"REPO_DIR": "/srv/a"}
+	namespaceVars := map[string]string{"REPO_DIR": "/srv/ignored", "ISSUE": "42"}
+	got := declaredLocks(pinned, machineVars, namespaceVars)
+	want := []artifact.Lock{
+		{Name: "issue:42", Mode: artifact.LockShared},
+		{Name: "repo:/srv/a", Mode: artifact.LockExclusive},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("中枢展开必须是机器级生效值优先、省略 mode 补 exclusive：%+v", got)
+	}
+	if node := artifact.ResolveLocks(pinned.Concurrency.EffectiveLocks(), machineVars, namespaceVars); !reflect.DeepEqual(got, node) {
+		t.Fatalf("中枢与节点展开出了不同的名字：store=%+v node=%+v", got, node)
 	}
 }

@@ -140,6 +140,7 @@ type reservation struct {
 	cfgRevision  string
 	art          *artifact.Artifact
 	slot         int
+	locks        []artifact.Lock
 	created      time.Time
 	expiresAt    time.Time
 }
@@ -313,6 +314,7 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 // Recover 从持久 attempt 记录恢复物理槽位账本（重启/崩溃后调用）。
 //
 // 未确认 reaped 的旧执行保持 busy/unknown：不能因为新进程内存为空就报 idle。pgid 还活着 → 占用该槽；pgid 已消失 → 记录为已回收（安全可释放）。
+// 活着的孤儿执行同时恢复它持有的节点资源锁（Record.Locks）：重启不是「节点侧第二道闸失明」的窗口。
 func (r *Runner) Recover() error {
 	records, err := r.opts.Results.UnreapedRecords()
 	if err != nil {
@@ -336,6 +338,7 @@ func (r *Runner) Recover() error {
 		slot.attempt = rec.Attempt
 		slot.leaseID = rec.LeaseID
 		slot.capability = rec.Capability
+		slot.locks = rec.Locks
 		slot.running = true
 		slot.reaped = false
 		slot.reservedAt = r.clk.Now()
@@ -532,8 +535,9 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 		return
 	}
 	_, machineVars, _, _ := r.opts.Applied()
+	locks := artifact.ResolveLocks(art.Spec.Concurrency.EffectiveLocks(), machineVars, f.NamespaceVars)
 	slot, ok := r.acquireSlotLocked(f.TaskID, f.AssignmentID, f.ProposedAttempt, f.AssignmentExpiresAt,
-		art, artifact.ResolveLocks(art.Spec.Concurrency.EffectiveLocks(), machineVars, f.NamespaceVars))
+		art, locks)
 	if !ok {
 		r.mu.Unlock()
 		// 没有真实空槽/预算吃满：正式 reject slot_unavailable（不计 attempt、不授 lease）。
@@ -559,6 +563,7 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 		cfgRevision:  f.ConfigRevision,
 		art:          art,
 		slot:         slot,
+		locks:        locks,
 		created:      r.clk.Now(),
 		expiresAt:    f.AssignmentExpiresAt,
 	}
