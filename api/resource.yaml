@@ -3444,6 +3444,13 @@ components:
             `data.items` 都行）；空/非数组 → 该次轮询失败（不是「0 条」）。其余三指针是**每个
             item 内部**的路径，方言与 webhook 完全同一套（共用 `walkPath`）。
 
+            `envelope.contentHash`（仅 poll，**默认关闭**）是去重退路：开启后 `envelope.deliveryId`
+            在 item 上取不到时，用 item 内容 sha256 的前 16 字节（`pollhash:` 前缀）当幂等键。
+            两条口径必须一起看：① 同一页里内容完全相同的两条 item 会命中同一个键、合并成一条
+            投递；② 去重窗口 = events 保留期（默认 30 天），窗口外同一份内容会再建一次事件与
+            任务。上游有稳定 id 时优先配 `deliveryId`（没有这两条限制）；不配 `contentHash`
+            且没有 ETag / Last-Modified 的源会在日志里收到「每轮会重复建事件与任务」的告警。
+
             `secretRef.name` 指向命名空间凭据：值是 write-only 的 `secret`（写一次即落库，读取
             永不回显，PATCH 省略 = 保留），`sources.config` 里只有引用。引用不存在且本次没给
             `secret` → 400（`details.causes[].field = config.secretRef`）。
@@ -3485,7 +3492,7 @@ components:
           description: "`kind: poll` 连续失败数（成功清零）；其它 kind 恒 0"
         skippedOverlaps:
           type: integer
-          description: "`kind: poll` 因上一轮未结束而跳过的 tick 数（不重叠纪律）；其它 kind 恒 0"
+          description: "`kind: poll` 因上一轮未结束或另一实例持租而跳过的 tick 数（不重叠纪律）；其它 kind 恒 0"
         enabled: {type: boolean}
         health:
           type: string

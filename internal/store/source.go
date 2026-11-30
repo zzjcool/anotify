@@ -49,7 +49,8 @@ var (
 	ErrSourceNameImmutable = errors.New("source_name_immutable")
 	// ErrSourceTargetInvalid 表示 targets 里的能力引用**不成立**：形状没写错，但指向的
 	// 名字/版本在本命名空间内解析不到。是调用方输入错误（server 翻 400），文案必须点名
-	// 那个引用；形状错（不查库就能判）归 ErrInvalidSourceConfig。
+	// 那个引用；形状错（不查库就能判）归 ErrInvalidSourceConfig。裸 error（没包本哨兵）
+	// 会落 server 的 default 500，把参数问题报成服务端故障，所以引用解析失败必须包它。
 	ErrSourceTargetInvalid = errors.New("invalid source target")
 )
 
@@ -304,7 +305,6 @@ func checkSourceTargetsOn(ctx context.Context, ex queryExec, s *Source) error {
 		capability, err := resolveRefOn(ctx, ex, s.NamespaceID, ref)
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
-				// 「引用写错了」必须可判别（server 据此翻 400）；裸 error 会落 default 500，把参数问题报成服务端故障。
 				return fmt.Errorf("%w: 出口能力 %s 不存在（targets 引用必须在本命名空间内可解析）", ErrSourceTargetInvalid, ref)
 			}
 			// 查库失败等真故障原样上抛：它不该被当成「引用写错了」。
@@ -787,12 +787,35 @@ func (d *DB) ClaimSourcePollLease(ctx context.Context, id string, now, until int
 	return n == 1, nil
 }
 
-// ReleaseSourcePollLease 放掉本轮的租约（跑完/失败都放；崩在轮内则由until 自然过期）。
-func (d *DB) ReleaseSourcePollLease(ctx context.Context, id string) error {
-	if _, err := d.ExecContext(ctx, `UPDATE sources SET poll_lease_until = NULL WHERE id = ?`, id); err != nil {
-		return fmt.Errorf("release source poll lease: %w", err)
+// ReleaseSourcePollLease 放掉本进程这一轮持有的租约：只有列上仍是 until 才清空。
+// 过期后被别的实例合法抢到的新租约不会被旧的持有者清掉（#805）；返回 false 表示租约已经
+// 不归本进程（过期或被改），此时什么都不改。
+func (d *DB) ReleaseSourcePollLease(ctx context.Context, id string, until int64) (bool, error) {
+	res, err := d.ExecContext(ctx,
+		`UPDATE sources SET poll_lease_until = NULL WHERE id = ? AND poll_lease_until = ?`, id, until)
+	if err != nil {
+		return false, fmt.Errorf("release source poll lease: %w", err)
 	}
-	return nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("release source poll lease: %w", err)
+	}
+	return n == 1, nil
+}
+
+// RenewSourcePollLease 把本进程持有的租约从 until 续到 next：租期要盖住整轮（ingest 逐条入库
+// 可能比分页抓取慢得多），只在续租成功时改写到期时刻，CAS 失败 = 租约已被别人抢到（#805）。
+func (d *DB) RenewSourcePollLease(ctx context.Context, id string, until, next int64) (bool, error) {
+	res, err := d.ExecContext(ctx,
+		`UPDATE sources SET poll_lease_until = ? WHERE id = ? AND poll_lease_until = ?`, next, id, until)
+	if err != nil {
+		return false, fmt.Errorf("renew source poll lease: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("renew source poll lease: %w", err)
+	}
+	return n == 1, nil
 }
 
 func (d *DB) BumpSourceSkippedOverlaps(ctx context.Context, id string) error {

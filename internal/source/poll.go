@@ -17,17 +17,20 @@ import (
 )
 
 const (
-	PollDefaultTick  = 5 * time.Second
-	PollDefaultBatch = 100
-	pollBackoffCap   = 30 * time.Minute
-	pollNeverFire    = 366 * 24 * time.Hour
-	pollLeaseMargin  = 60 * time.Second
+	PollDefaultTick     = 5 * time.Second
+	PollDefaultBatch    = 100
+	pollBackoffCap      = 30 * time.Minute
+	pollNeverFire       = 366 * 24 * time.Hour
+	pollLeaseMargin     = 60 * time.Second
+	pollLeaseRenewEvery = 20
+	pollWarnedCap       = 1024
 )
 
 // Poller 是唯一的轮询执行器（单实例、无 leader 选举），靠进程内 in-flight 集合保证不重叠。
 // 四条不变量：① 游标只在整轮成功后前进（失败沿用旧游标，下一轮重抓同一批、靠 deliveryId 幂等去重）；
 // ② 上一轮没结束的 tick 只记 skippedOverlaps，不排队不并发；③ 退避 min(间隔<<(failures-1), 30min) 叠 ±10% 抖动再裁到 30min，Retry-After 优先；
-// ④ 每轮先抢 sources.poll_lease_until 的租约：双进程/误启双实例时只一家跑，抢不到的那家记 skipped_overlaps（#805）。
+// ④ 每轮先抢 sources.poll_lease_until 的租约、轮内按 item 分块续租，释放按抢到的 until 做 CAS
+// （只清自己的锁）：双进程/误启双实例时只一家跑，抢不到的那家记 skipped_overlaps（#805）。
 type Poller struct {
 	db       *store.DB
 	services *Service
@@ -40,6 +43,13 @@ type Poller struct {
 	mu       sync.Mutex
 	inflight map[string]struct{}
 	warned   map[string]struct{}
+}
+
+type pollLease struct {
+	id    string
+	until int64
+	ttl   time.Duration
+	lost  bool
 }
 
 type Option func(*Poller)
@@ -115,17 +125,18 @@ func (r *Poller) Sweep(ctx context.Context) (int, error) {
 			r.skip(ctx, src)
 			continue
 		}
-		if !r.claim(ctx, src) {
+		lease, ok := r.claim(ctx, src)
+		if !ok {
 			r.done(src.ID)
 			r.skip(ctx, src)
 			continue
 		}
 		started++
-		go func(src *store.Source) {
+		go func(src *store.Source, lease *pollLease) {
 			defer r.done(src.ID)
-			defer r.release(ctx, src)
-			r.round(ctx, src)
-		}(src)
+			defer r.release(ctx, src, lease)
+			r.round(ctx, src, lease)
+		}(src, lease)
 	}
 	return started, nil
 }
@@ -136,44 +147,78 @@ func (r *Poller) skip(ctx context.Context, src *store.Source) {
 	}
 }
 
-func (r *Poller) claim(ctx context.Context, src *store.Source) bool {
+func (r *Poller) claim(ctx context.Context, src *store.Source) (*pollLease, bool) {
 	if r.db == nil {
-		return true
+		return nil, true
 	}
 	cfg := sourcespec.ParseConfig(sourcespec.KindPoll, src.Config)
-	until := r.now().Add(time.Duration(cfg.TimeoutMs)*time.Millisecond + pollLeaseMargin)
-	ok, err := r.db.ClaimSourcePollLease(ctx, src.ID, r.now().Unix(), until.Unix())
+	ttl := time.Duration(cfg.TimeoutMs)*time.Millisecond + pollLeaseMargin
+	now := r.now()
+	until := now.Add(ttl).Unix()
+	ok, err := r.db.ClaimSourcePollLease(ctx, src.ID, now.Unix(), until)
 	if err != nil {
 		r.log.Warn("poll lease claim failed", "source", src.Name, "err", err)
-		return true
+		return nil, true
 	}
-	return ok
+	if !ok {
+		return nil, false
+	}
+	return &pollLease{id: src.ID, until: until, ttl: ttl}, true
 }
 
-func (r *Poller) release(ctx context.Context, src *store.Source) {
-	if r.db == nil {
+func (r *Poller) renew(ctx context.Context, src *store.Source, lease *pollLease) {
+	if lease == nil || lease.lost {
 		return
 	}
-	if err := r.db.ReleaseSourcePollLease(context.WithoutCancel(ctx), src.ID); err != nil {
+	next := r.now().Add(lease.ttl).Unix()
+	ok, err := r.db.RenewSourcePollLease(ctx, lease.id, lease.until, next)
+	if err != nil {
+		r.log.Warn("poll lease renew failed", "source", src.Name, "err", err)
+		return
+	}
+	if !ok {
+		lease.lost = true
+		r.log.Warn("poll lease lost", "source", src.Name, "until", lease.until)
+		return
+	}
+	lease.until = next
+}
+
+func (r *Poller) release(ctx context.Context, src *store.Source, lease *pollLease) {
+	if r.db == nil || lease == nil || lease.lost {
+		return
+	}
+	if _, err := r.db.ReleaseSourcePollLease(context.WithoutCancel(ctx), lease.id, lease.until); err != nil {
 		r.log.Warn("poll lease release failed", "source", src.Name, "err", err)
 	}
 }
 
-func (r *Poller) warnContentHash(src *store.Source, cfg sourcespec.Config) {
-	if cfg.Envelope != nil && cfg.Envelope.DeliveryID != nil {
+func (r *Poller) warnDelivery(src *store.Source, cfg sourcespec.Config, hashed, missing int, validated bool) {
+	configured := cfg.Envelope != nil && cfg.Envelope.DeliveryID != nil
+	msg := ""
+	switch {
+	case hashed > 0:
+		msg = "poll 按 item 内容哈希去重：同页相同内容合并成一条，窗口 = events 保留期（#805）"
+	case configured && missing > 0:
+		msg = "poll 的 envelope.deliveryId 在这些 item 上取不到：它们不去重（#805）"
+	case !configured && missing > 0 && !validated:
+		msg = "poll 上游没有 ETag / Last-Modified 也没配 envelope.deliveryId：每轮会重复建事件与任务（可配 deliveryId 或 envelope.contentHash，#805）"
+	default:
 		return
 	}
 	r.mu.Lock()
 	_, seen := r.warned[src.ID]
 	if !seen {
 		r.warned[src.ID] = struct{}{}
+		if len(r.warned) > pollWarnedCap {
+			r.warned = map[string]struct{}{src.ID: {}}
+		}
 	}
 	r.mu.Unlock()
 	if seen {
 		return
 	}
-	r.log.Warn("poll 上游没有 ETag / Last-Modified 也没配 envelope.deliveryId：从本轮起按 item 内容哈希去重（#805）",
-		"source", src.Name, "namespace", src.NamespaceID)
+	r.log.Warn(msg, "source", src.Name, "namespace", src.NamespaceID)
 }
 
 func (r *Poller) begin(id string) bool {
@@ -216,34 +261,37 @@ func (r *Poller) PollOnce(ctx context.Context, src *store.Source) (PollResult, e
 		return PollResult{}, ErrPollInFlight
 	}
 	defer r.done(src.ID)
-	if !r.claim(ctx, src) {
+	lease, ok := r.claim(ctx, src)
+	if !ok {
 		return PollResult{}, ErrPollInFlight
 	}
-	defer r.release(ctx, src)
-	return r.roundOnce(ctx, src, true)
+	defer r.release(ctx, src, lease)
+	return r.roundOnce(ctx, src, true, lease)
 }
 
-func (r *Poller) round(ctx context.Context, src *store.Source) {
-	_, _ = r.roundOnce(ctx, src, false)
+func (r *Poller) round(ctx context.Context, src *store.Source, lease *pollLease) {
+	_, _ = r.roundOnce(ctx, src, false, lease)
 }
 
 // roundOnce 是一轮拉取的**唯一实现**（定时轮询与「立即拉取一次」都走这里）；manual 只改
 // 一件事：不写 next_fire_at（排期不被手动触发重置，成功与失败都是）。
-func (r *Poller) roundOnce(ctx context.Context, src *store.Source, manual bool) (PollResult, error) {
+func (r *Poller) roundOnce(ctx context.Context, src *store.Source, manual bool, lease *pollLease) (PollResult, error) {
 	started := r.now()
 	cfg := sourcespec.ParseConfig(sourcespec.KindPoll, src.Config)
 	out := store.PollOutcome{PolledAt: started.Unix(), Cursor: src.PollCursor, KeepNextFire: manual}
 	res := PollResult{}
 	fetched, err := r.fetch(ctx, src, cfg)
 	res.NotModified = fetched.notModified
-	if err == nil && !fetched.notModified && !fetched.validated {
-		r.warnContentHash(src, cfg)
-	}
 	if err == nil && !fetched.notModified {
+		r.renew(ctx, src, lease)
 		var items []any
+		var hashed, missing int
 		if items, err = r.items(cfg, fetched.doc); err == nil {
 			res.Items = len(items)
-			res.Created, res.Duplicates, err = r.ingest(ctx, src, cfg, items)
+			res.Created, res.Duplicates, hashed, missing, err = r.ingest(ctx, src, cfg, items, lease)
+		}
+		if err == nil {
+			r.warnDelivery(src, cfg, hashed, missing, fetched.validated)
 		}
 	}
 	if err != nil {
@@ -327,15 +375,24 @@ func (r *Poller) items(cfg sourcespec.Config, doc any) ([]any, error) {
 	return items, nil
 }
 
-func (r *Poller) ingest(ctx context.Context, src *store.Source, cfg sourcespec.Config, items []any) (created, duplicates int, err error) {
+func (r *Poller) ingest(ctx context.Context, src *store.Source, cfg sourcespec.Config, items []any, lease *pollLease) (created, duplicates, hashed, missing int, err error) {
 	for i, item := range items {
-		in, err := inputFor(src, cfg, item)
+		if i > 0 && i%pollLeaseRenewEvery == 0 {
+			r.renew(ctx, src, lease)
+		}
+		in, key, err := inputFor(src, cfg, item)
 		if err != nil {
-			return created, duplicates, fmt.Errorf("poll: 第 %d 条 item 不合法: %w", i, err)
+			return created, duplicates, hashed, missing, fmt.Errorf("poll: 第 %d 条 item 不合法: %w", i, err)
+		}
+		switch key {
+		case pollKeyHash:
+			hashed++
+		case pollKeyNone:
+			missing++
 		}
 		receipt, err := r.services.Ingest(ctx, in)
 		if err != nil {
-			return created, duplicates, fmt.Errorf("poll: 第 %d 条 item 入站失败: %w", i, err)
+			return created, duplicates, hashed, missing, fmt.Errorf("poll: 第 %d 条 item 入站失败: %w", i, err)
 		}
 		if receipt != nil && receipt.Duplicate { // 去重口径以入库回执为准
 			duplicates++
@@ -343,5 +400,5 @@ func (r *Poller) ingest(ctx context.Context, src *store.Source, cfg sourcespec.C
 			created++
 		}
 	}
-	return created, duplicates, nil
+	return created, duplicates, hashed, missing, nil
 }

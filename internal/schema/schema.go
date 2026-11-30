@@ -60,6 +60,15 @@ func Value(sch map[string]any, v any, path string) string {
 	return valueNode(sch, v, path)
 }
 
+const missingRequiredMarker = ": missing required field "
+
+// MissingRequired 判断 Value 的报错是否来自「缺必填字段」而不是类型/枚举不符：调用方对
+// 这种错要报 param_missing（#805）。Value 只回字符串，判据只能由产生它的那一处（valueObject）
+// 与这里共用同一个 marker。
+func MissingRequired(msg string) bool {
+	return strings.Contains(msg, missingRequiredMarker)
+}
+
 func valueNode(sch any, v any, path string) string { // 布尔子 schema 也是约束：false 不接受任何值（#642 返工点），true 才是不约束
 	switch node := sch.(type) {
 	case bool:
@@ -236,7 +245,7 @@ func valueObject(sch map[string]any, obj map[string]any, path string) string {
 					continue
 				}
 				if _, present := obj[name]; !present {
-					return fmt.Sprintf("%s: missing required field %q", path, name)
+					return fmt.Sprintf("%s"+missingRequiredMarker+"%q", path, name)
 				}
 			}
 		}

@@ -197,19 +197,26 @@ func parseProperty(name string, raw json.RawMessage) (ParamProperty, []Problem) 
 			prop.HasDefault = true
 		}
 	}
-	if rawProps, ok := doc["properties"]; ok {
-		fields := map[string]json.RawMessage{
-			"type":       json.RawMessage(`"object"`),
-			"properties": rawProps,
+	rawProps, hasProps := doc["properties"]
+	rawRequired, hasRequired := doc["required"]
+	rawAdditional, hasAdditional := doc["additionalProperties"]
+	boolAdditional := false
+	if hasAdditional {
+		var allow bool
+		if json.Unmarshal(rawAdditional, &allow) == nil { // 对象形态的 additionalProperties 留在 prop.Schema 里给 schema.Value
+			boolAdditional = true
 		}
-		if rawRequired, rok := doc["required"]; rok {
+	}
+	if hasProps || hasRequired || boolAdditional { // 三种形状都要构造 Nested，否则嵌套缺必填只剩 schema.Value 的 param_type（#805）
+		fields := map[string]json.RawMessage{"type": json.RawMessage(`"object"`)}
+		if hasProps {
+			fields["properties"] = rawProps
+		}
+		if hasRequired {
 			fields["required"] = rawRequired
 		}
-		if rawAdditional, aok := doc["additionalProperties"]; aok {
-			var allow bool
-			if json.Unmarshal(rawAdditional, &allow) == nil { // 对象形态的 additionalProperties 留在 prop.Schema 里给 schema.Value
-				fields["additionalProperties"] = rawAdditional
-			}
+		if boolAdditional {
+			fields["additionalProperties"] = rawAdditional
 		}
 		wrapped, err := json.Marshal(fields)
 		if err == nil {
@@ -255,7 +262,7 @@ func (p ParamProperty) Check(path string, value any) *Issue {
 }
 
 func (s *Params) checkObject(obj map[string]any, prefix string) *Issue {
-	if s.Permissive || s.PassThrough {
+	if s.Permissive {
 		return nil
 	}
 	missing := []string{}
@@ -272,6 +279,15 @@ func (s *Params) checkObject(obj map[string]any, prefix string) *Issue {
 			return issue
 		}
 	}
+	for name := range s.Required {
+		if _, declared := s.Properties[name]; declared {
+			continue
+		}
+		if _, given := obj[name]; !given {
+			missing = append(missing, prefix+"."+name)
+		}
+	}
+	sort.Strings(missing)
 	if len(missing) > 0 {
 		return &Issue{Field: missing[0], Detail: "缺少 " + strings.Join(missing, ", "), Missing: true}
 	}
@@ -304,7 +320,7 @@ func (p ParamProperty) CheckKeywords(path string, value any) *Issue {
 		return nil
 	}
 	if msg := Value(p.Schema, value, path); msg != "" {
-		return &Issue{Field: path, Detail: msg}
+		return &Issue{Field: path, Detail: msg, Missing: MissingRequired(msg)}
 	}
 	return nil
 }

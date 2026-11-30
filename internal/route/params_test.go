@@ -471,6 +471,46 @@ func TestPrepareParamsNestedMissingIsParamMissing(t *testing.T) {
 	}
 }
 
+// TestPrepareParamsNestedRequiredWithoutProperties：嵌套 required 不只支持「声明了 properties」
+// 那一种形状（#805 返工点）：只写 required、properties:{} + required、对象形态
+// additionalProperties 下的 required 都必须落到 param_missing。
+func TestPrepareParamsNestedRequiredWithoutProperties(t *testing.T) {
+	cases := []struct {
+		name  string
+		raw   string
+		value map[string]any
+		field string
+	}{
+		{
+			name:  "嵌套只写 required",
+			raw:   `{"type":"object","properties":{"meta":{"type":"object","required":["dir"]}}}`,
+			value: map[string]any{"meta": map[string]any{}},
+			field: "params.meta.dir",
+		},
+		{
+			name:  "嵌套 properties 为空 + required",
+			raw:   `{"type":"object","properties":{"meta":{"type":"object","properties":{},"required":["dir"]}}}`,
+			value: map[string]any{"meta": map[string]any{}},
+			field: "params.meta.dir",
+		},
+		{
+			name:  "对象形态 additionalProperties 下的 required",
+			raw:   `{"type":"object","properties":{"meta":{"type":"object","additionalProperties":{"type":"object","required":["dir"]}}}}`,
+			value: map[string]any{"meta": map[string]any{"a": map[string]any{}}},
+			field: "params.meta",
+		},
+	}
+	for _, tc := range cases {
+		_, prune := PrepareParams(json.RawMessage(tc.raw), tc.value)
+		if prune == nil || prune.Reason != protocol.ReasonParamMissing {
+			t.Fatalf("%s：应报 param_missing，得到 %+v", tc.name, prune)
+		}
+		if prune.Field != tc.field {
+			t.Fatalf("%s：field = %q，want %q（detail：%s）", tc.name, prune.Field, tc.field, prune.Detail)
+		}
+	}
+}
+
 func TestPrepareParamsIntegerAcceptsWholeNumbersEitherRepresentation(t *testing.T) {
 	sch := json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}}}`)
 	good := []any{json.Number("1"), json.Number("1.0"), json.Number("1e3"), float64(2), int(3), int64(4)}

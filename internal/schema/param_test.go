@@ -443,3 +443,53 @@ func TestNestedRequiredCarriesMissingFlag(t *testing.T) {
 		t.Fatalf("类型不符不能带 Missing 标记，得到 %+v", issue)
 	}
 }
+
+// TestNestedRequiredMissingOutsideDeclaredProperties：required 不依赖 properties（#805 返工点）：
+// 只有 required 的嵌套对象、properties:{} + required、以及对象形态 additionalProperties 下的 required
+// 都必须报 Missing，而不是靠着 schema.Value 抛成 param_type。
+func TestNestedRequiredMissingOutsideDeclaredProperties(t *testing.T) {
+	cases := []struct {
+		name      string
+		raw       string
+		field     string
+		value     map[string]any
+		viaChecks bool
+	}{
+		{
+			name:  "嵌套只写 required",
+			raw:   `{"type":"object","properties":{"meta":{"type":"object","required":["dir"]}}}`,
+			field: "meta.dir",
+			value: map[string]any{},
+		},
+		{
+			name:  "嵌套 properties 为空 + required",
+			raw:   `{"type":"object","properties":{"meta":{"type":"object","properties":{},"required":["dir"]}}}`,
+			field: "meta.dir",
+			value: map[string]any{},
+		},
+		{
+			name:      "对象形态 additionalProperties 下的 required",
+			raw:       `{"type":"object","properties":{"meta":{"type":"object","additionalProperties":{"type":"object","required":["dir"]}}}}`,
+			field:     "meta",
+			value:     map[string]any{"a": map[string]any{}},
+			viaChecks: true,
+		},
+	}
+	for _, tc := range cases {
+		params, problems := ParseParams(json.RawMessage(tc.raw))
+		if len(problems) > 0 {
+			t.Fatalf("%s：合法 schema 不该有问题：%v", tc.name, problems)
+		}
+		prop := params.Properties["meta"]
+		issue := prop.Check("meta", tc.value)
+		if issue == nil && tc.viaChecks {
+			issue = prop.CheckKeywords("meta", tc.value)
+		}
+		if issue == nil || !issue.Missing {
+			t.Fatalf("%s：应报 Missing（param_missing），得到 %+v", tc.name, issue)
+		}
+		if issue.Field != tc.field {
+			t.Fatalf("%s：field = %q，want %q", tc.name, issue.Field, tc.field)
+		}
+	}
+}

@@ -11,8 +11,8 @@ import (
 )
 
 // inputFor 把一条 item 翻成一次标准入站：三个指针在 item 内部取值，缺省同 #515
-// （type → 源名、deliveryId → item 内容哈希、payload → 整个 item）。
-func inputFor(src *store.Source, cfg sourcespec.Config, item any) (Input, error) {
+// （type → 源名、deliveryId → 看 envelope.contentHash、payload → 整个 item）。
+func inputFor(src *store.Source, cfg sourcespec.Config, item any) (Input, pollDeliveryKey, error) {
 	in := Input{Source: src, Type: src.Name}
 	env := cfg.Envelope
 	value := item
@@ -26,25 +26,39 @@ func inputFor(src *store.Source, cfg sourcespec.Config, item any) (Input, error)
 		if env.Payload != nil && !env.Payload.Whole {
 			found, ok := sourcespec.LookupIn(item, env.Payload.Pointer)
 			if !ok {
-				return Input{}, fmt.Errorf("payload 指针 %q 在该条 item 上取不到", env.Payload.Pointer)
+				return Input{}, pollKeyNone, fmt.Errorf("payload 指针 %q 在该条 item 上取不到", env.Payload.Pointer)
 			}
 			value = found
 		}
 	}
-	if in.DeliveryID == "" {
+	key := pollKeyDelivery
+	switch {
+	case in.DeliveryID != "":
+	case env != nil && env.ContentHash:
 		id, err := contentDeliveryID(item)
 		if err != nil {
-			return Input{}, err
+			return Input{}, pollKeyNone, err
 		}
 		in.DeliveryID = id
+		key = pollKeyHash
+	default:
+		key = pollKeyNone
 	}
 	raw, err := marshalItem(value)
 	if err != nil {
-		return Input{}, err
+		return Input{}, pollKeyNone, err
 	}
 	in.Payload = raw
-	return in, nil
+	return in, key, nil
 }
+
+type pollDeliveryKey int
+
+const (
+	pollKeyDelivery pollDeliveryKey = iota
+	pollKeyHash
+	pollKeyNone
+)
 
 func contentDeliveryID(item any) (string, error) {
 	raw, err := json.Marshal(item)

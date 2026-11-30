@@ -95,6 +95,40 @@ func TestPollURLAllowInsecure(t *testing.T) {
 	}
 }
 
+// TestPollEnvelopeContentHashIsOptIn 钉住 #805 的开关口径：内容哈希去重默认关闭（不静默合并
+// 同页相同内容），显式 contentHash:true 才开启；webhook 与 manual 不认这个键。
+func TestPollEnvelopeContentHashIsOptIn(t *testing.T) {
+	norm := pollConfigOf(t, `{"url":"https://example.com/a","schedule":{"expr":"* * * * *"}}`)
+	if cfg := ParseConfig(KindPoll, norm); cfg.Envelope != nil {
+		t.Fatalf("未配 envelope 时不该凭空开启去重：%+v", cfg.Envelope)
+	}
+
+	norm = pollConfigOf(t, `{"url":"https://example.com/a","schedule":{"expr":"* * * * *"},
+		"envelope":{"contentHash":true}}`)
+	cfg := ParseConfig(KindPoll, norm)
+	if cfg.Envelope == nil || !cfg.Envelope.ContentHash || cfg.Envelope.Items != "." {
+		t.Fatalf("contentHash:true 应被保留（items 仍归一成根）：%s → %+v", norm, cfg.Envelope)
+	}
+	if !contains(string(norm), `"contentHash":true`) {
+		t.Fatalf("归一化后应写出 contentHash:true：%s", norm)
+	}
+
+	bad := []struct {
+		kind string
+		raw  string
+	}{
+		{KindPoll, `{"url":"https://example.com/a","schedule":{"expr":"* * * * *"},"envelope":{"contentHash":false}}`},
+		{KindPoll, `{"url":"https://example.com/a","schedule":{"expr":"* * * * *"},"envelope":{"contentHash":"yes"}}`},
+		{KindWebhook, `{"envelope":{"contentHash":true}}`},
+		{KindPoll, `{"url":"https://example.com/a","schedule":{"expr":"* * * * *"},"envelope":{"contentHash":true,"typo":1}}`},
+	}
+	for _, tc := range bad {
+		if _, err := NormalizeConfig(tc.kind, json.RawMessage(tc.raw)); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("%s 应被拒（ErrInvalidConfig）：%v", tc.raw, err)
+		}
+	}
+}
+
 func TestPollEnvelopeItemsPointer(t *testing.T) {
 	cfg := ParseConfig(KindPoll, pollConfigOf(t, `{"url":"https://example.com/a","schedule":{"expr":"* * * * *"},"envelope":{"items":"$.data","type":{"pointer":"type"}}}`))
 	if cfg.Envelope == nil || cfg.Envelope.Items != "data" || cfg.Envelope.Type == nil || cfg.Envelope.Type.Pointer != "type" {
