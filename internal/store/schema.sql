@@ -855,3 +855,37 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
+
+-- +migration 19 attempt_time_type
+UPDATE task_attempts SET started_at = unixepoch(started_at)
+ WHERE typeof(started_at) = 'text'
+   AND unixepoch(started_at) IS NOT NULL;
+UPDATE task_attempts SET finished_at = unixepoch(finished_at)
+ WHERE typeof(finished_at) = 'text'
+   AND unixepoch(finished_at) IS NOT NULL;
+UPDATE task_attempts SET reaped_at = unixepoch(reaped_at)
+ WHERE typeof(reaped_at) = 'text'
+   AND unixepoch(reaped_at) IS NOT NULL;
+UPDATE task_attempts SET result_accepted_at = unixepoch(result_accepted_at)
+ WHERE typeof(result_accepted_at) = 'text'
+   AND unixepoch(result_accepted_at) IS NOT NULL;
+
+CREATE TRIGGER IF NOT EXISTS trg_task_attempts_time_insert
+BEFORE INSERT ON task_attempts
+WHEN typeof(NEW.started_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.finished_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.reaped_at) NOT IN ('integer', 'null')
+  OR typeof(NEW.result_accepted_at) NOT IN ('integer', 'null')
+BEGIN
+    SELECT RAISE(ABORT, 'task_attempts 时间列必须是 unix 秒 INTEGER（#799）');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_task_attempts_time_update
+BEFORE UPDATE OF started_at, finished_at, reaped_at, result_accepted_at ON task_attempts
+WHEN (NEW.started_at IS NOT OLD.started_at AND typeof(NEW.started_at) NOT IN ('integer', 'null'))
+  OR (NEW.finished_at IS NOT OLD.finished_at AND typeof(NEW.finished_at) NOT IN ('integer', 'null'))
+  OR (NEW.reaped_at IS NOT OLD.reaped_at AND typeof(NEW.reaped_at) NOT IN ('integer', 'null'))
+  OR (NEW.result_accepted_at IS NOT OLD.result_accepted_at AND typeof(NEW.result_accepted_at) NOT IN ('integer', 'null'))
+BEGIN
+    SELECT RAISE(ABORT, 'task_attempts 时间列必须是 unix 秒 INTEGER（#799）');
+END;
