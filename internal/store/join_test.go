@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/zzjcool/anotify/internal/protocol"
 )
 
 func joinFixture(t *testing.T, policy, toRef string) (db *DB, nsID string, parent *Task, children []*Task) {
@@ -173,13 +175,23 @@ func TestSettleJoinExactlyOnce(t *testing.T) {
 	}
 }
 
-func TestJoinMembersTruncatesSummary(t *testing.T) {
+func TestJoinMembersTruncatesTextAndArtifacts(t *testing.T) {
 	db, _, parent, children := joinFixture(t, "all_settled", "collect")
 	ctx := context.Background()
-	long := strings.Repeat("积", maxJoinMemberSummary+10)
+	longSummary := strings.Repeat("积", MaxJoinMemberSummaryRunes+10)
+	longError := strings.Repeat("e", MaxJoinMemberErrorRunes+1000)
+	longPath := strings.Repeat("p", MaxJoinMemberPathRunes+10)
+	artifacts := `[`
+	for i := 0; i < MaxJoinMemberArtifacts+3; i++ {
+		if i > 0 {
+			artifacts += ","
+		}
+		artifacts += `{"path":"` + longPath + `","sha256":"abc"}`
+	}
+	artifacts += `]`
 	if _, err := db.ExecContext(ctx,
-		`UPDATE tasks SET phase = ?, summary = ?, artifacts = '[{"path":"out/a.txt","sha256":"abc"}]' WHERE id = ?`,
-		TaskSucceeded, long, children[0].ID); err != nil {
+		`UPDATE tasks SET phase = ?, summary = ?, error = ?, artifacts = ? WHERE id = ?`,
+		TaskFailed, longSummary, longError, artifacts, children[0].ID); err != nil {
 		t.Fatalf("造成员终态: %v", err)
 	}
 	members, err := db.JoinMembers(ctx, parent.ID, 0)
@@ -189,10 +201,43 @@ func TestJoinMembersTruncatesSummary(t *testing.T) {
 	if len(members) != 1 {
 		t.Fatalf("成员数 = %d", len(members))
 	}
-	if got := len([]rune(members[0].Summary)); got != maxJoinMemberSummary {
-		t.Fatalf("summary 截断后长度 = %d, want %d", got, maxJoinMemberSummary)
+	if got := len([]rune(members[0].Summary)); got != MaxJoinMemberSummaryRunes {
+		t.Fatalf("summary 截断后长度 = %d, want %d", got, MaxJoinMemberSummaryRunes)
 	}
-	if len(members[0].Artifacts) != 1 || members[0].Artifacts[0].Path != "out/a.txt" {
-		t.Fatalf("artifacts 未解析: %+v", members[0].Artifacts)
+	if got := len([]rune(members[0].Error)); got != MaxJoinMemberErrorRunes {
+		t.Fatalf("error 截断后长度 = %d, want %d", got, MaxJoinMemberErrorRunes)
+	}
+	if len(members[0].Artifacts) != MaxJoinMemberArtifacts {
+		t.Fatalf("artifacts 条数 = %d, want %d", len(members[0].Artifacts), MaxJoinMemberArtifacts)
+	}
+	if got := len([]rune(members[0].Artifacts[0].Path)); got != MaxJoinMemberPathRunes {
+		t.Fatalf("artifact path 截断后长度 = %d, want %d", got, MaxJoinMemberPathRunes)
+	}
+}
+
+// TestCoarsenJoinMember Ladder 是载荷预算的降级阶梯：先丢产物，再丢错误，最后丢摘要。
+func TestCoarsenJoinMember(t *testing.T) {
+	member := JoinMember{
+		TaskID: "tsk_a", Capability: "collect", Version: 1, Phase: TaskFailed,
+		Summary: "摘要", Error: "错误",
+		Artifacts: []protocol.TaskArtifact{{Path: "out/a.txt", SHA256: "abc"}},
+	}
+	cases := []struct {
+		level                     int
+		artifacts, error, summary bool
+	}{
+		{0, true, true, true},
+		{1, false, true, true},
+		{2, false, false, true},
+		{3, false, false, false},
+	}
+	for _, tc := range cases {
+		got := CoarsenJoinMember(member, tc.level)
+		if (len(got.Artifacts) > 0) != tc.artifacts || (got.Error != "") != tc.error || (got.Summary != "") != tc.summary {
+			t.Fatalf("level %d 降级不对: %+v", tc.level, got)
+		}
+		if got.TaskID != member.TaskID || got.Phase != member.Phase {
+			t.Fatalf("level %d 丢了身份/相位: %+v", tc.level, got)
+		}
 	}
 }

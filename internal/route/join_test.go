@@ -3,6 +3,7 @@ package route
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/artifact"
@@ -245,5 +246,102 @@ func TestJoinPoliciesClosedSet(t *testing.T) {
 	}
 	if protocol.IsJoinPolicy("first_any") || protocol.IsJoinPolicy("") {
 		t.Fatal("未知策略不该被判成合法")
+	}
+}
+
+// TestDispatchJoinPayloadFitsParamsLimit 载荷必须永远装得进单条任务的 params 上限。
+//
+// 触发门槛很低（#812 review r1 阻断 1 的 64 成员实测）：每个成员 512 rune summary +
+// 4000 字节 error + 一串产物，裁剪后仍要派得出去，并且标出 truncated。
+func TestDispatchJoinPayloadFitsParamsLimit(t *testing.T) {
+	f := newJoinFixture(t, "all_settled", `{"type":"object","properties":{"join":{"type":"object"}}}`)
+	ids := make([]string, 0, store.MaxJoinMembers)
+	for i := 0; i < store.MaxJoinMembers; i++ {
+		ids = append(ids, f.emitChild(t, `{}`))
+	}
+	summary := strings.Repeat("积", 512)
+	detail := strings.Repeat("e", 4000)
+	artifactList := `[`
+	for i := 0; i < 8; i++ {
+		if i > 0 {
+			artifactList += ","
+		}
+		artifactList += `{"path":"out/` + strings.Repeat("d", 200) + `.txt","sha256":"` + strings.Repeat("a", 64) + `"}`
+	}
+	artifactList += `]`
+	for _, id := range ids {
+		if _, err := f.db.ExecContext(testCtx(),
+			`UPDATE tasks SET phase = ?, summary = ?, error = ?, artifacts = ? WHERE id = ?`,
+			store.TaskFailed, summary, detail, artifactList, id); err != nil {
+			t.Fatalf("造成员事实: %v", err)
+		}
+	}
+	f.phase(t, f.parent.ID, store.TaskSucceeded)
+
+	if err := f.router.DispatchJoin(testCtx(), f.parent.ID); err != nil {
+		t.Fatalf("DispatchJoin 不该因载荷超限失败: %v", err)
+	}
+	aggregate := f.aggregate(t)
+	if aggregate == nil {
+		t.Fatal("裁剪后屏障应派发汇聚任务")
+	}
+	if len(aggregate.Params) > store.MaxTaskParamsBytes {
+		t.Fatalf("聚合参数 %d 字节超过上限 %d", len(aggregate.Params), store.MaxTaskParamsBytes)
+	}
+	var params struct {
+		Join JoinPayload `json:"join"`
+	}
+	if err := json.Unmarshal(aggregate.Params, &params); err != nil {
+		t.Fatalf("解析聚合参数: %v", err)
+	}
+	if params.Join.Count != store.MaxJoinMembers || !params.Join.Complete {
+		t.Fatalf("成员总数丢了: count=%d complete=%v", params.Join.Count, params.Join.Complete)
+	}
+	if len(params.Join.Members) != store.MaxJoinMembers {
+		t.Fatalf("成员条数 = %d, want %d", len(params.Join.Members), store.MaxJoinMembers)
+	}
+	if !params.Join.Truncated {
+		t.Fatal("载荷裁掉了细节却没有标 truncated")
+	}
+	if params.Join.Members[0].Summary != "" || params.Join.Members[0].Error != "" ||
+		len(params.Join.Members[0].Artifacts) != 0 {
+		t.Fatalf("降级后不该还带这些细节: %+v", params.Join.Members[0])
+	}
+}
+
+// TestDispatchJoinPayloadTooLargeIsTerminal 目标自己的默认参数把参数撞过上限时，
+// 屏障必须结算成终态事实（观察行），而不是每 2s 重试同一行。
+// 成员发出去之后才让 collector 长出「默认参数就超上限」的 v2：屏障解析到 latest，
+// 装不下的只可能是聚合派发（emit 在 v2 之前已完成）。
+func TestDispatchJoinPayloadTooLargeIsTerminal(t *testing.T) {
+	f := newJoinFixture(t, "all_settled", "")
+	child := f.emitChild(t, `{}`)
+	f.phase(t, child, store.TaskSucceeded)
+	f.phase(t, f.parent.ID, store.TaskSucceeded)
+	huge := `{"type":"object","properties":{"huge":{"type":"string","default":"` +
+		strings.Repeat("x", store.MaxTaskParamsBytes) + `"}}}`
+	testCapability(t, f.db, f.namespace.ID, "collector", 2, capOpts{Params: huge})
+
+	if err := f.router.DispatchJoin(testCtx(), f.parent.ID); err != nil {
+		t.Fatalf("装不下应是终态事实而不是返回错误: %v", err)
+	}
+	if aggregate := f.aggregate(t); aggregate != nil {
+		t.Fatalf("装不下不该建汇聚任务: %s", aggregate.ID)
+	}
+	settled, err := f.router.DispatchJoins(testCtx())
+	if err != nil {
+		t.Fatalf("DispatchJoins: %v", err)
+	}
+	if settled != 0 {
+		t.Fatalf("已结算的屏障不该再被巡检捡起: %d", settled)
+	}
+	var detail string
+	if err := f.db.QueryRowContext(testCtx(),
+		`SELECT COALESCE(json_extract(payload, '$.error'), '') FROM events WHERE trace_id = ? AND type = ?`,
+		f.parent.TraceID, protocol.ReasonRouterFailed).Scan(&detail); err != nil {
+		t.Fatalf("应留下 router_failed 观察行: %v", err)
+	}
+	if !strings.Contains(detail, "params too large") {
+		t.Fatalf("观察行没说明原因: %q", detail)
 	}
 }

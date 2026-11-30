@@ -716,7 +716,7 @@ async function main() {
 	H.eq("DownstreamResolved=True", downstream?.status, "True");
 	H.eq("原因是 Valid（不是 NotFound）", downstream?.reason, "Valid");
 
-	// PATCH 只接受 spec.next（v4：内容不可变，改内容 = 提交新版本）
+	// PATCH 只接受 spec.next / spec.join（v4：内容不可变，改内容 = 提交新版本）
 	const fix3 = await defineCap("fix3");
 	const patched = await H.req(server.base, V.P.capability(NS, "review"), {
 		session,

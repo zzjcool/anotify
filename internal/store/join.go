@@ -12,10 +12,18 @@ import (
 
 const (
 	DefaultJoinSweepLimit = 16
-	// MaxJoinMembers 是写进聚合任务 params 的成员条数上限：emit 的扇出上限只受预算约束，
-	// 而 params 有硬体积上限（MaxTaskParamsBytes），所以载荷必须截断而不是让派发直接失败。
+	// MaxJoinMembers 是参与屏障的成员条数上限（与载荷无关：载荷另有字节预算）。
 	MaxJoinMembers = 64
-	maxJoinMemberSummary = 512
+	// MaxJoinPayloadBytes 是 params.join 的**总字节预算**（远小于 120KiB：聚合任务还有目标自己的参数）。
+	// 占满就会挤成 params too large；结算失败即回滚 → 巡检每 2s 重试（#812 review r1 阻断 1）。
+	MaxJoinPayloadBytes = 32 << 10
+	// MaxJoinMemberSummaryRunes / MaxJoinMemberErrorRunes / MaxJoinMemberPathRunes 是单成员文本上限
+	// （64 个 512 rune 的 summary 本身就≈98KiB）。
+	MaxJoinMemberSummaryRunes = 256
+	MaxJoinMemberErrorRunes   = 512
+	MaxJoinMemberPathRunes    = 256
+	MaxJoinMemberArtifacts    = 4
+	MaxJoinCoarsenLevel       = 3
 )
 
 // ErrJoinNotOpen 是「屏障还没闭合」的具名拒绝（调用方据此 no-op，不当失败）。
@@ -38,6 +46,9 @@ type JoinIntent struct {
 }
 
 // JoinMember 是一个成员的结算事实（聚合任务 params.join.members 的元素）。
+//
+// Summary / Error / Artifacts 三个可变长字段在这里已按上限裁剪：载荷必须装得进
+// params 预算，否则屏障结算会被传输层拒绝（#812 review r1 阻断 1）。
 type JoinMember struct {
 	TaskID     string                  `json:"taskId"`
 	Capability string                  `json:"capability"`
@@ -174,11 +185,13 @@ func (d *DB) JoinMembers(ctx context.Context, parentTaskID string, limit int) ([
 		if err := rows.Scan(&m.TaskID, &m.Capability, &m.Version, &m.Phase, &summary, &m.Error, &raw); err != nil {
 			return nil, fmt.Errorf("join members %s: scan: %w", parentTaskID, err)
 		}
-		m.Summary = truncateRunes(summary, maxJoinMemberSummary)
+		m.Summary = truncateRunes(summary, MaxJoinMemberSummaryRunes)
+		m.Error = truncateRunes(m.Error, MaxJoinMemberErrorRunes)
 		if raw != "" && raw != "[]" {
 			if err := json.Unmarshal([]byte(raw), &m.Artifacts); err != nil {
 				return nil, fmt.Errorf("join members %s: 解析 artifacts: %w", parentTaskID, err)
 			}
+			m.Artifacts = trimJoinArtifacts(m.Artifacts)
 		}
 		out = append(out, m)
 	}
@@ -279,6 +292,38 @@ func (d *DB) recordJoinIntentTx(ctx context.Context, ex txExec, rec *EmitRecord,
 		}
 	}
 	return nil
+}
+
+// CoarsenJoinMember 按 level 逐级去掉成员细节（0 = 全量，MaxJoinCoarsenLevel = 只留身份与相位）。
+//
+// 阶梯顺序就是「对汇总方最不重要的先丢」：产物引用 → 原始错误 → 摘要。
+// 调用方（route.joinPayload）按总字节预算选档，所以屏障永远派得出去。
+func CoarsenJoinMember(m JoinMember, level int) JoinMember {
+	out := m
+	if level >= 1 {
+		out.Artifacts = nil
+	}
+	if level >= 2 {
+		out.Error = ""
+	}
+	if level >= 3 {
+		out.Summary = ""
+	}
+	return out
+}
+
+func trimJoinArtifacts(artifacts []protocol.TaskArtifact) []protocol.TaskArtifact {
+	if len(artifacts) == 0 {
+		return nil
+	}
+	if len(artifacts) > MaxJoinMemberArtifacts {
+		artifacts = artifacts[:MaxJoinMemberArtifacts]
+	}
+	out := make([]protocol.TaskArtifact, len(artifacts))
+	for i, a := range artifacts {
+		out[i] = protocol.TaskArtifact{Path: truncateRunes(a.Path, MaxJoinMemberPathRunes), SHA256: a.SHA256}
+	}
+	return out
 }
 
 func truncateRunes(s string, max int) string {

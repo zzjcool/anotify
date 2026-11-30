@@ -119,6 +119,10 @@ paths:
         所以版本处置与 JSON 创建逐字相同：省略 `metadata.version` 时按内容
         （foldKey）折叠复用已有行；显式版本已存在且内容不同 →
         400 `version_content_immutable`；显式同版本同内容 → 201 复用。
+        例外是 **routing_differs**：create 只做幂等复用，不改已存行的路由；
+        因此同版本、同内容但 `spec.join` 声明不同 → 400 `routing_differs`
+        （不静默丢掉新声明）。改 `next` / `join` 走 `PATCH …/capabilities/{name}`，
+        或抬高 `metadata.version` 开新版本。
 
         文档层问题一律 400，细节在 `details.causes[]`：
         `reason` ∈ `invalid_yaml`（语法错 / 重复键 / 多文档 / 锚点别名 / 自定义
@@ -175,7 +179,13 @@ paths:
       operationId: patchCapability
       tags: [capabilities]
       security: [{session: []}]
-      summary: "原地更新 `next` / `displayName`（正文与 version 不可变）"
+      summary: "原地更新 `next` / `join` / `displayName`（正文与 version 不可变）"
+      description: |
+        `next`、`join` 与 `displayName` 是不进 digest 的路由/展示事实，所以可以**原地**
+        改（不长新版本、不重推节点）。`join` 的两种写法：给对象 = 新声明（仍需
+        `join.to ∈ spec.next`，否则 400 `join_invalid`）；`null` = 清除声明。两个路由
+        事实可以同一个请求一起改：`{"next":[...], "join":null}` 就是「删掉收敛目标」
+        的一步写法。不写 `join` = 沿用当前声明。
       requestBody:
         required: true
         content:
@@ -2816,6 +2826,8 @@ components:
         version / phase / summary / error / artifacts）。
 
         与 `next` 同属**路由事实**：不参与 foldKey / digest（改汇聚策略不会长出新版本）。
+        写入/清除路径：`PATCH …/capabilities/{name}` 的 `spec.join`（对象 = 新声明，
+        `null` = 清除）。`POST` 同版本、同内容但 `join` 不同 → 400 `routing_differs`（不静默丢弃新声明）。
 
         两条边界：`policy` 是封闭词表（`all_settled` / `all_succeeded` /
         `first_succeeded`）；`to` 必须是本能力 `next` 里的名字——汇聚目标仍是下游，
@@ -3049,7 +3061,7 @@ components:
       additionalProperties: false
     CapabilityPatch:
       type: object
-      description: "原地更新（只允许 `spec.next` / `metadata.displayName`；正文改动 → 400 immutable_field）"
+      description: "原地更新（只允许 `spec.next` / `spec.join` / `metadata.displayName`；正文改动 → 400 immutable_field）"
       required: [apiVersion, kind, metadata, spec]
       properties:
         apiVersion: {type: string, enum: [anotify/v1]}

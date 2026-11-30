@@ -468,11 +468,10 @@ func (a *capabilityAPI) createCore(w http.ResponseWriter, r *http.Request, meta 
 	writeEnvelope(w, http.StatusCreated, env)
 }
 
-// patch 处理 PATCH …/capabilities/{name}：只改 `metadata.displayName` 与 `spec.next`。
+// patch 处理 PATCH …/capabilities/{name}：只改 `metadata.displayName` / `spec.next` / `spec.join`。
 //
-// 为什么只改这两项：内容（params/requires/lifecycle/concurrency/run）是版本身份的一部分，
-// 同版改内容必须开新版本（capability.md §3「显式 version 的内容不可变」）。所以这里
-// 对「客户端写了别的 spec 键」直接 400 `immutable_field`——静默忽略会让人以为改生效了。
+// 内容（params/requires/lifecycle/concurrency/run）是版本身份的一部分，同版改内容必须开新版本
+// （capability.md §3）；next / join 是不进 digest 的路由事实，能原地改。别的 spec 键 → 400 `immutable_field`。
 func (a *capabilityAPI) patch(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -524,6 +523,11 @@ func (a *capabilityAPI) patch(w http.ResponseWriter, r *http.Request) {
 	if _, ok := peek.Spec["next"]; ok {
 		next := append([]string{}, specDst.Next...)
 		patch.Next = &next
+	}
+	if _, ok := peek.Spec["join"]; ok {
+		// 只有两种写法：对象 = 新声明（严格解成 *artifact.Join），null = 清除；没写不进这里。
+		join := specDst.Join
+		patch.Join = &store.JoinPatch{Value: join}
 	}
 	updated, err := a.d.DB.UpdateCapability(r.Context(), ns, name, version, patch, rv)
 	if err != nil {
@@ -1720,12 +1724,12 @@ func peekCapabilityWriteBody(r *http.Request) (capabilityWritePeek, error) {
 	return peek, nil
 }
 
-// immutableCapabilitySpecPatch 拦住 PATCH 里除 `next` 之外的 spec 键。
+// immutableCapabilitySpecPatch 拦住 PATCH 里除 `next` / `join` 之外的 spec 键。
 //
-// 内容不可变是版本规则（capability.md §3），不是本 handler 的偏好：静默忽略
-// `run` / `params` 的改动会让调用方以为改生效了，而部署身份（digest）根本没变。
+// 内容不可变是版本规则（capability.md §3）：静默忽略 `run` / `params` 的改动会让调用方以为改生效了。
+// join 与 next 同属不进 digest 的路由事实，所以可原地改（否则 join 根本没有写入/清除路径）。
 func immutableCapabilitySpecPatch(spec map[string]json.RawMessage) error {
-	writable := map[string]bool{"next": true}
+	writable := map[string]bool{"next": true, "join": true}
 	rejected := make([]string, 0, len(spec))
 	for key := range spec {
 		if !writable[key] {
@@ -1737,7 +1741,7 @@ func immutableCapabilitySpecPatch(spec map[string]json.RawMessage) error {
 	}
 	sort.Strings(rejected)
 	return errStatus(http.StatusBadRequest, reasonImmutableField,
-		"PATCH 只接受 spec.next 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec."+
+		"PATCH 只接受 spec.next / spec.join 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec."+
 			strings.Join(rejected, ", spec."))
 }
 

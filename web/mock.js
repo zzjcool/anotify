@@ -4163,19 +4163,26 @@
 			return badRequest("name_immutable", "metadata.name 不可变");
 		}
 		// 内容面不可变（capability.md §3 / resource_capability.go·immutableCapabilitySpecPatch）：
-		// PATCH 只接 `spec.next` 与 `metadata.displayName`；写了别的 spec 键一律 400
+		// PATCH 只接 `spec.next` / `spec.join` 与 `metadata.displayName`；写了别的 spec 键一律 400
 		// immutable_field —— 静默忽略会让人以为改生效了，而部署 digest 根本没变。
-		// 改正文的合法路径是 **POST 新版本**（省略 metadata.version = 内容寻址）。
+		// next / join 不进 digest、可原地改（join: null = 清除）；改正文的合法路径是 POST 新版本。
 		const rejected = Object.keys(pbObject(body.spec) ? body.spec : {})
-			.filter((k) => k !== "next")
+			.filter((k) => k !== "next" && k !== "join")
 			.sort();
 		if (rejected.length) {
 			return badRequest(
 				"immutable_field",
-				"PATCH 只接受 spec.next 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec." +
+				"PATCH 只接受 spec.next / spec.join 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec." +
 					rejected.join(", spec."),
 			);
 		}
+		const applyJoin = (spec) => {
+			if (!pbObject(body.spec) || !("join" in body.spec)) return spec;
+			const next = clone(spec || {});
+			if (body.spec.join == null) delete next.join;
+			else next.join = clone(body.spec.join);
+			return next;
+		};
 		// 显式 metadata.version 只是定位（version 并非 PATCH 的写入面）：对不上任何已存在
 		// 版本就是 404，版本号本身永远不会被 PATCH 改掉。
 		const targeted =
@@ -4192,6 +4199,7 @@
 			if (pbObject(body.spec) && "next" in body.spec) {
 				archived.spec = Object.assign({}, clone(archived.spec || {}), { next: clone(body.spec.next) });
 			}
+			archived.spec = applyJoin(archived.spec);
 			if (body.metadata && "displayName" in body.metadata) row.displayName = body.metadata.displayName || "";
 			row.rv = nextRV();
 			return json(archivedVersionResource(row, archived, includeBody));
@@ -4199,6 +4207,7 @@
 		if (pbObject(body.spec) && "next" in body.spec) {
 			row.spec = Object.assign({}, clone(row.spec || {}), { next: clone(body.spec.next) });
 		}
+		row.spec = applyJoin(row.spec);
 		if (body.metadata && "displayName" in body.metadata) {
 			row.displayName = body.metadata.displayName || "";
 		}

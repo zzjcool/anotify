@@ -18,6 +18,13 @@
     巡检（2s）兜底不经过节点结果的终态。
   - 边界：`to` 必须 ∈ `spec.next`（写入期 `join_invalid` 拒绝）；目标是普通下游，
     派发仍走 emit 同一条路径（钉版 / 预算 / 开关 / 剪枝语义不分叉）。
+  - 载荷体积有硬预算（`params.join` ≤ 32KiB，远小于单条任务的 120KiB）：
+    成员的 summary / error / artifacts 各有上限，超预算时按「产物 → 错误 → 摘要 → 尾部成员」
+    逐级降级并置 `truncated`；若目标能力自己的默认参数仍把参数撞过上限，
+    屏障结算成**终态事实**（`router_failed` 观察行，不再每 2s 重试同一行）。
+  - `spec.join` 可原地改 / 清除：`PATCH …/capabilities/{name}` 的 `spec.join`（对象 = 新声明，
+    `null` = 清除，与 `next` 同一个请求里变都行）；同版本同内容但 `join` 不同的
+    `POST` 不再默默丢弃声明 —— 返回 400 `routing_differs`，指向 PATCH 或抬版本号。
 
 ### 节点（anode）
 
