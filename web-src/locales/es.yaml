@@ -24,6 +24,7 @@ common:
       forbidden: No tienes permiso para esta acción
       not_found: Esto ya no existe
       conflict: Otra persona lo cambió antes
+      in_flight_tasks: Hay tareas en ejecución
       gone: Esto ha caducado
       throttled: Demasiados intentos
       rejected: La solicitud no fue aceptada
@@ -35,6 +36,7 @@ common:
       forbidden: Es un tema de permisos, no un fallo. Pide al propietario del espacio de nombres para recursos dentro de él, o al administrador para ajustes de la instancia.
       not_found: Puede haberse eliminado, o el nombre del enlace es incorrecto.
       conflict: Recarga para obtener la última versión y vuelve a intentarlo.
+      in_flight_tasks: Desinstalar espera a que estas tareas terminen. Para quitarlo ahora, usa la desinstalación forzada.
       gone: Se limpió o superó su periodo de retención. No volverá.
       throttled: Espera un minuto. Reintentar de inmediato solo será rechazado otra vez.
       rejected: Corrige la entrada como se indica y vuelve a intentarlo.
@@ -46,6 +48,11 @@ common:
     reload: Recargar
     copy: Copiar detalles
     request_id: 'ID de solicitud: {id}'
+  uninstall_in_flight:
+    title: Hay tareas en ejecución
+    body: Desinstalar elimina las capacidades y fuentes que creó esta instalación, y algunas de esas capacidades todavía tienen tareas en ejecución.
+    note: La desinstalación forzada las deja terminar con la definición con la que se iniciaron; solo los disparadores nuevos dejan de resolverla. Para esperarlas, cancela y reintenta más tarde.
+    confirm: Desinstalación forzada
   dialog:
     title:
       confirm: Confirmar
@@ -103,10 +110,15 @@ common:
         ja: 日本語に切り替える
         es: Cambiar a español
       dismiss:
-        zh-CN: 关闭语言提示
-        en: Dismiss language hint
-        ja: 言語のヒントを閉じる
-        es: Cerrar el aviso de idioma
+        zh-CN: 不再提示
+        en: "Don't show again"
+        ja: 今後表示しない
+        es: "No volver a mostrar"
+      keep:
+        zh-CN: '保持{lang}'
+        en: Keep {lang}
+        ja: '{lang}のまま'
+        es: Mantener {lang}
   sidebar:
     deployment: Self-hosted · Espacio principal
   footer:
@@ -242,21 +254,21 @@ index:
   quickstart:
     cta: Conectar nuevo Agent
     title: Conecta tu Agent
-    subtitle: Recibe avisos automáticos al terminar tu agente
+    subtitle: Eventos del Agent · flujo de eventos · cadenas de tareas
     recommended: Recomendado
     copy: Copiar
-    cmd_install: pi install npm:pi-anotify
-    steps_short: Instalar → Aprobar → Avisos
+    cmd_install: 'curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh'
+    steps_short: Iniciar sesión → Crear fuente → Reportar evento
     copy_prompt: Copiar guía completa
     docs: Ver docs →
     curl_example_title: Despliegue listo
-    cmd_a: 'Instálame el plugin de notificaciones de anotify:
+    cmd_a: 'Conecta los eventos de finalización del Agent a Anotify:
 
-      1. Ejecuta pi install npm:pi-anotify
+      1. Ejecuta curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh, apruébalo en el navegador y la credencial queda guardada en esta máquina
 
-      2. Ejecuta sh ~/.pi/agent/npm/node_modules/pi-anotify/common/login.sh
+      2. Crea una fuente Manual llamada agent en sources.html
 
-      3. Muéstrame el enlace o código de autorización del terminal — lo apruebo en el navegador y te digo el resultado
+      3. Sigue el ejemplo de docs.html#agent para reportar un evento al terminar el Agent
 
       '
   summary: '{total} eventos en total · {today} hoy.'
@@ -335,16 +347,6 @@ message:
   back_events: 'Volver a eventos'
   missing_id_hint: Los enlaces directos deben incluir el id de la tarea, por ejemplo message.html?id=tsk_xxx.
   not_found_hint: Esta tarea no existe; puede que se haya eliminado o que pertenezca a otro espacio de nombres.
-  task_state:
-    pending: En cola
-    assigned: Asignada
-    acked: Aceptada
-    running: En ejecución
-    succeeded: Completada
-    failed: Fallida
-    canceled: Cancelada
-    abandoned: Abandonada
-    lease_expired: 'Autorización de ejecución expirada'
   node:
     central: Ejecutada por el hub
   chain:
@@ -475,7 +477,7 @@ login:
       err_rate_limited: Demasiados intentos de registro. Espera un momento y vuelve a probar.
       success: Cuenta creada. Entrando al espacio de trabajo…
   ios_tip_label: 'Usuarios de iOS: '
-  ios_tip: para recibir notificaciones push, abre primero este sitio en Safari, toca Compartir → Añadir a pantalla de inicio y luego ábrelo desde el icono e inicia sesión.
+  ios_tip: abre primero este sitio en Safari, toca Compartir → Añadir a pantalla de inicio y luego ábrelo desde el icono e inicia sesión.
   recovery_soon: ''
   recovery:
     toggle: ¿No puedes usar Passkey? Entra con un código de recuperación
@@ -546,6 +548,8 @@ keys:
     last_used: Último uso
     status: Estado
     actions: Acciones
+  caption:
+    my_keys: Mis API Keys
   security:
     title: Buenas prácticas de seguridad de la Key
     point1_prefix: 'El texto plano de la Key '
@@ -563,10 +567,10 @@ keys:
     subtitle: Ponle un nombre y elige sus permisos
     name_label: Nombre
     name_placeholder: ej. Dev local / pipeline CI / Agent producción
-    scope_label: Permisos (selección múltiple, mínimo privilegio)
+    scope_label: Permisos
     scope_send_label: Enviar
-    scope_send_desc: Para que Agents / CI hagan POST de notificaciones. Prefijo ant_send_
-    scope_hint: 'Mínimo privilegio: enviar y recibir van separados, así una Key filtrada solo compromete un lado.'
+    scope_send_desc: Para que Agents / CI hagan POST de eventos. Prefijo ant_live_
+    scope_hint: 'Esta Key solo puede reportar eventos; no puede leer nada de la consola.'
     cancel: Cancelar
     generate: Generar Key
     generating: Generando…
@@ -717,6 +721,10 @@ docs:
     method: Método
     path: Ruta
     desc: Descripción
+  caption:
+    endpoints: Lista de endpoints
+    ops: Resumen de operaciones
+    params: Parámetros
   back_top: Volver arriba
   toc:
     agent: Conectar Agent
@@ -770,14 +778,14 @@ docs:
     optional: Opcional
     params:
       title: Campos del evento
-      source: Origen del evento. También es el nombre de la capacidad raíz (github, cron, http).
+      source: El nombre de la fuente dentro del espacio de nombres (no un nombre de capacidad). La fuente debe existir antes; si no, devuelve 404.
       type: Evento tipo, un nombre significativo para ese origen (p. ej. pull_request.opened).
       payload: Carga del evento, se pasa tal cual a los params de las tareas siguientes.
-      idem: 'Clave de deduplicación. El mismo source + idemKey produce un solo evento.'
-      trace: Trace explícito. Si se omite, se crea uno nuevo.
+      idem: 'Clave de deduplicación. El mismo source + id produce un solo evento.'
     note: Devuelve 200 en cuanto el evento se guarda. Un fallo de despacho también devuelve 200 — los eventos no se pierden por un error posterior; puedes reenviarlos luego.
     curl:
       title: ejemplo curl
+      prereq: 'La fuente <code class="doc-code">agent</code> del ejemplo debe existir primero (paso 1 de Conectar Agent); si no, el comando copiado devuelve 404 source not found.'
   node:
     intro: 'Los nodos ejecutan código. Se conectan al hub, declaran qué capacidades pueden ejecutar y aceptan los frames assign.'
     connect:
@@ -793,17 +801,20 @@ docs:
   your_domain: su-dominio
   agent:
     title: Conectar Agent
-    intro: 'El escenario principal de Anotify: <b class="doc-em">cuando un Agent termina una tarea, la notificación se envía automáticamente a todos sus dispositivos</b>. La integración son dos pasos: cree una Key de reporte y luego envíe un POST cuando termine la tarea.'
+    intro: 'El escenario principal de Anotify: <b class="doc-em">cuando un Agent termina una tarea, esa finalización entra en el flujo de eventos</b> y se despacha a las capacidades según la tabla descendente de la fuente. La integración son dos pasos: cree una fuente y una Key de reporte, y luego envíe un POST cuando termine la tarea.'
     step1:
-      title: Crear una Key de reporte
-      desc: Vaya a la página <a href="keys.html" class="doc-link">API Keys</a> y cree una Key con permiso <code class="doc-code">notify:send</code> (prefijo <code class="doc-code">ant_send_</code>). Guárdela inmediatamente.
+      title: Crear una fuente y una Key de reporte
+      desc: Vaya a <a href="sources.html" class="doc-link">Fuentes</a> y cree una fuente Manual (el ejemplo usa <code class="doc-code">agent</code>); luego vaya a la página <a href="keys.html" class="doc-link">API Keys</a> y cree una Key con permiso <code class="doc-code">notify:send</code>. Guárdela inmediatamente.
     step2:
       title: Reportar al terminar la tarea
       desc: En un evento de finalización del Agent (p. ej. <code class="doc-code">agent_settled</code> de pi) o al final del script, incluya la Key y haga <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> (namespace = su espacio de nombres).
+    login:
+      title: O deja que el script cree la Key
+      note: 'Ejecuta el comando en tu máquina y apruébalo en el navegador; la credencial se guarda en <code class="doc-code">~/.config/anotify/credentials.json</code>. Cambia <code class="doc-code">ANOTIFY_BASE_URL</code> y el dominio del comando por la dirección de tu hub (deben coincidir): el script toma la dirección de esa variable o de su primer argumento posicional, y sin ella termina.'
     curl:
-      title: Configuración mínima · un curl para enviar a todos los dispositivos
+      title: Configuración mínima · un curl para reportar un evento
     journey:
-      title: El viaje de una notificación
+      title: El viaje de un evento
   api:
     title: Resumen de API
     base_url: Base URL
@@ -816,22 +827,22 @@ docs:
       tasks: 'Lista de tareas (flujo de eventos)'
       notifications: Lista del historial de notificaciones
       node_stream: Protocolo WebSocket de nodo
-      stream: Recepción por WebSocket long-poll
+      stream: Long-poll de nodo (protocolo de nodo)
       keys_list: Lista de API Keys
       keys_create: Crear API Key
       passkey: Registro / login con Passkey
   auth:
     title: Autenticación
-    intro: 'Dos tipos de credenciales, para dos tipos de llamadores. <b class="doc-em">Mínimo privilegio</b>: envío y recepción están separados, por lo que una Key filtrada solo afecta a un lado.'
+    intro: 'Dos tipos de credenciales, para dos tipos de llamadores. <b class="doc-em">Mínimo privilegio</b>: una API Key solo puede reportar eventos; las lecturas y escrituras de la consola van por la Cookie de sesión.'
     key:
       title: API Key (Bearer)
-      li1: · Para reportes del Agent / conexiones long-poll del receptor
+      li1: · Para reportes de eventos del Agent y de CI
       li2: '· Header: <code class="doc-code">Authorization: Bearer ant_…</code>'
       li3: '· scope: <code class="doc-code">notify:send</code> (entrada de eventos <code class="doc-code">POST /v1/namespaces/{ns}/events</code>)'
       li4: · El servidor solo guarda un hash argon2id; el texto plano se muestra una vez al crear
     passkey:
       title: Cookie de sesión
-      li1: · Para acceso al workspace desde el navegador (Resumen / Dispositivos / Keys)
+      li1: · Para acceso al workspace desde el navegador (Resumen / Eventos / Keys)
       li2: · Login sin contraseña con WebAuthn, biometría o clave de dispositivo
       li3: · Cookie httpOnly; las sesiones multi-dispositivo son independientes y revocables individualmente
       li4: '· Multi-dispositivo: sincronización de plataforma / guía de conexión / código de recuperación'
@@ -850,6 +861,7 @@ cliauth:
   entry:
     heading: Introduce el código de autorización
     sub: Tras ejecutar el script de inicio de sesión en tu terminal, introduce el código de 8 caracteres que aparece allí.
+    code_label: Código de autorización de 8 caracteres que aparece en tu terminal
     placeholder: XXXX-XXXX
     hint: Válido durante 10 minutos · No distingue mayúsculas · Sin caracteres ambiguos como 0/O o 1/I
     continue: Continuar
@@ -864,12 +876,8 @@ cliauth:
     switch_prefix: '¿No eres '
     switch_suffix: '? Cierra sesión y cambia de cuenta →'
     scopes_label: Permisos (selecciona al menos uno)
-    scope_send_label: Enviar notificaciones
-    scope_send_desc: Permite al agente enviar notificaciones
-    scope_receive_label: Recibir notificaciones
-    scope_receive_desc: Recibir notificaciones y suscripciones
-    scope_read_label: Ver dispositivos
-    scope_read_desc: Ver la lista de dispositivos
+    scope_send_label: Reportar eventos
+    scope_send_desc: Permite al Agent y a CI reportar eventos
     scopes_required: Selecciona al menos un permiso
     approve: Aprobar
     deny: Denegar
@@ -941,6 +949,7 @@ passkeyenroll:
   entry:
     heading: Introduce el código de registro
     sub: Tras iniciar el registro en «Seguridad e inicio de sesión» en un dispositivo con sesión iniciada, introduce el código de 8 caracteres que allí aparece.
+    code_label: Código de registro de 8 caracteres que aparece en el otro dispositivo
     continue: Continuar
     busy: Buscando la sesión…
     not_found: No hay ninguna sesión para este código. Compruébalo e inténtalo de nuevo.
@@ -1016,6 +1025,10 @@ admin:
     users: Usuarios
     messages: Mensajes
     sessions: Sesiones
+  caption:
+    users: Usuarios
+    messages: Mensajes
+    sessions: Sesiones activas
   users:
     user: Usuario
     role: Rol
@@ -1295,8 +1308,8 @@ caps:
     file_path: 'Ruta relativa, p. ej. run.sh'
     files: 'Archivos'
     files_hint: 'La primera línea de la entrada debe ser #! shebang; cada archivo forma parte de la capacidad.'
-    idempotent: 'Permitir reintentos automáticos (repetible)'
-    idempotent_hint: 'Actívalo solo si la ejecución es claramente repetible; si no, un fallo es definitivo.'
+    idempotent: 'Repetible (hecho registrado)'
+    idempotent_hint: 'Solo se registra como hecho de la tarea; los reintentos siguen los intentos máximos. Pon 1 para no reejecutar nunca.'
     lifecycle: 'Ciclo de vida (lifecycle)'
     max_attempts: 'Intentos máximos'
     name: 'Nombre de la capacidad'
@@ -1448,20 +1461,43 @@ caps:
     cancel: 'Cancelar'
     created: 'Capacidad creada desde YAML'
     empty: 'Primero pega un documento YAML'
+code:
+  event_reason:
+    Ingested: Recibido
+    Pruned: Purgado
+  cond_status:
+    "True": Correcto
+    "False": No cumplido
+    Unknown: Desconocido
+  cond_reason:
+    Valid: Correcto
+    Invalid: Definición no válida
+    NoMatchingNode: Ningún nodo declara esta capacidad
+    CommandMissing: No hay comando de arranque configurado
+    ValueMissing: Falta un valor obligatorio
+    ConfigPending: La configuración aún no llegó al nodo
+    NodeOffline: Ningún nodo en línea puede ejecutarla
+    NamespaceUnauthorized: El nodo no está autorizado en este espacio de nombres
+    NotFound: La capacidad de destino no existe
+    NotDeployed: Aún no está desplegada en ningún nodo
+    Stale: La versión del nodo está desactualizada
+  item_state:
+    ok: Correcto
+    no_node: Sin nodo disponible
+  deploy_state:
+    applied: Desplegada
+    pending: Desplegando
+    failed: Despliegue fallido
 prune:
-  no_edge: sin candidato conectado
   no_target: 'La fuente no tiene destinos'
-  no_capability: la capacidad destino no existe
-  param_schema: los parámetros no cumplen el contrato destino
-  param_missing: falta un parámetro obligatorio
-  param_type: el tipo de parámetro no coincide
-  no_node: la capacidad destino no tiene nodo en línea
-  foreign_user: cruza espacio de nombres/usuario
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
-  target_not_declared: 'el destino no está declarado en el next de esta capacidad'
+  param_schema: los parámetros no cumplen el contrato destino
+  param_type: el tipo de parámetro no coincide
+  param_missing: falta un parámetro obligatorio
+  capability_disabled: la capacidad destino está desactivada
+  no_match: el tipo de evento no está en match.types del destino
   max_hops: presupuesto de saltos agotado (cadena demasiado profunda)
   budget: este trace superó su presupuesto de tareas
-  no_impl: el destino es un marcador (noop) — el hub no lo ejecutará
 nodes:
   title: Nodos
   subtitle: 'Un nodo sabe cómo ejecutar una capacidad; el hub solo le dice qué hacer.'
@@ -1498,6 +1534,7 @@ nodes:
       bad_sha: 'El binario del hub puede haber sido alterado: rechazado'
       download_failed: El nodo no pudo descargar el binario del agent
       not_supported: Esta plataforma no permite reemplazarse a sí misma (p. ej. un sistema de archivos de solo lectura dentro de un contenedor)
+      drain_unconfirmed: 'El nodo no pudo completar el drenaje (grupos de procesos sin confirmar); no se reemplazó el binario y el nodo volvió a aceptar trabajo'
       node_offline: 'El nodo está desconectado: no se puede contactar'
       agent_binary_unavailable: El hub no incluye el binario del agent
   status:
@@ -1570,31 +1607,59 @@ nodes:
     title: "Nodos y configuración"
     subtitle: "Registrar nodos · estado en línea y configuración · editar por nodo"
     register: "Registrar nodo"
-    name: "Nombre único del clúster"
-    create: "Crear y emitir token de identidad"
-    cancel: "Cerrar y borrar texto plano"
+    name: "Nombre del nodo"
+    cancel: "Cancelar"
     refresh: 'Actualizar'
     loading: "Cargando…"
-    empty: "No hay nodos. Registre, emita un token e instale localmente."
+    empty: "Aún no hay nodos. Un nodo es la máquina que ejecuta las capacidades: registra uno para empezar."
     token: "Token de identidad del nodo"
-    token_warning: "El texto plano se devuelve solo ahora. Identidad duradera, no bootstrap de un uso ni expiresAt. La rotación invalida tokens y sesiones anteriores. No lo incluya en URL, registros ni vars."
+    token_warning: "Este token se muestra una sola vez y equivale a la contraseña de esta máquina. Cópialo antes de cerrar; si lo pierdes, rótalo en la página del nodo."
+    wizard_step_env: "Nombre y entorno"
+    wizard_step_cmd: "Comando de instalación"
+    wizard_step_wait: "Esperar la conexión"
+    wizard_name_ph: "build-01"
+    wizard_name_hint: "Minúsculas, dígitos y - . _, empezando por letra o dígito, máximo 63 caracteres. Ej.: build-01"
+    wizard_name_invalid: "Usa minúsculas, dígitos y - . _, empezando por letra o dígito (máximo 63 caracteres). Ej.: build-01"
+    wizard_name_taken: "Ese nombre ya lo usa {name}. Elige otro, o rota su token en la página del nodo."
+    wizard_env_legend: "Dónde se ejecuta"
+    wizard_env_user: "Servidor Linux (usuario normal; el script usa sudo)"
+    wizard_env_root: "Servidor o contenedor donde entraste como root"
+    wizard_env_download: "Solo descargar: yo gestiono el proceso"
+    wizard_ns_legend: "Namespaces que sirve este nodo"
+    wizard_ns_all: "Todos"
+    wizard_ns_loading: "Cargando namespaces…"
+    wizard_ns_none: "Aún no hay namespaces; el nodo los sirve todos."
+    wizard_ns_hint: "Con «Todos», esta máquina recibe tareas de cualquier namespace. Si eliges solo algunos, el hub solo le envía tareas de esos."
+    wizard_generate: "Generar comando de instalación"
+    wizard_creating: "Registrando…"
+    wizard_cmd_title: "Ejecuta esto en {name}"
+    wizard_copy_cmd: "Copiar comando"
+    wizard_cmd_hint: "Ejecútalo como tu usuario normal en esa máquina; no añadas sudo ni cambies a root. El script descarga, verifica y arranca anode, y te pide la contraseña cuando hace falta."
+    wizard_hint_root: "Como root o dentro de un contenedor: el comando ya incluye --no-systemd. Arranca anode con la línea que el script imprime al final."
+    wizard_hint_download: "Solo descarga: los archivos van a ~/anode y no se instala ningún servicio; arráncalo con el comando de abajo."
+    wizard_waiting: "Esperando a que {name} se conecte… ({elapsed})"
+    wizard_online: "{name} está conectado · {host} · {os}/{arch}"
+    wizard_timeout: "No se conectó en 10 minutos. Causas habituales: el comando no terminó, la máquina no llega a {hub}, o el token se copió incompleto."
+    wizard_no_namespaces: "Este nodo aún no tiene ningún namespace que servir: lo que autoriza el hub y lo que declara la propia máquina no se solapan. Revisa la elección del paso 1 o la lista de namespaces en la configuración de esta máquina."
+    wizard_later: "Más tarde"
+    wizard_open: "Abrir nodo"
+    wizard_manual: "Instalación manual (opcional)"
+    wizard_manual_hint: "No hace falta si usas el comando de arriba"
+    wizard_manual_setup: "Arranque en esta máquina"
+    wizard_reinstall_title: "Este nodo está sin conexión"
+    wizard_reinstall: "Reinstalar este nodo"
+    wizard_reinstall_hint: "Mientras está sin conexión puedes generar un comando de instalación nuevo. Emite un token nuevo; el token y las sesiones antiguas dejan de funcionar de inmediato."
+    wizard_reinstall_confirm: "¿Reinstalar {name}? Se emite un token nuevo, el antiguo deja de funcionar de inmediato y tendrás que ejecutar el comando de instalación otra vez en esa máquina."
     rotate: "Rotar token de identidad"
     more: 'Más acciones'
     rotate_confirm: "¿Rotar la identidad de {name}? El nodo se desconecta de inmediato y seguirá desconectado hasta que lo reinstales con el token nuevo o actualices anode.yaml y lo reinicies."
     bootstrap_title: "Instalación con un solo comando (ejecútelo en el host del nodo)"
-    bootstrap_hint: "Este comando descarga y verifica el binario del nodo, hace una precomprobación de identidad contra el hub, escribe la configuración y la unidad de servicio, y después arranca el servicio. Cuando necesita privilegios, el propio script le pide la contraseña: no anteponga sudo al comando. El token en claro solo se muestra en este panel y no se puede recuperar una vez cerrado."
-    copy_bootstrap: "Copiar comando de instalación"
-    local_setup: "Configuración local y tres comandos públicos"
     setup_hint: 'Guarda anode.yaml antes de ejecutar install o serve; la instalación usa un token emitido y nunca registra por sí sola. ANOTIFY_ARTIFACT_DIR lo aporta el nodo; el diagnóstico muestra nombre/origen, no rutas absolutas.'
-    copy_emit: "Copiar comando emit"
-    emit_hint: "Esta línea usa «{cap}», una capacidad que ya existe en esta instancia. emit se ejecuta dentro de una tarea en el nodo (el token de tarea se añade solo); no lo ejecutes en tu propia terminal."
-    emit_none: "Esta instancia aún no tiene capacidades: crea una primero y el comando será ejecutable."
-    emit_create: "Crear una capacidad →"
     online: "En línea"
     offline: "Sin conexión"
     unknown: "Desconocido (sin declaración local explícita)"
     occupied: "Ocupado (ejecución, reserva o recuperación)"
-    idle: "Libre (busy=false)"
+    idle: "Libre"
     slots: "Estado físico de ranuras"
     slot_note: "Solo busy=false en una ranura válida implica libre; slot 0 es válido. Una tarea terminal no prueba recuperación física. La ausencia de busy/instances nunca implica libre."
     effective_namespaces: "Namespaces efectivos (declarado ∩ permitido)"
@@ -2375,7 +2440,7 @@ ui:
     delta_na: Sin comparación
     spark: Tendencia de 7 días
   index:
-    quickstart_hint: Una línea y tu agente queda listo
+    quickstart_hint: Un comando para obtener la Key de reporte en esta máquina
     pull_hint: Desliza para actualizar
     pull_ready: Suelta para actualizar
     pull_loading: Actualizando…

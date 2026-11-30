@@ -17,7 +17,7 @@ spec:
       findings: { type: string }
   next: []
   requires:
-    commands: [gh]
+    commands: [gh, awk]
   lifecycle:
     idempotent: true
     timeoutSec: 120
@@ -33,21 +33,80 @@ spec:
         outcome=${ANOTIFY_PARAM_OUTCOME:-unknown}
         pr=${ANOTIFY_PARAM_PR:-}
         findings=${ANOTIFY_PARAM_FINDINGS:-}
+        round_limit=${ROUND_LIMIT:-3}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
+
+        round_limit_ok=1
+        case "$round_limit" in
+          ''|*[!0-9]*|0) round_limit_ok=0 ;;
+        esac
 
         case "$outcome" in
           closed)   line="按自动判定关闭：不成立" ;;
           approved) line="修复完成，review 通过${pr:+：$pr}（未自动合并，等人看）" ;;
-          escalate) line="三轮 review 仍未通过，需要人接手${pr:+：$pr}" ;;
+          escalate)
+            if [ "$round_limit_ok" = 1 ]; then
+              line="第 $round_limit 轮 review 仍未通过，需要人接手${pr:+：$pr}"
+            else
+              echo "ROUND_LIMIT=$round_limit 不是正整数（装包时按 spec.values.roundLimit 的 pattern 校验）：escalate 文案不写轮数，结论照常记录" >&2
+              line="review 轮数已达上限（ROUND_LIMIT 配置无效），需要人接手${pr:+：$pr}"
+            fi ;;
           stuck)    line="执行体没能完成：$findings" ;;
           failure)  line="这一跳没能完成（脚本非零退出 / 超时 / 无进展 / 环境不满足）：$findings" ;;
           timeout)  line="因超时或无进展终止：$findings" ;;
           *)        line="流程结束：$outcome" ;;
         esac
 
-        printf '{"repo":"%s","issue":%s,"outcome":"%s","pr":"%s","line":"%s"}\n' \
-          "$repo" "$issue" "$outcome" "$pr" "$line" > "$art_dir/record.json"
+        write_record() {
+          RECORD_REPO=$repo RECORD_ISSUE=$issue RECORD_OUTCOME=$outcome RECORD_PR=$pr RECORD_LINE=$line \
+          awk '
+            BEGIN {
+              ORS = ""
+              for (i = 1; i < 32; i++) ctl[sprintf("%c", i)] = "\\u" sprintf("%04x", i)
+              ctl[sprintf("%c", 8)] = "\\b"; ctl[sprintf("%c", 9)] = "\\t"
+              ctl[sprintf("%c", 10)] = "\\n"; ctl[sprintf("%c", 12)] = "\\f"
+              ctl[sprintf("%c", 13)] = "\\r"; ctl[sprintf("%c", 127)] = "\\u007f"
+              printf "{\"repo\":\"%s\",\"issue\":%s,\"outcome\":\"%s\",\"pr\":\"%s\",\"line\":\"%s\"}\n",
+                esc(ENVIRON["RECORD_REPO"]), ENVIRON["RECORD_ISSUE"],
+                esc(ENVIRON["RECORD_OUTCOME"]), esc(ENVIRON["RECORD_PR"]), esc(ENVIRON["RECORD_LINE"])
+            }
+            function esc(s,   out, i, c) {
+              out = ""
+              for (i = 1; i <= length(s); i++) {
+                c = substr(s, i, 1)
+                if (c in ctl) out = out ctl[c]
+                else if (c == "\\") out = out "\\\\"
+                else if (c == "\"") out = out "\\\""
+                else out = out c
+              }
+              return out
+            }
+          ' > "$art_dir/record.json"
+        }
+
+        assert_json_sane() {
+          awk '
+            BEGIN {
+              for (i = 1; i < 32; i++) ctl[sprintf("%c", i)] = 1
+              ctl[sprintf("%c", 127)] = 1
+            }
+            {
+              for (i = 1; i <= length($0); i++) {
+                if (substr($0, i, 1) in ctl) {
+                  printf "record.json 第 %d 行第 %d 个字符是裸控制字符（转义漏了一种）\n", NR, i > "/dev/stderr"
+                  exit 1
+                }
+              }
+            }' "$1"
+        }
+
+        write_record
+        record_broken=0
+        if ! assert_json_sane "$art_dir/record.json"; then
+          echo "record.json 不是合法 JSON（见上）—— 这是 record 自己的 bug：结论照样写回，任务以失败收场" >&2
+          record_broken=1
+        fi
 
         gh issue comment "$issue" --repo "$repo" --body "$line" || echo "写回 issue 失败（不改变结论）" >&2
 
@@ -55,7 +114,8 @@ spec:
           num=${pr##*/}
           case "$outcome" in
             approved) marker='anotify:review-approved'; text='链上 review 通过' ;;
-            escalate) marker='anotify:review-rejected'; text='链上 review 三轮未通过，需人接手' ;;
+            escalate) marker='anotify:review-rejected'
+                      if [ "$round_limit_ok" = 1 ]; then text="链上 review 第 $round_limit 轮未通过，需人接手"; else text='链上 review 轮数已达上限，需人接手'; fi ;;
             stuck)    marker='anotify:review-rejected'; text='执行体未完成，review 未发生' ;;
             failure)  marker='anotify:review-rejected'; text='这一跳未能完成，review 未发生' ;;
             *)        marker=''; text='' ;;
@@ -68,3 +128,6 @@ spec:
 
         echo "record: $outcome — $line"
 
+        [ "$record_broken" = 0 ] || exit 1
+    env:
+      ROUND_LIMIT: '{{values.roundLimit}}'

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -63,6 +64,31 @@ func (d *DB) ListUsersWithStats(ctx context.Context) ([]*UserWithStats, error) {
 		out = append(out, &u)
 	}
 	return out, rows.Err()
+}
+
+// UserWithStatsByID 按 id 取单个用户并附实体计数（管理后台单用户详情）。
+//
+// 计数口径必须和 ListUsersWithStats 逐字一致：同一份投影、同两条子查询。
+// 不存在返回 ErrNotFound。
+func (d *DB) UserWithStatsByID(ctx context.Context, id string) (*UserWithStats, error) {
+	var u UserWithStats
+	var disabled int
+	err := d.cachedQueryRowContext(ctx,
+		`SELECT u.id, u.username, u.display_name, u.role, u.disabled, u.created_at,
+		        (SELECT COUNT(*) FROM api_keys  k WHERE k.user_id = u.id),
+		        (SELECT COUNT(*) FROM sessions  s WHERE s.user_id = u.id)
+		 FROM users u
+		 WHERE u.id = ?`, id).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &disabled, &u.CreatedAt,
+			&u.KeyCount, &u.SessionCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get user with stats: %w", err)
+	}
+	u.Disabled = disabled != 0
+	return &u, nil
 }
 
 // ListUsersWithStatsPage 是 ListUsersWithStats 的 keyset 分页版（#377）：同一排序，
@@ -314,8 +340,11 @@ type AdminGlobalEvent struct {
 
 // ListGlobalEvents 列出全站最近事件（跨命名空间，按 created_at DESC）。limit 上限 500。
 func (d *DB) ListGlobalEvents(ctx context.Context, limit int) ([]*AdminGlobalEvent, error) {
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 {
 		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
 	}
 	rows, err := d.QueryContext(ctx,
 		`SELECT id, namespace_id, source, type, trace_id, COALESCE(delivery_id, ''), created_at

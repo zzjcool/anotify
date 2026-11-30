@@ -20,6 +20,16 @@ import (
 // SessionCookieName 是会话 Cookie 名。
 const SessionCookieName = "anotify_session"
 
+func writeAuthError(w http.ResponseWriter, code int, message string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	body, _ := json.Marshal(struct {
+		Error string `json:"error"`
+	}{Error: message})
+	w.WriteHeader(code)
+	_, _ = w.Write(body)
+}
+
 // ctxKey 是 request context 的私有键类型。
 type ctxKey string
 
@@ -193,34 +203,37 @@ func (m *SessionManager) SetCookie(w http.ResponseWriter, token string) {
 		HttpOnly: true,
 		Secure:   m.secure,
 		SameSite: http.SameSiteLaxMode,
-		Expires:  time.Now().Add(m.ttl),
-	})
+		Expires:  expires,
+	}
+}
+
+// SetCookie 把会话 ID 写入 httpOnly Cookie。
+func (m *SessionManager) SetCookie(w http.ResponseWriter, sessionID string) {
+	http.SetCookie(w, m.sessionCookie(sessionID, time.Now().Add(m.ttl)))
 }
 
 // ClearCookie 清除会话 Cookie。
 func (m *SessionManager) ClearCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookieName,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   m.secure,
-		MaxAge:   -1,
-	})
+	c := m.sessionCookie("", time.Now().Add(-time.Hour))
+	c.MaxAge = -1
+	http.SetCookie(w, c)
 }
 
 // Middleware 校验会话 Cookie，把 userID 注入 request context。
-// 未登录/会话无效时返回 401。
+//
+// 未登录/会话无效时返回 401，体是 AuthError 形状（`{"error":…}`）：api/auth.yaml 规定
+// 中间件产生的 401 是 AuthError401，handler 产生的才是 Status401。writeAuthError 用
+// json.Marshal 而不是 http.Error / json.Encoder：前者发 text/plain，后者补尾随换行（#806）。
 func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(SessionCookieName)
 		if err != nil || c.Value == "" {
-			slog.Warn("session cookie missing",
+			slog.Debug("session cookie missing",
 				"event", "auth.session.invalid",
 				"reason", "missing_cookie",
 				"path", r.URL.Path,
 			)
-			http.Error(w, `{"error":"未登录"}`, http.StatusUnauthorized)
+			writeAuthError(w, http.StatusUnauthorized, "未登录")
 			return
 		}
 		// 会话校验走缓存热路径：命中时 0 次 DB 往返，未命中才 GetSession+GetUserByID。
@@ -234,7 +247,7 @@ func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 					"path", r.URL.Path,
 				)
 				m.ClearCookie(w)
-				http.Error(w, `{"error":"账户已被禁用"}`, http.StatusUnauthorized)
+				writeAuthError(w, http.StatusUnauthorized, "账户已被禁用")
 				return
 			}
 			slog.Warn("session invalid",
@@ -242,7 +255,7 @@ func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 				"reason", err.Error(),
 				"path", r.URL.Path,
 			)
-			http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusUnauthorized)
+			writeAuthError(w, http.StatusUnauthorized, err.Error())
 			return
 		}
 		// 刷新活跃时间：touchInterval 内（默认 60s 窗口）最多落库一次，

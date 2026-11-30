@@ -8,7 +8,7 @@
 
 - 会话 Cookie `anotify_session` 认证；没有 Cookie 即使带 Bearer API key 仍401。证据 `mux.go:220,249`、`session.go:188–198`。
 - 200顶层用户对象恰为 `{id,username,displayName,role,disabled,createdAt}`，不是 `{user:...}`，无 `authenticated` 字段。字段类型沿现handler/store DTO，不改既有时间表达。证据 `auth_handlers.go:196–215`。
-- 匿名401正文精确 `{"error":"未登录"}\n`（session middleware的http.Error，text/plain但正文可JSON解析）；没有reason/code或资源Status。handler直接writeErr也是`{error:message}`，不套新信封。
+- 匿名401正文精确 `{"error":"未登录"}`（session middleware 的 `writeAuthError`，`application/json; charset=utf-8`、无尾随换行——#806 把原来的 `http.Error` text/plain 换成编码器写；旧文档里的 `\n` 已随之消失）；没有reason/code或资源Status。handler直接writeErr也是`{error:message}`，不套新信封。
 
 ## 密码登录
 

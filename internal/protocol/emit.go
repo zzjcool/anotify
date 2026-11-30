@@ -1,6 +1,10 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+	"unicode/utf8"
+)
 
 // emit 网关（capability.md §4.0/§4.1）。
 //
@@ -31,6 +35,23 @@ type EmitRequest struct {
 	To   string          `json:"to"`
 	ID   string          `json:"id,omitempty"`
 	Data json.RawMessage `json:"data,omitempty"`
+}
+
+// ValidateEmitDataUTF8 拒绝携带非法 UTF-8 的 emit 请求体（#799）。
+//
+// emits.data 是 TEXT 列，读侧会把这些字节原样回给 HTTP/WS 消费端；encoding/json 的
+// Valid/appendCompact 都放过 ≥0x20 的坏字节（cut -c1-120 在 C locale 下切坏的多字节
+// 字符就是这样落库的），而子任务 params 重新编码时又把它换成 U+FFFD —— 同一次 emit
+// 于是在 emits.data 与 params 留下两份不同的事实，sameJSON 还会把两个不同的坏 payload
+// 判成同一请求而命中幂等回放。所以入站一律拒绝，不做「悄悄替换成替代字符」。
+//
+// 调用方是三个入站口（route.Emit 的 WS/HTTP 权威、emitgw 网关、anode emit CLI）：协议帧的
+// Validate **故意不调它** —— 帧边界拒绝等于 Decode 失败、整条连接被关，见 TaskEmitFrame.Validate。
+func ValidateEmitDataUTF8(data json.RawMessage) error {
+	if utf8.Valid(data) {
+		return nil
+	}
+	return errors.New("emit data 含非法 UTF-8 字节")
 }
 
 // EmitPruned 是「事件已接收、下游没建 task」的剪枝回执。

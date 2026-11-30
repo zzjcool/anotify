@@ -176,7 +176,8 @@ make dev-local    # 只起本地 server，不起 tunnel
 | `make dev-local` | 开发：只起本地，不起 tunnel |
 | `make build` | 构建两个产品二进制：`anotify`（内嵌指纹前端）+ `anode`（节点） |
 | `make test` | Go 单元测试 |
-| `make ci` | PR 门禁：gofmt / vet / build / 单元测试（与 GitHub Actions 相同，不含 e2e） |
+| `make ci` | PR 快门禁：契约 / 棘轮 / lint / 单测（不含 e2e） |
+| `make pr-ready` | 推送前放行：`make ci` + 按改动选择的 e2e（与 GitHub PR 相同） |
 | `make e2e` | 全量端到端测试（~57s，968 断言） |
 | `make e2e-one S=auth_flow` | 只跑某个套件 |
 
@@ -217,7 +218,8 @@ URL 每次都变，Passkey 随即失效。
 ### 测试
 
 ```bash
-make ci                  # 与 CI 相同：gofmt + 前端 embed 产物 + vet + build + 单元测试
+make ci                  # PR 快门禁：契约 + 棘轮 + lint + 前端 embed 产物 + 单测
+make pr-ready            # 推送前放行：上面那条再加按改动选择的 e2e
 make test                # Go 单元测试（独立于 e2e；默认不嵌入 dist）
 make e2e                 # 全量端到端测试（~57s，并行，968 断言）
 make e2e-one S=auth_flow # 只跑某个套件
@@ -239,9 +241,32 @@ go run ./cmd/devseed     # 播种测试用户 + Key + 会话
 
 ### 架构
 
-```
-外部系统 ─HTTP/WS─▶ 中枢 anotify（单二进制）─▶ WS 派发 ─▶ 节点 anode ─▶ 执行能力脚本
-                             SQLite
+> v4 的权威定义是 `api/` 下五份 spec（agent / auth / events / ingress / resource），
+> 文档页由 `make sitegen` 生成（访问 `/docs`）。下表是 v3 的扁平端点，部分已随 v4 资源面
+> 退役（`/v1/notify`、`/v1/stream`、`/v1/notifications`），仅作历史对照。
+
+| 端点 | 说明 |
+| --- | --- |
+| `POST /v1/auth/register[/options]` | Passkey 注册 |
+| `POST /v1/auth/password/register` | 密码注册（用户名 + 密码） |
+| `POST /v1/auth/login[/options]` | Passkey 登录 |
+| `POST /v1/auth/password/login` | 密码登录（用户名 + 密码） |
+| `GET/POST/DELETE /v1/auth/password` | 密码状态 / 设置 / 修改 / 移除（需会话） |
+| `POST /v1/notify` | **已删除** —— v4 用 `POST /v1/namespaces/{namespace}/events`（Bearer Key，scope=notify:send） |
+| `GET /v1/stream` | **已删除** —— v4 长连接见 `api/agent.yaml` 的节点流；控制台读事件流走 `GET /v1/console/events` |
+| `GET/POST /v1/keys` | API Key 管理 |
+| `GET /v1/notifications` | **已删除** —— v4 的事件流就是通知历史：`GET /v1/console/events` |
+
+### Agent 上报示例（v4 事件入口）
+
+`source` 必须是**已存在的源名**：先在控制台「源」页新建一个手动源（示例用 `agent`，
+与 `docs.html#agent` 第 1 步一致），否则照抄下面的请求会得到 `404 source not found`。
+
+```bash
+curl -X POST https://你的域名/v1/namespaces/{namespace}/events \
+  -H "Authorization: Bearer ant_live_..." \
+  -H "Content-Type: application/json" \
+  -d '{"source":"agent","type":"agent_done","id":"delivery-1","payload":{"repo":"acme/api"}}'
 ```
 
 - **两个产品**：中枢 `anotify`（`cmd/server`：资源面 + 派发，**不执行能力**）
@@ -252,7 +277,18 @@ go run ./cmd/devseed     # 播种测试用户 + Key + 会话
 
 > v4 的行为与 API 以代码与 `api/` 下五份 spec 为准；v3 的 `cmd/agent` 与 Broker 抽象已退役（不保留兼容层）。
 
-### 文件结构
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `ANOTIFY_ADDR` | `:8080` | 监听地址 |
+| `ANOTIFY_DB` | `./anotify.db` | SQLite 路径 |
+| `ANOTIFY_STATIC` | 空(embed) | 本地静态目录（开发用 `./web`） |
+| `ANOTIFY_RP_ID` | `localhost` | WebAuthn RP 域名（=访问域名） |
+| `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn Origin（含协议）。**只有显式 `https://…` 时会话 Cookie 才带 `Secure`**；反代终止 TLS 时请把它写成 `https://…`，否则 Cookie 无 Secure（启动日志会有一条 `server.cookie.insecure` WARN） |
+| `ANOTIFY_CDN_PREFIX` | 空 | CDN 前缀（生产静态加速） |
+| `ANOTIFY_PPROF` | 关 | 性能评估开关：只有 `1`/`true`/`yes`/`on` 打开，`0`/`false`/`no`/`off` 与未设置关闭，其它值**启动即报错**。pprof **独立监听**，不经业务端口 |
+| `ANOTIFY_PPROF_ADDR` | `127.0.0.1:6060` | pprof 独立监听地址（仅 `ANOTIFY_PPROF` 打开时生效；默认只绑回环） |
+
+## 文件结构
 
 ```
 cmd/server/         单二进制入口

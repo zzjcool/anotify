@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -361,5 +362,24 @@ func TestAdmin_PatchUserCombined(t *testing.T) {
 	}
 	if !u.Disabled {
 		t.Errorf("应已禁用")
+	}
+}
+
+func TestAdminMessagesLimitBounds(t *testing.T) {
+	env := newAdminTestEnv(t)
+
+	rec := adminReq(t, env, "GET", "/v1/admin/messages?limit=abc", nil, env.adminCookie)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("limit=abc 应 400, got %d (body=%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "limit must be an integer") {
+		t.Fatalf("400 文案 = %s", rec.Body.String())
+	}
+
+	for _, q := range []string{"limit=0", "limit=-1", "limit=501", "limit="} {
+		rec := adminReq(t, env, "GET", "/v1/admin/messages?"+q, nil, env.adminCookie)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s 应 200（数值越界按 50/500 钳位，不报错）, got %d (body=%s)", q, rec.Code, rec.Body.String())
+		}
 	}
 }
