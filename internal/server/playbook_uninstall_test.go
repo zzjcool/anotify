@@ -234,7 +234,8 @@ func TestPlaybookUninstallErrorSurfaces(t *testing.T) {
 }
 
 // TestPlaybookUninstallInFlightTaskGuard 守住 #803 的传输面：在飞任务钉着的能力行不被软删
-// （409 in_flight_tasks 且不写库），只有显式的 ?force=true 才放行。
+// （409 in_flight_tasks 且不写库，message 指出是哪一行），只有显式的 ?force=true / ?force=1
+// 才放行；force 只认这两个真值，显式 false 与拼错的值都不静默绕过保护。
 func TestPlaybookUninstallInFlightTaskGuard(t *testing.T) {
 	env := newPlaybookTestEnv(t)
 	env.withCapabilities(t)
@@ -266,8 +267,11 @@ func TestPlaybookUninstallInFlightTaskGuard(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 		t.Fatalf("decode status: %v (%s)", err, rec.Body.String())
 	}
-	if doc.Kind != "Status" || doc.Reason != "in_flight_tasks" {
-		t.Fatalf("应 Status{in_flight_tasks}, got %+v", doc)
+	if doc.Kind != "Status" || doc.Code != http.StatusConflict || doc.Status != "Failure" || doc.Reason != "in_flight_tasks" {
+		t.Fatalf("应 Status{409 in_flight_tasks}, got %+v", doc)
+	}
+	if !strings.Contains(doc.Message, "a-demo-review@1") {
+		t.Fatalf("409 的 message 要指出是哪一行在飞: %q", doc.Message)
 	}
 	if got := env.capabilityStatus(t, "a-demo-review"); got != http.StatusOK {
 		t.Fatalf("被挡住时能力应仍可见, got %d", got)
@@ -276,7 +280,13 @@ func TestPlaybookUninstallInFlightTaskGuard(t *testing.T) {
 		t.Fatalf("被挡住时回执不该打卸载时刻, got %+v", list)
 	}
 
-	forced := decodeUninstall(t, env.uninstall(t, slug, "a", "force=true"))
+	for _, query := range []string{"force=false", "force=yes"} {
+		if blocked := env.uninstall(t, slug, "a", query); blocked.Code != http.StatusConflict {
+			t.Fatalf("?%s 不得放行, got %d: %s", query, blocked.Code, blocked.Body.String())
+		}
+	}
+
+	forced := decodeUninstall(t, env.uninstall(t, slug, "a", "force=1"))
 	if forced.AlreadyUninstalled || len(forced.Removed.Capabilities) != 1 {
 		t.Fatalf("force 卸载应真的撤掉该 release 的行: %+v", forced)
 	}

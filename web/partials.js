@@ -3210,11 +3210,7 @@
 		return out;
 	}
 
-	/* ---------- 错误分级（#378） ----------
-	 * 用户问的是「我该怎么办」，不是「HTTP 几」。先把状态码收敛成一种**处境**，
-	 * 每种处境给一句人话标题 + 一句下一步（谁去做什么），页面上**不出现裸 HTTP 码**。
-	 * 机器事实（status / reason / requestId / 服务端原文）留在「复制详情」里：报障时
-	 * 需要的是那份文本，而不是让所有人每天读状态码。 */
+	/* ---------- 错误分级（#378） ----------「我该怎么办」不是「HTTP 几」；裸 HTTP 码不上面，机器事实留在「复制详情」里。 */
 	const ERROR_KINDS = [
 		{
 			id: "unauthorized",
@@ -3252,6 +3248,19 @@
 				),
 			retry: true,
 			retryLabel: () => t("common.err.reload", "重新加载"),
+			back: true,
+		},
+		{
+			// #803：409 先看 reason 再看状态码（首个匹配胜出）——被在飞任务挡住时「重新加载」永远不会成功。
+			id: "in_flight_tasks",
+			match: (s, reason) => s === 409 && reason === "in_flight_tasks",
+			title: () => t("common.err.title.in_flight_tasks", "还有任务在跑"),
+			hint: () =>
+				t(
+					"common.err.hint.in_flight_tasks",
+					"这些任务跑完才能卸载它。现在就撤掉，用卸载时的「强制卸载」。",
+				),
+			retry: false,
 			back: true,
 		},
 		{
@@ -3322,11 +3331,10 @@
 		},
 	];
 
-	/* errorKind 状态码 + 原文 → 处境。无 status 时只在原文看起来像网络失败时才叫「连不上」，
-	 * 其余归「请求失败」——不把解析错误、前端异常一并说成后端挂了。 */
-	function errorKind(status, message) {
+	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有原文像网络失败才叫「连不上」，其余归「请求失败」。 */
+	function errorKind(status, message, reason) {
 		const s = Number(status) || 0;
-		for (const kind of ERROR_KINDS) if (kind.match(s)) return kind;
+		for (const kind of ERROR_KINDS) if (kind.match(s, reason)) return kind;
 		if (
 			!s &&
 			/Failed to fetch|NetworkError|load failed|network error/i.test(message)
@@ -3386,9 +3394,7 @@
 	 */
 	function loadErrorNode(err, onRetry, opts) {
 		const o = opts && typeof opts === "object" ? opts : {};
-		/* F2：调用方有时只传 {status}（例如 events.html 早年传的是 {status: r.status}）。
-		 * 直接 String(err) 会把 "[object Object]" 印到页面上。这里只接受
-		 * 字符串 / 带 message 的对象，其余一律当作「没有细节」交给下面的兜底文案。 */
+		/* F2：调用方有时只传 {status}；直接 String(err) 会印出 "[object Object]"，所以只接受字符串 / 带 message 的对象。 */
 		const msg =
 			typeof err === "string"
 				? err
@@ -3399,7 +3405,10 @@
 			(err && typeof err === "object" && Number(err.status)) || 0;
 		const requestId =
 			(err && typeof err === "object" && err.requestId) || "";
-		const kind = errorKind(status, msg);
+		const reason =
+			(err && typeof err === "object" && typeof err.reason === "string" && err.reason) ||
+			"";
+		const kind = errorKind(status, msg, reason);
 
 		const box = document.createElement("div");
 		box.className = "flex flex-col items-center gap-3 px-6 py-10 text-center";
@@ -3522,7 +3531,8 @@
 					? err.message
 					: "";
 		const status = (isObj && Number(err.status)) || 0;
-		const kind = errorKind(status, message);
+		const reason = (isObj && typeof err.reason === "string" && err.reason) || "";
+		const kind = errorKind(status, message, reason);
 		return {
 			kind: kind.id,
 			status,
@@ -4233,6 +4243,40 @@
 
 	function isConflict(err) {
 		return !!err && err.status === 409 && err.reason === "resource_version_conflict";
+	}
+
+	function isInFlightTasks(err) {
+		return !!err && err.status === 409 && err.reason === "in_flight_tasks";
+	}
+
+	/**
+	 * requestUninstall 发一次卸载；被「还有任务在跑」（409 in_flight_tasks）挡住时问一次再带 force 重发。
+	 * 那些任务真的在跑，重新加载永远不会成功（#803）：出路是显式强制卸载，它只关掉新触发解析。
+	 * @param {(force: boolean) => Promise<*>} send 发卸载请求（force 为真时自带 ?force=true）
+	 * @returns {Promise<boolean>} 真=已卸载（含强制）；假=用户在强制确认里取消
+	 */
+	async function requestUninstall(send) {
+		try {
+			await send(false);
+			return true;
+		} catch (error) {
+			if (!isInFlightTasks(error)) throw error;
+		}
+		const ok = await confirmDanger({
+			title: t("common.uninstall_in_flight.title", "还有任务在跑"),
+			body: t(
+				"common.uninstall_in_flight.body",
+				"卸载会删掉这个实例装出的能力与源，而这些能力上还有在跑的任务。",
+			),
+			note: t(
+				"common.uninstall_in_flight.note",
+				"强制卸载后它们仍按装的时候那份定义跑完，只是新的触发不再命中它。想等它们跑完，就取消、稍后再试。",
+			),
+			confirmLabel: t("common.uninstall_in_flight.confirm", "强制卸载"),
+		});
+		if (!ok) return false;
+		await send(true);
+		return true;
 	}
 
 	/** 编辑 JSON 字段的统一入口；失败抛可显示错误（原文由页面留着，不清空输入）。 */
@@ -5146,6 +5190,7 @@
 		withResourceVersion,
 		deletePath,
 		isConflict,
+		requestUninstall,
 		parseJSON,
 		/* #432：JSON Schema → 表单控件（试跑弹窗按 spec.params 渲染，playbook 的
 		 * valuesForm 是页面内闭包版；这里只放可复用的渲染策略） */

@@ -539,7 +539,12 @@ func (d *DB) GetCapabilityByID(ctx context.Context, namespaceID, id string) (*Ca
 	return getCapabilityByIDOn(ctx, d, namespaceID, id)
 }
 
-// GetCapabilityByIDIncludingDeleted 按 ID 取能力定义，**不过滤 deleted_at**（#803）：任务行已钉住 capability_id + digest，软删只该阻止**新的触发解析**，不该斩断已启动任务的 next 与 onFailure 契约；与 GetCapabilityByID 的差别只有这一个谓词。
+// GetCapabilityByIDIncludingDeleted 按 ID 取能力定义，不过滤 deleted_at：与 GetCapabilityByID 的差别只有那一个谓词。
+//
+// #803：任务行钉住的是一份历史事实（capability_id + digest），软删只该拦住**新的触发解析**，
+// 不该斩断已启动任务的 next 与 onFailure 契约。前置条件与 getPinnedCapabilityByIDOn 相同：
+// 调用方必须已经持有一条真实任务 / attempt / 部署引用，否则就是在用这条读法绕过软删的可见性语义。
+// 未命中（含命名空间不符）返回 ErrNotFound。
 func (d *DB) GetCapabilityByIDIncludingDeleted(ctx context.Context, namespaceID, id string) (*CapabilityVersion, error) {
 	return getPinnedCapabilityByIDOn(ctx, d, namespaceID, id)
 }

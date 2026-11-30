@@ -61,17 +61,17 @@ type PlaybookUninstallResult struct {
 
 // PlaybookUninstallOptions 是卸载的可选开关。
 //
-// #803：卸载只是把能力行打成软删，已启动的任务仍然钉着 capability_id，所以默认拒绝删掉还有
-// pending / running 任务的能力行——那些任务的 emit 与 onFailure 会当场看得见这一行。
-// Force 跳过这层保护（显式确认）：在途任务仍能按钉住的行读出 next / onFailure，新触发不再解析它。
+// Force 跳过在飞任务保护（默认 Force=false 就会挡，见 ErrPlaybookTasksInFlight）：软删照做，
+// 在飞任务仍能按钉住的行读出 next / onFailure，只有新的触发解析不再看见它（#803）。
 type PlaybookUninstallOptions struct {
 	Force bool
 }
 
-// UninstallPlaybookRelease 在一个事务里撤掉该 release 装出的对象（契约 §2/§3）。
+// UninstallPlaybookRelease 在一个事务里撤掉该 release 装出的对象（契约 §2/§3）；已卸载过则 0 写返回 already。
 //
-// 顺序固定：读回执 → already?（0 写返回）→ 找候选行 → 算 kept → 查在途任务 → 逐行 CAS 软删/删行 →
-// 重算受影响名字的边投影 → 给回执行打 uninstalled_at → COMMIT。pinInstallID 非空时必须
+// 在飞任务（pending / running）钉着的行不软删：检查排在逐行 CAS **之前**，所以被挡住的
+// 卸载是 0 写（#803）。命中返回 ErrPlaybookTasksInFlight（HTTP 409 in_flight_tasks），
+// 要显式删掉就改用带 Force 的 UninstallPlaybookReleaseWithOptions。pinInstallID 非空时必须
 // 落在该 release 的回执里，否则 409（「我看到的那次安装」已被别人换掉）。
 func (d *DB) UninstallPlaybookRelease(ctx context.Context, namespaceID, slug, release, pinInstallID string) (*PlaybookUninstallResult, error) {
 	return d.UninstallPlaybookReleaseWithOptions(ctx, namespaceID, slug, release, pinInstallID, PlaybookUninstallOptions{})

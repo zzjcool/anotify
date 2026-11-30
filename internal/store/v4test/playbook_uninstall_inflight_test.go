@@ -33,8 +33,9 @@ func pbuSeedTask(t *testing.T, db *store.DB, nsID string, capability *store.Capa
 	return task
 }
 
-// TestPlaybookUninstallInFlightTaskGuard 守住 #803 的第一半：pending 任务钉着的能力行不得被卸载软删，
-// 拒绝必须 0 写；force 放行后钉住的历史快照（next）仍可读，只有「新触发解析」的那一面不可见。
+// TestPlaybookUninstallInFlightTaskGuard 守住 #803 的第一半：pending / running 任务钉着的能力行不得被卸载软删，
+// 拒绝必须 0 写且指出是哪一行、几个任务在飞（同一行上多条在途合并成计数，终态任务不计入）；force 放行后
+// 钉住的历史快照（next）仍可读，只有「新触发解析」的那一面不可见。
 func TestPlaybookUninstallInFlightTaskGuard(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
@@ -53,14 +54,16 @@ func TestPlaybookUninstallInFlightTaskGuard(t *testing.T) {
 	pbuInstall(t, db, ns, "pb-flight", "a", pbValues("p"))
 	review := pbLatestCap(t, db, ns, "review")
 	pbuSeedTask(t, db, ns, review, store.TaskPending)
+	pbuSeedTask(t, db, ns, review, store.TaskRunning)
+	pbuSeedTask(t, db, ns, pbLatestCap(t, db, ns, "fixer"), store.TaskSucceeded)
 
 	before := pbuFingerprint(t, db)
 	_, err := db.UninstallPlaybookRelease(ctx, ns, "pb-flight", "a", "")
 	if !errors.Is(err, store.ErrPlaybookTasksInFlight) {
-		t.Fatalf("pending 任务钉着的能力行不得被软删，期望 ErrPlaybookTasksInFlight，得到 %v", err)
+		t.Fatalf("task 钉着的能力行不得被软删，期望 ErrPlaybookTasksInFlight，得到 %v", err)
 	}
-	if !strings.Contains(err.Error(), "review@1") {
-		t.Fatalf("拒绝要指出是哪一行在飞：%v", err)
+	if !strings.Contains(err.Error(), "review@1（2 个在途任务）") {
+		t.Fatalf("拒绝要指出是哪一行在飞、几个任务：%v", err)
 	}
 	if after := pbuFingerprint(t, db); after != before {
 		t.Fatal("被挡住的卸载必须 0 写（四张表逐字节比对）")
