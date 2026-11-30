@@ -17,13 +17,12 @@ import (
 // DefaultInterval 是巡检循环的默认间隔。
 const DefaultInterval = 30 * time.Second
 
-// TerminalDispatchWindow 是终态后置动作的补偿窗口（#802）：只补「刚终态」的那段，
-// 更早的行属于历史（migration 19 把它们回填成已派发），不能每轮都重扫一遍全库。
-const TerminalDispatchWindow = 15 * time.Minute
-
 const terminalDispatchBatch = 50
 
 // Report 是一轮巡检的结果（部分成功也如实返回：删了就要有人知道）。
+//
+// TerminalCompensated / TerminalGaveUp 是终态后置动作补偿的结果（#802）：前者只计**真的
+// 落账**的条数（回调返回 nil 不算），后者计试到上限后放弃的条数。
 type Report struct {
 	// LeasesRequeued 是因短暂基础设施失败/幂等重试而回到 pending 的条数。
 	LeasesRequeued int `json:"leasesRequeued"`
@@ -34,7 +33,8 @@ type Report struct {
 	Retention store.RetentionStats `json:"retention"`
 	// StatsRefreshed 是本轮重建了 SQLite 统计的表名（空 = 统计新鲜）。
 	StatsRefreshed      []string `json:"statsRefreshed"`
-	TerminalCompensated int      `json:"terminalCompensated"` // 本轮补跑终态后置动作的条数（重放丢失的结局派发 / 失败事实，#802）。
+	TerminalCompensated int      `json:"terminalCompensated"`
+	TerminalGaveUp      int      `json:"terminalGaveUp"`
 }
 
 // Sweeper 是巡检器。
@@ -42,7 +42,7 @@ type Sweeper struct {
 	db                *store.DB
 	log               *slog.Logger
 	onAbandoned       func(ctx context.Context, taskID string) // 终态回调；可空（#700）。
-	onTerminalPending func(ctx context.Context, task *store.Task)
+	onTerminalPending func(ctx context.Context, task *store.Task) error
 }
 
 // NewSweeper 构造巡检器。
@@ -60,7 +60,11 @@ func (s *Sweeper) OnAbandoned(fn func(ctx context.Context, taskID string)) {
 // OnTerminalPending 注册终态后置动作的补偿回调（#802）。扫描到的任务交给它重跑一次：
 // 「先落终态、再派发」之间崩掉的那一段就靠它接上；回调不必自己处理重复（store 侧
 // 的 outcome_dispatched_at 抢占把落账钉成最多一次）。
-func (s *Sweeper) OnTerminalPending(fn func(ctx context.Context, task *store.Task)) {
+//
+// 返回 error 表示这一次没补成：Sweeper 会累计尝试次数，到
+// store.OutcomeDispatchMaxAttempts 留一条 outcome_error 后置位、不再重试。
+// 返回 nil 也不算落账：判据是 tasks.outcome_dispatched_at 真的置上了。
+func (s *Sweeper) OnTerminalPending(fn func(ctx context.Context, task *store.Task) error) {
 	s.onTerminalPending = fn
 }
 
@@ -90,19 +94,38 @@ func (s *Sweeper) RunOnce(ctx context.Context, now int64) (Report, error) {
 		s.log.Info("lease sweep recovered lost leases",
 			"requeued", requeued, "abandoned", len(abandoned))
 	}
-	pending, perr := s.db.PendingTerminalDispatches(ctx, now,
-		int64(TerminalDispatchWindow/time.Second), terminalDispatchBatch)
-	report.TerminalCompensated = len(pending)
-	if perr != nil {
-		runErr = errors.Join(runErr, fmt.Errorf("lease: 终态后置动作补偿扫描: %w", perr))
-	}
-	for _, task := range pending {
-		if s.onTerminalPending != nil {
-			s.onTerminalPending(ctx, task)
+	if s.onTerminalPending != nil {
+		pending, perr := s.db.PendingTerminalDispatches(ctx, terminalDispatchBatch)
+		if perr != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("lease: 终态后置动作补偿扫描: %w", perr))
 		}
-	}
-	if len(pending) > 0 {
-		s.log.Info("lease sweep compensated terminal dispatch", "tasks", len(pending))
+		for _, task := range pending {
+			cause := "回调返回成功但没有置 outcome_dispatched_at"
+			if err := s.onTerminalPending(ctx, task); err != nil {
+				cause = err.Error()
+			}
+			rev, rerr := s.db.RecordOutcomeCompensation(ctx, task.ID, cause, store.OutcomeDispatchMaxAttempts)
+			switch {
+			case rerr != nil:
+				runErr = errors.Join(runErr, fmt.Errorf("lease: 终态后置动作补偿 %s: %w", task.ID, rerr))
+			case rev.Dispatched:
+				report.TerminalCompensated++
+			case rev.GivenUp:
+				report.TerminalGaveUp++
+				s.log.Error("lease sweep gave up terminal dispatch",
+					"event", "lease.terminal.dispatch_gave_up",
+					"task_id", task.ID, "trace_id", task.TraceID,
+					"attempts", rev.Attempts, "cause", cause)
+			default:
+				s.log.Warn("lease sweep terminal dispatch retry left pending",
+					"task_id", task.ID, "trace_id", task.TraceID,
+					"attempts", rev.Attempts, "cause", cause)
+			}
+		}
+		if report.TerminalCompensated > 0 || report.TerminalGaveUp > 0 {
+			s.log.Info("lease sweep compensated terminal dispatch",
+				"compensated", report.TerminalCompensated, "gaveUp", report.TerminalGaveUp)
+		}
 	}
 	converged, cerr := s.db.ConvergeTerminalLedgers(ctx, now)
 	report.LedgersConverged = converged

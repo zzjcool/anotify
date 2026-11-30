@@ -92,67 +92,6 @@ func TestOutcomeDispatchedAtRoundTripsAcrossReopen(t *testing.T) {
 	}
 }
 
-// TestPendingTerminalDispatchesFollowsMarkerAndWindow 是补偿巡检的工作集判据：窗口内已终态、
-// 还没落后置动作的任务才补；已落账的、窗口外的、没有结局表也不算失败的任务都不进来。
-func TestPendingTerminalDispatchesFollowsMarkerAndWindow(t *testing.T) {
-	env := newDecisionEnv(t, decisionOutcomes)
-	ctx := context.Background()
-	now := Now()
-	if _, err := env.db.Exec(`UPDATE tasks SET phase = ?, finished_at = ? WHERE id = ?`,
-		TaskSucceeded, now, env.task.ID); err != nil {
-		t.Fatalf("置终态: %v", err)
-	}
-	failed := v4Task(t, env.db, env.nsID, env.closeC, "trace-failed", "{}")
-	if _, err := env.db.Exec(`UPDATE tasks SET phase = ?, finished_at = ? WHERE id = ?`,
-		TaskFailed, now, failed.ID); err != nil {
-		t.Fatalf("置失败终态: %v", err)
-	}
-	plain := v4Task(t, env.db, env.nsID, env.closeC, "trace-plain", "{}")
-	if _, err := env.db.Exec(`UPDATE tasks SET phase = ?, finished_at = ? WHERE id = ?`,
-		TaskSucceeded, now, plain.ID); err != nil {
-		t.Fatalf("置成功终态: %v", err)
-	}
-	stale := v4Task(t, env.db, env.nsID, env.closeC, "trace-stale", "{}")
-	if _, err := env.db.Exec(`UPDATE tasks SET phase = ?, finished_at = ? WHERE id = ?`,
-		TaskFailed, now-7200, stale.ID); err != nil {
-		t.Fatalf("置窗口外失败终态: %v", err)
-	}
-
-	pending, err := env.db.PendingTerminalDispatches(ctx, now, 900, 10)
-	if err != nil {
-		t.Fatalf("补偿扫描: %v", err)
-	}
-	seen := map[string]bool{}
-	for _, task := range pending {
-		seen[task.ID] = true
-	}
-	if !seen[env.task.ID] {
-		t.Fatalf("成功且未派发的 router 任务必须在工作集里：%v", seen)
-	}
-	if !seen[failed.ID] {
-		t.Fatalf("失败且没有失败事实的任务必须在工作集里：%v", seen)
-	}
-	if seen[plain.ID] {
-		t.Fatal("没有结局表的成功任务不该进工作集（它没有后置动作）")
-	}
-	if seen[stale.ID] {
-		t.Fatal("窗口外的旧行不该进工作集（那属于历史，不是漏账）")
-	}
-
-	if err := env.db.MarkOutcomeDispatched(ctx, env.task.ID, now); err != nil {
-		t.Fatalf("标记: %v", err)
-	}
-	pending, err = env.db.PendingTerminalDispatches(ctx, now, 900, 10)
-	if err != nil {
-		t.Fatalf("补偿扫描（标记后）: %v", err)
-	}
-	for _, task := range pending {
-		if task.ID == env.task.ID {
-			t.Fatal("已落账的任务不该再被补偿（否则每次巡检都重派一组子任务）")
-		}
-	}
-}
-
 // TestInsertRouteObservationIsIdempotent 钉住留痕的查重：补偿重跑会把同一条观察写很多遍，
 // 同 (trace, 码, payload) 只该留一行，否则 trace 会被刷成一片重复。
 func TestInsertRouteObservationIsIdempotent(t *testing.T) {

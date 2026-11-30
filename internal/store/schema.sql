@@ -844,7 +844,8 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_uploads_task
     ON task_artifact_uploads(task_id);
 
 -- +migration 16 dispatch_stale_rejects
-ALTER TABLE tasks ADD COLUMN dispatch_stale_rejects INTEGER NOT NULL DEFAULT 0; -- #739：连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable。
+-- #739 连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable
+ALTER TABLE tasks ADD COLUMN dispatch_stale_rejects INTEGER NOT NULL DEFAULT 0;
 
 -- +migration 17 node_auth_backfill
 INSERT INTO node_configs (node_id, namespaces, updated_at)
@@ -861,3 +862,13 @@ UPDATE tasks SET outcome_dispatched_at = finished_at -- 存量终态行视为已
  WHERE finished_at IS NOT NULL AND phase IN ('succeeded', 'failed', 'abandoned', 'cancelled');
 CREATE INDEX IF NOT EXISTS idx_tasks_outcome_pending -- 补偿扫描（#802）只收「已终态、还没落后置动作」的少量行：代价跟漏账条数走
     ON tasks(finished_at) WHERE finished_at IS NOT NULL AND outcome_dispatched_at IS NULL;
+
+-- +migration 20 outcome_dispatch_compensation
+ALTER TABLE tasks ADD COLUMN outcome_dispatch_attempts INTEGER NOT NULL DEFAULT 0; -- #802：补偿巡检已试过几次；到上限留 outcome_error 后置位（永久失败的行不许占住工作集）
+UPDATE tasks SET outcome_dispatched_at = COALESCE(result_accepted_at, finished_at) -- 块 19 只回填了有 finished_at 的行；节点时钟零值写成 NULL 的那批同样是历史，不补会整库重放
+ WHERE outcome_dispatched_at IS NULL AND COALESCE(result_accepted_at, finished_at) IS NOT NULL
+   AND phase IN ('succeeded', 'failed', 'abandoned', 'cancelled');
+DROP INDEX IF EXISTS idx_tasks_outcome_pending;
+CREATE INDEX IF NOT EXISTS idx_tasks_outcome_pending -- 锚服务端终态时刻（节点时钟不可信，finished_at 还可能被零值覆盖成 NULL）
+    ON tasks(COALESCE(result_accepted_at, finished_at))
+ WHERE COALESCE(result_accepted_at, finished_at) IS NOT NULL AND outcome_dispatched_at IS NULL;

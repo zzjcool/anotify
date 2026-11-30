@@ -36,6 +36,8 @@ type App struct {
 	// 调 RunOnce 做**真实**回收验证，不需要等 ticker。
 	ArtifactGC *resultspool.GC
 
+	sweeper *lease.Sweeper
+
 	// background 追踪 NewApp 起的后台循环（背压采样 + 派发 / cron / 租约三条 + 产物 GC）。
 	//
 	// 它只为一件事存在：让「关停」有确定的 happens-before。取消 ctx 只是**信号**，
@@ -54,6 +56,12 @@ func (a *App) WaitBackground() {
 		return
 	}
 	a.background.Wait()
+}
+
+// LeaseSweeper 是租约巡检器（终态后置动作的补偿也在这里，#802）：测试直接调 RunOnce，
+// 就能在**真实装配**上验证 OnTerminalPending → router.DispatchTerminal 这根线没断。
+func (a *App) LeaseSweeper() *lease.Sweeper {
+	return a.sweeper
 }
 
 // trackBackground 登记一个后台 goroutine：调用方拿到 done 后必须 defer 调用它。
@@ -147,8 +155,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	}
 	keyValidator := asKeyValidator(authSvc.Keys())
 
-	// App 从这一刻起就存在：后台循环的 WaitGroup 挂在它上面（关停顺序见 App.background）。
-	// Handler 在装配结束时赋值——中途的代码只往 mux 上挂路由，不读 app.Handler。
+	// App 从这一刻就存在（WaitGroup 挂在它上面）；Handler 在装配结束时才赋值。
 	app := &App{DB: db, AuthSvc: authSvc}
 
 	// 3.5 CLI 设备授权管理器
@@ -243,6 +250,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	sched := trigger.New(db, sources, slog.Default())
 	poller := source.NewPoller(db, sources, slog.Default())
 	sweeper := lease.NewSweeper(db, slog.Default())
+	app.sweeper = sweeper
 	sweeper.OnAbandoned(func(ctx context.Context, taskID string) {
 		task, err := db.GetTaskByID(ctx, taskID)
 		if err != nil {
@@ -253,11 +261,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 			slog.Warn("lease abandon: terminal dispatch failed", "task_id", taskID, "err", err)
 		}
 	})
-	sweeper.OnTerminalPending(func(ctx context.Context, task *store.Task) {
-		if err := router.DispatchTerminal(ctx, task); err != nil {
-			slog.Warn("lease sweep: terminal dispatch failed",
-				"task_id", task.ID, "trace_id", task.TraceID, "err", err)
-		}
+	sweeper.OnTerminalPending(func(ctx context.Context, task *store.Task) error {
+		return router.DispatchTerminal(ctx, task)
 	})
 
 	// 产物托管池（#332 / A1）：中枢自有的 0700 目录 + 0600 对象文件。
