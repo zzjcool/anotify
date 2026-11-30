@@ -368,6 +368,76 @@ func TestDispatchOutcomeUndeclaredOutcomeFailsClosed(t *testing.T) {
 	if got := len(traceTasks(t, f.db, f.ns.ID, task.TraceID)); got != 1 {
 		t.Fatalf("fail closed 不该建任务：%d", got)
 	}
+	if got := traceEventTypes(t, f.db, f.ns.ID, task.TraceID)[protocol.ReasonOutcomeError]; got != 1 {
+		t.Fatalf("业务失败必须留一条 outcome_error（只写日志 = UI 读到「全部成功」）：%v",
+			traceEventTypes(t, f.db, f.ns.ID, task.TraceID))
+	}
+	if err := New(f.db).DispatchOutcome(testCtx(), mustTask(t, f.db, task.ID)); !errors.Is(err, ErrOutcomeNotDeclaredExec) {
+		t.Fatalf("重放仍应 fail closed：%v", err)
+	}
+	if got := traceEventTypes(t, f.db, f.ns.ID, task.TraceID)[protocol.ReasonOutcomeError]; got != 1 {
+		t.Fatalf("重放不许重复写 outcome_error：%v", traceEventTypes(t, f.db, f.ns.ID, task.TraceID))
+	}
+}
+
+// TestDispatchOutcomeReplayCreatesNoExtraTasks 钉住 #802 的幂等面：节点重发/巡检补偿会再调一次
+// DispatchOutcome，第二次必须撞上父任务的抢占标记，一个下游任务都不许新建。
+func TestDispatchOutcomeReplayCreatesNoExtraTasks(t *testing.T) {
+	f := newRouterFixture(t)
+	ctx := testCtx()
+	payload := map[string]any{"issue": map[string]any{"title": "spam"}}
+	task, decisionToken := f.seedRouterTask(t, payload)
+	if _, err := f.db.RecordDecision(ctx, store.DecisionInput{
+		TaskID: task.ID, Token: decisionToken, Outcome: "close",
+		Params: map[string]any{"reason": "广告"},
+	}); err != nil {
+		t.Fatalf("判决应被接受: %v", err)
+	}
+	finish(t, f.db, task.ID, store.TaskSucceeded)
+	router := New(f.db)
+	if err := router.DispatchOutcome(ctx, mustTask(t, f.db, task.ID)); err != nil {
+		t.Fatalf("结局执行: %v", err)
+	}
+	first := len(traceTasks(t, f.db, f.ns.ID, task.TraceID))
+	if first != 3 {
+		t.Fatalf("第一次派发后 trace 任务数 = %d，want 3", first)
+	}
+	if err := router.DispatchOutcome(ctx, mustTask(t, f.db, task.ID)); err != nil {
+		t.Fatalf("重放必须是 no-op（不许当成失败）: %v", err)
+	}
+	if got := len(traceTasks(t, f.db, f.ns.ID, task.TraceID)); got != first {
+		t.Fatalf("重放多建了任务：trace 任务数 %d → %d", first, got)
+	}
+}
+
+// TestDispatchTerminalCoversBothTerminalPaths 是「唯一入口」的守门用例：成功走结局表、
+// 失败/放弃走兜底事实，两条路都由 DispatchTerminal 决定（ws / 巡检 / 停止任务都调它）。
+func TestDispatchTerminalCoversBothTerminalPaths(t *testing.T) {
+	f := newRouterFixture(t)
+	ctx := testCtx()
+	task, decisionToken := f.seedRouterTask(t, map[string]any{"issue": map[string]any{"title": "spam"}})
+	if _, err := f.db.RecordDecision(ctx, store.DecisionInput{
+		TaskID: task.ID, Token: decisionToken, Outcome: "close",
+		Params: map[string]any{"reason": "广告"},
+	}); err != nil {
+		t.Fatalf("判决应被接受: %v", err)
+	}
+	finish(t, f.db, task.ID, store.TaskSucceeded)
+	router := New(f.db)
+	if err := router.DispatchTerminal(ctx, mustTask(t, f.db, task.ID)); err != nil {
+		t.Fatalf("成功终态应走结局表: %v", err)
+	}
+	if got := len(traceTasks(t, f.db, f.ns.ID, task.TraceID)); got != 3 {
+		t.Fatalf("成功终态派发的任务数 = %d，want 3", got)
+	}
+	failed := testPendingTask(t, f.db, f.ns.ID, "trace-terminal-failed", f.closeC)
+	finish(t, f.db, failed.ID, store.TaskFailed)
+	if err := router.DispatchTerminal(ctx, mustTask(t, f.db, failed.ID)); err != nil {
+		t.Fatalf("失败终态应走兜底事实: %v", err)
+	}
+	if got := traceEventTypes(t, f.db, f.ns.ID, "trace-terminal-failed")[protocol.ReasonTaskFailed]; got != 1 {
+		t.Fatalf("失败终态必须落一条 task_failed：%v", traceEventTypes(t, f.db, f.ns.ID, "trace-terminal-failed"))
+	}
 }
 
 func TestDispatchOutcomeIgnoresNonRouterTask(t *testing.T) {

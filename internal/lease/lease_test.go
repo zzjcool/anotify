@@ -3,11 +3,13 @@ package lease
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/zzjcool/anotify/internal/artifact"
+	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -452,6 +454,94 @@ func TestRunOnceNotifiesAbandonedTasks(t *testing.T) {
 	dead, err := f.db.GetTask(ctx, f.ns.ID, task.ID)
 	if err != nil || dead.Phase != store.TaskAbandoned {
 		t.Fatalf("回调时任务必须已是 abandoned：%+v err=%v", dead, err)
+	}
+}
+
+// TestRunOnceCompensatesPendingTerminalDispatch 钉住 #802 的崩溃补偿：任务先落终态、结局派发
+// 还没落账就重启的那一段，由巡检接上（判据是标记，不是时间窗）；补完置标记，下一轮不再重派。
+func TestRunOnceCompensatesPendingTerminalDispatch(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	now := store.Now()
+	capability := f.capability(t, "compensate-outcome", true, 3)
+	task := f.newTask(t, capability)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, outcomes = ?, finished_at = ? WHERE id = ?`,
+		store.TaskSucceeded, `{"close":[{"capability":"compensate-outcome"}]}`, now, task.ID); err != nil {
+		t.Fatalf("置终态: %v", err)
+	}
+	var got []string
+	sweeper := NewSweeper(f.db, nil)
+	sweeper.OnTerminalPending(func(ctx context.Context, task *store.Task) error {
+		got = append(got, task.ID)
+		return f.db.MarkOutcomeDispatched(ctx, task.ID, store.Now())
+	})
+	report, err := sweeper.RunOnce(ctx, now)
+	if err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if report.TerminalCompensated != 1 || len(got) != 1 || got[0] != task.ID {
+		t.Fatalf("补偿一轮应恰好补 1 条（report=%d got=%v），want %s",
+			report.TerminalCompensated, got, task.ID)
+	}
+	report, err = sweeper.RunOnce(ctx, now)
+	if err != nil {
+		t.Fatalf("RunOnce 第二轮: %v", err)
+	}
+	if report.TerminalCompensated != 0 || len(got) != 1 {
+		t.Fatalf("已落账的任务不该再补：report=%d got=%v", report.TerminalCompensated, got)
+	}
+}
+
+// TestRunOnceCountsOnlyLandedCompensations 钉住 #802：回调 nil 不算补成（判据是标记），到上限放弃。
+func TestRunOnceCountsOnlyLandedCompensations(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	now := store.Now()
+	capability := f.capability(t, "compensate-retry", true, 3)
+	task := f.newTask(t, capability)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, outcomes = ?, result_accepted_at = ? WHERE id = ?`,
+		store.TaskSucceeded, `{"close":[{"capability":"compensate-retry"}]}`, now, task.ID); err != nil {
+		t.Fatalf("置终态: %v", err)
+	}
+	calls := 0
+	sweeper := NewSweeper(f.db, nil)
+	sweeper.OnTerminalPending(func(ctx context.Context, task *store.Task) error {
+		calls++
+		return errors.New("boom")
+	})
+	for i := 1; i <= store.OutcomeDispatchMaxAttempts; i++ {
+		report, err := sweeper.RunOnce(ctx, now)
+		if err != nil {
+			t.Fatalf("第 %d 轮 RunOnce: %v", i, err)
+		}
+		if report.TerminalCompensated != 0 {
+			t.Fatalf("第 %d 轮把没落账的算成了补偿：report=%+v", i, report)
+		}
+		wantGaveUp := 0
+		if i == store.OutcomeDispatchMaxAttempts {
+			wantGaveUp = 1
+		}
+		if report.TerminalGaveUp != wantGaveUp {
+			t.Fatalf("第 %d 轮 TerminalGaveUp = %d，want %d", i, report.TerminalGaveUp, wantGaveUp)
+		}
+	}
+	if calls != store.OutcomeDispatchMaxAttempts {
+		t.Fatalf("补偿回调调用次数 = %d，want %d", calls, store.OutcomeDispatchMaxAttempts)
+	}
+	report, err := sweeper.RunOnce(ctx, now)
+	if err != nil {
+		t.Fatalf("放弃后的 RunOnce: %v", err)
+	}
+	if report.TerminalCompensated != 0 || report.TerminalGaveUp != 0 || calls != store.OutcomeDispatchMaxAttempts {
+		t.Fatalf("放弃之后不该再进工作集：report=%+v calls=%d", report, calls)
+	}
+	var n int
+	if err := f.db.QueryRow(`SELECT count(*) FROM events WHERE trace_id = ? AND type = ?`,
+		task.TraceID, protocol.ReasonOutcomeError).Scan(&n); err != nil {
+		t.Fatalf("count outcome_error: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("放弃必须在 trace 上留一条 outcome_error，得到 %d", n)
 	}
 }
 

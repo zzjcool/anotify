@@ -325,6 +325,71 @@ func TestDispatchFailureRouterTaskKeepsRouterFailed(t *testing.T) {
 	}
 }
 
+// TestDispatchFailureRetryAfterPlanFailureCreatesFallback 钉住 #802 的兜底补跑：第一次兜底
+// 计划没解析出来时只落事实、不置位；巡检重试必须真的建出子任务，而不是把标记盖上就完事。
+func TestDispatchFailureRetryAfterPlanFailureCreatesFallback(t *testing.T) {
+	f := newFailureFixture(t, &artifact.Fallback{
+		To: "issue-record", Params: map[string]any{"outcome": "timeout"},
+	})
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	router := New(f.db)
+	fact, err := router.failureFact(testCtx(), mustTask(t, f.db, task.ID))
+	if err != nil {
+		t.Fatalf("组失败事实: %v", err)
+	}
+	fact.MarkDispatched = false
+	fact.Dispatch = store.OutcomeDispatchInputs{}
+	if _, err := f.db.RecordFailureFact(testCtx(), fact); err != nil {
+		t.Fatalf("第一次落事实（计划没解析出来）: %v", err)
+	}
+	if got := len(traceTasks(t, f.db, f.ns.ID, task.TraceID)); got != 1 {
+		t.Fatalf("第一次不该建子任务：trace 任务数 %d", got)
+	}
+
+	if err := router.DispatchFailure(testCtx(), mustTask(t, f.db, task.ID)); err != nil {
+		t.Fatalf("巡检重试: %v", err)
+	}
+	if got := len(traceTasks(t, f.db, f.ns.ID, task.TraceID)); got != 2 {
+		t.Fatalf("重试没建出兜底子任务：trace 任务数 %d，want 2", got)
+	}
+	if n := traceEventTypes(t, f.db, f.ns.ID, task.TraceID)[protocol.ReasonTaskFailed]; n != 1 {
+		t.Fatalf("重试多写了失败事实：task_failed = %d，want 1", n)
+	}
+}
+
+// TestDispatchTerminalSkipsRecordedFailureRow 钉住 #802 的重复失败事实：未解析派发建出来的
+// 失败行本身就是失败事实，再对它跑一遍唯一入口不该多出一条 task_failed。
+func TestDispatchTerminalSkipsRecordedFailureRow(t *testing.T) {
+	f := newRouterFixture(t)
+	parent := testPendingTask(t, f.db, f.ns.ID, "trace-missing-downstream", f.closeC)
+	finish(t, f.db, parent.ID, store.TaskSucceeded)
+	if err := f.db.CreateOutcomeDispatch(testCtx(), store.OutcomeDispatchInputs{
+		NamespaceID: f.ns.ID, TraceID: parent.TraceID, ParentTaskID: parent.ID, Now: store.Now(),
+		Failures: []store.DispatchFailureInputs{{Capability: "gone", Version: 1}},
+	}); err != nil {
+		t.Fatalf("派发失败行: %v", err)
+	}
+	var failed *store.Task
+	for _, task := range traceTasks(t, f.db, f.ns.ID, parent.TraceID) {
+		if task.Phase == store.TaskFailed {
+			failed = task
+		}
+	}
+	if failed == nil {
+		t.Fatal("没找到派发失败行")
+	}
+	if err := New(f.db).DispatchTerminal(testCtx(), failed); err != nil {
+		t.Fatalf("唯一入口对已落事实的失败行应是 no-op: %v", err)
+	}
+	events := traceEventTypes(t, f.db, f.ns.ID, parent.TraceID)
+	if events[protocol.ReasonTaskFailed] != 0 {
+		t.Fatalf("同一条失败行出现第二份失败事实：%v", events)
+	}
+	if events[protocol.ReasonDownstreamMissing] != 1 {
+		t.Fatalf("原有失败事实被改动：%v", events)
+	}
+}
+
 func TestDispatchFailureIgnoresNonFailedTask(t *testing.T) {
 	f := newFailureFixture(t, &artifact.Fallback{To: "issue-record"})
 	task := f.seedFailed(t, protocol.ReasonTimeout)

@@ -174,8 +174,7 @@ type scanner interface {
 	Scan(dest ...any) error
 }
 
-// statsQueryer 是 dbMaintainStatsOnce / MaintainStats 共用的最小接口：
-// Open 阶段还没有 *DB（它由本函数末尾构造），只能把手上的 *sql.DB 传进来。
+// statsQueryer 是 Open 阶段维护入口能拿到的最小接口（那时还没有 *DB）。
 type statsQueryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -235,11 +234,8 @@ func maintainStatsOn(ctx context.Context, q statsQueryer, trigger string) ([]str
 		ran = append(ran, s)
 	}
 
-	// 建议集跑完之后再做漂移检查：两者是**或**的关系而不是二选一——
-	// 建议集非空（刚补完「缺失」的统计）时也要看一眼 tasks 是不是「过期」了；
-	// 反过来，漂移检查自己做 ANALYZE 之后 stat1 就新鲜了，下一轮它自己会静默。
-	// 放在这里而不是只在 MaintainStats 里，是为了让「重启一次」也能救回被漂移坑掉的库
-	// （启动时顺手刷新一次，比等 6h 更早）。
+	// 建议集与漂移检查是**或**的关系：建议集非空也要再看一眼 tasks 是否过期。放在这里
+	// （而不是只在 6h 任务里）是为了让重启一次也能救回被漂移坑掉的库。
 	if stmt, err := refreshDriftedStats(ctx, q, trigger); err != nil {
 		// 不动正确性：只是这一轮没刷新。下一轮（或下一次 Open）会再试。
 		slog.Warn("store: 行数漂移检查失败（不影响正确性，规划器可能暂时选不到最优索引）",
@@ -252,12 +248,10 @@ func maintainStatsOn(ctx context.Context, q statsQueryer, trigger string) ([]str
 	return ran, nil
 }
 
-// 漂移检查的参数：只关注 `tasks`——库里唯一会从「几百行」长到「百万行」的表，
-// 也是按命名空间/status 列表查询选索引时最容易被过期估计坑到的表。
+// 漂移检查只关注 `tasks`：唯一会从几百行长到百万行、且按 ns/status 选索引的表。
 const (
 	statsDriftTable = "tasks"
-	// 10 倍是 SQLite 自己 `PRAGMA optimize` 的 0x10000 位用的量级（也是
-	// 「规划器会开始选错索引」的量级）；比它小的差异对索引选择几乎没影响，不值一次 ANALYZE。
+	// 10 倍 = SQLite `PRAGMA optimize` 的 0x10000 位量级（规划器开始选错索引的量级）。
 	statsDriftFactor = 10
 )
 
@@ -315,36 +309,60 @@ func refreshDriftedStats(ctx context.Context, q statsQueryer, trigger string) (s
 	return stmt, nil
 }
 
-// stat1RowEstimate 读 sqlite_stat1 里某表的行数估计（= stat 列的第一个整数）。
+// stat1RowEstimate 读 sqlite_stat1 里某表的行数估计（= 表自身那条条目的 stat 首字段）。
 //
-// stat1 每条索引条目都以「该表行数」开头（后面是这个索引各前缀值的平均行数），
-// 所以随便取一条即可。ok=false 表示没有基线（sqlite_stat1 不存在，或该表没有条目）。
+// 优先 idx IS NULL；没有就回退到**非部分**索引的条目（部分索引的 stat 首字段是它自己的行数，
+// 空索引写 0）。ok=false 表示没有可信条目（不是「没有漂移」）。
 func stat1RowEstimate(ctx context.Context, q statsQueryer, table string) (est int64, ok bool, err error) {
-	rows, err := q.QueryContext(ctx, `SELECT stat FROM sqlite_stat1 WHERE tbl = ? LIMIT 1`, table)
+	// 两次查询而不是一条带优先级的 ORDER BY：非部分索引条目的 stat 首字段都是同一个表行数，
+	// 取哪条都等价，不需要排序（也不给「末键必须唯一」那条破平局检查添豁免）。
+	for _, query := range []string{
+		`SELECT stat FROM sqlite_stat1 WHERE tbl = ? AND idx IS NULL LIMIT 1`,
+		`SELECT stat FROM sqlite_stat1 WHERE tbl = ? AND idx IN
+		    (SELECT name FROM pragma_index_list(?) WHERE partial = 0) LIMIT 1`,
+	} {
+		args := []any{table}
+		if strings.Contains(query, "pragma_index_list") {
+			args = append(args, table)
+		}
+		stat, found, qerr := firstStat1Row(ctx, q, query, args...)
+		if qerr != nil {
+			return 0, false, qerr
+		}
+		if !found {
+			continue
+		}
+		fields := strings.Fields(stat)
+		if len(fields) == 0 {
+			continue
+		}
+		n, perr := strconv.ParseInt(fields[0], 10, 64)
+		if perr != nil {
+			return 0, false, fmt.Errorf("store: parse sqlite_stat1 stat %q: %w", stat, perr)
+		}
+		return n, true, nil
+	}
+	return 0, false, nil
+}
+
+// firstStat1Row 取 sqlite_stat1 里符合条件的第一条（没有条目 = found=false）。
+func firstStat1Row(ctx context.Context, q statsQueryer, query string, args ...any) (stat string, found bool, err error) {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		// 从没跑过 ANALYZE 时 sqlite_stat1 整张表都不存在——这就是「没有基线」，不是错误。
 		if strings.Contains(err.Error(), "no such table") {
-			return 0, false, nil
+			return "", false, nil
 		}
-		return 0, false, fmt.Errorf("store: read sqlite_stat1: %w", err)
+		return "", false, fmt.Errorf("store: read sqlite_stat1: %w", err)
 	}
 	defer rows.Close()
 	if !rows.Next() {
-		return 0, false, rows.Err()
+		return "", false, rows.Err()
 	}
-	var stat string
 	if err := rows.Scan(&stat); err != nil {
-		return 0, false, fmt.Errorf("store: scan sqlite_stat1: %w", err)
+		return "", false, fmt.Errorf("store: scan sqlite_stat1: %w", err)
 	}
-	fields := strings.Fields(stat)
-	if len(fields) == 0 {
-		return 0, false, nil
-	}
-	n, perr := strconv.ParseInt(fields[0], 10, 64)
-	if perr != nil {
-		return 0, false, fmt.Errorf("store: parse sqlite_stat1 stat %q: %w", stat, perr)
-	}
-	return n, true, nil
+	return stat, true, nil
 }
 
 // countTableRows 数一张表的真实行数（table 只来自本包写死的常量，不做外部输入）。

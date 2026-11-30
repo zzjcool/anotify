@@ -212,7 +212,8 @@ const (
 	ReasonNoDecision           = "no_decision"            // router 成功但没提交决策
 	ReasonRouterFailed         = "router_failed"          // router 失败/放弃：不执行结局
 	ReasonOutcomeDropped       = "outcome_dropped"        // 选中空动作结局（drop: []）
-	ReasonTaskFailed           = "task_failed"            // 没有结局表的任务终态失败观察行（failed / abandoned / cancelled；payload 带 failureReason 与 fallbackTasks）。
+	ReasonTaskFailed           = "task_failed"            // 没有结局表的任务终态失败观察行（payload 带 failureReason）。
+	ReasonOutcomeError         = "outcome_error"          // 结局派发本身失败（#802）：payload 带 error，链已断不再是「全部成功」。
 )
 
 // pruneReasons 是「事件已接收、下游没建 task」的观察原因（capability.md §8.3）。
@@ -238,6 +239,7 @@ var routeObservationReasons = []string{
 	ReasonTaskFailed,
 	ReasonOutcomeDropped,
 	ReasonOutcomeNotDeclared,
+	ReasonOutcomeError,
 }
 
 func IsRouteObservationReason(reason string) bool {

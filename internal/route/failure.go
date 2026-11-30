@@ -58,6 +58,8 @@ func (r *Router) DispatchFailure(ctx context.Context, task *store.Task) error {
 		return nil
 	}
 	fact, planErr := r.failureFact(ctx, task)
+	fact.MarkDispatched = planErr == nil
+	fact.Now = r.Now()
 	if _, err := r.db.RecordFailureFact(ctx, fact); err != nil {
 		return errors.Join(planErr, err)
 	}

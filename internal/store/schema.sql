@@ -844,7 +844,7 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_uploads_task
     ON task_artifact_uploads(task_id);
 
 -- +migration 16 dispatch_stale_rejects
--- #739：连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable。
+-- #739 连续「派了但回来的是过期/不匹配的拒绝」的次数（≠ attempt）；到上限落 failed + dispatch_unreachable
 ALTER TABLE tasks ADD COLUMN dispatch_stale_rejects INTEGER NOT NULL DEFAULT 0;
 
 -- +migration 17 node_auth_backfill
@@ -855,12 +855,20 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
--- +migration 19 session_token_hash
--- #589：会话令牌（Cookie anotify_session 的值）只存 sha256 十六进制，库里不再有可直接使用的凭据。
--- id 承担「可公开标识」的角色（列表接口、吊销路径、访问日志都能出现）；令牌原文只在 Set-Cookie 里。
--- 旧行一律作废（全部会话失效、重新登录）：SQL 里没有 sha256 可用，无法把「明文 id」
--- 反推成哈希，留着只会变成一张无法校验、却仍是明文的令牌表。
-ALTER TABLE sessions ADD COLUMN token_hash TEXT NOT NULL DEFAULT '';
-DELETE FROM sessions;
--- 鉴权热路径按 token_hash 取行，每个已登录请求一次，必须有索引。
-CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
+
+-- +migration 19 outcome_dispatched_at
+ALTER TABLE tasks ADD COLUMN outcome_dispatched_at INTEGER; -- #802：终态后置动作（结局派发 / 失败兜底事实 / 0 任务观察行）已落账的时刻；非空 = 补偿巡检不再重跑
+UPDATE tasks SET outcome_dispatched_at = finished_at -- 存量终态行视为已派过：历史库里它们都跑过当时的派发路径，不补会整库重放
+ WHERE finished_at IS NOT NULL AND phase IN ('succeeded', 'failed', 'abandoned', 'cancelled');
+CREATE INDEX IF NOT EXISTS idx_tasks_outcome_pending -- 补偿扫描（#802）只收「已终态、还没落后置动作」的少量行：代价跟漏账条数走
+    ON tasks(finished_at) WHERE finished_at IS NOT NULL AND outcome_dispatched_at IS NULL;
+
+-- +migration 20 outcome_dispatch_compensation
+ALTER TABLE tasks ADD COLUMN outcome_dispatch_attempts INTEGER NOT NULL DEFAULT 0; -- #802：补偿巡检已试过几次；到上限留 outcome_error 后置位（永久失败的行不许占住工作集）
+UPDATE tasks SET outcome_dispatched_at = COALESCE(result_accepted_at, finished_at) -- 块 19 只回填了有 finished_at 的行；节点时钟零值写成 NULL 的那批同样是历史，不补会整库重放
+ WHERE outcome_dispatched_at IS NULL AND COALESCE(result_accepted_at, finished_at) IS NOT NULL
+   AND phase IN ('succeeded', 'failed', 'abandoned', 'cancelled');
+DROP INDEX IF EXISTS idx_tasks_outcome_pending;
+CREATE INDEX IF NOT EXISTS idx_tasks_outcome_pending -- 锚服务端终态时刻（节点时钟不可信，finished_at 还可能被零值覆盖成 NULL）
+    ON tasks(COALESCE(result_accepted_at, finished_at))
+ WHERE COALESCE(result_accepted_at, finished_at) IS NOT NULL AND outcome_dispatched_at IS NULL;

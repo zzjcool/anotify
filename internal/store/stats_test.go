@@ -145,6 +145,41 @@ func TestMaintainStatsRefreshesDriftedStat1(t *testing.T) {
 	}
 }
 
+// TestRefreshDriftedStatsRunsAnalyzeOnRealDrift 单独跑漂移分支：MaintainStats 的 PRAGMA optimize 建议集能把死分支蒙成绿。
+func TestRefreshDriftedStatsRunsAnalyzeOnRealDrift(t *testing.T) {
+	db, _ := newTestDBFile(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := mkCap(nsID, "stats-probe", 1, nil)
+	if err := db.CreateCapability(ctx, withSpec(c)); err != nil {
+		t.Fatalf("create capability: %v", err)
+	}
+	mkSeqTaskBatch(t, db, nsID, "trace_probe_base", c, 100)
+	if _, err := db.Exec(`ANALYZE "tasks"`); err != nil {
+		t.Fatalf("baseline analyze: %v", err)
+	}
+	est, ok, err := stat1RowEstimate(ctx, db, statsDriftTable)
+	if err != nil || !ok {
+		t.Fatalf("tasks 有 10+ 索引时也必须读得到基线：est=%d ok=%v err=%v", est, ok, err)
+	}
+	if est < 90 || est > 110 {
+		t.Fatalf("基线估计 = %d，want ≈100（读到的可能是部分索引条目的自身行数）", est)
+	}
+	mkSeqTaskBatch(t, db, nsID, "trace_probe_grow", c, 2400)
+	stmt, err := refreshDriftedStats(ctx, db, statsTriggerMaintenance)
+	if err != nil {
+		t.Fatalf("refresh drifted stats: %v", err)
+	}
+	if stmt != `ANALYZE "tasks"` {
+		t.Fatalf("漂移分支没执行 ANALYZE（返回 %q）：#265 的运行期刷新成了死分支", stmt)
+	}
+	real := countTasks(t, db)
+	after, ok := taskStat1Rows(t, db)
+	if !ok || after < real*8/10 {
+		t.Fatalf("刷新后 stat1 估计 = %d（真实 %d），刷新没到位", after, real)
+	}
+}
+
 // TestMaintainStatsKeepsQuietWhenStat1IsFresh 统计新鲜时漂移检查必须静默。
 //
 // 漂移检查的代价是一条 `count(*)`，但不能“顺手 ANALYZE”：只要判定写错（比如拿错了

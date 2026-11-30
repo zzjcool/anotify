@@ -268,7 +268,7 @@ func (h *Hub) handleResult(ctx context.Context, sess *Session, f *protocol.TaskR
 		h.log.Warn("result disposition not ackable", "task_id", f.TaskID, "disposition", disposition)
 		return nil
 	}
-	// #522：结局只对 Recorded 执行（Duplicate 是幂等重放，再派一次会多出一组子任务）。放在 ack 之前：让「节点看到 accepted」蕴含「下游已建好」；失败只记日志，不拖垮 ack。
+	// #522/#802：结局只在 Recorded 时派发（重放的幂等闸在 store 的 outcome_dispatched_at 抢占里）；派发失败由巡检补跑并留 outcome_error，不拖垮 ack。
 	if disposition == store.TaskResultRecorded {
 		h.dispatchTerminalOutcome(ctx, f.TaskID)
 	}
@@ -287,20 +287,8 @@ func (h *Hub) dispatchTerminalOutcome(ctx context.Context, taskID string) {
 		h.log.Warn("terminal outcome: read task failed", "task_id", taskID, "err", err)
 		return
 	}
-	if err := h.router.OnTaskTerminal(ctx, task); err != nil {
-		h.log.Warn("join: settle failed", "task_id", taskID, "err", err)
-	}
-	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled {
-		if err := h.router.DispatchFailure(ctx, task); err != nil {
-			h.log.Warn("terminal outcome: failure backstop failed", "task_id", taskID, "err", err)
-		}
-		return
-	}
-	if len(task.Outcomes) == 0 {
-		return
-	}
-	if err := h.router.DispatchOutcome(ctx, task); err != nil {
-		h.log.Warn("router outcome: dispatch failed", "task_id", taskID, "err", err)
+	if err := h.router.DispatchTerminal(ctx, task); err != nil {
+		h.log.Warn("terminal outcome: dispatch failed", "task_id", taskID, "err", err)
 	}
 }
 

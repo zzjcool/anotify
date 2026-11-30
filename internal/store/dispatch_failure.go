@@ -153,10 +153,10 @@ func insertDispatchFailureTaskOn(ctx context.Context, ex queryExec, t *Task, in 
 	if _, err := ex.execContext(ctx,
 		`INSERT INTO tasks
 		   (id, namespace_id, trace_id, parent_task_id, capability_id, capability, version, digest, params,
-		    phase, attempt, error, created_at, finished_at)
-		 VALUES (?,?,?,?,NULL,?,?,?,?,?,?,?,?,?)`,
+		    phase, attempt, error, created_at, finished_at, outcome_dispatched_at)
+		 VALUES (?,?,?,?,NULL,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.NamespaceID, t.TraceID, parent, t.Capability, t.Version, "", "{}",
-		TaskFailed, 0, norm.Reason, t.CreatedAt, finished); err != nil {
+		TaskFailed, 0, norm.Reason, t.CreatedAt, finished, finished); err != nil {
 		return fmt.Errorf("insert dispatch failure task %s: %w", t.ID, err)
 	}
 	payload, err := json.Marshal(dispatchFailurePayload{

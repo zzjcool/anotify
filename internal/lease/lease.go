@@ -17,7 +17,12 @@ import (
 // DefaultInterval 是巡检循环的默认间隔。
 const DefaultInterval = 30 * time.Second
 
+const terminalDispatchBatch = 50
+
 // Report 是一轮巡检的结果（部分成功也如实返回：删了就要有人知道）。
+//
+// TerminalCompensated / TerminalGaveUp 是终态后置动作补偿的结果（#802）：前者只计**真的
+// 落账**的条数（回调返回 nil 不算），后者计试到上限后放弃的条数。
 type Report struct {
 	// LeasesRequeued 是按 maxAttempts 预算回到 pending 的条数（失联，不看 idempotent）。
 	LeasesRequeued int `json:"leasesRequeued"`
@@ -27,14 +32,17 @@ type Report struct {
 	// Retention 是本轮保留期清理的计数（含各 TTL 与是否被跳过/截断）。
 	Retention store.RetentionStats `json:"retention"`
 	// StatsRefreshed 是本轮重建了 SQLite 统计的表名（空 = 统计新鲜）。
-	StatsRefreshed []string `json:"statsRefreshed"`
+	StatsRefreshed      []string `json:"statsRefreshed"`
+	TerminalCompensated int      `json:"terminalCompensated"`
+	TerminalGaveUp      int      `json:"terminalGaveUp"`
 }
 
 // Sweeper 是巡检器。
 type Sweeper struct {
-	db          *store.DB
-	log         *slog.Logger
-	onAbandoned func(ctx context.Context, taskID string) // 终态回调；可空（#700）。
+	db                *store.DB
+	log               *slog.Logger
+	onAbandoned       func(ctx context.Context, taskID string) // 终态回调；可空（#700）。
+	onTerminalPending func(ctx context.Context, task *store.Task) error
 }
 
 // NewSweeper 构造巡检器。
@@ -49,9 +57,20 @@ func (s *Sweeper) OnAbandoned(fn func(ctx context.Context, taskID string)) {
 	s.onAbandoned = fn
 }
 
-// RunOnce 跑一轮：过期租约回收 → 保留期清理 → 统计维护。
+// OnTerminalPending 注册终态后置动作的补偿回调（#802）。扫描到的任务交给它重跑一次：
+// 「先落终态、再派发」之间崩掉的那一段就靠它接上；回调不必自己处理重复（store 侧
+// 的 outcome_dispatched_at 抢占把落账钉成最多一次）。
 //
-// 三个阶段互不连坐：租约阶段失败仍会尝试保留期（错误用 errors.Join 汇总返回），
+// 返回 error 表示这一次没补成：Sweeper 会累计尝试次数，到
+// store.OutcomeDispatchMaxAttempts 留一条 outcome_error 后置位、不再重试。
+// 返回 nil 也不算落账：判据是 tasks.outcome_dispatched_at 真的置上了。
+func (s *Sweeper) OnTerminalPending(fn func(ctx context.Context, task *store.Task) error) {
+	s.onTerminalPending = fn
+}
+
+// RunOnce 跑一轮：过期租约回收 → 终态后置动作补偿 → 账本收敛 → 保留期清理 → 统计维护。
+//
+// 各阶段互不连坐：某一阶段失败仍会尝试后面的阶段（错误用 errors.Join 汇总返回），
 // 保留期失败也不吞掉已完成的计数。
 func (s *Sweeper) RunOnce(ctx context.Context, now int64) (Report, error) {
 	if now == 0 {
@@ -74,6 +93,39 @@ func (s *Sweeper) RunOnce(ctx context.Context, now int64) (Report, error) {
 	if requeued > 0 || len(abandoned) > 0 {
 		s.log.Info("lease sweep recovered lost leases",
 			"requeued", requeued, "abandoned", len(abandoned))
+	}
+	if s.onTerminalPending != nil {
+		pending, perr := s.db.PendingTerminalDispatches(ctx, terminalDispatchBatch)
+		if perr != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("lease: 终态后置动作补偿扫描: %w", perr))
+		}
+		for _, task := range pending {
+			cause := "回调返回成功但没有置 outcome_dispatched_at"
+			if err := s.onTerminalPending(ctx, task); err != nil {
+				cause = err.Error()
+			}
+			rev, rerr := s.db.RecordOutcomeCompensation(ctx, task.ID, cause, store.OutcomeDispatchMaxAttempts)
+			switch {
+			case rerr != nil:
+				runErr = errors.Join(runErr, fmt.Errorf("lease: 终态后置动作补偿 %s: %w", task.ID, rerr))
+			case rev.Dispatched:
+				report.TerminalCompensated++
+			case rev.GivenUp:
+				report.TerminalGaveUp++
+				s.log.Error("lease sweep gave up terminal dispatch",
+					"event", "lease.terminal.dispatch_gave_up",
+					"task_id", task.ID, "trace_id", task.TraceID,
+					"attempts", rev.Attempts, "cause", cause)
+			default:
+				s.log.Warn("lease sweep terminal dispatch retry left pending",
+					"task_id", task.ID, "trace_id", task.TraceID,
+					"attempts", rev.Attempts, "cause", cause)
+			}
+		}
+		if report.TerminalCompensated > 0 || report.TerminalGaveUp > 0 {
+			s.log.Info("lease sweep compensated terminal dispatch",
+				"compensated", report.TerminalCompensated, "gaveUp", report.TerminalGaveUp)
+		}
 	}
 	converged, cerr := s.db.ConvergeTerminalLedgers(ctx, now)
 	report.LedgersConverged = converged

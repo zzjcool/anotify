@@ -3096,8 +3096,9 @@ components:
           description: |
             观察原因码（`events.type`，闭集见 `internal/protocol/enums.go`）：剪枝码、
             决策通道观察码（`no_decision` / `router_failed` / `task_failed` /
-            `outcome_dropped` / `outcome_not_declared`），以及被拒绝的 emit
-            （`target_not_declared`）。
+            `outcome_dropped` / `outcome_not_declared` / `outcome_error`），以及被拒绝的 emit
+            （`target_not_declared`）。`outcome_error` 是结局派发本身失败（#802）：链断在这里，
+            不是「全部成功」。
 
             这里比事件信封的 `EventPruneFact` **更宽**：失败事实行（`downstream_missing` /
             `task_failed`）的 `payload.taskId` 就是那个失败任务，所以按任务归属会落在它的
