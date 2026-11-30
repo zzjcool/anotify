@@ -4,27 +4,21 @@
 
 ## 未发布
 
-### 编排（routing / store）
+### 中枢（anotify）
 
-- 新增**扇出后的扇入汇聚**（`spec.join`，issue #812）：能力声明
-  `join: {policy, to}` 后，它 emit 出去的子任务成为一个屏障的成员；成员按策略收敛、
-  且父任务已收口时，中枢派发 `to` 并把握手事实作为参数 `join`
-  （`{group, policy, count, complete, members[]}`）传下去。
-  - 策略封闭词表：`all_settled`（全部终态）/ `all_succeeded`（全部成功）/
-    `first_succeeded`（第一个成功就汇总，父任务仍在跑也派发）。
-  - `join` 与 `next` 同属路由事实：不参与 foldKey / digest（改汇聚策略不长新版本）。
-  - 成员只算**这条能力 emit 出来的子任务**（`task_join_members`），fallback/结局表派发的
-    子任务不会被误算进屏障；结算用 `settled_at` 的 CAS 收敛成恰好一次派发，
-    巡检（2s）兜底不经过节点结果的终态。
-  - 边界：`to` 必须 ∈ `spec.next`（写入期 `join_invalid` 拒绝）；目标是普通下游，
-    派发仍走 emit 同一条路径（钉版 / 预算 / 开关 / 剪枝语义不分叉）。
-  - 载荷体积有硬预算（`params.join` ≤ 32KiB，远小于单条任务的 120KiB）：
-    成员的 summary / error / artifacts 各有上限，超预算时按「产物 → 错误 → 摘要 → 尾部成员」
-    逐级降级并置 `truncated`；若目标能力自己的默认参数仍把参数撞过上限，
-    屏障结算成**终态事实**（`router_failed` 观察行，不再每 2s 重试同一行）。
-  - `spec.join` 可原地改 / 清除：`PATCH …/capabilities/{name}` 的 `spec.join`（对象 = 新声明，
-    `null` = 清除，与 `next` 同一个请求里变都行）；同版本同内容但 `join` 不同的
-    `POST` 不再默默丢弃声明 —— 返回 400 `routing_differs`，指向 PATCH 或抬版本号。
+- **安全：自助注册默认关闭**（#574）。新增 `ANOTIFY_REGISTRATION`：
+  - `first-user-only`（**默认**）：只有空库的首个注册者可以建号（成为管理员），之后三条注册入口
+    （Passkey `register/options` + `register`、密码注册）一律 `403 registration_closed`；
+  - `open`：旧的「谁都能注册」行为，启动时打一条 WARN（公网部署不要用）。
+    显式配 `invite` 会拒绝启动——邀请表随第 2 步落地。
+  - **升级注意**：这是行为变更。已有用户的部署升级后注册会立刻关闭；要保留旧习惯请设
+    `ANOTIFY_REGISTRATION=open`。启动日志新增 `server.registration.configured`（含 `policy` /
+    `users_existing` / `accepting_registration`），`open` 额外打 `server.registration.open` WARN。
+- 新增匿名只读 `GET /v1/auth/registration` → `{"registration":"open"|"closed"}`（空库 + `first-user-only`
+  折算为 `open`），供登录页判断是否展示注册入口；限流 120/min/IP。
+- Passkey 注册两跳（`register/options`、`register`）补 IP 限流 10/min/IP（#574：此前只有密码注册有限流）。
+- 注册闸门在 store 的注册事务内判定（`BEGIN IMMEDIATE` 里数 `users`，与 INSERT 同事务），
+  所以并发首注册仍然恰好一个账号成功。
 
 ### 节点（anode）
 

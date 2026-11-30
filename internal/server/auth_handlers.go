@@ -60,9 +60,10 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	// 匿名端点：IP 维限流**先于读 body**（与密码登录 / 恢复码登录同一顺序）。
-	// 这一跳会往 challenge 表里放一条，没有闸门就是匿名可增长的内存表（#618）。
-	if rateLimitedWebAuthnRegister(w, r) {
+	if rateLimited(w, rlPasskeyRegisterIP, clientIP(r)) {
+		return
+	}
+	if !h.registrationGate(w, r) {
 		return
 	}
 	var req usernameReq
@@ -91,8 +92,10 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	// 匿名写入口：第二跳会写 users 行并签发 8 个 argon2 恢复码，必须与 options 同闸门。
-	if rateLimitedWebAuthnRegister(w, r) {
+	if rateLimited(w, rlPasskeyRegisterIP, clientIP(r)) {
+		return
+	}
+	if !h.registrationGate(w, r) {
 		return
 	}
 	// username 从 query 传（WebAuthn 断言在 body）
@@ -103,6 +106,10 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 	}
 	sessID, codes, err := h.svc.FinishRegister(username, r)
 	if err != nil {
+		if errors.Is(err, store.ErrRegistrationClosed) {
+			writeRegistrationClosed(w, r)
+			return
+		}
 		slog.Warn("register failed",
 			"event", "auth.register.fail",
 			"ip", clientIP(r),
@@ -710,6 +717,9 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 	if rateLimited(w, rlPasswordRegisterIP, clientIP(r)) {
 		return
 	}
+	if !h.registrationGate(w, r) {
+		return
+	}
 	var req struct {
 		Username    string `json:"username"`
 		Password    string `json:"password"`
@@ -726,7 +736,12 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 	sessID, codes, err := h.svc.RegisterWithPassword(
 		r.Context(), req.Username, req.DisplayName, req.Password, auth.DeviceNameFromUA(r.UserAgent()))
 	if err != nil {
-		// 文案原样回给前端（由 auth 层给定）；不记 username、不记明文、不记哈希。
+		if errors.Is(err, store.ErrRegistrationClosed) {
+			writeRegistrationClosed(w, r)
+			return
+		}
+		// 文案原样回给前端（用户名已存在 / 密码太短 / 用户名不合法都由 auth 层给定）；
+		// 不记 username、不记明文、不记哈希。
 		slog.Warn("password register failed",
 			"event", "auth.register.fail",
 			"ip", clientIP(r),

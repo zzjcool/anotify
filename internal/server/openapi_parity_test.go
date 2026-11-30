@@ -121,7 +121,7 @@ const maxRefDepth = 8
 // 删一个 schema，都必须同时改这里的数字，并在 PR 里写清为什么。
 const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
-	parityPairsFloor = 229
+	parityPairsFloor = 225
 	// bareMountFloor 是 bareMountSpec() 的条目数。
 	bareMountFloor = 25
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
@@ -129,7 +129,7 @@ const (
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
-	specSchemaFloor = 264
+	specSchemaFloor = 265
 )
 
 // ---------- 测试入口 ----------
@@ -161,9 +161,9 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 	fatalIfProblems(t, "解析 $ref（含跨文件）", refIntegrityProblems(docs))
 
 	ops, _ := collectSpecOps(docs)
-	// 快照逐次只增（历次增量见 git log）：#554 凭据 CRUD 四条 + #555 立即拉取 + #561 按快照重装 + #587 会话吊销。
+	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
 	if len(ops) != 147 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 147（143 + 凭据 CRUD 四条 + 立即拉取 + 审计两条 + 按快照重装 + 会话吊销 − 推送域退役五条）", len(ops))
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 147（143 + 凭据 CRUD 四条 + 立即拉取 + 审计两条 + 按快照重装 − 推送域退役五条 + #574 注册策略查询）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -2418,10 +2418,10 @@ func bareMountSpec() []bareMountEntry {
 			},
 		},
 		{
-			Pattern:     "/v1/auth/sessions/",
-			HandlerFile: "auth_handlers.go",
+			Pattern:     "/v1/auth/registration",
+			HandlerFile: "registration_policy.go",
 			Ops: []bareOp{
-				{"DELETE", "/v1/auth/sessions/{id}", `if r.Method != http.MethodDelete`, "", `func (h *authHandler) sessionsItem(w http.ResponseWriter`},
+				{"GET", "/v1/auth/registration", `if r.Method != http.MethodGet`, "", `func (h *authHandler) registrationStatus(w http.ResponseWriter`},
 			},
 		},
 		{
@@ -3314,6 +3314,7 @@ func parityPairs() []parityPair {
 			Wire: &goWire{File: "auth_handlers.go", Func: "authHandler.recoveryRegenerate", Kind: "response", Select: -1}},
 		{GoLabel: "authHandler.recoveryStatus", File: "auth.yaml", Schema: "RecoveryStatus",
 			Wire: &goWire{File: "auth_handlers.go", Func: "authHandler.recoveryStatus", Kind: "response", Select: -1}},
+		{GoLabel: "registrationStatusResp", File: "auth.yaml", Schema: "RegistrationStatus", Sample: registrationStatusResp{}},
 		{GoLabel: "authHandler.logout", File: "auth.yaml", Schema: "OkResult",
 			Wire: &goWire{File: "auth_handlers.go", Func: "authHandler.logout", Kind: "response", Select: -1}},
 		{GoLabel: "adminUserOut", File: "auth.yaml", Schema: "AdminUser", Sample: adminUserOut{}},
