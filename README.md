@@ -176,7 +176,8 @@ make dev-local    # 只起本地 server，不起 tunnel
 | `make dev-local` | 开发：只起本地，不起 tunnel |
 | `make build` | 构建两个产品二进制：`anotify`（内嵌指纹前端）+ `anode`（节点） |
 | `make test` | Go 单元测试 |
-| `make ci` | PR 门禁：gofmt / vet / build / 单元测试（与 GitHub Actions 相同，不含 e2e） |
+| `make ci` | PR 快门禁：契约 / 棘轮 / lint / 单测（不含 e2e） |
+| `make pr-ready` | 推送前放行：`make ci` + 按改动选择的 e2e（与 GitHub PR 相同） |
 | `make e2e` | 全量端到端测试（~57s，968 断言） |
 | `make e2e-one S=auth_flow` | 只跑某个套件 |
 
@@ -217,7 +218,8 @@ URL 每次都变，Passkey 随即失效。
 ### 测试
 
 ```bash
-make ci                  # 与 CI 相同：gofmt + 前端 embed 产物 + vet + build + 单元测试
+make ci                  # PR 快门禁：契约 + 棘轮 + lint + 前端 embed 产物 + 单测
+make pr-ready            # 推送前放行：上面那条再加按改动选择的 e2e
 make test                # Go 单元测试（独立于 e2e；默认不嵌入 dist）
 make e2e                 # 全量端到端测试（~57s，并行，968 断言）
 make e2e-one S=auth_flow # 只跑某个套件
