@@ -300,12 +300,16 @@ func (s *Service) PreviewSource(ctx context.Context, src *store.Source, eventTyp
 	if strings.TrimSpace(eventType) == "" {
 		eventType = src.Name
 	}
+	return s.planPreview(ctx, src, eventType, assembled)
+}
+
+func (s *Service) planPreview(ctx context.Context, src *store.Source, eventType string, payload map[string]any) (*Preview, error) {
 	preview := &Preview{Targets: []PreviewTarget{}, Pruned: []route.Prune{}}
-	if prune := route.ValidatePayload(s.payloadSchema(src), assembled); prune != nil {
+	if prune := route.ValidatePayload(s.payloadSchema(src), payload); prune != nil {
 		preview.Pruned = append(preview.Pruned, *prune)
 		return preview, nil
 	}
-	plan, err := s.router.PlanFromSource(ctx, src, "preview", eventType, assembled)
+	plan, err := s.router.PlanFromSource(ctx, src, "preview", eventType, payload)
 	if err != nil {
 		return nil, err
 	}
