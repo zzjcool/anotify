@@ -6,7 +6,7 @@
 //   · real（默认）：事实只能由产品自己长出来。夹具用真实事件入口 + 一个守协议的
 //     节点（fixtures/f3/f3-node.mjs）造出**同语义**的事实，断言按真实派生值对齐：
 //     KPI = /v1/stats 与 TaskList 的真实计数；trace 节点数 = readmodel.tasks；
-//     事件面板显示每一条事件的真实 eventType；剪枝面板显示真实原因码。
+//     事件面板显示每一条事件的真实 eventType；剪枝面板显示真实原因码对应的人话（#572）。
 // 两条分支都不放宽：mock 分支保留原来的固定值断言，real 分支把每个数字都先读成
 // 真实事实再等值比较（不写“至少/不为空”这种无法证伪的形状）。
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ export async function observability(d, mode) {
   * 病根（#493）：events 页的查询是**事件驱动**的（change/submit/refresh 各一轮），每轮先
   * 把 `#ev-list` 换成骨架行（reset() → skeletonRows()）再等 fetch 回来画行；骨架行没有文本
   * ⇒ 窗口里 innerText/textContent 都是空串，断言读到空气（CI 上 observe-events 的偶发红
-  * `did not match /Ingested/. Input: ''`）。所以读面板前必须等「这一轮真的画完」：没有
+  * `did not match /<列表断言>/. Input: ''`）。所以读面板前必须等「这一轮真的画完」：没有
   * aria-busy、没有骨架行。`#ev-list article` 计数不能当锚点：旧行在被顶掉之前也满足计数，骨架窗口里是 0。 */
  const settledList = () => page.waitForFunction(() => {
    const list = document.getElementById('ev-list');
@@ -101,10 +101,35 @@ export async function observability(d, mode) {
     await settledList();
     /* 严重度字段 `spec.type` 在 v4 **不存在**（events.yaml 刻意不带 Normal/Warning）。
      * 之前 mock 硬塞了它，把「真实数据里第三个 chip 是空药丸」这个 bug 藏住了；
-     * mock 已对齐真实 wire，这里两种模式都断言**真实字段** reason。 */
-    const opened = (await calls()).find(c => c.url.includes('/console/events'))?.response?.items?.[0];
-    assert.ok(opened?.spec?.reason, '事件必须带 spec.reason');
-    assert.match(await page.locator('#ev-list').innerText(), new RegExp(opened.spec.reason));
+     * mock 已对齐真实 wire，这里两种模式都断言**真实字段** reason。
+     * #572：reason 也是机器码（Ingested / Pruned），界面只说人话 —— Ingested 是正常
+     * 投递的恒量（信息量为零），**不占药丸位**；只有异常态才出药丸，文本取自字典
+     * `code.event_reason.<码>`。所以断言按「API 事实 → 该码在页面上的表现」逐行对账，
+     * 而不是拿 wire 码去 match 界面文本（那样 #572 之后必假红）。 */
+    const listed = (await calls()).findLast(c => c.url.includes('/console/events') && c.response)?.response;
+    assert.ok(Array.isArray(listed?.items) && listed.items.length, '事件列表必须真的拿回过一页事件');
+    const evDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
+    const evRows = await page.locator('#ev-list article[data-uid]').evaluateAll((nodes) => nodes.map((n) => ({
+      uid: n.getAttribute('data-uid'),
+      text: n.innerText,
+      pills: [...n.querySelectorAll('.ev-reason')].map((p) => ({ text: (p.textContent || '').trim(), title: p.getAttribute('title') })),
+    })));
+    assert.ok(evRows.length >= listed.items.length, '列表必须画出 API 返回的每一行，实际 ' + evRows.length + ' / ' + listed.items.length);
+    for (const item of listed.items) {
+      const reason = item.spec?.reason;
+      assert.ok(reason, '事件必须带 spec.reason');
+      const row = evRows.find((r) => r.uid === item.metadata.uid);
+      assert.ok(row, '列表必须画出 API 返回的这条事件 ' + item.metadata.uid);
+      if (reason === 'Ingested') {
+        assert.equal(row.pills.length, 0, '#572：Ingested 不占药丸位（实际：' + JSON.stringify(row.pills) + '）');
+        assert.ok(!row.text.includes('Ingested'), '#572：机器码不得当页面文案（实际：' + row.text + '）');
+      } else {
+        const label = evDict['code.event_reason.' + reason];
+        assert.equal(typeof label, 'string', '字典必须有 code.event_reason.' + reason + '（否则异常态只能露出 wire 码）');
+        assert.equal(row.pills.length, 1, '#572：异常态必须出一条 reason 药丸（实际：' + JSON.stringify(row.pills) + '）');
+        assert.equal(row.pills[0].text, label, '#572：药丸必须显示人话「' + label + '」（实际：' + row.pills[0].text + '）');
+      }
+    }
     /* 空 chip 守卫：v4 没有 severity，页面不许再渲染空的 .ev-chip/.ix-chip——
      * 空 chip 被 44px 最小触控尺寸撑成空圆圈（用户实拍的那张图）。 */
     const emptyChips = await page.locator('#ev-list .ev-chip').evaluateAll((els) =>
@@ -237,7 +262,12 @@ export async function observability(d, mode) {
       assert.equal(await settledText('#trace-graph .hud-active'),
         'replay ended · ' + (cards.length - open) + '/' + cards.length + ' tasks finished · 1 failed',
         'HUD 分母必须是任务卡数（7），不是图节点数（6）');
-      assert.match(await page.locator('#trace-pruned').innerText(), /param_schema/);
+      /* #572：剪枝码走人话（prune.<码>），wire 码不再当页面文案。期望值取自运行时字典。 */
+      const mockPruneDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
+      assert.equal(typeof mockPruneDict['prune.param_schema'], 'string', '字典必须有 prune.param_schema');
+      const mockPrunedText = await page.locator('#trace-pruned').innerText();
+      assert.ok(mockPrunedText.includes(mockPruneDict['prune.param_schema']),
+        '剪枝面板必须显示人话「' + mockPruneDict['prune.param_schema'] + '」，实际：' + mockPrunedText);
       assert.match(await page.locator('#trace-events').innerText(), /capability.emit/);
       assert.equal((await calls()).filter(c => c.url.includes('/traces/')).length, 1);
       assert.match(await page.locator('#trace-tasks [data-task="tsk_mock_4"]').innerText(), /3\/3/);
@@ -264,10 +294,17 @@ export async function observability(d, mode) {
     assert.equal(await count('#trace-graph.flograph--silk'), 1);
     assert.ok(await count('#trace-graph svg'));
     assert.equal(await count('#trace-graph .sl-node'), model.body.tasks.length);
-    // 剪枝面板必须逐条显示 readmodel 里的真实原因码（夹具造的是 param_schema）。
+    /* 剪枝面板必须逐条显示 readmodel 里的真实原因码——以**人话**（#572：界面只说
+     * 人话，wire 码不是文案）。期望值取自运行时字典 `prune.<码>`，四语改词自动跟随；
+     * 原码仍由 `fact.spec.eventType` 的 readmodel 断言（以及折叠的工具 JSON）钉住。 */
+    const pruneDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
     for (const fact of model.body.pruned) {
       assert.equal(fact.spec.eventType, 'param_schema');
-      assert.match(await page.locator('#trace-pruned').innerText(), new RegExp(fact.spec.eventType));
+      const pruneLabel = pruneDict['prune.' + fact.spec.eventType];
+      assert.equal(typeof pruneLabel, 'string', '字典必须有 prune.' + fact.spec.eventType + '（否则页面只能露出 wire 码）');
+      const prunedText = await page.locator('#trace-pruned').innerText();
+      assert.ok(prunedText.includes(pruneLabel), '剪枝面板必须显示人话「' + pruneLabel + '」，实际：' + prunedText);
+      assert.ok(!prunedText.includes(fact.spec.eventType), '#572：剪枝码不得当页面文案，实际：' + prunedText);
     }
     // 事件面板必须显示 readmodel 里每条事件的真实 eventType（v4 没有 mock 的
     // `capability.emit`：剪枝观察行的 type 就是原因码）。

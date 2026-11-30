@@ -107,6 +107,7 @@ CAPTURED_SHELL=""
 CAPTURED_PATH=""
 TOKFILE=""
 SERVICE_ASSUMED="no"
+RUNNER_UNKNOWN="no"
 # 升级前停掉的旧实例（system|user）：install/restart/预检失败时要把它恢复回去，
 # 否则一次失败的升级 = 节点掉线（D8“重跑=升级”不该有这个副作用）。
 STOPPED_UNIT=""
@@ -354,6 +355,7 @@ require_runner() {
 	if [ "$SERVICE" = "system" ] && [ "$RUN_USER_KNOWN" != "yes" ]; then
 		# 预演不该因为"真跑会拒"而直接退出：先把整份计划打出来，并说清真跑会怎样。
 		if [ "$DRY_RUN" = "yes" ]; then
+			RUNNER_UNKNOWN="yes"
 			warn "以 root 预演且没有 SUDO_USER：预演里 unit 的 User= 暂用 root 占位；真跑时这里会拒绝（unit 必须写 User=<安装者>）"
 			return 0
 		fi
@@ -1335,6 +1337,15 @@ report() {
 	step "结论"
 	if [ "$DRY_RUN" = "yes" ]; then
 		info "安装预演（dry-run，系统没动）——真跑起来会是这个样子："
+	fi
+	if [ "$DRY_RUN" = "yes" ] && [ "$SERVICE" = "system" ] && [ "$RUNNER_UNKNOWN" = "yes" ]; then
+		info "真跑会被拒绝：以 root 直接运行无法确定服务运行身份（服务单元要写 User=<安装者>）"
+		info "  节点      $NAME"
+		info "  中枢      $SERVER_WS"
+		info "  替代做法  ① 用普通用户重跑，由脚本自己做 sudo"
+		info "            ② 只落盘：加 --prefix <可写目录> --no-systemd"
+		info "            ③ 容器里用 --no-systemd（容器内 root 就是该服务的身份）"
+		return
 	fi
 	case "$SERVICE" in
 	system | user)

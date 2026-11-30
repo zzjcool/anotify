@@ -140,7 +140,6 @@ func TestHeartbeatClosesSilentlyDeadLink(t *testing.T) {
 		defer conn.Close(websocket.StatusNormalClosure, "done")
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
-		// 读循环一直跑：ping 会被应答，控制面看起来完全健康。
 		for {
 			if _, err := readFrame(ctx, conn); err != nil {
 				return
@@ -216,6 +215,348 @@ func TestHeartbeatClosesSilentlyDeadLink(t *testing.T) {
 	}
 	if conns.Load() < 2 {
 		t.Fatalf("应已重连，实际连接数 %d", conns.Load())
+	}
+}
+
+// ackSpy 只截 lease.ack，其余接口委派：心跳用例要证明否定回执真的到达 handler，而不是被丢弃。
+type ackSpy struct {
+	Handler
+	ExecHandler
+	acks chan *protocol.LeaseAckFrame
+}
+
+func (s ackSpy) HandleLeaseAck(f *protocol.LeaseAckFrame) { s.acks <- f }
+
+func ptrBool(v bool) *bool { return &v }
+
+// TestHeartbeatAwaitSlotsArePerKind 钉住 #791：只有配对回执才清零等待，新会话必须复位上一代的等待。
+func TestHeartbeatAwaitSlotsArePerKind(t *testing.T) {
+	const dummyURL = "ws://127.0.0.1:1"
+	client, err := New(dummyURL, "node-secret", testNode(t, dummyURL, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.noteAwaitAck(&protocol.LeaseRenewFrame{Type: protocol.FrameLeaseRenew, TaskID: "t", Attempt: 1, LeaseID: "l"})
+	if client.oldestWait() == 0 {
+		t.Fatal("lease.renew 必须登记等待回执")
+	}
+	for _, unpaired := range []any{
+		&protocol.TaskDispatchFrame{Type: protocol.FrameTaskDispatch, TaskID: "t"},
+		&protocol.ConfigChangedFrame{Type: protocol.FrameConfigChanged, Revision: "1"},
+		&protocol.ResultAckFrame{Type: protocol.FrameResultAck, TaskID: "t", Attempt: 1, Accepted: true},
+	} {
+		client.noteInbound(unpaired)
+		if client.awaitRenew.Load() == 0 {
+			t.Fatalf("%T 不是 lease.renew 的回执，却清掉了等待（丢失的回执会被业务流量掩盖）", unpaired)
+		}
+		if client.lastFrame.Load() == 0 {
+			t.Fatalf("%T 到达后 lastFrame 必须刷新", unpaired)
+		}
+	}
+	client.noteInbound(&protocol.LeaseAckFrame{Type: protocol.FrameLeaseAck, TaskID: "t", Attempt: 1, LeaseID: "l"})
+	if client.awaitRenew.Load() != 0 || client.oldestWait() != 0 {
+		t.Fatal("配对的 lease.ack 必须清零等待")
+	}
+	client.noteAwaitAck(&protocol.TaskResultFrame{Type: protocol.FrameTaskResult})
+	if client.awaitResult.Load() == 0 {
+		t.Fatal("task.result 必须登记等待")
+	}
+	client.noteInbound(&protocol.LeaseAckFrame{Type: protocol.FrameLeaseAck, TaskID: "t", Attempt: 1, LeaseID: "l"})
+	if client.awaitResult.Load() == 0 {
+		t.Fatal("lease.ack 不是 task.result 的回执，却清掉了 result 等待")
+	}
+	for _, accepted := range []*bool{nil, ptrBool(true), ptrBool(false)} {
+		client.resetHeartbeat()
+		client.noteAwaitAck(&protocol.TaskResultFrame{Type: protocol.FrameTaskResult})
+		client.noteInbound(&protocol.ResultAckFrame{
+			Type: protocol.FrameResultAck, TaskID: "t", Attempt: 1,
+			Accepted: accepted != nil && *accepted,
+		})
+		if client.awaitResult.Load() != 0 {
+			t.Fatalf("配对的 result.ack 必须清零 result 等待（accepted=%v）", accepted)
+		}
+		client.noteAwaitAck(&protocol.LeaseRenewFrame{Type: protocol.FrameLeaseRenew, TaskID: "t", Attempt: 1, LeaseID: "l"})
+		client.noteInbound(&protocol.LeaseAckFrame{
+			Type: protocol.FrameLeaseAck, TaskID: "t", Attempt: 1, LeaseID: "l", Accepted: accepted,
+		})
+		if client.awaitRenew.Load() != 0 {
+			t.Fatalf("配对的 lease.ack 必须清零 renew 等待（accepted=%v）", accepted)
+		}
+	}
+	client.awaitRenew.Store(100)
+	client.awaitResult.Store(200)
+	if got := client.oldestWait(); got != 100 {
+		t.Fatalf("oldestWait 必须取两个槽里最早的时刻，得到 %d", got)
+	}
+	client.resetHeartbeat()
+	client.noteAwaitAck(&protocol.TaskEmitFrame{Type: protocol.FrameTaskEmit})
+	if client.oldestWait() != 0 {
+		t.Fatal("task.emit 不进心跳判据（它有自己的 30s 有界等待，放弃后没有清零点）")
+	}
+	client.noteInbound(&protocol.ConfigChangedFrame{Type: protocol.FrameConfigChanged})
+	client.resetHeartbeat()
+	if client.oldestWait() != 0 || client.lastFrame.Load() != 0 {
+		t.Fatal("新会话必须复位上一代的等待与最后帧时刻")
+	}
+}
+
+// TestHeartbeatNotVouchedByUnpairedFrames 是 #661 与 #791 的交点：中枢一直在下发别的帧，但
+// lease.renew 的回执永远不来 —— 那是真的丢了，必须断开重连。
+func TestHeartbeatNotVouchedByUnpairedFrames(t *testing.T) {
+	var conns atomic.Int64
+	helloCh := make(chan struct{}, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != StreamPath {
+			http.NotFound(w, r)
+			return
+		}
+		conn := acceptWS(t, w, r)
+		if conn == nil {
+			return
+		}
+		conns.Add(1)
+		helloCh <- struct{}{}
+		defer conn.Close(websocket.StatusNormalClosure, "done")
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		defer cancel()
+		var writers sync.WaitGroup
+		writers.Add(1)
+		go func() {
+			defer writers.Done()
+			tick := time.NewTicker(15 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					if err := writeFrame(ctx, conn, &protocol.ConfigChangedFrame{Type: protocol.FrameConfigChanged, Revision: "1"}); err != nil {
+						return
+					}
+					if err := writeFrame(ctx, conn, &protocol.ResultAckFrame{
+						Type: protocol.FrameResultAck, TaskID: "other", Attempt: 1, Accepted: true,
+					}); err != nil {
+						return
+					}
+				}
+			}
+		}()
+		for {
+			if _, err := readFrame(ctx, conn); err != nil {
+				break
+			}
+		}
+		cancel()
+		writers.Wait()
+	}))
+	defer srv.Close()
+
+	client, err := New(wsURL(srv.URL), "node-secret-token", testNode(t, wsURL(srv.URL), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const heartbeat = 150 * time.Millisecond
+	client.HeartbeatTimeout = heartbeat
+	client.HeartbeatInterval = 20 * time.Millisecond
+	client.Logf = t.Logf
+	client.Sleep = func(ctx context.Context, d time.Duration) error {
+		if d > 20*time.Millisecond {
+			d = 20 * time.Millisecond
+		}
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		_ = client.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-runDone:
+		case <-time.After(testTimeout):
+			t.Error("Run 未退出")
+		}
+	})
+
+	select {
+	case <-helloCh:
+	case <-time.After(testTimeout):
+		t.Fatal("首连未建立")
+	}
+	renew := &protocol.LeaseRenewFrame{
+		Type: protocol.FrameLeaseRenew, TaskID: "silent", Attempt: 1, LeaseID: "lease-silent",
+	}
+	tick := time.NewTicker(2 * time.Millisecond)
+	defer tick.Stop()
+	var sendErr error
+	for attempt := 0; attempt < 500; attempt++ {
+		if sendErr = client.Send(renew); sendErr == nil {
+			break
+		}
+		<-tick.C
+	}
+	if sendErr != nil {
+		t.Fatalf("发送 lease.renew: %v", sendErr)
+	}
+	select {
+	case <-helloCh:
+	case <-time.After(2 * heartbeat):
+		t.Fatalf("未配对的下行帧替丢失的回执背书了：%s 内没有重连（连接数 %d）", 2*heartbeat, conns.Load())
+	}
+	if got := conns.Load(); got < 2 {
+		t.Fatalf("心跳判死必须真的重连，连接数 = %d", got)
+	}
+}
+
+// TestHeartbeatPairedLeaseAckIsReceipt 钉住 #791 的收敛路径：普通 ACK（accepted=true）
+// 与显式否定（accepted=false）都是 lease.renew 的配对回执 ⇒ 链路健康、不得重连，且回执
+// 必须真的交到 handler。只覆盖否定或只覆盖肯定，都会漏掉「另一侧永不清零」的回归。
+func TestHeartbeatPairedLeaseAckIsReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		accepted bool
+	}{
+		{"accepted", true},
+		{"rejected", false},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) { runHeartbeatLeaseAckReceipt(t, tc.accepted) })
+	}
+}
+
+func runHeartbeatLeaseAckReceipt(t *testing.T, accepted bool) {
+	t.Helper()
+	var conns atomic.Int64
+	helloCh := make(chan struct{}, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != StreamPath {
+			http.NotFound(w, r)
+			return
+		}
+		conn := acceptWS(t, w, r)
+		if conn == nil {
+			return
+		}
+		conns.Add(1)
+		helloCh <- struct{}{}
+		defer conn.Close(websocket.StatusNormalClosure, "done")
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		defer cancel()
+		for {
+			frame, err := readFrame(ctx, conn)
+			if err != nil {
+				return
+			}
+			renew, ok := frame.(*protocol.LeaseRenewFrame)
+			if !ok {
+				continue
+			}
+			ack := &protocol.LeaseAckFrame{
+				Type: protocol.FrameLeaseAck, TaskID: renew.TaskID, Attempt: renew.Attempt,
+				LeaseID: renew.LeaseID, Accepted: &accepted,
+			}
+			if accepted {
+				ack.ExpiresAt = time.Now().Add(protocol.LeaseTTL)
+			} else {
+				ack.Reason = protocol.LeaseRejectAuthorization
+			}
+			if err := writeFrame(ctx, conn, ack); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	spy := ackSpy{Handler: testNode(t, wsURL(srv.URL), ""), acks: make(chan *protocol.LeaseAckFrame, 4)}
+	client, err := New(wsURL(srv.URL), "node-secret-token", spy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const heartbeat = 400 * time.Millisecond
+	client.HeartbeatTimeout = heartbeat
+	client.HeartbeatInterval = 25 * time.Millisecond
+	client.Logf = t.Logf
+	// 退避不能盖过观察窗，否则心跳已判死、第二次 hello 还在 1s 后退避里，断言会假绿（变异实测过）。
+	client.Sleep = func(ctx context.Context, d time.Duration) error {
+		if d > 20*time.Millisecond {
+			d = 20 * time.Millisecond
+		}
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		_ = client.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-runDone:
+		case <-time.After(testTimeout):
+			t.Error("Run 未退出")
+		}
+	})
+
+	select {
+	case <-helloCh:
+	case <-time.After(testTimeout):
+		t.Fatal("首连未建立")
+	}
+	renew := &protocol.LeaseRenewFrame{
+		Type: protocol.FrameLeaseRenew, TaskID: "nack", Attempt: 1, LeaseID: "lease-nack",
+	}
+	var sendErr error
+	tick := time.NewTicker(2 * time.Millisecond)
+	defer tick.Stop()
+	for attempt := 0; attempt < 500; attempt++ {
+		if sendErr = client.Send(renew); sendErr == nil {
+			break
+		}
+		<-tick.C
+	}
+	if sendErr != nil {
+		t.Fatalf("发送 lease.renew: %v", sendErr)
+	}
+	select {
+	case ack := <-spy.acks:
+		if ack.Accepted == nil || *ack.Accepted != accepted {
+			t.Fatalf("配对回执必须原样到达 handler: %+v", ack)
+		}
+		if accepted && ack.Reason != "" {
+			t.Fatalf("肯定回执不得带否定原因: %+v", ack)
+		}
+		if !accepted && (!ack.Rejected() || ack.Reason != protocol.LeaseRejectAuthorization) {
+			t.Fatalf("否定回执必须原样到达 handler: %+v", ack)
+		}
+	case <-time.After(testTimeout):
+		t.Fatal("配对回执没有到达 handler")
+	}
+	select {
+	case <-helloCh:
+		t.Fatal("配对回执是链路健康的证据，不得重连")
+	case <-time.After(3 * heartbeat):
+	}
+	if got := conns.Load(); got != 1 {
+		t.Fatalf("连接数 = %d，期望 1（否定回执不该触发重连）", got)
 	}
 }
 

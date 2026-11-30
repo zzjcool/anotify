@@ -15,6 +15,7 @@ import (
 )
 
 // hookInput 把一次投递翻译成 Ingest 的输入；没有 envelope 就是今天的三段直读。
+// #622：github-sha256 且未配 envelope.deliveryId 时，缺省拿 X-GitHub-Delivery 当幂等键。
 func hookInput(src *store.Source, body HookBody) (Input, error) {
 	in := Input{
 		Source:     src,
@@ -22,34 +23,39 @@ func hookInput(src *store.Source, body HookBody) (Input, error) {
 		DeliveryID: strings.TrimSpace(body.ID),
 		Payload:    body.Payload,
 	}
-	env := sourcespec.ParseConfig(src.Kind, src.Config).Envelope
-	if env == nil {
-		return in, nil
-	}
-	// envelope 配了就必须能看成对象（指针/whole 都以它为根；不是对象 → 400）。
-	obj, ok := route.DecodePayload(body.Raw)
-	if !ok {
-		return Input{}, ErrBadPayload
-	}
-	in.Type = envelopeField(env.Type, body, obj, in.Type)
-	in.DeliveryID = envelopeField(env.DeliveryID, body, obj, in.DeliveryID)
-	switch {
-	case env.Payload == nil:
-		// 该维缺省：payload 仍取 body.payload（in.Payload 已经是它）。
-	case env.Payload.Whole:
-		in.Payload = body.Raw
-	default:
-		value, found := sourcespec.LookupPointer(obj, env.Payload.Pointer)
-		object, isObject := value.(map[string]any)
-		if !found || !isObject {
-			// 不静默当 `{}`：坏指针必须当场可见（否则只会在下游长成一条 event_schema）。
+	cfg := sourcespec.ParseConfig(src.Kind, src.Config)
+	env := cfg.Envelope
+	if env != nil {
+		// envelope 配了就必须能看成对象（指针/whole 都以它为根；不是对象 → 400）。
+		obj, ok := route.DecodePayload(body.Raw)
+		if !ok {
 			return Input{}, ErrBadPayload
 		}
-		raw, err := json.Marshal(object)
-		if err != nil {
-			return Input{}, ErrBadPayload
+		in.Type = envelopeField(env.Type, body, obj, in.Type)
+		in.DeliveryID = envelopeField(env.DeliveryID, body, obj, in.DeliveryID)
+		switch {
+		case env.Payload == nil:
+			// 该维缺省：payload 仍取 body.payload（in.Payload 已经是它）。
+		case env.Payload.Whole:
+			in.Payload = body.Raw
+		default:
+			value, found := sourcespec.LookupPointer(obj, env.Payload.Pointer)
+			object, isObject := value.(map[string]any)
+			if !found || !isObject {
+				// 不静默当 `{}`：坏指针必须当场可见（否则只会在下游长成一条 event_schema）。
+				return Input{}, ErrBadPayload
+			}
+			raw, err := json.Marshal(object)
+			if err != nil {
+				return Input{}, ErrBadPayload
+			}
+			in.Payload = raw
 		}
-		in.Payload = raw
+	}
+	if (env == nil || env.DeliveryID == nil) && cfg.Scheme() == sourcespec.SchemeGitHubSHA256 {
+		if id := strings.TrimSpace(body.header(HookGitHubDeliveryHeader)); id != "" {
+			in.DeliveryID = id
+		}
 	}
 	return in, nil
 }

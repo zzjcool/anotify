@@ -85,7 +85,7 @@ type AgentUpgrade struct {
 	Status string `json:"status"`
 	// TargetVersion 是这次尝试的目标版本（中枢当时的 agent 版本）。
 	TargetVersion string `json:"targetVersion"`
-	// Error 是失败短码（need_root / bad_sha / download_failed / not_supported）；空 = 无错误。
+	// Error 是失败短码（need_root / bad_sha / download_failed / not_supported / drain_unconfirmed）；空 = 无错误。
 	Error string `json:"error"`
 	// At 是 sent/ok/failed 那一刻的 unix 秒。
 	At int64 `json:"at"`
@@ -1002,6 +1002,7 @@ type LostExecutionReclaim struct {
 	Reservations int      // 清掉的失效预约数（无 attempt 事实，不伪造 reaped）
 	Requeued     []string // 已回 pending 等重派
 	Abandoned    []string // 预算用尽已终局（调用方补失败兜底）
+	Cancelled    []string // 取消意图已终局（调用方补终态事实与兜底，#801）
 }
 
 // ReclaimLostExecutions 对账「节点说这一格空着，中枢账本却还绑着执行/预约」（#675）：
@@ -1103,6 +1104,8 @@ func (d *DB) ReclaimLostExecutions(ctx context.Context, nodeID string, reconnect
 		}
 		if r.abandoned {
 			out.Abandoned = append(out.Abandoned, b.taskID)
+		} else if r.cancelled {
+			out.Cancelled = append(out.Cancelled, b.taskID)
 		} else if r.requeued {
 			out.Requeued = append(out.Requeued, b.taskID)
 		}
@@ -1118,6 +1121,7 @@ func (d *DB) ReclaimLostExecutions(ctx context.Context, nodeID string, reconnect
 type lostBindingResult struct {
 	requeued   bool
 	abandoned  bool
+	cancelled  bool
 	executions int
 	released   int
 	conflict   bool
@@ -1162,6 +1166,7 @@ func (d *DB) reclaimLostBinding(ctx context.Context, tx *sql.Tx, nodeID, instanc
 					return res, serr
 				}
 				res.abandoned = after.Phase == TaskAbandoned
+				res.cancelled = after.Phase == TaskCancelled
 			}
 		}
 	} else if !errors.Is(terr, ErrNotFound) {
@@ -1739,10 +1744,9 @@ func commandMissing(declared []DeclaredCapability, capName string, capVersion in
 
 // NodeAvailabilityReason 把 EligibleNodes 的逐节点原因汇总成 NodesAvailable condition 的 reason。
 //
-// 返回 "" = 至少一台可用（condition True / reason Valid）；
-// 否则取**最具体**的那一个（NodeOffline 排在在线节点的原因之后，只在全部离线时报）：
-// NamespaceUnauthorized > ConfigPending > NotDeployed > CommandMissing > ValueMissing > NodeOffline。
-// 一个节点都没有（reasons 为空）→ NoMatchingNode（capability.md §2.4 的兜底 reason）。
+// 返回 "" = 至少一台可用（condition True / reason Valid）；否则取**最具体**的那一个：
+// NamespaceUnauthorized > ConfigPending > NotDeployed > CommandMissing > ValueMissing > NodeOffline
+// —— NodeOffline 只在全部离线时报（它只对单台节点最具体）；reasons 为空 → NoMatchingNode（capability.md §2.4 兜底）。
 func NodeAvailabilityReason(reasons map[string]string) string {
 	precedence := []string{
 		protocol.ConditionReasonNamespaceUnauthorized,
@@ -1753,21 +1757,33 @@ func NodeAvailabilityReason(reasons map[string]string) string {
 		protocol.ConditionReasonNodeOffline,
 	}
 	sawEligible := false
-	seen := make(map[string]bool, len(precedence))
+	seenOnline := make(map[string]bool, len(precedence))
+	offline := 0
 	for _, reason := range reasons {
 		if reason == "" {
 			sawEligible = true
 			continue
 		}
-		seen[reason] = true
+		if reason == protocol.ConditionReasonNodeOffline {
+			offline++
+			continue
+		}
+		seenOnline[reason] = true
 	}
 	if sawEligible {
 		return ""
 	}
-	for _, reason := range precedence {
-		if seen[reason] {
-			return reason
+	if len(seenOnline) > 0 {
+		for _, reason := range precedence {
+			if seenOnline[reason] {
+				return reason
+			}
 		}
+		// 在线节点的原因不在封闭集合里（脏数据）：不伪造具体原因。
+		return protocol.ConditionReasonNoMatchingNode
+	}
+	if offline > 0 {
+		return protocol.ConditionReasonNodeOffline
 	}
 	return protocol.ConditionReasonNoMatchingNode
 }

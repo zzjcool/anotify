@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -125,7 +126,7 @@ func pageCursorInt64(raw string) (int64, error) {
 // （同一批 400，只是错误体形状不同：那边是 `{error}`，不是 Status 信封）。
 func pageCursorMessage(err error) string {
 	var ae *apiError
-	if asAPIError(err, &ae) {
+	if errors.As(err, &ae) {
 		return ae.Message
 	}
 	return err.Error()

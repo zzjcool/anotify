@@ -29,9 +29,10 @@ type Session struct {
 	writeMu  sync.Mutex
 	stateMu  sync.Mutex
 	isClosed bool
+
+	protocolFeatures []string
 }
 
-// NodeID 返回认证后的 nodes.id。
 func (s *Session) NodeID() string { return s.nodeID }
 
 // NodeName 返回已登记节点名（wire 上的 node 字段必须与它一致）。
@@ -39,6 +40,10 @@ func (s *Session) NodeName() string { return s.nodeName }
 
 // Auth 返回固定的 NodeAuthorization（grant/renew/result/cancel/emit 共用）。
 func (s *Session) Auth() store.NodeAuthorization { return s.auth }
+
+func (s *Session) supportsLeaseReject() bool {
+	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureLeaseReject)
+}
 
 // Send 编码并写出一帧（写串行化 + 有界写超时）。
 //
@@ -85,7 +90,6 @@ func (s *Session) Send(ctx context.Context, frame any) error {
 	return nil
 }
 
-// close 关闭底层连接（幂等）。
 func (s *Session) close(code websocket.StatusCode, reason string) {
 	s.stateMu.Lock()
 	if s.isClosed {
@@ -115,7 +119,6 @@ func (s *Session) closedFlag() {
 	s.stateMu.Unlock()
 }
 
-// closed 报告会话是否已经关闭。
 func (s *Session) closed() bool {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
