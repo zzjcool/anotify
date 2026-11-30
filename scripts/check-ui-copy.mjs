@@ -36,10 +36,8 @@
  *   悬空指代）全量扫一遍 4 份 locale，逐条人工判定后**只留零误报的词**：
  *   定稿前在修完的 locale 上跑过，命中为零（见 docs/reports/ui-copy-audit.md）。
  *   被**故意排除**的高频词（都会误报，理由逐条记录）：
- *     · 「make + 目标名」曾整条排除（`make dev` 被视为「自托管排障指引」）。#458
- *       纠正了这个判断：产品界面是部署后的东西，用户手上不一定有本仓 checkout，
- *       界面里不出现构建命令。现在按**真实 target 名单**查（`make dev` / `make fe` /
- *       `make sitegen` …），英文的 "make it / make sure" 是动词，不在名单里。
+ *     · 「make + 目标名」曾整条排除。#458 纠正：产品界面是部署后的东西，用户手上不一定有本仓
+ *       checkout。现在按**真实 target 名单**查，英文的 "make it / make sure" 是动词，不在名单里。
  *     · `\b[0-9a-f]{7,40}\b`（commit sha 形状）：会命中 `2592000` 这种秒数
  *     · `移行`（ja）：`…リアルタイムストリームに移行します` 是数据流状态迁移，不是「配置搬家」
  *     · `旧 `（ja/zh 裸词）：`更旧 →`（分页）、`旧 digest`（真实陈旧态标签）都是正常文案
@@ -53,9 +51,8 @@
  *   「加个标记就过」会变成新的假绿通道。
  *
  * 反假绿
- *   · `--self-test` 跑内置红/绿样例（locale 20 红 / 13 绿 / 5 豁免；页面 6 红 / 7 绿 / 4 豁免），
- *     红样例必须真红，且断言**是哪条规则**红的（防「碰巧被别的规则抓到」）；页面样例
- *     另外断言行号，绿样例还钉住**抽到多少个文本节点**（扫出空集不能算绿）。
+ *   · `--self-test` 跑内置红/绿样例（条数以它自己的输出为准：写死在这里一定过期），红样例必须
+ *     真红并断言命中哪条规则与哪个词，页面样例另断言行号，绿样例钉住**抽到多少个文本节点**。
  *   · 打印 文件数 / 值数 / 页面数 / 文本节点数，四个数各设下限：解析出空集一律
  *     判失败 ——「绿」与「没检查」不能同形（本仓反复吃这个亏）。
  *   · locale YAML 解析复用 check-i18n-keys.mjs 的 parseLocale：遇到不认识的语法
@@ -103,12 +100,10 @@ export const RULES = [
 		re: /\bsitegen\b/i,
 	},
 	{
-		// #458：`make dev` ×4 曾作为「正常文案」被排除（见头注释），但用户在界面上
-		// 没有 checkout、也没有 make。名单取 Makefile 里**本仓特有**的 target（白名单），
-		// 所以英文的 "make it" / "make sure" 不会被误伤。
-		// 故意不收 `make test` / `make build` / `make up`：容器安装提示里举的就是
-		// 「用户自己项目里跑 make test」这种例句（nodes.register.install_intro），
-		// 这类词在两个语境里同形，宁可漏也不误伤。
+		// #458：`make dev` 曾被当作「正常文案」排除（见头注释），但用户在界面上没有 checkout 也没有
+		// make。名单取 Makefile 里**本仓特有**的 target（白名单），英文的 "make it/sure" 不误伤。
+		// 故意不收 `make test` / `make build` / `make up`：容器安装提示里的例句就是「跑 make test」，
+		// 同形两义，宁可漏也不误伤。
 		id: "build-command",
 		why: "构建/开发命令：用户手上没有本仓，跑不了 make；说「重启服务」而不是「跑 make dev」",
 		re: /\bmake\s+(?:dev|fe|ci|sitegen|e2e|docker|anode|manifest|tailwind|lint-go|contract|integration)\b/i,
@@ -222,6 +217,40 @@ export const IMPL_WORDS = [
 	{ word: "applied", re: /(?<![\w-])applied(?![\w-])/ },
 ];
 
+/** 禁用词表（#594）：一概念一名。词表与置换建议见 docs/glossary.md；`allowKeys` 用精确 key 登记（同 EXEMPT_KEYS）。 */
+export const BANNED_RULE = "banned-term";
+
+export const BANNED_TERMS = [
+	{ id: "zh-instance", lang: "zh-CN", re: /实例/, why: "「实例」一词三义：部署写「本站」、预案的一次安装写「安装」、节点槽位写「槽位」" },
+	{ id: "zh-superadmin", lang: "zh-CN", re: /超管|超级管理员/, why: "管理员角色只有一个名字：管理员" },
+	{ id: "zh-cluster-list", lang: "zh-CN", re: /集群列表/, why: "节点列表页就叫「节点列表」" },
+	{ id: "zh-import-package", lang: "zh-CN", re: /安装包/, why: "Playbook 叫「预案」：导入预案 / 保存预案" },
+	{ id: "en-super-admin", lang: "en", re: /\bSuper[\s-]?admin\b/i, why: "管理员角色只有一个名字：Admin" },
+	{ id: "en-fire-now", lang: "en", re: /\bFire now\b/i, why: "手动触发源的按钮叫 Run now" },
+	{ id: "trace-uid", lang: "en", re: /\bTrace UID\b/i, why: "界面标签统一「链路 ID / Trace ID」", scopes: ["values", "pages"] },
+];
+
+/** 命中（locale 值）：语言按 locale 文件名判；`table` 可注入，供自测验证键级白名单。 */
+export function bannedTermHit(lang, key, value, table = BANNED_TERMS) {
+	for (const term of table) {
+		if (term.lang !== lang || !(term.scopes ?? ["values"]).includes("values")) continue;
+		if ((term.allowKeys ?? []).some((a) => a.key === key)) continue;
+		const m = value.match(term.re);
+		if (m) return { why: term.why, hit: m[0] };
+	}
+	return null;
+}
+
+/** 命中（页面文本节点）：只认显式登记 pages 的词（页面不分语言）。 */
+export function bannedPageHit(text, table = BANNED_TERMS) {
+	for (const term of table) {
+		if (!(term.scopes ?? []).includes("pages")) continue;
+		const m = text.match(term.re);
+		if (m) return { why: term.why, hit: m[0] };
+	}
+	return null;
+}
+
 /** 代码/协议上下文：命在这里面的实现词是「照抄协议」，不是产品文案。 */
 const CODE_TAGS = new Set(["code", "pre", "kbd", "samp"]);
 const CODE_CLASSES = new Set(["dev", "devf", "dev-only", "method", "code-body", "doc-code"]);
@@ -253,14 +282,13 @@ export function implWordHit(text, ranges = codeRanges(text)) {
 }
 
 /**
- * 反假绿下限（棘轮）：2026-11-19 在 main 上实测 ——
+ * 反假绿下限（棘轮）：现测值已经不写在这里（写死的数字只会跟着代码腐烂，跑一次就是真值）——
  * @count node scripts/check-ui-copy.mjs
- * 4 份 locale、非空值 9280；23 个页面、222 个文本节点。
  * 低于它 = 扫描面被改窄了（要么 locale/页面被拆走，要么解析器坏了），报失败。
  * 页面数留了删页的余量（真实删页就同步下调）；文本节点数同理，但不允许归零 ——
  * 「扫出空集却报绿」正是这个检查最怕的假绿形态。
  */
-const FLOORS = { files: 4, values: 9000, pages: 20, pageNodes: 160, implNodes: 86, proseNodes: 69 }; // 86/69：V4-D7 删推送章节与设备 KPI 卡；#577 清扫删 CLI 授权页两个退役 scope 勾选项，扫描面再次真实缩小
+const FLOORS = { files: 4, values: 9000, pages: 20, pageNodes: 160, implNodes: 87, proseNodes: 68 }; // 87/68：V4-D7 删推送章节与设备 KPI 卡；#594 把硬编码的 Trace UID 标签改成 t()（各少一个）
 
 export function blankLiterals(text) { // 把字面量区间抹成等长空格：命中下标仍对得上原文，句子里剩下的才算散文
 	const ranges = codeRanges(text);
@@ -368,6 +396,7 @@ export function readExemption(comment) {
  */
 export function scanLocale(text, file = "<memory>", opts = {}) {
 	const { entries } = parseLocale(text, file);
+	const lang = opts.lang ?? path.basename(file).replace(/\.yaml$/, "");
 	const lines = text.split("\n");
 	/** 每条违规：{ file, line, key, ruleId, why, hit, value, exempted, reason } */
 	const violations = [];
@@ -425,6 +454,13 @@ export function scanLocale(text, file = "<memory>", opts = {}) {
 				reason: ex.reason,
 				blankReason: ex.marked && ex.reason === "",
 			});
+		}
+		const banned = bannedTermHit(lang, key, value);
+		if (banned) {
+			const own = readExemption(commentPart(lines[line - 1] ?? ""));
+			const prev = line >= 2 ? readExemption(commentPart(lines[line - 2] ?? "")) : { marked: false, reason: "" };
+			const ex = own.marked ? own : prev;
+			violations.push({ file, line, key, ruleId: BANNED_RULE, why: banned.why, hit: banned.hit, value, exempted: ex.marked && ex.reason !== "", reason: ex.reason, blankReason: ex.marked && ex.reason === "" });
 		}
 		if (impl) {
 			const own = readExemption(commentPart(lines[line - 1] ?? ""));
@@ -695,6 +731,8 @@ export function scanPage(text, file = "<memory>", opts = {}) {
 			const impl = implWordHit(node.text, []);
 			if (impl) push("impl-word", "实现词（审计 §3.2）：用户界面说「能做什么」，不说协议字段名", impl.word);
 		}
+		const banned = bannedPageHit(node.text);
+		if (banned) push(BANNED_RULE, banned.why, banned.hit);
 		if (!prose) continue;
 		for (const rule of PROSE_RULES) {
 			const m = node.text.match(rule.re);
@@ -753,6 +791,14 @@ const SELF_TEST = {
 		{ text: `sources:\n  dedup: "deliveryId 默认去重 30 天"\n`, rule: "wire-token-prose" },
 		{ text: `sources:\n  hint: "每次投递先检查 payloadSchema；不合规事件仍入库"\n`, rule: "wire-token-prose" },
 		{ text: `events:\n  uid: "Event UID (not deliveryId)"\n`, rule: "wire-token-prose" },
+		// #594：一概念一名（词表 docs/glossary.md）—— 旧写法命中即红
+		{ text: `pb:\n  x: "卸载这个实例"\n`, rule: "banned-term", lang: "zh-CN", hit: "实例", term: "zh-instance" },
+		{ text: `admin:\n  x: "提为超管"\n`, rule: "banned-term", lang: "zh-CN", hit: "超管", term: "zh-superadmin" },
+		{ text: `nodes:\n  x: "返回集群列表"\n`, rule: "banned-term", lang: "zh-CN", hit: "集群列表", term: "zh-cluster-list" },
+		{ text: `pb:\n  x: "导入安装包"\n`, rule: "banned-term", lang: "zh-CN", hit: "安装包", term: "zh-import-package" },
+		{ text: `ux:\n  x: "Super admin"\n`, rule: "banned-term", lang: "en", hit: "Super admin", term: "en-super-admin" },
+		{ text: `src:\n  x: "Fire now"\n`, rule: "banned-term", lang: "en", hit: "Fire now", term: "en-fire-now" },
+		{ text: `events:\n  x: "Trace UID"\n`, rule: "banned-term", lang: "en", hit: "Trace UID", term: "trace-uid" },
 	],
 	green: [
 		// 恢复码格式提示：`XXXX-XXXX` 不是 TODO / 不是占位数据
@@ -787,6 +833,11 @@ const SELF_TEST = {
 		`nodes:\n  dev_delivery: "deliveryId"\n`,  // #470 绿侧：开发者信息折叠里的**标签**就是字段名本身，没有句子
 		`sources:\n  hint: "字段 <code>spec.config.token</code> 只写不读"\n`,  // #470 绿侧：协议词在 <code> 里 = 照抄协议
 		`nodes:\n  stale_ok: "409：你手里的版本旧了，先重载再保存。"\n`,  // #470 绿侧：Q1 的判据 —— 409 + 「先重载再存」是可执行信息，保留且不触发任何规则
+		{ text: `pb:\n  x: "卸载这次安装"\n`, lang: "zh-CN" },
+		{ text: `admin:\n  x: "提为管理员"\n`, lang: "zh-CN" },
+		{ text: `src:\n  x: "Run now"\n`, lang: "en" },
+		{ text: `nodes:\n  x: "Only busy=false on a valid slot means idle"\n`, lang: "en" },
+		{ text: `pb:\n  x: "卸载这次安装"\n`, lang: "ja" },
 	],
 	// 豁免：上一行带理由 → 绿；行内带理由 → 绿；标记了但没理由 → 仍然红。
 	exempt: [
@@ -816,6 +867,7 @@ const SELF_TEST = {
 			{ html: `<div>\n  <p>两个页面并发写时靠 CAS 判定，版本旧了就报 409</p>\n</div>\n`, rule: "cas-prose", line: 2 },
 			{ html: `<div>\n  <p>目标解析结果放在 metadata.annotations 里</p>\n</div>\n`, rule: "wire-token-prose", line: 2 },
 			{ html: `<div>\n  <p>当前 resourceVersion 已过期</p>\n</div>\n`, rule: "impl-word", line: 2 },
+			{ html: `<div>\n  <p>Trace UID</p>\n</div>\n`, rule: "banned-term", line: 2 },
 		],
 		green: [
 			// 同一句放 HTML 注释里 → 不扫（写给维护者的注释合法）；`nodes` 是预期抽到的文本节点数，
@@ -874,7 +926,7 @@ export function selfTest(log = console.log) {
 	for (const [i, c] of SELF_TEST.red.entries()) {
 		let got;
 		try {
-			got = scanLocale(c.text, `red-${i + 1}.yaml`);
+			got = scanLocale(c.text, `red-${i + 1}.yaml`, { lang: c.lang });
 		} catch (e) {
 			expect(false, `red-${i + 1} 解析失败：${e?.message ?? e}`);
 			continue;
@@ -885,12 +937,20 @@ export function selfTest(log = console.log) {
 			active.some((v) => v.ruleId === c.rule),
 			`red-${i + 1} 红的规则应是 ${c.rule}，实际 ${active.map((v) => v.ruleId).join(",")}`,
 		);
+		if (c.hit) expect(active.some((v) => v.hit === c.hit), `red-${i + 1} 应该命中 «${c.hit}»，实际 ${active.map((v) => v.hit).join(",")}`);
 	}
 
-	for (const [i, text] of SELF_TEST.green.entries()) {
+	// 禁用词表：每条都得有红样例，否则正则写坏成永不命中也没人知道（同 PROSE_RULES 的 minHits）。
+	const bannedCovered = new Set(SELF_TEST.red.filter((c) => c.term).map((c) => c.term));
+	for (const term of BANNED_TERMS)
+		expect(bannedCovered.has(term.id), `禁用词 ${term.id} 没有红样例：正则写坏了？`);
+	log(`  禁用词 ${BANNED_TERMS.length} 条（每条都有红样例）：${BANNED_TERMS.map((t) => t.id).join(" · ")}`);
+
+	for (const [i, c] of SELF_TEST.green.entries()) {
+		const text = typeof c === "string" ? c : c.text;
 		let got;
 		try {
-			got = scanLocale(text, `green-${i + 1}.yaml`);
+			got = scanLocale(text, `green-${i + 1}.yaml`, { lang: typeof c === "string" ? undefined : c.lang });
 		} catch (e) {
 			expect(false, `green-${i + 1} 解析失败：${e?.message ?? e}`);
 			continue;
@@ -983,6 +1043,20 @@ export function selfTest(log = console.log) {
 	const implComment = scanPage(`<div>\n  <!-- 以 CAS 保存 -->\n  <p>保存</p>\n</div>\n`, "impl-comment.html");
 	expect(implComment.violations.length === 0, "实现词只在 HTML 注释里时必须保持绿（注释是写给维护者的）");
 
+	// 禁用词表（#594）：正向 / 反向 / 语言隔离 / 精确键白名单都得真跑起来（扫空不算数）。
+	expect(bannedTermHit("zh-CN", "pb.x", "卸载这个实例")?.hit === "实例", "禁用词 zh 正向未命中");
+	expect(bannedTermHit("zh-CN", "pb.x", "卸载这次安装") === null, "禁用词 zh 新写法不该命中");
+	expect(bannedTermHit("ja", "pb.x", "このインスタンスを削除") === null, "未登记禁用的语言不该被扫");
+	const allowTable = [{ id: "t", lang: "zh-CN", re: /实例/, why: "字段名原样照拄", allowKeys: [{ key: "pb.raw", why: "面板标题就是这行的字段名" }] }];
+	expect(bannedTermHit("zh-CN", "pb.raw", "实例", allowTable) === null, "allowKeys 里的精确 key 该放行");
+	expect(bannedTermHit("zh-CN", "pb.other", "实例", allowTable)?.hit === "实例", "allowKeys 只放行登记的那个 key");
+	expect(bannedPageHit("<p>Trace UID</p>")?.hit === "Trace UID", "页面侧禁用词未命中 Trace UID");
+	for (const term of BANNED_TERMS)
+		expect(
+			term.why.length > 6 && (term.allowKeys ?? []).every((a) => a.key && !/[*?]/.test(a.key) && a.why.length > 6),
+			`禁用词 ${term.id} 必须写理由，allowKeys 不许带通配符且必须写理由`,
+		);
+
 	// 页面侧 define 过滤不是空转：同一个 define，没被 layout 引用就不扫、被引用就扫。
 	const dead = scanPage(`{{define "dead"}}<p>写给维护者</p>{{end}}\n`, "page-dead.html", { renderedDefines: new Set(["content"]) });
 	expect(dead.violations.length === 0 && dead.nodes === 0, "未被引用的 define 体不该扫（当前扫到了）");
@@ -1034,7 +1108,7 @@ async function main() {
 		const text = await fs.readFile(file, "utf8");
 		let got;
 		try {
-			got = scanLocale(text, `${src}/locales/${name}`, { keyRefs });
+			got = scanLocale(text, `${src}/locales/${name}`, { keyRefs, lang: name.replace(/\.yaml$/, "") });
 		} catch (e) {
 			if (e instanceof ParseError) {
 				console.error(`✗ ${e.message}`);
@@ -1079,7 +1153,7 @@ async function main() {
 		all.push(...got.violations);
 	}
 
-	const counts = `${names.length} 份 locale / ${values} 条值 · ${pageNames.length} 个页面 / ${pageNodes} 个文本节点（实现词检查面 ${implNodes} 个 · 散文检查面 ${proseNodes} 个）· ${RULES.length} 条规则 + ${IMPL_WORDS.length} 个实现词 + ${PROSE_RULES.length} 条散文规则`;
+	const counts = `${names.length} 份 locale / ${values} 条值 · ${pageNames.length} 个页面 / ${pageNodes} 个文本节点（实现词检查面 ${implNodes} 个 · 散文检查面 ${proseNodes} 个）· ${RULES.length} 条规则 + ${IMPL_WORDS.length} 个实现词 + ${PROSE_RULES.length} 条散文规则 + ${BANNED_TERMS.length} 个禁用词`;
 	const floors = `下限 locale≥${FLOORS.files} 份、值≥${FLOORS.values}；页面≥${FLOORS.pages} 个、文本节点≥${FLOORS.pageNodes}、实现词检查面≥${FLOORS.implNodes}、散文检查面≥${FLOORS.proseNodes}`;
 
 	// 反假绿：扫描面被改窄（少语言、值为空、页面扫不到、文本节点归零）不能算绿。

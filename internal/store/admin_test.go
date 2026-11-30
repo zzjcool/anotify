@@ -175,14 +175,17 @@ func TestSystemStats(t *testing.T) {
 	u1 := &User{ID: NewUserID(), Username: "alice", Role: RoleAdmin, CreatedAt: Now()}
 	u2 := &User{ID: NewUserID(), Username: "bob", CreatedAt: Now()}
 
-	// 注册得到各自的 default 命名空间（#205：组织层已删，事件只挂在命名空间上）
+	// 首个注册得到 default 命名空间（#205 组织层已删）；第二个用户不再自带（#621），这里显式建。
 	ns1, err := db.RegisterUser(ctx, u1)
 	if err != nil {
 		t.Fatalf("register alice: %v", err)
 	}
-	ns2, err := db.RegisterUser(ctx, u2)
-	if err != nil {
+	if _, err := db.RegisterUser(ctx, u2); err != nil {
 		t.Fatalf("register bob: %v", err)
+	}
+	ns2, err := db.CreateNamespace(ctx, "stats-second", "统计第二空间")
+	if err != nil {
+		t.Fatalf("create second namespace: %v", err)
 	}
 	now := Now()
 	// 各 2 条事件（统计口径已从 messages 改为 events）

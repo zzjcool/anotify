@@ -3,7 +3,6 @@ package v4test
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/store"
@@ -59,79 +58,6 @@ func TestDeployCreatePending(t *testing.T) {
 	empty, err := db.ListDeployments(ctx, ns, store.DeploymentFilter{NodeID: "nd_missing"})
 	if err != nil || empty == nil || len(empty) != 0 {
 		t.Fatalf("空列表必须是 []：%v %v", empty, err)
-	}
-}
-
-// TestDeployReconcile 验对账：applied / stale / missing 三分，local 变体不建意图。
-func TestDeployReconcile(t *testing.T) {
-	db := openTestDB(t)
-	ctx := context.Background()
-	ns := newNS(t, db, "deploy-reconcile")
-	c := createCap(t, db, testCap(ns, "analyze", 1, nil))
-	other := createCap(t, db, testCap(ns, "notify", 1, nil))
-	node := newNode(t, db, "node-a", 1)
-
-	if _, err := db.CreateDeployments(ctx, ns, c.ID, "", []string{node.ID}); err != nil {
-		t.Fatalf("create deployment: %v", err)
-	}
-	now := store.Now()
-
-	// ① 节点上报一致 → applied
-	stats, err := db.ReconcileNode(ctx, node.ID, []store.AppliedCapability{
-		{CapabilityID: c.ID, Capability: c.Name, Version: c.Version, Digest: c.Digest},
-	}, now)
-	if err != nil {
-		t.Fatalf("reconcile applied: %v", err)
-	}
-	if stats.Applied != 1 || stats.Stale != 0 || stats.Missing != 0 {
-		t.Fatalf("一致应 applied：%+v", stats)
-	}
-	dep, err := db.GetDeploymentByNodeCapability(ctx, ns, node.ID, c.ID)
-	if err != nil {
-		t.Fatalf("get deployment: %v", err)
-	}
-	if dep.State != store.DeploymentApplied || dep.Reason != "" {
-		t.Fatalf("一致后应 applied 且无 reason：%+v", dep)
-	}
-
-	// ② 上报了但 digest 不一致 → pending + stale reason
-	stats, err = db.ReconcileNode(ctx, node.ID, []store.AppliedCapability{
-		{CapabilityID: c.ID, Capability: c.Name, Version: c.Version, Digest: "sha256:other"},
-	}, now)
-	if err != nil {
-		t.Fatalf("reconcile stale: %v", err)
-	}
-	if stats.Stale != 1 || stats.Applied != 0 {
-		t.Fatalf("不一致应 stale：%+v", stats)
-	}
-	dep, err = db.GetDeploymentByNodeCapability(ctx, ns, node.ID, c.ID)
-	if err != nil {
-		t.Fatalf("get stale deployment: %v", err)
-	}
-	if dep.State != store.DeploymentPending || !strings.Contains(dep.Reason, "stale") {
-		t.Fatalf("stale 应 pending + reason=stale：%+v", dep)
-	}
-
-	// ③ 什么都没上报 → pending + missing reason，且不上报的能力被记成 Extra
-	stats, err = db.ReconcileNode(ctx, node.ID, []store.AppliedCapability{
-		{CapabilityID: other.ID, Capability: other.Name, Version: other.Version, Digest: other.Digest},
-	}, now)
-	if err != nil {
-		t.Fatalf("reconcile missing: %v", err)
-	}
-	if stats.Missing != 1 || len(stats.Extra) != 1 || stats.Extra[0].CapabilityID != other.ID {
-		t.Fatalf("缺失应记 missing、未要求的内容进 Extra：%+v", stats)
-	}
-	dep, err = db.GetDeploymentByNodeCapability(ctx, ns, node.ID, c.ID)
-	if err != nil {
-		t.Fatalf("get missing deployment: %v", err)
-	}
-	if dep.State != store.DeploymentPending || !strings.Contains(dep.Reason, "missing") {
-		t.Fatalf("missing 应 pending + reason=missing：%+v", dep)
-	}
-	// local 变体不建部署行（意图只能来自控制台）。
-	if _, err := db.GetDeploymentByNodeCapability(ctx, ns, node.ID, other.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("节点自报不该替中枢建部署意图，得到 %v", err)
 	}
 }
 
@@ -195,5 +121,55 @@ func TestDeployDeliveryForNode(t *testing.T) {
 	}
 	if items, err := db.DeploymentsForNode(ctx, ns, node.ID); err != nil || len(items) != 0 {
 		t.Fatalf("删除后不该再补推：%v %v", items, err)
+	}
+}
+
+// TestDeploymentDigestColumnIsAuditCopy 钉住 #797 review 的 digest 口径：deployments.digest
+// 是建行那一刻的副本（审计用），对账（hello 持有集）与派发（EligibleNodes）都必须读能力行。
+// 两列分叉时读副本会让同一行在「派发筛选」与「对账/重推」两处各说一套 —— 症状是永久重推。
+func TestDeploymentDigestColumnIsAuditCopy(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ns := newNS(t, db, "deploy-digest-source")
+	c := createCap(t, db, testCap(ns, "analyze", 1, nil))
+	node := newClusterNode(t, db, "node-digest")
+	nodeOnline(t, db, node.ID)
+	declareHello(t, db, node.ID, []string{"*"}, []store.DeclaredCapability{{
+		Name: c.Name, Version: c.Version, Digest: c.Digest,
+	}}, nil)
+	authorizeNode(t, db, node.ID)
+	deployApplied(t, db, ns, node.ID, c)
+
+	if _, err := db.Exec(
+		`UPDATE deployments SET digest = ? WHERE node_id = ? AND capability_id = ?`,
+		"sha256:audit-only-copy", node.ID, c.ID); err != nil {
+		t.Fatalf("制造两列分叉: %v", err)
+	}
+
+	eligible, reasons, err := db.EligibleNodes(ctx, ns, c.Spec, c.Digest)
+	if err != nil {
+		t.Fatalf("eligible nodes: %v", err)
+	}
+	found := false
+	for _, got := range eligible {
+		found = found || got.ID == node.ID
+	}
+	if !found {
+		t.Fatalf("派发判据必须读能力行 digest（副本分叉不影响资格）：%v", reasons)
+	}
+
+	stats, err := db.ReconcileHeldDigestDeployments(ctx, node.ID, map[string]bool{c.Digest: true}, 0)
+	if err != nil {
+		t.Fatalf("reconcile held digests: %v", err)
+	}
+	if stats.Reset != 0 || stats.Promoted != 0 {
+		t.Fatalf("自报持有能力行 digest 时不该改写：%+v", stats)
+	}
+	dep, err := db.GetDeploymentByNodeCapability(ctx, ns, node.ID, c.ID)
+	if err != nil {
+		t.Fatalf("get deployment: %v", err)
+	}
+	if dep.State != store.DeploymentApplied {
+		t.Fatalf("对账读了审计副本 → 把仍持有的行打回了 %s（reason=%q）", dep.State, dep.Reason)
 	}
 }

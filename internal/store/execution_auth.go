@@ -172,11 +172,15 @@ type budgetExclusion struct {
 // budgetBusyOn 是三层执行预算**唯一**的占用口径（授权与选点共用）：未回收的真实执行（已终态任务不算 #660）+ 未过窗口、任务未终态的真实 busy 预约（#739）；纯中枢侧 assignment 只进选点的软占用层。
 func budgetBusyOn(ctx context.Context, ex queryExec, nodeID, namespaceID, capability string,
 	excl *budgetExclusion, want budgetLayers, now int64) (budgetUsage, error) {
-	// 未回收执行：每行 attempt 都仍可能占着物理槽；**已终态的任务不算**（#660）。
+	// 未回收执行：按**物理槽**去重计占用（同槽多行 = 一条执行，不是多格）；已终态的任务不算（#660 #798）。
 	termIn, termArgs := terminalPhaseIn()
 	countUnreaped := func(where string, args ...any) (int, error) {
 		var n int
-		q := `SELECT COUNT(*) FROM task_attempts a JOIN tasks t ON t.id = a.task_id
+		q := `SELECT COUNT(DISTINCT CASE
+		               WHEN a.instance_id <> '' THEN a.instance_id
+		               WHEN a.slot >= 0 THEN 'slot:' || a.task_id || ':' || a.slot
+		               ELSE 'attempt:' || a.task_id || ':' || a.attempt END)
+		        FROM task_attempts a JOIN tasks t ON t.id = a.task_id
 		       WHERE a.node_id = ? AND a.reaped_at IS NULL AND t.phase NOT IN (` + termIn + `)` + where
 		base := append([]any{nodeID}, termArgs...)
 		if err := ex.queryRowContext(ctx, q, append(base, args...)...).Scan(&n); err != nil {
@@ -385,6 +389,16 @@ func (m *DispatchBudgetMemo) realOn(ctx context.Context, ex queryExec, nodeID, n
 	}
 	m.real[key] = used
 	return used, nil
+}
+
+// InvalidateNode 丢掉某台节点的 real 占用缓存：本轮向它派出一单之后，它随时可能把这一单
+// 落成真实的未回收执行（accept → grant），继续用旧计数就是向已满节点超发候选（#798）。
+func (m *DispatchBudgetMemo) InvalidateNode(nodeID string) {
+	for key := range m.real {
+		if key.nodeID == nodeID {
+			delete(m.real, key)
+		}
+	}
 }
 
 // DispatchBudgetsMemoized 同 DispatchBudgets，但共享 memo（nil = 不共享）。
@@ -598,20 +612,20 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		return "", "", "", 0, 0, err
 	}
 
-	lc, lerr := lifecycleOn(ctx, ex, capabilityID.String)
-	if lerr != nil {
-		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, lerr)
-	}
 	nextAttempt := rowAttempt + 1
-	maxAttempts = lc.EffectiveMaxAttempts()
+	// 行上预算 <=0（存量/外部改写的形状）按默认值放行**并写回行**，否则同一行会「grant 放行 1/3、回收按 0 判死」（#800）。
+	if maxAttempts <= 0 {
+		maxAttempts = artifact.DefaultMaxAttempts
+	}
 
 	if nextAttempt > maxAttempts {
 		// 预算用尽：不再授租约，直接终态。错误码是调度层的 max_attempts_exceeded，
 		// 所以相位取 abandoned（不是能力自己的失败）。这条路径还没占过槽。
 		if _, uerr := tx.ExecContext(ctx,
 			`UPDATE tasks SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
-			        node_id = NULL, node_name = ''
-			  WHERE id = ?`, taskID); uerr != nil {
+			        node_id = NULL, node_name = '',
+			        max_attempts = CASE WHEN max_attempts <= 0 THEN ? ELSE max_attempts END
+			  WHERE id = ?`, maxAttempts, taskID); uerr != nil {
 			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: clear assignment: %w", taskID, uerr)
 		}
 		if ok, ferr := d.finishTxGuarded(ctx, tx, taskID, TaskPending, TaskAbandoned, "", nil, now); ferr != nil {
@@ -653,6 +667,11 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		}
 		return "", "", "", 0, 0, fmt.Errorf("%w: 节点 %s 的机器配置尚未 apply（revision %d, applied %d, hash %q != %q）",
 			ErrConfigNotApplied, auth.NodeID, snap.revision, snap.appliedRevision, snap.appliedHash, snap.hash)
+	}
+
+	// 节点 accept 这一格本身就是「旧一代不在这格上」的事实（#798），先收敛再算预算。
+	if rerr := replaceSupersededSlotOn(ctx, ex, auth.NodeID, slot, taskID, nextAttempt, now); rerr != nil {
+		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, rerr)
 	}
 
 	// ⑤ 三层执行预算（同事务内统计 + 拒绝；缩小预算不假释放存量 busy）。
@@ -759,13 +778,14 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		`UPDATE tasks
 		    SET phase = ?, attempt = ?, assignment_id = '', proposed_attempt = 0,
 		        assignment_expires_at = NULL,
-		        idempotent = ?, max_attempts = ?, node_id = ?, node_name = ?, config_revision = ?,
+		        max_attempts = CASE WHEN max_attempts <= 0 THEN ? ELSE max_attempts END,
+		        node_id = ?, node_name = ?, config_revision = ?,
 		        lease_id = ?, lease_until = ?, lease_instance_id = ?, attempt_token_hash = ?,
 		        decision_token_hash = ?, decision_expires_at = ?,
 		        waiting_reason = '', next_attempt_at = NULL, dispatch_stale_rejects = 0,
 		        started_at = COALESCE(started_at, ?)
 		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL`,
-		TaskRunning, nextAttempt, boolToInt(lc.Idempotent), maxAttempts, auth.NodeID, nodeName, snap.revision,
+		TaskRunning, nextAttempt, maxAttempts, auth.NodeID, nodeName, snap.revision,
 		leaseID, expiresAt, instanceID, tokenHash, decisionHash, decisionExpiresAt, now, taskID, TaskPending)
 	if err != nil {
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: write: %w", taskID, err)
@@ -1071,7 +1091,8 @@ func (d *DB) completeTaskAuthorized(ctx context.Context, auth NodeAuthorization,
 		return err
 	}
 	startedAt, finishedAt := resultTimeSeconds(result.StartedAt), resultTimeSeconds(result.FinishedAt)
-	if _, err := tx.ExecContext(ctx, `UPDATE task_attempts SET artifacts=?,result_json=?,started_at=?,finished_at=?,result_accepted_at=COALESCE(result_accepted_at,?) WHERE task_id=? AND attempt=?`, string(artifactsJSON), string(resultJSON), startedAt, finishedAt, now, taskID, attempt); err != nil {
+	// started_at 只挡零值：节点上报的非零时刻（含时钟漂移/未来）仍优先，这里不保证「永远保留中枢值」（#800）。
+	if _, err := tx.ExecContext(ctx, `UPDATE task_attempts SET artifacts=?,result_json=?,started_at=COALESCE(?,started_at),finished_at=?,result_accepted_at=COALESCE(result_accepted_at,?) WHERE task_id=? AND attempt=?`, string(artifactsJSON), string(resultJSON), startedAt, finishedAt, now, taskID, attempt); err != nil {
 		return fmt.Errorf("record attempt result: %w", err)
 	}
 	for _, a := range result.Artifacts {
@@ -1087,7 +1108,7 @@ func (d *DB) completeTaskAuthorized(ctx context.Context, auth NodeAuthorization,
 		return fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, taskID)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE tasks SET reported = 1, error = ?, result_json = ?, started_at = ?, finished_at = ?, result_accepted_at = COALESCE(result_accepted_at, ?) WHERE id = ?`, normalizeTaskError(result), string(resultJSON), startedAt, finishedAt, now, taskID); err != nil {
+		`UPDATE tasks SET reported = 1, error = ?, result_json = ?, started_at = COALESCE(?,started_at), finished_at = ?, result_accepted_at = COALESCE(result_accepted_at, ?) WHERE id = ?`, normalizeTaskError(result), string(resultJSON), startedAt, finishedAt, now, taskID); err != nil {
 		return fmt.Errorf("complete task %s: write result: %w", taskID, err)
 	}
 

@@ -284,7 +284,16 @@ func (a *App) Run(ctx context.Context) error {
 }
 
 // CollectGarbage 执行一次安全 GC（活动任务来自运行器）。
+//
+// 除了系统目录，它也会回收历史能力版本的产物缓存；回收过条目就重报一次 hello ——
+// hello.capabilities 是中枢唯一能知道「这台机器现在到底持有哪些 digest」的事实，中枢
+// 据此把仍标 applied 的部署打回 pending 并重推（internal/ws 的 hello 对账，#797）。
+// 没有连接时 Send 返回 ErrOffline：不重试，下一次连接/重连的 hello 本来就带全量事实。
 func (a *App) CollectGarbage(now time.Time) []string {
+	return a.collectGarbage(now, a.runner.ActiveDigests())
+}
+
+func (a *App) collectGarbage(now time.Time, keep map[string]bool) []string {
 	removed, errs := a.results.Collect(now, a.runner.ActiveTasks())
 	for _, err := range errs {
 		a.logf("app: GC 跳过/失败: %v", err)
@@ -292,7 +301,30 @@ func (a *App) CollectGarbage(now time.Time) []string {
 	for _, p := range removed {
 		a.logf("app: GC 删除已过期系统路径: %s", p)
 	}
+	var dropped []string
+	if a.node != nil {
+		versions, cacheErrs := a.node.CollectCapabilityCache(now, keep)
+		for _, err := range cacheErrs {
+			a.logf("app: 能力缓存 GC 跳过/失败: %v", err)
+		}
+		for _, p := range versions {
+			a.logf("app: 能力缓存 GC 删除历史版本: %s", p)
+		}
+		dropped = versions
+	}
+	if len(dropped) > 0 {
+		a.rehello()
+	}
 	return removed
+}
+
+func (a *App) rehello() {
+	if a.client == nil || a.node == nil {
+		return
+	}
+	if err := a.client.Send(a.node.Hello()); err != nil {
+		a.logf("app: 能力缓存回收后重报 hello 失败（下次连接会自带全量事实）: %v", err)
+	}
 }
 
 func (a *App) gcLoop(ctx context.Context) {

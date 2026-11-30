@@ -58,8 +58,8 @@ type RetentionStats struct {
 // now 由调用方给（测试可注入）；0 → Now()。配置从 system_config 读（GetSystemConfig），
 // 所以「运维改了保留期」下一轮就生效，不需要重启。
 //
-// 顺序固定为「先执行数据（tasks）→ 再事件」：中断时残留的方向恒定（下游只会比根先少），
-// 不会出现「事件没了、任务还在跑」这种看起来像链路断裂的形状。
+// 顺序固定为「先事件 → 再任务」：事件的引用组保护读的是任务行，必须在任务行还在时判定；
+// 反过来（先删任务）会让同 trace 的过期事件在同一轮立刻失去保护、与任务行一起被抹掉（#800）。
 //
 // 返回的 stats 在出错时也是**部分有效**的：一轮可能删了一部分才被打断，把计数丢掉
 // 等于「删了但没人知道」。调用方（lease 巡检）把 stats 打进日志即可，不要中断服务。
@@ -76,24 +76,8 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 	stats.TaskTTLSec = cfg.RetentionTaskTTLSec
 	stats.ResultTTLSec = cfg.RetentionResultTTLSec
 
-	// ① 终态任务（执行数据）：emits 由外键 ON DELETE CASCADE 一起回收。
-	if stats.TaskTTLSec <= 0 {
-		stats.TasksSkipped = true
-	} else {
-		cutoff := now - stats.TaskTTLSec
-		n, truncated, derr := drainRetention(ctx, func(limit int) (int64, error) {
-			return d.DeleteExpiredTasks(ctx, cutoff, limit)
-		})
-		stats.TasksDeleted = n
-		stats.Truncated = stats.Truncated || truncated
-		if derr != nil {
-			return stats, fmt.Errorf("run retention: tasks: %w", derr)
-		}
-	}
-
-	// ② 事件（含剪枝留痕），按**引用组安全**保守清理：trace 上还有任务行的事件不删
-	// （见 DeleteExpiredEvents）。去重窗是独立记录（event_deliveries），它的过期回收
-	// 只清窗口、不删事件实体。
+	// ① 事件（含剪枝留痕）先于任务：保护判据读的是任务行，反过来先删任务会让同 trace 的过期事件
+	// 在同一轮失去保护、一起被抹掉（#800）。
 	if stats.EventTTLSec <= 0 {
 		stats.EventsSkipped = true
 	} else {
@@ -118,6 +102,21 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		}
 	}
 
+	// ② 终态任务（执行数据）：emits 由外键 ON DELETE CASCADE 一起回收（事件已在 ① 处理完）。
+	if stats.TaskTTLSec <= 0 {
+		stats.TasksSkipped = true
+	} else {
+		cutoff := now - stats.TaskTTLSec
+		n, truncated, derr := drainRetention(ctx, func(limit int) (int64, error) {
+			return d.deleteExpiredTasksAt(ctx, cutoff, now, limit)
+		})
+		stats.TasksDeleted = n
+		stats.Truncated = stats.Truncated || truncated
+		if derr != nil {
+			return stats, fmt.Errorf("run retention: tasks: %w", derr)
+		}
+	}
+
 	// ③ playbook 回执**不在这里删**：它的保留期是产品决策，不走 TTL；事件清理顺手删回执
 	// = 删掉安装审计并让 installed_from 悬空（删除动作见 DeleteExpiredPlaybookInstalls）。
 	return stats, nil
@@ -139,11 +138,16 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 //
 // limit <= 0 直接返回 0 而不删：调用方传错时「少删」远好于「删全表」。
 func (d *DB) DeleteExpiredTasks(ctx context.Context, cutoff int64, limit int) (int64, error) {
+	return d.deleteExpiredTasksAt(ctx, cutoff, Now(), limit)
+}
+
+// deleteExpiredTasksAt 的 now 只喂「上传票据未过期」保护：用 SQLite unixepoch() 会在注入时钟/回放下分叉（#800）。
+func (d *DB) deleteExpiredTasksAt(ctx context.Context, cutoff, now int64, limit int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
 	_, args := terminalPhaseIn()
-	args = append(args, cutoff, limit)
+	args = append(args, cutoff, now, limit)
 	res, err := d.ExecContext(ctx,
 		`DELETE FROM tasks WHERE id IN (`+deleteExpiredTasksCandidateSQL()+`)`, args...)
 	if err != nil {
@@ -164,7 +168,7 @@ func deleteExpiredTasksCandidateSQL() string {
 	      AND t.phase IN (` + phaseIn + `)
 	      AND ` + taskRetainFromSQL + ` < ?
 	      AND NOT EXISTS (SELECT 1 FROM node_instances i WHERE i.busy_task=t.id)
-	      AND NOT EXISTS (SELECT 1 FROM task_artifact_uploads u WHERE u.task_id=t.id AND u.expires_at > unixepoch())
+	      AND NOT EXISTS (SELECT 1 FROM task_artifact_uploads u WHERE u.task_id=t.id AND u.expires_at > ?)
 	      AND NOT EXISTS (
 	            SELECT 1 FROM task_attempts a
 	             WHERE a.task_id = t.id AND a.reaped_at IS NULL)
