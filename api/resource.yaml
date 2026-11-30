@@ -2736,6 +2736,37 @@ components:
           type: integer
           minimum: 1
           description: "该节点上最多同时跑几个；省略 = 1。超了不失败（停在 waiting_for_slot）"
+        locks:
+          type: array
+          maxItems: 16
+          description: |
+            节点级命名资源锁（#808）：只在**同名**时互斥，与声明它的能力名无关 ——
+            多跳工作流里 `implement` / `review` / `fix` 这类不同能力共享同一个本地仓库时，
+            写一条同名的锁即可互斥，而不同仓库的项目照旧并行。
+
+            name 可含 `$(vars.NAME)`（NAME 是**变量名**，必须写进 `requires.values`；与
+            `run.workDir` 引用 env 键的写法不同），由节点与中枢用同一份
+            优先级展开（机器级生效值 > ns 默认值）；缺失或为空时**保留引用原文**，于是变量没配好
+            只会让相关执行多互斥，不会让它们各自拿到空名字而互相踩踏。
+
+            锁被占时与槽满同源：节点不 accept（`slot_unavailable`）、任务停在 `waiting_for_slot`，
+            不消耗 attempt；选点侧的预算表也把冲突节点视为不可再收。
+          items:
+            type: object
+            required: [name]
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+                minLength: 1
+                maxLength: 128
+                description: "资源名；同名即同一份资源（可含 `$(vars.NAME)` 引用）"
+              mode:
+                type: string
+                enum: [exclusive, shared]
+                description: |
+                  持有方式：`exclusive`（省略即它，写锁，与同名任何持有者互斥）或
+                  `shared`（读锁，只与同名写锁互斥，多个读锁可并发）。
     CapabilitySpec:
       type: object
       description: "能力的全部内容（六个字段；字段顺序参与 digest）"

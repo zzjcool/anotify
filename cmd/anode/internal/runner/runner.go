@@ -116,6 +116,7 @@ type slotEntry struct {
 	reservedAt   time.Time
 	expiresAt    time.Time
 	reaped       bool // 历史回收事实（重启恢复的 unknown 记录 reaped=false）
+	locks        []artifact.Lock
 }
 
 // slotRecord 是历史回收账本的一条（late cancel/ack 用）。
@@ -530,7 +531,9 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 		r.sendAccept(f, slot) // 并发下的幂等分支
 		return
 	}
-	slot, ok := r.acquireSlotLocked(f.TaskID, f.AssignmentID, f.ProposedAttempt, f.AssignmentExpiresAt, art)
+	_, machineVars, _, _ := r.opts.Applied()
+	slot, ok := r.acquireSlotLocked(f.TaskID, f.AssignmentID, f.ProposedAttempt, f.AssignmentExpiresAt,
+		art, artifact.ResolveLocks(art.Spec.Concurrency.EffectiveLocks(), machineVars, f.NamespaceVars))
 	if !ok {
 		r.mu.Unlock()
 		// 没有真实空槽/预算吃满：正式 reject slot_unavailable（不计 attempt、不授 lease）。
@@ -937,8 +940,9 @@ func (r *Runner) ensureSlotLocked(index int) *slotEntry {
 	return r.slots[index]
 }
 
-// acquireSlotLocked 原子预留一个真实空闲槽（只在当前预算范围内分配）。
-func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, expiresAt time.Time, art *artifact.Artifact) (int, bool) {
+// acquireSlotLocked 原子预留一个真实空闲槽（只在当前预算范围内分配；节点资源锁被占与槽满同源）。
+func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, expiresAt time.Time,
+	art *artifact.Artifact, locks []artifact.Lock) (int, bool) {
 	total, limits := r.budgetLocked()
 	name := art.Metadata.Name
 	capLimit := -1
@@ -963,6 +967,9 @@ func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, ex
 		if slot.capability == name {
 			sameCapability++
 		}
+		if artifact.LocksConflict(slot.locks, locks) != "" {
+			return -1, false
+		}
 	}
 	if occupied >= total || (capLimit >= 0 && sameCapability >= capLimit) {
 		return -1, false
@@ -979,6 +986,7 @@ func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, ex
 		slot.reservedAt = r.clk.Now()
 		slot.expiresAt = expiresAt
 		slot.reaped = false
+		slot.locks = locks
 		return i, true
 	}
 	return -1, false
@@ -995,6 +1003,7 @@ func (r *Runner) releaseSlotLocked(slot int, _ string) {
 	entry.proposed = 0
 	entry.attempt = 0
 	entry.leaseID = ""
+	entry.locks = nil
 	entry.running = false
 	entry.expiresAt = time.Time{}
 }
