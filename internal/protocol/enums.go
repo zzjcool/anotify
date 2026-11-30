@@ -51,15 +51,34 @@ const (
 	WaitingRetryBackoff WaitingReason = "retry_backoff"
 	// WaitingForConfig 机器级配置还没 applied（stale_config 回 pending，不计 attempt）。
 	WaitingForConfig WaitingReason = "waiting_for_config"
+	// WaitingNotDeployed / WaitingNoEligibleNode 是「派不出去」的真话（#722）：任务钉住的
+	// digest 没有任何节点持有 applied 副本（含节点拒收） / 有节点但没有一台满足派发判据。
+	WaitingNotDeployed    WaitingReason = "not_deployed"
+	WaitingNoEligibleNode WaitingReason = "no_eligible_node"
 )
 
 // Valid 报告等待原因是否在封闭集合里。
 func (w WaitingReason) Valid() bool {
 	switch w {
-	case WaitingForSlot, WaitingRetryBackoff, WaitingForConfig:
+	case WaitingForSlot, WaitingRetryBackoff, WaitingForConfig,
+		WaitingNotDeployed, WaitingNoEligibleNode:
 		return true
 	}
 	return false
+}
+
+// WaitingReasonForNodes 把逐节点判据折叠成任务级等待原因（#722）：有一台缺内容就是缺内容
+// （动作是点部署/升级节点），全都持有仍不可用才是 no_eligible_node；空表按没内容报。
+func WaitingReasonForNodes(nodeReasons map[string]string) WaitingReason {
+	for _, reason := range nodeReasons {
+		if reason == ConditionReasonNotDeployed {
+			return WaitingNotDeployed
+		}
+	}
+	if len(nodeReasons) == 0 {
+		return WaitingNotDeployed
+	}
+	return WaitingNoEligibleNode
 }
 
 // condition 四 type（capability.md §2.4）。读时派生，不落库。

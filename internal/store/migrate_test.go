@@ -266,8 +266,6 @@ func tableNameInCreate(line string) string {
 	return ""
 }
 
-// ---------- 小工具 ----------
-
 func mustParse(t *testing.T, src string) migrationSet {
 	t.Helper()
 	set, err := parseMigrations(src)

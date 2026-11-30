@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// ---------- 帧名快照 ----------
-
 // TestFrameNamesAreWireValues 钉死帧类型名：字符串本身就是协议，改一个字就是断连。
 func TestFrameNamesAreWireValues(t *testing.T) {
 	want := map[string]string{
@@ -78,8 +76,6 @@ func TestFrameNamesAreWireValues(t *testing.T) {
 		}
 	}
 }
-
-// ---------- 往返 + 字段名快照 ----------
 
 // frameFixture 是一帧「所有字段都填满」的样本：只有填满，字段名快照才能抓住
 // 漏写/改名的 wire 键。
@@ -541,8 +537,6 @@ func TestDecodeBadJSON(t *testing.T) {
 	}
 }
 
-// ---------- emit 网关 ----------
-
 // TestEmitPrunedRoundTrip 剪枝回执必须写 taskId:null（不是省略、不是空串）。
 func TestEmitPrunedRoundTrip(t *testing.T) {
 	raw, err := Encode(&EmitResponse{TaskID: nil, EventID: "evt_1", To: "fixer", Version: 2,
@@ -657,8 +651,6 @@ func TestEmitAuthWire(t *testing.T) {
 	}
 }
 
-// ---------- 枚举与封闭集合 ----------
-
 // TestTaskPhases 相位小写、六态、终态判定。
 func TestTaskPhases(t *testing.T) {
 	phases := []TaskPhase{TaskPhasePending, TaskPhaseRunning, TaskPhaseSucceeded, TaskPhaseFailed, TaskPhaseCancelled, TaskPhaseAbandoned}
@@ -686,8 +678,10 @@ func TestTaskPhases(t *testing.T) {
 
 // TestWaitingReasons 等待态封闭集合。
 func TestWaitingReasons(t *testing.T) {
-	want := []string{"waiting_for_slot", "retry_backoff", "waiting_for_config"}
-	got := []WaitingReason{WaitingForSlot, WaitingRetryBackoff, WaitingForConfig}
+	want := []string{"waiting_for_slot", "retry_backoff", "waiting_for_config",
+		"not_deployed", "no_eligible_node"}
+	got := []WaitingReason{WaitingForSlot, WaitingRetryBackoff, WaitingForConfig,
+		WaitingNotDeployed, WaitingNoEligibleNode}
 	for i, w := range got {
 		if string(w) != want[i] {
 			t.Fatalf("等待原因 %d = %q，期望 %q", i, w, want[i])
@@ -698,6 +692,29 @@ func TestWaitingReasons(t *testing.T) {
 	}
 	if WaitingReason("waiting").Valid() {
 		t.Fatal("Valid() 放过了非法等待原因")
+	}
+}
+
+// TestWaitingReasonForNodes 逐节点判据折叠成任务级等待原因（#722）：有一台缺内容就是缺内容。
+func TestWaitingReasonForNodes(t *testing.T) {
+	cases := []struct {
+		name    string
+		reasons map[string]string
+		want    WaitingReason
+	}{
+		{"空表按没内容报", nil, WaitingNotDeployed},
+		{"单台缺内容", map[string]string{"n1": ConditionReasonNotDeployed}, WaitingNotDeployed},
+		{"多台都缺内容", map[string]string{"n1": ConditionReasonNotDeployed, "n2": ConditionReasonNotDeployed}, WaitingNotDeployed},
+		{"缺内容优先于离线", map[string]string{"n1": ConditionReasonNodeOffline, "n2": ConditionReasonNotDeployed}, WaitingNotDeployed},
+		{"都不缺内容但没有可用节点", map[string]string{
+			"n1": ConditionReasonNodeOffline, "n2": ConditionReasonConfigPending,
+		}, WaitingNoEligibleNode},
+		{"命令/取值缺失", map[string]string{"n1": ConditionReasonCommandMissing, "n2": ConditionReasonValueMissing}, WaitingNoEligibleNode},
+	}
+	for _, c := range cases {
+		if got := WaitingReasonForNodes(c.reasons); got != c.want {
+			t.Fatalf("%s: WaitingReasonForNodes(%v) = %q，期望 %q", c.name, c.reasons, got, c.want)
+		}
 	}
 }
 
@@ -892,8 +909,6 @@ func TestUpgradeErrorNormalize(t *testing.T) {
 		t.Fatal("NodeBinaryPath 不能为空")
 	}
 }
-
-// ---------- applied 文件形状 ----------
 
 // TestAppliedConfigShape D-I4：{revision,hash,vars,limits}，0600，文件名固定。
 // 字段名就是 wire 名（JSON 是 YAML 1.2 子集，写出来仍是合法 YAML）。

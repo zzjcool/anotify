@@ -133,10 +133,7 @@ type Hub struct {
 
 	steer      slotSteer       // 「这台节点刚说过这个能力没槽」的调度建议（#681，见 steer.go）
 	dispatched staleDispatches // 刚派出去的候选（#739，见 stale_dispatch.go）
-
-	cursorMu sync.Mutex
-	cursor   dispatchCursor
-	sent     dispatchSends
+	blocked    noCandidates    // 派不出去的任务的告警节奏（#722，见 dispatch_blocked.go）
 }
 
 // NewHub 构造 Hub（不启动后台循环；调度由调用方驱动 DispatchOnce 或 RunDispatchLoop）。
@@ -492,15 +489,13 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 		if task.CancelRequestedAt != nil {
 			continue
 		}
-		if h.dispatchFrameFresh(task, now) {
-			continue
-		}
-		nodes, _, err := h.db.EligibleNodesForTask(ctx, task)
+		nodes, reasons, err := h.db.EligibleNodesForTask(ctx, task)
 		if err != nil {
 			h.log.Warn("eligible nodes failed", "task_id", task.ID, "err", err)
 			continue
 		}
 		if len(nodes) == 0 {
+			h.noteNoCandidate(ctx, task, reasons, now)
 			continue
 		}
 		free, err := h.db.FreeSlotsByNode(ctx, nodeIDs(nodes))
@@ -577,8 +572,12 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 				continue
 			}
 			h.noteDispatched(task.ID, node.ID, proposal.AssignmentID, proposal.ProposedAttempt, now)
-			h.noteDispatchSent(task.ID, node.ID, proposal.AssignmentID, sess, now)
-			memo.InvalidateNode(node.ID)
+			if task.WaitingReason != "" {
+				if _, cerr := h.db.SetTaskWaitingReason(ctx, task.ID, ""); cerr != nil {
+					h.log.Warn("clear waiting reason failed", "task_id", task.ID, "err", cerr)
+				}
+				h.blocked.forget(task.ID)
+			}
 			dispatched++
 			break
 		}

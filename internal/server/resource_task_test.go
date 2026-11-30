@@ -252,8 +252,6 @@ func (e *taskResEnv) seedEvent(ns, traceID, source, eventType, payload, reason s
 	return id
 }
 
-// ---------- 断言工具 ----------
-
 // trBody 解码响应体。
 func trBody(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
