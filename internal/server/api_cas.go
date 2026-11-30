@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 )
@@ -49,7 +50,7 @@ func writeCASError(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	var ae *apiError
-	if asAPIError(err, &ae) {
+	if errors.As(err, &ae) {
 		if ae.Reason == reasonResourceVersionRequired || ae.Reason == reasonResourceVersionInvalid ||
 			ae.Reason == reasonResourceVersionConflict {
 			writeAPIError(w, err)
@@ -59,22 +60,6 @@ func writeCASError(w http.ResponseWriter, err error) bool {
 	}
 	writeAPIError(w, err)
 	return true
-}
-
-// asAPIError 是 errors.As 的本地薄封装，避免 api_cas.go 再 import errors 两次。
-func asAPIError(err error, dst **apiError) bool {
-	for err != nil {
-		if ae, ok := err.(*apiError); ok {
-			*dst = ae
-			return true
-		}
-		u, ok := err.(interface{ Unwrap() error })
-		if !ok {
-			return false
-		}
-		err = u.Unwrap()
-	}
-	return false
 }
 
 // cursorEnvelope 是不透明 continue 令牌的载荷。

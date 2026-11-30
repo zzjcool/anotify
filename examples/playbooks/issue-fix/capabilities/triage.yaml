@@ -21,7 +21,7 @@ spec:
     - '{{values.project}}-implement'
     - '{{values.project}}-record'
   requires:
-    commands: [pi, git, gh]
+    commands: [pi, git, gh, jq]
     values: [vars.REPO_DIR]
   lifecycle:
     idempotent: false
@@ -65,19 +65,27 @@ spec:
         repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
         agent=${AGENT_CMD:-pi}
         agent_args=${AGENT_ARGS:--p --no-extensions --mode json}
-        art_dir=${ANOTIFY_ARTIFACT_DIR}
         verdict="$art_dir/agent-verdict.json"
         log_file="$art_dir/agent.log"
-        mkdir -p "$art_dir"
-        rm -f "$verdict"
+        exit_file="$art_dir/agent.exit"
+        rm -f "$verdict" "$exit_file"
+
+        emit_event() {
+          _target="$1"; shift
+          jq -n "$@" > "$art_dir/emit.json"
+          _receipt=$(anode emit "$_target" --data-file "$art_dir/emit.json")
+          case "$_receipt" in
+            *'"pruned"'*) echo "emit 被剪枝（$_target）：$_receipt" >&2; return 1 ;;
+          esac
+        }
 
         cd "$repo_dir"
 
         set +e
-        $agent $agent_args "$prompt" >"$log_file" 2>&1
-        agent_code=$?
+        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
         set -e
-        echo "agent exit=$agent_code（日志见 artifacts/agent.log）"
+        agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
+        echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
 
         if [ ! -f "$verdict" ]; then
           echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
@@ -85,9 +93,9 @@ spec:
         fi
         cat "$verdict"
 
-        if grep -q '"valid": *true' "$verdict"; then
+        if jq -e '.valid == true' "$verdict" > /dev/null; then
           outcome=valid
-        elif grep -q '"valid": *false' "$verdict"; then
+        elif jq -e '.valid == false' "$verdict" > /dev/null; then
           outcome=invalid
         else
           echo "裁决文件里没有 valid 字段：不猜结果" >&2
@@ -96,13 +104,17 @@ spec:
         echo "triage: $outcome"
 
         if [ "$outcome" = invalid ]; then
-          reason=$(sed -n 's/.*"reason": *"\([^"]*\)".*/\1/p' "$verdict" | head -1)
+          reason=$(jq -r '.reason // ""' "$verdict")
           gh issue close "$issue" --repo "$repo" --comment "按自动判定关闭：${reason:-issue 不成立}"
-          anode emit '{{values.project}}-record' --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"closed\"}"
+          emit_event '{{values.project}}-record' \
+            --arg repo "$repo" --argjson issue "$issue" --arg outcome closed \
+            '{repo: $repo, issue: $issue, outcome: $outcome}'
           exit 0
         fi
 
-        anode emit '{{values.project}}-implement' --data "{\"repo\":\"$repo\",\"issue\":$issue,\"round\":1}"
+        emit_event '{{values.project}}-implement' \
+          --arg repo "$repo" --argjson issue "$issue" \
+          '{repo: $repo, issue: $issue, round: 1}'
     env:
       REPO_DIR:
         valueFrom:

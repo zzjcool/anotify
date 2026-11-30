@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/auth"
@@ -163,18 +162,16 @@ func (h *adminHandler) listUsers(w http.ResponseWriter, r *http.Request) {
 
 // GET /v1/admin/users/{id} —— 单用户详情（含实体计数）。
 func (h *adminHandler) getUser(w http.ResponseWriter, r *http.Request, id string) {
-	all, err := h.db.ListUsersWithStats(r.Context())
+	u, err := h.db.UserWithStatsByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, 404, "用户不存在")
+		return
+	}
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	for _, u := range all {
-		if u.ID == id {
-			writeJSON(w, 200, toAdminUserOut(u))
-			return
-		}
-	}
-	writeErr(w, 404, "用户不存在")
+	writeJSON(w, 200, toAdminUserOut(u))
 }
 
 // PATCH /v1/admin/users/{id} —— 改用户角色或禁用状态（body: {role?, disabled?}）。
@@ -314,11 +311,10 @@ func (h *adminHandler) applyDisabledChange(r *http.Request, id string, disabled 
 // 事件中心里没有"消息"这个实体，硬留着只能返回空列表。
 // 管理后台前端因此无需改动，只是看到的内容从"推过的通知"变成"进来的事件"。
 func (h *adminHandler) listMessages(w http.ResponseWriter, r *http.Request) {
-	limit := 50
-	if q := r.URL.Query().Get("limit"); q != "" {
-		if n, err := strconv.Atoi(q); err == nil && n > 0 && n <= 500 {
-			limit = n
-		}
+	limit, msg := pageLimitPlain(r)
+	if msg != "" {
+		writeErr(w, 400, msg)
+		return
 	}
 	events, err := h.db.ListGlobalEvents(r.Context(), limit)
 	if err != nil {

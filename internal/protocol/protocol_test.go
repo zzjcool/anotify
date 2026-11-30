@@ -878,7 +878,8 @@ func TestFrameErrorCodes(t *testing.T) {
 
 // TestUpgradeErrorNormalize ack 里的未知码收敛成空（封闭集合出线）。
 func TestUpgradeErrorNormalize(t *testing.T) {
-	for _, c := range []string{UpgradeErrNeedRoot, UpgradeErrBadSHA, UpgradeErrDownloadFailed, UpgradeErrNotSupported} {
+	for _, c := range []string{UpgradeErrNeedRoot, UpgradeErrBadSHA, UpgradeErrDownloadFailed, UpgradeErrNotSupported,
+		UpgradeErrDrainUnconfirmed} {
 		if NormalizeUpgradeError(c) != c {
 			t.Fatalf("%q 应当原样保留", c)
 		}

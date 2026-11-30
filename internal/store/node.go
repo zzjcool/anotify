@@ -85,7 +85,7 @@ type AgentUpgrade struct {
 	Status string `json:"status"`
 	// TargetVersion 是这次尝试的目标版本（中枢当时的 agent 版本）。
 	TargetVersion string `json:"targetVersion"`
-	// Error 是失败短码（need_root / bad_sha / download_failed / not_supported）；空 = 无错误。
+	// Error 是失败短码（need_root / bad_sha / download_failed / not_supported / drain_unconfirmed）；空 = 无错误。
 	Error string `json:"error"`
 	// At 是 sent/ok/failed 那一刻的 unix 秒。
 	At int64 `json:"at"`
@@ -1002,6 +1002,7 @@ type LostExecutionReclaim struct {
 	Reservations int      // 清掉的失效预约数（无 attempt 事实，不伪造 reaped）
 	Requeued     []string // 已回 pending 等重派
 	Abandoned    []string // 预算用尽已终局（调用方补失败兜底）
+	Cancelled    []string // 取消意图已终局（调用方补终态事实与兜底，#801）
 }
 
 // ReclaimLostExecutions 对账「节点说这一格空着，中枢账本却还绑着执行/预约」（#675）：
@@ -1103,6 +1104,8 @@ func (d *DB) ReclaimLostExecutions(ctx context.Context, nodeID string, reconnect
 		}
 		if r.abandoned {
 			out.Abandoned = append(out.Abandoned, b.taskID)
+		} else if r.cancelled {
+			out.Cancelled = append(out.Cancelled, b.taskID)
 		} else if r.requeued {
 			out.Requeued = append(out.Requeued, b.taskID)
 		}
@@ -1118,6 +1121,7 @@ func (d *DB) ReclaimLostExecutions(ctx context.Context, nodeID string, reconnect
 type lostBindingResult struct {
 	requeued   bool
 	abandoned  bool
+	cancelled  bool
 	executions int
 	released   int
 	conflict   bool
@@ -1162,6 +1166,7 @@ func (d *DB) reclaimLostBinding(ctx context.Context, tx *sql.Tx, nodeID, instanc
 					return res, serr
 				}
 				res.abandoned = after.Phase == TaskAbandoned
+				res.cancelled = after.Phase == TaskCancelled
 			}
 		}
 	} else if !errors.Is(terr, ErrNotFound) {
