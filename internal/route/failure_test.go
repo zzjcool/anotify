@@ -19,13 +19,17 @@ type failureFixture struct {
 
 func newFailureFixture(t *testing.T, fallback *artifact.Fallback) *failureFixture {
 	t.Helper()
+	return newFailureFixtureWithRecord(t, fallback, `{"type":"object","required":["repo","issue"],
+			"properties":{"repo":{"type":"string"},"issue":{"type":"integer"},
+			"outcome":{"type":"string"},"findings":{"type":"string"},
+			"failure_reason":{"type":"string"}}}`)
+}
+
+func newFailureFixtureWithRecord(t *testing.T, fallback *artifact.Fallback, recordParams string) *failureFixture {
+	t.Helper()
 	db := testDB(t)
 	ns := testNamespace(t, db)
-	record := testCapability(t, db, ns.ID, "issue-record", 1, capOpts{
-		Params: `{"type":"object","required":["repo","issue"],
-			"properties":{"repo":{"type":"string"},"issue":{"type":"integer"},
-			"outcome":{"type":"string"},"findings":{"type":"string"}}}`,
-	})
+	record := testCapability(t, db, ns.ID, "issue-record", 1, capOpts{Params: recordParams})
 	impl := testCapability(t, db, ns.ID, "issue-implement", 1, capOpts{
 		Params: `{"type":"object","required":["repo","issue"],
 			"properties":{"repo":{"type":"string"},"issue":{"type":"integer"}}}`,
@@ -124,6 +128,96 @@ func TestDispatchFailureRecordsFactAndRunsDeclaredFallback(t *testing.T) {
 	}
 	if params["outcome"] != "timeout" || params["findings"] != "因超时终止" {
 		t.Fatalf("兜底要带上声明的字面参数，实际 %v", params)
+	}
+	if params[FallbackReasonParam] != protocol.ReasonTimeout {
+		t.Fatalf("兜底要带上平台判定的失败码，实际 %v", params)
+	}
+}
+
+func TestFallbackParamsTakePlatformReasonOverDeclaration(t *testing.T) {
+	f := newFailureFixture(t, &artifact.Fallback{
+		To:     "issue-record",
+		Params: map[string]any{"outcome": "interrupted", FallbackReasonParam: protocol.ReasonTimeout},
+	})
+	task := f.seedFailed(t, protocol.ReasonMaxAttemptsExceeded)
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("失败兜底: %v", err)
+	}
+	var child *store.Task
+	for _, it := range traceTasks(t, f.db, f.ns.ID, task.TraceID) {
+		if it.ID != task.ID {
+			child = it
+		}
+	}
+	if child == nil {
+		t.Fatal("兜底必须建一条下游任务")
+	}
+	var params map[string]any
+	if err := json.Unmarshal(child.Params, &params); err != nil {
+		t.Fatalf("兜底参数不是对象: %v", err)
+	}
+	if params[FallbackReasonParam] != protocol.ReasonMaxAttemptsExceeded {
+		t.Fatalf("平台判定的失败码必须盖过声明里的静态值，实际 %v", params)
+	}
+	if params["outcome"] != "interrupted" {
+		t.Fatalf("声明里的其它字面值照旧生效，实际 %v", params)
+	}
+}
+
+// additionalProperties:false 的目标没声明平台键时，平台码不能把整条兜底剪掉（#771 review r1）。
+func TestFallbackSurvivesStrictTargetWithoutReasonParam(t *testing.T) {
+	const strict = `{"type":"object","additionalProperties":false,"required":["repo","issue"],
+		"properties":{"repo":{"type":"string"},"issue":{"type":"integer"},
+		"outcome":{"type":"string"},"findings":{"type":"string"}}}`
+	f := newFailureFixtureWithRecord(t, &artifact.Fallback{
+		To: "issue-record", Params: map[string]any{"outcome": "interrupted"},
+	}, strict)
+	if _, prune := PrepareParams(json.RawMessage(strict), map[string]any{
+		"repo": "zzjcool/anotify", "issue": 700, "outcome": "interrupted",
+		FallbackReasonParam: protocol.ReasonMaxAttemptsExceeded,
+	}); prune == nil || prune.Reason != protocol.ReasonParamType {
+		t.Fatalf("前提不成立：strict schema 应当把未声明的 failure_reason 判成 param_type，实际 %+v", prune)
+	}
+	task := f.seedFailed(t, protocol.ReasonMaxAttemptsExceeded)
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("失败兜底: %v", err)
+	}
+	tasks := traceTasks(t, f.db, f.ns.ID, task.TraceID)
+	if len(tasks) != 2 {
+		t.Fatalf("目标不认平台键时兜底仍要跑（否则 record 不跑，issue 上什么都没有），trace 任务数 %d", len(tasks))
+	}
+	if events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID); events[protocol.ReasonParamType] != 0 {
+		t.Fatalf("不应留下 param_type 剪枝观测：%v", events)
+	}
+	for _, it := range tasks {
+		if it.ID == task.ID {
+			continue
+		}
+		var params map[string]any
+		if err := json.Unmarshal(it.Params, &params); err != nil {
+			t.Fatalf("兜底参数不是对象: %v", err)
+		}
+		if _, ok := params[FallbackReasonParam]; ok {
+			t.Fatalf("目标没声明这个键，平台码不该出现在兜底参数里：%v", params)
+		}
+		if params["outcome"] != "interrupted" {
+			t.Fatalf("声明里的字面值照旧生效，实际 %v", params)
+		}
+	}
+}
+
+func TestFallbackSurvivesTargetWithWrongReasonType(t *testing.T) {
+	f := newFailureFixtureWithRecord(t, &artifact.Fallback{
+		To: "issue-record", Params: map[string]any{"outcome": "interrupted"},
+	}, `{"type":"object","required":["repo","issue"],"properties":{"repo":{"type":"string"},
+		"issue":{"type":"integer"},"outcome":{"type":"string"},
+		"failure_reason":{"type":"integer"}}}`)
+	task := f.seedFailed(t, protocol.ReasonScriptFailed)
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("失败兜底: %v", err)
+	}
+	if got := len(traceTasks(t, f.db, f.ns.ID, task.TraceID)); got != 2 {
+		t.Fatalf("类型不相容的目标也要跑兜底，trace 任务数 %d", got)
 	}
 }
 

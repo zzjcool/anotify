@@ -169,6 +169,9 @@ func (d *DB) RecordDecision(ctx context.Context, in DecisionInput) (*DecisionRec
 	}, nil
 }
 
+// OutcomeDispatchInputs 是一次结局派发的全部动作：任务 / 未解析失败事实 / 剪枝观察 / 额外观察事件。
+//
+// Observations 与同一事务落库（只接剪枝/观察码）：扇入载荷装不下时用它落终态事实。
 type OutcomeDispatchInputs struct {
 	NamespaceID  string
 	TraceID      string
@@ -177,6 +180,7 @@ type OutcomeDispatchInputs struct {
 	Tasks        []*Task
 	Failures     []DispatchFailureInputs
 	Prunes       []PruneInputs
+	Observations []Event
 }
 
 func (d *DB) CreateOutcomeDispatch(ctx context.Context, in OutcomeDispatchInputs) error {
@@ -201,7 +205,7 @@ func (d *DB) CreateOutcomeDispatch(ctx context.Context, in OutcomeDispatchInputs
 }
 
 func (in OutcomeDispatchInputs) hasActions() bool {
-	return len(in.Tasks) > 0 || len(in.Failures) > 0 || len(in.Prunes) > 0
+	return len(in.Tasks) > 0 || len(in.Failures) > 0 || len(in.Prunes) > 0 || len(in.Observations) > 0
 }
 
 func prepareOutcomeDispatch(in *OutcomeDispatchInputs) error {
@@ -235,6 +239,22 @@ func prepareOutcomeDispatch(in *OutcomeDispatchInputs) error {
 			return fmt.Errorf("outcome dispatch: prune %d reason %q 不是剪枝码（downstream_missing 走失败 Task）", i, p.Reason)
 		}
 	}
+	for i := range in.Observations {
+		e := &in.Observations[i]
+		if e.NamespaceID == "" {
+			e.NamespaceID = in.NamespaceID
+		}
+		if e.TraceID == "" {
+			e.TraceID = in.TraceID
+		}
+		if e.CreatedAt == 0 {
+			e.CreatedAt = in.Now
+		}
+		if !protocol.IsPruneReason(e.Type) && e.Type != protocol.ReasonDownstreamMissing &&
+			!protocol.IsRouteObservationReason(e.Type) {
+			return fmt.Errorf("outcome dispatch: observation %d type %q 不是剪枝/观察码", i, e.Type)
+		}
+	}
 	return nil
 }
 
@@ -260,6 +280,12 @@ func (d *DB) createOutcomeDispatchTx(ctx context.Context, tx *sql.Tx, in Outcome
 			NamespaceID: in.NamespaceID, TraceID: in.TraceID,
 			Type: prune.Reason, Payload: payload, CreatedAt: in.Now,
 		}); err != nil {
+			return err
+		}
+	}
+	for i := range in.Observations {
+		observation := in.Observations[i]
+		if err := insertPruneFactEventOn(ctx, ex, &observation); err != nil {
 			return err
 		}
 	}

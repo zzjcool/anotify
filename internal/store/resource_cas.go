@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 )
 
@@ -26,6 +27,16 @@ func requireCASRow(result sql.Result, uid string, revision int64) error {
 type CapabilityPatch struct {
 	DisplayName *string
 	Next        *[]string
+	Join        *JoinPatch
+}
+
+// JoinPatch 是 PATCH 对 spec.join 的决定：Value=nil 执行清除（`"join": null`）。
+//
+// 为什么要单独的形状（#812 review r1 阻断 2）：*artifact.Join 的 nil 被 Go 用来表示
+// 「请求没提 join」，表达不了「请求要求清空」。没有这条路径，join 就只能在内容变化时
+// 随新版本落库，声明的收敛目标也删不掉。
+type JoinPatch struct {
+	Value *artifact.Join
 }
 
 // UpdateCapability checks live namespace/name/UID/revision and changes the row and projection atomically.
@@ -72,8 +83,19 @@ func updateCapabilityOn(ctx context.Context, ex queryExec, cur *CapabilityVersio
 	if patch.Next != nil {
 		updated.Spec.Next = append([]string{}, (*patch.Next)...)
 	}
+	if patch.Join != nil {
+		if patch.Join.Value == nil {
+			updated.Spec.Join = nil
+		} else {
+			join := *patch.Join.Value
+			updated.Spec.Join = &join
+		}
+	}
 	norm, err := normalizeCapabilityMetadata(&updated)
 	if err != nil {
+		if patch.Next != nil && patch.Join == nil && cur.Spec.Join != nil && !joinTargetInNext(cur.Spec.Join.To, updated.Spec.Next) {
+			return nil, fmt.Errorf("%w（若是有意去掉收敛目标，请在同一个 PATCH 里写 \"join\": null 或改指向）", err)
+		}
 		return nil, err
 	}
 	raw, err := marshalCapabilitySpec(norm.Spec)
@@ -106,6 +128,19 @@ func updateCapabilityOn(ctx context.Context, ex queryExec, cur *CapabilityVersio
 	}
 	updated.Spec, updated.ResourceVersion = norm.Spec, cur.ResourceVersion+1
 	return &updated, nil
+}
+
+func joinTargetInNext(to string, next []string) bool {
+	target := sourcespec.RefName(strings.TrimSpace(to))
+	if target == "" {
+		return false
+	}
+	for _, ref := range next {
+		if sourcespec.RefName(strings.TrimSpace(ref)) == target {
+			return true
+		}
+	}
+	return false
 }
 
 // DeleteCapability hides all visible versions, retaining pinned bodies and incoming references; 被已生效安装的 requires 依赖时返回 *CapabilityLockedError（409），整事务 0 写。

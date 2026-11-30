@@ -95,6 +95,7 @@ type EmitRecord struct {
 	PlannedPrunes    []EmitPruneFact    `json:"-"`
 	PlannedFailures  []EmitFailureFact  `json:"-"`
 	PlannedRejection *EmitRejectionFact `json:"-"` // 「这次 emit 被拒」的观察事实（#636）
+	PlannedJoin      *EmitJoinFact      `json:"-"`
 }
 
 // EmitAuth 是一次 emit 的**授权事实**（store 内部形状，不镜像任何 wire DTO）。
@@ -228,6 +229,9 @@ func (d *DB) EmitAuthorized(ctx context.Context, auth EmitAuth, rec *EmitRecord,
 	}
 
 	if err := d.createTasksTx(ctx, tx, tasks); err != nil {
+		return nil, false, err
+	}
+	if err := d.recordJoinIntentTx(ctx, ex, rec, tasks, auth.Now); err != nil {
 		return nil, false, err
 	}
 	failureTaskIDs, err := d.writeEmitPlannedFactsOn(ctx, ex, rec, auth.Now)

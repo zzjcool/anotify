@@ -33,7 +33,7 @@ common:
       failed: リクエストに失敗しました
     hint:
       unauthorized: セッションが切れました。再度ログインするとこのページに戻ります。
-      forbidden: 権限の問題で、故障ではありません。名前空間内のリソースは名前空間の所有者へ、インスタンス設定は管理者へお問い合わせください。
+      forbidden: 権限の問題で、故障ではありません。名前空間内のリソースは名前空間の所有者へ、このハブの設定は管理者へお問い合わせください。
       not_found: 削除されたか、リンクの名前が違う可能性があります。
       conflict: 最新の状態を再読み込みしてから、もう一度お試しください。
       in_flight_tasks: アンインストールはこれらのタスクの終了を待ちます。今すぐ消すには「強制アンインストール」を使ってください。
@@ -67,7 +67,7 @@ common:
     keep_editing: 編集を続ける
   undo:
     deleted: 「{name}」を削除しました
-    revoked: 「{name}」を無効化しました
+    revoked: 「{name}」を失効しました
     done: 取り消しました
     failed: 取り消しに失敗しました
     hint: 5 秒以内なら取り消せます
@@ -76,15 +76,39 @@ common:
   brand:
     name: Anotify
     tagline: エージェント完了通知
+  # #576：404 / クエリ欠落の共通「見つからない」コンポーネント
+  # （web/partials.js の notFoundState）。{kind} はリソース種別の現地語名詞
+  # （kind.* 参照）、{name} はリンク上の名前（ユーザーデータ、<code> で表示）。
+  notfound:
+    title: '{kind}「{name}」が見つかりません'
+    title_plain: '{kind}が見つかりません'
+    why: '削除されたか、リンクの名前が間違っている可能性があります。'
+    why_retention: '保存期間を過ぎて削除されたか、リンクの名前が間違っている可能性があります。'
+    why_incomplete: 'リンクにパラメータが足りないため、どの項目か特定できません。'
+    other_ns: '別のネームスペースを選ぶ'
+    ns_label: 'ネームスペース'
+    badge: '見つかりません'
+    incomplete: 'リンクが不完全です：{kind}名がありません'
+    kind_generic: '項目'
+    kind:
+      capability: 能力
+      source: ソース
+      playbook: プレイブック
+      release: リリース
+      node: ノード
+      task: タスク
+      trace: トレース
+      namespace: ネームスペース
   nav:
     overview: 概要
+    orphans: 滞留タスク
     events: イベントストリーム
     capabilities: 能力
     playbooks: "プレイブック"
     nodes: ノード
     namespaces: ネームスペース
     keys: API Keys
-    api: API ドキュメント
+    api: 連携ドキュメント
     account: アカウント
     security: セキュリティとログイン
     logout: ログアウト
@@ -177,7 +201,7 @@ common:
     external_link: 外部リンク
     cwd: プロジェクト CWD
     task_id: タスク ID
-    trace: トレース
+    trace: トレース ID
     capability: 能力
     node: 'ノード'
     attempts: 試行回数
@@ -274,7 +298,7 @@ index:
   summary: '累計 {total} 件のイベント、今日 {today} 件。'
   summary_load_failed: データを取得できません。再試行してください。
   flow:
-    title: 最新イベントのチェーン
+    title: 最新のトレース
     subtitle: このイベントが実際に通った能力
     subtitle_of: '最新: {src} · {type}'
     open: チェーン全体 →
@@ -306,6 +330,7 @@ scope:
   deployment_scope: "デプロイ全体"
   no_namespace_here: "このページは名前空間に分かれていません"
   healed: "以前の名前空間は削除されたため、{ns} に切り替えました"
+  shared_note: "このデプロイのネームスペースは全メンバーで共有されます"
   deployment_wide_hint: "このページはデプロイ全体で共通で、名前空間の切り替えでは変わりません"
 graph:
   zoom_in: 拡大
@@ -334,7 +359,7 @@ graph:
   silk_clock: '再生 {t}'
 
 message:
-  title: 通知の詳細
+  title: タスク詳細
   loading: 読み込み中…
   body_label: 本文
   open_link: Agent セッションを開く
@@ -343,7 +368,7 @@ message:
     missing_id: メッセージ ID がありません（URL に ?id=ntf_… が必要）
     not_found: メッセージが見つからないか削除されました
   task_title: タスク詳細
-  chain_title: タスクチェーン
+  chain_title: トレース
   back_events: 'イベント一覧に戻る'
   missing_id_hint: ディープリンクにはタスク id が必要です（例：message.html?id=tsk_xxx）。
   not_found_hint: このタスクは存在しません。削除されたか、別のネームスペースに属している可能性があります。
@@ -390,6 +415,18 @@ message:
     error_message: 'メッセージ'
     error_reason: '理由'
     attempts: "保持されている実行試行記録"
+    cancelling: "停止中"
+    cancelling_hint: "この実行は停止要求を受け付けました。ノードがプロセスグループの回収を確認すると終了状態になります。繰り返しキャンセルする必要はありません。"
+    stop_reason: "停止理由"
+    assignment_window: "割り当て期限"
+    attempts_hint: "実行ごとに 1 行：ノード、スロット、実行時間、回収理由。「この実行のログ」でその回だけを表示します。"
+    attempt_logs: "この実行のログ"
+    attempt_running: "実行中"
+    slot_label: "スロット"
+    started_at_label: "開始"
+    finished_at_label: "終了"
+    reclaim_label: "回収理由"
+    exit_code_label: "終了コード"
     logs: "タスクログ"
     current: "最新ログ記録"
     previous: "前の実行試行"
@@ -419,6 +456,7 @@ message:
       failed: "失敗"
       cancelled: "取消済み"
       abandoned: "放棄済み"
+      requeued: "再割り当て"
 
 login:
   title: ログイン
@@ -427,6 +465,7 @@ login:
   tab:
     login: ログイン
     signup: 登録
+    label: ログインまたは登録
   login:
     hint: 下のボタンをタップし、この端末の Passkey（Face ID / 指紋 / デバイスキー）でログイン。ユーザー名は不要です。
     button: Passkey でログイン
@@ -443,10 +482,13 @@ login:
     busy: ログイン中…
     hint: パスワードは Passkey に並ぶ2つ目のログイン手段です。「セキュリティとログイン」ページで設定・変更できます。パスワード未設定のアカウントは Passkey でログインしてください。
     err_empty: ユーザー名とパスワードを入力してください。
-    err_failed: パスワードログインに失敗：{msg}
+    err_failed: '{msg}'
     err_rate_limited: 試行回数が多すぎます。しばらく待ってから再試行してください。
     success: ログイン成功 — ワークスペースに入ります…
   signup:
+    title: <em>Anotify</em> アカウントを作成
+    subtitle: Passkey またはユーザー名 + パスワードで登録（約 30 秒）
+    lede: 登録すると、Agent のタスク完了をいち早く受け取れます
     username_label: ユーザー名を選択
     username_placeholder: 名前を決める
     username_hint: 2〜32文字 · 英字 / 数字 / _ / - / .（記号で始まらない・終わらない）
@@ -489,10 +531,10 @@ login:
     button: リカバリーコードでログイン
     busy: ログイン中…
     err_empty: ユーザー名とリカバリーコードを入力してください。
-    err_failed: リカバリーコードログインに失敗：{msg}
+    err_failed: '{msg}'
     success: ログイン成功。この端末に Passkey を追加してください…
   first_run:
-    hint: "このインスタンスを初めて使いますか？まず登録してください。このインスタンスの最初のアカウントであれば、自動的に管理者になります。"
+    hint: "このハブを初めて使いますか？まず登録してください。このハブの最初のアカウントであれば、自動的に管理者になります。"
 
   codes:
     title: リカバリーコードを保存してください
@@ -524,8 +566,8 @@ login:
     uncertain_signup: Passkey を作成できませんでした。システム表示が出なかった場合は、指紋 / Face ID / Windows Hello のある端末を使ってください。案内を閉じた場合は、再試行して作成を許可してください。
     security: ブラウザが Passkey を拒否しました（安全な接続ではないか、ドメインがサイト設定と一致しません）。https または localhost で開いてください。
     need_username: まずユーザー名を決めてください。
-    login_failed: ログイン失敗：{msg}
-    signup_failed: 登録失敗：{msg}
+    login_failed: '{msg}'
+    signup_failed: '{msg}'
     login_success_short: ログイン成功、ワークスペースに移動中…
     signup_success_short: 登録成功！ワークスペースに移動中…
     need_username_short: まずユーザー名を決めてください。
@@ -590,14 +632,14 @@ keys:
   created_at: 作成日 {date}
   status:
     enabled: 有効
-    disabled: 無効
+    disabled: 失効済み
   action:
-    revoke: 無効化
+    revoke: 失効
   confirm:
-    revoke: 「{name}」を無効化しますか？この Key を使う Agent は報告できなくなります。
+    revoke: 「{name}」を失効しますか？この Key を使う Agent は報告できなくなります。
   toast:
-    revoked: 「{name}」を無効化しました
-    revoke_failed: 無効化に失敗：{msg}
+    revoked: 「{name}」を失効しました
+    revoke_failed: 失効に失敗：{msg}
     copied: コピーしました ✓
     copy_failed: コピーに失敗しました。手動で選択してコピーしてください
     created: Key を作成しました
@@ -685,7 +727,7 @@ security:
   current_credential_no_delete: このデバイスの資格情報、削除不可
   rename: 名前変更
   delete: 削除
-  revoke: 取り消し
+  revoke: 失効
   last_active: 最終アクティブ {time}
   prompt:
     rename: この Passkey に新しい名前を付けてください：
@@ -739,7 +781,7 @@ docs:
     title: "動作と境界：誤解しやすいところ"
     lede: "以下は製品の動作のうち誤解しやすい点です。おかしいと感じたらここで突き合わせてください。"
     sources: 'ソースはイベントを生成し、対象の能力にパラメータを渡します。ソース詳細の下流構成図は参照関係を示すだけで、実行成功の証明ではありません。受信されたかはイベント一覧、実行されたかはタスク詳細で確認します。deliveryId は既定で 30 日間重複排除され、同じ id は「受信済み」だけを意味します。'
-    playbooks: "playbook.yaml が唯一のルートマニフェストで、参照する能力・ソースのファイルはすべてパッケージ内に必要です。プリセット（Playbook）ページはパッケージを保存するだけで、インストールもデプロイもしません。インストールは POST …/install、デプロイは能力の POST …/deploy です。"
+    playbooks: "playbook.yaml が唯一のルートマニフェストで、参照する能力・ソースのファイルはすべてプレイブック内に必要です。プリセット（Playbook）ページはプレイブックを保存するだけで、インストールもデプロイもしません。インストールは POST …/install、デプロイは能力の POST …/deploy です。"
     nodes: 'ノード設定はノードごとに編集できます。一括 API はノード単位で原子的で、部分成功を許します。保持期間の単位は秒で 0 は永久です。既定値はログ・成果物が 604800 秒、イベントと終端タスクが 2592000 秒で、活動中のタスクと参照保護は有効なまま、ユーザーの workDir は削除しません。設定バージョンと適用済みバージョンはサーバーの現在値を表示し、読めないときは「不明」と表示して既定値を入れません。'
   endpoints:
     title: 全エンドポイント
@@ -781,7 +823,8 @@ docs:
       source: イベントの発生元：名前空間内のソース名（能力名ではありません）。ソースが先に存在しないと 404 になります。
       type: イベント種別。その発生元にとって意味のある名前（例：pull_request.opened）。
       payload: イベントのペイロード。下流タスクの params としてそのまま渡されます。
-      idem: '重複排除キー。同じ source + id の再送は 1 つのイベントだけを生みます。'
+      idem: '重複排除キー。同じ source + idemKey の再送は 1 つのイベントだけを生みます。'
+      trace: トレース ID を明示。省略すると新規作成されます。
     note: イベントを保存した時点で 200 を返します。派発に失敗しても 200 です — 下流の失敗でイベントが失われることはなく、後から再送できます。
     curl:
       title: curl の例
@@ -836,7 +879,7 @@ docs:
     intro: 2 種類の認証情報があり、呼び出し元に応じて使い分けます。<b class="doc-em">最小権限</b>：API Key はイベントの上報のみ可能で、コンソールの読み書きはセッション Cookie 経由です。
     key:
       title: API Key（Bearer）
-      li1: · Agent と CI のイベント上報に使用
+      li1: · Agent 上報に使用
       li2: '· Header：<code class="doc-code">Authorization: Bearer ant_…</code>'
       li3: '· scope：<code class="doc-code">notify:send</code>（イベント入口 <code class="doc-code">POST /v1/namespaces/{ns}/events</code>）'
       li4: · サーバーは argon2id ハッシュのみ保存、平文は作成時のみ表示
@@ -908,7 +951,7 @@ cliauth:
   trust:
     local: 承認はあなたのサーバー上でのみ有効です
     ttl: コードは 10 分で失効します
-    revoke: キーは API Keys ページでいつでも無効化できます
+    revoke: キーは API Keys ページでいつでも失効できます
 passkeyenroll:
   title: 新しいデバイスでパスキーを追加
   entry_button: 新しいデバイスで追加
@@ -999,7 +1042,7 @@ admin:
   title: 管理コンソール
   forbidden:
     title: 管理画面へのアクセス権がありません
-    body: このアカウントは管理者ではありません。権限が必要な場合は既存のスーパー管理者に昇格を依頼してください。
+    body: このアカウントは管理者ではありません。権限が必要な場合は既存の管理者に昇格を依頼してください。
     back: 概要に戻る
     status: "HTTP 403 · Forbidden"
   system:
@@ -1064,7 +1107,7 @@ admin:
     cancel: キャンセル
     ok: 確認
     promote_title: 管理者に昇格
-    promote_body: '{name} をスーパー管理者に昇格しますか？'
+    promote_body: '{name} を管理者に昇格しますか？'
     demote_title: メンバーに降格
     demote_body: '{name} をメンバーに降格しますか？'
     disable_title: ユーザーを無効化
@@ -1093,7 +1136,7 @@ events:
   empty: 'イベントはまだありません。Agent やスクリプトが連携ガイドの手順で送信すると、ここにすぐ表示されます。'
   view_chain: チェーンを表示
   filter:
-    trace: Trace ID
+    trace: トレース ID
     apply: 絞り込む
     source: ソース
     kind: ソース種別
@@ -1253,7 +1296,7 @@ caps:
     versions_hide: 'バージョンを閉じる'
     yaml: '元の YAML'
     yaml_error: '元の YAML を読み込めませんでした'
-    yaml_hint: '保存済みの定義から再構築したものです。そのまま playbook パッケージに貼り戻せます'
+    yaml_hint: '保存済みの定義から再構築したものです。そのまま playbook プレイブックに貼り戻せます'
     yaml_loading: 'YAML を生成中…'
   error:
     immutable: 'この明示バージョンの内容は既に存在し変更できません。run/params/requires/lifecycle/concurrency を変えるには別バージョンが必要です（next/displayName は例外）。'
@@ -1308,8 +1351,8 @@ caps:
     file_path: '相対パス（例：run.sh）'
     files: 'ファイル'
     files_hint: 'エントリの 1 行目は #! shebang 必須。すべてのファイルが能力の一部です。'
-    idempotent: '自動リトライを許可（再実行可能）'
-    idempotent_hint: '明確に再実行可能な場合だけオンにします。それ以外は失敗で終了です。'
+    idempotent: '再実行可能（事実の記録）'
+    idempotent_hint: 'タスクの事実として記録するだけで、再実行は最大試行回数に従います。1 にすると再実行しません。'
     lifecycle: 'ライフサイクル（lifecycle）'
     max_attempts: '最大試行回数'
     name: '能力名'
@@ -1431,7 +1474,7 @@ caps:
     nodes_none: 'デプロイ候補のノードがありません（空のままにするとサーバーが選びます）。'
     submit: 'テスト実行'
     submitting: '送信中…'
-    trace: 'traceId: '
+    trace: 'トレース ID: '
     tasks: 'タスク'
     tasks_none: '今回はタスクが作成されませんでした（下の警告と剪枝を参照）。'
     pruned: '剪枝'
@@ -1571,8 +1614,8 @@ nodes:
     name: 'ノード名'
     name_ph: '例: my-mbp'
     name_hint: '小文字・数字・ドット（.）・アンダースコア（_）・ハイフン（-）のみ、1〜63 文字、先頭は英数字'
-    instances: "インスタンス（release）"
-    instances_hint: "1 行が 1 インスタンス：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・結果・YAML・削除を扱います。"
+    instances: "インストール（release）"
+    instances_hint: "1 行が 1 インストール：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・結果・YAML・削除を扱います。"
     submit: '登録'
     cancel: 'キャンセル'
     submitting: '登録中…'
@@ -1604,7 +1647,7 @@ nodes:
   emptyTitle: 'ノードがありません'
   v4:
     copy: "コピー"
-    title: "ノードと設定"
+    title: "ノード"
     subtitle: "ノード登録 · オンラインと設定状態 · ノードごとの設定"
     register: "ノードを登録"
     name: "ノード名"
@@ -1655,6 +1698,10 @@ nodes:
     rotate_confirm: "{name} の識別トークンを再発行しますか？このノードは直ちに切断され、新しいトークンで再インストールするか anode.yaml を更新して再起動するまでオフラインのままです。"
     bootstrap_title: "コマンド 1 本でインストール（ノードのホストで実行）"
     setup_hint: 'anode.yaml を保存してから install または serve を実行します。発行済みトークンを使い、自動登録はしません。ANOTIFY_ARTIFACT_DIR はノードが提供し、診断は名前と出所のみで絶対パスは表示しません。'
+    copy_emit: "emit コマンドをコピー"
+    emit_hint: "この行はこのインストールに実在する「{cap}」を使っています。emit はノード上のエージェントがタスク内で実行するもの（タスクトークンは自動で付与されます）で、ご自身のターミナルでは実行しないでください。"
+    emit_none: "このインストールにはまだ能力がありません。まず 1 つ作成してください。"
+    emit_create: "能力を作成する →"
     online: "オンライン"
     offline: "オフライン"
     unknown: "不明（本機の明示的報告なし）"
@@ -1666,7 +1713,7 @@ nodes:
     authorized: '中枢が許可した名前空間'
     authorized_note: 'このノードが申告した名前空間だけが有効になります。'
     none: "なし"
-    config: "ノードの既定設定"
+    config: "ノードの詳細"
     vars: "vars（非秘密の JSON 名前→文字列）"
     limits: "limits（本機とノードの2層のみ）"
     save: '保存'
@@ -1750,7 +1797,7 @@ nodes:
     upgrade: "更新を要求"
     upgrade_confirm: "{name} の更新を要求しますか？バイナリの置換・再起動があり得ます。実際の結果のみ表示します。"
     action_done: "中枢が操作を受け付けました："
-    not_found: "ノードがありません。クラスタ一覧へ戻ってください。"
+    not_found: "ノードがありません。ノード一覧へ戻ってください。"
     load_failed: 'このノードを読み込めませんでした。再試行するか、ノード一覧に戻ってください。'
     back: "ノード一覧へ"
     tasks: '現在の名前空間の最近のタスク'
@@ -2116,7 +2163,7 @@ trace:
     pruned_link: '剪枝の詳細を見る'
     empty: "このトレースから送出されたタスクはありません。"
     no_pruned: "保持されている枝刈り記録はありません。"
-    missing: "URL に traceUID がありません。"
+    missing: "URL にトレース ID がありません（?traceId=trace_xxx）。"
 
 srcpage:
   vars: "変数"
@@ -2162,7 +2209,7 @@ nodepage:
   last_seen: 最終ハートビート
   created: 作成日時
   limits: 上限
-  limits_val: 'インスタンス {i} · 同時実行 {c}'
+  limits_val: 'スロット {i} · 同時実行 {c}'
   tags: タグ
   no_tags: なし
   caps: 宣言能力
@@ -2257,23 +2304,23 @@ pb:
     create_source: 源を作成
 
   v4:
-    subtitle: "自己完結ファイルパッケージ：保存、レンダー、試行、インストール。自動デプロイはしません。"
-    import: "パッケージをインポート"
-    package_hint: "参照する能力・ソースのファイルはすべてパッケージ内に含めます。"
-    input_kind: "パッケージ入力"
+    subtitle: "自己完結プレイブック：保存、レンダー、試行、インストール。自動デプロイはしません。"
+    import: "プレイブックをインポート"
+    package_hint: "参照する能力・ソースのファイルはすべてプレイブック内に含めます。"
+    input_kind: "プレイブック入力"
     files: "元ファイル"
     oci: "OCI ソース"
-    slug: "パッケージ名（slug）"
+    slug: "プレイブック名（slug）"
     upload_files: "ファイル／エクスポートした JSON マップを選択"
-    upload_directory: "自己完結パッケージのディレクトリを選択"
+    upload_directory: "自己完結プレイブックのディレクトリを選択"
     upload_hint: "複数ファイルはディレクトリで相対パスを保持するか、完全なファイルマップ JSON を貼り付けます。"
     file_map: "完全なファイルマップ JSON（パス → 未展開の原文）"
     oci_hint: '中枢が一度だけ取得して内容指紋を保存します。OCI とファイルは択一。認証情報は中枢に置きます。'
-    store: "パッケージを保存"
+    store: "プレイブックを保存"
     saving: "保存中…"
-    open: "パッケージを開く"
+    open: "プレイブックを開く"
     stored: "テンプレートを保存しました。リソースは未インストールです。"
-    slug_taken: '同名パッケージがあります。詳細でテンプレート全体を保存すると置き換わります（入力は保持）。'
+    slug_taken: '同名プレイブックがあります。詳細でテンプレート全体を保存すると置き換わります（入力は保持）。'
     namespace: "名前空間"
     loading: "読み込み中…"
     load_failed: "読み込みに失敗しました"
@@ -2285,8 +2332,8 @@ pb:
     detail_hint: 'インストールは追加のみで、既存の能力・ソースを上書きしません。'
     checkup: "点検：conditions / items"
     values: "インストール値（values）"
-    release: "インスタンス名（release）"
-    release_hint: "同じパッケージから複数のインスタンスを動かせます。名前ごとにリソースと値が分かれ、互いに干渉しません。空のままならパッケージ名を使います。"
+    release: "インストール名（release）"
+    release_hint: "同じプレイブックから複数回インストールできます。名前ごとに値が分かれ、互いに干渉しません。空のままならプレイブック名を使います。"
     values_json: "完全な values JSON 入力"
     values_json_hint: "フォームと同じ values オブジェクトです（別プロトコルではありません）。採用後のみ使用します。"
     use_json: "JSON 値を採用"
@@ -2302,13 +2349,13 @@ pb:
     checkup_incomplete: "まだ揃っていない項目があります"
     checkup_attention: "{n} 件が未反映"
     status_version: "バージョン v{n}"
-    status_instances: "{n} 件のインスタンス"
+    status_instances: "{n} 件のインストール"
     versions_brief: "{n} バージョン"
-    instances: "インスタンス（release）"
-    instances_hint: "1 行が 1 インスタンス：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・結果・YAML・削除を扱います。"
+    instances: "インストール（release）"
+    instances_hint: "1 行が 1 インストール：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・結果・YAML・削除を扱います。"
     attempts_n: "{n} 回試行"
-    template: "元パッケージの編集／エクスポート"
-    file_path: "パッケージ内の相対パス"
+    template: "元プレイブックの編集／エクスポート"
+    file_path: "プレイブック内の相対パス"
     raw_content: "未展開の元の内容"
     new_path: "新規ファイルの相対パス"
     add_file: "ファイルを追加"
@@ -2322,7 +2369,7 @@ pb:
     delete_hint: 'アンインストールではありません。能力・ソース・記録は残ります。削除には最新の版トークンと確認が必要です。'
     unapplied: "未適用の差分 — 未準備"
     unapplied_hint: "既存定義を再利用し、next / targets.params は変更しません。宣言と実際を比較して手動編集してください。"
-    declared: "パッケージの宣言（declared）"
+    declared: "プレイブックの宣言（declared）"
     actual: "保存された実際の値（actual）"
     omitted: '省略（既定値）'
     schema_loaded: '元ルートマニフェストから値定義を読み込みました。'
@@ -2338,19 +2385,19 @@ pb:
     manual_deploy_hint: "インストールはデプロイしません。能力ページで版とノードを選び手動デプロイします。"
     manual_deploy: "能力ページで手動デプロイ"
     rendered: "レンダー結果（試行ではありません）"
-    rendered_hint: "パッケージと値のみ。競合判定・書き込み・記録はありません。"
+    rendered_hint: "プレイブックと値のみ。競合判定・書き込み・記録はありません。"
     dry_hint: "試行完了：永続書き込みゼロ、インストール記録は保存していません。"
     installed_hint: "リソースを追加／再利用し新しい記録を保存しました。自動デプロイはしません。未適用・未解決を確認してください。"
-    atomic_conflict: "パッケージ全体の競合：リソース・記録の書き込みゼロ。"
-    release_conflict: "インスタンス名の競合：再利用する名前が別インスタンスのものです。今回の書き込みはゼロです。"
+    atomic_conflict: "プレイブック全体の競合：リソース・記録の書き込みゼロ。"
+    release_conflict: "インストール名の競合：再利用する名前が別インストールのものです。今回の書き込みはゼロです。"
     release_conflict_owner: "所有元：{release}（インストール記録 {id}）"
     dependency_missing: "依存関係が未充足です：先にこの名前空間でこれらの能力をインストールしてください。"
     invalid_installs: "サーバーの installs ビューが不正です。"
     group_count: "{n} グループ"
     release_group: "{release} · {n} グループ"
     single_receipt: "完全な単一記録を読む"
-    no_installs: "インスタンスはまだありません。最初のインストールで 1 つ作られます。"
-    no_active_installs: "現在稼働中のインスタンスはありません。以下は履歴です。"
+    no_installs: "インストールはまだありません。最初のインストールで 1 つ作られます。"
+    no_active_installs: "現在稼働中のインストールはありません。以下は履歴です。"
     uninstalled_group: "アンインストール済み · {n} 件"
     expand_rest: "残り {n} 件を表示"
     view_yaml: "YAML を表示"
@@ -2359,32 +2406,32 @@ pb:
     release_uninstalled_at: "削除 {at}"
     release_objects: "{c} ケイパビリティ / {s} ソース"
     release_last_install: "{at} にインストール"
-    restore_highlight: "スナップショットから復元して作成したインスタンス"
-    yaml_title: "インスタンス YAML"
-    yaml_empty: "このインスタンスに表示できるオブジェクトはありません"
+    restore_highlight: "スナップショットから復元して作成したインストール"
+    yaml_title: "インストール YAML"
+    yaml_empty: "このインストールに表示できるオブジェクトはありません"
     yaml_load_failed: "YAML の読み込みに失敗しました"
     raw_missing: '元の <code>spec.files</code> / <code>playbook.yaml</code> がありません。要約をテンプレートとして保存できません。'
-    missing_id: "パッケージ slug がありません。"
-    invalid_path: "無効または重複したパス。パッケージ内の相対パスを使用してください。"
+    missing_id: "プレイブック slug がありません。"
+    invalid_path: "無効または重複したパス。プレイブック内の相対パスを使用してください。"
     entry_required: "playbook.yaml は必須入口で削除できません。"
     remove_confirm: "下書きから {path} を削除しますか？参照も手動で更新してください。インストール済みリソースは残ります。"
     replace_draft: "未保存下書きをインポートしたファイル全体で置換しますか？"
     template_saved: "テンプレート全体を保存。既存リソースは未変更、インストールも未実行です。"
     draft_kept: "400 / 409：下書きを保持。エラー確認または明示的再読込をしてください。自動上書き再試行はしません。"
     reload_confirm: "再読込で未保存ファイルと値入力を破棄します。続行しますか？"
-    reloaded: '最新元パッケージと版トークンを読み込みました。'
+    reloaded: '最新元プレイブックと版トークンを読み込みました。'
     values_object: "values は JSON オブジェクトである必要があります。"
     json_selected: "次の操作ではこの完全な values JSON を使用します。"
     delete_confirm: "マニフェストのみ削除しますか？能力・ソース・記録・由来は残ります。アンインストールではありません。"
     deleted: "マニフェストを削除。以下の内容は保持。"
     delete_stale: '版が古いです。再読み込みで最新を取得し、再削除時も確認が必要です。'
     uninstall: "アンインストール"
-    uninstall_confirm: "インスタンス「{release}」をアンインストールしますか？このインストールが作成した能力とソースを削除します。他のインスタンスに属するものは保持され、インストール記録は引き続き参照できます。"
+    uninstall_confirm: "このインストール「{release}」をアンインストールしますか？このインストールが作成した能力とソースを削除します。他のインストールに属するものは保持され、インストール記録は引き続き参照できます。"
     uninstall_row: "アンインストール"
     uninstalled_n: "「{release}」をアンインストールしました：能力 {c} 個 / ソース {s} 個を削除。"
-    uninstall_kept_n: "このインスタンスに属さない {n} 個のオブジェクトを保持しました（明細は下）。"
-    uninstall_already: "このインスタンスはすでにアンインストール済みです。今回は何も変わっていません。"
-    uninstall_reason: "明細の理由：手動作成、別のインスタンスに属する、別のインスタンスがまだ再利用中。"
+    uninstall_kept_n: "このインストールに属さない {n} 個のオブジェクトを保持しました（明細は下）。"
+    uninstall_already: "このインストールはすでにアンインストール済みです。今回は何も変わっていません。"
+    uninstall_reason: "明細の理由：手動作成、別のインストールに属する、別のインストールがまだ再利用中。"
     versions: "バージョン履歴"
     versions_hint: "内容が変わる保存のたびに 1 版残ります。同じ内容の保存では増えません。どの版からでもインストールできます。"
     current_version: "現在のバージョン {n}"
@@ -2425,7 +2472,7 @@ ui:
     current: '現在のテーマ：{mode}'
   menu:
     account: アカウントメニュー
-    security: アカウントセキュリティ
+    security: セキュリティとログイン
     admin: 管理コンソール
     logout: サインアウト
   action:
@@ -2506,7 +2553,7 @@ uxaudit:
       resolved_no: 'targets 未解決'
       hook_url: 'フック URL'
     admin:
-      role_admin: 'スーパー管理者'
+      role_admin: '管理者'
       role_member: 'メンバー'
       active_sessions: '{n} 件の有効セッション'
   security:
@@ -2557,7 +2604,7 @@ uxaudit:
 # ── #374/#375 · 内部フィールドと生 JSON：開発者情報の折りたたみ（同一キー）──
   dev:
     summary: '開発者情報'
-    instance: 'インスタンス {n}'
+    instance: 'スロット {n}'
     hint: 'プロトコル内部の項目です。通常の操作には不要で、調査時に使います。'
     copy: 'コピー'
     raw: '元の JSON を表示'
@@ -2713,19 +2760,19 @@ namespace:
     no_param: "name パラメータがありません：ネームスペース一覧から入ってください。"
     not_found: "ネームスペースが存在しません（または削除済み）。"
 release:
-  title: インスタンスの詳細
-  subtitle: '1 つのインスタンス：作成したオブジェクトと、直近のインストール結果・依存関係'
-  back: パッケージに戻る
+  title: インストールの詳細
+  subtitle: '1 つのインストール：作成したオブジェクトと、直近のインストール結果・依存関係'
+  back: プレイブックに戻る
   loading: 読み込み中…
-  release_word: インスタンス
+  release_word: インストール
   params_full: パラメータ
   copy_digest: パラメータ全文をコピー
   installed_at: 最終インストール
   objects: 作成したオブジェクト
-  objects_hint: '名前とバージョンは現在有効なオブジェクトのものです。このインスタンスが作成した分だけを表示します。'
+  objects_hint: '名前とバージョンは現在有効なオブジェクトのものです。このインストールが作成した分だけを表示します。'
   capabilities: ケイパビリティ
   sources: ソース
-  no_objects: このインスタンスはまだオブジェクトを作成していません。
+  no_objects: このインストールはまだオブジェクトを作成していません。
   receipt: 直近のインストール結果
   receipt_hint: '読み取り専用：作成・再利用・内容更新・依存関係はそのインストールによるものです。'
   no_receipt: 表示できるインストール結果がありません。
@@ -2733,35 +2780,47 @@ release:
   no_dependencies: 外部依存はありません。
   group_current: 'パラメータセット {n}'
   attempts: '{n} 回インストール'
-  yaml_title: インスタンスの YAML
-  yaml_empty: このインスタンスにはエクスポートできるオブジェクトがありません。
+  yaml_title: インストールの YAML
+  yaml_empty: このインストールにはエクスポートできるオブジェクトがありません。
   yaml_failed: エクスポートに失敗しました
   as_current: 現在有効
   as_installed: インストール時
   as_no_snapshot: このインストールにはスナップショットが残っていないため、現在有効なバージョンのみ表示します。
-  as_current_gone: "インスタンスはアンインストール済みのため、表示できる現在有効なバージョンはありません。"
-  uninstall: このインスタンスを削除
-  uninstall_confirm: 'インスタンス「{release}」を削除します：作成したケイパビリティとソースを削除し、結果は保持します。'
+  as_current_gone: "インストールはアンインストール済みのため、表示できる現在有効なバージョンはありません。"
+  uninstall: このインストールを削除
+  uninstall_confirm: 'インストール「{release}」を削除します：作成したケイパビリティとソースを削除し、結果は保持します。'
   uninstalled: 削除済み
-  uninstalled_notice: "このインスタンスは {at} にアンインストールされ、オブジェクトは削除されました。以下はインストール時点のスナップショットです。"
-  objects_gone: "オブジェクトは削除されました（インスタンスは {at} にアンインストール済み）。YAML の「インストール時」で当時のスナップショットを書き出せます。"
-  gone_title: このインスタンスは存在しません
-  gone_hint: '一度もインストールされていないか、所属するパッケージが削除されています。'
-  gone_back: パッケージに戻る
-  no_target_badge: インスタンス未指定
-  missing_hint: 'パッケージのインスタンス一覧から開くか、リンクにパッケージ名とインスタンス名を足してください。'
-  missing_back: パッケージ一覧に戻る
-  missing_target: リンクにパッケージ名またはインスタンス名がありません。
-  invalid_detail: サーバーが有効なインスタンス詳細を返しませんでした。
+  uninstalled_notice: "このインストールは {at} にアンインストールされ、オブジェクトは削除されました。以下はインストール時点のスナップショットです。"
+  objects_gone: "オブジェクトは削除されました（インストールは {at} にアンインストール済み）。YAML の「インストール時」で当時のスナップショットを書き出せます。"
+  gone_title: このインストールは存在しません
+  gone_hint: '一度もインストールされていないか、所属するプレイブックが削除されています。'
+  gone_back: プレイブックに戻る
+  no_target_badge: インストール未指定
+  missing_hint: 'プレイブックのインストール一覧から開くか、リンクにプレイブック名とインストール名を足してください。'
+  missing_back: プレイブック一覧に戻る
+  missing_target: リンクにプレイブック名またはインストール名がありません。
+  invalid_detail: サーバーが有効なインストール詳細を返しませんでした。
   restore: スナップショットから復元
-  restore_confirm_title: スナップショットからこのインスタンスを復元
+  restore_confirm_title: スナップショットからこのインストールを復元
   restore_confirm_body: "スナップショットから次のケイパビリティを作り直します：{caps}。関与するソースは {sources} 件です。"
   restore_confirm_note: "ソースも作り直します：スナップショットのパッケージバージョンと今回のインストール時の値から再描画し、作り直せない場合にのみ拒否されます（409）。"
   restore_confirm_ok: スナップショットから復元
   restore_list_sep: 、
   restore_more: "…ほか計 {n} 件"
   restore_no_snapshot: このインストールにはスナップショットが残っていないため、スナップショットから復元できません。
-  restore_already_installed: このインスタンスはまだ有効なため、復元は不要です。
+  restore_already_installed: このインストールはまだ有効なため、復元は不要です。
   restore_pinned_gone: スナップショット内のケイパビリティのバージョンが削除済みのため、復元できません。
   restore_pin_missing_source: スナップショット内のソースをパッケージのそのバージョンから作り直せません。先にこのソースを作成してから復元してください。
   restore_conflict: 同じ名前・バージョンのケイパビリティが別の内容で存在するため、復元できません。
+
+# #576：サイト全体の 404 ページ（web-src/pages/404.html）。存在しないパスに対して
+# internal/server/static.go が 404 ステータスで返します。静的ページはビルド時に
+# アクセス先を知り得ないため、path_label の後ろはページスクリプトが実行時に埋めます
+# （JS 無効時はこの行を表示しません）。
+site:
+  notfound:
+    title: このページは存在しません
+    body: アクセスしたアドレスはこのサイトにありません。
+    path_label: アクセスしたアドレス
+    home: 概要に戻る
+    docs: 連携ドキュメントを開く

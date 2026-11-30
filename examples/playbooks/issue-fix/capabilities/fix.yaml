@@ -25,14 +25,15 @@ spec:
     values: [vars.REPO_DIR]
   lifecycle:
     idempotent: false
+    maxAttempts: 1  # 在上一轮的分支上追加提交：重跑会与同一分支上已有提交打架（#669）
     timeoutSec: 3600
     idleTimeoutSec: 1800
     onFailure:
       to: '{{values.project}}-record'
-      reasons: [timeout, no_progress, script_failed, files_escape, workdir_unavailable, home_unavailable, missing_requirement, artifact_export_invalid]
+      reasons: [timeout, no_progress, max_attempts_exceeded]
       params:
-        outcome: failure
-        findings: '本跳没能完成：超时/无进展，或脚本非零退出/环境不满足；真实失败码与错误见这条任务的 task_failed 观测行'
+        outcome: interrupted
+        findings: '现场见 artifacts/agent.log 与 trace'
   run:
     entrypoint: run.sh
     files:

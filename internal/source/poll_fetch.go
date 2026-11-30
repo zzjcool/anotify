@@ -86,6 +86,7 @@ func (r *Poller) checkResolvedHost(ctx context.Context, host string) error {
 type fetchResult struct {
 	cursor      string
 	notModified bool
+	validated   bool
 	doc         any
 	retryAfter  time.Duration
 }
@@ -139,12 +140,13 @@ func (r *Poller) fetch(ctx context.Context, src *store.Source, cfg sourcespec.Co
 		return fetchResult{}, fmt.Errorf("poll: 响应不是 JSON: %w", err)
 	}
 	cursor := src.PollCursor
+	validated := false
 	if tag := strings.TrimSpace(resp.Header.Get("ETag")); tag != "" {
-		cursor = tag
+		cursor, validated = tag, true
 	} else if modified := strings.TrimSpace(resp.Header.Get("Last-Modified")); modified != "" {
-		cursor = modified
+		cursor, validated = modified, true
 	}
-	return fetchResult{cursor: cursor, doc: doc}, nil
+	return fetchResult{cursor: cursor, validated: validated, doc: doc}, nil
 }
 
 // setConditional：ETag 型游标发 If-None-Match，Last-Modified 型（HTTP-date）必须发 If-Modified-Since，否则永远打不中（RFC 9110 §13.1.2，#633）。

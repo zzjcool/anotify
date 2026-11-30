@@ -131,6 +131,10 @@ paths:
         所以版本处置与 JSON 创建逐字相同：省略 `metadata.version` 时按内容
         （foldKey）折叠复用已有行；显式版本已存在且内容不同 →
         400 `version_content_immutable`；显式同版本同内容 → 201 复用。
+        例外是 **routing_differs**：create 只做幂等复用，不改已存行的路由；
+        因此同版本、同内容但 `spec.join` 声明不同 → 400 `routing_differs`
+        （不静默丢掉新声明）。改 `next` / `join` 走 `PATCH …/capabilities/{name}`，
+        或抬高 `metadata.version` 开新版本。
 
         文档层问题一律 400，细节在 `details.causes[]`：
         `reason` ∈ `invalid_yaml`（语法错 / 重复键 / 多文档 / 锚点别名 / 自定义
@@ -187,7 +191,13 @@ paths:
       operationId: patchCapability
       tags: [capabilities]
       security: [{session: []}]
-      summary: "原地更新 `next` / `displayName`（正文与 version 不可变）"
+      summary: "原地更新 `next` / `join` / `displayName`（正文与 version 不可变）"
+      description: |
+        `next`、`join` 与 `displayName` 是不进 digest 的路由/展示事实，所以可以**原地**
+        改（不长新版本、不重推节点）。`join` 的两种写法：给对象 = 新声明（仍需
+        `join.to ∈ spec.next`，否则 400 `join_invalid`）；`null` = 清除声明。两个路由
+        事实可以同一个请求一起改：`{"next":[...], "join":null}` 就是「删掉收敛目标」
+        的一步写法。不写 `join` = 沿用当前声明。
       requestBody:
         required: true
         content:
@@ -2307,8 +2317,17 @@ paths:
           required: false
           description: |
             读上一次 attempt 的日志。只有 `true`/`1` 算真值；其它任何值按 `false`
-            处理（**不报 400**，`taskQueryBool` 的既有口径）。
+            处理（**不报 400**，`taskQueryBool` 的既有口径）。与 `attempt` 互斥（同给 → 400）。
           schema: {type: boolean, default: false}
+        - name: attempt
+          in: query
+          required: false
+          description: |
+            读**指定 attempt** 的日志（`Task.status.attempts[].attempt` 的原值）：任意历史
+            attempt 都可回看，不只是上一次。`0` = 当前 attempt。该 attempt 没有执行事实 →
+            `410 no_local_archive`；跑它的节点离线 → `503 node_offline`。与 `previous` 互斥
+            （同给 → 400，不静默让其中一个赢）。
+          schema: {type: integer, minimum: 0}
         - name: tailLines
           in: query
           required: false
@@ -2759,7 +2778,7 @@ components:
       properties:
         idempotent:
           type: boolean
-          description: "明确幂等才允许对短暂基础设施失败自动重试"
+          description: "「这次执行是否幂等」的事实声明，不参与重跑判定（判据是 maxAttempts 预算）；绝不重跑写 maxAttempts: 1（#669）"
         maxAttempts:
           type: integer
           minimum: 1
@@ -2806,18 +2825,22 @@ components:
             type: string
           description: |
             触发兜底的任务失败码（闭集见 `internal/protocol/enums.go`）：省略 = **任何**失败都触发。
-            示例 `[timeout, no_progress]` 防止 `script_failed` 等其它失败也套用「因超时终止」的文案。
+            示例 `[timeout, no_progress, max_attempts_exceeded]` 防止 `script_failed` 等其它失败也套用「因超时终止」的文案。
 
             省略时也包括**人主动结束的那几种**：`cancelled_by_user`（用户 cancel）、
-            `abandoned_by_user`（用户 abandon）、`node_lost`、`lease_expired` 都是合法失败码。
+            `abandoned_by_user`（用户 abandon）、`lease_expired` 都是合法失败码。
             于是一次手工 remove/abandon 也会跑兜底；不需要这种联动就把作用域写窄
-            （参考 playbook 用的是 `[timeout, no_progress]`）。
+            （参考 playbook 用的是 `[timeout, no_progress, max_attempts_exceeded]`）。
         params:
           type: object
           additionalProperties: true
           description: |
             **字面**参数（不接受 `$(…)` 模板）：与父任务 `params` 同名合并，这里优先。
             于是 `repo` / `issue` 这类上下文由父任务带过来，声明里只补「这一步是兜底」。
+            平台另行注入 `failure_reason`（真实失败码，优先级最高：同名声明会被它覆盖，病因不许由声明静态写死）。
+            下游要在 `spec.params.properties` 里声明这个键才看得见它；没声明（或声明成不相容的类型、
+            `additionalProperties: false`）时平台**撤掉这个键**而不是让整条兜底被判成 `param_type` 剪掉——
+            拿不到病因可以退化，兜底本身不能不跑（否则 issue 上就又只剩一条观测行）。
             写入期还会检查下游 `params.required` 是否能被「父能力 params + 这里的字面值」满足。
     CapabilityConcurrency:
       type: object
@@ -2828,7 +2851,7 @@ components:
           description: "该节点上最多同时跑几个；省略 = 1。超了不失败（停在 waiting_for_slot）"
     CapabilitySpec:
       type: object
-      description: "能力的全部内容（六个字段；字段顺序参与 digest）"
+      description: "能力的全部内容（六个必填字段 + 可选的 join；字段顺序参与 digest）"
       required: [params, next, run, requires, lifecycle, concurrency]
       properties:
         params:
@@ -2865,8 +2888,11 @@ components:
             `enum`/`minProperties`/`maxProperties` 时 = `params`）、派发记
             `pruned[].reason=param_type`（响应仍 200，事件已接收、下游不建 task）。
             `additionalProperties` 在 `spec.params` 根上只支持布尔：省略或 `true` 时
-            多余字段仍按同名直取忽略；显式 `false` 时多余字段是错误（试跑 400 / 派发
+            多余字段按同名直取、不进 `params`；显式 `false` 时多余字段是错误（试跑 400 / 派发
             剪枝），不再悄悄删掉（子 schema 形态只在嵌套对象里有意义，根上写入期 400）。
+            只写 `type: object` 而不断言任何 `properties`（也没设 `additionalProperties:false`）
+            的契约等于「没有字段约束」：未声明的入参原样进 `params`，不再被静默抹成 `{}`；
+            要拒绝多余字段必须显式写 `additionalProperties:false`（#805）。
             `default` 只在 `properties.<name>` 上生效（派发/试跑补缺省值），且必须满足
             该参数的 schema；根 / `items` / `prefixItems` / `additionalProperties` /
             更深层 `properties` 上的 `default` 不会被应用，写入期 400。
@@ -2881,11 +2907,43 @@ components:
           type: array
           description: "下游引用（`name` 或 `name@version`）；空 = 终端能力。不参与 digest"
           items: {type: string}
+        join: {$ref: '#/components/schemas/CapabilityJoin'}
         run: {$ref: '#/components/schemas/CapabilityRun'}
         requires: {$ref: '#/components/schemas/CapabilityRequires'}
         lifecycle: {$ref: '#/components/schemas/CapabilityLifecycle'}
         concurrency: {$ref: '#/components/schemas/CapabilityConcurrency'}
       additionalProperties: false
+    CapabilityJoin:
+      type: object
+      description: |
+        扇出之后的扇入汇聚（issue #812）：本能力 emit 出去的子任务满足 `policy` 后，
+        中枢派发 `to`，并把成员事实按同名直取传成它的参数 `join`（一个对象：
+        `{group, policy, count, complete, members[]}`，成员含 taskId / capability /
+        version / phase / summary / error / artifacts）。
+
+        与 `next` 同属**路由事实**：不参与 foldKey / digest（改汇聚策略不会长出新版本）。
+        写入/清除路径：`PATCH …/capabilities/{name}` 的 `spec.join`（对象 = 新声明，
+        `null` = 清除）。`POST` 同版本、同内容但 `join` 不同 → 400 `routing_differs`（不静默丢弃新声明）。
+
+        两条边界：`policy` 是封闭词表（`all_settled` / `all_succeeded` /
+        `first_succeeded`）；`to` 必须是本能力 `next` 里的名字——汇聚目标仍是下游，
+        不是旁路。不声明 `join` = 只扇出不汇聚。
+      required: [policy, to]
+      additionalProperties: false
+      properties:
+        policy:
+          type: string
+          enum: [all_settled, all_succeeded, first_succeeded]
+          description: |
+            * `all_settled` —— 全部成员进入终态（succeeded / failed / cancelled /
+              abandoned）后派发；
+            * `all_succeeded` —— 全部成员 succeeded 才派发（任一失败则永不派发，屏障
+              保持关闭，可由下一次运行重试）；
+            * `first_succeeded` —— 第一个 succeeded 的成员出现即派发（其余分支继续跑，
+              不再影响汇聚任务）。
+        to:
+          type: string
+          description: "汇聚目标引用（`name` / `name@version`），必须 ∈ spec.next"
     CapabilityCondition:
       type: object
       required: [type, status, reason]
@@ -3063,6 +3121,14 @@ components:
         metadata: {$ref: '#/components/schemas/ObjectMeta'}
         spec: {$ref: '#/components/schemas/CapabilitySpec'}
         status: {$ref: '#/components/schemas/CapabilityStatus'}
+        warnings:
+          type: array
+          items: {type: string}
+          description: |
+            写入期的**非致命**提示（可选，§3.1；元素是 string）：对象进去了，但中枢认为你多半
+            不是想要这个。当前唯一的来源是 `lifecycle.idempotent=false` 且 `maxAttempts>1`
+            （租约失联会按预算重跑，见 #669）。它**不影响 201/200**；空时整键省略（不控 `[]`）。
+            只有直接写能力（POST / PATCH）才带：经 playbook 安装写入的能力不出提示。
     CapabilityList:
       type: object
       required: [apiVersion, kind, metadata, items]
@@ -3099,7 +3165,7 @@ components:
       additionalProperties: false
     CapabilityPatch:
       type: object
-      description: "原地更新（只允许 `spec.next` / `metadata.displayName`；正文改动 → 400 immutable_field）"
+      description: "原地更新（只允许 `spec.next` / `spec.join` / `metadata.displayName`；正文改动 → 400 immutable_field）"
       required: [apiVersion, kind, metadata, spec]
       properties:
         apiVersion: {type: string, enum: [anotify/v1]}
@@ -3543,6 +3609,13 @@ components:
             `data.items` 都行）；空/非数组 → 该次轮询失败（不是「0 条」）。其余三指针是**每个
             item 内部**的路径，方言与 webhook 完全同一套（共用 `walkPath`）。
 
+            `envelope.contentHash`（仅 poll，**默认关闭**）是去重退路：开启后 `envelope.deliveryId`
+            在 item 上取不到时，用 item 内容 sha256 的前 16 字节（`pollhash:` 前缀）当幂等键。
+            两条口径必须一起看：① 同一页里内容完全相同的两条 item 会命中同一个键、合并成一条
+            投递；② 去重窗口 = events 保留期（默认 30 天），窗口外同一份内容会再建一次事件与
+            任务。上游有稳定 id 时优先配 `deliveryId`（没有这两条限制）；不配 `contentHash`
+            且没有 ETag / Last-Modified 的源会在日志里收到「每轮会重复建事件与任务」的告警。
+
             `secretRef.name` 指向命名空间凭据：值是 write-only 的 `secret`（写一次即落库，读取
             永不回显，PATCH 省略 = 保留），`sources.config` 里只有引用。引用不存在且本次没给
             `secret` → 400（`details.causes[].field = config.secretRef`）。
@@ -3584,7 +3657,7 @@ components:
           description: "`kind: poll` 连续失败数（成功清零）；其它 kind 恒 0"
         skippedOverlaps:
           type: integer
-          description: "`kind: poll` 因上一轮未结束而跳过的 tick 数（不重叠纪律）；其它 kind 恒 0"
+          description: "`kind: poll` 因上一轮未结束或另一实例持租而跳过的 tick 数（不重叠纪律）；其它 kind 恒 0"
         enabled: {type: boolean}
         health:
           type: string
@@ -3604,6 +3677,12 @@ components:
         metadata: {$ref: '#/components/schemas/ObjectMeta'}
         spec: {$ref: '#/components/schemas/SourceSpec'}
         status: {$ref: '#/components/schemas/SourceStatus'}
+        warnings:
+          type: array
+          items: {type: string}
+          description: |
+            信封的可选顶层键（§3.1；元素是 string）：Source 没有写入期提示面，此处**预留**，
+            中枢当前恒不发（声明是为了与其余 kind 的信封同形，见 #669）。
     SourceList:
       type: object
       required: [apiVersion, kind, metadata, items]
@@ -3875,6 +3954,12 @@ components:
         metadata: {$ref: '#/components/schemas/ObjectMeta'}
         spec: {$ref: '#/components/schemas/PlaybookSpec'}
         status: {$ref: '#/components/schemas/PlaybookStatus'}
+        warnings:
+          type: array
+          items: {type: string}
+          description: |
+            信封的可选顶层键（§3.1；元素是 string）：Playbook 没有写入期提示面，此处**预留**，
+            中枢当前恒不发（声明是为了与其余 kind 的信封同形，见 #669）。
     PlaybookList:
       type: object
       required: [apiVersion, kind, metadata, items]
@@ -4381,6 +4466,12 @@ components:
         metadata: {$ref: '#/components/schemas/ObjectMeta'}
         spec: {$ref: '#/components/schemas/NamespaceSpec'}
         status: {$ref: '#/components/schemas/NamespaceStatus'}
+        warnings:
+          type: array
+          items: {type: string}
+          description: |
+            信封的可选顶层键（§3.1；元素是 string）：Namespace 没有写入期提示面，此处**预留**，
+            中枢当前恒不发（声明是为了与其余 kind 的信封同形，见 #669）。
     NamespaceList:
       type: object
       required: [apiVersion, kind, metadata, items]
@@ -4602,6 +4693,12 @@ components:
         metadata: {$ref: '#/components/schemas/ObjectMeta'}
         spec: {$ref: '#/components/schemas/NodeSpec'}
         status: {$ref: '#/components/schemas/NodeStatus'}
+        warnings:
+          type: array
+          items: {type: string}
+          description: |
+            信封的可选顶层提示（§3.1；元素是 string）。节点是只读资源、没有写入期提示面，中枢当前恒不发
+            （这里声明是为了与其余 kind 的信封同形，见 #669）。
         context:
           $ref: '#/components/schemas/NodeReadContext'
     NodeList:
@@ -4843,6 +4940,48 @@ components:
         params:
           type: object
           additionalProperties: true
+    TaskAttempt:
+      type: object
+      description: |
+        一次执行（`task_attempts` 一行）。**不是**任务状态机：这里的 `phase` 是 attempt 级
+        诊断（`running` / 终态 / `requeued`），`requeued` 表示这一代被租约巡检作废、进程
+        可能还在跑（等 `reapedAt`）。
+      required: [attempt, nodeName, slot, phase, exitCode, error, startedAt, finishedAt, reapedAt, reclaimReason, durationSec]
+      properties:
+        attempt:
+          type: integer
+          description: "第几次执行（从 1 起；只在 lease.grant 生效时产生）"
+        nodeName:
+          type: string
+          description: "这一代跑在哪台节点（历史行，不是任务当前的 nodeName）"
+        slot:
+          type: integer
+          description: "这一代占的节点实例槽位"
+        phase:
+          type: string
+          description: "running / requeued / succeeded / failed / cancelled / abandoned"
+        exitCode:
+          type: [integer, 'null']
+          description: "结果里的退出码（没有结果事实 → null）"
+        error:
+          type: [string, 'null']
+          description: "这一代的失败事实（封闭码或节点回传的错误）；没有 → null"
+        startedAt:
+          type: [string, 'null']
+          format: date-time
+        finishedAt:
+          type: [string, 'null']
+          format: date-time
+        reapedAt:
+          type: [string, 'null']
+          format: date-time
+          description: "进程组回收事实的时刻（没证明回收 → null，槽位可能还占着）"
+        reclaimReason:
+          type: [string, 'null']
+          description: "回收事实的来源（`result` / `cancel_ack` / `node_instance_idle` / `node_report` / `lease_abandon` / `sweep_converge` / `node_lost_execution`）"
+        durationSec:
+          type: [integer, 'null']
+          description: "运行时长（`finishedAt - startedAt`，秒）；还没结束 → null"
     TaskEnvDiagnostic:
       type: object
       required: [name, source]
@@ -4907,7 +5046,7 @@ components:
     TaskStatus:
       type: object
       description: "全部从 tasks 行派生（S2）。`configRevision`/`namespaceVarsRevision` 是**生效版本**，不是 CAS。"
-      required: [phase, waitingReason, nextAttemptAt, nodeName, attempt, maxAttempts, leaseExpiresAt, startedAt, finishedAt, configRevision, namespaceVarsRevision, result]
+      required: [phase, waitingReason, nextAttemptAt, nodeName, attempt, maxAttempts, leaseExpiresAt, assignmentExpiresAt, startedAt, finishedAt, cancelRequestedAt, cancelReason, stopIntent, dispatchStaleRejects, configRevision, namespaceVarsRevision, result]
       properties:
         phase:
           type: string
@@ -4922,21 +5061,57 @@ components:
         attempt:
           type: integer
           description: "只有 lease.grant 生效才递增；未派发即失败的任务恒为 0"
-        maxAttempts: {type: integer}
+        maxAttempts:
+          type: integer
+          description: "建行时从 `spec.lifecycle.maxAttempts` 钉住的总尝试预算（含第一次，默认 3）；之后改能力正文不追溯在途任务"
         idempotent:
           type: boolean
           description: |
-            派发时钉住的幂等声明（`spec.lifecycle.idempotent`）。控制台据此解释「会不会
+            建行时钉住的幂等声明（`spec.lifecycle.idempotent`）。控制台据此解释「会不会
             自动重试」：非幂等能力不再显示「尝试 1/3」这种看起来还能再试的数字。
         leaseExpiresAt:
           type: [string, 'null']
           format: date-time
+        assignmentExpiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            这次派发候选的**有界窗口**截止时刻（与节点 reservation 同一时刻）。窗口失效后
+            不会再据它 grant；新派发写新窗口。`pending` 且窗口已过 = 这一刻没人在跑它。
         startedAt:
           type: [string, 'null']
           format: date-time
         finishedAt:
           type: [string, 'null']
           format: date-time
+        cancelRequestedAt:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            收到停止意图的时刻。`running` 时有值 = **停止意图已落库、正在等节点确认回收**
+            （节点离线时最长等到租约到期），不是「取消没生效」——控制台据此禁用重复取消按钮。
+        cancelReason:
+          type: [string, 'null']
+          description: "停止的人话原因（或默认封闭码）：`cancelled_by_user` / `abandoned_by_user` / `infra`。意图看 `stopIntent`，不看这里。"
+        stopIntent:
+          type: [string, 'null']
+          enum: [cancel, abandon, null]
+          description: |
+            落库的停止**意图**：`cancel` → 终态 `cancelled`，`abandon` → 终态 `abandoned`。
+            null = 没有停止事实。由端点决定（`/cancel` 与 `/abandon`），不由 `cancelReason` 字面反推。
+        dispatchStaleRejects:
+          type: integer
+          description: |
+            派发层连续收到「过期 / 不匹配」拒绝的次数（`attempt` 不因它递增）。连续多次后才
+            判死为 `dispatch_unreachable`——这里给出「派了几次都只回一条过期拒绝」的实际次数。
+        attempts:
+          type: array
+          items: {$ref: '#/components/schemas/TaskAttempt'}
+          description: |
+            逐次执行的事实（按 `attempt` 升序，含已回收的历史 attempt）。
+
+            **单任务 GET 恒给**（没有执行过 → `[]`）；列表 / 轨迹投影为省掉「每行一次查询」
+            而省略这个键——省略 = 本次没查，不是「没有历史」，两者在 wire 上不能同形。
         configRevision: {type: string}
         namespaceVarsRevision: {type: string}
         result: {$ref: '#/components/schemas/TaskResult'}
@@ -4953,6 +5128,12 @@ components:
         metadata: {$ref: '#/components/schemas/ObjectMeta'}
         spec: {$ref: '#/components/schemas/TaskSpec'}
         status: {$ref: '#/components/schemas/TaskStatus'}
+        warnings:
+          type: array
+          items: {type: string}
+          description: |
+            信封的可选顶层键（§3.1；元素是 string）：Task 没有写入期提示面，此处**预留**，
+            中枢当前恒不发（声明是为了与其余 kind 的信封同形，见 #669）。
     TaskList:
       type: object
       required: [apiVersion, kind, metadata, items]
@@ -5150,7 +5331,9 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}
     Status500:
-      description: "服务端内部错误"
+      description: |
+        服务端内部错误。`message` 是**固定**文案（内部原文只进日志），响应头
+        `X-Request-Id` 与该次请求日志里的 `request_id` 同值（报障时提供它即可对账）。
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}
@@ -5231,7 +5414,9 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/AuthError'}
     AuthError500:
-      description: "服务端内部错误（auth 域会把底层错误文本放进 `error`）"
+      description: |
+        服务端内部错误。`error` 是**固定**文案（底层错误文本只进日志），响应头
+        `X-Request-Id` 与该次请求日志里的 `request_id` 同值（报障时提供它即可对账）。
       content:
         application/json:
           schema: {$ref: '#/components/schemas/AuthError'}
