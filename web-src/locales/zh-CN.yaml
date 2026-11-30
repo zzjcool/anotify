@@ -79,6 +79,7 @@ common:
     tagline: Agent 完成即通知
   nav:
     overview: 总览
+    orphans: 阻塞任务
     events: 事件流
     capabilities: 能力
     playbooks: "预案"
@@ -392,6 +393,18 @@ message:
     error_message: '说明'
     error_reason: '原因'
     attempts: "已保留的执行尝试事实"
+    cancelling: "停止中"
+    cancelling_hint: "这次执行已收到停止请求；节点确认回收进程组后进入终态，期间不必重复点取消。"
+    stop_reason: "停止原因"
+    assignment_window: "派发窗口截止"
+    attempts_hint: "每次执行一行：节点、槽位、运行时长与回收原因；「看这次日志」单独回看那一次的输出。"
+    attempt_logs: "看这次日志"
+    attempt_running: "运行中"
+    slot_label: "槽位"
+    started_at_label: "开始"
+    finished_at_label: "结束"
+    reclaim_label: "回收原因"
+    exit_code_label: "退出码"
     logs: "任务日志"
     current: "最近日志档案"
     previous: "上一次执行尝试"
@@ -421,6 +434,7 @@ message:
       failed: "失败"
       cancelled: "已取消"
       abandoned: "已放弃"
+      requeued: "已重排"
 
 login:
   title: 登录
@@ -2780,3 +2794,38 @@ release:
   restore_pinned_gone: 快照里的能力版本已被删除，无法重装。
   restore_pin_missing_source: 这个源无法按快照里的包版本重建，请先建好这个源再重装。
   restore_conflict: 同名同版本的能力已存在，内容却与快照不同，无法重装。
+
+orphans:
+  title: 阻塞任务诊断
+  subtitle: 卡在待执行的任务，按节点级原因给出精确出处与修复入口
+  window: 卡住时长
+  win_2m: 超过 2 分钟
+  win_10m: 超过 10 分钟
+  win_1h: 超过 1 小时
+  win_24h: 超过 24 小时
+  refresh: 刷新
+  loading: 正在读取…
+  empty: 这个窗口里没有卡住的任务。
+  empty_hint: 任务卡在待执行时，这里会给出节点级的精确原因。
+  footnote: 这里只读不写：任务不会被自动清理，确认原因后可到任务详情页取消或放弃。
+  count: 窗口内卡住 {n} 条
+  idle_label: 已等待
+  idle_min: "{n} 分钟前"
+  idle_hour: "{n} 小时前"
+  reason_label: 不满足
+  node_reason_label: 节点侧
+  fix_deploy: 去部署这个版本
+  fix_vars: 补变量值
+  fix_nodes: 查看在线节点
+  fix_capability: 查看能力列表
+  reason:
+    no_capability: 能力版本不存在
+    no_online_node: 没有能执行它的节点
+  node_reason:
+    NodeOffline: 节点离线
+    ConfigPending: 节点配置未生效
+    NotDeployed: 版本未部署到节点
+    CommandMissing: 命令缺失
+    ValueMissing: 变量值缺失
+    NoMatchingNode: 没有匹配的节点
+    NamespaceUnauthorized: 节点未声明此命名空间

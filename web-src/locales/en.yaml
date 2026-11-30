@@ -78,6 +78,7 @@ common:
     tagline: Get notified when your agents finish
   nav:
     overview: Overview
+    orphans: Blocked tasks
     events: Event Stream
     capabilities: Capabilities
     playbooks: "Playbooks"
@@ -391,6 +392,18 @@ message:
     error_message: 'Message'
     error_reason: 'Reason'
     attempts: "Retained execution attempt facts"
+    cancelling: "Stopping"
+    cancelling_hint: "This execution has been asked to stop; the task reaches a terminal phase once the node confirms the process group is gone, so there is no need to press cancel again."
+    stop_reason: "Stop reason"
+    assignment_window: "Dispatch window ends"
+    attempts_hint: "One row per execution: node, slot, run time and reclaim reason; \"Logs for this attempt\" replays that attempt alone."
+    attempt_logs: "Logs for this attempt"
+    attempt_running: "Running"
+    slot_label: "Slot"
+    started_at_label: "Started"
+    finished_at_label: "Finished"
+    reclaim_label: "Reclaim reason"
+    exit_code_label: "Exit code"
     logs: "Task logs"
     current: "Latest archived logs"
     previous: "Previous execution attempt"
@@ -420,6 +433,7 @@ message:
       failed: "Failed"
       cancelled: "Cancelled"
       abandoned: "Abandoned"
+      requeued: "Requeued"
 
 login:
   title: Sign in
@@ -2775,3 +2789,38 @@ release:
   restore_pinned_gone: A capability version from the snapshot has been deleted, so the restore cannot proceed.
   restore_pin_missing_source: This source cannot be rebuilt from the snapshot package version; create the source first, then restore.
   restore_conflict: A capability with the same name and version already exists with different content, so the restore cannot proceed.
+
+orphans:
+  title: Blocked tasks
+  subtitle: Tasks stuck in pending, with the precise node-level cause and where to fix it
+  window: Stuck for
+  win_2m: Longer than 2 minutes
+  win_10m: Longer than 10 minutes
+  win_1h: Longer than 1 hour
+  win_24h: Longer than 24 hours
+  refresh: Refresh
+  loading: Loading…
+  empty: No task is stuck in this window.
+  empty_hint: When a task is stuck in pending, this view names the exact node-level cause.
+  footnote: "Read-only: stuck tasks are never cleaned up automatically — open the task to cancel or abandon it once the cause is confirmed."
+  count: "{n} stuck in this window"
+  idle_label: Waiting
+  idle_min: "{n} min ago"
+  idle_hour: "{n} h ago"
+  reason_label: Blocked by
+  node_reason_label: Node side
+  fix_deploy: Deploy this version
+  fix_vars: Fill in the missing values
+  fix_nodes: Check online nodes
+  fix_capability: Open capabilities
+  reason:
+    no_capability: That version does not exist
+    no_online_node: No node can run it
+  node_reason:
+    NodeOffline: Node offline
+    ConfigPending: Node has not picked up its configuration yet
+    NotDeployed: Version not deployed to the node
+    CommandMissing: Command missing
+    ValueMissing: Value missing
+    NoMatchingNode: No matching node
+    NamespaceUnauthorized: The node does not declare this namespace
