@@ -241,9 +241,32 @@ go run ./cmd/devseed     # 播种测试用户 + Key + 会话
 
 ### 架构
 
-```
-外部系统 ─HTTP/WS─▶ 中枢 anotify（单二进制）─▶ WS 派发 ─▶ 节点 anode ─▶ 执行能力脚本
-                             SQLite
+> v4 的权威定义是 `api/` 下五份 spec（agent / auth / events / ingress / resource），
+> 文档页由 `make sitegen` 生成（访问 `/docs`）。下表是 v3 的扁平端点，部分已随 v4 资源面
+> 退役（`/v1/notify`、`/v1/stream`、`/v1/notifications`），仅作历史对照。
+
+| 端点 | 说明 |
+| --- | --- |
+| `POST /v1/auth/register[/options]` | Passkey 注册 |
+| `POST /v1/auth/password/register` | 密码注册（用户名 + 密码） |
+| `POST /v1/auth/login[/options]` | Passkey 登录 |
+| `POST /v1/auth/password/login` | 密码登录（用户名 + 密码） |
+| `GET/POST/DELETE /v1/auth/password` | 密码状态 / 设置 / 修改 / 移除（需会话） |
+| `POST /v1/notify` | **已删除** —— v4 用 `POST /v1/namespaces/{namespace}/events`（Bearer Key，scope=notify:send） |
+| `GET /v1/stream` | **已删除** —— v4 长连接见 `api/agent.yaml` 的节点流；控制台读事件流走 `GET /v1/console/events` |
+| `GET/POST /v1/keys` | API Key 管理 |
+| `GET /v1/notifications` | **已删除** —— v4 的事件流就是通知历史：`GET /v1/console/events` |
+
+### Agent 上报示例（v4 事件入口）
+
+`source` 必须是**已存在的源名**：先在控制台「源」页新建一个手动源（示例用 `agent`，
+与 `docs.html#agent` 第 1 步一致），否则照抄下面的请求会得到 `404 source not found`。
+
+```bash
+curl -X POST https://你的域名/v1/namespaces/{namespace}/events \
+  -H "Authorization: Bearer ant_live_..." \
+  -H "Content-Type: application/json" \
+  -d '{"source":"agent","type":"agent_done","id":"delivery-1","payload":{"repo":"acme/api"}}'
 ```
 
 - **两个产品**：中枢 `anotify`（`cmd/server`：资源面 + 派发，**不执行能力**）
