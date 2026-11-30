@@ -122,7 +122,7 @@ export async function source(d){
   await page.locator('#modal-save').click();
   await hidden('#src-modal');
   await visible('#src-list > div[data-name="ui-manual"]');
-  await row('ui-manual').getByRole('button', { name: 'Fire now', exact: true }).click();
+  await row('ui-manual').getByRole('button', { name: 'Run now', exact: true }).click();
   const fireBefore = await state();
   await page.locator('#fire-dry').click();
   await page.waitForFunction(() => document.querySelector('#fire-result').textContent.includes('configured/repo'));

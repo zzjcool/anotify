@@ -52,6 +52,7 @@ func (d *DB) GetUserPassword(userID string) (*UserPassword, error)
 func (d *DB) SetUserPassword(userID, hash string, updatedAt int64) error
 // ClearUserPassword 清空（hash=''、updated_at=0）。对不存在用户无副作用。
 func (d *DB) ClearUserPassword(userID string) error
+func (d *DB) ClearUserPasswordGuarded(userID string) error
 ```
 
 ## 2. HTTP 契约（冻结）
@@ -112,24 +113,23 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
   返回最新状态。**不吊销已有会话**（本轮契约）。
 - `RemovePassword`：用户不存在 → `用户不存在`；未设置 → 幂等成功
   （`hasPassword=false`）；已设置时校验 `currentPassword`；
-  `ListPasskeysByUser` 为空 → `ErrLastAuthMethod`；然后 `ClearUserPassword`。
+  `ClearUserPasswordGuarded` 在一个写事务里复查「至少还有一个 Passkey」再清空（#609 A 的镜像路径）。
 - `LoginWithPassword`：
   - 空 username/password → `ErrInvalidCredentials`；`ValidateUsername` 失败同样。
   - 查无用户 / 查库出错：**先对一个进程内惰性预计算的 dummy argon2id 哈希做一次
     `verifyKey`**（抹平计时差），再返回 `ErrInvalidCredentials`。dummy 用
     `sync.Once` + `hashKey("anotify-dummy-password")`，失败时降级为不校验但不 panic。
   - `user.Disabled` → `errors.New("auth: 账户已被禁用")`。
-  - 未设置密码 → `ErrPasswordNotSet`（文案：`该账户未设置密码，请使用 Passkey 登录`）。
+  - 未设置密码 → **#618 起失真**：登录路径不再返回 `ErrPasswordNotSet`（该导出值已删除，零生产者/零消费者），与「查无用户 / 密码错」统一为 `ErrInvalidCredentials` —— 旧文案（`该账户未设置密码，请使用 Passkey 登录`）只有用户名正确才看得到，是个用户名枚举信号；本行与上面的代码块保留为 2026-11-19 的定格。
   - `verifyKey` 失败 / 哈希格式错 → `ErrInvalidCredentials`。
   - 成功 → `s.sess.Create(user.ID, deviceName)`；deviceName 为空时用
     `DeviceNameFromUA("")` 的既有行为（直接透传即可）。返回 sess.ID。
 
 ## 4. Passkey 删除护栏改造（`internal/server/auth_handlers.go`）
 
-`deletePasskey`：`len(list) <= 1` 时不再无条件 409，而是查 `PasswordStatus(uid)`：
-- 已设置密码 → 允许删除（200）。
-- 未设置密码 → 409，文案改为：
-  `至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。`
+`deletePasskey`：判定与删除在**一个事务**里（`store.DeletePasskeyGuarded`，BEGIN IMMEDIATE）——handler 里的
+`GetPasskey` → `ListPasskeys` → `PasswordStatus` → `DeletePasskey` 是跨池 check-then-act（#609 A），语义不变：
+- 有密码 → 可删最后一个（200）；没密码 → 409（文案不变）；不存在 / 越权凭证 → 404。
 
 ## 5. Go 测试（必须新增/覆盖）
 
@@ -149,7 +149,7 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
   - 移除密码：无 Passkey → 409；有 Passkey → 200；
   - 登录限速：同一 username 连续 11 次错误 → 第 11 次 429（测试包内可直接重置
     `rlPasswordLoginIP/rlPasswordLoginUser` 为新窗口，避免与其它用例串扰）；
-  - `deletePasskey`：设置密码后删除唯一 Passkey → 200；未设置 → 409。
+- `internal/store/credential_guard_test.go` / `internal/server/auth_lastcred_race_test.go`：#609 回归（文件库 + 池 8）：并发删两个 Passkey → 恰好一个 200 / 一个 409；双击重签 → 恰好 8 个未用码。
 
 ## 6. 前端（冻结 DOM / i18n）
 

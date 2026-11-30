@@ -138,7 +138,6 @@ const (
 	ReasonEmitUnreachable = "emit_unreachable"
 
 	// 运行期：短暂基础设施失败（只有 idempotent: true 才允许自动重试）。
-	ReasonNodeLost       = "node_lost"
 	ReasonLeaseExpired   = "lease_expired"
 	ReasonInfraTransient = "infra_transient"
 
@@ -246,12 +245,11 @@ func PruneReasons() []string {
 	return out
 }
 
-// retryableInfraReasons 是「idempotent: true 时才允许自动重试」的短暂基础设施失败。
+// retryableInfraReasons 是「可进入 maxAttempts 预算重排」的短暂基础设施失败（#669）。
 //
 // 只有运行器结构化判定的事实进得来：脚本退出码（包括 anode emit 的 exit 5）不是
 // infra 事实（capability.md §2.3）。
 var retryableInfraReasons = []string{
-	ReasonNodeLost,
 	ReasonLeaseExpired,
 	ReasonInfraTransient,
 }
@@ -271,7 +269,6 @@ var taskFailureReasons = []string{
 	ReasonMissingRequirement,
 	ReasonArtifactExportInvalid,
 	ReasonMaxAttemptsExceeded,
-	ReasonNodeLost,
 	ReasonLeaseExpired,
 	ReasonInfraTransient,
 	ReasonDownstreamMissing,

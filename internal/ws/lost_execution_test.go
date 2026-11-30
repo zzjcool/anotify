@@ -143,6 +143,39 @@ func TestHelloAbandonedLostExecutionRunsFailureBackstop(t *testing.T) {
 	}
 }
 
+// TestHelloCancelledLostExecutionRunsFailureBackstop：取消意图已落库、节点重连把槽报成
+// 明确空闲（那次执行没了）时，中枢必须当场落 cancelled 并补终态事实 —— hub.applyInstances
+// 的 lost.Cancelled → dispatchTerminalOutcome 通路（#801 review r2）。
+func TestHelloCancelledLostExecutionRunsFailureBackstop(t *testing.T) {
+	e := newEnv(t)
+	capability := e.capability(t, "implement", "", false, nil)
+	conn := e.dial(t)
+	task, _, _ := e.grantOnSlot0(t, conn, capability)
+
+	if err := e.db.RequestCancel(context.Background(), task.ID, "", e.now); err != nil {
+		t.Fatalf("请求取消: %v", err)
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+	if left, ok := e.settle.wait(sessionSettleLimit); !ok {
+		t.Fatalf("关连接后仍有 %d 条会话没退出", left)
+	}
+	e.reconnect(t, []protocol.HelloInstance{{Slot: intPtr(0), Busy: boolPtr(false)}})
+
+	if got := e.task(t, task.ID); got.Phase != store.TaskCancelled {
+		t.Fatalf("取消意图 + 丢失执行必须终局为 cancelled，得到 phase=%q", got.Phase)
+	}
+	if !waitFor(t, 2*time.Second, func() bool {
+		var n int
+		row := e.db.QueryRow(`SELECT COUNT(*) FROM events
+			WHERE namespace_id = ? AND trace_id = ? AND type = ?
+			  AND json_extract(payload, '$.taskId') = ?`,
+			e.ns.ID, task.TraceID, protocol.ReasonTaskFailed, task.ID)
+		return row.Scan(&n) == nil && n == 1
+	}) {
+		t.Fatalf("cancelled 的丢失执行必须补一条终态事实（lost.Cancelled → 兜底）")
+	}
+}
+
 // grantOnSlot0 走一轮真实派发 → accept → grant。
 func (e *env) grantOnSlot0(t *testing.T, conn *websocket.Conn, capability *store.CapabilityVersion) (*store.Task, int, string) {
 	t.Helper()

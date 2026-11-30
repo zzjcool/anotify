@@ -99,7 +99,7 @@ anotify-agent upgrade [--check] [--force] [--server URL] [--install-to PATH] [--
 ```
 
 失败时 `ok:false` + `error`，且错误码可判别：
-`bad_sha`（校验失败）/ `need_root`（无权限写目标）/ `download_failed` / `not_supported`（本平台不支持自替换，如容器内只读 FS）。
+`bad_sha`（校验失败）/ `need_root`（无权限写目标）/ `download_failed` / `not_supported`（本平台不支持自替换，如容器内只读 FS）/ `drain_unconfirmed`（排空未完成，二进制未替换）。
 
 - agent 成功替换后：先回 `upgrade_ack`，再 **`syscall.Exit(0)`**（systemd `Restart=always` 会拉起新版本）。`need_root` 时**不退出**（否则节点直接掉线，且用户拿不到那条提示）。
 - 中枢收到 ack：更新 `nodes.agent_version/agent_commit`（成功时用 ack 里的 version），并把结果写进响应（`{"status":"sent"}` → 后续靠 ack 更新；控制台轮询节点列表即可看到新版本）。
@@ -121,7 +121,7 @@ anotify-agent upgrade [--check] [--force] [--server URL] [--install-to PATH] [--
 - `targetAgentVersion`（**顶层**，string）：中枢当前带的 agent 二进制版本；空串 = 服务端没带二进制（此时 UI 不显示升级按钮，或显示「服务端未提供」）。
 - 每台节点 `agentUpgrade`（**对象**，恒存在，默认 `{"status":"","targetVersion":"","error":"","at":0}`）：
   - `status`：`""`（从未尝试）/ `sent`（已下发，等 ack）/ `ok`（ack 成功）/ `failed`（ack 失败）
-  - `error`：失败码，与 §5 的 agent 侧一致（`need_root` / `bad_sha` / `download_failed` / `not_supported`）
+  - `error`：失败码，与 §5 的 agent 侧一致（`need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed`）
   - `targetVersion`：这次尝试的目标版本；`at`：`sent`/`ok`/`failed` 的时刻（unix 秒）
 - 落库：`nodes.agent_upgrade TEXT NOT NULL DEFAULT '{}'`（JSON），**在 `+migration 3` 里和 agent_version/agent_commit 一起加**。`sent` 由端点写入，`ok`/`failed` 由 `upgrade_ack` 覆盖。
 - `POST /v1/nodes/{id}/upgrade` 的响应：`{"status":"sent"|"up_to_date", "targetVersion":"…"}`（失败仍走 409/501）。

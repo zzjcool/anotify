@@ -28,14 +28,8 @@ var ErrNotImplemented = errors.New("store: not implemented")
 
 // defaultMaxOpenConns 是连接池默认上限（#240）。
 //
-// 为什么不再是 1：WAL + `busy_timeout` 下 SQLite 本来就是「多读单写」——
-//
-//	读之间可以并行，把连接池压到 1 只是把并发读换成**应用层排队**
-//	（实测读端点吞吐只有 /health 的 2.5%–11%，p50 随并发线性恶化，见 #240）。
-//
-// 写不再靠「全库只有一条连接」避免 `database is locked`，而是靠
-// 事务一律 `BEGIN IMMEDIATE`（DSN 的 `_txlock=immediate`）+ `busy_timeout` 等锁：
-// 写锁在事务开始时就拿，拿不到就等，绝不在事务中途「读升级成写」时撞 BUSY。
+// 压到 1 只是把并发读换成应用层排队（读端点吞吐实测只有 /health 的 2.5%–11%，p50 随并发线性恶化）；
+// 写不靠单连接避 `database is locked`，而是 `_txlock=immediate` + `busy_timeout` 等锁。
 const defaultMaxOpenConns = 8
 
 // maxConnsEnv 覆盖连接池上限（正整数；缺失/非法回落到 defaultMaxOpenConns）。

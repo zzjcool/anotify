@@ -57,7 +57,7 @@ const (
 	// 这个值只增不减 —— 能力升级后没有节点再声明那个版本、节点下线后没人再声明该能力、
 	// 任务建出来后集群里再没有能跑它的节点：`RedispatchTask` 对这些只会一直返回 false
 	// （保持 pending），它**不会自动放弃** —— #270 之后有了显式处置入口
-	// （`POST /v1/tasks/{id}/abandon`，`internal/store/orphan.go` 的 AbandonPendingTask），
+	// （`POST /v1/namespaces/{namespace}/tasks/{taskId}/abandon`，`internal/store/orphan.go` 的 AbandonPendingTask），
 	// 但没人处置时那行仍然一直在。于是一条孤儿任务就能把**整个部署**的新事件入口
 	// 钉在 503 上，而且永不恢复。
 	//

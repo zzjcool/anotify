@@ -11,16 +11,17 @@ import (
 // 后一个 BeginTx 要等前一个提交，必然读到那一行。本值**不能**被其它写用户路径接受（它们只认 admin|member）。
 const RoleAuto = "auto"
 
-// 注册（#204 A1 / #205）：建用户 + 建 `default` 命名空间，**在一个事务内**——代码里不存在
-// 「没有命名空间」的分支，半成品没人会发现。已无组织层（不建组织、不写 org_members）；
-// 首个注册用户是超管的判定同样在这个事务里（RoleAuto，见上，避免 #240 的双 admin 竞态）。
+// 注册（#204 A1 / #205 / #621）：建用户 + **本部署那唯一一个** `default` 命名空间，在一个事务内
+// —— 半成品没人会发现。已无组织层（不建组织、不写 org_members）；首个注册用户是超管的判定
+// 同样在这个事务里（RoleAuto，见上，避免 #240 的双 admin 竞态）。#621 起只有「库里还没有
+// 命名空间」的那次注册建它（一套部署 = 一个团队，见 authz.go）；其余注册返回 nil。
 func (d *DB) RegisterUser(ctx context.Context, u *User) (*Namespace, error) {
 	// Passkey 注册路径：不写密码列（"" / 0 = 迁移 8 的列默认值）。
 	return d.registerUser(ctx, u, "", 0)
 }
 
 // RegisterUserWithPassword 与 RegisterUser **完全同语义**（RoleAuto 首用户判定 /
-// 默认命名空间），额外在**同一个事务**里写入密码列。
+// 唯一 `default` 的创建），额外在**同一个事务**里写入密码列。
 //
 // 为什么必须同事务（契约「追加：用密码注册」§A1）：密码是这条注册路径唯一的登录方式。
 // 若先把用户行提交、再 UPDATE 密码，中间失败就留下一个「有账号、却没有任何登录方式」
@@ -35,7 +36,7 @@ func (d *DB) RegisterUserWithPassword(
 }
 
 // registerUser 是两个导出注册入口的共同主体：
-// 建用户 + 建 `default` 命名空间，**在同一个事务里**完成。
+// 建用户 +（仅当本部署还没有命名空间时）建 `default`，**在同一个事务里**完成。
 //
 // v4 不再播种任何内置能力：链尾就是 next: [] 的普通脚本能力，没有中枢内置执行器，
 // 因此也没有「每个命名空间必须有一份 notify.phone」这种起点。
@@ -89,7 +90,8 @@ func (d *DB) registerUser(ctx context.Context, u *User, passwordHash string, pas
 		return nil, fmt.Errorf("insert user: %w", ierr)
 	}
 
-	ns, err := createDefaultNamespaceTx(ctx, tx)
+	// #621：首个注册才建 default（判据是同事务内的 COUNT(namespaces)，BEGIN IMMEDIATE 已串行化并发首注册）。
+	ns, err := createDefaultNamespaceOnceTx(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
