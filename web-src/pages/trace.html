@@ -160,7 +160,7 @@
     background: var(--warn-soft);
     font-size: 12px;
     line-height: 1.55;
-    color: var(--warn);
+    color: var(--pill-warn-fg);
     overflow-wrap: anywhere;
   }
   .tr-prune b {
@@ -358,7 +358,7 @@
         el("span", { class: "tr-ver", text: "@" + task.capability.version }),
         el("a", { class: "tr-id", href: taskLink(task.name), text: task.name }),
         el("span", { class: "badge " + (PHASE_BADGE[task.phase] || "badge-neutral"), "data-phase": task.phase,
-          text: t("message.v4.phase." + task.phase, task.phase) })));
+          text: A.codeLabel("phase", task.phase) || "—" })));
       row.append(el("p", { class: "tr-meta", text: t("message.v4.attempt", "尝试 / 上限") + " " +
         task.attempt + "/" + task.maxAttempts + (task.waitingReason ? " · " + task.waitingReason : "") }));
       /* 空值字段不占位（同 MSG-1）：只列真正有值的那几个，不留一屏 '—' */
@@ -427,8 +427,10 @@
           el("span", { class: "tr-cap", text: event.eventType || "—" }),
           /* #432：链路全景对人工试跑行给可见标记（不静默隐藏：试跑是真实执行）。 */
           event.origin === "test" ? el("span", { class: "badge badge-neutral badge-sm", text: t("common.origin_test") }) : null,
-          el("span", { class: "tr-ver", text: event.reason || "—" }),
-          event.reason ? el("span", { class: "tr-meta", text: event.reason }) : null));
+          event.reason && event.reason !== "Ingested"
+            ? el("span", { class: "tr-ver", text: A.codeLabel("eventReason", event.reason),
+                title: A.codeTitle("eventReason", event.reason) })
+            : null));
         const facts = el("div", { class: "tr-facts" });
         const prune = event.pruned && typeof event.pruned === "object" ? event.pruned : null;
         /* #375 rework：事件行不再重复渲染剪枝整句（B2）——原因码在这里点到为止，
@@ -437,7 +439,7 @@
            恒为空（应修 2），普通事件也不该挂「无剪枝原因」空态（应修 1）；
            原始事实仍可在下面的「查看原始 JSON」里看到。 */
         if (prune) {
-          const line = el("p", { class: "tr-prune" }, el("b", { text: prune.reason || "—" }));
+          const line = el("p", { class: "tr-prune" }, el("b", { text: A.pruneReason(prune.reason) || "—" }));
           if (doc.pruned.length) line.append(" ", el("a", { class: "tr-id", href: "#trace-pruned", text: t("trace.v4.pruned_link") }));
           else line.append(el("span", { "data-raw-content": "", text: ": " + (prune.detail || "") }));
           facts.append(line);
@@ -456,7 +458,8 @@
        * 读 fact.to / fact.reason 是 mock 时代的形状，真实现场只会渲染出 undefined。 */
       doc.pruned.forEach(fact => {
         const prune = fact.status?.pruned || {};
-        const code = fact.spec?.eventType || prune.reason || fact.reason || t("trace.v4.no_pruned");
+        const rawCode = fact.spec?.eventType || prune.reason || fact.reason;
+        const code = rawCode ? A.pruneReason(rawCode) : t("trace.v4.no_pruned");
         pruned.body.append(el("div", { class: "tr-fact" },
           el("code", { class: "mono b2-wrap", text: fact.spec?.involvedObject?.name || fact.to || "—" }),
           el("p", { class: "tr-fact-id", text: code + ": " },

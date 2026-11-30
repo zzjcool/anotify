@@ -314,6 +314,27 @@ func (d *DB) RecordFailureFact(ctx context.Context, in FailureFact) (bool, error
 	return true, nil
 }
 
+// FallbackDispatched 报告任务是否由一次 onFailure 兜底派发创建（#801 收尾配额的判据）。
+//
+// 兜底派发与失败事实在同一事务落库，事实行 payload.fallbackTasks 列出这次派发建出的任务；
+// 只认这条派发事实，才能把「兜底任务」和「父任务失败前就已经 emit 出去的普通子任务」分开：
+// 后者的父任务同样停在 failed，靠父任务相位判断会把它的收尾配额也一起收走。
+// 事件被保留期清掉时判据退化为「不是兜底任务」：最坏多给一跳，仍被 max_hops 封顶。
+func (d *DB) FallbackDispatched(ctx context.Context, namespaceID, traceID, taskID string) (bool, error) {
+	if namespaceID == "" || traceID == "" || taskID == "" {
+		return false, nil
+	}
+	var found int
+	if err := d.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM events e,
+		        json_each(CASE WHEN json_valid(e.payload) THEN e.payload ELSE '{}' END, '$.fallbackTasks') f
+		  WHERE e.namespace_id = ? AND e.trace_id = ? AND e.type IN (?, ?) AND f.value = ?)`,
+		namespaceID, traceID, protocol.ReasonTaskFailed, protocol.ReasonRouterFailed, taskID).Scan(&found); err != nil {
+		return false, fmt.Errorf("failure fact: 兜底派发判据 %s: %w", taskID, err)
+	}
+	return found == 1, nil
+}
+
 func (d *DB) InsertRouteObservation(ctx context.Context, namespaceID, traceID, reason string, payload map[string]any) error {
 	if !protocol.IsRouteObservationReason(reason) {
 		return fmt.Errorf("route observation: %q 不是决策通道观察码（允许：%v）",

@@ -614,3 +614,29 @@ func TestTaskEmitAckPrunedSuccess(t *testing.T) {
 		t.Fatalf("剪枝原因丢了：%#v", got.Response)
 	}
 }
+
+// TestTaskEmitKeepsInvalidUTF8ForRouter 非法 UTF-8 的 data 在帧边界不是「坏帧」：Decode 必须原样
+// 保留那些字节（不换成 U+FFFD），好让 route.Emit 按 param_type/400 给出可读 ack——在这里拒绝
+// 等于 Decode 失败，把一条可回答的请求变成整条 WS 连接断开（#799）。
+func TestTaskEmitKeepsInvalidUTF8ForRouter(t *testing.T) {
+	bad := "{\"note\":\"\xe8\xa1\"}"
+	raw := `{"type":"task.emit","requestId":"ereq_1","taskId":"tsk_1","attempt":1,` +
+		`"leaseId":"lease_1","attemptToken":"tok_1","to":"fixer","data":` + bad + `}`
+	decoded, err := Decode([]byte(raw))
+	if err != nil {
+		t.Fatalf("非法 UTF-8 的 data 不得在 Decode 阶段被拒（节点只会得到断连）: %v", err)
+	}
+	f, ok := decoded.(*TaskEmitFrame)
+	if !ok {
+		t.Fatalf("解码成 %T，want *TaskEmitFrame", decoded)
+	}
+	if string(f.Data) != bad {
+		t.Fatalf("坏字节必须原样留给路由层判定，得到 %q", string(f.Data))
+	}
+	if err := f.Validate(); err != nil {
+		t.Fatalf("Validate 不该管 UTF-8（权威在 route.Emit）: %v", err)
+	}
+	if err := ValidateEmitDataUTF8(f.Data); err == nil {
+		t.Fatal("ValidateEmitDataUTF8 仍必须识别坏字节")
+	}
+}

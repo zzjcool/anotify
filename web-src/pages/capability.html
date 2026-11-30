@@ -316,10 +316,10 @@
         border-bottom: 0;
       }
       .cap-missing {
-        color: var(--warn);
+        color: var(--pill-warn-fg);
       }
       .cap-unready {
-        color: var(--warn);
+        color: var(--pill-warn-fg);
       }
       .cap-terminal {
         display: flex;
@@ -466,14 +466,14 @@
         border: 1px solid color-mix(in srgb, var(--error) 35%, transparent);
         border-radius: var(--r-sm);
         background: var(--error-soft);
-        color: var(--error);
+        color: var(--pill-error-fg);
         font-size: 12px;
         line-height: 1.55;
       }
       .cap-banner.is-warn {
         border-color: color-mix(in srgb, var(--warn) 35%, transparent);
         background: var(--warn-soft);
-        color: var(--warn);
+        color: var(--pill-warn-fg);
       }
       .cap-banner-title {
         font-weight: 600;
@@ -625,7 +625,7 @@
           </div>
           <div class="field">
             <label class="field-label" for="cap-display-name">{{t "caps.form.display_name"}}</label>
-            <input id="cap-display-name" class="input" autocomplete="off" placeholder="{{t "caps.form.display_name_ph"}}" />
+            <input id="cap-display-name" class="input" autocomplete="off" data-autofocus placeholder="{{t "caps.form.display_name_ph"}}" />
             <p class="field-hint">{{t "caps.form.display_name_hint"}}</p>
           </div>
           <div class="field">
@@ -830,7 +830,7 @@
 
       <div class="field">
         <label class="field-label" for="test-version">{{t "caps.test.version"}}</label>
-        <input id="test-version" class="input mono" type="number" min="1" step="1" autocomplete="off" />
+        <input id="test-version" class="input mono" type="number" min="1" step="1" autocomplete="off" data-autofocus />
         <p id="test-version-hint" class="field-hint">{{t "caps.test.version_hint"}}</p>
       </div>
 
@@ -1089,17 +1089,22 @@
           txt("span", null, c.type ? t("caps.cond." + c.type, String(c.type)) : "—"),
         );
         const body = el("div", { class: "cap-cond-body" });
-        body.append(txt("span", "cap-kv-val", c.status == null ? "—" : String(c.status)));
-        if (c.reason) body.append(txt("span", "cap-mono", String(c.reason)));
-        /* condition 的 message 由**服务端**生成（v4 未做服务端 i18n），属 API 数据：
-           用 data-raw-content 的纯文本 span 豁免，而不是把中文当界面文案删掉。 */
+        body.append(txt("span", "cap-kv-val", A.codeLabel("condStatus", c.status) || "—"));
+        if (c.reason) body.append(txt("span", "cap-mono", A.codeLabel("condReason", c.reason)));
+        row.append(type, body);
+        /* 服务端 message 是 API 数据（v4 没有服务端 i18n，文种随服务端写死），
+           不摆在首屏：收进「开发者信息」，用 data-raw-content 纯文本 span 豁免。 */
         if (c.message) {
+          const dev = el("details", { class: "devf" });
+          dev.append(el("summary", null, t("uxaudit.dev.summary", "开发者信息")));
+          const devBody = el("div", { class: "devf-body" });
           const message = el("span");
           message.setAttribute("data-raw-content", "");
           message.textContent = String(c.message);
-          body.append(message);
+          devBody.append(message);
+          dev.append(devBody);
+          row.append(dev);
         }
-        row.append(type, body);
         return row;
       }
       function resolvedLine(r) {
@@ -1586,7 +1591,7 @@
         }
         body.append(idsec);
 
-        // 四条 condition：type / status / reason / message 全显示
+        // 四条 condition：type / status / reason 显示人话，服务端 message 收进开发者信息
         const csec = section("caps.cond.title", "conditions");
         if (!m.conditions.length) csec.append(txt("p", "cap-detail-empty", t("caps.cond.none", "服务端没有返回条件")));
         for (const c of m.conditions) csec.append(condRow(c));
@@ -2006,7 +2011,6 @@
         renderEnv();
         refreshSaveAffordance(); // 内容没变 → 隐藏「保存并部署」，按钮回到「保存」
         openModal($("cap-modal"));
-        $("cap-display-name").focus();
         if (CAP_GUARD) CAP_GUARD.markClean();
       }
 
@@ -2750,10 +2754,30 @@
           box.append(txt("p", "cap-detail-empty", t("caps.test.nodes_none", "没有部署候选节点（留空 = 服务端按 digest 选）。")));
         }
       }
-      function openTest() {
+      const RERUN_PREFILL_KEY = "anotify:rerun-prefill";
+      function takeRerunPrefill() {
+        let raw = null;
+        try {
+          raw = sessionStorage.getItem(RERUN_PREFILL_KEY);
+          if (raw) sessionStorage.removeItem(RERUN_PREFILL_KEY);
+        } catch (e) {
+          return null;
+        }
+        if (!raw) return null;
+        try {
+          const seen = JSON.parse(raw);
+          if (!isObj(seen)) return null;
+          if (!META || seen.name !== META.name) return null;
+          return isObj(seen.params) ? seen : null;
+        } catch (e) {
+          return null;
+        }
+      }
+      function openTest(prefill) {
         if (!META) return;
         const m = META;
         const schema = isObj(m.spec) && isObj(m.spec.params) ? m.spec.params : {};
+        const initial = prefill && isObj(prefill.params) ? prefill.params : {};
         TEST = { schema: schema, form: null, selected: new Set() };
         $("test-title").textContent = sub(t("caps.test.title_named", "试跑能力 {name}"), { name: m.name });
         $("test-result").replaceChildren();
@@ -2761,10 +2785,17 @@
         $("test-params-json").value = "";
         const live = liveVersionNum();
         $("test-version").value = live == null ? "" : String(live);
+        const hint = $("test-version-hint");
+        if (hint) {
+          hint.textContent = prefill
+            ? t("caps.test.rerun_from", "已带入任务 {task} 的参数；版本默认当前版本。")
+              .replace("{task}", String(prefill.fromTask || ""))
+            : t("caps.test.version_hint", "默认当前 live 版本；显式版本必须已存在。");
+        }
         const host = $("test-params");
         host.replaceChildren();
         /* 参数控件走共享的 schemaForm（渲染策略与 playbook 的 valuesForm 同源）。 */
-        const form = A.schemaForm(schema, { values: {}, onChange: () => clearTestParamErrors() });
+        const form = A.schemaForm(schema, { values: initial, onChange: () => clearTestParamErrors() });
         TEST.form = form;
         const wrap = $("test-params-wrap");
         if (form.supported) {
@@ -2776,17 +2807,19 @@
         } else {
           /* 抽不出表单：只留 JSON textarea（展开），服务端仍是最终判据。 */
           if (wrap) wrap.open = true;
+          if (prefill) $("test-params-json").value = JSON.stringify(initial, null, 2);
           host.append(
             txt("p", "field-hint", t("caps.test.params_degraded", "这份参数契约（oneOf / allOf / $ref 等）抽不出表单，直接填 JSON。")),
           );
         }
         renderTestNodes(m);
         openModal($("test-modal"));
-        $("test-version").focus();
       }
       function closeTest() {
         closeModal($("test-modal"));
         TEST = null;
+        const hint = $("test-version-hint");
+        if (hint) hint.textContent = t("caps.test.version_hint", "默认当前 live 版本；显式版本必须已存在。");
       }
       /* 失败的两种来源（客户端校验一句人话 / 服务端 400 的 reason + causes）共用一块：
          causes[] 逐条点名 field（如 params.diff），并在能对上那个控件时把 message 也
@@ -3037,6 +3070,14 @@
           }
           const res = await nsApi("capabilities", name);
           render(res);
+          const query = new URLSearchParams(location.search);
+          if (query.get("rerun") === "1") {
+            const prefill = takeRerunPrefill();
+            if (prefill) openTest(prefill);
+            query.delete("rerun");
+            const qs = query.toString();
+            history.replaceState(null, "", location.pathname + (qs ? "?" + qs : ""));
+          }
         } catch (err) {
           // 404 与其它失败都落到同一套错误态：只给中文说明 + 「重试 / 返回列表」。
           // 服务端的 reason / message 是英文协议串，不拼进页面文案（排查看请求 ID 与日志）。
