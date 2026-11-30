@@ -1976,6 +1976,74 @@ paths:
         '500': {$ref: '#/components/responses/Status500'}
         '400': {$ref: '#/components/responses/Status400'}
 
+  /v1/nodes/{name}/undrain:
+    parameters:
+      - $ref: '#/components/parameters/NodeNamePath'
+    post:
+      operationId: undrainNode
+      tags: [nodes]
+      security: [{session: []}]
+      summary: "解除排空（立即恢复接单，不用重启/断连）"
+      description: |
+        把节点从 `draining` 原子切回 `online`（#811）。派发候选只看库里的节点状态，所以切回后
+        下一轮派发即恢复接单；节点侧不需要复位任何本地标志（`draining` 不是节点自报事实）。
+
+        只有 `draining` 可解：不在排空中的节点回 `409 node_not_draining`（不静默 no-op）；
+        节点没有活会话回 `409 node_offline`（没有可恢复的接单方，等它重连的 hello 自己回 online）。
+      responses:
+        '200':
+          description: "解除排空后的 Node（`status.draining` 已是 false）"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Node'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '409': {$ref: '#/components/responses/Status409'}
+        '500': {$ref: '#/components/responses/Status500'}
+
+  /v1/nodes/{name}/slots/{slot}/reclaim:
+    parameters:
+      - $ref: '#/components/parameters/NodeNamePath'
+      - name: slot
+        in: path
+        required: true
+        description: 节点申报的槽号（0 起；与 `node_instances.slot` 同一口径）
+        schema:
+          type: integer
+          minimum: 0
+    post:
+      operationId: reclaimNodeSlot
+      tags: [nodes]
+      security: [{session: []}]
+      summary: "手工强释一格槽位（机器已离线/进程已手动清理时用）"
+      description: |
+        管理员显式断言「这台机器或这个进程已经没了」时，把某一格槽位与它上面未回收的 attempt
+        一并收敛（#811）：attempt 写 `reaped_at` + `reclaim_reason=manual_reclaim`，槽位清空，
+        容量立即可用。**任务相位不动**：lease 仍归这台节点，换节点重派由租约巡检按
+        `lease_until` 决定——提前改相位会把「可能还在跑」变成「已重派」（同一次副作用跑两遍）。
+
+        必须显式确认并给理由：`{"confirm": true, "reason": "…"}`。理由进服务端审计日志
+        （`api.nodes.slot_reclaim`，含操作者 id），只有 `reclaim_reason=manual_reclaim` 落库。
+
+        幂等：这一格本来就空 → `200 status=already_idle`（不写任何事实）；槽位不存在 → 404。
+        账本还绑着执行但 attempt 行已缺失 → 槽释放、`attemptMissing=true`，不伪造 `reaped_at`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeSlotReclaimRequest'}
+      responses:
+        '200':
+          description: "强释结果（`status` ∈ reclaimed / already_idle）"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSlotReclaimResult'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '500': {$ref: '#/components/responses/Status500'}
+
   /v1/nodes/{name}/upgrade:
     parameters:
       - $ref: '#/components/parameters/NodeNamePath'
@@ -4651,6 +4719,51 @@ components:
         items:
           type: array
           items: {$ref: '#/components/schemas/NodeConfigBatchItem'}
+    NodeSlotReclaimRequest:
+      type: object
+      description: |
+        手工强释槽的动作 body。`confirm` 是防误触的显式确认（不是 CAS），`reason` 进审计日志。
+      required: [confirm, reason]
+      properties:
+        confirm:
+          type: boolean
+          description: "必须为 true；否则 400 confirmation_required"
+        reason:
+          type: string
+          description: "运维给出的理由（审计留痕；非空，否则 400 reason_required）"
+      additionalProperties: false
+    NodeSlotReclaimResult:
+      type: object
+      required: [status, node, slot, reclaimReason, reason, reaped, released, attemptMissing]
+      properties:
+        status:
+          type: string
+          enum: [reclaimed, already_idle]
+          description: "reclaimed = 这一格被回收；already_idle = 本来就是空的（幂等 no-op）"
+        node: {type: string, description: "节点名"}
+        slot: {type: integer, description: "槽号（0 起）"}
+        taskId:
+          type: string
+          description: "被释放的那次执行的任务 id（这一格本来是空的则省略）"
+        attempt:
+          type: integer
+          description: "被释放的那次执行的 attempt 号（配合 taskId）"
+        reclaimReason:
+          type: string
+          description: "写进 task_attempts.reclaim_reason 的来源码，恒 manual_reclaim"
+        reason:
+          type: string
+          description: "运维在 body 里给的理由（回显，已进审计日志）"
+        reaped:
+          type: boolean
+          description: "这次调用是否新写了 attempt 的回收事实（已回收过 = false）"
+        released:
+          type: boolean
+          description: "这一格是否被释放（already_idle = false）"
+        attemptMissing:
+          type: boolean
+          description: "账本绑着执行但 attempt 行已不存在：槽已释放，没有 reaped 事实可写"
+      additionalProperties: false
     NodeUpgradeResult:
       type: object
       required: [status, targetVersion]
