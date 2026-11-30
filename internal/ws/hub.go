@@ -1014,7 +1014,7 @@ func (h *Hub) detachSessionOnWriteFailure(sess *Session, err error) {
 // ns 默认值广播给节点。
 func (h *Hub) namespaceVarsFor(ctx context.Context, task *store.Task) map[string]string {
 	out := map[string]string{}
-	capability, err := h.db.GetCapabilityByID(ctx, task.NamespaceID, task.CapabilityID)
+	capability, err := h.db.GetCapabilityByIDIncludingDeleted(ctx, task.NamespaceID, task.CapabilityID)
 	if err != nil {
 		return out
 	}

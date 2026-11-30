@@ -6298,6 +6298,79 @@ test('E4a confirmDanger non-danger flavour uses the primary button and no irreve
   assert.doesNotMatch(textOf(dlg), /不可撤销/);
 });
 
+const failInFlight = () => Object.assign(new Error('review@1（2 个在途任务）'), { status: 409, reason: 'in_flight_tasks' });
+const tick = async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); };
+const dialogOf = sandbox =>
+  (sandbox.document.body.children || []).find(n => n.getAttribute && n.getAttribute('id') === 'anotify-dialog') || null;
+const recordingDocument = sandbox => {
+  const make = tag => {
+    const node = fakeNode(tag);
+    const listeners = new Map();
+    node.addEventListener = (type, callback) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(callback);
+    };
+    node.fire = async type => {
+      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {} });
+    };
+    return node;
+  };
+  sandbox.document.createElement = make;
+  sandbox.document.createElementNS = (_ns, tag) => make(tag);
+};
+
+test('#803 in_flight_tasks gets its own error surface, not the generic 409 conflict', () => {
+  const { A } = loadAnotify();
+  const facts = A.errorFacts({ status: 409, reason: 'in_flight_tasks' });
+  assert.equal(facts.kind, 'in_flight_tasks');
+  assert.equal(facts.retry, false, '重新加载永远不会成功，不能给 retry');
+  assert.match(facts.hint, /强制卸载/, 'hint 要给出真正的出路');
+  assert.equal(A.errorFacts({ status: 409 }).kind, 'conflict');
+  assert.equal(A.errorFacts({ status: 409, reason: 'resource_version_conflict' }).kind, 'conflict');
+});
+
+test('#803 requestUninstall only sends force after the operator confirms', async () => {
+  const { A, sandbox } = loadAnotify();
+  recordingDocument(sandbox);
+  const sends = [];
+  const pending = A.requestUninstall(async force => {
+    sends.push(force);
+    if (!force) throw failInFlight();
+  });
+  await tick();
+  assert.deepEqual(sends, [false], '普通卸载先发一次，不带 force');
+  const dlg = dialogOf(sandbox);
+  assert.ok(dlg, '409 in_flight_tasks 要问一次，而不是把用户丢回列表');
+  assert.equal(attrNode(dlg, 'id', 'anotify-dialog-title').textContent, '还有任务在跑');
+  assert.match(textOf(dlg), /强制卸载/, '确认按钮/说明要写清 force 的语义');
+  await attrNode(dlg, 'data-dialog-ok').fire('click');
+  assert.equal(await pending, true);
+  assert.deepEqual(sends, [false, true], '只有确认之后才带 force 重发');
+});
+
+test('#803 requestUninstall: cancel writes nothing, and non-409 errors never become that dialog', async () => {
+  const { A, sandbox } = loadAnotify();
+  recordingDocument(sandbox);
+  const sends = [];
+  const pending = A.requestUninstall(async force => {
+    sends.push(force);
+    if (!force) throw failInFlight();
+  });
+  await tick();
+  await attrNode(dialogOf(sandbox), 'data-dialog-cancel').fire('click');
+  assert.equal(await pending, false, '取消 = 没卸载');
+  assert.deepEqual(sends, [false], '取消后不得带 force 重发');
+  assert.equal(await A.requestUninstall(async () => {}), true, '没被挡时一次就成');
+
+  const { A: A2, sandbox: sandbox2 } = loadAnotify();
+  recordingDocument(sandbox2);
+  await assert.rejects(
+    A2.requestUninstall(async () => { throw Object.assign(new Error('服务端挂了'), { status: 500 }); }),
+    /服务端挂了/,
+  );
+  assert.equal(dialogOf(sandbox2), null, '不是 in_flight_tasks 的错误原样抛给页面，不弹强制卸载');
+});
+
 test('E4a errorBar is persistent/copyable/closable while success toasts still auto-expire', () => {
   const { A, sandbox } = loadAnotify();
   const bar = A.errorBar({ status: 403, message: '需要管理员权限', requestId: 'rid-9' });

@@ -290,7 +290,7 @@
 <script>
   (() => {
     const { api, ready, nsPath, readScope: getScope, model, el: dom, loadErrorNode, copyText,
-      confirmDanger, undoBar, errorBar, openModal, closeModal, loginHref, t: sharedT } = Anotify;
+      confirmDanger, requestUninstall, undoBar, errorBar, openModal, closeModal, loginHref, t: sharedT } = Anotify;
     const t = (key, vars = {}) => {
       let value = window.AnotifyI18n[key] || key;
       for (const [name, text] of Object.entries(vars)) value = value.replaceAll("{" + name + "}", text);
@@ -602,7 +602,7 @@
         const uninstall = el("button", "btn btn-danger btn-sm", t("pb.v4.uninstall_row"));
         uninstall.type = "button";
         uninstall.dataset.releaseUninstall = row.release;
-        uninstall.addEventListener("click", () => uninstallRelease(row.release));
+        uninstall.addEventListener("click", () => uninstallRelease(row.release, uninstall));
         head.append(uninstall);
       }
       item.append(head);
@@ -654,12 +654,19 @@
       }
       return [...byRelease.values()].sort((a, b) => (a.release < b.release ? -1 : a.release > b.release ? 1 : 0));
     }
-    async function uninstallRelease(release) {
+    async function uninstallRelease(release, button) {
       if (!(await confirmDanger({ body: t("pb.v4.uninstall_confirm", { release }) }))) return;
+      if (button) button.disabled = true;
       try {
-        await api(path("/releases/" + encodeURIComponent(release)), { method: "DELETE" });
-        await installs();
-      } catch (error) { errorBar(error); }
+        const done = await requestUninstall(force => api(
+          path("/releases/" + encodeURIComponent(release) + (force ? "?force=true" : "")),
+          { method: "DELETE" }));
+        if (done) await installs();
+        else if (button) button.disabled = false;
+      } catch (error) {
+        if (button) button.disabled = false;
+        errorBar(error);
+      }
     }
     let restoredPending = restoredRelease !== "";
     function highlightRestored() {

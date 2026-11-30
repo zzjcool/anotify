@@ -370,9 +370,9 @@ func (r *Router) planFromEmit(ctx context.Context, parent *store.Task, to string
 	if strings.TrimSpace(to) == "" {
 		return nil, fmt.Errorf("%w: missing target", ErrNotDeclared)
 	}
-	parentCap, err := r.db.GetCapabilityByID(ctx, parent.NamespaceID, parent.CapabilityID)
+	parentCap, err := r.db.GetCapabilityByIDIncludingDeleted(ctx, parent.NamespaceID, parent.CapabilityID)
 	if errors.Is(err, store.ErrNotFound) {
-		// 父能力行已被删除：无法证明 on spec.next 的声明 → 保守 fail closed。
+		// #803：软删的行仍能按钉住读出（走的就是这条读法），读不到说明这一行真不在了 —— 声明无从证明，只能 fail closed。
 		return nil, fmt.Errorf("%w: 父能力 %s 已不可读，无法校验 next", ErrNotDeclared, parent.Capability)
 	}
 	if err != nil {

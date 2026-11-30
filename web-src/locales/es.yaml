@@ -24,6 +24,7 @@ common:
       forbidden: No tienes permiso para esta acción
       not_found: Esto ya no existe
       conflict: Otra persona lo cambió antes
+      in_flight_tasks: Hay tareas en ejecución
       gone: Esto ha caducado
       throttled: Demasiados intentos
       rejected: La solicitud no fue aceptada
@@ -35,6 +36,7 @@ common:
       forbidden: Es un tema de permisos, no un fallo. Pide al propietario del espacio de nombres para recursos dentro de él, o al administrador para ajustes de la instancia.
       not_found: Puede haberse eliminado, o el nombre del enlace es incorrecto.
       conflict: Recarga para obtener la última versión y vuelve a intentarlo.
+      in_flight_tasks: Desinstalar espera a que estas tareas terminen. Para quitarlo ahora, usa la desinstalación forzada.
       gone: Se limpió o superó su periodo de retención. No volverá.
       throttled: Espera un minuto. Reintentar de inmediato solo será rechazado otra vez.
       rejected: Corrige la entrada como se indica y vuelve a intentarlo.
@@ -46,6 +48,11 @@ common:
     reload: Recargar
     copy: Copiar detalles
     request_id: 'ID de solicitud: {id}'
+  uninstall_in_flight:
+    title: Hay tareas en ejecución
+    body: Desinstalar elimina las capacidades y fuentes que creó esta instalación, y algunas de esas capacidades todavía tienen tareas en ejecución.
+    note: La desinstalación forzada las deja terminar con la definición con la que se iniciaron; solo los disparadores nuevos dejan de resolverla. Para esperarlas, cancela y reintenta más tarde.
+    confirm: Desinstalación forzada
   dialog:
     title:
       confirm: Confirmar

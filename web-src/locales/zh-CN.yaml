@@ -24,6 +24,7 @@ common:
       forbidden: 你没有权限执行这个操作
       not_found: 找不到这个内容
       conflict: 内容已被别人改过
+      in_flight_tasks: 还有任务在跑
       gone: 内容已过期
       throttled: 操作太频繁
       rejected: 请求没有被接受
@@ -35,6 +36,7 @@ common:
       forbidden: 这是权限，不是故障。命名空间内的资源找命名空间所有者，实例级设置找实例管理员。
       not_found: 可能已被删除，也可能链接里的名字不对。
       conflict: 别人先改过它。重新加载拿到最新版本，再改一次。
+      in_flight_tasks: 卸载会等这些任务结束；现在就撤掉，用卸载时的「强制卸载」。
       gone: 已被清理或超过保留期，不会再恢复。
       throttled: 等一分钟再试；连续重试只会继续被拒。
       rejected: 按提示改好输入再试一次。
@@ -46,6 +48,11 @@ common:
     reload: 重新加载
     copy: 复制详情
     request_id: '请求 ID：{id}'
+  uninstall_in_flight:
+    title: 还有任务在跑
+    body: 卸载会删掉这个实例装出的能力与源，而这些能力上还有在跑的任务。
+    note: 强制卸载后它们仍按装的时候那份定义跑完，只是新的触发不再命中它。想等它们跑完，就取消、稍后再试。
+    confirm: 强制卸载
   dialog:
     title:
       confirm: 确认操作
