@@ -56,6 +56,9 @@ func TestSessionMiddlewareUnauthorizedIsJSONAuthError(t *testing.T) {
 	if msg := authErrorBody(t, body); msg != "未登录" {
 		t.Fatalf("error 文案 = %q, want 未登录", msg)
 	}
+	if body != `{"error":"未登录"}` {
+		t.Fatalf("401 正文 = %q, want 精确 {\"error\":\"未登录\"}（AUTH-HANDOFF 第 11 行：无尾随换行）", body)
+	}
 }
 
 func TestSessionMiddlewareDisabledUserIsJSONAuthError(t *testing.T) {

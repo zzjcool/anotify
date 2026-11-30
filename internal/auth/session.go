@@ -22,10 +22,11 @@ const SessionCookieName = "anotify_session"
 func writeAuthError(w http.ResponseWriter, code int, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(struct {
+	body, _ := json.Marshal(struct {
 		Error string `json:"error"`
 	}{Error: message})
+	w.WriteHeader(code)
+	_, _ = w.Write(body)
 }
 
 // ctxKey 是 request context 的私有键类型。
@@ -196,8 +197,8 @@ func (m *SessionManager) ClearCookie(w http.ResponseWriter) {
 // Middleware 校验会话 Cookie，把 userID 注入 request context。
 //
 // 未登录/会话无效时返回 401，体是 AuthError 形状（`{"error":…}`）：api/auth.yaml 规定
-// 中间件产生的 401 是 AuthError401，handler 产生的才是 Status401。这里用编码器写而不是
-// http.Error —— 后者发 text/plain，客户端按 JSON 解析会先栽在 content-type 上（#806）。
+// 中间件产生的 401 是 AuthError401，handler 产生的才是 Status401。writeAuthError 用
+// json.Marshal 而不是 http.Error / json.Encoder：前者发 text/plain，后者补尾随换行（#806）。
 func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(SessionCookieName)

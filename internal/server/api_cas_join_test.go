@@ -36,7 +36,8 @@ func TestWriteCASErrorSeesJoinedAPIError(t *testing.T) {
 }
 
 // TestWriteCASErrorLeavesNonCASErrorsToCaller 是上一条的反面：join 里只有**非 CAS** 的
-// apiError 时必须交回调用方（返回 false），而不是在这里悄悄吞成一个 CAS 响应。
+// apiError 时必须交回调用方（返回 false），而不是在这里悄悄吞成一个 CAS 响应；join 里完全
+// 不带 apiError 的真实故障仍按 500 出（不能让一个真实故障静默变成 200/400）。（#806 review）
 func TestWriteCASErrorLeavesNonCASErrorsToCaller(t *testing.T) {
 	joined := errors.Join(
 		errors.New("store: 写失败"),
@@ -45,8 +46,6 @@ func TestWriteCASErrorLeavesNonCASErrorsToCaller(t *testing.T) {
 	if writeCASError(httptest.NewRecorder(), joined) {
 		t.Fatal("非 CAS 的 apiError 被 writeCASError 当成自己的错误处理了")
 	}
-
-	// 完全不带 apiError 的失败：按 500 出（不能让一个真实故障静默变成 200/400）。
 	rec := httptest.NewRecorder()
 	if !writeCASError(rec, errors.Join(errors.New("boom"), errors.New("also boom"))) {
 		t.Fatal("不带 apiError 的错误应在这里写成 500")
