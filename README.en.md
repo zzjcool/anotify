@@ -279,9 +279,15 @@ hand** any more:
 
 ### Architecture
 
-```
-External systems ─HTTP/WS─▶ Hub anotify (single binary) ─▶ WS dispatch ─▶ node anode ─▶ run capability scripts
-                                     SQLite
+`source` must be the name of an **existing** source: create a Manual source first
+(the example uses `agent`, as in step 1 of `docs.html#agent`), otherwise the request
+below returns `404 source not found` when copied.
+
+```bash
+curl -X POST https://your-domain/v1/namespaces/{namespace}/events \
+  -H "Authorization: Bearer ant_live_..." \
+  -H "Content-Type: application/json" \
+  -d '{"source":"agent","type":"agent_done","id":"delivery-1","payload":{"repo":"acme/api"}}'
 ```
 
 - **Two products**: hub `anotify` (`cmd/server`: resource API + dispatch, **never executes

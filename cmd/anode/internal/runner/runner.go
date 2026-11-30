@@ -778,6 +778,9 @@ func (r *Runner) leaseDeadline(expiresAt time.Time) time.Time {
 }
 
 // HandleLeaseAck 更新本地 deadline（中枢给的 expiresAt）；旧 lease 的 ACK 不动新 attempt。
+//
+// accepted=false 是**显式否定**（#791）：授权已作废，立刻收敛本地执行（TERM → grace → KILL），
+// 不再续租、不再重发——它描述业务结论，不是链路故障，所以绝不断连接。
 func (r *Runner) HandleLeaseAck(f *protocol.LeaseAckFrame) {
 	if f == nil || f.Type != protocol.FrameLeaseAck {
 		return
@@ -791,6 +794,12 @@ func (r *Runner) HandleLeaseAck(f *protocol.LeaseAckFrame) {
 	if att.attempt != f.Attempt || att.leaseID != f.LeaseID {
 		r.logf("runner: 忽略过期 lease.ack（task=%s attempt=%d lease=%s）",
 			f.TaskID, f.Attempt, f.LeaseID)
+		return
+	}
+	if f.Rejected() {
+		r.logf("runner: task=%s attempt=%d 续租被中枢显式拒绝（%s），TERM/KILL 进程组",
+			f.TaskID, f.Attempt, f.Reason)
+		att.stop(protocol.ReasonLeaseExpired, r.opts.TermGrace)
 		return
 	}
 	att.noteAck(r.leaseDeadline(f.ExpiresAt))
@@ -833,8 +842,8 @@ func (r *Runner) HandleResultAck(f *protocol.ResultAckFrame) {
 		}
 	})
 	if !f.Accepted {
-		r.logf("runner: 中枢拒绝结果（旧 attempt/lease 已作废）：task=%s attempt=%d",
-			f.TaskID, f.Attempt)
+		r.logf("runner: 中枢拒绝结果（%s）：task=%s attempt=%d（不再重发）",
+			f.Reason, f.TaskID, f.Attempt)
 	}
 }
 

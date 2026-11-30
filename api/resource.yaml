@@ -84,6 +84,18 @@ paths:
       tags: [capabilities]
       security: [{session: []}]
       summary: "创建能力版本（省略 version 时按内容折叠复用已有行）"
+      description: |
+        请求体解码失败一律 400，细节在 `details.causes[]`（`field` 是完整字段路径）：
+
+        - 不是合法 JSON（截断 / 少逗号）→ `invalid_json`，`message` 带出错字节位置；
+        - 未知字段 → `unknown_field`，`causes[0].field` 如 `spec.run.shell`，`message`
+          附该层允许的键（与 `…/yaml` 入口同形，后者多带行号）；
+        - 类型不符 → `value_invalid`，`message` 用 JSON 词汇（必须是数组 / 整数 / 对象，
+          实际是字符串 / 对象 …），不出现 Go 类型名；
+        - 自带严格解码的结构化字段（`spec.run.env` / `spec.requires` /
+          `spec.lifecycle.onFailure` / `spec.concurrency`）形状不对 → 该字段自己的码
+          （`env_invalid` / `requires_invalid` / `BadRequest` / `concurrency_invalid`），
+          `causes[0].field` 指到出错的子键（如 `spec.run.env.JOBS`）。
       requestBody:
         required: true
         content:
@@ -1987,6 +1999,74 @@ paths:
         '500': {$ref: '#/components/responses/Status500'}
         '400': {$ref: '#/components/responses/Status400'}
 
+  /v1/nodes/{name}/undrain:
+    parameters:
+      - $ref: '#/components/parameters/NodeNamePath'
+    post:
+      operationId: undrainNode
+      tags: [nodes]
+      security: [{session: []}]
+      summary: "解除排空（立即恢复接单，不用重启/断连）"
+      description: |
+        把节点从 `draining` 原子切回 `online`（#811）。派发候选只看库里的节点状态，所以切回后
+        下一轮派发即恢复接单；节点侧不需要复位任何本地标志（`draining` 不是节点自报事实）。
+
+        只有 `draining` 可解：不在排空中的节点回 `409 node_not_draining`（不静默 no-op）；
+        节点没有活会话回 `409 node_offline`（没有可恢复的接单方，等它重连的 hello 自己回 online）。
+      responses:
+        '200':
+          description: "解除排空后的 Node（`status.draining` 已是 false）"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Node'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '409': {$ref: '#/components/responses/Status409'}
+        '500': {$ref: '#/components/responses/Status500'}
+
+  /v1/nodes/{name}/slots/{slot}/reclaim:
+    parameters:
+      - $ref: '#/components/parameters/NodeNamePath'
+      - name: slot
+        in: path
+        required: true
+        description: 节点申报的槽号（0 起；与 `node_instances.slot` 同一口径）
+        schema:
+          type: integer
+          minimum: 0
+    post:
+      operationId: reclaimNodeSlot
+      tags: [nodes]
+      security: [{session: []}]
+      summary: "手工强释一格槽位（机器已离线/进程已手动清理时用）"
+      description: |
+        管理员显式断言「这台机器或这个进程已经没了」时，把某一格槽位与它上面未回收的 attempt
+        一并收敛（#811）：attempt 写 `reaped_at` + `reclaim_reason=manual_reclaim`，槽位清空，
+        容量立即可用。**任务相位不动**：lease 仍归这台节点，换节点重派由租约巡检按
+        `lease_until` 决定——提前改相位会把「可能还在跑」变成「已重派」（同一次副作用跑两遍）。
+
+        必须显式确认并给理由：`{"confirm": true, "reason": "…"}`。理由进服务端审计日志
+        （`api.nodes.slot_reclaim`，含操作者 id），只有 `reclaim_reason=manual_reclaim` 落库。
+
+        幂等：这一格本来就空 → `200 status=already_idle`（不写任何事实）；槽位不存在 → 404。
+        账本还绑着执行但 attempt 行已缺失 → 槽释放、`attemptMissing=true`，不伪造 `reaped_at`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeSlotReclaimRequest'}
+      responses:
+        '200':
+          description: "强释结果（`status` ∈ reclaimed / already_idle）"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSlotReclaimResult'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '500': {$ref: '#/components/responses/Status500'}
+
   /v1/nodes/{name}/upgrade:
     parameters:
       - $ref: '#/components/parameters/NodeNamePath'
@@ -2530,7 +2610,7 @@ components:
           description: "HTTP 状态码（与响应行一致）"
         reason:
           type: string
-          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）"
+          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）。写入口的请求体解码：不是合法 JSON → `invalid_json`、未知字段 → `unknown_field`、类型不符 → `value_invalid`；自带严格解码的结构化字段保持自己的码（如 `env_invalid`）。三类都带 `details.causes[]`（`field` 是完整字段路径），解码错误不出现 Go 原文与类型名"
         message: {type: string}
         details: {$ref: '#/components/schemas/StatusDetails'}
     AuthError:
@@ -2644,7 +2724,7 @@ components:
       properties:
         entrypoint:
           type: string
-          description: "必须是 `files` 里的一个 key，且正文以 `#!` 开头（直接 exec，不经 shell）"
+          description: "必须是 `files` 里的一个 key，且正文以 `#!` 开头（直接 exec，不经 shell）。三种问题各有机器码：缺失 → `entrypoint_missing`、不在 `files` 里 → `entrypoint_not_in_files`、正文无 shebang → `entrypoint_no_shebang`；均带 `details.causes[].field=spec.run.entrypoint`"
         files:
           type: object
           description: "相对路径 → 正文（全部展开进工作目录，0600；入口额外 0700）"
@@ -3417,13 +3497,22 @@ components:
                 deliveryId: { header: "x-github-delivery" }
                 payload:    { whole: true }        # 或 { pointer: "$.data.object" }
               signature: { scheme: "github-sha256" }  # 或 anotify-sha256 / 省略
+              maxBodyBytes: 1048576                  # 可选，[1 KiB, 4 MiB]，缺省 4 MiB（只能调小）
 
             规则：`type`/`deliveryId` 的 `header` 与 `pointer` 二选一（`joinFrom` 只
             `type` 支持）；`payload` 的 `whole: true` 与 `pointer` 二选一；缺省的
             维度回落今天的语义（`body.type` / `body.id` / `body.payload`），所以不写
-            `envelope` = 逐字等价于今天的契约。指针是点号路径（`$.a.b` 与 `a.b` 同义，
+            `envelope` = 逐字等价于今天的契约。**一个例外**（#622）：
+            `signature.scheme: github-sha256` 且没配 `envelope.deliveryId` 时，
+            `deliveryId` 缺省取 `X-GitHub-Delivery` 头，头也缺才回落 `body.id`。
+            指针是点号路径（`$.a.b` 与 `a.b` 同义，
             数字段表示数组下标，不支持通配/函数）。任一指针取不到时：`type` 回落源名、
             `deliveryId` 不去重、`payload` → 400。
+
+            `maxBodyBytes`（#622）是这条源的投递体上限（字节）：缺省 4 MiB，合法区间
+            1 KiB..4 MiB，**只能调小**（不开放调大 = 不让单个源把中枢的读放大面放大）。
+            `/v1/hooks/{token}` 先定源再按这个值读体，超限 → 413。越界值或非整数 → 400
+            `invalid_source_config`。
 
             `config.payload` 对四个 kind **同语义**（静态打底 + 入站一层覆盖，冲突时
             入站覆盖静态）；webhook 以前接受但静默丢弃，本版起真生效。
@@ -4661,6 +4750,51 @@ components:
         items:
           type: array
           items: {$ref: '#/components/schemas/NodeConfigBatchItem'}
+    NodeSlotReclaimRequest:
+      type: object
+      description: |
+        手工强释槽的动作 body。`confirm` 是防误触的显式确认（不是 CAS），`reason` 进审计日志。
+      required: [confirm, reason]
+      properties:
+        confirm:
+          type: boolean
+          description: "必须为 true；否则 400 confirmation_required"
+        reason:
+          type: string
+          description: "运维给出的理由（审计留痕；非空，否则 400 reason_required）"
+      additionalProperties: false
+    NodeSlotReclaimResult:
+      type: object
+      required: [status, node, slot, reclaimReason, reason, reaped, released, attemptMissing]
+      properties:
+        status:
+          type: string
+          enum: [reclaimed, already_idle]
+          description: "reclaimed = 这一格被回收；already_idle = 本来就是空的（幂等 no-op）"
+        node: {type: string, description: "节点名"}
+        slot: {type: integer, description: "槽号（0 起）"}
+        taskId:
+          type: string
+          description: "被释放的那次执行的任务 id（这一格本来是空的则省略）"
+        attempt:
+          type: integer
+          description: "被释放的那次执行的 attempt 号（配合 taskId）"
+        reclaimReason:
+          type: string
+          description: "写进 task_attempts.reclaim_reason 的来源码，恒 manual_reclaim"
+        reason:
+          type: string
+          description: "运维在 body 里给的理由（回显，已进审计日志）"
+        reaped:
+          type: boolean
+          description: "这次调用是否新写了 attempt 的回收事实（已回收过 = false）"
+        released:
+          type: boolean
+          description: "这一格是否被释放（already_idle = false）"
+        attemptMissing:
+          type: boolean
+          description: "账本绑着执行但 attempt 行已不存在：槽已释放，没有 reaped 事实可写"
+      additionalProperties: false
     NodeUpgradeResult:
       type: object
       required: [status, targetVersion]

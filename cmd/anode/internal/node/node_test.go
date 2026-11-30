@@ -98,6 +98,9 @@ func TestColdStartHelloHasNoAppliedAndEmptyInstances(t *testing.T) {
 	if strings.Join(hello.Namespaces, ",") != "default,team-a" {
 		t.Fatalf("Namespaces = %v", hello.Namespaces)
 	}
+	if !protocol.HasProtocolFeature(hello.ProtocolFeatures, protocol.FeatureLeaseReject) {
+		t.Fatalf("hello 没有声明 %q：%v", protocol.FeatureLeaseReject, hello.ProtocolFeatures)
+	}
 	if hello.Facts.Hostname != "host-a" || hello.Facts.CPU != 4 {
 		t.Fatalf("Facts = %+v", hello.Facts)
 	}

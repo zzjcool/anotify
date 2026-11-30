@@ -1,13 +1,13 @@
 # anotify v4 · 事件 / trace / 控制台读模型与聚合读模型（exact-five 之一）
 #
-# 本文件是五份 OpenAPI 真源中的 **events.yaml**：这 5 个 operation（归属表已删，本文件即权威）
-# 全部是**只读**：
+# 本文件是五份 OpenAPI 真源中的 **events.yaml**：这 6 个 operation（归属表已删，本文件即权威）
+# 是读模型 + 一条**事件重放**动作（#811）：
 #
-#     GET /v1/namespaces/{namespace}/events                 事件流（EventList 资源列表）
-#     GET /v1/namespaces/{namespace}/traces/{traceId}       一条 trace 的全景（{events,tasks,pruned}）
-#     GET /v1/console/events                                控制台事件流（跨 ns 汇总 + 不透明游标）
-#     GET /v1/stats                                         工作台统计（集群路径 + ?namespace=）
-#     GET /v1/orphans                                       派不出去的 pending 任务（背压的唯一观测出口）
+#     GET  /v1/namespaces/{namespace}/events                  事件流（EventList 资源列表）
+#     POST /v1/namespaces/{namespace}/events/{eventId}/replay 历史事件原样重放
+#     GET  /v1/namespaces/{namespace}/traces/{traceId}        一条 trace 的全景（{events,tasks,pruned}）
+#     GET  /v1/console/events                                控制台事件流（跨 ns 汇总 + 不透明游标）
+#     GET  /v1/stats · GET /v1/orphans                       工作台统计 / 派不出去的 pending 任务
 #
 # 三条纪律（与 check_openapi.py 的机械断言一一对应）：
 #
@@ -17,7 +17,7 @@
 #   2. 共享组件（ObjectMeta / ListMeta / Status 族 / PruneFact / Task）只在
 #      `resource.yaml` 里定义，这里用**相对 `$ref`** 引用：`./resource.yaml#/components/...`。
 #      securitySchemes 不可跨文件，本文件用到的方案必须自己定义且逐字一致。
-#   3. 每个 operation 显式声明 `security`（本文件 5 条全是 `session`），每个 4xx/5xx 都
+#   3. 每个 operation 显式声明 `security`（本文件 6 条全是 `session`），每个 4xx/5xx 都
 #      `$ref` 具名错误组件：会话中间件先于 handler 生效 → 401 是 `AuthError401`
 #      （`{"error": "…"}`），handler 内部产生的错误是 `Status<code>`。
 #
@@ -111,6 +111,51 @@ paths:
           $ref: './resource.yaml#/components/responses/Status404'
         '500':
           $ref: './resource.yaml#/components/responses/Status500'
+
+  /v1/namespaces/{namespace}/events/{eventId}/replay:
+    parameters:
+      - $ref: './resource.yaml#/components/parameters/NamespacePath'
+      - name: eventId
+        in: path
+        required: true
+        description: 要重放的历史事件 id（`Event.metadata.name`）
+        schema:
+          type: string
+    post:
+      operationId: replayEvent
+      tags: [events]
+      security: [{session: []}]
+      summary: "重放一条历史事件（`dryRun: true` 只预览命中与剪枝）"
+      description: |
+        把一条**已接收**的事件按当前源配置重新走一遍 PlanFromSource → AcceptSourceEvent（#811）。
+
+        载荷用的是事件行上的字节（不重新合并源配置的打底值）：重放的定义是「同一条输入再跑一次」，
+        不是「用今天的配置造一条新事件」。投递幂等键不沿用（`deliveryId` 为空），所以重放一定
+        产生**新** event/trace，并用 `replayedFromEventId` 指回原事件；原事件行永不改写。
+
+        `dryRun: true` 不落任何行：只回 `targets`（会命中的目标及其 ready/pruned/missing）与
+        `pruned`（当前参数契约/路由会剪掉的边），方便先看再决定。
+
+        可重放的前提：原事件是一次真实投递（`reason=Ingested`、`source != route`），它所属的源
+        仍存在且启用。否则 `409 event_not_replayable` / `409 source_missing` / `409 source_disabled`
+        ——不静默降级成「什么都不做」。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EventReplayRequest'}
+      responses:
+        '200':
+          description: "重放回执（`dryRun: true` 时 eventId/traceId 为空、targets 有值）"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EventReplayResult'}
+        '400': {$ref: './resource.yaml#/components/responses/Status400'}
+        '401': {$ref: './resource.yaml#/components/responses/AuthError401'}
+        '404': {$ref: './resource.yaml#/components/responses/Status404'}
+        '409': {$ref: './resource.yaml#/components/responses/Status409'}
+        '500': {$ref: './resource.yaml#/components/responses/Status500'}
+        '503': {$ref: './resource.yaml#/components/responses/Status503'}
 
   /v1/console/events:
     get:
@@ -415,7 +460,7 @@ components:
       additionalProperties: false
     EventSpec:
       type: object
-      required: [eventType, involvedObject, traceUID, origin, deliveryId, payload]
+      required: [eventType, involvedObject, traceUID, origin, deliveryId, replayedFromEventId, payload]
       properties:
         reason:
           type: string
@@ -445,12 +490,54 @@ components:
         deliveryId:
           type: [string, 'null']
           description: |
-            外部投递幂等键（投递体的 `id`）。恒存在：没有就是 `null`。
+            外部投递幂等键（投递体的 `id`；webhook 源配了 `github-sha256` 且未配
+            `envelope.deliveryId` 时是 `X-GitHub-Delivery` 头）。恒存在：没有就是 `null`。
             窗口内同 `deliveryId` 只算一条事件（重复投递返回原 event/trace）。
+        replayedFromEventId:
+          type: [string, 'null']
+          description: |
+            被重放的原事件 id（`POST …/events/{eventId}/replay` 建的这条事件指回去）。恒存在：
+            不是重放就是 `null`。与接收回执同源（同一个事务写下），不是查询时补的关联。
         payload:
           type: object
           additionalProperties: true
           description: 事件载荷（恒为 JSON 对象；投递体省略时为 `{}` 或源配置的打底值）
+      additionalProperties: false
+    EventReplayRequest:
+      type: object
+      description: |
+        重放的动作 body。`dryRun` 是唯一字段：重放的输入永远是**原事件行**的 source/type/payload，
+        不接受调用方另给一份（那就是 fire，不是 replay）。
+      properties:
+        dryRun:
+          type: boolean
+          description: "true = 只预览命中/剪枝，不落事件、不建任务（默认 false）"
+      additionalProperties: false
+    EventReplayResult:
+      type: object
+      description: |
+        重放回执（不是资源信封，与 `POST …/sources/{name}/fire` 的接收回执同族）。
+        三个数组恒存在且为 `[]`；`dryRun: true` 时 `eventId`/`traceId` 为空串、`targets` 有值。
+      required: [dryRun, replayedFromEventId, eventId, traceId, tasks, pruned, targets]
+      properties:
+        dryRun: {type: boolean}
+        replayedFromEventId: {type: string}
+        eventId:
+          type: string
+          description: "这次重放落下的新事件 id（dryRun 时为空串）"
+        traceId:
+          type: string
+          description: "新 trace id（dryRun 时为空串）"
+        tasks:
+          type: array
+          items: {$ref: './resource.yaml#/components/schemas/SourceReceiptTask'}
+        pruned:
+          type: array
+          items: {$ref: './resource.yaml#/components/schemas/PruneFact'}
+        targets:
+          type: array
+          description: "dryRun 的预览目标（真实重放时恒 `[]`，任务已由 tasks 给出）"
+          items: {$ref: './resource.yaml#/components/schemas/SourcePreviewTarget'}
       additionalProperties: false
     EventObjectRef:
       type: object

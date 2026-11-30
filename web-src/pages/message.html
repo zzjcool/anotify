@@ -92,7 +92,7 @@
   .msg-state.is-missing .msg-state-mark {
     border-color: color-mix(in srgb, var(--warn) 30%, transparent);
     background: var(--warn-soft);
-    color: var(--warn);
+    color: var(--pill-warn-fg);
   }
   .msg-state-title {
     font-size: 15px;
@@ -737,11 +737,11 @@
         .map(([label]) => label)
         .concat(timeEntries.filter(([, value]) => value == null || value === "").map(([key]) => timeLabel(key)));
       /* #379：相位徽章只说当前语言的一种话。原始协议 token 不丢：它仍在
-         data-phase（机器读）、title 与 aria-label（读屏/悬停）里。 */
-      const phaseLabel = t("message.v4.phase." + task.phase);
+         data-phase（机器读）上；title / aria-label 只放人话。 */
+      const phaseLabel = A.codeLabel("phase", task.phase);
       const phaseBadge = el("span", { id: "task-phase", class: "badge msg-phase " + (PHASE_BADGE[task.phase] || "badge-neutral"), "data-phase": task.phase, text: phaseLabel });
-      phaseBadge.setAttribute("title", phaseLabel + " · " + task.phase);
-      phaseBadge.setAttribute("aria-label", phaseLabel + " · " + task.phase);
+      phaseBadge.setAttribute("title", A.codeTitle("phase", task.phase) || phaseLabel);
+      phaseBadge.setAttribute("aria-label", A.codeTitle("phase", task.phase) || phaseLabel);
       facts.append(phaseBadge,
         el("dl", { class: "grid b2-facts gap-4" }, ...filled.map(([label, value]) => field(label, value))));
       if (unset.length) {

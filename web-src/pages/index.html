@@ -95,6 +95,14 @@
     color: var(--faint);
     user-select: none;
   }
+  /* 命令含 origin 与 ANOTIFY_BASE_URL，390px 下比卡片宽：折行；必须写在这条 nowrap 之后才不被盖住。 */
+  @media (max-width: 639px) {
+    .qs-cmd > .mono {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      text-overflow: clip;
+    }
+  }
   /* ---- 最新事件链路 ----
      silk 舞台自带边框 / 圆角 / 阴影（.flograph--silk），外层卡只负责留白。
      骨架高度对齐示意图实测值，数据到达时下面的事件流不会往下跳。 */
@@ -241,12 +249,12 @@
   .ix-source {
     border-color: color-mix(in srgb, var(--accent) 30%, transparent);
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-strong);
   }
   .ix-warn {
     border-color: color-mix(in srgb, var(--warn) 32%, transparent);
     background: var(--warn-soft);
-    color: var(--warn);
+    color: var(--pill-warn-fg);
   }
   /* 「全部命名空间」模式下每行事件自己的 ns 徽标（.ix-chip 的第四个变体）。
      虚线边描 + faint 字：它是**行的范围标签**，不是状态，视觉上要比源/类型退一档。 */
@@ -482,7 +490,7 @@
   }
   .fe-step[data-state="done"] .fe-num {
     border-color: var(--success);
-    color: var(--success);
+    color: var(--pill-success-fg);
   }
   .fe-body {
     display: grid;
@@ -509,7 +517,7 @@
     color: var(--accent-strong);
   }
   .fe-step[data-state="done"] .fe-state {
-    color: var(--success);
+    color: var(--pill-success-fg);
   }
   .fe-done {
     display: flex;
@@ -870,9 +878,8 @@
     </section>
 
     <!-- ===== 接入横幅（一条命令把 Agent 接进来）=====
-         它以前是右栏里的一张卡：和左侧热力图并排时，收起态只剩标题 + 一行
-         提示，旁边却是 200px+ 的高卡 —— 「右边块那么小」的断崖空白就是它。
-         改成横幅后高度固定，不需要拿邻居的高度凑，也不会把任何一排拉高。 -->
+         横幅而不是右栏卡：高度固定，不必拿邻居的高度凑，也不会把任何一排拉高。
+         命令里的 `{base}` 由页面脚本用 location.origin 填实（可见文字与「复制」一起填）。 -->
     <section id="quickstart" class="card qs-strip">
       <div class="qs-strip-lead">
         <span class="stat-icon stat-icon-neutral" aria-hidden="true">
@@ -899,7 +906,7 @@
         <div class="qs-cmd">
           <code class="mono"
             ><span class="qs-prompt" aria-hidden="true">$ </span
-            ><span>{{t "index.quickstart.cmd_install"}}</span></code
+            ><span id="qs-cmd-text">{{t "index.quickstart.cmd_install"}}</span></code
           >
           <button
             class="copy-btn shrink-0"
@@ -1097,8 +1104,7 @@
      * index.html 链接，默认必须是全部。 */
     const NS = (qs.get("namespace") || "").trim() || "*";
     const ALL = NS === "*";
-    // 旧推送深链 index.html?msg=<taskId>：首页不再有任务弹层，直接转任务详情页。
-    // （历史推送通知的落点曾是 message.html?id=；推送域退役后这里只是不让老链接点成空页。）
+    // 旧推送深链 index.html?msg=<taskId>（推送域已退役）：不让老链接点成空页，直接转任务详情页。
     (function redirectLegacyMsg() {
       const legacyMsg = qs.get("msg");
       if (!legacyMsg) return;
@@ -1454,10 +1460,11 @@
         // 只靠强调色区分；旧的「裸 mono 文本 + .badge」是两套语言并排。
         el("span", { class: "ix-chip ix-mono ix-source", text: event.involvedObject?.name || "—" }),
         el("span", { class: "ix-chip ix-mono", text: event.eventType || "—" }),
-        /* v4 没有 severity（Normal/Warning 是 v3 字段），第三个 chip 用**真实**的
-         * reason（Ingested / Pruned / …）。没有 reason 就不渲染 —— 空 chip 会被
-         * 44px 最小触控尺寸撑成一个空圆圈（用户看到的「很多圆圈」）。 */
-        event.reason ? el("span", { class: "ix-chip", text: event.reason }) : null,
+        /* 正常事件的 reason 恒为 Ingested（每行都有、信息量为零），不占药丸位；
+         * 只有剪枝这类异常态才出琥珀药丸，且给人话而不是 wire 码。 */
+        event.reason && event.reason !== "Ingested"
+          ? el("span", { class: "ix-chip ix-warn", text: window.Anotify.codeLabel("eventReason", event.reason) })
+          : null,
       );
       row.append(el("div", { class: "ev-feed-main" }, head,
         el("span", { class: "mono ev-feed-trace", text: event.traceUID || event.name })),
@@ -1507,7 +1514,7 @@
           /* pruned[] 的条目是事件信封（events.yaml·TraceView）：原因码在 spec.eventType，
            * 诊断在 status.pruned.detail；读 p.reason/p.detail 只是 mock 时代的形状。 */
           doc.pruned.forEach(p => host.append(el("p", { class: "card-sub",
-            text: (p.spec?.eventType || p.status?.pruned?.reason || p.reason || "—") + ": " + (p.status?.pruned?.detail || p.detail || "") })));
+            text: window.Anotify.pruneReason(p.spec?.eventType || p.status?.pruned?.reason || p.reason || "") + ": " + (p.status?.pruned?.detail || p.detail || "") })));
           return;
         }
         // 图库是 defer 加载的：Trace 数据可能比它先到，只准走 graphLib() 取库（会等 DCL）。
@@ -1786,9 +1793,20 @@
 
 
 
-    /* ================= 复制 =================
-     * #584：文本走闭包。之前传的是 b.dataset.copyText（字符串）本身，被当 CSS
-     * 选择器 → 命令文本不是合法选择器，抛 SyntaxError、剪贴板没写。 */
+    /* 横幅命令的 `{base}` 用本页 origin 填实：部署版只有 GET /agent-login.sh，仓内的 web/agent-login.sh 并不存在；可见文字与「复制」一起填。 */
+    (function fillQuickstartCmd() {
+      if (!/^https?:$/.test(location.protocol)) return;
+      const fill = (s) => String(s == null ? "" : s).split("{base}").join(location.origin);
+      const visible = document.getElementById("qs-cmd-text");
+      if (visible) visible.textContent = fill(visible.textContent);
+      document
+        .querySelectorAll("#quickstart [data-copy-text]")
+        .forEach((b) => (b.dataset.copyText = fill(b.dataset.copyText)));
+    })();
+
+    /* ================= 复制 ================= */
+    // data-copy-text 的属性名是 copyText（dataset 会把连字符转驼峰），
+    // 之前读 dataset.copy 拿到 undefined，点一下就在 querySelector(undefined) 上抛错。
     document
       .querySelectorAll(".copy-btn")
       .forEach((b) =>

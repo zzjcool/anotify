@@ -175,8 +175,8 @@ components:
           | `config.changed` | 只带 revision 的提示（不是命令，丢了下一次 hello 自会对齐） |
           | `task.dispatch` | 派发（**不授执行权**：没有 lease / attempt / token / slot） |
           | `lease.grant` | 执行授权（leaseId + attemptToken 由中枢生成，attempt 从这里才计数） |
-          | `lease.ack` | 续租确认（节点以「最后一次 ACK + 本地 deadline」判失联） |
-          | `result.ack` | 结果上报的权威确认（`accepted=false` 只用于诊断，不改本地事实） |
+          | `lease.ack` | 续租结论（节点以「最后一次 ACK + 本地 deadline」判失联；`accepted=false` = 授权已作废，立刻收敛执行） |
+          | `result.ack` | 结果上报的权威确认（`accepted=false` + `reason` = 显式否定：不改本地事实，但停止重发） |
           | `task.cancel` | 抢占（TERM → 5s → KILL 进程组） |
           | `capability.deploy` | 人工部署通知（只带 refs，**不带包体**） |
           | `upgrade` | 去升级（`targetVersion` / `sha256` / `urlPath`；二进制走 HTTP 下载） |
@@ -693,6 +693,19 @@ components:
             派发授槽仍由 lease 协议决定。
           items:
             $ref: '#/components/schemas/HelloInstance'
+        protocolFeatures:
+          type: array
+          description: |
+            本机**声明**的协议特性（能力协商，不是配置、不走 revision；未知值一律忽略）。
+            中枢据此选择下行语义，避免把新帧交给只会按旧语义解码的节点：
+
+            | 特性名 | 含义 |
+            | --- | --- |
+            | `lease.ack.reject` | 节点理解 `lease.ack{accepted=false}`：立刻收敛执行，不再续租/重发（#791） |
+
+            没声明 `lease.ack.reject` 的节点收不到续租否定回执（旧契约：静默）。
+          items:
+            type: string
     WelcomeFrame:
       type: object
       description: |
@@ -986,7 +999,17 @@ components:
       description: |
         **下行** · 中枢对续租的确认。节点以「最后一次 ACK + 本地 deadline」判定失联：
         到期自行 TERM，5s 后 KILL 整个进程组。
-      required: [type, taskId, attempt, leaseId, expiresAt]
+
+        `accepted=false` 是**显式否定**（授权已作废：旧 attempt/lease、任务已不归本节点、
+        节点对任务所属命名空间的授权被撤销、已请求取消或租约已过期）。节点收到后必须立刻收敛本地执行，不再续租、不再重发，
+        并且**不得**把它当成链路故障去拆连接。省略 `accepted`（旧中枢不带这个键）按接受处理：
+        中枢对可重试的内部错误仍然不回帧，节点据「没有回执」重试。
+
+        **反方向（新中枢 + 旧节点）**：不认 `accepted` 的节点会把这条否定回执读成「续租成功」
+        （零值 `expiresAt` 退回 `now + LeaseTTL`），于是已作废的授权被节点自己续命。所以中枢只对
+        `hello.protocolFeatures` 里声明了 `lease.ack.reject` 的节点发否定回执；没声明的节点保持旧契约
+        （静默：按最后一次 ACK + 本地 deadline 自行停止），绝不会把否定当成一次续租。
+      required: [type, taskId, attempt]
       properties:
         type:
           type: string
@@ -1001,7 +1024,17 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: 续租后的到期时间（中枢时钟，UTC）
+          description: 续租后的到期时间（中枢时钟，UTC）；否定回执里是零值，节点不得据此判活
+        accepted:
+          type: boolean
+          description: |
+            中枢是否接受这次续租。新中枢的每一条 `lease.ack` 都带它；**不在 required 里**，因为旧中枢
+            与旧帧形状不带这个键（省略 ＝ 接受），生成的客户端不得假定必填。
+        reason:
+          type: string
+          description: |
+            `accepted=false` 的封闭原因码：`authorization_revoked` / `task_not_running` /
+            `invalid_request`。诊断用，不参与任何判定。
     TaskArtifact:
       type: object
       description: |
@@ -1080,8 +1113,10 @@ components:
       type: object
       description: |
         **下行** · 中枢对结果上报的权威确认。`accepted=false` 表示中枢拒绝了这次结果
-        （旧 attempt / lease 对不上 / token 作废）；节点收到后**不得**据此改本地已结束的事实，
-        只用于诊断与本地清理。
+        （旧 attempt / lease 对不上 / token 作废 / 命名空间授权被撤销 / 取消在飞 / 未知任务 /
+        结果清单与已上传产物不符），节点收到后**不得**
+        据此改本地已结束的事实，只用于诊断与本地清理——但必须停止重发：显式否定是终局。
+        中枢对可重试的内部错误仍然不回帧，节点据「没有回执」重试。
       required: [type, taskId, attempt, accepted]
       properties:
         type:
@@ -1095,6 +1130,11 @@ components:
         accepted:
           type: boolean
           description: 中枢是否接受这条结果
+        reason:
+          type: string
+          description: |
+            `accepted=false` 的封闭原因码：`authorization_revoked` / `task_not_running` /
+            `invalid_request`。诊断用，不参与任何判定。
     TaskCancelFrame:
       type: object
       description: |
