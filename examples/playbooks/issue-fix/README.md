@@ -128,35 +128,39 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 
 ```
 agent 没写裁决文件          → 任务失败（不猜结果）
-lifecycle 判失败            → record(outcome=failure)，issue 上留一条结论评论（见下节）
-gh issue close 失败         → triage 仍是成功、但 record 里记下（不吞）
+gh issue close 失败         → triage 仍是成功、但错误写进任务日志（不吞）
 emit 到不存在的下游         → 包校验期就会红（渲染后查 unreachable）
 同一 issue 重复投递         → 会真的再跑一遍：这是"重投"不是"重试"，由人决定要不要投
 ```
 
-四个能力（`triage` / `implement` / `review` / `fix`）的 `lifecycle.onFailure` 都指向本包的
-`record`，`reasons` 列的是「这一跳没法产出」的确定性失败码：`timeout`、`no_progress`、
-`script_failed`、`files_escape`、`workdir_unavailable`、`home_unavailable`、
-`missing_requirement`、`artifact_export_invalid`。少了这一段，一次 `script_failed` 就是
-「那一跳 failed、trace 到此为止」：没有 record、issue 上没有评论、台账上看不出这条被处理过。
+## 重跑语义（#669）
 
-`outcome` 只能写成一个字面量（`onFailure.params` 是静态声明，平台不把真实失败码注进兜底
-任务）：所以这一档统一叫 `failure`，真实失败码与错误在 trace 的 `task_failed` 观测行里
-（payload 的 `failureReason` / `error`）。要按码区分评论文案，得先让平台把失败码注进兜底参数
-（跟踪：#771）。
+租约失联（节点崩溃 / 网络分区 / 中枢重启）后**是否重跑**，判据是 `lifecycle.maxAttempts`
+（总尝试次数，含第一次；省略 = 3），**不是** `idempotent`：那个标记从 #661 起只作为
+「这次执行是否幂等」的事实投影，不再一票否决重试。**声明「绝不重跑」的写法是
+`maxAttempts: 1`**。重跑会换新 attempt token（旧 attempt 的 emit/result 被中枢拒），
+但沿用**同一份 params**，所以：
 
-这一段带守卫：`internal/playbook/examples_test.go` 会把渲染出的 record 脚本用 stub `gh`
-**真跑**一遍（不是 grep 脚本），断言 `failure` 落在「这一跳没能完成」与 PR 上的
-`anotify:review-rejected`；`onFailure.params.outcome` 必须就是字面量 `failure`（四个能力
-改成 `timeout` 会红 —— 那等于把脚本非零退出记成超时）。脚本里 `timeout)` 那一臂留着是
-**兼容**：线上手工打的 v3/v10/v11 还在用 `outcome=timeout`，删掉它们会把在跑的包弄坏。
+```
+implement / fix   maxAttempts: 1   重跑会复用固定分支 pi-subagent/issue-<n>-r<round>
+                                   （implement 每次 reset 到基线再建同名分支、fix 在既定分支上追加提交，
+                                   第二轮会与上一轮的推送撞车）所以显式写 1
+triage / review   maxAttempts: 3   重跑**不会**再建下游任务：两者的 emit 都带 `--id`，同 task
+                                   同 id 跨 attempt 只派发一次（#669）。剩下的副作用是
+                                   `gh issue comment` 会多一条评论、triage 判 invalid 时
+                                   `gh issue close` 可能被 GitHub 拒（已关闭）—— 那是容忍的
+                                   （不成立不会让整支白跑），失败写在任务日志里
+```
 
-人主动取消/放弃（`cancelled_by_user` / `abandoned_by_user`）、预算用尽 / 租约回收
-（`max_attempts_exceeded` / `lease_expired`）**不在** `reasons` 里：那是「人叫停」或
-「机器抖了」，不是这条链对 issue 的结论，它们仍只留失败事实行。预算用尽这一档终局后
-issue 上同样没有结论，和 #760 是同一个症状（触发码不同），要不要落 record 单独决策 ——
-见 #771。`node_lost` 是同类的保留码，但当前全仓没有生产者（只有枚举定义），别拿它当
-这一档的代表。
+判断口径就这一句：**重跑会不会重复那些用 `emit --id` 去不掉的副作用**。triage / review 会重复的只有
+`gh issue comment`（多一条评论）与 `gh issue close`（已关闭被拒，容忍），下游派发已被 `--id` 锁住，
+所以写 3；implement / fix 的固定分支、audit 的 append、page 的外部 POST 去不掉，所以写 1。
+
+写入这类能力时，如果 `idempotent: false` 而 `maxAttempts > 1`（含省略），中枢会在
+创建/更新的 201/200 回执里给一条 `warnings[]`：「重跑会重复副作用，确实不该重跑请写
+`maxAttempts: 1`」。提示**不影响写入**，只是把静默的语义变化说出来。
+本包的 triage / review 会命中这条提示（不是严格幂等：重跑会多一条评论）—— 那是**预期**的：
+下游派发已被 `emit --id` 锁住，不必为了消掉提示去写 1；只有真想「跑一遍就够」时才写 1。
 
 ## 已知边界
 
