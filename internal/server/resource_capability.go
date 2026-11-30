@@ -465,6 +465,7 @@ func (a *capabilityAPI) createCore(w http.ResponseWriter, r *http.Request, meta 
 		writeAPIError(w, err)
 		return
 	}
+	env.Warnings = artifact.Warnings(capabilityArtifact(cv))
 	writeEnvelope(w, http.StatusCreated, env)
 }
 
@@ -535,6 +536,7 @@ func (a *capabilityAPI) patch(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	env.Warnings = artifact.Warnings(capabilityArtifact(updated))
 	writeEnvelope(w, http.StatusOK, env)
 }
 
@@ -1053,7 +1055,7 @@ func decodeActionBody(r *http.Request, dst any) error {
 	dec.UseNumber()
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return unknownFieldError(err)
+		return strictJSONError(err, trimmed, dst, "")
 	}
 	return nil
 }
@@ -1759,7 +1761,7 @@ func decodeCapabilityDeployBody(r *http.Request) (capabilityDeployRequest, error
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		return body, unknownFieldError(err)
+		return body, strictJSONError(err, trimmed, &body, "")
 	}
 	if body.Version < 0 {
 		// #644：0 与省略同义（`version <= 0` 走 ResolveRef = live），拒的只是负数；旧文案 `≥ 1` 与试跑的 `≥ 0` 自相矛盾。

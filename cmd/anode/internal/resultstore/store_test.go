@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/zzjcool/anotify/internal/protocol"
 )
 
 func newStore(t *testing.T) *Store {

@@ -15,9 +15,10 @@ spec:
       outcome:  { type: string }
       pr:       { type: string }
       findings: { type: string }
+      failure_reason: { type: string }
   next: []
   requires:
-    commands: [gh]
+    commands: [gh, awk]
   lifecycle:
     idempotent: true
     timeoutSec: 120
@@ -33,21 +34,39 @@ spec:
         outcome=${ANOTIFY_PARAM_OUTCOME:-unknown}
         pr=${ANOTIFY_PARAM_PR:-}
         findings=${ANOTIFY_PARAM_FINDINGS:-}
+        failure_reason=${ANOTIFY_PARAM_FAILURE_REASON:-}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
+
+        round_limit_ok=1
+        case "$round_limit" in
+          ''|*[!0-9]*|0) round_limit_ok=0 ;;
+        esac
 
         case "$outcome" in
           closed)   line="按自动判定关闭：不成立" ;;
           approved) line="修复完成，review 通过${pr:+：$pr}（未自动合并，等人看）" ;;
-          escalate) line="三轮 review 仍未通过，需要人接手${pr:+：$pr}" ;;
+          escalate)
+            if [ "$round_limit_ok" = 1 ]; then
+              line="第 $round_limit 轮 review 仍未通过，需要人接手${pr:+：$pr}"
+            else
+              echo "ROUND_LIMIT=$round_limit 不是正整数（装包时按 spec.values.roundLimit 的 pattern 校验）：escalate 文案不写轮数，结论照常记录" >&2
+              line="review 轮数已达上限（ROUND_LIMIT 配置无效），需要人接手${pr:+：$pr}"
+            fi ;;
           stuck)    line="执行体没能完成：$findings" ;;
           failure)  line="这一跳没能完成（脚本非零退出 / 超时 / 无进展 / 环境不满足）：$findings" ;;
           timeout)  line="因超时或无进展终止：$findings" ;;
+          interrupted)
+            case "$failure_reason" in
+              timeout|no_progress)   line="因超时或无进展终止（$failure_reason）：$findings" ;;
+              max_attempts_exceeded) line="重试预算用尽：上面那一步中途掉线/被回收，链不再重派，需要人接手。$findings" ;;
+              *)                     line="平台终结了这一步（${failure_reason:-未给失败码}）。$findings" ;;
+            esac ;;
           *)        line="流程结束：$outcome" ;;
         esac
 
-        printf '{"repo":"%s","issue":%s,"outcome":"%s","pr":"%s","line":"%s"}\n' \
-          "$repo" "$issue" "$outcome" "$pr" "$line" > "$art_dir/record.json"
+        printf '{"repo":"%s","issue":%s,"outcome":"%s","pr":"%s","failureReason":"%s","line":"%s"}\n' \
+          "$repo" "$issue" "$outcome" "$pr" "$failure_reason" "$line" > "$art_dir/record.json"
 
         gh issue comment "$issue" --repo "$repo" --body "$line" || echo "写回 issue 失败（不改变结论）" >&2
 
@@ -55,7 +74,8 @@ spec:
           num=${pr##*/}
           case "$outcome" in
             approved) marker='anotify:review-approved'; text='链上 review 通过' ;;
-            escalate) marker='anotify:review-rejected'; text='链上 review 三轮未通过，需人接手' ;;
+            escalate) marker='anotify:review-rejected'
+                      if [ "$round_limit_ok" = 1 ]; then text="链上 review 第 $round_limit 轮未通过，需人接手"; else text='链上 review 轮数已达上限，需人接手'; fi ;;
             stuck)    marker='anotify:review-rejected'; text='执行体未完成，review 未发生' ;;
             failure)  marker='anotify:review-rejected'; text='这一跳未能完成，review 未发生' ;;
             *)        marker=''; text='' ;;
@@ -68,3 +88,6 @@ spec:
 
         echo "record: $outcome — $line"
 
+        [ "$record_broken" = 0 ] || exit 1
+    env:
+      ROUND_LIMIT: '{{values.roundLimit}}'

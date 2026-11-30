@@ -44,15 +44,16 @@ type Attempt struct {
 	startedAt  time.Time
 	finishedAt time.Time
 
-	mu          sync.Mutex
-	leaseOK     bool // 租约授权（上传/结果仍可用）
-	emitOpen    bool // emit 窗口（进程在跑）
-	terminating bool
-	termReason  string
-	grace       time.Duration
-	deadline    time.Time
-	pgid        int
-	proc        *exec.Cmd
+	mu           sync.Mutex
+	leaseOK      bool // 租约授权（上传/结果仍可用）
+	emitOpen     bool // emit 窗口（进程在跑）
+	terminating  bool
+	hubCancelled bool // 中枢请求取消（不是本地 drain）：结果从此不会被接受，欠账要撤
+	termReason   string
+	grace        time.Duration
+	deadline     time.Time
+	pgid         int
+	proc         *exec.Cmd
 
 	uploadCtx    context.Context
 	cancelUpload context.CancelFunc
@@ -160,7 +161,6 @@ func (a *Attempt) emitAllowed() bool {
 	return a.emitOpen && !a.terminating && a.leaseOK && (a.deadline.IsZero() || a.r.clk.Now().Before(a.deadline))
 }
 
-// run 是一次 attempt 的全部生命周期。
 func (a *Attempt) run() {
 	defer close(a.done)
 	defer a.r.finishAttempt(a)
@@ -194,8 +194,10 @@ func (a *Attempt) run() {
 	a.waitResultAck()
 }
 
-// waitResultAck holds the same slot and authorization through authoritative
-// result.ack (accepted or rejected). Cancel/deadline fences the pending fact.
+// waitResultAck holds the slot through result.ack. Both exits settle through
+// settleResultAck, which only discards the durable fact when the hub cancelled:
+// a local lease expiry can follow a send that never reached the wire, so giving
+// up there deletes the only copy (the replay bound is the place that gives up).
 func (a *Attempt) waitResultAck() {
 	a.r.mu.Lock()
 	p := a.r.pending[resultKey(a.taskID, a.attempt)]
@@ -204,6 +206,8 @@ func (a *Attempt) waitResultAck() {
 	if !waiting {
 		return
 	}
+	timer := a.r.clk.NewTimer(a.r.opts.ResultAckWait)
+	defer timer.Stop()
 	select {
 	case <-a.resultAck:
 	case <-a.uploadCtx.Done():
@@ -212,17 +216,40 @@ func (a *Attempt) waitResultAck() {
 			return
 		default:
 		}
-		a.r.mu.Lock()
-		key := resultKey(a.taskID, a.attempt)
-		if p := a.r.pending[key]; p != nil && p.att == a && p.frame.LeaseID == a.leaseID {
-			delete(a.r.pending, key)
-		}
-		a.r.mu.Unlock()
+		a.settleResultAck()
+	case <-timer.C():
+		a.settleResultAck()
+	}
+}
+
+func (a *Attempt) settleResultAck() {
+	a.mu.Lock()
+	cancelledByHub := a.terminating && a.hubCancelled
+	a.mu.Unlock()
+	if cancelledByHub {
+		a.fencePendingResult()
+		return
+	}
+	// 失租约/停机时中枢可能从未收到它（断网时本地租约先到点）：摘掉执行绑定、保留盘上事实。
+	a.r.detachPendingResult(a.taskID, a.attempt, a.leaseID)
+	if !a.authorized() {
 		a.r.sendCancelAck(&protocol.CancelAckFrame{Type: protocol.FrameCancelAck, TaskID: a.taskID, Attempt: a.attempt, LeaseID: a.leaseID, Slot: intPtr(a.slot), ProcessGroupReaped: a.groupReapedNow()})
 	}
 }
 
-// prepare 做 grant 之后、启动之前的全部校验（错误都已计 attempt）。
+func (a *Attempt) fencePendingResult() {
+	a.r.mu.Lock()
+	key := resultKey(a.taskID, a.attempt)
+	if p := a.r.pending[key]; p != nil && p.att == a && p.frame.LeaseID == a.leaseID {
+		delete(a.r.pending, key)
+	}
+	a.r.mu.Unlock()
+	if err := a.r.opts.Results.DiscardResultOwed(a.taskID, a.attempt, a.leaseID); err != nil {
+		a.r.logf("runner: task=%s attempt=%d 撤销 result 欠账失败：%v", a.taskID, a.attempt, err)
+	}
+	a.r.sendCancelAck(&protocol.CancelAckFrame{Type: protocol.FrameCancelAck, TaskID: a.taskID, Attempt: a.attempt, LeaseID: a.leaseID, Slot: intPtr(a.slot), ProcessGroupReaped: a.groupReapedNow()})
+}
+
 func (a *Attempt) prepare() error {
 	resolved, err := execenv.Resolve(a.r.envInput(a))
 	if err != nil {
@@ -863,7 +890,6 @@ func (a *Attempt) waitProcess() {
 	a.setGroupReaped(pgid <= 0 || !groupAlive(pgid))
 }
 
-// finalizeResult 计算终态、导出/上传托管副本并上报 task.result。
 func (a *Attempt) finalizeResult() {
 	a.mu.Lock()
 	terminating := a.terminating
@@ -879,7 +905,7 @@ func (a *Attempt) finalizeResult() {
 	if terminating && isCancelReason(termReason) {
 		// 取消走 cancel.ack，不再发 task.result（中枢已按取消推进）。
 		a.setPhase(protocol.TaskPhaseCancelled, termReason, "")
-		a.finishRecord(protocol.TaskPhaseCancelled)
+		a.finishRecord(protocol.TaskPhaseCancelled, nil)
 		return
 	}
 
@@ -942,8 +968,6 @@ func (a *Attempt) finalizeResult() {
 	}
 
 	a.setPhase(phase, reasonCode, message)
-	a.finishRecord(phase)
-	frame := a.resultFrame(phase, reasonCode, message, startedAt, finishedAt, exitCode)
 	// Cancellation/deadline can arrive during export or a blocked upload. Do not
 	// publish a result assembled under the old snapshot of leaseOK/terminating.
 	if !a.authorized() {
@@ -958,19 +982,20 @@ func (a *Attempt) finalizeResult() {
 			reason = protocol.ReasonLeaseExpired
 		}
 		a.setPhase(phase, reason, "产物/结果阶段授权已停止")
-		a.finishRecord(phase)
+		a.finishRecord(phase, nil)
 		a.r.sendCancelAck(&protocol.CancelAckFrame{
 			Type: protocol.FrameCancelAck, TaskID: a.taskID, Attempt: a.attempt,
 			LeaseID: a.leaseID, Slot: intPtr(a.slot), ProcessGroupReaped: a.groupReapedNow(),
 		})
 		return
 	}
+	frame := a.resultFrame(phase, reasonCode, message, startedAt, finishedAt, exitCode)
+	a.finishRecord(phase, frame)
 	if frame != nil {
 		a.r.sendResult(frame)
 	}
 }
 
-// uploadManifests 逐个上传系统托管副本；只在仍有租约授权时进行。
 func (a *Attempt) uploadManifests(manifest []resultstore.Manifest) error {
 	if len(manifest) == 0 {
 		return nil
@@ -1008,8 +1033,8 @@ func (a *Attempt) setPhase(phase protocol.TaskPhase, reason, message string) {
 	a.mu.Unlock()
 }
 
-// finishRecord 把终态与（本机）托管清单写进 meta（重启后 GC 的唯一依据）。
-func (a *Attempt) finishRecord(phase protocol.TaskPhase) {
+// finishRecord 写入终态、托管清单与待确认的 task.result（同一次写，重启后能原样补发）。
+func (a *Attempt) finishRecord(phase protocol.TaskPhase, frame *protocol.TaskResultFrame) {
 	if a.record == nil {
 		return
 	}
@@ -1017,7 +1042,7 @@ func (a *Attempt) finishRecord(phase protocol.TaskPhase) {
 	finishedAt := a.finishedAt
 	a.mu.Unlock()
 	a.record.SetReaped(a.groupReapedNow())
-	if err := a.record.Finish(string(phase), a.manifest, finishedAt); err != nil {
+	if err := a.record.FinishResult(string(phase), a.manifest, finishedAt, frame); err != nil {
 		a.r.logf("runner: 写 attempt meta 失败：%v", err)
 	}
 }
@@ -1054,8 +1079,6 @@ func (a *Attempt) resultFrame(phase protocol.TaskPhase, reason, message string,
 	}
 }
 
-// fail 记录启动前错误（HOME/workDir/requirement/files_escape）。
-//
 // 只记录状态：终态上报统一走 finalizeResult，避免同一次 attempt 发两条 result。
 func (a *Attempt) fail(reason, message string) {
 	if reason == "" {
@@ -1084,7 +1107,6 @@ func (a *Attempt) groupReapedNow() bool {
 	return a.groupReaped
 }
 
-// setGroupReaped 记录「进程组是否已确认回收」的物理事实。
 func (a *Attempt) setGroupReaped(reaped bool) {
 	a.groupMu.Lock()
 	a.groupReaped = reaped

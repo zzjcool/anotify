@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -135,29 +136,28 @@ func (d *serverDeps) scopeFor(ctx context.Context, raw string) (*store.Namespace
 // 解析顺序只允许有一份，否则改动兼容规则时只改一半，症状就是「同一路径在投递入口
 // 404、在资源域 200」（review N1/终审 minor#1 的同源风险）。
 func namespaceBySlugOrIDOn(ctx context.Context, db *store.DB, raw string) (*store.Namespace, error) {
-	all, err := db.ListNamespaces(ctx)
-	if err != nil {
+	if raw == "" || raw == store.AllNamespaces {
+		return nil, store.ErrNamespaceNotFound
+	}
+	ns, err := db.GetNamespaceBySlug(ctx, raw)
+	if err == nil {
+		return ns, nil
+	}
+	if !errors.Is(err, store.ErrNamespaceNotFound) {
 		return nil, err
 	}
-	for _, ns := range all {
-		if ns.Slug == raw {
-			return ns, nil
-		}
+	ns, err = db.GetNamespace(ctx, raw)
+	if errors.Is(err, store.ErrNamespaceNotFound) {
+		return nil, store.ErrNamespaceNotFound
 	}
-	for _, ns := range all {
-		if ns.ID == raw {
-			return ns, nil
-		}
-	}
-	return nil, store.ErrNamespaceNotFound
+	return ns, err
 }
 
 // namespaceBySlugOrID 按 slug（优先）或 id 查命名空间行。
 //
-// store 没有导出的 by-slug 读入口（D0.9：本 issue 不新增 store 接口），而
-// ListNamespaces 已经带了列表页需要的计数、且命名空间数量是「部署级」量级
-// （个位数到几十），所以这里用一次列表查询解析，不做缓存：命名空间增删是低频操作，
-// 缓存只会引入「新建的 ns 立刻 404」这类难查的时序 bug。
+// 只读身份列：命名空间解析在几乎每个资源域请求上，走单行主键/唯一索引查询
+// （namespaceBySlugOrIDOn），不做缓存：增删是低频操作，缓存只会引入
+// 「新建的 ns 立刻 404」这类难查的时序 bug。
 func (d *serverDeps) namespaceBySlugOrID(ctx context.Context, raw string) (*store.Namespace, error) {
 	return namespaceBySlugOrIDOn(ctx, d.DB, raw)
 }

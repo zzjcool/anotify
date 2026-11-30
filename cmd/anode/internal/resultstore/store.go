@@ -71,6 +71,12 @@ type Manifest struct {
 }
 
 // Record 是 attempt 元数据（重启后 GC / ops 读取的唯一事实源）。
+//
+// ResultFrame/ResultAckOwed/ResultAckSent 与 AckOwed/AckSent 同形：前一组是已算出的
+// task.result 事实与它的送达状态，后一组是 cancel.ack。FinishResult 在同一次原子写里落
+// frame 与欠账，此后只由 Store 的 Mark*/Discard* 改——Attempt.writeMeta 是整体覆盖，先改
+// 内存字段再 Finish 会把标记冲掉。ResultReplays 是这条事实已补发出去的次数（落盘 ⇒
+// 补发上限跨重启累计）。
 type Record struct {
 	TaskID     string `json:"taskId"`
 	Node       string `json:"node"`
@@ -98,6 +104,11 @@ type Record struct {
 	AckOwed bool `json:"ackOwed,omitempty"`
 	AckSent bool `json:"ackSent,omitempty"`
 
+	ResultFrame   *protocol.TaskResultFrame `json:"resultFrame,omitempty"`
+	ResultAckOwed bool                      `json:"resultAckOwed,omitempty"`
+	ResultAckSent bool                      `json:"resultAckSent,omitempty"`
+	ResultReplays int                       `json:"resultReplays,omitempty"`
+
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt time.Time  `json:"finishedAt,omitempty"`
 	Manifest   []Manifest `json:"manifest"`
@@ -115,9 +126,11 @@ type Store struct {
 	// wire 协议、不跨进程、不落盘。
 	liveMu sync.Mutex
 	live   map[string]*LogRecorder
+
+	// metaMu 串行化 meta 的读-改-写与整体写：写入者分布在读循环、attempt 协程与复核协程里。
+	metaMu sync.Mutex
 }
 
-// registerLive 登记一个本进程打开的日志索引写入者。
 func (s *Store) registerLive(key string, r *LogRecorder) {
 	if s == nil || key == "" || r == nil {
 		return
@@ -142,7 +155,6 @@ func (s *Store) unregisterLive(key string, r *LogRecorder) {
 	}
 }
 
-// liveLogRecorder 返回登记在该 logs 目录上的活跃写入者（没有 = nil）。
 func (s *Store) liveLogRecorder(key string) *LogRecorder {
 	if s == nil || key == "" {
 		return nil
@@ -262,17 +274,36 @@ func (a *Attempt) OpenLogFile(name string) (*os.File, error) {
 
 // Finish 写入终态与（可选的）托管 manifest。
 func (a *Attempt) Finish(phase string, manifest []Manifest, finishedAt time.Time) error {
+	return a.FinishResult(phase, manifest, finishedAt, nil)
+}
+
+// FinishResult 写入终态、托管 manifest 与还没拿到 result.ack 的 task.result 事实。
+//
+// 三件事必须在同一次写里落盘：分两步写会在中间窗口丢掉唯一一份已完成结果，重启后
+// 中枢只能等租约过期按 maxAttempts 重跑（重副作用 + 算力浪费）。frame 非空即记一条欠账，
+// 重启由 Store.PendingResultAckRecords 取回原文补发——中枢对同事实重放是幂等的。
+//
+// frame 为 nil 只写终态，不擦已落盘的事实：收尾写不是撤销通道（重启恢复过的 frame 不能被
+// 一次「授权已停」的收尾抹掉），撤销只走 DiscardResultOwed。
+func (a *Attempt) FinishResult(phase string, manifest []Manifest, finishedAt time.Time, frame *protocol.TaskResultFrame) error {
 	a.record.Phase = phase
 	a.record.FinishedAt = finishedAt
 	if manifest == nil {
 		manifest = []Manifest{}
 	}
 	a.record.Manifest = manifest
+	if frame != nil {
+		a.record.ResultFrame = frame
+		a.record.ResultAckOwed = true
+		a.record.ResultReplays = 0
+	}
 	return a.writeMeta()
 }
 
-// writeMeta 原子写 meta（0600）。
+// writeMeta 原子写 meta（0600）。与 mutateMeta 共用 metaMu：整体覆盖与读-改-写不能交错。
 func (a *Attempt) writeMeta() error {
+	a.store.metaMu.Lock()
+	defer a.store.metaMu.Unlock()
 	data, err := json.Marshal(a.record)
 	if err != nil {
 		return fmt.Errorf("resultstore: 编码 meta: %w", err)
@@ -417,6 +448,17 @@ func needsAckDelivery(rec Record) bool {
 	return rec.AckOwed && rec.Reaped && !rec.AckSent && rec.Slot != nil
 }
 
+func needsResultDelivery(rec Record) bool {
+	return rec.ResultAckOwed && !rec.ResultAckSent && rec.ResultFrame != nil
+}
+
+// DefaultResultOwedMaxAge 是一条未确认 task.result 的自身期限：FinishedAt 之后这么久仍收不到
+// result.ack，GC 就撤掉欠账并交给 resultTtlSec 的常规回收。
+//
+// 取两个中枢默认租约窗口，因为可接受窗口由中枢租约界定（重放只有在剩余租约内才被接受）：
+// 第一个窗口给重启后的第一次补发，第二个窗口给节点自己的 ResultAckWait 摘下来的那次。
+const DefaultResultOwedMaxAge = 2 * protocol.DefaultLeaseTTL
+
 // RunningRecords returns records whose task phase is running.
 func (s *Store) RunningRecords() ([]Record, error) {
 	return s.scanRecords(func(rec Record) bool { return rec.Phase == "running" })
@@ -431,6 +473,11 @@ func (s *Store) UnreapedRecords() ([]Record, error) {
 // PendingAckRecords 返回欠一条 reaped 回执、还没送达、且带 slot 的记录（重启后按盘上事实补发；老 meta 无 AckOwed = 不欠）。
 func (s *Store) PendingAckRecords() ([]Record, error) {
 	return s.scanRecords(needsAckDelivery)
+}
+
+// PendingResultAckRecords 返回已算出、还没被 result.ack 确认、且带完整 frame 的记录（老 meta 无标记 = 不欠）。
+func (s *Store) PendingResultAckRecords() ([]Record, error) {
+	return s.scanRecords(needsResultDelivery)
 }
 
 func (s *Store) scanRecords(include func(Record) bool) ([]Record, error) {
@@ -467,19 +514,28 @@ func (s *Store) scanRecords(include func(Record) bool) ([]Record, error) {
 	return out, nil
 }
 
-// MarkReaped 是恢复扫描用的便捷入口（按 taskId/attempt 更新 meta 的回收事实）。
+// MarkReaped 是恢复扫描用的便捷入口（按 taskId/attempt 更新 meta 的回收事实）；记录已被 GC 时不是错误：
+// 没有 meta 就没有可补记的事实。
 func (s *Store) MarkReaped(taskID string, attempt int, reaped bool) error {
-	return s.mutateMeta(taskID, attempt, func(rec *Record) {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
 		rec.Reaped = reaped
 		if reaped && rec.Phase == "running" {
 			rec.Phase = "failed"
 			rec.FinishedAt = time.Now().UTC()
 		}
+		return true
 	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func (s *Store) MarkAckOwed(taskID string, attempt int, owed bool) error {
-	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.AckOwed = owed })
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
+		rec.AckOwed = owed
+		return true
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -487,14 +543,67 @@ func (s *Store) MarkAckOwed(taskID string, attempt int, owed bool) error {
 }
 
 func (s *Store) MarkAckSent(taskID string, attempt int, sent bool) error {
-	err := s.mutateMeta(taskID, attempt, func(rec *Record) { rec.AckSent = sent })
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
+		rec.AckSent = sent
+		return true
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	return err
 }
 
-func (s *Store) mutateMeta(taskID string, attempt int, mutate func(*Record)) error {
+// DiscardResultOwed 撤掉一条再也不会被接受的 task.result 欠账（取消 / 失租约 / 超过送达期限），
+// 连同 frame 与补发计数一起清掉：留下它会让重启后的补发与中枢的裁定对撞。
+//
+// leaseID 非空时只撤这条租约的欠账：内存 pending 与盘上事实必须同一个判据，否则会出现
+// 「内存还在补发、盘上已不欠账（重启后事实消失）」的分裂。leaseID 为空 = 无条件（GC 的期限收尾）。
+func (s *Store) DiscardResultOwed(taskID string, attempt int, leaseID string) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
+		if leaseID != "" && rec.LeaseID != leaseID {
+			return false
+		}
+		rec.ResultAckOwed = false
+		rec.ResultAckSent = false
+		rec.ResultFrame = nil
+		rec.ResultReplays = 0
+		return true
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// MarkResultReplay 持久记录这条 task.result 已经补发出去 n 次（跨重启累计的上界，见
+// runner 的 ResultReplayLimit）。
+func (s *Store) MarkResultReplay(taskID string, attempt, n int) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
+		rec.ResultReplays = n
+		return true
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// MarkResultAckSent 持久记录「这条 task.result 已被 result.ack 确认」（accepted 真假都算确认）。
+func (s *Store) MarkResultAckSent(taskID string, attempt int, sent bool) error {
+	err := s.mutateMeta(taskID, attempt, func(rec *Record) bool {
+		rec.ResultAckSent = sent
+		return true
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// mutateMeta 是对 meta 的唯一读-改-写入口；mutate 返回 false 表示无需写盘（判据不匹配）。
+func (s *Store) mutateMeta(taskID string, attempt int, mutate func(*Record) bool) error {
+	s.metaMu.Lock()
+	defer s.metaMu.Unlock()
 	dir := filepath.Join(s.Root, hexName(taskID), strconv.Itoa(attempt))
 	metaPath := filepath.Join(dir, MetaFileName)
 	raw, err := os.ReadFile(metaPath)
@@ -505,7 +614,9 @@ func (s *Store) mutateMeta(taskID string, attempt int, mutate func(*Record)) err
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return err
 	}
-	mutate(&rec)
+	if !mutate(&rec) {
+		return nil
+	}
 	data, err := json.Marshal(&rec)
 	if err != nil {
 		return err
@@ -816,12 +927,21 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 			if needsAckDelivery(rec) {
 				continue
 			}
-			if rec.TTL <= 0 {
-				continue
-			}
 			reference := rec.FinishedAt
 			if reference.IsZero() {
 				reference = rec.CreatedAt
+			}
+			if needsResultDelivery(rec) {
+				if now.Before(reference.Add(DefaultResultOwedMaxAge)) {
+					continue
+				}
+				if err := s.DiscardResultOwed(rec.TaskID, rec.Attempt, ""); err != nil {
+					errs = append(errs, fmt.Errorf("resultstore: 撤销 %s 的过期结果欠账: %w", dir, err))
+					continue
+				}
+			}
+			if rec.TTL <= 0 {
+				continue
 			}
 			if now.Before(reference.Add(time.Duration(rec.TTL) * time.Second)) {
 				continue

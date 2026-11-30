@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -373,5 +374,38 @@ func TestNextCronTime(t *testing.T) {
 	}
 	if _, err := NextCronTime(json.RawMessage(`{"expr":"0 3 * * *","tz":"Mars/Olympus"}`), timeAt("2026-11-10T04:00:00Z")); err == nil {
 		t.Fatalf("未知时区应报错")
+	}
+}
+
+func TestNormalizeWebhookMaxBodyBytes(t *testing.T) {
+	cfg, err := NormalizeConfig(KindWebhook, json.RawMessage(`{"token":"src_x"}`))
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if strings.Contains(string(cfg), "maxBodyBytes") {
+		t.Fatalf("未配置时不该落 maxBodyBytes：%s", cfg)
+	}
+	if got := ParseConfig(KindWebhook, cfg).HookBodyLimit(); got != int64(DefaultWebhookMaxBodyBytes) {
+		t.Fatalf("缺省上限应是 %d，得到 %d", DefaultWebhookMaxBodyBytes, got)
+	}
+
+	cfg, err = NormalizeConfig(KindWebhook, json.RawMessage(`{"token":"src_x","maxBodyBytes":65536}`))
+	if err != nil {
+		t.Fatalf("64 KiB 应被接受：%v", err)
+	}
+	if got := ParseConfig(KindWebhook, cfg).HookBodyLimit(); got != 65536 {
+		t.Fatalf("maxBodyBytes 往返不一致：得到 %d（config=%s）", got, cfg)
+	}
+
+	for _, raw := range []string{
+		`{"token":"src_x","maxBodyBytes":512}`,
+		`{"token":"src_x","maxBodyBytes":0}`,
+		`{"token":"src_x","maxBodyBytes":-1}`,
+		`{"token":"src_x","maxBodyBytes":` + fmt.Sprint(DefaultWebhookMaxBodyBytes+1) + `}`,
+		`{"token":"src_x","maxBodyBytes":"64k"}`,
+	} {
+		if _, err := NormalizeConfig(KindWebhook, json.RawMessage(raw)); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("%s 应被拒（ErrInvalidConfig），得到 %v", raw, err)
+		}
 	}
 }
