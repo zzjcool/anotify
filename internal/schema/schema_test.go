@@ -185,3 +185,30 @@ func TestValueEnumComparesNumbersByValue(t *testing.T) {
 		t.Fatal("不同数值不应命中 enum")
 	}
 }
+
+// TestValueViolationMissingIsStructural：Missing 由产生错误的那一处给出，不是事后比对文案
+// （#805 review 第 2 轮）。值里恰好含「missing required field」这句提示时，枚举/类型不符
+// 必须仍是 Missing=false，否则调用方会把 param_type 报成 param_missing。
+func TestValueViolationMissingIsStructural(t *testing.T) {
+	obj := map[string]any{"type": "object", "required": []any{"dir"},
+		"properties": map[string]any{"dir": map[string]any{"type": "string"}}}
+	if vio := ValueViolation(obj, map[string]any{}, "meta"); vio == nil || !vio.Missing {
+		t.Fatalf("缺必填应带 Missing=true，得到 %+v", vio)
+	}
+
+	enum := map[string]any{"enum": []any{"ok"}}
+	forged := `x: missing required field "dir"`
+	vio := ValueViolation(enum, forged, "meta.kind")
+	if vio == nil || vio.Missing {
+		t.Fatalf("值里含缺必填文案的枚举错误不能标成 Missing，得到 %+v", vio)
+	}
+	if !strings.Contains(vio.Msg, forged) {
+		t.Fatalf("枚举错误文案应带上用户值，得到 %q", vio.Msg)
+	}
+	if msg := Value(enum, forged, "meta.kind"); msg != vio.Msg {
+		t.Fatalf("Value 应原样交出 ValueViolation 的 Msg：%q vs %q", msg, vio.Msg)
+	}
+	if Value(obj, map[string]any{"dir": "x"}, "meta") != "" {
+		t.Fatal("满足 required 的对象应通过")
+	}
+}

@@ -32,7 +32,6 @@ package schema
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -58,40 +57,59 @@ func FromRaw(raw json.RawMessage) (map[string]any, error) {
 // path 用于生成可读的错误位置（params.to / data.attachments[0] / payload.diff 等）。
 // 空 schema（len==0）接受一切——「没声明约束」和「约束为空」在这里是同一件事。
 func Value(sch map[string]any, v any, path string) string {
+	if vio := ValueViolation(sch, v, path); vio != nil {
+		return vio.Msg
+	}
+	return ""
+}
+
+// Violation 是一次校验失败：Msg 给人看，Missing 说明错误属于「缺必填字段」而不是类型/枚举不符。
+//
+// 两个字段由产生错误的那一处直接给出，不能事后比对 Msg 反推：文案里嵌着路径与用户值
+// （enum 分支会把传进来的值打进消息），按子串分类会让「值里恰好含那句提示」的类型错误
+// 被报成缺参数（#805 review 第 2 轮）。
+type Violation struct {
+	Msg     string
+	Missing bool
+}
+
+// ValueViolation 与 Value 是同一份判据，但把「缺必填」这一类别单独带出来：调用方要按
+// param_missing 而不是 param_type 上报时用它（#805）。
+func ValueViolation(sch map[string]any, v any, path string) *Violation {
 	return valueNode(sch, v, path)
 }
 
-func valueNode(sch any, v any, path string) string { // 布尔子 schema 也是约束：false 不接受任何值（#642 返工点），true 才是不约束
+func valueNode(sch any, v any, path string) *Violation { // 布尔子 schema 也是约束：false 不接受任何值（#642 返工点），true 才是不约束
 	switch node := sch.(type) {
 	case bool:
 		if node {
-			return ""
+			return nil
 		}
-		return fmt.Sprintf("%s: rejected by schema false（这个位置不接受任何值）", path)
+		return &Violation{Msg: fmt.Sprintf("%s: rejected by schema false（这个位置不接受任何值）", path)}
 	case map[string]any:
 		if len(node) == 0 {
-			return "" // 空 schema = 接受一切
+			return nil // 空 schema = 接受一切
 		}
 		return valueObjectSchema(node, v, path)
 	}
-	return "" // 非对象非布尔的子 schema：ValidateSchema 在 Parse 期先拦，这里不假装能求值
+	return nil // 非对象非布尔的子 schema：ValidateSchema 在 Parse 期先拦，这里不假装能求值
 }
 
 // valueObjectSchema 是对象形态 schema 的求值主干（enum → type → 按值类型分派）。
-func valueObjectSchema(sch map[string]any, v any, path string) string {
+func valueObjectSchema(sch map[string]any, v any, path string) *Violation {
 	// enum：最先判，语义最强
 	if raw, ok := sch["enum"]; ok {
 		if list, ok := raw.([]any); ok && len(list) > 0 {
 			if !enumContains(list, v) {
-				return fmt.Sprintf("%s: value %v not in enum %v", path, v, list)
+				return &Violation{Msg: fmt.Sprintf("%s: value %v not in enum %v", path, v, list)}
 			}
 		}
 	}
 
 	// type
 	if raw, ok := sch["type"]; ok {
-		if msg := checkType(raw, v, path); msg != "" {
-			return msg
+		if vio := checkType(raw, v, path); vio != nil {
+			return vio
 		}
 	}
 
@@ -113,7 +131,7 @@ func valueObjectSchema(sch map[string]any, v any, path string) string {
 	case int64:
 		return valueNumber(sch, float64(val), path)
 	}
-	return ""
+	return nil
 }
 
 // Required 返回 schema 里声明的必填字段名（已排序，便于稳定输出与测试）。
@@ -143,7 +161,7 @@ func Properties(sch map[string]any) map[string]any {
 }
 
 // checkType 校验 type 关键字（字符串或字符串数组）。
-func checkType(raw any, v any, path string) string {
+func checkType(raw any, v any, path string) *Violation {
 	var wanted []string
 	switch t := raw.(type) {
 	case string:
@@ -155,17 +173,17 @@ func checkType(raw any, v any, path string) string {
 			}
 		}
 	default:
-		return "" // 非法的 type 声明：忽略（schema 语法错误不该 block 业务）
+		return nil // 非法的 type 声明：忽略（schema 语法错误不该 block 业务）
 	}
 	if len(wanted) == 0 {
-		return ""
+		return nil
 	}
 	for _, w := range wanted {
 		if TypeMatches(w, v) {
-			return ""
+			return nil
 		}
 	}
-	return fmt.Sprintf("%s: want type %s, got %s", path, strings.Join(wanted, "|"), TypeName(v))
+	return &Violation{Msg: fmt.Sprintf("%s: want type %s, got %s", path, strings.Join(wanted, "|"), TypeName(v))}
 }
 
 // TypeMatches 判定值是否属于某个 JSON Schema type（`Value` 的通用判据：边字面量、
@@ -190,15 +208,7 @@ func TypeMatches(want string, v any) bool {
 	case "number":
 		return IsNumber(v)
 	case "integer":
-		switch n := v.(type) {
-		case int, int64:
-			return true
-		case float64:
-			return n == math.Trunc(n)
-		case json.Number: // 与 param.go 的 valueMatchesType 同一口径：`e`/`E`/小数点都不是整数
-			return !strings.ContainsAny(string(n), ".eE")
-		}
-		return false
+		return isIntegerValue(v)
 	}
 	return false
 }
@@ -233,7 +243,7 @@ func TypeName(v any) string {
 }
 
 // valueObject 校验对象：required / properties / additionalProperties / minProperties。
-func valueObject(sch map[string]any, obj map[string]any, path string) string {
+func valueObject(sch map[string]any, obj map[string]any, path string) *Violation {
 	props, _ := sch["properties"].(map[string]any)
 
 	// required
@@ -245,18 +255,18 @@ func valueObject(sch map[string]any, obj map[string]any, path string) string {
 					continue
 				}
 				if _, present := obj[name]; !present {
-					return fmt.Sprintf("%s: missing required field %q", path, name)
+					return &Violation{Msg: fmt.Sprintf("%s: missing required field %q", path, name), Missing: true}
 				}
 			}
 		}
 	}
 
 	// minProperties / maxProperties
-	if msg := checkNumberBound(sch, "minProperties", float64(len(obj)), path, true); msg != "" {
-		return msg
+	if vio := checkNumberBound(sch, "minProperties", float64(len(obj)), path, true); vio != nil {
+		return vio
 	}
-	if msg := checkNumberBound(sch, "maxProperties", float64(len(obj)), path, false); msg != "" {
-		return msg
+	if vio := checkNumberBound(sch, "maxProperties", float64(len(obj)), path, false); vio != nil {
+		return vio
 	}
 
 	// 字段逐个校验
@@ -268,22 +278,22 @@ func valueObject(sch map[string]any, obj map[string]any, path string) string {
 	for _, name := range names {
 		child, declared := lookupProp(props, name)
 		if declared {
-			if msg := valueNode(child, obj[name], path+"."+name); msg != "" {
-				return msg
+			if vio := valueNode(child, obj[name], path+"."+name); vio != nil {
+				return vio
 			}
 			continue
 		}
 		// 未声明的字段：additionalProperties=false 时拒绝
 		if raw, ok := sch["additionalProperties"]; ok {
 			if allowed, isBool := raw.(bool); isBool && !allowed {
-				return fmt.Sprintf("%s: unexpected field %q (additionalProperties=false)", path, name)
+				return &Violation{Msg: fmt.Sprintf("%s: unexpected field %q (additionalProperties=false)", path, name)}
 			}
-			if msg := valueNode(raw, obj[name], path+"."+name); msg != "" {
-				return msg
+			if vio := valueNode(raw, obj[name], path+"."+name); vio != nil {
+				return vio
 			}
 		}
 	}
-	return ""
+	return nil
 }
 
 // lookupProp 在 properties 里找字段模式（键名大小写敏感，符合 JSON Schema）。
@@ -296,12 +306,12 @@ func lookupProp(props map[string]any, name string) (any, bool) {
 }
 
 // valueArray 校验数组：items / prefixItems / minItems / maxItems。
-func valueArray(sch map[string]any, arr []any, path string) string {
-	if msg := checkNumberBound(sch, "minItems", float64(len(arr)), path, true); msg != "" {
-		return msg
+func valueArray(sch map[string]any, arr []any, path string) *Violation {
+	if vio := checkNumberBound(sch, "minItems", float64(len(arr)), path, true); vio != nil {
+		return vio
 	}
-	if msg := checkNumberBound(sch, "maxItems", float64(len(arr)), path, false); msg != "" {
-		return msg
+	if vio := checkNumberBound(sch, "maxItems", float64(len(arr)), path, false); vio != nil {
+		return vio
 	}
 
 	// prefixItems（2020-12）：按位置分别校验
@@ -323,62 +333,62 @@ func valueArray(sch map[string]any, arr []any, path string) string {
 		case hasItems:
 			sub = itemsSchema
 		}
-		if msg := valueNode(sub, e, fmt.Sprintf("%s[%d]", path, i)); msg != "" {
-			return msg
+		if vio := valueNode(sub, e, fmt.Sprintf("%s[%d]", path, i)); vio != nil {
+			return vio
 		}
 	}
-	return ""
+	return nil
 }
 
 // valueString 校验字符串：minLength / maxLength / pattern。
-func valueString(sch map[string]any, s string, path string) string {
+func valueString(sch map[string]any, s string, path string) *Violation {
 	// 长度按 rune 计（JSON Schema 也是字符数，不是字节数）
 	n := float64(len([]rune(s)))
-	if msg := checkNumberBound(sch, "minLength", n, path, true); msg != "" {
-		return msg
+	if vio := checkNumberBound(sch, "minLength", n, path, true); vio != nil {
+		return vio
 	}
-	if msg := checkNumberBound(sch, "maxLength", n, path, false); msg != "" {
-		return msg
+	if vio := checkNumberBound(sch, "maxLength", n, path, false); vio != nil {
+		return vio
 	}
 	if raw, ok := sch["pattern"]; ok {
 		if pat, ok := raw.(string); ok && pat != "" {
-			if msg := matchPattern(pat, s, path); msg != "" {
-				return msg
+			if vio := matchPattern(pat, s, path); vio != nil {
+				return vio
 			}
 		}
 	}
-	return ""
+	return nil
 }
 
 // valueNumber 校验数字：minimum / maximum。
-func valueNumber(sch map[string]any, n float64, path string) string {
-	if msg := checkNumberBound(sch, "minimum", n, path, true); msg != "" {
-		return msg
+func valueNumber(sch map[string]any, n float64, path string) *Violation {
+	if vio := checkNumberBound(sch, "minimum", n, path, true); vio != nil {
+		return vio
 	}
-	if msg := checkNumberBound(sch, "maximum", n, path, false); msg != "" {
-		return msg
+	if vio := checkNumberBound(sch, "maximum", n, path, false); vio != nil {
+		return vio
 	}
-	return ""
+	return nil
 }
 
 // checkNumberBound 检查 minXxx / maxXxx 一类的数值边界（isMin=true 查下界，否则上界）。
 // 边界值取自 schema[key]，非法声明不判；actual 由调用方按值的形态算好。
-func checkNumberBound(sch map[string]any, key string, actual float64, path string, isMin bool) string {
+func checkNumberBound(sch map[string]any, key string, actual float64, path string, isMin bool) *Violation {
 	raw, ok := sch[key]
 	if !ok {
-		return ""
+		return nil
 	}
 	bound, ok := toFloat(raw)
 	if !ok {
-		return "" // 非法声明：忽略
+		return nil // 非法声明：忽略
 	}
 	if isMin && actual < bound {
-		return fmt.Sprintf("%s: %v < %s %v", path, actual, key, bound)
+		return &Violation{Msg: fmt.Sprintf("%s: %v < %s %v", path, actual, key, bound)}
 	}
 	if !isMin && actual > bound {
-		return fmt.Sprintf("%s: %v > %s %v", path, actual, key, bound)
+		return &Violation{Msg: fmt.Sprintf("%s: %v > %s %v", path, actual, key, bound)}
 	}
-	return ""
+	return nil
 }
 
 func toFloat(v any) (float64, bool) {
@@ -425,15 +435,15 @@ func jsonValueEqual(a, b any) bool {
 // 用 Go 的 regexp（RE2）而非 PCRE：RE2 保证线性时间，不会有灾难性回溯，
 // 这是「可以安全执行用户提供的 pattern」的前提（不变量 I6 的边界内）。
 // 编译失败视为 schema 本身有问题 → 拒绝（不能拿坏 pattern 静默放行）。
-func matchPattern(pattern, s, path string) string {
+func matchPattern(pattern, s, path string) *Violation {
 	re, err := CompilePattern(pattern)
 	if err != nil {
-		return fmt.Sprintf("%s: invalid pattern %q in params_schema: %v", path, pattern, err)
+		return &Violation{Msg: fmt.Sprintf("%s: invalid pattern %q in params_schema: %v", path, pattern, err)}
 	}
 	if !re.MatchString(s) {
-		return fmt.Sprintf("%s: %q does not match pattern %q", path, s, pattern)
+		return &Violation{Msg: fmt.Sprintf("%s: %q does not match pattern %q", path, s, pattern)}
 	}
-	return ""
+	return nil
 }
 
 const MaxPatternLen = 1024

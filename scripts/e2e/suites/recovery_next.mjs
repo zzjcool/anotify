@@ -38,6 +38,7 @@ async function recoveryLoginOnPage(page, base, { username, code, loginPath }) {
 	await page.goto(base + loginPath, { waitUntil: "load", timeout: 15000 });
 	await H.waitForAppReady(page, "login");
 
+	await page.click("#tab-login");
 	// 展开恢复码面板
 	await page.click("#recovery-toggle");
 	await page.waitForSelector("#recovery-panel:not(.hidden)", { timeout: 5000 });

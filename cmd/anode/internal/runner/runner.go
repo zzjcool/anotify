@@ -389,11 +389,8 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 // 强制回收只在 SIGTERM **之前**核验身份：组里还有成员时 pgid 不可能被内核回收复用，所以
 // TERM 前那一次就够（判据是 ReclaimableGroup，含 leader 已退出但有成员）；TERM 后不能再核验（#750）。
 //
-// 未确认的 task.result 一起回装到待发队列（不占槽、不重执行，连接建立后由 SessionUp 原样重放）。
-// **可接受窗口是中枢的租约，不是本节点的 ResultAckWait**：重启落在剩余租约内、且中枢还没重排
-// attempt 时，重放才被接受（internal/store/execution_auth.go 要求 leaseUntil > now 且
-// rowAttempt == attempt）；超过窗口或已被 SweepLeases 重排，补发只会得到拒绝，最终在
-// ResultReplayLimit 用尽或送达期限（resultstore.DefaultResultOwedMaxAge）过后丢掉。
+// 强制回收只在 SIGTERM **之前**核验身份：组里还有成员时 pgid 不可能被内核回收复用，所以
+// TERM 前那一次就够（判据是 ReclaimableGroup，含 leader 已退出但有成员）；TERM 后不能再核验（#750）。
 func (r *Runner) Recover() error {
 	records, err := r.opts.Results.UnreapedRecords()
 	if err != nil {
@@ -820,6 +817,9 @@ func (r *Runner) leaseDeadline(expiresAt time.Time) time.Time {
 }
 
 // HandleLeaseAck 更新本地 deadline（中枢给的 expiresAt）；旧 lease 的 ACK 不动新 attempt。
+//
+// accepted=false 是**显式否定**（#791）：授权已作废，立刻收敛本地执行（TERM → grace → KILL），
+// 不再续租、不再重发——它描述业务结论，不是链路故障，所以绝不断连接。
 func (r *Runner) HandleLeaseAck(f *protocol.LeaseAckFrame) {
 	if f == nil || f.Type != protocol.FrameLeaseAck {
 		return
@@ -833,6 +833,12 @@ func (r *Runner) HandleLeaseAck(f *protocol.LeaseAckFrame) {
 	if att.attempt != f.Attempt || att.leaseID != f.LeaseID {
 		r.logf("runner: 忽略过期 lease.ack（task=%s attempt=%d lease=%s）",
 			f.TaskID, f.Attempt, f.LeaseID)
+		return
+	}
+	if f.Rejected() {
+		r.logf("runner: task=%s attempt=%d 续租被中枢显式拒绝（%s），TERM/KILL 进程组",
+			f.TaskID, f.Attempt, f.Reason)
+		att.stop(protocol.ReasonLeaseExpired, r.opts.TermGrace)
 		return
 	}
 	att.noteAck(r.leaseDeadline(f.ExpiresAt))
@@ -875,8 +881,8 @@ func (r *Runner) HandleResultAck(f *protocol.ResultAckFrame) {
 		}
 	})
 	if !f.Accepted {
-		r.logf("runner: 中枢拒绝结果（旧 attempt/lease 已作废）：task=%s attempt=%d",
-			f.TaskID, f.Attempt)
+		r.logf("runner: 中枢拒绝结果（%s）：task=%s attempt=%d（不再重发）",
+			f.Reason, f.TaskID, f.Attempt)
 	}
 }
 

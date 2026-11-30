@@ -212,6 +212,11 @@ func (e *env) dial(t *testing.T) *websocket.Conn {
 
 func (e *env) dialNode(t *testing.T, name, token string) *websocket.Conn {
 	t.Helper()
+	return e.dialNodeWithFeatures(t, name, token, []string{protocol.FeatureLeaseReject})
+}
+
+func (e *env) dialNodeWithFeatures(t *testing.T, name, token string, features []string) *websocket.Conn {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(e.server.URL, "http") + "/v1/node/stream"
@@ -222,8 +227,9 @@ func (e *env) dialNode(t *testing.T, name, token string) *websocket.Conn {
 	t.Cleanup(func() { _ = conn.Close(websocket.StatusNormalClosure, "") })
 	e.send(t, conn, &protocol.HelloFrame{
 		Type: protocol.FrameHello, Name: name, Token: token,
-		Namespaces: []string{"default"},
-		Instances:  []protocol.HelloInstance{{Slot: intPtr(0)}},
+		Namespaces:       []string{"default"},
+		Instances:        []protocol.HelloInstance{{Slot: intPtr(0)}},
+		ProtocolFeatures: features,
 	})
 	frame := e.read(t, conn)
 	if _, ok := frame.(*protocol.WelcomeFrame); !ok {

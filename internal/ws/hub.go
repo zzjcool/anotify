@@ -323,6 +323,7 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 		return err
 	}
 	reconnected := firstOfConn && prev.LastSeenAt != nil
+	sess.protocolFeatures = append([]string(nil), hello.ProtocolFeatures...)
 	if err := h.db.RecordHello(ctx, sess.nodeID, hello.Facts, hello.Capabilities,
 		hello.Namespaces, hello.LocalVars, limitsToMap(hello.LocalLimits),
 		hello.AgentVersion, hello.AgentCommit); err != nil {
@@ -460,9 +461,13 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	dispatched := 0
-	configRevisions := map[string]string{}
 	memo := &store.DispatchBudgetMemo{} // 一次 sweep 内共享：机器/能力侧读不变，在飞候选按任务重算
+	return h.dispatchTasks(ctx, tasks, memo, now, map[string]string{}), nil
+}
+
+func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *store.DispatchBudgetMemo,
+	now int64, configRevisions map[string]string) int {
+	dispatched := 0
 	for _, task := range tasks {
 		if task.CancelRequestedAt != nil {
 			continue
@@ -553,11 +558,12 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 			}
 			h.noteDispatched(task.ID, node.ID, proposal.AssignmentID, proposal.ProposedAttempt, now)
 			h.noteDispatchSent(task.ID, node.ID, proposal.AssignmentID, sess, now)
+			memo.InvalidateNode(node.ID)
 			dispatched++
 			break
 		}
 	}
-	return dispatched, nil
+	return dispatched
 }
 
 // dispatchCandidates 排本轮试点顺序（#681）：未到期的当前候选节点最前，然后「有余量 > 没余量」
@@ -1054,7 +1060,6 @@ func (h *Hub) namespaceSlug(ctx context.Context, namespaceID string) string {
 	return namespace.Slug
 }
 
-// limitsToMap 把协议 Limits 转成 config 的 map 形状（空 perCapability 不写）。
 func limitsToMap(limits protocol.Limits) map[string]any {
 	out := map[string]any{}
 	if limits.Total != 0 {
@@ -1070,7 +1075,6 @@ func limitsToMap(limits protocol.Limits) map[string]any {
 	return out
 }
 
-// nodeIDs 提取节点 id 列表。
 func nodeIDs(nodes []*store.Node) []string {
 	out := make([]string, 0, len(nodes))
 	for _, node := range nodes {
