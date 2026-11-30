@@ -194,6 +194,65 @@ func TestDuplicateCancelAckDoesNotDispatchTwice(t *testing.T) {
 	}
 }
 
+// TestCancelledCancelAckLeavesTraceFact：cancel.ack 把任务落成 cancelled 时同样要留终态事实，
+// 且声明了 cancelled_by_user 的兜底必须被派出来（#801：取消不再让整条 trace 静默停摆）。
+func TestCancelledCancelAckLeavesTraceFact(t *testing.T) {
+	e := newEnv(t)
+	e.capability(t, "issue-record", `{"type":"object","required":["repo"],
+		"properties":{"repo":{"type":"string"},"outcome":{"type":"string"}}}`, true, nil)
+	impl := e.capability(t, "issue-implement", `{"type":"object","required":["repo"],
+		"properties":{"repo":{"type":"string"}}}`, false, []string{"issue-record"},
+		func(spec *artifact.Spec) {
+			spec.Lifecycle.OnFailure = &artifact.Fallback{
+				To: "issue-record", Reasons: []string{protocol.ReasonCancelledByUser},
+				Params: map[string]any{"outcome": "cancelled"},
+			}
+		})
+	task := &store.Task{
+		NamespaceID: e.ns.ID, TraceID: "trace-801-cancel-ack",
+		CapabilityID: impl.ID, Capability: impl.Name,
+		Version: impl.Version, Digest: impl.Digest,
+		Params: json.RawMessage(`{"repo":"zzjcool/anotify"}`),
+	}
+	if err := e.db.CreateTasks(context.Background(), []*store.Task{task}); err != nil {
+		t.Fatalf("建任务: %v", err)
+	}
+	conn := e.dial(t)
+	leaseID, _ := e.directGrant(t, task)
+	if err := e.db.RequestCancel(context.Background(), task.ID, "", e.now); err != nil {
+		t.Fatalf("请求取消: %v", err)
+	}
+	e.send(t, conn, &protocol.CancelAckFrame{
+		Type: protocol.FrameCancelAck, TaskID: task.ID, Attempt: 1,
+		LeaseID: leaseID, Slot: intPtr(0), ProcessGroupReaped: true,
+	})
+	e.handled(t, conn)
+
+	facts, tasks := traceFailureFacts(t, e, task.TraceID)
+	if facts != 1 || tasks != 2 {
+		t.Fatalf("cancelled 之后 facts=%d tasks=%d，want facts=1 tasks=2", facts, tasks)
+	}
+	if stored := e.task(t, task.ID); stored.Phase != store.TaskCancelled {
+		t.Fatalf("取消的 ACK 终态应是 cancelled: %+v", stored.Phase)
+	}
+	var payload struct {
+		Phase         string `json:"phase"`
+		FailureReason string `json:"failureReason"`
+	}
+	row := e.db.QueryRow(`SELECT payload FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,
+		e.ns.ID, task.TraceID, protocol.ReasonTaskFailed)
+	var raw string
+	if err := row.Scan(&raw); err != nil {
+		t.Fatalf("读终态事实行: %v", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("观察行不是 JSON: %v", err)
+	}
+	if payload.Phase != store.TaskCancelled || payload.FailureReason != protocol.ReasonCancelledByUser {
+		t.Fatalf("终态事实要带 phase=cancelled 与 failureReason=cancelled_by_user，实际 %+v", payload)
+	}
+}
+
 func traceFailureFacts(t *testing.T, e *env, traceID string) (facts, tasks int) {
 	t.Helper()
 	if err := e.db.QueryRow(`SELECT COUNT(*) FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,

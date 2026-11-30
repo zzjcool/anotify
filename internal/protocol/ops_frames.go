@@ -84,6 +84,8 @@ const (
 	UpgradeErrBadSHA         = "bad_sha"
 	UpgradeErrDownloadFailed = "download_failed"
 	UpgradeErrNotSupported   = "not_supported"
+
+	UpgradeErrDrainUnconfirmed = "drain_unconfirmed"
 )
 
 // NormalizeUpgradeError 把 ack 里的错误码收敛到契约枚举（未知码 → ""）。
@@ -92,7 +94,8 @@ const (
 // 不认识的码只会显示「升级失败（未知原因）」；原始值已经进了 WARN 日志。
 func NormalizeUpgradeError(code string) string {
 	switch code {
-	case UpgradeErrNeedRoot, UpgradeErrBadSHA, UpgradeErrDownloadFailed, UpgradeErrNotSupported:
+	case UpgradeErrNeedRoot, UpgradeErrBadSHA, UpgradeErrDownloadFailed, UpgradeErrNotSupported,
+		UpgradeErrDrainUnconfirmed:
 		return code
 	}
 	return ""

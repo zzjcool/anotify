@@ -402,7 +402,7 @@ func (c *matchCheck) leaf(raw json.RawMessage, path string) (MatchLeaf, bool) {
 		}
 	}
 	leaf := MatchLeaf{}
-	leaf.Field = c.text(fields, "field", path+".field", "必须是非空字符串（点号路径，如 issue.labels.0.name）")
+	leaf.Field = c.text(fields, "field", path+".field", "点号路径，如 issue.labels.0.name")
 	if leaf.Field != "" {
 		parsed, err := ParsePointer(leaf.Field)
 		switch {
@@ -417,7 +417,7 @@ func (c *matchCheck) leaf(raw json.RawMessage, path string) (MatchLeaf, bool) {
 		}
 	}
 	leaf.Op = c.text(fields, "op", path+".op",
-		fmt.Sprintf("必须是非空字符串（可选：%s）", strings.Join(matchOps, " / ")))
+		fmt.Sprintf("可选：%s", strings.Join(matchOps, " / ")))
 	if leaf.Op != "" && !isMatchOp(leaf.Op) {
 		c.add(path+".op", CauseReasonValueInvalid, "不认识的 op %q（可选：%s）", leaf.Op, strings.Join(matchOps, " / "))
 	}
@@ -480,6 +480,8 @@ func (c *matchCheck) checkValue(op string, value any, path string) bool {
 	return true
 }
 
+// text 取一个必填字符串字段（trim 后返回）。缺键 / null / 非字符串 / 空串（纯空白）
+// 四种情况都只报一次错，返回 ""：leaf() 的 `!= ""` 哨兵就表示「这里已经报过了」。
 func (c *matchCheck) text(fields map[string]json.RawMessage, key, path, requirement string) string {
 	raw, ok := fields[key]
 	if !ok || isNull(raw) {
@@ -488,10 +490,17 @@ func (c *matchCheck) text(fields map[string]json.RawMessage, key, path, requirem
 	}
 	var text string
 	if err := json.Unmarshal(raw, &text); err != nil {
-		c.add(path, CauseReasonValueInvalid, "%s", requirement)
+		c.add(path, CauseReasonValueInvalid, "必须是字符串（%s）", requirement)
 		return ""
 	}
-	return strings.TrimSpace(text)
+	text = strings.TrimSpace(text)
+	if text == "" {
+		// 空串必须和「缺键」同口径拒绝：放过它就成了运行期恒假（negate 时恒真）的死行，
+		// 而配置看起来是合法的（201 + health: ok）。
+		c.add(path, CauseReasonValueInvalid, "不能为空（%s）", requirement)
+		return ""
+	}
+	return text
 }
 
 // sourceJSON 取校验用的原始字节：解码来的对象用留底字节，构造出来的对象重新编码。

@@ -137,7 +137,7 @@ const (
 	// 结果未知（可能已派发）：只用于本地 emit 网关的 CLI 退出码 5，不是任务失败码。
 	ReasonEmitUnreachable = "emit_unreachable"
 
-	// 运行期：短暂基础设施失败（只有 idempotent: true 才允许自动重试）。
+	// 运行期：短暂基础设施失败（失联后按 maxAttempts 预算重排，idempotent 只是事实投影，#669）。
 	ReasonNodeLost       = "node_lost"
 	ReasonLeaseExpired   = "lease_expired"
 	ReasonInfraTransient = "infra_transient"
@@ -194,7 +194,7 @@ const (
 	ReasonNoDecision           = "no_decision"            // router 成功但没提交决策
 	ReasonRouterFailed         = "router_failed"          // router 失败/放弃：不执行结局
 	ReasonOutcomeDropped       = "outcome_dropped"        // 选中空动作结局（drop: []）
-	ReasonTaskFailed           = "task_failed"            // 没有结局表的任务终态失败观察行（payload 带 failureReason）。
+	ReasonTaskFailed           = "task_failed"            // 没有结局表的任务终态失败观察行（failed / abandoned / cancelled；payload 带 failureReason 与 fallbackTasks）。
 )
 
 // pruneReasons 是「事件已接收、下游没建 task」的观察原因（capability.md §8.3）。
@@ -244,7 +244,7 @@ func PruneReasons() []string {
 	return out
 }
 
-// retryableInfraReasons 是「idempotent: true 时才允许自动重试」的短暂基础设施失败。
+// retryableInfraReasons 是「可进入 maxAttempts 预算重排」的短暂基础设施失败（#669）。
 //
 // 只有运行器结构化判定的事实进得来：脚本退出码（包括 anode emit 的 exit 5）不是
 // infra 事实（capability.md §2.3）。

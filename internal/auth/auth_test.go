@@ -138,8 +138,8 @@ func TestAPIKey_RevokedKeyRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create key: %v", err)
 	}
-	if err := svc.db.RevokeAPIKey(rec.ID); err != nil {
-		t.Fatalf("revoke key: %v", err)
+	if ok, err := svc.db.RevokeAPIKeyForUser(user.ID, rec.ID); err != nil || !ok {
+		t.Fatalf("revoke key: ok=%v err=%v", ok, err)
 	}
 	if _, _, err := svc.Keys().ValidateKey(plaintext); err == nil {
 		t.Errorf("已停用的 Key 应被拒绝")
@@ -454,6 +454,21 @@ func TestBeginLogin_NoCredentialSameAsUnknown(t *testing.T) {
 	// 也不能泄露库的原始错误（老实现回 "begin login: Found no credentials for user"）。
 	if strings.Contains(noCredErr.Error(), "Found no credentials") || strings.Contains(noCredErr.Error(), "begin login") {
 		t.Errorf("不应回库的原始错误: %q", noCredErr.Error())
+	}
+}
+
+func TestBeginLogin_NoPasskeyIsSentinel(t *testing.T) {
+	svc := newTestService(t)
+	user := &store.User{ID: store.NewUserID(), Username: "nopasskey", CreatedAt: store.Now()}
+	if err := svc.db.CreateUser(user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	opts, err := svc.BeginLogin("nopasskey")
+	if !errors.Is(err, ErrNoPasskey) {
+		t.Fatalf("没有 Passkey 的账号应回 ErrNoPasskey（handler 靠它回 400）, got %v（opts=%v）", err, opts)
+	}
+	if opts != nil {
+		t.Errorf("失败时不该返回 assertion options: %v", opts)
 	}
 }
 

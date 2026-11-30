@@ -29,6 +29,12 @@ var (
 	// ErrLastAuthMethod：会抹掉最后一种登录方式的操作被拒绝。
 	ErrLastAuthMethod = errors.New("auth: 至少保留一种登录方式：请先添加 Passkey 再移除密码")
 
+	ErrAccountDisabled = errors.New("auth: 账户已被禁用") // 必须告知用户去找管理员（否则是死胡同），但响应只回固定文案，正文不回 error 原文（#624）
+
+	ErrLoginUserNotFound = errors.New("auth: 用户不存在") // Passkey 登录发起时用户名不存在：契约允许用 400 告知（用户需要去注册），文案固定、不含内部信息
+
+	ErrNoPasskey = errors.New("auth: 该账户还没有 Passkey") // 用户存在但一个 Passkey 都没绑过：同样是用户面 4xx（改走密码登录），不是内部错误
+
 	// errUserNotFound / errCurrentPasswordWrong 是密码管理端点直接展示给用户的文案
 	// （前端把服务端 error 原样贴进弹层），所以措辞固定、不带包前缀。
 	errUserNotFound         = errors.New("用户不存在")
@@ -138,6 +144,8 @@ func (s *Service) SetPassword(userID, currentPassword, newPassword string) (*Pas
 
 // RemovePassword 移除密码。顺序：用户存在 → 已有密码（未设置即幂等成功）→ 旧密码正确 →
 // **至少还有一个 Passkey**（否则账号就彻底进不去了）→ 清空。
+//
+// 最后一步（判定 + 清空）在同一个写事务里（store.ClearUserPasswordGuarded），拆成两步时两个请求互相看不见（#609 A 的镜像）。
 func (s *Service) RemovePassword(userID, currentPassword string) error {
 	rec, err := s.db.GetUserPassword(userID)
 	if err != nil {
@@ -154,16 +162,12 @@ func (s *Service) RemovePassword(userID, currentPassword string) error {
 	if verr != nil || !ok {
 		return errCurrentPasswordWrong
 	}
-	passkeys, err := s.db.ListPasskeysByUser(userID)
-	if err != nil {
-		return fmt.Errorf("auth: 读取 Passkey 失败: %w", err)
-	}
-	if len(passkeys) == 0 {
-		// 最后一种登录方式：拒绝。前端按 409 展示 ErrLastAuthMethod 的文案。
-		return ErrLastAuthMethod
-	}
-	if err := s.db.ClearUserPassword(userID); err != nil {
-		return err
+	if err := s.db.ClearUserPasswordGuarded(userID); err != nil {
+		if errors.Is(err, store.ErrLastAuthMethod) {
+			// 最后一种登录方式：拒绝。前端按 409 展示 ErrLastAuthMethod 的文案。
+			return ErrLastAuthMethod
+		}
+		return fmt.Errorf("auth: 移除password失败: %w", err)
 	}
 	slog.Info("password removed",
 		"event", "auth.password.removed",
@@ -195,7 +199,7 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 		return "", ErrInvalidCredentials
 	}
 	if user.Disabled {
-		return "", errors.New("auth: 账户已被禁用")
+		return "", ErrAccountDisabled
 	}
 	rec, err := s.db.GetUserPassword(user.ID)
 	if err != nil {

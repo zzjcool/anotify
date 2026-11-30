@@ -320,7 +320,7 @@ func (s *Service) BeginLogin(username string) (*protocol.CredentialAssertion, er
 		return nil, ErrLoginUserUnavailable
 	}
 	if user.Disabled {
-		return nil, errors.New("auth: 账户已被禁用")
+		return nil, ErrAccountDisabled
 	}
 	waUser, err := s.loadWebAuthnUser(user)
 	if err != nil {
@@ -334,6 +334,9 @@ func (s *Service) BeginLogin(username string) (*protocol.CredentialAssertion, er
 	if len(waUser.credentials) == 0 {
 		// 没有凭证 = 这条登录路径对他不可用；与「查无用户」同一句（见 ErrLoginUserUnavailable）。
 		return nil, ErrLoginUserUnavailable
+	}
+	if len(waUser.WebAuthnCredentials()) == 0 { // 空凭证让库回 ErrBadRequest（内部错误形状），映射不出用户面 4xx（#624）
+		return nil, ErrNoPasskey
 	}
 	assertion, session, err := s.wa.BeginLogin(waUser)
 	if err != nil {
@@ -506,9 +509,14 @@ func (s *Service) RenamePasskey(id, name string) error {
 	return s.db.RenamePasskey(id, name)
 }
 
-// DeletePasskey 删除凭证。
+// DeletePasskey 删除凭证（不带护栏）。产品路径请用 DeletePasskeyGuarded。
 func (s *Service) DeletePasskey(id string) error {
 	return s.db.DeletePasskey(id)
+}
+
+// DeletePasskeyGuarded 删除凭证，并在同一个写事务里确认账号还留着别的登录方式：ErrNotFound → 404；ErrLastAuthMethod → 409。
+func (s *Service) DeletePasskeyGuarded(id, userID string) error {
+	return s.db.DeletePasskeyGuarded(id, userID)
 }
 
 // saveCredential 持久化一个 webauthn.Credential。

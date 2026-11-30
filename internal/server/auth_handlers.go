@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/auth"
+	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -65,7 +66,11 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req usernameReq
-	if err := readJSON(r, &req); err != nil || req.Username == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 username")
+		return
+	}
+	if req.Username == "" {
 		writeErr(w, 400, "缺少 username")
 		return
 	}
@@ -128,7 +133,11 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req usernameReq
-	_ = readJSON(r, &req) // username 可空（discoverable）
+	// body 可缺（discoverable 登录），但「有 body 却不是 JSON」不静默吞掉（#615）。
+	if err := readOptionalJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "请求体解析失败")
+		return
+	}
 	var (
 		opts any
 		err  error
@@ -147,8 +156,17 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 	} else {
 		opts, err = h.svc.BeginDiscoverableLogin(req.Token)
 	}
-	if err != nil {
-		writeErr(w, 400, err.Error())
+	if err != nil { // 用户面错误回 400 固定文案；库层内部原文只进日志（writeInternal → 500）
+		switch {
+		case errors.Is(err, auth.ErrAccountDisabled):
+			writeErr(w, 400, "账户已被禁用，请联系管理员")
+		case errors.Is(err, auth.ErrLoginUserNotFound):
+			writeErr(w, 400, "用户不存在")
+		case errors.Is(err, auth.ErrNoPasskey):
+			writeErr(w, 400, "该账户还没有 Passkey，请使用密码登录")
+		default:
+			writeInternal(w, err)
+		}
 		return
 	}
 	writeJSON(w, 200, opts)
@@ -178,9 +196,10 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("login failed",
 			"event", "auth.login.fail",
 			"ip", clientIP(r),
+			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
-		writeErr(w, 401, err.Error())
+		writeErr(w, 401, "登录失败，请重新发起登录")
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -277,7 +296,7 @@ func (h *authHandler) sessions(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := h.db.ListSessionsByUserPage(r.Context(), uid, afterAt, afterID, limit+1)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	list, cont := pageCut(list, limit, binding, func(s *store.Session) []string {
@@ -384,7 +403,7 @@ func (h *authHandler) listPasskeys(w http.ResponseWriter, r *http.Request) {
 	}
 	recs, err := h.db.ListPasskeysByUserPage(r.Context(), uid, afterAt, afterID, limit+1)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	recs, cont := pageCut(recs, limit, binding, func(p *store.Passkey) []string {
@@ -471,12 +490,16 @@ func (h *authHandler) renamePasskey(w http.ResponseWriter, r *http.Request, id s
 	var req struct {
 		Name string `json:"name"`
 	}
-	if err := readJSON(r, &req); err != nil || req.Name == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 name")
+		return
+	}
+	if req.Name == "" {
 		writeErr(w, 400, "缺少 name")
 		return
 	}
 	if err := h.svc.RenamePasskey(id, req.Name); err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	slog.Info("passkey renamed",
@@ -487,8 +510,7 @@ func (h *authHandler) renamePasskey(w http.ResponseWriter, r *http.Request, id s
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// deletePasskey DELETE /v1/auth/passkeys/{id} —— 删除。
-// 越权（删别人的凭证）转 404。删最后一个时的判定见下面的不变量（有密码才允许）。
+// deletePasskey DELETE /v1/auth/passkeys/{id}：判定与删除在同一个写事务里（#609 A）；越权/不存在都转 404。
 func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodDelete {
 		writeErr(w, 405, "method not allowed")
@@ -499,15 +521,18 @@ func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id s
 		writeErr(w, 401, "未登录")
 		return
 	}
-	p, err := h.svc.GetPasskey(id)
-	if err != nil || p.UserID != uid {
+	// 越权与不存在同一个结果（404），不泄露凭证存在性。
+	err := h.svc.DeletePasskeyGuarded(id, uid)
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, "凭证不存在")
 		return
 	}
 	// 删的是最后一个凭证时，必须确认还有另一种登录方式（已设置密码），否则删完只能靠恢复码兜底。
 	list, err := h.svc.ListPasskeys(uid)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	if len(list) <= 1 {
@@ -538,7 +563,7 @@ func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id s
 		}
 	}
 	if err := h.svc.DeletePasskey(id); err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	slog.Info("passkey deleted",
@@ -565,7 +590,11 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if err := readJSON(r, &req); err != nil || req.Username == "" || req.Password == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 username 或 password")
+		return
+	}
+	if req.Username == "" || req.Password == "" {
 		writeErr(w, 400, "缺少 username 或 password")
 		return
 	}
@@ -580,9 +609,17 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("password login failed",
 			"event", "auth.password.login_fail",
 			"ip", clientIP(r),
+			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
-		writeErr(w, 401, err.Error())
+		msg := "用户名或密码错误"
+		switch {
+		case errors.Is(err, auth.ErrPasswordNotSet):
+			msg = "该账户未设置密码，请使用 Passkey 登录"
+		case errors.Is(err, auth.ErrAccountDisabled):
+			msg = "账户已被禁用，请联系管理员"
+		}
+		writeErr(w, http.StatusUnauthorized, msg)
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -611,7 +648,11 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 		Password    string `json:"password"`
 		DisplayName string `json:"displayName"`
 	}
-	if err := readJSON(r, &req); err != nil || req.Username == "" || req.Password == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 username 或 password")
+		return
+	}
+	if req.Username == "" || req.Password == "" {
 		writeErr(w, 400, "缺少 username 或 password")
 		return
 	}
@@ -665,7 +706,7 @@ func (h *authHandler) passwordStatus(w http.ResponseWriter, uid string) {
 	st, err := h.svc.PasswordStatus(uid)
 	if err != nil {
 		// 会话中间件已经验过用户存在，走到这里基本是库故障 → 500（不伪造“未设置”）。
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{
@@ -681,7 +722,11 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 		CurrentPassword string `json:"currentPassword"`
 		NewPassword     string `json:"newPassword"`
 	}
-	if err := readJSON(r, &req); err != nil || req.NewPassword == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 newPassword")
+		return
+	}
+	if req.NewPassword == "" {
 		writeErr(w, 400, "缺少 newPassword")
 		return
 	}
@@ -705,7 +750,11 @@ func (h *authHandler) passwordRemove(w http.ResponseWriter, r *http.Request, uid
 		CurrentPassword string `json:"currentPassword"`
 	}
 	// body 可缺：未设置密码时移除是幂等的，前端可能根本不带 body。
-	_ = readJSON(r, &req)
+	// 但「有 body 却不是 JSON」要报错（不再 `_ =` 静默丢弃，#615）。
+	if err := readOptionalJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "请求体解析失败")
+		return
+	}
 	if err := h.svc.RemovePassword(uid, req.CurrentPassword); err != nil {
 		if errors.Is(err, auth.ErrLastAuthMethod) {
 			writeErr(w, 409, err.Error())
@@ -733,7 +782,11 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Code     string `json:"code"`
 	}
-	if err := readJSON(r, &req); err != nil || req.Username == "" || req.Code == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 username 或 code")
+		return
+	}
+	if req.Username == "" || req.Code == "" {
 		writeErr(w, 400, "缺少 username 或 code")
 		return
 	}
@@ -746,10 +799,15 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("recovery login failed",
 			"event", "auth.recovery.login_fail",
 			"ip", clientIP(r),
+			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
-		// 账户禁用用 401；其余统一 401（不区分用户/码错误）。
-		writeErr(w, 401, err.Error())
+		// 账户禁用用固定文案（不泄露内部串）；其余统一 401（不区分用户/码错误）。
+		msg := "用户名或恢复码错误"
+		if errors.Is(err, auth.ErrAccountDisabled) {
+			msg = "账户已被禁用，请联系管理员"
+		}
+		writeErr(w, 401, msg)
 		return
 	}
 	h.svc.Sessions().SetCookie(w, sessID)
@@ -795,7 +853,7 @@ func (h *authHandler) recoveryStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := h.svc.RecoveryStatus(uid)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"unusedCount": n, "hasCodes": n > 0})

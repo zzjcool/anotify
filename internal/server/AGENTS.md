@@ -30,6 +30,15 @@ as_of: 2026-11-16 · area: server · 门禁: `go test ./internal/server/... -cou
 6. 静态资源三分级（`static.go` 的 `cacheClass`）：指纹资源 `immutable` 1 年 / 入口 HTML 短缓存 + ETag /
    API `no-store`。改前端产物后必须 `make fe`，否则 embed 里还是旧指纹。
 7. 产物字节只走 `resultspool`：spool 为 nil 时回 503，**绝不 fallback** 到节点/用户目录（A1 禁止）。
+8. **JSON 请求体只走 `readJSON`（`handlers.go`）**：它按 `Content-Type` 拒非 `application/json`（415，
+   空 body 豁免），调用方用 `writeReadJSONErr` 翻译错误。禁止在 handler 里手写
+   `json.NewDecoder(r.Body)`（会绕过 415 判据）；非 JSON 的入口（YAML / octet-stream / WebAuthn 库）
+   各自已经有带上限的解码器，不要把它们改成 readJSON。
+9. **安全层是 `security.go` 的三件**，不要在各 handler 里重复实现：`securityHeaders`（所有响应带
+   CSP/XFO/nosniff/Referrer-Policy/Permissions-Policy，https 部署多 HSTS）、`crossOriginGuard`
+   （非安全方法的跨站写 → 403；无浏览器头的机器调用方放行）、`readJSON`。装配点只有
+   `wrapHandler`（`mux.go` 末尾一行），别新增第二个 wrapper 链（Hijack/Unwrap 与
+   `*statusWriter` 类型断言会断）。
 
 ## 4. 门禁
 
@@ -47,11 +56,16 @@ make fe           # 改了静态资源/embed 必跑（重新指纹）
 - `statusWriter.WriteHeader` 只认**第一次**（`middleware.go`）：handler 里先写 201 再写 500，
   访问日志记的是 201、响应体却是 500 —— 这类不一致比报错更难查。
 - `serverDeps` 加字段 = 改冻结契约：同步 `api_deps.go` 注释 + 所有 `newXxxAPI(` 调用点。
-- 关停顺序必须是 cancel ctx → `App.WaitBackground()` → `db.Close()`（见 `mux.go` 的 `WaitBackground` 注释），
+- 关停顺序必须是 `http.Server.Shutdown`（先关入口）→ cancel ctx → `App.WaitBackground()` → `db.Close()`
+  （生产入口 `cmd/server/main.go` 的 `serve`）。app ctx 必须从 `context.Background()` 派生：挂在信号 ctx 下
+  会让 SIGTERM 在 Shutdown 之前就取消后台循环，写下来的顺序与真实顺序相反（#806 review），
   否则后台循环撞 `sql: database is closed`（#259/#340）。
 - 保留域读模型（`/v1/stats`、`/v1/orphans`、`/v1/namespaces/{ns}/deployments`）**不套信封**，别顺手「统一」。
 - 节点通道不是普通资源：`/v1/node/stream` 的 handler 就是 `ws.Hub` 本身，鉴权在 `hello` 帧里
   （`mux.go` 节点协议段），不在 HTTP 中间件。
+- **`http.Server` 不设 `WriteTimeout`**（`httpserver.go`）：产物下载（16 MiB）与节点二进制下载是长写，
+  全局写超时会在慢客户端上把 200 的 body 截断。要控写预算用 `ResponseController.SetWriteDeadline`
+  （`middleware.go` 的 `Unwrap` 链已就绪）。`ReadTimeout` 可以设——节点侧单次上传只等 30s。
 
 ## 6. 上下游契约
 
