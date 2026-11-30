@@ -107,8 +107,9 @@ const (
 	// CodeKindMismatch 是 kind 不是 Capability。
 	CodeKindMismatch = "kind_mismatch"
 
-	// CodeEntrypointNoShebang 是 entrypoint 缺失 / 不在 files 里 / 内容不以 #! 开头。
-	CodeEntrypointNoShebang = "entrypoint_no_shebang"
+	CodeEntrypointMissing    = "entrypoint_missing"      // run.entrypoint 缺失（空串）
+	CodeEntrypointNotInFiles = "entrypoint_not_in_files" // run.entrypoint 不是 run.files 的一个 key
+	CodeEntrypointNoShebang  = "entrypoint_no_shebang"   // 入口文件正文不以 #! 开头
 	// CodeFilesInvalid 是 files 的路径形状或限额不合格（写入期不解析符号链接）。
 	CodeFilesInvalid = "files_invalid"
 	// CodeEnvInvalid 是 env 的键名、保留前缀、PATH 覆盖或 HOME 字面量不合格。
@@ -249,10 +250,9 @@ func (v EnvValue) MarshalJSON() ([]byte, error) {
 	return json.Marshal(envRefValue{ValueFrom: envValueFrom{FieldRef: envFieldRef{FieldPath: v.FieldPath}}})
 }
 
-// UnmarshalJSON 解析字面量或 valueFrom 两种形状。
-//
-// 严格拒绝其它形状（含数字/布尔/null）：env 的值类型是 string（capability.md
-// §2.3），把 `JOBS: 4` 静默转成 "4" 会让「类型写错了」变成「跑起来才发现」。
+// UnmarshalJSON 解析字面量或 valueFrom 两种形状；严格拒绝其它形状（含数字/布尔/null）：
+// env 的值类型是 string（capability.md §2.3），把 `JOBS: 4` 静默转成 "4" 会让「类型
+// 写错了」变成「跑起来才发现」。
 func (v *EnvValue) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
@@ -261,7 +261,7 @@ func (v *EnvValue) UnmarshalJSON(data []byte) error {
 	if trimmed[0] == '"' {
 		var s string
 		if err := json.Unmarshal(trimmed, &s); err != nil {
-			return &fieldError{code: CodeEnvInvalid, msg: "env 字面量不是合法字符串: " + err.Error()}
+			return &fieldError{code: CodeEnvInvalid, msg: "env 字面量不是合法字符串"}
 		}
 		*v = EnvValue{Value: s}
 		return nil
@@ -277,7 +277,7 @@ func (v *EnvValue) UnmarshalJSON(data []byte) error {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&ref); err != nil {
 		return &fieldError{code: CodeEnvInvalid,
-			msg: "env 值必须是字面量字符串或 {valueFrom:{fieldRef:{fieldPath}}}: " + err.Error()}
+			msg: "env 值必须是字面量字符串或 {valueFrom:{fieldRef:{fieldPath}}}" + unknownKeySuffix(err)}
 	}
 	if ref.ValueFrom == nil || ref.ValueFrom.FieldRef == nil || ref.ValueFrom.FieldRef.FieldPath == "" {
 		return &fieldError{code: CodeEnvInvalid,
@@ -295,9 +295,8 @@ type Requires struct {
 	Values []string `json:"values"`
 }
 
-// UnmarshalJSON 严格解析 requires：未知子键是 requires_invalid，而不是被静默忽略。
-//
-// 不用 DisallowUnknownFields：整份 spec 的 "unknown field" 会盖掉「requires 里拼错的键」。
+// UnmarshalJSON 严格解析 requires：未知子键是 requires_invalid，而不是被静默忽略。不用
+// DisallowUnknownFields：整份 spec 的 "unknown field" 会盖掉「requires 里拼错的键」。
 func (r *Requires) UnmarshalJSON(data []byte) error {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -309,14 +308,14 @@ func (r *Requires) UnmarshalJSON(data []byte) error {
 		switch key {
 		case "commands":
 			if err := json.Unmarshal(value, &out.Commands); err != nil {
-				return &fieldError{code: CodeRequiresInvalid, msg: "requires.commands 必须是字符串数组"}
+				return &fieldError{code: CodeRequiresInvalid, field: "commands", msg: "requires.commands 必须是字符串数组"}
 			}
 		case "values":
 			if err := json.Unmarshal(value, &out.Values); err != nil {
-				return &fieldError{code: CodeRequiresInvalid, msg: "requires.values 必须是字符串数组"}
+				return &fieldError{code: CodeRequiresInvalid, field: "values", msg: "requires.values 必须是字符串数组"}
 			}
 		default:
-			return &fieldError{code: CodeRequiresInvalid,
+			return &fieldError{code: CodeRequiresInvalid, field: key,
 				msg: fmt.Sprintf("requires 不认识的子键 %q（只有 commands / values）", key)}
 		}
 	}
@@ -387,18 +386,18 @@ func (f *Fallback) UnmarshalJSON(data []byte) error {
 		switch key {
 		case "to":
 			if err := json.Unmarshal(value, &out.To); err != nil {
-				return &fieldError{code: CodeBadRequest, msg: "lifecycle.onFailure.to 必须是字符串"}
+				return &fieldError{code: CodeBadRequest, field: "to", msg: "lifecycle.onFailure.to 必须是字符串"}
 			}
 		case "params":
 			if err := json.Unmarshal(value, &out.Params); err != nil {
-				return &fieldError{code: CodeBadRequest, msg: "lifecycle.onFailure.params 必须是 JSON 对象"}
+				return &fieldError{code: CodeBadRequest, field: "params", msg: "lifecycle.onFailure.params 必须是 JSON 对象"}
 			}
 		case "reasons":
 			if err := json.Unmarshal(value, &out.Reasons); err != nil {
-				return &fieldError{code: CodeBadRequest, msg: "lifecycle.onFailure.reasons 必须是字符串数组"}
+				return &fieldError{code: CodeBadRequest, field: "reasons", msg: "lifecycle.onFailure.reasons 必须是字符串数组"}
 			}
 		default:
-			return &fieldError{code: CodeBadRequest,
+			return &fieldError{code: CodeBadRequest, field: key,
 				msg: fmt.Sprintf("lifecycle.onFailure 不认识的子键 %q（只有 to / params / reasons）", key)}
 		}
 	}
@@ -425,11 +424,11 @@ func (c *Concurrency) UnmarshalJSON(data []byte) error {
 		case "maxPerNode":
 			var n int
 			if err := json.Unmarshal(value, &n); err != nil {
-				return &fieldError{code: CodeConcurrencyInvalid, msg: "concurrency.maxPerNode 必须是整数"}
+				return &fieldError{code: CodeConcurrencyInvalid, field: "maxPerNode", msg: "concurrency.maxPerNode 必须是整数"}
 			}
 			out.MaxPerNode = &n
 		default:
-			return &fieldError{code: CodeConcurrencyInvalid,
+			return &fieldError{code: CodeConcurrencyInvalid, field: key,
 				msg: fmt.Sprintf("concurrency 不认识的子键 %q（只有 maxPerNode）", key)}
 		}
 	}
@@ -445,13 +444,33 @@ func (c Concurrency) EffectiveMaxPerNode() int {
 	return *c.MaxPerNode
 }
 
-// fieldError 是解码期的带码错误：Parse 把它翻译成对应短码，而不是一律 unknown_field。
+// fieldError 是解码期的带码错误：Parse 翻成短码，HTTP 层按 Code / Field / Message 取值（#599）。
 type fieldError struct {
-	code string
-	msg  string
+	code  string
+	field string // 相对自身的字段路径（可空，由调用方拼前缀）
+	msg   string // 不许拼 encoding/json 原文：它会被原样回给客户端
 }
 
-func (e *fieldError) Error() string { return e.code + ": " + e.msg }
+func (e *fieldError) Error() string   { return e.code + ": " + e.msg }
+func (e *fieldError) Code() string    { return e.code }
+func (e *fieldError) Field() string   { return e.field }
+func (e *fieldError) Message() string { return e.msg }
+
+// unknownKeySuffix 把解码器的未知键提成提示：原文（`json: unknown field "x"`）不能回给
+// 客户端，但键名对用户有用（#599）。
+func unknownKeySuffix(err error) string {
+	const marker = `json: unknown field "`
+	text := err.Error()
+	i := strings.Index(text, marker)
+	if i < 0 {
+		return ""
+	}
+	rest := text[i+len(marker):]
+	if j := strings.IndexByte(rest, '"'); j > 0 {
+		return fmt.Sprintf("（不认识的键 %q）", rest[:j])
+	}
+	return ""
+}
 
 // Error 汇总一份产物上的全部问题。
 //
@@ -681,6 +700,16 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 			fields = append(fields, "")
 		}
 	}
+	addLocated := func(problems, located []string) {
+		for i, problem := range problems {
+			p = append(p, problem)
+			field := ""
+			if i < len(located) {
+				field = located[i]
+			}
+			fields = append(fields, field)
+		}
+	}
 
 	if a.APIVersion != APIVersion {
 		add(CodeBadRequest, "apiVersion 期望 %q，实际 %q", APIVersion, a.APIVersion)
@@ -713,7 +742,8 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 	}
 	addProblems(validateNext(a.Spec.Next))
 	addProblems(validateRequires(&a.Spec.Requires))
-	addProblems(validateRun(&a.Spec, params))
+	runProblems, runFields := validateRun(&a.Spec, params)
+	addLocated(runProblems, runFields)
 	addProblems(validateLifecycle(&a.Spec.Lifecycle))
 	addProblems(validateOnFailure(&a.Spec.Lifecycle, a.Spec.Next))
 	addProblems(validateConcurrency(&a.Spec.Concurrency))
@@ -971,11 +1001,18 @@ func trimVarPrefix(fieldPath string) (string, bool) {
 }
 
 // validateRun 校验 run：files / entrypoint / env / workDir。
-func validateRun(spec *Spec, params paramInfo) []string {
+// 第二个返回值与 problems 平行：能定位到字段的问题给 field（供 details.causes[]）。
+func validateRun(spec *Spec, params paramInfo) ([]string, []string) {
 	run := &spec.Run
 	var p []string
+	var fields []string
 	add := func(code, format string, args ...any) {
 		p = append(p, code+": "+fmt.Sprintf(format, args...))
+		fields = append(fields, "")
+	}
+	addAt := func(field, code, format string, args ...any) {
+		p = append(p, code+": "+fmt.Sprintf(format, args...))
+		fields = append(fields, field)
 	}
 
 	// files：路径形状 + 限额。写入期**只校验字符串/限额**，不解析符号链接
@@ -1008,18 +1045,25 @@ func validateRun(spec *Spec, params paramInfo) []string {
 	}
 
 	// entrypoint：必须在 files 里，且以 #! 开头。
+	const entrypointField = "spec.run.entrypoint"
 	if run.Entrypoint == "" {
-		add(CodeEntrypointNoShebang, "run.entrypoint 必填（必须是 files 里的一个 key）")
+		addAt(entrypointField, CodeEntrypointMissing, "run.entrypoint 必填（必须是 files 里的一个 key）")
 	} else if body, ok := run.Files[run.Entrypoint]; !ok {
-		add(CodeEntrypointNoShebang, "run.entrypoint %q 不在 files 里", run.Entrypoint)
+		addAt(entrypointField, CodeEntrypointNotInFiles, "run.entrypoint %q 不在 files 里", run.Entrypoint)
 	} else if !strings.HasPrefix(body, "#!") {
-		add(CodeEntrypointNoShebang, "入口文件 %q 必须以 #! 开头（执行方式是直接 exec，不经 shell）",
+		addAt(entrypointField, CodeEntrypointNoShebang, "入口文件 %q 必须以 #! 开头（执行方式是直接 exec，不经 shell）",
 			run.Entrypoint)
 	}
 
-	p = append(p, validateEnv(run, &spec.Requires)...)
-	p = append(p, validateWorkDir(run, params)...)
-	return p
+	for _, problem := range validateEnv(run, &spec.Requires) {
+		p = append(p, problem)
+		fields = append(fields, "")
+	}
+	for _, problem := range validateWorkDir(run, params) {
+		p = append(p, problem)
+		fields = append(fields, "")
+	}
+	return p, fields
 }
 
 // filePathProblem 校验产物体内的相对路径，返回空串表示合法。

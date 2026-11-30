@@ -24,6 +24,7 @@ common:
       forbidden: 你没有权限执行这个操作
       not_found: 找不到这个内容
       conflict: 内容已被别人改过
+      in_flight_tasks: 还有任务在跑
       gone: 内容已过期
       throttled: 操作太频繁
       rejected: 请求没有被接受
@@ -35,6 +36,7 @@ common:
       forbidden: 这是权限，不是故障。命名空间内的资源找命名空间所有者，实例级设置找实例管理员。
       not_found: 可能已被删除，也可能链接里的名字不对。
       conflict: 别人先改过它。重新加载拿到最新版本，再改一次。
+      in_flight_tasks: 卸载会等这些任务结束；现在就撤掉，用卸载时的「强制卸载」。
       gone: 已被清理或超过保留期，不会再恢复。
       throttled: 等一分钟再试；连续重试只会继续被拒。
       rejected: 按提示改好输入再试一次。
@@ -46,6 +48,11 @@ common:
     reload: 重新加载
     copy: 复制详情
     request_id: '请求 ID：{id}'
+  uninstall_in_flight:
+    title: 还有任务在跑
+    body: 卸载会删掉这个实例装出的能力与源，而这些能力上还有在跑的任务。
+    note: 强制卸载后它们仍按装的时候那份定义跑完，只是新的触发不再命中它。想等它们跑完，就取消、稍后再试。
+    confirm: 强制卸载
   dialog:
     title:
       confirm: 确认操作
@@ -103,10 +110,15 @@ common:
         ja: 日本語に切り替える
         es: Cambiar a español
       dismiss:
-        zh-CN: 关闭语言提示
-        en: Dismiss language hint
-        ja: 言語のヒントを閉じる
-        es: Cerrar el aviso de idioma
+        zh-CN: 不再提示
+        en: "Don't show again"
+        ja: 今後表示しない
+        es: "No volver a mostrar"
+      keep:
+        zh-CN: '保持{lang}'
+        en: Keep {lang}
+        ja: '{lang}のまま'
+        es: Mantener {lang}
   sidebar:
     deployment: 私有化部署 · 主工作台
   footer:
@@ -245,18 +257,18 @@ index:
     subtitle: Agent 上报 · 事件流 · 任务链
     recommended: 推荐方式
     copy: 复制
-    cmd_install: pi install npm:pi-anotify
-    steps_short: 装插件 → 登录授权 → 收通知
+    cmd_install: 'curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh'
+    steps_short: 登录授权 → 建源 → 上报事件
     copy_prompt: 复制完整指引
     docs: 查看文档 →
     curl_example_title: 部署完成
-    cmd_a: '请为我安装 anotify 通知插件：
+    cmd_a: '请帮我把 Agent 的完成事件接到 Anotify：
 
-      1. 运行 pi install npm:pi-anotify
+      1. 运行 curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh，按提示在浏览器批准授权，凭证会写到本机
 
-      2. 运行 sh ~/.pi/agent/npm/node_modules/pi-anotify/common/login.sh
+      2. 在 sources.html 新建一个手动源，名字用 agent
 
-      3. 把终端里显示的授权链接或验证码告诉我，我在浏览器批准后告诉你结果
+      3. 按 docs.html#agent 里的示例，在 Agent 结束时上报一条事件
 
       '
   summary: '累计 {total} 条事件，今天 {today} 条。'
@@ -335,16 +347,6 @@ message:
   back_events: '返回事件流'
   missing_id_hint: 深链需要带上任务 id，例如 message.html?id=tsk_xxx。
   not_found_hint: 任务不存在——可能已被清理，或不属于当前命名空间。
-  task_state:
-    pending: 排队中
-    assigned: 已派发
-    acked: 已接单
-    running: 执行中
-    succeeded: 成功
-    failed: 失败
-    canceled: 已取消
-    abandoned: 已放弃
-    lease_expired: '执行授权过期'
   node:
     central: 中枢执行
   chain:
@@ -362,6 +364,23 @@ message:
     attempt: "尝试 / 上限"
     cancel: "取消任务"
     abandon: "放弃任务"
+    rerun: "重跑"
+    rerun_edit: "修改参数后重跑"
+    rerun_title: "重跑 {name}"
+    rerun_version: "版本"
+    rerun_version_live: "当前 v{n}（你修改后的版本）"
+    rerun_version_live_unknown: "当前版本"
+    rerun_version_original: "原版本 v{n}"
+    rerun_note: "这会新建一个任务，原任务保持不变。"
+    rerun_params_hint: "参数复制自原任务，并按所选版本的参数契约归一（补默认值、忽略契约外的字段）；不合契约会被拒绝，改用「修改参数后重跑」。"
+    rerun_running: "重跑中…"
+    rerun_gone: "这个能力已删除或已改名，无法重跑。"
+    rerun_prefill_unavailable: "浏览器不允许暂存参数（存储不可用），请到能力页手动重填。"
+    rerun_of_prefix: "这是"
+    rerun_of_suffix: "的重跑。"
+    no_retry_attempt: "第 {n} 次执行 · 不会自动重试"
+    retry_note: "不会自动重试：这个能力没有勾选「允许自动重试」。"
+    no_retry_none: "不会自动重试"
     confirm_cancel: "确认取消此任务？将撤销执行授权并停止当前执行。"
     confirm_abandon: "确认放弃此任务？停止执行且不自动重试。"
     params: "任务输入参数"
@@ -458,7 +477,7 @@ login:
       err_rate_limited: 注册过于频繁，请稍后再试。
       success: 注册成功！正在进入工作台…
   ios_tip_label: iOS 用户：
-  ios_tip: 要接收推送通知，请先用 Safari 打开本站，点「共享 → 添加到主屏幕」，再从主屏幕图标打开并登录。
+  ios_tip: 在 iOS 上请先用 Safari 打开本站，点「共享 → 添加到主屏幕」，再从主屏幕图标打开并登录。
   recovery_soon: ''
   recovery:
     toggle: 无法使用 Passkey？用恢复码登录
@@ -529,6 +548,8 @@ keys:
     last_used: 最近使用
     status: 状态
     actions: 操作
+  caption:
+    my_keys: 我的 API Keys
   security:
     title: Key 的安全实践
     point1_prefix: Key 明文
@@ -546,10 +567,10 @@ keys:
     subtitle: 给它起个名字，并选择权限范围
     name_label: 名称
     name_placeholder: 例如：本地开发 / CI 流水线 / 生产 Agent
-    scope_label: 权限范围（可多选，最小化原则）
+    scope_label: 权限范围
     scope_send_label: 上报
-    scope_send_desc: Agent / CI 用来 POST 通知。前缀 ant_live_
-    scope_hint: 权限最小化：上报与接收分开，泄露一个 Key 不会波及另一头。
+    scope_send_desc: Agent / CI 用来 POST 事件。前缀 ant_live_
+    scope_hint: 这个 Key 只能上报事件，读不到控制台里的任何数据。
     cancel: 取消
     generate: 生成 Key
     generating: 生成中…
@@ -700,6 +721,10 @@ docs:
     method: 方法
     path: 路径
     desc: 说明
+  caption:
+    endpoints: 端点列表
+    ops: 各操作摘要
+    params: 参数说明
   back_top: 返回顶部
   toc:
     agent: 接入 Agent
@@ -753,14 +778,14 @@ docs:
     optional: 可选
     params:
       title: 事件字段
-      source: 事件来源。它同时是起点能力的名字（如 github、cron、http）。
+      source: 事件来源：命名空间内的源名（不是能力名）。源必须先存在，否则返回 404。
       type: 事件类型，对该来源有意义的名字（如 pull_request.opened）。
       payload: 事件载荷，原样传给下游任务的 params。
-      idem: '去重键。同一 source + idemKey 重复提交只产生一个事件。'
-      trace: 指定 trace。不填则新建一条。
+      idem: '去重键。同一 source + id 重复提交只产生一个事件。'
     note: 事件入库即返回 200。即使派发失败也是 200——事件不会因为下游出错而丢失，你可以稍后重放。
     curl:
       title: curl 示例
+      prereq: '示例里的源 <code class="doc-code">agent</code> 必须先建好（见「接入 Agent」第 1 步），否则照抄会得到 404 source not found。'
   node:
     intro: '节点是跑代码的地方。它主动连中枢、声明自己能跑哪些能力，然后接收 assign 帧干活。'
     connect:
@@ -776,17 +801,20 @@ docs:
   your_domain: 你的域名
   agent:
     title: 接入 Agent
-    intro: Anotify 的核心场景：<b class="doc-em">Agent 完成任务后，把通知自动送到你的所有设备</b>。接入只需两步——创建一个上报 Key，然后在任务结束时发一个 POST 请求。
+    intro: Anotify 的核心场景：<b class="doc-em">Agent 完成任务后，这条完成事件进入事件流</b>，并沿源的下游表派发给能力。接入只需两步——先建源和上报 Key，然后在任务结束时发一个 POST 请求。
     step1:
-      title: 创建上报 Key
-      desc: 到 <a href="keys.html" class="doc-link">API Keys</a> 页新建一个 <code class="doc-code">notify:send</code> 权限的 Key（前缀 <code class="doc-code">ant_live_</code>），立即保存。
+      title: 创建源与上报 Key
+      desc: 到 <a href="sources.html" class="doc-link">源</a> 页新建一个手动源（示例用 <code class="doc-code">agent</code>）；再到 <a href="keys.html" class="doc-link">API Keys</a> 页新建一个 <code class="doc-code">notify:send</code> 权限的 Key，立即保存。
     step2:
       title: 任务结束时上报
       desc: 在 Agent 结束事件（如 pi 的 <code class="doc-code">agent_settled</code>）或脚本末尾，携带 Key 发 <code class="doc-code">POST /v1/namespaces/{namespace}/events</code>（namespace 换成你的命名空间）。
+    login:
+      title: 也可以用脚本代建 Key
+      note: '在本机运行下面的命令并在浏览器里批准，凭证会写到 <code class="doc-code">~/.config/anotify/credentials.json</code>。<code class="doc-code">ANOTIFY_BASE_URL</code> 与命令里的域名都换成你的中枢地址（两处一致）——脚本只从它或第一个位置参数取地址，缺了就退出。'
     curl:
-      title: 最小接入 · 一行 curl 让通知送到所有设备
+      title: 最小接入 · 一行 curl 上报一条事件
     journey:
-      title: 一条通知的旅程
+      title: 一条事件的旅程
   api:
     title: API 概览
     base_url: Base URL
@@ -799,22 +827,22 @@ docs:
       tasks: '任务列表（事件流）'
       notifications: 通知历史列表
       node_stream: 节点 WebSocket 协议
-      stream: WebSocket 长连接接收
+      stream: 节点长连接（节点协议）
       keys_list: API Key 列表
       keys_create: 新建 API Key
       passkey: Passkey 注册 / 登录
   auth:
     title: 认证方式
-    intro: 两种凭证，对应两类调用方。<b class="doc-em">权限最小化</b>：上报与接收分开，泄露一个 Key 不会波及另一头。
+    intro: 两种凭证，对应两类调用方。<b class="doc-em">权限最小化</b>：API Key 只能上报事件，控制台读写只走会话 Cookie。
     key:
       title: API Key（Bearer）
-      li1: · 用于 Agent 上报 / 接收端长连接
+      li1: · 用于 Agent 与 CI 上报事件
       li2: '· Header：<code class="doc-code">Authorization: Bearer ant_…</code>'
       li3: '· scope：<code class="doc-code">notify:send</code>（事件入口 <code class="doc-code">POST /v1/namespaces/{ns}/events</code>）'
       li4: · 服务端只存 argon2id 哈希，明文仅创建时展示一次
     passkey:
       title: 会话 Cookie
-      li1: · 用于工作台浏览器访问（总览 / 设备 / Keys 管理）
+      li1: · 用于工作台浏览器访问（总览 / 事件 / Keys 管理）
       li2: · WebAuthn 无密码登录，生物识别或设备密钥
       li3: · httpOnly Cookie，多端会话独立、可单独吊销
       li4: · 跨设备：平台同步 / 一次性连接引导 / 恢复码兜底
@@ -833,6 +861,7 @@ cliauth:
   entry:
     heading: 输入授权码
     sub: 在终端运行登录脚本后，输入终端显示的 8 位短码完成授权
+    code_label: 终端显示的 8 位授权码
     placeholder: XXXX-XXXX
     hint: 短码 10 分钟内有效 · 不区分大小写 · 不含 0/O、1/I 等易混淆字符
     continue: 继续
@@ -847,12 +876,8 @@ cliauth:
     switch_prefix: 不是
     switch_suffix: ？退出并切换账号 →
     scopes_label: 权限范围（至少选择一项）
-    scope_send_label: 发送通知
-    scope_send_desc: 允许 Agent 发送通知
-    scope_receive_label: 接收通知
-    scope_receive_desc: 接收 / 订阅通知
-    scope_read_label: 查看设备
-    scope_read_desc: 查看设备列表
+    scope_send_label: 上报事件
+    scope_send_desc: 允许 Agent 与 CI 上报事件
     scopes_required: 请至少选择一个权限范围
     approve: 批准授权
     deny: 拒绝
@@ -924,6 +949,7 @@ passkeyenroll:
   entry:
     heading: 输入添加短码
     sub: 在已登录设备的「安全与登录」页发起添加后，输入其显示的 8 位短码
+    code_label: 另一台设备上显示的 8 位添加码
     continue: 继续
     busy: 正在查找会话…
     not_found: 未找到该短码对应的会话，请核对后重试
@@ -998,6 +1024,10 @@ admin:
   tab:
     users: 用户管理
     messages: 全局消息
+    sessions: 活跃会话
+  caption:
+    users: 用户
+    messages: 消息
     sessions: 活跃会话
   users:
     user: 用户
@@ -1386,6 +1416,7 @@ caps:
   test:
     title: '试跑一次'
     title_named: '试跑能力 {name}'
+    rerun_from: "已带入任务 {task} 的参数；版本默认当前版本。"
     hint: '试跑会真的建任务并派发（不是预览）：事件带 origin=test 标记，统计口径不计入。'
     version: '版本'
     version_hint: '默认当前 live 版本；显式版本必须已存在。'
@@ -1430,20 +1461,43 @@ caps:
     cancel: '取消'
     created: '已从 YAML 创建能力'
     empty: '请先粘贴 YAML 文档'
+code:
+  event_reason:
+    Ingested: 已接收
+    Pruned: 已剪枝
+  cond_status:
+    "True": 正常
+    "False": 不满足
+    Unknown: 未知
+  cond_reason:
+    Valid: 正常
+    Invalid: 定义不合法
+    NoMatchingNode: 没有节点声明这个能力
+    CommandMissing: 没有配置启动命令
+    ValueMissing: 缺少必填值
+    ConfigPending: 配置还没下发到节点
+    NodeOffline: 没有在线节点能执行它
+    NamespaceUnauthorized: 节点没有授权到本命名空间
+    NotFound: 下游引用的能力不存在
+    NotDeployed: 还没有部署到任何节点
+    Stale: 节点上的版本已过期
+  item_state:
+    ok: 正常
+    no_node: 无可用节点
+  deploy_state:
+    applied: 已部署
+    pending: 部署中
+    failed: 部署失败
 prune:
-  no_edge: 没有接候选
-  no_target: '源没有目标'
-  no_capability: 目标能力不存在
+  no_target: 源没有目标
+  event_schema: 事件载荷不符合源声明的载荷契约
   param_schema: 参数不满足目标契约
-  param_missing: 缺必填参数
   param_type: 参数类型不符
-  no_node: 目标能力没有在线节点
-  foreign_user: 跨命名空间/跨用户
-  event_schema: '事件载荷不符合源声明的载荷契约'
-  target_not_declared: '目标不在本能力的 next 里（先声明下游再 emit）'
+  param_missing: 缺必填参数
+  capability_disabled: 目标能力已停用
+  no_match: 事件类型不在目标的 match.types 里
   max_hops: 超出 hop 预算（链路太深）
   budget: 本次 trace 任务数超出预算
-  no_impl: 目标是占位实现（noop），中枢不会执行它
 nodes:
   title: 节点
   subtitle: '节点自己知道怎么跑某个能力，中枢只告诉它"做什么"。'
@@ -1482,6 +1536,7 @@ nodes:
       bad_sha: 服务端二进制可能被改动，已拒绝
       download_failed: 节点下载 agent 二进制失败
       not_supported: 这个平台不支持自替换（例如容器内只读文件系统）
+      drain_unconfirmed: '节点排空未完成（还有进程组未确认退出），本次不替换二进制，节点已恢复接单'
       node_offline: 节点离线，连不上它
       agent_binary_unavailable: 服务端没带 agent 二进制
   status:
@@ -1554,31 +1609,59 @@ nodes:
     title: "节点与配置"
     subtitle: "登记节点 · 在线与配置状态 · 逐台改配置"
     register: "登记节点"
-    name: "集群唯一名称"
-    create: "登记并签发身份令牌"
-    cancel: "关闭并清除明文"
+    name: "节点名字"
+    cancel: "取消"
     refresh: '刷新'
     loading: "正在读取…"
-    empty: "尚无集群节点；先登记，签发令牌，再在本机安装。"
+    empty: "还没有节点。节点是真正执行能力的机器，登记一台开始吧。"
     token: "节点身份令牌"
-    token_warning: "明文只返回本次；这是长期身份凭证，不是一次性 bootstrap，无 expiresAt。丢失请显式轮换；旧令牌及旧会话失去授权。勿放入 URL、日志或 vars。"
+    token_warning: "令牌只显示这一次，相当于这台机器的密码。关掉之前请先复制；丢了可以在节点页「轮换令牌」。"
+    wizard_step_env: "名字与环境"
+    wizard_step_cmd: "安装命令"
+    wizard_step_wait: "等待上线"
+    wizard_name_ph: "build-01"
+    wizard_name_hint: "小写字母、数字和 - . _，以字母或数字开头，最长 63 位。例如 build-01"
+    wizard_name_invalid: "只能用小写字母、数字和 - . _，并以字母或数字开头（最长 63 位）。例如 build-01"
+    wizard_name_taken: "这个名字已经被 {name} 使用，换一个，或去节点页轮换它的令牌。"
+    wizard_env_legend: "运行环境"
+    wizard_env_user: "Linux 服务器（普通用户，脚本会用 sudo）"
+    wizard_env_root: "以 root 登录的服务器 / 容器"
+    wizard_env_download: "只下载，进程我自己管"
+    wizard_ns_legend: "这台节点服务哪些命名空间"
+    wizard_ns_all: "全部"
+    wizard_ns_loading: "正在读取命名空间…"
+    wizard_ns_none: "还没有命名空间；节点会服务全部。"
+    wizard_ns_hint: "选「全部」时这台机器接所有命名空间的任务；只选一部分时，中枢只派这几处的任务给它。"
+    wizard_generate: "生成安装命令"
+    wizard_creating: "正在登记…"
+    wizard_cmd_title: "在 {name} 上执行"
+    wizard_copy_cmd: "复制命令"
+    wizard_cmd_hint: "在这台机器上用你的普通账号执行，不要加 sudo，也不要切到 root。脚本会下载、校验并启动 anode，需要权限时会提示你输入密码。"
+    wizard_hint_root: "以 root 登录或在容器里：命令已带上 --no-systemd，装好后按脚本最后打印的那一行启动 anode。"
+    wizard_hint_download: "只下载时：文件落在 ~/anode，不会装服务；装好后用下面的命令启动。"
+    wizard_waiting: "正在等待 {name} 连接…（已等 {elapsed}）"
+    wizard_online: "{name} 已连接 · {host} · {os}/{arch}"
+    wizard_timeout: "10 分钟内没有连上。常见原因：命令没执行完、机器访问不到 {hub}、令牌复制不完整。"
+    wizard_no_namespaces: "这台节点还没有可服务的命名空间：中枢授权与这台机器自己声明的范围没有交集。检查上一步的选择，或这台机器配置里的命名空间列表。"
+    wizard_later: "稍后再说"
+    wizard_open: "查看节点"
+    wizard_manual: "手工安装（可选）"
+    wizard_manual_hint: "用上面的命令就不用管这里"
+    wizard_manual_setup: "本机启动命令"
+    wizard_reinstall_title: "这台节点离线"
+    wizard_reinstall: "重新安装这台节点"
+    wizard_reinstall_hint: "离线时可以重新生成一条安装命令。这会给这台节点换一把新令牌，旧令牌与旧会话立刻失效。"
+    wizard_reinstall_confirm: "重新安装 {name}？会签发新令牌，旧令牌立刻失效，需要在这台机器上重跑安装命令。"
     rotate: "轮换身份令牌"
     more: '更多操作'
     rotate_confirm: "轮换 {name} 的身份令牌？轮换后这台节点会立刻断开，直到你用新令牌重装或更新 anode.yaml 并重启。"
     bootstrap_title: "一条命令安装节点"
-    bootstrap_hint: "这条命令会下载并校验节点二进制、向中枢预检身份、写入配置与服务单元，然后启动服务；需要特权时脚本自己问你密码，不要在命令前加 sudo。明文令牌只在本面板显示一次，关闭后不可再取回。"
-    copy_bootstrap: "复制安装命令"
-    local_setup: "本机配置与三个公开命令"
     setup_hint: '先保存 anode.yaml，再运行 install 或 serve；安装使用已签发的令牌，不会自动登记。ANOTIFY_ARTIFACT_DIR 由节点提供，诊断只展示名字/来源，不导出绝对路径。'
-    copy_emit: "复制 emit 命令"
-    emit_hint: "这一行用的是本实例已存在的「{cap}」。emit 由节点上的 agent 在任务内执行（会自动带上任务令牌），不要在你的终端直接跑。"
-    emit_none: "这个实例还没有能力 —— 先建一个，这条命令才有意义。"
-    emit_create: "去建一个能力 →"
     online: "在线"
     offline: "离线"
     unknown: "未知（没有明确本机断言）"
     occupied: "占用（运行、预留或回收中）"
-    idle: "空闲（busy=false）"
+    idle: "空闲"
     slots: "物理槽位事实"
     slot_note: "只有有效 slot 上的 busy=false 是空闲；slot 0 有效。Task 终态不表示进程组已回收；缺 busy/instances 不推断空闲。"
     effective_namespaces: "生效授权（申报 ∩ 中枢授权）"
@@ -2359,7 +2442,7 @@ ui:
     delta_na: 暂无对比
     spark: 近 7 日趋势
   index:
-    quickstart_hint: 一句话让 Agent 自动装好
+    quickstart_hint: 一条命令拿到本机上报凭证
     pull_hint: 下拉刷新
     pull_ready: 松开刷新
     pull_loading: 正在刷新…

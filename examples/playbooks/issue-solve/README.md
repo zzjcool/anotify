@@ -35,7 +35,7 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
 ```sh
 # 1. 上传包（POST 整个目录：playbook.yaml + capabilities/ + sources/）
 # 2. 安装，values 形如 values.demo.json（repo 就是仓库名）
-# 3. 把三个能力部署到至少一台节点（它们要能跑 curl）
+# 3. 把三个能力部署到至少一台节点（它们要能跑 curl 与 jq：claim/dispatch/gate 都用 jq 读写 JSON，#804）
 # 4. GET 这个源，status.hookUrl 就是触发地址
 ```
 

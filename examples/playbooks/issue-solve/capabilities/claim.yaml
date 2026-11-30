@@ -17,7 +17,7 @@ spec:
     - '{{values.project}}-issue-dispatch'
     - '{{values.project}}-issue-gate'
   requires:
-    commands: [curl, grep, sed]
+    commands: [curl, grep, jq]
   lifecycle:
     idempotent: true
     maxAttempts: 3  # 两次 emit 都带 --id：重跑不会重复派发/重复造单（#669）
@@ -39,6 +39,15 @@ spec:
         mkdir -p "${ANOTIFY_ARTIFACT_DIR}"
         art_dir=${ANOTIFY_ARTIFACT_DIR}
 
+        emit_event() {
+          _target="$1"; shift
+          jq -n "$@" > "${art_dir}/emit.json"
+          _receipt=$(anode emit "${_target}" --data-file "${art_dir}/emit.json")
+          case "${_receipt}" in
+            *'"pruned"'*) echo "emit 被剪枝（${_target}）：${_receipt}" >&2; return 1 ;;
+          esac
+        }
+
         auth=''
         if [ -n "${token_file}" ] && [ -r "${token_file}" ]; then
           auth="authorization: Bearer $(tr -d '\n' < "${token_file}")"
@@ -53,14 +62,12 @@ spec:
           fi
         }
 
-        json_str() {
-          printf '%s' "$1" | tr '\n\t' '  ' | sed 's/\\/\\\\/g; s/"/\\"/g'
-        }
-
         verdict() {
           _kind="$1"; _reason="$2"; _detail="${3:-}"
-          printf '{"verdict":"%s","repo":"%s","issue":%s,"reason":"%s","detail":"%s"}\n' \
-            "${_kind}" "${repo}" "${issue}" "${_reason}" "${_detail}" > "${art_dir}/verdict.json"
+          jq -n --arg verdict "${_kind}" --arg repo "${repo}" --argjson issue "${issue}" \
+            --arg reason "${_reason}" --arg detail "${_detail}" \
+            '{verdict: $verdict, repo: $repo, issue: $issue, reason: $reason, detail: $detail}' \
+            > "${art_dir}/verdict.json"
           echo "claim: ${_kind} — ${_reason}${_detail:+ (${_detail})}"
         }
 
@@ -78,7 +85,7 @@ spec:
           exit 0
         fi
 
-        title=$(sed -n 's/.*"title": *"\([^"]*\)".*/\1/p' "${art_dir}/issue.json" | head -1 | tr -d '\n')
+        title=$(jq -r '.title // ""' "${art_dir}/issue.json")
 
         code=$(get "${api}/repos/${repo}/pulls?state=open&per_page=100" "${art_dir}/pulls.json")
         if [ "${code}" = "200" ] && grep -Eqi "(close[sd]?|fix(e[sd])?|resolve[sd]?)[a-z ]*#${issue}([^0-9]|$)" "${art_dir}/pulls.json"; then
