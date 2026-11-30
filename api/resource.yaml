@@ -2538,9 +2538,8 @@ components:
       description: |
         身份域（auth / admin / keys / passkey-enroll / cli-auth）的**唯一**
         错误体：`{"error": "<人话或机器码>"}`。它**不是** Status 信封。
-        两种产生点形状相同、`Content-Type` 不同：
-        - 中间件（`internal/auth/*`）用 `http.Error` → `text/plain` 且正文带换行；
-        - handler（`writeErr`）用 `writeJSON` → `application/json`。
+        中间件（`internal/auth/*` 的 `writeAuthError`）与 handler（`writeErr`）都发
+        `application/json; charset=utf-8`。
         列入本文件是为了让 spec 说实话，而不是假装所有错误都是 Status。
       required: [error]
       properties:
@@ -4778,7 +4777,7 @@ components:
       properties:
         phase:
           type: string
-          description: "pending / waiting_for_slot / running / succeeded / failed / cancelled / abandoned"
+          description: "pending / running / succeeded / failed / cancelled / abandoned"
         waitingReason:
           type: [string, 'null']
         nextAttemptAt:
@@ -5047,9 +5046,8 @@ components:
           schema: {$ref: '#/components/schemas/Status'}
     AuthError401:
       description: |
-        未登录/凭据无效。`Content-Type` 有两种：中间件用 `http.Error` →
-        `text/plain`（正文带换行），handler 用 `writeErr` → `application/json`；
-        两种的 body 都是 `{"error": "..."}`。
+        未登录/凭据无效。中间件（`writeAuthError`）与 handler（`writeErr`）都发
+        `application/json; charset=utf-8`，body 都是 `{"error": "..."}`。
       content:
         application/json:
           schema: {$ref: '#/components/schemas/AuthError'}

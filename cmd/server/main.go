@@ -12,16 +12,24 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/server"
 	"github.com/zzjcool/anotify/internal/version"
 )
+
+const shutdownTimeout = 20 * time.Second
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: anotify")
@@ -30,14 +38,18 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  anotify -h         本帮助")
 }
 
-// versionLine 是 --version 的唯一一行输出：version.String() = Version+Commit，
-// 与节点 anode 的 main.version 注入值同形（中枢拿它当升级目标版本）。
+// versionLine 是 --version 的唯一一行输出（version.String() = Version+Commit；中枢拿它当节点升级的目标版本）。
 func versionLine() string {
 	built := version.BuiltAt
 	if built == "" {
 		built = "unknown"
 	}
 	return fmt.Sprintf("anotify %s (%s)", version.String(), built)
+}
+
+// newAppContext 的 ctx 不能以信号 ctx 为父：父 ctx 取消会连带取消子 ctx，SIGTERM 就会在 srv.Shutdown 之前打断后台循环（#806 review）。
+func newAppContext() (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.Background())
 }
 
 func main() {
@@ -54,7 +66,6 @@ func main() {
 
 	cfg := server.FromEnv()
 
-	// 初始化结构化日志（在所有其他操作之前）
 	logging.Init(cfg.LogLevel, cfg.LogFormat)
 
 	if err := cfg.Validate(); err != nil {
@@ -65,22 +76,81 @@ func main() {
 		os.Exit(1)
 	}
 
-	mux := server.NewMux(cfg)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := newAppContext()
+	defer cancel()
 
-	slog.Info("server started",
-		"event", "server.start",
-		"addr", cfg.Addr,
-		"static_dir", cfg.StaticDir,
-		"cdn_prefix", cfg.CDNPrefix,
-		"log_level", cfg.LogLevel,
-		"log_format", cfg.LogFormat,
-		"version", version.String(),
-	)
-	if err := http.ListenAndServe(cfg.Addr, mux); err != nil {
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
 		slog.Error("server listen failed",
 			"event", "server.fatal",
 			"error", err.Error(),
 		)
 		os.Exit(1)
 	}
+
+	app := server.NewApp(ctx, cfg)
+
+	slog.Info("server started",
+		"event", "server.start",
+		"addr", ln.Addr().String(),
+		"static_dir", cfg.StaticDir,
+		"cdn_prefix", cfg.CDNPrefix,
+		"log_level", cfg.LogLevel,
+		"log_format", cfg.LogFormat,
+		"version", version.String(),
+	)
+	if err := serve(sigCtx, cancel, app, ln); err != nil {
+		slog.Error("server stopped on error",
+			"event", "server.fatal",
+			"error", err.Error(),
+		)
+		os.Exit(1)
+	}
+}
+
+// serve 在 ln 上起 HTTP 服务并按契约收尾（#259 / #340）：收到信号（或入口自己出错）→ 先关 HTTP 入口 → cancel → WaitBackground → 关库。
+func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener) error {
+	srv := &http.Server{Addr: ln.Addr().String(), Handler: app.Handler}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+
+	var runErr error
+	select {
+	case err := <-serveErr:
+		if !errors.Is(err, http.ErrServerClosed) {
+			runErr = err
+		}
+	case <-sigCtx.Done():
+	}
+
+	slog.Info("server stopping",
+		"event", "server.shutdown.begin",
+		"addr", srv.Addr,
+	)
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	shutdownErr := srv.Shutdown(shutdownCtx)
+	shutdownCancel()
+	if shutdownErr != nil {
+		slog.Warn("in-flight requests still running after shutdown timeout; closing anyway",
+			"event", "server.shutdown.timeout",
+			"addr", srv.Addr,
+			"error", shutdownErr.Error(),
+		)
+	}
+
+	cancel()
+	app.WaitBackground()
+	if closeErr := app.DB.Close(); closeErr != nil {
+		slog.Warn("database close failed",
+			"event", "server.shutdown.db_close_failed",
+			"error", closeErr.Error(),
+		)
+	}
+	slog.Info("server stopped",
+		"event", "server.shutdown.done",
+		"addr", srv.Addr,
+	)
+	return runErr
 }

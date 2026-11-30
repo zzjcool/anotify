@@ -12,8 +12,8 @@ info:
     `adminSession`（会话 + 超管，两层中间件）。匿名端点逐个显式写 `security: []`。
 
     错误体形状：本域 4xx/5xx **全部是 `AuthError*`**（`{"error":"..."}`）——会话/超管/API-key
-    中间件用 `http.Error`，handler 用 `writeErr`，两者 body 同形（`Content-Type` 不同：前者
-    `text/plain`、后者 `application/json`）。**唯一例外**是 CLI / Passkey 授权流程的 409：
+    中间件与 handler（`writeErr`）都发 `application/json; charset=utf-8`，body 同形（#806）。
+    **唯一例外**是 CLI / Passkey 授权流程的 409：
     终态冲突回 `{"status":"<当前状态>"}`、已消费回 `{"error":"..."}`，故挂 `AuthFlow409`
     （`oneOf` 两形状）。所有组件定义都在 `./resource.yaml`。
 
@@ -1449,7 +1449,8 @@ paths:
         这个实体，硬留只能返回空列表。管理后台前端因此无需改动，只是看到的内容从「推过的通知」
         变成「进来的事件」。
 
-        `limit` 缺省 50；非正整数或 `> 500` 都回落到 50（不是钳到上限）。空列表是 `[]`。
+        `limit` 缺省 50；非整数 → `400`；`<= 0` 按 50 处理，`> 500` 钳到 500（不是回落 50）。
+        空列表是 `[]`。
       operationId: listAdminMessages
       security: [{ adminSession: [] }]
       parameters:
@@ -1457,13 +1458,14 @@ paths:
           in: query
           required: false
           schema: { type: integer, default: 50 }
-          description: 返回条数（1–500；其它值按默认 50 处理）
+          description: 返回条数。非整数 → 400；`<=0` 按 50 处理，`>500` 钳到 500。
       responses:
         "200":
           description: 全站事件列表
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminEventList" }
+        "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }

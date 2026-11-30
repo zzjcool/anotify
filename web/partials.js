@@ -2382,8 +2382,8 @@
 		err.status = status;
 		err.detail = message;
 		// #378：错误详情可复制 —— 把服务端的 request_id 一并留在错误对象上。
-		// 目前中枢只把它写进访问日志（internal/server/middleware.go），响应头里没有；
-		// 所以这里是「有就用」：将来网关/反向代理回 `X-Request-Id`，前端零改动就能显示。
+		// 中枢在 accessLog 里把它同时写进访问日志和 `X-Request-Id` 响应头（#806）；
+		// 这里仍是「有就用」：网关/反向代理若改写或补齐这个头，前端零改动。
 		if (requestId) err.requestId = String(requestId);
 		if (isStatus) {
 			err.code = st.code != null ? st.code : status;

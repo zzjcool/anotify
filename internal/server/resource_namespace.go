@@ -196,7 +196,7 @@ func (a *namespaceAPI) statusOf(ctx context.Context, ns *store.Namespace) (names
 
 // counted 取「带派生计数」的命名空间行（传进来的行可以只带身份列）。
 //
-// 走列表查询而不是新增 store 入口（D0.9）：一套部署的命名空间是「几十个」量级，
+// 走列表查询而不是给单行读加计数：一套部署的命名空间是「几十个」量级，
 // 这点开销换来单对象读、PATCH 响应与列表读**同一份计数口径**。
 func (a *namespaceAPI) counted(ctx context.Context, ns *store.Namespace) (*store.Namespace, error) {
 	list, err := a.d.DB.ListNamespaces(ctx)
@@ -247,7 +247,7 @@ func (a *namespaceAPI) resolve(r *http.Request) (*store.Namespace, error) {
 	if err := a.d.DB.AuthorizeNamespace(r.Context(), userID, ns.ID); err != nil {
 		return nil, err
 	}
-	return ns, nil
+	return a.counted(r.Context(), ns)
 }
 
 // ---------- Namespace CRUD ----------
