@@ -457,6 +457,12 @@
 		return "";
 	}
 
+	function phaseLabel(st, t) {
+		const A = window.Anotify;
+		if (A && A.codeLabel) return A.codeLabel("phase", st);
+		return t ? t("message.v4.phase." + st, st) : String(st || "");
+	}
+
 	// ==================== 流向图（静态配置） ====================
 
 	/**
@@ -954,7 +960,7 @@
 					tk.startedSec != null && tk.finishedSec != null
 						? (tk.finishedSec - tk.startedSec) * 1000
 						: null;
-				const bits = [st];
+				const bits = [phaseLabel(st, t)];
 				if (dur != null) bits.push(fmtDur(dur));
 				if (hits.length > 1) bits.push("×" + hits.length);
 				// 结构身份也要在场：终端能力（空 next）旁边没有别的节点，
@@ -1063,7 +1069,7 @@
 					tk.startedSec != null && tk.finishedSec != null
 						? (tk.finishedSec - tk.startedSec) * 1000
 						: null;
-				const bits = [st];
+				const bits = [phaseLabel(st, t)];
 				if (dur != null) bits.push(fmtDur(dur));
 				if (tk.attempt > 1) bits.push("×" + tk.attempt);
 				return {
