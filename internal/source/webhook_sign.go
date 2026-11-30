@@ -22,13 +22,14 @@ const HookSignatureHeader = "X-Anotify-Signature"
 // HookSignatureGitHub 是 `config.signature.scheme: github-sha256` 的头名（算法同缺省口径）。
 const HookSignatureGitHub = "X-Hub-Signature-256"
 
+const HookGitHubDeliveryHeader = "X-GitHub-Delivery"
+
 // HookSignatureScheme 是签名值的算法前缀（`sha256=<hex>`）。
 //
 // 只有这一种：不认识的算法一律按「不合法」拒，而不是回落到 sha256 或忽略前缀——
 // 忽略前缀会让 `md5=...` 这种明显不是我们签的值看起来「校验通过」。
 const HookSignatureScheme = "sha256="
 
-// hookSignatureHexLen 是 hex 段的长度（sha256 = 32 字节 = 64 个 hex 字符）。
 const hookSignatureHexLen = sha256.Size * 2
 
 // ErrHookSignature 表示签名缺失 / 格式不合法 / 与 body 不匹配。

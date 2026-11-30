@@ -13,10 +13,7 @@ import (
 )
 
 // 密码登录（第二套登录模型，契约 §3）：与 Passkey 并存，不替代它。
-//
-// 不变量：**每个账号至少保留一种登录方式**（≥1 Passkey 或已设置密码）。
-// 删除最后一个 Passkey 与移除密码这两条路径各自守一半，守卫在 store 写入之前
-// ——宁可拒绝，也不让账号变成"谁也进不去"。
+// 不变量：每个账号至少保留一种登录方式（≥1 Passkey 或已设置密码），两条删除路径各守一半。
 
 const (
 	// PasswordMinLen / PasswordMaxLen 按 **rune** 计（中文密码 8 个汉字即合格）。
@@ -25,9 +22,9 @@ const (
 )
 
 var (
-	// ErrPasswordNotSet：账号存在但没有设置密码（只能走 Passkey）。
-	ErrPasswordNotSet = errors.New("auth: 该账户未设置密码")
-	// ErrInvalidCredentials：登录失败的唯一对外说法——不区分「用户不存在 / 密码错」，避免枚举。
+	// ErrInvalidCredentials：登录失败的唯一对外说法——不区分「用户不存在 / 密码错 /
+	// 未设置密码」，避免枚举。旧的 ErrPasswordNotSet 已删除（#618）：它零生产者，而
+	// 那句话只有用户名正确才看得到，本身就是「账号存在且用 Passkey」的枚举信号。
 	ErrInvalidCredentials = errors.New("auth: 用户名或密码错误")
 	// ErrLastAuthMethod：会抹掉最后一种登录方式的操作被拒绝。
 	ErrLastAuthMethod = errors.New("auth: 至少保留一种登录方式：请先添加 Passkey 再移除密码")
@@ -87,20 +84,15 @@ func ValidatePassword(pw string) error {
 	return nil
 }
 
-// dummyPasswordOnce / dummyPasswordHash 是「查无用户」路径用的惰性 argon2id 哈希。
-//
-// 为什么要它：找到用户 → 校验哈希（~31ms）；找不到用户 → 立刻返回，
-// 两者耗时可差两个数量级，攻击者拿秒表就能枚举出哪些用户名存在。
-// 所以失败路径也要跑一次同参数的 argon2id。哈希在进程内只算一次（sync.Once）。
+// dummyPasswordOnce / dummyPasswordHash 是「查无用户」路径用的惰性 argon2id 哈希：找到用户
+// 要校验 ~31ms，找不到若立刻返回，秒表就能枚举用户名 —— 所以失败路径也跑一次同参哈希。
 var (
 	dummyPasswordOnce sync.Once
 	dummyPasswordHash string
 )
 
 // verifyDummyPassword 对所有明文跑一次 argon2id，只为消耗同样的时间，结果丢弃。
-//
-// 降级：dummy 哈希生成失败（熵源异常）时**不做校验也不 panic**——
-// 登录本来就要失败了，这里再炸一次只会把 401 变成 500。
+// dummy 哈希生成失败时不做校验也不 panic：登录本来就要失败，不该把 401 变成 500。
 func verifyDummyPassword(password string) {
 	dummyPasswordOnce.Do(func() {
 		h, err := hashKey("anotify-dummy-password")
@@ -131,11 +123,8 @@ func (s *Service) PasswordStatus(userID string) (*PasswordStatus, error) {
 	return &PasswordStatus{HasPassword: rec.Hash != "", UpdatedAt: rec.UpdatedAt}, nil
 }
 
-// SetPassword 设置或修改密码：设置（本来没有）忽略 currentPassword，
-// 修改（已有密码）**必须**校验 currentPassword。
-//
-// 不吊销已有会话（本轮契约）：改密码 ≠ 踢人下线，这一点与"忘记密码"流程不同。
-// 返回最新状态，调用方直接回给前端（省一次 GET）。
+// SetPassword 设置或修改密码：设置时忽略 currentPassword，修改时**必须**校验它；
+// 不吊销已有会话（改密码 ≠ 踢人下线），返回最新状态。
 func (s *Service) SetPassword(userID, currentPassword, newPassword string) (*PasswordStatus, error) {
 	rec, err := s.db.GetUserPassword(userID)
 	if err != nil {
@@ -172,10 +161,10 @@ func (s *Service) SetPassword(userID, currentPassword, newPassword string) (*Pas
 	return &PasswordStatus{HasPassword: true, UpdatedAt: now}, nil
 }
 
-// RemovePassword 移除密码。
-//
-// 守卫顺序：用户存在 → 已有密码（未设置即幂等成功）→ 旧密码正确 →
+// RemovePassword 移除密码。顺序：用户存在 → 已有密码（未设置即幂等成功）→ 旧密码正确 →
 // **至少还有一个 Passkey**（否则账号就彻底进不去了）→ 清空。
+//
+// 最后一步（判定 + 清空）在同一个写事务里（store.ClearUserPasswordGuarded），拆成两步时两个请求互相看不见（#609 A 的镜像）。
 func (s *Service) RemovePassword(userID, currentPassword string) error {
 	rec, err := s.db.GetUserPassword(userID)
 	if err != nil {
@@ -192,16 +181,12 @@ func (s *Service) RemovePassword(userID, currentPassword string) error {
 	if verr != nil || !ok {
 		return errCurrentPasswordWrong
 	}
-	passkeys, err := s.db.ListPasskeysByUser(userID)
-	if err != nil {
-		return fmt.Errorf("auth: 读取 Passkey 失败: %w", err)
-	}
-	if len(passkeys) == 0 {
-		// 最后一种登录方式：拒绝。前端按 409 展示 ErrLastAuthMethod 的文案。
-		return ErrLastAuthMethod
-	}
-	if err := s.db.ClearUserPassword(userID); err != nil {
-		return err
+	if err := s.db.ClearUserPasswordGuarded(userID); err != nil {
+		if errors.Is(err, store.ErrLastAuthMethod) {
+			// 最后一种登录方式：拒绝。前端按 409 展示 ErrLastAuthMethod 的文案。
+			return ErrLastAuthMethod
+		}
+		return fmt.Errorf("auth: 移除password失败: %w", err)
 	}
 	slog.Info("password removed",
 		"event", "auth.password.removed",
@@ -212,11 +197,10 @@ func (s *Service) RemovePassword(userID, currentPassword string) error {
 
 // LoginWithPassword 用 username + password 登录，返回会话 ID（调用方种 Cookie）。
 //
-// 错误纪律（防枚举 + 防计时侧信道）：
-//   - 「用户不存在 / 查库失败 / 验证器异常 / 密码错」一律 ErrInvalidCredentials；
-//   - 失败路径都跑过一次 argon2id（真哈希或 dummy 哈希），耗时与成功路径同量级；
-//   - 「未设置密码」「账户已禁用」是**另一类**错误：它们只有拿到正确用户名才看得到，
-//     且用户需要据此换一条路（Passkey / 找管理员），不给提示等于制造死胡同。
+// 错误纪律（防枚举 + 防计时侧信道）：「用户不存在 / 查库失败 / 验证器异常 / 密码错 /
+// **未设置密码**」一律 ErrInvalidCredentials（#618：旧实现把「未设置密码」单独回一句，
+// 而那句只有用户名正确才看得到），失败路径都跑一次 argon2id；「账户已禁用」仍是另一类
+// 错误（确实泄露存在性，但产品上必须告诉本人，靠限流兑）。
 func (s *Service) LoginWithPassword(username, password, deviceName string) (sessionID string, err error) {
 	if username == "" || password == "" {
 		return "", ErrInvalidCredentials
@@ -248,8 +232,10 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 		return "", fmt.Errorf("%w: %w", errLoginUnavailable, err)
 	}
 	if rec.Hash == "" {
-		// 文案带"请使用 Passkey 登录"：这条错误是给真人看的，必须告诉他还剩哪条路。
-		return "", fmt.Errorf("%w，请使用 Passkey 登录", ErrPasswordNotSet)
+		// 没设置密码：与「用户不存在 / 密码错」同一句（#618），并跑一次 dummy 校验抹平耗时，
+		// 否则这条分支明显更快，秒表照样能量出「账号存在但没密码」。
+		verifyDummyPassword(password)
+		return "", ErrInvalidCredentials
 	}
 	ok, verr := verifyKey(password, rec.Hash)
 	if verr != nil || !ok {
@@ -262,14 +248,12 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 	return sess.ID, nil
 }
 
-// RegisterWithPassword 用用户名 + 密码注册（不创建 Passkey）。
-// 返回会话 ID 与一次性恢复码（明文仅此一次）。
+// RegisterWithPassword 用用户名 + 密码注册（不创建 Passkey）：Passkey 仍是主路径，本条只
+// 服务「没有/不想用认证器」的用户，落库后的用户行必须与 Passkey 注册长得一样（命名空间 /
+// 内置能力 / 首用户 admin 判定）。
 //
-// 这是**第二条注册方式**：Passkey ceremony 仍是主路径（register/options + register），
-// 本条只服务「没有/不想用认证器」的用户。两条路径落库后的用户行必须长得一样
-// （同样的默认命名空间、同样的内置能力、同样的首用户 admin 判定），差别只有
-// 「有没有 Passkey 凭证」与「有没有密码列」。
-//
+// 原子性（契约 §A1）：用户行 + 命名空间 + 能力 + 密码哈希由 store.RegisterUserWithPassword
+// 在同一个事务里写入，任一步失败都不留用户行。
 // 原子性（契约 §A1）：用户行 + 默认命名空间 + 内置能力 + 密码哈希由
 // store.RegisterUserWithPassword 在**同一个事务**里写入。任何一步失败都不留用户行
 // ——不允许出现「有账号、但没有任何登录方式」的半成品。
