@@ -110,10 +110,15 @@ common:
         ja: 日本語に切り替える
         es: Cambiar a español
       dismiss:
-        zh-CN: 关闭语言提示
-        en: Dismiss language hint
-        ja: 言語のヒントを閉じる
-        es: Cerrar el aviso de idioma
+        zh-CN: 不再提示
+        en: "Don't show again"
+        ja: 今後表示しない
+        es: "No volver a mostrar"
+      keep:
+        zh-CN: '保持{lang}'
+        en: Keep {lang}
+        ja: '{lang}のまま'
+        es: Mantener {lang}
   sidebar:
     deployment: セルフホスト · メインワークスペース
   footer:
