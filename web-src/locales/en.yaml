@@ -826,8 +826,7 @@ docs:
       source: The source name inside the namespace (not a capability name). The source must already exist, otherwise 404.
       type: Event type, a name meaningful to that source (e.g. pull_request.opened).
       payload: Event payload, passed through verbatim as the downstream task params.
-      idem: 'De-duplication key. The same source + idemKey produces one event only.'
-      trace: Explicit Trace ID. A new trace is created when omitted.
+      id: 'External delivery de-duplication key. Within the retention window the same id counts as one event (receipt duplicate: true, nothing is re-dispatched); it is a different field from the internal eventId. idemKey is accepted as a synonym of id.'
     note: A 200 is returned as soon as the event is stored. Dispatch failures still return 200 — events are never lost because a downstream step failed; you can replay later.
     curl:
       title: curl example

@@ -827,8 +827,7 @@ docs:
       source: 事件来源：命名空间内的源名（不是能力名）。源必须先存在，否则返回 404。
       type: 事件类型，对该来源有意义的名字（如 pull_request.opened）。
       payload: 事件载荷，原样传给下游任务的 params。
-      idem: '去重键。同一 source + idemKey 重复提交只产生一个事件。'
-      trace: 指定链路 ID。不填则新建一条。
+      id: '外部投递的去重键。保留窗口内同 id 重复提交只算一条事件（回执 duplicate: true，不重复派发）；与内部 eventId 是两个字段。idemKey 与 id 同义，仍会被接受。'
     note: 事件入库即返回 200。即使派发失败也是 200——事件不会因为下游出错而丢失，你可以稍后重放。
     curl:
       title: curl 示例

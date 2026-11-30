@@ -826,8 +826,7 @@ docs:
       source: El nombre de la fuente dentro del espacio de nombres (no un nombre de capacidad). La fuente debe existir antes; si no, devuelve 404.
       type: Evento tipo, un nombre significativo para ese origen (p. ej. pull_request.opened).
       payload: Carga del evento, se pasa tal cual a los params de las tareas siguientes.
-      idem: 'Clave de deduplicación. El mismo source + idemKey produce un solo evento.'
-      trace: ID de traza explícito. Si se omite, se crea uno nuevo.
+      id: 'Clave de deduplicación de la entrega externa. Dentro de la ventana de retención el mismo id cuenta como un solo evento (recibo duplicate: true, sin reenvío); es un campo distinto del eventId interno. idemKey se acepta como sinónimo de id.'
     note: Devuelve 200 en cuanto el evento se guarda. Un fallo de despacho también devuelve 200 — los eventos no se pierden por un error posterior; puedes reenviarlos luego.
     curl:
       title: ejemplo curl
