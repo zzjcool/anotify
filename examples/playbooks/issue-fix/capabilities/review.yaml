@@ -51,6 +51,11 @@ spec:
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
+        case "$round_limit" in
+          ''|*[!0-9]*) echo "roundLimit=$round_limit 不是正整数（review 需要 1 以上的整数 / 装包时按 spec.values.roundLimit 的 pattern 校验）" >&2; exit 1 ;;
+          0) echo "roundLimit=0 没有意义（review 第 1 轮就会交回人）" >&2; exit 1 ;;
+        esac
+
         prompt="你在 review 仓库 $repo 上 issue #$issue 的修复 PR${pr:+（$pr）}${branch:+，分支 $branch}。这是第 $round 轮 review（上限 $round_limit 轮，超了交回人）。
 
         要求：

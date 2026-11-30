@@ -17,7 +17,7 @@ spec:
       findings: { type: string }
   next: []
   requires:
-    commands: [gh]
+    commands: [gh, awk]
   lifecycle:
     idempotent: true
     timeoutSec: 120
@@ -37,6 +37,11 @@ spec:
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
+        case "$round_limit" in
+          ''|*[!0-9]*) echo "roundLimit=$round_limit 不是正整数（装包时按 spec.values.roundLimit 的 pattern 校验）" >&2; exit 1 ;;
+          0) echo "roundLimit=0 没有意义" >&2; exit 1 ;;
+        esac
+
         case "$outcome" in
           closed)   line="按自动判定关闭：不成立" ;;
           approved) line="修复完成，review 通过${pr:+：$pr}（未自动合并，等人看）" ;;
@@ -47,8 +52,21 @@ spec:
           *)        line="流程结束：$outcome" ;;
         esac
 
+        json_escape() {
+          printf '%s' "$1" | awk 'BEGIN { ORS = "" }
+            {
+              gsub(/\\/, "\\\\")
+              gsub(/"/, "\\\"")
+              gsub(/\t/, "\\t")
+              gsub(/\r/, "\\r")
+              if (NR > 1) printf "\\n"
+              printf "%s", $0
+            }'
+        }
+
         printf '{"repo":"%s","issue":%s,"outcome":"%s","pr":"%s","line":"%s"}\n' \
-          "$repo" "$issue" "$outcome" "$pr" "$line" > "$art_dir/record.json"
+          "$(json_escape "$repo")" "$issue" "$(json_escape "$outcome")" "$(json_escape "$pr")" "$(json_escape "$line")" \
+          > "$art_dir/record.json"
 
         gh issue comment "$issue" --repo "$repo" --body "$line" || echo "写回 issue 失败（不改变结论）" >&2
 

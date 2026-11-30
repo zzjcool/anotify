@@ -68,6 +68,7 @@ fix        {"ok": true|false, "reason": "..."}
 | `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p --no-extensions --mode json`：非交互 + **不加载用户装的全局扩展**（`pi-async` 续跑会换会话，`anotify` 扩展的旧 ctx 随即 stale 抛错，整跳变 `script_failed`；要留就写 `-e <path>` 白名单）+ **逐行流式输出**（否则日志攒到退出才写，`no_progress` 会把在干活的任务判成挂死） |
 | `git` + 已登录的 `gh` | 建分支、开 PR、`gh issue close/comment` |
 | `jq` | 解析 `gh --json` 与裁决文件，并把 emit 的 payload 编码成严格 JSON（手拼字符串会被引号/换行打爆） |
+| `awk` | 只有 `record` 用：把 `record.json` 的自由文本转义成合法 JSON（POSIX 自带；缺了会在预检 `missing_requirement`） |
 | 节点变量 `REPO_DIR` 指到的检出（见下节） | agent 在里面改；脚本 `cd` 进去，不自己 clone |
 | 模型凭据（pi 自己的配置） | 否则 agent 起不来，`agent.log` 里会有真原因 |
 
@@ -164,11 +165,17 @@ issue 上同样没有结论，和 #760 是同一个症状（触发码不同）�
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
 3. **不做并发保护**：同一 issue 同时投两次会并行改同一个仓库。要防就串行触发，或者等
-   `values` 里加一把锁（当前没有）。
+   `values` 里加一把锁（当前没有）。不同能力共享同一个 `REPO_DIR` 的互踩与 worktree 泄漏
+   是 #804 根因 5，已单独开 #828 跟踪（本包仍让每个能力 `cd "$REPO_DIR"`）。
 4. **`roundLimit` 是活的配置**：`review` 里判 `round -lt $ROUND_LIMIT`，`record` 的 escalate 文案也用同一个值；
-   改它等于改环的长度。默认 3（与上一节的口径一致——第 3 轮留在环里）。放宽后环展开的代价是显式的，
-   建议同时把 `docs/reports` 里的时长数据重新测一遍。
+   改它等于改环的长度。默认 3（与上一节的口径一致——第 3 轮留在环里）。装包时按
+   `pattern: '^[1-9][0-9]*$'` 校验：空串、0、负数、非数字直接 400 `values_invalid`；
+   脚本里也留了同一道闸（环境变量被手工改坏时立即失败，不会静默降成「一轮即交回人」）。
+   放宽后环展开的代价是显式的，建议同时把 `docs/reports` 里的时长数据重新测一遍。
 5. **失败码不进兜底参数**：`onFailure.params` 与父任务 params 合并（同名键声明侧胜出）后按
    record 的 schema 裁剪，那个静态 `findings` 还会覆盖父任务的同名字段；真实失败码只落在
    trace 的观测行，兜底任务读不到（`internal/route/failure.go` 的 `fallbackData` 不收 reason）。
    跟踪：#771。
+6. **`record.json` 是证据文件，不是可选的日志**：自由文本（`line` / `pr` / `repo`）按 JSON 转义后落盘
+   （引号、反斜杠、换行、tab），`findings` 里带 `"` 也不会产出坏 JSON。转义用的是 POSIX `awk`
+   （`record` 是失败兜底，故意不引入 `jq`）。

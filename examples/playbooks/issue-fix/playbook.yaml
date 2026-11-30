@@ -43,10 +43,13 @@ spec:
           要保留某几个扩展就用 -e <path> 显式白名单，别靠全量发现
       roundLimit:
         type: string
+        pattern: '^[1-9][0-9]*$'
         default: '3'
         description: |
           review 轮数上限：review 第 N 轮未通过时，N < 这个上限才回到 fix，否则 record(escalate) 交回人。
           review 与 record 都从 env ROUND_LIMIT 读它；改动它等于改动环的长度（默认 3 即当前行为）。
+          装包时按 pattern 校验：空串、0、负数、非数字一律 400（values_invalid），
+          不会等到 review 跑起来才把「三轮环」静默降成「一轮即交回人」。
 
   capabilities:
     - capabilities/triage.yaml
