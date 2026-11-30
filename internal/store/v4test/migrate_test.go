@@ -244,6 +244,12 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 	if _, err := db.Exec(`ALTER TABLE tasks DROP COLUMN dispatch_stale_rejects`); err != nil {
 		t.Fatalf("drop column dispatch_stale_rejects: %v", err)
 	}
+	if _, err := db.Exec(`DROP INDEX IF EXISTS idx_sessions_token_hash`); err != nil {
+		t.Fatalf("drop idx_sessions_token_hash: %v", err)
+	}
+	if _, err := db.Exec(`ALTER TABLE sessions DROP COLUMN token_hash`); err != nil {
+		t.Fatalf("drop column token_hash: %v", err)
+	}
 	if _, err := db.Exec(`ALTER TABLE tasks DROP COLUMN rerun_of`); err != nil {
 		t.Fatalf("drop column rerun_of: %v", err)
 	}
@@ -283,8 +289,12 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 	if _, err := db.Exec(`ALTER TABLE tasks DROP COLUMN rerun_of`); err != nil {
 		t.Fatalf("drop column rerun_of: %v", err)
 	}
-	if _, err := db.Exec(`ALTER TABLE sources DROP COLUMN poll_lease_until`); err != nil {
-		t.Fatalf("drop column poll_lease_until: %v", err)
+	// 退到 16 也要把 19 的产物退干净：布局校验会因为 sessions.token_hash 把库判成坏库。
+	if _, err := db.Exec(`DROP INDEX IF EXISTS idx_sessions_token_hash`); err != nil {
+		t.Fatalf("drop idx_sessions_token_hash: %v", err)
+	}
+	if _, err := db.Exec(`ALTER TABLE sessions DROP COLUMN token_hash`); err != nil {
+		t.Fatalf("drop column token_hash: %v", err)
 	}
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 17`); err != nil {
 		t.Fatalf("rollback ledger: %v", err)

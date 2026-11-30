@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS passkeys (
     last_used_at    INTEGER
 );
 
--- 登录会话（id 就是下发给浏览器的 token）。
+-- 登录会话。id 是**可公开**的会话标识（列表/吊销路径/日志都允许出现）；
+-- 凭据角色由迁移块 18 加的 token_hash 承担 —— 令牌原文只在 Set-Cookie 里出现过一次。
 CREATE TABLE IF NOT EXISTS sessions (
     id          TEXT PRIMARY KEY,
     user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -854,22 +855,12 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
-
--- +migration 19 task_join
-CREATE TABLE IF NOT EXISTS task_joins (
-    parent_task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
-    namespace_id   TEXT NOT NULL,
-    trace_id       TEXT NOT NULL,
-    policy         TEXT NOT NULL CHECK (policy IN ('all_settled','all_succeeded','first_succeeded')),
-    to_ref         TEXT NOT NULL,
-    join_task_id   TEXT,
-    settled_at     INTEGER,
-    created_at     INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_task_joins_open ON task_joins(created_at) WHERE settled_at IS NULL;
-
-CREATE TABLE IF NOT EXISTS task_join_members (
-    parent_task_id TEXT NOT NULL REFERENCES task_joins(parent_task_id) ON DELETE CASCADE,
-    task_id        TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    PRIMARY KEY (parent_task_id, task_id)
-);
+-- +migration 19 session_token_hash
+-- #589：会话令牌（Cookie anotify_session 的值）只存 sha256 十六进制，库里不再有可直接使用的凭据。
+-- id 承担「可公开标识」的角色（列表接口、吊销路径、访问日志都能出现）；令牌原文只在 Set-Cookie 里。
+-- 旧行一律作废（全部会话失效、重新登录）：SQL 里没有 sha256 可用，无法把「明文 id」
+-- 反推成哈希，留着只会变成一张无法校验、却仍是明文的令牌表。
+ALTER TABLE sessions ADD COLUMN token_hash TEXT NOT NULL DEFAULT '';
+DELETE FROM sessions;
+-- 鉴权热路径按 token_hash 取行，每个已登录请求一次，必须有索引。
+CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
