@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/applied"
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
@@ -182,18 +183,19 @@ func (n *Node) Hello() protocol.HelloFrame {
 		total = n.applied.Limits.Total
 	}
 	frame := protocol.HelloFrame{
-		Type:            protocol.FrameHello,
-		Name:            n.cfg.Name,
-		Token:           n.cfg.Token,
-		Namespaces:      append([]string(nil), n.cfg.Namespaces...),
-		LocalVars:       localVars,
-		LocalLimits:     n.cfg.LocalLimits(),
-		AppliedRevision: rev,
-		AppliedHash:     hash,
-		AgentVersion:    n.version,
-		AgentCommit:     n.commit,
-		Facts:           n.facts,
-		Capabilities:    n.capabilitiesLocked(),
+		Type:             protocol.FrameHello,
+		Name:             n.cfg.Name,
+		Token:            n.cfg.Token,
+		Namespaces:       append([]string(nil), n.cfg.Namespaces...),
+		LocalVars:        localVars,
+		LocalLimits:      n.cfg.LocalLimits(),
+		AppliedRevision:  rev,
+		AppliedHash:      hash,
+		AgentVersion:     n.version,
+		AgentCommit:      n.commit,
+		Facts:            n.facts,
+		Capabilities:     n.capabilitiesLocked(),
+		ProtocolFeatures: []string{protocol.FeatureLeaseReject},
 	}
 	n.mu.Unlock()
 	// 槽位账本可能反查机器级生效值（runner → Applied → MachineState）：必须在
@@ -250,6 +252,24 @@ func (n *Node) ApplyWelcome(welcome protocol.WelcomeFrame) (*protocol.ConfigAppl
 
 // HasCapability 报告某个 digest 是否已安全缓存（存在且通过完整校验）。
 func (n *Node) HasCapability(digest string) bool { return n.cache.Has(digest) }
+
+const (
+	capabilityCacheTTL        = 7 * 24 * time.Hour // 历史能力版本的保留期（#797）
+	capabilityCacheMaxEntries = 128                // 历史版本的数量上限（#797）
+)
+
+// CollectCapabilityCache 回收历史能力版本的产物缓存条目（#797）。
+//
+// 只回收历史版本：每个能力最近一次落盘的那条永远留着（当前版本是启发式——按 mtime
+// 取「最近部署」，回滚也跟着走；TTL 量的是「距上次显式部署多久」，不是「最近使用」，
+// 见 cache.Collect 的注释）。keep 必须包含当前活跃执行引用的 digest：那些任务随后还要
+// 按 digest 读产物。
+//
+// 中枢仍然想要的版本被回收后不会永久卡住：调用方在回收后重报一次 hello，中枢按
+// 节点自报的持有集把对应部署行打回 pending 重推。
+func (n *Node) CollectCapabilityCache(now time.Time, keep map[string]bool) ([]string, []error) {
+	return n.cache.Collect(now, keep, capabilityCacheTTL, capabilityCacheMaxEntries)
+}
 
 // MachineState 返回机器级生效配置快照（revision + local>node 合并后的 vars/limits）。
 //

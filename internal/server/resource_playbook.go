@@ -545,7 +545,7 @@ func decodePlaybookAction(r *http.Request) (playbookActionBody, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		return body, unknownFieldError(err)
+		return body, strictJSONError(err, raw, &body, "")
 	}
 	return body, nil
 }

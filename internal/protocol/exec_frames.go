@@ -139,13 +139,32 @@ type LeaseRenewFrame struct {
 
 // LeaseAckFrame 是中枢对续租的确认：节点以「最后一次 ACK + expiresAt」判失联，到期自行
 // TERM，5s 后 KILL 整个进程组。
+//
+// accepted=false 是**显式否定**：这次续租已被拒（LeaseReject* 之一），节点必须立刻收敛本地
+// 执行、不再续租也不再重发，不许把它当成链路故障去拆连接（#791）。省略 accepted（旧中枢不带
+// 这个键）按接受处理；否定回执里 expiresAt 是零值，不参与判活。
 type LeaseAckFrame struct {
 	Type      string    `json:"type"`
 	TaskID    string    `json:"taskId"`
 	Attempt   int       `json:"attempt"`
 	LeaseID   string    `json:"leaseId"`
 	ExpiresAt time.Time `json:"expiresAt"`
+	Accepted  *bool     `json:"accepted,omitempty"`
+	Reason    string    `json:"reason,omitempty"`
 }
+
+const (
+	// LeaseRejectAuthorization 是 lease.ack / result.ack 里 accepted=false 的首个封闭原因码：授权已作废
+	// （attempt/lease 不符、任务已不归本节点、已请求取消或租约已过期）。
+	LeaseRejectAuthorization = "authorization_revoked"
+	// LeaseRejectNotRunning 表示这条结果/续租已不可能被接受：任务不存在或已到终态。
+	LeaseRejectNotRunning = "task_not_running"
+	// LeaseRejectInvalid 表示请求本身不合法（形状或 phase 不是可接受的终态）。
+	LeaseRejectInvalid = "invalid_request"
+)
+
+// Rejected 报告这条 lease.ack 是否显式否定（accepted=false；省略不算否定）。
+func (f *LeaseAckFrame) Rejected() bool { return f != nil && f.Accepted != nil && !*f.Accepted }
 
 // TaskArtifact 是节点托管到系统结果目录的产物副本（不是用户 workDir 原文件）。
 type TaskArtifact struct {
@@ -200,14 +219,16 @@ type TaskResultFrame struct {
 
 // ResultAckFrame 是中枢对结果上报的权威确认。
 //
-// accepted=false 表示中枢拒绝了这次结果（旧 attempt / lease 对不上 / token 作废）；
-// 节点收到后不得据此改本地已结束的事实，只用于诊断与本地清理。
+// accepted=false 表示中枢拒绝了这次结果（旧 attempt / lease 对不上 / token 作废 / 取消在飞），
+// reason 是 LeaseReject* 封闭原因码；节点收到后不得据此改本地已结束的事实，只用于诊断与本地
+// 清理——但必须停止重发：显式否定是终局，下一次连接不得再把它当成「未确认」重放（#791）。
 type ResultAckFrame struct {
 	Type    string `json:"type"`
 	TaskID  string `json:"taskId"`
 	Attempt int    `json:"attempt"`
 	// Accepted 是中枢是否接受这条结果。
-	Accepted bool `json:"accepted"`
+	Accepted bool   `json:"accepted"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 // TaskCancelFrame 要求节点停止某任务（可随时抢占）。

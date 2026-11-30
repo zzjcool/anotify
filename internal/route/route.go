@@ -138,7 +138,6 @@ func (p *Plan) Tasks(parentTaskID string) []*store.Task {
 }
 
 // PruneInputs 把计划里的**纯剪枝**观察转成 store 的同事务事实（S1-D2/D3）。
-//
 // 只包含 param_* / no_target / event_schema 这一类「事件收到了但没派发」的原因；
 // downstream_missing 是失败 Task（见 FailureInputs），不在这个集合里。
 func (p *Plan) PruneInputs() []store.PruneInputs {

@@ -29,6 +29,8 @@ type Session struct {
 	writeMu  sync.Mutex
 	stateMu  sync.Mutex
 	isClosed bool
+
+	protocolFeatures []string
 }
 
 func (s *Session) NodeID() string { return s.nodeID }
@@ -38,6 +40,10 @@ func (s *Session) NodeName() string { return s.nodeName }
 
 // Auth 返回固定的 NodeAuthorization（grant/renew/result/cancel/emit 共用）。
 func (s *Session) Auth() store.NodeAuthorization { return s.auth }
+
+func (s *Session) supportsLeaseReject() bool {
+	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureLeaseReject)
+}
 
 // Send 编码并写出一帧（写串行化 + 有界写超时）。
 //

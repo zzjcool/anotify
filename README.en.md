@@ -279,9 +279,15 @@ hand** any more:
 
 ### Architecture
 
-```
-External systems ─HTTP/WS─▶ Hub anotify (single binary) ─▶ WS dispatch ─▶ node anode ─▶ run capability scripts
-                                     SQLite
+`source` must be the name of an **existing** source: create a Manual source first
+(the example uses `agent`, as in step 1 of `docs.html#agent`), otherwise the request
+below returns `404 source not found` when copied.
+
+```bash
+curl -X POST https://your-domain/v1/namespaces/{namespace}/events \
+  -H "Authorization: Bearer ant_live_..." \
+  -H "Content-Type: application/json" \
+  -d '{"source":"agent","type":"agent_done","id":"delivery-1","payload":{"repo":"acme/api"}}'
 ```
 
 - **Two products**: hub `anotify` (`cmd/server`: resource API + dispatch, **never executes
@@ -296,7 +302,18 @@ External systems ─HTTP/WS─▶ Hub anotify (single binary) ─▶ WS dispatch
 > v4 behaviour and API follow the code and the five specs under `api/`; the v3 `cmd/agent` is retired
 > together with the Broker abstraction (no compatibility layer).
 
-### File structure
+| Variable | Default | Description |
+| --- | --- | --- |
+| `ANOTIFY_ADDR` | `:8080` | Listen address |
+| `ANOTIFY_DB` | `./anotify.db` | SQLite path |
+| `ANOTIFY_STATIC` | empty (embed) | Local static directory (dev: `./web`) |
+| `ANOTIFY_RP_ID` | `localhost` | WebAuthn RP domain (= access domain) |
+| `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn Origin (with protocol). **Only an explicit `https://…` gets a `Secure` session cookie**; behind a TLS-terminating proxy write `https://…` here, otherwise the cookie has no `Secure` (startup logs a `server.cookie.insecure` WARN) |
+| `ANOTIFY_CDN_PREFIX` | empty | CDN prefix (production static acceleration) |
+| `ANOTIFY_PPROF` | off | Profiling switch: only `1`/`true`/`yes`/`on` turns it on, `0`/`false`/`no`/`off` and unset keep it off, anything else **fails at startup**. pprof listens on its **own** address, never on the business port |
+| `ANOTIFY_PPROF_ADDR` | `127.0.0.1:6060` | pprof listen address (only used when `ANOTIFY_PPROF` is on; loopback-only by default) |
+
+## File Structure
 
 ```
 cmd/server/         single binary entrypoint

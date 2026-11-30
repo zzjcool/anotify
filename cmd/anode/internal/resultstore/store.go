@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/zzjcool/anotify/internal/artifact"
@@ -94,9 +95,11 @@ type Record struct {
 	Slot *int `json:"slot,omitempty"`
 	// LeaseID / PGID 是重启后核查「进程组是否真的回收」的持久事实（A3）。
 	// PGID=0 = 尚未 spawn 或未知；Reaped 只在节点确认回收后置 true。
-	LeaseID string `json:"leaseId,omitempty"`
-	PGID    int    `json:"pgid,omitempty"`
-	Reaped  bool   `json:"reaped,omitempty"`
+	LeaseID     string `json:"leaseId,omitempty"`
+	PGID        int    `json:"pgid,omitempty"`
+	BootID      string `json:"bootId,omitempty"`      // /proc/sys/kernel/random/boot_id（#797）
+	LeaderStart int64  `json:"leaderStart,omitempty"` // leader 的 /proc/<pid>/stat 第 22 字段（#797）
+	Reaped      bool   `json:"reaped,omitempty"`
 	// AckOwed/AckSent = 欠一条 reaped 回执 / 它是否已送达（cancel 路径才欠）；只许经 Store.MarkAckOwed/MarkAckSent 写：Attempt.writeMeta 整体覆盖会把它冲掉。
 	AckOwed bool `json:"ackOwed,omitempty"`
 	AckSent bool `json:"ackSent,omitempty"`
@@ -350,10 +353,86 @@ func (a *Attempt) SetLeaseID(id string) error {
 	return a.writeMeta()
 }
 
-// SetPGID 在 spawn 后把进程组 id 写进 meta（重启核查用）。
+// SetPGID 在 spawn 后把进程组身份写进 meta（重启核查用）。
+//
+// 光有 pgid 不足以在重启后认领进程组：宿主机重启过（boot_id 变了）或长时间
+// 运行让 pid 回绕复用时，同一个 pgid 指向的是别人的进程组（#797）。所以同时记
+// 下开机标识与 leader 的 starttime，Recover 只在两者都对上时才敢 kill(-pgid)。
+// 读不到（非 Linux / 进程已消失）留空，Recover 退回「只看存活」的老判据。
 func (a *Attempt) SetPGID(pgid int) error {
 	a.record.PGID = pgid
+	a.record.BootID = BootID()
+	if start, ok := ProcStartTime(pgid); ok {
+		a.record.LeaderStart = start
+	} else {
+		a.record.LeaderStart = 0
+	}
 	return a.writeMeta()
+}
+
+// OwnsProcessGroup 报告 rec 记下的进程组是否仍是本节点当初启动的那一个。
+//
+// 判据：开机标识相同、leader 的 starttime 相同。leader 自己已退出（/proc/<pgid>
+// 读不到 starttime）或两条对不上都返回 false。**缺身份字段的老记录**（升级前写的
+// meta，BootID 与 LeaderStart 都是空）退回「只看 pgid 存活」的旧判据：pgid>0 且没被
+// 判成复用就返回 true。
+//
+// 它回答的是「能不能证明它就是我的」，不是「还要不要回收」：leader 退出但组里还有
+// 成员时也返回 false，而那种组仍然可以（也应该）被回收，见 ReclaimableGroup。
+func (rec Record) OwnsProcessGroup() bool {
+	if rec.PGID <= 0 {
+		return false
+	}
+	if rec.ProcessGroupReused() {
+		return false
+	}
+	if rec.LeaderStart > 0 {
+		start, ok := ProcStartTime(rec.PGID)
+		if !ok || start != rec.LeaderStart {
+			return false
+		}
+	}
+	return true
+}
+
+// ProcessGroupReused 报告 rec 的进程组号**已经被别人占用了**（#797）：开机标识
+// 换了，或同一次开机内 leader 的 starttime 换了。
+//
+// 这两种情况本节点那条执行都已确定不在（boot_id 变了 = 重启过；starttime 变了 =
+// leader 死了、号被回绕复用），记录只能按「已回收」处理，绝不能 kill(-pgid)。
+func (rec Record) ProcessGroupReused() bool {
+	if rec.PGID <= 0 {
+		return false
+	}
+	if rec.BootID != "" {
+		if boot := BootID(); boot != "" && boot != rec.BootID {
+			return true
+		}
+	}
+	if rec.LeaderStart > 0 {
+		if start, ok := ProcStartTime(rec.PGID); ok && start != rec.LeaderStart {
+			return true
+		}
+	}
+	return false
+}
+
+// ReclaimableGroup 报告 rec 的进程组能否被 kill(-pgid) **安全回收**（#750 的期限收割
+// 用它，而不是 OwnsProcessGroup）。
+//
+// 比 OwnsProcessGroup 宽一档的根据：进程组里还有成员时，内核不会回收这个 pgid
+// （leader 已退出也一样），所以「同一次开机 + 没有 starttime 冲突」已经足够证明
+// 这个组是本节点当初创建的那个。按 OwnsProcessGroup 卡会出事：leader 先死、子进程
+// 忽略 SIGTERM 是保留残渣的典型形态，那种组会被判「认不出身份」而永远不收，槽位
+// 无声泄漏（#797 review）。
+//
+// 仍有防护：boot_id 变了（重启过）或 leader 的 starttime 不同（号被回绕复用）时返回
+// false——那两种情况组已经不是我们的，绝不能 kill。调用方还需确认组真的还活着。
+func (rec Record) ReclaimableGroup() bool {
+	if rec.PGID <= 0 {
+		return false
+	}
+	return !rec.ProcessGroupReused()
 }
 
 // SetReaped 在 Finish 前记录回收事实（Finish 会一起落盘）。
@@ -804,10 +883,10 @@ func readLog(path string) ([]byte, bool, error) {
 
 // Collect 执行一次安全 GC：只删记录在案、已过期、非活动任务的系统目录/副本/日志。
 //
-// 还欠 cancel.ack / task.result 的记录先留着（删了就没有事实可补），但欠账是有界的：
-// 确认到达、补发上限用尽、或送达期限（DefaultResultOwedMaxAge）过后撤掉欠账，下轮就能回收。
-//
-// 返回被删除的路径（诊断用）。读不懂的 meta、越界路径、符号链接一律跳过并计入错误。
+// 清空后静置超过 pruneParentMinAge 的 <hex> 父目录一并回收（#797：只删 attempt
+// 子目录会让 work/ 与 results/ 各留下永不消失的空父目录，实测各 18 个）。返回被
+// 删除的系统路径（诊断用，不含这些父目录）。读不懂的 meta、越界路径、符号链接、
+// 名字不是 <hex> 的目录（不是本节点建的）一律跳过并计入错误。
 func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []error) {
 	var removed []string
 	var errs []error
@@ -882,10 +961,55 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 			removed = append(removed, dir)
 		}
 	}
+	errs = append(errs, pruneEmptyDirs(s.Root, now)...)
+	errs = append(errs, pruneEmptyDirs(s.WorkRoot, now)...)
 	return removed, errs
 }
 
-// readMeta 严格读取 attempt 元数据（未知字段 = 不可信，不删）。
+const pruneParentMinAge = 10 * time.Minute // 空父目录至少静置这么久才回收：新建目录（Begin 正在填）不算
+
+func isHexDirName(name string) bool {
+	if name == "" || len(name)%2 != 0 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func pruneEmptyDirs(root string, now time.Time) []error {
+	if strings.TrimSpace(root) == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return []error{err}
+	}
+	var errs []error
+	for _, e := range entries {
+		if !e.IsDir() || !isHexDirName(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		info, lerr := os.Lstat(dir)
+		if lerr != nil || info.Mode()&os.ModeSymlink != 0 || now.Sub(info.ModTime()) < pruneParentMinAge {
+			continue
+		}
+		if rerr := os.Remove(dir); rerr != nil && !errors.Is(rerr, os.ErrNotExist) &&
+			!errors.Is(rerr, syscall.ENOTEMPTY) && !errors.Is(rerr, syscall.EEXIST) {
+			errs = append(errs, fmt.Errorf("resultstore: 清理空父目录 %s: %w", dir, rerr))
+		}
+	}
+	return errs
+}
+
+// readMeta 读取 attempt 元数据：未知字段只忽略（版本演进/回滚留下的旧 meta 仍要能被 GC 认领，#797）。
 func readMeta(dir string) (Record, error) {
 	data, err := os.ReadFile(filepath.Join(dir, MetaFileName))
 	if err != nil {
@@ -893,7 +1017,6 @@ func readMeta(dir string) (Record, error) {
 	}
 	var rec Record
 	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(&rec); err != nil {
 		return Record{}, err
 	}

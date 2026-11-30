@@ -1673,10 +1673,14 @@ func (d *DB) nodeEligibility(ctx context.Context, namespaceID, namespaceName str
 	// 执行（消耗的是有限的 attempt 预算，且对非幂等能力是永久损失）。
 	// 正确顺序是：deploy 收敛成 applied → 下一轮 EligibleNodes 自然把该节点纳入候选。
 	// `state=local` 是 v3 的历史态，v4 不再产生；旧行按 pending 处理（下一次对账会收敛）。
+	//
+	// digest 取**能力行**（deploymentDigestSQL）：deployments.digest 是建行时的副本（审计用），
+	// 对账、重推、回执校验都按能力行走——派发这里读副本就会与它们分叉（#797 review）。
 	deployed := map[string]bool{}
 	drows, err := d.queryContext(ctx,
-		`SELECT node_id FROM deployments
-		  WHERE namespace_id = ? AND digest = ? AND state = ?`,
+		`SELECT d.node_id FROM deployments d
+		   JOIN capability_versions c ON c.id = d.capability_id
+		  WHERE d.namespace_id = ? AND `+deploymentDigestSQL+` = ? AND d.state = ?`,
 		namespaceID, digest, DeploymentApplied)
 	if err != nil {
 		return nil, nil, fmt.Errorf("eligible nodes: read deployments: %w", err)

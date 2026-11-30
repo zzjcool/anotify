@@ -93,6 +93,9 @@ func TestAcceptGrantsSameSlotAndResultAcks(t *testing.T) {
 	if renewAck.LeaseID != grant.LeaseID || renewAck.Attempt != 1 || renewAck.ExpiresAt.Before(grant.ExpiresAt) {
 		t.Fatalf("lease.ack 必须围绕同一 lease 并延长到期: %+v", renewAck)
 	}
+	if renewAck.Rejected() || renewAck.Accepted == nil {
+		t.Fatalf("续租成功必须显式带 accepted=true: %+v", renewAck)
+	}
 
 	phase := protocol.TaskPhaseSucceeded
 	result := &protocol.TaskResultFrame{
@@ -248,13 +251,21 @@ func TestRenewAtExpiryIsRejected(t *testing.T) {
 	e.send(t, conn, &protocol.LeaseRenewFrame{
 		Type: protocol.FrameLeaseRenew, TaskID: task.ID, Attempt: 1, LeaseID: grant.LeaseID,
 	})
-	// 不该有 lease.ack：后面的读会超时（连接随之关闭，本用例到此为止）。
-	if _, _, err := e.readRaw(t, conn, 500*time.Millisecond); err == nil {
-		t.Fatal("expiry == now 的续租不得 ACK")
+	// 拒绝是**显式否定**（#791）：节点据此收敛执行，不必等到 TTL 到点，也不会去拆连接。
+	nack, ok := e.read(t, conn).(*protocol.LeaseAckFrame)
+	if !ok || !nack.Rejected() || nack.Reason != protocol.LeaseRejectAuthorization {
+		t.Fatalf("expiry == now 的续租必须回 accepted=false + reason，得到 %+v", nack)
 	}
+	if !nack.ExpiresAt.IsZero() {
+		t.Fatalf("否定回执不得带一个新的到期时刻: %+v", nack)
+	}
+	e.handled(t, conn) // 屏障：只回了一条帧，且会话仍然可用（业务拒绝 ≠ 协议违例）
 	stored := e.task(t, task.ID)
 	if stored.LeaseUntil == nil || *stored.LeaseUntil != e.now {
 		t.Fatalf("续租不得延长过期授权: %+v", stored.LeaseUntil)
+	}
+	if stored.Phase != store.TaskRunning {
+		t.Fatalf("拒绝续租不得改任务相位（收敛由节点上报）: %+v", stored)
 	}
 }
 
