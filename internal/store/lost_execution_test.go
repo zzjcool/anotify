@@ -404,6 +404,9 @@ func TestReclaimLostExecutionsCancelledInFlight(t *testing.T) {
 	if len(out.Requeued) != 0 || len(out.Abandoned) != 0 || out.Executions != 1 {
 		t.Fatalf("取消的丢失执行只该终局，得到 %+v", out)
 	}
+	if len(out.Cancelled) != 1 || out.Cancelled[0] != task.ID {
+		t.Fatalf("取消终局要进 Cancelled 名单（调用方据此补终态事实），得到 %+v", out)
+	}
 	got := v4MustPhase(t, db, nsID, task.ID, TaskCancelled)
 	if got.Error != "用户取消" {
 		t.Fatalf("原因码保留用户原因，得到 %q", got.Error)

@@ -339,6 +339,31 @@ var ErrNotDeclared = errors.New("route: 目标不在 spec.next 里")
 // 不在里面就是 400 target_not_declared，不静默吞掉；没给目标由调用方先按
 // missing_target 拒绝。参数走「同名直取」：payload 里多余字段忽略，缺必填 → 剪枝。
 func (r *Router) PlanFromEmit(ctx context.Context, parent *store.Task, to string, data json.RawMessage) (*Plan, error) {
+	return r.planFromEmit(ctx, parent, to, data, 0)
+}
+
+// PlanFromFallback 是 onFailure 兜底专用的规划入口（#801）：解析规则与 PlanFromEmit
+// 完全一致，只在派发预算上多一档兜底收尾配额（FallbackClosingQuota），让「链刚跑满
+// 预算就失败」时收尾任务仍能建出来。
+//
+// 配额**只买一跳**：父任务本身就是兜底派发建出来的（失败事实 payload.fallbackTasks 记着它，
+// 见 store.DB.FallbackDispatched）→ 配额已经花在这一跳上，回到正常上限。兜底链因此最多越过
+// 正常上限一层，而不是每层都 +1、一路爬到 max_hops。
+func (r *Router) PlanFromFallback(ctx context.Context, parent *store.Task, to string, data json.RawMessage) (*Plan, error) {
+	quota := FallbackClosingQuota
+	if parent != nil && parent.ParentTaskID != nil && *parent.ParentTaskID != "" {
+		born, err := r.db.FallbackDispatched(ctx, parent.NamespaceID, parent.TraceID, parent.ID)
+		if err != nil {
+			return nil, err
+		}
+		if born {
+			quota = 0
+		}
+	}
+	return r.planFromEmit(ctx, parent, to, data, quota)
+}
+
+func (r *Router) planFromEmit(ctx context.Context, parent *store.Task, to string, data json.RawMessage, quota int) (*Plan, error) {
 	if parent == nil {
 		return nil, fmt.Errorf("route: nil parent task")
 	}
@@ -361,7 +386,7 @@ func (r *Router) PlanFromEmit(ctx context.Context, parent *store.Task, to string
 			ErrNotDeclared, to, parentCap.Name, parentCap.Spec.Next)
 	}
 	plan := &Plan{NamespaceID: parent.NamespaceID, TraceID: parent.TraceID}
-	if prune, perr := r.checkBudget(ctx, parent.NamespaceID, parent.TraceID, parent.ID); perr != nil {
+	if prune, perr := r.checkBudgetWithin(ctx, parent.NamespaceID, parent.TraceID, parent.ID, quota); perr != nil {
 		return nil, perr
 	} else if prune != nil {
 		plan.Pruned = append(plan.Pruned, *prune)
