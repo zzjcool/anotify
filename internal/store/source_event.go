@@ -61,12 +61,14 @@ type SourceEventInputs struct {
 	// TraceID 为空 → store 生成；事件 ID 总是由 store 生成（receipt 要含它）。
 	TraceID string
 	// Type 为空 → 用源名（与 source 运行期同一口径）。
-	Type string
+	Type   string
+	Origin string
 	// Payload 原样保存（非法 JSON 归一为 {}，与 InsertEvent 同口径）。
 	Payload json.RawMessage
 
 	// DeliveryID 外部投递幂等键；空 = 每次新事件（不去重）。
-	DeliveryID string
+	DeliveryID          string
+	ReplayedFromEventID string
 	// WindowSec 投递去重窗（秒；0 = 永久）。
 	WindowSec int64
 	// Now 可信 server 时刻；0 → Now()。
@@ -84,11 +86,12 @@ type SourceEventInputs struct {
 //
 // 空列表一律 `[]`：G2/G3 之后投影时「确实没有」与「字段缺失」不能混。
 type SourceEventReceipt struct {
-	EventID     string                      `json:"eventId"`
-	TraceID     string                      `json:"traceId"`
-	Tasks       []SourceEventReceiptTask    `json:"tasks"`
-	FailedTasks []SourceEventReceiptFailure `json:"failedTasks"`
-	Pruned      []SourceEventReceiptPrune   `json:"pruned"`
+	EventID      string                      `json:"eventId"`
+	TraceID      string                      `json:"traceId"`
+	ReplayedFrom string                      `json:"replayedFromEventId,omitempty"`
+	Tasks        []SourceEventReceiptTask    `json:"tasks"`
+	FailedTasks  []SourceEventReceiptFailure `json:"failedTasks"`
+	Pruned       []SourceEventReceiptPrune   `json:"pruned"`
 }
 
 // SourceEventReceiptTask 是回执里一条正常（已解析）任务。
@@ -207,6 +210,7 @@ func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.
 		TraceID:     traceID,
 		Source:      sourceName,
 		Type:        eventType,
+		Origin:      in.Origin,
 		Payload:     json.RawMessage(payload),
 		Reason:      EventReasonIngested,
 		CreatedAt:   in.Now,
@@ -265,11 +269,12 @@ func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.
 	}
 
 	receipt := SourceEventReceipt{
-		EventID:     event.ID,
-		TraceID:     traceID,
-		Tasks:       make([]SourceEventReceiptTask, 0, len(in.Tasks)),
-		FailedTasks: make([]SourceEventReceiptFailure, 0, len(in.Failures)),
-		Pruned:      make([]SourceEventReceiptPrune, 0, len(in.Prunes)),
+		EventID:      event.ID,
+		TraceID:      traceID,
+		ReplayedFrom: strings.TrimSpace(in.ReplayedFromEventID),
+		Tasks:        make([]SourceEventReceiptTask, 0, len(in.Tasks)),
+		FailedTasks:  make([]SourceEventReceiptFailure, 0, len(in.Failures)),
+		Pruned:       make([]SourceEventReceiptPrune, 0, len(in.Prunes)),
 	}
 	for _, t := range in.Tasks {
 		receipt.Tasks = append(receipt.Tasks, SourceEventReceiptTask{

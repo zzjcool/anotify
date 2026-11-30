@@ -249,12 +249,12 @@
   .ix-source {
     border-color: color-mix(in srgb, var(--accent) 30%, transparent);
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-strong);
   }
   .ix-warn {
     border-color: color-mix(in srgb, var(--warn) 32%, transparent);
     background: var(--warn-soft);
-    color: var(--warn);
+    color: var(--pill-warn-fg);
   }
   /* 「全部命名空间」模式下每行事件自己的 ns 徽标（.ix-chip 的第四个变体）。
      虚线边描 + faint 字：它是**行的范围标签**，不是状态，视觉上要比源/类型退一档。 */
@@ -490,7 +490,7 @@
   }
   .fe-step[data-state="done"] .fe-num {
     border-color: var(--success);
-    color: var(--success);
+    color: var(--pill-success-fg);
   }
   .fe-body {
     display: grid;
@@ -517,7 +517,7 @@
     color: var(--accent-strong);
   }
   .fe-step[data-state="done"] .fe-state {
-    color: var(--success);
+    color: var(--pill-success-fg);
   }
   .fe-done {
     display: flex;
@@ -1460,10 +1460,11 @@
         // 只靠强调色区分；旧的「裸 mono 文本 + .badge」是两套语言并排。
         el("span", { class: "ix-chip ix-mono ix-source", text: event.involvedObject?.name || "—" }),
         el("span", { class: "ix-chip ix-mono", text: event.eventType || "—" }),
-        /* v4 没有 severity（Normal/Warning 是 v3 字段），第三个 chip 用**真实**的
-         * reason（Ingested / Pruned / …）。没有 reason 就不渲染 —— 空 chip 会被
-         * 44px 最小触控尺寸撑成一个空圆圈（用户看到的「很多圆圈」）。 */
-        event.reason ? el("span", { class: "ix-chip", text: event.reason }) : null,
+        /* 正常事件的 reason 恒为 Ingested（每行都有、信息量为零），不占药丸位；
+         * 只有剪枝这类异常态才出琥珀药丸，且给人话而不是 wire 码。 */
+        event.reason && event.reason !== "Ingested"
+          ? el("span", { class: "ix-chip ix-warn", text: window.Anotify.codeLabel("eventReason", event.reason) })
+          : null,
       );
       row.append(el("div", { class: "ev-feed-main" }, head,
         el("span", { class: "mono ev-feed-trace", text: event.traceUID || event.name })),
@@ -1513,7 +1514,7 @@
           /* pruned[] 的条目是事件信封（events.yaml·TraceView）：原因码在 spec.eventType，
            * 诊断在 status.pruned.detail；读 p.reason/p.detail 只是 mock 时代的形状。 */
           doc.pruned.forEach(p => host.append(el("p", { class: "card-sub",
-            text: (p.spec?.eventType || p.status?.pruned?.reason || p.reason || "—") + ": " + (p.status?.pruned?.detail || p.detail || "") })));
+            text: window.Anotify.pruneReason(p.spec?.eventType || p.status?.pruned?.reason || p.reason || "") + ": " + (p.status?.pruned?.detail || p.detail || "") })));
           return;
         }
         // 图库是 defer 加载的：Trace 数据可能比它先到，只准走 graphLib() 取库（会等 DCL）。
@@ -1810,7 +1811,7 @@
       .querySelectorAll(".copy-btn")
       .forEach((b) =>
         b.addEventListener("click", () =>
-          copyText(b, b.dataset.copyText),
+          copyText(b, () => b.dataset.copyText ?? ""),
         ),
       );
 

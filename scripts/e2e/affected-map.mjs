@@ -196,8 +196,8 @@ export const SUITE_SURFACES = {
 		pages: ["admin", "login", "index"],
 	},
 	deeplink: {
-		why: "通知深链 → message 页任务详情",
-		pages: ["message", "index", "trace", "login"],
+		why: "通知深链 → message 页任务详情；#605 起还覆盖 task 重跑 → 能力页试跑入口",
+		pages: ["message", "index", "trace", "login", "capability"],
 	},
 	auth_flow: {
 		why: "Passkey 认证全流程（CDP 虚拟认证器）",

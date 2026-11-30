@@ -150,15 +150,33 @@ func (h *keysHandler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *keysHandler) revoke(w http.ResponseWriter, r *http.Request, id string) {
-	// 走 KeyManager.RevokeKey 而不是直接 db.RevokeAPIKey：前者在 DB 写成功后
+	uid := auth.UserIDFromContext(r.Context())
+	// 走 KeyManager.RevokeKey 而不是直接 db.RevokeAPIKeyForUser：前者在 DB 写成功后
 	// **同步**让该 key 的验证缓存失效（#227）。直接调 db 会绕过失效 → 被吊销的 key
 	// 还能继续用最多一个缓存 TTL（60s），那是真正的安全回归。
-	if err := h.keys.RevokeKey(id); err != nil {
-		writeErr(w, 500, err.Error())
+	//
+	// 归属判断在 store 的一条 UPDATE 里（#608）：ok=false 同时覆盖「id 不存在」与
+	// 「id 属于别人」，统一回 404 —— 不用 403，是因为 404/403 的差异会把本端点变成
+	// 「这个 id 存在吗」的探针。
+	ok, err := h.keys.RevokeKey(uid, id)
+	if err != nil {
+		// 底层错误（SQL 文本 / 路径）只进日志，不进响应：原样回给客户端是信息泄露。
+		slog.Error("key revoke failed",
+			"event", "key.revoke_failed",
+			"user_id", uid,
+			"key_id", id,
+			"err", err,
+		)
+		writeErr(w, 500, "吊销失败，请稍后重试")
+		return
+	}
+	if !ok {
+		writeErr(w, 404, "Key 不存在")
 		return
 	}
 	slog.Info("key revoked",
 		"event", "key.revoked",
+		"user_id", uid,
 		"key_id", id,
 	)
 	writeJSON(w, 200, map[string]any{"ok": true})

@@ -92,6 +92,11 @@ type TaskEmitAckFrame struct {
 // **不要求 to**：缺 to 必须继续走到中枢的 HTTP 语义（missing_target → 400 / CLI 2），
 // 在这里拒绝等于把可回答的请求变成断连。也不校验 to 是否在本能力 next 里——那是
 // 中枢权威（target_not_declared）。
+//
+// 同理不管 data 的字节是不是合法 UTF-8：这两帧「解完即 Validate」，在这里拒绝就是 Decode
+// 失败 → session 关掉整条 WS 连接（StatusUnsupportedData），而这条请求本来能拿到
+// param_type/400 的 ack。UTF-8 边界的权威在 route.Emit——WS 帧与 HTTP 网关的共同入口，
+// 确定性拒绝且零写入（#799）。
 func (f *TaskEmitFrame) Validate() error {
 	if f.RequestID == "" {
 		return fmt.Errorf("protocol: task.emit 缺 requestId（RPC 关联必填）")
