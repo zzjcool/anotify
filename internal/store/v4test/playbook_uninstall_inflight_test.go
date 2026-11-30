@@ -114,3 +114,38 @@ func TestPlaybookUninstallIgnoresTerminalTasks(t *testing.T) {
 		t.Fatal("终态任务钉着的行应可软删")
 	}
 }
+
+// TestPlaybookUninstallInFlightSharedRowDoesNotBlock 守住保护的边界：只统计「这次真的会软删」的行。
+// 被另一个生效 release 记在 skipped 里复用的行本来就不删（kept: shared_by_release），
+// 在它上面跑的任务不该把这次卸载挡成 409 —— 否则「别人的行上有任务」会让本 release 永远卸不掉。
+func TestPlaybookUninstallInFlightSharedRowDoesNotBlock(t *testing.T) {
+	db := openTestDB(t)
+	ns := newNS(t, db, "pb-uninstall-inflight-shared")
+	pbCreate(t, db, ns, pbuPackage("pb-one"))
+	pbCreate(t, db, ns, pbuPackage("pb-two"))
+	first := pbuInstall(t, db, ns, "pb-one", "prod", pbValues("one"))
+	second := pbuInstall(t, db, ns, "pb-two", "prod", pbValues("one"))
+	if !reflect.DeepEqual(second.Skipped.Capabilities, []string{"x@1"}) {
+		t.Fatalf("夹具前提不成立：pb-two 应复用 x@1，skipped = %v", second.Skipped.Capabilities)
+	}
+	x := pbLatestCap(t, db, ns, "x")
+	pbuSeedTask(t, db, ns, x, store.TaskRunning)
+
+	res, err := db.UninstallPlaybookRelease(context.Background(), ns, "pb-one", "prod", first.Install.ID)
+	if err != nil {
+		t.Fatalf("被别的 release 复用的行上有在途任务，不该挡本 release 的卸载: %v", err)
+	}
+	if len(res.Removed.Capabilities) != 0 {
+		t.Fatalf("复用的行不该出现在 removed：%v", res.Removed.Capabilities)
+	}
+	want := []store.PlaybookUninstallKept{{Kind: "capability", Name: "x", Version: 1, Reason: "shared_by_release", OwnerRelease: "prod"}}
+	if !reflect.DeepEqual(res.Kept, want) {
+		t.Fatalf("kept = %+v（want %+v）", res.Kept, want)
+	}
+	if pbuCapDeleted(t, db, ns, "x", 1) {
+		t.Fatal("被另一个生效 release 复用的 x@1 被删了")
+	}
+	if _, err := db.GetCapabilityByIDIncludingDeleted(context.Background(), ns, x.ID); err != nil {
+		t.Fatalf("在飞任务钉住的行仍须可读: %v", err)
+	}
+}

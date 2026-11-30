@@ -234,8 +234,8 @@ func TestPlaybookUninstallErrorSurfaces(t *testing.T) {
 }
 
 // TestPlaybookUninstallInFlightTaskGuard 守住 #803 的传输面：在飞任务钉着的能力行不被软删
-// （409 in_flight_tasks 且不写库，message 指出是哪一行），只有显式的 ?force=true / ?force=1
-// 才放行；force 只认这两个真值，显式 false 与拼错的值都不静默绕过保护。
+// （409 in_flight_tasks 且不写库，message 指出是哪一行），只有显式 ?force=true / ?force=1（大小写不敏感）
+// 才放行；false / 0 / 空为不强制，其余值 400 —— 不静默降级成 false。
 func TestPlaybookUninstallInFlightTaskGuard(t *testing.T) {
 	env := newPlaybookTestEnv(t)
 	env.withCapabilities(t)
@@ -280,13 +280,23 @@ func TestPlaybookUninstallInFlightTaskGuard(t *testing.T) {
 		t.Fatalf("被挡住时回执不该打卸载时刻, got %+v", list)
 	}
 
-	for _, query := range []string{"force=false", "force=yes"} {
+	for _, query := range []string{"force=false", "force=0"} {
 		if blocked := env.uninstall(t, slug, "a", query); blocked.Code != http.StatusConflict {
 			t.Fatalf("?%s 不得放行, got %d: %s", query, blocked.Code, blocked.Body.String())
 		}
 	}
+	for _, query := range []string{"force=yes", "force=2", "force=true2"} {
+		bad := env.uninstall(t, slug, "a", query)
+		if bad.Code != http.StatusBadRequest {
+			t.Fatalf("?%s 应 400（不静默当成 false）, got %d: %s", query, bad.Code, bad.Body.String())
+		}
+		var badDoc pbTestStatusDoc
+		if err := json.Unmarshal(bad.Body.Bytes(), &badDoc); err != nil || badDoc.Reason != "BadRequest" {
+			t.Fatalf("?%s 的 400 应是 Status{BadRequest}, got %+v (%v)", query, badDoc, err)
+		}
+	}
 
-	forced := decodeUninstall(t, env.uninstall(t, slug, "a", "force=1"))
+	forced := decodeUninstall(t, env.uninstall(t, slug, "a", "force=+TRUE+"))
 	if forced.AlreadyUninstalled || len(forced.Removed.Capabilities) != 1 {
 		t.Fatalf("force 卸载应真的撤掉该 release 的行: %+v", forced)
 	}

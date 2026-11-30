@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -419,6 +420,16 @@ func (a *playbookAPI) install(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rcpt)
 }
 
+func uninstallForceFromQuery(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "false", "0":
+		return false, nil
+	case "true", "1":
+		return true, nil
+	}
+	return false, fmt.Errorf("force 只接受 true / 1（false / 0 / 空为不强制），得到 %q", raw)
+}
+
 // uninstallRelease 处理 DELETE …/playbooks/{slug}/releases/{release}：按 release 撤掉它装出的行（#510）。动作文档（不套信封）：它回答「删了什么、留下了什么、为什么留」。`?installId=` 是可选的 钉桩——对不上就 409 而不是照删（客户端据的是过期的回执视图）。
 func (a *playbookAPI) uninstallRelease(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
@@ -432,10 +443,14 @@ func (a *playbookAPI) uninstallRelease(w http.ResponseWriter, r *http.Request) {
 		writePlaybookAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, "playbook slug and release are required"))
 		return
 	}
-	force := r.URL.Query().Get("force")
+	force, err := uninstallForceFromQuery(r.URL.Query().Get("force"))
+	if err != nil {
+		writePlaybookAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, err.Error()))
+		return
+	}
 	res, err := a.d.DB.UninstallPlaybookReleaseWithOptions(r.Context(), ns, slug, release,
 		strings.TrimSpace(r.URL.Query().Get("installId")),
-		store.PlaybookUninstallOptions{Force: force == "true" || force == "1"})
+		store.PlaybookUninstallOptions{Force: force})
 	if err != nil {
 		writePlaybookAPIError(w, err)
 		return

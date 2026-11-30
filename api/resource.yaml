@@ -1210,7 +1210,7 @@ paths:
         `pending` / `running` 任务，命中就 `409` `in_flight_tasks` 且一个字都不写（在飞任务的
         `anode emit` 与 `onFailure` 兜底都靠钉住的 capability_id 读声明，不是靠最新可见版本）。
         确认要删就带 `force=true`：软删照做，在飞任务仍能按钉住的行读出 `next` / `onFailure`，
-        只是**新的**触发解析不再看见它。
+        只是**新的**触发解析不再看见它；`force` 的拼错值（`yes` / `2`）是 `400`，不静默降成不强制。
       parameters:
         - name: installId
           in: query
@@ -1220,7 +1220,7 @@ paths:
         - name: force
           in: query
           required: false
-          description: "跳过在途任务保护（#803）：能力行被 pending / running 任务钉着时也照软删，在飞任务仍能读钉住的历史快照"
+          description: "跳过在途任务保护（#803）：能力行被 pending / running 任务钉着时也照软删，在飞任务仍能读钉住的历史快照。只接受 true / 1（大小写不敏感；false / 0 / 空为不强制），其余值 400 而不是静默当成不强制"
           schema: {type: boolean, default: false}
       responses:
         '200':
