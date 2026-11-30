@@ -959,8 +959,8 @@
           body: JSON.stringify(body),
         };
       }
-      /* 列表页 / 详情页之间的唯一链接形状：列表带 `restore=1`（用它还原搜索词、
-         筛选与滚动位置），详情带 `namespace` 与 `name`。
+      /* 列表页 / 详情页之间的唯一链接形状：#585 起列表把搜索词与筛选写在自己的
+         URL 里（`listState`），详情带到同一份 URL 上；详情自身带 `namespace` 与 `name`。
 
          链接里的 namespace 取**这条能力自己的** `metadata.namespace`（META 来自 API
          响应），不取持久化 scope：深链的权威来源是 URL / 资源，scope 与资源不一致时
@@ -977,8 +977,9 @@
         const qs = new URLSearchParams();
         const ns = resNs();
         if (ns) qs.set("namespace", ns);
-        qs.set("restore", "1");
-        return "capabilities.html?" + qs.toString();
+        const fallback = "capabilities.html" + (qs.toString() ? "?" + qs.toString() : "");
+        // 记忆/来源 URL 可能不带 namespace（列表页 URL 里本来就没有它）：补上资源自己的 ns
+        return A.listBackHref("capabilities.html", { fallback, namespace: ns });
       }
 
       function stateLabel(state) {

@@ -784,13 +784,8 @@
       loadingBadge(); $("pb-summary").hidden = false;
       $("pb-load-state").textContent = t("pb.v4.loading"); $("pb-summary").setAttribute("aria-busy", "true");
       try {
-        await ready();
-        if (!name) {
-          /* 缺 id：「链接不完整」，**不发**畸形请求（以前会请求 /v1/namespaces/<ns>/playbooks/ 再报
-             「载入失败·缺少安装包 slug」—— 把一个参数缺失说成了服务端失败）。 */
-          failedBadge(); incompleteState(); return;
-        }
-        $("pb-back").href = scoped("playbooks"); await refreshSummary();
+        await ready(); if (!name) throw new Error(t("pb.v4.missing_id"));
+        $("pb-back").href = Anotify.listBackHref("playbooks.html", scoped("playbooks")); await refreshSummary();
         // Re-check never destroys a user's unsaved whole-map draft.
         if (!draft) await rawTemplate(true);
         $("pb-content").hidden = false; $("pb-load-state").replaceChildren(); await Promise.all([installs(), versions()]);

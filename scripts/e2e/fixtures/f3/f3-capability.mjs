@@ -21,7 +21,7 @@ async function waitHidden(page, sel) {
  * 身份（data-cap）→ 返回**页面级** locator。之后所有 [data-act] / [data-sec] 都相对详情页根，
  * 不再相对列表行（那是内联展开时代的定位方式）。
  *   · 已经在目标详情页 → 直接复用（不重复导航）；
- *   · 停在**别的**详情页 → 先走页面自己的「返回列表」（#cap-back，带 ?restore=1 还原列表状态）
+ *   · 停在**别的**详情页 → 先走页面自己的「返回列表」（#cap-back，带筛选的列表 URL）
  *     再点目标行。用例之间不共享「上一次展开过」这种隐式状态。 */
 async function openCap(page, name) {
 	const here = page.locator('#cap-detail[data-cap="' + name + '"]');
@@ -743,7 +743,7 @@ export async function capability(d){
 				0,
 				"删除成功后详情页不得还挂着这个能力的身份（data-cap 必须清空）",
 			);
-			// 回列表（页面自己的「返回列表」带 ?restore=1），这一行必须真的从列表里消失。
+			// 回列表（页面自己的「返回列表」带回筛选），这一行必须真的从列表里消失。
 			// 先等列表渲染出来（fixer 行在），否则「目标行不存在」在骨架屏上恒真，是空断言。
 			await page.locator("#cap-back").click();
 			await page.waitForSelector('[data-cap="fixer"]', { timeout: 15000 });

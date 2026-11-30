@@ -1615,6 +1615,11 @@ test("保留的 UI helper 仍在（el/t/toast/mountLayout/openModal/theme…）"
 		"ready",
 		"nsApi",
 		"nsList",
+		"listHref",
+		"listState",
+		"listBackHref",
+		"noMatchNode",
+		"replayPages",
 	]) {
 		assert.equal(typeof A[name], "function", `${name} 必须仍是函数`);
 	}
@@ -1622,6 +1627,116 @@ test("保留的 UI helper 仍在（el/t/toast/mountLayout/openModal/theme…）"
 	assert.equal(typeof A.theme.cycle, "function");
 	assert.equal(typeof A.api, "function");
 	assert.equal(A.t("nope.key", "fallback"), "fallback");
+});
+
+test("#585 listState：按 URL 填控件，默认值与畸形值不留在 URL", () => {
+	const { A, sandbox, location } = loadAnotify({
+		pathname: "/sources.html",
+		search: "?namespace=default&q=nightly&pages=3&limit=999&restore=1",
+	});
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const writes = [];
+	sandbox.history = {
+		replaceState: (_state, _title, url) => {
+			writes.push(String(url));
+			const next = new URL(String(url), "https://app.example");
+			location.pathname = next.pathname;
+			location.search = next.search;
+		},
+	};
+	const controls = {
+		q: { tagName: "INPUT", value: "" },
+		limit: { tagName: "SELECT", value: "20", options: [{ value: "20" }, { value: "50" }] },
+	};
+	sandbox.document.getElementById = (id) => controls[id] || null;
+	const state = A.listState({
+		page: "sources.html",
+		keys: ["q", "pages", "limit"],
+		defaults: { pages: "1", limit: "20" },
+		bind: { q: "q", limit: "limit" },
+		drop: ["restore"],
+	});
+	assert.equal(state.get("q"), "nightly", "URL 里的筛选必须读出来");
+	assert.equal(controls.q.value, "nightly", "控件按 URL 填好");
+	assert.equal(state.get("limit"), "20", "控件表达不出来的取值回落默认");
+	assert.equal(
+		writes.at(-1),
+		"/sources.html?namespace=default&q=nightly&pages=3",
+		"畸形值与 drop 的旧参数在进页时就被清掉",
+	);
+	state.set("pages", "1");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default&q=nightly", "等于默认值的参数不写进 URL");
+	assert.equal(state.activeCount(), 1, "默认值不算生效中的筛选");
+	state.set("limit", "50");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default&q=nightly&limit=50", "选中合法值才写回");
+	assert.equal(controls.limit.value, "50");
+	state.set("limit", "999");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default&q=nightly", "越界值回落默认并退出 URL");
+	state.set("q", "");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default");
+	state.clear();
+	assert.equal(state.activeCount(), 0);
+	assert.equal(controls.q.value, "", "清除筛选同时清控件");
+});
+
+test("#585 listBackHref：只采纳同源 + 同名页 + 真带筛选的候选，缺的 namespace 补回来", () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: "/source-detail.html", search: "?name=gh" });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const memory = {};
+	sandbox.sessionStorage = {
+		getItem: (k) => (k === "anotify.list.from" ? JSON.stringify(memory) : null),
+		setItem() {},
+		removeItem() {},
+	};
+	location.origin = "https://app.example";
+	location.href = "https://app.example/source-detail.html?name=gh";
+	const back = (fallback = "sources.html") => A.listBackHref("sources.html", { fallback, namespace: "prod" });
+	assert.equal(back(), "sources.html", "没有记忆就回调用方给的干净链接（不补没来由的 namespace）");
+	memory["sources.html"] = "/sources.html?q=nightly";
+	assert.equal(back(), "/sources.html?q=nightly&namespace=prod", "候选缺 namespace 时补回当前范围");
+	memory["sources.html"] = "https://evil.example/sources.html?q=nightly";
+	assert.equal(back(), "sources.html", "跨源候选不采纳");
+	memory["sources.html"] = "nodes.html?q=nightly";
+	assert.equal(back(), "sources.html", "文件名不等的候选不采纳");
+	memory["sources.html"] = "/sources.html?namespace=default";
+	assert.equal(back(), "sources.html", "只有 namespace 没有筛选的候选不采纳");
+	memory["sources.html"] = "/sources.html?q=nightly&namespace=default";
+	assert.equal(back(), "/sources.html?q=nightly&namespace=default", "候选自带 namespace 就不重复追加");
+	memory["sources.html"] = "http://[::1?q=nightly";
+	assert.equal(back("https://app.example/sources.html"), "https://app.example/sources.html", "解析不了的候选继续用 fallback");
+});
+
+test("#585 noMatchNode：筛出 0 条说的是「没有符合筛选条件」，并给清除动作", () => {
+	const { A } = loadAnotify();
+	const node = A.noMatchNode(() => {});
+	assert.equal(node.className, "empty");
+	assert.match(b2Text(node), /没有符合筛选条件的条目/);
+	const button = b2Find(node, (n) => n.tagName === "BUTTON")[0];
+	assert.ok(button, "带清除动作的按钮必须渲染");
+	assert.match(b2Text(button), /清除筛选/);
+	assert.equal(A.noMatchNode().children.length, 1, "没有回调时不给一个点不动的按钮");
+});
+
+test("#585 replayPages：页深夹在 1..20，到底或某页失败即停", async () => {
+	const { A } = loadAnotify();
+	let calls = 0;
+	assert.equal(await A.replayPages(undefined, async () => !!(++calls)), 1);
+	assert.equal(calls, 0, "没有 pages 参数 = 只停在第 1 页");
+	calls = 0;
+	assert.equal(await A.replayPages("30", async () => !!(++calls)), 20, "页深上限 20（手改/陈旧链接不得变成无上限串行请求）");
+	assert.equal(calls, 19);
+	calls = 0;
+	assert.equal(await A.replayPages(5, async () => { calls++; return false; }), 1, "下一发失败/到底就停在当前页深");
+	assert.equal(calls, 1);
+	calls = 0;
+	assert.equal(await A.replayPages(5, async () => { calls++; if (calls > 1) throw new Error("boom"); return true; }), 2, "某页失败就停在那一页");
+	assert.equal(calls, 2);
+	calls = 0;
+	assert.equal(await A.replayPages(5, async () => { calls++; throw new Error("boom"); }), 1, "第一发就失败 = 仍是第 1 页");
+	assert.equal(calls, 1);
+	assert.equal(await A.replayPages("junk", async () => { throw new Error("must not run"); }), 1, "畸形页深当第 1 页");
 });
 
 /* ================================================================== *
@@ -3404,9 +3519,14 @@ function assertBaseGraph(spec, label) {
 }
 
 test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaque cursor and dedup UID", async () => {
-  const run = await b2Page('events', '?namespace=default');
+  const urls = [];
+  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+    sandbox.history = { replaceState: (_state, _title, url) => { urls.push(String(url)); } };
+    sandbox.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  });
   run.get('ev-limit').value = '2';
   await run.get('ev-filters').fire('submit'); await run.settle();
+  assert.match(urls.at(-1), /limit=2/, '#585：每页数量写进 URL');
   assert.equal(run.get('ev-list').children.length, 2);
   await run.get('ev-more').fire('click'); await run.settle();
   assert.equal(run.get('ev-list').children.length, 4);
@@ -3421,6 +3541,8 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   assert.match(filtered, /source=deploy-hook/);
   assert.match(filtered, /traceId=trace_mock_t1/);
   assert.equal(filtered.includes('continue='), false);
+  assert.match(urls.at(-1), /source=deploy-hook/, '#585：筛选写进 URL（不是只在闭包变量里）');
+  assert.match(urls.at(-1), /traceId=trace_mock_t1/);
   assert.equal(
     /id="ev-namespace"/.test(readFileSync(path.join(ROOT, 'web-src/pages/events.html'), 'utf8')),
     false,
@@ -3434,6 +3556,16 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   assert.equal(prodCall.url.includes('continue='), false);
   assert.ok(prodRun.get('ev-list').children.length > 0, '深链进场后列表按新范围渲染（不是旧范围的残留）');
   assert.match(b2Text(prodRun.get('ev-scope-line')), /prod/);
+
+  run.get('ev-source').value = 'no-such-source-zz';
+  run.get('ev-trace').value = '';
+  await run.get('ev-filters').fire('submit'); await run.settle();
+  const clear = b2Find(run.get('ev-list'), n => n.tagName === 'BUTTON' && /清除筛选|paging\.clear_filters/.test(n.textContent));
+  assert.equal(clear.length, 1, '筛出 0 条必须给「清除筛选」按钮（#585）');
+  await clear[0].fire('click'); await run.settle();
+  assert.equal(run.calls.at(-1).url.includes('source='), false, '清除筛选后请求不再带 source');
+  assert.equal(run.calls.at(-1).url.includes('traceId='), false, '清除筛选后请求不再带 traceId');
+  assert.equal(urls.at(-1).includes('source='), false, '清除筛选同时退出 URL');
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {

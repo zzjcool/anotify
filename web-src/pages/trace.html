@@ -264,6 +264,7 @@
       history.replaceState(null, "", location.pathname + (canonical ? "?" + canonical : "") + location.hash);
     }
     const NO_ID = "从事件流点「查看链路」打开，或在地址后加上 ?traceUID=evt_…（事件流每行的 Trace UID）。"; // 与 locale 的 trace.no_id 同一句；参数名与前缀按页面真读的写（#582）
+    const backToList = () => A.listBackHref("events.html", "events.html"); // #585：列表带着筛选就回那份筛选
     if (query.get("namespace")) saveScope({ namespace: query.get("namespace") });
     A.mountLayout({ active: "events", title: t("trace.title") });
     const content = document.getElementById("trace-content");
@@ -318,7 +319,7 @@
         title: t("common.load_failed_prefix", "载入失败：") + facts.title,
         desc: facts.hint + (detail ? "\n" + detail : ""),
         retry: facts.retry ? retry : undefined,
-        back: { href: "events.html", text: t("trace.back", "返回事件流") },
+        back: { href: backToList(), text: t("trace.back", "返回事件流") },
       });
     }
     /* 事件事实 / 剪枝诊断里的 JSON：一律走 .code-block 外壳（头 + 复制按钮），
@@ -414,7 +415,7 @@
           icon: ICON_SEARCH,
           title: t("trace.empty_title", "没有任务"),
           desc: t("trace.v4.empty"),
-          back: { href: "events.html", text: t("trace.back", "返回事件流") },
+          back: { href: backToList(), text: t("trace.back", "返回事件流") },
         }));
         tasks.body.append(el("p", { class: "tr-meta", text: t("trace.v4.empty") }));
       }
@@ -511,19 +512,9 @@
             icon: ICON_UNLINK,
             title: t("trace.no_id_title", "链接里缺少链路 ID"),
             desc: t("trace.no_id", NO_ID),
-            back: { href: "events.html", text: t("trace.back", "返回事件流") },
-          }));
-        } else if (error && error.status === 404) {
-          errorBox.replaceChildren(A.notFoundState({
-            kind: t("common.notfound.kind.trace", "链路"),
-            name: uid,
-            retention: true,
-            back: A.listHref(),
-            backLabel: t("trace.back", "返回事件流"),
-          }));
-        } else {
-          errorBox.replaceChildren(failureState(error, load));
-        }
+            back: { href: backToList(), text: t("trace.back", "返回事件流") },
+          })
+          : failureState(error, load));
       } finally {
         content.removeAttribute("aria-busy");
         button.disabled = false;
