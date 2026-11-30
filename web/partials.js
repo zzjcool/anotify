@@ -148,6 +148,11 @@
 		keys: [
 			"M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4",
 		],
+		orphans: [
+			"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z",
+			"M10 9v6",
+			"M14 9v6",
+		],
 		api: ["M16 18l6-6-6-6", "M8 6l-6 6 6 6"],
 		security: ["M3 11h18v11H3z", "M7 11V7a5 5 0 0 1 10 0v4"],
 		home: ["M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
@@ -209,6 +214,13 @@
 					fallback: "事件流",
 					href: "events.html",
 					icon: "events",
+				},
+				{
+					id: "orphans",
+					labelKey: "common.nav.orphans",
+					fallback: "阻塞任务",
+					href: "orphans.html",
+					icon: "orphans",
 				},
 				{
 					id: "sources",
@@ -890,6 +902,10 @@
 		};
 		let list = [];
 		try {
+			if ((await bootMe()).status === 401) {
+				giveUp();
+				return;
+			}
 			const r = await fetch("/v1/namespaces", { credentials: "include" });
 			if (!r.ok) {
 				giveUp();
@@ -1119,6 +1135,13 @@
 				return;
 			}
 			for (const ns of list) menu.append(item(ns));
+			menu.append(el("div", { class: "scope-divider" }));
+			menu.append(
+				el("p", {
+					class: "scope-shared-note",
+					text: t("scope.shared_note", "这个部署里的命名空间由所有成员共用"), // #621：一套部署只有一个 default，全团队共用（用户正好在这里问「哪个是我的」）
+				}),
+			);
 		};
 
 		const onDocClick = (ev) => {
@@ -2309,7 +2332,9 @@
 	}
 
 	/** `ready()`：页面在拼 ns 路径、渲染 ns 相关数据前先 `await ready()`。 */
-	function ready() {
+	async function ready() {
+		const gate = await bootMe();
+		if (gate.status === 401) return scope;
 		return ensureScope();
 	}
 
@@ -2509,13 +2534,43 @@
 		location.href = loginHref();
 	}
 
-	// 一次 401 只跳一次登录页：页面上多个并发请求（me / namespaces / 列表）会各自
-	// 拿到 401，重复写 location.href 会让浏览器反复取消/重启同一个导航（表现为
-	// net::ERR_ABORTED，登录页反而可能没加载完）。首个 401 负责跳转，其余只抛错。
+	// 一次 401 只跳一次登录页：并发请求各自拿到 401，重复写 location.href 会让浏览器
+	// 反复取消/重启同一个导航（net::ERR_ABORTED）。首个 401 负责跳转，其余只抛错。
 	let loginRedirecting = false;
+
+	// 会话门闩（#592）：先取一次 me，401 立即跳登录页，不让页面白打四条 401。
+	function bootMe() {
+		if (!isAuthedPage) return Promise.resolve({ status: 0, me: null });
+		if (meGate) return meGate;
+		meGate = fetch("/v1/auth/me", { credentials: "include" })
+			.then(async (res) => {
+				if (res.status === 401) {
+					if (!loginRedirecting) {
+						loginRedirecting = true;
+						redirectToLogin();
+					}
+					return { status: 401, me: null };
+				}
+				if (!res.ok) return { status: res.status, me: null };
+				return { status: res.status, me: await res.json().catch(() => null) };
+			})
+			.catch(() => {
+				meGate = null;
+				return { status: 0, me: null };
+			});
+		return meGate;
+	}
+
+	let meGate = null;
 
 	async function api(path, opts) {
 		const o = opts || {};
+		const gate = await bootMe();
+		if (gate.status === 401) {
+			const unauthorized = new Error("HTTP 401");
+			unauthorized.status = 401;
+			throw unauthorized;
+		}
 		// scope 引导顺手做一次（cluster 路径、保留域页面也受益；ensureScope 内部
 		// 已 catch，不会 reject）。但它**改不了已经求值过的 path** —— ns 私有资源
 		// 必须走 `nsApi`/`nsList`，先引导再拼路径。
@@ -2570,6 +2625,10 @@
 	/* ---------- 当前用户 / 登出 ---------- */
 	// loadMe 获取当前登录用户（/v1/auth/me）；未登录返回 null（api 会在 401 跳登录）。
 	async function loadMe() {
+		if (isAuthedPage) {
+			const gate = await bootMe();
+			return gate.me;
+		}
 		try {
 			return await api("/v1/auth/me");
 		} catch {
@@ -5037,8 +5096,13 @@
 			maxAttempts: st.maxAttempts == null ? null : st.maxAttempts,
 			idempotent: st.idempotent === true,
 			leaseExpiresAt: st.leaseExpiresAt == null ? null : st.leaseExpiresAt,
+			assignmentExpiresAt: st.assignmentExpiresAt == null ? null : st.assignmentExpiresAt,
 			startedAt: st.startedAt == null ? null : st.startedAt,
 			finishedAt: st.finishedAt == null ? null : st.finishedAt,
+			cancelRequestedAt: st.cancelRequestedAt == null ? null : st.cancelRequestedAt,
+			cancelReason: st.cancelReason == null ? null : st.cancelReason,
+			stopIntent: st.stopIntent == null ? null : st.stopIntent,
+			dispatchStaleRejects: st.dispatchStaleRejects == null ? null : st.dispatchStaleRejects,
 			configRevision: st.configRevision == null ? null : st.configRevision,
 			namespaceVarsRevision:
 				st.namespaceVarsRevision == null ? null : st.namespaceVarsRevision,
@@ -5058,15 +5122,15 @@
 				.map((a) => ({
 					attempt: a.attempt == null ? null : a.attempt,
 					nodeName: a.nodeName == null ? null : a.nodeName,
-					instanceId: a.instanceId == null ? null : a.instanceId,
-					namespaceVarsRevision: a.namespaceVarsRevision == null ? null : a.namespaceVarsRevision,
-					leaseExpiresAt: a.leaseExpiresAt == null ? null : a.leaseExpiresAt,
-					envDiagnostics: arr(a.envDiagnostics).filter(isObj).map(e => ({ name: e.name, source: e.source })),
-					configRevision: a.configRevision == null ? null : a.configRevision,
+					slot: a.slot == null ? null : a.slot,
 					phase: attemptPhase(a.phase),
+					exitCode: a.exitCode == null ? null : a.exitCode,
+					error: a.error == null ? null : a.error,
 					startedAt: a.startedAt == null ? null : a.startedAt,
 					finishedAt: a.finishedAt == null ? null : a.finishedAt,
-					reason: a.reason == null ? null : a.reason,
+					reapedAt: a.reapedAt == null ? null : a.reapedAt,
+					reclaimReason: a.reclaimReason == null ? null : a.reclaimReason,
+					durationSec: a.durationSec == null ? null : a.durationSec,
 				})),
 		};
 	}

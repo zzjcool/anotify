@@ -490,8 +490,7 @@
       content.setAttribute("aria-busy", "true");
       try {
         await ready();
-        /* 副标题 = 命名空间 · traceUID，两边都只拼真实值：
-           空参时只显示命名空间，不留 `default ·` 这种悬挂分隔符（TR-4）。 */
+        /* 副标题 = 命名空间 · 链路 ID；空参时只显示命名空间，不留 `default ·` 这种悬挂分隔符（TR-4）。 */
         document.getElementById("trace-sub").textContent = [readScope().namespace, uid].filter(Boolean).join(" · ");
         if (!uid) {
           /* 缺参不是「载入失败」：它没有可重试的东西，给的是「怎么进这一页」的说明 + 返回事件流。 */

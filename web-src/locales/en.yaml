@@ -33,7 +33,7 @@ common:
       failed: Request failed
     hint:
       unauthorized: The session is gone. Sign in again and you come back to this page.
-      forbidden: This is permissions, not a bug. Ask the namespace owner for resources inside a namespace, or the instance admin for instance-wide settings.
+      forbidden: This is permissions, not a bug. Ask the namespace owner for resources inside a namespace, or the admin for hub-wide settings.
       not_found: It may have been deleted, or the name in the link is wrong.
       conflict: Reload to get the latest version, then try again.
       in_flight_tasks: Uninstalling waits for these tasks to finish. To remove it now, use Force uninstall.
@@ -101,15 +101,16 @@ common:
       namespace: namespace
   nav:
     overview: Overview
+    orphans: Blocked tasks
     events: Event Stream
     capabilities: Capabilities
     playbooks: "Playbooks"
     nodes: Nodes
     namespaces: Namespaces
     keys: API Keys
-    api: API Docs
+    api: Integration docs
     account: Account
-    security: Security & Login
+    security: Security & sign-in
     logout: Log out
     menu: Menu
     notification: Notifications
@@ -200,7 +201,7 @@ common:
     external_link: External link
     cwd: Project CWD
     task_id: Task ID
-    trace: Trace
+    trace: Trace ID
     capability: Capability
     node: 'Node'
     attempts: Attempts
@@ -272,7 +273,7 @@ index:
     state_done: "Done"
     state_current: "Do this now"
     state_todo: "Waiting for the previous step"
-    all_done: "All three are in place — open a source and hit “Fire now” to write your first event."
+    all_done: "All three are in place — open a source and hit “Run now” to write your first event."
     all_done_link: "Go to sources →"
   quickstart:
     cta: Connect a new Agent
@@ -297,7 +298,7 @@ index:
   summary: '{total} events total · {today} today.'
   summary_load_failed: Data is temporarily unavailable — please retry.
   flow:
-    title: Latest event chain
+    title: Latest trace
     subtitle: The capabilities this event actually ran through
     subtitle_of: 'Latest: {src} · {type}'
     open: Full trace →
@@ -329,6 +330,7 @@ scope:
   deployment_scope: "Deployment-wide"
   no_namespace_here: "This page isn't scoped to a namespace"
   healed: "The namespace you were in was deleted; switched to {ns}"
+  shared_note: "Namespaces in this deployment are shared by all members"
   deployment_wide_hint: "This page is the same across the whole deployment — it does not change with the namespace"
 graph:
   zoom_in: Zoom in
@@ -357,7 +359,7 @@ graph:
   silk_clock: 'replay {t}'
 
 message:
-  title: Notification detail
+  title: Task detail
   loading: Loading…
   body_label: Body
   open_link: Open Agent session
@@ -366,7 +368,7 @@ message:
     missing_id: Missing message ID (URL should have ?id=ntf_…)
     not_found: Message not found or has been cleaned up
   task_title: Task Detail
-  chain_title: Task Chain
+  chain_title: Trace
   back_events: 'Back to events'
   missing_id_hint: Deep links must carry a task id, for example message.html?id=tsk_xxx.
   not_found_hint: This task does not exist — it may have been cleaned up, or it belongs to another namespace.
@@ -413,6 +415,18 @@ message:
     error_message: 'Message'
     error_reason: 'Reason'
     attempts: "Retained execution attempt facts"
+    cancelling: "Stopping"
+    cancelling_hint: "This execution has been asked to stop; the task reaches a terminal phase once the node confirms the process group is gone, so there is no need to press cancel again."
+    stop_reason: "Stop reason"
+    assignment_window: "Dispatch window ends"
+    attempts_hint: "One row per execution: node, slot, run time and reclaim reason; \"Logs for this attempt\" replays that attempt alone."
+    attempt_logs: "Logs for this attempt"
+    attempt_running: "Running"
+    slot_label: "Slot"
+    started_at_label: "Started"
+    finished_at_label: "Finished"
+    reclaim_label: "Reclaim reason"
+    exit_code_label: "Exit code"
     logs: "Task logs"
     current: "Latest archived logs"
     previous: "Previous execution attempt"
@@ -442,6 +456,7 @@ message:
       failed: "Failed"
       cancelled: "Cancelled"
       abandoned: "Abandoned"
+      requeued: "Requeued"
 
 login:
   title: Sign in
@@ -450,6 +465,7 @@ login:
   tab:
     login: Sign in
     signup: Sign up
+    label: Sign in or sign up
   login:
     hint: Tap the button below to sign in with a Passkey (Face ID / fingerprint / device key) on this device. No username required.
     button: Sign in with Passkey
@@ -466,10 +482,13 @@ login:
     busy: Signing in…
     hint: A password is the second way in besides Passkey — set or change it on the Security & Login page. Accounts without a password keep using Passkey.
     err_empty: Enter both username and password.
-    err_failed: 'Password sign-in failed: {msg}'
+    err_failed: '{msg}'
     err_rate_limited: Too many attempts. Wait a moment, then try again.
     success: Signed in — entering workspace…
   signup:
+    title: Create your <em>Anotify</em> account
+    subtitle: Sign up with a Passkey or username + password — about 30 seconds
+    lede: After signing up, you'll know the moment your agent finishes
     username_label: Choose a username
     username_placeholder: Pick a name for yourself
     username_hint: '2–32 chars: letters, digits, _ -. (no edge symbols)'
@@ -512,10 +531,10 @@ login:
     button: Sign in with recovery code
     busy: Signing in…
     err_empty: Enter both username and recovery code.
-    err_failed: 'Recovery sign-in failed: {msg}'
+    err_failed: '{msg}'
     success: Signed in — please add a Passkey on this device soon…
   first_run:
-    hint: "First time on this instance? Register first — if this is the instance’s first account it becomes the administrator automatically."
+    hint: "First time on this hub? Register first — if this is the hub’s first account it becomes the administrator automatically."
 
   codes:
     title: Save your recovery codes
@@ -547,8 +566,8 @@ login:
     uncertain_signup: Passkey creation didn't finish. If you never saw a system prompt, use a device with fingerprint, Face ID, or Windows Hello. If you dismissed a prompt, try again and allow creation there.
     security: The browser blocked Passkey (the page is not a secure origin, or the domain doesn't match the site configuration). Open it over https or localhost.
     need_username: Please pick a username first.
-    login_failed: 'Sign-in failed: {msg}'
-    signup_failed: 'Sign-up failed: {msg}'
+    login_failed: '{msg}'
+    signup_failed: '{msg}'
     login_success_short: Signed in — entering workspace…
     signup_success_short: Account created — entering workspace…
     need_username_short: Please pick a username first.
@@ -613,7 +632,7 @@ keys:
   created_at: Created {date}
   status:
     enabled: Enabled
-    disabled: Disabled
+    disabled: Revoked
   action:
     revoke: Revoke
   confirm:
@@ -737,7 +756,7 @@ security:
     revoked: Revoked session for "{name}"
     revoke_failed: 'Revoke failed: {msg}'
 docs:
-  title: Integration Docs
+  title: Integration docs
   subtitle: Agent reporting · events · task chains
   toc_heading: On this page
   table:
@@ -762,7 +781,7 @@ docs:
     title: "Behavior and limits: where things are easy to misread"
     lede: "These are the product behaviors most often misread; use them to check when something looks wrong."
     sources: 'Sources produce events; target capabilities receive params. The downstream graph on a source page mirrors references — it is not proof of execution success: check the event stream for ingestion and the task detail for execution. A deliveryId is de-duplicated for 30 days by default; the same id only means "already received".'
-    playbooks: "playbook.yaml is the only root manifest, and every capability/source file it references must be inside the package. The playbooks page only stores that package: installing is a separate POST …/install and deploying is a capability POST …/deploy."
+    playbooks: "playbook.yaml is the only root manifest, and every capability/source file it references must be inside the playbook. The playbooks page only stores that playbook: installing is a separate POST …/install and deploying is a capability POST …/deploy."
     nodes: 'Node configuration is edited per node. The batch API is atomic per node and permits partial success. Retention is in seconds and 0 means forever; defaults are 604800 s for logs/artifacts and 2592000 s for events and terminal tasks, active tasks and reference protection still apply, and a user workDir is never deleted. Config revision and the revision in effect on the node show the server''s current values; when unreadable they show unknown rather than an assumed default.'
   endpoints:
     title: All endpoints
@@ -804,7 +823,8 @@ docs:
       source: The source name inside the namespace (not a capability name). The source must already exist, otherwise 404.
       type: Event type, a name meaningful to that source (e.g. pull_request.opened).
       payload: Event payload, passed through verbatim as the downstream task params.
-      idem: 'De-duplication key. The same source + id produces one event only.'
+      idem: 'De-duplication key. The same source + idemKey produces one event only.'
+      trace: Explicit Trace ID. A new trace is created when omitted.
     note: A 200 is returned as soon as the event is stored. Dispatch failures still return 200 — events are never lost because a downstream step failed; you can replay later.
     curl:
       title: curl example
@@ -859,7 +879,7 @@ docs:
     intro: 'Two credential types, for two kinds of callers. <b class="doc-em">Least privilege</b>: an API Key can only report events; console reads and writes go through the session Cookie.'
     key:
       title: API Key (Bearer)
-      li1: · For Agent and CI event reporting
+      li1: · For Agent reporting
       li2: '· Header: <code class="doc-code">Authorization: Bearer ant_…</code>'
       li3: '· scope: <code class="doc-code">notify:send</code> (event ingress <code class="doc-code">POST /v1/namespaces/{ns}/events</code>)'
       li4: · Server stores only an argon2id hash; plaintext is shown once at creation
@@ -1022,7 +1042,7 @@ admin:
   title: Admin Console
   forbidden:
     title: Admin access denied
-    body: Your account is not an admin. Ask an existing super-admin to promote you if you need access.
+    body: Your account is not an admin. Ask an existing admin to promote you if you need access.
     back: Back to overview
     status: "HTTP 403 · Forbidden"
   system:
@@ -1087,7 +1107,7 @@ admin:
     cancel: Cancel
     ok: Confirm
     promote_title: Make admin
-    promote_body: Promote {name} to super admin?
+    promote_body: Promote {name} to admin?
     demote_title: Make member
     demote_body: Demote {name} to member?
     disable_title: Disable user
@@ -1276,7 +1296,7 @@ caps:
     versions_hide: 'Hide versions'
     yaml: 'Raw YAML'
     yaml_error: 'Could not load the raw YAML'
-    yaml_hint: 'Rebuilt from the stored definition; paste it back into a playbook package as-is'
+    yaml_hint: 'Rebuilt from the stored definition; paste it back into a playbook as-is'
     yaml_loading: 'Generating YAML…'
   error:
     immutable: 'This explicit version already exists with a different body: changing run/params/requires/lifecycle/concurrency requires a new version (next/displayName excepted).'
@@ -1331,8 +1351,8 @@ caps:
     file_path: 'Relative path, e.g. run.sh'
     files: 'Files'
     files_hint: 'The entrypoint must start with a #! shebang; every file is part of the capability.'
-    idempotent: 'Allow automatic retries (repeatable)'
-    idempotent_hint: 'Turn it on only when the run is clearly repeatable; otherwise a failure is final.'
+    idempotent: 'Repeatable (recorded fact)'
+    idempotent_hint: 'Recorded as a task fact only; retries follow Max attempts. Set Max attempts to 1 to never rerun.'
     lifecycle: 'Lifecycle'
     max_attempts: 'Max attempts'
     name: 'Capability name'
@@ -1454,7 +1474,7 @@ caps:
     nodes_none: 'No deploy candidate nodes (leave empty and the server picks).'
     submit: 'Test run'
     submitting: 'Submitting…'
-    trace: 'traceId: '
+    trace: 'Trace ID: '
     tasks: 'Tasks'
     tasks_none: 'No tasks were created this time (see warnings and prunes below).'
     pruned: 'Pruned'
@@ -1594,8 +1614,8 @@ nodes:
     name: 'Node name'
     name_ph: 'e.g. my-mbp'
     name_hint: 'Lowercase letters, digits, dot (.), underscore (_) or hyphen (-) — 1–63 characters, starting with a letter or digit'
-    instances: "Instances (release)"
-    instances_hint: "One row per instance: the list aggregates by release (a release installed with several value sets shows \"N groups\"), and opening a row shows its objects, receipt, YAML and uninstall."
+    instances: "Installations (release)"
+    instances_hint: "One row per installation: the list aggregates by release (a release installed with several value sets shows \"N groups\"), and opening a row shows its objects, receipt, YAML and uninstall."
     submit: 'Register'
     cancel: 'Cancel'
     submitting: 'Registering…'
@@ -1627,7 +1647,7 @@ nodes:
   emptyTitle: 'No nodes yet'
   v4:
     copy: "Copy"
-    title: "Nodes & configuration"
+    title: "Nodes"
     subtitle: "Register nodes · online and configuration state · edit per node"
     register: "Register Node"
     name: "Node name"
@@ -1678,6 +1698,10 @@ nodes:
     rotate_confirm: "Rotate identity for {name}? The node is disconnected immediately and stays offline until you reinstall anode with the new token or update anode.yaml and restart it."
     bootstrap_title: "One-command install (run it on the node host)"
     setup_hint: 'Save anode.yaml before running install or serve; installation uses an issued token and never registers on its own. ANOTIFY_ARTIFACT_DIR is node-provided; diagnostics show names/sources, not absolute export paths.'
+    copy_emit: "Copy emit command"
+    emit_hint: "This line uses “{cap}”, a capability that already exists on this installation. emit runs inside a task on the node (the task token is supplied for you) — don’t run it in your own shell."
+    emit_none: "This installation has no capability yet — create one first, then this command becomes runnable."
+    emit_create: "Create a capability →"
     online: "Online"
     offline: "Offline"
     unknown: "Unknown (no explicit local assertion)"
@@ -1689,7 +1713,7 @@ nodes:
     authorized: 'Namespaces the hub authorizes'
     authorized_note: 'Only the namespaces this node declares take effect.'
     none: "None"
-    config: "Node defaults"
+    config: "Node detail"
     vars: "vars (nonsecret JSON name → string)"
     limits: "limits (local + node only)"
     save: 'Save'
@@ -1773,7 +1797,7 @@ nodes:
     upgrade: "Request upgrade"
     upgrade_confirm: "Request upgrade of {name}? It may replace and restart the node binary. Only actual hub/node results are shown."
     action_done: "Hub accepted action: "
-    not_found: "Node not found; return to the cluster list."
+    not_found: "Node not found; return to the node list."
     load_failed: 'Couldn''t load this node. Retry, or go back to the node list.'
     back: "Back to Nodes"
     tasks: 'Recent tasks in the current namespace'
@@ -1855,10 +1879,10 @@ sources:
     dedup: 'The dedup key is kept for 30 days by default: the same key from the same source only means accepted, not that the downstream work succeeded. Changed content or a rerun needs a new key. After the window the same key is accepted again; replaying is not supported.'
     no_target: "No targets is legal: keep event/trace with no_target prune and no tasks."
     event_id: "Event ID"
-    fire: "Fire now"
+    fire: "Run now"
     saved_dry: "Saved source preview"
     more: "More actions"
-    saved_dry_hint: "Preview only — no event written; “Fire now” writes an event and dispatches"
+    saved_dry_hint: "Preview only — no event written; “Run now” writes an event and dispatches"
     yaml: "Raw YAML"
     yaml_hint: 'Rebuilt from the stored definition; credentials are write-only; includes the sanitized config'
     yaml_loading: "Generating YAML…"
@@ -2090,7 +2114,7 @@ trace:
   back: Back to events
   refresh: Refresh
   loading: Loading trace…
-  no_id: 'Open it from "Open trace" in the event stream, or add ?traceUID=evt_… (the Trace UID shown on each event).'
+  no_id: 'Open it from "Open trace" in the event stream, or add ?traceUID=evt_… (the trace ID shown on each event).'
   no_id_title: The link is missing a trace ID
   copy: Copy
   copied: Copied
@@ -2139,7 +2163,7 @@ trace:
     pruned_link: 'See pruned detail'
     empty: "This trace dispatched no tasks."
     no_pruned: "No retained pruning facts."
-    missing: "URL is missing traceUID."
+    missing: "The URL is missing the Trace ID (?traceId=trace_xxx)."
 
 srcpage:
   vars: "Variables"
@@ -2185,7 +2209,7 @@ nodepage:
   last_seen: Last heartbeat
   created: Created
   limits: Limits
-  limits_val: '{i} instances · {c} concurrency'
+  limits_val: '{i} slots · {c} concurrency'
   tags: Tags
   no_tags: None
   caps: Declared capabilities
@@ -2280,21 +2304,21 @@ pb:
     create_source: Create source
 
   v4:
-    subtitle: "Self-contained file packages: store, render, dry-run, then install. No automatic deployment."
-    import: "Import package"
-    package_hint: "Every referenced capability/source file must be inside the package."
-    input_kind: "Package input"
+    subtitle: "Self-contained playbooks: store, render, dry-run, then install. No automatic deployment."
+    import: "Import playbook"
+    package_hint: "Every referenced capability/source file must be inside the playbook."
+    input_kind: "Playbook input"
     files: "Raw files"
     oci: "OCI source"
-    slug: "Package name (slug)"
+    slug: "Playbook name (slug)"
     upload_files: "Choose files / exported JSON file map"
-    upload_directory: "Choose self-contained package directory"
+    upload_directory: "Choose self-contained playbook directory"
     upload_hint: "Use a directory for nested capabilities/ and sources/ paths, or paste the complete file-map JSON."
     file_map: "Complete file-map JSON (path → unrendered text)"
     oci_hint: 'The hub pulls once and stores the content fingerprint. Choose OCI OR files; private registry credentials stay on the hub.'
-    store: "Store package"
+    store: "Store playbook"
     saving: "Saving…"
-    open: "Open package"
+    open: "Open playbook"
     stored: "Template stored; no resources have been installed."
     slug_taken: 'Slug exists: open details and save the whole template to replace it (your input is retained).'
     namespace: "Namespace"
@@ -2308,8 +2332,8 @@ pb:
     detail_hint: 'Install only adds; it never overwrites existing capabilities or sources.'
     checkup: "Checkup: conditions / items"
     values: "Install values"
-    release: "Instance name (release)"
-    release_hint: "One package can run several instances; each name keeps its own resources and values. Leave empty to use the package name."
+    release: "Installation name (release)"
+    release_hint: "One playbook can be installed several times; each name keeps its own values. Leave empty to use the playbook name."
     values_json: "Complete values JSON input"
     values_json_hint: "Sends the same values object as the form (not a second protocol); used only after selecting Apply."
     use_json: "Apply JSON values"
@@ -2325,13 +2349,13 @@ pb:
     checkup_incomplete: "Not everything is in place yet"
     checkup_attention: "{n} item(s) need attention"
     status_version: "Version v{n}"
-    status_instances: "{n} instance(s)"
+    status_instances: "{n} installation(s)"
     versions_brief: "{n} version(s)"
-    instances: "Instances (release)"
-    instances_hint: "One row per instance: the list aggregates by release (a release installed with several value sets shows \"N groups\"), and opening a row shows its objects, receipt, YAML and uninstall."
+    instances: "Installations (release)"
+    instances_hint: "One row per installation: the list aggregates by release (a release installed with several value sets shows \"N groups\"), and opening a row shows its objects, receipt, YAML and uninstall."
     attempts_n: "{n} attempts"
-    template: "Edit / export the original package"
-    file_path: "Relative package path"
+    template: "Edit / export the original playbook"
+    file_path: "Relative playbook path"
     raw_content: "Unrendered original content"
     new_path: "New file relative path"
     add_file: "Add file"
@@ -2345,7 +2369,7 @@ pb:
     delete_hint: 'Not an uninstall: capabilities, sources and receipts remain. Deletion requires the current version token and confirmation.'
     unapplied: "Unapplied differences — NOT ready"
     unapplied_hint: "Existing definitions are reused, not edited. Compare declared vs actual next / targets.params, then edit manually."
-    declared: "Declared by package"
+    declared: "Declared by playbook"
     actual: "Actual stored value"
     omitted: 'Omitted (default)'
     schema_loaded: 'Values definition loaded from the raw root manifest.'
@@ -2360,19 +2384,19 @@ pb:
     notes: "Notes (stable codes)"
     manual_deploy_hint: "Install does not deploy. Choose versions/nodes on the capabilities page and deploy manually."
     manual_deploy: "Open capabilities for manual deployment"
-    rendered: "Rendered package (not dry-run)"
-    rendered_hint: "Package + values only; no conflict checks, resource writes or receipt."
+    rendered: "Rendered playbook (not dry-run)"
+    rendered_hint: "Playbook + values only; no conflict checks, resource writes or receipt."
     dry_hint: "Dry-run complete: zero persistent writes, no stored install record."
     installed_hint: "Resources added/reused and a new receipt stored; not auto-deployed. Review unapplied and pending details."
-    atomic_conflict: "Atomic package conflict: zero resource or receipt writes."
-    release_conflict: "Instance name conflict: the names to reuse belong to another instance. Nothing was written."
+    atomic_conflict: "Atomic playbook conflict: zero resource or receipt writes."
+    release_conflict: "Installation name conflict: the names to reuse belong to another installation. Nothing was written."
     release_conflict_owner: "Owned by {release} (install receipt {id})"
     dependency_missing: "Dependencies not satisfied: install these capabilities in this namespace first."
     invalid_installs: "Server did not return a valid grouped installs view."
     group_count: "{n} install groups"
     release_group: "{release} · {n} groups"
     single_receipt: "Read full single receipt"
-    no_installs: "No instances yet. The first install creates one."
+    no_installs: "No installations yet. The first install creates one."
     no_active_installs: "Nothing is active right now; the history is below."
     uninstalled_group: "Uninstalled · {n}"
     expand_rest: "Show {n} more"
@@ -2382,34 +2406,34 @@ pb:
     release_uninstalled_at: "Uninstalled {at}"
     release_objects: "{c} capabilities / {s} sources"
     release_last_install: "installed {at}"
-    restore_highlight: "New instance created by restoring from a snapshot"
-    yaml_title: "Instance YAML"
-    yaml_empty: "This instance has no objects to show"
+    restore_highlight: "New installation created by restoring from a snapshot"
+    yaml_title: "Installation YAML"
+    yaml_empty: "This installation has no objects to show"
     yaml_load_failed: "Failed to load YAML"
     raw_missing: 'Raw <code>spec.files</code> / <code>playbook.yaml</code> missing; a summary cannot be saved as a template.'
-    missing_id: "Missing package slug."
-    invalid_path: "Invalid or duplicate file path; use a relative package path."
+    missing_id: "Missing playbook slug."
+    invalid_path: "Invalid or duplicate file path; use a relative playbook path."
     entry_required: "playbook.yaml is the required entry and cannot be removed."
     remove_confirm: "Remove {path} from the draft? Update references manually; installed resources stay."
     replace_draft: "Replace the unsaved draft with the imported whole file map?"
     template_saved: "Whole template saved; existing resources unchanged and no install triggered."
     draft_kept: "400 / 409: draft retained exactly. Inspect the error or explicitly reload; no automatic overwrite retry."
     reload_confirm: "Reloading discards unsaved files and values input. Continue?"
-    reloaded: 'Latest raw package and version token loaded.'
+    reloaded: 'Latest raw playbook and version token loaded.'
     values_object: "values must be a JSON object."
     json_selected: "The next action uses this complete values JSON."
     delete_confirm: "Delete only the manifest? Capabilities, sources, receipts and provenance remain. This is not an uninstall."
     deleted: "Manifest deleted; retained contents below."
     delete_stale: 'Version is stale. Refresh to get the current version; a second delete still requires confirmation.'
-    uninstall: "Uninstall instance"
-    uninstall_confirm: 'Uninstall instance "{release}"? Capabilities and sources created by this install are removed; objects that belong to others are kept, and the install record stays readable.'
+    uninstall: "Uninstall this installation"
+    uninstall_confirm: 'Uninstall this installation "{release}"? Capabilities and sources created by this install are removed; objects that belong to others are kept, and the install record stays readable.'
     uninstall_row: "Uninstall"
     uninstalled_n: 'Uninstalled "{release}": removed {c} capabilities / {s} sources.'
     uninstall_kept_n: "Kept {n} objects that do not belong to it (details below)."
-    uninstall_already: "This instance was already uninstalled; nothing changed now."
-    uninstall_reason: "Reasons in the details: created by hand, owned by another instance, or still reused by another instance."
+    uninstall_already: "This installation was already uninstalled; nothing changed now."
+    uninstall_reason: "Reasons in the details: created by hand, owned by another installation, or still reused by another installation."
     versions: "Version history"
-    versions_hint: "Every save that changes the package keeps a version; saving identical content adds nothing. You can install any of them."
+    versions_hint: "Every save that changes the playbook keeps a version; saving identical content adds nothing. You can install any of them."
     current_version: "Current version {n}"
     version_n: "Version {n}"
     version_current_badge: "Current"
@@ -2448,7 +2472,7 @@ ui:
     current: 'Theme: {mode}'
   menu:
     account: Account menu
-    security: Account security
+    security: Security & sign-in
     admin: Admin console
     logout: Sign out
   action:
@@ -2529,7 +2553,7 @@ uxaudit:
       resolved_no: 'targets unresolved'
       hook_url: 'Hook URL'
     admin:
-      role_admin: 'Super admin'
+      role_admin: 'Admin'
       role_member: 'Member'
       active_sessions: '{n} active sessions'
   security:
@@ -2580,7 +2604,7 @@ uxaudit:
 # ── #374/#375 · internal fields & raw JSON: developer info fold (same keys) ──
   dev:
     summary: 'Developer info'
-    instance: 'Instance {n}'
+    instance: 'Slot {n}'
     hint: 'Protocol internals — not needed for everyday use, only when troubleshooting.'
     copy: 'Copy'
     raw: 'View raw JSON'
@@ -2736,19 +2760,19 @@ namespace:
     no_param: "Missing the name parameter: enter from the namespace list."
     not_found: "Namespace not found (or deleted)."
 release:
-  title: Instance detail
-  subtitle: 'One instance: what it installed, plus the latest receipt and its dependencies'
-  back: Back to package
+  title: Installation detail
+  subtitle: 'One installation: what it installed, plus the latest receipt and its dependencies'
+  back: Back to playbook
   loading: Loading…
-  release_word: instance
+  release_word: installation
   params_full: Params
   copy_digest: Copy full params
   installed_at: Last installed
   objects: Installed objects
-  objects_hint: 'Names and versions come from the currently effective objects; only what this instance installed is listed.'
+  objects_hint: 'Names and versions come from the currently effective objects; only what this installation installed is listed.'
   capabilities: Capabilities
   sources: Sources
-  no_objects: This instance has not installed any objects yet.
+  no_objects: This installation has not installed any objects yet.
   receipt: Latest install receipt
   receipt_hint: 'Read-only: created, reused, content upgrades and dependencies from that install.'
   no_receipt: No install receipt to show.
@@ -2756,35 +2780,35 @@ release:
   no_dependencies: No external dependencies.
   group_current: 'Param set {n}'
   attempts: 'installed {n} times'
-  yaml_title: Instance YAML
-  yaml_empty: This instance has no objects to export.
+  yaml_title: Installation YAML
+  yaml_empty: This installation has no objects to export.
   yaml_failed: Export failed
   as_current: Current
   as_installed: At install
   as_no_snapshot: This install kept no snapshot, so only the version in effect now can be shown.
-  as_current_gone: "The instance is uninstalled, so there is no version in effect to show."
-  uninstall: Uninstall this instance
+  as_current_gone: "The installation is uninstalled, so there is no version in effect to show."
+  uninstall: Uninstall this installation
   uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; receipts are kept.'
   uninstalled: Uninstalled
-  uninstalled_notice: "This instance was uninstalled at {at}; its objects are gone, and what follows is the snapshot taken at install time."
-  objects_gone: 'Objects are gone (this instance was uninstalled at {at}). The “At install” view of YAML exports the snapshot from that time.'
-  gone_title: This instance does not exist
-  gone_hint: 'It was never installed, or its package has been deleted.'
-  gone_back: Back to package
-  no_target_badge: No instance
-  missing_hint: 'Open it from the package page instance list, or add the package and instance names to the link.'
-  missing_back: Back to packages
-  missing_target: The link is missing the package or instance name.
-  invalid_detail: The server did not return a valid instance detail.
+  uninstalled_notice: "This installation was uninstalled at {at}; its objects are gone, and what follows is the snapshot taken at install time."
+  objects_gone: 'Objects are gone (this installation was uninstalled at {at}). The “At install” view of YAML exports the snapshot from that time.'
+  gone_title: This installation does not exist
+  gone_hint: 'It was never installed, or its playbook has been deleted.'
+  gone_back: Back to playbook
+  no_target_badge: No installation
+  missing_hint: 'Open it from the playbook page installation list, or add the playbook and installation names to the link.'
+  missing_back: Back to playbooks
+  missing_target: The link is missing the playbook or installation name.
+  invalid_detail: The server did not return a valid installation detail.
   restore: Restore from snapshot
-  restore_confirm_title: Restore this instance from its snapshot
+  restore_confirm_title: Restore this installation from its snapshot
   restore_confirm_body: "Rebuild these capabilities from the snapshot: {caps}. Sources involved: {sources}."
   restore_confirm_note: "Sources are rebuilt too: they are re-rendered from the snapshot package version and the values of this install, and the restore is rejected (409) only when that is not possible."
   restore_confirm_ok: Restore from snapshot
   restore_list_sep: ", "
   restore_more: "…and {n} in total"
   restore_no_snapshot: This install left no snapshot, so it cannot be restored from one.
-  restore_already_installed: This instance is still in effect, so no restore is needed.
+  restore_already_installed: This installation is still in effect, so no restore is needed.
   restore_pinned_gone: A capability version from the snapshot has been deleted, so the restore cannot proceed.
   restore_pin_missing_source: This source cannot be rebuilt from the snapshot package version; create the source first, then restore.
   restore_conflict: A capability with the same name and version already exists with different content, so the restore cannot proceed.

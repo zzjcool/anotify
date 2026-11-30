@@ -382,6 +382,13 @@ body {
 	margin: 6px 4px;
 	background: var(--line);
 }
+.scope-shared-note { /* #621：命名空间是全部署共用（不是每人一个），这行把「选哪个」说清楚；重量同 .scope-empty-text */
+	margin: 0;
+	padding: 2px 8px 6px;
+	font-size: 11px;
+	line-height: 1.5;
+	color: var(--faint);
+}
 /* 空态：一个命名空间都没有时**替代**列表，绝不渲染空下拉。
  * 小字、留白，颜色只取 tokens，和 .scope-item-sub 同一档视觉重量；
  * 两个新建入口都留在原地（分节标题右侧的 + 和这里的按钮）。 */

@@ -2066,7 +2066,7 @@
           if (!Number.isInteger(version) || version < 1) return { error: t("caps.form.err_version", "版本必须是 ≥1 的整数"), field: "version" };
         }
 
-        // 表单之外的 lifecycle 键（idleTimeoutSec / onFailure）从被编辑版本原样带走，否则保存时静默丢掉。
+        // 表单之外的 lifecycle 键（idleTimeoutSec / onFailure）与 spec.join（#812 扇入汇聚）从被编辑版本原样带走，否则保存时静默丢掉。
         const edited = EDIT && EDIT.res ? model.capability(EDIT.res) : {};
         const lc = isObj(edited.spec) && isObj(edited.spec.lifecycle) ? edited.spec.lifecycle : {};
         const spec = {
@@ -2083,6 +2083,8 @@
           },
           concurrency: { maxPerNode: concurrency },
         };
+        const join = isObj(edited.spec) ? edited.spec.join : null;
+        if (isObj(join)) spec.join = join;
         if (Object.keys(env).length) spec.run.env = env;
         const workDir = String($("cap-workdir").value || "").trim();
         if (workDir) spec.run.workDir = workDir;
@@ -2095,7 +2097,7 @@
         };
       }
 
-      /* 能力的**内容面**是不可变的（PATCH 只接 metadata.displayName 与 spec.next，
+      /* 能力的**内容面**是不可变的（PATCH 只接 metadata.displayName 与 spec.next / spec.join，
        * 改 run/params/requires/lifecycle/concurrency 一律 400 immutable_field）。
        * 所以先判断「改的是内容还是元数据」：内容变了 → POST 新版本；只改
        * displayName / next → PATCH + CAS。比较用规范化后的键：服务端对空数组/空串是

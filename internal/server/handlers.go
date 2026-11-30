@@ -2,11 +2,16 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strings"
 
+	"github.com/zzjcool/anotify/internal/api"
 	"github.com/zzjcool/anotify/internal/auth"
+	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -20,9 +25,65 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
+// errUnsupportedMediaType 表示「有请求体，但不是 JSON」（#615）。
+//
+// 为什么是具名错误而不是直接写 415：readJSON 拿不到 w，而「怎么回」还取决于调用点
+// （有些 handler 把「解析失败」和「字段缺失」合并成同一个 400 文案）。调用方统一用
+// writeReadJSONErr 翻译，保证 415 只有一种判据。
+var errUnsupportedMediaType = errors.New("unsupported media type: request body must be application/json")
+
+// readJSON 是 **JSON 请求体的唯一解码入口**（#615 写进 AGENTS.md 的硬红线）。
+//
+// 它做两件事：
+//
+//  1. 校验 Content-Type：非 application/json（含 `; charset=utf-8` 变体）一律拒绝。
+//     这一条把「跨站表单 / text/plain 提交」挡在 handler 之外 —— 与 crossOriginGuard
+//     互为冗余的两层（浏览器差异、代理改写让其中一层失效时另一层还在）。
+//  2. 空 body 不校验类型：可选 body 的端点（api/auth.yaml 的 login/options 与
+//     DELETE password）与「无 body 的动作端点」本来就不带 Content-Type。
+//     ContentLength == 0 是确定为空；-1（chunked）无法预判，按有 body 处理。
 func readJSON(r *http.Request, v any) error {
 	defer r.Body.Close()
+	if r.ContentLength != 0 && !isJSONMediaType(r.Header.Get("Content-Type")) {
+		return errUnsupportedMediaType
+	}
 	return json.NewDecoder(r.Body).Decode(v)
+}
+
+// isJSONMediaType 解 Content-Type 参数后比 media type（大小写不敏感）。
+//
+// 用 mime.ParseMediaType 而不是 strings.HasPrefix：`application/json; charset=utf-8`
+// 是浏览器与常见 SDK 的默认写法，前缀匹配会把它们一起拒掉；反过来手写切分又容易把
+// `application/jsonx` 当 JSON。ParseMediaType 同时做了下划线与参数格式校验。
+func isJSONMediaType(ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	return err == nil && strings.EqualFold(mt, "application/json")
+}
+
+// writeReadJSONErr 把 readJSON 的错误翻译成响应：非 JSON → 415，其余 → 400。
+//
+// 调用纪律：凡是用 readJSON 的 handler 都必须走它（而不是自己 writeErr(w, 400, ...)），
+// 否则「Content-Type 不对」会被报成「请求体解析失败」，客户端永远查不出原因。
+// 参数 msg 保留各端点原来的 400 文案（有的端点用「缺少 role」而不是「解析失败」）。
+func writeReadJSONErr(w http.ResponseWriter, err error, msg string) {
+	if errors.Is(err, errUnsupportedMediaType) {
+		writeErr(w, http.StatusUnsupportedMediaType, "请求体必须是 application/json")
+		return
+	}
+	writeErr(w, http.StatusBadRequest, msg)
+}
+
+// readOptionalJSON 读「可选 body」的两种端点（Content-Type 只在**真的有 body 时**校验）。
+//
+// 空 body 对调用方是合法输入（discoverable 登录 / 删除密码时前端可以不传 body），
+// 所以 EOF 必须放行；但「有 body 且不是 JSON」不能静默吞掉 —— 旧写法 `_ = readJSON`
+// 会让带 body 的跨站表单看起来「成功但字段全空」，比报错更难查。
+func readOptionalJSON(r *http.Request, v any) error {
+	err := readJSON(r, v)
+	if err == nil || errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
 }
 
 // ---------- Keys ----------
@@ -109,7 +170,7 @@ func (h *keysHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	recs, err := h.db.ListAPIKeysByUserPage(r.Context(), uid, afterAt, afterID, limit+1)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	recs, cont := pageCut(recs, limit, binding, func(k *store.APIKey) []string {
@@ -127,7 +188,7 @@ func (h *keysHandler) create(w http.ResponseWriter, r *http.Request) {
 	uid := auth.UserIDFromContext(r.Context())
 	var req keyCreateReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	if len(req.Scopes) == 0 {
@@ -154,24 +215,8 @@ func (h *keysHandler) revoke(w http.ResponseWriter, r *http.Request, id string) 
 	// 走 KeyManager.RevokeKey 而不是直接 db.RevokeAPIKeyForUser：前者在 DB 写成功后
 	// **同步**让该 key 的验证缓存失效（#227）。直接调 db 会绕过失效 → 被吊销的 key
 	// 还能继续用最多一个缓存 TTL（60s），那是真正的安全回归。
-	//
-	// 归属判断在 store 的一条 UPDATE 里（#608）：ok=false 同时覆盖「id 不存在」与
-	// 「id 属于别人」，统一回 404 —— 不用 403，是因为 404/403 的差异会把本端点变成
-	// 「这个 id 存在吗」的探针。
-	ok, err := h.keys.RevokeKey(uid, id)
-	if err != nil {
-		// 底层错误（SQL 文本 / 路径）只进日志，不进响应：原样回给客户端是信息泄露。
-		slog.Error("key revoke failed",
-			"event", "key.revoke_failed",
-			"user_id", uid,
-			"key_id", id,
-			"err", err,
-		)
-		writeErr(w, 500, "吊销失败，请稍后重试")
-		return
-	}
-	if !ok {
-		writeErr(w, 404, "Key 不存在")
+	if err := h.keys.RevokeKey(id); err != nil {
+		writeInternal(w, err)
 		return
 	}
 	slog.Info("key revoked",

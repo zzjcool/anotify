@@ -598,123 +598,93 @@ func (d *DB) MarkDeployResultAuthorized(ctx context.Context, auth NodeAuthorizat
 	return nil
 }
 
-// AppliedCapability 是节点 hello 自报的「我持有这份内容」的一条事实。
-//
-// 三者一起才构成部署身份：能力 id 说「是哪个能力」，version 说「哪一版」，
-// digest 说「哪份字节」。只对 digest 会让「同内容不同版本」被误判成已部署。
-type AppliedCapability struct {
-	CapabilityID string
-	Capability   string
-	Version      int
-	Digest       string
+// HeldDigestStats 汇总一次「节点自报持有哪些 digest」的对账结果：Promoted 是节点确认持有、
+// 中枢据此从 pending 改回 applied 的行数，Reset 是中枢仍标 applied、节点已不再持有的行数。
+type HeldDigestStats struct {
+	Promoted int
+	Reset    int
 }
 
-// ReconcileStats 汇总一次节点对账的结果。
-type ReconcileStats struct {
-	// Applied 是与中枢期望一致的行数。
-	Applied int
-	// Stale 是节点上的内容与期望不一致（已被打回 pending，等着被重推）的行数。
-	Stale int
-	// Missing 是节点上根本没有上报这条能力（同样打回 pending）的行数。
-	Missing int
-	// Extra 是节点上有、中枢没有要求的内容（「本地变体」）。
-	//
-	// v4 的处置：**不**替它建部署行。部署是中枢下发的意图，节点自报不能变成
-	// 「中枢曾经要求过」；把它作为漂移事实返回给调用方记日志/展示即可。
-	// 这正是 v3 `state=local` 想表达的信息，但不再需要一个永不收敛的颜色。
-	Extra []AppliedCapability
-}
-
-// ReconcileNode 用节点自报的 applied 列表对账它名下的部署行。
+// ReconcileHeldDigestDeployments 用节点 hello 自报的 digest 集对账它名下的部署行（#797）。
 //
-// 判据（中枢覆盖语义，capability.md §2.4）：
-// - digest 与期望一致 → applied（绿勾）
-// - digest 不一致       → pending + reason 里写明两端 digest（stale，等重推）
-// - 节点没上报这条能力  → pending（缺失，等重推）
+// 为什么需要它：applied 在中枢的含义是「这台机器持有这份字节」，而节点本地 GC 会回收
+// 历史能力版本（cmd/anode 的 capability.Cache.Collect）。中枢若继续按 applied 派发，
+// 节点取不到产物只能静默丢帧，任务再也等不到结果。这里把「节点已不再持有」的 applied
+// 行打回 pending，紧随 hello 的 replayDeployments 就会重新下发（节点重新取包并回执）。
 //
-// 期望值取**能力行**的 digest（deploymentDigestSQL），不是 deployments.digest 列的副本：
-// 列里那份是建行那一刻的快照，而「这个能力现在的产物」只有能力行说了算。
-// 老库里指向历史内容的行因此会自然收敛到当前内容。
+// 反方向（节点持有、行还是 pending）一并收敛成 applied：回执可能丢在换连接的隧道里，
+// 让节点为一份它已经验证过的字节再下一次没有意义。
 //
-// 只动该节点名下的行；一个事务内完成（对账是「读一遍自报 + 写一批状态」，中间被插入
-// 新部署时不会产生半新半旧的观测）。
-func (d *DB) ReconcileNode(ctx context.Context, nodeID string, applied []AppliedCapability, now int64) (ReconcileStats, error) {
-	var stats ReconcileStats
+// 判据用**能力行**的 digest（deploymentDigestSQL），不是 deployments.digest 列的副本 ——
+// 副本是建行那一刻的快照（审计用），而「中枢此刻期望这台机器持有哪份字节」只有能力行
+// 说了算；派发（EligibleNodes）、重推（replayDeployments）与回执校验也都按能力行走。
+// 两列若各读一处，症状正是 :301-307 警告的那种永久重推循环。failed 行不碰：那是节点
+// 明确拒绝的结论。
+//
+// held == nil 表示这次 hello 没有申报 inventory（字段缺省）：不动任何行。非 nil 才是断言，
+// 空 map = 「本机现在什么都没持有」。两者不能混，否则对上旧节点就是每次重连全量重推。
+func (d *DB) ReconcileHeldDigestDeployments(ctx context.Context, nodeID string, held map[string]bool, now int64) (HeldDigestStats, error) {
+	var stats HeldDigestStats
 	if nodeID == "" {
-		return stats, fmt.Errorf("reconcile node: empty node_id")
+		return stats, fmt.Errorf("reconcile held digests: empty node_id")
+	}
+	if held == nil {
+		return stats, nil
 	}
 	if now == 0 {
 		now = Now()
 	}
-	byCapability := make(map[string]AppliedCapability, len(applied))
-	for _, a := range applied {
-		if a.CapabilityID == "" {
-			continue
-		}
-		byCapability[a.CapabilityID] = a
-	}
-
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
-		return stats, fmt.Errorf("reconcile node: begin: %w", err)
+		return stats, fmt.Errorf("reconcile held digests: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	rows, err := tx.QueryContext(ctx,
-		`SELECT d.id, d.capability_id, `+deploymentDigestSQL+`
+		`SELECT d.id, `+deploymentDigestSQL+` AS digest, d.state
 		   FROM deployments d
 		   JOIN capability_versions c ON c.id = d.capability_id
-		  WHERE d.node_id = ?`, nodeID)
+		  WHERE d.node_id = ? AND d.state IN (?, ?)`,
+		nodeID, DeploymentApplied, DeploymentPending)
 	if err != nil {
-		return stats, fmt.Errorf("reconcile node: read deployments: %w", err)
+		return stats, fmt.Errorf("reconcile held digests: read deployments: %w", err)
 	}
-	type row struct {
-		id, capabilityID, digest string
-	}
+	type row struct{ id, digest, state string }
 	var all []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.capabilityID, &r.digest); err != nil {
+		if err := rows.Scan(&r.id, &r.digest, &r.state); err != nil {
 			rows.Close()
-			return stats, fmt.Errorf("reconcile node: scan deployment: %w", err)
+			return stats, fmt.Errorf("reconcile held digests: scan deployment: %w", err)
 		}
 		all = append(all, r)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return stats, fmt.Errorf("reconcile node: iterate deployments: %w", err)
+		return stats, fmt.Errorf("reconcile held digests: iterate deployments: %w", err)
 	}
 	rows.Close()
 
-	known := make(map[string]bool, len(all))
 	for _, r := range all {
-		known[r.capabilityID] = true
 		state, reason := DeploymentPending, ""
-		got, reported := byCapability[r.capabilityID]
 		switch {
-		case reported && got.Digest == r.digest:
+		case held[r.digest] && r.state == DeploymentPending:
 			state = DeploymentApplied
-			stats.Applied++
-		case reported:
-			reason = fmt.Sprintf("stale: node has %s, console expects %s — 重新下发", got.Digest, r.digest)
-			stats.Stale++
+			stats.Promoted++
+		case !held[r.digest] && r.state == DeploymentApplied:
+			reason = fmt.Sprintf("missing: 节点已不再持有 %s（本地缓存回收，等重推）", r.digest)
+			stats.Reset++
 		default:
-			reason = "missing: node did not report this capability"
-			stats.Missing++
+			continue
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE deployments SET state = ?, reason = ?, updated_at = ? WHERE id = ?`,
 			state, reason, now, r.id); err != nil {
-			return stats, fmt.Errorf("reconcile node: mark deployment: %w", err)
-		}
-	}
-	for capabilityID, a := range byCapability {
-		if !known[capabilityID] {
-			stats.Extra = append(stats.Extra, a)
+			return stats, fmt.Errorf("reconcile held digests: mark deployment: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return stats, fmt.Errorf("reconcile node: commit: %w", err)
+		return stats, fmt.Errorf("reconcile held digests: commit: %w", err)
 	}
 	return stats, nil
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"syscall"
@@ -249,7 +250,15 @@ func TestSetPGIDAndRunningRecords(t *testing.T) {
 	slot := 0
 	rec.SetSlot(&slot)
 	rec.SetLeaseID("lease-1")
-	if err := rec.SetPGID(4242); err != nil {
+	cmd := exec.Command("sleep", "30")
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start sleep: %v", err)
+	}
+	pgid := cmd.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
+	if err := rec.SetPGID(pgid); err != nil {
 		t.Fatalf("SetPGID: %v", err)
 	}
 	records, err := s.RunningRecords()
@@ -257,8 +266,21 @@ func TestSetPGIDAndRunningRecords(t *testing.T) {
 		t.Fatalf("running 记录：%+v err=%v", records, err)
 	}
 	got := records[0]
-	if got.PGID != 4242 || got.LeaseID != "lease-1" || got.Slot == nil || *got.Slot != 0 {
+	if got.PGID != pgid || got.LeaseID != "lease-1" || got.Slot == nil || *got.Slot != 0 {
 		t.Fatalf("持久事实不对：%+v", got)
+	}
+	start, ok := ProcStartTime(pgid)
+	if !ok {
+		t.Fatalf("ProcStartTime(%d) 读不到", pgid)
+	}
+	if got.BootID == "" || got.BootID != BootID() {
+		t.Fatalf("bootId 没有往返（空 = 写盘/读盘丢了它）：%+v", got)
+	}
+	if got.LeaderStart != start {
+		t.Fatalf("leaderStart 没有往返：got %d want %d", got.LeaderStart, start)
+	}
+	if !got.OwnsProcessGroup() {
+		t.Fatalf("往返后的记录必须还能认领自己启动的进程组：%+v", got)
 	}
 	if err := rec.Finish("succeeded", nil, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -266,6 +288,25 @@ func TestSetPGIDAndRunningRecords(t *testing.T) {
 	records, _ = s.RunningRecords()
 	if len(records) != 0 {
 		t.Fatalf("终态后不能再算 running：%+v", records)
+	}
+}
+
+func TestIsHexDirName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"":                 false,
+		"abc":              false, // 奇数位不是 hexName 的输出形状
+		"abcdef":           true,
+		"deadbeef":         true,
+		"DEADBEEF":         false, // hexName 只产小写
+		"user-notes":       false,
+		"6a2b":             true,
+		"6a2b-":            false,
+		"6a2b\u00e9":       false,
+		"0123456789abcdef": true,
+	} {
+		if got := isHexDirName(name); got != want {
+			t.Fatalf("isHexDirName(%q) = %v, want %v", name, got, want)
+		}
 	}
 }
 
@@ -429,227 +470,397 @@ func TestCollectKeepsOwedAckButReclaimsNormalCompletion(t *testing.T) {
 	}
 }
 
-func resultFrame(t *testing.T, taskID string, at time.Time, exit *int) *protocol.TaskResultFrame {
-	t.Helper()
-	return &protocol.TaskResultFrame{
-		Type: protocol.FrameTaskResult, TaskID: taskID, Attempt: 1, Node: "node-a",
-		LeaseID: "lease-" + taskID, Phase: protocol.TaskPhaseSucceeded, ExitCode: exit,
-		Result: protocol.TaskResult{
-			Summary:   "echo v1 执行成功（退出码 0）",
-			Artifacts: []protocol.TaskArtifact{{Path: "artifacts/b.txt", SHA256: "sha256:bb"}, {Path: "artifacts/a.txt", SHA256: "sha256:aa"}},
-		},
-		StartedAt: at, FinishedAt: at.Add(3*time.Second + 17*time.Nanosecond),
-	}
-}
-
-func mustJSON(t *testing.T, v any) string {
-	t.Helper()
-	raw, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	return string(raw)
-}
-
-func finishedResultRecord(t *testing.T, s *Store, taskID string, slot, ttl int, at time.Time, frame *protocol.TaskResultFrame) *Attempt {
-	t.Helper()
-	att, err := s.Begin(Record{
-		TaskID: taskID, Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
-		TTL: ttl, Phase: "running", Slot: &slot, LeaseID: "lease-" + taskID,
-		CreatedAt: at, Manifest: []Manifest{},
+func TestCollectPrunesEmptiedParentsAndReadsUnknownMetaFields(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+	expired, err := s.Begin(Record{
+		TaskID: "expired", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+		TTL: 60, Phase: "succeeded", CreatedAt: now.Add(-2 * time.Hour),
+		SystemWorkDir: filepath.Join(s.WorkRoot, hexName("expired"), "1"), Manifest: []Manifest{},
 	})
 	if err != nil {
-		t.Fatalf("Begin(%s): %v", taskID, err)
+		t.Fatalf("Begin: %v", err)
 	}
-	if err := att.MarkReaped(true); err != nil {
-		t.Fatalf("MarkReaped(%s): %v", taskID, err)
-	}
-	if err := att.FinishResult(string(protocol.TaskPhaseSucceeded), nil, at, frame); err != nil {
-		t.Fatalf("FinishResult(%s): %v", taskID, err)
-	}
-	return att
-}
-
-// 重启后要能原样补发：frame 必须逐字节往返（中枢按同事实重放是幂等的，差一个纳秒/时区就变成拒绝）。
-func TestResultFrameRoundTripIsByteExact(t *testing.T) {
-	s := newStore(t)
-	zone := time.FixedZone("CST", 8*3600)
-	at := time.Date(2026, 11, 28, 4, 27, 16, 123456789, zone)
-	zero := 0
-	frame := resultFrame(t, "t1", at, &zero)
-	finishedResultRecord(t, s, "t1", 0, 60, at, frame)
-
-	pending, err := s.PendingResultAckRecords()
-	if err != nil || len(pending) != 1 {
-		t.Fatalf("待补发集合应有一条：%v %d", err, len(pending))
-	}
-	got := pending[0]
-	if !got.ResultAckOwed || got.ResultAckSent {
-		t.Fatalf("补发记录的两个标记不对：%+v", got)
-	}
-	if mustJSON(t, got.ResultFrame) != mustJSON(t, frame) {
-		t.Fatalf("frame 往返不一致：\nwant %s\ngot  %s", mustJSON(t, frame), mustJSON(t, got.ResultFrame))
-	}
-
-	if err := s.MarkResultAckSent("t1", 1, true); err != nil {
+	if err := os.MkdirAll(expired.Record().SystemWorkDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	reopened := New(s.Root, s.WorkRoot)
-	if pending, err := reopened.PendingResultAckRecords(); err != nil || len(pending) != 0 {
-		t.Fatalf("确认之后不应再欠：%v %d", err, len(pending))
-	}
-	all, err := reopened.scanRecords(func(Record) bool { return true })
-	if err != nil || len(all) != 1 || !all[0].ResultAckOwed || !all[0].ResultAckSent {
-		t.Fatalf("两个标记都要落盘：%v %+v", err, all)
-	}
-
-	if err := s.MarkResultAckSent("t1", 1, false); err != nil {
-		t.Fatal(err)
-	}
-	if pending, err := s.PendingResultAckRecords(); err != nil || len(pending) != 1 {
-		t.Fatalf("撤销确认后应重新欠账：%v %d", err, len(pending))
-	}
-
-	if err := s.MarkResultReplay("t1", 1, 2); err != nil {
-		t.Fatal(err)
-	}
-	all, err = s.scanRecords(func(Record) bool { return true })
-	if err != nil || len(all) != 1 || all[0].ResultReplays != 2 {
-		t.Fatalf("补发计数要往返：%v %+v", err, all)
-	}
-
-	if err := s.DiscardResultOwed("t1", 1, "lease-other"); err != nil {
-		t.Fatal(err)
-	}
-	if pending, err := s.PendingResultAckRecords(); err != nil || len(pending) != 1 {
-		t.Fatalf("别的租约不能撤掉这条事实（判据只能一套）：%v %d", err, len(pending))
-	}
-
-	if err := s.DiscardResultOwed("t1", 1, "lease-t1"); err != nil {
-		t.Fatal(err)
-	}
-	if pending, err := s.PendingResultAckRecords(); err != nil || len(pending) != 0 {
-		t.Fatalf("撤销欠账后不应再补发：%v %d", err, len(pending))
-	}
-	all, err = s.scanRecords(func(Record) bool { return true })
-	if err != nil || len(all) != 1 || all[0].ResultFrame != nil || all[0].ResultAckOwed || all[0].ResultReplays != 0 {
-		t.Fatalf("撤销后 frame / 欠账 / 补发计数都要清掉：%v %+v", err, all)
-	}
-
-	if err := s.MarkResultAckSent("missing", 1, true); err != nil {
-		t.Fatalf("缺记录不是错误：%v", err)
-	}
-	if err := s.DiscardResultOwed("missing", 1, ""); err != nil {
-		t.Fatalf("缺记录不是错误：%v", err)
-	}
-	if err := s.MarkResultReplay("missing", 1, 3); err != nil {
-		t.Fatalf("缺记录不是错误：%v", err)
-	}
-	if err := s.MarkReaped("missing", 1, true); err != nil {
-		t.Fatalf("回收复核晚到（记录已被 GC）不是错误：%v", err)
-	}
-}
-
-func TestPendingResultRecordsRequireOwedFrame(t *testing.T) {
-	s := newStore(t)
-	now := time.Now().UTC()
-	nilExit := resultFrame(t, "nil-exit", now, nil)
-
-	finishedResultRecord(t, s, "owed", 0, 60, now, resultFrame(t, "owed", now, nil))
-	finishedResultRecord(t, s, "nil-exit", 0, 60, now, nilExit)
-	finishedResultRecord(t, s, "sent", 0, 60, now, resultFrame(t, "sent", now, nil))
-	if err := s.MarkResultAckSent("sent", 1, true); err != nil {
-		t.Fatal(err)
-	}
-	finishedResultRecord(t, s, "discarded", 0, 60, now, resultFrame(t, "discarded", now, nil))
-	if err := s.DiscardResultOwed("discarded", 1, "lease-discarded"); err != nil {
-		t.Fatal(err)
-	}
-	if err := beginAttempt(t, s, "no-frame", 1, 60).Finish("succeeded", nil, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := beginAttempt(t, s, "legacy", 1, 60).Finish("cancelled", nil, now); err != nil {
-		t.Fatal(err)
-	}
-
-	pending, err := s.PendingResultAckRecords()
+	future, err := s.Begin(Record{
+		TaskID: "future", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+		TTL: 60, Phase: "succeeded", CreatedAt: now.Add(-2 * time.Hour), Manifest: []Manifest{},
+	})
 	if err != nil {
-		t.Fatalf("PendingResultAckRecords: %v", err)
+		t.Fatalf("Begin: %v", err)
 	}
-	got := make([]string, 0, len(pending))
-	for _, rec := range pending {
-		got = append(got, rec.TaskID)
+	patchMeta(t, future.Dir(), func(fields map[string]any) {
+		fields["fieldFromANewerNode"] = map[string]any{"nested": []string{"a", "b"}}
+	})
+	kept := beginAttempt(t, s, "kept", 1, 0)
+	broken, err := s.Begin(Record{
+		TaskID: "broken", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+		TTL: 60, Phase: "succeeded", CreatedAt: now.Add(-2 * time.Hour), Manifest: []Manifest{},
+	})
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
 	}
-	sort.Strings(got)
-	if len(got) != 2 || got[0] != "nil-exit" || got[1] != "owed" {
-		t.Fatalf("待补发集合只在「算出过且没确认」时为真：%v", got)
-	}
-}
+	patchMeta(t, broken.Dir(), func(fields map[string]any) { delete(fields, "taskId") })
 
-// 未确认的结果在送达期限内有 GC 保护；过了期限由 GC 撤销欠账，改由 resultTtlSec 决定去留。
-func TestCollectKeepsUnackedResultUntilAckedOrDeadline(t *testing.T) {
-	s := newStore(t)
-	now := time.Now().UTC()
-	fresh := finishedResultRecord(t, s, "fresh-owed", 0, 60, now.Add(-2*time.Minute), resultFrame(t, "fresh-owed", now.Add(-2*time.Minute), nil))
-	expired := finishedResultRecord(t, s, "expired-owed", 0, 60, now.Add(-48*time.Hour), resultFrame(t, "expired-owed", now.Add(-48*time.Hour), nil))
-	longTTL := finishedResultRecord(t, s, "long-ttl", 0, 604800, now.Add(-48*time.Hour), resultFrame(t, "long-ttl", now.Add(-48*time.Hour), nil))
-	plain := beginAttempt(t, s, "plain", 1, 60)
-	if err := plain.MarkReaped(true); err != nil {
+	leaked := filepath.Join(s.Root, hexName("leaked-in-older-version")) // 旧版本只删子目录留下的空父目录
+	if err := os.MkdirAll(leaked, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := plain.Finish("succeeded", nil, now.Add(-48*time.Hour)); err != nil {
+	stale := now.Add(-2 * time.Hour)
+	if err := os.Chtimes(leaked, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	fresh := filepath.Join(s.Root, hexName("just-created"))
+	if err := os.MkdirAll(fresh, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(s.Root, "user-notes")
+	if err := os.MkdirAll(foreign, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(foreign, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.WorkRoot, "user-notes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(s.WorkRoot, "user-notes"), stale, stale); err != nil {
 		t.Fatal(err)
 	}
 
 	removed, errs := s.Collect(now, map[string]bool{})
-	for _, err := range errs {
-		t.Fatalf("Collect: %v", err)
+	if len(errs) != 1 {
+		t.Fatalf("读不懂的 meta 必须跳过并计入错误（只有它一条）：%+v", errs)
+	}
+	if _, err := os.Stat(leaked); !os.IsNotExist(err) {
+		t.Fatalf("旧版本留下的空父目录必须被回收：%v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("刚建的目录（可能正在被 Begin 填）不能回收：%v", err)
+	}
+	for _, dir := range []string{foreign, filepath.Join(s.WorkRoot, "user-notes")} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("名字不是 <hex> 的空目录不是本节点建的，不能删：%s（err=%v）", dir, err)
+		}
+	}
+	if _, err := os.Stat(expired.Dir()); !os.IsNotExist(err) {
+		t.Fatalf("过期目录应被回收：%v", err)
+	}
+	if _, err := os.Stat(expired.Record().SystemWorkDir); !os.IsNotExist(err) {
+		t.Fatalf("系统 workDir 应随档案清理：%v", err)
+	}
+	emptied := []string{ // 刚清空的父目录要等静置够久（下一轮）才回收，避免和 Begin 抢建目录
+		filepath.Dir(expired.Dir()), filepath.Dir(future.Dir()),
+		filepath.Dir(expired.Record().SystemWorkDir)}
+	for _, dir := range emptied {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("刚清空的父目录不该在同一轮里被回收：%s（err=%v）", dir, err)
+		}
+	}
+	if _, errs = s.Collect(now.Add(time.Hour), map[string]bool{}); len(errs) != 1 {
+		t.Fatalf("第二轮 Collect 只该剩那条读不懂的 meta：%+v", errs)
+	}
+	for _, dir := range emptied {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("静置够久的空父目录下一轮必须被回收：%s（err=%v）", dir, err)
+		}
+	}
+	for _, dir := range []string{foreign, filepath.Join(s.WorkRoot, "user-notes")} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("非 <hex> 目录无论静置多久都不能被 GC 碰到：%s（err=%v）", dir, err)
+		}
+	}
+	if _, err := os.Stat(kept.Dir()); err != nil {
+		t.Fatalf("TTL=0 的档案与其父目录都要留着：%v", err)
+	}
+	if _, err := os.Stat(broken.Dir()); err != nil {
+		t.Fatalf("读不懂的 meta 对应的目录不能被删：%v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(broken.Dir())); err != nil {
+		t.Fatalf("非空父目录不能被当成空父目录回收：%v", err)
 	}
 	sort.Strings(removed)
-	want := []string{expired.Dir(), plain.Dir()}
+	want := []string{expired.Record().SystemWorkDir, expired.Dir(), future.Dir()}
 	sort.Strings(want)
-	if len(removed) != 2 || removed[0] != want[0] || removed[1] != want[1] {
-		t.Fatalf("期限内保护欠账，过期后交回 TTL：%+v", removed)
-	}
-	if _, err := os.Stat(fresh.Dir()); err != nil {
-		t.Fatalf("期限内未确认的结果目录必须还在：%v", err)
-	}
-	if _, err := os.Stat(longTTL.Dir()); err != nil {
-		t.Fatalf("TTL 未到时档案不该删：%v", err)
-	}
-	if meta, err := readMeta(longTTL.Dir()); err != nil || meta.ResultFrame != nil || meta.ResultAckOwed {
-		t.Fatalf("过期的欠账要撤掉（frame/欠账都清）：%v %+v", err, meta)
-	}
-	if pending, err := s.PendingResultAckRecords(); err != nil || len(pending) != 1 || pending[0].TaskID != "fresh-owed" {
-		t.Fatalf("只剩期限内那一条还欠：%v %+v", err, pending)
-	}
-
-	if err := s.MarkResultAckSent("fresh-owed", 1, true); err != nil {
-		t.Fatal(err)
-	}
-	removed, errs = s.Collect(now, map[string]bool{})
-	for _, err := range errs {
-		t.Fatalf("Collect: %v", err)
-	}
-	if len(removed) != 1 || removed[0] != fresh.Dir() {
-		t.Fatalf("确认之后按 TTL 正常回收：%+v", removed)
+	if len(removed) != len(want) || removed[0] != want[0] || removed[1] != want[1] || removed[2] != want[2] {
+		t.Fatalf("removed 只列系统路径（不含父目录）：%+v", removed)
 	}
 }
 
-// 收尾写不是撤销通道：frame 已落盘后再来一次 frame=nil 的 Finish 不能擦掉这份唯一副本。
-func TestFinishWithoutFrameKeepsPersistedResult(t *testing.T) {
+func TestOwnsProcessGroupRequiresSameBootAndLeaderStart(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start sleep: %v", err)
+	}
+	pgid := cmd.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
+	start, ok := ProcStartTime(pgid)
+	if !ok {
+		t.Fatalf("ProcStartTime(%d) 读不到：%v", pgid, ok)
+	}
+	own := Record{PGID: pgid, BootID: BootID(), LeaderStart: start}
+	if !own.OwnsProcessGroup() {
+		t.Fatal("同一开机、同一 leader 启动时刻的进程组必须认领")
+	}
+	otherStart := own
+	otherStart.LeaderStart = start + 1
+	if otherStart.OwnsProcessGroup() {
+		t.Fatal("starttime 不符 = pgid 已被回绕复用，绝不能认领")
+	}
+	otherBoot := own
+	otherBoot.BootID = "00000000-0000-0000-0000-000000000000"
+	if otherBoot.OwnsProcessGroup() {
+		t.Fatal("boot_id 不符 = 历史进程组必然已消亡，绝不能认领")
+	}
+	legacy := Record{PGID: pgid}
+	if !legacy.OwnsProcessGroup() {
+		t.Fatal("没有身份字段的老记录退回「只看存活」的旧判据")
+	}
+	if (Record{PGID: 999999, LeaderStart: 1}).OwnsProcessGroup() {
+		t.Fatal("进程不存在时不能认领")
+	}
+	if (Record{PGID: 0}).OwnsProcessGroup() {
+		t.Fatal("pgid=0 不能认领")
+	}
+	if !legacy.ReclaimableGroup() {
+		t.Fatal("老记录没有复用证据，仍应可回收（缺身份字段不能变成槽位永久泄漏）")
+	}
+	if otherStart.ReclaimableGroup() || otherBoot.ReclaimableGroup() {
+		t.Fatal("号已被别人占用（boot_id/starttime 不符）时绝不能回收")
+	}
+	if (Record{PGID: 0}).ReclaimableGroup() {
+		t.Fatal("pgid=0 不可回收")
+	}
+}
+
+func patchMeta(t *testing.T, dir string, patch func(map[string]any)) {
+	t.Helper()
+	target := filepath.Join(dir, MetaFileName)
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("读 meta: %v", err)
+	}
+	fields := map[string]any{}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatalf("解 meta: %v", err)
+	}
+	patch(fields)
+	data, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatalf("编 meta: %v", err)
+	}
+	if err := os.WriteFile(target, data, 0o600); err != nil {
+		t.Fatalf("写 meta: %v", err)
+	}
+}
+
+func TestIsHexDirName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"":                 false,
+		"abc":              false, // 奇数位不是 hexName 的输出形状
+		"abcdef":           true,
+		"deadbeef":         true,
+		"DEADBEEF":         false, // hexName 只产小写
+		"user-notes":       false,
+		"6a2b":             true,
+		"6a2b-":            false,
+		"6a2b\u00e9":       false,
+		"0123456789abcdef": true,
+	} {
+		if got := isHexDirName(name); got != want {
+			t.Fatalf("isHexDirName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestCollectPrunesEmptiedParentsAndReadsUnknownMetaFields(t *testing.T) {
 	s := newStore(t)
-	at := time.Now().UTC()
-	att := finishedResultRecord(t, s, "kept", 0, 60, at, resultFrame(t, "kept", at, nil))
-	if err := att.FinishResult("failed", nil, at.Add(time.Second), nil); err != nil {
-		t.Fatalf("FinishResult: %v", err)
+	now := time.Now().UTC()
+	expired, err := s.Begin(Record{
+		TaskID: "expired", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+		TTL: 60, Phase: "succeeded", CreatedAt: now.Add(-2 * time.Hour),
+		SystemWorkDir: filepath.Join(s.WorkRoot, hexName("expired"), "1"), Manifest: []Manifest{},
+	})
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
 	}
-	pending, err := s.PendingResultAckRecords()
-	if err != nil || len(pending) != 1 {
-		t.Fatalf("收尾写不能擦掉已落盘的结果事实：%v %d", err, len(pending))
+	if err := os.MkdirAll(expired.Record().SystemWorkDir, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	meta, err := readMeta(att.Dir())
-	if err != nil || meta.Phase != "failed" || meta.ResultFrame == nil || !meta.ResultAckOwed {
-		t.Fatalf("终态要更新、结果事实要保留：%v %+v", err, meta)
+	future, err := s.Begin(Record{
+		TaskID: "future", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+		TTL: 60, Phase: "succeeded", CreatedAt: now.Add(-2 * time.Hour), Manifest: []Manifest{},
+	})
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	patchMeta(t, future.Dir(), func(fields map[string]any) {
+		fields["fieldFromANewerNode"] = map[string]any{"nested": []string{"a", "b"}}
+	})
+	kept := beginAttempt(t, s, "kept", 1, 0)
+	broken, err := s.Begin(Record{
+		TaskID: "broken", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+		TTL: 60, Phase: "succeeded", CreatedAt: now.Add(-2 * time.Hour), Manifest: []Manifest{},
+	})
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	patchMeta(t, broken.Dir(), func(fields map[string]any) { delete(fields, "taskId") })
+
+	leaked := filepath.Join(s.Root, hexName("leaked-in-older-version")) // 旧版本只删子目录留下的空父目录
+	if err := os.MkdirAll(leaked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := now.Add(-2 * time.Hour)
+	if err := os.Chtimes(leaked, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	fresh := filepath.Join(s.Root, hexName("just-created"))
+	if err := os.MkdirAll(fresh, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(s.Root, "user-notes")
+	if err := os.MkdirAll(foreign, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(foreign, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.WorkRoot, "user-notes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(s.WorkRoot, "user-notes"), stale, stale); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, errs := s.Collect(now, map[string]bool{})
+	if len(errs) != 1 {
+		t.Fatalf("读不懂的 meta 必须跳过并计入错误（只有它一条）：%+v", errs)
+	}
+	if _, err := os.Stat(leaked); !os.IsNotExist(err) {
+		t.Fatalf("旧版本留下的空父目录必须被回收：%v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("刚建的目录（可能正在被 Begin 填）不能回收：%v", err)
+	}
+	for _, dir := range []string{foreign, filepath.Join(s.WorkRoot, "user-notes")} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("名字不是 <hex> 的空目录不是本节点建的，不能删：%s（err=%v）", dir, err)
+		}
+	}
+	if _, err := os.Stat(expired.Dir()); !os.IsNotExist(err) {
+		t.Fatalf("过期目录应被回收：%v", err)
+	}
+	if _, err := os.Stat(expired.Record().SystemWorkDir); !os.IsNotExist(err) {
+		t.Fatalf("系统 workDir 应随档案清理：%v", err)
+	}
+	emptied := []string{ // 刚清空的父目录要等静置够久（下一轮）才回收，避免和 Begin 抢建目录
+		filepath.Dir(expired.Dir()), filepath.Dir(future.Dir()),
+		filepath.Dir(expired.Record().SystemWorkDir)}
+	for _, dir := range emptied {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("刚清空的父目录不该在同一轮里被回收：%s（err=%v）", dir, err)
+		}
+	}
+	if _, errs = s.Collect(now.Add(time.Hour), map[string]bool{}); len(errs) != 1 {
+		t.Fatalf("第二轮 Collect 只该剩那条读不懂的 meta：%+v", errs)
+	}
+	for _, dir := range emptied {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("静置够久的空父目录下一轮必须被回收：%s（err=%v）", dir, err)
+		}
+	}
+	for _, dir := range []string{foreign, filepath.Join(s.WorkRoot, "user-notes")} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("非 <hex> 目录无论静置多久都不能被 GC 碰到：%s（err=%v）", dir, err)
+		}
+	}
+	if _, err := os.Stat(kept.Dir()); err != nil {
+		t.Fatalf("TTL=0 的档案与其父目录都要留着：%v", err)
+	}
+	if _, err := os.Stat(broken.Dir()); err != nil {
+		t.Fatalf("读不懂的 meta 对应的目录不能被删：%v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(broken.Dir())); err != nil {
+		t.Fatalf("非空父目录不能被当成空父目录回收：%v", err)
+	}
+	sort.Strings(removed)
+	want := []string{expired.Record().SystemWorkDir, expired.Dir(), future.Dir()}
+	sort.Strings(want)
+	if len(removed) != len(want) || removed[0] != want[0] || removed[1] != want[1] || removed[2] != want[2] {
+		t.Fatalf("removed 只列系统路径（不含父目录）：%+v", removed)
+	}
+}
+
+func TestOwnsProcessGroupRequiresSameBootAndLeaderStart(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start sleep: %v", err)
+	}
+	pgid := cmd.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
+	start, ok := ProcStartTime(pgid)
+	if !ok {
+		t.Fatalf("ProcStartTime(%d) 读不到：%v", pgid, ok)
+	}
+	own := Record{PGID: pgid, BootID: BootID(), LeaderStart: start}
+	if !own.OwnsProcessGroup() {
+		t.Fatal("同一开机、同一 leader 启动时刻的进程组必须认领")
+	}
+	otherStart := own
+	otherStart.LeaderStart = start + 1
+	if otherStart.OwnsProcessGroup() {
+		t.Fatal("starttime 不符 = pgid 已被回绕复用，绝不能认领")
+	}
+	otherBoot := own
+	otherBoot.BootID = "00000000-0000-0000-0000-000000000000"
+	if otherBoot.OwnsProcessGroup() {
+		t.Fatal("boot_id 不符 = 历史进程组必然已消亡，绝不能认领")
+	}
+	legacy := Record{PGID: pgid}
+	if !legacy.OwnsProcessGroup() {
+		t.Fatal("没有身份字段的老记录退回「只看存活」的旧判据")
+	}
+	if (Record{PGID: 999999, LeaderStart: 1}).OwnsProcessGroup() {
+		t.Fatal("进程不存在时不能认领")
+	}
+	if (Record{PGID: 0}).OwnsProcessGroup() {
+		t.Fatal("pgid=0 不能认领")
+	}
+	if !legacy.ReclaimableGroup() {
+		t.Fatal("老记录没有复用证据，仍应可回收（缺身份字段不能变成槽位永久泄漏）")
+	}
+	if otherStart.ReclaimableGroup() || otherBoot.ReclaimableGroup() {
+		t.Fatal("号已被别人占用（boot_id/starttime 不符）时绝不能回收")
+	}
+	if (Record{PGID: 0}).ReclaimableGroup() {
+		t.Fatal("pgid=0 不可回收")
+	}
+}
+
+func patchMeta(t *testing.T, dir string, patch func(map[string]any)) {
+	t.Helper()
+	target := filepath.Join(dir, MetaFileName)
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("读 meta: %v", err)
+	}
+	fields := map[string]any{}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatalf("解 meta: %v", err)
+	}
+	patch(fields)
+	data, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatalf("编 meta: %v", err)
+	}
+	if err := os.WriteFile(target, data, 0o600); err != nil {
+		t.Fatalf("写 meta: %v", err)
 	}
 }

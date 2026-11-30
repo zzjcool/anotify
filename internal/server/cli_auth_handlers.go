@@ -77,7 +77,7 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	var req createSessionReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	if len(req.Scopes) == 0 {
@@ -90,7 +90,7 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, err.Error())
 			return
 		}
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	scopes := created.Scopes
@@ -148,7 +148,7 @@ func (h *cliAuthHandler) approve(w http.ResponseWriter, r *http.Request, id stri
 	uid := auth.UserIDFromContext(r.Context())
 	var req approveReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	if len(req.Scopes) == 0 {
@@ -225,7 +225,7 @@ func (h *cliAuthHandler) poll(w http.ResponseWriter, r *http.Request, id string)
 			writeErr(w, 404, "授权会话不存在或已过期")
 			return
 		}
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	resp := pollResp{Status: res.Status}
@@ -356,7 +356,7 @@ func (h *cliAuthHandler) writeApproveErr(w http.ResponseWriter, r *http.Request,
 		writeJSON(w, 409, map[string]string{"status": s.Status})
 		return
 	}
-	writeErr(w, 500, err.Error())
+	writeInternal(w, err)
 }
 
 // authURL 构造授权链接：<scheme>://<host>/cli-auth.html?s=<sessionId>

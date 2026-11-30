@@ -128,35 +128,27 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 
 ```
 agent 没写裁决文件          → 任务失败（不猜结果）
-lifecycle 判失败            → record(outcome=failure)，issue 上留一条结论评论（见下节）
-gh issue close 失败         → triage 仍是成功、但 record 里记下（不吞）
+gh issue close 失败         → triage 仍是成功、但错误写进任务日志（不吞）
 emit 到不存在的下游         → 包校验期就会红（渲染后查 unreachable）
 同一 issue 重复投递         → 会真的再跑一遍：这是"重投"不是"重试"，由人决定要不要投
+平台在脚本之外终结这一步    → 派 record（outcome=interrupted，带 failure_reason 真实失败码）
 ```
 
-四个能力（`triage` / `implement` / `review` / `fix`）的 `lifecycle.onFailure` 都指向本包的
-`record`，`reasons` 列的是「这一跳没法产出」的确定性失败码：`timeout`、`no_progress`、
-`script_failed`、`files_escape`、`workdir_unavailable`、`home_unavailable`、
-`missing_requirement`、`artifact_export_invalid`。少了这一段，一次 `script_failed` 就是
-「那一跳 failed、trace 到此为止」：没有 record、issue 上没有评论、台账上看不出这条被处理过。
+兜底的作用域是 `[timeout, no_progress, max_attempts_exceeded]`：前两个是这一步跑太久，
+第三个是**节点中途掉线 → 租约被回收 → attempt 预算用尽**（`internal/store/task.go` 里
+`abandoned` + `max_attempts_exceeded`）。第三种也是「这条 issue 再也不会被这条链处理」的
+时刻，所以同样落 record；否则人只看到一条 `task_failed` 观测行，issue 和 PR 上什么都没有。
 
-`outcome` 只能写成一个字面量（`onFailure.params` 是静态声明，平台不把真实失败码注进兜底
-任务）：所以这一档统一叫 `failure`，真实失败码与错误在 trace 的 `task_failed` 观测行里
-（payload 的 `failureReason` / `error`）。要按码区分评论文案，得先让平台把失败码注进兜底参数
-（跟踪：#771）。
+`lease_expired` 故意留在作用域外：它是 `IsRetryableInfra` 的病因码，正常路径随即重派，
+不是结论（只有 `maxAttempts<=0` 的存量行才会因它终局）。
 
-这一段带守卫：`internal/playbook/examples_test.go` 会把渲染出的 record 脚本用 stub `gh`
-**真跑**一遍（不是 grep 脚本），断言 `failure` 落在「这一跳没能完成」与 PR 上的
-`anotify:review-rejected`；`onFailure.params.outcome` 必须就是字面量 `failure`（四个能力
-改成 `timeout` 会红 —— 那等于把脚本非零退出记成超时）。脚本里 `timeout)` 那一臂留着是
-**兼容**：线上手工打的 v3/v10/v11 还在用 `outcome=timeout`，删掉它们会把在跑的包弄坏。
+兜底参数里，平台会注入 `failure_reason` = 真实失败码，优先级高于 `onFailure.params` 里
+的同名声明（病因不许由静态文案写死）。`record` 在 `spec.params.properties` 里声明了它，
+脚本按码分话术：`ANOTIFY_PARAM_FAILURE_REASON`。目标能力没在 `params.properties` 里声明
+这个键（或声明成不相容的类型）时，平台**撤掉它**而不是让 `additionalProperties: false`
+把整条兜底剪成一条 `param_type` 观测——拿不到病因可以退化，record 不能不跑。
 
-人主动取消/放弃（`cancelled_by_user` / `abandoned_by_user`）、预算用尽 / 租约回收
-（`max_attempts_exceeded` / `lease_expired`）**不在** `reasons` 里：那是「人叫停」或
-「机器抖了」，不是这条链对 issue 的结论，它们仍只留失败事实行。预算用尽这一档终局后
-issue 上同样没有结论，和 #760 是同一个症状（触发码不同），要不要落 record 单独决策 ——
-见 #771。`node_lost` 是同类的保留码，但当前全仓没有生产者（只有枚举定义），别拿它当
-这一档的代表。
+`node_lost` 没有生产者，已从失败码闭集里删掉（此前只活在文档里）。
 
 ## 已知边界
 
@@ -165,22 +157,10 @@ issue 上同样没有结论，和 #760 是同一个症状（触发码不同）�
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
 3. **不做并发保护**：同一 issue 同时投两次会并行改同一个仓库。要防就串行触发，或者等
-   `values` 里加一把锁（当前没有）。不同能力共享同一个 `REPO_DIR` 的互踩与 worktree 泄漏
-   是 #804 根因 5，已单独开 #828 跟踪（本包仍让每个能力 `cd "$REPO_DIR"`）。
-4. **`roundLimit` 是活的配置**：`review` 里判 `round -lt $ROUND_LIMIT`，`record` 的 escalate 文案也用同一个值；
-   改它等于改环的长度。默认 3（与上一节的口径一致——第 3 轮留在环里）。装包时按
-   `pattern: '^[1-9][0-9]*$'` 校验：空串、0、负数、非数字直接 400 `values_invalid`；
-   `review` 脚本里也留了同一道闸（环境变量被手工改坏时立即失败，不会静默降成「一轮即交回人」）。
-   `record` 不跟着失败：它只是把结论写回去，轮数只影响文案 —— 值坏了就 warn 一声、
-   文案不写轮数，结论照常落盘（兜底失败比数字错更难查）。
-   放宽后环展开的代价是显式的，建议同时把 `docs/reports` 里的时长数据重新测一遍。
-5. **失败码不进兜底参数**：`onFailure.params` 与父任务 params 合并（同名键声明侧胜出）后按
-   record 的 schema 裁剪，那个静态 `findings` 还会覆盖父任务的同名字段；真实失败码只落在
-   trace 的观测行，兜底任务读不到（`internal/route/failure.go` 的 `fallbackData` 不收 reason）。
-   跟踪：#771。
-6. **`record.json` 是证据文件，不是可选的日志**：自由文本（`line` / `pr` / `repo`）按 JSON 转义后落盘 ——
-   引号、反斜杠由 `\\` / `\"` 处理，0x08/09/0a/0c/0d 用短转义，其余 0x00-0x1f 与 0x7f 写 `\u00XX`，
-   所以 `findings` 里带 `"`、换行、ESC（agent 输出里的 ANSI 颜色码很常见）都不会产出坏 JSON。
-   写完还会再扫一遍文件：万一哪天漏了一种转义，`record` 直接非零退出，不静默留坏证据。
-   转义用的是 POSIX `awk`（`record` 是失败兜底，故意不引入 `jq`）；值走 `ENVIRON` 进 awk，
-   不走命令替换 —— `$(…)` 会把结尾换行吃掉，证据文件就少一段。
+   `values` 里加一把锁（当前没有）。
+4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
+   就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
+   写在包结构里而不是藏在一个参数后面。
+5. **`outcome=interrupted` 不写 PR marker**：超时/掉线是平台侧终结，review 没给过结论，
+   所以不留 `anotify:review-approved` / `anotify:review-rejected`；这条失败只在 issue 评论与
+   `record.json` 里留痕（`record.json` 里带 `failureReason`）。
