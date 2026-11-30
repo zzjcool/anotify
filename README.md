@@ -1,61 +1,90 @@
-# Anotify · Agent 完成即通知平台
+# Anotify
 
 **[中文](README.md)** | [English](README.en.md)
 
-Agent 完成任务后上报一条事件，中枢按你定义的链路在节点上执行后续能力
-（分析、留证、告警脚本……），全过程在控制台可查：事件 → 任务链 → 日志。
-Passkey 无密码登录（也可选用密码登录）、单二进制易自托管。
+Anotify 是自托管的工作编排。外部事件从**源**进来，中枢按你装好的链路生成任务，派到你自己的机器（**节点**）上执行**能力**。能力脚本做完，用 `anode emit` 把结果交给下一跳。全过程留在控制台：哪条事件、派了哪些任务、节点上的日志。
 
-> 本仓库由原型演进为完整实现。**Web Push 推送域已整体退役**（决策 V4-D7，见
-> [`docs/contracts/v4/CONTRACT.md`](docs/contracts/v4/CONTRACT.md)）——本仓库不再把
-> 通知推送到手机；「通知」的落点是事件流与任务链，接哪里由你自己的能力脚本决定。
-> 行为的唯一权威是**代码 + 测试 + `docs/contracts/`**；文档入口见 [`docs/README.md`](docs/README.md)。
+中枢是一个 Go 二进制加一份 SQLite。它接收、派发、留证，不在自己的进程里跑你的脚本。
 
-## 🚀 3 分钟跑起来
+## 一条链路长什么样
 
-只要 Docker：不用装 Go / Node / cloudflared；镜像能拉到时连仓库都不用 clone。
+```
+源（webhook / 定时 / 手动）
+        │  事件
+        ▼
+     中枢 anotify
+        │  按源的 targets、能力的 next 生成任务
+        ▼
+   节点 anode ── 跑这一跳的脚本
+        │
+        ├─ 不 emit ──► 链路到此结束
+        └─ anode emit --to <下一跳> ──► 中枢再派下一跳
+```
+
+四个会反复出现的对象：
+
+| 对象 | 是什么 |
+| --- | --- |
+| **命名空间** | 隔离边界。能力、源、任务都落在某一个命名空间里。 |
+| **能力** | 一跳工作：参数、要跑的脚本、做完可以交给谁（`next`）。 |
+| **源** | 事件入口。Webhook、定时或手动触发，并声明打到哪些能力。 |
+| **节点** | 跑脚本的机器。中枢「节点」页登记后，用令牌把 `anode` 装上去。 |
+
+**Playbook** 把一条链打包：若干能力、一个源、安装时要填的值。装一次得到一套可触发的实例；同一个包装多次，用不同的值，得到互不影响的几套。仓库里能直接装的例子在 [`examples/playbooks/`](examples/playbooks/)。
+
+| 示例 | 做什么 |
+| --- | --- |
+| [`issue-fix`](examples/playbooks/issue-fix/README.md) | 投一个 issue 号：判断是否成立，成立则修改、提 PR、review，有问题再修。 |
+| [`issue-solve`](examples/playbooks/issue-solve/README.md) | 只判断该不该动手，把可做的整理成交给执行体的工单。 |
+| [`pr-triage-notify`](examples/playbooks/pr-triage-notify/README.md) | Webhook 进来后按改动量判定，高危告警，其余留证。 |
+
+## 3 分钟跑起来
+
+本机有 Docker 即可。镜像拉得到时不用 clone，也不用装 Go 或 Node。
 
 ```bash
 docker run -d --name anotify -p 8080:8080 -v anotify-data:/data \
   ghcr.io/zzjcool/anotify:latest
 ```
 
-> 拉取报 `unauthorized`（GHCR 包目前还不是 public）时走本机构建：需要 clone 一次仓库，
-> 但构建全在容器里完成，本机仍然不需要 Go / Node：
->
-> ```bash
-> git clone --depth 1 https://github.com/zzjcool/anotify.git && cd anotify
-> docker build -t anotify .
-> docker run -d --name anotify -p 8080:8080 -v anotify-data:/data anotify
-> ```
+GHCR 包若还不是 public，拉取会 `unauthorized`。这时 clone 一次，在容器里构建（本机仍不需要 Go / Node）：
+
+```bash
+git clone --depth 1 https://github.com/zzjcool/anotify.git && cd anotify
+docker build -t anotify .
+docker run -d --name anotify -p 8080:8080 -v anotify-data:/data anotify
+```
 
 打开 <http://localhost:8080>：
 
-1. 注册第一个账号（**首个用户自动成为管理员**）——Passkey 或「用户名 + 密码」都可以
-2. 按首页「从 0 到第一条事件」的三步走：**建一个源 → 建一个能力 → 登记一个节点**（节点见下方「节点（anode）」）
-3. 想立刻看到数据：去「源」页点「立即运行」，用源里配置的载荷发一条事件；要让外部 Agent 上报，走下方「接入你的 Agent」
+1. 注册第一个账号。**第一个用户自动成为管理员。** 用 Passkey，或用户名加密码。
+2. 首页「从 0 到第一条事件」：**建一个源 → 建一个能力 → 登记一个节点。** 要跑现成的链，去 Playbook 页安装 [`examples/playbooks/`](examples/playbooks/) 里的包。
+3. 在「源」页点「立即运行」，用该源配置的载荷发一条事件。
 
-> 这一步只适合本机试用：容器里 `ANOTIFY_RP_ID` 默认 `localhost`，Passkey 也只对 `localhost` 有效。
-> 要让手机或别人访问，先看下一节。
-> 停止与清理：`docker stop anotify && docker rm anotify`；数据留在 `anotify-data` 卷里（`docker volume rm anotify-data` 才是清库）。
+容器里 `ANOTIFY_RP_ID` 默认是 `localhost`，Passkey 只对 `localhost` 有效。手机或别人要访问，先做下一节。
 
-## 🌐 部署到公网（Passkey 需要 HTTPS 域名）
+停掉容器：`docker stop anotify && docker rm anotify`。数据在卷 `anotify-data` 里，`docker volume rm anotify-data` 才是清库。
 
-Passkey（WebAuthn）与域名绑定：`ANOTIFY_RP_ID` 必须**等于你访问中枢用的域名**
-（不含协议/端口），`ANOTIFY_RP_ORIGIN` 含协议。换域名或换端口要一起改，否则注册和登录都会失败。
+## 部署到公网
 
-方式一：docker compose（推荐，首次配置好后一条命令部署）：
+Passkey 绑在域名上。`ANOTIFY_RP_ID` 必须等于你访问中枢用的域名（不含协议和端口），`ANOTIFY_RP_ORIGIN` 含协议。两个要一起改，否则注册和登录都会失败。
+
+docker compose（配置好之后一条命令）：
 
 ```bash
-cp .env.compose.example .env   # 把 ANOTIFY_RP_ID / ANOTIFY_RP_ORIGIN 改成你自己的域名
-make up                        # = docker compose up -d（从 GHCR 拉官方镜像）
-make down                      # 停止并移除容器（SQLite 数据卷保留）
+cp .env.compose.example .env   # 把 ANOTIFY_RP_ID / ANOTIFY_RP_ORIGIN 改成你的域名
+make up                        # docker compose up -d，从 GHCR 拉镜像
+make down                      # 停掉并移除容器；SQLite 卷还在
 ```
 
-`.env.compose.example` 里的 `notify.example.com` 是**占位符**：`cp` 完不改，compose 的必填校验不会拦（变量非空），
-但容器会以占位域名对外——Passkey 注册/登录一定失败。务必先把两个值改成你自己的域名。
+`.env.compose.example` 里的 `notify.example.com` 是占位符。原样复制时 compose 不会拦你（变量不是空的），但中枢会以这个占位域名对外，Passkey 一定失败。先改成你自己的域名。
 
-方式二：直接 `docker run`，反向代理 / 隧道自己接：
+放在反向代理或 CDN 后面时：
+
+- 不要改写或删掉中枢自己下发的响应头：`Content-Security-Policy`、`X-Frame-Options`、`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`。HTTPS 部署还会多一个 `Strict-Transport-Security`。在 nginx 或 CDN 上再写一份，两份会漂移。
+- `ANOTIFY_RP_ORIGIN` 必须写成公网实际访问的地址。TLS 在反代上终结，进程看不到 `r.TLS`。这个变量同时决定会话 Cookie 是否带 `Secure`，以及要不要下发 HSTS。只有值是显式的 `https://…` 时 Cookie 才带 `Secure`；写成 `http://` 时启动日志会有一条 `server.cookie.insecure`。
+
+自己接反向代理或隧道时：
 
 ```bash
 docker run -d --name anotify -p 8080:8080 -v anotify-data:/data \
@@ -64,288 +93,100 @@ docker run -d --name anotify -p 8080:8080 -v anotify-data:/data \
   ghcr.io/zzjcool/anotify:latest
 ```
 
-### 放在反向代理 / CDN 后面
+镜像是 `ghcr.io/zzjcool/anotify`。推送 `main` 会构建 `latest` 和 `sha-<短哈希>`；打 `v*` tag 再出版本号 tag（`.github/workflows/docker.yml`）。拉取受限时把 compose 的 `image:` 换成 `build: .`，或在本机 `make docker`。
 
-- **反代不要覆盖或删除中枢的响应头**：`Content-Security-Policy`、`X-Frame-Options`、
-  `X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`（https 部署多一个
-  `Strict-Transport-Security`）由中枢自己下发，是点击劫持/XSS 兜底的那一层；在 nginx/CDN 上
-  再写一份只会漂移（例如把 `frame-ancestors 'none'` 改成 `SAMEORIGIN`）。
-- `ANOTIFY_RP_ORIGIN` 必须写成**公网实际访问的** `https://` 地址：它同时决定 Session Cookie 的
-  `Secure` 属性与 HSTS 是否下发（进程自己不看 `r.TLS`，TLS 在反代终结）。
+## 把事件送进来
 
-## 节点（anode）
+两种入口，回执同一形状。
 
-中枢只负责派发，**真正执行能力的是节点** `anode`（独立二进制，跑在你自己的机器上；
-它连中枢、拉能力、执行脚本、回报结果/emit）。默认走**一条命令**——中枢「节点」页注册节点后
-给出的就是它（页面给的是 `--token <令牌>`，令牌明文只显示一次）：
+**Webhook。** 建源时拿到的 URL 里带 token，token 就是凭据，请求本身不再带登录：
+
+```bash
+curl -X POST https://你的域名/v1/hooks/<token> \
+  -H "Content-Type: application/json" \
+  -d '{"payload":{"issue":649}}'
+```
+
+**API Key。** 在「API Keys」页新建一把 `notify:send` 的 Key（前缀 `ant_send_`，明文只显示一次）：
+
+```bash
+curl -X POST https://你的域名/v1/namespaces/{namespace}/events \
+  -H "Authorization: Bearer ant_send_..." \
+  -H "Content-Type: application/json" \
+  -d '{"source":"github","type":"pull_request.opened","id":"pr-1234-opened","payload":{"pr":1234,"repo":"acme/api"}}'
+```
+
+- `source` 是命名空间里的源名。`type` 省略时用源名。
+- `id` 是这条投递的幂等键：同一源、保留窗口内，相同 `id` 只收一次（回执 `duplicate: true`，不再派发）。窗口外的同名 `id` 按新事件收。去重范围是命名空间 + 源 + `id`，跨源不去重。
+- `payload` 是任意 JSON 对象，盖住源配置里的打底载荷，不做深合并。
+
+字段和错误码的正本是 [`api/ingress.yaml`](api/ingress.yaml)。控制台 `/docs.html` 是同一份契约生成的阅读页。
+
+## 节点
+
+真正执行能力的是 `anode`。在控制台登记节点后，页面给出这一条（令牌明文只显示一次）：
 
 ```bash
 curl -fsSL https://<hub-domain>/install-anode.sh | sh -s -- \
   --name node-a --server https://<hub-domain> --token <node-token>
 ```
 
-`--token` 会留在 shell 历史里，长期使用建议换成 0600 文件：`--token-file /root/anode.token`
-（两者只能给一个；升级/轮换令牌时同样会自动生效）。
+`--token` 会留在 shell 历史里。长期使用换成 0600 文件：`--token-file /root/anode.token`。两个只能给一个。
 
-脚本会下载并校验 sha256、用 `anode serve --check` 预检令牌、`anode install` 落盘、
-装 systemd 服务（`system` / `user` / `none`）、轮询到 `active`，最后打印摘要；
-跑完去控制台「节点」页应该看到它在线。**命令里不用写 `sudo`**（脚本自己从终端提权）。
+脚本下载二进制并校验 sha256，用 `anode serve --check` 预检令牌，再 `anode install` 落盘、安装 systemd 服务。命令里不用写 `sudo`，脚本自己从终端提权。装完后控制台「节点」页应显示在线。
 
-- 升级 = **重跑同一条命令**（沿用现有 `anode.yaml`，只换二进制 + restart）
-- 卸载 = `sh install-anode.sh --uninstall`（默认连配置一起删；`--keep-config` 保留，`--purge` 连数据目录）
-- 完整走查（下载优先级、服务模式与提权、预检诊断、安全）见 `docs/anode-install.md`
+- 升级：重跑同一条命令（沿用现有 `anode.yaml`，换二进制并重启）。
+- 卸载：`sh install-anode.sh --uninstall`（默认连配置一起删；`--keep-config` 保留配置，`--purge` 连数据目录）。
+- 下载顺序、服务模式、预检失败怎么看：[`docs/anode-install.md`](docs/anode-install.md)。
 
-不用脚本时（自己控制二进制/unit/服务）：
+不用安装脚本、自己管二进制时：
 
 ```bash
-make anode                                  # 构建 ./anode（带版本信息）
+make anode
 ./anode install --name node-a --server wss://<hub-domain> --token-file /root/anode.token
 ./anode serve --config /etc/anode/anode.yaml --data /var/lib/anode
-./anode --version                           # {"version":"<version>+<commit>","commit":"<sha>"}
-
-make docker-anode                           # 节点镜像（容器即一台节点）
 ```
 
-token 在中枢登记节点后签发（`POST /v1/nodes` → `POST /v1/nodes/{name}/tokens`，明文只返回一次）。
-`anode install` 只落盘（不 `sudo`、不 `systemctl`）；完整的三个子命令与 flag 见 `docs/anode-cli.md`。
+`anode install` 只落盘：不注册节点、不签发令牌、不调用 `systemctl`。令牌在中枢登记节点之后签发。三个子命令的 flag 见 [`docs/anode-cli.md`](docs/anode-cli.md)。
 
-## 🧑‍💻 参与开发
-
-> 下面出现的域名都是**示例**：`<your-domain>` 是占位符，`dev.openaaas.org` 是维护者的开发域名——
-> 一律换成你自己的；只想在本机开发可以全程用 `localhost`。
-
-### 首次准备（每台机器一次）
+能力脚本里把这一跳的产物交给下游（0 次 emit 表示链路到此结束，这是合法结果）：
 
 ```bash
-# 1. 安装依赖（Go ≥1.25、Node 22、cloudflared、Chrome）
-brew install go node@22 cloudflared
+anode emit --to <下一跳能力名> --data '{"ok":true}'
+```
 
-# 2. 克隆（HTTPS，不需要配 GitHub SSH key）
-git clone https://github.com/zzjcool/anotify.git && cd anotify
+## 参与开发
 
-# 3. 配置本地环境（.env.local 不入库）
+架构、测试和已经定过的坑在 [`DEVELOPMENT.md`](DEVELOPMENT.md)。文档从哪份读起见 [`docs/README.md`](docs/README.md)。
+
+```bash
 cp .env.example .env.local
-# 模板默认指向本机（localhost）；要在自己的域名上跑，改 ANOTIFY_RP_ID / ANOTIFY_RP_ORIGIN
+make dev-local    # 只在本机起中枢，http://localhost:8080
+make dev          # 同时按 .env.local 起 cloudflared
+make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e2e
 ```
 
-`.env.local` 关键字段（模板默认值 = 本机 localhost）：
-
-```
-ANOTIFY_ADDR=:8080
-ANOTIFY_STATIC=./web
-ANOTIFY_RP_ID=localhost                   # 换成你访问中枢用的域名（不含协议/端口）
-ANOTIFY_RP_ORIGIN=http://localhost:8080   # 换成 https://<你访问中枢用的域名>
-```
-
-Passkey 的 RP 必须等于访问域名：`ANOTIFY_RP_ID=localhost` 只在 <http://localhost:8080> 上有效。
-
-### 日常启动
-
-```bash
-make dev          # 起 server + cloudflared quick tunnel（随机 trycloudflare 域名），Ctrl-C 一起停
-make dev-local    # 只起本地 server，不起 tunnel
-```
-
-`make dev` 做的事：读 `.env.local` → 确保 `web/*.html` → 检查端口 → 后台起 tunnel →
-前台起 `go run ./cmd/server`（用 `web/` 源文件，改前端即时生效）。它默认走 **quick tunnel**
-（随机域名，每次都会变，所以此时 Passkey 用不了，脚本会给出自动登录页）；要固定域名请配命名隧道，见下。
-
-启动后：
-
-- **本地**：<http://localhost:8080>
-- 首页跳登录页 → 注册首个账号（首个用户自动成管理员）
-- 想用密码登录？注册时直接选密码注册，或登录后在「安全与登录」页设置（Passkey 与密码两套模型并存）
-- server 日志：`tail -f /tmp/anotify-dev.log`；tunnel 日志：`tail -f /tmp/anotify-tunnel.log`
-
-| 命令 | 用途 |
-| --- | --- |
-| `make dev` | 开发：server + quick tunnel（随机域名） |
-| `make dev-local` | 开发：只起本地，不起 tunnel |
-| `make build` | 构建两个产品二进制：`anotify`（内嵌指纹前端）+ `anode`（节点） |
-| `make test` | Go 单元测试 |
-| `make ci` | PR 快门禁：契约 / 棘轮 / lint / 单测（不含 e2e） |
-| `make pr-ready` | 推送前放行：`make ci` + 按改动选择的 e2e（与 GitHub PR 相同） |
-| `make e2e` | 全量端到端测试（~57s，968 断言） |
-| `make e2e-one S=auth_flow` | 只跑某个套件 |
-
-### Cloudflare 命名隧道（用固定域名做 RP_ID）
-
-用一个固定域名（而不是每次变的 trycloudflare URL）作 WebAuthn RP_ID，Passkey 就能重复使用。
-
-```bash
-cloudflared tunnel login                       # 浏览器授权（生成 ~/.cloudflared/cert.pem）
-cloudflared tunnel create anotify              # 记住返回的 UUID
-```
-
-创建 `~/.cloudflared/config.yml`（替换 `<UUID>` 和 `<your-domain>`）：
-
-```yaml
-tunnel: <UUID>
-credentials-file: /Users/<you>/.cloudflared/<UUID>.json
-
-ingress:
-  - hostname: <your-domain>
-    service: http://localhost:8080
-  - service: http_status:404
-```
-
-绑定 DNS，然后把 `.env.local` 的 RP 换成这个域名，用命名隧道启动：
-
-```bash
-cloudflared tunnel route dns anotify <your-domain>
-
-ANOTIFY_TUNNEL=named ANOTIFY_TUNNEL_NAME=anotify make dev   # 改走命名隧道，而不是 quick tunnel
-```
-
-`ANOTIFY_TUNNEL=named` 会让 `scripts/dev.sh` 起 `cloudflared tunnel run anotify`（读上面的 `config.yml`），
-并以 `ANOTIFY_RP_ORIGIN` 作为打印出来的访问地址（该变量没设时回退打印 `https://dev.openaaas.org`，
-所以命名隧道要显式设它）。临时隧道（`cloudflared tunnel --url`）只适合一次性真机验证：
-URL 每次都变，Passkey 随即失效。
-
-### 测试
-
-```bash
-make ci                  # PR 快门禁：契约 + 棘轮 + lint + 前端 embed 产物 + 单测
-make pr-ready            # 推送前放行：上面那条再加按改动选择的 e2e
-make test                # Go 单元测试（独立于 e2e；默认不嵌入 dist）
-make e2e                 # 全量端到端测试（~57s，并行，968 断言）
-make e2e-one S=auth_flow # 只跑某个套件
-make fe-clean            # 清掉 web/*.html 与 internal/server/dist（下次 make fe 从零重建）
-make integration         # 集成测试（健康/缓存分级/鉴权矩阵）
-node scripts/ws_test.mjs # WS 接收端（需 SEND_KEY）
-go run ./cmd/devseed     # 播种测试用户 + Key + 会话
-```
-
-> e2e 体系详见 `E2E_TESTING.md`（17 套件、并行执行器、结构化 JSON 结果）。
-
-#### 删掉/改名页面之后
-
-`web/` 与 `internal/server/dist/` 都是 gitignore 的生成物，但**不能再靠手工清理**：
-
-- `make fe` 会 prune 掉 `web/*.html` 与 `dist/` 里「本轮没有产出」的文件，并逐个打印删了什么；
-- `make check-dist-fresh` 会点名 `dist/` 里任何「源已不存在」的残留并判红（不静默删除）；
-- 要整份重置就 `make fe-clean`，然后 `make fe`。
-
-### 架构
-
-> v4 的权威定义是 `api/` 下五份 spec（agent / auth / events / ingress / resource），
-> 文档页由 `make sitegen` 生成（访问 `/docs`）。下表是 v3 的扁平端点，部分已随 v4 资源面
-> 退役（`/v1/notify`、`/v1/stream`、`/v1/notifications`），仅作历史对照。
-
-| 端点 | 说明 |
-| --- | --- |
-| `POST /v1/auth/register[/options]` | Passkey 注册 |
-| `POST /v1/auth/password/register` | 密码注册（用户名 + 密码） |
-| `POST /v1/auth/login[/options]` | Passkey 登录 |
-| `POST /v1/auth/password/login` | 密码登录（用户名 + 密码） |
-| `GET/POST/DELETE /v1/auth/password` | 密码状态 / 设置 / 修改 / 移除（需会话） |
-| `POST /v1/notify` | **已删除** —— v4 用 `POST /v1/namespaces/{namespace}/events`（Bearer Key，scope=notify:send） |
-| `GET /v1/stream` | **已删除** —— v4 长连接见 `api/agent.yaml` 的节点流；控制台读事件流走 `GET /v1/console/events` |
-| `GET/POST /v1/keys` | API Key 管理 |
-| `GET /v1/notifications` | **已删除** —— v4 的事件流就是通知历史：`GET /v1/console/events` |
-
-### Agent 上报示例（v4 事件入口）
-
-`source` 必须是**已存在的源名**：先在控制台「源」页新建一个手动源（示例用 `agent`，
-与 `docs.html#agent` 第 1 步一致），否则照抄下面的请求会得到 `404 source not found`。
-
-```bash
-curl -X POST https://你的域名/v1/namespaces/{namespace}/events \
-  -H "Authorization: Bearer ant_live_..." \
-  -H "Content-Type: application/json" \
-  -d '{"source":"agent","type":"agent_done","id":"delivery-1","payload":{"repo":"acme/api"}}'
-```
-
-- **两个产品**：中枢 `anotify`（`cmd/server`：资源面 + 派发，**不执行能力**）
-  与节点 `anode`（`cmd/anode`：`serve` / `install` / `emit`，真正跑能力的机器）
-- **单二进制**：Go + `go:embed` 内嵌前端 + SQLite（纯 Go，无 CGO）
-- **中枢不执行**：执行只发生在节点（契约机检：中枢侧不得 `os/exec`）
-- **路径分离**：`/v1/*` 动态 API（no-store），静态资源走 CDN 缓存分级（哈希文件 immutable）
-
-> v4 的行为与 API 以代码与 `api/` 下五份 spec 为准；v3 的 `cmd/agent` 与 Broker 抽象已退役（不保留兼容层）。
-
-| 变量 | 默认 | 说明 |
-| --- | --- | --- |
-| `ANOTIFY_ADDR` | `:8080` | 监听地址 |
-| `ANOTIFY_DB` | `./anotify.db` | SQLite 路径 |
-| `ANOTIFY_STATIC` | 空(embed) | 本地静态目录（开发用 `./web`） |
-| `ANOTIFY_RP_ID` | `localhost` | WebAuthn RP 域名（=访问域名） |
-| `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn Origin（含协议）。**只有显式 `https://…` 时会话 Cookie 才带 `Secure`**；反代终止 TLS 时请把它写成 `https://…`，否则 Cookie 无 Secure（启动日志会有一条 `server.cookie.insecure` WARN） |
-| `ANOTIFY_CDN_PREFIX` | 空 | CDN 前缀（生产静态加速） |
-| `ANOTIFY_REGISTRATION` | `first-user-only` | 自助注册策略（#574）：`first-user-only` = 仅空库首个用户可注册（之后 403 `registration_closed`）；`open` = 任何人可注册（启动打 WARN，**公网部署勿用**）。`invite` 尚未实现，配了会拒绝启动 |
-
-> 升级注意：默认值从「开放注册」变成 `first-user-only`，**已有用户的部署升级后注册会立刻关闭**。
-> 想保持旧行为：`ANOTIFY_REGISTRATION=open`。当前状态可查 `GET /v1/auth/registration`。
-
-## 文件结构
-
-```
-cmd/server/         单二进制入口
-cmd/devseed/        测试播种工具
-internal/
-  store/            SQLite 数据访问 + schema
-  auth/             Passkey(WebAuthn)/密码注册 + 密码(argon2id) + API Key(argon2id) + 会话
-  api/              事件入口 + 资源路由（见 api/*.yaml）
-  ws/               节点长连接与派发
-  route/            事件 → 任务的路由与剪枝（共享纯逻辑）
-  protocol/         中枢与节点之间的 wire 协议
-  playbook/         预案解析/渲染/安装
-  yamldoc/          YAML 文档层（单文档约束）
-  server/           路由装配 + 静态资源(CDN 缓存分级) + embed
-web/                前端（纯静态 HTML+Tailwind CDN+tokens.css）
-scripts/hash.mjs    指纹脚本（content-hash + 引用改写 + manifest）
-scripts/integration.sh / ws_test.mjs                 测试脚本
-```
-
-### 文档地图
-
-| 文档 | 读者 | 内容 |
-| --- | --- | --- |
-| **[DEVELOPMENT.md](DEVELOPMENT.md)** | 开发者 / Agent | 架构决策、开发流程、测试体系、踩坑记录（上手必读） |
-| **[AGENTS.md](AGENTS.md)** | 子 Agent | 工作约定、规范、陷阱 |
-| **[docs/README.md](docs/README.md)** | 所有人 | 文档入口：权威在哪、哪些文档是快照、改行为的规矩 |
-| **[E2E_TESTING.md](E2E_TESTING.md)** | 开发者 | 端到端测试体系（`make e2e` 固化门禁） |
-| **[examples/playbooks/](examples/playbooks/)** | 使用者 | 可直接安装的 playbook 示例（事件 → 判定 → 告警/留证），含空环境落地步骤 |
-
-## API（/v1）
-
-> v4 的权威定义是 `api/` 下五份 spec（agent / auth / events / ingress / resource），
-> 文档页由 `make sitegen` 生成（访问 `/docs.html`）。下表是 v3 的扁平端点，部分已随 v4 资源面
-> 退役（`/v1/notify`、`/v1/stream`、`/v1/notifications`），仅作历史对照。
-
-| 端点 | 说明 |
-| --- | --- |
-| `POST /v1/auth/register[/options]` | Passkey 注册 |
-| `POST /v1/auth/password/register` | 密码注册（用户名 + 密码） |
-| `POST /v1/auth/login[/options]` | Passkey 登录 |
-| `POST /v1/auth/password/login` | 密码登录（用户名 + 密码） |
-| `GET/POST/DELETE /v1/auth/password` | 密码状态 / 设置 / 修改 / 移除（需会话） |
-| `POST /v1/notify` | **已删除** —— v4 用 `POST /v1/namespaces/{namespace}/events`（Bearer Key，scope=notify:send） |
-| `GET /v1/stream` | **已删除** —— v4 长连接见 `api/agent.yaml` 的节点流；控制台读事件流走 `GET /v1/console/events` |
-| `GET/POST /v1/keys` | API Key 管理 |
-| `GET /v1/notifications` | **已删除** —— v4 的事件流就是通知历史：`GET /v1/console/events` |
-
-> v3 的 `/v1/notify`（`title` / `agentState` / `deviceTags` 载荷）**已删除**：打过去是 404，
-> 不是「旧行为还在」。上表里标了「已删除」的扁平端点同理；v3 的标签/级别投递规则只是历史说明。
+`.env.local` 里 Passkey 相关的两个值要和你打开页面的地址一致：`ANOTIFY_RP_ID=localhost` 只在 <http://localhost:8080> 上有效。
 
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `ANOTIFY_ADDR` | `:8080` | 监听地址 |
-| `ANOTIFY_DB` | `./anotify.db` | SQLite 路径 |
-| `ANOTIFY_STATIC` | 空(embed) | 本地静态目录（开发用 `./web`） |
-| `ANOTIFY_RP_ID` | `localhost` | WebAuthn RP 域名（=访问域名） |
-| `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn Origin（含协议） |
-| `ANOTIFY_CDN_PREFIX` | 空 | CDN 前缀（生产静态加速） |
+| `ANOTIFY_DB` | `./anotify.db` | SQLite 文件 |
+| `ANOTIFY_STATIC` | 空（用内嵌前端） | 开发时设为 `./web`，改页面不用重新打包 |
+| `ANOTIFY_RP_ID` | `localhost` | WebAuthn 的 RP 域名，等于访问用的域名 |
+| `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn 的 Origin，含协议 |
+| `ANOTIFY_CDN_PREFIX` | 空 | 静态资源的 CDN 前缀 |
+| `ANOTIFY_REGISTRATION` | `first-user-only` | 自助注册。`first-user-only`：只有空库的第一个用户能注册，之后注册入口返回 403 `registration_closed`。`open`：任何人可注册，启动时打警告，公网不要用。`invite` 还没实现，配了会拒绝启动。当前策略看 `GET /v1/auth/registration`。 |
+
+升级注意：默认从「谁都能注册」收成 `first-user-only`。已经有用户的实例升级之后，注册会立刻关闭。要保持旧行为，设 `ANOTIFY_REGISTRATION=open`。
 
 ## 安全
 
-- API Key **只存 argon2id 哈希**，明文仅创建时显示一次，scope 目前只有 `notify:send`（它护的是事件入口 `POST /v1/namespaces/{ns}/events`）
-- Passkey(WebAuthn) 无密码；也可注册时选密码，或登录后在安全页设置密码作为第二套登录方式；会话 httpOnly Cookie
-- **每个账号至少保留一种登录方式**：删除最后一个 Passkey 需先设置密码，移除密码需先有 Passkey
-- **自助注册默认关闭**（#574）：`ANOTIFY_REGISTRATION` 默认 `first-user-only` —— 空库时首个注册者
-  成为管理员，之后三条注册入口（Passkey 两跳 + 密码注册）一律 `403 registration_closed`。
-  「已登录」是几乎所有写操作的唯一授权条件（含能力部署/触发执行/签发节点令牌），所以
-  「谁能注册」必须有闸门；把实例隧道挂到公网前请确认这一项是默认值。
-  - `*.db` / `.env.local` / `.env.dev` 已 gitignore，勿提交
+- API Key 只存 argon2id 哈希。明文在创建时出现一次。现在的 scope 是 `notify:send`，保护的是 `POST /v1/namespaces/{namespace}/events`。
+- 登录可以是 Passkey，也可以是密码。会话在 httpOnly Cookie 里。每个账号至少留一种登录方式：删掉最后一把 Passkey 之前要先设密码，去掉密码之前要先有 Passkey。
+- 自助注册默认只放行空库的第一个用户（`ANOTIFY_REGISTRATION=first-user-only`）。已登录几乎是所有写操作的门槛，包括部署能力、触发执行、签发节点令牌。把实例挂到公网之前确认这项仍是默认值。
+- `*.db`、`.env.local`、`.env.dev` 不入库。
+
+许可：MIT。
