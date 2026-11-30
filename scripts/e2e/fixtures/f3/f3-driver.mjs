@@ -852,7 +852,7 @@ export async function openDriver(id, options = {}) {
             const failure=(code,reason,message)=>new Response(JSON.stringify({apiVersion:'anotify/v1',kind:'Status',status:'Failure',code,reason,message,details:{causes:[]}}),{status:code,headers:{'Content-Type':'application/json'}});
             if(mock && target==='/v1/auth/me' && (sessionStorage.getItem('f3-guest')==='1'||__f3Guest)) {
               MockApi.state.auth.loggedOut=true; sessionStorage.setItem('anotify.mock.loggedOut','1'); document.cookie='anotify_session=; Path=/; Max-Age=0';
-              response=await raw(url,opts); // AUTH1: genuine cookie/state-aligned text/plain {error}401.
+              response=await raw(url,opts); // AUTH1: genuine cookie/state-aligned application/json {error}401.
             }
             else if(mock && target==='/v1/auth/me' && (sessionStorage.getItem('f3-member')==='1'||__f3Member)) response=new Response(JSON.stringify({id:'member-fixture',username:'member',displayName:'Member',role:'member'}),{headers:{'Content-Type':'application/json'}});
             else if(mock && __f3Reject && method!=='GET' && target.includes(__f3Reject)) response=target.startsWith('/v1/auth/')

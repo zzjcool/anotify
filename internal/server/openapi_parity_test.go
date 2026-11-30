@@ -121,11 +121,11 @@ const maxRefDepth = 8
 // 删一个 schema，都必须同时改这里的数字，并在 PR 里写清为什么。
 const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
-	parityPairsFloor = 225
+	parityPairsFloor = 229
 	// bareMountFloor 是 bareMountSpec() 的条目数。
 	bareMountFloor = 24
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 138
+	muxPatternCount = 141
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
@@ -162,8 +162,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 147 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 147（143 + 凭据 CRUD 四条 + 立即拉取 + 审计两条 + 按快照重装 − 推送域退役五条 + 任务重跑 #605）", len(ops))
+	if len(ops) != 150 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 150（147 + 事件重放 #811 + 节点 undrain + 手工强释槽）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -2489,12 +2489,12 @@ func bareMountSpec() []bareMountEntry {
 		},
 		{
 			Pattern: "/debug/pprof/",
-			Reason:  "显式排除（g3c §5.5）：pprof 只在 ANOTIFY_PPROF=1 时存在，不是 API",
+			Reason:  "显式排除（g3c §5.5 / #624）：pprof 由独立监听 ANOTIFY_PPROF_ADDR（默认 127.0.0.1:6060）提供，不挂在业务 mux 上，不是 API",
 		},
-		{Pattern: "/debug/pprof/cmdline", Reason: "显式排除（g3c §5.5）：pprof"},
-		{Pattern: "/debug/pprof/profile", Reason: "显式排除（g3c §5.5）：pprof"},
-		{Pattern: "/debug/pprof/symbol", Reason: "显式排除（g3c §5.5）：pprof"},
-		{Pattern: "/debug/pprof/trace", Reason: "显式排除（g3c §5.5）：pprof"},
+		{Pattern: "/debug/pprof/cmdline", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
+		{Pattern: "/debug/pprof/profile", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
+		{Pattern: "/debug/pprof/symbol", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
+		{Pattern: "/debug/pprof/trace", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
 		{
 			Pattern: "/",
 			Reason:  "显式排除（g3c §5.5）：静态资源兜底（SPA/内嵌资产），不是 API；它接住一切未注册路径，所以不参与前缀覆盖判定",
@@ -3133,6 +3133,8 @@ func parityPairs() []parityPair {
 		{GoLabel: "apiEnvelope", File: "resource.yaml", Schema: "Task", Sample: apiEnvelope{}},
 		// Node 是唯一带顶层 context 的 kind（§7.4「有效值必须带 ns 上下文」）。
 		{GoLabel: "nodeReadEnvelope", File: "resource.yaml", Schema: "Node", Sample: nodeReadEnvelope{}},
+		{GoLabel: "nodeSlotReclaimRequest", File: "resource.yaml", Schema: "NodeSlotReclaimRequest", Sample: nodeSlotReclaimRequest{}},
+		{GoLabel: "nodeSlotReclaimDoc", File: "resource.yaml", Schema: "NodeSlotReclaimResult", Sample: nodeSlotReclaimDoc{}},
 		// Namespace.spec 当前是空对象（v4 不接 seedBuiltinCapabilities）。
 		{GoLabel: "namespaceSpec", File: "resource.yaml", Schema: "NamespaceSpec", Sample: namespaceSpec{}},
 
@@ -3249,6 +3251,8 @@ func parityPairs() []parityPair {
 		{GoLabel: "apiEnvelope", File: "events.yaml", Schema: "Event", Sample: apiEnvelope{}},
 		{GoLabel: "apiList", File: "events.yaml", Schema: "EventList", Sample: apiList{}},
 		{GoLabel: "eventSpecDoc", File: "events.yaml", Schema: "EventSpec", Sample: eventSpecDoc{}},
+		{GoLabel: "eventReplayRequest", File: "events.yaml", Schema: "EventReplayRequest", Sample: eventReplayRequest{}},
+		{GoLabel: "eventReplayDoc", File: "events.yaml", Schema: "EventReplayResult", Sample: eventReplayDoc{}},
 		{GoLabel: "eventObjectRef", File: "events.yaml", Schema: "EventObjectRef", Sample: eventObjectRef{}},
 		{GoLabel: "eventStatusDoc", File: "events.yaml", Schema: "EventStatus", Sample: eventStatusDoc{}},
 		{GoLabel: "pruneFactDoc", File: "events.yaml", Schema: "EventPruneFact", Sample: pruneFactDoc{}},
@@ -5299,6 +5303,21 @@ var undeclaredHeaderReadWhitelist = map[string]schemaWitness{
 	"x-forwarded-proto": {
 		Reason:  "反代识别：构造授权链接时判定 http/https（后台在 TLS 终结后面），部署约定而不是 API 契约",
 		Witness: "internal/server/passkey_enroll_handlers.go:enrollAuthURL",
+	},
+	"content-type": {
+		Reason: "HTTP 传输层：JSON 解码入口（#615）按它拒非 application/json（415），" +
+			"对所有带 body 的写端点一视同仁 —— 逐个 operation 声明等于把同一份判据复制 15 份",
+		Witness: "internal/server/handlers.go:readJSON",
+	},
+	"origin": {
+		Reason: "HTTP 传输层：CSRF 中间件（#615）用它做跨站判定（Sec-Fetch-Site 缺失时的回退），" +
+			"作用于**所有**非安全方法，不是任何单个 operation 的参数",
+		Witness: "internal/server/security.go:crossOriginGuard",
+	},
+	"sec-fetch-site": {
+		Reason: "HTTP 传输层：CSRF 中间件（#615）的首选判据，作用于所有非安全方法；" +
+			"浏览器自加的头，契约里没有它也不会影响 API 调用方（无头请求直接放行）",
+		Witness: "internal/server/security.go:crossOriginGuard",
 	},
 }
 

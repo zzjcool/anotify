@@ -120,6 +120,8 @@ func (a *nodeAPI) register(mux *http.ServeMux) {
 	route("GET "+nodesPath+"/{name}/yaml", a.yamlGet)
 	route("PUT "+nodesPath+"/{name}/yaml", a.yamlPut)
 	route("POST "+nodesPath+"/{name}/drain", a.drain)
+	route("POST "+nodesPath+"/{name}/undrain", a.undrain)
+	route("POST "+nodesPath+"/{name}/slots/{slot}/reclaim", a.reclaimSlot)
 	route("POST "+nodesPath+"/{name}/upgrade", a.upgradeNode)
 }
 
@@ -695,6 +697,45 @@ func (a *nodeAPI) drain(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	if n, err = a.nodeByName(r.Context(), r.PathValue("name")); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	env, err := a.readEnvelope(r.Context(), n, "")
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeEnvelope(w, http.StatusOK, env)
+}
+
+func (a *nodeAPI) undrain(w http.ResponseWriter, r *http.Request) {
+	if err := nodeRejectNonEmptyBody(r, "undrain"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	name := r.PathValue("name")
+	n, err := a.nodeByName(r.Context(), name)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if n.Status != store.NodeStatusDraining {
+		writeAPIError(w, errStatus(http.StatusConflict, "node_not_draining", "node is not draining"))
+		return
+	}
+	if a.d.Hub == nil || !a.d.Hub.Online(n.ID) {
+		writeAPIError(w, errStatus(http.StatusConflict, "node_offline", "node has no live connection"))
+		return
+	}
+	if err := a.d.DB.UpdateNodeStatus(r.Context(), n.ID, store.NodeStatusOnline); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if n, err = a.nodeByName(r.Context(), name); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	env, err := a.readEnvelope(r.Context(), n, "")
 	if err != nil {
 		writeAPIError(w, err)
@@ -947,7 +988,7 @@ func nodeDecodeConfigStrictJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return unknownFieldError(err)
+		return strictJSONError(err, raw, dst, "")
 	}
 	return nil
 }
@@ -1012,7 +1053,7 @@ func nodeDecodeOptionalJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return unknownFieldError(err)
+		return strictJSONError(err, trimmed, dst, "")
 	}
 	return nil
 }

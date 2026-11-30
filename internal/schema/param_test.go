@@ -382,3 +382,114 @@ func TestParseParamsDefaultRules(t *testing.T) {
 		t.Fatalf("顶层参数的合法 default 不该被拒：%v", problems)
 	}
 }
+
+func TestIntegerTypeAcceptsAnyWholeNumberRepresentation(t *testing.T) {
+	params, problems := ParseParams(json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}}}`))
+	if len(problems) > 0 {
+		t.Fatalf("合法 schema 不该有问题：%v", problems)
+	}
+	prop := params.Properties["n"]
+	for _, value := range []any{json.Number("1"), json.Number("1.0"), json.Number("1e3"), float64(2), int(3), int64(4)} {
+		if issue := prop.Check("n", value); issue != nil {
+			t.Fatalf("%#v 是整数，Check 不该拒绝：%+v", value, issue)
+		}
+		if msg := Value(map[string]any{"type": "integer"}, value, "n"); msg != "" {
+			t.Fatalf("%#v 是整数，Value 不该拒绝：%s", value, msg)
+		}
+	}
+	for _, value := range []any{json.Number("1.5"), json.Number("0.1"), json.Number("1e-1"), float64(1.5), "1", true} {
+		if issue := prop.Check("n", value); issue == nil {
+			t.Fatalf("%#v 不是整数，Check 必须拒绝", value)
+		}
+		if msg := Value(map[string]any{"type": "integer"}, value, "n"); msg == "" {
+			t.Fatalf("%#v 不是整数，Value 必须拒绝", value)
+		}
+	}
+}
+
+func TestPassThroughWhenNoPropertiesDeclared(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want bool
+	}{
+		{`{"type":"object"}`, true},
+		{`{"type":"object","properties":{}}`, true},
+		{`{"type":"object","additionalProperties":false}`, false},
+		{`{"type":"object","properties":{"a":{"type":"string"}}}`, false},
+		{`{}`, false},
+	}
+	for _, tc := range cases {
+		params, problems := ParseParams(json.RawMessage(tc.raw))
+		if len(problems) > 0 {
+			t.Fatalf("%s 应是合法 schema：%v", tc.raw, problems)
+		}
+		if params.PassThrough != tc.want {
+			t.Fatalf("%s：PassThrough = %v，want %v", tc.raw, params.PassThrough, tc.want)
+		}
+	}
+}
+
+func TestNestedRequiredCarriesMissingFlag(t *testing.T) {
+	params, problems := ParseParams(json.RawMessage(`{"type":"object","properties":{"meta":{"type":"object",
+		"properties":{"dir":{"type":"string"}},"required":["dir"]}}}`))
+	if len(problems) > 0 {
+		t.Fatalf("合法 schema 不该有问题：%v", problems)
+	}
+	issue := params.Properties["meta"].Check("meta", map[string]any{})
+	if issue == nil || !issue.Missing || issue.Field != "meta.dir" {
+		t.Fatalf("嵌套缺必填应带 Missing 标记与精确 field，得到 %+v", issue)
+	}
+	if issue := params.Properties["meta"].Check("meta", map[string]any{"dir": 3}); issue == nil || issue.Missing {
+		t.Fatalf("类型不符不能带 Missing 标记，得到 %+v", issue)
+	}
+}
+
+// TestNestedRequiredMissingOutsideDeclaredProperties：required 不依赖 properties（#805 返工点）：
+// 只有 required 的嵌套对象、properties:{} + required、以及对象形态 additionalProperties 下的 required
+// 都必须报 Missing，而不是靠着 schema.Value 抛成 param_type。
+func TestNestedRequiredMissingOutsideDeclaredProperties(t *testing.T) {
+	cases := []struct {
+		name      string
+		raw       string
+		field     string
+		value     map[string]any
+		viaChecks bool
+	}{
+		{
+			name:  "嵌套只写 required",
+			raw:   `{"type":"object","properties":{"meta":{"type":"object","required":["dir"]}}}`,
+			field: "meta.dir",
+			value: map[string]any{},
+		},
+		{
+			name:  "嵌套 properties 为空 + required",
+			raw:   `{"type":"object","properties":{"meta":{"type":"object","properties":{},"required":["dir"]}}}`,
+			field: "meta.dir",
+			value: map[string]any{},
+		},
+		{
+			name:      "对象形态 additionalProperties 下的 required",
+			raw:       `{"type":"object","properties":{"meta":{"type":"object","additionalProperties":{"type":"object","required":["dir"]}}}}`,
+			field:     "meta",
+			value:     map[string]any{"a": map[string]any{}},
+			viaChecks: true,
+		},
+	}
+	for _, tc := range cases {
+		params, problems := ParseParams(json.RawMessage(tc.raw))
+		if len(problems) > 0 {
+			t.Fatalf("%s：合法 schema 不该有问题：%v", tc.name, problems)
+		}
+		prop := params.Properties["meta"]
+		issue := prop.Check("meta", tc.value)
+		if issue == nil && tc.viaChecks {
+			issue = prop.CheckKeywords("meta", tc.value)
+		}
+		if issue == nil || !issue.Missing {
+			t.Fatalf("%s：应报 Missing（param_missing），得到 %+v", tc.name, issue)
+		}
+		if issue.Field != tc.field {
+			t.Fatalf("%s：field = %q，want %q", tc.name, issue.Field, tc.field)
+		}
+	}
+}

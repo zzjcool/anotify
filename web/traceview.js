@@ -42,11 +42,12 @@
 		return (map && map[st]) || String(st || "pending");
 	}
 
-	// 状态显示名：**不写死中文**，文案走 `message.task_state.*`；
+	// 状态显示名：**不写死中文**，走 Anotify.codeLabel("phase", …)—— v4 六态只有一份词表；
 	// locale 里查不到就把状态码原样显示，不猜。
 	function statusLabel(t, st) {
-		const key = "message.task_state." + st;
-		return t ? t(key, st) : st;
+		const A = window.Anotify;
+		if (A && A.codeLabel) return A.codeLabel("phase", st);
+		return t ? t("message.v4.phase." + st, st) : st;
 	}
 
 	/** 毫秒 → "1.2s" / "340ms" / "1m12s" */

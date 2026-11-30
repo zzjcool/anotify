@@ -169,12 +169,16 @@ func TestDispatchProposalStableUntilExpiry(t *testing.T) {
 	if !ok {
 		t.Fatal("应收到第一次 task.dispatch")
 	}
+	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 0 {
+		t.Fatalf("窗口内重复 sweep 不得重发：DispatchOnce = %d, %v（#792 ①）", n, err)
+	}
+	e.now += dispatchResendIntervalSec + 1
 	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
-		t.Fatalf("第二次 DispatchOnce = %d, %v", n, err)
+		t.Fatalf("超过重发间隔仍未收到 accept，应补发一次：DispatchOnce = %d, %v", n, err)
 	}
 	second, ok := e.read(t, conn).(*protocol.TaskDispatchFrame)
 	if !ok {
-		t.Fatal("应收到第二次 task.dispatch")
+		t.Fatal("应收到补发的 task.dispatch")
 	}
 	if second.AssignmentID != first.AssignmentID || second.ProposedAttempt != first.ProposedAttempt ||
 		!second.AssignmentExpiresAt.Equal(first.AssignmentExpiresAt) {

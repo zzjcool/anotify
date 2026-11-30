@@ -380,7 +380,7 @@ CREATE INDEX IF NOT EXISTS idx_event_deliveries_expiry
 -- 不能按 task_id 一把清掉（否则旧进程还在跑，槽位就被新任务用了）。
 -- assignment_id / proposed_attempt 是「这次派给谁」的候选事实（assign 时不授执行权）；
 -- assignment_expires_at 是候选的**统一有界窗口**（30s，与节点 reservation 同一截止时刻）。
--- idempotent 在派发时从 spec.lifecycle 钉住（重试判定只看这一列，不回读能力）。
+-- max_attempts / idempotent 在建行时从 spec.lifecycle 钉住（此后只读，不回读能力）。
 -- namespace_vars / namespace_vars_revision 是**任务被接受时**钉住的命名空间默认输入快照与
 -- 它的 revision（D2）：排队期间的 ns 更新不影响已接受任务，换节点重试沿用同一份快照；
 -- 只在内部执行输入里用，不进公共 DTO（json:"-"）。
@@ -855,3 +855,6 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
+
+-- +migration 19 poll_lease
+ALTER TABLE sources ADD COLUMN poll_lease_until INTEGER; -- 跨进程轮询租约（#805）：持租到期时刻（unix 秒），空 = 无人持租

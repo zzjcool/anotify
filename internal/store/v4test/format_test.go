@@ -27,9 +27,9 @@ func TestFormatNewDatabaseWritesLayoutMarker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open fresh: %v", err)
 	}
-	// 记账 = headVersion：baseline（1）之后还有增量块（2 release、3 卸载标记、4 包版本历史、5 router 结局表/判决凭据、6 轮询状态、7 依赖索引、8 安装时快照、9 凭据审计、10 手动拉取审计、11 复原审计、12 保留期表达式索引、13 能力引用列索引、14 产物对象回收索引、15 上传任务索引、16 派发过期拒绝计数、17 节点授权回填、18 任务重跑关系）。
-	if v, err := db.SchemaVersion(); err != nil || v != 18 {
-		t.Fatalf("SchemaVersion = %d, %v; want 18", v, err)
+	// 记账 = headVersion：baseline（1）之后还有增量块（2 release、3 卸载标记、4 包版本历史、5 router 结局表/判决凭据、6 轮询状态、7 依赖索引、8 安装时快照、9 凭据审计、10 手动拉取审计、11 复原审计、12 保留期表达式索引、13 能力引用列索引、14 产物对象回收索引、15 上传任务索引、16 派发过期拒绝计数、17 节点授权回填、18 任务重跑关系、19 轮询租约）。
+	if v, err := db.SchemaVersion(); err != nil || v != 19 {
+		t.Fatalf("SchemaVersion = %d, %v; want 19", v, err)
 	}
 	// 布局标记是**独立**的另一件事。
 	if got := rawUserVersion(t, path); got != 4 {
@@ -49,8 +49,8 @@ func TestFormatNewDatabaseWritesLayoutMarker(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("重开后 PRAGMA user_version = %d, want 4", got)
 	}
-	if v, err := db2.SchemaVersion(); err != nil || v != 18 {
-		t.Fatalf("重开后 SchemaVersion = %d, %v; want 18", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 19 {
+		t.Fatalf("重开后 SchemaVersion = %d, %v; want 19", v, err)
 	}
 	var name, digest, foldKey string
 	if err := db2.QueryRow(
@@ -281,8 +281,8 @@ func TestFormatMarkerContradictoryLedgerRejected(t *testing.T) {
 			name: "ledger_ahead_of_head",
 			stmts: []string{
 				`CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`,
-				// 1..19：第 19 块比本版本代码认识的 headVersion（= schema.sql 的块数，当前 18）更高。
-				`INSERT INTO schema_version (version, applied_at) VALUES (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1), (8, 1), (9, 1), (10, 1), (11, 1), (12, 1), (13, 1), (14, 1), (15, 1), (16, 1), (17, 1), (18, 1), (19, 1)`,
+				// 1..20：第 20 块比本版本代码认识的 headVersion（= schema.sql 的块数，当前 19）更高。
+				`INSERT INTO schema_version (version, applied_at) VALUES (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1), (8, 1), (9, 1), (10, 1), (11, 1), (12, 1), (13, 1), (14, 1), (15, 1), (16, 1), (17, 1), (18, 1), (19, 1), (20, 1)`,
 			},
 			wantHint: "高于",
 		},

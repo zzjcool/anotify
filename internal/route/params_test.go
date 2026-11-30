@@ -425,3 +425,136 @@ func TestValidatePayloadEnforcesSchemaKeywords(t *testing.T) {
 		t.Fatalf("合法载荷不该剪枝：%+v", prune)
 	}
 }
+
+func TestPrepareParamsTypeObjectWithoutPropertiesPassesThrough(t *testing.T) {
+	params, prune := PrepareParams(json.RawMessage(`{"type":"object"}`), map[string]any{"a": "x", "n": json.Number("1")})
+	if prune != nil {
+		t.Fatalf("只写 type:object 的 schema 应原样透传，得到剪枝 %+v", prune)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(params, &got); err != nil {
+		t.Fatalf("params 不是合法 JSON: %v", err)
+	}
+	if got["a"] != "x" || got["n"] == nil {
+		t.Fatalf("params 被静默清空了：%s", params)
+	}
+
+	strict := json.RawMessage(`{"type":"object","additionalProperties":false}`)
+	if _, prune := PrepareParams(strict, map[string]any{"a": "x"}); prune == nil ||
+		prune.Reason != protocol.ReasonParamType || prune.Field != "params.a" {
+		t.Fatalf("additionalProperties:false 仍要拒未声明键：%+v", prune)
+	}
+
+	required := json.RawMessage(`{"type":"object","required":["a"]}`)
+	if _, prune := PrepareParams(required, map[string]any{"b": "x"}); prune == nil ||
+		prune.Reason != protocol.ReasonParamMissing || prune.Field != "params.a" {
+		t.Fatalf("只写 required 时必须报 param_missing：%+v", prune)
+	}
+	if _, prune := PrepareParams(required, map[string]any{"a": "x", "b": "y"}); prune != nil {
+		t.Fatalf("required 满足后其余键应透传：%+v", prune)
+	}
+}
+
+func TestPrepareParamsNestedMissingIsParamMissing(t *testing.T) {
+	sch := json.RawMessage(`{"type":"object","properties":{"meta":{"type":"object",
+		"additionalProperties":false,"properties":{"dir":{"type":"string"}},"required":["dir"]}}}`)
+	_, prune := PrepareParams(sch, map[string]any{"meta": map[string]any{}})
+	if prune == nil || prune.Reason != protocol.ReasonParamMissing {
+		t.Fatalf("嵌套缺必填应报 param_missing，得到 %+v", prune)
+	}
+	if prune.Field != "params.meta.dir" {
+		t.Fatalf("嵌套缺必填的 field = %q，want params.meta.dir", prune.Field)
+	}
+	_, prune = PrepareParams(sch, map[string]any{"meta": map[string]any{"dir": "a", "typo": 1}})
+	if prune == nil || prune.Reason != protocol.ReasonParamType || prune.Field != "params.meta.typo" {
+		t.Fatalf("嵌套 additionalProperties:false 应精确指到多余键：%+v", prune)
+	}
+}
+
+// TestPrepareParamsNestedRequiredWithoutProperties：嵌套 required 不只支持「声明了 properties」
+// 那一种形状（#805 返工点）：只写 required、properties:{} + required、对象形态
+// additionalProperties 下的 required 都必须落到 param_missing。
+func TestPrepareParamsNestedRequiredWithoutProperties(t *testing.T) {
+	cases := []struct {
+		name  string
+		raw   string
+		value map[string]any
+		field string
+	}{
+		{
+			name:  "嵌套只写 required",
+			raw:   `{"type":"object","properties":{"meta":{"type":"object","required":["dir"]}}}`,
+			value: map[string]any{"meta": map[string]any{}},
+			field: "params.meta.dir",
+		},
+		{
+			name:  "嵌套 properties 为空 + required",
+			raw:   `{"type":"object","properties":{"meta":{"type":"object","properties":{},"required":["dir"]}}}`,
+			value: map[string]any{"meta": map[string]any{}},
+			field: "params.meta.dir",
+		},
+		{
+			name:  "对象形态 additionalProperties 下的 required",
+			raw:   `{"type":"object","properties":{"meta":{"type":"object","additionalProperties":{"type":"object","required":["dir"]}}}}`,
+			value: map[string]any{"meta": map[string]any{"a": map[string]any{}}},
+			field: "params.meta",
+		},
+	}
+	for _, tc := range cases {
+		_, prune := PrepareParams(json.RawMessage(tc.raw), tc.value)
+		if prune == nil || prune.Reason != protocol.ReasonParamMissing {
+			t.Fatalf("%s：应报 param_missing，得到 %+v", tc.name, prune)
+		}
+		if prune.Field != tc.field {
+			t.Fatalf("%s：field = %q，want %q（detail：%s）", tc.name, prune.Field, tc.field, prune.Detail)
+		}
+	}
+}
+
+func TestPrepareParamsIntegerAcceptsWholeNumbersEitherRepresentation(t *testing.T) {
+	sch := json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}}}`)
+	good := []any{json.Number("1"), json.Number("1.0"), json.Number("1e3"), float64(2), int(3), int64(4)}
+	for _, value := range good {
+		if _, prune := PrepareParams(sch, map[string]any{"n": value}); prune != nil {
+			t.Fatalf("%#v 是整数，不该剪枝：%+v", value, prune)
+		}
+	}
+	bad := []any{json.Number("1.5"), json.Number("1e-1"), float64(1.5), "1", true}
+	for _, value := range bad {
+		if _, prune := PrepareParams(sch, map[string]any{"n": value}); prune == nil || prune.Reason != protocol.ReasonParamType {
+			t.Fatalf("%#v 不是整数，应报 param_type：%+v", value, prune)
+		}
+	}
+}
+
+func TestPrepareParamsMarshalFailureIsVisible(t *testing.T) {
+	for _, sch := range []json.RawMessage{nil, json.RawMessage(`{"type":"object"}`)} {
+		_, prune := PrepareParams(sch, map[string]any{"f": func() {}})
+		if prune == nil || prune.Reason != protocol.ReasonParamType {
+			t.Fatalf("序列化失败必须看得见（不能静默变成 {}）：%+v", prune)
+		}
+		if prune.Field != "params" {
+			t.Fatalf("序列化失败的 field = %q，want params", prune.Field)
+		}
+	}
+}
+
+// TestPrepareParamsReasonCodeCannotBeForgedByValue 是 #805 review 第 2 轮的回归点：原因码只由
+// 结构化的 Missing 决定，不能由入参文本决定——值里含「missing required field」时，嵌套枚举
+// 不符仍必须是 param_type（子串嗅探会把这种输入报成 param_missing）。
+func TestPrepareParamsReasonCodeCannotBeForgedByValue(t *testing.T) {
+	raw := json.RawMessage(`{"type":"object","properties":{"meta":{"type":"object",
+		"properties":{"kind":{"type":"string","enum":["ok"]}}}}}`)
+	params, prune := PrepareParams(raw, map[string]any{"meta": map[string]any{
+		"kind": `x: missing required field "dir"`,
+	}})
+	if prune == nil || prune.Reason != protocol.ReasonParamType {
+		t.Fatalf("枚举不符应为 param_type，得到 prune=%+v params=%s", prune, params)
+	}
+	if prune.Field != "params.meta" {
+		t.Fatalf("field = %q，want params.meta", prune.Field)
+	}
+	if _, prune := PrepareParams(raw, map[string]any{"meta": map[string]any{}}); prune != nil {
+		t.Fatalf("嵌套对象本身没有 required，空对象应通过，得到 %+v", prune)
+	}
+}

@@ -320,12 +320,23 @@ export async function playbook(d,mode){
       if (d.mock) assert.equal(await page.locator('#pb-conditions [data-condition]').count(), 4);
       else {
         /* 读模型给几条 condition 由服务端定（可能一条都没有），所以断言页面条件区与 API
-         * 逐条一致（数量 + type 文本），而不是写死条数。 */
+         * 逐条一致（数量 + 协议值 + 人话），而不是写死条数。
+         * #572：type 是协议值，只挂在 `data-condition` 上；界面文本是字典译文
+         * （`caps.cond.<Type>`）。所以协议值按属性对账、文本按运行时字典对账 ——
+         * 拿 wire 码去 match 界面文案，一改词就假红。 */
         const doc = await d.api(basePath);
         assert.ok(Array.isArray(doc.body.status.conditions));
-        assert.equal(await page.locator('#pb-conditions [data-condition]').count(), doc.body.status.conditions.length);
+        const condRows = page.locator('#pb-conditions [data-condition]');
+        assert.equal(await condRows.count(), doc.body.status.conditions.length);
+        const renderedTypes = await condRows.evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-condition')));
+        assert.deepEqual([...renderedTypes].sort(), doc.body.status.conditions.map((c) => c.type).sort(),
+          '条件行的协议值必须逐条来自读模型（经 data-condition 暴露）：' + JSON.stringify(renderedTypes));
+        const condDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
         for (const condition of doc.body.status.conditions) {
-          assert.match(await page.locator('#pb-conditions').innerText(), new RegExp(condition.type));
+          const label = condDict['caps.cond.' + condition.type];
+          assert.equal(typeof label, 'string', lang + ' 字典必须有 caps.cond.' + condition.type + '（界面只说人话）');
+          const rowText = await page.locator('#pb-conditions [data-condition="' + condition.type + '"]').innerText();
+          assert.ok(rowText.includes(label), lang + ' 条件行必须显示 ' + condition.type + ' 的译文「' + label + '」，实际：' + rowText);
         }
       }
       assert.ok(!(await page.locator('#page-main').innerText()).includes('pb.v4.'));

@@ -144,13 +144,32 @@ func TestLogsResponseTruncatedWithinLimit(t *testing.T) {
 }
 
 type fakeDrainer struct {
-	mu     sync.Mutex
-	called bool
+	mu       sync.Mutex
+	called   bool
+	block    bool
+	busy     map[string]bool
+	canceled []string
 }
 
 func (f *fakeDrainer) Drain(ctx context.Context) {
 	f.mu.Lock()
 	f.called = true
+	block := f.block
+	f.mu.Unlock()
+	if block {
+		<-ctx.Done()
+	}
+}
+
+func (f *fakeDrainer) ActiveTasks() map[string]bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.busy
+}
+
+func (f *fakeDrainer) CancelDrain(reason string) {
+	f.mu.Lock()
+	f.canceled = append(f.canceled, reason)
 	f.mu.Unlock()
 }
 
@@ -209,6 +228,9 @@ func TestUpgradeReplacesTargetAndRestarts(t *testing.T) {
 	}
 	if !drainer.called {
 		t.Fatal("升级前必须先 drain（停止授权/回收进程组）")
+	}
+	if len(drainer.canceled) != 0 {
+		t.Fatalf("升级成功就不能撤销 drain（重启前重新开闸会接下马上被 exec 变成孤儿的新任务）：%v", drainer.canceled)
 	}
 }
 

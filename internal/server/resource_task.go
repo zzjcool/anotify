@@ -91,6 +91,7 @@ func (a *taskAPI) register(mux *http.ServeMux) {
 	// reported result 的 ResultRef），字节只从 deps.Spool 读，绝不 fallback 宿主文件。
 	route("GET "+tasksPath+"/{taskId}/artifacts/{sha256}", newArtifactDownloadAPI(a.d).get)
 	route("GET "+nsEventsPath, a.events)
+	route("POST "+nsEventsPath+"/{eventId}/replay", a.replayEvent)
 	route("GET "+nsTracePath, a.trace)
 	route("GET "+consoleEventsPath, a.consoleEvents)
 }
@@ -255,10 +256,10 @@ func (a *taskAPI) requestStop(w http.ResponseWriter, r *http.Request, intent sto
 	if gerr != nil {
 		updated = task
 	}
-	if updated.Phase == store.TaskAbandoned && a.d.Router != nil {
+	if (updated.Phase == store.TaskAbandoned || updated.Phase == store.TaskCancelled) && a.d.Router != nil {
 		if derr := a.d.Router.DispatchFailure(r.Context(), updated); derr != nil {
-			a.d.logger().Warn("task abandon: failure backstop failed",
-				"event", "task.abandon.fact_failed",
+			a.d.logger().Warn("task stop: failure backstop failed",
+				"event", "task.stop.fact_failed",
 				"namespace", ns, "task_id", id, "error", derr.Error())
 		}
 	}
@@ -687,7 +688,7 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 	for _, e := range rows {
 		env := eventEnvelope(e, a.d.namespaceDisplay(r.Context(), e.NamespaceID), summary, false)
 		view.Events = append(view.Events, env)
-		// pruned[] 只收**纯剪枝**；失败事实行（failed Task 的伴随行）算进来会让 trace 自相矛盾。
+		// pruned[] 只收**纯剪枝**；失败事实行（终态失败 Task 的伴随行，含 cancelled/abandoned）算进来会让 trace 自相矛盾。
 		if e.Source == store.EventPruneSource && !eventIsFailureFact(e) {
 			view.Pruned = append(view.Pruned, env)
 		}
@@ -1157,9 +1158,10 @@ type eventSpecDoc struct {
 	// Origin 是事件的来源类别（`source` 外部投递 / `test` 人工试跑）。它让前端把
 	// 「手动试跑」标出来，而不是把一次人工动作当成外部输入——统计口径在 store 已经
 	// 排除 origin='test'，但事件流里那一行仍然要能被认出来。
-	Origin     string          `json:"origin"`
-	DeliveryID *string         `json:"deliveryId"`
-	Payload    json.RawMessage `json:"payload"`
+	Origin              string          `json:"origin"`
+	DeliveryID          *string         `json:"deliveryId"`
+	ReplayedFromEventID *string         `json:"replayedFromEventId"`
+	Payload             json.RawMessage `json:"payload"`
 }
 
 // eventObjectRef 是 involvedObject（来源只存名字，没有 UID 就不给）。
@@ -1205,14 +1207,20 @@ func eventEnvelope(e *store.Event, nsDisplay string, sum store.TraceSummary, rep
 		// 同一份边写）：直接给出去等于把「任务失败」报告成「剪枝」。省略比编造安全。
 		reason = ""
 	}
+	var replayedFrom *string
+	if e.ReplayedFrom != "" {
+		id := e.ReplayedFrom
+		replayedFrom = &id
+	}
 	return newEnvelope("Event", meta, eventSpecDoc{
-		Reason:         reason,
-		EventType:      e.Type,
-		InvolvedObject: eventObjectRef{Kind: "Source", Name: e.Source},
-		TraceUID:       e.TraceID,
-		Origin:         eventOriginOf(e),
-		DeliveryID:     e.DeliveryID,
-		Payload:        payload,
+		Reason:              reason,
+		EventType:           e.Type,
+		InvolvedObject:      eventObjectRef{Kind: "Source", Name: e.Source},
+		TraceUID:            e.TraceID,
+		Origin:              eventOriginOf(e),
+		DeliveryID:          e.DeliveryID,
+		ReplayedFromEventID: replayedFrom,
+		Payload:             payload,
 	}, eventStatusOf(e, sum, representative))
 }
 

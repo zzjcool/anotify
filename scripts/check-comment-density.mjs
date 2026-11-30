@@ -97,7 +97,7 @@ export const BASELINE = {
 		"internal/version": 17,
 		"internal/ws": 483,
 		"internal/yamldoc": 230,
-		"scripts": 3086,
+		"scripts": 3085,
 		"scripts/demo": 16,
 		"scripts/e2e": 569,
 		"scripts/e2e/fixtures": 0,
