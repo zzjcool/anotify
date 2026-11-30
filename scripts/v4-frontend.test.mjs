@@ -4356,6 +4356,8 @@ test("F2c2: real Node controllers consume apiList.items, bootstrap config, prese
  assert.equal(list.calls.some(c => /\/namespaces\/[^/]+\/config$/.test(c.url)), false, '节点页不再读命名空间配置');
  list.get('reg-name').value = 'controller-new-node'; await list.get('reg-submit').onclick(); await list.settle();
  assert.ok(list.get('reg-token').textContent); assert.ok(list.get('reg-yaml').textContent.includes('wss://controller.example'));
+ assert.match(list.get('reg-bootstrap').textContent, /--token-file \.\/anode\.token/);
+ assert.equal(/--token(?![\w-])/.test(list.get('reg-bootstrap').textContent), false, '令牌不得作为 --token 参数出现');
  list.get('reg-close').onclick(); assert.equal(list.get('reg-token').textContent, '');
  const detail = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock }) => {
   Mock.state.nodes[0].facts.instances = [{ id: 'nins_mock_1', task: 'tsk_mock_4', busy: true }, { id: 'nins_mock_2', task: null, busy: false }];
@@ -4377,6 +4379,52 @@ test("F2c2: real Node controllers consume apiList.items, bootstrap config, prese
  assert.equal(JSON.parse(put.at(-1).opts.body).yaml, yamlDoc, '保存必须把整份 YAML 原样发出去');
  assert.ok(!writes.some(c => c.url === '/v1/nodes/anode-1/config'), '页面不得再写 /config');
  assert.equal(detail.Mock.state.nodes[0].facts.instances[0].busy, true, 'terminal Task does not clear occupied slot');
+});
+
+test("#607 wizard: one command per environment, live name feedback, namespaces to spec", async () => {
+ const page = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.location.origin = 'https://hub.example'; });
+ await page.get('node-register-btn').onclick(); await page.settle();
+ page.get('reg-name').value = 'My Node'; page.get('reg-name').oninput();
+ assert.equal(page.get('reg-submit').disabled, true, '非法名字不能提交');
+ assert.match(b2Text(page.get('reg-name-hint')), /nodes\.v4\.wizard_name_invalid/);
+ assert.equal(page.get('reg-name-ok').hidden, true);
+ page.get('reg-name').value = 'build-01'; page.get('reg-name').oninput();
+ assert.equal(page.get('reg-submit').disabled, false); assert.equal(page.get('reg-name-ok').hidden, false);
+ await page.get('reg-env-download').onclick(); await page.settle();
+ await page.get('reg-submit').onclick(); await page.settle();
+ const download = page.get('reg-bootstrap').textContent;
+ assert.match(download, /--prefix ~\/anode --no-systemd/, '只下载环境必须给对应命令');
+ assert.match(download, /--token-file \.\/anode\.token/);
+ assert.equal(/--token(?![\w-])/.test(download), false, '令牌只走 --token-file');
+ assert.ok(download.startsWith("umask 077; printf '%s' '"), '令牌先落 0600 文件再传路径');
+ await page.get('reg-env-root').onclick(); await page.settle();
+ assert.match(page.get('reg-bootstrap').textContent, /--no-systemd/);
+ assert.equal(page.get('reg-bootstrap').textContent.includes('--prefix'), false);
+ await page.get('reg-env-user').onclick(); await page.settle();
+ assert.equal(page.get('reg-bootstrap').textContent.includes('--no-systemd'), false);
+ assert.deepEqual(JSON.parse(page.calls.find(c => c.url === '/v1/nodes' && c.opts.method === 'POST').opts.body).spec.namespaces, ['*']);
+ page.get('reg-close').onclick();
+ const single = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.location.origin = 'https://hub.example'; });
+ await single.get('node-register-btn').onclick(); await single.settle();
+ await single.get('reg-ns-default').onclick(); await single.settle();
+ single.get('reg-name').value = 'build-02'; single.get('reg-name').oninput();
+ await single.get('reg-submit').onclick(); await single.settle();
+ assert.deepEqual(JSON.parse(single.calls.find(c => c.url === '/v1/nodes' && c.opts.method === 'POST').opts.body).spec.namespaces, ['default'], '选中的命名空间写进中枢授权');
+ single.get('reg-close').onclick();
+});
+
+test("#607 node detail: offline node offers reinstall, online node does not, no placeholder command", async () => {
+ const online = await b2Page('node', '?id=anode-1&namespace=default');
+ assert.equal(online.get('node-reinstall-card').hidden, true, '在线节点不显示重装入口');
+ assert.equal(b2Text(online.get('node-body')).includes('<your-hub>'), false, '不再给带占位符的命令');
+ const offlineName = online.Mock.state.nodes
+  .filter(row => !row.facts.lastSeenAt || Date.parse(row.facts.lastSeenAt) < Date.now() - 5 * 60 * 1000)
+  .map(row => row.name)[0];
+ assert.ok(offlineName, '夹具里要有一台离线节点');
+ const offline = await b2Page('node', '?id=' + encodeURIComponent(offlineName) + '&namespace=default');
+ assert.equal(offline.get('node-reinstall-card').hidden, false, '离线节点显示重装入口');
+ offline.get('node-reinstall').onclick();
+ assert.match(offline.sandbox.location.href, /^nodes\.html\?reinstall=/, '入口回到同一个向导（第 2 步）');
 });
 
 /* ================================================================== *
