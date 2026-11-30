@@ -109,10 +109,10 @@ CREATE TABLE IF NOT EXISTS org_members (
 CREATE INDEX IF NOT EXISTS idx_org_members_user ON org_members(user_id);
 ```
 
-**首次注册自动建 `default` 命名空间**（baseline）：注册事务内建用户 +
-建 `default` 命名空间 + 播种内置能力（`store.RegisterUser`，同一事务）。
-原文的 `INSERT orgs` + `INSERT org_members(role='owner')` 随组织层一起删除。
-**代码里不存在「没有组织」的分支。**
+**只有首次注册建 `default` 命名空间**（#621）：注册事务内建用户；本部署还没有命名空间时
+再建 `default` + 播种内置能力（`store.RegisterUser`，同一事务），之后的注册者不建
+（一套部署只有一个 `default`，全体成员共用，见 §2.1.1）。
+原文的 `INSERT orgs` + `INSERT org_members(role='owner')` 随组织层一起删除（代码里没有「没有组织」的分支）。
 
 #### 2.1.1 命名空间
 
@@ -144,9 +144,9 @@ CREATE INDEX IF NOT EXISTS idx_namespaces_org ON namespaces(org_id, created_at);
 **内置能力必须按命名空间播种**：新建命名空间时同事务插内置能力（否则新命名空间里
 连 `notify.phone` 都没有），内置能力升版时遍历所有命名空间各插一行。
 **首次注册时同事务建 `default` 命名空间**（slug `default`，名「默认」）——
-注册走 `store.RegisterUser`，建用户 + 建 `default` 命名空间 + 播种
-在**同一个事务**里完成，不再留「用户建好了但命名空间没建」的半成品。
-**代码里不存在「没有命名空间」的分支。**
+注册走 `store.RegisterUser`，建用户 + 建 `default` + 播种在**同一个事务**里完成，
+不留「用户建好了但命名空间没建」的半成品；#621 起只有首次注册建它，之后注册的
+成员不建（一套部署一个 `default`，`createDefaultNamespaceOnceTx`），不存在「没有命名空间」的部署。
 
 **上面的 DDL 是组织层还在时的形状**（`org_id` + `UNIQUE(org_id, slug)`），只作历史记录。
 **baseline 的 `namespaces`**：没有 `org_id`，唯一键是 **`UNIQUE(slug)`**
@@ -868,10 +868,10 @@ sources ──< source_targets(source_id, capability_id, params) >── capabil
 
 **cron 语义**：
 
-- 五段表达式（分 时 日 月 周），支持 `*` `/` `,` `-`；不支持 `@daily` 等宏
-- `dom` 与 `dow` 都受限时是 **OR**（标准 crontab 语义）
-- 幂等键 `cron:<sourceID>:<计划时刻>`：进程重启不会重复触发同一时刻
-- 表达式永不成立（如 2 月 30 日）时返回零值，调度器记日志并跳过
+- 五段表达式（分 时 日 月 周），支持 `*` `/` `,` `-`；不支持 `@daily` 等宏；`dom` 与 `dow` 都受限时是 **OR**（标准 crontab 语义）
+- 幂等键 `cron:<sourceID>:<计划时刻 Unix 秒>`（落事件的 `deliveryId`，按 `event_deliveries` 保留窗口去重）：同一计划时刻重复触发只落一条事件、不重复建任务
+- 停机/晚醒**合并补发一次**：错过的 N 格归到最早的错过计划时刻，随后 `next_fire_at` 对齐到 now 之后的第一格，不逐格追赶（`catchUp: all` 刻意不做——把非幂等任务连续补发 N 次是更坏的失败模式）
+- DST：`tz` 为 IANA 时区时按墙钟匹配——春季不存在的时刻顺延到跳格结束后第一格（当天仍触发一次），秋季重复的墙钟只按第一次出现触发一次；表达式永不成立（如 2 月 30 日）时返回零值、记日志跳过
 
 ### 5.5 源变量与参数引用（单趟替换，不做模板引擎）
 
@@ -1106,7 +1106,7 @@ sources ──< source_targets(source_id, capability_id, params) >── capabil
 { "type": "upgrade_ack", "ok": true, "version": "1.5.0+3fd5a59", "error": "" }
 // 自升级的回执（响应中枢的 upgrade 帧）。失败时 ok:false + error，取值可判别：
 //   bad_sha（校验失败）| need_root（无权限写目标）| download_failed |
-//   not_supported（本平台不支持自替换，如容器内只读 FS）
+//   not_supported（本平台不支持自替换，如容器内只读 FS）| drain_unconfirmed（排空未完成，不替换）
 // 成功替换后：先回本帧，再 syscall.Exit(0)（systemd Restart=always 拉起新版本）。
 // need_root 时**不退出**——否则节点直接掉线，用户连那条提示都拿不到。
 // 中枢收到本帧：成功用它里的 version 更新 nodes.agent_version/agent_commit，
@@ -1217,7 +1217,7 @@ sources ──< source_targets(source_id, capability_id, params) >── capabil
 | `agentVersion` / `agentCommit` | 每台节点 | 当前实跑的版本（来自 `hello`；空 = 老 agent 未上报） |
 | `agentUpgrade` | 每台节点（对象，**恒存在**） | 最后一次升级尝试，默认 `{"status":"","targetVersion":"","error":"","at":0}`；落库在 `nodes.agent_upgrade`（`+migration 3`） |
 | → `status` | | `""` 从未尝试 / `sent` 已下发等 ack / `ok` ack 成功 / `failed` ack 失败 |
-| → `error` | | 失败码，与 agent 侧一致：`need_root` / `bad_sha` / `download_failed` / `not_supported` |
+| → `error` | | 失败码，与 agent 侧一致：`need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed` |
 | → `targetVersion` | | 这次尝试的目标版本 |
 | → `at` | | `sent` / `ok` / `failed` 的时刻（unix 秒） |
 
@@ -1338,13 +1338,13 @@ sources ──< source_targets(source_id, capability_id, params) >── capabil
 
 | # | 断言 | 怎么测 |
 |---|---|---|
-| A1 | 注册即得命名空间 | 新用户注册后 `namespaces` 里有他的 `default` 一行且内置能力已播种（`store.RegisterUser` 同事务；组织层已删） |
+| A1 | 首注册即得命名空间 | 空库首个注册后 `namespaces` 里恰好一个 `default` 且内置能力已播种；之后的注册不新增（#621，`store.RegisterUser` 同事务） |
 | A2 | 无 argv 可存 | `grep -ri 'argv\|shell\|script' internal/store/schema.sql` = 0 |
 | A3 | 能力必须先定义 | 节点报了一条中枢没有的 `name@version` → **握手成功**，该项进 `welcome.prune` 由节点删缓存；**不写 node_capabilities**（中枢不从缓存推断归属）。只有空能力名这类形状坏了才 `bad_frame` |
 | A4 | `kind` 不落库 | `grep -E '^\s*kind\s' internal/store/schema.sql` = 0（注意别被 `capability` 误命中） |
 | A5 | 出口封闭 | `edges.from_port` 不在 `outputs` 里 → 配置期拒绝 |
 | A6 | 候选选择 | 一个 `(cap, port)` 有 3 行边 = 3 个**候选**，一次 emit 只派 1 个（最小 priority 组内轮盘）；`balance: all` 才全派（未实现）。**入口边（源 → 能力）仍然全派**，那是源扇出 |
-| A7 | 环合法 + hop 预算 | `review→fix→review` **允许保存**、第二圈真的跑（不做「同名出现就剪」）；派发时先判 hop 再判 budget（`route.Router.checkBudget`，源入口 / 能力 emit / 判决结局三条路径共用）：本次要建的任务深度（`tasks.parent_task_id` 祖先链长，根 = 1）≥ `ANOTIFY_MAX_HOPS`（默认 16）→ `pruned/max_hops`，同 trace **已存在**任务数 ≥ `ANOTIFY_TRACE_TASK_BUDGET`（默认 512）→ `pruned/budget`；两者都命中只记 hop，回执是 `pruned` 不是 4xx |
+| A7 | 环合法 + hop 预算 | `review→fix→review` **允许保存**、第二圈真的跑（不做「同名出现就剪」）；派发时先判 hop 再判 budget（`route.Router.checkBudget`，源入口 / 能力 emit / 判决结局三条路径共用）：本次要建的任务深度（`tasks.parent_task_id` 祖先链长，根 = 1）≥ `ANOTIFY_MAX_HOPS`（默认 16）→ `pruned/max_hops`，同 trace **已存在**任务数 ≥ `ANOTIFY_TRACE_TASK_BUDGET`（默认 512）→ `pruned/budget`；两者都命中只记 hop，回执是 `pruned` 不是 4xx；`spec.lifecycle.onFailure` 的兜底派发另有一档收尾配额（`route.FallbackClosingQuota`：只作用于兜底那一跳——兜底任务自身再失败时配额归零，判据是失败事实 `payload.fallbackTasks` 里有没有它；#801） |
 | A8 | 产出只走 emit | 0 次 emit → 不派下一跳；emit 的 `port` 按候选选择派发（1:1，见 A6）。result 帧里带 `out` → **忽略**，任务响应里**没有 out 字段**（`tasks.out` 列在 baseline 里就不存在） |
 | A8b | 失败也能继续 | 失败**之前** emit 过 → 那些下游照样建（I4 落地）；失败无 `summary` → 兜底 `"failed"` |
 | A9 | 租约接管 | `kill -9` 节点后 30s 内任务回 `pending` |

@@ -104,8 +104,9 @@ type Config struct {
 	// Sample 是编辑器提示用的示意载荷（不参与派发）。
 	Sample map[string]any
 	// Envelope / Signature 是 webhook 的适配层（#513）：从哪取三元组、用哪种签名口径。
-	Envelope  *Envelope
-	Signature *Signature
+	Envelope     *Envelope
+	Signature    *Signature
+	MaxBodyBytes int
 	// URL / Headers / SecretRef / Schedule / TimeoutMs / MaxItems / AllowInsecure 是
 	// kind=poll 的拉取参数（#532），缺省已在此处补齐。
 	URL           string
@@ -163,6 +164,12 @@ func ParseConfig(kind string, raw json.RawMessage) Config {
 		if sig, err := normalizeSignature(fields); err == nil {
 			cfg.Signature = sig
 		}
+		if v, ok := fields["maxBodyBytes"]; ok {
+			var limit int
+			if json.Unmarshal(v, &limit) == nil && limit >= MinWebhookMaxBodyBytes && limit <= DefaultWebhookMaxBodyBytes {
+				cfg.MaxBodyBytes = limit
+			}
+		}
 	}
 	if kind == KindPoll {
 		_ = json.Unmarshal(fields["url"], &cfg.URL)
@@ -200,6 +207,13 @@ func (c Config) Scheme() string {
 		return SchemeAnotifySHA256
 	}
 	return c.Signature.Scheme
+}
+
+func (c Config) HookBodyLimit() int64 {
+	if c.MaxBodyBytes > 0 {
+		return int64(c.MaxBodyBytes)
+	}
+	return DefaultWebhookMaxBodyBytes
 }
 
 // isNull 判断 raw 是否就是 JSON 的 null（显式 null 与「没写」在配置期同义）。

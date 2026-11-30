@@ -2,6 +2,7 @@ package route
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/artifact"
@@ -81,9 +82,10 @@ func TestDispatchFailureRecordsFactAndRunsDeclaredFallback(t *testing.T) {
 		t.Fatalf("必须留一条 %s：%v", protocol.ReasonTaskFailed, events)
 	}
 	var payload struct {
-		TaskID        string `json:"taskId"`
-		FailureReason string `json:"failureReason"`
-		Reason        string `json:"reason"`
+		TaskID        string   `json:"taskId"`
+		FailureReason string   `json:"failureReason"`
+		Reason        string   `json:"reason"`
+		FallbackTasks []string `json:"fallbackTasks"`
 	}
 	row := f.db.QueryRow(`SELECT payload FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,
 		f.ns.ID, task.TraceID, protocol.ReasonTaskFailed)
@@ -113,6 +115,9 @@ func TestDispatchFailureRecordsFactAndRunsDeclaredFallback(t *testing.T) {
 	}
 	if child == nil || child.Capability != "issue-record" || child.ParentTaskID == nil || *child.ParentTaskID != task.ID {
 		t.Fatalf("兜底下游形状不对：%+v", child)
+	}
+	if len(payload.FallbackTasks) != 1 || payload.FallbackTasks[0] != child.ID {
+		t.Fatalf("失败事实要记下这次派发建出的兜底任务（配额分层的判据），实际 %v，兜底任务 %s", payload.FallbackTasks, child.ID)
 	}
 	var params map[string]any
 	if err := json.Unmarshal(child.Params, &params); err != nil {
@@ -373,5 +378,240 @@ func TestDispatchFailureIsIdempotentForRouterTask(t *testing.T) {
 	}
 	if events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID); events[protocol.ReasonRouterFailed] != 1 {
 		t.Fatalf("router 任务的失败事实也必须只落一条：%v", events)
+	}
+}
+
+// TestDispatchFailureRecordsCancelledTaskAndRunsFallback：取消是链的终点，也要落终态事实；
+// 人话取消原因按意图归成 cancelled_by_user，声明了该码的兜底必须被派出来。
+func TestDispatchFailureRecordsCancelledTaskAndRunsFallback(t *testing.T) {
+	f := newFailureFixture(t, &artifact.Fallback{
+		To:      "issue-record",
+		Reasons: []string{protocol.ReasonCancelledByUser},
+		Params:  map[string]any{"outcome": "cancelled", "findings": "被取消"},
+	})
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ?,
+		cancel_reason = ?, stop_intent = ? WHERE id = ?`,
+		store.TaskCancelled, "e2e 运行中取消", "e2e 运行中取消", store.StopIntentCancel, task.ID); err != nil {
+		t.Fatalf("置 cancelled: %v", err)
+	}
+	task = mustTask(t, f.db, task.ID)
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("取消兜底: %v", err)
+	}
+
+	events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID)
+	if events[protocol.ReasonTaskFailed] != 1 {
+		t.Fatalf("cancelled 也必须留一条终态事实：%v", events)
+	}
+	var payload struct {
+		Phase         string `json:"phase"`
+		FailureReason string `json:"failureReason"`
+	}
+	row := f.db.QueryRow(`SELECT payload FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,
+		f.ns.ID, task.TraceID, protocol.ReasonTaskFailed)
+	var raw string
+	if err := row.Scan(&raw); err != nil {
+		t.Fatalf("读观察行: %v", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("观察行不是 JSON: %v", err)
+	}
+	if payload.Phase != store.TaskCancelled || payload.FailureReason != protocol.ReasonCancelledByUser {
+		t.Fatalf("观察行要带 phase=cancelled 与 failureReason=cancelled_by_user，实际 %+v", payload)
+	}
+	tasks := traceTasks(t, f.db, f.ns.ID, task.TraceID)
+	if len(tasks) != 2 {
+		t.Fatalf("声明了 cancelled_by_user 的兜底应当派发，trace 任务数 %d", len(tasks))
+	}
+}
+
+// TestDispatchFailureCancelledHonorsReasonScope：取消原因不在 onFailure.reasons 作用域里时只留事实。
+func TestDispatchFailureCancelledHonorsReasonScope(t *testing.T) {
+	f := newFailureFixture(t, &artifact.Fallback{
+		To:      "issue-record",
+		Reasons: []string{protocol.ReasonTimeout},
+		Params:  map[string]any{"outcome": "timeout"},
+	})
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ?, result_json = '',
+		cancel_reason = ?, stop_intent = ? WHERE id = ?`,
+		store.TaskCancelled, protocol.ReasonCancelledByUser, protocol.ReasonCancelledByUser,
+		store.StopIntentCancel, task.ID); err != nil {
+		t.Fatalf("置 cancelled: %v", err)
+	}
+	task = mustTask(t, f.db, task.ID)
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("取消兜底: %v", err)
+	}
+	if got := len(traceTasks(t, f.db, f.ns.ID, task.TraceID)); got != 1 {
+		t.Fatalf("cancelled 不在 reasons 作用域里，不该派兜底；trace 任务数 %d", got)
+	}
+	if events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID); events[protocol.ReasonTaskFailed] != 1 {
+		t.Fatalf("不在作用域也必须留终态事实：%v", events)
+	}
+}
+
+// TestTaskFailureReasonPrefersAbandonedTerminalCode：abandoned 的结论码比上一次 attempt 的
+// result_json.reason 新，不许拿过时原因去匹配兜底作用域。
+func TestTaskFailureReasonPrefersAbandonedTerminalCode(t *testing.T) {
+	f := newFailureFixture(t, nil)
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ? WHERE id = ?`,
+		store.TaskAbandoned, protocol.ReasonMaxAttemptsExceeded, task.ID); err != nil {
+		t.Fatalf("置 abandoned: %v", err)
+	}
+	if got := TaskFailureReason(mustTask(t, f.db, task.ID)); got != protocol.ReasonMaxAttemptsExceeded {
+		t.Fatalf("abandoned 的失败码应取自 tasks.error，实际 %q", got)
+	}
+}
+
+// TestTaskFailureReasonCancelledFallsBackToIntentCode：取消的人话原因不是封闭码时按意图取码。
+func TestTaskFailureReasonCancelledFallsBackToIntentCode(t *testing.T) {
+	f := newFailureFixture(t, nil)
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ?, result_json = '' WHERE id = ?`,
+		store.TaskCancelled, "e2e 运行中取消", task.ID); err != nil {
+		t.Fatalf("置 cancelled: %v", err)
+	}
+	if got := TaskFailureReason(mustTask(t, f.db, task.ID)); got != protocol.ReasonCancelledByUser {
+		t.Fatalf("人话取消原因应归成 cancelled_by_user，实际 %q", got)
+	}
+}
+
+// TestDispatchFailureKeepsTerminalFactWhenFallbackReadFails：读兜底能力报错（非 ErrNotFound）时，
+// 终态事实照旧落地，交回的必须是读兜底的真因 —— 拿 Observation 全零的事实去落账会得到
+// store 的 ErrNamespaceRequired，真因被顶掉、事实也丢（#801 review r2 阻断 1）。
+func TestDispatchFailureKeepsTerminalFactWhenFallbackReadFails(t *testing.T) {
+	f := newFailureFixture(t, &artifact.Fallback{To: "issue-record"})
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`ALTER TABLE capability_versions RENAME TO capability_versions_probe`); err != nil {
+		t.Fatalf("制造读能力报错: %v", err)
+	}
+	err := New(f.db).DispatchFailure(testCtx(), task)
+	if err == nil {
+		t.Fatal("读兜底失败必须交回错误")
+	}
+	if !strings.Contains(err.Error(), "读取失败任务的能力") {
+		t.Fatalf("交回的必须是读兜底的真因，实际 %v", err)
+	}
+	if strings.Contains(err.Error(), "namespace id required") {
+		t.Fatalf("落账错误顶掉了真因：%v", err)
+	}
+	if events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID); events[protocol.ReasonTaskFailed] != 1 {
+		t.Fatalf("读兜底失败也必须留一条终态事实：%v", events)
+	}
+}
+
+// TestFallbackClosingQuotaBuysOnlyOneHop：配额只买一跳 —— 兜底任务自己再失败时，它的兜底
+// 回到正常上限。旧实现每次兜底都 +1，这一跳（depth == max_hops）会被放行，所以本用例是
+// 「配额按层累加」的判据（#801 review 阻断 1）。
+func TestFallbackClosingQuotaBuysOnlyOneHop(t *testing.T) {
+	db := testDB(t)
+	ns := testNamespace(t, db)
+	loop := testCapability(t, db, ns.ID, "loop", 1, capOpts{
+		Next: []string{"loop"}, Fallback: &artifact.Fallback{To: "loop"},
+	})
+	router := New(db).WithBudget(Budget{MaxHops: 4, TraceTaskBudget: 100})
+	parent := chain(t, db, ns, "trace-fb-one-hop", loop, 2)
+	finish(t, db, parent.ID, store.TaskFailed)
+
+	if err := router.DispatchFailure(testCtx(), mustTask(t, db, parent.ID)); err != nil {
+		t.Fatalf("第一跳兜底: %v", err)
+	}
+	var child *store.Task
+	for _, task := range traceTasks(t, db, ns.ID, parent.TraceID) {
+		if task.ParentTaskID != nil && *task.ParentTaskID == parent.ID {
+			child = task
+		}
+	}
+	if child == nil {
+		t.Fatal("父链 depth 2 的第一跳兜底必须建出 depth 3 的任务")
+	}
+	finish(t, db, child.ID, store.TaskFailed)
+	if err := router.DispatchFailure(testCtx(), mustTask(t, db, child.ID)); err != nil {
+		t.Fatalf("第二跳兜底: %v", err)
+	}
+
+	if got := len(traceTasks(t, db, ns.ID, parent.TraceID)); got != 3 {
+		t.Fatalf("兜底任务自己再兜底要回到正常上限（depth 4 >= max_hops 4 → 剪），trace 任务数 %d", got)
+	}
+	events := traceEventTypes(t, db, ns.ID, parent.TraceID)
+	if events[protocol.ReasonTaskFailed] != 2 {
+		t.Fatalf("两个终态失败任务各留一条事实：%v", events)
+	}
+	if events[protocol.ReasonMaxHops] != 1 {
+		t.Fatalf("被剪的那一跳要留 max_hops 剪枝留痕：%v", events)
+	}
+}
+
+// TestTaskFailureReasonCancelledIgnoresStaleResultReason：cancelled 的结论码不许被上一次
+// attempt 残留在 result_json 里的 reason 遮住（#801 review 备注 3）。
+func TestTaskFailureReasonCancelledIgnoresStaleResultReason(t *testing.T) {
+	f := newFailureFixture(t, nil)
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ?, cancel_reason = ?, stop_intent = ? WHERE id = ?`,
+		store.TaskCancelled, "e2e 运行中取消", "e2e 运行中取消", store.StopIntentCancel, task.ID); err != nil {
+		t.Fatalf("置 cancelled: %v", err)
+	}
+	if got := TaskFailureReason(mustTask(t, f.db, task.ID)); got != protocol.ReasonCancelledByUser {
+		t.Fatalf("取消的失败码要取自终态意图，实际 %q（残留 result_json.reason 遮住了它）", got)
+	}
+}
+
+// TestTaskFailureReasonAbandonedIgnoresStaleResultReason：abandoned 同理 —— tasks.error 是人话时
+// 按放弃意图归码，不拿上一次 attempt 的原因充数。
+func TestTaskFailureReasonAbandonedIgnoresStaleResultReason(t *testing.T) {
+	f := newFailureFixture(t, nil)
+	task := f.seedFailed(t, protocol.ReasonTimeout)
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ? WHERE id = ?`,
+		store.TaskAbandoned, "节点失联，人工放弃", task.ID); err != nil {
+		t.Fatalf("置 abandoned: %v", err)
+	}
+	if got := TaskFailureReason(mustTask(t, f.db, task.ID)); got != protocol.ReasonAbandonedByUser {
+		t.Fatalf("放弃的失败码要取自终态意图，实际 %q（残留 result_json.reason 遮住了它）", got)
+	}
+}
+
+// TestFallbackQuotaNotDeniedToEmitChildOfFailedParent：普通 emit 出来的子任务即使父任务
+// 后来失败，也不算「兜底任务」——它的收尾配额照旧可用。判据必须是失败事实的派发名单，
+// 不能只看父任务相位（A8b 的「失败之前 emit 过，下游照样建」）。
+func TestFallbackQuotaNotDeniedToEmitChildOfFailedParent(t *testing.T) {
+	db := testDB(t)
+	ns := testNamespace(t, db)
+	loop := testCapability(t, db, ns.ID, "loop", 1, capOpts{
+		Next: []string{"loop"}, Fallback: &artifact.Fallback{To: "loop"},
+	})
+	router := New(db).WithBudget(Budget{MaxHops: 4, TraceTaskBudget: 100})
+	parent := chain(t, db, ns, "trace-fb-emit-child", loop, 2)
+
+	plan, err := router.PlanFromEmit(testCtx(), parent, "loop", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("普通 emit 计划: %v", err)
+	}
+	if err := db.CreateTasks(testCtx(), plan.Tasks(parent.ID)); err != nil {
+		t.Fatalf("落普通 emit 子任务: %v", err)
+	}
+	var emitted *store.Task
+	for _, task := range traceTasks(t, db, ns.ID, parent.TraceID) {
+		if task.ParentTaskID != nil && *task.ParentTaskID == parent.ID {
+			emitted = task
+		}
+	}
+	if emitted == nil {
+		t.Fatalf("普通 emit 子任务没建出来")
+	}
+
+	finish(t, db, parent.ID, store.TaskFailed)
+	if err := router.DispatchFailure(testCtx(), mustTask(t, db, parent.ID)); err != nil {
+		t.Fatalf("父任务兜底: %v", err)
+	}
+	before := len(traceTasks(t, db, ns.ID, parent.TraceID))
+	finish(t, db, emitted.ID, store.TaskFailed)
+	if err := router.DispatchFailure(testCtx(), mustTask(t, db, emitted.ID)); err != nil {
+		t.Fatalf("普通 emit 子任务的兜底: %v", err)
+	}
+	if got := len(traceTasks(t, db, ns.ID, parent.TraceID)); got != before+1 {
+		t.Fatalf("普通 emit 子任务的兜底仍应享受收尾配额（depth 4 < max_hops+配额 5），任务数 %d → %d", before, got)
 	}
 }

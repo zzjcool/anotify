@@ -121,11 +121,16 @@ func (e *taskResEnv) taskPath(ns, id, suffix string) string {
 // 不走 CreateCapability：本文件的用例不关心能力正文，只关心任务行钉住的身份。
 func (e *taskResEnv) seedCapability(ns, name string, version int, digest string) string {
 	e.t.Helper()
+	return e.seedCapabilitySpec(ns, name, version, digest, `{}`)
+}
+
+func (e *taskResEnv) seedCapabilitySpec(ns, name string, version int, digest, spec string) string {
+	e.t.Helper()
 	id := "capv_" + strings.ReplaceAll(digest, ":", "_") + "_" + name
 	if _, err := e.db.Exec(
 		`INSERT INTO capability_versions (id, namespace_id, name, version, spec, digest, fold_key, created_at)
 		 VALUES (?,?,?,?,?,?,?,?)`,
-		id, ns, name, version, `{}`, digest, "fold_"+id, store.Now()); err != nil {
+		id, ns, name, version, spec, digest, "fold_"+id, store.Now()); err != nil {
 		e.t.Fatalf("seed capability: %v", err)
 	}
 	return id
@@ -1753,5 +1758,46 @@ func TestTaskResourceAbandonLeavesTerminalFact(t *testing.T) {
 		http.StatusConflict, reasonConflict)
 	if got := countFacts(); got != 1 {
 		t.Fatalf("重复 abandon 不得落第二条终态事实，实际 %d 条", got)
+	}
+}
+
+// TestTaskResourceCancelPendingLeavesTerminalFact：pending 任务被取消同样是链的终点，
+// 必须留一条终态事实（#801：取消不再让 trace 静默停在半路），重放不得落第二条。
+func TestTaskResourceCancelPendingLeavesTerminalFact(t *testing.T) {
+	env := newTaskResEnv(t)
+	env.deps.Router = route.New(env.db)
+	taskID := env.insertTask(seededTask{trace: "trace_cancel_fact"})
+	trWant(t, env.do(http.MethodPost, env.taskPath(env.ns, taskID, "/cancel"), nil), http.StatusOK)
+	countFacts := func() int {
+		t.Helper()
+		var n int
+		if err := env.db.QueryRow(`SELECT COUNT(*) FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,
+			env.ns, "trace_cancel_fact", protocol.ReasonTaskFailed).Scan(&n); err != nil {
+			t.Fatalf("数终态事实行: %v", err)
+		}
+		return n
+	}
+	if got := countFacts(); got != 1 {
+		t.Fatalf("取消必须留一条终态事实，实际 %d 条", got)
+	}
+	var payload struct {
+		Phase         string `json:"phase"`
+		FailureReason string `json:"failureReason"`
+	}
+	row := env.db.QueryRow(`SELECT payload FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,
+		env.ns, "trace_cancel_fact", protocol.ReasonTaskFailed)
+	var raw string
+	if err := row.Scan(&raw); err != nil {
+		t.Fatalf("读终态事实行: %v", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("终态事实行不是 JSON: %v", err)
+	}
+	if payload.Phase != store.TaskCancelled || payload.FailureReason != protocol.ReasonCancelledByUser {
+		t.Fatalf("终态事实要带 phase=cancelled 与 failureReason=cancelled_by_user，实际 %+v", payload)
+	}
+	trReason(t, env.do(http.MethodPost, env.taskPath(env.ns, taskID, "/cancel"), nil), http.StatusConflict, reasonConflict)
+	if got := countFacts(); got != 1 {
+		t.Fatalf("重复 cancel 不得落第二条终态事实，实际 %d 条", got)
 	}
 }

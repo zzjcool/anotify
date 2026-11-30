@@ -36,7 +36,8 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
 深度或同 trace 任务数超限就 `pruned/max_hops` / `pruned/budget`，不是失败）。
 
 但平台预算是最后一道闸（默认可跑很深），所以这条链自己带业务上限：`review` 看到
-`round >= 3` 就不再回 `fix`，直接 `record(escalate)` 交回人。上限定在 3 而不再是 2，
+`round >= values.roundLimit`（默认 3）就不再回 `fix`，直接 `record(escalate)` 交回人。
+上限定在 3 而不再是 2，
 是因为实测中 escalate 后的第 3 轮修还在**人手里**做（读 findings、开 worktree、改、推），
 那一段既不进 trace 也没有分支归属约定 —— 出过一次「人推的补丁被链上 fix 跳覆盖」的事故。
 把第 3 轮收回环里，人和链不再抢同一条分支。
@@ -57,7 +58,7 @@ fix        {"ok": true|false, "reason": "..."}
 三条硬规则：
 
 1. **没有裁决文件 = 任务失败**。脚本不猜、不把屏幕上的话当结论（`no parser on screen`）。
-2. **agent 的完整输出留在 `agent.log`**，作为证据，不参与判断。
+2. **agent 的完整输出同时进 `agent.log` 和任务 stdout**（`tee`），作为证据，不参与判断。
 3. **不自动合并**：`review` 通过只是"这一环过了"，合并要人看（这条链到 `record(approved)` 就停）。
 
 ## 装之前，节点上要有什么
@@ -66,6 +67,8 @@ fix        {"ok": true|false, "reason": "..."}
 | --- | --- |
 | `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p --no-extensions --mode json`：非交互 + **不加载用户装的全局扩展**（`pi-async` 续跑会换会话，`anotify` 扩展的旧 ctx 随即 stale 抛错，整跳变 `script_failed`；要留就写 `-e <path>` 白名单）+ **逐行流式输出**（否则日志攒到退出才写，`no_progress` 会把在干活的任务判成挂死） |
 | `git` + 已登录的 `gh` | 建分支、开 PR、`gh issue close/comment` |
+| `jq` | 解析 `gh --json` 与裁决文件，并把 emit 的 payload 编码成严格 JSON（手拼字符串会被引号/换行打爆） |
+| `awk` | 只有 `record` 用：把 `record.json` 的自由文本转义成合法 JSON（POSIX 自带；缺了会在预检 `missing_requirement`） |
 | 节点变量 `REPO_DIR` 指到的检出（见下节） | agent 在里面改；脚本 `cd` 进去，不自己 clone |
 | 模型凭据（pi 自己的配置） | 否则 agent 起不来，`agent.log` 里会有真原因 |
 
@@ -125,7 +128,7 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 
 ```
 agent 没写裁决文件          → 任务失败（不猜结果）
-gh issue close 失败         → triage 仍是成功、但 record 里记下（不吞）
+gh issue close 失败         → triage 仍是成功、但错误写进任务日志（不吞）
 emit 到不存在的下游         → 包校验期就会红（渲染后查 unreachable）
 同一 issue 重复投递         → 会真的再跑一遍：这是"重投"不是"重试"，由人决定要不要投
 平台在脚本之外终结这一步    → 派 record（outcome=interrupted，带 failure_reason 真实失败码）

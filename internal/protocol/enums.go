@@ -193,7 +193,7 @@ const (
 	ReasonNoDecision           = "no_decision"            // router 成功但没提交决策
 	ReasonRouterFailed         = "router_failed"          // router 失败/放弃：不执行结局
 	ReasonOutcomeDropped       = "outcome_dropped"        // 选中空动作结局（drop: []）
-	ReasonTaskFailed           = "task_failed"            // 没有结局表的任务终态失败观察行（payload 带 failureReason）。
+	ReasonTaskFailed           = "task_failed"            // 没有结局表的任务终态失败观察行（failed / abandoned / cancelled；payload 带 failureReason 与 fallbackTasks）。
 )
 
 // pruneReasons 是「事件已接收、下游没建 task」的观察原因（capability.md §8.3）。
@@ -243,7 +243,7 @@ func PruneReasons() []string {
 	return out
 }
 
-// retryableInfraReasons 是「idempotent: true 时才允许自动重试」的短暂基础设施失败。
+// retryableInfraReasons 是「可进入 maxAttempts 预算重排」的短暂基础设施失败（#669）。
 //
 // 只有运行器结构化判定的事实进得来：脚本退出码（包括 anode emit 的 exit 5）不是
 // infra 事实（capability.md §2.3）。

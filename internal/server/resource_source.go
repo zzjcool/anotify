@@ -54,11 +54,8 @@ const kindSourceDoc = "Source"
 // 不该被 handler 编进资源文档）。
 const srcHookPathPrefix = "/v1/hooks/"
 
-// 请求体上限：资源写 1 MiB（表单体量级），外部 hook 投递 4 MiB（source.md §6）。
-const (
-	srcWriteBodyLimit = 1 << 20
-	srcHookBodyLimit  = 4 << 20
-)
+// 请求体上限：资源写 1 MiB；hook 是每源的 config.maxBodyBytes（缺省 4 MiB，只能调小，#622）。
+const srcWriteBodyLimit = 1 << 20
 
 // status.health 的三个可取词。`unapplied` 故意不在这里：它是「声明与库里不一致」的
 // **比对结论**，需要 playbook 的声明做输入，单看一行 sources 无从判定。
@@ -616,16 +613,16 @@ func (a *sourceAPI) hook(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, http.StatusNotFound, reasonNotFound, "source not found", nil)
 		return
 	}
-	// 原始字节（未解析）：签名口径就是它。上限仍在同一个地方（超限 413，不读进内存再犹豫）。
-	raw, err := srcReadBody(r, srcHookBodyLimit)
-	if err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	// token 定位源：不存在 / 已停用仍是 404（验签不能把这条口径改成 401）。
+	// token 先定源：不存在 / 已停用 → 404，且**不读** body（#622：伪造 token 不该换来 4 MiB 缓冲）。
 	src, err := a.d.Sources.LookupHook(r.Context(), token)
 	if err != nil {
 		a.writeSourceError(w, err)
+		return
+	}
+	// 定位到源之后才读原始字节：签名就是它；上限按该源配置（缺省 4 MiB，只能调小）。
+	raw, err := srcReadBody(r, source.HookBodyLimit(src))
+	if err != nil {
+		writeAPIError(w, err)
 		return
 	}
 	// 配了 secret 就必须带合法签名；没有 secret 的源直接放行（契约：空 = 不校验）。
@@ -1143,7 +1140,7 @@ func srcDecodeJSON(raw []byte, dst any, strict bool) error {
 		dec.DisallowUnknownFields()
 	}
 	if err := dec.Decode(dst); err != nil {
-		return srcDecodeError(err)
+		return strictJSONError(err, raw, dst, "")
 	}
 	if dec.More() {
 		return errStatus(http.StatusBadRequest, reasonBadRequest, "unexpected trailing JSON value")
@@ -1166,20 +1163,6 @@ func srcReadBody(r *http.Request, limit int64) ([]byte, error) {
 		return nil, errStatus(http.StatusRequestEntityTooLarge, reasonBadRequest, "request body is too large")
 	}
 	return raw, nil
-}
-
-// srcDecodeError 只区分三件客户端能据此行动的事：未知字段 / 类型错 / 不是合法 JSON。
-//
-// 不透传解析器的原始文本：它随 Go 版本漂移，且可能把请求片段带进响应。
-func srcDecodeError(err error) error {
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(err, &typeErr) {
-		return unknownFieldError(err)
-	}
-	if strings.Contains(err.Error(), "unknown field") {
-		return errStatus(http.StatusBadRequest, reasonUnknownField, err.Error())
-	}
-	return errStatus(http.StatusBadRequest, reasonBadRequest, "request body is not valid JSON")
 }
 
 // srcPathName 取路径里的 {name}（去空白；空值在 store 侧一律 404）。

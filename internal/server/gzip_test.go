@@ -450,7 +450,7 @@ func TestGzipJSONKeepsStatusWriter(t *testing.T) {
 			t.Errorf("handler 收到的 w 是 %T，不是 *statusWriter：限流维度会静默丢失", w)
 		}
 		// 直接走生产限流器的写出口，连带验证它塞进 statusWriter 的两个字段。
-		writeRateLimited(w, "key", retryAfterSecs*time.Second)
+		writeRateLimited(w, "key", retryAfterSecs*time.Second, time.Minute)
 	})))
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/cli-auth/sessions/by-code", nil)

@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
@@ -46,6 +47,15 @@ type GuardedSender interface {
 }
 
 // Options 是运行器的装配参数（全部显式注入，便于测试）。
+//
+// ResultAckWait 是「结果已上报但仍没有 result.ack」的上界：到点释放物理槽位，事实按盘上
+// 欠账继续补发（0 = protocol.DefaultLeaseTTL，即中枢默认租约窗口）。中枢静默拒收时没有这条
+// 上界，槽位就被永久占死。
+//
+// 等 ACK 的两条出口（租约撤销 / 这条上界到点）走同一个判据：只有中枢取消（结果不会再被接受）
+// 才连事实一起撤；其余情况都只摘执行绑定、保留盘上事实，交给有界补发与送达期限收尾。
+// 三个窗口互不等价：节点放手（这条上界）、中枢租约、中枢的 attempt 绑定各自独立，中枢收不收
+// 只由后两者决定（见 Recover）。
 type Options struct {
 	// NodeName 是本节点名（accept/reject/result 的 node 字段；grant.node 必须相等）。
 	NodeName string
@@ -84,6 +94,11 @@ type Options struct {
 	RenewInterval time.Duration
 	TermGrace     time.Duration
 	IdleTimeout   time.Duration // 节点默认（anode.yaml idleTimeoutSec）；0 = 关闭。
+	ResultAckWait time.Duration
+	// ResultResendWindow 是一次 detached 补发在写边界上的超时（0 = DefaultResultResendWindow）。
+	ResultResendWindow time.Duration
+	// ResultReplayLimit 是一条事实的补发上限（0 = DefaultResultReplayLimit）。
+	ResultReplayLimit int
 }
 
 // EmitBinding 是 emit 网关需要的「当前运行 attempt」视图。
@@ -98,15 +113,15 @@ type EmitBinding struct {
 
 // pendingResult 是已经算出的终态事实（重连只重发事实，绝不重执行）。
 type pendingResult struct {
-	frame *protocol.TaskResultFrame // ownership transferred on creation; immutable thereafter
-	att   *Attempt                  // unique verified execution, never inferred from current running on ACK
+	frame   *protocol.TaskResultFrame // ownership transferred on creation; immutable thereafter
+	att     *Attempt                  // unique verified execution, never inferred from current running on ACK
+	replays int                       // detached resends, bounded because no lease can bound them
 }
 
 // slotEntry 是一条**物理槽位**记录（A3）。
 type slotEntry struct {
-	index      int
-	capability string
-	// 已执行：task/attempt/lease；未 grant 的 reservation：task/assignment/proposed。
+	index        int
+	capability   string
 	taskID       string
 	assignmentID string
 	proposed     int
@@ -155,7 +170,7 @@ type Runner struct {
 	running        map[string]*Attempt
 	tokens         map[string]*Attempt
 	slots          []*slotEntry
-	recovering     map[string]bool
+	recovering     map[string]resultstore.Record
 	recoveryStop   chan struct{}
 	history        map[string]*slotRecord
 	historyOrder   []string
@@ -163,11 +178,21 @@ type Runner struct {
 	pendingCxl     map[string]*protocol.CancelAckFrame
 	draining       bool
 	closed         bool
+	terminating    bool
+	lastDrainLog   time.Time
 	wg             sync.WaitGroup
 }
 
 // maxHistory 是历史回收账本上限（late cancel/ack 的窗口，不是业务状态）。
 const maxHistory = 1024
+
+// DefaultResultResendWindow 是一次 detached 补发的写超时：滞留帧不能把整轮 SessionUp 卡死。
+const DefaultResultResendWindow = 10 * time.Second
+
+// DefaultResultReplayLimit 是一条事实的补发上限，按「进程内 + 落盘」双记账（Record.ResultReplays）：
+// 中枢一直不 ack 时既不能无限重发，也不能每次重启白送一轮。只统计真正写到传输层的那次——
+// 写边界判据拒绝（快照已失效）并不消耗额度。
+const DefaultResultReplayLimit = 4
 
 // reapWatchWindow / reapWatchInterval 是「终态仍未确认回收」时的后台复核参数。复核只确认内核事实（进程组真的消失）：确认后补发 reaped=true 的 cancel.ack
 // 并按现有规则释放槽位；不重跑任务、不改 attempt、不续租。窗口有界，且
@@ -175,6 +200,13 @@ const maxHistory = 1024
 const (
 	reapWatchWindow   = 30 * time.Second
 	reapWatchInterval = 20 * time.Millisecond
+)
+
+// 恢复出来的历史进程组是终态后的残留，不是还在跑的任务（#750：一条 10 小时前的 pi 进程
+// 仍占着 implement 的唯一槽）；两档期限只差在「工作是否可能还有价值」。
+const (
+	recoveredResidueReclaimAfter = 60 * time.Second
+	recoveredRunningReclaimAfter = 10 * time.Minute
 )
 
 func New(opts Options) (*Runner, error) {
@@ -199,13 +231,22 @@ func New(opts Options) (*Runner, error) {
 	if opts.TermGrace <= 0 {
 		opts.TermGrace = protocol.LeaseTermGrace
 	}
+	if opts.ResultAckWait <= 0 {
+		opts.ResultAckWait = protocol.DefaultLeaseTTL
+	}
+	if opts.ResultResendWindow <= 0 {
+		opts.ResultResendWindow = DefaultResultResendWindow
+	}
+	if opts.ResultReplayLimit <= 0 {
+		opts.ResultReplayLimit = DefaultResultReplayLimit
+	}
 	return &Runner{
 		opts:         opts,
 		clk:          opts.Clock,
 		reservations: map[string]*reservation{},
 		running:      map[string]*Attempt{},
 		tokens:       map[string]*Attempt{},
-		recovering:   map[string]bool{},
+		recovering:   map[string]resultstore.Record{},
 		recoveryStop: make(chan struct{}),
 		history:      map[string]*slotRecord{},
 		pending:      map[string]*pendingResult{},
@@ -253,6 +294,43 @@ func (r *Runner) Draining() bool {
 	return r.draining
 }
 
+// MarkTerminating 标记进程已进入停服收尾（SIGTERM 已到）：此后的 CancelDrain 不再恢复接单。
+//
+// 不能用 closed 代替：closed 要等到 Close，而停服先跑 30s Drain + 5s 网关收尾，
+// 那个窗口里还在退出的节点会被一次升级回滚重新开闸（#795 review）。
+func (r *Runner) MarkTerminating() {
+	r.mu.Lock()
+	r.terminating = true
+	r.mu.Unlock()
+}
+
+// CancelDrain 撤销 Drain 置上的 draining：升级没走完（下载/校验/替换失败、drain 未确认）时恢复接单。
+//
+// 已经在退出的节点不恢复：进程马上消失，恢复接单只会接一堆干不完的活。
+func (r *Runner) CancelDrain(reason string) {
+	r.mu.Lock()
+	resumed := r.draining && !r.closed && !r.terminating
+	if resumed {
+		r.draining = false
+	}
+	r.mu.Unlock()
+	if resumed {
+		r.logf("runner: 恢复接单（draining=false）：%s", reason)
+	}
+}
+
+func (r *Runner) logNotServing(kind, taskID string) {
+	now := r.clk.Now()
+	r.mu.Lock()
+	quiet := !r.lastDrainLog.IsZero() && now.Sub(r.lastDrainLog) < time.Second
+	r.lastDrainLog = now
+	r.mu.Unlock()
+	if quiet {
+		return
+	}
+	r.logf("runner: 正在 draining/退出，忽略 %s（task=%s）：升级失败后长期如此说明节点没恢复接单", kind, taskID)
+}
+
 // Instances 返回真实物理槽位快照（hello / config.applied 用）：空槽 busy=false；reservation
 // （未 grant）busy=true + task/assignment/proposed、**不伪造 leaseId**；运行/未确认回收
 // busy=true + task/attempt/leaseId；缩预算后超出的存量占用照样报告，直到真正回收。
@@ -271,7 +349,6 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 		}
 	}
 	if n == 0 {
-		// 冷启动没有 applied、也没有恢复的物理占用：不伪造槽位（未知 ≠ 空闲）。
 		return nil
 	}
 	out := make([]protocol.HelloInstance, 0, n)
@@ -306,6 +383,12 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 // Recover 从持久 attempt 记录恢复物理槽位账本（重启/崩溃后调用）。
 //
 // 未确认 reaped 的旧执行保持 busy/unknown：不能因为新进程内存为空就报 idle。pgid 还活着 → 占用该槽；pgid 已消失 → 记录为已回收（安全可释放）。
+//
+// 未确认的 task.result 一起回装到待发队列（不占槽、不重执行，连接建立后由 SessionUp 原样重放）。
+// **可接受窗口是中枢的租约，不是本节点的 ResultAckWait**：重启落在剩余租约内、且中枢还没重排
+// attempt 时，重放才被接受（internal/store/execution_auth.go 要求 leaseUntil > now 且
+// rowAttempt == attempt）；超过窗口或已被 SweepLeases 重排，补发只会得到拒绝，最终在
+// ResultReplayLimit 用尽或送达期限（resultstore.DefaultResultOwedMaxAge）过后丢掉。
 func (r *Runner) Recover() error {
 	records, err := r.opts.Results.UnreapedRecords()
 	if err != nil {
@@ -316,7 +399,7 @@ func (r *Runner) Recover() error {
 			continue
 		}
 		if rec.PGID <= 0 || !groupAlive(rec.PGID) {
-			r.reapRecovered(rec)
+			r.recordRecoveredReap(rec)
 			continue
 		}
 		r.mu.Lock()
@@ -334,13 +417,62 @@ func (r *Runner) Recover() error {
 		slot.reservedAt = r.clk.Now()
 		r.addHistoryLocked(&slotRecord{taskID: rec.TaskID, attempt: rec.Attempt, leaseID: rec.LeaseID, slot: *rec.Slot, reaped: false})
 		key := resultKey(rec.TaskID, rec.Attempt)
-		if !r.recovering[key] {
-			r.recovering[key] = true
+		if _, live := r.recovering[key]; !live {
+			r.recovering[key] = rec
 			r.wg.Add(1)
 			go r.watchRecovered(rec)
 		}
 		r.mu.Unlock()
 		r.logf("runner: 重启恢复：task=%s attempt=%d slot=%d 的进程组 %d 仍活着，保持 busy", rec.TaskID, rec.Attempt, *rec.Slot, rec.PGID)
+	}
+	if err := r.recoverPendingAcks(); err != nil {
+		r.logf("runner: 恢复待补发 cancel.ack 失败（下次启动再试）：%v", err)
+	}
+	if err := r.recoverPendingResults(); err != nil {
+		r.logf("runner: 恢复待补发 task.result 失败（下次启动再试）：%v", err)
+	}
+	return nil
+}
+
+func (r *Runner) recoverPendingResults() error {
+	records, err := r.opts.Results.PendingResultAckRecords()
+	if err != nil {
+		return err
+	}
+	for _, rec := range records {
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			return nil
+		}
+		key := resultKey(rec.TaskID, rec.Attempt)
+		if _, ok := r.pending[key]; !ok {
+			r.pending[key] = &pendingResult{frame: rec.ResultFrame, replays: rec.ResultReplays}
+		}
+		r.mu.Unlock()
+		r.logf("runner: 重启恢复：task=%s attempt=%d 的 task.result 还没人确认，重连后重发（不占槽）", rec.TaskID, rec.Attempt)
+	}
+	return nil
+}
+
+func (r *Runner) recoverPendingAcks() error {
+	records, err := r.opts.Results.PendingAckRecords()
+	if err != nil {
+		return err
+	}
+	for _, rec := range records {
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			return nil
+		}
+		r.pendingCxl[resultKey(rec.TaskID, rec.Attempt)] = &protocol.CancelAckFrame{
+			Type: protocol.FrameCancelAck, TaskID: rec.TaskID, Attempt: rec.Attempt,
+			LeaseID: rec.LeaseID, Slot: intPtr(*rec.Slot), ProcessGroupReaped: true,
+		}
+		r.addHistoryLocked(&slotRecord{taskID: rec.TaskID, attempt: rec.Attempt, leaseID: rec.LeaseID, slot: *rec.Slot, reaped: true})
+		r.mu.Unlock()
+		r.logf("runner: 重启恢复：task=%s attempt=%d slot=%d 的回执还没送达，重连后补发（不占槽）", rec.TaskID, rec.Attempt, *rec.Slot)
 	}
 	return nil
 }
@@ -349,30 +481,99 @@ func (r *Runner) Recover() error {
 // and reports the historical binding, even if the task was already terminal.
 func (r *Runner) watchRecovered(rec resultstore.Record) {
 	defer r.wg.Done()
-	ticker := time.NewTicker(20 * time.Millisecond)
+	ticker := time.NewTicker(reapWatchInterval)
 	defer ticker.Stop()
+	deadline := r.clk.Now().Add(recoveredReclaimDeadline(rec))
+	reclaimed := false
 	for {
 		select {
 		case <-r.recoveryStop:
 			return
 		case <-ticker.C:
+			r.mu.Lock()
+			_, live := r.recovering[resultKey(rec.TaskID, rec.Attempt)]
+			r.mu.Unlock()
+			if !live {
+				return
+			}
 			if !groupAlive(rec.PGID) {
 				r.reapRecovered(rec)
 				return
 			}
+			if reclaimed || r.clk.Now().Before(deadline) {
+				continue
+			}
+			reclaimed = true
+			r.logf("runner: 历史进程组 %d（task=%s attempt=%d slot=%d phase=%s）超过期限仍在，强制回收（#750）",
+				rec.PGID, rec.TaskID, rec.Attempt, slotOf(rec), rec.Phase)
+			r.reclaimGroup(rec.PGID)
 		}
 	}
 }
 
+// recoveredReclaimDeadline 按「工作是否可能还有价值」选期限。
+func recoveredReclaimDeadline(rec resultstore.Record) time.Duration {
+	if rec.Phase == "running" {
+		return recoveredRunningReclaimAfter
+	}
+	return recoveredResidueReclaimAfter
+}
+
+func slotOf(rec resultstore.Record) int {
+	if rec.Slot == nil {
+		return -1
+	}
+	return *rec.Slot
+}
+
+// reclaimGroup 是 #750 对「重启后无从跟踪的孤儿」唯一的收割路径：恢复记录没有内存 Attempt。
+func (r *Runner) reclaimGroup(pgid int) {
+	if pgid <= 0 {
+		return
+	}
+	grace := r.opts.TermGrace
+	if grace <= 0 {
+		grace = 5 * time.Second
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		if waitGroupGone(pgid, grace, reapConfirmInterval, r.recoveryStop) {
+			return
+		}
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		if !waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, r.recoveryStop) {
+			select {
+			case <-r.recoveryStop:
+			default:
+				r.logf("runner: 历史进程组 %d SIGKILL 后仍未确认消失（#750），下次启动再查", pgid)
+			}
+		}
+	}()
+}
+
 func (r *Runner) reapRecovered(rec resultstore.Record) {
+	key := resultKey(rec.TaskID, rec.Attempt)
+	r.mu.Lock()
+	_, live := r.recovering[key]
+	if live {
+		delete(r.recovering, key)
+	}
+	r.mu.Unlock()
+	if !live {
+		return
+	}
+	r.recordRecoveredReap(rec)
+}
+
+func (r *Runner) recordRecoveredReap(rec resultstore.Record) {
 	if err := r.opts.Results.MarkReaped(rec.TaskID, rec.Attempt, true); err != nil {
 		r.logf("runner: 持久化历史回收失败：%v", err)
 	}
 	r.mu.Lock()
-	delete(r.recovering, resultKey(rec.TaskID, rec.Attempt))
 	r.addHistoryLocked(&slotRecord{taskID: rec.TaskID, attempt: rec.Attempt, leaseID: rec.LeaseID, slot: *rec.Slot, reaped: true})
 	slot := r.ensureSlotLocked(*rec.Slot)
-	// An old physical ACK cannot release a slot now owned by another binding.
 	if slot.taskID == rec.TaskID && slot.attempt == rec.Attempt && slot.leaseID == rec.LeaseID && slot.running {
 		r.releaseSlotLocked(*rec.Slot, rec.Capability)
 	}
@@ -389,10 +590,10 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 	r.mu.Lock()
 	if r.draining || r.closed {
 		r.mu.Unlock()
+		r.logNotServing("task.dispatch", f.TaskID)
 		return
 	}
 	r.pruneReservationsLocked()
-	// 同一有效 assignment 重复 dispatch/accept 幂等回同一 reservation，不占第二槽。
 	if res, ok := r.reservations[f.TaskID]; ok {
 		if res.assignmentID == f.AssignmentID && res.proposed == f.ProposedAttempt {
 			slot := res.slot
@@ -512,6 +713,7 @@ func (r *Runner) HandleLeaseGrant(f *protocol.LeaseGrantFrame) {
 	r.mu.Lock()
 	if r.draining || r.closed {
 		r.mu.Unlock()
+		r.logNotServing("lease.grant", f.TaskID)
 		return
 	}
 	res, ok := r.reservations[f.TaskID]
@@ -576,6 +778,9 @@ func (r *Runner) leaseDeadline(expiresAt time.Time) time.Time {
 }
 
 // HandleLeaseAck 更新本地 deadline（中枢给的 expiresAt）；旧 lease 的 ACK 不动新 attempt。
+//
+// accepted=false 是**显式否定**（#791）：授权已作废，立刻收敛本地执行（TERM → grace → KILL），
+// 不再续租、不再重发——它描述业务结论，不是链路故障，所以绝不断连接。
 func (r *Runner) HandleLeaseAck(f *protocol.LeaseAckFrame) {
 	if f == nil || f.Type != protocol.FrameLeaseAck {
 		return
@@ -591,10 +796,16 @@ func (r *Runner) HandleLeaseAck(f *protocol.LeaseAckFrame) {
 			f.TaskID, f.Attempt, f.LeaseID)
 		return
 	}
+	if f.Rejected() {
+		r.logf("runner: task=%s attempt=%d 续租被中枢显式拒绝（%s），TERM/KILL 进程组",
+			f.TaskID, f.Attempt, f.Reason)
+		att.stop(protocol.ReasonLeaseExpired, r.opts.TermGrace)
+		return
+	}
 	att.noteAck(r.leaseDeadline(f.ExpiresAt))
 }
 
-// HandleResultAck 匹配 pending 结果（事实已结束，不再重发；accepted=false 只记诊断）。
+// HandleResultAck 匹配 pending 结果（事实已结束，不再重发；accepted 真假都算确认）并冲销盘上欠账。
 func (r *Runner) HandleResultAck(f *protocol.ResultAckFrame) {
 	if f == nil || f.Type != protocol.FrameResultAck {
 		return
@@ -625,13 +836,25 @@ func (r *Runner) HandleResultAck(f *protocol.ResultAckFrame) {
 		r.logf("runner: 收到未在等待中的 result.ack（task=%s attempt=%d）", f.TaskID, f.Attempt)
 		return
 	}
+	r.asyncMeta(func() {
+		if err := r.opts.Results.MarkResultAckSent(f.TaskID, f.Attempt, true); err != nil {
+			r.logf("runner: task=%s attempt=%d 记录 result.ack 已确认失败：%v", f.TaskID, f.Attempt, err)
+		}
+	})
 	if !f.Accepted {
-		r.logf("runner: 中枢拒绝结果（旧 attempt/lease 已作废）：task=%s attempt=%d",
-			f.TaskID, f.Attempt)
+		r.logf("runner: 中枢拒绝结果（%s）：task=%s attempt=%d（不再重发）",
+			f.Reason, f.TaskID, f.Attempt)
 	}
 }
 
 // HandleCancel 处理 task.cancel：按完整历史绑定定位，不误停同 task 新 attempt。
+//
+// 匹配顺序：当前执行（attempt+leaseId+slot 全等）→ 还没 grant 的 reservation → 历史回收账本
+// → 本机无此绑定（reaped=false）；前一个命中就不再往后看。
+//
+// 中枢一旦请求取消就不再接受这条 attempt 的结果（CompleteTaskAuthorized 在 cancel_requested_at
+// 非空时直接拒），所以收到取消就撤掉这条租约名下的 pending 与盘上欠账：留着它就等于每次
+// SessionUp 都拿一份中枢不会收的事实去撞。进程与回执的收尾仍由 stop → settleResultAck 负责。
 func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 	if err := protocol.ValidateCancel(f); err != nil {
 		r.logf("runner: 忽略不合法的 task.cancel：%v", err)
@@ -647,7 +870,8 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 		return *f.Slot == slot
 	}
 
-	// 1) 正在执行：必须 attempt+leaseId+slot 全部匹配。
+	r.discardPendingResult(f.TaskID, f.Attempt, f.LeaseID)
+
 	if att != nil {
 		if att.attempt == f.Attempt && att.leaseID == f.LeaseID && slotMatches(att.slot) {
 			grace := r.opts.TermGrace
@@ -655,8 +879,19 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 				grace = time.Duration(f.GraceSec) * time.Second
 			}
 			// Fence authorization synchronously; process reap/ACK remains async.
+			att.mu.Lock()
+			att.hubCancelled = true
+			att.mu.Unlock()
 			att.stopForCancel(f.Reason, grace)
+			r.mu.Lock()
+			if r.closed {
+				r.mu.Unlock()
+				return
+			}
+			r.wg.Add(1)
+			r.mu.Unlock()
 			go func() {
+				defer r.wg.Done()
 				<-att.done
 				r.sendCancelAck(&protocol.CancelAckFrame{
 					Type: protocol.FrameCancelAck, TaskID: att.taskID, Attempt: att.attempt,
@@ -676,7 +911,6 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 		return
 	}
 
-	// 2) 还没 grant 的 reservation：按 assignment 的 proposed attempt + slot 释放。
 	if res != nil && res.proposed == f.Attempt && slotMatches(res.slot) {
 		r.mu.Lock()
 		delete(r.reservations, f.TaskID)
@@ -689,7 +923,6 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 		return
 	}
 
-	// 3) 历史 attempt：已经自然结束/失 lease/已回收 → 只按匹配的历史绑定补报。
 	if hist != nil && hist.attempt == f.Attempt && hist.leaseID == f.LeaseID && slotMatches(hist.slot) && hist.reaped {
 		r.sendCancelAck(&protocol.CancelAckFrame{
 			Type: protocol.FrameCancelAck, TaskID: f.TaskID, Attempt: f.Attempt,
@@ -698,7 +931,6 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 		return
 	}
 
-	// 4) 本机没有这个绑定：回 reaped=false（不当成物理回收事实）。
 	r.sendCancelAck(&protocol.CancelAckFrame{
 		Type: protocol.FrameCancelAck, TaskID: f.TaskID, Attempt: f.Attempt,
 		LeaseID: f.LeaseID, Slot: f.Slot, ProcessGroupReaped: false,
@@ -707,7 +939,9 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 
 // SessionUp 在每次 WS 连接建立（hello 已发）后重发未确认的事实（结果/取消回执）。
 //
-// 只重发**已经算出的事实**：不重新执行、不重新计算 result。
+// 只重发**已经算出的事实**：不重新执行、不重新计算 result。pending 里 att=nil 的那些是脱离
+// 执行绑定的事实（重启从 meta 恢复、或等 result.ack 超时后摘下来的）：槽位已不在它们手里，
+// 重发只按盘上欠账走，中枢对同事实重放是幂等的。
 func (r *Runner) SessionUp() {
 	r.mu.Lock()
 	r.sendGeneration++
@@ -741,6 +975,7 @@ func (r *Runner) SessionUp() {
 		r.mu.Lock()
 		delete(r.pendingCxl, resultKey(c.TaskID, c.Attempt))
 		r.mu.Unlock()
+		r.markAckSent(c)
 	}
 }
 
@@ -783,31 +1018,96 @@ func (r *Runner) Drain(ctx context.Context) {
 	for _, res := range reservations {
 		r.releaseSlotLocked(res.slot, res.art.Metadata.Name)
 	}
+	recovered := make([]resultstore.Record, 0, len(r.recovering))
+	for _, rec := range r.recovering {
+		recovered = append(recovered, rec)
+	}
 	r.mu.Unlock()
 	for _, att := range running {
 		att.stopForCancel(protocol.CancelReasonInfra, r.opts.TermGrace)
 	}
+	unreaped := make([]string, 0, len(running)+len(recovered))
 	for _, att := range running {
-		select {
-		case <-att.done:
-			// Upgrade/exit drain is also a historical physical reap event. Send it
-			// synchronously before allowing binary replacement and restart.
-			r.sendCancelAck(&protocol.CancelAckFrame{
-				Type: protocol.FrameCancelAck, TaskID: att.taskID, Attempt: att.attempt,
-				LeaseID: att.leaseID, Slot: intPtr(att.slot),
-				ProcessGroupReaped: att.groupReapedNow(),
-			})
-		case <-ctx.Done():
-			return
+		if !drainAttemptFinished(att, ctx) {
+			unreaped = append(unreaped, fmt.Sprintf("%s#%d pgid=%d", att.taskID, att.attempt, att.pgidValue()))
+			continue
 		}
+		// Upgrade/exit drain is also a historical physical reap event. Send it
+		// synchronously before allowing binary replacement and restart.
+		r.sendCancelAck(&protocol.CancelAckFrame{
+			Type: protocol.FrameCancelAck, TaskID: att.taskID, Attempt: att.attempt,
+			LeaseID: att.leaseID, Slot: intPtr(att.slot),
+			ProcessGroupReaped: att.groupReapedNow(),
+		})
+	}
+	if len(recovered) > 0 {
+		stop, release := drainStopFromCtx(ctx)
+		defer release()
+		grace := r.opts.TermGrace
+		if grace <= 0 {
+			grace = 5 * time.Second
+		}
+		for _, rec := range recovered {
+			if rec.PGID <= 0 || !groupAlive(rec.PGID) {
+				r.reapRecovered(rec)
+				continue
+			}
+			_ = syscall.Kill(-rec.PGID, syscall.SIGTERM)
+			if !waitGroupGone(rec.PGID, grace, reapConfirmInterval, stop) {
+				_ = syscall.Kill(-rec.PGID, syscall.SIGKILL)
+				if !waitGroupGone(rec.PGID, reapConfirmWindow, reapConfirmInterval, stop) {
+					unreaped = append(unreaped, fmt.Sprintf("%s#%d pgid=%d", rec.TaskID, rec.Attempt, rec.PGID))
+					continue
+				}
+			}
+			r.reapRecovered(rec)
+		}
+	}
+	if len(unreaped) > 0 {
+		r.logf("runner: drain 未完成：%d 个执行/残留进程组未确认退出（%s）", len(unreaped), strings.Join(unreaped, ", "))
 	}
 }
 
+// drainAttemptFinished 在 ctx 与 done 同时 ready 时收尾优先，否则会随机漏发 processGroupReaped ack（#795 review）。
+func drainAttemptFinished(att *Attempt, ctx context.Context) bool {
+	select {
+	case <-att.done:
+		return true
+	default:
+	}
+	select {
+	case <-att.done:
+		return true
+	case <-ctx.Done():
+	}
+	select {
+	case <-att.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func drainStopFromCtx(ctx context.Context) (<-chan struct{}, func()) {
+	stop := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(stop) }) }
+	context.AfterFunc(ctx, release)
+	return stop, release
+}
+
 // Close 等待所有 attempt 收尾（进程组回收）。
+//
+// 先关 recoveryStop 再等：历史残留观察者只在 recoveryStop 关闭时退出，进程组卡在
+// 「SIGKILL 后仍未消失」时它们永不退出；反过来先等 wg，Close 就要烧满整个 ctx 才换到
+// 同一结论。Drain 已经做过有界确认，确认不了的事实由持久记录（reaped=false + pgid）
+// 交给下次启动核查，所以退出时不等观察者（#795 review）。
 func (r *Runner) Close(ctx context.Context) {
 	r.mu.Lock()
-	if !r.closed {
-		r.closed = true
+	r.closed = true
+	select {
+	case <-r.recoveryStop:
+	default:
 		close(r.recoveryStop)
 	}
 	r.mu.Unlock()
@@ -819,7 +1119,6 @@ func (r *Runner) Close(ctx context.Context) {
 	}
 }
 
-// budgetLocked 返回当前有效总槽数（缩预算后仍保留存量占用记录）。
 func (r *Runner) budgetLocked() (int, protocol.Limits) {
 	total, limits, _ := r.budgetTotalLocked()
 	return total, limits
@@ -942,7 +1241,6 @@ func (r *Runner) pruneReservationsLocked() {
 	}
 }
 
-// finishAttempt 是 attempt 结束时的统一收尾：注销、记录历史、释放槽位。
 func (r *Runner) finishAttempt(att *Attempt) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1010,10 +1308,8 @@ func (r *Runner) confirmReap(att *Attempt, pgid int) {
 		return
 	}
 	att.setGroupReaped(true)
-	if att.record != nil {
-		if err := att.record.MarkReaped(true); err != nil {
-			r.logf("runner: task=%s attempt=%d 补记回收事实失败：%v", att.taskID, att.attempt, err)
-		}
+	if err := r.opts.Results.MarkReaped(att.taskID, att.attempt, true); err != nil {
+		r.logf("runner: task=%s attempt=%d 补记回收事实失败：%v", att.taskID, att.attempt, err)
 	}
 	r.mu.Lock()
 	if r.closed {
@@ -1059,7 +1355,6 @@ func (r *Runner) send(frame any) error {
 	return s.Send(frame)
 }
 
-// dropToken 立刻关闭 emit 授权（任务结束 / 取消 / 租约失效）。
 func (r *Runner) dropToken(att *Attempt) {
 	r.mu.Lock()
 	if cur, ok := r.tokens[att.token]; ok && cur == att {
@@ -1070,11 +1365,33 @@ func (r *Runner) dropToken(att *Attempt) {
 
 // sendCancelAck 发送取消回执；离线时保留事实（重连只重发，不重新收进程）。
 func (r *Runner) sendCancelAck(frame *protocol.CancelAckFrame) {
+	r.markAckOwed(frame)
 	if err := r.send(frame); err != nil {
 		r.mu.Lock()
 		r.pendingCxl[resultKey(frame.TaskID, frame.Attempt)] = frame
 		r.mu.Unlock()
 		r.logf("runner: cancel.ack 发送失败（保留待重连重发）：%v", err)
+		return
+	}
+	r.markAckSent(frame)
+}
+
+// markAckOwed 在发送前置位（含离线尝试）：所以补发的真实保证是「至少尝试发过一次」，finishRecord 落 reaped 到 close(done) 之间被强杀则盘上不欠账（毫秒窗口）。
+func (r *Runner) markAckOwed(frame *protocol.CancelAckFrame) {
+	if frame == nil || !frame.ProcessGroupReaped {
+		return // reaped=false 不是可补发的物理事实
+	}
+	if err := r.opts.Results.MarkAckOwed(frame.TaskID, frame.Attempt, true); err != nil {
+		r.logf("runner: task=%s attempt=%d 记录 cancel.ack 欠账失败：%v", frame.TaskID, frame.Attempt, err)
+	}
+}
+
+func (r *Runner) markAckSent(frame *protocol.CancelAckFrame) {
+	if frame == nil || !frame.ProcessGroupReaped {
+		return // reaped=false 不是可补发的物理事实
+	}
+	if err := r.opts.Results.MarkAckSent(frame.TaskID, frame.Attempt, true); err != nil {
+		r.logf("runner: task=%s attempt=%d 记录 cancel.ack 已送达失败：%v", frame.TaskID, frame.Attempt, err)
 	}
 }
 
@@ -1093,7 +1410,7 @@ func (r *Runner) sendResult(frame *protocol.TaskResultFrame) {
 		return
 	}
 	p := r.pending[key]
-	if p == nil {
+	if p == nil || p.att == nil {
 		p = &pendingResult{frame: frame, att: att}
 		r.pending[key] = p
 	} else if p.att != att {
@@ -1115,6 +1432,23 @@ func (r *Runner) sendResultFrame(p *pendingResult, generation uint64) error {
 	guarded, ok := s.(GuardedSender)
 	if !ok {
 		return errors.New("runner: task.result 需要 GuardedSender（禁止旧 Send fallback）")
+	}
+	key := resultKey(p.frame.TaskID, p.frame.Attempt)
+	if p.att == nil {
+		if !r.claimResultReplay(p) {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), r.opts.ResultResendWindow)
+		defer cancel()
+		sent, err := guarded.SendGuarded(ctx, p.frame, func() bool {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return !r.closed && generation == r.sendGeneration && r.pending[key] == p
+		})
+		if sent {
+			r.noteResultReplay(p)
+		}
+		return err
 	}
 	// Use a conservative deadline captured before queuing: renewals may extend
 	// authorization, but this write never outlives the earlier authorized window.
@@ -1145,11 +1479,117 @@ func (r *Runner) sendResultFrame(p *pendingResult, generation uint64) error {
 	return err
 }
 
-// pendingResultCount 是测试/诊断用的待确认结果数。
 func (r *Runner) pendingResultCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.pending)
+}
+
+func (r *Runner) claimResultReplay(p *pendingResult) bool {
+	taskID, attempt := p.frame.TaskID, p.frame.Attempt
+	key := resultKey(taskID, attempt)
+	r.mu.Lock()
+	if r.pending[key] != p {
+		r.mu.Unlock()
+		return false
+	}
+	if r.resultDeliveryExpired(p.frame) {
+		delete(r.pending, key)
+		r.mu.Unlock()
+		if err := r.opts.Results.DiscardResultOwed(taskID, attempt, p.frame.LeaseID); err != nil {
+			r.logf("runner: task=%s attempt=%d 撤销 result 欠账失败：%v", taskID, attempt, err)
+		}
+		r.logf("runner: task=%s attempt=%d 的 task.result 超过送达期限（%s），放弃这条事实",
+			taskID, attempt, resultstore.DefaultResultOwedMaxAge)
+		return false
+	}
+	if p.replays >= r.opts.ResultReplayLimit {
+		delete(r.pending, key)
+		replays := p.replays
+		r.mu.Unlock()
+		if err := r.opts.Results.DiscardResultOwed(taskID, attempt, p.frame.LeaseID); err != nil {
+			r.logf("runner: task=%s attempt=%d 撤销 result 欠账失败：%v", taskID, attempt, err)
+		}
+		r.logf("runner: task=%s attempt=%d 的 task.result 补发 %d 次仍无 result.ack，放弃这条事实",
+			taskID, attempt, replays)
+		return false
+	}
+	r.mu.Unlock()
+	return true
+}
+
+// resultDeliveryExpired 与 GC 用同一个送达期限：过了它再补发只会撞中枢的租约。
+func (r *Runner) resultDeliveryExpired(frame *protocol.TaskResultFrame) bool {
+	reference := frame.FinishedAt
+	if reference.IsZero() {
+		reference = frame.StartedAt
+	}
+	return !r.clk.Now().Before(reference.Add(resultstore.DefaultResultOwedMaxAge))
+}
+
+func (r *Runner) noteResultReplay(p *pendingResult) {
+	taskID, attempt := p.frame.TaskID, p.frame.Attempt
+	r.mu.Lock()
+	p.replays++
+	replays := p.replays
+	still := r.pending[resultKey(taskID, attempt)] == p
+	r.mu.Unlock()
+	if !still {
+		return
+	}
+	if err := r.opts.Results.MarkResultReplay(taskID, attempt, replays); err != nil {
+		r.logf("runner: task=%s attempt=%d 记录 result 补发次数失败：%v", taskID, attempt, err)
+	}
+}
+
+// discardPendingResult 撤销一条中枢不会再接受的 result 欠账。内存 pending 与盘上事实用同一条
+// 租约判据，且本机没有这条事实就不落盘（WS 读循环不为无关的取消读一次 meta）。
+func (r *Runner) discardPendingResult(taskID string, attempt int, leaseID string) {
+	key := resultKey(taskID, attempt)
+	r.mu.Lock()
+	p := r.pending[key]
+	if p == nil || p.frame.LeaseID != leaseID {
+		r.mu.Unlock()
+		return
+	}
+	delete(r.pending, key)
+	r.mu.Unlock()
+	r.asyncMeta(func() {
+		if err := r.opts.Results.DiscardResultOwed(taskID, attempt, leaseID); err != nil {
+			r.logf("runner: task=%s attempt=%d 撤销 result 欠账失败：%v", taskID, attempt, err)
+		}
+	})
+}
+
+// asyncMeta 把 meta 写入挪出 WS 读循环（慢磁盘不能推迟同一连接上的 lease.ack）；
+// Close 会等它收尾，关闭之后到来的调用就地同步写完。
+func (r *Runner) asyncMeta(fn func()) {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		fn()
+		return
+	}
+	r.wg.Add(1)
+	r.mu.Unlock()
+	go func() {
+		defer r.wg.Done()
+		fn()
+	}()
+}
+
+func (r *Runner) detachPendingResult(taskID string, attempt int, leaseID string) {
+	key := resultKey(taskID, attempt)
+	r.mu.Lock()
+	p := r.pending[key]
+	if p == nil || p.att == nil || p.frame.LeaseID != leaseID {
+		r.mu.Unlock()
+		return
+	}
+	p.att = nil
+	r.mu.Unlock()
+	r.logf("runner: task=%s attempt=%d 在 %s 内没有 result.ack，释放物理槽位并按盘上欠账继续补发",
+		taskID, attempt, r.opts.ResultAckWait)
 }
 
 func resultKey(taskID string, attempt int) string {

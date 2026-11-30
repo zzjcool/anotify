@@ -3,9 +3,13 @@ package playbook
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -33,41 +37,7 @@ func TestExamplePackagesRender(t *testing.T) {
 		if err != nil || !info.IsDir() {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, "values.demo.json"))
-		if err != nil {
-			t.Fatalf("%s 缺少 values.demo.json（示例必须能一键渲染）: %v", dir, err)
-		}
-		var values map[string]any
-		if err := json.Unmarshal(raw, &values); err != nil {
-			t.Fatalf("%s values.demo.json: %v", dir, err)
-		}
-		files := map[string]string{}
-		root := dir
-		_ = filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
-			if err != nil || fi.IsDir() {
-				return err
-			}
-			switch filepath.Ext(p) {
-			case ".yaml", ".json", ".md":
-			default:
-				return nil
-			}
-			b, rerr := os.ReadFile(p)
-			if rerr != nil {
-				return rerr
-			}
-			rel, _ := filepath.Rel(root, p)
-			files[rel] = string(b)
-			return nil
-		})
-		pkg, err := Parse(files)
-		if err != nil {
-			t.Fatalf("%s Parse: %v", dir, err)
-		}
-		res, err := Render(pkg, values)
-		if err != nil {
-			t.Fatalf("%s Render: %v", dir, err)
-		}
+		res := loadExample(t, dir)
 		for _, c := range res.Capabilities {
 			if strings.TrimSpace(c.Spec.Run.Entrypoint) == "" {
 				t.Fatalf("%s/%s 没有 entrypoint", dir, c.Metadata.Name)
