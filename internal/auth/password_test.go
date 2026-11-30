@@ -71,11 +71,11 @@ func TestPassword_SetThenStatusAndLogin(t *testing.T) {
 	if st.HasPassword || st.UpdatedAt != 0 {
 		t.Fatalf("新用户状态 = %+v，期望 {false 0}", st)
 	}
-	// 未设置密码时登录 → ErrPasswordNotSet（文案要指向 Passkey）。
-	if _, err := svc.LoginWithPassword("pwuser", "whatever-1", "UA"); !errors.Is(err, ErrPasswordNotSet) {
-		t.Fatalf("未设置密码登录 err = %v, 期望 ErrPasswordNotSet", err)
-	} else if !strings.Contains(err.Error(), "请使用 Passkey 登录") {
-		t.Errorf("未设置密码的文案应指向 Passkey: %v", err)
+	// 未设置密码时登录 → 与「用户不存在 / 密码错」**同一句**（#618）：旧文案只有用户名正确才看得到。
+	if _, err := svc.LoginWithPassword("pwuser", "whatever-1", "UA"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("未设置密码登录 err = %v, 期望 ErrInvalidCredentials", err)
+	} else if strings.Contains(err.Error(), "Passkey") {
+		t.Errorf("文案不能指向 Passkey（会泄露「账号存在但未设密码」）: %v", err)
 	}
 
 	// 设置（currentPassword 被忽略）。
@@ -297,9 +297,9 @@ func TestPassword_RemoveWithPasskeySucceeds(t *testing.T) {
 	if st.HasPassword || st.UpdatedAt != 0 {
 		t.Errorf("移除后状态 = %+v, 期望 {false 0}", st)
 	}
-	// 移除后密码登录失效（未设置密码），Passkey 仍在（最后一种登录方式保住了）。
-	if _, err := svc.LoginWithPassword("pwwithpasskey", "correct horse battery", "UA"); !errors.Is(err, ErrPasswordNotSet) {
-		t.Errorf("移除后密码登录 err = %v, 期望 ErrPasswordNotSet", err)
+	// 移除后密码登录失效（未设置密码）→ 与「密码错」不可区分（#618）；Passkey 仍在。
+	if _, err := svc.LoginWithPassword("pwwithpasskey", "correct horse battery", "UA"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Errorf("移除后密码登录 err = %v, 期望 ErrInvalidCredentials", err)
 	}
 	pks, err := svc.db.ListPasskeysByUser(u.ID)
 	if err != nil {

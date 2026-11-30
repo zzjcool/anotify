@@ -51,6 +51,8 @@ make fe           # 改了静态资源/embed 必跑（重新指纹）
 ## 5. 陷阱
 
 - **新增匿名端点必须带限流**：`ratelimit.go` 顶部常量是既有口径（10/min/IP 一档）。无鉴权的入口就是撞库面。
+  匿名 `/v1/auth/*` 子路由还必须登记进 `anonAuthRouteLimits` —— `TestAnonAuthRoutes_AllDeclared`
+  会扫 `auth_handlers.go` 的 case 标签，没登记也没写豁免理由就红。
 - `statusWriter.WriteHeader` 只认**第一次**（`middleware.go`）：handler 里先写 201 再写 500，
   访问日志记的是 201、响应体却是 500 —— 这类不一致比报错更难查。
 - `serverDeps` 加字段 = 改冻结契约：同步 `api_deps.go` 注释 + 所有 `newXxxAPI(` 调用点。

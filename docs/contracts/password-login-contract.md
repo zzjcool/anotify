@@ -120,7 +120,7 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
     `verifyKey`**（抹平计时差），再返回 `ErrInvalidCredentials`。dummy 用
     `sync.Once` + `hashKey("anotify-dummy-password")`，失败时降级为不校验但不 panic。
   - `user.Disabled` → `errors.New("auth: 账户已被禁用")`。
-  - 未设置密码 → `ErrPasswordNotSet`（文案：`该账户未设置密码，请使用 Passkey 登录`）。
+  - 未设置密码 → **#618 起失真**：登录路径不再返回 `ErrPasswordNotSet`（该导出值已删除，零生产者/零消费者），与「查无用户 / 密码错」统一为 `ErrInvalidCredentials` —— 旧文案（`该账户未设置密码，请使用 Passkey 登录`）只有用户名正确才看得到，是个用户名枚举信号；本行与上面的代码块保留为 2026-11-19 的定格。
   - `verifyKey` 失败 / 哈希格式错 → `ErrInvalidCredentials`。
   - 成功 → `s.sess.Create(user.ID, deviceName)`；deviceName 为空时用
     `DeviceNameFromUA("")` 的既有行为（直接透传即可）。返回 sess.ID。

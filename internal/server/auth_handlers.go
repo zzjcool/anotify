@@ -12,10 +12,7 @@ import (
 )
 
 // authHandler 包装 auth.Service，提供 /v1/auth/* HTTP 端点。
-//
-// db 只给「列表分页」这类只读查询用（#377）：会话/凭证列表需要 keyset 查询，
-// 而 auth.Service 只暴露全量 ListByUser（形状不对齐分页）。写入仍然全走 Service，
-// 不把认证逻辑搬进 handler。
+// db 只给「列表分页」这类只读查询用（#377），写入仍全走 Service，认证逻辑不搬进 handler。
 type authHandler struct {
 	svc *auth.Service
 	db  *store.DB
@@ -63,6 +60,11 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
+	// 匿名端点：IP 维限流**先于读 body**（与密码登录 / 恢复码登录同一顺序）。
+	// 这一跳会往 challenge 表里放一条，没有闸门就是匿名可增长的内存表（#618）。
+	if rateLimitedWebAuthnRegister(w, r) {
+		return
+	}
 	var req usernameReq
 	if err := readJSON(r, &req); err != nil {
 		writeReadJSONErr(w, err, "缺少 username")
@@ -87,6 +89,10 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
+		return
+	}
+	// 匿名写入口：第二跳会写 users 行并签发 8 个 argon2 恢复码，必须与 options 同闸门。
+	if rateLimitedWebAuthnRegister(w, r) {
 		return
 	}
 	// username 从 query 传（WebAuthn 断言在 body）
@@ -122,6 +128,10 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
+	// 匿名端点：IP 维限流先于读 body（#618：这一跳曾是零限流的用户名枚举面）。
+	if rateLimited(w, rlWebAuthnLoginIP, clientIP(r)) {
+		return
+	}
 	var req usernameReq
 	// body 可缺（discoverable 登录），但「有 body 却不是 JSON」不静默吞掉（#615）。
 	if err := readOptionalJSON(r, &req); err != nil {
@@ -135,6 +145,11 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 	if req.Username != "" {
 		if verr := auth.ValidateUsername(req.Username); verr != nil {
 			writeErr(w, 400, verr.Error())
+			return
+		}
+		// per-username 维：key 在 ValidateUsername 之后取；只取 username 维 —— IP 维上面已扣过，
+		// 这里再走 rateLimitedWebAuthnLogin 会把同一请求算两票，等于把额度腰斩。
+		if rateLimited(w, rlWebAuthnLoginUser, strings.ToLower(req.Username)) {
 			return
 		}
 		opts, err = h.svc.BeginLogin(req.Username)
@@ -164,6 +179,10 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	username := r.URL.Query().Get("username")
 	token := r.URL.Query().Get("token")
+	// 匿名端点：IP 维 + username 维（带用户名时）。IP 维先于读 body。
+	if rateLimitedWebAuthnLogin(w, r, username) {
+		return
+	}
 	var (
 		sessID string
 		err    error
@@ -287,8 +306,7 @@ func (h *authHandler) sessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"sessions": list, "count": len(list), "continue": cont})
 }
 
-// passkeysRoot 路由 /v1/auth/passkeys（无尾斜杠）：GET 列表 / POST 补建凭证完成。
-// 补建凭证的 options 与 finish 走 /v1/auth/passkeys/register* 子路径，由 passkeysItem 处理。
+// passkeysRoot 路由 /v1/auth/passkeys（无尾斜杠）；补建凭证的 options/finish 走 passkeysItem。
 func (h *authHandler) passkeysRoot(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -419,10 +437,8 @@ func (h *authHandler) addPasskeyOptions(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, 200, creation)
 }
 
-// addPasskeyFinish POST /v1/auth/passkeys/register —— 完成补建凭证。
-// body: 裸 WebAuthn attestation JSON（{id,rawId,type,response:{clientDataJSON,attestationObject}}）。
-// name 从 query ?name= 取（可选，默认「新设备」），与注册新用户的 ?username= 风格一致。
-// 注意：不能预读 body，go-webauthn 的 FinishRegistration 直接从 r.Body 解析。
+// addPasskeyFinish POST /v1/auth/passkeys/register —— 完成补建凭证（body 是裸 attestation JSON，
+// name 从 ?name= 取）；不能预读 body，go-webauthn 的 FinishRegistration 直接从 r.Body 解析。
 func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
@@ -513,19 +529,15 @@ func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id s
 		writeErr(w, 404, "凭证不存在")
 		return
 	}
-	// 删的如果是最后一个凭证，就必须确认还有另一种登录方式（已设置密码），
-	// 否则删完只能靠恢复码兜底。
+	// 删的是最后一个凭证时，必须确认还有另一种登录方式（已设置密码），否则删完只能靠恢复码兜底。
 	list, err := h.svc.ListPasskeys(uid)
 	if err != nil {
 		writeInternal(w, err)
 		return
 	}
 	if len(list) <= 1 {
-		// 不变量：每个账号至少保留一种登录方式（≥1 Passkey **或**已设置密码）。
-		//
-		// 老实现无条件拒绝删最后一个 Passkey，那在只有 Passkey 的年代是对的；
-		// 现在密码也是合法登录方式——“有密码”时删掉最后一个 Passkey 不能把人锁在外面。
-		// 失败方向选 fail-closed：读不到密码状态就当作没有（宁可拒删，不可锁号）。
+		// 不变量：每个账号至少保留一种登录方式（≥1 Passkey **或**已设置密码）。老实现无条件拒删
+		// 最后一个 Passkey，现在密码也是合法登录方式，所以「有密码」时必须放行；fail-closed 处理。
 		allowed := false
 		st, perr := h.svc.PasswordStatus(uid)
 		switch {
@@ -562,13 +574,9 @@ func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id s
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// ---------- 密码登录（第二套登录模型，契约 §2/§3） ----------
-
-// passwordLogin POST /v1/auth/password/login —— username + password → 会话 Cookie。
-//
-// 匿名端点，双维度限速（10/min/IP + 10/min/username）：与恢复码登录同一口径。
-// 两个维度都放行才继续——IP 维管单机狂刷，username 维管分布式撞库。
-// 日志不得包含明文或哈希（这里只记 ip 与错误文案）。
+// 密码登录（第二套登录模型，契约 §2/§3）。
+// passwordLogin POST /v1/auth/password/login —— username + 密码 → 会话 Cookie。匿名端点，双维度限速
+// （IP 维 + username 维，小写），日志不得包含明文或哈希。
 func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
@@ -596,7 +604,8 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	sessID, err := h.svc.LoginWithPassword(req.Username, req.Password, auth.DeviceNameFromUA(r.UserAgent()))
 	if err != nil {
-		// 文案不区分「用户不存在 / 密码错 / 未设置密码」以外的细节；也不记 username/明文。
+		// 文案不区分「用户不存在 / 密码错 / 未设置密码」；也不记 username/明文。
+		// （未设置密码从 #618 起也走同一句 ErrInvalidCredentials，旧文案是个枚举信号。）
 		slog.Warn("password login failed",
 			"event", "auth.password.login_fail",
 			"ip", clientIP(r),
@@ -621,18 +630,10 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// passwordRegister POST <password>/register —— 用用户名 + 密码注册（契约「追加：用密码注册」§A2）。
-//
-// 匿名端点，**显式路由**（mux.go），因为 /v1/auth/ 的兜底 handler 根本不覆盖
-// 与本路径同族的前缀；不显式挂的话它会掉到静态资源里去（SPA 404）。
-//
-// 限速：只做 IP 维（10/min/IP）——注册不是秘密猜测接口，username 维留给登录；
-// 但它是**一条会算 argon2 与签发 8 个恢复码的匿名写入口**，没有 IP 维就是一个
-// 现成的“灌号 + 烧 CPU”放大镜。IP 维先于读 body（与 recovery/password login 一致）：
-// 空请求洪泛连 JSON 都不解析。
-//
-// 日志：auth.register.success / auth.register.fail（字段与 Passkey 注册同一形状：只有
-// 事件名 + ip + 错误文案；**绝不含 username / 密码 / 哈希**）。
+// passwordRegister POST <密码路径>/register —— 用用户名 + 密码注册（契约「追加：用密码注册」§A2）。
+// 匿名端点，**显式路由**（mux.go）：/v1/auth/ 的兜底 handler 不覆盖这个前缀，不显式挂会掉进
+// 静态资源（SPA 404）。限速只做 IP 维（注册不是秘密猜测接口），但它是会算 argon2 与签发 8 个
+// 恢复码的匿名写入口；IP 维先于读 body，空请求洪泛连 JSON 都不解析。
 func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
@@ -658,8 +659,7 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 	sessID, codes, err := h.svc.RegisterWithPassword(
 		r.Context(), req.Username, req.DisplayName, req.Password, auth.DeviceNameFromUA(r.UserAgent()))
 	if err != nil {
-		// 文案原样回给前端（用户名已存在 / 密码太短 / 用户名不合法都由 auth 层给定）；
-		// 不记 username、不记明文、不记哈希。
+		// 文案原样回给前端（由 auth 层给定）；不记 username、不记明文、不记哈希。
 		slog.Warn("password register failed",
 			"event", "auth.register.fail",
 			"ip", clientIP(r),
@@ -680,10 +680,8 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "recoveryCodes": codes})
 }
 
-// password GET / POST / DELETE /v1/auth/password —— 密码管理（需登录会话）。
-//
-// 路由在 mux.go 里包了 sessMW，所以未登录在这里已经 401（不会走到这个方法）。
-// 方法分发留在本方法内：三条语义共享“同一个资源”，拆成三个 handler 只会多两处拷贝。
+// 密码管理 GET / POST / DELETE（需登录会话）：路由在 mux.go 里包了 sessMW，未登录到不了这里。
+// 方法分发留在本方法内：三条语义共享同一个资源，拆成三个 handler 只会多两处拷贝。
 func (h *authHandler) password(w http.ResponseWriter, r *http.Request) {
 	uid := auth.UserIDFromContext(r.Context())
 	if uid == "" {
@@ -745,8 +743,7 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 	})
 }
 
-// passwordRemove DELETE /v1/auth/password —— 移除密码。
-// body: {currentPassword}；未设置密码时幂等成功（hasPassword=false）。
+// passwordRemove DELETE —— body: {currentPassword}；未设置密码时幂等成功，
 // 没有 Passkey 时不得移除（否则账号再没有任何登录方式）→ 409。
 func (h *authHandler) passwordRemove(w http.ResponseWriter, r *http.Request, uid string) {
 	var req struct {
@@ -770,10 +767,8 @@ func (h *authHandler) passwordRemove(w http.ResponseWriter, r *http.Request, uid
 	writeJSON(w, 200, map[string]any{"ok": true, "hasPassword": false})
 }
 
-// ---------- 恢复码 ----------
-
-// recoveryLogin POST /v1/auth/recovery/login —— username + code → 会话 Cookie；成功后该码作废。
-// 限速：10/min/IP + 10/min/username（小写）；超限 429 + Retry-After: 60（见 ratelimit.go）。
+// 恢复码：recoveryLogin POST /v1/auth/recovery/login —— username + code → 会话 Cookie，成功后
+// 该码作废。限速 10/min/IP + 10/min/username（小写），超限 429 + Retry-After（见 ratelimit.go）。
 func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
