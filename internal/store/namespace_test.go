@@ -217,3 +217,31 @@ func TestNamespaceDeleteRequiresForceWhenNotEmpty(t *testing.T) {
 		t.Fatalf("被拒后命名空间应还在: %v", err)
 	}
 }
+
+func TestGetNamespaceBySlug(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	created, err := db.CreateNamespace(ctx, "slug-probe", "Slug Probe")
+	if err != nil {
+		t.Fatalf("create namespace: %v", err)
+	}
+	got, err := db.GetNamespaceBySlug(ctx, "slug-probe")
+	if err != nil {
+		t.Fatalf("get namespace by slug: %v", err)
+	}
+	if got.ID != created.ID || got.Slug != "slug-probe" || got.Name != "Slug Probe" ||
+		got.ResourceVersion != created.ResourceVersion || got.CreatedAt != created.CreatedAt {
+		t.Fatalf("按 slug 往返不一致: got %+v, want %+v", got, created)
+	}
+	if got.CapabilityCount != 0 || got.NodeCount != 0 || got.SourceCount != 0 || got.EdgeCount != 0 {
+		t.Fatalf("单行读只读身份列，计数必须恒 0: %+v", got)
+	}
+
+	if _, err := db.GetNamespaceBySlug(ctx, "no-such-slug"); !errors.Is(err, ErrNamespaceNotFound) {
+		t.Fatalf("不存在的 slug 应 ErrNamespaceNotFound, got %v", err)
+	}
+	if _, err := db.GetNamespaceBySlug(ctx, AllNamespaces); !errors.Is(err, ErrNamespaceRequired) {
+		t.Fatalf("%q 应 ErrNamespaceRequired, got %v", AllNamespaces, err)
+	}
+}

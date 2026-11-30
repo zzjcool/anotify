@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/yamldoc"
@@ -164,7 +165,7 @@ func decodeWriteEnvelopeBytes(r *http.Request, raw []byte, wantKind string, spec
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&top); err != nil {
-		return meta, unknownFieldError(err)
+		return meta, strictJSONError(err, raw, &top, "")
 	}
 
 	if top.Status != nil && !isEmptyJSON(top.Status) {
@@ -196,7 +197,7 @@ func decodeWriteEnvelopeBytes(r *http.Request, raw []byte, wantKind string, spec
 		d := json.NewDecoder(bytes.NewReader(top.Spec))
 		d.DisallowUnknownFields()
 		if err := d.Decode(specDst); err != nil {
-			return meta, unknownFieldError(err)
+			return meta, strictJSONError(err, top.Spec, specDst, "spec")
 		}
 	}
 	return meta, nil
@@ -294,10 +295,16 @@ func decodeObjectMeta(raw json.RawMessage, allowed map[string]bool) (objectMeta,
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return objectMeta{}, errStatus(http.StatusBadRequest, reasonBadRequest, "metadata must be an object")
 	}
-	for k := range m {
+	allowedKeys := make([]string, 0, len(allowed))
+	for k := range allowed {
+		allowedKeys = append(allowedKeys, k)
+	}
+	sort.Strings(allowedKeys)
+	for _, k := range sortedJSONKeys(m) {
 		if !allowed[k] {
-			return objectMeta{}, errStatus(http.StatusBadRequest, reasonUnknownField,
-				fmt.Sprintf("metadata.%s is not writable", k))
+			field := "metadata." + k
+			msg := jsonUnknownFieldMessage(k, allowedKeys)
+			return objectMeta{}, jsonStatusError(reasonUnknownField, jsonLocated(field, msg), field, msg)
 		}
 	}
 	var meta objectMeta
@@ -338,17 +345,6 @@ func isEmptyJSON(raw json.RawMessage) bool {
 		return true
 	}
 	return false
-}
-
-// unknownFieldError 把 encoding/json 的严格解码错误翻成 400：契约要的是机器码
-// unknown_field + 可读 message，不把随 Go 版本漂移的原始错误文本回给客户端。
-func unknownFieldError(err error) error {
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(err, &typeErr) {
-		return errStatus(http.StatusBadRequest, reasonBadRequest,
-			fmt.Sprintf("field %q must be %s", typeErr.Field, typeErr.Type.String()))
-	}
-	return errStatus(http.StatusBadRequest, reasonUnknownField, err.Error())
 }
 
 // checkMetaNamespace 校验 body 里的 metadata.namespace 与路径/上下文一致（§3.2）。

@@ -39,6 +39,7 @@ const (
 	reasonImmutableField          = "immutable_field"
 	reasonTooManyRequests         = "TooManyRequests"
 	reasonValueInvalid            = "value_invalid"
+	reasonInvalidJSON             = "invalid_json"
 )
 
 type statusDoc struct {
@@ -223,6 +224,8 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		writeStatus(w, http.StatusNotFound, "version_not_found", err.Error(), nil)
 	case errors.Is(err, store.ErrPlaybookInstallMismatch):
 		writeStatus(w, http.StatusConflict, "install_conflict", err.Error(), nil)
+	case errors.Is(err, store.ErrPlaybookTasksInFlight):
+		writeStatus(w, http.StatusConflict, "in_flight_tasks", err.Error(), nil)
 	// #551：回执早于「安装时快照」（没有 pinned 行）→ 409 而不是 404：release 存在，只是装得更早。
 	case errors.Is(err, store.ErrPlaybookSnapshotMissing):
 		writeStatus(w, http.StatusConflict, "no_snapshot",

@@ -47,8 +47,8 @@ type App struct {
 
 // WaitBackground 阻塞到 NewApp 启动的所有后台循环返回（前提：先取消传给 NewApp 的 ctx）。
 //
-// 生产入口 cmd/server 不关库（进程直接退出），所以不需要调用；需要「关库」的调用方
-// （测试夹具 / 将来的优雅停机）必须先 cancel 再 WaitBackground 再 db.Close。
+// 生产入口 cmd/server 的收尾顺序是 http.Server.Shutdown（先关入口）→ cancel → WaitBackground →
+// db.Close；任何要「关库」的调用方都得走同一顺序，否则后台写者撞 sql: database is closed（#259 / #340）。
 func (a *App) WaitBackground() {
 	if a == nil {
 		return
@@ -60,11 +60,6 @@ func (a *App) WaitBackground() {
 func (a *App) trackBackground() func() {
 	a.background.Add(1)
 	return a.background.Done
-}
-
-// NewMux 装配完整应用：/v1/* 动态 API（no-store），其余静态资源（CDN 缓存分级）。
-func NewMux(cfg Config) http.Handler {
-	return NewApp(context.Background(), cfg).Handler
 }
 
 // NewApp 装配完整应用（含后台派发 / cron / 租约三条循环）。

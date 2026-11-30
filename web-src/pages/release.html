@@ -110,7 +110,7 @@
 <script>
   (() => {
     const { api, ready, nsPath, readScope: getScope, el: dom, loadErrorNode, copyText,
-      confirmDanger, openModal, closeModal, loginHref } = Anotify;
+      confirmDanger, requestUninstall, openModal, closeModal, loginHref } = Anotify;
     const t = (key, vars = {}) => {
       let value = window.AnotifyI18n[key] || key;
       for (const [name, text] of Object.entries(vars)) value = value.replaceAll("{" + name + "}", text);
@@ -383,7 +383,10 @@
       if (!(await confirmDanger({ body: t("release.uninstall_confirm", { release }) }))) return;
       $("rd-uninstall").disabled = true;
       try {
-        await api(path("/releases/" + encodeURIComponent(release)), { method: "DELETE" });
+        const done = await requestUninstall(force => api(
+          path("/releases/" + encodeURIComponent(release) + (force ? "?force=true" : "")),
+          { method: "DELETE" }));
+        if (!done) { $("rd-uninstall").disabled = false; return; }
         await load();
       } catch (error) {
         $("rd-uninstall").disabled = false;

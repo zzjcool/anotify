@@ -1,17 +1,16 @@
 package server
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// adminHandler 包装管理后台的 /v1/admin/* HTTP 端点。
-// 所有端点要求登录会话（sessMW）+ 超管权限（AdminMiddleware），
+// adminHandler 包装管理后台的 /v1/admin/* 端点：登录会话（sessMW）+ 超管权限（AdminMiddleware），
 // 由 mux 装配时统一套上（见 mux.go）。
 type adminHandler struct {
 	db  *store.DB
@@ -163,18 +162,16 @@ func (h *adminHandler) listUsers(w http.ResponseWriter, r *http.Request) {
 
 // GET /v1/admin/users/{id} —— 单用户详情（含实体计数）。
 func (h *adminHandler) getUser(w http.ResponseWriter, r *http.Request, id string) {
-	all, err := h.db.ListUsersWithStats(r.Context())
+	u, err := h.db.UserWithStatsByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, 404, "用户不存在")
+		return
+	}
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	for _, u := range all {
-		if u.ID == id {
-			writeJSON(w, 200, toAdminUserOut(u))
-			return
-		}
-	}
-	writeErr(w, 404, "用户不存在")
+	writeJSON(w, 200, toAdminUserOut(u))
 }
 
 // PATCH /v1/admin/users/{id} —— 改用户角色或禁用状态（body: {role?, disabled?}）。
@@ -227,10 +224,26 @@ type adminErr struct {
 
 func (e adminErr) Error() string { return e.msg }
 
+// adminWriteErr 把条件写（#597）的错误映射成 404 / 409 / 500（msg 由调用方给）。
+func adminWriteErr(err error, lastAdminMsg string) *adminErr {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, store.ErrLastAdmin):
+		return &adminErr{409, lastAdminMsg}
+	case errors.Is(err, store.ErrNotFound):
+		return &adminErr{404, "用户不存在"}
+	default:
+		return &adminErr{500, err.Error()}
+	}
+}
+
 // applyRoleChange 执行角色变更校验与持久化。
 // - 角色必须是 admin/member
 // - 不能改自己的角色（防误操作把自己降权锁死）
-// - 降权最后一个 admin 前先确保还有其他 admin（防误删唯一超管）
+// - 降权会留下 0 个**启用的** admin → 409
+// #597：防降权到 0 个超管的判定必须与写在同一条 UPDATE（store.UpdateUserRoleGuarded），否则两个 admin
+// 并发互降时两边都读到旧计数、两条 UPDATE 都落库 → 0 个 admin。
 func (h *adminHandler) applyRoleChange(r *http.Request, id, role string, actorID string) *adminErr {
 	switch role {
 	case store.RoleAdmin, store.RoleMember:
@@ -240,28 +253,8 @@ func (h *adminHandler) applyRoleChange(r *http.Request, id, role string, actorID
 	if id == actorID {
 		return &adminErr{409, "不能修改自己的角色"}
 	}
-	// 降权最后一个 admin 需拦截
-	if role == store.RoleMember {
-		target, err := h.db.GetUserByID(id)
-		if err != nil {
-			return &adminErr{404, "用户不存在"}
-		}
-		if target.Role == store.RoleAdmin {
-			cnt, err := h.db.AdminCount(r.Context())
-			if err != nil {
-				return &adminErr{500, err.Error()}
-			}
-			if cnt <= 1 {
-				return &adminErr{409, "至少保留一个超级管理员，无法降权最后一个 admin"}
-			}
-		}
-	}
-	n, err := h.db.UpdateUserRole(r.Context(), id, role)
-	if err != nil {
-		return &adminErr{500, err.Error()}
-	}
-	if n == 0 {
-		return &adminErr{404, "用户不存在"}
+	if err := h.db.UpdateUserRoleGuarded(r.Context(), id, role); err != nil {
+		return adminWriteErr(err, "至少保留一个超级管理员，无法降权最后一个 admin")
 	}
 	slog.Info("admin: user role changed",
 		"event", "admin.user.role_changed",
@@ -284,32 +277,14 @@ func (h *adminHandler) setDisabled(w http.ResponseWriter, r *http.Request, id st
 
 // applyDisabledChange 执行禁用/启用校验与持久化。
 // - 不能禁用自己
-// - 禁用最后一个 admin 需拦截（防误锁唯一超管）
+// - 禁用会留下 0 个**启用的** admin → 409
+// #597：同 applyRoleChange（store.UpdateUserDisabledGuarded）。
 func (h *adminHandler) applyDisabledChange(r *http.Request, id string, disabled bool, actorID string) *adminErr {
 	if id == actorID {
 		return &adminErr{409, "不能禁用自己的账户"}
 	}
-	if disabled {
-		target, err := h.db.GetUserByID(id)
-		if err != nil {
-			return &adminErr{404, "用户不存在"}
-		}
-		if target.Role == store.RoleAdmin {
-			cnt, err := h.db.AdminCount(r.Context())
-			if err != nil {
-				return &adminErr{500, err.Error()}
-			}
-			if cnt <= 1 {
-				return &adminErr{409, "至少保留一个启用的超级管理员，无法禁用最后一个 admin"}
-			}
-		}
-	}
-	n, err := h.db.UpdateUserDisabled(r.Context(), id, disabled)
-	if err != nil {
-		return &adminErr{500, err.Error()}
-	}
-	if n == 0 {
-		return &adminErr{404, "用户不存在"}
+	if err := h.db.UpdateUserDisabledGuarded(r.Context(), id, disabled); err != nil {
+		return adminWriteErr(err, "至少保留一个启用的超级管理员，无法禁用最后一个 admin")
 	}
 	// API Key 缓存也要失效（#254）：ValidateKey 的缓存命中路径不查库，
 	// 不 bump 的话"禁用后 key 还能用"会一直持续到条目自然过期（**默认 60s**，
@@ -336,11 +311,10 @@ func (h *adminHandler) applyDisabledChange(r *http.Request, id string, disabled 
 // 事件中心里没有"消息"这个实体，硬留着只能返回空列表。
 // 管理后台前端因此无需改动，只是看到的内容从"推过的通知"变成"进来的事件"。
 func (h *adminHandler) listMessages(w http.ResponseWriter, r *http.Request) {
-	limit := 50
-	if q := r.URL.Query().Get("limit"); q != "" {
-		if n, err := strconv.Atoi(q); err == nil && n > 0 && n <= 500 {
-			limit = n
-		}
+	limit, msg := pageLimitPlain(r)
+	if msg != "" {
+		writeErr(w, 400, msg)
+		return
 	}
 	events, err := h.db.ListGlobalEvents(r.Context(), limit)
 	if err != nil {
