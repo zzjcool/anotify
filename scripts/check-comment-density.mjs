@@ -35,9 +35,9 @@ export const BASELINE = {
 	"schemaVersion": 3,
 	"measuredAt": "2026-11-30",
 	"doc": 8295,
-	"impl": 34533,
-	"codeLines": 310343,
-	"files": 819,
+	"impl": 34526,
+	"codeLines": 316711,
+	"files": 835,
 	"dirs": {
 		".": 86,
 		".github/workflows": 107,
@@ -117,7 +117,7 @@ export const BASELINE = {
 		"web-src": 3,
 		"web-src/layouts": 98,
 		"web-src/locales": 49,
-		"web-src/pages": 2281,
+		"web-src/pages": 2275,
 		"web/fonts": 31
 	},
 	"dense": {
