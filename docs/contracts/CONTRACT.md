@@ -1106,7 +1106,7 @@ sources ──< source_targets(source_id, capability_id, params) >── capabil
 { "type": "upgrade_ack", "ok": true, "version": "1.5.0+3fd5a59", "error": "" }
 // 自升级的回执（响应中枢的 upgrade 帧）。失败时 ok:false + error，取值可判别：
 //   bad_sha（校验失败）| need_root（无权限写目标）| download_failed |
-//   not_supported（本平台不支持自替换，如容器内只读 FS）
+//   not_supported（本平台不支持自替换，如容器内只读 FS）| drain_unconfirmed（排空未完成，不替换）
 // 成功替换后：先回本帧，再 syscall.Exit(0)（systemd Restart=always 拉起新版本）。
 // need_root 时**不退出**——否则节点直接掉线，用户连那条提示都拿不到。
 // 中枢收到本帧：成功用它里的 version 更新 nodes.agent_version/agent_commit，
@@ -1217,7 +1217,7 @@ sources ──< source_targets(source_id, capability_id, params) >── capabil
 | `agentVersion` / `agentCommit` | 每台节点 | 当前实跑的版本（来自 `hello`；空 = 老 agent 未上报） |
 | `agentUpgrade` | 每台节点（对象，**恒存在**） | 最后一次升级尝试，默认 `{"status":"","targetVersion":"","error":"","at":0}`；落库在 `nodes.agent_upgrade`（`+migration 3`） |
 | → `status` | | `""` 从未尝试 / `sent` 已下发等 ack / `ok` ack 成功 / `failed` ack 失败 |
-| → `error` | | 失败码，与 agent 侧一致：`need_root` / `bad_sha` / `download_failed` / `not_supported` |
+| → `error` | | 失败码，与 agent 侧一致：`need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed` |
 | → `targetVersion` | | 这次尝试的目标版本 |
 | → `at` | | `sent` / `ok` / `failed` 的时刻（unix 秒） |
 

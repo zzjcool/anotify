@@ -1498,6 +1498,7 @@ nodes:
       bad_sha: The hub binary may have been tampered with — refused
       download_failed: The node could not download the agent binary
       not_supported: This platform does not support replacing itself (e.g. a read-only filesystem inside a container)
+      drain_unconfirmed: 'The node could not finish draining (process groups not yet reaped); the binary was not replaced and the node resumed work'
       node_offline: 'The node is offline — cannot reach it'
       agent_binary_unavailable: The hub does not ship an agent binary
   status:

@@ -3999,13 +3999,14 @@
 	 * 三种码的来源不同，必须都接：
 	 *   · `node_offline` / `agent_binary_unavailable` —— POST 的 409 / 501（Anotify.api 抛出
 	 *     的 err.detail 是响应里的 error 串）；
-	 *   · `need_root` / `bad_sha` / `download_failed` / `not_supported` —— 节点 upgrade_ack
+	 *   · `need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed` —— 节点 upgrade_ack
 	 *     失败后被中枢落库到 `nodes.agent_upgrade.error`，随节点列表读回。 */
 	const UPGRADE_ERROR_CODES = [
 		"need_root",
 		"bad_sha",
 		"download_failed",
 		"not_supported",
+		"drain_unconfirmed",
 		"node_offline",
 		"agent_binary_unavailable",
 	];

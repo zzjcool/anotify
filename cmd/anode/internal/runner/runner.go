@@ -170,7 +170,7 @@ type Runner struct {
 	running        map[string]*Attempt
 	tokens         map[string]*Attempt
 	slots          []*slotEntry
-	recovering     map[string]bool
+	recovering     map[string]resultstore.Record
 	recoveryStop   chan struct{}
 	history        map[string]*slotRecord
 	historyOrder   []string
@@ -178,6 +178,8 @@ type Runner struct {
 	pendingCxl     map[string]*protocol.CancelAckFrame
 	draining       bool
 	closed         bool
+	terminating    bool
+	lastDrainLog   time.Time
 	wg             sync.WaitGroup
 }
 
@@ -244,7 +246,7 @@ func New(opts Options) (*Runner, error) {
 		reservations: map[string]*reservation{},
 		running:      map[string]*Attempt{},
 		tokens:       map[string]*Attempt{},
-		recovering:   map[string]bool{},
+		recovering:   map[string]resultstore.Record{},
 		recoveryStop: make(chan struct{}),
 		history:      map[string]*slotRecord{},
 		pending:      map[string]*pendingResult{},
@@ -290,6 +292,43 @@ func (r *Runner) Draining() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.draining
+}
+
+// MarkTerminating 标记进程已进入停服收尾（SIGTERM 已到）：此后的 CancelDrain 不再恢复接单。
+//
+// 不能用 closed 代替：closed 要等到 Close，而停服先跑 30s Drain + 5s 网关收尾，
+// 那个窗口里还在退出的节点会被一次升级回滚重新开闸（#795 review）。
+func (r *Runner) MarkTerminating() {
+	r.mu.Lock()
+	r.terminating = true
+	r.mu.Unlock()
+}
+
+// CancelDrain 撤销 Drain 置上的 draining：升级没走完（下载/校验/替换失败、drain 未确认）时恢复接单。
+//
+// 已经在退出的节点不恢复：进程马上消失，恢复接单只会接一堆干不完的活。
+func (r *Runner) CancelDrain(reason string) {
+	r.mu.Lock()
+	resumed := r.draining && !r.closed && !r.terminating
+	if resumed {
+		r.draining = false
+	}
+	r.mu.Unlock()
+	if resumed {
+		r.logf("runner: 恢复接单（draining=false）：%s", reason)
+	}
+}
+
+func (r *Runner) logNotServing(kind, taskID string) {
+	now := r.clk.Now()
+	r.mu.Lock()
+	quiet := !r.lastDrainLog.IsZero() && now.Sub(r.lastDrainLog) < time.Second
+	r.lastDrainLog = now
+	r.mu.Unlock()
+	if quiet {
+		return
+	}
+	r.logf("runner: 正在 draining/退出，忽略 %s（task=%s）：升级失败后长期如此说明节点没恢复接单", kind, taskID)
 }
 
 // Instances 返回真实物理槽位快照（hello / config.applied 用）：空槽 busy=false；reservation
@@ -360,7 +399,7 @@ func (r *Runner) Recover() error {
 			continue
 		}
 		if rec.PGID <= 0 || !groupAlive(rec.PGID) {
-			r.reapRecovered(rec)
+			r.recordRecoveredReap(rec)
 			continue
 		}
 		r.mu.Lock()
@@ -378,8 +417,8 @@ func (r *Runner) Recover() error {
 		slot.reservedAt = r.clk.Now()
 		r.addHistoryLocked(&slotRecord{taskID: rec.TaskID, attempt: rec.Attempt, leaseID: rec.LeaseID, slot: *rec.Slot, reaped: false})
 		key := resultKey(rec.TaskID, rec.Attempt)
-		if !r.recovering[key] {
-			r.recovering[key] = true
+		if _, live := r.recovering[key]; !live {
+			r.recovering[key] = rec
 			r.wg.Add(1)
 			go r.watchRecovered(rec)
 		}
@@ -451,6 +490,12 @@ func (r *Runner) watchRecovered(rec resultstore.Record) {
 		case <-r.recoveryStop:
 			return
 		case <-ticker.C:
+			r.mu.Lock()
+			_, live := r.recovering[resultKey(rec.TaskID, rec.Attempt)]
+			r.mu.Unlock()
+			if !live {
+				return
+			}
 			if !groupAlive(rec.PGID) {
 				r.reapRecovered(rec)
 				return
@@ -499,17 +544,34 @@ func (r *Runner) reclaimGroup(pgid int) {
 		}
 		_ = syscall.Kill(-pgid, syscall.SIGKILL)
 		if !waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, r.recoveryStop) {
-			r.logf("runner: 历史进程组 %d SIGKILL 后仍未确认消失（#750），下次启动再查", pgid)
+			select {
+			case <-r.recoveryStop:
+			default:
+				r.logf("runner: 历史进程组 %d SIGKILL 后仍未确认消失（#750），下次启动再查", pgid)
+			}
 		}
 	}()
 }
 
 func (r *Runner) reapRecovered(rec resultstore.Record) {
+	key := resultKey(rec.TaskID, rec.Attempt)
+	r.mu.Lock()
+	_, live := r.recovering[key]
+	if live {
+		delete(r.recovering, key)
+	}
+	r.mu.Unlock()
+	if !live {
+		return
+	}
+	r.recordRecoveredReap(rec)
+}
+
+func (r *Runner) recordRecoveredReap(rec resultstore.Record) {
 	if err := r.opts.Results.MarkReaped(rec.TaskID, rec.Attempt, true); err != nil {
 		r.logf("runner: 持久化历史回收失败：%v", err)
 	}
 	r.mu.Lock()
-	delete(r.recovering, resultKey(rec.TaskID, rec.Attempt))
 	r.addHistoryLocked(&slotRecord{taskID: rec.TaskID, attempt: rec.Attempt, leaseID: rec.LeaseID, slot: *rec.Slot, reaped: true})
 	slot := r.ensureSlotLocked(*rec.Slot)
 	if slot.taskID == rec.TaskID && slot.attempt == rec.Attempt && slot.leaseID == rec.LeaseID && slot.running {
@@ -528,6 +590,7 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 	r.mu.Lock()
 	if r.draining || r.closed {
 		r.mu.Unlock()
+		r.logNotServing("task.dispatch", f.TaskID)
 		return
 	}
 	r.pruneReservationsLocked()
@@ -650,6 +713,7 @@ func (r *Runner) HandleLeaseGrant(f *protocol.LeaseGrantFrame) {
 	r.mu.Lock()
 	if r.draining || r.closed {
 		r.mu.Unlock()
+		r.logNotServing("lease.grant", f.TaskID)
 		return
 	}
 	res, ok := r.reservations[f.TaskID]
@@ -945,31 +1009,96 @@ func (r *Runner) Drain(ctx context.Context) {
 	for _, res := range reservations {
 		r.releaseSlotLocked(res.slot, res.art.Metadata.Name)
 	}
+	recovered := make([]resultstore.Record, 0, len(r.recovering))
+	for _, rec := range r.recovering {
+		recovered = append(recovered, rec)
+	}
 	r.mu.Unlock()
 	for _, att := range running {
 		att.stopForCancel(protocol.CancelReasonInfra, r.opts.TermGrace)
 	}
+	unreaped := make([]string, 0, len(running)+len(recovered))
 	for _, att := range running {
-		select {
-		case <-att.done:
-			// Upgrade/exit drain is also a historical physical reap event. Send it
-			// synchronously before allowing binary replacement and restart.
-			r.sendCancelAck(&protocol.CancelAckFrame{
-				Type: protocol.FrameCancelAck, TaskID: att.taskID, Attempt: att.attempt,
-				LeaseID: att.leaseID, Slot: intPtr(att.slot),
-				ProcessGroupReaped: att.groupReapedNow(),
-			})
-		case <-ctx.Done():
-			return
+		if !drainAttemptFinished(att, ctx) {
+			unreaped = append(unreaped, fmt.Sprintf("%s#%d pgid=%d", att.taskID, att.attempt, att.pgidValue()))
+			continue
 		}
+		// Upgrade/exit drain is also a historical physical reap event. Send it
+		// synchronously before allowing binary replacement and restart.
+		r.sendCancelAck(&protocol.CancelAckFrame{
+			Type: protocol.FrameCancelAck, TaskID: att.taskID, Attempt: att.attempt,
+			LeaseID: att.leaseID, Slot: intPtr(att.slot),
+			ProcessGroupReaped: att.groupReapedNow(),
+		})
+	}
+	if len(recovered) > 0 {
+		stop, release := drainStopFromCtx(ctx)
+		defer release()
+		grace := r.opts.TermGrace
+		if grace <= 0 {
+			grace = 5 * time.Second
+		}
+		for _, rec := range recovered {
+			if rec.PGID <= 0 || !groupAlive(rec.PGID) {
+				r.reapRecovered(rec)
+				continue
+			}
+			_ = syscall.Kill(-rec.PGID, syscall.SIGTERM)
+			if !waitGroupGone(rec.PGID, grace, reapConfirmInterval, stop) {
+				_ = syscall.Kill(-rec.PGID, syscall.SIGKILL)
+				if !waitGroupGone(rec.PGID, reapConfirmWindow, reapConfirmInterval, stop) {
+					unreaped = append(unreaped, fmt.Sprintf("%s#%d pgid=%d", rec.TaskID, rec.Attempt, rec.PGID))
+					continue
+				}
+			}
+			r.reapRecovered(rec)
+		}
+	}
+	if len(unreaped) > 0 {
+		r.logf("runner: drain 未完成：%d 个执行/残留进程组未确认退出（%s）", len(unreaped), strings.Join(unreaped, ", "))
 	}
 }
 
+// drainAttemptFinished 在 ctx 与 done 同时 ready 时收尾优先，否则会随机漏发 processGroupReaped ack（#795 review）。
+func drainAttemptFinished(att *Attempt, ctx context.Context) bool {
+	select {
+	case <-att.done:
+		return true
+	default:
+	}
+	select {
+	case <-att.done:
+		return true
+	case <-ctx.Done():
+	}
+	select {
+	case <-att.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func drainStopFromCtx(ctx context.Context) (<-chan struct{}, func()) {
+	stop := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(stop) }) }
+	context.AfterFunc(ctx, release)
+	return stop, release
+}
+
 // Close 等待所有 attempt 收尾（进程组回收）。
+//
+// 先关 recoveryStop 再等：历史残留观察者只在 recoveryStop 关闭时退出，进程组卡在
+// 「SIGKILL 后仍未消失」时它们永不退出；反过来先等 wg，Close 就要烧满整个 ctx 才换到
+// 同一结论。Drain 已经做过有界确认，确认不了的事实由持久记录（reaped=false + pgid）
+// 交给下次启动核查，所以退出时不等观察者（#795 review）。
 func (r *Runner) Close(ctx context.Context) {
 	r.mu.Lock()
-	if !r.closed {
-		r.closed = true
+	r.closed = true
+	select {
+	case <-r.recoveryStop:
+	default:
 		close(r.recoveryStop)
 	}
 	r.mu.Unlock()
@@ -981,7 +1110,6 @@ func (r *Runner) Close(ctx context.Context) {
 	}
 }
 
-// budgetLocked 返回当前有效总槽数（缩预算后仍保留存量占用记录）。
 func (r *Runner) budgetLocked() (int, protocol.Limits) {
 	total, limits, _ := r.budgetTotalLocked()
 	return total, limits
