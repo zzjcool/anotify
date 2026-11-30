@@ -287,6 +287,9 @@ func (h *Hub) dispatchTerminalOutcome(ctx context.Context, taskID string) {
 		h.log.Warn("terminal outcome: read task failed", "task_id", taskID, "err", err)
 		return
 	}
+	if err := h.router.OnTaskTerminal(ctx, task); err != nil {
+		h.log.Warn("join: settle failed", "task_id", taskID, "err", err)
+	}
 	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled {
 		if err := h.router.DispatchFailure(ctx, task); err != nil {
 			h.log.Warn("terminal outcome: failure backstop failed", "task_id", taskID, "err", err)

@@ -421,6 +421,9 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	app.runBackgroundLoop(ctx, "lease", func(loopCtx context.Context) error {
 		return sweeper.Run(loopCtx, lease.DefaultInterval)
 	})
+	app.runBackgroundLoop(ctx, "join", func(loopCtx context.Context) error {
+		return runJoinSweeper(loopCtx, router, joinSweepInterval)
+	})
 	// 派发预算（CONTRACT.md A7）：route.Router 每次派发都判，这里把生效值写进启动日志。
 	slog.Info("dispatch budgets configured",
 		"event", "server.budget.configured",
@@ -633,6 +636,30 @@ func (a *App) runBackgroundLoop(ctx context.Context, name string, run func(conte
 			"error", err.Error(),
 		)
 	}()
+}
+
+const joinSweepInterval = 2 * time.Second
+
+func runJoinSweeper(ctx context.Context, router *route.Router, interval time.Duration) error {
+	if interval <= 0 {
+		interval = joinSweepInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if _, err := router.DispatchJoins(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("join sweep failed",
+					"event", "server.join.sweep_failed",
+					"loop", "join",
+					"error", err.Error(),
+				)
+			}
+		}
+	}
 }
 
 // eventRetentionSource* 是 server.retention.* 日志里 `source` 字段的封闭取值。

@@ -829,7 +829,6 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_manifests_capability
 -- 产物对象行两段扫描各配一个部分索引：到期扫描（purged_at IS NULL，按 created_at,id 取前 N）
 -- 与回收扫描（purged_at 非空）都以索引前缀为工作集；uploads 的 NOT EXISTS 复核靠 object_id 索引。
 -- +migration 14 artifact_object_reclaim
--- 对象行两段扫描（到期 / 回收）各配一个部分索引：代价跟工作集走，不跟历史上传总数走（到期扫描的过滤与排序都落在索引上）。
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_live
     ON task_artifact_objects(created_at, id) WHERE purged_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_purged
@@ -856,5 +855,21 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
 
--- +migration 19 poll_lease
-ALTER TABLE sources ADD COLUMN poll_lease_until INTEGER; -- 跨进程轮询租约（#805）：持租到期时刻（unix 秒），空 = 无人持租
+-- +migration 19 task_join
+CREATE TABLE IF NOT EXISTS task_joins (
+    parent_task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    namespace_id   TEXT NOT NULL,
+    trace_id       TEXT NOT NULL,
+    policy         TEXT NOT NULL CHECK (policy IN ('all_settled','all_succeeded','first_succeeded')),
+    to_ref         TEXT NOT NULL,
+    join_task_id   TEXT,
+    settled_at     INTEGER,
+    created_at     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_joins_open ON task_joins(created_at) WHERE settled_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS task_join_members (
+    parent_task_id TEXT NOT NULL REFERENCES task_joins(parent_task_id) ON DELETE CASCADE,
+    task_id        TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    PRIMARY KEY (parent_task_id, task_id)
+);
