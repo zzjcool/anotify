@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/internal/protocol"
+	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/store"
 	"github.com/zzjcool/anotify/internal/ws"
 )
@@ -23,10 +24,9 @@ import (
 //
 // 分工与纪律（api-conventions §7.6 / §7.7、W6、A1/G3-D3）：
 //
-//   - Task 是**系统对象**：只有 dispatcher / ingress 建行，HTTP 面没有 POST / DELETE，
-//     `spec` 不可变（没有 PATCH）。所以本文件不出现 decodeWriteEnvelope / CAS 令牌：
-//     没有可写面就没有并发控制问题。`metadata.resourceVersion` **刻意不下发**——
-//     tasks 表没有 resource_version 列，编一个假令牌会让客户端以为可以拿它做 CAS。
+//   - Task 是**系统对象**：只有 dispatcher / ingress 建行；唯一的写入口是
+//     `POST …/tasks/{id}/rerun`（建**新**行，原行不变），没有 PATCH / DELETE / CAS 令牌
+//     （`metadata.resourceVersion` 也刻意不下发：tasks 没有该列，假令牌会被当成 CAS 用）。
 //   - status **从事实派生**（S2）：全部来自 tasks 行的投影，不落库、不需要 reconciler。
 //     没事实的字段一律 null / 省略（S1/E1：未声明 version 不公开 0，不造 digest）。
 //   - 日志的真相在**节点**上（A1/G3-D3）：中枢只转发一次 logs_request，不落库、不缓存。
@@ -83,6 +83,7 @@ func (a *taskAPI) register(mux *http.ServeMux) {
 	route("GET "+tasksPath+"/{taskId}", a.get)
 	route("POST "+tasksPath+"/{taskId}/cancel", a.cancel)
 	route("POST "+tasksPath+"/{taskId}/abandon", a.abandon)
+	route("POST "+tasksPath+"/{taskId}/rerun", a.rerun)
 	route("GET "+tasksPath+"/{taskId}/logs", a.logs)
 	route("GET "+tasksPath+"/{taskId}/emissions", a.emissions)
 	// 运行产物下载（#332 / A1 §4）：Task 子资源，仍走会话鉴权 + no-store；
@@ -90,6 +91,7 @@ func (a *taskAPI) register(mux *http.ServeMux) {
 	// reported result 的 ResultRef），字节只从 deps.Spool 读，绝不 fallback 宿主文件。
 	route("GET "+tasksPath+"/{taskId}/artifacts/{sha256}", newArtifactDownloadAPI(a.d).get)
 	route("GET "+nsEventsPath, a.events)
+	route("POST "+nsEventsPath+"/{eventId}/replay", a.replayEvent)
 	route("GET "+nsTracePath, a.trace)
 	route("GET "+consoleEventsPath, a.consoleEvents)
 }
@@ -130,7 +132,7 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]apiEnvelope, 0, len(rows))
 	for _, t := range rows {
-		items = append(items, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns)))
+		items = append(items, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns), nil))
 	}
 	writeList(w, http.StatusOK, "TaskList", listMeta{}, items)
 }
@@ -156,7 +158,12 @@ func (a *taskAPI) get(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	writeEnvelope(w, http.StatusOK, taskEnvelope(task, a.d.namespaceDisplay(r.Context(), ns)))
+	attempts, aerr := a.d.DB.ListTaskAttempts(r.Context(), id)
+	if aerr != nil {
+		writeAPIError(w, aerr)
+		return
+	}
+	writeEnvelope(w, http.StatusOK, taskEnvelope(task, a.d.namespaceDisplay(r.Context(), ns), attempts))
 }
 
 // ---------- POST …/tasks/{taskId}/cancel · /abandon ----------
@@ -249,14 +256,107 @@ func (a *taskAPI) requestStop(w http.ResponseWriter, r *http.Request, intent sto
 	if gerr != nil {
 		updated = task
 	}
-	if updated.Phase == store.TaskAbandoned && a.d.Router != nil {
+	if (updated.Phase == store.TaskAbandoned || updated.Phase == store.TaskCancelled) && a.d.Router != nil {
 		if derr := a.d.Router.DispatchFailure(r.Context(), updated); derr != nil {
-			a.d.logger().Warn("task abandon: failure backstop failed",
-				"event", "task.abandon.fact_failed",
+			a.d.logger().Warn("task stop: failure backstop failed",
+				"event", "task.stop.fact_failed",
 				"namespace", ns, "task_id", id, "error", derr.Error())
 		}
 	}
-	writeEnvelope(w, http.StatusOK, taskEnvelope(updated, a.d.namespaceDisplay(r.Context(), ns)))
+	writeEnvelope(w, http.StatusOK, taskEnvelope(updated, a.d.namespaceDisplay(r.Context(), ns), nil))
+}
+
+type taskRerunRequest struct {
+	Version int `json:"version,omitempty"`
+}
+
+func (a *taskAPI) rerun(w http.ResponseWriter, r *http.Request) {
+	ns, err := a.d.authorizePathNamespace(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	id, err := taskPathID(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	var body taskRerunRequest
+	if err := decodeActionBody(r, &body); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if body.Version < 0 {
+		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest,
+			"version must be ≥ 0 (0 = live version)"))
+		return
+	}
+	orig, err := a.d.DB.GetTask(r.Context(), ns, id)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	name := strings.TrimSpace(orig.Capability)
+	if name == "" {
+		writeAPIError(w, errStatus(http.StatusConflict, reasonConflict,
+			fmt.Sprintf("%s: 任务 %s 没有能力名，无法确定要重跑什么", store.ErrTaskNotRerunnable, orig.ID)))
+		return
+	}
+	target, err := a.rerunTargetVersion(r.Context(), ns, name, body.Version)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	input, err := rerunParamInput(orig)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	// 输入只有一份（原任务钉住的那份），但要按**目标版本**的契约归一：不合契约 → 400 + causes。
+	params, prune := route.PrepareParams(target.Spec.Params, input)
+	if prune != nil {
+		writeAPIError(w, capabilityParamError(prune))
+		return
+	}
+	created, err := a.d.DB.CreateRerunTask(r.Context(), store.RerunInputs{
+		NamespaceID:    ns,
+		TaskID:         id,
+		Version:        target.Version,
+		PreparedParams: params,
+		Now:            taskNowSeconds(a.d),
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrTaskNotRerunnable) {
+			writeAPIError(w, errStatus(http.StatusConflict, reasonConflict, err.Error()))
+			return
+		}
+		writeAPIError(w, err)
+		return
+	}
+	writeEnvelope(w, http.StatusOK, taskEnvelope(created, a.d.namespaceDisplay(r.Context(), ns), nil))
+}
+
+func (a *taskAPI) rerunTargetVersion(ctx context.Context, ns, name string, version int) (*store.CapabilityVersion, error) {
+	if version > 0 {
+		return a.d.DB.GetCapability(ctx, ns, name, version)
+	}
+	return a.d.DB.ResolveRef(ctx, ns, name)
+}
+
+func rerunParamInput(orig *store.Task) (map[string]any, error) {
+	input := map[string]any{}
+	trimmed := strings.TrimSpace(string(orig.Params))
+	if trimmed == "" || trimmed == "null" {
+		return input, nil
+	}
+	if err := json.Unmarshal(orig.Params, &input); err != nil || input == nil {
+		return nil, capabilityParamError(&route.Prune{
+			Reason: protocol.ReasonParamType,
+			Detail: "原任务的 params 不是 JSON 对象，无法对齐参数契约",
+			Field:  "params",
+		})
+	}
+	return input, nil
 }
 
 // stopStore 按意图把取消/放弃意图落库（两路共用同一个线性化点，只差终态相位）。
@@ -304,7 +404,21 @@ func (a *taskAPI) logs(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, "sinceSeconds must be >= 0"))
 		return
 	}
+	attempt, err := taskQueryInt(r, "attempt", 0)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if attempt < 0 {
+		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, "attempt must be >= 0"))
+		return
+	}
 	previous := taskQueryBool(r, "previous")
+	if previous && attempt > 0 {
+		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest,
+			"attempt and previous are mutually exclusive"))
+		return
+	}
 
 	if a.d.Hub == nil {
 		// 装配缺失是部署错误：不能回 200 空 lines（那会把「没装配」伪装成「这次什么都没打印」）。
@@ -314,7 +428,7 @@ func (a *taskAPI) logs(w http.ResponseWriter, r *http.Request) {
 
 	// attempt=0 = 任务当前 attempt；previous=true 时由 hub 按 task_attempts 历史定位上一次执行
 	// （没有上一次 → LogsResult.Empty 的真空结果，不是错误）。
-	res, rerr := a.d.Hub.RequestLogs(r.Context(), ns, id, 0, previous, tailLines, sinceSeconds, taskLogsTimeout)
+	res, rerr := a.d.Hub.RequestLogs(r.Context(), ns, id, attempt, previous, tailLines, sinceSeconds, taskLogsTimeout)
 	if rerr != nil {
 		switch {
 		case errors.Is(rerr, store.ErrNotFound), errors.Is(rerr, store.ErrNamespaceNotFound):
@@ -574,13 +688,13 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 	for _, e := range rows {
 		env := eventEnvelope(e, a.d.namespaceDisplay(r.Context(), e.NamespaceID), summary, false)
 		view.Events = append(view.Events, env)
-		// pruned[] 只收**纯剪枝**；失败事实行（failed Task 的伴随行）算进来会让 trace 自相矛盾。
+		// pruned[] 只收**纯剪枝**；失败事实行（终态失败 Task 的伴随行，含 cancelled/abandoned）算进来会让 trace 自相矛盾。
 		if e.Source == store.EventPruneSource && !eventIsFailureFact(e) {
 			view.Pruned = append(view.Pruned, env)
 		}
 	}
 	for _, t := range tasks {
-		view.Tasks = append(view.Tasks, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns)))
+		view.Tasks = append(view.Tasks, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns), nil))
 	}
 	writeJSON(w, http.StatusOK, view)
 }
@@ -775,6 +889,7 @@ type taskSpecDoc struct {
 	TraceUID     string             `json:"traceUID"`
 	ParentRef    *taskRefDoc        `json:"parentRef"`
 	ParentTaskID *string            `json:"parentTaskId"`
+	RerunOf      *string            `json:"rerunOf"`
 	Capability   *taskCapabilityRef `json:"capability"`
 	Params       json.RawMessage    `json:"params"`
 }
@@ -800,19 +915,42 @@ type taskCapabilityRef struct {
 // configRevision / namespaceVarsRevision 是**配置生效版本**（字符串，按 §7.6），
 // 与 metadata.resourceVersion（写并发令牌）是两件事，不能混用——而 Task 没有后者。
 type taskStatusDoc struct {
-	Phase                 string              `json:"phase"`
-	WaitingReason         *string             `json:"waitingReason"`
-	NextAttemptAt         *string             `json:"nextAttemptAt"`
-	NodeName              *string             `json:"nodeName"`
-	Attempt               int                 `json:"attempt"`
-	MaxAttempts           int                 `json:"maxAttempts"`
+	Phase         string  `json:"phase"`
+	WaitingReason *string `json:"waitingReason"`
+	NextAttemptAt *string `json:"nextAttemptAt"`
+	NodeName      *string `json:"nodeName"`
+	Attempt       int     `json:"attempt"`
+	MaxAttempts   int     `json:"maxAttempts"`
+
+	Idempotent bool `json:"idempotent"`
+
 	LeaseExpiresAt        *string             `json:"leaseExpiresAt"`
+	AssignmentExpiresAt   *string             `json:"assignmentExpiresAt"`
 	StartedAt             *string             `json:"startedAt"`
 	FinishedAt            *string             `json:"finishedAt"`
+	CancelRequestedAt     *string             `json:"cancelRequestedAt"`
+	CancelReason          *string             `json:"cancelReason"`
+	StopIntent            *string             `json:"stopIntent"`
+	DispatchStaleRejects  int                 `json:"dispatchStaleRejects"`
+	Attempts              *[]taskAttemptDoc   `json:"attempts,omitempty"`
 	ConfigRevision        string              `json:"configRevision"`
 	NamespaceVarsRevision string              `json:"namespaceVarsRevision"`
 	Result                taskResultDoc       `json:"result"`
 	EnvDiagnostics        []taskEnvDiagnostic `json:"envDiagnostics,omitempty"`
+}
+
+type taskAttemptDoc struct {
+	Attempt       int     `json:"attempt"`
+	NodeName      string  `json:"nodeName"`
+	Slot          int     `json:"slot"`
+	Phase         string  `json:"phase"`
+	ExitCode      *int    `json:"exitCode"`
+	Error         *string `json:"error"`
+	StartedAt     *string `json:"startedAt"`
+	FinishedAt    *string `json:"finishedAt"`
+	ReapedAt      *string `json:"reapedAt"`
+	ReclaimReason *string `json:"reclaimReason"`
+	DurationSec   *int    `json:"durationSec"`
 }
 
 // taskEnvDiagnostic 是 C11 的只诊断投影：只有名字 + 来源层，没有解析后的值。
@@ -834,8 +972,8 @@ type taskResultErrorDoc struct {
 	Message string `json:"message,omitempty"`
 }
 
-// taskEnvelope 组装 Task 信封。
-func taskEnvelope(t *store.Task, nsDisplay string) apiEnvelope {
+// taskEnvelope 组装 Task 信封（attempts 为 nil = 本次没加载 → 省略 status.attempts；给了就是 []）。
+func taskEnvelope(t *store.Task, nsDisplay string, attempts []*store.TaskAttempt) apiEnvelope {
 	if t == nil {
 		return newEnvelope("Task", objectMeta{}, nil, nil)
 	}
@@ -849,7 +987,40 @@ func taskEnvelope(t *store.Task, nsDisplay string) apiEnvelope {
 		// 刻意不给 ResourceVersion：tasks 没有 resource_version 列、Task 无 CAS。
 		CreationTimestamp: taskTimestamp(t.CreatedAt),
 	}
-	return newEnvelope("Task", meta, taskSpecOf(t), taskStatusOf(t))
+	status := taskStatusOf(t)
+	if attempts != nil {
+		docs := taskAttemptsOf(attempts)
+		status.Attempts = &docs
+	}
+	return newEnvelope("Task", meta, taskSpecOf(t), status)
+}
+
+func taskAttemptsOf(rows []*store.TaskAttempt) []taskAttemptDoc {
+	out := make([]taskAttemptDoc, 0, len(rows))
+	for _, a := range rows {
+		if a == nil {
+			continue
+		}
+		var duration *int
+		if a.StartedAt != nil && a.FinishedAt != nil && *a.FinishedAt >= *a.StartedAt {
+			sec := int(*a.FinishedAt - *a.StartedAt)
+			duration = &sec
+		}
+		out = append(out, taskAttemptDoc{
+			Attempt:       a.Attempt,
+			NodeName:      a.NodeName,
+			Slot:          a.Slot,
+			Phase:         a.Phase,
+			ExitCode:      a.ExitCode,
+			Error:         taskOptionalString(a.Error),
+			StartedAt:     taskTimestampPtr(a.StartedAt),
+			FinishedAt:    taskTimestampPtr(a.FinishedAt),
+			ReapedAt:      taskTimestampPtr(a.ReapedAt),
+			ReclaimReason: taskOptionalString(a.ReclaimReason),
+			DurationSec:   duration,
+		})
+	}
+	return out
 }
 
 func taskSpecOf(t *store.Task) taskSpecDoc {
@@ -858,6 +1029,10 @@ func taskSpecOf(t *store.Task) taskSpecDoc {
 		params = json.RawMessage("{}")
 	}
 	doc := taskSpecDoc{TraceUID: t.TraceID, Params: params}
+	if t.RerunOf != "" {
+		rerunOf := t.RerunOf
+		doc.RerunOf = &rerunOf
+	}
 	if t.ParentTaskID != nil && *t.ParentTaskID != "" {
 		parent := *t.ParentTaskID
 		doc.ParentTaskID = &parent
@@ -893,14 +1068,20 @@ func taskStatusOf(t *store.Task) taskStatusDoc {
 	}
 	status := taskStatusDoc{
 		Phase:                 t.Phase,
+		Idempotent:            t.Idempotent,
 		WaitingReason:         taskOptionalString(t.WaitingReason),
 		NextAttemptAt:         taskTimestampPtr(t.NextAttemptAt),
 		NodeName:              taskOptionalString(t.NodeName),
 		Attempt:               t.Attempt,
 		MaxAttempts:           t.MaxAttempts,
 		LeaseExpiresAt:        taskTimestampPtr(t.LeaseUntil),
+		AssignmentExpiresAt:   taskTimestampPtr(t.AssignmentExpiresAt),
 		StartedAt:             taskTimestampPtr(t.StartedAt),
 		FinishedAt:            taskTimestampPtr(t.FinishedAt),
+		CancelRequestedAt:     taskTimestampPtr(t.CancelRequestedAt),
+		CancelReason:          taskOptionalString(t.CancelReason),
+		StopIntent:            taskOptionalString(t.StopIntent),
+		DispatchStaleRejects:  t.DispatchStaleRejects,
 		ConfigRevision:        strconv.FormatInt(t.ConfigRevision, 10),
 		NamespaceVarsRevision: strconv.FormatInt(t.NamespaceVarsRevision, 10),
 		Result: taskResultDoc{
@@ -977,9 +1158,10 @@ type eventSpecDoc struct {
 	// Origin 是事件的来源类别（`source` 外部投递 / `test` 人工试跑）。它让前端把
 	// 「手动试跑」标出来，而不是把一次人工动作当成外部输入——统计口径在 store 已经
 	// 排除 origin='test'，但事件流里那一行仍然要能被认出来。
-	Origin     string          `json:"origin"`
-	DeliveryID *string         `json:"deliveryId"`
-	Payload    json.RawMessage `json:"payload"`
+	Origin              string          `json:"origin"`
+	DeliveryID          *string         `json:"deliveryId"`
+	ReplayedFromEventID *string         `json:"replayedFromEventId"`
+	Payload             json.RawMessage `json:"payload"`
 }
 
 // eventObjectRef 是 involvedObject（来源只存名字，没有 UID 就不给）。
@@ -1025,14 +1207,20 @@ func eventEnvelope(e *store.Event, nsDisplay string, sum store.TraceSummary, rep
 		// 同一份边写）：直接给出去等于把「任务失败」报告成「剪枝」。省略比编造安全。
 		reason = ""
 	}
+	var replayedFrom *string
+	if e.ReplayedFrom != "" {
+		id := e.ReplayedFrom
+		replayedFrom = &id
+	}
 	return newEnvelope("Event", meta, eventSpecDoc{
-		Reason:         reason,
-		EventType:      e.Type,
-		InvolvedObject: eventObjectRef{Kind: "Source", Name: e.Source},
-		TraceUID:       e.TraceID,
-		Origin:         eventOriginOf(e),
-		DeliveryID:     e.DeliveryID,
-		Payload:        payload,
+		Reason:              reason,
+		EventType:           e.Type,
+		InvolvedObject:      eventObjectRef{Kind: "Source", Name: e.Source},
+		TraceUID:            e.TraceID,
+		Origin:              eventOriginOf(e),
+		DeliveryID:          e.DeliveryID,
+		ReplayedFromEventID: replayedFrom,
+		Payload:             payload,
 	}, eventStatusOf(e, sum, representative))
 }
 

@@ -169,6 +169,9 @@ func (d *DB) RecordDecision(ctx context.Context, in DecisionInput) (*DecisionRec
 	}, nil
 }
 
+// OutcomeDispatchInputs 是一次结局派发的全部动作：任务 / 未解析失败事实 / 剪枝观察 / 额外观察事件。
+//
+// Observations 与同一事务落库（只接剪枝/观察码）：扇入载荷装不下时用它落终态事实。
 type OutcomeDispatchInputs struct {
 	NamespaceID  string
 	TraceID      string
@@ -177,6 +180,7 @@ type OutcomeDispatchInputs struct {
 	Tasks        []*Task
 	Failures     []DispatchFailureInputs
 	Prunes       []PruneInputs
+	Observations []Event
 }
 
 func (d *DB) CreateOutcomeDispatch(ctx context.Context, in OutcomeDispatchInputs) error {
@@ -201,7 +205,7 @@ func (d *DB) CreateOutcomeDispatch(ctx context.Context, in OutcomeDispatchInputs
 }
 
 func (in OutcomeDispatchInputs) hasActions() bool {
-	return len(in.Tasks) > 0 || len(in.Failures) > 0 || len(in.Prunes) > 0
+	return len(in.Tasks) > 0 || len(in.Failures) > 0 || len(in.Prunes) > 0 || len(in.Observations) > 0
 }
 
 func prepareOutcomeDispatch(in *OutcomeDispatchInputs) error {
@@ -235,6 +239,22 @@ func prepareOutcomeDispatch(in *OutcomeDispatchInputs) error {
 			return fmt.Errorf("outcome dispatch: prune %d reason %q 不是剪枝码（downstream_missing 走失败 Task）", i, p.Reason)
 		}
 	}
+	for i := range in.Observations {
+		e := &in.Observations[i]
+		if e.NamespaceID == "" {
+			e.NamespaceID = in.NamespaceID
+		}
+		if e.TraceID == "" {
+			e.TraceID = in.TraceID
+		}
+		if e.CreatedAt == 0 {
+			e.CreatedAt = in.Now
+		}
+		if !protocol.IsPruneReason(e.Type) && e.Type != protocol.ReasonDownstreamMissing &&
+			!protocol.IsRouteObservationReason(e.Type) {
+			return fmt.Errorf("outcome dispatch: observation %d type %q 不是剪枝/观察码", i, e.Type)
+		}
+	}
 	return nil
 }
 
@@ -260,6 +280,12 @@ func (d *DB) createOutcomeDispatchTx(ctx context.Context, tx *sql.Tx, in Outcome
 			NamespaceID: in.NamespaceID, TraceID: in.TraceID,
 			Type: prune.Reason, Payload: payload, CreatedAt: in.Now,
 		}); err != nil {
+			return err
+		}
+	}
+	for i := range in.Observations {
+		observation := in.Observations[i]
+		if err := insertPruneFactEventOn(ctx, ex, &observation); err != nil {
 			return err
 		}
 	}
@@ -312,6 +338,27 @@ func (d *DB) RecordFailureFact(ctx context.Context, in FailureFact) (bool, error
 		return false, fmt.Errorf("failure fact: commit: %w", err)
 	}
 	return true, nil
+}
+
+// FallbackDispatched 报告任务是否由一次 onFailure 兜底派发创建（#801 收尾配额的判据）。
+//
+// 兜底派发与失败事实在同一事务落库，事实行 payload.fallbackTasks 列出这次派发建出的任务；
+// 只认这条派发事实，才能把「兜底任务」和「父任务失败前就已经 emit 出去的普通子任务」分开：
+// 后者的父任务同样停在 failed，靠父任务相位判断会把它的收尾配额也一起收走。
+// 事件被保留期清掉时判据退化为「不是兜底任务」：最坏多给一跳，仍被 max_hops 封顶。
+func (d *DB) FallbackDispatched(ctx context.Context, namespaceID, traceID, taskID string) (bool, error) {
+	if namespaceID == "" || traceID == "" || taskID == "" {
+		return false, nil
+	}
+	var found int
+	if err := d.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM events e,
+		        json_each(CASE WHEN json_valid(e.payload) THEN e.payload ELSE '{}' END, '$.fallbackTasks') f
+		  WHERE e.namespace_id = ? AND e.trace_id = ? AND e.type IN (?, ?) AND f.value = ?)`,
+		namespaceID, traceID, protocol.ReasonTaskFailed, protocol.ReasonRouterFailed, taskID).Scan(&found); err != nil {
+		return false, fmt.Errorf("failure fact: 兜底派发判据 %s: %w", taskID, err)
+	}
+	return found == 1, nil
 }
 
 func (d *DB) InsertRouteObservation(ctx context.Context, namespaceID, traceID, reason string, payload map[string]any) error {

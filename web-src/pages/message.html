@@ -6,6 +6,32 @@
      「未设置」注脚；② 空态/错误态统一骨架（MSG-2 / CP-4）。
      颜色只取 tokens。 */
 
+  .msg-rerun-note {
+    margin-bottom: 12px;
+  }
+  .msg-rerun-field + .msg-rerun-field {
+    margin-top: 12px;
+  }
+  .msg-rerun-choices {
+    display: grid;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .msg-rerun-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .msg-rerun-params {
+    max-height: 220px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+
   /* ---------- 字段空值注脚 ---------- */
   .msg-unset {
     font-size: 11.5px;
@@ -66,7 +92,7 @@
   .msg-state.is-missing .msg-state-mark {
     border-color: color-mix(in srgb, var(--warn) 30%, transparent);
     background: var(--warn-soft);
-    color: var(--warn);
+    color: var(--pill-warn-fg);
   }
   .msg-state-title {
     font-size: 15px;
@@ -202,6 +228,31 @@
     </div>
   </div>
 </div>
+<div id="rerun-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rerun-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h3 id="rerun-title">{{t "message.v4.rerun"}}</h3>
+      <button id="rerun-close" type="button" class="btn btn-ghost btn-icon" aria-label="{{t "common.close"}}">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="field-hint msg-rerun-note">{{t "message.v4.rerun_note"}}</p>
+      <fieldset class="field msg-rerun-field">
+        <legend class="field-label">{{t "message.v4.rerun_version"}}</legend>
+        <div id="rerun-versions" class="msg-rerun-choices"></div>
+      </fieldset>
+      <div class="field msg-rerun-field">
+        <span class="field-label">{{t "message.v4.params"}}</span>
+        <div id="rerun-params" class="msg-rerun-params"></div>
+        <p class="field-hint">{{t "message.v4.rerun_params_hint"}}</p>
+      </div>
+      <div id="rerun-error" role="status"></div>
+    </div>
+    <div class="modal-foot">
+      <button id="rerun-cancel" type="button" class="btn btn-ghost">{{t "caps.form.cancel"}}</button>
+      <button id="rerun-submit" type="button" class="btn">{{t "message.v4.rerun"}}</button>
+    </div>
+  </div>
+</div>
 {{end}}
 {{define "script"}}
 <script>
@@ -223,10 +274,17 @@
     let loading = false;
     let revision = 0;
     const terminal = new Set(["succeeded", "failed", "cancelled", "abandoned"]);
+    let rerunChoice = 0;
+    let rerunBusy = false;
+    let rerunLive = null;
+    let rerunHasOptions = false;
 
+    // value 可以是节点：时间字段传 <time datetime title>，只有节点才能带悬停信息
     function field(label, value) {
-      return el("div", {}, el("dt", { class: "card-sub", text: label }),
-        el("dd", { class: "mono b2-wrap", text: String(value) }));
+      const dd = el("dd", { class: "mono b2-wrap" });
+      if (value && value.nodeType) dd.append(value);
+      else dd.textContent = String(value);
+      return el("div", {}, el("dt", { class: "card-sub", text: label }), dd);
     }
     /* #379：参数值是**用户数据**（能力自己的 params），不是界面文案。
        按仓里既有约定用 data-raw-content 的纯文本 SPAN 标出来，多语言
@@ -243,8 +301,6 @@
       "M12 9v4",
       "M12 17h.01",
     ];
-    const ICON_UNLINK = ["M9 17H7A5 5 0 0 1 7 7h2", "M15 7h2a5 5 0 0 1 0 10h-2", "M8 12h8"];
-    const ICON_SEARCH = ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.35-4.35"];
     function stateNode(opts) {
       const box = el("div", { class: "empty msg-state " + (opts.tone || "") + (opts.compact ? " is-compact" : ""), role: opts.tone === "is-error" ? "alert" : "status" });
       box.append(el("span", { class: "msg-state-mark", "aria-hidden": "true" }, icon(opts.icon || ICON_ALERT, "msg-state-icon")));
@@ -273,23 +329,25 @@
         back: { href: "events.html", text: t("message.back_events", "返回事件流") },
       });
     }
-    /* 三种「不是载入失败」的打开方式：缺参 / 404 / 其他，各自给正确的下一步。 */
+    /* 三种「不是载入失败」的打开方式：缺参 / 404 / 其他，各自给正确的下一步。
+       404 与缺参走共享的「找不到」组件（#576）：任务过期被清理是**高频正常场景**，
+       不能再画成「载入失败」+ 重试 + 复制详情。 */
     function openState(error) {
       if (error && error.status === 404) {
-        return stateNode({
-          icon: ICON_SEARCH,
-          title: t("uxaudit.doc.msg_notfound_title", "任务不存在"),
-          desc: t("message.v4.not_found", "任务不存在、已清理或不属于此命名空间。"),
-          back: { href: "events.html", text: t("message.back_events", "返回事件流") },
+        return A.notFoundState({
+          kind: t("common.notfound.kind.task", "任务"),
+          name,
+          retention: true,
+          back: A.listHref(),
+          backLabel: t("message.back_events", "返回事件流"),
         });
       }
       if (error && error.msgMissingId) {
-        return stateNode({
-          tone: "is-missing",
-          icon: ICON_UNLINK,
-          title: t("uxaudit.doc.msg_missing_title", "缺少任务 id"),
-          desc: t("message.missing_id_hint", "深链需要带上任务 id。"),
-          back: { href: "events.html", text: t("message.back_events", "返回事件流") },
+        return A.notFoundState({
+          incomplete: true,
+          kind: t("common.notfound.kind.task", "任务"),
+          back: A.listHref(),
+          backLabel: t("message.back_events", "返回事件流"),
         });
       }
       return failureState(error, load);
@@ -412,6 +470,106 @@
         if (node("task-abandon")) node("task-abandon").disabled = terminal.has(task.phase);
       }
     }
+    const RERUN_PREFILL_KEY = "anotify:rerun-prefill";
+    function rerunWithEdits() {
+      if (!task) return;
+      try {
+        sessionStorage.setItem(RERUN_PREFILL_KEY, JSON.stringify({
+          namespace: task.namespace,
+          name: task.capability.name,
+          params: task.params || {},
+          fromTask: task.name,
+        }));
+      } catch (error) {
+        node("task-action-error").replaceChildren(el("p", { class: "card-sub b2-wrap",
+          text: t("message.v4.rerun_prefill_unavailable") }));
+        return;
+      }
+      location.href = "capability.html?namespace=" + encodeURIComponent(task.namespace) +
+        "&name=" + encodeURIComponent(task.capability.name) + "&rerun=1";
+    }
+    function rerunChoiceRow(value, text, checked) {
+      const input = el("input", { type: "radio", name: "rerun-version", value: String(value) });
+      input.checked = !!checked;
+      input.addEventListener("change", () => { if (input.checked) rerunChoice = value; });
+      return el("label", { class: "msg-rerun-choice" }, input, el("span", { text }));
+    }
+    function renderRerunChoices() {
+      const host = node("rerun-versions");
+      host.replaceChildren();
+      const original = task.capability.version;
+      const liveText = rerunLive == null
+        ? t("message.v4.rerun_version_live_unknown")
+        : t("message.v4.rerun_version_live", "当前 v{n}（你修改后的版本）").replace("{n}", String(rerunLive));
+      host.append(rerunChoiceRow(0, liveText, true));
+      if (original && original !== rerunLive) {
+        host.append(rerunChoiceRow(original,
+          t("message.v4.rerun_version_original", "原版本 v{n}").replace("{n}", String(original))));
+      }
+      node("rerun-submit").disabled = false;
+    }
+    async function openRerun() {
+      if (!task || rerunBusy) return;
+      rerunChoice = 0;
+      rerunLive = null;
+      rerunHasOptions = false;
+      node("rerun-title").textContent = t("message.v4.rerun_title", "重跑 {name}")
+        .replace("{name}", task.capability.name);
+      node("rerun-error").replaceChildren();
+      node("rerun-versions").replaceChildren(el("p", { class: "field-hint", text: t("events.v4.loading") }));
+      node("rerun-params").replaceChildren(json(task.params == null ? {} : task.params, "JSON"));
+      node("rerun-submit").disabled = true;
+      A.openModal(node("rerun-modal"));
+      try {
+        const resource = await api(nsPath("capabilities", task.capability.name));
+        const live = Number(resource && resource.status ? resource.status.version : NaN);
+        rerunLive = Number.isInteger(live) && live > 0 ? live : null;
+        rerunHasOptions = true;
+        renderRerunChoices();
+      } catch (error) {
+        node("rerun-versions").replaceChildren();
+        node("rerun-error").replaceChildren(el("p", { class: "card-sub b2-wrap",
+          text: t("message.v4.rerun_gone", "这个能力已删除或已改名，无法重跑。") }));
+      }
+    }
+    function closeRerun() {
+      A.closeModal(node("rerun-modal"));
+    }
+    async function submitRerun() {
+      if (rerunBusy || !task || !rerunHasOptions) return;
+      rerunBusy = true;
+      const submit = node("rerun-submit");
+      submit.disabled = true;
+      submit.textContent = t("message.v4.rerun_running", "重跑中…");
+      node("rerun-error").replaceChildren();
+      try {
+        const body = rerunChoice > 0 ? JSON.stringify({ version: rerunChoice }) : "{}";
+        const doc = await api(nsPath("tasks", task.name) + "/rerun", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: body,
+        });
+        const created = doc && doc.metadata ? doc.metadata.name : "";
+        if (!created) throw new Error("malformed Task");
+        location.href = "message.html?namespace=" + encodeURIComponent(task.namespace) +
+          "&id=" + encodeURIComponent(created);
+        return;
+      } catch (error) {
+        const box = node("rerun-error");
+        const paramRejected = !!error && error.status === 400 &&
+          ["param_missing", "param_type", "param_schema"].indexOf(error.reason) >= 0;
+        box.replaceChildren(inlineFailure(error, paramRejected ? undefined : submitRerun));
+        if (paramRejected) {
+          const go = el("button", { type: "button", class: "btn mt-2", text: t("message.v4.rerun_edit", "修改参数后重跑") });
+          go.addEventListener("click", rerunWithEdits);
+          box.append(go);
+        }
+      } finally {
+        rerunBusy = false;
+        submit.disabled = false;
+        submit.textContent = t("message.v4.rerun");
+      }
+    }
     function artifactRow(artifact) {
       const row = el("div", { class: "grid gap-2" });
       const safePath = typeof artifact.path === "string" &&
@@ -502,6 +660,17 @@
     function render() {
       content.replaceChildren();
       node("msg-title").textContent = task.capability.name + "@" + task.capability.version;
+      if (task.rerunOf) {
+        content.append(el("p", { id: "task-rerun-of", class: "card-sub b2-wrap" },
+          el("span", { text: t("message.v4.rerun_of_prefix", "这是") }),
+          el("a", {
+            class: "mono",
+            href: "message.html?namespace=" + encodeURIComponent(task.namespace) +
+              "&id=" + encodeURIComponent(task.rerunOf),
+            text: task.rerunOf,
+          }),
+          el("span", { text: t("message.v4.rerun_of_suffix", "的重跑。") })));
+      }
       node("msg-sub").textContent = task.namespace + " · " + task.name;
       const trace = node("msg-trace");
       trace.hidden = !task.traceUID;
@@ -513,14 +682,37 @@
       const entries = [
         ["waitingReason", task.waitingReason],
         ["nextAttemptAt", task.nextAttemptAt],
-        [t("message.v4.attempt"), task.attempt + "/" + task.maxAttempts],
+        [t("message.v4.attempt"), terminal.has(task.phase) && task.idempotent === false
+          ? (task.attempt > 0
+            ? t("message.v4.no_retry_attempt", "第 {n} 次执行 · 不会自动重试").replace("{n}", String(task.attempt))
+            : t("message.v4.no_retry_none", "不会自动重试"))
+          : task.attempt + "/" + task.maxAttempts],
         ["nodeName", task.nodeName],
         ["leaseExpiresAt", task.leaseExpiresAt],
         ["parentTaskId", task.parentTaskId],
-        ["createdAt", task.creationTimestamp],
-        ["startedAt", task.startedAt],
-        ["finishedAt", task.finishedAt],
       ];
+      const TIME_FIELD = { // 显示名 + i18n key 成对：key 写死，别拼字符串
+        created: ["common.time.field.created", "创建"],
+        started: ["common.time.field.started", "开始"],
+        finished: ["common.time.field.finished", "结束"],
+      };
+      const timeEntries = [
+        ["created", task.creationTimestamp, true],
+        ["started", task.startedAt, false],
+        ["finished", task.finishedAt, false],
+      ];
+      const timeField = (key, value, withRelative) => {
+        const box = el("span", {});
+        box.append(A.fmt.time(value, { mode: "absolute" }));
+        if (withRelative) box.append(" · ", A.fmt.time(value, { mode: "relative" }));
+        if (key === "finished" && task.startedAt) { // 耗时（wireframe「结束 … · 耗时 0 ms」）
+          const spent = Date.parse(value) - Date.parse(task.startedAt);
+          if (Number.isFinite(spent) && spent >= 0)
+            box.append(" · ", t("message.v4.elapsed_ms", "耗时 {ms} ms").replace("{ms}", String(Math.round(spent))));
+        }
+        return box;
+      };
+      const timeLabel = (key) => t(TIME_FIELD[key][0], TIME_FIELD[key][1]);
       /* #374：configRevision / namespaceVarsRevision / capability.digest / instanceId
          是协议内部字段（sha256 摘要、nins_* 实例号），移到开发者信息折叠；
          首屏只留人能直接用的等待/尝试/时间线。 */
@@ -528,16 +720,36 @@
         ["configRevision", task.configRevision],
         ["namespaceVarsRevision", task.namespaceVarsRevision],
         ["capability.digest", task.capability.digest],
+        // #604 规则 5：原始 ISO 只活在开发者信息里
+        ["createdAt", task.creationTimestamp],
+        ["startedAt", task.startedAt],
+        ["finishedAt", task.finishedAt],
       ];
-      const filled = entries.filter(([, value]) => value != null && value !== "");
-      const unset = entries.filter(([, value]) => value == null || value === "").map(([label]) => label);
+      const filled = entries
+        .filter(([, value]) => value != null && value !== "")
+        .concat(
+          timeEntries
+            .filter(([, value]) => value != null && value !== "")
+            .map(([key, value, withRelative]) => [timeLabel(key), timeField(key, value, withRelative)]),
+        );
+      const unset = entries
+        .filter(([, value]) => value == null || value === "")
+        .map(([label]) => label)
+        .concat(timeEntries.filter(([, value]) => value == null || value === "").map(([key]) => timeLabel(key)));
       /* #379：相位徽章只说当前语言的一种话。原始协议 token 不丢：它仍在
-         data-phase（机器读）、title 与 aria-label（读屏/悬停）里。 */
-      const phaseLabel = t("message.v4.phase." + task.phase);
+         data-phase（机器读）上；title / aria-label 只放人话。 */
+      const phaseLabel = A.codeLabel("phase", task.phase);
       const phaseBadge = el("span", { id: "task-phase", class: "badge msg-phase " + (PHASE_BADGE[task.phase] || "badge-neutral"), "data-phase": task.phase, text: phaseLabel });
       phaseBadge.setAttribute("title", phaseLabel + " · " + task.phase);
       phaseBadge.setAttribute("aria-label", phaseLabel + " · " + task.phase);
-      facts.append(phaseBadge,
+      const stopping = task.cancelRequestedAt != null && !terminal.has(task.phase);
+      const badges = [phaseBadge];
+      if (stopping) {
+        const cancelBadge = el("span", { id: "task-cancelling", class: "badge msg-phase badge-warn", "data-intent": task.stopIntent || "", "data-cancel-requested-at": task.cancelRequestedAt, text: t("message.v4.cancelling") });
+        cancelBadge.setAttribute("title", t("message.v4.cancelling_hint"));
+        badges.push(cancelBadge);
+      }
+      facts.append(...badges,
         el("dl", { class: "grid b2-facts gap-4" }, ...filled.map(([label, value]) => field(label, value))));
       if (unset.length) {
         facts.append(el("p", { class: "msg-unset" },
@@ -547,13 +759,23 @@
       facts.append(devFold(devEntries));
       if (task.phase === "pending" && !task.attempt && !task.waitingReason) facts.append(pendingDiagnosis());
       const actions = el("div", { class: "flex flex-wrap gap-2" });
+      if (terminal.has(task.phase)) {
+        const rerun = el("button", { id: "task-rerun", class: "btn", type: "button", text: t("message.v4.rerun") });
+        rerun.addEventListener("click", () => openRerun());
+        const rerunEdit = el("button", { id: "task-rerun-edit", class: "btn btn-ghost", type: "button", text: t("message.v4.rerun_edit") });
+        rerunEdit.addEventListener("click", () => rerunWithEdits());
+        actions.append(rerun, rerunEdit);
+      }
       for (const kind of ["cancel", "abandon"]) {
         const button = el("button", { id: "task-" + kind, class: "btn btn-ghost", type: "button", text: t("message.v4." + kind) });
-        button.disabled = terminal.has(task.phase);
+        button.disabled = terminal.has(task.phase) || stopping;
         button.addEventListener("click", () => action(kind));
         actions.append(button);
       }
       facts.append(actions, el("div", { id: "task-action-error", role: "status" }));
+      if (terminal.has(task.phase) && task.idempotent === false) {
+        facts.append(el("p", { id: "task-no-retry", class: "card-sub b2-wrap", text: t("message.v4.retry_note") }));
+      }
       const params = section(t("message.v4.params"), "task-params");
       params.append(kvList(task.params, t("uxaudit.dev.none"), ""), rawFold(t("message.v4.params"), task.params));
       /* C-4：没有数据的块整块不占版面 —— 标题与空态都不渲染，只留真有的内容。 */
@@ -571,18 +793,41 @@
       result.append(rawFold("JSON", { summary: task.result.summary, error: task.result.error }));
       if (task.attempts.length) {
         const attempts = section(t("message.v4.attempts"), "task-attempts");
-        task.attempts.forEach((fact, index) => {
-          const { envDiagnostics, ...safeFacts } = fact;
-          /* #374 rework：attempt 的原始事实（configRevision / namespaceVarsRevision 等）默认不进首屏，
-             与任务级「开发者信息」共用同一套折叠语言；多次尝试时用 #n 区分（语言中立，不新增文案）。 */
-          const box = el("details", { class: "devf" });
-          box.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") }),
-            task.attempts.length > 1 ? el("span", { class: "devf-hint", text: "#" + (index + 1) }) : null));
-          const body = el("div", { class: "devf-body" });
-          body.append(json(safeFacts, "JSON"));
-          box.append(body);
+        attempts.append(el("p", { class: "card-sub", text: t("message.v4.attempts_hint") }));
+        const attemptDuration = (fact) => {
+          if (fact.durationSec != null) return fact.durationSec + "s";
+          if (fact.startedAt && fact.finishedAt) {
+            const ms = Date.parse(fact.finishedAt) - Date.parse(fact.startedAt);
+            if (Number.isFinite(ms) && ms >= 0) return Math.round(ms / 1000) + "s";
+          }
+          return t("message.v4.attempt_running");
+        };
+
+        task.attempts.forEach(fact => {
+          const { ...safeFacts } = fact;
+          const box = el("div", { class: "card card-pad grid gap-4", "data-attempt": String(fact.attempt) });
+          const head = el("div", { class: "flex flex-wrap items-center gap-4" },
+            el("span", { class: "badge badge-neutral", text: "#" + fact.attempt }),
+            el("span", { class: "mono b2-wrap", text: fact.nodeName || "—" }),
+            el("span", { class: "card-sub", text: t("message.v4.phase." + fact.phase) }),
+            el("span", { class: "card-sub", text: t("message.v4.slot_label") + " " + (fact.slot == null ? "—" : fact.slot) }),
+            el("span", { class: "card-sub", text: attemptDuration(fact) }));
+          const logsButton = el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("message.v4.attempt_logs") });
+          logsButton.addEventListener("click", () => loadLogs(fact.attempt));
+          head.append(logsButton);
+          box.append(head);
+          const facts = el("dl", { class: "grid gap-4" },
+            field(t("message.v4.started_at_label"), fact.startedAt || "—"),
+            field(t("message.v4.finished_at_label"), fact.finishedAt || "—"),
+            field(t("message.v4.reclaim_label"), fact.reclaimReason || "—"),
+            field(t("message.v4.exit_code_label"), fact.exitCode == null ? "—" : fact.exitCode));
+          box.append(facts);
+          if (fact.error) box.append(el("p", { class: "card-sub mono b2-wrap", text: fact.error }));
+          const fold = el("details", { class: "devf" });
+          fold.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") })),
+            el("div", { class: "devf-body" }, json(safeFacts, "JSON")));
+          box.append(fold);
           attempts.append(box);
-          if (envDiagnostics.length) attempts.append(envRows(envDiagnostics));
         });
       }
       renderLogsControls();
@@ -657,9 +902,10 @@
       }
     }
     let logRequest = 0;
-    async function loadLogs() {
+    async function loadLogs(attempt) {
       const current = revision;
       const request = ++logRequest;
+      const wanted = typeof attempt === "number" && attempt > 0 ? attempt : 0;
       const output = node("logs-output");
       node("logs-status").textContent = "";
       output.replaceChildren(el("p", { class: "card-sub", text: t("events.v4.loading") }));
@@ -674,7 +920,9 @@
           }));
           return;
         }
-        const params = new URLSearchParams({ previous: node("logs-previous").value });
+        const params = new URLSearchParams();
+        if (wanted > 0) params.set("attempt", String(wanted));
+        else params.set("previous", node("logs-previous").value);
         if (node("logs-tail").value !== "") params.set("tailLines", node("logs-tail").value);
         if (node("logs-since").value !== "") params.set("sinceSeconds", node("logs-since").value);
         const doc = await api(nsPath("tasks", name) + "/logs?" + params);
@@ -799,6 +1047,12 @@
       }
     }
     node("msg-refresh").addEventListener("click", load);
+    node("rerun-submit").addEventListener("click", submitRerun);
+    node("rerun-close").addEventListener("click", closeRerun);
+    node("rerun-cancel").addEventListener("click", closeRerun);
+    node("rerun-modal").addEventListener("click", event => {
+      if (event.target === event.currentTarget) closeRerun();
+    });
     A.mountPullRefresh(load);
     load();
   })();

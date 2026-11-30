@@ -47,6 +47,8 @@ var baselineTables = []string{
 	"task_artifact_manifests",
 	"task_artifact_objects",
 	"task_artifact_uploads",
+	"task_join_members",
+	"task_joins",
 	"task_attempts",
 	"tasks",
 	"users",
@@ -222,6 +224,7 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 			"id", "namespace_id", "name", "display_name", "kind", "config", "targets", "enabled",
 			"last_fired_at", "next_fire_at", "installed_from", "resource_version", "created_at",
 			"poll_cursor", "last_poll_at", "consecutive_failures", "skipped_overlaps", "last_error",
+			"poll_lease_until",
 		},
 	}
 	for table, want := range wantCols {
@@ -244,6 +247,7 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 		"next_attempt_at", "reported", "digest", "phase", "result_json", "result_accepted_at",
 		"outcomes", "decision", "decision_at", "decision_token_hash", "decision_expires_at",
 		"dispatch_stale_rejects",
+		"rerun_of",
 	} {
 		if !tasks[col] {
 			t.Errorf("tasks 缺列 %q", col)
@@ -619,15 +623,15 @@ func TestSchemaBaselineLayoutMarkerIsSeparateFromLedger(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("新库 PRAGMA user_version = %d, want 4（v4 布局格式标记）", got)
 	}
-	if v, err := db.SchemaVersion(); err != nil || v != 17 {
-		t.Fatalf("SchemaVersion = %d, %v; want 17（记账 = 块数，不是布局标记）", v, err)
+	if v, err := db.SchemaVersion(); err != nil || v != 19 {
+		t.Fatalf("SchemaVersion = %d, %v; want 19（记账 = 块数，不是布局标记）", v, err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 17 {
-		t.Fatalf("schema_version 行数 = %d, want 17（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填）", n)
+	if n != 19 {
+		t.Fatalf("schema_version 行数 = %d, want 19（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、扇入汇聚屏障）", n)
 	}
 }
 

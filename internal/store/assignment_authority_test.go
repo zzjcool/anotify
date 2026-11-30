@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -262,5 +263,47 @@ func TestRejectAssignmentStaleRequestKeepsNewProposal(t *testing.T) {
 	got, _ = db.GetTask(ctx, task.NamespaceID, task.ID)
 	if got.WaitingReason != WaitingForSlot || got.AssignmentID != "" {
 		t.Fatalf("slot_unavailable reject 结果 = %+v", got)
+	}
+}
+
+func TestProposeTaskAssignmentReuseTakesNoWriteLock(t *testing.T) {
+	db, _ := newTestDBFile(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	capability := v4Cap(t, db, nsID, "fast-path-cap", 1)
+	task := v4Task(t, db, nsID, capability, "trace-fast-path", "{}")
+	node := v4Node(t, db, "fast-path-node", 1)
+	first, err := db.ProposeTaskAssignment(ctx, AssignmentProposalInputs{
+		TaskID: task.ID, NodeID: node.ID, ProposedAttempt: 1, Now: 1000,
+	})
+	if err != nil {
+		t.Fatalf("首次 propose: %v", err)
+	}
+
+	hold, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin writer tx: %v", err)
+	}
+	defer func() { _ = hold.Rollback() }()
+	if _, err := hold.ExecContext(ctx,
+		`UPDATE nodes SET last_seen_at = last_seen_at WHERE id = ?`, node.ID); err != nil {
+		t.Fatalf("writer no-op update: %v", err)
+	}
+
+	readCtx, cancel := context.WithTimeout(ctx, blockedReadDeadline)
+	start := time.Now()
+	again, err := db.ProposeTaskAssignment(readCtx, AssignmentProposalInputs{
+		TaskID: task.ID, NodeID: node.ID, ProposedAttempt: 2, Now: 1001,
+	})
+	elapsed := time.Since(start)
+	cancel()
+	if err != nil {
+		t.Fatalf("写者持锁期间复用未到期提案必须照常返回（纯读不该抢写锁，#792 ②）：%v（耗时 %v）", err, elapsed)
+	}
+	if !again.Reused || again.AssignmentID != first.AssignmentID || again.ProposedAttempt != 1 {
+		t.Fatalf("复用必须原样返回未到期提案：first=%+v again=%+v", first, again)
+	}
+	if elapsed > blockedReadBudget {
+		t.Fatalf("复用耗时 %v 超过 %v（说明仍在抢写锁）", elapsed, blockedReadBudget)
 	}
 }

@@ -36,8 +36,8 @@ type enrollCreateResp struct {
 type enrollAnonView struct {
 	SessionID     string `json:"sessionId"`
 	Status        string `json:"status"`
-	InitiatorName string `json:"initiatorName,omitempty"` // 批准后才有值
-	DeviceHint    string `json:"deviceHint,omitempty"`    // requested 后才有值
+	InitiatorName string `json:"initiatorName,omitempty"` // 所有状态都回（建会话时已存发起者）
+	DeviceHint    string `json:"deviceHint,omitempty"`    // 仅 requested/approved/consumed
 	ExpiresAt     int64  `json:"expiresAt"`
 }
 
@@ -74,7 +74,7 @@ func (h *passkeyEnrollHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 func (h *passkeyEnrollHandler) create(w http.ResponseWriter, r *http.Request) {
 	var req enrollCreateReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	uid := auth.UserIDFromContext(r.Context())
@@ -84,7 +84,7 @@ func (h *passkeyEnrollHandler) create(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, err.Error())
 			return
 		}
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	writeJSON(w, 200, enrollCreateResp{
@@ -151,7 +151,7 @@ func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id 
 	}
 	var req enrollRequestReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	secret, err := h.mgr.RequestKnock(id, req.DeviceHint)
@@ -159,11 +159,12 @@ func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id 
 		h.writeEnrollErr(w, r, id, err)
 		return
 	}
+	// 只记录裁剪后的自报信息：deviceHint 来自匿名客户端，原样写日志等于允许伪造日志行
 	slog.Info("enroll session requested",
 		"event", "enroll.session.requested",
 		"session_id", id,
 		"ip", clientIP(r),
-		"device_hint", req.DeviceHint,
+		"device_hint", auth.SanitizeDeviceHint(req.DeviceHint),
 	)
 	writeJSON(w, 200, enrollRequestResp{Secret: secret})
 }
@@ -171,13 +172,9 @@ func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id 
 // watch 旧设备轮询（需登录 Cookie，属主校验）。
 func (h *passkeyEnrollHandler) watch(w http.ResponseWriter, r *http.Request, id string) {
 	uid := auth.UserIDFromContext(r.Context())
-	s, err := h.mgr.GetByID(id)
+	// 属主校验先于惰性过期迁移：非发起者一律 404，且不会替别人的会话推进状态机。
+	s, err := h.mgr.GetByIDAsOwner(id, uid)
 	if err != nil {
-		writeErr(w, 404, "授权会话不存在或已过期")
-		return
-	}
-	// 属主校验：approved 后 session.user_id = 批准者；pending/requested 时 user_id 为空，允许已登录用户查看（发起者）
-	if s.UserID != "" && s.UserID != uid {
 		writeErr(w, 404, "授权会话不存在或已过期")
 		return
 	}
@@ -220,7 +217,7 @@ func (h *passkeyEnrollHandler) poll(w http.ResponseWriter, r *http.Request, id s
 			writeErr(w, 404, "授权会话不存在或已过期")
 			return
 		}
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	resp := enrollPollResp{Status: res.Status}
@@ -248,9 +245,10 @@ func (h *passkeyEnrollHandler) approve(w http.ResponseWriter, r *http.Request, i
 	writeJSON(w, 200, map[string]string{"status": store.CliAuthApproved})
 }
 
-// deny 旧设备拒绝（需登录 Cookie，requested→denied）。
+// deny 旧设备拒绝（需登录 Cookie，只有发起者可拒绝，requested→denied）。
 func (h *passkeyEnrollHandler) deny(w http.ResponseWriter, r *http.Request, id string) {
-	err := h.mgr.Deny(id)
+	uid := auth.UserIDFromContext(r.Context())
+	err := h.mgr.Deny(id, uid)
 	if err != nil {
 		h.writeEnrollErr(w, r, id, err)
 		return
@@ -258,7 +256,7 @@ func (h *passkeyEnrollHandler) deny(w http.ResponseWriter, r *http.Request, id s
 	slog.Info("enroll session denied",
 		"event", "enroll.session.denied",
 		"session_id", id,
-		"user_id", auth.UserIDFromContext(r.Context()),
+		"user_id", uid,
 	)
 	writeJSON(w, 200, map[string]string{"status": store.CliAuthDenied})
 }
@@ -322,13 +320,8 @@ func (h *passkeyEnrollHandler) complete(w http.ResponseWriter, r *http.Request, 
 // cancel 旧设备取消会话（需登录 Cookie，属主校验）。
 func (h *passkeyEnrollHandler) cancel(w http.ResponseWriter, r *http.Request, id string) {
 	uid := auth.UserIDFromContext(r.Context())
-	s, err := h.mgr.GetByID(id)
+	s, err := h.mgr.GetByIDAsOwner(id, uid)
 	if err != nil {
-		writeErr(w, 404, "授权会话不存在或已过期")
-		return
-	}
-	// 属主校验
-	if s.UserID != "" && s.UserID != uid {
 		writeErr(w, 404, "授权会话不存在或已过期")
 		return
 	}
@@ -337,7 +330,7 @@ func (h *passkeyEnrollHandler) cancel(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 	if err := h.mgr.Delete(id); err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	slog.Info("enroll session cancelled",
@@ -393,7 +386,7 @@ func (h *passkeyEnrollHandler) toEnrollAnonView(s *store.CliAuthSession) enrollA
 	return v
 }
 
-// initiatorName 查批准者显示名（approve 后 s.UserID 已回填）。
+// initiatorName 查发起者显示名（建会话时写入的 s.UserID，批准不会改写）。
 // 匿名视图不返回 user_id，仅返回 displayName/username 供新设备核对「给哪个账号加 Passkey」。
 func (h *passkeyEnrollHandler) initiatorName(s *store.CliAuthSession) string {
 	if s.UserID == "" {
@@ -410,7 +403,7 @@ func (h *passkeyEnrollHandler) initiatorName(s *store.CliAuthSession) string {
 }
 
 func (h *passkeyEnrollHandler) writeEnrollErr(w http.ResponseWriter, r *http.Request, id string, err error) {
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, auth.ErrNotOwner) {
 		writeErr(w, 404, "授权会话不存在或已过期")
 		return
 	}
@@ -427,7 +420,7 @@ func (h *passkeyEnrollHandler) writeEnrollErr(w http.ResponseWriter, r *http.Req
 		writeJSON(w, 409, map[string]string{"status": s.Status})
 		return
 	}
-	writeErr(w, 500, err.Error())
+	writeInternal(w, err)
 }
 
 // enrollAuthURL 构造授权链接：<scheme>://<host>/passkey-enroll.html?s=<sessionId>

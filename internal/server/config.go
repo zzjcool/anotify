@@ -61,7 +61,7 @@ type Config struct {
 	LogLevel   string // 日志级别：debug/info/warn/error，默认 info
 	LogFormat  string // 日志格式：json/text，默认 json
 
-	// Pprof 打开 /debug/pprof/*（性能评估用，默认关闭）。
+	// Pprof 打开 pprof 的**独立监听**（性能评估用，默认关闭）：端点不在业务 mux 上，暴露面只由 PprofAddr 决定。
 	//
 	// 为什么要有开关而不是始终开：pprof 端点会泄露 goroutine 栈与堆分布，
 	// 生产环境不该默认暴露。评估/排障时用 ANOTIFY_PPROF=1 打开，

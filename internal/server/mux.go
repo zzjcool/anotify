@@ -49,8 +49,8 @@ type App struct {
 
 // WaitBackground 阻塞到 NewApp 启动的所有后台循环返回（前提：先取消传给 NewApp 的 ctx）。
 //
-// 生产入口 cmd/server 不关库（进程直接退出），所以不需要调用；需要「关库」的调用方
-// （测试夹具 / 将来的优雅停机）必须先 cancel 再 WaitBackground 再 db.Close。
+// 生产入口 cmd/server 的收尾顺序是 http.Server.Shutdown（先关入口）→ cancel → WaitBackground →
+// db.Close；任何要「关库」的调用方都得走同一顺序，否则后台写者撞 sql: database is closed（#259 / #340）。
 func (a *App) WaitBackground() {
 	if a == nil {
 		return
@@ -457,6 +457,9 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	app.runBackgroundLoop(ctx, "lease", func(loopCtx context.Context) error {
 		return sweeper.Run(loopCtx, lease.DefaultInterval)
 	})
+	app.runBackgroundLoop(ctx, "join", func(loopCtx context.Context) error {
+		return runJoinSweeper(loopCtx, router, joinSweepInterval)
+	})
 	// 派发预算（CONTRACT.md A7）：route.Router 每次派发都判，这里把生效值写进启动日志。
 	slog.Info("dispatch budgets configured",
 		"event", "server.budget.configured",
@@ -470,6 +473,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	// 注意 Go 1.22+ ServeMux 最长模式优先，/v1/auth/me 与 /v1/auth/sessions 会优先于 /v1/auth/。
 	mux.Handle("/v1/auth/me", noStore(sessMW(http.HandlerFunc(authH.me))))
 	mux.Handle("/v1/auth/sessions", noStore(sessMW(http.HandlerFunc(authH.sessions))))
+	mux.Handle("/v1/auth/sessions/", noStore(sessMW(http.HandlerFunc(authH.sessionsItem)))) // 单会话吊销 #587（不包 sessMW 会落到兜底 = 匿名 + 404）
 	// Passkey 管理端点（需登录会话）：列表 / 补建凭证 / 重命名 / 删除。
 	// 独立于 /v1/auth/ 兜底注册，确保走 sessMW 鉴权（否则返回 401 而非 404）。
 	mux.Handle("/v1/auth/passkeys", noStore(sessMW(http.HandlerFunc(authH.passkeysRoot))))
@@ -634,6 +638,15 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	//
 	// 这条注释是有用的：有人想「顺手把 pprof 加回来」时，先读到它。
 
+	// --- /v1 下未注册的路由：不是静态资源，回 JSON Status（#576）---
+	//
+	// 没有这条时它们会落到下面那行静态兜底：以前是标准库的纯文本 `404 page not found`，
+	// 站点 404 页上线后还会变成 **HTML** —— 按 spec 生成的客户端两种都解析不了，
+	// 而同一个 mux 上已注册端点的 404 全是 Status 信封，同一类错误两种响应。
+	// 方法口径（错方法 → 405 + Allow）留给 #600，这里只钉住「/v1 的 404 永远是 Status」。
+	// 更具体的 pattern 优先于 `/v1/`（Go 1.22 的优先级规则），所以它只接住剩下的。
+	mux.Handle("/v1/", noStore(http.HandlerFunc(apiNotFound)))
+
 	// --- 静态资源（CDN 缓存分级）---
 	mux.Handle("/", resolveStatic(cfg))
 
@@ -651,7 +664,10 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	// 丢掉那条 happens-before，让 db.Close() 与派发 / GC 并发。
 	app.Spool = spool
 	app.ArtifactGC = artifactGC
-	app.Handler = gzipJSON(accessLog(mux))
+	// 生产请求链的唯一装配点在 security.go 的 wrapHandler：安全头 → gzip → accessLog
+	// → 跨站校验（CSRF）→ mux。上面那段「gzip 必须在 accessLog 外侧」的约束在那里
+	// 仍然成立，安全头在最外层（否则 404/429/下载拿不到头）。#615
+	app.Handler = wrapHandler(mux, secureOrigin(cfg.RPOrigin))
 	return app
 }
 
@@ -675,6 +691,30 @@ func (a *App) runBackgroundLoop(ctx context.Context, name string, run func(conte
 			"error", err.Error(),
 		)
 	}()
+}
+
+const joinSweepInterval = 2 * time.Second
+
+func runJoinSweeper(ctx context.Context, router *route.Router, interval time.Duration) error {
+	if interval <= 0 {
+		interval = joinSweepInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if _, err := router.DispatchJoins(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("join sweep failed",
+					"event", "server.join.sweep_failed",
+					"loop", "join",
+					"error", err.Error(),
+				)
+			}
+		}
+	}
 }
 
 // eventRetentionSource* 是 server.retention.* 日志里 `source` 字段的封闭取值。

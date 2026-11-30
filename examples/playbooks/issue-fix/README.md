@@ -36,7 +36,8 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
 深度或同 trace 任务数超限就 `pruned/max_hops` / `pruned/budget`，不是失败）。
 
 但平台预算是最后一道闸（默认可跑很深），所以这条链自己带业务上限：`review` 看到
-`round >= 3` 就不再回 `fix`，直接 `record(escalate)` 交回人。上限定在 3 而不再是 2，
+`round >= values.roundLimit`（默认 3）就不再回 `fix`，直接 `record(escalate)` 交回人。
+上限定在 3 而不再是 2，
 是因为实测中 escalate 后的第 3 轮修还在**人手里**做（读 findings、开 worktree、改、推），
 那一段既不进 trace 也没有分支归属约定 —— 出过一次「人推的补丁被链上 fix 跳覆盖」的事故。
 把第 3 轮收回环里，人和链不再抢同一条分支。
@@ -57,7 +58,7 @@ fix        {"ok": true|false, "reason": "..."}
 三条硬规则：
 
 1. **没有裁决文件 = 任务失败**。脚本不猜、不把屏幕上的话当结论（`no parser on screen`）。
-2. **agent 的完整输出留在 `agent.log`**，作为证据，不参与判断。
+2. **agent 的完整输出同时进 `agent.log` 和任务 stdout**（`tee`），作为证据，不参与判断。
 3. **不自动合并**：`review` 通过只是"这一环过了"，合并要人看（这条链到 `record(approved)` 就停）。
 
 ## 装之前，节点上要有什么
@@ -66,6 +67,8 @@ fix        {"ok": true|false, "reason": "..."}
 | --- | --- |
 | `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p --no-extensions --mode json`：非交互 + **不加载用户装的全局扩展**（`pi-async` 续跑会换会话，`anotify` 扩展的旧 ctx 随即 stale 抛错，整跳变 `script_failed`；要留就写 `-e <path>` 白名单）+ **逐行流式输出**（否则日志攒到退出才写，`no_progress` 会把在干活的任务判成挂死） |
 | `git` + 已登录的 `gh` | 建分支、开 PR、`gh issue close/comment` |
+| `jq` | 解析 `gh --json` 与裁决文件，并把 emit 的 payload 编码成严格 JSON（手拼字符串会被引号/换行打爆） |
+| `awk` | 只有 `record` 用：把 `record.json` 的自由文本转义成合法 JSON（POSIX 自带；缺了会在预检 `missing_requirement`） |
 | 节点变量 `REPO_DIR` 指到的检出（见下节） | agent 在里面改；脚本 `cd` 进去，不自己 clone |
 | 模型凭据（pi 自己的配置） | 否则 agent 起不来，`agent.log` 里会有真原因 |
 
@@ -125,10 +128,27 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 
 ```
 agent 没写裁决文件          → 任务失败（不猜结果）
-gh issue close 失败         → triage 仍是成功、但 record 里记下（不吞）
+gh issue close 失败         → triage 仍是成功、但错误写进任务日志（不吞）
 emit 到不存在的下游         → 包校验期就会红（渲染后查 unreachable）
 同一 issue 重复投递         → 会真的再跑一遍：这是"重投"不是"重试"，由人决定要不要投
+平台在脚本之外终结这一步    → 派 record（outcome=interrupted，带 failure_reason 真实失败码）
 ```
+
+兜底的作用域是 `[timeout, no_progress, max_attempts_exceeded]`：前两个是这一步跑太久，
+第三个是**节点中途掉线 → 租约被回收 → attempt 预算用尽**（`internal/store/task.go` 里
+`abandoned` + `max_attempts_exceeded`）。第三种也是「这条 issue 再也不会被这条链处理」的
+时刻，所以同样落 record；否则人只看到一条 `task_failed` 观测行，issue 和 PR 上什么都没有。
+
+`lease_expired` 故意留在作用域外：它是 `IsRetryableInfra` 的病因码，正常路径随即重派，
+不是结论（只有 `maxAttempts<=0` 的存量行才会因它终局）。
+
+兜底参数里，平台会注入 `failure_reason` = 真实失败码，优先级高于 `onFailure.params` 里
+的同名声明（病因不许由静态文案写死）。`record` 在 `spec.params.properties` 里声明了它，
+脚本按码分话术：`ANOTIFY_PARAM_FAILURE_REASON`。目标能力没在 `params.properties` 里声明
+这个键（或声明成不相容的类型）时，平台**撤掉它**而不是让 `additionalProperties: false`
+把整条兜底剪成一条 `param_type` 观测——拿不到病因可以退化，record 不能不跑。
+
+`node_lost` 没有生产者，已从失败码闭集里删掉（此前只活在文档里）。
 
 ## 已知边界
 
@@ -141,3 +161,6 @@ emit 到不存在的下游         → 包校验期就会红（渲染后查 unre
 4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
    就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
    写在包结构里而不是藏在一个参数后面。
+5. **`outcome=interrupted` 不写 PR marker**：超时/掉线是平台侧终结，review 没给过结论，
+   所以不留 `anotify:review-approved` / `anotify:review-rejected`；这条失败只在 issue 评论与
+   `record.json` 里留痕（`record.json` 里带 `failureReason`）。
