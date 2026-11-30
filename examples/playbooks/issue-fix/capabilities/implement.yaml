@@ -7,7 +7,9 @@ metadata:
 
 spec:
   concurrency:
-    maxPerNode: 1
+    maxPerNode: 2
+    locks:
+      - name: 'repo:$(vars.REPO_DIR)'
   params:
     type: object
     required: [repo, issue]

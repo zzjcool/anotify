@@ -2848,16 +2848,43 @@ components:
         maxPerNode:
           type: integer
           minimum: 1
+          description: "该节点上最多同时跑几个；省略 = 1。超了不失败（停在 waiting_for_slot）"
+        locks:
+          type: array
+          maxItems: 16
           description: |
-            该节点上最多同时跑几个；省略 = 1。超了不失败（停在 waiting_for_slot）。
-            这是并发**限流**，不是隔离。写入期（POST 新建能力、发布 playbook）会拒绝
-            `maxPerNode > 1` 与「共享执行根」的组合——同一个能力的两个任务会在同一棵检出上
-            切分支（#737）：共享执行根 = `run.workDir` 写死成固定路径（不是 `$(params.X)`），或者
-            `workDir` 留空但入口脚本 `cd` / `pushd` / `git -C` 进了 `vars.*` 这类节点目录。
-            留空 `workDir` 且脚本不往节点目录里 cd 才是每个任务一个独立目录。
-            已有行不受影响：PATCH 只改 displayName / next、同内容重发走复用、安装已发布的冻结版本
-            都不重判这条（升级不会把存量变成 400）。它也只约束**同一能力**，不阻止别的能力
-            同时占用同一份机器事实。
+            节点级命名资源锁（#808）：只在**同名**时互斥，与声明它的能力名无关 ——
+            多跳工作流里 `implement` / `review` / `fix` 这类不同能力共享同一个本地仓库时，
+            写一条同名的锁即可互斥，而不同仓库的项目照旧并行。
+
+            name 可含 `$(vars.NAME)`（NAME 是**变量名**，必须写进 `requires.values`；与
+            `run.workDir` 引用 env 键的写法不同），由节点与中枢用同一份
+            优先级展开（机器级生效值 > ns 默认值）；缺失或为空时**保留引用原文**，于是变量没配好
+            只会让相关执行多互斥，不会让它们各自拿到空名字而互相踩踏。
+
+            `name` 在同一次声明里**不得重复**（重复 = `concurrency_invalid`，不是「合并」）；
+            最多 16 项。
+
+            锁被占时与槽满同源：节点不 accept（`slot_unavailable`）、任务停在 `waiting_for_slot`，
+            不消耗 attempt，退避单列一档（比槽满那一档长：attempt 不增长，跟着槽满走会每 5s
+            重试一轮）。选点侧的预算表把冲突节点标成 `LocksBlocked`（`AdmitsOne=false`），
+            多候选时排到最后 —— 真正的拒收发生在中枢授权闸（单候选节点不计算预算表）。
+          items:
+            type: object
+            required: [name]
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+                minLength: 1
+                maxLength: 128
+                description: "资源名；同名即同一份资源（可含 `$(vars.NAME)` 引用）"
+              mode:
+                type: string
+                enum: [exclusive, shared]
+                description: |
+                  持有方式：`exclusive`（省略即它，写锁，与同名任何持有者互斥）或
+                  `shared`（读锁，只与同名写锁互斥，多个读锁可并发）。
     CapabilitySpec:
       type: object
       description: "能力的全部内容（六个必填字段 + 可选的 join；字段顺序参与 digest）"

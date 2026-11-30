@@ -98,6 +98,44 @@ func TestExamplePackagesRender(t *testing.T) {
 	}
 }
 
+// TestIssueFixCapabilitiesLockTheRepo pins 例包真的用上 concurrency.locks（#808 的现场）：
+// 四个能力名不同却共享同一个 REPO_DIR，不声明同名锁的话这条链合并后默认仍会同机
+// 并发 reset/checkout 同一个仓库（锁是 opt-in 的，只能由包声明）。
+func TestIssueFixCapabilitiesLockTheRepo(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	wantMode := map[string]artifact.LockMode{
+		"-triage":    artifact.LockShared,
+		"-implement": artifact.LockExclusive,
+		"-review":    artifact.LockShared,
+		"-fix":       artifact.LockExclusive,
+	}
+	vars := map[string]string{"REPO_DIR": "/srv/repo"}
+	matched := 0
+	for _, c := range res.Capabilities {
+		for suffix, mode := range wantMode {
+			if !strings.HasSuffix(c.Metadata.Name, suffix) {
+				continue
+			}
+			matched++
+			locks := c.Spec.Concurrency.EffectiveLocks()
+			if len(locks) != 1 {
+				t.Fatalf("%s 必须只声明一把仓库锁，实际 %+v", c.Metadata.Name, locks)
+			}
+			if locks[0].Name != "repo:$(vars.REPO_DIR)" || locks[0].Mode != mode {
+				t.Fatalf("%s 的锁必须是 repo:$(vars.REPO_DIR) mode=%s，实际 %+v",
+					c.Metadata.Name, mode, locks[0])
+			}
+			if got := artifact.ResolveLocks(locks, vars, nil); got[0].Name != "repo:/srv/repo" {
+				t.Fatalf("%s 的锁展开成 %q，与其它能力的资源名不同（互斥失效）",
+					c.Metadata.Name, got[0].Name)
+			}
+		}
+	}
+	if matched != len(wantMode) {
+		t.Fatalf("只找到 %d/%d 个带锁的能力", matched, len(wantMode))
+	}
+}
+
 func TestIssueFixAgentArgsDisableExtensionDiscovery(t *testing.T) {
 	dir := "../../examples/playbooks/issue-fix"
 	files := map[string]string{}

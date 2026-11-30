@@ -53,7 +53,7 @@ func (h *Hub) handleAccept(ctx context.Context, sess *Session, f *protocol.TaskA
 		}
 		h.log.Warn("grant rejected", "node_id", sess.nodeID, "task_id", f.TaskID,
 			"slot", slot, "err", err)
-		if errors.Is(err, store.ErrSlotUnavailable) {
+		if errors.Is(err, store.ErrSlotUnavailable) && !errors.Is(err, store.ErrResourceLockBusy) {
 			h.noteSlotFull(ctx, sess.nodeID, f.TaskID, h.Now())
 		}
 		if errors.Is(err, store.ErrMaxAttemptsExceeded) {

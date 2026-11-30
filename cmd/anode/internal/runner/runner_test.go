@@ -264,6 +264,14 @@ func (h *harness) artifact(mutate func(*artifact.Artifact)) (*artifact.Artifact,
 }
 
 func (h *harness) dispatch(taskID string, attempt int, a *artifact.Artifact, digest string) {
+	h.dispatchVars(taskID, attempt, a, digest, nil)
+}
+
+func (h *harness) dispatchVars(taskID string, attempt int, a *artifact.Artifact, digest string,
+	nsVars map[string]string) {
+	if nsVars == nil {
+		nsVars = map[string]string{}
+	}
 	h.r.HandleDispatch(&protocol.TaskDispatchFrame{
 		Type:            protocol.FrameTaskDispatch,
 		TaskID:          taskID,
@@ -274,7 +282,7 @@ func (h *harness) dispatch(taskID string, attempt int, a *artifact.Artifact, dig
 			Name: a.Metadata.Name, Version: a.Metadata.Version, Digest: digest,
 		},
 		Params:                json.RawMessage(`{}`),
-		NamespaceVars:         map[string]string{},
+		NamespaceVars:         nsVars,
 		NamespaceVarsRevision: "nsrev-1",
 		ConfigRevision:        "rev-1",
 		AssignmentExpiresAt:   h.clk.Now().Add(30 * time.Second),

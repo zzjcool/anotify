@@ -6,6 +6,10 @@ metadata:
   displayName: '{{values.project}} issue 是否成立'
 
 spec:
+  concurrency:
+    locks:
+      - name: 'repo:$(vars.REPO_DIR)'
+        mode: shared
   params:
     type: object
     required: [repo, issue]

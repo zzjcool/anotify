@@ -71,12 +71,7 @@ type Manifest struct {
 }
 
 // Record 是 attempt 元数据（重启后 GC / ops 读取的唯一事实源）。
-//
-// ResultFrame/ResultAckOwed/ResultAckSent 与 AckOwed/AckSent 同形：前一组是已算出的
-// task.result 事实与它的送达状态，后一组是 cancel.ack。FinishResult 在同一次原子写里落
-// frame 与欠账，此后只由 Store 的 Mark*/Discard* 改——Attempt.writeMeta 是整体覆盖，先改
-// 内存字段再 Finish 会把标记冲掉。ResultReplays 是这条事实已补发出去的次数（落盘 ⇒
-// 补发上限跨重启累计）。
+// Locks 记的是本次执行占着的节点资源锁（已展开的名字 + 模式）：Recover 靠它恢复节点侧第二道闸。
 type Record struct {
 	TaskID     string `json:"taskId"`
 	Node       string `json:"node"`
@@ -92,7 +87,8 @@ type Record struct {
 	// UserWorkDir 是用户指定的目录（仅为诊断记录，GC 永不删除）。
 	UserWorkDir string `json:"userWorkDir,omitempty"`
 	// Slot 是本次执行占用的物理槽位（A3；presence：缺失 = 旧记录/未知）。
-	Slot *int `json:"slot,omitempty"`
+	Slot  *int            `json:"slot,omitempty"`
+	Locks []artifact.Lock `json:"locks,omitempty"`
 	// LeaseID / PGID 是重启后核查「进程组是否真的回收」的持久事实（A3）。
 	// PGID=0 = 尚未 spawn 或未知；Reaped 只在节点确认回收后置 true。
 	LeaseID     string `json:"leaseId,omitempty"`

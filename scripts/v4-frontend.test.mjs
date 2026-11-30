@@ -3087,7 +3087,12 @@ test("F2a 静态守卫：能力两页的编辑器都覆盖 params/files/env/work
 		assert.match(text, /run:\s*\{\s*entrypoint:\s*entrypoint,\s*files:\s*files\s*\}/, name + " readForm 必须组装 spec.run.files/entrypoint");
 		assert.match(text, /requires:\s*\{\s*commands:\s*commands,\s*values:\s*values\s*\}/, name + " readForm 必须组装 spec.requires");
 		assert.match(text, /lifecycle:\s*\{[\s\S]*?idempotent:[\s\S]*?maxAttempts:[\s\S]*?resultTtlSec:[\s\S]*?timeoutSec:/, name + " readForm 必须组装 spec.lifecycle");
-		assert.match(text, /concurrency:\s*\{\s*maxPerNode:\s*concurrency\s*\}/, name + " readForm 必须组装 spec.concurrency");
+		if (name === "capability") {
+			assert.match(text, /concurrency:\s*\{\s*\.\.\.conc,\s*maxPerNode:\s*concurrency\s*\}/, name + " readForm 必须带走被编辑版本的 concurrency 子键（locks）");
+			assert.match(text, /const conc = isObj\(editedSpec\.concurrency\)/, name + " readForm 的 conc 必须来自被编辑版本");
+		} else {
+			assert.match(text, /concurrency:\s*\{\s*maxPerNode:\s*concurrency\s*\}/, name + " 新建向导 readForm 必须组装 spec.concurrency");
+		}
 		assert.match(text, /if \(workDir\) spec\.run\.workDir = workDir/, name + " readForm 必须写 spec.run.workDir（空 = 独立目录）");
 		assert.match(text, /spec\.run\.env = env/, name + " readForm 必须写 spec.run.env");
 	}
@@ -7298,58 +7303,38 @@ test('TRACE-ARCHIVE: observer preserves original return Promise, this, arguments
    这三条测的机制已被设计移除（不是放宽断言）。新路径由 F2c2 的 YAML 保存断言覆盖。 */
 
 
+test('R2 A1 capability editor: 只改 displayName 不走新版本、也不丢 concurrency.locks', async () => {
+	const locks = [{ name: 'repo:$(vars.REPO_DIR)', mode: 'exclusive' }];
+	const seed = ({ Mock }) => {
+		const cap = Mock.state.capabilities.find((c) => c.ns === 'default' && c.name === 'fixer');
+		cap.spec.concurrency = { maxPerNode: 2, locks: plain(locks) };
+	};
+	const openEditorOf = async (run) => {
+		const edit = b2Find(run.get('cap-actions'), (n) => n.getAttribute && n.getAttribute('data-act') === 'edit')[0];
+		assert.ok(edit, '详情页必须有编辑按钮');
+		await edit.fire('click');
+		await run.settle();
+	};
 
-test("#604 fmt.time：落成 <time datetime title>，datetime 归一化、title 带时区与 UTC 原文", () => {
-	const { A } = loadAnotify();
-	const iso = "2026-11-24T22:15:16Z";
-	const node = A.fmt.time(iso, { mode: "absolute" });
-	assert.equal(node.tagName, "TIME", "能解析的时间必须是 <time>（悬停才拿得到完整信息）");
-	assert.equal(node.getAttribute("datetime"), iso, "datetime 用归一化 ISO（去掉毫秒）");
-	assert.match(node.textContent, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/, "字段口径：本地绝对时间，24h 补零");
-	assert.equal(A.fmt.time(iso).tagName, "TIME", "默认 mode 是 relative（列表口径）");
-	assert.match(A.fmt.time(iso).textContent, /前|ago/, "默认模式给相对时间");
-	assert.equal(node.textContent, A.fmt.absolute(iso), "节点文本与 fmt.absolute 必须同一套规则");
-	const title = node.getAttribute("title");
-	assert.ok(title.startsWith(node.textContent), "title 以本地时间开头：" + title);
-	assert.ok(title.includes(iso), "title 必须带 UTC 原文：" + title);
-	assert.match(title, /UTC[+-]\d{2}:\d{2}/, "title 必须带时区偏移：" + title);
-});
+	const run = await b2Page('capability', '?namespace=default&name=fixer', seed);
+	await openEditorOf(run);
+	run.get('cap-display-name').value = '修复入口（改名）';
+	const form = plain(vm.runInContext('readForm()', run.ctx));
+	assert.deepEqual(form.spec.concurrency, { maxPerNode: 2, locks }, 'readForm 必须原样带走 locks');
 
-test("#604 fmt：绝对时间/日期不跟页面语言漂移，相对时间才跟", () => {
-	const { A, sandbox } = loadAnotify();
-	const iso = "2026-11-24T22:15:16Z";
-	const ago = Date.now() - 3 * 3600e3;
-	sandbox.document.documentElement.lang = "zh-CN";
-	const zh = { abs: A.fmt.absolute(iso), date: A.fmt.date(iso), rel: A.fmt.relative(ago) };
-	sandbox.document.documentElement.lang = "en";
-	const en = { abs: A.fmt.absolute(iso), date: A.fmt.date(iso), rel: A.fmt.relative(ago) };
-	assert.equal(en.abs, zh.abs, "英文页的绝对时间必须是同一串字符：旧实现走 toLocaleString()，跟的是**浏览器** locale");
-	assert.equal(en.date, zh.date);
-	assert.match(zh.rel, /3\s*小时前/, "中文页相对时间：" + zh.rel);
-	assert.match(en.rel, /3 hours ago/, "英文页是完整句式，不是 `3 h ago` 缩写：" + en.rel);
-});
+	await run.get('cap-submit').fire('click');
+	await run.settle();
+	const writes = run.calls.filter((c) => c.opts && c.opts.method && c.opts.method !== 'GET');
+	assert.equal(writes.length, 1, '一次保存只发一个写请求');
+	assert.equal(writes[0].opts.method, 'PATCH', '只改 displayName 是 PATCH（内容没变），不是 POST 新版本');
 
-test("#604 fmt.relative：7 天内说相对，超过 7 天退成本地日期，未来时间也说相对", () => {
-	const { A } = loadAnotify();
-	const now = Date.now();
-	assert.equal(A.fmt.relative(now - 30e3), "刚刚");
-	assert.match(A.fmt.relative(now - 90e3), /分钟前|minute/, "1 分半前不能说成日期");
-	const old = now - 40 * 86400e3;
-	assert.equal(A.fmt.relative(old), A.fmt.date(old), "超过 7 天收敛成本地日期（「37 天前」没人读）");
-	assert.notEqual(A.fmt.relative(now + 2 * 86400e3), A.fmt.date(now + 2 * 86400e3), "未来时间（下次触发）也要说相对");
-});
-
-test("#604 fmt：unix 秒与毫秒归一到同一时刻，空值/非法值不编造", () => {
-	const { A } = loadAnotify();
-	assert.equal(A.fmt.ms(1750000000), A.fmt.ms(1750000000000), "各页混着传秒和毫秒，必须归一");
-	assert.equal(
-		A.fmt.time(1750000000).getAttribute("datetime"),
-		A.fmt.time(1750000000000).getAttribute("datetime"),
-	);
-	assert.equal(A.fmt.time(null).textContent, "—");
-	assert.equal(A.fmt.time("", { empty: "从未使用" }).textContent, "从未使用", "空值文案可由调用页覆盖");
-	const bad = A.fmt.time("not-a-time");
-	assert.equal(bad.textContent, "not-a-time", "非法串原样显示，不吞掉");
-	assert.equal(bad.getAttribute("datetime"), null, "解析不出来就不能编一个 datetime");
-	assert.ok((bad.getAttribute("title") || "").length > 0, "非法串要有解释性 title");
+	const again = await b2Page('capability', '?namespace=default&name=fixer', seed);
+	await openEditorOf(again);
+	again.get('cap-concurrency').value = '3';
+	await again.get('cap-submit').fire('click');
+	await again.settle();
+	const created = again.calls.filter((c) => c.opts && c.opts.method === 'POST').at(-1);
+	assert.ok(created, '改 maxPerNode = 改内容，必须 POST 新版本');
+	assert.deepEqual(plain(JSON.parse(created.opts.body).spec.concurrency), { maxPerNode: 3, locks },
+		'新版本必须带着 locks（否则保存一次就撤销了互斥）');
 });

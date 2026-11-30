@@ -107,20 +107,9 @@ func namespaceAllowedOn(ctx context.Context, ex queryExec, nodeID, rawDeclaredNS
 //
 // 能力行已被删掉（孤儿任务）时给默认值 1，避免把「找不到能力」当成「无限预算」。
 func maxPerNodeOn(ctx context.Context, ex queryExec, capabilityID string) (int, error) {
-	var specJSON string
-	err := ex.queryRowContext(ctx,
-		`SELECT spec FROM capability_versions WHERE id = ?`, capabilityID).Scan(&specJSON)
-	if errors.Is(err, sql.ErrNoRows) {
-		return artifact.DefaultMaxPerNode, nil
-	}
+	spec, err := pinnedSpecOn(ctx, ex, capabilityID)
 	if err != nil {
-		return 0, fmt.Errorf("执行预算: 读能力并发预算: %w", err)
-	}
-	var spec artifact.Spec
-	if trimmed := strings.TrimSpace(specJSON); trimmed != "" {
-		if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
-			return 0, fmt.Errorf("执行预算: 解码能力 spec: %w", err)
-		}
+		return 0, err
 	}
 	return spec.Concurrency.EffectiveMaxPerNode(), nil
 }
@@ -291,9 +280,12 @@ type DispatchNodeBudget struct {
 	// pinned maxPerNode（同 ns + 同能力名）；PinnedLimit<=0 表示不限。
 	PinnedUsed  int
 	PinnedLimit int
+
+	LocksBlocked bool
 }
 
-// AdmitsOne 报告这台节点这一轮是否还有余量再收一个该能力的候选（三层都还有余量）。
+// AdmitsOne 报告这台节点这一轮是否还有余量再收一个该能力的候选（三层都还有余量，
+// 且该能力的节点资源锁没被同节点在飞执行占着：LocksBlocked 为真时不可再收）。
 func (b DispatchNodeBudget) AdmitsOne() bool {
 	if b.TotalLimit > 0 && b.TotalUsed+1 > b.TotalLimit {
 		return false
@@ -302,6 +294,9 @@ func (b DispatchNodeBudget) AdmitsOne() bool {
 		return false
 	}
 	if b.PinnedLimit > 0 && b.PinnedUsed+1 > b.PinnedLimit {
+		return false
+	}
+	if b.LocksBlocked {
 		return false
 	}
 	return true
@@ -335,6 +330,8 @@ type DispatchBudgetMemo struct {
 	maxPerNode map[string]int
 	snapshots  map[string]*machineConfigSnapshot
 	real       map[dispatchRealKey]budgetUsage
+	locks      map[string][]heldLock
+	lockSpecs  map[string][]artifact.Lock
 }
 
 type dispatchRealKey struct {
@@ -391,14 +388,36 @@ func (m *DispatchBudgetMemo) realOn(ctx context.Context, ex queryExec, nodeID, n
 	return used, nil
 }
 
-// InvalidateNode 丢掉某台节点的 real 占用缓存：本轮向它派出一单之后，它随时可能把这一单
-// 落成真实的未回收执行（accept → grant），继续用旧计数就是向已满节点超发候选（#798）。
-func (m *DispatchBudgetMemo) InvalidateNode(nodeID string) {
-	for key := range m.real {
-		if key.nodeID == nodeID {
-			delete(m.real, key)
-		}
+func (m *DispatchBudgetMemo) pinnedLocksOn(ctx context.Context, ex queryExec,
+	capabilityID string) ([]artifact.Lock, error) {
+	if m.lockSpecs == nil {
+		m.lockSpecs = map[string][]artifact.Lock{}
 	}
+	if locks, ok := m.lockSpecs[capabilityID]; ok {
+		return locks, nil
+	}
+	spec, err := pinnedSpecOn(ctx, ex, capabilityID)
+	if err != nil {
+		return nil, err
+	}
+	locks := spec.Concurrency.EffectiveLocks()
+	m.lockSpecs[capabilityID] = locks
+	return locks, nil
+}
+
+func (m *DispatchBudgetMemo) heldLocksOn(ctx context.Context, ex queryExec, nodeID string) ([]heldLock, error) {
+	if m.locks == nil {
+		m.locks = map[string][]heldLock{}
+	}
+	if held, ok := m.locks[nodeID]; ok {
+		return held, nil
+	}
+	held, err := nodeHeldLocksOn(ctx, ex, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	m.locks[nodeID] = held
+	return held, nil
 }
 
 // DispatchBudgetsMemoized 同 DispatchBudgets，但共享 memo（nil = 不共享）。
@@ -442,6 +461,27 @@ func (d *DB) DispatchBudgetsMemoized(ctx context.Context, t *Task, nodeIDs []str
 		if perr != nil {
 			return nil, fmt.Errorf("dispatch budgets: %w", perr)
 		}
+		declared, lerr := memo.pinnedLocksOn(ctx, d, t.CapabilityID)
+		if lerr != nil {
+			return nil, fmt.Errorf("dispatch budgets: %w", lerr)
+		}
+		blocked := false
+		if len(declared) > 0 {
+			want := artifact.ResolveLocks(declared, snap.vars, t.NamespaceVars)
+			held, herr := memo.heldLocksOn(ctx, d, nodeID)
+			if herr != nil {
+				return nil, fmt.Errorf("dispatch budgets: %w", herr)
+			}
+			for _, holder := range held {
+				if holder.taskID == t.ID {
+					continue
+				}
+				if name := artifact.LocksConflict(holder.locks, want); name != "" {
+					blocked = true
+					break
+				}
+			}
+		}
 		out[nodeID] = DispatchNodeBudget{
 			NodeID:            nodeID,
 			TotalUsed:         real.total + inflight.total,
@@ -451,6 +491,7 @@ func (d *DB) DispatchBudgetsMemoized(ctx context.Context, t *Task, nodeIDs []str
 			CapabilityLimited: shape.capLimited,
 			PinnedUsed:        real.pinned + inflight.pinned,
 			PinnedLimit:       shape.pinnedLimit,
+			LocksBlocked:      blocked,
 		}
 	}
 	return out, nil
@@ -487,9 +528,12 @@ func grantBudgetOn(ctx context.Context, ex queryExec, nodeID, taskID, assignment
 // GrantLeaseAuthorized 授予一次执行租约（**每次执行唯一授权入口**）：认证/授权/预算/绑定/快照都在
 // **同一个 BEGIN IMMEDIATE 事务**里完成，没有「先校验再无条件写」的窗口。顺序：节点身份 → 候选三项
 // 精确匹配（assignmentId + node + proposedAttempt，stale 只被拒）→ ns 交集 → attempt 预算（超了直接
-// 终态）→ 机器配置 applied 事实 → 三层执行预算（grantBudgetOn）→ 绑定节点回报的真实 slot → 落 attempt
-// 机器快照 + 写授权事实。任何失败都不消耗 attempt、不占槽、不伪造 lease；容量拒绝回 pending +
-// waiting_for_slot；decisionToken 只对声明了 outcomes 的 router 任务非空（#522）。
+// 终态）→ 机器配置 applied 事实 → 三层执行预算（grantBudgetOn）→ 节点资源锁闸 → 绑定节点回报的真实
+// slot → 落 attempt 机器快照 + 写授权事实。任何失败都不消耗 attempt、不占槽、不伪造 lease；容量拒绝回
+// pending + waiting_for_slot；decisionToken 只对声明了 outcomes 的 router 任务非空（#522）。
+//
+// 锁闸判断的是任务**钉住**的那一版能力正文（不是当前能力行的最新版）：正文里没声明锁的执行不占锁；
+// 钉住的那一行已被删也一样（没声明就没有锁，不按「无限占用」处理）。
 func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 	taskID, assignmentID string, proposedAttempt, slot int, now int64) (
 	leaseID, attemptToken, decisionToken string, attempt int, expiresAt int64, err error) {
@@ -543,15 +587,16 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		namespaceID           string
 		cancelReq             sql.NullInt64
 		namespaceVarsRevision int64
+		rowNamespaceVars      string
 	)
 	err = tx.QueryRowContext(ctx,
 		`SELECT phase, assignment_id, assignment_expires_at, node_id, proposed_attempt,
 		        attempt, max_attempts, capability_id, capability, namespace_id,
-		        cancel_requested_at, namespace_vars_revision, outcomes
+		        cancel_requested_at, namespace_vars_revision, namespace_vars, outcomes
 		   FROM tasks WHERE id = ?`, taskID).
 		Scan(&phase, &rowAssign, &rowAssignExpires, &rowNode, &rowProposedAttempt,
 			&rowAttempt, &maxAttempts, &capabilityID, &capability, &namespaceID,
-			&cancelReq, &namespaceVarsRevision, &rowOutcomes)
+			&cancelReq, &namespaceVarsRevision, &rowNamespaceVars, &rowOutcomes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", "", 0, 0, ErrNotFound
 	}
@@ -679,12 +724,12 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 	if terr != nil {
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, terr)
 	}
-	pinnedMaxPerNode, merr := maxPerNodeOn(ctx, ex, capabilityID.String)
+	pinnedSpec, merr := pinnedSpecOn(ctx, ex, capabilityID.String)
 	if merr != nil {
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, merr)
 	}
 	if berr := grantBudgetOn(ctx, ex, auth.NodeID, taskID, assignmentID, proposedAttempt, slot,
-		namespaceID, capability, pinnedMaxPerNode, typedLimits, now); berr != nil {
+		namespaceID, capability, pinnedSpec.Concurrency.EffectiveMaxPerNode(), typedLimits, now); berr != nil {
 		if _, uerr := tx.ExecContext(ctx,
 			`UPDATE tasks
 			    SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
@@ -697,6 +742,30 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: commit waiting slot: %w", taskID, cerr)
 		}
 		return "", "", "", 0, 0, berr
+	}
+	namespaceVars, nverr := decodeStringMap(rowNamespaceVars)
+	if nverr != nil {
+		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, nverr)
+	}
+	wantLocks := declaredLocks(pinnedSpec, snap.vars, namespaceVars)
+	lockName, berr := locksBlockedOn(ctx, ex, auth.NodeID, taskID, wantLocks)
+	if berr != nil {
+		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, berr)
+	}
+	if lockName != "" {
+		if _, uerr := tx.ExecContext(ctx,
+			`UPDATE tasks
+			    SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
+			        node_id = NULL, node_name = '', waiting_reason = ?, next_attempt_at = ?
+			  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL`,
+			WaitingForSlot, now+LockUnavailableBackoff, taskID, TaskPending); uerr != nil {
+			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: write waiting slot: %w", taskID, uerr)
+		}
+		if cerr := tx.Commit(); cerr != nil {
+			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: commit waiting slot: %w", taskID, cerr)
+		}
+		return "", "", "", 0, 0, fmt.Errorf("%w: node %s 的资源锁 %q 被同节点在飞执行持有",
+			ErrResourceLockBusy, auth.NodeID, lockName)
 	}
 	// slot 上限仍按机器总量判定（真实槽位编号必须落在当前预算内）。
 	effectiveTotal := typedLimits.Total

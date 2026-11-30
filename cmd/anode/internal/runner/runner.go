@@ -131,6 +131,7 @@ type slotEntry struct {
 	reservedAt   time.Time
 	expiresAt    time.Time
 	reaped       bool // 历史回收事实（重启恢复的 unknown 记录 reaped=false）
+	locks        []artifact.Lock
 }
 
 // slotRecord 是历史回收账本的一条（late cancel/ack 用）。
@@ -154,6 +155,7 @@ type reservation struct {
 	cfgRevision  string
 	art          *artifact.Artifact
 	slot         int
+	locks        []artifact.Lock
 	created      time.Time
 	expiresAt    time.Time
 }
@@ -383,14 +385,7 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 // Recover 从持久 attempt 记录恢复物理槽位账本（重启/崩溃后调用）。
 //
 // 未确认 reaped 的旧执行保持 busy/unknown：不能因为新进程内存为空就报 idle。pgid 还活着 → 占用该槽；pgid 已消失 → 记录为已回收（安全可释放）。
-// 「活着」必须带身份核验（resultstore.Record.OwnsProcessGroup）：宿主机重启过或
-// pgid 被回绕复用后，同号的进程组是别人的，只能判历史执行已消亡（#797）。
-//
-// 强制回收只在 SIGTERM **之前**核验身份：组里还有成员时 pgid 不可能被内核回收复用，所以
-// TERM 前那一次就够（判据是 ReclaimableGroup，含 leader 已退出但有成员）；TERM 后不能再核验（#750）。
-//
-// 强制回收只在 SIGTERM **之前**核验身份：组里还有成员时 pgid 不可能被内核回收复用，所以
-// TERM 前那一次就够（判据是 ReclaimableGroup，含 leader 已退出但有成员）；TERM 后不能再核验（#750）。
+// 活着的孤儿执行同时恢复它持有的节点资源锁（Record.Locks）：重启不是「节点侧第二道闸失明」的窗口。
 func (r *Runner) Recover() error {
 	records, err := r.opts.Results.UnreapedRecords()
 	if err != nil {
@@ -418,6 +413,7 @@ func (r *Runner) Recover() error {
 		slot.attempt = rec.Attempt
 		slot.leaseID = rec.LeaseID
 		slot.capability = rec.Capability
+		slot.locks = rec.Locks
 		slot.running = true
 		slot.reaped = false
 		slot.reservedAt = r.clk.Now()
@@ -694,7 +690,10 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 		r.sendAccept(f, slot) // 并发下的幂等分支
 		return
 	}
-	slot, ok := r.acquireSlotLocked(f.TaskID, f.AssignmentID, f.ProposedAttempt, f.AssignmentExpiresAt, art)
+	_, machineVars, _, _ := r.opts.Applied()
+	locks := artifact.ResolveLocks(art.Spec.Concurrency.EffectiveLocks(), machineVars, f.NamespaceVars)
+	slot, ok := r.acquireSlotLocked(f.TaskID, f.AssignmentID, f.ProposedAttempt, f.AssignmentExpiresAt,
+		art, locks)
 	if !ok {
 		r.mu.Unlock()
 		// 没有真实空槽/预算吃满：正式 reject slot_unavailable（不计 attempt、不授 lease）。
@@ -720,6 +719,7 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 		cfgRevision:  f.ConfigRevision,
 		art:          art,
 		slot:         slot,
+		locks:        locks,
 		created:      r.clk.Now(),
 		expiresAt:    f.AssignmentExpiresAt,
 	}
@@ -1190,8 +1190,9 @@ func (r *Runner) ensureSlotLocked(index int) *slotEntry {
 	return r.slots[index]
 }
 
-// acquireSlotLocked 原子预留一个真实空闲槽（只在当前预算范围内分配）。
-func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, expiresAt time.Time, art *artifact.Artifact) (int, bool) {
+// acquireSlotLocked 原子预留一个真实空闲槽（只在当前预算范围内分配；节点资源锁被占与槽满同源）。
+func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, expiresAt time.Time,
+	art *artifact.Artifact, locks []artifact.Lock) (int, bool) {
 	total, limits := r.budgetLocked()
 	name := art.Metadata.Name
 	capLimit := -1
@@ -1216,6 +1217,9 @@ func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, ex
 		if slot.capability == name {
 			sameCapability++
 		}
+		if artifact.LocksConflict(slot.locks, locks) != "" {
+			return -1, false
+		}
 	}
 	if occupied >= total || (capLimit >= 0 && sameCapability >= capLimit) {
 		return -1, false
@@ -1232,6 +1236,7 @@ func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, ex
 		slot.reservedAt = r.clk.Now()
 		slot.expiresAt = expiresAt
 		slot.reaped = false
+		slot.locks = locks
 		return i, true
 	}
 	return -1, false
@@ -1248,6 +1253,7 @@ func (r *Runner) releaseSlotLocked(slot int, _ string) {
 	entry.proposed = 0
 	entry.attempt = 0
 	entry.leaseID = ""
+	entry.locks = nil
 	entry.running = false
 	entry.expiresAt = time.Time{}
 }
