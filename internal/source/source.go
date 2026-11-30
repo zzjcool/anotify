@@ -210,7 +210,6 @@ type HookBody struct {
 	Header func(string) string `json:"-"`
 }
 
-// header 读一个请求头（Header 未注入时返回空串，不 panic）。
 func (b HookBody) header(name string) string {
 	if b.Header == nil {
 		return ""
@@ -254,6 +253,14 @@ func HookSecret(src *store.Source) string {
 	return sourcespec.ParseConfig(src.Kind, src.Config).Secret
 }
 
+// HookBodyLimit 返回该源的投递体上限：config.maxBodyBytes（缺省 4 MiB，只能调小，#622）。
+func HookBodyLimit(src *store.Source) int64 {
+	if src == nil || src.Kind != sourcespec.KindWebhook {
+		return sourcespec.DefaultWebhookMaxBodyBytes
+	}
+	return sourcespec.ParseConfig(src.Kind, src.Config).HookBodyLimit()
+}
+
 // PreviewTarget 是试运行预览里的一条目标（source.md §5.3）。
 type PreviewTarget struct {
 	Capability string          `json:"capability"`
@@ -293,12 +300,16 @@ func (s *Service) PreviewSource(ctx context.Context, src *store.Source, eventTyp
 	if strings.TrimSpace(eventType) == "" {
 		eventType = src.Name
 	}
+	return s.planPreview(ctx, src, eventType, assembled)
+}
+
+func (s *Service) planPreview(ctx context.Context, src *store.Source, eventType string, payload map[string]any) (*Preview, error) {
 	preview := &Preview{Targets: []PreviewTarget{}, Pruned: []route.Prune{}}
-	if prune := route.ValidatePayload(s.payloadSchema(src), assembled); prune != nil {
+	if prune := route.ValidatePayload(s.payloadSchema(src), payload); prune != nil {
 		preview.Pruned = append(preview.Pruned, *prune)
 		return preview, nil
 	}
-	plan, err := s.router.PlanFromSource(ctx, src, "preview", eventType, assembled)
+	plan, err := s.router.PlanFromSource(ctx, src, "preview", eventType, payload)
 	if err != nil {
 		return nil, err
 	}

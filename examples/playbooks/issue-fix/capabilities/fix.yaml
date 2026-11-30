@@ -21,18 +21,19 @@ spec:
     - '{{values.project}}-review'
     - '{{values.project}}-record'
   requires:
-    commands: [pi, git, gh]
+    commands: [pi, git, gh, jq]
     values: [vars.REPO_DIR]
   lifecycle:
     idempotent: false
+    maxAttempts: 1  # 在上一轮的分支上追加提交：重跑会与同一分支上已有提交打架（#669）
     timeoutSec: 3600
     idleTimeoutSec: 1800
     onFailure:
       to: '{{values.project}}-record'
-      reasons: [timeout, no_progress]
+      reasons: [timeout, no_progress, script_failed, files_escape, workdir_unavailable, home_unavailable, missing_requirement, artifact_export_invalid]
       params:
-        outcome: timeout
-        findings: '因超时或无进展终止：lifecycle.timeoutSec / idleTimeoutSec 到点被平台终止'
+        outcome: failure
+        findings: '本跳没能完成：超时/无进展，或脚本非零退出/环境不满足；真实失败码与错误见这条任务的 task_failed 观测行'
   run:
     entrypoint: run.sh
     files:
@@ -48,12 +49,16 @@ spec:
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
-        review_notes=$(gh issue view "$issue" --repo "$repo" --comments --json comments \
-          --jq '[.comments[].body] | join("\n---\n")' | tail -c 4000)
+        notes_file="$art_dir/issue-comments.json"
+        if ! gh issue view "$issue" --repo "$repo" --json comments > "$notes_file"; then
+          echo "读 issue #$issue 的评论失败（gh issue view 非零退出）—— 不拿空意见盲修" >&2
+          exit 1
+        fi
+        review_notes=$(jq -r '[.comments | reverse | .[].body] | join("\n---\n") | .[0:4000]' "$notes_file")
 
         prompt="review 在仓库 $repo 的 issue #$issue 修复 PR${pr:+（$pr）}上提了问题，你要逐条修掉。
 
-        review 意见（本 issue 的评论，新→旧）：
+        review 意见（本 issue 的评论，新→旧，旧到超出 4000 字符的部分被截掉）：
         $review_notes
 
         硬性要求：
@@ -71,19 +76,27 @@ spec:
         repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
         agent=${AGENT_CMD:-pi}
         agent_args=${AGENT_ARGS:--p --no-extensions --mode json}
-        art_dir=${ANOTIFY_ARTIFACT_DIR}
         verdict="$art_dir/agent-verdict.json"
         log_file="$art_dir/agent.log"
-        mkdir -p "$art_dir"
-        rm -f "$verdict"
+        exit_file="$art_dir/agent.exit"
+        rm -f "$verdict" "$exit_file"
+
+        emit_event() {
+          _target="$1"; shift
+          jq -n "$@" > "$art_dir/emit.json"
+          _receipt=$(anode emit "$_target" --data-file "$art_dir/emit.json")
+          case "$_receipt" in
+            *'"pruned"'*) echo "emit 被剪枝（$_target）：$_receipt" >&2; return 1 ;;
+          esac
+        }
 
         cd "$repo_dir"
 
         set +e
-        $agent $agent_args "$prompt" >"$log_file" 2>&1
-        agent_code=$?
+        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
         set -e
-        echo "agent exit=$agent_code（日志见 artifacts/agent.log）"
+        agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
+        echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
 
         if [ ! -f "$verdict" ]; then
           echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
@@ -91,13 +104,18 @@ spec:
         fi
         cat "$verdict"
 
-        if grep -q '"ok": *true' "$verdict"; then
-          anode emit '{{values.project}}-review' --data "{\"repo\":\"$repo\",\"issue\":$issue,\"round\":$((round+1)),\"pr\":\"$pr\",\"branch\":\"$branch\"}"
+        if jq -e '.ok == true' "$verdict" > /dev/null; then
+          emit_event '{{values.project}}-review' \
+            --arg repo "$repo" --argjson issue "$issue" --argjson round "$((round + 1))" \
+            --arg pr "$pr" --arg branch "$branch" \
+            '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch}'
           exit 0
         fi
-        reason=$(sed -n 's/.*"reason": *"\([^"]*\)".*/\1/p' "$verdict" | head -1)
+        reason=$(jq -r '.reason // ""' "$verdict")
         gh issue comment "$issue" --repo "$repo" --body "fix 没能完成：${reason:-见 agent.log}" || true
-        anode emit '{{values.project}}-record' --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"stuck\"}"
+        emit_event '{{values.project}}-record' \
+          --arg repo "$repo" --argjson issue "$issue" --arg outcome stuck \
+          '{repo: $repo, issue: $issue, outcome: $outcome}'
     env:
       REPO_DIR:
         valueFrom:

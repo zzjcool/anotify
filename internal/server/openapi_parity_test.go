@@ -2496,12 +2496,12 @@ func bareMountSpec() []bareMountEntry {
 		},
 		{
 			Pattern: "/debug/pprof/",
-			Reason:  "显式排除（g3c §5.5）：pprof 只在 ANOTIFY_PPROF=1 时存在，不是 API",
+			Reason:  "显式排除（g3c §5.5 / #624）：pprof 由独立监听 ANOTIFY_PPROF_ADDR（默认 127.0.0.1:6060）提供，不挂在业务 mux 上，不是 API",
 		},
-		{Pattern: "/debug/pprof/cmdline", Reason: "显式排除（g3c §5.5）：pprof"},
-		{Pattern: "/debug/pprof/profile", Reason: "显式排除（g3c §5.5）：pprof"},
-		{Pattern: "/debug/pprof/symbol", Reason: "显式排除（g3c §5.5）：pprof"},
-		{Pattern: "/debug/pprof/trace", Reason: "显式排除（g3c §5.5）：pprof"},
+		{Pattern: "/debug/pprof/cmdline", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
+		{Pattern: "/debug/pprof/profile", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
+		{Pattern: "/debug/pprof/symbol", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
+		{Pattern: "/debug/pprof/trace", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
 		{
 			Pattern: "/",
 			Reason:  "显式排除（g3c §5.5）：静态资源兜底（SPA/内嵌资产），不是 API；它接住一切未注册路径，所以不参与前缀覆盖判定",
@@ -3140,6 +3140,8 @@ func parityPairs() []parityPair {
 		{GoLabel: "apiEnvelope", File: "resource.yaml", Schema: "Task", Sample: apiEnvelope{}},
 		// Node 是唯一带顶层 context 的 kind（§7.4「有效值必须带 ns 上下文」）。
 		{GoLabel: "nodeReadEnvelope", File: "resource.yaml", Schema: "Node", Sample: nodeReadEnvelope{}},
+		{GoLabel: "nodeSlotReclaimRequest", File: "resource.yaml", Schema: "NodeSlotReclaimRequest", Sample: nodeSlotReclaimRequest{}},
+		{GoLabel: "nodeSlotReclaimDoc", File: "resource.yaml", Schema: "NodeSlotReclaimResult", Sample: nodeSlotReclaimDoc{}},
 		// Namespace.spec 当前是空对象（v4 不接 seedBuiltinCapabilities）。
 		{GoLabel: "namespaceSpec", File: "resource.yaml", Schema: "NamespaceSpec", Sample: namespaceSpec{}},
 
@@ -3159,6 +3161,7 @@ func parityPairs() []parityPair {
 		{GoLabel: "capabilityTestRequest", File: "resource.yaml", Schema: "CapabilityTestRequest", Sample: capabilityTestRequest{}},
 		{GoLabel: "capabilityTestReceiptDoc", File: "resource.yaml", Schema: "CapabilityTestReceipt", Sample: capabilityTestReceiptDoc{}},
 		{GoLabel: "capabilityTestWarning", File: "resource.yaml", Schema: "CapabilityTestWarning", Sample: capabilityTestWarning{}},
+		{GoLabel: "taskRerunRequest", File: "resource.yaml", Schema: "TaskRerunRequest", Sample: taskRerunRequest{}},
 		{GoLabel: "capabilityAuditEntryDoc", File: "resource.yaml", Schema: "CapabilityAuditEntry", Sample: capabilityAuditEntryDoc{}},
 		{GoLabel: "capabilityAuditListDoc", File: "resource.yaml", Schema: "CapabilityAuditList", Sample: capabilityAuditListDoc{}},
 		{GoLabel: "sourceAuditEntryDoc", File: "resource.yaml", Schema: "SourceAuditEntry", Sample: sourceAuditEntryDoc{}},
@@ -3254,6 +3257,8 @@ func parityPairs() []parityPair {
 		{GoLabel: "apiEnvelope", File: "events.yaml", Schema: "Event", Sample: apiEnvelope{}},
 		{GoLabel: "apiList", File: "events.yaml", Schema: "EventList", Sample: apiList{}},
 		{GoLabel: "eventSpecDoc", File: "events.yaml", Schema: "EventSpec", Sample: eventSpecDoc{}},
+		{GoLabel: "eventReplayRequest", File: "events.yaml", Schema: "EventReplayRequest", Sample: eventReplayRequest{}},
+		{GoLabel: "eventReplayDoc", File: "events.yaml", Schema: "EventReplayResult", Sample: eventReplayDoc{}},
 		{GoLabel: "eventObjectRef", File: "events.yaml", Schema: "EventObjectRef", Sample: eventObjectRef{}},
 		{GoLabel: "eventStatusDoc", File: "events.yaml", Schema: "EventStatus", Sample: eventStatusDoc{}},
 		{GoLabel: "pruneFactDoc", File: "events.yaml", Schema: "EventPruneFact", Sample: pruneFactDoc{}},

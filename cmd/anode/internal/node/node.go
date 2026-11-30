@@ -182,18 +182,19 @@ func (n *Node) Hello() protocol.HelloFrame {
 		total = n.applied.Limits.Total
 	}
 	frame := protocol.HelloFrame{
-		Type:            protocol.FrameHello,
-		Name:            n.cfg.Name,
-		Token:           n.cfg.Token,
-		Namespaces:      append([]string(nil), n.cfg.Namespaces...),
-		LocalVars:       localVars,
-		LocalLimits:     n.cfg.LocalLimits(),
-		AppliedRevision: rev,
-		AppliedHash:     hash,
-		AgentVersion:    n.version,
-		AgentCommit:     n.commit,
-		Facts:           n.facts,
-		Capabilities:    n.capabilitiesLocked(),
+		Type:             protocol.FrameHello,
+		Name:             n.cfg.Name,
+		Token:            n.cfg.Token,
+		Namespaces:       append([]string(nil), n.cfg.Namespaces...),
+		LocalVars:        localVars,
+		LocalLimits:      n.cfg.LocalLimits(),
+		AppliedRevision:  rev,
+		AppliedHash:      hash,
+		AgentVersion:     n.version,
+		AgentCommit:      n.commit,
+		Facts:            n.facts,
+		Capabilities:     n.capabilitiesLocked(),
+		ProtocolFeatures: []string{protocol.FeatureLeaseReject},
 	}
 	n.mu.Unlock()
 	// 槽位账本可能反查机器级生效值（runner → Applied → MachineState）：必须在
