@@ -44,8 +44,8 @@ export const TARGET_DIRS = ["web-src/pages", "web-src/layouts", "web-src/locales
 export const TARGET_FILES = ["README.md", "README.en.md"];
 const EXTS = new Set([".html", ".yaml"]);
 
-/** 下限（反假绿）：真实仓库远超这些数；达不到就说明解析面坏了，宁可退出码 2。 */
-export const FLOORS = { specPaths: 50, files: 10, tokens: 60 };
+/** 下限（反假绿）：解析面坏了会归零或只剩个位数。README 不再复述端点表之后，/v1/ 引用在几十处。 */
+export const FLOORS = { specPaths: 50, files: 10, tokens: 30 };
 
 export const HIST_START = "docs-endpoints:historical";
 export const HIST_END = "/docs-endpoints:historical";
