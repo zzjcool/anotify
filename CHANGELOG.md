@@ -22,6 +22,7 @@
     成员的 summary / error / artifacts 各有上限，超预算时按「产物 → 错误 → 摘要 → 尾部成员」
     逐级降级并置 `truncated`；若目标能力自己的默认参数仍把参数撞过上限，
     屏障结算成**终态事实**（`router_failed` 观察行，不再每 2s 重试同一行）。
+    `members[]` 的顺序是成员被 emit 写下的顺序（按写行序，不按 taskId 字典序）。
   - `spec.join` 可原地改 / 清除：`PATCH …/capabilities/{name}` 的 `spec.join`（对象 = 新声明，
     `null` = 清除，与 `next` 同一个请求里变都行）；同版本同内容但 `join` 不同的
     `POST` 不再默默丢弃声明 —— 返回 400 `routing_differs`，指向 PATCH 或抬版本号。

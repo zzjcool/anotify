@@ -47,7 +47,6 @@ func TestCapabilityJoinPatch(t *testing.T) {
 		t.Fatalf("join 没有被清空: %+v", cleared.Spec.Join)
 	}
 
-	// to 不在 next 里 → capability_invalid（join_invalid），不落库。
 	if _, err := db.UpdateJoin(ctx, nsID, "fanout", 1,
 		&artifact.Join{Policy: "all_settled", To: "ghost"},
 		store.ResourceVersion(cleared.ID, cleared.ResourceVersion)); !errors.Is(err, store.ErrCapabilityInvalid) {
@@ -81,7 +80,6 @@ func TestCapabilityCreateRejectsSilentJoinDrop(t *testing.T) {
 		t.Fatalf("内容寻址异 join 应报 routing_differs, got %v", err)
 	}
 
-	// 声明相同 → 仍按 foldKey 幂等复用（create 不新增行）。
 	same := testCap(nsID, "fanout", 0, []string{"collect"})
 	same.Spec.Join = &artifact.Join{Policy: "all_settled", To: "collect"}
 	if err := db.CreateCapability(ctx, same); err != nil {

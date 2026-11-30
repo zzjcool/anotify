@@ -51,6 +51,41 @@ func TestJoinIntentRoundTrip(t *testing.T) {
 	}
 }
 
+// TestJoinMembersReturnEmitOrder 成员按写行顺序（插入序）返回，不按 task_id 字典序：
+// task_id 在同一个毫秒内由 crypto/rand 破平局，字典序会让并行扇出的成员顺序变成掷硬币
+// （#812 review r2 阻断 2）。
+func TestJoinMembersReturnEmitOrder(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c, _, task, auth, _ := emitFixture(t, db, nsID, "fanout", "join-node", "tr_join_order")
+	ids := []string{"tsk_0000000000000000z", "tsk_0000000000000000m", "tsk_0000000000000000a"}
+	children := make([]*Task, 0, len(ids))
+	for _, id := range ids {
+		child := mkTask(nsID, task.TraceID, c)
+		child.ID = id
+		children = append(children, child)
+	}
+	rec := &EmitRecord{
+		TaskID: task.ID, ToRef: "collect", Data: json.RawMessage(`{}`),
+		PlannedJoin: &EmitJoinFact{Policy: "all_settled", ToRef: "collect"},
+	}
+	if _, _, err := db.EmitAuthorized(ctx, auth, rec, children); err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+	members, err := db.JoinMembers(ctx, task.ID, 0)
+	if err != nil {
+		t.Fatalf("读成员: %v", err)
+	}
+	got := make([]string, 0, len(members))
+	for _, m := range members {
+		got = append(got, m.TaskID)
+	}
+	if strings.Join(got, ",") != strings.Join(ids, ",") {
+		t.Fatalf("成员顺序 = %v, want 写行顺序 %v", got, ids)
+	}
+}
+
 func TestJoinIntentNeedsMembers(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()

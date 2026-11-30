@@ -23,7 +23,6 @@ func TestCapabilityPatchJoin(t *testing.T) {
 	}
 	created := decodeCapJSON(t, rec)
 
-	// 写 join：不再被 immutable_field 拒掉，且不产生新版本 / 不改 digest。
 	rec = env.do(t, http.MethodPatch, env.capPath(env.nsA, "fanout", ""), map[string]any{
 		"metadata": map[string]any{"resourceVersion": rv(created)},
 		"spec":     map[string]any{"join": map[string]any{"policy": "all_settled", "to": "collect"}},
@@ -40,7 +39,6 @@ func TestCapabilityPatchJoin(t *testing.T) {
 		t.Fatalf("改 join 不该长新版本, version=%d", got)
 	}
 
-	// 收敛目标不在 next 里 → join_invalid（内容规则仍然生效）。
 	rec = env.do(t, http.MethodPatch, env.capPath(env.nsA, "fanout", ""), map[string]any{
 		"metadata": map[string]any{"resourceVersion": rv(withJoin)},
 		"spec":     map[string]any{"join": map[string]any{"policy": "all_settled", "to": "ghost"}},
@@ -52,7 +50,6 @@ func TestCapabilityPatchJoin(t *testing.T) {
 		t.Fatalf("reason = %q, want join_invalid", got)
 	}
 
-	// next 去掉收敛目标：必须同时给出 join 决定，缺了就是 400（错误里带一步到位的写法）。
 	rec = env.do(t, http.MethodPatch, env.capPath(env.nsA, "fanout", ""), map[string]any{
 		"metadata": map[string]any{"resourceVersion": rv(withJoin)},
 		"spec":     map[string]any{"next": []string{}},
@@ -61,7 +58,6 @@ func TestCapabilityPatchJoin(t *testing.T) {
 		t.Fatalf("next 去掉收敛目标却不给 join 决定: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 同一个 PATCH 里改 next + 清 join：一步到位。
 	rec = env.do(t, http.MethodPatch, env.capPath(env.nsA, "fanout", ""), map[string]any{
 		"metadata": map[string]any{"resourceVersion": rv(withJoin)},
 		"spec":     map[string]any{"next": []string{}, "join": nil},

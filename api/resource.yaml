@@ -2918,8 +2918,12 @@ components:
       description: |
         扇出之后的扇入汇聚（issue #812）：本能力 emit 出去的子任务满足 `policy` 后，
         中枢派发 `to`，并把成员事实按同名直取传成它的参数 `join`（一个对象：
-        `{group, policy, count, complete, members[]}`，成员含 taskId / capability /
+        `{group, policy, count, complete, truncated, members[]}`，成员含 taskId / capability /
         version / phase / summary / error / artifacts）。
+
+        `members[]` 的顺序是成员**被 emit 写下的顺序**（稳定，不按 taskId 字典序）；
+        `count` 是成员总数，`members` 可能更少（超过条数上限或体积预算）——那时的
+        `complete` 为 `false`，`truncated` 为 `true` 表示成员里的细节被降级过。
 
         与 `next` 同属**路由事实**：不参与 foldKey / digest（改汇聚策略不会长出新版本）。
         写入/清除路径：`PATCH …/capabilities/{name}` 的 `spec.join`（对象 = 新声明，

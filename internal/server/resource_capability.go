@@ -526,7 +526,6 @@ func (a *capabilityAPI) patch(w http.ResponseWriter, r *http.Request) {
 		patch.Next = &next
 	}
 	if _, ok := peek.Spec["join"]; ok {
-		// 只有两种写法：对象 = 新声明（严格解成 *artifact.Join），null = 清除；没写不进这里。
 		join := specDst.Join
 		patch.Join = &store.JoinPatch{Value: join}
 	}
