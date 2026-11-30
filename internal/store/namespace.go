@@ -132,6 +132,27 @@ func (d *DB) GetNamespace(ctx context.Context, id string) (*Namespace, error) {
 	return &ns, nil
 }
 
+// GetNamespaceBySlug 按 slug 取命名空间；不存在返回 ErrNamespaceNotFound（HTTP 404）。
+//
+// 和 GetNamespace 一样只读身份列（四个计数字段恒 0）：请求路径上的 slug/id 解析
+// 只能用它，列表页的计数只能来自 ListNamespaces（#806）。
+func (d *DB) GetNamespaceBySlug(ctx context.Context, slug string) (*Namespace, error) {
+	if slug == "" || slug == AllNamespaces {
+		return nil, ErrNamespaceRequired
+	}
+	var ns Namespace
+	err := d.cachedQueryRowContext(ctx,
+		`SELECT `+nsColumns+` FROM namespaces WHERE slug = ?`, slug).
+		Scan(&ns.ID, &ns.Slug, &ns.Name, &ns.CreatedAt, &ns.ResourceVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNamespaceNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get namespace by slug: %w", err)
+	}
+	return &ns, nil
+}
+
 // ListNamespaces 列出本部署的全部命名空间，带各类资源计数（UI 列表直接用）。
 // 空列表返回 []（不变量 I9）。
 func (d *DB) ListNamespaces(ctx context.Context) ([]*Namespace, error) {

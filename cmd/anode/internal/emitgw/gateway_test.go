@@ -137,6 +137,7 @@ func TestEmitLocalPrechecks(t *testing.T) {
 		{"缺目标", "tok-1", `{}`, 400, protocol.ReasonMissingTarget},
 		{"目标未申报", "tok-1", `{"to":"deployer"}`, 400, protocol.ReasonTargetNotDeclared},
 		{"data 非对象", "tok-1", `{"to":"fixer","data":[1]}`, 400, protocol.ReasonParamType},
+		{"data 非法 UTF-8", "tok-1", "{\"to\":\"fixer\",\"data\":{\"note\":\"\xe8\xa1\"}}", 400, protocol.ReasonParamType},
 		{"坏 JSON", "tok-1", `{`, 400, protocol.ReasonParamType},
 	}
 	for _, tc := range cases {

@@ -8,6 +8,7 @@ import { capabilityLifecycle } from './f3-capability-lifecycle.mjs';
 import { source } from './f3-source.mjs';
 import { yamlCreate } from './f3-yaml-create.mjs';
 import { observability } from './f3-observability.mjs';
+import { quickstartCopy } from './f3-quickstart-copy.mjs';
 import { overviewAll } from './f3-overview-all.mjs';
 import { sourceEditJump } from './f3-source-edit.mjs';
 import { sourcePoll } from './f3-source-poll.mjs';
@@ -68,6 +69,7 @@ add('observe-events',d=>observability(d,'events'),{expectHttpStatus:[
   {status:400,path:'/v1/console/events',note:'cursor 绑定 ns+筛选：拿默认 ns 的游标读 prod 必须 400'},
 ]});
 for(const mode of ['index','trace'])add('observe-'+mode,d=>observability(d,mode));
+add('index-quickstart-copy',quickstartCopy); // #584：0 事件时 #quickstart 两个复制按钮必须真的写进剪贴板
 // observe-index-all：首页**默认**（裸 index.html，无 ?namespace=）= 全部命名空间聚合。
 // 期望值一律从真实 API 现算（/v1/stats?namespace=* + /v1/namespaces），实现在
 // f3-overview-all.mjs；锚点是契约 D5/D7 冻结的 [data-ns-id] / [data-ns-badge] /
@@ -225,7 +227,7 @@ add('source-auth-dedup',async d=>{
   /* 真实 ingress 的鉴权面（#355 起强制验签）：配了 `config.secret` 的源，投递必须带
      `X-Anotify-Signature: sha256=<64 位小写 hex>`，值是 HMAC-SHA256(secret, 原始 body 字节)
      —— 对**实际发出的那个字符串**算（payload 首尾各有一个空格，JSON.stringify 之后再算必假失败）。
-     入口顺序：限流 429 → 读 raw 413 → token 定源 404 → 验签 401 → 解 JSON 400 → 接收 200；
+     入口顺序：限流 429 → token 定源 404 → 读 raw 413 → 验签 401 → 解 JSON 400 → 接收 200；
      未签名 / 格式错 / 不匹配一律 401（同码同文案、错误体不含 secret），且**不产生任何写入**。
      真实现场能断言的真事：
        ① 未签名 → 401、错签名 → 401，且两次的 Status 逐字段相同（同码 / 同 reason / 同文案，

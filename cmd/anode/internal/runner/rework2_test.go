@@ -294,10 +294,11 @@ func TestParentPositiveLeaseTimerRegistrationCrossingAdvance(t *testing.T) {
 			}
 			// No additional Advance/Advance(0): timer registration itself wakes
 			// the past target, or the single Advance reaches the true deadline.
-			h.waitUntil(t, "second expired pending reclaimed at real deadline", func() bool {
+			h.waitUntil(t, "second expired pending detached at real deadline", func() bool {
 				h.r.mu.Lock()
 				defer h.r.mu.Unlock()
-				return h.r.pending[resultKey("b-second", 1)] == nil
+				p := h.r.pending[resultKey("b-second", 1)]
+				return p != nil && p.att == nil
 			}, testWaitLimit)
 			attempts[0].mu.Lock()
 			firstDeadline := attempts[0].deadline
@@ -311,13 +312,16 @@ func TestParentPositiveLeaseTimerRegistrationCrossingAdvance(t *testing.T) {
 			before := len(h.sender.snapshot())
 			h.r.SessionUp()
 			frames := h.sender.snapshot()[before:]
-			if findResult(frames, "b-second", 1) != nil || findResult(frames, "a-first", 1) == nil {
-				t.Fatal("expired second replayed old success or valid ACK-backed first did not replay")
+			if findResult(frames, "b-second", 1) == nil || findResult(frames, "a-first", 1) == nil {
+				t.Fatal("kept expired fact and ACK-backed first must both replay")
 			}
 			h.r.HandleResultAck(&protocol.ResultAckFrame{Type: protocol.FrameResultAck, TaskID: "a-first", Attempt: 1, Accepted: true})
 			waitClosed(t, attempts[0].done, "real matching result ACK did not settle first")
-			if h.r.pendingResultCount() != 0 || attempts[0].authorized() {
-				t.Fatal("matching result ACK did not clean up valid first")
+			h.r.mu.Lock()
+			stale := h.r.pending[resultKey("b-second", 1)]
+			h.r.mu.Unlock()
+			if attempts[0].authorized() || stale == nil || stale.att != nil {
+				t.Fatal("matching result ACK did not clean up valid first, or the detached fact was lost")
 			}
 		})
 	}
@@ -352,10 +356,8 @@ func TestRework2ReplayRechecksSecondPendingAfterBlockedFirst(t *testing.T) {
 			} else {
 				h.cancel("b-second", 1, "lease-b-second")
 			}
-			h.waitUntil(t, "second pending revoked during first send", func() bool {
-				h.r.mu.Lock()
-				defer h.r.mu.Unlock()
-				return h.r.pending[resultKey("b-second", 1)] == nil
+			h.waitUntil(t, "second revoked during first send", func() bool {
+				return !attempts[1].authorized() && !h.r.ActiveTasks()["b-second"]
 			}, testWaitLimit)
 			if attempts[1].authorized() {
 				t.Fatal("second lease still authorized")
@@ -370,8 +372,11 @@ func TestRework2ReplayRechecksSecondPendingAfterBlockedFirst(t *testing.T) {
 			release.Do(func() { close(s.release) })
 			waitClosed(t, done, "replay/synchronous ACK deadlocked")
 			frames := h.sender.snapshot()[before:]
-			if findResult(frames, "b-second", 1) != nil {
-				t.Error("replay sent deleted second pending from stale snapshot")
+			if revoke == "cancel" && findResult(frames, "b-second", 1) != nil {
+				t.Error("replay sent cancelled second pending from stale snapshot")
+			}
+			if revoke == "deadline" && findResult(frames, "b-second", 1) == nil {
+				t.Error("deadline-revoked fact was dropped instead of replayed detached")
 			}
 			if findResult(frames, "a-first", 1) == nil || h.r.pendingResultCount() != 0 {
 				t.Error("valid first result did not replay and clean up with matching ACK")

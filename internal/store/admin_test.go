@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"testing"
 )
 
@@ -336,5 +338,87 @@ func TestListAllSessions(t *testing.T) {
 	}
 	if sessions[0].Username != "alice" {
 		t.Errorf("username 应为 alice, got %q", sessions[0].Username)
+	}
+}
+
+func TestUserWithStatsByID(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	u := &User{ID: NewUserID(), Username: "stats-" + NewUserID(), DisplayName: "Stats", CreatedAt: Now()}
+	if _, err := db.RegisterUser(ctx, u); err != nil {
+		t.Fatalf("register user: %v", err)
+	}
+	if err := db.CreateSession(&Session{
+		ID: NewSessionID(), UserID: u.ID, DeviceName: "Test", CreatedAt: Now(),
+		ExpiresAt: Now() + 3600, LastSeen: Now(),
+	}); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	got, err := db.UserWithStatsByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("get user with stats: %v", err)
+	}
+	if got.ID != u.ID || got.Username != u.Username || got.DisplayName != "Stats" ||
+		got.Role != u.Role || got.Disabled != u.Disabled || got.CreatedAt != u.CreatedAt {
+		t.Fatalf("往返不一致: got %+v, want %+v", got.User, u)
+	}
+	if got.SessionCount != 1 || got.KeyCount != 0 {
+		t.Fatalf("计数口径不一致: keyCount=%d sessionCount=%d", got.KeyCount, got.SessionCount)
+	}
+
+	list, err := db.ListUsersWithStats(ctx)
+	if err != nil {
+		t.Fatalf("list users with stats: %v", err)
+	}
+	var fromList *UserWithStats
+	for _, cand := range list {
+		if cand.ID == u.ID {
+			fromList = cand
+		}
+	}
+	if fromList == nil {
+		t.Fatal("列表里没有刚建的用户")
+	}
+	if *fromList != *got {
+		t.Fatalf("单行读与列表读计数口径不一致: single %+v, list %+v", got, fromList)
+	}
+
+	if _, err := db.UserWithStatsByID(ctx, "usr_missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在的 id 应 ErrNotFound, got %v", err)
+	}
+}
+
+// TestListGlobalEventsClampsLimit 钉住 `>500` 是**钳到 500**（不是回落默认 50）：
+// 管理面要 501 条时必须拿回最多 500 条，静默缩成 50 会让翻页/导出莫名丢数据（#806 review）。
+func TestListGlobalEventsClampsLimit(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	now := Now()
+
+	for i := 0; i < 501; i++ {
+		idem := "clamp-" + strconv.Itoa(i)
+		if _, err := db.InsertEvent(ctx, &Event{
+			ID:          NewEventID(),
+			NamespaceID: nsID,
+			Source:      "github",
+			Type:        "test",
+			TraceID:     idem,
+			DeliveryID:  &idem,
+			Payload:     []byte("{}"),
+			CreatedAt:   now + int64(i),
+		}, now+int64(i), 0); err != nil {
+			t.Fatalf("insert event %d: %v", i, err)
+		}
+	}
+
+	events, err := db.ListGlobalEvents(ctx, 1000)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(events) != 500 {
+		t.Fatalf("limit=1000 应钳到 500 条, got %d（回落 50 会让这里变 50）", len(events))
 	}
 }
