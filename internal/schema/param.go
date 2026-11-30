@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 type Params struct {
 	Permissive        bool // 「{} / 省略 / null」：怎么传都过
+	PassThrough       bool // 没声明 properties 且没设 additionalProperties:false：未声明输入键原样进 params（#805）
 	Properties        map[string]ParamProperty
 	Required          map[string]bool
 	Order             []string
@@ -29,8 +31,9 @@ type ParamProperty struct {
 }
 
 type Issue struct {
-	Field  string // 相对参数根（`repo` / `meta.dir`）
-	Detail string
+	Field   string // 相对参数根（`repo` / `meta.dir`）
+	Detail  string
+	Missing bool // 缺必填而不是类型不符：调用方按 param_missing 而不是 param_type 上报（#805）
 }
 
 const (
@@ -112,6 +115,7 @@ func ParseParams(raw json.RawMessage) (*Params, []Problem) {
 			s.Order = names
 		}
 	}
+	s.PassThrough = len(s.Properties) == 0 && !s.RejectsAdditional
 	if rawRequired, ok := doc["required"]; ok {
 		var names []string
 		if err := json.Unmarshal(rawRequired, &names); err != nil {
@@ -193,21 +197,29 @@ func parseProperty(name string, raw json.RawMessage) (ParamProperty, []Problem) 
 			prop.HasDefault = true
 		}
 	}
-	if rawProps, ok := doc["properties"]; ok {
-		wrapped, err := json.Marshal(map[string]json.RawMessage{
-			"type":       json.RawMessage(`"object"`),
-			"properties": rawProps,
-		})
+	rawProps, hasProps := doc["properties"]
+	rawRequired, hasRequired := doc["required"]
+	rawAdditional, hasAdditional := doc["additionalProperties"]
+	boolAdditional := false
+	if hasAdditional {
+		var allow bool
+		if json.Unmarshal(rawAdditional, &allow) == nil { // 对象形态的 additionalProperties 留在 prop.Schema 里给 schema.Value
+			boolAdditional = true
+		}
+	}
+	if hasProps || hasRequired || boolAdditional { // 三种形状都要构造 Nested，否则嵌套缺必填只剩 schema.Value 的 param_type（#805）
+		fields := map[string]json.RawMessage{"type": json.RawMessage(`"object"`)}
+		if hasProps {
+			fields["properties"] = rawProps
+		}
+		if hasRequired {
+			fields["required"] = rawRequired
+		}
+		if boolAdditional {
+			fields["additionalProperties"] = rawAdditional
+		}
+		wrapped, err := json.Marshal(fields)
 		if err == nil {
-			if rawRequired, rok := doc["required"]; rok {
-				var merged map[string]json.RawMessage
-				if json.Unmarshal(wrapped, &merged) == nil {
-					merged["required"] = rawRequired
-					if again, merr := json.Marshal(merged); merr == nil {
-						wrapped = again
-					}
-				}
-			}
 			nested, nestedProblems := ParseParams(wrapped)
 			problems = append(problems, nestedProblems...)
 			prop.Nested = nested
@@ -267,18 +279,48 @@ func (s *Params) checkObject(obj map[string]any, prefix string) *Issue {
 			return issue
 		}
 	}
+	for name := range s.Required {
+		if _, declared := s.Properties[name]; declared {
+			continue
+		}
+		if _, given := obj[name]; !given {
+			missing = append(missing, prefix+"."+name)
+		}
+	}
+	sort.Strings(missing)
 	if len(missing) > 0 {
-		return &Issue{Field: missing[0], Detail: "缺少 " + strings.Join(missing, ", ")}
+		return &Issue{Field: missing[0], Detail: "缺少 " + strings.Join(missing, ", "), Missing: true}
+	}
+	if name := s.extraKey(obj); name != "" {
+		return &Issue{Field: prefix + "." + name,
+			Detail: "参数 " + prefix + "." + name + " 不在 schema.properties 里（additionalProperties=false）"}
 	}
 	return nil
+}
+
+func (s *Params) extraKey(obj map[string]any) string {
+	if !s.RejectsAdditional {
+		return ""
+	}
+	extra := make([]string, 0)
+	for name := range obj {
+		if _, declared := s.Properties[name]; !declared {
+			extra = append(extra, name)
+		}
+	}
+	if len(extra) == 0 {
+		return ""
+	}
+	sort.Strings(extra)
+	return extra[0]
 }
 
 func (p ParamProperty) CheckKeywords(path string, value any) *Issue {
 	if p.Schema == nil {
 		return nil
 	}
-	if msg := Value(p.Schema, value, path); msg != "" {
-		return &Issue{Field: path, Detail: msg}
+	if vio := ValueViolation(p.Schema, value, path); vio != nil {
+		return &Issue{Field: path, Detail: vio.Msg, Missing: vio.Missing}
 	}
 	return nil
 }
@@ -414,15 +456,7 @@ func valueMatchesType(want string, value any) bool {
 		}
 		return false
 	case "integer":
-		switch v := value.(type) {
-		case json.Number:
-			return !strings.ContainsAny(string(v), ".eE")
-		case float64:
-			return v == float64(int64(v))
-		case int, int64, int32:
-			return true
-		}
-		return false
+		return isIntegerValue(value)
 	case "boolean":
 		_, ok := value.(bool)
 		return ok
@@ -436,6 +470,25 @@ func valueMatchesType(want string, value any) bool {
 		return value == nil
 	}
 	return false // 未知类型名：解析期已拒绝（checkParamKeywords），这里 fail-closed
+}
+
+func isIntegerValue(value any) bool {
+	switch v := value.(type) {
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return true
+	case float32:
+		return wholeFloat(float64(v))
+	case float64:
+		return wholeFloat(v)
+	case json.Number:
+		f, err := v.Float64()
+		return err == nil && wholeFloat(f)
+	}
+	return false
+}
+
+func wholeFloat(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v == math.Trunc(v)
 }
 
 func jsonKind(value any) string {

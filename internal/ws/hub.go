@@ -21,6 +21,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -55,6 +56,7 @@ var (
 	ErrSendCanceled = errors.New("ws: 调用方在写帧前已取消")
 	// errProtocolViolation 表示对端发了方向错误的帧（断开连接）。
 	errProtocolViolation = errors.New("ws: 协议违例")
+	errIdentityRejected  = errors.New("ws: 节点身份被拒") // 只有它和 store.ErrNotFound 配 1008
 )
 
 type Option func(*Hub)
@@ -179,8 +181,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	sess := &Session{hub: h, conn: conn}
 	if err := h.handshake(r.Context(), sess); err != nil {
-		h.log.Warn("node handshake failed", "err", err)
-		_ = conn.Close(websocket.StatusPolicyViolation, "handshake failed")
+		code, reason := handshakeClose(err)
+		h.log.Warn("node handshake failed", "err", err, "close_code", int(code),
+			"retryable", code != websocket.StatusPolicyViolation)
+		_ = conn.Close(code, reason)
 		return
 	}
 	h.attach(sess)
@@ -258,6 +262,22 @@ func (h *Hub) Revoke(nodeID, reason string) bool { // #619：下行投递（disp
 	return true
 }
 
+// handshakeClose 把握手期错误翻成 (close code, reason)：close code 是节点唯一看得到的判据，
+// 而节点侧只把 welcome 之前的 1008 当身份被拒的**终态**（#323 的登录风暴取向）。所以 1008 只给
+// 身份错误；中枢自己的暂时性故障（单写者 SQLite 的 `database is locked`、写 welcome 失败）回
+// 1013——否则一次 5s 的写锁等待就把节点永久踢下线（#590）；首帧不是 hello/解码失败回 1002。
+// store.ErrNotFound 同样算身份类：握手路径上它只来自「节点行不在了」，锁等待/IO 不是它。
+func handshakeClose(err error) (websocket.StatusCode, string) {
+	switch {
+	case errors.Is(err, errIdentityRejected), errors.Is(err, store.ErrNotFound):
+		return websocket.StatusPolicyViolation, "handshake failed"
+	case errors.Is(err, errProtocolViolation):
+		return websocket.StatusProtocolError, "handshake failed: protocol"
+	default:
+		return websocket.StatusTryAgainLater, "handshake failed: retry"
+	}
+}
+
 // handshake 完成首帧 hello 的认证与状态落库，然后回 welcome。
 func (h *Hub) handshake(ctx context.Context, sess *Session) error {
 	readCtx, cancel := context.WithTimeout(ctx, h.helloTimeout)
@@ -268,11 +288,11 @@ func (h *Hub) handshake(ctx context.Context, sess *Session) error {
 	}
 	frame, err := protocol.Decode(data)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: 首帧解码: %v", errProtocolViolation, err)
 	}
 	hello, ok := frame.(*protocol.HelloFrame)
 	if !ok {
-		return errors.New("首帧必须是 hello")
+		return fmt.Errorf("%w: 首帧必须是 hello", errProtocolViolation)
 	}
 	if err := h.authenticate(ctx, sess, hello); err != nil {
 		return err
@@ -293,10 +313,10 @@ func (h *Hub) handshake(ctx context.Context, sess *Session) error {
 // 不允许「拿 A 的 token 报 B 的名字」。
 func (h *Hub) authenticate(ctx context.Context, sess *Session, hello *protocol.HelloFrame) error {
 	if strings.TrimSpace(hello.Token) == "" {
-		return errors.New("hello 缺少 token")
+		return fmt.Errorf("%w: hello 缺少 token", errIdentityRejected)
 	}
 	if strings.TrimSpace(hello.Name) == "" {
-		return errors.New("hello 缺少 name")
+		return fmt.Errorf("%w: hello 缺少 name", errIdentityRejected)
 	}
 	tokenHash := store.HashNodeToken(hello.Token)
 	node, err := h.db.GetNodeByTokenHash(ctx, tokenHash)
@@ -304,7 +324,7 @@ func (h *Hub) authenticate(ctx context.Context, sess *Session, hello *protocol.H
 		return err
 	}
 	if node.Name != hello.Name {
-		return errors.New("hello.name 与 token 所属节点不一致")
+		return fmt.Errorf("%w: hello.name 与 token 所属节点不一致", errIdentityRejected)
 	}
 	sess.nodeID = node.ID
 	sess.nodeName = node.Name
@@ -331,6 +351,23 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 	}
 	if err := h.db.UpdateNodeStatus(ctx, sess.nodeID, store.NodeStatusOnline); err != nil {
 		return err
+	}
+	// 空数组 = 本机什么都没持有；缺省 = 没有新断言（不动任何行）。打回 pending 的行由
+	// 紧随其后的 replayDeployments 重推（#797）。
+	var held map[string]bool
+	if hello.Capabilities != nil {
+		held = make(map[string]bool, len(hello.Capabilities))
+		for _, c := range hello.Capabilities {
+			if c.Digest != "" {
+				held[c.Digest] = true
+			}
+		}
+	}
+	if facts, err := h.db.ReconcileHeldDigestDeployments(ctx, sess.nodeID, held, h.Now()); err != nil {
+		return err
+	} else if facts.Reset > 0 || facts.Promoted > 0 {
+		h.log.Info("deployments reconciled against node-held digests",
+			"node_id", sess.nodeID, "reset_to_pending", facts.Reset, "promoted", facts.Promoted)
 	}
 	if hello.AppliedRevision != "" {
 		revision, err := strconv.ParseInt(strings.TrimPrefix(hello.AppliedRevision, "rev-"), 10, 64)
@@ -444,9 +481,13 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	dispatched := 0
-	configRevisions := map[string]string{}
 	memo := &store.DispatchBudgetMemo{} // 一次 sweep 内共享：机器/能力侧读不变，在飞候选按任务重算
+	return h.dispatchTasks(ctx, tasks, memo, now, map[string]string{}), nil
+}
+
+func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *store.DispatchBudgetMemo,
+	now int64, configRevisions map[string]string) int {
+	dispatched := 0
 	for _, task := range tasks {
 		if task.CancelRequestedAt != nil {
 			continue
@@ -537,11 +578,12 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 			}
 			h.noteDispatched(task.ID, node.ID, proposal.AssignmentID, proposal.ProposedAttempt, now)
 			h.noteDispatchSent(task.ID, node.ID, proposal.AssignmentID, sess, now)
+			memo.InvalidateNode(node.ID)
 			dispatched++
 			break
 		}
 	}
-	return dispatched, nil
+	return dispatched
 }
 
 // dispatchCandidates 排本轮试点顺序（#681）：未到期的当前候选节点最前，然后「有余量 > 没余量」
@@ -751,11 +793,9 @@ func (h *Hub) Deploy(ctx context.Context, namespaceID, name string, version int,
 	return out, nil
 }
 
-// replayDeployments 在节点（重）连后重放**已明确请求**的未完成部署。
-//
-// 只发 state=pending 的行：这是「部署动作已经发生、节点当时离线」的补推，不是
-// 通用 reconciler（applied 不发、failed 不自动重试、也不因为 digest 不一致自己
-// 建意图）。
+// replayDeployments 在节点（重）连后重放未完成的部署：只发 state=pending 的行（applied
+// 不发、failed 不自动重试、也不自己建意图）。applied 行由 applyHello 的持有集对账打回
+// pending（#797），所以这里同时是「节点本地 GC 掉了中枢还要的产物」的补推路径。
 func (h *Hub) replayDeployments(ctx context.Context, sess *Session) error {
 	authorized, err := h.db.AuthorizedNamespaces(ctx, sess.nodeID)
 	if err != nil {

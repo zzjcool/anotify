@@ -24,7 +24,7 @@
  *       不阻止创建）；「未定义能力不能当出口目标」的硬边界落到**源**上（建源被拒）。
  *       两条都钉（源侧拒绝码已由 #352 修为 400 `invalid_source_config`，这里按精确码断言）。
  *   v3 A5  出口封闭（from_port ∈ outputs）
- *     → v4 没有 port：闭合性 = `spec.next` 只接受合法引用 + PATCH 只接受 `next`
+ *     → v4 没有 port：闭合性 = `spec.next` 只接受合法引用 + PATCH 只接受 `next` / `join`
  *       （其它 spec 键 400 immutable_field）+ 内容不可变（同版本换内容 400）。
  *   v3 A5b 能力+下游边一次提交（links）
  *     → v4：`next` 就在**同一份 spec** 里（天然一次提交）；坏引用 → 400 且 0 行 0 边。

@@ -13,6 +13,7 @@ import (
 
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/route"
+	"github.com/zzjcool/anotify/internal/store"
 )
 
 // 保留期 / 背压的默认值（#229 / #228）。
@@ -46,6 +47,15 @@ const (
 	// 出现两个默认值就是「升级前后行为不一致」的来源。
 	defaultMaxHops         = route.DefaultMaxHops
 	defaultTraceTaskBudget = route.DefaultTraceTaskBudget
+
+	// 自助注册策略（#574）：默认 first-user-only = 升级后立刻关闭匿名注册（见 CHANGELOG）；
+	// invite 是第 2 步的值（未落地，配了拒绝启动）；closed 是派生状态，不是配置取值。
+	registrationFirstUserOnly = "first-user-only"
+	registrationOpen          = "open"
+	registrationInvite        = "invite"
+	registrationClosed        = "closed"
+
+	defaultRegistration = registrationFirstUserOnly
 )
 
 // Config 服务配置（全部可用环境变量覆盖）。
@@ -66,11 +76,26 @@ type Config struct {
 	// 为什么要有开关而不是始终开：pprof 端点会泄露 goroutine 栈与堆分布，
 	// 生产环境不该默认暴露。评估/排障时用 ANOTIFY_PPROF=1 打开，
 	// 采样完就关（pprof 的 CPU 采样本身有 ~5% 开销）。
+	//
+	// 取值是**严格解析**的（#624）：只有 1/true/yes/on 才开，0/false/no/off 与未设置
+	// 都是关，其它值启动即失败（见 Validate）。旧实现是「非空即开」，于是 =0 / =false /
+	// =" " 全都把 pprof 打开 —— 一个想关掉它的人反而把它打开了。
 	Pprof bool
 
-	PprofAddr string // ANOTIFY_PPROF_ADDR：独立监听地址；Pprof=false 时不使用
+	// PprofAddr 是 pprof 的**独立**监听地址（ANOTIFY_PPROF_ADDR，默认 127.0.0.1:6060）。
+	//
+	// 为什么与业务端口分离（#624）：旧实现把 /debug/pprof/* 挂在业务 mux 上，而
+	// ANOTIFY_ADDR 默认 `:8080`（全接口）——「打开开关」等于「把 goroutine 栈与堆分布
+	// 暴露到业务监听面」，且 pprof 端点没有任何鉴权。现在暴露面由本字段单独决定：
+	// 默认只绑回环，需要从别的机器采样就自己显式改成 `:6060` 或走 ssh 隧道。
+	PprofAddr string
 
-	pprofInvalid string // 非空 = ANOTIFY_PPROF 写了解析不了的值；Validate 拒绝启动并回显原值
+	// pprofInvalid 是 ANOTIFY_PPROF 非法时的**哨兵**（非空 = 配置非法）。
+	//
+	// 为什么要这个未导出字段而不是直接报错：FromEnv 的签名是「只读 env，不返回错误」
+	// （同 positiveIntFromEnv 的 0 哨兵），校验失败由 Validate 在进程启动时**一次说清**。
+	// 未导出 = 不影响包外 `Config{...}` 字面量（它们也不会误报，见 Validate）。
+	pprofInvalid string
 
 	// BootID 是**本次进程启动**的标识，由 /health 回显。
 	//
@@ -190,30 +215,21 @@ type Config struct {
 	ArtifactGCIntervalSec int
 
 	// CapabilityGCIntervalSec 是已删能力（capability tombstone）**物理回收**的周期（秒，issue 003）。
-	//
-	// 语义（解析见 capabilityGCIntervalFromEnv，与 ArtifactGCIntervalSec 逐字同构）：
-	//   - 未设置 / 手滑 → 3600（1 小时）；
-	//   - "0" / 负数     → **禁用**周期回收（显式运维选择：tombstone 会一直留着）；
-	//   - 正数           → 原值（上限 1 天）。
-	//
-	// 为什么默认 1 小时而不是照抄产物 GC 的 5 分钟：purge 仍要扫 `capability_versions`
-	// 的全部 tombstone、按安装数扫回执的 `json_tree` 并临时 B 树排序，全程持
-	// `BEGIN IMMEDIATE` 写锁（引用列已走索引，#628；剩下的扫描归 #551）：按分钟级跑等于
-	// 持续与事件入口抢写锁，而 tombstone 是「个位数/天」量级。
+	// 语义同 ArtifactGCIntervalSec：未设置/手滑 → 3600；"0"/负数 → 禁用；正数 → 原值（上限 1 天）。
+	// 默认 1 小时而不是 5 分钟：purge 全程持 `BEGIN IMMEDIATE` 写锁扫 tombstone 与回执
+	// `json_tree`（#628/#551），按分钟跑等于持续与事件入口抢写锁。
 	CapabilityGCIntervalSec int
 
-	// LeaseTTL 是中枢授予/续租的租约时长（#661）。
-	//
-	// 语义（解析见 leaseTTLFromEnv，校验见 Validate）：
-	//   - 未设置 / 空 → 默认（protocol.DefaultLeaseTTL = 180s）；
-	//   - "180s" / "3m" / "180"（纯数字按秒）→ 原值；
-	//   - 其它（0 / 负数 / 低于协议下限 60s / 与续租间隔不成比例 / 写错）→
-	//     **启动即拒**（不像保留期那样回落默认）。
-	//
-	// 为什么“写错就拒”而不是静默回落：缩小的租约不会报错，只会让整单任务在隧道抽一下
-	// 时被判失联（#661：10–37 分钟的 implement 一步被 60s 抖动作废），而回落的默认值
-	// 恰好比运维想配的**更小**。类型是 time.Duration，与协议侧同一单位口径。
+	// LeaseTTL 是中枢授予/续租的租约时长（#661）：未设置/空 → 协议默认 180s；
+	// "180s"/"3m"/"180"（纯数字按秒）→ 原值；其它（0/负数/低于下限/写错）→ 启动即拒。
+	// 写错就拒而不是回落默认：缩小的租约是**静默**的危险（#661 隧道抖一下整单失联），
+	// 而回落值往往正好比运维想配的更小。
 	LeaseTTL time.Duration
+
+	// Registration 是自助注册策略（#574，ANOTIFY_REGISTRATION）：first-user-only（默认，
+	// 仅空库首个用户可注册，之后 403）/ open（任何人可注册，启动 WARN）/ invite（未实现，拒绝启动）。
+	// 闸门在 store 的注册事务里（判定与 INSERT 同事务），这里只解析、校验、装配期注入。
+	Registration string
 }
 
 // hookRateLimits 把两个字段归宿成最终额度（perToken, perIP）。
@@ -500,6 +516,32 @@ func (c Config) LeaseGrantTTL() time.Duration {
 	return c.LeaseTTL
 }
 
+// registrationFromEnv 读 ANOTIFY_REGISTRATION：空 → def，其余归一后交给 Validate 判值域
+// （安全策略不做「非法值回落默认」——手滑的正确方向是拒绝启动，不是换回默认值）。
+func registrationFromEnv(key, def string) string {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if raw == "" {
+		return def
+	}
+	return raw
+}
+
+// registrationMode 归一到生效值（未设置 / 空 = 默认）。
+func (c Config) registrationMode() string {
+	if raw := strings.ToLower(strings.TrimSpace(c.Registration)); raw != "" {
+		return raw
+	}
+	return defaultRegistration
+}
+
+// RegistrationPolicy 把配置换成 store 的注册闸门；未知取值一律 first-user-only（fail-closed）。
+func (c Config) RegistrationPolicy() store.RegistrationPolicy {
+	if c.registrationMode() == registrationOpen {
+		return store.RegistrationOpen
+	}
+	return store.RegistrationFirstUserOnly
+}
+
 // leaseTTLFromEnv 读 ANOTIFY_LEASE_TTL（#661）。与同文件其它 *_from_env 不同，这里
 // 是「写错就拒」：未设置/空 → def（180s）；"180s"/"3m"/"180"（纯数字按秒）→ 原值；
 // 其它（含 0 / 负数 / 写错）→ -1 哨兵，由 Validate 带着原值报错。缩小的租约是**静默**
@@ -567,6 +609,9 @@ func FromEnv() Config {
 		BootID:     bootIDFromEnv(),
 		PprofAddr:  get("ANOTIFY_PPROF_ADDR", "127.0.0.1:6060"),
 
+		// 自助注册策略（#574）：默认 first-user-only，非法值由 Validate 拦在启动那一刻。
+		Registration: registrationFromEnv("ANOTIFY_REGISTRATION", defaultRegistration),
+
 		// hooks 入口双维度限流（issue #245）：每 token 600/min、每 IP 1200/min 为默认。
 		HookRatePerMin:      hookRateFromEnv("ANOTIFY_HOOK_RATE_PER_MIN", defaultHookRatePerMin),
 		HookRatePerIPPerMin: hookRateFromEnv("ANOTIFY_HOOK_RATE_PER_IP_PER_MIN", defaultHookRatePerIPPerMin),
@@ -606,10 +651,19 @@ func FromEnv() Config {
 		MaxHops:         positiveIntFromEnv("ANOTIFY_MAX_HOPS", defaultMaxHops),
 		TraceTaskBudget: positiveIntFromEnv("ANOTIFY_TRACE_TASK_BUDGET", defaultTraceTaskBudget),
 	}
+	// pprof 开关（#624）要在字面量之外赋值：它有两个出口（开/关 + 非法哨兵）。
 	cfg.Pprof, cfg.pprofInvalid = pprofFromEnv()
 	return cfg
 }
 
+// pprofFromEnv 严格解析 ANOTIFY_PPROF（#624），返回「开不开」与「非法输入」（原值，非空 = 非法）。
+//
+//	未设置 / 空 / 0 / false / no / off（大小写与首尾空白不敏感）→ 关
+//	1 / true / yes / on                                    → 开
+//	其它任何值                                              → 非法（交给 Validate 启动即拒）
+//
+// 为什么要严格而不是「非空即开」：旧实现把 =0 / =false / =" " 全当开，一心想关掉 pprof
+// 的运维反而把它打开了，而 pprof 端点无鉴权、且会泄露 goroutine 栈与堆分布。
 func pprofFromEnv() (on bool, invalid string) {
 	raw := os.Getenv("ANOTIFY_PPROF")
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -658,6 +712,12 @@ func bootIDFromEnv() string {
 
 // Validate 校验关键配置。
 func (c Config) Validate() error {
+	// pprof 开关（#624）：看不懂的取值**启动即拒**，不静默当关。
+	//
+	// 为什么不能静默：`ANOTIFY_PPROF=ture` 这种手误下服务能起来，运维却以为采样窗口
+	// 已打开 —— 直到发现 /debug/pprof 一直 404。带上原值才能一眼看到自己配了什么。
+	//
+	// 注意：pprofInvalid 只由 FromEnv 填，所以测试里手写的 Config{...} 字面量不会误报。
 	if c.pprofInvalid != "" {
 		return fmt.Errorf("ANOTIFY_PPROF 取值非法（当前 %q）：只接受 1/true/yes/on 或 0/false/no/off", c.pprofInvalid)
 	}
@@ -678,6 +738,16 @@ func (c Config) Validate() error {
 	// 带上 env 里的原值，否则运维只会看到「低于下限」却不知道自己配了什么。
 	if err := protocol.ValidateLeaseTTL(c.LeaseGrantTTL(), protocol.LeaseRenewInterval); err != nil {
 		return fmt.Errorf("ANOTIFY_LEASE_TTL 非法（当前 %q）：%w", os.Getenv("ANOTIFY_LEASE_TTL"), err)
+	}
+	// 自助注册策略（#574）：值域外的取值启动即拒；invite 单独报「尚未实现」。
+	switch c.registrationMode() {
+	case registrationFirstUserOnly, registrationOpen:
+	case registrationInvite:
+		return fmt.Errorf("ANOTIFY_REGISTRATION=invite 尚未实现（邀请表随 #574 第 2 步落地）；"+
+			"请用 %q（空库首注册，默认）或 %q", registrationFirstUserOnly, registrationOpen)
+	default:
+		return fmt.Errorf("ANOTIFY_REGISTRATION 非法（当前 %q）：只接受 %q / %q",
+			c.registrationMode(), registrationFirstUserOnly, registrationOpen)
 	}
 	return nil
 }

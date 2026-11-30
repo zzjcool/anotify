@@ -131,7 +131,7 @@ func TestConvergeTerminalLedgersIsIdempotent(t *testing.T) {
 	legacy := v4Task(t, db, nsID, c, "tr_converge_legacy", "")
 	_, _, legacyAttempt := v4Grant(t, db, legacy.ID, node.ID, "asg-legacy")
 	if _, err := db.Exec(`UPDATE tasks SET phase = ?, finished_at = ? WHERE id = ?`,
-		TaskAbandoned, Now(), legacy.ID); err != nil {
+		TaskAbandoned, Now()-terminalSlotGrace-60, legacy.ID); err != nil {
 		t.Fatalf("造遗留行: %v", err)
 	}
 	stuck := v4Task(t, db, nsID, c, "tr_converge_stuck", "")

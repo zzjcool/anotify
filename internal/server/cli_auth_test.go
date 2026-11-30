@@ -52,7 +52,7 @@ func newCliAuthTestEnv(t *testing.T) *cliAuthTestEnv {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID}
+	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
 	keyV := authn.KeyValidatorFunc(func(_ context.Context, key string) (string, []string, error) {
 		return km.ValidateKey(key)
@@ -113,6 +113,10 @@ func doReq(t *testing.T, env *cliAuthTestEnv, method, path string, body any, wit
 		_ = json.NewEncoder(&buf).Encode(body)
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	// #615：readJSON 现在按 Content-Type 判 415，JSON body 必须声明类型。
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if withCookie {
 		req.AddCookie(env.cookie)
 	}

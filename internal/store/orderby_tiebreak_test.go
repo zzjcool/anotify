@@ -1751,25 +1751,25 @@ var orderByExemptions = []orderByExemption{
 		Clause: "order by coalesce(result_accepted_at, case when reported=0 then finished_at end) limit ?",
 		Reason: "清理批量选取，不是分页：批次边界不来自「上一批的最后一行」，而是调用方传入的固定 cutoff，" +
 			"所以并列只影响「这一批先删哪几条」，到期条件与轮次无关（每轮重算，直到删空）；顺序无语义",
-		Evidence: "retention.go:181-194 deleteExpiredTasksCandidateSQL：WHERE 里只有 `COALESCE(...) < ?`（cutoff 参数）与 NOT EXISTS 保护，没有基于排序键的续传条件",
+		Evidence: "retention.go:164-177 deleteExpiredTasksCandidateSQL：WHERE 里只有 `COALESCE(...) < ?`（cutoff 参数）与 NOT EXISTS 保护，没有基于排序键的续传条件",
 	},
 	{
 		File:     "retention.go",
 		Clause:   "order by e.created_at limit ?",
 		Reason:   "同上的清理批量选取：到期判定是 `created_at < cutoff`，与上一批删到哪无关；并列只是本批选谁先删",
-		Evidence: "retention.go:189-198：`DELETE FROM events WHERE id IN (SELECT e.id ... WHERE e.created_at < ? ... ORDER BY e.created_at LIMIT ?)`",
+		Evidence: "retention.go:192-204：`DELETE FROM events WHERE id IN (SELECT e.id ... WHERE e.created_at < ? ... ORDER BY e.created_at LIMIT ?)`",
 	},
 	{
 		File:     "retention.go",
 		Clause:   "order by expires_at limit ?",
 		Reason:   "同上的清理批量选取：`expires_at <= ?` 是固定阈值，不是游标；并列无语义",
-		Evidence: "retention.go:218-225：`DELETE FROM event_deliveries WHERE rowid IN (SELECT rowid ... WHERE expires_at > 0 AND expires_at <= ? ... LIMIT ?)`",
+		Evidence: "retention.go:221-230：`DELETE FROM event_deliveries WHERE rowid IN (SELECT rowid ... WHERE expires_at > 0 AND expires_at <= ? ... LIMIT ?)`",
 	},
 	{
 		File:     "retention.go",
 		Clause:   "order by pi.created_at limit ?",
 		Reason:   "同上的清理批量选取：`pi.created_at < ?` 是固定阈值 + NOT EXISTS 引用保护（保护每轮重算），并列无语义",
-		Evidence: "retention.go:255-268：批内按 created_at 排序只为「先删更老的」，并列时先删哪条不影响最终结果",
+		Evidence: "retention.go:264-273：批内按 created_at 排序只为「先删更老的」，并列时先删哪条不影响最终结果",
 	},
 }
 
@@ -1808,7 +1808,7 @@ var orderByKnownGaps = []orderByKnownGap{
 		File:   "auth.go",
 		Clause: "order by created_at desc",
 		Risk: "ListSessionsByUser（auth.go:355，sessions）与 ListAPIKeysByUser（auth.go:531，api_keys）：同秒并列 → 列表顺序不确定" +
-			"（分页版 auth.go:421/382 已用 `created_at, id` 破平局，非分页版漏了）",
+			"（分页版已用 `created_at, id` / `created_at, rowid` 破平局，非分页版漏了；#587 把会话分页的破局键从 id 改成 rowid——会话 id 是 Cookie 原文，进游标就是泄露）",
 		Fix: "两条都补唯一列：ORDER BY created_at DESC, id DESC",
 	},
 	{

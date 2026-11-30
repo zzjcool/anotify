@@ -131,36 +131,24 @@ agent 没写裁决文件          → 任务失败（不猜结果）
 gh issue close 失败         → triage 仍是成功、但错误写进任务日志（不吞）
 emit 到不存在的下游         → 包校验期就会红（渲染后查 unreachable）
 同一 issue 重复投递         → 会真的再跑一遍：这是"重投"不是"重试"，由人决定要不要投
+平台在脚本之外终结这一步    → 派 record（outcome=interrupted，带 failure_reason 真实失败码）
 ```
 
-## 重跑语义（#669）
+兜底的作用域是 `[timeout, no_progress, max_attempts_exceeded]`：前两个是这一步跑太久，
+第三个是**节点中途掉线 → 租约被回收 → attempt 预算用尽**（`internal/store/task.go` 里
+`abandoned` + `max_attempts_exceeded`）。第三种也是「这条 issue 再也不会被这条链处理」的
+时刻，所以同样落 record；否则人只看到一条 `task_failed` 观测行，issue 和 PR 上什么都没有。
 
-租约失联（节点崩溃 / 网络分区 / 中枢重启）后**是否重跑**，判据是 `lifecycle.maxAttempts`
-（总尝试次数，含第一次；省略 = 3），**不是** `idempotent`：那个标记从 #661 起只作为
-「这次执行是否幂等」的事实投影，不再一票否决重试。**声明「绝不重跑」的写法是
-`maxAttempts: 1`**。重跑会换新 attempt token（旧 attempt 的 emit/result 被中枢拒），
-但沿用**同一份 params**，所以：
+`lease_expired` 故意留在作用域外：它是 `IsRetryableInfra` 的病因码，正常路径随即重派，
+不是结论（只有 `maxAttempts<=0` 的存量行才会因它终局）。
 
-```
-implement / fix   maxAttempts: 1   重跑会复用固定分支 pi-subagent/issue-<n>-r<round>
-                                   （implement 每次 reset 到基线再建同名分支、fix 在既定分支上追加提交，
-                                   第二轮会与上一轮的推送撞车）所以显式写 1
-triage / review   maxAttempts: 3   重跑**不会**再建下游任务：两者的 emit 都带 `--id`，同 task
-                                   同 id 跨 attempt 只派发一次（#669）。剩下的副作用是
-                                   `gh issue comment` 会多一条评论、triage 判 invalid 时
-                                   `gh issue close` 可能被 GitHub 拒（已关闭）—— 那是容忍的
-                                   （不成立不会让整支白跑），失败写在任务日志里
-```
+兜底参数里，平台会注入 `failure_reason` = 真实失败码，优先级高于 `onFailure.params` 里
+的同名声明（病因不许由静态文案写死）。`record` 在 `spec.params.properties` 里声明了它，
+脚本按码分话术：`ANOTIFY_PARAM_FAILURE_REASON`。目标能力没在 `params.properties` 里声明
+这个键（或声明成不相容的类型）时，平台**撤掉它**而不是让 `additionalProperties: false`
+把整条兜底剪成一条 `param_type` 观测——拿不到病因可以退化，record 不能不跑。
 
-判断口径就这一句：**重跑会不会重复那些用 `emit --id` 去不掉的副作用**。triage / review 会重复的只有
-`gh issue comment`（多一条评论）与 `gh issue close`（已关闭被拒，容忍），下游派发已被 `--id` 锁住，
-所以写 3；implement / fix 的固定分支、audit 的 append、page 的外部 POST 去不掉，所以写 1。
-
-写入这类能力时，如果 `idempotent: false` 而 `maxAttempts > 1`（含省略），中枢会在
-创建/更新的 201/200 回执里给一条 `warnings[]`：「重跑会重复副作用，确实不该重跑请写
-`maxAttempts: 1`」。提示**不影响写入**，只是把静默的语义变化说出来。
-本包的 triage / review 会命中这条提示（不是严格幂等：重跑会多一条评论）—— 那是**预期**的：
-下游派发已被 `emit --id` 锁住，不必为了消掉提示去写 1；只有真想「跑一遍就够」时才写 1。
+`node_lost` 没有生产者，已从失败码闭集里删掉（此前只活在文档里）。
 
 ## 已知边界
 
@@ -169,22 +157,10 @@ triage / review   maxAttempts: 3   重跑**不会**再建下游任务：两者�
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
 3. **不做并发保护**：同一 issue 同时投两次会并行改同一个仓库。要防就串行触发，或者等
-   `values` 里加一把锁（当前没有）。不同能力共享同一个 `REPO_DIR` 的互踩与 worktree 泄漏
-   是 #804 根因 5，已单独开 #828 跟踪（本包仍让每个能力 `cd "$REPO_DIR"`）。
-4. **`roundLimit` 是活的配置**：`review` 里判 `round -lt $ROUND_LIMIT`，`record` 的 escalate 文案也用同一个值；
-   改它等于改环的长度。默认 3（与上一节的口径一致——第 3 轮留在环里）。装包时按
-   `pattern: '^[1-9][0-9]*$'` 校验：空串、0、负数、非数字直接 400 `values_invalid`；
-   `review` 脚本里也留了同一道闸（环境变量被手工改坏时立即失败，不会静默降成「一轮即交回人」）。
-   `record` 不跟着失败：它只是把结论写回去，轮数只影响文案 —— 值坏了就 warn 一声、
-   文案不写轮数，结论照常落盘（兜底失败比数字错更难查）。
-   放宽后环展开的代价是显式的，建议同时把 `docs/reports` 里的时长数据重新测一遍。
-5. **失败码不进兜底参数**：`onFailure.params` 与父任务 params 合并（同名键声明侧胜出）后按
-   record 的 schema 裁剪，那个静态 `findings` 还会覆盖父任务的同名字段；真实失败码只落在
-   trace 的观测行，兜底任务读不到（`internal/route/failure.go` 的 `fallbackData` 不收 reason）。
-   跟踪：#771。
-6. **`record.json` 是证据文件，不是可选的日志**：自由文本（`line` / `pr` / `repo`）按 JSON 转义后落盘 ——
-   引号、反斜杠由 `\\` / `\"` 处理，0x08/09/0a/0c/0d 用短转义，其余 0x00-0x1f 与 0x7f 写 `\u00XX`，
-   所以 `findings` 里带 `"`、换行、ESC（agent 输出里的 ANSI 颜色码很常见）都不会产出坏 JSON。
-   写完还会再扫一遍文件：万一哪天漏了一种转义，`record` 直接非零退出，不静默留坏证据。
-   转义用的是 POSIX `awk`（`record` 是失败兜底，故意不引入 `jq`）；值走 `ENVIRON` 进 awk，
-   不走命令替换 —— `$(…)` 会把结尾换行吃掉，证据文件就少一段。
+   `values` 里加一把锁（当前没有）。
+4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
+   就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
+   写在包结构里而不是藏在一个参数后面。
+5. **`outcome=interrupted` 不写 PR marker**：超时/掉线是平台侧终结，review 没给过结论，
+   所以不留 `anotify:review-approved` / `anotify:review-rejected`；这条失败只在 issue 评论与
+   `record.json` 里留痕（`record.json` 里带 `failureReason`）。

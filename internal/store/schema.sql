@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS passkeys (
     last_used_at    INTEGER
 );
 
--- 登录会话（id 就是下发给浏览器的 token）。
+-- 登录会话。id 是**可公开**的会话标识（列表/吊销路径/日志都允许出现）；
+-- 凭据角色由迁移块 18 加的 token_hash 承担 —— 令牌原文只在 Set-Cookie 里出现过一次。
 CREATE TABLE IF NOT EXISTS sessions (
     id          TEXT PRIMARY KEY,
     user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -380,7 +381,7 @@ CREATE INDEX IF NOT EXISTS idx_event_deliveries_expiry
 -- 不能按 task_id 一把清掉（否则旧进程还在跑，槽位就被新任务用了）。
 -- assignment_id / proposed_attempt 是「这次派给谁」的候选事实（assign 时不授执行权）；
 -- assignment_expires_at 是候选的**统一有界窗口**（30s，与节点 reservation 同一截止时刻）。
--- idempotent 在派发时从 spec.lifecycle 钉住（重试判定只看这一列，不回读能力）。
+-- max_attempts / idempotent 在建行时从 spec.lifecycle 钉住（此后只读，不回读能力）。
 -- namespace_vars / namespace_vars_revision 是**任务被接受时**钉住的命名空间默认输入快照与
 -- 它的 revision（D2）：排队期间的 ns 更新不影响已接受任务，换节点重试沿用同一份快照；
 -- 只在内部执行输入里用，不进公共 DTO（json:"-"）。
@@ -829,7 +830,6 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_manifests_capability
 -- 产物对象行两段扫描各配一个部分索引：到期扫描（purged_at IS NULL，按 created_at,id 取前 N）
 -- 与回收扫描（purged_at 非空）都以索引前缀为工作集；uploads 的 NOT EXISTS 复核靠 object_id 索引。
 -- +migration 14 artifact_object_reclaim
--- 对象行两段扫描（到期 / 回收）各配一个部分索引：代价跟工作集走，不跟历史上传总数走（到期扫描的过滤与排序都落在索引上）。
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_live
     ON task_artifact_objects(created_at, id) WHERE purged_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_purged
@@ -855,37 +855,12 @@ SELECT n.id, '["*"]', CAST(strftime('%s','now') AS INTEGER)
 
 -- +migration 18 task_rerun
 ALTER TABLE tasks ADD COLUMN rerun_of TEXT NOT NULL DEFAULT ''; -- 重跑（#605）：非空 = 输入取自那条任务（不是 parent_task_id）
-
--- +migration 19 attempt_time_type
-UPDATE task_attempts SET started_at = unixepoch(started_at)
- WHERE typeof(started_at) = 'text'
-   AND unixepoch(started_at) IS NOT NULL;
-UPDATE task_attempts SET finished_at = unixepoch(finished_at)
- WHERE typeof(finished_at) = 'text'
-   AND unixepoch(finished_at) IS NOT NULL;
-UPDATE task_attempts SET reaped_at = unixepoch(reaped_at)
- WHERE typeof(reaped_at) = 'text'
-   AND unixepoch(reaped_at) IS NOT NULL;
-UPDATE task_attempts SET result_accepted_at = unixepoch(result_accepted_at)
- WHERE typeof(result_accepted_at) = 'text'
-   AND unixepoch(result_accepted_at) IS NOT NULL;
-
-CREATE TRIGGER IF NOT EXISTS trg_task_attempts_time_insert
-BEFORE INSERT ON task_attempts
-WHEN typeof(NEW.started_at) NOT IN ('integer', 'null')
-  OR typeof(NEW.finished_at) NOT IN ('integer', 'null')
-  OR typeof(NEW.reaped_at) NOT IN ('integer', 'null')
-  OR typeof(NEW.result_accepted_at) NOT IN ('integer', 'null')
-BEGIN
-    SELECT RAISE(ABORT, 'task_attempts 时间列必须是 unix 秒 INTEGER（#799）');
-END;
-
-CREATE TRIGGER IF NOT EXISTS trg_task_attempts_time_update
-BEFORE UPDATE OF started_at, finished_at, reaped_at, result_accepted_at ON task_attempts
-WHEN (NEW.started_at IS NOT OLD.started_at AND typeof(NEW.started_at) NOT IN ('integer', 'null'))
-  OR (NEW.finished_at IS NOT OLD.finished_at AND typeof(NEW.finished_at) NOT IN ('integer', 'null'))
-  OR (NEW.reaped_at IS NOT OLD.reaped_at AND typeof(NEW.reaped_at) NOT IN ('integer', 'null'))
-  OR (NEW.result_accepted_at IS NOT OLD.result_accepted_at AND typeof(NEW.result_accepted_at) NOT IN ('integer', 'null'))
-BEGIN
-    SELECT RAISE(ABORT, 'task_attempts 时间列必须是 unix 秒 INTEGER（#799）');
-END;
+-- +migration 19 session_token_hash
+-- #589：会话令牌（Cookie anotify_session 的值）只存 sha256 十六进制，库里不再有可直接使用的凭据。
+-- id 承担「可公开标识」的角色（列表接口、吊销路径、访问日志都能出现）；令牌原文只在 Set-Cookie 里。
+-- 旧行一律作废（全部会话失效、重新登录）：SQL 里没有 sha256 可用，无法把「明文 id」
+-- 反推成哈希，留着只会变成一张无法校验、却仍是明文的令牌表。
+ALTER TABLE sessions ADD COLUMN token_hash TEXT NOT NULL DEFAULT '';
+DELETE FROM sessions;
+-- 鉴权热路径按 token_hash 取行，每个已登录请求一次，必须有索引。
+CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
