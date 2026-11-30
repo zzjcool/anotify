@@ -2748,7 +2748,7 @@ components:
           description: "该节点上最多同时跑几个；省略 = 1。超了不失败（停在 waiting_for_slot）"
     CapabilitySpec:
       type: object
-      description: "能力的全部内容（六个字段；字段顺序参与 digest）"
+      description: "能力的全部内容（六个必填字段 + 可选的 join；字段顺序参与 digest）"
       required: [params, next, run, requires, lifecycle, concurrency]
       properties:
         params:
@@ -2801,11 +2801,41 @@ components:
           type: array
           description: "下游引用（`name` 或 `name@version`）；空 = 终端能力。不参与 digest"
           items: {type: string}
+        join: {$ref: '#/components/schemas/CapabilityJoin'}
         run: {$ref: '#/components/schemas/CapabilityRun'}
         requires: {$ref: '#/components/schemas/CapabilityRequires'}
         lifecycle: {$ref: '#/components/schemas/CapabilityLifecycle'}
         concurrency: {$ref: '#/components/schemas/CapabilityConcurrency'}
       additionalProperties: false
+    CapabilityJoin:
+      type: object
+      description: |
+        扇出之后的扇入汇聚（issue #812）：本能力 emit 出去的子任务满足 `policy` 后，
+        中枢派发 `to`，并把成员事实按同名直取传成它的参数 `join`（一个对象：
+        `{group, policy, count, complete, members[]}`，成员含 taskId / capability /
+        version / phase / summary / error / artifacts）。
+
+        与 `next` 同属**路由事实**：不参与 foldKey / digest（改汇聚策略不会长出新版本）。
+
+        两条边界：`policy` 是封闭词表（`all_settled` / `all_succeeded` /
+        `first_succeeded`）；`to` 必须是本能力 `next` 里的名字——汇聚目标仍是下游，
+        不是旁路。不声明 `join` = 只扇出不汇聚。
+      required: [policy, to]
+      additionalProperties: false
+      properties:
+        policy:
+          type: string
+          enum: [all_settled, all_succeeded, first_succeeded]
+          description: |
+            * `all_settled` —— 全部成员进入终态（succeeded / failed / cancelled /
+              abandoned）后派发；
+            * `all_succeeded` —— 全部成员 succeeded 才派发（任一失败则永不派发，屏障
+              保持关闭，可由下一次运行重试）；
+            * `first_succeeded` —— 第一个 succeeded 的成员出现即派发（其余分支继续跑，
+              不再影响汇聚任务）。
+        to:
+          type: string
+          description: "汇聚目标引用（`name` / `name@version`），必须 ∈ spec.next"
     CapabilityCondition:
       type: object
       required: [type, status, reason]

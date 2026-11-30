@@ -127,6 +127,8 @@ const (
 	CodeUndefinedParamRef = "undefined_param_ref"
 	// CodeConcurrencyInvalid 是 concurrency.maxPerNode < 1 或不是整数。
 	CodeConcurrencyInvalid = "concurrency_invalid"
+	// CodeJoinInvalid 是 spec.join 不是对象 / 策略不认识 / to 为空或不在 next 里。
+	CodeJoinInvalid = "join_invalid"
 	// CodeParamEnvCollision 是两个参数名归一后撞同一个 ANOTIFY_PARAM_*。
 	CodeParamEnvCollision   = "param_env_collision"
 	CodeParamPatternInvalid = "param_pattern_invalid" // pattern 不是字符串 / 编译不过 / 超长
@@ -191,6 +193,7 @@ type Spec struct {
 	// Next 是下游引用（`name` 或 `name@version`；省略 = [] = 终端能力）。
 	// 它是路由事实，**不参与 foldKey / digest**。
 	Next []string `json:"next"`
+	Join *Join    `json:"join,omitempty"`
 	// Run 是怎么跑（脚本，唯一实现形式）。
 	Run Run `json:"run"`
 	// Requires 是节点要提供什么。
@@ -199,6 +202,43 @@ type Spec struct {
 	Lifecycle Lifecycle `json:"lifecycle"`
 	// Concurrency 是这台节点上最多同时跑几个。
 	Concurrency Concurrency `json:"concurrency"`
+}
+
+// Join 是「扇出之后怎么汇总」：本任务 emit 出去的子任务满足策略后，中枢派发 to，
+// 并把成员事实按同名直取传成目标参数 join（protocol.JoinParamName）。
+//
+// 为什么策略是封闭词表：判据要在终态写入路径上求值，且必须能被 SQL 直接表达（
+// 见 internal/store/join.go 的开放判据），自由表达式会退化成在写事务里跑用户逻辑。
+type Join struct {
+	Policy string `json:"policy"`
+	To     string `json:"to"`
+}
+
+// UnmarshalJSON 严格解析 join：未知子键与非法形状都是 join_invalid（与 requires 同口径）。
+func (j *Join) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return &fieldError{code: CodeJoinInvalid,
+			msg: "spec.join 必须是对象（{policy,to}），实际 " + compactJSON(data)}
+	}
+	var out Join
+	for key, value := range raw {
+		switch key {
+		case "policy":
+			if err := json.Unmarshal(value, &out.Policy); err != nil {
+				return &fieldError{code: CodeJoinInvalid, msg: "spec.join.policy 必须是字符串"}
+			}
+		case "to":
+			if err := json.Unmarshal(value, &out.To); err != nil {
+				return &fieldError{code: CodeJoinInvalid, msg: "spec.join.to 必须是字符串"}
+			}
+		default:
+			return &fieldError{code: CodeJoinInvalid,
+				msg: fmt.Sprintf("spec.join 不认识的子键 %q（只有 policy / to）", key)}
+		}
+	}
+	*j = out
+	return nil
 }
 
 // Run 是「怎么跑」。
@@ -697,6 +737,7 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 		}
 	}
 	addProblems(validateNext(a.Spec.Next))
+	addProblems(validateJoin(a.Spec.Join, a.Spec.Next))
 	addProblems(validateRequires(&a.Spec.Requires))
 	addProblems(validateRun(&a.Spec, params))
 	addProblems(validateLifecycle(&a.Spec.Lifecycle))
@@ -1295,6 +1336,29 @@ func MissingFallbackParams(parentParams, targetParams json.RawMessage, declared 
 	}
 	sort.Strings(missing)
 	return missing
+}
+
+func validateJoin(j *Join, next []string) []string {
+	if j == nil {
+		return nil
+	}
+	add := func(format string, args ...any) []string {
+		return []string{CodeJoinInvalid + ": " + fmt.Sprintf(format, args...)}
+	}
+	if !protocol.IsJoinPolicy(j.Policy) {
+		return add("spec.join.policy 必须是 %v 之一，实际 %q", protocol.JoinPolicies(), j.Policy)
+	}
+	to := strings.TrimSpace(j.To)
+	if to == "" {
+		return add("spec.join.to 不能为空：必须写一个本能力的下游名字")
+	}
+	name, _, _ := splitRef(to)
+	for _, ref := range next {
+		if declared, _, _ := splitRef(ref); declared == name && name != "" {
+			return nil
+		}
+	}
+	return add("spec.join.to %q 不在 spec.next %v 里", j.To, next)
 }
 
 // validateConcurrency 校验 concurrency.maxPerNode。

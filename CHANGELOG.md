@@ -4,6 +4,21 @@
 
 ## 未发布
 
+### 编排（routing / store）
+
+- 新增**扇出后的扇入汇聚**（`spec.join`，issue #812）：能力声明
+  `join: {policy, to}` 后，它 emit 出去的子任务成为一个屏障的成员；成员按策略收敛、
+  且父任务已收口时，中枢派发 `to` 并把握手事实作为参数 `join`
+  （`{group, policy, count, complete, members[]}`）传下去。
+  - 策略封闭词表：`all_settled`（全部终态）/ `all_succeeded`（全部成功）/
+    `first_succeeded`（第一个成功就汇总，父任务仍在跑也派发）。
+  - `join` 与 `next` 同属路由事实：不参与 foldKey / digest（改汇聚策略不长新版本）。
+  - 成员只算**这条能力 emit 出来的子任务**（`task_join_members`），fallback/结局表派发的
+    子任务不会被误算进屏障；结算用 `settled_at` 的 CAS 收敛成恰好一次派发，
+    巡检（2s）兜底不经过节点结果的终态。
+  - 边界：`to` 必须 ∈ `spec.next`（写入期 `join_invalid` 拒绝）；目标是普通下游，
+    派发仍走 emit 同一条路径（钉版 / 预算 / 开关 / 剪枝语义不分叉）。
+
 ### 节点（anode）
 
 - 任务环境的 `PATH` 改为「**跟着服务用户的登录 shell 走，但只抓一次**」：安装脚本用
