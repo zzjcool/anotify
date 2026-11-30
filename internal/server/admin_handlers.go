@@ -182,7 +182,7 @@ func (h *adminHandler) patchUser(w http.ResponseWriter, r *http.Request, id stri
 		Disabled *bool   `json:"disabled"`
 	}
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	if req.Role != nil {
@@ -206,7 +206,11 @@ func (h *adminHandler) changeRole(w http.ResponseWriter, r *http.Request, id str
 	var req struct {
 		Role string `json:"role"`
 	}
-	if err := readJSON(r, &req); err != nil || req.Role == "" {
+	if err := readJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "缺少 role")
+		return
+	}
+	if req.Role == "" {
 		writeErr(w, 400, "缺少 role")
 		return
 	}

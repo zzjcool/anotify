@@ -191,14 +191,14 @@ fi
 |---|---|
 | 节点上缓存的 digest == 中枢 desired digest | `applied`（绿勾） |
 | 节点上缓存的 digest != 中枢 desired digest | `pending` + **握手结束后立即重推 desired 产物**（覆盖），无需人工介入 |
-| 节点上有中枢不知道的 digest | 同上：对账把它标成 `pending` 并重推（中枢永远是唯一写者） |
+| 节点上有中枢不知道的 digest | 不动：部署意图只能来自控制台，对账不替节点自报建行 |
 | 手动 `anotify-agent run ./x.yaml` | 不进中枢、不入缓存，纯本地一次性执行 |
 
 收敛的实现分两半（缺一不可）：
 
-1. **对账**（store，`markDeployedDigest`）：digest 不一致 → `pending`，reason 里写两端 digest；
-2. **补推**（ws，`resendDeployments`）：握手结束后，把「中枢期望、节点上不是这份」的部署
-   逐条推下去；节点回报 `apply.applied` 后变 `applied`。
+1. **对账**（store，`ReconcileHeldDigestDeployments`）：hello 自报的持有集缺这份 digest → `pending`，reason 写明缺哪份；持有但中枢 `pending` → `applied`；
+2. **补推**（ws，`replayDeployments`）：握手结束后把 `pending` 的部署逐条推下去；节点回报
+   `apply.applied` 后变 `applied`。
 
 这条规则是「不产生两个真相源」的全部机制：**每个「节点 × 能力」永远只有一条期望**
 （`CreateDeployment` 会让新部署取代同一能力的旧部署行）。

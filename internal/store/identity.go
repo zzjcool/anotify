@@ -90,7 +90,8 @@ func (d *DB) registerUser(ctx context.Context, u *User, passwordHash string, pas
 		return nil, fmt.Errorf("insert user: %w", ierr)
 	}
 
-	ns, err := createDefaultNamespaceTx(ctx, tx)
+	// #621：首个注册才建 default（判据是同事务内的 COUNT(namespaces)，BEGIN IMMEDIATE 已串行化并发首注册）。
+	ns, err := createDefaultNamespaceOnceTx(ctx, tx)
 	if err != nil {
 		return nil, err
 	}

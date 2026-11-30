@@ -1092,7 +1092,7 @@
       }
     }
 
-    const { el, api, mountLayout, mountPullRefresh, copyText, timeAgo, t } =
+    const { el, api, mountLayout, mountPullRefresh, copyText, fmt, t } =
       window.Anotify;
     // 解析期声明本页会画图：挂上 defer 图库的就绪门闩（实现只有 partials.js 一份）
     window.Anotify.expectGraphics();
@@ -1132,6 +1132,7 @@
     async function adoptDeepLinkNamespace() {
       if (ALL) return;
       try {
+        if (!(await window.Anotify.loadMe())) return;
         const r = await fetch("/v1/namespaces", { credentials: "include" });
         if (!r.ok) return;
         const j = await r.json().catch(() => null);
@@ -1468,7 +1469,7 @@
       );
       row.append(el("div", { class: "ev-feed-main" }, head,
         el("span", { class: "mono ev-feed-trace", text: event.traceUID || event.name })),
-        el("span", { class: "card-sub ev-feed-time", text: timeAgo(Date.parse(event.creationTimestamp) / 1000) }));
+        el("span", { class: "card-sub ev-feed-time" }, fmt.time(event.creationTimestamp)));
       return row;
     }
 

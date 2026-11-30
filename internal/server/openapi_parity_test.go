@@ -123,7 +123,7 @@ const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
 	parityPairsFloor = 225
 	// bareMountFloor 是 bareMountSpec() 的条目数。
-	bareMountFloor = 24
+	bareMountFloor = 25
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
 	muxPatternCount = 138
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
@@ -2346,6 +2346,12 @@ type bareMountEntry struct {
 func bareMountSpec() []bareMountEntry {
 	return []bareMountEntry{
 		{
+			// #576：/v1 下**未注册**路径的兜底 —— 回 404 Status，不是站点 404 页。
+			// 它不承载任何 spec operation（命中它的恰恰是 spec 里没有的路径），所以只写 Reason。
+			Pattern: "/v1/",
+			Reason:  "未注册 API 路径的兜底：404 Status（/v1 不能落到静态兜底回 HTML）",
+		},
+		{
 			Pattern:     "/v1/auth/",
 			HandlerFile: "auth_handlers.go",
 			Ops: []bareOp{
@@ -3247,6 +3253,7 @@ func parityPairs() []parityPair {
 		{GoLabel: "taskResultDoc", File: "resource.yaml", Schema: "TaskResult", Sample: taskResultDoc{}},
 		{GoLabel: "taskResultErrorDoc", File: "resource.yaml", Schema: "TaskResultError", Sample: taskResultErrorDoc{}},
 		{GoLabel: "taskEnvDiagnostic", File: "resource.yaml", Schema: "TaskEnvDiagnostic", Sample: taskEnvDiagnostic{}},
+		{GoLabel: "taskAttemptDoc", File: "resource.yaml", Schema: "TaskAttempt", Sample: taskAttemptDoc{}},
 		{GoLabel: "taskLogsDoc", File: "resource.yaml", Schema: "TaskLogs", Sample: taskLogsDoc{}},
 		{GoLabel: "protocol.LogLine", File: "resource.yaml", Schema: "TaskLogLine", Sample: protocol.LogLine{}},
 		{GoLabel: "taskEmissionsList", File: "resource.yaml", Schema: "TaskEmissions", Sample: taskEmissionsList{}},
@@ -3278,7 +3285,7 @@ func parityPairs() []parityPair {
 			Wire: &goWire{File: "handlers.go", Func: "keysHandler.list", Kind: "response", Select: -1}},
 		{GoLabel: "cliAuthHandler.keysSelf", File: "auth.yaml", Schema: "KeySelf",
 			Wire: &goWire{File: "cli_auth_handlers.go", Func: "cliAuthHandler.keysSelf", Kind: "response", Select: -1}},
-		{GoLabel: "store.Session", File: "auth.yaml", Schema: "Session", Sample: store.Session{}},
+		{GoLabel: "sessionOut", File: "auth.yaml", Schema: "Session", Sample: sessionOut{}},
 		{GoLabel: "authHandler.sessions", File: "auth.yaml", Schema: "SessionList",
 			Wire: &goWire{File: "auth_handlers.go", Func: "authHandler.sessions", Kind: "response", Select: -1}},
 		{GoLabel: "passkeyOut", File: "auth.yaml", Schema: "Passkey", Sample: passkeyOut{}},
@@ -5310,6 +5317,21 @@ var undeclaredHeaderReadWhitelist = map[string]schemaWitness{
 	"x-forwarded-proto": {
 		Reason:  "反代识别：构造授权链接时判定 http/https（后台在 TLS 终结后面），部署约定而不是 API 契约",
 		Witness: "internal/server/passkey_enroll_handlers.go:enrollAuthURL",
+	},
+	"content-type": {
+		Reason: "HTTP 传输层：JSON 解码入口（#615）按它拒非 application/json（415），" +
+			"对所有带 body 的写端点一视同仁 —— 逐个 operation 声明等于把同一份判据复制 15 份",
+		Witness: "internal/server/handlers.go:readJSON",
+	},
+	"origin": {
+		Reason: "HTTP 传输层：CSRF 中间件（#615）用它做跨站判定（Sec-Fetch-Site 缺失时的回退），" +
+			"作用于**所有**非安全方法，不是任何单个 operation 的参数",
+		Witness: "internal/server/security.go:crossOriginGuard",
+	},
+	"sec-fetch-site": {
+		Reason: "HTTP 传输层：CSRF 中间件（#615）的首选判据，作用于所有非安全方法；" +
+			"浏览器自加的头，契约里没有它也不会影响 API 调用方（无头请求直接放行）",
+		Witness: "internal/server/security.go:crossOriginGuard",
 	},
 }
 

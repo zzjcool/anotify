@@ -59,7 +59,7 @@ func TestDeleteExpiredTasksUsesIndex(t *testing.T) {
 	}
 
 	_, args := terminalPhaseIn()
-	args = append(args, now-30*86400, DefaultRetentionBatch)
+	args = append(args, now-30*86400, now, DefaultRetentionBatch)
 	plan := strings.Join(explainQueryPlan(t, db, deleteExpiredTasksCandidateSQL(), args...), "\n")
 	t.Logf("EXPLAIN QUERY PLAN（任务保留期候选集）:\n%s", plan)
 

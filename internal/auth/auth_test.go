@@ -373,10 +373,10 @@ func TestChallenge_Expiry(t *testing.T) {
 	svc := newTestService(t)
 	data := fakeSessionData("user2")
 	svc.storeChallenge(loginKey("user2"), data)
-	// 手动把 challenge 置为已过期。
-	svc.mu.Lock()
-	svc.challenges[loginKey("user2")].expiresAt = time.Now().Add(-time.Minute)
-	svc.mu.Unlock()
+	// 手动把「现在」往后拨出 TTL：过期判定由 challengeStore.now 决定。
+	svc.challenges.mu.Lock()
+	svc.challenges.now = func() time.Time { return time.Now().Add(challengeTTL + time.Minute) }
+	svc.challenges.mu.Unlock()
 	if _, err := svc.takeChallenge(loginKey("user2")); err == nil {
 		t.Errorf("过期 challenge 应失败")
 	}
@@ -425,8 +425,35 @@ func TestBeginLogin_UnknownUser(t *testing.T) {
 	if err == nil {
 		t.Fatalf("不存在的用户登录应失败")
 	}
-	if !strings.Contains(err.Error(), "用户不存在") {
-		t.Errorf("未注册用户应提示「用户不存在」, got %q", err.Error())
+	// #618：不能再回「用户不存在」——那是匿名可读的用户名枚举信号；库原始错误也不许透出。
+	if strings.Contains(err.Error(), "用户不存在") {
+		t.Errorf("不应回「用户不存在」（会枚举用户名）, got %q", err.Error())
+	}
+	if !errors.Is(err, ErrLoginUserUnavailable) {
+		t.Errorf("err = %v, 期望 ErrLoginUserUnavailable", err)
+	}
+}
+
+// TestBeginLogin_NoCredentialSameAsUnknown 「用户存在但没有凭证」与「查无用户」必须一模一样（#618）。
+func TestBeginLogin_NoCredentialSameAsUnknown(t *testing.T) {
+	svc := newTestService(t)
+	// 建一个只有密码、没有 Passkey 的用户。
+	u := &store.User{ID: store.NewUserID(), Username: "pwonly", CreatedAt: store.Now()}
+	if err := svc.db.CreateUser(u); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	_, unknownErr := svc.BeginLogin("ghost")
+	_, noCredErr := svc.BeginLogin("pwonly")
+	if unknownErr == nil || noCredErr == nil {
+		t.Fatalf("两条失败路径都应该报错, unknown=%v noCred=%v", unknownErr, noCredErr)
+	}
+	if unknownErr.Error() != noCredErr.Error() {
+		t.Errorf("文案不同会枚举用户名: unknown=%q noCred=%q", unknownErr, noCredErr)
+	}
+	// 也不能泄露库的原始错误（老实现回 "begin login: Found no credentials for user"）。
+	if strings.Contains(noCredErr.Error(), "Found no credentials") || strings.Contains(noCredErr.Error(), "begin login") {
+		t.Errorf("不应回库的原始错误: %q", noCredErr.Error())
 	}
 }
 

@@ -233,6 +233,11 @@ async function firstRunCase() {
 			hint:
 				!!el("first-run-hint") &&
 				!el("first-run-hint").classList.contains("hidden"),
+			ariaSignup: el("tab-signup")?.getAttribute("aria-selected"),
+			ariaLogin: el("tab-login")?.getAttribute("aria-selected"),
+			role: document.querySelector(".auth-tabs")?.getAttribute("role"),
+			title: (el("auth-title-signup")?.textContent || "").trim(),
+			recoveryHidden: !!el("recovery-block")?.classList.contains("hidden"),
 		};
 	});
 	H.eq("首跑：首访默认选中「注册」tab", tabs.signupActive, true);
@@ -240,6 +245,33 @@ async function firstRunCase() {
 	H.eq("首跑：登录面板默认收起", tabs.loginHidden, true);
 	H.eq("首跑：注册面板默认展开", tabs.signupShown, true);
 	H.eq("首跑：给出「第一次使用」提示", tabs.hint, true);
+	H.eq(
+		"首跑 #592：注册 tab 标题是建号口吻",
+		/创建你的\s*Anotify\s*账号/.test(tabs.title),
+		true,
+	);
+	H.eq("首跑 #592：#tab-signup aria-selected=true", tabs.ariaSignup, "true");
+	H.eq("首跑 #592：#tab-login aria-selected=false", tabs.ariaLogin, "false");
+	H.eq("首跑 #592：tabs 容器 role=tablist", tabs.role, "tablist");
+	H.eq("首跑 #592：注册 tab 不显示恢复码入口", tabs.recoveryHidden, true);
+
+	await page.click("#tab-login");
+	const onLogin = await page.evaluate(() => {
+		const el = (id) => document.getElementById(id);
+		return {
+			ariaLogin: el("tab-login")?.getAttribute("aria-selected"),
+			recoveryShown: !el("recovery-block")?.classList.contains("hidden"),
+			title: (el("auth-title-login")?.textContent || "").trim(),
+		};
+	});
+	H.eq("#592：点「登录」tab 后 aria-selected 翻转", onLogin.ariaLogin, "true");
+	H.eq("#592：登录 tab 恢复码入口可见", onLogin.recoveryShown, true);
+	H.check(
+		"#592：登录 tab 仍是回访口吻标题",
+		/欢迎回到\s*Anotify/.test(onLogin.title),
+		onLogin.title,
+	);
+	await page.click("#tab-signup");
 
 	// ② 真实注册表单（虚拟认证器应答 ceremony）
 	await page.fill("#new-username", firstUser);

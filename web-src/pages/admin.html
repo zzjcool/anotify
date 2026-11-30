@@ -588,10 +588,7 @@
     const { api, t, el } = Anotify;
     const fmtNum = (n) => (n == null ? "–" : Number(n).toLocaleString());
 
-    function fmtTime(unix) {
-      if (!unix) return "—";
-      return Anotify.timeAgo(new Date(unix * 1000));
-    }
+    const fmtTime = (value) => Anotify.fmt.time(value); // unix 秒；秒/毫秒在共享实现里归一化
 
     function setText(id, text) {
       const node = document.getElementById(id);
@@ -600,7 +597,7 @@
 
     /* ADM-4：角色列不再把 `member` 这种接口枚举值直接印给用户 */
     function roleLabel(role) {
-      if (role === "admin") return t("uxaudit.res.admin.role_admin", "超管");
+      if (role === "admin") return t("uxaudit.res.admin.role_admin", "管理员");
       if (role === "member") return t("uxaudit.res.admin.role_member", "成员");
       return role;
     }
@@ -708,7 +705,7 @@
            后端与 mock 都可能没有它 —— 缺失时退回同一份 stats 里真实存在的活跃
            口径（sessionCount），绝不把字面 `undefined` 印到屏幕上。 */
         const userSub = [];
-        if (Number.isFinite(s.adminCount)) userSub.push(t("admin.kpi.users_sub", "{n} 超管").replace("{n}", s.adminCount));
+        if (Number.isFinite(s.adminCount)) userSub.push(t("admin.kpi.users_sub", "{n} 管理员").replace("{n}", s.adminCount));
         if (Number.isFinite(s.activeUserCount)) userSub.push(t("admin.kpi.active", "{n} 7天活跃").replace("{n}", s.activeUserCount));
         else if (Number.isFinite(s.sessionCount)) userSub.push(t("uxaudit.res.admin.active_sessions", "{n} 活跃会话").replace("{n}", s.sessionCount));
         setText("kpi-users-sub", userSub.join(" · ") || "—");
@@ -840,7 +837,7 @@
             text:
               u.role === "admin"
                 ? t("admin.users.demote", "降为成员")
-                : t("admin.users.promote", "提为超管"),
+                : t("admin.users.promote", "提为管理员"),
           }),
           el("button", {
             type: "button",
@@ -861,7 +858,7 @@
         el(
           "td",
           { class: "ad-nowrap", "data-label": t("admin.users.created", "注册时间") },
-          el("span", { class: "ad-cell-meta", text: fmtTime(u.createdAt) }),
+          el("span", { class: "ad-cell-meta" }, fmtTime(u.createdAt)),
         ),
       );
 
@@ -895,7 +892,7 @@
       const name = btn.dataset.name;
       const messages = {
         promote: {
-          title: t("admin.confirm.promote_title", "提为超管"),
+          title: t("admin.confirm.promote_title", "提为管理员"),
           body: t(
             "admin.confirm.promote_body",
             "确认将 {name} 提升为超级管理员？",
@@ -1061,10 +1058,7 @@
               el(
                 "td",
                 { class: "ad-nowrap" },
-                el("span", {
-                  class: "ad-cell-meta",
-                  text: fmtTime(e.createdAt),
-                }),
+                el("span", { class: "ad-cell-meta" }, fmtTime(e.createdAt)),
               ),
             );
           }),
@@ -1110,18 +1104,12 @@
               el(
                 "td",
                 { class: "ad-nowrap" },
-                el("span", {
-                  class: "ad-cell-meta",
-                  text: fmtTime(s.lastSeen),
-                }),
+                el("span", { class: "ad-cell-meta" }, fmtTime(s.lastSeen)),
               ),
               el(
                 "td",
                 { class: "ad-nowrap" },
-                el("span", {
-                  class: "ad-cell-meta",
-                  text: fmtTime(s.expiresAt),
-                }),
+                el("span", { class: "ad-cell-meta" }, fmtTime(s.expiresAt)),
               ),
             ),
           ),
@@ -1194,7 +1182,7 @@
                 class: "page-sub",
                 text: t(
                   "admin.forbidden.body",
-                  "当前账号不是管理员。如需管理权限，请联系已有超管提升角色。",
+                  "当前账号不是管理员。如需管理权限，请联系已有管理员提升角色。",
                 ),
               }),
               el("a", {

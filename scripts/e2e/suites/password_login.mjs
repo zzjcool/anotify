@@ -464,6 +464,11 @@ async function main() {
 		/失败|401|错误/.test(wrongMsg),
 		`status-box="${wrongMsg}"`,
 	);
+	H.check(
+		"错密码提示不泄漏内部包前缀 auth:（#592）",
+		!/auth:/.test(wrongMsg),
+		`status-box="${wrongMsg}"`,
+	);
 
 	// 对密码（第 2 次密码登录尝试）→ 跳工作台
 	await page.fill("#password-username", username);
@@ -795,7 +800,7 @@ async function main() {
 		clearedForBackdrop.hintHidden && !clearedForBackdrop.nudged,
 		JSON.stringify(clearedForBackdrop),
 	);
-	await page.click("#codes-modal", { position: { x: 4, y: 4 } }); // 点遮罩（弹层边缘）同样不放行
+	await page.click("#codes-modal", { position: { x: 4, y: 300 } }); // 点遮罩（弹层边缘；y=300 避开顶栏 header 的 z-20 叠层）同样不放行
 	const afterBackdrop = await H.observeCodesModal(page, 250);
 	H.check(
 		"#581：点遮罩 → 提示句重新出现（新 handler 的真实副作用）",

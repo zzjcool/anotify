@@ -58,6 +58,9 @@ type Attempt struct {
 	uploadCtx    context.Context
 	cancelUpload context.CancelFunc
 
+	cpuMu   sync.Mutex       // 保护 cpuSeen
+	cpuSeen map[string]int64 // pid:starttime → 该进程见过的最大 CPU jiffies（#797）
+
 	ackWake       chan struct{}
 	activity      chan struct{}
 	done          chan struct{}
@@ -650,7 +653,7 @@ func (a *Attempt) idleLoop(d time.Duration) {
 				last = now
 				continue
 			}
-			a.r.logf("runner: task=%s attempt=%d 无进展（日志、导出目录与进程组 CPU 连续 %s 无变化），TERM/KILL 进程组",
+			a.r.logf("runner: task=%s attempt=%d 无进展（日志、导出目录、workDir 与进程组 CPU 连续 %s 无变化），TERM/KILL 进程组",
 				a.taskID, a.attempt, d)
 			a.stop(protocol.ReasonNoProgress, a.r.opts.TermGrace)
 			return
@@ -658,16 +661,16 @@ func (a *Attempt) idleLoop(d time.Duration) {
 	}
 }
 
-// livenessFingerprint = 日志/导出目录的字节 + 进程组累计 CPU：无输出不等于挂死（#772）。
+// livenessFingerprint = 日志/导出目录的字节 + workDir 采样 + 进程组累计 CPU：无输出不等于挂死（#772/#797）。
 func (a *Attempt) livenessFingerprint() string {
-	return fmt.Sprintf("exp=%s;cpu=%d;", a.artifactActivity(), a.cpuActivity())
+	return fmt.Sprintf("exp=%s;work=%s;cpu=%d;", a.artifactActivity(), a.workActivity(), a.cpuActivity())
 }
 
 // cpuActivityStep 是 CPU 累计量的量化单位（jiffies，USER_HZ 约 100）。
 const cpuActivityStep = 10
 
-// cpuActivity 把进程组累计 CPU 压成每 cpuActivityStep 个 jiffy 一档：fork/exec 的启动抖动
-// 只有几毫秒，不该顶掉一个 idle 窗口；一个窗口里真在干活的一跳远不止这么点。
+// cpuActivity 按 (pid, starttime) 记已见的最大累计 CPU，再每 cpuActivityStep 个 jiffy 一档：
+// 对当前活进程求和会因子进程退出让总和下降、反而被判成「有进展」（#797）。
 func (a *Attempt) cpuActivity() int64 {
 	a.mu.Lock()
 	pgid := a.pgid
@@ -679,42 +682,82 @@ func (a *Attempt) cpuActivity() int64 {
 	if err != nil {
 		return 0
 	}
-	var cpu int64
+	a.cpuMu.Lock()
+	defer a.cpuMu.Unlock()
+	if a.cpuSeen == nil {
+		a.cpuSeen = make(map[string]int64, len(entries))
+	}
 	for _, e := range entries {
 		pid, cerr := strconv.Atoi(e.Name())
 		if cerr != nil {
 			continue
 		}
-		if pgrp, ticks, ok := statSample(pid); ok && pgrp == pgid {
-			cpu += ticks
+		pgrp, start, ticks, ok := statSample(pid)
+		if !ok || pgrp != pgid {
+			continue
 		}
+		key := strconv.Itoa(pid) + ":" + strconv.FormatInt(start, 10)
+		if ticks > a.cpuSeen[key] {
+			a.cpuSeen[key] = ticks
+		}
+	}
+	var cpu int64
+	for _, v := range a.cpuSeen {
+		cpu += v
 	}
 	return cpu / cpuActivityStep
 }
 
-// statSample 读 /proc/<pid>/stat 的进程组号与累计 CPU 时间（jiffies）。
-func statSample(pid int) (pgrp int, cpuTicks int64, ok bool) {
+const workActivityMaxEntries = 256 // workDir 采样上限：idle 每窗口跑一次，代价不能随 workDir 大小走
+
+func (a *Attempt) workActivity() string {
+	if a.workDir == "" {
+		return ""
+	}
+	var b strings.Builder
+	seen := 0
+	_ = filepath.WalkDir(a.workDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
+		}
+		fmt.Fprintf(&b, "%s:%d:%d;", path, info.Size(), info.ModTime().UnixNano())
+		seen++
+		if seen >= workActivityMaxEntries {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return b.String()
+}
+
+// statSample 读 /proc/<pid>/stat 的进程组号、启动时刻与累计 CPU 时间（jiffies）。
+func statSample(pid int) (pgrp int, startTime int64, cpuTicks int64, ok bool) {
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	// 按最后一个 ')' 切：comm 里可能有空格和括号；切完 fields[0] 是 state，故 pgrp=[2]、
-	// utime/stime=[11]/[12]。
+	// starttime=[19]、utime/stime=[11]/[12]。
 	i := bytes.LastIndexByte(raw, ')')
 	if i < 0 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	fields := strings.Fields(string(raw[i+1:]))
-	if len(fields) < 13 {
-		return 0, 0, false
+	if len(fields) < 20 {
+		return 0, 0, 0, false
 	}
 	pgrp, e1 := strconv.Atoi(fields[2])
-	utime, e2 := strconv.ParseInt(fields[11], 10, 64)
-	stime, e3 := strconv.ParseInt(fields[12], 10, 64)
-	if e1 != nil || e2 != nil || e3 != nil {
-		return 0, 0, false
+	start, e2 := strconv.ParseInt(fields[19], 10, 64)
+	utime, e3 := strconv.ParseInt(fields[11], 10, 64)
+	stime, e4 := strconv.ParseInt(fields[12], 10, 64)
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
+		return 0, 0, 0, false
 	}
-	return pgrp, utime + stime, true
+	return pgrp, start, utime + stime, true
 }
 
 func (a *Attempt) artifactActivity() string { // 路径 + 大小 + mtime 指纹（不读内容）。
