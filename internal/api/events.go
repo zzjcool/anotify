@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/authn"
+	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/source"
 	"github.com/zzjcool/anotify/internal/store"
@@ -61,12 +62,13 @@ func NewEventHandler(sources *source.Service, keys authn.KeyValidator) *EventHan
 //
 //	source  必填：命名空间内的源名（不是 id、不是 token）
 //	type    可选：事件类型；空 → 回落源名（source.md §5，免得调用方必须重复一遍）
-//	id      可选：外部投递幂等键；保留窗口内同 id 只算一条事件
+//	id      可选：外部投递幂等键；保留窗口内同 id 只算一条事件（idemKey 是它的同义别名）
 //	payload 可选：原始 JSON；空 → 只用源配置的打底载荷
 type eventIngestRequest struct {
 	Source  string          `json:"source"`
 	Type    string          `json:"type"`
 	ID      string          `json:"id"`
+	IDemKey string          `json:"idemKey"`
 	Payload json.RawMessage `json:"payload"`
 }
 
@@ -135,6 +137,9 @@ func (h *EventHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// 不额外造一套上限语义。
 		writeAPIStatus(w, http.StatusBadRequest, reasonBadRequest, "invalid JSON body: "+err.Error())
 		return
+	}
+	if req.ID == "" { // 早期文档教的 idemKey（issue #593）；id 优先，别名只在 id 为空时补位
+		req.ID = req.IDemKey
 	}
 	sourceName := strings.TrimSpace(req.Source)
 	if sourceName == "" {
@@ -292,12 +297,21 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		writeAPIStatus(w, http.StatusConflict, reasonResourceVersionConflict, err.Error())
 	case errors.Is(err, store.ErrSourceEventReceiptMissing):
 		// 回执缺行是**服务端**的不变量破了（写事件与写回执同事务），必须 5xx。
-		slog.Error("source event receipt missing", "event", "events.ingress.receipt_missing", "err", err.Error())
-		writeAPIStatus(w, http.StatusInternalServerError, reasonInternal, err.Error())
+		logInternalError(w, "events.ingress.receipt_missing", err)
+		writeAPIStatus(w, http.StatusInternalServerError, reasonInternal, InternalErrorMessage)
 	default:
-		slog.Error("event ingress failed", "event", "events.ingress.failed", "err", err.Error())
-		writeAPIStatus(w, http.StatusInternalServerError, reasonInternal, err.Error())
+		logInternalError(w, "events.ingress.failed", err)
+		writeAPIStatus(w, http.StatusInternalServerError, reasonInternal, InternalErrorMessage)
 	}
+}
+
+const InternalErrorMessage = "服务内部错误，请带上 requestId 联系管理员" // #624：库层原文只进日志；server 的同类 500 共用这一句
+
+func logInternalError(w http.ResponseWriter, event string, err error) {
+	slog.Error("internal error",
+		"event", event,
+		"request_id", w.Header().Get(logging.RequestIDHeader),
+		"error", err.Error())
 }
 
 // writeJSON 写一个 JSON 响应。

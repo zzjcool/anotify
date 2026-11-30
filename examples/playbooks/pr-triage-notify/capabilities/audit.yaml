@@ -13,6 +13,9 @@ spec:
       commit:       { type: string }
       changedLines: { type: integer }
   next: []
+  lifecycle:
+    idempotent: false
+    maxAttempts: 1  # 每次真的追加一行 audit.log：重跑 = 重复留证（#669）
   run:
     entrypoint: run.sh
     files:
@@ -22,11 +25,12 @@ spec:
         set -eu
 
         mkdir -p "${ANOTIFY_ARTIFACT_DIR}"
+        log="${ANOTIFY_ARTIFACT_DIR}/audit.log"
         printf '%s %s %s %s\n' \
           "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
           "${ANOTIFY_PARAM_REPO:-unknown}" \
           "${ANOTIFY_PARAM_COMMIT:-unknown}" \
           "${ANOTIFY_PARAM_CHANGEDLINES:-0}" \
-          >> "${ANOTIFY_ARTIFACT_DIR}/audit.log"
+          >> "$log"
 
-        echo "audit: 已留证（$(wc -l < "${ANOTIFY_ARTIFACT_DIR}/audit.log") 行）"
+        echo "audit: 已留证（本次 attempt 第 $(wc -l < "$log") 行；每次 attempt 的 artifact 目录都是新的）"

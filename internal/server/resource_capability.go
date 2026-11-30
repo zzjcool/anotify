@@ -462,14 +462,14 @@ func (a *capabilityAPI) createCore(w http.ResponseWriter, r *http.Request, meta 
 		writeAPIError(w, err)
 		return
 	}
+	env.Warnings = artifact.Warnings(capabilityArtifact(cv))
 	writeEnvelope(w, http.StatusCreated, env)
 }
 
-// patch 处理 PATCH …/capabilities/{name}：只改 `metadata.displayName` 与 `spec.next`。
+// patch 处理 PATCH …/capabilities/{name}：只改 `metadata.displayName` / `spec.next` / `spec.join`。
 //
-// 为什么只改这两项：内容（params/requires/lifecycle/concurrency/run）是版本身份的一部分，
-// 同版改内容必须开新版本（capability.md §3「显式 version 的内容不可变」）。所以这里
-// 对「客户端写了别的 spec 键」直接 400 `immutable_field`——静默忽略会让人以为改生效了。
+// 内容（params/requires/lifecycle/concurrency/run）是版本身份的一部分，同版改内容必须开新版本
+// （capability.md §3）；next / join 是不进 digest 的路由事实，能原地改。别的 spec 键 → 400 `immutable_field`。
 func (a *capabilityAPI) patch(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -522,6 +522,11 @@ func (a *capabilityAPI) patch(w http.ResponseWriter, r *http.Request) {
 		next := append([]string{}, specDst.Next...)
 		patch.Next = &next
 	}
+	if _, ok := peek.Spec["join"]; ok {
+		// 只有两种写法：对象 = 新声明（严格解成 *artifact.Join），null = 清除；没写不进这里。
+		join := specDst.Join
+		patch.Join = &store.JoinPatch{Value: join}
+	}
 	updated, err := a.d.DB.UpdateCapability(r.Context(), ns, name, version, patch, rv)
 	if err != nil {
 		writeAPIError(w, err)
@@ -532,6 +537,7 @@ func (a *capabilityAPI) patch(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	env.Warnings = artifact.Warnings(capabilityArtifact(updated))
 	writeEnvelope(w, http.StatusOK, env)
 }
 
@@ -757,7 +763,7 @@ func (a *capabilityAPI) setEnabled(w http.ResponseWriter, r *http.Request, enabl
 	body := capabilitySwitchRequest{}
 	if !enabled {
 		// enable 没有可写字段（body 忽略）；disable 的 reason 走严格解码。
-		if err := decodeCapabilityActionBody(r, &body); err != nil {
+		if err := decodeActionBody(r, &body); err != nil {
 			writeAPIError(w, err)
 			return
 		}
@@ -810,7 +816,7 @@ func (a *capabilityAPI) testRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body capabilityTestRequest
-	if err := decodeCapabilityActionBody(r, &body); err != nil {
+	if err := decodeActionBody(r, &body); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -1028,12 +1034,12 @@ func capabilityNameOrBadRequest(r *http.Request) (string, error) {
 	return name, nil
 }
 
-// decodeCapabilityActionBody 严格解码动作 POST 的可选 body（未知字段 → 400，空 body = 全部省略）。
+// decodeActionBody 严格解码动作 POST 的可选 body（未知字段 → 400，空 body = 全部省略）。
 //
 // 与 `decodeCapabilityDeployBody` 同一套判据（空 / `null` = 省略、未知字段 = 400、上限 1 MiB），
 // 只是目标类型不同：把 deploy 那一份抄成三份迟早「有的动作用空 body 合法、有的不合法」。
 // `UseNumber` 让 `params` 里的数字**原样**透传（试跑参数要逐字进任务行，不能被 float64 改写）。
-func decodeCapabilityActionBody(r *http.Request, dst any) error {
+func decodeActionBody(r *http.Request, dst any) error {
 	if r.Body == nil {
 		return nil
 	}
@@ -1050,7 +1056,7 @@ func decodeCapabilityActionBody(r *http.Request, dst any) error {
 	dec.UseNumber()
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return unknownFieldError(err)
+		return strictJSONError(err, trimmed, dst, "")
 	}
 	return nil
 }
@@ -1750,12 +1756,12 @@ func peekCapabilityWriteBody(r *http.Request) (capabilityWritePeek, error) {
 	return peek, nil
 }
 
-// immutableCapabilitySpecPatch 拦住 PATCH 里除 `next` 之外的 spec 键。
+// immutableCapabilitySpecPatch 拦住 PATCH 里除 `next` / `join` 之外的 spec 键。
 //
-// 内容不可变是版本规则（capability.md §3），不是本 handler 的偏好：静默忽略
-// `run` / `params` 的改动会让调用方以为改生效了，而部署身份（digest）根本没变。
+// 内容不可变是版本规则（capability.md §3）：静默忽略 `run` / `params` 的改动会让调用方以为改生效了。
+// join 与 next 同属不进 digest 的路由事实，所以可原地改（否则 join 根本没有写入/清除路径）。
 func immutableCapabilitySpecPatch(spec map[string]json.RawMessage) error {
-	writable := map[string]bool{"next": true}
+	writable := map[string]bool{"next": true, "join": true}
 	rejected := make([]string, 0, len(spec))
 	for key := range spec {
 		if !writable[key] {
@@ -1767,7 +1773,7 @@ func immutableCapabilitySpecPatch(spec map[string]json.RawMessage) error {
 	}
 	sort.Strings(rejected)
 	return errStatus(http.StatusBadRequest, reasonImmutableField,
-		"PATCH 只接受 spec.next 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec."+
+		"PATCH 只接受 spec.next / spec.join 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec."+
 			strings.Join(rejected, ", spec."))
 }
 
@@ -1789,7 +1795,7 @@ func decodeCapabilityDeployBody(r *http.Request) (capabilityDeployRequest, error
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		return body, unknownFieldError(err)
+		return body, strictJSONError(err, trimmed, &body, "")
 	}
 	if body.Version < 0 {
 		// #644：0 与省略同义（`version <= 0` 走 ResolveRef = live），拒的只是负数；旧文案 `≥ 1` 与试跑的 `≥ 0` 自相矛盾。

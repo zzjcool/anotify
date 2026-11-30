@@ -382,6 +382,13 @@ body {
 	margin: 6px 4px;
 	background: var(--line);
 }
+.scope-shared-note { /* #621：命名空间是全部署共用（不是每人一个），这行把「选哪个」说清楚；重量同 .scope-empty-text */
+	margin: 0;
+	padding: 2px 8px 6px;
+	font-size: 11px;
+	line-height: 1.5;
+	color: var(--faint);
+}
 /* 空态：一个命名空间都没有时**替代**列表，绝不渲染空下拉。
  * 小字、留白，颜色只取 tokens，和 .scope-item-sub 同一档视觉重量；
  * 两个新建入口都留在原地（分节标题右侧的 + 和这里的按钮）。 */
@@ -1044,13 +1051,14 @@ body {
 	print-color-adjust: exact;
 }
 .lang-hint.lang-hint--open {
-	max-height: 4rem;
+	max-height: 12rem; /* 320px 下三个控件折三行（内容 143px）：8rem=128px 会裁掉 ×，12rem 留出余量 */
 	opacity: 1;
 }
 /* 横幅内层是 e2e 的 lang 钩子（.lang-hint-inner），同时是 flex 子项：
- * 给一个真实的 min-width:0，长语言名才能在窄屏收缩而不是把行撑破。 */
+ * 给一个真实的 min-width:0（长语言名在窄屏收缩），放不下三个控件时换行。 */
 .lang-hint-inner {
 	min-width: 0;
+	flex-wrap: wrap;
 }
 /* 首帧即终态：横幅插入的同一任务内就加 --open，过渡帧等于「把整页往下推一半」，
  * 用户看到的是外壳在滑（CLS 0.03+）。--instant 关掉过渡，开/收都只有一个状态。 */
@@ -1092,6 +1100,18 @@ body {
 	color: var(--text);
 }
 .lang-hint-close:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.lang-hint-keep {
+	color: var(--muted);
+	cursor: pointer;
+	transition: color 0.15s ease;
+}
+.lang-hint-keep:hover {
+	color: var(--text);
+}
+.lang-hint-keep:focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: 2px;
 }
@@ -3732,6 +3752,16 @@ button.cause-report-item:focus-visible .cause-report-field {
 	line-height: 1.6;
 	color: var(--muted);
 	max-width: 46ch;
+}
+/* #576：「找不到 X「<名字>」」里的名字是用户数据（可能手打错、可能是长 id），
+ * 单行省略，不让它把标题撑成两行或顶出 390px 视口。 */
+.nf-name {
+	display: inline-block;
+	max-width: 24ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	vertical-align: bottom;
 }
 .empty-actions {
 	display: flex;

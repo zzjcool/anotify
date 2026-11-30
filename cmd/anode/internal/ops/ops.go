@@ -40,9 +40,15 @@ const maxUpgradeBytes int64 = 200 << 20
 // UpgradeTimeout 是一次升级下载 + 替换的总等待上限。
 const UpgradeTimeout = 30 * time.Second
 
-// Drainer 是升级/退出前的 drain 入口（runner 实现）。
+// Drainer 是升级/退出前注入的 drain 入口（runner 实现）。三个方法都在接口里，是因为运维帧
+// 要靠它们「失败即恢复接单」：只做运行期类型断言的话，runner 侧重命名或换实现就会静默降级成
+// no-op，升级超时/替换失败后节点永久 draining（#795 review）。Drain 停止授权并等进程组回收；
+// CancelDrain 撤销 draining（升级前置或替换失败后立刻恢复接单）；
+// ActiveTasks 返回仍占着物理槽位的 taskId，非空就不允许替换二进制。
 type Drainer interface {
 	Drain(ctx context.Context)
+	CancelDrain(reason string)
+	ActiveTasks() map[string]bool
 }
 
 // UpgradeConfig 是自我升级的注入点（测试用临时可执行文件 + httptest，不碰宿主）。
@@ -248,10 +254,10 @@ func tailString(data []byte, max int) string {
 // SendFunc 是 hub 提供的并发安全上行发送入口（升级 ack 用）。
 type SendFunc func(frame any) error
 
-// HandleUpgrade 处理 upgrade：drain → 下载 → 校验 → 原子替换 → ack 实际版本 → 重启。
+// HandleUpgrade 处理 upgrade：下载 → 校验 → 自检 → drain → 原子替换 → ack 实际版本 → 重启。
 //
 // 失败**绝不重启、绝不换掉旧二进制**；错误码用协议封闭集合（need_root / bad_sha /
-// download_failed / not_supported）。
+// download_failed / not_supported / drain_unconfirmed），drain 未确认时恢复接单。
 func (a *Agent) HandleUpgrade(ctx context.Context, f *protocol.UpgradeFrame, send SendFunc) {
 	if f == nil || f.Type != protocol.FrameUpgrade || send == nil {
 		return
@@ -264,12 +270,21 @@ func (a *Agent) HandleUpgrade(ctx context.Context, f *protocol.UpgradeFrame, sen
 	}
 	if err := send(ack); err != nil {
 		a.logf("ops: 发送 upgrade_ack 失败：%v", err)
+		if ack.OK {
+			a.cancelDrain("upgrade_ack 发送失败")
+		}
 		return
 	}
-	if ack.OK && a.Restart != nil {
-		a.logf("ops: 已替换二进制到 %s，触发重启", a.target())
-		a.Restart()
+	if !ack.OK {
+		return
 	}
+	if a.Restart == nil {
+		a.logf("ops: 已替换二进制到 %s，但没有重启钩子，恢复接单（重启后才生效）", a.target())
+		a.cancelDrain("重启钩子缺失")
+		return
+	}
+	a.logf("ops: 已替换二进制到 %s，触发重启", a.target())
+	a.Restart()
 }
 
 func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.UpgradeAckFrame {
@@ -293,21 +308,7 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.U
 		return fail(protocol.UpgradeErrDownloadFailed, err.Error())
 	}
 
-	// 1) drain：停止授权 / 等进程组回收（有界；超时只记录，不阻止替换）。
-	if a.Runner != nil {
-		drainCtx, cancel := context.WithTimeout(ctx, a.drainTimeout())
-		a.Runner.Drain(drainCtx)
-		drainErr := drainCtx.Err()
-		cancel()
-		if drainErr != nil {
-			return fail(protocol.UpgradeErrDownloadFailed, "drain 超时，未确认进程组回收，不替换")
-		}
-		if active, ok := a.Runner.(interface{ ActiveTasks() map[string]bool }); ok && len(active.ActiveTasks()) != 0 {
-			return fail(protocol.UpgradeErrDownloadFailed, "尚有未回收物理槽位，不替换")
-		}
-	}
-
-	// 2) 下载到目标同目录的临时文件（原子 rename 的前提）。
+	// 1) 先下载+校验+自检：任何一步失败都不能把节点留在 draining（#795）。
 	dir := filepath.Dir(target)
 	tmp, err := os.CreateTemp(dir, ".anode-upgrade-*")
 	if err != nil {
@@ -345,7 +346,7 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.U
 	if err := os.Chmod(tmpName, 0o755); err != nil {
 		return fail(protocol.UpgradeErrDownloadFailed, fmt.Sprintf("chmod 0755: %v", err))
 	}
-	// 在 rename 前运行下载文件的实际 --version 自检；无效文件不能破坏旧二进制。
+	// 下载文件的实际 --version 自检也在 drain 之前：无效文件不能破坏旧二进制。
 	version, commit, err := executableVersion(ctx, tmpName)
 	if err != nil {
 		return fail(protocol.UpgradeErrDownloadFailed, fmt.Sprintf("二进制自检: %v", err))
@@ -353,22 +354,47 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.U
 	if err := verifyFile(tmpName, sha); err != nil {
 		return fail(protocol.UpgradeErrBadSHA, fmt.Sprintf("自检后下载文件变化: %v", err))
 	}
-	// 3) 原子替换。失败不留下半新半旧：临时文件随后删除。
+
+	// 2) drain 放到“新二进制已就绪”之后：超时或残留槽位就恢复接单，不赌节点静默罢工。
+	if a.Runner != nil {
+		drainCtx, cancel := context.WithTimeout(ctx, a.drainTimeout())
+		a.Runner.Drain(drainCtx)
+		drainErr := drainCtx.Err()
+		cancel()
+		if drainErr != nil {
+			a.cancelDrain("upgrade drain 超时")
+			return fail(protocol.UpgradeErrDrainUnconfirmed, "drain 超时，未确认进程组回收，不替换（已恢复接单）")
+		}
+		if active := a.Runner.ActiveTasks(); len(active) != 0 {
+			a.cancelDrain("尚有未回收物理槽位")
+			return fail(protocol.UpgradeErrDrainUnconfirmed, fmt.Sprintf("尚有 %d 个未回收物理槽位，不替换（已恢复接单）", len(active)))
+		}
+	}
+
+	// 3) 原子替换：失败同样恢复接单，旧二进制原样（临时文件随后删除）。
 	if err := os.Rename(tmpName, target); err != nil {
+		a.cancelDrain("替换失败")
 		if isPermission(err) {
 			return fail(protocol.UpgradeErrNeedRoot, fmt.Sprintf("替换 %s 需要权限: %v", target, err))
 		}
 		return fail(protocol.UpgradeErrDownloadFailed, fmt.Sprintf("替换 %s: %v", target, err))
 	}
 	keep = true
-	// 4) 自检：替换后的文件确实是刚下载的那份（大小 + 内容摘要）。
+	// 4) 替换后再核一遍：盘上的确实是刚校验过的那份（大小 + 内容摘要）。
 	if err := verifyFile(target, sha); err != nil {
+		a.cancelDrain("替换后自检失败")
 		return fail(protocol.UpgradeErrBadSHA, fmt.Sprintf("替换后自检失败: %v", err))
 	}
 	ack.Version = version
 	ack.Commit = commit
 	a.logf("ops: upgrade 成功 target=%s version=%s", target, version)
 	return ack
+}
+
+func (a *Agent) cancelDrain(reason string) {
+	if a.Runner != nil {
+		a.Runner.CancelDrain(reason)
+	}
 }
 
 // download 把 endpoint 的字节流写进 tmp，返回实际 sha256（64 位 hex）。

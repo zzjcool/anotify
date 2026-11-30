@@ -40,12 +40,33 @@
 		return fallback !== undefined ? fallback : key;
 	}
 
-	// 剪枝原因 → 人话。原因集合以 internal/route/prune.go 为准：
-	// 契约 §6 删掉了 path，新增 max_hops / budget。
-	// 缺 key 时回落原机器串（宁可露出英文，也不要显示空白）。
+	/* 机器码 → 人话：全站唯一入口（Anotify.codeLabel）。kind 决定词条前缀，
+	 * 前缀后就是 wire 上的原始码，不另造一套前端码。查不到的码原样显示、由
+	 * codeTitle 给出悬停说明 —— 宁可露出英文，也不要显示空白。 */
+	const CODE_PREFIX = {
+		phase: "message.v4.phase.",
+		eventReason: "code.event_reason.",
+		prune: "prune.",
+		cond: "caps.cond.",
+		condStatus: "code.cond_status.",
+		condReason: "code.cond_reason.",
+		itemState: "code.item_state.",
+		deployState: "code.deploy_state.",
+	};
+	function codeLabel(kind, code) {
+		const raw = code == null ? "" : String(code);
+		const prefix = CODE_PREFIX[kind];
+		return prefix && raw ? t(prefix + raw, raw) : raw;
+	}
+	function codeTitle(kind, code) {
+		const raw = code == null ? "" : String(code);
+		const prefix = CODE_PREFIX[kind];
+		const dict = window.AnotifyI18n;
+		if (!raw || !prefix || !dict) return null;
+		return Object.hasOwn(dict, prefix + raw) ? null : "未知状态码：" + raw;
+	}
 	function pruneReason(reason) {
-		const r = String(reason || "");
-		return t("prune." + r, r);
+		return codeLabel("prune", reason);
 	}
 
 	/* ---------- 减少动效（JS 侧） ----------
@@ -127,6 +148,11 @@
 		keys: [
 			"M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4",
 		],
+		orphans: [
+			"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z",
+			"M10 9v6",
+			"M14 9v6",
+		],
 		api: ["M16 18l6-6-6-6", "M8 6l-6 6 6 6"],
 		security: ["M3 11h18v11H3z", "M7 11V7a5 5 0 0 1 10 0v4"],
 		home: ["M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
@@ -188,6 +214,13 @@
 					fallback: "事件流",
 					href: "events.html",
 					icon: "events",
+				},
+				{
+					id: "orphans",
+					labelKey: "common.nav.orphans",
+					fallback: "阻塞任务",
+					href: "orphans.html",
+					icon: "orphans",
 				},
 				{
 					id: "sources",
@@ -432,7 +465,6 @@
 		return theme;
 	}
 
-	/* auto → dark → light → auto */
 	function cycleTheme() {
 		const next = { auto: "dark", dark: "light", light: "auto" };
 		applyTheme(next[readThemeMode()] || "dark", true);
@@ -517,17 +549,17 @@
 
 	/* ---------- 语言习惯的本机记忆（localStorage） ----------
 	 *
-	 * 语言提示条（.lang-hint）全站按「浏览器首选语言 ≠ 当前页语言」出现，所以需要
-	 * 一份“用户自己表态过”的记忆，否则会一直唠叨：
+	 * 语言提示条（.lang-hint）按「浏览器首选语言 ≠ 当前页语言」出现，所以要记住用户表过态的：
 	 *
-	 *   chosen    用户主动选过的语言（侧栏/登录页语言切换器，或点过横幅的「切换」）。
-	 *             有它就不再拿浏览器语言去劝，反而以它为准；它等于当前页语言时完全不弹。
-	 *   dismissed 用户 X 掉的目标语言列表（按语言码记，不是全局静音）：
-	 *             关掉英文提示后，若浏览器首选语言换成日文，新的日文提示仍然有效。
+	 *   chosen    主动选过的语言：切换器点任一项（**含当前语言**＝「保持」）、横幅的「切换」
+	 *             或「保持」。它等于当前页语言时完全不弹，也不拿浏览器语言去劝他换。
+	 *   dismissed 用户 X 掉的目标语言列表（按语言码记，不是全局静音）：关掉英文提示后，
+	 *             若浏览器首选语言换成日文，新的日文提示仍然有效。
 	 *
 	 * 存储形状：{ "chosen": "en", "dismissed": ["en"] }，键名 anotify-lang-hint。
-	 * localStorage 不可用（隐私模式/配额）时全部退化成“每次重新判断”，不影响渲染。 */
+	 * 会话内只提示一次（LANG_HINT_SESSION_KEY）；localStorage 不可用时退化成每会话一次。 */
 	const LANG_HINT_KEY = "anotify-lang-hint";
+	const LANG_HINT_SESSION_KEY = LANG_HINT_KEY + "-shown";
 	function readLangHintState() {
 		const empty = { chosen: "", dismissed: [] };
 		try {
@@ -564,6 +596,22 @@
 		state.chosen = code;
 		writeLangHintState(state);
 	}
+	function langHintShownThisSession() {
+		try {
+			return sessionStorage.getItem(LANG_HINT_SESSION_KEY) === "1";
+		} catch (_) {
+			return false;
+		}
+	}
+	function markLangHintShown() {
+		try {
+			sessionStorage.setItem(LANG_HINT_SESSION_KEY, "1");
+		} catch (_) {
+			/* 写不进去：同一标签页后面的页面还会再弹，仅此而已 */
+		}
+	}
+	/* 语言菜单里点当前语言 = 「保持」：要顺手收起横幅（由 mountLangHint 注册） */
+	let langHintRemove = null;
 
 	/* ---------- Language switcher dropdown (shared builder) ----------
 	 * Creates a trigger button + popup menu from language data.
@@ -580,7 +628,6 @@
 	function createLangDropdown(cfg) {
 		const { items, direction, width, align } = cfg;
 
-		/* Trigger button: globe icon + current language name + chevron */
 		const triggerClass =
 			"lang-trigger flex " +
 			(width === "full" ? "w-full " : "") +
@@ -617,7 +664,6 @@
 			),
 		);
 
-		/* Menu positioning: sidebar = up (bottom-full), login = down (top-full) */
 		const menuPosClass =
 			direction === "up"
 				? "absolute bottom-full left-0 right-0 mb-2"
@@ -644,6 +690,7 @@
 					href: item.href,
 					hreflang: item.code,
 					lang: item.code,
+					"data-lang-label": item.label, // 原生名：「保持」文案要用它，不能读 <a>.textContent（含 ✓）
 					class:
 						"lang-menu-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm",
 					role: "menuitem",
@@ -655,18 +702,25 @@
 				el("span", { text: item.label }),
 			);
 			if (item.isCurrent) a.setAttribute("aria-current", "true");
-			/* 用户自己选了语言 = 语言习惯（见 LANG_HINT_KEY）：以后一切以这次选择为准，
-			 * 不再按浏览器语言劝他换 —— 否则“手动切到英文站”之后，英文页面上
-			 * 反而会弹“本网站提供简体中文版本”。只在点非当前语言时记。 */
-			if (!item.isCurrent)
-				a.addEventListener("click", () => rememberChosenLang(item.code));
+			/* 点任一项都算语言习惯（LANG_HINT_KEY）：只在点非当前语言时记的话，
+			 * 「我就要中文」这个最明确的表态会被忽略。点当前语言＝「保持」：
+			 * 记下、收起横幅、不跳转（当前语言项的 href 指向本页）。 */
+			a.addEventListener("click", (e) => {
+				if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+					return; // 修饰键/非左键＝开新标签，不是表态，也别吞掉当前项的默认跳转
+				rememberChosenLang(item.code);
+				if (!item.isCurrent) return;
+				e.preventDefault();
+				if (langHintRemove) langHintRemove();
+				closeMenu();
+				trigger.focus();
+			});
 			menuItems.push(a);
 			menu.append(a);
 		}
 
 		const host = el("div", { class: "relative" }, trigger, menu);
 
-		/* --- Toggle / keyboard / outside-click --- */
 		function openMenu() {
 			menu.classList.remove("hidden");
 			trigger.setAttribute("aria-expanded", "true");
@@ -748,7 +802,6 @@
 			const code = a.getAttribute("hreflang") || "";
 			const label = a.textContent || code;
 			let href = a.getAttribute("href") || "";
-			/* Append query + hash if not already present (preserve deep links) */
 			if (qs && !href.includes("?")) href += qs;
 			if (hash && !href.includes("#")) href += hash;
 			items.push({
@@ -759,7 +812,6 @@
 			});
 		}
 
-		/* Remove the data block from DOM (consumed) */
 		dataEl.remove();
 
 		const { host } = createLangDropdown({
@@ -796,7 +848,6 @@
 				a.querySelector("span:not(.lang-check):not(.sr-only)")?.textContent ||
 				code;
 			let href = a.getAttribute("href") || "";
-			/* Append query + hash if not already present (preserve deep links) */
 			if (qs && !href.includes("?")) href += qs;
 			if (hash && !href.includes("#")) href += hash;
 			items.push({
@@ -814,7 +865,6 @@
 			align: "right",
 		});
 
-		/* Replace the flat list with the dropdown (clear via DOM, not innerHTML) */
 		while (hostEl.firstChild) hostEl.removeChild(hostEl.firstChild);
 		hostEl.append(dropdown);
 	}
@@ -852,6 +902,10 @@
 		};
 		let list = [];
 		try {
+			if ((await bootMe()).status === 401) {
+				giveUp();
+				return;
+			}
 			const r = await fetch("/v1/namespaces", { credentials: "include" });
 			if (!r.ok) {
 				giveUp();
@@ -1081,6 +1135,13 @@
 				return;
 			}
 			for (const ns of list) menu.append(item(ns));
+			menu.append(el("div", { class: "scope-divider" }));
+			menu.append(
+				el("p", {
+					class: "scope-shared-note",
+					text: t("scope.shared_note", "这个部署里的命名空间由所有成员共用"), // #621：一套部署只有一个 default，全团队共用（用户正好在这里问「哪个是我的」）
+				}),
+			);
 		};
 
 		const onDocClick = (ev) => {
@@ -1260,6 +1321,18 @@
 		map.admin = { labelKey: "common.nav.admin_section", fallback: "管理" };
 		return map;
 	})();
+
+	/* 抽屉陷阱与弹层 Tab 环共用（契约 D2）：summary 与 contenteditable 也是天然可聚焦元素。 */
+	const FOCUSABLE_SELECTOR =
+		'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])';
+
+	function focusableItems(root) {
+		if (!root || typeof root.querySelectorAll !== "function") return [];
+		return Array.prototype.filter.call(
+			root.querySelectorAll(FOCUSABLE_SELECTOR),
+			(n) => n.offsetWidth > 0 || n.offsetHeight > 0,
+		);
+	}
 
 	function mountLayout(opts) {
 		const o = Object.assign(
@@ -1818,6 +1891,9 @@
 			appCol,
 		);
 		document.body.prepend(root);
+		/* #588 D3：Tab 顺序按 DOM 走 —— prepend(root) 把 .skip-link 挤到外壳后面，再顶回 body 首位（fixed，布局不变）。 */
+		const skipLink = document.querySelector(".skip-link");
+		if (skipLink) document.body.prepend(skipLink);
 		/* 顶栏上下文里的命名空间：命名空间列表回来后再画一次 ——
 		 * 首帧时 scope 可能还是空的（全新浏览器 / 深链），mountNamespaceSwitcher
 		 * 会在拿到列表后把真正生效的 name 写进 scope 并 resolve。 */
@@ -1878,14 +1954,11 @@
 		   还在，只查 hidden 会让「移动端开抽屉 → 放大到桌面」后仍被陷阱卡住
 		   （桌面侧栏只是常驻导航，WCAG 2.1.2 键盘陷阱）。 */
 		document.addEventListener("keydown", (e) => {
+			/* 弹层开着时 Tab 归弹层环管（同一时刻只有一个焦点环）。 */
+			if (topOpenModal()) return;
 			if (e.key !== "Tab") return;
 			if (!mobileMQ.matches || overlay.classList.contains("hidden")) return;
-			const items = Array.prototype.filter.call(
-				sidebar.querySelectorAll(
-					'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-				),
-				(n) => n.offsetWidth > 0 || n.offsetHeight > 0,
-			);
+			const items = focusableItems(sidebar);
 			if (!items.length) return;
 			const first = items[0];
 			const last = items[items.length - 1];
@@ -1983,6 +2056,9 @@
 		/* Language hint banner: must run after body.prepend(root) above
 		 * so the banner lands as body's first child (above the layout root). */
 		mountLangHint();
+		/* 横幅同样 prepend，会把 .skip-link 再挤下去 —— 同样顶回来。 */
+		const skipLinkTop = document.querySelector(".skip-link");
+		if (skipLinkTop) document.body.prepend(skipLinkTop);
 	}
 
 	/* ---------- API 封装 ---------- */
@@ -2256,7 +2332,9 @@
 	}
 
 	/** `ready()`：页面在拼 ns 路径、渲染 ns 相关数据前先 `await ready()`。 */
-	function ready() {
+	async function ready() {
+		const gate = await bootMe();
+		if (gate.status === 401) return scope;
 		return ensureScope();
 	}
 
@@ -2382,8 +2460,8 @@
 		err.status = status;
 		err.detail = message;
 		// #378：错误详情可复制 —— 把服务端的 request_id 一并留在错误对象上。
-		// 目前中枢只把它写进访问日志（internal/server/middleware.go），响应头里没有；
-		// 所以这里是「有就用」：将来网关/反向代理回 `X-Request-Id`，前端零改动就能显示。
+		// 中枢在 accessLog 里把它同时写进访问日志和 `X-Request-Id` 响应头（#806）；
+		// 这里仍是「有就用」：网关/反向代理若改写或补齐这个头，前端零改动。
 		if (requestId) err.requestId = String(requestId);
 		if (isStatus) {
 			err.code = st.code != null ? st.code : status;
@@ -2398,6 +2476,19 @@
 		}
 		if (st && Array.isArray(st.warnings)) err.warnings = st.warnings;
 		return err;
+	}
+
+	async function errorMessage(res) { // #587：Status 的 message / 认证域扁平的 error，读不到退回 HTTP <status>
+		const fallback = "HTTP " + ((res && res.status) || 0);
+		if (!res || typeof res.json !== "function") return fallback;
+		try {
+			const body = await res.json();
+			if (!body || typeof body !== "object") return fallback;
+			const msg = body.message || body.error;
+			return typeof msg === "string" && msg ? msg : fallback;
+		} catch (e) {
+			return fallback;
+		}
 	}
 
 	// responseRequestID 读响应头里的 request id（大小写两种写法都试）。
@@ -2456,13 +2547,43 @@
 		location.href = loginHref();
 	}
 
-	// 一次 401 只跳一次登录页：页面上多个并发请求（me / namespaces / 列表）会各自
-	// 拿到 401，重复写 location.href 会让浏览器反复取消/重启同一个导航（表现为
-	// net::ERR_ABORTED，登录页反而可能没加载完）。首个 401 负责跳转，其余只抛错。
+	// 一次 401 只跳一次登录页：并发请求各自拿到 401，重复写 location.href 会让浏览器
+	// 反复取消/重启同一个导航（net::ERR_ABORTED）。首个 401 负责跳转，其余只抛错。
 	let loginRedirecting = false;
+
+	// 会话门闩（#592）：先取一次 me，401 立即跳登录页，不让页面白打四条 401。
+	function bootMe() {
+		if (!isAuthedPage) return Promise.resolve({ status: 0, me: null });
+		if (meGate) return meGate;
+		meGate = fetch("/v1/auth/me", { credentials: "include" })
+			.then(async (res) => {
+				if (res.status === 401) {
+					if (!loginRedirecting) {
+						loginRedirecting = true;
+						redirectToLogin();
+					}
+					return { status: 401, me: null };
+				}
+				if (!res.ok) return { status: res.status, me: null };
+				return { status: res.status, me: await res.json().catch(() => null) };
+			})
+			.catch(() => {
+				meGate = null;
+				return { status: 0, me: null };
+			});
+		return meGate;
+	}
+
+	let meGate = null;
 
 	async function api(path, opts) {
 		const o = opts || {};
+		const gate = await bootMe();
+		if (gate.status === 401) {
+			const unauthorized = new Error("HTTP 401");
+			unauthorized.status = 401;
+			throw unauthorized;
+		}
 		// scope 引导顺手做一次（cluster 路径、保留域页面也受益；ensureScope 内部
 		// 已 catch，不会 reject）。但它**改不了已经求值过的 path** —— ns 私有资源
 		// 必须走 `nsApi`/`nsList`，先引导再拼路径。
@@ -2517,6 +2638,10 @@
 	/* ---------- 当前用户 / 登出 ---------- */
 	// loadMe 获取当前登录用户（/v1/auth/me）；未登录返回 null（api 会在 401 跳登录）。
 	async function loadMe() {
+		if (isAuthedPage) {
+			const gate = await bootMe();
+			return gate.me;
+		}
 		try {
 			return await api("/v1/auth/me");
 		} catch {
@@ -2550,12 +2675,8 @@
 		});
 	}
 
-	/* 共享 toast（#anotify-toast-host）。时序：入场 180ms → 停留 3600ms →
-	 * 退场 160ms 后 remove。CSS 动画（.anotify-toast.is-in/.is-out）、位置
-	 * （顶部居中）与层级（--z-toast）都在 ui.css，这里只给类名，避免双份。
-	 * reduce 下不加动画类，直接 remove；退场时长读 --dur-mid，不与 ui.css 硬编码双份。
-	 * #378：错误不走这条自动退场（错误是产品的一部分，3.6s 读不完也复制不到），
-	 * 见 errorBar()：持久、可关、可复制；成功/警告仍是回执，照旧自动退场。 */
+	/* 共享 toast（#anotify-toast-host）：时序/位置/层级都在 ui.css，这里只给类名，reduce 下直接 remove。
+	 * #378：错误不走自动退场（3.6s 读不完也复制不到），改走持久可关的 errorBar()，成功/警告照旧。 */
 	function toastExitMs() {
 		const raw = getComputedStyle(document.documentElement)
 			.getPropertyValue("--dur-mid")
@@ -2563,7 +2684,6 @@
 		return parseFloat(raw) || 160;
 	}
 
-	/* toastHost 拿（或首次创建一个）toast 容器。 */
 	function toastHost() {
 		let host = document.getElementById("anotify-toast-host");
 		if (!host) {
@@ -2599,7 +2719,6 @@
 		return out;
 	}
 
-	/* copyButton 一个会自己改文案的「复制」按钮（1.5s 后改回）。 */
 	function copyButton(text, label, cls) {
 		const idle = label || t("common.err.copy", "复制详情");
 		const btn = el("button", { type: "button", class: cls || "btn btn-ghost btn-sm", text: idle });
@@ -2953,7 +3072,6 @@
 		return node;
 	}
 
-	/* WebAuthn ArrayBuffer <-> base64url */
 	function b64urlToBuf(b64) {
 		const s = b64.replace(/-/g, "+").replace(/_/g, "/");
 		const bin = atob(s + "=".repeat((4 - (s.length % 4)) % 4));
@@ -2968,7 +3086,6 @@
 		return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 	}
 
-	/* 平台图标（按 platform 字段） */
 	const PLATFORM_META = {
 		ios: { icon: "📱", label: "iOS Safari" },
 		mac: { icon: "💻", label: "macOS" },
@@ -2986,28 +3103,154 @@
 		return "other";
 	}
 
-	function timeAgo(isoOrSec) {
-		if (!isoOrSec) return "—";
-		/* NOTE: local must not be named `t` — it would shadow the i18n t(). */
-		const ts =
-			typeof isoOrSec === "number" ? isoOrSec * 1000 : Date.parse(isoOrSec);
-		if (Number.isNaN(ts)) return "—";
-		const diff = Date.now() - ts;
-		if (diff < 60e3) return t("common.time.just_now", "刚刚");
-		if (diff < 3600e3)
-			return t("common.time.minutes_ago", "{n} 分钟前").replace(
-				"{n}",
-				Math.floor(diff / 60e3),
-			);
-		if (diff < 86400e3)
-			return t("common.time.hours_ago", "{n} 小时前").replace(
-				"{n}",
-				Math.floor(diff / 3600e3),
-			);
-		return t("common.time.days_ago", "{n} 天前").replace(
-			"{n}",
-			Math.floor(diff / 86400e3),
+	/* 时间格式化：全站唯一实现（#604）—— 列表走相对、详情走本地绝对、日期取本地、节点带 datetime/title */
+	const MS_THRESHOLD = 1e11; // 秒 vs 毫秒：本仓 API 给秒，1e11 秒 = 5138 年，两个方向都不误判
+	const RELATIVE_MAX_MS = 7 * 86400e3; // 相对时间上限：超过 7 天只说日期，「37 天前」既不准也没人读
+
+	function pad2(n) {
+		return (n < 10 ? "0" : "") + n;
+	}
+
+	function pageLang() { // 页面语言（<html lang>，用户主动选的），不是浏览器语言
+		const root = typeof document === "undefined" ? null : document.documentElement;
+		const lang = root && root.lang ? String(root.lang).trim() : "";
+		return lang || "zh-CN";
+	}
+
+	function timeMs(value) { // 归一化到毫秒；解析不出来给 NaN（调用方原样显示，不静默吞掉）
+		if (value == null || value === "") return NaN;
+		if (Object.prototype.toString.call(value) === "[object Date]")
+			return value.getTime();
+		if (typeof value === "number")
+			return Math.abs(value) >= MS_THRESHOLD ? value : value * 1000;
+		return Date.parse(String(value));
+	}
+
+	function localParts(ms) {
+		const d = new Date(ms);
+		return {
+			y: d.getFullYear(),
+			mo: pad2(d.getMonth() + 1),
+			d: pad2(d.getDate()),
+			h: pad2(d.getHours()),
+			mi: pad2(d.getMinutes()),
+			s: pad2(d.getSeconds()),
+		};
+	}
+
+	function localAbsolute(ms) { // 不调 toLocaleString：那是**浏览器** locale 的格式，/en/ + 中文浏览器会漂
+		const p = localParts(ms);
+		return p.y + "-" + p.mo + "-" + p.d + " " + p.h + ":" + p.mi + ":" + p.s;
+	}
+
+	function localDate(ms) { // 本地时区取年月日：切 ISO 串取的是 UTC 的日期（东八区早上 8 点前差一天）
+		const p = localParts(ms);
+		return p.y + "-" + p.mo + "-" + p.d;
+	}
+
+	function tzLabel(ms) { // 偏移按**那个时刻**算（夏令时不同），输出 UTC+08:00 这种固定宽度
+		const off = -new Date(ms).getTimezoneOffset();
+		const abs = Math.abs(off);
+		return (
+			"UTC" +
+			(off < 0 ? "-" : "+") +
+			pad2(Math.floor(abs / 60)) +
+			":" +
+			pad2(abs % 60)
 		);
+	}
+
+	function isoUtc(ms) {
+		return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+	}
+
+	function timeTitle(ms) { // 悬停的一句话：本地时间 + 时区 + UTC 原文
+		const hint = t("common.time.tz_hint", "（本地时间 {tz}）").replace(
+			"{tz}",
+			tzLabel(ms),
+		);
+		return localAbsolute(ms) + " " + hint + " · " + isoUtc(ms);
+	}
+
+	let RELATIVE_FMT = null;
+	function relativeFormat() {
+		const lang = pageLang();
+		if (RELATIVE_FMT && RELATIVE_FMT.lang === lang) return RELATIVE_FMT.fmt;
+		let fmt;
+		try {
+			fmt = new Intl.RelativeTimeFormat(lang, { numeric: "auto" }); // 单复数与未来时态由它给
+		} catch (e) {
+			fmt = new Intl.RelativeTimeFormat("en", { numeric: "auto" }); // 老浏览器：退回英文，不炸整页
+		}
+		RELATIVE_FMT = { lang, fmt };
+		return fmt;
+	}
+
+	function relativeText(ms) {
+		const diff = Date.now() - ms; // >0 = 过去，<0 = 未来
+		if (Math.abs(diff) < 60e3) return t("common.time.just_now", "刚刚");
+		if (diff > RELATIVE_MAX_MS) return localDate(ms);
+		const rtf = relativeFormat();
+		const abs = Math.abs(diff);
+		if (abs < 3600e3) return rtf.format(Math.round(-diff / 60e3), "minute");
+		if (abs < 86400e3) return rtf.format(Math.round(-diff / 3600e3), "hour");
+		return rtf.format(Math.round(-diff / 86400e3), "day");
+	}
+
+	function timeNode(value, opts) { // mode: relative（列表，默认）| absolute（详情字段）| date（只要日期）
+		const o = opts || {};
+		const empty = o.empty == null ? "—" : o.empty;
+		const cls = o.class ? { class: o.class } : null;
+		if (value == null || value === "") return el("span", Object.assign({ text: empty }, cls || {}));
+		const ms = timeMs(value);
+		if (Number.isNaN(ms))
+			return el(
+				"span",
+				Object.assign(
+					{
+						title: t("common.time.unparsable", "无法解析的时间"),
+						text: String(value),
+					},
+					cls || {},
+				),
+			);
+		const node = el("time", cls);
+		node.setAttribute("datetime", isoUtc(ms));
+		node.setAttribute("title", timeTitle(ms));
+		node.textContent =
+			o.mode === "date"
+				? localDate(ms)
+				: o.mode === "absolute"
+					? localAbsolute(ms)
+					: relativeText(ms);
+		return node;
+	}
+
+	function timeText(value, mode, empty) { // 字符串形态给 i18n 句子；能收节点的位置用 fmt.time
+		if (value == null || value === "") return empty == null ? "—" : empty;
+		const ms = timeMs(value);
+		if (Number.isNaN(ms)) return String(value);
+		if (mode === "date") return localDate(ms);
+		if (mode === "relative") return relativeText(ms);
+		return localAbsolute(ms);
+	}
+
+	const fmt = {
+		time: timeNode,
+		text: timeText,
+		date: (value) => timeText(value, "date"),
+		absolute: (value) => timeText(value, "absolute"),
+		relative: (value) => timeText(value, "relative"),
+		title: (value) => {
+			const ms = timeMs(value);
+			return Number.isNaN(ms) ? "" : timeTitle(ms);
+		},
+		ms: timeMs,
+		tz: tzLabel,
+	};
+
+	function timeAgo(isoOrSec) { // 旧名字：调用点太多，语义没变（相对时间）
+		return timeText(isoOrSec, "relative");
 	}
 
 	/* ---------- 下拉刷新（触屏 / standalone PWA 公共能力） ----------
@@ -3062,7 +3305,6 @@
 		);
 		document.body.append(indicator);
 
-		/* spin 动画 */
 		const style = document.createElement("style");
 		style.textContent =
 			"@keyframes anotify-spin { to { transform: rotate(360deg); } }";
@@ -3210,11 +3452,7 @@
 		return out;
 	}
 
-	/* ---------- 错误分级（#378） ----------
-	 * 用户问的是「我该怎么办」，不是「HTTP 几」。先把状态码收敛成一种**处境**，
-	 * 每种处境给一句人话标题 + 一句下一步（谁去做什么），页面上**不出现裸 HTTP 码**。
-	 * 机器事实（status / reason / requestId / 服务端原文）留在「复制详情」里：报障时
-	 * 需要的是那份文本，而不是让所有人每天读状态码。 */
+	/* ---------- 错误分级（#378） ----------「我该怎么办」不是「HTTP 几」；裸 HTTP 码不上面，机器事实留在「复制详情」里。 */
 	const ERROR_KINDS = [
 		{
 			id: "unauthorized",
@@ -3252,6 +3490,19 @@
 				),
 			retry: true,
 			retryLabel: () => t("common.err.reload", "重新加载"),
+			back: true,
+		},
+		{
+			// #803：409 先看 reason 再看状态码（首个匹配胜出）——被在飞任务挡住时「重新加载」永远不会成功。
+			id: "in_flight_tasks",
+			match: (s, reason) => s === 409 && reason === "in_flight_tasks",
+			title: () => t("common.err.title.in_flight_tasks", "还有任务在跑"),
+			hint: () =>
+				t(
+					"common.err.hint.in_flight_tasks",
+					"这些任务跑完才能卸载它。现在就撤掉，用卸载时的「强制卸载」。",
+				),
+			retry: false,
 			back: true,
 		},
 		{
@@ -3322,11 +3573,10 @@
 		},
 	];
 
-	/* errorKind 状态码 + 原文 → 处境。无 status 时只在原文看起来像网络失败时才叫「连不上」，
-	 * 其余归「请求失败」——不把解析错误、前端异常一并说成后端挂了。 */
-	function errorKind(status, message) {
+	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有原文像网络失败才叫「连不上」，其余归「请求失败」。 */
+	function errorKind(status, message, reason) {
 		const s = Number(status) || 0;
-		for (const kind of ERROR_KINDS) if (kind.match(s)) return kind;
+		for (const kind of ERROR_KINDS) if (kind.match(s, reason)) return kind;
 		if (
 			!s &&
 			/Failed to fetch|NetworkError|load failed|network error/i.test(message)
@@ -3370,6 +3620,170 @@
 		return target + (ns ? "?namespace=" + encodeURIComponent(ns) : "");
 	}
 
+	/* 「找不到」组件的图标：放大镜，不是警示三角 —— 失效链接不是故障（#576）。 */
+	const NOTFOUND_ICON =
+		'<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"/><path d="M21 21l-4.35-4.35"/></svg>';
+
+	/**
+	 * notFoundState 渲染「找不到这个资源」（404）与「链接不完整」（缺参数）的统一空态。
+	 *
+	 * 为什么要有它（#576）：8 个详情页原来各写一套 404 空态 —— 8 种标题、8 种说法，
+	 * 其中几套把服务端英文原文（`source not found`、`not found`）印在中文说明下面，
+	 * 还有的留着「重新加载 / 复制详情」。失效链接是**高频正常场景**（推送通知里的任务
+	 * 过了保留期、同事贴的旧链接、删除后按后退），用户此时只需要三件事：
+	 * **东西不在了、为什么可能不在、去哪儿**。把 404 画成「载入失败」会让人以为系统
+	 * 故障去重试；可复制的机器事实（status/reason/requestId）对 404 也没有意义。
+	 *
+	 * 与 loadErrorNode 的分工：401/403/409/410/5xx/网络错误仍走分级错误态（那边有重试、
+	 * 有 requestId）；只有 404 与缺参数走这里。页面级写操作（预案的「安装 / 升级」、
+	 * 能力的「编辑 / 部署 / 停用」）由调用方在 404 态隐藏或禁用 —— 组件不管页面动作条。
+	 *
+	 * @param {{kind?: string, name?: string, namespace?: string, back?: string,
+	 *   backLabel?: string, retention?: boolean, incomplete?: boolean}} [opts]
+	 *   kind     资源类型的**本地化名词**（能力 / 源 / 预案 …）：服务端 reason 是英文协议串，
+	 *            翻译只能由页面给（各页的 t 前缀不同），默认「内容」
+	 *   name     链接里的名字（用户数据，用 <code> 显示，超长省略）
+	 *   namespace 命名空间级资源：显示当前 ns 并给「换一个命名空间」；传 "" 表示不显示
+	 *   back     返回列表的落点（默认 listHref()，已带 ?namespace=）
+	 *   retention 任务 / 事件 / 链路：说明改用「已过保留期被清理」这一句
+	 *   incomplete 缺参数（不是「不存在」）：标题改为「链接不完整：缺少{kind}名」
+	 * @returns {HTMLElement}
+	 */
+	function notFoundState(opts) {
+		const o = opts && typeof opts === "object" ? opts : {};
+		const kind =
+			typeof o.kind === "string" && o.kind
+				? o.kind
+				: t("common.notfound.kind_generic", "内容");
+		const name = o.name == null ? "" : String(o.name);
+		const incomplete = !!o.incomplete;
+		let ns = "";
+		if (o.namespace != null) {
+			ns = String(o.namespace);
+		} else {
+			try {
+				ns = readScope().namespace || "";
+			} catch (e) {
+				ns = "";
+			}
+		}
+
+		const box = document.createElement("div");
+		box.className = "empty";
+		/* 机器可判的标记：e2e 用它断言「8 个页面用的是同一个组件」，比匹配文案稳。 */
+		box.setAttribute("data-not-found", incomplete ? "incomplete" : "missing");
+
+		const mark = document.createElement("span");
+		mark.className = "empty-icon";
+		mark.setAttribute("aria-hidden", "true");
+		mark.innerHTML = NOTFOUND_ICON;
+		box.appendChild(mark);
+
+		const title = document.createElement("p");
+		title.className = "empty-title";
+		if (incomplete) {
+			title.textContent = t(
+				"common.notfound.incomplete",
+				"链接不完整：缺少{kind}名",
+			).replace("{kind}", kind);
+		} else {
+			const tpl = t(
+				name ? "common.notfound.title" : "common.notfound.title_plain",
+				name ? "找不到{kind}「{name}」" : "找不到{kind}",
+			);
+			const at = name ? tpl.indexOf("{name}") : -1;
+			if (at < 0) {
+				title.textContent = tpl
+					.replace("{kind}", kind)
+					.replace("{name}", name);
+			} else {
+				/* 名字是用户数据：单独一个 <code>（等宽 + 超长省略），也是 data-raw-content ——
+				 * 多语言残留扫描不会把用户的名字当成没翻译的界面字。 */
+				const code = document.createElement("code");
+				code.className = "mono nf-name";
+				code.setAttribute("data-raw-content", "");
+				code.textContent = name;
+				title.append(
+					document.createTextNode(tpl.slice(0, at).replace("{kind}", kind)),
+					code,
+					document.createTextNode(
+						tpl.slice(at + "{name}".length).replace("{kind}", kind),
+					),
+				);
+			}
+		}
+		box.appendChild(title);
+
+		const desc = document.createElement("p");
+		desc.className = "empty-desc";
+		desc.textContent = incomplete
+			? t("common.notfound.why_incomplete", "链接里少一个参数，页面没法知道你要看哪一条。")
+			: o.retention
+				? t(
+						"common.notfound.why_retention",
+						"它可能已过保留期被清理，或者链接里的名字不对。",
+					)
+				: t(
+						"common.notfound.why",
+						"它可能已被删除，或者链接里的名字不对。",
+					);
+		box.appendChild(desc);
+
+		/* 当前命名空间：跨 ns 的链接打错 ns 是「找不到」最常见的原因之一，
+		 * 所以把 ns 摆出来（命名空间自己 404 时调用方传 namespace:""）。 */
+		if (ns && !incomplete) {
+			const scopeLine = document.createElement("p");
+			scopeLine.className = "empty-desc";
+			const code = document.createElement("code");
+			code.className = "mono";
+			code.textContent = "#" + ns;
+			scopeLine.append(
+				document.createTextNode(
+					t("common.notfound.ns_label", "命名空间") + " ",
+				),
+				code,
+			);
+			box.appendChild(scopeLine);
+		}
+
+		const actions = document.createElement("div");
+		actions.className = "empty-actions";
+		/* 主动作 = 回对应的列表（带 ?namespace=）：这是用户此刻唯一能继续的路。 */
+		const back = document.createElement("a");
+		back.className = "btn";
+		back.setAttribute("data-notfound-action", "back");
+		back.setAttribute(
+			"href",
+			typeof o.back === "string" && o.back ? o.back : listHref(),
+		);
+		back.textContent =
+			typeof o.backLabel === "string" && o.backLabel
+				? o.backLabel
+				: t("common.err.back_to_list", "返回列表");
+		actions.appendChild(back);
+		/* 「换一个命名空间」：只在这页真的能切的时候给（侧栏切换器由 mountLayout 建，
+		 * 拿不到命名空间列表时它一直是 hidden —— 那就不给一个点了没反应的按钮）。 */
+		const switcher = document.getElementById("scope-switcher");
+		const trigger =
+			switcher && !switcher.classList.contains("hidden")
+				? switcher.querySelector(".scope-trigger")
+				: null;
+		if (ns && !incomplete && trigger) {
+			const other = document.createElement("button");
+			other.type = "button";
+			other.className = "btn btn-ghost";
+			other.setAttribute("data-notfound-action", "switch-ns");
+			other.textContent = t("common.notfound.other_ns", "换一个命名空间");
+			other.addEventListener("click", () => {
+				trigger.focus();
+				trigger.click();
+			});
+			actions.appendChild(other);
+		}
+		box.appendChild(actions);
+		return box;
+	}
+
 	/**
 	 * loadErrorNode 渲染「载入失败 + 为什么 + 下一步」，是一个 DOM 节点，调用方自己塞进合适的位置。
 	 *
@@ -3382,13 +3796,14 @@
 	 *
 	 * @param {*} err 错误对象 / 字符串
 	 * @param {Function} [onRetry] 重试回调
-	 * @param {{back?: string}} [opts] back 覆盖「返回列表」的落点
+	 * @param {{back?: string, backLabel?: string, kind?: string, name?: string,
+	 *   namespace?: string, retention?: boolean, incomplete?: boolean, inline?: boolean}} [opts]
+	 *   back 覆盖「返回列表」的落点；kind/name/namespace/retention/incomplete 只在 404 时
+	 *   用到（见 notFoundState）；inline=true 表示「面板内子资源」，404 也保留分级错误
 	 */
 	function loadErrorNode(err, onRetry, opts) {
 		const o = opts && typeof opts === "object" ? opts : {};
-		/* F2：调用方有时只传 {status}（例如 events.html 早年传的是 {status: r.status}）。
-		 * 直接 String(err) 会把 "[object Object]" 印到页面上。这里只接受
-		 * 字符串 / 带 message 的对象，其余一律当作「没有细节」交给下面的兜底文案。 */
+		/* F2：调用方有时只传 {status}；直接 String(err) 会印出 "[object Object]"，所以只接受字符串 / 带 message 的对象。 */
 		const msg =
 			typeof err === "string"
 				? err
@@ -3399,6 +3814,20 @@
 			(err && typeof err === "object" && Number(err.status)) || 0;
 		const requestId =
 			(err && typeof err === "object" && err.requestId) || "";
+		/* 404 不是「载入失败」：没有可重试的东西，也没有值得报障的机器事实（#576）。
+		 * 面板内的**子资源**（版本正文、依赖表…）用 {inline:true} 保留分级错误 ——
+		 * 一个大号空态塞进小卡片只会把那一块撑成整页。 */
+		if (status === 404 && !o.inline) {
+			return notFoundState({
+				kind: o.kind,
+				name: o.name,
+				namespace: o.namespace,
+				back: o.back,
+				backLabel: o.backLabel,
+				retention: o.retention,
+				incomplete: o.incomplete,
+			});
+		}
 		const kind = errorKind(status, msg);
 
 		const box = document.createElement("div");
@@ -3522,7 +3951,8 @@
 					? err.message
 					: "";
 		const status = (isObj && Number(err.status)) || 0;
-		const kind = errorKind(status, message);
+		const reason = (isObj && typeof err.reason === "string" && err.reason) || "";
+		const kind = errorKind(status, message, reason);
 		return {
 			kind: kind.id,
 			status,
@@ -3605,6 +4035,8 @@
 		MODAL_RETURN_FOCUS.delete(backdrop);
 		const at = MODAL_STACK.indexOf(backdrop);
 		if (at >= 0) MODAL_STACK.splice(at, 1);
+		/* 先撤 inert 再还焦点：inert 子树里的 focus() 是空操作（真 Chrome 实测），反序会静默失效。 */
+		syncModalInert();
 		if (!prev || typeof prev.focus !== "function") return;
 		try {
 			if (prev.isConnected === false) return; // 触发它的行/按钮已重渲染：不抢焦点
@@ -3612,6 +4044,129 @@
 		} catch (e) {
 			/* 焦点归还失败不影响关闭 */
 		}
+	}
+
+	/* ---------- #588 · 弹层焦点管理（D2）：初始焦点 / 外壳 inert / Tab 环都以 topOpenModal() 为准 ---------- */
+
+	const MODAL_INERT_ARIA = new WeakMap();
+	let MODAL_INERTED = [];
+	let MODAL_TRAP_BOUND = false;
+
+	/* 不用原生 autofocus（那是页面加载时抢焦点）；顺序：data-autofocus → 首个可聚焦 → 面板本身。 */
+	function focusModalEntry(backdrop) {
+		if (!backdrop || typeof backdrop.querySelector !== "function") return;
+		try {
+			if (backdrop.isConnected === false) return; /* 弹层已被移出文档：不抢焦点 */
+			let target = backdrop.querySelector("[data-autofocus]");
+			if (target && !(target.offsetWidth > 0 || target.offsetHeight > 0)) target = null; // 不可见的标记等于没标（focus() 静默失败）
+			if (!target) target = focusableItems(backdrop)[0] || null;
+			if (!target) {
+				target = backdrop.querySelector(".modal-panel");
+				if (!target) return;
+				if (!target.hasAttribute("tabindex"))
+					target.setAttribute("tabindex", "-1");
+			}
+			if (typeof target.focus !== "function") return;
+			if (target.isConnected === false) return;
+			target.focus({ preventScroll: true });
+		} catch (e) {
+			/* 聚焦失败不影响打开：焦点留在原处比抛错把弹层卡住好查得多 */
+		}
+	}
+
+	function syncModalInert() {
+		const open = topOpenModal();
+		let shell = null;
+		try {
+			shell = document.getElementById("app-shell");
+		} catch (e) {
+			shell = null; /* login/focus 布局根本没有壳，没有可惰性的东西 */
+		}
+		/* 默认 inert 外壳；弹层长在壳里（playbooks 的导入弹层）时整壳 inert 会埋掉弹层自己，
+		 * 退化成「沿祖先链 inert 旁支子树」= 壳内除弹层这条路外全部退出无障碍树。 */
+		const targets = [];
+		if (open && shell) {
+			if (!shell.contains || !shell.contains(open)) {
+				targets.push(shell);
+			} else {
+				let node = open;
+				let guard = 0;
+				while (node && node !== shell && guard++ < 64) {
+					const parent = node.parentElement || node.parentNode || null;
+					if (!parent || !parent.children) break;
+					for (let i = 0; i < parent.children.length; i++) {
+						if (parent.children[i] !== node) targets.push(parent.children[i]);
+					}
+					node = parent;
+				}
+			}
+		}
+		for (let i = 0; i < MODAL_INERTED.length; i++) {
+			const old = MODAL_INERTED[i];
+			if (targets.indexOf(old) >= 0) continue;
+			try {
+				old.removeAttribute("inert");
+				const wasAria = MODAL_INERT_ARIA.get(old);
+				if (wasAria === null) old.removeAttribute("aria-hidden");
+				else old.setAttribute("aria-hidden", wasAria);
+				MODAL_INERT_ARIA.delete(old);
+			} catch (e) {
+				/* 元素已随页面重渲染消失：没有要撤的 */
+			}
+		}
+		/* 再挂这一轮的：inert 挡指针/键盘/读屏，aria-hidden 兜住不认 inert 的老读屏 */
+		for (let i = 0; i < targets.length; i++) {
+			const el = targets[i];
+			if (!el || typeof el.setAttribute !== "function") continue;
+			try {
+				if (!MODAL_INERT_ARIA.has(el))
+					MODAL_INERT_ARIA.set(el, el.getAttribute("aria-hidden"));
+				el.setAttribute("inert", "");
+				el.setAttribute("aria-hidden", "true");
+			} catch (e) {
+			}
+		}
+		MODAL_INERTED = targets;
+	}
+
+	/* 焦点搬运不抛错：元素可能已被重渲染掉，下一次 Tab 再试。 */
+	function focusQuietly(node) {
+		if (!node || typeof node.focus !== "function") return;
+		try {
+			node.focus({ preventScroll: true });
+		} catch (e) {
+		}
+	}
+
+	function onModalTab(event) {
+		if (event.key !== "Tab") return;
+		const top = topOpenModal();
+		if (!top) return;
+		const items = focusableItems(top);
+		if (!items.length) {
+			/* 弹层里没有任何可聚焦控件：Tab 一律拦掉，别把焦点放回背景。 */
+			event.preventDefault();
+			return;
+		}
+		const first = items[0];
+		const last = items[items.length - 1];
+		const active = safeActiveElement();
+		const inside = !!active && typeof top.contains === "function" && top.contains(active); // 包含关系而非 items 成员：summary 不在环里
+		if (event.shiftKey) {
+			if (inside && active !== first) return;
+			event.preventDefault();
+			focusQuietly(last);
+			return;
+		}
+		if (inside && active !== last) return;
+		event.preventDefault();
+		focusQuietly(first);
+	}
+
+	function bindModalTrap() {
+		if (MODAL_TRAP_BOUND) return;
+		MODAL_TRAP_BOUND = true;
+		document.addEventListener("keydown", onModalTab, true);
 	}
 
 	function openModal(backdrop) {
@@ -3632,6 +4187,10 @@
 		if (at >= 0) MODAL_STACK.splice(at, 1);
 		MODAL_STACK.push(backdrop);
 		bindModalEscape();
+		/* #588 D2：先搬焦点再停背景 —— 反序会在焦点仍在背景子树时挂 aria-hidden，Chrome 拒绝应用并告警。 */
+		bindModalTrap();
+		focusModalEntry(backdrop);
+		syncModalInert();
 	}
 
 	function closeModal(backdrop) {
@@ -3644,6 +4203,8 @@
 		if (backdrop.classList.contains("is-closing")) return; /* 重复调用不叠加 */
 		backdrop.classList.add("is-closing");
 		returnModalFocus(backdrop);
+		/* #588 D2：returnModalFocus 里已按新栈撤过；这里再同步一次是幂等兜底（页面可能直接改过栈）。 */
+		syncModalInert();
 		/* 时长与 CSS 同源；reduce 下该 token 是 0ms，0 必须当有效值 */
 		const raw = parseFloat(
 			getComputedStyle(document.documentElement).getPropertyValue(
@@ -3999,13 +4560,14 @@
 	 * 三种码的来源不同，必须都接：
 	 *   · `node_offline` / `agent_binary_unavailable` —— POST 的 409 / 501（Anotify.api 抛出
 	 *     的 err.detail 是响应里的 error 串）；
-	 *   · `need_root` / `bad_sha` / `download_failed` / `not_supported` —— 节点 upgrade_ack
+	 *   · `need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed` —— 节点 upgrade_ack
 	 *     失败后被中枢落库到 `nodes.agent_upgrade.error`，随节点列表读回。 */
 	const UPGRADE_ERROR_CODES = [
 		"need_root",
 		"bad_sha",
 		"download_failed",
 		"not_supported",
+		"drain_unconfirmed",
 		"node_offline",
 		"agent_binary_unavailable",
 	];
@@ -4233,6 +4795,40 @@
 
 	function isConflict(err) {
 		return !!err && err.status === 409 && err.reason === "resource_version_conflict";
+	}
+
+	function isInFlightTasks(err) {
+		return !!err && err.status === 409 && err.reason === "in_flight_tasks";
+	}
+
+	/**
+	 * requestUninstall 发一次卸载；被「还有任务在跑」（409 in_flight_tasks）挡住时问一次再带 force 重发。
+	 * 那些任务真的在跑，重新加载永远不会成功（#803）：出路是显式强制卸载，它只关掉新触发解析。
+	 * @param {(force: boolean) => Promise<*>} send 发卸载请求（force 为真时自带 ?force=true）
+	 * @returns {Promise<boolean>} 真=已卸载（含强制）；假=用户在强制确认里取消
+	 */
+	async function requestUninstall(send) {
+		try {
+			await send(false);
+			return true;
+		} catch (error) {
+			if (!isInFlightTasks(error)) throw error;
+		}
+		const ok = await confirmDanger({
+			title: t("common.uninstall_in_flight.title", "还有任务在跑"),
+			body: t(
+				"common.uninstall_in_flight.body",
+				"卸载会删掉这个实例装出的能力与源，而这些能力上还有在跑的任务。",
+			),
+			note: t(
+				"common.uninstall_in_flight.note",
+				"强制卸载后它们仍按装的时候那份定义跑完，只是新的触发不再命中它。想等它们跑完，就取消、稍后再试。",
+			),
+			confirmLabel: t("common.uninstall_in_flight.confirm", "强制卸载"),
+		});
+		if (!ok) return false;
+		await send(true);
+		return true;
 	}
 
 	/** 编辑 JSON 字段的统一入口；失败抛可显示错误（原文由页面留着，不清空输入）。 */
@@ -4621,6 +5217,7 @@
 			 * 免得以后有人拿它们当真实字段用。 */
 			parentRef: spec.parentRef == null ? null : spec.parentRef,
 			parentTaskId: spec.parentTaskId == null ? null : spec.parentTaskId,
+			rerunOf: spec.rerunOf == null ? null : spec.rerunOf,
 			capability: cap
 				? {
 						name: cap.name == null ? null : cap.name,
@@ -4636,9 +5233,15 @@
 			instanceId: st.instanceId == null ? null : st.instanceId,
 			attempt: st.attempt == null ? null : st.attempt,
 			maxAttempts: st.maxAttempts == null ? null : st.maxAttempts,
+			idempotent: st.idempotent === true,
 			leaseExpiresAt: st.leaseExpiresAt == null ? null : st.leaseExpiresAt,
+			assignmentExpiresAt: st.assignmentExpiresAt == null ? null : st.assignmentExpiresAt,
 			startedAt: st.startedAt == null ? null : st.startedAt,
 			finishedAt: st.finishedAt == null ? null : st.finishedAt,
+			cancelRequestedAt: st.cancelRequestedAt == null ? null : st.cancelRequestedAt,
+			cancelReason: st.cancelReason == null ? null : st.cancelReason,
+			stopIntent: st.stopIntent == null ? null : st.stopIntent,
+			dispatchStaleRejects: st.dispatchStaleRejects == null ? null : st.dispatchStaleRejects,
 			configRevision: st.configRevision == null ? null : st.configRevision,
 			namespaceVarsRevision:
 				st.namespaceVarsRevision == null ? null : st.namespaceVarsRevision,
@@ -4658,15 +5261,15 @@
 				.map((a) => ({
 					attempt: a.attempt == null ? null : a.attempt,
 					nodeName: a.nodeName == null ? null : a.nodeName,
-					instanceId: a.instanceId == null ? null : a.instanceId,
-					namespaceVarsRevision: a.namespaceVarsRevision == null ? null : a.namespaceVarsRevision,
-					leaseExpiresAt: a.leaseExpiresAt == null ? null : a.leaseExpiresAt,
-					envDiagnostics: arr(a.envDiagnostics).filter(isObj).map(e => ({ name: e.name, source: e.source })),
-					configRevision: a.configRevision == null ? null : a.configRevision,
+					slot: a.slot == null ? null : a.slot,
 					phase: attemptPhase(a.phase),
+					exitCode: a.exitCode == null ? null : a.exitCode,
+					error: a.error == null ? null : a.error,
 					startedAt: a.startedAt == null ? null : a.startedAt,
 					finishedAt: a.finishedAt == null ? null : a.finishedAt,
-					reason: a.reason == null ? null : a.reason,
+					reapedAt: a.reapedAt == null ? null : a.reapedAt,
+					reclaimReason: a.reclaimReason == null ? null : a.reclaimReason,
+					durationSec: a.durationSec == null ? null : a.durationSec,
 				})),
 		};
 	}
@@ -5074,9 +5677,12 @@
 	window.Anotify = {
 		el,
 		loadErrorNode,
+		// #576：404 / 缺参数的统一「找不到」组件（loadErrorNode 也按 404 分流到它）
+		notFoundState,
 		// #378：错误分级 / 持久错误条 / 统一危险弹层 / 已删除·撤销
 		errorBar,
 		errorFacts,
+		errorMessage,
 		confirmDanger,
 		guardDirty,
 		guardUnload,
@@ -5101,6 +5707,8 @@
 		focusCause,
 		toast,
 		t,
+		codeLabel,
+		codeTitle,
 		pruneReason,
 		upgradeErrorCode,
 		upgradeErrorText,
@@ -5110,6 +5718,7 @@
 		PLATFORM_META,
 		detectPlatform,
 		timeAgo,
+		fmt,
 		loadMe,
 		logout,
 		mountLoginLangSwitcher,
@@ -5144,6 +5753,7 @@
 		withResourceVersion,
 		deletePath,
 		isConflict,
+		requestUninstall,
 		parseJSON,
 		/* #432：JSON Schema → 表单控件（试跑弹窗按 spec.params 渲染，playbook 的
 		 * valuesForm 是页面内闭包版；这里只放可复用的渲染策略） */
@@ -5171,12 +5781,22 @@
 	 * Shows a dismissible top banner when the visitor's browser language
 	 * differs from the current page language AND the site has that language.
 	 * Pure client-side: no redirect, no build-time DOM.
-	 * Must run AFTER mountLayout (which prepends the layout root) so the
-	 * banner lands as body's first child.
-	 *
-	 * 全站生效（含 login）：早期只白名单了 login/index，用户反馈“别的页面看不到提示”。
-	 * 现在由“浏览器首选语言 ≠ 当前页语言”决定，不再看页名；是否骚扰由本机记忆兜着
-	 * （主动选过的语言 + 关掉过的目标语言，见 LANG_HINT_KEY）。 */
+	 * Full-site (incl. login): decided by "browser language ≠ page language", not by page
+	 * name. Must run AFTER mountLayout so the banner lands as body's first child. How much
+	 * it nags is bounded by LANG_HINT_KEY (chosen / dismissed) plus one hint per session. */
+
+	function langNativeName(code) { // 当前页语言的原生名：优先 data-lang-label，无切换器时退回 Intl / 语言码
+		const fromMenu = document
+			.querySelector('.lang-menu a[hreflang="' + code + '"]')
+			?.getAttribute("data-lang-label");
+		if (fromMenu) return fromMenu;
+		try {
+			const name = new Intl.DisplayNames([code], { type: "language" }).of(code);
+			if (name) return name;
+		} catch (_) { /* Intl.DisplayNames 不可用（或拿不到名字）：退回语言码 */ }
+		return code;
+	}
+
 	function mountLangHint() {
 		/* Idempotent: don't double-insert */
 		if (document.querySelector(".lang-hint")) return;
@@ -5270,11 +5890,24 @@
 		const textKey = "common.lang.hint.text." + target.code;
 		const actionKey = "common.lang.hint.action." + target.code;
 		const dismissKey = "common.lang.hint.dismiss." + target.code;
+		const keepKey = "common.lang.hint.keep." + target.code;
 		const text = t(textKey);
 		const action = t(actionKey);
 		const dismiss = t(dismissKey);
-		if (text === textKey || action === actionKey || dismiss === dismissKey)
+		/* 「保持中文」要叫得出当前语言（原生名，不含菜单的 ✓ 勾选） */
+		const currentCode = lowerToCanon[currentLower] || currentLower;
+		const currentName = langNativeName(currentCode);
+		const keep = t(keepKey).replace("{lang}", currentName);
+		if (
+			text === textKey ||
+			action === actionKey ||
+			dismiss === dismissKey ||
+			keep === keepKey
+		)
 			return; /* i18n not loaded (file://) — silent */
+
+		/* 本会话已经提示过一次：后续页面不再弹（跨会话不记，记的是 chosen/dismissed） */
+		if (langHintShownThisSession()) return;
 
 		/* 5) Build DOM (el(), no innerHTML) */
 		const globe = icon(
@@ -5314,6 +5947,20 @@
 		 * 不只在 dismissed 里记：否则回到原语言页会又弹一次，等于没记住用户的选择。 */
 		actionEl.addEventListener("click", () => rememberChosenLang(target.code));
 
+		/* 「保持」= 在当前语言上表态：记 chosen（不是 dismissed：别的语言页仍该提示）。 */
+		const keepBtn = el(
+			"button",
+			{
+				class: "lang-hint-keep shrink-0 rounded-full px-3 py-1 text-[13px]",
+				type: "button",
+			},
+			document.createTextNode(keep),
+		);
+		keepBtn.addEventListener("click", () => {
+			rememberChosenLang(currentCode);
+			removeBanner();
+		});
+
 		const inner = el(
 			"div",
 			{
@@ -5328,6 +5975,7 @@
 				document.createTextNode(text),
 			),
 			actionEl,
+			keepBtn,
 			closeBtn,
 		);
 
@@ -5343,6 +5991,7 @@
 		);
 
 		document.body.prepend(banner);
+		markLangHintShown();
 
 		/* 5b) F8：提示条在流内（不是 overlay），会把整页推下去。侧栏是
 		 * height:100dvh 的 sticky 元素，不修正就会比视口多出一条提示条的高度，
@@ -5414,15 +6063,12 @@
 
 		/* 6) Close：一次性瞬时收起（不跑过渡帧）：偏移归零 + 移除同步完成。
 		 * 保留焦点转移：关掉横幅后焦点不能丢在 body 上。 */
-		function closeHint() {
+		function removeBanner() {
+			langHintRemove = null;
 			window.removeEventListener("resize", onResize);
 			window.removeEventListener("scroll", onScroll);
 			clearTimeout(resizeTimer);
 			if (scrollRaf) cancelAnimationFrame(scrollRaf);
-			/* 用户明确拒绝了这个目标语言 → 记在本机，以后不再弹同一个提示。
-			 * 必须在 banner.remove() 前写：target 是外层的语言对象，别和下面
-			 * 的 focusTarget 搞混。 */
-			rememberDismissedLang(target.code);
 			/* 提示条消失 = 顶部偏移归零，侧栏恢复满高 */
 			document.documentElement.style.setProperty("--shell-top-offset", "0px");
 			banner.remove();
@@ -5433,14 +6079,21 @@
 				) || null;
 			if (focusTarget) focusTarget.focus();
 		}
+		/* 点 × = 明确拒绝这个目标语言：记本机，以后不再弹同一个提示。
+		 * 必须在 banner.remove() 前写：target 是外层的语言对象。 */
+		function dismissHint() {
+			rememberDismissedLang(target.code);
+			removeBanner();
+		}
+		langHintRemove = removeBanner;
 
-		closeBtn.addEventListener("click", closeHint);
+		closeBtn.addEventListener("click", dismissHint);
 
 		/* Esc closes when focus is within the banner */
 		banner.addEventListener("keydown", (e) => {
 			if (e.key === "Escape") {
 				e.preventDefault();
-				closeHint();
+				dismissHint();
 			}
 		});
 	}

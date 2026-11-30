@@ -29,6 +29,8 @@ type Session struct {
 	writeMu  sync.Mutex
 	stateMu  sync.Mutex
 	isClosed bool
+
+	protocolFeatures []string
 }
 
 func (s *Session) NodeID() string { return s.nodeID }
@@ -37,6 +39,10 @@ func (s *Session) NodeID() string { return s.nodeID }
 func (s *Session) NodeName() string { return s.nodeName }
 
 func (s *Session) Auth() store.NodeAuthorization { return s.auth }
+
+func (s *Session) supportsLeaseReject() bool {
+	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureLeaseReject)
+}
 
 // Send 编码并写出一帧（写串行化 + 有界写超时）。
 //
@@ -83,7 +89,6 @@ func (s *Session) Send(ctx context.Context, frame any) error {
 	return nil
 }
 
-// close 关闭底层连接（幂等）。
 func (s *Session) close(code websocket.StatusCode, reason string) {
 	s.stateMu.Lock()
 	if s.isClosed {
@@ -177,7 +182,7 @@ func (h *Hub) dispatchFrame(ctx context.Context, sess *Session, frame any) error
 		if err := h.authenticate(ctx, sess, f); err != nil {
 			return errProtocolViolation
 		}
-		if err := h.applyHello(ctx, sess, f); err != nil {
+		if err := h.applyHello(ctx, sess, f, false); err != nil {
 			return err
 		}
 		if err := h.sendWelcome(ctx, sess); err != nil {

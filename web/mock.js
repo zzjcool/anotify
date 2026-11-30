@@ -1236,6 +1236,39 @@
 		];
 	})();
 
+	const MOCK_EXTRA_TASKS_KEY = "anotify.mock.tasks";
+	const extraTasks = [];
+	function persistExtraTasks() {
+		try {
+			sessionStorage.setItem(MOCK_EXTRA_TASKS_KEY, JSON.stringify(extraTasks.slice(-20)));
+		} catch (e) {
+			return;
+		}
+	}
+	function restoreExtraTasks() {
+		let raw = null;
+		try {
+			raw = sessionStorage.getItem(MOCK_EXTRA_TASKS_KEY);
+		} catch (e) {
+			return;
+		}
+		if (!raw) return;
+		let seen = null;
+		try {
+			seen = JSON.parse(raw);
+		} catch (e) {
+			return;
+		}
+		for (const row of Array.isArray(seen) ? seen : []) {
+			if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+			if (typeof row.ns !== "string" || typeof row.name !== "string") continue;
+			if (state.tasks.some((t) => t.ns === row.ns && t.name === row.name)) continue;
+			state.tasks.push(row);
+			extraTasks.push(row);
+		}
+	}
+	restoreExtraTasks();
+
 	// ---------- 种子：事件 ----------
 	//
 	// 四种 reason 全覆盖：Ingested / Emitted / Pruned / RoutingChanged（+ ConfigApplied）。
@@ -1957,11 +1990,32 @@
 	}
 
 	// ---------- 派生：任务 / 事件 / trace / edges / deployments ----------
-	function capDigestOf(row) {
-		const cap = state.capabilities.find(
-			(c) => c.ns === row.ns && c.name === row.capability,
+	function capRowOf(row) {
+		return (
+			state.capabilities.find((c) => c.ns === row.ns && c.name === row.capability) || null
 		);
+	}
+	function capVersionOf(row) {
+		const cap = capRowOf(row);
+		if (!cap) return null;
+		if (!row.capabilityVersion || row.capabilityVersion === cap.version) return null;
+		return (cap.versions || []).find((v) => v.version === row.capabilityVersion) || null;
+	}
+	function capDigestOf(row) {
+		const hist = capVersionOf(row);
+		if (hist && hist.digest) return hist.digest;
+		const cap = capRowOf(row);
 		return cap ? cap.digest : null;
+	}
+	function taskIdempotent(row) {
+		if (row.idempotent !== undefined) return row.idempotent === true;
+		const hist = capVersionOf(row);
+		const cap = capRowOf(row);
+		const lifecycle =
+			(hist && hist.spec && hist.spec.lifecycle) ||
+			(cap && cap.spec && cap.spec.lifecycle) ||
+			null;
+		return !!(lifecycle && lifecycle.idempotent === true);
 	}
 
 	function taskStatus(row) {
@@ -1973,9 +2027,15 @@
 			instanceId: row.instanceId == null ? null : row.instanceId,
 			attempt: row.attempt == null ? 1 : row.attempt,
 			maxAttempts: row.maxAttempts == null ? 3 : row.maxAttempts,
+			idempotent: taskIdempotent(row),
 			leaseExpiresAt: row.leaseExpiresAt || null,
+			assignmentExpiresAt: row.assignmentExpiresAt || null,
 			startedAt: row.startedAt || null,
 			finishedAt: row.finishedAt || null,
+			cancelRequestedAt: row.cancelRequestedAt || null,
+			cancelReason: row.cancelReason || null,
+			stopIntent: row.stopIntent || null,
+			dispatchStaleRejects: row.dispatchStaleRejects == null ? 0 : row.dispatchStaleRejects,
 			configRevision: row.configRevision == null ? null : String(row.configRevision),
 			namespaceVarsRevision:
 				row.namespaceVarsRevision == null ? null : String(row.namespaceVarsRevision),
@@ -1990,7 +2050,22 @@
 				artifacts: clone((row.result && row.result.artifacts) || []),
 				error: row.result && row.result.error ? clone(row.result.error) : null,
 			},
-			attempts: clone(row.attempts || []),
+			attempts: (row.attempts || []).map((a) => ({
+				attempt: a.attempt,
+				nodeName: a.nodeName || "",
+				slot: a.slot == null ? -1 : a.slot,
+				phase: a.phase || "",
+				exitCode: a.exitCode == null ? null : a.exitCode,
+				error: a.error || null,
+				startedAt: a.startedAt || null,
+				finishedAt: a.finishedAt || null,
+				reapedAt: a.reapedAt || null,
+				reclaimReason: a.reclaimReason || a.reason || null,
+				durationSec:
+					a.startedAt && a.finishedAt && Date.parse(a.finishedAt) >= Date.parse(a.startedAt)
+						? Math.round((Date.parse(a.finishedAt) - Date.parse(a.startedAt)) / 1000)
+						: null,
+			})),
 		};
 	}
 
@@ -2011,6 +2086,7 @@
 				sourceRef: row.sourceRef || null,
 				parentRef: row.parentRef || null,
 				parentTaskId: row.parentTaskId || null,
+				rerunOf: row.rerunOf || null,
 				capability: {
 					name: row.capability,
 					version: row.capabilityVersion,
@@ -2980,15 +3056,15 @@
 	// This is a private, known-user preview fixture, NOT backend authentication.
 	const mockSession = "mock-preview-demo-session";
 	const loginAttempts = new Map();
-	function authResponse(body, code = 200, plainText = false) {
-		const text = JSON.stringify(body) + (plainText ? "\n" : "");
-		const type = (plainText ? "text/plain" : "application/json") + "; charset=utf-8";
+	function authResponse(body, code = 200) {
+		const text = JSON.stringify(body);
+		const type = "application/json; charset=utf-8";
 		if (typeof Response === "function") return new Response(text, { status: code, headers: { "Content-Type": type } });
 		const headers = new Map([["content-type", type]]);
 		return { status: code, ok: code >= 200 && code < 300, headers: { get: k => headers.get(k.toLowerCase()) || null, set: (k, v) => headers.set(k.toLowerCase(), v) }, json: async () => body, text: async () => text };
 	}
 	const identityError = (code, error) => authResponse({ error }, code);
-	const anonymous = () => authResponse({ error: "未登录" }, 401, true);
+	const anonymous = () => authResponse({ error: "未登录" }, 401);
 	const hasSession = () => !state.auth.loggedOut && String(document.cookie || "").split(";").some(c => c.trim() === "anotify_session=" + mockSession);
 	function sessionCookie(clear = false) {
 		const expires = new Date(clear ? 0 : Date.now() + 7 * 86400000).toUTCString();
@@ -4107,19 +4183,26 @@
 			return badRequest("name_immutable", "metadata.name 不可变");
 		}
 		// 内容面不可变（capability.md §3 / resource_capability.go·immutableCapabilitySpecPatch）：
-		// PATCH 只接 `spec.next` 与 `metadata.displayName`；写了别的 spec 键一律 400
+		// PATCH 只接 `spec.next` / `spec.join` 与 `metadata.displayName`；写了别的 spec 键一律 400
 		// immutable_field —— 静默忽略会让人以为改生效了，而部署 digest 根本没变。
-		// 改正文的合法路径是 **POST 新版本**（省略 metadata.version = 内容寻址）。
+		// next / join 不进 digest、可原地改（join: null = 清除）；改正文的合法路径是 POST 新版本。
 		const rejected = Object.keys(pbObject(body.spec) ? body.spec : {})
-			.filter((k) => k !== "next")
+			.filter((k) => k !== "next" && k !== "join")
 			.sort();
 		if (rejected.length) {
 			return badRequest(
 				"immutable_field",
-				"PATCH 只接受 spec.next 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec." +
+				"PATCH 只接受 spec.next / spec.join 与 metadata.displayName；内容不可变，改内容请提交新版本（POST）: spec." +
 					rejected.join(", spec."),
 			);
 		}
+		const applyJoin = (spec) => {
+			if (!pbObject(body.spec) || !("join" in body.spec)) return spec;
+			const next = clone(spec || {});
+			if (body.spec.join == null) delete next.join;
+			else next.join = clone(body.spec.join);
+			return next;
+		};
 		// 显式 metadata.version 只是定位（version 并非 PATCH 的写入面）：对不上任何已存在
 		// 版本就是 404，版本号本身永远不会被 PATCH 改掉。
 		const targeted =
@@ -4136,6 +4219,7 @@
 			if (pbObject(body.spec) && "next" in body.spec) {
 				archived.spec = Object.assign({}, clone(archived.spec || {}), { next: clone(body.spec.next) });
 			}
+			archived.spec = applyJoin(archived.spec);
 			if (body.metadata && "displayName" in body.metadata) row.displayName = body.metadata.displayName || "";
 			row.rv = nextRV();
 			return json(archivedVersionResource(row, archived, includeBody));
@@ -4143,6 +4227,7 @@
 		if (pbObject(body.spec) && "next" in body.spec) {
 			row.spec = Object.assign({}, clone(row.spec || {}), { next: clone(body.spec.next) });
 		}
+		row.spec = applyJoin(row.spec);
 		if (body.metadata && "displayName" in body.metadata) {
 			row.displayName = body.metadata.displayName || "";
 		}
@@ -4589,6 +4674,10 @@
 	// 事件入库 + 派发：fire 与 ingress 共用（去重、剪枝留痕、建任务）。
 	let taskSeq = 12;
 	function nextTaskName() {
+		for (const t of state.tasks) {
+			const m = /^tsk_mock_(\d+)$/.exec(t && t.name);
+			if (m && Number(m[1]) > taskSeq) taskSeq = Number(m[1]);
+		}
 		return "tsk_mock_" + ++taskSeq;
 	}
 	function recordEvent(ev) {
@@ -5009,6 +5098,51 @@
 		);
 	}
 
+	on("POST", /^\/v1\/namespaces\/([^/]+)\/tasks\/([^/]+)\/rerun$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
+		if (!row) return notFound("任务 ");
+		const body = ctx.body || {};
+		if (body.params != null) return badRequest("BadRequest", "重跑不接受 params（输入一律复制原任务）");
+		const version = body.version == null ? 0 : Number(body.version);
+		if (!Number.isInteger(version) || version < 0) {
+			return badRequest("BadRequest", "version 必须是 ≥0 的整数（0 = live）");
+		}
+		const cap = findCap(ns, row.capability);
+		if (!cap) return notFound("能力 ");
+		const target =
+			version === 0 ? cap : pbVersions(cap).find((v) => v.version === version) || null;
+		if (!target) return notFound("能力版本 ");
+		const created = {
+			ns: row.ns,
+			name: nextTaskName(),
+			traceUID: "trace_mock_" + (state.tasks.length + 1),
+			sequence: 1,
+			sourceRef: null,
+			parentRef: null,
+			parentTaskId: null,
+			rerunOf: row.name,
+			capability: row.capability,
+			capabilityVersion: target.version,
+			params: clone(row.params || {}),
+			phase: "pending",
+			attempt: 0,
+			maxAttempts: 3,
+			waitingReason: "waiting_for_slot",
+			nextAttemptAt: iso(now() + 5),
+			createdAt: isoNow(),
+			envDiagnostics: [],
+			result: { summary: null, artifacts: [], error: null },
+			attempts: [],
+		};
+		state.tasks.push(created);
+		extraTasks.push(created);
+		persistExtraTasks();
+		return json(taskResource(created));
+	});
+
 	// ===== 事件（ns 私有，只读资源 + 投递入口）=====
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/events$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
@@ -5082,6 +5216,46 @@
 		const want = requireNamespace(ctx.query);
 		if (want.err) return want.err;
 		return json(statsDoc(want.ns));
+	});
+
+	on("GET", /^\/v1\/orphans$/, (ctx) => {
+		const want = requireNamespace(ctx.query);
+		if (want.err) return want.err;
+		const olderThan = Number.parseInt(ctx.query.get("olderThan") || "", 10) || 3600;
+		const limit = Number.parseInt(ctx.query.get("limit") || "", 10) || 200;
+		const nowMs = Date.now();
+		const rows = state.tasks
+			.filter((row) => (want.ns === "*" || row.ns === want.ns) && row.phase === "pending")
+			.map((row) => {
+				const created = Date.parse(row.createdAt) || nowMs;
+				return {
+					id: row.name,
+					namespaceId: row.ns,
+					traceId: row.traceUID || "",
+					capabilityId: "cap_mock_" + String(row.capability || ""),
+					capability: row.capability || "",
+					version: row.capabilityVersion || 0,
+					phase: row.phase,
+					attempt: row.attempt || 0,
+					maxAttempts: row.maxAttempts || 3,
+					nodeId: null,
+					nodeName: "anode-1",
+					waitingReason: row.waitingReason || null,
+					idleSec: Math.max(0, Math.round((nowMs - created) / 1000)),
+					reason: "no_online_node",
+					nodeReason: "NodeOffline",
+				};
+			})
+			.filter((row) => row.idleSec >= olderThan)
+			.slice(0, limit);
+		return json({
+			orphans: rows,
+			count: rows.length,
+			olderThan: olderThan,
+			namespace: want.ns,
+			allScopes: want.ns === "*",
+			hint: "孤儿任务不会被自动清理：确认后用 POST /v1/namespaces/{ns}/tasks/{id}/abandon 显式处置",
+		});
 	});
 
 	on("GET", /^\/v1\/console\/events$/, (ctx) => {

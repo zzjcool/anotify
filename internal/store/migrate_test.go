@@ -3,12 +3,15 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/zzjcool/anotify/internal/artifact"
 )
 
 // TestParseMigrations 校验 schema.sql 的分块序列：编号连续、无重复、名字非空。
@@ -362,6 +365,62 @@ func TestMigrationPlaybookReleaseBackfill(t *testing.T) {
 	if release != "project-chain" {
 		t.Fatalf("重开改了回填值: %q", release)
 	}
+}
+
+// TestMigrationTaskBudgetBackfill 是块 19 的存量回填验收（#800）。
+//
+// 旧版本建行只写默认 3/0，新代码改为建行即钉住 spec：不回填的话，升级瞬间那些还没被 propose 过的
+// pending 行会按 3 次预算跑（spec 的 maxAttempts:1 正是「绝不重跑」的表达）；而 attempt>0 的行
+// 预算已在 grant 时钉住，回填它们等于追溯改写正在执行的任务。
+//
+// 造库方式是「跑完整迁移再把 19 的记账删掉」：块 19 是纯 DML，停在 18 的库与 head 结构完全一样。
+func TestMigrationTaskBudgetBackfill(t *testing.T) {
+	db, path := newTestDBFile(t)
+	nsID, _ := newTestNS(t, db)
+	one := 1
+	c := v4CapWith(t, db, &CapabilityVersion{
+		NamespaceID: nsID, Name: "legacy-budget", Version: 1,
+		Spec: artifact.Spec{
+			Params: json.RawMessage(`{}`),
+			Run:    artifact.Run{Entrypoint: "run.sh", Files: map[string]string{"run.sh": "#!/bin/sh\nexit 0\n"}},
+			Lifecycle: artifact.Lifecycle{
+				Idempotent:  true,
+				MaxAttempts: &one,
+			},
+		},
+	})
+	pending := v4Task(t, db, nsID, c, "tr_legacy_pending", "")
+	executed := v4Task(t, db, nsID, c, "tr_legacy_executed", "")
+	mustExec(t, db, `UPDATE tasks SET max_attempts = 3, idempotent = 0 WHERE id IN (?,?)`, pending.ID, executed.ID)
+	mustExec(t, db, `UPDATE tasks SET attempt = 1 WHERE id = ?`, executed.ID)
+	mustExec(t, db, `DELETE FROM schema_version WHERE version = ?`, headVersion)
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("open 记账停在 18 的库（块 19 应被应用）: %v", err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	if v, err := reopened.SchemaVersion(); err != nil || v != headVersion {
+		t.Fatalf("SchemaVersion = %d, %v; want %d", v, err, headVersion)
+	}
+	if got := taskBudget(t, reopened, pending.ID); got != [2]int{1, 1} {
+		t.Fatalf("在途 pending 行的预算没按钉住正文回填: %v, want [1 1]", got)
+	}
+	if got := taskBudget(t, reopened, executed.ID); got != [2]int{3, 0} {
+		t.Fatalf("已执行过的行被追溯改写: %v, want [3 0]", got)
+	}
+}
+
+func taskBudget(t *testing.T, db *DB, taskID string) [2]int {
+	t.Helper()
+	var got [2]int
+	if err := db.QueryRow(`SELECT max_attempts, idempotent FROM tasks WHERE id = ?`, taskID).
+		Scan(&got[0], &got[1]); err != nil {
+		t.Fatalf("read task budget %s: %v", taskID, err)
+	}
+	return got
 }
 
 // TestMigrationInstallPinnedTable 是块 8（安装时快照）的**老库就地迁移**验收：记账只到 7 的 v4 库 Open 上块 8、老回执的 pinned 读出来是 `[]`、重开幂等。

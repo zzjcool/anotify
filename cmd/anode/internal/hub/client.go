@@ -44,7 +44,8 @@ const (
 
 // 硬心跳（frame heartbeat）：**读循环卡在隧道里时唯一的自救手段**。keepalive 的 ping 只在
 // 控制帧还能收发时有效；隧道把**下行业务帧**丢掉而连接不报错时（#661）Read 会永久阻塞。
-// 判据 = 「发了一个等回执的帧，N 内一个下行帧都没来」，N = 2×LeaseRenewInterval（40s）。
+// 判据 = 「等回执的上行帧，它**配对的那条**回执 N 内没来」，N = 2×LeaseRenewInterval（40s）。
+// 业务拒绝是显式否定（accepted=false，见 protocol.LeaseReject*），不是链路故障（#791）。
 const (
 	defaultHeartbeatTimeout  = 2 * protocol.LeaseRenewInterval
 	defaultHeartbeatInterval = defaultHeartbeatTimeout / 4
@@ -118,10 +119,10 @@ type Client struct {
 	conn       *websocket.Conn
 	generation atomic.Uint64 // changes invalidate sends queued for an earlier connection
 
-	// lastFrame / awaitAck 是硬心跳的两个时刻（unixnano；0 = 本会话没有）；awaitAck 只在
-	// 下行帧到达时清零——那是「链路还在把字节送回来」的正向证据。
-	lastFrame atomic.Int64
-	awaitAck  atomic.Int64
+	// lastFrame / await* 是硬心跳的时刻（unixnano；0 = 本会话没有；每个等回执的上行帧一个槽）。
+	lastFrame   atomic.Int64
+	awaitRenew  atomic.Int64
+	awaitResult atomic.Int64
 }
 
 // New 校验 server 形状并装配客户端。
@@ -203,11 +204,11 @@ func checkContextErr(ctx context.Context, err error) error {
 	}
 }
 
-// Run 连接中枢并保持配置同步，直到 ctx 结束或认证被拒。
+// Run 连接中枢并保持配置同步，直到 ctx 结束或**身份被拒**。
 //
-// 断线/连接失败按有界指数退避重连（封顶 DefaultBackoffMax）；401/403 是终态
-// （令牌错重试没用，只会制造登录风暴）。每次连接（含重连）都重发 hello 全量
-// 对齐——中枢从不主动问节点。
+// 断线/连接失败按有界指数退避重连（封顶 DefaultBackoffMax）。终态只有身份类：401/403 与
+// welcome 之前的 close 1008（token 未知/name 不符/节点已删）；其余 close code（1013/1011/
+// 1006）是中枢暂时不行，退避重连即可（#590）。每次连接（含重连）都重发 hello 全量对齐。
 func (c *Client) Run(ctx context.Context) error {
 	if c.Handler == nil {
 		return errors.New("hub: 缺少 Handler")
@@ -323,6 +324,7 @@ func (c *Client) runSession(ctx context.Context) error {
 	conn.SetReadLimit(limit)
 	c.setConn(conn)
 	defer c.clearConn(conn)
+	c.resetHeartbeat()
 
 	// 保活 + 硬心跳：都与本会话同生共死（连接一断，两个循环也随之结束）。
 	pingCtx, stopPing := context.WithCancel(ctx)
@@ -359,15 +361,13 @@ func (c *Client) runSession(ctx context.Context) error {
 		if _, ok := frame.(*protocol.WelcomeFrame); ok {
 			welcomed = true
 		}
-		c.noteInbound()
+		c.noteInbound(frame)
 		c.dispatch(ctx, conn, frame)
 	}
 }
 
-// keepalive 定期发 WebSocket ping（见 pingInterval 的注释）。
-//
-// 发不出去 / 收不到 pong 就关掉这条连接：读循环随即报错退出，交给外层退避重连。
-// 不在这里重连，也不吞错——重连策略只有一处（runSession 的调用方）。
+// keepalive 定期发 ping（见 pingInterval）；发不出去/收不到 pong 就关连接，读循环随即退出，
+// 交给外层退避重连——重连策略只有一处（runSession 的调用方）。
 func (c *Client) keepalive(ctx context.Context, conn *websocket.Conn) {
 	t := time.NewTicker(pingInterval)
 	defer t.Stop()
@@ -380,6 +380,9 @@ func (c *Client) keepalive(ctx context.Context, conn *websocket.Conn) {
 			err := conn.Ping(pctx)
 			cancel()
 			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
 				c.logf("hub: ping 失败（连接已死，重连）: %v", err)
 				_ = conn.Close(websocket.StatusPolicyViolation, "ping timeout")
 				return
@@ -388,29 +391,58 @@ func (c *Client) keepalive(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-// noteInbound 记录「收到一帧」并清掉等待中的回执。
-func (c *Client) noteInbound() {
+// noteInbound 记录「收到一帧」，并只清掉这条帧对应的等待槽（按帧类型配对）。
+func (c *Client) noteInbound(frame any) {
 	c.lastFrame.Store(time.Now().UnixNano())
-	c.awaitAck.Store(0)
+	if slot := c.replySlot(frame); slot != nil {
+		slot.Store(0)
+	}
 }
 
 // noteAwaitAck 登记等待起点（不覆盖已有值：判据是「最早那个没回执的请求等了多久」）。
 func (c *Client) noteAwaitAck(frame any) {
-	if !expectsReply(frame) {
-		return
+	if slot := c.awaitSlot(frame); slot != nil {
+		slot.CompareAndSwap(0, time.Now().UnixNano())
 	}
-	c.awaitAck.CompareAndSwap(0, time.Now().UnixNano())
 }
 
-// expectsReply 报告上行帧是否**协议保证**有回执：只有 lease.renew→lease.ack、
-// task.result→result.ack、task.emit→emit.ack。单向事实（hello/applied/cancel.ack）
-// 算进来会让空闲连接被自己的心跳判死。
-func expectsReply(frame any) bool {
+// awaitSlot / replySlot 只按帧类型配对（#791）；task.emit 有独立的 30s 有界等待，具体 task/attempt 绑定由 runner 判定。
+func (c *Client) awaitSlot(frame any) *atomic.Int64 {
 	switch frame.(type) {
-	case *protocol.LeaseRenewFrame, *protocol.TaskResultFrame, *protocol.TaskEmitFrame:
-		return true
+	case *protocol.LeaseRenewFrame:
+		return &c.awaitRenew
+	case *protocol.TaskResultFrame:
+		return &c.awaitResult
 	}
-	return false
+	return nil
+}
+
+func (c *Client) replySlot(frame any) *atomic.Int64 {
+	switch frame.(type) {
+	case *protocol.LeaseAckFrame:
+		return &c.awaitRenew
+	case *protocol.ResultAckFrame:
+		return &c.awaitResult
+	}
+	return nil
+}
+
+// resetHeartbeat 复位所有时刻：上一代的「等回执」不能跨会话生效。
+func (c *Client) resetHeartbeat() {
+	c.lastFrame.Store(0)
+	for _, slot := range []*atomic.Int64{&c.awaitRenew, &c.awaitResult} {
+		slot.Store(0)
+	}
+}
+
+func (c *Client) oldestWait() int64 {
+	var oldest int64
+	for _, slot := range []*atomic.Int64{&c.awaitRenew, &c.awaitResult} {
+		if at := slot.Load(); at != 0 && (oldest == 0 || at < oldest) {
+			oldest = at
+		}
+	}
+	return oldest
 }
 
 // watchHeartbeat 是读循环的硬超时：等回执超时即断开重连。只在「有等待回执的上行帧」
@@ -431,7 +463,7 @@ func (c *Client) watchHeartbeat(ctx context.Context, conn *websocket.Conn) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			waiting := c.awaitAck.Load()
+			waiting := c.oldestWait()
 			if waiting == 0 {
 				continue
 			}
@@ -445,7 +477,7 @@ func (c *Client) watchHeartbeat(ctx context.Context, conn *websocket.Conn) {
 				lastText = fmt.Sprintf("最后收到帧于 %s 前",
 					time.Since(time.Unix(0, last)).Truncate(time.Millisecond))
 			}
-			c.logf("hub: 超过 %s 没收到任何下行帧（等回执已 %s，%s），主动断开重连",
+			c.logf("hub: 超过 %s 没收到配对回执（等回执已 %s，%s），主动断开重连",
 				timeout, waited.Truncate(time.Millisecond), lastText)
 			// CloseNow 而不是 Close：Close 要等对端的 close 帧（握手期 5s 级），
 			// 而这里的判据就是「对端不说话」——等它只会把重连推迟到判据失效之后。
@@ -455,10 +487,8 @@ func (c *Client) watchHeartbeat(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-// dispatch 分派一条下行帧。
-//
-// 慢操作（部署 GET、日志读盘、升级下载、取消收尾）放到 goroutine：一个慢 HTTP
-// 不能卡住同一条连接上的 lease.ack / result.ack / emit.ack 读取。
+// dispatch 分派一条下行帧：慢操作（部署 GET、日志读盘、升级下载、取消收尾）放 goroutine，
+// 一个慢 HTTP 不能卡住同一条连接上的 lease.ack / result.ack / emit.ack 读取。
 func (c *Client) dispatch(ctx context.Context, conn *websocket.Conn, frame any) {
 	switch f := frame.(type) {
 	case *protocol.WelcomeFrame:

@@ -21,6 +21,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -36,7 +37,6 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// Clock 是秒级时钟（测试注入）。
 type Clock func() int64
 
 // 会话层错误（供 G3 的 HTTP 层翻成 4xx/5xx；不冒充 store 哨兵）。
@@ -56,9 +56,9 @@ var (
 	ErrSendCanceled = errors.New("ws: 调用方在写帧前已取消")
 	// errProtocolViolation 表示对端发了方向错误的帧（断开连接）。
 	errProtocolViolation = errors.New("ws: 协议违例")
+	errIdentityRejected  = errors.New("ws: 节点身份被拒") // 只有它和 store.ErrNotFound 配 1008
 )
 
-// Option 是 Hub 的可选配置。
 type Option func(*Hub)
 
 // WithLogger 注入结构化 logger（默认 slog.Default()）。
@@ -126,6 +126,11 @@ type Hub struct {
 	sessions map[string]*Session // nodeID → session（同一节点只保留最新连接）
 	logs     map[string]*logRequest
 
+	// config.changed 兜底补推的 per-node 节流时刻 / 单轮闸门（config_notify.go）。
+	cfgNudgeMu   sync.Mutex
+	cfgNudgeAt   map[string]time.Time
+	cfgNudgeBusy sync.Mutex
+
 	steer      slotSteer       // 「这台节点刚说过这个能力没槽」的调度建议（#681，见 steer.go）
 	dispatched staleDispatches // 刚派出去的候选（#739，见 stale_dispatch.go）
 	blocked    noCandidates    // 派不出去的任务的告警节奏（#722，见 dispatch_blocked.go）
@@ -173,8 +178,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	sess := &Session{hub: h, conn: conn}
 	if err := h.handshake(r.Context(), sess); err != nil {
-		h.log.Warn("node handshake failed", "err", err)
-		_ = conn.Close(websocket.StatusPolicyViolation, "handshake failed")
+		code, reason := handshakeClose(err)
+		h.log.Warn("node handshake failed", "err", err, "close_code", int(code),
+			"retryable", code != websocket.StatusPolicyViolation)
+		_ = conn.Close(code, reason)
 		return
 	}
 	h.attach(sess)
@@ -230,7 +237,6 @@ func (h *Hub) session(nodeID string) *Session {
 	return h.sessions[nodeID]
 }
 
-// Online 报告节点当前是否有已认证连接。
 func (h *Hub) Online(nodeID string) bool { return h.session(nodeID) != nil }
 
 func (h *Hub) Revoke(nodeID, reason string) bool { // #619：下行投递（dispatch / deploy / upgrade / logs）只认这张内存会话表——不关连接，旧凭证仍能收到 task.dispatch 的 params 与 namespaceVars
@@ -253,6 +259,22 @@ func (h *Hub) Revoke(nodeID, reason string) bool { // #619：下行投递（disp
 	return true
 }
 
+// handshakeClose 把握手期错误翻成 (close code, reason)：close code 是节点唯一看得到的判据，
+// 而节点侧只把 welcome 之前的 1008 当身份被拒的**终态**（#323 的登录风暴取向）。所以 1008 只给
+// 身份错误；中枢自己的暂时性故障（单写者 SQLite 的 `database is locked`、写 welcome 失败）回
+// 1013——否则一次 5s 的写锁等待就把节点永久踢下线（#590）；首帧不是 hello/解码失败回 1002。
+// store.ErrNotFound 同样算身份类：握手路径上它只来自「节点行不在了」，锁等待/IO 不是它。
+func handshakeClose(err error) (websocket.StatusCode, string) {
+	switch {
+	case errors.Is(err, errIdentityRejected), errors.Is(err, store.ErrNotFound):
+		return websocket.StatusPolicyViolation, "handshake failed"
+	case errors.Is(err, errProtocolViolation):
+		return websocket.StatusProtocolError, "handshake failed: protocol"
+	default:
+		return websocket.StatusTryAgainLater, "handshake failed: retry"
+	}
+}
+
 // handshake 完成首帧 hello 的认证与状态落库，然后回 welcome。
 func (h *Hub) handshake(ctx context.Context, sess *Session) error {
 	readCtx, cancel := context.WithTimeout(ctx, h.helloTimeout)
@@ -263,16 +285,16 @@ func (h *Hub) handshake(ctx context.Context, sess *Session) error {
 	}
 	frame, err := protocol.Decode(data)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: 首帧解码: %v", errProtocolViolation, err)
 	}
 	hello, ok := frame.(*protocol.HelloFrame)
 	if !ok {
-		return errors.New("首帧必须是 hello")
+		return fmt.Errorf("%w: 首帧必须是 hello", errProtocolViolation)
 	}
 	if err := h.authenticate(ctx, sess, hello); err != nil {
 		return err
 	}
-	if err := h.applyHello(ctx, sess, hello); err != nil {
+	if err := h.applyHello(ctx, sess, hello, true); err != nil {
 		return err
 	}
 	if err := h.sendWelcome(ctx, sess); err != nil {
@@ -288,10 +310,10 @@ func (h *Hub) handshake(ctx context.Context, sess *Session) error {
 // 不允许「拿 A 的 token 报 B 的名字」。
 func (h *Hub) authenticate(ctx context.Context, sess *Session, hello *protocol.HelloFrame) error {
 	if strings.TrimSpace(hello.Token) == "" {
-		return errors.New("hello 缺少 token")
+		return fmt.Errorf("%w: hello 缺少 token", errIdentityRejected)
 	}
 	if strings.TrimSpace(hello.Name) == "" {
-		return errors.New("hello 缺少 name")
+		return fmt.Errorf("%w: hello 缺少 name", errIdentityRejected)
 	}
 	tokenHash := store.HashNodeToken(hello.Token)
 	node, err := h.db.GetNodeByTokenHash(ctx, tokenHash)
@@ -299,7 +321,7 @@ func (h *Hub) authenticate(ctx context.Context, sess *Session, hello *protocol.H
 		return err
 	}
 	if node.Name != hello.Name {
-		return errors.New("hello.name 与 token 所属节点不一致")
+		return fmt.Errorf("%w: hello.name 与 token 所属节点不一致", errIdentityRejected)
 	}
 	sess.nodeID = node.ID
 	sess.nodeName = node.Name
@@ -308,11 +330,17 @@ func (h *Hub) authenticate(ctx context.Context, sess *Session, hello *protocol.H
 	return nil
 }
 
-// applyHello 落一次 hello 上报（facts/能力/ns/本机配置）并处理槽位事实。
-//
-// rehello 走同一条路径：只更新事实，**不**因为重连而假定旧占用已回收
-// （旧 busy 只能被明确的 SlotObservation 或 cancel.ack 清掉）。
-func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.HelloFrame) error {
+// applyHello 落一次 hello 上报（facts/能力/ns/本机配置）并处理槽位事实。rehello 走同一
+// 条路径：只更新事实，不假定旧占用已回收（旧 busy 只能被节点事实或 cancel.ack 清掉）。
+func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.HelloFrame, firstOfConn bool) error {
+	// 会话纪元是「进程重连」的唯一判据：本连接的第一次 hello 才是新会话（同一连接的
+	// rehello != 旧进程已死）；从未 hello 过的节点（last_seen_at 空）没有旧绑定可对账。
+	prev, err := h.db.GetNode(ctx, sess.nodeID)
+	if err != nil {
+		return err
+	}
+	reconnected := firstOfConn && prev.LastSeenAt != nil
+	sess.protocolFeatures = append([]string(nil), hello.ProtocolFeatures...)
 	if err := h.db.RecordHello(ctx, sess.nodeID, hello.Facts, hello.Capabilities,
 		hello.Namespaces, hello.LocalVars, limitsToMap(hello.LocalLimits),
 		hello.AgentVersion, hello.AgentCommit); err != nil {
@@ -320,6 +348,23 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 	}
 	if err := h.db.UpdateNodeStatus(ctx, sess.nodeID, store.NodeStatusOnline); err != nil {
 		return err
+	}
+	// 空数组 = 本机什么都没持有；缺省 = 没有新断言（不动任何行）。打回 pending 的行由
+	// 紧随其后的 replayDeployments 重推（#797）。
+	var held map[string]bool
+	if hello.Capabilities != nil {
+		held = make(map[string]bool, len(hello.Capabilities))
+		for _, c := range hello.Capabilities {
+			if c.Digest != "" {
+				held[c.Digest] = true
+			}
+		}
+	}
+	if facts, err := h.db.ReconcileHeldDigestDeployments(ctx, sess.nodeID, held, h.Now()); err != nil {
+		return err
+	} else if facts.Reset > 0 || facts.Promoted > 0 {
+		h.log.Info("deployments reconciled against node-held digests",
+			"node_id", sess.nodeID, "reset_to_pending", facts.Reset, "promoted", facts.Promoted)
 	}
 	if hello.AppliedRevision != "" {
 		revision, err := strconv.ParseInt(strings.TrimPrefix(hello.AppliedRevision, "rev-"), 10, 64)
@@ -329,23 +374,17 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 			}
 		}
 	}
-	if err := h.applyInstances(ctx, sess.nodeID, hello.Instances); err != nil {
-		return err
-	}
-	return nil
+	return h.applyInstances(ctx, sess.nodeID, hello.Instances, reconnected)
 }
 
-// applyInstances 处理 hello / config.applied 附带的物理槽位事实。
-//
-// 规则（A3）：
+// applyInstances 处理 hello / config.applied 附带的物理槽位事实（A3）。
 //   - slot 必须 presence 且 ≥0（0 合法），缺失/负数/重复项不更新账本；
-//   - 申报的 slot 集合 upsert 成真实槽位（这是「本机有几格」，不是「哪格空闲」）；
-//   - Busy 三态原样交给 store.ReclaimStaleSlots：nil/缺 instances 都是未知，
-//     绝不折算成 idle；
-//   - **时间只采样一次**：upsert（写 node_instances.updated_at）与回收判据
-//     （ObservedAt）共用同一个 now。两处各采一次会让两次采样窗口内的合法 idle
-//     被当成旧快照静默丢弃（生产是微秒级窗口：节点明确回报空闲、中枢却不回收）。
-func (h *Hub) applyInstances(ctx context.Context, nodeID string, instances []protocol.HelloInstance) error {
+//   - 申报的 slot 集合 upsert 成真实槽位（「本机有几格」，不是「哪格空闲」）；
+//   - Busy 三态原样交给 store.ReclaimStaleSlots/ReclaimLostExecutions：nil/缺 instances
+//     都是未知，绝不折算成 idle；
+//   - **时间只采样一次**：upsert（updated_at）与回收判据（ObservedAt）共用同一个 now，
+//     否则窗口内的合法 idle 会被当成旧快照静默丢弃。
+func (h *Hub) applyInstances(ctx context.Context, nodeID string, instances []protocol.HelloInstance, reconnected bool) error {
 	if len(instances) == 0 {
 		return nil
 	}
@@ -377,6 +416,23 @@ func (h *Hub) applyInstances(ctx context.Context, nodeID string, instances []pro
 	if _, err := h.db.ReclaimStaleSlots(ctx, nodeID, observations, now); err != nil {
 		return err
 	}
+	lost, err := h.db.ReclaimLostExecutions(ctx, nodeID, reconnected, observations, now)
+	if err != nil {
+		return err
+	}
+	if lost.Executions > 0 || lost.Released > 0 || lost.Reservations > 0 || len(lost.Conflicts) > 0 {
+		h.log.Warn("node lost in-flight slots; reclaimed without waiting for lease TTL",
+			"node_id", nodeID, "reaped", lost.Executions, "released_without_fact", lost.Released,
+			"reservations", lost.Reservations, "conflicts", len(lost.Conflicts),
+			"requeued", len(lost.Requeued), "abandoned", len(lost.Abandoned),
+			"cancelled", len(lost.Cancelled))
+	}
+	for _, taskID := range lost.Abandoned {
+		h.dispatchTerminalOutcome(ctx, taskID)
+	}
+	for _, taskID := range lost.Cancelled {
+		h.dispatchTerminalOutcome(ctx, taskID)
+	}
 	return nil
 }
 
@@ -404,20 +460,31 @@ func (h *Hub) sendWelcome(ctx context.Context, sess *Session) error {
 }
 
 // DispatchOnce 扫描一批可派发任务，为每条任务**稳定**记录一个候选（assignment）并把
-// task.dispatch 推给在线节点。安全性/稳定性（R1-C2）：
-//   - 候选写入走 store.ProposeTaskAssignment：未到期的同 Task 提案原样返回（多 sweep 不 churn），
-//     到期才换绑定；派发**不授执行权**（没有 lease / attempt / token / slot，accept 后才 grant）。
-//   - ConfigRevision 与 welcome 同源（真实 node_configs.revision，不是 nodes.resource_version）：
-//     取错会让所有派发永远 stale。选点按预算余量排（#681，见 dispatchCandidates）。
+// task.dispatch 推给在线节点（R1-C2）：候选走 store.ProposeTaskAssignment（未到期原样返回，
+// 到期才换绑定；派发不授执行权）。ConfigRevision 与 welcome 同源（不是 resource_version）。
+// 选点按预算余量排（#681，见 dispatchCandidates）。
+//
+// 【同一未到期候选只发一次（#792 ①）】未到期提案在每个 sweep 都被原样返回（Reused），
+// 而派发循环是 250ms：照原样逐 tick 重发，节点每秒收到 4~5 条重复 dispatch（现场 1049 条
+// 「已在执行，忽略重复 dispatch」）。所以 (task, assignment) 记住「刚发给哪个会话、什么时候」，
+// 5s 窗口内不再重发，也不再为它跑候选查询；会话换了（重连）或窗口过了才补发一次——
+// 补发的仍是同一 assignment/proposedAttempt/窗口，不 churn 绑定。
+//
+// 【扫描带游标（#792 ③）】只取「最老的 limit 条」时，前 100 条里落不了地的任务会把
+// 后面可执行的新任务永久饿死；这里按 (created_at, id) 翻页、到底回到起点。
 func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 	now := h.Now()
-	tasks, err := h.db.ListDispatchableTasks(ctx, now, limit)
+	tasks, err := h.dispatchBatch(ctx, now, limit)
 	if err != nil {
 		return 0, err
 	}
-	dispatched := 0
-	configRevisions := map[string]string{}
 	memo := &store.DispatchBudgetMemo{} // 一次 sweep 内共享：机器/能力侧读不变，在飞候选按任务重算
+	return h.dispatchTasks(ctx, tasks, memo, now, map[string]string{}), nil
+}
+
+func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *store.DispatchBudgetMemo,
+	now int64, configRevisions map[string]string) int {
+	dispatched := 0
 	for _, task := range tasks {
 		if task.CancelRequestedAt != nil {
 			continue
@@ -515,7 +582,7 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 			break
 		}
 	}
-	return dispatched, nil
+	return dispatched
 }
 
 // dispatchCandidates 排本轮试点顺序（#681）：未到期的当前候选节点最前，然后「有余量 > 没余量」
@@ -585,6 +652,8 @@ func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			// 兜底补推 config.changed（#569）：写入口负责即时推送，这里补通知丢了的节点。
+			h.nudgeStaleConfigs(ctx)
 			if _, err := h.DispatchOnce(ctx, 100); err != nil {
 				h.log.Warn("dispatch sweep failed", "err", err)
 			}
@@ -593,10 +662,8 @@ func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 }
 
 // CancelTask 记录取消意图，并在任务仍在跑时按**完整历史绑定**把 task.cancel 推给
-// 执行它的节点（taskId+attempt+leaseId+slot）。
-//
-// pending 的取消由 store 直接终结（没有执行者，不需要 ack）；running 的终态由
-// cancel.ack（processGroupReaped=true）裁定——这里不假装释放槽位。
+// 执行它的节点（taskId+attempt+leaseId+slot）。pending 的取消由 store 直接终结；
+// running 的终态由 cancel.ack 裁定——这里不假装释放槽位。
 func (h *Hub) CancelTask(ctx context.Context, namespaceID, taskID, reason string, graceSec int) error {
 	if !protocol.CancelReason(reason).Valid() {
 		reason = string(protocol.CancelReasonUser)
@@ -725,11 +792,9 @@ func (h *Hub) Deploy(ctx context.Context, namespaceID, name string, version int,
 	return out, nil
 }
 
-// replayDeployments 在节点（重）连后重放**已明确请求**的未完成部署。
-//
-// 只发 state=pending 的行：这是「部署动作已经发生、节点当时离线」的补推，不是
-// 通用 reconciler（applied 不发、failed 不自动重试、也不因为 digest 不一致自己
-// 建意图）。
+// replayDeployments 在节点（重）连后重放未完成的部署：只发 state=pending 的行（applied
+// 不发、failed 不自动重试、也不自己建意图）。applied 行由 applyHello 的持有集对账打回
+// pending（#797），所以这里同时是「节点本地 GC 掉了中枢还要的产物」的补推路径。
 func (h *Hub) replayDeployments(ctx context.Context, sess *Session) error {
 	authorized, err := h.db.AuthorizedNamespaces(ctx, sess.nodeID)
 	if err != nil {
@@ -781,14 +846,10 @@ type LogsResult struct {
 	Structured bool
 }
 
-// RequestLogs 向执行过目标 attempt 的节点要一次日志回包。
-//
-// attempt>0 = 指定历史 attempt；attempt==0 = 任务当前 attempt；previous=true 时忽略
-// attempt 并取「上一次执行」（没有上一次 → Empty=true 的真空结果）。节点按
-// task_attempts 的历史 node 定位，不拿当前节点冒充另一次执行。
-//
-// tailLines/sinceSeconds 是**节点侧**的真实查询参数（共享 LogsRequestFrame 字段）：
-// 中枢只转发，不拼 raw、不重编号、不按 server 时钟二次过滤。
+// RequestLogs 向执行过目标 attempt 的节点要一次日志回包。attempt>0 = 指定历史 attempt；
+// attempt==0 = 当前 attempt；previous=true 取「上一次执行」（没有 → Empty=true）。
+// 节点按 task_attempts 的历史 node 定位，不拿当前节点冒充另一次执行。
+// tailLines/sinceSeconds 是**节点侧**查询参数：中枢只转发，不拼 raw、不重编号、不二次过滤。
 func (h *Hub) RequestLogs(ctx context.Context, namespaceID, taskID string, attempt int, previous bool, tailLines, sinceSeconds int, timeout time.Duration) (*LogsResult, error) {
 	task, err := h.db.GetTask(ctx, namespaceID, taskID)
 	if err != nil {
@@ -977,13 +1038,9 @@ func validateLogsResponse(frame *protocol.LogsResponseFrame, wantAttempt int) er
 }
 
 // detachSessionOnWriteFailure 在写失败时立刻下线该会话（读循环随后也会退出）。
-//
-// 两类「不是写失败」的错误必须放过，否则调用方就间接拥有了拆会话的权力：
-//   - ErrSessionClosed：连接本来就关了，没有可拆的东西；
-//   - ErrSendCanceled：调用方在写之前就取消/超时，**一帧都没写出去**（session.go 的
-//     入口 guard），节点连接本身完好——把这种错误当写失败会误关一条健康会话。
-//
-// 真实写失败（含写超时、EPIPE、协议层关闭）仍然关会话：那才是「这条连接已经不可用」。
+// 两类「不是写失败」的错误必须放过（否则调用方就间接拥有拆会话的权力）：ErrSessionClosed
+// （连接本来就关了）；ErrSendCanceled（写之前就取消，**一帧都没写出去**，连接完好）。
+// 真实写失败（写超时、EPIPE、协议层关闭）仍然关会话。
 func (h *Hub) detachSessionOnWriteFailure(sess *Session, err error) {
 	if errors.Is(err, ErrSessionClosed) || errors.Is(err, ErrSendCanceled) {
 		return
@@ -997,7 +1054,7 @@ func (h *Hub) detachSessionOnWriteFailure(sess *Session, err error) {
 // ns 默认值广播给节点。
 func (h *Hub) namespaceVarsFor(ctx context.Context, task *store.Task) map[string]string {
 	out := map[string]string{}
-	capability, err := h.db.GetCapabilityByID(ctx, task.NamespaceID, task.CapabilityID)
+	capability, err := h.db.GetCapabilityByIDIncludingDeleted(ctx, task.NamespaceID, task.CapabilityID)
 	if err != nil {
 		return out
 	}
@@ -1022,7 +1079,6 @@ func (h *Hub) namespaceSlug(ctx context.Context, namespaceID string) string {
 	return namespace.Slug
 }
 
-// limitsToMap 把协议 Limits 转成 config 的 map 形状（空 perCapability 不写）。
 func limitsToMap(limits protocol.Limits) map[string]any {
 	out := map[string]any{}
 	if limits.Total != 0 {
@@ -1038,7 +1094,6 @@ func limitsToMap(limits protocol.Limits) map[string]any {
 	return out
 }
 
-// nodeIDs 提取节点 id 列表。
 func nodeIDs(nodes []*store.Node) []string {
 	out := make([]string, 0, len(nodes))
 	for _, node := range nodes {

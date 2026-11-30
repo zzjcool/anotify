@@ -2,13 +2,15 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
 
-// ---------- Admin 查询（超管后台用） ----------
+// ErrLastAdmin 是「至少保留一个启用的超级管理员」的具名拒绝（#597），调用方映射成 409。
+var ErrLastAdmin = errors.New("store: 至少保留一个启用的超级管理员")
 
-// UserCount 返回用户总数（用于「首用户判定」与仪表盘）。
 func (d *DB) UserCount(ctx context.Context) (int64, error) {
 	var n int64
 	if err := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
@@ -17,7 +19,8 @@ func (d *DB) UserCount(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// AdminCount 返回 admin 角色用户数（用于防误删最后一个 admin）。
+// AdminCount 返回 admin 角色用户数（**含已禁用的**）。这是展示口径，不能当条件写判据：
+// 它既把已禁用的算成「还有别的 admin」，又跨了两次池操作（池 = 8），并发下失效（#597）。
 func (d *DB) AdminCount(ctx context.Context) (int64, error) {
 	var n int64
 	if err := d.QueryRowContext(ctx,
@@ -37,10 +40,7 @@ type UserWithStats struct {
 	SessionCount int64 `json:"sessionCount"`
 }
 
-// ListUsersWithStats 列出全部用户并附各用户的实体计数（管理后台用户页用）。
-// 按 created_at ASC 排序（首注册用户排最前，便于识别超管来源），末键用 rowid 破平局：
-// created_at 是秒级时间戳，同秒注册的两个用户若只按 created_at 排，谁在前由查询计划决定
-// （orderby_tiebreak_test.go 里登记过这一条；1461f7e4 的 42.5% 随机红是同形状）。
+// ListUsersWithStats 列出全部用户并附实体计数，created_at ASC + rowid 破平局（orderby_tiebreak_test.go）。
 func (d *DB) ListUsersWithStats(ctx context.Context) ([]*UserWithStats, error) {
 	rows, err := d.QueryContext(ctx,
 		`SELECT u.id, u.username, u.display_name, u.role, u.disabled, u.created_at,
@@ -66,17 +66,33 @@ func (d *DB) ListUsersWithStats(ctx context.Context) ([]*UserWithStats, error) {
 	return out, rows.Err()
 }
 
-// ListUsersWithStatsPage 是 ListUsersWithStats 的 keyset 分页版（#377）：同一排序
-// (created_at ASC, rowid ASC)。`afterID == ""` 表示第一页。
+// UserWithStatsByID 按 id 取单个用户并附实体计数（管理后台单用户详情）。
 //
-// 原查询只按 created_at 排序：同一秒创建的两个用户在翻页时没有稳定位置
-// （页边界可能重复或漏行），这里补破平局键。
-//
-// **破平局用 rowid 而不是 id**：id 是 `usr_` + crypto/rand，同一毫秒创建的两个用户
-// 谁在前由随机低位决定 —— 既违背「首注册用户排最前」（admin 常常是第一行），也让
-// 断言该语义的用例随机红（#377 复审实测 TestAdmin_ListUsers 42.5% 失败、基线 0/40）。
-// rowid 是插入序，稳定且与「注册先后」同义。游标形状不变（仍是 created_at + id），
-// 用 id 反查 rowid 只多一次唯一索引查找。
+// 计数口径必须和 ListUsersWithStats 逐字一致：同一份投影、同两条子查询。
+// 不存在返回 ErrNotFound。
+func (d *DB) UserWithStatsByID(ctx context.Context, id string) (*UserWithStats, error) {
+	var u UserWithStats
+	var disabled int
+	err := d.cachedQueryRowContext(ctx,
+		`SELECT u.id, u.username, u.display_name, u.role, u.disabled, u.created_at,
+		        (SELECT COUNT(*) FROM api_keys  k WHERE k.user_id = u.id),
+		        (SELECT COUNT(*) FROM sessions  s WHERE s.user_id = u.id)
+		 FROM users u
+		 WHERE u.id = ?`, id).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &disabled, &u.CreatedAt,
+			&u.KeyCount, &u.SessionCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get user with stats: %w", err)
+	}
+	u.Disabled = disabled != 0
+	return &u, nil
+}
+
+// ListUsersWithStatsPage 是 ListUsersWithStats 的 keyset 分页版（#377）：同一排序，
+// afterID == "" 表示第一页；破平局用 rowid（id 是随机串，同一毫秒创建的两个用户排序不稳定）。
 func (d *DB) ListUsersWithStatsPage(ctx context.Context, afterAt int64, afterID string, limit int) ([]*UserWithStats, error) {
 	query := `SELECT u.id, u.username, u.display_name, u.role, u.disabled, u.created_at,
 	        (SELECT COUNT(*) FROM api_keys  k WHERE k.user_id = u.id),
@@ -108,7 +124,6 @@ func (d *DB) ListUsersWithStatsPage(ctx context.Context, afterAt int64, afterID 
 	return out, rows.Err()
 }
 
-// SystemStats 是管理后台的系统级总览统计。
 type SystemStats struct {
 	UserCount      int64        `json:"userCount"`      // 用户总数
 	AdminCount     int64        `json:"adminCount"`     // 超管数
@@ -230,7 +245,7 @@ func (d *DB) SystemStats(ctx context.Context, sinceSec int64) (*SystemStats, err
 	return s, nil
 }
 
-// UpdateUserRole 更新某用户的角色（admin/member）。返回受影响行数（0=不存在）。
+// UpdateUserRole 是无条件写（0=不存在），只给 devseed 与测试；HTTP 后台必须走 Guarded 版。
 func (d *DB) UpdateUserRole(ctx context.Context, id, role string) (int64, error) {
 	res, err := d.ExecContext(ctx,
 		`UPDATE users SET role = ? WHERE id = ?`, role, id)
@@ -241,7 +256,7 @@ func (d *DB) UpdateUserRole(ctx context.Context, id, role string) (int64, error)
 	return n, nil
 }
 
-// UpdateUserDisabled 设置某用户的禁用状态。返回受影响行数（0=不存在）。
+// UpdateUserDisabled 同 UpdateUserRole，HTTP 后台必须走 UpdateUserDisabledGuarded。
 func (d *DB) UpdateUserDisabled(ctx context.Context, id string, disabled bool) (int64, error) {
 	v := 0
 	if disabled {
@@ -254,6 +269,58 @@ func (d *DB) UpdateUserDisabled(ctx context.Context, id string, disabled bool) (
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+// lastAdminGuard：「除目标外还有 ≥1 个启用的 admin」。口径必须是启用的（已禁用的进不了后台），
+// `role <> ?` 短路目标是 member 的情况。参数顺序：目标 id、RoleAdmin。
+const lastAdminGuard = `(role <> ? OR (SELECT COUNT(*) FROM users o ` +
+	`WHERE o.id <> ? AND o.role = ? AND o.disabled = 0) >= 1)`
+
+// UpdateUserRoleGuarded 改角色，并把「至少保留一个启用的 admin」合进**同一条** UPDATE：
+// 旧写法 AdminCount() → UpdateUserRole() 跳两次池操作，两个 admin 并发互降时两边都读到
+// 旧计数、两条 UPDATE 都落库 → 0 个 admin（#597）。单语句在 SQLite 里是原子的，后一个
+// 写者一定看到前一个的结果；提权不减少启用 admin 数，所以不加这个条件。
+func (d *DB) UpdateUserRoleGuarded(ctx context.Context, id, role string) error {
+	query := `UPDATE users SET role = ? WHERE id = ?`
+	args := []any{role, id}
+	if role == RoleMember {
+		query += ` AND ` + lastAdminGuard
+		args = append(args, RoleAdmin, id, RoleAdmin)
+	}
+	return d.execGuardedWrite(ctx, "update user role guarded", query, args, id)
+}
+
+// UpdateUserDisabledGuarded 同 UpdateUserRoleGuarded：禁用会留下 0 个启用 admin → ErrLastAdmin。
+func (d *DB) UpdateUserDisabledGuarded(ctx context.Context, id string, disabled bool) error {
+	v := 0
+	if disabled {
+		v = 1
+	}
+	query := `UPDATE users SET disabled = ? WHERE id = ?`
+	args := []any{v, id}
+	if disabled {
+		query += ` AND ` + lastAdminGuard
+		args = append(args, RoleAdmin, id, RoleAdmin)
+	}
+	return d.execGuardedWrite(ctx, "update user disabled guarded", query, args, id)
+}
+
+// execGuardedWrite 把「0 行」区分成 ErrNotFound / ErrLastAdmin；再读只决定状态码，不参与判定。
+func (d *DB) execGuardedWrite(ctx context.Context, op, query string, args []any, id string) error {
+	res, err := d.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	if _, err := d.GetUserByID(id); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("%s: re-read target: %w", op, err)
+	}
+	return ErrLastAdmin
 }
 
 // AdminGlobalMessages 是管理后台全局消息流的一行（跨用户）。
@@ -273,8 +340,11 @@ type AdminGlobalEvent struct {
 
 // ListGlobalEvents 列出全站最近事件（跨命名空间，按 created_at DESC）。limit 上限 500。
 func (d *DB) ListGlobalEvents(ctx context.Context, limit int) ([]*AdminGlobalEvent, error) {
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 {
 		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
 	}
 	rows, err := d.QueryContext(ctx,
 		`SELECT id, namespace_id, source, type, trace_id, COALESCE(delivery_id, ''), created_at
@@ -300,6 +370,9 @@ func (d *DB) ListGlobalEvents(ctx context.Context, limit int) ([]*AdminGlobalEve
 }
 
 // AdminSessionRow 是管理后台活跃会话总览的一行。
+//
+// ID 是**可公开**的会话标识（#589）：不再是 Cookie 值，管理员拿到它也冒充不了用户。
+// token_hash 刻意不在这里出现 —— 管理接口没有理由读凭据派生值。
 type AdminSessionRow struct {
 	ID         string `json:"id"`
 	UserID     string `json:"userId"`

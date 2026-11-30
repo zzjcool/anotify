@@ -161,6 +161,52 @@ func TestRegisterUserCreatesDefaultNamespace(t *testing.T) {
 	}
 }
 
+// TestOnlyFirstRegistrationCreatesDefaultNamespace 一套部署只有一个 `default`（#621）：
+// 首个注册建出它，之后注册的成员（两条路径都试）返回 nil 且库里不新增；所有人仍能访问它。
+func TestOnlyFirstRegistrationCreatesDefaultNamespace(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	alice := &User{ID: NewUserID(), Username: "alice", CreatedAt: Now()}
+	first, err := db.RegisterUser(ctx, alice)
+	if err != nil {
+		t.Fatalf("register alice: %v", err)
+	}
+	if first == nil || first.Slug != DefaultNamespaceSlug || first.Name != DefaultNamespaceName {
+		t.Fatalf("首个注册应建出 default，得到 %+v", first)
+	}
+
+	bob := &User{ID: NewUserID(), Username: "bob", CreatedAt: Now()} // 第二条走密码路径
+	if ns, err := db.RegisterUserWithPassword(ctx, bob, phcHash, Now()); err != nil {
+		t.Fatalf("register bob: %v", err)
+	} else if ns != nil {
+		t.Fatalf("第二个用户不该再建命名空间，得到 %+v", ns)
+	}
+	carol := &User{ID: NewUserID(), Username: "carol", CreatedAt: Now()}
+	if ns, err := db.RegisterUser(ctx, carol); err != nil {
+		t.Fatalf("register carol: %v", err)
+	} else if ns != nil {
+		t.Fatalf("第三个用户不该再建命名空间，得到 %+v", ns)
+	}
+
+	nss, err := db.ListNamespaces(ctx)
+	if err != nil {
+		t.Fatalf("list namespaces: %v", err)
+	}
+	if len(nss) != 1 || nss[0].ID != first.ID {
+		t.Fatalf("命名空间列表 = %+v, want 只有 %s", nss, first.ID)
+	}
+	if got, err := db.DefaultNamespaceID(ctx); err != nil || got != first.ID {
+		t.Fatalf("DefaultNamespaceID = (%q, %v), want %s", got, err, first.ID)
+	}
+	// 新用户落在 default 上不是越权（授权模型：全部署共用一个团队）。
+	for _, u := range []*User{alice, bob, carol} {
+		if err := db.AuthorizeNamespace(ctx, u.ID, first.ID); err != nil {
+			t.Fatalf("%s 访问共享 default 被拒: %v", u.Username, err)
+		}
+	}
+}
+
 // TestNamespaceCreateSeedsBuiltinsNot 反证：v4 新命名空间里 0 个能力（v3 的播种断言退役）。
 func TestNamespaceCreateSeedsBuiltinsNot(t *testing.T) {
 	db := newTestDB(t)
@@ -215,5 +261,33 @@ func TestNamespaceDeleteRequiresForceWhenNotEmpty(t *testing.T) {
 	}
 	if _, err := db.GetNamespace(ctx, nsID); err != nil {
 		t.Fatalf("被拒后命名空间应还在: %v", err)
+	}
+}
+
+func TestGetNamespaceBySlug(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	created, err := db.CreateNamespace(ctx, "slug-probe", "Slug Probe")
+	if err != nil {
+		t.Fatalf("create namespace: %v", err)
+	}
+	got, err := db.GetNamespaceBySlug(ctx, "slug-probe")
+	if err != nil {
+		t.Fatalf("get namespace by slug: %v", err)
+	}
+	if got.ID != created.ID || got.Slug != "slug-probe" || got.Name != "Slug Probe" ||
+		got.ResourceVersion != created.ResourceVersion || got.CreatedAt != created.CreatedAt {
+		t.Fatalf("按 slug 往返不一致: got %+v, want %+v", got, created)
+	}
+	if got.CapabilityCount != 0 || got.NodeCount != 0 || got.SourceCount != 0 || got.EdgeCount != 0 {
+		t.Fatalf("单行读只读身份列，计数必须恒 0: %+v", got)
+	}
+
+	if _, err := db.GetNamespaceBySlug(ctx, "no-such-slug"); !errors.Is(err, ErrNamespaceNotFound) {
+		t.Fatalf("不存在的 slug 应 ErrNamespaceNotFound, got %v", err)
+	}
+	if _, err := db.GetNamespaceBySlug(ctx, AllNamespaces); !errors.Is(err, ErrNamespaceRequired) {
+		t.Fatalf("%q 应 ErrNamespaceRequired, got %v", AllNamespaces, err)
 	}
 }
