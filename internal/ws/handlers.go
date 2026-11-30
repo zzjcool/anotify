@@ -133,8 +133,9 @@ func (h *Hub) handleReject(ctx context.Context, sess *Session, f *protocol.TaskR
 
 // handleRenew 处理 lease.renew：围绕同一个中枢 leaseId 续租，回 lease.ack。
 //
-// 授权全在 RenewLeaseAuthorized 事务里判（当前凭证/ns/归属/attempt+lease/未取消/
-// 未过期）。`expiry == now` 一律拒绝：到点的授权不得被一次续租复活。
+// 授权全在 RenewLeaseAuthorized 事务里判（当前凭证/ns/归属/attempt+lease/未取消/未过期），
+// `expiry == now` 一律拒绝。拒绝时回显式否定（accepted=false + reason），节点据此收敛执行；
+// 静默不回会让节点把业务拒绝当链路死亡、循环拆掉健康连接（#791）。
 func (h *Hub) handleRenew(ctx context.Context, sess *Session, f *protocol.LeaseRenewFrame) error {
 	if f.TaskID == "" || f.Attempt < 1 || f.LeaseID == "" {
 		return fmt.Errorf("%w: lease.renew 缺 task/attempt/lease", errProtocolViolation)
@@ -145,24 +146,65 @@ func (h *Hub) handleRenew(ctx context.Context, sess *Session, f *protocol.LeaseR
 			sess.close(websocket.StatusPolicyViolation, "node identity changed")
 			return nil
 		}
-		// 过期/取消/绑定不符：不发 ack（节点按最后一次 ACK + 本地 deadline 自行停止）。
-		h.log.Warn("renew rejected", "node_id", sess.nodeID, "task_id", f.TaskID, "err", err)
-		return nil
+		reason, final := rejectReason(err)
+		h.log.Warn("renew rejected", "node_id", sess.nodeID, "task_id", f.TaskID,
+			"reason", reason, "final", final, "err", err)
+		if !final {
+			return nil
+		}
+		if !sess.supportsLeaseReject() {
+			// 旧节点不认 accepted，会把零值 expiresAt 读成一次续租成功 ⇒ 对它保持旧契约（#791）。
+			h.log.Warn("renew rejected: node does not declare lease reject feature, staying silent",
+				"node_id", sess.nodeID, "task_id", f.TaskID, "reason", reason)
+			return nil
+		}
+		accepted := false
+		return sess.Send(ctx, &protocol.LeaseAckFrame{
+			Type:     protocol.FrameLeaseAck,
+			TaskID:   f.TaskID,
+			Attempt:  f.Attempt,
+			LeaseID:  f.LeaseID,
+			Accepted: &accepted,
+			Reason:   reason,
+		})
 	}
+	accepted := true
 	return sess.Send(ctx, &protocol.LeaseAckFrame{
 		Type:      protocol.FrameLeaseAck,
 		TaskID:    f.TaskID,
 		Attempt:   f.Attempt,
 		LeaseID:   f.LeaseID,
 		ExpiresAt: timeUnix(expiresAt),
+		Accepted:  &accepted,
 	})
+}
+
+// rejectReason 把确定性业务拒绝翻成 wire 原因码；final=false = 可重试的内部错误（不回帧）。漏一个 sentinel 就会复活 #791。
+func rejectReason(err error) (string, bool) {
+	switch {
+	case errors.Is(err, store.ErrLeaseMismatch),
+		errors.Is(err, store.ErrAttemptTokenInvalid),
+		errors.Is(err, store.ErrNamespaceRequired),
+		errors.Is(err, store.ErrEmitNamespaceDenied):
+		return protocol.LeaseRejectAuthorization, true
+	case errors.Is(err, store.ErrTaskNotRunning), errors.Is(err, store.ErrNotFound):
+		return protocol.LeaseRejectNotRunning, true
+	case errors.Is(err, store.ErrInvalidTransition),
+		errors.Is(err, store.ErrArtifactReference),
+		errors.Is(err, store.ErrArtifactPathInvalid),
+		errors.Is(err, store.ErrArtifactHashMismatch),
+		errors.Is(err, store.ErrArtifactTooLarge),
+		errors.Is(err, store.ErrArtifactConflict):
+		return protocol.LeaseRejectInvalid, true
+	}
+	return "", false
 }
 
 // handleResult 处理 task.result：分类授权写入 + 及时 ACK。
 //
-// ACK 纪律（C3b）：只有 store 明确返回 Recorded / Duplicate（当前认证身份 +
-// 当前绑定 + 全量保留事实一致）才回 result.ack{accepted:true}。任何 generic error
-// ——旧 attempt、过期租约、取消在飞、manifest 不匹配、任意内部错误——都**不 ACK**：节点会把「没有 ack」当成结果未被中枢接受，而不是被一条错误的 ack 骗过去。
+// ACK 纪律（C3b + #791）：Recorded / Duplicate 回 accepted=true；确定不会被接受的拒绝
+// （旧 attempt、过期租约、取消在飞、未知任务）回显式否定 accepted=false + reason，节点据此
+// 停止重发；可重试的内部错误仍然不 ACK，节点据「没有回执」重试。
 func (h *Hub) handleResult(ctx context.Context, sess *Session, f *protocol.TaskResultFrame) error {
 	if f.TaskID == "" || f.Attempt < 1 || f.LeaseID == "" {
 		return fmt.Errorf("%w: task.result 缺 task/attempt/lease", errProtocolViolation)
@@ -199,11 +241,30 @@ func (h *Hub) handleResult(ctx context.Context, sess *Session, f *protocol.TaskR
 			sess.close(websocket.StatusPolicyViolation, "node identity changed")
 			return nil
 		}
+		if errors.Is(err, store.ErrLeaseMismatch) || errors.Is(err, store.ErrInvalidTransition) ||
+			errors.Is(err, store.ErrTaskNotRunning) {
+			reaped, rerr := h.db.ReapSupersededResultAuthorized(ctx, sess.auth,
+				f.TaskID, f.Attempt, f.LeaseID, h.Now())
+			if rerr != nil {
+				h.log.Warn("superseded result reap failed", "node_id", sess.nodeID,
+					"task_id", f.TaskID, "attempt", f.Attempt, "err", rerr)
+			} else if reaped {
+				h.log.Info("superseded attempt reaped by its own result",
+					"task_id", f.TaskID, "attempt", f.Attempt)
+			}
+		}
 		h.log.Warn("result rejected", "node_id", sess.nodeID, "task_id", f.TaskID,
-			"attempt", f.Attempt, "err", err)
-		return nil
+			"attempt", f.Attempt, "reason", reason, "final", final, "err", err)
+		if !final {
+			return nil
+		}
+		return sess.Send(ctx, &protocol.ResultAckFrame{
+			Type: protocol.FrameResultAck, TaskID: f.TaskID, Attempt: f.Attempt,
+			Accepted: false, Reason: reason,
+		})
 	}
 	if disposition != store.TaskResultRecorded && disposition != store.TaskResultDuplicate {
+		// 未知 disposition 可能是将来的「可重试」，翻成终局否定会静默丢弃本可接受的结果（#791）。
 		h.log.Warn("result disposition not ackable", "task_id", f.TaskID, "disposition", disposition)
 		return nil
 	}
@@ -226,7 +287,7 @@ func (h *Hub) dispatchTerminalOutcome(ctx context.Context, taskID string) {
 		h.log.Warn("terminal outcome: read task failed", "task_id", taskID, "err", err)
 		return
 	}
-	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned {
+	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled {
 		if err := h.router.DispatchFailure(ctx, task); err != nil {
 			h.log.Warn("terminal outcome: failure backstop failed", "task_id", taskID, "err", err)
 		}
@@ -266,7 +327,8 @@ func (h *Hub) handleCancelAck(ctx context.Context, sess *Session, f *protocol.Ca
 			"attempt", f.Attempt, "reaped", f.ProcessGroupReaped, "err", err)
 		return nil
 	}
-	if task, err := h.db.GetTaskByID(ctx, f.TaskID); err == nil && task.Phase == store.TaskAbandoned {
+	if task, err := h.db.GetTaskByID(ctx, f.TaskID); err == nil &&
+		(task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled) {
 		h.dispatchTerminalOutcome(ctx, f.TaskID)
 	}
 	return nil

@@ -56,7 +56,7 @@
     background: var(--warn-soft);
     font-size: 12px;
     line-height: 1.5;
-    color: var(--warn);
+    color: var(--pill-warn-fg);
   }
   .nd-drift-ico {
     display: inline-flex;
@@ -86,6 +86,34 @@
   .nd-toolbar .input { max-width: 320px; min-width: 180px; }
   .nd-toolbar-count { color: var(--muted); font-size: 12px; margin-left: auto; font-variant-numeric: tabular-nums; }
   .nd-more-wrap { display: flex; justify-content: center; padding: 12px 0 2px; }
+
+  /* 登记向导：① 名字与环境 → ② 一条命令 → ③ 等待上线 */
+  .wg-head { display: flex; align-items: center; gap: 12px; }
+  .wg-head > .card-title { flex: 1; min-width: 0; }
+  .wg-steps { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.5; color: var(--faint); }
+  .wg-step { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .wg-step[aria-current="step"] { color: var(--text); font-weight: 600; }
+  .wg-step[data-state="done"] { color: var(--muted); }
+  .wg-step-n { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; border: 1px solid var(--line); border-radius: var(--r-full); background: var(--surface-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .wg-step[aria-current="step"] .wg-step-n { border-color: var(--accent); color: var(--accent); }
+  .wg-step[data-state="done"] .wg-step-n { border-color: var(--success); color: var(--success); }
+  .wg-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .wg-row .input { flex: 1; min-width: 0; }
+  .wg-ok { color: var(--success); font-weight: 700; }
+  .wg-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+  .wg-legend { margin-bottom: 8px; }
+  .wg-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .wg-opt { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--text); font-size: 13px; line-height: 1.4; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+  .wg-opt:hover { border-color: var(--line-strong); }
+  .wg-opt[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  .wg-opt-mark { flex: none; color: var(--accent); font-size: 11px; }
+  .wg-cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .wg-wait { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+  .wg-wait.is-online { color: var(--success); }
+  .wg-spin { width: 14px; height: 14px; flex: none; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: var(--r-full); animation: wg-spin 900ms linear infinite; }
+  .wg-wait.is-online .wg-spin, .wg-wait.is-timeout .wg-spin { animation: none; border-color: currentColor; }
+  @keyframes wg-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .wg-spin { animation: none; } }
 </style>
 {{end}}
 {{define "content"}}
@@ -94,26 +122,52 @@
     <div class="min-w-0"><h2 class="page-title">{{t "nodes.v4.title"}}</h2><p class="page-sub">{{t "nodes.v4.subtitle"}}</p></div>
     <div class="page-actions"><button id="nodes-refresh" class="btn btn-ghost" type="button">{{t "nodes.v4.refresh"}}</button><button id="node-register-btn" class="btn btn-primary" type="button">{{t "nodes.v4.register"}}</button></div>
   </div>
-  <section id="register-panel" class="card card-pad" hidden>
-    <div class="card-title">{{t "nodes.v4.register"}}</div>
-    <div class="field"><label class="field-label" for="reg-name">{{t "nodes.v4.name"}}</label><input id="reg-name" class="input" autocomplete="off" pattern="[a-z0-9][a-z0-9._-]{0,62}" placeholder="node-a" /></div>
-    <div class="c2-actions"><button id="reg-submit" class="btn" type="button">{{t "nodes.v4.create"}}</button><button id="reg-cancel" class="btn btn-ghost" type="button">{{t "nodes.v4.cancel"}}</button></div>
+  <section id="register-panel" class="card card-pad c2-stack" hidden>
+    <div class="wg-head"><div class="card-title">{{t "nodes.v4.register"}}</div><button id="reg-cancel" class="btn btn-ghost btn-sm" type="button">{{t "nodes.v4.cancel"}}</button></div>
+    <ol class="wg-steps">
+      <li class="wg-step" aria-current="step"><span class="wg-step-n">1</span>{{t "nodes.v4.wizard_step_env"}}</li>
+      <li class="wg-step"><span class="wg-step-n">2</span>{{t "nodes.v4.wizard_step_cmd"}}</li>
+      <li class="wg-step"><span class="wg-step-n">3</span>{{t "nodes.v4.wizard_step_wait"}}</li>
+    </ol>
+    <div class="field">
+      <label class="field-label" for="reg-name">{{t "nodes.v4.name"}}</label>
+      <div class="wg-row"><input id="reg-name" class="input" autocomplete="off" spellcheck="false" placeholder="{{t "nodes.v4.wizard_name_ph"}}" /><span id="reg-name-ok" class="wg-ok" hidden>✓</span></div>
+      <p id="reg-name-hint" class="c2-note">{{t "nodes.v4.wizard_name_hint"}}</p>
+    </div>
+    <fieldset class="wg-fieldset">
+      <legend class="field-label wg-legend">{{t "nodes.v4.wizard_env_legend"}}</legend>
+      <div id="reg-env" class="wg-opts"></div>
+    </fieldset>
+    <fieldset class="wg-fieldset">
+      <legend class="field-label wg-legend">{{t "nodes.v4.wizard_ns_legend"}}</legend>
+      <div id="reg-ns" class="wg-opts"></div>
+      <p id="reg-ns-hint" class="c2-note">{{t "nodes.v4.wizard_ns_hint"}}</p>
+    </fieldset>
+    <div class="c2-actions"><button id="reg-submit" class="btn btn-primary" type="button" disabled>{{t "nodes.v4.wizard_generate"}}</button></div>
     <div id="reg-error" class="c2-state" role="alert"></div>
   </section>
   <section id="reg-result" class="card card-pad c2-stack" hidden>
-    <div class="card-title">{{t "nodes.v4.token"}}</div><p class="c2-note">{{t "nodes.v4.token_warning"}}</p>
-    <div class="code-block"><div class="code-head"><span>{{t "nodes.v4.token"}}</span><button id="reg-token-copy" class="copy-btn" type="button">{{t "nodes.v4.copy"}}</button></div><pre class="code-body"><code id="reg-token"></code></pre></div>
-    <div class="code-block"><div class="code-head"><span>anode.yaml</span><button id="reg-yaml-copy" class="copy-btn" type="button">{{t "nodes.v4.copy"}}</button></div><pre class="code-body"><code id="reg-yaml"></code></pre></div>
-    <div class="code-block"><div class="code-head"><span>{{t "nodes.v4.bootstrap_title"}}</span><button id="reg-bootstrap-copy" class="copy-btn" type="button">{{t "nodes.v4.copy_bootstrap"}}</button></div><pre class="code-body"><code id="reg-bootstrap"></code></pre></div>
-    <p class="c2-note">{{t "nodes.v4.bootstrap_hint"}}</p>
-    <div class="code-block"><div class="code-head">{{t "nodes.v4.local_setup"}}</div><pre class="code-body"><code id="reg-install">anode install</code>
-<code id="reg-serve">anode serve</code>
-<code id="reg-emit">anode emit &lt;capability&gt; --data '{}'</code></pre></div>
-    <!-- #381：示例命令必须是**这个实例真的有**的能力（原写死 fixer，新实例跑不通）。
-         有真能力才展示命令；没有就把这行换成「先建一个能力」的入口。 -->
-    <div class="c2-actions"><button id="reg-emit-copy" class="btn btn-ghost btn-sm" type="button">{{t "nodes.v4.copy_emit"}}</button><a id="reg-emit-create" class="btn btn-ghost btn-sm" href="capabilities.html" hidden>{{t "nodes.v4.emit_create"}}</a></div>
-    <p class="c2-note" id="reg-emit-hint"></p>
-    <p class="c2-note">{{t "nodes.v4.setup_hint"}}</p><button id="reg-close" class="btn btn-ghost" type="button">{{t "nodes.v4.cancel"}}</button>
+    <ol class="wg-steps">
+      <li class="wg-step" data-state="done"><span class="wg-step-n">✓</span>{{t "nodes.v4.wizard_step_env"}}</li>
+      <li class="wg-step" aria-current="step"><span class="wg-step-n">2</span>{{t "nodes.v4.wizard_step_cmd"}}</li>
+      <li class="wg-step"><span class="wg-step-n">3</span>{{t "nodes.v4.wizard_step_wait"}}</li>
+    </ol>
+    <p id="reg-cmd-hint" class="c2-note">{{t "nodes.v4.wizard_cmd_hint"}}</p>
+    <div class="code-block"><div class="code-head"><span id="reg-cmd-title">{{t "nodes.v4.wizard_cmd_title"}}</span><button id="reg-bootstrap-copy" class="copy-btn" type="button">{{t "nodes.v4.wizard_copy_cmd"}}</button></div><pre class="code-body wg-cmd"><code id="reg-bootstrap"></code></pre></div>
+    <p id="reg-env-hint" class="c2-note" hidden></p>
+    <p class="c2-note">{{t "nodes.v4.token_warning"}}</p>
+    <details class="devf" id="reg-manual">
+      <summary><span>{{t "nodes.v4.wizard_manual"}}</span><span class="devf-hint">{{t "nodes.v4.wizard_manual_hint"}}</span></summary>
+      <div class="devf-body">
+        <div class="code-block"><div class="code-head"><span>{{t "nodes.v4.token"}}</span><button id="reg-token-copy" class="copy-btn" type="button">{{t "nodes.v4.copy"}}</button></div><pre class="code-body"><code id="reg-token"></code></pre></div>
+        <div class="code-block"><div class="code-head"><span>anode.yaml</span><button id="reg-yaml-copy" class="copy-btn" type="button">{{t "nodes.v4.copy"}}</button></div><pre class="code-body"><code id="reg-yaml"></code></pre></div>
+        <div class="code-block"><div class="code-head">{{t "nodes.v4.wizard_manual_setup"}}</div><pre class="code-body"><code id="reg-install">anode install</code>
+<code id="reg-serve">anode serve</code></pre></div>
+      </div>
+    </details>
+    <div id="reg-wait" class="wg-wait"><span class="wg-spin" aria-hidden="true"></span><span id="reg-wait-text"></span></div>
+    <p id="reg-wait-note" class="c2-note" role="status" hidden></p>
+    <div class="c2-actions"><button id="reg-close" class="btn btn-ghost" type="button">{{t "nodes.v4.wizard_later"}}</button><a id="reg-open-node" class="btn btn-primary" href="nodes.html" hidden>{{t "nodes.v4.wizard_open"}}</a></div>
   </section>
   <section class="card"><div id="nodes-skel" class="card-pad c2-note">{{t "nodes.v4.loading"}}</div><!-- #377：搜索只过滤已加载的页（不重新请求） --><div class="nd-toolbar"><input id="nodes-search" class="input" type="search" autocomplete="off" placeholder="{{t "paging.search_ph"}}" aria-label="{{t "paging.search_ph"}}" /><span id="nodes-count" class="nd-toolbar-count" aria-live="polite"></span></div><div id="nodes-list" aria-live="polite"></div><div id="nodes-more-wrap" class="nd-more-wrap" hidden><button id="nodes-load-more" class="btn btn-ghost" type="button">{{t "paging.load_more"}}</button></div></section>
 </div></div>
@@ -212,73 +266,193 @@
   const message = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
   const errorText = e => e.status === 409 && e.reason === 'resource_version_conflict' ? t('stale') : t('error') + ': ' + (e.reason || '') + ' ' + e.message;
   const write = (path, body, method = 'PUT') => A.api(path, { method, body: JSON.stringify(body) });
-  /* #381：节点登记后的示例 emit 命令必须指向**本实例真实存在**的能力。
-   * 节点跑在哪个 namespace 由上方的 anode.yaml 决定（namespaces: [default]），
-   * 所以先按 default 找；default 没有再看用户当前在看的 namespace（他可能把能力
-   * 建在别处）。都没找到就不编一条跑不通的命令，改成「先建一个能力」的入口。
-   * 单页能力上限 500（与 capabilities 页同口径），只取第一个，不把全量拉进内存。 */
-  /* #381 rework（rev-397）：这里原来有一个 `emitNames` Map 做缓存，但注释写的是
-     「每次打开面板都重算」—— 两者相反。缓存永不失效的后果：先开面板（报「还没有
-     能力」）→ 去建一个能力 → 回来再开，仍是「还没有能力」，只有整页刷新才对。
-     面板每次打开都要显示当前真相，所以不缓存。 */
-  async function firstCapability(ns) {
-    let name = '';
-    try {
-      const doc = await A.api('/v1/namespaces/' + encodeURIComponent(ns) + '/capabilities?limit=500');
-      const items = Array.isArray(doc && doc.items) ? doc.items : [];
-      const hit = items.find(c => c && c.metadata && typeof c.metadata.name === 'string' && c.metadata.name);
-      if (hit) name = hit.metadata.name;
-    } catch { name = ''; /* 取不到能力不编造，走「先建一个」分支 */ }
-    return name;
+  /* 登记向导：① 名字 + 环境 → ② **一条**匹配环境的命令 → ③ 等它连上来。
+     手工路径（yaml / install / serve）收进折叠：并排摆四条路径等于让新手猜。
+     令牌先写 0600 文件再传 --token-file：走 argv 会进 shell 历史与 ps。 */
+  const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+  let REG_ENV = 'user', REG_NS = ['*'], REG_NS_OPTIONS = [], REG_NS_LOADED = false, REG_BUSY = false;
+  let createdName = '', createdNs = '', pollTimer = 0, pollSeq = 0, pollName = '', pollStart = 0;
+  const envLabel = env => env === 'root' ? t('wizard_env_root') : env === 'download' ? t('wizard_env_download') : t('wizard_env_user');
+  function paintName() {
+    const raw = $('reg-name').value.trim(), ok = NAME_RE.test(raw);
+    $('reg-name-ok').hidden = !ok;
+    $('reg-name-hint').textContent = ok || !raw ? t('wizard_name_hint') : t('wizard_name_invalid');
+    $('reg-name-hint').classList.toggle('is-error', !ok && !!raw);
+    if (!REG_BUSY) $('reg-submit').disabled = !ok;
   }
-  async function renderEmit() {
-    const primary = 'default';
-    let cap = await firstCapability(primary);
-    const current = A.readScope && A.readScope() ? A.readScope().namespace : '';
-    if (!cap && current && current !== primary) cap = await firstCapability(current);
-    const line = $('reg-emit'), copy = $('reg-emit-copy'), create = $('reg-emit-create'), hint = $('reg-emit-hint');
-    if (cap) {
-      line.textContent = "anode emit " + cap + " --data '{}'";
-      line.hidden = false; copy.hidden = false; create.hidden = true;
-      hint.textContent = t('emit_hint').replace('{cap}', cap);
-    } else {
-      line.hidden = true; copy.hidden = true; create.hidden = false;
-      hint.textContent = t('emit_none');
+  /* 环境与命名空间是「可选中的方块」（aria-pressed）：没有表单提交，选中即生效。 */
+  function paintEnv() {
+    const box = $('reg-env'); box.replaceChildren();
+    for (const env of ['user', 'root', 'download']) {
+      const active = REG_ENV === env, b = make('button', 'wg-opt');
+      b.type = 'button'; b.setAttribute('id', 'reg-env-' + env); b.dataset.env = env;
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      b.append(make('span', 'wg-opt-mark', active ? '●' : '○'), make('span', null, envLabel(env)));
+      b.onclick = () => { REG_ENV = env; paintEnv(); if (!$('reg-result').hidden) paintCommand(); };
+      box.append(b);
     }
+  }
+  function paintNs() {
+    const box = $('reg-ns'); box.replaceChildren();
+    const chip = (value, label) => {
+      const active = REG_NS.includes(value), b = make('button', 'wg-opt');
+      b.type = 'button'; b.dataset.ns = value; b.setAttribute('id', 'reg-ns-' + (value === '*' ? 'all' : value));
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      b.append(make('span', 'wg-opt-mark', active ? '●' : '○'), make('span', null, label));
+      b.onclick = () => {
+        if (value === '*') REG_NS = ['*'];
+        else {
+          // 去掉通配是「开始收窄」；一个都不剩时回到「全部」（空列表在中枢侧是非法请求）。
+          const rest = REG_NS.filter(v => v !== '*' && v !== value);
+          REG_NS = active ? (rest.length ? rest : ['*']) : rest.concat(value);
+        }
+        paintNs();
+      };
+      box.append(b);
+    };
+    chip('*', t('wizard_ns_all'));
+    for (const ns of REG_NS_OPTIONS) chip(ns, ns);
+    if (!REG_NS_OPTIONS.length) box.append(make('span', 'c2-note', REG_NS_LOADED ? t('wizard_ns_none') : t('wizard_ns_loading')));
+  }
+  /* 令牌先写进 ./anode.token 再经 --token-file 传给脚本：放进命令行会进 shell 历史与 ps。
+     root / 容器必须带 --no-systemd：系统服务要写 User=<安装者>，root 直跑时那个身份不存在。 */
+  const tokenLine = token => "umask 077; printf '%s' '" + String(token).replace(/'/g, "'\\''") + "' > ./anode.token";
+  function installCommand(name, token) {
+    const origin = location.origin, args = ['--name', name, '--server', origin, '--token-file', './anode.token'];
+    // 系统服务要写 User=<安装者>；root 直跑又没有 SUDO_USER 时那个身份不存在，脚本会拒绝。
+    if (REG_ENV === 'root') args.push('--no-systemd');
+    if (REG_ENV === 'download') args.push('--prefix', '~/anode', '--no-systemd');
+    return tokenLine(token) + '\ncurl -fsSL ' + origin + '/install-anode.sh | sh -s -- ' + args.join(' ');
+  }
+  /* 手工安装用的本机配置：与安装脚本写出的形状一致（listen/vars 留空 = 默认值），
+     这样「先存 yaml 再跑命令」不会因为两份配置不一致而被拒绝覆盖。 */
+  function manualYaml(name, token) {
+    const server = location.origin.replace(/^http/, 'ws');
+    return 'name: ' + JSON.stringify(name) + '\nserver: ' + JSON.stringify(server) + '\ntoken: ' + JSON.stringify(token) +
+      '\nnamespaces: ' + JSON.stringify(REG_NS) + '\nlisten: ""\nvars: {}\n';
+  }
+  function paintCommand() {
+    const name = $('reg-name').value.trim() || createdName;
+    const token = $('reg-token').textContent;
+    $('reg-bootstrap').textContent = installCommand(name, token);
+    $('reg-cmd-title').textContent = t('wizard_cmd_title').replace('{name}', name);
+    const hint = REG_ENV === 'root' ? t('wizard_hint_root') : REG_ENV === 'download' ? t('wizard_hint_download') : '';
+    $('reg-env-hint').textContent = hint; $('reg-env-hint').hidden = !hint;
+  }
+  const clock = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  function stopPoll() { pollSeq += 1; if (pollTimer) { clearTimeout(pollTimer); pollTimer = 0; } }
+  function paintWait(text, state) {
+    $('reg-wait').hidden = false;
+    $('reg-wait').classList.remove('is-online', 'is-timeout');
+    if (state) $('reg-wait').classList.add(state);
+    $('reg-wait-text').textContent = text;
+  }
+  async function pollTick(seq) {
+    if (seq !== pollSeq || $('reg-result').hidden) return;
+    const elapsed = Math.floor((Date.now() - pollStart) / 1000);
+    paintWait(t('wizard_waiting').replace('{name}', pollName).replace('{elapsed}', clock(elapsed)));
+    try {
+      const res = await A.api('/v1/nodes/' + encodeURIComponent(pollName));
+      if (seq !== pollSeq) return;
+      const node = A.model.node(res), online = node.status.online === true;
+      if (online) {
+        paintWait(t('wizard_online').replace('{name}', pollName).replace('{host}', node.status.hostname || '—').replace('{os}', node.status.os || '—').replace('{arch}', node.status.arch || '—'), 'is-online');
+        $('reg-open-node').hidden = false;
+        if (!(node.effectiveNamespaces || []).length) {
+          $('reg-wait-note').hidden = false;
+          $('reg-wait-note').textContent = t('wizard_no_namespaces');
+        }
+        stopPoll();
+        return;
+      }
+    } catch { /* 一次读不到不算失败：网络抖动就继续等，超时由下面的上限兜底 */ }
+    if (seq !== pollSeq) return;
+    if (Date.now() - pollStart >= 600000) {
+      paintWait(t('wizard_timeout').replace('{hub}', location.origin), 'is-timeout');
+      stopPoll();
+      return;
+    }
+    pollTimer = setTimeout(() => pollTick(seq), 3000);
+  }
+  function startPoll(name) {
+    stopPoll(); pollName = name; pollStart = Date.now();
+    $('reg-open-node').hidden = true; $('reg-wait-note').hidden = true;
+    pollTick(pollSeq);
   }
   const showToken = (name, token) => {
     if (typeof token !== 'string' || !token) throw new Error('Invalid NodeToken response');
     $('register-panel').hidden = true; $('reg-result').hidden = false;
     $('reg-token').textContent = token;
-    const server = location.origin.replace(/^http/, 'ws');
-    $('reg-yaml').textContent = 'name: ' + JSON.stringify(name) + '\nserver: ' + JSON.stringify(server) + '\ntoken: ' + JSON.stringify(token) + '\nnamespaces: [default]\nlisten: tcp://127.0.0.1:0\nvars: {}\nlimits:\n  total: 1\n  perCapability: {}\n';
-    // 一条命令安装：server 用 location.origin（脚本自己归一化 http(s)→ws(s)）；不让用户加 sudo，脚本自己探测提权。
-    $('reg-bootstrap').textContent = 'curl -fsSL ' + location.origin + '/install-anode.sh | sh -s -- --name ' + name + ' --server ' + location.origin + ' --token ' + token;
-    // 能力列表可能变了（刚建过），每次打开面板都重算。
-    renderEmit();
+    $('reg-yaml').textContent = manualYaml(name, token);
+    $('reg-install').textContent = 'anode install --prefix ~/anode --name ' + name + ' --server ' + location.origin + ' --token-file ./anode.token';
+    $('reg-serve').textContent = 'anode serve --config ~/anode/etc/anode/anode.yaml --data ~/anode/var/lib/anode';
+    $('reg-open-node').href = 'node.html?id=' + encodeURIComponent(name);
+    paintCommand();
+    startPoll(name);
   };
-  const clearToken = () => { $('reg-token').textContent = ''; $('reg-yaml').textContent = ''; $('reg-bootstrap').textContent = ''; $('reg-result').hidden = true; };
-  let createdName = '';
-  $('node-register-btn').onclick = () => { clearToken(); createdName = ''; $('register-panel').hidden = false; message('reg-error', ''); $('reg-name').focus(); };
-  $('reg-cancel').onclick = $('reg-close').onclick = () => { clearToken(); $('register-panel').hidden = true; };
-  for (const id of ['token', 'yaml', 'bootstrap', 'emit']) $('reg-' + id + '-copy').onclick = () => A.copyText($('reg-' + id + '-copy'), () => $('reg-' + id).textContent);
-  $('reg-submit').onclick = async () => {
-    const name = $('reg-name').value.trim(); if (!/^[a-z0-9][a-z0-9._-]{0,62}$/.test(name)) { message('reg-error', t('name') + ': ^[a-z0-9][a-z0-9._-]{0,62}$', true); return; }
-    $('reg-submit').disabled = true; clearToken(); message('reg-error', t('loading'));
+  const clearToken = () => {
+    stopPoll(); pollName = '';
+    $('reg-token').textContent = ''; $('reg-yaml').textContent = ''; $('reg-bootstrap').textContent = '';
+    $('reg-install').textContent = 'anode install'; $('reg-serve').textContent = 'anode serve';
+    $('reg-result').hidden = true; $('reg-wait-note').hidden = true; $('reg-open-node').hidden = true;
+  };
+  async function openWizard() {
+    clearToken(); createdName = ''; createdNs = '';
+    $('register-panel').hidden = false; message('reg-error', ''); $('reg-name').value = '';
+    REG_NS = ['*']; REG_NS_LOADED = false;
+    paintEnv(); paintNs(); paintName();
+    $('reg-name').focus();
     try {
-      if (createdName !== name) {
-        await write('/v1/nodes', { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name }, spec: {} }, 'POST'); createdName = name;
+      const doc = await A.api('/v1/namespaces?limit=500');
+      const items = Array.isArray(doc && doc.items) ? doc.items : [];
+      REG_NS_OPTIONS = items.map(r => r && r.metadata && r.metadata.name).filter(n => typeof n === 'string' && n).sort();
+    } catch { REG_NS_OPTIONS = []; /* 读不到命名空间不是阻塞：默认「全部」照样能登记 */ }
+    REG_NS_LOADED = true; paintNs();
+  }
+  $('node-register-btn').onclick = () => { openWizard(); };
+  $('reg-name').oninput = paintName;
+  $('reg-name').onkeydown = event => { if (event.key === 'Enter' && !$('reg-submit').disabled) $('reg-submit').onclick(); };
+  $('reg-cancel').onclick = $('reg-close').onclick = () => { clearToken(); $('register-panel').hidden = true; };
+  for (const id of ['token', 'yaml', 'bootstrap']) $('reg-' + id + '-copy').onclick = () => A.copyText($('reg-' + id + '-copy'), () => $('reg-' + id).textContent);
+  $('reg-submit').onclick = async () => {
+    const name = $('reg-name').value.trim();
+    if (!NAME_RE.test(name)) { paintName(); return; }
+    REG_BUSY = true; $('reg-submit').disabled = true; clearToken();
+    message('reg-error', t('wizard_creating'));
+    try {
+      const namespaces = REG_NS.slice(), key = namespaces.join(',');
+      if (createdName !== name || createdNs !== key) {
+        await write('/v1/nodes', { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name }, spec: { namespaces } }, 'POST');
+        createdName = name; createdNs = key;
       }
       const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST');
       if (response.kind !== 'NodeToken' || response.node?.name !== name) throw new Error('Invalid NodeToken response');
+      message('reg-error', '');
       showToken(name, response.token); await loadNodes();
-    } catch (e) { message('reg-error', errorText(e), true); } finally { $('reg-submit').disabled = false; }
+    } catch (e) {
+      if (e.status === 409 && e.reason === 'AlreadyExists') message('reg-error', t('wizard_name_taken').replace('{name}', name), true);
+      else message('reg-error', errorText(e), true);
+    } finally { REG_BUSY = false; paintName(); }
   };
   async function rotate(name) {
     if (!(await A.confirmDanger({ body: t('rotate_confirm').replace('{name}', name) }))) return;
     clearToken();
     try { const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST'); showToken(name, response.token); await loadNodes(); }
     catch (e) { A.toast(errorText(e), 'error'); }
+  }
+  /* 详情页「重新安装」入口：先二次确认（换令牌 = 踢掉在线节点）再进第 2 步。 */
+  async function reinstall(name) {
+    if (!name) return;
+    clearToken(); $('register-panel').hidden = true;
+    if (!(await A.confirmDanger({ body: t('wizard_reinstall_confirm').replace('{name}', name) }))) { $('register-panel').hidden = false; paintName(); return; }
+    REG_BUSY = true;
+    try {
+      const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST');
+      if (response.kind !== 'NodeToken' || response.node?.name !== name) throw new Error('Invalid NodeToken response');
+      $('reg-name').value = name; createdName = name; createdNs = '';
+      showToken(name, response.token); await loadNodes();
+    } catch (e) { $('register-panel').hidden = false; message('reg-error', errorText(e), true); }
+    finally { REG_BUSY = false; }
   }
   /* ---------- ND-1：状态用徽章，版本号拆成两个 KV，未知值不再显示裸 `?` ---------- */
   const unk = () => x('unknown');
@@ -363,8 +537,14 @@
       row.lastChild.append(actionMenu([{ label: t('rotate'), act: 'rotate', danger: true, run: () => rotate(n.name) }]));
       $('nodes-list').appendChild(row);
     }
-    if (!NODES.length) $('nodes-list').appendChild(make('div', 'empty', t('empty')));
-    else if (!rows.length) $('nodes-list').appendChild(make('div', 'empty', A.t("paging.no_match")));
+    if (!NODES.length) {
+      const box = make('div', 'empty');
+      box.append(make('span', null, t('empty')));
+      const start = make('button', 'btn btn-sm btn-ghost', t('register'));
+      start.type = 'button'; start.onclick = openWizard;
+      box.append(start);
+      $('nodes-list').appendChild(box);
+    } else if (!rows.length) $('nodes-list').appendChild(make('div', 'empty', A.t("paging.no_match")));
     /* 用 hidden 属性：.nd-more-wrap 自带 display:flex，.hidden class 会被它盖掉。 */
     $('nodes-more-wrap').hidden = !NODES_MORE;
     $('nodes-count').textContent = A.t("paging.showing").replace('{n}', String(rows.length));
@@ -388,7 +568,11 @@
   $('nodes-refresh').onclick = loadNodes;
   /* IA（#436）：节点页只负责节点列表。命名空间 vars 在 namespaces.html，
      系统保留期在 admin.html —— 本页不再请求那两份配置，也不再是它们的宿主。 */
-  async function boot() { await loadNodes(); }
+  async function boot() {
+    await loadNodes();
+    const reinstallName = new URLSearchParams(location.search).get('reinstall') || '';
+    if (reinstallName) await reinstall(reinstallName);
+  }
   boot();
 })();
 </script>

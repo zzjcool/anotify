@@ -476,3 +476,51 @@ func TestAddUnitPathRewritesUnitAndRecord(t *testing.T) {
 		t.Fatalf("没有记录时 path add 没报错: %v", err)
 	}
 }
+
+func TestInstallUnitHasStopTimeoutAfterRestartSec(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		o := fixture(t)
+		if full {
+			o.UnitUser = "node-runner"
+			o.UnitHome = "/home/node-runner"
+			o.UnitPathEnv = []string{"/opt/node/bin", "/usr/local/bin", "/usr/bin"}
+		}
+		if err := Apply(o, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := o.defaults(); err != nil {
+			t.Fatal(err)
+		}
+		unit := readUnit(t, o)
+		if n := strings.Count(unit, "TimeoutStopSec=60s\n"); n != 1 {
+			t.Fatalf("unit 必须恰有一条 TimeoutStopSec=60s，实际 %d 条（full=%v）:\n%s", n, full, unit)
+		}
+		if !strings.Contains(unit, "\nRestartSec=2\nTimeoutStopSec=60s\nUMask=0077\n") {
+			t.Fatalf("TimeoutStopSec=60s 必须紧跟 RestartSec=2、落在 UMask 之前（full=%v）:\n%s", full, unit)
+		}
+	}
+}
+
+func TestApplyRewritesLegacyUnitWithoutStopTimeout(t *testing.T) {
+	o := fixture(t)
+	if err := Apply(o, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.defaults(); err != nil {
+		t.Fatal(err)
+	}
+	current := readUnit(t, o)
+	legacy := strings.Replace(current, "TimeoutStopSec=60s\n", "", 1)
+	if legacy == current {
+		t.Fatalf("新模板里没有 TimeoutStopSec 行，无法构造老形状:\n%s", current)
+	}
+	if err := os.WriteFile(o.UnitPath, []byte(legacy), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(o, &bytes.Buffer{}); err != nil {
+		t.Fatalf("老模板（无 TimeoutStopSec）写下的 unit 被拒绝改写: %v", err)
+	}
+	if got := readUnit(t, o); got != current {
+		t.Fatalf("老模板 unit 没有被改写成新模板:\nwant:\n%s\ngot:\n%s", current, got)
+	}
+}

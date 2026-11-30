@@ -68,8 +68,8 @@ review 的事实是对的，我的措辞不准确：除 2 条**否定**断言（
 
 采纳 review 给的第二支（抬到 10s），理由是这两条不是「差不多所以取大点」：
 
-- `RunRetention` 提交之后还要 drain 交货（`internal/store/retention.go:111`）才返回、返回之后才
-  `s.log.Info`（`internal/lease/lease.go:84`），这段写锁等待的硬上限就是 `busy_timeout(5000)`
+- `RunRetention` 提交之后还要 drain 交货（`internal/store/retention.go` 的 `drainRetention` 循环）才返回、返回之后才
+  `s.log.Info`（`internal/lease/lease.go` 的 `retention sweep deleted rows`），这段写锁等待的硬上限就是 `busy_timeout(5000)`
   （`internal/store/store.go:103`）—— 5s 上界正好压在边界上，最坏情况会被吃满；
 - 10s 同时等于验证脚本自己直读库用的 `PRAGMA busy_timeout = 10000`（`scripts/e2e/lib/v4.mjs:390`），
   是这套 harness 已有的 DB 访问预算，不是新发明的数。

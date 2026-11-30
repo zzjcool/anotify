@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -35,6 +37,10 @@ const (
 	ReclaimReasonSweepConverge = "sweep_converge"
 	// ReclaimReasonLostExecution：节点明确申报空闲、中枢却还绑着这次执行（#675）。
 	ReclaimReasonLostExecution = "node_lost_execution"
+	// ReclaimReasonSlotAccept：节点在自己的槽账本里接受了这一格，旧一代不可能还在这一格上跑（#798）。
+	ReclaimReasonSlotAccept = "node_slot_accept"
+	// ReclaimReasonSupersededResult：节点为已换代的 attempt 报回了结果——那次执行的子进程已经退出（#798）。
+	ReclaimReasonSupersededResult = "superseded_result"
 )
 
 // attempt 级诊断相位（**不是**任务状态机）：grant 时 running，结束/重排时落成对应值。
@@ -64,6 +70,10 @@ var (
 //
 // JSON 面只暴露诊断安全的身份/版本/时间：机器 vars 值、机器 limits 值、token hash
 // 都不回显（它们是内部执行输入/凭证摘要）。MachineVarSources 只有名字 → 来源层。
+//
+// 时间列在库里的唯一合法表示是 unix 秒 INTEGER 或 NULL：带外写入的 ISO-8601 TEXT 读出来仍归一成秒，
+// 解析不了的读成 nil（不编造值）；SQL 侧的 `reaped_at IS NULL` 却仍把后者算「已回收」，所以回收路径
+// 会用真实时间覆盖它（#799）。
 type TaskAttempt struct {
 	CapabilityID string                  `json:"-"`
 	Artifacts    []protocol.TaskArtifact `json:"artifacts"`
@@ -118,15 +128,16 @@ func scanTaskAttempt(rows *sql.Rows) (*TaskAttempt, error) {
 		rawVars      string
 		rawSources   string
 		rawLimits    string
-		startedAt    sql.NullInt64
-		finishedAt   sql.NullInt64
-		reapedAt     sql.NullInt64
+		startedAt    sql.NullString
+		finishedAt   sql.NullString
+		reapedAt     sql.NullString
+		acceptedAt   sql.NullString
 		err          error
 	)
 	if err := rows.Scan(&a.TaskID, &a.Attempt, &a.NodeID, &a.NodeName, &a.InstanceID, &a.Slot,
 		&a.LeaseID, &a.AttemptTokenHash, &a.ConfigRevision, &a.ConfigHash, &rawVars,
 		&rawSources, &rawLimits, &a.NamespaceVarsRevision, &a.Phase, &a.Error,
-		&startedAt, &finishedAt, &reapedAt, &a.ReclaimReason, &a.CapabilityID, &rawArtifacts, &rawResult, &a.ResultAcceptedAt); err != nil {
+		&startedAt, &finishedAt, &reapedAt, &a.ReclaimReason, &a.CapabilityID, &rawArtifacts, &rawResult, &acceptedAt); err != nil {
 		return nil, fmt.Errorf("scan task attempt: %w", err)
 	}
 	a.Artifacts = []protocol.TaskArtifact{}
@@ -153,19 +164,27 @@ func scanTaskAttempt(rows *sql.Rows) (*TaskAttempt, error) {
 	if a.MachineLimits, err = decodeAnyMap(rawLimits); err != nil {
 		return nil, fmt.Errorf("decode attempt machine limits: %w", err)
 	}
-	if startedAt.Valid {
-		v := startedAt.Int64
-		a.StartedAt = &v
-	}
-	if finishedAt.Valid {
-		v := finishedAt.Int64
-		a.FinishedAt = &v
-	}
-	if reapedAt.Valid {
-		v := reapedAt.Int64
-		a.ReapedAt = &v
-	}
+	a.StartedAt = unixSecondsFact(startedAt)
+	a.FinishedAt = unixSecondsFact(finishedAt)
+	a.ReapedAt = unixSecondsFact(reapedAt)
+	a.ResultAcceptedAt = unixSecondsFact(acceptedAt)
 	return &a, nil
+}
+
+func unixSecondsFact(v sql.NullString) *int64 {
+	if !v.Valid || v.String == "" {
+		return nil
+	}
+	if sec, err := strconv.ParseInt(v.String, 10, 64); err == nil {
+		return &sec
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05"} {
+		if ts, err := time.Parse(layout, v.String); err == nil {
+			sec := ts.Unix()
+			return &sec
+		}
+	}
+	return nil
 }
 
 // getTaskAttemptOn 在给定句柄上按 (task_id, attempt) 读一行；未命中 ErrNotFound。
@@ -457,7 +476,8 @@ func reapAttemptOn(ctx context.Context, ex queryExec, taskID string, attempt int
 	res, err := ex.execContext(ctx,
 		`UPDATE task_attempts
 		    SET reaped_at = ?, reclaim_reason = ?, finished_at = CASE WHEN result_json = '' THEN COALESCE(finished_at, ?) ELSE finished_at END
-		  WHERE task_id = ? AND attempt = ? AND reaped_at IS NULL`,
+		  WHERE task_id = ? AND attempt = ?
+		    AND (reaped_at IS NULL OR typeof(reaped_at) <> 'integer')`,
 		now, reason, now, taskID, attempt)
 	if err != nil {
 		return false, fmt.Errorf("reap task attempt %s/%d: %w", taskID, attempt, err)
@@ -497,6 +517,62 @@ type ReapedInputs struct {
 	Reason string
 }
 
+// ReapSupersededResultAuthorized 用「节点为一条已换代的 attempt 报回了结果」这一事实回收那次执行（#798）。
+//
+// 判据是「那行 attempt 已换代」而不是「它是不是当前 attempt」：重排后的任务仍记着 attempt=1
+// （下一次授权才变 2），只有行相位 requeued 能区分它和正在跑的那一次。结果到达等于子进程已退出
+// （与 ReclaimReasonResult 同口径），而当前 attempt 的行是 running，租约过期也可能是活进程，
+// 归 cancel / 租约路径裁定。身份按节点 token hash + 历史 lease 精确核对，不匹配一律 0 写
+// （false, nil 表示「没有可回收的绑定」，不是成功回收）。这是 accept 收敛之外的第二条物理证据：
+// accept 只能证明节点拿到的那一格，而节点为旧 attempt 报结果能证明**那次执行**已经结束，不论它当初落在哪一格。
+func (d *DB) ReapSupersededResultAuthorized(ctx context.Context, auth NodeAuthorization,
+	taskID string, attempt int, leaseID string, now int64) (bool, error) {
+	if taskID == "" || attempt <= 0 || leaseID == "" || auth.NodeID == "" || auth.NodeTokenHash == "" {
+		return false, nil
+	}
+	if now == 0 {
+		now = Now()
+	}
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("reap superseded result %s/%d: begin: %w", taskID, attempt, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	ex := txExec{tx: tx}
+
+	var tokenHash string
+	if err := ex.queryRowContext(ctx, `SELECT token_hash FROM nodes WHERE id = ?`, auth.NodeID).Scan(&tokenHash); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("%w: node %s 不存在", ErrNodeIdentityMismatch, auth.NodeID)
+		}
+		return false, fmt.Errorf("reap superseded result %s/%d: read node: %w", taskID, attempt, err)
+	}
+	if tokenHash == "" || tokenHash != auth.NodeTokenHash {
+		return false, fmt.Errorf("%w: node %s 的令牌与回收者不一致", ErrNodeIdentityMismatch, auth.NodeID)
+	}
+
+	row, err := getTaskAttemptOn(ctx, ex, taskID, attempt)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reap superseded result %s/%d: %w", taskID, attempt, err)
+	}
+	if row.NodeID != auth.NodeID || row.LeaseID != leaseID || row.ReapedAt != nil ||
+		row.Phase != AttemptPhaseRequeued {
+		return false, nil
+	}
+	reaped, err := reapAttemptOn(ctx, ex, taskID, attempt, row.NodeID, row.LeaseID, row.InstanceID,
+		now, ReclaimReasonSupersededResult)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("reap superseded result %s/%d: commit: %w", taskID, attempt, err)
+	}
+	return reaped, nil
+}
+
 // ReapTaskAttempt 是**历史 attempt** 的物理回收入口（旧授权无需 active）。
 //
 // 它只做两件事：给该 attempt 记 reaped 事实、清它自己占的那个槽；**不碰**任务的
@@ -508,6 +584,8 @@ type ReapedInputs struct {
 //
 // 旧 attempt 的 result / emit 仍由 CompleteTask / EmitAuthorized 拒（它们核对的是
 // **当前** attempt + lease + 未过期租约）；本入口不放行任何业务提交。
+//
+// 非整数的 reaped_at（迁移归一不了的历史 TEXT）会被写成真实回收时间，不是静默 no-op（#799）。
 func (d *DB) ReapTaskAttempt(ctx context.Context, in ReapedInputs) (bool, error) {
 	if in.TaskID == "" || in.Attempt <= 0 {
 		return false, fmt.Errorf("reap task attempt: taskID/attempt required")
