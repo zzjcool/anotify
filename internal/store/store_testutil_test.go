@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+// testNSSeq 给 newTestNS 造出的小命名空间发递增 slug（同一个库里必须唯一）。
+var testNSSeq atomic.Int64
 
 // newTestDBFile 打开一个**文件**后备的测试库并返回路径。
 //
@@ -24,18 +28,23 @@ func newTestDBFile(t *testing.T) (db *DB, path string) {
 	return db, path
 }
 
-// newTestNS 注册一个用户（= 建用户 + 它的默认命名空间 + 内置能力），
-// 返回 (默认命名空间 id, userID)。
-//
-// 为什么测试基本都用它：#205 之后「组织」这一层不存在了，命名空间是唯一隔离维度，
-// 而注册仍然保证「用户 + 默认命名空间」原子（代码里不存在没有命名空间的用户）。
-// 绝大多数用例只关心"这一套资源"，拿默认命名空间就够了。
+// newTestNS 造一个用户 + 一个它自己的命名空间，返回 (命名空间 id, userID)。
+// 为什么用它：#205 之后「组织」没了，命名空间是唯一隔离维度，多数用例只关心"这一套资源"。
+// #621 起注册只建一个 `default`（其余返回 nil），所以非首个注册在这里显式 CreateNamespace：
+// 一次调用 = 一套独立资源，与注册次数解耦。
 func newTestNS(t *testing.T, db *DB) (namespaceID, userID string) {
 	t.Helper()
+	ctx := context.Background()
 	u := &User{ID: NewUserID(), Username: "u-" + NewUserID(), DisplayName: "测试用户", CreatedAt: Now()}
-	ns, err := db.RegisterUser(context.Background(), u)
+	ns, err := db.RegisterUser(ctx, u)
 	if err != nil {
 		t.Fatalf("register user: %v", err)
+	}
+	if ns == nil {
+		ns, err = db.CreateNamespace(ctx, fmt.Sprintf("t-%d", testNSSeq.Add(1)), "测试命名空间")
+		if err != nil {
+			t.Fatalf("create test namespace: %v", err)
+		}
 	}
 	return ns.ID, u.ID
 }

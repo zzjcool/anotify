@@ -71,13 +71,17 @@ type EmitResult struct {
 	Duplicate bool
 }
 
-// Emit 执行一次能力 emit：解析 next → 参数对齐 → 授权事务落库（emit 记录 + 子任务）。
+// Emit 执行一次能力 emit：入站形状校验 → 解析 next → 参数对齐 → 授权事务落库
+// （emit 记录 + 子任务）；携带非法 UTF-8 的 data 按 param_type 确定性拒绝（#799）。
 func (r *Router) Emit(ctx context.Context, in EmitInput) (EmitResult, error) {
 	if in.Auth.TaskID == "" {
 		return EmitResult{}, &EmitError{Reason: protocol.ReasonTokenInvalid}
 	}
 	if in.To == "" {
 		return EmitResult{}, &EmitError{Reason: protocol.ReasonMissingTarget}
+	}
+	if err := protocol.ValidateEmitDataUTF8(in.Data); err != nil {
+		return EmitResult{}, &EmitError{Reason: protocol.ReasonParamType, Err: err}
 	}
 	// 令牌 → 父任务（身份来自令牌，不来自通道）：只用于读出父能力版本来做 next 校验；授权判定仍在 EmitAuthorized 事务里。
 	parent, err := r.db.VerifyAttemptToken(ctx, in.Auth.TaskID, in.Auth.AttemptToken)
@@ -203,7 +207,7 @@ func (r *Router) rejectEmit(ctx context.Context, in EmitInput, parent *store.Tas
 	return rejection
 }
 
-// emitData 归一化落库的请求体字节：空 / 坏 JSON 一律存 `{}`（回执已经按剪枝处理）。
+// emitData 归一化落库的请求体字节：空 / 坏 JSON 一律存 `{}`（UTF-8 已在 Emit 入口拒绝，#799）。
 func emitData(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 || !json.Valid(raw) {
 		return json.RawMessage(`{}`)

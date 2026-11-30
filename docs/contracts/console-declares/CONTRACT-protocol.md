@@ -120,28 +120,33 @@ type AssignFrame struct {
 ## 7. 部署状态机（`deployments.state`）
 
 ```
-                 控制台 POST /v1/deployments
-                            │ INSERT (state=pending)
-                            ↓
-                     ┌─────────────┐
-              ┌──────│   pending   │──────┐
-              │      └─────────────┘      │
-    apply.applied│                    apply.failed
-              ↓                            ↓
-      ┌─────────────┐              ┌─────────────┐
-      │   applied   │              │   failed    │
-      └─────────────┘              └─────────────┘
-              │
-   hello.applied[].digest != desired.digest
-              ↓
-      ┌─────────────┐
-      │   pending   │  中枢覆盖：握手结束后立即重推 desired 产物
-      └─────────────┘
+控制台 POST /v1/deployments → INSERT (state=pending)
+        apply.applied → applied            apply.failed → failed
+hello.capabilities[].digest 不再申报（或与期望不符）→ pending，握手后立即重推
+hello.capabilities[].digest == 期望 digest 且行是 pending → applied（回执丢了也收敛）
 ```
 
+**期望 digest 的唯一口径是能力行** `capability_versions.digest`：`deployments.digest` 是
+建行那一刻的副本（审计用）。对账、重推、回执校验、派发筛选都读能力行；两处各读一列就是
+「打回 pending → 重推 → 回执通过 → 再打回」的永久重推（#797）。
+
+> hello 的 `capabilities` **缺省** = 这次没有申报 inventory（老节点，一行不动）；显式空数组 =
+> 本机什么都没持有。两者不能混，否则老节点每次重连都被当成「刚把产物全删了」。
+
+打回 pending 的 `reason` 必须写明缺哪份 digest（现场排查只有这一列可看）。
+
 > 早先的 `local`（本地变体、中枢永不覆盖）已取消：产物本由中枢下发，不一致只说明
-> “节点还没收到”，因此直接重推（见 CONTRACT-artifact §7）。旧的 `local` 行会在下一次
-> hello 对账时被改成 `applied` 或 `pending`。
+> “节点还没收到”，因此直接重推（见 CONTRACT-artifact §7）。v4 不再产生 `local` 行，
+> 老库里的 `local` 行不参与 hello 对账，由 `DELETE /v1/deployments` 清理。
+
+hello 对账只改**已有意图行**的 `state/reason/updated_at`：不建意图、不改期望 digest、
+不碰 `failed`（节点明确拒绝的结论不自动重试）。它不做通用 reconciler。
+
+**`failed` 是节点明确的结论**：不自动重试，只能由控制台重新 POST 覆盖。
+同一 `(node, capability)` 只保留一行：部署是期望状态，新期望直接取代旧的。
+节点自报的 digest 与期望不同不新建「本地变体」行：意图只能来自控制台。
+只有 `applied` 进派发候选（`pending` 视为「还没收到字节」）。
+节点帧 `apply` 只写自己名下那一行；对账只写 `state/reason/updated_at`。
 
 控制台 `DELETE /v1/deployments` → 推 `deploy{action:remove}` 后**直接删行**（不留 `removed` 态）。
 
@@ -149,7 +154,7 @@ type AssignFrame struct {
 
 | 表 | 列 | 谁写 |
 |---|---|---|
-| `deployments` | `id, namespace_id, node_id, artifact_id, digest, created_at` | **只有控制台 API** |
+| `deployments` | `id, namespace_id, node_id, capability_id, digest, created_at` | **只有控制台 API** |
 | `deployments` | `state, reason, updated_at` | **只有节点帧**（apply）与 hello 对账 |
 
 两边不得碰对方的列。任何跨列写入视为契约违反。

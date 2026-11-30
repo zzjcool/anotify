@@ -198,8 +198,12 @@ func (g *Gateway) handleEmit(w http.ResponseWriter, req *http.Request) {
 			fmt.Sprintf("目标 %q 不在本能力的 next 里", emit.To))
 		return
 	}
-	// 5) data 必须是 JSON 对象（省略 = 空对象）。
+	// 5) data 必须是合法 UTF-8 的 JSON 对象（省略 = 空对象）。
 	if len(emit.Data) > 0 && strings.TrimSpace(string(emit.Data)) != "null" {
+		if err := protocol.ValidateEmitDataUTF8(emit.Data); err != nil {
+			writeError(w, http.StatusBadRequest, protocol.ReasonParamType, err.Error())
+			return
+		}
 		var probe any
 		if err := json.Unmarshal(emit.Data, &probe); err != nil {
 			writeError(w, http.StatusBadRequest, protocol.ReasonParamType, "data 不是合法 JSON")

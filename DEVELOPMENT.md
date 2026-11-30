@@ -106,7 +106,7 @@ Anotify 是「Agent 完成即通知」平台：Agent 任务结束后通过事件
   username / password 双维度限速 10/min。
 - **注册也有两条路**：Passkey ceremony（`/v1/auth/register[/options]`）或
   `POST /v1/auth/password/login/register`（用户名 + 密码，IP 10/min）。密码路径在
-  **同一个事务**里写用户行、默认命名空间、内置能力与密码哈希（失败不留半成品），
+  **同一个事务**里写用户行、默认命名空间（首个注册才建）、内置能力与密码哈希（失败不留半成品），
   成功后同样一次性展示 8 个恢复码。首用户自动 admin 的判定仍由
   `store.RegisterUser*` 在事务内完成（`RoleAuto`），两条路语义一致。
 - **不变量：每个账号至少保留一种登录方式**（≥1 Passkey 或已设置密码）。
@@ -499,7 +499,8 @@ v4 的能力是**中枢资源**（`POST/PUT /v1/namespaces/{ns}/capabilities`，
 make e2e              # 全量：构建三个二进制 + 28 个 E2E 套件（不含 Go 单测，单测是 make test）
 make e2e-quick        # 合并前快检（~25s）：真机执行 + 派发 + 部署 + 契约
 make e2e-one S=auth_flow  # 只跑某个套件
-make ci               # PR 门禁（与 GitHub Actions 相同；不含 e2e / integration）
+make ci               # PR 快门禁（契约、棘轮、lint、fe、单测、基准冒烟；不含 e2e / integration）
+make pr-ready         # 推送前放行：上面那条再加按改动选择的 e2e（与 GitHub PR 相同）
 make test-repeat      # 合并前/夜间：go test ./... -shuffle=on -count=2（专治顺序相关 flake）
 ```
 
@@ -566,23 +567,21 @@ E2E_PROFILE=1 make e2e-one S=frontend
 
 ### PR CI（`.github/workflows/ci.yml`）
 
-指向 `main` 的 pull request，以及推送到 `main`，跑 `make ci`。本地同一条命令：
+推送到 `main` 跑 `make ci`（`regression` job）。指向 `main` 的 pull request 跑两条，本地同一条命令是 `make pr-ready`：
 
 ```bash
-make ci
+git fetch origin main
+git merge-base --is-ancestor origin/main HEAD   # 非 0 就先合入 main，不许跳过
+make pr-ready                                    # = make ci && make e2e-affected
 ```
 
-门禁内容：
+`make ci` 的真正清单在 `Makefile` 的 `ci` 目标，不要按这里的旧口径记。它在 `go test` 之前就跑完契约、模块约定、gofmt / vet / staticcheck、`make fe`、注释棘轮、注解外键、文档链接与端点、样例、`check-affected-map`、`test-frontend`、`test-frontend-v4`、秘密扫描；测试之后还有两个带版本注入的生产二进制、`check-anode-skill`、基准冒烟、harness 与 e2e 锁自测。`go test` 是 `./... -count=1 -shuffle=on`。
 
-1. `gofmt -l`：有未格式化的 `.go` 文件即失败（跳过 `vendor/`）
-2. `make fe`：sitegen + 指纹，供下一步 `-tags embeddist` 内嵌。默认 `go build` / `go test` / `go run` 不嵌入 dist（开发期设 `ANOTIFY_STATIC` 即可编译）
-3. `go vet ./...`
-4. `go build ./...`，以及两个带版本注入的生产二进制（`anotify` 带 `-tags embeddist`；`anode` 走 `cmd/anode`）
-5. `make check-anode-skill`：`docs/anode-cli.md` 里的子命令 / flag 与真 `anode`
-   `-h` 对账，`--version` 的 JSON 与注入值对齐（#334 的防漂移门禁，承接 v3 #317）
-6. `go test ./... -count=1 -shuffle=on`（与 `make test` 相同；`make test-repeat` 再叠 `-count=2`）
+`make ci` 不跑 `make e2e`、`make integration`（要浏览器或已启动的服务）。PR 的第二条是 `make e2e-affected`：只跑这次改动选中的套件，不是全量。全量 `make e2e` 的出口是 nightly 与 PR 标签 `full-ci`，不经过选择器。名为 `*_e2e_test.go` 的 Go 测试走 `httptest`，不连外部服务，留在 `go test` 里。
 
-不跑 `make e2e`、`make integration`、`scripts/e2e/`（要浏览器或已启动的服务）。`make e2e` 仍是合并前的固化门禁；这条 CI 只守构建、格式和包内单测。名为 `*_e2e_test.go` 的 Go 测试走 `httptest`，不连外部服务，留在 `go test` 里。
+分支保护只要求 `pr-ready（合并门禁）` 这一个检查名。docs-only 的 PR 会把 `quick` 和 `e2e（affected）` 标成 skipped，GitHub 把「必过但被跳过」一直当成未完成，所以不能直接要求这两个名字；四个分片 job 也不能要求，它们的步骤是 `continue-on-error`，分片绿、总判定红。收口 job 把 success 与 skipped 都算通过，failure / cancelled 才失败，并且要求 triage 成功。
+
+相关包的 `go test`、`make fe`、`make test-affected`、`make e2e-quick` 只是改代码时的反馈，不是放行条件。退出码取 `make` 的：`make pr-ready 2>&1 | tail` 的 `$?` 是 `tail` 的，会把一次 `Error 2` 记成 0。
 
 ### 测试分层
 
@@ -787,7 +786,8 @@ make anode           # 只编节点二进制（./anode）
 make dev             # 开发模式：server + devseed +（有 .dev-anode/anode.yaml 时的）本机节点
 make test            # Go 单测（go test ./... -shuffle=on -count=1；默认不嵌入 dist）
 make test-repeat     # 合并前/夜间：-shuffle=on -count=2，专治顺序相关 flake
-make ci              # PR 门禁：gofmt + fe + vet + build + check-anode-skill + 单测（不含 e2e）
+make ci              # PR 快门禁：契约 + 棘轮 + lint + fe + 单测 + 基准冒烟（不含 e2e）
+make pr-ready        # 推送前放行：make ci + make e2e-affected（先合入 origin/main）
 make contract        # 契约静态断言 + 五 spec 一致性 + anode 可编译
 make e2e             # 全量端到端（固化门禁）
 make e2e-one S=routing  # 单套件

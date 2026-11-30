@@ -287,3 +287,44 @@ func TestDispatchFallsBackWhenEveryCandidateIsFull(t *testing.T) {
 		t.Fatalf("应收到 %s 的 dispatch，得到 %s", next.ID, dispatch.TaskID)
 	}
 }
+
+func TestDispatchSweepRereadsRealUsageAfterItsOwnDispatch(t *testing.T) {
+	e := newEnv(t)
+	capability := e.pinnedCapability(t, "triage-memo-invalidate", 1)
+	other, otherToken := e.addNode(t, "node-2")
+	e.dialWithSlots(t, e.node.Name, e.token, 0, 1)
+	e.dialWithSlots(t, "node-2", otherToken, 0, 1)
+	e.deployAppliedTo(t, capability, e.node.ID, other.ID)
+
+	ctx := context.Background()
+	first := e.pendingTask(t, capability)
+	second := e.pendingTask(t, capability)
+	memo := &store.DispatchBudgetMemo{}
+	revisions := map[string]string{}
+
+	if n := e.hub.dispatchTasks(ctx, []*store.Task{first}, memo, e.now, revisions); n != 1 {
+		t.Fatalf("第一单必须被派出，实际 %d", n)
+	}
+	held := e.task(t, first.ID)
+	if held.NodeID == nil || held.AssignmentID == "" {
+		t.Fatalf("第一单的候选没落库：%+v", held)
+	}
+	token := e.token
+	if *held.NodeID == other.ID {
+		token = otherToken
+	}
+	if _, _, _, _, _, err := e.db.GrantLeaseAuthorized(ctx,
+		store.NodeAuthorization{NodeID: *held.NodeID, NodeTokenHash: store.HashNodeToken(token)},
+		first.ID, held.AssignmentID, held.ProposedAttempt, 0, e.now); err != nil {
+		t.Fatalf("第一单授权（它占满该节点唯一一格）: %v", err)
+	}
+	e.hub.markSlotFull(other.ID, e.ns.ID, capability.Name, e.now)
+
+	if n := e.hub.dispatchTasks(ctx, []*store.Task{second}, memo, e.now, revisions); n != 1 {
+		t.Fatalf("第二单必须被派出，实际 %d", n)
+	}
+	got := e.task(t, second.ID)
+	if got.NodeID == nil || *got.NodeID == *held.NodeID {
+		t.Fatalf("同一轮 sweep 里刚被 accept 的那台已满 1/1，第二单不得再派给它：%s", *got.NodeID)
+	}
+}

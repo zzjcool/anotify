@@ -77,7 +77,7 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	var req createSessionReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	if len(req.Scopes) == 0 {
@@ -90,7 +90,7 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, err.Error())
 			return
 		}
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	scopes := created.Scopes
@@ -124,10 +124,10 @@ func (h *cliAuthHandler) get(w http.ResponseWriter, r *http.Request, id string) 
 	writeJSON(w, 200, toSessionView(s))
 }
 
-// byCode 按短码查会话（需登录，按用户限速）。
+// byCode 按短码查会话（需登录，双维限速：uid + IP）。
 func (h *cliAuthHandler) byCode(w http.ResponseWriter, r *http.Request) {
 	uid := auth.UserIDFromContext(r.Context())
-	if rateLimited(w, rlByCode, uid) {
+	if rateLimited(w, rlByCode, uid) || rateLimited(w, rlByCodeIP, clientIP(r)) {
 		return
 	}
 	code := r.URL.Query().Get("code")
@@ -148,7 +148,7 @@ func (h *cliAuthHandler) approve(w http.ResponseWriter, r *http.Request, id stri
 	uid := auth.UserIDFromContext(r.Context())
 	var req approveReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	if len(req.Scopes) == 0 {
@@ -175,7 +175,7 @@ func (h *cliAuthHandler) approve(w http.ResponseWriter, r *http.Request, id stri
 	writeJSON(w, 200, map[string]string{"status": store.CliAuthApproved})
 }
 
-// deny 拒绝（需登录）。
+// deny 拒绝（需登录）。cli-auth 会话是匿名创建的，没有属主可校验，只能靠审计日志追溯。
 func (h *cliAuthHandler) deny(w http.ResponseWriter, r *http.Request, id string) {
 	uid := auth.UserIDFromContext(r.Context())
 	err := h.mgr.Deny(id)
@@ -225,7 +225,7 @@ func (h *cliAuthHandler) poll(w http.ResponseWriter, r *http.Request, id string)
 			writeErr(w, 404, "授权会话不存在或已过期")
 			return
 		}
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	resp := pollResp{Status: res.Status}
@@ -356,7 +356,7 @@ func (h *cliAuthHandler) writeApproveErr(w http.ResponseWriter, r *http.Request,
 		writeJSON(w, 409, map[string]string{"status": s.Status})
 		return
 	}
-	writeErr(w, 500, err.Error())
+	writeInternal(w, err)
 }
 
 // authURL 构造授权链接：<scheme>://<host>/cli-auth.html?s=<sessionId>

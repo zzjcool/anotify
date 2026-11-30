@@ -243,7 +243,12 @@ func (m *KeyManager) ValidateKey(plaintext string) (userID string, scopes []stri
 	return rec.UserID, rec.Scopes, nil
 }
 
-// RevokeKey 停用一条 API Key，并在 DB 写成功之后**同步**清掉它的缓存条目。
+// RevokeKey 停用 userID 名下的一条 API Key，并在 DB 写成功之后**同步**清掉它的缓存条目。
+//
+// 归属判断在 store 的一条 `UPDATE … WHERE id = ? AND user_id = ?` 里完成（#608）：
+// 返回 false 表示「这个 id 不存在，或不属于 userID」——两者刻意不区分，handler 统一
+// 回 404。此时库里一个字节都没动，缓存也**不动**：误失效会让别人用着的 key 白丢缓存
+// 条目，也等于告诉调用方「这个 id 存在」。
 //
 // 顺序不能反：DB 失败却清了缓存，只是白丢一次性能；反之「清了缓存但 DB 没改」
 // 会让缓存与 DB 分叉（当前进程里看起来失效、重启后又活了）。所以先写库，
@@ -254,15 +259,19 @@ func (m *KeyManager) ValidateKey(plaintext string) (userID string, scopes []stri
 // 第二件事是为了一个具体的坑：ValidateKey 是「先读 DB 后写缓存」，如果 revoke
 // 恰好落在某个并发请求的两次操作之间，那条条目会带着 revoke 之前的状态活到 TTL 结束。
 // generation 让这种条目在下一��校验时立刻变成未命中（见 ValidateKey 的 genAtRead）。
-func (m *KeyManager) RevokeKey(id string) error {
-	if err := m.db.RevokeAPIKey(id); err != nil {
-		return err
+func (m *KeyManager) RevokeKey(userID, id string) (bool, error) {
+	ok, err := m.db.RevokeAPIKeyForUser(userID, id)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, nil
 	}
 	if m.cache != nil {
 		m.cache.bumpGeneration()
 		m.cache.invalidateKeyID(id)
 	}
-	return nil
+	return true, nil
 }
 
 // BumpGeneration 让整表缓存立刻失效。

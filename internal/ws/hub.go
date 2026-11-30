@@ -323,6 +323,7 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 		return err
 	}
 	reconnected := firstOfConn && prev.LastSeenAt != nil
+	sess.protocolFeatures = append([]string(nil), hello.ProtocolFeatures...)
 	if err := h.db.RecordHello(ctx, sess.nodeID, hello.Facts, hello.Capabilities,
 		hello.Namespaces, hello.LocalVars, limitsToMap(hello.LocalLimits),
 		hello.AgentVersion, hello.AgentCommit); err != nil {
@@ -330,6 +331,23 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 	}
 	if err := h.db.UpdateNodeStatus(ctx, sess.nodeID, store.NodeStatusOnline); err != nil {
 		return err
+	}
+	// 空数组 = 本机什么都没持有；缺省 = 没有新断言（不动任何行）。打回 pending 的行由
+	// 紧随其后的 replayDeployments 重推（#797）。
+	var held map[string]bool
+	if hello.Capabilities != nil {
+		held = make(map[string]bool, len(hello.Capabilities))
+		for _, c := range hello.Capabilities {
+			if c.Digest != "" {
+				held[c.Digest] = true
+			}
+		}
+	}
+	if facts, err := h.db.ReconcileHeldDigestDeployments(ctx, sess.nodeID, held, h.Now()); err != nil {
+		return err
+	} else if facts.Reset > 0 || facts.Promoted > 0 {
+		h.log.Info("deployments reconciled against node-held digests",
+			"node_id", sess.nodeID, "reset_to_pending", facts.Reset, "promoted", facts.Promoted)
 	}
 	if hello.AppliedRevision != "" {
 		revision, err := strconv.ParseInt(strings.TrimPrefix(hello.AppliedRevision, "rev-"), 10, 64)
@@ -443,9 +461,13 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	dispatched := 0
-	configRevisions := map[string]string{}
 	memo := &store.DispatchBudgetMemo{} // 一次 sweep 内共享：机器/能力侧读不变，在飞候选按任务重算
+	return h.dispatchTasks(ctx, tasks, memo, now, map[string]string{}), nil
+}
+
+func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *store.DispatchBudgetMemo,
+	now int64, configRevisions map[string]string) int {
+	dispatched := 0
 	for _, task := range tasks {
 		if task.CancelRequestedAt != nil {
 			continue
@@ -536,11 +558,12 @@ func (h *Hub) DispatchOnce(ctx context.Context, limit int) (int, error) {
 			}
 			h.noteDispatched(task.ID, node.ID, proposal.AssignmentID, proposal.ProposedAttempt, now)
 			h.noteDispatchSent(task.ID, node.ID, proposal.AssignmentID, sess, now)
+			memo.InvalidateNode(node.ID)
 			dispatched++
 			break
 		}
 	}
-	return dispatched, nil
+	return dispatched
 }
 
 // dispatchCandidates 排本轮试点顺序（#681）：未到期的当前候选节点最前，然后「有余量 > 没余量」
@@ -750,11 +773,9 @@ func (h *Hub) Deploy(ctx context.Context, namespaceID, name string, version int,
 	return out, nil
 }
 
-// replayDeployments 在节点（重）连后重放**已明确请求**的未完成部署。
-//
-// 只发 state=pending 的行：这是「部署动作已经发生、节点当时离线」的补推，不是
-// 通用 reconciler（applied 不发、failed 不自动重试、也不因为 digest 不一致自己
-// 建意图）。
+// replayDeployments 在节点（重）连后重放未完成的部署：只发 state=pending 的行（applied
+// 不发、failed 不自动重试、也不自己建意图）。applied 行由 applyHello 的持有集对账打回
+// pending（#797），所以这里同时是「节点本地 GC 掉了中枢还要的产物」的补推路径。
 func (h *Hub) replayDeployments(ctx context.Context, sess *Session) error {
 	authorized, err := h.db.AuthorizedNamespaces(ctx, sess.nodeID)
 	if err != nil {
@@ -1039,7 +1060,6 @@ func (h *Hub) namespaceSlug(ctx context.Context, namespaceID string) string {
 	return namespace.Slug
 }
 
-// limitsToMap 把协议 Limits 转成 config 的 map 形状（空 perCapability 不写）。
 func limitsToMap(limits protocol.Limits) map[string]any {
 	out := map[string]any{}
 	if limits.Total != 0 {
@@ -1055,7 +1075,6 @@ func limitsToMap(limits protocol.Limits) map[string]any {
 	return out
 }
 
-// nodeIDs 提取节点 id 列表。
 func nodeIDs(nodes []*store.Node) []string {
 	out := make([]string, 0, len(nodes))
 	for _, node := range nodes {

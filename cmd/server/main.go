@@ -12,16 +12,11 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/zzjcool/anotify/internal/logging"
@@ -47,9 +42,35 @@ func versionLine() string {
 	return fmt.Sprintf("anotify %s (%s)", version.String(), built)
 }
 
-// newAppContext 的 ctx 不能以信号 ctx 为父：父 ctx 取消会连带取消子 ctx，SIGTERM 就会在 srv.Shutdown 之前打断后台循环（#806 review）。
-func newAppContext() (context.Context, context.CancelFunc) {
-	return context.WithCancel(context.Background())
+func startPprof(cfg server.Config) (io.Closer, string) { // Pprof 关闭→(nil,"")；监听失败只记 ERROR（event 刻意不是 server.fatal：进程没挂）业务继续
+	if !cfg.Pprof {
+		return nil, ""
+	}
+	ln, err := net.Listen("tcp", cfg.PprofAddr) // 地址来自 ANOTIFY_PPROF_ADDR，默认 127.0.0.1:6060：只绑回环
+	if err != nil {
+		slog.Error("pprof 监听失败（业务服务继续运行）",
+			"event", "server.pprof.listen_failed",
+			"component", "pprof",
+			"addr", cfg.PprofAddr,
+			"error", err.Error(),
+		)
+		return nil, ""
+	}
+	srv := &http.Server{Handler: server.NewPprofMux(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if serr := srv.Serve(ln); serr != nil && !errors.Is(serr, http.ErrServerClosed) {
+			slog.Error("pprof 监听退出（业务服务继续运行）",
+				"event", "server.pprof.serve_failed",
+				"addr", ln.Addr().String(),
+				"error", serr.Error(),
+			)
+		}
+	}()
+	slog.Warn("pprof 已开启（性能评估用，独立监听）",
+		"event", "server.pprof.enabled",
+		"addr", ln.Addr().String(),
+	)
+	return srv, ln.Addr().String()
 }
 
 func main() {
@@ -81,8 +102,22 @@ func main() {
 	ctx, cancel := newAppContext()
 	defer cancel()
 
-	ln, err := net.Listen("tcp", cfg.Addr)
-	if err != nil {
+	if closer, _ := startPprof(cfg); closer != nil {
+		defer closer.Close()
+	}
+
+	slog.Info("server started",
+		"event", "server.start",
+		"addr", cfg.Addr,
+		"static_dir", cfg.StaticDir,
+		"cdn_prefix", cfg.CDNPrefix,
+		"log_level", cfg.LogLevel,
+		"log_format", cfg.LogFormat,
+		"version", version.String(),
+	)
+	// 超时不能靠 ListenAndServe 的默认值（那四个字段全是 0，见 server.NewHTTPServer 的注释）。
+	srv := server.NewHTTPServer(cfg.Addr, mux)
+	if err := srv.ListenAndServe(); err != nil {
 		slog.Error("server listen failed",
 			"event", "server.fatal",
 			"error", err.Error(),

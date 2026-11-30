@@ -224,6 +224,7 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 			"id", "namespace_id", "name", "display_name", "kind", "config", "targets", "enabled",
 			"last_fired_at", "next_fire_at", "installed_from", "resource_version", "created_at",
 			"poll_cursor", "last_poll_at", "consecutive_failures", "skipped_overlaps", "last_error",
+			"poll_lease_until",
 		},
 	}
 	for table, want := range wantCols {

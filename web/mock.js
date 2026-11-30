@@ -2029,8 +2029,13 @@
 			maxAttempts: row.maxAttempts == null ? 3 : row.maxAttempts,
 			idempotent: taskIdempotent(row),
 			leaseExpiresAt: row.leaseExpiresAt || null,
+			assignmentExpiresAt: row.assignmentExpiresAt || null,
 			startedAt: row.startedAt || null,
 			finishedAt: row.finishedAt || null,
+			cancelRequestedAt: row.cancelRequestedAt || null,
+			cancelReason: row.cancelReason || null,
+			stopIntent: row.stopIntent || null,
+			dispatchStaleRejects: row.dispatchStaleRejects == null ? 0 : row.dispatchStaleRejects,
 			configRevision: row.configRevision == null ? null : String(row.configRevision),
 			namespaceVarsRevision:
 				row.namespaceVarsRevision == null ? null : String(row.namespaceVarsRevision),
@@ -2045,7 +2050,22 @@
 				artifacts: clone((row.result && row.result.artifacts) || []),
 				error: row.result && row.result.error ? clone(row.result.error) : null,
 			},
-			attempts: clone(row.attempts || []),
+			attempts: (row.attempts || []).map((a) => ({
+				attempt: a.attempt,
+				nodeName: a.nodeName || "",
+				slot: a.slot == null ? -1 : a.slot,
+				phase: a.phase || "",
+				exitCode: a.exitCode == null ? null : a.exitCode,
+				error: a.error || null,
+				startedAt: a.startedAt || null,
+				finishedAt: a.finishedAt || null,
+				reapedAt: a.reapedAt || null,
+				reclaimReason: a.reclaimReason || a.reason || null,
+				durationSec:
+					a.startedAt && a.finishedAt && Date.parse(a.finishedAt) >= Date.parse(a.startedAt)
+						? Math.round((Date.parse(a.finishedAt) - Date.parse(a.startedAt)) / 1000)
+						: null,
+			})),
 		};
 	}
 
@@ -5196,6 +5216,46 @@
 		const want = requireNamespace(ctx.query);
 		if (want.err) return want.err;
 		return json(statsDoc(want.ns));
+	});
+
+	on("GET", /^\/v1\/orphans$/, (ctx) => {
+		const want = requireNamespace(ctx.query);
+		if (want.err) return want.err;
+		const olderThan = Number.parseInt(ctx.query.get("olderThan") || "", 10) || 3600;
+		const limit = Number.parseInt(ctx.query.get("limit") || "", 10) || 200;
+		const nowMs = Date.now();
+		const rows = state.tasks
+			.filter((row) => (want.ns === "*" || row.ns === want.ns) && row.phase === "pending")
+			.map((row) => {
+				const created = Date.parse(row.createdAt) || nowMs;
+				return {
+					id: row.name,
+					namespaceId: row.ns,
+					traceId: row.traceUID || "",
+					capabilityId: "cap_mock_" + String(row.capability || ""),
+					capability: row.capability || "",
+					version: row.capabilityVersion || 0,
+					phase: row.phase,
+					attempt: row.attempt || 0,
+					maxAttempts: row.maxAttempts || 3,
+					nodeId: null,
+					nodeName: "anode-1",
+					waitingReason: row.waitingReason || null,
+					idleSec: Math.max(0, Math.round((nowMs - created) / 1000)),
+					reason: "no_online_node",
+					nodeReason: "NodeOffline",
+				};
+			})
+			.filter((row) => row.idleSec >= olderThan)
+			.slice(0, limit);
+		return json({
+			orphans: rows,
+			count: rows.length,
+			olderThan: olderThan,
+			namespace: want.ns,
+			allScopes: want.ns === "*",
+			hint: "孤儿任务不会被自动清理：确认后用 POST /v1/namespaces/{ns}/tasks/{id}/abandon 显式处置",
+		});
 	});
 
 	on("GET", /^\/v1\/console\/events$/, (ctx) => {

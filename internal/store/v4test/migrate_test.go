@@ -247,6 +247,9 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 	if _, err := db.Exec(`ALTER TABLE tasks DROP COLUMN rerun_of`); err != nil {
 		t.Fatalf("drop column rerun_of: %v", err)
 	}
+	if _, err := db.Exec(`ALTER TABLE sources DROP COLUMN poll_lease_until`); err != nil {
+		t.Fatalf("drop column poll_lease_until: %v", err)
+	}
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 13`); err != nil {
 		t.Fatalf("delete ledger 13..16: %v", err)
 	}
@@ -279,6 +282,9 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 
 	if _, err := db.Exec(`ALTER TABLE tasks DROP COLUMN rerun_of`); err != nil {
 		t.Fatalf("drop column rerun_of: %v", err)
+	}
+	if _, err := db.Exec(`ALTER TABLE sources DROP COLUMN poll_lease_until`); err != nil {
+		t.Fatalf("drop column poll_lease_until: %v", err)
 	}
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 17`); err != nil {
 		t.Fatalf("rollback ledger: %v", err)

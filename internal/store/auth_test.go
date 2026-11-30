@@ -155,9 +155,13 @@ func TestAPIKey_CRUD(t *testing.T) {
 	if len(list) != 1 {
 		t.Errorf("list len got %d want 1", len(list))
 	}
-	// revoke。
-	if err := db.RevokeAPIKey(k.ID); err != nil {
+	// revoke（归属写进 WHERE：只有 key 的属主能吊销）。
+	ok, err := db.RevokeAPIKeyForUser(u.ID, k.ID)
+	if err != nil {
 		t.Fatalf("revoke: %v", err)
+	}
+	if !ok {
+		t.Fatalf("属主吊销自己的 key 应命中, got ok=false")
 	}
 	got2, _ := db.GetAPIKeyByPrefix("ant_send_abcdef")
 	if got2.Enabled {
@@ -166,5 +170,64 @@ func TestAPIKey_CRUD(t *testing.T) {
 	// 不存在前缀。
 	if _, err := db.GetAPIKeyByPrefix("ant_send_zzzzzz"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("应 ErrNotFound, got %v", err)
+	}
+}
+
+// TestRevokeAPIKeyForUser_Ownership 锁住 #608 的 store 半：归属判断在 SQL 里，
+// 别人的 key 与不存在的 id 都**不命中**（handler 据此回 404）。
+//
+// 为什么是 (bool, error) 而不是 error：`UPDATE … WHERE id=? AND user_id=?` 的
+// RowsAffected 同时回答「存在吗」与「是我的吗」，两者都不成立都返 false ——
+// 调用方**无法**从库层面绕过归属，也不需要「先读后写」的 TOCTOU 版本。
+func TestRevokeAPIKeyForUser_Ownership(t *testing.T) {
+	db := newTestDB(t)
+	owner := &User{ID: NewUserID(), Username: "key-owner", CreatedAt: Now()}
+	other := &User{ID: NewUserID(), Username: "key-other", CreatedAt: Now()}
+	for _, u := range []*User{owner, other} {
+		if err := db.CreateUser(u); err != nil {
+			t.Fatalf("create user %s: %v", u.Username, err)
+		}
+	}
+	k := &APIKey{
+		ID: NewEventID(), UserID: owner.ID, Name: "ci", KeyHash: "$argon2id$fake",
+		Prefix: "ant_send_owner", Scopes: []string{"notify:send"}, Enabled: true, CreatedAt: Now(),
+	}
+	if err := db.CreateAPIKey(k); err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+	enabled := func() bool {
+		t.Helper()
+		got, err := db.GetAPIKeyByPrefix(k.Prefix)
+		if err != nil {
+			t.Fatalf("get key: %v", err)
+		}
+		return got.Enabled
+	}
+
+	// 1) 别人来吊销：不命中，库里一个字节都不变。
+	if ok, err := db.RevokeAPIKeyForUser(other.ID, k.ID); err != nil || ok {
+		t.Fatalf("别人吊销应 (false, nil), got ok=%v err=%v", ok, err)
+	}
+	if !enabled() {
+		t.Fatalf("别人吊销后 key 必须仍然 enabled")
+	}
+
+	// 2) 不存在的 id：同样不命中（不存在的 id 与别人的 id 走同一条路径）。
+	if ok, err := db.RevokeAPIKeyForUser(owner.ID, NewEventID()); err != nil || ok {
+		t.Fatalf("不存在的 id 应 (false, nil), got ok=%v err=%v", ok, err)
+	}
+
+	// 3) 属主自己来：命中，enabled=0。
+	if ok, err := db.RevokeAPIKeyForUser(owner.ID, k.ID); err != nil || !ok {
+		t.Fatalf("属主吊销应 (true, nil), got ok=%v err=%v", ok, err)
+	}
+	if enabled() {
+		t.Fatalf("属主吊销后 key 应 enabled=false")
+	}
+
+	// 4) 幂等：已停用的自己的 key 再吊销仍然命中（RowsAffected 数的是**匹配**行，
+	//    SQLite 不会因为「新值等于旧值」就报 0），所以重复吊销回 200 而不是 404。
+	if ok, err := db.RevokeAPIKeyForUser(owner.ID, k.ID); err != nil || !ok {
+		t.Fatalf("重复吊销自己的 key 应 (true, nil), got ok=%v err=%v", ok, err)
 	}
 }
