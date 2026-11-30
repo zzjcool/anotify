@@ -72,6 +72,7 @@ type App struct {
 	listener *listen.Listener
 	httpSrv  *http.Server
 	results  *resultstore.Store
+	upload   *upload.Client
 	workRoot string
 	logf     func(format string, args ...any)
 }
@@ -116,6 +117,7 @@ func Assemble(opts Options) (*App, error) {
 		return nil, err
 	}
 	uploadClient.HTTP = opts.HTTPClient
+	uploadClient.Logf = logf
 
 	listener, err := listen.Open(opts.Config.Listen)
 	if err != nil {
@@ -187,6 +189,7 @@ func Assemble(opts Options) (*App, error) {
 		client:   client,
 		listener: listener,
 		results:  results,
+		upload:   uploadClient,
 		workRoot: workRoot,
 		logf:     logf,
 	}
@@ -208,12 +211,13 @@ func Serve(ctx context.Context, opts Options) error {
 	return a.Run(ctx)
 }
 
-// Node / Runner / Gateway 暴露装配结果（测试与 N3 诊断用）。
-func (a *App) Node() *node.Node            { return a.node }
-func (a *App) Runner() *runner.Runner      { return a.runner }
-func (a *App) Gateway() *emitgw.Gateway    { return a.gateway }
-func (a *App) Results() *resultstore.Store { return a.results }
-func (a *App) EmitEndpoint() string        { return a.listener.Endpoint() }
+// Node / Runner / Gateway / UploadClient 暴露装配结果（测试与 N3 诊断用）。
+func (a *App) Node() *node.Node             { return a.node }
+func (a *App) Runner() *runner.Runner       { return a.runner }
+func (a *App) Gateway() *emitgw.Gateway     { return a.gateway }
+func (a *App) UploadClient() *upload.Client { return a.upload }
+func (a *App) Results() *resultstore.Store  { return a.results }
+func (a *App) EmitEndpoint() string         { return a.listener.Endpoint() }
 
 // Run 启动 WS 客户端 + emit HTTP 网关 + GC 循环，直到 ctx 取消或认证被拒。
 func (a *App) Run(ctx context.Context) error {
