@@ -37,8 +37,7 @@ type HelloFrame struct {
 	Name string `json:"name"`
 	// Token 是节点身份凭据（不绑 ns）。
 	Token string `json:"token"`
-	// Namespaces 是本机**申报**的 ns 列表（缺省 ["default"]，["*"] = 全部）。
-	// 生效 = 申报 ∩ 中枢授权（welcome.namespaces）；它不是配置，不走 revision。
+	// Namespaces 是本机**申报**的 ns 列表（缺省 ["default"]，["*"] = 全部；生效 = 申报 ∩ 中枢授权）。
 	Namespaces []string `json:"namespaces"`
 	// LocalVars 是 anode.yaml 里的本机值（跨 ns 共用，同键压住节点默认值）。
 	LocalVars map[string]string `json:"localVars"`
@@ -63,6 +62,22 @@ type HelloFrame struct {
 	// Instances 是本机申报的并发槽位（slot / concurrency / busy，D-I13）。
 	// 槽位事实只在 hello 上报；派发授槽仍由中枢的 lease 协议决定。
 	Instances []HelloInstance `json:"instances"`
+	// ProtocolFeatures 是本机声明的协议特性：中枢据此不把新语义发给读不懂它的节点（#791）。
+	ProtocolFeatures []string `json:"protocolFeatures,omitempty"`
+}
+
+// FeatureLeaseReject 是 HelloFrame.ProtocolFeatures 里的一个声明：节点理解
+// lease.ack{accepted=false}（授权已作废，立刻收敛执行）并据此停止续租与重发（#791）。
+const FeatureLeaseReject = "lease.ack.reject"
+
+// HasProtocolFeature 报告 features 里是否声明了 name。
+func HasProtocolFeature(features []string, name string) bool {
+	for _, f := range features {
+		if f == name {
+			return true
+		}
+	}
+	return false
 }
 
 // NodeFacts 是节点内置事实（anode.md §3.6 的 status.* 那一组）。

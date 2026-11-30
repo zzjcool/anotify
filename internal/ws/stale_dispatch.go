@@ -15,8 +15,10 @@ type dispatchMark struct {
 }
 
 type staleDispatches struct {
-	mu     sync.Mutex
-	byTask map[string]dispatchMark
+	mu sync.Mutex
+	// 按 (task, assignment) 记：迟到的拒绝常在下一次派发后才到，按 task 存单条会被覆盖 →
+	// 永远归因失败、计数恒为 0（#750 ②：hub 丢了 6+ 次 reject，那一列仍是 0）。
+	byAssignment map[string]dispatchMark
 }
 
 func (h *Hub) noteDispatched(taskID, nodeID, assignmentID string, proposedAttempt int, now int64) {
@@ -25,17 +27,17 @@ func (h *Hub) noteDispatched(taskID, nodeID, assignmentID string, proposedAttemp
 	}
 	h.dispatched.mu.Lock()
 	defer h.dispatched.mu.Unlock()
-	if h.dispatched.byTask == nil {
-		h.dispatched.byTask = map[string]dispatchMark{}
+	if h.dispatched.byAssignment == nil {
+		h.dispatched.byAssignment = map[string]dispatchMark{}
 	}
-	if len(h.dispatched.byTask) > staleDispatchPruneAt {
-		for id, mark := range h.dispatched.byTask {
+	if len(h.dispatched.byAssignment) > staleDispatchPruneAt {
+		for key, mark := range h.dispatched.byAssignment {
 			if now >= mark.until {
-				delete(h.dispatched.byTask, id) // 顺手回收：过了窗口的标记不再能归因
+				delete(h.dispatched.byAssignment, key) // 顺手回收：过了窗口的标记不再能归因
 			}
 		}
 	}
-	h.dispatched.byTask[taskID] = dispatchMark{
+	h.dispatched.byAssignment[dispatchKey(taskID, assignmentID)] = dispatchMark{
 		nodeID: nodeID, assignmentID: assignmentID, proposedAttempt: proposedAttempt,
 		until: now + staleDispatchWindowSec,
 	}
@@ -45,7 +47,8 @@ func (h *Hub) noteDispatched(taskID, nodeID, assignmentID string, proposedAttemp
 func (h *Hub) takeDispatched(taskID, nodeID, assignmentID string, proposedAttempt int, now int64) bool {
 	h.dispatched.mu.Lock()
 	defer h.dispatched.mu.Unlock()
-	mark, ok := h.dispatched.byTask[taskID]
+	key := dispatchKey(taskID, assignmentID)
+	mark, ok := h.dispatched.byAssignment[key]
 	if !ok {
 		return false
 	}
@@ -53,6 +56,11 @@ func (h *Hub) takeDispatched(taskID, nodeID, assignmentID string, proposedAttemp
 		mark.proposedAttempt != proposedAttempt {
 		return false
 	}
-	delete(h.dispatched.byTask, taskID)
+	delete(h.dispatched.byAssignment, key)
 	return true
+}
+
+// dispatchKey 让同一任务的不同候选互不覆盖。
+func dispatchKey(taskID, assignmentID string) string {
+	return taskID + "\x00" + assignmentID
 }

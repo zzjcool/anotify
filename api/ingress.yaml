@@ -80,6 +80,11 @@ paths:
         也不给"用响应时间探测 token 是否存在"留窗口。额度默认 600/min/token 与
         1200/min/IP，可被环境变量覆盖（某维度配成非正数 = 关闭该维度，只剩另一维兜底）。
 
+        入口顺序（#622）：限流（429） → token 定源（404） → 读原始字节（413） → 验签
+        （401） → 解 JSON（400） → 接收（200）。定源在读体**之前**：不存在的 token 不会
+        让服务端为它分配投递体缓冲。读体上限是**每源**的 `spec.config.maxBodyBytes`
+        （缺省 4 MiB，只允许调小，见 `resource.yaml` 的 `SourceSpec.config`）。
+
         投递体**不做严格白名单**：调用方是外部系统，它们会在包装体旁边带自己的字段
         （签名头、平台 metadata）。资源写请求的 `unknown_field` 纪律针对我们自己发的
         写请求，不是外部投递。
@@ -101,6 +106,12 @@ paths:
         `payload` 从哪个请求头或投递体哪个路径取（例如 GitHub 的
         `X-GitHub-Event` + `$.action` → `issues.opened`）。不写 `envelope` 时就是
         `HookBody` 的三段（`type` / `id` / `payload`），与之前逐字一致。
+
+        **一个缺省例外**（#622）：`signature.scheme: github-sha256` 且没配
+        `envelope.deliveryId` 时，`deliveryId` 缺省取 `X-GitHub-Delivery` 头（GitHub
+        的投递体没有顶层 `id`）；头也缺时才回落 `body.id`。显式配置的
+        `envelope.deliveryId` 永远优先。这个头是**平台头**，不在下面的 `parameters`
+        里声明（不是调用方必填项）。
       parameters:
         - name: token
           in: path
@@ -549,7 +560,7 @@ components:
             kind 相关配置。合法键按 kind 封闭（`internal/sourcespec/config.go`）：
 
               - `cron`：`expr` / `tz` / `payload` / `payloadSchema` / `sample`
-              - `webhook`：`token` / `secret` / `payload` / `payloadSchema` / `sample` / `envelope` / `signature`
+              - `webhook`：`token` / `secret` / `payload` / `payloadSchema` / `sample` / `envelope` / `signature` / `maxBodyBytes`
               - `manual`：`payload` / `payloadSchema` / `sample`
 
             `envelope`（三个维度各自可缺省）与 `signature.scheme`（`github-sha256` 或
@@ -569,8 +580,8 @@ components:
 # ---------------------------------------------------------------------------------------
 # 已知分歧（契约 vs 代码，本文件**如实描述代码**，不改产品代码）
 #
-# 1. 同一条 4 MiB 投递上限在三个入口上落成**两种**状态码：`POST …/events` 用
-#    `http.MaxBytesReader` 让解码失败 → **400**；`POST /v1/hooks/{token}` 用
+# 1. 投递上限：`POST …/events` 用 `http.MaxBytesReader` 让解码失败 → **400**；
+#    `POST /v1/hooks/{token}` 按**每源** `config.maxBodyBytes`（缺省 4 MiB）用
 #    `io.LimitReader` 显式判尺寸 → **413**；fire/dry-run 的 body 上限是 1 MiB → **413**。
 # 2. `fireSource` / `fireHook` / `ingestEvent` 都被背压中间件包住（503 `Backpressure503`），
 #    但 handler 还有另一条 503：source 服务未装配时 `sourcesReady` 回 `Status503`
