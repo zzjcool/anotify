@@ -3036,15 +3036,15 @@
 	// This is a private, known-user preview fixture, NOT backend authentication.
 	const mockSession = "mock-preview-demo-session";
 	const loginAttempts = new Map();
-	function authResponse(body, code = 200, plainText = false) {
-		const text = JSON.stringify(body) + (plainText ? "\n" : "");
-		const type = (plainText ? "text/plain" : "application/json") + "; charset=utf-8";
+	function authResponse(body, code = 200) {
+		const text = JSON.stringify(body);
+		const type = "application/json; charset=utf-8";
 		if (typeof Response === "function") return new Response(text, { status: code, headers: { "Content-Type": type } });
 		const headers = new Map([["content-type", type]]);
 		return { status: code, ok: code >= 200 && code < 300, headers: { get: k => headers.get(k.toLowerCase()) || null, set: (k, v) => headers.set(k.toLowerCase(), v) }, json: async () => body, text: async () => text };
 	}
 	const identityError = (code, error) => authResponse({ error }, code);
-	const anonymous = () => authResponse({ error: "未登录" }, 401, true);
+	const anonymous = () => authResponse({ error: "未登录" }, 401);
 	const hasSession = () => !state.auth.loggedOut && String(document.cookie || "").split(";").some(c => c.trim() === "anotify_session=" + mockSession);
 	function sessionCookie(clear = false) {
 		const expires = new Date(clear ? 0 : Date.now() + 7 * 86400000).toUTCString();

@@ -38,14 +38,18 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  anotify -h         本帮助")
 }
 
-// versionLine 是 --version 的唯一一行输出：version.String() = Version+Commit，
-// 与节点 anode 的 main.version 注入值同形（中枢拿它当升级目标版本）。
+// versionLine 是 --version 的唯一一行输出（version.String() = Version+Commit；中枢拿它当节点升级的目标版本）。
 func versionLine() string {
 	built := version.BuiltAt
 	if built == "" {
 		built = "unknown"
 	}
 	return fmt.Sprintf("anotify %s (%s)", version.String(), built)
+}
+
+// newAppContext 的 ctx 不能以信号 ctx 为父：父 ctx 取消会连带取消子 ctx，SIGTERM 就会在 srv.Shutdown 之前打断后台循环（#806 review）。
+func newAppContext() (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.Background())
 }
 
 func main() {
@@ -74,7 +78,7 @@ func main() {
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithCancel(sigCtx)
+	ctx, cancel := newAppContext()
 	defer cancel()
 
 	ln, err := net.Listen("tcp", cfg.Addr)
@@ -97,7 +101,7 @@ func main() {
 		"log_format", cfg.LogFormat,
 		"version", version.String(),
 	)
-	if err := serve(ctx, cancel, app, ln); err != nil {
+	if err := serve(sigCtx, cancel, app, ln); err != nil {
 		slog.Error("server stopped on error",
 			"event", "server.fatal",
 			"error", err.Error(),
@@ -106,8 +110,8 @@ func main() {
 	}
 }
 
-// serve 在 ln 上起 HTTP 服务并按契约收尾（#259 / #340）：先关 HTTP 入口 → cancel → WaitBackground → 关库。
-func serve(ctx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener) error {
+// serve 在 ln 上起 HTTP 服务并按契约收尾（#259 / #340）：收到信号（或入口自己出错）→ 先关 HTTP 入口 → cancel → WaitBackground → 关库。
+func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener) error {
 	srv := &http.Server{Addr: ln.Addr().String(), Handler: app.Handler}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
@@ -118,7 +122,7 @@ func serve(ctx context.Context, cancel context.CancelFunc, app *server.App, ln n
 		if !errors.Is(err, http.ErrServerClosed) {
 			runErr = err
 		}
-	case <-ctx.Done():
+	case <-sigCtx.Done():
 	}
 
 	slog.Info("server stopping",

@@ -21,6 +21,7 @@ const SessionCookieName = "anotify_session"
 
 func writeAuthError(w http.ResponseWriter, code int, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(struct {
 		Error string `json:"error"`

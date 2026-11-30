@@ -50,6 +50,9 @@ func TestSessionMiddlewareUnauthorizedIsJSONAuthError(t *testing.T) {
 	if ct := header.Get("Content-Type"); ct != "application/json; charset=utf-8" {
 		t.Fatalf("Content-Type = %q, want application/json（#806：http.Error 发的是 text/plain）", ct)
 	}
+	if v := header.Get("X-Content-Type-Options"); v != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q, want nosniff（http.Error 自带的嗅探保护不能丢）", v)
+	}
 	if msg := authErrorBody(t, body); msg != "未登录" {
 		t.Fatalf("error 文案 = %q, want 未登录", msg)
 	}

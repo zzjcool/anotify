@@ -6043,7 +6043,7 @@ test('F3b2b aggregate rejects wrong authority/epoch/cwd/attempt, duplicate cells
 });
 
 const L1D_USER = { id: 'usr_mock_demo', username: 'demo', displayName: 'demo', role: 'admin', disabled: false, createdAt: 123 };
-test('L1D AUTH1 cookie-only exact canonical six-field me and anonymous text/plain error', async () => {
+test('L1D AUTH1 cookie-only exact canonical six-field me and anonymous JSON error', async () => {
   const { sandbox, req } = loadMock();
   const me = await req('/v1/auth/me');
   assert.equal(me.status, 200);
@@ -6051,8 +6051,8 @@ test('L1D AUTH1 cookie-only exact canonical six-field me and anonymous text/plai
   assert.equal(me.body.disabled, false); assert.equal(typeof me.body.createdAt, 'number');
   sandbox.document.cookie = 'session=alias; other=ignored';
   const anon = await sandbox.fetch('/v1/auth/me', { headers: { Authorization: 'Bearer mock-key' }, credentials: 'include' });
-  assert.equal(anon.status, 401); assert.match(anon.headers.get('Content-Type'), /^text\/plain/);
-  assert.equal(await anon.text(), '{"error":"未登录"}\n');
+  assert.equal(anon.status, 401); assert.equal(anon.headers.get('Content-Type'), 'application/json; charset=utf-8');
+  assert.equal(await anon.text(), '{"error":"未登录"}');
 });
 test('L1D AUTH1 password exact 400 401 429 error and RAW success cookie without aliases', async () => {
   const { sandbox, req } = loadMock(); const route='/v1/auth/password/login';

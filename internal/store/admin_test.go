@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 )
 
@@ -383,5 +384,38 @@ func TestUserWithStatsByID(t *testing.T) {
 
 	if _, err := db.UserWithStatsByID(ctx, "usr_missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("不存在的 id 应 ErrNotFound, got %v", err)
+	}
+}
+
+// TestListGlobalEventsClampsLimit 钉住 `>500` 是**钳到 500**（不是回落默认 50）：
+// 管理面要 501 条时必须拿回最多 500 条，静默缩成 50 会让翻页/导出莫名丢数据（#806 review）。
+func TestListGlobalEventsClampsLimit(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	now := Now()
+
+	for i := 0; i < 501; i++ {
+		idem := "clamp-" + strconv.Itoa(i)
+		if _, err := db.InsertEvent(ctx, &Event{
+			ID:          NewEventID(),
+			NamespaceID: nsID,
+			Source:      "github",
+			Type:        "test",
+			TraceID:     idem,
+			DeliveryID:  &idem,
+			Payload:     []byte("{}"),
+			CreatedAt:   now + int64(i),
+		}, now+int64(i), 0); err != nil {
+			t.Fatalf("insert event %d: %v", i, err)
+		}
+	}
+
+	events, err := db.ListGlobalEvents(ctx, 1000)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(events) != 500 {
+		t.Fatalf("limit=1000 应钳到 500 条, got %d（回落 50 会让这里变 50）", len(events))
 	}
 }

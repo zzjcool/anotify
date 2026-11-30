@@ -43,7 +43,7 @@ package store
 // 一个只能变绿的断言等于没有断言：所以本门禁的**反向证据**是必须验的，而且已验过两轮
 // （副本里做，工作区不改）：
 //
-//	① 只把 ListTasks 改回 `d.QueryContext`   → 第 16 步 delta = 0 → 红
+//	① 只把 ListTasks 改回 `d.QueryContext`   → 第 18 步 delta = 0 → 红
 //	② 12 处全部改回直查（改造前的形状）       → 第 1 步就 delta = 0 → 红
 //	   （同一轮里旧门禁 stmt_test.go 的 TestStmtCache* **仍然全绿**——这就是 MAJOR-2 的原话）
 //
@@ -62,12 +62,12 @@ import (
 	"testing"
 )
 
-// wiringMinDistinctSQL 是「12 个调用点 × 无过滤参数」下**去重后**的 SQL 文本条数。
+// wiringMinDistinctSQL 是「wiringSteps 全部入口 × 无过滤参数」下**去重后**的 SQL 文本条数。
 //
 // 名字里的 `Min` 说的是**断言口径**（`len() >= 它`，当下限用，见文件头「不要改回 ==」）；
 // 数值本身是**本轮实测**的去重条数。
 //
-// 逐项（与下面 wiringSteps 一一对应；交付报告里的「12 个函数 → SQL 条数」映射表
+// 逐项（与下面 wiringSteps 一一对应；交付报告里的「入口 → SQL 条数」映射表
 // 就是照抄这里，两边不一致说明有一边漂了）：
 //
 //	auth.go:320        GetSession            1  （sessions WHERE id）
@@ -79,15 +79,15 @@ import (
 //	event.go:321       scanEventRow          2  （GetEvent / GetEventByTrace 各一种文本）
 //	event.go:391       ListEvents            1  ← 无过滤时的那一种（其余组合见第二条用例）
 //	namespace.go:127   GetNamespace          1
+//	namespace.go:136 / admin.go:73  GetNamespaceBySlug / UserWithStatsByID  1+1  （#806 新增，各一条文本）
 //	namespace.go:146   ListNamespaces        1
 //	task.go:482        GetTask               1
 //	task.go:514        ListTasks             1  ← 同上
 //	task.go:563        ListTasksByTrace      1
 //
-//	1+1+1+1+3+1+2+1+1+1+1+1+1 = 16
+//	1+1+1+1+3+1+2+1+1+1+1+1+1+1+1 = 18
 //
-// 也就是说：**这些只读入口在这条用例的参数下共用 16 条不同的 SQL 文本**
-// （scanCapability / scanEvent 是「一个入口、多种文本」的共用实现）。
+// 也就是说：**这些只读入口在这条用例的参数下共用 18 条不同的 SQL 文本**（scanCapability / scanEvent 是一个入口、多种文本的共用实现）。
 // 新增读函数后这个数字**不需要**跟着改（断言是 `>=`）；只有「已有调用点的文本集合变了」
 // 才需要同步本表（那时逐入口断言会先告诉你哪一处变了）。
 //
@@ -95,9 +95,9 @@ import (
 // （InsertEvent 内部条件 upsert + getEventByIDOn），**不存在**独立的「按幂等键读一行」
 // 入口，所以那一步换成 v4 真实存在的 ListTasksByTrace；能力侧的 getCapabilityByHash
 // 对应 v4 的 getCapabilityByDigestOn（部署 identity 由 digest 表达）。
-const wiringMinDistinctSQL = 16
+const wiringMinDistinctSQL = 18
 
-// wiringEnv 是把 12 条读路径都喂饱的最小夹具：内存库 + 一个用户（含默认命名空间）
+// wiringEnv 是把这 18 条读路径都喂饱的最小夹具：内存库 + 一个用户（含默认命名空间）
 // + 一个会话 + 一个自定义能力 + 一条事件 + 一条任务。
 //
 // 为什么不用现成的 bench_test.go:newBenchEnv：那个在 `package store_test` 里
@@ -222,7 +222,7 @@ type wiringStep struct {
 	call     func(ctx context.Context, e *wiringEnv) error
 }
 
-// wiringSteps 是 12 个调用点的逐项清单（顺序固定，便于报告里核对映射表）。
+// wiringSteps 是逐项入口清单（顺序固定，便于报告里核对映射表）。
 func wiringSteps() []wiringStep {
 	return []wiringStep{
 		{"auth.go:263 GetSession", func(ctx context.Context, e *wiringEnv) error {
@@ -401,7 +401,7 @@ func wiringSteps() []wiringStep {
 }
 
 // TestStmtWiringAllReadPathsCached 是 MAJOR-2 的门禁本体：
-// 12 个只读调用点（经 16 个入口触达）逐个跑一遍，每一处都必须让缓存条数恰好 +1；
+// 18 个只读入口逐个跑一遍，每一处都必须让缓存条数恰好 +1；
 // 再跑一遍必须 +0。
 func TestStmtWiringAllReadPathsCached(t *testing.T) {
 	ctx := context.Background()
@@ -439,7 +439,7 @@ func TestStmtWiringAllReadPathsCached(t *testing.T) {
 			len(steps), got, wiringMinDistinctSQL, wiringMinDistinctSQL)
 	}
 	countAfterFirstPass := env.db.stmts.len()
-	t.Logf("第一遍：%d 个入口（12 个调用点）→ %d 条 SQL 文本（逐项 delta 均为 1；下限 %d）",
+	t.Logf("第一遍：%d 个入口 → %d 条 SQL 文本（逐项 delta 均为 1；下限 %d）",
 		len(steps), countAfterFirstPass, wiringMinDistinctSQL)
 
 	// ---------- 第二遍：全部命中，delta 必须为 0 ----------
