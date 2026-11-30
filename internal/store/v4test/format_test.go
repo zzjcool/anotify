@@ -27,7 +27,7 @@ func TestFormatNewDatabaseWritesLayoutMarker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open fresh: %v", err)
 	}
-	// 记账 = headVersion：baseline（1）之后还有增量块（2 release、3 卸载标记、4 包版本历史、5 router 结局表/判决凭据、6 轮询状态、7 依赖索引、8 安装时快照、9 凭据审计、10 手动拉取审计、11 复原审计、12 保留期表达式索引、13 能力引用列索引、14 产物对象回收索引、15 上传任务索引、16 派发过期拒绝计数、17 节点授权回填、18 任务重跑关系、19 attempt 时间列类型）。
+	// 记账 = headVersion：baseline（1）之后还有增量块（2 release、3 卸载标记、4 包版本历史、5 router 结局表/判决凭据、6 轮询状态、7 依赖索引、8 安装时快照、9 凭据审计、10 手动拉取审计、11 复原审计、12 保留期表达式索引、13 能力引用列索引、14 产物对象回收索引、15 上传任务索引、16 派发过期拒绝计数、17 节点授权回填、18 任务重跑关系、19 任务预算回填）。
 	if v, err := db.SchemaVersion(); err != nil || v != 19 {
 		t.Fatalf("SchemaVersion = %d, %v; want 19", v, err)
 	}

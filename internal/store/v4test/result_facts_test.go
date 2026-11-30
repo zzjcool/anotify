@@ -150,6 +150,13 @@ func TestC3bCompleteResultReopenNullableExitUTC(t *testing.T) {
 				result.Reason = protocol.ReasonScriptFailed
 				result.Error = "prerequisite unavailable before spawn"
 			}
+			granted, err := db.GetTaskAttempt(ctx, task.ID, auth.Attempt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if granted.StartedAt == nil {
+				t.Fatal("grant 应已记录中枢权威启动时刻")
+			}
 			caller := store.NodeAuthorization{NodeID: node.ID, NodeTokenHash: node.TokenHash}
 			if err := db.CompleteTaskAuthorized(ctx, caller, task.ID, auth.Attempt, auth.LeaseID, auth.Now, result); err != nil {
 				t.Fatal(err)
@@ -185,8 +192,8 @@ func TestC3bCompleteResultReopenNullableExitUTC(t *testing.T) {
 			if !reflect.DeepEqual(got.ExitCode, exit) || !reflect.DeepEqual(a.ExitCode, exit) || got.FinishedAt == nil || *got.FinishedAt != finish.Unix() || !reflect.DeepEqual(got.FinishedAt, a.FinishedAt) {
 				t.Fatalf("nullable exit/process finish projection: task=%+v attempt=%+v", got, a)
 			}
-			if beforeSpawn && (got.StartedAt != nil || a.StartedAt != nil || a.ExitCode != nil) {
-				t.Fatal("before-spawn failure fabricated process start/exit")
+			if beforeSpawn && (got.StartedAt == nil || !reflect.DeepEqual(got.StartedAt, granted.StartedAt) || !reflect.DeepEqual(got.StartedAt, a.StartedAt) || a.ExitCode != nil) {
+				t.Fatal("before-spawn failure lost the authority grant start（或伪造了进程启动/退出）")
 			}
 			if !beforeSpawn && (got.StartedAt == nil || *got.StartedAt != start.Unix() || !reflect.DeepEqual(got.StartedAt, a.StartedAt)) {
 				t.Fatal("process start projection differs from actual Node fact")

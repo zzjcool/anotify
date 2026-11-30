@@ -628,7 +628,7 @@ func TestSchemaBaselineLayoutMarkerIsSeparateFromLedger(t *testing.T) {
 		t.Fatalf("count schema_version: %v", err)
 	}
 	if n != 19 {
-		t.Fatalf("schema_version 行数 = %d, want 19（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、attempt 时间列类型）", n)
+		t.Fatalf("schema_version 行数 = %d, want 19（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、任务预算回填）", n)
 	}
 }
 
