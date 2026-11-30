@@ -21,7 +21,7 @@ async function waitHidden(page, sel) {
  * 身份（data-cap）→ 返回**页面级** locator。之后所有 [data-act] / [data-sec] 都相对详情页根，
  * 不再相对列表行（那是内联展开时代的定位方式）。
  *   · 已经在目标详情页 → 直接复用（不重复导航）；
- *   · 停在**别的**详情页 → 先走页面自己的「返回列表」（#cap-back，带 ?restore=1 还原列表状态）
+ *   · 停在**别的**详情页 → 先走页面自己的「返回列表」（#cap-back，带筛选的列表 URL）
  *     再点目标行。用例之间不共享「上一次展开过」这种隐式状态。 */
 async function openCap(page, name) {
 	const here = page.locator('#cap-detail[data-cap="' + name + '"]');
@@ -155,7 +155,7 @@ async function fillCreateForm(page) {
 	await page.fill("#cap-workdir", "$(vars.SOURCE_ROOT)");
 	await page.fill("#cap-requires-commands", "git");
 	await page.fill("#cap-requires-values", "vars.SOURCE_ROOT");
-	await page.fill("#cap-concurrency", "2");
+	await page.fill("#cap-concurrency", "1");
 
 	// env 第一行：字面量
 	await page.click("#cap-env-add");
@@ -210,7 +210,7 @@ export async function capability(d){
 			assert.deepEqual(post.body.spec.next, ["notify"]);
 			assert.deepEqual(post.body.spec.requires, { commands: ["git"], values: ["vars.SOURCE_ROOT"] });
 			assert.deepEqual(post.body.spec.lifecycle, { idempotent: true, maxAttempts: 2, resultTtlSec: 604800, timeoutSec: 300 });
-			assert.deepEqual(post.body.spec.concurrency, { maxPerNode: 2 });
+			assert.deepEqual(post.body.spec.concurrency, { maxPerNode: 1 });
 			const got = await page.evaluate(async () => {
 				const r = await fetch("/v1/namespaces/default/capabilities/f2a-demo");
 				return r.json();
@@ -314,7 +314,7 @@ export async function capability(d){
 
 		/* ---------- 4) 编辑：改内容 → 新版本（POST，内容寻址） ----------
 		 * 真实契约（capability.md §3 / resource_capability.go）：能力的**内容面不可变**，
-		 * PATCH 只接 displayName 与 next；改 run/params/requires/lifecycle/concurrency
+		 * PATCH 只接 displayName 与 next / join；改 run/params/requires/lifecycle/concurrency
 		 * 一律 400 immutable_field。所以"改正文"的唯一合法路径是 **POST 一个新版本**
 		 * （省略 metadata.version = 内容寻址）。CAS 的 resourceVersion 属于 PATCH 那条路
 		 * （只改 displayName/next 时用），在用例 3 里断言。 */
@@ -743,7 +743,7 @@ export async function capability(d){
 				0,
 				"删除成功后详情页不得还挂着这个能力的身份（data-cap 必须清空）",
 			);
-			// 回列表（页面自己的「返回列表」带 ?restore=1），这一行必须真的从列表里消失。
+			// 回列表（页面自己的「返回列表」带回筛选），这一行必须真的从列表里消失。
 			// 先等列表渲染出来（fixer 行在），否则「目标行不存在」在骨架屏上恒真，是空断言。
 			await page.locator("#cap-back").click();
 			await page.waitForSelector('[data-cap="fixer"]', { timeout: 15000 });

@@ -76,8 +76,32 @@ common:
   brand:
     name: Anotify
     tagline: エージェント完了通知
+  # #576：404 / クエリ欠落の共通「見つからない」コンポーネント
+  # （web/partials.js の notFoundState）。{kind} はリソース種別の現地語名詞
+  # （kind.* 参照）、{name} はリンク上の名前（ユーザーデータ、<code> で表示）。
+  notfound:
+    title: '{kind}「{name}」が見つかりません'
+    title_plain: '{kind}が見つかりません'
+    why: '削除されたか、リンクの名前が間違っている可能性があります。'
+    why_retention: '保存期間を過ぎて削除されたか、リンクの名前が間違っている可能性があります。'
+    why_incomplete: 'リンクにパラメータが足りないため、どの項目か特定できません。'
+    other_ns: '別のネームスペースを選ぶ'
+    ns_label: 'ネームスペース'
+    badge: '見つかりません'
+    incomplete: 'リンクが不完全です：{kind}名がありません'
+    kind_generic: '項目'
+    kind:
+      capability: 能力
+      source: ソース
+      playbook: プレイブック
+      release: リリース
+      node: ノード
+      task: タスク
+      trace: トレース
+      namespace: ネームスペース
   nav:
     overview: 概要
+    orphans: 滞留タスク
     events: イベントストリーム
     capabilities: 能力
     playbooks: "プレイブック"
@@ -126,11 +150,13 @@ common:
     login_copyright: © 2026 Anotify · MIT License · Passkey のみ
   time:
     just_now: たった今
-    minutes_ago: '{n} 分前'
-    hours_ago: '{n} 時間前'
-    days_ago: '{n} 日前'
     never: 未使用
-    weeks_ago: '{n} 週間前'
+    tz_hint: '（現地時刻 {tz}）'
+    unparsable: 解釈できない時刻
+    field:
+      created: 作成
+      started: 開始
+      finished: 終了
   ttl:
     day: '{n} 日'
     hour: '{n} 時間'
@@ -362,6 +388,7 @@ message:
     pending_unknown: "現在このバージョンを実行できるノードがありません。"
     pending_next: "能力の詳細を開いてデプロイ"
     pending_hint: "このバージョンがデプロイされると、次の配信ラウンドでこのタスクが実行されます。"
+    elapsed_ms: "所要 {ms} ms"
     attempt: "試行 / 上限"
     cancel: "タスクを取消"
     abandon: "タスクを放棄"
@@ -391,6 +418,18 @@ message:
     error_message: 'メッセージ'
     error_reason: '理由'
     attempts: "保持されている実行試行記録"
+    cancelling: "停止中"
+    cancelling_hint: "この実行は停止要求を受け付けました。ノードがプロセスグループの回収を確認すると終了状態になります。繰り返しキャンセルする必要はありません。"
+    stop_reason: "停止理由"
+    assignment_window: "割り当て期限"
+    attempts_hint: "実行ごとに 1 行：ノード、スロット、実行時間、回収理由。「この実行のログ」でその回だけを表示します。"
+    attempt_logs: "この実行のログ"
+    attempt_running: "実行中"
+    slot_label: "スロット"
+    started_at_label: "開始"
+    finished_at_label: "終了"
+    reclaim_label: "回収理由"
+    exit_code_label: "終了コード"
     logs: "タスクログ"
     current: "最新ログ記録"
     previous: "前の実行試行"
@@ -420,6 +459,7 @@ message:
       failed: "失敗"
       cancelled: "取消済み"
       abandoned: "放棄済み"
+      requeued: "再割り当て"
 
 login:
   title: ログイン
@@ -786,8 +826,7 @@ docs:
       source: イベントの発生元：名前空間内のソース名（能力名ではありません）。ソースが先に存在しないと 404 になります。
       type: イベント種別。その発生元にとって意味のある名前（例：pull_request.opened）。
       payload: イベントのペイロード。下流タスクの params としてそのまま渡されます。
-      idem: '重複排除キー。同じ source + idemKey の再送は 1 つのイベントだけを生みます。'
-      trace: トレース ID を明示。省略すると新規作成されます。
+      id: '外部からの送信の重複排除キー。保持期間内は同じ id が 1 つのイベントとして扱われます（応答 duplicate: true、再ディスパッチなし）。内部の eventId とは別のフィールドです。idemKey は id の別名として受け付けます。'
     note: イベントを保存した時点で 200 を返します。派発に失敗しても 200 です — 下流の失敗でイベントが失われることはなく、後から再送できます。
     curl:
       title: curl の例
@@ -2591,7 +2630,8 @@ paging:
   search_ph: '名前 / 表示名で検索'
   load_more: 'さらに読み込む'
   showing: '表示中 {n} 件'
-  no_match: '一致する項目がありません'
+  filtered_empty: '絞り込み条件に一致する項目がありません'
+  clear_filters: '絞り込みを解除'
 
 # ソースの読み取り専用詳細ページ（source-detail.html）：ヘッダー・4 セクション・折りたたみ。
 source_detail:
@@ -2775,3 +2815,15 @@ release:
   restore_pinned_gone: スナップショット内のケイパビリティのバージョンが削除済みのため、復元できません。
   restore_pin_missing_source: スナップショット内のソースをパッケージのそのバージョンから作り直せません。先にこのソースを作成してから復元してください。
   restore_conflict: 同じ名前・バージョンのケイパビリティが別の内容で存在するため、復元できません。
+
+# #576：サイト全体の 404 ページ（web-src/pages/404.html）。存在しないパスに対して
+# internal/server/static.go が 404 ステータスで返します。静的ページはビルド時に
+# アクセス先を知り得ないため、path_label の後ろはページスクリプトが実行時に埋めます
+# （JS 無効時はこの行を表示しません）。
+site:
+  notfound:
+    title: このページは存在しません
+    body: アクセスしたアドレスはこのサイトにありません。
+    path_label: アクセスしたアドレス
+    home: 概要に戻る
+    docs: 連携ドキュメントを開く

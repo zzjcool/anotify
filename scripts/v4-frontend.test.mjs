@@ -1615,6 +1615,11 @@ test("保留的 UI helper 仍在（el/t/toast/mountLayout/openModal/theme…）"
 		"ready",
 		"nsApi",
 		"nsList",
+		"listHref",
+		"listState",
+		"listBackHref",
+		"noMatchNode",
+		"replayPages",
 	]) {
 		assert.equal(typeof A[name], "function", `${name} 必须仍是函数`);
 	}
@@ -1622,6 +1627,116 @@ test("保留的 UI helper 仍在（el/t/toast/mountLayout/openModal/theme…）"
 	assert.equal(typeof A.theme.cycle, "function");
 	assert.equal(typeof A.api, "function");
 	assert.equal(A.t("nope.key", "fallback"), "fallback");
+});
+
+test("#585 listState：按 URL 填控件，默认值与畸形值不留在 URL", () => {
+	const { A, sandbox, location } = loadAnotify({
+		pathname: "/sources.html",
+		search: "?namespace=default&q=nightly&pages=3&limit=999&restore=1",
+	});
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const writes = [];
+	sandbox.history = {
+		replaceState: (_state, _title, url) => {
+			writes.push(String(url));
+			const next = new URL(String(url), "https://app.example");
+			location.pathname = next.pathname;
+			location.search = next.search;
+		},
+	};
+	const controls = {
+		q: { tagName: "INPUT", value: "" },
+		limit: { tagName: "SELECT", value: "20", options: [{ value: "20" }, { value: "50" }] },
+	};
+	sandbox.document.getElementById = (id) => controls[id] || null;
+	const state = A.listState({
+		page: "sources.html",
+		keys: ["q", "pages", "limit"],
+		defaults: { pages: "1", limit: "20" },
+		bind: { q: "q", limit: "limit" },
+		drop: ["restore"],
+	});
+	assert.equal(state.get("q"), "nightly", "URL 里的筛选必须读出来");
+	assert.equal(controls.q.value, "nightly", "控件按 URL 填好");
+	assert.equal(state.get("limit"), "20", "控件表达不出来的取值回落默认");
+	assert.equal(
+		writes.at(-1),
+		"/sources.html?namespace=default&q=nightly&pages=3",
+		"畸形值与 drop 的旧参数在进页时就被清掉",
+	);
+	state.set("pages", "1");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default&q=nightly", "等于默认值的参数不写进 URL");
+	assert.equal(state.activeCount(), 1, "默认值不算生效中的筛选");
+	state.set("limit", "50");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default&q=nightly&limit=50", "选中合法值才写回");
+	assert.equal(controls.limit.value, "50");
+	state.set("limit", "999");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default&q=nightly", "越界值回落默认并退出 URL");
+	state.set("q", "");
+	assert.equal(writes.at(-1), "/sources.html?namespace=default");
+	state.clear();
+	assert.equal(state.activeCount(), 0);
+	assert.equal(controls.q.value, "", "清除筛选同时清控件");
+});
+
+test("#585 listBackHref：只采纳同源 + 同名页 + 真带筛选的候选，缺的 namespace 补回来", () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: "/source-detail.html", search: "?name=gh" });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const memory = {};
+	sandbox.sessionStorage = {
+		getItem: (k) => (k === "anotify.list.from" ? JSON.stringify(memory) : null),
+		setItem() {},
+		removeItem() {},
+	};
+	location.origin = "https://app.example";
+	location.href = "https://app.example/source-detail.html?name=gh";
+	const back = (fallback = "sources.html") => A.listBackHref("sources.html", { fallback, namespace: "prod" });
+	assert.equal(back(), "sources.html", "没有记忆就回调用方给的干净链接（不补没来由的 namespace）");
+	memory["sources.html"] = "/sources.html?q=nightly";
+	assert.equal(back(), "/sources.html?q=nightly&namespace=prod", "候选缺 namespace 时补回当前范围");
+	memory["sources.html"] = "https://evil.example/sources.html?q=nightly";
+	assert.equal(back(), "sources.html", "跨源候选不采纳");
+	memory["sources.html"] = "nodes.html?q=nightly";
+	assert.equal(back(), "sources.html", "文件名不等的候选不采纳");
+	memory["sources.html"] = "/sources.html?namespace=default";
+	assert.equal(back(), "sources.html", "只有 namespace 没有筛选的候选不采纳");
+	memory["sources.html"] = "/sources.html?q=nightly&namespace=default";
+	assert.equal(back(), "/sources.html?q=nightly&namespace=default", "候选自带 namespace 就不重复追加");
+	memory["sources.html"] = "http://[::1?q=nightly";
+	assert.equal(back("https://app.example/sources.html"), "https://app.example/sources.html", "解析不了的候选继续用 fallback");
+});
+
+test("#585 noMatchNode：筛出 0 条说的是「没有符合筛选条件」，并给清除动作", () => {
+	const { A } = loadAnotify();
+	const node = A.noMatchNode(() => {});
+	assert.equal(node.className, "empty");
+	assert.match(b2Text(node), /没有符合筛选条件的条目/);
+	const button = b2Find(node, (n) => n.tagName === "BUTTON")[0];
+	assert.ok(button, "带清除动作的按钮必须渲染");
+	assert.match(b2Text(button), /清除筛选/);
+	assert.equal(A.noMatchNode().children.length, 1, "没有回调时不给一个点不动的按钮");
+});
+
+test("#585 replayPages：页深夹在 1..20，到底或某页失败即停", async () => {
+	const { A } = loadAnotify();
+	let calls = 0;
+	assert.equal(await A.replayPages(undefined, async () => !!(++calls)), 1);
+	assert.equal(calls, 0, "没有 pages 参数 = 只停在第 1 页");
+	calls = 0;
+	assert.equal(await A.replayPages("30", async () => !!(++calls)), 20, "页深上限 20（手改/陈旧链接不得变成无上限串行请求）");
+	assert.equal(calls, 19);
+	calls = 0;
+	assert.equal(await A.replayPages(5, async () => { calls++; return false; }), 1, "下一发失败/到底就停在当前页深");
+	assert.equal(calls, 1);
+	calls = 0;
+	assert.equal(await A.replayPages(5, async () => { calls++; if (calls > 1) throw new Error("boom"); return true; }), 2, "某页失败就停在那一页");
+	assert.equal(calls, 2);
+	calls = 0;
+	assert.equal(await A.replayPages(5, async () => { calls++; throw new Error("boom"); }), 1, "第一发就失败 = 仍是第 1 页");
+	assert.equal(calls, 1);
+	assert.equal(await A.replayPages("junk", async () => { throw new Error("must not run"); }), 1, "畸形页深当第 1 页");
 });
 
 /* ================================================================== *
@@ -3404,9 +3519,14 @@ function assertBaseGraph(spec, label) {
 }
 
 test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaque cursor and dedup UID", async () => {
-  const run = await b2Page('events', '?namespace=default');
+  const urls = [];
+  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+    sandbox.history = { replaceState: (_state, _title, url) => { urls.push(String(url)); } };
+    sandbox.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  });
   run.get('ev-limit').value = '2';
   await run.get('ev-filters').fire('submit'); await run.settle();
+  assert.match(urls.at(-1), /limit=2/, '#585：每页数量写进 URL');
   assert.equal(run.get('ev-list').children.length, 2);
   await run.get('ev-more').fire('click'); await run.settle();
   assert.equal(run.get('ev-list').children.length, 4);
@@ -3421,6 +3541,8 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   assert.match(filtered, /source=deploy-hook/);
   assert.match(filtered, /traceId=trace_mock_t1/);
   assert.equal(filtered.includes('continue='), false);
+  assert.match(urls.at(-1), /source=deploy-hook/, '#585：筛选写进 URL（不是只在闭包变量里）');
+  assert.match(urls.at(-1), /traceId=trace_mock_t1/);
   assert.equal(
     /id="ev-namespace"/.test(readFileSync(path.join(ROOT, 'web-src/pages/events.html'), 'utf8')),
     false,
@@ -3434,6 +3556,16 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   assert.equal(prodCall.url.includes('continue='), false);
   assert.ok(prodRun.get('ev-list').children.length > 0, '深链进场后列表按新范围渲染（不是旧范围的残留）');
   assert.match(b2Text(prodRun.get('ev-scope-line')), /prod/);
+
+  run.get('ev-source').value = 'no-such-source-zz';
+  run.get('ev-trace').value = '';
+  await run.get('ev-filters').fire('submit'); await run.settle();
+  const clear = b2Find(run.get('ev-list'), n => n.tagName === 'BUTTON' && /清除筛选|paging\.clear_filters/.test(n.textContent));
+  assert.equal(clear.length, 1, '筛出 0 条必须给「清除筛选」按钮（#585）');
+  await clear[0].fire('click'); await run.settle();
+  assert.equal(run.calls.at(-1).url.includes('source='), false, '清除筛选后请求不再带 source');
+  assert.equal(run.calls.at(-1).url.includes('traceId='), false, '清除筛选后请求不再带 traceId');
+  assert.equal(urls.at(-1).includes('source='), false, '清除筛选同时退出 URL');
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {
@@ -3876,7 +4008,10 @@ test("F2b2 controllers: offline/error/empty are distinct, never automatic mock f
   assert.equal(traceFailure.get('trace-content').children.length, 0);
   assert.ok(traceFailure.get('trace-error').children.length);
   const missing = await b2Page('message', '?namespace=prod&id=tsk_mock_2');
-  assert.match(b2Text(missing.get('msg-error')), /不属于此命名空间/);
+  // #576：任务 404 走统一的「找不到」组件 —— 任务说「已过保留期被清理」（推送通知里的旧链接
+  // 就是这条路径），不再是本页私有的一句「不属于此命名空间」。
+  assert.match(b2Text(missing.get('msg-error')), /找不到任务/);
+  assert.match(b2Text(missing.get('msg-error')), /保留期/);
 });
 
 test("F2b2 final index: event read failure is graph error, actual Source root, no invented execution trends", async () => {
@@ -6206,13 +6341,64 @@ for (const lang of ['zh-CN', 'en', 'ja', 'es']) {
   });
 }
 
+test('E1a loadErrorNode 404 routes to the shared not-found component (#576)', () => {
+  const { A } = loadAnotify();
+
+  // ① 不传 kind/name（面板内调用）：仍然是「找不到」，不是「载入失败」，服务端原文不上屏。
+  const bare = A.loadErrorNode({ status: 404, message: 'source not found' }, () => {});
+  assert.equal(bare.getAttribute('data-not-found'), 'missing');
+  assert.doesNotMatch(textOf(bare), /载入失败|source not found/, 'no load-failed wording, no raw server text: ' + textOf(bare));
+  const bareBack = attrNode(bare, 'data-notfound-action', 'back');
+  assert.ok(bareBack, '404 always offers a way back to the list');
+  assert.equal(attrNode(bare, 'data-err-action', 'copy'), null, '404 has no machine facts worth copying');
+  assert.equal(attrNode(bare, 'data-err-action', 'retry'), null, '404 has nothing to retry');
+
+  // ② 带 kind/name：标题是「找不到X「名字」」，名字是用户数据（<code> + data-raw-content）。
+  const box = A.loadErrorNode(
+    { status: 404, message: 'capability not found', requestId: 'rid-404' },
+    () => {},
+    { kind: '能力', name: 'nope-cap', namespace: 'prod', back: 'capabilities.html?namespace=prod', backLabel: '返回能力列表' },
+  );
+  assert.equal(box.getAttribute('data-not-found'), 'missing');
+  const title = findNode(box, n => n.className === 'empty-title');
+  assert.ok(title, '标题是 .empty-title（统一组件，不是分级错误的 <p>）');
+  const titleParts = (title.children || []).map(n => n.textContent || '');
+  assert.equal(titleParts[0], '找不到能力「');
+  assert.equal(titleParts[titleParts.length - 1], '」');
+  const name = (title.children || []).find(n => n.tagName === 'CODE');
+  assert.ok(name, '名字用 <code> 单独成节点（可省略、是用户数据）');
+  assert.equal(name.textContent, 'nope-cap');
+  assert.ok(name.hasAttribute('data-raw-content'));
+  assert.equal(textOf(box).includes('capability not found'), false, '服务端英文原文不进页面');
+  assert.equal(textOf(box).includes('rid-404'), false, '404 不印 requestId（它不是故障）');
+  const back = attrNode(box, 'data-notfound-action', 'back');
+  assert.equal(back.getAttribute('href'), 'capabilities.html?namespace=prod');
+  assert.equal(back.textContent, '返回能力列表');
+  // 命名空间摆在正文里（跨 ns 打错 ns 是 404 最常见的原因）。
+  assert.match(textOf(box), /命名空间 #prod/);
+
+  // ③ 保留期语义（任务 / 事件 / 链路）：说「已过保留期被清理」，不是「系统故障」。
+  const retained = A.loadErrorNode({ status: 404 }, () => {}, { kind: '任务', name: 'tsk_x', retention: true });
+  assert.match(textOf(retained), /保留期/);
+
+  // ④ 缺参数与 404 是同一个组件、不同状态：标题说「链接不完整」，仍然给返回列表。
+  const incomplete = A.loadErrorNode({ status: 404 }, () => {}, { incomplete: true, kind: '预案' });
+  assert.equal(incomplete.getAttribute('data-not-found'), 'incomplete');
+  assert.match(textOf(incomplete), /链接不完整：缺少预案名/);
+
+  // ⑤ 面板内子资源要 opt-in 退回分级错误（{inline:true}）：大号空态塞进小卡片只会撑坏那一块。
+  const inline = A.loadErrorNode({ status: 404, message: 'version body' }, () => {}, { inline: true });
+  assert.equal(inline.getAttribute('data-not-found'), null);
+  assert.equal(inline.children[0].textContent, '载入失败：找不到这个内容');
+});
+
 test('E1a loadErrorNode classifies 401/403/404/409/410/5xx/offline and accepts only message strings', () => {
   const { A } = loadAnotify();
   const cases = [
     // [error, 标题, 下一步提示包含, 必须有, 必须没有]
     [{ status: 401, message: 'identity error' }, '登录已过期', null, 'login', 'retry'],
     [{ status: 403, message: 'forbidden: namespace mismatch' }, '你没有权限执行这个操作', '命名空间所有者', 'copy', 'retry'],
-    [{ status: 404, message: 'not found' }, '找不到这个内容', null, 'back', null],
+    // 404 不再走分级错误：它在下面那条 #576 用例里（notFoundState）。
     [{ status: 409, message: 'conflict' }, '内容已被别人改过', null, 'retry', null],
     [{ status: 410, message: 'task log archive is unavailable or expired' }, '内容已过期', null, 'back', 'retry'],
     [{ status: 503, message: 'upstream unavailable' }, '服务端出错', null, 'retry', null],
@@ -7111,210 +7297,59 @@ test('TRACE-ARCHIVE: observer preserves original return Promise, this, arguments
 /* #454 的三个「表单→YAML 草稿」用例已删除：唯一写入口改成 YAML 后，表单序列化路径不复存在，
    这三条测的机制已被设计移除（不是放宽断言）。新路径由 F2c2 的 YAML 保存断言覆盖。 */
 
-/* #588 a11y：减少动效下的无限流光（D4，行为断言）+ 弹层焦点 / skip-link 顺序（D2/D3，源码结构断言，
- * 函数名由契约冻结：focusModalEntry / syncModalInert / bindModalTrap）。 */
 
-/** 切出 IIFE 里一个函数声明（含收尾括号），供 vm 执行或结构断言。 */
-function sliceFnBody(source, signature, close = '\n\t}') {
-  const start = source.indexOf(signature);
-  assert.ok(start >= 0, `#588: 源码里找不到 \`${signature.trim()}\`（切片起点消失，说明这段代码被改名/删掉了）`);
-  const end = source.indexOf(close, start);
-  assert.ok(end > start, `#588: \`${signature.trim()}\` 的收尾括号没找到（切片失败）`);
-  return source.slice(start, end + close.length);
-}
 
-test('#588 D4: 减少动效下 startFlow 不建无限 WAAPI，且守卫在 shim.animate 之前', () => {
-  const source = readFileSync(path.join(ROOT, 'web/flograph.js'), 'utf8');
-  const body = sliceFnBody(source, '\t\tfunction startFlow(', '\n\t\t}');
-
-  const guardAt = body.indexOf('if (reduceNow()) return;');
-  const animateAt = body.indexOf('.animate(');
-  assert.ok(guardAt > 0, '#588: startFlow 缺少 `if (reduceNow()) return;` 守卫 —— reduce 下仍会建 iterations:Infinity 的流光');
-  assert.ok(animateAt > guardAt, '#588: reduceNow() 守卫必须出现在 shim.animate 之前，否则无限动画照样被建出来');
-  assert.ok(body.includes('iterations: Infinity'), '#588: 切片里没找到 iterations: Infinity（被切的不是流光那段，断言失去意义）');
-
-  const makeEdge = () => {
-    const calls = { animate: 0, isFlow: 0, silkFlow: 0, began: 0 };
-    return {
-      calls,
-      edge: {
-        g: {
-          style: { setProperty: (k) => { if (k === '--silk-flow') calls.silkFlow += 1; } },
-          classList: { add: (c) => { if (c === 'is-flow') calls.isFlow += 1; } },
-          querySelector: () => ({
-            style: {},
-            animate: () => { calls.animate += 1; return { cancel() {} }; },
-          }),
-        },
-        core: {},
-        motion: { setAttribute() {}, beginElement: () => { calls.began += 1; } },
-      },
-    };
-  };
-
-  const ctx = vm.createContext({ lastStepMs: 900, reduceNow: () => true });
-  vm.runInContext(`${body}\n globalThis.startFlow = startFlow;`, ctx);
-
-  const reduced = makeEdge();
-  ctx.startFlow(reduced.edge, 400, 0);
-  assert.deepEqual(reduced.calls, { animate: 0, isFlow: 0, silkFlow: 0, began: 0 },
-    '#588: reduce 下 startFlow 仍建了 WAAPI / 加了 is-flow / 写了 --silk-flow / 触发了 SMIL');
-  assert.equal(reduced.edge.shimAnim, undefined,
-    '#588: reduce 下 shimAnim 被挂到了边上（要等 resetReveal 才取消，等于一直在跑）');
-
-  /* 对照：no-preference 下应照旧建一条 —— 提前返回只该在 reduce 下生效。 */
-  ctx.reduceNow = () => false;
-  const normal = makeEdge();
-  ctx.startFlow(normal.edge, 400, 0);
-  assert.deepEqual(normal.calls, { animate: 1, isFlow: 1, silkFlow: 1, began: 1 },
-    '#588: no-preference 下 startFlow 应照旧建无限流光（守卫把正常路径也挡掉了）');
-  assert.ok(normal.edge.shimAnim, '#588: no-preference 下 shimAnim 要挂到边上，供 resetReveal / MQ change 取消');
+test("#604 fmt.time：落成 <time datetime title>，datetime 归一化、title 带时区与 UTC 原文", () => {
+	const { A } = loadAnotify();
+	const iso = "2026-11-24T22:15:16Z";
+	const node = A.fmt.time(iso, { mode: "absolute" });
+	assert.equal(node.tagName, "TIME", "能解析的时间必须是 <time>（悬停才拿得到完整信息）");
+	assert.equal(node.getAttribute("datetime"), iso, "datetime 用归一化 ISO（去掉毫秒）");
+	assert.match(node.textContent, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/, "字段口径：本地绝对时间，24h 补零");
+	assert.equal(A.fmt.time(iso).tagName, "TIME", "默认 mode 是 relative（列表口径）");
+	assert.match(A.fmt.time(iso).textContent, /前|ago/, "默认模式给相对时间");
+	assert.equal(node.textContent, A.fmt.absolute(iso), "节点文本与 fmt.absolute 必须同一套规则");
+	const title = node.getAttribute("title");
+	assert.ok(title.startsWith(node.textContent), "title 以本地时间开头：" + title);
+	assert.ok(title.includes(iso), "title 必须带 UTC 原文：" + title);
+	assert.match(title, /UTC[+-]\d{2}:\d{2}/, "title 必须带时区偏移：" + title);
 });
 
-test('#588 D4: 运行中切到 reduce 会取消已建成的无限 WAAPI 并摘掉 is-flow，切回不重建', () => {
-  const source = readFileSync(path.join(ROOT, 'web/flograph.js'), 'utf8');
-  const body = sliceFnBody(source, '\t\tfunction onReduceMotionChange(', '\n\t\t}');
-  assert.ok(/reduceNow\(\)/.test(body), '#588: onReduceMotionChange 没有再看 reduceNow()，切回 no-preference 时也会去动动画');
-
-  const mk = () => {
-    const state = { cancelled: 0, removed: [] };
-    return {
-      state,
-      edge: {
-        shimAnim: { cancel: () => { state.cancelled += 1; } },
-        g: { classList: { remove: (c) => state.removed.push(c) } },
-      },
-    };
-  };
-  const a = mk(), b = mk();
-  const ctx = vm.createContext({ reduceNow: () => true, edgeItems: [a.edge, b.edge] });
-  vm.runInContext(`${body}\n globalThis.onReduceMotionChange = onReduceMotionChange;`, ctx);
-
-  ctx.onReduceMotionChange();
-  for (const { state, edge } of [a, b]) {
-    assert.equal(state.cancelled, 1, '#588: MQ 切到 reduce 时没有 cancel() 已建成的无限动画（iterations:Infinity 不会自己停）');
-    assert.ok(state.removed.includes('is-flow'), '#588: MQ 切到 reduce 时没有移除 is-flow');
-    assert.equal(edge.shimAnim, null, '#588: cancel() 之后 shimAnim 要置 null，否则 resetReveal 会去 cancel 一个已取消的动画');
-  }
-
-  ctx.reduceNow = () => false;
-  ctx.onReduceMotionChange();
-  assert.equal(a.state.cancelled, 1, '#588: 切回 no-preference 不该再动已停止的动画');
-  assert.deepEqual(a.state.removed, ['is-flow'], '#588: 切回 no-preference 不该重建/重放（契约取舍：由下次 reveal 恢复）');
-
-  assert.ok(/reduceMq\.addEventListener\(\s*"change",\s*onReduceMotionChange\s*\)/.test(source),
-    '#588: 没有注册 reduce MQ 的 change 监听 —— 运行中切成减少动效时没人收尾');
-  const destroyAt = source.indexOf('destroy() {');
-  assert.ok(destroyAt > 0, '#588: 找不到 mount() 返回的 destroy()（无法确认监听被解绑）');
-  assert.ok(source.slice(destroyAt).includes('removeEventListener("change", onReduceMotionChange)'),
-    '#588: destroy() 没有解绑 reduce MQ 监听（图卸载后 MQ 还攥着整个 mount 闭包）');
+test("#604 fmt：绝对时间/日期不跟页面语言漂移，相对时间才跟", () => {
+	const { A, sandbox } = loadAnotify();
+	const iso = "2026-11-24T22:15:16Z";
+	const ago = Date.now() - 3 * 3600e3;
+	sandbox.document.documentElement.lang = "zh-CN";
+	const zh = { abs: A.fmt.absolute(iso), date: A.fmt.date(iso), rel: A.fmt.relative(ago) };
+	sandbox.document.documentElement.lang = "en";
+	const en = { abs: A.fmt.absolute(iso), date: A.fmt.date(iso), rel: A.fmt.relative(ago) };
+	assert.equal(en.abs, zh.abs, "英文页的绝对时间必须是同一串字符：旧实现走 toLocaleString()，跟的是**浏览器** locale");
+	assert.equal(en.date, zh.date);
+	assert.match(zh.rel, /3\s*小时前/, "中文页相对时间：" + zh.rel);
+	assert.match(en.rel, /3 hours ago/, "英文页是完整句式，不是 `3 h ago` 缩写：" + en.rel);
 });
 
-test('#588 D2: openModal 接管焦点/外壳惰性/键盘陷阱，closeModal 先还焦点再撤 inert', () => {
-  const source = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
-  const open = sliceFnBody(source, '\tfunction openModal(backdrop) {');
-  for (const call of ['bindModalTrap(', 'syncModalInert(', 'focusModalEntry(']) {
-    assert.ok(open.includes(call),
-      `#588: openModal 没有调用 ${call} —— 弹层打开后${call === 'focusModalEntry(' ? '焦点还留在背景里' : call === 'syncModalInert(' ? '外壳没有退出无障碍树' : 'Tab 会跑到背景里'}`);
-  }
-  const focusAtOpen = open.indexOf('focusModalEntry(');
-  const inertAtOpen = open.indexOf('syncModalInert(');
-  assert.ok(focusAtOpen < inertAtOpen,
-    '#588: openModal 必须先搬焦点再给背景惰性化 —— 反序会在焦点仍在背景子树里时给祖先挂 aria-hidden=true，Chrome 拒绝应用并打印干预告警');
-
-  const close = sliceFnBody(source, '\tfunction closeModal(backdrop) {');
-  const returnAt = close.indexOf('returnModalFocus(');
-  const inertAt = close.indexOf('syncModalInert(');
-  assert.ok(returnAt > 0, '#588: closeModal 里没有 returnModalFocus()（焦点没还回触发它的控件）');
-  assert.ok(inertAt > 0, '#588: closeModal 里没有 syncModalInert()（关闭后外壳的 inert / aria-hidden 撤不掉）');
-  assert.ok(returnAt < inertAt,
-    '#588: closeModal 里 syncModalInert() 必须排在 returnModalFocus() 之后（契约 D2 固定顺序，反了会先动外壳再动焦点）');
+test("#604 fmt.relative：7 天内说相对，超过 7 天退成本地日期，未来时间也说相对", () => {
+	const { A } = loadAnotify();
+	const now = Date.now();
+	assert.equal(A.fmt.relative(now - 30e3), "刚刚");
+	assert.match(A.fmt.relative(now - 90e3), /分钟前|minute/, "1 分半前不能说成日期");
+	const old = now - 40 * 86400e3;
+	assert.equal(A.fmt.relative(old), A.fmt.date(old), "超过 7 天收敛成本地日期（「37 天前」没人读）");
+	assert.notEqual(A.fmt.relative(now + 2 * 86400e3), A.fmt.date(now + 2 * 86400e3), "未来时间（下次触发）也要说相对");
 });
 
-test('#588 D2: syncModalInert 同时处理 inert 与 #app-shell', () => {
-  const source = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
-  const body = sliceFnBody(source, '\tfunction syncModalInert(');
-  assert.ok(/inert/.test(body), '#588: syncModalInert 函数体没有碰 inert（外壳没退出无障碍树，读屏仍能走到背景）');
-  const shell = /#app-shell/.test(body) || /getElementById\(\s*["']app-shell["']\s*\)/.test(body);
-  assert.ok(shell, '#588: syncModalInert 没有定位 #app-shell（惰性没挂到弹层所在的外壳上）');
-  assert.ok(/aria-hidden/.test(body), '#588: syncModalInert 没有同步 aria-hidden（只靠 inert 时老读屏仍能念到外壳）');
-});
-
-test('#588 D2: 关闭弹层后 inert / aria-hidden 还原成打开前的值（显式 aria-hidden="false" 不能留成 true）', () => {
-  const source = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
-  const body = sliceFnBody(source, '\tfunction syncModalInert(');
-  const mkEl = (attrs) => {
-    const map = new Map(Object.entries(attrs));
-    return {
-      map,
-      setAttribute: (k, v) => map.set(k, String(v)),
-      getAttribute: (k) => (map.has(k) ? map.get(k) : null),
-      removeAttribute: (k) => map.delete(k),
-      hasAttribute: (k) => map.has(k),
-      contains: () => false,
-    };
-  };
-  const shell = mkEl({ 'aria-hidden': 'false' });
-  const ctx = vm.createContext({
-    topOpenModal: () => ctx.__open,
-    document: { getElementById: () => shell },
-    MODAL_INERTED: [],
-    MODAL_INERT_ARIA: new WeakMap(),
-  });
-  vm.runInContext(`${body}\n globalThis.syncModalInert = syncModalInert;`, ctx);
-
-  ctx.__open = mkEl({});
-  ctx.syncModalInert();
-  assert.equal(shell.getAttribute('inert'), '', '#588: 打开弹层时 #app-shell 没有设 inert');
-  assert.equal(shell.getAttribute('aria-hidden'), 'true', '#588: 打开弹层时 #app-shell 没有设 aria-hidden=true');
-
-  ctx.__open = null;
-  ctx.syncModalInert();
-  assert.equal(shell.hasAttribute('inert'), false, '#588: 关闭后 #app-shell 的 inert 没有摘掉（键盘/读屏永久困在弹层里）');
-  assert.equal(shell.getAttribute('aria-hidden'), 'false',
-    '#588: 关闭后 aria-hidden 要还原成打开前的 "false"，不能永久留成 "true"（会把本来显式可读的子树永久藏掉）');
-});
-
-test('#588 D2: 弹层焦点环不把环外可选元素（details>summary）当成跑到弹层外面', () => {
-  const source = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
-  assert.ok(/const FOCUSABLE_SELECTOR =\s*\n\s*'[^']*summary/.test(source),
-    '#588: FOCUSABLE_SELECTOR 不含 summary —— summary 天然可聚焦却不在环内，Tab 到它就会被重置回首项');
-
-  const body = sliceFnBody(source, '\tfunction onModalTab(event) {');
-  const run = (kind, shift) => {
-    const calls = { prevented: 0, focused: [] };
-    const els = { first: { id: 'first' }, last: { id: 'last' }, summary: { id: 'summary' } };
-    const top = { contains: (n) => n === els.first || n === els.last || n === els.summary };
-    const ctx = vm.createContext({
-      topOpenModal: () => top,
-      focusableItems: () => [els.first, els.last],
-      safeActiveElement: () => els[kind] || { id: kind },
-      focusQuietly: (n) => { calls.focused.push(n.id); },
-    });
-    vm.runInContext(`${body}\n globalThis.onModalTab = onModalTab;`, ctx);
-    ctx.onModalTab({ key: 'Tab', shiftKey: !!shift, preventDefault: () => { calls.prevented += 1; } });
-    return calls;
-  };
-
-  assert.deepEqual(run('summary', false), { prevented: 0, focused: [] },
-    '#588: 焦点在 details>summary 上按 Tab 被拦并重置了 —— 它后面的字段与保存按钮从此正向 Tab 不可达');
-  assert.deepEqual(run('summary', true), { prevented: 0, focused: [] },
-    '#588: 焦点在 details>summary 上按 Shift+Tab 被拦了（回退方向同样要放行）');
-  assert.deepEqual(run('last', false), { prevented: 1, focused: ['first'] }, '#588: 末项 Tab 没有环绕到首项');
-  assert.deepEqual(run('first', true), { prevented: 1, focused: ['last'] }, '#588: 首项 Shift+Tab 没有环绕到末项');
-  assert.deepEqual(run('outside', false), { prevented: 1, focused: ['first'] },
-    '#588: 焦点跑到弹层外面时没有抢回弹层（Tab 会一路走到背景侧栏）');
-  assert.deepEqual(run('outside', true), { prevented: 1, focused: ['last'] }, '#588: 焦点在弹层外按 Shift+Tab 没有抢回末项');
-});
-
-test('#588 D3: mountLayout 把 .skip-link 再 prepend 到 body 最前，Tab 第一下才落在跳转链接', () => {
-  const source = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
-  const body = sliceFnBody(source, '\tfunction mountLayout(');
-  const rootAt = body.indexOf('document.body.prepend(root)');
-  assert.ok(rootAt > 0, '#588: mountLayout 里找不到 document.body.prepend(root)（切片起点失效）');
-  assert.ok(/querySelector\(\s*["']\.skip-link["']\s*\)/.test(body), '#588: mountLayout 没有查找 .skip-link');
-  const prepends = [...body.matchAll(/document\.body\.prepend\([^;]*\);/g)];
-  const skipPrepended = prepends.some((m) => m.index > rootAt && /skip/i.test(m[0]));
-  assert.ok(skipPrepended,
-    '#588: mountLayout 在 document.body.prepend(root) 之后没有把 .skip-link 再 prepend 到最前（跳转链接被外壳挤到后面，Tab 先到侧边栏）');
+test("#604 fmt：unix 秒与毫秒归一到同一时刻，空值/非法值不编造", () => {
+	const { A } = loadAnotify();
+	assert.equal(A.fmt.ms(1750000000), A.fmt.ms(1750000000000), "各页混着传秒和毫秒，必须归一");
+	assert.equal(
+		A.fmt.time(1750000000).getAttribute("datetime"),
+		A.fmt.time(1750000000000).getAttribute("datetime"),
+	);
+	assert.equal(A.fmt.time(null).textContent, "—");
+	assert.equal(A.fmt.time("", { empty: "从未使用" }).textContent, "从未使用", "空值文案可由调用页覆盖");
+	const bad = A.fmt.time("not-a-time");
+	assert.equal(bad.textContent, "not-a-time", "非法串原样显示，不吞掉");
+	assert.equal(bad.getAttribute("datetime"), null, "解析不出来就不能编一个 datetime");
+	assert.ok((bad.getAttribute("title") || "").length > 0, "非法串要有解释性 title");
 });

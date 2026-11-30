@@ -244,6 +244,12 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 	if _, err := db.Exec(`ALTER TABLE tasks DROP COLUMN dispatch_stale_rejects`); err != nil {
 		t.Fatalf("drop column dispatch_stale_rejects: %v", err)
 	}
+	if _, err := db.Exec(`DROP INDEX IF EXISTS idx_sessions_token_hash`); err != nil {
+		t.Fatalf("drop idx_sessions_token_hash: %v", err)
+	}
+	if _, err := db.Exec(`ALTER TABLE sessions DROP COLUMN token_hash`); err != nil {
+		t.Fatalf("drop column token_hash: %v", err)
+	}
 	if _, err := db.Exec(`ALTER TABLE tasks DROP COLUMN rerun_of`); err != nil {
 		t.Fatalf("drop column rerun_of: %v", err)
 	}

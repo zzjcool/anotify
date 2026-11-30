@@ -65,7 +65,7 @@ func newPlaybookTestEnv(t *testing.T) *playbookTestEnv {
 		db:     db,
 		nsID:   ns.ID,
 		nsSlug: ns.Slug,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID},
+		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
 	}
 }
 
@@ -319,8 +319,6 @@ func (e *playbookTestEnv) create(t *testing.T, slug string, files map[string]str
 	}
 	return env
 }
-
-// ---------- 用例 ----------
 
 // TestPlaybookResourceCreateListGet 覆盖创建 + 列表 + 详情投影：
 // 默认 spec 是空投影（不泄露包体），`?includeBody=true` 才回原始 files map。

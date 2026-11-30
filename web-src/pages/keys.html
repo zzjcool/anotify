@@ -188,6 +188,10 @@
         line-height: 1.6;
         color: var(--muted);
       }
+      .kx-no-match,
+      .kx-keys-table td.kx-no-match {
+        padding: 0;
+      }
 
       /* ---- 新建 Key 弹层 ---- */
       .kx-modal {
@@ -670,30 +674,27 @@
       let LAST_FOCUS = null; // 弹层关闭后焦点归还到这个元素
       let FETCH_ERROR = null; // 最近一次请求失败的原因（渲染错误态用，不伪造数据）
       /* #377：首屏只拉一页（≤20 条），DOM 不随总条数线性增长；
-         搜索只在已加载的页上本地过滤，加载更多翻下一页。 */
+         搜索只在已加载的页上本地过滤，加载更多翻下一页。
+         #585：`q` / `pages` 写进 URL —— 返回、后退、刷新、分享链接都看到同一份筛选与已加载深度。 */
       const KEYS_PAGE = 20;
+      const listState = window.Anotify.listState({
+        page: "keys.html",
+        keys: ["q", "pages"],
+        defaults: { pages: "1" },
+        bind: { q: "keys-search" },
+      });
       let KEYS_CURSOR = "";
       let KEYS_MORE = false;
-      let KEYS_QUERY = "";
+      let KEYS_QUERY = listState.get("q");
+      let KEYS_PAGES = 1;
 
-      function fmtTime(ts) {
-        if (!ts) return t("common.time.never", "从未使用");
-        const d = new Date(ts * 1000 || ts);
-        if (isNaN(d.getTime())) return String(ts);
-        const diff = Date.now() - d.getTime();
-        if (diff < 60e3) return t("common.time.just_now", "刚刚");
-        if (diff < 3600e3)
-          return t("common.time.minutes_ago", "{n} 分钟前").replace(
-            "{n}",
-            Math.floor(diff / 60e3),
-          );
-        if (diff < 86400e3)
-          return t("common.time.hours_ago", "{n} 小时前").replace(
-            "{n}",
-            Math.floor(diff / 3600e3),
-          );
-        return d.toISOString().slice(0, 10);
+      function clearKeySearch() {
+        KEYS_QUERY = "";
+        listState.set("q", "");
+        renderKeys();
       }
+
+      const fmt = window.Anotify.fmt; // 展示层唯一时间实现；模型里存原始时间（不存显示串）
 
       // 401 委托给 Anotify.api（内置路由守卫会跳登录页）；
       // 其他失败记下原因，由 renderKeys 渲染「载入失败 + 重试」——不伪造数据（#273）。
@@ -739,19 +740,9 @@
           name: k.name || t("keys.unnamed", "未命名"),
           prefix: k.prefix || "ant_????",
           scopes: k.scopes || [],
-          lastUsed: fmtTime(k.lastUsedAt || k.last_used_at),
+          lastUsedAt: k.lastUsedAt || k.last_used_at || null,
           enabled: k.enabled !== false && k.enabled !== 0,
-          created:
-            k.createdAt || k.created_at
-              ? new Date(
-                  (k.createdAt || k.created_at) *
-                    (typeof (k.createdAt || k.created_at) === "number"
-                      ? 1000
-                      : 1),
-                )
-                  .toISOString()
-                  .slice(0, 10)
-              : "",
+          createdAt: k.createdAt || k.created_at || null,
         };
       }
 
@@ -762,6 +753,8 @@
           KEYS_CURSOR = page.cursor;
           KEYS_MORE = !!page.cursor;
           LOAD_ERROR = null;
+          KEYS_PAGES = await window.Anotify.replayPages(listState.get("pages"), loadMoreKeys);
+          listState.set("pages", String(KEYS_PAGES));
         } else {
           // 失败就是失败：不伪造数据（演示数据只在 make mock 的 /mock.js 里，见 #273）
           KEYS = [];
@@ -773,13 +766,13 @@
       }
 
       async function loadMoreKeys() {
-        if (!KEYS_MORE) return;
+        if (!KEYS_MORE) return false;
         const btn = document.getElementById("keys-load-more");
         if (btn) btn.disabled = true;
         const page = await fetchKeyPage(KEYS_CURSOR);
         if (!page) {
           if (btn) btn.disabled = false;
-          return;
+          return false;
         }
         const seen = new Set(KEYS.map((k) => k.id));
         for (const k of (page.data.keys || []).map(normalizeKey)) {
@@ -789,7 +782,10 @@
         }
         KEYS_CURSOR = page.cursor;
         KEYS_MORE = !!page.cursor;
+        KEYS_PAGES++;
+        listState.set("pages", String(KEYS_PAGES));
         renderKeys();
+        return true;
       }
 
       function visibleKeys() {
@@ -830,6 +826,11 @@
         });
       }
 
+      function stampSentence(key, fallback, value) { // 「创建于 {date}」：{date} 换成 <time>，语序不动
+        const parts = t(key, fallback).split("{date}");
+        return el("span", {}, parts[0], fmt.time(value, { mode: "date" }), parts[1] || "");
+      }
+
       function keyRow(k) {
         return el(
           "tr",
@@ -841,10 +842,9 @@
               el("span", { "data-raw-content": "", text: k.name })),
             el("div", {
               class: "kx-cell-sub",
-              text: k.created
-                ? t("keys.created_at", "创建于 {date}").replace("{date}", k.created)
-                : "",
-            }),
+            }, k.createdAt
+              ? stampSentence("keys.created_at", "创建于 {date}", k.createdAt)
+              : null),
           ),
           el(
             "td",
@@ -859,7 +859,8 @@
           el(
             "td",
             { class: "num", "data-label": t("keys.col.last_used", "最近使用") },
-            el("span", { class: "kx-cell-time", text: k.lastUsed }),
+            el("span", { class: "kx-cell-time" },
+              fmt.time(k.lastUsedAt, { empty: t("common.time.never", "从未使用") })),
           ),
           el(
             "td",
@@ -929,6 +930,15 @@
           setView("empty");
           return;
         }
+        if (!rows.length) {
+          const tr = el("tr");
+          const td = el("td", { colspan: "6", class: "kx-no-match" });
+          td.append(window.Anotify.noMatchNode(clearKeySearch));
+          tr.append(td);
+          body.replaceChildren(tr);
+          setView("ready");
+          return;
+        }
         body.replaceChildren(...rows.map(keyRow));
         setView("ready");
       }
@@ -952,15 +962,8 @@
             { method: "POST", credentials: "same-origin" },
           );
           if (!res.ok) {
-            // 把服务端的校验信息带出来，别让用户只看到 "HTTP 400"
-            let msg = "HTTP " + res.status;
-            try {
-              const b = await res.json();
-              if (b && b.message) msg = b.message;
-            } catch (e) {
-              /* 非 JSON 响应，保留状态码 */
-            }
-            throw new Error(msg);
+            // 服务端文案优先；认证/Key 域回 `{error}`（#587）
+            throw new Error(await window.Anotify.errorMessage(res));
           }
           k.enabled = false;
           renderKeys();
@@ -1082,8 +1085,7 @@
             body: JSON.stringify({ name: name, scopes: scopes }),
           });
           if (!res.ok) {
-            const data = await res.json().catch(() => ({}));
-            throw new Error(data.message || "HTTP " + res.status);
+            throw new Error(await window.Anotify.errorMessage(res));
           }
           const data = await res.json();
           NEW_KEY_PLAIN = data.key || data.plaintext || "";
@@ -1176,6 +1178,7 @@
       /* #377：搜索只在已加载的页上本地过滤；加载更多翻下一页。 */
       document.getElementById("keys-search").addEventListener("input", (event) => {
         KEYS_QUERY = event.target.value;
+        listState.set("q", KEYS_QUERY);
         renderKeys();
       });
       document.getElementById("keys-load-more").addEventListener("click", loadMoreKeys);

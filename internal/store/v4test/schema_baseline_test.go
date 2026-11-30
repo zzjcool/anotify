@@ -47,6 +47,8 @@ var baselineTables = []string{
 	"task_artifact_manifests",
 	"task_artifact_objects",
 	"task_artifact_uploads",
+	"task_join_members",
+	"task_joins",
 	"task_attempts",
 	"tasks",
 	"users",
@@ -154,6 +156,10 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 			"id", "namespace_id", "name", "display_name", "version", "spec", "digest",
 			"fold_key", "installed_from", "resource_version", "created_at", "deleted_at",
 		},
+		// 会话：#589 起 id 是**可公开**标识，凭据派生值只有 token_hash（列表/管理接口都不读它）。
+		"sessions": {
+			"id", "user_id", "token_hash", "device_name", "created_at", "expires_at", "last_seen",
+		},
 		"edges": {"namespace_id", "from_is_source", "from_ref", "to_ref", "created_at"},
 		"node_configs": {
 			"node_id", "namespaces", "vars", "limits", "local_vars", "local_limits",
@@ -222,6 +228,7 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 			"id", "namespace_id", "name", "display_name", "kind", "config", "targets", "enabled",
 			"last_fired_at", "next_fire_at", "installed_from", "resource_version", "created_at",
 			"poll_cursor", "last_poll_at", "consecutive_failures", "skipped_overlaps", "last_error",
+			"poll_lease_until",
 		},
 	}
 	for table, want := range wantCols {
@@ -273,6 +280,7 @@ func TestSchemaBaselineIndexes(t *testing.T) {
 	}{
 		{name: "idx_users_role", table: "users", cols: []string{"role"}},
 		{name: "idx_sessions_user", table: "sessions", cols: []string{"user_id"}},
+		{name: "idx_sessions_token_hash", table: "sessions", cols: []string{"token_hash"}},
 		{name: "idx_apikeys_user", table: "api_keys", cols: []string{"user_id"}},
 		{name: "idx_cli_auth_expires", table: "cli_auth_sessions", cols: []string{"expires_at"}},
 		{name: "idx_recovery_codes_user", table: "recovery_codes", cols: []string{"user_id"}},

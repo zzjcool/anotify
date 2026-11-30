@@ -163,8 +163,6 @@ func sourceToken(t *testing.T, src *Source) string {
 	return token
 }
 
-// ---------- 用例 ----------
-
 // TestPlaybookManifestRoundTrip：包体按**原始字节**往返（含入口文档与子文件）。
 func TestPlaybookManifestRoundTrip(t *testing.T) {
 	db := newTestDB(t)

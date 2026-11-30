@@ -77,9 +77,19 @@ func NewMux(cfg Config) http.Handler {
 	return NewApp(context.Background(), cfg).Handler
 }
 
-// NewPprofMux 构造 pprof 的**独立**监听 handler（#624）：业务监听默认 `:8080` 全接口、pprof
-// 又无鉴权，所以这个 mux **不得**加到业务 mux 上。手动挂载而不是 `import _ "net/http/pprof"`：
-// 后者只注册到 DefaultServeMux，而本服务与 pprof 监听都用自建 mux。
+// NewPprofMux 构造 pprof 的**独立**监听 handler（#624）。
+//
+// 为什么与业务 mux 分离：旧实现把 5 条 /debug/pprof/* 挂在业务 mux 上，而 ANOTIFY_ADDR
+// 默认 `:8080`（全接口）—— 「打开开关」就等于「把 goroutine 栈与堆分布暴露到业务监听面」，
+// 且 pprof 端点没有任何鉴权。现在改成独立 listener（默认 127.0.0.1:6060，见
+// Config.PprofAddr），暴露面由 ANOTIFY_PPROF_ADDR 单独决定：默认只绑回环，
+// 需要从别的机器采样就自己显式改地址或走 ssh 隧道。
+//
+// 手动挂载而不是 `import _ "net/http/pprof"`：后者注册到 DefaultServeMux，而本服务
+// 与 pprof 监听都用自建 mux —— 那样打开开关也采不到任何东西。
+//
+// 这个 mux **不得**加到业务监听上（隔离的整个意义就在于此）；它的行为由
+// pprof_test.go 的 TestPprof_NotOnPublicMux 钉住。
 func NewPprofMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/debug/pprof/", pprof.Index)
@@ -90,14 +100,31 @@ func NewPprofMux() *http.ServeMux {
 	return mux
 }
 
+// secureCookieFromOrigin 推导「会话 Cookie 要不要带 Secure」（#624）。
+//
+// 规则只有一条：RP_ORIGIN 是**显式的 https:// 且后面真有主机名**。
+//
+//   - 首尾空白 / 大小写不敏感（`HTTPS://Example.com`、`  https://x  ` 都算 https）；
+//   - `https://` 本身（8 字符，后面什么都没有）**不算** —— 它不是合法 origin；
+//   - 空串、`http://…`、任何非 https 协议都不算。
+//
+// 旧实现是 `len(origin) > 8 && origin[:5] == "https"`：它只看前 5 个字符，于是
+// `httpsfoo.example` 也能通过；又不 trim / 不忽略大小写，于是 `HTTPS://…` 反而得到
+// 不带 Secure 的 Cookie（两类误判方向相反，都很容易在反代部署里静默存在）。
 func secureCookieFromOrigin(origin string) bool {
 	o := strings.ToLower(strings.TrimSpace(origin))
 	return strings.HasPrefix(o, "https://") && len(o) > len("https://")
 }
 
+// addrIsLoopback 判断监听地址是不是回环（`127.0.0.0/8`、`::1`、`localhost`）。
+//
+// 判据用于 #624 的「Cookie 无 Secure」启动 WARN：回环监听时 http 不可达于外部网卡，
+// 缺 Secure 不是部署问题，不该吵；**空 host（`:8080`）与 `0.0.0.0` / `::` 都是全接口
+// 监听**，按非回环处理。其它主机名无法判定回环 —— 也按非回环（宁可多一条 WARN）。
 func addrIsLoopback(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
+		// 没带端口（如 "localhost"）时把整串当主机名；空串保持空 → 全接口。
 		host = strings.Trim(addr, "[]")
 	}
 	switch host {
@@ -156,19 +183,37 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		"note", "节点按每帧 lease.ack 的 expiresAt 自算本地 deadline，两侧用同一个数",
 	)
 
+	{
+		policy := cfg.RegistrationPolicy()
+		db.SetRegistrationPolicy(policy)
+		users := int64(-1) // -1 = 计数查询失败（不影响启动，闸门在事务里重新数）
+		if n, uerr := db.UserCount(ctx); uerr == nil {
+			users = n
+		}
+		slog.Info("registration policy configured",
+			"event", "server.registration.configured",
+			"policy", policy.String(),
+			"users_existing", users,
+			"accepting_registration", policy == store.RegistrationOpen || users == 0,
+			"note", "first-user-only = 库非空后注册入口一律 403 registration_closed；改策略需重启（ANOTIFY_REGISTRATION）",
+		)
+		if policy == store.RegistrationOpen {
+			slog.Warn("registration=open: anyone who can reach this hub can create an account",
+				"event", "server.registration.open",
+				"hint", "公网/隧道部署建议保持 first-user-only（不设 ANOTIFY_REGISTRATION 即为默认）",
+			)
+		}
+	}
+
 	// events 保留期（#229 / #005）：**生效值来自 system_config**，env 只在空库首次启动时播种。
 	//
 	// 必须打这一条：events 清理**不可逆**，运维要在重启后就能读到「这台机器会删 30 天前
 	// 的事件」还是「永不删、磁盘会一直涨」——两种后果完全不同，不能只留在文档里。
 	//
-	// 数字口径（`scripts/perf/c/s6-capacity.sh` a 段实测，与批次 4 的 s2-retention.sh
-	// 同量级）：一条空 payload 的 ingest 在磁盘上是 **679.9 B**（含派发剪枝留痕的额外行，
-	// 一条 ingest 落 2 行 events），1KB payload 是 **1908.7 B**。按 38 ev/s 算，
-	// 30 天窗口 ≈ 62.4 GiB（空 payload）/ 175.1 GiB（1KB）。
-	// 完整的容量表与复现口径见 docs/reports/capacity-and-backpressure.md。
-	//
-	// 调用点只负责「装配期做一次」，分支与字段在 reportEventRetention 里（那个函数带
-	// 一条确定性单测：日志里的数字必须是 system_config 的生效值，不是 env 的回显）。
+	// 数字口径（`scripts/perf/c/s6-capacity.sh` a 段实测）：空 payload 的 ingest 磁盘上
+	// **679.9 B**（一条 ingest 落 2 行 events），1KB payload **1908.7 B**；按 38 ev/s 算，
+	// 30 天窗口 ≈ 62.4 / 175.1 GiB。容量表与复现口径见 docs/reports/capacity-and-backpressure.md。
+	// 调用点只负责装配期做一次（分支与字段在 reportEventRetention，含确定性单测）。
 	reportEventRetention(ctx, db, cfg)
 
 	// 3. 认证（WebAuthn + API Key）
@@ -177,7 +222,11 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		RPID:          cfg.RPID,
 		RPOrigins:     []string{cfg.RPOrigin},
 		SessionTTL:    7 * 24 * time.Hour,
-		SecureCookie:  secureOrigin(cfg.RPOrigin),
+		// 会话 Cookie 的 Secure 属性**只看 RP_ORIGIN 是不是显式 https://**（#624）：
+		// 反向代理终止 TLS 时浏览器看到的是 https、而这里看到的是 http，所以运维必须
+		// 把 RP_ORIGIN 写成 https://… —— 推导规则与回环警告见 secureCookieFromOrigin /
+		// addrIsLoopback，误配时启动日志会有一条 WARN。
+		SecureCookie: secureCookieFromOrigin(cfg.RPOrigin),
 		// 鉴权热路径缓存（#227 / #241）：额度由 env 决定，0=默认、负数=关闭。
 		// 两条缓存必须分开传入（失效策略不同，见各自构造器注释）。
 		SessionCacheTTL: cfg.SessionCacheTTL,
@@ -191,6 +240,11 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		)
 		os.Exit(1)
 	}
+	// 非回环监听 + 非 https 的 RP_ORIGIN = 会话 Cookie 没有 Secure（#624）。
+	//
+	// 这不是启动失败（开发机、内网 HTTP 部署都合法），但它在生产上确实是一个缺陷：
+	// 任何一次 http 请求都可能把会话 Cookie 明文带出去。所以留一条可搜索的 WARN 而不是静默：
+	// event=server.cookie.insecure，运维 grep 一下就知道自己有没有踩到。
 	if !secureCookieFromOrigin(cfg.RPOrigin) && !addrIsLoopback(cfg.Addr) {
 		slog.Warn("会话 Cookie 不带 Secure（RP_ORIGIN 非 https）",
 			"event", "server.cookie.insecure",
@@ -432,6 +486,9 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	app.runBackgroundLoop(ctx, "lease", func(loopCtx context.Context) error {
 		return sweeper.Run(loopCtx, lease.DefaultInterval)
 	})
+	app.runBackgroundLoop(ctx, "join", func(loopCtx context.Context) error {
+		return runJoinSweeper(loopCtx, router, joinSweepInterval)
+	})
 	// 派发预算（CONTRACT.md A7）：route.Router 每次派发都判，这里把生效值写进启动日志。
 	slog.Info("dispatch budgets configured",
 		"event", "server.budget.configured",
@@ -445,13 +502,15 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	// 注意 Go 1.22+ ServeMux 最长模式优先，/v1/auth/me 与 /v1/auth/sessions 会优先于 /v1/auth/。
 	mux.Handle("/v1/auth/me", noStore(sessMW(http.HandlerFunc(authH.me))))
 	mux.Handle("/v1/auth/sessions", noStore(sessMW(http.HandlerFunc(authH.sessions))))
+	// 自助注册策略（#574）：匿名只读；裸挂载 + handler 内方法判定（带 `GET ` 的模式对非 GET 不匹配，会被
+	// /v1/auth/ 兜底接走回 404，而 spec 声明的是 405）。
+	mux.Handle("/v1/auth/registration", noStore(http.HandlerFunc(authH.registrationStatus)))
 	// Passkey 管理端点（需登录会话）：列表 / 补建凭证 / 重命名 / 删除。
 	// 独立于 /v1/auth/ 兜底注册，确保走 sessMW 鉴权（否则返回 401 而非 404）。
 	mux.Handle("/v1/auth/passkeys", noStore(sessMW(http.HandlerFunc(authH.passkeysRoot))))
 	mux.Handle("/v1/auth/passkeys/", noStore(sessMW(http.HandlerFunc(authH.passkeysItem))))
-	// 密码登录（契约 §2）：两条**显式**路由，保证语义化状态码——
-	//   - login 匿名（限速在 handler 里做，不包 sessMW，否则未登录的合法请求会被 401）
-	//   - 管理端点包 sessMW：未登录 401，而不是被 /v1/auth/ 兜底成 404/405。
+	// 密码登录（契约 §2）：两条**显式**路由，保证语义化状态码——login 匿名（限速在 handler
+	// 里做，不包 sessMW，否则未登录的合法请求被 401）；管理端点包 sessMW，未登录 401 而不是 404/405。
 	mux.Handle("/v1/auth/password/login", noStore(http.HandlerFunc(authH.passwordLogin)))
 	// 用密码注册（契约「追加：用密码注册」§A2）：**匿名**端点，与 password/login 同族。
 	// 与 login 不同，它只能显式注册：/v1/auth/ 的兜底 handler 不覆盖这个同族前缀，
@@ -600,6 +659,24 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		_, _ = w.Write(healthBody)
 	})
 
+	// 性能评估（ANOTIFY_PPROF=1）：/debug/pprof/* **不在这里**（#624）。
+	//
+	// 旧实现把 5 条 pprof 路由挂在这个 mux 上，于是「打开开关」= 「把 goroutine 栈与
+	// 堆分布暴露到 ANOTIFY_ADDR 的监听面」—— 而 ANOTIFY_ADDR 默认 `:8080`（全接口），
+	// pprof 本身又没有任何鉴权。现在 pprof 走**独立监听**（见 NewPprofMux，由
+	// cmd/server 按 ANOTIFY_PPROF_ADDR 启动，默认 127.0.0.1:6060）。
+	//
+	// 这条注释是有用的：有人想「顺手把 pprof 加回来」时，先读到它。
+
+	// --- /v1 下未注册的路由：不是静态资源，回 JSON Status（#576）---
+	//
+	// 没有这条时它们会落到下面那行静态兜底：以前是标准库的纯文本 `404 page not found`，
+	// 站点 404 页上线后还会变成 **HTML** —— 按 spec 生成的客户端两种都解析不了，
+	// 而同一个 mux 上已注册端点的 404 全是 Status 信封，同一类错误两种响应。
+	// 方法口径（错方法 → 405 + Allow）留给 #600，这里只钉住「/v1 的 404 永远是 Status」。
+	// 更具体的 pattern 优先于 `/v1/`（Go 1.22 的优先级规则），所以它只接住剩下的。
+	mux.Handle("/v1/", noStore(http.HandlerFunc(apiNotFound)))
+
 	// --- 静态资源（CDN 缓存分级）---
 	mux.Handle("/", resolveStatic(cfg))
 
@@ -644,6 +721,30 @@ func (a *App) runBackgroundLoop(ctx context.Context, name string, run func(conte
 			"error", err.Error(),
 		)
 	}()
+}
+
+const joinSweepInterval = 2 * time.Second
+
+func runJoinSweeper(ctx context.Context, router *route.Router, interval time.Duration) error {
+	if interval <= 0 {
+		interval = joinSweepInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if _, err := router.DispatchJoins(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("join sweep failed",
+					"event", "server.join.sweep_failed",
+					"loop", "join",
+					"error", err.Error(),
+				)
+			}
+		}
+	}
 }
 
 // eventRetentionSource* 是 server.retention.* 日志里 `source` 字段的封闭取值。

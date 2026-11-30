@@ -76,8 +76,32 @@ common:
   brand:
     name: Anotify
     tagline: Get notified when your agents finish
+  # #576: one shared "not found" component for 404 / missing-parameter states
+  # (notFoundState in web/partials.js). {kind} is the localized resource noun
+  # (see kind.*), {name} is the name from the link (user data, shown as <code>).
+  notfound:
+    title: 'Not found: {kind} "{name}"'
+    title_plain: 'Not found: {kind}'
+    why: 'It may have been deleted, or the name in the link is wrong.'
+    why_retention: 'It may have been cleaned up after its retention period, or the name in the link is wrong.'
+    why_incomplete: 'The link is missing a parameter, so the page cannot tell which item you mean.'
+    other_ns: 'Try another namespace'
+    ns_label: 'Namespace'
+    badge: 'Not found'
+    incomplete: 'Incomplete link: missing the {kind} name'
+    kind_generic: 'item'
+    kind:
+      capability: capability
+      source: source
+      playbook: playbook
+      release: release
+      node: node
+      task: task
+      trace: trace
+      namespace: namespace
   nav:
     overview: Overview
+    orphans: Blocked tasks
     events: Event Stream
     capabilities: Capabilities
     playbooks: "Playbooks"
@@ -126,11 +150,13 @@ common:
     login_copyright: © 2026 Anotify · MIT License · Passkey-only
   time:
     just_now: just now
-    minutes_ago: '{n} min ago'
-    hours_ago: '{n} h ago'
-    days_ago: '{n} d ago'
     never: Never used
-    weeks_ago: '{n} w ago'
+    tz_hint: '(local time {tz})'
+    unparsable: Unparsable time
+    field:
+      created: Created
+      started: Started
+      finished: Finished
   ttl:
     day: '{n} d'
     hour: '{n} h'
@@ -362,6 +388,7 @@ message:
     pending_unknown: "No node can run this version right now."
     pending_next: "Open the capability to deploy"
     pending_hint: "Once this version is deployed, the task is dispatched on the next round."
+    elapsed_ms: "Took {ms} ms"
     attempt: "Attempt / maximum"
     cancel: "Cancel task"
     abandon: "Abandon task"
@@ -391,6 +418,18 @@ message:
     error_message: 'Message'
     error_reason: 'Reason'
     attempts: "Retained execution attempt facts"
+    cancelling: "Stopping"
+    cancelling_hint: "This execution has been asked to stop; the task reaches a terminal phase once the node confirms the process group is gone, so there is no need to press cancel again."
+    stop_reason: "Stop reason"
+    assignment_window: "Dispatch window ends"
+    attempts_hint: "One row per execution: node, slot, run time and reclaim reason; \"Logs for this attempt\" replays that attempt alone."
+    attempt_logs: "Logs for this attempt"
+    attempt_running: "Running"
+    slot_label: "Slot"
+    started_at_label: "Started"
+    finished_at_label: "Finished"
+    reclaim_label: "Reclaim reason"
+    exit_code_label: "Exit code"
     logs: "Task logs"
     current: "Latest archived logs"
     previous: "Previous execution attempt"
@@ -420,6 +459,7 @@ message:
       failed: "Failed"
       cancelled: "Cancelled"
       abandoned: "Abandoned"
+      requeued: "Requeued"
 
 login:
   title: Sign in
@@ -786,8 +826,7 @@ docs:
       source: The source name inside the namespace (not a capability name). The source must already exist, otherwise 404.
       type: Event type, a name meaningful to that source (e.g. pull_request.opened).
       payload: Event payload, passed through verbatim as the downstream task params.
-      idem: 'De-duplication key. The same source + idemKey produces one event only.'
-      trace: Explicit Trace ID. A new trace is created when omitted.
+      id: 'External delivery de-duplication key. Within the retention window the same id counts as one event (receipt duplicate: true, nothing is re-dispatched); it is a different field from the internal eventId. idemKey is accepted as a synonym of id.'
     note: A 200 is returned as soon as the event is stored. Dispatch failures still return 200 — events are never lost because a downstream step failed; you can replay later.
     curl:
       title: curl example
@@ -2591,7 +2630,8 @@ paging:
   search_ph: 'Search name / display name'
   load_more: 'Load more'
   showing: 'Showing {n}'
-  no_match: 'No matches'
+  filtered_empty: 'No items match the filters'
+  clear_filters: 'Clear filters'
 
 # Source read-only detail page (source-detail.html): header, four sections, fold blocks.
 source_detail:
@@ -2775,3 +2815,15 @@ release:
   restore_pinned_gone: A capability version from the snapshot has been deleted, so the restore cannot proceed.
   restore_pin_missing_source: This source cannot be rebuilt from the snapshot package version; create the source first, then restore.
   restore_conflict: A capability with the same name and version already exists with different content, so the restore cannot proceed.
+
+# #576: site-level 404 page (web-src/pages/404.html), served with a 404 status by
+# internal/server/static.go for unknown paths. A static page cannot know the
+# requested address at build time, so the page script fills in the part after
+# path_label (that line stays hidden without JS).
+site:
+  notfound:
+    title: This page doesn't exist
+    body: That address isn't a page on this site.
+    path_label: Address
+    home: Back to overview
+    docs: Open the integration docs

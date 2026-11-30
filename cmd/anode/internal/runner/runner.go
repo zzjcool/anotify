@@ -388,6 +388,9 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 //
 // 强制回收只在 SIGTERM **之前**核验身份：组里还有成员时 pgid 不可能被内核回收复用，所以
 // TERM 前那一次就够（判据是 ReclaimableGroup，含 leader 已退出但有成员）；TERM 后不能再核验（#750）。
+//
+// 强制回收只在 SIGTERM **之前**核验身份：组里还有成员时 pgid 不可能被内核回收复用，所以
+// TERM 前那一次就够（判据是 ReclaimableGroup，含 leader 已退出但有成员）；TERM 后不能再核验（#750）。
 func (r *Runner) Recover() error {
 	records, err := r.opts.Results.UnreapedRecords()
 	if err != nil {
@@ -397,12 +400,12 @@ func (r *Runner) Recover() error {
 		if rec.Slot == nil || *rec.Slot < 0 {
 			continue
 		}
-		if !groupAlive(rec.PGID) || rec.ProcessGroupReused() {
+		if rec.PGID <= 0 || !groupAlive(rec.PGID) || rec.ProcessGroupReused() {
 			if groupAlive(rec.PGID) {
 				r.logf("runner: 重启恢复：task=%s attempt=%d 的进程组 %d 已被别人占用（boot_id/starttime 不符，#797），按已回收处理，不 kill",
 					rec.TaskID, rec.Attempt, rec.PGID)
 			}
-			r.reapRecovered(rec)
+			r.recordRecoveredReap(rec)
 			continue
 		}
 		r.mu.Lock()
@@ -493,6 +496,12 @@ func (r *Runner) watchRecovered(rec resultstore.Record) {
 		case <-r.recoveryStop:
 			return
 		case <-ticker.C:
+			r.mu.Lock()
+			_, live := r.recovering[resultKey(rec.TaskID, rec.Attempt)]
+			r.mu.Unlock()
+			if !live {
+				return
+			}
 			if !groupAlive(rec.PGID) || rec.ProcessGroupReused() {
 				r.reapRecovered(rec)
 				return

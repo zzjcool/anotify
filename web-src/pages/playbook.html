@@ -592,8 +592,8 @@
         digest,
         el("span", "field-hint", t("pb.v4.release_objects", { c: String(row.caps.size), s: String(row.sources.size) })),
         row.uninstalled
-          ? el("span", "field-hint", t("pb.v4.release_uninstalled_at", { at: fmtTime(row.uninstalledAt) }))
-          : el("span", "field-hint", t("pb.v4.release_last_install", { at: fmtTime(row.lastAt) })));
+          ? stampHint("span", "field-hint", "pb.v4.release_uninstalled_at", row.uninstalledAt)
+          : stampHint("span", "field-hint", "pb.v4.release_last_install", row.lastAt));
       if (row.groups > 1) head.append(el("span", "field-hint", t("pb.v4.group_count", { n: String(row.groups) })));
       const yaml = el("a", "btn btn-ghost btn-sm", t("pb.v4.view_yaml"));
       yaml.dataset.releaseYaml = "";
@@ -631,11 +631,14 @@
       }
       return box;
     }
-    function fmtTime(iso) {
-      if (!iso) return "—";
-      const at = new Date(iso);
-      if (Number.isNaN(at.getTime())) return String(iso);
-      try { return at.toLocaleString(); } catch (e) { return String(iso); }
+    function stampHint(tag, cls, key, value) { // {at} 换成 <time>：译文语序不动；t() 只收 key（无 fallback 参）
+      const parts = t(key).split("{at}");
+      const box = el(tag, cls);
+      box.append(parts[0]);
+      if (parts.length === 1) box.append(" "); // 句子本身没有占位符（如 installed_at）
+      box.append(Anotify.fmt.time(value, { mode: "absolute" }));
+      if (parts[1]) box.append(parts[1]);
+      return box;
     }
     function releaseRows(groups) {
       const byRelease = new Map();
@@ -745,17 +748,53 @@
       $("pb-summary").replaceChildren();
       $("pb-summary").hidden = true;
     }
+    /* #576：404 / 缺参 → 共享的「找不到」组件。同时把页级写操作入口全部禁用：
+       对不存在的预案，主按钮「安装 / 升级」（#pb-install-open，抽屉里的 #btn-install）
+       以及渲染/试装都不应该有可点的入口 —— 那是错误操作的入口。 */
+    function missingState(node) {
+      for (const id of ["btn-render", "btn-dry-run", "btn-install", "pb-install-open", "pb-save-template"]) {
+        const b = $(id);
+        if (b) { b.disabled = true; b.setAttribute("aria-disabled", "true"); }
+      }
+      /* 徽章也跟着改：404 上写「载入失败」是在说服务端出错，而事实是东西不在了。 */
+      $("pb-badge").textContent = t("common.notfound.badge");
+      $("pb-badge").className = "badge badge-warn";
+      $("pb-summary").replaceChildren();
+      $("pb-summary").hidden = true;
+      $("pb-load-state").replaceChildren(node);
+    }
+    function notFoundState() {
+      missingState(Anotify.notFoundState({
+        kind: t("common.notfound.kind.playbook"),
+        name,
+        back: scoped("playbooks"),
+        backLabel: t("pb.back"),
+      }));
+    }
+    function incompleteState() {
+      missingState(Anotify.notFoundState({
+        incomplete: true,
+        kind: t("common.notfound.kind.playbook"),
+        back: scoped("playbooks"),
+        backLabel: t("pb.back"),
+      }));
+    }
     async function load() {
       if (loading) return; loading = true; $("btn-rescan").disabled = true;
       loadingBadge(); $("pb-summary").hidden = false;
       $("pb-load-state").textContent = t("pb.v4.loading"); $("pb-summary").setAttribute("aria-busy", "true");
       try {
         await ready(); if (!name) throw new Error(t("pb.v4.missing_id"));
-        $("pb-back").href = scoped("playbooks"); await refreshSummary();
+        $("pb-back").href = Anotify.listBackHref("playbooks.html", scoped("playbooks")); await refreshSummary();
         // Re-check never destroys a user's unsaved whole-map draft.
         if (!draft) await rawTemplate(true);
         $("pb-content").hidden = false; $("pb-load-state").replaceChildren(); await Promise.all([installs(), versions()]);
-      } catch (error) { failedBadge(); $("pb-load-state").replaceChildren(loadErrorNode(error, load)); }
+      } catch (error) {
+        failedBadge();
+        /* 404 就是「这个预案不在了」（#576）：不给「重试 / 复制详情」，也不印服务端英文原文。 */
+        if (error && error.status === 404) { notFoundState(); return; }
+        $("pb-load-state").replaceChildren(loadErrorNode(error, load));
+      }
       finally { loading = false; $("btn-rescan").disabled = false; $("pb-summary").removeAttribute("aria-busy"); }
     }
     $("pb-file-path").addEventListener("change", () => { const next = $("pb-file-path").value; rememberFile(); filePicker(next); });

@@ -276,8 +276,6 @@ func sourceResAssertRawArray(t *testing.T, rr *httptest.ResponseRecorder, key st
 	return arr
 }
 
-// ---------- 用例 ----------
-
 // TestSourceResourceCreateGetMasksSecrets 验「GET 不回显 token/secret，只给 hookUrl/secretSet」
 // 在 Create / Get / List 三处都成立，且非敏感 config 字段照常回显。
 func TestSourceResourceCreateGetMasksSecrets(t *testing.T) {

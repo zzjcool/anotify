@@ -38,7 +38,6 @@ func (s *Session) NodeID() string { return s.nodeID }
 // NodeName 返回已登记节点名（wire 上的 node 字段必须与它一致）。
 func (s *Session) NodeName() string { return s.nodeName }
 
-// Auth 返回固定的 NodeAuthorization（grant/renew/result/cancel/emit 共用）。
 func (s *Session) Auth() store.NodeAuthorization { return s.auth }
 
 func (s *Session) supportsLeaseReject() bool {

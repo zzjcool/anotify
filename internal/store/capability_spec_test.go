@@ -26,7 +26,7 @@ func TestCapabilitySpecRoundTrip(t *testing.T) {
 
 	maxAttempts := 5
 	resultTTL := 120
-	perNode := 3
+	perNode := artifact.DefaultMaxPerNode
 	spec := artifact.Spec{
 		Params: json.RawMessage(`{"type":"object","required":["diff"]}`),
 		Next:   []string{"fix", "notify@2"},
@@ -84,7 +84,7 @@ func TestCapabilitySpecRoundTrip(t *testing.T) {
 		got.Spec.Lifecycle.EffectiveResultTTLSec() != 120 || got.Spec.Lifecycle.EffectiveTimeoutSec() != 60 {
 		t.Fatalf("lifecycle 往返 = %+v", got.Spec.Lifecycle)
 	}
-	if got.Spec.Concurrency.EffectiveMaxPerNode() != 3 {
+	if got.Spec.Concurrency.MaxPerNode == nil || *got.Spec.Concurrency.MaxPerNode != artifact.DefaultMaxPerNode {
 		t.Fatalf("concurrency 往返 = %+v", got.Spec.Concurrency)
 	}
 }

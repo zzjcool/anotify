@@ -883,10 +883,13 @@ func readLog(path string) ([]byte, bool, error) {
 
 // Collect 执行一次安全 GC：只删记录在案、已过期、非活动任务的系统目录/副本/日志。
 //
+// 还欠 cancel.ack / task.result 的记录先留着（删了就没有事实可补），但欠账是有界的：
+// 确认到达、补发上限用尽、或送达期限（DefaultResultOwedMaxAge）过后撤掉欠账，下轮就能回收。
+//
 // 清空后静置超过 pruneParentMinAge 的 <hex> 父目录一并回收（#797：只删 attempt
-// 子目录会让 work/ 与 results/ 各留下永不消失的空父目录，实测各 18 个）。返回被
-// 删除的系统路径（诊断用，不含这些父目录）。读不懂的 meta、越界路径、符号链接、
-// 名字不是 <hex> 的目录（不是本节点建的）一律跳过并计入错误。
+// 子目录会让 work/ 与 results/ 各留下永不消失的空父目录）。返回被删除的系统路径
+// （诊断用，不含这些父目录）。读不懂的 meta、越界路径、符号链接、名字不是 <hex> 的目录
+// （不是本节点建的）一律跳过并计入错误。
 func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []error) {
 	var removed []string
 	var errs []error

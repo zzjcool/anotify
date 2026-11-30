@@ -87,10 +87,17 @@ type Target struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// JoinDecl 是父能力声明的扇入汇聚（spec.join），emit 落库时转成同事务的屏障意图。
+type JoinDecl struct {
+	Policy string
+	ToRef  string
+}
+
 // Plan 是一次触发/emit 的完整解析结果。
 type Plan struct {
 	NamespaceID string
 	TraceID     string
+	Join        *JoinDecl
 	// Targets 按声明顺序（源）或单条（emit）出现，包含被剪枝的行。
 	Targets []Target
 	// Pruned 是与 Targets 里非 ready 行一一对应的观察原因（含 no_target/event_schema）。
@@ -385,6 +392,9 @@ func (r *Router) planFromEmit(ctx context.Context, parent *store.Task, to string
 			ErrNotDeclared, to, parentCap.Name, parentCap.Spec.Next)
 	}
 	plan := &Plan{NamespaceID: parent.NamespaceID, TraceID: parent.TraceID}
+	if decl := parentCap.Spec.Join; decl != nil {
+		plan.Join = &JoinDecl{Policy: decl.Policy, ToRef: decl.To}
+	}
 	if prune, perr := r.checkBudgetWithin(ctx, parent.NamespaceID, parent.TraceID, parent.ID, quota); perr != nil {
 		return nil, perr
 	} else if prune != nil {

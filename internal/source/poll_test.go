@@ -1,9 +1,12 @@
 package source
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -77,7 +80,7 @@ func (f *fixture) source(t *testing.T) *store.Source {
 func (f *fixture) round(t *testing.T) {
 	t.Helper()
 	src := f.source(t)
-	f.runs.round(context.Background(), src)
+	f.runs.round(context.Background(), src, nil)
 }
 
 func (f *fixture) counts(t *testing.T) (events, tasks int) {
@@ -151,7 +154,7 @@ func TestPollCursorSurvivesRestartAndSends304(t *testing.T) {
 	}
 	restarted := NewPoller(f.db, f.svc, nil, WithClock(func() time.Time { return f.now.Add(5 * time.Minute) }))
 	f.runs = restarted
-	restarted.round(context.Background(), f.source(t))
+	restarted.round(context.Background(), f.source(t), nil)
 	if len(seen) != 2 || seen[1] != `"v1"` {
 		t.Fatalf("重启后的下一轮必须带上游标（If-None-Match），实际请求头 = %v", seen)
 	}
@@ -568,5 +571,274 @@ func TestSetConditionalPicksHeaderByCursorShape(t *testing.T) {
 	setConditional(empty, "")
 	if empty.Header.Get("If-None-Match") != "" || empty.Header.Get("If-Modified-Since") != "" {
 		t.Fatalf("空游标不该发条件请求头: %v", empty.Header)
+	}
+}
+
+func TestPollContentHashDedupeRequiresOptIn(t *testing.T) {
+	var hits int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(pollBody("a", "b", "c")))
+	}))
+	defer server.Close()
+	f := newFixture(t, fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,"maxItems":10}`, server.URL))
+	f.round(t)
+	f.now = f.now.Add(5 * time.Minute)
+	f.round(t)
+	if events, tasks := f.counts(t); events != 6 || tasks != 6 {
+		t.Fatalf("默认关闭时重抓必须照旧建事件/任务（不静默改变投递语义）：%d/%d", events, tasks)
+	}
+	if hits != 2 {
+		t.Fatalf("两轮都该真的抓一次（无 ETag → 无 304），hits=%d", hits)
+	}
+}
+
+func TestPollContentHashDedupesWithoutDeliveryID(t *testing.T) {
+	var hits int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(pollBody("a", "b", "c")))
+	}))
+	defer server.Close()
+	cfg := `{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,"maxItems":10,
+		"envelope":{"items":".","contentHash":true}}`
+	f := newFixture(t, fmt.Sprintf(cfg, server.URL))
+	f.round(t)
+	if events, tasks := f.counts(t); events != 3 || tasks != 3 {
+		t.Fatalf("第一轮 events/tasks = %d/%d，want 3/3", events, tasks)
+	}
+	f.now = f.now.Add(5 * time.Minute)
+	f.round(t)
+	if events, tasks := f.counts(t); events != 3 || tasks != 3 {
+		t.Fatalf("开启 contentHash 后重抓必须去重，得到 %d/%d", events, tasks)
+	}
+	if hits != 2 {
+		t.Fatalf("两轮都该真的抓一次（无 ETag → 无 304），hits=%d", hits)
+	}
+}
+
+func TestPollContentHashMergesIdenticalItemsInOnePage(t *testing.T) {
+	body := `[{"title":"same"},{"title":"same"}]`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+	on := `{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,"maxItems":10,"envelope":{"items":".","contentHash":true}}`
+	f := newFixture(t, fmt.Sprintf(on, server.URL))
+	f.round(t)
+	if events, tasks := f.counts(t); events != 1 || tasks != 1 {
+		t.Fatalf("contentHash 必须把同页相同内容合并成一条：%d/%d", events, tasks)
+	}
+	merged := newFixture(t, fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,"maxItems":10}`, server.URL))
+	merged.round(t)
+	if events, tasks := merged.counts(t); events != 2 || tasks != 2 {
+		t.Fatalf("默认关闭时同页相同内容仍要各建一条：%d/%d", events, tasks)
+	}
+}
+
+func TestPollFailedRoundReplaysOnlyUnfinishedItems(t *testing.T) {
+	broken := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		second := `{"id":"b","payload":{"v":2}}`
+		if broken {
+			second = `{"id":"b"}`
+		}
+		_, _ = w.Write([]byte(`[{"id":"a","payload":{"v":1}},` + second + `]`))
+	}))
+	defer server.Close()
+	cfg := `{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
+		"envelope":{"items":".","payload":{"pointer":"payload"},"contentHash":true}}`
+	f := newFixture(t, fmt.Sprintf(cfg, server.URL))
+	f.round(t)
+	if events, _ := f.counts(t); events != 1 {
+		t.Fatalf("半轮失败：第一条已入库，events = %d，want 1", events)
+	}
+	if src := f.source(t); src.ConsecutiveFailures != 1 || src.PollCursor != "" {
+		t.Fatalf("半轮失败必须记失败且不动游标：%+v", src)
+	}
+	broken = false
+	f.now = time.Unix(*f.source(t).NextFireAt, 0)
+	f.round(t)
+	if events, tasks := f.counts(t); events != 2 || tasks != 2 {
+		t.Fatalf("重放只能补建未完成的那条：events/tasks = %d/%d，want 2/2", events, tasks)
+	}
+}
+
+func TestPollSweepClaimsCrossProcessLease(t *testing.T) {
+	release := make(chan struct{})
+	var once sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-release
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	f := newFixture(t, fmt.Sprintf(pollEnvelopeCfg, server.URL))
+	if n, err := f.runs.Sweep(context.Background()); err != nil || n != 1 {
+		t.Fatalf("本实例应抢到租约：started=%d err=%v", n, err)
+	}
+	other := NewPoller(f.db, f.svc, nil, WithClock(func() time.Time { return f.now }))
+	if n, err := other.Sweep(context.Background()); err != nil || n != 0 {
+		t.Fatalf("另一实例必须抢不到租约：started=%d err=%v", n, err)
+	}
+	if got := f.source(t).SkippedOverlaps; got != 1 {
+		t.Fatalf("抢不到租约的那次 tick 应记 skippedOverlaps，得到 %d", got)
+	}
+	once.Do(func() { close(release) })
+	if !waitFor(3*time.Second, func() bool {
+		var held int
+		if err := f.db.QueryRow(`SELECT COUNT(*) FROM sources WHERE poll_lease_until IS NOT NULL`).Scan(&held); err != nil {
+			return false
+		}
+		return held == 0 && f.source(t).LastPollAt != nil
+	}) {
+		t.Fatal("一轮跑完必须写完轮询事实并放掉租约")
+	}
+}
+
+func TestPollLeaseRenewExtendsAndStaleReleaseCannotClear(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	f := newFixture(t, fmt.Sprintf(pollEnvelopeCfg, server.URL))
+	ctx := context.Background()
+	src := f.source(t)
+	other := NewPoller(f.db, f.svc, nil, WithClock(func() time.Time { return f.now }))
+	lease, ok := f.runs.claim(ctx, src)
+	if !ok || lease == nil {
+		t.Fatalf("首轮应抢到租约：%v %+v", ok, lease)
+	}
+	f.now = f.now.Add(30 * time.Second)
+	if _, ok := other.claim(ctx, src); ok {
+		t.Fatal("租约存活期内第二个实例不能抢到")
+	}
+	f.runs.renew(ctx, src, lease)
+	if lease.lost {
+		t.Fatal("持有者续租不该丢锁")
+	}
+	f.now = f.now.Add(10 * time.Minute)
+	otherLease, ok := other.claim(ctx, src)
+	if !ok || otherLease == nil {
+		t.Fatal("租约过期后第二个实例应能合法抢到")
+	}
+	f.runs.release(ctx, src, lease)
+	if held := pollLeaseUntil(t, f, src.ID); held != otherLease.until {
+		t.Fatalf("旧持有者的 release 清掉了新租约：%d，want %d", held, otherLease.until)
+	}
+	other.release(ctx, src, otherLease)
+	if held := pollLeaseUntil(t, f, src.ID); held != 0 {
+		t.Fatalf("新持有者放租约后应为空，得到 %d", held)
+	}
+}
+
+func TestPollClaimErrorRunsWithoutLease(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	f := newFixture(t, fmt.Sprintf(pollEnvelopeCfg, server.URL))
+	tmp, err := store.Open(t.TempDir() + "/closed.db")
+	if err != nil {
+		t.Fatalf("打开临时库：%v", err)
+	}
+	p := NewPoller(tmp, f.svc, nil, WithClock(func() time.Time { return f.now }))
+	if err := tmp.Close(); err != nil {
+		t.Fatalf("关库：%v", err)
+	}
+	lease, ok := p.claim(context.Background(), f.source(t))
+	if !ok {
+		t.Fatal("抢租约出错时应照旧跑（进程内 in-flight 仍是第一道闸）")
+	}
+	if lease != nil {
+		t.Fatalf("抢租约出错时必须交出空租约（否则收尾会去清别人的锁）：%+v", lease)
+	}
+	p.release(context.Background(), f.source(t), lease)
+}
+
+func pollLeaseUntil(t *testing.T, f *fixture, id string) int64 {
+	t.Helper()
+	var held sql.NullInt64
+	if err := f.db.QueryRow(`SELECT poll_lease_until FROM sources WHERE id = ?`, id).Scan(&held); err != nil {
+		t.Fatalf("查租约列：%v", err)
+	}
+	if !held.Valid {
+		return 0
+	}
+	return held.Int64
+}
+
+// TestPollWarnsWhenConfiguredDeliveryPointerMisses 是 #805 返工点：告警要看运行期事实
+// （这几条 item 真的没有稳定 id），不能只看「配了 envelope.deliveryId」就沉默。
+func TestPollWarnsWhenConfiguredDeliveryPointerMisses(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	cfg := `{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,"maxItems":10,
+		"envelope":{"items":".","type":{"pointer":"type"},"deliveryId":{"pointer":"nope"},"payload":{"pointer":""}}}`
+	f := newFixture(t, fmt.Sprintf(cfg, server.URL))
+	var buf bytes.Buffer
+	f.runs = NewPoller(f.db, f.svc, slog.New(slog.NewTextHandler(&buf, nil)), WithClock(func() time.Time { return f.now }))
+	f.round(t)
+	if !strings.Contains(buf.String(), "envelope.deliveryId 在这些 item 上取不到") {
+		t.Fatalf("指针取不到时必须告警，日志：%s", buf.String())
+	}
+}
+
+// TestPollWarnedMapIsBounded：每源一条告警的去重表不能无上限长（#805 返工点）。
+func TestPollWarnedMapIsBounded(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	f := newFixture(t, fmt.Sprintf(pollEnvelopeCfg, server.URL))
+	r := f.runs
+	r.mu.Lock()
+	for i := 0; i < pollWarnedCap; i++ {
+		r.warned[fmt.Sprintf("gone-%d", i)] = struct{}{}
+	}
+	r.mu.Unlock()
+	src := f.source(t)
+	r.warnDelivery(src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config), 1, 0, false)
+	r.mu.Lock()
+	n := len(r.warned)
+	r.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("到上限后应整体清空并只留当前源，得到 %d 条", n)
+	}
+}
+
+// TestPollLeaseRenewIsTimeBased 是 #805 review 第 2 轮的返工点：续租按耗时判定，不按 item 条数
+// （旧实现每 20 条续一次，20 条慢到超过租期就丢锁，第二个实例合法进来）。
+func TestPollLeaseRenewIsTimeBased(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	f := newFixture(t, fmt.Sprintf(pollEnvelopeCfg, server.URL))
+	ctx := context.Background()
+	src := f.source(t)
+	lease, ok := f.runs.claim(ctx, src)
+	if !ok || lease == nil {
+		t.Fatalf("首轮应抢到租约：%v %+v", ok, lease)
+	}
+	base := lease.until
+	f.now = f.now.Add(lease.ttl / 3)
+	f.runs.renewIfDue(ctx, src, lease)
+	if lease.until != base {
+		t.Fatalf("不到半个租期不该续租：until %d → %d", base, lease.until)
+	}
+	f.now = f.now.Add(lease.ttl / 3)
+	f.runs.renewIfDue(ctx, src, lease)
+	extended := lease.until
+	if extended <= base {
+		t.Fatalf("过半租期必须续租：until 仍是 %d", extended)
+	}
+	lease.lost = true
+	f.now = f.now.Add(10 * lease.ttl)
+	f.runs.renewIfDue(ctx, src, lease)
+	if lease.until != extended {
+		t.Fatalf("丢锁后不再续租：until %d → %d", extended, lease.until)
 	}
 }

@@ -262,6 +262,7 @@
     const { el, api, ready, nsPath, readScope, saveScope, model, t, pruneReason, icon, copyText, loadErrorNode } = A;
     const query = new URLSearchParams(location.search);
     const name = query.get("id") || "";
+    const backToList = () => A.listBackHref("events.html", "events.html");
     if (query.get("namespace")) saveScope({ namespace: query.get("namespace") });
     A.mountLayout({ active: "events", title: t("message.task_title") });
     const node = id => document.getElementById(id);
@@ -279,9 +280,12 @@
     let rerunLive = null;
     let rerunHasOptions = false;
 
+    // value 可以是节点：时间字段传 <time datetime title>，只有节点才能带悬停信息
     function field(label, value) {
-      return el("div", {}, el("dt", { class: "card-sub", text: label }),
-        el("dd", { class: "mono b2-wrap", text: String(value) }));
+      const dd = el("dd", { class: "mono b2-wrap" });
+      if (value && value.nodeType) dd.append(value);
+      else dd.textContent = String(value);
+      return el("div", {}, el("dt", { class: "card-sub", text: label }), dd);
     }
     /* #379：参数值是**用户数据**（能力自己的 params），不是界面文案。
        按仓里既有约定用 data-raw-content 的纯文本 SPAN 标出来，多语言
@@ -298,8 +302,6 @@
       "M12 9v4",
       "M12 17h.01",
     ];
-    const ICON_UNLINK = ["M9 17H7A5 5 0 0 1 7 7h2", "M15 7h2a5 5 0 0 1 0 10h-2", "M8 12h8"];
-    const ICON_SEARCH = ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.35-4.35"];
     function stateNode(opts) {
       const box = el("div", { class: "empty msg-state " + (opts.tone || "") + (opts.compact ? " is-compact" : ""), role: opts.tone === "is-error" ? "alert" : "status" });
       box.append(el("span", { class: "msg-state-mark", "aria-hidden": "true" }, icon(opts.icon || ICON_ALERT, "msg-state-icon")));
@@ -325,17 +327,19 @@
         title: t("common.load_failed_prefix", "载入失败：") + facts.title,
         desc: facts.hint + (facts.message ? "\n" + facts.message : ""),
         retry: facts.retry ? retry : undefined,
-        back: { href: "events.html", text: t("message.back_events", "返回事件流") },
+        back: { href: backToList(), text: t("message.back_events", "返回事件流") },
       });
     }
-    /* 三种「不是载入失败」的打开方式：缺参 / 404 / 其他，各自给正确的下一步。 */
+    /* 三种「不是载入失败」的打开方式：缺参 / 404 / 其他，各自给正确的下一步。
+       404 与缺参走共享的「找不到」组件（#576）：任务过期被清理是**高频正常场景**，
+       不能再画成「载入失败」+ 重试 + 复制详情。 */
     function openState(error) {
       if (error && error.status === 404) {
         return stateNode({
           icon: ICON_SEARCH,
           title: t("uxaudit.doc.msg_notfound_title", "任务不存在"),
           desc: t("message.v4.not_found", "任务不存在、已清理或不属于此命名空间。"),
-          back: { href: "events.html", text: t("message.back_events", "返回事件流") },
+          back: { href: backToList(), text: t("message.back_events", "返回事件流") },
         });
       }
       if (error && error.msgMissingId) {
@@ -344,7 +348,7 @@
           icon: ICON_UNLINK,
           title: t("uxaudit.doc.msg_missing_title", "缺少任务 id"),
           desc: t("message.missing_id_hint", "深链需要带上任务 id。"),
-          back: { href: "events.html", text: t("message.back_events", "返回事件流") },
+          back: { href: backToList(), text: t("message.back_events", "返回事件流") },
         });
       }
       return failureState(error, load);
@@ -687,10 +691,29 @@
         ["nodeName", task.nodeName],
         ["leaseExpiresAt", task.leaseExpiresAt],
         ["parentTaskId", task.parentTaskId],
-        ["createdAt", task.creationTimestamp],
-        ["startedAt", task.startedAt],
-        ["finishedAt", task.finishedAt],
       ];
+      const TIME_FIELD = { // 显示名 + i18n key 成对：key 写死，别拼字符串
+        created: ["common.time.field.created", "创建"],
+        started: ["common.time.field.started", "开始"],
+        finished: ["common.time.field.finished", "结束"],
+      };
+      const timeEntries = [
+        ["created", task.creationTimestamp, true],
+        ["started", task.startedAt, false],
+        ["finished", task.finishedAt, false],
+      ];
+      const timeField = (key, value, withRelative) => {
+        const box = el("span", {});
+        box.append(A.fmt.time(value, { mode: "absolute" }));
+        if (withRelative) box.append(" · ", A.fmt.time(value, { mode: "relative" }));
+        if (key === "finished" && task.startedAt) { // 耗时（wireframe「结束 … · 耗时 0 ms」）
+          const spent = Date.parse(value) - Date.parse(task.startedAt);
+          if (Number.isFinite(spent) && spent >= 0)
+            box.append(" · ", t("message.v4.elapsed_ms", "耗时 {ms} ms").replace("{ms}", String(Math.round(spent))));
+        }
+        return box;
+      };
+      const timeLabel = (key) => t(TIME_FIELD[key][0], TIME_FIELD[key][1]);
       /* #374：configRevision / namespaceVarsRevision / capability.digest / instanceId
          是协议内部字段（sha256 摘要、nins_* 实例号），移到开发者信息折叠；
          首屏只留人能直接用的等待/尝试/时间线。 */
@@ -698,16 +721,36 @@
         ["configRevision", task.configRevision],
         ["namespaceVarsRevision", task.namespaceVarsRevision],
         ["capability.digest", task.capability.digest],
+        // #604 规则 5：原始 ISO 只活在开发者信息里
+        ["createdAt", task.creationTimestamp],
+        ["startedAt", task.startedAt],
+        ["finishedAt", task.finishedAt],
       ];
-      const filled = entries.filter(([, value]) => value != null && value !== "");
-      const unset = entries.filter(([, value]) => value == null || value === "").map(([label]) => label);
+      const filled = entries
+        .filter(([, value]) => value != null && value !== "")
+        .concat(
+          timeEntries
+            .filter(([, value]) => value != null && value !== "")
+            .map(([key, value, withRelative]) => [timeLabel(key), timeField(key, value, withRelative)]),
+        );
+      const unset = entries
+        .filter(([, value]) => value == null || value === "")
+        .map(([label]) => label)
+        .concat(timeEntries.filter(([, value]) => value == null || value === "").map(([key]) => timeLabel(key)));
       /* #379：相位徽章只说当前语言的一种话。原始协议 token 不丢：它仍在
          data-phase（机器读）上；title / aria-label 只放人话。 */
       const phaseLabel = A.codeLabel("phase", task.phase);
       const phaseBadge = el("span", { id: "task-phase", class: "badge msg-phase " + (PHASE_BADGE[task.phase] || "badge-neutral"), "data-phase": task.phase, text: phaseLabel });
-      phaseBadge.setAttribute("title", A.codeTitle("phase", task.phase) || phaseLabel);
-      phaseBadge.setAttribute("aria-label", A.codeTitle("phase", task.phase) || phaseLabel);
-      facts.append(phaseBadge,
+      phaseBadge.setAttribute("title", phaseLabel + " · " + task.phase);
+      phaseBadge.setAttribute("aria-label", phaseLabel + " · " + task.phase);
+      const stopping = task.cancelRequestedAt != null && !terminal.has(task.phase);
+      const badges = [phaseBadge];
+      if (stopping) {
+        const cancelBadge = el("span", { id: "task-cancelling", class: "badge msg-phase badge-warn", "data-intent": task.stopIntent || "", "data-cancel-requested-at": task.cancelRequestedAt, text: t("message.v4.cancelling") });
+        cancelBadge.setAttribute("title", t("message.v4.cancelling_hint"));
+        badges.push(cancelBadge);
+      }
+      facts.append(...badges,
         el("dl", { class: "grid b2-facts gap-4" }, ...filled.map(([label, value]) => field(label, value))));
       if (unset.length) {
         facts.append(el("p", { class: "msg-unset" },
@@ -726,7 +769,7 @@
       }
       for (const kind of ["cancel", "abandon"]) {
         const button = el("button", { id: "task-" + kind, class: "btn btn-ghost", type: "button", text: t("message.v4." + kind) });
-        button.disabled = terminal.has(task.phase);
+        button.disabled = terminal.has(task.phase) || stopping;
         button.addEventListener("click", () => action(kind));
         actions.append(button);
       }
@@ -751,18 +794,41 @@
       result.append(rawFold("JSON", { summary: task.result.summary, error: task.result.error }));
       if (task.attempts.length) {
         const attempts = section(t("message.v4.attempts"), "task-attempts");
-        task.attempts.forEach((fact, index) => {
-          const { envDiagnostics, ...safeFacts } = fact;
-          /* #374 rework：attempt 的原始事实（configRevision / namespaceVarsRevision 等）默认不进首屏，
-             与任务级「开发者信息」共用同一套折叠语言；多次尝试时用 #n 区分（语言中立，不新增文案）。 */
-          const box = el("details", { class: "devf" });
-          box.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") }),
-            task.attempts.length > 1 ? el("span", { class: "devf-hint", text: "#" + (index + 1) }) : null));
-          const body = el("div", { class: "devf-body" });
-          body.append(json(safeFacts, "JSON"));
-          box.append(body);
+        attempts.append(el("p", { class: "card-sub", text: t("message.v4.attempts_hint") }));
+        const attemptDuration = (fact) => {
+          if (fact.durationSec != null) return fact.durationSec + "s";
+          if (fact.startedAt && fact.finishedAt) {
+            const ms = Date.parse(fact.finishedAt) - Date.parse(fact.startedAt);
+            if (Number.isFinite(ms) && ms >= 0) return Math.round(ms / 1000) + "s";
+          }
+          return t("message.v4.attempt_running");
+        };
+
+        task.attempts.forEach(fact => {
+          const { ...safeFacts } = fact;
+          const box = el("div", { class: "card card-pad grid gap-4", "data-attempt": String(fact.attempt) });
+          const head = el("div", { class: "flex flex-wrap items-center gap-4" },
+            el("span", { class: "badge badge-neutral", text: "#" + fact.attempt }),
+            el("span", { class: "mono b2-wrap", text: fact.nodeName || "—" }),
+            el("span", { class: "card-sub", text: t("message.v4.phase." + fact.phase) }),
+            el("span", { class: "card-sub", text: t("message.v4.slot_label") + " " + (fact.slot == null ? "—" : fact.slot) }),
+            el("span", { class: "card-sub", text: attemptDuration(fact) }));
+          const logsButton = el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("message.v4.attempt_logs") });
+          logsButton.addEventListener("click", () => loadLogs(fact.attempt));
+          head.append(logsButton);
+          box.append(head);
+          const facts = el("dl", { class: "grid gap-4" },
+            field(t("message.v4.started_at_label"), fact.startedAt || "—"),
+            field(t("message.v4.finished_at_label"), fact.finishedAt || "—"),
+            field(t("message.v4.reclaim_label"), fact.reclaimReason || "—"),
+            field(t("message.v4.exit_code_label"), fact.exitCode == null ? "—" : fact.exitCode));
+          box.append(facts);
+          if (fact.error) box.append(el("p", { class: "card-sub mono b2-wrap", text: fact.error }));
+          const fold = el("details", { class: "devf" });
+          fold.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") })),
+            el("div", { class: "devf-body" }, json(safeFacts, "JSON")));
+          box.append(fold);
           attempts.append(box);
-          if (envDiagnostics.length) attempts.append(envRows(envDiagnostics));
         });
       }
       renderLogsControls();
@@ -837,9 +903,10 @@
       }
     }
     let logRequest = 0;
-    async function loadLogs() {
+    async function loadLogs(attempt) {
       const current = revision;
       const request = ++logRequest;
+      const wanted = typeof attempt === "number" && attempt > 0 ? attempt : 0;
       const output = node("logs-output");
       node("logs-status").textContent = "";
       output.replaceChildren(el("p", { class: "card-sub", text: t("events.v4.loading") }));
@@ -854,7 +921,9 @@
           }));
           return;
         }
-        const params = new URLSearchParams({ previous: node("logs-previous").value });
+        const params = new URLSearchParams();
+        if (wanted > 0) params.set("attempt", String(wanted));
+        else params.set("previous", node("logs-previous").value);
         if (node("logs-tail").value !== "") params.set("tailLines", node("logs-tail").value);
         if (node("logs-since").value !== "") params.set("sinceSeconds", node("logs-since").value);
         const doc = await api(nsPath("tasks", name) + "/logs?" + params);
