@@ -518,9 +518,14 @@ func (s *Service) RenamePasskey(id, name string) error {
 	return s.db.RenamePasskey(id, name)
 }
 
-// DeletePasskey 删除凭证。
+// DeletePasskey 删除凭证（不带护栏）。产品路径请用 DeletePasskeyGuarded。
 func (s *Service) DeletePasskey(id string) error {
 	return s.db.DeletePasskey(id)
+}
+
+// DeletePasskeyGuarded 删除凭证，并在同一个写事务里确认账号还留着别的登录方式：ErrNotFound → 404；ErrLastAuthMethod → 409。
+func (s *Service) DeletePasskeyGuarded(id, userID string) error {
+	return s.db.DeletePasskeyGuarded(id, userID)
 }
 
 // saveCredential 持久化一个 webauthn.Credential。

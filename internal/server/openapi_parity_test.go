@@ -121,7 +121,7 @@ const maxRefDepth = 8
 // 删一个 schema，都必须同时改这里的数字，并在 PR 里写清为什么。
 const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
-	parityPairsFloor = 224
+	parityPairsFloor = 229
 	// bareMountFloor 是 bareMountSpec() 的条目数。
 	bareMountFloor = 25
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
@@ -3140,6 +3140,8 @@ func parityPairs() []parityPair {
 		{GoLabel: "apiEnvelope", File: "resource.yaml", Schema: "Task", Sample: apiEnvelope{}},
 		// Node 是唯一带顶层 context 的 kind（§7.4「有效值必须带 ns 上下文」）。
 		{GoLabel: "nodeReadEnvelope", File: "resource.yaml", Schema: "Node", Sample: nodeReadEnvelope{}},
+		{GoLabel: "nodeSlotReclaimRequest", File: "resource.yaml", Schema: "NodeSlotReclaimRequest", Sample: nodeSlotReclaimRequest{}},
+		{GoLabel: "nodeSlotReclaimDoc", File: "resource.yaml", Schema: "NodeSlotReclaimResult", Sample: nodeSlotReclaimDoc{}},
 		// Namespace.spec 当前是空对象（v4 不接 seedBuiltinCapabilities）。
 		{GoLabel: "namespaceSpec", File: "resource.yaml", Schema: "NamespaceSpec", Sample: namespaceSpec{}},
 
@@ -3159,6 +3161,7 @@ func parityPairs() []parityPair {
 		{GoLabel: "capabilityTestRequest", File: "resource.yaml", Schema: "CapabilityTestRequest", Sample: capabilityTestRequest{}},
 		{GoLabel: "capabilityTestReceiptDoc", File: "resource.yaml", Schema: "CapabilityTestReceipt", Sample: capabilityTestReceiptDoc{}},
 		{GoLabel: "capabilityTestWarning", File: "resource.yaml", Schema: "CapabilityTestWarning", Sample: capabilityTestWarning{}},
+		{GoLabel: "taskRerunRequest", File: "resource.yaml", Schema: "TaskRerunRequest", Sample: taskRerunRequest{}},
 		{GoLabel: "capabilityAuditEntryDoc", File: "resource.yaml", Schema: "CapabilityAuditEntry", Sample: capabilityAuditEntryDoc{}},
 		{GoLabel: "capabilityAuditListDoc", File: "resource.yaml", Schema: "CapabilityAuditList", Sample: capabilityAuditListDoc{}},
 		{GoLabel: "sourceAuditEntryDoc", File: "resource.yaml", Schema: "SourceAuditEntry", Sample: sourceAuditEntryDoc{}},
@@ -3254,6 +3257,8 @@ func parityPairs() []parityPair {
 		{GoLabel: "apiEnvelope", File: "events.yaml", Schema: "Event", Sample: apiEnvelope{}},
 		{GoLabel: "apiList", File: "events.yaml", Schema: "EventList", Sample: apiList{}},
 		{GoLabel: "eventSpecDoc", File: "events.yaml", Schema: "EventSpec", Sample: eventSpecDoc{}},
+		{GoLabel: "eventReplayRequest", File: "events.yaml", Schema: "EventReplayRequest", Sample: eventReplayRequest{}},
+		{GoLabel: "eventReplayDoc", File: "events.yaml", Schema: "EventReplayResult", Sample: eventReplayDoc{}},
 		{GoLabel: "eventObjectRef", File: "events.yaml", Schema: "EventObjectRef", Sample: eventObjectRef{}},
 		{GoLabel: "eventStatusDoc", File: "events.yaml", Schema: "EventStatus", Sample: eventStatusDoc{}},
 		{GoLabel: "pruneFactDoc", File: "events.yaml", Schema: "EventPruneFact", Sample: pruneFactDoc{}},

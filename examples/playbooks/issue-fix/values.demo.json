@@ -4,5 +4,5 @@
   "baseBranch": "main",
   "agentCmd": "pi",
   "agentArgs": "-p --no-extensions --mode json",
-  "roundLimit": "2"
+  "roundLimit": "3"
 }

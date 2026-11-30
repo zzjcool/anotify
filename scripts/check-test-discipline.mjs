@@ -92,8 +92,8 @@ export const BASELINE = {
 	waitForTimeout: 19,
 	// grep -rn 'catch(() => {})' → 33，'catch(() => null)' → 7，共 40；其中 3 条出现在
 	// 注释里（harness.mjs:285 的 `.catch(() => {})`，f3-ui-cases.mjs:854/859 的
-	// `.catch(()=>{})`）都在解释反例 —— 剥注释后 32 + 7 = 39；V4-D7 删页面用例后为 34
-	swallowCatch: 34,
+	// `.catch(()=>{})`）都在解释反例 —— 剥注释后 32 + 7 = 39；V4-D7 后 34，#591 后 33
+	swallowCatch: 33,
 	// grep -rnE 't\.Skipf?\(' internal --include='*_test.go' | wc -l → 3
 	testSkip: 3,
 	// grep -rn 'time.Sleep(' internal --include='*_test.go' | wc -l → 38，剥掉

@@ -542,17 +542,21 @@ func manyNames(n int) []string {
 }
 
 func TestEntrypointRules(t *testing.T) {
-	cases := map[string]string{
-		"缺 entrypoint":   strings.Replace(minimalYAML, "    entrypoint: run.sh\n", "", 1),
-		"entrypoint 不存在": strings.Replace(minimalYAML, "    entrypoint: run.sh", "    entrypoint: main.sh", 1),
-		"没有 shebang": strings.Replace(minimalYAML,
-			`      run.sh: "#!/bin/sh\necho hi\n"`, `      run.sh: "echo hi\n"`, 1),
+	cases := map[string]struct {
+		doc  string
+		code string
+	}{
+		"缺 entrypoint": {strings.Replace(minimalYAML, "    entrypoint: run.sh\n", "", 1), CodeEntrypointMissing},
+		"entrypoint 不存在": {strings.Replace(minimalYAML, "    entrypoint: run.sh", "    entrypoint: main.sh", 1),
+			CodeEntrypointNotInFiles},
+		"没有 shebang": {strings.Replace(minimalYAML,
+			`      run.sh: "#!/bin/sh\necho hi\n"`, `      run.sh: "echo hi\n"`, 1), CodeEntrypointNoShebang},
 	}
-	for name, doc := range cases {
+	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := Parse([]byte(doc))
-			if got := codeOf(t, err); got != CodeEntrypointNoShebang {
-				t.Fatalf("期望 %q，实际 %q（%v）", CodeEntrypointNoShebang, got, err)
+			_, err := Parse([]byte(c.doc))
+			if got := codeOf(t, err); got != c.code {
+				t.Fatalf("期望 %q，实际 %q（%v）", c.code, got, err)
 			}
 		})
 	}

@@ -23,7 +23,7 @@ spec:
     - '{{values.project}}-review'
     - '{{values.project}}-record'
   requires:
-    commands: [pi, git, gh]
+    commands: [pi, git, gh, jq]
     values: [vars.REPO_DIR]
   lifecycle:
     idempotent: false
@@ -31,10 +31,10 @@ spec:
     idleTimeoutSec: 1800
     onFailure:
       to: '{{values.project}}-record'
-      reasons: [timeout, no_progress]
+      reasons: [timeout, no_progress, script_failed, files_escape, workdir_unavailable, home_unavailable, missing_requirement, artifact_export_invalid]
       params:
-        outcome: timeout
-        findings: '因超时或无进展终止：lifecycle.timeoutSec / idleTimeoutSec 到点被平台终止'
+        outcome: failure
+        findings: '本跳没能完成：超时/无进展，或脚本非零退出/环境不满足；真实失败码与错误见这条任务的 task_failed 观测行'
   run:
     entrypoint: run.sh
     files:
@@ -75,19 +75,27 @@ spec:
         repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
         agent=${AGENT_CMD:-pi}
         agent_args=${AGENT_ARGS:--p --no-extensions --mode json}
-        art_dir=${ANOTIFY_ARTIFACT_DIR}
         verdict="$art_dir/agent-verdict.json"
         log_file="$art_dir/agent.log"
-        mkdir -p "$art_dir"
-        rm -f "$verdict"
+        exit_file="$art_dir/agent.exit"
+        rm -f "$verdict" "$exit_file"
+
+        emit_event() {
+          _target="$1"; shift
+          jq -n "$@" > "$art_dir/emit.json"
+          _receipt=$(anode emit "$_target" --data-file "$art_dir/emit.json")
+          case "$_receipt" in
+            *'"pruned"'*) echo "emit 被剪枝（$_target）：$_receipt" >&2; return 1 ;;
+          esac
+        }
 
         cd "$repo_dir"
 
         set +e
-        $agent $agent_args "$prompt" >"$log_file" 2>&1
-        agent_code=$?
+        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
         set -e
-        echo "agent exit=$agent_code（日志见 artifacts/agent.log）"
+        agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
+        echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
 
         if [ ! -f "$verdict" ]; then
           echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
@@ -95,14 +103,19 @@ spec:
         fi
         cat "$verdict"
 
-        if grep -q '"ok": *true' "$verdict"; then
-          pr=$(sed -n 's/.*"pr": *"\([^"]*\)".*/\1/p' "$verdict" | head -1)
-          branch=$(sed -n 's/.*"branch": *"\([^"]*\)".*/\1/p' "$verdict" | head -1)
-          anode emit '{{values.project}}-review' --data "{\"repo\":\"$repo\",\"issue\":$issue,\"round\":$round,\"pr\":\"$pr\",\"branch\":\"$branch\"}"
+        if jq -e '.ok == true' "$verdict" > /dev/null; then
+          pr=$(jq -r '.pr // ""' "$verdict")
+          branch=$(jq -r '.branch // ""' "$verdict")
+          emit_event '{{values.project}}-review' \
+            --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+            --arg pr "$pr" --arg branch "$branch" \
+            '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch}'
         else
-          reason=$(sed -n 's/.*"reason": *"\([^"]*\)".*/\1/p' "$verdict" | head -1)
+          reason=$(jq -r '.reason // ""' "$verdict")
           gh issue comment "$issue" --repo "$repo" --body "implement 没能完成：${reason:-见 agent.log}" || true
-          anode emit '{{values.project}}-record' --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"stuck\"}"
+          emit_event '{{values.project}}-record' \
+            --arg repo "$repo" --argjson issue "$issue" --arg outcome stuck \
+            '{repo: $repo, issue: $issue, outcome: $outcome}'
         fi
     env:
       REPO_DIR:

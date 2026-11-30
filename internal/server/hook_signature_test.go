@@ -21,6 +21,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/zzjcool/anotify/internal/sourcespec"
 )
 
 // hookSigHeader 是契约里的签名头名字（source.md §3.3）。
@@ -362,7 +364,7 @@ func TestHookSignatureStatusPrecedence(t *testing.T) {
 	hookAssertNoRows(t, before, hookSnapshot(t, env), "合法签名 + 非法 body")
 
 	// 超过 4 MiB → 仍然 413（回归：验签改造不能把上限吃掉）。
-	big := make([]byte, srcHookBodyLimit+1)
+	big := make([]byte, sourcespec.DefaultWebhookMaxBodyBytes+1)
 	for i := range big {
 		big[i] = 'a'
 	}

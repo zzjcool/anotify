@@ -19,8 +19,10 @@ package server
 //     canonical JSON，之后走的就是既有 JSON 创建的同一条路。
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -41,20 +43,24 @@ func decodeYAMLRequestBody(r *http.Request) ([]byte, error) {
 	if r.Body == nil {
 		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, "yaml 文档为空")
 	}
-	var doc yamlDoc
 	// 显式传 nil 而不是 w：MaxBytesReader 在超限时会自己给 w 写 413 头，之后我们的
 	// 400 Status 体就会变成「413 头 + 400 体」——本仓的 statusWriter 只认第一次
 	// WriteHeader（middleware.go），访问日志和响应体会不一致。这里要自己掌握唯一的响应。
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, writeBodyLimit))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&doc); err != nil {
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, writeBodyLimit))
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			return nil, errStatus(http.StatusBadRequest, reasonBadRequest, "请求体超过 8 MiB 上限")
 		}
-		return nil, unknownFieldError(err)
+		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
 	}
 	_ = r.Body.Close()
+	var doc yamlDoc
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, strictJSONError(err, raw, &doc, "")
+	}
 	text := doc.YAML
 	if strings.TrimSpace(text) == "" {
 		// 缺失与空串是同一件事：都没有可解析的文档（契约 §1.3）。
