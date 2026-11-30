@@ -30,6 +30,15 @@ as_of: 2026-11-16 · area: server · 门禁: `go test ./internal/server/... -cou
 6. 静态资源三分级（`static.go` 的 `cacheClass`）：指纹资源 `immutable` 1 年 / 入口 HTML 短缓存 + ETag /
    API `no-store`。改前端产物后必须 `make fe`，否则 embed 里还是旧指纹。
 7. 产物字节只走 `resultspool`：spool 为 nil 时回 503，**绝不 fallback** 到节点/用户目录（A1 禁止）。
+8. **JSON 请求体只走 `readJSON`（`handlers.go`）**：它按 `Content-Type` 拒非 `application/json`（415，
+   空 body 豁免），调用方用 `writeReadJSONErr` 翻译错误。禁止在 handler 里手写
+   `json.NewDecoder(r.Body)`（会绕过 415 判据）；非 JSON 的入口（YAML / octet-stream / WebAuthn 库）
+   各自已经有带上限的解码器，不要把它们改成 readJSON。
+9. **安全层是 `security.go` 的三件**，不要在各 handler 里重复实现：`securityHeaders`（所有响应带
+   CSP/XFO/nosniff/Referrer-Policy/Permissions-Policy，https 部署多 HSTS）、`crossOriginGuard`
+   （非安全方法的跨站写 → 403；无浏览器头的机器调用方放行）、`readJSON`。装配点只有
+   `wrapHandler`（`mux.go` 末尾一行），别新增第二个 wrapper 链（Hijack/Unwrap 与
+   `*statusWriter` 类型断言会断）。
 
 ## 4. 门禁
 
@@ -42,6 +51,8 @@ make fe           # 改了静态资源/embed 必跑（重新指纹）
 ## 5. 陷阱
 
 - **新增匿名端点必须带限流**：`ratelimit.go` 顶部常量是既有口径（10/min/IP 一档）。无鉴权的入口就是撞库面。
+  匿名 `/v1/auth/*` 子路由还必须登记进 `anonAuthRouteLimits` —— `TestAnonAuthRoutes_AllDeclared`
+  会扫 `auth_handlers.go` 的 case 标签，没登记也没写豁免理由就红。
 - `statusWriter.WriteHeader` 只认**第一次**（`middleware.go`）：handler 里先写 201 再写 500，
   访问日志记的是 201、响应体却是 500 —— 这类不一致比报错更难查。
 - `serverDeps` 加字段 = 改冻结契约：同步 `api_deps.go` 注释 + 所有 `newXxxAPI(` 调用点。
@@ -52,6 +63,9 @@ make fe           # 改了静态资源/embed 必跑（重新指纹）
 - 保留域读模型（`/v1/stats`、`/v1/orphans`、`/v1/namespaces/{ns}/deployments`）**不套信封**，别顺手「统一」。
 - 节点通道不是普通资源：`/v1/node/stream` 的 handler 就是 `ws.Hub` 本身，鉴权在 `hello` 帧里
   （`mux.go` 节点协议段），不在 HTTP 中间件。
+- **`http.Server` 不设 `WriteTimeout`**（`httpserver.go`）：产物下载（16 MiB）与节点二进制下载是长写，
+  全局写超时会在慢客户端上把 200 的 body 截断。要控写预算用 `ResponseController.SetWriteDeadline`
+  （`middleware.go` 的 `Unwrap` 链已就绪）。`ReadTimeout` 可以设——节点侧单次上传只等 30s。
 
 ## 6. 上下游契约
 

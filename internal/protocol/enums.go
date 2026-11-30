@@ -137,8 +137,7 @@ const (
 	// 结果未知（可能已派发）：只用于本地 emit 网关的 CLI 退出码 5，不是任务失败码。
 	ReasonEmitUnreachable = "emit_unreachable"
 
-	// 运行期：短暂基础设施失败（失联后按 maxAttempts 预算重排，idempotent 只是事实投影，#669）。
-	ReasonNodeLost       = "node_lost"
+	// 运行期：短暂基础设施失败（只有 idempotent: true 才允许自动重试）。
 	ReasonLeaseExpired   = "lease_expired"
 	ReasonInfraTransient = "infra_transient"
 
@@ -249,7 +248,6 @@ func PruneReasons() []string {
 // 只有运行器结构化判定的事实进得来：脚本退出码（包括 anode emit 的 exit 5）不是
 // infra 事实（capability.md §2.3）。
 var retryableInfraReasons = []string{
-	ReasonNodeLost,
 	ReasonLeaseExpired,
 	ReasonInfraTransient,
 }
@@ -269,7 +267,6 @@ var taskFailureReasons = []string{
 	ReasonMissingRequirement,
 	ReasonArtifactExportInvalid,
 	ReasonMaxAttemptsExceeded,
-	ReasonNodeLost,
 	ReasonLeaseExpired,
 	ReasonInfraTransient,
 	ReasonDownstreamMissing,

@@ -77,7 +77,7 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	var req createSessionReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	if len(req.Scopes) == 0 {
@@ -148,7 +148,7 @@ func (h *cliAuthHandler) approve(w http.ResponseWriter, r *http.Request, id stri
 	uid := auth.UserIDFromContext(r.Context())
 	var req approveReq
 	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, "请求体解析失败")
+		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
 	if len(req.Scopes) == 0 {

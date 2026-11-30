@@ -156,7 +156,12 @@ func (m *SessionManager) Create(userID, deviceName string) (*store.Session, erro
 	return s, nil
 }
 
-// ListByUser 列出某用户的全部会话。
+// SessionPublicID 把会话 id（= Cookie 原文，bearer 凭据）投影成不可逆的公开 id（#587）。
+func SessionPublicID(sessionID string) string {
+	sum := sha256.Sum256([]byte(sessionID))
+	return hex.EncodeToString(sum[:8])
+}
+
 func (m *SessionManager) ListByUser(userID string) ([]*store.Session, error) {
 	return m.db.ListSessionsByUser(userID)
 }
@@ -213,6 +218,10 @@ func (m *SessionManager) SetCookie(w http.ResponseWriter, sessionID string) {
 }
 
 // ClearCookie 清除会话 Cookie。
+//
+// 属性必须与 SetCookie **逐项一致**（同一个 sessionCookie），否则浏览器会认为是两个
+// 不同的 cookie：值清不掉，但服务端 session 已经删了 → 用户卡在“已登录但天天 401”
+// （#624）。清 Cookie 靠空 Value + MaxAge<0（Max-Age 优先于 Expires）。
 func (m *SessionManager) ClearCookie(w http.ResponseWriter) {
 	c := m.sessionCookie("", time.Now().Add(-time.Hour))
 	c.MaxAge = -1

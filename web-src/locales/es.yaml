@@ -33,7 +33,7 @@ common:
       failed: La solicitud falló
     hint:
       unauthorized: La sesión terminó. Inicia sesión de nuevo y volverás a esta página.
-      forbidden: Es un tema de permisos, no un fallo. Pide al propietario del espacio de nombres para recursos dentro de él, o al administrador para ajustes de la instancia.
+      forbidden: Es un tema de permisos, no un fallo. Pide al propietario del espacio de nombres para recursos dentro de él, o al administrador para ajustes del hub.
       not_found: Puede haberse eliminado, o el nombre del enlace es incorrecto.
       conflict: Recarga para obtener la última versión y vuelve a intentarlo.
       in_flight_tasks: Desinstalar espera a que estas tareas terminen. Para quitarlo ahora, usa la desinstalación forzada.
@@ -76,15 +76,39 @@ common:
   brand:
     name: Anotify
     tagline: Notifica cuando tu agente termina
+  # #576: un único componente «no encontrado» para 404 / falta de parámetros
+  # (notFoundState en web/partials.js). {kind} es el sustantivo localizado del
+  # recurso (ver kind.*), {name} es el nombre del enlace (dato del usuario, <code>).
+  notfound:
+    title: 'No se encontró: {kind} «{name}»'
+    title_plain: 'No se encontró: {kind}'
+    why: 'Puede que se haya eliminado o que el nombre del enlace sea incorrecto.'
+    why_retention: 'Puede que se haya limpiado al superar el periodo de retención o que el nombre del enlace sea incorrecto.'
+    why_incomplete: 'Al enlace le falta un parámetro, así que la página no sabe qué elemento mostrar.'
+    other_ns: 'Probar otro espacio de nombres'
+    ns_label: 'Espacio de nombres'
+    badge: 'No encontrado'
+    incomplete: 'Enlace incompleto: falta el nombre de {kind}'
+    kind_generic: 'elemento'
+    kind:
+      capability: capacidad
+      source: fuente
+      playbook: playbook
+      release: instancia
+      node: nodo
+      task: tarea
+      trace: traza
+      namespace: espacio de nombres
   nav:
     overview: Resumen
+    orphans: Tareas bloqueadas
     events: Flujo de eventos
     capabilities: Capacidades
     playbooks: "Playbooks"
     nodes: Nodos
     namespaces: Espacios de nombres
     keys: API Keys
-    api: Docs API
+    api: Documentación de integración
     account: Cuenta
     security: Seguridad y acceso
     logout: Cerrar sesión
@@ -126,11 +150,13 @@ common:
     login_copyright: © 2026 Anotify · Licencia MIT · Solo Passkey
   time:
     just_now: ahora mismo
-    minutes_ago: hace {n} min
-    hours_ago: hace {n} h
-    days_ago: hace {n} d
     never: Nunca usado
-    weeks_ago: hace {n} sem
+    tz_hint: '(hora local {tz})'
+    unparsable: Hora no válida
+    field:
+      created: Creado
+      started: Iniciado
+      finished: Finalizado
   ttl:
     day: '{n} d'
     hour: '{n} h'
@@ -177,7 +203,7 @@ common:
     external_link: Enlace externo
     cwd: Proyecto CWD
     task_id: ID de tarea
-    trace: Traza
+    trace: ID de traza
     capability: Capacidad
     node: 'Nodo'
     attempts: Intentos
@@ -274,7 +300,7 @@ index:
   summary: '{total} eventos en total · {today} hoy.'
   summary_load_failed: Los datos no están disponibles ahora — vuelve a intentarlo.
   flow:
-    title: Cadena del último evento
+    title: Última traza
     subtitle: Las capacidades por las que pasó este evento
     subtitle_of: 'Último: {src} · {type}'
     open: Traza completa →
@@ -306,6 +332,7 @@ scope:
   deployment_scope: "Todo el despliegue"
   no_namespace_here: "Esta página no depende del espacio de nombres"
   healed: "El espacio de nombres en el que estabas se eliminó; se cambió a {ns}"
+  shared_note: "Los espacios de nombres de este despliegue son compartidos por todos los miembros"
   deployment_wide_hint: "Esta página es común a todo el despliegue y no cambia al cambiar de espacio de nombres"
 graph:
   zoom_in: Acercar
@@ -334,7 +361,7 @@ graph:
   silk_clock: 'reproducción {t}'
 
 message:
-  title: Detalle de notificación
+  title: Detalle de tarea
   loading: Cargando…
   body_label: Cuerpo
   open_link: Abrir sesión del Agent
@@ -343,7 +370,7 @@ message:
     missing_id: Falta el ID de mensaje (URL debe tener ?id=ntf_…)
     not_found: Mensaje no encontrado o ha sido eliminado
   task_title: Detalle de tarea
-  chain_title: Cadena de tareas
+  chain_title: Traza
   back_events: 'Volver a eventos'
   missing_id_hint: Los enlaces directos deben incluir el id de la tarea, por ejemplo message.html?id=tsk_xxx.
   not_found_hint: Esta tarea no existe; puede que se haya eliminado o que pertenezca a otro espacio de nombres.
@@ -361,6 +388,7 @@ message:
     pending_unknown: "Ahora ningún nodo puede ejecutar esta versión."
     pending_next: "Abrir la capacidad para desplegar"
     pending_hint: "Cuando esta versión esté desplegada, la tarea se despachará en la siguiente ronda."
+    elapsed_ms: "Duró {ms} ms"
     attempt: "Intento / máximo"
     cancel: "Cancelar tarea"
     abandon: "Abandonar tarea"
@@ -390,6 +418,18 @@ message:
     error_message: 'Mensaje'
     error_reason: 'Motivo'
     attempts: "Intentos de ejecución retenidos"
+    cancelling: "Deteniendo"
+    cancelling_hint: "Esta ejecución ya recibió la petición de parada; la tarea pasa a un estado final cuando el nodo confirma que el grupo de procesos se liberó, así que no hace falta volver a pulsar cancelar."
+    stop_reason: "Motivo de parada"
+    assignment_window: "Fin de la ventana de asignación"
+    attempts_hint: "Una fila por ejecución: nodo, ranura, tiempo de ejecución y motivo de recolección; \"Registros de este intento\" reproduce solo ese intento."
+    attempt_logs: "Registros de este intento"
+    attempt_running: "En ejecución"
+    slot_label: "Ranura"
+    started_at_label: "Inicio"
+    finished_at_label: "Fin"
+    reclaim_label: "Motivo de recolección"
+    exit_code_label: "Código de salida"
     logs: "Registros de tarea"
     current: "Último registro archivado"
     previous: "Intento de ejecución anterior"
@@ -419,6 +459,7 @@ message:
       failed: "Fallo"
       cancelled: "Cancelada"
       abandoned: "Abandonada"
+      requeued: "Replanificada"
 
 login:
   title: Iniciar sesión
@@ -427,6 +468,7 @@ login:
   tab:
     login: Entrar
     signup: Registrarse
+    label: Entrar o registrarse
   login:
     hint: Toca el botón para entrar con un Passkey (Face ID / huella / llave de dispositivo) en este equipo. No necesitas nombre de usuario.
     button: Entrar con Passkey
@@ -443,10 +485,13 @@ login:
     busy: Entrando…
     hint: La contraseña es la segunda forma de entrar, junto al Passkey; se configura en la página Seguridad y acceso. Las cuentas sin contraseña siguen usando Passkey.
     err_empty: Introduce el usuario y la contraseña.
-    err_failed: 'Error al entrar con contraseña: {msg}'
+    err_failed: '{msg}'
     err_rate_limited: Demasiados intentos. Espera un momento y vuelve a intentarlo.
     success: Sesión iniciada — entrando al espacio…
   signup:
+    title: Crea tu cuenta de <em>Anotify</em>
+    subtitle: Regístrate con Passkey o usuario + contraseña — unos 30 segundos
+    lede: Tras registrarte, sabrás al instante cuándo termina tu agent
     username_label: Elige un nombre de usuario
     username_placeholder: Ponte un nombre
     username_hint: '2–32 caracteres: letras, dígitos, _ -. (sin símbolos en los extremos)'
@@ -489,10 +534,10 @@ login:
     button: Entrar con código de recuperación
     busy: Entrando…
     err_empty: Introduce el usuario y el código de recuperación.
-    err_failed: 'Error al entrar con código: {msg}'
+    err_failed: '{msg}'
     success: Sesión iniciada — añade un Passkey en este dispositivo pronto…
   first_run:
-    hint: "¿Primera vez en esta instancia? Regístrate primero: si es la primera cuenta de la instancia, pasará a ser administradora automáticamente."
+    hint: "¿Primera vez en este hub? Regístrate primero: si es la primera cuenta del hub, pasará a ser administradora automáticamente."
 
   codes:
     title: Guarda tus códigos de recuperación
@@ -524,8 +569,8 @@ login:
     uncertain_signup: No se pudo crear el Passkey. Si no viste ningún aviso, usa un dispositivo con huella, Face ID o Windows Hello. Si cerraste un aviso, reintenta y permite la creación ahí.
     security: El navegador bloqueó Passkey (la página no es un origen seguro, o el dominio no coincide con la configuración del sitio). Ábrela con https o localhost.
     need_username: Primero elige un nombre de usuario.
-    login_failed: 'Error al iniciar sesión: {msg}'
-    signup_failed: 'Error al registrarse: {msg}'
+    login_failed: '{msg}'
+    signup_failed: '{msg}'
     login_success_short: Sesión iniciada — entrando al workspace…
     signup_success_short: ¡Cuenta creada! — entrando al workspace…
     need_username_short: Por favor elige un usuario primero.
@@ -590,7 +635,7 @@ keys:
   created_at: Creado {date}
   status:
     enabled: Activado
-    disabled: Desactivado
+    disabled: Revocado
   action:
     revoke: Revocar
   confirm:
@@ -739,7 +784,7 @@ docs:
     title: "Comportamiento y límites: dónde es fácil malinterpretar"
     lede: "Estos son los comportamientos del producto que más se malinterpretan; úsalos para contrastar cuando algo no cuadre."
     sources: 'Las fuentes producen eventos y las capacidades destino reciben parámetros. El grafo de destinos de una fuente refleja referencias: no demuestra una ejecución correcta. Para saber si se recibió, mira la lista de eventos; para saber si se ejecutó, el detalle de la tarea. El deliveryId se deduplica 30 días por defecto y el mismo id solo significa «ya recibido».'
-    playbooks: "playbook.yaml es el único manifiesto raíz y todos los archivos de capacidades y fuentes a los que hace referencia deben estar dentro del paquete. La página de playbooks solo guarda el paquete: instalar es un POST …/install aparte y desplegar es un POST …/deploy de la capacidad."
+    playbooks: "playbook.yaml es el único manifiesto raíz y todos los archivos de capacidades y fuentes a los que hace referencia deben estar dentro del playbook. La página de playbooks solo guarda el playbook: instalar es un POST …/install aparte y desplegar es un POST …/deploy de la capacidad."
     nodes: 'La configuración de cada nodo se edita por separado. El API por lotes es atómico por nodo y permite éxito parcial. La retención va en segundos y 0 significa para siempre; los valores iniciales son 604800 s para registros/artefactos y 2592000 s para eventos y tareas terminales, las tareas activas y la protección de referencias siguen vigentes y el workDir del usuario nunca se elimina. La versión de configuración y la versión aplicada muestran los valores actuales del servidor; si no se pueden leer muestran desconocido y no suponen un valor por defecto.'
   endpoints:
     title: Todos los endpoints
@@ -781,7 +826,8 @@ docs:
       source: El nombre de la fuente dentro del espacio de nombres (no un nombre de capacidad). La fuente debe existir antes; si no, devuelve 404.
       type: Evento tipo, un nombre significativo para ese origen (p. ej. pull_request.opened).
       payload: Carga del evento, se pasa tal cual a los params de las tareas siguientes.
-      idem: 'Clave de deduplicación. El mismo source + id produce un solo evento.'
+      idem: 'Clave de deduplicación. El mismo source + idemKey produce un solo evento.'
+      trace: ID de traza explícito. Si se omite, se crea uno nuevo.
     note: Devuelve 200 en cuanto el evento se guarda. Un fallo de despacho también devuelve 200 — los eventos no se pierden por un error posterior; puedes reenviarlos luego.
     curl:
       title: ejemplo curl
@@ -836,7 +882,7 @@ docs:
     intro: 'Dos tipos de credenciales, para dos tipos de llamadores. <b class="doc-em">Mínimo privilegio</b>: una API Key solo puede reportar eventos; las lecturas y escrituras de la consola van por la Cookie de sesión.'
     key:
       title: API Key (Bearer)
-      li1: · Para reportes de eventos del Agent y de CI
+      li1: · Para reportes del Agent
       li2: '· Header: <code class="doc-code">Authorization: Bearer ant_…</code>'
       li3: '· scope: <code class="doc-code">notify:send</code> (entrada de eventos <code class="doc-code">POST /v1/namespaces/{ns}/events</code>)'
       li4: · El servidor solo guarda un hash argon2id; el texto plano se muestra una vez al crear
@@ -908,7 +954,7 @@ cliauth:
   trust:
     local: La autorización solo tiene efecto en tu servidor
     ttl: Los códigos caducan en 10 minutos
-    revoke: Las claves se pueden desactivar en cualquier momento en API Keys
+    revoke: Las claves se pueden revocar en cualquier momento en API Keys
 passkeyenroll:
   title: Añadir una passkey en un dispositivo nuevo
   entry_button: Añadir en un dispositivo nuevo
@@ -999,7 +1045,7 @@ admin:
   title: Consola Admin
   forbidden:
     title: Sin acceso de administrador
-    body: Tu cuenta no es administrador. Pide a un superadmin existente que te ascienda si lo necesitas.
+    body: Tu cuenta no es administrador. Pide a un administrador existente que te ascienda si lo necesitas.
     back: Volver al resumen
     status: "HTTP 403 · Forbidden"
   system:
@@ -1064,7 +1110,7 @@ admin:
     cancel: Cancelar
     ok: Confirmar
     promote_title: Hacer admin
-    promote_body: ¿Promover a {name} como super admin?
+    promote_body: ¿Promover a {name} como administrador?
     demote_title: Hacer miembro
     demote_body: ¿Degradar a {name} a miembro?
     disable_title: Deshabilitar usuario
@@ -1093,7 +1139,7 @@ events:
   empty: 'Aún no hay eventos. Cuando un Agent o un script envíe uno como explica la guía de integración, aparecerá aquí al momento.'
   view_chain: Ver cadena
   filter:
-    trace: Trace ID
+    trace: ID de traza
     apply: Filtrar
     source: Origen
     kind: Tipo de origen
@@ -1253,7 +1299,7 @@ caps:
     versions_hide: 'Ocultar versiones'
     yaml: 'YAML original'
     yaml_error: 'No se pudo cargar el YAML original'
-    yaml_hint: 'Reconstruido desde la definición guardada; puedes pegarlo tal cual en un paquete playbook'
+    yaml_hint: 'Reconstruido desde la definición guardada; puedes pegarlo tal cual en un playbook'
     yaml_loading: 'Generando YAML…'
   error:
     immutable: 'Esta versión explícita ya existe con otro cuerpo: cambiar run/params/requires/lifecycle/concurrency requiere una versión nueva (next/displayName son la excepción).'
@@ -1431,7 +1477,7 @@ caps:
     nodes_none: 'No hay nodos candidatos de despliegue (déjalo vacío y el servidor elige).'
     submit: 'Ejecución de prueba'
     submitting: 'Enviando…'
-    trace: 'traceId: '
+    trace: 'ID de traza: '
     tasks: 'Tareas'
     tasks_none: 'Esta vez no se creó ninguna tarea (mira los avisos y las podas de abajo).'
     pruned: 'Podado'
@@ -1571,8 +1617,8 @@ nodes:
     name: 'Nombre del nodo'
     name_ph: 'p. ej. my-mbp'
     name_hint: 'Minúsculas, dígitos, punto (.), guion bajo (_) o guion (-): de 1 a 63 caracteres, empezando por letra o dígito'
-    instances: "Instancias (release)"
-    instances_hint: "Una fila por instancia: la lista agrupa por release (un release instalado con varios valores muestra «N grupos»); al abrirla se ven objetos, recibo, YAML y desinstalación."
+    instances: "Instalaciones (release)"
+    instances_hint: "Una fila por instalación: la lista agrupa por release (un release instalado con varios valores muestra «N grupos»); al abrirla se ven objetos, recibo, YAML y desinstalación."
     submit: 'Registrar'
     cancel: 'Cancelar'
     submitting: 'Registrando…'
@@ -1604,7 +1650,7 @@ nodes:
   emptyTitle: 'Aún no hay nodos'
   v4:
     copy: "Copiar"
-    title: "Nodos y configuración"
+    title: "Nodos"
     subtitle: "Registrar nodos · estado en línea y configuración · editar por nodo"
     register: "Registrar nodo"
     name: "Nombre del nodo"
@@ -1655,6 +1701,10 @@ nodes:
     rotate_confirm: "¿Rotar la identidad de {name}? El nodo se desconecta de inmediato y seguirá desconectado hasta que lo reinstales con el token nuevo o actualices anode.yaml y lo reinicies."
     bootstrap_title: "Instalación con un solo comando (ejecútelo en el host del nodo)"
     setup_hint: 'Guarda anode.yaml antes de ejecutar install o serve; la instalación usa un token emitido y nunca registra por sí sola. ANOTIFY_ARTIFACT_DIR lo aporta el nodo; el diagnóstico muestra nombre/origen, no rutas absolutas.'
+    copy_emit: "Copiar comando emit"
+    emit_hint: "Esta línea usa «{cap}», una capacidad que ya existe en esta instalación. emit se ejecuta dentro de una tarea en el nodo (el token de tarea se añade solo); no lo ejecutes en tu propia terminal."
+    emit_none: "Esta instalación aún no tiene capacidades: crea una primero y el comando será ejecutable."
+    emit_create: "Crear una capacidad →"
     online: "En línea"
     offline: "Sin conexión"
     unknown: "Desconocido (sin declaración local explícita)"
@@ -1666,7 +1716,7 @@ nodes:
     authorized: 'Espacios de nombres autorizados por el hub'
     authorized_note: 'Solo surten efecto los espacios de nombres que este nodo declara.'
     none: "Ninguno"
-    config: "Valores predeterminados del nodo"
+    config: "Detalle del nodo"
     vars: "vars (JSON no secreto nombre → texto)"
     limits: "limits (solo local + nodo)"
     save: 'Guardar'
@@ -1750,7 +1800,7 @@ nodes:
     upgrade: "Solicitar actualización"
     upgrade_confirm: "¿Solicitar actualización de {name}? Puede reemplazar y reiniciar el binario. Solo se muestran resultados reales."
     action_done: "Acción aceptada: "
-    not_found: "Nodo inexistente; vuelva a la lista del clúster."
+    not_found: "Nodo inexistente; vuelva a la lista de nodos."
     load_failed: 'No se pudo cargar este nodo. Reinténtalo o vuelve a la lista de nodos.'
     back: "Volver a nodos"
     tasks: 'Tareas recientes del espacio de nombres actual'
@@ -2116,7 +2166,7 @@ trace:
     pruned_link: 'Ver detalle de la poda'
     empty: "Esta traza no envió tareas."
     no_pruned: "No hay registros de poda retenidos."
-    missing: "Falta traceUID en la URL."
+    missing: "Falta el ID de traza en la URL (?traceId=trace_xxx)."
 
 srcpage:
   vars: "Variables"
@@ -2162,7 +2212,7 @@ nodepage:
   last_seen: Último latido
   created: Creado
   limits: Límites
-  limits_val: '{i} instancias · {c} de concurrencia'
+  limits_val: '{i} ranuras · {c} de concurrencia'
   tags: Etiquetas
   no_tags: Ninguna
   caps: Capacidades declaradas
@@ -2257,21 +2307,21 @@ pb:
     create_source: Crear origen
 
   v4:
-    subtitle: "Paquetes autocontenidos: guardar, renderizar, simular e instalar. Sin despliegue automático."
-    import: "Importar paquete"
-    package_hint: "Todos los archivos de capacidades y fuentes referenciados deben estar dentro del paquete."
-    input_kind: "Entrada del paquete"
+    subtitle: "Playbooks autocontenidos: guardar, renderizar, simular e instalar. Sin despliegue automático."
+    import: "Importar playbook"
+    package_hint: "Todos los archivos de capacidades y fuentes referenciados deben estar dentro del playbook."
+    input_kind: "Entrada del playbook"
     files: "Archivos originales"
     oci: "Origen OCI"
-    slug: "Nombre del paquete (slug)"
+    slug: "Nombre del playbook (slug)"
     upload_files: "Elegir archivos / mapa JSON exportado"
     upload_directory: "Elegir directorio autocontenido"
     upload_hint: "Use un directorio para conservar rutas relativas, o pegue el mapa JSON completo."
     file_map: "Mapa JSON completo (ruta → texto sin renderizar)"
     oci_hint: 'El servidor descarga una vez y guarda la huella de contenido. OCI o archivos; credenciales privadas solo en el servidor.'
-    store: "Guardar paquete"
+    store: "Guardar playbook"
     saving: "Guardando…"
-    open: "Abrir paquete"
+    open: "Abrir playbook"
     stored: "Plantilla guardada; no se ha instalado ningún recurso."
     slug_taken: 'El nombre ya existe: abra el detalle y guarde la plantilla completa para reemplazarla (entrada conservada).'
     namespace: "Espacio de nombres"
@@ -2285,8 +2335,8 @@ pb:
     detail_hint: 'Instalar solo añade: no sobrescribe capacidades ni orígenes existentes.'
     checkup: "Chequeo: conditions / items"
     values: "Valores de instalación"
-    release: "Nombre de la instancia (release)"
-    release_hint: "Un paquete puede tener varias instancias; cada nombre conserva sus propios recursos y valores. Si se deja vacío, se usa el nombre del paquete."
+    release: "Nombre de la instalación (release)"
+    release_hint: "Un playbook se puede instalar varias veces; cada nombre conserva sus propios valores. Si se deja vacío, se usa el nombre del playbook."
     values_json: "Entrada completa de values JSON"
     values_json_hint: "Envía el mismo objeto values del formulario; solo se usa después de Aplicar."
     use_json: "Aplicar valores JSON"
@@ -2302,13 +2352,13 @@ pb:
     checkup_incomplete: "Aún faltan elementos por encajar"
     checkup_attention: "{n} elemento(s) requieren atención"
     status_version: "Versión v{n}"
-    status_instances: "{n} instancia(s)"
+    status_instances: "{n} instalación(es)"
     versions_brief: "{n} versión(es)"
-    instances: "Instancias (release)"
-    instances_hint: "Una fila por instancia: la lista agrupa por release (un release instalado con varios valores muestra «N grupos»); al abrirla se ven objetos, recibo, YAML y desinstalación."
+    instances: "Instalaciones (release)"
+    instances_hint: "Una fila por instalación: la lista agrupa por release (un release instalado con varios valores muestra «N grupos»); al abrirla se ven objetos, recibo, YAML y desinstalación."
     attempts_n: "{n} intentos"
-    template: "Editar / exportar paquete original"
-    file_path: "Ruta relativa del paquete"
+    template: "Editar / exportar playbook original"
+    file_path: "Ruta relativa del playbook"
     raw_content: "Contenido original sin renderizar"
     new_path: "Ruta relativa del archivo nuevo"
     add_file: "Añadir archivo"
@@ -2322,7 +2372,7 @@ pb:
     delete_hint: 'No es desinstalar: capacidades, orígenes y recibos permanecen. Requiere el token de versión actual y confirmación.'
     unapplied: "Diferencias sin aplicar — NO listo"
     unapplied_hint: "Se reutilizan definiciones sin modificar next / targets.params. Compare lo declarado y actual, luego edite manualmente."
-    declared: "Declarado por el paquete"
+    declared: "Declarado por el playbook"
     actual: "Valor actual almacenado"
     omitted: 'Omitido (valor predeterminado)'
     schema_loaded: 'Definición de valores cargada del manifiesto raíz original.'
@@ -2337,19 +2387,19 @@ pb:
     notes: "Notas (códigos estables)"
     manual_deploy_hint: "Instalar no despliega. Elija versiones/nodos en capacidades y despliegue manualmente."
     manual_deploy: "Abrir capacidades para despliegue manual"
-    rendered: "Paquete renderizado (no simulación)"
-    rendered_hint: "Solo paquete y values; sin comprobaciones de conflictos, escrituras ni recibo."
+    rendered: "Playbook renderizado (no simulación)"
+    rendered_hint: "Solo playbook y values; sin comprobaciones de conflictos, escrituras ni recibo."
     dry_hint: "Simulación terminada: cero escrituras persistentes, sin registro guardado."
     installed_hint: "Recursos añadidos/reutilizados y nuevo recibo guardado; sin despliegue automático. Revise diferencias y pendientes."
     atomic_conflict: "Conflicto atómico: cero escrituras de recursos o recibos."
-    release_conflict: "Conflicto de nombre de instancia: los nombres a reutilizar pertenecen a otra instancia. Sin ninguna escritura."
+    release_conflict: "Conflicto de nombre de instalación: los nombres a reutilizar pertenecen a otra instalación. Sin ninguna escritura."
     release_conflict_owner: "Pertenece a {release} (recibo de instalación {id})"
     dependency_missing: "Dependencias no satisfechas: instala primero estas capacidades en este espacio de nombres."
     invalid_installs: "El servidor no devolvió una vista agrupada válida."
     group_count: "{n} grupos de instalación"
     release_group: "{release} · {n} grupos"
     single_receipt: "Leer recibo individual completo"
-    no_installs: "Todavía no hay instancias. La primera instalación crea una."
+    no_installs: "Todavía no hay instalaciones. La primera instalación crea una."
     no_active_installs: "Ahora mismo no hay nada activo; el historial está debajo."
     uninstalled_group: "Desinstaladas · {n}"
     expand_rest: "Mostrar {n} más"
@@ -2359,12 +2409,12 @@ pb:
     release_uninstalled_at: "Desinstalada {at}"
     release_objects: "{c} capacidades / {s} fuentes"
     release_last_install: "instalada {at}"
-    restore_highlight: "Instancia nueva creada al restaurar desde una instantánea"
-    yaml_title: "YAML de la instancia"
-    yaml_empty: "Esta instancia no tiene objetos que mostrar"
+    restore_highlight: "Instalación nueva creada al restaurar desde una instantánea"
+    yaml_title: "YAML de la instalación"
+    yaml_empty: "Esta instalación no tiene objetos que mostrar"
     yaml_load_failed: "No se pudo cargar el YAML"
     raw_missing: 'Falta <code>spec.files</code> / <code>playbook.yaml</code> original; no se puede guardar el resumen como plantilla.'
-    missing_id: "Falta el nombre del paquete."
+    missing_id: "Falta el nombre del playbook."
     invalid_path: "Ruta inválida o duplicada; use una ruta relativa."
     entry_required: "playbook.yaml es la entrada obligatoria y no se puede quitar."
     remove_confirm: "¿Quitar {path} del borrador? Actualice referencias manualmente; recursos instalados permanecen."
@@ -2372,21 +2422,21 @@ pb:
     template_saved: "Plantilla completa guardada; recursos existentes sin cambios y sin instalar."
     draft_kept: "400 / 409: borrador conservado. Revise el error o recargue explícitamente; sin reintento automático de sobrescritura."
     reload_confirm: "Recargar descarta archivos y valores sin guardar. ¿Continuar?"
-    reloaded: 'Paquete original y token de versión actuales cargados.'
+    reloaded: 'Playbook original y token de versión actuales cargados.'
     values_object: "values debe ser un objeto JSON."
     json_selected: "La próxima acción usa este JSON values completo."
     delete_confirm: "¿Eliminar solo el manifiesto? Capacidades, orígenes, recibos y procedencia permanecen. No es desinstalar."
     deleted: "Manifiesto eliminado; contenido conservado a continuación."
     delete_stale: 'La versión está desactualizada. Actualiza para obtener la actual; volver a eliminar requiere otra confirmación.'
-    uninstall: "Desinstalar instancia"
-    uninstall_confirm: "¿Desinstalar la instancia «{release}»? Se eliminan las capacidades y los orígenes que creó esta instalación; los objetos que pertenecen a otras se conservan y el registro de instalación sigue visible."
+    uninstall: "Desinstalar esta instalación"
+    uninstall_confirm: "¿Desinstalar la instalación «{release}»? Se eliminan las capacidades y los orígenes que creó esta instalación; los objetos que pertenecen a otras se conservan y el registro de instalación sigue visible."
     uninstall_row: "Desinstalar"
     uninstalled_n: "Se desinstaló «{release}»: {c} capacidades / {s} orígenes eliminados."
     uninstall_kept_n: "Se conservaron {n} objetos que no le pertenecen (detalle abajo)."
-    uninstall_already: "Esta instancia ya estaba desinstalada; ahora no hubo cambios."
-    uninstall_reason: "Motivos en el detalle: creado a mano, pertenece a otra instancia o todavía lo reutiliza otra instancia."
+    uninstall_already: "Esta instalación ya estaba desinstalada; ahora no hubo cambios."
+    uninstall_reason: "Motivos en el detalle: creado a mano, pertenece a otra instalación o todavía lo reutiliza otra instalación."
     versions: "Historial de versiones"
-    versions_hint: "Cada guardado que cambia el paquete conserva una versión; guardar el mismo contenido no añade nada. Puedes instalar cualquiera."
+    versions_hint: "Cada guardado que cambia el playbook conserva una versión; guardar el mismo contenido no añade nada. Puedes instalar cualquiera."
     current_version: "Versión actual {n}"
     version_n: "Versión {n}"
     version_current_badge: "Actual"
@@ -2425,7 +2475,7 @@ ui:
     current: 'Tema: {mode}'
   menu:
     account: Menú de cuenta
-    security: Seguridad de la cuenta
+    security: Seguridad y acceso
     admin: Consola de administración
     logout: Cerrar sesión
   action:
@@ -2506,7 +2556,7 @@ uxaudit:
       resolved_no: 'targets sin resolver'
       hook_url: 'URL del hook'
     admin:
-      role_admin: 'Superadmin'
+      role_admin: 'Administrador'
       role_member: 'Miembro'
       active_sessions: '{n} sesiones activas'
   security:
@@ -2557,7 +2607,7 @@ uxaudit:
 # ── #374/#375 · campos internos y JSON en bruto: plegado «dev» (mismas claves) ──
   dev:
     summary: 'Información para desarrolladores'
-    instance: 'Instancia {n}'
+    instance: 'Ranura {n}'
     hint: 'Campos internos del protocolo; solo para diagnóstico, no hacen falta en el uso diario.'
     copy: 'Copiar'
     raw: 'Ver JSON original'
@@ -2713,19 +2763,19 @@ namespace:
     no_param: "Falta el parámetro name: entre desde la lista de espacios."
     not_found: "El espacio de nombres no existe (o fue eliminado)."
 release:
-  title: Detalle de la instancia
-  subtitle: 'Una instancia: qué instaló, más el último recibo y sus dependencias'
-  back: Volver al paquete
+  title: Detalle de la instalación
+  subtitle: 'Una instalación: qué instaló, más el último recibo y sus dependencias'
+  back: Volver al playbook
   loading: Cargando…
-  release_word: instancia
+  release_word: instalación
   params_full: Parámetros
   copy_digest: Copiar parámetros completos
   installed_at: Última instalación
   objects: Objetos instalados
-  objects_hint: 'Los nombres y versiones corresponden a los objetos vigentes; solo se listan los de esta instancia.'
+  objects_hint: 'Los nombres y versiones corresponden a los objetos vigentes; solo se listan los de esta instalación.'
   capabilities: Capacidades
   sources: Fuentes
-  no_objects: Esta instancia todavía no instaló ningún objeto.
+  no_objects: Esta instalación todavía no instaló ningún objeto.
   receipt: Último recibo de instalación
   receipt_hint: 'Solo lectura: creados, reutilizados, actualizaciones de contenido y dependencias de esa instalación.'
   no_receipt: No hay recibo de instalación para mostrar.
@@ -2733,35 +2783,47 @@ release:
   no_dependencies: Sin dependencias externas.
   group_current: 'Conjunto de parámetros {n}'
   attempts: 'instalada {n} veces'
-  yaml_title: YAML de la instancia
-  yaml_empty: Esta instancia no tiene objetos para exportar.
+  yaml_title: YAML de la instalación
+  yaml_empty: Esta instalación no tiene objetos para exportar.
   yaml_failed: La exportación falló
   as_current: Vigente
   as_installed: Al instalar
   as_no_snapshot: Esta instalación no guardó una instantánea, así que solo se muestra la versión vigente.
-  as_current_gone: "La instancia está desinstalada, así que no hay una versión vigente que mostrar."
-  uninstall: Desinstalar esta instancia
+  as_current_gone: "La instalación está desinstalada, así que no hay una versión vigente que mostrar."
+  uninstall: Desinstalar esta instalación
   uninstall_confirm: 'Desinstalar «{release}»: elimina las capacidades y fuentes que instaló; los recibos se conservan.'
   uninstalled: Desinstalada
-  uninstalled_notice: "Esta instancia se desinstaló el {at}; sus objetos ya no están y lo que sigue es la instantánea tomada al instalar."
-  objects_gone: "Los objetos ya no están (la instancia se desinstaló el {at}). La vista «Al instalar» de YAML exporta la instantánea de entonces."
-  gone_title: Esta instancia no existe
-  gone_hint: 'Nunca se instaló, o su paquete se ha eliminado.'
-  gone_back: Volver al paquete
-  no_target_badge: Sin instancia
-  missing_hint: 'Ábralo desde la lista de instancias del paquete o añada el nombre del paquete y de la instancia al enlace.'
-  missing_back: Volver a paquetes
-  missing_target: Al enlace le falta el nombre del paquete o de la instancia.
-  invalid_detail: El servidor no devolvió un detalle de instancia válido.
+  uninstalled_notice: "Esta instalación se desinstaló el {at}; sus objetos ya no están y lo que sigue es la instantánea tomada al instalar."
+  objects_gone: "Los objetos ya no están (la instalación se desinstaló el {at}). La vista «Al instalar» de YAML exporta la instantánea de entonces."
+  gone_title: Esta instalación no existe
+  gone_hint: 'Nunca se instaló, o su playbook se ha eliminado.'
+  gone_back: Volver al playbook
+  no_target_badge: Sin instalación
+  missing_hint: 'Ábralo desde la lista de instalaciones del playbook o añada el nombre del playbook y de la instalación al enlace.'
+  missing_back: Volver a playbooks
+  missing_target: Al enlace le falta el nombre del playbook o de la instalación.
+  invalid_detail: El servidor no devolvió un detalle de instalación válido.
   restore: Restaurar desde instantánea
-  restore_confirm_title: Restaurar esta instancia desde su instantánea
+  restore_confirm_title: Restaurar esta instalación desde su instantánea
   restore_confirm_body: "Se reconstruirán estas capacidades desde la instantánea: {caps}. Fuentes implicadas: {sources}."
   restore_confirm_note: "Las fuentes también se reconstruyen: se vuelven a renderizar con la versión del paquete en la instantánea y los valores de esta instalación, y la restauración solo se rechaza (409) cuando eso no es posible."
   restore_confirm_ok: Restaurar desde instantánea
   restore_list_sep: ", "
   restore_more: "…{n} en total"
   restore_no_snapshot: Esta instalación no dejó instantánea, así que no se puede restaurar desde ella.
-  restore_already_installed: Esta instancia sigue vigente, así que no hace falta restaurar.
+  restore_already_installed: Esta instalación sigue vigente, así que no hace falta restaurar.
   restore_pinned_gone: Se eliminó una versión de capacidad de la instantánea, así que no se puede restaurar.
   restore_pin_missing_source: Esta fuente no se puede reconstruir con la versión del paquete en la instantánea; cree la fuente y vuelva a restaurar.
   restore_conflict: Ya existe una capacidad con el mismo nombre y versión pero con otro contenido, así que no se puede restaurar.
+
+# #576: página 404 del sitio (web-src/pages/404.html); internal/server/static.go la
+# devuelve con estado 404 para rutas inexistentes. Una página estática no puede
+# conocer la dirección solicitada en tiempo de compilación, así que el script de
+# la página rellena lo que va tras path_label (esa línea no se muestra sin JS).
+site:
+  notfound:
+    title: Esta página no existe
+    body: Esa dirección no es una página de este sitio.
+    path_label: Dirección
+    home: Volver al resumen
+    docs: Abrir la documentación de integración

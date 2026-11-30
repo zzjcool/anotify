@@ -115,6 +115,10 @@ func e2eDoReq(t *testing.T, env *enrollE2EEnv, method, path string, body any, wi
 		_ = json.NewEncoder(&buf).Encode(body)
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	// #615：readJSON 现在按 Content-Type 判 415，JSON body 必须声明类型。
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if withCookie {
 		req.AddCookie(env.cookie)
 	}

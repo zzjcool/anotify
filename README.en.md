@@ -310,8 +310,11 @@ curl -X POST https://your-domain/v1/namespaces/{namespace}/events \
 | `ANOTIFY_RP_ID` | `localhost` | WebAuthn RP domain (= access domain) |
 | `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn Origin (with protocol). **Only an explicit `https://…` gets a `Secure` session cookie**; behind a TLS-terminating proxy write `https://…` here, otherwise the cookie has no `Secure` (startup logs a `server.cookie.insecure` WARN) |
 | `ANOTIFY_CDN_PREFIX` | empty | CDN prefix (production static acceleration) |
-| `ANOTIFY_PPROF` | off | Profiling switch: only `1`/`true`/`yes`/`on` turns it on, `0`/`false`/`no`/`off` and unset keep it off, anything else **fails at startup**. pprof listens on its **own** address, never on the business port |
-| `ANOTIFY_PPROF_ADDR` | `127.0.0.1:6060` | pprof listen address (only used when `ANOTIFY_PPROF` is on; loopback-only by default) |
+| `ANOTIFY_REGISTRATION` | `first-user-only` | Self-service sign-up policy (#574): `first-user-only` = only the first user of an empty database may register (afterwards `403 registration_closed`); `open` = anyone can register (logs a WARN, **do not use on public deployments**). `invite` is not implemented yet and refuses to start |
+
+> Upgrade note: the default changed from open sign-up to `first-user-only`, so **an existing deployment
+> closes self-service sign-up as soon as it upgrades**. To keep the old behaviour: `ANOTIFY_REGISTRATION=open`.
+> The effective state is exposed at `GET /v1/auth/registration`.
 
 ## File Structure
 

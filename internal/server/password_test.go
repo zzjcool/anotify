@@ -16,12 +16,8 @@ import (
 )
 
 // 密码登录的 HTTP 面（契约 §2）：状态码、JSON 字段名、Cookie 落地、限速、Passkey 护栏。
-//
-// 装配方式对齐 recovery_test.go / passkeys_test.go：真 store（:memory:）+ 真 auth.Service，
-// 手搭一个与生产 mux.go 同形的路由表（含显式密码路由），不启动真服务。
-//
-// 每个 env 都重置密码登录的两个全局限速器：httptest 的 RemoteAddr 固定，
-// 所有用例共用一个 IP 桶——不重置的话，前一个用例的登录次数会把后一个顶成 429。
+// 装配对齐 recovery_test.go / passkeys_test.go（真 store(:memory:) + 真 auth.Service + 手搭路由表），
+// 每个 env 都重置两个全局限速器：httptest 的 RemoteAddr 固定，不重置会让前一个用例把后一个顶成 429。
 
 type passwordTestEnv struct {
 	mux    http.Handler
@@ -100,6 +96,10 @@ func pwReq(t *testing.T, env *passwordTestEnv, method, path string, body any, wi
 		_ = json.NewEncoder(&buf).Encode(body)
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	// #615：readJSON 现在按 Content-Type 判 415，JSON body 必须声明类型。
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if withCookie {
 		req.AddCookie(env.cookie)
 	}
@@ -210,8 +210,11 @@ func TestPassword_LoginNoPasswordAccount(t *testing.T) {
 	if rr.Code != 401 {
 		t.Fatalf("无密码账号登录应 401, got %d", rr.Code)
 	}
-	if m := decodeBody(t, rr); !strings.Contains(m["error"].(string), "未设置密码") {
-		t.Errorf("文案 = %v, 期望提示未设置密码", m["error"])
+	// #618：文案不能再指向「未设置密码 / 用 Passkey 登录」——那句只有用户名正确才看得到，与
+	// 「用户不存在」并列就是一个用户名枚举器；现在与凭据错误同一句。
+	if m := decodeBody(t, rr); strings.Contains(m["error"].(string), "未设置密码") ||
+		strings.Contains(m["error"].(string), "Passkey") {
+		t.Errorf("文案 = %v，泄露了「账号存在但未设密码」", m["error"])
 	}
 }
 
@@ -575,8 +578,8 @@ func TestPasswordRegister_DuplicateUsername(t *testing.T) {
 		t.Fatalf("重复用户名应 400, got %d (body=%s)", rr.Code, rr.Body.String())
 	}
 	m := decodeBody(t, rr)
-	if s, _ := m["error"].(string); !strings.Contains(s, "用户名已存在") {
-		t.Errorf("文案 = %v, want 含「用户名已存在」", m["error"])
+	if s, _ := m["error"].(string); s != "这个用户名已被占用，换一个试试" {
+		t.Errorf("文案 = %v, want 「这个用户名已被占用，换一个试试」（不带 auth: 前缀）", m["error"])
 	}
 	// 不能把 sqlite 的约束名/列名漏给前端。
 	if s, _ := m["error"].(string); strings.Contains(s, "UNIQUE") || strings.Contains(s, "insert user") {

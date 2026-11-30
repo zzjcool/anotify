@@ -1,3 +1,4 @@
+# 术语表：docs/glossary.md（一概念一名）。改值前先对表；旧写法会被 scripts/check-ui-copy.mjs 的禁用词规则拦下。
 common:
   skip_to_content: 跳到主内容
   close: 关闭
@@ -33,7 +34,7 @@ common:
       failed: 请求失败
     hint:
       unauthorized: 会话已失效。重新登录后会回到这一页。
-      forbidden: 这是权限，不是故障。命名空间内的资源找命名空间所有者，实例级设置找实例管理员。
+      forbidden: 这是权限，不是故障。命名空间内的资源找命名空间所有者，本站级设置找管理员。
       not_found: 可能已被删除，也可能链接里的名字不对。
       conflict: 别人先改过它。重新加载拿到最新版本，再改一次。
       in_flight_tasks: 卸载会等这些任务结束；现在就撤掉，用卸载时的「强制卸载」。
@@ -76,15 +77,39 @@ common:
   brand:
     name: Anotify
     tagline: Agent 完成即通知
+  # #576：404 / 缺参数的统一「找不到」组件（web/partials.js 的 notFoundState）。
+  # title / incomplete 里的 {kind} 是资源类型的本地化名词（见 kind.*），
+  # {name} 是链接里的名字（用户数据，显示成 <code>）。
+  notfound:
+    title: '找不到{kind}「{name}」'
+    title_plain: '找不到{kind}'
+    why: '它可能已被删除，或者链接里的名字不对。'
+    why_retention: '它可能已过保留期被清理，或者链接里的名字不对。'
+    why_incomplete: '链接里少一个参数，页面没法知道你要看哪一条。'
+    other_ns: '换一个命名空间'
+    ns_label: '命名空间'
+    badge: '找不到'
+    incomplete: '链接不完整：缺少{kind}名'
+    kind_generic: '内容'
+    kind:
+      capability: 能力
+      source: 源
+      playbook: 预案
+      release: 实例
+      node: 节点
+      task: 任务
+      trace: 链路
+      namespace: 命名空间
   nav:
     overview: 总览
+    orphans: 阻塞任务
     events: 事件流
     capabilities: 能力
     playbooks: "预案"
     nodes: 节点
     namespaces: 命名空间
     keys: API Keys
-    api: API 文档
+    api: 接入文档
     account: 账户
     security: 安全与登录
     logout: 退出登录
@@ -126,11 +151,13 @@ common:
     login_copyright: © 2026 Anotify · MIT License · Passkey 免密
   time:
     just_now: 刚刚
-    minutes_ago: '{n} 分钟前'
-    hours_ago: '{n} 小时前'
-    days_ago: '{n} 天前'
     never: 从未使用
-    weeks_ago: '{n} 周前'
+    tz_hint: '（本地时间 {tz}）'
+    unparsable: 无法解析的时间
+    field:
+      created: 创建
+      started: 开始
+      finished: 结束
   ttl:
     day: '{n} 天'
     hour: '{n} 小时'
@@ -177,7 +204,7 @@ common:
     external_link: 外部链接
     cwd: 项目 CWD
     task_id: 任务 ID
-    trace: Trace
+    trace: 链路 ID
     capability: 能力
     node: '节点'
     attempts: 尝试次数
@@ -274,7 +301,7 @@ index:
   summary: '累计 {total} 条事件，今天 {today} 条。'
   summary_load_failed: 暂时取不到数据，请重试。
   flow:
-    title: 最新事件链路
+    title: 最新链路
     subtitle: 这条事件实际走了哪些能力
     subtitle_of: '最近一条：{src} · {type}'
     open: 查看完整链路 →
@@ -307,6 +334,7 @@ scope:
   deployment_scope: "全部署"
   no_namespace_here: "这一页不分命名空间"
   healed: "你之前所在的命名空间已被删除，已切换到 {ns}"
+  shared_note: "这个部署里的命名空间由所有成员共用"
 graph:
   zoom_in: 放大
   replay: 重播动画
@@ -334,7 +362,7 @@ graph:
   silk_clock: '回放 {t}'
 
 message:
-  title: 通知详情
+  title: 任务详情
   loading: 正在加载…
   body_label: 正文
   open_link: 打开 Agent 会话
@@ -343,7 +371,7 @@ message:
     missing_id: 缺少消息 ID（URL 应有 ?id=ntf_…）
     not_found: 消息不存在或已被清理
   task_title: 任务详情
-  chain_title: 任务链
+  chain_title: 链路
   back_events: '返回事件流'
   missing_id_hint: 深链需要带上任务 id，例如 message.html?id=tsk_xxx。
   not_found_hint: 任务不存在——可能已被清理，或不属于当前命名空间。
@@ -361,6 +389,7 @@ message:
     pending_unknown: "中枢暂时找不到能执行这个版本的节点。"
     pending_next: "到能力详情查看并部署"
     pending_hint: "部署这个版本后，这条任务会在下一轮派发时被执行。"
+    elapsed_ms: "耗时 {ms} ms"
     attempt: "尝试 / 上限"
     cancel: "取消任务"
     abandon: "放弃任务"
@@ -390,6 +419,18 @@ message:
     error_message: '说明'
     error_reason: '原因'
     attempts: "已保留的执行尝试事实"
+    cancelling: "停止中"
+    cancelling_hint: "这次执行已收到停止请求；节点确认回收进程组后进入终态，期间不必重复点取消。"
+    stop_reason: "停止原因"
+    assignment_window: "派发窗口截止"
+    attempts_hint: "每次执行一行：节点、槽位、运行时长与回收原因；「看这次日志」单独回看那一次的输出。"
+    attempt_logs: "看这次日志"
+    attempt_running: "运行中"
+    slot_label: "槽位"
+    started_at_label: "开始"
+    finished_at_label: "结束"
+    reclaim_label: "回收原因"
+    exit_code_label: "退出码"
     logs: "任务日志"
     current: "最近日志档案"
     previous: "上一次执行尝试"
@@ -419,6 +460,7 @@ message:
       failed: "失败"
       cancelled: "已取消"
       abandoned: "已放弃"
+      requeued: "已重排"
 
 login:
   title: 登录
@@ -427,6 +469,7 @@ login:
   tab:
     login: 登录
     signup: 注册
+    label: 登录或注册
   login:
     hint: 点击下方按钮，用本机的 Passkey（Face ID / 指纹 / 设备密钥）直接登录，无需输入用户名。
     button: 用 Passkey 登录
@@ -443,10 +486,13 @@ login:
     busy: 正在登录…
     hint: 密码是 Passkey 之外的第二套登录方式，可在「安全与登录」页设置或修改；尚未设置密码的账号请继续用 Passkey 登录。
     err_empty: 请填写用户名和密码。
-    err_failed: 密码登录失败：{msg}
+    err_failed: '{msg}'
     err_rate_limited: 尝试过于频繁，请稍后再试。
     success: 登录成功，正在进入工作台…
   signup:
+    title: 创建你的 <em>Anotify</em> 账号
+    subtitle: 用 Passkey 或用户名 + 密码注册，大约 30 秒
+    lede: 注册后，Agent 完成任务时你会第一时间知道
     username_label: 选择用户名
     username_placeholder: 给自己起个名字
     username_hint: 2–32 位，字母 / 数字 / _ / - / .，且不能以符号开头结尾
@@ -489,10 +535,10 @@ login:
     button: 用恢复码登录
     busy: 正在登录…
     err_empty: 请填写用户名和恢复码。
-    err_failed: 恢复码登录失败：{msg}
+    err_failed: '{msg}'
     success: 登录成功，请尽快为本机补建 Passkey…
   first_run:
-    hint: "第一次使用这个实例？先注册 —— 如果这是本实例的第一个账号，它会自动成为管理员。"
+    hint: "第一次使用本站？先注册 —— 如果这是本站的第一个账号，它会自动成为管理员。"
 
   codes:
     title: 请保存你的恢复码
@@ -524,8 +570,8 @@ login:
     uncertain_signup: 未能创建 Passkey。如果没有看到系统提示，请换一台已设置指纹、Face ID 或 Windows Hello 的设备。如果刚才取消了提示，请重试并在提示中允许创建。
     security: 浏览器阻止了 Passkey（页面不是安全来源，或域名与站点配置不一致）。请用 https 或 localhost 打开。
     need_username: 先给自己起个用户名。
-    login_failed: 登录失败：{msg}
-    signup_failed: 注册失败：{msg}
+    login_failed: '{msg}'
+    signup_failed: '{msg}'
     login_success_short: 登录成功，正在进入工作台…
     signup_success_short: 注册成功！正在进入工作台…
     need_username_short: 先给自己起个用户名。
@@ -560,7 +606,7 @@ keys:
     point2_suffix: ，即使数据库泄露也无法还原 Key
     point3_prefix: 建议
     point3_highlight: 每个 Agent / 环境一个 Key
-    point3_suffix: ，泄露时只停用受影响的那一个
+    point3_suffix: ，泄露时只吊销受影响的那一个
     point4: 不要把 Key 提交进代码仓库；用环境变量或密钥管理器注入
   create:
     title: 新建 API Key
@@ -590,14 +636,14 @@ keys:
   created_at: 创建于 {date}
   status:
     enabled: 启用
-    disabled: 已停用
+    disabled: 已吊销
   action:
-    revoke: 停用
+    revoke: 吊销
   confirm:
-    revoke: 确定停用「{name}」吗？使用它的 Agent 将无法上报。
+    revoke: 确定吊销「{name}」吗？使用它的 Agent 将无法上报。
   toast:
-    revoked: 已停用「{name}」
-    revoke_failed: 停用失败：{msg}
+    revoked: 已吊销「{name}」
+    revoke_failed: 吊销失败：{msg}
     copied: 已复制 ✓
     copy_failed: 复制失败，请手动选择复制
     created: Key 已创建
@@ -739,7 +785,7 @@ docs:
     title: "行为与边界：这些地方容易误解"
     lede: "下面这几条是产品行为里最容易误读的地方，出问题时按它们对账。"
     sources: '源产生事件，目标能力接收参数。源详情页的下游配置图只反映引用关系，不是执行成功的证明：事件有没有被接收要看事件流，任务有没有跑成功要看任务详情。deliveryId 默认去重 30 天，同一个 id 只表示「已接收」。'
-    playbooks: "playbook.yaml 是唯一根清单，它引用的能力/源文件必须都在包内。预案页只保存这份包，不安装、不部署——安装是单独的 POST …/install，部署是能力的 POST …/deploy。"
+    playbooks: "playbook.yaml 是唯一根清单，它引用的能力/源文件必须都在预案内。预案页只保存这份预案，不安装、不部署——安装是单独的 POST …/install，部署是能力的 POST …/deploy。"
     nodes: '节点配置可以逐台编辑；批量配置 API 逐节点原子，允许部分成功。保留期单位为秒，0 表示永久；默认值为日志/产物 604800 秒、事件与终态任务 2592000 秒，活动任务与引用保护仍然生效，用户的 workDir 不会被清理。配置版本与已应用版本显示的是服务端当前值，读不到时显示「未知」，不会填默认值。'
   endpoints:
     title: 全部端点
@@ -781,7 +827,8 @@ docs:
       source: 事件来源：命名空间内的源名（不是能力名）。源必须先存在，否则返回 404。
       type: 事件类型，对该来源有意义的名字（如 pull_request.opened）。
       payload: 事件载荷，原样传给下游任务的 params。
-      idem: '去重键。同一 source + id 重复提交只产生一个事件。'
+      idem: '去重键。同一 source + idemKey 重复提交只产生一个事件。'
+      trace: 指定链路 ID。不填则新建一条。
     note: 事件入库即返回 200。即使派发失败也是 200——事件不会因为下游出错而丢失，你可以稍后重放。
     curl:
       title: curl 示例
@@ -836,7 +883,7 @@ docs:
     intro: 两种凭证，对应两类调用方。<b class="doc-em">权限最小化</b>：API Key 只能上报事件，控制台读写只走会话 Cookie。
     key:
       title: API Key（Bearer）
-      li1: · 用于 Agent 与 CI 上报事件
+      li1: · 用于 Agent 上报
       li2: '· Header：<code class="doc-code">Authorization: Bearer ant_…</code>'
       li3: '· scope：<code class="doc-code">notify:send</code>（事件入口 <code class="doc-code">POST /v1/namespaces/{ns}/events</code>）'
       li4: · 服务端只存 argon2id 哈希，明文仅创建时展示一次
@@ -908,7 +955,7 @@ cliauth:
   trust:
     local: 授权仅在你的服务器上生效
     ttl: 短码 10 分钟过期
-    revoke: Key 可随时在 API Keys 页停用
+    revoke: Key 可随时在 API Keys 页吊销
 passkeyenroll:
   title: 在新设备添加 Passkey
   entry_button: 在新设备添加
@@ -999,7 +1046,7 @@ admin:
   title: 管理后台
   forbidden:
     title: 无权访问管理后台
-    body: 当前账号不是管理员。如需管理权限，请联系已有超管提升角色。
+    body: 当前账号不是管理员。如需管理权限，请联系已有管理员提升角色。
     back: 返回总览
     status: "HTTP 403 · Forbidden"
   system:
@@ -1016,7 +1063,7 @@ admin:
   success: 操作成功
   kpi:
     users: 用户总数
-    users_sub: '{n} 超管'
+    users_sub: '{n} 管理员'
     active: '{n} 7天活跃'
     messages: 消息总数
     today: 今日 {n}
@@ -1038,12 +1085,12 @@ admin:
     created: 注册时间
     actions: 操作
     active: 正常
-    disabled: 已禁用
+    disabled: 已停用
     you: 你
-    promote: 提为超管
+    promote: 提为管理员
     demote: 降为成员
     enable: 启用
-    disable: 禁用
+    disable: 停用
     empty: 暂无用户
   messages:
     type: 事件
@@ -1063,8 +1110,8 @@ admin:
     title: 确认操作
     cancel: 取消
     ok: 确认
-    promote_title: 提为超管
-    promote_body: 确认将 {name} 提升为超级管理员？
+    promote_title: 提为管理员
+    promote_body: 确认将 {name} 提升为管理员？
     demote_title: 降为成员
     demote_body: 确认将 {name} 降为普通成员？
     disable_title: 禁用用户
@@ -1093,7 +1140,7 @@ events:
   empty: '还没有事件。Agent 或脚本按接入文档上报后，事件会实时出现在这里。'
   view_chain: 查看链路
   filter:
-    trace: Trace ID
+    trace: 链路 ID
     apply: 筛选
     source: 源
     kind: 源类型
@@ -1253,7 +1300,7 @@ caps:
     versions_hide: '收起版本'
     yaml: '原始 YAML'
     yaml_error: '原始 YAML 加载失败'
-    yaml_hint: '由存储的定义重建，可整份贴回 playbook 包'
+    yaml_hint: '由存储的定义重建，可整份贴回预案文件'
     yaml_loading: '正在生成 YAML…'
   error:
     immutable: '这个显式版本的内容已经存在且不可变：改 run/params/requires/lifecycle/concurrency 必须换一个版本（next/displayName 例外）。'
@@ -1431,7 +1478,7 @@ caps:
     nodes_none: '没有部署候选节点（留空 = 服务端自行挑选）。'
     submit: '试跑'
     submitting: '提交中…'
-    trace: 'traceId：'
+    trace: '链路 ID：'
     tasks: '任务'
     tasks_none: '这次没有建出任务（见下面的提醒与剪枝）。'
     pruned: '剪枝'
@@ -1573,8 +1620,8 @@ nodes:
     name: '节点名'
     name_ph: '例如 my-mbp'
     name_hint: '小写字母、数字、点（.）、下划线（_）、短横线（-），1–63 个字符，且以字母或数字开头'
-    instances: "实例（release）"
-    instances_hint: "一个实例一份：列表按 release 聚合（同一 release 用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
+    instances: "安装（release）"
+    instances_hint: "一次安装一份：列表按 release 聚合（同一 release 用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
     submit: '注册'
     cancel: '取消'
     submitting: '注册中…'
@@ -1606,7 +1653,7 @@ nodes:
   emptyTitle: '还没有节点'
   v4:
     copy: "复制"
-    title: "节点与配置"
+    title: "节点"
     subtitle: "登记节点 · 在线与配置状态 · 逐台改配置"
     register: "登记节点"
     name: "节点名字"
@@ -1657,6 +1704,10 @@ nodes:
     rotate_confirm: "轮换 {name} 的身份令牌？轮换后这台节点会立刻断开，直到你用新令牌重装或更新 anode.yaml 并重启。"
     bootstrap_title: "一条命令安装节点"
     setup_hint: '先保存 anode.yaml，再运行 install 或 serve；安装使用已签发的令牌，不会自动登记。ANOTIFY_ARTIFACT_DIR 由节点提供，诊断只展示名字/来源，不导出绝对路径。'
+    copy_emit: "复制 emit 命令"
+    emit_hint: "这一行用的是本安装已存在的「{cap}」。emit 由节点上的 agent 在任务内执行（会自动带上任务令牌），不要在你的终端直接跑。"
+    emit_none: "这次安装还没有能力 —— 先建一个，这条命令才有意义。"
+    emit_create: "去建一个能力 →"
     online: "在线"
     offline: "离线"
     unknown: "未知（没有明确本机断言）"
@@ -1668,7 +1719,7 @@ nodes:
     authorized: '中枢授权命名空间'
     authorized_note: '只有这台节点申报过的命名空间才会生效。'
     none: "无"
-    config: "节点默认配置"
+    config: "节点详情"
     vars: "vars（非敏感值，JSON 名字→字符串）"
     limits: "limits（仅本机与节点两层）"
     save: '保存'
@@ -1752,7 +1803,7 @@ nodes:
     upgrade: "请求升级"
     upgrade_confirm: "请求升级 {name}？可能替换并重启节点二进制；仅显示中枢与节点实际结果。"
     action_done: "中枢已接受动作："
-    not_found: "节点不存在；返回集群列表。"
+    not_found: "节点不存在；返回节点列表。"
     load_failed: '没读出这台节点。可以重试，或返回节点列表。'
     back: "返回节点列表"
     tasks: '当前命名空间的最近任务'
@@ -2118,7 +2169,7 @@ trace:
     pruned_link: '查看剪枝详情'
     empty: "这条链路没有派发任务。"
     no_pruned: "没有保留的剪枝记录。"
-    missing: "URL 缺少 traceUID。"
+    missing: "地址里缺少链路 ID（?traceId=trace_xxx）。"
 
 srcpage:
   vars: "变量"
@@ -2164,7 +2215,7 @@ nodepage:
   last_seen: 最近心跳
   created: 创建时间
   limits: 上限
-  limits_val: '实例 {i} · 并发 {c}'
+  limits_val: '槽位 {i} · 并发 {c}'
   tags: 标签
   no_tags: 无
   caps: 声明的能力
@@ -2259,23 +2310,23 @@ pb:
     create_source: 创建源
 
   v4:
-    subtitle: "自包含文件包：保存模板、预览、试装，再安装；不会自动部署。"
-    import: "导入安装包"
-    package_hint: "引用的能力/源文件必须都在包内。"
-    input_kind: "包输入"
+    subtitle: "自包含预案：保存模板、预览、试装，再安装；不会自动部署。"
+    import: "导入预案"
+    package_hint: "引用的能力/源文件必须都在预案内。"
+    input_kind: "预案输入"
     files: "原始文件"
     oci: "OCI 来源"
-    slug: "包名（slug）"
+    slug: "预案名（slug）"
     upload_files: "选择文件 / 导出的 JSON 文件集"
-    upload_directory: "选择自包含包目录"
+    upload_directory: "选择自包含预案目录"
     upload_hint: "多文件请选目录以保留 capabilities/、sources/ 相对路径；或粘贴完整文件集 JSON。"
     file_map: "完整文件集 JSON（路径 → 未渲染原文）"
     oci_hint: '中枢只拉取一次并保存内容指纹。OCI 与文件集二选一；私有仓库凭据只在中枢配置。'
-    store: "保存安装包"
+    store: "保存预案"
     saving: "正在保存…"
-    open: "打开安装包"
+    open: "打开预案"
     stored: "模板已保存；尚未安装任何资源。"
-    slug_taken: '包名已存在：打开详情，保存整份模板即可替换（保留当前输入）。'
+    slug_taken: '预案名已存在：打开详情，保存整份模板即可替换（保留当前输入）。'
     namespace: "命名空间"
     loading: "正在读取…"
     load_failed: "载入失败"
@@ -2287,8 +2338,8 @@ pb:
     detail_hint: '安装只新增，不覆盖已有能力与源'
     checkup: "体检：conditions / items"
     values: "安装参数（values）"
-    release: "实例名（release）"
-    release_hint: "同一个包可以装多份实例：各自的名字与安装参数互不干扰；留空则用包名。"
+    release: "安装名（release）"
+    release_hint: "同一个预案可以装出多份：各自的名字与安装参数互不干扰；留空则用预案名。"
     values_json: "完整 values JSON 输入"
     values_json_hint: "与表单发送同一个 values 对象（不是另一个协议）；仅在点击采用后使用。"
     use_json: "采用 JSON 值"
@@ -2304,13 +2355,13 @@ pb:
     checkup_incomplete: "还有未就绪项"
     checkup_attention: "{n} 项未生效"
     status_version: "版本 v{n}"
-    status_instances: "{n} 个实例"
+    status_instances: "{n} 次安装"
     versions_brief: "{n} 个版本"
-    instances: "实例（release）"
-    instances_hint: "一个实例一份：列表按 release 聚合（同一 release 用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
+    instances: "安装（release）"
+    instances_hint: "一次安装一份：列表按 release 聚合（同一 release 用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
     attempts_n: "尝试 {n} 次"
-    template: "编辑 / 导出原始整包"
-    file_path: "包内相对路径"
+    template: "编辑 / 导出原始预案"
+    file_path: "预案内相对路径"
     raw_content: "未渲染原始内容"
     new_path: "新文件相对路径"
     add_file: "添加文件"
@@ -2324,35 +2375,35 @@ pb:
     delete_hint: '不是卸载：能力、源、安装回执都会保留。删除需要当前版本令牌和确认。'
     unapplied: "未生效的差异 — 未就绪"
     unapplied_hint: "已有定义只复用，不会改 next / targets.params。请比较声明与实际值，再人工编辑。"
-    declared: "包中声明（declared）"
+    declared: "预案中声明（declared）"
     actual: "库中实际（actual）"
     omitted: '省略（使用默认值）'
-    schema_loaded: '已从原始包读取取值定义。'
+    schema_loaded: '已从原始预案读取取值定义。'
     dry_receipt: "试装回执（未持久化）"
     receipt: "单次安装回执"
     created: "新建（created）"
     skipped: "复用（skipped）"
     none: "无"
     upgraded: "内容升级与影响面"
-    external: "包外已有引用"
+    external: "预案外已有引用"
     pending: "尚未解析的引用"
     notes: "提示（稳定代码）"
     manual_deploy_hint: "安装不部署；请到能力页选版本与节点，人工部署。"
     manual_deploy: "前往能力页人工部署"
     rendered: "渲染结果（不是试装）"
-    rendered_hint: "只读取包与 values；没有冲突判定、资源写入或回执。"
+    rendered_hint: "只读取预案与 values；没有冲突判定、资源写入或回执。"
     dry_hint: "试装完成：所有持久状态零写入，没有保存安装记录。"
     installed_hint: "已新增 / 复用资源并保存新回执；尚未自动部署。请查看未生效与 pending 明细。"
-    atomic_conflict: "整包冲突：所有资源与回执零写入。"
-    release_conflict: "实例名冲突：要复用的名字属于另一个实例，本次零写入。"
+    atomic_conflict: "整份预案冲突：所有资源与回执零写入。"
+    release_conflict: "安装名冲突：要复用的名字属于另一个安装，本次零写入。"
     release_conflict_owner: "占用方：{release}（安装记录 {id}）"
     dependency_missing: "依赖未满足：先在本命名空间装好这些能力"
     invalid_installs: "服务端未返回有效的 installs 折叠视图。"
     group_count: "{n} 组安装参数"
     release_group: "{release} · {n} 组"
     single_receipt: "读取完整单次回执"
-    no_installs: "还没有实例。装一次会产生第一份。"
-    no_active_installs: "当前没有生效中的实例；下面是历史。"
+    no_installs: "还没有安装。装一次会产生第一份。"
+    no_active_installs: "当前没有生效中的安装；下面是历史。"
     uninstalled_group: "已卸载 · {n} 个"
     expand_rest: "展开其余 {n} 个"
     view_yaml: "查看 YAML"
@@ -2361,34 +2412,34 @@ pb:
     release_uninstalled_at: "卸载于 {at}"
     release_objects: "{c} 能力 / {s} 源"
     release_last_install: "最近安装 {at}"
-    restore_highlight: "按快照重装后新增的实例"
-    yaml_title: "实例 YAML"
-    yaml_empty: "该实例没有可展示的对象"
+    restore_highlight: "按快照重装后新增的安装"
+    yaml_title: "安装 YAML"
+    yaml_empty: "该安装没有可展示的对象"
     yaml_load_failed: "YAML 载入失败"
     raw_missing: '缺少原始 <code>spec.files</code> / <code>playbook.yaml</code>；不能用摘要保存模板。'
-    missing_id: "缺少安装包 slug。"
-    invalid_path: "文件路径无效或已存在；请使用包内相对路径。"
+    missing_id: "缺少预案 slug。"
+    invalid_path: "文件路径无效或已存在；请使用预案内相对路径。"
     entry_required: "playbook.yaml 是唯一入口，不能移除。"
     remove_confirm: "仅从模板草稿删除 {path}？引用也需手动更新，不删除已安装资源。"
     replace_draft: "用导入的完整文件集替换当前未保存草稿？"
     template_saved: "模板整体已保存；已有资源未变更，未触发安装。"
     draft_kept: "400 / 409：草稿原样保留。检查错误或显式重读，再决定保存；不会自动重试覆盖。"
-    reload_confirm: "重新读取整包会丢弃未保存文件与 values 输入，确定？"
-    reloaded: '已读取最新原始包与版本令牌。'
+    reload_confirm: "重新读取整份预案会丢弃未保存文件与 values 输入，确定？"
+    reloaded: '已读取最新原始预案与版本令牌。'
     values_object: "values 必须是 JSON 对象。"
     json_selected: "本次动作将使用该完整 values JSON。"
     delete_confirm: "仅删除清单？能力、源、回执和来源记录全部保留，不是卸载。"
     deleted: "清单已删除；保留内容如下。"
     delete_stale: '版本已过期。先刷新获取当前版本；再次点击删除仍需重新确认。'
-    uninstall: "卸载实例"
-    uninstall_confirm: "卸载实例「{release}」？会删除这次安装创建的能力与源；不属于它的对象保留，安装记录仍可查看。"
+    uninstall: "卸载这次安装"
+    uninstall_confirm: "卸载这次安装「{release}」？会删除这次安装创建的能力与源；不属于它的对象保留，安装记录仍可查看。"
     uninstall_row: "卸载"
     uninstalled_n: "已卸载「{release}」：删除 {c} 个能力 / {s} 个源。"
     uninstall_kept_n: "保留了 {n} 个不属于它的对象（明细见下）。"
-    uninstall_already: "这个实例此前已卸载，本次没有改动。"
-    uninstall_reason: "明细里的原因：不属于这次安装（手工创建）、属于另一个实例、仍被另一个实例复用。"
+    uninstall_already: "这个安装此前已卸载，本次没有改动。"
+    uninstall_reason: "明细里的原因：不属于这次安装（手工创建）、属于另一个安装、仍被另一个安装复用。"
     versions: "版本历史"
-    versions_hint: "每次改包且内容不同就留一版；内容相同的保存不产生新版本。可以按任意一版安装。"
+    versions_hint: "每次改预案且内容不同就留一版；内容相同的保存不产生新版本。可以按任意一版安装。"
     current_version: "当前版本 {n}"
     version_n: "版本 {n}"
     version_current_badge: "当前"
@@ -2396,7 +2447,7 @@ pb:
     install_version: "按此版本安装"
     installing_version: "正在按版本 {n} 安装…"
     version_installed: "已按版本 {n} 安装；回执见下方。"
-    version_empty: "还没有版本记录（包体第一次保存后出现）。"
+    version_empty: "还没有版本记录（预案第一次保存后出现）。"
     version_load_failed: "版本历史载入失败"
     version_unknown: "指定版本不存在或已不是当前版本，请刷新后再试。"
 
@@ -2427,7 +2478,7 @@ ui:
     current: '当前主题：{mode}'
   menu:
     account: 账户菜单
-    security: 账户安全
+    security: 安全与登录
     admin: 管理后台
     logout: 退出登录
   action:
@@ -2510,7 +2561,7 @@ uxaudit:
       resolved_no: 'targets 未解析'
       hook_url: 'Hook URL'
     admin:
-      role_admin: '超管'
+      role_admin: '管理员'
       role_member: '成员'
       active_sessions: '{n} 活跃会话'
   security:
@@ -2520,8 +2571,7 @@ uxaudit:
     alert_no_webauthn: '当前浏览器不支持 WebAuthn，无法添加 Passkey。请使用最新版的 Chrome / Safari / Firefox。'
     prompt_new_name: '给这个 Passkey 起个名字（如「主力手机」）：'
 
-# 波次二 UI 改造（C 集群：工作台页 index/events/capabilities/playbooks/playbook）。
-# 统一命名空间，避免与本轮之前的键混在一起。
+# 波次二 UI 改造（C 集群：index/events/capabilities/playbooks/playbook）：独立命名空间，不与更早的键混在一起。
   work:
     spark_na: 暂无趋势数据
     loading: 正在载入…
@@ -2562,7 +2612,7 @@ uxaudit:
 # ── #374/#375 · 内部字段与裸 JSON：开发者信息折叠（四语言同键）──────────
   dev:
     summary: '开发者信息'
-    instance: '实例 {n}'
+    instance: '槽位 {n}'
     hint: '协议内部字段；日常操作不需要，排查时用。'
     copy: '复制'
     raw: '查看原始 JSON'
@@ -2718,19 +2768,19 @@ namespace:
     no_param: "缺少 name 参数：从命名空间列表进入。"
     not_found: "命名空间不存在（或已被删除）。"
 release:
-  title: 实例详情
-  subtitle: '一份实例：它装出了什么，以及最近一次安装的回执与依赖'
+  title: 安装详情
+  subtitle: '一次安装：它装出了什么，以及最近一次安装的回执与依赖'
   back: 返回预案详情
   loading: 正在读取…
-  release_word: 实例
+  release_word: 安装
   params_full: 参数摘要
   copy_digest: 复制完整摘要
   installed_at: 最近安装
   objects: 装出的对象
-  objects_hint: '名字与版本取自当前生效的对象；这里只列这一份实例自己装出来的。'
+  objects_hint: '名字与版本取自当前生效的对象；这里只列这一份安装自己装出来的。'
   capabilities: 能力
   sources: 源
-  no_objects: 这一份实例还没有装出任何对象。
+  no_objects: 这一份安装还没有装出任何对象。
   receipt: 最近一次安装的回执
   receipt_hint: '只读：新建、复用、内容升级与依赖，都来自这一次安装。'
   no_receipt: 没有可读的安装回执。
@@ -2738,35 +2788,46 @@ release:
   no_dependencies: 没有外部依赖。
   group_current: '第 {n} 组参数'
   attempts: '装了 {n} 次'
-  yaml_title: 实例 YAML
-  yaml_empty: 这一份实例没有对象可导出。
+  yaml_title: 安装 YAML
+  yaml_empty: 这一份安装没有对象可导出。
   yaml_failed: 导出失败
   as_current: 当前生效
   as_installed: 安装时
   as_no_snapshot: 这一份安装没有留下快照，只能看当前生效的版本。
-  as_current_gone: "实例已卸载，没有「当前生效」的版本可看。"
-  uninstall: 卸载这个实例
-  uninstall_confirm: '卸载实例「{release}」：删掉它装出的能力与源，回执保留。'
+  as_current_gone: "安装已卸载，没有「当前生效」的版本可看。"
+  uninstall: 卸载这次安装
+  uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，回执保留。'
   uninstalled: 已卸载
-  uninstalled_notice: "这份实例已于 {at} 卸载，对象已删除；下面是安装时的快照。"
-  objects_gone: "对象已删除（实例已于 {at} 卸载）。YAML 的「安装时」可以导出当时的快照。"
-  gone_title: 这份实例不存在
-  gone_hint: '它从未装过，或所属的包已被删除。'
+  uninstalled_notice: "这份安装已于 {at} 卸载，对象已删除；下面是安装时的快照。"
+  objects_gone: "对象已删除（安装已于 {at} 卸载）。YAML 的「安装时」可以导出当时的快照。"
+  gone_title: 这份安装不存在
+  gone_hint: '它从未装过，或所属的预案已被删除。'
   gone_back: 返回预案详情
-  no_target_badge: 缺少实例
-  missing_hint: '从预案详情的实例列表点进来，或补上包名与实例名再打开。'
+  no_target_badge: 缺少安装
+  missing_hint: '从预案详情的安装列表点进来，或补上预案名与安装名再打开。'
   missing_back: 返回预案列表
-  missing_target: 链接里缺少包名或实例名。
-  invalid_detail: 服务端没有返回有效的实例详情。
+  missing_target: 链接里缺少预案名或安装名。
+  invalid_detail: 服务端没有返回有效的安装详情。
   restore: 按快照重装
-  restore_confirm_title: 按快照重装这个实例
+  restore_confirm_title: 按快照重装这次安装
   restore_confirm_body: "将按快照重建这些能力：{caps}。涉及的源 {sources} 个。"
   restore_confirm_note: "源也会重建：按快照里的包版本和这次安装的值重新渲染，重建不出来时才会被拒绝（409）。"
   restore_confirm_ok: 按快照重装
   restore_list_sep: 、
   restore_more: "…等 {n} 个"
   restore_no_snapshot: 这次安装没有留下快照，无法按快照重装。
-  restore_already_installed: 这个实例还在生效中，不需要重装。
+  restore_already_installed: 这个安装还在生效中，不需要重装。
   restore_pinned_gone: 快照里的能力版本已被删除，无法重装。
   restore_pin_missing_source: 这个源无法按快照里的包版本重建，请先建好这个源再重装。
   restore_conflict: 同名同版本的能力已存在，内容却与快照不同，无法重装。
+
+# #576：站点级 404 页（web-src/pages/404.html，由 internal/server/static.go 以 404
+# 状态码回给不存在的路径）。静态页在构建期不知道用户访问的是哪个地址，
+# path_label 后面那段由页面脚本在运行时填（无 JS 时不显示这一行）。
+site:
+  notfound:
+    title: 这个页面不存在
+    body: 你访问的地址不在这个站点上。
+    path_label: 你访问的地址
+    home: 回到总览
+    docs: 打开接入文档

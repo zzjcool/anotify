@@ -381,7 +381,7 @@ CREATE INDEX IF NOT EXISTS idx_event_deliveries_expiry
 -- 不能按 task_id 一把清掉（否则旧进程还在跑，槽位就被新任务用了）。
 -- assignment_id / proposed_attempt 是「这次派给谁」的候选事实（assign 时不授执行权）；
 -- assignment_expires_at 是候选的**统一有界窗口**（30s，与节点 reservation 同一截止时刻）。
--- idempotent 在派发时从 spec.lifecycle 钉住（重试判定只看这一列，不回读能力）。
+-- max_attempts / idempotent 在建行时从 spec.lifecycle 钉住（此后只读，不回读能力）。
 -- namespace_vars / namespace_vars_revision 是**任务被接受时**钉住的命名空间默认输入快照与
 -- 它的 revision（D2）：排队期间的 ns 更新不影响已接受任务，换节点重试沿用同一份快照；
 -- 只在内部执行输入里用，不进公共 DTO（json:"-"）。
@@ -830,7 +830,6 @@ CREATE INDEX IF NOT EXISTS idx_task_artifact_manifests_capability
 -- 产物对象行两段扫描各配一个部分索引：到期扫描（purged_at IS NULL，按 created_at,id 取前 N）
 -- 与回收扫描（purged_at 非空）都以索引前缀为工作集；uploads 的 NOT EXISTS 复核靠 object_id 索引。
 -- +migration 14 artifact_object_reclaim
--- 对象行两段扫描（到期 / 回收）各配一个部分索引：代价跟工作集走，不跟历史上传总数走（到期扫描的过滤与排序都落在索引上）。
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_live
     ON task_artifact_objects(created_at, id) WHERE purged_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_task_artifact_objects_purged
