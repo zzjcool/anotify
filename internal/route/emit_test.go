@@ -900,3 +900,25 @@ func TestPlanFromEmitDisabledDownstream(t *testing.T) {
 		t.Fatalf("剪枝留痕行数 = %d，want 1", n)
 	}
 }
+
+// TestEmitInvalidUTF8Rejected 非法 UTF-8 的 data 按 param_type/400 确定性拒绝，且零写入（#799）。
+func TestEmitInvalidUTF8Rejected(t *testing.T) {
+	f := newEmitFixture(t)
+	_, err := f.router.Emit(testCtx(), EmitInput{
+		Auth: f.auth, To: "consumer", Data: json.RawMessage("{\"file\":\"\xe8\xa1\"}"),
+	})
+	var emitErr *EmitError
+	if !errors.As(err, &emitErr) || emitErr.Reason != protocol.ReasonParamType || emitErr.HTTPStatus() != 400 {
+		t.Fatalf("非法 UTF-8 必须 param_type/400，得到 %v", err)
+	}
+	if n := f.childCount(t); n != 0 {
+		t.Fatalf("拒绝不能建子任务（%d 个）", n)
+	}
+	var emits int
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM emits WHERE task_id = ?`, f.parent.ID).Scan(&emits); err != nil {
+		t.Fatalf("统计 emits: %v", err)
+	}
+	if emits != 0 {
+		t.Fatalf("拒绝不能写 emits（%d 行）", emits)
+	}
+}

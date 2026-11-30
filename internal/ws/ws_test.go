@@ -93,6 +93,9 @@ func TestAcceptGrantsSameSlotAndResultAcks(t *testing.T) {
 	if renewAck.LeaseID != grant.LeaseID || renewAck.Attempt != 1 || renewAck.ExpiresAt.Before(grant.ExpiresAt) {
 		t.Fatalf("lease.ack 必须围绕同一 lease 并延长到期: %+v", renewAck)
 	}
+	if renewAck.Rejected() || renewAck.Accepted == nil {
+		t.Fatalf("续租成功必须显式带 accepted=true: %+v", renewAck)
+	}
 
 	phase := protocol.TaskPhaseSucceeded
 	result := &protocol.TaskResultFrame{
@@ -248,13 +251,21 @@ func TestRenewAtExpiryIsRejected(t *testing.T) {
 	e.send(t, conn, &protocol.LeaseRenewFrame{
 		Type: protocol.FrameLeaseRenew, TaskID: task.ID, Attempt: 1, LeaseID: grant.LeaseID,
 	})
-	// 不该有 lease.ack：后面的读会超时（连接随之关闭，本用例到此为止）。
-	if _, _, err := e.readRaw(t, conn, 500*time.Millisecond); err == nil {
-		t.Fatal("expiry == now 的续租不得 ACK")
+	// 拒绝是**显式否定**（#791）：节点据此收敛执行，不必等到 TTL 到点，也不会去拆连接。
+	nack, ok := e.read(t, conn).(*protocol.LeaseAckFrame)
+	if !ok || !nack.Rejected() || nack.Reason != protocol.LeaseRejectAuthorization {
+		t.Fatalf("expiry == now 的续租必须回 accepted=false + reason，得到 %+v", nack)
 	}
+	if !nack.ExpiresAt.IsZero() {
+		t.Fatalf("否定回执不得带一个新的到期时刻: %+v", nack)
+	}
+	e.handled(t, conn) // 屏障：只回了一条帧，且会话仍然可用（业务拒绝 ≠ 协议违例）
 	stored := e.task(t, task.ID)
 	if stored.LeaseUntil == nil || *stored.LeaseUntil != e.now {
 		t.Fatalf("续租不得延长过期授权: %+v", stored.LeaseUntil)
+	}
+	if stored.Phase != store.TaskRunning {
+		t.Fatalf("拒绝续租不得改任务相位（收敛由节点上报）: %+v", stored)
 	}
 }
 
@@ -436,6 +447,48 @@ func TestEmitParamsTooLargeAcksDeterministically(t *testing.T) {
 	}
 	if ack.Error.Message == "" {
 		t.Fatal("拒绝必须带可诊断的人话（大小与上限）")
+	}
+}
+
+// TestEmitInvalidUTF8AcksInsteadOfDroppingConnection 非法 UTF-8 的 data 是可回答的坏参数，不是坏帧：
+// 必须回 param_type/400 的 ack 并留在连接上，而不是在 Decode 阶段失败把整条 WS 连接关掉（#799）。
+func TestEmitInvalidUTF8AcksInsteadOfDroppingConnection(t *testing.T) {
+	e := newEnv(t)
+	producer := e.capability(t, "producer", "", false, []string{"consumer"})
+	e.capability(t, "consumer", `{"type":"object","properties":{"file":{"type":"string"}}}`, false, nil)
+	conn := e.dial(t)
+	task := e.pendingTask(t, producer)
+	leaseID, attemptToken := e.directGrant(t, task)
+
+	raw := `{"type":"task.emit","requestId":"bad-utf8-1","taskId":"` + task.ID + `","attempt":1,` +
+		`"leaseId":"` + leaseID + `","attemptToken":"` + attemptToken + `","to":"consumer",` +
+		`"data":{"file":"` + "\xe8\xa1" + `"}}`
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := conn.Write(ctx, websocket.MessageText, []byte(raw)); err != nil {
+		t.Fatalf("写带坏字节的帧: %v", err)
+	}
+	frame := e.read(t, conn)
+	ack, ok := frame.(*protocol.TaskEmitAckFrame)
+	if !ok {
+		t.Fatalf("非法 UTF-8 必须回可读 ack（断连＝节点等到 timeout、CLI 5），得到 %T", frame)
+	}
+	if ack.RequestID != "bad-utf8-1" || ack.HTTPStatus != 400 || ack.Response != nil {
+		t.Fatalf("非法 UTF-8 必须 param_type/400: %+v", ack)
+	}
+	if ack.Error == nil || ack.Error.Error != protocol.ReasonParamType {
+		t.Fatalf("错误码必须 param_type: %+v", ack.Error)
+	}
+	if ack.Error.Message == "" {
+		t.Fatal("拒绝必须带可诊断的人话")
+	}
+	e.handled(t, conn)
+	var emits int
+	if err := e.db.QueryRow(`SELECT count(*) FROM emits`).Scan(&emits); err != nil {
+		t.Fatalf("统计 emits: %v", err)
+	}
+	if emits != 0 {
+		t.Fatalf("拒绝不能留 emit 事实（%d 行）", emits)
 	}
 }
 

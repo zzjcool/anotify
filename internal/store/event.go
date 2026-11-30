@@ -92,13 +92,15 @@ type Event struct {
 	Type    string          `json:"type"`
 	Payload json.RawMessage `json:"payload"`
 	// DeliveryID 是外部投递幂等键（可选）。同一源窗口内重复投递 → 返回已有行。
-	DeliveryID *string `json:"deliveryId"`
-	Reason     string  `json:"reason"`
-	CreatedAt  int64   `json:"createdAt"`
+	DeliveryID   *string `json:"deliveryId"`
+	Reason       string  `json:"reason"`
+	ReplayedFrom string  `json:"replayedFrom"`
+	CreatedAt    int64   `json:"createdAt"`
 }
 
 // eventColumns 是统一的列顺序，scanEvent 依赖它。
-const eventColumns = `id, namespace_id, trace_id, source, type, payload, delivery_id, reason, origin, created_at`
+const eventColumns = `id, namespace_id, trace_id, source, type, payload, delivery_id, reason, origin, created_at,
+	COALESCE(CASE WHEN json_valid(receipt) THEN json_extract(receipt, '$.replayedFromEventId') END, '')`
 
 // InsertEvent 写入一条外部事件（带**投递去重窗**的幂等）。
 //
@@ -424,7 +426,7 @@ func scanEventRow(rows *sql.Rows) (*Event, error) {
 		deliveryID sql.NullString
 	)
 	if err := rows.Scan(&e.ID, &e.NamespaceID, &e.TraceID, &e.Source, &e.Type,
-		&payload, &deliveryID, &e.Reason, &e.Origin, &e.CreatedAt); err != nil {
+		&payload, &deliveryID, &e.Reason, &e.Origin, &e.CreatedAt, &e.ReplayedFrom); err != nil {
 		return nil, fmt.Errorf("scan event: %w", err)
 	}
 	if deliveryID.Valid {

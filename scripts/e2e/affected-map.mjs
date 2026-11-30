@@ -183,8 +183,8 @@ export const SUITE_SURFACES = {
 		pages: ["index", "admin", "security", "login", "capability", "message", "node", "nodes", "trace"],
 	},
 	cli_auth: {
-		why: "CLI 设备授权全链路（cli-auth 页 + login 页）",
-		pages: ["cli-auth", "login"],
+		why: "CLI 设备授权全链路（cli-auth 页 + login 页 + 首页横幅那条接入命令）",
+		pages: ["cli-auth", "login", "index"],
 		paths: ["web/agent-login.sh"],
 	},
 	passkey_enroll: {
@@ -196,8 +196,8 @@ export const SUITE_SURFACES = {
 		pages: ["admin", "login", "index"],
 	},
 	deeplink: {
-		why: "通知深链 → message 页任务详情",
-		pages: ["message", "index", "trace", "login"],
+		why: "通知深链 → message 页任务详情；#605 起还覆盖 task 重跑 → 能力页试跑入口",
+		pages: ["message", "index", "trace", "login", "capability"],
 	},
 	auth_flow: {
 		why: "Passkey 认证全流程（CDP 虚拟认证器）",

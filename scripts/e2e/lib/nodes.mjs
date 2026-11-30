@@ -219,6 +219,8 @@ export function seedNodeRows(
 // 的套件给一个固定的占位 digest 就够。
 export const PLACEHOLDER_DIGEST = "sha256:" + "0".repeat(64);
 
+export const FEATURE_LEASE_REJECT = "lease.ack.reject";
+
 // nodeHello 构造 v4 hello 帧（**对象参数**）。
 //
 //   nodeHello({ name, token, namespaces?, capabilities?, slots?, ... })
@@ -298,6 +300,8 @@ export function nodeHello(opts) {
 		// 槽位：slot 用数字（presence 由「有没有这个字段」表达），busy=false 是**明确**
 		// 的「本机空闲」断言。缺 busy 是「未知」，中枢不能据此把槽当空闲。
 		instances: Array.from({ length: slots }, (_, i) => ({ slot: i, busy: false })),
+		protocolFeatures:
+			opts.protocolFeatures === undefined ? [FEATURE_LEASE_REJECT] : opts.protocolFeatures,
 	};
 }
 

@@ -253,7 +253,8 @@ func unitReplaceable(o Options, oldUnit, expected []byte, record *PathRecord) bo
 		return true
 	}
 	if record != nil {
-		return bytes.Equal(oldUnit, unitWithPath(o, record.Entries()))
+		return bytes.Equal(oldUnit, unitWithPath(o, record.Entries())) ||
+			bytes.Equal(oldUnit, unitWithPathNoStopTimeout(o, record.Entries()))
 	}
 	legacy := [][]string{{legacyStablePath(o.UnitHome)}}
 	if o.UnitHome == "" {
@@ -263,12 +264,23 @@ func unitReplaceable(o Options, oldUnit, expected []byte, record *PathRecord) bo
 		if bytes.Equal(oldUnit, unitWithPath(o, entries)) {
 			return true
 		}
+		if bytes.Equal(oldUnit, unitWithPathNoStopTimeout(o, entries)) {
+			return true
+		}
 	}
 	return false
 }
 
 // unitWithPath 用给定的 PATH 项渲染 unit（apply / path add / 守卫比对共用同一模板）。
 func unitWithPath(o Options, entries []string) []byte {
+	return renderUnit(o, entries, true)
+}
+
+func unitWithPathNoStopTimeout(o Options, entries []string) []byte {
+	return renderUnit(o, entries, false)
+}
+
+func renderUnit(o Options, entries []string, withStopTimeout bool) []byte {
 	var b strings.Builder
 	b.WriteString("# Managed by anode install; do not replace with an unrelated service.\n[Unit]\nDescription=Anotify v4 node\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\n")
 	// 只在有值时输出对应行；值的合法性已由 defaults 保证（这里是纯模板）。
@@ -281,7 +293,11 @@ func unitWithPath(o Options, entries []string) []byte {
 	if len(entries) > 0 {
 		fmt.Fprintf(&b, "Environment=PATH=%s\n", strings.Join(entries, ":"))
 	}
-	fmt.Fprintf(&b, "ExecStart=\"%s\" serve --config \"%s\" --data \"%s\"\nRestart=always\nRestartSec=2\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\n", o.BinPath, o.ConfigPath, o.DataPath)
+	fmt.Fprintf(&b, "ExecStart=\"%s\" serve --config \"%s\" --data \"%s\"\nRestart=always\nRestartSec=2\n", o.BinPath, o.ConfigPath, o.DataPath)
+	if withStopTimeout {
+		b.WriteString("TimeoutStopSec=60s\n")
+	}
+	b.WriteString("UMask=0077\n\n[Install]\nWantedBy=multi-user.target\n")
 	return []byte(b.String())
 }
 

@@ -4488,6 +4488,8 @@ test("F2c2: real Node controllers consume apiList.items, bootstrap config, prese
  assert.equal(list.calls.some(c => /\/namespaces\/[^/]+\/config$/.test(c.url)), false, '节点页不再读命名空间配置');
  list.get('reg-name').value = 'controller-new-node'; await list.get('reg-submit').onclick(); await list.settle();
  assert.ok(list.get('reg-token').textContent); assert.ok(list.get('reg-yaml').textContent.includes('wss://controller.example'));
+ assert.match(list.get('reg-bootstrap').textContent, /--token-file \.\/anode\.token/);
+ assert.equal(/--token(?![\w-])/.test(list.get('reg-bootstrap').textContent), false, '令牌不得作为 --token 参数出现');
  list.get('reg-close').onclick(); assert.equal(list.get('reg-token').textContent, '');
  const detail = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock }) => {
   Mock.state.nodes[0].facts.instances = [{ id: 'nins_mock_1', task: 'tsk_mock_4', busy: true }, { id: 'nins_mock_2', task: null, busy: false }];
@@ -4509,6 +4511,52 @@ test("F2c2: real Node controllers consume apiList.items, bootstrap config, prese
  assert.equal(JSON.parse(put.at(-1).opts.body).yaml, yamlDoc, '保存必须把整份 YAML 原样发出去');
  assert.ok(!writes.some(c => c.url === '/v1/nodes/anode-1/config'), '页面不得再写 /config');
  assert.equal(detail.Mock.state.nodes[0].facts.instances[0].busy, true, 'terminal Task does not clear occupied slot');
+});
+
+test("#607 wizard: one command per environment, live name feedback, namespaces to spec", async () => {
+ const page = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.location.origin = 'https://hub.example'; });
+ await page.get('node-register-btn').onclick(); await page.settle();
+ page.get('reg-name').value = 'My Node'; page.get('reg-name').oninput();
+ assert.equal(page.get('reg-submit').disabled, true, '非法名字不能提交');
+ assert.match(b2Text(page.get('reg-name-hint')), /nodes\.v4\.wizard_name_invalid/);
+ assert.equal(page.get('reg-name-ok').hidden, true);
+ page.get('reg-name').value = 'build-01'; page.get('reg-name').oninput();
+ assert.equal(page.get('reg-submit').disabled, false); assert.equal(page.get('reg-name-ok').hidden, false);
+ await page.get('reg-env-download').onclick(); await page.settle();
+ await page.get('reg-submit').onclick(); await page.settle();
+ const download = page.get('reg-bootstrap').textContent;
+ assert.match(download, /--prefix ~\/anode --no-systemd/, '只下载环境必须给对应命令');
+ assert.match(download, /--token-file \.\/anode\.token/);
+ assert.equal(/--token(?![\w-])/.test(download), false, '令牌只走 --token-file');
+ assert.ok(download.startsWith("umask 077; printf '%s' '"), '令牌先落 0600 文件再传路径');
+ await page.get('reg-env-root').onclick(); await page.settle();
+ assert.match(page.get('reg-bootstrap').textContent, /--no-systemd/);
+ assert.equal(page.get('reg-bootstrap').textContent.includes('--prefix'), false);
+ await page.get('reg-env-user').onclick(); await page.settle();
+ assert.equal(page.get('reg-bootstrap').textContent.includes('--no-systemd'), false);
+ assert.deepEqual(JSON.parse(page.calls.find(c => c.url === '/v1/nodes' && c.opts.method === 'POST').opts.body).spec.namespaces, ['*']);
+ page.get('reg-close').onclick();
+ const single = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.location.origin = 'https://hub.example'; });
+ await single.get('node-register-btn').onclick(); await single.settle();
+ await single.get('reg-ns-default').onclick(); await single.settle();
+ single.get('reg-name').value = 'build-02'; single.get('reg-name').oninput();
+ await single.get('reg-submit').onclick(); await single.settle();
+ assert.deepEqual(JSON.parse(single.calls.find(c => c.url === '/v1/nodes' && c.opts.method === 'POST').opts.body).spec.namespaces, ['default'], '选中的命名空间写进中枢授权');
+ single.get('reg-close').onclick();
+});
+
+test("#607 node detail: offline node offers reinstall, online node does not, no placeholder command", async () => {
+ const online = await b2Page('node', '?id=anode-1&namespace=default');
+ assert.equal(online.get('node-reinstall-card').hidden, true, '在线节点不显示重装入口');
+ assert.equal(b2Text(online.get('node-body')).includes('<your-hub>'), false, '不再给带占位符的命令');
+ const offlineName = online.Mock.state.nodes
+  .filter(row => !row.facts.lastSeenAt || Date.parse(row.facts.lastSeenAt) < Date.now() - 5 * 60 * 1000)
+  .map(row => row.name)[0];
+ assert.ok(offlineName, '夹具里要有一台离线节点');
+ const offline = await b2Page('node', '?id=' + encodeURIComponent(offlineName) + '&namespace=default');
+ assert.equal(offline.get('node-reinstall-card').hidden, false, '离线节点显示重装入口');
+ offline.get('node-reinstall').onclick();
+ assert.match(offline.sandbox.location.href, /^nodes\.html\?reinstall=/, '入口回到同一个向导（第 2 步）');
 });
 
 /* ================================================================== *
@@ -4879,6 +4927,15 @@ test("R1 sources template copy: copyText(button, () => expr) 写进剪贴板的�
   assert.equal(typeof A.copyText(fakeNode('button'), () => undefined), 'undefined');
   await new Promise(setImmediate);
   assert.equal(clips.at(-1), undefined, '回调返回 undefined 也照实写入，不静默改成字符串 null');
+});
+
+test("#584 copyText(button, '文本') 只认文本本身，不再把文本当 CSS 选择器", async () => {
+  const { A, sandbox } = loadMock();
+  const clips = [];
+  sandbox.navigator.clipboard.writeText = async text => { clips.push(text); };
+  A.copyText(fakeNode('button'), 'pi install npm:pi-anotify');
+  await new Promise(setImmediate);
+  assert.deepEqual(clips, ['pi install npm:pi-anotify'], '字符串参数就是剪贴板内容（#584 之前走 querySelector 抛 SyntaxError，一个字节都没写）');
 });
 
 test("R1 A1 artifacts: valid logical path + malformed hash stays display-only (no link, no artifact request)", async () => {
@@ -6166,7 +6223,7 @@ test('F3b2b aggregate rejects wrong authority/epoch/cwd/attempt, duplicate cells
 });
 
 const L1D_USER = { id: 'usr_mock_demo', username: 'demo', displayName: 'demo', role: 'admin', disabled: false, createdAt: 123 };
-test('L1D AUTH1 cookie-only exact canonical six-field me and anonymous text/plain error', async () => {
+test('L1D AUTH1 cookie-only exact canonical six-field me and anonymous JSON error', async () => {
   const { sandbox, req } = loadMock();
   const me = await req('/v1/auth/me');
   assert.equal(me.status, 200);
@@ -6174,8 +6231,8 @@ test('L1D AUTH1 cookie-only exact canonical six-field me and anonymous text/plai
   assert.equal(me.body.disabled, false); assert.equal(typeof me.body.createdAt, 'number');
   sandbox.document.cookie = 'session=alias; other=ignored';
   const anon = await sandbox.fetch('/v1/auth/me', { headers: { Authorization: 'Bearer mock-key' }, credentials: 'include' });
-  assert.equal(anon.status, 401); assert.match(anon.headers.get('Content-Type'), /^text\/plain/);
-  assert.equal(await anon.text(), '{"error":"未登录"}\n');
+  assert.equal(anon.status, 401); assert.equal(anon.headers.get('Content-Type'), 'application/json; charset=utf-8');
+  assert.equal(await anon.text(), '{"error":"未登录"}');
 });
 test('L1D AUTH1 password exact 400 401 429 error and RAW success cookie without aliases', async () => {
   const { sandbox, req } = loadMock(); const route='/v1/auth/password/login';
@@ -6421,6 +6478,79 @@ test('E4a confirmDanger non-danger flavour uses the primary button and no irreve
   assert.doesNotMatch(textOf(dlg), /不可撤销/);
 });
 
+const failInFlight = () => Object.assign(new Error('review@1（2 个在途任务）'), { status: 409, reason: 'in_flight_tasks' });
+const tick = async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); };
+const dialogOf = sandbox =>
+  (sandbox.document.body.children || []).find(n => n.getAttribute && n.getAttribute('id') === 'anotify-dialog') || null;
+const recordingDocument = sandbox => {
+  const make = tag => {
+    const node = fakeNode(tag);
+    const listeners = new Map();
+    node.addEventListener = (type, callback) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(callback);
+    };
+    node.fire = async type => {
+      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {} });
+    };
+    return node;
+  };
+  sandbox.document.createElement = make;
+  sandbox.document.createElementNS = (_ns, tag) => make(tag);
+};
+
+test('#803 in_flight_tasks gets its own error surface, not the generic 409 conflict', () => {
+  const { A } = loadAnotify();
+  const facts = A.errorFacts({ status: 409, reason: 'in_flight_tasks' });
+  assert.equal(facts.kind, 'in_flight_tasks');
+  assert.equal(facts.retry, false, '重新加载永远不会成功，不能给 retry');
+  assert.match(facts.hint, /强制卸载/, 'hint 要给出真正的出路');
+  assert.equal(A.errorFacts({ status: 409 }).kind, 'conflict');
+  assert.equal(A.errorFacts({ status: 409, reason: 'resource_version_conflict' }).kind, 'conflict');
+});
+
+test('#803 requestUninstall only sends force after the operator confirms', async () => {
+  const { A, sandbox } = loadAnotify();
+  recordingDocument(sandbox);
+  const sends = [];
+  const pending = A.requestUninstall(async force => {
+    sends.push(force);
+    if (!force) throw failInFlight();
+  });
+  await tick();
+  assert.deepEqual(sends, [false], '普通卸载先发一次，不带 force');
+  const dlg = dialogOf(sandbox);
+  assert.ok(dlg, '409 in_flight_tasks 要问一次，而不是把用户丢回列表');
+  assert.equal(attrNode(dlg, 'id', 'anotify-dialog-title').textContent, '还有任务在跑');
+  assert.match(textOf(dlg), /强制卸载/, '确认按钮/说明要写清 force 的语义');
+  await attrNode(dlg, 'data-dialog-ok').fire('click');
+  assert.equal(await pending, true);
+  assert.deepEqual(sends, [false, true], '只有确认之后才带 force 重发');
+});
+
+test('#803 requestUninstall: cancel writes nothing, and non-409 errors never become that dialog', async () => {
+  const { A, sandbox } = loadAnotify();
+  recordingDocument(sandbox);
+  const sends = [];
+  const pending = A.requestUninstall(async force => {
+    sends.push(force);
+    if (!force) throw failInFlight();
+  });
+  await tick();
+  await attrNode(dialogOf(sandbox), 'data-dialog-cancel').fire('click');
+  assert.equal(await pending, false, '取消 = 没卸载');
+  assert.deepEqual(sends, [false], '取消后不得带 force 重发');
+  assert.equal(await A.requestUninstall(async () => {}), true, '没被挡时一次就成');
+
+  const { A: A2, sandbox: sandbox2 } = loadAnotify();
+  recordingDocument(sandbox2);
+  await assert.rejects(
+    A2.requestUninstall(async () => { throw Object.assign(new Error('服务端挂了'), { status: 500 }); }),
+    /服务端挂了/,
+  );
+  assert.equal(dialogOf(sandbox2), null, '不是 in_flight_tasks 的错误原样抛给页面，不弹强制卸载');
+});
+
 test('E4a errorBar is persistent/copyable/closable while success toasts still auto-expire', () => {
   const { A, sandbox } = loadAnotify();
   const bar = A.errorBar({ status: 403, message: '需要管理员权限', requestId: 'rid-9' });
@@ -6574,11 +6704,11 @@ test('E1b immutable exactly-once attempt validator: UNIT fake records never brow
   for(const change of [{ok:false},{checks:0},{report:{errors:['501 network failure']}}])assert.throws(()=>e1bEpoch.validateAttempt(id,{...result,...change},exit,id));
   assert.throws(()=>e1bEpoch.validateAttempt(id,result,null,id));
 });
-test('E1b all 52 ACTUAL frontend registered IDs exactly once: UNIT records, not browser PASS', async () => {
+test('E1b all 53 ACTUAL frontend registered IDs exactly once: UNIT records, not browser PASS', async () => {
   const {CASES}=await import('./e2e/fixtures/f3/f3-cases.mjs');
-  // 条数 = f3-cases 的直呼项 + 四组循环展开；顺带钉「没有重复注册」（这个数漂过）。
-  assert.equal(CASES.length,52);
-  assert.equal(new Set(CASES.map(x=>x.id)).size,52,'注册 ID 不得重复');
+  // 条数 = f3-cases 的直呼项 + 四组循环展开；顺带钉「没有重复注册」（这个数漂过）。#584 加 index-quickstart-copy 后 52→53。
+  assert.equal(CASES.length,53);
+  assert.equal(new Set(CASES.map(x=>x.id)).size,53,'注册 ID 不得重复');
   const attempts=CASES.map(({id},i)=>({suite:'frontend',id,runId:'UNIT-all38',attemptId:'a'+i,cwd:ROOT,mode:'explicit-mock',authority:'explicit-mock',sourceHash:'unitSHA',sourceCodeSHA:'unitCode',fullSourceArtifactSHA:'unitSHA',artifactEpoch:'unitSHA'}));
   const exits=attempts.map(x=>({...x,exitCode:0,signal:null,timedOut:false}));
   const registered=CASES.map(x=>x.id),manifest={registered,attempts};
@@ -7113,3 +7243,210 @@ test('TRACE-ARCHIVE: observer preserves original return Promise, this, arguments
 /* #454 的三个「表单→YAML 草稿」用例已删除：唯一写入口改成 YAML 后，表单序列化路径不复存在，
    这三条测的机制已被设计移除（不是放宽断言）。新路径由 F2c2 的 YAML 保存断言覆盖。 */
 
+/* #588 a11y：减少动效下的无限流光（D4，行为断言）+ 弹层焦点 / skip-link 顺序（D2/D3，源码结构断言，
+ * 函数名由契约冻结：focusModalEntry / syncModalInert / bindModalTrap）。 */
+
+/** 切出 IIFE 里一个函数声明（含收尾括号），供 vm 执行或结构断言。 */
+function sliceFnBody(source, signature, close = '\n\t}') {
+  const start = source.indexOf(signature);
+  assert.ok(start >= 0, `#588: 源码里找不到 \`${signature.trim()}\`（切片起点消失，说明这段代码被改名/删掉了）`);
+  const end = source.indexOf(close, start);
+  assert.ok(end > start, `#588: \`${signature.trim()}\` 的收尾括号没找到（切片失败）`);
+  return source.slice(start, end + close.length);
+}
+
+test('#588 D4: 减少动效下 startFlow 不建无限 WAAPI，且守卫在 shim.animate 之前', () => {
+  const source = readFileSync(path.join(ROOT, 'web/flograph.js'), 'utf8');
+  const body = sliceFnBody(source, '\t\tfunction startFlow(', '\n\t\t}');
+
+  const guardAt = body.indexOf('if (reduceNow()) return;');
+  const animateAt = body.indexOf('.animate(');
+  assert.ok(guardAt > 0, '#588: startFlow 缺少 `if (reduceNow()) return;` 守卫 —— reduce 下仍会建 iterations:Infinity 的流光');
+  assert.ok(animateAt > guardAt, '#588: reduceNow() 守卫必须出现在 shim.animate 之前，否则无限动画照样被建出来');
+  assert.ok(body.includes('iterations: Infinity'), '#588: 切片里没找到 iterations: Infinity（被切的不是流光那段，断言失去意义）');
+
+  const makeEdge = () => {
+    const calls = { animate: 0, isFlow: 0, silkFlow: 0, began: 0 };
+    return {
+      calls,
+      edge: {
+        g: {
+          style: { setProperty: (k) => { if (k === '--silk-flow') calls.silkFlow += 1; } },
+          classList: { add: (c) => { if (c === 'is-flow') calls.isFlow += 1; } },
+          querySelector: () => ({
+            style: {},
+            animate: () => { calls.animate += 1; return { cancel() {} }; },
+          }),
+        },
+        core: {},
+        motion: { setAttribute() {}, beginElement: () => { calls.began += 1; } },
+      },
+    };
+  };
+
+  const ctx = vm.createContext({ lastStepMs: 900, reduceNow: () => true });
+  vm.runInContext(`${body}\n globalThis.startFlow = startFlow;`, ctx);
+
+  const reduced = makeEdge();
+  ctx.startFlow(reduced.edge, 400, 0);
+  assert.deepEqual(reduced.calls, { animate: 0, isFlow: 0, silkFlow: 0, began: 0 },
+    '#588: reduce 下 startFlow 仍建了 WAAPI / 加了 is-flow / 写了 --silk-flow / 触发了 SMIL');
+  assert.equal(reduced.edge.shimAnim, undefined,
+    '#588: reduce 下 shimAnim 被挂到了边上（要等 resetReveal 才取消，等于一直在跑）');
+
+  /* 对照：no-preference 下应照旧建一条 —— 提前返回只该在 reduce 下生效。 */
+  ctx.reduceNow = () => false;
+  const normal = makeEdge();
+  ctx.startFlow(normal.edge, 400, 0);
+  assert.deepEqual(normal.calls, { animate: 1, isFlow: 1, silkFlow: 1, began: 1 },
+    '#588: no-preference 下 startFlow 应照旧建无限流光（守卫把正常路径也挡掉了）');
+  assert.ok(normal.edge.shimAnim, '#588: no-preference 下 shimAnim 要挂到边上，供 resetReveal / MQ change 取消');
+});
+
+test('#588 D4: 运行中切到 reduce 会取消已建成的无限 WAAPI 并摘掉 is-flow，切回不重建', () => {
+  const source = readFileSync(path.join(ROOT, 'web/flograph.js'), 'utf8');
+  const body = sliceFnBody(source, '\t\tfunction onReduceMotionChange(', '\n\t\t}');
+  assert.ok(/reduceNow\(\)/.test(body), '#588: onReduceMotionChange 没有再看 reduceNow()，切回 no-preference 时也会去动动画');
+
+  const mk = () => {
+    const state = { cancelled: 0, removed: [] };
+    return {
+      state,
+      edge: {
+        shimAnim: { cancel: () => { state.cancelled += 1; } },
+        g: { classList: { remove: (c) => state.removed.push(c) } },
+      },
+    };
+  };
+  const a = mk(), b = mk();
+  const ctx = vm.createContext({ reduceNow: () => true, edgeItems: [a.edge, b.edge] });
+  vm.runInContext(`${body}\n globalThis.onReduceMotionChange = onReduceMotionChange;`, ctx);
+
+  ctx.onReduceMotionChange();
+  for (const { state, edge } of [a, b]) {
+    assert.equal(state.cancelled, 1, '#588: MQ 切到 reduce 时没有 cancel() 已建成的无限动画（iterations:Infinity 不会自己停）');
+    assert.ok(state.removed.includes('is-flow'), '#588: MQ 切到 reduce 时没有移除 is-flow');
+    assert.equal(edge.shimAnim, null, '#588: cancel() 之后 shimAnim 要置 null，否则 resetReveal 会去 cancel 一个已取消的动画');
+  }
+
+  ctx.reduceNow = () => false;
+  ctx.onReduceMotionChange();
+  assert.equal(a.state.cancelled, 1, '#588: 切回 no-preference 不该再动已停止的动画');
+  assert.deepEqual(a.state.removed, ['is-flow'], '#588: 切回 no-preference 不该重建/重放（契约取舍：由下次 reveal 恢复）');
+
+  assert.ok(/reduceMq\.addEventListener\(\s*"change",\s*onReduceMotionChange\s*\)/.test(source),
+    '#588: 没有注册 reduce MQ 的 change 监听 —— 运行中切成减少动效时没人收尾');
+  const destroyAt = source.indexOf('destroy() {');
+  assert.ok(destroyAt > 0, '#588: 找不到 mount() 返回的 destroy()（无法确认监听被解绑）');
+  assert.ok(source.slice(destroyAt).includes('removeEventListener("change", onReduceMotionChange)'),
+    '#588: destroy() 没有解绑 reduce MQ 监听（图卸载后 MQ 还攥着整个 mount 闭包）');
+});
+
+test('#588 D2: openModal 接管焦点/外壳惰性/键盘陷阱，closeModal 先还焦点再撤 inert', () => {
+  const source = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
+  const open = sliceFnBody(source, '\tfunction openModal(backdrop) {');
+  for (const call of ['bindModalTrap(', 'syncModalInert(', 'focusModalEntry(']) {
+    assert.ok(open.includes(call),
+      `#588: openModal 没有调用 ${call} —— 弹层打开后${call === 'focusModalEntry(' ? '焦点还留在背景里' : call === 'syncModalInert(' ? '外壳没有退出无障碍树' : 'Tab 会跑到背景里'}`);
+  }
+  const focusAtOpen = open.indexOf('focusModalEntry(');
+  const inertAtOpen = open.indexOf('syncModalInert(');
+  assert.ok(focusAtOpen < inertAtOpen,
+    '#588: openModal 必须先搬焦点再给背景惰性化 —— 反序会在焦点仍在背景子树里时给祖先挂 aria-hidden=true，Chrome 拒绝应用并打印干预告警');
+
+  const close = sliceFnBody(source, '\tfunction closeModal(backdrop) {');
+  const returnAt = close.indexOf('returnModalFocus(');
+  const inertAt = close.indexOf('syncModalInert(');
+  assert.ok(returnAt > 0, '#588: closeModal 里没有 returnModalFocus()（焦点没还回触发它的控件）');
+  assert.ok(inertAt > 0, '#588: closeModal 里没有 syncModalInert()（关闭后外壳的 inert / aria-hidden 撤不掉）');
+  assert.ok(returnAt < inertAt,
+    '#588: closeModal 里 syncModalInert() 必须排在 returnModalFocus() 之后（契约 D2 固定顺序，反了会先动外壳再动焦点）');
+});
+
+test('#588 D2: syncModalInert 同时处理 inert 与 #app-shell', () => {
+  const source = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
+  const body = sliceFnBody(source, '\tfunction syncModalInert(');
+  assert.ok(/inert/.test(body), '#588: syncModalInert 函数体没有碰 inert（外壳没退出无障碍树，读屏仍能走到背景）');
+  const shell = /#app-shell/.test(body) || /getElementById\(\s*["']app-shell["']\s*\)/.test(body);
+  assert.ok(shell, '#588: syncModalInert 没有定位 #app-shell（惰性没挂到弹层所在的外壳上）');
+  assert.ok(/aria-hidden/.test(body), '#588: syncModalInert 没有同步 aria-hidden（只靠 inert 时老读屏仍能念到外壳）');
+});
+
+test('#588 D2: 关闭弹层后 inert / aria-hidden 还原成打开前的值（显式 aria-hidden="false" 不能留成 true）', () => {
+  const source = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
+  const body = sliceFnBody(source, '\tfunction syncModalInert(');
+  const mkEl = (attrs) => {
+    const map = new Map(Object.entries(attrs));
+    return {
+      map,
+      setAttribute: (k, v) => map.set(k, String(v)),
+      getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+      removeAttribute: (k) => map.delete(k),
+      hasAttribute: (k) => map.has(k),
+      contains: () => false,
+    };
+  };
+  const shell = mkEl({ 'aria-hidden': 'false' });
+  const ctx = vm.createContext({
+    topOpenModal: () => ctx.__open,
+    document: { getElementById: () => shell },
+    MODAL_INERTED: [],
+    MODAL_INERT_ARIA: new WeakMap(),
+  });
+  vm.runInContext(`${body}\n globalThis.syncModalInert = syncModalInert;`, ctx);
+
+  ctx.__open = mkEl({});
+  ctx.syncModalInert();
+  assert.equal(shell.getAttribute('inert'), '', '#588: 打开弹层时 #app-shell 没有设 inert');
+  assert.equal(shell.getAttribute('aria-hidden'), 'true', '#588: 打开弹层时 #app-shell 没有设 aria-hidden=true');
+
+  ctx.__open = null;
+  ctx.syncModalInert();
+  assert.equal(shell.hasAttribute('inert'), false, '#588: 关闭后 #app-shell 的 inert 没有摘掉（键盘/读屏永久困在弹层里）');
+  assert.equal(shell.getAttribute('aria-hidden'), 'false',
+    '#588: 关闭后 aria-hidden 要还原成打开前的 "false"，不能永久留成 "true"（会把本来显式可读的子树永久藏掉）');
+});
+
+test('#588 D2: 弹层焦点环不把环外可选元素（details>summary）当成跑到弹层外面', () => {
+  const source = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
+  assert.ok(/const FOCUSABLE_SELECTOR =\s*\n\s*'[^']*summary/.test(source),
+    '#588: FOCUSABLE_SELECTOR 不含 summary —— summary 天然可聚焦却不在环内，Tab 到它就会被重置回首项');
+
+  const body = sliceFnBody(source, '\tfunction onModalTab(event) {');
+  const run = (kind, shift) => {
+    const calls = { prevented: 0, focused: [] };
+    const els = { first: { id: 'first' }, last: { id: 'last' }, summary: { id: 'summary' } };
+    const top = { contains: (n) => n === els.first || n === els.last || n === els.summary };
+    const ctx = vm.createContext({
+      topOpenModal: () => top,
+      focusableItems: () => [els.first, els.last],
+      safeActiveElement: () => els[kind] || { id: kind },
+      focusQuietly: (n) => { calls.focused.push(n.id); },
+    });
+    vm.runInContext(`${body}\n globalThis.onModalTab = onModalTab;`, ctx);
+    ctx.onModalTab({ key: 'Tab', shiftKey: !!shift, preventDefault: () => { calls.prevented += 1; } });
+    return calls;
+  };
+
+  assert.deepEqual(run('summary', false), { prevented: 0, focused: [] },
+    '#588: 焦点在 details>summary 上按 Tab 被拦并重置了 —— 它后面的字段与保存按钮从此正向 Tab 不可达');
+  assert.deepEqual(run('summary', true), { prevented: 0, focused: [] },
+    '#588: 焦点在 details>summary 上按 Shift+Tab 被拦了（回退方向同样要放行）');
+  assert.deepEqual(run('last', false), { prevented: 1, focused: ['first'] }, '#588: 末项 Tab 没有环绕到首项');
+  assert.deepEqual(run('first', true), { prevented: 1, focused: ['last'] }, '#588: 首项 Shift+Tab 没有环绕到末项');
+  assert.deepEqual(run('outside', false), { prevented: 1, focused: ['first'] },
+    '#588: 焦点跑到弹层外面时没有抢回弹层（Tab 会一路走到背景侧栏）');
+  assert.deepEqual(run('outside', true), { prevented: 1, focused: ['last'] }, '#588: 焦点在弹层外按 Shift+Tab 没有抢回末项');
+});
+
+test('#588 D3: mountLayout 把 .skip-link 再 prepend 到 body 最前，Tab 第一下才落在跳转链接', () => {
+  const source = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
+  const body = sliceFnBody(source, '\tfunction mountLayout(');
+  const rootAt = body.indexOf('document.body.prepend(root)');
+  assert.ok(rootAt > 0, '#588: mountLayout 里找不到 document.body.prepend(root)（切片起点失效）');
+  assert.ok(/querySelector\(\s*["']\.skip-link["']\s*\)/.test(body), '#588: mountLayout 没有查找 .skip-link');
+  const prepends = [...body.matchAll(/document\.body\.prepend\([^;]*\);/g)];
+  const skipPrepended = prepends.some((m) => m.index > rootAt && /skip/i.test(m[0]));
+  assert.ok(skipPrepended,
+    '#588: mountLayout 在 document.body.prepend(root) 之后没有把 .skip-link 再 prepend 到最前（跳转链接被外壳挤到后面，Tab 先到侧边栏）');
+});

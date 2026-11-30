@@ -96,7 +96,7 @@ func decodeSecretWrite(r *http.Request) (string, error) {
 	dec.DisallowUnknownFields()
 	var body namespaceSecretWrite
 	if err := dec.Decode(&body); err != nil {
-		return "", unknownFieldError(err)
+		return "", strictJSONError(err, bytes.TrimSpace(raw), &body, "")
 	}
 	invalid := func(msg string) error {
 		return &apiError{

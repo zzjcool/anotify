@@ -74,12 +74,12 @@
   .pb-cond-ok {
     border-color: color-mix(in srgb, var(--success) 32%, transparent);
     background: var(--success-soft);
-    color: var(--success);
+    color: var(--pill-success-fg);
   }
   .pb-cond-bad {
     border-color: color-mix(in srgb, var(--warn) 32%, transparent);
     background: var(--warn-soft);
-    color: var(--warn);
+    color: var(--pill-warn-fg);
   }
   .pb-dot {
     width: 6px;
@@ -398,13 +398,7 @@
     /* condition 的本地化短名：type 是封闭集合（playbook.plan 的四条派生条件），
      * 未知 type 原样显示，绝不吞掉服务端给的 key。 */
     function condLabel(type) {
-      const key = {
-        Implemented: "uxaudit.work.pb_cond_implemented",
-        NodesAvailable: "uxaudit.work.pb_cond_nodes",
-        DownstreamResolved: "uxaudit.work.pb_cond_downstream",
-        Deployed: "uxaudit.work.pb_cond_deployed",
-      }[type];
-      return key ? t(key, type) : type;
+      return Anotify.codeLabel("cond", type);
     }
     function kindLabel(kind) {
       return kind === "source" || kind === "capability"
@@ -416,8 +410,8 @@
       const box = el("div", "pb-conds");
       for (const condition of pb.status.conditions) {
         const ok = condition.status === "True";
-        // 原始英文 key 不丢：title/aria-label/data-cond 三处都留着
-        const raw = [condition.type, condition.status, condition.reason || "", condition.message || ""]
+        // 界面上只给人话；wire 上的 type 留在 data-cond（稳定锚点），title 也只放人话。
+        const human = [condLabel(condition.type), Anotify.codeLabel("condStatus", condition.status), Anotify.codeLabel("condReason", condition.reason)]
           .filter(Boolean).join(" · ");
         const chip = el("span", "pb-cond " + (ok ? "pb-cond-ok" : "pb-cond-bad"));
         chip.append(
@@ -425,8 +419,8 @@
           el("span", null, condLabel(condition.type)),
         );
         chip.dataset.cond = condition.type;
-        chip.setAttribute("title", raw);
-        chip.setAttribute("aria-label", raw);
+        chip.setAttribute("title", human);
+        chip.setAttribute("aria-label", human);
         box.append(chip);
       }
       return box;
@@ -441,7 +435,9 @@
         row.append(
           el("span", "pb-item-kind", kindLabel(item.kind)),
           el("span", "pb-item-ref", item.name + (item.version ? "@" + item.version : "")),
-          el("span", "badge " + (item.state === "ok" ? "badge-neutral" : "badge-warn"), item.state),
+          dom("span", { class: "badge " + (item.state === "ok" ? "badge-neutral" : "badge-warn"),
+            text: Anotify.codeLabel("itemState", item.state),
+            title: Anotify.codeTitle("itemState", item.state) }),
         );
         box.append(row);
       }
