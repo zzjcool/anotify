@@ -64,7 +64,7 @@ spec:
              gh pr list --repo $repo --state open --json number,title,headRefName,body --limit 200
            命中规则（任一即算覆盖，不要关单、也不要把 issue 判成「不成立」）：
              - 正文/标题里有 fixes/closes/resolves #$issue；
-             - 正文里出现 #$issue（哪怕只是 "part of #$issue"）；
+             - 正文里出现 #$issue（哪怕只是「part of」这种提及）；
              - headRefName 形如 <任意前缀>/issue-$issue-r<轮次>（本链自己开的分支）。
            命中就写 covered=true 并给出那个 PR 号；**不要**因为「main 上已经改过」就当作
            覆盖 —— 未合并分支上的修复 triage 读不到，历史事故：本链的 #828 被误关。

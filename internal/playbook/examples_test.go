@@ -118,6 +118,20 @@ func TestExamplePackagesRender(t *testing.T) {
 				t.Fatalf("%s/%s 把机器路径 %q 写成了 run.workDir 字面量（命中前缀 %q）："+
 					"workDir 要用 $(vars.X) 引用节点变量", dir, c.Metadata.Name, c.Spec.Run.WorkDir, prefix)
 			}
+			if i := strings.Index(body, `prompt="`); i >= 0 {
+				rest := body[i+len(`prompt="`):]
+				for k := 0; k < len(rest); k++ {
+					if rest[k] != '"' || (k > 0 && rest[k-1] == '\\') {
+						continue
+					}
+					after := strings.TrimLeft(rest[k+1:], " \t")
+					if after != "" && !strings.HasPrefix(after, "\n") {
+						t.Fatalf("%s/%s 的 prompt 里第 %d 个双引号没转义：字面量会被提前截断，后半句会被 shell 当命令执行",
+							dir, c.Metadata.Name, k+1)
+					}
+					break
+				}
+			}
 			if err := artifact.Validate(c); err != nil {
 				t.Fatalf("%s/%s 过不了 artifact 校验（渲染出来的产物用户装不上）：%v",
 					dir, c.Metadata.Name, err)
