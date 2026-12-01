@@ -98,6 +98,13 @@ spec:
           esac
         }
 
+        state=$(gh issue view "$issue" --repo "$repo" --json state -q .state 2>/dev/null || echo "")
+        if [ "$state" != "OPEN" ]; then
+          anode emit '{{values.project}}-record' --id triage-closed \
+            --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"noop\"}"
+          exit 0
+        fi
+
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-triage-$issue.XXXXXX")
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
