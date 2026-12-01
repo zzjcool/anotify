@@ -7,11 +7,8 @@ import (
 	"testing"
 )
 
-// TestIssueFixEmitParamsAreDeclared 钉住「脚本 emit 的字段必须在该能力的 params.properties 里」。
-//
-// triage 现在会把 area/areas/touchesShared 传给下游、review 会把 findings 传给 fix；
-// 漏声明一个，route 的 PrepareParams 在建任务时会把它当未声明键剪掉，
-// 症状只是下游 prompt 里少了那段约定（不报错），很难在 e2e 前发现。
+// TestIssueFixEmitParamsAreDeclared 钉住「脚本 emit 的字段必须在该能力的 params.properties 里」：
+// 漏声明一个，PrepareParams 会当未声明键剪掉，症状只是下游 prompt 少了那段约定。
 func TestIssueFixEmitParamsAreDeclared(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix", nil)
 	declared := map[string]map[string]bool{}
@@ -29,7 +26,6 @@ func TestIssueFixEmitParamsAreDeclared(t *testing.T) {
 		declared[c.Metadata.Name] = keys
 	}
 
-	// 只认两种写法：`--arg <name>`（jq 命名参数）与 `"<key>":`（手拼 JSON 的键）。
 	argName := regexp.MustCompile(`--arg ([a-zA-Z_][a-zA-Z0-9_]*) `)
 	jsonKey := regexp.MustCompile(`"?([a-zA-Z_][a-zA-Z0-9_]*)"?:`)
 	for _, c := range res.Capabilities {
@@ -58,7 +54,6 @@ func TestIssueFixEmitParamsAreDeclared(t *testing.T) {
 	}
 }
 
-// emitTarget 从 `anode emit` 之后的那段里取目标能力名（单引号或双引号都认）。
 func emitTarget(seg string) string {
 	seg = strings.TrimSpace(seg)
 	if seg == "" {

@@ -22,7 +22,6 @@ func machinePathIn(s string) string {
 	return ""
 }
 
-// loadExample 读一个示例目录并按默认 values 渲染（测试只关心渲染结果，不装库）。
 func loadExample(t *testing.T, dir string, values ...map[string]any) *RenderResult {
 	t.Helper()
 	files := map[string]string{}
