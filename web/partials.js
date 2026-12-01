@@ -1629,6 +1629,98 @@
 		else if (typeof mobileMQ.addListener === "function")
 			mobileMQ.addListener(syncMenuBtn);
 
+		const NOTIFY_SEEN_PREFIX = "anotify.notify.seen-failed.";
+		function notifySeenKey() {
+			return NOTIFY_SEEN_PREFIX + (scopeAllMode ? "*" : scopeNamespace() || "-");
+		}
+		function readNotifySeen(key) {
+			try {
+				const raw = localStorage.getItem(key);
+				const n = raw == null ? 0 : Number(raw);
+				return Number.isFinite(n) && n >= 0 ? n : 0;
+			} catch (e) {
+				return 0;
+			}
+		}
+		function writeNotifySeen(key, n) {
+			try {
+				localStorage.setItem(key, String(n));
+			} catch (e) {}
+		}
+		async function notifyFailedTotal() {
+			const ns = scopeAllMode ? "*" : scopeNamespace();
+			if (!ns) return null;
+			const r = await fetch("/v1/namespaces", { credentials: "include" });
+			if (!r.ok) return null;
+			const j = await r.json().catch(() => null);
+			if (!j || !Array.isArray(j.items)) return null;
+			const failedOf = (it) => {
+				const stats = it && it.status && it.status.stats;
+				const byPhase = stats && stats.tasksByPhase;
+				if (!byPhase || typeof byPhase !== "object") return null; // 没给口径 ≠ 没有失败
+				return Number.isFinite(byPhase.failed) ? byPhase.failed : 0; // 没这个相位 = 真的没有
+			};
+			if (ns === "*") {
+				if (!j.items.length) return 0;
+				let total = 0;
+				for (const it of j.items) {
+					const n = failedOf(it);
+					if (n == null) return null;
+					total += n;
+				}
+				return total;
+			}
+			const mine = j.items.find((it) => it && it.metadata && it.metadata.name === ns);
+			return mine ? failedOf(mine) : null;
+		}
+		async function paintNotifyBell() {
+			let total = null;
+			try {
+				await ready(); // 全新浏览器首次打开时 scope 还没定：先让它解析完再数
+				total = await notifyFailedTotal();
+			} catch (e) {
+				total = null;
+			}
+			if (total == null) {
+				bellBtn.title = t(
+					"common.nav.notification_unavailable",
+					"通知暂时取不到",
+				);
+				return;
+			}
+			bellBtn.dataset.failed = String(total);
+			const key = notifySeenKey();
+			let seen = readNotifySeen(key);
+			if (seen > total) {
+				writeNotifySeen(key, total);
+				seen = total;
+			}
+			const fresh = Math.max(0, total - seen);
+			if (!fresh) {
+				bellDot.hidden = true;
+				bellDot.textContent = "";
+				const quiet = t("common.nav.notification", "通知");
+				bellBtn.setAttribute("aria-label", quiet);
+				bellBtn.title = t("common.nav.notification_quiet", "通知：没有新的失败任务");
+				return;
+			}
+			bellDot.hidden = false;
+			bellDot.textContent = fresh > 9 ? "9+" : String(fresh);
+			const label = t("common.nav.notification_count", "通知：{n} 条新异常").replace(
+				"{n}",
+				String(fresh),
+			);
+			bellBtn.setAttribute("aria-label", label);
+			bellBtn.title = label;
+		}
+		function openNotifications() {
+			const total = Number(bellBtn.dataset.failed);
+			if (bellBtn.dataset.failed != null && Number.isFinite(total)) {
+				writeNotifySeen(notifySeenKey(), total);
+			}
+			location.href = "index.html#recent";
+		}
+
 		/* D3：从抽屉态放大到桌面后，侧栏不再是模态框 —— 只剥角色，不碰滚动锁。 */
 		const syncDrawerRole = () => {
 			if (mobileMQ.matches) return;
@@ -1648,13 +1740,17 @@
 			onclick: () => window.Anotify.theme.cycle(),
 		});
 
+		/* #601：红点是数据：没有失败任务就不画，点击落到真实存在的 `index.html#recent`
+		 * （旧实现写死了点、该 id 不存在）；只数失败任务，剪枝事件没有跨 ns 读数。 */
+		const bellDot = el("span", { class: "notify-count", hidden: "", "aria-hidden": "true" });
 		const bellBtn = el(
 			"button",
 			{
+				id: "notify-bell",
 				type: "button",
 				class: "app-icon-btn relative",
 				"aria-label": t("common.nav.notification", "通知"),
-				onclick: () => (location.href = "index.html#recent"),
+				onclick: openNotifications,
 			},
 			icon(
 				[
@@ -1663,10 +1759,7 @@
 				],
 				"h-5 w-5",
 			),
-			el("span", {
-				class: "absolute right-1.5 top-1.5 h-2 w-2 rounded-full",
-				style: "background: var(--error)",
-			}),
+			bellDot,
 		);
 
 		const avatarBtn = el("button", {
@@ -1867,6 +1960,9 @@
 		 * （html:not([data-shell-ready]) #page-main 的左/上内距）。必须同步、同一任务，
 		 * 否则正常加载会先按预排版排一帧、再被真正的 .app-main 排一遍（双倍 padding）。 */
 		document.documentElement.dataset.shellReady = "1";
+		bootMe()
+			.then((gate) => (gate && gate.me ? paintNotifyBell() : null))
+			.catch(() => {});
 
 		/* #573 全站同步：别的标签页换了范围 ⇒ 本页控件与数据不再同口径，只能整页重来（范围是请求入参，
 		 * 不是能就地重画的本地状态）。先改 URL 再 reload —— 否则 adoptUrlNamespace() 会把刚跟随的范围顶回去。 */

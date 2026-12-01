@@ -109,6 +109,9 @@ common:
     logout: ログアウト
     menu: メニュー
     notification: 通知
+    notification_count: '通知：新規の異常 {n} 件'
+    notification_quiet: '通知：新しい失敗タスクはありません'
+    notification_unavailable: 通知を取得できません
     admin_section: 管理
     admin: 管理コンソール
     sources: ソース
@@ -232,6 +235,7 @@ index:
     failed: 異常タスク
     failed_sub: "この名前空間の全タスク"
     failed_sub_all: すべてのネームスペースの全タスク
+    failed_none: 失敗タスクはありません
   aggregate:
     unsupported: この指標はまだネームスペースをまたいで集計できません
   heatmap:
@@ -1184,6 +1188,8 @@ events:
     dispatched: "送出されたタスク"
     outcome_dispatched: '{n} 件を送信済み'
     outcome_pruned: '枝刈り済み'
+    status_unsupported_title: "このページは失敗で絞り込まれていません"
+    status_unsupported: "イベントストリームはイベントを並べるもので、タスクの状態では絞り込めません。このリンクの status パラメータは効きません。失敗したタスクは各トレースの詳細で赤く表示されます。"
     details: "送出 / 枝刈り / ペイロード詳細"
     empty: "この名前空間と条件に一致するイベントはありません。"
     count: "{n} 件の一意なイベント"

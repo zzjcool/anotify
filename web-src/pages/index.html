@@ -540,9 +540,20 @@
     color: inherit;
     text-decoration: none;
   }
+  .kpi-link:not([href]) {
+    cursor: default;
+  }
   .kpi-link:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+  #recent {
+    scroll-margin-top: 84px;
+    outline: none;
+  }
+  #recent:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   /* #385：三步都齐后手机上整块**收成一行**——模板注释里承诺过「三步都齐时整块
      收成一行，不占有数据实例的首屏」，但 #381 只留了 done 文案、没真收。
@@ -773,7 +784,7 @@
          要滚 2.5 屏）。上方的三步卡在手机档三步都齐时会收成一行（见页面 <style>
          里 #first-event[data-complete] 那段 + renderFirstEvent() 的 data-complete）。 -->
     <section id="events-feed" class="card overflow-hidden">
-      <div class="card-head card-pad">
+      <div id="recent" class="card-head card-pad" tabindex="-1">
         <div>
           <div class="card-title">{{t "index.events.title"}}</div>
           <div class="card-sub">{{t "index.events.subtitle"}}</div>
@@ -1608,6 +1619,8 @@
     function paintKpiSubs() {
       const unsupported =
         ALL && !!TASK_COUNTS && TASK_COUNTS.unsupported === true;
+      const failedKnown =
+        !!TASK_COUNTS && !unsupported && Number.isFinite(TASK_COUNTS.failed);
       const runningSub = document.getElementById("kpi-running-sub");
       if (runningSub) {
         runningSub.textContent = unsupported
@@ -1620,10 +1633,34 @@
       if (failedSub) {
         failedSub.textContent = unsupported
           ? t("index.aggregate.unsupported")
-          : ALL
-            ? t("index.kpi.failed_sub_all")
-            : t("index.kpi.failed_sub");
+          : failedKnown && TASK_COUNTS.failed === 0
+            ? t("index.kpi.failed_none", "没有失败任务")
+            : ALL
+              ? t("index.kpi.failed_sub_all")
+              : t("index.kpi.failed_sub");
       }
+    }
+
+    function paintFailedLink() {
+      const card = document.getElementById("kpi-failed-link");
+      if (!card) return;
+      const known =
+        !loadError &&
+        !!TASK_COUNTS &&
+        !TASK_COUNTS.unsupported &&
+        Number.isFinite(TASK_COUNTS.failed);
+      const empty = known && TASK_COUNTS.failed === 0;
+      if (empty) {
+        card.removeAttribute("href");
+        card.setAttribute("aria-disabled", "true");
+        card.classList.remove("card-hover");
+        card.title = t("index.kpi.failed_none", "没有失败任务");
+        return;
+      }
+      card.setAttribute("href", "events.html?status=failed");
+      card.removeAttribute("aria-disabled");
+      card.classList.add("card-hover");
+      card.removeAttribute("title");
     }
 
     function renderKpis() {
@@ -1633,6 +1670,7 @@
       /* 副行先画：它们是**口径说明**（不是数字），错误态下也得说对是哪一种范围，
        * 否则全部模式的页在接口挂掉时会把两张卡写成「当前命名空间」。 */
       paintKpiSubs();
+      paintFailedLink();
       /* F14：首屏接口全挂时不能把「取不到」画成「0」。KPI 一律显示 – ，
        * 让错误态只出现在一个地方（列表里的 loadErrorNode），而不是各处谎报 0。 */
       if (loadError) {
@@ -2027,7 +2065,28 @@
     renderSparks();
     // 热力图时间轴是固定的（只跟今天有关）：不等 /v1/stats，首帧就画出来
     paintHeatmapAxis();
-    load();
+
+    let recentAligned = false;
+    function jumpToRecent() {
+      if (recentAligned || location.hash !== "#recent") return;
+      const target = document.getElementById("recent");
+      if (!target) return;
+      recentAligned = true;
+      const smooth = REDUCE_MOTION.matches ? "auto" : "smooth";
+      target.scrollIntoView({ behavior: smooth, block: "start" });
+      try {
+        target.focus({ preventScroll: true });
+      } catch (error) {
+        target.focus(); // 老浏览器不认 options：焦点比滚动位置重要
+      }
+    }
+    jumpToRecent();
+    load()
+      .catch(() => {})
+      .finally(() => {
+        recentAligned = false; // 数据落地后布局变了：允许再对齐一次
+        jumpToRecent();
+      });
   })();
 </script>
 {{end}}

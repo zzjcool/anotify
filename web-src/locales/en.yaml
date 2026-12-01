@@ -109,6 +109,9 @@ common:
     logout: Log out
     menu: Menu
     notification: Notifications
+    notification_count: 'Notifications: {n} new issues'
+    notification_quiet: 'Notifications: no new failed tasks'
+    notification_unavailable: Notifications unavailable right now
     admin_section: Admin
     admin: Admin Console
     sources: Sources
@@ -232,6 +235,7 @@ index:
     failed: Failed tasks
     failed_sub: "All tasks in this namespace"
     failed_sub_all: All tasks across every namespace
+    failed_none: No failed tasks
   aggregate:
     unsupported: This figure can't be summed across namespaces yet
   heatmap:
@@ -1184,6 +1188,8 @@ events:
     dispatched: "Dispatched tasks"
     outcome_dispatched: 'Dispatched {n}'
     outcome_pruned: 'Pruned'
+    status_unsupported_title: "This page is not filtered by failure"
+    status_unsupported: "The event stream lists events, not task status, so the status parameter in this link has no effect; failed tasks are marked red inside each trace."
     details: "Dispatch / pruning / payload details"
     empty: "No events in this namespace and filter."
     count: "Showing {n} unique events"

@@ -250,6 +250,36 @@
     gap: 12px;
   }
 
+  .ev-notice {
+    border-color: var(--line-strong);
+    background: var(--surface-2);
+  }
+  .ev-notice-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+  .ev-notice-mark {
+    display: inline-flex;
+    flex: none;
+    margin-top: 2px;
+    color: var(--muted);
+  }
+  .ev-notice-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .ev-notice-text {
+    margin: 2px 0 0;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
   .ev-scope-line {
     margin-top: 6px;
     font-size: 12px;
@@ -270,6 +300,29 @@
         <p class="ev-scope-line" id="ev-scope-line"></p><!-- #573：范围全站只剩侧栏一个控件；这一行只**只读**写出数据取自哪个 ns（与 requestPath 同一个读数） -->
       </div>
       <button id="ev-refresh" class="btn btn-ghost" type="button">{{t "events.v4.refresh"}}</button>
+    </div>
+    <div id="ev-status-notice" class="card card-pad ev-notice" hidden>
+      <div class="ev-notice-body">
+        <span class="ev-notice-mark" aria-hidden="true">
+          <svg
+            class="h-4 w-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 8v4" />
+            <path d="M12 16h.01" />
+          </svg>
+        </span>
+        <div class="min-w-0">
+          <p class="ev-notice-title">{{t "events.v4.status_unsupported_title"}}</p>
+          <p class="ev-notice-text">{{t "events.v4.status_unsupported"}}</p>
+        </div>
+      </div>
     </div>
     <!-- 筛选栏（#385）：手机档默认**收起成一行**，点开才展开。
          390×844 实测：展开的 5 行筛选占 360px，把第一张事件卡挤到 643px 处
@@ -354,6 +407,9 @@
     A.mountLayout({ active: "events", title: t("events.title") });
     const node = id => document.getElementById(id);
     const list = node("ev-list");
+    if (new URLSearchParams(location.search).get("status")) {
+      node("ev-status-notice").hidden = false;
+    }
     const state = A.listState({
       page: "events.html",
       keys: ["source", "traceId", "limit", "pages"],
