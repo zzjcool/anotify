@@ -1,10 +1,4 @@
-// Package trigger 是 v4 的 cron 调度器：到点的源触发一次标准接收（与手动/webhook 同一条 Ingest
-// 路径），然后把下一次触发**对齐到 now 之后的第一个计划时刻**。四条纪律：
-//
-//   - 补发合并：停机/晚醒错过的 N 格只补一次再对齐（逐格追赶的速率恒为「1 格 / tick」，`* * * * *` 永远追不平）；
-//   - 投递幂等：触发带 `cron:<sourceID>:<计划时刻>` 作 deliveryID，同一格重复触发只落一条事件；
-//   - 错误不吞：每条源的失败带源身份返回并记录，互不连坐；
-//   - 不热循环：表达式不可用/永不成立时把 next_fire_at 推到远处并记 error，而不是每 tick 都到点。
+// Package trigger 是 v4 的 cron 调度器：到点触发一次标准 Ingest 并对齐到下一计划时刻。
 package trigger
 
 import (
