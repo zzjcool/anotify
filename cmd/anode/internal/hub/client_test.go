@@ -482,9 +482,10 @@ func runHeartbeatLeaseAckReceipt(t *testing.T, accepted bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 全量并行跑（go test ./... -shuffle）时调度抖动会吃掉固定 400ms 预算，误判成「没收到配对回执」。
+	// 判定「没收到配对回执」的超时要比观测窗宽裕得多：CI runner 上调度抖动几秒是常态，
+	// 卡着观测窗设超时会把「回执来得晚」误判成链路健康问题（本地/CI 都实测红过）。
 	const heartbeat = 2 * time.Second
-	client.HeartbeatTimeout = heartbeat
+	client.HeartbeatTimeout = 10 * time.Second
 	client.HeartbeatInterval = 25 * time.Millisecond
 	client.Logf = t.Logf
 	// 退避不能盖过观察窗，否则心跳已判死、第二次 hello 还在 1s 后退避里，断言会假绿（变异实测过）。
