@@ -37,10 +37,9 @@ func newHookRateLimitEnvTuned(t *testing.T, ipPerMin, tokenPerMin int) *hookTest
 	env := newHookTestEnv(t)
 	createWebhookSource(t, env, "rl-src", "tok-rl")
 
-	oldIP, oldToken := rlHookIP, rlHookToken
-	rlHookIP = newFixedWindow(ipPerMin, time.Minute)
-	rlHookToken = newFixedWindow(tokenPerMin, time.Minute)
-	t.Cleanup(func() { rlHookIP, rlHookToken = oldIP, oldToken })
+	// 限速器属于这个 env 的 deps：摆额度不需要「换掉包级变量再还原」。
+	env.deps.limits().hookIP = newFixedWindow(ipPerMin, time.Minute)
+	env.deps.limits().hookToken = newFixedWindow(tokenPerMin, time.Minute)
 	return env
 }
 
@@ -254,16 +253,32 @@ func TestRateLimit429LogsOnce(t *testing.T) {
 	}
 }
 
+// TestHookRateLimitFromConfig：`ANOTIFY_HOOK_RATE_*` 必须真的生效。
+//
+// 老实现把额度解析进 Config 却没人消费（configureHookRateLimit 零调用点），
+// env 写了等于没写；限速器收进实例后由 newRateLimiters(cfg) 一次接上。
+func TestHookRateLimitFromConfig(t *testing.T) {
+	rl := newRateLimiters(Config{HookRatePerMin: 7, HookRatePerIPPerMin: 11})
+	if rl.hookToken == nil || rl.hookIP == nil {
+		t.Fatalf("默认配置不该关维度：token=%v ip=%v", rl.hookToken, rl.hookIP)
+	}
+	if rl.hookToken.limit != 7 || rl.hookIP.limit != 11 {
+		t.Fatalf("额度没接上：token=%d want 7, ip=%d want 11", rl.hookToken.limit, rl.hookIP.limit)
+	}
+	off := newRateLimiters(Config{HookRatePerMin: -1, HookRatePerIPPerMin: -1})
+	if off.hookToken != nil || off.hookIP != nil {
+		t.Fatalf("负数 = 显式关闭：token=%v ip=%v", off.hookToken, off.hookIP)
+	}
+}
+
 // TestHookRateLimitDisabled 配置负数 = 显式关闭该维度（运维选择，不能报错也不能拒人）。
 func TestHookRateLimitDisabled(t *testing.T) {
 	env := newHookRateLimitEnv(t, 1) // IP 额度 1：不关的话第二次就 429
 
-	prevIP, prevToken := rlHookIP, rlHookToken
-	configureHookRateLimit(-1, -1)
-	t.Cleanup(func() { rlHookIP, rlHookToken = prevIP, prevToken })
+	env.deps.limits().configureHook(-1, -1)
 
-	if rlHookIP != nil || rlHookToken != nil {
-		t.Fatalf("configureHookRateLimit(-1,-1) 之后两个限速器都该是 nil，got ip=%v token=%v", rlHookIP, rlHookToken)
+	if env.deps.limits().hookIP != nil || env.deps.limits().hookToken != nil {
+		t.Fatalf("configureHook(-1,-1) 之后两个限速器都该是 nil，got ip=%v token=%v", env.deps.limits().hookIP, env.deps.limits().hookToken)
 	}
 	for i := 0; i < 5; i++ {
 		rr := env.doAnon(t, http.MethodPost, "/v1/hooks/tok-rl", map[string]any{"type": "ping"})

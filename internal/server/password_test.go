@@ -25,6 +25,7 @@ type passwordTestEnv struct {
 	svc    *auth.Service
 	userID string
 	cookie *http.Cookie
+	rl     *rateLimiters
 }
 
 const (
@@ -41,13 +42,6 @@ const (
 
 func newPasswordTestEnv(t *testing.T) *passwordTestEnv {
 	t.Helper()
-	rlPasswordLoginIP = newFixedWindow(rlPasswordLoginIPPerMin, time.Minute)
-	rlPasswordLoginUser = newFixedWindow(rlPasswordLoginUserPerMin, time.Minute)
-	// 注册的 IP 维同样要重置：所有用例共用一个 httptest RemoteAddr IP 桶。
-	rlPasswordRegisterIP = newFixedWindow(rlPasswordRegisterPerMin, time.Minute)
-	// 匿名 Passkey 那几档也是全包共享的桶：本文件的 login/options 用例会被前面的
-	// webauthn 用例打满，表现为「全量跑红、单跑绿」。
-	resetWebAuthnRateLimits()
 
 	db, err := store.Open(":memory:")
 	if err != nil {
@@ -74,7 +68,8 @@ func newPasswordTestEnv(t *testing.T) *passwordTestEnv {
 		t.Fatalf("create session: %v", err)
 	}
 
-	authH := &authHandler{svc: svc, db: db}
+	lims := newRateLimiters(Config{})
+	authH := &authHandler{svc: svc, db: db, rl: lims}
 	sessMW := svc.Sessions().Middleware
 	mux := http.NewServeMux()
 	// 与生产 mux.go 一致：显式的密码路由 + Passkey 路由 + /v1/auth/ 兜底。
@@ -87,7 +82,7 @@ func newPasswordTestEnv(t *testing.T) *passwordTestEnv {
 	mux.Handle("/v1/auth/", noStore(http.HandlerFunc(authH.ServeHTTP)))
 
 	return &passwordTestEnv{
-		mux: mux, db: db, svc: svc, userID: uid,
+		mux: mux, db: db, svc: svc, userID: uid, rl: lims,
 		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
 	}
 }
@@ -368,9 +363,7 @@ func TestPassword_Remove(t *testing.T) {
 // TestPassword_LoginRateLimit 同一 username 连续错 11 次 → 第 11 次 429 + Retry-After。
 func TestPassword_LoginRateLimit(t *testing.T) {
 	env := newPasswordTestEnv(t)
-	// env 构造时已重置两个窗口；这里再显式重置一次，避免将来别的用例改顺序后互相干扰。
-	rlPasswordLoginIP = newFixedWindow(rlPasswordLoginIPPerMin, time.Minute)
-	rlPasswordLoginUser = newFixedWindow(rlPasswordLoginUserPerMin, time.Minute)
+	// 每个 env 自带限速器：这里只需要保证本用例从新窗口开始（env 是新建的，已满足）。
 
 	body := map[string]any{"username": "pwuser", "password": "always-wrong"}
 	for i := 0; i < 10; i++ {
@@ -630,7 +623,6 @@ func TestPasswordRegister_RejectsBadInput(t *testing.T) {
 // 否则攻击者可以靠发坏请求白嫖 argon2 与恢复码签发的 CPU。
 func TestPasswordRegister_RateLimit(t *testing.T) {
 	env := newPasswordTestEnv(t)
-	rlPasswordRegisterIP = newFixedWindow(rlPasswordRegisterPerMin, time.Minute)
 
 	for i := 0; i < rlPasswordRegisterPerMin; i++ {
 		rr := registerReq(t, env, map[string]any{})

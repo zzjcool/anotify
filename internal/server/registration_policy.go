@@ -68,7 +68,7 @@ func (h *authHandler) registrationStatus(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	if rateLimited(w, rlRegistrationStatusIP, clientIP(r)) {
+	if rateLimited(w, h.rl.registrationStatusIP, clientIP(r)) {
 		return
 	}
 	mode, err := h.registrationMode(r.Context())

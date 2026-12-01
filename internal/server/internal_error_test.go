@@ -78,14 +78,13 @@ func TestInternalErrorsAreSanitized(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	prevCreate := rlCreate
-	rlCreate = newFixedWindow(1000, time.Minute)
-	t.Cleanup(func() { rlCreate = prevCreate })
-
 	mux := http.NewServeMux()
 	mux.Handle("/v1/keys", &keysHandler{db: db})
 	mux.Handle("/v1/admin/", &adminHandler{db: db})
-	mux.HandleFunc("POST /v1/cli-auth/sessions", (&cliAuthHandler{mgr: auth.NewCliAuthManager(db, 0), db: db}).create)
+	// 建会话限流放宽：本用例断言的是 500 的脱敏，不是限流。
+	tuned := newRateLimiters(Config{})
+	tuned.create = newFixedWindow(1000, time.Minute)
+	mux.HandleFunc("POST /v1/cli-auth/sessions", (&cliAuthHandler{mgr: auth.NewCliAuthManager(db, 0), db: db, rl: tuned}).create)
 	h := accessLog(mux)
 
 	if err := db.Close(); err != nil {

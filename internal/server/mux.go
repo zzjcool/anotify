@@ -268,7 +268,10 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	//
 	// 这些域**不**走资源信封（api-conventions §8.3「保持现有路径与请求体」），所以它们
 	// 的 handler 仍在各自的文件里，本函数只负责挂路由与中间件。
-	authH := &authHandler{svc: authSvc, db: db}
+	// 限速器按实例持有（serverDeps.rl）：测试每个 app 一份，不用再靠 reset 补丁隔离。
+	lims := newRateLimiters(cfg)
+
+	authH := &authHandler{svc: authSvc, db: db, rl: lims}
 	keysH := &keysHandler{keys: authSvc.Keys(), db: db}
 	cliAuthStaticFS := resolveStaticFS(cfg)
 	cliAuthH := &cliAuthHandler{
@@ -277,9 +280,10 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		keysV:    keyValidator,
 		db:       db,
 		staticFS: cliAuthStaticFS,
+		rl:       lims,
 	}
 
-	enrollH := &passkeyEnrollHandler{mgr: enrollMgr, db: db}
+	enrollH := &passkeyEnrollHandler{mgr: enrollMgr, db: db, rl: lims}
 
 	// 自带 agent 二进制（CONTRACT-agent-upgrade §2）：中枢同时是节点的**升级源**。
 	// 文件不存在 = 功能未启用（loadAgentBinary 只 WARN），此时 GET /v1/node/binary
@@ -313,7 +317,6 @@ func NewApp(ctx context.Context, cfg Config) *App {
 
 	{
 		perToken, perIP := cfg.hookRateLimits()
-		configureHookRateLimit(perToken, perIP)
 		slog.Info("hook rate limit configured",
 			"event", "server.hook_rate.configured",
 			"per_min_token", perToken,
@@ -372,6 +375,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		DB: db, Router: router, Sources: sources, Poller: poller, Hub: hub, Sweeper: sweeper,
 		Log: slog.Default(), Now: nowMilli, Session: sessMW, Backpressure: bp.Wrap,
 		Spool:   spool,
+		rl:      lims,
 		display: &nsDisplay{},
 	}
 

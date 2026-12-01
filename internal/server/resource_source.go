@@ -602,7 +602,7 @@ func (a *sourceAPI) previewInline(w http.ResponseWriter, r *http.Request) {
 func (a *sourceAPI) hook(w http.ResponseWriter, r *http.Request) {
 	// 限流放在查 token **之前**：这是唯一免登录写入口，先限流能顺带保护 DB 查询，
 	// 也不给「用响应时间探测 token 是否存在」留窗口（见 ratelimit.go 的 rateLimitedHook）。
-	if rateLimitedHook(w, r) {
+	if rateLimitedHook(w, r, a.d.limits()) {
 		return
 	}
 	if !a.sourcesReady(w) {

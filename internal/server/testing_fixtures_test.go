@@ -116,6 +116,7 @@ type hookTestEnv struct {
 	db   *store.DB
 	mux  http.Handler
 	nsID string
+	deps *serverDeps
 	// capability 是夹具建出的出口能力名（webhook 源的 targets 指向它）。
 	capability string
 }
@@ -161,7 +162,7 @@ func newHookTestEnv(t *testing.T) *hookTestEnv {
 	mux := http.NewServeMux()
 	newSourceAPI(deps).register(mux)
 
-	return &hookTestEnv{db: db, mux: mux, nsID: ns.ID, capability: hookTestCapabilityName}
+	return &hookTestEnv{db: db, mux: mux, nsID: ns.ID, deps: deps, capability: hookTestCapabilityName}
 }
 
 // doAnon 匿名发一次 JSON 请求（hook 入口没有会话：URL 里的 token 就是凭据）。

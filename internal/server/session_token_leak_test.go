@@ -78,7 +78,7 @@ func newSessionLeakEnv(t *testing.T) *sessionLeakEnv {
 		t.Fatalf("create member session: %v", err)
 	}
 
-	authH := &authHandler{svc: svc, db: db}
+	authH := &authHandler{svc: svc, db: db, rl: newRateLimiters(Config{})}
 	adminH := &adminHandler{db: db, svc: svc}
 	sessMW := sm.Middleware
 

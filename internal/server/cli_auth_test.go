@@ -27,11 +27,7 @@ type cliAuthTestEnv struct {
 
 func newCliAuthTestEnv(t *testing.T) *cliAuthTestEnv {
 	t.Helper()
-	// 重置全局限速器（防止跨用例污染）
-	rlCreate = newFixedWindow(rlCreatePerMin, time.Minute)
-	rlByCode = newFixedWindow(rlByCodePerMin, time.Minute)
-	rlByCodeIP = newFixedWindow(rlByCodeIPPerMin, time.Minute)
-	rlQR = newFixedWindow(rlQRPerMin, time.Minute)
+	// 限速器随 handler 走（每个 env 一套），只需把 poll 的节流表清干净。
 	pollG = &pollGuard{last: make(map[string]time.Time)}
 
 	db, err := store.Open(":memory:")
@@ -64,6 +60,7 @@ func newCliAuthTestEnv(t *testing.T) *cliAuthTestEnv {
 		keysV:    keyV,
 		db:       db,
 		staticFS: http.Dir("testdata"), // /agent-login.sh fixture
+		rl:       newRateLimiters(Config{}),
 	}
 	// 创建一个带 agent-login.sh 的临时 testdata 目录
 	t.Cleanup(setupAgentLoginFixture(t))

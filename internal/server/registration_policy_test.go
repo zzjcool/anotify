@@ -9,24 +9,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/store"
 )
 
 // 自助注册策略（#574）的整机判据。
 
-// resetRegistrationRateLimits：httptest 的 RemoteAddr 全是 192.0.2.1，限速器会串味。
-func resetRegistrationRateLimits() {
-	// register/options 与 register 两跳的 IP 维走 rateLimitedWebAuthnRegister（分钟 + 小时两档）。
-	resetWebAuthnRateLimits()
-	rlPasswordRegisterIP = newFixedWindow(rlPasswordRegisterPerMin, time.Minute)
-	rlRegistrationStatusIP = newFixedWindow(rlRegistrationStatusPerMin, time.Minute)
-}
-
 func registrationApp(t *testing.T, mode string) *App {
 	t.Helper()
-	resetRegistrationRateLimits()
+	// 限速器随 app 实例建（NewApp → newRateLimiters），这里天然是新窗口。
 	return newProductionAppWithConfig(t, func(cfg *Config) { cfg.Registration = mode })
 }
 

@@ -26,22 +26,13 @@ type webauthnTestEnv struct {
 	mux http.Handler
 	db  *store.DB
 	svc *auth.Service
-}
-
-// resetWebAuthnRateLimits 按常量重建 Passkey 四个匿名端点的限速器。
-func resetWebAuthnRateLimits() {
-	rlWebAuthnRegisterIP = newFixedWindow(rlWebAuthnRegisterPerMin, time.Minute)
-	rlWebAuthnRegisterIPHour = newFixedWindow(rlWebAuthnRegisterPerIPPerHour, time.Hour)
-	rlWebAuthnLoginIP = newFixedWindow(rlWebAuthnLoginPerMin, time.Minute)
-	rlWebAuthnLoginUser = newFixedWindow(rlWebAuthnLoginUserPerMin, time.Minute)
-	// /v1/auth/register 走的是这档（不是 rlWebAuthnRegisterIP）：不重置的话前一条路由会把它打满。
+	rl  *rateLimiters
 }
 
 func newWebAuthnTestEnv(t *testing.T) *webauthnTestEnv {
 	t.Helper()
-	resetWebAuthnRateLimits()
-	// 用例会改某一维额度（PerDimension 逐维隔离）：收尾重置，否则 -shuffle 下漏给后面的用例。
-	t.Cleanup(resetWebAuthnRateLimits)
+	// 限速器属于这个 env：用例改额度只影响自己（不再需要「改完记得还原」）。
+	lims := newRateLimiters(Config{})
 
 	db, err := store.Open(":memory:")
 	if err != nil {
@@ -59,12 +50,12 @@ func newWebAuthnTestEnv(t *testing.T) *webauthnTestEnv {
 		t.Fatalf("new service: %v", err)
 	}
 
-	authH := &authHandler{svc: svc, db: db}
+	authH := &authHandler{svc: svc, db: db, rl: lims}
 	mux := http.NewServeMux()
 	// 与生产 mux.go 一致：/v1/auth/ 兜底承载四个 Passkey 端点 + 恢复码登录。
 	mux.Handle("/v1/auth/", noStore(http.HandlerFunc(authH.ServeHTTP)))
 
-	return &webauthnTestEnv{mux: mux, db: db, svc: svc}
+	return &webauthnTestEnv{mux: mux, db: db, svc: svc, rl: lims}
 }
 
 func webauthnReq(t *testing.T, env *webauthnTestEnv, method, path string, body any) *httptest.ResponseRecorder {
@@ -108,9 +99,6 @@ func TestWebAuthnAnonEndpoints_AreRateLimited(t *testing.T) {
 			if rt.PerMinIP <= 0 {
 				t.Fatalf("声明里 PerMinIP = %d，匿名路由必须至少有一档 IP 限流", rt.PerMinIP)
 			}
-			// 每条路由前重建限速器：四个匿名端点共享同一个「本机 IP」桶，
-			// 前一条路由打满后，后一条第 1 次就 429（不是限流缺失，是桶没隔离）。
-			resetWebAuthnRateLimits()
 			for i := 1; i <= rt.PerMinIP; i++ {
 				rr := webauthnProbeReq(t, env, rt.Route, fmt.Sprintf("rlprobe%d", i))
 				if rr.Code == http.StatusTooManyRequests {
@@ -248,22 +236,22 @@ func TestAnonAuthRoutes_SessionGatedRefuseAnonymous(t *testing.T) {
 
 // webAuthnDimWindowPtr 返回 (route, dim) 对应的生产限速器变量地址，没有这一维时返回 nil：
 // PerDimension 用它核对「声明」与「handler 到底拿哪个窗口计数」是同一个对象。
-func webAuthnDimWindowPtr(route, dim string) **fixedWindow {
+func webAuthnDimWindowPtr(env *webauthnTestEnv, route, dim string) **fixedWindow {
 	login := strings.HasPrefix(route, "login")
 	switch dim {
 	case "PerMinIP":
 		if login {
-			return &rlWebAuthnLoginIP
+			return &env.rl.webAuthnLoginIP
 		}
-		return &rlWebAuthnRegisterIP
+		return &env.rl.webAuthnRegisterIP
 	case "PerHourIP":
 		if login {
 			return nil
 		}
-		return &rlWebAuthnRegisterIPHour
+		return &env.rl.webAuthnRegisterIPHour
 	case "PerMinUser":
 		if login {
-			return &rlWebAuthnLoginUser
+			return &env.rl.webAuthnLoginUser
 		}
 		return nil
 	}
@@ -301,7 +289,7 @@ func TestWebAuthnAnonEndpoints_PerDimension(t *testing.T) {
 			}
 			t.Run(rt.Route+"/"+dim, func(t *testing.T) {
 				env := newWebAuthnTestEnv(t)
-				self := webAuthnDimWindowPtr(rt.Route, dim)
+				self := webAuthnDimWindowPtr(env, rt.Route, dim)
 				if self == nil {
 					t.Fatalf("声明了 %s=%d，但 %s 这一族路由没有该维度：声明表与实现漂移了", dim, declared, rt.Route)
 				}
@@ -309,12 +297,11 @@ func TestWebAuthnAnonEndpoints_PerDimension(t *testing.T) {
 				if w.limit != declared {
 					t.Fatalf("声明 %s=%d，生产限速器额度 = %d：声明表与实现漂移了", dim, declared, w.limit)
 				}
-				// newWebAuthnTestEnv 会重置所有限速器，放宽必须放在它之后。
 				for _, other := range []string{"PerMinIP", "PerHourIP", "PerMinUser"} {
 					if other == dim {
 						continue
 					}
-					if p := webAuthnDimWindowPtr(rt.Route, other); p != nil {
+					if p := webAuthnDimWindowPtr(env, rt.Route, other); p != nil {
 						*p = newFixedWindow(relaxedLimit, time.Minute)
 					}
 				}
@@ -348,8 +335,8 @@ func TestWebAuthnAnonEndpoints_PerDimension(t *testing.T) {
 // TestWebAuthnLoginUserDim_SameBucketAcrossHops options 与 login 的 username 维必须共用一个桶（任一跳归一化不一致就会把额度拆成两份）。
 func TestWebAuthnLoginUserDim_SameBucketAcrossHops(t *testing.T) {
 	env := newWebAuthnTestEnv(t)
-	rlWebAuthnLoginIP = newFixedWindow(1<<20, time.Minute) // 放宽 IP 维
-	rlWebAuthnLoginUser = newFixedWindow(3, time.Minute)
+	env.rl.webAuthnLoginIP = newFixedWindow(1<<20, time.Minute) // 放宽 IP 维
+	env.rl.webAuthnLoginUser = newFixedWindow(3, time.Minute)
 
 	seq := []struct{ route, user string }{
 		{"login/options", "rlbucket"},

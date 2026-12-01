@@ -26,10 +26,7 @@ type enrollTestEnv struct {
 
 func newEnrollTestEnv(t *testing.T) *enrollTestEnv {
 	t.Helper()
-	// 重置全局限速器
-	rlEnrollLookup = newFixedWindow(rlEnrollLookupPerMin, time.Minute)
-	rlEnrollKnock = newFixedWindow(rlEnrollKnockPerMin, time.Minute)
-	rlEnrollComplete = newFixedWindow(rlEnrollCompletePerMin, time.Minute)
+	// 限速器随 handler 走（每个 env 一套），只需清 poll 的节流表。
 	pollG = &pollGuard{last: make(map[string]time.Time)}
 
 	db, err := store.Open(":memory:")
@@ -60,7 +57,7 @@ func newEnrollTestEnv(t *testing.T) *enrollTestEnv {
 	}
 	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
-	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db}
+	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{})}
 	sessMW := svc.Sessions().Middleware
 
 	mux := http.NewServeMux()

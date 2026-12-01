@@ -26,10 +26,7 @@ type enrollE2EEnv struct {
 
 func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
 	t.Helper()
-	// 重置全局限速器
-	rlEnrollLookup = newFixedWindow(rlEnrollLookupPerMin, time.Minute)
-	rlEnrollKnock = newFixedWindow(rlEnrollKnockPerMin, time.Minute)
-	rlEnrollComplete = newFixedWindow(rlEnrollCompletePerMin, time.Minute)
+	// 限速器随 handler 走（每个 env 一套），只需清 poll 的节流表。
 	pollG = &pollGuard{last: make(map[string]time.Time)}
 
 	db, err := store.Open(":memory:")
@@ -60,8 +57,8 @@ func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
 	}
 	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
-	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db}
-	authH := &authHandler{svc: svc, db: db}
+	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{})}
+	authH := &authHandler{svc: svc, db: db, rl: newRateLimiters(Config{})}
 	sessMW := svc.Sessions().Middleware
 
 	mux := http.NewServeMux()
@@ -100,7 +97,7 @@ func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
 
 	// cli-auth poll 端点（用于 D-C-6 跨 kind guard 测试：passkey 会话不应被 apikey poll 消费）
 	cliAuthMgr := auth.NewCliAuthManager(db, 0)
-	cliAuthH := &cliAuthHandler{mgr: cliAuthMgr, db: db}
+	cliAuthH := &cliAuthHandler{mgr: cliAuthMgr, db: db, rl: newRateLimiters(Config{})}
 	mux.Handle("GET /v1/cli-auth/sessions/{id}/poll", noStore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cliAuthH.poll(w, r, r.PathValue("id"))
 	})))
