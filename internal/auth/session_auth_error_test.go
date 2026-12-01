@@ -66,15 +66,15 @@ func TestSessionMiddlewareDisabledUserIsJSONAuthError(t *testing.T) {
 	_, s := seedSession(t, db, "disabled", true, store.Now()+3600)
 	m := NewSessionManager(db, time.Hour, false)
 
-	code, header, body := runSessionMWHeaders(m, s.ID)
+	code, header, body := runSessionMWHeaders(m, s.Token)
 	if code != http.StatusUnauthorized {
 		t.Fatalf("禁用用户应 401, got %d", code)
 	}
 	if ct := header.Get("Content-Type"); ct != "application/json; charset=utf-8" {
 		t.Fatalf("Content-Type = %q", ct)
 	}
-	if msg := authErrorBody(t, body); msg != "账户已被禁用" {
-		t.Fatalf("error 文案 = %q, want 账户已被禁用", msg)
+	if msg := authErrorBody(t, body); msg != "账户已被禁用，请联系管理员" {
+		t.Fatalf("error 文案 = %q, want 账户已被禁用，请联系管理员", msg)
 	}
 	if header.Get("Set-Cookie") == "" {
 		t.Fatal("禁用用户必须清 Cookie")

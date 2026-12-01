@@ -80,6 +80,9 @@ type Target struct {
 	// Outcomes 是 router 的**结局表快照**（#522，已按本次事件载荷求值过 payload 段，
 	// decision 段留给判决执行时求值）。空 = 不是 router 任务；不进 wire。
 	Outcomes json.RawMessage `json:"-"`
+	// ConcurrencyKey / ConcurrencyPolicy 是业务并发键的展开结果（#807）；空 key = 不串行，不进 wire。
+	ConcurrencyKey    string `json:"-"`
+	ConcurrencyPolicy string `json:"-"`
 	// State ∈ ready / pruned / missing。
 	State string `json:"state"`
 	// Reason / Detail 只在非 ready 时出现，reason 取封闭词表。
@@ -124,16 +127,18 @@ func (p *Plan) Tasks(parentTaskID string) []*store.Task {
 	out := make([]*store.Task, 0, len(ready))
 	for _, t := range ready {
 		task := &store.Task{
-			ID:           store.NewTaskID(),
-			NamespaceID:  p.NamespaceID,
-			TraceID:      p.TraceID,
-			CapabilityID: t.CapabilityID,
-			Capability:   t.Capability,
-			Version:      t.Version,
-			Digest:       t.Digest,
-			Params:       t.Params,
-			Outcomes:     t.Outcomes,
-			Phase:        store.TaskPending,
+			ID:                store.NewTaskID(),
+			NamespaceID:       p.NamespaceID,
+			TraceID:           p.TraceID,
+			CapabilityID:      t.CapabilityID,
+			Capability:        t.Capability,
+			Version:           t.Version,
+			Digest:            t.Digest,
+			Params:            t.Params,
+			Outcomes:          t.Outcomes,
+			Phase:             store.TaskPending,
+			ConcurrencyKey:    t.ConcurrencyKey,
+			ConcurrencyPolicy: t.ConcurrencyPolicy,
 		}
 		if parentTaskID != "" {
 			parent := parentTaskID
@@ -252,6 +257,20 @@ func (r *Router) PlanFromSource(ctx context.Context, src *store.Source, traceID,
 		if oerr != nil {
 			return nil, oerr
 		}
+		// 键与参数同一份载荷；取不到就按 param_missing 剪枝，不建空键任务（#807）。
+		concurrencyKey, _, keyMissing := sourcespec.RenderConcurrencyKey(declared.Concurrency, payload)
+		if len(keyMissing) > 0 {
+			detail := "需要 " + strings.Join(keyMissing, ", ")
+			plan.Targets = append(plan.Targets, prunedTarget(capability, ref, protocol.ReasonParamMissing, detail))
+			plan.Pruned = append(plan.Pruned, Prune{
+				Capability: capability.Name, Reason: protocol.ReasonParamMissing, Detail: detail,
+			})
+			continue
+		}
+		concurrencyPolicy := ""
+		if declared.Concurrency != nil {
+			concurrencyPolicy = declared.Concurrency.EffectivePolicy()
+		}
 		params, prune := PrepareParams(capability.Spec.Params, rendered)
 		if prune != nil {
 			prune.Capability = capability.Name
@@ -273,6 +292,7 @@ func (r *Router) PlanFromSource(ctx context.Context, src *store.Source, traceID,
 			Ref: ref, Capability: capability.Name, Version: capability.Version,
 			Digest: capability.Digest, CapabilityID: capability.ID,
 			Params: params, Outcomes: rawOutcomes, State: StateReady,
+			ConcurrencyKey: concurrencyKey, ConcurrencyPolicy: concurrencyPolicy,
 		})
 	}
 	return plan, nil

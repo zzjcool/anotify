@@ -237,7 +237,7 @@ func TestSessionRevokeInvalidatesCache(t *testing.T) {
 		t.Fatalf("预热后应缓存 1 条, got %d", entries)
 	}
 
-	if err := m.Revoke(s.Token); err != nil {
+	if err := m.RevokeToken(s.Token); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	if entries, _, _ := m.CacheStats(); entries != 0 {

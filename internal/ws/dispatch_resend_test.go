@@ -53,8 +53,18 @@ func TestDispatchResendsAfterReconnect(t *testing.T) {
 	}
 	again := e.reconnect(t, []protocol.HelloInstance{{Slot: intPtr(0)}})
 
-	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
-		t.Fatalf("重连后应补发一次：DispatchOnce = %d, %v", n, err)
+	// 重连后补发要等这个节点重新「可派发」（会话注册与候选读取之间有一拍）：按扫描循环的做法重试，
+	// 断言的是「最终补发一次」，不是「第一次调用就成功」。
+	last := 0
+	if !waitFor(t, 5*time.Second, func() bool {
+		n, err := e.hub.DispatchOnce(context.Background(), 10)
+		if err != nil {
+			t.Fatalf("重连后派发扫描失败：%v", err)
+		}
+		last = n
+		return n == 1
+	}) {
+		t.Fatalf("重连后 5s 内没有补发（最后一次 DispatchOnce = %d）", last)
 	}
 	second := e.expectDispatch(t, again, task.ID)
 	if second.AssignmentID != first.AssignmentID || second.ProposedAttempt != first.ProposedAttempt ||

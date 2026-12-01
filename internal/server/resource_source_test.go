@@ -52,6 +52,9 @@ type sourceResEnv struct {
 // Source 路由表（newSourceAPI(...).register —— 测的是真实注册结果，不是手抄的 pattern）。
 func newSourceResEnv(t *testing.T) *sourceResEnv {
 	t.Helper()
+	// hook 限速是包级单例、按 IP 共享：不重置会被前面的用例打满，合法投递假红 429。
+	rlHookIP = newFixedWindow(defaultHookRatePerIPPerMin, time.Minute)
+	rlHookToken = newFixedWindow(defaultHookRatePerMin, time.Minute)
 	ctx := context.Background()
 
 	dir := t.TempDir()

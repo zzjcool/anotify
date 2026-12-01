@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 1,
+  "defaultArea": "cross",
+  "sharedHotspots": [
+    "internal/store/schema.sql",
+    "internal/store/migrate.go",
+    "internal/server/mux.go",
+    "internal/server/api_deps.go",
+    "api/*.yaml",
+    "scripts/e2e/affected-map.mjs",
+    "scripts/check-comment-density.mjs",
+    "AGENTS.md",
+    ".anotify/modules.json",
+    "go.mod",
+    "go.sum"
+  ],
+  "commonGuards": [
+    "node scripts/check-agents.mjs",
+    "node scripts/check-comment-density.mjs",
+    "node scripts/check-annotations.mjs",
+    "node scripts/check-test-discipline.mjs"
+  ],
+  "modules": [
+    {
+      "area": "store",
+      "agents": "internal/store/AGENTS.md",
+      "paths": [
+        "internal/store/**"
+      ],
+      "verify": [
+        "go test ./internal/store/... -count=1"
+      ],
+      "contractPaths": [
+        "internal/store/schema.sql"
+      ]
+    },
+    {
+      "area": "server",
+      "agents": "internal/server/AGENTS.md",
+      "paths": [
+        "internal/server/**",
+        "cmd/server/**",
+        "internal/api/**",
+        "internal/resultspool/**",
+        "internal/logging/**",
+        "internal/version/**"
+      ],
+      "verify": [
+        "go test ./internal/server/... ./cmd/server/... ./internal/api/... ./internal/resultspool/... -count=1"
+      ],
+      "contractPaths": [
+        "internal/server/mux.go"
+      ]
+    },
+    {
+      "area": "routing",
+      "agents": "internal/route/AGENTS.md",
+      "paths": [
+        "internal/route/**",
+        "internal/source/**",
+        "internal/sourcespec/**",
+        "internal/trigger/**",
+        "internal/schema/**",
+        "internal/lease/**"
+      ],
+      "verify": [
+        "go test ./internal/route/... ./internal/source/... ./internal/sourcespec/... ./internal/trigger/... ./internal/schema/... ./internal/lease/... -count=1"
+      ]
+    },
+    {
+      "area": "playbook",
+      "agents": "internal/playbook/AGENTS.md",
+      "paths": [
+        "internal/playbook/**",
+        "internal/artifact/**",
+        "examples/playbooks/**",
+        "examples/capabilities/**"
+      ],
+      "verify": [
+        "go test ./internal/playbook/... ./internal/artifact/... -count=1",
+        "node scripts/check-examples.mjs"
+      ]
+    },
+    {
+      "area": "node",
+      "agents": "cmd/anode/AGENTS.md",
+      "paths": [
+        "cmd/anode/**",
+        "scripts/install-anode.sh",
+        "web/install-anode.sh"
+      ],
+      "verify": [
+        "go test ./cmd/anode/... -count=1",
+        "make check-anode-skill"
+      ]
+    },
+    {
+      "area": "edge",
+      "agents": "internal/protocol/AGENTS.md",
+      "paths": [
+        "internal/protocol/**",
+        "internal/ws/**"
+      ],
+      "verify": [
+        "go test ./internal/protocol/... ./internal/ws/... -count=1"
+      ]
+    },
+    {
+      "area": "auth",
+      "agents": "internal/auth/AGENTS.md",
+      "paths": [
+        "internal/auth/**",
+        "internal/authn/**"
+      ],
+      "verify": [
+        "go test ./internal/auth/... ./internal/authn/... -count=1"
+      ]
+    },
+    {
+      "area": "api",
+      "agents": "api/AGENTS.md",
+      "paths": [
+        "api/**",
+        "internal/yamldoc/**"
+      ],
+      "verify": [
+        "make contract",
+        "go test ./internal/yamldoc/... -count=1"
+      ]
+    },
+    {
+      "area": "web",
+      "agents": "web-src/AGENTS.md",
+      "paths": [
+        "web-src/**",
+        "web/**",
+        "internal/sitegen/**",
+        "cmd/sitegen/**",
+        "cmd/fe-preview/**"
+      ],
+      "verify": [
+        "make fe",
+        "make check-dist-fresh",
+        "make test-frontend",
+        "make test-frontend-v4"
+      ]
+    },
+    {
+      "area": "e2e",
+      "agents": "scripts/e2e/AGENTS.md",
+      "paths": [
+        "scripts/e2e/**",
+        "cmd/devseed/**"
+      ],
+      "verify": [
+        "make check-affected-map",
+        "make check-e2e-lock"
+      ]
+    }
+  ]
+}

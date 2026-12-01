@@ -249,10 +249,13 @@ func (h *Hub) handleResult(ctx context.Context, sess *Session, f *protocol.TaskR
 				h.log.Warn("superseded result reap failed", "node_id", sess.nodeID,
 					"task_id", f.TaskID, "attempt", f.Attempt, "err", rerr)
 			} else if reaped {
+				// #798：旧一代自己报回结果，就是「这一代已经结束」的回收事实。
+				// 下面仍回否定 ack：不回执节点会把它当成未确认而重放（#791）。
 				h.log.Info("superseded attempt reaped by its own result",
 					"task_id", f.TaskID, "attempt", f.Attempt)
 			}
 		}
+		reason, final := rejectReason(err)
 		h.log.Warn("result rejected", "node_id", sess.nodeID, "task_id", f.TaskID,
 			"attempt", f.Attempt, "reason", reason, "final", final, "err", err)
 		if !final {

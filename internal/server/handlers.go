@@ -25,23 +25,24 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
-// errUnsupportedMediaType 表示「有请求体，但不是 JSON」（#615）。
-//
-// 为什么是具名错误而不是直接写 415：readJSON 拿不到 w，而「怎么回」还取决于调用点
-// （有些 handler 把「解析失败」和「字段缺失」合并成同一个 400 文案）。调用方统一用
-// writeReadJSONErr 翻译，保证 415 只有一种判据。
+const internalErrMsg = api.InternalErrorMessage
+const requestIDHeader = logging.RequestIDHeader
+
+func logInternal(w http.ResponseWriter, err error) {
+	slog.Error("internal error",
+		"event", "server.internal_error",
+		"request_id", w.Header().Get(requestIDHeader),
+		"error", err.Error())
+}
+
+func writeInternal(w http.ResponseWriter, err error) {
+	logInternal(w, err)
+	writeErr(w, http.StatusInternalServerError, internalErrMsg)
+}
+
 var errUnsupportedMediaType = errors.New("unsupported media type: request body must be application/json")
 
-// readJSON 是 **JSON 请求体的唯一解码入口**（#615 写进 AGENTS.md 的硬红线）。
-//
-// 它做两件事：
-//
-//  1. 校验 Content-Type：非 application/json（含 `; charset=utf-8` 变体）一律拒绝。
-//     这一条把「跨站表单 / text/plain 提交」挡在 handler 之外 —— 与 crossOriginGuard
-//     互为冗余的两层（浏览器差异、代理改写让其中一层失效时另一层还在）。
-//  2. 空 body 不校验类型：可选 body 的端点（api/auth.yaml 的 login/options 与
-//     DELETE password）与「无 body 的动作端点」本来就不带 Content-Type。
-//     ContentLength == 0 是确定为空；-1（chunked）无法预判，按有 body 处理。
+// readJSON 校验非空请求体的 Content-Type 为 application/json（#615），是 JSON 解码唯一入口。
 func readJSON(r *http.Request, v any) error {
 	defer r.Body.Close()
 	if r.ContentLength != 0 && !isJSONMediaType(r.Header.Get("Content-Type")) {
@@ -212,11 +213,13 @@ func (h *keysHandler) create(w http.ResponseWriter, r *http.Request) {
 
 func (h *keysHandler) revoke(w http.ResponseWriter, r *http.Request, id string) {
 	uid := auth.UserIDFromContext(r.Context())
-	// 走 KeyManager.RevokeKey 而不是直接 db.RevokeAPIKeyForUser：前者在 DB 写成功后
-	// **同步**让该 key 的验证缓存失效（#227）。直接调 db 会绕过失效 → 被吊销的 key
-	// 还能继续用最多一个缓存 TTL（60s），那是真正的安全回归。
-	if err := h.keys.RevokeKey(id); err != nil {
+	ok, err := h.keys.RevokeKey(uid, id)
+	if err != nil {
 		writeInternal(w, err)
+		return
+	}
+	if !ok {
+		writeErr(w, 404, "Key 不存在")
 		return
 	}
 	slog.Info("key revoked",

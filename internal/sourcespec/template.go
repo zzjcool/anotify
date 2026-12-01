@@ -215,6 +215,45 @@ func validPathSegment(seg string) bool {
 	return true
 }
 
+const maxConcurrencyKeyLen = 256
+
+func validateTargetConcurrency(c *TargetConcurrency, field string) []Cause {
+	if c == nil {
+		return nil
+	}
+	var causes []Cause
+	key := strings.TrimSpace(c.Key)
+	if key == "" {
+		causes = append(causes, Cause{Field: field + ".key", Reason: CauseReasonValueInvalid, Message: "不能为空"})
+	} else if len(key) > maxConcurrencyKeyLen {
+		causes = append(causes, Cause{Field: field + ".key", Reason: CauseReasonValueInvalid,
+			Message: fmt.Sprintf("超过 %d 个字符", maxConcurrencyKeyLen)})
+	} else if _, err := parseTemplateWith(key, payloadRoots); err != nil {
+		causes = append(causes, Cause{Field: field + ".key", Reason: CauseReasonValueInvalid, Message: err.Error()})
+	}
+	if policy := strings.TrimSpace(c.Policy); policy != "" && !ValidPolicy(policy) {
+		causes = append(causes, Cause{Field: field + ".policy", Reason: CauseReasonValueInvalid,
+			Message: "可选：skip / queue / cancel_in_progress"})
+	}
+	return causes
+}
+
+// RenderConcurrencyKey 展开业务并发键；引用取不到时 missing 非空（调用方按 param_missing 剪枝，#807）。
+func RenderConcurrencyKey(c *TargetConcurrency, payload map[string]any) (string, bool, []string) {
+	if c == nil {
+		return "", false, nil
+	}
+	rendered, ok := renderString(c.Key, renderRoots{payloadRoot: payload})
+	if !ok {
+		return "", true, []string{"concurrency.key"}
+	}
+	key := strings.TrimSpace(fmt.Sprint(rendered))
+	if key == "" || key == "<nil>" {
+		return "", true, []string{"concurrency.key"}
+	}
+	return key, true, nil
+}
+
 // RenderParams 按一条载荷求值 target 参数模板：params 只含取得到的项，missing 是失败参数名
 // （升序去重）。缺任何引用的参数整条丢弃（调用方留 param_missing 剪枝痕）。类型规则：整个值**恰好只有一个引用** → 保留原类型；其余 → 字符串拼接。
 func RenderParams(target Target, payload map[string]any) (map[string]any, []string) {

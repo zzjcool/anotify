@@ -62,7 +62,8 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	if rateLimited(w, rlPasskeyRegisterIP, clientIP(r)) {
+	// 注册两跳共用 IP 维（分钟 + 小时）：只挂分钟档时慢速刷永远打不到上限（#618）。
+	if rateLimitedWebAuthnRegister(w, r) {
 		return
 	}
 	if !h.registrationGate(w, r) {
@@ -94,7 +95,8 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	if rateLimited(w, rlPasskeyRegisterIP, clientIP(r)) {
+	// 注册两跳共用 IP 维（分钟 + 小时）：只挂分钟档时慢速刷永远打不到上限（#618）。
+	if rateLimitedWebAuthnRegister(w, r) {
 		return
 	}
 	if !h.registrationGate(w, r) {
@@ -166,7 +168,14 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 		opts, err = h.svc.BeginDiscoverableLogin(req.Token)
 	}
 	if err != nil {
-		writeErr(w, 400, auth.UserMessage(err))
+		switch {
+		case errors.Is(err, auth.ErrUserNotFound), errors.Is(err, auth.ErrNoPasskey),
+			errors.Is(err, auth.ErrAccountDisabled), errors.Is(err, auth.ErrLoginUserUnavailable):
+			writeErr(w, 400, auth.UserMessage(err))
+		default:
+			// 未预料到的错误（库层故障等）保持 500：降级成 4xx 会把产品 bug 藏起来。
+			writeInternal(w, err)
+		}
 		return
 	}
 	writeJSON(w, 200, opts)
@@ -216,7 +225,7 @@ func (h *authHandler) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c, err := r.Cookie(auth.SessionCookieName); err == nil {
-		if rerr := h.svc.Sessions().Revoke(c.Value); rerr != nil {
+		if rerr := h.svc.Sessions().RevokeToken(c.Value); rerr != nil {
 			// 不能把 500 抛给用户（Cookie 已经要清了，抛错只会让前端卡在“点了没反应”），
 			// 但**绝不能静默吞**：会话行还在库里，谁拿到那个 Cookie 值谁就还能继续用。
 			// 留 Error 级证据让运维能发现（#241 审查发现）。
@@ -278,15 +287,15 @@ type sessionOut struct { // 会话列表的对外投影（#587）：id 是公开
 	Current    bool   `json:"current"`
 }
 
-func toSessionOut(s *store.Session, cookieID string) sessionOut {
+func toSessionOut(s *store.Session, cookieToken string) sessionOut {
 	return sessionOut{
-		ID:         auth.SessionPublicID(s.ID),
+		ID:         s.ID,
 		UserID:     s.UserID,
 		DeviceName: s.DeviceName,
 		CreatedAt:  s.CreatedAt,
 		ExpiresAt:  s.ExpiresAt,
 		LastSeen:   s.LastSeen,
-		Current:    cookieID != "" && s.ID == cookieID,
+		Current:    cookieToken != "" && s.TokenHash == auth.HashSessionToken(cookieToken),
 	}
 }
 
@@ -363,12 +372,12 @@ func (h *authHandler) sessionsItem(w http.ResponseWriter, r *http.Request) { // 
 	}
 	list, err := h.svc.Sessions().ListByUser(uid)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	var target *store.Session
 	for _, s := range list {
-		if auth.SessionPublicID(s.ID) == pub {
+		if s.ID == pub {
 			target = s
 			break
 		}
@@ -378,10 +387,10 @@ func (h *authHandler) sessionsItem(w http.ResponseWriter, r *http.Request) { // 
 		return
 	}
 	if err := h.svc.Sessions().Revoke(target.ID); err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
-	if sessionCookieID(r) == target.ID {
+	if tok := sessionCookieID(r); tok != "" && auth.HashSessionToken(tok) == target.TokenHash {
 		h.svc.Sessions().ClearCookie(w)
 	}
 	slog.Info("session revoked",
@@ -607,48 +616,18 @@ func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id s
 		writeErr(w, 401, "未登录")
 		return
 	}
-	// 越权与不存在同一个结果（404），不泄露凭证存在性。
+	// 归属、最后一种登录方式与删除必须在**同一个**写事务里（#609 A）：拆开时两个并发
+	// DELETE 各自都看到「还剩别人」→ 都 200 → 账号失去全部登录方式。store 里已有该护栏。
 	err := h.svc.DeletePasskeyGuarded(id, uid)
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, "凭证不存在")
 		return
-	}
-	// 删的是最后一个凭证时，必须确认还有另一种登录方式（已设置密码），否则删完只能靠恢复码兜底。
-	list, err := h.svc.ListPasskeys(uid)
-	if err != nil {
-		writeInternal(w, err)
+	case errors.Is(err, store.ErrLastCredential):
+		writeErr(w, 409, "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。")
 		return
-	}
-	if len(list) <= 1 {
-		// 不变量：每个账号至少保留一种登录方式（≥1 Passkey **或**已设置密码）。老实现无条件拒删
-		// 最后一个 Passkey，现在密码也是合法登录方式，所以「有密码」时必须放行；fail-closed 处理。
-		allowed := false
-		st, perr := h.svc.PasswordStatus(uid)
-		switch {
-		case perr != nil:
-			slog.Warn("passkey delete blocked: last credential and password status unreadable",
-				"event", "auth.passkey.delete_last_blocked",
-				"user_id", uid,
-				"passkey_id", id,
-				"error", perr.Error(),
-			)
-		case st == nil || !st.HasPassword:
-			slog.Warn("passkey delete blocked: last credential and no password",
-				"event", "auth.passkey.delete_last_blocked",
-				"user_id", uid,
-				"passkey_id", id,
-			)
-		default:
-			allowed = true
-		}
-		if !allowed {
-			writeErr(w, 409, "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。")
-			return
-		}
-	}
-	if err := h.svc.DeletePasskey(id); err != nil {
+	default:
 		writeInternal(w, err)
 		return
 	}
@@ -843,7 +822,7 @@ func (h *authHandler) passwordRemove(w http.ResponseWriter, r *http.Request, uid
 		return
 	}
 	if err := h.svc.RemovePassword(uid, req.CurrentPassword); err != nil {
-		if errors.Is(err, auth.ErrLastAuthMethod) {
+		if errors.Is(err, auth.ErrLastCredential) {
 			writeErr(w, 409, err.Error())
 			return
 		}

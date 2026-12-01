@@ -96,10 +96,10 @@
   .wg-step[data-state="done"] { color: var(--muted); }
   .wg-step-n { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; border: 1px solid var(--line); border-radius: var(--r-full); background: var(--surface-2); font-size: 11px; font-variant-numeric: tabular-nums; }
   .wg-step[aria-current="step"] .wg-step-n { border-color: var(--accent); color: var(--accent); }
-  .wg-step[data-state="done"] .wg-step-n { border-color: var(--success); color: var(--success); }
+  .wg-step[data-state="done"] .wg-step-n { border-color: var(--success); color: var(--pill-success-fg); }
   .wg-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .wg-row .input { flex: 1; min-width: 0; }
-  .wg-ok { color: var(--success); font-weight: 700; }
+  .wg-ok { color: var(--pill-success-fg); font-weight: 700; }
   .wg-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
   .wg-legend { margin-bottom: 8px; }
   .wg-opts { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -109,7 +109,7 @@
   .wg-opt-mark { flex: none; color: var(--accent); font-size: 11px; }
   .wg-cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
   .wg-wait { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.5; color: var(--muted); }
-  .wg-wait.is-online { color: var(--success); }
+  .wg-wait.is-online { color: var(--pill-success-fg); }
   .wg-spin { width: 14px; height: 14px; flex: none; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: var(--r-full); animation: wg-spin 900ms linear infinite; }
   .wg-wait.is-online .wg-spin, .wg-wait.is-timeout .wg-spin { animation: none; border-color: currentColor; }
   @keyframes wg-spin { to { transform: rotate(360deg); } }
@@ -379,8 +379,10 @@
     $('reg-open-node').hidden = true; $('reg-wait-note').hidden = true;
     pollTick(pollSeq);
   }
-  const showToken = (name, token) => {
+  let regEpoch = 0;
+  const showToken = (name, token, epoch) => {
     if (typeof token !== 'string' || !token) throw new Error('Invalid NodeToken response');
+    if (epoch !== undefined && epoch !== regEpoch) return;
     $('register-panel').hidden = true; $('reg-result').hidden = false;
     $('reg-token').textContent = token;
     $('reg-yaml').textContent = manualYaml(name, token);
@@ -391,6 +393,7 @@
     startPoll(name);
   };
   const clearToken = () => {
+    regEpoch += 1;
     stopPoll(); pollName = '';
     $('reg-token').textContent = ''; $('reg-yaml').textContent = ''; $('reg-bootstrap').textContent = '';
     $('reg-install').textContent = 'anode install'; $('reg-serve').textContent = 'anode serve';
@@ -417,7 +420,7 @@
   $('reg-submit').onclick = async () => {
     const name = $('reg-name').value.trim();
     if (!NAME_RE.test(name)) { paintName(); return; }
-    REG_BUSY = true; $('reg-submit').disabled = true; clearToken();
+    REG_BUSY = true; $('reg-submit').disabled = true; clearToken(); const epoch = regEpoch;
     message('reg-error', t('wizard_creating'));
     try {
       const namespaces = REG_NS.slice(), key = namespaces.join(',');
@@ -428,8 +431,9 @@
       const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST');
       if (response.kind !== 'NodeToken' || response.node?.name !== name) throw new Error('Invalid NodeToken response');
       message('reg-error', '');
-      showToken(name, response.token); await loadNodes();
+      showToken(name, response.token, epoch); await loadNodes();
     } catch (e) {
+      clearToken();
       if (e.status === 409 && e.reason === 'AlreadyExists') message('reg-error', t('wizard_name_taken').replace('{name}', name), true);
       else message('reg-error', errorText(e), true);
     } finally { REG_BUSY = false; paintName(); }

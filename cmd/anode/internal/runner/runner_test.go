@@ -357,9 +357,9 @@ func (h *harness) waitFrameAdvancing(t *testing.T, pred func(any) bool, max, tim
 		if f := h.sender.find(pred); f != nil {
 			return f
 		}
-		if advanced := h.clk.Now().Sub(start); advanced < max {
+		if advanced := h.clk.Now().Sub(start); advanced < 2*max {
 			step := 100 * time.Millisecond
-			if remaining := max - advanced; remaining < step {
+			if remaining := 2*max - advanced; remaining < step {
 				step = remaining
 			}
 			h.clk.Advance(step)

@@ -144,14 +144,12 @@ func (r *Router) DispatchOutcome(ctx context.Context, task *store.Task) error {
 	return nil
 }
 
-// DispatchTerminal 是终态后置动作的唯一入口：成功走结局表（#522），失败/放弃走兜底事实（#700）。
-//
-// 结果回报、停止任务、租约巡检的补偿都走这里，所以「哪条链断了」只有一个判据。
+// DispatchTerminal 是终态后置动作的唯一入口：成功走结局表，失败/放弃/取消走兜底（#522/#700/#801）。
 func (r *Router) DispatchTerminal(ctx context.Context, task *store.Task) error {
 	if task == nil {
 		return nil
 	}
-	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned {
+	if task.Phase == store.TaskFailed || task.Phase == store.TaskAbandoned || task.Phase == store.TaskCancelled {
 		return r.DispatchFailure(ctx, task)
 	}
 	if len(task.Outcomes) == 0 {

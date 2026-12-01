@@ -22,6 +22,9 @@ spec:
       branch:  { type: string }
       findings: { type: string }
       outcome: { type: string }
+      area: { type: string }
+      areas: { type: string }
+      touchesShared: { type: boolean }
   next:
     - '{{values.project}}-record'
     - '{{values.project}}-fix'
@@ -51,6 +54,9 @@ spec:
         round=${ANOTIFY_PARAM_ROUND:-1}
         pr=${ANOTIFY_PARAM_PR:-}
         branch=${ANOTIFY_PARAM_BRANCH:-}
+        area=${ANOTIFY_PARAM_AREA:-}
+        areas=${ANOTIFY_PARAM_AREAS:-$area}
+        touches_shared=${ANOTIFY_PARAM_TOUCHESSHARED:-false}
         round_limit=${ROUND_LIMIT:-3}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
@@ -92,7 +98,14 @@ spec:
           esac
         }
 
-        cd "$repo_dir"
+        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-review-$issue.XXXXXX")
+        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        trap cleanup EXIT
+        git -C "$repo_dir" fetch --prune origin
+        head_sha=$(gh pr view "$pr" --repo "$repo" --json headRefOid -q .headRefOid 2>/dev/null || true)
+        [ -n "$head_sha" ] || head_sha="origin/${branch:-$BASE_BRANCH}"
+        git -C "$repo_dir" worktree add --detach "$wt" "$head_sha"
+        cd "$wt"
 
         set +e
         ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
@@ -118,7 +131,12 @@ spec:
         findings=$(jq -r '.findings // ""' "$verdict")
         if [ "$round" -lt "$round_limit" ]; then
           gh issue comment "$issue" --repo "$repo" --body "review（第 $round 轮）未通过，findings 见上一条评论或本条：${findings:-review 未通过}"
-          anode emit '{{values.project}}-fix' --id review-fix --data "{\"repo\":\"$repo\",\"issue\":$issue,\"round\":$round,\"pr\":\"$pr\",\"branch\":\"$branch\"}"
+          jq -n --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+            --arg pr "$pr" --arg branch "$branch" --arg area "$area" --arg areas "$areas" \
+            --arg findings "$findings" --argjson touchesShared "${touches_shared:-false}" \
+            '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, findings: $findings, touchesShared: $touchesShared}' \
+            > "$art_dir/emit.json"
+          anode emit '{{values.project}}-fix' --id review-fix --data-file "$art_dir/emit.json"
           exit 0
         fi
         anode emit '{{values.project}}-record' --id review-escalate --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"escalate\",\"pr\":\"$pr\"}"

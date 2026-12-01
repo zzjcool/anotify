@@ -1,28 +1,5 @@
 #!/usr/bin/env node
-/* SUITE: lang_hint — language hint banner (progressive enhancement)
- *
- * Verifies the language hint banner per lang-hint-requirements.md §8 ACs.
- * The banner is pure client-side: it detects navigator.language mismatch
- * and shows a dismissible top bar linking to the same page in the detected
- * language. No redirect, no build-time DOM.
- *
- * AC coverage:
- *   AC-1   matching language → no banner (zh-CN browser on zh-CN page, etc.)
- *   AC-2   mismatch + supported → banner shown in target language text
- *   AC-3   unsupported language (fr, ko) → no banner
- *   AC-4   traditional Chinese prefix-match (zh-TW → zh-CN target per coordinator ruling)
- *   AC-5   click action navigates to same page in target lang, query+hash preserved
- *   AC-6   关掉后记住（本机 localStorage）：刷新不再弹；清掉记忆后再弹
- *   AC-12  一个会话只提示一次；在**当前语言**上表态（菜单 / 「保持」）也算表态
- *   AC-7   build-time HTML has zero banner markup (crawler/SEO safe)
- *   AC-9   mobile 390/360/320 viewport: no overflow, 三个控件不被裁切
- *   scope  全站生效：keys/events 等工作台页也弹（不再只 login/index）
- *   AC-11  横幅滚出视口后侧栏与顶栏重新对齐（F8 不复发）
- *
- * NOTE on copy: banner text follows lang-hint-design.md §6.2, not requirements §5.1.
- *
- * Red line: this suite reports product bugs; it never weakens assertions.
- */
+/* SUITE: lang_hint — language hint banner (progressive enhancement) */
 import { chromium } from "playwright-core";
 import * as H from "../lib/harness.mjs";
 

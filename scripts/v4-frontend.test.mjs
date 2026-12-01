@@ -429,9 +429,11 @@ test("v3 的 namespaceId 补参逻辑已删除：api 原样请求，不加 query
 	A.saveScope({ namespace: "default" });
 
 	await A.api("/v1/sources");
-	assert.equal(calls.length, 1, "scope 已确定时不该再拉 /v1/namespaces");
-	assert.equal(calls[0].path, "/v1/sources", "不得再自动补 namespaceId query");
-	assert.equal(calls[0].init.credentials, "include");
+	// api() 先过一次登录闸（401 提前跳登录，meGate 每页只探一次）；但它**不该**再拉 /v1/namespaces。
+	assert.deepEqual(calls.map((c) => c.path), ["/v1/auth/me", "/v1/sources"], "scope 已确定时不该再拉 /v1/namespaces");
+	const src = calls[calls.length - 1];
+	assert.equal(src.path, "/v1/sources", "不得再自动补 namespaceId query");
+	assert.equal(src.init.credentials, "include");
 
 	assert.equal(A.withScope, undefined, "withScope 兼容层必须已删除");
 	assert.equal(A.NS_PATHS, undefined, "NS_PATHS 兼容层必须已删除");
@@ -527,7 +529,7 @@ test("nsApi 空 scope：先 GET /v1/namespaces（envelope，取 default）再 GE
 
 	assert.deepEqual(
 		calls.map((c) => c.path),
-		["/v1/namespaces", "/v1/namespaces/default/capabilities"],
+		["/v1/namespaces", "/v1/auth/me", "/v1/namespaces/default/capabilities"],
 		"必须先引导 scope，再请求 ns 路径",
 	);
 	assert.equal(calls[0].init.credentials, "include");
@@ -577,6 +579,7 @@ test("nsList 空 scope：先引导 scope 再取严格列表，返回 {items,warn
 	const out = await A.nsList("sources");
 	assert.deepEqual(calls.map((c) => c.path), [
 		"/v1/namespaces",
+		"/v1/auth/me",
 		// 显式 limit=500：#377 分页缺省 50，nsList 的调用方要的是整份列表去计数/建图。
 		"/v1/namespaces/default/sources?limit=500",
 	]);
@@ -598,7 +601,7 @@ test("ready() = ensureScope：空 scope 时拉一次命名空间列表并写入 
 	assert.equal(A.readScope().namespace, undefined);
 	const scope = await A.ready();
 	assert.equal(plain(scope).namespace, "default");
-	assert.deepEqual(calls.map((c) => c.path), ["/v1/namespaces"]);
+	assert.deepEqual(calls.map((c) => c.path), ["/v1/auth/me", "/v1/namespaces"]);
 });
 
 /* ------------------------------------------------------------------ *
@@ -1348,7 +1351,7 @@ const TASK_RES = {
 				phase: "Failed",
 				startedAt: "t1",
 				finishedAt: "t2",
-				reason: "lease_expired",
+				reclaimReason: "lease_expired",
 			},
 		],
 	},
@@ -1386,7 +1389,7 @@ test("model.task：phase 小写、waitingReason/attempt/envDiagnostics 只名字
 	assert.equal(m.result.error.message, "y");
 	assert.equal(m.attempts[0].attempt, 1);
 	assert.equal(m.attempts[0].phase, "failed");
-	assert.equal(m.attempts[0].reason, "lease_expired");
+	assert.equal(m.attempts[0].reclaimReason, "lease_expired", "attempt 的回收原因字段是 reclaimReason（api/resource.yaml）");
 
 	const empty = plain(A.model.task({}));
 	assert.equal(empty.phase, null);
@@ -2411,8 +2414,8 @@ test("mock: edges / deployments 是只读投影（无 port/priority）；trace �
 
 	const trace = await req("/v1/namespaces/default/traces/trace_mock_t1");
 	assert.equal(trace.status, 200);
-	assert.equal(trace.body.kind, "Trace");
-	assert.equal(trace.body.traceUID, "trace_mock_t1");
+	// TraceView 是读模型：api/events.yaml 明确没有 apiVersion/kind/metadata/traceUID 自述字段。
+	assert.deepEqual(Object.keys(trace.body).sort(), ["events", "pruned", "tasks"]);
 	assert.ok(trace.body.tasks.length >= 5);
 	assert.ok(trace.body.events.length >= 3);
 	assert.equal(trace.body.pruned[0].reason, "param_schema");
@@ -2463,7 +2466,8 @@ test("mock: 真正没实现的新接口仍是 501 + 既有 warn 文案（e2e 门
 	sandbox.console = Object.assign({}, console, {
 		warn: (...args) => warns.push(args.join(" ")),
 	});
-	const res = await req("/v1/orphans?namespace=default");
+	// 用一个**确实没有**实现的路由：/v1/orphans 已经实现了（孤儿任务页），不能当反例。
+	const res = await req("/v1/mock-unimplemented-probe?namespace=default");
 	assert.equal(res.status, 501);
 	assert.ok(
 		warns.some((w) => w.includes("mock 未实现")),
@@ -3340,8 +3344,9 @@ test("F2b2 Task facts: waiting preserves attempt, dual revisions, masked env/att
   assert.equal('installedFrom' in task.status, false, 'Task wire never defines provenance');
   const model = plain(A.model.task(task));
   assert.equal('installedFrom' in model, false, 'Do not invent Task provenance or a fallback lookup');
-  assert.equal(model.attempts[0].namespaceVarsRevision, '11');
-  assert.equal(model.attempts[0].instanceId, 7);
+  // TaskAttempt（api/resource.yaml）不定义这两个字段：模型不许把它们凭空投影出去。
+  assert.equal('namespaceVarsRevision' in model.attempts[0], false, 'Do not invent attempt.namespaceVarsRevision');
+  assert.equal('instanceId' in model.attempts[0], false, 'Do not invent attempt.instanceId');
   assert.equal(JSON.stringify(model).includes('never-display-secret'), false);
   const cancel = await req(url + '/cancel', { method: 'POST', body: '{}' });
   assert.equal(cancel.body.status.phase, 'cancelled');
@@ -5995,10 +6000,11 @@ test('G1 M3 condition provenance masks a private versioned-next derived name wit
 });
 
 // F3b2a locale registrations and aggregate anti-degeneration (original 141 retained).
-test('F3b2a both locale suites register all twenty-two pages in each of four languages and retained interactions', async () => {
+test('F3b2a both locale suites register all twenty-four pages in each of four languages and retained interactions', async () => {
   const { casesFor, pageBatches } = await import('./e2e/fixtures/f3/f3-i18n-cases.mjs');
   const { PAGES, LANGS } = await import('./e2e/fixtures/f3/f3-driver.mjs');
-  assert.equal(pageBatches.flat().length, 22);
+  // 页面集新增 orphans（孤儿任务）与 release（安装详情）：快照跟着 PAGES 走，删页即红。
+  assert.equal(pageBatches.flat().length, 24);
   for (const suite of ['i18n', 'i18n_coverage']) {
     const cases = casesFor(suite); assert.equal(new Set(cases.map(x => x.id)).size, cases.length);
     for (const lang of LANGS) {
@@ -6162,12 +6168,12 @@ test('L1 actual login controller boots only valid canonical200 sessions through 
   }
 });
 
-// F3b2b: last two suites — truthful 352-view registry, retained UX19–23 and
+// F3b2b: last two suites — truthful 384-view registry, retained UX19–23 and
 // aggregate rules that cannot be satisfied by a partial or retried run.
-test('F3b2b ui_shift registers every one of the 352 page views exactly once with an anonymous login view', async () => {
+test('F3b2b ui_shift registers every one of the 384 page views exactly once with an anonymous login view', async () => {
   const { casesFor, registeredViews } = await import('./e2e/fixtures/f3/f3-ui-cases.mjs');
   const { PAGES, LANGS, THEMES, VIEWPORTS, KEY_PAGES, MATRIX_VIEWS } = await import('./e2e/fixtures/f3/f3-ui-helper.mjs');
-  assert.deepEqual(PAGES.map(x => x), ['admin','capabilities','capability','cli-auth','docs','events','index','keys','login','message','namespace','namespaces','node','nodes','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace']);
+  assert.deepEqual(PAGES.map(x => x), ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','message','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace']);
   assert.deepEqual(LANGS.map(x => x), ['zh-CN','en','ja','es']);
   assert.deepEqual(THEMES.map(x => x), ['light','dark']);
   assert.deepEqual(Object.keys(VIEWPORTS), ['desktop','mobile']);
@@ -6176,13 +6182,13 @@ test('F3b2b ui_shift registers every one of the 352 page views exactly once with
   assert.equal(new Set(cases.map(x => x.id)).size, cases.length, 'unique registered ids');
   const grid = cases.filter(x => x.kind === 'grid');
   const cells = grid.flatMap(c => c.pages.map(page => [page, c.lang, c.theme, c.viewport].join('|')));
-  assert.equal(cells.length, MATRIX_VIEWS, '352 registered matrix views');
-  assert.equal(new Set(cells).size, 352, 'no duplicated page/lang/theme/viewport cell');
+  assert.equal(cells.length, MATRIX_VIEWS, '384 registered matrix views');
+  assert.equal(new Set(cells).size, 384, 'no duplicated page/lang/theme/viewport cell');
   for (const lang of LANGS) for (const theme of THEMES) for (const viewport of Object.keys(VIEWPORTS)) {
     const slice = grid.filter(c => c.lang === lang && c.theme === theme && c.viewport === viewport);
     assert.deepEqual(slice.flatMap(c => c.pages).sort(), PAGES.slice().sort(), `complete page coverage for ${lang}/${theme}/${viewport}`);
   }
-  assert.equal(registeredViews('ui_shift').matrix, 352);
+  assert.equal(registeredViews('ui_shift').matrix, 384);
   // login is a genuine guest form view in the matrix (no session), and never a duplicate of index.
   const loginViews = grid.filter(c => c.pages.includes('login')).length;
   assert.equal(loginViews, 16, 'login is registered in all sixteen lang/theme/viewport combinations');
@@ -6850,7 +6856,11 @@ test('S1 namespace switcher marks only DTO text leaves, not loading or empty UI,
   for (const lang of ['zh-CN', 'en', 'ja', 'es']) for (const populated of [true, false]) {
     let resolveNamespaces;
     const pending = new Promise(resolve => { resolveNamespaces = resolve; });
-    const run = loadAnotify({ fetch: async url => url === '/v1/namespaces' ? pending : jsonResponse({ error: 'unauthorized' }, 401) });
+    // 切换器先过登录闸（401 就不渲染，见 mountNamespaceSwitcher 的 giveUp），
+    // 所以这个存根必须让 /v1/auth/me 成功。
+    const run = loadAnotify({ fetch: async url => url === '/v1/namespaces' ? pending
+      : url === '/v1/auth/me' ? jsonResponse({ id: 'usr_1', username: 'u', role: 'member' })
+        : jsonResponse({ error: 'unauthorized' }, 401) });
     const doc = run.sandbox.document, ids = new Map(), timers = [];
     doc.documentElement.lang = lang;
     doc.createElement = tag => {
@@ -7211,7 +7221,8 @@ for (const synthetic of [true, false]) {
     const response = doc.responses.at(-1);
     assert.equal(response.documentId, doc.documentId);
     assert.equal(response.httpStatus, 200);
-    assert.equal(response.response.kind, 'Trace');
+    // TraceView 是读模型：契约上没有 kind（api/events.yaml · TraceView）。
+    assert.equal(response.response.kind == null, true, 'TraceView is an assembly, not a resource');
     assert.equal(response.response.tasks.count, 7);
     assert.equal(response.response.tasks.items[0].metadata.name, 'tsk_mock_1');
     assert.ok(response.parsedAtMs <= response.returnAtMs);

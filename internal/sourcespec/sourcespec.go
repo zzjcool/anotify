@@ -59,7 +59,39 @@ type Target struct {
 	// Match 是条件派：不填 = 恒命中（现状）；写了任意一组（types / all / any）就按它判。
 	Match *Match `json:"match,omitempty"`
 	// Outcomes 是 router 的结局表（#522）：非空 = 只判断、只选一个结局名，平台按表执行。
-	Outcomes map[string][]OutcomeAction `json:"outcomes,omitempty"`
+	Outcomes    map[string][]OutcomeAction `json:"outcomes,omitempty"`
+	Concurrency *TargetConcurrency         `json:"concurrency,omitempty"`
+}
+
+const (
+	// PolicySkip：同键在飞时这次不建任务，留 concurrency_active 剪枝痕。
+	PolicySkip = "skip"
+	// PolicyQueue：照建任务，等前一条 trace 结束后才可派发。
+	PolicyQueue = "queue"
+	// PolicyCancelInProgress：在飞的同键执行被这次顶替。
+	PolicyCancelInProgress = "cancel_in_progress"
+)
+
+// TargetConcurrency 是业务并发声明：Key 是模板，投递时展开；Policy 省略 = skip（#807）。
+type TargetConcurrency struct {
+	Key    string `json:"key"`
+	Policy string `json:"policy,omitempty"`
+}
+
+func (c *TargetConcurrency) EffectivePolicy() string {
+	if c == nil || strings.TrimSpace(c.Policy) == "" {
+		return PolicySkip
+	}
+	return c.Policy
+}
+
+// ValidPolicy 报告策略是否在封闭集合里。
+func ValidPolicy(policy string) bool {
+	switch policy {
+	case PolicySkip, PolicyQueue, PolicyCancelInProgress:
+		return true
+	}
+	return false
 }
 
 // OutcomeAction 是 outcomes 表里的一条动作；capability 必须是 `spec.next` 里的下游。params 模板可写 `$(payload.路径)`（建任务时求值）与 `$(decision.路径)`（判决执行时求值）。

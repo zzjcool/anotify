@@ -26,6 +26,127 @@ import (
 // 重复投递在有效窗口内返回**第一次**持久化的 receipt 字节（first=false），
 // 不建新任务、不占新窗、也绝不第二次查询当前可变资源重算回执。
 
+type concurrencyAction struct {
+	kind          int
+	activeTrace   string
+	activeTaskIDs []string
+}
+
+const (
+	concurrencyPass = iota
+	concurrencySkip
+	concurrencyQueue
+	concurrencyCancel
+)
+
+func concurrencyActionOn(ctx context.Context, ex queryExec, namespaceID, key, policy string) (concurrencyAction, error) {
+	if policy == "" {
+		policy = sourcespecPolicySkip
+	}
+	rows, err := ex.queryContext(ctx,
+		`SELECT id, trace_id, phase, waiting_reason FROM tasks
+		  WHERE namespace_id = ? AND concurrency_key = ?
+		    AND phase NOT IN ('succeeded', 'failed', 'cancelled', 'abandoned')`,
+		namespaceID, key)
+	if err != nil {
+		return concurrencyAction{}, fmt.Errorf("concurrency key %q: %w", key, err)
+	}
+	defer rows.Close()
+	var action concurrencyAction
+	queued := false
+	for rows.Next() {
+		var id, traceID, phase, waiting string
+		if serr := rows.Scan(&id, &traceID, &phase, &waiting); serr != nil {
+			return concurrencyAction{}, fmt.Errorf("concurrency key %q: scan: %w", key, serr)
+		}
+		action.activeTaskIDs = append(action.activeTaskIDs, id)
+		if action.activeTrace == "" {
+			action.activeTrace = traceID
+		}
+		if waiting == WaitingForPredecessor {
+			queued = true
+		}
+		_ = phase
+	}
+	if err := rows.Err(); err != nil {
+		return concurrencyAction{}, fmt.Errorf("concurrency key %q: %w", key, err)
+	}
+	if len(action.activeTaskIDs) == 0 {
+		return concurrencyAction{kind: concurrencyPass}, nil
+	}
+	switch policy {
+	case sourcespecPolicyQueue:
+		if queued {
+			return concurrencyAction{kind: concurrencyPass}, nil
+		}
+		action.kind = concurrencyQueue
+	case sourcespecPolicyCancel:
+		action.kind = concurrencyCancel
+	default:
+		action.kind = concurrencySkip
+	}
+	return action, nil
+}
+
+const (
+	sourcespecPolicySkip   = "skip"
+	sourcespecPolicyQueue  = "queue"
+	sourcespecPolicyCancel = "cancel_in_progress"
+)
+
+func stopTaskOn(ctx context.Context, ex queryExec, taskID, reason string, now int64) error {
+	var (
+		phase     string
+		cancelReq sql.NullInt64
+	)
+	err := ex.queryRowContext(ctx,
+		`SELECT phase, cancel_requested_at FROM tasks WHERE id = ?`, taskID).Scan(&phase, &cancelReq)
+	if errors.Is(err, sql.ErrNoRows) || IsTerminalPhase(phase) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("supersede %s: read: %w", taskID, err)
+	}
+	return applyStopOn(ctx, ex, taskID, phase, cancelReq.Valid, reason, TaskCancelled, StopIntentCancel, now)
+}
+
+func releaseQueuedSuccessorOn(ctx context.Context, ex queryExec, finishedTaskID string) error {
+	var namespaceID, key, traceID string
+	err := ex.queryRowContext(ctx,
+		`SELECT namespace_id, concurrency_key, trace_id FROM tasks WHERE id = ?`, finishedTaskID).
+		Scan(&namespaceID, &key, &traceID)
+	if errors.Is(err, sql.ErrNoRows) || key == "" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("release queued %s: read: %w", finishedTaskID, err)
+	}
+	var stillActive int
+	if err := ex.queryRowContext(ctx,
+		`SELECT COUNT(*) FROM tasks
+		  WHERE namespace_id = ? AND concurrency_key = ? AND trace_id = ?
+		    AND phase NOT IN ('succeeded', 'failed', 'cancelled', 'abandoned')`,
+		namespaceID, key, traceID).Scan(&stillActive); err != nil {
+		return fmt.Errorf("release queued %s: siblings: %w", finishedTaskID, err)
+	}
+	if stillActive > 0 {
+		return nil
+	}
+	res, err := ex.execContext(ctx,
+		`UPDATE tasks SET waiting_reason = '', next_attempt_at = NULL
+		  WHERE id = (
+		    SELECT id FROM tasks
+		     WHERE namespace_id = ? AND concurrency_key = ?
+		       AND phase = 'pending' AND waiting_reason = ?
+		     ORDER BY created_at, id LIMIT 1
+		  )`, namespaceID, key, WaitingForPredecessor)
+	if err != nil {
+		return fmt.Errorf("release queued %s: %w", finishedTaskID, err)
+	}
+	_, _ = res.RowsAffected()
+	return nil
+}
+
 // ErrSourceEventReceiptMissing 表示窗口内命中的原事件没有持久 receipt。
 //
 // 这种行只可能来自旧的非原子写入路径（或手工数据）：它没有「第一次回执」可回放。
@@ -267,6 +388,39 @@ func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.
 			return nil, false, fmt.Errorf("accept source event: prune %d reason %q 不是剪枝码（downstream_missing 走失败 Task）", i, p.Reason)
 		}
 	}
+
+	kept := make([]*Task, 0, len(in.Tasks))
+	for _, t := range in.Tasks {
+		if t.ConcurrencyKey == "" {
+			kept = append(kept, t)
+			continue
+		}
+		action, aerr := concurrencyActionOn(ctx, ex, in.NamespaceID, t.ConcurrencyKey, t.ConcurrencyPolicy)
+		if aerr != nil {
+			return nil, false, aerr
+		}
+		switch action.kind {
+		case concurrencySkip:
+			in.Prunes = append(in.Prunes, PruneInputs{
+				Capability: t.Capability, Reason: protocol.ReasonConcurrencyActive,
+				Detail: "同键 " + t.ConcurrencyKey + " 已有在飞执行（" + action.activeTrace + "）",
+			})
+		case concurrencyQueue:
+			t.WaitingReason = WaitingForPredecessor
+			t.NextAttemptAt = &in.Now
+			kept = append(kept, t)
+		case concurrencyCancel:
+			for _, id := range action.activeTaskIDs {
+				if serr := stopTaskOn(ctx, ex, id, string(protocol.CancelReasonSuperseded), in.Now); serr != nil {
+					return nil, false, serr
+				}
+			}
+			kept = append(kept, t)
+		default:
+			kept = append(kept, t)
+		}
+	}
+	in.Tasks = kept
 
 	receipt := SourceEventReceipt{
 		EventID:      event.ID,

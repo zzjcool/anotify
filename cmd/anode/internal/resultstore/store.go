@@ -74,6 +74,7 @@ type Manifest struct {
 // Locks 记的是本次执行占着的节点资源锁（已展开的名字 + 模式）：Recover 靠它恢复节点侧第二道闸。
 type Record struct {
 	TaskID     string `json:"taskId"`
+	Namespace  string `json:"namespace,omitempty"`
 	Node       string `json:"node"`
 	Attempt    int    `json:"attempt"`
 	Capability string `json:"capability"`

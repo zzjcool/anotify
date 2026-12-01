@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -156,12 +157,6 @@ func (m *SessionManager) Create(userID, deviceName string) (*store.Session, erro
 	return s, nil
 }
 
-// SessionPublicID 把会话 id（= Cookie 原文，bearer 凭据）投影成不可逆的公开 id（#587）。
-func SessionPublicID(sessionID string) string {
-	sum := sha256.Sum256([]byte(sessionID))
-	return hex.EncodeToString(sum[:8])
-}
-
 func (m *SessionManager) ListByUser(userID string) ([]*store.Session, error) {
 	return m.db.ListSessionsByUser(userID)
 }
@@ -187,7 +182,21 @@ func (m *SessionManager) Validate(token string) (*store.Session, error) {
 //
 // 顺序有讲究：必须 DB 删除成功之后才删缓存。DB 删除失败时会话仍然有效，
 // 此时清缓存只会白丢性能（下一次请求照样能查回这个会话）。
-func (m *SessionManager) Revoke(token string) error {
+// Revoke 按公开 id 吊销一条会话（列表里的那条）。
+func (m *SessionManager) Revoke(id string) error {
+	s, err := m.db.GetSession(id)
+	if err != nil {
+		return err
+	}
+	if err := m.db.DeleteSession(id); err != nil {
+		return err
+	}
+	m.InvalidateSession(s.TokenHash)
+	return nil
+}
+
+// RevokeToken 按 Cookie 原文登出（手上没有公开 id）。
+func (m *SessionManager) RevokeToken(token string) error {
 	key := HashSessionToken(token)
 	if err := m.db.DeleteSessionByTokenHash(key); err != nil {
 		return err
@@ -196,14 +205,10 @@ func (m *SessionManager) Revoke(token string) error {
 	return nil
 }
 
-// SetCookie 把会话令牌原文写入 httpOnly Cookie。
-//
-// 这是令牌唯一离开服务端的地方（#589）：数据库只存哈希、列表接口只回公开 id、
-// 日志只记公开 id 或哈希前缀。
-func (m *SessionManager) SetCookie(w http.ResponseWriter, token string) {
-	http.SetCookie(w, &http.Cookie{
+func (m *SessionManager) sessionCookie(value string, expires time.Time) *http.Cookie {
+	return &http.Cookie{
 		Name:     SessionCookieName,
-		Value:    token,
+		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   m.secure,
@@ -212,9 +217,12 @@ func (m *SessionManager) SetCookie(w http.ResponseWriter, token string) {
 	}
 }
 
-// SetCookie 把会话 ID 写入 httpOnly Cookie。
-func (m *SessionManager) SetCookie(w http.ResponseWriter, sessionID string) {
-	http.SetCookie(w, m.sessionCookie(sessionID, time.Now().Add(m.ttl)))
+// SetCookie 把会话令牌原文写入 httpOnly Cookie。
+//
+// 这是令牌唯一离开服务端的地方（#589）：数据库只存哈希、列表接口只回公开 id、
+// 日志只记公开 id 或哈希前缀。
+func (m *SessionManager) SetCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, m.sessionCookie(token, time.Now().Add(m.ttl)))
 }
 
 // ClearCookie 清除会话 Cookie。
@@ -256,7 +264,7 @@ func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 					"path", r.URL.Path,
 				)
 				m.ClearCookie(w)
-				writeAuthError(w, http.StatusUnauthorized, "账户已被禁用")
+				writeAuthError(w, http.StatusUnauthorized, "账户已被禁用，请联系管理员")
 				return
 			}
 			slog.Warn("session invalid",

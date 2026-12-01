@@ -18,16 +18,6 @@ export const ROOT = H.ROOT_DIR;
 export const TEAM = path.join(ROOT, 'scripts/e2e/fixtures/f3');
 export const OUT = path.join(TEAM, 'screenshots/f3');
 
-/* #485 —— 有界等待：任何「宿主侧 await」都必须有 deadline。
- *
- * 为什么需要这层：Playwright 的 `locator.waitFor`/`click` 有默认超时，但
- * `page.evaluate`（含 `locator.isVisible`）**没有**——它等的是页面里的 promise。
- * 一旦页面卡在某个 fetch / 主线程长任务上，`evaluate` 可以永远不返回：
- * 于是 case 既不会失败也不会退出，52s 硬杀后什么都没留下。
- * 这里给所有 evaluate 加有界 deadline，并把「在等什么、等了多久」写进错误，
- * 让失败从「什么都没发生」变成一条可读的断言错误。**这不是放宽断言**：
- * 超时仍然让 case 失败，只是失败得快、说得清。
- */
 export const WAIT_DEADLINE_MS = Number(process.env.F3_WAIT_DEADLINE_MS || 15000);
 const PAGE_FETCH_TIMEOUT_MS = Number(process.env.F3_PAGE_FETCH_TIMEOUT_MS || 30000);
 export function withDeadline(label, promise, ms = WAIT_DEADLINE_MS) {
@@ -35,8 +25,6 @@ export function withDeadline(label, promise, ms = WAIT_DEADLINE_MS) {
     const timer = setTimeout(() => {
       reject(new Error('WAIT_TIMEOUT ' + label + '：等了 ' + ms + 'ms 仍未返回（有界 deadline；不是放宽断言）'));
     }, ms);
-    // 刻意不 unref：如果只有这条 deadline 在撑着，进程必须活到它触发，
-    // 否则会「什么都没等到就正常退出」（比挂死更难查）。
     promise.then(
       (value) => { clearTimeout(timer); resolve(value); },
       (error) => { clearTimeout(timer); reject(error); },
@@ -44,13 +32,7 @@ export function withDeadline(label, promise, ms = WAIT_DEADLINE_MS) {
   });
 }
 export const LANGS = ['zh-CN', 'en', 'ja', 'es'];
-// 旧的 source 页已删除（黑盒审计 B-4：两个源详情页重复，只留 source-detail 这一页）；
-// 无参/带参访问 `/source.html` 一律 404（internal/server/static.go 的未知文件路径）。
-export const PAGES = ['admin','capabilities','capability','cli-auth','docs','events','index','keys','login','message','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace'];
-// 401 → 登录页那条用例覆盖的页面。capability.html 是**受保护的深层链接页**：
-// 它自己的布局挂载就会打 /v1/auth/me，游客必得 401，且它在 partials.js 的
-// loginHref 白名单里（next=capability.html 必须保住 ?namespace=&name=），
-// 所以进 GUARDED 才是与产品真实页面集一致的覆盖。
+export const PAGES = ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','message','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace'];
 export const GUARDED = ['index','keys','security','message','events','sources','capabilities','capability','nodes'];
 export const isMock = () => process.env.E2E_MOCK_ONLY === '1';
 export function chromePath() {
@@ -69,19 +51,11 @@ export async function rawReq(base, url, opts = {}) {
   const r = await fetch(base + url, { ...opts, signal: AbortSignal.timeout(5000) });
   return { status: r.status, body: await r.json() };
 }
-// ---------------------------------------------------------------------------
-// Real-mode fixture bootstrap (#335 B2). Genuine HTTP only, idempotent, and it
-// never writes product tables or papers over a product gap: every fixture below
-// goes through the same public handler the browser controller talks to.
-// devseed supplies *auth/namespace authority* only (a session cookie per role),
-// which is what it exists for — no capability/source/event/task rows from it.
-// ---------------------------------------------------------------------------
 export const PROD = 'prod';
 export const DEFAULT_NS = 'default';
 const sessionCookie = (session) => ({ Cookie: 'anotify_session=' + session });
 const jsonHeaders = (session) => ({ ...sessionCookie(session), 'Content-Type': 'application/json' });
 
-// ensureSession 用 devseed 建一个真实账号 + 会话（幂等：用户名已存在则复用并提权/降权）。
 function ensureSession(server, username, extraArgs = []) {
   assert.ok(existsSync(H.DEVSEED_BIN), `T1 seam: DEVSEED_BIN missing: ${H.DEVSEED_BIN}`);
   const out = execFileSync(H.DEVSEED_BIN, ['-db', server.dbPath, '-username', username, ...extraArgs], { encoding: 'utf8' });
@@ -90,8 +64,6 @@ function ensureSession(server, username, extraArgs = []) {
   return { session: get('SESSION'), uid: get('UID'), role: get('ROLE'), sendKey: get('SEND_KEY') };
 }
 
-// ensureNamespace 保证 default/prod 两个命名空间存在（契约 resource.yaml ·
-// NamespaceWrite：创建只需 metadata.name，spec 恒 {}）。已存在就复用，绝不复写。
 export async function ensureNamespace(server, session, name) {
   const read = async () => {
     const list = await rawReq(server.base, '/v1/namespaces', { headers: sessionCookie(session) });
@@ -107,7 +79,6 @@ export async function ensureNamespace(server, session, name) {
     headers: jsonHeaders(session),
     body: JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Namespace', metadata: { name }, spec: {} }),
   });
-  // 409 AlreadyExists 只可能来自并发建同名 ns：重读一次即可，不是失败。
   assert.ok([201, 409].includes(created.status), `T1 seam: create ${name} Namespace must be 201, got ${created.status} ${JSON.stringify(created.body)}`);
   const after = await read();
   const ns = after.find((n) => n.metadata.name === name);
@@ -131,28 +102,17 @@ async function ensureNamespaceVars(server, session, ns, vars) {
   return saved.body;
 }
 
-// realBootstrap 是 real 模式唯一的前置：会话（admin + member）与 default/prod 命名空间；
-// 后续造数（capability/source/event/task…）也走真实 API 叠在它上面。
 async function realBootstrap(server) {
   const member = ensureSession(server, 'f3');
-  // 管理员会话：admin.html 的数据面是 /v1/admin/*（adminSession 中间件），
-  // member 会话保持独立给「角色降级」用例用——从不伪造 role 字段。
   const admin = ensureSession(server, 'f3-admin', ['-admin']);
   assert.equal(admin.role, 'admin', 'T1 seam: devseed -admin must produce an admin session');
   for (const name of [DEFAULT_NS, PROD]) await ensureNamespace(server, admin.session, name);
-  // prod 的 ns 级变量（真实 PUT）：节点上下文/A-B-A 用例要把「切到 prod 读到的有效值」
-  // 验成真实数据（mock 种子里的同名值就是这个角色的固定事实）。
   await ensureNamespaceVars(server, admin.session, PROD, { NS_ONLY: 'prod-visible' });
   const fixtures = { adminSession: admin.session, memberSession: member.session, sendKey: admin.sendKey || member.sendKey };
-  // retained 角色用例要求「真实 member 会话」：它必须来自真实账号，不是改前端状态。
   if (!process.env.E2E_V4_MEMBER_SESSION) process.env.E2E_V4_MEMBER_SESSION = fixtures.memberSession;
   return fixtures;
 }
 
-// ensureCapability 幂等地建一个能力（真实 POST；同内容重发只会折叠到已有版本）。
-// extra 是「造真实执行事实」需要的 spec 段：params（参数 schema）、requires.values
-// （run.env 引用 vars.* 时**必须**声明，否则服务端 400 undeclared_need）、lifecycle
-// （重试策略）与 run.env（C11 诊断来源层）。全部走产品校验，没有绕过。
 async function ensureCapability(server, session, ns, name, next = [], extra = {}) {
   const list = await rawReq(server.base, `/v1/namespaces/${ns}/capabilities`, { headers: sessionCookie(session) });
   assert.equal(list.status, 200, `T1 seam: GET ${ns} capabilities must be 200`);
@@ -510,6 +470,16 @@ async function chainScenario(server, fixtures) {
 //   3. 还未派发的 pending 任务（cancel 的 CAS 对象）
 //   4. 产物与日志档案都被保留期清掉的成功任务（元数据在、副本/档案不在 → 410 artifact_expired 与 410 no_local_archive）
 SCENARIOS.set('observe-message', async (server, fixtures) => messageScenario(server, fixtures));
+
+const traceChainScenario = async (server, fx) => {
+  const extra = await chainScenario(server, fx);
+  return { ...extra, defaultTrace: extra.chainTrace };
+};
+for (const id of ['trace-startup-delayed-graphs', 'trace-startup-missing-graphs',
+  'trace-startup-loaded-page', 'trace-startup-traceid-alias',
+  'trace-archive-synthetic', 'trace-archive-contrast']) {
+  SCENARIOS.set(id, traceChainScenario);
+}
 
 async function messageScenario(server, fixtures) {
   const s = fixtures.adminSession;
@@ -946,7 +916,8 @@ export async function openDriver(id, options = {}) {
     // 需要先取到真实事实当期望值时用。mock 权威下没有后端，调用即错。
     const api=(url,opts={})=>{
       assert.ok(!mock,'api() 只属于真实权威（mock 预览没有后端）');
-      return rawReq(server.base,url,{...opts,headers:{...sessionCookie(server.session),...(opts.headers||{})}});
+      const json=opts.body!=null?{'Content-Type':'application/json'}:{};
+      return rawReq(server.base,url,{...opts,headers:{...sessionCookie(server.session),...json,...(opts.headers||{})}});
     };
     const snapshot=async()=>{
       if(mock)return page.evaluate(()=>JSON.stringify(MockApi.state));

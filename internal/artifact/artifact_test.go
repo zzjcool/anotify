@@ -830,23 +830,26 @@ func TestValidateConcurrencyIsolation(t *testing.T) {
 	sourceRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
 	gitCRun := scriptRun("#!/bin/sh\ngit -C $SOURCE_ROOT status\n")
 	gitCRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
+	gitWorktreeRun := scriptRun("#!/bin/sh\ngit -C \"$SOURCE_ROOT\" fetch --prune origin\ngit -C \"$SOURCE_ROOT\" worktree add \"$wt\" origin/main\ngit -C \"$SOURCE_ROOT\" worktree remove --force \"$wt\"\n")
+	gitWorktreeRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
 	similarNameRun := scriptRun("#!/bin/sh\necho $SOURCE_ROOT_EXTRA\n")
 	similarNameRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
 	cases := map[string]struct {
 		spec Spec
 		want string
 	}{
-		"固定 workDir + 并发2":  {Spec{Run: Run{WorkDir: "/srv/repo"}, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
-		"固定 workDir + 并发1":  {Spec{Run: Run{WorkDir: "/srv/repo"}, Concurrency: Concurrency{MaxPerNode: perNode(1)}}, ""},
-		"vars 目录 + 并发2":     {Spec{Run: Run{WorkDir: "$(vars.SOURCE_ROOT)"}, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
-		"params 目录 + 并发2":   {Spec{Run: Run{WorkDir: "/srv/work/$(params.project)"}, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
-		"每任务目录 + 并发3":       {Spec{Concurrency: Concurrency{MaxPerNode: perNode(3)}}, ""},
-		"省略并发（=1）":          {Spec{Run: Run{WorkDir: "$(vars.SOURCE_ROOT)"}}, ""},
-		"脚本 cd 节点目录 + 并发2":  {Spec{Run: implementRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
-		"脚本 cd 节点目录 + 并发1":  {Spec{Run: implementRun, Concurrency: Concurrency{MaxPerNode: perNode(1)}}, ""},
-		"只读节点目录（不 cd）+ 并发2": {Spec{Run: sourceRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
-		"git -C 节点目录 + 并发2": {Spec{Run: gitCRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
-		"变量名按边界匹配":          {Spec{Run: similarNameRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
+		"固定 workDir + 并发2":            {Spec{Run: Run{WorkDir: "/srv/repo"}, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
+		"固定 workDir + 并发1":            {Spec{Run: Run{WorkDir: "/srv/repo"}, Concurrency: Concurrency{MaxPerNode: perNode(1)}}, ""},
+		"vars 目录 + 并发2":               {Spec{Run: Run{WorkDir: "$(vars.SOURCE_ROOT)"}, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
+		"params 目录 + 并发2":             {Spec{Run: Run{WorkDir: "/srv/work/$(params.project)"}, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
+		"每任务目录 + 并发3":                 {Spec{Concurrency: Concurrency{MaxPerNode: perNode(3)}}, ""},
+		"省略并发（=1）":                    {Spec{Run: Run{WorkDir: "$(vars.SOURCE_ROOT)"}}, ""},
+		"脚本 cd 节点目录 + 并发2":            {Spec{Run: implementRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
+		"脚本 cd 节点目录 + 并发1":            {Spec{Run: implementRun, Concurrency: Concurrency{MaxPerNode: perNode(1)}}, ""},
+		"只读节点目录（不 cd）+ 并发2":           {Spec{Run: sourceRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
+		"git -C 节点目录 + 并发2":           {Spec{Run: gitCRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
+		"git -C worktree/fetch + 并发2": {Spec{Run: gitWorktreeRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
+		"变量名按边界匹配":                    {Spec{Run: similarNameRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

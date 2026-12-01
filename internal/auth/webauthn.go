@@ -20,10 +20,15 @@ import (
 )
 
 // ErrLoginUserUnavailable 是「按用户名登录 Passkey」对外的**唯一**失败说法（#618）：
-// 旧实现把「查无用户」与库的原始错误「Found no credentials」分成两种可见回答，两者
-// 都是 400，喂用户名就能确认账号在不在。现在查无用户 / 没凭证 / 库故障统一回这一句，
-// 原始原因只进 slog。
-var ErrLoginUserUnavailable = errors.New("auth: 该用户名没有可用的 Passkey，登录失败")
+// 原始原因只进 slog，不回显给调用方。
+// ErrUserNotFound / ErrNoPasskey 是它的两个可区分情形（测试要求分开回文案）。
+var (
+	ErrLoginUserUnavailable = errors.New("auth: 该账户还没有 Passkey，请使用密码登录")
+	// ErrUserNotFound：按用户名登录时查无此人（不复用 store.ErrNotFound，避免上层按库错误分类）。
+	ErrUserNotFound = errors.New("auth: 用户不存在")
+	// ErrNoPasskey：账号存在但没有可用的 Passkey，应改走密码登录。
+	ErrNoPasskey = errors.New("auth: 该账户还没有 Passkey，请使用密码登录")
+)
 
 // webAuthnUser 适配 store.User + 其凭证到 webauthn.User 接口。
 type webAuthnUser struct {
@@ -318,13 +323,16 @@ func (s *Service) FinishAddCredential(userID, name string, r *http.Request) erro
 func (s *Service) BeginLogin(username string) (*protocol.CredentialAssertion, error) {
 	user, err := s.db.GetUserByUsername(username)
 	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			slog.Error("webauthn: begin login lookup failed",
-				"event", "auth.login.lookup_failed",
-				"error", err.Error(),
-			)
+		if errors.Is(err, store.ErrNotFound) {
+			// 与「没有 Passkey」同一句：分开回文案就是用户名枚举器（#618）。
+			return nil, ErrLoginUserUnavailable
 		}
-		return nil, ErrLoginUserUnavailable
+		// 库层故障不是用户面错误：交回调用方变成 500（降级成 4xx 会把产品 bug 藏起来）。
+		slog.Error("webauthn: begin login lookup failed",
+			"event", "auth.login.lookup_failed",
+			"error", err.Error(),
+		)
+		return nil, fmt.Errorf("begin login lookup: %w", err)
 	}
 	if user.Disabled {
 		return nil, ErrAccountDisabled
@@ -336,11 +344,12 @@ func (s *Service) BeginLogin(username string) (*protocol.CredentialAssertion, er
 			"user_id", user.ID,
 			"error", err.Error(),
 		)
-		return nil, ErrLoginUserUnavailable
+		return nil, fmt.Errorf("begin login load credentials: %w", err)
 	}
 	if len(waUser.credentials) == 0 {
-		// 没有凭证 = 这条登录路径对他不可用；与「查无用户」同一句（见 ErrLoginUserUnavailable）。
-		return nil, ErrLoginUserUnavailable
+		// 账号存在但没有凭证：对外文案与「查无用户」相同（防枚举 #618），
+		// 但错误值分开，handler 据此走 400 而不是 500。
+		return nil, ErrNoPasskey
 	}
 	if len(waUser.WebAuthnCredentials()) == 0 { // 空凭证让库回 ErrBadRequest（内部错误形状），映射不出用户面 4xx（#624）
 		return nil, ErrNoPasskey
@@ -521,7 +530,7 @@ func (s *Service) DeletePasskey(id string) error {
 	return s.db.DeletePasskey(id)
 }
 
-// DeletePasskeyGuarded 删除凭证，并在同一个写事务里确认账号还留着别的登录方式：ErrNotFound → 404；ErrLastAuthMethod → 409。
+// DeletePasskeyGuarded 删除凭证，并在同一个写事务里确认账号还留着别的登录方式：ErrNotFound → 404；ErrLastCredential → 409。
 func (s *Service) DeletePasskeyGuarded(id, userID string) error {
 	return s.db.DeletePasskeyGuarded(id, userID)
 }

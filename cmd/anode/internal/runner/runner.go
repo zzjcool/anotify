@@ -121,6 +121,7 @@ type pendingResult struct {
 // slotEntry 是一条**物理槽位**记录（A3）。
 type slotEntry struct {
 	index        int
+	namespace    string
 	capability   string
 	taskID       string
 	assignmentID string
@@ -410,6 +411,7 @@ func (r *Runner) Recover() error {
 		}
 		slot := r.ensureSlotLocked(*rec.Slot)
 		slot.taskID = rec.TaskID
+		slot.namespace = rec.Namespace
 		slot.attempt = rec.Attempt
 		slot.leaseID = rec.LeaseID
 		slot.capability = rec.Capability
@@ -691,8 +693,8 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 		return
 	}
 	_, machineVars, _, _ := r.opts.Applied()
-	locks := artifact.ResolveLocks(art.Spec.Concurrency.EffectiveLocks(), machineVars, f.NamespaceVars)
-	slot, ok := r.acquireSlotLocked(f.TaskID, f.AssignmentID, f.ProposedAttempt, f.AssignmentExpiresAt,
+	locks := artifact.ResolveLocksForTask(art.Spec.Concurrency.EffectiveLocks(), machineVars, f.NamespaceVars, f.Params)
+	slot, ok := r.acquireSlotLocked(f.TaskID, f.Namespace, f.AssignmentID, f.ProposedAttempt, f.AssignmentExpiresAt,
 		art, locks)
 	if !ok {
 		r.mu.Unlock()
@@ -1191,7 +1193,7 @@ func (r *Runner) ensureSlotLocked(index int) *slotEntry {
 }
 
 // acquireSlotLocked 原子预留一个真实空闲槽（只在当前预算范围内分配；节点资源锁被占与槽满同源）。
-func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, expiresAt time.Time,
+func (r *Runner) acquireSlotLocked(taskID, namespace, assignmentID string, proposed int, expiresAt time.Time,
 	art *artifact.Artifact, locks []artifact.Lock) (int, bool) {
 	total, limits := r.budgetLocked()
 	name := art.Metadata.Name
@@ -1217,7 +1219,7 @@ func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, ex
 		if slot.capability == name {
 			sameCapability++
 		}
-		if artifact.LocksConflict(slot.locks, locks) != "" {
+		if slotLocksConflict(slot.namespace, slot.locks, namespace, locks) {
 			return -1, false
 		}
 	}
@@ -1230,6 +1232,7 @@ func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, ex
 			continue
 		}
 		slot.taskID = taskID
+		slot.namespace = namespace
 		slot.capability = name
 		slot.assignmentID = assignmentID
 		slot.proposed = proposed
@@ -1242,12 +1245,33 @@ func (r *Runner) acquireSlotLocked(taskID, assignmentID string, proposed int, ex
 	return -1, false
 }
 
+func slotLocksConflict(heldNS string, held []artifact.Lock, wantNS string, want []artifact.Lock) bool {
+	if len(held) == 0 || len(want) == 0 {
+		return false
+	}
+	if heldNS == "" || wantNS == "" || heldNS == wantNS {
+		return artifact.LocksConflict(held, want) != ""
+	}
+	return artifact.LocksConflict(nodeScopedLocks(held), nodeScopedLocks(want)) != ""
+}
+
+func nodeScopedLocks(locks []artifact.Lock) []artifact.Lock {
+	var out []artifact.Lock
+	for _, l := range locks {
+		if l.EffectiveScope() == artifact.LockScopeNode {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 func (r *Runner) releaseSlotLocked(slot int, _ string) {
 	if slot < 0 || slot >= len(r.slots) || r.slots[slot] == nil {
 		return
 	}
 	entry := r.slots[slot]
 	entry.taskID = ""
+	entry.namespace = ""
 	entry.capability = ""
 	entry.assignmentID = ""
 	entry.proposed = 0

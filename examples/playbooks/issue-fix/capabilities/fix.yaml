@@ -20,6 +20,9 @@ spec:
       branch:  { type: string }
       findings: { type: string }
       outcome: { type: string }
+      area: { type: string }
+      areas: { type: string }
+      touchesShared: { type: boolean }
   next:
     - '{{values.project}}-review'
     - '{{values.project}}-record'
@@ -49,8 +52,16 @@ spec:
         round=${ANOTIFY_PARAM_ROUND:-1}
         pr=${ANOTIFY_PARAM_PR:-}
         branch=${ANOTIFY_PARAM_BRANCH:-}
+        area=${ANOTIFY_PARAM_AREA:-}
+        areas=${ANOTIFY_PARAM_AREAS:-$area}
+        touches_shared=${ANOTIFY_PARAM_TOUCHESSHARED:-false}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
+
+        modules=${MODULES_FILE:-.anotify/modules.json}
+        area_agents=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .agents' "$modules")
+        area_verify=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .verify[]?' "$modules")
+        if [ -n "$area" ] && [ -z "$area_agents" ]; then echo "modules.json 里没有 area=$area" >&2; exit 1; fi
 
         notes_file="$art_dir/issue-comments.json"
         if ! gh issue view "$issue" --repo "$repo" --json comments > "$notes_file"; then
@@ -61,11 +72,17 @@ spec:
 
         prompt="review 在仓库 $repo 的 issue #$issue 修复 PR${pr:+（$pr）}上提了问题，你要逐条修掉。
 
+        改动归在模块 **${area:-未标}**（全部：${areas:-未标}；共享热点：$touches_shared）。
+        ${area_agents:+动手前先读这个模块的约定：$area_agents。}
+        模块门禁（脚本会在你退出后重跑）：
+        ${area_verify:-（未绑定模块，沿用上一轮）}
+
         review 意见（本 issue 的评论，新→旧，旧到超出 4000 字符的部分被截掉）：
         $review_notes
 
         硬性要求：
-        1. 在**同一个分支**${branch:+（$branch）}上继续改，不要另开分支、不要重开 PR。
+        1. 你已经在分支 ${branch:-当前分支} 的独立 worktree 里。在这个分支上追加提交，
+           不要另开分支、不要重开 PR、不要 reset。
         2. 逐条处理意见；不认同的要在裁决里写清理由（不许静默跳过）。
         3. 改完真跑相关测试，把输出留在日志里。
         4. 提交并推送（追加提交，不 force push）。
@@ -93,7 +110,13 @@ spec:
           esac
         }
 
-        cd "$repo_dir"
+        if [ -z "$branch" ]; then echo "fix 需要 branch（上一轮 implement 的分支名）" >&2; exit 1; fi
+        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-fix-$issue.XXXXXX")
+        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        trap cleanup EXIT
+        git -C "$repo_dir" fetch --prune origin
+        git -C "$repo_dir" worktree add "$wt" "origin/$branch"
+        cd "$wt"
 
         set +e
         ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
@@ -107,18 +130,42 @@ spec:
         fi
         cat "$verdict"
 
+        stuck_reason=""
         if jq -e '.ok == true' "$verdict" > /dev/null; then
+          if [ "$(git rev-list --count "origin/$branch..HEAD" 2>/dev/null || echo 0)" = 0 ]; then
+            stuck_reason="分支 $branch 上没有新提交（review 的意见还没有被处理）"
+          elif [ -z "$(git ls-remote --heads origin "$branch")" ]; then
+            stuck_reason="分支 $branch 没有推送到 origin"
+          else
+            while IFS= read -r cmd; do
+              [ -n "$cmd" ] || continue
+              echo "模块门禁：$cmd"
+              if ! sh -c "$cmd" >> "$log_file" 2>&1; then
+                stuck_reason="模块门禁失败：$cmd（输出见 artifacts/agent.log）"
+                break
+              fi
+            done <<EOF
+        ${area_verify:-}
+        EOF
+          fi
+        else
+          stuck_reason=$(jq -r '.reason // ""' "$verdict")
+          [ -n "$stuck_reason" ] || stuck_reason="agent 判 ok=false（见 agent.log）"
+        fi
+
+        if [ -z "$stuck_reason" ]; then
           emit_event '{{values.project}}-review' \
             --arg repo "$repo" --argjson issue "$issue" --argjson round "$((round + 1))" \
-            --arg pr "$pr" --arg branch "$branch" \
-            '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch}'
+            --arg pr "$pr" --arg branch "$branch" --arg area "$area" --arg areas "$areas" \
+            --argjson touchesShared "${touches_shared:-false}" \
+            '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, touchesShared: $touchesShared}'
           exit 0
         fi
-        reason=$(jq -r '.reason // ""' "$verdict")
-        gh issue comment "$issue" --repo "$repo" --body "fix 没能完成：${reason:-见 agent.log}" || true
+        echo "fix 未完成：$stuck_reason" >&2
+        gh issue comment "$issue" --repo "$repo" --body "fix 没能完成：$stuck_reason" || true
         emit_event '{{values.project}}-record' \
-          --arg repo "$repo" --argjson issue "$issue" --arg outcome stuck \
-          '{repo: $repo, issue: $issue, outcome: $outcome}'
+          --arg repo "$repo" --argjson issue "$issue" --arg outcome stuck --arg findings "$stuck_reason" \
+          '{repo: $repo, issue: $issue, outcome: $outcome, findings: $findings}'
     env:
       REPO_DIR:
         valueFrom:
@@ -126,3 +173,4 @@ spec:
       AGENT_CMD: '{{values.agentCmd}}'
       AGENT_ARGS: '{{values.agentArgs}}'
       BASE_BRANCH: '{{values.baseBranch}}'
+      MODULES_FILE: '.anotify/modules.json'

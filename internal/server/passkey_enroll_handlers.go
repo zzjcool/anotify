@@ -329,7 +329,7 @@ func (h *passkeyEnrollHandler) cancel(w http.ResponseWriter, r *http.Request, id
 		writeErr(w, 404, "授权会话不存在或已过期")
 		return
 	}
-	if err := h.mgr.Delete(id); err != nil {
+	if err := h.mgr.Delete(id, uid); err != nil {
 		writeInternal(w, err)
 		return
 	}

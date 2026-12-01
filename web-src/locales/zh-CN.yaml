@@ -2,9 +2,7 @@
 common:
   skip_to_content: 跳到主内容
   close: 关闭
-  # 共享 schemaForm（#432）的 select 空选项：留空 = 不提交，服务端套 schema 默认值
   omitted: '留空（用默认值）'
-  # #432：事件来源类别=test（人工试跑）的可见标记（事件流 / 链路全景）
   origin_test: '手动试跑'
   action:
     close: 关闭
@@ -51,7 +49,7 @@ common:
     request_id: '请求 ID：{id}'
   uninstall_in_flight:
     title: 还有任务在跑
-    body: 卸载会删掉这个实例装出的能力与源，而这些能力上还有在跑的任务。
+    body: 卸载会删掉这次安装装出的能力与源，而这些能力上还有在跑的任务。
     note: 强制卸载后它们仍按装的时候那份定义跑完，只是新的触发不再命中它。想等它们跑完，就取消、稍后再试。
     confirm: 强制卸载
   dialog:
@@ -77,9 +75,6 @@ common:
   brand:
     name: Anotify
     tagline: Agent 完成即通知
-  # #576：404 / 缺参数的统一「找不到」组件（web/partials.js 的 notFoundState）。
-  # title / incomplete 里的 {kind} 是资源类型的本地化名词（见 kind.*），
-  # {name} 是链接里的名字（用户数据，显示成 <code>）。
   notfound:
     title: '找不到{kind}「{name}」'
     title_plain: '找不到{kind}'
@@ -95,7 +90,7 @@ common:
       capability: 能力
       source: 源
       playbook: 预案
-      release: 实例
+      release: 安装
       node: 节点
       task: 任务
       trace: 链路
@@ -615,7 +610,7 @@ keys:
     name_placeholder: 例如：本地开发 / CI 流水线 / 生产 Agent
     scope_label: 权限范围
     scope_send_label: 上报
-    scope_send_desc: Agent / CI 用来 POST 事件。前缀 ant_live_
+    scope_send_desc: Agent / CI 用来 POST 事件。前缀 ant_send_
     scope_hint: 这个 Key 只能上报事件，读不到控制台里的任何数据。
     cancel: 取消
     generate: 生成 Key
@@ -1212,14 +1207,12 @@ caps:
   not_ready: '未就绪'
   ready_unknown: '状态未知'
   terminal_short: '终端能力（跑完就结束）'
-  # #432 启停：动作条按钮（enable / disable 按状态二选一，test 恒在）
   act:
     enable: '启用'
     disable: '停用'
     test: '试跑'
     disable_title: '停用能力 {name}'
     disable_body: '停用「{name}」后，源事件与上游 emit 都不再为它建任务（留一条 capability_disabled 剪枝事实）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。'
-  # #432 最近操作（审计）：谁 · 何时 · 动作 + detail 摘要
   audit:
     title: '最近操作'
     loading: '正在读取最近操作…'
@@ -1458,7 +1451,6 @@ caps:
   state:
     enabled: '已启用'
     disabled: '已停用'
-  # #432 试跑弹窗（照 sources.html 的 #fire-modal 范式，挂在 #page-main 之外）
   test:
     title: '试跑一次'
     title_named: '试跑能力 {name}'
@@ -1521,7 +1513,7 @@ code:
     NoMatchingNode: 没有节点声明这个能力
     CommandMissing: 没有配置启动命令
     ValueMissing: 缺少必填值
-    ConfigPending: 配置还没下发到节点
+    ConfigPending: 配置还没部署到节点
     NodeOffline: 没有在线节点能执行它
     NamespaceUnauthorized: 节点没有授权到本命名空间
     NotFound: 下游引用的能力不存在
@@ -1562,8 +1554,6 @@ nodes:
   drain_confirm: 排空 {name}？它跑完手上的任务后不再接新任务。
   drain_done: 已排空
   drain_failed: 排空失败：
-  # agent 自升级（实现在 internal/server/node_upgrade_handlers.go）。文案口径：
-  # 版本陈旧是**中性**提示（不是错误）；need_root / bad_sha 给的是「下一步怎么做」。
   upgrade:
     version_label: agent 版本
     version_unknown: 未知（老版本）
@@ -1659,9 +1649,9 @@ nodes:
     cancel: "取消"
     refresh: '刷新'
     loading: "正在读取…"
-    empty: "还没有节点。节点是真正执行能力的机器，登记一台开始吧。"
+    empty: "还没有节点。节点是真正执行能力的执行体，登记一台开始吧。"
     token: "节点身份令牌"
-    token_warning: "令牌只显示这一次，相当于这台机器的密码。关掉之前请先复制；丢了可以在节点页「轮换令牌」。"
+    token_warning: "令牌只显示这一次，相当于这台节点的密码。关掉之前请先复制；丢了可以在节点页「轮换令牌」。"
     wizard_step_env: "名字与环境"
     wizard_step_cmd: "安装命令"
     wizard_step_wait: "等待上线"
@@ -1677,18 +1667,18 @@ nodes:
     wizard_ns_all: "全部"
     wizard_ns_loading: "正在读取命名空间…"
     wizard_ns_none: "还没有命名空间；节点会服务全部。"
-    wizard_ns_hint: "选「全部」时这台机器接所有命名空间的任务；只选一部分时，中枢只派这几处的任务给它。"
+    wizard_ns_hint: "选「全部」时这台节点接所有命名空间的任务；只选一部分时，中枢只派这几处的任务给它。"
     wizard_generate: "生成安装命令"
     wizard_creating: "正在登记…"
     wizard_cmd_title: "在 {name} 上执行"
     wizard_copy_cmd: "复制命令"
-    wizard_cmd_hint: "在这台机器上用你的普通账号执行，不要加 sudo，也不要切到 root。脚本会下载、校验并启动 anode，需要权限时会提示你输入密码。"
+    wizard_cmd_hint: "在这台节点上用你的普通账号执行，不要加 sudo，也不要切到 root。脚本会下载、校验并启动 anode，需要权限时会提示你输入密码。"
     wizard_hint_root: "以 root 登录或在容器里：命令已带上 --no-systemd，装好后按脚本最后打印的那一行启动 anode。"
     wizard_hint_download: "只下载时：文件落在 ~/anode，不会装服务；装好后用下面的命令启动。"
     wizard_waiting: "正在等待 {name} 连接…（已等 {elapsed}）"
     wizard_online: "{name} 已连接 · {host} · {os}/{arch}"
-    wizard_timeout: "10 分钟内没有连上。常见原因：命令没执行完、机器访问不到 {hub}、令牌复制不完整。"
-    wizard_no_namespaces: "这台节点还没有可服务的命名空间：中枢授权与这台机器自己声明的范围没有交集。检查上一步的选择，或这台机器配置里的命名空间列表。"
+    wizard_timeout: "10 分钟内没有连上。常见原因：命令没执行完、节点访问不到 {hub}、令牌复制不完整。"
+    wizard_no_namespaces: "这台节点还没有可服务的命名空间：中枢授权与这台节点自己声明的范围没有交集。检查上一步的选择，或这台节点配置里的命名空间列表。"
     wizard_later: "稍后再说"
     wizard_open: "查看节点"
     wizard_manual: "手工安装（可选）"
@@ -1697,7 +1687,7 @@ nodes:
     wizard_reinstall_title: "这台节点离线"
     wizard_reinstall: "重新安装这台节点"
     wizard_reinstall_hint: "离线时可以重新生成一条安装命令。这会给这台节点换一把新令牌，旧令牌与旧会话立刻失效。"
-    wizard_reinstall_confirm: "重新安装 {name}？会签发新令牌，旧令牌立刻失效，需要在这台机器上重跑安装命令。"
+    wizard_reinstall_confirm: "重新安装 {name}？会签发新令牌，旧令牌立刻失效，需要在这台节点上重跑安装命令。"
     rotate: "轮换身份令牌"
     more: '更多操作'
     rotate_confirm: "轮换 {name} 的身份令牌？轮换后这台节点会立刻断开，直到你用新令牌重装或更新 anode.yaml 并重启。"
@@ -2461,7 +2451,6 @@ node:
     state_local: '本地变体'
     digest: '内容指纹'
 
-# ---- UI v2 外壳 / 组件层（wave 1 新增，仅新增不改旧）----
 ui:
   nav:
     group_workspace: 工作台
@@ -2501,13 +2490,10 @@ ui:
     filters: 筛选
     active: 生效过滤
     toolbar_hint: 选好后按回车或点筛选
-# ── UI 审计 v3 · E 集群（文档与认证页）新增文案 ─────────────────────
 uxaudit:
   doc:
-    # message.html 空态 / 错误态（MSG-2 / CP-4）
     msg_missing_title: "缺少任务 id"
     msg_notfound_title: "任务不存在"
-    # 字段网格里「没有值」的那些字段名，收成一行注脚（MSG-1）
     msg_unset: "未设置"
   res:
     common:
@@ -2570,7 +2556,6 @@ uxaudit:
     alert_no_webauthn: '当前浏览器不支持 WebAuthn，无法添加 Passkey。请使用最新版的 Chrome / Safari / Firefox。'
     prompt_new_name: '给这个 Passkey 起个名字（如「主力手机」）：'
 
-# 波次二 UI 改造（C 集群：index/events/capabilities/playbooks/playbook）：独立命名空间，不与更早的键混在一起。
   work:
     spark_na: 暂无趋势数据
     loading: 正在载入…
@@ -2599,7 +2584,6 @@ uxaudit:
     code_rendered: 渲染结果
     code_receipt: 安装回执
 
-# UI 审计 v3 / A 集群（壳与组件基建）：新增文案统一放这里，合并时整块追加。
   shell:
     legend_toggle: 图例
     pan_hint: '← 可横向拖动 →'
@@ -2608,7 +2592,6 @@ uxaudit:
     file_drop_hint: 支持 .yaml / .json，单个 ≤ 1MB
     file_drop_empty: 未选择文件
 
-# ── #374/#375 · 内部字段与裸 JSON：开发者信息折叠（四语言同键）──────────
   dev:
     summary: '开发者信息'
     instance: '槽位 {n}'
@@ -2638,7 +2621,6 @@ paging:
   filtered_empty: '没有符合筛选条件的条目'
   clear_filters: '清除筛选'
 
-# 源只读详情页（source-detail.html）：页头、四个区块与折叠块。写动作全在编辑页。
 source_detail:
   title: '源详情'
   sub: '只读视图：身份、定义与字段、目标能力、近期回执与原始 YAML；要改请点右上角「编辑源」。'
@@ -2821,9 +2803,6 @@ release:
   restore_pin_missing_source: 这个源无法按快照里的包版本重建，请先建好这个源再重装。
   restore_conflict: 同名同版本的能力已存在，内容却与快照不同，无法重装。
 
-# #576：站点级 404 页（web-src/pages/404.html，由 internal/server/static.go 以 404
-# 状态码回给不存在的路径）。静态页在构建期不知道用户访问的是哪个地址，
-# path_label 后面那段由页面脚本在运行时填（无 JS 时不显示这一行）。
 site:
   notfound:
     title: 这个页面不存在
@@ -2831,3 +2810,40 @@ site:
     path_label: 你访问的地址
     home: 回到总览
     docs: 打开接入文档
+orphans:
+  title: 卡住的任务
+  subtitle: 窗口内停在待执行的任务，以及它们落不了地的节点级原因。
+  window: 时间窗口
+  win_2m: 最近 2 分钟
+  win_10m: 最近 10 分钟
+  win_1h: 最近 1 小时
+  win_24h: 最近 24 小时
+  refresh: 刷新
+  loading: 正在读取…
+  footnote: 只读视图：这里不执行任何修复动作，按「怎么修」的入口去对应页面处理。
+  count: 窗口内卡住 {n} 条
+  empty: 窗口内没有卡住的任务。
+  empty_hint: 任务卡在待执行时，这里会给出节点级的精确原因。
+  idle_label: 已等待
+  idle_min: "{n} 分钟前"
+  idle_hour: "{n} 小时前"
+  reason_label: 不满足
+  node_reason_label: 节点侧
+  fix_deploy: 去部署这个版本
+  fix_vars: 补变量值
+  fix_nodes: 查看在线节点
+  fix_capability: 查看能力列表
+  reason:
+    waiting_for_slot: 所有可用节点都没有空槽
+    retry_backoff: 上一次失败后正在退避
+    waiting_for_config: 节点配置还没应用到该版本
+    not_deployed: 这个版本还没部署到任何节点
+    no_eligible_node: 没有节点满足派发条件
+    waiting_for_predecessor: 同业务键的前一条还在跑
+  node_reason:
+    NotDeployed: 该节点没有这个版本
+    CommandMissing: 该节点缺少入口命令
+    ValueMissing: 缺少变量值
+    NodeOffline: 节点离线
+    NoMatchingNode: 没有匹配的节点
+    NamespaceUnauthorized: 该节点没有这个命名空间的授权

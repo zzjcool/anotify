@@ -106,6 +106,9 @@ func TestInternalErrorsAreSanitized(t *testing.T) {
 	}
 	for _, c := range cases {
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
+		if c.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		if c.user != "" {
 			req = req.WithContext(auth.WithUserID(req.Context(), c.user))
 		}

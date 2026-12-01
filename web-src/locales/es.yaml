@@ -1,9 +1,7 @@
 common:
   skip_to_content: Ir al contenido
   close: Cerrar
-  # Opción vacía del select de schemaForm (#432): vacío = no se envía, el servidor aplica el valor por defecto del schema
   omitted: 'Vacío (usar el valor por defecto)'
-  # #432: marca visible para eventos con origin=test (ejecución manual de prueba)
   origin_test: 'Ejecución manual'
   action:
     close: Cerrar
@@ -76,9 +74,6 @@ common:
   brand:
     name: Anotify
     tagline: Notifica cuando tu agente termina
-  # #576: un único componente «no encontrado» para 404 / falta de parámetros
-  # (notFoundState en web/partials.js). {kind} es el sustantivo localizado del
-  # recurso (ver kind.*), {name} es el nombre del enlace (dato del usuario, <code>).
   notfound:
     title: 'No se encontró: {kind} «{name}»'
     title_plain: 'No se encontró: {kind}'
@@ -614,7 +609,7 @@ keys:
     name_placeholder: ej. Dev local / pipeline CI / Agent producción
     scope_label: Permisos
     scope_send_label: Enviar
-    scope_send_desc: Para que Agents / CI hagan POST de eventos. Prefijo ant_live_
+    scope_send_desc: Para que Agents / CI hagan POST de eventos. Prefijo ant_send_
     scope_hint: 'Esta Key solo puede reportar eventos; no puede leer nada de la consola.'
     cancel: Cancelar
     generate: Generar Key
@@ -1211,14 +1206,12 @@ caps:
   not_ready: 'No lista'
   ready_unknown: 'Estado desconocido'
   terminal_short: 'Capacidad terminal (termina al ejecutarse)'
-  # #432 ciclo de vida: botones de la barra de acciones (enable / disable uno u otro, test siempre)
   act:
     enable: 'Habilitar'
     disable: 'Deshabilitar'
     test: 'Ejecución de prueba'
     disable_title: 'Deshabilitar la capacidad {name}'
     disable_body: 'Tras deshabilitar «{name}», los eventos de origen y los emit de aguas arriba ya no crean tareas (se registra un hecho de poda capability_disabled). Las tareas en cola o en ejecución no se ven afectadas; el despliegue, las nuevas versiones y las ejecuciones de prueba siguen funcionando.'
-  # #432 acciones recientes (auditoría): quién · cuándo · acción + resumen del detail
   audit:
     title: 'Acciones recientes'
     loading: 'Cargando acciones recientes…'
@@ -1457,7 +1450,6 @@ caps:
   state:
     enabled: 'Habilitada'
     disabled: 'Deshabilitada'
-  # #432 diálogo de ejecución de prueba (mismo patrón que #fire-modal en sources.html, fuera de #page-main)
   test:
     title: 'Ejecución de prueba'
     title_named: 'Probar la capacidad {name}'
@@ -2458,7 +2450,6 @@ node:
     state_local: 'Variante local'
     digest: 'huella de contenido'
 
-# ---- UI v2 shell / capa de componentes (wave 1, solo adiciones) ----
 ui:
   nav:
     group_workspace: Espacio de trabajo
@@ -2498,7 +2489,6 @@ ui:
     filters: Filtros
     active: Filtros activos
     toolbar_hint: Pulsa Enter o Aplicar
-# ── Auditoría UI v3 · clúster E (páginas de docs y autenticación) ─────
 uxaudit:
   doc:
     msg_missing_title: "Falta el id de tarea"
@@ -2565,7 +2555,6 @@ uxaudit:
     alert_no_webauthn: 'Este navegador no admite WebAuthn, así que no se puede añadir un Passkey. Usa la última versión de Chrome, Safari o Firefox.'
     prompt_new_name: 'Ponle un nombre a este Passkey (por ejemplo, «Móvil principal»):'
 
-# Pasada de UI oleada 2 (clúster C: index / events / capabilities / playbooks / playbook).
   work:
     spark_na: Sin datos de tendencia
     loading: Cargando…
@@ -2594,7 +2583,6 @@ uxaudit:
     code_rendered: Resultado renderizado
     code_receipt: Recibo de instalación
 
-# UI 审计 v3 / A 集群（壳与组件基建）：新增文案统一放这里，合并时整块追加。
   shell:
     legend_toggle: Leyenda
     pan_hint: '← arrastra para desplazar →'
@@ -2603,7 +2591,6 @@ uxaudit:
     file_drop_hint: .yaml / .json, hasta 1 MB cada uno
     file_drop_empty: Ningún archivo seleccionado
 
-# ── #374/#375 · campos internos y JSON en bruto: plegado «dev» (mismas claves) ──
   dev:
     summary: 'Información para desarrolladores'
     instance: 'Ranura {n}'
@@ -2633,7 +2620,6 @@ paging:
   filtered_empty: 'Ningún elemento coincide con los filtros'
   clear_filters: 'Borrar filtros'
 
-# Página de detalle de solo lectura del origen (source-detail.html).
 source_detail:
   title: 'Detalle del origen'
   sub: 'Vista de solo lectura: identidad, configuración y campos, destinos, recibos recientes y YAML en bruto. Para cambiar algo usa "Editar origen" arriba a la derecha.'
@@ -2816,10 +2802,6 @@ release:
   restore_pin_missing_source: Esta fuente no se puede reconstruir con la versión del paquete en la instantánea; cree la fuente y vuelva a restaurar.
   restore_conflict: Ya existe una capacidad con el mismo nombre y versión pero con otro contenido, así que no se puede restaurar.
 
-# #576: página 404 del sitio (web-src/pages/404.html); internal/server/static.go la
-# devuelve con estado 404 para rutas inexistentes. Una página estática no puede
-# conocer la dirección solicitada en tiempo de compilación, así que el script de
-# la página rellena lo que va tras path_label (esa línea no se muestra sin JS).
 site:
   notfound:
     title: Esta página no existe
@@ -2827,3 +2809,40 @@ site:
     path_label: Dirección
     home: Volver al resumen
     docs: Abrir la documentación de integración
+orphans:
+  title: Tareas atascadas
+  subtitle: Tareas que siguen pendientes en la ventana, con el motivo a nivel de nodo que impide ejecutarlas.
+  window: Ventana
+  win_2m: Últimos 2 minutos
+  win_10m: Últimos 10 minutos
+  win_1h: Última hora
+  win_24h: Últimas 24 horas
+  refresh: Actualizar
+  loading: Cargando…
+  footnote: Vista de solo lectura, aquí no se repara nada; usa los enlaces de corrección en la página correspondiente.
+  count: "{n} atascadas en la ventana"
+  empty: No hay tareas atascadas en la ventana.
+  empty_hint: Cuando una tarea no sale de pendiente, aquí aparece el motivo exacto del nodo.
+  idle_label: Esperando
+  idle_min: hace {n} min
+  idle_hour: hace {n} h
+  reason_label: No cumple
+  node_reason_label: Lado del nodo
+  fix_deploy: Desplegar esta versión
+  fix_vars: Completar variables
+  fix_nodes: Ver nodos en línea
+  fix_capability: Abrir lista de capacidades
+  reason:
+    waiting_for_slot: Ningún nodo elegible tiene ranura libre
+    retry_backoff: En espera tras el fallo anterior
+    waiting_for_config: La configuración del nodo no aplicó esta revisión
+    not_deployed: Esta versión no está desplegada en ningún nodo
+    no_eligible_node: Ningún nodo cumple los criterios de despacho
+    waiting_for_predecessor: La tarea anterior con la misma clave sigue en ejecución
+  node_reason:
+    NotDeployed: Este nodo no tiene la versión
+    CommandMissing: Este nodo no tiene el comando de entrada
+    ValueMissing: Falta un valor de variable
+    NodeOffline: El nodo está desconectado
+    NoMatchingNode: Ningún nodo coincide
+    NamespaceUnauthorized: Este nodo no está autorizado para el espacio de nombres

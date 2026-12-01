@@ -18,7 +18,8 @@ import (
 
 // resetRegistrationRateLimits：httptest 的 RemoteAddr 全是 192.0.2.1，限速器会串味。
 func resetRegistrationRateLimits() {
-	rlPasskeyRegisterIP = newFixedWindow(rlPasskeyRegisterPerMin, time.Minute)
+	// register/options 与 register 两跳的 IP 维走 rateLimitedWebAuthnRegister（分钟 + 小时两档）。
+	resetWebAuthnRateLimits()
 	rlPasswordRegisterIP = newFixedWindow(rlPasswordRegisterPerMin, time.Minute)
 	rlRegistrationStatusIP = newFixedWindow(rlRegistrationStatusPerMin, time.Minute)
 }
@@ -224,17 +225,17 @@ func TestRegistrationPolicy_ConcurrentFirstUser_ExactlyOneAccount(t *testing.T) 
 
 func TestPasskeyRegisterOptions_RateLimited(t *testing.T) {
 	app := registrationApp(t, registrationOpen) // 用 open 排除闸门干扰，只测限流
-	for i := 1; i <= rlPasskeyRegisterPerMin; i++ {
+	for i := 1; i <= rlWebAuthnRegisterPerMin; i++ {
 		rr := appDoJSON(t, app, http.MethodPost, "/v1/auth/register/options",
 			map[string]any{"username": fmt.Sprintf("rl-%d", i)})
 		if rr.Code == http.StatusTooManyRequests {
-			t.Fatalf("第 %d 次 register/options 就 429 了（额度 %d/min）", i, rlPasskeyRegisterPerMin)
+			t.Fatalf("第 %d 次 register/options 就 429 了（额度 %d/min）", i, rlWebAuthnRegisterPerMin)
 		}
 	}
 	rr := appDoJSON(t, app, http.MethodPost, "/v1/auth/register/options",
 		map[string]any{"username": "rl-over"})
 	if rr.Code != http.StatusTooManyRequests {
-		t.Fatalf("第 %d 次 register/options = %d, want 429", rlPasskeyRegisterPerMin+1, rr.Code)
+		t.Fatalf("第 %d 次 register/options = %d, want 429", rlWebAuthnRegisterPerMin+1, rr.Code)
 	}
 	// 第二跳共用同一个限速器。
 	if rr := appDoJSON(t, app, http.MethodPost, "/v1/auth/register?username=rl-over",

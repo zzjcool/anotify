@@ -66,7 +66,6 @@ func (r *Router) DispatchFailure(ctx context.Context, task *store.Task) error {
 	return planErr
 }
 
-// failureFact 组落账输入；观察行先组完再读兜底，读兜底失败时事实照交、错误只作返回值。
 func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.FailureFact, error) {
 	reason := TaskFailureReason(task)
 	var (
@@ -77,12 +76,7 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 	if err != nil {
 		planErr = err
 	} else if fallback != nil && fallbackApplies(fallback, reason) {
-		data, derr := fallbackData(task.Params, fallback.Params)
-		if derr != nil {
-			planErr = derr
-		} else {
-			plan, planErr = r.PlanFromFallback(ctx, task, fallback.To, data)
-		}
+		plan, planErr = r.fallbackPlan(ctx, task, fallback, reason)
 	}
 	created := []string{}
 	fact := store.FailureFact{TaskID: task.ID}
@@ -103,7 +97,7 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 		}
 	}
 	payload, err := json.Marshal(map[string]any{
-		"taskId": task.ID, "capability": task.Capability, // failureReason 不叫 reason（后者是剪枝码）
+		"taskId": task.ID, "capability": task.Capability,
 		"phase": task.Phase, "failureReason": reason, "error": task.Error,
 		"fallbackTasks": created,
 	})
@@ -114,27 +108,7 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 		NamespaceID: task.NamespaceID, TraceID: task.TraceID,
 		Type: failureObservationReason(task), Payload: payload, CreatedAt: r.Now(),
 	}
-	fallback, err := r.failureFallback(ctx, task)
-	if err != nil {
-		return fact, err
-	}
-	if fallback == nil || !fallbackApplies(fallback, reason) {
-		return fact, nil
-	}
-	plan, err := r.fallbackPlan(ctx, task, fallback, reason)
-	if err != nil {
-		return fact, err
-	}
-	fact.Dispatch = store.OutcomeDispatchInputs{
-		NamespaceID:  task.NamespaceID,
-		TraceID:      task.TraceID,
-		ParentTaskID: task.ID,
-		Now:          r.Now(),
-		Tasks:        plan.Tasks(task.ID),
-		Failures:     plan.FailureInputs(),
-		Prunes:       plan.PruneInputs(),
-	}
-	return fact, nil
+	return fact, planErr
 }
 
 func fallbackApplies(fallback *artifact.Fallback, reason string) bool {
@@ -172,23 +146,19 @@ func (r *Router) failureFallback(ctx context.Context, task *store.Task) (*artifa
 
 const FallbackReasonParam = "failure_reason"
 
-// fallbackPlan 解析兜底派发。目标参数契约可能拒收平台注入的失败码（additionalProperties:false
-// 且没声明这个键）：PrepareParams 对未声明键不是「丢掉」而是整条剪枝（params.go undeclaredKey
-// → param_type），无条件注入会把兜底本身剪掉 —— 那正是 #771 的症状。判据不另写一套：第一次
-// 计划若正好剪在 `params.failure_reason` 这一格，就撤掉平台码重算一次。
 func (r *Router) fallbackPlan(ctx context.Context, task *store.Task, fallback *artifact.Fallback, reason string) (*Plan, error) {
 	data, err := fallbackData(task.Params, fallback.Params, reason)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := r.PlanFromEmit(ctx, task, fallback.To, data)
+	plan, err := r.PlanFromFallback(ctx, task, fallback.To, data)
 	if err != nil || reason == "" || !prunedOnReasonParam(plan) {
 		return plan, err
 	}
 	if data, err = fallbackData(task.Params, fallback.Params, ""); err != nil {
 		return nil, err
 	}
-	return r.PlanFromEmit(ctx, task, fallback.To, data)
+	return r.PlanFromFallback(ctx, task, fallback.To, data)
 }
 
 // prunedOnReasonParam 判剪枝是否正好落在平台注入的那个键上（根级关键词剪枝的 Field 是 params）。

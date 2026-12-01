@@ -1,19 +1,8 @@
 #!/usr/bin/env node
 /**
- * 注释密度 + 文档面棘轮（docs/lint-guards.md · L12 / #495）
- *
- * 口径：注释行 = 整行都属于注释（行首 `//`、`#`、`--`、`/*`、`<!--` 及其续行，含块内空行）；
- * 代码与注释同行算代码行。`<script>`/`<style>` 里的内容按 JS/CSS 计，不按 HTML 计。
- *
- * 已知边界：一行的尾注释算代码行；字符串与模板串优先于注释（`"http://x"` 里的 `//` 不算注释）。
- * JS 正则字面量按「本行内能否收尾」认：漏认带反引号的正则，其后整份文件都会被当成字符串。
- *
- * 双向棘轮：目录注释行 / 仓库总量 / 单文件密度 / docs 面文件数与行数 —— 超与降都算不一致。
- *
- * 注释分两类计量（#767，业主 2026-11-29 拍板）：紧贴在导出声明上方的连续注释块是 **doc 注释**，
- * 它是 `go doc` / IDE 悬浮能看见的 API 契约，随 API 面增长是正常的 ⇒ 只守下限，不设上限；
- * 其余（函数体内、未导出符号上方、行尾、非声明位置）是**实现注释** ⇒ 仍为零余量棘轮，
- * 超与降都算不一致。理由：业主原话「完全文档类型的注释没必要拦住，代码里面的那种注释一定不能要」。
+ * 注释密度 + 文档面棘轮（docs/lint-guards.md · L12 / #495 / #767）
+ * 单向天花板：实现注释只拦超基线、减少放行（避免并发 PR 互撞 BASELINE），定期 `--update` 锁定更低上限；
+ * `--strict` 可做等值核对。导出声明 doc 注释只守下限不设上限。
  *
  * @guard scripts/check-comment-density.mjs#DIR_OVER
  * @guard scripts/check-comment-density.mjs#DENSE_UNPINNED
@@ -176,8 +165,6 @@ export const BASELINE = {
 export const PER_FILE_RATIO_MAX = 0.5;
 export const PER_FILE_FLOOR = 12;
 export const NEW_DIR_COMMENT_MAX = 10;
-/** 扫描面坏掉（路径/过滤/解析）时不允许静默通过。2026-11-21（#495 B 阶段前置 1）删掉了
- * `commentLines: 30000`：它随删注释变成「本批必须下调」的墙，而目录等值棘轮已管住这个形态。 */
 export const MIN_SCANNED = { files: 600, codeLines: 150000 };
 
 export const CODES = {
@@ -552,16 +539,19 @@ export function capsOf(baseline) {
 	};
 }
 
-function cmpCounts(label, actual, cap, push) {
+function cmpCounts(label, actual, cap, push, pushNotice) {
 	if (actual.files > cap.files) push(CODES.DOC_DIR_OVER, `${label}: 文件数 ${actual.files} > 基线 ${cap.files}`);
-	if (actual.files < cap.files) push(CODES.DOC_DIR_UNDER, `${label}: 文件数 ${actual.files} < 基线 ${cap.files} —— 把基线降到 ${actual.files}`);
+	if (actual.files < cap.files) pushNotice(CODES.DOC_DIR_UNDER, `${label}: 文件数 ${actual.files} < 基线 ${cap.files} —— 可用 --update 降到 ${actual.files}`);
 	if (actual.lines > cap.lines) push(CODES.DOC_DIR_OVER, `${label}: 行数 ${actual.lines} > 基线 ${cap.lines}`);
-	if (actual.lines < cap.lines) push(CODES.DOC_DIR_UNDER, `${label}: 行数 ${actual.lines} < 基线 ${cap.lines} —— 把基线降到 ${actual.lines}`);
+	if (actual.lines < cap.lines) pushNotice(CODES.DOC_DIR_UNDER, `${label}: 行数 ${actual.lines} < 基线 ${cap.lines} —— 可用 --update 降到 ${actual.lines}`);
 }
 
 export function evaluate({ measured, docs }, baseline, opts = {}) {
+	const strict = opts.strict === true;
 	const issues = [];
+	const notices = [];
 	const push = (kind, message) => issues.push({ kind, message });
+	const pushNotice = (kind, message) => (strict ? issues : notices).push({ kind, message });
 	const baseDirs = baseline.dirs ?? {};
 	const newDirMax = opts.newDirMax ?? NEW_DIR_COMMENT_MAX;
 
@@ -572,17 +562,17 @@ export function evaluate({ measured, docs }, baseline, opts = {}) {
 			continue;
 		}
 		if (count > cap) push(CODES.DIR_OVER, `${dir}: 实现注释 ${count} > 基线 ${cap}（超 ${count - cap} 行）`);
-		if (count < cap) push(CODES.DIR_UNDER, `${dir}: 实现注释 ${count} < 基线 ${cap} —— 已收紧，把基线降到 ${count}`);
+		if (count < cap) pushNotice(CODES.DIR_UNDER, `${dir}: 实现注释 ${count} < 基线 ${cap} —— 已收紧，可用 --update 降到 ${count}`);
 	}
 	for (const dir of Object.keys(baseDirs)) {
-		if (measured.dirs[dir] === undefined) push(CODES.DIR_UNDER, `${dir}: 目录已不存在/已清空，基线里还留着 ${baseDirs[dir]} —— 删掉这条`);
+		if (measured.dirs[dir] === undefined) pushNotice(CODES.DIR_UNDER, `${dir}: 目录已不存在/已清空，基线里还留着 ${baseDirs[dir]} —— 删掉这条`);
 	}
 
 	const caps = capsOf(baseline);
 	if (typeof caps.impl === "number") {
 		if (measured.total.impl > caps.impl) push(CODES.TOTAL_OVER, `仓库实现注释行 ${measured.total.impl} > 基线 ${caps.impl}`);
 		if (measured.total.impl < caps.impl)
-			push(CODES.TOTAL_UNDER, `仓库实现注释行 ${measured.total.impl} < 基线 ${caps.impl} —— 把基线降到 ${measured.total.impl}`);
+			pushNotice(CODES.TOTAL_UNDER, `仓库实现注释行 ${measured.total.impl} < 基线 ${caps.impl} —— 可用 --update 降到 ${measured.total.impl}`);
 	}
 	// doc 只有下限：新导出符号带来新 doc 是正常的（#767）。旧格式基线没记 doc 时取当时实测，等于不判。
 	const docFloor = caps.doc ?? measured.total.doc;
@@ -597,17 +587,16 @@ export function evaluate({ measured, docs }, baseline, opts = {}) {
 		if (pinned !== undefined) {
 			seen.add(f.path);
 			if (f.impl > pinned) push(CODES.DENSE_OVER, `${f.path}: ${f.impl} 行实现注释 > 登记预算 ${pinned}（doc ${f.doc} 行不在内）`);
-			if (f.impl < pinned) push(CODES.DENSE_UNDER, `${f.path}: ${f.impl} < 登记预算 ${pinned} —— 把预算降到 ${f.impl}`);
+			if (f.impl < pinned) pushNotice(CODES.DENSE_UNDER, `${f.path}: ${f.impl} < 登记预算 ${pinned} —— 可用 --update 降到 ${f.impl}`);
 			else if (f.impl <= allowance)
-				// 预算与阈值同时收紧后这条登记就没有理由了：豁免不许自己长出来。
-				push(CODES.DENSE_STALE, `${f.path}: ${f.impl} 行 ≤ 阈值 ${allowance} —— 删掉密集文件登记表里的这条`);
+				pushNotice(CODES.DENSE_STALE, `${f.path}: ${f.impl} 行 ≤ 阈值 ${allowance} —— 可在 --update 时移除密集登记`);
 			continue;
 		}
 		if (f.impl > allowance)
 			push(CODES.DENSE_UNPINNED, `${f.path}: ${f.impl} 行实现注释 / ${f.code} 行代码，超阈值 ${allowance} 且未登记`);
 	}
 	for (const p of Object.keys(pins)) {
-		if (!seen.has(p)) push(CODES.DENSE_STALE, `${p}: 已不存在或不超阈值 —— 删掉这条登记`);
+		if (!seen.has(p)) pushNotice(CODES.DENSE_STALE, `${p}: 已不存在或不超阈值 —— 可在 --update 时移除登记`);
 	}
 
 	const scan = opts.minScanned ?? MIN_SCANNED;
@@ -634,7 +623,7 @@ export function evaluate({ measured, docs }, baseline, opts = {}) {
 			if (count.files > 0) push(CODES.DOC_DIR_UNKNOWN, `docs/${rule.dir}/: 待收缩目录没登记基线（${count.files} 份）`);
 			continue;
 		}
-		cmpCounts(`docs/${rule.dir}/`, count, docsCaps[rule.dir], push);
+		cmpCounts(`docs/${rule.dir}/`, count, docsCaps[rule.dir], push, pushNotice);
 	}
 	for (const rule of DOC_POLICY) {
 		if (rule.verdict !== "evidence") continue;
@@ -645,12 +634,12 @@ export function evaluate({ measured, docs }, baseline, opts = {}) {
 		const actual = docs?.rootPlans ?? { files: 0, lines: 0 };
 		const cap = baseline.rootPlans;
 		if (actual.files > cap.files) push(CODES.DOC_ROOT_OVER, `仓库根的 plan/requirements 类 md: ${actual.files} 份 > 基线 ${cap.files}`);
-		if (actual.files < cap.files) push(CODES.DOC_ROOT_UNDER, `仓库根的 plan/requirements 类 md: ${actual.files} < 基线 ${cap.files} —— 把基线降到 ${actual.files}`);
+		if (actual.files < cap.files) pushNotice(CODES.DOC_ROOT_UNDER, `仓库根的 plan/requirements 类 md: ${actual.files} 份 < 基线 ${cap.files} —— 可用 --update 降到 ${actual.files}`);
 		if (actual.lines > cap.lines) push(CODES.DOC_ROOT_OVER, `仓库根的 plan/requirements 类 md: 行数 ${actual.lines} > 基线 ${cap.lines}`);
-		if (actual.lines < cap.lines) push(CODES.DOC_ROOT_UNDER, `仓库根的 plan/requirements 类 md: 行数 ${actual.lines} < 基线 ${cap.lines} —— 把基线降到 ${actual.lines}`);
+		if (actual.lines < cap.lines) pushNotice(CODES.DOC_ROOT_UNDER, `仓库根的 plan/requirements 类 md: 行数 ${actual.lines} < 基线 ${cap.lines} —— 可用 --update 降到 ${actual.lines}`);
 	}
 
-	return { issues };
+	return { issues, notices };
 }
 
 export function nextBaseline(measured, docs, baseline, today, options = {}) {
@@ -817,7 +806,7 @@ function report(measured, baseline, docs) {
 	return 0;
 }
 
-function runCheck() {
+function runCheck({ strict = false } = {}) {
 	const measured = measure(collectSources());
 	const docs = docSurface();
 	const caps = capsOf(BASELINE);
@@ -826,18 +815,24 @@ function runCheck() {
 		return 2;
 	}
 	const baseline = BASELINE;
-	const { issues } = evaluate({ measured, docs }, baseline);
+	const { issues, notices } = evaluate({ measured, docs }, baseline, { strict });
+	const modeLabel = strict ? "严格等值（--strict）" : "单向天花板（只拦增长，减少放行）";
 
 	console.log("🔍 注释密度棘轮（docs/lint-guards.md · L12）");
 	console.log(`   扫描 ${measured.total.files} 个文件（下限 ${MIN_SCANNED.files}）· 代码行 ${measured.total.code}`);
-	console.log(`   实现注释 ${measured.total.impl} / 基线 ${caps.impl}（零余量，超与降都算不一致）`);
+	console.log(`   实现注释 ${measured.total.impl} / 基线 ${caps.impl}（${modeLabel}）`);
 	console.log(`   doc 注释 ${measured.total.doc} / 下限 ${caps.doc ?? `未登记（取实测 ${measured.total.doc}）`}（只守下限，不设上限）`);
 	console.log(`   docs 面 ${docs.total} 份 / ${docs.lines} 行 · 待收缩 ${Object.entries(baseline.docs ?? {}).map(([k, v]) => `${k}=${v.files}份/${v.lines}行`).join(" ")}`);
-	console.log(`   目录：${Object.keys(baseline.dirs ?? {}).length} 个有基线，${Object.entries(measured.dirs).filter(([d, c]) => baseline.dirs?.[d] !== undefined && c !== baseline.dirs[d]).length} 个与基线不一致`);
+	console.log(`   目录：${Object.keys(baseline.dirs ?? {}).length} 个有基线，${Object.entries(measured.dirs).filter(([d, c]) => baseline.dirs?.[d] !== undefined && c > baseline.dirs[d]).length} 个超基线`);
 	console.log("");
 
 	if (issues.length === 0) {
-		console.log("✅ 实现注释与基线完全一致（超与降都算不一致）—— 有收紧请同批下调基线；导出符号的 doc 注释不算在内");
+		if (notices.length > 0) {
+			const saved = caps.impl - measured.total.impl;
+			console.log(`✅ 实现注释未超基线（已收紧 ${saved > 0 ? `${saved} 行 / ` : ""}${notices.length} 项，不阻断 PR；定期跑 --update 锁定新上限）`);
+		} else {
+			console.log("✅ 实现注释与基线一致（导出符号的 doc 注释只守下限）");
+		}
 		return 0;
 	}
 	const byKind = new Map();
@@ -955,6 +950,7 @@ export function selfTest() {
 			{ minScanned: FIXTURE_MIN, ...opts },
 		);
 	const kinds = (res) => res.issues.map((i) => i.kind);
+	const noticeKinds = (res) => res.notices.map((i) => i.kind);
 
 	{
 		const res = run({ dirs: { "internal/a": 31 } }, { dirs: { "internal/a": 30 }, commentLines: 31 });
@@ -962,22 +958,28 @@ export function selfTest() {
 	}
 	{
 		const res = run({ dirs: { "internal/a": 30 } }, { dirs: { "internal/a": 30 }, commentLines: 30 });
-		check("② 等于基线 → 绿", res.issues.length === 0, JSON.stringify(res.issues));
+		check("② 等于基线 → 绿", res.issues.length === 0 && res.notices.length === 0, JSON.stringify(res));
 	}
 	{
 		const res = run({ dirs: { "internal/a": 24 } }, { dirs: { "internal/a": 30 }, commentLines: 24 });
-		const under = res.issues.find((i) => i.kind === CODES.DIR_UNDER);
-		check("③ 低于基线 → DIR_UNDER 并提示「把基线降到 24」", !!under && under.message.includes("降到 24"), JSON.stringify(res.issues));
+		const underNotice = res.notices.find((i) => i.kind === CODES.DIR_UNDER);
+		const strictRes = run({ dirs: { "internal/a": 24 } }, { dirs: { "internal/a": 30 }, commentLines: 24 }, { strict: true });
+		check(
+			"③ 低于基线 → 默认放行并记入 notices（降到 24）；strict 才报 DIR_UNDER",
+			res.issues.length === 0 && !!underNotice && underNotice.message.includes("降到 24") && kinds(strictRes).includes(CODES.DIR_UNDER),
+			JSON.stringify({ res, strictIssues: kinds(strictRes) }),
+		);
 	}
 	{
 		const base = { dirs: { "internal/a": 30 }, commentLines: 100 };
 		const over = run({ dirs: { "internal/a": 30 }, total: { files: 501, comment: 101, impl: 101, doc: 0, code: 500 } }, base);
 		const eq = run({ dirs: { "internal/a": 30 }, total: { files: 501, comment: 100, impl: 100, doc: 0, code: 500 } }, base);
 		const low = run({ dirs: { "internal/a": 30 }, total: { files: 501, comment: 99, impl: 99, doc: 0, code: 500 } }, base);
+		const lowStrict = run({ dirs: { "internal/a": 30 }, total: { files: 501, comment: 99, impl: 99, doc: 0, code: 500 } }, base, { strict: true });
 		check(
-			"④ 实现注释总量 超/等于/低于 → TOTAL_OVER / 绿 / TOTAL_UNDER",
-			kinds(over).includes(CODES.TOTAL_OVER) && eq.issues.length === 0 && kinds(low).includes(CODES.TOTAL_UNDER),
-			JSON.stringify([kinds(over), kinds(eq), kinds(low)]),
+			"④ 实现注释总量 超/等于/低于 → TOTAL_OVER / 绿 / 默认放行+notice（strict 报 TOTAL_UNDER）",
+			kinds(over).includes(CODES.TOTAL_OVER) && eq.issues.length === 0 && low.issues.length === 0 && noticeKinds(low).includes(CODES.TOTAL_UNDER) && kinds(lowStrict).includes(CODES.TOTAL_UNDER),
+			JSON.stringify([kinds(over), kinds(eq), low, kinds(lowStrict)]),
 		);
 	}
 	{
@@ -996,10 +998,12 @@ export function selfTest() {
 		const over = run({ dirs: { "internal/a": 41 }, files: [{ ...x, comment: 41 }] }, b({ "internal/a/x.go": 40 }, 41));
 		check("⑥'' 超预算 → DENSE_OVER", kinds(over).includes(CODES.DENSE_OVER), JSON.stringify(kinds(over)));
 		const under = run({ dirs: { "internal/a": 39 }, files: [{ ...x, comment: 39 }] }, b({ "internal/a/x.go": 40 }, 39));
-		const underIssue = under.issues.find((i) => i.kind === CODES.DENSE_UNDER);
-		check("⑥''' 低于预算 → DENSE_UNDER 并提示「降到 39」", !!underIssue && underIssue.message.includes("降到 39"), JSON.stringify(under.issues));
+		const underNotice = under.notices.find((i) => i.kind === CODES.DENSE_UNDER);
+		const underStrict = run({ dirs: { "internal/a": 39 }, files: [{ ...x, comment: 39 }] }, b({ "internal/a/x.go": 40 }, 39), { strict: true });
+		check("⑥''' 低于预算 → 默认放行并记 DENSE_UNDER notice（strict 才红）", under.issues.length === 0 && !!underNotice && underNotice.message.includes("降到 39") && kinds(underStrict).includes(CODES.DENSE_UNDER), JSON.stringify({ under, underStrict }));
 		const stale = run({ dirs: { "internal/a": 40 }, files: [x] }, b({ "internal/a/x.go": 40, "internal/a/gone.go": 5 }, 40));
-		check("⑥'''' 登记表里的文件已消失 → DENSE_STALE", kinds(stale).filter((k) => k === CODES.DENSE_STALE).length === 1, JSON.stringify(kinds(stale)));
+		const staleStrict = run({ dirs: { "internal/a": 40 }, files: [x] }, b({ "internal/a/x.go": 40, "internal/a/gone.go": 5 }, 40), { strict: true });
+		check("⑥'''' 登记表里的文件已消失 → 默认放行记 DENSE_STALE notice（strict 才红）", stale.issues.length === 0 && noticeKinds(stale).filter((k) => k === CODES.DENSE_STALE).length === 1 && kinds(staleStrict).includes(CODES.DENSE_STALE), JSON.stringify({ stale, staleStrict }));
 	}
 	{
 		const at = { path: "internal/a/small.go", dir: "internal/a", comment: PER_FILE_FLOOR, code: 3 };
@@ -1064,20 +1068,22 @@ export function selfTest() {
 		const all = FIXTURE_DOCS.dirs;
 		const over = run(docsOf({ ...all, contracts: { files: 6, lines: 400 } }), base);
 		const under = run(docsOf({ ...all, contracts: { files: 4, lines: 400 } }), base);
+		const underStrict = run(docsOf({ ...all, contracts: { files: 4, lines: 400 } }), base, { strict: true });
 		const lineOver = run(docsOf({ ...all, contracts: { files: 5, lines: 401 } }), base);
 		const forbidden = run(docsOf({ ...all, design: { files: 1, lines: 10 } }), base);
 		const v4Rebuilt = run(docsOf({ ...all, v4: { files: 1, lines: 10 } }), base);
 		const unknown = run(docsOf({ ...all, notes: { files: 1, lines: 10 } }), base);
 		const rootOver = run(docsOf(all, { files: 2, lines: 40 }), base);
 		const rootUnder = run(docsOf(all, { files: 0, lines: 0 }), base);
+		const rootUnderStrict = run(docsOf(all, { files: 0, lines: 0 }), base, { strict: true });
 		check("⑨ docs 待收缩目录 文件数超基线 → DOC_DIR_OVER", kinds(over).includes(CODES.DOC_DIR_OVER), JSON.stringify(kinds(over)));
-		check("⑨' docs 待收缩目录 文件数低于基线 → DOC_DIR_UNDER", kinds(under).includes(CODES.DOC_DIR_UNDER), JSON.stringify(kinds(under)));
+		check("⑨' docs 待收缩目录 低于基线 → 默认放行记 DOC_DIR_UNDER notice（strict 才红）", under.issues.length === 0 && noticeKinds(under).includes(CODES.DOC_DIR_UNDER) && kinds(underStrict).includes(CODES.DOC_DIR_UNDER), JSON.stringify({ under, underStrict }));
 		check("⑨'' 16 份并成 1 份也拦得住（行数超基线 → DOC_DIR_OVER）", kinds(lineOver).includes(CODES.DOC_DIR_OVER), JSON.stringify(kinds(lineOver)));
 		check("⑨''' docs/design 重建 → DOC_DIR_FORBIDDEN", kinds(forbidden).includes(CODES.DOC_DIR_FORBIDDEN), JSON.stringify(kinds(forbidden)));
 		check("⑨'''-b docs/v4 重建 → DOC_DIR_FORBIDDEN（#495 B 删完后不许回填）", kinds(v4Rebuilt).includes(CODES.DOC_DIR_FORBIDDEN), JSON.stringify(kinds(v4Rebuilt)));
 		check("⑨'''' 判据外的 docs/notes → DOC_DIR_UNKNOWN", kinds(unknown).includes(CODES.DOC_DIR_UNKNOWN), JSON.stringify(kinds(unknown)));
 		check("⑨''''' 仓库根 plan 类 md 超基线 → DOC_ROOT_OVER", kinds(rootOver).includes(CODES.DOC_ROOT_OVER), JSON.stringify(kinds(rootOver)));
-		check("⑨'''''' 仓库根 plan 类 md 低于基线 → DOC_ROOT_UNDER", kinds(rootUnder).includes(CODES.DOC_ROOT_UNDER), JSON.stringify(kinds(rootUnder)));
+		check("⑨'''''' 仓库根 plan 类 md 低于基线 → 默认放行记 DOC_ROOT_UNDER notice（strict 才红）", rootUnder.issues.length === 0 && noticeKinds(rootUnder).includes(CODES.DOC_ROOT_UNDER) && kinds(rootUnderStrict).includes(CODES.DOC_ROOT_UNDER), JSON.stringify({ rootUnder, rootUnderStrict }));
 		check("⑨''''''' 判据齐备时 docs 面零 finding", run(docsOf(all), base).issues.length === 0, JSON.stringify(run(docsOf(all), base).issues));
 	}
 	{
@@ -1138,7 +1144,8 @@ export function selfTest() {
 	}
 	{
 		const res = run({ dirs: { "internal/b": 4 } }, { dirs: { "internal/a": 30, "internal/b": 4 }, commentLines: 4 });
-		check("⑬ 基线里的目录已不存在 → DIR_UNDER 提示删条目", res.issues.some((i) => i.kind === CODES.DIR_UNDER && i.message.includes("删掉这条")), JSON.stringify(res.issues));
+		const resStrict = run({ dirs: { "internal/b": 4 } }, { dirs: { "internal/a": 30, "internal/b": 4 }, commentLines: 4 }, { strict: true });
+		check("⑬ 基线里的目录已不存在 → 默认放行记 DIR_UNDER notice（strict 才红）", res.issues.length === 0 && res.notices.some((i) => i.kind === CODES.DIR_UNDER && i.message.includes("删掉这条")) && kinds(resStrict).includes(CODES.DIR_UNDER), JSON.stringify({ res, resStrict }));
 	}
 	{
 		const base = { dirs: { "internal/a": 10 }, impl: 10, doc: 5 };
@@ -1237,7 +1244,8 @@ function usage() {
 	console.error(
 		[
 			"用法：",
-			"  node scripts/check-comment-density.mjs              判定（实现注释超/低于基线都红；doc 注释只守下限）",
+			"  node scripts/check-comment-density.mjs              判定（单向天花板：实现注释只拦超基线，减少放行；doc 注释只守下限）",
+			"  node scripts/check-comment-density.mjs --strict     严格等值核对（超与降都判红，用于收紧基线前的盘核）",
 			"  node scripts/check-comment-density.mjs --report     盘点目录/热点/文档面（含 doc 与 impl 两本账），exit 0",
 			"  node scripts/check-comment-density.mjs --self-test  判据红/绿双侧自证",
 			"  node scripts/check-comment-density.mjs --init       首次建立基线（已初始化时拒绝）",
@@ -1249,6 +1257,7 @@ function usage() {
 
 function main() {
 	const argv = process.argv.slice(2);
+	let strict = false;
 	for (const a of argv) {
 		if (a === "--self-test") return selfTest();
 		if (a === "--help" || a === "-h") {
@@ -1258,13 +1267,17 @@ function main() {
 		if (a === "--report") return report(measure(collectSources()), BASELINE, docSurface());
 		if (a === "--init") return runInit();
 		if (a === "--update") return runUpdate();
+		if (a === "--strict") {
+			strict = true;
+			continue;
+		}
 		if (a !== "--check") {
 			console.error(`未知参数：${a}`);
 			usage();
 			return 2;
 		}
 	}
-	return runCheck();
+	return runCheck({ strict });
 }
 
 const invokedDirectly = runsAsMain(import.meta.url);

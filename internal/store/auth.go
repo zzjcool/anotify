@@ -12,7 +12,7 @@ import (
 var ErrNotFound = errors.New("store: record not found")
 
 // ErrLastAuthMethod：这次写会抹掉账号的最后一种登录方式（passkeys 与 users.password_hash 至少留一边，#609）。
-var ErrLastAuthMethod = errors.New("store: 账号至少保留一种登录方式")
+var ErrLastCredential = errors.New("store: 账号至少保留一种登录方式")
 
 // Role: admin | member；Disabled: 超管禁用某用户（禁止登录）。
 const (
@@ -221,7 +221,7 @@ func (d *DB) ClearUserPasswordGuarded(userID string) error {
 		return fmt.Errorf("clear user password: %w", err)
 	}
 	if passkeys == 0 {
-		return ErrLastAuthMethod
+		return ErrLastCredential
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET password_hash = '', password_updated_at = 0 WHERE id = ?`, userID); err != nil {
@@ -342,7 +342,7 @@ func (d *DB) DeletePasskey(id string) error {
 }
 
 // DeletePasskeyGuarded 在**一个**写事务里完成「归属校验 → 最后一种登录方式校验 → 删除」（#609 A）。
-// 拆成上位机的读 + DeletePasskey 时，两个并发 DELETE 各自看到「还有 2 个」→ 都 200 → 账号 0 种登录方式。
+// 拆成上位机的读 + DeletePasskey 时，两个并发 DELETE 各自都看到「还剩别的」→ 都放行。
 // 不属于该用户的凭证 → ErrNotFound；最后一个凭证且未设password（或读不出来）→ ErrLastAuthMethod，一行不删。
 func (d *DB) DeletePasskeyGuarded(passkeyID, userID string) error {
 	ctx := context.Background()
@@ -374,7 +374,7 @@ func (d *DB) DeletePasskeyGuarded(passkeyID, userID string) error {
 			return err
 		}
 		if !hasPw {
-			return ErrLastAuthMethod
+			return ErrLastCredential
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM passkeys WHERE id = ?`, passkeyID); err != nil {
@@ -497,7 +497,7 @@ func (d *DB) DeleteSessionByTokenHash(tokenHash string) error {
 // ListSessionsByUser 列出某用户的所有会话。
 func (d *DB) ListSessionsByUser(userID string) ([]*Session, error) {
 	rows, err := d.cachedQueryContext(context.Background(),
-		`SELECT id, user_id, device_name, created_at, expires_at, last_seen FROM sessions WHERE user_id = ? ORDER BY created_at DESC`, userID,
+		`SELECT id, user_id, token_hash, device_name, created_at, expires_at, last_seen FROM sessions WHERE user_id = ? ORDER BY created_at DESC`, userID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
@@ -506,7 +506,7 @@ func (d *DB) ListSessionsByUser(userID string) ([]*Session, error) {
 	var out []*Session
 	for rows.Next() {
 		var s Session
-		if err := rows.Scan(&s.ID, &s.UserID, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen); err != nil {
+		if err := rows.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen); err != nil {
 			return nil, fmt.Errorf("scan session: %w", err)
 		}
 		out = append(out, &s)
@@ -560,7 +560,7 @@ type SessionPageRow struct {
 // 会让客户端拿不到任何可用行却还有 continue，前端得写「跳过整页再拉」的循环；
 // 而且过期行本来就不该出现在「我的登录会话」里。afterRowID = 上一页末行的 rowid（0 = 首页）。
 func (d *DB) ListSessionsByUserPage(ctx context.Context, userID string, afterAt int64, afterRowID int64, limit int) ([]SessionPageRow, error) {
-	query := `SELECT rowid, id, user_id, device_name, created_at, expires_at, last_seen
+	query := `SELECT rowid, id, user_id, token_hash, device_name, created_at, expires_at, last_seen
 		 FROM sessions WHERE user_id = ? AND expires_at > strftime('%s','now')`
 	args := []any{userID}
 	if afterRowID != 0 {
@@ -577,7 +577,7 @@ func (d *DB) ListSessionsByUserPage(ctx context.Context, userID string, afterAt 
 	out := []SessionPageRow{}
 	for rows.Next() {
 		var s SessionPageRow
-		if err := rows.Scan(&s.RowID, &s.ID, &s.UserID, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen); err != nil {
+		if err := rows.Scan(&s.RowID, &s.ID, &s.UserID, &s.TokenHash, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen); err != nil {
 			return nil, fmt.Errorf("scan session: %w", err)
 		}
 		out = append(out, s)
@@ -777,7 +777,7 @@ func (d *DB) CreateRecoveryCodes(codes []*RecoveryCode) error {
 }
 
 // ReplaceUnusedRecoveryCodes 在**一个**写事务里「作废该用户全部未用旧码 + 插入新一批」（#609 B）。
-// 拆成 Delete + Create 时，双击的两个请求各自 DELETE 再各自 INSERT → 16 个码同时有效，而用户只看得到其中一批。
+// 拆成 Delete + Create 时，双击的请求各自 DELETE 再各自 INSERT → 两批码同时有效，用户只看得到其中一批。
 // 返回作废的旧码数量。用户不存在 → ErrNotFound（且不插入任何行）。
 func (d *DB) ReplaceUnusedRecoveryCodes(userID string, codes []*RecoveryCode) (int64, error) {
 	ctx := context.Background()

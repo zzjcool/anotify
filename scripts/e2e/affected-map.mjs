@@ -27,6 +27,7 @@
 export const NO_E2E_IMPACT = [
 	{ glob: "docs/**", why: "文档，e2e 不读 docs/" },
 	{ glob: "**/*.md", why: "Markdown 文档，e2e 不读" },
+	{ glob: ".anotify/**", why: "仓库模块清单等协作元数据，运行期与 e2e 不读" },
 	{ glob: ".pi-orchestrator/**", why: "协调者工作区（报告/契约草稿），不是运行输入", unversioned: true },
 	{ glob: ".pi/**", why: "agent 会话元数据，不是运行输入", unversioned: true },
 	{ glob: ".pi-subagents/**", why: "子 agent 会话记录，不是运行输入", unversioned: true },
@@ -214,7 +215,7 @@ export const SUITE_SURFACES = {
 	},
 	events_paging: {
 		why: "events 游标分页 + 资源分层",
-		pages: ["events", "index", "sources", "trace"],
+		pages: ["events", "index", "source-detail", "sources", "trace"],
 	},
 	lang_hint: {
 		why: "语言提示条（纯客户端 navigator.language）",

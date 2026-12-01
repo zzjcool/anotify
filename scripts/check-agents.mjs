@@ -105,6 +105,43 @@ function check(root, { report }) {
 	}
 	if (rows.length > 0) ok(`§0 索引表：${rows.length} 个 area，与模块约定文件一致`);
 
+	const modulesFile = join(root, ".anotify", "modules.json");
+	if (existsSync(modulesFile)) {
+		try {
+			const cfg = JSON.parse(readFileSync(modulesFile, "utf8"));
+			const mods = Array.isArray(cfg?.modules) ? cfg.modules : [];
+			const byArea = new Map();
+			for (const m of mods) {
+				if (!m?.area || typeof m.area !== "string") {
+					fail(".anotify/modules.json 存在缺少 area 的条目");
+					continue;
+				}
+				if (byArea.has(m.area)) fail(`.anotify/modules.json 重复声明 area "${m.area}"`);
+				byArea.set(m.area, m);
+				if (!Array.isArray(m.paths) || m.paths.length === 0)
+					fail(`.anotify/modules.json 的 area "${m.area}" 缺少 paths`);
+				if (!Array.isArray(m.verify) || m.verify.length === 0)
+					fail(`.anotify/modules.json 的 area "${m.area}" 缺少 verify 门禁`);
+				if (m.agents && !existsSync(join(root, m.agents)))
+					fail(`.anotify/modules.json 的 area "${m.area}" 指向不存在的 ${m.agents}`);
+			}
+			const indexAreas = new Map(rows.map((r) => [r.area.replace(/`/g, ""), r.doc]));
+			for (const [area, doc] of indexAreas) {
+				const m = byArea.get(area);
+				if (!m) fail(`AGENTS.md §0 的 area "${area}" 未登记在 .anotify/modules.json`);
+				else if (m.agents !== doc)
+					fail(`area "${area}" 的模块约定路径不一致：AGENTS.md=${doc} vs modules.json=${m.agents}`);
+			}
+			for (const area of byArea.keys()) {
+				if (!indexAreas.has(area))
+					fail(`.anotify/modules.json 的 area "${area}" 未登记在 AGENTS.md §0 索引表`);
+			}
+			if (failed === 0) ok(`.anotify/modules.json：${mods.length} 个模块与 AGENTS.md §0 一致`);
+		} catch (err) {
+			fail(`.anotify/modules.json 解析失败：${err.message}`);
+		}
+	}
+
 	// ② 本地链接：根与模块约定都查（模块约定里写链接的相对路径按仓库根解析）
 	const checkLinks = (file, rel, text) => {
 		let links = 0;
@@ -221,6 +258,18 @@ function selfTest() {
 			w("internal/m/AGENTS.md", "# no as_of\n");
 			return 0;
 		}, 1],
+		["modules.json 漏登记 area", () => {
+			w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("✅ 已写")}`);
+			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`。\n");
+			w(".anotify/modules.json", JSON.stringify({ modules: [] }));
+			return 0;
+		}, 1],
+		["modules.json 与 §0 一致", () => {
+			w(".anotify/modules.json", JSON.stringify({
+				modules: [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }],
+			}));
+			return 0;
+		}, 0],
 	];
 
 	let bad = 0;

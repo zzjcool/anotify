@@ -72,7 +72,7 @@ func newReplayEnv(t *testing.T) *replayEnv {
 	newTaskAPI(deps).register(mux)
 	return &replayEnv{
 		t: t, db: db, mux: mux, ns: ns.ID, slug: ns.Slug, src: deps.Sources,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID},
+		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
 	}
 }
 

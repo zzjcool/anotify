@@ -21,6 +21,9 @@ spec:
       branch:  { type: string }
       findings: { type: string }
       outcome: { type: string }
+      area: { type: string }
+      areas: { type: string }
+      touchesShared: { type: boolean }
   next:
     - '{{values.project}}-implement'
     - '{{values.project}}-record'
@@ -56,13 +59,24 @@ spec:
         1. 用 gh issue view $issue --repo $repo --json number,title,body,state,labels 读全文；
            必要时读相关代码与历史 issue。
         2. 判断它是否成立：是不是真实存在的问题/合理需求；是否已有更早的重复 issue；
-           是否已被某个 open PR 覆盖 —— 只认 PR 正文/标题里明确写着关闭关键字的
-          （fixes/closes/resolves #N 这种声称），"改了同一行/提到了"不算覆盖；
-          描述是否足够到可以动手。
+           描述是否足够到可以动手。
+        3. **先查有没有 open PR 在修它**（比读正文更可靠）：
+             gh pr list --repo $repo --state open --json number,title,headRefName,body --limit 200
+           命中规则（任一即算覆盖，不要关单、也不要把 issue 判成「不成立」）：
+             - 正文/标题里有 fixes/closes/resolves #$issue；
+             - 正文里出现 #$issue（哪怕只是「part of」这种提及）；
+             - headRefName 形如 <任意前缀>/issue-$issue-r<轮次>（本链自己开的分支）。
+           命中就写 covered=true 并给出那个 PR 号；**不要**因为「main 上已经改过」就当作
+           覆盖 —— 未合并分支上的修复 triage 读不到，历史事故：本链的 #828 被误关。
+
+        4. 判断这次改动落在哪个模块：读仓库根目录的 .anotify/modules.json，
+           按里面的 area / paths 把预期要改的文件归到模块（多个就都列）；
+           如果必须动 sharedHotspots 里的文件（例如 internal/store/schema.sql、api/*.yaml），
+           把 touchesShared 置为 true。
 
         把你自己的裁决**只**写成 JSON 文件：$art_dir/agent-verdict.json
         格式（严格）：
-        {\"valid\": true 或 false, \"reason\": \"一句话理由\"}
+        {\"valid\": true 或 false, \"covered\": true 或 false, \"pr\": \"覆盖它的 PR 号（covered=true 时必有）\", \"reason\": \"一句话理由\", \"area\": \"主模块名\", \"areas\": \"逗号分隔的全部模块\", \"touchesShared\": true 或 false}
 
         不要修改仓库、不要开 PR。写不出裁决就说明原因并结束。"
 
@@ -84,7 +98,12 @@ spec:
           esac
         }
 
-        cd "$repo_dir"
+        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-triage-$issue.XXXXXX")
+        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        trap cleanup EXIT
+        git -C "$repo_dir" fetch --prune origin
+        git -C "$repo_dir" worktree add --detach "$wt" "origin/$BASE_BRANCH"
+        cd "$wt"
 
         set +e
         ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
@@ -98,6 +117,17 @@ spec:
         fi
         cat "$verdict"
 
+        covered=$(jq -r '.covered // false' "$verdict")
+        covered_pr=$(jq -r '.pr // ""' "$verdict")
+        if [ "$covered" = true ]; then
+          if [ -z "$covered_pr" ]; then
+            echo "裁决说 covered=true 却没给 PR 号：不猜结果" >&2
+            exit 1
+          fi
+          anode emit '{{values.project}}-record' --id triage-covered \
+            --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"covered\",\"pr\":\"$covered_pr\"}"
+          exit 0
+        fi
         if jq -e '.valid == true' "$verdict" > /dev/null; then
           outcome=valid
         elif jq -e '.valid == false' "$verdict" > /dev/null; then
@@ -116,7 +146,14 @@ spec:
           exit 0
         fi
 
-        anode emit '{{values.project}}-implement' --id triage-implement --data "{\"repo\":\"$repo\",\"issue\":$issue,\"round\":1}"
+        area=$(jq -r '.area // ""' "$verdict")
+        areas=$(jq -r '.areas // ""' "$verdict")
+        touches_shared=$(jq -r '.touchesShared // false' "$verdict")
+        case "$area" in
+          ''|*[!a-z0-9-]*) echo "triage 没给可用的 area（得到 \"$area\"）：下游无法注入模块约定" >&2; exit 1 ;;
+        esac
+        anode emit '{{values.project}}-implement' --id triage-implement --data \
+          "{\"repo\":\"$repo\",\"issue\":$issue,\"round\":1,\"area\":\"$area\",\"areas\":\"$areas\",\"touchesShared\":$touches_shared}"
     env:
       REPO_DIR:
         valueFrom:

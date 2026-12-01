@@ -295,7 +295,9 @@ export async function observability(d, mode) {
     assert.equal(await count('#trace-tasks [data-task]'), model.body.tasks.length);
     assert.equal(await count('#trace-graph.flograph--silk'), 1);
     assert.ok(await count('#trace-graph svg'));
-    assert.equal(await count('#trace-graph .sl-node'), model.body.tasks.length);
+    const nodeIds = await page.$$eval('#trace-graph [data-node-id]', (ns) => ns.map((n) => n.getAttribute('data-node-id')));
+    assert.ok(nodeIds.length >= model.body.tasks.length, 'graph nodes cover every executed task: ' + nodeIds.join(','));
+    assert.ok(nodeIds.includes('__trigger__'), 'base graph carries the trigger node: ' + nodeIds.join(','));
     /* 剪枝面板必须逐条显示 readmodel 里的真实原因码——以**人话**（#572：界面只说
      * 人话，wire 码不是文案）。期望值取自运行时字典 `prune.<码>`，四语改词自动跟随；
      * 原码仍由 `fact.spec.eventType` 的 readmodel 断言（以及折叠的工具 JSON）钉住。 */

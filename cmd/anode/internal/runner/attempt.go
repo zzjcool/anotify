@@ -273,6 +273,7 @@ func (a *Attempt) prepare() error {
 
 	rec, err := a.r.opts.Results.Begin(resultstore.Record{
 		TaskID:        a.taskID,
+		Namespace:     a.namespace,
 		Node:          a.r.opts.NodeName,
 		Attempt:       a.attempt,
 		Capability:    a.art.Metadata.Name,

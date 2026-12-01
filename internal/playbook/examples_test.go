@@ -3,13 +3,9 @@ package playbook
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -26,6 +22,64 @@ func machinePathIn(s string) string {
 	return ""
 }
 
+func loadExample(t *testing.T, dir string, values ...map[string]any) *RenderResult {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, werr error) error {
+		if werr != nil || fi.IsDir() {
+			return werr
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("读 %s: %v", dir, err)
+	}
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("Parse %s: %v", dir, err)
+	}
+	vals := map[string]any{}
+	var schema struct {
+		Required   []string       `json:"required"`
+		Properties map[string]any `json:"properties"`
+	}
+	_ = json.Unmarshal(pkg.Values, &schema)
+	filler := map[string]string{"project": "anotify", "repo": "zzjcool/anotify"}
+	for _, key := range schema.Required {
+		if prop, ok := schema.Properties[key].(map[string]any); ok && prop["default"] != nil {
+			continue
+		}
+		if v, ok := filler[key]; ok {
+			vals[key] = v
+			continue
+		}
+		vals[key] = "https://alerts.example/hook"
+	}
+	for _, extra := range values {
+		for k, v := range extra {
+			if _, declared := schema.Properties[k]; declared {
+				vals[k] = v
+			}
+		}
+	}
+	res, err := Render(pkg, vals)
+	if err != nil {
+		t.Fatalf("Render %s: %v", dir, err)
+	}
+	return res
+}
+
 // 例包必须真的可渲染：库里的示例被人 copy 出去当模板用，它红比它"看起来对"重要。
 func TestExamplePackagesRender(t *testing.T) {
 	dirs, err := filepath.Glob("../../examples/playbooks/*")
@@ -37,7 +91,7 @@ func TestExamplePackagesRender(t *testing.T) {
 		if err != nil || !info.IsDir() {
 			continue
 		}
-		res := loadExample(t, dir)
+		res := loadExample(t, dir, map[string]any{"dispatchUrl": "https://alerts.example/hook", "alertUrl": "https://alerts.example/hook"})
 		for _, c := range res.Capabilities {
 			if strings.TrimSpace(c.Spec.Run.Entrypoint) == "" {
 				t.Fatalf("%s/%s 没有 entrypoint", dir, c.Metadata.Name)
@@ -63,6 +117,20 @@ func TestExamplePackagesRender(t *testing.T) {
 			if prefix := machinePathIn(c.Spec.Run.WorkDir); prefix != "" {
 				t.Fatalf("%s/%s 把机器路径 %q 写成了 run.workDir 字面量（命中前缀 %q）："+
 					"workDir 要用 $(vars.X) 引用节点变量", dir, c.Metadata.Name, c.Spec.Run.WorkDir, prefix)
+			}
+			if i := strings.Index(body, `prompt="`); i >= 0 {
+				rest := body[i+len(`prompt="`):]
+				for k := 0; k < len(rest); k++ {
+					if rest[k] != '"' || (k > 0 && rest[k-1] == '\\') {
+						continue
+					}
+					after := strings.TrimLeft(rest[k+1:], " \t")
+					if after != "" && !strings.HasPrefix(after, "\n") {
+						t.Fatalf("%s/%s 的 prompt 里第 %d 个双引号没转义：字面量会被提前截断，后半句会被 shell 当命令执行",
+							dir, c.Metadata.Name, k+1)
+					}
+					break
+				}
 			}
 			if err := artifact.Validate(c); err != nil {
 				t.Fatalf("%s/%s 过不了 artifact 校验（渲染出来的产物用户装不上）：%v",

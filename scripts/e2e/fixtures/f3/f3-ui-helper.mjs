@@ -8,14 +8,14 @@ import { openDriver } from "./f3-driver.mjs";
 export const LANGS = Object.freeze(["zh-CN", "en", "ja", "es"]);
 // 旧的 source 页已删除（B-4）：它与 source-detail 是同一件事的两页，只留后者；
 // `/source.html` 现在是 404，所以矩阵里不能再有它（否则整格 404 判红）。
-export const PAGES = Object.freeze(["admin","capabilities","capability","cli-auth","docs","events","index","keys","login","message","namespace","namespaces","node","nodes","orphans","passkey-enroll","playbook","playbooks","release","security","source-detail","sources","trace"]);
+export const PAGES = Object.freeze(["404","admin","capabilities","capability","cli-auth","docs","events","index","keys","login","message","namespace","namespaces","node","nodes","orphans","passkey-enroll","playbook","playbooks","release","security","source-detail","sources","trace"]);
 export const THEMES = Object.freeze(["light", "dark"]);
 export const VIEWPORTS = Object.freeze({ desktop: Object.freeze({ width: 1440, height: 900 }), mobile: Object.freeze({ width: 390, height: 844 }) });
 // #384：「内容档」768×1024（竖屏平板）。**不进 VIEWPORTS** —— 那份是 PAGES × 4 语言 ×
 // 2 主题 × 2 视口的固定矩阵，加一个键就把整座矩阵乘大一半。内容档只用于
 // 「#384 主内容不用横滚」的专项用例（tablet / desktop 两种 kind）。
 export const TABLET_VIEW = Object.freeze({ width: 768, height: 1024 });
-export const STANDALONE = Object.freeze(["cli-auth", "passkey-enroll"]);
+export const STANDALONE = Object.freeze(["404", "cli-auth", "passkey-enroll"]);
 export const PREVIEW_BANNER = "前端预览 · 数据均为 mock（接口未真正调用）";
 // Batches keep every matrix case inside the fixed 55s outer budget.
 // 末段用 PAGES.length（不是写死的 21）：新增页面只登记 PAGES 就会自动进矩阵，
@@ -27,6 +27,7 @@ export const KEY_PAGES = Object.freeze(["index","capabilities","playbooks","secu
 // 可能真的是 hidden（0×0）。锚点改成**两个 tab 都一定看得见**的容器：仍然证「这一页真的
 // 渲染了」，而不是在默认态上赌一把。
 export const ANCHORS = Object.freeze({
+  "404": ".nf-page",
   admin: "#kpi-messages", capabilities: "[data-cap]", capability: "#cap-name", "cli-auth": "#code-input", docs: "#endpoints",
   events: "#ev-list article", index: "#kpi-total", keys: "#keys-body tr", login: ".auth-tabs",
   message: "#task-facts", namespace: "#ns-name", namespaces: "#ns-list [data-ns]", node: "#node-slots", nodes: "[data-node]", "passkey-enroll": "#code-input",

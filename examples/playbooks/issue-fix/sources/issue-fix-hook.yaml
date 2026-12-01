@@ -25,3 +25,6 @@ spec:
       params:
         repo: '{{values.repo}}'
         issue: $(payload.issue)
+      concurrency:
+        key: 'issue-$(payload.issue)'
+        policy: skip

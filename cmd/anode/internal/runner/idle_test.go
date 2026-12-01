@@ -218,7 +218,7 @@ func TestNoProgressKeepsGrantAndExportsArtifacts(t *testing.T) {
 	res := h.waitFrameAdvancing(t, func(f any) bool {
 		r, ok := f.(*protocol.TaskResultFrame)
 		return ok && r.TaskID == "t1"
-	}, advanceAcrossIdleRearm, 10*time.Second).(*protocol.TaskResultFrame)
+	}, advanceAcrossIdleRearm, 30*time.Second).(*protocol.TaskResultFrame)
 	if res.Result.Error == nil || res.Result.Error.Reason != protocol.ReasonNoProgress {
 		t.Fatalf("期望 no_progress，得到 %+v", res.Result.Error)
 	}

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"syscall"
 	"testing"
 	"time"
@@ -174,5 +175,55 @@ func TestRecoverRestoresSlotResourceLocks(t *testing.T) {
 	}, 2*time.Second).(*protocol.TaskRejectFrame)
 	if rej.Reason != protocol.ReasonSlotUnavailable {
 		t.Fatalf("恢复的孤儿执行必须仍然占着同名锁，实际 %q", rej.Reason)
+	}
+}
+
+func TestDispatchParamAndNamespaceScopedLocks(t *testing.T) {
+	h := newHarness(t)
+	h.mu.Lock()
+	h.limits = protocol.Limits{Total: 4, PerCapability: map[string]int{"implement": 4}}
+	h.ns["ns-1"] = true
+	h.ns["ns-2"] = true
+	h.mu.Unlock()
+
+	perNode := 4
+	art, digest := h.artifact(func(a *artifact.Artifact) {
+		a.Metadata.Name = "implement"
+		a.Spec.Params = json.RawMessage(`{"type":"object","properties":{"area":{"type":"string"}}}`)
+		a.Spec.Concurrency.MaxPerNode = &perNode
+		a.Spec.Concurrency.Locks = []artifact.Lock{
+			{Name: "area:$(params.area)", Mode: artifact.LockExclusive, Scope: artifact.LockScopeNamespace},
+		}
+	})
+	send := func(taskID, ns, area string) {
+		h.r.HandleDispatch(&protocol.TaskDispatchFrame{
+			Type:                protocol.FrameTaskDispatch,
+			TaskID:              taskID,
+			AssignmentID:        "asg-" + taskID,
+			ProposedAttempt:     1,
+			Namespace:           ns,
+			Capability:          protocol.CapabilityRef{Name: art.Metadata.Name, Version: art.Metadata.Version, Digest: digest},
+			Params:              json.RawMessage(`{"area":"` + area + `"}`),
+			ConfigRevision:      "rev-1",
+			AssignmentExpiresAt: h.clk.Now().Add(30 * time.Second),
+		})
+	}
+
+	send("t-ns1-web-1", "ns-1", "web")
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t-ns1-web-1") }, 2*time.Second)
+
+	send("t-ns1-store", "ns-1", "store")
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t-ns1-store") }, 2*time.Second)
+
+	send("t-ns2-web", "ns-2", "web")
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t-ns2-web") }, 2*time.Second)
+
+	send("t-ns1-web-2", "ns-1", "web")
+	rej := h.waitFrame(t, func(f any) bool {
+		r, ok := f.(*protocol.TaskRejectFrame)
+		return ok && r.TaskID == "t-ns1-web-2"
+	}, 2*time.Second).(*protocol.TaskRejectFrame)
+	if rej.Reason != protocol.ReasonSlotUnavailable {
+		t.Fatalf("同 ns 同 area 写锁必须 reject slot_unavailable，实际 %q", rej.Reason)
 	}
 }

@@ -60,6 +60,7 @@ const (
 	WaitingForConfig      = string(protocol.WaitingForConfig)
 	WaitingNotDeployed    = string(protocol.WaitingNotDeployed)
 	WaitingNoEligibleNode = string(protocol.WaitingNoEligibleNode)
+	WaitingForPredecessor = string(protocol.WaitingForPredecessor)
 )
 
 var (
@@ -195,6 +196,8 @@ type Task struct {
 	StartedAt         *int64          `json:"startedAt"`
 	FinishedAt        *int64          `json:"finishedAt"`
 	RerunOf           string          `json:"-"` // 「谁的重跑」（#605，不是 parent_task_id）
+	ConcurrencyKey    string          `json:"-"`
+	ConcurrencyPolicy string          `json:"-"`
 }
 
 // taskColumns 是统一的列顺序，scanTask 依赖它。
@@ -205,7 +208,7 @@ const taskColumns = `id, namespace_id, trace_id, parent_task_id, capability_id, 
 	cancel_reason, cancel_requested_at, stop_intent, reported, summary, artifacts, error,
 	created_at, started_at, finished_at, namespace_vars, namespace_vars_revision, result_json, result_accepted_at,
 	outcomes, decision, decision_at, decision_token_hash, decision_expires_at,
-	dispatch_stale_rejects, rerun_of`
+	dispatch_stale_rejects, rerun_of, concurrency_key`
 
 // scanTask 从一行结果解析 Task（三处 JSON 列在这里一次解完）。
 func scanTask(rows *sql.Rows) (*Task, error) {
@@ -229,7 +232,7 @@ func scanTask(rows *sql.Rows) (*Task, error) {
 		&t.CancelReason, &t.CancelRequestedAt, &t.StopIntent, &reported, &t.Summary, &artifacts, &t.Error,
 		&t.CreatedAt, &t.StartedAt, &t.FinishedAt, &nsVars, &t.NamespaceVarsRevision, &rawResult, &t.ResultAcceptedAt,
 		&outcomes, &decision, &t.DecisionAt, &t.DecisionTokenHash, &t.DecisionExpiresAt,
-		&t.DispatchStaleRejects, &t.RerunOf,
+		&t.DispatchStaleRejects, &t.RerunOf, &t.ConcurrencyKey,
 	); err != nil {
 		return nil, fmt.Errorf("scan task: %w", err)
 	}
@@ -352,9 +355,7 @@ func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 		if err := CheckTaskParamsSize(t.ID, t.Params); err != nil {
 			return fmt.Errorf("create tasks: task %d: %w", i, err)
 		}
-		// 未解析派发失败是**唯一**允许没有能力行的任务形状，它只能由 store 的
-		// 失败 fact 路径创建（phase=failed + error=downstream_missing + NULL ref）。
-		// 普通 pending 建行拿不到真实 UID 一律拒绝，不能把 nullable 当普通任务放行。
+		// 未解析派发失败只能由失败 fact 路径创建，普通建行拿不到 UID 一律拒绝。
 		if t.CapabilityID == "" {
 			return fmt.Errorf("create tasks: task %d: 未解析任务必须经失败事实入口创建（capability_id 为空）", i)
 		}
@@ -395,11 +396,13 @@ func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 			`INSERT INTO tasks
 			   (id, namespace_id, trace_id, parent_task_id, capability_id, capability,
 			    version, digest, params, phase, max_attempts, idempotent, created_at, artifacts,
-			    namespace_vars, namespace_vars_revision, outcomes, rerun_of)
-			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			    namespace_vars, namespace_vars_revision, outcomes, rerun_of, concurrency_key,
+			    waiting_reason, next_attempt_at)
+			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			t.ID, t.NamespaceID, t.TraceID, t.ParentTaskID, t.CapabilityID, t.Capability,
 			t.Version, t.Digest, string(t.Params), t.Phase, t.MaxAttempts, boolToInt(t.Idempotent),
 			t.CreatedAt, string(artifactsJSON), nsVarsJSON, pin.revision, string(t.Outcomes), t.RerunOf,
+			t.ConcurrencyKey, t.WaitingReason, t.NextAttemptAt,
 		); err != nil {
 			return fmt.Errorf("insert task %d (%s): %w", i, t.Capability, err)
 		}
@@ -524,7 +527,6 @@ func inheritParentNamespaceTx(ctx context.Context, tx *sql.Tx, t *Task) error {
 	return nil
 }
 
-// GetTask 按 (namespaceID, id) 取任务；未命中返回 ErrNotFound。
 func (d *DB) GetTask(ctx context.Context, namespaceID, id string) (*Task, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return nil, ErrNamespaceRequired
@@ -693,9 +695,10 @@ func (d *DB) ListDispatchableTasksAfter(ctx context.Context, now int64, limit in
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+taskColumns+` FROM tasks
 		  WHERE phase = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-		    AND cancel_requested_at IS NULL AND (created_at, id) > (?, ?)
+		    AND cancel_requested_at IS NULL
+		    AND waiting_reason <> ? AND (created_at, id) > (?, ?)
 		  ORDER BY created_at, id
-		  LIMIT ?`, TaskPending, now, afterCreatedAt, afterID, limit)
+		  LIMIT ?`, TaskPending, now, WaitingForPredecessor, afterCreatedAt, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list dispatchable tasks: %w", err)
 	}
@@ -1007,10 +1010,19 @@ func (d *DB) requestStop(ctx context.Context, taskID, reason, finalPhase, stopIn
 		return fmt.Errorf("%w: task %s already %s", ErrInvalidTransition, taskID, phase)
 	}
 
+	if err := applyStopOn(ctx, txExec{tx: tx}, taskID, phase, cancelReq.Valid, reason, finalPhase, stopIntent, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("request cancel %s: commit: %w", taskID, err)
+	}
+	return nil
+}
+
+func applyStopOn(ctx context.Context, ex queryExec, taskID, phase string, cancelRequested bool, reason, finalPhase, stopIntent string, now int64) error {
 	switch phase {
 	case TaskPending:
-		// 条件 UPDATE：取消与 grant 的竞争在这里分出胜负（不先读后写）。
-		res, uerr := tx.ExecContext(ctx,
+		res, uerr := ex.execContext(ctx,
 			`UPDATE tasks SET phase = ?, finished_at = ?, summary = '', artifacts = '[]',
 			        lease_until = NULL, lease_id = '', waiting_reason = '', next_attempt_at = NULL,
 			        assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
@@ -1026,10 +1038,10 @@ func (d *DB) requestStop(ctx context.Context, taskID, reason, finalPhase, stopIn
 			return fmt.Errorf("%w: task %s 已不在可取消状态", ErrInvalidTransition, taskID)
 		}
 	case TaskRunning:
-		if cancelReq.Valid {
-			return nil // 幂等：第一次的意图与原因不被覆盖
+		if cancelRequested {
+			return nil
 		}
-		res, uerr := tx.ExecContext(ctx,
+		res, uerr := ex.execContext(ctx,
 			`UPDATE tasks SET cancel_reason = ?, cancel_requested_at = ?, stop_intent = ?
 			  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL`,
 			reason, now, stopIntent, taskID, TaskRunning)
@@ -1043,9 +1055,6 @@ func (d *DB) requestStop(ctx context.Context, taskID, reason, finalPhase, stopIn
 		}
 	default:
 		return fmt.Errorf("%w: task %s is %s", ErrInvalidTransition, taskID, phase)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("request cancel %s: commit: %w", taskID, err)
 	}
 	return nil
 }
@@ -1401,6 +1410,11 @@ func (d *DB) finishTxGuarded(ctx context.Context, tx *sql.Tx, taskID, fromPhase,
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("finish task %s: rows: %w", taskID, err)
+	}
+	if n > 0 {
+		if werr := releaseQueuedSuccessorOn(ctx, txExec{tx: tx}, taskID); werr != nil {
+			return false, werr
+		}
 	}
 	// reason 的落点是 error 列（由调用方按语义写）：相位已经表达了终态类别，
 	// 具体原因（script_failed / cancelled_by_user / …）必须留在 error 里才可判别。

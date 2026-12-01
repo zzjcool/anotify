@@ -47,7 +47,7 @@ func newOtherUser(t *testing.T, env *wiringEnv, username string) (string, *http.
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	return uid, &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID}
+	return uid, &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 }
 
 // doAs 用指定 cookie 打 env.mux。

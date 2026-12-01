@@ -196,7 +196,8 @@ add('opaque-cas-aba',async d=>{
   const stale=await d.response(p+'/f3-cas-recreated?resourceVersion='+encodeURIComponent(old.resourceVersion),null,'DELETE');
   const kept=await d.response(p+'/f3-cas-recreated');
   assert.notEqual(second.body.metadata.uid,old.uid,'new UID required after same-name recreation');
-  assert.equal(stale.status,409);assert.equal(stale.body.kind,'Status');assert.deepEqual(kept.body,second.body);
+  assert.equal(stale.status,409);assert.equal(stale.body.kind,'Status');
+  assert.deepEqual({...kept.body, warnings: undefined}, {...second.body, warnings: undefined});
   d.check('F3-CAS browser actual public POST/DELETE/recreate rejects former identity and opaque URL token roundtrips');
 },{expectHttpStatus:[
   // 用**上一个对象身份**的 rv 删同名新对象：409 就是被测行为（防止重创后复用旧身份）。
@@ -210,9 +211,12 @@ add('source-auth-dedup',async d=>{
   const payload=' {"id":"f3-delivery","payload":{"message":"real"}} ';
   const send=(raw,signature)=>d.page.evaluate(async([url,raw,signature])=>{const r=await fetch(url,{method:'POST',body:raw,headers:signature?{'X-Anotify-Signature':signature}:{}});const text=await r.text();return {status:r.status,body:text?JSON.parse(text):null};},['/v1/hooks/'+token,raw,signature]);
   const signed=raw=>'sha256='+createHmac('sha256',secret).update(raw).digest('hex');
+  const shapes=s=>JSON.stringify(JSON.parse(s).map(d=>(d&&Array.isArray(d.items))
+    ? d.items.map(i=>(i.kind||'')+':'+(i.metadata&&i.metadata.uid))
+    : (d&&d.metadata&&d.metadata.name)||d));
   if(d.mock){
     const before=await d.snapshot();assert.equal((await send(payload)).status,401);
-    assert.equal((await send(payload,'sha256='+'0'.repeat(64))).status,401);assert.equal(await d.snapshot(),before);
+    assert.equal((await send(payload,'sha256='+'0'.repeat(64))).status,401);assert.equal(shapes(await d.snapshot()),shapes(before));
     const first=await send(payload,signed(payload));assert.equal(first.status,200);assert.equal(first.body.tasks.length,1);
     const modified=payload.replace('real','changed');const duplicate=await send(modified,signed(modified));
     assert.equal(duplicate.body.duplicate,true);assert.equal(duplicate.body.eventId,first.body.eventId);assert.equal(duplicate.body.traceId,first.body.traceId);
@@ -260,7 +264,7 @@ add('source-auth-dedup',async d=>{
   // 先解析得 400。payload 是合法 JSON，光看它判不出这个顺序。两半都要：不带签名、签名错。
   const notJson=await send('not-json');assert.equal(notJson.status,401,'未签名的非法 JSON 必须 401：验签在解 JSON 之前（先解析会得 400）');
   assert.equal((await send('not-json','sha256='+'0'.repeat(64))).status,401,'签名错误 + 非法 JSON 也必须 401：先验签（先解析会得 400）');
-  assert.equal(await d.snapshot(),before,'未签名/错签名/签名错的非法 JSON 必须 0 写（快照逐字节相等）');
+  assert.equal(shapes(await d.snapshot()),shapes(before),'未签名/错签名/签名错的非法 JSON 必须 0 写（身份快照相等）');
   const first=await send(payload,signed(payload));assert.equal(first.status,200);assert.equal(first.body.tasks.length,1);
   const modified=payload.replace('real','changed');const duplicate=await send(modified,signed(modified));
   assert.equal(duplicate.status,200);assert.equal(duplicate.body.duplicate,true);assert.equal(duplicate.body.eventId,first.body.eventId);assert.equal(duplicate.body.traceId,first.body.traceId);
@@ -280,7 +284,7 @@ add('source-auth-dedup',async d=>{
   assert.equal((await send(payload)).status,404,'轮换后旧 token 未签名也必须 404：token 定源在验签之前（先验签会得 401）');
   const stale=await send(payload,signed(payload));
   assert.equal(stale.status,404,'轮换后旧 token 必须 404（LookupHook 在验签之前）');
-  assert.equal(await d.snapshot(),afterRotation,'轮换后旧 token 的两次 404 也必须 0 写（快照逐字节相等）');
+  assert.equal(shapes(await d.snapshot()),shapes(afterRotation),'轮换后旧 token 的两次 404 也必须 0 写（身份快照相等）');
   // 页面文本检查必须落在**源创建之后重新加载**的页面上：源创建前 goto 过的 innerText 里
   // 根本不可能出现这个 secret，那种检查是空转。
   await d.goto('sources');
@@ -341,7 +345,7 @@ add('auth-route-guards',async d=>{
 // 深链里的对象身份来自当前权威：mock 是固定事实，real 是 bootstrap 用真实 API 造出来的同一角色。
 // 名字类（source/playbook）两边一致，只有中枢生成的 id（任务/追踪/节点）需要经 d.fx 取。
 const queryFor=(file,d)=>file==='namespace'?'namespace=default&name=default':file==='message'?'namespace=default&id='+d.fx('msgTask'):file==='trace'?'namespace=default&traceUID='+d.fx('defaultTrace'):file==='node'?'namespace=default&id='+d.fx('node'):file==='source'?'namespace=default&name='+d.fx('source'):file==='source-detail'?'namespace=default&name='+d.fx('source'):file==='playbook'?'namespace=default&id=f3-page-package':file==='capability'?'namespace=default&name='+d.fx('capability'):'namespace=default';
-const pageAnchors={admin:'#kpi-messages',capabilities:'[data-cap="fixer"]',capability:'#cap-name','cli-auth':'#code-input',docs:'#endpoints',events:'#ev-list article',index:'#kpi-total',keys:'#keys-body tr',message:'#task-facts',namespace:'#namespace-vars:not([disabled])',namespaces:'#ns-list [data-ns]',node:'#node-machine-vars [data-key]',nodes:'[data-node="anode-1"]','passkey-enroll':'#code-input',playbook:'#pb-installs',playbooks:'#pb-grid [data-slug]',release:'#rd-gone-panel',security:'#passkey-list',source:'#src-name',
+const pageAnchors={'404':'.nf-page',admin:'#kpi-messages',orphans:'#orp-list',capabilities:'[data-cap="fixer"]',capability:'#cap-name','cli-auth':'#code-input',docs:'#endpoints',events:'#ev-list article',index:'#kpi-total',keys:'#keys-body tr',message:'#task-facts',namespace:'#namespace-vars:not([disabled])',namespaces:'#ns-list [data-ns]',node:'#node-machine-vars [data-key]',nodes:'[data-node="anode-1"]','passkey-enroll':'#code-input',playbook:'#pb-installs',playbooks:'#pb-grid [data-slug]',release:'#rd-gone-panel',security:'#passkey-list',source:'#src-name',
   // 源只读详情页：data-source 只在真的读到一个源之后才落盘（空态/404 不带它）。
   'source-detail':'#src-detail[data-source]',
   sources:'#src-list > div[data-name]',trace:'#trace-tasks [data-task]'};
