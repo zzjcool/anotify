@@ -37,6 +37,23 @@ func renderedReview(t *testing.T, pkg *Package) (*artifactOf, string) {
 //
 // 每格断言的落点：created / skipped / upgraded / unapplied / pending / external / notes / conflicts
 // 与错误码——也就是回执与 400 的全部可见面。
+// TestFormatTargetsShowsConcurrency：只差并发键的两个源，note 里必须能看出差异。
+func TestFormatTargetsShowsConcurrency(t *testing.T) {
+	withConc := []sourcespec.Target{{
+		Capability:  "a-triage",
+		Params:      map[string]any{"issue": "$(payload.issue)"},
+		Concurrency: &sourcespec.TargetConcurrency{Key: "issue-$(payload.issue)", Policy: "skip"},
+	}}
+	got := formatTargets(withConc)
+	if !strings.Contains(got, "concurrency=issue-$(payload.issue)/skip") {
+		t.Fatalf("formatTargets 没渲染并发键：%q", got)
+	}
+	plain := formatTargets([]sourcespec.Target{{Capability: "a-triage", Params: map[string]any{"issue": "x"}}})
+	if got == plain {
+		t.Fatalf("有/无并发键必须打印成不同形状：%q", got)
+	}
+}
+
 func TestPlanMatrix(t *testing.T) {
 	t.Run("row01_capability_without_version_and_no_same_name_inserts_v1", func(t *testing.T) {
 		pkg := newBundle().withStandard().pkg(t)
