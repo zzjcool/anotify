@@ -42,7 +42,6 @@ func TestMaskValuesAdditionalPropertiesWriteOnly(t *testing.T) {
 			t.Fatalf("additionalProperties.writeOnly 的任意键 %q 没打码: %#v", key, got)
 		}
 	}
-	// 打码不能回写调用方。
 	if values["alpha"] != "any-key-secret-1" || values["beta"] != "any-key-secret-2" {
 		t.Fatalf("MaskValues 改了调用方: %#v", values)
 	}

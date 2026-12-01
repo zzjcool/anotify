@@ -141,6 +141,11 @@ spec:
         set -e
         agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
         echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
+        log_cap=$((4*1024*1024))
+        if [ "$(wc -c < "$log_file")" -gt "$log_cap" ]; then
+          tail -c "$log_cap" "$log_file" > "$log_file.tmp" && mv "$log_file.tmp" "$log_file"
+          printf '\n[agent.log 超过 4MiB 已截断，只保留尾部；完整 stdout 见任务日志]\n' >> "$log_file"
+        fi
 
         if [ ! -f "$verdict" ]; then
           echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2

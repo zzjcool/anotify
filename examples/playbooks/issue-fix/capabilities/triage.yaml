@@ -25,8 +25,18 @@ spec:
       areas: { type: string }
       touchesShared: { type: boolean }
   next:
-    - '{{values.project}}-implement'
     - '{{values.project}}-record'
+    - '{{values.project}}-implement-api'
+    - '{{values.project}}-implement-auth'
+    - '{{values.project}}-implement-cross'
+    - '{{values.project}}-implement-e2e'
+    - '{{values.project}}-implement-edge'
+    - '{{values.project}}-implement-node'
+    - '{{values.project}}-implement-playbook'
+    - '{{values.project}}-implement-routing'
+    - '{{values.project}}-implement-server'
+    - '{{values.project}}-implement-store'
+    - '{{values.project}}-implement-web'
   requires:
     commands: [pi, git, gh, jq]
     values: [vars.REPO_DIR]
@@ -119,6 +129,11 @@ spec:
         set -e
         agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
         echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
+        log_cap=$((4*1024*1024))
+        if [ "$(wc -c < "$log_file")" -gt "$log_cap" ]; then
+          tail -c "$log_cap" "$log_file" > "$log_file.tmp" && mv "$log_file.tmp" "$log_file"
+          printf '\n[agent.log 超过 4MiB 已截断，只保留尾部；完整 stdout 见任务日志]\n' >> "$log_file"
+        fi
 
         if [ ! -f "$verdict" ]; then
           echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
@@ -164,8 +179,8 @@ spec:
         case "$area" in
           ''|*[!a-z0-9-]*) echo "triage 没给可用的 area（得到 \"$area\"）：下游无法注入模块约定" >&2; exit 1 ;;
         esac
-        anode emit '{{values.project}}-implement' --id triage-implement --data \
-          "{\"repo\":\"$repo\",\"issue\":$issue,\"round\":1,\"area\":\"$area\",\"areas\":\"$areas\",\"touchesShared\":$touches_shared}"
+        anode emit "{{values.project}}-implement-$area" --id triage-implement --data \
+          "{\"repo\":\"$repo\",\"issue\":$issue,\"round\":1,\"areas\":\"$areas\",\"touchesShared\":$touches_shared}"
     env:
       REPO_DIR:
         valueFrom:

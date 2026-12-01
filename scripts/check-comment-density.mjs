@@ -189,7 +189,15 @@ export const CODES = {
 
 /** 只扫被跟踪的文件：工作区的 dist 产物、别人的临时目录不该进基线。 */
 export const SOURCE_EXTS = [".go", ".mjs", ".js", ".py", ".sh", ".html", ".css", ".sql", ".yml", ".yaml"];
-export const SOURCE_EXCLUDE = ["web/vendor/", "internal/server/dist/", "node_modules/", ".pi-subagents/"];
+export const SOURCE_EXCLUDE = [
+	"web/vendor/",
+	"internal/server/dist/",
+	"node_modules/",
+	".pi-subagents/",
+	// 每模块一份的 implement 能力由 templates/implement.yaml.tmpl 生成（gen-module-capabilities），
+	// 正文由模板逐字生成：计入等于同一段注释被重复计数。
+	"examples/playbooks/issue-fix/capabilities/implement-",
+];
 
 const LANG_BY_EXT = {
 	".go": "go",

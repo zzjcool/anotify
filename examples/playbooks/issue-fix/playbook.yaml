@@ -53,9 +53,19 @@ spec:
 
   capabilities:
     - capabilities/triage.yaml
-    - capabilities/implement.yaml
     - capabilities/review.yaml
     - capabilities/fix.yaml
     - capabilities/record.yaml
+    - capabilities/implement-api.yaml
+    - capabilities/implement-auth.yaml
+    - capabilities/implement-cross.yaml
+    - capabilities/implement-e2e.yaml
+    - capabilities/implement-edge.yaml
+    - capabilities/implement-node.yaml
+    - capabilities/implement-playbook.yaml
+    - capabilities/implement-routing.yaml
+    - capabilities/implement-server.yaml
+    - capabilities/implement-store.yaml
+    - capabilities/implement-web.yaml
   sources:
     - sources/issue-fix-hook.yaml

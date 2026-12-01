@@ -2,8 +2,8 @@ apiVersion: anotify/v1
 kind: Capability
 
 metadata:
-  name: '{{values.project}}-implement'
-  displayName: '{{values.project}} 修复并提 PR'
+  name: '{{values.project}}-implement-e2e'
+  displayName: '{{values.project}} 修复（e2e）'
 
 spec:
   concurrency:
@@ -17,11 +17,7 @@ spec:
       repo:    { type: string }
       issue:   { type: integer }
       round:   { type: integer }
-      pr:      { type: string }
-      branch:  { type: string }
       findings: { type: string }
-      outcome: { type: string }
-      area: { type: string }
       areas: { type: string }
       touchesShared: { type: boolean }
   next:
@@ -32,7 +28,7 @@ spec:
     values: [vars.REPO_DIR]
   lifecycle:
     idempotent: false
-    maxAttempts: 1  # 重跑会 reset 到基线再建同名分支 pi-subagent/issue-<n>-r<round>，与上一轮的推送撞车（#669）
+    maxAttempts: 1
     timeoutSec: 3600
     idleTimeoutSec: 1800
     onFailure:
@@ -52,37 +48,48 @@ spec:
         issue=${ANOTIFY_PARAM_ISSUE:?}
         round=${ANOTIFY_PARAM_ROUND:-1}
         findings=${ANOTIFY_PARAM_FINDINGS:-}
-        area=${ANOTIFY_PARAM_AREA:?triage 没传 area}
-        areas=${ANOTIFY_PARAM_AREAS:-$area}
+        areas=${ANOTIFY_PARAM_AREAS:-e2e}
         touches_shared=${ANOTIFY_PARAM_TOUCHESSHARED:-false}
+        area=e2e
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
-        repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
-        modules_rel=${MODULES_FILE:-.anotify/modules.json}
-        modules="$modules_rel"
-        if [ "${modules#/}" = "$modules" ]; then
-          modules="$art_dir/modules.json"
-          git -C "$repo_dir" show "origin/$BASE_BRANCH:$modules_rel" > "$modules"
-        fi
+        agent=${AGENT_CMD:-pi}
+        agent_args=${AGENT_ARGS:--p --no-extensions --mode json}
+        verdict="$art_dir/agent-verdict.json"
+        log_file="$art_dir/agent.log"
+        exit_file="$art_dir/agent.exit"
         verify_file="$art_dir/module-verify.txt"
+        rm -f "$verdict" "$exit_file"
+
+        repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
+        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-issue-$issue-$area.XXXXXX")
+        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        trap cleanup EXIT
+        git -C "$repo_dir" fetch --prune origin
+        git -C "$repo_dir" worktree add --detach "$wt" "origin/$BASE_BRANCH"
+        cd "$wt"
+        git switch -C "pi-subagent/issue-$issue-$area-r$round"
+
         : > "$verify_file"
-        if [ "$area" = "cross" ]; then
+        module_agents='scripts/e2e/AGENTS.md'
+        if [ -n "$module_agents" ]; then
+          area_agents="$module_agents"
+          printf '%s\n' 'make check-affected-map' 'make check-e2e-lock' 'node scripts/check-agents.mjs' 'node scripts/check-comment-density.mjs' 'node scripts/check-annotations.mjs' 'node scripts/check-test-discipline.mjs' >> "$verify_file"
+          scope_note="这次改动归在模块 **$area**（全部涉及：$areas；共享热点：$touches_shared）。只改这个模块 paths 里的文件；要动别的模块或 .anotify/modules.json 里的 sharedHotspots，先在裁决里说明理由。"
+        else
+          modules=.anotify/modules.json
           area_agents="AGENTS.md（仓库级红线）"
           for a in $(printf '%s' "$areas" | tr ',' ' '); do
             doc=$(jq -r --arg a "$a" '.modules[] | select(.area==$a) | .agents' "$modules")
             if [ -n "$doc" ] && [ "$doc" != "null" ]; then area_agents="$area_agents $doc"; fi
             jq -r --arg a "$a" '.modules[] | select(.area==$a) | .verify[]?' "$modules" >> "$verify_file"
           done
+          jq -r '.commonGuards[]?' "$modules" >> "$verify_file"
           scope_note="这次改动**跨模块**（$areas）：你是全局执行者，可以同时改多个模块与 sharedHotspots，但每个涉及模块的约定都要读、都要守。"
-        else
-          area_agents=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .agents' "$modules")
-          jq -r --arg a "$area" '.modules[] | select(.area==$a) | .verify[]?' "$modules" >> "$verify_file"
-          scope_note="这次改动归在模块 **$area**（全部涉及：$areas；共享热点：$touches_shared）。只改这个模块 paths 里的文件；要动别的模块或 .anotify/modules.json 里的 sharedHotspots，先在裁决里说明理由。"
         fi
-        jq -r '.commonGuards[]?' "$modules" >> "$verify_file"
         area_verify=$(cat "$verify_file")
-        if [ -z "$area_agents" ]; then echo "modules.json 里没有 area=$area" >&2; exit 1; fi
+        if [ -z "$area_agents" ]; then echo "没有可用的模块约定（area=$area）" >&2; exit 1; fi
 
         prompt="你要修复仓库 $repo 的 issue #$issue（第 $round 轮）。
 
@@ -91,7 +98,7 @@ spec:
 
         硬性要求：
         1. 先 gh issue view $issue --repo $repo 读全文，再读相关代码。
-        2. 你已经在一个独立的 git worktree 里，当前分支就是 pi-subagent/issue-$issue-r$round，
+        2. 你已经在一个独立的 git worktree 里，当前分支就是 pi-subagent/issue-$issue-$area-r$round，
            基线是 origin/$BASE_BRANCH。不许 git checkout、不许 reset、不许动别的 worktree。
         3. 改完只跑**相关包**的门禁，把真实输出写进提交说明或日志。**不要跑 make ci / go test ./... 全量**——
            那一步由 CI 做，在节点上跑全量会吃掉大半台机器的 CPU，把这一跳从 20 分钟拖到 45 分钟以上。
@@ -110,13 +117,6 @@ spec:
 
         "
 
-        agent=${AGENT_CMD:-pi}
-        agent_args=${AGENT_ARGS:--p --no-extensions --mode json}
-        verdict="$art_dir/agent-verdict.json"
-        log_file="$art_dir/agent.log"
-        exit_file="$art_dir/agent.exit"
-        rm -f "$verdict" "$exit_file"
-
         emit_event() {
           _target="$1"; shift
           jq -n "$@" > "$art_dir/emit.json"
@@ -126,19 +126,16 @@ spec:
           esac
         }
 
-        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-issue-$issue.XXXXXX")
-        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
-        trap cleanup EXIT
-        git -C "$repo_dir" fetch --prune origin
-        git -C "$repo_dir" worktree add --detach "$wt" "origin/$BASE_BRANCH"
-        cd "$wt"
-        git switch -C "pi-subagent/issue-$issue-r$round"
-
         set +e
         ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
         set -e
         agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
         echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
+        log_cap=$((4*1024*1024))
+        if [ "$(wc -c < "$log_file")" -gt "$log_cap" ]; then
+          tail -c "$log_cap" "$log_file" > "$log_file.tmp" && mv "$log_file.tmp" "$log_file"
+          printf '\n[agent.log 超过 4MiB 已截断，只保留尾部；完整 stdout 见任务日志]\n' >> "$log_file"
+        fi
 
         if [ ! -f "$verdict" ]; then
           echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
@@ -151,20 +148,14 @@ spec:
           pr=$(jq -r '.pr // ""' "$verdict")
           branch=$(jq -r '.branch // ""' "$verdict")
           [ -n "$branch" ] || branch=$(git rev-parse --abbrev-ref HEAD)
-          if [ -z "$(git rev-list --count "origin/$BASE_BRANCH..HEAD" 2>/dev/null)" ] ||
-             [ "$(git rev-list --count "origin/$BASE_BRANCH..HEAD")" = 0 ]; then
+          ahead=$(git rev-list --count "origin/$BASE_BRANCH..HEAD" 2>/dev/null || echo 0)
+          if [ "$ahead" = 0 ]; then
             stuck_reason="分支没有超前 origin/$BASE_BRANCH（没提交）"
           elif [ -z "$(git ls-remote --heads origin "$branch")" ]; then
             stuck_reason="分支 $branch 没有推送到 origin"
-          elif ! git diff --quiet "origin/$BASE_BRANCH..HEAD" -- .; then
-            : # 有改动就是应有的事
-          fi
-          if [ -z "$stuck_reason" ]; then
-            if [ -z "$pr" ] || ! gh pr view "$pr" --repo "$repo" --json state > /dev/null 2>&1; then
-              stuck_reason="PR 不存在或不可见：${pr:-（裁决里没给）}"
-            fi
-          fi
-          if [ -z "$stuck_reason" ]; then
+          elif [ -z "$pr" ] || ! gh pr view "$pr" --repo "$repo" --json state > /dev/null 2>&1; then
+            stuck_reason="PR 不存在或不可见：${pr:-（裁决里没给）}"
+          else
             while IFS= read -r cmd; do
               [ -n "$cmd" ] || continue
               echo "模块门禁：$cmd"
@@ -182,6 +173,7 @@ spec:
         fi
 
         if [ -z "$stuck_reason" ]; then
+          gh label create "area:$area" --repo "$repo" --color ededed > /dev/null 2>&1 || true
           gh pr edit "$pr" --repo "$repo" --add-label "area:$area" > /dev/null 2>&1 ||
             echo "打 area:$area 标签失败（不影响结论）" >&2
           emit_event '{{values.project}}-review' \
@@ -190,8 +182,8 @@ spec:
             --argjson touchesShared "${touches_shared:-false}" \
             '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, touchesShared: $touchesShared}'
         else
-          echo "implement 未完成：$stuck_reason" >&2
-          gh issue comment "$issue" --repo "$repo" --body "implement 没能完成：$stuck_reason" || true
+          echo "implement($area) 未完成：$stuck_reason" >&2
+          gh issue comment "$issue" --repo "$repo" --body "implement($area) 没能完成：$stuck_reason" || true
           emit_event '{{values.project}}-record' \
             --arg repo "$repo" --argjson issue "$issue" --arg outcome stuck \
             --arg findings "$stuck_reason" \
@@ -204,4 +196,3 @@ spec:
       AGENT_CMD: '{{values.agentCmd}}'
       AGENT_ARGS: '{{values.agentArgs}}'
       BASE_BRANCH: '{{values.baseBranch}}'
-      MODULES_FILE: '.anotify/modules.json'

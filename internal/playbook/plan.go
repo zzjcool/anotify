@@ -15,7 +15,6 @@ import (
 type Action string
 
 const (
-	// ActionCreate 是"本次新建这一行"（INSERT）。
 	ActionCreate Action = "create"
 	// ActionReuse 是"复用库里已有的行"（什么都不写；差异进 unapplied[]）。
 	ActionReuse Action = "reuse"
