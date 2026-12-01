@@ -31,6 +31,23 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
 
 **仓库目录不是安装参数**：它走节点变量 `spec.vars.REPO_DIR`，每台节点配自己的路径。
 
+## 装包不会覆盖已存在的对象
+
+install 只**新建**缺失的能力/源；同名的已存在对象一律复用（`skipped`），**包里的新定义不会写回去**。
+差异不是悄悄丢掉，而是落在回执里：
+
+```json
+{"skipped": {...}, "unapplied": [{"kind":"source","ref":"anotify-issue-fix-hook","field":"targets",
+  "declared":[...],"actual":[...],"reason":"targets_unapplied"}],
+ "notes": [{"code":"targets_unapplied","ref":"anotify-issue-fix-hook",
+  "message":"源 … 复用了，但事件去向没有改：包里要 …，库里是 …"}]}
+```
+
+看到 `unapplied` / `notes` 就说明**这次装包没有把包里那部分配置落到实例上**，两种处理：
+
+- 只想改这一处：`PATCH /v1/namespaces/{ns}/sources/{name}`（源没有 PUT，PUT 一律 404）
+- 想整份对齐：先 `uninstall` 再 `install`（会重建该 release 拥有的对象）
+
 ## 派发：单模块走模块 agent，跨模块走全局 agent
 
 triage 产出 `area`（主模块）与 `areas`（全部涉及），**路由由脚本决定**：

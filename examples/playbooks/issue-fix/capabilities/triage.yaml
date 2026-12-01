@@ -70,7 +70,9 @@ spec:
            覆盖 —— 未合并分支上的修复 triage 读不到，历史事故：本链的 #828 被误关。
 
         4. 判断这次改动落在哪个模块：读仓库根目录的 .anotify/modules.json，
-           按里面的 area / paths 把预期要改的文件归到模块（多个就都列）；
+           按里面的 area / paths 把**真的需要改文件**的模块归出来。
+           areas 宁少不多：只是「读一下」某个模块的代码不算，被它影响但不用改也不算；
+           能只改一个模块就只写一个 —— areas 超过一个会派给全局 agent，更慢也更贵。
            如果必须动 sharedHotspots 里的文件（例如 internal/store/schema.sql、api/*.yaml），
            把 touchesShared 置为 true。
 

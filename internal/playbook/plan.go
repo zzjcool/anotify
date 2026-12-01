@@ -902,11 +902,18 @@ func formatTargets(targets []sourcespec.Target) string {
 	}
 	parts := make([]string, 0, len(targets))
 	for _, t := range targets {
-		if len(t.Params) == 0 {
-			parts = append(parts, t.Capability)
-			continue
+		desc := t.Capability
+		var extra []string
+		if len(t.Params) > 0 {
+			extra = append(extra, "params")
 		}
-		parts = append(parts, t.Capability+"{params}")
+		if t.Concurrency != nil {
+			extra = append(extra, "concurrency="+t.Concurrency.Key+"/"+t.Concurrency.Policy)
+		}
+		if len(extra) > 0 {
+			desc += "{" + strings.Join(extra, ",") + "}"
+		}
+		parts = append(parts, desc)
 	}
 	return "[" + strings.Join(parts, ", ") + "]"
 }
