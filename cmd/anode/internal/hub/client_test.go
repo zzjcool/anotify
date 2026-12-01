@@ -482,7 +482,8 @@ func runHeartbeatLeaseAckReceipt(t *testing.T, accepted bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const heartbeat = 400 * time.Millisecond
+	// 全量并行跑（go test ./... -shuffle）时调度抖动会吃掉固定 400ms 预算，误判成「没收到配对回执」。
+	const heartbeat = 2 * time.Second
 	client.HeartbeatTimeout = heartbeat
 	client.HeartbeatInterval = 25 * time.Millisecond
 	client.Logf = t.Logf

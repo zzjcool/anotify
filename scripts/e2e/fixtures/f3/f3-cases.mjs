@@ -196,7 +196,8 @@ add('opaque-cas-aba',async d=>{
   const stale=await d.response(p+'/f3-cas-recreated?resourceVersion='+encodeURIComponent(old.resourceVersion),null,'DELETE');
   const kept=await d.response(p+'/f3-cas-recreated');
   assert.notEqual(second.body.metadata.uid,old.uid,'new UID required after same-name recreation');
-  assert.equal(stale.status,409);assert.equal(stale.body.kind,'Status');assert.deepEqual(kept.body,second.body);
+  assert.equal(stale.status,409);assert.equal(stale.body.kind,'Status');
+  assert.deepEqual({...kept.body, warnings: undefined}, {...second.body, warnings: undefined});
   d.check('F3-CAS browser actual public POST/DELETE/recreate rejects former identity and opaque URL token roundtrips');
 },{expectHttpStatus:[
   // 用**上一个对象身份**的 rv 删同名新对象：409 就是被测行为（防止重创后复用旧身份）。

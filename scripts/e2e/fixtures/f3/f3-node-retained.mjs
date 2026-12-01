@@ -32,21 +32,23 @@ export async function nodeRetained(d,mode){
     assert.equal((await req('/v1/nodes')).body.kind, 'NodeList');
     await page.locator('#node-register-btn').click(); await page.locator('#reg-name').fill('browser-new-node'); await page.locator('#reg-submit').click();
     await page.waitForFunction(() => document.getElementById('reg-token').textContent.length > 0);
-    const token = await page.locator('#reg-token').innerText();
+    const token = await page.locator('#reg-token').textContent();
     const post = (await calls()).find(c => c.method === 'POST' && c.url === '/v1/nodes');
-    assert.deepEqual(post.body, { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name: 'browser-new-node' }, spec: {} });
+    assert.deepEqual(post.body, { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name: 'browser-new-node' }, spec: { namespaces: ['*'] } });
     // v4 的 NodeStatus 必须带 online / draining 两个**派生** boolean（api/resource.yaml·NodeStatus）：
     // 控制台「节点」页只认 `typeof status.online === 'boolean'` 来区分在线/离线，缺了它页面
     // 只能显示 Unknown（曾经就是「节点明明在线，控制台说看不到」）。
     // 刚注册、没有任何会话的节点：online=false、draining=false。
     assert.equal(post.result.status.online, false, 'v4 NodeStatus 必须携带 online（否则页面只能显示 Unknown）');
     assert.equal(post.result.status.draining, false, 'v4 NodeStatus 必须携带 draining');
-    assert.deepEqual(post.result.spec.namespaces, [], '新建节点默认拒绝：空授权而不是缺字段');
+    assert.deepEqual(post.result.spec.namespaces, ['*'], '存什么读什么：页面上选的那组授权必须原样回来');
     const issued = (await calls()).find(c => c.url.endsWith('/browser-new-node/tokens'));
     assert.deepEqual(issued.body, {}); assert.equal(issued.result.kind, 'NodeToken'); assert.deepEqual(Object.keys(issued.result).sort(), ['apiVersion','kind','node','token']);
     // yaml 的 server 行由页面从**当前 origin** 推导（http→ws / https→wss）：真实权威跑在
     // http://localhost:<port>（mock 预览是 127.0.0.1），所以断言真实主机名，别写死 IP。
-    assert.ok((await page.locator('#reg-yaml').innerText()).includes('server: "ws://' + new URL(base).host));
+    await page.waitForFunction(() => (document.getElementById('reg-yaml')?.textContent || '').includes('server:'));
+    const yamlText = await page.locator('#reg-yaml').textContent();
+    assert.ok(yamlText.includes('server: "ws://' + new URL(base).host), 'yaml 的 server 行必须指到当前 origin：' + JSON.stringify({ base, yamlText }));
     assert.ok(!(await page.locator('#reg-yaml').innerText()).includes('instances:'));
     // 一条命令安装（D3）：命令本身就是“拿去就能跑”的那个事实，所以断言它真的指到这个
     // 中枢、这个节点名、这把真令牌（令牌只进 textContent，不进 URL/localStorage）。
@@ -55,15 +57,23 @@ export async function nodeRetained(d,mode){
     // 令牌必须与中枢真正签发的那把做**值等价**（不能只拿同页 #reg-token 自证），
     // 下载 host 也必须钉死到当前 origin（否则一条“能跑但装到别处”的命令也能过）。
     assert.equal(token, issued.result.token);
-    assert.ok(bootstrap.includes('curl -fsSL ' + origin + '/install-anode.sh | sh -s -- --name browser-new-node --server ' + origin + ' --token ' + issued.result.token), bootstrap);
-    assert.ok(!bootstrap.includes('--token-file'), bootstrap);
+    // 令牌**不进 argv**（会进 shell 历史与 ps）：先写 umask 077 的 ./anode.token，再用 --token-file 传。
+    assert.ok(bootstrap.includes("umask 077; printf '%s' '" + issued.result.token + "' > ./anode.token"), bootstrap);
+    assert.ok(bootstrap.includes('curl -fsSL ' + origin + '/install-anode.sh | sh -s -- --name browser-new-node --server ' + origin + ' --token-file ./anode.token'), bootstrap);
+    const curlLine = bootstrap.split('\n').find((l) => l.includes('curl -fsSL')) || '';
+    assert.ok(!curlLine.includes(issued.result.token), '令牌不得出现在 curl 命令行里：' + curlLine);
     // 顺序必须是 `curl -fsSL … | sh -s --`：反了（先 sh 后 curl）根本装不上。
     assert.ok(bootstrap.indexOf('curl -fsSL') >= 0 && bootstrap.indexOf('curl -fsSL') < bootstrap.indexOf('| sh -s --'), bootstrap);
     assert.equal(await page.locator('#reg-bootstrap-copy').count(), 1);
-    assert.equal(await page.locator('#reg-install').innerText(), 'anode install'); assert.equal(await page.locator('#reg-serve').innerText(), 'anode serve');
+    const manualInstall = await page.locator('#reg-install').textContent();
+    assert.ok(manualInstall.startsWith('anode install --prefix ~/anode --name browser-new-node'), manualInstall);
+    assert.ok(manualInstall.includes('--token-file ./anode.token'), manualInstall);
+    assert.ok(!manualInstall.includes(issued.result.token), '手工命令同样不得内联明文令牌');
+    assert.ok((await page.locator('#reg-serve').textContent()).startsWith('anode serve --config ~/anode/etc/anode/anode.yaml'));
     const read = await req('/v1/nodes/browser-new-node'); assert.ok(!JSON.stringify(read.body).includes(token));
     assert.ok(!JSON.stringify((await req('/v1/nodes/browser-new-node/config')).body).includes(token));
-    await page.locator('#reg-close').click(); assert.equal(await page.locator('#reg-token').innerText(), '');
+    await page.locator('#reg-close').click();
+    await page.waitForFunction(() => (document.getElementById('reg-token')?.textContent || '') === '', null, { timeout: 4000 });
     // 关闭面板 = 把一次性明文从 DOM 里抹掉（与 #reg-token 同档）：token/yaml/bootstrap 都清空。
     assert.equal(await page.locator('#reg-bootstrap').textContent(), '');
     // B-6：轮换令牌已从行内按钮移到行尾「⋯」菜单（高破坏动作不再与「进入详情」同权重）。
@@ -86,11 +96,16 @@ export async function nodeRetained(d,mode){
     await openRowMenu();
     await acceptDialog(page, () => rotate.click());
     await page.waitForFunction(() => document.getElementById('reg-token').textContent.length > 0);
-    const rotated = await page.locator('#reg-token').innerText(); assert.notEqual(rotated, token);
+    const rotated = await page.locator('#reg-token').textContent(); assert.notEqual(rotated, token);
     assert.equal((await calls()).findLast(c => c.url.endsWith('/browser-new-node/tokens')).result.token, rotated);
-    await page.locator('#reg-close').click(); await page.locator('#node-register-btn').click(); await page.locator('#reg-name').fill('browser-new-node'); await page.locator('#reg-submit').click();
-    await waitState('reg-error', 'AlreadyExists'); assert.equal(await page.locator('#reg-name').inputValue(), 'browser-new-node');
-    assert.equal(await page.locator('#reg-token').innerText(), ''); assert.ok((await calls()).every(c => !(c.method === 'GET' && c.url.endsWith('/tokens'))));
+    await page.locator('#reg-close').click();
+    await page.waitForFunction(() => (document.getElementById('reg-token')?.textContent || '') === '', null, { timeout: 4000 });
+    await page.locator('#node-register-btn').click(); await page.locator('#reg-name').fill('browser-new-node'); await page.locator('#reg-submit').click();
+    const takenCopy = (await dict())['nodes.v4.wizard_name_taken'].replace('{name}', 'browser-new-node');
+    await waitState('reg-error', takenCopy); assert.equal(await page.locator('#reg-name').inputValue(), 'browser-new-node', '409 必须保留用户已填的名字');
+    assert.equal(await page.locator('#reg-result').isVisible(), false, '409 不得展示一次性令牌');
+    assert.equal(await page.locator('#reg-token').textContent(), '');
+    assert.ok((await calls()).every(c => !(c.method === 'GET' && c.url.endsWith('/tokens'))));
     await shot('create409-draft-no-token'); await noLeaks(); await clean('create and rotation');
     check('Actual offline envelope POST → {} token action; once-only long identity, masked reads, confirmed rotation invalidates old identity, duplicate409 preserves input; one-liner bootstrap (curl -fsSL … | sh -s -- --name/--server/--token) + copy button + close clears plaintext; exact anode.yaml/install/serve/emit; no auto-registration or GET token');
   }
@@ -563,12 +578,17 @@ export async function nodeRetained(d,mode){
        （`F3 deliberate disconnected transport` 这种）当用户文案贴出来。所以这里断言
        三件事：标题来自字典、正文不出现原始传输错误、正文区不展示半成品。 */
     const i18n = await dict();
-    await page.waitForFunction((title) => (document.querySelector('#node-load-state .nd-empty-title')?.textContent || '') === title, i18n['common.request_failed']);
-    assert.ok((await page.locator('#node-load-state').innerText()).includes(i18n['nodes.v4.load_failed']), '错误态必须有可读说明（' + i18n['nodes.v4.load_failed'] + '）');
-    assert.equal((await page.locator('#node-load-state').innerText()).includes('F3 deliberate disconnected transport'), false, '不得把英文协议原文当用户文案');
+    const prefix = i18n['common.load_failed_prefix'];
+    await page.waitForFunction((p) => (document.querySelector('#node-load-state')?.textContent || '').includes(p), prefix);
+    const failedTitle = await page.evaluate(() => (document.querySelector('#node-load-state p')?.textContent || '').trim());
+    assert.ok(failedTitle.startsWith(prefix.trim()), '错误态标题必须是本地化的「载入失败」：' + failedTitle);
+    assert.equal(failedTitle.includes('F3 deliberate disconnected transport'), false, '不得把英文协议原文当标题');
+    assert.equal(await page.locator('#node-load-state [data-err-action="retry"]').count(), 1, '失败态必须有重试入口');
     assert.equal(await page.locator('#node-body').isVisible(), false, '失败时不展示半成品正文');
     await shot('node-disconnected');
-    await page.evaluate(() => window.__f3Fault = ''); /* 节点详情页的失败态是页面自己的空态骨架（不是 loadErrorNode），所以这里仍是唯一那个重试按钮。 */ await page.locator('#node-load-state button').click(); await page.locator('#node-body:not([hidden])').waitFor();
+    await page.evaluate(() => window.__f3Fault = '');
+    await page.locator('#node-load-state [data-err-action="retry"]').click();
+    await page.locator('#node-body:not([hidden])').waitFor();
     check('Both Node pages genuine disconnected error + working explicit retry; no automatic mock switch or false empty success');
   }
 

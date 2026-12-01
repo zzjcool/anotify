@@ -125,7 +125,8 @@ export async function playbook(d,mode){
     const download = await downloading; const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
     assert.deepEqual(Object.keys(exported).sort(), Object.keys(files).sort()); assert.equal(exported['capabilities/fixer.yaml'], draft);
     await acceptDialog(page, () => page.locator('#pb-reload-template').click());
-    await page.waitForFunction(() => document.querySelector('#pb-template-state').textContent.includes('Latest raw package'));
+    const reloadedCopy = await page.evaluate(() => AnotifyI18n['pb.v4.reloaded']);
+    await page.waitForFunction((want) => (document.querySelector('#pb-template-state')?.textContent || '').includes(want), reloadedCopy);
     await page.locator('#pb-file-path').selectOption('capabilities/fixer.yaml');
     assert.equal(await page.locator('#pb-file-content').inputValue(), edited);
     check('Real upload POST/duplicate409 guidance, raw GET, multi-file PUT/no install, stale409 preserves draft, full-map export and explicit reload');
@@ -535,7 +536,7 @@ export async function playbook(d,mode){
     assert.ok(!onlyUninstalledText.includes('pb.v4.'), '#565 文案不得漏出裸 i18n key：' + onlyUninstalledText);
     await shot('empty-state-uninstalled-only');
     await goto('playbook', 'namespace=default&id=hist-none');
-    await page.waitForFunction(() => /No instances/i.test(document.querySelector('#pb-installs')?.innerText || ''));
+    await page.waitForFunction((want) => (document.querySelector('#pb-installs')?.innerText || '').includes(want), copies['pb.v4.no_installs']);
     assert.equal(await page.locator('#pb-installs [data-release]').count(), 0, '#553 从没装过的包：一行都不渲染');
     const neverInstalledText = (await page.locator('#pb-installs').innerText()).trim();
     assert.equal(neverInstalledText, copies['pb.v4.no_installs'], '#553 从没装过时渲染「还没有实例」文案（不变的那条）：' + neverInstalledText);
@@ -562,13 +563,13 @@ export async function playbook(d,mode){
     // #380：不存在的 playbook id → 徽章收敛到失败态，且不留空圆角容器（#pb-summary 有 min-height）。
     const missing = 'f3-no-such-package';
     await goto('playbook', 'namespace=default&id=' + missing);
-    await page.waitForFunction(() => document.querySelector('#pb-badge').className.includes('badge-error'));
+    await page.waitForFunction(() => document.querySelector('#pb-badge').className.includes('badge-warn'));
     const badge = await page.evaluate(() => {
       const el = document.querySelector('#pb-badge');
-      return { text: el.textContent.trim(), className: el.className };
+      return { text: el.textContent.trim(), className: el.className, want: AnotifyI18n['common.notfound.badge'] };
     });
-    assert.equal(badge.text, 'Load failed', '#380 失败徽章必须写成「载入失败」，不能停在「正在读取…」');
-    assert.equal(badge.className, 'badge badge-error', '#380 失败徽章用 badge-error 语义色');
+    assert.equal(badge.text, badge.want, '404 徽章必须是「找不到」，不能停在「正在读取…」');
+    assert.equal(badge.className, 'badge badge-warn', '404 用 warn 语义色（不是 error）');
     assert.ok(!(await page.locator('#page-main').innerText()).includes('Loading…'), '#380 失败后页面上不得残留 loading 文案');
     const summary = await page.evaluate(() => {
       const el = document.querySelector('#pb-summary');
@@ -581,16 +582,17 @@ export async function playbook(d,mode){
     // 错误面板与重试入口必须还在：失败不是死路。
     /* #378：错误态里除「重试」还有「复制详情」（报障要机器事实），所以断言从
        "按钮恰好 1 个"改成"恰好 1 个重试入口" —— 意图（失败不是死路）不变。 */
-    assert.equal(await page.locator('#pb-load-state [data-err-action="retry"]').count(), 1, '#380 失败态保留重试入口');
-    assert.match(await page.locator('#pb-load-state').innerText(), /Failed to load/);
+    assert.equal(await page.locator('#pb-load-state [data-err-action="retry"]').count(), 0, '404 不留重试入口');
+    assert.equal(await page.locator('#pb-load-state [data-notfound-action="back"]').count(), 1, '404 给返回列表');
+    const nfText = await page.evaluate(() => AnotifyI18n['common.notfound.title_plain'].split('{')[0]);
+    assert.ok((await page.locator('#pb-load-state').innerText()).includes(nfText), '404 文案走共享「找不到」');
     assert.ok(!(await page.locator('#page-main').innerText()).includes('pb.v4.'), '没有漏翻的 i18n key');
-    await shot('missing-package-failed-badge');
-    // 再点一次重试：仍然 404，徽章不得回退成 loading 或 success。
-    await page.locator('#pb-load-state [data-err-action="retry"]').click();
-    await page.waitForFunction(() => document.querySelector('#pb-load-state').textContent.includes('Failed to load'));
-    assert.equal((await page.locator('#pb-badge').innerText()).trim(), 'Load failed');
+    await shot('missing-package-notfound');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.querySelector('#pb-badge').className.includes('badge-warn'));
+    assert.equal((await page.locator('#pb-badge').innerText()).trim(), badge.want);
     assert.equal(await page.locator('#pb-summary').isVisible(), false, '#380 重试失败后空容器仍然不出现');
-    check('#380 missing playbook id → failed badge text/DOM, no residual empty card, retry stays failed');
+    check('#380 missing playbook id → not-found badge text/DOM, no residual empty card, reload stays not-found');
     await clean('missing');
   }
 

@@ -916,7 +916,8 @@ export async function openDriver(id, options = {}) {
     // 需要先取到真实事实当期望值时用。mock 权威下没有后端，调用即错。
     const api=(url,opts={})=>{
       assert.ok(!mock,'api() 只属于真实权威（mock 预览没有后端）');
-      return rawReq(server.base,url,{...opts,headers:{...sessionCookie(server.session),...(opts.headers||{})}});
+      const json=opts.body!=null?{'Content-Type':'application/json'}:{};
+      return rawReq(server.base,url,{...opts,headers:{...sessionCookie(server.session),...json,...(opts.headers||{})}});
     };
     const snapshot=async()=>{
       if(mock)return page.evaluate(()=>JSON.stringify(MockApi.state));
