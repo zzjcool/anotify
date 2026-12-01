@@ -32,12 +32,11 @@ const (
 	// 灌号”与“argon2 计算洪泛”——两条都是 IP 维能盖住、username 维盖不住的。
 	rlPasswordRegisterPerMin = 10 // 10/min/IP
 
-	// Passkey 注册两跳与密码注册同一档 10/min/IP：都是匿名且昂贵的写入口
-	// （challenge 占内存 + attestation 校验 + argon2），#574 之前这两跳没有限流。
-	rlPasskeyRegisterPerMin = 10 // 10/min/IP
-
-	// 注册策略查询：登录页每次加载都问，额度高一档；吐的是公开状态，限流只为防枚举。
-	rlRegistrationStatusPerMin = 120 // 120/min/IP
+	rlRegistrationStatusPerMin     = 120 // 120/min/IP
+	rlWebAuthnRegisterPerMin       = 10  // 10/min/IP
+	rlWebAuthnRegisterPerIPPerHour = 60  // 60/hour/IP
+	rlWebAuthnLoginPerMin          = 10  // 10/min/IP
+	rlWebAuthnLoginUserPerMin      = 10  // 10/min/username（小写）
 )
 
 var (
@@ -56,9 +55,11 @@ var (
 	// 密码注册只有 IP 维（见上面的常量注释）。
 	rlPasswordRegisterIP = newFixedWindow(rlPasswordRegisterPerMin, time.Minute)
 
-	// Passkey 注册两跳共用同一个限速器；注册策略查询是登录页每次加载都问一次的匿名只读。
-	rlPasskeyRegisterIP    = newFixedWindow(rlPasskeyRegisterPerMin, time.Minute)
-	rlRegistrationStatusIP = newFixedWindow(rlRegistrationStatusPerMin, time.Minute)
+	rlRegistrationStatusIP   = newFixedWindow(rlRegistrationStatusPerMin, time.Minute)
+	rlWebAuthnRegisterIP     = newFixedWindow(rlWebAuthnRegisterPerMin, time.Minute)
+	rlWebAuthnRegisterIPHour = newFixedWindow(rlWebAuthnRegisterPerIPPerHour, time.Hour)
+	rlWebAuthnLoginIP        = newFixedWindow(rlWebAuthnLoginPerMin, time.Minute)
+	rlWebAuthnLoginUser      = newFixedWindow(rlWebAuthnLoginUserPerMin, time.Minute)
 
 	// hooks 入口是**双维度**限流（见 rateLimitedHook 的注释）。
 	// nil 表示该维度被显式关闭（配置为负数，见 configureHookRateLimit）。

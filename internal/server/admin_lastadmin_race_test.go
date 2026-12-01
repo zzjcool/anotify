@@ -85,6 +85,9 @@ func (e *adminRaceEnv) do(method, path string, body any, cookie *http.Cookie) (i
 		_ = json.NewEncoder(&buf).Encode(body)
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, req)

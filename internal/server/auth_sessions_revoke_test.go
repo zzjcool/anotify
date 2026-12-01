@@ -57,7 +57,7 @@ func TestAuthSessions_ListNeverLeaksToken(t *testing.T) {
 			t.Fatalf("响应体包含会话令牌原文（#587 回归）：%s", body)
 		}
 		for _, s := range others {
-			if strings.Contains(body, s.ID) {
+			if s.Token != "" && strings.Contains(body, s.Token) {
 				t.Fatalf("响应体包含别的会话令牌原文（#587 回归）：%s", body)
 			}
 		}
@@ -75,7 +75,7 @@ func TestAuthSessions_ListNeverLeaksToken(t *testing.T) {
 			t.Fatalf("游标解不开：%v", err)
 		}
 		for _, k := range keys {
-			if k == env.cookie.Value {
+			if k == env.cookie.Value || k == env.sessionID {
 				t.Fatalf("游标里带着会话令牌原文（#587 回归）：%v", keys)
 			}
 		}
@@ -88,16 +88,16 @@ func TestAuthSessions_ListNeverLeaksToken(t *testing.T) {
 	if len(allCurrent) != 1 {
 		t.Fatalf("current 会话应恰好 1 条，got %d: %v", len(allCurrent), allCurrent)
 	}
-	if allCurrent[0] != auth.SessionPublicID(env.cookie.Value) {
+	if allCurrent[0] != env.sessionID {
 		t.Fatalf("current 应是登录会话的公开 id %q，got %q",
-			auth.SessionPublicID(env.cookie.Value), allCurrent[0])
+			env.sessionID, allCurrent[0])
 	}
 	for _, id := range allIDs {
 		if id == env.cookie.Value {
 			t.Fatal("id 不能是 Cookie 原文")
 		}
 		for _, s := range others {
-			if id == s.ID {
+			if id == s.Token {
 				t.Fatal("id 不能是会话令牌原文")
 			}
 		}
@@ -111,13 +111,13 @@ func TestAuthSessions_RevokeOwnSession(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 
-	rr := pkReq(t, env, http.MethodDelete, "/v1/auth/sessions/"+auth.SessionPublicID(victim.ID), nil, true)
+	rr := pkReq(t, env, http.MethodDelete, "/v1/auth/sessions/"+victim.ID, nil, true)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("吊销本人会话应 200，got %d %s", rr.Code, rr.Body.String())
 	}
 
 	meReq := httptest.NewRequest(http.MethodGet, "/v1/auth/me", nil)
-	meReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: victim.ID})
+	meReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: victim.Token})
 	meRec := httptest.NewRecorder()
 	env.mux.ServeHTTP(meRec, meReq)
 	if meRec.Code != http.StatusUnauthorized {
@@ -126,11 +126,11 @@ func TestAuthSessions_RevokeOwnSession(t *testing.T) {
 
 	ids, current, _ := sessionListDoc(t, env, "/v1/auth/sessions")
 	for _, id := range ids {
-		if id == auth.SessionPublicID(victim.ID) {
+		if id == victim.ID {
 			t.Fatal("已吊销的会话仍在列表里")
 		}
 	}
-	if len(current) != 1 || current[0] != auth.SessionPublicID(env.cookie.Value) {
+	if len(current) != 1 || current[0] != env.sessionID {
 		t.Fatalf("当前会话应仍然有效且标记 current，got %v", current)
 	}
 }
@@ -146,11 +146,11 @@ func TestAuthSessions_RevokeOthersIs404(t *testing.T) {
 		t.Fatalf("create other session: %v", err)
 	}
 
-	rr := pkReq(t, env, http.MethodDelete, "/v1/auth/sessions/"+auth.SessionPublicID(other.ID), nil, true)
+	rr := pkReq(t, env, http.MethodDelete, "/v1/auth/sessions/"+other.ID, nil, true)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("吊销别人的会话应 404，got %d %s", rr.Code, rr.Body.String())
 	}
-	if _, err := env.svc.Sessions().Validate(other.ID); err != nil {
+	if _, err := env.svc.Sessions().Validate(other.Token); err != nil {
 		t.Fatalf("别人的会话被误删了（404 却真的删了）：%v", err)
 	}
 
@@ -166,18 +166,18 @@ func TestAuthSessions_RevokeAnonymousIs401(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	rr := pkReq(t, env, http.MethodDelete, "/v1/auth/sessions/"+auth.SessionPublicID(target.ID), nil, false)
+	rr := pkReq(t, env, http.MethodDelete, "/v1/auth/sessions/"+target.ID, nil, false)
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("未登录吊销应 401，got %d %s", rr.Code, rr.Body.String())
 	}
-	if _, err := env.svc.Sessions().Validate(target.ID); err != nil {
+	if _, err := env.svc.Sessions().Validate(target.Token); err != nil {
 		t.Fatalf("匿名请求不该删掉会话：%v", err)
 	}
 }
 
 func TestAuthSessions_RevokeCurrentIsLogout(t *testing.T) {
 	env := newPasskeysTestEnv(t)
-	rr := pkReq(t, env, http.MethodDelete, "/v1/auth/sessions/"+auth.SessionPublicID(env.cookie.Value), nil, true)
+	rr := pkReq(t, env, http.MethodDelete, "/v1/auth/sessions/"+env.sessionID, nil, true)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("吊销当前会话应 200，got %d %s", rr.Code, rr.Body.String())
 	}
@@ -188,7 +188,7 @@ func TestAuthSessions_RevokeCurrentIsLogout(t *testing.T) {
 		}
 	}
 	if !cleared {
-		t.Fatalf("吊销当前会话必须清 anotify_session，got %q", rr.Header().Get("Set-Cookie"))
+		t.Fatalf("吊销当前会话必须清 anotify_session，got %q code=%d body=%s", rr.Header().Get("Set-Cookie"), rr.Code, rr.Body.String())
 	}
 	if _, err := env.svc.Sessions().Validate(env.cookie.Value); err == nil {
 		t.Fatal("当前会话删了库里还留着")
@@ -197,7 +197,7 @@ func TestAuthSessions_RevokeCurrentIsLogout(t *testing.T) {
 
 func TestAuthSessions_RevokeMethodNotAllowed(t *testing.T) {
 	env := newPasskeysTestEnv(t)
-	rr := pkReq(t, env, http.MethodPost, "/v1/auth/sessions/"+auth.SessionPublicID(env.cookie.Value), nil, true)
+	rr := pkReq(t, env, http.MethodPost, "/v1/auth/sessions/"+env.sessionID, nil, true)
 	if rr.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /v1/auth/sessions/{id} 应 405，got %d %s", rr.Code, rr.Body.String())
 	}

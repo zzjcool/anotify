@@ -34,6 +34,7 @@ func resetWebAuthnRateLimits() {
 	rlWebAuthnRegisterIPHour = newFixedWindow(rlWebAuthnRegisterPerIPPerHour, time.Hour)
 	rlWebAuthnLoginIP = newFixedWindow(rlWebAuthnLoginPerMin, time.Minute)
 	rlWebAuthnLoginUser = newFixedWindow(rlWebAuthnLoginUserPerMin, time.Minute)
+	// /v1/auth/register 走的是这档（不是 rlWebAuthnRegisterIP）：不重置的话前一条路由会把它打满。
 }
 
 func newWebAuthnTestEnv(t *testing.T) *webauthnTestEnv {
@@ -73,6 +74,10 @@ func webauthnReq(t *testing.T, env *webauthnTestEnv, method, path string, body a
 		_ = json.NewEncoder(&buf).Encode(body)
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	if body != nil {
+		// readJSON 按 Content-Type 判 415（#615）；缺这个头时限流用例会拿到 415 而不是 429。
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("User-Agent", "Anotify-Test/1.0")
 	rr := httptest.NewRecorder()
 	env.mux.ServeHTTP(rr, req)
@@ -103,6 +108,9 @@ func TestWebAuthnAnonEndpoints_AreRateLimited(t *testing.T) {
 			if rt.PerMinIP <= 0 {
 				t.Fatalf("声明里 PerMinIP = %d，匿名路由必须至少有一档 IP 限流", rt.PerMinIP)
 			}
+			// 每条路由前重建限速器：四个匿名端点共享同一个「本机 IP」桶，
+			// 前一条路由打满后，后一条第 1 次就 429（不是限流缺失，是桶没隔离）。
+			resetWebAuthnRateLimits()
 			for i := 1; i <= rt.PerMinIP; i++ {
 				rr := webauthnProbeReq(t, env, rt.Route, fmt.Sprintf("rlprobe%d", i))
 				if rr.Code == http.StatusTooManyRequests {
@@ -301,6 +309,7 @@ func TestWebAuthnAnonEndpoints_PerDimension(t *testing.T) {
 				if w.limit != declared {
 					t.Fatalf("声明 %s=%d，生产限速器额度 = %d：声明表与实现漂移了", dim, declared, w.limit)
 				}
+				// newWebAuthnTestEnv 会重置所有限速器，放宽必须放在它之后。
 				for _, other := range []string{"PerMinIP", "PerHourIP", "PerMinUser"} {
 					if other == dim {
 						continue

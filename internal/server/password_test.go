@@ -45,6 +45,9 @@ func newPasswordTestEnv(t *testing.T) *passwordTestEnv {
 	rlPasswordLoginUser = newFixedWindow(rlPasswordLoginUserPerMin, time.Minute)
 	// 注册的 IP 维同样要重置：所有用例共用一个 httptest RemoteAddr IP 桶。
 	rlPasswordRegisterIP = newFixedWindow(rlPasswordRegisterPerMin, time.Minute)
+	// 匿名 Passkey 那几档也是全包共享的桶：本文件的 login/options 用例会被前面的
+	// webauthn 用例打满，表现为「全量跑红、单跑绿」。
+	resetWebAuthnRateLimits()
 
 	db, err := store.Open(":memory:")
 	if err != nil {
@@ -717,8 +720,9 @@ func TestPasskeyLoginOptions_NoPasskeyIsUserFacing400(t *testing.T) {
 	if rr.Code != 400 {
 		t.Fatalf("不存在的账号 login/options 应 400, got %d body=%s", rr.Code, rr.Body.String())
 	}
-	if msg, _ := decodeBody(t, rr)["error"].(string); msg != "用户不存在" {
-		t.Errorf("不存在的账号文案 = %q，期望「用户不存在」", msg)
+	// #618：与「没有 Passkey」必须同一句，否则 login/options 就是用户名枚举器。
+	if msg, _ := decodeBody(t, rr)["error"].(string); msg != "该账户还没有 Passkey，请使用密码登录" {
+		t.Errorf("不存在的账号文案 = %q，期望与无凭证同一句（#618 防枚举）", msg)
 	}
 }
 

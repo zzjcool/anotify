@@ -81,7 +81,7 @@ func newNodeConfigNotifyFixture(t *testing.T) *nodeConfigNotifyFixture {
 
 	f := &nodeConfigNotifyFixture{
 		db: db, mux: mux,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID},
+		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
 		node:   node, token: token, hub: hub, deps: deps, logs: logs,
 	}
 	f.srv = newHubServer(t, hub)

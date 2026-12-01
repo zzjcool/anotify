@@ -126,7 +126,7 @@ func (env *enrollTestEnv) addUser(t *testing.T, username string) *http.Cookie {
 	if err != nil {
 		t.Fatalf("create session for %s: %v", username, err)
 	}
-	return &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID}
+	return &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 }
 
 func enrollDoReqAs(t *testing.T, env *enrollTestEnv, method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {

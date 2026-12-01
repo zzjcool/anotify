@@ -26,8 +26,9 @@ var (
 	// 未设置密码」，避免枚举。旧的 ErrPasswordNotSet 已删除（#618）：它零生产者，而
 	// 那句话只有用户名正确才看得到，本身就是「账号存在且用 Passkey」的枚举信号。
 	ErrInvalidCredentials = errors.New("auth: 用户名或密码错误")
-	// ErrLastAuthMethod：会抹掉最后一种登录方式的操作被拒绝。
-	ErrLastAuthMethod = errors.New("auth: 至少保留一种登录方式：请先添加 Passkey 再移除密码")
+	// ErrLastCredential：会抹掉最后一种登录方式的操作被拒绝。
+	ErrLastCredential  = errors.New("auth: 至少保留一种登录方式：请先添加 Passkey 再移除密码")
+	ErrAccountDisabled = errors.New("auth: 账户已被禁用")
 
 	// errUserNotFound / errCurrentPasswordWrong 直接展示给用户（前端原样贴进弹层），不带包前缀。
 	errUserNotFound         = errors.New("用户不存在")
@@ -37,20 +38,17 @@ var (
 	errLoginUnavailable = errors.New("auth: 登录失败，请稍后重试")
 )
 
-// UserMessage 把内部错误翻成一句用户文案：哨兵保留 "auth: " 前缀给日志，
-// 而 handler 过去原样回 err.Error()，页面上就出现「…失败：auth: …」（#592）。
+// UserMessage 把内部错误翻成一句用户文案（#592）。
 func UserMessage(err error) string {
 	switch {
 	case errors.Is(err, ErrInvalidCredentials):
 		return "用户名或密码错误"
-	case errors.Is(err, ErrPasswordNotSet):
-		return "该账户未设置密码，请使用 Passkey 登录"
 	case errors.Is(err, errRecoveryCodeInvalid):
 		return "恢复码无效或已用过"
 	case errors.Is(err, errUsernameTaken):
 		return "这个用户名已被占用，换一个试试"
-	case errors.Is(err, errSessionDisabled):
-		return "账户已被禁用"
+	case errors.Is(err, errSessionDisabled), errors.Is(err, ErrAccountDisabled):
+		return "账户已被禁用，请联系管理员"
 	case errors.Is(err, errLoginUnavailable):
 		return "服务暂时不可用，请稍后重试"
 	}
@@ -182,9 +180,9 @@ func (s *Service) RemovePassword(userID, currentPassword string) error {
 		return errCurrentPasswordWrong
 	}
 	if err := s.db.ClearUserPasswordGuarded(userID); err != nil {
-		if errors.Is(err, store.ErrLastAuthMethod) {
-			// 最后一种登录方式：拒绝。前端按 409 展示 ErrLastAuthMethod 的文案。
-			return ErrLastAuthMethod
+		if errors.Is(err, store.ErrLastCredential) {
+			// 最后一种登录方式：拒绝。前端按 409 展示 ErrLastCredential 的文案。
+			return ErrLastCredential
 		}
 		return fmt.Errorf("auth: 移除password失败: %w", err)
 	}
@@ -218,7 +216,7 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 		return "", ErrInvalidCredentials
 	}
 	if user.Disabled {
-		return "", errSessionDisabled
+		return "", ErrAccountDisabled
 	}
 	rec, err := s.db.GetUserPassword(user.ID)
 	if err != nil {

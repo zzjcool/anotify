@@ -599,7 +599,7 @@ func TestCliAuthByCode_RateLimitedPerUserAndPerIP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create second session: %v", err)
 	}
-	cookieB := &http.Cookie{Name: auth.SessionCookieName, Value: sessB.ID}
+	cookieB := &http.Cookie{Name: auth.SessionCookieName, Value: sessB.Token}
 
 	const ipA = "198.51.100.7:1234"
 	const ipB = "198.51.100.8:1234"

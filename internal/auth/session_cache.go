@@ -5,55 +5,21 @@ import (
 	"time"
 )
 
-// 会话缓存与活跃时间节流（#241）。
-//
-// 背景：改造前每个「带会话」的请求固定 4 次 DB 往返——
-//  1. GetSession（校验会话是否存在/过期）
-//  2. GetUserByID（只为读 Disabled；而且错误被静默吞掉，见下面 authSession 的说明）
-//  3. TouchSession（同步 UPDATE 写事务，SQLite 单写，最贵的一条）
-//  4. 下游 AuthorizeNamespace
-//
-// 本文件处理前三条：
-//   - 会话缓存把 1+2 攒成「每 cacheTTL（默认 10s）一次」；
-//   - 活跃时间节流把 3 从「每请求一次同步写」降到「每 touchInterval（默认 60s）一次异步写」。
-//
-// 安全取舍（为什么缓存不降级安全性）：
-//   - 缓存只存 userID / expiresAt / 时间戳，不存 Cookie、不存任何凭据；
-//   - key 是令牌的 sha256（HashSessionToken），内存里也没有明文令牌可被 dump 出来（#589）；
-//   - 命中路径仍然校验 expiresAt（不止看缓存年龄），过期会话不会被缓存复活超过一个 cacheTTL；
-//   - 会话失效必须显式失效：Revoke 成功后同步删条目，禁用用户由 InvalidateUser 删（见 session.go）；
-//   - 任何 DB 读错误一律 fail-closed（401），不做「查不到就放行」。
+// 会话缓存与活跃时间节流（#241 / #589）。
 
 const (
-	// defaultSessionCacheTTL 是会话缓存默认 TTL。
-	// 取值依据：10s 足以把同一页面连发的十几个请求压成 2 次 DB 往返，
-	// 又足够短——即使某个失效路径漏了钩子，最坏也只多放行 10s。
 	defaultSessionCacheTTL = 10 * time.Second
-	// defaultTouchInterval 是 last_seen 的最小落库间隔。
-	// last_seen 只用于「会话列表最近活跃」，不需要秒级精度，60s 完全够用。
-	defaultTouchInterval = 60 * time.Second
-	// maxSessionCacheEntries 是缓存条目硬上限。
-	// 单进程 + 会话 Cookie 不可枚举，8192 条（≈ 8192 个活跃会话）已远超单机部署规模。
+	defaultTouchInterval   = 60 * time.Second
 	maxSessionCacheEntries = 8192
 )
 
-// sessEntry 是一条会话缓存。
-//
-// 用指针存于 map：lastTouch 必须是同一个原子量实例，否则 CAS 抢写权失效。
 type sessEntry struct {
-	// userID 是会话归属用户；命中缓存时直接注入 context，跳过 GetSessionByTokenHash+GetUserByID。
-	userID string
-	// expiresAt 是会话自身的过期时间（unix 秒，来自 sessions.expires_at）。
-	// 命中路径必须再校验它：否则缓存会让已过期会话多活一个 cacheTTL。
+	userID    string
 	expiresAt int64
-	// createdAt 是缓存写入时间。用时间点而非秒数，避免整秒截断导致 TTL 抖动。
 	createdAt time.Time
-	// lastTouch 是最近一次「已经发起落库」的 last_seen（unix 秒）。
-	// 多个并发请求用它 CAS 抢写权：只有抢到的那个 goroutine 去写库。
 	lastTouch atomic.Int64
 }
 
-// fresh 判断缓存条目是否仍然可用：既要在 TTL 内，也要会话本身没过期。
 func (e *sessEntry) fresh(now time.Time, ttl time.Duration) bool {
 	if ttl <= 0 {
 		return false
@@ -64,12 +30,10 @@ func (e *sessEntry) fresh(now time.Time, ttl time.Duration) bool {
 	return now.Unix() <= e.expiresAt
 }
 
-// cacheEnabled 判断是否启用会话缓存。
 func (m *SessionManager) cacheEnabled() bool {
 	return m.cacheTTL > 0 && m.cache != nil
 }
 
-// cacheLookup 取一条缓存（不存在返回 nil）。key 是令牌哈希（HashSessionToken），不是令牌。
 func (m *SessionManager) cacheLookup(tokenHash string) *sessEntry {
 	if !m.cacheEnabled() {
 		return nil
@@ -80,11 +44,7 @@ func (m *SessionManager) cacheLookup(tokenHash string) *sessEntry {
 	return e
 }
 
-// cacheStore 写入缓存，返回条目；容量已满且清不出空间时返回 nil。
-//
-// 已存在的条目**原地刷新**（保留 lastTouch）：否则每次 cacheTTL 过期，
-// 节流窗口都会被重置，活跃会话的 last_seen 写入会从「每 touchInterval 一次」
-// 退化回「每 cacheTTL 一次」。
+// cacheStore 原地刷新已有条目以保留 lastTouch 节流窗（#241）。
 func (m *SessionManager) cacheStore(tokenHash, userID string, expiresAt int64, now time.Time) *sessEntry {
 	if !m.cacheEnabled() {
 		return nil

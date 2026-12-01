@@ -109,7 +109,7 @@ func (s *Service) LoginWithRecoveryCode(username, code, deviceName string) (sess
 		return "", fmt.Errorf("%w: %w", errLoginUnavailable, err)
 	}
 	if user.Disabled {
-		return "", errSessionDisabled
+		return "", ErrAccountDisabled
 	}
 	norm := normalizeRecoveryCode(code)
 	if len(norm) != recoveryCodeRawLen {

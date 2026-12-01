@@ -118,7 +118,8 @@ func TestTaskRerunRejectsBadInput(t *testing.T) {
 	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"verison":2}`), 400, "unknown_field")
 	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"params":{"repo":"x"}}`), 400, "unknown_field")
 	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"version":-1}`), 400, reasonBadRequest)
-	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{`), 400, reasonUnknownField)
+	// 截断的 JSON 是「不完整」，不是未知字段：报 invalid_json 才符合封闭码语义。
+	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{`), 400, reasonInvalidJSON)
 	trReason(t, env.do("POST", env.taskPath(env.ns2, orig, "/rerun"), "{}"), 404, reasonNotFound)
 	trReason(t, env.do("POST", env.taskPath(env.ns, "tsk_missing", "/rerun"), "{}"), 404, reasonNotFound)
 }

@@ -73,7 +73,7 @@ func (h *authHandler) registrationStatus(w http.ResponseWriter, r *http.Request)
 	}
 	mode, err := h.registrationMode(r.Context())
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternal(w, err)
 		return
 	}
 	writeJSON(w, 200, registrationStatusResp{Registration: mode})

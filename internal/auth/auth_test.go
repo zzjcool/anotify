@@ -274,7 +274,7 @@ func TestSession_CreateValidateRevoke(t *testing.T) {
 	}
 
 	// 吊销后失效。
-	if err := svc.Sessions().Revoke(sess.Token); err != nil {
+	if err := svc.Sessions().RevokeToken(sess.Token); err != nil {
 		t.Fatalf("revoke session: %v", err)
 	}
 	if _, err := svc.Sessions().Validate(sess.Token); err == nil {

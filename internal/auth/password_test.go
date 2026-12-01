@@ -253,9 +253,9 @@ func TestPassword_RemoveWithoutPasskeyRejected(t *testing.T) {
 		t.Fatalf("set: %v", err)
 	}
 
-	// 没有 Passkey + 移除密码 = 账号彻底进不去 → ErrLastAuthMethod。
-	if err := svc.RemovePassword(u.ID, "correct horse battery"); !errors.Is(err, ErrLastAuthMethod) {
-		t.Fatalf("err = %v, 期望 ErrLastAuthMethod", err)
+	// 没有 Passkey + 移除密码 = 账号彻底进不去 → ErrLastCredential。
+	if err := svc.RemovePassword(u.ID, "correct horse battery"); !errors.Is(err, ErrLastCredential) {
+		t.Fatalf("err = %v, 期望 ErrLastCredential", err)
 	}
 	// 密码必须还在（守卫在写入之前）。
 	st, err := svc.PasswordStatus(u.ID)

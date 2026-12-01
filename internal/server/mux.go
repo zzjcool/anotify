@@ -287,21 +287,10 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	agentBin := loadAgentBinary(cfg.AgentBin, serverVersion())
 
 	// 派发背压（#228）：判定信号 = **最老 pending 任务的等待时长**，超阈时**新事件入口**返回 503。
-	//
-	// 设计约束（请求路径不查 DB / 阈值 0 = 不启用 / 只拒新事件不动已入库任务 / 持续超阈
-	// 过久要 fail-open）全部写在 internal/server/backpressure.go 的文件头，改动前先读那里。
-	//
-	// 编译期断言：*store.DB 必须实现 pendingAgeSource（backpressure.go 里的窄接口）。
-	// 少了这一行，store 侧 OldestPendingCreatedAt 签名一漂移，背压就会**静默失效**——
-	// 症状是「配了阈值但永远不拒」，与「确实没有积压」在日志上无法区分。
 	var _ pendingAgeSource = (*store.DB)(nil)
 	bp := newBackpressureGuard(db, backpressureOptions{
-		// PendingMaxAge 而不是 time.Duration(sec)*time.Second：后者在超大值上会回绕
-		// 成很小的数（= 全站立刻 503），钳位在 Config.PendingMaxAge 里。
 		MaxAge: cfg.PendingMaxAge(),
 	})
-	// MaxAge <= 0 时 Run 立即返回（不启用的部署一个 goroutine、一次采样都不该多付）。
-	// 采样循环是**后台写者**之一：它读库，所以必须进 background（关库前等它退出）。
 	doneBP := app.trackBackground()
 	go func() {
 		defer doneBP()
@@ -315,20 +304,13 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	)
 
 	sessMW := authSvc.Sessions().Middleware
-	// 管理后台：登录会话 + 超管权限（两层中间件）
 	adminMW := sessMW(authSvc.AdminMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		adminH := &adminHandler{db: db, svc: authSvc}
 		adminH.ServeHTTP(w, r)
 	})))
 
-	// 限速器信任代理头开关（仅在反代后开启）
 	trustProxyHeaders = cfg.TrustProxy
 
-	// hooks 入口双维度限流（#245）：额度由 env 决定。
-	//
-	// 必须在挂路由**之前**完成：包级限速器默认是 60/min（旧值），若只在服务处理请求时
-	// 惰性重建，第一波请求就会先吃旧额度（正好是 issue #245 描述的那个 bug）。
-	// perToken/perIP 为负数表示**关闭该维度**（显式运维选择，configureHookRateLimit 会打 WARN）。
 	{
 		perToken, perIP := cfg.hookRateLimits()
 		configureHookRateLimit(perToken, perIP)
@@ -339,11 +321,6 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		)
 	}
 
-	// 6. v4 运行期依赖（冻结契约 D1：资源域只拿这一份 serverDeps）
-	//
-	// 四个组件互相引用但都不持有对方的后台循环：Router 只做投影、Hub 做会话与派发、
-	// source.Service 做入口归一化、trigger.Scheduler 只把 cron 到期的源喂给 Service。
-	// 依赖方向单向（scheduler → service → router → store），所以可以在一个地方一次装好。
 	router := route.New(db).WithBudget(route.Budget{MaxHops: cfg.MaxHops, TraceTaskBudget: cfg.TraceTaskBudget})
 	hub := ws.NewHub(db, router, ws.WithLogger(slog.Default()))
 	sources := source.New(db, router)
@@ -365,11 +342,6 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		return router.DispatchTerminal(ctx, task)
 	})
 
-	// 产物托管池（#332 / A1）：中枢自有的 0700 目录 + 0600 对象文件。
-	//
-	// 建不出来时**不**让整个进程起不来：/v1 的其余域与该能力无关，产物端点会回
-	// 503 `artifact_upload_unavailable`（诚实的「没配置好」，不是假成功）。
-	// 但日志必须 ERROR 级别——否则产物上传会静默降级成「节点侧 artifact_upload_failed」。
 	spool, spoolErr := resultspool.New(cfg.ArtifactSpoolPath())
 	if spoolErr != nil {
 		slog.Error("artifact spool unavailable: uploads/downloads will return 503",
@@ -398,19 +370,11 @@ func NewApp(ctx context.Context, cfg Config) *App {
 
 	deps := &serverDeps{
 		DB: db, Router: router, Sources: sources, Poller: poller, Hub: hub, Sweeper: sweeper,
-		// Now 是**毫秒**时钟（api_deps.go 的契约）：store.Now 是秒，不能直接注入，
-		// 否则 stats 的 371 天窗口与 cancel_requested_at 会按 1970 年算（#340 r2 M-1）。
-		// #332 的产物端点同样按这个契约取值（下载用 taskNowSeconds 折算成 store 的秒）。
 		Log: slog.Default(), Now: nowMilli, Session: sessMW, Backpressure: bp.Wrap,
-		Spool: spool,
-		// namespace id → slug 缓存（slug 不可变，见 serverDeps.display 的注释）。
+		Spool:   spool,
 		display: &nsDisplay{},
 	}
 
-	// 产物字节 GC（#332）：Expire→删私有文件→Ack 的单一有界驱动。
-	//
-	// 保留期事实全部在 store（expires_at / 0=永久 / 活跃 ticket 保护），这里只负责
-	// 「到点了就把字节删掉并记账」。周期 0 = 不启动（显式运维选择）。
 	var artifactGC *resultspool.GC
 	if spool != nil && cfg.ArtifactGCInterval() > 0 {
 		gc, err := resultspool.NewGC(newArtifactGCStore(db), spool, resultspool.GCOptions{
@@ -425,36 +389,18 @@ func NewApp(ctx context.Context, cfg Config) *App {
 			)
 		} else {
 			artifactGC = gc
-			// 走 runBackgroundLoop 而不是裸 go：GC 的 Expire / Ack 都是库写者，
-			// 不登记进 background 就等于绕过了 #340 r3 的关停屏障（cancel 之后
-			// WaitBackground 会提前返回，db.Close() 仍可能与一轮回收并发）。
 			app.runBackgroundLoop(ctx, "artifact-gc", gc.Run)
 		}
 	}
 
-	// 已删能力（tombstone）的物理回收（issue 003），紧接产物 GC：两者都是「到点就把
-	// 不可恢复的行/字节删掉」的驱动器，收尾约束也一样（必须登记进 background）。
-	//
-	// 为什么独立循环而不是塞进 RunRetention：RunRetention 挂在 30s 的租约巡检里，而
-	// purge 的判据是全表扫 + 写锁（见 capability_gc.go 的注释）；周期 0 = 不启动。
 	if cfg.CapabilityGCInterval() > 0 {
 		gc := newCapabilityGC(db, slog.Default())
-		// 走 runBackgroundLoop 而不是裸 go：purge 是库写者，不登记进 background 就等于
-		// 绕过了 #340 r3 的关停屏障（cancel 之后 WaitBackground 会提前返回，db.Close()
-		// 仍可能与一轮回收并发）。
 		app.runBackgroundLoop(ctx, "capability-gc", func(loopCtx context.Context) error {
 			return gc.Run(loopCtx, cfg.CapabilityGCInterval())
 		})
 	}
 
-	// 一条事件入口（Bearer key，机器调用）——与控制台的会话 Cookie 是两套鉴权。
-	//
-	// 顺序与 v3 的 POST /v1/events 一致：`noStore(bp.Wrap(eventH))`，即**背压在外、
-	// 鉴权在 handler 内**。这不违反「背压在会话中间件内侧」那条纪律（那条说的是带
-	// sessMW 的控制台端点：先 401 再谈积压），投递入口本来就不走会话中间件。
 	eventH := api.NewEventHandler(sources, keyValidator)
-	// ingress 的路径段是 slug，store 引用 ns_ id：解析收口复用 server 包同一份判据
-	// （否则「事件能投递、资源列表 404」这类分叉又要付一次账）。
 	eventH.ResolveNamespace = func(ctx context.Context, userID, raw string) (string, error) {
 		ns, err := resolveNamespaceForUser(ctx, db, userID, raw)
 		if err != nil {
@@ -463,16 +409,6 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		return ns.ID, nil
 	}
 
-	// 后台循环（各自 go，单轮失败只记日志不停摆）：
-	//
-	//   - 派发：扫可派发任务 → 记录候选 assignment → 推 task.dispatch（250ms，交互延迟
-	//     目标；每轮上限 100 条由 Hub 自己给）；
-	//   - cron：把到期的源交给 source.Service 触发（1min，cron 的最小粒度就是分钟）；
-	//   - 租约巡检：回收过期租约 + 保留期清理 + SQLite 统计维护（lease.DefaultInterval
-	//     = 30s；保留期秒数来自 system config，不再从 mux 注入）。
-	//
-	// 各条循环都在 ctx 结束时正常退出（返回 ctx.Err()），所以这里只把**非取消**的
-	// 退出记成 WARN：正常关库时的 context canceled 不该在日志里长得像故障。
 	app.runBackgroundLoop(ctx, "dispatch", func(loopCtx context.Context) error {
 		hub.RunDispatchLoop(loopCtx, 250*time.Millisecond)
 		return nil
@@ -502,6 +438,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	// 注意 Go 1.22+ ServeMux 最长模式优先，/v1/auth/me 与 /v1/auth/sessions 会优先于 /v1/auth/。
 	mux.Handle("/v1/auth/me", noStore(sessMW(http.HandlerFunc(authH.me))))
 	mux.Handle("/v1/auth/sessions", noStore(sessMW(http.HandlerFunc(authH.sessions))))
+	// 单条会话吊销（#587）：没有这条前缀路由时 DELETE 会被 /v1/auth/ 兜底接走回 404。
+	mux.Handle("/v1/auth/sessions/", noStore(sessMW(http.HandlerFunc(authH.sessionsItem))))
 	// 自助注册策略（#574）：匿名只读；裸挂载 + handler 内方法判定（带 `GET ` 的模式对非 GET 不匹配，会被
 	// /v1/auth/ 兜底接走回 404，而 spec 声明的是 405）。
 	mux.Handle("/v1/auth/registration", noStore(http.HandlerFunc(authH.registrationStatus)))

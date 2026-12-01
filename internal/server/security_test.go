@@ -216,7 +216,7 @@ func TestCrossSiteWrite_Rejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID}
+	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
 	post := func(headers map[string]string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/keys", strings.NewReader(`{"name":"csrf","scopes":["notify:send"]}`))
@@ -330,7 +330,7 @@ func TestReadJSON_RejectsNonJSONContentType(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/keys",
 		strings.NewReader(`{"name":"form","scopes":["notify:send"]}`))
 	req.Header.Set("Content-Type", "text/plain")
-	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: sess.ID})
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: sess.Token})
 	rr := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusUnsupportedMediaType {

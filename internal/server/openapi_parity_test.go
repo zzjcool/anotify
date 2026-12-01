@@ -125,7 +125,7 @@ const (
 	// bareMountFloor 是 bareMountSpec() 的条目数。
 	bareMountFloor = 25
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 138
+	muxPatternCount = 144
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
@@ -162,8 +162,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 147 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 147（143 + 凭据 CRUD 四条 + 立即拉取 + 审计两条 + 按快照重装 − 推送域退役五条 + #574 注册策略查询）", len(ops))
+	if len(ops) != 152 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 152（147 + #807 源目标并发键带来的读写路径）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -2415,6 +2415,14 @@ func bareMountSpec() []bareMountEntry {
 			HandlerFile: "auth_handlers.go",
 			Ops: []bareOp{
 				{"GET", "/v1/auth/sessions", `case http.MethodGet:`, "", `case "sessions":`},
+			},
+		},
+		{
+			// 单条会话吊销（#587）：前缀路由不带方法前缀，是 method 黑盒，必须显式登记。
+			Pattern:     "/v1/auth/sessions/",
+			HandlerFile: "auth_handlers.go",
+			Ops: []bareOp{
+				{"DELETE", "/v1/auth/sessions/{id}", `if r.Method != http.MethodDelete`, "", `func (h *authHandler) sessionsItem(w http.ResponseWriter`},
 			},
 		},
 		{

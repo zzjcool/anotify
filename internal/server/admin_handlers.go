@@ -277,12 +277,16 @@ func (h *adminHandler) applyRoleChange(r *http.Request, id, role string, actorID
 			}
 		}
 	}
-	n, err := h.db.UpdateUserRole(r.Context(), id, role)
-	if err != nil {
+	// 判定与写必须同一条 UPDATE（store.UpdateUserRoleGuarded）：先读 AdminCount 再写时，
+	// 两个 admin 并发互降时各自都看到「还剩别人」→ 都 200 → 超管清零（#597）。
+	if err := h.db.UpdateUserRoleGuarded(r.Context(), id, role); err != nil {
+		switch {
+		case errors.Is(err, store.ErrLastAdmin):
+			return &adminErr{code: 409, msg: "至少保留一个超级管理员，无法降权最后一个 admin"}
+		case errors.Is(err, store.ErrNotFound):
+			return &adminErr{code: 404, msg: "用户不存在"}
+		}
 		return adminInternalErr(err)
-	}
-	if n == 0 {
-		return &adminErr{code: 404, msg: "用户不存在"}
 	}
 	slog.Info("admin: user role changed",
 		"event", "admin.user.role_changed",
@@ -326,12 +330,15 @@ func (h *adminHandler) applyDisabledChange(r *http.Request, id string, disabled 
 			}
 		}
 	}
-	n, err := h.db.UpdateUserDisabled(r.Context(), id, disabled)
-	if err != nil {
+	// 同 applyRoleChange：判定与写同一条 UPDATE，否则并发互禁会把启用超管清零（#597）。
+	if err := h.db.UpdateUserDisabledGuarded(r.Context(), id, disabled); err != nil {
+		switch {
+		case errors.Is(err, store.ErrLastAdmin):
+			return &adminErr{code: 409, msg: "至少保留一个启用的超级管理员，无法禁用最后一个 admin"}
+		case errors.Is(err, store.ErrNotFound):
+			return &adminErr{code: 404, msg: "用户不存在"}
+		}
 		return adminInternalErr(err)
-	}
-	if n == 0 {
-		return &adminErr{code: 404, msg: "用户不存在"}
 	}
 	// API Key 缓存也要失效（#254）：ValidateKey 的缓存命中路径不查库，
 	// 不 bump 的话"禁用后 key 还能用"会一直持续到条目自然过期（**默认 60s**，

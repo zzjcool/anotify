@@ -65,7 +65,7 @@ func newLastCredEnv(t *testing.T) *lastCredEnv {
 		db:     db,
 		svc:    svc,
 		userID: uid,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.ID},
+		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
 	}
 }
 
