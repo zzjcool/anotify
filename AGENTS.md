@@ -27,6 +27,7 @@
 | `api` | `api/`、`internal/yamldoc/` | [`api/AGENTS.md`](api/AGENTS.md) | ✅ 已写 |
 | `web` | `web-src/`、`web/`、`internal/sitegen/`、`cmd/sitegen/` | [`web-src/AGENTS.md`](web-src/AGENTS.md) | ✅ 已写 |
 | `e2e` | `scripts/e2e/`、`cmd/devseed/` | [`scripts/e2e/AGENTS.md`](scripts/e2e/AGENTS.md) | ✅ 已写 |
+| `cross` | 跨模块改动与 `sharedHotspots` | [`AGENTS.md`](AGENTS.md)（本文件） | ✅ 已写 |
 
 **硬规则（写成可检查的动作，因为宽泛说法会被窄任务绕过）**：
 

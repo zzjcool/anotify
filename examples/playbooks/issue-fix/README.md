@@ -8,9 +8,11 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
         │  安装时填的 values.repo；仓库目录来自节点变量 REPO_DIR
         ▼
    triage ──不成立──► gh issue close + record(closed)   ← 结束
-        │成立
-        ▼
-   implement ──做不成──► record(stuck)                   ← 结束
+        │成立，且只落在一个模块
+        ▼                       ┌── 落在多个模块 / 动到 sharedHotspots ──┐
+   implement（该模块的约定与门禁）│                                       │
+        │                        └──► implement（全局：AGENTS.md + 各模块约定的并集）
+        │ 提 PR
         │ 提 PR
         ▼
    review ──通过──► record(approved)                     ← 结束
@@ -28,6 +30,19 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
 装一次 = 一条仓库的修复线（`repo` 是安装参数），触发时只给 issue 号。
 
 **仓库目录不是安装参数**：它走节点变量 `spec.vars.REPO_DIR`，每台节点配自己的路径。
+
+## 派发：单模块走模块 agent，跨模块走全局 agent
+
+triage 产出 `area`（主模块）与 `areas`（全部涉及），**路由由脚本决定**：
+
+* `areas` 只有一个且没动 `sharedHotspots` → 派给该模块的 implement：
+  prompt 只读它的 `AGENTS.md`，验收只跑它的 `verify`，PR 打 `area:<模块>` 标签
+* 跨多个模块、或 `touchesShared: true` → 派给**全局 agent**（`area=cross`）：
+  读根 `AGENTS.md` + 每个涉及模块的约定，验收跑这些模块 `verify` 的并集，一次改完只开一个 PR
+
+为什么跨模块不拆开并行：拆开就是各开一个 PR，而共享热点（`schema.sql`、`api/*.yaml`、
+mux 表）上的改动彼此看不见，review 也收敛不到一起。`cross` 与其它模块一样登记在
+`modules.json` 与 `AGENTS.md` §0 索引表里，`defaultArea` 指向它。
 理由在下一节——同一份 values 对所有节点生效，而各机器的路径本来就不同。
 
 ## 环是真的，就在图上

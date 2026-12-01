@@ -316,12 +316,20 @@ SENTINEL="ANOTIFY-STOP-$TASK_ID"
 DEADLINE=$(( $(date +%s) + TIMEOUT_SEC ))
 WAIT_FILE="$TASK_DIR/.wait.out"
 WHY=""
+graced=0
 while :; do
   now=$(date +%s)
   remain=$(( DEADLINE - now ))
-  if [ "$remain" -le 0 ]; then WHY="deadline"; break; fi
   chunk=1800
-  if [ "$remain" -lt "$chunk" ]; then chunk=$remain; fi
+  if [ "$remain" -le 0 ]; then
+    # 余量已尽也先等一次再收口：调度抖动让首轮就过期的机器上，
+    # 「一次都没等就判超时」既不可信，也让 timeout 的诊断失去现场。
+    if [ "$graced" = 1 ]; then WHY="deadline"; break; fi
+    graced=1
+    chunk=1
+  elif [ "$remain" -lt "$chunk" ]; then
+    chunk=$remain
+  fi
   hc wait "$SESSION" --output "$SENTINEL" --timeout "$chunk" --json > "$WAIT_FILE" 2>&1 &
   wait "$!"
   wait_out=$(cat "$WAIT_FILE" 2>/dev/null)
