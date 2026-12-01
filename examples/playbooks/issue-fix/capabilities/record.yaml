@@ -47,6 +47,7 @@ spec:
 
         case "$outcome" in
           closed)   line="按自动判定关闭：不成立" ;;
+          covered)  line="已有 open PR 在修：${pr:-（未给 PR 号）}；合并后由 Fixes 关键字自动关闭，这里不动它" ;;
           approved) line="修复完成，review 通过${pr:+：$pr}（未自动合并，等人看）" ;;
           escalate)
             if [ "$round_limit_ok" = 1 ]; then
