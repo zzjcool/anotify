@@ -1,9 +1,7 @@
 common:
   skip_to_content: メインコンテンツへ
   close: 閉じる
-  # 共有 schemaForm（#432）の select 空項目：空 = 送信しない（サーバーが schema の既定値を適用）
   omitted: '空（既定値を使用）'
-  # #432：イベントの出所が test（手動試走）であることを示す表示（イベント一覧 / トレース）
   origin_test: '手動試走'
   action:
     close: 閉じる
@@ -76,9 +74,6 @@ common:
   brand:
     name: Anotify
     tagline: エージェント完了通知
-  # #576：404 / クエリ欠落の共通「見つからない」コンポーネント
-  # （web/partials.js の notFoundState）。{kind} はリソース種別の現地語名詞
-  # （kind.* 参照）、{name} はリンク上の名前（ユーザーデータ、<code> で表示）。
   notfound:
     title: '{kind}「{name}」が見つかりません'
     title_plain: '{kind}が見つかりません'
@@ -614,7 +609,7 @@ keys:
     name_placeholder: 例：ローカル開発 / CI パイプライン / 本番 Agent
     scope_label: スコープ
     scope_send_label: 送信
-    scope_send_desc: Agent / CI がイベントの POST に使用。プレフィックス ant_live_
+    scope_send_desc: Agent / CI がイベントの POST に使用。プレフィックス ant_send_
     scope_hint: この Key はイベントの上報のみ可能で、コンソールのデータは読めません。
     cancel: キャンセル
     generate: Key を生成
@@ -1211,14 +1206,12 @@ caps:
   not_ready: '未完了'
   ready_unknown: '状態不明'
   terminal_short: '終端能力（実行後は終了）'
-  # #432 有効化 / 無効化：アクションバーのボタン（enable / disable は状態でどちらか一方、test は常時）
   act:
     enable: '有効化'
     disable: '無効化'
     test: 'テスト実行'
     disable_title: '能力 {name} を無効化'
     disable_body: '「{name}」を無効化すると、ソースイベントも上流の emit も新しいタスクを作らなくなります（capability_disabled の剪枝事実が残ります）。キュー済み・実行中のタスクには影響しません。デプロイ、新バージョン、テスト実行は引き続き使えます。'
-  # #432 最近の操作（監査）：誰が · いつ · 何を + detail の要約
   audit:
     title: '最近の操作'
     loading: '最近の操作を読み込み中…'
@@ -1457,7 +1450,6 @@ caps:
   state:
     enabled: '有効'
     disabled: '無効'
-  # #432 テスト実行ダイアログ（sources.html の #fire-modal と同じ形、#page-main の外）
   test:
     title: 'テスト実行'
     title_named: '能力 {name} をテスト実行'
@@ -2458,7 +2450,6 @@ node:
     state_local: 'ローカル変種'
     digest: '内容フィンガープリント'
 
-# ---- UI v2 シェル / コンポーネント層（wave 1、追加のみ）----
 ui:
   nav:
     group_workspace: ワークスペース
@@ -2498,7 +2489,6 @@ ui:
     filters: フィルター
     active: 適用中のフィルター
     toolbar_hint: 選択後、Enter または適用を押す
-# ── UI 監査 v3 · E クラスタ（ドキュメント/認証ページ）の追加文言 ──────
 uxaudit:
   doc:
     msg_missing_title: "タスク id がありません"
@@ -2565,7 +2555,6 @@ uxaudit:
     alert_no_webauthn: 'このブラウザは WebAuthn に対応していないため、Passkey を追加できません。最新の Chrome / Safari / Firefox をご利用ください。'
     prompt_new_name: 'この Passkey の名前を入力してください（例：「メイン端末」）：'
 
-# ウェーブ2 UI 改修（クラスタ C：index / events / capabilities / playbooks / playbook）。
   work:
     spark_na: トレンドデータなし
     loading: 読み込み中…
@@ -2594,7 +2583,6 @@ uxaudit:
     code_rendered: レンダー結果
     code_receipt: インストール受領書
 
-# UI 审计 v3 / A 集群（壳与组件基建）：新增文案统一放这里，合并时整块追加。
   shell:
     legend_toggle: 凡例
     pan_hint: '← 横にドラッグ →'
@@ -2603,7 +2591,6 @@ uxaudit:
     file_drop_hint: .yaml / .json、1 ファイル 1MB まで
     file_drop_empty: ファイル未選択
 
-# ── #374/#375 · 内部フィールドと生 JSON：開発者情報の折りたたみ（同一キー）──
   dev:
     summary: '開発者情報'
     instance: 'スロット {n}'
@@ -2633,7 +2620,6 @@ paging:
   filtered_empty: '絞り込み条件に一致する項目がありません'
   clear_filters: '絞り込みを解除'
 
-# ソースの読み取り専用詳細ページ（source-detail.html）：ヘッダー・4 セクション・折りたたみ。
 source_detail:
   title: 'ソース詳細'
   sub: '読み取り専用の表示：識別情報・定義とフィールド・対象ケイパビリティ・最近の受信・生の YAML。変更は右上の「ソースを編集」から。'
@@ -2816,10 +2802,6 @@ release:
   restore_pin_missing_source: スナップショット内のソースをパッケージのそのバージョンから作り直せません。先にこのソースを作成してから復元してください。
   restore_conflict: 同じ名前・バージョンのケイパビリティが別の内容で存在するため、復元できません。
 
-# #576：サイト全体の 404 ページ（web-src/pages/404.html）。存在しないパスに対して
-# internal/server/static.go が 404 ステータスで返します。静的ページはビルド時に
-# アクセス先を知り得ないため、path_label の後ろはページスクリプトが実行時に埋めます
-# （JS 無効時はこの行を表示しません）。
 site:
   notfound:
     title: このページは存在しません
@@ -2827,3 +2809,40 @@ site:
     path_label: アクセスしたアドレス
     home: 概要に戻る
     docs: 連携ドキュメントを開く
+orphans:
+  title: 滞留中のタスク
+  subtitle: 期間内に pending のまま滞留しているタスクと、着地できないノード側の理由。
+  window: 期間
+  win_2m: 直近 2 分
+  win_10m: 直近 10 分
+  win_1h: 直近 1 時間
+  win_24h: 直近 24 時間
+  refresh: 更新
+  loading: 読み込み中…
+  footnote: 読み取り専用のビューです。ここでは何も修復しません。修正リンクから該当ページで対応してください。
+  count: 期間内に {n} 件滞留
+  empty: 期間内に滞留しているタスクはありません。
+  empty_hint: タスクが pending のまま進まないとき、ノード側の正確な理由がここに出ます。
+  idle_label: 待機
+  idle_min: "{n} 分前"
+  idle_hour: "{n} 時間前"
+  reason_label: 未充足
+  node_reason_label: ノード側
+  fix_deploy: このバージョンを配備
+  fix_vars: 変数値を補う
+  fix_nodes: オンラインノードを見る
+  fix_capability: 能力一覧を開く
+  reason:
+    waiting_for_slot: 利用可能なノードに空きスロットがない
+    retry_backoff: 前回の失敗後にバックオフ中
+    waiting_for_config: ノード設定がこのリビジョン未適用
+    not_deployed: このバージョンはどのノードにも未配備
+    no_eligible_node: 派遣条件を満たすノードがない
+    waiting_for_predecessor: 同じキーの前のタスクがまだ実行中
+  node_reason:
+    NotDeployed: このノードに該当バージョンがない
+    CommandMissing: このノードに入口コマンドがない
+    ValueMissing: 変数値が不足
+    NodeOffline: ノードがオフライン
+    NoMatchingNode: 一致するノードがない
+    NamespaceUnauthorized: このノードに名前空間の権限がない

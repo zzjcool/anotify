@@ -473,7 +473,11 @@
      * 不能假设 events[0]：剪枝/路由留痕也是事件行，排在前面的可能不是入口事件。
      */
     function sourceEventOf(doc) {
-      return (doc.events || []).find(e => e.spec?.involvedObject?.kind === "Source") || null;
+      // 内建剪枝源 "route"（store.EventPruneSource）也带 kind=Source；它是平台留痕，
+      // 不是这条 trace 的入口源，拿它去查源拓扑必然查不到（底图会静默消失）。
+      return (doc.events || []).find(
+        e => e.spec?.involvedObject?.kind === "Source" && e.spec.involvedObject.name !== "route",
+      ) || null;
     }
     /** 拉这个 trace 所属源的配置拓扑。
      *
@@ -507,14 +511,16 @@
         content.replaceChildren();
         /* 缺参用 #582 那句指向 `?traceUID=evt_…` 的说明（四语文案与用例都钉住了）；
            404 走 #576 的共享「找不到」组件。 */
-        if (error && error.traceMissingId) {
-          errorBox.replaceChildren(stateNode({
-            icon: ICON_UNLINK,
-            title: t("trace.no_id_title", "链接里缺少链路 ID"),
-            desc: t("trace.no_id", NO_ID),
-            back: { href: backToList(), text: t("trace.back", "返回事件流") },
-          })
-          : failureState(error, load));
+        errorBox.replaceChildren(
+          error && error.traceMissingId
+            ? stateNode({
+                icon: ICON_UNLINK,
+                title: t("trace.no_id_title", "链接里缺少链路 ID"),
+                desc: t("trace.no_id", NO_ID),
+                back: { href: backToList(), text: t("trace.back", "返回事件流") },
+              })
+            : failureState(error, load),
+        );
       } finally {
         content.removeAttribute("aria-busy");
         button.disabled = false;

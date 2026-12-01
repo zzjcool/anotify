@@ -13,16 +13,20 @@
 
 ## 0. 模块索引（改哪块就读哪份 AGENTS.md）
 
+机器可读真源见 [`.anotify/modules.json`](.anotify/modules.json)（与下表由 `make check-agents` 双向对账，供 `issue-fix` 等自动流程按模块分发与跑门禁）。
+
 | area | 目录 | 模块约定 | 状态 |
 | --- | --- | --- | --- |
 | `store` | `internal/store/` | [`internal/store/AGENTS.md`](internal/store/AGENTS.md) | ✅ 已写 |
-| `server` | `internal/server/` | [`internal/server/AGENTS.md`](internal/server/AGENTS.md) | ✅ 已写 |
-| `node` | `cmd/anode/` | `cmd/anode/`（模块约定待写：AGENTS.md） | 待写 |
-| `edge` | `internal/protocol/`、`internal/ws/` | `internal/protocol/AGENTS.md` | 待写 |
-| `auth` | `internal/auth/`、`internal/authn/` | `internal/auth/AGENTS.md` | 待写 |
-| `api` | `api/`（五份 OpenAPI 真源） | `api/AGENTS.md` | 待写 |
-| `web` | `web-src/`（源）、`web/`（手写 css/js + 生成物） | `web-src/AGENTS.md` | 待写 |
-| `e2e` | `scripts/e2e/` | `scripts/e2e/`（模块约定待写：AGENTS.md） | 待写 |
+| `server` | `internal/server/`、`cmd/server/`、`internal/api/`、`internal/resultspool/` | [`internal/server/AGENTS.md`](internal/server/AGENTS.md) | ✅ 已写 |
+| `routing` | `internal/route/`、`internal/source/`、`internal/sourcespec/`、`internal/trigger/`、`internal/schema/`、`internal/lease/` | [`internal/route/AGENTS.md`](internal/route/AGENTS.md) | ✅ 已写 |
+| `playbook` | `internal/playbook/`、`internal/artifact/`、`examples/playbooks/` | [`internal/playbook/AGENTS.md`](internal/playbook/AGENTS.md) | ✅ 已写 |
+| `node` | `cmd/anode/` | [`cmd/anode/AGENTS.md`](cmd/anode/AGENTS.md) | ✅ 已写 |
+| `edge` | `internal/protocol/`、`internal/ws/` | [`internal/protocol/AGENTS.md`](internal/protocol/AGENTS.md) | ✅ 已写 |
+| `auth` | `internal/auth/`、`internal/authn/` | [`internal/auth/AGENTS.md`](internal/auth/AGENTS.md) | ✅ 已写 |
+| `api` | `api/`、`internal/yamldoc/` | [`api/AGENTS.md`](api/AGENTS.md) | ✅ 已写 |
+| `web` | `web-src/`、`web/`、`internal/sitegen/`、`cmd/sitegen/` | [`web-src/AGENTS.md`](web-src/AGENTS.md) | ✅ 已写 |
+| `e2e` | `scripts/e2e/`、`cmd/devseed/` | [`scripts/e2e/AGENTS.md`](scripts/e2e/AGENTS.md) | ✅ 已写 |
 
 **硬规则（写成可检查的动作，因为宽泛说法会被窄任务绕过）**：
 
@@ -34,7 +38,7 @@
 > 模块约定里的 `path:line` 引用是否还落在真实行范围内、模块文件是否超 80 行。
 > 它红了就是文档过期了：**改文档，不要改守卫**（确属举例的行加 `agents-ref-ignore` 标记）。
 
-> **依据（2026-11-16 实测 5 个子 agent）**：3 个探索型任务（出方案）全部把「读模块 AGENTS.md」作为第一个动作；
+> **依据（2026-11-16 实测几个子 agent）**：探索型任务（出方案）全部把「读模块 AGENTS.md」作为第一个动作；
 > 1 个窄任务（改一行注释）虽然上下文里有本文件，却直接跳到代码、一条约定都没读 —— 说明声明式索引会被窄任务绕过。
 > 于是把说法改成本节第 1 条那几个**可执行的字**，再用同形状的窄任务重测：
 > 第一条工具调用就是 `read internal/server/AGENTS.md`（不再跳过）。
@@ -69,7 +73,7 @@
   - 「怎么做」写在代码里，「为什么」才写成注释。判断标准：**删掉这条注释，读者会不会做出错误决定？**
     不会 → 删。会 → 留下并带锚点。
   - 注释密度棘轮（`scripts/check-comment-density.mjs`）对 doc 注释与实现注释分开计量：
-    doc 注释有独立预算（可因 API 增长而增长），实现注释的总量**只许降**。
+    doc 注释有独立下限（可因 API 增长而增长）；实现注释为单向天花板（只拦增长，减少放行，定期 `--update` 锁定更低上限）。
 
 - **v4 开发期全量切换（用户已批准）**：以 `docs/contracts/v4/CONTRACT.md`（含 V4-D1～D6 决策索引）为本轮契约；不保留 v3 API/协议/旧数据库迁移兼容层。允许把 `schema.sql` 直接重建为 v4 baseline、移除旧迁移 hooks/专属测试；仍须保留新库结构、重开幂等、错误拒绝和字段往返测试。旧库不可用时明确报错，禁止自动删除用户数据。此例外**只属于 v4 开发期，已随 v4 发布（tag）结束**；现状是 baseline 冻结、只追加迁移块（见下一条）。
 - **store 层**：新增字段必加"往返一致性"单测（存什么读什么）。schema 变更的当前规则见

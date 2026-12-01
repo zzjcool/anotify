@@ -10,9 +10,9 @@
 //      /graphs.js 真实失败（route.abort）→ 真实可见 error（trace.nolib）+ 原重试按钮、0 假 rows；随后真实加载回
 //      该脚本（addScriptTag 真 <script src>），点原重试按钮必须真的再取一次 Trace API 并画出真图。
 //   3. trace-startup-loaded-page
-//      正常已加载页面（无注入）成功：7 rows、真实图、无 error、无全局 pageerror。
+//      正常已加载页面（无注入）成功：整条 trace 的 task 行数、真实图、无 error、无全局 pageerror。
 //   4. trace-startup-traceid-alias
-//      ?traceId=…（API / CLI 的叫法）也打开 7 rows、无缺参空态，地址规范成 traceUID。
+//      ?traceId=…（API / CLI 的叫法）也打开同一批 rows、无缺参空态，地址规范成 traceUID。
 //
 // 有界：每步 Playwright 4.5s 超时、外层 watchdog 55s 真实 exit，无轮询/无忙等。
 // 退出码：0 全部通过；1 断言失败；2 watchdog。
@@ -93,7 +93,7 @@ async function waitTraceSettled(d, timeout = 4500) {
   );
 }
 
-const traceURL = (d) => d.base + '/trace.html?namespace=default&traceUID=trace_mock_t1';
+const traceURL = (d) => d.base + '/trace.html?namespace=default&traceUID=' + encodeURIComponent(d.fx('defaultTrace'));
 const results = [];
 
 async function runCase(id, fn) {
@@ -116,7 +116,7 @@ async function runCase(id, fn) {
 // case 1：defer 图库晚于 Trace 响应（真实现场同构）
 async function delayedGraphs(d) {
   let delayed = 0;
-  await d.context.route(/\/graphs\.js(?:\?.*)?$/, async (route) => {
+  await d.context.route(/\/graphs(\.[0-9a-f]+)?\.js(?:\?.*)?$/, async (route) => {
     delayed += 1;
     await new Promise((resolve) => setTimeout(resolve, DELAYED_GRAPHS_MS));
     await route.continue();
@@ -126,7 +126,7 @@ async function delayedGraphs(d) {
   const observed = await scene(d);
   console.log('TRACE-STARTUP SCENE delayed-graphs ' + JSON.stringify(observed));
   assert.equal(delayed, 1, 'graphs.js was really delayed exactly once');
-  assert.equal(observed.rows, 7, 'seven Task rows; observed error=' + observed.error);
+  assert.equal(observed.rows, observed.response?.taskCount, 'every Task of the opened trace renders; observed error=' + observed.error);
   assert.ok(observed.graphMounted, 'real graph DOM mounted');
   assert.ok(observed.graphNodes >= 2, 'real graph nodes rendered: ' + observed.graphNodes);
   assert.ok(observed.nodeIds.includes('__trigger__'), 'base graph carries the trigger node: ' + observed.nodeIds);
@@ -134,8 +134,8 @@ async function delayedGraphs(d) {
   assert.equal(observed.error, '', 'no visible error');
   assert.equal(observed.busy, null, 'busy cleared after render');
   assert.equal(observed.response?.httpStatus, 200);
-  assert.equal(observed.response?.kind, 'Trace');
-  assert.equal(observed.response?.taskCount, 7);
+  assert.equal(observed.response?.kind, null, 'TraceView carries no kind: it is an assembly, not a resource');
+  assert.ok(observed.response?.taskCount > 0, 'the readmodel returns the trace Tasks');
   assert.ok(
     observed.response.returnAtMs != null && observed.dclAtMs != null && observed.response.returnAtMs < observed.dclAtMs,
     'the race window is real: Trace returned before DOMContentLoaded',
@@ -148,10 +148,10 @@ async function delayedGraphs(d) {
   // 能力节点真实点击 → 规范化任务深链
   const capNode = observed.nodeIds.find(id => id !== '__trigger__');
   await d.page.click('#trace-graph [data-node-id="' + capNode + '"]');
-  await d.page.waitForURL(/\/message\.html\?namespace=default&id=tsk_mock_\d+$/, { timeout: 4500 });
+  await d.page.waitForURL((u) => u.pathname.endsWith('/message.html') && u.searchParams.has('id'), { timeout: 4500 });
   const href = new URL(d.page.url());
   assert.equal(href.pathname, '/message.html');
-  assert.match(href.searchParams.get('id'), /^tsk_mock_\d+$/, 'capability node hands back the canonical task id');
+  assert.match(href.searchParams.get('id'), /^tsk_[A-Za-z0-9_]+$/, 'capability node hands back the canonical task id');
   await d.finish();
   return { delayedMs: DELAYED_GRAPHS_MS, observed, clicked: href.pathname + href.search };
 }
@@ -159,7 +159,7 @@ async function delayedGraphs(d) {
 // case 2：图库真失败 → 可见错误（无假 rows）→ 脚本恢复后原 retry 成功
 async function missingGraphs(d) {
   let aborted = 0;
-  await d.context.route(/\/graphs\.js(?:\?.*)?$/, async (route) => {
+  await d.context.route(/\/graphs(\.[0-9a-f]+)?\.js(?:\?.*)?$/, async (route) => {
     aborted += 1;
     await route.abort('failed');
   });
@@ -175,12 +175,14 @@ async function missingGraphs(d) {
   assert.equal(broken.retry, true, 'the original retry button is present');
   assert.equal(broken.busy, null, 'failure does not leave the page busy');
   // 真实恢复：浏览器里真的再加载一次 <script src="/graphs.js">
-  await d.context.unroute(/\/graphs\.js(?:\?.*)?$/);
-  await d.page.addScriptTag({ url: '/graphs.js' });
+  await d.context.unroute(/\/graphs(\.[0-9a-f]+)?\.js(?:\?.*)?$/);
+  const graphSrc = await d.page.evaluate(() =>
+    [...document.querySelectorAll('script[src*="graphs"]')].map((s) => s.getAttribute('src')).filter(Boolean).pop() || '/graphs.js');
+  await d.page.addScriptTag({ url: graphSrc });
   await d.page.waitForFunction(() => typeof window.AnotifyGraphs?.taskChain === 'function', null, { timeout: 4500 });
   const before = await d.page.evaluate(() => (window.__f3Calls || []).filter((c) => /\/traces\//.test(c.url)).length);
   await d.page.click('#trace-error button');
-  await d.page.waitForFunction(() => document.querySelectorAll('#trace-tasks [data-task]').length === 7, null, { timeout: 4500 });
+  await d.page.waitForFunction((want) => document.querySelectorAll('#trace-tasks [data-task]').length === want, Number(d.fx('chainTasks')) || 7, { timeout: 4500 });
   const healed = await d.page.evaluate((previous) => ({
     rows: document.querySelectorAll('#trace-tasks [data-task]').length,
     graphNodes: document.querySelectorAll('#trace-graph [data-node-id]').length,
@@ -196,7 +198,7 @@ async function missingGraphs(d) {
   assert.equal(healed.error, '', 'error cleared after a successful retry');
   // 注入的 graphs.js 失败是本 case 唯一的 page error（requestfailed + 浏览器 console 各一条，
   // 都是同一份真实网络失败）；不冒充干净页面，如实记录。
-  const injected = d.report.errors.filter((e) => /graphs\.js|Failed to load resource/.test(e));
+  const injected = d.report.errors.filter((e) => /graphs(\.[0-9a-f]+)?\.js|Failed to load resource/.test(e));
   assert.ok(injected.length >= 1, 'the injected graphs.js failure is observed');
   assert.equal(d.report.errors.length, injected.length, 'no other page error: ' + JSON.stringify(d.report.errors));
   return { aborted, broken, healed };
@@ -205,28 +207,28 @@ async function missingGraphs(d) {
 // case 3：正常已加载页面路径
 async function loadedPage(d) {
   await d.page.goto(traceURL(d), { waitUntil: 'domcontentloaded', timeout: 7000 });
-  await d.page.waitForFunction(() => document.querySelectorAll('#trace-tasks [data-task]').length === 7, null, { timeout: 4500 });
+  await d.page.waitForFunction((want) => document.querySelectorAll('#trace-tasks [data-task]').length === want, Number(d.fx('chainTasks')) || 7, { timeout: 4500 });
   const observed = await scene(d);
   console.log('TRACE-STARTUP SCENE loaded-page ' + JSON.stringify(observed));
-  assert.equal(observed.rows, 7);
+  assert.equal(observed.rows, observed.response?.taskCount);
   assert.ok(observed.graphMounted && observed.graphNodes >= 2, 'real graph in the normal path');
   assert.ok(observed.nodeIds.includes('__trigger__'), 'normal path carries the trigger node');
   assert.equal(observed.error, '');
-  assert.equal(observed.response?.taskCount, 7);
+  assert.ok(observed.response?.taskCount > 0);
   await d.finish();
   return { observed };
 }
 
 async function traceIdAlias(d) { // case 4：#582 别名参数 —— 照 API / CLI 的叫法拼 ?traceId=… 也要能打开，地址规范成 traceUID
-  await d.page.goto(d.base + '/trace.html?namespace=default&traceId=trace_mock_t1', { waitUntil: 'domcontentloaded', timeout: 7000 });
-  await d.page.waitForFunction(() => document.querySelectorAll('#trace-tasks [data-task]').length === 7, null, { timeout: 4500 });
+  await d.page.goto(d.base + '/trace.html?namespace=default&traceId=' + encodeURIComponent(d.fx('defaultTrace')), { waitUntil: 'domcontentloaded', timeout: 7000 });
+  await d.page.waitForFunction((want) => document.querySelectorAll('#trace-tasks [data-task]').length === want, Number(d.fx('chainTasks')) || 7, { timeout: 4500 });
   const observed = await scene(d);
   console.log('TRACE-STARTUP SCENE traceId-alias ' + JSON.stringify(observed));
-  assert.equal(observed.rows, 7, 'an ?traceId= link renders the real trace');
+  assert.equal(observed.rows, observed.response?.taskCount, 'an ?traceId= link renders the real trace');
   assert.equal(observed.error, '', 'no missing-id empty state for the alias: ' + observed.error);
   const landed = new URL(d.page.url());
   assert.equal(landed.pathname, '/trace.html');
-  assert.equal(landed.searchParams.get('traceUID'), 'trace_mock_t1', 'the address was normalized to traceUID: ' + d.page.url());
+  assert.equal(landed.searchParams.get('traceUID'), d.fx('defaultTrace'), 'the address was normalized to traceUID: ' + d.page.url());
   assert.equal(landed.searchParams.has('traceId'), false, 'the alias must not stay in the address: ' + d.page.url());
   assert.equal(landed.searchParams.get('namespace'), 'default', 'the other params survive normalization');
   await d.finish();

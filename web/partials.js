@@ -1,15 +1,5 @@
-/* Anotify · 共享 UI 片段（侧栏 / 顶栏 / 工具函数）
- *
- * 纯静态、无构建。每个页面：
- *   <link rel="stylesheet" href="tokens.css" />
- *   <link rel="stylesheet" href="ui.css" />
- *   <script src="partials.js"></script>
- *   <script>Anotify.mountLayout({ active: "overview", title: "总览", subtitle: "你的通知一览" });</script>
- *
- * 颜色一律来自 tokens.css 变量，不硬编码色值。
- */
+/* Anotify · 共享 UI 片段（侧栏 / 顶栏 / 工具函数） */
 (() => {
-	/* ---------- 安全 DOM 构建工具（避免 innerHTML，防 XSS） ---------- */
 	function el(tag, attrs, ...children) {
 		const node = document.createElement(tag);
 		if (attrs) {
@@ -29,9 +19,6 @@
 		return node;
 	}
 
-	/* ---------- i18n 运行时 ---------- */
-	// t 查 window.AnotifyI18n[key]，缺失时返回 fallback（默认 key 本身）。
-	// 处理 AnotifyI18n 未加载（如 file:// 直开）：fallback 生效、不报错。
 	function t(key, fallback) {
 		const dict = window.AnotifyI18n;
 		if (dict && Object.hasOwn(dict, key)) {
@@ -40,9 +27,6 @@
 		return fallback !== undefined ? fallback : key;
 	}
 
-	/* 机器码 → 人话：全站唯一入口（Anotify.codeLabel）。kind 决定词条前缀，
-	 * 前缀后就是 wire 上的原始码，不另造一套前端码。查不到的码原样显示、由
-	 * codeTitle 给出悬停说明 —— 宁可露出英文，也不要显示空白。 */
 	const CODE_PREFIX = {
 		phase: "message.v4.phase.",
 		eventReason: "code.event_reason.",
@@ -69,15 +53,11 @@
 		return codeLabel("prune", reason);
 	}
 
-	/* ---------- 减少动效（JS 侧） ----------
-	 * CSS 有 tokens.css 的 --dur-* 归零 + 全局 * 闸门，但 JS 自己计时的动画
-	 * （主题翻转遮罩、toast 退场）必须显式判断并直接落终值。 */
 	const REDUCE_MOTION =
 		typeof window.matchMedia === "function"
 			? window.matchMedia("(prefers-reduced-motion: reduce)")
 			: { matches: false };
 
-	/* ---------- SVG 图标 ---------- */
 	const SVG_NS = "http://www.w3.org/2000/svg";
 	function icon(paths, cls) {
 		const svg = document.createElementNS(SVG_NS, "svg");
@@ -96,13 +76,6 @@
 		return svg;
 	}
 
-	/* 侧栏图标：一套 24×24 / stroke 1.75 / round 的线条图标（D4）。
-	 * SH-3 之后每个图标的「形状 = 它代表的页面」都能一眼读出来：
-	 *   总览=四方块、事件流=列表、源=闪电（事件从这进来）、
-	 *   能力=拼图块（可组合的执行单元）、预案=流程图（两块 + 连线）、
-	 *   节点=机器匣（一台机器）、API Keys=钥匙、API 文档=代码括号、安全与登录=锁。
-	 * 原先「能力」用六边形+对勾（读起来像认证徽章）、「预案」是一团认不出的笔画、
-	 * 「节点」是两台叠放的圆角方块（18px 下像信封）—— 三者都已换掉。 */
 	const ICONS = {
 		overview: [
 			"M3 3h7v9H3z",
@@ -110,21 +83,17 @@
 			"M14 12h7v9h-7z",
 			"M3 16h7v5H3z",
 		],
-		/* 节点 = 跑 agent 的机器：一个「机器匣」剖面（上盖斜切 + 一条分隔线 +
-		 * 两颗指示灯）。和「能力/预案」放在一起时轮廓完全不同，不再像信封。 */
 		nodes: [
 			"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
 			"M2 12h20",
 			"M6 16h.01",
 			"M10 16h.01",
 		],
-		/* 命名空间 = 一层层的边界：三个叠起来的圆角框（与「节点」的机器匣轮廓区分开）。 */
 		namespaces: [
 			"M3 5h18v5H3z",
 			"M6 10h15v5H6z",
 			"M9 15h12v4H9z",
 		],
-		/* 事件流 = 带项目符号的列表 */
 		events: [
 			"M8 6h13",
 			"M8 12h13",
@@ -133,13 +102,9 @@
 			"M3 12h.01",
 			"M3 18h.01",
 		],
-		/* 能力 = 拼图块：它是可组合的执行单元（预案就是把几块拼起来），
-		 * 不是「认证通过」——旧图标（六边形+对勾）在任何产品里都表示已认证。 */
 		capabilities: [
 			"M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z",
 		],
-		/* 预案 = 流程图：左上「源/触发器」方块 → 连线 → 右下「能力」方块。
-		 * 旧图标是三段碎笔画，18px 下读不出任何形状。 */
 		playbooks: [
 			"M5 3h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
 			"M7 11v2a3 3 0 0 0 3 3h3",
@@ -162,7 +127,6 @@
 			"M16 17l5-5-5-5",
 			"M21 12H9",
 		],
-		/* 侧栏折叠按钮：展开态显示「收起」（双左箭头），收起态显示「展开」 */
 		collapse: ["M11 17l-5-5 5-5", "M18 17l-5-5 5-5"],
 		expand: ["M13 17l5-5-5-5", "M6 17l5-5-5-5"],
 		/* 主题三态：跟随系统（monitor）/ 深色（moon）/ 浅色（sun） */
@@ -185,17 +149,6 @@
 		],
 	};
 
-	/* ---------- 侧栏导航结构（IA：工作台 / 资源 / 账户） ----------
-	 * labelKey / groupLabelKey 指向 i18n key；渲染时用 t() 取值。
-	 * 无 i18n.js 时 fallback 到中文原文，保持向后兼容。
-	 *
-	 * 三个分组：工作台 = 日常在看的（总览/事件流/源/能力/预案/节点/命名空间），
-	 * 资源 = 凭据与集成（API Keys / API 文档），账户 = 账号与登录（安全与登录）。
-	 * E-5：「安全与登录」原在「资源」组里 —— 登录与 Passkey 不是资源。单开一组的
-	 * 代价是多一行 12px 小标题，换来分组名与内容对得上；分组标签复用
-	 * common.nav.account（账户 / Account / アカウント / Cuenta）。
-	 * 退出登录不再是导航项，收进底部的用户块（.side-user 里的图标按钮）——
-	 * 它不是页面，是账号动作。 */
 	const NAV = [
 		{
 			groupLabelKey: "ui.nav.group_workspace",

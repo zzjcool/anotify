@@ -1,9 +1,7 @@
 common:
   skip_to_content: Skip to content
   close: Close
-  # Shared schemaForm (#432) empty select option: empty = omit, server applies the schema default
   omitted: 'Empty (use the default)'
-  # #432: visible marker for event origin=test (manual test run) in event stream / trace view
   origin_test: 'Manual test run'
   action:
     close: Close
@@ -76,9 +74,6 @@ common:
   brand:
     name: Anotify
     tagline: Get notified when your agents finish
-  # #576: one shared "not found" component for 404 / missing-parameter states
-  # (notFoundState in web/partials.js). {kind} is the localized resource noun
-  # (see kind.*), {name} is the name from the link (user data, shown as <code>).
   notfound:
     title: 'Not found: {kind} "{name}"'
     title_plain: 'Not found: {kind}'
@@ -614,7 +609,7 @@ keys:
     name_placeholder: e.g. Local dev / CI pipeline / Production Agent
     scope_label: Scope
     scope_send_label: Send
-    scope_send_desc: For Agents / CI to POST events. Prefix ant_live_
+    scope_send_desc: For Agents / CI to POST events. Prefix ant_send_
     scope_hint: 'This Key can only report events; it cannot read anything in the console.'
     cancel: Cancel
     generate: Generate Key
@@ -1211,14 +1206,12 @@ caps:
   not_ready: 'Not ready'
   ready_unknown: 'Status unknown'
   terminal_short: 'Terminal capability (ends when done)'
-  # #432 lifecycle: action-bar buttons (enable / disable one at a time, test always present)
   act:
     enable: 'Enable'
     disable: 'Disable'
     test: 'Test run'
     disable_title: 'Disable capability {name}'
     disable_body: 'After disabling "{name}", source events and upstream emits no longer create tasks for it (a capability_disabled prune fact is recorded). Queued and running tasks are unaffected; deploy, new versions and test runs keep working.'
-  # #432 recent actions (audit): who · when · action + detail summary
   audit:
     title: 'Recent actions'
     loading: 'Loading recent actions…'
@@ -1457,7 +1450,6 @@ caps:
   state:
     enabled: 'Enabled'
     disabled: 'Disabled'
-  # #432 test-run modal (same pattern as #fire-modal in sources.html, outside #page-main)
   test:
     title: 'Test run'
     title_named: 'Test capability {name}'
@@ -2458,7 +2450,6 @@ node:
     state_local: 'Local variant'
     digest: 'content fingerprint'
 
-# ---- UI v2 shell / component layer (wave 1, additive only) ----
 ui:
   nav:
     group_workspace: Workspace
@@ -2498,7 +2489,6 @@ ui:
     filters: Filters
     active: Active filters
     toolbar_hint: Press Enter or Apply
-# ── UI audit v3 · cluster E (docs & auth pages) new strings ──────────
 uxaudit:
   doc:
     msg_missing_title: "Missing task id"
@@ -2565,7 +2555,6 @@ uxaudit:
     alert_no_webauthn: "This browser doesn't support WebAuthn, so a Passkey can't be added. Please use the latest Chrome, Safari or Firefox."
     prompt_new_name: 'Name this Passkey (for example "Main phone"):'
 
-# Wave-2 UI pass (cluster C: index / events / capabilities / playbooks / playbook).
   work:
     spark_na: No trend data
     loading: Loading…
@@ -2594,7 +2583,6 @@ uxaudit:
     code_rendered: Rendered output
     code_receipt: Install receipt
 
-# UI 审计 v3 / A 集群（壳与组件基建）：新增文案统一放这里，合并时整块追加。
   shell:
     legend_toggle: Legend
     pan_hint: '← drag to pan →'
@@ -2603,7 +2591,6 @@ uxaudit:
     file_drop_hint: .yaml / .json, up to 1 MB each
     file_drop_empty: No file selected
 
-# ── #374/#375 · internal fields & raw JSON: developer info fold (same keys) ──
   dev:
     summary: 'Developer info'
     instance: 'Slot {n}'
@@ -2633,7 +2620,6 @@ paging:
   filtered_empty: 'No items match the filters'
   clear_filters: 'Clear filters'
 
-# Source read-only detail page (source-detail.html): header, four sections, fold blocks.
 source_detail:
   title: 'Source detail'
   sub: 'Read-only view: identity, config and fields, targets, recent receipts and raw YAML. Use "Edit source" in the corner to change anything.'
@@ -2816,10 +2802,6 @@ release:
   restore_pin_missing_source: This source cannot be rebuilt from the snapshot package version; create the source first, then restore.
   restore_conflict: A capability with the same name and version already exists with different content, so the restore cannot proceed.
 
-# #576: site-level 404 page (web-src/pages/404.html), served with a 404 status by
-# internal/server/static.go for unknown paths. A static page cannot know the
-# requested address at build time, so the page script fills in the part after
-# path_label (that line stays hidden without JS).
 site:
   notfound:
     title: This page doesn't exist
@@ -2827,3 +2809,40 @@ site:
     path_label: Address
     home: Back to overview
     docs: Open the integration docs
+orphans:
+  title: Stuck tasks
+  subtitle: Tasks that stay pending in the window, with the node-level reason they cannot land.
+  window: Window
+  win_2m: Last 2 minutes
+  win_10m: Last 10 minutes
+  win_1h: Last hour
+  win_24h: Last 24 hours
+  refresh: Refresh
+  loading: Loading…
+  footnote: Read-only view — nothing is repaired here; use the fix links to act on the owning page.
+  count: "{n} stuck in the window"
+  empty: Nothing is stuck in the window.
+  empty_hint: When a task cannot leave pending, its exact node-level reason shows up here.
+  idle_label: Waiting
+  idle_min: "{n} min ago"
+  idle_hour: "{n} h ago"
+  reason_label: Not satisfied
+  node_reason_label: Node side
+  fix_deploy: Deploy this version
+  fix_vars: Fill in variables
+  fix_nodes: See online nodes
+  fix_capability: Open capability list
+  reason:
+    waiting_for_slot: No free slot on any eligible node
+    retry_backoff: Backing off after the previous failure
+    waiting_for_config: The node config is not up to date for this revision
+    not_deployed: This version is not deployed to any node
+    no_eligible_node: No node matches the dispatch criteria
+    waiting_for_predecessor: The previous task with the same key is still running
+  node_reason:
+    NotDeployed: This node lacks the version
+    CommandMissing: This node lacks the entry command
+    ValueMissing: A variable value is missing
+    NodeOffline: Node is offline
+    NoMatchingNode: No matching node
+    NamespaceUnauthorized: This node is not authorized for the namespace

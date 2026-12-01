@@ -38,6 +38,8 @@ spec:
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
+        round_limit=${ROUND_LIMIT:-3}
+        record_broken=0
         round_limit_ok=1
         case "$round_limit" in
           ''|*[!0-9]*|0) round_limit_ok=0 ;;

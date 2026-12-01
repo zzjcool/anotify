@@ -4,19 +4,6 @@
 
 {{define "style"}}
     <style>
-      /* ============================================================
-         login 焦点页（layout: login）· UI v2 组件语言
-         ------------------------------------------------------------
-         页级 <style> 在 ui.css 之后加载，所以这里只写「本页专属布局」
-         （左品牌区 + 右表单卡 分屏）与少量组件覆盖；
-         .card / .tabs / .tab / .btn* / .input / .field* / .modal-* 一律复用 ui.css。
-         颜色只取 tokens（含 color-mix），本页不出现硬编码色值。
-         ============================================================ */
-
-      /* ---- 分屏宽度：login 布局冻结在 max-w-md(448px) 且不可改，
-         用 id 选择器（优先级高于 Tailwind 工具类）放宽到 1120px。
-         ⚠️ 绝不碰 #main 的 display：e2e 用
-            getComputedStyle(main).display === "flex" 当作「本地 tailwind 生效」的探针。 */
       #main {
         max-width: 1120px;
       }
@@ -34,17 +21,12 @@
         width: 100%;
       }
 
-      /* 桌面下让分屏读起来像「分栏面板」而不是两块浮动小卡：
-         左栏（价值区）与右栏（表单卡）同高，且撑到占满首屏大部分竖直空间。 */
       @media (min-width: 1024px) {
         .auth {
           min-height: min(600px, calc(100dvh - 220px));
         }
       }
 
-      /* ---- 左：品牌 / 价值区 ----
-      /* 品牌行（logo + 词标）由冻结的 layout 顶栏承载，本页左栏不再重复一份，
-         否则同一屏出现两个 logo（同一句 tagline 也只出现一次）。 */
       .auth-brand {
         position: relative;
         display: flex;
@@ -69,8 +51,6 @@
           ),
           var(--bg-raise);
       }
-      /* 栅格叠加层复用页内 .grid-overlay，但收进品牌区内（绝对定位），
-         并换成设计稿的圆形遮罩；布局里那一层仍是全屏固定层。 */
       .auth-brand .grid-overlay {
         position: absolute;
         inset: 0;
@@ -201,11 +181,6 @@
         color: var(--muted);
       }
 
-      /* ---- 登录 / 注册分段控件：选中项用品牌色区分（REVIEW-2 F3）----
-         轨道 --surface-3 + --line 描边；选中项改用 --accent-soft 底 + --accent-strong 字
-         （与 ui.css 的 .tab.active 同一组声明，不许再回到「选中项同 --surface-1」那种
-         暗色下与轨道同色、几乎不可辨的写法）。两套主题都由 token 决定，
-         不用 bg-white/* 之类的写死白 alpha。 */
       .auth-tabs {
         display: flex;
         width: 100%;
