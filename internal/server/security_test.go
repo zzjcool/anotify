@@ -273,6 +273,7 @@ func TestCrossSiteWrite_Rejected(t *testing.T) {
 // 证明「415 之后没有任何副作用」。
 func TestReadJSON_RejectsNonJSONContentType(t *testing.T) {
 	app := newProductionAppForTest(t)
+	resetWebAuthnRateLimits()
 
 	loginOptions := func(body string, contentType string) int {
 		var r *http.Request
