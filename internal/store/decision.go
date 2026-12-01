@@ -380,6 +380,22 @@ func (d *DB) RecordFailureFact(ctx context.Context, in FailureFact) (bool, error
 	return wrote, commitFailureFact(tx)
 }
 
+// FallbackDispatched 报告任务是否由一次 onFailure 兜底派发创建（#801 收尾配额判据）。
+func (d *DB) FallbackDispatched(ctx context.Context, namespaceID, traceID, taskID string) (bool, error) {
+	if namespaceID == "" || traceID == "" || taskID == "" {
+		return false, nil
+	}
+	var found int
+	if err := d.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM events e,
+		        json_each(CASE WHEN json_valid(e.payload) THEN e.payload ELSE '{}' END, '$.fallbackTasks') f
+		  WHERE e.namespace_id = ? AND e.trace_id = ? AND e.type IN (?, ?) AND f.value = ?)`,
+		namespaceID, traceID, protocol.ReasonTaskFailed, protocol.ReasonRouterFailed, taskID).Scan(&found); err != nil {
+		return false, fmt.Errorf("failure fact: 兜底派发判据 %s: %w", taskID, err)
+	}
+	return found == 1, nil
+}
+
 func outcomeDispatchDoneOn(ctx context.Context, ex queryExec, taskID string) (bool, error) {
 	var at sql.NullInt64
 	if err := ex.queryRowContext(ctx,
@@ -545,9 +561,9 @@ func (d *DB) PendingTerminalDispatches(ctx context.Context, limit int) ([]*Task,
 	rows, err := d.queryContext(ctx, `SELECT `+taskColumns+` FROM tasks
 		 WHERE outcome_dispatched_at IS NULL
 		   AND COALESCE(result_accepted_at, finished_at) IS NOT NULL
-		   AND ((phase = ? AND outcomes <> '') OR phase IN (?, ?))
+		   AND ((phase = ? AND outcomes <> '') OR phase IN (?, ?, ?))
 		 ORDER BY COALESCE(result_accepted_at, finished_at), id LIMIT ?`,
-		TaskSucceeded, TaskFailed, TaskAbandoned, limit)
+		TaskSucceeded, TaskFailed, TaskAbandoned, TaskCancelled, limit)
 	if err != nil {
 		return nil, fmt.Errorf("pending terminal dispatch: %w", err)
 	}

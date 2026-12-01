@@ -294,6 +294,54 @@ func TestValidateParamsTemplate(t *testing.T) {
 	}
 }
 
+// TestTargetConcurrencyKey 钉住 #807：key 只接受 payload 引用、策略是封闭集合、
+// 展开结果按当次载荷求值，引用取不到或展开为空都按缺失处理。
+func TestTargetConcurrencyKey(t *testing.T) {
+	ok := &TargetConcurrency{Key: "issue-$(payload.issue)"}
+	if causes := validateTargetConcurrency(ok, "targets[0].concurrency"); len(causes) != 0 {
+		t.Fatalf("合法声明被拒：%+v", causes)
+	}
+	if ok.EffectivePolicy() != PolicySkip {
+		t.Fatalf("省略 policy 必须是 skip，得到 %q", ok.EffectivePolicy())
+	}
+	key, declared, missing := RenderConcurrencyKey(ok, map[string]any{"issue": 7})
+	if !declared || len(missing) != 0 || key != "issue-7" {
+		t.Fatalf("展开 = %q declared=%v missing=%v", key, declared, missing)
+	}
+	if _, _, missing = RenderConcurrencyKey(ok, map[string]any{}); len(missing) != 1 {
+		t.Fatalf("引用取不到必须报缺失：%v", missing)
+	}
+	if _, declared, _ = RenderConcurrencyKey(nil, nil); declared {
+		t.Fatal("没声明并发不能报 declared")
+	}
+
+	cases := []struct {
+		c    *TargetConcurrency
+		want string
+	}{
+		{&TargetConcurrency{Key: ""}, "key"},
+		{&TargetConcurrency{Key: "$(vars.ISSUE)"}, "key"},
+		{&TargetConcurrency{Key: "$(payload.a-b)"}, "key"},
+		{&TargetConcurrency{Key: "k", Policy: "parallel"}, "policy"},
+	}
+	for _, tc := range cases {
+		causes := validateTargetConcurrency(tc.c, "targets[0].concurrency")
+		if len(causes) != 1 || !strings.HasSuffix(causes[0].Field, tc.want) {
+			t.Fatalf("%+v 应拒在 %s，得到 %+v", tc.c, tc.want, causes)
+		}
+	}
+
+	a := []Target{{Capability: "fix", Concurrency: &TargetConcurrency{Key: "issue-$(payload.issue)", Policy: PolicyQueue}}}
+	b := []Target{{Capability: "fix", Concurrency: &TargetConcurrency{Key: "issue-$(payload.issue)"}}}
+	if SameTargets(a, b) {
+		t.Fatal("策略不同必须算差异（否则安装比对会漏掉 concurrency 改动）")
+	}
+	same := []Target{{Capability: "fix", Concurrency: &TargetConcurrency{Key: "issue-$(payload.issue)", Policy: PolicySkip}}}
+	if !SameTargets(b, same) {
+		t.Fatal("省略 policy 与显式 skip 必须等价")
+	}
+}
+
 // TestRenderParams 验求值：整值引用保类型、混写拼字符串、取不到进 missing。
 func TestRenderParams(t *testing.T) {
 	payload := map[string]any{

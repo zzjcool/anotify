@@ -227,9 +227,7 @@ func ValidateSpec(spec Spec, forWrite bool) error {
 	return ValidateTargets(spec.Targets)
 }
 
-// ValidateTargets 校验出口声明：引用非空、match 合法、参数模板语法成立。模板只校**语法**
-// （不校路径取不取得到，那要真实载荷，§4.1）；match 的问题**一次性全报**（带
-// `targets[i].match…` 路径），模板错误仍按既有形状逐条报（它没有位置信息可给）。
+// ValidateTargets 校验出口声明（引用非空、match 合法、参数模板、outcomes）。
 func ValidateTargets(targets []Target) error {
 	causes := []Cause{}
 	for i, t := range targets {
@@ -251,6 +249,7 @@ func ValidateTargets(targets []Target) error {
 		if err := ValidateParamsTemplate(t.Params); err != nil {
 			return errf("targets[%d]（%s）：%v", i, t.Capability, err)
 		}
+		causes = append(causes, validateTargetConcurrency(t.Concurrency, fmt.Sprintf("targets[%d].concurrency", i))...)
 		causes = append(causes, ValidateOutcomes(t.Outcomes, fmt.Sprintf("targets[%d]", i))...)
 	}
 	if len(causes) > 0 {
@@ -286,7 +285,6 @@ func MaskConfig(kind string, raw json.RawMessage) json.RawMessage {
 	return out
 }
 
-// maskSecret 保留后 4 位，其余打码。
 func maskSecret(s string) string {
 	if s == "" {
 		return ""
@@ -348,7 +346,17 @@ func targetKeySet(targets []Target) ([]string, bool) {
 		if err != nil {
 			return nil, false
 		}
-		keys = append(keys, strings.TrimSpace(t.Capability)+"\x00"+string(params))
+		concurrency := ""
+		if t.Concurrency != nil {
+			raw, merr := marshalCanonical(map[string]any{
+				"key": t.Concurrency.Key, "policy": t.Concurrency.EffectivePolicy(),
+			})
+			if merr != nil {
+				return nil, false
+			}
+			concurrency = string(raw)
+		}
+		keys = append(keys, strings.TrimSpace(t.Capability)+"\x00"+string(params)+"\x00"+concurrency)
 	}
 	sort.Strings(keys)
 	return keys, true

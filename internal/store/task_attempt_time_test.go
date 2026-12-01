@@ -241,7 +241,11 @@ func TestReapTaskAttemptToleratesLegacyTextTime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse schema.sql: %v", err)
 	}
-	mustExec(t, db, set[18].body)
+	for _, part := range strings.Split(set[24].body, "CREATE TRIGGER") {
+		if strings.Contains(part, "trg_task_attempts_time_update") {
+			mustExec(t, db, "CREATE TRIGGER"+part)
+		}
+	}
 
 	now := Now()
 	if _, err := db.Exec(`UPDATE task_attempts SET finished_at = COALESCE(finished_at, ?) WHERE task_id = ? AND attempt = ?`,
@@ -301,7 +305,11 @@ func TestReapTaskAttemptRepairsUnparseableReapedAt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse schema.sql: %v", err)
 	}
-	mustExec(t, db, set[18].body)
+	for _, part := range strings.Split(set[24].body, "CREATE TRIGGER") {
+		if strings.Contains(part, "trg_task_attempts_time_update") {
+			mustExec(t, db, "CREATE TRIGGER"+part)
+		}
+	}
 
 	reaped, err := db.ReapTaskAttempt(ctx, v4ReapInput(t, db, node.ID, task.ID, attempt))
 	if err != nil {

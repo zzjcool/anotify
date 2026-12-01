@@ -872,3 +872,89 @@ DROP INDEX IF EXISTS idx_tasks_outcome_pending;
 CREATE INDEX IF NOT EXISTS idx_tasks_outcome_pending -- 锚服务端终态时刻（节点时钟不可信，finished_at 还可能被零值覆盖成 NULL）
     ON tasks(COALESCE(result_accepted_at, finished_at))
  WHERE COALESCE(result_accepted_at, finished_at) IS NOT NULL AND outcome_dispatched_at IS NULL;
+
+-- +migration 21 source_concurrency_key
+ALTER TABLE tasks ADD COLUMN concurrency_key TEXT NOT NULL DEFAULT ''; -- #807：源 target 展开后的业务并发键；空 = 不参与串行
+CREATE INDEX IF NOT EXISTS idx_tasks_concurrency_key
+    ON tasks(namespace_id, concurrency_key)
+ WHERE concurrency_key <> '';
+
+-- +migration 22 session_token_hash
+ALTER TABLE sessions ADD COLUMN token_hash TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
+
+-- +migration 23 source_poll_lease
+ALTER TABLE sources ADD COLUMN poll_lease_until INTEGER;
+
+-- +migration 24 task_joins
+CREATE TABLE IF NOT EXISTS task_joins (
+    parent_task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    namespace_id   TEXT NOT NULL REFERENCES namespaces(id) ON DELETE CASCADE,
+    trace_id       TEXT NOT NULL,
+    policy         TEXT NOT NULL,
+    to_ref         TEXT NOT NULL,
+    created_at     INTEGER NOT NULL,
+    settled_at     INTEGER,
+    join_task_id   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_task_joins_open
+    ON task_joins(created_at, parent_task_id) WHERE settled_at IS NULL;
+CREATE TABLE IF NOT EXISTS task_join_members (
+    parent_task_id TEXT NOT NULL REFERENCES task_joins(parent_task_id) ON DELETE CASCADE,
+    task_id        TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    PRIMARY KEY (parent_task_id, task_id)
+);
+
+-- +migration 25 task_attempt_time_type
+CREATE TRIGGER IF NOT EXISTS trg_task_attempts_time_insert
+BEFORE INSERT ON task_attempts
+FOR EACH ROW
+WHEN NOT (
+    (NEW.started_at IS NULL OR typeof(NEW.started_at) = 'integer')
+    AND (NEW.finished_at IS NULL OR typeof(NEW.finished_at) = 'integer')
+    AND (NEW.reaped_at IS NULL OR typeof(NEW.reaped_at) = 'integer')
+    AND (NEW.result_accepted_at IS NULL OR typeof(NEW.result_accepted_at) = 'integer')
+)
+BEGIN
+    SELECT RAISE(ABORT, 'task_attempts time columns accept only unix seconds or NULL');
+END;
+UPDATE task_attempts
+   SET started_at = CASE
+         WHEN typeof(started_at) <> 'text' THEN started_at
+         WHEN strftime('%s', started_at) IS NOT NULL THEN CAST(strftime('%s', started_at) AS INTEGER)
+         ELSE NULL END,
+       finished_at = CASE
+         WHEN typeof(finished_at) <> 'text' THEN finished_at
+         WHEN strftime('%s', finished_at) IS NOT NULL THEN CAST(strftime('%s', finished_at) AS INTEGER)
+         ELSE NULL END,
+       reaped_at = CASE
+         WHEN typeof(reaped_at) <> 'text' THEN reaped_at
+         WHEN strftime('%s', reaped_at) IS NOT NULL THEN CAST(strftime('%s', reaped_at) AS INTEGER)
+         ELSE NULL END,
+       result_accepted_at = CASE
+         WHEN typeof(result_accepted_at) <> 'text' THEN result_accepted_at
+         WHEN strftime('%s', result_accepted_at) IS NOT NULL THEN CAST(strftime('%s', result_accepted_at) AS INTEGER)
+         ELSE NULL END
+ WHERE typeof(started_at) = 'text' OR typeof(finished_at) = 'text'
+    OR typeof(reaped_at) = 'text' OR typeof(result_accepted_at) = 'text';
+CREATE TRIGGER IF NOT EXISTS trg_task_attempts_time_update
+BEFORE UPDATE ON task_attempts
+FOR EACH ROW
+WHEN NOT (
+    (NEW.started_at IS OLD.started_at OR NEW.started_at IS NULL OR typeof(NEW.started_at) = 'integer')
+    AND (NEW.finished_at IS OLD.finished_at OR NEW.finished_at IS NULL OR typeof(NEW.finished_at) = 'integer')
+    AND (NEW.reaped_at IS OLD.reaped_at OR NEW.reaped_at IS NULL OR typeof(NEW.reaped_at) = 'integer')
+    AND (NEW.result_accepted_at IS OLD.result_accepted_at OR NEW.result_accepted_at IS NULL OR typeof(NEW.result_accepted_at) = 'integer')
+)
+BEGIN
+    SELECT RAISE(ABORT, 'task_attempts time columns accept only unix seconds or NULL');
+END;
+
+-- +migration 26 task_budget_backfill
+UPDATE tasks
+   SET max_attempts = COALESCE(CAST(json_extract(cv.spec, '$.lifecycle.maxAttempts') AS INTEGER), 3),
+       idempotent = CASE WHEN json_extract(cv.spec, '$.lifecycle.idempotent') IN (1, 'true') THEN 1 ELSE 0 END
+  FROM capability_versions AS cv
+ WHERE tasks.capability_id = cv.id
+   AND tasks.attempt = 0
+   AND tasks.phase = 'pending';

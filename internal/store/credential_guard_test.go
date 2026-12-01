@@ -71,8 +71,8 @@ func TestDeletePasskeyGuarded_KeepsLastMethod(t *testing.T) {
 	if err := db.DeletePasskeyGuarded("pk-a", uid); err != nil {
 		t.Fatalf("删第一个凭证应成功: %v", err)
 	}
-	if err := db.DeletePasskeyGuarded("pk-b", uid); !errors.Is(err, ErrLastAuthMethod) {
-		t.Fatalf("删最后一个凭证 err = %v, 期望 ErrLastAuthMethod", err)
+	if err := db.DeletePasskeyGuarded("pk-b", uid); !errors.Is(err, ErrLastCredential) {
+		t.Fatalf("删最后一个凭证 err = %v, 期望 ErrLastCredential", err)
 	}
 	left, err := db.ListPasskeysByUser(uid)
 	if err != nil {
@@ -149,7 +149,7 @@ func TestDeletePasskeyGuarded_ConcurrentLastTwo(t *testing.T) {
 			switch {
 			case err == nil:
 				ok++
-			case errors.Is(err, ErrLastAuthMethod):
+			case errors.Is(err, ErrLastCredential):
 				refused++
 			default:
 				t.Fatalf("round %d: 意外错误 %v", round, err)
@@ -169,8 +169,8 @@ func TestClearUserPasswordGuarded(t *testing.T) {
 		t.Fatalf("set: %v", err)
 	}
 
-	if err := db.ClearUserPasswordGuarded(uid); !errors.Is(err, ErrLastAuthMethod) {
-		t.Fatalf("无 Passkey 清密码 err = %v, 期望 ErrLastAuthMethod", err)
+	if err := db.ClearUserPasswordGuarded(uid); !errors.Is(err, ErrLastCredential) {
+		t.Fatalf("无 Passkey 清密码 err = %v, 期望 ErrLastCredential", err)
 	}
 	if pw, _ := db.GetUserPassword(uid); pw.Hash != "argon2-hash" {
 		t.Fatalf("被拒绝的清空不该动数据, hash=%q", pw.Hash)
@@ -231,7 +231,7 @@ func TestCredentialGuards_ConcurrentRemovePasswordAndDeletePasskey(t *testing.T)
 			switch {
 			case err == nil:
 				ok++
-			case errors.Is(err, ErrLastAuthMethod):
+			case errors.Is(err, ErrLastCredential):
 				refused++
 			default:
 				t.Fatalf("round %d: 意外错误 %v（errs=%v）", round, err, errs)

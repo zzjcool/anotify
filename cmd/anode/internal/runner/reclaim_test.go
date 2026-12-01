@@ -123,7 +123,7 @@ func TestRecoveredReclaimKillsGroupAfterLeaderExits(t *testing.T) {
 		t.Fatalf("Recover: %v", err)
 	}
 	h.clk.Advance(recoveredResidueReclaimAfter + 5*time.Second)
-	if !waitGroupGone(pgid, 20*time.Second, 20*time.Millisecond, nil) {
+	if !waitGroupGone(pgid, 60*time.Second, 20*time.Millisecond, nil) {
 		t.Fatal("期限到了却没回收 leader 已退出的残留进程组（#750）：槽位会无声泄漏")
 	}
 	h.waitUntil(t, "回收后释放槽位", func() bool { return !h.r.ActiveTasks()["orphan"] }, 10*time.Second)

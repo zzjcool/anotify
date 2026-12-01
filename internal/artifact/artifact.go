@@ -1,37 +1,4 @@
-// Package artifact 定义「能力产物」（Capability Artifact）的 v4 线上格式、校验与
-// 内容寻址标识。
-//
-// 一份产物就是一份自包含的能力定义：**我要什么（params）、交给谁（next）、怎么
-// 跑（run）**，外加节点要提供什么（requires）、生命周期（lifecycle）与并发预算
-// （concurrency）。实现形式**只有脚本一种**：没有 handler、没有中枢执行器、
-// 没有 outputs/port/sticky（capability.md §1 / §7）。
-//
-// # 为什么自包含
-//
-// 产物不引用任何外部 blob 或 URL：节点拿到它就能跑，中枢只派发与记账。
-//
-// # 两级内容身份（capability.md §3）
-//
-//	foldKey = sha256(canonical{name, params, requires, lifecycle, concurrency, run})
-//	digest  = sha256(canonical{name, version, params, requires, lifecycle, concurrency, run})
-//
-// foldKey 判「是不是同一行」：省略 version 时，先按 foldKey 复用已有行、没有才
-// 分配下一个 version；digest 是部署身份，含 version。
-//
-// 刻意不进身份的两个字段：
-//
-//   - metadata.displayName：纯展示，改它不该让部署变 stale；
-//   - spec.next：路由属于图，不属于内容；改线不产生新版本、不重推节点。
-//
-// 两级身份的直接推论：**改 next 不产生新版本；改 run.files 一定产生新版本**。
-// 显式 version 的正文不可变是同一条边界的另一面（store 在写入事务里用
-// SameContent / SameFold 判定，见 §3「显式 version 的内容不可变」）。
-//
-// # 归一化
-//
-// Normalize 补齐默认值（省略 ≡ 显式默认）并把 params 归一成 key 有序的 JSON：
-// 内容寻址必须与「输入怎么排版」无关，否则同一份产物在不同书写顺序下算出不同
-// digest，部署永远被判成 stale/local。
+// Package artifact 定义「能力产物」（Capability Artifact）的 v4 线上格式、校验与内容寻址标识。
 package artifact
 
 import (
@@ -146,7 +113,7 @@ var (
 	varNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 	// workDirRefPattern 只认 $(vars.NAME) / $(params.NAME)：其它 $ 写法一律不认。
 	workDirRefPattern = regexp.MustCompile(`\$\((vars|params)\.([A-Za-z_][A-Za-z0-9_]*)\)`)
-	lockVarRefPattern = regexp.MustCompile(`\$\(vars\.([A-Z][A-Z0-9_]{0,63})\)`)
+	lockRefPattern    = regexp.MustCompile(`\$\((vars|params)\.([A-Za-z_][A-Za-z0-9_]*)\)`)
 )
 
 func IsName(name string) bool { return namePattern.MatchString(name) }
@@ -442,41 +409,39 @@ func (f *Fallback) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// LockMode 是节点级命名资源锁的持有方式。
+// LockMode 是命名资源锁的持有方式。
 type LockMode string
 
+// LockScope 是命名资源锁的作用域：node（默认，仅同节点互斥）或 namespace（跨节点同命名空间互斥）。
+type LockScope string
+
 const (
-	// LockExclusive 是写锁：与同名资源的**任何**持有者互斥（implement / fix 这类改工作区的执行）。
 	LockExclusive LockMode = "exclusive"
-	// LockShared 是读锁：只与同名写锁互斥，多个读锁可同时持有（triage / review 这类只读执行）。
-	LockShared LockMode = "shared"
+	LockShared    LockMode = "shared"
+
+	LockScopeNode      LockScope = "node"
+	LockScopeNamespace LockScope = "namespace"
 )
 
 const (
-	// MaxLocks 是一份产物 concurrency.locks 的元素上限。
-	MaxLocks = 16
-	// MaxLockNameLen 是 locks[].name **模板**的长度上限（展开后的名字由变量值决定，不设上限）。
+	MaxLocks       = 16
 	MaxLockNameLen = 128
 )
 
-// Lock 是节点级共享资源锁的一条声明：name 是资源名（可含 $(vars.NAME) 引用），
-// mode 是持有方式（省略 = exclusive）。
-//
-// 与 run.workDir 的 $(vars.NAME) 不同：这里的 NAME 是**变量名**（必须写进
-// spec.requires.values），不是 run.env 的键——节点与中枢都要在**不跑脚本**的前提下
-// 算出同一个锁名，env 求值面在两侧并不对等。
-//
-// 同一次声明里 name 不得重复：重复在**解码期**就是 concurrency_invalid（Normalize 会先
-// 合并同名，放在 validateConcurrency 里就永远打不出来）。
-//
-// **同名即同一份资源**，与声明它的能力叫什么无关——这是跨能力互斥的判据（#808）：
-// issue-fix 这类多跳工作流里不同的能力名共享同一个本地仓库时，写一条同名的锁即可。
-//
-// 名字由节点/中枢用同一份优先级展开（机器级生效值 > ns 默认值）：缺失或为空时
-// 保留引用原文，于是「变量没配好」只会让相关执行多互斥，不会让它们互相踩踏。
+// Lock 是共享资源锁的一条声明：name 可含 $(vars.NAME) / $(params.NAME) 引用，
+// mode 省略 = exclusive，scope 省略 = node。
 type Lock struct {
-	Name string   `json:"name"`
-	Mode LockMode `json:"mode,omitempty"`
+	Name  string    `json:"name"`
+	Mode  LockMode  `json:"mode,omitempty"`
+	Scope LockScope `json:"scope,omitempty"`
+}
+
+// EffectiveScope 返回锁的生效作用域（省略 → node）。
+func (l Lock) EffectiveScope() LockScope {
+	if l.Scope == "" {
+		return LockScopeNode
+	}
+	return l.Scope
 }
 
 // Concurrency 是「这台节点上最多同时跑几个」，以及它要独占或共享哪些节点级资源。
@@ -525,43 +490,90 @@ func (c Concurrency) EffectiveMaxPerNode() int {
 	return *c.MaxPerNode
 }
 
-// EffectiveLocks 返回生效的锁声明：mode 省略补 exclusive，同名合并成最强模式
-// （exclusive 胜），按名字排序。同一份资源只判一次，判据与书写顺序无关。
+// EffectiveLocks 返回生效的锁声明：mode 省略补 exclusive，scope=node 归一为空（保住存量 digest），
+// 同名合并成最强模式（exclusive 胜），按名字排序。
 func (c Concurrency) EffectiveLocks() []Lock {
 	if len(c.Locks) == 0 {
 		return nil
 	}
-	modes := make(map[string]LockMode, len(c.Locks))
+	merged := make(map[string]Lock, len(c.Locks))
 	names := make([]string, 0, len(c.Locks))
 	for _, l := range c.Locks {
 		mode := l.Mode
 		if mode == "" {
 			mode = LockExclusive
 		}
-		if prev, ok := modes[l.Name]; ok {
-			if prev == LockExclusive || mode == LockExclusive {
-				modes[l.Name] = LockExclusive
+		scope := l.Scope
+		if scope == LockScopeNode {
+			scope = ""
+		}
+		if prev, ok := merged[l.Name]; ok {
+			if prev.Mode == LockExclusive || mode == LockExclusive {
+				prev.Mode = LockExclusive
 			}
+			if prev.Scope == LockScopeNamespace || scope == LockScopeNamespace {
+				prev.Scope = LockScopeNamespace
+			}
+			merged[l.Name] = prev
 			continue
 		}
-		modes[l.Name] = mode
+		merged[l.Name] = Lock{Name: l.Name, Mode: mode, Scope: scope}
 		names = append(names, l.Name)
 	}
 	sort.Strings(names)
 	out := make([]Lock, 0, len(names))
 	for _, name := range names {
-		out = append(out, Lock{Name: name, Mode: modes[name]})
+		out = append(out, merged[name])
 	}
 	return out
 }
 
-// ExpandLockName 展开 locks[].name 里的 $(vars.NAME)：机器级生效值优先，其次 ns 默认值。
-//
-// 缺失或为空时**保留引用原文**而不是报错或清空：锁名判据只在同名时互斥，保留原文
-// 让「变量没配好」的两次执行仍然同锁（保守），清空则会让它们各自拿到空名字而放行。
+// ExpandLockName 展开 locks[].name 里的 $(vars.NAME)（机器级生效值 > ns 默认值）。
 func ExpandLockName(template string, machineVars, namespaceVars map[string]string) string {
-	return lockVarRefPattern.ReplaceAllStringFunc(template, func(match string) string {
-		name := lockVarRefPattern.FindStringSubmatch(match)[1]
+	return ExpandLockNameWithParams(template, machineVars, namespaceVars, nil)
+}
+
+// ExpandLockNameWithParams 展开 locks[].name 里的 $(vars.NAME) 与 $(params.NAME)；缺失或非标量保留原文。
+func ExpandLockNameWithParams(template string, machineVars, namespaceVars map[string]string, params json.RawMessage) string {
+	var parsedParams map[string]any
+	parsedLoaded := false
+	lookupParam := func(name string) (string, bool) {
+		if !parsedLoaded {
+			parsedLoaded = true
+			if len(bytes.TrimSpace(params)) > 0 {
+				dec := json.NewDecoder(bytes.NewReader(params))
+				dec.UseNumber()
+				_ = dec.Decode(&parsedParams)
+			}
+		}
+		if parsedParams == nil {
+			return "", false
+		}
+		raw, ok := parsedParams[name]
+		if !ok || raw == nil {
+			return "", false
+		}
+		switch v := raw.(type) {
+		case string:
+			return v, v != ""
+		case json.Number:
+			s := v.String()
+			return s, s != ""
+		case bool:
+			return strconv.FormatBool(v), true
+		default:
+			return "", false
+		}
+	}
+	return lockRefPattern.ReplaceAllStringFunc(template, func(match string) string {
+		sub := lockRefPattern.FindStringSubmatch(match)
+		kind, name := sub[1], sub[2]
+		if kind == "params" {
+			if v, ok := lookupParam(name); ok {
+				return v
+			}
+			return match
+		}
 		if v, ok := machineVars[name]; ok && v != "" {
 			return v
 		}
@@ -572,9 +584,13 @@ func ExpandLockName(template string, machineVars, namespaceVars map[string]strin
 	})
 }
 
-// ResolveLocks 按同一份优先级把一组锁声明展开成生效锁（机器级生效值 > ns 默认值），
-// 模式省略补 exclusive。中枢与节点都用它，两侧展开出的名字逐字相同。
+// ResolveLocks 展开一组锁声明的 $(vars.NAME)，模式省略补 exclusive。
 func ResolveLocks(locks []Lock, machineVars, namespaceVars map[string]string) []Lock {
+	return ResolveLocksForTask(locks, machineVars, namespaceVars, nil)
+}
+
+// ResolveLocksForTask 展开一组锁声明的 $(vars.NAME) 与 $(params.NAME)（中枢与节点共用同一份语义）。
+func ResolveLocksForTask(locks []Lock, machineVars, namespaceVars map[string]string, params json.RawMessage) []Lock {
 	if len(locks) == 0 {
 		return nil
 	}
@@ -584,49 +600,65 @@ func ResolveLocks(locks []Lock, machineVars, namespaceVars map[string]string) []
 		if mode == "" {
 			mode = LockExclusive
 		}
-		out = append(out, Lock{Name: ExpandLockName(l.Name, machineVars, namespaceVars), Mode: mode})
+		scope := l.Scope
+		if scope == LockScopeNode {
+			scope = ""
+		}
+		out = append(out, Lock{
+			Name:  ExpandLockNameWithParams(l.Name, machineVars, namespaceVars, params),
+			Mode:  mode,
+			Scope: scope,
+		})
 	}
 	return out
 }
 
-// LocksConflict 报告两组节点资源锁里第一条互斥的锁名（无冲突返回空串）。
-//
-// 判据：同名时只要任一方是 exclusive 就互斥，shared 与 shared 可并发。它是中枢授权
-// 与节点槽位账本**共用**的唯一语义，两侧不会各判一套。
+// LocksConflict 报告两组资源锁里第一条互斥的锁名（同作用域且同名，任一方 exclusive 即互斥）。
 func LocksConflict(a, b []Lock) string {
 	if len(a) == 0 || len(b) == 0 {
 		return ""
 	}
 	held := lockModes(a)
 	mine := lockModes(b)
-	names := make([]string, 0, len(mine))
-	for name := range mine {
-		names = append(names, name)
+	keys := make([]lockKey, 0, len(mine))
+	for k := range mine {
+		keys = append(keys, k)
 	}
-	sort.Strings(names)
-	for _, name := range names {
-		other, ok := held[name]
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].name != keys[j].name {
+			return keys[i].name < keys[j].name
+		}
+		return keys[i].scope < keys[j].scope
+	})
+	for _, k := range keys {
+		other, ok := held[k]
 		if !ok {
 			continue
 		}
-		if other == LockExclusive || mine[name] == LockExclusive {
-			return name
+		if other == LockExclusive || mine[k] == LockExclusive {
+			return k.name
 		}
 	}
 	return ""
 }
 
-func lockModes(locks []Lock) map[string]LockMode {
-	out := make(map[string]LockMode, len(locks))
+type lockKey struct {
+	scope LockScope
+	name  string
+}
+
+func lockModes(locks []Lock) map[lockKey]LockMode {
+	out := make(map[lockKey]LockMode, len(locks))
 	for _, l := range locks {
 		mode := l.Mode
 		if mode == "" {
 			mode = LockExclusive
 		}
-		if prev, ok := out[l.Name]; ok && prev == LockExclusive {
+		k := lockKey{scope: l.EffectiveScope(), name: l.Name}
+		if prev, ok := out[k]; ok && prev == LockExclusive {
 			continue
 		}
-		out[l.Name] = mode
+		out[k] = mode
 	}
 	return out
 }
@@ -663,9 +695,16 @@ func parseLocks(data []byte) ([]Lock, error) {
 						msg: fmt.Sprintf("concurrency.locks[%d].mode 必须是字符串", i)}
 				}
 				lock.Mode = LockMode(mode)
+			case "scope":
+				var scope string
+				if err := json.Unmarshal(value, &scope); err != nil {
+					return nil, &fieldError{code: CodeConcurrencyInvalid,
+						msg: fmt.Sprintf("concurrency.locks[%d].scope 必须是字符串", i)}
+				}
+				lock.Scope = LockScope(scope)
 			default:
 				return nil, &fieldError{code: CodeConcurrencyInvalid,
-					msg: fmt.Sprintf("concurrency.locks[%d] 不认识的子键 %q（只有 name / mode）", i, key)}
+					msg: fmt.Sprintf("concurrency.locks[%d] 不认识的子键 %q（只有 name / mode / scope）", i, key)}
 			}
 		}
 		out = append(out, lock)
@@ -988,7 +1027,7 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 	addLocated(runProblems, runFields)
 	addProblems(validateLifecycle(&a.Spec.Lifecycle))
 	addProblems(validateOnFailure(&a.Spec.Lifecycle, a.Spec.Next))
-	addProblems(validateConcurrency(&a.Spec.Concurrency, &a.Spec.Requires))
+	addProblems(validateConcurrency(&a.Spec.Concurrency, &a.Spec.Requires, params))
 
 	return errIfLocated(p, fields)
 }
@@ -1622,8 +1661,7 @@ func MissingFallbackParams(parentParams, targetParams json.RawMessage, declared 
 	return missing
 }
 
-// validateConcurrency 校验 concurrency：maxPerNode 与 locks 的名字/模式/引用声明。
-func validateConcurrency(c *Concurrency, req *Requires) []string {
+func validateConcurrency(c *Concurrency, req *Requires, params paramInfo) []string {
 	var p []string
 	if c.MaxPerNode != nil && *c.MaxPerNode < 1 {
 		p = append(p, fmt.Sprintf("%s: concurrency.maxPerNode 必须 ≥1，实际 %d",
@@ -1651,15 +1689,32 @@ func validateConcurrency(c *Concurrency, req *Requires) []string {
 			p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].mode 只能是 exclusive 或 shared，实际 %q",
 				CodeConcurrencyInvalid, i, l.Mode))
 		}
-		for _, m := range lockVarRefPattern.FindAllStringSubmatch(l.Name, -1) {
-			field := "vars." + m[1]
-			if _, ok := declared[field]; !ok {
-				p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].name 引用了 %s，但没写进 spec.requires.values",
-					CodeUndeclaredNeed, i, field))
+		switch l.Scope {
+		case "", LockScopeNode, LockScopeNamespace:
+		default:
+			p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].scope 只能是 node 或 namespace，实际 %q",
+				CodeConcurrencyInvalid, i, l.Scope))
+		}
+		for _, m := range lockRefPattern.FindAllStringSubmatch(l.Name, -1) {
+			kind, name := m[1], m[2]
+			if kind == "vars" {
+				if !varNamePattern.MatchString(name) {
+					p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].name 的 vars.%s 名字不合法",
+						CodeConcurrencyInvalid, i, name))
+					continue
+				}
+				field := "vars." + name
+				if _, ok := declared[field]; !ok {
+					p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].name 引用了 %s，但没写进 spec.requires.values",
+						CodeUndeclaredNeed, i, field))
+				}
+			} else if _, ok := params.properties[name]; !ok {
+				p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].name 引用了 $(params.%s)，但 spec.params 里没有声明这个参数",
+					CodeUndefinedParamRef, i, name))
 			}
 		}
-		if stray := lockVarRefPattern.ReplaceAllString(l.Name, ""); strings.Contains(stray, "$(") {
-			p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].name 只接受 $(vars.NAME) 引用，实际 %q",
+		if stray := lockRefPattern.ReplaceAllString(l.Name, ""); strings.Contains(stray, "$(") {
+			p = append(p, fmt.Sprintf("%s: concurrency.locks[%d].name 只接受 $(vars.NAME) / $(params.NAME) 引用，实际 %q",
 				CodeConcurrencyInvalid, i, l.Name))
 		}
 	}
@@ -1829,6 +1884,9 @@ func isWorkingDirCommand(line string) bool {
 			return true
 		}
 		if fields[0] == "git" && len(fields) > 1 && fields[1] == "-C" {
+			if len(fields) > 3 && (fields[3] == "worktree" || fields[3] == "fetch") {
+				continue
+			}
 			return true
 		}
 	}

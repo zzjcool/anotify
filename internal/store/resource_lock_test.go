@@ -248,7 +248,7 @@ func TestDeclaredLocksMatchNodeExpansion(t *testing.T) {
 	}}}
 	machineVars := map[string]string{"REPO_DIR": "/srv/a"}
 	namespaceVars := map[string]string{"REPO_DIR": "/srv/ignored", "ISSUE": "42"}
-	got := declaredLocks(pinned, machineVars, namespaceVars)
+	got := declaredLocks(pinned, machineVars, namespaceVars, nil)
 	want := []artifact.Lock{
 		{Name: "issue:42", Mode: artifact.LockShared},
 		{Name: "repo:/srv/a", Mode: artifact.LockExclusive},
@@ -258,5 +258,66 @@ func TestDeclaredLocksMatchNodeExpansion(t *testing.T) {
 	}
 	if node := artifact.ResolveLocks(pinned.Concurrency.EffectiveLocks(), machineVars, namespaceVars); !reflect.DeepEqual(got, node) {
 		t.Fatalf("中枢与节点展开出了不同的名字：store=%+v node=%+v", got, node)
+	}
+}
+
+func TestNamespaceScopedParamLockBlocksAcrossNodes(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsA, _ := newTestNS(t, db)
+	nsB := newTestExtraNS(t, db, "other-ns")
+	perNode := 4
+	mkCap := func(nsID, name string) *CapabilityVersion {
+		return v4CapWith(t, db, &CapabilityVersion{
+			NamespaceID: nsID, Name: name, Version: 1,
+			Spec: artifact.Spec{
+				Params: json.RawMessage(`{"type":"object","properties":{"area":{"type":"string"}}}`),
+				Concurrency: artifact.Concurrency{
+					MaxPerNode: &perNode,
+					Locks: []artifact.Lock{
+						{Name: "area:$(params.area)", Mode: artifact.LockExclusive, Scope: artifact.LockScopeNamespace},
+					},
+				},
+			},
+		})
+	}
+	capA := mkCap(nsA, "implement-area")
+	capB := mkCap(nsB, "implement-area")
+	nodeA := lockNodePlain(t, db, "node-ns-a")
+	nodeB := lockNodePlain(t, db, "node-ns-b")
+
+	mkTask := func(nsID string, c *CapabilityVersion, trace, area string) *Task {
+		task := lockTask(t, db, nsID, c, trace)
+		raw, _ := json.Marshal(map[string]string{"area": area})
+		if _, err := db.ExecContext(ctx, `UPDATE tasks SET params = ? WHERE id = ?`, string(raw), task.ID); err != nil {
+			t.Fatalf("set params: %v", err)
+		}
+		task.Params = raw
+		return task
+	}
+
+	tWebA := mkTask(nsA, capA, "tr_web_1", "web")
+	lockMustGrant(t, db, tWebA.ID, nodeA.ID, "asg_web_1")
+
+	tWebB := mkTask(nsA, capA, "tr_web_2", "web")
+	if err := lockGrant(t, db, tWebB.ID, nodeB.ID, "asg_web_2"); !errors.Is(err, ErrResourceLockBusy) {
+		t.Fatalf("同 ns 跨节点同 area 写锁必须互斥，实际 %v", err)
+	}
+	budgets, err := db.DispatchBudgets(ctx, tWebB, []string{nodeA.ID, nodeB.ID}, Now())
+	if err != nil {
+		t.Fatalf("dispatch budgets: %v", err)
+	}
+	if !budgets[nodeA.ID].LocksBlocked || !budgets[nodeB.ID].LocksBlocked {
+		t.Fatalf("ns 级锁被占时全节点预算都应标 LocksBlocked：%+v", budgets)
+	}
+
+	tStore := mkTask(nsA, capA, "tr_store_1", "store")
+	if err := lockGrant(t, db, tStore.ID, nodeB.ID, "asg_store_1"); err != nil {
+		t.Fatalf("同 ns 不同 area 必须允许并发，实际 %v", err)
+	}
+
+	tOtherNS := mkTask(nsB, capB, "tr_other_ns_web", "web")
+	if err := lockGrant(t, db, tOtherNS.ID, nodeB.ID, "asg_other_ns_web"); err != nil {
+		t.Fatalf("不同 ns 的同名 namespace 锁必须互不阻塞，实际 %v", err)
 	}
 }

@@ -48,6 +48,42 @@ func TestPlanFromSourceMapsTemplatesAndKeepsOrder(t *testing.T) {
 	}
 }
 
+// TestPlanFromSourceRendersConcurrencyKey 钉住 #807：键与参数用同一份载荷展开，
+// 引用取不到按 param_missing 剪枝，不产出空键任务。
+func TestPlanFromSourceRendersConcurrencyKey(t *testing.T) {
+	db := testDB(t)
+	ns := testNamespace(t, db)
+	testCapability(t, db, ns.ID, "fix", 1, capOpts{})
+	src := &store.Source{
+		NamespaceID: ns.ID, Name: "manual-1", Kind: sourcespec.KindManual,
+		Targets: []sourcespec.Target{{Capability: "fix", Concurrency: &sourcespec.TargetConcurrency{
+			Key: "issue-$(payload.issue)", Policy: sourcespec.PolicyQueue,
+		}}},
+		Enabled: true,
+	}
+	router := New(db)
+	plan, err := router.PlanFromSource(testCtx(), src, "trace-1", "", map[string]any{"issue": 7})
+	if err != nil {
+		t.Fatalf("PlanFromSource: %v", err)
+	}
+	if len(plan.Targets) != 1 || plan.Targets[0].ConcurrencyKey != "issue-7" ||
+		plan.Targets[0].ConcurrencyPolicy != sourcespec.PolicyQueue {
+		t.Fatalf("键未展开：%+v", plan.Targets)
+	}
+	tasks := plan.Tasks("")
+	if len(tasks) != 1 || tasks[0].ConcurrencyKey != "issue-7" || tasks[0].ConcurrencyPolicy != sourcespec.PolicyQueue {
+		t.Fatalf("键没进任务行：%+v", tasks)
+	}
+
+	pruned, err := router.PlanFromSource(testCtx(), src, "trace-2", "", map[string]any{})
+	if err != nil {
+		t.Fatalf("PlanFromSource: %v", err)
+	}
+	if len(pruned.Ready()) != 0 || len(pruned.Pruned) != 1 || pruned.Pruned[0].Reason != protocol.ReasonParamMissing {
+		t.Fatalf("键展开失败必须按 param_missing 剪枝：ready=%+v pruned=%+v", pruned.Ready(), pruned.Pruned)
+	}
+}
+
 func TestPlanFromSourceNoTargets(t *testing.T) {
 	db := testDB(t)
 	ns := testNamespace(t, db)

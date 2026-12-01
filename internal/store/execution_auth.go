@@ -331,6 +331,7 @@ type DispatchBudgetMemo struct {
 	snapshots  map[string]*machineConfigSnapshot
 	real       map[dispatchRealKey]budgetUsage
 	locks      map[string][]heldLock
+	nsLocks    map[string][]heldLock
 	lockSpecs  map[string][]artifact.Lock
 }
 
@@ -405,6 +406,20 @@ func (m *DispatchBudgetMemo) pinnedLocksOn(ctx context.Context, ex queryExec,
 	return locks, nil
 }
 
+// InvalidateNode 失效某节点的真实占用与锁快照（sweep 内向该节点派发后调用，#798）。
+func (m *DispatchBudgetMemo) InvalidateNode(nodeID string) {
+	if m == nil || nodeID == "" {
+		return
+	}
+	for k := range m.real {
+		if k.nodeID == nodeID {
+			delete(m.real, k)
+		}
+	}
+	delete(m.locks, nodeID)
+	m.nsLocks = nil
+}
+
 func (m *DispatchBudgetMemo) heldLocksOn(ctx context.Context, ex queryExec, nodeID string) ([]heldLock, error) {
 	if m.locks == nil {
 		m.locks = map[string][]heldLock{}
@@ -417,6 +432,21 @@ func (m *DispatchBudgetMemo) heldLocksOn(ctx context.Context, ex queryExec, node
 		return nil, err
 	}
 	m.locks[nodeID] = held
+	return held, nil
+}
+
+func (m *DispatchBudgetMemo) nsHeldLocksOn(ctx context.Context, ex queryExec, namespaceID string) ([]heldLock, error) {
+	if m.nsLocks == nil {
+		m.nsLocks = map[string][]heldLock{}
+	}
+	if held, ok := m.nsLocks[namespaceID]; ok {
+		return held, nil
+	}
+	held, err := namespaceHeldLocksOn(ctx, ex, namespaceID)
+	if err != nil {
+		return nil, err
+	}
+	m.nsLocks[namespaceID] = held
 	return held, nil
 }
 
@@ -467,18 +497,25 @@ func (d *DB) DispatchBudgetsMemoized(ctx context.Context, t *Task, nodeIDs []str
 		}
 		blocked := false
 		if len(declared) > 0 {
-			want := artifact.ResolveLocks(declared, snap.vars, t.NamespaceVars)
-			held, herr := memo.heldLocksOn(ctx, d, nodeID)
-			if herr != nil {
-				return nil, fmt.Errorf("dispatch budgets: %w", herr)
-			}
-			for _, holder := range held {
-				if holder.taskID == t.ID {
-					continue
+			want := artifact.ResolveLocksForTask(declared, snap.vars, t.NamespaceVars, t.Params)
+			if nodeWant := filterLocksByScope(want, artifact.LockScopeNode); len(nodeWant) > 0 {
+				held, herr := memo.heldLocksOn(ctx, d, nodeID)
+				if herr != nil {
+					return nil, fmt.Errorf("dispatch budgets: %w", herr)
 				}
-				if name := artifact.LocksConflict(holder.locks, want); name != "" {
+				if locksBlockedByHolders(held, t.ID, nodeWant) != "" {
 					blocked = true
-					break
+				}
+			}
+			if !blocked && t.NamespaceID != "" {
+				if nsWant := filterLocksByScope(want, artifact.LockScopeNamespace); len(nsWant) > 0 {
+					held, herr := memo.nsHeldLocksOn(ctx, d, t.NamespaceID)
+					if herr != nil {
+						return nil, fmt.Errorf("dispatch budgets: %w", herr)
+					}
+					if locksBlockedByHolders(held, t.ID, nsWant) != "" {
+						blocked = true
+					}
 				}
 			}
 		}
@@ -588,15 +625,16 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		cancelReq             sql.NullInt64
 		namespaceVarsRevision int64
 		rowNamespaceVars      string
+		rowParams             string
 	)
 	err = tx.QueryRowContext(ctx,
 		`SELECT phase, assignment_id, assignment_expires_at, node_id, proposed_attempt,
 		        attempt, max_attempts, capability_id, capability, namespace_id,
-		        cancel_requested_at, namespace_vars_revision, namespace_vars, outcomes
+		        cancel_requested_at, namespace_vars_revision, namespace_vars, params, outcomes
 		   FROM tasks WHERE id = ?`, taskID).
 		Scan(&phase, &rowAssign, &rowAssignExpires, &rowNode, &rowProposedAttempt,
 			&rowAttempt, &maxAttempts, &capabilityID, &capability, &namespaceID,
-			&cancelReq, &namespaceVarsRevision, &rowNamespaceVars, &rowOutcomes)
+			&cancelReq, &namespaceVarsRevision, &rowNamespaceVars, &rowParams, &rowOutcomes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", "", 0, 0, ErrNotFound
 	}
@@ -747,8 +785,8 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 	if nverr != nil {
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, nverr)
 	}
-	wantLocks := declaredLocks(pinnedSpec, snap.vars, namespaceVars)
-	lockName, berr := locksBlockedOn(ctx, ex, auth.NodeID, taskID, wantLocks)
+	wantLocks := declaredLocks(pinnedSpec, snap.vars, namespaceVars, json.RawMessage(rowParams))
+	lockName, berr := locksBlockedOn(ctx, ex, auth.NodeID, namespaceID, taskID, wantLocks)
 	if berr != nil {
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: %w", taskID, berr)
 	}
@@ -764,7 +802,7 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		if cerr := tx.Commit(); cerr != nil {
 			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: commit waiting slot: %w", taskID, cerr)
 		}
-		return "", "", "", 0, 0, fmt.Errorf("%w: node %s 的资源锁 %q 被同节点在飞执行持有",
+		return "", "", "", 0, 0, fmt.Errorf("%w: node %s 的资源锁 %q 已被在飞执行持有",
 			ErrResourceLockBusy, auth.NodeID, lockName)
 	}
 	// slot 上限仍按机器总量判定（真实槽位编号必须落在当前预算内）。

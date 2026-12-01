@@ -1,19 +1,4 @@
-// Package ws 是 v4 中枢 ↔ 节点的 WebSocket 接线层：认证会话、配置子协议、执行
-// 子协议（dispatch / accept / grant / renew / result / cancel）、emit 转发、历史
-// 日志请求与人工部署通知。
-//
-// 三条与 store 的分工不能越界：
-//
-//   - **会话只证明「这是哪台机器」**：hello 里的 token 换成当前 nodes.token_hash 后固定；
-//     之后每个授权写入口（grant/renew/result/cancel-ack/emit）都交给 store 的 *Authorized
-//     事务重新比对当前哈希与 ns 授权，会话不做 TOCTOU 预检后直接写库，也不从请求体取 nodeId。
-//   - **dispatch 不是授权**：派发帧只带 assignmentId / proposedAttempt / 30s 窗口；lease/token
-//     只由 GrantLeaseAuthorized 生成，slot 只能回带节点 accept 的同一个。
-//   - **物理回收只认事实**：缺 busy / 空 instances / 未知都不是 idle，rehello 与断连都不假释放
-//     busy，只有 cancel.ack 的 processGroupReaped=true 或明确的 SlotObservation 才落 reaped。
-//
-// 共享 wire 定义只在 internal/protocol（T3 唯一作者）：本包不复制镜像结构、不写第二个 Decode、
-// 不向 wire 加私有字段；未知帧按协议忽略，方向错误的帧断开连接。
+// Package ws 是 v4 中枢 ↔ 节点的 WebSocket 接线层。
 package ws
 
 import (
@@ -134,6 +119,10 @@ type Hub struct {
 	steer      slotSteer       // 「这台节点刚说过这个能力没槽」的调度建议（#681，见 steer.go）
 	dispatched staleDispatches // 刚派出去的候选（#739，见 stale_dispatch.go）
 	blocked    noCandidates    // 派不出去的任务的告警节奏（#722，见 dispatch_blocked.go）
+
+	cursorMu sync.Mutex
+	cursor   dispatchCursor
+	sent     dispatchSends
 }
 
 // NewHub 构造 Hub（不启动后台循环；调度由调用方驱动 DispatchOnce 或 RunDispatchLoop）。
@@ -489,6 +478,9 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 		if task.CancelRequestedAt != nil {
 			continue
 		}
+		if h.dispatchFrameFresh(task, now) {
+			continue
+		}
 		nodes, reasons, err := h.db.EligibleNodesForTask(ctx, task)
 		if err != nil {
 			h.log.Warn("eligible nodes failed", "task_id", task.ID, "err", err)
@@ -572,6 +564,8 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 				continue
 			}
 			h.noteDispatched(task.ID, node.ID, proposal.AssignmentID, proposal.ProposedAttempt, now)
+			h.noteDispatchSent(task.ID, node.ID, proposal.AssignmentID, sess, now)
+			memo.InvalidateNode(node.ID)
 			if task.WaitingReason != "" {
 				if _, cerr := h.db.SetTaskWaitingReason(ctx, task.ID, ""); cerr != nil {
 					h.log.Warn("clear waiting reason failed", "task_id", task.ID, "err", cerr)

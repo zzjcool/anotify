@@ -638,6 +638,119 @@ func TestAcceptSourceEventWritesLastFiredAt(t *testing.T) {
 	}
 }
 
+func TestSourceConcurrencyKeyPolicies(t *testing.T) {
+	e := newIngressEnv(t)
+	ctx := context.Background()
+
+	accept := func(trace, key, policy string, now int64) SourceEventReceipt {
+		t.Helper()
+		task := e.normalTask()
+		task.ConcurrencyKey = key
+		task.ConcurrencyPolicy = policy
+		in := e.inputs("deliver-"+trace, trace, "entry", now)
+		in.Tasks = []*Task{task}
+		in.Failures, in.Prunes = nil, nil
+		raw, first, err := e.db.AcceptSourceEvent(ctx, in)
+		if err != nil || !first {
+			t.Fatalf("accept %s: first=%v err=%v", trace, first, err)
+		}
+		var receipt SourceEventReceipt
+		if err := json.Unmarshal(raw, &receipt); err != nil {
+			t.Fatalf("decode receipt: %v", err)
+		}
+		return receipt
+	}
+	taskOf := func(trace string) *Task {
+		t.Helper()
+		rows, err := e.db.Query(`SELECT `+taskColumns+` FROM tasks WHERE trace_id = ? AND capability_id IS NOT NULL`, trace)
+		if err != nil {
+			t.Fatalf("query %s: %v", trace, err)
+		}
+		defer rows.Close()
+		if !rows.Next() {
+			t.Fatalf("%s 没有任务行", trace)
+		}
+		task, err := scanTask(rows)
+		if err != nil {
+			t.Fatalf("scan %s: %v", trace, err)
+		}
+		return task
+	}
+
+	first := accept("trace-skip-1", "issue-7", "skip", 1000)
+	if len(first.Tasks) != 1 || len(first.Pruned) != 0 {
+		t.Fatalf("空闲键必须建任务：%+v", first)
+	}
+	dup := accept("trace-skip-2", "issue-7", "skip", 1100)
+	if len(dup.Tasks) != 0 || len(dup.Pruned) != 1 || dup.Pruned[0].Reason != protocol.ReasonConcurrencyActive {
+		t.Fatalf("同键在飞时 skip 必须剪枝：tasks=%+v pruned=%+v", dup.Tasks, dup.Pruned)
+	}
+	if n := countIngressRows(t, e.db, e.nsID, "trace-skip-2", e.source.ID, "deliver-trace-skip-2").tasks; n != 0 {
+		t.Fatalf("skip 不该建任务行，得到 %d", n)
+	}
+
+	other := accept("trace-other", "issue-8", "skip", 1200)
+	if len(other.Tasks) != 1 {
+		t.Fatalf("不同键必须照建：%+v", other)
+	}
+
+	queued := accept("trace-queue", "issue-8", "queue", 1300)
+	if len(queued.Tasks) != 1 {
+		t.Fatalf("queue 必须建任务：%+v", queued)
+	}
+	waiting := taskOf("trace-queue")
+	if waiting.WaitingReason != WaitingForPredecessor || waiting.ConcurrencyKey != "issue-8" {
+		t.Fatalf("queue 任务应挂 waiting_for_predecessor 并记下键：%+v", waiting)
+	}
+	dispatchable, err := e.db.ListDispatchableTasks(ctx, 2000, 100)
+	if err != nil {
+		t.Fatalf("list dispatchable: %v", err)
+	}
+	for _, task := range dispatchable {
+		if task.ID == waiting.ID {
+			t.Fatal("排队中的任务不能被派发扫到")
+		}
+	}
+
+	second := accept("trace-queue-2", "issue-8", "queue", 1400)
+	if len(second.Tasks) != 1 {
+		t.Fatalf("已有人排队时后来者应照建（避免堆出无人唤醒的链）：%+v", second)
+	}
+	if reason := taskOf("trace-queue-2").WaitingReason; reason != "" {
+		t.Fatalf("同键已有排队任务时后来者不该再挂起：%q", reason)
+	}
+	predecessor := taskOf("trace-other")
+	tx, err := e.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	ok, ferr := e.db.finishTxGuarded(ctx, tx, predecessor.ID, TaskPending, TaskSucceeded, "done", nil, 1500)
+	if ferr != nil || !ok {
+		t.Fatalf("finish predecessor: ok=%v err=%v", ok, ferr)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	released := taskOf("trace-queue")
+	if released.WaitingReason != "" || released.NextAttemptAt != nil {
+		t.Fatalf("前序终态后最早的排队任务必须放行：reason=%q next=%v", released.WaitingReason, released.NextAttemptAt)
+	}
+
+	accept("trace-cancel-1", "issue-9", "skip", 1600)
+	victim := taskOf("trace-cancel-1")
+	replaced := accept("trace-cancel-2", "issue-9", "cancel_in_progress", 1700)
+	if len(replaced.Tasks) != 1 {
+		t.Fatalf("cancel_in_progress 必须建新任务：%+v", replaced)
+	}
+	stopped, err := e.db.GetTask(ctx, e.nsID, victim.ID)
+	if err != nil {
+		t.Fatalf("read victim: %v", err)
+	}
+	if stopped.Phase != TaskCancelled || stopped.CancelReason != string(protocol.CancelReasonSuperseded) {
+		t.Fatalf("被顶替的 pending 任务必须直接 cancelled：phase=%s reason=%s", stopped.Phase, stopped.CancelReason)
+	}
+}
+
 func (e *ingressEnv) mustLastFiredAt(t *testing.T) *int64 {
 	t.Helper()
 	got, err := e.db.GetSourceByName(context.Background(), e.nsID, e.source.Name)

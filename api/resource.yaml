@@ -2853,22 +2853,10 @@ components:
           type: array
           maxItems: 16
           description: |
-            节点级命名资源锁（#808）：只在**同名**时互斥，与声明它的能力名无关 ——
-            多跳工作流里 `implement` / `review` / `fix` 这类不同能力共享同一个本地仓库时，
-            写一条同名的锁即可互斥，而不同仓库的项目照旧并行。
-
-            name 可含 `$(vars.NAME)`（NAME 是**变量名**，必须写进 `requires.values`；与
-            `run.workDir` 引用 env 键的写法不同），由节点与中枢用同一份
-            优先级展开（机器级生效值 > ns 默认值）；缺失或为空时**保留引用原文**，于是变量没配好
-            只会让相关执行多互斥，不会让它们各自拿到空名字而互相踩踏。
-
-            `name` 在同一次声明里**不得重复**（重复 = `concurrency_invalid`，不是「合并」）；
-            最多 16 项。
-
-            锁被占时与槽满同源：节点不 accept（`slot_unavailable`）、任务停在 `waiting_for_slot`，
-            不消耗 attempt，退避单列一档（比槽满那一档长：attempt 不增长，跟着槽满走会每 5s
-            重试一轮）。选点侧的预算表把冲突节点标成 `LocksBlocked`（`AdmitsOne=false`），
-            多候选时排到最后 —— 真正的拒收发生在中枢授权闸（单候选节点不计算预算表）。
+            命名资源锁（#808）：只在**同作用域且同名**时互斥，与声明它的能力名无关。
+            name 可含 `$(vars.NAME)`（写进 `requires.values`）与 `$(params.NAME)`（写进
+            `spec.params.properties`），缺失或为空时保留引用原文（保守互斥）。
+            `scope` 默认 `node`（仅同节点互斥），设为 `namespace` 时跨节点在整个命名空间内互斥。
           items:
             type: object
             required: [name]
@@ -2878,13 +2866,15 @@ components:
                 type: string
                 minLength: 1
                 maxLength: 128
-                description: "资源名；同名即同一份资源（可含 `$(vars.NAME)` 引用）"
+                description: "资源名；同名即同一份资源（可含 `$(vars.NAME)` / `$(params.NAME)` 引用）"
               mode:
                 type: string
                 enum: [exclusive, shared]
-                description: |
-                  持有方式：`exclusive`（省略即它，写锁，与同名任何持有者互斥）或
-                  `shared`（读锁，只与同名写锁互斥，多个读锁可并发）。
+                description: "持有方式：`exclusive`（默认，写锁）或 `shared`（读锁）"
+              scope:
+                type: string
+                enum: [node, namespace]
+                description: "锁作用域：`node`（默认，仅同节点互斥）或 `namespace`（跨节点同命名空间互斥）"
     CapabilitySpec:
       type: object
       description: "能力的全部内容（六个必填字段 + 可选的 join；字段顺序参与 digest）"
@@ -3504,6 +3494,25 @@ components:
             type: array
             maxItems: 16
             items: {$ref: '#/components/schemas/SourceOutcomeAction'}
+        concurrency:
+          $ref: '#/components/schemas/SourceTargetConcurrency'
+    SourceTargetConcurrency:
+      type: object
+      required: [key]
+      description: |
+        业务并发键（#807）：同一命名空间里 `key` 展开后相同的投递串行。省略整段 = 不串行。
+
+        - `key`：常量与 `$(payload.路径)` 混写，投递时按当次载荷展开；展开为空或引用取不到
+          按 `param_missing` 剪枝，不建任务。
+        - `policy`：`skip`（默认，同键已有在飞执行则这次不建任务，回执留 `concurrency_active`
+          剪枝痕）、`queue`（照建任务，等前一条 trace 结束后才派发）、
+          `cancel_in_progress`（在飞的同键执行被这次顶替，取消原因为 `superseded`）。
+      properties:
+        key: {type: string, minLength: 1, maxLength: 256}
+        policy:
+          type: string
+          enum: [skip, queue, cancel_in_progress]
+          default: skip
     SourceOutcomeAction:
       type: object
       required: [capability]
@@ -5102,7 +5111,8 @@ components:
           description: |
             "pending 的原因（封闭集合）：waiting_for_slot / retry_backoff / waiting_for_config /
             not_deployed（任务钉住的 digest 没有任何节点持有 applied 副本，含节点拒收包体）/
-            no_eligible_node（没有一个节点满足派发判据）。null = 没有等待事实。"
+            no_eligible_node（没有一个节点满足派发判据）/
+            waiting_for_predecessor（同业务并发键的前一条 trace 还没结束，#807）。null = 没有等待事实。"
         nextAttemptAt:
           type: [string, 'null']
           format: date-time
@@ -5142,7 +5152,7 @@ components:
             （节点离线时最长等到租约到期），不是「取消没生效」——控制台据此禁用重复取消按钮。
         cancelReason:
           type: [string, 'null']
-          description: "停止的人话原因（或默认封闭码）：`cancelled_by_user` / `abandoned_by_user` / `infra`。意图看 `stopIntent`，不看这里。"
+          description: "停止的人话原因（或默认封闭码）：`cancelled_by_user` / `abandoned_by_user` / `infra` / `superseded`（同业务并发键被新一轮顶替，#807）。意图看 `stopIntent`，不看这里。"
         stopIntent:
           type: [string, 'null']
           enum: [cancel, abandon, null]

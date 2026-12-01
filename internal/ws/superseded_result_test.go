@@ -32,6 +32,10 @@ func TestStaleResultReapsItsOwnSupersededAttempt(t *testing.T) {
 		LeaseID: leaseID, Phase: protocol.TaskPhaseSucceeded,
 		Result: protocol.TaskResult{Summary: "旧一代跑完了", Artifacts: []protocol.TaskArtifact{}},
 	})
+	nack := nackOf(t, e, conn)
+	if nack.TaskID != task.ID || nack.Attempt != 1 || nack.Accepted || nack.Reason != protocol.LeaseRejectInvalid {
+		t.Fatalf("被顶替的结果必须回否定回执（节点据此停止重发，#791），得到 %+v", nack)
+	}
 	e.handled(t, conn)
 
 	stale, err := e.db.GetTaskAttempt(ctx, task.ID, 1)

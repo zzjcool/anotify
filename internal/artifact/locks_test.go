@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -86,11 +87,13 @@ func TestParseConcurrencyLocksRejects(t *testing.T) {
 		locks    string
 		code     string
 	}{
-		{"未知子键", "", "    locks:\n      - name: a\n        mode: shared\n        scope: node\n", CodeConcurrencyInvalid},
+		{"未知子键", "", "    locks:\n      - name: a\n        mode: shared\n        ttl: 10\n", CodeConcurrencyInvalid},
 		{"非法模式", "", "    locks:\n      - name: a\n        mode: write\n", CodeConcurrencyInvalid},
+		{"非法 scope", "", "    locks:\n      - name: a\n        scope: cluster\n", CodeConcurrencyInvalid},
 		{"空名字", "", "    locks:\n      - name: ''\n", CodeConcurrencyInvalid},
 		{"不是数组", "", "    locks:\n      name: a\n", CodeConcurrencyInvalid},
-		{"只接受 vars 引用", "", "    locks:\n      - name: 'repo:$(params.REPO)'\n", CodeConcurrencyInvalid},
+		{"不支持其它引用", "", "    locks:\n      - name: 'repo:$(env.REPO)'\n", CodeConcurrencyInvalid},
+		{"未声明 params 引用", "", "    locks:\n      - name: 'repo:$(params.REPO)'\n", CodeUndefinedParamRef},
 		{"引用必须声明", "", "    locks:\n      - name: 'repo:$(vars.REPO_DIR)'\n", CodeUndeclaredNeed},
 		{"超过上限", "", "    locks:\n" + lockNames(MaxLocks+1), CodeConcurrencyInvalid},
 		{"同名重复", "", "    locks:\n      - name: a\n      - name: a\n        mode: shared\n", CodeConcurrencyInvalid},
@@ -131,6 +134,68 @@ func TestConcurrencyLocksEnterIdentity(t *testing.T) {
 	if err != nil || diff {
 		t.Fatalf("改锁模式必须换内容身份（same=%v err=%v）", diff, err)
 	}
+	omittedScope, err := Parse([]byte(lockArtifact("    values: [vars.REPO_DIR]\n", "    locks:\n      - name: 'repo:$(vars.REPO_DIR)'\n")))
+	if err != nil {
+		t.Fatalf("parse omitted scope: %v", err)
+	}
+	explicitNode, err := Parse([]byte(lockArtifact("    values: [vars.REPO_DIR]\n", "    locks:\n      - name: 'repo:$(vars.REPO_DIR)'\n        scope: node\n")))
+	if err != nil {
+		t.Fatalf("parse node scope: %v", err)
+	}
+	nsScope, err := Parse([]byte(lockArtifact("    values: [vars.REPO_DIR]\n", "    locks:\n      - name: 'repo:$(vars.REPO_DIR)'\n        scope: namespace\n")))
+	if err != nil {
+		t.Fatalf("parse namespace scope: %v", err)
+	}
+	if same, err := SameFold(omittedScope, explicitNode); err != nil || !same {
+		t.Fatalf("scope=node 必须与省略同内容身份（same=%v err=%v）", same, err)
+	}
+	if same, err := SameFold(omittedScope, nsScope); err != nil || same {
+		t.Fatalf("scope=namespace 必须换内容身份（same=%v err=%v）", same, err)
+	}
+}
+
+func TestParseConcurrencyLocksWithParamsAndScope(t *testing.T) {
+	doc := `apiVersion: anotify/v1
+kind: Capability
+metadata:
+  name: issue-implement
+spec:
+  params:
+    type: object
+    properties:
+      area: {type: string}
+  concurrency:
+    locks:
+      - name: 'area:$(params.area)'
+        mode: exclusive
+        scope: namespace
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        exit 0
+`
+	a, err := Parse([]byte(doc))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	locks := a.Spec.Concurrency.EffectiveLocks()
+	if len(locks) != 1 || locks[0].Name != "area:$(params.area)" || locks[0].Scope != LockScopeNamespace {
+		t.Fatalf("locks = %+v", locks)
+	}
+	got := ResolveLocksForTask(locks, nil, nil, json.RawMessage(`{"area":"web"}`))
+	if len(got) != 1 || got[0].Name != "area:web" || got[0].Scope != LockScopeNamespace || got[0].Mode != LockExclusive {
+		t.Fatalf("resolved = %+v", got)
+	}
+	missing := ResolveLocksForTask(locks, nil, nil, json.RawMessage(`{}`))
+	if missing[0].Name != "area:$(params.area)" {
+		t.Fatalf("缺 params 时应保留原文，实际 %q", missing[0].Name)
+	}
+	numGot := ExpandLockNameWithParams("issue:$(params.issue):$(params.ok)", nil, nil, json.RawMessage(`{"issue":807,"ok":true}`))
+	if numGot != "issue:807:true" {
+		t.Fatalf("标量参数展开不对：%q", numGot)
+	}
 }
 
 func TestExpandLockNamePrefersMachineVars(t *testing.T) {
@@ -166,6 +231,8 @@ func TestLocksConflictSemantics(t *testing.T) {
 		{"不同资源不互斥", []Lock{ex}, []Lock{other}, ""},
 		{"空集合不互斥", nil, []Lock{ex}, ""},
 		{"省略 mode 视作 exclusive", []Lock{{Name: "repo:/srv/a"}}, []Lock{sh}, "repo:/srv/a"},
+		{"node 与 namespace 同名不互斥", []Lock{ex}, []Lock{{Name: "repo:/srv/a", Mode: LockExclusive, Scope: LockScopeNamespace}}, ""},
+		{"namespace 同名写-写互斥", []Lock{{Name: "area:web", Scope: LockScopeNamespace}}, []Lock{{Name: "area:web", Mode: LockShared, Scope: LockScopeNamespace}}, "area:web"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,10 +246,11 @@ func TestLocksConflictSemantics(t *testing.T) {
 func TestLocksConflictKeepsStrongestModeForRepeatedNames(t *testing.T) {
 	ex := Lock{Name: "repo:/srv/a", Mode: LockExclusive}
 	sh := Lock{Name: "repo:/srv/a", Mode: LockShared}
-	if got := lockModes([]Lock{ex, sh})["repo:/srv/a"]; got != LockExclusive {
+	key := lockKey{scope: LockScopeNode, name: "repo:/srv/a"}
+	if got := lockModes([]Lock{ex, sh})[key]; got != LockExclusive {
 		t.Fatalf("同名重复声明必须合并成最强模式（exclusive），实际 %q", got)
 	}
-	if got := lockModes([]Lock{sh, ex})["repo:/srv/a"]; got != LockExclusive {
+	if got := lockModes([]Lock{sh, ex})[key]; got != LockExclusive {
 		t.Fatalf("合并结果不许依赖书写顺序，实际 %q", got)
 	}
 	cases := []struct {

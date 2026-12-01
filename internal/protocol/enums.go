@@ -55,13 +55,15 @@ const (
 	// digest 没有任何节点持有 applied 副本（含节点拒收） / 有节点但没有一台满足派发判据。
 	WaitingNotDeployed    WaitingReason = "not_deployed"
 	WaitingNoEligibleNode WaitingReason = "no_eligible_node"
+	// WaitingForPredecessor 同业务并发键的前一条 trace 还没结束（#807 queue）。
+	WaitingForPredecessor WaitingReason = "waiting_for_predecessor"
 )
 
 // Valid 报告等待原因是否在封闭集合里。
 func (w WaitingReason) Valid() bool {
 	switch w {
 	case WaitingForSlot, WaitingRetryBackoff, WaitingForConfig,
-		WaitingNotDeployed, WaitingNoEligibleNode:
+		WaitingNotDeployed, WaitingNoEligibleNode, WaitingForPredecessor:
 		return true
 	}
 	return false
@@ -202,6 +204,9 @@ const (
 	ReasonCapabilityDisabled = "capability_disabled"
 	// ReasonNoMatch 是「target 声明了 match.types，本次事件 type 不在里面」（#513 A1）。
 	ReasonNoMatch = "no_match"
+	// ReasonConcurrencyActive 是同业务并发键已有在飞执行（#807 skip）：事件照收，
+	// 这次不建任务，不是失败。
+	ReasonConcurrencyActive = "concurrency_active"
 
 	ReasonMaxHops = "max_hops"
 	ReasonBudget  = "budget"
@@ -228,6 +233,7 @@ var pruneReasons = []string{
 	ReasonParamMissing,
 	ReasonCapabilityDisabled,
 	ReasonNoMatch,
+	ReasonConcurrencyActive,
 	ReasonMaxHops,
 	ReasonBudget,
 }
@@ -329,12 +335,14 @@ const (
 	CancelReasonAbandonedByUser CancelReason = "abandoned_by_user"
 	// CancelReasonInfra 是中枢侧的放弃（节点失联 / 租约丢失 / 重试顶替旧 attempt）。
 	CancelReasonInfra CancelReason = "abandoned"
+	// CancelReasonSuperseded 是同业务并发键的新一轮顶替了在飞执行（#807 cancel_in_progress）。
+	CancelReasonSuperseded CancelReason = "superseded"
 )
 
 // Valid 报告取消原因是否在封闭集合里。
 func (c CancelReason) Valid() bool {
 	switch c {
-	case CancelReasonUser, CancelReasonAbandonedByUser, CancelReasonInfra:
+	case CancelReasonUser, CancelReasonAbandonedByUser, CancelReasonInfra, CancelReasonSuperseded:
 		return true
 	}
 	return false
