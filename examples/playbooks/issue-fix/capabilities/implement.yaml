@@ -130,8 +130,9 @@ spec:
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
         git -C "$repo_dir" fetch --prune origin
-        git -C "$repo_dir" worktree add -b "pi-subagent/issue-$issue-r$round" "$wt" "origin/$BASE_BRANCH"
+        git -C "$repo_dir" worktree add --detach "$wt" "origin/$BASE_BRANCH"
         cd "$wt"
+        git switch -C "pi-subagent/issue-$issue-r$round"
 
         set +e
         ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
