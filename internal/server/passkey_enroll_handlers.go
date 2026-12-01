@@ -14,6 +14,7 @@ import (
 type passkeyEnrollHandler struct {
 	mgr *auth.PasskeyEnrollManager
 	db  *store.DB
+	rl  *rateLimiters
 }
 
 // ---------- DTO ----------
@@ -105,7 +106,7 @@ func (h *passkeyEnrollHandler) create(w http.ResponseWriter, r *http.Request) {
 
 // lookup 匿名按 ID 查会话（IP 限速）。
 func (h *passkeyEnrollHandler) lookup(w http.ResponseWriter, r *http.Request, id string) {
-	if rateLimited(w, rlEnrollLookup, clientIP(r)) {
+	if rateLimited(w, h.rl.enrollLookup, clientIP(r)) {
 		return
 	}
 	s, err := h.mgr.GetByID(id)
@@ -123,7 +124,7 @@ func (h *passkeyEnrollHandler) lookup(w http.ResponseWriter, r *http.Request, id
 
 // byCode 匿名按短码查会话（IP 限速 10/min）。
 func (h *passkeyEnrollHandler) byCode(w http.ResponseWriter, r *http.Request) {
-	if rateLimited(w, rlEnrollLookup, clientIP(r)) {
+	if rateLimited(w, h.rl.enrollLookup, clientIP(r)) {
 		return
 	}
 	code := r.URL.Query().Get("code")
@@ -146,7 +147,7 @@ func (h *passkeyEnrollHandler) byCode(w http.ResponseWriter, r *http.Request) {
 
 // knock 新设备敲门（匿名，IP 限速）：pending→requested，返回 secret。
 func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id string) {
-	if rateLimited(w, rlEnrollKnock, clientIP(r)) {
+	if rateLimited(w, h.rl.enrollKnock, clientIP(r)) {
 		return
 	}
 	var req enrollRequestReq
@@ -266,7 +267,7 @@ func (h *passkeyEnrollHandler) deny(w http.ResponseWriter, r *http.Request, id s
 // 因此先从 query/单独 body 取 registrationToken 和 name，然后让 FinishRegistration 读 body。
 // 实际上 complete 的 body 就是裸 attestation JSON，registrationToken 和 name 从 query 取。
 func (h *passkeyEnrollHandler) complete(w http.ResponseWriter, r *http.Request, id string) {
-	if rateLimited(w, rlEnrollComplete, clientIP(r)) {
+	if rateLimited(w, h.rl.enrollComplete, clientIP(r)) {
 		return
 	}
 	regToken := r.URL.Query().Get("registrationToken")
@@ -343,7 +344,7 @@ func (h *passkeyEnrollHandler) cancel(w http.ResponseWriter, r *http.Request, id
 
 // qr 渲染 ASCII 二维码（匿名，IP 限速）。
 func (h *passkeyEnrollHandler) qr(w http.ResponseWriter, r *http.Request, id string) {
-	if rateLimited(w, rlQR, clientIP(r)) {
+	if rateLimited(w, h.rl.qr, clientIP(r)) {
 		return
 	}
 	s, err := h.mgr.GetByID(id)

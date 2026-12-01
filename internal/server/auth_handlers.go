@@ -16,6 +16,7 @@ import (
 type authHandler struct {
 	svc *auth.Service
 	db  *store.DB
+	rl  *rateLimiters
 }
 
 type usernameReq struct {
@@ -63,7 +64,7 @@ func (h *authHandler) registerOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 注册两跳共用 IP 维（分钟 + 小时）：只挂分钟档时慢速刷永远打不到上限（#618）。
-	if rateLimitedWebAuthnRegister(w, r) {
+	if h.rateLimitedWebAuthnRegister(w, r) {
 		return
 	}
 	if !h.registrationGate(w, r) {
@@ -96,7 +97,7 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 注册两跳共用 IP 维（分钟 + 小时）：只挂分钟档时慢速刷永远打不到上限（#618）。
-	if rateLimitedWebAuthnRegister(w, r) {
+	if h.rateLimitedWebAuthnRegister(w, r) {
 		return
 	}
 	if !h.registrationGate(w, r) {
@@ -140,7 +141,7 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 匿名端点：IP 维限流先于读 body（#618：这一跳曾是零限流的用户名枚举面）。
-	if rateLimited(w, rlWebAuthnLoginIP, clientIP(r)) {
+	if rateLimited(w, h.rl.webAuthnLoginIP, clientIP(r)) {
 		return
 	}
 	var req usernameReq
@@ -160,7 +161,7 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 		}
 		// per-username 维：key 在 ValidateUsername 之后取；只取 username 维 —— IP 维上面已扣过，
 		// 这里再走 rateLimitedWebAuthnLogin 会把同一请求算两票，等于把额度腰斩。
-		if rateLimited(w, rlWebAuthnLoginUser, strings.ToLower(req.Username)) {
+		if rateLimited(w, h.rl.webAuthnLoginUser, strings.ToLower(req.Username)) {
 			return
 		}
 		opts, err = h.svc.BeginLogin(req.Username)
@@ -189,7 +190,7 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 	username := r.URL.Query().Get("username")
 	token := r.URL.Query().Get("token")
 	// 匿名端点：IP 维 + username 维（带用户名时）。IP 维先于读 body。
-	if rateLimitedWebAuthnLogin(w, r, username) {
+	if h.rateLimitedWebAuthnLogin(w, r, username) {
 		return
 	}
 	var (
@@ -648,7 +649,7 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// IP 限速先于读 body：挡住空请求洪泛（不解析 JSON、不打 argon2）。
-	if rateLimited(w, rlPasswordLoginIP, clientIP(r)) {
+	if rateLimited(w, h.rl.passwordLoginIP, clientIP(r)) {
 		return
 	}
 	var req struct {
@@ -664,7 +665,7 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// per-username 限流：key 小写，大小写变体不能换额度。
-	if rateLimited(w, rlPasswordLoginUser, strings.ToLower(req.Username)) {
+	if rateLimited(w, h.rl.passwordLoginUser, strings.ToLower(req.Username)) {
 		return
 	}
 	sessID, err := h.svc.LoginWithPassword(req.Username, req.Password, auth.DeviceNameFromUA(r.UserAgent()))
@@ -698,7 +699,7 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// IP 限速先于读 body：挡住空请求洪泛（不解析 JSON、不打 argon2）。
-	if rateLimited(w, rlPasswordRegisterIP, clientIP(r)) {
+	if rateLimited(w, h.rl.passwordRegister, clientIP(r)) {
 		return
 	}
 	if !h.registrationGate(w, r) {
@@ -841,7 +842,7 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// IP 限速先于读 body，挡住空请求洪泛。
-	if rateLimited(w, rlRecoveryLoginIP, clientIP(r)) {
+	if rateLimited(w, h.rl.recoveryLoginIP, clientIP(r)) {
 		return
 	}
 	var req struct {
@@ -857,7 +858,7 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// per-username 防分布式撞库；key 小写，避免大小写变体绕过。
-	if rateLimited(w, rlRecoveryLoginUser, strings.ToLower(req.Username)) {
+	if rateLimited(w, h.rl.recoveryLoginUser, strings.ToLower(req.Username)) {
 		return
 	}
 	sessID, err := h.svc.LoginWithRecoveryCode(req.Username, req.Code, auth.DeviceNameFromUA(r.UserAgent()))

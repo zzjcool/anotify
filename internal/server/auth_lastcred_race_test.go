@@ -53,7 +53,7 @@ func newLastCredEnv(t *testing.T) *lastCredEnv {
 		t.Fatalf("create session: %v", err)
 	}
 
-	authH := &authHandler{svc: svc, db: db}
+	authH := &authHandler{svc: svc, db: db, rl: newRateLimiters(Config{})}
 	sessMW := svc.Sessions().Middleware
 	mux := http.NewServeMux()
 	mux.Handle("/v1/auth/passkeys/", noStore(sessMW(http.HandlerFunc(authH.passkeysItem))))

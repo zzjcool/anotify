@@ -20,14 +20,11 @@ type recoveryTestEnv struct {
 	userID   string
 	username string
 	cookie   *http.Cookie
+	rl       *rateLimiters
 }
 
 func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 	t.Helper()
-	// 重置全局限速器（防止跨用例污染）
-	rlRecoveryLoginIP = newFixedWindow(rlRecoveryLoginIPPerMin, time.Minute)
-	rlRecoveryLoginUser = newFixedWindow(rlRecoveryLoginUserPerMin, time.Minute)
-
 	db, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -53,7 +50,8 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 		t.Fatalf("create session: %v", err)
 	}
 
-	authH := &authHandler{svc: svc, db: db}
+	lims := newRateLimiters(Config{})
+	authH := &authHandler{svc: svc, db: db, rl: lims}
 	sessMW := svc.Sessions().Middleware
 	mux := http.NewServeMux()
 	mux.Handle("/v1/auth/me", noStore(sessMW(http.HandlerFunc(authH.me))))
@@ -64,7 +62,7 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 	mux.Handle("/v1/auth/", noStore(http.HandlerFunc(authH.ServeHTTP)))
 
 	return &recoveryTestEnv{
-		mux: mux, db: db, svc: svc, userID: uid, username: "recuser",
+		mux: mux, db: db, svc: svc, userID: uid, username: "recuser", rl: lims,
 		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
 	}
 }
@@ -179,8 +177,8 @@ func TestRecovery_HTTP_BadLogin(t *testing.T) {
 // TestRecovery_HTTP_LoginRateLimitIP 同一 IP 超限 → 429。
 func TestRecovery_HTTP_LoginRateLimitIP(t *testing.T) {
 	env := newRecoveryTestEnv(t)
-	rlRecoveryLoginIP = newFixedWindow(3, time.Minute)
-	rlRecoveryLoginUser = newFixedWindow(100, time.Minute) // 放宽 user 维，只测 IP
+	env.rl.recoveryLoginIP = newFixedWindow(3, time.Minute)
+	env.rl.recoveryLoginUser = newFixedWindow(100, time.Minute) // 放宽 user 维，只测 IP
 
 	body := map[string]string{"username": env.username, "code": "AAAA-BBBB-CCCC-DDDD"}
 	for i := 0; i < 3; i++ {
@@ -204,8 +202,8 @@ func TestRecovery_HTTP_LoginRateLimitIP(t *testing.T) {
 // TestRecovery_HTTP_LoginRateLimitUser 同一 username（大小写不敏感）超限 → 429。
 func TestRecovery_HTTP_LoginRateLimitUser(t *testing.T) {
 	env := newRecoveryTestEnv(t)
-	rlRecoveryLoginIP = newFixedWindow(100, time.Minute) // 放宽 IP
-	rlRecoveryLoginUser = newFixedWindow(3, time.Minute)
+	env.rl.recoveryLoginIP = newFixedWindow(100, time.Minute) // 放宽 IP
+	env.rl.recoveryLoginUser = newFixedWindow(3, time.Minute)
 
 	for i, user := range []string{env.username, "RecUser", "RECUSER"} {
 		rr := recReq(t, env, "POST", "/v1/auth/recovery/login", map[string]string{

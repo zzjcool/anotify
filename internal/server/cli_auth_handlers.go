@@ -20,6 +20,7 @@ type cliAuthHandler struct {
 	keysV    authn.KeyValidator
 	db       *store.DB
 	staticFS http.FileSystem // 用于 /agent-login.sh 分发
+	rl       *rateLimiters
 }
 
 // ---------- DTO ----------
@@ -72,7 +73,7 @@ func (h *cliAuthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // create 建会话（匿名，IP 限速）。
 func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
-	if rateLimited(w, rlCreate, clientIP(r)) {
+	if rateLimited(w, h.rl.create, clientIP(r)) {
 		return
 	}
 	var req createSessionReq
@@ -127,7 +128,7 @@ func (h *cliAuthHandler) get(w http.ResponseWriter, r *http.Request, id string) 
 // byCode 按短码查会话（需登录，双维限速：uid + IP）。
 func (h *cliAuthHandler) byCode(w http.ResponseWriter, r *http.Request) {
 	uid := auth.UserIDFromContext(r.Context())
-	if rateLimited(w, rlByCode, uid) || rateLimited(w, rlByCodeIP, clientIP(r)) {
+	if rateLimited(w, h.rl.byCode, uid) || rateLimited(w, h.rl.byCodeIP, clientIP(r)) {
 		return
 	}
 	code := r.URL.Query().Get("code")
@@ -249,7 +250,7 @@ func (h *cliAuthHandler) poll(w http.ResponseWriter, r *http.Request, id string)
 
 // qr 渲染 ASCII 二维码（匿名，IP 限速）。
 func (h *cliAuthHandler) qr(w http.ResponseWriter, r *http.Request, id string) {
-	if rateLimited(w, rlQR, clientIP(r)) {
+	if rateLimited(w, h.rl.qr, clientIP(r)) {
 		return
 	}
 	// 先校验会话存在（不泄露 secret，仅 404）

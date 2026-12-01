@@ -39,33 +39,69 @@ const (
 	rlWebAuthnLoginUserPerMin      = 10  // 10/min/username（小写）
 )
 
-var (
-	rlEnrollLookup   = newFixedWindow(rlEnrollLookupPerMin, time.Minute)
-	rlEnrollKnock    = newFixedWindow(rlEnrollKnockPerMin, time.Minute)
-	rlEnrollComplete = newFixedWindow(rlEnrollCompletePerMin, time.Minute)
+// rateLimiters 是一套内存限速器：**每个 app 实例一份**（serverDeps.rl）。
+//
+// 曾经是包级变量，于是测试只能靠「记得重置」活命（resetXxxRateLimits 一堆补丁），
+// 换来的失败形态是「先跑哪个用例决定后跑的结果」——同一包 -shuffle 必现。
+// 收进实例后：生产一个进程一份（语义不变），测试每个 app 一份（天然隔离）。
+type rateLimiters struct {
+	enrollLookup   *fixedWindow
+	enrollKnock    *fixedWindow
+	enrollComplete *fixedWindow
 
-	rlRecoveryLoginIP   = newFixedWindow(rlRecoveryLoginIPPerMin, time.Minute)
-	rlRecoveryLoginUser = newFixedWindow(rlRecoveryLoginUserPerMin, time.Minute)
+	recoveryLoginIP   *fixedWindow
+	recoveryLoginUser *fixedWindow
 
-	// 密码登录的两个维度：IP 维管单机狂刷，username 维管分布式撞库
-	// （换 IP 不换用户名时，只有第二维能拦住）。两维都过才放行。
-	rlPasswordLoginIP   = newFixedWindow(rlPasswordLoginIPPerMin, time.Minute)
-	rlPasswordLoginUser = newFixedWindow(rlPasswordLoginUserPerMin, time.Minute)
+	passwordLoginIP   *fixedWindow
+	passwordLoginUser *fixedWindow
+	passwordRegister  *fixedWindow
 
-	// 密码注册只有 IP 维（见上面的常量注释）。
-	rlPasswordRegisterIP = newFixedWindow(rlPasswordRegisterPerMin, time.Minute)
+	registrationStatusIP *fixedWindow
 
-	rlRegistrationStatusIP   = newFixedWindow(rlRegistrationStatusPerMin, time.Minute)
-	rlWebAuthnRegisterIP     = newFixedWindow(rlWebAuthnRegisterPerMin, time.Minute)
-	rlWebAuthnRegisterIPHour = newFixedWindow(rlWebAuthnRegisterPerIPPerHour, time.Hour)
-	rlWebAuthnLoginIP        = newFixedWindow(rlWebAuthnLoginPerMin, time.Minute)
-	rlWebAuthnLoginUser      = newFixedWindow(rlWebAuthnLoginUserPerMin, time.Minute)
+	webAuthnRegisterIP     *fixedWindow
+	webAuthnRegisterIPHour *fixedWindow
+	webAuthnLoginIP        *fixedWindow
+	webAuthnLoginUser      *fixedWindow
 
-	// hooks 入口是**双维度**限流（见 rateLimitedHook 的注释）。
-	// nil 表示该维度被显式关闭（配置为负数，见 configureHookRateLimit）。
-	rlHookIP    = newFixedWindow(defaultHookRatePerIPPerMin, time.Minute)
-	rlHookToken = newFixedWindow(defaultHookRatePerMin, time.Minute)
-)
+	// nil 表示该维度被显式关闭（配置为负数，见 configureHook）。
+	hookIP    *fixedWindow
+	hookToken *fixedWindow
+
+	create   *fixedWindow
+	byCode   *fixedWindow
+	byCodeIP *fixedWindow
+	qr       *fixedWindow
+}
+
+func newRateLimiters(cfg Config) *rateLimiters {
+	perToken, perIP := cfg.hookRateLimits()
+	rl := &rateLimiters{
+		enrollLookup:   newFixedWindow(rlEnrollLookupPerMin, time.Minute),
+		enrollKnock:    newFixedWindow(rlEnrollKnockPerMin, time.Minute),
+		enrollComplete: newFixedWindow(rlEnrollCompletePerMin, time.Minute),
+
+		recoveryLoginIP:   newFixedWindow(rlRecoveryLoginIPPerMin, time.Minute),
+		recoveryLoginUser: newFixedWindow(rlRecoveryLoginUserPerMin, time.Minute),
+
+		passwordLoginIP:   newFixedWindow(rlPasswordLoginIPPerMin, time.Minute),
+		passwordLoginUser: newFixedWindow(rlPasswordLoginUserPerMin, time.Minute),
+		passwordRegister:  newFixedWindow(rlPasswordRegisterPerMin, time.Minute),
+
+		registrationStatusIP: newFixedWindow(rlRegistrationStatusPerMin, time.Minute),
+
+		webAuthnRegisterIP:     newFixedWindow(rlWebAuthnRegisterPerMin, time.Minute),
+		webAuthnRegisterIPHour: newFixedWindow(rlWebAuthnRegisterPerIPPerHour, time.Hour),
+		webAuthnLoginIP:        newFixedWindow(rlWebAuthnLoginPerMin, time.Minute),
+		webAuthnLoginUser:      newFixedWindow(rlWebAuthnLoginUserPerMin, time.Minute),
+
+		create:   newFixedWindow(rlCreatePerMin, time.Minute),
+		byCode:   newFixedWindow(rlByCodePerMin, time.Minute),
+		byCodeIP: newFixedWindow(rlByCodeIPPerMin, time.Minute),
+		qr:       newFixedWindow(rlQRPerMin, time.Minute),
+	}
+	rl.configureHook(perToken, perIP)
+	return rl
+}
 
 // /v1/hooks/{token} 的默认限流额度（每分钟），可被 env 覆盖（见 Config.hookRateLimits）。
 //
@@ -77,7 +113,7 @@ const (
 	defaultHookRatePerIPPerMin = 1200 // 每 IP 每分钟（20 RPS）
 )
 
-// configureHookRateLimit 按配置重建 hooks 入口的两个限速器。
+// configureHook 按配置重建 hooks 入口的两个限速器。
 //
 // 由 NewApp（mux 接线）在启动时调用一次，测试直接调用来摆布局部额度。
 // 传 <=0 表示**关闭该维度**（把对应包级变量置 nil，rateLimitedHook 会跳过它）——
@@ -86,9 +122,9 @@ const (
 // ⚠️ 接线约定：参数必须来自 Config.hookRateLimits()（它负责把 0/未填归宿成默认值），
 // 不要直接传 Config.HookRatePerMin 原值 —— 未经 FromEnv 构造的 Config 字段是零值，
 // 直接传会把两个维度一起关掉（把唯一的匿名写入口敞开）。
-func configureHookRateLimit(perToken, perIP int) {
-	rlHookToken = hookWindowOrNil(perToken, "token", "ANOTIFY_HOOK_RATE_PER_MIN")
-	rlHookIP = hookWindowOrNil(perIP, "ip", "ANOTIFY_HOOK_RATE_PER_IP_PER_MIN")
+func (rl *rateLimiters) configureHook(perToken, perIP int) {
+	rl.hookToken = hookWindowOrNil(perToken, "token", "ANOTIFY_HOOK_RATE_PER_MIN")
+	rl.hookIP = hookWindowOrNil(perIP, "ip", "ANOTIFY_HOOK_RATE_PER_IP_PER_MIN")
 }
 
 // hookWindowOrNil 把额度换算成限速器；<=0 → nil（该维度关闭）。
@@ -121,6 +157,8 @@ type fixedWindow struct {
 	window  time.Duration
 	limit   int
 	buckets map[string]*rlBucket
+	// now 可替换：时间类用例注入假时钟就不用 sleep 赌（生产 = time.Now）。
+	now func() time.Time
 }
 
 type rlBucket struct {
@@ -133,6 +171,7 @@ func newFixedWindow(limit int, window time.Duration) *fixedWindow {
 		window:  window,
 		limit:   limit,
 		buckets: make(map[string]*rlBucket),
+		now:     time.Now,
 	}
 }
 
@@ -144,7 +183,7 @@ func newFixedWindow(limit int, window time.Duration) *fixedWindow {
 func (rl *fixedWindow) allowWithRetry(key string) (ok bool, retryAfter time.Duration) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
-	now := time.Now()
+	now := rl.now()
 	b, exists := rl.buckets[key]
 	if !exists || now.Sub(b.windowAt) >= rl.window {
 		// 新窗口
@@ -169,14 +208,6 @@ func (rl *fixedWindow) pruneLocked(now time.Time) {
 		}
 	}
 }
-
-// 全局限速器实例（进程级）。
-var (
-	rlCreate   = newFixedWindow(rlCreatePerMin, time.Minute)
-	rlByCode   = newFixedWindow(rlByCodePerMin, time.Minute)
-	rlByCodeIP = newFixedWindow(rlByCodeIPPerMin, time.Minute)
-	rlQR       = newFixedWindow(rlQRPerMin, time.Minute)
-)
 
 // pollGuard 按 sessionId 记录上次 poll 时间，保证最小间隔。
 type pollGuard struct {
@@ -274,43 +305,43 @@ var anonAuthRouteLimits = []anonAuthRouteLimit{
 
 // rateLimitedWebAuthnRegister 是匿名 Passkey 注册两跳共用的闸门：IP 维（分钟 + 小时）。
 // 两跳都得闸：只闸 options 能反复打 finish 撞 argon2/恢复码，只闸 finish 则 challenge 表照样能被灌。
-func rateLimitedWebAuthnRegister(w http.ResponseWriter, r *http.Request) bool {
-	if rateLimited(w, rlWebAuthnRegisterIP, clientIP(r)) {
+func (h *authHandler) rateLimitedWebAuthnRegister(w http.ResponseWriter, r *http.Request) bool {
+	if rateLimited(w, h.rl.webAuthnRegisterIP, clientIP(r)) {
 		return true
 	}
-	return rateLimited(w, rlWebAuthnRegisterIPHour, clientIP(r))
+	return rateLimited(w, h.rl.webAuthnRegisterIPHour, clientIP(r))
 }
 
 // rateLimitedWebAuthnLogin 是匿名 Passkey 登录两跳共用的闸门：IP 维 + username 维。
 // username 为空（discoverable）时只走 IP 维；key 统一小写，大小写变体不能换额度。
-func rateLimitedWebAuthnLogin(w http.ResponseWriter, r *http.Request, username string) bool {
-	if rateLimited(w, rlWebAuthnLoginIP, clientIP(r)) {
+func (h *authHandler) rateLimitedWebAuthnLogin(w http.ResponseWriter, r *http.Request, username string) bool {
+	if rateLimited(w, h.rl.webAuthnLoginIP, clientIP(r)) {
 		return true
 	}
 	if username == "" {
 		return false
 	}
-	return rateLimited(w, rlWebAuthnLoginUser, strings.ToLower(username))
+	return rateLimited(w, h.rl.webAuthnLoginUser, strings.ToLower(username))
 }
 
 // rateLimitedHook 是 POST /v1/hooks/{token} 的双维度限流入口：先 IP 维，再 token 维。
 // 先判 IP 是因为 token 可轮换（「换 token 即绕过」是老实现的洞），且 IP 额度比 token 宽
 // 一倍，正常多源同 IP 不会被误伤；反过来先判 token 没有额外收益。
-func rateLimitedHook(w http.ResponseWriter, r *http.Request) bool {
+func rateLimitedHook(w http.ResponseWriter, r *http.Request, rl *rateLimiters) bool {
 	// IP 维：强度取决于 trustProxyHeaders（见 clientIP）；开了 ANOTIFY_TRUST_PROXY 而没有
 	// 会覆写该头的反代时假 IP 能绕过，此时真正的防线是下面的 token 维 —— 两维并存正是为此。
-	if rlHookIP != nil {
-		if ok, retryAfter := rlHookIP.allowWithRetry(clientIP(r)); !ok {
-			writeRateLimited(w, "hook:ip", retryAfter, rlHookIP.window)
+	if rl.hookIP != nil {
+		if ok, retryAfter := rl.hookIP.allowWithRetry(clientIP(r)); !ok {
+			writeRateLimited(w, "hook:ip", retryAfter, rl.hookIP.window)
 			return true
 		}
 	}
-	if rlHookToken != nil {
+	if rl.hookToken != nil {
 		// token 为空时不占用 token 维额度（否则所有空 token 请求共用一个桶，
 		// 会被一个乱扫把后面正常的 404 也变成 429）。
 		if token := r.PathValue("token"); token != "" {
-			if ok, retryAfter := rlHookToken.allowWithRetry(token); !ok {
-				writeRateLimited(w, "hook:token", retryAfter, rlHookToken.window)
+			if ok, retryAfter := rl.hookToken.allowWithRetry(token); !ok {
+				writeRateLimited(w, "hook:token", retryAfter, rl.hookToken.window)
 				return true
 			}
 		}
@@ -333,7 +364,7 @@ func writeRateLimited(w http.ResponseWriter, scope string, retryAfter, window ti
 
 // retryAfterSeconds 把窗口剩余时长换算成 Retry-After 秒，并夹到 [1, 窗口长度]。
 // 向上取整：剩余 0.2s 也要让调用方至少等 1s，否则立刻重试只会再吃一次 429。
-// 上界是窗口长度而不是写死的 60（#618）：rlWebAuthnRegisterIPHour 是第一个 time.Hour
+// 上界是窗口长度而不是写死的 60（#618）：h.rl.webAuthnRegisterIPHour 是第一个 time.Hour
 // 窗口，写死 60 会把「还要等 3599s」说成「等 60s」，客户端就 60s 一轮地吃 429。
 func retryAfterSeconds(d, window time.Duration) int {
 	secs := int(math.Ceil(d.Seconds()))

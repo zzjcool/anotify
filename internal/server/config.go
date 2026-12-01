@@ -87,7 +87,7 @@ func hookRateOrDefault(v, def int) int {
 //
 // 语义（契约 §2.2）：
 //   - 未设置 / 空 / "0" / 非法值 → def（宁愿用默认，也不能因为写错一个 env 把防线关掉）；
-//   - 负数（如 "-1"）或 "off"/"false"/"disable" → 负数（关闭该维度，由 configureHookRateLimit 打 WARN）；
+//   - 负数（如 "-1"）或 "off"/"false"/"disable" → 负数（关闭该维度，由 newRateLimiters 打 WARN）；
 //   - 正数 → 原值。
 func hookRateFromEnv(key string, def int) int {
 	raw := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
