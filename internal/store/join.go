@@ -169,7 +169,7 @@ func (d *DB) JoinMembers(ctx context.Context, parentTaskID string, limit int) ([
 		        COALESCE(c.summary, ''), COALESCE(c.error, ''), COALESCE(c.artifacts, '[]')
 		   FROM task_join_members m LEFT JOIN tasks c ON c.id = m.task_id
 		  WHERE m.parent_task_id = ?
-		  ORDER BY m.task_id
+		  ORDER BY m.rowid
 		  LIMIT ?`, parentTaskID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("join members %s: %w", parentTaskID, err)
