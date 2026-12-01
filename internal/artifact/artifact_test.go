@@ -832,6 +832,8 @@ func TestValidateConcurrencyIsolation(t *testing.T) {
 	gitCRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
 	gitWorktreeRun := scriptRun("#!/bin/sh\ngit -C \"$SOURCE_ROOT\" fetch --prune origin\ngit -C \"$SOURCE_ROOT\" worktree add \"$wt\" origin/main\ngit -C \"$SOURCE_ROOT\" worktree remove --force \"$wt\"\n")
 	gitWorktreeRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
+	gitShowRun := scriptRun("#!/bin/sh\ngit -C \"$SOURCE_ROOT\" show origin/main:.anotify/modules.json > \"$tmp\"\ngit -C \"$SOURCE_ROOT\" rev-parse origin/main\n")
+	gitShowRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
 	similarNameRun := scriptRun("#!/bin/sh\necho $SOURCE_ROOT_EXTRA\n")
 	similarNameRun.Env = map[string]EnvValue{"SOURCE_ROOT": envRef("vars.SOURCE_ROOT")}
 	cases := map[string]struct {
@@ -849,6 +851,7 @@ func TestValidateConcurrencyIsolation(t *testing.T) {
 		"只读节点目录（不 cd）+ 并发2":           {Spec{Run: sourceRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
 		"git -C 节点目录 + 并发2":           {Spec{Run: gitCRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
 		"git -C worktree/fetch + 并发2": {Spec{Run: gitWorktreeRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
+		"git -C 只读子命令 + 并发2":           {Spec{Run: gitShowRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
 		"变量名按边界匹配":                    {Spec{Run: similarNameRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
 	}
 	for name, tc := range cases {

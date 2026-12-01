@@ -1865,6 +1865,12 @@ func mentionsShellVar(s string, names map[string]bool) bool {
 	return false
 }
 
+// readOnlyGit 是「在共享检出上执行也不改变其状态」的子命令：不写 index、不建 worktree、
+// 不动 ref，只用对象库作答（`git -C $repo show origin/main:.anotify/modules.json`）。
+var readOnlyGit = map[string]bool{
+	"show": true, "rev-parse": true, "ls-tree": true, "cat-file": true, "log": true, "diff": true,
+}
+
 func isWorkingDirCommand(line string) bool {
 	segments := strings.FieldsFunc(line, func(r rune) bool { return r == ';' || r == '|' || r == '&' })
 	for _, seg := range segments {
@@ -1884,7 +1890,9 @@ func isWorkingDirCommand(line string) bool {
 			return true
 		}
 		if fields[0] == "git" && len(fields) > 1 && fields[1] == "-C" {
-			if len(fields) > 3 && (fields[3] == "worktree" || fields[3] == "fetch") {
+			// worktree / fetch 是隔离脚本的既定用法；show / rev-parse 这类只读子命令
+			// 不碰共享工作区、也不取 index 锁，读基线分支里的文件（如模块清单）是合法用法。
+			if len(fields) > 3 && (fields[3] == "worktree" || fields[3] == "fetch" || readOnlyGit[fields[3]]) {
 				continue
 			}
 			return true

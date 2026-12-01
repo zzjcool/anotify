@@ -58,7 +58,13 @@ spec:
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
-        modules=${MODULES_FILE:-.anotify/modules.json}
+        repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
+        modules_rel=${MODULES_FILE:-.anotify/modules.json}
+        modules="$modules_rel"
+        if [ "${modules#/}" = "$modules" ]; then
+          modules="$art_dir/modules.json"
+          git -C "$repo_dir" show "origin/$BASE_BRANCH:$modules_rel" > "$modules"
+        fi
         verify_file="$art_dir/module-verify.txt"
         : > "$verify_file"
         if [ "$area" = "cross" ]; then
@@ -104,7 +110,6 @@ spec:
 
         "
 
-        repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
         agent=${AGENT_CMD:-pi}
         agent_args=${AGENT_ARGS:--p --no-extensions --mode json}
         verdict="$art_dir/agent-verdict.json"
