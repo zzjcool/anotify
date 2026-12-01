@@ -156,6 +156,30 @@
         "make check-affected-map",
         "make check-e2e-lock"
       ]
+    },
+    {
+      "area": "cross",
+      "agents": "AGENTS.md",
+      "paths": [
+        "internal/store/schema.sql",
+        "internal/store/migrate.go",
+        "internal/server/mux.go",
+        "internal/server/api_deps.go",
+        "api/*.yaml",
+        "scripts/e2e/affected-map.mjs",
+        "scripts/check-comment-density.mjs",
+        "AGENTS.md",
+        ".anotify/modules.json",
+        "go.mod",
+        "go.sum"
+      ],
+      "verify": [
+        "go build ./..."
+      ],
+      "contractPaths": [
+        "AGENTS.md",
+        ".anotify/modules.json"
+      ]
     }
   ]
 }

@@ -59,8 +59,21 @@ spec:
         mkdir -p "$art_dir"
 
         modules=${MODULES_FILE:-.anotify/modules.json}
-        area_agents=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .agents' "$modules")
-        area_verify=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .verify[]?' "$modules")
+        if [ "$area" = "cross" ]; then
+          area_agents="AGENTS.md（仓库级红线）"
+          area_verify=""
+          verify_file="$art_dir/module-verify.txt"
+          : > "$verify_file"
+          for a in $(printf '%s' "$areas" | tr ',' ' '); do
+            doc=$(jq -r --arg a "$a" '.modules[] | select(.area==$a) | .agents' "$modules")
+            if [ -n "$doc" ] && [ "$doc" != "null" ]; then area_agents="$area_agents $doc"; fi
+            jq -r --arg a "$a" '.modules[] | select(.area==$a) | .verify[]?' "$modules" >> "$verify_file"
+          done
+          area_verify=$(cat "$verify_file")
+        else
+          area_agents=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .agents' "$modules")
+          area_verify=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .verify[]?' "$modules")
+        fi
         if [ -n "$area" ] && [ -z "$area_agents" ]; then echo "modules.json 里没有 area=$area" >&2; exit 1; fi
 
         notes_file="$art_dir/issue-comments.json"

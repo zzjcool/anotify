@@ -59,17 +59,29 @@ spec:
         mkdir -p "$art_dir"
 
         modules=${MODULES_FILE:-.anotify/modules.json}
-        area_agents=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .agents' "$modules")
-        area_verify=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .verify[]?' "$modules")
-        common_guards=$(jq -r '.commonGuards[]?' "$modules")
+        verify_file="$art_dir/module-verify.txt"
+        : > "$verify_file"
+        if [ "$area" = "cross" ]; then
+          area_agents="AGENTS.md（仓库级红线）"
+          for a in $(printf '%s' "$areas" | tr ',' ' '); do
+            doc=$(jq -r --arg a "$a" '.modules[] | select(.area==$a) | .agents' "$modules")
+            if [ -n "$doc" ] && [ "$doc" != "null" ]; then area_agents="$area_agents $doc"; fi
+            jq -r --arg a "$a" '.modules[] | select(.area==$a) | .verify[]?' "$modules" >> "$verify_file"
+          done
+          scope_note="这次改动**跨模块**（$areas）：你是全局执行者，可以同时改多个模块与 sharedHotspots，但每个涉及模块的约定都要读、都要守。"
+        else
+          area_agents=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .agents' "$modules")
+          jq -r --arg a "$area" '.modules[] | select(.area==$a) | .verify[]?' "$modules" >> "$verify_file"
+          scope_note="这次改动归在模块 **$area**（全部涉及：$areas；共享热点：$touches_shared）。只改这个模块 paths 里的文件；要动别的模块或 .anotify/modules.json 里的 sharedHotspots，先在裁决里说明理由。"
+        fi
+        jq -r '.commonGuards[]?' "$modules" >> "$verify_file"
+        area_verify=$(cat "$verify_file")
         if [ -z "$area_agents" ]; then echo "modules.json 里没有 area=$area" >&2; exit 1; fi
 
         prompt="你要修复仓库 $repo 的 issue #$issue（第 $round 轮）。
 
-        这次改动归在模块 **$area**（全部涉及的模块：$areas；动到共享热点：$touches_shared）。
-        动手前先读这个模块的约定：$area_agents
-        只改这个模块 paths 里的文件；要动别的模块或 .anotify/modules.json 里的 sharedHotspots，
-        先在裁决里说明理由。
+        $scope_note
+        动手前先读这些约定：$area_agents
 
         硬性要求：
         1. 先 gh issue view $issue --repo $repo 读全文，再读相关代码。

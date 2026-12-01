@@ -156,6 +156,9 @@ spec:
         area=$(jq -r '.area // ""' "$verdict")
         areas=$(jq -r '.areas // ""' "$verdict")
         touches_shared=$(jq -r '.touchesShared // false' "$verdict")
+        if [ -z "$areas" ]; then areas=$area; fi
+        area_count=$(printf '%s' "$areas" | tr ',' '\n' | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')
+        if [ "$touches_shared" = "true" ] || [ "$area_count" -gt 1 ]; then area=cross; fi
         case "$area" in
           ''|*[!a-z0-9-]*) echo "triage 没给可用的 area（得到 \"$area\"）：下游无法注入模块约定" >&2; exit 1 ;;
         esac

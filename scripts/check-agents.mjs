@@ -125,6 +125,9 @@ function check(root, { report }) {
 				if (m.agents && !existsSync(join(root, m.agents)))
 					fail(`.anotify/modules.json 的 area "${m.area}" 指向不存在的 ${m.agents}`);
 			}
+			const def = cfg?.defaultArea;
+			if (!def || typeof def !== "string") fail(".anotify/modules.json 缺少 defaultArea");
+			else if (!byArea.has(def)) fail(`.anotify/modules.json 的 defaultArea "${def}" 没有对应的 modules 条目`);
 			const indexAreas = new Map(rows.map((r) => [r.area.replace(/`/g, ""), r.doc]));
 			for (const [area, doc] of indexAreas) {
 				const m = byArea.get(area);
@@ -266,10 +269,18 @@ function selfTest() {
 		}, 1],
 		["modules.json 与 §0 一致", () => {
 			w(".anotify/modules.json", JSON.stringify({
+				defaultArea: "m",
 				modules: [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }],
 			}));
 			return 0;
 		}, 0],
+		["defaultArea 指向不存在的模块", () => {
+			w(".anotify/modules.json", JSON.stringify({
+				defaultArea: "nope",
+				modules: [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }],
+			}));
+			return 0;
+		}, 1],
 	];
 
 	let bad = 0;
