@@ -33,11 +33,15 @@ export async function quickstartCopy(d) {
     await goto('index', 'namespace=' + ns, lang);
     await page.waitForFunction(() => { const q = document.getElementById('quickstart'); return !!q && q.hidden === false; }, null, { timeout: 15000 });
     assert.equal((await page.locator('#kpi-total').innerText()).trim(), '0', lang + '：空命名空间的 KPI 必须是 0（否则 #quickstart 的显示条件没被验到）');
-    const want = await page.evaluate(() => ({
-      texts: [Anotify.t('index.quickstart.cmd_install'), Anotify.t('index.quickstart.cmd_a')],
-      attrs: Array.from(document.querySelectorAll('#quickstart .copy-btn'), (b) => b.dataset.copyText),
-      copied: Anotify.t('common.copy.copied'),
-    }));
+    const want = await page.evaluate(() => {
+      const base = location.origin;
+      const sub = (s) => String(s).replaceAll('{base}', base);
+      return {
+        texts: [sub(Anotify.t('index.quickstart.cmd_install')), sub(Anotify.t('index.quickstart.cmd_a'))],
+        attrs: Array.from(document.querySelectorAll('#quickstart .copy-btn'), (b) => b.dataset.copyText),
+        copied: Anotify.t('common.copy.copied'),
+      };
+    });
     assert.equal(want.attrs.length, 2, lang + '：#quickstart 必须正好两个复制按钮（实际 ' + want.attrs.length + '）');
     assert.deepEqual(want.attrs, want.texts, lang + '：data-copy-text 必须与 locale 的 index.quickstart.cmd_install / cmd_a 逐字节一致');
     for (const index of [0, 1]) {

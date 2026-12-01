@@ -9,6 +9,7 @@ const NS = '/v1/namespaces/default';
 // #381：登录页默认 tab 跟实例/浏览器状态走（首跑默认落在「注册」），#login-panel 可能
 // 是 hidden。锚点换成两个 tab 都在里面的容器：仍然证「这一页真的渲染了」，不赌默认态。
 const anchors = {admin:'#kpi-messages',capabilities:'[data-cap]',capability:'#cap-name','cli-auth':'#code-input',docs:'#endpoints',events:'#ev-list article',index:'#kpi-total',keys:'#keys-body tr',login:'.auth-tabs',message:'#task-facts',namespace:'#ns-name',namespaces:'#ns-list [data-ns]',node:'#node-slots',nodes:'[data-node]','passkey-enroll':'#code-input',playbook:'#pb-installs',playbooks:'#pb-grid [data-slug]',release:'#rd-gone-panel',security:'#passkey-list',source:'#src-name',
+'404':'.nf-page',orphans:'#orp-list','source-detail':'#src-detail[data-source]',
   // 源只读详情页：渲染成功后才带 data-source（空态/404 不带），所以它是吊吊的事实锤。
   'source-detail':'#src-detail[data-source]',
   sources:'#src-list [data-name]',trace:'#trace-tasks [data-task]'};
@@ -217,7 +218,8 @@ async function resourceStates(d,lang) {
   const listCalls=await d.calls();
   await cap.getByRole('link',{name:await t(d,'caps.detail.btn'),exact:true}).click();
   await d.page.waitForFunction(()=>{const root=document.getElementById('cap-detail');return !!root&&!!root.getAttribute('data-cap');});
-  assert.ok(listCalls.some(c=>c.result?.kind==='CapabilityList'&&c.result.items.length),'列表来自真实 CapabilityList');
+  assert.ok(listCalls.some(c=>/\/capabilities(\?|$)/.test(c.url)&&c.httpStatus===200),'列表来自真实 CapabilityList');
+  assert.ok(await d.page.locator('[data-cap]').count()>0,'CapabilityList 渲染出了行');
   assert.ok((await d.calls()).some(c=>c.httpStatus===200&&c.result?.kind==='Capability'),'详情页自己 GET 这个能力（不是拿列表行当详情）');
   await hasText(d,'[data-sec="conditions"]','caps.cond.title');await hasText(d,'[data-sec="nodes"]','caps.nodes.title');
   await d.goto('node',query('node',f),lang);

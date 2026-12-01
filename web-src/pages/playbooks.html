@@ -518,7 +518,7 @@
         const first = await fetchPlaybookPage("");
         PB_ROWS = first.items; PB_CURSOR = first.cursor; PB_MORE = !!first.cursor; PB_PAGES = 1;
         renderGrid();
-        PB_PAGES = await A.replayPages(state.get("pages"), loadMore);
+        PB_PAGES = await Anotify.replayPages(state.get("pages"), loadMore);
         state.set("pages", String(PB_PAGES));
         $("pb-state").replaceChildren();
       } catch (error) {

@@ -15,7 +15,7 @@ export const VIEWPORTS = Object.freeze({ desktop: Object.freeze({ width: 1440, h
 // 2 主题 × 2 视口的固定矩阵，加一个键就把整座矩阵乘大一半。内容档只用于
 // 「#384 主内容不用横滚」的专项用例（tablet / desktop 两种 kind）。
 export const TABLET_VIEW = Object.freeze({ width: 768, height: 1024 });
-export const STANDALONE = Object.freeze(["cli-auth", "passkey-enroll"]);
+export const STANDALONE = Object.freeze(["404", "cli-auth", "passkey-enroll"]);
 export const PREVIEW_BANNER = "前端预览 · 数据均为 mock（接口未真正调用）";
 // Batches keep every matrix case inside the fixed 55s outer budget.
 // 末段用 PAGES.length（不是写死的 21）：新增页面只登记 PAGES 就会自动进矩阵，
@@ -27,6 +27,7 @@ export const KEY_PAGES = Object.freeze(["index","capabilities","playbooks","secu
 // 可能真的是 hidden（0×0）。锚点改成**两个 tab 都一定看得见**的容器：仍然证「这一页真的
 // 渲染了」，而不是在默认态上赌一把。
 export const ANCHORS = Object.freeze({
+  "404": ".nf-page",
   admin: "#kpi-messages", capabilities: "[data-cap]", capability: "#cap-name", "cli-auth": "#code-input", docs: "#endpoints",
   events: "#ev-list article", index: "#kpi-total", keys: "#keys-body tr", login: ".auth-tabs",
   message: "#task-facts", namespace: "#ns-name", namespaces: "#ns-list [data-ns]", node: "#node-slots", nodes: "[data-node]", "passkey-enroll": "#code-input",

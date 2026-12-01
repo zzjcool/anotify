@@ -303,6 +303,11 @@
       "M12 17h.01",
     ];
     const ICON_SEARCH = ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.35-4.35"];
+    const ICON_UNLINK = [
+      "M9 17H7A5 5 0 0 1 7 7h2",
+      "M15 7h2a5 5 0 0 1 0 10h-2",
+      "M8 12h8",
+    ];
     function stateNode(opts) {
       const box = el("div", { class: "empty msg-state " + (opts.tone || "") + (opts.compact ? " is-compact" : ""), role: opts.tone === "is-error" ? "alert" : "status" });
       box.append(el("span", { class: "msg-state-mark", "aria-hidden": "true" }, icon(opts.icon || ICON_ALERT, "msg-state-icon")));

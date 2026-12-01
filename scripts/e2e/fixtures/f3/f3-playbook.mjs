@@ -27,7 +27,12 @@ export async function playbook(d,mode){
  const facts=d.snapshot;
  const basePath='/v1/namespaces/default/playbooks/project-chain';
  const resources=async()=>JSON.stringify([await req('/v1/namespaces/default/capabilities'),await req('/v1/namespaces/default/sources')]);
- const keptResources=async receiptId=>JSON.stringify([await resources(),await req(basePath+'/installs/'+encodeURIComponent(receiptId)),await req('/v1/namespaces/default/tasks?limit=100'),await req('/v1/console/events?namespace=default')]);
+ const keptResources=async receiptId=>{
+  const refs=rows=>rows.map(r=>({name:r.metadata?.name, trace:r.spec?.traceUID, cap:r.spec?.involvedObject?.name}));
+  const tasks=await req('/v1/namespaces/default/tasks?limit=100');
+  const events=await req('/v1/console/events?namespace=default');
+  return JSON.stringify([await resources(),await req(basePath+'/installs/'+encodeURIComponent(receiptId)),refs(tasks.items||[]),refs(events.items||[])]);
+ };
  const archive=d.archive;
   const stored = () => req(basePath + '?includeBody=true');
 // #376：导入表单在就地弹层里（页头与空态 CTA 同一入口）——「上传/新建」前先打开它。

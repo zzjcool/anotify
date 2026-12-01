@@ -650,7 +650,7 @@ async function sidebarNavFit(c) {
       await settle(1280, height);
       const state = await audit();
       assert.equal(state.adminHidden, true, "member 1280×" + height + ": the admin group stays hidden");
-      assert.equal(state.links.length, 10, "member 1280×" + height + ": exactly the 10 primary links, no admin entry");
+      assert.equal(state.links.length, 11, "member 1280×" + height + ": exactly the 11 primary links (incl. orphans), no admin entry");
       assertFit(state, "member 1280×" + height, { minLinks: 10, scrolls: height === 700 });
       memberHeights.push({ height, links: state.links.length });
     }
