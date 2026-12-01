@@ -851,7 +851,7 @@ func TestValidateConcurrencyIsolation(t *testing.T) {
 		"只读节点目录（不 cd）+ 并发2":           {Spec{Run: sourceRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
 		"git -C 节点目录 + 并发2":           {Spec{Run: gitCRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, CodeConcurrencyInvalid},
 		"git -C worktree/fetch + 并发2": {Spec{Run: gitWorktreeRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
-		"git -C 只读子命令 + 并发2":           {Spec{Run: gitShowRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
+		"git -C 只读子命令 + 并发2":          {Spec{Run: gitShowRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
 		"变量名按边界匹配":                    {Spec{Run: similarNameRun, Concurrency: Concurrency{MaxPerNode: perNode(2)}}, ""},
 	}
 	for name, tc := range cases {
