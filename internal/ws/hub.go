@@ -166,8 +166,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := &Session{hub: h, conn: conn}
-	// hello 带节点全部已部署能力（HelloFrame.Capabilities），随部署规模增长；库默认 32 KiB
-	// 在 18 个能力时就超了（#600 实测 handshake 永远失败、节点连不上），与正式会话同口径。
+	// 库默认 32 KiB 在 18 个已部署能力时就超了（#600），与正式会话同口径。
 	conn.SetReadLimit(protocol.FrameSoftLimit)
 	if err := h.handshake(r.Context(), sess); err != nil {
 		code, reason := handshakeClose(err)
