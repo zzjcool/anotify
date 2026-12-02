@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -53,5 +54,16 @@ func testSelfCheck(t *testing.T, binary string, valid bool) {
 		if err != nil || string(got) != "old" || ack.OK || *restarted {
 			t.Fatalf("invalid executable replaced target: %q, %v, %+v", got, err, ack)
 		}
+	}
+}
+
+// TestUpgradeBudgetCoversSlowLink：8 MB 二进制在 64 KiB/s 链路上要约 2 分钟，整包 30s 必败
+// （#600 实测 download_failed）；预算按最低速率推导，且不低于建连上限。
+func TestUpgradeBudgetCoversSlowLink(t *testing.T) {
+	if b := upgradeBudget(); b < time.Duration(8<<20/protocol.MinArtifactTransferRate)*time.Second {
+		t.Fatalf("upgradeBudget = %v，不够 8 MB 在最低速率下传完", b)
+	}
+	if b := upgradeBudget(); b < UpgradeTimeout {
+		t.Fatalf("upgradeBudget = %v，低于建连上限 %v", b, UpgradeTimeout)
 	}
 }
