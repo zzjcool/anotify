@@ -37,7 +37,7 @@ import (
 // maxUpgradeBytes 是下载二进制的安全上限（15 MB 量级 + 余量）。
 const maxUpgradeBytes int64 = 200 << 20
 
-// UpgradeTimeout 是建连 + 等响应头的上限；body 的上限另按最低速率推导（见 download）。
+// UpgradeTimeout 是建连 + 等响应头的上限；body 预算见 upgradeBudget。
 const UpgradeTimeout = 30 * time.Second
 
 // Drainer 是升级/退出前注入的 drain 入口（runner 实现）。三个方法都在接口里，是因为运维帧
@@ -53,14 +53,13 @@ type Drainer interface {
 
 // UpgradeConfig 是自我升级的注入点（测试用临时可执行文件 + httptest，不碰宿主）。
 type UpgradeConfig struct {
-	// ServerURL 是中枢地址（ws:// / wss://；下载走 http:// / https://）。
+	// ServerURL 是中枢地址（ws:// / wss://）。
 	ServerURL string
 	// NodeToken 是节点身份令牌（Authorization: Bearer）。
 	NodeToken string
 	// TargetPath 是要替换的可执行文件；空 = 当前进程的 os.Executable()。
 	TargetPath string
-	// HTTP 是可注入的下载客户端（测试用）。
-	HTTP *http.Client
+	HTTP       *http.Client
 	// DrainTimeout 是升级前停止授权/等进程组回收的上限（默认 30s）。
 	DrainTimeout time.Duration
 }
@@ -380,7 +379,6 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.U
 		return fail(protocol.UpgradeErrDownloadFailed, fmt.Sprintf("替换 %s: %v", target, err))
 	}
 	keep = true
-	// 4) 替换后再核一遍：盘上的确实是刚校验过的那份（大小 + 内容摘要）。
 	if err := verifyFile(target, sha); err != nil {
 		a.cancelDrain("替换后自检失败")
 		return fail(protocol.UpgradeErrBadSHA, fmt.Sprintf("替换后自检失败: %v", err))
@@ -397,8 +395,7 @@ func (a *Agent) cancelDrain(reason string) {
 	}
 }
 
-// upgradeBinaryBytes 是节点二进制的预期尺寸上限（当前约 8 MB，留一倍余量）；预算按它而不是按
-// maxUpgradeBytes 推导，否则 200 MB / 64 KiB/s 会给出一个毫无意义的 53 分钟。
+// upgradeBinaryBytes 是节点二进制的预期尺寸上限（当前约 8 MB，留一倍余量）。
 const upgradeBinaryBytes int64 = 16 << 20
 
 func upgradeBudget() time.Duration {
@@ -411,8 +408,7 @@ func upgradeBudget() time.Duration {
 
 // download 把 endpoint 的字节流写进 tmp，返回实际 sha256（64 位 hex）。
 func (a *Agent) download(ctx context.Context, endpoint string, dst *os.File) (string, error) {
-	// 整包 30s 在慢链路上必败：8 MB 二进制在 75 KB/s 的反代链路上要约 110s（#600 实测
-	// download_failed）。body 上限按产物上传同一口径（MinArtifactTransferRate）推导。
+	// 整包 30s 在慢链路上必败（#600：8 MB 二进制在 75 KB/s 上要约 110s），按最低速率推导。
 	budget := upgradeBudget()
 	reqCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
