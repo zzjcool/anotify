@@ -71,6 +71,10 @@ func (a *playbookAPI) list(w http.ResponseWriter, r *http.Request) {
 		writePlaybookAPIError(w, err)
 		return
 	}
+	if err := rejectUnknownQuery(r, "includeBody", "limit", "continue"); err != nil {
+		writePlaybookAPIError(w, err)
+		return
+	}
 	limit, err := pageLimit(r)
 	if err != nil {
 		writePlaybookAPIError(w, err)
@@ -146,6 +150,10 @@ func (a *playbookAPI) listInstalls(w http.ResponseWriter, r *http.Request) {
 		writePlaybookAPIError(w, err)
 		return
 	}
+	if err := rejectUnknownQuery(r, "include"); err != nil {
+		writePlaybookAPIError(w, err)
+		return
+	}
 	row, err := a.row(r, ns)
 	if err != nil {
 		writePlaybookAPIError(w, err)
@@ -180,6 +188,10 @@ func (a *playbookAPI) listInstalls(w http.ResponseWriter, r *http.Request) {
 func (a *playbookAPI) listVersions(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
+		writePlaybookAPIError(w, err)
+		return
+	}
+	if err := rejectUnknownQuery(r); err != nil {
 		writePlaybookAPIError(w, err)
 		return
 	}

@@ -2346,10 +2346,10 @@ type bareMountEntry struct {
 func bareMountSpec() []bareMountEntry {
 	return []bareMountEntry{
 		{
-			// #576：/v1 下**未注册**路径的兜底 —— 回 404 Status，不是站点 404 页。
-			// 它不承载任何 spec operation（命中它的恰恰是 spec 里没有的路径），所以只写 Reason。
+			// #576 / #600：/v1 下未注册路径的兜底 —— 404 Status；路径存在而方法不对时 405 + Allow。
+			// 它不承载任何 spec operation（命中它的恰恰是 spec 里没有的路径/方法），所以只写 Reason。
 			Pattern: "/v1/",
-			Reason:  "未注册 API 路径的兜底：404 Status（/v1 不能落到静态兜底回 HTML）",
+			Reason:  "未注册 API 路径/方法的兜底：404 / 405 Status（不能落到静态兜底回 HTML 或纯文本）",
 		},
 		{
 			Pattern:     "/v1/auth/",

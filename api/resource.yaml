@@ -28,6 +28,12 @@ info:
     `metadata` / `spec` / `status` 五键；列表恒有 `items`（空为 `[]`）与 `metadata`。
     `status` 只读、从事实派生；写请求带非空 `status` → 400 `status_not_writable`。
     CAS 只走 `metadata.resourceVersion`（PUT/PATCH 在 body，DELETE 在 `?resourceVersion=`）。
+
+    query 参数是**封闭集合**（#600）：列表 operation 的 `parameters` 就是它接受的全部参数，
+    未声明的参数一律 400 `unknown_field`（`message` 指出第一个未知名字），
+    不静默忽略 —— 静默忽略会让写错的筛选条件拿到**未过滤的全量**，客户端还以为筛过了。
+    未知的**路径**与方法由 mux 统一收口：`/v1` 下未注册 → 404 `NotFound`，路径存在但方法
+    不对 → 405 `MethodNotAllowed` + `Allow`（都是 Status 信封 + `no-store`）。
 servers:
   - url: /
     description: "路径自身已含 `/v1`，此处不再加前缀（否则会拼出 `/v1/v1/…`）"
@@ -96,6 +102,10 @@ paths:
           `spec.lifecycle.onFailure` / `spec.concurrency`）形状不对 → 该字段自己的码
           （`env_invalid` / `requires_invalid` / `BadRequest` / `concurrency_invalid`），
           `causes[0].field` 指到出错的子键（如 `spec.run.env.JOBS`）。
+
+        命名空间不存在 → 404 `NotFound`（与同文件的 `createSource` 一致：路径里的 ns 是外键，
+        不是可选作用域）。#600：此前 404 在 responses 里漏写，按 spec 生成的客户端会把它当成
+        未声明的响应。
       requestBody:
         required: true
         content:
@@ -109,6 +119,7 @@ paths:
               schema: {$ref: '#/components/schemas/Capability'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
         '500': {$ref: '#/components/responses/Status500'}
 
   /v1/namespaces/{namespace}/capabilities/yaml:
@@ -145,9 +156,9 @@ paths:
         资源）刻意不支持，一份文档只建一个资源。
 
         响应集与它的 JSON 兄弟 `POST …/capabilities` **逐字一致**（`201` / `400` /
-        `401` / `500`，不多不少）：YAML 只是另一种输入形状，不新增失败模式，也不
-        吞掉任何一种 —— 所以这里同样不声明 `404`，`401` 同样用 `AuthError401`
-        （401 恒由会话中间件产出，handler 内产不出）。
+        `401` / `404` / `500`，不多不少）：YAML 只是另一种输入形状，不新增失败模式，也不
+        吞掉任何一种 —— `404` 是「命名空间不存在」，与 JSON 入口同一条判据；`401` 用
+        `AuthError401`（401 恒由会话中间件产出，handler 内产不出）。
       requestBody:
         required: true
         content:
@@ -161,6 +172,7 @@ paths:
               schema: {$ref: '#/components/schemas/Capability'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
         '500': {$ref: '#/components/responses/Status500'}
 
   /v1/namespaces/{namespace}/capabilities/{name}:
@@ -620,6 +632,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/EdgeList'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
         '405': {$ref: '#/components/responses/Status405'}
         '500': {$ref: '#/components/responses/Status500'}
 
@@ -2450,6 +2463,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/DeploymentList'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
         '405': {$ref: '#/components/responses/Status405'}
         '500': {$ref: '#/components/responses/Status500'}
 

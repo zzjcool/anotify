@@ -19,7 +19,12 @@ info:
 
     约定：所有 JSON 字段 camelCase；空列表返回 `[]` 而不是 `null`；时间字段是 unix 秒（int64）。
     405 只在「由 handler 自己分派方法」的路径上声明（`/v1/auth/*`、`/v1/keys`、
-    `/v1/admin/*` 里显式判方法的端点）；由 Go 1.22 ServeMux 方法模式拒绝的 405 是裸文本，未建模。
+    `/v1/admin/*` 里显式判方法的端点）；由 mux 兜底拒绝的错方法（#600）回 Status 405 +
+    `Allow`、`/v1` 下未注册的路径回 Status 404，两者都不落任何一条 operation（它们命中的
+    恰恰是本文件里没有的路径/方法）。
+
+    列表端点的 query 参数是**封闭集合**（#600）：未声明的参数一律 400（`{"error":…}`，
+    与本域其它 4xx 同形），不静默忽略。
 servers:
   - url: /
 tags:
@@ -1613,6 +1618,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminSessionList" }
+        "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }

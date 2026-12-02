@@ -106,6 +106,10 @@ func (a *sourceAPI) list(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	if err := rejectUnknownQuery(r, "limit", "continue"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	limit, err := pageLimit(r)
 	if err != nil {
 		writeAPIError(w, err)
@@ -457,6 +461,10 @@ func (a *sourceAPI) auditSourcePolled(r *http.Request, ns string, src *store.Sou
 func (a *sourceAPI) audit(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := rejectUnknownQuery(r, "limit", "before"); err != nil {
 		writeAPIError(w, err)
 		return
 	}

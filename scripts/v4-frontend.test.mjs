@@ -4054,8 +4054,6 @@ test("F2b2 final index: event read failure is graph error, actual Source root, n
   assert.match(source, /node.dataset.sparkScope !== "events"/);
 });
 
-/* #601：失败 KPI 的入口只能用真实存在的视图：一条失败都没有时它是结论而不是链接；
-   有失败时它链到事件流，页面自己会说明「不按任务状态筛选」（events 用例）。 */
 test("F2b2 index failed KPI: zero is not a link, real count keeps the events entry (#601)", async () => {
   const empty = await b2Page('index', '?namespace=default', ({ Mock }) => {
     for (const task of Mock.state.tasks) if (task.ns === 'default') task.phase = 'succeeded';

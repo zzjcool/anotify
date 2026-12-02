@@ -143,6 +143,10 @@ func (a *retainedReadAPI) orphans(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	if err := rejectUnknownQuery(r, "namespace", "olderThan", "limit"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	nsID, err := a.d.authorizeQueryNamespace(r, true)
 	if err != nil {
 		writeAPIError(w, err)
@@ -210,6 +214,10 @@ func (a *retainedReadAPI) orphans(w http.ResponseWriter, r *http.Request) {
 func (a *retainedReadAPI) deployments(w http.ResponseWriter, r *http.Request) {
 	nsID, err := a.d.authorizePathNamespace(r)
 	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := rejectUnknownQuery(r, "nodeId", "capabilityId"); err != nil {
 		writeAPIError(w, err)
 		return
 	}

@@ -258,6 +258,10 @@ func (a *namespaceAPI) list(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	if err := rejectUnknownQuery(r, "limit", "continue"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	list, err := a.d.DB.ListNamespaces(r.Context())
 	if err != nil {
 		writeAPIError(w, err)

@@ -125,6 +125,10 @@ func (h *adminHandler) stats(w http.ResponseWriter, r *http.Request) {
 
 // GET /v1/admin/users —— 用户列表（附各用户实体计数；`limit`/`continue` keyset 分页）。
 func (h *adminHandler) listUsers(w http.ResponseWriter, r *http.Request) {
+	if msg := rejectUnknownQueryPlain(r, "limit", "continue"); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	limit, msg := pageLimitPlain(r)
 	if msg != "" {
 		writeErr(w, 400, msg)
@@ -365,6 +369,10 @@ func (h *adminHandler) applyDisabledChange(r *http.Request, id string, disabled 
 // 事件中心里没有"消息"这个实体，硬留着只能返回空列表。
 // 管理后台前端因此无需改动，只是看到的内容从"推过的通知"变成"进来的事件"。
 func (h *adminHandler) listMessages(w http.ResponseWriter, r *http.Request) {
+	if msg := rejectUnknownQueryPlain(r, "limit"); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	limit, msg := pageLimitPlain(r)
 	if msg != "" {
 		writeErr(w, 400, msg)
@@ -380,6 +388,10 @@ func (h *adminHandler) listMessages(w http.ResponseWriter, r *http.Request) {
 
 // GET /v1/admin/sessions —— 全站活跃会话总览。
 func (h *adminHandler) listSessions(w http.ResponseWriter, r *http.Request) {
+	if msg := rejectUnknownQueryPlain(r); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	sessions, err := h.db.ListAllSessions(r.Context())
 	if err != nil {
 		writeInternal(w, err)

@@ -94,13 +94,39 @@ func writeStatus(w http.ResponseWriter, code int, reason, message string, detail
 	})
 }
 
-// apiNotFound 是 /v1 下**未注册**路径/方法的兜底响应（mux.go 末尾挂在 `/v1/` 前缀上）。
-//
-// 它必须存在：#576 把站点级 404 页接进静态兜底后，没有这条的 /v1 未注册路径会拿到
-// 一整页 HTML（之前是纯文本），而同一个 mux 上已注册端点的 404 全是 Status 信封。
-// 用 Status 而不是 http.Error，客户端才会走与其它错误同一套解析路径。
-func apiNotFound(w http.ResponseWriter, _ *http.Request) {
-	writeStatus(w, http.StatusNotFound, reasonNotFound, "not found", nil)
+// apiProbeMethods 是兜底探测的方法（顺序即 Allow 头）。
+var apiProbeMethods = []string{
+	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+	http.MethodPatch, http.MethodDelete, http.MethodOptions,
+}
+
+// apiUnrouted 是 /v1 下未匹配任何路由的兜底（#600）：路径存在但方法不对 → 405 + Allow，其余
+// → 404。ServeMux 自带的 405 在 `/v1/` 兜底挂上后永不生效，所以这里回问同一个 mux（只问
+// pattern，不执行 handler）——复用注册语句，而不是另维护一张必然漂移的「路径 → 方法」表。
+func apiUnrouted(mux *http.ServeMux, w http.ResponseWriter, r *http.Request) {
+	if allow := otherMethodsFor(mux, r); len(allow) > 0 {
+		w.Header().Set("Allow", strings.Join(allow, ", "))
+		writeStatus(w, http.StatusMethodNotAllowed, reasonMethodNotAllowed, "method not allowed", nil)
+		return
+	}
+	writeStatus(w, http.StatusNotFound, reasonNotFound, "no route for "+r.Method+" "+r.URL.Path, nil)
+}
+
+func otherMethodsFor(mux *http.ServeMux, r *http.Request) []string {
+	const unroutedPattern = "/v1/"
+	allow := make([]string, 0, 4)
+	for _, method := range apiProbeMethods {
+		if method == r.Method {
+			continue
+		}
+		probe := *r
+		probe.Method = method
+		probe.Body = nil
+		if _, pattern := mux.Handler(&probe); pattern != unroutedPattern && pattern != "" {
+			allow = append(allow, method)
+		}
+	}
+	return allow
 }
 
 // writeAPIError 把任意 error 翻成 Status 响应：apiError（handler 显式语义）优先，其次 store

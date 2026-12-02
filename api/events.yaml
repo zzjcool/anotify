@@ -41,6 +41,11 @@ info:
     两条"保留域"读模型 `GET /v1/stats` 与 `GET /v1/orphans` 是 v4 **冻结保留**的
     v3 形状（`store.Stats` / `{orphans,count,olderThan,namespace,allScopes,hint}`）：
     它们不是资源、不套信封，本轮只把错误体统一成 `Status`（§4 / §8.4）。
+
+    query 参数是**封闭集合**（#600）：未声明的参数一律 400 `unknown_field`，不静默忽略。
+    按 trace 过滤的规范名是 `traceId`（`tasks` / `console/events` 一直如此）；
+    `GET …/namespaces/{namespace}/events` 另接受旧名 `trace` 作为**已弃用**的兼容别名，
+    两者同时给且不一致 → 400 —— 静默用其一会让调用方拿到另一条 trace 的事件。
 servers:
   - url: /
     description: 路径自身已含 `/v1`，此处不再加前缀（否则会拼出 `/v1/v1/…`）
@@ -376,25 +381,36 @@ components:
 
           过滤规则**不在 handler 里重写**（store.ListEvents 已经收口）：
 
-            - `?trace=`：含剪枝留痕——那条 trace 的"为什么没跑"就在里面；
-            - 无 `trace`、无 `source`（事件流）：不含剪枝（剪枝留痕的 `source=route`）；
+            - `?traceId=`（旧名 `?trace=`）：含剪枝留痕——那条 trace 的"为什么没跑"就在里面；
+            - 无 `traceId`、无 `source`（事件流）：不含剪枝（剪枝留痕的 `source=route`）；
             - 显式给 `?source=`（包括 `route`）：听调用方的。
 
           每条的 `metadata.namespace` 是**事件自己**的命名空间（逐条解析），
           不是请求路径的字符串回填。
 
           每条的 `status` 带**trace 级**派发结果（#638）：`dispatched` = 该 trace 建成的
-          任务数，`prunedCount` = 纯剪枝条数，`pruned` = 首条剪枝代表。事件流（无 `trace`）
+          任务数，`prunedCount` = 纯剪枝条数，`pruned` = 首条剪枝代表。事件流（无 `traceId`）
           只回投递行（剪枝观察行被过滤），不聚合的话每条都是 `pruned:null` —— 对一条因为
           缺必填参数、一个任务都没派发的事件，那是**错误的事实**。代表只在这种「响应里
-          看不到观察行」的窗口里给；`?trace=` 时观察行就在同一份响应里，`pruned` 只属于
-          观察行自己（否则同一份剪枝事实投影两遍）。全量剪枝逐条诊断走 `?trace=`，或
+          看不到观察行」的窗口里给；带 `traceId` 时观察行就在同一份响应里，`pruned` 只属于
+          观察行自己（否则同一份剪枝事实投影两遍）。全量剪枝逐条诊断走 `?traceId=`，或
           `GET …/traces/{traceId}` 的 `pruned[]`。
         parameters:
+          - name: traceId
+            in: query
+            required: false
+            description: |
+              只看某条 trace 的事件（**含**该 trace 的剪枝留痕）。与 `tasks` / `console/events`
+              的同一个概念同名（#600）；旧名 `trace` 仍接受但已弃用。
+            schema:
+              type: string
           - name: trace
             in: query
             required: false
-            description: 只看某条 trace 的事件（**含**该 trace 的剪枝留痕）
+            deprecated: true
+            description: |
+              `traceId` 的**兼容别名**（v3 写法，保留到调用方迁移完成）。与 `traceId` 同义：
+              两个都给且值不同 → 400 `BadRequest`（不静默取其一）。
             schema:
               type: string
           - name: source

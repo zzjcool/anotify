@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -134,6 +136,48 @@ func pageCursorMessage(err error) string {
 
 // pageKeyInt64 是整数排序键的字符串投影（与 pageCursorInt64 互逆）。
 func pageKeyInt64(v int64) string { return strconv.FormatInt(v, 10) }
+
+// rejectUnknownQuery 拒绝列表 handler 上未声明的 query 参数（#600：写错的筛选曾被当成「没筛」，
+// `GET …/events?traceId=x` 因此返回整条事件流）。白名单 = 该 operation 在 spec 的 parameters。
+func rejectUnknownQuery(r *http.Request, allowed ...string) error {
+	name, bad := firstUnknownQuery(r, allowed)
+	if !bad {
+		return nil
+	}
+	return errStatus(http.StatusBadRequest, reasonUnknownField,
+		fmt.Sprintf("query parameter %q is not defined for this list", name))
+}
+
+// rejectUnknownQueryPlain 是 auth/admin 域的同一条判据（错误体是 `{error}`）。
+func rejectUnknownQueryPlain(r *http.Request, allowed ...string) string {
+	name, bad := firstUnknownQuery(r, allowed)
+	if !bad {
+		return ""
+	}
+	return fmt.Sprintf("query parameter %q is not defined for this list", name)
+}
+
+func firstUnknownQuery(r *http.Request, allowed []string) (string, bool) {
+	q := r.URL.Query()
+	bad := make([]string, 0, len(q))
+	for name := range q {
+		known := false
+		for _, a := range allowed {
+			if a == name {
+				known = true
+				break
+			}
+		}
+		if !known {
+			bad = append(bad, name)
+		}
+	}
+	if len(bad) == 0 {
+		return "", false
+	}
+	sort.Strings(bad)
+	return bad[0], true
+}
 
 // pageAfterTimeID 解析 `(created_at, id)` 两键游标；没有游标时返回 (0, "", nil)。
 func pageAfterTimeID(r *http.Request, binding string) (int64, string, error) {
