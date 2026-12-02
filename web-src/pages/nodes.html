@@ -436,6 +436,18 @@
     badge.dataset.connectState = n.connectState || 'unknown';
     return badge;
   }
+  function drainBadge(n) {
+    if (!A.nodeDrainActive(n)) return null;
+    const badge = make('span', 'badge badge-warn', xc('draining'));
+    badge.dataset.draining = 'true';
+    return badge;
+  }
+  function pendingBadge(n) {
+    if (n.pending !== true || n.connectState === 'applying') return null;
+    const badge = make('span', 'badge badge-warn', xc('pending_apply'));
+    badge.dataset.drift = 'config-vs-applied';
+    return badge;
+  }
   function pair(label, value, hint) {
     const cell = make('div', 'nd-pair'), dt = make('dt', 'nd-k', label), dd = make('dd', 'nd-v', value);
     if (hint) dt.title = hint;
@@ -447,16 +459,19 @@
   function kvGrid(n) {
     const list = n.instances || [], never = n.connectState === 'never';
     const busy = list.filter(x => x.occupancy === 'occupied').length;
+    const idle = list.filter(x => x.occupancy === 'idle').length;
+    const unknownSlots = list.length - busy - idle;
     const slots = !list.length
       ? (never ? xc('after_connect') : unk())
-      : xc('slots_value').replace('{busy}', String(busy)).replace('{total}', String(list.length));
+      : (unknownSlots > 0 ? xc('slots_value_unknown') : xc('slots_value'))
+        .replace('{busy}', String(busy)).replace('{idle}', String(idle)).replace('{unknown}', String(unknownSlots));
     const namespaces = (n.effectiveNamespaces || []).join(', ') || (never ? xc('after_connect') : t('none'));
     const version = n.agentVersion || unk();
     const dl = make('dl', 'nd-kv');
     dl.append(
       pair(x('ns_label'), namespaces, t('effective_namespaces')),
       pair(x('slots_label'), slots, t('slots')),
-      pair(x('version_label'), version, 'agentVersion'),
+      pair(x('version_label'), version, xc('version_hint')),
     );
     return dl;
   }
@@ -500,6 +515,7 @@
       const main = make('div', 'c2-main'), head = make('div', 'nd-head'), link = make('a', 'c2-name', n.name);
       link.href = 'node.html?id=' + encodeURIComponent(n.name) + '&namespace=' + encodeURIComponent(A.readScope()?.namespace || 'default');
       head.append(link, statusBadge(n));
+      for (const badge of [drainBadge(n), pendingBadge(n)]) if (badge) head.append(badge);
       if ((n.spec.tags || []).includes('demo')) head.append(make('span', 'badge badge-neutral', xc('demo_badge')));
       main.append(head, kvGrid(n));
       row.append(main, make('div', 'nd-acts'));

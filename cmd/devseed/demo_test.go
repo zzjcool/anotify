@@ -429,3 +429,36 @@ func firstLine(s string) string {
 	}
 	return s
 }
+
+// TestMarkDemoNodeMergesTags 钉住示例标签是**合并**：同名节点可能是用户登记的、或用户自己
+// 加过 tags，重跑 devseed 不能把那些标签静默清掉，也不能每次都重写（#614 review）。
+func TestMarkDemoNodeMergesTags(t *testing.T) {
+	ctx := context.Background()
+	db, _ := newDemoTestDB(t)
+	if _, err := db.CreateNode(ctx, &store.Node{Name: demoNodeName, Tags: []string{"gpu", "mine"}}); err != nil {
+		t.Fatalf("建节点: %v", err)
+	}
+	if err := markDemoNode(ctx, db); err != nil {
+		t.Fatalf("打 demo 标签: %v", err)
+	}
+	first, err := db.GetNodeByName(ctx, demoNodeName)
+	if err != nil {
+		t.Fatalf("读节点: %v", err)
+	}
+	if got, want := strings.Join(first.Tags, ","), "gpu,mine,demo"; got != want {
+		t.Fatalf("tags = %q，期望 %q（合并而非覆盖）", got, want)
+	}
+	if err := markDemoNode(ctx, db); err != nil {
+		t.Fatalf("重跑 markDemoNode: %v", err)
+	}
+	second, err := db.GetNodeByName(ctx, demoNodeName)
+	if err != nil {
+		t.Fatalf("重读节点: %v", err)
+	}
+	if got, want := strings.Join(second.Tags, ","), "gpu,mine,demo"; got != want {
+		t.Fatalf("重跑后 tags = %q，期望 %q（不重复）", got, want)
+	}
+	if second.ResourceVersion != first.ResourceVersion {
+		t.Fatalf("已带 demo 标签时重跑不该写库（resourceVersion %d → %d）", first.ResourceVersion, second.ResourceVersion)
+	}
+}

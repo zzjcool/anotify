@@ -1712,7 +1712,7 @@ nodes:
     slot_note: "只有有效 slot 上的 busy=false 是空闲；slot 0 有效。Task 终态不表示进程组已回收；缺 busy/instances 不推断空闲。"
     effective_namespaces: '实际生效（中枢允许 ∩ 本机申报）'
     authorized: '中枢授权命名空间'
-    authorized_note: '本机申报写在节点的 anode.yaml 里：中枢能把授权收紧，但改不了那台机器申报什么。'
+    authorized_note: '本机申报写在节点的 anode.yaml 里：中枢能把授权收紧，但改不了那台节点申报什么。'
     none: "无"
     config: "节点详情"
     vars: "vars（非敏感值，JSON 名字→字符串）"
@@ -2509,9 +2509,13 @@ uxaudit:
       online: '在线'
       applying_config: '在线 · 配置生效中…'
       draining_online: '在线 · 排空中'
+      draining: '排空中'
+      pending_apply: '有新配置待应用'
       demo_badge: '示例'
       after_connect: '—（连上后显示）'
-      slots_value: '{busy}/{total} 忙'
+      slots_value: '{busy} 忙 / {idle} 空闲'
+      slots_value_unknown: '{busy} 忙 / {idle} 空闲 / {unknown} 未知'
+      version_hint: '节点上报的 agent 版本'
     nodes:
       unknown: '—（未知）'
       ns_label: '命名空间'
@@ -2530,8 +2534,9 @@ uxaudit:
       ns_label: '中枢允许'
       ns_all: '全部 (*)'
       version_label: '版本'
-      apply_never: '这台节点还没连上过：在目标机器上装好 anode，第一次连上后这里会显示配置是否生效。'
+      apply_never: '这台节点还没连上过：在目标节点上装好 anode，第一次连上后这里会显示配置是否生效。'
       apply_offline: '节点现在离线，中枢的新配置要等它下次连上才会生效。'
+      apply_offline_pending: '节点现在离线，中枢的新配置还没被应用，等它下次连上就会生效。'
       apply_applying: '中枢已经发布了新配置，节点正在应用…'
       apply_draining: '节点正在排空：跑完手上的任务后不再接新任务。'
       apply_online: '配置已经在这台节点上生效。'

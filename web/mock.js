@@ -1585,7 +1585,7 @@
 			machineVars: machineVars,
 			configRevision: String(row.configRevision),
 			appliedRevision: String(row.appliedRevision),
-			appliedHash: mockDigest("applied-" + row.name + "-" + row.appliedRevision),
+			appliedHash: row.appliedRevision ? mockDigest("applied-" + row.name + "-" + row.appliedRevision) : "",
 			effectiveNamespaces: nodeEffectiveNamespaces(row),
 			agentVersion: f.agentVersion || "",
 			...(Array.isArray(f.instances) ? { instances: clone(f.instances) } : {}),
@@ -3149,7 +3149,7 @@
 		return null;
 	}
 	function nodeConfig(row) {
-		return { metadata: { resourceVersion: String(row.rv) }, namespaces: clone(row.spec.namespaces), vars: clone(row.spec.vars), limits: clone(row.spec.limits), configRevision: String(row.configRevision), appliedRevision: String(row.appliedRevision), appliedHash: mockDigest("applied-" + row.name + "-" + row.appliedRevision) };
+		return { metadata: { resourceVersion: String(row.rv) }, namespaces: clone(row.spec.namespaces), vars: clone(row.spec.vars), limits: clone(row.spec.limits), configRevision: String(row.configRevision), appliedRevision: String(row.appliedRevision), appliedHash: row.appliedRevision ? mockDigest("applied-" + row.name + "-" + row.appliedRevision) : "" };
 	}
 	function updateNodeConfig(row, body) {
 		const invalid = configFields(body, ["metadata", "namespaces", "vars", "limits"]) || checkCas(body, row) || validateNodeConfig(body);
@@ -3203,8 +3203,7 @@
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
 		if (ctx.body != null && (!configObject(ctx.body) || Object.keys(ctx.body).length)) return badRequest("unknown_field", "tokens accepts an empty body");
 		row.identityToken = "ant_node_mock_" + row.name + "_" + nextRV();
-		// Identity rotation invalidates existing connected authorization; no auto hello.
-		row.facts.lastSeenAt = null;
+		// 轮换令牌只换哈希：SetNodeTokenHash（internal/store/node.go:602）不碰 last_seen_at。
 		return json({ apiVersion: API_VERSION, kind: "NodeToken", node: { name: row.name }, token: row.identityToken });
 	});
 	on("GET", /^\/v1\/nodes\/([^/]+)\/config$/, ctx => {
@@ -3359,8 +3358,7 @@
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/drain$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
-		if (!nodeOnline(row)) return statusErr(409, "node_offline", "Node is offline");
-		row.draining = true; return json({ status: "draining" });
+		row.draining = true; return json(nodeResource(row));
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/upgrade$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");

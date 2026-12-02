@@ -82,6 +82,12 @@ export async function nodeRetained(d,mode){
     const nodeRow = page.locator('[data-node="browser-new-node"]');
     assert.equal(await nodeRow.locator('.menu').isVisible(), false, '行尾「⋯」菜单默认收起（危险动作不占行首）');
     assert.equal(await nodeRow.locator('.menu [data-act="rotate"]').count(), 1, '轮换令牌在「⋯」菜单里（唯一入口）');
+    const neverBadge = nodeRow.locator('[data-connect-state="never"]');
+    assert.equal(await neverBadge.count(), 1, '刚登记的节点连接态必须是 never（不是 offline，更不是已应用）');
+    assert.equal((await neverBadge.innerText()).trim(), (await dict())['uxaudit.res.common.never_connected']);
+    assert.equal(await nodeRow.locator('[data-connect-state="offline"]').count(), 0, '从未连接不能说成「离线 · 最后在线」');
+    assert.ok((await nodeRow.innerText()).includes((await dict())['uxaudit.res.common.after_connect']), '槽位/命名空间在没连过时写「连上后显示」，不是 0 或「无」');
+    assert.equal(await nodeRow.locator('[data-drift="config-vs-applied"]').count(), 0, '从未连接没有「待应用」可言');
     const openRowMenu = async () => {
       const menu = nodeRow.locator('.menu');
       if (!(await menu.isVisible())) await nodeRow.locator('.act-more').click();
@@ -106,8 +112,24 @@ export async function nodeRetained(d,mode){
     assert.equal(await page.locator('#reg-result').isVisible(), false, '409 不得展示一次性令牌');
     assert.equal(await page.locator('#reg-token').textContent(), '');
     assert.ok((await calls()).every(c => !(c.method === 'GET' && c.url.endsWith('/tokens'))));
+    const detailNever = async () => {
+      await goto('node', 'en', '?id=browser-new-node');
+      await page.waitForFunction(() => document.querySelector('#node-applied [data-apply-state]')?.getAttribute('data-apply-state') === 'never', null, { timeout: 15000 });
+      const box = page.locator('#node-applied [data-apply-state]');
+      assert.equal(await box.getAttribute('data-apply-state'), 'never');
+      assert.equal((await box.innerText()).trim(), (await dict())['uxaudit.res.node.apply_never']);
+      assert.equal(await page.locator('#node-ns-never').isVisible(), true, '没连过的节点要说明「连上后才有申报」');
+      assert.ok((await page.locator('#node-effective-namespaces').innerText()).includes((await dict())['uxaudit.res.common.after_connect']), '生效命名空间写「连上后显示」，不是「无」');
+      assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '事实条徽章仍是 never');
+    };
+    await detailNever();
+    const drained = await d.response('/v1/nodes/browser-new-node/drain', {}, 'POST');
+    assert.equal(drained.status, 200, '排空不要求节点在线（api/resource.yaml · /v1/nodes/{name}/drain 只有 200/400/401/404/500）');
+    await detailNever();
+    assert.equal(await page.locator('#node-facts [data-draining="true"]').count(), 1, '排空事实不能被 never 吞掉');
+    assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '排空刷新 last_seen_at 之后仍然是从未连接');
     await shot('create409-draft-no-token'); await noLeaks(); await clean('create and rotation');
-    check('Actual offline envelope POST → {} token action; once-only long identity, masked reads, confirmed rotation invalidates old identity, duplicate409 preserves input; one-liner bootstrap (curl -fsSL … | sh -s -- --name/--server/--token) + copy button + close clears plaintext; exact anode.yaml/install/serve/emit; no auto-registration or GET token');
+    check('Actual offline envelope POST → {} token action; once-only long identity, masked reads, confirmed rotation invalidates old identity, duplicate409 preserves input; one-liner bootstrap (curl -fsSL … | sh -s -- --name/--server/--token) + copy button + close clears plaintext; exact anode.yaml/install/serve/emit; no auto-registration or GET token; never-connected stays never after drain');
   }
   if (mode === 'config') {
     /* #569 审计：汇总只取在线节点的原因 —— anode-1 在线、anode-2 离线，没部署到在线节点的能力必须是 NotDeployed。 */

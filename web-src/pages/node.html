@@ -526,7 +526,7 @@
     const host = $('node-applied'), state = n.connectState || 'unknown';
     let text = x('apply_unknown');
     if (state === 'never') text = x('apply_never');
-    else if (state === 'offline') text = x('apply_offline');
+    else if (state === 'offline') text = n.pending === true ? x('apply_offline_pending') : x('apply_offline');
     else if (state === 'applying') text = x('apply_applying');
     else if (state === 'draining') text = x('apply_draining');
     else if (state === 'online') text = x('apply_online');
@@ -557,10 +557,15 @@
     $('node-reinstall-card').hidden = n.status.online !== false;
     const facts = $('node-facts'); facts.replaceChildren();
     facts.append(statusBadge());
+    if (A.nodeDrainActive(n)) {
+      const draining = make('span', 'badge badge-warn', xc('draining'));
+      draining.dataset.draining = 'true';
+      facts.append(draining);
+    }
     facts.append(chip(x('hostname'), n.status.hostname, 'hostname'));
     facts.append(chip(x('platform'), (n.status.os || n.status.arch) ? (n.status.os || '—') + '/' + (n.status.arch || '—') : '', 'os/arch'));
-    facts.append(chip(x('ns_label'), (n.spec?.namespaces || []).map(v => v === '*' ? x('ns_all') : v).join(', '), 'spec.namespaces'));
-    facts.append(chip(x('version_label'), n.agentVersion, 'agentVersion'));
+    facts.append(chip(x('ns_label'), (n.spec?.namespaces || []).map(v => v === '*' ? x('ns_all') : v).join(', '), t('authorized_title')));
+    facts.append(chip(x('version_label'), n.agentVersion, xc('version_hint')));
     renderApplyState();
     devFacts = [
       ['appliedHash', revText(n.appliedHash)],

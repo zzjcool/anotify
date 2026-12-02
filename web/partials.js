@@ -5540,8 +5540,7 @@
 	/**
 	 * Node 模型（cluster-scoped）。
 	 * 三层配置：machineVars / nodeVars / namespaceVars；双 revision：configRevision ≠ appliedRevision。
-	 * `connectState` 是页面上唯一的「状态」（#614）：never 只由 lastSeenAt 决定，从未连接时
-	 * 两个 revision 都是 "0"，按字符串相等算 `pending:false` 会把没装 anode 的机器说成「已应用」。
+	 * `connectState` 是页面上唯一的「连接状态」（#614）：「连过」只认节点自报的硬事实（lastSeenAt 会被 drain 刷新）。
 	 */
 	function modelNode(res) {
 		const meta = metaOf(res), spec = specOf(res), st = statusOf(res);
@@ -5552,7 +5551,11 @@
 		const context = readContext.namespace ? { namespace: readContext.namespace } : null;
 		const configRevision = st.configRevision ?? null, appliedRevision = st.appliedRevision ?? null;
 		const lastSeenAt = st.lastSeenAt ? String(st.lastSeenAt) : null;
-		const pending = lastSeenAt != null && String(appliedRevision ?? "") !== String(configRevision ?? "");
+		const agentVersion = st.agentVersion ? String(st.agentVersion) : null;
+		const appliedHash = st.appliedHash ? String(st.appliedHash) : null;
+		const appliedNumber = Number(String(appliedRevision ?? ""));
+		const everConnected = agentVersion != null || appliedHash != null || (Number.isFinite(appliedNumber) && appliedNumber > 0);
+		const pending = everConnected && String(appliedRevision ?? "") !== String(configRevision ?? "");
 		const localLimits = obj(st.localLimits), nodeLimits = obj(spec.limits);
 		// 实例槽位（v4）：`NodeInstanceRef` 只有 `{id, task, busy}`（api/resource.yaml）。
 		// `id` 是实例身份（`nins_…`），**没有** v3 的 slot / taskId / assignmentId /
@@ -5576,14 +5579,16 @@
 				total: localLimits.total ?? nodeLimits.total ?? null,
 				perCapability: { ...obj(nodeLimits.perCapability), ...obj(localLimits.perCapability) },
 			},
-			configRevision, appliedRevision, appliedHash: st.appliedHash ?? null,
-			agentVersion: st.agentVersion ? String(st.agentVersion) : null,
+			configRevision, appliedRevision, appliedHash,
+			agentVersion,
 			lastSeenAt, pending,
-			connectState: lastSeenAt == null
+			connectState: !everConnected
 				? "never"
 				: st.online === true
 					? (pending ? "applying" : st.draining === true ? "draining" : "online")
 					: st.online === false ? "offline" : "unknown",
+			// 排空是独立事实（api/resource.yaml · NodeStatus.draining）：离线也能被置排空。
+			draining: st.draining === true,
 			overrideStale: typeof st.overrideStale === "boolean" ? st.overrideStale : null,
 			instances, effectiveNamespaces: arr(st.effectiveNamespaces), context,
 			namespaceVars: context ? obj(st.namespaceVars) : null,
@@ -5594,6 +5599,9 @@
 	const CONNECT_TONE = { online: "badge-success", applying: "badge-warn", draining: "badge-warn" };
 	function nodeConnectTone(n) {
 		return CONNECT_TONE[(n && n.connectState) || ""] || "badge-neutral";
+	}
+	function nodeDrainActive(n) {
+		return Boolean(n && n.draining === true && n.connectState !== "draining");
 	}
 	function nodeConnectLabel(n) {
 		const state = n && n.connectState;
@@ -6013,6 +6021,7 @@
 		timeAgo,
 		nodeConnectLabel,
 		nodeConnectTone,
+		nodeDrainActive,
 		fmt,
 		loadMe,
 		logout,

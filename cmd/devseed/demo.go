@@ -46,6 +46,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -407,7 +408,10 @@ func markDemoNode(ctx context.Context, db *store.DB) error {
 	if err != nil {
 		return fmt.Errorf("读示例节点 %s: %w", demoNodeName, err)
 	}
-	tags := []string{demoNodeTag}
+	if slices.Contains(n.Tags, demoNodeTag) {
+		return nil
+	}
+	tags := append(append([]string{}, n.Tags...), demoNodeTag)
 	if _, err := db.UpdateNode(ctx, n.Name, store.NodePatch{Tags: &tags}, store.ResourceVersion(n.ID, n.ResourceVersion)); err != nil {
 		return fmt.Errorf("给示例节点打 %s 标签: %w", demoNodeTag, err)
 	}
