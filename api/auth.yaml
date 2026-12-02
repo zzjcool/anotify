@@ -22,10 +22,12 @@ info:
     defined for this list"}`（本域错误体形状，与 `resource.yaml` 的 `Status.unknown_field`
     同一判据、同一份实现，#600）。
     405 只在「由 handler 自己分派方法」的路径上声明（`/v1/auth/*`、`/v1/keys`、
-    `/v1/admin/*`）；其中 `/v1/admin` 与 `/v1/admin/stats` 的 405 由 handler 自己的方法守卫
-    发出（`Allow: GET, HEAD`）。`/v1/` 前缀的**兜底**不套本域的 `AuthError`：未注册路径回
+    `/v1/admin/*`）；其中 `/v1/admin`、`/v1/admin/stats`、`/v1/admin/users`、`/v1/admin/messages`、
+    `/v1/admin/sessions` 的 405 由 handler 自己的方法守卫发出（`Allow: GET, HEAD`，HEAD 真的放行，
+    不是只写进 `Allow`）。`/v1/` 前缀的**兜底**不套本域的 `AuthError`：未注册路径回
     `Status` 404、路径存在但方法未注册回 `Status` 405 + `Allow`（`resource.yaml` 的
-    `Status404` / `Status405`，#600）。
+    `Status404` / `Status405`，#600）。这条兜底挂在会话中间件**之外**：匿名客户端也能拿到
+    404/405 + `Allow`——有意口径，路径与方法集合本来就在五份 spec 里公开，不靠状态码隐瞒。
 servers:
   - url: /
 tags:

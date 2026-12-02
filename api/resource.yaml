@@ -5366,6 +5366,8 @@ components:
         路径存在但该方法未注册（`/v1/` 前缀兜底的 #600 口径；已退役方法也落这里）。
         `Allow` 列出该路径真实注册的方法，顺序与 ServeMux 自己一致
         （`DELETE, GET, HEAD, PATCH, POST, PUT`）；有 `GET` 的路径含隐式 `HEAD`。
+        兜底在会话中间件**之外**：匿名客户端也直接看到本节的 404/405 + `Allow`
+        （有意口径——路径与方法集合在 spec 里公开，不靠状态码隐瞒；#600 review）。
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}

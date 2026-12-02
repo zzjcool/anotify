@@ -186,7 +186,7 @@ func TestRuntimeContractListQueryParams(t *testing.T) {
 	paths, problems := listSpecPaths(docs)
 	fatalIfProblems(t, "派生列表端点", problems)
 
-	candidates := map[string]bool{"bogus": true}
+	candidates := map[string]bool{"bogus": true, "": true}
 	for _, detail := range details {
 		for _, name := range detail.QueryParams {
 			candidates[name] = true
@@ -245,6 +245,12 @@ func TestRuntimeContractListQueryParams(t *testing.T) {
 	if len(paths) < 25 || accepted < 40 || rejected < 300 {
 		t.Fatalf("对账规模不对：%d 个列表端点 / %d 个声明参数 / %d 个未声明参数（期望 ≥25 / ≥40 / ≥300）",
 			len(paths), accepted, rejected)
+	}
+	for _, path := range []string{"/v1/namespaces", "/v1/auth/sessions", "/v1/namespaces/default/capabilities"} {
+		rr := appDo(t, app, http.MethodGet, path+"?=1&bogus=2", cookie)
+		if rr.Code != http.StatusBadRequest || !undefinedQueryParam(rr.Body.String(), "") {
+			t.Errorf("GET %s?=1&bogus=2 = %d（body=%s）want 400 且点名空名参数", path, rr.Code, rr.Body.String())
+		}
 	}
 	t.Logf("列表参数对账：%d 个端点，%d 个声明参数被接受，%d 个未声明参数被 400 点名", len(paths), accepted, rejected)
 }
@@ -387,6 +393,13 @@ func TestEventsTraceIdAlias(t *testing.T) {
 	})
 	if fmt.Sprint(byCanonical) != fmt.Sprint(byAlias) {
 		t.Fatalf("?traceId= 回 %v，?trace= 回 %v（同一过滤条件必须同一结果）", byCanonical, byAlias)
+	}
+	byBoth := collect(func() *httptest.ResponseRecorder {
+		return env.do(http.MethodGet, path+"?traceId="+traceA+"&trace="+traceB, nil)
+	})
+	if fmt.Sprint(byBoth) != fmt.Sprint(byCanonical) {
+		t.Fatalf("?traceId=%s&trace=%s 回 %v want %v（两者同时给必须以 traceId 为准）",
+			traceA, traceB, byBoth, byCanonical)
 	}
 	if len(byCanonical) == 0 {
 		t.Fatal("按 trace 过滤回了空列表：过滤没生效（种子事件没进流？）")

@@ -2468,22 +2468,22 @@ func bareMountSpec() []bareMountEntry {
 			Pattern:     "/v1/admin",
 			HandlerFile: "admin_handlers.go",
 			Ops: []bareOp{
-				{"GET", "/v1/admin", "", `case "": 这条分支没有方法守卫（任何方法都回端点清单）`, `strings.TrimPrefix(r.URL.Path, "/v1/admin")`},
+				{"GET", "/v1/admin", `allowOnly(w, r, http.MethodGet, http.MethodHead)`, "", `strings.TrimPrefix(r.URL.Path, "/v1/admin")`},
 			},
 		},
 		{
 			Pattern:     "/v1/admin/",
 			HandlerFile: "admin_handlers.go",
 			Ops: []bareOp{
-				{"GET", "/v1/admin/stats", `case http.MethodGet:`, "", `case "stats":`},
-				{"GET", "/v1/admin/users", `case http.MethodGet:`, "", `case "users":`},
-				{"GET", "/v1/admin/users/{id}", `case http.MethodGet:`, "", `strings.HasPrefix(rest, "users/")`},
+				{"GET", "/v1/admin/stats", `allowOnly(w, r, http.MethodGet, http.MethodHead)`, "", `case "stats":`},
+				{"GET", "/v1/admin/users", `allowOnly(w, r, http.MethodGet, http.MethodHead)`, "", `case "users":`},
+				{"GET", "/v1/admin/users/{id}", `case http.MethodGet, http.MethodHead:`, "", `strings.HasPrefix(rest, "users/")`},
 				{"PATCH", "/v1/admin/users/{id}", `case http.MethodPatch:`, "", `strings.HasPrefix(rest, "users/")`},
 				{"PATCH", "/v1/admin/users/{id}/role", `case http.MethodPatch:`, "", `action == "role"`},
 				{"POST", "/v1/admin/users/{id}/disable", `r.Method == http.MethodPost`, "", `action == "disable"`},
 				{"POST", "/v1/admin/users/{id}/enable", `r.Method == http.MethodPost`, "", `action == "enable"`},
-				{"GET", "/v1/admin/messages", `case http.MethodGet:`, "", `case "messages":`},
-				{"GET", "/v1/admin/sessions", `case http.MethodGet:`, "", `case "sessions":`},
+				{"GET", "/v1/admin/messages", `allowOnly(w, r, http.MethodGet, http.MethodHead)`, "", `case "messages":`},
+				{"GET", "/v1/admin/sessions", `allowOnly(w, r, http.MethodGet, http.MethodHead)`, "", `case "sessions":`},
 			},
 		},
 		{

@@ -69,9 +69,9 @@ func TestUnregisteredV1RouteIsJSONStatus(t *testing.T) {
 	}
 
 	// /v1/admin 是裸挂载，405 走本域 `{"error"}` 形状；「路径存在、方法未注册 → 405」同样成立（#600）。
-	t.Run("admin 索引与统计的方法守卫", func(t *testing.T) {
-		cookie, _ := prodClockSession(t, app)
-		for _, path := range []string{"/v1/admin", "/v1/admin/stats"} {
+	cookie, _ := prodClockSession(t, app)
+	t.Run("admin 只读端点的方法守卫", func(t *testing.T) {
+		for _, path := range []string{"/v1/admin", "/v1/admin/stats", "/v1/admin/users", "/v1/admin/messages", "/v1/admin/sessions"} {
 			rr := appDo(t, app, http.MethodPost, path, cookie)
 			if rr.Code != http.StatusMethodNotAllowed {
 				t.Fatalf("POST %s = %d want 405（body=%s）", path, rr.Code, rr.Body.String())
@@ -82,8 +82,36 @@ func TestUnregisteredV1RouteIsJSONStatus(t *testing.T) {
 			if !strings.Contains(rr.Body.String(), `"error"`) {
 				t.Errorf("POST %s 的 405 body 不是本域错误形状：%s", path, rr.Body.String())
 			}
-			if got := appDo(t, app, http.MethodGet, path, cookie).Code; got != http.StatusOK {
-				t.Errorf("GET %s = %d want 200（方法守卫把 canonical 方法也拦了）", path, got)
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				if got := appDo(t, app, method, path, cookie).Code; got != http.StatusOK {
+					t.Errorf("%s %s = %d want 200（Allow 里写了却拒的方法，或方法守卫把 canonical 方法也拦了）",
+						method, path, got)
+				}
+			}
+		}
+	})
+
+	rr := appDo(t, app, http.MethodPost, "/v1/admin/users/probe", cookie)
+	if rr.Code != http.StatusMethodNotAllowed || rr.Header().Get("Allow") != "GET, HEAD, PATCH" {
+		t.Errorf("POST /v1/admin/users/{id} = %d Allow=%q want 405 + \"GET, HEAD, PATCH\"（body=%s）",
+			rr.Code, rr.Header().Get("Allow"), rr.Body.String())
+	}
+	if got := appDo(t, app, http.MethodHead, "/v1/admin/users/probe", cookie).Code; got == http.StatusMethodNotAllowed {
+		t.Errorf("HEAD /v1/admin/users/{id} = 405，want 非 405（HEAD 已写进 Allow）")
+	}
+
+	// 全局 `/v1/` 兜底在会话中间件之外：匿名与已登录必须看到同一份 405 + `Allow`（否则状态码之差就是方法注册面的探针；路径集合本身在 spec 里公开，#600 review）。
+	t.Run("匿名与已登录看到同一份 405", func(t *testing.T) {
+		const path = "/v1/namespaces/default/capabilities"
+		for _, method := range []string{http.MethodPut, http.MethodDelete} {
+			anon := appDo(t, app, method, path, nil)
+			authed := appDo(t, app, method, path, cookie)
+			if anon.Code != http.StatusMethodNotAllowed || authed.Code != anon.Code {
+				t.Fatalf("%s %s 匿名=%d 已登录=%d want 405/405（body=%s）",
+					method, path, anon.Code, authed.Code, anon.Body.String())
+			}
+			if a, b := anon.Header().Get("Allow"), authed.Header().Get("Allow"); a != b {
+				t.Errorf("%s %s 的 Allow 匿名=%q 已登录=%q（两套答案会泄漏方法注册面）", method, path, a, b)
 			}
 		}
 	})

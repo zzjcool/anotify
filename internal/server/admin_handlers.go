@@ -41,11 +41,9 @@ func toAdminUserOut(u *store.UserWithStats) adminUserOut {
 }
 
 // ServeHTTP 路由 /v1/admin/*。
-// /v1/admin/users/{id} 子路径由 usersItem 处理（PATCH/DELETE）。
 func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/admin"), "/")
 
-	// /v1/admin/users/{id} 与 /v1/admin/users/{id}/{action}
 	if strings.HasPrefix(rest, "users/") {
 		sub := strings.TrimPrefix(rest, "users/")
 		parts := strings.SplitN(sub, "/", 2)
@@ -54,19 +52,18 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, "unknown admin endpoint: "+rest)
 			return
 		}
-		// /v1/admin/users/{id} 无子动作
 		if len(parts) == 1 || parts[1] == "" {
 			switch r.Method {
-			case http.MethodGet:
+			case http.MethodGet, http.MethodHead:
 				h.getUser(w, r, id)
 			case http.MethodPatch:
 				h.patchUser(w, r, id)
 			default:
-				writeErr(w, 405, "method not allowed")
+				w.Header().Set("Allow", "GET, HEAD, PATCH")
+				writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 			}
 			return
 		}
-		// /v1/admin/users/{id}/{action}
 		action := parts[1]
 		switch {
 		case action == "role" && r.Method == http.MethodPatch:
@@ -83,34 +80,27 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch rest {
 	case "stats":
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", "GET, HEAD")
-			writeErr(w, 405, "method not allowed")
+		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
 			return
 		}
 		h.stats(w, r)
 	case "users":
-		if r.Method == http.MethodGet {
-			h.listUsers(w, r)
-		} else {
-			writeErr(w, 405, "method not allowed")
+		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
+			return
 		}
+		h.listUsers(w, r)
 	case "messages":
-		if r.Method == http.MethodGet {
-			h.listMessages(w, r)
-		} else {
-			writeErr(w, 405, "method not allowed")
+		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
+			return
 		}
+		h.listMessages(w, r)
 	case "sessions":
-		if r.Method == http.MethodGet {
-			h.listSessions(w, r)
-		} else {
-			writeErr(w, 405, "method not allowed")
+		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
+			return
 		}
+		h.listSessions(w, r)
 	case "":
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", "GET, HEAD")
-			writeErr(w, 405, "method not allowed")
+		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{
@@ -119,6 +109,19 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeErr(w, 404, "unknown admin endpoint: "+rest)
 	}
+}
+
+// allowOnly 是裸挂载端点的 405 出口：405 必带 `Allow`（RFC 9110 §15.5.6），且声明在
+// `Allow` 里的方法必须真的被放行——只把 HEAD 写进 `Allow` 却按 405 拒它就是自相矛盾（#600 review）。
+func allowOnly(w http.ResponseWriter, r *http.Request, methods ...string) bool {
+	for _, method := range methods {
+		if r.Method == method {
+			return true
+		}
+	}
+	w.Header().Set("Allow", strings.Join(methods, ", "))
+	writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+	return false
 }
 
 // GET /v1/admin/stats —— 系统总览统计。
