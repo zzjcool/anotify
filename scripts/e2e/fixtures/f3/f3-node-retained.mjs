@@ -181,10 +181,16 @@ export async function nodeRetained(d,mode){
     /* 应用状态由中枢的 config.changed 决定（#569）：真节点（f3-node.mjs）收到就追平，mock 没有生产者。 */
     if (d.mock) {
       assert.equal(saved.appliedRevision, config.appliedRevision, '保存只动配置，不动已应用版本');
-      // 旧版靠英文协议字面量 ConfigPending，本轮该文案已本地化，改用语言中立的 data 钩子。
-      await page.waitForFunction(() => (document.querySelector('#node-applied [data-apply-state]')?.getAttribute('data-apply-state') || '') === 'pending', null, { timeout: 15000 });
-      assert.equal(await page.locator('#node-applied [data-apply-state]').getAttribute('data-apply-state'), 'pending');
-      assert.equal(await page.locator('#node-applied [data-key="configRevision"] .nd-v').innerText(), String(saved.configRevision), '版本对里的 configRevision 必须等于服务端新版本');
+      // 旧版靠英文协议字面量 ConfigPending，本轮该文案已本地化，改用语言中立的 data 钩子（#614：待应用的旧值 pending → applying）。
+      await page.waitForFunction(() => (document.querySelector('#node-applied [data-apply-state]')?.getAttribute('data-apply-state') || '') === 'applying', null, { timeout: 15000 });
+      assert.equal(await page.locator('#node-applied [data-apply-state]').getAttribute('data-apply-state'), 'applying');
+      await page.waitForFunction((rev) => {
+        const dev = document.getElementById('node-dev');
+        if (dev) dev.open = true;
+        const shown = document.querySelector('#node-dev [data-key="configRevision"] .devf-v');
+        return (shown?.textContent || '').trim() === rev;
+      }, String(saved.configRevision), { timeout: 15000 });
+      assert.equal(await page.locator('#node-dev [data-key="configRevision"] .devf-v').innerText(), String(saved.configRevision), '开发者信息里的 configRevision 必须等于服务端新版本');
     } else {
       await poll('节点消费 config.changed 后 appliedRevision 追平', async () => {
         const now = (await req(configPath)).body;
@@ -193,8 +199,8 @@ export async function nodeRetained(d,mode){
       await goto('node', 'en', '?id=anode-1');
       await page.waitForFunction((rev) => {
         const box = document.querySelector('#node-applied [data-apply-state]');
-        const shown = document.querySelector('#node-applied [data-key="configRevision"] .nd-v');
-        return !!box && box.getAttribute('data-apply-state') === 'applied' && (shown?.textContent || '').trim() === rev;
+        const shown = document.querySelector('#node-dev [data-key="configRevision"] .devf-v');
+        return !!box && box.getAttribute('data-apply-state') === 'online' && (shown?.textContent || '').trim() === rev;
       }, String(saved.configRevision), { timeout: 15000 });
     }
 

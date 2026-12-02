@@ -1710,9 +1710,9 @@ nodes:
     idle: "空闲"
     slots: "物理槽位事实"
     slot_note: "只有有效 slot 上的 busy=false 是空闲；slot 0 有效。Task 终态不表示进程组已回收；缺 busy/instances 不推断空闲。"
-    effective_namespaces: "生效授权（申报 ∩ 中枢授权）"
+    effective_namespaces: '实际生效（中枢允许 ∩ 本机申报）'
     authorized: '中枢授权命名空间'
-    authorized_note: '只有这台节点申报过的命名空间才会生效。'
+    authorized_note: '本机申报写在节点的 anode.yaml 里：中枢能把授权收紧，但改不了那台机器申报什么。'
     none: "无"
     config: "节点详情"
     vars: "vars（非敏感值，JSON 名字→字符串）"
@@ -1789,7 +1789,7 @@ nodes:
     key: "名字 / 叶字段"
     value: "值"
     ns_config: "命名空间 vars 配置（无 limits）"
-    ns_hint: '只影响该命名空间的下一个任务；不写进节点默认值。'
+    ns_hint: '这台节点从没连上过，还没有「本机申报」，所以实际生效要等它第一次连上 anode。'
     retention: "系统保留配置（管理员）"
     retention_hint: "单位为秒；0 表示永久保留。"
     admin_only: "仅管理员可读取或编辑系统保留配置。"
@@ -1821,9 +1821,9 @@ nodes:
     yaml_dirty: '草稿已改动；保存后由服务端规范化。'
     yaml_reset_done: '已按当前配置重写文本（尚未保存）。'
     yaml_unparsable: '这份文档的写法表单读不懂：请在文本框里直接改（保存时由服务端校验）。'
-    authorized_title: "授权命名空间（谁能用这台节点）"
-    effective_title: "生效命名空间（只读）"
-    effective_hint: "节点申报 ∩ 中枢授权。要取消全部授权，把授权列表清空。"
+    authorized_title: '中枢允许（谁可以使用这台节点）'
+    effective_title: '实际生效（只读）'
+    effective_hint: '实际生效 = 中枢允许 ∩ 本机申报。本机申报写在节点的 anode.yaml 里，改完要重启 anode。'
     open_namespace: "打开命名空间页"
     per_cap_default: '默认'
 sources:
@@ -2504,15 +2504,19 @@ uxaudit:
   res:
     common:
       cancel: '取消'
+      never_connected: '从未连接'
+      offline_since: '离线 · 最后在线 {ago}'
+      online: '在线'
+      applying_config: '在线 · 配置生效中…'
+      draining_online: '在线 · 排空中'
+      demo_badge: '示例'
+      after_connect: '—（连上后显示）'
+      slots_value: '{busy}/{total} 忙'
     nodes:
       unknown: '—（未知）'
-      ns_label: '生效授权'
-      config_rev: '配置版本'
-      applied_rev: '已应用版本'
-      slots_label: '物理槽位'
-      occ_short: '占用'
-      idle_short: '空闲'
-      unk_short: '未知'
+      ns_label: '命名空间'
+      slots_label: '任务槽'
+      version_label: '版本'
       ttl_result: '任务结果保留期'
       ttl_event: '事件保留期'
       ttl_task: '任务保留期'
@@ -2523,12 +2527,15 @@ uxaudit:
       unknown: '—（未知）'
       hostname: '主机名'
       platform: '平台'
-      ns_label: '生效授权'
-      apply_state: '应用状态'
-      pending_short: '待应用'
-      applied_short: '已应用'
-      config_rev: '配置版本'
-      applied_rev: '已应用版本'
+      ns_label: '中枢允许'
+      ns_all: '全部 (*)'
+      version_label: '版本'
+      apply_never: '这台节点还没连上过：在目标机器上装好 anode，第一次连上后这里会显示配置是否生效。'
+      apply_offline: '节点现在离线，中枢的新配置要等它下次连上才会生效。'
+      apply_applying: '中枢已经发布了新配置，节点正在应用…'
+      apply_draining: '节点正在排空：跑完手上的任务后不再接新任务。'
+      apply_online: '配置已经在这台节点上生效。'
+      apply_unknown: '读不到这台节点的连接状态。'
       applied_hash: '已应用哈希'
       override_stale: '本机覆盖仍生效'
       ctx_namespace: '上下文命名空间'
@@ -2605,8 +2612,6 @@ uxaudit:
     copy: '复制'
     raw: '查看原始 JSON'
     event_id: '事件 ID'
-    drift: '配置未对齐：配置版本 {config}，节点当前 {rev}'
-    drift_short: '待节点应用'
     field: '字段'
     type: '类型'
     required: '必填'

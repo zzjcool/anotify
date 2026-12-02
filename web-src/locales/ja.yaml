@@ -1709,9 +1709,9 @@ nodes:
     idle: "空き"
     slots: "物理スロットの状態"
     slot_note: "有効な slot の busy=false のみ空きです。slot 0 は有効です。Task の終端状態はプロセス回収の証拠ではなく、busy/instances の欠落は空きとみなしません。"
-    effective_namespaces: "有効な名前空間（申告 ∩ 許可）"
+    effective_namespaces: '実際に有効（中枢の許可 ∩ ノードの申告）'
     authorized: '中枢が許可した名前空間'
-    authorized_note: 'このノードが申告した名前空間だけが有効になります。'
+    authorized_note: '申告は各マシンの anode.yaml にあります。中枢は許可を絞れますが、そのマシンの申告内容は変えられません。'
     none: "なし"
     config: "ノードの詳細"
     vars: "vars（非秘密の JSON 名前→文字列）"
@@ -1788,7 +1788,7 @@ nodes:
     key: "名前 / リーフフィールド"
     value: "値"
     ns_config: "名前空間 vars 設定（limits なし）"
-    ns_hint: 'その名前空間の次のタスクだけに影響し、ノードの既定値には書き込まれません。'
+    ns_hint: 'このノードはまだ接続したことがなく申告もありません。実際に有効になるのは初回接続後です。'
     retention: "システム保持期間（管理者）"
     retention_hint: "単位は秒です。0 は永久保存を意味します。"
     admin_only: "管理者のみシステム保持期間を閲覧・編集できます。"
@@ -1820,9 +1820,9 @@ nodes:
     yaml_dirty: '下書きが変更されています。保存時にサーバーが正規化します。'
     yaml_reset_done: '現在の設定から書き直しました（未保存）。'
     yaml_unparsable: 'この文書はフォームでは解釈できません：テキスト欄で直接編集してください（保存時にサーバーが検証します）。'
-    authorized_title: "許可ネームスペース（このノードを使える範囲）"
-    effective_title: "有効ネームスペース（読み取り専用）"
-    effective_hint: "ノードの申告 ∩ ハブの許可。すべて取り消すには許可リストを空にします。"
+    authorized_title: '中枢が許可（このノードを使える範囲）'
+    effective_title: '実際に有効（読み取り専用）'
+    effective_hint: '実際に有効 = 中枢の許可 ∩ ノードの申告。申告はノードの anode.yaml にあり、変更後は anode の再起動が必要です。'
     open_namespace: "ネームスペースページを開く"
     per_cap_default: '既定'
 sources:
@@ -2503,15 +2503,19 @@ uxaudit:
   res:
     common:
       cancel: 'キャンセル'
+      never_connected: '未接続'
+      offline_since: 'オフライン · 最終オンライン {ago}'
+      online: 'オンライン'
+      applying_config: 'オンライン · 設定を適用中…'
+      draining_online: 'オンライン · 排出中'
+      demo_badge: 'サンプル'
+      after_connect: '—（接続後に表示）'
+      slots_value: '{busy}/{total} 使用中'
     nodes:
       unknown: '—（不明）'
-      ns_label: '有効な認可'
-      config_rev: '設定リビジョン'
-      applied_rev: '適用済みリビジョン'
-      slots_label: '物理スロット'
-      occ_short: '使用中'
-      idle_short: '空き'
-      unk_short: '不明'
+      ns_label: 'ネームスペース'
+      slots_label: 'スロット'
+      version_label: 'バージョン'
       ttl_result: 'タスク結果の保持期間'
       ttl_event: 'イベントの保持期間'
       ttl_task: 'タスクの保持期間'
@@ -2522,12 +2526,15 @@ uxaudit:
       unknown: '—（不明）'
       hostname: 'ホスト名'
       platform: 'プラットフォーム'
-      ns_label: '有効な認可'
-      apply_state: '適用状態'
-      pending_short: '未適用'
-      applied_short: '適用済み'
-      config_rev: '設定リビジョン'
-      applied_rev: '適用済みリビジョン'
+      ns_label: '中枢が許可'
+      ns_all: 'すべて (*)'
+      version_label: 'バージョン'
+      apply_never: 'このノードはまだ一度も接続していません。対象のマシンに anode を入れて初回接続すると、ここに設定の適用状況が出ます。'
+      apply_offline: 'ノードは現在オフラインです。中枢の新しい設定は次回接続時に適用されます。'
+      apply_applying: '中枢が新しい設定を公開し、ノードが適用中です…'
+      apply_draining: 'ノードは排出中です。手元のタスクを終えたら新しいタスクは受け取りません。'
+      apply_online: '設定はこのノードで有効になっています。'
+      apply_unknown: 'このノードの接続状態を取得できません。'
       applied_hash: '適用済みハッシュ'
       override_stale: 'ローカル上書きが有効'
       ctx_namespace: 'コンテキスト名前空間'
@@ -2604,8 +2611,6 @@ uxaudit:
     copy: 'コピー'
     raw: '元の JSON を表示'
     event_id: 'イベント ID'
-    drift: '設定が未反映です：設定リビジョン {config}、ノードの現在 {rev}'
-    drift_short: 'ノードの適用待ち'
     field: 'フィールド'
     type: '型'
     required: '必須'

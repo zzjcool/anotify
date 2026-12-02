@@ -136,6 +136,7 @@
       <div id="node-vars-state" class="c2-state" role="status"></div>
       <datalist id="node-vars-suggest"></datalist>
     </section>
+    <section class="card card-pad">
       <div class="card-title" id="node-ns-title">{{t "nodes.v4.authorized_title"}}</div>
       <p class="c2-note">{{t "nodes.v4.authorized_note"}}</p>
       <div id="node-authorized" class="nd-sum-chips"></div>
@@ -143,7 +144,7 @@
       <div class="card-title">{{t "nodes.v4.effective_title"}}</div>
       <p class="c2-note">{{t "nodes.v4.effective_hint"}}</p>
       <div id="node-effective-namespaces" class="nd-sum-chips"></div>
-      <p class="c2-note">{{t "nodes.v4.ns_hint"}}</p>
+      <p id="node-ns-never" class="c2-note" hidden>{{t "nodes.v4.ns_hint"}}</p>
       <div class="c2-actions"><a id="node-open-namespace" class="btn btn-ghost" href="namespaces.html">{{t "nodes.v4.open_namespace"}}</a></div>
     </section>
     <div class="c2-grid"><section class="card card-pad"><div class="card-title" id="node-deployments-title">{{t "nodes.v4.artifacts"}}</div><div id="node-deployments"></div></section><section class="card card-pad"><div class="card-title" id="node-tasks-title">{{t "nodes.v4.tasks"}}</div><div id="node-tasks"></div></section></div>
@@ -361,6 +362,7 @@
     const body = make('div', 'devf-body'), dl = make('dl', 'devf-kv');
     for (const [key, value] of rows) {
       const cell = make('div', 'devf-pair');
+      cell.dataset.key = key;
       cell.append(make('dt', 'devf-k', key), make('dd', 'devf-v', value == null || value === '' ? '—' : String(value)));
       dl.append(cell);
     }
@@ -376,13 +378,6 @@
   function renderDev() {
     const host = $('node-dev-host'); if (!host) return;
     host.replaceChildren(devFields('node-dev', devFacts.concat(devDeploy, devSlots, devConfig)));
-  }
-  /* 配置漂移：带周界的警示条（不是普通文本） */
-  function driftBanner() {
-    const box = make('div', 'nd-drift');
-    box.append(make('span', 'nd-drift-ico', '!'),
-      make('span', null, dev('drift').replace('{config}', revText(n.configRevision)).replace('{rev}', revText(n.appliedRevision))));
-    return box;
   }
   function showRevisions(value) {
     devConfig = [['resourceVersion', value.metadata.resourceVersion], ['configRevision', value.configRevision], ['appliedRevision', value.appliedRevision]];
@@ -499,11 +494,12 @@
   };
   /* ---------- ND-5：顶部事实条 chip 化 + 键值成对 ---------- */
   const unk = () => x('unknown');
+  const xc = key => A.t('uxaudit.res.common.' + key);
   const revText = value => (value == null || value === '') ? unk() : String(value);
   function statusBadge() {
-    if (n.status.draining) return make('span', 'badge badge-warn', t('drain'));
-    if (typeof n.status.online === 'boolean') return make('span', 'badge ' + (n.status.online ? 'badge-success' : 'badge-neutral'), t(n.status.online ? 'online' : 'offline'));
-    return make('span', 'badge badge-neutral', t('unknown'));
+    const badge = make('span', 'badge ' + A.nodeConnectTone(n), A.nodeConnectLabel(n));
+    badge.dataset.connectState = n.connectState || 'unknown';
+    return badge;
   }
   function chip(label, value, title) {
     const span = make('span', 'nd-chip', label ? label + ' ' : '');
@@ -525,13 +521,29 @@
     if (!values.length) { host.append(make('span', 'c2-note', emptyText)); return; }
     for (const value of values) host.append(make('span', 'badge badge-neutral', String(value)));
   }
-  /* 命名空间关系只有两件事：**授权**（spec.namespaces，可写、唯一来源）与
-     **生效**（status.effectiveNamespaces = 授权 ∩ 本机申报，只读）。节点配置不为
-     任何一个 ns 再存一份 —— 某 ns 的有效变量在 namespace.html 看。 */
+  /* #614：「应用状态」不再由「两个版本字符串相等」冒充，只报连接态真正知道的事；版本号在开发者信息里。 */
+  function renderApplyState() {
+    const host = $('node-applied'), state = n.connectState || 'unknown';
+    let text = x('apply_unknown');
+    if (state === 'never') text = x('apply_never');
+    else if (state === 'offline') text = x('apply_offline');
+    else if (state === 'applying') text = x('apply_applying');
+    else if (state === 'draining') text = x('apply_draining');
+    else if (state === 'online') text = x('apply_online');
+    const line = make('span', null, text);
+    line.dataset.applyState = state;
+    host.replaceChildren(line);
+    if (n.overrideStale === true) host.append(make('div', 'vars-paused', x('override_stale')));
+  }
+  /* 命名空间只有两件事：**中枢允许**（spec.namespaces，可写）与**实际生效**
+     （status.effectiveNamespaces = 中枢允许 ∩ 本机申报，只读）。本机申报写在节点的
+     anode.yaml 里，中枢读不到完整列表，所以不编一份出来（#614）。 */
   function renderNamespaces() {
     const authorized = n.spec?.namespaces || [], effective = n.effectiveNamespaces || [];
-    chipList('node-authorized', authorized, t('none'));
-    chipList('node-effective-namespaces', effective, t('none'));
+    const never = n.connectState === 'never';
+    chipList('node-authorized', authorized.map(v => v === '*' ? x('ns_all') : v), t('none'));
+    chipList('node-effective-namespaces', effective, never ? xc('after_connect') : t('none'));
+    $('node-ns-never').hidden = !never;
     const warn = $('node-wildcard-warning'), wildcard = authorized.includes('*');
     warn.hidden = !wildcard;
     if (wildcard) warn.replaceChildren(make('span', 'nd-drift-ico', '!'), make('span', null, x('wildcard_warn')));
@@ -547,23 +559,12 @@
     facts.append(statusBadge());
     facts.append(chip(x('hostname'), n.status.hostname, 'hostname'));
     facts.append(chip(x('platform'), (n.status.os || n.status.arch) ? (n.status.os || '—') + '/' + (n.status.arch || '—') : '', 'os/arch'));
-    facts.append(chip(x('ns_label'), n.effectiveNamespaces.join(', ') || t('none'), t('effective_namespaces')));
-    const knownRevision = n.configRevision != null && n.appliedRevision != null && n.appliedRevision !== '';
-    const applied = make('dl', 'nd-kv');
-    const applyState = knownRevision ? (n.pending ? 'pending' : 'applied') : 'unknown';
-    const statePair = pair(x('apply_state'), knownRevision ? (n.pending ? x('pending_short') : x('applied_short')) : unk(), 'pending');
-    statePair.dataset.applyState = applyState;
-    applied.append(
-      statePair,
-      pair(x('config_rev'), revText(n.configRevision), 'configRevision'),
-      pair(x('applied_rev'), revText(n.appliedRevision), 'appliedRevision'),
-    );
-    if (n.overrideStale === true) applied.append(pair(x('override_stale'), t('override_stale'), 'overrideStale'));
-    $('node-applied').replaceChildren(applied, ...(knownRevision && n.pending === true ? [driftBanner()] : []));
+    facts.append(chip(x('ns_label'), (n.spec?.namespaces || []).map(v => v === '*' ? x('ns_all') : v).join(', '), 'spec.namespaces'));
+    facts.append(chip(x('version_label'), n.agentVersion, 'agentVersion'));
+    renderApplyState();
     devFacts = [
-      ['configRevision', revText(n.configRevision)],
-      ['appliedRevision', revText(n.appliedRevision)],
       ['appliedHash', revText(n.appliedHash)],
+      ['agentVersion', n.agentVersion || ''],
     ];
     renderDev();
     table('node-machine-vars', n.machineVars, key => Object.hasOwn(n.localVars, key) ? 'local' : 'node');

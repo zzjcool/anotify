@@ -1709,9 +1709,9 @@ nodes:
     idle: "Libre"
     slots: "Estado físico de ranuras"
     slot_note: "Solo busy=false en una ranura válida implica libre; slot 0 es válido. Una tarea terminal no prueba recuperación física. La ausencia de busy/instances nunca implica libre."
-    effective_namespaces: "Namespaces efectivos (declarado ∩ permitido)"
+    effective_namespaces: 'Efectivo (permitido por el hub ∩ declarado por el nodo)'
     authorized: 'Espacios de nombres autorizados por el hub'
-    authorized_note: 'Solo surten efecto los espacios de nombres que este nodo declara.'
+    authorized_note: 'La máquina declara su lista en su propio anode.yaml: el hub puede reducir la autorización, pero no cambiar lo que esa máquina declara.'
     none: "Ninguno"
     config: "Detalle del nodo"
     vars: "vars (JSON no secreto nombre → texto)"
@@ -1788,7 +1788,7 @@ nodes:
     key: "Nombre / campo hoja"
     value: "Valor"
     ns_config: "Configuración vars del namespace (sin limits)"
-    ns_hint: 'Solo afecta a la próxima tarea de ese espacio de nombres; no se escribe en los valores predeterminados del nodo.'
+    ns_hint: 'Este nodo nunca se ha conectado, así que aún no hay declaración: lo efectivo aparece tras su primera conexión con anode.'
     retention: "Retención del sistema (administrador)"
     retention_hint: "Segundos; 0 significa conservar siempre."
     admin_only: "Solo administradores pueden leer o editar retención del sistema."
@@ -1820,9 +1820,9 @@ nodes:
     yaml_dirty: 'Borrador modificado; el servidor lo normaliza al guardar.'
     yaml_reset_done: 'Reescrito desde la configuración actual (sin guardar).'
     yaml_unparsable: 'El formulario no puede interpretar este documento: edítelo en el cuadro de texto (el servidor lo valida al guardar).'
-    authorized_title: "Espacios autorizados (quién puede usar este nodo)"
-    effective_title: "Espacios efectivos (solo lectura)"
-    effective_hint: "Declarado por el nodo ∩ autorizado por el hub. Para revocar todo, vacíe la lista de autorización."
+    authorized_title: 'Permitido por el hub (quién puede usar este nodo)'
+    effective_title: 'Efectivo (solo lectura)'
+    effective_hint: 'Efectivo = permitido por el hub ∩ declarado por el nodo. La lista se declara en el anode.yaml del nodo; reinicia anode tras cambiarla.'
     open_namespace: "Abrir un espacio de nombres"
     per_cap_default: 'predeterminado'
 sources:
@@ -2503,15 +2503,19 @@ uxaudit:
   res:
     common:
       cancel: 'Cancelar'
+      never_connected: 'Nunca conectado'
+      offline_since: 'Sin conexión · visto por última vez {ago}'
+      online: 'En línea'
+      applying_config: 'En línea · aplicando configuración…'
+      draining_online: 'En línea · vaciando'
+      demo_badge: 'Ejemplo'
+      after_connect: '— (se muestra tras la primera conexión)'
+      slots_value: '{busy}/{total} ocupados'
     nodes:
       unknown: '— (desconocido)'
-      ns_label: 'Autorizaciones efectivas'
-      config_rev: 'Revisión de configuración'
-      applied_rev: 'Revisión aplicada'
-      slots_label: 'Slots físicos'
-      occ_short: 'ocupados'
-      idle_short: 'libres'
-      unk_short: 'desconocidos'
+      ns_label: 'Espacios de nombres'
+      slots_label: 'Ranuras'
+      version_label: 'Versión'
       ttl_result: 'Retención de resultados'
       ttl_event: 'Retención de eventos'
       ttl_task: 'Retención de tareas'
@@ -2522,12 +2526,15 @@ uxaudit:
       unknown: '— (desconocido)'
       hostname: 'Nombre de host'
       platform: 'Plataforma'
-      ns_label: 'Autorizaciones efectivas'
-      apply_state: 'Estado de aplicación'
-      pending_short: 'pendiente'
-      applied_short: 'aplicada'
-      config_rev: 'Revisión de configuración'
-      applied_rev: 'Revisión aplicada'
+      ns_label: 'Permitido por el hub'
+      ns_all: 'Todos (*)'
+      version_label: 'Versión'
+      apply_never: 'Este nodo nunca se ha conectado. Instala anode en esa máquina: en su primera conexión verás aquí si la configuración está aplicada.'
+      apply_offline: 'El nodo está sin conexión ahora; la nueva configuración del hub se aplica la próxima vez que conecte.'
+      apply_applying: 'El hub publicó una configuración nueva y el nodo la está aplicando…'
+      apply_draining: 'El nodo está vaciándose: termina las tareas que tiene y no acepta nuevas.'
+      apply_online: 'La configuración está aplicada en este nodo.'
+      apply_unknown: 'No se puede leer el estado de conexión de este nodo.'
       applied_hash: 'Hash aplicado'
       override_stale: 'La anulación local sigue activa'
       ctx_namespace: 'Espacio de nombres de contexto'
@@ -2604,8 +2611,6 @@ uxaudit:
     copy: 'Copiar'
     raw: 'Ver JSON original'
     event_id: 'ID de evento'
-    drift: 'Configuración desincronizada: revisión de configuración {config}, el nodo está en {rev}'
-    drift_short: 'Pendiente de aplicar en el nodo'
     field: 'Campo'
     type: 'Tipo'
     required: 'Obligatorio'

@@ -63,6 +63,9 @@ import (
 // demoNodeName 是示例节点的名字（集群内唯一；重开 devseed 复用同一行，只轮换 token）。
 const demoNodeName = "demo-node"
 
+// demoNodeTag 是示例节点身上的标签；控制台把它渲染成「示例」徽章（#614）。
+const demoNodeTag = "demo"
+
 // ---------- 能力 ----------
 
 // demoCapability 是一条示例能力定义（v4：params / next / run 三件事）。
@@ -371,9 +374,7 @@ func seedSources(ctx context.Context, db *store.DB, namespaceID string) ([]*stor
 }
 
 // seedNode 建/复用示例节点，返回节点 id 与新生成的明文 token。
-//
-// 复用时**只轮换 token**（`SetNodeTokenHash`），不新建行：早先的实现「撞名就加序号
-// 新建」会让库里堆出一台台永远离线、永远连不上的死节点。
+// 复用时**只轮换 token**：早先「撞名就加序号新建」会让库里堆出一台台永远离线的死节点。
 func seedNode(ctx context.Context, db *store.DB, name string) (nodeID, token string, err error) {
 	existing, gerr := db.GetNodeByName(ctx, name)
 	switch {
@@ -399,6 +400,19 @@ func seedNode(ctx context.Context, db *store.DB, name string) (nodeID, token str
 }
 
 // ---------- 节点（真实 WS 握手） ----------
+
+// markDemoNode 给示例节点打上 demo 标签（控制台据此显示「示例」徽章并排到真实节点之后，#614）。
+func markDemoNode(ctx context.Context, db *store.DB) error {
+	n, err := db.GetNodeByName(ctx, demoNodeName)
+	if err != nil {
+		return fmt.Errorf("读示例节点 %s: %w", demoNodeName, err)
+	}
+	tags := []string{demoNodeTag}
+	if _, err := db.UpdateNode(ctx, n.Name, store.NodePatch{Tags: &tags}, store.ResourceVersion(n.ID, n.ResourceVersion)); err != nil {
+		return fmt.Errorf("给示例节点打 %s 标签: %w", demoNodeTag, err)
+	}
+	return nil
+}
 
 // demoNode 是进程内的**真节点连接**：连 /v1/node/stream、发 hello、读帧。
 //
@@ -811,7 +825,10 @@ func runDemo(ctx context.Context, db *store.DB, nsID, baseURL, apiKey string, fo
 	if err != nil {
 		return err
 	}
-	log.Printf("  节点已注册: %s（%s）", demoNodeName, nodeID)
+	if err := markDemoNode(ctx, db); err != nil {
+		return err
+	}
+	log.Printf("  节点已注册: %s（%s）· 已标记 tags:[%s]", demoNodeName, nodeID, demoNodeTag)
 	for _, probe := range probeCommands(demoCapabilityRequires) {
 		if probe.Found {
 			log.Printf("  本机命令探测 %s → %s", probe.Name, probe.Path)
