@@ -19,9 +19,9 @@ spec:
   next:
     - '{{values.project}}-page'
     - '{{values.project}}-audit'
-  # emit 由节点上的 anode 提供；缺这个命令的节点不会被算作可跑这条能力的节点。
+  # emit 靠节点上的 anode、JSON 靠 jq；缺任一命令的节点不会被算作可跑这条能力的节点。
   requires:
-    commands: [anode]
+    commands: [anode, jq]
   concurrency:
     maxPerNode: 2
   lifecycle:
@@ -35,25 +35,38 @@ spec:
         #!/bin/sh
         set -eu
 
-        # 参数名归一规则：大写 + 非字母数字换下划线 + 不插大小写边界，
-        # 所以 changedLines → ANOTIFY_PARAM_CHANGEDLINES（不是 CHANGED_LINES）。
+        # 参数名归一：大写且不插大小写边界，changedLines → ANOTIFY_PARAM_CHANGEDLINES。
         repo=${ANOTIFY_PARAM_REPO:-unknown}
         commit=${ANOTIFY_PARAM_COMMIT:-unknown}
         lines=${ANOTIFY_PARAM_CHANGEDLINES:-0}
 
-        # 阈值来自 spec.values.threshold（默认 200），装包时被替换成字面量。
         threshold={{values.threshold}}
 
         echo "triage: repo=${repo} commit=${commit} lines=${lines} threshold=${threshold}"
 
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "${art_dir}"
+
+        # repo/commit 来自 webhook：手拼字符串遇到引号、反斜杠或换行就产出坏 JSON，
+        # 被 route.emitData 归一成 {} 再剪枝成 param_missing，而脚本仍 exit 0（#829）。
+        emit_downstream() {
+          _target="$1"; _id="$2"
+          jq -n --arg repo "${repo}" --arg commit "${commit}" --argjson changedLines "${lines}" \
+            '{repo: $repo, commit: $commit, changedLines: $changedLines}' \
+            > "${art_dir}/emit.json"
+          if ! _receipt=$(anode emit "${_target}" --id "${_id}" --data-file "${art_dir}/emit.json"); then
+            echo "triage: emit ${_target} 失败，下游不会收到这次事件" >&2
+            return 1
+          fi
+          case "${_receipt}" in
+            *'"pruned"'*) echo "triage: emit 被剪枝（${_target}）：${_receipt}" >&2; return 1 ;;
+          esac
+        }
+
         if [ "${lines}" -ge "${threshold}" ]; then
           echo "triage: 高危 → {{values.project}}-page"
-          anode emit '{{values.project}}-page' \
-            --id triage-page \
-            --data "{\"repo\":\"${repo}\",\"commit\":\"${commit}\",\"changedLines\":${lines}}"
+          emit_downstream '{{values.project}}-page' triage-page
         else
           echo "triage: 常规 → {{values.project}}-audit"
-          anode emit '{{values.project}}-audit' \
-            --id triage-audit \
-            --data "{\"repo\":\"${repo}\",\"commit\":\"${commit}\",\"changedLines\":${lines}}"
+          emit_downstream '{{values.project}}-audit' triage-audit
         fi

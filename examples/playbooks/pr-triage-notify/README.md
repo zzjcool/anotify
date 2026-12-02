@@ -44,15 +44,16 @@ markdown 围栏块，目录下没有一个 `.yaml`），这里的文件是要被
 | 源 `spec.kind/enabled/config/targets`，webhook 的 config 只认 `token/secret/payloadSchema/sample` | `internal/sourcespec/sourcespec.go:75`、`internal/sourcespec/config.go:17` |
 | `targets.params` 里的 `$(payload.x)` 在触发期求值（与 `{{values.*}}` 是两套定界符） | `internal/sourcespec/template.go:212` |
 | 脚本里的参数是 `ANOTIFY_PARAM_<大写>`、契约变量 `ANOTIFY_ARTIFACT_DIR` 等 | `internal/protocol/env.go:13`、`cmd/anode/internal/execenv/execenv.go:351` |
-| `anode emit <下游> --data '<json 对象>'` | `cmd/anode/emit.go:34` |
+| `anode emit <下游> --data-file <文件>`（JSON 由 `jq` 编好再送，见下） | `cmd/anode/emit.go:46` |
 | 创建/安装的 HTTP 形状 | `api/resource.yaml:458`、`api/resource.yaml:608` |
 
 ## 前置条件
 
 1. **一个跑着的服务端**（`make dev`，或你自己的部署）。
 2. **一个命名空间**：空库注册的第一个用户自带 `default`（之后的注册者共用它，不再新建），不用单独建。
-3. **一台节点**（可选但要看效果就必须有）：`cmd/anode`，节点上要有 `anode`（emit 用）
-   和 `curl`（page 能力用）。没有节点时安装照样成功、事件照样接收，但任务会停在
+3. **一台节点**（可选但要看效果就必须有）：`cmd/anode`，节点上要有 `anode`（emit 用）、
+   `curl`（page 能力用）和 `jq`（payload / 告警体 / 证据文件都靠它编 JSON，见 #829）。
+   没有节点时安装照样成功、事件照样接收，但任务会停在
    `pending`，能力的 `NodesAvailable` 条件不是 `Valid`（`NoMatchingNode`）。
 
 ## 方式一：控制台（最快，先走一遍）
