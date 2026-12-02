@@ -128,6 +128,10 @@ func (a *secretAPI) list(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	if err := rejectUnknownQuery(r); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	list, err := a.d.DB.ListNamespaceSecrets(r.Context(), nsID)
 	if err != nil {
 		writeAPIError(w, err)
@@ -208,6 +212,10 @@ func (a *secretAPI) remove(w http.ResponseWriter, r *http.Request) {
 func (a *secretAPI) audit(w http.ResponseWriter, r *http.Request) {
 	nsID, err := a.d.authorizePathNamespace(r)
 	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := rejectUnknownQuery(r, "limit", "before"); err != nil {
 		writeAPIError(w, err)
 		return
 	}
