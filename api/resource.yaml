@@ -31,7 +31,7 @@ info:
 
     列表端点对未声明的 query 参数一律 400 `unknown_field`（`message` 点名第一个未定义的
     参数）：静默忽略会让拼错的过滤条件返回**未过滤的全量**，调用方以为筛过了。唯一的历史
-    别名是事件列表的 `?trace=`（等价于 `?traceId=`，已标记 deprecated）。命名空间不存在
+    别名是命名空间事件列表的 `?trace=`（等价于 `?traceId=`，已标记 deprecated）。命名空间不存在
     → 404 `NotFound`；路径存在但方法未注册 → 405 + `Allow`（`/v1` 前缀下的统一兜底，#600）。
 servers:
   - url: /
@@ -296,6 +296,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CapabilityList'}
+        '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
         '404': {$ref: '#/components/responses/Status404'}
         '500': {$ref: '#/components/responses/Status500'}
@@ -629,6 +630,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/EdgeList'}
+        '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
         '404': {$ref: '#/components/responses/Status404'}
         '405': {$ref: '#/components/responses/Status405'}
@@ -649,6 +651,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CapabilityTemplateList'}
+        '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
 
   /v1/namespaces/{namespace}/secrets:
@@ -1142,6 +1145,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PlaybookVersionList'}
+        '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
         '404': {$ref: '#/components/responses/Status404'}
         '500': {$ref: '#/components/responses/Status500'}
@@ -1469,6 +1473,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/NamespaceList'}
+        '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
         '500': {$ref: '#/components/responses/Status500'}
     post:
@@ -2461,6 +2466,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DeploymentList'}
+        '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
         '404': {$ref: '#/components/responses/Status404'}
         '405': {$ref: '#/components/responses/Status405'}

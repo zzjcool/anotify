@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -177,7 +178,8 @@ func undefinedQueryParam(body, name string) bool {
 	return strings.Contains(msg, fmt.Sprintf("query parameter %q is not defined", name))
 }
 
-// TestRuntimeContractListQueryParams 双向对账白名单：声明了的必须被接受、没声明的必须 400 并点名（#600）。
+// TestRuntimeContractListQueryParams 双向对账白名单：声明了的必须被接受、没声明的必须 400 并点名；
+// 400 还必须出现在该 operation 的 responses 里——只写在 info.description 里等于把分支藏起来（#600）。
 func TestRuntimeContractListQueryParams(t *testing.T) {
 	docs, problems := loadSpecDocs()
 	fatalIfProblems(t, "载入五份 spec", problems)
@@ -205,6 +207,10 @@ func TestRuntimeContractListQueryParams(t *testing.T) {
 		declared := map[string]bool{}
 		for _, name := range detail.QueryParams {
 			declared[name] = true
+		}
+		// 未声明参数 → 400 是运行期行为，per-operation responses 必须自己声明它。
+		if !slices.Contains(detail.Responses, "400") {
+			t.Errorf("GET %s 对未声明参数回 400，但 responses 没声明 400（声明=%v）", specPath, detail.Responses)
 		}
 		real := fillPathParams(specPath, "default")
 		base := ""
@@ -362,6 +368,29 @@ func TestRuntimeContractUnknownMethod(t *testing.T) {
 		t.Fatalf("只检查了 %d 个未声明方法（<80）：spec 解析/路径过滤写错了？", checked)
 	}
 	t.Logf("错方法对账：%d 个未声明方法全部 405 + 精确 Allow（%d 条跳过：裸挂载/被别的模板接住）", checked, skipped)
+}
+
+// TestNodeEndpointsHeadNotRejected：两条 node 下载端点的 `GET ` pattern 接住隐式 `HEAD`，
+// handler 内再判一次方法会让 HEAD 拿到 `Allow: GET` 的 405，与兜底 / 裸 pattern 的
+// `GET, HEAD` 自相矛盾（#600 review）。无令牌时 handler 真的跑起来 = 401，不是 405。
+func TestNodeEndpointsHeadNotRejected(t *testing.T) {
+	app := newProductionAppForTest(t)
+	for _, path := range []string{
+		"/v1/node/binary",
+		"/v1/node/capabilities/sha256:" + strings.Repeat("0", 64),
+	} {
+		rr := runtimeDo(app, http.MethodHead, path, nil, false)
+		if rr.Code == http.StatusMethodNotAllowed {
+			t.Errorf("HEAD %s = 405（Allow=%q）：GET 的隐式 HEAD 必须被真正服务", path, rr.Header().Get("Allow"))
+			continue
+		}
+		if allow := rr.Header().Get("Allow"); allow != "" {
+			t.Errorf("HEAD %s 带了 Allow=%q：405 兜底不该命中这条请求", path, allow)
+		}
+		if rr.Code != http.StatusUnauthorized {
+			t.Errorf("HEAD %s = %d want 401（没带节点令牌）", path, rr.Code)
+		}
+	}
 }
 
 func TestEventsTraceIdAlias(t *testing.T) {

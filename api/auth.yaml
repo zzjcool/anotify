@@ -1623,6 +1623,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminSessionList" }
+        "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }

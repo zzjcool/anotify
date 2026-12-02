@@ -112,14 +112,10 @@ var (
 		"capability is not deployed to this node")
 )
 
-// ServeHTTP 实现内容通道。
+// ServeHTTP 实现内容通道。这里**不**判方法：`GET /v1/node/capabilities/{digest}` pattern
+// 同时接住隐式 `HEAD`，其余方法由同名裸 pattern（methodNotAllowedAllowGet）回 405；
+// handler 内再判一次会只把 `GET` 写进 Allow 却按 405 拒 HEAD，与裸 pattern 自相矛盾（#600 review）。
 func (h *nodeCapabilityContentHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", "GET")
-		writeStatus(w, http.StatusMethodNotAllowed, reasonMethodNotAllowed, "method not allowed", nil)
-		return
-	}
-
 	// ① 节点身份。token 明文**绝不**进日志/响应（它是这台节点的全部凭据）。
 	token := authn.BearerToken(r)
 	if token == "" {
