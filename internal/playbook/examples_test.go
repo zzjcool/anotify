@@ -191,7 +191,6 @@ func TestIssueFixAgentLogIsBounded(t *testing.T) {
 // 并发 reset/checkout 同一个仓库（锁是 opt-in 的，只能由包声明）。
 func TestIssueFixCapabilitiesLockTheRepo(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
-	// 每个模块一个 implement 能力（implement-<area>），锁的口径都一样；triage/review 共享。
 	wantMode := []struct {
 		why   string
 		match func(string) bool
@@ -503,5 +502,40 @@ func TestIssueFixTriageClosedCheckDistinguishesQueryFailure(t *testing.T) {
 		if !strings.Contains(after[:min(len(after), 200)], "exit 1") {
 			t.Fatalf("%s 读不到 issue 状态时必须 exit 1（不猜结论）", c.Metadata.Name)
 		}
+	}
+}
+
+// TestIssueFixEmitRetriesUnknownResult：emit 退出码 5 是「结果未知（可能已派发）」，反代 504 落在这里，
+// PR 早已开好整跳却判 failed（#829）。带同一个 --id 重发安全（跨重试只派发一次）。
+func TestIssueFixEmitRetriesUnknownResult(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	checked := 0
+	for _, c := range res.Capabilities {
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, "emit_event()") {
+			continue
+		}
+		checked++
+		fn := body[strings.Index(body, "emit_event()"):]
+		if end := strings.Index(fn, "\n        }"); end > 0 {
+			fn = fn[:end]
+		}
+		if !strings.Contains(fn, `--id "$_id"`) || !strings.Contains(fn, `-ne 5`) {
+			t.Fatalf("%s 的 emit_event 没有带 id 重试退出码 5", c.Metadata.Name)
+		}
+		// 每个调用点都必须传 id（否则重发可能重复派发）：第一个参数是裸 id，第二个才是目标
+		rest := body[strings.Index(body, "emit_event()")+len("emit_event()"):]
+		for _, call := range strings.Split(rest, "emit_event ")[1:] {
+			if strings.HasPrefix(strings.TrimSpace(call), "()") {
+				continue
+			}
+			fields := strings.Fields(call)
+			if len(fields) < 2 || !strings.HasPrefix(fields[1], "'") || strings.HasPrefix(fields[0], "'") {
+				t.Fatalf("%s 有 emit_event 调用没按 (id, target) 传参：%s", c.Metadata.Name, call[:min(len(call), 60)])
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("没有能力用 emit_event：这条守卫会空转")
 	}
 }
