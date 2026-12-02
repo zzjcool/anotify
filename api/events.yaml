@@ -41,6 +41,11 @@ info:
     两条"保留域"读模型 `GET /v1/stats` 与 `GET /v1/orphans` 是 v4 **冻结保留**的
     v3 形状（`store.Stats` / `{orphans,count,olderThan,namespace,allScopes,hint}`）：
     它们不是资源、不套信封，本轮只把错误体统一成 `Status`（§4 / §8.4）。
+
+    本文件的四个读模型（`…/events`、`/v1/console/events`、`/v1/stats`、`/v1/orphans`）
+    对未声明的 query 参数一律 400 `unknown_field`（`message` 点名第一个未定义的参数）：
+    静默忽略会让拼错的过滤条件返回**未过滤的全量**（例：`?traceId=` 写错位会拿到整条
+    事件流）。这是全部列表端点的统一口径，见 `resource.yaml` 的 `info.description`（#600）。
 servers:
   - url: /
     description: 路径自身已含 `/v1`，此处不再加前缀（否则会拼出 `/v1/v1/…`）

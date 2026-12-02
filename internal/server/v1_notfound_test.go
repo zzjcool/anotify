@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// TestUnregisteredV1RouteIsJSONStatus 钉住 #576 / #600 的 /v1 兜底口径：路径不存在 → 404，
-// 方法没注册 → 405 + `Allow`；两者都是带 no-store 的 Status 信封，不得漏进静态兜底。
+// TestUnregisteredV1RouteIsJSONStatus 钉住 #576 / #600 的 /v1 兜底口径：404 / 405 + `Allow`（逐字比对）。
 func TestUnregisteredV1RouteIsJSONStatus(t *testing.T) {
 	app := newProductionAppForTest(t)
 
@@ -17,14 +16,15 @@ func TestUnregisteredV1RouteIsJSONStatus(t *testing.T) {
 		method    string
 		path      string
 		want      int
-		wantAllow []string
+		wantAllow string
 	}{
 		{name: "未注册的 GET 路径", method: http.MethodGet, path: "/v1/nonexistent", want: http.StatusNotFound},
 		{name: "未注册的深层路径", method: http.MethodGet, path: "/v1/namespaces/default/nope", want: http.StatusNotFound},
-		{name: "已退役端点上的 POST", method: http.MethodPost, path: "/v1/orphans", want: http.StatusMethodNotAllowed, wantAllow: []string{http.MethodGet}},
-		{name: "集合只有 GET/POST", method: http.MethodPut, path: "/v1/namespaces/default/capabilities", want: http.StatusMethodNotAllowed, wantAllow: []string{http.MethodGet, http.MethodPost}},
-		{name: "集合没有 DELETE", method: http.MethodDelete, path: "/v1/namespaces/default/sources", want: http.StatusMethodNotAllowed, wantAllow: []string{http.MethodGet, http.MethodPost}},
-		{name: "动作端点只有 POST", method: http.MethodPatch, path: "/v1/namespaces/default/capabilities/analyze-pr/test", want: http.StatusMethodNotAllowed, wantAllow: []string{http.MethodPost}},
+		{name: "未注册路径上的 HEAD", method: http.MethodHead, path: "/v1/namespaces/default/nope", want: http.StatusNotFound},
+		{name: "已退役端点上的 POST", method: http.MethodPost, path: "/v1/orphans", want: http.StatusMethodNotAllowed, wantAllow: "GET, HEAD"},
+		{name: "集合只有 GET/POST", method: http.MethodPut, path: "/v1/namespaces/default/capabilities", want: http.StatusMethodNotAllowed, wantAllow: "GET, HEAD, POST"},
+		{name: "集合没有 DELETE", method: http.MethodDelete, path: "/v1/namespaces/default/sources", want: http.StatusMethodNotAllowed, wantAllow: "GET, HEAD, POST"},
+		{name: "动作端点只有 POST", method: http.MethodPatch, path: "/v1/namespaces/default/capabilities/analyze-pr/test", want: http.StatusMethodNotAllowed, wantAllow: "POST"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -52,26 +52,41 @@ func TestUnregisteredV1RouteIsJSONStatus(t *testing.T) {
 			if doc.Code != rr.Code {
 				t.Errorf("%s %s 的 status.code=%d 与 HTTP 码 %d 不一致", c.method, c.path, doc.Code, rr.Code)
 			}
-			if doc.Reason != reasonNotFound && doc.Reason != reasonMethodNotAllowed {
-				t.Errorf("%s %s 的 reason=%q want %q/%q", c.method, c.path, doc.Reason, reasonNotFound, reasonMethodNotAllowed)
+			wantReason := reasonNotFound
+			if c.want == http.StatusMethodNotAllowed {
+				wantReason = reasonMethodNotAllowed
+			}
+			if doc.Reason != wantReason {
+				t.Errorf("%s %s 的 reason=%q want %q", c.method, c.path, doc.Reason, wantReason)
 			}
 			if cc := rr.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
 				t.Errorf("%s %s 的 Cache-Control=%q want no-store", c.method, c.path, cc)
 			}
-			allow := rr.Header().Get("Allow")
-			if c.wantAllow == nil {
-				if allow != "" {
-					t.Errorf("%s %s 是 404，不该带 Allow（得到 %q）", c.method, c.path, allow)
-				}
-				return
-			}
-			for _, method := range c.wantAllow {
-				if !strings.Contains(allow, method) {
-					t.Errorf("%s %s 的 Allow=%q，缺少 %s", c.method, c.path, allow, method)
-				}
+			if allow := rr.Header().Get("Allow"); allow != c.wantAllow {
+				t.Errorf("%s %s 的 Allow=%q want %q", c.method, c.path, allow, c.wantAllow)
 			}
 		})
 	}
+
+	// /v1/admin 是裸挂载，405 走本域 `{"error"}` 形状；「路径存在、方法未注册 → 405」同样成立（#600）。
+	t.Run("admin 索引与统计的方法守卫", func(t *testing.T) {
+		cookie, _ := prodClockSession(t, app)
+		for _, path := range []string{"/v1/admin", "/v1/admin/stats"} {
+			rr := appDo(t, app, http.MethodPost, path, cookie)
+			if rr.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("POST %s = %d want 405（body=%s）", path, rr.Code, rr.Body.String())
+			}
+			if allow := rr.Header().Get("Allow"); allow != "GET, HEAD" {
+				t.Errorf("POST %s 的 Allow=%q want %q", path, allow, "GET, HEAD")
+			}
+			if !strings.Contains(rr.Body.String(), `"error"`) {
+				t.Errorf("POST %s 的 405 body 不是本域错误形状：%s", path, rr.Body.String())
+			}
+			if got := appDo(t, app, http.MethodGet, path, cookie).Code; got != http.StatusOK {
+				t.Errorf("GET %s = %d want 200（方法守卫把 canonical 方法也拦了）", path, got)
+			}
+		}
+	})
 
 	t.Run("已注册端点仍走自己的 handler", func(t *testing.T) {
 		rr := appDo(t, app, http.MethodGet, "/health", nil)

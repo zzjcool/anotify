@@ -1,9 +1,13 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,7 +15,6 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// runtimeDo 发一条请求（写方法带 `{}` + JSON 头）。
 func runtimeDo(app *App, method, path string, cookie *http.Cookie, body bool) *httptest.ResponseRecorder {
 	var req *http.Request
 	if body {
@@ -28,7 +31,6 @@ func runtimeDo(app *App, method, path string, cookie *http.Cookie, body bool) *h
 	return rr
 }
 
-// fillPathParams 把 spec 路径模板填成可请求的真实路径（命名空间固定为不存在的 slug）。
 func fillPathParams(path, missingNS string) string {
 	values := map[string]string{
 		"namespace": missingNS, "ns": missingNS,
@@ -44,8 +46,7 @@ func fillPathParams(path, missingNS string) string {
 	return path
 }
 
-// TestRuntimeContractNonexistentNamespace：带 `{namespace}` 的每个 operation 对不存在的命名空间
-// 必须回自己 responses 里的码，且错误体是 JSON（#600 A 组）。
+// TestRuntimeContractNonexistentNamespace：带 `{namespace}` 的 operation 对不存在的命名空间必须回声明集合里的码（#600 A 组）。
 func TestRuntimeContractNonexistentNamespace(t *testing.T) {
 	docs, problems := loadSpecDocs()
 	fatalIfProblems(t, "载入五份 spec", problems)
@@ -92,53 +93,271 @@ func TestRuntimeContractNonexistentNamespace(t *testing.T) {
 	t.Logf("运行期对账：%d 个带命名空间的 operation 全部回了声明集合里的码", checked)
 }
 
-// TestRuntimeContractListUnknownQuery：列表端点的未声明 query 参数一律 400（#600 C 组）。
-func TestRuntimeContractListUnknownQuery(t *testing.T) {
+var listSpecPathExtras = []string{"/v1/stats", "/v1/orphans", "/v1/namespaces/{namespace}/tasks/{taskId}/emissions"}
+
+// listSpecPaths 从 spec 派生列表端点（`List` 形状 + 保留域读模型）：手抄清单会过期（#600）。
+func listSpecPaths(docs specDocs) ([]string, []string) {
+	var problems []string
+	found := map[string]bool{}
+	for _, file := range specFileNames {
+		doc := docs[file]
+		paths, _ := doc["paths"].(map[string]any)
+		for _, rawPath := range sortedKeys(paths) {
+			item, ok := paths[rawPath].(map[string]any)
+			if !ok {
+				continue
+			}
+			if ref, ok := item["$ref"].(string); ok {
+				node, _, err := docs.resolveRefFrom(file, ref)
+				if err != nil {
+					problems = append(problems, fmt.Sprintf("%s: path %q 的 pathItem $ref 解析失败：%v", file, rawPath, err))
+					continue
+				}
+				item, _ = node.(map[string]any)
+			}
+			op, ok := item["get"].(map[string]any)
+			if !ok || !strings.HasSuffix(listResponseSchema(op), "List") {
+				continue
+			}
+			found[rawPath] = true
+		}
+	}
+	for _, path := range listSpecPathExtras {
+		found[path] = true
+	}
+	getPaths := map[string]bool{}
+	for _, path := range specGETPaths(docs) {
+		getPaths[path] = true
+	}
+	paths := sortedKeys(found)
+	for _, path := range paths {
+		if !getPaths[path] {
+			problems = append(problems, fmt.Sprintf("列表端点 %q 不在 spec 的 GET operation 里（派生逻辑坏了）", path))
+		}
+	}
+	return paths, problems
+}
+
+func specGETPaths(docs specDocs) []string {
+	ops, _ := collectSpecOps(docs)
+	var out []string
+	for _, op := range ops {
+		if op.Method == http.MethodGet {
+			out = append(out, op.Path)
+		}
+	}
+	return out
+}
+
+func listResponseSchema(op map[string]any) string {
+	responses, _ := op["responses"].(map[string]any)
+	ok, _ := responses["200"].(map[string]any)
+	content, _ := ok["content"].(map[string]any)
+	body, _ := content["application/json"].(map[string]any)
+	schema, _ := body["schema"].(map[string]any)
+	ref, _ := schema["$ref"].(string)
+	if ref == "" {
+		return ""
+	}
+	return ref[strings.LastIndex(ref, "/")+1:]
+}
+
+func undefinedQueryParam(body, name string) bool {
+	var doc struct {
+		Message string `json:"message"`
+		Error   string `json:"error"`
+	}
+	msg := body
+	if json.Unmarshal([]byte(body), &doc) == nil {
+		msg = doc.Message
+		if msg == "" {
+			msg = doc.Error
+		}
+	}
+	return strings.Contains(msg, fmt.Sprintf("query parameter %q is not defined", name))
+}
+
+// TestRuntimeContractListQueryParams 双向对账白名单：声明了的必须被接受、没声明的必须 400 并点名（#600）。
+func TestRuntimeContractListQueryParams(t *testing.T) {
+	docs, problems := loadSpecDocs()
+	fatalIfProblems(t, "载入五份 spec", problems)
+	details, problems := collectSpecDetails(docs)
+	fatalIfProblems(t, "解析参数/响应码", problems)
+	paths, problems := listSpecPaths(docs)
+	fatalIfProblems(t, "派生列表端点", problems)
+
+	candidates := map[string]bool{"bogus": true}
+	for _, detail := range details {
+		for _, name := range detail.QueryParams {
+			candidates[name] = true
+		}
+	}
+
 	app := newProductionAppForTest(t)
 	cookie, _ := prodClockSession(t, app)
 
-	paths := []string{
-		"/v1/namespaces/default/capabilities?bogus=1",
-		"/v1/namespaces/default/capabilities/probe/versions?bogus=1",
-		"/v1/namespaces/default/capabilities/probe/audit?bogus=1",
-		"/v1/namespaces/default/edges?bogus=1",
-		"/v1/capability-templates?bogus=1",
-		"/v1/namespaces/default/sources?bogus=1",
-		"/v1/namespaces/default/sources/probe/audit?bogus=1",
-		"/v1/namespaces/default/secrets?bogus=1",
-		"/v1/namespaces/default/secrets/probe/audit?bogus=1",
-		"/v1/namespaces/default/playbooks?bogus=1",
-		"/v1/namespaces/default/playbooks/probe/installs?bogus=1",
-		"/v1/namespaces/default/playbooks/probe/versions?bogus=1",
-		"/v1/namespaces?bogus=1",
-		"/v1/nodes?bogus=1",
-		"/v1/namespaces/default/tasks?bogus=1",
-		"/v1/namespaces/default/tasks/tsk_probe/emissions?bogus=1",
-		"/v1/namespaces/default/events?bogus=1",
-		"/v1/namespaces/default/deployments?bogus=1",
-		"/v1/console/events?namespace=default&bogus=1",
-		"/v1/orphans?namespace=default&bogus=1",
-		"/v1/stats?namespace=default&bogus=1",
-		"/v1/keys?bogus=1",
-		"/v1/auth/sessions?bogus=1",
-		"/v1/auth/passkeys?bogus=1",
-		"/v1/admin/users?bogus=1",
-		"/v1/admin/messages?bogus=1",
-		"/v1/admin/sessions?bogus=1",
-	}
-	for _, path := range paths {
-		rr := appDo(t, app, http.MethodGet, path, cookie)
-		if rr.Code != http.StatusBadRequest {
-			t.Errorf("GET %s = %d want 400（未声明参数被静默忽略；body=%s）", path, rr.Code, rr.Body.String())
-			continue
+	accepted, rejected := 0, 0
+	for _, specPath := range paths {
+		detail, ok := details["GET "+specPath]
+		if !ok {
+			t.Fatalf("GET %s 不在 spec 里（列表端点派生算错了）", specPath)
 		}
-		if !strings.Contains(rr.Body.String(), "bogus") {
-			t.Errorf("GET %s 的 400 没点名 %q（body=%s）", path, "bogus", rr.Body.String())
+		declared := map[string]bool{}
+		for _, name := range detail.QueryParams {
+			declared[name] = true
+		}
+		real := fillPathParams(specPath, "default")
+		base := ""
+		if declared["namespace"] {
+			base = "namespace=default&"
+		}
+		probe := func(name, value string) *httptest.ResponseRecorder {
+			query := base
+			if name == "namespace" {
+				query = ""
+			}
+			return appDo(t, app, http.MethodGet, real+"?"+query+url.QueryEscape(name)+"="+url.QueryEscape(value), cookie)
+		}
+
+		for _, name := range detail.QueryParams {
+			rr := probe(name, "1")
+			accepted++
+			if undefinedQueryParam(rr.Body.String(), name) {
+				t.Errorf("GET %s?%s=1 被判成未声明参数（spec 声明了它）：%s", real, name, rr.Body.String())
+			}
+		}
+		for _, name := range sortedKeys(candidates) {
+			if declared[name] {
+				continue
+			}
+			rr := probe(name, "1")
+			rejected++
+			if rr.Code != http.StatusBadRequest {
+				t.Errorf("GET %s?%s=1 = %d want 400（spec 没声明该参数，实现却接受了；body=%s）",
+					real, name, rr.Code, rr.Body.String())
+				continue
+			}
+			if !undefinedQueryParam(rr.Body.String(), name) {
+				t.Errorf("GET %s?%s=1 的 400 不是「未声明参数」（body=%s）", real, name, rr.Body.String())
+			}
 		}
 	}
+	if len(paths) < 25 || accepted < 40 || rejected < 300 {
+		t.Fatalf("对账规模不对：%d 个列表端点 / %d 个声明参数 / %d 个未声明参数（期望 ≥25 / ≥40 / ≥300）",
+			len(paths), accepted, rejected)
+	}
+	t.Logf("列表参数对账：%d 个端点，%d 个声明参数被接受，%d 个未声明参数被 400 点名", len(paths), accepted, rejected)
 }
 
-// TestEventsTraceIdAlias：`?traceId=` 与历史别名 `?trace=` 同义，写错名字不再拿到整条事件流。
+func specPathRegexp(template string) *regexp.Regexp {
+	var b strings.Builder
+	b.WriteString("^")
+	for i := 0; i < len(template); {
+		if template[i] == '{' {
+			end := strings.IndexByte(template[i:], '}')
+			if end < 0 {
+				b.WriteString(regexp.QuoteMeta(template[i:]))
+				break
+			}
+			b.WriteString("[^/]+")
+			i += end + 1
+			continue
+		}
+		b.WriteString(regexp.QuoteMeta(string(template[i])))
+		i++
+	}
+	b.WriteString("$")
+	return regexp.MustCompile(b.String())
+}
+
+// expectedAllow：命中模板的方法并集 + 隐式 HEAD，排序同 ServeMux 的 405（#600）。
+func expectedAllow(methods map[string]bool) string {
+	allow := make([]string, 0, len(methods)+1)
+	for method := range methods {
+		allow = append(allow, method)
+	}
+	if methods[http.MethodGet] {
+		allow = append(allow, http.MethodHead)
+	}
+	sort.Strings(allow)
+	return strings.Join(allow, ", ")
+}
+
+// TestRuntimeContractUnknownMethod：方法没注册必须 405 + 精确 `Allow`，从命中模板算（#600 B 组）。
+func TestRuntimeContractUnknownMethod(t *testing.T) {
+	docs, problems := loadSpecDocs()
+	fatalIfProblems(t, "载入五份 spec", problems)
+	ops, problems := collectSpecOps(docs)
+	fatalIfProblems(t, "解析 operation", problems)
+
+	declared := map[string]map[string]bool{}
+	for _, op := range ops {
+		if declared[op.Path] == nil {
+			declared[op.Path] = map[string]bool{}
+		}
+		declared[op.Path][op.Method] = true
+	}
+	matchers := make(map[string]*regexp.Regexp, len(declared))
+	for template := range declared {
+		matchers[template] = specPathRegexp(template)
+	}
+
+	app := newProductionAppForTest(t)
+	cookie, _ := prodClockSession(t, app)
+
+	methods := []string{http.MethodDelete, http.MethodGet, http.MethodPatch, http.MethodPost, http.MethodPut}
+	checked, skipped := 0, 0
+	for _, specPath := range sortedKeys(declared) {
+		// 裸挂载（/v1/auth/*、/v1/keys*、/v1/admin*）由 handler 自己分派方法，另有登记表。
+		if !strings.HasPrefix(specPath, "/v1/") || bareMountedPath(specPath) {
+			skipped++
+			continue
+		}
+		concrete := fillPathParams(specPath, "default")
+		viaPath := map[string]bool{}
+		matched := make([]string, 0, 1)
+		for _, template := range sortedKeys(matchers) {
+			if !matchers[template].MatchString(concrete) {
+				continue
+			}
+			matched = append(matched, template)
+			for method := range declared[template] {
+				viaPath[method] = true
+			}
+		}
+		wantAllow := expectedAllow(viaPath)
+		for _, method := range methods {
+			if declared[specPath][method] {
+				continue
+			}
+			if viaPath[method] {
+				// 另一条模板声明了它：请求由那条路由接住（可能 200/400/404），不是兜底的事。
+				skipped++
+				continue
+			}
+			rr := runtimeDo(app, method, concrete, cookie, method != http.MethodGet)
+			checked++
+			if rr.Code != http.StatusMethodNotAllowed {
+				t.Errorf("%s %s = %d want 405（路径存在、方法未注册；body=%s）",
+					method, concrete, rr.Code, rr.Body.String())
+				continue
+			}
+			if ct := rr.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Errorf("%s %s 的 Content-Type=%q want application/json（body=%s）",
+					method, concrete, ct, rr.Body.String())
+			}
+			if allow := rr.Header().Get("Allow"); allow != wantAllow {
+				t.Errorf("%s %s 的 Allow=%q want %q（命中模板：%v）",
+					method, concrete, allow, wantAllow, matched)
+			}
+		}
+	}
+	if checked < 80 {
+		t.Fatalf("只检查了 %d 个未声明方法（<80）：spec 解析/路径过滤写错了？", checked)
+	}
+	t.Logf("错方法对账：%d 个未声明方法全部 405 + 精确 Allow（%d 条跳过：裸挂载/被别的模板接住）", checked, skipped)
+}
+
 func TestEventsTraceIdAlias(t *testing.T) {
 	env := newTaskResEnv(t)
 	traceA, traceB := "trace_600_a", "trace_600_b"
@@ -190,63 +409,6 @@ func TestEventsTraceIdAlias(t *testing.T) {
 	}
 }
 
-// TestRuntimeContractUnknownMethod：spec 里存在、方法没注册的请求必须回 4xx JSON（#600 B 组）。
-// 具体码不在此断言：`…/capabilities/yaml` 同时是一条 `{name}` 路由，400/404 都合法；
-// 405 + Allow 的精确口径在 TestUnregisteredV1RouteIsJSONStatus。
-func TestRuntimeContractUnknownMethod(t *testing.T) {
-	docs, problems := loadSpecDocs()
-	fatalIfProblems(t, "载入五份 spec", problems)
-	ops, problems := collectSpecOps(docs)
-	fatalIfProblems(t, "解析 operation", problems)
-
-	declared := map[string]map[string]bool{}
-	for _, op := range ops {
-		if declared[op.Path] == nil {
-			declared[op.Path] = map[string]bool{}
-		}
-		declared[op.Path][op.Method] = true
-	}
-	app := newProductionAppForTest(t)
-	cookie, _ := prodClockSession(t, app)
-
-	methods := []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
-	checked, skipped := 0, 0
-	for _, specPath := range sortedKeys(declared) {
-		if !strings.HasPrefix(specPath, "/v1/") {
-			continue
-		}
-		// 裸挂载（/v1/auth/*、/v1/keys*、/v1/admin*）由 handler 自己分派，另有登记。
-		if bareMountedPath(specPath) {
-			skipped++
-			continue
-		}
-		path := fillPathParams(specPath, "default")
-		for _, method := range methods {
-			if declared[specPath][method] {
-				continue
-			}
-			rr := runtimeDo(app, method, path, cookie, method != http.MethodGet)
-			checked++
-			if rr.Code < 400 {
-				t.Errorf("%s %s 未声明，却回了 %d（未声明的方法被执行了；body=%s）", method, specPath, rr.Code, rr.Body.String())
-				continue
-			}
-			if ct := rr.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-				t.Errorf("%s %s 的 %d 的 Content-Type=%q want application/json（body=%s）",
-					method, specPath, rr.Code, ct, rr.Body.String())
-			}
-			if rr.Code == http.StatusMethodNotAllowed && rr.Header().Get("Allow") == "" {
-				t.Errorf("%s %s 回了 405 但没有 Allow", method, specPath)
-			}
-		}
-	}
-	if checked < 50 {
-		t.Fatalf("只检查了 %d 个未声明方法（<50）：spec 解析错了？", checked)
-	}
-	t.Logf("错方法对账：%d 个未声明方法全部回了 4xx + JSON（%d 条裸挂载路径不在本判据内）", checked, skipped)
-}
-
-// bareMountedPath 报告 spec 路径是否落在不带方法前缀的裸 pattern 下。
 func bareMountedPath(path string) bool {
 	for _, entry := range bareMountSpec() {
 		pattern := entry.Pattern

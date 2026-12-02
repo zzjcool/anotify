@@ -18,8 +18,14 @@ info:
     （`oneOf` 两形状）。所有组件定义都在 `./resource.yaml`。
 
     约定：所有 JSON 字段 camelCase；空列表返回 `[]` 而不是 `null`；时间字段是 unix 秒（int64）。
+    列表端点对未声明的 query 参数一律 400 —— body 是 `{"error": "query parameter … is not
+    defined for this list"}`（本域错误体形状，与 `resource.yaml` 的 `Status.unknown_field`
+    同一判据、同一份实现，#600）。
     405 只在「由 handler 自己分派方法」的路径上声明（`/v1/auth/*`、`/v1/keys`、
-    `/v1/admin/*` 里显式判方法的端点）；由 Go 1.22 ServeMux 方法模式拒绝的 405 是裸文本，未建模。
+    `/v1/admin/*`）；其中 `/v1/admin` 与 `/v1/admin/stats` 的 405 由 handler 自己的方法守卫
+    发出（`Allow: GET, HEAD`）。`/v1/` 前缀的**兜底**不套本域的 `AuthError`：未注册路径回
+    `Status` 404、路径存在但方法未注册回 `Status` 405 + `Allow`（`resource.yaml` 的
+    `Status404` / `Status405`，#600）。
 servers:
   - url: /
 tags:
@@ -1350,8 +1356,8 @@ paths:
       description: |
         无尾斜杠访问（`/v1/admin`）返回可用子端点清单，**不发** `301` 重定向。
 
-        实现上 `/v1/admin` 与 `/v1/admin/` 都注册到同一个 handler，且**不校验 method**——
-        任何方法都回这份清单。spec 只声明 canonical 的 `GET`。
+        实现上 `/v1/admin` 与 `/v1/admin/` 都注册到同一个 handler；非 `GET`/`HEAD` → 405 +
+        `Allow: GET, HEAD`，不会再回 200。
       operationId: getAdminIndex
       security: [{ adminSession: [] }]
       responses:
@@ -1362,6 +1368,7 @@ paths:
               schema: { $ref: "#/components/schemas/AdminIndex" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
+        "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
 
   /v1/admin/stats:
     get:
@@ -1373,7 +1380,7 @@ paths:
         日期是服务端本地时区的 `YYYY-MM-DD`。`topUsers` 活跃度用会话的 `lastSeenAt`
         （唯一的 per-user 活动事实）。
 
-        实现上**不校验 method**（任何方法回同一份统计）；spec 只声明 canonical 的 `GET`。
+        实现上非 `GET`/`HEAD` → 405 + `Allow: GET, HEAD`（不会任何方法都回同一份统计）。
       operationId: getAdminStats
       security: [{ adminSession: [] }]
       responses:
@@ -1384,6 +1391,7 @@ paths:
               schema: { $ref: "#/components/schemas/AdminSystemStats" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
+        "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
 
   /v1/admin/users:

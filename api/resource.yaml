@@ -5362,7 +5362,10 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}
     Status405:
-      description: "路径存在但该方法已退役（`Allow: GET, HEAD`）"
+      description: |
+        路径存在但该方法未注册（`/v1/` 前缀兜底的 #600 口径；已退役方法也落这里）。
+        `Allow` 列出该路径真实注册的方法，顺序与 ServeMux 自己一致
+        （`DELETE, GET, HEAD, PATCH, POST, PUT`）；有 `GET` 的路径含隐式 `HEAD`。
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}

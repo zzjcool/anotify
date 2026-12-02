@@ -5373,10 +5373,10 @@ var securityNo401Exceptions = map[string]statusException{
 // 按文件登记以便**过期即红**：一旦 spec 补上 405，这条就用不上了，必须删掉。
 var bareMount405Exceptions = map[string]statusException{
 	"admin_handlers.go": {
-		Reason: "多个 /v1/admin/* 的 spec 都没声明 405，而 adminHandler 有两种缺口形态：" +
-			"`/v1/admin/users` 与 `/v1/admin/users/{id}` 的分派对其它方法 writeErr(w, 405)；" +
-			"`/v1/admin` 与 `/v1/admin/stats` 则**没有方法守卫**（任何方法都进 handler，连 405 都不回）—— " +
-			"两者都是 spec 与实现的缺口（已上报；本 worker 不改 api/**，补 405 时请一并给 stats 补方法判定）",
+		Reason: "`/v1/admin/users/{id}/{role,disable,enable}` 的方法不对会落到 adminHandler 的 " +
+			"`default` 分支回 404（不是 405），而这三个 operation 的 spec 也没声明 405。" +
+			"`/v1/admin`、`/v1/admin/stats`、`users`、`messages`、`sessions` 已回 405 + Allow 并在 spec 声明（#600）；" +
+			"剩下的缺口是三个动作端点的 404/405 口径 —— 补的时候把 handler 改成 405 并给 spec 加 AuthError405",
 		Witness: "internal/server/admin_handlers.go:adminHandler",
 	},
 }

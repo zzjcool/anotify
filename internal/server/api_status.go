@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/playbook"
@@ -97,8 +99,6 @@ func writeStatus(w http.ResponseWriter, code int, reason, message string, detail
 // apiFallbackPattern 是 /v1 前缀兜底自身的 pattern（mux.go 注册，也是 probing 的排除项）。
 const apiFallbackPattern = "/v1/"
 
-// apiFallbackMethods 是要探测的请求方法。不含 HEAD：Go 的 ServeMux 让 GET pattern 同时
-// 服务 HEAD，Allow 里列 GET 已表达这一点（与 ServeMux 自己的 405 同口径，#600）。
 var apiFallbackMethods = [...]string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 
 // apiFallback 是 /v1 下未注册路径/方法的兜底（mux.go 末尾挂在 `/v1/` 前缀上）。
@@ -118,7 +118,7 @@ func (f *apiFallback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // allowedMethods 返回该路径在别的方法下真实注册过的方法（空 = 路径不存在）。
-// pattern 等于兜底自身（`/v1/`）说明那条请求落到的就是兜底，即该方法没有更具体的路由。
+// pattern 等于兜底自身（`/v1/`）说明那条请求落到的就是兜底；排序与 ServeMux 的 405 一致（#600）。
 func (f *apiFallback) allowedMethods(r *http.Request) []string {
 	if f == nil || f.mux == nil {
 		return nil
@@ -133,6 +133,13 @@ func (f *apiFallback) allowedMethods(r *http.Request) []string {
 			allow = append(allow, method)
 		}
 	}
+	if len(allow) == 0 {
+		return nil
+	}
+	if slices.Contains(allow, http.MethodGet) {
+		allow = append(allow, http.MethodHead)
+	}
+	sort.Strings(allow)
 	return allow
 }
 

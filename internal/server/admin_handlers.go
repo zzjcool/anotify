@@ -83,6 +83,11 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch rest {
 	case "stats":
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET, HEAD")
+			writeErr(w, 405, "method not allowed")
+			return
+		}
 		h.stats(w, r)
 	case "users":
 		if r.Method == http.MethodGet {
@@ -103,6 +108,11 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 405, "method not allowed")
 		}
 	case "":
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET, HEAD")
+			writeErr(w, 405, "method not allowed")
+			return
+		}
 		writeJSON(w, 200, map[string]any{
 			"endpoints": []string{"/v1/admin/stats", "/v1/admin/users", "/v1/admin/messages", "/v1/admin/sessions"},
 		})
@@ -386,9 +396,9 @@ func (h *adminHandler) listMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"messages": events, "count": len(events)})
 }
 
-// GET /v1/admin/sessions —— 全站活跃会话总览。
+// GET /v1/admin/sessions —— 全站活跃会话总览（硬顶 500 条，没有分页参数）。
 func (h *adminHandler) listSessions(w http.ResponseWriter, r *http.Request) {
-	if msg := plainUnknownQuery(r, "limit", "continue"); msg != "" {
+	if msg := plainUnknownQuery(r); msg != "" {
 		writeErr(w, 400, msg)
 		return
 	}
