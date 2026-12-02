@@ -14,7 +14,7 @@ spec:
       changedLines: { type: integer }
   next: []                                  # 空 = 终端能力
   requires:
-    commands: [curl]
+    commands: [curl, jq]
   lifecycle:
     idempotent: false                       # 每次真的 POST 一次告警：重跑 = 重复告警（#669）
     maxAttempts: 1
@@ -26,24 +26,31 @@ spec:
         #!/bin/sh
         set -eu
 
-        # ALERT_URL 由 run.env 从 values.alertUrl 注入：整个值恰好一个 {{values.*}} 引用，
-        # 所以类型保留为 string（拼接了常量才会变字符串）。
+        # ALERT_URL 由 run.env 从 values.alertUrl 注入（整个值恰好一个引用，类型仍是 string）。
         alert_url=${ALERT_URL:?ALERT_URL 未注入}
         repo=${ANOTIFY_PARAM_REPO:-unknown}
         commit=${ANOTIFY_PARAM_COMMIT:-unknown}
         lines=${ANOTIFY_PARAM_CHANGEDLINES:-0}
 
-        # 告警正文：换成企业微信 / Slack / 你自己的网关都只是改这个 JSON 的形状。
-        body=$(printf '{"text":"[%s/%s] %s 改动 %s 行，commit %s"}' \
-          '{{values.project}}' '{{values.env}}' "${repo}" "${lines}" "${commit}")
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "${art_dir}"
+
+        # 告警正文与证据文件都用 jq 编：反斜杠序列手拼进 JSON 仍是合法 JSON，但网关收到的
+        # 值已被改写、脚本却 exit 0（#829）；带引号拼出坏 JSON 则是 curl -f 的显式 4xx。
+        jq -n --arg text "[{{values.project}}/{{values.env}}] ${repo} 改动 ${lines} 行，commit ${commit}" \
+          '{text: $text}' > "${art_dir}/alert.json"
 
         echo "page: POST ${alert_url}"
-        curl -fsS -m 10 -X POST -H 'content-type: application/json' --data "${body}" "${alert_url}"
+        if ! curl -fsS -m 10 -X POST -H 'content-type: application/json' \
+             --data-binary "@${art_dir}/alert.json" "${alert_url}"; then
+          echo "page: 告警 POST 失败（${alert_url}）：网关没收到这条告警" >&2
+          exit 1
+        fi
 
-        # ANOTIFY_ARTIFACT_DIR 是本 attempt 专属的导出目录；写进去的文件会出现在
-        # 任务详情的 artifacts 里（可下载、带 sha256）。
-        mkdir -p "${ANOTIFY_ARTIFACT_DIR}"
-        printf '{"verdict":"page","repo":"%s","commit":"%s","changedLines":%s}\n' \
-          "${repo}" "${commit}" "${lines}" > "${ANOTIFY_ARTIFACT_DIR}/verdict.json"
+        # 写进 ANOTIFY_ARTIFACT_DIR 的文件会作为任务产物导出（可下载、带 sha256）。
+        jq -n --arg verdict page --arg repo "${repo}" --arg commit "${commit}" \
+          --argjson changedLines "${lines}" \
+          '{verdict: $verdict, repo: $repo, commit: $commit, changedLines: $changedLines}' \
+          > "${art_dir}/verdict.json"
     env:
       ALERT_URL: '{{values.alertUrl}}'

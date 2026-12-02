@@ -46,16 +46,25 @@ func TestIssueFixEmitParamsAreDeclared(t *testing.T) {
 
 	argName := regexp.MustCompile(`--arg ([a-zA-Z_][a-zA-Z0-9_]*) `)
 	jsonKey := regexp.MustCompile(`"?([a-zA-Z_][a-zA-Z0-9_]*)"?:`)
+	shellParam := regexp.MustCompile(`\$\{[^}]*\}`)
 	for _, c := range res.Capabilities {
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
-		for _, raw := range strings.Split(body, "anode emit")[1:] {
-			// 段只到这一条 emit 的语句结束（下一个换行）为止：后面的 --arg/JSON 属于别的 emit。
-			line, _, _ := strings.Cut(raw, "\n")
-			target := emitTarget(line)
+		lines := strings.Split(body, "\n")
+		for i, line := range lines {
+			at := strings.Index(line, "anode emit")
+			if at < 0 {
+				continue
+			}
+			seg := line[at+len("anode emit"):]
+			target := emitTarget(seg)
 			if target == "" {
 				continue
 			}
-			seg := line
+			payload := seg
+			if strings.Contains(seg, "--data-file") {
+				payload = jqPayloadBefore(lines, i)
+			}
+			payload = shellParam.ReplaceAllString(payload, "\"\"")
 			expanded := []string{target}
 			if strings.Contains(target, "$area") {
 				expanded = nil
@@ -69,7 +78,7 @@ func TestIssueFixEmitParamsAreDeclared(t *testing.T) {
 					t.Fatalf("%s emit 到 %q，但包里没有这个能力", c.Metadata.Name, tg)
 				}
 				for _, re := range []*regexp.Regexp{argName, jsonKey} {
-					for _, m := range re.FindAllStringSubmatch(seg, -1) {
+					for _, m := range re.FindAllStringSubmatch(payload, -1) {
 						if !keys[m[1]] {
 							t.Fatalf("%s emit %q 的字段 %q 没在该能力的 params.properties 里声明（会被当未声明的键剪掉）",
 								c.Metadata.Name, tg, m[1])
@@ -79,6 +88,16 @@ func TestIssueFixEmitParamsAreDeclared(t *testing.T) {
 			}
 		}
 	}
+}
+
+// jq 命令可能用反斜杠续行，所以载荷不止 emit 行本身。
+func jqPayloadBefore(lines []string, emit int) string {
+	for i := emit - 1; i >= 0 && emit-i <= 8; i-- {
+		if strings.Contains(lines[i], "jq -n") {
+			return strings.Join(lines[i:emit+1], " ")
+		}
+	}
+	return lines[emit]
 }
 
 func emitTarget(seg string) string {

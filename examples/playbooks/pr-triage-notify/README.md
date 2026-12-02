@@ -16,8 +16,8 @@ POST /v1/hooks/{token}   (源 checkout-push，webhook)
 | 文件 | 作用 |
 | --- | --- |
 | `playbook.yaml` | 唯一入口：包身份 + `spec.values`（参数声明）+ 引用清单 |
-| `capabilities/triage.yaml` | 链头，判定并把 `next` 指向两个下游 |
-| `capabilities/page.yaml` | 高危终端：`curl` 打告警端点 + 落 `verdict.json` |
+| `capabilities/triage.yaml` | 链头，判定并把 `next` 指向两个下游（发给下游的 payload 落 `emit.json`） |
+| `capabilities/page.yaml` | 高危终端：`curl` 打告警端点（正文落 `alert.json`）+ 落 `verdict.json` |
 | `capabilities/audit.yaml` | 常规终端：把判定写进 `audit.log` |
 | `sources/push.yaml` | 入口：webhook 源，`targets` 把载荷映射成 triage 的参数 |
 | `values.demo.json` | 本次安装用的 values（下面的命令和测试都读它，只有一份） |
@@ -44,15 +44,16 @@ markdown 围栏块，目录下没有一个 `.yaml`），这里的文件是要被
 | 源 `spec.kind/enabled/config/targets`，webhook 的 config 只认 `token/secret/payloadSchema/sample` | `internal/sourcespec/sourcespec.go:75`、`internal/sourcespec/config.go:17` |
 | `targets.params` 里的 `$(payload.x)` 在触发期求值（与 `{{values.*}}` 是两套定界符） | `internal/sourcespec/template.go:212` |
 | 脚本里的参数是 `ANOTIFY_PARAM_<大写>`、契约变量 `ANOTIFY_ARTIFACT_DIR` 等 | `internal/protocol/env.go:13`、`cmd/anode/internal/execenv/execenv.go:351` |
-| `anode emit <下游> --data '<json 对象>'` | `cmd/anode/emit.go:34` |
+| `anode emit <下游> --data-file <文件>`（JSON 由 `jq` 编好再送，见下） | `cmd/anode/emit.go:46` |
 | 创建/安装的 HTTP 形状 | `api/resource.yaml:458`、`api/resource.yaml:608` |
 
 ## 前置条件
 
 1. **一个跑着的服务端**（`make dev`，或你自己的部署）。
 2. **一个命名空间**：空库注册的第一个用户自带 `default`（之后的注册者共用它，不再新建），不用单独建。
-3. **一台节点**（可选但要看效果就必须有）：`cmd/anode`，节点上要有 `anode`（emit 用）
-   和 `curl`（page 能力用）。没有节点时安装照样成功、事件照样接收，但任务会停在
+3. **一台节点**（可选但要看效果就必须有）：`cmd/anode`，节点上要有 `anode`（emit 用）、
+   `curl`（page 能力用）和 `jq`（payload / 告警体 / 证据文件都靠它编 JSON，见 #829）。
+   没有节点时安装照样成功、事件照样接收，但任务会停在
    `pending`，能力的 `NodesAvailable` 条件不是 `Valid`（`NoMatchingNode`）。
 
 ## 方式一：控制台（最快，先走一遍）
@@ -173,10 +174,12 @@ curl -s -X POST "$HOOK" -H 'content-type: application/json' \
 - triage 执行后 emit `checkout-page`（而不是 audit），page 把告警 POST 到
   `values.alertUrl` —— 想立刻看到效果，就把它换成一个你能收的地址（例如
   `https://webhook.site/…`）后重新装；
-- `page` 落了 `verdict.json`，任务详情里能看到 `artifacts: [{path: "artifacts/verdict.json", …}]`。
+- `page` 在 POST 前把告警正文落成 `alert.json`，成功后落 `verdict.json`；任务详情里能看到
+  `artifacts: [{path: "artifacts/alert.json", …}, {path: "artifacts/verdict.json", …}]`。
+  POST 失败时没有 `verdict.json`（脚本 exit 1，不把失败记成成功）。
 
-把 `changedLines` 改成 `12` 再来一次：这次走 `checkout-audit`，只有 `audit.log`，
-没有告警。
+把 `changedLines` 改成 `12` 再来一次：这次走 `checkout-audit`。triage 同样会落 `emit.json`
+（发给 audit 的 payload），audit 只追加 `audit.log`；没有告警。
 
 ### 观察点
 
