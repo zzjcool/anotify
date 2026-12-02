@@ -125,7 +125,9 @@ spec:
         cat "$verdict"
 
         if grep -q '"approved": *true' "$verdict"; then
-          anode emit '{{values.project}}-record' --id review-approved --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"approved\",\"pr\":\"$pr\"}"
+          jq -n --arg repo "$repo" --argjson issue "$issue" --arg outcome approved --arg pr "$pr" \
+            '{repo: $repo, issue: $issue, outcome: $outcome, pr: $pr}' > "$art_dir/emit.json"
+          anode emit '{{values.project}}-record' --id review-approved --data-file "$art_dir/emit.json"
           exit 0
         fi
         if ! jq -e '.approved == false' "$verdict" > /dev/null; then
@@ -144,7 +146,9 @@ spec:
           anode emit '{{values.project}}-fix' --id review-fix --data-file "$art_dir/emit.json"
           exit 0
         fi
-        anode emit '{{values.project}}-record' --id review-escalate --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"escalate\",\"pr\":\"$pr\"}"
+        jq -n --arg repo "$repo" --argjson issue "$issue" --arg outcome escalate --arg pr "$pr" \
+          '{repo: $repo, issue: $issue, outcome: $outcome, pr: $pr}' > "$art_dir/emit.json"
+        anode emit '{{values.project}}-record' --id review-escalate --data-file "$art_dir/emit.json"
     env:
       REPO_DIR:
         valueFrom:

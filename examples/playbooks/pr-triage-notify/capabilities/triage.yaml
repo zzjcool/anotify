@@ -47,8 +47,8 @@ spec:
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "${art_dir}"
 
-        # repo/commit 来自 webhook：手拼字符串遇到引号、反斜杠或换行就产出坏 JSON，
-        # 被 route.emitData 归一成 {} 再剪枝成 param_missing，而脚本仍 exit 0（#829）。
+        # repo/commit 来自 webhook：反斜杠序列（字面的 \n）手拼进 JSON 仍是合法 JSON，
+        # 但值被解码后悄悄改写、脚本还 exit 0（#829/#804）；坏 JSON 由 anode 本地拒掉（exit 2）。
         emit_downstream() {
           _target="$1"; _id="$2"
           jq -n --arg repo "${repo}" --arg commit "${commit}" --argjson changedLines "${lines}" \

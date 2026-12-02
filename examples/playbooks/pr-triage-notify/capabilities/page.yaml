@@ -35,8 +35,8 @@ spec:
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "${art_dir}"
 
-        # 告警正文与证据文件都用 jq 编：repo/commit 带引号、反斜杠或换行时手拼会把 JSON 弄坏，
-        # 网关直接拒收，而 curl 那一步之外没有任何本地信号（#829）。
+        # 告警正文与证据文件都用 jq 编：反斜杠序列手拼进 JSON 仍是合法 JSON，但网关收到的
+        # 值已被改写、脚本却 exit 0（#829）；带引号拼出坏 JSON 则是 curl -f 的显式 4xx。
         jq -n --arg text "[{{values.project}}/{{values.env}}] ${repo} 改动 ${lines} 行，commit ${commit}" \
           '{text: $text}' > "${art_dir}/alert.json"
 

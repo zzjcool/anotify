@@ -113,8 +113,9 @@ spec:
         # gh 失败时 state 为空，不能当成「已关闭」吞掉活儿（#829）。
         state=$(gh issue view "$issue" --repo "$repo" --json state -q .state 2>/dev/null || echo "")
         if [ "$state" = "CLOSED" ]; then
-          anode emit '{{values.project}}-record' --id triage-closed \
-            --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"noop\"}"
+          jq -n --arg repo "$repo" --argjson issue "$issue" --arg outcome noop \
+            '{repo: $repo, issue: $issue, outcome: $outcome}' > "$art_dir/emit.json"
+          anode emit '{{values.project}}-record' --id triage-closed --data-file "$art_dir/emit.json"
           exit 0
         fi
         if [ -z "$state" ]; then
@@ -153,8 +154,9 @@ spec:
             echo "裁决说 covered=true 却没给 PR 号：不猜结果" >&2
             exit 1
           fi
-          anode emit '{{values.project}}-record' --id triage-covered \
-            --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"covered\",\"pr\":\"$covered_pr\"}"
+          jq -n --arg repo "$repo" --argjson issue "$issue" --arg outcome covered --arg pr "$covered_pr" \
+            '{repo: $repo, issue: $issue, outcome: $outcome, pr: $pr}' > "$art_dir/emit.json"
+          anode emit '{{values.project}}-record' --id triage-covered --data-file "$art_dir/emit.json"
           exit 0
         fi
         if jq -e '.valid == true' "$verdict" > /dev/null; then
@@ -171,7 +173,9 @@ spec:
           reason=$(sed -n 's/.*"reason": *"\([^"]*\)".*/\1/p' "$verdict" | head -1)
           gh issue close "$issue" --repo "$repo" --comment "按自动判定关闭：${reason:-issue 不成立}" ||
             echo "gh issue close 失败（已关闭的 issue 再关会被 Github 拒）：不吞，记在任务日志里" >&2  # 重跑容忍这一支
-          anode emit '{{values.project}}-record' --id triage-closed --data "{\"repo\":\"$repo\",\"issue\":$issue,\"outcome\":\"closed\"}"
+          jq -n --arg repo "$repo" --argjson issue "$issue" --arg outcome closed \
+            '{repo: $repo, issue: $issue, outcome: $outcome}' > "$art_dir/emit.json"
+          anode emit '{{values.project}}-record' --id triage-closed --data-file "$art_dir/emit.json"
           exit 0
         fi
 
@@ -184,8 +188,11 @@ spec:
         case "$area" in
           ''|*[!a-z0-9-]*) echo "triage 没给可用的 area（得到 \"$area\"）：下游无法注入模块约定" >&2; exit 1 ;;
         esac
-        anode emit "{{values.project}}-implement-$area" --id triage-implement --data \
-          "{\"repo\":\"$repo\",\"issue\":$issue,\"round\":1,\"areas\":\"$areas\",\"touchesShared\":$touches_shared}"
+        jq -n --arg repo "$repo" --argjson issue "$issue" --argjson round 1 \
+          --arg areas "$areas" --argjson touchesShared "${touches_shared:-false}" \
+          '{repo: $repo, issue: $issue, round: $round, areas: $areas, touchesShared: $touchesShared}' \
+          > "$art_dir/emit.json"
+        anode emit "{{values.project}}-implement-$area" --id triage-implement --data-file "$art_dir/emit.json"
     env:
       REPO_DIR:
         valueFrom:

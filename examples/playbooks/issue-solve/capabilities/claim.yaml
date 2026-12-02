@@ -101,13 +101,17 @@ spec:
 
         if grep -qE '"name": *"(needs-human|needs-decision)"|需裁决|需要决策' "${art_dir}/issue.json"; then
           verdict gate "needs_human" "命中需裁决信号（label 或正文）"
-          anode emit '{{values.project}}-issue-gate' --id claim-gate --data \
-            "{\"repo\":\"${repo}\",\"issue\":${issue},\"title\":\"$(json_str "${title}")\",\"reason\":\"needs_human\",\"note\":\"$(json_str "${note}")\"}"
+          jq -n --arg repo "${repo}" --argjson issue "${issue}" --arg title "${title}" \
+            --arg reason needs_human --arg note "${note}" \
+            '{repo: $repo, issue: $issue, title: $title, reason: $reason, note: $note}' \
+            > "${art_dir}/emit.json"
+          anode emit '{{values.project}}-issue-gate' --id claim-gate --data-file "${art_dir}/emit.json"
           exit 0
         fi
 
         verdict go "claimable" "${title}"
-        anode emit '{{values.project}}-issue-dispatch' --id claim-dispatch --data \
-          "{\"repo\":\"${repo}\",\"issue\":${issue},\"title\":\"$(json_str "${title}")\",\"note\":\"$(json_str "${note}")\"}"
+        jq -n --arg repo "${repo}" --argjson issue "${issue}" --arg title "${title}" --arg note "${note}" \
+          '{repo: $repo, issue: $issue, title: $title, note: $note}' > "${art_dir}/emit.json"
+        anode emit '{{values.project}}-issue-dispatch' --id claim-dispatch --data-file "${art_dir}/emit.json"
     env:
       GITHUB_API: 'https://api.github.com'

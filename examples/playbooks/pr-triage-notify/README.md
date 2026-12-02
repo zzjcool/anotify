@@ -16,8 +16,8 @@ POST /v1/hooks/{token}   (源 checkout-push，webhook)
 | 文件 | 作用 |
 | --- | --- |
 | `playbook.yaml` | 唯一入口：包身份 + `spec.values`（参数声明）+ 引用清单 |
-| `capabilities/triage.yaml` | 链头，判定并把 `next` 指向两个下游 |
-| `capabilities/page.yaml` | 高危终端：`curl` 打告警端点 + 落 `verdict.json` |
+| `capabilities/triage.yaml` | 链头，判定并把 `next` 指向两个下游（发给下游的 payload 落 `emit.json`） |
+| `capabilities/page.yaml` | 高危终端：`curl` 打告警端点（正文落 `alert.json`）+ 落 `verdict.json` |
 | `capabilities/audit.yaml` | 常规终端：把判定写进 `audit.log` |
 | `sources/push.yaml` | 入口：webhook 源，`targets` 把载荷映射成 triage 的参数 |
 | `values.demo.json` | 本次安装用的 values（下面的命令和测试都读它，只有一份） |
@@ -174,10 +174,12 @@ curl -s -X POST "$HOOK" -H 'content-type: application/json' \
 - triage 执行后 emit `checkout-page`（而不是 audit），page 把告警 POST 到
   `values.alertUrl` —— 想立刻看到效果，就把它换成一个你能收的地址（例如
   `https://webhook.site/…`）后重新装；
-- `page` 落了 `verdict.json`，任务详情里能看到 `artifacts: [{path: "artifacts/verdict.json", …}]`。
+- `page` 在 POST 前把告警正文落成 `alert.json`，成功后落 `verdict.json`；任务详情里能看到
+  `artifacts: [{path: "artifacts/alert.json", …}, {path: "artifacts/verdict.json", …}]`。
+  POST 失败时没有 `verdict.json`（脚本 exit 1，不把失败记成成功）。
 
-把 `changedLines` 改成 `12` 再来一次：这次走 `checkout-audit`，只有 `audit.log`，
-没有告警。
+把 `changedLines` 改成 `12` 再来一次：这次走 `checkout-audit`。triage 同样会落 `emit.json`
+（发给 audit 的 payload），audit 只追加 `audit.log`；没有告警。
 
 ### 观察点
 
