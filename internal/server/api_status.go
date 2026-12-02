@@ -104,9 +104,8 @@ var apiFallbackMethods = [...]string{http.MethodGet, http.MethodPost, http.Metho
 // apiFallback 是 /v1 下未注册路径/方法的兜底（mux.go 末尾挂在 `/v1/` 前缀上）。
 //
 // 路径存在、只是方法没注册 → 405 + Allow（与 deployments / edges 的手写 405 同形）；
-// 路径也不存在 → 404。两种都是 Status 信封，#576/#600。
-// 判断方法是否存在靠问 mux 自己（`(*http.ServeMux).Handler`），不另建一张路由表：
-// 第二张表迟早与注册点分叉。
+// 路径也不存在 → 404。两种都是 Status 信封，#576/#600。方法是否存在靠问 mux 自己：
+// 第二张「路径 → 方法」表迟早与注册点分叉。
 type apiFallback struct{ mux *http.ServeMux }
 
 func (f *apiFallback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +118,6 @@ func (f *apiFallback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // allowedMethods 返回该路径在别的方法下真实注册过的方法（空 = 路径不存在）。
-//
 // pattern 等于兜底自身（`/v1/`）说明那条请求落到的就是兜底，即该方法没有更具体的路由。
 func (f *apiFallback) allowedMethods(r *http.Request) []string {
 	if f == nil || f.mux == nil {

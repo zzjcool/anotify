@@ -7,9 +7,7 @@ import (
 )
 
 // unknownQueryParam 返回第一个未声明的 query 参数名（排序后取首个），没有则 ""。
-//
-// 列表端点对未声明的参数一律 400（契约写在 api/resource.yaml 的 info.description，#600）：
-// 静默忽略拼错的过滤参数会返回**未过滤的全量**，调用方以为筛过了。
+// 列表端点对未声明的参数一律 400（api/resource.yaml 的 info.description，#600）。
 func unknownQueryParam(r *http.Request, allowed ...string) string {
 	if r == nil {
 		return ""

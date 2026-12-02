@@ -7,11 +7,8 @@ import (
 	"testing"
 )
 
-// TestUnregisteredV1RouteIsJSONStatus 钉住 #576 / #600 的 /v1 兜底口径：**不得**漏进静态兜底。
-//
-// 路径不存在 → 404；路径存在但方法没注册 → 405 + `Allow`（客户端据此知道剩下的方法）。
-// 两者都必须是带 no-store 的 Status 信封 —— 按 spec 解析的客户端不该在这一层碰到
-// text/plain 或站点 HTML。
+// TestUnregisteredV1RouteIsJSONStatus 钉住 #576 / #600 的 /v1 兜底口径：路径不存在 → 404，
+// 方法没注册 → 405 + `Allow`；两者都是带 no-store 的 Status 信封，不得漏进静态兜底。
 func TestUnregisteredV1RouteIsJSONStatus(t *testing.T) {
 	app := newProductionAppForTest(t)
 
