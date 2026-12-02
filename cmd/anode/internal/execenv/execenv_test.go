@@ -294,3 +294,35 @@ func TestResolveDecisionChannel(t *testing.T) {
 		t.Fatal("非 router 任务不该有决策凭据")
 	}
 }
+
+func TestSelfFirstPath(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	dir := filepath.Dir(exe)
+
+	got := filepath.SplitList(selfFirstPath("/usr/local/bin:/usr/bin"))
+	if len(got) < 2 || got[0] != dir {
+		t.Fatalf("本进程目录必须在 PATH 最前：%v", got)
+	}
+	if got[1] != "/usr/local/bin" {
+		t.Fatalf("原有 PATH 顺序不该被打乱：%v", got)
+	}
+
+	// 已经在 PATH 里但不在最前：要提到最前，且不重复。
+	withSelf := "/usr/local/bin:" + dir + ":/usr/bin"
+	got = filepath.SplitList(selfFirstPath(withSelf))
+	if got[0] != dir {
+		t.Fatalf("已存在时也要提到最前：%v", got)
+	}
+	seen := 0
+	for _, p := range got {
+		if p == dir {
+			seen++
+		}
+	}
+	if seen != 1 {
+		t.Fatalf("本进程目录不得重复：%v", got)
+	}
+}

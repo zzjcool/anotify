@@ -166,7 +166,7 @@ func Resolve(in Input) (*Resolved, error) {
 		return nil, &Error{Reason: protocol.ReasonMissingRequirement,
 			Message: "守护进程启动环境没有 PATH（任务 PATH 与命令探测同源，不能为空）"}
 	}
-	set("PATH", in.Baseline.PATH(), SourceBuiltin)
+	set("PATH", selfFirstPath(in.Baseline.PATH()), SourceBuiltin)
 
 	// 2) HOME：默认 status.homeDir；run.env 显式 HOME 覆盖它。
 	home := in.Facts.HomeDir
@@ -301,7 +301,6 @@ func resolveFieldPathWithSource(fieldPath string, in Input) (string, string, err
 		if v, ok := in.NamespaceVars[name]; ok {
 			return v, SourceNamespace, nil
 		}
-		// 缺失 = 不注入（该 env 键不出现）；调用方按需要报 workdir_unavailable。
 		return "", "", &missingField{fieldPath: fieldPath}
 	}
 	facts := in.Facts
@@ -642,7 +641,6 @@ func prepareFile(root, name string) (string, error) {
 	return cur, nil
 }
 
-// writeFile 写一个文件并复核它仍然是同一 inode（防止 Lstat 与 open 之间的软链替换）。
 func writeFile(target, body string) error {
 	before, err := os.Lstat(target)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -669,13 +667,10 @@ func writeFile(target, body string) error {
 	return nil
 }
 
-// EntrypointPath 返回入口文件的绝对路径（run.entrypoint 已在 artifact 校验里证明
-// 是 files 的 key，路径形状合法，这里只做 join）。
 func EntrypointPath(dir, entrypoint string) string {
 	return filepath.Join(dir, filepath.FromSlash(entrypoint))
 }
 
-// SystemWorkDir 是系统创建的每 attempt 独立目录（默认 workDir）。
 //
 // 目录名用 hex 编码，避免 taskId 里的字符影响文件系统布局；真实 taskId 存在 meta 里。
 func SystemWorkDir(workRoot, taskID string, attempt int) string {
@@ -691,4 +686,20 @@ func hexName(s string) string {
 		b.WriteByte(digits[s[i]&0x0f])
 	}
 	return b.String()
+}
+
+// selfFirstPath 把本进程目录提到 PATH 最前（旧安装的 anode 排在前面会让 emit 用错二进制，#600）。
+func selfFirstPath(path string) string {
+	exe, err := os.Executable()
+	if err != nil {
+		return path
+	}
+	dir := filepath.Dir(exe)
+	parts := make([]string, 0, 8)
+	for _, p := range filepath.SplitList(path) {
+		if p != dir && p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(append([]string{dir}, parts...), string(os.PathListSeparator))
 }
