@@ -110,7 +110,7 @@ spec:
           esac
         }
 
-        # gh 失败时 state 为空，不能当成「已关闭」吞掉活儿（#829：网络抖动 → OPEN 的 issue 被记 noop）。
+        # gh 失败时 state 为空，不能当成「已关闭」吞掉活儿（#829）。
         state=$(gh issue view "$issue" --repo "$repo" --json state -q .state 2>/dev/null || echo "")
         if [ "$state" = "CLOSED" ]; then
           anode emit '{{values.project}}-record' --id triage-closed \
