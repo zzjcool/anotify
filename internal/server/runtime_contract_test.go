@@ -44,8 +44,8 @@ func fillPathParams(path, missingNS string) string {
 	return path
 }
 
-// TestRuntimeContractNonexistentNamespace 是 #600 A 组的运行期判据：带 `{namespace}` 的每个
-// operation，对「命名空间不存在」的回码必须落在自己的 responses 里，且错误体是 JSON。
+// TestRuntimeContractNonexistentNamespace：带 `{namespace}` 的每个 operation 对不存在的命名空间
+// 必须回自己 responses 里的码，且错误体是 JSON（#600 A 组）。
 func TestRuntimeContractNonexistentNamespace(t *testing.T) {
 	docs, problems := loadSpecDocs()
 	fatalIfProblems(t, "载入五份 spec", problems)
@@ -92,8 +92,7 @@ func TestRuntimeContractNonexistentNamespace(t *testing.T) {
 	t.Logf("运行期对账：%d 个带命名空间的 operation 全部回了声明集合里的码", checked)
 }
 
-// TestRuntimeContractListUnknownQuery 钉住 #600 C 组的统一口径：列表端点的未声明 query 参数
-// 一律 400（不静默忽略并返回未过滤的全量）。
+// TestRuntimeContractListUnknownQuery：列表端点的未声明 query 参数一律 400（#600 C 组）。
 func TestRuntimeContractListUnknownQuery(t *testing.T) {
 	app := newProductionAppForTest(t)
 	cookie, _ := prodClockSession(t, app)
@@ -139,8 +138,7 @@ func TestRuntimeContractListUnknownQuery(t *testing.T) {
 	}
 }
 
-// TestEventsTraceIdAlias 钉住 #600 C 组的最低验收：`?traceId=` 与历史别名 `?trace=` 同义，
-// 且写错名字不再拿到整条事件流。
+// TestEventsTraceIdAlias：`?traceId=` 与历史别名 `?trace=` 同义，写错名字不再拿到整条事件流。
 func TestEventsTraceIdAlias(t *testing.T) {
 	env := newTaskResEnv(t)
 	traceA, traceB := "trace_600_a", "trace_600_b"
@@ -192,12 +190,9 @@ func TestEventsTraceIdAlias(t *testing.T) {
 	}
 }
 
-// TestRuntimeContractUnknownMethod 是 #600 B 组的运行期判据：spec 里存在、但方法没注册的
-// 请求必须回 4xx 的 JSON，绝不能被当成那个方法真的执行了（2xx）。
-//
-// 具体码不在此断言：`…/capabilities/yaml` 这类字面量路径同时也是一条 `{name}` 路由，
-// 未声明的方法会落到它身上（400/404 都是合法答案）。405 + Allow 的精确口径由
-// TestUnregisteredV1RouteIsJSONStatus 钉住。
+// TestRuntimeContractUnknownMethod：spec 里存在、方法没注册的请求必须回 4xx JSON（#600 B 组）。
+// 具体码不在此断言：`…/capabilities/yaml` 同时是一条 `{name}` 路由，400/404 都合法；
+// 405 + Allow 的精确口径在 TestUnregisteredV1RouteIsJSONStatus。
 func TestRuntimeContractUnknownMethod(t *testing.T) {
 	docs, problems := loadSpecDocs()
 	fatalIfProblems(t, "载入五份 spec", problems)
@@ -220,8 +215,7 @@ func TestRuntimeContractUnknownMethod(t *testing.T) {
 		if !strings.HasPrefix(specPath, "/v1/") {
 			continue
 		}
-		// 裸挂载（/v1/auth/*、/v1/keys*、/v1/admin*…）由 handler 自己分派方法，这条判据
-		// 覆盖不到；它们的 405 缺口另有登记（openapi_parity_test.go 的 bareMount405Exceptions）。
+		// 裸挂载（/v1/auth/*、/v1/keys*、/v1/admin*）由 handler 自己分派，另有登记。
 		if bareMountedPath(specPath) {
 			skipped++
 			continue
