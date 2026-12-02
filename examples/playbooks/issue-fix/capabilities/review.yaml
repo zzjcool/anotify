@@ -90,12 +90,25 @@ spec:
         rm -f "$verdict" "$exit_file"
 
         emit_event() {
-          _target="$1"; shift
+          _id="$1"; _target="$2"; shift 2
           jq -n "$@" > "$art_dir/emit.json"
-          _receipt=$(anode emit "$_target" --data-file "$art_dir/emit.json")
+          # 退出码 5 = 结果未知（反代 504 落在这里，#829）：同一个 --id 重发只派发一次，安全。
+          _attempt=0
+          while :; do
+            _receipt=$(anode emit "$_target" --id "$_id" --data-file "$art_dir/emit.json") && _rc=0 || _rc=$?
+            [ "$_rc" -ne 5 ] && break
+            _attempt=$((_attempt+1))
+            if [ "$_attempt" -ge 4 ]; then
+              echo "emit $_target 连续 $_attempt 次结果未知，放弃：$_receipt" >&2
+              return 5
+            fi
+            echo "emit $_target 结果未知（第 $_attempt 次），带同一个 id 重发" >&2
+            sleep $((_attempt*5))
+          done
           case "$_receipt" in
             *'"pruned"'*) echo "emit 被剪枝（$_target）：$_receipt" >&2; return 1 ;;
           esac
+          return "$_rc"
         }
 
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-review-$issue.XXXXXX")
