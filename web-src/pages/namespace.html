@@ -536,7 +536,7 @@
     }
     paintHead();
     try {
-      const doc = await A.api('/v1/namespaces?limit=500');
+      const doc = await A.api('/v1/namespaces');
       if (!doc || !Array.isArray(doc.items)) throw new Error(A.t('common.request_failed'));
       const namespaces = doc.items;
       if (!namespaces.some(row => row.metadata.name === selectedNamespace)) {
