@@ -151,7 +151,6 @@ function runWrapped(argv, { prefix = DEFAULT_PREFIX, stdio = "inherit" } = {}) {
 	});
 }
 
-// report 打印结果并返回是否该红。
 function report(r, prefix) {
 	if (r.outside.length > 0) {
 		// 不计入失败：本次运行的所有临时目录都走私有 TMPDIR，顶层新增按定义

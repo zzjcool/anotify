@@ -194,8 +194,6 @@ export const SOURCE_EXCLUDE = [
 	"internal/server/dist/",
 	"node_modules/",
 	".pi-subagents/",
-	// 每模块一份的 implement 能力由 templates/implement.yaml.tmpl 生成（gen-module-capabilities），
-	// 正文由模板逐字生成：计入等于同一段注释被重复计数。
 	"examples/playbooks/issue-fix/capabilities/implement-",
 ];
 
