@@ -1286,3 +1286,30 @@ printf '%s|%s' "$ANOTIFY_DECISION_TOKEN" "$ANOTIFY_DECISION_URL" > decision.txt
 		})
 	}
 }
+
+// TestUploadFailureKeepsPriorOutcomeInMessage：超时/脚本失败后的上传失败，终态原因仍是契约规定的
+// artifact_upload_failed，但 message 必须先写任务本身的结局（#600：超时被报成哈希不匹配，排障被误导）。
+func TestUploadFailureKeepsPriorOutcomeInMessage(t *testing.T) {
+	srv, _ := newUploadServer(t, http.StatusConflict, nil)
+	h := newHarness(t)
+	h.r.opts.Upload = &upload.Client{BaseURL: srv.URL, NodeToken: "t", HTTP: srv.Client(), Retries: 0}
+
+	a, digest := h.artifact(func(a *artifact.Artifact) {
+		a.Spec.Run.Files["run.sh"] = "#!/bin/sh\nprintf 'x' > \"$ANOTIFY_ARTIFACT_DIR/x.txt\"\nexit 3\n"
+	})
+	h.dispatch("t1", 1, a, digest)
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+	h.grant("t1", 1, "lease-1", "token-1")
+
+	res := h.waitFrame(t, func(f any) bool {
+		r, ok := f.(*protocol.TaskResultFrame)
+		return ok && r.TaskID == "t1"
+	}, 5*time.Second).(*protocol.TaskResultFrame)
+	if res.Phase != protocol.TaskPhaseFailed || res.Result.Error == nil ||
+		res.Result.Error.Reason != protocol.ReasonArtifactUploadFailed {
+		t.Fatalf("上传失败必须是 artifact_upload_failed：%+v", res)
+	}
+	if msg := res.Result.Error.Message; !strings.HasPrefix(msg, protocol.ReasonScriptFailed) {
+		t.Fatalf("message 必须先写任务本身的结局（%s），实际 %q", protocol.ReasonScriptFailed, msg)
+	}
+}

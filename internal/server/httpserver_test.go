@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/zzjcool/anotify/internal/protocol"
 	"net/http"
 	"testing"
 	"time"
@@ -35,8 +36,9 @@ func TestServerTimeouts(t *testing.T) {
 	if srv.ReadTimeout <= srv.ReadHeaderTimeout {
 		t.Fatalf("ReadTimeout(%v) 必须宽于 ReadHeaderTimeout(%v)", srv.ReadTimeout, srv.ReadHeaderTimeout)
 	}
-	// 2 分钟对 16 MiB 上传 = 至少 ~140 KB/s 的余量（节点侧自己 30s 就放弃）。
-	if srv.ReadTimeout < 2*time.Minute {
-		t.Fatalf("ReadTimeout = %v，小于产物上传的 4 倍余量（节点侧单次尝试 30s）", srv.ReadTimeout)
+	// 节点侧按 64 KiB/s 承诺 16 MiB 可传（upload.MinTransferRate，约 256s）；服务端读体上限必须不短于它，
+	// 否则慢链路上的合法大文件先被服务端切断，还被报成 artifact_hash_mismatch（#600）。
+	if minTransfer := time.Duration(protocol.MaxArtifactTransferBytes/protocol.MinArtifactTransferRate) * time.Second; srv.ReadTimeout < minTransfer {
+		t.Fatalf("ReadTimeout = %v，短于 16 MiB 在 64 KiB/s 链路上的传输时间 %v", srv.ReadTimeout, minTransfer)
 	}
 }
