@@ -406,7 +406,7 @@
     paintEnv(); paintNs(); paintName();
     $('reg-name').focus();
     try {
-      const doc = await A.api('/v1/namespaces?limit=500');
+      const doc = await A.api('/v1/namespaces');
       const items = Array.isArray(doc && doc.items) ? doc.items : [];
       REG_NS_OPTIONS = items.map(r => r && r.metadata && r.metadata.name).filter(n => typeof n === 'string' && n).sort();
     } catch { REG_NS_OPTIONS = []; /* 读不到命名空间不是阻塞：默认「全部」照样能登记 */ }
