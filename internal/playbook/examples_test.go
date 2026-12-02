@@ -452,3 +452,24 @@ func TestIssueFixFallbackCarriesFailureReason(t *testing.T) {
 		t.Fatal("record 脚本没读 ANOTIFY_PARAM_FAILURE_REASON：失败码传到了但话术仍只有一句（#771）")
 	}
 }
+
+// TestIssueFixFixRefreshesBranchBeforeJudging：fix 判「分支上有没有新提交」之前必须先 fetch。
+// agent 刚推完，本地 origin/<branch> 还是 agent 跑之前的旧值：不刷新就把 11 个真实提交判成 stuck（#600）。
+func TestIssueFixFixRefreshesBranchBeforeJudging(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	for _, c := range res.Capabilities {
+		if !strings.HasSuffix(c.Metadata.Name, "-fix") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		judge := strings.Index(body, `git rev-list --count "origin/$branch..HEAD"`)
+		if judge < 0 {
+			t.Fatalf("%s 里找不到新提交判定：这条守卫会空转", c.Metadata.Name)
+		}
+		prior := body[:judge]
+		if fetch := strings.LastIndex(prior, `fetch --quiet origin "$branch"`); fetch < 0 ||
+			strings.Contains(prior[fetch:], "stuck_reason=\"") {
+			t.Fatalf("%s 判定新提交之前没有重新 fetch origin/<branch>", c.Metadata.Name)
+		}
+	}
+}

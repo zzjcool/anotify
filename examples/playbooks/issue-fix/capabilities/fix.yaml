@@ -155,6 +155,8 @@ spec:
 
         stuck_reason=""
         if jq -e '.ok == true' "$verdict" > /dev/null; then
+          # 本地 origin/<branch> 是 agent 跑之前 fetch 的旧值，不刷新会把新提交判成「没有」（#600）。
+          git -C "$repo_dir" fetch --quiet origin "$branch" > /dev/null 2>&1 || true
           if [ "$(git rev-list --count "origin/$branch..HEAD" 2>/dev/null || echo 0)" = 0 ]; then
             stuck_reason="分支 $branch 上没有新提交（review 的意见还没有被处理）"
           elif [ -z "$(git ls-remote --heads origin "$branch")" ]; then
