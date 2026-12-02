@@ -128,6 +128,10 @@ func (a *capabilityAPI) list(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	if err := rejectUnknownQuery(r, "limit", "continue", "includeBody"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	limit, err := pageLimit(r)
 	if err != nil {
 		writeAPIError(w, err)
@@ -242,6 +246,10 @@ func (a *capabilityAPI) listVersions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := capabilityNameFromPath(r)
+	if err := rejectUnknownQuery(r, "includeBody"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	rows, err := a.d.DB.ListCapabilities(r.Context(), ns)
 	if err != nil {
 		writeAPIError(w, err)
@@ -300,6 +308,10 @@ func (a *capabilityAPI) edges(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	if err := rejectUnknownQuery(r); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	caps, err := a.d.DB.ListCapabilities(r.Context(), ns)
 	if err != nil {
 		writeAPIError(w, err)
@@ -350,6 +362,10 @@ func (a *capabilityAPI) edges(w http.ResponseWriter, r *http.Request) {
 // metadata/status，包成 Capability 信封只会造出第二个假 kind（api-conventions §3.1
 // 的「例外文档」纪律）。
 func (a *capabilityAPI) templates(w http.ResponseWriter, r *http.Request) {
+	if err := rejectUnknownQuery(r); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	templates := artifact.Templates()
 	if templates == nil {
 		templates = []artifact.Template{}
@@ -989,6 +1005,10 @@ func (a *capabilityAPI) audit(w http.ResponseWriter, r *http.Request) {
 	}
 	name, err := capabilityNameOrBadRequest(r)
 	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := rejectUnknownQuery(r, "limit"); err != nil {
 		writeAPIError(w, err)
 		return
 	}

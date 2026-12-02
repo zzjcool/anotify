@@ -150,6 +150,10 @@ func (h *keysHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "未登录")
 		return
 	}
+	if msg := plainUnknownQuery(r, "limit", "continue"); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	limit, msg := pageLimitPlain(r)
 	if msg != "" {
 		writeErr(w, 400, msg)

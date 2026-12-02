@@ -110,7 +110,7 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	if err := taskListUnknownParams(q); err != nil {
+	if err := rejectUnknownQuery(r, "limit", "status", "traceId", "nodeId"); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -519,6 +519,10 @@ func (a *taskAPI) emissions(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	if err := rejectUnknownQuery(r, "limit", "continue"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	// 任务行必须先在本命名空间可见（子资源也是命名空间资源；跨 ns 一律 404）。
 	task, err := a.d.DB.GetTask(r.Context(), ns, id)
 	if err != nil {
@@ -596,6 +600,10 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	if err := rejectUnknownQuery(r, "limit", "traceId", "trace", "source", "origin"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	limit, err := taskQueryInt(r, "limit", 0)
 	if err != nil {
 		writeAPIError(w, err)
@@ -610,7 +618,10 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 	// store.ListEvents 对 >500 的处理是**折回 50**（一个静默的不同窗口），所以 handler
 	// 先钳到 500：要 501 条就给你 500 条，不悄悄换成 50（#236 的守卫必须留住）。
 	limit = taskClampListLimit(limit)
-	traceID := strings.TrimSpace(q.Get("trace"))
+	traceID := strings.TrimSpace(q.Get("traceId"))
+	if traceID == "" {
+		traceID = strings.TrimSpace(q.Get("trace"))
+	}
 	source := strings.TrimSpace(q.Get("source"))
 	rows, err := a.d.DB.ListEventsWithOrigin(r.Context(), ns, traceID, source, origin, limit)
 	if err != nil {
@@ -712,6 +723,10 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizeQueryNamespace(r, true)
 	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := rejectUnknownQuery(r, "namespace", "source", "traceId", "origin", "limit", "continue"); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -1387,27 +1402,6 @@ func taskActionReason(r *http.Request, def string) (string, error) {
 		return def, nil
 	}
 	return reason, nil
-}
-
-// taskListUnknownParams 拒绝 Task 列表上未定义的 query 参数。
-//
-// 契约（api-conventions §3.3）定义的现有参数名是 `status` / `traceId` / `nodeId`；
-// `limit` 是分页。旧实现用过 `phase` / `trace` / `node` / `capability`——保留它们
-// 看似宽容，实际后果是「传旧名 → 拿到未过滤全量」的静默错结果，所以显式 400。
-func taskListUnknownParams(q map[string][]string) error {
-	allowed := map[string]bool{"limit": true, "status": true, "traceId": true, "nodeId": true}
-	bad := make([]string, 0, len(q))
-	for name := range q {
-		if !allowed[name] {
-			bad = append(bad, name)
-		}
-	}
-	if len(bad) == 0 {
-		return nil
-	}
-	sort.Strings(bad)
-	return errStatus(http.StatusBadRequest, reasonUnknownField,
-		fmt.Sprintf("query parameter %q is not defined for this list", bad[0]))
 }
 
 // taskQueryInt 取整数 query 参数；缺省用 def，非整数 → 400（不静默落回默认值）。

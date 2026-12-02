@@ -94,13 +94,48 @@ func writeStatus(w http.ResponseWriter, code int, reason, message string, detail
 	})
 }
 
-// apiNotFound 是 /v1 下**未注册**路径/方法的兜底响应（mux.go 末尾挂在 `/v1/` 前缀上）。
+// apiFallbackPattern 是 /v1 前缀兜底自身的 pattern（mux.go 注册，也是 probing 的排除项）。
+const apiFallbackPattern = "/v1/"
+
+// apiFallbackMethods 是要探测的请求方法。不含 HEAD：Go 的 ServeMux 让 GET pattern 同时
+// 服务 HEAD，Allow 里列 GET 已表达这一点（与 ServeMux 自己的 405 同口径，#600）。
+var apiFallbackMethods = [...]string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
+
+// apiFallback 是 /v1 下未注册路径/方法的兜底（mux.go 末尾挂在 `/v1/` 前缀上）。
 //
-// 它必须存在：#576 把站点级 404 页接进静态兜底后，没有这条的 /v1 未注册路径会拿到
-// 一整页 HTML（之前是纯文本），而同一个 mux 上已注册端点的 404 全是 Status 信封。
-// 用 Status 而不是 http.Error，客户端才会走与其它错误同一套解析路径。
-func apiNotFound(w http.ResponseWriter, _ *http.Request) {
-	writeStatus(w, http.StatusNotFound, reasonNotFound, "not found", nil)
+// 路径存在、只是方法没注册 → 405 + Allow（与 deployments / edges 的手写 405 同形）；
+// 路径也不存在 → 404。两种都是 Status 信封，#576/#600。
+// 判断方法是否存在靠问 mux 自己（`(*http.ServeMux).Handler`），不另建一张路由表：
+// 第二张表迟早与注册点分叉。
+type apiFallback struct{ mux *http.ServeMux }
+
+func (f *apiFallback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if allow := f.allowedMethods(r); len(allow) > 0 {
+		w.Header().Set("Allow", strings.Join(allow, ", "))
+		writeStatus(w, http.StatusMethodNotAllowed, reasonMethodNotAllowed, "method not allowed", nil)
+		return
+	}
+	writeStatus(w, http.StatusNotFound, reasonNotFound, "no route for "+r.Method+" "+r.URL.Path, nil)
+}
+
+// allowedMethods 返回该路径在别的方法下真实注册过的方法（空 = 路径不存在）。
+//
+// pattern 等于兜底自身（`/v1/`）说明那条请求落到的就是兜底，即该方法没有更具体的路由。
+func (f *apiFallback) allowedMethods(r *http.Request) []string {
+	if f == nil || f.mux == nil {
+		return nil
+	}
+	var allow []string
+	for _, method := range apiFallbackMethods {
+		if method == r.Method {
+			continue
+		}
+		probe := &http.Request{Method: method, URL: r.URL, Host: r.Host}
+		if _, pattern := f.mux.Handler(probe); pattern != "" && pattern != apiFallbackPattern {
+			allow = append(allow, method)
+		}
+	}
+	return allow
 }
 
 // writeAPIError 把任意 error 翻成 Status 响应：apiError（handler 显式语义）优先，其次 store

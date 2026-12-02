@@ -28,6 +28,11 @@ info:
     `metadata` / `spec` / `status` 五键；列表恒有 `items`（空为 `[]`）与 `metadata`。
     `status` 只读、从事实派生；写请求带非空 `status` → 400 `status_not_writable`。
     CAS 只走 `metadata.resourceVersion`（PUT/PATCH 在 body，DELETE 在 `?resourceVersion=`）。
+
+    列表端点对未声明的 query 参数一律 400 `unknown_field`（`message` 点名第一个未定义的
+    参数）：静默忽略会让拼错的过滤条件返回**未过滤的全量**，调用方以为筛过了。唯一的历史
+    别名是事件列表的 `?trace=`（等价于 `?traceId=`，已标记 deprecated）。命名空间不存在
+    → 404 `NotFound`；路径存在但方法未注册 → 405 + `Allow`（`/v1` 前缀下的统一兜底，#600）。
 servers:
   - url: /
     description: "路径自身已含 `/v1`，此处不再加前缀（否则会拼出 `/v1/v1/…`）"
@@ -85,6 +90,8 @@ paths:
       security: [{session: []}]
       summary: "创建能力版本（省略 version 时按内容折叠复用已有行）"
       description: |
+        命名空间不存在 → 404 `NotFound`（与 `GET` 同一套作用域收口）。
+
         请求体解码失败一律 400，细节在 `details.causes[]`（`field` 是完整字段路径）：
 
         - 不是合法 JSON（截断 / 少逗号）→ `invalid_json`，`message` 带出错字节位置；
@@ -109,6 +116,7 @@ paths:
               schema: {$ref: '#/components/schemas/Capability'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
         '500': {$ref: '#/components/responses/Status500'}
 
   /v1/namespaces/{namespace}/capabilities/yaml:
@@ -145,9 +153,9 @@ paths:
         资源）刻意不支持，一份文档只建一个资源。
 
         响应集与它的 JSON 兄弟 `POST …/capabilities` **逐字一致**（`201` / `400` /
-        `401` / `500`，不多不少）：YAML 只是另一种输入形状，不新增失败模式，也不
-        吞掉任何一种 —— 所以这里同样不声明 `404`，`401` 同样用 `AuthError401`
-        （401 恒由会话中间件产出，handler 内产不出）。
+        `401` / `404` / `500`，不多不少）：YAML 只是另一种输入形状，不新增失败模式，也不
+        吞掉任何一种 —— 命名空间不存在同样是 404（与 JSON 创建同一套作用域收口），
+        `401` 同样用 `AuthError401`（401 恒由会话中间件产出，handler 内产不出）。
       requestBody:
         required: true
         content:
@@ -161,6 +169,7 @@ paths:
               schema: {$ref: '#/components/schemas/Capability'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
         '500': {$ref: '#/components/responses/Status500'}
 
   /v1/namespaces/{namespace}/capabilities/{name}:
@@ -613,6 +622,7 @@ paths:
         Edge 不是可写资源：它由 `Capability.spec.next` 与 `Source.spec.targets` 派生。
         v4 删除了 `POST/DELETE /v1/edges` 与 `PUT …/downstreams`（api-conventions A5）。
         响应是 `{items: [...]}` 文档，不是资源列表（没有 apiVersion/kind）。
+        命名空间不存在 → 404 `NotFound`。
       responses:
         '200':
           description: "边投影"
@@ -620,6 +630,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/EdgeList'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
         '405': {$ref: '#/components/responses/Status405'}
         '500': {$ref: '#/components/responses/Status500'}
 
@@ -2434,6 +2445,7 @@ paths:
       description: |
         写/删随 v3 部署入口一起退役（api-conventions §9）：部署事实只由
         `POST …/capabilities/{name}/deploy` 产生。没有其他方法 → 405。
+        命名空间不存在 → 404 `NotFound`。
       parameters:
         - name: nodeId
           in: query
@@ -2450,6 +2462,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/DeploymentList'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
         '405': {$ref: '#/components/responses/Status405'}
         '500': {$ref: '#/components/responses/Status500'}
 
