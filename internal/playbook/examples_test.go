@@ -530,7 +530,7 @@ func TestIssueFixEmitRetriesUnknownResult(t *testing.T) {
 				continue
 			}
 			fields := strings.Fields(call)
-				if len(fields) < 2 || !strings.HasPrefix(fields[1], "'") || strings.HasPrefix(fields[0], "'") {
+			if len(fields) < 2 || !strings.HasPrefix(fields[1], "'") || strings.HasPrefix(fields[0], "'") {
 				t.Fatalf("%s 有 emit_event 调用没按 (id, target) 传参：%s", c.Metadata.Name, call[:min(len(call), 60)])
 			}
 		}
