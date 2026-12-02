@@ -238,7 +238,7 @@ func TestProductionMuxBootsAndServesRetainedDomains(t *testing.T) {
 // 同一用例还钉三件事：
 //  1. 405 之后**一条写也没落库**（deployments 行数前后一致）；
 //  2. 读模型没被兜底遮住（GET 仍 200 且形状对，HEAD 命中 GET pattern 也是 200）；
-//  3. 兜底仍在**会话内侧**（匿名写请求先吃 401，不是 405）。
+//  3. 显式兜底仍在**会话内侧**（匿名写请求先吃 401，不是 405；全局 `/v1/` 兜底是有意的例外，#600）。
 func TestProductionMuxRetiredWritesAre405(t *testing.T) {
 	app := newProductionAppForTest(t)
 	ctx := context.Background()
@@ -308,8 +308,8 @@ func TestProductionMuxRetiredWritesAre405(t *testing.T) {
 		}
 	}
 
-	// 兜底在会话内侧：405 不能抢在鉴权之前——否则匿名客户端能从「405 vs 401」探出
-	// 哪些路径存在。
+	// 显式兜底在会话内侧：405 不能抢在鉴权之前——否则匿名客户端能从「405 vs 401」探出这些
+	// 路径存在。全局 `/v1/` 兜底是有意的例外（只答 spec 已公开的路径与方法，#600 review）。
 	for _, path := range paths {
 		for _, method := range retiredMethods {
 			if rr := appDo(t, app, method, path, nil); rr.Code != http.StatusUnauthorized {

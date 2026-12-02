@@ -80,7 +80,7 @@ func newNodeCapabilityContentHandler(db *store.DB, log *slog.Logger) *nodeCapabi
 //
 // 为什么两条都放在本文件而不是 mux.go：mux.go 只要出现 405 分支，OpenAPI parity 的
 // 「裸挂载 handler 有 405 分支 ⇒ spec 必须声明 405」判据就会把 mux.go 里的**其它**裸挂载
-// （`/v1/admin`：任何方法都回端点清单 JSON）一起判红。把这条端点的注册整体
+// （如 `/v1/admin` 的 405 + `Allow` 分支）一起判红。把这条端点的注册整体
 // 收在自己的文件里，判据仍指向真实源码，且不会波及无关端点。
 func registerNodeCapabilityContent(mux *http.ServeMux, db *store.DB, log *slog.Logger) {
 	mux.Handle("GET /v1/node/capabilities/{digest}", noStore(newNodeCapabilityContentHandler(db, log)))
@@ -112,14 +112,10 @@ var (
 		"capability is not deployed to this node")
 )
 
-// ServeHTTP 实现内容通道。
+// ServeHTTP 实现内容通道。这里**不**判方法：`GET /v1/node/capabilities/{digest}` pattern
+// 同时接住隐式 `HEAD`，其余方法由同名裸 pattern（methodNotAllowedAllowGet）回 405；
+// handler 内再判一次会只把 `GET` 写进 Allow 却按 405 拒 HEAD，与裸 pattern 自相矛盾（#600 review）。
 func (h *nodeCapabilityContentHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", "GET")
-		writeStatus(w, http.StatusMethodNotAllowed, reasonMethodNotAllowed, "method not allowed", nil)
-		return
-	}
-
 	// ① 节点身份。token 明文**绝不**进日志/响应（它是这台节点的全部凭据）。
 	token := authn.BearerToken(r)
 	if token == "" {

@@ -41,6 +41,11 @@ info:
     两条"保留域"读模型 `GET /v1/stats` 与 `GET /v1/orphans` 是 v4 **冻结保留**的
     v3 形状（`store.Stats` / `{orphans,count,olderThan,namespace,allScopes,hint}`）：
     它们不是资源、不套信封，本轮只把错误体统一成 `Status`（§4 / §8.4）。
+
+    本文件的四个读模型（`…/events`、`/v1/console/events`、`/v1/stats`、`/v1/orphans`）
+    对未声明的 query 参数一律 400 `unknown_field`（`message` 点名第一个未定义的参数）：
+    静默忽略会让拼错的过滤条件返回**未过滤的全量**（例：`?traceId=` 写错位会拿到整条
+    事件流）。这是全部列表端点的统一口径，见 `resource.yaml` 的 `info.description`（#600）。
 servers:
   - url: /
     description: 路径自身已含 `/v1`，此处不再加前缀（否则会拼出 `/v1/v1/…`）
@@ -376,25 +381,38 @@ components:
 
           过滤规则**不在 handler 里重写**（store.ListEvents 已经收口）：
 
-            - `?trace=`：含剪枝留痕——那条 trace 的"为什么没跑"就在里面；
-            - 无 `trace`、无 `source`（事件流）：不含剪枝（剪枝留痕的 `source=route`）；
+            - `?traceId=`：含剪枝留痕——那条 trace 的"为什么没跑"就在里面；
+              历史别名 `?trace=` 等价（deprecated，两个过滤端点统一叫 `traceId`，#600）；
+            - 无 `traceId`、无 `source`（事件流）：不含剪枝（剪枝留痕的 `source=route`）；
             - 显式给 `?source=`（包括 `route`）：听调用方的。
+
+          本端点对未声明的 query 参数 → 400 `unknown_field`（与 tasks / console events /
+          其它列表同一判据，见 `resource.yaml` 的 `info.description`）。
 
           每条的 `metadata.namespace` 是**事件自己**的命名空间（逐条解析），
           不是请求路径的字符串回填。
 
           每条的 `status` 带**trace 级**派发结果（#638）：`dispatched` = 该 trace 建成的
-          任务数，`prunedCount` = 纯剪枝条数，`pruned` = 首条剪枝代表。事件流（无 `trace`）
+          任务数，`prunedCount` = 纯剪枝条数，`pruned` = 首条剪枝代表。事件流（无 `traceId`）
           只回投递行（剪枝观察行被过滤），不聚合的话每条都是 `pruned:null` —— 对一条因为
           缺必填参数、一个任务都没派发的事件，那是**错误的事实**。代表只在这种「响应里
-          看不到观察行」的窗口里给；`?trace=` 时观察行就在同一份响应里，`pruned` 只属于
-          观察行自己（否则同一份剪枝事实投影两遍）。全量剪枝逐条诊断走 `?trace=`，或
+          看不到观察行」的窗口里给；`?traceId=` 时观察行就在同一份响应里，`pruned` 只属于
+          观察行自己（否则同一份剪枝事实投影两遍）。全量剪枝逐条诊断走 `?traceId=`，或
           `GET …/traces/{traceId}` 的 `pruned[]`。
         parameters:
-          - name: trace
+          - name: traceId
             in: query
             required: false
             description: 只看某条 trace 的事件（**含**该 trace 的剪枝留痕）
+            schema:
+              type: string
+          - name: trace
+            in: query
+            required: false
+            deprecated: true
+            description: |
+              `traceId` 的历史别名（等价；两个同时给时以 `traceId` 为准）。
+              保留它是因为 v4 发布后已有人按旧名叫（#600），但新代码请用 `traceId`。
             schema:
               type: string
           - name: source
@@ -410,7 +428,7 @@ components:
             description: |
               按事件的**来源类别**过滤：`source` = 外部投递，`test` = 人工试跑
               （`POST …/capabilities/{name}/test` 建的事件）。省略 = 不表态：事件流**不含**
-              试跑（人工动作不该冒充外部输入）；按 `trace` / `source` 查时保留（试跑是真实运行，
+              试跑（人工动作不该冒充外部输入）；按 `traceId` / `source` 查时保留（试跑是真实运行，
               trace 全景必须完整）。非法值 → 400。
             schema:
               type: string

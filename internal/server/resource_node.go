@@ -297,6 +297,10 @@ type nodeConfigBatchResponse struct {
 //
 // Node 是 cluster 对象：没有 namespace 参数、没有 ns 授权，只有会话鉴权。
 func (a *nodeAPI) list(w http.ResponseWriter, r *http.Request) {
+	if err := rejectUnknownQuery(r, "limit", "continue"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	limit, err := pageLimit(r)
 	if err != nil {
 		writeAPIError(w, err)

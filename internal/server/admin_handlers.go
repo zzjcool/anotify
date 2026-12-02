@@ -41,11 +41,9 @@ func toAdminUserOut(u *store.UserWithStats) adminUserOut {
 }
 
 // ServeHTTP 路由 /v1/admin/*。
-// /v1/admin/users/{id} 子路径由 usersItem 处理（PATCH/DELETE）。
 func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/admin"), "/")
 
-	// /v1/admin/users/{id} 与 /v1/admin/users/{id}/{action}
 	if strings.HasPrefix(rest, "users/") {
 		sub := strings.TrimPrefix(rest, "users/")
 		parts := strings.SplitN(sub, "/", 2)
@@ -54,19 +52,18 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, "unknown admin endpoint: "+rest)
 			return
 		}
-		// /v1/admin/users/{id} 无子动作
 		if len(parts) == 1 || parts[1] == "" {
 			switch r.Method {
-			case http.MethodGet:
+			case http.MethodGet, http.MethodHead:
 				h.getUser(w, r, id)
 			case http.MethodPatch:
 				h.patchUser(w, r, id)
 			default:
-				writeErr(w, 405, "method not allowed")
+				w.Header().Set("Allow", "GET, HEAD, PATCH")
+				writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 			}
 			return
 		}
-		// /v1/admin/users/{id}/{action}
 		action := parts[1]
 		switch {
 		case action == "role" && r.Method == http.MethodPatch:
@@ -83,32 +80,48 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch rest {
 	case "stats":
+		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
 		h.stats(w, r)
 	case "users":
-		if r.Method == http.MethodGet {
-			h.listUsers(w, r)
-		} else {
-			writeErr(w, 405, "method not allowed")
+		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
+			return
 		}
+		h.listUsers(w, r)
 	case "messages":
-		if r.Method == http.MethodGet {
-			h.listMessages(w, r)
-		} else {
-			writeErr(w, 405, "method not allowed")
+		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
+			return
 		}
+		h.listMessages(w, r)
 	case "sessions":
-		if r.Method == http.MethodGet {
-			h.listSessions(w, r)
-		} else {
-			writeErr(w, 405, "method not allowed")
+		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
+			return
 		}
+		h.listSessions(w, r)
 	case "":
+		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
 		writeJSON(w, 200, map[string]any{
 			"endpoints": []string{"/v1/admin/stats", "/v1/admin/users", "/v1/admin/messages", "/v1/admin/sessions"},
 		})
 	default:
 		writeErr(w, 404, "unknown admin endpoint: "+rest)
 	}
+}
+
+// allowOnly 是裸挂载端点的 405 出口：405 必带 `Allow`（RFC 9110 §15.5.6），且声明在
+// `Allow` 里的方法必须真的被放行——只把 HEAD 写进 `Allow` 却按 405 拒它就是自相矛盾（#600 review）。
+func allowOnly(w http.ResponseWriter, r *http.Request, methods ...string) bool {
+	for _, method := range methods {
+		if r.Method == method {
+			return true
+		}
+	}
+	w.Header().Set("Allow", strings.Join(methods, ", "))
+	writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+	return false
 }
 
 // GET /v1/admin/stats —— 系统总览统计。
@@ -125,6 +138,10 @@ func (h *adminHandler) stats(w http.ResponseWriter, r *http.Request) {
 
 // GET /v1/admin/users —— 用户列表（附各用户实体计数；`limit`/`continue` keyset 分页）。
 func (h *adminHandler) listUsers(w http.ResponseWriter, r *http.Request) {
+	if msg := plainUnknownQuery(r, "limit", "continue"); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	limit, msg := pageLimitPlain(r)
 	if msg != "" {
 		writeErr(w, 400, msg)
@@ -365,6 +382,10 @@ func (h *adminHandler) applyDisabledChange(r *http.Request, id string, disabled 
 // 事件中心里没有"消息"这个实体，硬留着只能返回空列表。
 // 管理后台前端因此无需改动，只是看到的内容从"推过的通知"变成"进来的事件"。
 func (h *adminHandler) listMessages(w http.ResponseWriter, r *http.Request) {
+	if msg := plainUnknownQuery(r, "limit"); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	limit, msg := pageLimitPlain(r)
 	if msg != "" {
 		writeErr(w, 400, msg)
@@ -378,8 +399,12 @@ func (h *adminHandler) listMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"messages": events, "count": len(events)})
 }
 
-// GET /v1/admin/sessions —— 全站活跃会话总览。
+// GET /v1/admin/sessions —— 全站活跃会话总览（硬顶 500 条，没有分页参数）。
 func (h *adminHandler) listSessions(w http.ResponseWriter, r *http.Request) {
+	if msg := plainUnknownQuery(r); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	sessions, err := h.db.ListAllSessions(r.Context())
 	if err != nil {
 		writeInternal(w, err)

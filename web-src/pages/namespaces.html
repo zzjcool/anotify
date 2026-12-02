@@ -79,7 +79,7 @@
   async function load() {
     $('ns-list').replaceChildren(message(null, t('loading')));
     try {
-      const doc = await A.api('/v1/namespaces?limit=500');
+      const doc = await A.api('/v1/namespaces');
       if (!doc || !Array.isArray(doc.items)) throw new Error(A.t('common.request_failed'));
       const rows = doc.items.map(row);
       $('ns-list').replaceChildren(...(rows.length ? rows : [message(null, t('empty'))]));

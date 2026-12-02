@@ -116,14 +116,10 @@ type agentBinaryHandler struct {
 	db  *store.DB
 }
 
+// ServeHTTP 实现下载。这里**不**判方法：`GET /v1/node/binary` pattern 同时接住隐式
+// `HEAD`，其余方法由 `/v1/` 兜底回 405 + `GET, HEAD`；handler 内再判一次会只把 `GET`
+// 写进 Allow 却按 405 拒 HEAD，与兜底自相矛盾（#600 review）。
 func (h *agentBinaryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		// 错误体统一 Status（§4.1）；405 + reason 是封闭集合里的成员。
-		w.Header().Set("Allow", "GET")
-		writeStatus(w, http.StatusMethodNotAllowed, reasonMethodNotAllowed, "method not allowed", nil)
-		return
-	}
-
 	token := authn.BearerToken(r)
 	if token == "" {
 		// token 本身绝不进日志（它是节点的全部凭据）；只记来源地址。
