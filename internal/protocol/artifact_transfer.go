@@ -50,6 +50,9 @@ const (
 
 	// MaxArtifactTransferBytes 是单文件上限（16 MiB）。
 	MaxArtifactTransferBytes int64 = 16 << 20
+	// MinArtifactTransferRate 是上传链路的最低承诺速率（64 KiB/s）：16 MiB 在它上面要约 256s，
+	// 两端的读体/单次尝试上限都按它推导（服务端 ReadTimeout、节点 upload.TransferTimeout）。
+	MinArtifactTransferRate int64 = 64 << 10
 	// MaxAttemptArtifactBytes 是单 attempt 合计上限（64 MiB）。
 	MaxAttemptArtifactBytes int64 = 64 << 20
 	// MaxArtifactTransferItems 是单 attempt 最多导出条目数。

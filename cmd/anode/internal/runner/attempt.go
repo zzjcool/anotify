@@ -293,9 +293,8 @@ func (a *Attempt) prepare() error {
 	}
 	a.record = rec
 
-	// A2：每 attempt 一个系统自有导出目录（0700、唯一随机后缀），在 spawn 前创建
-	// 并注入 ANOTIFY_ARTIFACT_DIR。两个任务共享同一 workDir / 同 task 重试 / 旧
-	// attempt 短时重叠都拿到不同目录，不会互相收集文件。
+	// A2：每 attempt 一个系统自有导出目录，spawn 前创建并注入 ANOTIFY_ARTIFACT_DIR（同名
+	// workDir / 重试重叠的 attempt 不会互相收集文件）。
 	exportDir, err := rec.NewExportDir()
 	if err != nil {
 		return &execenv.Error{Reason: protocol.ReasonArtifactExportInvalid, Message: err.Error()}
@@ -947,6 +946,7 @@ func (a *Attempt) finalizeResult() {
 
 	// Export/upload after process completion (including local timeout) uses the
 	// still-live lease; cancel/expiry/preparation failure cannot authorize it.
+	priorOutcome := reasonCode
 	if preCode == "" && a.record != nil && leaseOK && a.authorized() {
 		manifest, err := a.record.ExportDir(a.exportDir)
 		if err != nil {
@@ -966,6 +966,10 @@ func (a *Attempt) finalizeResult() {
 				phase = protocol.TaskPhaseFailed
 				reasonCode = protocol.ReasonArtifactUploadFailed
 				message = uploadErr.Error()
+				// 终态原因按契约是 artifact_upload_failed，但任务本身的结局不能被盖住（#600）。
+				if priorOutcome != "" {
+					message = priorOutcome + "；" + message
+				}
 				a.uploadErr = uploadErr
 			}
 		}

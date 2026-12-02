@@ -1506,3 +1506,50 @@ func TestCompleteEmptyFailureProjectsPhaseAndKeepsRawResultFacts(t *testing.T) {
 		t.Fatalf("projection changed raw empty failure facts: %+v", raw)
 	}
 }
+
+// TestRecoverLostLeasesGraceForOfflineNode：节点断线几秒就重连是常态（实测 EOF → 1s 重连），
+// 租约没到期就不该回收；否则长跑任务会被 30s 巡检窗口撞到并重派（#849）。
+func TestRecoverLostLeasesGraceForOfflineNode(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	cap := v4Cap(t, db, nsID, "grace", 1)
+	node := v4Node(t, db, "node-grace", 1)
+	task := v4Task(t, db, nsID, cap, "tr_grace", "")
+	slot := v4FreeSlot(t, db, node.ID)
+	if err := db.AssignTask(ctx, task.ID, node.ID, "asg-grace", 1); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+	grantedAt := Now()
+	_, _, _, _, expiresAt, err := db.GrantLeaseAuthorized(ctx, v4Auth(t, db, node.ID),
+		task.ID, "asg-grace", 1, slot, grantedAt)
+	if err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+
+	if err := db.MarkNodeOffline(ctx, node.ID, grantedAt+5); err != nil {
+		t.Fatalf("offline: %v", err)
+	}
+	// 租约仍有效：巡检不得动它。
+	if rq, ab, err := db.RecoverLostLeases(ctx, grantedAt+6); err != nil || rq+ab != 0 {
+		t.Fatalf("租约未到期时不该回收：requeued=%d abandoned=%d err=%v", rq, ab, err)
+	}
+	v4MustPhase(t, db, nsID, task.ID, TaskRunning)
+
+	// 节点回来了，继续跑：不受影响。
+	if err := db.UpdateNodeStatus(ctx, node.ID, NodeStatusOnline); err != nil {
+		t.Fatal(err)
+	}
+	if rq, ab, err := db.RecoverLostLeases(ctx, grantedAt+10); err != nil || rq+ab != 0 {
+		t.Fatalf("节点回来后更不该回收：requeued=%d abandoned=%d err=%v", rq, ab, err)
+	}
+
+	// 一直离线且租约到期：这才是真失联，照旧回收。
+	if err := db.MarkNodeOffline(ctx, node.ID, expiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if rq, ab, err := db.RecoverLostLeases(ctx, expiresAt+1); err != nil || rq+ab != 1 {
+		t.Fatalf("租约到期仍离线应回收：requeued=%d abandoned=%d err=%v", rq, ab, err)
+	}
+	v4MustPhase(t, db, nsID, task.ID, TaskPending)
+}

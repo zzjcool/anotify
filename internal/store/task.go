@@ -182,11 +182,10 @@ type Task struct {
 	Artifacts  []protocol.TaskArtifact `json:"artifacts"`
 	Error      string                  `json:"error"`
 	ExitCode   *int                    `json:"exitCode"`
-	// ResultJSON retains complete Node facts (including nanoseconds); second columns
-	// below are projections, never the source for result equality or retention.
+	// ResultJSON 保留节点原始事实；下面两列只是投影，不作为相等/保留期的依据。
 	ResultJSON       json.RawMessage `json:"-"`
 	ResultAcceptedAt *int64          `json:"-"`
-	// 结局表快照与判决事实（内部事实，空 = 不是 router / 还没判决）。
+	// 结局表快照与判决事实（空 = 不是 router / 还没判决）。
 	Outcomes          json.RawMessage `json:"-"`
 	Decision          json.RawMessage `json:"-"`
 	DecisionAt        *int64          `json:"-"`
@@ -366,7 +365,7 @@ func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 		// D2：**接受即为任务输入钉版**。ns 默认值属于任务输入，不是层叠配置：
 		// 它必须留下可复现载体，否则排队期间改一次 ns 配置，已接受的任务就换了一
 		// 套输入（重试前/后不一致）。机器层（local > node）不在这里钉：它按
-		// attempt 的节点重新解析（TaskInputs）。
+		// attempt 的节点重新解析。
 		pin, ok := nsCache[t.NamespaceID]
 		if !ok {
 			loaded, perr := loadNamespaceInputsOn(ctx, txExec{tx: tx}, t.NamespaceID)
@@ -919,7 +918,6 @@ func resultTimeSeconds(t time.Time) *int64 {
 // MarshalJSON keeps the typed empty-list contract on result callers too.
 func (r TaskResult) MarshalJSON() ([]byte, error) {
 	type plain TaskResult
-	// UTC removes location differences and monotonic readings, without rounding.
 	r.StartedAt = r.StartedAt.UTC()
 	r.FinishedAt = r.FinishedAt.UTC()
 	if r.Artifacts == nil {
@@ -1124,14 +1122,11 @@ func (d *DB) RecoverLostLeasesTracking(ctx context.Context, now int64) (int, []*
 	if now == 0 {
 		now = Now()
 	}
-	// 只把 offline（或节点行已不在）当失联：draining 仍算「在跑」。
+	// 节点离线不单独构成失联（#849）：lease_until 就是容忍度，离线即回收会让巡检撞上重连间隙。
 	rows, err := d.QueryContext(ctx,
 		`SELECT `+taskColumns+` FROM tasks
-		  WHERE phase = ? AND (
-		        (lease_until IS NOT NULL AND lease_until <= ?)
-		     OR (node_id IS NOT NULL AND node_id <> '' AND NOT EXISTS (
-		            SELECT 1 FROM nodes n WHERE n.id = tasks.node_id AND n.status IN (?,?))))`,
-		TaskRunning, now, NodeStatusOnline, NodeStatusDraining)
+		  WHERE phase = ? AND lease_until IS NOT NULL AND lease_until <= ?`,
+		TaskRunning, now)
 	if err != nil {
 		return 0, nil, fmt.Errorf("recover lost leases: %w", err)
 	}

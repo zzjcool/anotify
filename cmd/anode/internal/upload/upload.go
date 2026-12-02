@@ -38,7 +38,7 @@ const DefaultRetries = 6
 // MinTransferRate 是单次尝试绝对上限推导用的最低上行速率（#796 第 2 轮 review 的边界项）：
 // 对端每次只腾出一点接收窗口时读字节一直有进展、无进展看门狗永不触发，只有绝对上限能收尾。
 // 16 MiB 在它上面需要约 256s。
-const MinTransferRate = 64 << 10
+const MinTransferRate = protocol.MinArtifactTransferRate
 
 // TransferFloor 是单次尝试绝对上限的下限；上限 = max(TransferFloor, Size/MinTransferRate)。
 // 它必须远大于旧整包的 RequestTimeout 窗口，否则慢链路上的合法大文件又会必败。
