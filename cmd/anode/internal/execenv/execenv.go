@@ -671,7 +671,6 @@ func EntrypointPath(dir, entrypoint string) string {
 	return filepath.Join(dir, filepath.FromSlash(entrypoint))
 }
 
-//
 // 目录名用 hex 编码，避免 taskId 里的字符影响文件系统布局；真实 taskId 存在 meta 里。
 func SystemWorkDir(workRoot, taskID string, attempt int) string {
 	return filepath.Join(workRoot, hexName(taskID), strconv.Itoa(attempt))
