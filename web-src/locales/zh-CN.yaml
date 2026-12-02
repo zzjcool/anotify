@@ -110,6 +110,9 @@ common:
     logout: 退出登录
     menu: 菜单
     notification: 通知
+    notification_count: '通知：{n} 条新异常'
+    notification_quiet: '通知：没有新的失败任务'
+    notification_unavailable: 通知暂时取不到
     admin_section: 管理
     admin: 管理后台
     sources: 源
@@ -233,6 +236,7 @@ index:
     failed: 异常任务
     failed_sub: "当前命名空间所有任务"
     failed_sub_all: 全部命名空间的所有任务
+    failed_none: 没有失败任务
   aggregate:
     unsupported: 该口径暂不支持跨命名空间统计
   heatmap:
@@ -1185,6 +1189,8 @@ events:
     dispatched: "已派发任务数"
     outcome_dispatched: '已派发 {n}'
     outcome_pruned: '已剪枝'
+    status_unsupported_title: "这里没有按失败筛选"
+    status_unsupported: "事件流按事件列出，不按任务状态筛选 —— 这次打开带的 status 参数不生效；失败的任务在各条链路的详情里标红。"
     details: "派发 / 剪枝 / 载荷明细"
     empty: "此命名空间与筛选条件下没有事件。"
     count: "已显示 {n} 条唯一事件"

@@ -109,6 +109,9 @@ common:
     logout: Cerrar sesión
     menu: Menú
     notification: Notificaciones
+    notification_count: 'Notificaciones: {n} incidencias nuevas'
+    notification_quiet: 'Notificaciones: sin tareas fallidas nuevas'
+    notification_unavailable: Notificaciones no disponibles ahora
     admin_section: Admin
     admin: Consola Admin
     sources: Orígenes
@@ -232,6 +235,7 @@ index:
     failed: Tareas con error
     failed_sub: "Todas las tareas del espacio"
     failed_sub_all: Todas las tareas de todos los espacios
+    failed_none: No hay tareas fallidas
   aggregate:
     unsupported: Esta métrica aún no se puede agregar entre espacios de nombres
   heatmap:
@@ -1184,6 +1188,8 @@ events:
     dispatched: "Tareas enviadas"
     outcome_dispatched: '{n} enviadas'
     outcome_pruned: 'Podado'
+    status_unsupported_title: "Esta página no está filtrada por fallo"
+    status_unsupported: "El flujo de eventos lista eventos, no estados de tarea, así que el parámetro status de este enlace no se aplica; las tareas fallidas se marcan en rojo dentro de cada traza."
     details: "Detalles de envío / poda / carga"
     empty: "No hay eventos en este espacio con estos filtros."
     count: "Mostrando {n} eventos únicos"

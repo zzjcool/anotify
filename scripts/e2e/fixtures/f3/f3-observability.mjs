@@ -30,7 +30,13 @@ export async function observability(d, mode) {
  }, null, { timeout: 15000 });
  if(mode==='errors') { await page.goto(d.base+'/en/index.html?namespace=default',{waitUntil:'domcontentloaded'}); await page.waitForFunction(()=>!!window.Anotify); await page.evaluate(()=>window.__f3Fault='/console/events'); }
   if (mode === 'events') {
+    await goto('events', 'namespace=default&status=failed');
+    await settledList();
+    assert.equal(await page.locator('#ev-status-notice').isVisible(), true, '#601：带 status 进来必须看到「不按任务状态筛选」提示条');
+    assert.ok((await page.locator('#ev-status-notice').innerText()).trim().length > 0, '#601：提示条不能是空的');
+    assert.ok((await count('#ev-list article')) > 0, '#601：提示条不该改变事件列表本身');
     await goto('events', 'namespace=default');
+    assert.equal(await page.locator('#ev-status-notice').isVisible(), false, '#601：没有 status 参数时不占位（不制造新的空行）');
     /* B-3：筛选栏**全即时** —— 每个控件 change 即查询，不再有「应用筛选」按钮。
      * selectOption 自带 change；文本框先用 fill（它只发 input），再补**同一个 change**
      * （浏览器在失焦时补的就是这个事件）—— 断的就是「change 即查询」这条接线本身。 */
@@ -149,6 +155,9 @@ export async function observability(d, mode) {
       assert.equal(await page.locator('#kpi-today').innerText(), '4');
       assert.equal(await page.locator('#kpi-running').innerText(), '3');
       assert.equal(await page.locator('#kpi-failed').innerText(), '1');
+      await page.waitForFunction(() => document.getElementById('notify-bell')?.dataset.failed != null, null, { timeout: 10000 });
+      assert.equal(await page.locator('#notify-bell .notify-count').isVisible(), true, '#601：有失败任务时铃铛必须显示红点');
+      assert.equal((await page.locator('#notify-bell .notify-count').innerText()).trim(), '1', '#601：红点上的数字 = 真实失败任务数');
       assert.equal(await count('#index-events [data-uid]'), 4);
       assert.equal(await count('#hm .hm-cell'), 371);
       assert.equal(await count('#flow-host.flograph--silk'), 1);
@@ -203,13 +212,17 @@ export async function observability(d, mode) {
     assert.equal(await page.locator('#quickstart').evaluate(n => n.hidden), true, '有事件时「接入你的 Agent」必须 hidden');
     assert.equal(await page.locator('#first-event').getAttribute('data-ready'), '1', '收起不等于未渲染：data-ready 仍置 1');
     assert.equal(await page.locator('#first-event').getAttribute('data-complete'), '1', '收起不等于未渲染：data-complete 仍置 1');
-    /* D-1（结构性）：失败 KPI 整个包在一个真链接里（数字本身可点）。目标页的 `status`
-       参数还没有服务端过滤（api/events.yaml 里没有 status）——这是已登记的遗留，不伪造。 */
+    /* D-1（结构性）：失败 KPI 整个包在一个真链接里（数字本身可点）。目标页没有服务端
+       status 过滤，所以它现在会在顶部写明「不按任务状态筛选」（#601），不静默给全部事件。 */
     const failedLink = page.locator('#kpi-failed-link');
     assert.equal(await failedLink.count(), 1, '失败 KPI 必须有入口链接 #kpi-failed-link');
     assert.equal(await failedLink.evaluate(n => n.tagName), 'A', '入口必须是 <a>（不是 div + onclick）');
     assert.equal(await failedLink.getAttribute('href'), 'events.html?status=failed', '入口指向事件流的失败过滤');
     assert.equal(await failedLink.locator('#kpi-failed').count(), 1, '链接必须包住 KPI 数字本身（#kpi-failed）');
+    await page.waitForFunction(() => document.getElementById('notify-bell')?.dataset.failed != null, null, { timeout: 10000 });
+    assert.equal(await page.locator('#notify-bell .notify-count').isVisible(), true, '#601：有失败任务时铃铛必须显示红点');
+    assert.equal((await page.locator('#notify-bell .notify-count').innerText()).trim(), failed > 9 ? '9+' : String(failed), '#601：红点上的数字 = 真实失败任务数');
+    assert.ok((await page.locator('#notify-bell').getAttribute('aria-label')).includes(String(failed > 9 ? 9 : failed)), '#601：读屏要能读到条数');
     /* C-2 的另一半：没有对比数据时不得写「暂无对比」这种散文 —— 要么收起并留空文本，
        要么是真实数字（药丸里带数字）。 */
     const trend = page.locator('#kpi-total-trend');

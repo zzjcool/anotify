@@ -4002,6 +4002,13 @@ test("F2b2 four-page/four-language keys and forbidden old UI guard complement be
   }
 });
 
+test("F2b2 events status notice: a legacy ?status= is explained, never silently dropped (#601)", async () => {
+  const withStatus = await b2Page('events', '?namespace=default&status=failed');
+  assert.equal(withStatus.get('ev-status-notice').hidden, false, '#601：带 status 进来必须解除提示条的 hidden');
+  const plain = await b2Page('events', '?namespace=default');
+  assert.ok(!plain.get('ev-status-notice').hidden, '#601：没有 status 参数时不多占一行');
+});
+
 test("F2b2 controllers: offline/error/empty are distinct, never automatic mock fallback", async () => {
   const failed = await b2Page('events', '?namespace=default', run => {
     const fetch = run.sandbox.fetch;
@@ -4045,6 +4052,22 @@ test("F2b2 final index: event read failure is graph error, actual Source root, n
   const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
   assert.equal((source.match(/data-spark-scope="events"/g) || []).length, 2);
   assert.match(source, /node.dataset.sparkScope !== "events"/);
+});
+
+/* #601：失败 KPI 的入口只能用真实存在的视图：一条失败都没有时它是结论而不是链接；
+   有失败时它链到事件流，页面自己会说明「不按任务状态筛选」（events 用例）。 */
+test("F2b2 index failed KPI: zero is not a link, real count keeps the events entry (#601)", async () => {
+  const empty = await b2Page('index', '?namespace=default', ({ Mock }) => {
+    for (const task of Mock.state.tasks) if (task.ns === 'default') task.phase = 'succeeded';
+  });
+  const emptyCard = empty.get('kpi-failed-link');
+  assert.equal(emptyCard.getAttribute('href'), null, '#601：0 条失败时卡片不得是链接');
+  assert.equal(emptyCard.getAttribute('aria-disabled'), 'true', '#601：不可点要有可读的语义');
+  assert.equal(b2Text(empty.get('kpi-failed-sub')).trim(), '没有失败任务', '#601：副行写结论，不是口径说明');
+  const busy = await b2Page('index', '?namespace=default');
+  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'events.html?status=failed', '#601：真有失败时保留入口');
+  assert.equal(busy.get('kpi-failed-link').getAttribute('aria-disabled'), null);
+  assert.notEqual(b2Text(busy.get('kpi-failed-sub')).trim(), '没有失败任务');
 });
 
 test("F2b2 final Task action409: concurrent real cancel cannot paint abandon success; refresh shows terminal", async () => {

@@ -2576,6 +2576,28 @@ a.side-link svg {
 	background: var(--surface-2);
 	border-color: var(--line);
 }
+.notify-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	position: absolute;
+	top: -2px;
+	right: -2px;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 4px;
+	border-radius: var(--r-full);
+	background: var(--error);
+	color: var(--on-solid);
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+	pointer-events: none;
+}
+.notify-count[hidden] {
+	display: none;
+}
 
 /* 汉堡只属于移动端。.app-icon-btn 声明了 display，文件在 tailwind.css 之后、
    同优先级会盖掉 lg:hidden，所以在这里用 id 选择器补一条（JS 侧还有
