@@ -453,23 +453,31 @@ func TestIssueFixFallbackCarriesFailureReason(t *testing.T) {
 	}
 }
 
-// TestIssueFixFixRefreshesBranchBeforeJudging：fix 判「分支上有没有新提交」之前必须先 fetch。
-// agent 刚推完，本地 origin/<branch> 还是 agent 跑之前的旧值：不刷新就把 11 个真实提交判成 stuck（#600）。
-func TestIssueFixFixRefreshesBranchBeforeJudging(t *testing.T) {
+// TestIssueFixFixJudgesRemoteAheadOfCheckout：fix 判「有没有新提交」必须比「远端比检出时多了什么」。
+// worktree 是从 agent 跑之前的 origin/<branch> 检出的，agent 推送后远端领先，写反方向
+// （origin/<branch>..HEAD）恒为 0，真实的新提交全被记成 stuck（#600 第 4、5 次真跑）。
+func TestIssueFixFixJudgesRemoteAheadOfCheckout(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	for _, c := range res.Capabilities {
 		if !strings.HasSuffix(c.Metadata.Name, "-fix") {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
-		judge := strings.Index(body, `git rev-list --count "origin/$branch..HEAD"`)
+		if strings.Contains(body, `rev-list --count "origin/$branch..HEAD"`) {
+			t.Fatalf("%s 用 origin/<branch>..HEAD 判新提交：方向反了，远端领先时恒为 0", c.Metadata.Name)
+		}
+		judge := strings.Index(body, `rev-list --count "$base_sha..origin/$branch"`)
 		if judge < 0 {
-			t.Fatalf("%s 里找不到新提交判定：这条守卫会空转", c.Metadata.Name)
+			t.Fatalf("%s 里找不到按 base_sha 的新提交判定：这条守卫会空转", c.Metadata.Name)
 		}
 		prior := body[:judge]
-		if fetch := strings.LastIndex(prior, `fetch --quiet origin "$branch"`); fetch < 0 ||
-			strings.Contains(prior[fetch:], "stuck_reason=\"") {
-			t.Fatalf("%s 判定新提交之前没有重新 fetch origin/<branch>", c.Metadata.Name)
+		checkout := strings.Index(prior, `base_sha=$(git rev-parse HEAD)`)
+		added := strings.Index(prior, `worktree add "$wt" "origin/$branch"`)
+		if checkout < 0 || added < 0 || checkout < added {
+			t.Fatalf("%s 必须在检出 origin/<branch> 之后立刻记下 base_sha", c.Metadata.Name)
+		}
+		if fetch := strings.LastIndex(prior, `fetch --quiet origin "$branch"`); fetch < checkout {
+			t.Fatalf("%s 判定之前必须重新 fetch origin/<branch>", c.Metadata.Name)
 		}
 	}
 }
