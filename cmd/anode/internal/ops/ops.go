@@ -37,7 +37,7 @@ import (
 // maxUpgradeBytes 是下载二进制的安全上限（15 MB 量级 + 余量）。
 const maxUpgradeBytes int64 = 200 << 20
 
-// UpgradeTimeout 是一次升级下载 + 替换的总等待上限。
+// UpgradeTimeout 是建连 + 等响应头的上限；body 的上限另按最低速率推导（见 download）。
 const UpgradeTimeout = 30 * time.Second
 
 // Drainer 是升级/退出前注入的 drain 入口（runner 实现）。三个方法都在接口里，是因为运维帧
@@ -397,9 +397,24 @@ func (a *Agent) cancelDrain(reason string) {
 	}
 }
 
+// upgradeBinaryBytes 是节点二进制的预期尺寸上限（当前约 8 MB，留一倍余量）；预算按它而不是按
+// maxUpgradeBytes 推导，否则 200 MB / 64 KiB/s 会给出一个毫无意义的 53 分钟。
+const upgradeBinaryBytes int64 = 16 << 20
+
+func upgradeBudget() time.Duration {
+	bySize := time.Duration(upgradeBinaryBytes/protocol.MinArtifactTransferRate) * time.Second
+	if bySize < UpgradeTimeout {
+		return UpgradeTimeout
+	}
+	return bySize
+}
+
 // download 把 endpoint 的字节流写进 tmp，返回实际 sha256（64 位 hex）。
 func (a *Agent) download(ctx context.Context, endpoint string, dst *os.File) (string, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, UpgradeTimeout)
+	// 整包 30s 在慢链路上必败：8 MB 二进制在 75 KB/s 的反代链路上要约 110s（#600 实测
+	// download_failed）。body 上限按产物上传同一口径（MinArtifactTransferRate）推导。
+	budget := upgradeBudget()
+	reqCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -408,7 +423,7 @@ func (a *Agent) download(ctx context.Context, endpoint string, dst *os.File) (st
 	if a.Upgrade.NodeToken != "" {
 		req.Header.Set(protocol.EmitAuthHeader, protocol.EmitAuthScheme+" "+a.Upgrade.NodeToken)
 	}
-	client := http.Client{Timeout: UpgradeTimeout}
+	client := http.Client{Timeout: budget}
 	if a.Upgrade.HTTP != nil {
 		client = *a.Upgrade.HTTP
 	}
