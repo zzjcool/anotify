@@ -481,3 +481,27 @@ func TestIssueFixFixJudgesRemoteAheadOfCheckout(t *testing.T) {
 		}
 	}
 }
+
+// TestIssueFixTriageClosedCheckDistinguishesQueryFailure：triage 的「issue 已关闭 → noop」只能在 gh 明确
+// 回答 CLOSED 时成立。查询失败时 state 为空，若用 `!= OPEN` 判，网络抖动就会把 OPEN 的 issue 记成 noop（#829）。
+func TestIssueFixTriageClosedCheckDistinguishesQueryFailure(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	for _, c := range res.Capabilities {
+		if !strings.HasSuffix(c.Metadata.Name, "-triage") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if strings.Contains(body, `if [ "$state" != "OPEN" ]; then`) {
+			t.Fatalf("%s 用 != OPEN 判已关闭：gh 失败时 state 为空也会走 noop", c.Metadata.Name)
+		}
+		closed := strings.Index(body, `if [ "$state" = "CLOSED" ]; then`)
+		empty := strings.Index(body, `if [ -z "$state" ]; then`)
+		if closed < 0 || empty < 0 || empty < closed {
+			t.Fatalf("%s 必须先判 CLOSED（noop），再对空状态报错退出", c.Metadata.Name)
+		}
+		after := body[empty:]
+		if !strings.Contains(after[:min(len(after), 200)], "exit 1") {
+			t.Fatalf("%s 读不到 issue 状态时必须 exit 1（不猜结论）", c.Metadata.Name)
+		}
+	}
+}
