@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -902,5 +903,45 @@ func TestDirectDispatchFrameHasNoNodeResourceVersion(t *testing.T) {
 	}
 	if _, ok := raw["configRevision"]; !ok {
 		t.Fatalf("dispatch 帧必须带 configRevision: %s", data)
+	}
+}
+
+// TestHandshakeAcceptsLargeHello：hello 带节点全部已部署能力，18 个能力就把帧推过了库默认的
+// 32 KiB 读上限（#600 实测：部署多了之后握手永远 message too big，节点连不上）。
+func TestHandshakeAcceptsLargeHello(t *testing.T) {
+	e := newEnv(t)
+	conn := e.dialRaw(t)
+	caps := make([]protocol.HelloCapability, 0, 400)
+	for i := 0; i < 400; i++ {
+		caps = append(caps, protocol.HelloCapability{
+			Name: fmt.Sprintf("anotify-implement-module-%03d", i), Version: 1,
+			Digest: strings.Repeat("ab", 32),
+		})
+	}
+	hello := &protocol.HelloFrame{
+		Type: protocol.FrameHello, Name: e.node.Name, Token: e.token,
+		Namespaces:   []string{"default"},
+		Capabilities: caps,
+		Instances:    []protocol.HelloInstance{{Slot: intPtr(0)}},
+		AgentVersion: "v1", AgentCommit: "c1",
+	}
+	raw, err := protocol.Encode(hello)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	if len(raw) <= 32<<10 {
+		t.Fatalf("前置：hello 应超过 32 KiB 才有判别力，实际 %d 字节", len(raw))
+	}
+	e.send(t, conn, hello)
+	if !waitFor(t, 2*time.Second, func() bool { return e.hub.Online(e.node.ID) }) {
+		t.Fatal("大 hello 之后节点未注册到 hub")
+	}
+	ctx := context.Background()
+	node, err := e.db.GetNode(ctx, e.node.ID)
+	if err != nil {
+		t.Fatalf("回读节点: %v", err)
+	}
+	if len(node.DeclaredCapabilities) != len(caps) {
+		t.Fatalf("能力申报应完整落库: %d ≠ %d", len(node.DeclaredCapabilities), len(caps))
 	}
 }
