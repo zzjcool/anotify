@@ -140,8 +140,9 @@ spec:
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
         fetch_origin() {
+          # fetch origin <branch> 不更新 refs/remotes/origin/<branch>，重试后 worktree add 仍挂（#625/#626）：带 refspec
           _n=0
-          until git -C "$repo_dir" fetch --quiet origin "$1" 2>/dev/null; do
+          until git -C "$repo_dir" fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null; do
             _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
           done
         }
