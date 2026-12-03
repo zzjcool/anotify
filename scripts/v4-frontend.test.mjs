@@ -3493,8 +3493,8 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(callback);
     };
-    node.fire = async type => {
-      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {} });
+    node.fire = async (type, event = {}) => {
+      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {}, ...event });
     };
     node.value = '';
     return node;
@@ -3815,8 +3815,8 @@ function traceStartup(options = {}) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(callback);
     };
-    node.fire = async type => {
-      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {} });
+    node.fire = async (type, event = {}) => {
+      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {}, ...event });
     };
     return node;
   }
@@ -5030,6 +5030,46 @@ test('#626 r1: listState/listBackHref 把 ?deleted= / ?reinstall= 当作一次�
 	assert.equal(A.listBackHref('nodes.html', 'nodes.html'), 'nodes.html', '只有一次性参数的旧记忆等同于没有筛选');
 	memory['nodes.html'] = '/nodes.html?q=build&deleted=anode-9';
 	assert.equal(A.listBackHref('nodes.html', 'nodes.html'), '/nodes.html?q=build', '旧记忆里的 deleted 也要在读出时去掉');
+});
+
+test('#626 r1: 落地时 ?deleted= / ?reinstall= 生效一次就从地址栏捣掉（刷新不重放）', async () => {
+	const replacements = [];
+	const memory = {};
+	const toasts = [];
+	const land = () => ({ sandbox, A }) => {
+		sandbox.URL = URL;
+		sandbox.location.pathname = '/nodes.html';
+		sandbox.sessionStorage = {
+			getItem: (k) => (k === 'anotify.list.from' ? JSON.stringify(memory) : null),
+			setItem: (k, v) => { Object.assign(memory, JSON.parse(v)); },
+			removeItem() {},
+		};
+		/* 真的 replaceState 会同步改地址栏：沙箱里也跟着改，后面的记忆 URL 才是刷新后的样子。 */
+		sandbox.history = {
+			replaceState: (_state, _title, url) => {
+				replacements.push(String(url));
+				sandbox.location.search = new URL(String(url), 'http://app.example').search;
+			},
+		};
+		sandbox.AnotifyI18n = { 'nodes.v4.deleted_toast': '已删除节点 {name}' };
+		A.toast = (text) => { toasts.push(String(text)); };
+	};
+
+	const list = await b2Page('nodes', '?deleted=anode-9&q=build', land());
+	await list.settle();
+	assert.deepEqual(toasts, ['已删除节点 anode-9'], '落地要沉一次 toast');
+	assert.equal(replacements.at(-1), '/nodes.html?q=build', 'deleted 捣掉、真实筛选（q）留下');
+	assert.equal(list.sandbox.location.search, '?q=build');
+	list.get('nodes-search').value = 'builder';
+	await list.get('nodes-search').fire('input', { target: list.get('nodes-search') }); await list.settle();
+	assert.equal(memory['nodes.html'], '/nodes.html?q=builder', '记忆 URL 里不得再出现已处理的 deleted');
+
+	const reinstalled = await b2Page('nodes', '?reinstall=anode-1', land());
+	await reinstalled.settle();
+	const tokenPosts = reinstalled.calls.filter(c => c.url === '/v1/nodes/anode-1/tokens' && c.opts.method === 'POST');
+	assert.equal(tokenPosts.length, 1, 'reinstall 入口仍要换一次令牌');
+	assert.equal(replacements.at(-1), '/nodes.html', 'reinstall 也要捣掉：留着它，刷新会把刚换的令牌再换一次（又把节点踢下线）');
+	assert.equal(reinstalled.sandbox.location.search, '');
 });
 
 /* ================================================================== *
@@ -7036,8 +7076,8 @@ const recordingDocument = sandbox => {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(callback);
     };
-    node.fire = async type => {
-      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {} });
+    node.fire = async (type, event = {}) => {
+      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {}, ...event });
     };
     return node;
   };

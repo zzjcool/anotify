@@ -496,15 +496,14 @@
   async function boot() {
     await loadNodes();
     const params = new URLSearchParams(location.search);
-    const deleted = params.get('deleted') || '';
-    if (deleted) {
-      A.toast(t('deleted_toast').replace('{name}', deleted));
-      params.delete('deleted');
+    const deleted = params.get('deleted') || '', reinstallName = params.get('reinstall') || '';
+    if (deleted || reinstallName) {
+      params.delete('deleted'); params.delete('reinstall');
       const qs = params.toString();
       try { history.replaceState(history.state, '', location.pathname + (qs ? '?' + qs : '') + (location.hash || '')); }
       catch (e) {}
+      if (deleted) A.toast(t('deleted_toast').replace('{name}', deleted));
     }
-    const reinstallName = params.get('reinstall') || '';
     if (reinstallName) await reinstall(reinstallName);
   }
   boot();
