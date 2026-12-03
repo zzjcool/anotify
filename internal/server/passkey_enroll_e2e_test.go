@@ -57,7 +57,7 @@ func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
 	}
 	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
-	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{})}
+	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{}), svc: svc}
 	authH := &authHandler{svc: svc, db: db, rl: newRateLimiters(Config{})}
 	sessMW := svc.Sessions().Middleware
 
@@ -769,6 +769,45 @@ func TestEnrollE2E_UnauthApprove(t *testing.T) {
 	rr2 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve", nil, false)
 	if rr2.Code != 401 {
 		t.Errorf("未登录批准应 401, got %d", rr2.Code)
+	}
+}
+
+// TestEnrollE2E_ApproveRequiresExistingFactor：批准 = 用会话给账号加一枚登录凭据，
+// 已有密码的账户只凭 Cookie 必须 403，出示当前密码才放行（#598⑤ review）。
+func TestEnrollE2E_ApproveRequiresExistingFactor(t *testing.T) {
+	env := newEnrollE2EEnv(t)
+	const password = "test-only" + "-not-secret"
+	if _, err := env.svc.SetPassword(env.userID, "", password); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	pwRec, err := env.db.GetUserPassword(env.userID)
+	if err != nil {
+		t.Fatalf("get password: %v", err)
+	}
+	if err := env.db.SetUserPassword(env.userID, pwRec.Hash, store.Now()-7200); err != nil {
+		t.Fatalf("backdate password: %v", err)
+	}
+
+	rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions",
+		map[string]any{"deviceName": "test"}, true)
+	m := e2eDecodeBody(t, rr)
+	sid := m["sessionId"].(string)
+	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
+		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
+
+	if rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve", nil, true); rr.Code != 403 {
+		t.Fatalf("只凭 Cookie 批准应 403, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve",
+		map[string]any{"currentPassword": "wrong-password"}, true); rr.Code != 403 {
+		t.Fatalf("错密码批准应 403, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/watch", nil, true); e2eDecodeBody(t, rr)["status"] != store.CliAuthRequested {
+		t.Fatalf("403 之后状态应仍是 requested, got %s", rr.Body.String())
+	}
+	if rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve",
+		map[string]any{"currentPassword": password}, true); rr.Code != 200 {
+		t.Fatalf("带当前密码批准应 200, got %d %s", rr.Code, rr.Body.String())
 	}
 }
 

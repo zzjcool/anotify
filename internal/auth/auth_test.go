@@ -160,7 +160,7 @@ func TestAPIKey_UnknownScopeRejected(t *testing.T) {
 	}
 }
 
-// TestAPIKey_NameLengthLimit 服务端与 keys.html 的 maxlength 同口径：前端拦不到脚本调用。
+// TestAPIKey_NameLengthLimit 服务端与 keys.html 同口径：前端拦不到脚本调用。
 func TestAPIKey_NameLengthLimit(t *testing.T) {
 	svc := newTestService(t)
 	user := &store.User{ID: store.NewUserID(), Username: "frank", CreatedAt: store.Now()}
@@ -172,6 +172,28 @@ func TestAPIKey_NameLengthLimit(t *testing.T) {
 	}
 	if _, _, err := svc.Keys().CreateKey(user.ID, strings.Repeat("名", 65), []string{ScopeNotifySend}); err == nil {
 		t.Error("65 个字符应被拒绝")
+	}
+}
+
+// TestAPIKey_NameRequired：#598② 的「名称必填」在服务端同口径 —— 脚本/CLI 也不该能
+// 造出一串无法区分的无名 Key（前端拦不到脚本调用）。
+func TestAPIKey_NameRequired(t *testing.T) {
+	svc := newTestService(t)
+	user := &store.User{ID: store.NewUserID(), Username: "gina", CreatedAt: store.Now()}
+	if err := svc.db.CreateUser(user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	for _, name := range []string{"", "   ", "\t\n"} {
+		if _, _, err := svc.Keys().CreateKey(user.ID, name, []string{ScopeNotifySend}); err == nil {
+			t.Errorf("空/全空白名称 %q 应被拒绝", name)
+		}
+	}
+	_, rec, err := svc.Keys().CreateKey(user.ID, "  padded  ", []string{ScopeNotifySend})
+	if err != nil {
+		t.Fatalf("带空白的名称应 TrimSpace 后放行: %v", err)
+	}
+	if rec.Name != "padded" {
+		t.Errorf("落库名应去掉首尾空白, got %q", rec.Name)
 	}
 }
 

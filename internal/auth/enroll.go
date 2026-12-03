@@ -265,9 +265,10 @@ func (m *PasskeyEnrollManager) RequestKnock(sessionID, deviceHint, knockCredenti
 	return secret, nil
 }
 
-// Approve 旧设备批准：requested→approved。只有发起者可批准，且批准不写 user_id
-// （该列永远只表示发起者，否则任何登录用户都能把别人的新设备绑进自己的账号）。
-func (m *PasskeyEnrollManager) Approve(id, userID string) error {
+// Approvable 回答「这次批准能不能落到状态机」：属主、kind、过期、状态判据与 Approve
+// 完全一致，但不写库。调用方要先过它再做身份复核，最后才 Approve —— 复核前置会让
+// 非发起者拿到 403 而不是文档承诺的 404（#598⑤ review）。
+func (m *PasskeyEnrollManager) Approvable(id, userID string) error {
 	s, err := m.db.GetCliAuthSession(id)
 	if err != nil {
 		return err
@@ -284,7 +285,15 @@ func (m *PasskeyEnrollManager) Approve(id, userID string) error {
 	if s.Status != store.CliAuthRequested {
 		return fmt.Errorf("%w: 当前状态 %s 不可批准", ErrAlreadyTerminal, s.Status)
 	}
+	return nil
+}
 
+// Approve 旧设备批准：requested→approved。只有发起者可批准，且批准不写 user_id
+// （该列永远只表示发起者，否则任何登录用户都能把别人的新设备绑进自己的账号）。
+func (m *PasskeyEnrollManager) Approve(id, userID string) error {
+	if err := m.Approvable(id, userID); err != nil {
+		return err
+	}
 	ok, err := m.db.UpdateCliAuthSessionApprovedFromRequested(id, userID)
 	if err != nil {
 		return err

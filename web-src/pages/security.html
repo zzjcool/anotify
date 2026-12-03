@@ -843,8 +843,8 @@
           {{t "security.recovery.status_loading"}}
         </p>
       </div>
-      <p class="field-hint">
-        {{t "security.recovery.stepup_requirement"}}
+      <p id="recovery-stepup-hint" class="field-hint">
+        {{t "security.recovery.stepup_requirement_have"}}
       </p>
     </section>
   </div>
@@ -1034,7 +1034,7 @@
                 >{{t "passkeyenroll.panel.via_qr"}}</span
               >
               · <span>{{t "common.time.just_now"}}</span>
-              · <span id="enroll-device-code" class="mono hidden"></span>
+              <span id="enroll-device-code-sep" class="hidden">· </span><span id="enroll-device-code" class="mono hidden"></span>
             </div>
           </div>
         </div>
@@ -1450,6 +1450,7 @@
       loadFailed.passkeys = true;
     }
     renderPasskeys();
+    renderStepUpRequirement();
   }
 
   async function loadSessions() {
@@ -2023,6 +2024,22 @@
     renderRecovery();
   }
 
+  // 零因子账户才需要「恢复码用尽就进不来」这条警告（#886 review #4）。
+  function renderStepUpRequirement() {
+    const el = document.getElementById("recovery-stepup-hint");
+    if (!el || PWD === null) return;
+    const hasFactor = PWD.hasPassword || PASSKEYS.length > 0;
+    el.textContent = hasFactor
+      ? t(
+          "security.recovery.stepup_requirement_have",
+          "重签前会再验证一次身份（当前密码或 Passkey）。凭据需是本次登录之前就有的 —— 登录后刚设的凭据请退出重登再试。",
+        )
+      : t(
+          "security.recovery.stepup_requirement",
+          "重签要先验证一次身份（当前密码或 Passkey），且这个凭据必须是本次登录之前就有的。既没有密码也没有 Passkey 的账户无法重签 —— 恢复码用尽就再也进不来，请先设置密码。",
+        );
+  }
+
   async function requestStepUp(opts) {
     const o = opts || {};
     let hasPassword =
@@ -2290,6 +2307,7 @@
           }
         : null;
     renderPasswordStatus();
+    renderStepUpRequirement();
   }
 
   function passwordModalEl() {
@@ -2508,7 +2526,6 @@
     });
   })();
 
-  // ==================== 页面组装 ====================
   Anotify.mountLayout({
     active: "security",
     scopeLevel: "deployment",
@@ -2910,6 +2927,8 @@
         codeEl.textContent = data.userCode || "";
         codeEl.classList.toggle("hidden", !data.userCode);
       }
+      const codeSepEl = document.getElementById("enroll-device-code-sep");
+      if (codeSepEl) codeSepEl.classList.toggle("hidden", !data.userCode);
       // 平台图标（SEC-3：SVG，不再用 emoji）
       const iconBox = document.getElementById("enroll-device-icon");
       if (iconBox) iconBox.innerHTML = PLATFORM_SVG[platformKind(hint)];
@@ -2967,6 +2986,8 @@
   // ---------- approve / deny ----------
   async function enrollApprove() {
     if (!enrollSession) return;
+    const stepUp = await requestStepUp();
+    if (!stepUp) return;
     const btn = document.getElementById("enroll-approve-btn");
     const label = document.getElementById("enroll-approve-label");
     const busy = document.getElementById("enroll-approve-busy");
@@ -2981,11 +3002,24 @@
           "/passkey-enroll/sessions/" +
           encodeURIComponent(enrollSession.sessionId) +
           "/approve",
-        { method: "POST", credentials: "same-origin" },
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(stepUp),
+        },
       );
       if (res.status === 409) {
         // 终态冲突 → 重新查
         doEnrollWatch();
+        return;
+      }
+      if (res.status === 403) {
+        toast(await Anotify.errorMessage(res), true);
+        btn.disabled = false;
+        label.classList.remove("hidden");
+        busy.classList.add("hidden");
+        document.getElementById("enroll-deny-btn").disabled = false;
         return;
       }
       if (!res.ok) {

@@ -3375,6 +3375,7 @@ func parityPairs() []parityPair {
 		{GoLabel: "enrollPollResp", File: "auth.yaml", Schema: "PasskeyEnrollPollResult", Sample: enrollPollResp{}},
 		{GoLabel: "enrollRequestReq", File: "auth.yaml", Schema: "PasskeyEnrollKnockRequest", Sample: enrollRequestReq{}},
 		{GoLabel: "enrollRequestResp", File: "auth.yaml", Schema: "PasskeyEnrollKnockResult", Sample: enrollRequestResp{}},
+		{GoLabel: "enrollApproveReq", File: "auth.yaml", Schema: "PasskeyEnrollApproveRequest", Sample: enrollApproveReq{}},
 		{GoLabel: "passkeyEnrollHandler.complete", File: "auth.yaml", Schema: "PasskeyEnrollCompleteResult",
 			Wire: &goWire{File: "passkey_enroll_handlers.go", Func: "passkeyEnrollHandler.complete", Kind: "response", Select: -1}},
 		{GoLabel: "passkeyEnrollHandler.cancel", File: "auth.yaml", Schema: "PasskeyEnrollStatusResult",

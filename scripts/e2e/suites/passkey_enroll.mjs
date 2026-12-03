@@ -26,6 +26,10 @@ import * as V from "../lib/v4.mjs";
 // 所以先建一个无 targets 的源（不建任务，只验鉴权/入口）。
 const NS = V.DEFAULT_NS;
 
+// 批准新设备要出示已有因子（#598⑤ review）。
+const ENROLL_PASSWORD = "test-only-not-secret";
+let approveProof = null;
+
 async function createEnrollSession(
 	server,
 	session,
@@ -64,10 +68,11 @@ async function poll(server, sid, secret) {
 	);
 }
 
-async function approve(server, sid, session) {
+async function approve(server, sid, session, proof = approveProof) {
 	return H.req(server.base, `/v1/passkey-enroll/sessions/${sid}/approve`, {
 		method: "POST",
 		session,
+		body: proof || undefined,
 	});
 }
 
@@ -225,20 +230,24 @@ async function main() {
 		rpId: "localhost",
 		extraEnv: { ANOTIFY_TRUST_PROXY: "1" },
 	});
-	const seedData = H.seed(server.dbPath, "enrolluser");
+	const seedData = H.seed(server.dbPath, "enrolluser", {
+		password: ENROLL_PASSWORD,
+	});
 	const { session } = seedData;
+	approveProof = { currentPassword: seedData.password };
+	H.check(
+		"种子账号带密码（批准需要复核材料）",
+		!!seedData.password,
+		JSON.stringify(seedData.password),
+	);
 	// 造数：无 targets 的源（只用于 D-C-7 验「Key 能进投递入口」）。
 	await V.mkSource(server.base, session, "github", { namespace: NS });
 
-	// ============================================================
 	// 1. 完整用户旅程（happy path 前半段：到 poll 拿 options+token）
-	// ============================================================
 	let mainSession;
 	mainSession = await setupApprovedSession(server, session);
 
-	// ============================================================
 	// 2. D-C-1: secret 不进公开渠道
-	// ============================================================
 	{
 		// authUrl 不含 secret
 		H.check(
@@ -386,13 +395,13 @@ async function main() {
 			`status=${knockResp.status}`,
 		);
 
-		// enroll approve → 4xx
 		const approveResp = await H.req(
 			server.base,
 			`/v1/passkey-enroll/sessions/${cliSid}/approve`,
 			{
 				method: "POST",
 				session,
+				body: approveProof,
 			},
 		);
 		H.check(
@@ -513,7 +522,7 @@ async function main() {
 		);
 		H.eq(
 			"越权: 非发起者 approve → 404",
-			(await approve(server, sid, other.session)).status,
+			(await approve(server, sid, other.session, null)).status,
 			404,
 		);
 		H.eq(
@@ -532,6 +541,32 @@ async function main() {
 		H.eq(
 			"越权后新设备仍可轮询",
 			(await poll(server, sid, knockResp.json.secret)).status,
+			200,
+		);
+
+		// 批准 = 用会话给账号加登录凭据，先出示已有因子（#598⑤ review）。
+		H.eq(
+			"#598⑤ 无复核材料的批准 → 403",
+			(await approve(server, sid, session, null)).status,
+			403,
+		);
+		H.eq(
+			"#598⑤ 被拒的批准不推进状态",
+			(await watch(server, sid, session)).json.status,
+			"requested",
+		);
+		H.eq(
+			"#598⑤ 错密码的批准 → 403",
+			(
+				await approve(server, sid, session, {
+					currentPassword: "wrong-password",
+				})
+			).status,
+			403,
+		);
+		H.eq(
+			"#598⑤ 带当前密码的批准 → 200",
+			(await approve(server, sid, session)).status,
 			200,
 		);
 	}

@@ -17,9 +17,8 @@ type passkeyEnrollHandler struct {
 	mgr *auth.PasskeyEnrollManager
 	db  *store.DB
 	rl  *rateLimiters
+	svc *auth.Service
 }
-
-// ---------- DTO ----------
 
 type enrollCreateReq struct {
 	DeviceName string `json:"deviceName"`
@@ -73,7 +72,10 @@ type enrollRequestResp struct {
 	UserCode string `json:"userCode,omitempty"`
 }
 
-// ---------- 路由分发 ----------
+type enrollApproveReq struct {
+	CurrentPassword string `json:"currentPassword"`
+	StepUpToken     string `json:"stepUpToken"`
+}
 
 // ServeHTTP 路由 /v1/passkey-enroll/sessions*。
 // mux 已按 method+path 注册到具体方法，此处兜底。
@@ -249,11 +251,38 @@ func (h *passkeyEnrollHandler) poll(w http.ResponseWriter, r *http.Request, id s
 	writeJSON(w, 200, resp)
 }
 
-// approve 旧设备批准（需登录 Cookie，requested→approved）。
+// approve 旧设备批准（requested→approved）。批准 = 用会话给账号加登录凭据，
+// 所以和补建 Passkey 一样要先过复核（#598⑤ review）。
 func (h *passkeyEnrollHandler) approve(w http.ResponseWriter, r *http.Request, id string) {
 	uid := auth.UserIDFromContext(r.Context())
-	err := h.mgr.Approve(id, uid)
-	if err != nil {
+	if err := h.mgr.Approvable(id, uid); err != nil {
+		h.writeEnrollErr(w, r, id, err)
+		return
+	}
+	var req enrollApproveReq
+	if err := readOptionalJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "请求体解析失败")
+		return
+	}
+	if req.CurrentPassword != "" {
+		if rateLimited(w, h.rl.stepUpPasswordIP, clientIP(r)) {
+			return
+		}
+		if rateLimited(w, h.rl.stepUpPasswordUser, uid) {
+			return
+		}
+	}
+	if err := h.svc.VerifyCredentialChangeProof(uid, req.CurrentPassword, req.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+		slog.Warn("enroll approve step-up rejected",
+			"event", "enroll.session.approve_stepup_rejected",
+			"session_id", id,
+			"user_id", uid,
+			"ip", clientIP(r),
+		)
+		writeErr(w, 403, auth.UserMessage(err))
+		return
+	}
+	if err := h.mgr.Approve(id, uid); err != nil {
 		h.writeEnrollErr(w, r, id, err)
 		return
 	}
@@ -391,8 +420,6 @@ func (h *passkeyEnrollHandler) qr(w http.ResponseWriter, r *http.Request, id str
 	w.WriteHeader(200)
 	_, _ = w.Write([]byte(ascii))
 }
-
-// ---------- 辅助 ----------
 
 // toEnrollAnonView 构造匿名视图（不含密钥、user_id）。
 // initiatorName 在所有状态都返回（建会话时已存 user_id），
