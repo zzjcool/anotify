@@ -320,21 +320,24 @@ func TestCliAuthSession_PasskeyEnroll_RoundTrip(t *testing.T) {
 	db := newTestDB(t)
 
 	s := &CliAuthSession{
-		ID:         "cas_enroll1",
-		SecretHash: "enrollhash",
-		UserCode:   "ENRL0001",
-		DeviceName: "old-macbook",
-		Kind:       CliAuthKindPasskey,
-		UserID:     "usr_owner", // passkey 会话建会话时就写入发起者
-		Status:     CliAuthPending,
-		CreatedAt:  1000,
-		ExpiresAt:  1600,
+		ID:             "cas_enroll1",
+		SecretHash:     "enrollhash",
+		UserCode:       "ENRL0001",
+		DeviceName:     "old-macbook",
+		Kind:           CliAuthKindPasskey,
+		UserID:         "usr_owner", // passkey 会话建会话时就写入发起者
+		KnockNonceHash: "noncehash1",
+		RequesterIP:    "203.0.113.7",
+		RequesterUA:    "Mozilla/5.0 (Macintosh)",
+		Status:         CliAuthPending,
+		CreatedAt:      1000,
+		ExpiresAt:      1600,
 	}
 	if err := db.CreateCliAuthSession(s); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 
-	// Get → kind=passkey
+	// Get → kind=passkey，新增列往返一致
 	got, err := db.GetCliAuthSession("cas_enroll1")
 	if err != nil {
 		t.Fatalf("get: %v", err)
@@ -342,9 +345,23 @@ func TestCliAuthSession_PasskeyEnroll_RoundTrip(t *testing.T) {
 	if got.Kind != CliAuthKindPasskey {
 		t.Errorf("kind got %q want %q", got.Kind, CliAuthKindPasskey)
 	}
+	if got.KnockNonceHash != "noncehash1" || got.RequesterIP != "203.0.113.7" || got.RequesterUA != "Mozilla/5.0 (Macintosh)" {
+		t.Errorf(" requester 上下文往返不一致: %+v", got)
+	}
+	if byCode, err := db.GetCliAuthSessionByCode("ENRL0001"); err != nil {
+		t.Fatalf("get by code: %v", err)
+	} else if byCode.KnockNonceHash != "noncehash1" || byCode.RequesterIP != "203.0.113.7" {
+		t.Errorf("by-code 投影缺少 requester 上下文: %+v", byCode)
+	}
 
-	// RequestKnock: pending→requested + device_hint + 新 secret_hash
-	ok, err := db.UpdateCliAuthSessionRequestedWithSecret("cas_enroll1", "Chrome · macOS", "newhash")
+	// RequestKnock: pending→requested + device_hint + 新 secret_hash + requester 上下文；nonce 参与 CAS
+	if ok, err := db.KnockCliAuthSession("cas_enroll1", "wrong-nonce", "Chrome · macOS", "newhash", "198.51.100.9", "UA-x"); err != nil || ok {
+		t.Fatalf("nonce 不匹配的敲门应返回 false 且不改行: ok=%v err=%v", ok, err)
+	}
+	if got, _ = db.GetCliAuthSession("cas_enroll1"); got.Status != CliAuthPending {
+		t.Fatalf("nonce 不匹配却推进了状态机: %q", got.Status)
+	}
+	ok, err := db.KnockCliAuthSession("cas_enroll1", "noncehash1", "Chrome · macOS", "newhash", "198.51.100.9", "UA-x")
 	if err != nil || !ok {
 		t.Fatalf("requested: ok=%v err=%v", ok, err)
 	}
@@ -357,6 +374,9 @@ func TestCliAuthSession_PasskeyEnroll_RoundTrip(t *testing.T) {
 	}
 	if got.SecretHash != "newhash" {
 		t.Errorf("secretHash got %q want newhash", got.SecretHash)
+	}
+	if got.RequesterIP != "198.51.100.9" || got.RequesterUA != "UA-x" {
+		t.Errorf("敲门的 requester 上下文未落库: %q / %q", got.RequesterIP, got.RequesterUA)
 	}
 
 	// Approve: requested→approved，只允许发起者；user_id 不被批准者改写（#625）
@@ -410,10 +430,11 @@ func TestCliAuthSession_PasskeyEnroll_RoundTrip(t *testing.T) {
 	s2 := &CliAuthSession{
 		ID: "cas_enroll2", SecretHash: "h", UserCode: "ENRL0002",
 		DeviceName: "dev", Kind: CliAuthKindPasskey, UserID: "usr_owner2",
-		Status: CliAuthPending, CreatedAt: 1000, ExpiresAt: 1600,
+		KnockNonceHash: "noncehash2",
+		Status:         CliAuthPending, CreatedAt: 1000, ExpiresAt: 1600,
 	}
 	db.CreateCliAuthSession(s2)
-	db.UpdateCliAuthSessionRequestedWithSecret("cas_enroll2", "hint", "hash")
+	db.KnockCliAuthSession("cas_enroll2", "noncehash2", "hint", "hash", "203.0.113.7", "UA")
 	if ok, err = db.UpdateCliAuthSessionDeniedFromRequested("cas_enroll2", "usr_attacker"); err != nil || ok {
 		t.Fatalf("非发起者拒绝应返回 false 且不报错: ok=%v err=%v", ok, err)
 	}

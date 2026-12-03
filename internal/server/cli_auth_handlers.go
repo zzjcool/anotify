@@ -41,12 +41,14 @@ type createSessionResp struct {
 }
 
 type sessionView struct {
-	SessionID       string   `json:"sessionId"`
-	DeviceName      string   `json:"deviceName"`
-	RequestedScopes []string `json:"requestedScopes"`
-	Status          string   `json:"status"`
-	CreatedAt       int64    `json:"createdAt"`
-	ExpiresAt       int64    `json:"expiresAt"`
+	SessionID          string   `json:"sessionId"`
+	DeviceName         string   `json:"deviceName"`
+	RequestedScopes    []string `json:"requestedScopes"`
+	Status             string   `json:"status"`
+	CreatedAt          int64    `json:"createdAt"`
+	RequesterIP        string   `json:"requesterIp,omitempty"`
+	RequesterUserAgent string   `json:"requesterUserAgent,omitempty"`
+	ExpiresAt          int64    `json:"expiresAt"`
 }
 
 type approveReq struct {
@@ -97,6 +99,13 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 	scopes := created.Scopes
 	if scopes == nil {
 		scopes = []string{}
+	}
+	if err := h.db.UpdateCliAuthSessionRequester(created.SessionID, clientIP(r), auth.SanitizeUserAgent(r.UserAgent())); err != nil {
+		slog.Warn("cli auth requester context not stored",
+			"event", "cliauth.session.requester_failed",
+			"session_id", created.SessionID,
+			"error", err.Error(),
+		)
 	}
 	writeJSON(w, 200, createSessionResp{
 		SessionID:    created.SessionID,
@@ -176,9 +185,12 @@ func (h *cliAuthHandler) approve(w http.ResponseWriter, r *http.Request, id stri
 	writeJSON(w, 200, map[string]string{"status": store.CliAuthApproved})
 }
 
-// deny 拒绝（需登录）。cli-auth 会话是匿名创建的，没有属主可校验，只能靠审计日志追溯。
+// deny 拒绝（需登录，按 uid 限速）：cli-auth 会话是匿名创建的，没有属主可校验（#625）。
 func (h *cliAuthHandler) deny(w http.ResponseWriter, r *http.Request, id string) {
 	uid := auth.UserIDFromContext(r.Context())
+	if rateLimited(w, h.rl.denyByUser, uid) {
+		return
+	}
 	err := h.mgr.Deny(id)
 	if err != nil {
 		slog.Warn("cli auth deny conflict",
@@ -333,12 +345,14 @@ func toSessionView(s *store.CliAuthSession) sessionView {
 		rs = []string{}
 	}
 	return sessionView{
-		SessionID:       s.ID,
-		DeviceName:      s.DeviceName,
-		RequestedScopes: rs,
-		Status:          s.Status,
-		CreatedAt:       s.CreatedAt,
-		ExpiresAt:       s.ExpiresAt,
+		SessionID:          s.ID,
+		DeviceName:         s.DeviceName,
+		RequestedScopes:    rs,
+		Status:             s.Status,
+		CreatedAt:          s.CreatedAt,
+		RequesterIP:        s.RequesterIP,
+		RequesterUserAgent: s.RequesterUA,
+		ExpiresAt:          s.ExpiresAt,
 	}
 }
 

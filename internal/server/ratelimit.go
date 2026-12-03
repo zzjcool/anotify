@@ -67,10 +67,11 @@ type rateLimiters struct {
 	hookIP    *fixedWindow
 	hookToken *fixedWindow
 
-	create   *fixedWindow
-	byCode   *fixedWindow
-	byCodeIP *fixedWindow
-	qr       *fixedWindow
+	create     *fixedWindow
+	byCode     *fixedWindow
+	byCodeIP   *fixedWindow
+	denyByUser *fixedWindow
+	qr         *fixedWindow
 }
 
 func newRateLimiters(cfg Config) *rateLimiters {
@@ -94,10 +95,11 @@ func newRateLimiters(cfg Config) *rateLimiters {
 		webAuthnLoginIP:        newFixedWindow(rlWebAuthnLoginPerMin, time.Minute),
 		webAuthnLoginUser:      newFixedWindow(rlWebAuthnLoginUserPerMin, time.Minute),
 
-		create:   newFixedWindow(rlCreatePerMin, time.Minute),
-		byCode:   newFixedWindow(rlByCodePerMin, time.Minute),
-		byCodeIP: newFixedWindow(rlByCodeIPPerMin, time.Minute),
-		qr:       newFixedWindow(rlQRPerMin, time.Minute),
+		create:     newFixedWindow(rlCreatePerMin, time.Minute),
+		byCode:     newFixedWindow(rlByCodePerMin, time.Minute),
+		byCodeIP:   newFixedWindow(rlByCodeIPPerMin, time.Minute),
+		denyByUser: newFixedWindow(rlDenyPerUserPerMin, time.Minute),
+		qr:         newFixedWindow(rlQRPerMin, time.Minute),
 	}
 	rl.configureHook(perToken, perIP)
 	return rl
@@ -143,11 +145,12 @@ func hookWindowOrNil(limit int, dimension, envKey string) *fixedWindow {
 
 // 限速阈值常量（见 cli-auth-plan §0）.
 const (
-	rlCreatePerMin   = 10 // 建会话：10/min/IP
-	rlByCodePerMin   = 20 // by-code lookup：20/min/user
-	rlByCodeIPPerMin = 20 // by-code lookup：20/min/IP
-	rlQRPerMin       = 30 // qr.txt：30/min/IP
-	pollInterval     = 2  // 轮询最小间隔（秒）
+	rlCreatePerMin      = 10 // 建会话：10/min/IP
+	rlByCodePerMin      = 20 // by-code lookup：20/min/user
+	rlByCodeIPPerMin    = 20 // by-code lookup：20/min/IP
+	rlDenyPerUserPerMin = 10
+	rlQRPerMin          = 30 // qr.txt：30/min/IP
+	pollInterval        = 2  // 轮询最小间隔（秒）
 )
 
 // fixedWindow 是一个内存固定窗口限速器。

@@ -160,9 +160,9 @@ func TestCliAuthCreateSession(t *testing.T) {
 	if !strings.Contains(authURL, sid) {
 		t.Errorf("authUrl %q 不含 sessionId %q", authURL, sid)
 	}
-	// userCode 应为 XXXX-XXXX 格式
+	// userCode 应为 XXXXX-XXXXX 格式（10 字符 + 中间连字符，见 #625）
 	uc, _ := m["userCode"].(string)
-	if len(uc) != 9 || uc[4] != '-' {
+	if len(uc) != 11 || uc[5] != '-' {
 		t.Errorf("userCode 格式错误: %q", uc)
 	}
 
@@ -623,5 +623,44 @@ func TestCliAuthByCode_RateLimitedPerUserAndPerIP(t *testing.T) {
 	}
 	if got := byCode(cookieB, ipB); got != 200 {
 		t.Errorf("新账号 + 新 IP 应 200, got %d", got)
+	}
+}
+
+// TestCliAuthByCode_RequesterContext 批准页拿到的是服务端事实（来源 IP / UA / 建会话时刻），
+// 而不是只有 CLI 自报的 deviceName（#625）。
+func TestCliAuthByCode_RequesterContext(t *testing.T) {
+	env := newCliAuthTestEnv(t)
+
+	createReq := httptest.NewRequest("POST", "/v1/cli-auth/sessions",
+		strings.NewReader(`{"deviceName":"agent: laptop","scopes":["notify:send"]}`))
+	createReq.Header.Set("Content-Type", "application/json")
+	createReq.Header.Set("User-Agent", "anode/1.2.3 (linux; amd64)")
+	createReq.RemoteAddr = "203.0.113.42:5555"
+	rr := httptest.NewRecorder()
+	env.mux.ServeHTTP(rr, createReq)
+	if rr.Code != 200 {
+		t.Fatalf("create status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	m := decodeBody(t, rr)
+
+	req := httptest.NewRequest("GET", "/v1/cli-auth/sessions/by-code?code="+m["userCode"].(string), nil)
+	req.AddCookie(env.cookie)
+	rr2 := httptest.NewRecorder()
+	env.mux.ServeHTTP(rr2, req)
+	if rr2.Code != 200 {
+		t.Fatalf("by-code status=%d body=%s", rr2.Code, rr2.Body.String())
+	}
+	view := decodeBody(t, rr2)
+	if view["requesterIp"] != "203.0.113.42" {
+		t.Errorf("requesterIp got %v want 203.0.113.42", view["requesterIp"])
+	}
+	if view["requesterUserAgent"] != "anode/1.2.3 (linux; amd64)" {
+		t.Errorf("requesterUserAgent got %v", view["requesterUserAgent"])
+	}
+	if view["createdAt"] == nil {
+		t.Error("createdAt 应有值")
+	}
+	if view["deviceName"] != "agent: laptop" {
+		t.Errorf("deviceName got %v", view["deviceName"])
 	}
 }

@@ -124,6 +124,15 @@ func e2eDoReq(t *testing.T, env *enrollE2EEnv, method, path string, body any, wi
 	return rr
 }
 
+func e2eQR(t *testing.T, env *enrollE2EEnv, sid, nonce string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/v1/passkey-enroll/sessions/"+sid+"/qr.txt", nil)
+	req.Header.Set(enrollNonceHeader, nonce)
+	rr := httptest.NewRecorder()
+	env.mux.ServeHTTP(rr, req)
+	return rr
+}
+
 func e2eDecodeBody(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
 	var m map[string]any
@@ -177,7 +186,7 @@ func e2eCreateAndApprove(t *testing.T, env *enrollE2EEnv) (sessionID, knockSecre
 
 	// 3. 新设备敲门
 	rr3 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sessionID+"/request",
-		map[string]any{"deviceHint": "Chrome · macOS"}, false)
+		map[string]any{"deviceHint": "Chrome · macOS", "knockNonce": m["knockNonce"].(string)}, false)
 	if rr3.Code != 200 {
 		t.Fatalf("knock status=%d body=%s", rr3.Code, rr3.Body.String())
 	}
@@ -307,7 +316,7 @@ func TestEnrollE2E_SecretNotInPublicChannels(t *testing.T) {
 	}
 
 	// qr.txt 不含 secret
-	rr2 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sessionID+"/qr.txt", nil, false)
+	rr2 := e2eQR(t, env, sessionID, m["knockNonce"].(string))
 	qrText := rr2.Body.String()
 	if strings.Contains(qrText, secret) {
 		t.Error("D-C-1: qr.txt 含 secret!")
@@ -322,12 +331,12 @@ func TestEnrollE2E_SecretNotInPublicChannels(t *testing.T) {
 
 	// 敲门后新 secret 也不进二维码（重新生成的 secret）
 	rr4 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sessionID+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 	m4 := e2eDecodeBody(t, rr4)
 	knockSecret := m4["secret"].(string)
 
 	// 二维码仍不含新 secret
-	rr5 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sessionID+"/qr.txt", nil, false)
+	rr5 := e2eQR(t, env, sessionID, m["knockNonce"].(string))
 	if strings.Contains(rr5.Body.String(), knockSecret) {
 		t.Error("D-C-1: qr.txt 含敲门 secret!")
 	}
@@ -349,7 +358,7 @@ func TestEnrollE2E_CompleteMissingToken(t *testing.T) {
 
 	// 敲门 + 批准
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid2+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid2+"/approve", nil, true)
 
 	// complete 不带 registrationToken → 400
@@ -552,7 +561,7 @@ func TestEnrollE2E_CredentialUserIDBinding(t *testing.T) {
 
 	// 敲门
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 
 	// 批准
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve", nil, true)
@@ -607,7 +616,7 @@ func TestEnrollE2E_DeniedSessionOps(t *testing.T) {
 
 	// 敲门 + 拒绝
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/deny", nil, true)
 
 	// denied 态再批准 → 409
@@ -618,7 +627,7 @@ func TestEnrollE2E_DeniedSessionOps(t *testing.T) {
 
 	// denied 态再敲门 → 409
 	rr3 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 	if rr3.Code != 409 && rr3.Code != 404 {
 		t.Errorf("denied 态敲门应 409/404, got %d", rr3.Code)
 	}
@@ -660,7 +669,7 @@ func TestEnrollE2E_DeletedSessionOps(t *testing.T) {
 	// handler writeEnrollErr 未处理 ErrNotFound → 500。这是产品 bug：应返回 404）。
 	// 记录：knock 对不存在的会话返回 500 而非 404
 	rr4 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
-		map[string]any{"deviceHint": "x"}, false)
+		map[string]any{"deviceHint": "x", "knockNonce": m["knockNonce"].(string)}, false)
 	if rr4.Code != 404 && rr4.Code != 500 {
 		t.Errorf("删除后 knock 应 404（或 500 产品 bug）, got %d", rr4.Code)
 	}
@@ -700,14 +709,14 @@ func TestEnrollE2E_RepeatKnock(t *testing.T) {
 
 	// 第一次敲门 → 200
 	rr2 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 	if rr2.Code != 200 {
 		t.Fatalf("首次敲门应 200, got %d", rr2.Code)
 	}
 
 	// 重复敲门 → 409
 	rr3 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
-		map[string]any{"deviceHint": "Firefox"}, false)
+		map[string]any{"deviceHint": "Firefox", "knockNonce": m["knockNonce"].(string)}, false)
 	if rr3.Code != 409 {
 		t.Errorf("重复敲门应 409, got %d", rr3.Code)
 	}
@@ -723,7 +732,7 @@ func TestEnrollE2E_RepeatDeny(t *testing.T) {
 	sid := m["sessionId"].(string)
 
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/deny", nil, true)
 
 	// 重复 deny → 409
@@ -754,7 +763,7 @@ func TestEnrollE2E_UnauthApprove(t *testing.T) {
 	sid := m["sessionId"].(string)
 
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 
 	// 未登录批准 → 401
 	rr2 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve", nil, false)
@@ -824,7 +833,7 @@ func TestEnrollE2E_QRContent(t *testing.T) {
 	sid := m["sessionId"].(string)
 	secret := m["secret"].(string)
 
-	rr2 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/qr.txt", nil, false)
+	rr2 := e2eQR(t, env, sid, m["knockNonce"].(string))
 	if rr2.Code != 200 {
 		t.Fatalf("qr.txt status=%d", rr2.Code)
 	}
@@ -956,7 +965,7 @@ func TestEnrollE2E_DeviceHintPersisted(t *testing.T) {
 
 	hint := "iPhone 15 · Safari"
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
-		map[string]any{"deviceHint": hint}, false)
+		map[string]any{"deviceHint": hint, "knockNonce": m["knockNonce"].(string)}, false)
 
 	// watch 应见 deviceHint
 	rr2 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/watch", nil, true)

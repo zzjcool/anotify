@@ -38,10 +38,16 @@ async function createEnrollSession(
 	});
 }
 
-async function knock(server, sid, deviceHint = "Chrome · macOS") {
-	return H.req(server.base, `/v1/passkey-enroll/sessions/${sid}/request`, {
+async function knock(server, created, deviceHint = "Chrome · macOS") {
+	return H.req(server.base, `/v1/passkey-enroll/sessions/${created.sessionId}/request`, {
 		method: "POST",
-		body: { deviceHint },
+		body: { deviceHint, knockNonce: created.knockNonce },
+	});
+}
+
+async function qrText(server, created) {
+	return H.req(server.base, `/v1/passkey-enroll/sessions/${created.sessionId}/qr.txt`, {
+		headers: { "X-Enroll-Nonce": created.knockNonce || "" },
 	});
 }
 
@@ -91,7 +97,7 @@ async function setupApprovedSession(server, session) {
 	);
 	H.check(
 		"PE-01 userCode 格式",
-		/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(create.json.userCode || ""),
+		/^[A-Z2-9]{5}-[A-Z2-9]{5}$/.test(create.json.userCode || ""),
 		`code=${create.json.userCode}`,
 	);
 	H.check(
@@ -118,11 +124,7 @@ async function setupApprovedSession(server, session) {
 	H.check("PE-02 不含 userId", !lookup.json.userId, "lookup 返回了 userId!");
 
 	// 3. 敲门
-	const knockResp = await knock(
-		server,
-		create.json.sessionId,
-		"Chrome · macOS",
-	);
+	const knockResp = await knock(server, create.json, "Chrome · macOS");
 	H.eq("PE-03 敲门 200", knockResp.status, 200);
 	H.check(
 		"PE-03 返回 secret",
@@ -182,6 +184,7 @@ async function setupApprovedSession(server, session) {
 
 	return {
 		sessionId: create.json.sessionId,
+		knockNonce: create.json.knockNonce,
 		createSecret: create.json.secret,
 		knockSecret: knockResp.json.secret,
 		userCode: create.json.userCode,
@@ -226,10 +229,7 @@ async function main() {
 		);
 
 		// qr.txt 不含 secret
-		const qr = await H.req(
-			server.base,
-			`/v1/passkey-enroll/sessions/${mainSession.sessionId}/qr.txt`,
-		);
+		const qr = await qrText(server, mainSession);
 		H.eq("D-C-1 qr.txt 200", qr.status, 200);
 		H.check(
 			"D-C-1 qr.txt 不含 createSecret",
@@ -257,14 +257,14 @@ async function main() {
 		// 缺 registrationToken → 400
 		// 需要新的 approved 会话（mainSession 已 consumed）
 		const s = await createEnrollSession(server, session, "test2");
-		await knock(server, s.json.sessionId, "Chrome");
+		await knock(server, s.json, "Chrome");
 		await approve(server, s.json.sessionId, session);
 		// setTimeout 保留：后端 pollGuard 最小间隔（2s + buffer）
 		await new Promise((r) => setTimeout(r, 2300));
 		await poll(
 			server,
 			s.json.sessionId,
-			(await knock(server, s.json.sessionId, "Chrome")).json?.secret || "",
+			(await knock(server, s.json, "Chrome")).json?.secret || "",
 		);
 
 		// complete 缺 registrationToken → 400
@@ -391,7 +391,7 @@ async function main() {
 	// denied 会话再操作 → 4xx
 	{
 		const s = await createEnrollSession(server, session, "deny-test");
-		await knock(server, s.json.sessionId, "Chrome");
+		await knock(server, s.json, "Chrome");
 		await H.req(
 			server.base,
 			`/v1/passkey-enroll/sessions/${s.json.sessionId}/deny`,
@@ -403,7 +403,7 @@ async function main() {
 		H.eq("状态机: denied 态批准 → 409", ap.status, 409);
 
 		// denied 后再敲门 → 4xx
-		const kn = await knock(server, s.json.sessionId, "Firefox");
+		const kn = await knock(server, s.json, "Firefox");
 		H.check(
 			"状态机: denied 态敲门 → 4xx",
 			kn.status >= 400 && kn.status < 500,
@@ -414,8 +414,8 @@ async function main() {
 	// 重复敲门 → 409
 	{
 		const s = await createEnrollSession(server, session, "repeat-knock");
-		await knock(server, s.json.sessionId, "Chrome");
-		const kn2 = await knock(server, s.json.sessionId, "Firefox");
+		await knock(server, s.json, "Chrome");
+		const kn2 = await knock(server, s.json, "Firefox");
 		H.eq("状态机: 重复敲门 → 409", kn2.status, 409);
 	}
 
@@ -455,7 +455,7 @@ async function main() {
 
 		// 未登录批准 → 401
 		const s = await createEnrollSession(server, session, "auth-test");
-		await knock(server, s.json.sessionId, "Chrome");
+		await knock(server, s.json, "Chrome");
 		const noAuthApprove = await H.req(
 			server.base,
 			`/v1/passkey-enroll/sessions/${s.json.sessionId}/approve`,
@@ -479,7 +479,7 @@ async function main() {
 		H.check("越权用例: devseed 建第二个用户", !!other.session);
 		const s = await createEnrollSession(server, session, "cross-user");
 		const sid = s.json.sessionId;
-		const knockResp = await knock(server, sid, "Chrome · macOS");
+		const knockResp = await knock(server, s.json, "Chrome · macOS");
 		H.eq("越权用例: 敲门 200", knockResp.status, 200);
 
 		H.eq(
@@ -602,6 +602,52 @@ async function main() {
 			source: "github", type: "pr_opened", payload: { title: "regression ok" },
 		});
 		H.eq("D-C-7 cli-auth Key 可用 → 200", notify.status, 200);
+	}
+
+	// ============================================================
+	// 9b. 敲门凭证（#625）：只知道 sessionId 的第三方敲不动门
+	// ============================================================
+	{
+		const s = await createEnrollSession(server, session, "nonce-guard");
+		const sid = s.json.sessionId;
+
+		// 敲门端点 10/min/IP：本用例单独占一个来源 IP，免得抢掉后面用例的额度
+		const attackIP = { "X-Forwarded-For": "203.0.113.125" };
+		const noNonce = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${sid}/request`,
+			{ method: "POST", body: { deviceHint: "attacker" }, headers: attackIP },
+		);
+		H.eq("敲门: 缺 nonce → 403", noNonce.status, 403);
+		H.check("敲门: 缺 nonce 不返回 secret", !noNonce.json?.secret, "泄露了 secret!");
+
+		const wrongNonce = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${sid}/request`,
+			{ method: "POST", body: { deviceHint: "attacker", knockNonce: "A".repeat(43) }, headers: attackIP },
+		);
+		H.eq("敲门: 错 nonce → 403", wrongNonce.status, 403);
+
+		const after = await H.req(server.base, `/v1/passkey-enroll/sessions/${sid}`);
+		H.eq("敲门: 失败后仍 pending", after.json.status, "pending");
+
+		const qrNoNonce = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${sid}/qr.txt`,
+			{ headers: attackIP },
+		);
+		H.eq("qr.txt: 缺 nonce → 403", qrNoNonce.status, 403);
+
+		const ok = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${sid}/request`,
+			{
+				method: "POST",
+				body: { deviceHint: "Chrome", knockNonce: s.json.knockNonce },
+				headers: attackIP,
+			},
+		);
+		H.eq("敲门: 带对 nonce → 200", ok.status, 200);
 	}
 
 	// ============================================================
