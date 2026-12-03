@@ -2111,8 +2111,8 @@
 	}
 
 	/* ---------- API 封装 ---------- */
-	// 需登录的页面（工作台各页）；login.html 等公开页不设此标记
-	const isAuthedPage = !/login\.html$/.test(location.pathname);
+	// 需登录的页面（工作台各页）；login.html 与 passkey-enroll.html 是公开页（#625）。
+	const isAuthedPage = !/(?:login|passkey-enroll)\.html$/.test(location.pathname);
 
 	/* ---------- 命名空间（当前范围） ---------- */
 	//

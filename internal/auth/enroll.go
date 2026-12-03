@@ -35,6 +35,11 @@ func SanitizeUserAgent(ua string) string {
 	return sanitizeRequesterContext(ua, requesterUAMaxLen)
 }
 
+// SanitizeRequesterIP 裁剪来源 IP（字符类与长度），落库与展示前统一走它。
+func SanitizeRequesterIP(ip string) string {
+	return sanitizeRequesterContext(ip, requesterIPMaxLen)
+}
+
 // VerifyKnockNonce 常量时间校验敲门 nonce 与登记的 sha256 hex 是否匹配。
 // 授权链接的二维码渲染端点也用它——拿不到 nonce 就不给渲染（#625）。
 func VerifyKnockNonce(knockNonce, storedHashHex string) bool {
@@ -237,7 +242,9 @@ func (m *PasskeyEnrollManager) RequestKnock(sessionID, deviceHint, knockCredenti
 		return "", fmt.Errorf("%w: 当前状态 %s 不可敲门", ErrAlreadyTerminal, s.Status)
 	}
 	// 先验凭证再生成任何 secret：只有拿到授权链接（nonce）或读得到旧设备短码的人才能敲。
-	if !verifySecret(knockCredential, s.KnockNonceHash) && NormalizeUserCode(knockCredential) != s.UserCode {
+	// s.UserCode 为空时归一化空串会等于它，必须显式排除（#625 review）。
+	codeMatches := s.UserCode != "" && NormalizeUserCode(knockCredential) == s.UserCode
+	if !verifySecret(knockCredential, s.KnockNonceHash) && !codeMatches {
 		return "", fmt.Errorf("%w: 请重新扫描二维码、使用完整授权链接，或输入旧设备上显示的短码", ErrKnockNonce)
 	}
 

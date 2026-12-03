@@ -884,11 +884,13 @@ paths:
 
         IP 维取的就是 `clientIP`：部署在反向代理后需要设 `ANOTIFY_TRUST_PROXY=1`，
         否则所有请求被算成同一个 IP（与既有 `rlCreate` 同口径），IP 维会退化成
-        全实例共享的 20/min。
+        全实例共享的 20/min。开启后取 `X-Forwarded-For` 的**最右一跳**（紧邻代理
+        追加的那一段），客户端自带的左端值不参与；多级可信代理目前不按跳数展开，
+        会把最近一层代理看到的对端当作来源。
 
-        响应除了 CLI **自报**的 `deviceName`，还带服务端能确认的带外事实：`createdAt`、
-        `requesterIp`（发起会话那一侧的来源 IP）与 `requesterUserAgent`（裁剪过的 UA）。
-        批准前请核对它们，不要只凭设备名（#625）。
+        响应除了 CLI **自报**的 `deviceName`，还带服务端记录的带外事实：`createdAt`、
+        `requesterIp`（发起会话那一侧的来源 IP，反代后是最近一层代理看到的对端）与
+        `requesterUserAgent`（裁剪过的 UA）。批准前请核对它们，不要只凭设备名（#625）。
       operationId: findCLIAuthSessionByCode
       security: [{ session: [] }]
       parameters:
@@ -970,10 +972,13 @@ paths:
   /v1/cli-auth/sessions/{id}/deny:
     post:
       tags: [cli-auth]
-      summary: 拒绝授权（需登录）
+      summary: 拒绝授权（需登录，按用户限速 10/min）
       description: |
         把会话推到 `denied` 终态。终态冲突 `409`（body `{"status":"<当前状态>"}`）、
         会话不存在 `404`、参数不合法 `400`、其它 `500`。
+
+        CLI 授权会话是匿名创建的，没有属主可校验，所以拒绝只按登录用户限速
+        10/min（#625）；同一用户对任意会话共用这个额度，超限 `429`。
       operationId: denyCLIAuthSession
       security: [{ session: [] }]
       parameters:
@@ -992,6 +997,7 @@ paths:
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "404": { $ref: "./resource.yaml#/components/responses/AuthError404" }
         "409": { $ref: "./resource.yaml#/components/responses/AuthFlow409" }
+        "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
 
   # ======================================================================================
@@ -1048,7 +1054,7 @@ paths:
           in: query
           required: true
           schema: { type: string }
-          description: 8 字符短码（`XXXX-XXXX`）
+          description: 10 字符短码（`XXXXX-XXXXX`，大小写不敏感、容忍连字符）
       responses:
         "200":
           description: 会话的最小视图（不含 secret / user_id）
@@ -1134,7 +1140,8 @@ paths:
         参考信息，不参与任何授权判断。
 
         `deviceHint` 之外，服务端还会记下敲门那一侧的 `requesterIp` / `requesterUserAgent`
-        服务端事实，只回给发起者（`/watch`），供批准前核对。
+        （IP 反代后是最近一层代理看到的对端，不是请求方自报的 XFF 左端），只回给发起者
+        （`/watch`），供批准前核对。
 
         错误：body 解析失败 `400`；配对码缺失或不匹配 `403`；会话不存在 `404`；
         状态不对（已 approved/denied/expired）`409`（body `{"status":"<当前状态>"}`）。
@@ -2064,7 +2071,7 @@ components:
         createdAt: { type: integer, format: int64 }
         requesterIp:
           type: string
-          description: 发起会话那一侧的来源 IP（服务端事实；**缺省**表示没有记到）
+          description: 发起会话那一侧的来源 IP（最近一层代理看到的对端；**缺省**表示没有记到）
         requesterUserAgent:
           type: string
           description: 发起会话那一侧的 User-Agent（裁剪过；**缺省**表示没有记到）
@@ -2170,7 +2177,7 @@ components:
         createdAt: { type: integer, format: int64, description: 建会话时刻（unix 秒） }
         requesterIp:
           type: string
-          description: 敲门那一侧的来源 IP（服务端事实，进入 requested 后才有；**缺省**表示还没有）
+          description: 敲门那一侧的来源 IP（最近一层代理看到的对端，进入 requested 后才有；**缺省**表示还没有）
         requesterUserAgent:
           type: string
           description: 敲门那一侧的 User-Agent（已裁剪；**缺省**表示还没有）

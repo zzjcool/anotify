@@ -100,7 +100,7 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 	if scopes == nil {
 		scopes = []string{}
 	}
-	if err := h.db.UpdateCliAuthSessionRequester(created.SessionID, clientIP(r), auth.SanitizeUserAgent(r.UserAgent())); err != nil {
+	if err := h.db.UpdateCliAuthSessionRequester(created.SessionID, auth.SanitizeRequesterIP(clientIP(r)), auth.SanitizeUserAgent(r.UserAgent())); err != nil {
 		slog.Warn("cli auth requester context not stored",
 			"event", "cliauth.session.requester_failed",
 			"session_id", created.SessionID,

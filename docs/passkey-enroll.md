@@ -84,6 +84,9 @@
 - **批准页的带外信息**：`watch`（属主可见）与服务端记录的 `requesterIp` /
   `requesterUserAgent` / `createdAt` 一起展示；`deviceHint` 只是新设备自报的字符串，
   服务端只做字符类裁剪与长度限制，不参与任何授权判断。
+  `requesterIp` 在 `ANOTIFY_TRUST_PROXY=1` 时取 `X-Forwarded-For` 的**最右一跳**
+  （紧邻代理追加的那一段），客户端自带的左端值不参与；它记录的是最外层代理看到的对端，
+  cli-auth 建会话落库前也走同一套长度/字符类裁剪。
 - **cli-auth 的批准页**：`by-code` 视图额外回 `createdAt` / `requesterIp` /
   `requesterUserAgent`（CLI 侧来源），不再只有 CLI 自报的 `deviceName`；`deny` 按 uid 限速
   10/min（匿名会话没有属主可校验，只能抬高批量拒绝的成本）。
@@ -93,7 +96,14 @@
 ## 仍未覆盖
 
 - 批准页展示的 IP 在反代后是否可信取决于 `ANOTIFY_TRUST_PROXY`（与既有 `clientIP` 同口径）；
-  不设它时所有请求算同一个 IP，这条带外信息会退化成「没有信息」。
+  不设它时所有请求算同一个 IP，这条带外信息会退化成「没有信息」。多级可信代理目前只认
+  最后一跳，`clientIP` 不按跳数展开。
+- **短码作为敲门凭证会进反代日志**：新设备手动输码时走
+  `GET /v1/passkey-enroll/sessions/by-code?code=……`，任何记录 `$request_uri` 的反代/网关
+  日志都会同时留下 `sessionId`（path）与一枚仍有效的敲门凭证（短码）。读得到该日志的人
+  可以抢在真新设备前敲门，等发起者批准后用自己的 `secret` 轮询拿到 `registrationToken`。
+  服务端自身访问日志只记 `r.URL.Path`（`internal/server/middleware.go:127`），不记 query；
+  但要彻底消除这条路径，需要把 `code` 从 query 挪到请求头/body，目前未做。
 
 ## 相关
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -396,6 +397,42 @@ func TestCliAuthDenyFlow(t *testing.T) {
 	}
 }
 
+// TestCliAuthDeny_RateLimitedPerUser deny 只按登录用户限速 10/min，换个 IP 不能换额度（#625）。
+func TestCliAuthDeny_RateLimitedPerUser(t *testing.T) {
+	env := newCliAuthTestEnv(t)
+
+	ids := make([]string, 0, rlDenyPerUserPerMin+1)
+	for i := 0; i <= rlDenyPerUserPerMin; i++ {
+		created, err := env.mgr.CreateSession(fmt.Sprintf("deny-device-%d", i), []string{"notify:send"})
+		if err != nil {
+			t.Fatalf("create session %d: %v", i, err)
+		}
+		ids = append(ids, created.SessionID)
+	}
+
+	deny := func(id, remoteAddr string) int {
+		req := httptest.NewRequest("POST", "/v1/cli-auth/sessions/"+id+"/deny", nil)
+		req.RemoteAddr = remoteAddr
+		req.AddCookie(env.cookie)
+		rr := httptest.NewRecorder()
+		env.mux.ServeHTTP(rr, req)
+		return rr.Code
+	}
+
+	for i := 0; i < rlDenyPerUserPerMin; i++ {
+		if got := deny(ids[i], fmt.Sprintf("198.51.100.%d:1234", i+1)); got != 200 {
+			t.Fatalf("第 %d 次 deny status=%d want 200", i+1, got)
+		}
+	}
+
+	if got := deny(ids[rlDenyPerUserPerMin], "203.0.113.250:9999"); got != 429 {
+		t.Fatalf("超过 deny 限额应 429, got %d", got)
+	}
+	if s, err := env.db.GetCliAuthSession(ids[rlDenyPerUserPerMin]); err != nil || s.Status != store.CliAuthPending {
+		t.Fatalf("限速不应写状态: status=%v err=%v", s, err)
+	}
+}
+
 // TestCliAuthQR qr.txt 200 + text/plain。
 func TestCliAuthQR(t *testing.T) {
 	env := newCliAuthTestEnv(t)
@@ -543,13 +580,26 @@ func TestClientIPTrustProxy(t *testing.T) {
 		t.Errorf("trustProxy=false 时应用 RemoteAddr, got %q want 203.0.113.1", got)
 	}
 
-	// 开启：XFF 生效
+	// 开启：取最右一跳（紧邻代理追加的那一段，客户端自带的左端不参与）
 	trustProxyHeaders = true
 	r2 := httptest.NewRequest("POST", "/", nil)
 	r2.RemoteAddr = "203.0.113.1:54321"
 	r2.Header.Set("X-Forwarded-For", "198.51.100.99, 10.0.0.1")
-	if got := clientIP(r2); got != "198.51.100.99" {
-		t.Errorf("trustProxy=true 时应用 XFF 第一段, got %q want 198.51.100.99", got)
+	if got := clientIP(r2); got != "10.0.0.1" {
+		t.Errorf("trustProxy=true 时应用 XFF 最右一段, got %q want 10.0.0.1", got)
+	}
+
+	r2b := httptest.NewRequest("POST", "/", nil)
+	r2b.RemoteAddr = "203.0.113.1:54321"
+	r2b.Header.Set("X-Forwarded-For", "198.51.100.99, 10.0.0.1,  ")
+	if got := clientIP(r2b); got != "10.0.0.1" {
+		t.Errorf("尾部空段应跳过, got %q want 10.0.0.1", got)
+	}
+	r2c := httptest.NewRequest("POST", "/", nil)
+	r2c.RemoteAddr = "203.0.113.1:54321"
+	r2c.Header.Set("X-Forwarded-For", "203.0.113.66, 10.0.0.9")
+	if got := clientIP(r2c); got != "10.0.0.9" {
+		t.Errorf("客户端自带的左端不得作为来源, got %q want 10.0.0.9", got)
 	}
 
 	// 开启但无 XFF → 回退 RemoteAddr
@@ -626,7 +676,36 @@ func TestCliAuthByCode_RateLimitedPerUserAndPerIP(t *testing.T) {
 	}
 }
 
-// TestCliAuthByCode_RequesterContext 批准页拿到的是服务端事实（来源 IP / UA / 建会话时刻），
+// TestCliAuthCreate_RequesterIPSanitized 建会话落库的来源 IP 必须裁剪（与 passkey 路径同口径）。
+func TestCliAuthCreate_RequesterIPSanitized(t *testing.T) {
+	env := newCliAuthTestEnv(t)
+
+	longIP := strings.Repeat("7", 200)
+	createReq := httptest.NewRequest("POST", "/v1/cli-auth/sessions",
+		strings.NewReader(`{"deviceName":"long-ip","scopes":["notify:send"]}`))
+	createReq.Header.Set("Content-Type", "application/json")
+	createReq.RemoteAddr = longIP + ":5555"
+	rr := httptest.NewRecorder()
+	env.mux.ServeHTTP(rr, createReq)
+	if rr.Code != 200 {
+		t.Fatalf("create status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	m := decodeBody(t, rr)
+
+	codeReq := httptest.NewRequest("GET", "/v1/cli-auth/sessions/by-code?code="+m["userCode"].(string), nil)
+	codeReq.AddCookie(env.cookie)
+	rr2 := httptest.NewRecorder()
+	env.mux.ServeHTTP(rr2, codeReq)
+	if rr2.Code != 200 {
+		t.Fatalf("by-code status=%d body=%s", rr2.Code, rr2.Body.String())
+	}
+	got, _ := decodeBody(t, rr2)["requesterIp"].(string)
+	if len(got) != 64 || got != longIP[:64] {
+		t.Errorf("requesterIp 应裁剪到 64 字符, got len=%d %q", len(got), got)
+	}
+}
+
+// TestCliAuthByCode_RequesterContext 批准页拿到的是服务端记录的来源 IP / UA / 建会话时刻，
 // 而不是只有 CLI 自报的 deviceName（#625）。
 func TestCliAuthByCode_RequesterContext(t *testing.T) {
 	env := newCliAuthTestEnv(t)

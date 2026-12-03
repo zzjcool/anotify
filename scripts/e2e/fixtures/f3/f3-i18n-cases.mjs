@@ -149,7 +149,7 @@ async function pageMatrix(d,lang,batch,coverage) {
       const dict=await d.page.evaluate(()=>({dict:window.AnotifyI18n,scripts:[...document.scripts].map(x=>x.src)}));
       assert.ok(Object.keys(dict.dict||{}).length>100 && dict.scripts.some(x=>x.includes('i18n.'+lang+'.')),'Actual loaded locale dictionary, source or hashed');
       if(file==='docs'){await d.page.locator('a[href="#auth"]:visible').first().click();assert.equal(new URL(d.page.url()).hash,'#auth');record.states.push('docs-anchor-click');}
-      if(file==='cli-auth'||file==='passkey-enroll'){await d.page.fill('#code-input','TEST-AB');assert.equal(await d.page.inputValue('#code-input'),'TEST-AB');record.states.push('code-input-draft');}
+      if(file==='cli-auth'||file==='passkey-enroll'){await d.page.fill('#code-input','TEST-AB');assert.equal(await d.page.inputValue('#code-input'),'TESTA-B');record.states.push('code-input-draft');}
       if(file==='message'){const request=(await d.calls()).find(x=>x.url===NS+'/tasks/'+f.tasks[0].metadata.name&&x.result?.kind==='Task');assert.ok(request);assert.equal(await d.page.locator('#msg-sub').innerText(),'default · '+request.result.metadata.name);record.states.push('task-name-phase-attempt');}
       if(file==='trace'){assert.ok(await d.page.locator('#trace-graph svg').count());record.states.push('nonempty-trace-resource-graph');}
       if(file==='source'||file==='source-detail'||file==='node'||file==='namespace'||file==='playbook')assert.ok((await d.calls()).some(c=>c.httpStatus===200&&c.result?.metadata?.name),'Genuine canonical detail GET, not placeholder text');

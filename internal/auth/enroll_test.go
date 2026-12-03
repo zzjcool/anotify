@@ -188,6 +188,45 @@ func TestEnroll_RequestKnock_RecordsRequesterContext(t *testing.T) {
 	}
 }
 
+// TestEnroll_RequestKnock_EmptyUserCodeNotCredential 短码为空时，归一化后的空串不能当敲门凭证
+// （空/仅连字符的 knockNonce 也能通过的空值旁路，#625 review）。
+func TestEnroll_RequestKnock_EmptyUserCodeNotCredential(t *testing.T) {
+	db, svc, uid := newEnrollTestDB(t)
+	clock := &fakeClock{t: time.Now()}
+	m := newEnrollMgrWithClock(db, svc, clock)
+
+	nonce, nonceHash, err := generateSecret()
+	if err != nil {
+		t.Fatalf("generate nonce: %v", err)
+	}
+	sess := &store.CliAuthSession{
+		ID:             store.NewCliAuthID(),
+		SecretHash:     strings.Repeat("0", 64),
+		UserCode:       "", // 损坏/历史库里的空短码
+		DeviceName:     "empty-code",
+		Kind:           store.CliAuthKindPasskey,
+		KnockNonceHash: nonceHash,
+		UserID:         uid,
+		Status:         store.CliAuthPending,
+		CreatedAt:      clock.now().Unix(),
+		ExpiresAt:      clock.now().Add(10 * time.Minute).Unix(),
+	}
+	if err := db.CreateCliAuthSession(sess); err != nil {
+		t.Fatalf("insert session with empty user code: %v", err)
+	}
+
+	for name, cred := range map[string]string{"空串": "", "仅连字符": "----", "仅空格": "   "} {
+		if _, err := m.RequestKnock(sess.ID, "Chrome", cred, "203.0.113.9", "UA"); !errors.Is(err, ErrKnockNonce) {
+			t.Fatalf("%s: 应 ErrKnockNonce, got %v", name, err)
+		}
+	}
+
+	// 对照：带对 nonce 仍能敲，证明上面的失败不是别的校验挡住的。
+	if _, err := m.RequestKnock(sess.ID, "Chrome", nonce, "203.0.113.9", "UA"); err != nil {
+		t.Fatalf("带对 nonce 应能敲门: %v", err)
+	}
+}
+
 // TestEnroll_RequestKnock_WrongState 非 pending 态敲门失败。
 func TestEnroll_RequestKnock_WrongState(t *testing.T) {
 	db, svc, uid := newEnrollTestDB(t)

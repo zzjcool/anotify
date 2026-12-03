@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +180,26 @@ func enrollCreateHelper(t *testing.T, env *enrollTestEnv) createdEnrollSession {
 		knockNonce: m["knockNonce"].(string),
 		userCode:   m["userCode"].(string),
 		authUrl:    m["authUrl"].(string),
+	}
+}
+
+// TestEnroll_CreateSession_AuthURLFragment 授权链接把一次性敲门 nonce 放在 fragment（#625）。
+func TestEnroll_CreateSession_AuthURLFragment(t *testing.T) {
+	env := newEnrollTestEnv(t)
+	created := enrollCreateHelper(t, env)
+
+	u, err := url.Parse(created.authUrl)
+	if err != nil {
+		t.Fatalf("authUrl 解析失败: %v (%q)", err, created.authUrl)
+	}
+	if got := u.Query().Get("s"); got != created.sessionID {
+		t.Errorf("authUrl 的 s 参数 got %q want sessionId %q", got, created.sessionID)
+	}
+	if want := "n=" + created.knockNonce; u.Fragment != want {
+		t.Errorf("authUrl fragment got %q want %q", u.Fragment, want)
+	}
+	if strings.Contains(created.authUrl, created.secret) {
+		t.Error("authUrl 不应含建会话 secret")
 	}
 }
 
@@ -815,6 +836,7 @@ func TestPasskeyEnrollWatch_RequesterContext(t *testing.T) {
 		strings.NewReader(`{"deviceHint":"Chrome · macOS","knockNonce":"`+created.knockNonce+`"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "Mozilla/5.0 (iPhone) TestUA/1.0")
+	req.RemoteAddr = "198.51.100.77:4444"
 	rrKnock := httptest.NewRecorder()
 	env.mux.ServeHTTP(rrKnock, req)
 	if rrKnock.Code != 200 {
@@ -832,8 +854,38 @@ func TestPasskeyEnrollWatch_RequesterContext(t *testing.T) {
 	if m["requesterUserAgent"] != "Mozilla/5.0 (iPhone) TestUA/1.0" {
 		t.Errorf("requesterUserAgent got %v", m["requesterUserAgent"])
 	}
-	if _, ok := m["requesterIp"]; !ok {
-		t.Log("requesterIp 缺省（httptest 的 RemoteAddr 可能存在）")
+	if m["requesterIp"] != "198.51.100.77" {
+		t.Errorf("requesterIp got %v want 198.51.100.77（服务端记录的来源）", m["requesterIp"])
+	}
+}
+
+// TestPasskeyEnrollWatch_RequesterIPIgnoresSpoofedXFF 批准页只认紧邻代理追加的 XFF 最右一跳（#625）。
+func TestPasskeyEnrollWatch_RequesterIPIgnoresSpoofedXFF(t *testing.T) {
+	old := trustProxyHeaders
+	trustProxyHeaders = true
+	t.Cleanup(func() { trustProxyHeaders = old })
+
+	env := newEnrollTestEnv(t)
+	created := enrollCreateHelper(t, env)
+	base := "/v1/passkey-enroll/sessions/" + created.sessionID
+
+	req := httptest.NewRequest("POST", base+"/request",
+		strings.NewReader(`{"deviceHint":"Chrome","knockNonce":"`+created.knockNonce+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Forwarded-For", "203.0.113.200, 198.51.100.42")
+	req.RemoteAddr = "10.0.0.1:9999"
+	rrKnock := httptest.NewRecorder()
+	env.mux.ServeHTTP(rrKnock, req)
+	if rrKnock.Code != 200 {
+		t.Fatalf("knock status=%d body=%s", rrKnock.Code, rrKnock.Body.String())
+	}
+
+	rr := enrollDoReq(t, env, "GET", base+"/watch", nil, true)
+	if rr.Code != 200 {
+		t.Fatalf("watch status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if got := enrollDecodeBody(t, rr)["requesterIp"]; got != "198.51.100.42" {
+		t.Errorf("requesterIp got %v want 198.51.100.42（左端 203.0.113.200 是客户端自报的）", got)
 	}
 }
 

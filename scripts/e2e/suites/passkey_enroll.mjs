@@ -110,6 +110,16 @@ async function setupApprovedSession(server, session) {
 		(create.json.authUrl || "").includes(create.json.sessionId),
 		`authUrl=${create.json.authUrl}`,
 	);
+	H.check(
+		"PE-01 authUrl 的 s= 是 sessionId",
+		(create.json.authUrl || "").includes(`?s=${create.json.sessionId}`),
+		`authUrl=${create.json.authUrl}`,
+	);
+	H.check(
+		"PE-01 authUrl fragment 带 knockNonce",
+		(create.json.authUrl || "").endsWith(`#n=${create.json.knockNonce}`),
+		`authUrl=${create.json.authUrl}`,
+	);
 	H.eq("PE-01 kind=passkey", create.json.kind, "passkey");
 	H.eq("PE-01 pollInterval=2", create.json.pollInterval, 2);
 
@@ -651,6 +661,11 @@ async function main() {
 	}
 
 	// ============================================================
+	// 9c. 扫码/链接路径：页面从 authUrl 的 fragment 取 nonce 再敲门（#625 核心链路）
+	// ============================================================
+	await hashLinkKnockVerify(server, session);
+
+	// ============================================================
 	// 10. qr.txt 不存在会话 → 404
 	// ============================================================
 	{
@@ -674,6 +689,95 @@ async function main() {
 	server.stop();
 	const passed = H.summary("passkey_enroll");
 	process.exit(passed ? 0 : 1);
+}
+
+// 扫码/链接路径（#625）：页面必须从 authUrl 的 fragment 取 nonce 再敲门。
+// 只断言「页面能加载」时，删掉 fragment 或改坏 hash 解析测试都会全绿。
+async function hashLinkKnockVerify(server, session) {
+	let chromium;
+	try {
+		({ chromium } = await import("playwright-core"));
+	} catch {
+		H.check(
+			"扫码路径 playwright-core 可用（跳过）",
+			false,
+			"playwright-core 未安装",
+		);
+		return;
+	}
+	console.log("\n  -- 扫码路径：authUrl fragment → 敲门 --");
+
+	const created = await createEnrollSession(server, session, "hash-link");
+	H.eq("扫码 PE-09 建会话 200", created.status, 200);
+	const { sessionId, knockNonce, authUrl } = created.json;
+	H.check(
+		"扫码 PE-09 authUrl 带 s= 与 #n=",
+		authUrl.includes(`?s=${sessionId}`) && authUrl.endsWith(`#n=${knockNonce}`),
+		`authUrl=${authUrl}`,
+	);
+
+	const browser = await chromium.launch({
+		channel: "chrome",
+		headless: true,
+		args: ["--no-sandbox", "--disable-dev-shm-usage"],
+	});
+	// 本页的匿名请求单独占一个来源 IP，避免与套件其它 127.0.0.1 请求抢 10/min 的敲门额度。
+	const ctx = await browser.newContext({
+		extraHTTPHeaders: { "X-Forwarded-For": "203.0.113.126" },
+	});
+	await H.mockExternalCdn(ctx);
+	const page = await ctx.newPage();
+	const errs = [];
+	page.on("pageerror", (e) => errs.push(String(e)));
+	try {
+		await page.goto(authUrl, { waitUntil: "load", timeout: 15000 });
+		await page
+			.locator("#state-overview:not(.hidden)")
+			.waitFor({ timeout: 10000 });
+
+		const knockReq = page.waitForRequest(
+			(r) =>
+				r.method() === "POST" &&
+				r.url().includes(`/sessions/${sessionId}/request`),
+			{ timeout: 10000 },
+		);
+		await page.locator("#overview-continue").click();
+		const body = (await knockReq).postDataJSON();
+		H.eq(
+			"扫码 PE-09 敲门 body.knockNonce 来自 fragment",
+			body.knockNonce,
+			knockNonce,
+		);
+
+		await page
+			.locator("#state-confirm-wait:not(.hidden)")
+			.waitFor({ timeout: 10000 });
+		H.check(
+			"扫码 PE-09 页面无 JS pageerror",
+			errs.length === 0,
+			errs[0]?.slice(0, 100),
+		);
+		const lookup = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${sessionId}`,
+		);
+		H.eq("扫码 PE-09 服务端状态已 requested", lookup.json.status, "requested");
+	} catch (e) {
+		let body = "";
+		try {
+			body = (await page.locator("body").innerText()).slice(0, 300);
+		} catch {
+			/* page gone */
+		}
+		H.bad(
+			"扫码 PE-09 页面从 fragment 取 nonce 并敲门",
+			`${String(e).slice(0, 200)} | url=${page.url()} | errs=${errs.slice(0, 2).join(" ; ")} | body=${body.replace(/\s+/g, " ").slice(0, 160)}`,
+		);
+	} finally {
+		await page.close();
+		await ctx.close();
+		await browser.close();
+	}
 }
 
 // web_verify：passkey-enroll 页四语言 × 双视口，无 JS pageerror、无横向溢出

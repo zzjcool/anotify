@@ -250,18 +250,18 @@ func (g *pollGuard) allow(sessionID string) bool {
 var trustProxyHeaders bool
 
 // clientIP 从请求提取客户端 IP：默认 RemoteAddr（去端口），仅当 trustProxyHeaders=true 时取
-// X-Forwarded-For 第一段（见 trustProxyHeaders）。
-//
-// **这个头可以伪造**：trustProxyHeaders=true 时必须确保前面有一层会覆写（而不是追加）该头的
-// 反代，否则攻击者每次换假 IP 就是无限额度，IP 维形同虚设；做不到就不开，接受「反代后共用
-// 额度」这个已知限制（默认 1200/min/IP，共用也不至于打死批量投递）。
+// X-Forwarded-For 的最右一段：nginx 的 `$proxy_add_x_forwarded_for` 把客户端自带的 XFF 留在
+// 左端、在右端追加它实际看到的对端；左端可伪造，右端才是最近一层代理能背书的那一跳（#625）。
+// 多级可信代理仍只认最后一跳；做不到让代理覆写该头就别开，接受「反代后共用额度」的限制。
 func clientIP(r *http.Request) string {
 	if trustProxyHeaders {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			if i := strings.Index(xff, ","); i >= 0 {
-				return strings.TrimSpace(xff[:i])
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				if ip := strings.TrimSpace(parts[i]); ip != "" {
+					return ip
+				}
 			}
-			return strings.TrimSpace(xff)
 		}
 	}
 	host := r.RemoteAddr
