@@ -171,7 +171,6 @@ type nodeUpgradePhase struct {
 	At    string `json:"at"`
 }
 
-// nodeUpgradeStatus 是 status.upgrade（#863）：阶段与状态分开给（失败在第几步 ≠ 成不成功）。
 type nodeUpgradeStatus struct {
 	Status      string             `json:"status"`
 	Phase       string             `json:"phase,omitempty"`

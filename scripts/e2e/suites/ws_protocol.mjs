@@ -27,7 +27,6 @@
  *      错绑定的 cancel.ack 不清槽 / 正确绑定 → cancelled + 槽位真释放 /
  *      pending 取消直接终态（attempt=0）/ 重复取消 → 409
  *   I. 帧边界：未知帧不断连（后续 config.get 仍工作）/ 已认证会话里坏 JSON → 1003 /
- *   I. 帧边界：未知帧不断连（后续 config.get 仍工作）/ 已认证会话里坏 JSON → 1003 /
  *      握手期协议违例（首帧坏 JSON、方向错误）→ 1002 / 超大帧 → 连接被断（1 MiB 软上限）
  *
  * 纪律：所有「等一帧」都有上限；「不该来」的断言用有界窗口（并明确写出窗口），
@@ -720,7 +719,6 @@ async function sendPhases(base, session, name, mock, targetVersion) {
 	for (const phase of UPGRADE_PHASES) {
 		mock.conn.send({ type: "upgrade_status", phase, targetVersion });
 		want = want.concat(phase);
-		// 每一阶段都要真的落库（不是等一个总时间）：时间线是逐阶段事实。
 		await pollUntil(`节点 ${name} 的升级阶段 ${phase} 落库`, async () => {
 			const up = await nodeUpgrade(base, session, name);
 			return up && up.phases.map((p) => p.phase).join(",") === want.join(",") ? up : null;

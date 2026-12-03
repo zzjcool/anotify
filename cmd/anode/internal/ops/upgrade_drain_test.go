@@ -158,7 +158,6 @@ func TestUpgradeVerifiesBinaryBeforeDrain(t *testing.T) {
 	}
 }
 
-
 func TestUpgradeStatusSendFailureStillRestarts(t *testing.T) {
 	srv := upgradeServer(t, upgradableBinary)
 	target := filepath.Join(t.TempDir(), "anode")

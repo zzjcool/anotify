@@ -77,7 +77,6 @@ func (c Config) UpgradeStuckAfter() time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
-// upgradeStuckFromEnv 读 ANOTIFY_UPGRADE_STUCK_SEC（#863）；非正数/非法 → 默认。
 func upgradeStuckFromEnv(key string, def int) int {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
