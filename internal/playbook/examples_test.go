@@ -475,8 +475,9 @@ func TestIssueFixFixJudgesRemoteAheadOfCheckout(t *testing.T) {
 		if checkout < 0 || added < 0 || checkout < added {
 			t.Fatalf("%s 必须在检出 origin/<branch> 之后立刻记下 base_sha", c.Metadata.Name)
 		}
-		if fetch := strings.LastIndex(prior, `fetch --quiet origin "$branch"`); fetch < checkout {
-			t.Fatalf("%s 判定之前必须重新 fetch origin/<branch>", c.Metadata.Name)
+		// 判定前的 fetch 也必须带 refspec（#871 只修了检出前那次，#598 复跑时仍记 stuck）
+		if fetch := strings.LastIndex(prior, `fetch_origin "$branch"`); fetch < checkout {
+			t.Fatalf("%s 判定之前必须用 fetch_origin 刷新 origin/<branch>", c.Metadata.Name)
 		}
 	}
 }

@@ -181,7 +181,7 @@ spec:
         stuck_reason=""
         if jq -e '.ok == true' "$verdict" > /dev/null; then
           # 比「远端比检出时多了什么」：worktree 从 agent 跑之前的 origin/<branch> 检出，agent 推送后远端领先（#600）。
-          git -C "$repo_dir" fetch --quiet origin "$branch" > /dev/null 2>&1 || true
+          fetch_origin "$branch"
           if [ "$(git rev-list --count "$base_sha..origin/$branch" 2>/dev/null || echo 0)" = 0 ]; then
             stuck_reason="分支 $branch 上没有新提交（review 的意见还没有被处理）"
           elif [ -z "$(git ls-remote --heads origin "$branch")" ]; then
