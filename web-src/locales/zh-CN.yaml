@@ -2142,6 +2142,7 @@ trace:
   legend_ok: "执行成功"
   legend_bad: "执行失败"
   legend_pruned: "未执行（配置里有、这次没走）"
+  node_deleted: "{name}（已删除）"
   graph_legend: "图例"
   title: 链路
   subtitle: '一条 trace 的全貌：谁触发的、走了哪条路、每个任务多久'

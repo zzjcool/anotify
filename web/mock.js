@@ -2152,11 +2152,12 @@
 				task: p.task,
 			}));
 		// TraceView 是读模型：api/events.yaml 明确「不是资源、没有 apiVersion/kind/metadata」，
-		// mock 不能多给，否则页面在预览里拿到的形状与真后端不一致。
+		// mock 不能多给，否则页面在预览里拿到的形状与真后端不一致（`deletedCapabilities` 恒空）。
 		return {
 			events: events.map((e) => eventResource(e, { ownPruneOnly: true })),
 			tasks: tasks.map(taskResource),
 			pruned: pruned,
+			deletedCapabilities: [],
 		};
 	}
 

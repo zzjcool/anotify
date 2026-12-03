@@ -624,6 +624,48 @@ func (d *DB) GetCapabilityByIDIncludingDeleted(ctx context.Context, namespaceID,
 	return getPinnedCapabilityByIDOn(ctx, d, namespaceID, id)
 }
 
+// ListDeletedCapabilitiesByIDs 按 id 点名取**只剩软删行**的能力定义（#845）：历史 trace 仍要
+// 显示它当初的 displayName，否则整跳只能塌成「能力已删除」。
+//
+// 与 GetCapabilityByIDIncludingDeleted 同一条判据：调用方必须持有真实的执行引用（这里是
+// Trace 里 tasks[] 的 capability_id）。可见性入口（能力列表、创建、派发解析）仍按
+// `deleted_at IS NULL` 过滤，删除语义不变。物理回收（PurgeDeletedCapabilities）之后这里
+// 读不到任何行，调用方据此退回「能力已删除」。
+func (d *DB) ListDeletedCapabilitiesByIDs(ctx context.Context, namespaceID string, ids []string) ([]*CapabilityVersion, error) {
+	if namespaceID == "" || namespaceID == AllNamespaces {
+		return nil, ErrNamespaceRequired
+	}
+	out := []*CapabilityVersion{}
+	for start := 0; start < len(ids); start += traceSummaryChunk {
+		end := start + traceSummaryChunk
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		args := append([]any{namespaceID}, anyArgs(chunk)...)
+		rows, err := d.cachedQueryContext(ctx,
+			`SELECT `+capabilityColumns+` FROM capability_versions
+			  WHERE namespace_id = ? AND deleted_at IS NOT NULL AND id IN (`+placeholdersFor(len(chunk))+`)`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("list deleted capabilities: %w", err)
+		}
+		for rows.Next() {
+			var c CapabilityVersion
+			if err := scanCapabilityRow(rows, &c); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan deleted capability: %w", err)
+			}
+			out = append(out, &c)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("list deleted capabilities: %w", err)
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
 // getCapabilityByIDOn 是 GetCapabilityByID 的 ex 版。
 func getCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string) (*CapabilityVersion, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {

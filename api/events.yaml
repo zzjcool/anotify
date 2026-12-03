@@ -674,8 +674,8 @@ components:
       type: object
       description: |
         一条 trace 的全景读模型。**不是**资源、没有 `apiVersion`/`kind`/`metadata`，
-        也不能 apply：它只是三份既有事实的汇编。三个数组恒存在、恒 `[]`。
-      required: [events, tasks, pruned]
+        也不能 apply：它只是既有事实的汇编。四个数组恒存在、恒 `[]`。
+      required: [events, tasks, pruned, deletedCapabilities]
       properties:
         events:
           type: array
@@ -695,6 +695,36 @@ components:
             （`downstream_missing` / `task_failed`）不算剪枝，所以不会出现在这里。
           items:
             $ref: '#/components/schemas/Event'
+        deletedCapabilities:
+          type: array
+          description: |
+            `tasks[]` 钉住、但**当前只剩软删行**的能力身份（#845）：历史 trace 仍要能显示它
+            当初的名字，前端据此在图节点上标「已删除」，而不是整跳塌成「能力已删除」。
+
+            只收这条 trace 真有任务引用的行（与 #551/#803 同一条判据：有真实执行事实才越过
+            `deleted_at IS NULL`）；能力列表、创建与派发仍按软删过滤，删除语义不变。
+
+            行被物理回收（`PurgeDeletedCapabilities`）之后这里不再出现——那时历史图退回
+            「能力已删除」是正确行为，不是降级失败。
+          items:
+            $ref: '#/components/schemas/DeletedCapability'
+      additionalProperties: false
+    DeletedCapability:
+      type: object
+      description: |
+        「已软删、但仍被历史任务引用」的能力身份（`TraceView.deletedCapabilities[]`）。
+        `displayName` 可能为空（从未取名），前端回落到 `name`。
+      required: [name, version]
+      properties:
+        name:
+          type: string
+          description: 任务钉住的真实能力名
+        version:
+          type: integer
+          description: 任务钉住的那一版（同一能力的多个版本可能各自被引用）
+        displayName:
+          type: string
+          description: 软删行里仍保留的显示名；省略 = 从未取名
       additionalProperties: false
     # ------------------------------------------------- 聚合读模型（v3 冻结形状）
     Stats:

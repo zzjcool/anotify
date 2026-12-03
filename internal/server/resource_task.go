@@ -44,7 +44,6 @@ import (
 // taskAPI 是 Task / Event / Trace / logs / emissions / console events 的路由集合。
 type taskAPI struct{ d *serverDeps }
 
-// newTaskAPI 绑定共享依赖。
 func newTaskAPI(d *serverDeps) *taskAPI { return &taskAPI{d: d} }
 
 const (
@@ -68,8 +67,6 @@ const (
 	taskCancelGraceSeconds = 5
 )
 
-// register 挂上本域的全部路由。
-//
 // 全部过会话中间件（未登录 401），并且 no-store：这些都是实时事实，缓存一帧就会
 // 让「我刚取消的任务」在页面上继续显示 running。
 func (a *taskAPI) register(mux *http.ServeMux) {
@@ -183,12 +180,10 @@ const (
 	stopIntentAbandon
 )
 
-// cancel 记录取消意图（reason 缺省 = cancelled_by_user）。
 func (a *taskAPI) cancel(w http.ResponseWriter, r *http.Request) {
 	a.requestStop(w, r, stopIntentCancel)
 }
 
-// abandon 记录放弃意图（reason 缺省 = abandoned_by_user；与 cancel 同一套状态机）。
 func (a *taskAPI) abandon(w http.ResponseWriter, r *http.Request) {
 	a.requestStop(w, r, stopIntentAbandon)
 }
@@ -686,10 +681,17 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 	}
 
 	view := taskTraceView{
-		Events: make([]apiEnvelope, 0, len(rows)),
-		Tasks:  make([]apiEnvelope, 0, len(tasks)),
-		Pruned: make([]apiEnvelope, 0, len(rows)),
+		Events:              make([]apiEnvelope, 0, len(rows)),
+		Tasks:               make([]apiEnvelope, 0, len(tasks)),
+		Pruned:              make([]apiEnvelope, 0, len(rows)),
+		DeletedCapabilities: make([]deletedCapabilityDoc, 0, len(tasks)),
 	}
+	gone, err := a.traceDeletedCapabilities(r.Context(), ns, tasks)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	view.DeletedCapabilities = gone
 	summary := store.TraceSummary{Tasks: len(tasks), RouteEvents: make([]*store.Event, 0, len(rows))}
 	for _, e := range rows {
 		if e.Source == store.EventPruneSource {
@@ -708,6 +710,42 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 		view.Tasks = append(view.Tasks, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns), nil))
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// traceDeletedCapabilities 是 TraceView.deletedCapabilities 的唯一投影（#845）：tasks 钉住、
+// 但当前只剩软删行的能力身份（判据同 #551/#803：有真实执行事实才越过软删谓词）。
+func (a *taskAPI) traceDeletedCapabilities(ctx context.Context, namespaceID string, tasks []*store.Task) ([]deletedCapabilityDoc, error) {
+	out := make([]deletedCapabilityDoc, 0, len(tasks))
+	ids := make([]string, 0, len(tasks))
+	seen := make(map[string]struct{}, len(tasks))
+	for _, t := range tasks {
+		if t == nil || t.CapabilityID == "" {
+			continue
+		}
+		if _, ok := seen[t.CapabilityID]; ok {
+			continue
+		}
+		seen[t.CapabilityID] = struct{}{}
+		ids = append(ids, t.CapabilityID)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := a.d.DB.ListDeletedCapabilitiesByIDs(ctx, namespaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range rows {
+		out = append(out, deletedCapabilityDoc{Name: c.Name, Version: c.Version, DisplayName: c.DisplayName})
+	}
+	// 稳定序（name, version）：IN 查询的行序不承诺，前端与快照测试都不该依赖它。
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Version < out[j].Version
+	})
+	return out, nil
 }
 
 // ---------- GET /v1/console/events ----------
@@ -1360,16 +1398,24 @@ func taskEmissionItemOf(rec *store.EmitRecord) taskEmissionItem {
 	return item
 }
 
-// taskTraceView 是一条 trace 的全景读模型（§7.7）：三份事实各自成数组，恒 `[]` 不为 null。
+// taskTraceView 是一条 trace 的全景读模型（§7.7）：事实各自成数组，恒 `[]` 不为 null。
 type taskTraceView struct {
 	Events []apiEnvelope `json:"events"`
 	Tasks  []apiEnvelope `json:"tasks"`
 	Pruned []apiEnvelope `json:"pruned"`
+	// DeletedCapabilities 是 tasks 钉住、但当前只剩软删行的能力身份（#845）：只给历史图取名字。
+	DeletedCapabilities []deletedCapabilityDoc `json:"deletedCapabilities"`
+}
+
+// deletedCapabilityDoc 是「已软删但仍被历史任务引用」的能力身份（#845）；displayName 空 = 从未取名。
+type deletedCapabilityDoc struct {
+	Name        string `json:"name"`
+	Version     int    `json:"version"`
+	DisplayName string `json:"displayName,omitempty"`
 }
 
 // ---------- 小工具 ----------
 
-// taskPathID 取并校验路径里的任务 id。
 func taskPathID(r *http.Request) (string, error) {
 	id := strings.TrimSpace(r.PathValue("taskId"))
 	if id == "" {

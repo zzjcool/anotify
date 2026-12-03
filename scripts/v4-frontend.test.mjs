@@ -2475,7 +2475,7 @@ test("mock: edges / deployments 是只读投影（无 port/priority）；trace �
 	const trace = await req("/v1/namespaces/default/traces/trace_mock_t1");
 	assert.equal(trace.status, 200);
 	// TraceView 是读模型：api/events.yaml 明确没有 apiVersion/kind/metadata/traceUID 自述字段。
-	assert.deepEqual(Object.keys(trace.body).sort(), ["events", "pruned", "tasks"]);
+	assert.deepEqual(Object.keys(trace.body).sort(), ["deletedCapabilities", "events", "pruned", "tasks"]);
 	assert.ok(trace.body.tasks.length >= 5);
 	assert.ok(trace.body.events.length >= 3);
 	assert.equal(trace.body.pruned[0].reason, "param_schema");
@@ -2795,6 +2795,48 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 		view.setView(v);
 		assert.equal(view.getView(), v);
 	}
+});
+
+test("graphs: 已软删能力仍写原名 +（已删除）（#845），行被回收后退回「能力已删除」", () => {
+	const { sandbox } = loadMock({ graphs: true });
+	const G = sandbox.AnotifyGraphs;
+	const t = (k, d) => d || k;
+	const src = { metadata: { name: "deploy-hook" }, spec: { targets: [{ capability: "implement" }] } };
+	const topo = G.sourceTopology({ source: src, sources: [src], capabilities: [] });
+	const task = {
+		metadata: { name: "tsk_gone" },
+		spec: { capability: { name: "implement", version: 19 } },
+		status: { phase: "failed", startedAt: "2026-11-01T00:00:00Z", finishedAt: "2026-11-01T00:49:25Z" },
+	};
+	const host = sandbox.document.createElement("div");
+	G.taskChain(host, {
+		tasks: [task],
+		baseGraph: topo,
+		sourceLabel: "deploy-hook",
+		deletedCapabilities: [{ name: "implement", version: 19, displayName: "anotify 修复并提 PR" }],
+		t,
+	});
+	const node = host._graphSpec.nodes.find((n) => n.id === "implement");
+	assert.ok(node, "已软删的那一跳必须还在图上");
+	assert.equal(node.role, "unknown", "能力表里没有它 → 结构身份仍是 unknown");
+	assert.equal(node.label, "anotify 修复并提 PR（已删除）");
+	assert.match(node.sub, /failed/, "执行状态照旧");
+	assert.ok(!/不存在|已删除/.test(node.sub), "标题已经标了「已删除」，副标题不再重复一遍");
+
+	const host2 = sandbox.document.createElement("div");
+	G.taskChain(host2, { tasks: [task], baseGraph: topo, sourceLabel: "deploy-hook", t });
+	const fallback = host2._graphSpec.nodes.find((n) => n.id === "implement");
+	assert.equal(fallback.label, "implement");
+	assert.match(fallback.sub, /不存在/);
+
+	const host3 = sandbox.document.createElement("div");
+	G.taskChain(host3, {
+		tasks: [task],
+		deletedCapabilities: [{ name: "implement", version: 19 }],
+		t,
+	});
+	const bare = host3._graphSpec.nodes.find((n) => n.id === "tsk_gone");
+	assert.equal(bare.label, "implement@19（已删除）");
 });
 
 /* ================================================================== *

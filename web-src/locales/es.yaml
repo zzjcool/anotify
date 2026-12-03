@@ -2141,6 +2141,7 @@ trace:
   legend_ok: "Correcto"
   legend_bad: "Fallido"
   legend_pruned: "No ejecutado (configurado pero omitido esta vez)"
+  node_deleted: "{name} (eliminada)"
   graph_legend: "Leyenda"
   title: Traza
   subtitle: 'Una traza completa — qué la activó, qué ruta siguió y cuánto tardó cada tarea'

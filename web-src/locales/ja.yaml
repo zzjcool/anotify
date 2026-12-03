@@ -2141,6 +2141,7 @@ trace:
   legend_ok: "成功"
   legend_bad: "失敗"
   legend_pruned: "未実行（設定にあるが今回は通らなかった）"
+  node_deleted: "{name}（削除済み）"
   graph_legend: "凡例"
   title: トレース
   subtitle: '1 本のトレースの全体像 — 何が起点で、どの経路を通り、各タスクがどれだけかかったか'

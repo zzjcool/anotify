@@ -393,6 +393,7 @@
         const triggeredBy = sourceEventOf(doc);
         const result = graphs.taskChain(flow, {
           tasks: doc.tasks,
+          deletedCapabilities: doc.deletedCapabilities, // 已删能力仍写原名 +「已删除」（#845）
           // 底图 = 这个源在「源」页配置的静态拓扑。**没有它就没有触发器节点**，
           // 也没有"被剪枝的分支"——图上只剩执行过的那一条直线，而这页要回答的
           // 恰恰是"为什么另一条没走"（taskChain 的源码把 root 节点建在 base 分支里）。
