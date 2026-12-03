@@ -115,12 +115,15 @@ spec:
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
         head_sha=$(gh pr view "$pr" --repo "$repo" --json headRefOid -q .headRefOid 2>/dev/null || true)
-        if [ -n "$head_sha" ]; then
-          # fix 刚推完远端可能还没就绪（#598：invalid reference），显式取该 sha 并重试；SSH/网络抖动同理
+        fetch_origin() {
           _n=0
-          until git -C "$repo_dir" fetch --quiet origin "$head_sha" 2>/dev/null; do
+          until git -C "$repo_dir" fetch --quiet origin "$1" 2>/dev/null; do
             _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
           done
+        }
+        if [ -n "$head_sha" ]; then
+          # fix 刚推完远端可能还没就绪（#598：invalid reference），显式取该 sha 并重试
+          fetch_origin "$head_sha"
           git -C "$repo_dir" cat-file -e "$head_sha^{commit}" 2>/dev/null || head_sha=""
         fi
         git -C "$repo_dir" fetch --prune origin 2>/dev/null || true

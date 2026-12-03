@@ -540,22 +540,25 @@ func TestIssueFixEmitRetriesUnknownResult(t *testing.T) {
 	}
 }
 
-// TestIssueFixReviewFetchesHeadSHAWithRetry：review 用 PR 的 headRefOid 检出 worktree，fix 刚推完远端可能
-// 还没就绪（#598：invalid reference → 整跳 failed）。必须显式取该 sha 并重试，取不到再退回分支。
-func TestIssueFixReviewFetchesHeadSHAWithRetry(t *testing.T) {
+// TestIssueFixFetchesWithRetry：fetch 一次不成不能让整跳失败。#598/#626 的 fix 在波动时 `fetch --prune` 挂、
+// 远端分支明明在，worktree add 直接 invalid reference。四个脚本都必须显式取目标并重试，--prune 只做清理。
+func TestIssueFixFetchesWithRetry(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	n := 0
 	for _, c := range res.Capabilities {
-		if !strings.HasSuffix(c.Metadata.Name, "-review") {
+		if c.Metadata.Name == "anotify-record" {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
-		if !strings.Contains(body, `fetch --quiet origin "$head_sha"`) || !strings.Contains(body, `until git`) {
-			t.Fatalf("%s 没有对 head_sha 显式 fetch 并重试", c.Metadata.Name)
+		if !strings.Contains(body, "fetch_origin()") || !strings.Contains(body, "until git") {
+			t.Fatalf("%s 没有 fetch_origin() 重试", c.Metadata.Name)
 		}
-		add := strings.Index(body, `worktree add --detach "$wt" "$head_sha"`)
-		cat := strings.Index(body, `cat-file -e "$head_sha^{commit}"`)
-		if add < 0 || cat < 0 || cat > add {
-			t.Fatalf("%s 必须在 worktree add 之前确认 head_sha 可解析", c.Metadata.Name)
+		if strings.Contains(body, "fetch --prune origin\n") {
+			t.Fatalf("%s 的 fetch --prune 仍会让整跳失败", c.Metadata.Name)
 		}
+		n++
+	}
+	if n < 4 {
+		t.Fatalf("只检查了 %d 个能力，守卫会空转", n)
 	}
 }
