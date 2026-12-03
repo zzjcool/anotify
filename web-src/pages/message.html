@@ -445,7 +445,6 @@
       }
       return dl;
     }
-    /* 原始 JSON 一律进「查看原始」折叠（默认收起） */
     function rawFold(label, value) {
       const box = el("details", { class: "devf" });
       box.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") }), el("span", { class: "devf-hint", text: label })));
@@ -873,8 +872,9 @@
         controls.append(follow);
       }
       controls.addEventListener("submit", event => { event.preventDefault(); stopFollow(); loadLogs(); });
-      if (followSupported) choice.addEventListener("change", () => { stopFollow(); loadLogs(); });
+      if (followSupported) choice.addEventListener("change", () => { stopFollow(); syncFollowAvailability(); loadLogs(); });
       logs.append(controls, el("div", { id: "logs-status", class: "card-sub" }), el("div", { id: "logs-output" }));
+      syncFollowAvailability();
     }
     function logParts(at) { // ISO 拆成 [日期, HH:MM:SS.mmm]；解析不出来就原样放时钟位（不猜也不隐藏）
       const text = at == null ? "" : String(at);
@@ -921,6 +921,29 @@
         return "";
       }
     }
+    /* 快照不是实时读取：来源与时间写在状态行上，否则看起来像节点还在回话（#810 review）。 */
+    function snapshotNote(at) {
+      if (!at) return t("message.v4.logs_snapshot", "来自中枢尾部快照（节点档案不可用）");
+      return t("message.v4.logs_snapshot_at", "来自中枢尾部快照（写入于 {at}），不是实时读取")
+        .replace("{at}", A.fmt.absolute(at));
+    }
+    function logsStatusLine(doc) {
+      const parts = [t("message.v4.attempt") + " " + doc.attempt,
+        t(doc.truncated ? "message.v4.truncated" : "message.v4.complete")];
+      if (doc.snapshot) parts.push(snapshotNote(doc.snapshotAt));
+      return parts.join(" · ");
+    }
+    /* 「上一次执行」的 attempt 键只在节点侧，所以 previous 模式下禁用跟随（#810 review）。 */
+    function syncFollowAvailability() {
+      const button = followNode();
+      if (!button) return;
+      const previous = node("logs-previous") && node("logs-previous").value === "true";
+      button.disabled = previous;
+      button.setAttribute("aria-disabled", previous ? "true" : "false");
+      button.setAttribute("title", previous
+        ? t("message.v4.logs_follow_previous", "「上一次执行」不支持实时跟随：切回「当前」再跟随")
+        : "");
+    }
     /* 活跃任务的日志默认跟着（#810）；手动停过就不再自动开启。 */
     function maybeAutoFollow() {
       if (!followSupported || followStopped || followSource || !task) return;
@@ -955,8 +978,7 @@
         const doc = await api(nsPath("tasks", name) + "/logs?" + params);
         if (current !== revision || request !== logRequest) return;
         if (doc.taskId !== name || !Array.isArray(doc.lines) || typeof doc.truncated !== "boolean") throw new Error("malformed Task logs");
-        node("logs-status").textContent = t("message.v4.attempt") + " " + doc.attempt +
-          " · " + t(doc.truncated ? "message.v4.truncated" : "message.v4.complete");
+        node("logs-status").textContent = logsStatusLine(doc);
         output.replaceChildren();
         if (!doc.lines.length) output.append(el("p", { class: "card-sub", text: t("message.v4.logs_empty") }));
         else output.append(logLines(doc.lines, t("message.v4.logs")));
@@ -985,18 +1007,34 @@
         output.replaceChildren(inlineFailure(error, loadLogs));
       }
     }
-    /* #810：实时跟随（SSE）——逐秒重拉 /logs 会重传整段尾部并把新行推迟一个往返。 */
     const FOLLOW_MAX_LINES = 5000;
     const followSupported = typeof EventSource === "function";
     let followSource = null;
     let followLines = [];
     let followAttempt = 0;
     let followTruncated = false;
-    let followNote = "";
+    let followOrigin = "";  // 快照来源：一旦这些行来自快照，它就是这个**事实**，收尾不能覆盖
+    let followNote = "";    // 收尾提示（已结束 / 中断原因）
     let followStopped = false;
+    /* 只跟**当前** attempt：上一次执行的 attempt 键由节点侧定位，中枢拿不到
+       （跟随按钮在 previous 模式下禁用，见 syncFollowAvailability）。 */
     function currentAttempt() {
-      const wanted = node("logs-previous") && node("logs-previous").value === "true" ? 0 : task.attempt;
-      return typeof wanted === "number" && wanted > 0 ? wanted : 0;
+      return typeof task.attempt === "number" && task.attempt > 0 ? task.attempt : 0;
+    }
+    /* 封闭码 → 人话（#810 review）；未知码原样带上，排障需要它。 */
+    const FOLLOW_REASON_TEXT = {
+      node_offline: ["message.v4.logs_offline", "节点离线，读不到这次的日志档案"],
+      timeout: ["message.v4.logs_timeout", "节点没有在时限内回话"],
+      no_local_archive: ["message.v4.logs_expired", "日志档案已不可用"],
+      logs_unreadable: ["message.v4.logs_unreadable", "节点上的日志档案读不出来"],
+      internal: ["message.v4.logs_internal", "中枢内部错误，稍后再试"],
+    };
+    function followErrorText(reason) {
+      const hit = FOLLOW_REASON_TEXT[reason];
+      if (hit) return t(hit[0], hit[1]);
+      return reason
+        ? t("message.v4.logs_stream_failed", "日志流中断：{reason}").replace("{reason}", reason)
+        : t("message.v4.logs_stream_failed", "日志流中断：{reason}").replace("{reason}", "—");
     }
     function followNode() { return node("logs-follow"); }
     function paintFollow() {
@@ -1010,6 +1048,7 @@
       const parts = [t("message.v4.attempt") + " " + (followAttempt || "—"),
         t(followTruncated ? "message.v4.truncated" : "message.v4.complete")];
       if (followSource) parts.push(t("message.v4.logs_live", "实时跟随中"));
+      if (followOrigin) parts.push(followOrigin);
       if (followNote) parts.push(followNote);
       status.textContent = parts.join(" · ");
     }
@@ -1022,6 +1061,7 @@
       }
       if (followLines.length > FOLLOW_MAX_LINES) followLines = followLines.slice(-FOLLOW_MAX_LINES);
       if (typeof fact.truncated === "boolean") followTruncated = fact.truncated;
+      if (typeof fact.attempt === "number" && fact.attempt > 0) followAttempt = fact.attempt;
     }
     function stopFollow() {
       if (followSource) {
@@ -1041,6 +1081,7 @@
       followAttempt = typeof attempt === "number" ? attempt : 0;
       followLines = [];
       followTruncated = false;
+      followOrigin = "";
       followNote = "";
       const params = new URLSearchParams({ tailLines: "200" });
       if (followAttempt > 0) params.set("attempt", String(followAttempt));
@@ -1058,11 +1099,11 @@
         mergeFollow(fact);
         paintFollow();
       });
-      // 节点档案取不到但有尾段快照：行是真的，但不是这次实时读到的。
+      // 快照来源写独立字段：随后的 end 会加"已结束"，不能覆盖来源（#810 review）。
       source.addEventListener("snapshot", event => {
         const fact = JSON.parse(event.data);
         mergeFollow(fact);
-        followNote = t("message.v4.logs_snapshot", "来自中枢尾部快照（节点档案不可用）");
+        followOrigin = snapshotNote(fact.snapshotAt);
         paintFollow();
       });
       source.addEventListener("end", () => {
@@ -1074,13 +1115,12 @@
         if (!event || typeof event.data !== "string" || !event.data) return;
         let reason = "";
         try { reason = JSON.parse(event.data).reason || ""; } catch { reason = ""; }
+        /* 掉线/超时可恢复：已到达的行留在页面上，只把原因写进状态行（#810 review）。
+           但别再自动重连：节点离线时按刷新周期重开流就是重连风暴，等用户点按钮。 */
+        followStopped = true;
         stopFollow();
-        const box = node("logs-output");
-        if (box) box.replaceChildren(stateNode({
-          compact: true,
-          title: t("message.v4.logs_expired", "日志档案已不可用"),
-          desc: reason || t("message.v4.logs_not_archived_hint", "节点还在执行，或日志刚生成尚未归档；结束后再刷新。"),
-        }));
+        followNote = followErrorText(reason);
+        paintFollow();
       });
       paintFollow();
     }
@@ -1125,7 +1165,6 @@
           list.append(row);
         }
         if (!emissions.size) {
-          /* 没有 emit 就是没有：不写「没有保留的 emit 事实」。 */
           if (emissionsCard) emissionsCard.hidden = true;
         } else if (emissionsCard) {
           emissionsCard.hidden = false;

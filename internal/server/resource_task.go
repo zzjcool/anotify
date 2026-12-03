@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -42,10 +43,61 @@ import (
 // ---------- 路由 ----------
 
 // taskAPI 是 Task / Event / Trace / logs / emissions / console events 的路由集合。
-type taskAPI struct{ d *serverDeps }
+type taskAPI struct {
+	d *serverDeps
+	// streams 是在飞日志流的上限（#810 review）：没有它，N 个观看者就是 N 倍节点开销。
+	streams *logStreamGate
+}
 
 // newTaskAPI 绑定共享依赖。
-func newTaskAPI(d *serverDeps) *taskAPI { return &taskAPI{d: d} }
+func newTaskAPI(d *serverDeps) *taskAPI { return &taskAPI{d: d, streams: newLogStreamGate()} }
+
+// logStreamGate 限制同一条任务 / 整个进程同时打开的日志流数（超限回 429，不排队）。
+type logStreamGate struct {
+	mu      sync.Mutex
+	perTask map[string]int
+	total   int
+}
+
+const (
+	maxLogStreamsPerTask = 4  // 一条任务能同时被几条流跟随（4 = 几个标签页）
+	maxLogStreamsPerApp  = 64 // 整个中枢进程的并发上限
+)
+
+func newLogStreamGate() *logStreamGate {
+	return &logStreamGate{perTask: make(map[string]int)}
+}
+
+// acquire 登记一条流；false = 超限（调用方回 429，不建流）。
+func (g *logStreamGate) acquire(taskID string) bool {
+	if g == nil {
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.total >= maxLogStreamsPerApp || g.perTask[taskID] >= maxLogStreamsPerTask {
+		return false
+	}
+	g.total++
+	g.perTask[taskID]++
+	return true
+}
+
+func (g *logStreamGate) release(taskID string) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if n := g.perTask[taskID]; n > 1 {
+		g.perTask[taskID] = n - 1
+	} else {
+		delete(g.perTask, taskID)
+	}
+	if g.total > 0 {
+		g.total--
+	}
+}
 
 const (
 	// tasksPath 是命名空间内的任务集合根（`{ns}` 由 ServeMux 通配捕获）。
@@ -74,6 +126,8 @@ const (
 	// taskLogTailBudgetBytes 是尾段快照的字节上限（#810）。
 	taskLogTailBudgetBytes   = 32 << 10
 	taskLogLineOverheadBytes = 128
+	// logStreamReasonInternal 是流内兜底码：契约写小写 internal，不是信封的 InternalError。
+	logStreamReasonInternal = "internal"
 )
 
 // register 挂上本域的全部路由。
@@ -447,7 +501,7 @@ func (a *taskAPI) logs(w http.ResponseWriter, r *http.Request) {
 
 	// attempt=0 = 任务当前 attempt；previous=true 时由 hub 按 task_attempts 历史定位上一次执行
 	// （没有上一次 → LogsResult.Empty 的真空结果，不是错误）。
-	res, rerr := a.d.Hub.RequestLogs(r.Context(), ns, id, attempt, previous, tailLines, sinceSeconds, taskLogsTimeout)
+	res, rerr := a.d.Hub.RequestLogs(r.Context(), ns, id, attempt, previous, tailLines, sinceSeconds, 0, taskLogsTimeout)
 	if rerr != nil {
 		switch {
 		case errors.Is(rerr, store.ErrNotFound), errors.Is(rerr, store.ErrNamespaceNotFound):
@@ -505,7 +559,7 @@ func (a *taskAPI) logs(w http.ResponseWriter, r *http.Request) {
 		lines = []protocol.LogLine{}
 	}
 	if !previous && store.IsTerminalPhase(task.Phase) {
-		a.rememberLogTail(r.Context(), task, res.Frame.Attempt, lines, res.Frame.Truncated)
+		a.rememberLogTail(task, res.Frame.Attempt, lines, res.Frame.Truncated)
 	}
 	writeJSON(w, http.StatusOK, taskLogsDoc{
 		TaskID:    id,
@@ -529,17 +583,18 @@ func writeLogsGone(w http.ResponseWriter, taskID string) {
 		fmt.Sprintf("no local log archive for task %s", taskID)))
 }
 
-// 实时日志流（#810）：增量靠序号去重，节点协议不变。
+// 实时日志流（#810）：增量落到节点协议（logs_request.afterSequence）。
 
 type taskLogStreamEvent struct {
-	TaskID    string             `json:"taskId"`
-	Attempt   int                `json:"attempt"`
-	Lines     []protocol.LogLine `json:"lines,omitempty"`
-	Truncated bool               `json:"truncated,omitempty"`
-	Snapshot  bool               `json:"snapshot,omitempty"`
-	Phase     string             `json:"phase,omitempty"`
-	Reason    string             `json:"reason,omitempty"`
-	Message   string             `json:"message,omitempty"`
+	TaskID     string             `json:"taskId"`
+	Attempt    int                `json:"attempt"`
+	Lines      []protocol.LogLine `json:"lines,omitempty"`
+	Truncated  bool               `json:"truncated,omitempty"`
+	Snapshot   bool               `json:"snapshot,omitempty"`
+	SnapshotAt string             `json:"snapshotAt,omitempty"`
+	Phase      string             `json:"phase,omitempty"`
+	Reason     string             `json:"reason,omitempty"`
+	Message    string             `json:"message,omitempty"`
 }
 
 func (a *taskAPI) logsStream(w http.ResponseWriter, r *http.Request) {
@@ -604,6 +659,14 @@ func (a *taskAPI) logsStream(w http.ResponseWriter, r *http.Request) {
 			"streaming is not supported by this server path"))
 		return
 	}
+	if !a.streams.acquire(task.ID) {
+		w.Header().Set("Retry-After", "5")
+		writeAPIError(w, errStatus(http.StatusTooManyRequests, reasonTooManyRequests,
+			fmt.Sprintf("at most %d concurrent log streams per task (and %d per server); close one and retry",
+				maxLogStreamsPerTask, maxLogStreamsPerApp)))
+		return
+	}
+	defer a.streams.release(task.ID)
 
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -614,34 +677,62 @@ func (a *taskAPI) logsStream(w http.ResponseWriter, r *http.Request) {
 	a.runLogStream(r.Context(), w, flusher, task, attempt, afterSequence, tailLines)
 }
 
+// logFrame 是一帧节点事实：**实际读到的** attempt + 该 attempt 下的记录。
+type logFrame struct {
+	attempt   int
+	lines     []protocol.LogLine
+	truncated bool
+}
+
 func (a *taskAPI) runLogStream(ctx context.Context, w io.Writer, flusher http.Flusher,
 	task *store.Task, attempt, afterSequence, tailLines int) {
 	deadline := time.Now().Add(taskLogsStreamMaxDuration)
 	lastSeq := afterSequence
+	streamAttempt := attempt
 	emitted := 0
-	catchup := tailLines
+	first := true
 	lastWrite := time.Now()
+	// 尾段快照要的是「这次执行最后几十行」：增量帧只带新行，所以这里攒一份
+	// 最近的窗口——终态那一帧常常一行都没有（#810 review）。
+	var tail []protocol.LogLine
+	tailTruncated := false
 
 	for {
 		phase, perr := a.taskPhase(ctx, task)
 		if perr != nil {
 			return // 客户端断开 / 库已关
 		}
-		lines, truncated, rerr := a.pullLogFrame(ctx, task.NamespaceID, task.ID, attempt, catchup)
-		catchup = 0
+		// 只有首帧回看上下文（tailLines）；之后由节点侧的 afterSequence 只回增量。
+		catchup := 0
+		if first {
+			catchup = tailLines
+		}
+		frame, rerr := a.pullLogFrame(ctx, task.NamespaceID, task.ID, streamAttempt, lastSeq, catchup)
+		first = false
 		if rerr != nil {
-			if emitted == 0 && a.writeLogSnapshotEvent(ctx, w, flusher, task, attempt, rerr) {
+			if emitted == 0 && a.writeLogSnapshotEvent(ctx, w, flusher, task, streamAttempt, phase, afterSequence, rerr) {
 				return
 			}
 			a.writeStreamEvent(w, flusher, "error", taskLogStreamEvent{
-				TaskID: task.ID, Attempt: attempt,
+				TaskID: task.ID, Attempt: streamAttempt,
 				Reason: logStreamReason(rerr), Message: rerr.Error(),
 			})
 			return
 		}
-
-		fresh := make([]protocol.LogLine, 0, len(lines))
-		for _, line := range lines {
+		if frame.attempt > 0 && frame.attempt != streamAttempt {
+			if streamAttempt > 0 {
+				// 跟随的执行换了（重试到新 attempt）：序号按 attempt 重新从 1 开始，
+				// 混在一条流里只会让客户端看到"跳号"。以 end 收尾，客户端按新 attempt 重连。
+				a.writeStreamEvent(w, flusher, "end", taskLogStreamEvent{
+					TaskID: task.ID, Attempt: streamAttempt, Phase: phase,
+				})
+				return
+			}
+			// attempt 省略时只有节点知道真实执行：帧/end/快照都必须带它（0 = 假事实）。
+			streamAttempt = frame.attempt
+		}
+		fresh := make([]protocol.LogLine, 0, len(frame.lines))
+		for _, line := range frame.lines {
 			if line.Sequence > lastSeq {
 				fresh = append(fresh, line)
 			}
@@ -649,19 +740,23 @@ func (a *taskAPI) runLogStream(ctx context.Context, w io.Writer, flusher http.Fl
 		if len(fresh) > 0 {
 			lastSeq = fresh[len(fresh)-1].Sequence
 			emitted += len(fresh)
+			before := len(tail)
+			tail = append(tail, fresh...)
+			tail, _ = trimLogTail(tail, taskLogTailBudgetBytes)
+			tailTruncated = tailTruncated || frame.truncated || len(tail) < before
 			if !a.writeStreamEvent(w, flusher, "logs", taskLogStreamEvent{
-				TaskID: task.ID, Attempt: attempt, Lines: fresh, Truncated: truncated,
+				TaskID: task.ID, Attempt: streamAttempt, Lines: fresh, Truncated: frame.truncated,
 			}) {
 				return
 			}
 			lastWrite = time.Now()
 		}
 		if store.IsTerminalPhase(phase) {
-			if len(lines) > 0 {
-				a.rememberLogTail(context.WithoutCancel(ctx), task, attempt, lines, truncated)
+			if len(tail) > 0 {
+				a.rememberLogTail(task, streamAttempt, tail, tailTruncated)
 			}
 			a.writeStreamEvent(w, flusher, "end", taskLogStreamEvent{
-				TaskID: task.ID, Attempt: attempt, Phase: phase,
+				TaskID: task.ID, Attempt: streamAttempt, Phase: phase,
 			})
 			return
 		}
@@ -692,18 +787,22 @@ func (a *taskAPI) taskPhase(ctx context.Context, task *store.Task) (string, erro
 	return current.Phase, nil
 }
 
-func (a *taskAPI) pullLogFrame(ctx context.Context, ns, taskID string, attempt, tailLines int) ([]protocol.LogLine, bool, error) {
-	res, rerr := a.d.Hub.RequestLogs(ctx, ns, taskID, attempt, false, tailLines, 0, taskLogsTimeout)
+func (a *taskAPI) pullLogFrame(ctx context.Context, ns, taskID string, attempt, afterSequence, tailLines int) (*logFrame, error) {
+	res, rerr := a.d.Hub.RequestLogs(ctx, ns, taskID, attempt, false, tailLines, 0, afterSequence, taskLogsTimeout)
 	if rerr != nil {
-		return nil, false, rerr
+		return nil, rerr
 	}
 	if res == nil || res.Empty || res.Frame == nil {
-		return nil, false, ws.ErrNoAttempt
+		return nil, ws.ErrNoAttempt
 	}
 	if ferr := strings.TrimSpace(res.Frame.Error); ferr != "" {
-		return nil, false, &logStreamNodeError{Reason: ferr}
+		return nil, &logStreamNodeError{Reason: ferr}
 	}
-	return res.Frame.LogLines(), res.Frame.Truncated, nil
+	return &logFrame{
+		attempt:   res.Frame.Attempt,
+		lines:     res.Frame.LogLines(),
+		truncated: res.Frame.Truncated,
+	}, nil
 }
 
 type logStreamNodeError struct{ Reason string }
@@ -724,7 +823,7 @@ func logStreamReason(err error) string {
 	case errors.Is(err, ws.ErrLogsTimeout), errors.Is(err, context.DeadlineExceeded):
 		return protocol.ReasonTimeout
 	}
-	return reasonInternal
+	return logStreamReasonInternal
 }
 
 func (a *taskAPI) writeStreamEvent(w io.Writer, flusher http.Flusher, event string, payload taskLogStreamEvent) bool {
@@ -762,8 +861,9 @@ func (a *taskAPI) serveLogTailSnapshot(w http.ResponseWriter, r *http.Request, t
 	return true
 }
 
+// writeLogSnapshotEvent 推 snapshot 帧再 end；快照也遵守 afterSequence（续传点）。
 func (a *taskAPI) writeLogSnapshotEvent(ctx context.Context, w io.Writer, flusher http.Flusher,
-	task *store.Task, attempt int, cause error) bool {
+	task *store.Task, attempt int, phase string, afterSequence int, cause error) bool {
 	tailAttempt := attempt
 	if tailAttempt <= 0 {
 		tailAttempt = task.Attempt
@@ -775,18 +875,28 @@ func (a *taskAPI) writeLogSnapshotEvent(ctx context.Context, w io.Writer, flushe
 	if err != nil || tail == nil {
 		return false
 	}
+	lines := make([]protocol.LogLine, 0, len(tail.Lines))
+	for _, line := range tail.Lines {
+		if line.Sequence > afterSequence {
+			lines = append(lines, line)
+		}
+	}
 	if !a.writeStreamEvent(w, flusher, "snapshot", taskLogStreamEvent{
-		TaskID: task.ID, Attempt: tailAttempt, Lines: tail.Lines,
-		Truncated: tail.Truncated, Snapshot: true,
-		Reason: logStreamReason(cause),
+		TaskID: task.ID, Attempt: tailAttempt, Lines: lines,
+		Truncated: tail.Truncated || len(lines) < len(tail.Lines), Snapshot: true,
+		SnapshotAt: time.Unix(tail.StoredAt, 0).UTC().Format(time.RFC3339),
+		Reason:     logStreamReason(cause),
 	}) {
 		return true
 	}
-	a.writeStreamEvent(w, flusher, "end", taskLogStreamEvent{TaskID: task.ID, Attempt: tailAttempt})
+	a.writeStreamEvent(w, flusher, "end", taskLogStreamEvent{
+		TaskID: task.ID, Attempt: tailAttempt, Phase: phase,
+	})
 	return true
 }
 
-func (a *taskAPI) rememberLogTail(ctx context.Context, task *store.Task, attempt int, lines []protocol.LogLine, truncated bool) {
+// rememberLogTail 把一次**真实读到**的尾段交给后台写者（读路径不写库，#810 review）。
+func (a *taskAPI) rememberLogTail(task *store.Task, attempt int, lines []protocol.LogLine, truncated bool) {
 	if task == nil || attempt <= 0 || len(lines) == 0 {
 		return
 	}
@@ -798,13 +908,10 @@ func (a *taskAPI) rememberLogTail(ctx context.Context, task *store.Task, attempt
 	if task.NodeID != nil {
 		nodeID = *task.NodeID
 	}
-	if err := a.d.DB.SaveTaskLogTail(ctx, store.TaskLogTail{
+	a.d.submitLogTail(store.TaskLogTail{
 		TaskID: task.ID, Attempt: attempt, NodeID: nodeID,
 		Lines: tail, Truncated: truncated || len(tail) < len(lines), ByteSize: size,
-	}); err != nil {
-		a.d.logger().Warn("save task log tail failed",
-			"event", "task.logs.snapshot_failed", "task_id", task.ID, "attempt", attempt, "error", err)
-	}
+	})
 }
 
 func trimLogTail(lines []protocol.LogLine, budget int) ([]protocol.LogLine, int) {

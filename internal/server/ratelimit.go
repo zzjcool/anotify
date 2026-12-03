@@ -115,8 +115,6 @@ const (
 	defaultHookRatePerIPPerMin = 1200 // 每 IP 每分钟（20 RPS）
 )
 
-// configureHook 按配置重建 hooks 入口的两个限速器。
-//
 // 由 NewApp（mux 接线）在启动时调用一次，测试直接调用来摆布局部额度。
 // 传 <=0 表示**关闭该维度**（把对应包级变量置 nil，rateLimitedHook 会跳过它）——
 // 这是显式运维选择，所以打一条 WARN 让它在日志里留痕。
@@ -232,7 +230,6 @@ func (g *pollGuard) allow(sessionID string) bool {
 		}
 	}
 	g.last[sessionID] = now
-	// 惰性清理
 	if len(g.last) > 4096 {
 		for k, t := range g.last {
 			if now.Sub(t) > time.Minute {

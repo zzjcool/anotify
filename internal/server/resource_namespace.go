@@ -122,7 +122,6 @@ type retentionWrite struct {
 // namespaceAPI 是命名空间域的全部 handler。
 type namespaceAPI struct{ d *serverDeps }
 
-// newNamespaceAPI 构造命名空间域 handler。
 func newNamespaceAPI(d *serverDeps) *namespaceAPI { return &namespaceAPI{d: d} }
 
 // register 把命名空间域挂到 mux 上：全部会话保护 + no-store（动态 API 不缓存）。

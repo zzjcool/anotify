@@ -655,3 +655,66 @@ func TestLogRecorderFullWidthInvalidUTF8FragmentStaysReadable(t *testing.T) {
 		t.Fatalf("raw 必须逐字节保留：%d bytes err=%v", len(raw), err)
 	}
 }
+
+// TestReadLogsAfterSequenceReturnsOnlyNewRecords 钉 #810 review 7 的协议级增量：
+// afterSequence 之后只回新记录，且连续第二次读取走续读点（结果不变）。
+func TestReadLogsAfterSequenceReturnsOnlyNewRecords(t *testing.T) {
+	b := newArchive(t, "incremental", 1, nil)
+	w := b.rec2.Writer(protocol.LogStreamStdout)
+	for i := 0; i < 4; i++ {
+		if _, err := w.Write([]byte{'a' + byte(i), '\n'}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.close()
+
+	arch := readArchive(t, b.rec, LogQuery{AfterSequence: 2})
+	if len(arch.Lines) != 2 || arch.Lines[0].Sequence != 3 || arch.Lines[1].Sequence != 4 {
+		t.Fatalf("afterSequence=2 只该回序号 3、4，得到 %+v", arch.Lines)
+	}
+	if arch.Omitted || arch.Partial {
+		t.Fatalf("滤掉已发过的记录不是截断：%+v", arch)
+	}
+
+	// 第二次同一续读点：走 cursor（seek 到上次偏移），结果必须完全一致。
+	again := readArchive(t, b.rec, LogQuery{AfterSequence: 2})
+	if len(again.Lines) != 2 || again.Lines[0].Sequence != 3 || again.Lines[1].Sequence != 4 {
+		t.Fatalf("续读结果必须与完整扫描一致，得到 %+v", again.Lines)
+	}
+
+	// 越界续读点（比档案还新）必须是合法空，不是错误。
+	if empty := readArchive(t, b.rec, LogQuery{AfterSequence: 99}); len(empty.Lines) != 0 {
+		t.Fatalf("afterSequence 超过最后序号应是空数组，得到 %+v", empty.Lines)
+	}
+}
+
+// TestReadLogsAfterSequenceWithoutCursorStillValidates 钉续读点只是加速：
+// 没有 cursor（第一次读）时仍逐条校验完整性，损坏档案照旧 logs_unreadable。
+func TestReadLogsAfterSequenceWithoutCursorStillValidates(t *testing.T) {
+	b := newArchive(t, "incremental-broken", 1, nil)
+	w := b.rec2.Writer(protocol.LogStreamStdout)
+	for i := 0; i < 3; i++ {
+		if _, err := w.Write([]byte{'a' + byte(i), '\n'}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.close()
+
+	// 把一条早期记录改成非法 stream：即使客户端只关心 afterSequence=2，
+	// 完整扫描也必须报不可读（不能靠"用户不关心"吞掉损坏）。
+	path := filepath.Join(b.rec.Dir(), LogsDirName, LogIndexFileName)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读索引: %v", err)
+	}
+	broken := bytes.Replace(raw, []byte(`"stream":"stdout"`), []byte(`"stream":"bogus"`), 1)
+	if bytes.Equal(broken, raw) {
+		t.Fatal("没找到可改的记录（用例本身失效）")
+	}
+	if err := os.WriteFile(path, broken, 0o600); err != nil {
+		t.Fatalf("写坏索引: %v", err)
+	}
+	if _, _, err := b.rec.store.ReadLogs("incremental-broken", 1, LogQuery{AfterSequence: 2}); !errors.Is(err, ErrLogUnreadable) {
+		t.Fatalf("损坏记录必须 ErrLogUnreadable，实际 %v", err)
+	}
+}

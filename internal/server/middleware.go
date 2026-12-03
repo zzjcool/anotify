@@ -31,8 +31,6 @@ type statusWriter struct {
 	rlScope    string
 }
 
-// WriteHeader 记状态码并透传。
-//
 // 只认**第一次** WriteHeader：net/http 的语义就是「第一次赢」（后续会记一行
 // superfluous 并忽略），而旧实现无论第几次都覆盖 status，导致访问日志把
 // 「201 之后又写了个 500」的响应记成 500（响应体其实是 201）。
@@ -135,7 +133,6 @@ func accessLog(next http.Handler) http.Handler {
 			args = append(args, "user_id", uid)
 		}
 
-		// 健康检查降级为 DEBUG（避免探针刷屏）
 		if path == "/health" {
 			slog.Debug("request", args...)
 			return
@@ -325,8 +322,6 @@ func (w *gzipResponseWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// Flush 实现 http.Flusher。
-//
 // 语义要求"已经写的必须真的出去"：先把缓冲定局（不够阈值就明文发，绝不为了
 // 压缩比把流卡在缓冲区里），再冲 gzip 的压缩缓冲，最后冲底层连接。
 func (w *gzipResponseWriter) Flush() {

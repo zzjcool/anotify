@@ -26,7 +26,8 @@ type TaskLogTail struct {
 	StoredAt  int64
 }
 
-// SaveTaskLogTail 覆盖写一个 (task, attempt) 的尾段快照；同键重写幂等。
+// SaveTaskLogTail 覆盖写一个 (task, attempt) 的尾段快照；同键重写幂等，
+// 且**内容不变时保留原来的 StoredAt**（snapshotAt 说的是这些行有多旧，不是谁刚读过）。
 func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 	if tail.TaskID == "" || tail.Attempt <= 0 {
 		return fmt.Errorf("save task log tail: taskID/attempt required")
@@ -51,7 +52,14 @@ func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 		      lines = excluded.lines,
 		      truncated = excluded.truncated,
 		      byte_size = excluded.byte_size,
-		      stored_at = excluded.stored_at`,
+		      -- 内容没变就不推进 stored_at（#810 review）：终态任务每被读一次都会重写同一份
+		      -- 快照，每次都取 Now() 会让 snapshotAt 从「快照有多旧」漂成「最后一次打开页面」。
+		      stored_at = CASE
+		            WHEN task_log_tails.lines = excluded.lines
+		             AND task_log_tails.truncated = excluded.truncated
+		            THEN task_log_tails.stored_at
+		            ELSE excluded.stored_at
+		      END`,
 		tail.TaskID, tail.Attempt, tail.NodeID, string(raw), boolToInt(tail.Truncated), tail.ByteSize, storedAt)
 	if err != nil {
 		return fmt.Errorf("save task log tail %s/%d: %w", tail.TaskID, tail.Attempt, err)

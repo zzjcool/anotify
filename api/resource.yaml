@@ -2387,8 +2387,14 @@ paths:
         - `logs`：`afterSequence` 之后的增量行（首帧按 `tailLines` 回看一段上下文）。
         - `snapshot`：节点取不到档案（离线 / 过期）但中枢有尾段快照时，先推快照再 `end`；
           `snapshot:true` 明示这些行**不是**实时从节点读到的。
-        - `end`：任务已进入终态且没有更多行，连接随即关闭。
+        - `end`：没有更多行可推，连接随即关闭：任务已进入终态，或跟随的那次执行被新
+          attempt 取代（`phase` 是收尾时任务所在的相位，正常情况下就是终态）。
         - `error`：取不到日志（`reason` 用与 `GET …/logs` 相同的封闭码），连接随即关闭。
+
+        增量是**协议级**的：首帧之后中枢只按 `afterSequence`（= 已推过的最后序号）向节点要
+        新记录，节点的 `logs_request` 也据此跳过已读记录，不再每秒重拉整段档案。这份省下来
+        的开销是**每条流一份**：同一任务最多 4 条并发流、整个中枢最多 64 条，超限回 429
+        （`Retry-After`）。多个观看者不会合并成一条上游请求——想要更省就复用同一条流。
 
         注释帧 `: ping` 是空闲心跳，客户端应按 SSE 规范忽略。响应不走 gzip、不做小包
         缓冲：逐段推送一旦被攒批，实时性就没有了。
@@ -2425,6 +2431,7 @@ paths:
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
         '404': {$ref: '#/components/responses/Status404'}
+        '429': {$ref: '#/components/responses/Status429'}
         '500': {$ref: '#/components/responses/Status500'}
         '502': {$ref: '#/components/responses/Status502'}
 
@@ -5337,7 +5344,10 @@ components:
         snapshotAt:
           type: string
           format: date-time
-          description: "快照写入时刻（只在 `snapshot:true` 时出现）"
+          description: |
+            快照**内容的最后更新时刻**（只在 `snapshot:true` 时出现）。同一次执行的终态
+            读取会反复覆盖写同一份快照，内容没变就不推进这个时间——它回答的是「这些行
+            有多旧」，不是「最后一次有人打开页面」
     TaskLogStreamEvent:
       type: object
       description: |
@@ -5357,9 +5367,15 @@ components:
         snapshot:
           type: boolean
           description: "`true` = 这一帧来自中枢尾段快照，不是实时读取"
+        snapshotAt:
+          type: string
+          format: date-time
+          description: "快照内容的最后更新时刻（只在 `snapshot:true` 时出现，语义同 `TaskLogs.snapshotAt`）"
         phase:
           type: string
-          description: "`end` 事件里任务当时所在的（终态）相位"
+          description: |
+            `end` 事件里任务当时所在的相位。正常收尾是终态（succeeded / failed /
+            cancelled / abandoned）；跟随的 attempt 被新 attempt 取代时也可能是活跃相位。
         reason:
           type: string
           description: |

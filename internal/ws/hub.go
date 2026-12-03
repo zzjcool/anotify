@@ -845,8 +845,8 @@ type LogsResult struct {
 // RequestLogs 向执行过目标 attempt 的节点要一次日志回包。attempt>0 = 指定历史 attempt；
 // attempt==0 = 当前 attempt；previous=true 取「上一次执行」（没有 → Empty=true）。
 // 节点按 task_attempts 的历史 node 定位，不拿当前节点冒充另一次执行。
-// tailLines/sinceSeconds 是**节点侧**查询参数：中枢只转发，不拼 raw、不重编号、不二次过滤。
-func (h *Hub) RequestLogs(ctx context.Context, namespaceID, taskID string, attempt int, previous bool, tailLines, sinceSeconds int, timeout time.Duration) (*LogsResult, error) {
+// tailLines/sinceSeconds/afterSequence 是**节点侧**查询参数：中枢只转发，不拼 raw、不重编号、不二次过滤。
+func (h *Hub) RequestLogs(ctx context.Context, namespaceID, taskID string, attempt int, previous bool, tailLines, sinceSeconds, afterSequence int, timeout time.Duration) (*LogsResult, error) {
 	task, err := h.db.GetTask(ctx, namespaceID, taskID)
 	if err != nil {
 		return nil, err
@@ -898,7 +898,7 @@ func (h *Hub) RequestLogs(ctx context.Context, namespaceID, taskID string, attem
 	}()
 	if err := sess.Send(ctx, &protocol.LogsRequestFrame{
 		Type: protocol.FrameLogsRequest, TaskID: taskID, RequestID: requestID, Attempt: attempt,
-		TailLines: tailLines, SinceSeconds: sinceSeconds,
+		TailLines: tailLines, SinceSeconds: sinceSeconds, AfterSequence: afterSequence,
 	}); err != nil {
 		h.detachSessionOnWriteFailure(sess, err)
 		return nil, err

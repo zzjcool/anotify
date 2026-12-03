@@ -63,6 +63,48 @@ func TestTaskLogTailRoundTrip(t *testing.T) {
 	}
 }
 
+// TestTaskLogTailKeepsStoredAtWhenContentUnchanged 钉 snapshotAt 的语义（#810 review）：
+// 内容没变的重写不推进 StoredAt（否则每次打开终态任务都把「快照有多旧」清零）。
+func TestTaskLogTailKeepsStoredAtWhenContentUnchanged(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "log-tail-clock", 1)
+	node := v4Node(t, db, "log-tail-clock-node", 1)
+	task := v4Task(t, db, nsID, c, "tr_log_tail_clock", "")
+	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-"+task.ID)
+
+	lines := []protocol.LogLine{{Sequence: 1, Stream: protocol.LogStreamStdout, Text: "same", At: "2026-11-30T10:00:00Z"}}
+	save := func(at int64) {
+		t.Helper()
+		if err := db.SaveTaskLogTail(ctx, TaskLogTail{
+			TaskID: task.ID, Attempt: attempt, NodeID: node.ID, Lines: lines, ByteSize: 128, StoredAt: at,
+		}); err != nil {
+			t.Fatalf("save log tail: %v", err)
+		}
+	}
+
+	save(1795721842)
+	save(1795721999) // 同一份内容：StoredAt 保持第一次的值
+	got, err := db.GetTaskLogTail(ctx, task.ID, attempt)
+	if err != nil {
+		t.Fatalf("get log tail: %v", err)
+	}
+	if got.StoredAt != 1795721842 {
+		t.Fatalf("内容未变时 StoredAt 漂移到 %d，want 1795721842", got.StoredAt)
+	}
+
+	lines = append(lines, protocol.LogLine{Sequence: 2, Stream: protocol.LogStreamStdout, Text: "new", At: "2026-11-30T10:00:01Z"})
+	save(1795722000) // 内容变了：推进到这次写入时刻
+	got, err = db.GetTaskLogTail(ctx, task.ID, attempt)
+	if err != nil {
+		t.Fatalf("get log tail: %v", err)
+	}
+	if got.StoredAt != 1795722000 {
+		t.Fatalf("内容变化后 StoredAt = %d，want 1795722000", got.StoredAt)
+	}
+}
+
 // TestTaskLogTailMissingAndCascade 钉两条「不编造」：没有快照是 ErrNotFound（不是空列表），
 // 任务被保留期清掉后快照一起消失（不留孤儿）。
 func TestTaskLogTailMissingAndCascade(t *testing.T) {

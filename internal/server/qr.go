@@ -17,7 +17,6 @@ func renderQRASCII(url string) (string, error) {
 	}
 	bitmap := qr.Bitmap() // [][]bool，含 quiet zone（默认 4 模块边框）
 
-	// 把 quiet zone 裁剪到 2 模块（减小体积，仍可扫）。
 	bm := trimQuietZone(bitmap, 2)
 
 	rows := len(bm)
@@ -27,7 +26,6 @@ func renderQRASCII(url string) (string, error) {
 	cols := len(bm[0])
 
 	var b strings.Builder
-	// 每次处理两行模块，映射为一个字符行
 	for y := 0; y < rows; y += 2 {
 		for x := 0; x < cols; x++ {
 			top := bm[y][x]

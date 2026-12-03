@@ -104,3 +104,37 @@ func TestLogsAttemptDoesNotChangeOtherFrames(t *testing.T) {
 		t.Fatalf("帧总数必须仍是 23，实际 %d", got)
 	}
 }
+
+// TestLogsRequestAfterSequenceIncrement 钉 #810 review 7 的增量键：省略 = 0（从头），
+// 显式值原样往返，负数按非法请求拒绝（不归一化）。
+func TestLogsRequestAfterSequenceIncrement(t *testing.T) {
+	base := &LogsRequestFrame{Type: FrameLogsRequest, TaskID: "tsk_1", RequestID: "r1", AfterSequence: 0}
+	raw, err := Encode(base)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if strings.Contains(string(raw), "afterSequence") {
+		t.Fatalf("0 必须省略（0 = 从头）：%s", raw)
+	}
+
+	raw, err = Encode(&LogsRequestFrame{Type: FrameLogsRequest, TaskID: "tsk_1", RequestID: "r1", AfterSequence: 42})
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	decoded, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	req := decoded.(*LogsRequestFrame)
+	if req.AfterSequence != 42 {
+		t.Fatalf("afterSequence 往返丢了：%d", req.AfterSequence)
+	}
+	if err := ValidateLogsRequest(req); err != nil {
+		t.Fatalf("合法请求被拒：%v", err)
+	}
+
+	negative := &LogsRequestFrame{Type: FrameLogsRequest, TaskID: "tsk_1", RequestID: "r1", AfterSequence: -1}
+	if err := ValidateLogsRequest(negative); err == nil {
+		t.Fatal("负数 afterSequence 必须拒绝（不归一化成 0）")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -275,10 +276,7 @@ func TestTaskLogsTerminalWritesTailSnapshot(t *testing.T) {
 	if doc["snapshot"] != nil {
 		t.Fatalf("实时读到的响应不该带 snapshot：%v", doc["snapshot"])
 	}
-	tail, err := env.db.GetTaskLogTail(context.Background(), taskID, 1)
-	if err != nil {
-		t.Fatalf("终态任务应落下尾段快照: %v", err)
-	}
+	tail := env.waitLogTail(taskID, 1)
 	if len(tail.Lines) != 2 || tail.Lines[1].Text != "last words" {
 		t.Fatalf("快照行不对：%+v", tail.Lines)
 	}
@@ -334,5 +332,223 @@ func TestGzipJSONPassesServerSentEventsThrough(t *testing.T) {
 	}
 	if !rr.Flushed {
 		t.Fatal("SSE 必须真的冲出去（handler 的 Flush 没到连接上）")
+	}
+}
+
+// TestTaskLogStreamFramesCarryActualAttempt 钉 #810 review 1：attempt 省略时帧里必须是
+// **节点真实读到**的那次执行，尾段快照也按它落库。
+func TestTaskLogStreamFramesCarryActualAttempt(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 3, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 3, env.node.ID, env.node.Name)
+
+	lines := []protocol.LogLine{logLine(1, "only line")}
+	_ = replyLogsLoop(t, env,
+		func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+			frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 3}
+			frame.SetLogLines(lines)
+			return frame
+		},
+		func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+			frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 3}
+			frame.SetLogLines(lines)
+			return frame
+		},
+		func() {
+			if _, err := env.db.Exec(`UPDATE tasks SET phase = ? WHERE id = ?`, store.TaskSucceeded, taskID); err != nil {
+				t.Errorf("推进任务相位: %v", err)
+			}
+		})
+
+	resp, stop := sseServer(t, env.taskResEnv, env.taskPath(env.ns, taskID, "/logs/stream"))
+	defer stop()
+	frames := readSSE(t, resp, "end", "error")
+	if len(frames) < 2 {
+		t.Fatalf("至少要有一帧 logs 和一帧 end，得到 %+v", frames)
+	}
+	for _, frame := range frames {
+		if got := frame.Data["attempt"]; got != float64(3) {
+			t.Fatalf("%s 帧的 attempt = %v，want 3（必须是真实读到的执行，不是请求参数）", frame.Event, got)
+		}
+	}
+	if frames[0].Event != "logs" {
+		t.Fatalf("首帧应是 logs，得到 %+v", frames[0])
+	}
+	tail := env.waitLogTail(taskID, 3)
+	if len(tail.Lines) != 1 || tail.Lines[0].Text != "only line" {
+		t.Fatalf("按真实 attempt 落库的尾段快照不对：%+v", tail)
+	}
+}
+
+// TestTaskLogStreamSnapshotRespectsAfterSequence 钉 #810 review 2：快照兜底也遵守 afterSequence。
+func TestTaskLogStreamSnapshotRespectsAfterSequence(t *testing.T) {
+	env := newTaskResEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskFailed, attempt: 1, nodeName: "node-gone"})
+	env.insertAttempt(taskID, 1, "nd_logstream_seq", "node-gone")
+	if err := env.db.SaveTaskLogTail(context.Background(), store.TaskLogTail{
+		TaskID: taskID, Attempt: 1, NodeID: "nd_logstream_seq",
+		Lines: []protocol.LogLine{logLine(1, "a"), logLine(2, "b"), logLine(3, "c")}, ByteSize: 400, StoredAt: 1795721900,
+	}); err != nil {
+		t.Fatalf("seed log tail: %v", err)
+	}
+
+	resp, stop := sseServer(t, env, env.taskPath(env.ns, taskID, "/logs/stream")+"?attempt=1&afterSequence=2")
+	defer stop()
+	frames := readSSE(t, resp, "end", "error")
+	if len(frames) == 0 || frames[0].Event != "snapshot" {
+		t.Fatalf("应首帧 snapshot，得到 %+v", frames)
+	}
+	got := sseLines(t, frames[0])
+	if len(got) != 1 || got[0]["sequence"] != float64(3) {
+		t.Fatalf("afterSequence=2 的快照只该带第 3 行，得到 %+v", got)
+	}
+	if frames[0].Data["truncated"] != true {
+		t.Fatalf("滤掉已发过的行必须标 truncated：%+v", frames[0].Data)
+	}
+}
+
+// TestTaskLogStreamSnapshotEndCarriesPhase 钉 #810 review 9：快照兜底的 end 也要带 phase。
+func TestTaskLogStreamSnapshotEndCarriesPhase(t *testing.T) {
+	env := newTaskResEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskFailed, attempt: 1, nodeName: "node-gone"})
+	env.insertAttempt(taskID, 1, "nd_logstream_phase", "node-gone")
+	if err := env.db.SaveTaskLogTail(context.Background(), store.TaskLogTail{
+		TaskID: taskID, Attempt: 1, NodeID: "nd_logstream_phase",
+		Lines: []protocol.LogLine{logLine(1, "boom")}, ByteSize: 300, StoredAt: 1795721900,
+	}); err != nil {
+		t.Fatalf("seed log tail: %v", err)
+	}
+
+	resp, stop := sseServer(t, env, env.taskPath(env.ns, taskID, "/logs/stream"))
+	defer stop()
+	frames := readSSE(t, resp, "end", "error")
+	last := frames[len(frames)-1]
+	if last.Event != "end" {
+		t.Fatalf("末帧应是 end，得到 %+v", last)
+	}
+	if last.Data["phase"] != store.TaskFailed {
+		t.Fatalf("快照兜底的 end 必须带任务的真实相位，得到 %+v", last.Data)
+	}
+}
+
+// TestLogStreamReasonFallbackIsLowerInternal 钉 #810 review 9：流内兜底码是小写 internal。
+func TestLogStreamReasonFallbackIsLowerInternal(t *testing.T) {
+	if got := logStreamReason(errors.New("db is closed")); got != "internal" {
+		t.Fatalf("兜底 reason = %q，want internal", got)
+	}
+}
+
+// TestLogStreamGateCapsConcurrency 钉 #810 review 7 的并发上限（每条流一份指针开销）。
+func TestLogStreamGateCapsConcurrency(t *testing.T) {
+	gate := newLogStreamGate()
+	for i := 0; i < maxLogStreamsPerTask; i++ {
+		if !gate.acquire("tsk_cap") {
+			t.Fatalf("第 %d 条流不该被拒", i+1)
+		}
+	}
+	if gate.acquire("tsk_cap") {
+		t.Fatal("同一条任务超过 maxLogStreamsPerTask 必须被拒")
+	}
+	if !gate.acquire("tsk_other") {
+		t.Fatal("别的任务不该被同一条任务的流数拖住")
+	}
+	for i := 0; i < maxLogStreamsPerTask; i++ {
+		gate.release("tsk_cap")
+	}
+	if !gate.acquire("tsk_cap") {
+		t.Fatal("释放之后必须重新可建流")
+	}
+}
+
+// TestTaskLogStreamReturns429WhenTaskIsSaturated 钉超限时的 HTTP 形状：429 + Retry-After。
+func TestTaskLogStreamReturns429WhenTaskIsSaturated(t *testing.T) {
+	env := newTaskResEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 1, nodeName: "node-away"})
+	for i := 0; i < maxLogStreamsPerTask; i++ {
+		if !env.api.streams.acquire(taskID) {
+			t.Fatalf("预占第 %d 条流失败", i+1)
+		}
+	}
+	defer func() {
+		for i := 0; i < maxLogStreamsPerTask; i++ {
+			env.api.streams.release(taskID)
+		}
+	}()
+
+	rr := env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs/stream"), nil)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("超限必须回 429，得到 %d（%s）", rr.Code, rr.Body.String())
+	}
+	if rr.Header().Get("Retry-After") == "" {
+		t.Fatal("429 必须带 Retry-After")
+	}
+}
+
+// TestTaskLogsReadPathDoesNotEnqueueWithoutWriter 钉读路径不写库（#810 review 8）。
+func TestTaskLogsReadPathDoesNotEnqueueWithoutWriter(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskSucceeded, attempt: 1, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
+
+	_ = replyLogsLoop(t, env, func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+		frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 1}
+		frame.SetLogLines([]protocol.LogLine{logLine(1, "hi")})
+		return frame
+	}, nil, nil)
+
+	// 没有后台写者时不许退化成就地写库。
+	bare := &serverDeps{
+		DB: env.deps.DB, Hub: env.deps.Hub, Log: env.deps.Log,
+		Now: env.deps.Now, Session: env.deps.Session,
+	}
+	mux := http.NewServeMux()
+	newTaskAPI(bare).register(mux)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, env.taskPath(env.ns, taskID, "/logs"), nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET logs = %d（%s）", rr.Code, rr.Body.String())
+	}
+	if _, err := env.db.GetTaskLogTail(context.Background(), taskID, 1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有写者时读路径不得写快照，实际 err=%v", err)
+	}
+}
+
+// TestTaskLogStreamTailSnapshotSurvivesEmptyTerminalPoll 钉 #810 review 1 的另一半：
+// 协议级增量之后终态那一帧常常没有新行，尾段快照仍必须由已推过的行落下来。
+func TestTaskLogStreamTailSnapshotSurvivesEmptyTerminalPoll(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 1, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
+
+	lines := []protocol.LogLine{logLine(1, "first"), logLine(2, "last words")}
+	// 节点遵守 afterSequence：第二批请求一行都不回（模拟「终态前已经推完」）。
+	_ = replyLogsLoop(t, env,
+		func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+			frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 1}
+			frame.SetLogLines(lines)
+			return frame
+		},
+		func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+			frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 1}
+			if req.AfterSequence == 0 {
+				frame.SetLogLines(lines)
+			} else {
+				frame.SetLogLines(nil)
+			}
+			return frame
+		},
+		func() {
+			if _, err := env.db.Exec(`UPDATE tasks SET phase = ? WHERE id = ?`, store.TaskSucceeded, taskID); err != nil {
+				t.Errorf("推进任务相位: %v", err)
+			}
+		})
+
+	resp, stop := sseServer(t, env.taskResEnv, env.taskPath(env.ns, taskID, "/logs/stream"))
+	defer stop()
+	readSSE(t, resp, "end", "error")
+
+	tail := env.waitLogTail(taskID, 1)
+	if len(tail.Lines) != 2 || tail.Lines[1].Text != "last words" {
+		t.Fatalf("终态没有新行时也必须落下已推过的尾段，得到 %+v", tail.Lines)
 	}
 }
