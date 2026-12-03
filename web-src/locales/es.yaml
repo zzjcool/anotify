@@ -225,7 +225,7 @@ index:
   loading: Cargando estadísticas de eventos…
   recovery_lost:
     title: Aún no guardaste tus códigos de recuperación
-    body: El texto plano de los códigos se muestra una sola vez y este navegador no tiene registro de que los guardaras. Si los regeneras, los anteriores dejan de funcionar de inmediato.
+    body: El texto plano de los códigos se muestra una sola vez y este navegador no tiene registro de que los guardaras. Si ya los habías generado antes, regenerarlos invalida los anteriores de inmediato.
     action: Regenerar ahora
     ack: Ya los guardé
   kpi:

@@ -737,6 +737,16 @@ async function main() {
 		() => document.querySelectorAll("#codes-grid .code-row").length,
 	);
 	H.eq("恢复码一次展示 8 个", signupCodeCount, 8);
+	// #715：确认位只能在用户勾选并点「继续」时写；弹层出现本身不是确认。
+	// 把 ack 挪到 showCodesPanel 开头（= 打开弹层即确认）的变异就靠这条抓。
+	H.eq(
+		"#715 弹层已出现但还没勾选 → 本机没有确认位",
+		await page.evaluate(
+			(name) => window.Anotify.recoveryAcked(name),
+			signupUser,
+		),
+		false,
+	);
 	// #381：恢复码弹窗加了「我已保存」硬门禁 —— 未勾选时 #codes-continue 真的是 disabled
 	// （置灰 + 点不动），所以这里先勾上。断言不删，只补上新的必经交互。
 	H.check(

@@ -51,7 +51,13 @@ async function recoveryLoginOnPage(page, base, { username, code, loginPath }) {
 async function main() {
 	H.startTimer();
 	console.log("=== SUITE: recovery_next（#32 恢复码登录 ?next= / 默认跳转）===");
-	server = await H.startServer({ suiteName: SUITE, rpId: RP });
+	// #715 的块要真的走一遍注册 UI（注册后不勾选就离开），所以放开注册入口；
+	// 其它块只用 H.seed 直接造数，注册策略对它们没有影响。
+	server = await H.startServer({
+		suiteName: SUITE,
+		rpId: RP,
+		extraEnv: { ANOTIFY_REGISTRATION: "open" },
+	});
 	browser = await chromium.launch({
 		channel: "chrome",
 		headless: true,
@@ -323,19 +329,53 @@ async function main() {
 	}
 
 	// ---------- 5. #715 明文可能已丢：首次进工作台要提醒重新生成 ----------
-	console.log("--- #715 未确认保存 → 首页提醒（不勾选就离开 / 换了设备）---");
+	console.log("--- #715 注册后不勾选就离开 → 下次进首页提醒 ---");
 	{
 		const ctx = await browser.newContext();
 		await H.mockExternalCdn(ctx);
-		await ctx.addCookies([
-			{
-				name: "anotify_session",
-				value: seeded.session,
-				domain: new URL(server.base).hostname,
-				path: "/",
-				httpOnly: true,
-			},
-		]);
+		// issue #715 第三条的形态：真注册一遍拿到明文、**不勾选**「我已保存」、直接关掉页面。
+		// 用真注册而不是「新 context + 播种会话」：后者绕过了 showCodesPanel 与「勾选才能继续」的校验，
+		// 打开弹层就写确认位的变异它照样全绿。
+		const lostUser = "rec_lost_" + Date.now();
+		const signupPage = await ctx.newPage();
+		await signupPage.goto(server.base + "/login.html", {
+			waitUntil: "load",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(signupPage, "login");
+		await signupPage.click("#tab-signup");
+		await signupPage.waitForSelector("#signup-panel:not(.hidden)", {
+			timeout: 5000,
+		});
+		await signupPage.fill("#new-username", lostUser);
+		await signupPage.click("#password-signup-toggle");
+		await signupPage.waitForSelector("#password-signup-panel:not(.hidden)", {
+			timeout: 5000,
+		});
+		await signupPage.fill("#signup-password", "Signup!Passw0rd");
+		await signupPage.fill("#signup-password-confirm", "Signup!Passw0rd");
+		await signupPage.click("#password-signup-btn");
+		const modalUp = await signupPage
+			.waitForSelector("#codes-modal:not(.hidden)", { timeout: 15000 })
+			.then(() => true)
+			.catch(() => false);
+		H.check("#715 注册后拿到恢复码弹层", modalUp);
+		const notAcked = await signupPage.evaluate(
+			(name) => ({
+				acked: window.Anotify.recoveryAcked(name),
+				checked: !!document.getElementById("codes-saved-ack")?.checked,
+				continueDisabled: !!document.getElementById("codes-continue")?.disabled,
+			}),
+			lostUser,
+		);
+		H.check(
+			"#715 弹层出现 ≠ 已确认保存：没勾选就没有确认位",
+			!notAcked.acked && !notAcked.checked && notAcked.continueDisabled,
+			JSON.stringify(notAcked),
+		);
+		// 硬关页 = 用户直接杀浏览器 / 关标签页：beforeunload 拦不住，确认位也不该被写上。
+		await signupPage.close();
+
 		const page = await ctx.newPage();
 		await page.goto(server.base + "/index.html", {
 			waitUntil: "domcontentloaded",
@@ -344,6 +384,14 @@ async function main() {
 		await H.waitForAppReady(page, "workspace", {
 			dataAnchor: "#sidebar-username",
 		});
+		H.eq(
+			"#715 不勾选就离开 → 本机仍没有确认位",
+			await page.evaluate(
+				(name) => window.Anotify.recoveryAcked(name),
+				lostUser,
+			),
+			false,
+		);
 		await page.waitForSelector("#recovery-lost:not(.hidden)", {
 			timeout: 10000,
 		});
@@ -425,7 +473,7 @@ async function main() {
 					?.classList.contains("hidden"),
 				acked: window.Anotify.recoveryAcked(name),
 			}),
-			username,
+			lostUser,
 		);
 		H.check(
 			"#715 点「我已保存」后刷新不再提醒",

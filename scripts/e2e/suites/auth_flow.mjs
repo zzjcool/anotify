@@ -295,6 +295,15 @@ async function firstRunCase() {
 	H.check("首跑：恢复码弹窗有「我已保存」勾选", beforeAck.hasAck);
 	H.eq("首跑：勾选默认未选中", beforeAck.checked, false);
 	H.eq("首跑：未勾选时「继续」禁用", beforeAck.disabled, true);
+	// #715：Passkey 注册路径同样只在勾选后写确认位（showCodesPanel 的 codeOwner 不能漏传）。
+	H.eq(
+		"#715 Passkey 注册：弹层出现但未勾选 → 本机没有确认位",
+		await page.evaluate(
+			(name) => window.Anotify.recoveryAcked(name),
+			firstUser,
+		),
+		false,
+	);
 
 	await page.keyboard.press("Escape"); // #581：未勾选时 Esc 不许关掉恢复码弹层
 	const codesAfterEsc = await H.observeCodesModal(page);
@@ -348,6 +357,14 @@ async function firstRunCase() {
 			location.pathname === "/" || location.pathname.endsWith("/index.html"),
 		null,
 		{ timeout: 15000 },
+	);
+	H.eq(
+		"#715 Passkey 注册：勾选并继续后写入本账号的确认位",
+		await page.evaluate(
+			(name) => window.Anotify.recoveryAcked(name),
+			firstUser,
+		),
+		true,
 	);
 	await page.waitForSelector("#fe-steps .fe-step", { timeout: 10000 });
 	// 三步状态是异步算出来的（三个列表接口）：等渲染真的落地，不读模板初始态。

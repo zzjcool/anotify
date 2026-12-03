@@ -1228,6 +1228,7 @@
     function showRecoveryNudge(me) {
       const box = document.getElementById("recovery-lost");
       if (!box || !me || !me.username) return;
+      if (window.MockApi) return; // #715：mock 预览的用户永远是 demo、不会有确认位，别让假数据挂一条真告警
       if (window.Anotify.recoveryAcked(me.username)) return;
       box.classList.remove("hidden");
       const ack = document.getElementById("recovery-lost-ack");

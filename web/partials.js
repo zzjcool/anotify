@@ -940,6 +940,7 @@
 			"aria-orientation": "vertical",
 		});
 
+		// 一条可选项。lead 固定是 #：侧栏只有命名空间这一个维度，不再有组织头像那种第二种 lead。
 		const item = (ns) => {
 			const checked = ns.name === nsId;
 			const b = el(
