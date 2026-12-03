@@ -8,7 +8,7 @@ metadata:
 spec:
   concurrency:
     locks:
-      - name: 'repo:$(vars.REPO_DIR)'
+      - name: 'issue:$(vars.REPO_DIR):$(params.issue)'
   params:
     type: object
     required: [repo, issue]

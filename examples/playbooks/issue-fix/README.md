@@ -103,6 +103,9 @@ fix        {"ok": true|false, "reason": "..."}
 | `awk` | 只有 `record` 用：把 `record.json` 的自由文本转义成合法 JSON（POSIX 自带；缺了会在预检 `missing_requirement`） |
 | 节点变量 `REPO_DIR` 指到的检出（见下节） | agent 在里面改；脚本 `cd` 进去，不自己 clone |
 | 模型凭据（pi 自己的配置） | 否则 agent 起不来，`agent.log` 里会有真原因 |
+| `anode path` 里有 `git`/`gh`/`jq`/`pi` 所在目录 | `requires.commands` 探测与任务 PATH 都取**节点启动快照**（`/etc/anode/install.json`），不从服务用户的 shell 继承。装了 go 却 `command not found` 就是这里漏了：`anode path add <dir>` |
+| `git` 走 HTTPS | `gh auth setup-git` + `git config --global url."https://github.com/".insteadOf "git@github.com:"`。`gh` 走 HTTPS、`git` 走 SSH 22，网络抖动时两者表现不一致（#866）；统一到 HTTPS 后凭据复用 `gh` 的 token |
+| pi 的重试窗口够长 | `~/.pi/agent/settings.json` 的 `retry.maxRetries` 默认 3（共 14 秒）：到模型服务商的链路抖 1–3 分钟时整跳必败，只能 `rerun`。建议 `{"maxRetries":10,"baseDelayMs":5000,"maxAgentDelayMs":60000}`（约 5 分钟），大部分抖动在一跳内消化 |
 
 ## 每台节点自己配 `REPO_DIR`
 

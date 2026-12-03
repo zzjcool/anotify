@@ -187,8 +187,8 @@ func TestIssueFixAgentLogIsBounded(t *testing.T) {
 }
 
 // TestIssueFixCapabilitiesLockTheRepo pins 例包真的用上 concurrency.locks（#808 的现场）：
-// 四个能力名不同却共享同一个 REPO_DIR，不声明同名锁的话这条链合并后默认仍会同机
-// 并发 reset/checkout 同一个仓库（锁是 opt-in 的，只能由包声明）。
+// 能力名不同却共享同一个 REPO_DIR，不声明同名锁的话同机并发会动同一个分支（锁是 opt-in 的，
+// 只能由包声明）。锁名带 issue：不同 issue 各在 mktemp worktree 里，只共享 fetch，可以并行（#625）。
 func TestIssueFixCapabilitiesLockTheRepo(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	wantMode := []struct {
@@ -213,11 +213,11 @@ func TestIssueFixCapabilitiesLockTheRepo(t *testing.T) {
 			if len(locks) != 1 {
 				t.Fatalf("%s 必须只声明一把仓库锁，实际 %+v", c.Metadata.Name, locks)
 			}
-			if locks[0].Name != "repo:$(vars.REPO_DIR)" || locks[0].Mode != g.mode {
-				t.Fatalf("%s 的锁必须是 repo:$(vars.REPO_DIR) mode=%s，实际 %+v",
+			if locks[0].Name != "issue:$(vars.REPO_DIR):$(params.issue)" || locks[0].Mode != g.mode {
+				t.Fatalf("%s 的锁必须是 issue:$(vars.REPO_DIR):$(params.issue) mode=%s，实际 %+v",
 					c.Metadata.Name, g.mode, locks[0])
 			}
-			if got := artifact.ResolveLocks(locks, vars, nil); got[0].Name != "repo:/srv/repo" {
+			if got := artifact.ResolveLocksForTask(locks, vars, nil, json.RawMessage(`{"issue":7}`)); got[0].Name != "issue:/srv/repo:7" {
 				t.Fatalf("%s 的锁展开成 %q，与其它能力的资源名不同（互斥失效）",
 					c.Metadata.Name, got[0].Name)
 			}
@@ -563,5 +563,27 @@ func TestIssueFixFetchesWithRetry(t *testing.T) {
 	}
 	if n < 4 {
 		t.Fatalf("只检查了 %d 个能力，守卫会空转", n)
+	}
+}
+
+// TestIssueFixLockIsPerIssue：锁的本意是「同一 issue 的 review/fix 别同时动同一分支」，不是整个仓库一把。
+// 写成 repo:REPO_DIR 时 12 核节点同一时刻只跑 1 跳，3 条链并行时第 3 条 pending 45 分钟并触发背压（#625）。
+// 每跳都在自己的 mktemp worktree 里，跨 issue 只共享 fetch 与 refs/remotes，git 本身允许并发。
+func TestIssueFixLockIsPerIssue(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	n := 0
+	for _, c := range res.Capabilities {
+		for _, l := range c.Spec.Concurrency.Locks {
+			if l.Name == "repo:$(vars.REPO_DIR)" {
+				t.Fatalf("%s 的锁是整仓库一把：跨 issue 并行被卡死", c.Metadata.Name)
+			}
+			if !strings.Contains(l.Name, "$(params.issue)") {
+				t.Fatalf("%s 的锁 %q 不含 issue：review/fix 会同时动同一分支", c.Metadata.Name, l.Name)
+			}
+			n++
+		}
+	}
+	if n < 4 {
+		t.Fatalf("只检查了 %d 把锁，守卫会空转", n)
 	}
 }
