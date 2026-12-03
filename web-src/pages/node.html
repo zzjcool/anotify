@@ -176,6 +176,15 @@
   const make = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const msg = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
   const errorText = e => e.status === 409 && e.reason === 'resource_version_conflict' ? t('stale') : t('error') + ': ' + (e.reason || '') + ' ' + e.message;
+  /* #626：动作失败的句子只写人话 —— 已知原因（升级码 / 版本冲突）翻成四语言，未知给一句通用失败；
+     原始 reason 落在 data-reason 上供排障，不拼进给用户读的那句话。 */
+  const REASON_KEYS = ['need_root', 'bad_sha', 'download_failed', 'not_supported', 'drain_unconfirmed'];
+  const reasonText = e => {
+    const reason = String((e && e.reason) || '');
+    if (reason === 'resource_version_conflict') return t('stale');
+    if (REASON_KEYS.includes(reason)) return A.upgradeErrorText(reason);
+    return t('failed_unknown');
+  };
   const write = (url, body, method = 'PUT') => A.api(url, { method, body: JSON.stringify(body) });
 
   /* #476：varsRows = 服务端事实折成的行；varsEditing = 正在编辑的那一行；varsDirty = 有未保存改动。 */
@@ -702,7 +711,8 @@
     }
   }
   /* #626：「不可撤销」只留给删除与轮换；「已是最新」要问过一次中枢才知道。 */
-  let latestTarget = '', upgrading = '', actionBusy = false, actionTimers = [];
+  let latestTarget = '', upgrading = '', actionBusy = false, actionTimers = [], upgradeTimer = 0;
+  const UPGRADE_WAIT_MS = 120000;
   const occupantCount = () => (n.instances || []).filter(inst => inst.occupancy === 'occupied').length;
   function actionState(text, opts = {}) {
     for (const timer of actionTimers) clearTimeout(timer);
@@ -710,6 +720,7 @@
     const host = $('node-action-state');
     host.textContent = text;
     host.dataset.state = text ? String(opts.key || '') : '';
+    host.dataset.reason = text && opts.reason ? String(opts.reason) : '';
     host.classList.toggle('is-error', !!opts.error);
     host.classList.remove('is-fading');
     if (text && opts.retry) {
@@ -718,64 +729,30 @@
     }
     if (text && !opts.error) {
       actionTimers.push(setTimeout(() => host.classList.add('is-fading'), 2600));
-      actionTimers.push(setTimeout(() => { host.textContent = ''; host.classList.remove('is-fading'); }, 3100));
+      /* #626：淡出时连同 data-state / data-reason 一起清 —— 只清文本会让「曾到过该状态」和
+         「还在显示」在 DOM 上长得一样，e2e 的断言就能用一个过期的钩子冒充现状。 */
+      actionTimers.push(setTimeout(() => {
+        host.textContent = '';
+        host.dataset.state = '';
+        host.dataset.reason = '';
+        host.classList.remove('is-fading', 'is-error');
+      }, 3100));
     }
   }
-  function actionMenu(items) {
-    const wrap = make('div', 'act-menu'), trigger = make('button', 'btn btn-ghost btn-sm act-more', '⋯');
-    trigger.type = 'button'; trigger.setAttribute('aria-haspopup', 'menu'); trigger.setAttribute('aria-expanded', 'false');
-    trigger.setAttribute('aria-label', t('more'));
-    const menu = make('div', 'menu hidden'); menu.setAttribute('role', 'menu');
-    let open = false;
-    const close = () => {
-      open = false; menu.classList.add('hidden'); trigger.setAttribute('aria-expanded', 'false');
-    };
-    const place = () => {
-      if (typeof trigger.getBoundingClientRect !== 'function' || typeof menu.getBoundingClientRect !== 'function') return;
-      menu.style.left = ''; menu.style.top = '';
-      const box = trigger.getBoundingClientRect(), w = menu.offsetWidth || 0, h = menu.offsetHeight || 0, gap = 8, pad = 8;
-      const left = Math.min(Math.max(pad, box.right - w), Math.max(pad, innerWidth - pad - w));
-      let top = box.bottom + gap;
-      if (top + h > innerHeight - pad && box.top - gap - h >= pad) top = box.top - gap - h;
-      top = Math.min(Math.max(pad, top), Math.max(pad, innerHeight - pad - h));
-      menu.style.left = left + 'px'; menu.style.top = top + 'px';
-    };
-    trigger.onclick = () => {
-      open = !open;
-      menu.classList.toggle('hidden', !open);
-      trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if (open) place();
-    };
-    for (const item of items) {
-      const button = make('button', 'menu-item act-item' + (item.danger ? ' act-danger' : ''), item.label);
-      button.type = 'button'; button.setAttribute('role', 'menuitem');
-      if (item.id) button.setAttribute('id', item.id);
-      if (item.act) button.dataset.act = item.act;
-      button.onclick = () => { close(); item.run(); };
-      menu.append(button);
-    }
-    wrap.append(trigger, menu);
-    wrap.__close = close;
-    return wrap;
+  /* #626：「升级中…」必须有出口 —— 节点不回来/升级失败时，这个事实条不能挂到会话结束。 */
+  function armUpgradeWait() {
+    clearTimeout(upgradeTimer);
+    upgradeTimer = setTimeout(() => {
+      if (!upgrading || !n || n.agentVersion === upgrading) return;
+      upgrading = '';
+      renderFacts();
+      actionState(t('upgrade_timeout'), { key: 'upgrade_timeout', error: true, retry: upgradeNode });
+    }, UPGRADE_WAIT_MS);
   }
-  document.addEventListener('click', event => {
-    for (const menu of document.querySelectorAll('.act-menu .menu:not(.hidden)')) {
-      const wrap = menu.parentElement;
-      if (wrap && typeof wrap.__close === 'function' && !wrap.contains(event.target)) wrap.__close();
-    }
-  });
-  document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
-    for (const menu of document.querySelectorAll('.act-menu .menu:not(.hidden)')) {
-      const wrap = menu.parentElement, trigger = wrap && wrap.querySelector('.act-more');
-      if (wrap && typeof wrap.__close === 'function') wrap.__close();
-      if (trigger) trigger.focus();
-    }
-  });
   function renderMore() {
-    $('node-more-host').replaceChildren(actionMenu([
-      { id: 'node-rotate', act: 'rotate', label: t('rotate'), run: rotateNode },
-      { id: 'node-delete', act: 'delete', label: t('delete'), danger: true, run: deleteNode },
+    $('node-more-host').replaceChildren(A.actionMenu([
+      { id: 'node-rotate', act: 'rotate', label: t('rotate'), run: () => rotateNode() },
+      { id: 'node-delete', act: 'delete', label: t('delete'), danger: true, run: () => deleteNode() },
     ]));
   }
   function renderActions() {
@@ -786,13 +763,12 @@
     drain.disabled = actionBusy;
     resume.disabled = actionBusy || !online;
     resume.title = online ? '' : t('resume_offline_hint').replace('{name}', n.name);
-    if (upgrading && n.agentVersion === upgrading) upgrading = '';
+    if (upgrading && n.agentVersion === upgrading) { upgrading = ''; clearTimeout(upgradeTimer); }
     const latest = !!latestTarget && latestTarget === n.agentVersion;
     upgrade.textContent = latest ? t('upgrade_latest') : t('upgrade');
     upgrade.disabled = actionBusy || !online || latest;
     upgrade.title = latest ? t('latest_hint').replace('{version}', latestTarget)
       : online ? '' : t('upgrade_offline_hint').replace('{name}', n.name);
-    renderMore();
   }
   function setBusy(busy) { actionBusy = busy; renderActions(); }
   async function drainNode() {
@@ -803,7 +779,7 @@
       await write(path + '/drain', {}, 'POST');
       await loadFacts();
       actionState((busy ? t('drain_done_busy').replace('{n}', String(busy)) : t('drain_done')).replace('{name}', name), { key: busy ? 'drain_done_busy' : 'drain_done' });
-    } catch (e) { actionState(t('drain_failed').replace('{error}', errorText(e)), { key: 'drain_failed', error: true, retry: drainNode }); }
+    } catch (e) { actionState(t('drain_failed').replace('{error}', reasonText(e)), { key: 'drain_failed', error: true, reason: e && e.reason, retry: drainNode }); }
     finally { setBusy(false); }
   }
   async function resumeNode() {
@@ -814,9 +790,10 @@
       await loadFacts();
       actionState(t('resume_done').replace('{name}', name), { key: 'resume_done' });
     } catch (e) {
-      if (e && e.reason === 'node_not_draining') { await loadFacts(); actionState(t('not_draining'), { key: 'node_not_draining', error: true }); }
-      else if (e && e.reason === 'node_offline') actionState(t('resume_offline_hint').replace('{name}', name), { key: 'node_offline', error: true, retry: resumeNode });
-      else actionState(t('resume_failed').replace('{error}', errorText(e)), { key: 'resume_failed', error: true, retry: resumeNode });
+      const reason = e && e.reason;
+      if (reason === 'node_not_draining') { await loadFacts(); actionState(t('not_draining'), { key: 'node_not_draining', error: true, reason }); }
+      else if (reason === 'node_offline') actionState(t('resume_offline_hint').replace('{name}', name), { key: 'node_offline', error: true, reason, retry: resumeNode });
+      else actionState(t('resume_failed').replace('{error}', reasonText(e)), { key: 'resume_failed', error: true, reason, retry: resumeNode });
     } finally { setBusy(false); }
   }
   async function upgradeNode() {
@@ -832,10 +809,12 @@
         ? t('upgrade_up_to_date').replace('{version}', target || unk())
         : t('upgrade_sent').replace('{name}', name).replace('{version}', target || unk()),
       { key: value.status === 'up_to_date' ? 'upgrade_up_to_date' : 'upgrade_sent' });
+      if (upgrading) armUpgradeWait();
     } catch (e) {
-      if (e && e.reason === 'node_offline') actionState(t('upgrade_offline_hint').replace('{name}', name), { key: 'node_offline', error: true, retry: upgradeNode });
-      else if (e && e.reason === 'agent_binary_unavailable') actionState(t('upgrade_no_binary'), { key: 'upgrade_no_binary', error: true, retry: upgradeNode });
-      else actionState(t('upgrade_failed').replace('{error}', errorText(e)), { key: 'upgrade_failed', error: true, retry: upgradeNode });
+      const reason = e && e.reason;
+      if (reason === 'node_offline') actionState(t('upgrade_offline_hint').replace('{name}', name), { key: 'node_offline', error: true, reason, retry: upgradeNode });
+      else if (reason === 'agent_binary_unavailable') actionState(t('upgrade_no_binary'), { key: 'upgrade_no_binary', error: true, reason, retry: upgradeNode });
+      else actionState(t('upgrade_failed').replace('{error}', reasonText(e)), { key: 'upgrade_failed', error: true, reason, retry: upgradeNode });
     } finally { setBusy(false); }
   }
   async function rotateNode() {
@@ -846,7 +825,7 @@
       if (response.kind !== 'NodeToken' || response.node?.name !== name || typeof response.token !== 'string') throw new Error('Invalid NodeToken response');
       $('node-token').textContent = response.token; $('node-token-result').hidden = false;
       await loadFacts();
-    } catch (e) { actionState(t('rotate_failed').replace('{error}', errorText(e)), { key: 'rotate_failed', error: true, retry: rotateNode }); }
+    } catch (e) { actionState(t('rotate_failed').replace('{error}', reasonText(e)), { key: 'rotate_failed', error: true, reason: e && e.reason, retry: rotateNode }); }
   }
   async function deleteNode() {
     const ok = await A.confirmDanger({
@@ -859,8 +838,10 @@
     try {
       await A.api(A.deletePath(path, n.resourceVersion), { method: 'DELETE' });
       location.href = 'nodes.html?deleted=' + encodeURIComponent(name);
-    } catch (e) { actionState(t('delete_failed').replace('{error}', errorText(e)), { key: 'delete_failed', error: true, retry: deleteNode }); }
+    } catch (e) { actionState(t('delete_failed').replace('{error}', reasonText(e)), { key: 'delete_failed', error: true, reason: e && e.reason, retry: deleteNode }); }
   }
+  /* #626：菜单只建一次 —— 每次 loadFacts 重建会把开着的菜单连同焦点一起拆掉。 */
+  renderMore();
   $('node-drain').onclick = drainNode;
   $('node-resume').onclick = resumeNode;
   $('node-upgrade').onclick = upgradeNode;
@@ -875,6 +856,8 @@
     $('node-load-state').textContent = t('loading'); $('node-load-state').setAttribute('aria-busy', 'true');
     try {
       await A.ready();
+      /* #626：页头刷新 = 重新问一次中枢。上一次的「已是最新」不能跨刷新把升级按钮永久禁用。 */
+      latestTarget = '';
       await loadFacts(); await loadRelated(); $('node-body').hidden = false; $('node-load-state').replaceChildren();
       await refreshVars(force);
       /* 刷新不覆盖正在编辑的草稿：loadYAML 只在 yamlDirty 为假时才回填输入框。 */

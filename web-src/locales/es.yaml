@@ -1816,6 +1816,8 @@ nodes:
     upgrade_no_binary: "Este hub no incluye el binario del nodo, así que la actualización remota no está disponible."
     upgrade_failed: "La actualización no se completó; el nodo sigue con la versión anterior ({error})."
     upgrading: "Actualizando…"
+    upgrade_timeout: "La actualización no terminó en 2 minutos: el nodo puede seguir descargando o haber fallado. Puedes reintentar."
+    failed_unknown: "Vuelve a intentarlo; si sigue fallando, envía los detalles al administrador."
     retry: "Reintentar"
     rotate_failed: "No se completó la rotación: {error}"
     delete: "Eliminar nodo"

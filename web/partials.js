@@ -3671,6 +3671,19 @@
 	}
 
 	const LIST_MEMORY_KEY = "anotify.list.from"; // #585：列表状态 ⇄ URL（详情页「返回列表」据此带回筛选）
+	const ONCE_PARAMS = ["deleted", "reinstall"];
+
+	function memoryUrl() {
+		let params;
+		try {
+			params = new URLSearchParams(location.search);
+		} catch (e) {
+			return location.pathname || "";
+		}
+		for (const key of ONCE_PARAMS) params.delete(key);
+		const qs = params.toString();
+		return (location.pathname || "") + (qs ? "?" + qs : "");
+	}
 
 	function listMemory() {
 		try {
@@ -3733,7 +3746,7 @@
 		function remember() {
 			try {
 				const map = listMemory();
-				map[page] = location.pathname + location.search;
+				map[page] = memoryUrl();
 				sessionStorage.setItem(LIST_MEMORY_KEY, JSON.stringify(map));
 			} catch (e) {
 				return; // 写不进去只是少了「返回列表」的精确落点
@@ -3834,6 +3847,7 @@
 			}
 			if (url.origin !== location.origin) continue;
 			if ((url.pathname.split("/").pop() || "") !== want) continue;
+			for (const key of ONCE_PARAMS) url.searchParams.delete(key);
 			let filtered = false;
 			for (const [key] of url.searchParams) if (key !== "namespace") filtered = true;
 			if (!filtered) continue;
@@ -3843,6 +3857,115 @@
 		}
 		return o.fallback ? String(o.fallback) : "";
 	}
+
+	function actionMenu(items) {
+		const wrap = el("div", { class: "act-menu" });
+		const trigger = el("button", {
+			type: "button",
+			class: "btn btn-ghost btn-sm act-more",
+			text: "⋯",
+		});
+		trigger.setAttribute("aria-haspopup", "menu");
+		trigger.setAttribute("aria-expanded", "false");
+		trigger.setAttribute("aria-label", t("nodes.v4.more", "更多操作"));
+		const menu = el("div", { class: "menu hidden" });
+		menu.setAttribute("role", "menu");
+		let open = false;
+		const close = () => {
+			open = false;
+			menu.classList.add("hidden");
+			trigger.setAttribute("aria-expanded", "false");
+		};
+		const place = () => {
+			const vw = Number(window.innerWidth) || 1024;
+			const vh = Number(window.innerHeight) || 768;
+			const gap = 8,
+				pad = 8;
+			menu.style.left = "";
+			menu.style.top = "";
+			if (typeof trigger.getBoundingClientRect !== "function") return;
+			const box = trigger.getBoundingClientRect();
+			const w = menu.offsetWidth || 0,
+				h = menu.offsetHeight || 0;
+			const left = Math.min(
+				Math.max(pad, box.right - w),
+				Math.max(pad, vw - pad - w),
+			);
+			let top = box.bottom + gap;
+			if (top + h > vh - pad && box.top - gap - h >= pad) top = box.top - gap - h;
+			top = Math.min(Math.max(pad, top), Math.max(pad, vh - pad - h));
+			menu.style.left = left + "px";
+			menu.style.top = top + "px";
+			if (typeof menu.getBoundingClientRect !== "function") return;
+			const rect = menu.getBoundingClientRect();
+			if (Math.abs(rect.left - left) > 0.5 || Math.abs(rect.top - top) > 0.5) {
+				menu.style.left = left + (left - rect.left) + "px";
+				menu.style.top = top + (top - rect.top) + "px";
+			}
+		};
+		trigger.onclick = () => {
+			open = !open;
+			menu.classList.toggle("hidden", !open);
+			trigger.setAttribute("aria-expanded", open ? "true" : "false");
+			if (open) place();
+		};
+		for (const item of items || []) {
+			const button = el("button", { type: "button" });
+			button.className = "menu-item act-item" + (item.danger ? " act-danger" : "");
+			button.setAttribute("role", "menuitem");
+			if (item.id) button.setAttribute("id", item.id);
+			if (item.act) button.dataset.act = item.act;
+			if (item.hint)
+				button.append(
+					el("span", { text: item.label }),
+					el("span", { class: "act-item-hint", text: item.hint }),
+				);
+			else button.textContent = item.label;
+			button.onclick = () => {
+				close();
+				if (typeof item.run === "function") item.run(button);
+			};
+			menu.append(button);
+		}
+		wrap.append(trigger, menu);
+		wrap.__close = close;
+		wrap.__place = place;
+		return wrap;
+	}
+
+	function openActionMenus() {
+		return Array.from(document.querySelectorAll(".act-menu .menu:not(.hidden)"));
+	}
+
+	function closeActionMenus(except) {
+		for (const menu of openActionMenus()) {
+			const wrap = menu.parentElement;
+			if (!wrap) continue;
+			if (except && wrap.contains(except)) continue;
+			if (typeof wrap.__close === "function") wrap.__close();
+		}
+	}
+
+	function reflowActionMenus() {
+		for (const menu of openActionMenus()) {
+			const wrap = menu.parentElement;
+			if (wrap && typeof wrap.__place === "function") wrap.__place();
+		}
+	}
+
+	document.addEventListener("click", (event) => closeActionMenus(event.target));
+	document.addEventListener("keydown", (event) => {
+		if (event.key !== "Escape") return;
+		const open = openActionMenus();
+		if (!open.length) return;
+		const wrap = open[0].parentElement;
+		closeActionMenus(null);
+		const trigger = wrap && wrap.querySelector ? wrap.querySelector(".act-more") : null;
+		if (trigger) trigger.focus();
+	});
+	document.addEventListener("scroll", reflowActionMenus, { passive: true, capture: true });
+	window.addEventListener("resize", reflowActionMenus);
+	document.addEventListener("transitionend", reflowActionMenus, true);
 
 	function noMatchNode(onClear) {
 		const box = el("div", { class: "empty" });
@@ -6014,6 +6137,9 @@
 		listHref,
 		listState, // #585：列表状态 ⇄ URL + 详情页「返回列表」带回筛选
 		listBackHref,
+		actionMenu,
+		closeActionMenus,
+		reflowActionMenus,
 		noMatchNode,
 		replayPages,
 		icon,

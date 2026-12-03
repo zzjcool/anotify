@@ -448,7 +448,7 @@ export async function nodeRetained(d,mode){
     await page.evaluate(() => { MockApi.noAgentBinary(); });
     await acceptDialog(page, () => page.locator('#node-upgrade').click()); await actionStateIs('upgrade_no_binary');
     await page.evaluate(() => { MockApi.noAgentBinary(false); MockApi.failUpgrade('checksum_mismatch'); });
-    await acceptDialog(page, () => page.locator('#node-upgrade').click()); await waitState('node-action-state', 'checksum_mismatch'); await shot('actual-checksum-upgrade-failure');
+    await acceptDialog(page, () => page.locator('#node-upgrade').click()); await actionStateIs('upgrade_failed'); await shot('actual-checksum-upgrade-failure');
     }
     const before = JSON.stringify((await req(nodePath)).body.status.instances);
     await dismissDialog(page, () => page.locator('#node-drain').click());
