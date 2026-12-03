@@ -13,20 +13,56 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// deviceHintMaxLen 是新设备自报设备信息的最大长度（字符）。
-const deviceHintMaxLen = 64
+// 匿名侧输入的长度上限（字符）：deviceHint 是展示文本，来源上下文只给发起者核对。
+const (
+	deviceHintMaxLen  = 64
+	requesterUAMaxLen = 160
+	requesterIPMaxLen = 64
+)
 
+// sanitizeRequesterContext 裁剪来源上下文（IP / User-Agent，来自匿名请求）：
+// 同 SanitizeDeviceHint 的字符类，按字符截断到 max。
+func sanitizeRequesterContext(s string, max int) string {
+	s = stripUnsafeRunes(s)
+	if runes := []rune(strings.TrimSpace(s)); len(runes) > max {
+		s = string(runes[:max])
+	}
+	return strings.TrimSpace(s)
+}
+
+// SanitizeUserAgent 裁剪匿名请求自报的 User-Agent（剔除控制字符，按字符截断）。
+func SanitizeUserAgent(ua string) string {
+	return sanitizeRequesterContext(ua, requesterUAMaxLen)
+}
+
+// SanitizeRequesterIP 裁剪来源 IP（字符类与长度），落库与展示前统一走它。
+func SanitizeRequesterIP(ip string) string {
+	return sanitizeRequesterContext(ip, requesterIPMaxLen)
+}
+
+// VerifyKnockNonce 常量时间校验敲门 nonce 与登记的 sha256 hex 是否匹配。
+// 授权链接的二维码渲染端点也用它——拿不到 nonce 就不给渲染（#625）。
+func VerifyKnockNonce(knockNonce, storedHashHex string) bool {
+	return verifySecret(knockNonce, storedHashHex)
+}
+
+// SanitizeDeviceHint 把新设备自报的设备信息裁到可安全展示的形态：
+// 剔除控制字符 / 行分隔符 / 双向文本控制符，按字符截断到 deviceHintMaxLen。
 func SanitizeDeviceHint(hint string) string {
-	hint = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u2028' || r == '\u2029' {
-			return -1
-		}
-		return r
-	}, hint)
+	hint = stripUnsafeRunes(hint)
 	if runes := []rune(strings.TrimSpace(hint)); len(runes) > deviceHintMaxLen {
 		hint = string(runes[:deviceHintMaxLen])
 	}
 	return strings.TrimSpace(hint)
+}
+
+func stripUnsafeRunes(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // PasskeyEnrollManager 管理 Passkey 设备授权会话的完整生命周期。
@@ -68,7 +104,8 @@ func (m *PasskeyEnrollManager) SetCodeGenerator(f func() (string, error)) {
 type CreatedEnrollSession struct {
 	SessionID    string
 	Secret       string // 明文 secret，仅此一次返回
-	UserCode     string // 归一化后的 8 字符大写码
+	KnockNonce   string // 一次性敲门 nonce（明文），只应出现在授权链接的 fragment 里
+	UserCode     string // 归一化后的大写短码
 	DeviceName   string
 	ExpiresAt    int64
 	PollInterval int
@@ -98,6 +135,12 @@ func (m *PasskeyEnrollManager) CreateSession(userID, deviceName string) (*Create
 		return nil, err
 	}
 
+	// 敲门 nonce：与 secret 同规格随机；库里只存 hash，明文只经授权链接的 fragment 到新设备
+	knockNonce, knockNonceHash, err := generateSecret()
+	if err != nil {
+		return nil, err
+	}
+
 	sessionID := store.NewCliAuthID()
 
 	// 生成 userCode 并插入（遇 UNIQUE 冲突重试 ≤5 次）
@@ -108,15 +151,16 @@ func (m *PasskeyEnrollManager) CreateSession(userID, deviceName string) (*Create
 			return nil, err
 		}
 		sess := &store.CliAuthSession{
-			ID:         sessionID,
-			SecretHash: secretHash,
-			UserCode:   code,
-			DeviceName: deviceName,
-			Kind:       store.CliAuthKindPasskey,
-			UserID:     userID, // 发起者 user_id，建会话时即存入
-			Status:     store.CliAuthPending,
-			CreatedAt:  nowUnix,
-			ExpiresAt:  expiresAt,
+			ID:             sessionID,
+			SecretHash:     secretHash,
+			UserCode:       code,
+			DeviceName:     deviceName,
+			Kind:           store.CliAuthKindPasskey,
+			KnockNonceHash: knockNonceHash,
+			UserID:         userID, // 发起者 user_id，建会话时即存入
+			Status:         store.CliAuthPending,
+			CreatedAt:      nowUnix,
+			ExpiresAt:      expiresAt,
 		}
 		err = m.db.CreateCliAuthSession(sess)
 		if err == nil {
@@ -138,6 +182,7 @@ func (m *PasskeyEnrollManager) CreateSession(userID, deviceName string) (*Create
 	return &CreatedEnrollSession{
 		SessionID:    sessionID,
 		Secret:       secret,
+		KnockNonce:   knockNonce,
 		UserCode:     userCode,
 		DeviceName:   deviceName,
 		ExpiresAt:    expiresAt,
@@ -179,8 +224,10 @@ func (m *PasskeyEnrollManager) GetByCode(code string) (*store.CliAuthSession, er
 }
 
 // RequestKnock 新设备敲门：pending→requested，设置 deviceHint。
-// 校验 kind=passkey。返回 secret（新设备轮询凭证，仅 pending 态可用）。
-func (m *PasskeyEnrollManager) RequestKnock(sessionID, deviceHint string) (secret string, err error) {
+// 校验 kind=passkey 与敲门凭证：建会话时登记的 nonce（授权链接 fragment）或该会话的短码
+// （旧设备屏上显示、人读给新设备）。两者都是只有这两台设备才知道的带外秘密。
+// 返回 secret（新设备轮询凭证，仅 pending 态可用）。
+func (m *PasskeyEnrollManager) RequestKnock(sessionID, deviceHint, knockCredential, requesterIP, requesterUA string) (secret string, err error) {
 	s, err := m.db.GetCliAuthSession(sessionID)
 	if err != nil {
 		return "", err
@@ -194,6 +241,12 @@ func (m *PasskeyEnrollManager) RequestKnock(sessionID, deviceHint string) (secre
 	if s.Status != store.CliAuthPending {
 		return "", fmt.Errorf("%w: 当前状态 %s 不可敲门", ErrAlreadyTerminal, s.Status)
 	}
+	// 先验凭证再生成任何 secret：只有拿到授权链接（nonce）或读得到旧设备短码的人才能敲。
+	// s.UserCode 为空时归一化空串会等于它，必须显式排除（#625 review）。
+	codeMatches := s.UserCode != "" && NormalizeUserCode(knockCredential) == s.UserCode
+	if !verifySecret(knockCredential, s.KnockNonceHash) && !codeMatches {
+		return "", fmt.Errorf("%w: 请重新扫描二维码、使用完整授权链接，或输入旧设备上显示的短码", ErrKnockNonce)
+	}
 
 	// 重新生成 secret：建会话时的 secret 仅供旧设备持有，新设备需要独立凭证。
 	secret, secretHash, err := generateSecret()
@@ -201,7 +254,8 @@ func (m *PasskeyEnrollManager) RequestKnock(sessionID, deviceHint string) (secre
 		return "", err
 	}
 
-	ok, err := m.db.UpdateCliAuthSessionRequestedWithSecret(sessionID, SanitizeDeviceHint(deviceHint), secretHash)
+	ok, err := m.db.KnockCliAuthSession(sessionID, s.KnockNonceHash, SanitizeDeviceHint(deviceHint), secretHash,
+		sanitizeRequesterContext(requesterIP, requesterIPMaxLen), sanitizeRequesterContext(requesterUA, requesterUAMaxLen))
 	if err != nil {
 		return "", err
 	}

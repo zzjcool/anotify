@@ -57,8 +57,8 @@ func TestCliAuth_CreateSession_Success(t *testing.T) {
 	if len(created.Secret) < 32 {
 		t.Errorf("Secret 熵不足: len=%d", len(created.Secret))
 	}
-	if len(created.UserCode) != 8 {
-		t.Errorf("UserCode 长度 got %d want 8", len(created.UserCode))
+	if len(created.UserCode) != userCodeLen {
+		t.Errorf("UserCode 长度 got %d want %d", len(created.UserCode), userCodeLen)
 	}
 	// 短码只用去歧义字符集
 	for _, c := range created.UserCode {
@@ -480,9 +480,11 @@ func TestCliAuth_UserCodeRetryExhausted(t *testing.T) {
 }
 
 func TestUserCodeAlphabetIsUnbiased(t *testing.T) {
-	raw := make([]byte, 0, 248)
-	for i := 0; i < 248; i++ {
-		raw = append(raw, byte(i))
+	raw := make([]byte, 0, 496)
+	for cycle := 0; cycle < 2; cycle++ {
+		for i := 0; i < 248; i++ {
+			raw = append(raw, byte(i))
+		}
 	}
 	r := bytes.NewReader(raw)
 	counts := map[rune]int{}
@@ -501,13 +503,14 @@ func TestUserCodeAlphabetIsUnbiased(t *testing.T) {
 			counts[c]++
 		}
 	}
+	want := 31 * userCodeLen / len(userCodeCharset)
 	for _, c := range userCodeCharset {
-		if counts[c] != 8 {
-			t.Errorf("字符 %q 出现 %d 次 want 8（映射不均匀）", c, counts[c])
+		if counts[c] != want {
+			t.Errorf("字符 %q 出现 %d 次 want %d（映射不均匀）", c, counts[c], want)
 		}
 	}
 
-	biased := []byte{248, 0, 249, 1, 250, 2, 251, 3, 252, 4, 253, 5, 254, 6, 255, 7}
+	biased := []byte{248, 0, 249, 1, 250, 2, 251, 3, 252, 4, 253, 5, 254, 6, 255, 7, 248, 8, 249, 9}
 	code, err := generateUserCodeFrom(bytes.NewReader(biased))
 	if err != nil {
 		t.Fatalf("generateUserCodeFrom(rejection): %v", err)

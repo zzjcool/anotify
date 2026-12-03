@@ -904,9 +904,9 @@ cliauth:
   back_home: 'Volver al resumen'
   entry:
     heading: Introduce el código de autorización
-    sub: Tras ejecutar el script de inicio de sesión en tu terminal, introduce el código de 8 caracteres que aparece allí.
-    code_label: Código de autorización de 8 caracteres que aparece en tu terminal
-    placeholder: XXXX-XXXX
+    sub: Tras ejecutar el script de inicio de sesión en tu terminal, introduce el código de 10 caracteres que aparece allí.
+    code_label: Código de autorización de 10 caracteres que aparece en tu terminal
+    placeholder: XXXXX-XXXXX
     hint: Válido durante 10 minutos · No distingue mayúsculas · Sin caracteres ambiguos como 0/O o 1/I
     continue: Continuar
     busy: Buscando la sesión…
@@ -915,6 +915,7 @@ cliauth:
     heading: ¿Autorizar este dispositivo?
     sub: Al aprobarlo, recibirá una clave API que actuará como tu cuenta con los permisos seleccionados.
     ttl_hint: La sesión de autorización es válida durante 10 minutos
+    requester_label: Origen (registrado por el servidor)
     identity_prefix: 'Autorizando como '
     identity_suffix: ''
     switch_prefix: '¿No eres '
@@ -988,12 +989,14 @@ passkeyenroll:
     via_qr: por QR
     via_url: por enlace
     via_code: por código
+    requester_label: Origen
+    sas_label: Código de emparejamiento
   trust:
     approve_only: La credencial solo se crea tras aprobar en el dispositivo con sesión iniciada
   entry:
     heading: Introduce el código de registro
-    sub: Tras iniciar el registro en «Seguridad e inicio de sesión» en un dispositivo con sesión iniciada, introduce el código de 8 caracteres que allí aparece.
-    code_label: Código de registro de 8 caracteres que aparece en el otro dispositivo
+    sub: Tras iniciar el registro en «Seguridad e inicio de sesión» en un dispositivo con sesión iniciada, introduce el código de 10 caracteres que allí aparece.
+    code_label: Código de registro de 10 caracteres que aparece en el otro dispositivo
     continue: Continuar
     busy: Buscando la sesión…
     not_found: No hay ninguna sesión para este código. Compruébalo e inténtalo de nuevo.
@@ -1013,6 +1016,7 @@ passkeyenroll:
     status: Esperando aprobación…
     code_label: Código
     cancel: Cancelar y volver
+    missing_link: El enlace está incompleto (falta el código de emparejamiento). Ábrelo desde el QR o el enlace completo del dispositivo con sesión iniciada.
   creating:
     heading: Creando passkey…
     desc: Completa huella / cara / PIN del dispositivo en el diálogo del sistema.

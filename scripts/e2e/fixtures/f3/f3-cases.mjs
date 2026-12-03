@@ -377,7 +377,7 @@ for(const lang of LANGS)add('pages-21-'+lang,async d=>{
     const cs=await d.calls();
     if(['source','source-detail','message','node','playbook'].includes(file))assert.ok(cs.some(c=>c.httpStatus===200&&c.result?.metadata?.name),'Actual detail controller successfully GETs named object');
     if(file==='docs'){await d.page.locator('a[href="#auth"]:visible').first().click();assert.equal(new URL(d.page.url()).hash,'#auth');}
-    if(file==='cli-auth'||file==='passkey-enroll'){await d.page.locator('#code-input').fill('TEST-AB');assert.equal(await d.page.inputValue('#code-input'),'TEST-AB');}
+    if(file==='cli-auth'||file==='passkey-enroll'){await d.page.locator('#code-input').fill('TEST-AB');assert.equal(await d.page.inputValue('#code-input'),'TESTA-B');}
     await d.clean('F3-PAGE '+lang+' '+file);
     d.check('F3-PAGE '+lang+' '+file+' nonempty real controller/retained anchor, locale and accessible scroll');
     } catch(error) {

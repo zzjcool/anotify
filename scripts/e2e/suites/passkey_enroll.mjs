@@ -38,10 +38,16 @@ async function createEnrollSession(
 	});
 }
 
-async function knock(server, sid, deviceHint = "Chrome · macOS") {
-	return H.req(server.base, `/v1/passkey-enroll/sessions/${sid}/request`, {
+async function knock(server, created, deviceHint = "Chrome · macOS") {
+	return H.req(server.base, `/v1/passkey-enroll/sessions/${created.sessionId}/request`, {
 		method: "POST",
-		body: { deviceHint },
+		body: { deviceHint, knockNonce: created.knockNonce },
+	});
+}
+
+async function qrText(server, created) {
+	return H.req(server.base, `/v1/passkey-enroll/sessions/${created.sessionId}/qr.txt`, {
+		headers: { "X-Enroll-Nonce": created.knockNonce || "" },
 	});
 }
 
@@ -91,7 +97,7 @@ async function setupApprovedSession(server, session) {
 	);
 	H.check(
 		"PE-01 userCode 格式",
-		/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(create.json.userCode || ""),
+		/^[A-Z2-9]{5}-[A-Z2-9]{5}$/.test(create.json.userCode || ""),
 		`code=${create.json.userCode}`,
 	);
 	H.check(
@@ -102,6 +108,16 @@ async function setupApprovedSession(server, session) {
 	H.check(
 		"PE-01 authUrl 含 sessionId",
 		(create.json.authUrl || "").includes(create.json.sessionId),
+		`authUrl=${create.json.authUrl}`,
+	);
+	H.check(
+		"PE-01 authUrl 的 s= 是 sessionId",
+		(create.json.authUrl || "").includes(`?s=${create.json.sessionId}`),
+		`authUrl=${create.json.authUrl}`,
+	);
+	H.check(
+		"PE-01 authUrl fragment 带 knockNonce",
+		(create.json.authUrl || "").endsWith(`#n=${create.json.knockNonce}`),
 		`authUrl=${create.json.authUrl}`,
 	);
 	H.eq("PE-01 kind=passkey", create.json.kind, "passkey");
@@ -118,11 +134,7 @@ async function setupApprovedSession(server, session) {
 	H.check("PE-02 不含 userId", !lookup.json.userId, "lookup 返回了 userId!");
 
 	// 3. 敲门
-	const knockResp = await knock(
-		server,
-		create.json.sessionId,
-		"Chrome · macOS",
-	);
+	const knockResp = await knock(server, create.json, "Chrome · macOS");
 	H.eq("PE-03 敲门 200", knockResp.status, 200);
 	H.check(
 		"PE-03 返回 secret",
@@ -182,6 +194,7 @@ async function setupApprovedSession(server, session) {
 
 	return {
 		sessionId: create.json.sessionId,
+		knockNonce: create.json.knockNonce,
 		createSecret: create.json.secret,
 		knockSecret: knockResp.json.secret,
 		userCode: create.json.userCode,
@@ -226,10 +239,7 @@ async function main() {
 		);
 
 		// qr.txt 不含 secret
-		const qr = await H.req(
-			server.base,
-			`/v1/passkey-enroll/sessions/${mainSession.sessionId}/qr.txt`,
-		);
+		const qr = await qrText(server, mainSession);
 		H.eq("D-C-1 qr.txt 200", qr.status, 200);
 		H.check(
 			"D-C-1 qr.txt 不含 createSecret",
@@ -257,14 +267,14 @@ async function main() {
 		// 缺 registrationToken → 400
 		// 需要新的 approved 会话（mainSession 已 consumed）
 		const s = await createEnrollSession(server, session, "test2");
-		await knock(server, s.json.sessionId, "Chrome");
+		await knock(server, s.json, "Chrome");
 		await approve(server, s.json.sessionId, session);
 		// setTimeout 保留：后端 pollGuard 最小间隔（2s + buffer）
 		await new Promise((r) => setTimeout(r, 2300));
 		await poll(
 			server,
 			s.json.sessionId,
-			(await knock(server, s.json.sessionId, "Chrome")).json?.secret || "",
+			(await knock(server, s.json, "Chrome")).json?.secret || "",
 		);
 
 		// complete 缺 registrationToken → 400
@@ -391,7 +401,7 @@ async function main() {
 	// denied 会话再操作 → 4xx
 	{
 		const s = await createEnrollSession(server, session, "deny-test");
-		await knock(server, s.json.sessionId, "Chrome");
+		await knock(server, s.json, "Chrome");
 		await H.req(
 			server.base,
 			`/v1/passkey-enroll/sessions/${s.json.sessionId}/deny`,
@@ -403,7 +413,7 @@ async function main() {
 		H.eq("状态机: denied 态批准 → 409", ap.status, 409);
 
 		// denied 后再敲门 → 4xx
-		const kn = await knock(server, s.json.sessionId, "Firefox");
+		const kn = await knock(server, s.json, "Firefox");
 		H.check(
 			"状态机: denied 态敲门 → 4xx",
 			kn.status >= 400 && kn.status < 500,
@@ -414,8 +424,8 @@ async function main() {
 	// 重复敲门 → 409
 	{
 		const s = await createEnrollSession(server, session, "repeat-knock");
-		await knock(server, s.json.sessionId, "Chrome");
-		const kn2 = await knock(server, s.json.sessionId, "Firefox");
+		await knock(server, s.json, "Chrome");
+		const kn2 = await knock(server, s.json, "Firefox");
 		H.eq("状态机: 重复敲门 → 409", kn2.status, 409);
 	}
 
@@ -455,7 +465,7 @@ async function main() {
 
 		// 未登录批准 → 401
 		const s = await createEnrollSession(server, session, "auth-test");
-		await knock(server, s.json.sessionId, "Chrome");
+		await knock(server, s.json, "Chrome");
 		const noAuthApprove = await H.req(
 			server.base,
 			`/v1/passkey-enroll/sessions/${s.json.sessionId}/approve`,
@@ -479,7 +489,7 @@ async function main() {
 		H.check("越权用例: devseed 建第二个用户", !!other.session);
 		const s = await createEnrollSession(server, session, "cross-user");
 		const sid = s.json.sessionId;
-		const knockResp = await knock(server, sid, "Chrome · macOS");
+		const knockResp = await knock(server, s.json, "Chrome · macOS");
 		H.eq("越权用例: 敲门 200", knockResp.status, 200);
 
 		H.eq(
@@ -605,6 +615,57 @@ async function main() {
 	}
 
 	// ============================================================
+	// 9b. 敲门凭证（#625）：只知道 sessionId 的第三方敲不动门
+	// ============================================================
+	{
+		const s = await createEnrollSession(server, session, "nonce-guard");
+		const sid = s.json.sessionId;
+
+		// 敲门端点 10/min/IP：本用例单独占一个来源 IP，免得抢掉后面用例的额度
+		const attackIP = { "X-Forwarded-For": "203.0.113.125" };
+		const noNonce = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${sid}/request`,
+			{ method: "POST", body: { deviceHint: "attacker" }, headers: attackIP },
+		);
+		H.eq("敲门: 缺 nonce → 403", noNonce.status, 403);
+		H.check("敲门: 缺 nonce 不返回 secret", !noNonce.json?.secret, "泄露了 secret!");
+
+		const wrongNonce = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${sid}/request`,
+			{ method: "POST", body: { deviceHint: "attacker", knockNonce: "A".repeat(43) }, headers: attackIP },
+		);
+		H.eq("敲门: 错 nonce → 403", wrongNonce.status, 403);
+
+		const after = await H.req(server.base, `/v1/passkey-enroll/sessions/${sid}`);
+		H.eq("敲门: 失败后仍 pending", after.json.status, "pending");
+
+		const qrNoNonce = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${sid}/qr.txt`,
+			{ headers: attackIP },
+		);
+		H.eq("qr.txt: 缺 nonce → 403", qrNoNonce.status, 403);
+
+		const ok = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${sid}/request`,
+			{
+				method: "POST",
+				body: { deviceHint: "Chrome", knockNonce: s.json.knockNonce },
+				headers: attackIP,
+			},
+		);
+		H.eq("敲门: 带对 nonce → 200", ok.status, 200);
+	}
+
+	// ============================================================
+	// 9c. 扫码/链接路径：页面从 authUrl 的 fragment 取 nonce 再敲门（#625 核心链路）
+	// ============================================================
+	await hashLinkKnockVerify(server, session);
+
+	// ============================================================
 	// 10. qr.txt 不存在会话 → 404
 	// ============================================================
 	{
@@ -628,6 +689,95 @@ async function main() {
 	server.stop();
 	const passed = H.summary("passkey_enroll");
 	process.exit(passed ? 0 : 1);
+}
+
+// 扫码/链接路径（#625）：页面必须从 authUrl 的 fragment 取 nonce 再敲门。
+// 只断言「页面能加载」时，删掉 fragment 或改坏 hash 解析测试都会全绿。
+async function hashLinkKnockVerify(server, session) {
+	let chromium;
+	try {
+		({ chromium } = await import("playwright-core"));
+	} catch {
+		H.check(
+			"扫码路径 playwright-core 可用（跳过）",
+			false,
+			"playwright-core 未安装",
+		);
+		return;
+	}
+	console.log("\n  -- 扫码路径：authUrl fragment → 敲门 --");
+
+	const created = await createEnrollSession(server, session, "hash-link");
+	H.eq("扫码 PE-09 建会话 200", created.status, 200);
+	const { sessionId, knockNonce, authUrl } = created.json;
+	H.check(
+		"扫码 PE-09 authUrl 带 s= 与 #n=",
+		authUrl.includes(`?s=${sessionId}`) && authUrl.endsWith(`#n=${knockNonce}`),
+		`authUrl=${authUrl}`,
+	);
+
+	const browser = await chromium.launch({
+		channel: "chrome",
+		headless: true,
+		args: ["--no-sandbox", "--disable-dev-shm-usage"],
+	});
+	// 本页的匿名请求单独占一个来源 IP，避免与套件其它 127.0.0.1 请求抢 10/min 的敲门额度。
+	const ctx = await browser.newContext({
+		extraHTTPHeaders: { "X-Forwarded-For": "203.0.113.126" },
+	});
+	await H.mockExternalCdn(ctx);
+	const page = await ctx.newPage();
+	const errs = [];
+	page.on("pageerror", (e) => errs.push(String(e)));
+	try {
+		await page.goto(authUrl, { waitUntil: "load", timeout: 15000 });
+		await page
+			.locator("#state-overview:not(.hidden)")
+			.waitFor({ timeout: 10000 });
+
+		const knockReq = page.waitForRequest(
+			(r) =>
+				r.method() === "POST" &&
+				r.url().includes(`/sessions/${sessionId}/request`),
+			{ timeout: 10000 },
+		);
+		await page.locator("#overview-continue").click();
+		const body = (await knockReq).postDataJSON();
+		H.eq(
+			"扫码 PE-09 敲门 body.knockNonce 来自 fragment",
+			body.knockNonce,
+			knockNonce,
+		);
+
+		await page
+			.locator("#state-confirm-wait:not(.hidden)")
+			.waitFor({ timeout: 10000 });
+		H.check(
+			"扫码 PE-09 页面无 JS pageerror",
+			errs.length === 0,
+			errs[0]?.slice(0, 100),
+		);
+		const lookup = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${sessionId}`,
+		);
+		H.eq("扫码 PE-09 服务端状态已 requested", lookup.json.status, "requested");
+	} catch (e) {
+		let body = "";
+		try {
+			body = (await page.locator("body").innerText()).slice(0, 300);
+		} catch {
+			/* page gone */
+		}
+		H.bad(
+			"扫码 PE-09 页面从 fragment 取 nonce 并敲门",
+			`${String(e).slice(0, 200)} | url=${page.url()} | errs=${errs.slice(0, 2).join(" ; ")} | body=${body.replace(/\s+/g, " ").slice(0, 160)}`,
+		);
+	} finally {
+		await page.close();
+		await ctx.close();
+		await browser.close();
+	}
 }
 
 // web_verify：passkey-enroll 页四语言 × 双视口，无 JS pageerror、无横向溢出

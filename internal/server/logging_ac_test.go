@@ -38,6 +38,10 @@ func TestAC3_SecretNotInLogs(t *testing.T) {
 	if createSecret == "" {
 		t.Fatal("no secret in create response")
 	}
+	knockNonce := resp["knockNonce"].(string)
+	if knockNonce == "" {
+		t.Fatal("no knockNonce in create response")
+	}
 
 	// 2. 匿名 lookup
 	sid := resp["sessionId"].(string)
@@ -48,7 +52,7 @@ func TestAC3_SecretNotInLogs(t *testing.T) {
 
 	// 3. 敲门
 	rr = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
-		map[string]any{"deviceHint": "Test Browser"}, false)
+		map[string]any{"deviceHint": "Test Browser", "knockNonce": knockNonce}, false)
 	if rr.Code != 200 {
 		t.Fatalf("knock: %d %s", rr.Code, rr.Body.String())
 	}
@@ -83,6 +87,9 @@ func TestAC3_SecretNotInLogs(t *testing.T) {
 	}
 	if strings.Contains(logOutput, knockSecret) {
 		t.Errorf("AC-3 FAIL: knock secret found in log output:\n%s", logOutput)
+	}
+	if strings.Contains(logOutput, knockNonce) {
+		t.Errorf("AC-3 FAIL: knock nonce found in log output:\n%s", logOutput)
 	}
 
 	// 检查 URL path 不含 query（AC-3: secret 走 query）

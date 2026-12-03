@@ -58,8 +58,8 @@ func TestEnroll_CreateSession_Success(t *testing.T) {
 	if created.Secret == "" {
 		t.Error("Secret 不应为空")
 	}
-	if len(created.UserCode) != 8 {
-		t.Errorf("UserCode 长度 got %d want 8", len(created.UserCode))
+	if len(created.UserCode) != userCodeLen {
+		t.Errorf("UserCode 长度 got %d want %d", len(created.UserCode), userCodeLen)
 	}
 	if created.ExpiresAt != 1000000+600 {
 		t.Errorf("ExpiresAt got %d want %d", created.ExpiresAt, 1000000+600)
@@ -112,7 +112,7 @@ func TestEnroll_RequestKnock_Success(t *testing.T) {
 
 	created, _ := m.CreateSession(uid, "old-mac")
 
-	secret, err := m.RequestKnock(created.SessionID, "Chrome · macOS")
+	secret, err := m.RequestKnock(created.SessionID, "Chrome · macOS", created.KnockNonce, "203.0.113.9", "UA-test")
 	if err != nil {
 		t.Fatalf("request knock: %v", err)
 	}
@@ -134,6 +134,99 @@ func TestEnroll_RequestKnock_Success(t *testing.T) {
 	}
 }
 
+// TestEnroll_RequestKnock_RequiresNonce 没有建会话时登记的 nonce 就敲不动门（#625）。
+func TestEnroll_RequestKnock_RequiresNonce(t *testing.T) {
+	db, svc, uid := newEnrollTestDB(t)
+	clock := &fakeClock{t: time.Now()}
+	m := newEnrollMgrWithClock(db, svc, clock)
+
+	created, _ := m.CreateSession(uid, "old-mac")
+	before, _ := db.GetCliAuthSession(created.SessionID)
+
+	for name, nonce := range map[string]string{
+		"缺失":  "",
+		"错值":  "not-the-nonce",
+		"别人的": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+	} {
+		if _, err := m.RequestKnock(created.SessionID, "Chrome", nonce, "203.0.113.9", "UA"); !errors.Is(err, ErrKnockNonce) {
+			t.Fatalf("%s: 应 ErrKnockNonce, got %v", name, err)
+		}
+	}
+
+	after, _ := db.GetCliAuthSession(created.SessionID)
+	if after.Status != store.CliAuthPending {
+		t.Errorf("失败敲门不应推进状态机: %q", after.Status)
+	}
+	if after.SecretHash != before.SecretHash {
+		t.Error("失败敲门不应改写 secret_hash（否则第三方能抢走轮询凭证）")
+	}
+	if after.DeviceHint != "" {
+		t.Errorf("失败敲门不应写 deviceHint: %q", after.DeviceHint)
+	}
+}
+
+// TestEnroll_RequestKnock_RecordsRequesterContext 敲门来源（IP / UA）落库并裁剪，只回给发起者。
+func TestEnroll_RequestKnock_RecordsRequesterContext(t *testing.T) {
+	db, svc, uid := newEnrollTestDB(t)
+	clock := &fakeClock{t: time.Now()}
+	m := newEnrollMgrWithClock(db, svc, clock)
+
+	created, _ := m.CreateSession(uid, "old-mac")
+	ua := "Mozilla/5.0\n(evil)\r\u2028" + strings.Repeat("x", 400)
+	if _, err := m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, " 198.51.100.9 ", ua); err != nil {
+		t.Fatalf("request knock: %v", err)
+	}
+	got, _ := db.GetCliAuthSession(created.SessionID)
+	if got.RequesterIP != "198.51.100.9" {
+		t.Errorf("requesterIp got %q", got.RequesterIP)
+	}
+	if strings.ContainsAny(got.RequesterUA, "\n\r") || len([]rune(got.RequesterUA)) > requesterUAMaxLen {
+		t.Errorf("requesterUA 未裁剪: %q", got.RequesterUA)
+	}
+	if !strings.HasPrefix(got.RequesterUA, "Mozilla/5.0(evil)") {
+		t.Errorf("requesterUA 前缀 got %q", got.RequesterUA)
+	}
+}
+
+// TestEnroll_RequestKnock_EmptyUserCodeNotCredential 短码为空时，归一化后的空串不能当敲门凭证
+// （空/仅连字符的 knockNonce 也能通过的空值旁路，#625 review）。
+func TestEnroll_RequestKnock_EmptyUserCodeNotCredential(t *testing.T) {
+	db, svc, uid := newEnrollTestDB(t)
+	clock := &fakeClock{t: time.Now()}
+	m := newEnrollMgrWithClock(db, svc, clock)
+
+	nonce, nonceHash, err := generateSecret()
+	if err != nil {
+		t.Fatalf("generate nonce: %v", err)
+	}
+	sess := &store.CliAuthSession{
+		ID:             store.NewCliAuthID(),
+		SecretHash:     strings.Repeat("0", 64),
+		UserCode:       "", // 损坏/历史库里的空短码
+		DeviceName:     "empty-code",
+		Kind:           store.CliAuthKindPasskey,
+		KnockNonceHash: nonceHash,
+		UserID:         uid,
+		Status:         store.CliAuthPending,
+		CreatedAt:      clock.now().Unix(),
+		ExpiresAt:      clock.now().Add(10 * time.Minute).Unix(),
+	}
+	if err := db.CreateCliAuthSession(sess); err != nil {
+		t.Fatalf("insert session with empty user code: %v", err)
+	}
+
+	for name, cred := range map[string]string{"空串": "", "仅连字符": "----", "仅空格": "   "} {
+		if _, err := m.RequestKnock(sess.ID, "Chrome", cred, "203.0.113.9", "UA"); !errors.Is(err, ErrKnockNonce) {
+			t.Fatalf("%s: 应 ErrKnockNonce, got %v", name, err)
+		}
+	}
+
+	// 对照：带对 nonce 仍能敲，证明上面的失败不是别的校验挡住的。
+	if _, err := m.RequestKnock(sess.ID, "Chrome", nonce, "203.0.113.9", "UA"); err != nil {
+		t.Fatalf("带对 nonce 应能敲门: %v", err)
+	}
+}
+
 // TestEnroll_RequestKnock_WrongState 非 pending 态敲门失败。
 func TestEnroll_RequestKnock_WrongState(t *testing.T) {
 	db, svc, uid := newEnrollTestDB(t)
@@ -142,9 +235,9 @@ func TestEnroll_RequestKnock_WrongState(t *testing.T) {
 
 	created, _ := m.CreateSession(uid, "old-mac")
 	// 先敲门
-	_, _ = m.RequestKnock(created.SessionID, "Chrome")
+	_, _ = m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test")
 	// 再敲门 → 应失败
-	_, err := m.RequestKnock(created.SessionID, "Chrome")
+	_, err := m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test")
 	if err == nil {
 		t.Error("requested 态敲门应失败")
 	}
@@ -157,7 +250,7 @@ func TestEnroll_Approve_Success(t *testing.T) {
 	m := newEnrollMgrWithClock(db, svc, clock)
 
 	created, _ := m.CreateSession(uid, "old-mac")
-	_, _ = m.RequestKnock(created.SessionID, "Chrome")
+	_, _ = m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test")
 
 	err := m.Approve(created.SessionID, uid)
 	if err != nil {
@@ -194,7 +287,7 @@ func TestEnroll_Deny_Success(t *testing.T) {
 	m := newEnrollMgrWithClock(db, svc, clock)
 
 	created, _ := m.CreateSession(uid, "old-mac")
-	_, _ = m.RequestKnock(created.SessionID, "Chrome")
+	_, _ = m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test")
 
 	err := m.Deny(created.SessionID, uid)
 	if err != nil {
@@ -226,7 +319,7 @@ func TestEnroll_Poll_StatusFlow(t *testing.T) {
 	}
 
 	// 敲门后用新 secret poll
-	knockSecret, _ := m.RequestKnock(created.SessionID, "Chrome")
+	knockSecret, _ := m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test")
 	res2, err := m.Poll(created.SessionID, knockSecret)
 	if err != nil {
 		t.Fatalf("poll requested: %v", err)
@@ -292,7 +385,7 @@ func TestEnroll_KindGuard(t *testing.T) {
 	}
 
 	// 敲门应失败
-	_, err := m.RequestKnock(sess.ID, "Chrome")
+	_, err := m.RequestKnock(sess.ID, "Chrome", "", "203.0.113.9", "UA-test")
 	if err == nil {
 		t.Error("apikey-kind 会话敲门应失败")
 	}
@@ -323,7 +416,7 @@ func TestEnroll_Poll_DeniedStatus(t *testing.T) {
 	m := newEnrollMgrWithClock(db, svc, clock)
 
 	created, _ := m.CreateSession(uid, "old-mac")
-	knockSecret, _ := m.RequestKnock(created.SessionID, "Chrome")
+	knockSecret, _ := m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test")
 	_ = m.Deny(created.SessionID, uid)
 
 	res, err := m.Poll(created.SessionID, knockSecret)
@@ -355,7 +448,7 @@ func TestEnroll_CompleteRejectedAfterConsumed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	if _, err := m.RequestKnock(created.SessionID, "Chrome"); err != nil {
+	if _, err := m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test"); err != nil {
 		t.Fatalf("request knock: %v", err)
 	}
 	if err := m.Approve(created.SessionID, uid); err != nil {
@@ -409,7 +502,7 @@ func TestEnroll_RegistrationTokenSupersededByNextPoll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	knockSecret, err := m.RequestKnock(created.SessionID, "Chrome")
+	knockSecret, err := m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test")
 	if err != nil {
 		t.Fatalf("request knock: %v", err)
 	}
@@ -464,7 +557,7 @@ func TestEnroll_Approve_NonInitiator(t *testing.T) {
 	m := newEnrollMgrWithClock(db, svc, clock)
 
 	created, _ := m.CreateSession(uid, "old-mac")
-	_, _ = m.RequestKnock(created.SessionID, "Chrome")
+	_, _ = m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test")
 
 	err := m.Approve(created.SessionID, "usr_attacker")
 	if !errors.Is(err, ErrNotOwner) {
@@ -486,7 +579,7 @@ func TestEnroll_Deny_NonInitiator(t *testing.T) {
 	m := newEnrollMgrWithClock(db, svc, clock)
 
 	created, _ := m.CreateSession(uid, "old-mac")
-	_, _ = m.RequestKnock(created.SessionID, "Chrome")
+	_, _ = m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test")
 
 	if err := m.Deny(created.SessionID, "usr_attacker"); !errors.Is(err, ErrNotOwner) {
 		t.Fatalf("非发起者拒绝应 ErrNotOwner, got %v", err)
@@ -530,7 +623,7 @@ func TestEnroll_NonInitiator_ExpiredSession_StillNotOwner(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create session: %v", err)
 			}
-			if _, err := m.RequestKnock(created.SessionID, "Chrome"); err != nil {
+			if _, err := m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test"); err != nil {
 				t.Fatalf("request knock: %v", err)
 			}
 
@@ -562,7 +655,7 @@ func TestEnroll_GetByIDAsOwner_ExpiredSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	if _, err := m.RequestKnock(created.SessionID, "Chrome"); err != nil {
+	if _, err := m.RequestKnock(created.SessionID, "Chrome", created.KnockNonce, "203.0.113.9", "UA-test"); err != nil {
 		t.Fatalf("request knock: %v", err)
 	}
 	clock.advance(11 * time.Minute)
@@ -590,7 +683,7 @@ func TestEnroll_RequestKnock_SanitizesDeviceHint(t *testing.T) {
 
 	created, _ := m.CreateSession(uid, "old-mac")
 	hint := " Chrome\n\t· macOS\x7f\u0085 \u202e\u200f\u200e\u061c\u2028\u2029 "
-	if _, err := m.RequestKnock(created.SessionID, hint); err != nil {
+	if _, err := m.RequestKnock(created.SessionID, hint, created.KnockNonce, "203.0.113.9", "UA-test"); err != nil {
 		t.Fatalf("request knock: %v", err)
 	}
 	got, _ := db.GetCliAuthSession(created.SessionID)
@@ -605,7 +698,7 @@ func TestEnroll_RequestKnock_SanitizesDeviceHint(t *testing.T) {
 
 	createdZWJ, _ := m.CreateSession(uid, "old-mac-zwj")
 	zwj := "\U0001f468\u200d\U0001f469"
-	if _, err := m.RequestKnock(createdZWJ.SessionID, zwj); err != nil {
+	if _, err := m.RequestKnock(createdZWJ.SessionID, zwj, createdZWJ.KnockNonce, "203.0.113.9", "UA-test"); err != nil {
 		t.Fatalf("request knock zwj: %v", err)
 	}
 	gotZWJ, _ := db.GetCliAuthSession(createdZWJ.SessionID)
@@ -615,11 +708,27 @@ func TestEnroll_RequestKnock_SanitizesDeviceHint(t *testing.T) {
 
 	created2, _ := m.CreateSession(uid, "old-mac-2")
 	long := strings.Repeat("设", deviceHintMaxLen+10)
-	if _, err := m.RequestKnock(created2.SessionID, long); err != nil {
+	if _, err := m.RequestKnock(created2.SessionID, long, created2.KnockNonce, "203.0.113.9", "UA-test"); err != nil {
 		t.Fatalf("request knock long: %v", err)
 	}
 	got2, _ := db.GetCliAuthSession(created2.SessionID)
 	if n := len([]rune(got2.DeviceHint)); n != deviceHintMaxLen {
 		t.Errorf("deviceHint 字符数 got %d want %d", n, deviceHintMaxLen)
+	}
+}
+
+// TestEnroll_RequestKnock_ShortCodeCredential 短码路径：短码即敲门凭证（#625）。
+func TestEnroll_RequestKnock_ShortCodeCredential(t *testing.T) {
+	db, svc, uid := newEnrollTestDB(t)
+	m := newEnrollMgrWithClock(db, svc, &fakeClock{t: time.Now()})
+
+	created, _ := m.CreateSession(uid, "old-mac")
+	code := strings.ReplaceAll(FormatUserCode(created.UserCode), "-", "")
+	if _, err := m.RequestKnock(created.SessionID, "Chrome", code, "203.0.113.9", "UA"); err != nil {
+		t.Fatalf("用短码敲门应成功: %v", err)
+	}
+	got, _ := db.GetCliAuthSession(created.SessionID)
+	if got.Status != store.CliAuthRequested {
+		t.Errorf("status got %q want requested", got.Status)
 	}
 }

@@ -905,9 +905,9 @@ cliauth:
   back_home: '返回总览'
   entry:
     heading: 输入授权码
-    sub: 在终端运行登录脚本后，输入终端显示的 8 位短码完成授权
-    code_label: 终端显示的 8 位授权码
-    placeholder: XXXX-XXXX
+    sub: 在终端运行登录脚本后，输入终端显示的 10 位短码完成授权
+    code_label: 终端显示的 10 位授权码
+    placeholder: XXXXX-XXXXX
     hint: 短码 10 分钟内有效 · 不区分大小写 · 不含 0/O、1/I 等易混淆字符
     continue: 继续
     busy: 正在查找会话…
@@ -916,6 +916,7 @@ cliauth:
     heading: 授权这台设备？
     sub: 批准后它将获得一个 API Key，以你的账号执行勾选的权限
     ttl_hint: 授权会话 10 分钟内有效
+    requester_label: 来源（服务端记录）
     identity_prefix: 以
     identity_suffix: 的身份授权
     switch_prefix: 不是
@@ -989,12 +990,14 @@ passkeyenroll:
     via_qr: 扫码接入
     via_url: 链接接入
     via_code: 短码接入
+    requester_label: 敲门来源
+    sas_label: 配对码
   trust:
     approve_only: 旧设备批准后才会创建凭证
   entry:
     heading: 输入添加短码
-    sub: 在已登录设备的「安全与登录」页发起添加后，输入其显示的 8 位短码
-    code_label: 另一台设备上显示的 8 位添加码
+    sub: 在已登录设备的「安全与登录」页发起添加后，输入其显示的 10 位短码
+    code_label: 另一台设备上显示的 10 位添加码
     continue: 继续
     busy: 正在查找会话…
     not_found: 未找到该短码对应的会话，请核对后重试
@@ -1014,6 +1017,7 @@ passkeyenroll:
     status: 等待批准中…
     code_label: 本次短码
     cancel: 取消并返回
+    missing_link: 链接不完整（缺配对码）。请用旧设备上的二维码或完整链接重新打开。
   creating:
     heading: 正在创建 Passkey…
     desc: 请在系统弹窗中完成指纹 / 面容 / 设备密码验证

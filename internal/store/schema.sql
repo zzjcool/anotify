@@ -958,3 +958,8 @@ UPDATE tasks
  WHERE tasks.capability_id = cv.id
    AND tasks.attempt = 0
    AND tasks.phase = 'pending';
+
+-- +migration 27 cli_auth_requester_context
+ALTER TABLE cli_auth_sessions ADD COLUMN knock_nonce_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE cli_auth_sessions ADD COLUMN requester_ip    TEXT NOT NULL DEFAULT '';
+ALTER TABLE cli_auth_sessions ADD COLUMN requester_ua    TEXT NOT NULL DEFAULT '';

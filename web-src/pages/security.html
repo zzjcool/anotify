@@ -991,7 +991,7 @@
 
           <!-- Code -->
           <div id="enroll-tab-code" class="enroll-pane enroll-pane-center hidden">
-            <div id="enroll-shortcode" class="mono enroll-code">XXXX-XXXX</div>
+            <div id="enroll-shortcode" class="mono enroll-code">XXXXX-XXXXX</div>
             <p class="enroll-hint">{{t "passkeyenroll.panel.code_hint"}}</p>
             <p class="enroll-hint">{{t "cliauth.entry.hint"}}</p>
           </div>
@@ -1022,7 +1022,6 @@
           </div>
         </div>
 
-        <!-- 新设备信息 -->
         <div class="enroll-device">
           <div id="enroll-device-icon" class="plat-icon sec-plat" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
           <div class="min-w-0">
@@ -1034,6 +1033,15 @@
               · <span>{{t "common.time.just_now"}}</span>
             </div>
           </div>
+        </div>
+
+        <div class="enroll-hint">
+          <span>{{t "passkeyenroll.panel.requester_label"}}</span>
+          <span id="enroll-requester" class="mono">—</span>
+        </div>
+        <div class="enroll-hint">
+          <span>{{t "passkeyenroll.panel.sas_label"}}</span>
+          <strong id="enroll-sas" class="mono">----</strong>
         </div>
 
         <!-- 安全提示：warn 小面积，红只留给真错误 -->
@@ -2449,6 +2457,7 @@
       enrollSession = {
         sessionId: data.sessionId,
         secret: data.secret,
+        knockNonce: data.knockNonce,
         userCode: data.userCode,
         authUrl: data.authUrl,
         expiresAt: data.expiresAt,
@@ -2456,13 +2465,13 @@
 
       // 填充 UI
       document.getElementById("enroll-shortcode").textContent =
-        data.userCode || "XXXX-XXXX";
+        data.userCode || "XXXXX-XXXXX";
       document.getElementById("enroll-url-text").textContent =
         data.authUrl || "";
       // 默认 QR tab
       switchEnrollTab("qr");
-      // 加载 ASCII 二维码
-      loadEnrollQR(data.sessionId);
+      // 加载 ASCII 二维码（正文含敲门 nonce，必须带 nonce 才给渲染）
+      loadEnrollQR(data.sessionId, data.knockNonce);
       // 启动倒计时 + 轮询
       startEnrollCountdown(data.expiresAt);
       startEnrollWatch();
@@ -2567,13 +2576,14 @@
     });
   }
 
-  async function loadEnrollQR(sessionId) {
+  async function loadEnrollQR(sessionId, knockNonce) {
     try {
       const res = await fetch(
         API +
           "/passkey-enroll/sessions/" +
           encodeURIComponent(sessionId) +
           "/qr.txt",
+        { headers: { "X-Enroll-Nonce": knockNonce || "" } },
       );
       if (!res.ok) return;
       const ascii = await res.text();
@@ -2705,6 +2715,23 @@
     }
   }
 
+  /* 配对码（SAS）：敲门 nonce 的前 4 位，两张屏对得上才是自己扫的那台（#625）。 */
+  function enrollSas() {
+    return ((enrollSession && enrollSession.knockNonce) || "").slice(0, 4) || "----";
+  }
+
+  function renderEnrollRequester(data) {
+    const el = document.getElementById("enroll-requester");
+    if (!el) return;
+    const parts = [];
+    if (data.requesterIp) parts.push(data.requesterIp);
+    if (data.requesterUserAgent) parts.push(data.requesterUserAgent);
+    if (data.createdAt) {
+      parts.push(new Date(data.createdAt * 1000).toLocaleTimeString());
+    }
+    el.textContent = parts.length ? parts.join(" · ") : "—";
+  }
+
   function handleEnrollWatch(data) {
     if (!data) return;
     const status = data.status;
@@ -2715,6 +2742,9 @@
       // 填充设备信息
       const hint = data.deviceHint || "—";
       document.getElementById("enroll-device-hint").textContent = hint;
+      renderEnrollRequester(data);
+      const sasEl = document.getElementById("enroll-sas");
+      if (sasEl) sasEl.textContent = enrollSas();
       // 平台图标（SEC-3：SVG，不再用 emoji）
       const iconBox = document.getElementById("enroll-device-icon");
       if (iconBox) iconBox.innerHTML = PLATFORM_SVG[platformKind(hint)];
