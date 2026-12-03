@@ -63,6 +63,34 @@ type Config struct {
 	CapabilityGCIntervalSec int
 	LeaseTTL                time.Duration
 	Registration            string
+	UpgradeStuckSec         int
+}
+
+const defaultUpgradeStuckSec = 60
+
+// UpgradeStuckAfter 把配置换成 hub 要的宽限期（0/负数 → 默认）。
+func (c Config) UpgradeStuckAfter() time.Duration {
+	sec := c.UpgradeStuckSec
+	if sec <= 0 {
+		sec = defaultUpgradeStuckSec
+	}
+	return time.Duration(sec) * time.Second
+}
+
+// upgradeStuckFromEnv 读 ANOTIFY_UPGRADE_STUCK_SEC（#863）；非正数/非法 → 默认。
+func upgradeStuckFromEnv(key string, def int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return def
+	}
+	if n > 3600 {
+		return 3600
+	}
+	return n
 }
 
 // hookRateLimits 把两个字段归宿成最终额度（perToken, perIP）。
@@ -476,6 +504,8 @@ func FromEnv() Config {
 
 		// 租约时长（#661）：默认 180s，非法值由 Validate 拦在启动那一刻。
 		LeaseTTL: leaseTTLFromEnv("ANOTIFY_LEASE_TTL", protocol.DefaultLeaseTTL),
+
+		UpgradeStuckSec: upgradeStuckFromEnv("ANOTIFY_UPGRADE_STUCK_SEC", defaultUpgradeStuckSec),
 
 		// 派发预算（v3 契约 §2）：非法值由 Validate 拦在启动那一刻。
 		//

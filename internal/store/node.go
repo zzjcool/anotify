@@ -12,16 +12,16 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
-// 节点领域（v4，anode.md §0/§2/§3.3/§6，api-conventions §7.4）。节点是**集群级**对象：不绑命名空间。一台机器能服务哪些 ns 由两份列表的交集回答：
-//	node_configs.namespaces      管理员授权（缺省 [] = 不授权）
-//	nodes.declared_namespaces    本机申报（hello 上报，缺省 ["default"]）
-// 生效 = 申报 ∩ 授权（权限只能收紧，不做「本地优先」）。节点的身份令牌不绑 ns。执行资格由 hello 上报的事实（facts / declared_capabilities / appliedRevision）
-// 与中枢配置（node_configs.revision）+ 部署事实共同决定：见 EligibleNodes。
+// 节点领域（v4，anode.md §0/§3.3、api-conventions §7.4）。节点是集群级对象：生效 ns =
+// nodes.declared_namespaces（申报）∩ node_configs.namespaces（授权），只收紧不扩张；
+// 执行资格（facts / declared_capabilities / appliedRevision + 配置 revision + 部署事实）
+// 由 EligibleNodes 判。令牌不绑 ns。
 
 // 节点状态（api-conventions §7.4 / anode.md §0）。
 const (
@@ -55,6 +55,7 @@ type Node struct {
 	AgentCommit  string `json:"agentCommit"`
 	// AgentUpgrade 是最近一次升级尝试的状态（零值 = 从未尝试）。
 	AgentUpgrade AgentUpgrade `json:"agentUpgrade"`
+	Supervisor   string       `json:"supervisor"`
 	LastSeenAt   *int64       `json:"lastSeenAt"`
 	CreatedAt    int64        `json:"createdAt"`
 	// ResourceVersion 是节点对象的写并发令牌（配置另有 node_configs.resource_version）。
@@ -73,22 +74,32 @@ const (
 	AgentUpgradeNone = ""
 	// AgentUpgradeSent 表示 upgrade 帧已下发，等 upgrade_ack。
 	AgentUpgradeSent = "sent"
-	// AgentUpgradeOK 表示 ack 报成功（版本列已被 ack 更新）。
+	// AgentUpgradeOK 表示节点已以目标版本重连（版本列同步更新）。
 	AgentUpgradeOK = "ok"
-	// AgentUpgradeFailed 表示 ack 报失败（版本列保持旧值）。
+	// AgentUpgradeFailed 表示升级失败（版本列保持旧值）。
 	AgentUpgradeFailed = "failed"
+	// AgentUpgradeStuck 表示二进制已替换但没重连（#863）：需要人工重启，中枢推不出下一步。
+	AgentUpgradeStuck = "stuck"
 )
 
-// AgentUpgrade 是一次升级尝试的结果（落库形状 = 出线形状）。
+// AgentUpgradePhase 是升级时间线上的一项（#863）：阶段 + 中枢时钟的完成时刻。
+type AgentUpgradePhase struct {
+	Phase string `json:"phase"`
+	At    int64  `json:"at"`
+}
+
+// AgentUpgrade 是一次升级尝试的结果 + 时间线（#863）。Status 说成不成功，Phase 说走到哪一步。
 type AgentUpgrade struct {
-	// Status ∈ "" / sent / ok / failed。
-	Status string `json:"status"`
-	// TargetVersion 是这次尝试的目标版本（中枢当时的 agent 版本）。
-	TargetVersion string `json:"targetVersion"`
-	// Error 是失败短码（need_root / bad_sha / download_failed / not_supported / drain_unconfirmed）；空 = 无错误。
-	Error string `json:"error"`
-	// At 是 sent/ok/failed 那一刻的 unix 秒。
-	At int64 `json:"at"`
+	// Status ∈ "" / sent / ok / failed / stuck；Error 是失败短码（封闭集合）。
+	Status        string              `json:"status"`
+	Phase         string              `json:"phase,omitempty"`
+	FromVersion   string              `json:"fromVersion,omitempty"`
+	TargetVersion string              `json:"targetVersion"`
+	Phases        []AgentUpgradePhase `json:"phases,omitempty"`
+	Error         string              `json:"error,omitempty"`
+	Message       string              `json:"message,omitempty"`
+	StartedAt     int64               `json:"startedAt,omitempty"`
+	At            int64               `json:"at"`
 }
 
 // NodeInstance 是 node_instances 表的一行（并发槽位，由节点申报）。槽位是**机器级**的（一台机器上的并发预算跨 ns 共享），所以没有 namespace_id。
@@ -198,7 +209,7 @@ func ValidateNodeName(name string) string {
 
 // nodeColumns 是统一的列顺序，scanNodeRow 依赖它（与 schema.sql 的 nodes 定义同序）。
 const nodeColumns = `id, name, tags, status, token_hash, max_instances, max_concurrency,
-	last_seen_at, created_at, agent_version, agent_commit, agent_upgrade,
+	last_seen_at, created_at, agent_version, agent_commit, agent_upgrade, supervisor,
 	facts, declared_capabilities, declared_namespaces,
 	COALESCE((SELECT c.resource_version FROM node_configs c WHERE c.node_id = nodes.id), 1)`
 
@@ -210,7 +221,7 @@ func scanNodeRow(rows scanner) (*Node, error) {
 	)
 	if err := rows.Scan(&n.ID, &n.Name, &tags, &n.Status, &n.TokenHash,
 		&n.MaxInstances, &n.MaxConcurrency, &n.LastSeenAt, &n.CreatedAt,
-		&n.AgentVersion, &n.AgentCommit, &agentUpgrade,
+		&n.AgentVersion, &n.AgentCommit, &agentUpgrade, &n.Supervisor,
 		&facts, &declaredCaps, &declaredNS, &n.ResourceVersion); err != nil {
 		return nil, fmt.Errorf("scan node: %w", err)
 	}
@@ -515,40 +526,74 @@ func (d *DB) RecordNodeFacts(ctx context.Context, nodeID string, facts NodeFacts
 // MarkAgentUpgradeSent 记录一次已下发的升级尝试（agent_upgrade.status=sent）。
 //
 // 只写 agent_upgrade，不碰版本列 —— 帧刚推出去，节点还没换二进制；
-// 版本列要等 upgrade_ack 才是事实（提前改成目标版本就是谎报成功）。
+// 版本列要等节点以新版本重连才是事实（提前改成目标版本就是谎报成功）。
 func (d *DB) MarkAgentUpgradeSent(ctx context.Context, nodeID, targetVersion string, at int64) error {
-	up := AgentUpgrade{Status: AgentUpgradeSent, TargetVersion: targetVersion, At: at}
-	raw, err := json.Marshal(up)
-	if err != nil {
-		return fmt.Errorf("encode agent upgrade: %w", err)
-	}
-	res, err := d.ExecContext(ctx,
-		`UPDATE nodes SET agent_upgrade = ?, resource_version = resource_version + 1
-		  WHERE id = ?`, string(raw), nodeID)
+	_, err := d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, version string) bool {
+		*up = AgentUpgrade{
+			Status:        AgentUpgradeSent,
+			FromVersion:   version,
+			TargetVersion: targetVersion,
+			StartedAt:     at,
+			At:            at,
+		}
+		return true
+	})
 	if err != nil {
 		return fmt.Errorf("mark agent upgrade sent: %w", err)
 	}
-	return nodeRowsAffected(res, "mark agent upgrade sent")
+	return nil
 }
 
-// RecordAgentUpgrade 记录一次**成功**的 agent 升级（upgrade_ack ok=true）。
+// RecordAgentUpgrade 记录一次**成功**的 agent 升级（旧节点的 upgrade_ack；新节点走
+// RecordAgentUpgradeReconnected）。
 //
 // 一个 UPDATE 同时写三样：agent_version / agent_commit / agent_upgrade(status=ok)。
 // 版本与状态必须一起变，否则会列出「agentVersion=新版本、agentUpgrade 还是 sent」。
 func (d *DB) RecordAgentUpgrade(ctx context.Context, nodeID, version, commit string, at int64) error {
-	up := AgentUpgrade{Status: AgentUpgradeOK, TargetVersion: version, At: at}
-	raw, err := json.Marshal(up)
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("record node agent upgrade begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var raw, oldVersion string
+	err = tx.QueryRowContext(ctx,
+		`SELECT agent_upgrade, agent_version FROM nodes WHERE id = ?`, nodeID).Scan(&raw, &oldVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("record node agent upgrade read: %w", err)
+	}
+	var up AgentUpgrade
+	if raw != "" && raw != "{}" {
+		_ = json.Unmarshal([]byte(raw), &up)
+	}
+	up.Status = AgentUpgradeOK
+	up.TargetVersion = version
+	up.Error = ""
+	up.Message = ""
+	up.At = at
+	if up.StartedAt == 0 {
+		up.StartedAt = at
+	}
+	if up.FromVersion == "" && oldVersion != "" && oldVersion != version {
+		up.FromVersion = oldVersion
+	}
+	appendUpgradePhase(&up, protocol.UpgradePhaseReconnected, at)
+	out, err := json.Marshal(up)
 	if err != nil {
 		return fmt.Errorf("encode agent upgrade: %w", err)
 	}
-	res, err := d.ExecContext(ctx,
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE nodes SET agent_version = ?, agent_commit = ?, agent_upgrade = ?,
 		        resource_version = resource_version + 1
-		  WHERE id = ?`, version, commit, string(raw), nodeID)
-	if err != nil {
-		return fmt.Errorf("record node agent upgrade: %w", err)
+		  WHERE id = ?`, version, commit, string(out), nodeID); err != nil {
+		return fmt.Errorf("record node agent upgrade write: %w", err)
 	}
-	return nodeRowsAffected(res, "record node agent upgrade")
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("record node agent upgrade commit: %w", err)
+	}
+	return nil
 }
 
 // FailAgentUpgrade 记录一次**失败**的 agent 升级（upgrade_ack ok=false）。
@@ -557,42 +602,230 @@ func (d *DB) RecordAgentUpgrade(ctx context.Context, nodeID, version, commit str
 // 节点上的二进制没换，把它写成目标版本会让控制台谎报升级成功。
 // targetVersion 沿用上一次 sent 写进去的值（ack 里没有它），先读后写在同一事务。
 func (d *DB) FailAgentUpgrade(ctx context.Context, nodeID, errCode string, at int64) error {
+	return d.FailAgentUpgradeReason(ctx, nodeID, errCode, "", at)
+}
+
+// RecordNodeSupervisor 落 hello.supervisor（#863）。空串 = 老节点没报，原样写；
+// 折成 none 会让一台其实有 systemd 的机器被控制台喊「升级靠自重启」。
+func (d *DB) RecordNodeSupervisor(ctx context.Context, nodeID, supervisor string) error {
+	res, err := d.ExecContext(ctx,
+		`UPDATE nodes SET supervisor = ? WHERE id = ?`, supervisor, nodeID)
+	if err != nil {
+		return fmt.Errorf("record node supervisor: %w", err)
+	}
+	return nodeRowsAffected(res, "record node supervisor")
+}
+
+// mutateAgentUpgrade 在一个事务里读改写 nodes.agent_upgrade（回带 agent_version）：阶段帧、
+// 失败帧、重连确认是三条独立路径，整体覆盖会把时间线抹掉（#863）。
+func (d *DB) mutateAgentUpgrade(ctx context.Context, nodeID string, mutate func(*AgentUpgrade, string) bool) (bool, error) {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("fail agent upgrade begin: %w", err)
+		return false, fmt.Errorf("agent upgrade begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var raw string
+	var raw, version string
 	err = tx.QueryRowContext(ctx,
-		`SELECT agent_upgrade FROM nodes WHERE id = ?`, nodeID).Scan(&raw)
+		`SELECT agent_upgrade, agent_version FROM nodes WHERE id = ?`, nodeID).Scan(&raw, &version)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
+		return false, ErrNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("fail agent upgrade read: %w", err)
+		return false, fmt.Errorf("agent upgrade read: %w", err)
 	}
 	var up AgentUpgrade
 	if raw != "" && raw != "{}" {
-		// 解不出来就当从未尝试：失败状态本身比「保留一个坏 JSON」更重要。
 		_ = json.Unmarshal([]byte(raw), &up)
 	}
-	up.Status = AgentUpgradeFailed
-	up.Error = errCode
-	up.At = at
+	if !mutate(&up, version) {
+		return false, nil
+	}
 	out, err := json.Marshal(up)
 	if err != nil {
-		return fmt.Errorf("encode agent upgrade: %w", err)
+		return false, fmt.Errorf("encode agent upgrade: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE nodes SET agent_upgrade = ?, resource_version = resource_version + 1
 		  WHERE id = ?`, string(out), nodeID); err != nil {
-		return fmt.Errorf("fail agent upgrade write: %w", err)
+		return false, fmt.Errorf("agent upgrade write: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("fail agent upgrade commit: %w", err)
+		return false, fmt.Errorf("agent upgrade commit: %w", err)
 	}
-	return nil
+	return true, nil
+}
+
+// appendUpgradePhase 追加阶段（只前进不重复）：乱序帧不能让控制台显示倒序历史（#863）。
+func appendUpgradePhase(up *AgentUpgrade, phase string, at int64) bool {
+	if !protocol.ValidUpgradePhase(phase) || phase == "" {
+		return false
+	}
+	rank := protocol.UpgradePhaseRank(phase)
+	if last := protocol.UpgradePhaseRank(up.Phase); last >= 0 && rank <= last {
+		return false
+	}
+	if up.Phases == nil {
+		up.Phases = []AgentUpgradePhase{}
+	}
+	up.Phases = append(up.Phases, AgentUpgradePhase{Phase: phase, At: at})
+	up.Phase = phase
+	return true
+}
+
+// RecordAgentUpgradePhase 记录升级阶段（upgrade_status，#863）。只在 status=sent 时接受；
+// false = 这条阶段事实被忽略（不是错误）。
+func (d *DB) RecordAgentUpgradePhase(ctx context.Context, nodeID, phase, targetVersion, fromVersion string, at int64) (bool, error) {
+	if !protocol.ValidUpgradePhase(phase) || phase == "" || phase == protocol.UpgradePhaseReconnected {
+		return false, fmt.Errorf("record agent upgrade phase: invalid phase %q", phase)
+	}
+	return d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, version string) bool {
+		if up.Status != AgentUpgradeSent {
+			return false
+		}
+		up.At = at
+		if up.StartedAt == 0 {
+			up.StartedAt = at
+		}
+		if up.FromVersion == "" {
+			up.FromVersion = fromVersion
+		}
+		if up.TargetVersion == "" {
+			up.TargetVersion = targetVersion
+		}
+		return appendUpgradePhase(up, phase, at)
+	})
+}
+
+// RecordAgentUpgradeReconnected 用新进程的 hello 确认升级成功（#863）：re-exec 成功时旧进程
+// 已经消失，「替换完就 ack」正是要修的谎报。false = 不在飞 / 版本不匹配，什么都没写。
+func (d *DB) RecordAgentUpgradeReconnected(ctx context.Context, nodeID, version, commit string, at int64) (bool, error) {
+	if strings.TrimSpace(version) == "" {
+		return false, nil
+	}
+	return d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, oldVersion string) bool {
+		if up.Status != AgentUpgradeSent || up.TargetVersion == "" || up.TargetVersion != version {
+			return false
+		}
+		up.Status = AgentUpgradeOK
+		up.At = at
+		up.Error = ""
+		up.Message = ""
+		if up.StartedAt == 0 {
+			up.StartedAt = at
+		}
+		if up.FromVersion == "" && oldVersion != "" && oldVersion != version {
+			up.FromVersion = oldVersion
+		}
+		appendUpgradePhase(up, protocol.UpgradePhaseReconnected, at)
+		return true
+	})
+}
+
+// FailAgentUpgradeReason 是 FailAgentUpgrade 的带原因版本（阶段帧带来的人话）。
+func (d *DB) FailAgentUpgradeReason(ctx context.Context, nodeID, errCode, message string, at int64) error {
+	return d.FailAgentUpgradePhase(ctx, nodeID, "", errCode, message, at)
+}
+
+// FailAgentUpgradePhase 记下失败停在哪一步（#863）；阶段只前进不后退。
+func (d *DB) FailAgentUpgradePhase(ctx context.Context, nodeID, phase, errCode, message string, at int64) error {
+	_, err := d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, _ string) bool {
+		up.Status = AgentUpgradeFailed
+		up.Error = errCode
+		up.Message = message
+		up.At = at
+		if up.StartedAt == 0 {
+			up.StartedAt = at
+		}
+		if protocol.UpgradePhaseRank(phase) > protocol.UpgradePhaseRank(up.Phase) {
+			up.Phase = phase
+		}
+		return true
+	})
+	return err
+}
+
+// MarkAgentUpgradeStuck 把「二进制已替换但进程没换」的升级标成 stuck（#863）。
+// 只改仍在飞且已越过 replaced 的尝试（判据必须在事务里，见 mutateAgentUpgrade）。
+func (d *DB) MarkAgentUpgradeStuck(ctx context.Context, nodeID string, at int64) (bool, error) {
+	return d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, version string) bool {
+		if up.Status != AgentUpgradeSent {
+			return false
+		}
+		rank := protocol.UpgradePhaseRank(up.Phase)
+		if rank < protocol.UpgradePhaseRank(protocol.UpgradePhaseReplaced) {
+			return false
+		}
+		if up.TargetVersion != "" && version == up.TargetVersion {
+			return false
+		}
+		up.Status = AgentUpgradeStuck
+		up.Error = protocol.UpgradeErrRestartStuck
+		up.Message = "二进制已替换，但进程未以新版本重启（需要人工重启节点）"
+		up.At = at
+		return true
+	})
+}
+
+// SweepStuckAgentUpgrades 把超期未重连的在飞升级标成 stuck（#863），返回节点 id。
+// 宽限期从最后一次阶段事实（up.At）算起：下载慢的那两分钟里「没重连」是正常的。
+func (d *DB) SweepStuckAgentUpgrades(ctx context.Context, now int64, grace time.Duration) ([]string, error) {
+	if grace <= 0 {
+		return []string{}, nil
+	}
+	rows, err := d.QueryContext(ctx,
+		`SELECT id, agent_version, agent_upgrade FROM nodes`)
+	if err != nil {
+		return nil, fmt.Errorf("sweep stuck upgrades: %w", err)
+	}
+	type candidate struct {
+		id      string
+		version string
+		raw     string
+	}
+	var candidates []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.id, &c.version, &c.raw); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("sweep stuck upgrades: %w", err)
+		}
+		candidates = append(candidates, c)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("sweep stuck upgrades: %w", err)
+	}
+	_ = rows.Close()
+
+	deadline := now - int64(grace/time.Second)
+	stuck := []string{}
+	for _, c := range candidates {
+		var up AgentUpgrade
+		if c.raw == "" || c.raw == "{}" {
+			continue
+		}
+		if err := json.Unmarshal([]byte(c.raw), &up); err != nil {
+			continue
+		}
+		if up.Status != AgentUpgradeSent || up.At > deadline || up.At == 0 {
+			continue
+		}
+		if protocol.UpgradePhaseRank(up.Phase) < protocol.UpgradePhaseRank(protocol.UpgradePhaseReplaced) {
+			continue
+		}
+		if up.TargetVersion != "" && c.version == up.TargetVersion {
+			continue
+		}
+		marked, err := d.MarkAgentUpgradeStuck(ctx, c.id, now)
+		if err != nil {
+			return stuck, err
+		}
+		if marked {
+			stuck = append(stuck, c.id)
+		}
+	}
+	return stuck, nil
 }
 
 // SetNodeTokenHash 覆盖节点的 token 哈希（仅用于开发工具重建节点凭据）。

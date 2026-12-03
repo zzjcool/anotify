@@ -106,6 +106,7 @@ func Assemble(opts Options) (*App, error) {
 		Facts:        node.RuntimeFacts(workRoot, ""),
 		AgentVersion: opts.Version,
 		AgentCommit:  opts.Commit,
+		Supervisor:   hostenv.Supervisor(nil),
 	})
 	if err != nil {
 		return nil, err

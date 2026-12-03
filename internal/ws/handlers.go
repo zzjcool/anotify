@@ -495,6 +495,30 @@ func (h *Hub) handleUpgradeAck(ctx context.Context, sess *Session, f *protocol.U
 	return h.db.FailAgentUpgrade(ctx, sess.nodeID, protocol.NormalizeUpgradeError(f.Error), h.Now())
 }
 
+func (h *Hub) handleUpgradeStatus(ctx context.Context, sess *Session, f *protocol.UpgradeStatusFrame) error {
+	if err := protocol.ValidateUpgradeStatus(f); err != nil {
+		return fmt.Errorf("%w: %v", errProtocolViolation, err)
+	}
+	now := h.Now()
+	if f.Error != "" {
+		if err := h.db.FailAgentUpgradePhase(ctx, sess.nodeID, f.Phase,
+			protocol.NormalizeUpgradeError(f.Error), f.Message, now); err != nil {
+			return err
+		}
+		h.log.Warn("node upgrade failed to report a phase", "node_id", sess.nodeID, "phase", f.Phase,
+			"reason", f.Error, "message", f.Message)
+		return nil
+	}
+	recorded, err := h.db.RecordAgentUpgradePhase(ctx, sess.nodeID, f.Phase, f.TargetVersion, f.FromVersion, now)
+	if err != nil {
+		return err
+	}
+	if !recorded {
+		h.log.Debug("upgrade phase ignored (no attempt in flight)", "node_id", sess.nodeID, "phase", f.Phase)
+	}
+	return nil
+}
+
 // RequestUpgrade 向在线节点下发一次二进制升级（帧里不带二进制，节点自己 HTTP 下载）。
 //
 // 先落 sent 事实再发帧：帧发失败时状态仍是「已尝试」，不会把一次已发生的下发

@@ -65,6 +65,16 @@
   .nd-sum-chips { display: flex; flex-wrap: wrap; gap: 6px; }
   /* 槽位行：实例号 + 占用徽章（原始 task=/id= 串进开发者信息） */
   .nd-slot { align-items: center; gap: 8px; }
+  /* 升级时间线（#863）：每个阶段一行，已完成的打勾、当前步高亮、未到的置灰 */
+  .nd-upg { display: grid; gap: 6px; margin-top: 8px; }
+  .nd-upg-step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+  .nd-upg-step[data-reached="true"] { color: var(--text); }
+  .nd-upg-step[data-current="true"] { font-weight: 600; }
+  .nd-upg-step[data-state="failed"] { color: var(--pill-error-fg); }
+  .nd-upg-mark { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; border-radius: var(--r-full); background: var(--surface-3); color: var(--faint); font-size: 11px; font-weight: 700; line-height: 1; }
+  .nd-upg-step[data-reached="true"] .nd-upg-mark { background: var(--accent); color: var(--surface-1); }
+  .nd-upg-step[data-state="failed"] .nd-upg-mark { background: var(--error); color: var(--surface-1); }
+  .nd-upg-at { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
   .nd-slot-head { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
   /* 已部署能力行：能力名 + 状态徽章（digest 指纹进开发者信息） */
   .nd-dep { align-items: center; gap: 8px; }
@@ -91,6 +101,12 @@
     <section class="card card-pad"><div id="node-facts" class="nd-chips"></div><div id="head-actions" class="c2-actions"><button id="node-resume" class="btn btn-ghost" type="button" hidden>{{t "nodes.v4.resume"}}</button><button id="node-drain" class="btn btn-ghost" type="button">{{t "nodes.v4.drain"}}</button><button id="node-upgrade" class="btn btn-ghost" type="button">{{t "nodes.v4.upgrade"}}</button><div id="node-more-host"></div></div><div id="node-action-state" class="c2-state" role="status" aria-live="polite"></div>
       <div id="node-dev-host"></div>
       <div id="node-token-result" hidden><p class="c2-note">{{t "nodes.v4.token_warning"}}</p><div class="code-block"><div class="code-head">{{t "nodes.v4.token"}}</div><div class="code-body"><code id="node-token"></code></div></div><button id="node-token-close" class="btn btn-ghost" type="button">{{t "nodes.v4.cancel"}}</button></div>
+    </section>
+    <section class="card card-pad" id="node-upgrade-card" hidden>
+      <div class="card-title">{{t "nodes.v4.upgrade_timeline"}}</div>
+      <div id="node-upgrade-summary" class="c2-note"></div>
+      <div id="node-upgrade-timeline" class="nd-upg"></div>
+      <div id="node-upgrade-advice" class="nd-drift" role="status" hidden></div>
     </section>
     <div class="c2-grid nd-grid-top">
       <section id="node-config" class="card card-pad">
@@ -532,6 +548,45 @@
     if (!values.length) { host.append(make('span', 'c2-note', emptyText)); return; }
     for (const value of values) host.append(make('span', 'badge badge-neutral', String(value)));
   }
+  const UPGRADE_PHASES = ['downloaded', 'verified', 'drained', 'replaced', 'restarting', 'reconnected'];
+  function upgradeTime(at) {
+    if (!at) return '';
+    const d = new Date(at);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString();
+  }
+  function renderUpgrade() {
+    const card = $('node-upgrade-card'), up = n.upgrade;
+    card.hidden = !up;
+    if (!up) return;
+    const reached = new Map((up.phases || []).map(p => [p.phase, p.at]));
+    const host = $('node-upgrade-timeline'); host.replaceChildren();
+    const failed = up.status === 'failed' || up.status === 'stuck';
+    const currentIndex = failed ? UPGRADE_PHASES.indexOf(up.phase) : -1;
+    UPGRADE_PHASES.forEach((phase, i) => {
+      const done = reached.has(phase);
+      const row = make('div', 'nd-upg-step');
+      row.dataset.phase = phase;
+      row.dataset.reached = done ? 'true' : 'false';
+      row.dataset.current = (done && i === UPGRADE_PHASES.length - 1) || (failed && i === currentIndex) ? 'true' : 'false';
+      if (failed && i === currentIndex) row.dataset.state = 'failed';
+      row.append(make('span', 'nd-upg-mark', done ? '✓' : (failed && i === currentIndex ? '!' : String(i + 1))));
+      row.append(make('span', null, t('upgrade_phase_' + phase)));
+      const at = reached.get(phase) || (failed && i === currentIndex ? up.updatedAt : null);
+      if (at) row.append(make('span', 'nd-upg-at', upgradeTime(at)));
+      host.append(row);
+    });
+    const summary = $('node-upgrade-summary');
+    const versions = up.fromVersion && up.toVersion ? t('upgrade_from_to').replace('{from}', up.fromVersion).replace('{to}', up.toVersion) : (up.toVersion || '');
+    let text = t('upgrade_status_' + up.status);
+    if (versions) text += ' · ' + versions;
+    if (failed && up.phase) text += ' · ' + t('upgrade_failed_reason').replace('{phase}', t('upgrade_phase_' + up.phase)).replace('{reason}', up.message || up.error || t('failed_unknown'));
+    summary.textContent = text;
+    summary.dataset.upgradeStatus = up.status;
+    if (up.error) summary.dataset.reason = up.error;
+    const advice = $('node-upgrade-advice');
+    advice.hidden = up.status !== 'stuck';
+    if (up.status === 'stuck') advice.replaceChildren(make('span', 'nd-drift-ico', '!'), make('span', null, t('upgrade_stuck_hint')));
+  }
   /* #614：「应用状态」不再由「两个版本字符串相等」冒充，只报连接态真正知道的事；版本号在开发者信息里。 */
   function renderApplyState() {
     const host = $('node-applied'), state = n.connectState || 'unknown';
@@ -579,11 +634,25 @@
       pending.dataset.upgrading = 'true';
       facts.append(pending);
     }
+    const up = n.upgrade;
+    if (up && (up.status === 'stuck' || up.status === 'failed')) {
+      const badge = make('span', 'badge ' + (up.status === 'stuck' ? 'badge-neutral' : 'badge-warn'), t('upgrade_status_' + up.status));
+      badge.dataset.upgradeStatus = up.status;
+      if (up.error) badge.dataset.reason = up.error;
+      facts.append(badge);
+    }
     facts.append(chip(x('hostname'), n.status.hostname, 'hostname'));
     facts.append(chip(x('platform'), (n.status.os || n.status.arch) ? (n.status.os || '—') + '/' + (n.status.arch || '—') : '', 'os/arch'));
     facts.append(chip(x('ns_label'), (n.spec?.namespaces || []).map(v => v === '*' ? x('ns_all') : v).join(', '), t('authorized_title')));
     facts.append(chip(x('version_label'), n.agentVersion, xc('version_hint')));
+    if (n.supervisor === 'none') {
+      const sup = make('span', 'badge badge-warn', t('upgrade_supervisor_none'));
+      sup.dataset.supervisor = 'none';
+      sup.title = t('upgrade_supervisor_none_hint');
+      facts.append(sup);
+    }
     renderApplyState();
+    renderUpgrade();
     devFacts = [
       ['appliedHash', revText(n.appliedHash)],
       ['agentVersion', n.agentVersion || ''],
@@ -768,7 +837,9 @@
     upgrade.textContent = latest ? t('upgrade_latest') : t('upgrade');
     upgrade.disabled = actionBusy || !online || latest;
     upgrade.title = latest ? t('latest_hint').replace('{version}', latestTarget)
-      : online ? '' : t('upgrade_offline_hint').replace('{name}', n.name);
+      : !online ? t('upgrade_offline_hint').replace('{name}', n.name)
+        : n.supervisor === 'none' ? t('upgrade_supervisor_none_hint') : '';
+    upgrade.dataset.supervisor = n.supervisor || 'unknown';
   }
   function setBusy(busy) { actionBusy = busy; renderActions(); }
   async function drainNode() {

@@ -1,19 +1,14 @@
 package store
 
-// node_agent_version_test.go 覆盖节点上跑的 anode 版本与升级状态（anode.md §升级）：
-//
-//	hello 自报版本 → UpdateNodeAgentVersion；升级三段事实 sent / failed / ok 各一次
-//	UPDATE；ok 才改版本列（failed 不许让控制台谎报成功）。
-//
-// v3 的 migration 3（从 v2 老库加三列）随 v4 baseline 重建退役：三列现在就在
-// baseline 里，用例改成断言 **baseline 形状**（列存在 + 默认零值）。
-// 节点在 v4 是**全局对象**（没有 namespace_id）：写入口按节点 id 收口，
-// 未知 id 必须 ErrNotFound 且不误改其它节点。
+// node_agent_version_test.go 覆盖节点版本与升级状态（anode.md §升级）：hello 自报版本、
+// sent / failed / ok / stuck 与阶段时间线（#863）、以及写入口对未知 id 的 ErrNotFound。
 
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
+	"time"
 )
 
 // agentColumns 是节点升级事实的三列（少一列就意味着某个消费方拿到空值）。
@@ -36,7 +31,7 @@ func TestAgentColumnsInBaseline(t *testing.T) {
 	if got.AgentVersion != "" || got.AgentCommit != "" {
 		t.Fatalf("新节点 agent 版本默认值 = (%q, %q), want 空串", got.AgentVersion, got.AgentCommit)
 	}
-	if got.AgentUpgrade != (AgentUpgrade{}) {
+	if !reflect.DeepEqual(got.AgentUpgrade, AgentUpgrade{}) {
 		t.Fatalf("新节点 agent_upgrade 默认值 = %+v, want 零值（从未尝试）", got.AgentUpgrade)
 	}
 }
@@ -99,8 +94,8 @@ func TestNodeAgentUpgradeStatusRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get node: %v", err)
 	}
-	want := AgentUpgrade{Status: AgentUpgradeSent, TargetVersion: "1.5.0+aaa", At: 111}
-	if got.AgentUpgrade != want {
+	want := AgentUpgrade{Status: AgentUpgradeSent, TargetVersion: "1.5.0+aaa", StartedAt: 111, At: 111}
+	if !reflect.DeepEqual(got.AgentUpgrade, want) {
 		t.Fatalf("sent 状态 = %+v, want %+v", got.AgentUpgrade, want)
 	}
 	if got.AgentVersion != "" {
@@ -114,8 +109,9 @@ func TestNodeAgentUpgradeStatusRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get node: %v", err)
 	}
-	want = AgentUpgrade{Status: AgentUpgradeFailed, TargetVersion: "1.5.0+aaa", Error: "need_root", At: 222}
-	if got.AgentUpgrade != want {
+	want = AgentUpgrade{Status: AgentUpgradeFailed, TargetVersion: "1.5.0+aaa", Error: "need_root",
+		StartedAt: 111, At: 222}
+	if !reflect.DeepEqual(got.AgentUpgrade, want) {
 		t.Fatalf("failed 状态 = %+v, want %+v", got.AgentUpgrade, want)
 	}
 	if got.AgentVersion != "" || got.AgentCommit != "" {
@@ -133,8 +129,12 @@ func TestNodeAgentUpgradeStatusRoundTrip(t *testing.T) {
 	if got.AgentVersion != "1.5.0+bbb" || got.AgentCommit != "bbb" {
 		t.Fatalf("ok 之后版本列 = (%q, %q), want (1.5.0+bbb, bbb)", got.AgentVersion, got.AgentCommit)
 	}
-	want = AgentUpgrade{Status: AgentUpgradeOK, TargetVersion: "1.5.0+bbb", At: 333}
-	if got.AgentUpgrade != want {
+	want = AgentUpgrade{
+		Status: AgentUpgradeOK, Phase: "reconnected", TargetVersion: "1.5.0+bbb",
+		Phases:    []AgentUpgradePhase{{Phase: "reconnected", At: 333}},
+		StartedAt: 111, At: 333,
+	}
+	if !reflect.DeepEqual(got.AgentUpgrade, want) {
 		t.Fatalf("ok 状态 = %+v, want %+v", got.AgentUpgrade, want)
 	}
 }
@@ -169,8 +169,119 @@ func TestNodeAgentWritesUnknownNodeRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get node: %v", err)
 	}
-	if got.AgentVersion != "" || got.AgentCommit != "" || got.AgentUpgrade != (AgentUpgrade{}) {
+	if got.AgentVersion != "" || got.AgentCommit != "" || !reflect.DeepEqual(got.AgentUpgrade, AgentUpgrade{}) {
 		t.Fatalf("未知节点的写泄漏到了真实节点: %+v", got)
+	}
+}
+
+// TestNodeAgentUpgradeTimelineAndStuck 覆盖 #863 的阶段时间线与「替换成功但进程没换」。
+func TestNodeAgentUpgradeTimelineAndStuck(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	n := newTestNode(t, db, "upgrade-timeline")
+	if err := db.UpdateNodeAgentVersion(ctx, n.ID, "1.4.0"); err != nil {
+		t.Fatalf("update agent version: %v", err)
+	}
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.5.0", 100); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	phases := []string{"downloaded", "verified", "drained", "replaced", "restarting"}
+	for i, phase := range phases {
+		ok, err := db.RecordAgentUpgradePhase(ctx, n.ID, phase, "1.5.0", "1.4.0", int64(101+i))
+		if err != nil || !ok {
+			t.Fatalf("record phase %s: ok=%v err=%v", phase, ok, err)
+		}
+	}
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Phase != "restarting" || len(got.AgentUpgrade.Phases) != len(phases) {
+		t.Fatalf("时间线 = %+v, want %v", got.AgentUpgrade, phases)
+	}
+	for i, phase := range phases {
+		if got.AgentUpgrade.Phases[i].Phase != phase || got.AgentUpgrade.Phases[i].At != int64(101+i) {
+			t.Fatalf("时间线第 %d 项 = %+v, want %s@%d", i, got.AgentUpgrade.Phases[i], phase, 101+i)
+		}
+	}
+	if got.AgentUpgrade.FromVersion != "1.4.0" {
+		t.Fatalf("fromVersion = %q, want 1.4.0（下发时的实际版本）", got.AgentUpgrade.FromVersion)
+	}
+	if ok, err := db.RecordAgentUpgradePhase(ctx, n.ID, "downloaded", "1.5.0", "1.4.0", 120); err != nil || ok {
+		t.Fatalf("回退阶段必须被忽略: ok=%v err=%v", ok, err)
+	}
+	if stuck, err := db.SweepStuckAgentUpgrades(ctx, 130, 60*time.Second); err != nil || len(stuck) != 0 {
+		t.Fatalf("宽限期内不该标 stuck: %v err=%v", stuck, err)
+	}
+	stuck, err := db.SweepStuckAgentUpgrades(ctx, 200, 60*time.Second)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(stuck) != 1 || stuck[0] != n.ID {
+		t.Fatalf("stuck = %v, want [%s]", stuck, n.ID)
+	}
+	got, err = db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeStuck || got.AgentUpgrade.Error != "restarting_stuck" {
+		t.Fatalf("stuck 状态 = %+v", got.AgentUpgrade)
+	}
+	if got.AgentUpgrade.Message == "" {
+		t.Fatal("stuck 必须带一句人话（控制台要直接显示它）")
+	}
+	if got.AgentVersion != "1.4.0" {
+		t.Fatalf("stuck 不该改版本列: %q", got.AgentVersion)
+	}
+	if again, err := db.SweepStuckAgentUpgrades(ctx, 400, 60*time.Second); err != nil || len(again) != 0 {
+		t.Fatalf("重复 sweep = %v err=%v, want 空", again, err)
+	}
+
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.5.0", 500); err != nil {
+		t.Fatalf("mark sent again: %v", err)
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.4.0", "old", 510); err != nil || ok {
+		t.Fatalf("旧版本重连不该确认升级: ok=%v err=%v", ok, err)
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", "new", 520); err != nil || !ok {
+		t.Fatalf("新版本重连必须确认升级: ok=%v err=%v", ok, err)
+	}
+	got, err = db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeOK || got.AgentUpgrade.Phase != "reconnected" ||
+		len(got.AgentUpgrade.Phases) != 1 || got.AgentUpgrade.FromVersion != "1.4.0" {
+		t.Fatalf("reconnected 之后 = %+v", got.AgentUpgrade)
+	}
+}
+
+// TestNodeSupervisorRoundTrip hello.supervisor 存什么读什么（#863）。
+func TestNodeSupervisorRoundTrip(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	n := newTestNode(t, db, "supervisor")
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.Supervisor != "" {
+		t.Fatalf("新节点 supervisor = %q, want 空串（未知）", got.Supervisor)
+	}
+	for _, want := range []string{"none", "systemd", ""} {
+		if err := db.RecordNodeSupervisor(ctx, n.ID, want); err != nil {
+			t.Fatalf("record supervisor %q: %v", want, err)
+		}
+		got, err = db.GetNode(ctx, n.ID)
+		if err != nil {
+			t.Fatalf("get node: %v", err)
+		}
+		if got.Supervisor != want {
+			t.Fatalf("supervisor = %q, want %q", got.Supervisor, want)
+		}
+	}
+	if err := db.RecordNodeSupervisor(ctx, "nod_missing", "none"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("未知节点 err = %v, want ErrNotFound", err)
 	}
 }
 

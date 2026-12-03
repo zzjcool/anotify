@@ -99,8 +99,8 @@ func TestLogsAttemptDoesNotChangeOtherFrames(t *testing.T) {
 			t.Fatalf("测试自身写错了：%s", name)
 		}
 	}
-	// 已冻结的 23 帧集合没有因为 A1 增加/减少帧。
-	if got := len(UpstreamFrames()) + len(DownstreamFrames()); got != 23 {
-		t.Fatalf("帧总数必须仍是 23，实际 %d", got)
+	// 帧集合没有因为 A1 增加/减少帧。24 = 23 + upgrade_status（#863 逐阶段进度）。
+	if got := len(UpstreamFrames()) + len(DownstreamFrames()); got != 24 {
+		t.Fatalf("帧总数必须仍是 24，实际 %d", got)
 	}
 }

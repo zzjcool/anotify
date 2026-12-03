@@ -4742,6 +4742,14 @@ components:
           type: array
           items: {type: string}
         agentVersion: {type: string}
+        supervisor:
+          type: string
+          enum: [systemd, none]
+          description: |
+            本机的进程管理器（#863；省略 = 节点没报，**不是** `none`）。`none` = 容器/裸进程：
+            升级只能靠 re-exec 自重启，失败后需要人工重启（控制台在升级按钮旁提示）。
+        upgrade:
+          $ref: '#/components/schemas/NodeUpgradeStatus'
         instances:
           type: array
           items: {$ref: '#/components/schemas/NodeInstanceRef'}
@@ -4756,6 +4764,50 @@ components:
           additionalProperties:
             type: object
             additionalProperties: true
+    NodeUpgradeStatus:
+      type: object
+      description: |
+        最近一次升级尝试的阶段事实（#863）。只在有过尝试时出现（从未尝试 = 省略，不是一个
+        空对象）：给空对象会让「没升过」与「升级信息丢了」长得一样。
+
+        `status` 说「这次成不成功」，`phase`/`phases` 说「走到哪一步」——失败时停在失败的
+        那一步，控制台不需要 ssh 上机翻日志。
+      required: [status, phases]
+      properties:
+        status:
+          type: string
+          enum: [sent, ok, failed, stuck]
+          description: |
+            `sent` = 已下发、在飞；`ok` = 节点已以目标版本重连；`failed` = 失败（版本列保持旧值）；
+            `stuck` = 二进制已替换，但节点没有在宽限期内以新版本重连（**需要人工重启**）。
+        phase:
+          type: string
+          enum: [downloaded, verified, drained, replaced, restarting, reconnected]
+          description: 最后完成（失败时 = 停在）的阶段
+        phases:
+          type: array
+          description: 阶段时间线（按发生顺序，同一阶段只记一次）
+          items:
+            $ref: '#/components/schemas/NodeUpgradePhase'
+        fromVersion: {type: string, description: "这次升级前的版本（空 = 未知）"}
+        toVersion: {type: string, description: "这次尝试的目标版本"}
+        error:
+          type: string
+          description: |
+            失败短码（封闭集合）：`need_root` / `bad_sha` / `download_failed` / `not_supported` /
+            `drain_unconfirmed` / `restart_failed` / `restarting_stuck`。
+        message: {type: string, description: "给人看的一句失败原因"}
+        startedAt: {type: string, format: date-time, description: "这次尝试下发的时刻"}
+        updatedAt: {type: string, format: date-time, description: "最后一条状态事实的时刻"}
+    NodeUpgradePhase:
+      type: object
+      description: 升级时间线上的一项（#863）
+      required: [phase, at]
+      properties:
+        phase:
+          type: string
+          enum: [downloaded, verified, drained, replaced, restarting, reconnected]
+        at: {type: string, format: date-time}
     NodeReadContext:
       type: object
       required: [namespace]
