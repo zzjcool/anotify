@@ -220,10 +220,8 @@ function makeSandbox(opts = {}) {
 			removeListener() {},
 		}),
 		document: fakeDocument(),
-		// 页面控制器的顶层会挂 window 级监听（nodes.html:210 的 resize → reflowMenus，
-		// #376 之后才有）。vm 里 globalThis 就是浏览器里的 window，但**没有** DOM 的
-		// addEventListener —— 缺了它 inline 脚本第一行就抛，整页控制器不执行，
-		// TRACE-STARTUP / R1 会以"什么都没跑"的方式红（不是真的回归）。
+		// 页面控制器与 partials.js 都会挂 window 级监听（如 resize → reflowActionMenus）；
+		// vm 里 globalThis 就是 window，但**没有** DOM 的 addEventListener —— 缺了它整页脚本第一行就抛。
 		addEventListener() {},
 		removeEventListener() {},
 		dispatchEvent() {
@@ -3495,8 +3493,8 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(callback);
     };
-    node.fire = async type => {
-      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {} });
+    node.fire = async (type, event = {}) => {
+      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {}, ...event });
     };
     node.value = '';
     return node;
@@ -3817,8 +3815,8 @@ function traceStartup(options = {}) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(callback);
     };
-    node.fire = async type => {
-      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {} });
+    node.fire = async (type, event = {}) => {
+      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {}, ...event });
     };
     return node;
   }
@@ -4759,6 +4757,325 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 	assert.ok(safe.Mock.state.nodes.find(n => n.name === 'never-click').facts.lastSeenAt,
 		'UI 排空也要刷新 lastSeenAt（与真 store 同步，否则这条 never 断言在 mock 是空跑）');
 	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true').length, 1);
+});
+
+test('#626 node lifecycle: drain/resume round-trip, human action results, offline disabled, typed delete', async () => {
+	const dict = plain({
+		'nodes.v4.drain_done': '已排空 {name}：现在不再接新任务。',
+		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
+		'nodes.v4.resume_done': '已恢复接单：{name} 重新开始接新任务。',
+		'nodes.v4.upgrade_up_to_date': '已是最新版本 {version}。',
+		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
+		'nodes.v4.upgrade_latest': '已是最新',
+		'nodes.v4.upgrade_offline_hint': '{name} 离线，连上后才能升级。',
+		'nodes.v4.resume_offline_hint': '{name} 离线，连上后才能恢复接单。',
+		'nodes.v4.upgrading': '升级中…',
+	});
+	const stateOf = (page) => page.get('node-action-state');
+	const detail = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	const target = detail.Mock.state.nodes.find(row => row.name === 'anode-1').facts.agentVersion;
+	assert.ok(target, '夹具里的在线节点必须上报 agent 版本（up_to_date 的判据）');
+	assert.equal(detail.get('node-upgrade').disabled, false, '在线节点可以升级');
+
+	await detail.get('node-upgrade').onclick(); await detail.settle();
+	assert.equal(detail.confirmCalls[0].danger, false, '升级不是「不可撤销」：主色按钮、不带不可撤销说明');
+	assert.equal(stateOf(detail).textContent, '已是最新版本 ' + target + '。', 'up_to_date 要翻成人话，不是整段 JSON');
+	assert.equal(stateOf(detail).textContent.includes('{"status"'), false, '页面上不许出现 {"status"');
+	assert.equal(stateOf(detail).dataset.state, 'upgrade_up_to_date');
+	assert.equal(detail.get('node-upgrade').textContent, '已是最新');
+	assert.equal(detail.get('node-upgrade').disabled, true, '已是最新时按钮禁用而不是再发一次');
+
+	await detail.get('node-drain').onclick(); await detail.settle();
+	assert.equal(detail.confirmCalls[1].danger, false, '排空可恢复：确认框不是危险动作');
+	assert.equal(detail.calls.filter(c => c.url === '/v1/nodes/anode-1/drain' && c.opts.method === 'POST').length, 1);
+	assert.equal(stateOf(detail).dataset.state, 'drain_done_busy');
+	assert.equal(stateOf(detail).textContent, '已排空 anode-1：手上的 1 个任务跑完后不再接新任务。', '排空结果要带上手上还有几个任务');
+	assert.equal(detail.get('node-drain').hidden, true, '排空中不再给「排空」');
+	assert.equal(detail.get('node-resume').hidden, false, '排空中要给「恢复接单」');
+	assert.ok(detail.calls.some(c => c.url === '/v1/nodes/anode-1' && (!c.opts || !c.opts.method || c.opts.method === 'GET')),
+		'drain 之后必须重读节点（响应里的 status 才是排空后的事实）');
+
+	await detail.get('node-resume').onclick(); await detail.settle();
+	assert.equal(detail.confirmCalls[2].danger, false, '恢复接单不是危险动作');
+	assert.equal(detail.calls.filter(c => c.url === '/v1/nodes/anode-1/undrain' && c.opts.method === 'POST').length, 1,
+		'恢复接单必须真的发 POST …/undrain');
+	assert.equal(stateOf(detail).dataset.state, 'resume_done');
+	assert.equal(detail.get('node-drain').hidden, false);
+	assert.equal(detail.get('node-resume').hidden, true);
+
+	const sent = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	await sent.get('node-upgrade').onclick(); await sent.settle();
+	assert.equal(stateOf(sent).dataset.state, 'upgrade_sent');
+	assert.equal(stateOf(sent).textContent, '已通知 anode-2 升级到 ' + target + '，节点会自动重启。');
+	assert.ok(b2Find(sent.get('node-facts'), n => n && n.dataset && n.dataset.upgrading === 'true').length === 1,
+		'升级下发后事实条上要有「升级中…」，直到 agentVersion 变化');
+
+	const offlineName = detail.Mock.state.nodes.filter(row => row.connected !== true).map(row => row.name)[0];
+	assert.ok(offlineName, '夹具里要有一台离线节点');
+	const offline = await b2Page('node', '?id=' + encodeURIComponent(offlineName) + '&namespace=default', ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = dict;
+		Mock.state.nodes.find(row => row.name === offlineName).draining = true;
+	});
+	assert.equal(offline.get('node-upgrade').disabled, true, '离线节点的升级入口必须禁用（不是点了才报英文错误）');
+	assert.equal(offline.get('node-upgrade').title, offlineName + ' 离线，连上后才能升级。');
+	assert.equal(offline.get('node-resume').hidden, false, '排空中的离线节点也要有「恢复接单」');
+	assert.equal(offline.get('node-resume').disabled, true);
+	assert.equal(offline.get('node-resume').title, offlineName + ' 离线，连上后才能恢复接单。');
+	const del = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	const deleteItem = b2Find(del.get('node-more-host'), n => n && n.dataset && n.dataset.act === 'delete');
+	assert.equal(deleteItem.length, 1, '「⋯」菜单必须有删除入口');
+	await deleteItem[0].onclick(); await del.settle();
+	assert.notEqual(del.confirmCalls[0].danger, false, '删除是危险动作（红按钮 + 「不可撤销」）');
+	assert.equal(del.confirmCalls[0].expect.value, 'anode-1', '删除必须原样输入节点名才能确认');
+	const deletes = del.calls.filter(c => c.opts && c.opts.method === 'DELETE');
+	assert.equal(deletes.length, 1);
+	assert.match(deletes[0].url, /^\/v1\/nodes\/anode-1\?resourceVersion=/, 'DELETE 必须带 CAS 令牌');
+	assert.equal(del.sandbox.location.href, 'nodes.html?deleted=anode-1', '删除成功后跳回列表并带上 toast');
+
+	const list = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	const row = b2Find(list.get('nodes-list'), n => n && n.dataset && n.dataset.node === 'anode-1')[0];
+	const rowDelete = b2Find(row, n => n && n.dataset && n.dataset.act === 'delete');
+	assert.equal(rowDelete.length, 1, '列表行的「⋯」菜单也要有删除入口');
+	await rowDelete[0].onclick(); await list.settle();
+	assert.equal(list.confirmCalls[0].expect.value, 'anode-1');
+	assert.equal(b2Find(list.get('nodes-list'), n => n && n.dataset && n.dataset.node === 'anode-1').length, 0,
+		'删除成功后该行从列表消失');
+	assert.equal(list.Mock.state.nodes.some(n => n.name === 'anode-1'), false, '删除真的发到了服务端');
+});
+
+test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 两个 409、升级超时与「已是最新」出口、菜单只建一次', async () => {
+	const dict = plain({
+		'nodes.v4.drain_done': '已排空 {name}：现在不再接新任务。',
+		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
+		'nodes.v4.resume_done': '已恢复接单：{name} 重新开始接新任务。',
+		'nodes.v4.resume_offline_hint': '{name} 离线，连上后才能恢复接单。',
+		'nodes.v4.not_draining': '这台节点已经不在排空中了。',
+		'nodes.v4.upgrade': '请求升级',
+		'nodes.v4.upgrade_latest': '已是最新',
+		'nodes.v4.upgrade_up_to_date': '已是最新版本 {version}。',
+		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
+		'nodes.v4.upgrade_failed': '升级没有完成（{error}），节点会继续按当前版本工作。',
+		'nodes.v4.upgrade_timeout': '升级没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。',
+		'nodes.v4.failed_unknown': '请重试；一直失败就把详情发给管理员。',
+		'nodes.v4.retry': '重试',
+		'nodes.v4.rotate': '轮换身份令牌',
+		'nodes.v4.rotate_confirm': '轮换 {name} 的身份令牌？',
+		'nodes.v4.upgrading': '升级中…',
+		'nodes.upgrade.err.bad_sha': '服务端二进制可能被改动，已拒绝',
+	});
+	const stateOf = (page) => page.get('node-action-state');
+	const retryIn = (host) => b2Find(host, n => n.tagName === 'BUTTON' && n.textContent === '重试');
+	/* 真 setTimeout 换成可推进的假时钟：3 秒淡出 / 2 分钟超时要能真跑，而不是靠等。 */
+	const clockOf = (page) => {
+		const pending = new Map();
+		let seq = 0;
+		page.sandbox.setTimeout = (fn, ms) => { seq += 1; pending.set(seq, { fn, ms }); return seq; };
+		page.sandbox.clearTimeout = (id) => { pending.delete(id); };
+		return {
+			advance(ms) { for (const [id, timer] of [...pending]) if (timer.ms <= ms) { pending.delete(id); timer.fn(); } },
+			scheduled: () => [...pending.values()].map((timer) => timer.ms),
+		};
+	};
+
+	const faded = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	const fadeClock = clockOf(faded);
+	await faded.get('node-drain').onclick(); await faded.settle();
+	assert.equal(stateOf(faded).dataset.state, 'drain_done_busy');
+	assert.deepEqual(fadeClock.scheduled().sort((a, b) => a - b), [2600, 3100], '成功结果 2.6s 开始淡出、3.1s 清场');
+	fadeClock.advance(2600);
+	assert.equal(stateOf(faded).textContent.includes('已排空'), true, '2.6s 只是开始淡出，文案还在');
+	fadeClock.advance(3100);
+	assert.equal(stateOf(faded).textContent, '', '3.1s 后文案清掉');
+	assert.equal(stateOf(faded).dataset.state, '', '淡出后 data-state 也必须清掉（否则「曾到过」会冒充「还在显示」）');
+	assert.equal(stateOf(faded).dataset.reason, '');
+
+	const failed = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = dict;
+		Mock.failUpgrade('checksum_mismatch');
+	});
+	const failClock = clockOf(failed);
+	await failed.get('node-upgrade').onclick(); await failed.settle();
+	assert.equal(stateOf(failed).dataset.state, 'upgrade_failed');
+	assert.equal(stateOf(failed).textContent, '升级没有完成（请重试；一直失败就把详情发给管理员。），节点会继续按当前版本工作。');
+	assert.equal(/checksum_mismatch|Node upgrade failed/.test(stateOf(failed).textContent), false, '失败文案不得把协议原文塞进人话');
+	assert.equal(stateOf(failed).dataset.reason, 'checksum_mismatch', '原始 reason 留在 data-reason 上供排障');
+	assert.equal(retryIn(stateOf(failed)).length, 1, '失败留在原地并给「重试」');
+	assert.deepEqual(failClock.scheduled(), [], '失败不排队淡出');
+	failClock.advance(10000);
+	assert.equal(stateOf(failed).textContent.includes('升级没有完成'), true, '推进时钟也不淡出');
+
+	const known = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = dict;
+		Mock.failUpgrade('bad_sha');
+	});
+	await known.get('node-upgrade').onclick(); await known.settle();
+	assert.equal(stateOf(known).textContent, '升级没有完成（服务端二进制可能被改动，已拒绝），节点会继续按当前版本工作。', '已知升级码翻成四语言人话');
+
+	const stale = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = dict;
+		Mock.state.nodes.find((row) => row.name === 'anode-1').draining = true;
+	});
+	assert.equal(stale.get('node-resume').hidden, false, '排空中的节点给「恢复接单」');
+	stale.Mock.state.nodes.find((row) => row.name === 'anode-1').draining = false;
+	await stale.get('node-resume').onclick(); await stale.settle();
+	assert.equal(stateOf(stale).dataset.state, 'node_not_draining', '409 node_not_draining 走专门的文案');
+	assert.equal(stateOf(stale).textContent, '这台节点已经不在排空中了。');
+	assert.equal(stale.get('node-resume').hidden, true, '重读节点后「恢复接单」应当消失');
+	assert.equal(stale.get('node-drain').hidden, false);
+
+	const dropped = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = dict;
+		Mock.state.nodes.find((row) => row.name === 'anode-1').draining = true;
+	});
+	dropped.Mock.state.nodes.find((row) => row.name === 'anode-1').connected = false;
+	await dropped.get('node-resume').onclick(); await dropped.settle();
+	assert.equal(stateOf(dropped).dataset.state, 'node_offline', '409 node_offline 走离线提示');
+	assert.equal(stateOf(dropped).textContent, 'anode-1 离线，连上后才能恢复接单。');
+	assert.equal(retryIn(stateOf(dropped)).length, 1, '离线失败也要给「重试」（节点可能刚好又连上）');
+
+	const latest = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	await latest.get('node-upgrade').onclick(); await latest.settle();
+	assert.equal(latest.get('node-upgrade').disabled, true);
+	assert.equal(latest.get('node-upgrade').textContent, '已是最新');
+	await latest.get('node-refresh').onclick(); await latest.settle();
+	assert.equal(latest.get('node-upgrade').textContent, '请求升级', '页头刷新 = 重新问一次中枢，「已是最新」不能把按钮永久禁用');
+	assert.equal(latest.get('node-upgrade').disabled, false);
+
+	const waiting = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	const waitClock = clockOf(waiting);
+	await waiting.get('node-upgrade').onclick(); await waiting.settle();
+	assert.equal(stateOf(waiting).dataset.state, 'upgrade_sent');
+	assert.equal(b2Find(waiting.get('node-facts'), n => n && n.dataset && n.dataset.upgrading === 'true').length, 1);
+	waitClock.advance(120000);
+	assert.equal(b2Find(waiting.get('node-facts'), n => n && n.dataset && n.dataset.upgrading === 'true').length, 0,
+		'节点 2 分钟没换版本就收掉「升级中…」');
+	assert.equal(stateOf(waiting).dataset.state, 'upgrade_timeout');
+	assert.equal(stateOf(waiting).textContent, '升级没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。');
+	assert.equal(retryIn(stateOf(waiting)).length, 1);
+
+	const menu = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	const wrapBefore = menu.get('node-more-host').children[0];
+	assert.ok(wrapBefore, '「⋯」菜单必须已渲染');
+	await menu.get('node-refresh').onclick(); await menu.settle();
+	assert.equal(menu.get('node-more-host').children[0], wrapBefore, 'loadFacts / 后台刷新不得重建菜单（否则开着的菜单与焦点一起没）');
+	const rotateItem = b2Find(menu.get('node-more-host'), n => n && n.dataset && n.dataset.act === 'rotate');
+	assert.equal(rotateItem.length, 1, '详情页「⋯」菜单必须有轮换令牌入口');
+	await rotateItem[0].onclick(); await menu.settle();
+	assert.equal(menu.confirmCalls[0].title, '轮换身份令牌');
+	assert.notEqual(menu.confirmCalls[0].danger, false, '轮换会踢掉在线节点：仍是危险动作');
+	assert.ok(menu.get('node-token').textContent, '轮换后要回显新令牌');
+	assert.equal(menu.get('node-token-result').hidden, false);
+});
+
+test('#626 r1: A.actionMenu 夹进视口、补偿 transform 包含块，并由 reflowActionMenus 跟着滚动重排', () => {
+	const { A, sandbox } = loadAnotify({});
+	sandbox.innerWidth = 1440;
+	sandbox.innerHeight = 700;
+	let ran = 0;
+	const wrap = A.actionMenu([{ label: '删除节点', act: 'delete', danger: true, run() { ran += 1; } }]);
+	const trigger = wrap.children[0], menu = wrap.children[1];
+	assert.equal(menu.className, 'menu hidden', '初始是关着的');
+	assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+	assert.equal(wrap.children[0].getAttribute('aria-label'), '更多操作', '共享实现自带 trigger 的 aria 标签');
+	let box = { top: 100, left: 1200, right: 1260, bottom: 128, width: 60, height: 28 };
+	trigger.getBoundingClientRect = () => box;
+	menu.offsetWidth = 160;
+	menu.offsetHeight = 90;
+	let skew = { left: 7, top: 5 };
+	menu.getBoundingClientRect = () => ({
+		left: parseFloat(menu.style.left) - skew.left,
+		top: parseFloat(menu.style.top) - skew.top,
+		right: 0, bottom: 0, width: 160, height: 90,
+	});
+	trigger.onclick();
+	assert.equal(wrap.children[1].style.left, '1107px', '行尾触发器右对齐后夹在视口内，并按包含块偏移补偿');
+	assert.equal(wrap.children[1].style.top, '141px');
+	assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+
+	sandbox.document.querySelectorAll = () => [menu];
+	menu.parentElement = wrap;
+	box = { top: 20, left: 1200, right: 1260, bottom: 48, width: 60, height: 28 };
+	A.reflowActionMenus();
+	assert.equal(wrap.children[1].style.top, '61px', '滚动/缩放后菜单跟着触发器走（不再留在原处压住正文）');
+
+	skew = { left: 0, top: 0 };
+	box = { top: 650, left: 1200, right: 1260, bottom: 678, width: 60, height: 28 };
+	A.reflowActionMenus();
+	assert.equal(wrap.children[1].style.top, '552px', '下方放不下时翻到触发器上方');
+
+	menu.children[0].onclick();
+	assert.equal(ran, 1, '点条目执行动作');
+	assert.equal(trigger.getAttribute('aria-expanded'), 'false', '点完关菜单');
+
+	trigger.onclick();
+	assert.equal(trigger.getAttribute('aria-expanded'), 'true', '再点一次又能打开');
+	box = { top: -100, left: 1200, right: 1260, bottom: -72, width: 60, height: 28 };
+	A.reflowActionMenus();
+	assert.equal(trigger.getAttribute('aria-expanded'), 'false', '触发器整个滚出视口就收掉菜单，不留一条贴边压住正文的浮层');
+});
+
+test('#626 r1: listState/listBackHref 把 ?deleted= / ?reinstall= 当作一次性参数', () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: '/nodes.html', search: '?deleted=anode-9&q=build' });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const memory = {};
+	sandbox.sessionStorage = {
+		getItem: (k) => (k === 'anotify.list.from' ? JSON.stringify(memory) : null),
+		setItem: (k, v) => { Object.assign(memory, JSON.parse(v)); },
+		removeItem() {},
+	};
+	sandbox.history = { replaceState() {} };
+	A.listState({ page: 'nodes.html', keys: ['q'] });
+	assert.equal(memory['nodes.html'], '/nodes.html?q=build', 'deleted 不能跟着真实筛选一起写进记忆');
+
+	location.pathname = '/node.html';
+	location.search = '?id=anode-1';
+	location.origin = 'https://app.example';
+	location.href = 'https://app.example/node.html?id=anode-1';
+	memory['nodes.html'] = '/nodes.html?deleted=anode-9';
+	assert.equal(A.listBackHref('nodes.html', 'nodes.html'), 'nodes.html', '只有一次性参数的旧记忆等同于没有筛选');
+	memory['nodes.html'] = '/nodes.html?q=build&deleted=anode-9';
+	assert.equal(A.listBackHref('nodes.html', 'nodes.html'), '/nodes.html?q=build', '旧记忆里的 deleted 也要在读出时去掉');
+});
+
+test('#626 r1: 落地时 ?deleted= / ?reinstall= 生效一次就从地址栏捣掉（刷新不重放）', async () => {
+	const replacements = [];
+	const memory = {};
+	const toasts = [];
+	const land = () => ({ sandbox, A }) => {
+		sandbox.URL = URL;
+		sandbox.location.pathname = '/nodes.html';
+		sandbox.sessionStorage = {
+			getItem: (k) => (k === 'anotify.list.from' ? JSON.stringify(memory) : null),
+			setItem: (k, v) => { Object.assign(memory, JSON.parse(v)); },
+			removeItem() {},
+		};
+		/* 真的 replaceState 会同步改地址栏：沙箱里也跟着改，后面的记忆 URL 才是刷新后的样子。 */
+		sandbox.history = {
+			replaceState: (_state, _title, url) => {
+				replacements.push(String(url));
+				sandbox.location.search = new URL(String(url), 'http://app.example').search;
+			},
+		};
+		sandbox.AnotifyI18n = { 'nodes.v4.deleted_toast': '已删除节点 {name}' };
+		A.toast = (text) => { toasts.push(String(text)); };
+	};
+
+	const list = await b2Page('nodes', '?deleted=anode-9&q=build', land());
+	await list.settle();
+	assert.deepEqual(toasts, ['已删除节点 anode-9'], '落地要沉一次 toast');
+	assert.equal(replacements.at(-1), '/nodes.html?q=build', 'deleted 捣掉、真实筛选（q）留下');
+	assert.equal(list.sandbox.location.search, '?q=build');
+	list.get('nodes-search').value = 'builder';
+	await list.get('nodes-search').fire('input', { target: list.get('nodes-search') }); await list.settle();
+	assert.equal(memory['nodes.html'], '/nodes.html?q=builder', '记忆 URL 里不得再出现已处理的 deleted');
+
+	const reinstalled = await b2Page('nodes', '?reinstall=anode-1', land());
+	await reinstalled.settle();
+	const tokenPosts = reinstalled.calls.filter(c => c.url === '/v1/nodes/anode-1/tokens' && c.opts.method === 'POST');
+	assert.equal(tokenPosts.length, 1, 'reinstall 入口仍要换一次令牌');
+	assert.equal(replacements.at(-1), '/nodes.html', 'reinstall 也要捣掉：留着它，刷新会把刚换的令牌再换一次（又把节点踢下线）');
+	assert.equal(reinstalled.sandbox.location.search, '');
 });
 
 /* ================================================================== *
@@ -6732,6 +7049,27 @@ test('E4a confirmDanger non-danger flavour uses the primary button and no irreve
   assert.doesNotMatch(textOf(dlg), /不可撤销/);
 });
 
+/* #626：删除这类不可恢复的动作用「原样输入对象名」当第二道确认；弹层是单例，每次调用都要重置门槛。 */
+test('E4a confirmDanger expect: 必须原样输入才能确认，弹层复用时不残留上一次的门槛', () => {
+  const { A, sandbox } = loadAnotify();
+  const dialog = () => sandbox.document.body.children.find(n => n.getAttribute && n.getAttribute('id') === 'anotify-dialog');
+  A.confirmDanger({ body: '删除节点 audit-node？', expect: { value: 'audit-node', label: '输入节点名 audit-node 确认' } });
+  const ok = attrNode(dialog(), 'data-dialog-ok');
+  const input = attrNode(dialog(), 'id', 'anotify-dialog-expect');
+  assert.ok(input, 'expect 必须渲染出真实输入框');
+  assert.equal(ok.disabled, true, '没输入前不能确认');
+  input.value = 'audit';
+  input.oninput();
+  assert.equal(ok.disabled, true, '输错不能确认');
+  input.value = 'audit-node';
+  input.oninput();
+  assert.equal(ok.disabled, false, '原样输入后才放行');
+  assert.match(textOf(dialog()), /输入节点名 audit-node 确认/);
+  A.confirmDanger({ body: '排空 audit-node？', danger: false });
+  assert.equal(attrNode(dialog(), 'data-dialog-ok').disabled, false, '不需要输入的确认框不能被上一次的 expect 卡死');
+  assert.equal(attrNode(dialog(), 'id', 'anotify-dialog-expect-field').hasAttribute('hidden'), true, '没有 expect 时输入框隐藏');
+});
+
 const failInFlight = () => Object.assign(new Error('review@1（2 个在途任务）'), { status: 409, reason: 'in_flight_tasks' });
 const tick = async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); };
 const dialogOf = sandbox =>
@@ -6744,8 +7082,8 @@ const recordingDocument = sandbox => {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(callback);
     };
-    node.fire = async type => {
-      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {} });
+    node.fire = async (type, event = {}) => {
+      for (const callback of listeners.get(type) || []) await callback({ preventDefault() {}, ...event });
     };
     return node;
   };
