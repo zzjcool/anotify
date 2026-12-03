@@ -215,6 +215,38 @@ ${A.t("source_detail.poll_env_payload")}
 </div>
 <div id="f-hook-wrap" class="hidden">
 <div class="src-group">
+<div class="src-group-head"><span class="src-group-title">${A.t("sources.v4.sender")}</span><span class="src-group-hint">${A.t("sources.v4.sender_hint")}</span></div>
+<div id="f-sender" class="source-hints" role="radiogroup" aria-label="${A.t("sources.v4.sender")}">
+<label class="field-label"><input id="f-sender-github" type="radio" name="src-sender" value="github" /> ${A.t("sources.v4.sender_github")}</label>
+<label class="field-label"><input id="f-sender-envelope" type="radio" name="src-sender" value="envelope" /> ${A.t("sources.v4.sender_envelope")}</label>
+<label class="field-label"><input id="f-sender-custom" type="radio" name="src-sender" value="custom" /> ${A.t("sources.v4.sender_custom")}</label>
+</div>
+<div id="f-gh-wrap" class="hidden">
+<div class="field">
+<div class="field-label">
+${A.t("sources.v4.gh_events")}
+</div>
+<div id="f-gh-events" class="source-hints" role="group" aria-label="${A.t("sources.v4.gh_events")}">
+</div>
+<p class="field-hint">
+${A.t("sources.v4.gh_events_hint")}
+</p>
+</div>
+<div class="source-hints">
+<button id="f-gh-sample" class="btn btn-ghost btn-sm" type="button">${A.t("sources.v4.gh_sample_fill")}</button>
+<button id="f-gh-secret-gen" class="btn btn-ghost btn-sm" type="button">${A.t("sources.v4.gh_secret_gen")}</button>
+<button id="f-gh-secret-copy" class="btn btn-ghost btn-sm" type="button">${A.t("sources.v4.gh_secret_copy")}</button>
+</div>
+</div>
+<div id="f-custom-wrap" class="hidden">
+<p class="field-hint">
+${A.t("sources.v4.sender_custom_hint")}
+</p>
+<pre id="f-custom-raw" class="source-json mono">
+</pre>
+</div>
+</div>
+<div class="src-group">
 <div class="src-group-head"><span class="src-group-title">${A.t("uxaudit.res.sources.group_credentials")}</span><span class="src-group-hint">${A.t("sources.v4.blank_credentials")}</span></div>
 <div class="src-cols">
 <div class="field">
@@ -239,7 +271,7 @@ ${A.t("sources.v4.sample")}
 </div>
 <div id="hook-read" class="source-wrap">
 </div>
-<p class="field-hint">
+<p id="f-secret-hint" class="field-hint">
 ${A.t("sources.v4.hmac")}
 </p>
 </div>
@@ -318,6 +350,17 @@ ${A.t("sources.v4.reload_draft")}
 
 </div>
 </div>
+<div id="src-done" class="modal-body hidden">
+<div class="src-group">
+<div class="src-group-head"><span class="src-group-title">${A.t("sources.v4.done_title")}</span><span class="src-group-hint">${A.t("sources.v4.done_lead")}</span></div>
+<div id="src-done-steps" class="src-group">
+</div>
+<p id="src-done-wait" class="source-status" aria-live="polite">
+</p>
+<p id="src-done-hint" class="field-hint hidden">
+</p>
+</div>
+</div>
 <div class="modal-foot">
 <button id="modal-cancel" class="btn btn-ghost" type="button">
 ${A.t("uxaudit.res.common.cancel")}
@@ -327,6 +370,12 @@ ${A.t("sources.v4.draft_dry")}
 </button>
 <button id="modal-save" class="btn">
 ${A.t("sources.v4.save")}
+</button>
+<button id="src-done-later" class="btn btn-ghost hidden" type="button">
+${A.t("sources.v4.done_later")}
+</button>
+<button id="src-done-close" class="btn hidden" type="button">
+${A.t("sources.v4.done_finish")}
 </button>
 </div>
 </div>
@@ -349,11 +398,39 @@ ${A.t("sources.v4.save")}
   const POLL_MAXITEMS_DEFAULT = 100;
   const FORM_OWNS = { /* 表单 own 的 config 键（每 kind 一张）：不在表里的键**没有控件**，保存时从存储值原样带走（见 configBase，#568） */
     cron: ["expr", "tz", "payload", "payloadSchema"],
-    webhook: ["token", "secret", "sample", "payloadSchema"],
+    webhook: ["token", "secret", "sample", "payloadSchema", "envelope", "signature"],
     manual: ["payload", "payloadSchema"],
     poll: ["url", "headers", "secretRef", "secret", "schedule", "timeoutMs", "maxItems", "envelope", "payload", "payloadSchema"],
   };
   const ORIG_TARGETS = new WeakMap(); /* 行 → 存储的 target：表单行只有 capability + params 两个控件，match / outcomes 保存时以原对象为底带上（#568） */
+  const GH_EVENTS = [
+    ["pull_request.opened", "gh_ev_opened"],
+    ["pull_request.synchronize", "gh_ev_synchronize"],
+    ["pull_request.reopened", "gh_ev_reopened"],
+    ["pull_request.closed", "gh_ev_closed"],
+  ];
+  const GH_DEFAULT_TYPES = ["pull_request.opened", "pull_request.synchronize", "pull_request.reopened"];
+  const GITHUB_ENVELOPE = {
+    type: { header: "x-github-event", joinFrom: "$.action" },
+    deliveryId: { header: "x-github-delivery" },
+    payload: { whole: true },
+  };
+  const GITHUB_SIGNATURE = { scheme: "github-sha256" };
+  const GH_SAMPLE = {
+    action: "opened",
+    number: 12,
+    pull_request: {
+      number: 12,
+      title: "Add health endpoint",
+      html_url: "https://github.com/acme/api/pull/12",
+      user: { login: "octocat" },
+      head: { ref: "feature/health" },
+      base: { ref: "main" },
+    },
+    repository: { full_name: "acme/api", name: "api", owner: { login: "acme" } },
+    sender: { login: "octocat" },
+  };
+  const PING_LIMIT_MS = 600000;
 
   /* 当前命名空间：调用方给的资源 ns 优先（详情页深链的权威来源），否则才用持久化 scope。 */
   function nsNow() {
@@ -429,15 +506,21 @@ function error(box, err, action){
   box.replaceChildren(el("p","source-error",[err.reason,err.message].filter(Boolean).join(": ")));
 }
 
-function preview(box, res){
+function preview(box,res,note){
   box.replaceChildren(el("h4","card-title",t("preview")));
+  if(note)box.append(el("p","field-hint",note));
   if(!res.targets.length)box.append(el("p","card-sub",t("no_target")));
+  const shown=new Set();
   for(const row of res.targets){
     const p=el("div","source-target");
     p.append(el("strong","source-wrap",row.capability+(row.version ? "@"+row.version : "")+" · "+row.state),el("pre","source-json mono",JSON.stringify(row.params,null,2)));
     if(row.reason)p.append(el("p","source-error",row.reason+": "+row.detail));
+    shown.add([row.capability,row.reason,row.detail].join("\u0000"));
     box.append(p);
-  }for(const row of res.pruned)box.append(el("p","source-error",[row.capability,row.reason,row.detail].filter(Boolean).join(" · ")));
+  }for(const row of res.pruned){
+    if(shown.has([row.capability,row.reason,row.detail].join("\u0000")))continue;
+    box.append(el("p","source-error",[row.capability,row.reason,row.detail].filter(Boolean).join(" · ")));
+  }
 }
 function targetRow(target={
   capability:"",params:{
@@ -484,6 +567,13 @@ async function openEditor(src){
   $("f-token").value="";
   $("f-secret").value="";
   $("dry-payload").value="";
+  $("f-secret").type="password";
+  renderGithubEvents(targetEventTypes(m?.targets));
+  setSender(senderOf(m?.kind==="webhook" ? cfg : null,!!m));
+  $("f-custom-raw").textContent=JSON.stringify({
+  envelope:cfg.envelope||null,signature:cfg.signature||null
+  },null,2);
+  resetDoneView();
   KIND=null;
   POLLCFG=null;
   POLLERR=null;
@@ -538,15 +628,95 @@ function syncKind(){
   $("f-poll-wrap").classList.toggle("hidden",kind!=="poll");
   $("f-hook-wrap").classList.toggle("hidden",kind!=="webhook");
   $("f-payload-wrap").classList.toggle("hidden",kind==="webhook");
+  syncSender();
   if(prev&&prev!==kind)clearKindFields(prev);
   suggest();
 }
 /* 新建时切 kind：另一类的字段必须当场清掉，不能只在提交时忽略（否则草稿里还留着 webhook 的 token）。 */
+function senderNow(){
+  const box=$("f-sender");
+  if(!box)return "github";
+  const picked=[...box.querySelectorAll("input")].find(input=>input.checked);
+  return picked ? picked.value : "github";
+}
+function senderOf(cfg,editing){
+  const ref=cfg&&typeof cfg==="object" ? cfg : {
+  };
+  const scheme=ref.signature&&ref.signature.scheme;
+  const header=ref.envelope&&ref.envelope.type&&ref.envelope.type.header;
+  if(scheme==="github-sha256"||String(header||"").toLowerCase()==="x-github-event")return "github";
+  if(ref.envelope&&Object.keys(ref.envelope).length)return "custom";
+  return editing ? "custom" : "github";
+}
+function syncSender(){
+  if(!$("f-sender"))return;
+  const sender=senderNow();
+  $("f-gh-wrap").classList.toggle("hidden",sender!=="github");
+  $("f-custom-wrap").classList.toggle("hidden",sender!=="custom");
+  $("f-secret-hint").textContent=sender==="github" ? t("gh_secret_hint") : t("hmac");
+}
+function setSender(value){
+  for(const input of $("f-sender").querySelectorAll("input"))input.checked=input.value===value;
+  syncSender();
+}
+function renderGithubEvents(selected){
+  const box=$("f-gh-events");
+  if(!box)return;
+  const known=new Set(GH_EVENTS.map(row=>row[0]));
+  const extra=(selected||[]).filter(type=>!known.has(type));
+  const rows=[...GH_EVENTS.map(([type,key])=>[type,t(key)]),...extra.map(type=>[type,type])];
+  const checked=selected&&selected.length ? selected : GH_DEFAULT_TYPES;
+  box.replaceChildren(...rows.map(([type,label])=>{
+    const wrap=el("label","field-label");
+    const input=el("input");
+    input.type="checkbox";
+    input.value=type;
+    input.checked=checked.includes(type);
+    wrap.append(input," ",label);
+    return wrap;
+  }));
+}
+function checkedTypes(){
+  const box=$("f-gh-events");
+  if(!box)return [];
+  return [...box.querySelectorAll("input")].filter(input=>input.checked).map(input=>input.value);
+}
+function targetEventTypes(targets){
+  const out=[];
+  for(const target of targets||[]){
+    const types=target&&target.match&&Array.isArray(target.match.types) ? target.match.types : [];
+    for(const type of types)if(!out.includes(type))out.push(type);
+  }
+  return out;
+}
+function withMatchTypes(targets,types){
+  for(const target of targets){
+    const match=Object.assign({
+    },target.match||{
+    });
+    if(types.length)match.types=types.slice();
+    else delete match.types;
+    if(Object.keys(match).length)target.match=match;
+    else delete target.match;
+  }
+  return targets;
+}
+function randomSecret(){
+  const bytes=new Uint8Array(24);
+  if(window.crypto&&typeof window.crypto.getRandomValues==="function")window.crypto.getRandomValues(bytes);
+  else for(let i=0;i<bytes.length;i++)bytes[i]=Math.floor(Math.random()*256);
+  return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+function absoluteHook(hook){
+  const text=String(hook||"");
+  return !text||/^https?:\/\//i.test(text) ? text : location.origin+text;
+}
 function clearKindFields(prev){
   if(prev==="webhook"){
     $("f-token").value="";
     $("f-secret").value="";
     $("f-sample").value="";
+    $("f-secret").type="password";
     $("hook-read").replaceChildren();
   }
   if(prev==="poll")resetPollForm();
@@ -753,6 +923,16 @@ function writeSource(){
         const value=$("f-"+key).value.trim();
         if(value)config[key]=value;
       }
+      const sender=senderNow();
+      if(sender==="github"){
+        config.envelope=JSON.parse(JSON.stringify(GITHUB_ENVELOPE));
+        config.signature=Object.assign({
+        },GITHUB_SIGNATURE);
+        if(!config.secret)throw failField("f-secret",t("gh_secret_required"));
+      }else if(sender==="envelope"){
+        delete config.envelope;
+        delete config.signature;
+      }
     }else config.payload=json($("f-payload")); /* cron 与 manual 共用这个 else：cron 的 payload 也是表单控件（#f-payload-wrap 只对 webhook 隐藏），摘掉它 = 在表单里改 cron 的 payload 保存后静默不生效（review r1 BLOCKER） */
   }
   const targets=[...$("f-targets").children].map(row=>Object.assign({ /* 以原 target 为底：只覆盖两个控件 own 的键，match / outcomes 原样带走 */
@@ -760,6 +940,7 @@ function writeSource(){
   },{
     capability:row.querySelector("input").value.trim(),params:json(row.querySelector("textarea"))
   }));
+  if(kind==="webhook"&&senderNow()==="github")withMatchTypes(targets,checkedTypes());
   const name=$("f-name").value.trim();
   /* 必填失败必须给出看得见的反馈（字段红框 + 文案 + toast）：只写进 #form-result 在可视区外。 */
   if(!name){
@@ -882,6 +1063,78 @@ function flagField(id,message){
   }
 }
 
+let PINGSEQ=0,PINGTIMER=null;
+function stopPing(){
+  PINGSEQ+=1;
+  if(PINGTIMER){
+    clearTimeout(PINGTIMER);
+    PINGTIMER=null;
+  }
+}
+function doneStep(title,body){
+  const head=el("div","code-head");
+  head.append(el("span",null,title));
+  const copy=el("button","copy-btn",t("done_copy"));
+  copy.type="button";
+  copy.onclick=()=>A.copyText(copy,()=>body);
+  head.append(copy);
+  const box=el("div","code-block");
+  box.append(head,el("pre","code-body mono",body));
+  return box;
+}
+function showDone(info){
+  $("src-modal-body").classList.add("hidden");
+  $("src-done").classList.remove("hidden");
+  for(const id of ["modal-cancel","btn-dry","modal-save"])$(id).classList.add("hidden");
+  for(const id of ["src-done-later","src-done-close"])$(id).classList.remove("hidden");
+  $("src-done-steps").replaceChildren(
+    el("p","field-hint",t("done_steps")),
+    doneStep(t("done_payload_url"),info.hookUrl),
+    doneStep(t("done_content_type"),"application/json"),
+    doneStep(t("done_secret"),info.secret||"—"),
+    doneStep(t("done_events"),info.types.join("\n")||t("done_events_all")));
+  $("src-done-hint").textContent=t("done_retry_hint");
+  $("src-done-hint").classList.add("hidden");
+  $("src-done-wait").textContent=t("done_wait");
+  if(typeof $("src-done").scrollIntoView==="function")$("src-done").scrollIntoView({
+    block:"nearest"
+  });
+  watchPing(info.name,info.watermark);
+}
+function resetDoneView(){
+  stopPing();
+  $("src-done").classList.add("hidden");
+  $("src-modal-body").classList.remove("hidden");
+  for(const id of ["src-done-later","src-done-close"])$(id).classList.add("hidden");
+  for(const id of ["modal-cancel","btn-dry","modal-save"])$(id).classList.remove("hidden");
+}
+function watchPing(name,watermark){
+  stopPing();
+  const seq=PINGSEQ,started=Date.now();
+  const tick=async()=>{
+    if(seq!==PINGSEQ)return;
+    try{
+      const doc=await A.api(nsBase("events")+"?source="+encodeURIComponent(name)+"&limit=5");
+      if(seq!==PINGSEQ)return;
+      const newest=(A.itemsOf(doc)||[])[0];
+      const key=newest&&newest.metadata ? newest.metadata.name : "";
+      if(key&&key!==watermark){
+        $("src-done-wait").textContent=t("done_ok");
+        return;
+      }
+    }catch(err){
+      if(seq!==PINGSEQ)return;
+    }
+    if(Date.now()-started>=PING_LIMIT_MS){
+      $("src-done-wait").textContent=t("done_timeout");
+      $("src-done-hint").classList.remove("hidden");
+      return;
+    }
+    PINGTIMER=setTimeout(tick,5000);
+  };
+  PINGTIMER=setTimeout(tick,4000);
+}
+
     function bindActions() {
   /* ---------- 提交 / 试运行 / 409 重载 ---------- */
   $("modal-save").onclick=async()=>{
@@ -890,10 +1143,23 @@ function flagField(id,message){
     try{
       let body=writeSource();
       if(EDITING)body=A.withResourceVersion(body,EDITING.metadata.resourceVersion);
-      await request(EDITING?.metadata.name,body,"",EDITING?"PATCH":"POST");
+      const saved=await request(EDITING?.metadata.name,body,"",EDITING?"PATCH":"POST");
+      await (CTX.onSaved ? CTX.onSaved() : Promise.resolve());
+      const savedCfg=(saved&&saved.spec&&saved.spec.config)||{
+      };
+      if(body.spec.kind==="webhook"&&senderNow()==="github"&&savedCfg.hookUrl){
+        if(GUARD)GUARD.markClean();
+        showDone({
+          name:body.metadata.name,
+          hookUrl:absoluteHook(savedCfg.hookUrl),
+          secret:body.spec.config.secret||"",
+          types:checkedTypes(),
+          watermark:EVENTS[0]?.metadata?.name||""
+        });
+        return;
+      }
       /* 统一走 closeEditor：清凭据 + EDITING，并通知宿主（详情页据此移除 URL 上的 edit=1）。 */
       closeEditor();
-      await (CTX.onSaved ? CTX.onSaved() : Promise.resolve());
     }catch(err){
       if(POLLERR)pollLoadFailed(POLLERR,false); // 被 pollConfig() 拦下时重试入口必须留在原处（错误条由下面那句 toast 统一给）
       else error($("form-result"),err,"save");
@@ -927,12 +1193,18 @@ function flagField(id,message){
         spec:envelope.spec
       };
       const payload=json($("dry-payload"),true);
-      preview($("form-result"),await request("dry-run",Object.assign({
+      const sample=json($("f-sample"),true);
+      const useSample=payload===undefined&&!!sample&&!!Object.keys(sample).length;
+      const out={
         source
-      },payload===undefined?{
-      }:{
-        payload
-      })));
+      };
+      if(payload!==undefined)out.payload=payload;
+      else if(useSample)out.payload=sample;
+      if(envelope.spec.kind==="webhook"&&senderNow()==="github")out.type=checkedTypes()[0]||"pull_request.opened";
+      const note=[];
+      if(useSample)note.push(t("dry_from_sample"));
+      if(out.type)note.push(t("dry_event_type").replace("{type}",out.type));
+      preview($("form-result"),await request("dry-run",out),note.join(" · "));
     }catch(err){
       if(POLLERR)pollLoadFailed(POLLERR,false); // 试运行同样过 pollConfig() 闸门：被拦下也要留住重试入口
       else error($("form-result"),err,"preview");
@@ -964,6 +1236,7 @@ function flagField(id,message){
     /* 关掉弹层只隐藏 DOM，标记不清就会活到下一次打开，在新表单上报上一轮的错。 */
     A.clearCauses($("src-modal-body"));
     A.closeModal($("src-modal"));
+    resetDoneView();
     $("f-token").value="";
     $("f-secret").value="";
     $("f-poll-secret").value="";
@@ -1003,6 +1276,19 @@ function syncScrollHint(){
     $("modal-cancel").onclick = () => (GUARD ? GUARD.requestClose() : closeEditor());
     $("f-name").addEventListener("input", () => flagField("f-name", ""));
     $("f-kind").onchange = syncKind;
+    $("f-sender").addEventListener("change", syncSender);
+    $("f-gh-sample").onclick = () => {
+      $("f-sample").value = JSON.stringify(GH_SAMPLE, null, 2);
+      suggest();
+    };
+    $("f-gh-secret-gen").onclick = () => {
+      $("f-secret").value = randomSecret();
+      $("f-secret").type = "text";
+      flagField("f-secret", "");
+    };
+    $("f-gh-secret-copy").onclick = () => A.copyText($("f-gh-secret-copy"), () => $("f-secret").value);
+    $("src-done-close").onclick = () => closeEditor();
+    $("src-done-later").onclick = () => closeEditor();
     $("add-target").onclick = () => $("f-targets").append(targetRow());
     $("add-poll-header").onclick = () => {
       if ($("f-poll-headers").children.length >= POLL_HEADER_MAX) return;
@@ -1054,5 +1340,16 @@ function syncScrollHint(){
     if (DOM) closeEditor();
   }
 
-  A.sourceEditor = { open, close };
+  A.sourceEditor = {
+    open,
+    close,
+    preset: {
+      senderOf,
+      eventTypes: targetEventTypes,
+      withMatchTypes,
+      envelope: GITHUB_ENVELOPE,
+      signature: GITHUB_SIGNATURE,
+      defaultTypes: GH_DEFAULT_TYPES,
+    },
+  };
 })();

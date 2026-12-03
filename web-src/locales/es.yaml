@@ -1955,6 +1955,40 @@ sources:
     poll_cred_pair: 'Rellena el nombre de la credencial y la cabecera, o deja ambos vacíos'
     poll_env_whole: 'Usar el elemento completo como carga útil'
     draft_dry: "Vista previa de borrador (sin guardar)"
+    sender: "Remitente"
+    sender_hint: "Cómo envía el sistema externo y cómo lo lee este lado"
+    sender_github: "GitHub"
+    sender_envelope: "Sobre de Anotify (scripts, curl)"
+    sender_custom: "Otro (avanzado: conservar el sobre actual)"
+    sender_custom_hint: "Conserva el envelope / signature existente de este origen; para cambiarlo usa el YAML original."
+    gh_events: "Procesar solo estos eventos"
+    gh_events_hint: "Se escribe en match.types de cada destino; los demás eventos se guardan pero no se despachan."
+    gh_ev_opened: "PR abierta (opened)"
+    gh_ev_synchronize: "PR con commits nuevos (synchronize)"
+    gh_ev_reopened: "PR reabierta (reopened)"
+    gh_ev_closed: "PR cerrada (closed)"
+    gh_sample_fill: "Rellenar una PR de ejemplo"
+    gh_secret_gen: "Generar secreto aleatorio"
+    gh_secret_copy: "Copiar secreto"
+    gh_secret_hint: "El mismo secreto que en GitHub; se verifica con X-Hub-Signature-256 y no se vuelve a mostrar al guardar."
+    gh_secret_required: "Un remitente GitHub necesita un secreto (el mismo que pongas en GitHub)"
+    dry_from_sample: "Usando la muestra de ayuda (la carga de esta prueba está vacía)"
+    dry_event_type: "Tipo de evento {type}"
+    done_title: "Conectar con GitHub"
+    done_lead: "Rellena estos datos en Settings → Webhooks → Add webhook del repositorio"
+    done_steps: "Cuatro pasos: Payload URL, Content type, Secret y eventos. El secreto se muestra solo esta vez."
+    done_payload_url: "1 · Payload URL (dirección completa)"
+    done_content_type: "2 · Content type"
+    done_secret: "3 · Secret (solo se muestra una vez)"
+    done_events: "4 · Eventos (Let me select → Pull requests)"
+    done_events_all: "Todos los eventos"
+    done_wait: "Esperando el primer envío (ping) de GitHub…"
+    done_ok: "✓ Ping recibido: abre una PR para probarlo"
+    done_timeout: "¿Nada todavía? Comprueba que el Content type sea application/json y que el secreto coincida."
+    done_retry_hint: "Los envíos rechazados no dejan evento; revisa también las recepciones recientes de este origen."
+    done_copy: "Copiar"
+    done_later: "Más tarde"
+    done_finish: "Listo"
     namespace: "Espacio de nombres"
     rv: 'Token de versión'
     health: "Estado de salud"
@@ -2077,9 +2111,9 @@ sources:
     hook_url: "URL de carga"
     hook_url_pending: 'Se genera al guardar (p. ej. <code>/v1/hooks/src_xxx</code>)'
     hook_github: "Cómo configurarlo en GitHub"
-    hook_github_events: "Con este basta; los demás eventos no se despachan"
-    hook_github_secret: "El Secret lo valida GitHub; este sistema aún no verifica firmas, usa un token largo y aleatorio en la URL"
-    hook_github_why: 'Tras rellenar, pulsa «Add webhook». GitHub enviará un ping de inmediato y el evento se guarda; luego enlaza los parámetros de destino.'
+    hook_github_events: "Esta es la lista que se despacha; los demás eventos se guardan pero no se despachan"
+    hook_github_secret: "El mismo secreto que en GitHub; se verifica con X-Hub-Signature-256 y una discrepancia devuelve 401 sin dejar evento"
+    hook_github_why: "Tras rellenar, pulsa «Add webhook». GitHub enviará un ping de inmediato; luego enlaza los parámetros de destino."
     ref_tip: "Se lee del evento o la variable"
     ref_mix_tip: "Concatenación de plantilla; el resultado se pasa como texto"
     bad_placeholder: "Parámetro {k}: marcador sin cerrar"
@@ -2718,9 +2752,12 @@ source_detail:
   secret_missing: 'La credencial no existe'
   secret_only_self: 'Solo este origen la referencia'
   secret_used_by_failed: 'No se pudieron cargar los orígenes que la referencian'
-  hook_url: 'Hook URL'
+  hook_url: 'Payload URL'
   secret_set_yes: 'La firma HMAC está configurada (solo escritura)'
   secret_set_no: 'Sin firma HMAC'
+  gh_content_type: 'Content type'
+  gh_events: 'Tipos de evento (match.types)'
+  gh_events_all: 'Todos los eventos (sin match.types)'
   schema_none: 'El contrato del payload no declara campos'
   params_none: 'Sin parámetros configurados'
   recent: 'Recibos recientes'

@@ -1955,6 +1955,40 @@ sources:
     poll_cred_pair: '認証情報の名前とヘッダーは両方入力するか、両方空欄にしてください'
     poll_env_whole: '項目全体をペイロードにする'
     draft_dry: "下書きをプレビュー（保存不要）"
+    sender: "送信元"
+    sender_hint: "外部システムの送り方と、こちらの読み取り方"
+    sender_github: "GitHub"
+    sender_envelope: "Anotify エンベロープ（スクリプト・curl）"
+    sender_custom: "その他（上級：既存のエンベロープを保持）"
+    sender_custom_hint: "この源の既存 envelope / signature をそのまま使います。変更は「生の YAML」で行ってください。"
+    gh_events: "処理するイベント"
+    gh_events_hint: "各ターゲットの match.types に書き込みます。他のイベントは記録のみで、タスクは作られません。"
+    gh_ev_opened: "PR 新規（opened）"
+    gh_ev_synchronize: "PR に新しいコミット（synchronize）"
+    gh_ev_reopened: "PR 再オープン（reopened）"
+    gh_ev_closed: "PR クローズ（closed）"
+    gh_sample_fill: "GitHub の PR サンプルを入力"
+    gh_secret_gen: "ランダムな Secret を生成"
+    gh_secret_copy: "Secret をコピー"
+    gh_secret_hint: "GitHub に入れるのと同じ Secret。X-Hub-Signature-256 で検証し、保存後は表示しません。"
+    gh_secret_required: "GitHub 送信元には Secret が必要です（GitHub 側にも同じ値を入力）"
+    dry_from_sample: "ヒントのサンプルを使用（今回のペイロード上書きが空）"
+    dry_event_type: "イベント種別 {type}"
+    done_title: "GitHub に接続"
+    done_lead: "リポジトリの Settings → Webhooks → Add webhook に次の内容を入力します"
+    done_steps: "4 ステップ：Payload URL、Content type、Secret、イベント。Secret は今回だけ表示されます。"
+    done_payload_url: "1 · Payload URL（完全なアドレス）"
+    done_content_type: "2 · Content type"
+    done_secret: "3 · Secret（今回のみ表示）"
+    done_events: "4 · イベント（Let me select → Pull requests）"
+    done_events_all: "すべてのイベント"
+    done_wait: "GitHub からの最初の配信（ping）を待っています…"
+    done_ok: "✓ ping を受信しました。PR を作って試せます"
+    done_timeout: "まだ届かない場合は Content type が application/json か、Secret が一致しているか確認してください。"
+    done_retry_hint: "拒否された配信はイベントを残しません。この源の「最近の受信」も確認してください。"
+    done_copy: "コピー"
+    done_later: "後で"
+    done_finish: "完了"
     namespace: "名前空間"
     rv: 'バージョントークン'
     health: "健全性"
@@ -2077,9 +2111,9 @@ sources:
     hook_url: "ペイロード URL"
     hook_url_pending: '保存後に生成（<code>/v1/hooks/src_xxx</code> の形式）'
     hook_github: "GitHub 側の設定方法"
-    hook_github_events: "これだけで十分です。他のイベントはディスパッチされません"
-    hook_github_secret: "Secret は GitHub 側の検証用です。本システムは署名検証をまだ行わないため、URL には長いランダムトークンを使ってください"
-    hook_github_why: '入力後に「Add webhook」をクリックしてください。GitHub がすぐに ping を送り、イベントは保存されます。その後「ターゲット能力」でパラメータを紐付けます。'
+    hook_github_events: "ここに並ぶのが実際にディスパッチされるイベントです。他は記録のみで、タスクは作りません"
+    hook_github_secret: "GitHub に入るのと同じ Secret。X-Hub-Signature-256 で検証し、不一致の配信は 401 でイベントを残しません"
+    hook_github_why: "入力後に「Add webhook」をクリックしてください。GitHub がすぐに ping を送ります。その後「ターゲット能力」でパラメータを紐付けます。"
     ref_tip: "イベントまたは変数から取得"
     ref_mix_tip: "テンプレート連結。結果はテキストとして渡されます"
     bad_placeholder: "パラメータ {k}：プレースホルダーが閉じていません"
@@ -2718,9 +2752,12 @@ source_detail:
   secret_missing: '認証情報が存在しません'
   secret_only_self: '参照しているのはこのソースのみ'
   secret_used_by_failed: '参照元を読み込めませんでした'
-  hook_url: 'Hook URL'
+  hook_url: 'ペイロード URL'
   secret_set_yes: 'HMAC 署名は設定済み（書き込み専用）'
   secret_set_no: 'HMAC 署名なし'
+  gh_content_type: 'Content type'
+  gh_events: 'イベント種別（match.types）'
+  gh_events_all: 'すべてのイベント（match.types 未設定）'
   schema_none: 'ペイロード契約にフィールドの宣言はありません'
   params_none: 'パラメータは未設定'
   recent: '最近の受信'

@@ -1955,6 +1955,40 @@ sources:
     poll_cred_pair: 'Fill in both the credential name and the header, or leave both empty'
     poll_env_whole: 'Use the whole item as the payload'
     draft_dry: "Draft preview (no save needed)"
+    sender: "Sender"
+    sender_hint: "How the external system sends and how this side reads it"
+    sender_github: "GitHub"
+    sender_envelope: "Anotify envelope (scripts, curl)"
+    sender_custom: "Other (advanced: keep the current envelope)"
+    sender_custom_hint: "Keeps this source's existing envelope / signature untouched; edit them in the raw YAML instead."
+    gh_events: "Only handle these events"
+    gh_events_hint: "Written to each target's match.types; other events are still recorded but not dispatched."
+    gh_ev_opened: "PR opened"
+    gh_ev_synchronize: "PR new commits (synchronize)"
+    gh_ev_reopened: "PR reopened"
+    gh_ev_closed: "PR closed"
+    gh_sample_fill: "Fill a GitHub PR sample"
+    gh_secret_gen: "Generate random secret"
+    gh_secret_copy: "Copy secret"
+    gh_secret_hint: "The same secret as on GitHub; verified via X-Hub-Signature-256 and not shown again after saving."
+    gh_secret_required: "A GitHub sender needs a secret (put the same one into GitHub)"
+    dry_from_sample: "Using the hint sample (payload override is empty)"
+    dry_event_type: "Event type {type}"
+    done_title: "Connect to GitHub"
+    done_lead: "Enter these in the repository Settings → Webhooks → Add webhook"
+    done_steps: "Four steps: payload URL, content type, secret and events. The secret is shown only once."
+    done_payload_url: "1 · Payload URL (full address)"
+    done_content_type: "2 · Content type"
+    done_secret: "3 · Secret (shown once)"
+    done_events: "4 · Events (Let me select → Pull requests)"
+    done_events_all: "All events"
+    done_wait: "Waiting for GitHub's first delivery (ping)…"
+    done_ok: "✓ Ping received — open a PR to try it"
+    done_timeout: "Nothing yet? Check that content type is application/json and the secret matches."
+    done_retry_hint: "Rejected deliveries leave no event; check this source's recent receipts."
+    done_copy: "Copy"
+    done_later: "Later"
+    done_finish: "Done"
     namespace: "Namespace"
     rv: 'Version token'
     health: "Health"
@@ -2077,9 +2111,9 @@ sources:
     hook_url: "Payload URL"
     hook_url_pending: 'Generated after saving (e.g. <code>/v1/hooks/src_xxx</code>)'
     hook_github: "How to configure it on GitHub"
-    hook_github_events: "This one is enough; other events are not dispatched"
-    hook_github_secret: "GitHub verifies against its own Secret; this system does not verify signatures yet, so use a long random token in the URL"
-    hook_github_why: 'After filling these in, click "Add webhook". GitHub sends a ping immediately and the event is stored; then bind the target params below.'
+    hook_github_events: "This is the dispatched event list; other events are stored but not dispatched"
+    hook_github_secret: "Same secret as on GitHub; verified via X-Hub-Signature-256, a mismatch returns 401 and leaves no event"
+    hook_github_why: 'After filling these in, click "Add webhook". GitHub sends a ping immediately; then bind the target params below.'
     ref_tip: "Reads from event or variable"
     ref_mix_tip: "Template concatenation; result passed as text"
     bad_placeholder: "Param {k}: unclosed placeholder"
@@ -2718,9 +2752,12 @@ source_detail:
   secret_missing: 'Credential not found'
   secret_only_self: 'Only this source references it'
   secret_used_by_failed: 'Could not load the sources that reference it'
-  hook_url: 'Hook URL'
+  hook_url: 'Payload URL'
   secret_set_yes: 'HMAC secret is set (write-only)'
   secret_set_no: 'No HMAC secret'
+  gh_content_type: 'Content type'
+  gh_events: 'Event types (match.types)'
+  gh_events_all: 'All events (match.types not set)'
   schema_none: 'The payload contract declares no fields'
   params_none: 'No params configured'
   recent: 'Recent receipts'

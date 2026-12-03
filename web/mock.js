@@ -1971,6 +1971,8 @@
 		if (c.payloadSchema != null) cfg.payloadSchema = clone(c.payloadSchema);
 		if (c.sample != null) cfg.sample = clone(c.sample);
 		if (c.payload != null) cfg.payload = clone(c.payload);
+		if (c.envelope != null) cfg.envelope = clone(c.envelope);
+		if (c.signature != null) cfg.signature = clone(c.signature);
 		return {
 			apiVersion: API_VERSION,
 			kind: "Source",
