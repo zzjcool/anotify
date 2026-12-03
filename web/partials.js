@@ -915,7 +915,6 @@
 
 		const nsOf = () => list.find((n) => n.name === nsId) || list[0] || null;
 
-		/* ---- 触发器：# + 命名空间 + 箭头（没有第二个维度了） ---- */
 		/* 全部模式下 lead 是 `*`（与 URL 的 `?namespace=*` 同形）：写 `#` 会读成
 		 * 「真的有一个叫『全部命名空间』的命名空间」。 */
 		const hashEl = el("span", { class: "scope-hash", text: "#" });

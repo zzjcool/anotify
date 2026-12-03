@@ -176,7 +176,6 @@
 		});
 	}
 
-	/* rowsToVars 把表格行折回「这一层要写的 vars 映射」。 */
 	function rowsToVars(rows, base) {
 		var out = {};
 		var source = base && typeof base === 'object' && !Array.isArray(base) ? base : {};

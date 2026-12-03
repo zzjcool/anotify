@@ -722,6 +722,16 @@ func TestNamespaceResourceDeleteBlockedAndForce(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed capability: %v", err)
 	}
+	// 第二个阻塞对象（源）：causes 必须逐条、按 store 的探测顺序列出（#631 review）。
+	if err := env.db.CreateSource(ctx, &store.Source{
+		NamespaceID: uid,
+		Name:        "feed",
+		Kind:        store.SourceKindWebhook,
+		Config:      json.RawMessage(`{"token":"blocked-deps"}`),
+		Enabled:     true,
+	}); err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
 	path := "/v1/namespaces/" + slug
 
 	// ① 默认删除：非空 → 409 Conflict（不是 400 也不是 500），并给出阻塞判据。
@@ -732,22 +742,27 @@ func TestNamespaceResourceDeleteBlockedAndForce(t *testing.T) {
 	if len(causes) == 0 {
 		t.Fatalf("409 必须在 details.causes 里给出阻塞判据: %s", rec.Body.String())
 	}
-	cause, ok := causes[0].(map[string]any)
-	if !ok {
-		t.Fatalf("causes[0] 不是对象: %T", causes[0])
+	messages := make([]string, 0, len(causes))
+	for _, raw := range causes {
+		cause, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("causes[] 不是对象: %T", raw)
+		}
+		if field := nsrStr(t, cause, "field"); field != "blocking" {
+			t.Fatalf("causes[].field = %q, want blocking（客户端靠它分支）", field)
+		}
+		messages = append(messages, nsrStr(t, cause, "message"))
 	}
-	if field := nsrStr(t, cause, "field"); field != "blocking" {
-		t.Fatalf("causes[0].field = %q, want blocking（客户端靠它分支）", field)
-	}
-	if msg := nsrStr(t, cause, "message"); !strings.Contains(msg, "capabilities") || !strings.Contains(msg, "=") {
-		t.Fatalf("causes[0].message 应逐条列出阻塞对象（label=count），得到 %q", msg)
+	// 两条依赖（能力 + 源）必须各占一条，顺序与 store 的探测顺序一致。
+	if got := strings.Join(messages, ","); got != "capabilities=1,sources=1" {
+		t.Fatalf("details.causes = %q, want [capabilities=1 sources=1]（逐条、按探测顺序）", got)
 	}
 	// 人话（Status.message）也必须说清「非空」，不能只是一个 409 码。
 	if msg := nsrStr(t, obj, "message"); !strings.Contains(msg, "not empty") {
 		t.Fatalf("Status.message = %q, want 说明命名空间非空", msg)
 	}
 
-	// ② 被阻塞的删除是零写：ns 还在（拿得到新令牌）、能力行也还在。
+	// ② 被阻塞的删除是零写：ns 还在（拿得到新令牌）、能力行与源行也都还在。
 	kept := nsrJSON(t, env.authed(http.MethodGet, path, nil), http.StatusOK)
 	rvNow := nsrResourceVersion(t, kept)
 	caps, err := env.db.ListCapabilities(ctx, uid)
@@ -757,8 +772,15 @@ func TestNamespaceResourceDeleteBlockedAndForce(t *testing.T) {
 	if len(caps) != 1 {
 		t.Fatalf("被阻塞的删除不该动命名空间里的对象，能力行数 = %d, want 1", len(caps))
 	}
+	sources, err := env.db.ListSources(ctx, uid)
+	if err != nil {
+		t.Fatalf("list sources: %v", err)
+	}
+	if len(sources) != 1 {
+		t.Fatalf("被阻塞的删除不该动命名空间里的对象，源行数 = %d, want 1", len(sources))
+	}
 
-	// ③ ?force=true 是显式级联：204 → 之后 404，能力行随级联消失。
+	// ③ ?force=true 是显式级联：204 → 之后 404，能力行与源行随级联消失。
 	rec = env.authed(http.MethodDelete, path+"?force=true&resourceVersion="+rvNow, nil)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("force 删除期望 204，得到 %d：%s", rec.Code, rec.Body.String())
@@ -770,6 +792,13 @@ func TestNamespaceResourceDeleteBlockedAndForce(t *testing.T) {
 	}
 	if len(caps) != 0 {
 		t.Fatalf("force 删除应级联清掉能力行，实际还剩 %d 条", len(caps))
+	}
+	sources, err = env.db.ListSources(ctx, uid)
+	if err != nil {
+		t.Fatalf("list sources after force: %v", err)
+	}
+	if len(sources) != 0 {
+		t.Fatalf("force 删除应级联清掉源行，实际还剩 %d 条", len(sources))
 	}
 }
 

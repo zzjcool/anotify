@@ -241,6 +241,7 @@
   }
   function varsValueCell(row) {
     const cell = make('td', 'vars-value'); cell.dataset.label = t('vars_col_value');
+    cell.dataset.value = row.value == null ? '' : row.value; // 机器可读的生效值：被压住的低层值另列在 .vars-overridden 里
     cell.textContent = row.value == null ? t('vars_missing_value') : row.value;
     for (const over of row.overridden || []) {
       const box = make('div', 'vars-overridden');

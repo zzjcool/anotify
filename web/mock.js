@@ -106,7 +106,6 @@
 	// 独立的创建序号在删除/快照恢复后仍保留；只在成功创建/commit 时分配。
 	const nextUID = (kind) => kind + "_mock_created_" + (++state.allocationCounters[0].uidSeq);
 
-	// 命名空间（cluster-scoped）。三个：默认 / 生产 / 团队 A。
 	const NS_DEFAULT = "default";
 
 	// agent 自升级：中枢自己带的 agent 二进制版本（真环境来自 internal/version.String()）。

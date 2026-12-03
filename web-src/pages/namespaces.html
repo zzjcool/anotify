@@ -60,9 +60,10 @@
 </div>
 {{end}}
 {{define "script"}}
+<script src="/namespace-list.js"></script>
 <script>
 (() => {
-  const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('namespaces.v4.' + key);
+  const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('namespaces.v4.' + key), NL = window.AnotifyNamespaceList;
   A.mountLayout({ active: 'namespaces', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：列表本身是部署级的 ⇒ 侧栏给静态徽标，不再给点了什么都不变的切换器
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
   const unk = () => A.t('common.unknown');
@@ -71,10 +72,8 @@
     return Number.isInteger(n) ? String(n) : unk();
   };
   const nsPath = name => '/v1/namespaces/' + encodeURIComponent(name);
-  const errText = e => (e && e.reason === 'resource_version_conflict') ? t('stale') : ((e && (e.detail || e.message)) || A.t('common.request_failed'));
   let NAMES = [], DELETE = null;
   const scopeName = () => (A.readScope() || {}).namespace || '';
-  const CLEANUP_PAGE = { capabilities: 'capabilities.html', sources: 'sources.html', playbooks: 'playbooks.html', tasks: 'events.html', events: 'events.html', deployments: 'nodes.html' };
   /* displayName 是**用户数据**，不是界面文案：用 data-raw-content 标记成
      只能包文本的 SPAN —— i18n 矩阵据此豁免它（并仍禁止拿标记包 UI 容器）。 */
   function row(resource) {
@@ -125,38 +124,40 @@
       $('ns-list').replaceChildren(message(A.loadErrorNode(e, load), null));
     }
   }
-  /* 409 的 `causes` 逐条列出阻断对象（store 已经算出来的 sources=1 这种形状）：
-     能对上列表列名的翻译成「源 1」，对不上的原样显示 —— 不吞掉服务端的事实。 */
-  function blockersOf(err) {
-    const causes = err && err.details && Array.isArray(err.details.causes) ? err.details.causes : [];
-    const out = [];
-    for (const cause of causes) {
-      const text = String((cause && cause.message) || '');
-      const m = /^([a-z][a-z0-9_]*)=(\d+)$/.exec(text);
-      if (m) {
-        const key = 'col_' + m[1], label = A.t('namespaces.v4.' + key);
-        out.push({ label: m[1], text: (label === 'namespaces.v4.' + key ? m[1] : label) + ' ' + m[2] });
-      } else if (text) out.push({ label: '', text });
-    }
-    return out;
+  function causesOf(err) {
+    return err && err.details && Array.isArray(err.details.causes) ? err.details.causes : [];
+  }
+  /* 认不出的服务端句子不冒充本地化正文：正文给通用说法，原文落在 title 上排障（#631 review）。 */
+  function renderBlockers(err) {
+    const blockers = NL.blockersOf(causesOf(err), A.t);
+    $('ns-delete-blockers').replaceChildren(...blockers.map(item => {
+      const li = make('li', null, item.text);
+      if (item.raw) li.title = item.raw;
+      return li;
+    }));
+    return blockers;
   }
   function closeDelete() { A.closeModal($('ns-delete')); DELETE = null; }
   function showDeleteError(e) {
     $('ns-delete-error').hidden = false;
-    $('ns-delete-error').textContent = errText(e);
+    $('ns-delete-error').textContent = NL.errorText(e, A.t);
+    $('ns-delete-error').dataset.reason = String((e && e.reason) || '');
   }
-  function openBlocked(resource, err) {
-    DELETE = resource;
-    const name = resource.metadata.name, blockers = blockersOf(err);
-    $('ns-delete-title').textContent = t('delete_blocked_title').replace('{name}', name);
-    $('ns-delete-body').textContent = t('delete_blocked_body');
-    $('ns-delete-blockers').replaceChildren(...blockers.map(item => make('li', null, item.text)));
+  function paintCleanup(name, blockers) {
+    const page = NL.cleanupTarget(blockers);
+    $('ns-delete-body').textContent = page ? t('delete_blocked_body') : t('delete_blocked_no_target');
     $('ns-delete-cleanup').textContent = t('delete_go_cleanup');
+    $('ns-delete-cleanup').hidden = !page;
     $('ns-delete-cleanup').onclick = () => {
-      const page = CLEANUP_PAGE[blockers[0] && blockers[0].label] || 'sources.html';
       A.closeModal($('ns-delete'));
       location.assign(page + '?namespace=' + encodeURIComponent(name));
     };
+  }
+  function openBlocked(resource, err) {
+    DELETE = resource;
+    const name = resource.metadata.name, blockers = renderBlockers(err);
+    $('ns-delete-title').textContent = t('delete_blocked_title').replace('{name}', name);
+    paintCleanup(name, blockers);
     $('ns-delete-force-toggle').hidden = false;
     $('ns-delete-force-toggle').textContent = t('delete_force_toggle');
     $('ns-delete-force').textContent = t('delete_force');
@@ -172,9 +173,10 @@
     const gone = scopeName() === name;
     let switched = '';
     if (gone) {
-      const rest = NAMES.filter(row => row.metadata.name !== name);
-      const next = rest.some(row => row.metadata.name === 'default') ? 'default' : (rest[0] ? rest[0].metadata.name : '');
-      if (next) { A.setScope(next); switched = next; }
+      // 落盘走 saveScope（总写）：setScope 只比模块内存里的 scope，另一标签页改过
+      // localStorage 时它会直接 early return，正好留下指向已删 ns 的范围（#631 review）。
+      const next = NL.nextScope(NAMES.map(row => row.metadata.name), name);
+      if (next) { A.saveScope({ namespace: next }); switched = next; }
     }
     A.toast(switched ? A.t('scope.healed').replace('{ns}', switched) : t('deleted').replace('{name}', name));
     await load();
@@ -211,6 +213,7 @@
       A.closeModal($('ns-delete')); DELETE = null;
       await afterDelete(name);
     } catch (e) {
+      if (e && e.status === 409 && e.reason === 'Conflict') paintCleanup(name, renderBlockers(e));
       showDeleteError(e);
       $('ns-delete-force').disabled = false;
     }

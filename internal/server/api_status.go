@@ -190,9 +190,6 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		for _, item := range blocked.Blocking {
 			causes = append(causes, statusCause{Reason: reasonConflict, Field: "blocking", Message: item})
 		}
-		if len(causes) == 0 {
-			causes = append(causes, statusCause{Reason: reasonConflict, Field: "blocking", Message: "namespace has dependent resources"})
-		}
 		writeStatus(w, http.StatusConflict, reasonConflict, "namespace is not empty", &statusDetails{Causes: causes})
 		return
 	}

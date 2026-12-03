@@ -852,6 +852,102 @@ async function main() {
 		await ctx.close();
 	}
 
+	/* ================= #631：命名空间列表：建 / 删 / 范围自愈 ================= */
+	console.log("--- #631：命名空间列表的创建与删除 ---");
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		await injectSession(ctx, s.session, server.base);
+		const page = await ctx.newPage();
+		const errs = [];
+		page.on("pageerror", (e) => errs.push(String(e)));
+		const uiText = (key) => page.evaluate((k) => window.Anotify.t(k), key);
+		const rowOf = (name) => page.locator("#ns-list .nsl-row").filter({ has: page.locator(`[data-ns="${name}"]`) });
+		const openDelete = async (name) => {
+			await rowOf(name).locator(".act-more").click();
+			await rowOf(name).locator('[data-act="ns-delete"]').click();
+		};
+		const openList = async () => {
+			await page.goto(server.base + "/namespaces.html", { waitUntil: "load", timeout: 15000 });
+			await H.waitForAppReady(page, "workspace");
+			await page.locator('#ns-list [data-ns="default"]').waitFor({ timeout: 10000 });
+		};
+		await openList();
+		const nsBefore = (await H.req(server.base, V.P.namespaces(), { session: s.session })).json.items.length;
+
+		console.log("--- ① 创建弹层：slug 即时校验 + 重名 409 就地报错 ---");
+		await page.locator("#ns-create").click();
+		await page.locator("#ns-create-name").waitFor();
+		await page.locator("#ns-create-name").fill("Bad_Name");
+		H.eq("① 非法 slug → 「创建」禁用", await page.locator("#ns-create-ok").isDisabled(), true);
+		H.eq("① 非法 slug → 字段错误可见", await page.locator("#ns-create-name-error").isVisible(), true);
+		await page.locator("#ns-create-name").fill("default");
+		H.eq("① 合法 slug → 「创建」可用", await page.locator("#ns-create-ok").isDisabled(), false);
+		await page.locator("#ns-create-ok").click();
+		await page.locator("#ns-create-error").waitFor({ state: "visible", timeout: 5000 });
+		H.eq(
+			"① 重名 → 弹层里就地给出「已经有叫 default 的命名空间了」",
+			(await page.locator("#ns-create-error").innerText()).trim(),
+			(await uiText("scope.new_ns_taken")).replace("{name}", "default"),
+		);
+		await page.keyboard.press("Escape");
+		await page.waitForFunction(() => !document.getElementById("ns-create-name"), null, { timeout: 5000 });
+		const nsAfterCancel = await H.req(server.base, V.P.namespaces(), { session: s.session });
+		H.eq("① Esc 关掉弹层且没有创建任何命名空间", nsAfterCancel.json.items.length, nsBefore);
+
+		console.log("--- ② 合法 slug：弹层创建 → 详情页 ---");
+		await page.locator("#ns-create").click();
+		await page.locator("#ns-create-name").fill("e2e-created");
+		await page.locator("#ns-create-ok").click();
+		await page.waitForURL(/namespace\.html\?name=e2e-created/, { timeout: 10000 });
+		V.expectStatus("② 弹层创建真的落库", await H.req(server.base, V.P.namespace("e2e-created"), { session: s.session }), 200);
+
+		console.log("--- ③ 非空删除：409 → 阻塞清单 → 「输入名字才能级联」 ---");
+		V.expectStatus("③ 造数：给 e2e-created 建一个能力", await V.createCapability(server.base, s.session, "e2e-created", V.capabilityBody({ name: "blocker" })), 201);
+		await openList();
+		await openDelete("e2e-created");
+		await page.locator("#anotify-dialog [data-dialog-ok]").click();
+		await page.locator("#ns-delete-blockers li").first().waitFor({ timeout: 10000 });
+		H.eq(
+			"③ 阻塞清单逐条列出 409 causes（能力 1）",
+			await page.locator("#ns-delete-blockers li").allInnerTexts(),
+			[(await uiText("namespaces.v4.col_capabilities")) + " 1"],
+		);
+		H.eq("③ 有可清理页 → 「去清理」可见", await page.locator("#ns-delete-cleanup").isVisible(), true);
+		H.eq("③ 开关未点前不显示级联按钮", await page.locator("#ns-delete-force").isHidden(), true);
+		await page.locator("#ns-delete-force-toggle").click();
+		H.eq("③ 输入名字前级联按钮禁用", await page.locator("#ns-delete-force").isDisabled(), true);
+		await page.locator("#ns-delete-expect").fill("e2e-create");
+		H.eq("③ 名字差一个字仍禁用", await page.locator("#ns-delete-force").isDisabled(), true);
+		await page.locator("#ns-delete-expect").fill("e2e-created");
+		H.eq("③ 名字精确匹配才可用", await page.locator("#ns-delete-force").isDisabled(), false);
+		await page.locator("#ns-delete-force").click();
+		await page.waitForFunction(() => document.getElementById("ns-delete").classList.contains("hidden"), null, { timeout: 10000 });
+		V.expectStatus("③ 级联后命名空间 404", await H.req(server.base, V.P.namespace("e2e-created"), { session: s.session }), 404);
+		H.eq("③ 列表里不再有它", await page.locator('#ns-list [data-ns="e2e-created"]').count(), 0);
+
+		console.log("--- ④ 删除当前范围（另一标签页刚改过 localStorage）→ 范围自愈落盘 ---");
+		V.expectStatus("④ 造数：建空的 e2e-heal", await V.createNamespace(server.base, s.session, "e2e-heal"), 201);
+		await openList();
+		await rowOf("e2e-heal").locator(".act-more").waitFor({ timeout: 10000 });
+		await page.evaluate(() => localStorage.setItem("anotify.scope", JSON.stringify({ namespace: "e2e-heal" })));
+		H.eq("④ 前置：另一标签页把盘上范围改到 e2e-heal（本页内存仍是 default）", await page.evaluate(() => window.Anotify.readScope().namespace), "e2e-heal");
+		await openDelete("e2e-heal");
+		await page.locator("#anotify-dialog [data-dialog-ok]").click();
+		await page.waitForFunction(() => JSON.parse(localStorage.getItem("anotify.scope") || "{}").namespace === "default", null, { timeout: 10000 });
+		H.eq("④ 删掉当前范围 → localStorage 自愈到 default", await page.evaluate(() => window.Anotify.readScope().namespace), "default");
+		H.check(
+			"④ 自愈提示说清切换到了哪个命名空间",
+			(await page.locator("#anotify-toast-host").innerText()).includes("default"),
+			await page.locator("#anotify-toast-host").innerText(),
+		);
+		V.expectStatus("④ 空的命名空间一次确认即可删", await H.req(server.base, V.P.namespace("e2e-heal"), { session: s.session }), 404);
+
+		H.check("命名空间列表页无 JS pageerror（#631 阶段）", errs.length === 0, errs[0]?.slice(0, 160));
+		await page.close();
+		await ctx.close();
+	}
+
 	const passed = H.summary("vars_ui");
 	await browser.close();
 	server.stop();
