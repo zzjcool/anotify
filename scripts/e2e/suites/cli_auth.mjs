@@ -632,7 +632,6 @@ async function webVerify(server, seedSession) {
 	await browser.close();
 }
 
-// 脚本端到端：后台启动 agent-login.sh，approve 对应短码，验证退出码/权限/stdout 无密
 // 脚本端到端：后台启动 agent-login.sh，approve 对应短码，验证退出码/权限/stdout 无密。
 // #598⑥ 的核心行为（设备名不再是 unknown）此前没有断言：唯一一次运行总注入 ANOTIFY_DEVICE_NAME，
 // 默认探测退化成 "unknown" 也全绿。所以跑三次：超长名 / 默认探测 / 探测全失败兜底。

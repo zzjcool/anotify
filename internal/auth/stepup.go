@@ -103,6 +103,7 @@ func (s *stepUpStore) consume(userID, plaintext string) error {
 //
 // sessionStart 是当前会话的创建时间（Unix 秒）：密码必须**早于**它才算复核材料。
 // 会话里新设的密码同样能通过 verifyKey，但那正是攻击者自己刚造出来的东西。
+// 两列都是秒精度，相等时按「账户是否也同秒」区分：只有注册（用户、密码、会话同秒）放行。
 func (s *Service) VerifyPasswordForStepUp(userID, password string, sessionStart int64) error {
 	if sessionStart <= 0 {
 		return ErrStepUpRequired
@@ -121,7 +122,7 @@ func (s *Service) VerifyPasswordForStepUp(userID, password string, sessionStart 
 	if verr != nil || !ok {
 		return errCurrentPasswordWrong
 	}
-	if rec.UpdatedAt > sessionStart {
+	if rec.UpdatedAt > sessionStart || (rec.UpdatedAt == sessionStart && !s.accountCreatedWithSession(userID, sessionStart)) {
 		slog.Warn("step-up rejected: password newer than session",
 			"event", "auth.stepup.fresh_credential",
 			"kind", "password",
@@ -130,6 +131,14 @@ func (s *Service) VerifyPasswordForStepUp(userID, password string, sessionStart 
 		return ErrStepUpFreshCredential
 	}
 	return nil
+}
+
+// accountCreatedWithSession 回答「账户与这次会话是同一秒建的吗」：注册在一个事务里写用户、
+// 登录凭据、会话，三列同秒；会话里刚自举的凭据背后是一个更早的账户。#598⑤ review。
+// 读不到用户就按「不是」处理，让相等落到拒绝侧（fail-closed）。
+func (s *Service) accountCreatedWithSession(userID string, sessionStart int64) bool {
+	u, err := s.db.GetUserByID(userID)
+	return err == nil && u.CreatedAt >= sessionStart
 }
 
 // BeginStepUpAssertion 为当前登录用户发起一次 Passkey 断言 —— 未设置密码时的身份复核路径。
@@ -189,7 +198,8 @@ func (s *Service) FinishStepUpAssertion(userID string, r *http.Request, sessionS
 		return "", ErrStepUpRequired
 	}
 	_ = s.db.UpdatePasskeySignCount(encodeCredID(cred.ID), int64(cred.Authenticator.SignCount), store.Now())
-	// #598⑤ review：断言由哪枚凭证签的，就以那枚凭证的登记时间判断新鲜度。
+	// #598⑤ review：断言由哪枚凭证签的，就以那枚凭证的登记时间判断新鲜度；
+	// 相等时与密码同口径——只有注册同秒的账户放行。
 	row, err := s.db.GetPasskeyByID(encodeCredID(cred.ID))
 	if err != nil {
 		slog.Warn("webauthn: step-up credential lookup failed",
@@ -199,7 +209,7 @@ func (s *Service) FinishStepUpAssertion(userID string, r *http.Request, sessionS
 		)
 		return "", ErrStepUpRequired
 	}
-	if row.CreatedAt > sessionStart {
+	if row.CreatedAt > sessionStart || (row.CreatedAt == sessionStart && user.CreatedAt < sessionStart) {
 		slog.Warn("step-up rejected: passkey newer than session",
 			"event", "auth.stepup.fresh_credential",
 			"kind", "passkey",

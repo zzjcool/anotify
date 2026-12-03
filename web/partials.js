@@ -1600,7 +1600,6 @@
 			onclick: () => closeSidebar(),
 		});
 
-		/* ----- 顶栏 ----- */
 		const menuBtn = el(
 			"button",
 			{
@@ -1906,7 +1905,6 @@
 			),
 		);
 
-		/* ----- 重组 DOM ----- */
 		const footer = el("footer", {
 			class: "app-footer",
 			text: t(
@@ -4781,6 +4779,7 @@
 			try {
 				(expected ? dlg.expectInput : dlg.cancel).focus({ preventScroll: true });
 			} catch (e) {
+				/* 无 focus 环境忽略 */
 			}
 		});
 	}
@@ -6442,7 +6441,9 @@
 		   language (e.g. prefs ["zh-CN","en"] on a zh-CN page must NOT
 		   produce an English hint). */
 		let target = null;
-		for (const pref of prefs) {			let resolved = null;
+		for (const pref of prefs) {
+			let resolved = null;
+			/* exact match */
 			for (const lower of Object.keys(lowerToCanon)) {
 				if (lower === pref) {
 					resolved = lowerToCanon[lower];

@@ -458,6 +458,48 @@ func TestRecoveryRegenerate_RejectsPasswordSetInThisSession(t *testing.T) {
 	}
 }
 
+// TestRecoveryRegenerate_SameSecondBootstrapStillForbidden 是 review 第 1 条的复现链：
+// 老账户的会话 Cookie → 设密码（零因子自举 200）→ 立刻拿它过复核 → 重签必须 403（同一秒也不行）。
+func TestRecoveryRegenerate_SameSecondBootstrapStillForbidden(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	now := store.Now()
+	if _, err := env.db.Exec(`UPDATE users SET created_at = ? WHERE id = ?`, now-86400, env.userID); err != nil {
+		t.Fatalf("backdate user: %v", err)
+	}
+	if err := env.db.SetUserPassword(env.userID, "", now-86400); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	tok := "same-second-" + env.userID
+	if err := env.db.CreateSession(&store.Session{
+		ID:         store.NewSessionID(),
+		UserID:     env.userID,
+		TokenHash:  auth.HashSessionToken(tok),
+		DeviceName: "Test · Linux",
+		CreatedAt:  now,
+		ExpiresAt:  now + 3600,
+		LastSeen:   now,
+	}); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	env.cookie = &http.Cookie{Name: auth.SessionCookieName, Value: tok}
+
+	const fresh = "test-only-not-secret"
+	if rr := recReq(t, env, "POST", "/v1/auth/password", map[string]string{"newPassword": fresh}, true); rr.Code != 200 {
+		t.Fatalf("零因子账户的自举应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	before, err := env.db.CountUnusedRecoveryCodes(env.userID)
+	if err != nil {
+		t.Fatalf("count codes: %v", err)
+	}
+	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": fresh}, true)
+	if rr.Code != 403 {
+		t.Fatalf("自举出来的密码不能过复核（同一秒也不行）, got %d %s", rr.Code, rr.Body.String())
+	}
+	if after, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil || after != before {
+		t.Fatalf("被拒的重签不得作废旧码: before=%d after=%d err=%v", before, after, err)
+	}
+}
+
 // TestRecoveryRegenerate_RejectsCookieMintedCredential：有 Passkey 无密码时 Cookie 设不了密码。
 func TestRecoveryRegenerate_RejectsCookieMintedCredential(t *testing.T) {
 	env := newRecoveryTestEnv(t)
