@@ -1,9 +1,5 @@
-/* #627：新建源弹层的「发送方」预设是纯函数，这里钉住它写出的键形状与反推口径。
- *
- * 为什么值得单独一份：GitHub 能不能接通只取决于这几个键（config.envelope /
- * config.signature / targets[].match.types），写错名字在 UI 上没有任何反馈 ——
- * 投递会是 200 但事件类型恒等于源名、或者签名头永远对不上（401 不留事件）。
- */
+/* #627：发送方预设写的就是 GitHub 接通的全部凭据（config.envelope / config.signature /
+ * targets[].match.types）—— 写错名字投递仍 200，只是事件类型恒等于源名或签名头永远对不上。 */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
