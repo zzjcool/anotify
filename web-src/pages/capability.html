@@ -1737,7 +1737,6 @@
         YAML.err = null;
         body.append(capYamlBlock());
 
-        // 版本历史（懒加载）
         VERS = null;
         body.append(section("caps.detail.versions", "versions"));
         paintVersions();
