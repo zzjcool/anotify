@@ -114,8 +114,16 @@ spec:
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-review-$issue.XXXXXX")
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
-        git -C "$repo_dir" fetch --prune origin
         head_sha=$(gh pr view "$pr" --repo "$repo" --json headRefOid -q .headRefOid 2>/dev/null || true)
+        if [ -n "$head_sha" ]; then
+          # fix 刚推完远端可能还没就绪（#598：invalid reference），显式取该 sha 并重试；SSH/网络抖动同理
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "$head_sha" 2>/dev/null; do
+            _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
+          done
+          git -C "$repo_dir" cat-file -e "$head_sha^{commit}" 2>/dev/null || head_sha=""
+        fi
+        git -C "$repo_dir" fetch --prune origin 2>/dev/null || true
         [ -n "$head_sha" ] || head_sha="origin/${branch:-$BASE_BRANCH}"
         git -C "$repo_dir" worktree add --detach "$wt" "$head_sha"
         cd "$wt"
