@@ -662,6 +662,7 @@ security:
   subtitle: Passkey · Password · Sessions · Recovery codes
   intro: 'Everything about who you are: Passkeys, password, sessions, recovery codes. It is a different axis from where events go (capabilities and sources).'
   add_passkey: Add Passkey
+  stepup_body: "Enter your current password to confirm it's you."
   passkey:
     title: Passkey credentials
     subtitle: Your passwordless login credentials. One account can hold multiple Passkeys, synced across devices in the same ecosystem.

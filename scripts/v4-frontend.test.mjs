@@ -7179,7 +7179,7 @@ const finalR1Fetch = window.fetch; window.fetch = (p,o) => p === '/v1/admin/fina
 });
 test('FINALR1 m1 registered UX22 rejects a no-op button despite the preexisting positive empty-list copy', async () => {
   const list = { innerText: 'Add on this device', textContent: 'Add on this device' };
-  const document = { getElementById: id => id === 'passkey-list' ? list : null, querySelectorAll: sel => sel === 'button' ? [list] : [] };
+  const document = { getElementById: id => id === 'passkey-list' ? list : null, querySelector: () => null, querySelectorAll: sel => sel === 'button' ? [list] : [] };
   const control = { filter() { return this; }, first() { return this; }, count: async () => 1, click: async () => {} };
   const d = { base: 'http://fixture', calls: async () => [], finish: async () => {}, page: {
     goto: async () => {}, waitForFunction: async () => {}, waitForTimeout: async () => {}, url: () => 'http://fixture/security.html', locator: () => control, on() {}, off() {},

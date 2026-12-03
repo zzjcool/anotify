@@ -663,6 +663,7 @@ security:
   subtitle: Passkey · 密码 · 会话 · 恢复码
   intro: 这里管理「你是谁」的一切：Passkey 凭证、密码、登录会话、恢复码。它与「事件发给谁」（能力与源）是两条独立的轴。
   add_passkey: 添加 Passkey
+  stepup_body: '请输入当前密码确认是你本人。'
   passkey:
     title: Passkey 凭证
     subtitle: 你的免密登录凭证。一个账号可挂多个 Passkey，可经系统同步到同生态设备

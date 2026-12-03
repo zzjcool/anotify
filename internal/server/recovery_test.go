@@ -51,8 +51,19 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 	if err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	sess, err := svc.Sessions().Create(uid, "Test · Linux")
-	if err != nil {
+	// 会话回填 1 小时：让测试制造的“本会话新设”与正常凭据稳定区分（#598⑤ review）。
+	tok := "test-session-" + uid
+	now := store.Now()
+	sess := &store.Session{
+		ID:         store.NewSessionID(),
+		UserID:     uid,
+		TokenHash:  auth.HashSessionToken(tok),
+		DeviceName: "Test · Linux",
+		CreatedAt:  now - 3600,
+		ExpiresAt:  now + 3600,
+		LastSeen:   now - 3600,
+	}
+	if err := db.CreateSession(sess); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 	// #598⑤：重签要先验身份 —— 有密码的账户给当前密码。
@@ -60,12 +71,11 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 	if _, err := svc.SetPassword(uid, "", reauthPassword); err != nil {
 		t.Fatalf("set password: %v", err)
 	}
-	// 复核判据是「密码早于会话」，两列都是秒精度：回填到 1 小时前，测试才不赌墙钟秒边界。
 	pwRec, err := db.GetUserPassword(uid)
 	if err != nil {
 		t.Fatalf("get password: %v", err)
 	}
-	if err := db.SetUserPassword(uid, pwRec.Hash, store.Now()-3600); err != nil {
+	if err := db.SetUserPassword(uid, pwRec.Hash, now-7200); err != nil {
 		t.Fatalf("backdate password: %v", err)
 	}
 
@@ -87,7 +97,7 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 
 	return &recoveryTestEnv{
 		mux: mux, db: db, svc: svc, userID: uid, username: "recuser", rl: lims,
-		cookie:       &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
+		cookie:       &http.Cookie{Name: auth.SessionCookieName, Value: tok},
 		password:     reauthPassword,
 		sessionStart: sess.CreatedAt,
 	}
@@ -453,5 +463,45 @@ func TestRecoveryRegenerate_RejectsPasswordSetInThisSession(t *testing.T) {
 	}
 	if after, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil || after != before {
 		t.Fatalf("被拒的重签不得作废旧码: before=%d after=%d err=%v", before, after, err)
+	}
+}
+
+// TestRecoveryRegenerate_RejectsCookieMintedCredential：有 Passkey 无密码时 Cookie 设不了密码。
+func TestRecoveryRegenerate_RejectsCookieMintedCredential(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(env.userID, "owner-passkey", env.sessionStart-60)
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := env.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+
+	before, err := env.db.CountUnusedRecoveryCodes(env.userID)
+	if err != nil {
+		t.Fatalf("count codes: %v", err)
+	}
+	const fresh = "test-only-not-secret"
+	rr := recReq(t, env, "POST", "/v1/auth/password", map[string]string{"newPassword": fresh}, true)
+	if rr.Code != 403 {
+		t.Fatalf("有 Passkey 时仅凭会话 Cookie 设密码必须 403, got %d %s", rr.Code, rr.Body.String())
+	}
+	token, code := passkeyStepUpToken(t, env, authn)
+	if code != 200 || token == "" {
+		t.Fatalf("Passkey 复核应换到一次性凭证: code=%d token=%q", code, token)
+	}
+	rr = recReq(t, env, "POST", "/v1/auth/password", map[string]string{"newPassword": fresh, "stepUpToken": token}, true)
+	if rr.Code != 200 {
+		t.Fatalf("带 Passkey 复核凭证设密码应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	if after, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil || after != before {
+		t.Fatalf("设密码不得作废恢复码: before=%d after=%d err=%v", before, after, err)
 	}
 }

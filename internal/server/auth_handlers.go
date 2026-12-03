@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -542,7 +545,7 @@ func (h *authHandler) addPasskeyOptions(w http.ResponseWriter, r *http.Request) 
 }
 
 // addPasskeyFinish POST /v1/auth/passkeys/register —— 完成补建凭证（body 是裸 attestation JSON，
-// name 从 ?name= 取）；不能预读 body，go-webauthn 的 FinishRegistration 直接从 r.Body 解析。
+// name 从 ?name= 取）；复核材料与 attestation 平级，读完原样放回 r.Body。密码复核与重签同限速。
 func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
@@ -557,6 +560,34 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "新设备"
 	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, 400, "请求体读取失败")
+		return
+	}
+	var proof struct {
+		CurrentPassword string `json:"currentPassword"`
+		StepUpToken     string `json:"stepUpToken"`
+	}
+	_ = json.Unmarshal(raw, &proof)
+	if proof.CurrentPassword != "" {
+		if rateLimited(w, h.rl.stepUpPasswordIP, clientIP(r)) {
+			return
+		}
+		if rateLimited(w, h.rl.stepUpPasswordUser, uid) {
+			return
+		}
+	}
+	if err := h.svc.VerifyCredentialChangeProof(uid, proof.CurrentPassword, proof.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+		slog.Warn("passkey add step-up rejected",
+			"event", "auth.passkey.add_stepup_rejected",
+			"user_id", uid,
+			"ip", clientIP(r),
+		)
+		writeErr(w, 403, auth.UserMessage(err))
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 	if err := h.svc.FinishAddCredential(uid, name, r); err != nil {
 		slog.Warn("passkey add failed",
 			"event", "auth.passkey.add_fail",
@@ -796,6 +827,7 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 	var req struct {
 		CurrentPassword string `json:"currentPassword"`
 		NewPassword     string `json:"newPassword"`
+		StepUpToken     string `json:"stepUpToken"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeReadJSONErr(w, err, "缺少 newPassword")
@@ -805,7 +837,23 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 		writeErr(w, 400, "缺少 newPassword")
 		return
 	}
-	st, err := h.svc.SetPassword(uid, req.CurrentPassword, req.NewPassword)
+	st, err := h.svc.PasswordStatus(uid)
+	if err != nil {
+		writeInternal(w, err)
+		return
+	}
+	if !st.HasPassword {
+		if err := h.svc.VerifyCredentialChangeProof(uid, "", req.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+			slog.Warn("password set step-up rejected",
+				"event", "auth.password.set_stepup_rejected",
+				"user_id", uid,
+				"ip", clientIP(r),
+			)
+			writeErr(w, 403, auth.UserMessage(err))
+			return
+		}
+	}
+	st, err = h.svc.SetPassword(uid, req.CurrentPassword, req.NewPassword)
 	if err != nil {
 		// 契约枚举的失败面只有这个：新密码不合规 / 当前密码错（都是 400）。
 		writeErr(w, 400, err.Error())

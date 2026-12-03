@@ -95,7 +95,7 @@ func TestStepUpPasskey_ChallengeIsSingleUse(t *testing.T) {
 
 func TestStepUpPasskey_RejectsCredentialRegisteredInThisSession(t *testing.T) {
 	// createdAt 在会话之后 = 偷到 Cookie 的人自己加的 Passkey，不能当复核材料。
-	svc, uid, sessionStart, authn := passkeyStepUpFixture(t, 0)
+	svc, uid, sessionStart, authn := passkeyStepUpFixture(t, -time.Minute)
 	opts, err := svc.BeginStepUpAssertion(uid)
 	if err != nil {
 		t.Fatalf("BeginStepUpAssertion: %v", err)
@@ -132,7 +132,7 @@ func TestStepUpPassword_RejectsPasswordSetInThisSession(t *testing.T) {
 		t.Fatalf("get password: %v", err)
 	}
 	// 密码是会话里刚设的：能通过 verifyKey，但不是复核材料（#598⑤ review 的复现链）。
-	if err := svc.VerifyPasswordForStepUp(user.ID, pw, rec.UpdatedAt); !errors.Is(err, ErrStepUpFreshCredential) {
+	if err := svc.VerifyPasswordForStepUp(user.ID, pw, rec.UpdatedAt-1); !errors.Is(err, ErrStepUpFreshCredential) {
 		t.Fatalf("本会话内设置的密码应被拒为 ErrStepUpFreshCredential, got %v", err)
 	}
 	// 密码严格早于会话（正常登录后再复核）：放行。

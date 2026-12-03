@@ -473,8 +473,12 @@ paths:
       tags: [auth]
       summary: 补建 Passkey（已登录用户）——提交 attestation
       description: |
-        body 是**裸** WebAuthn attestation JSON（服务端不预读，go-webauthn 直接解析 `r.Body`）。
+        body 是**裸** WebAuthn attestation JSON（服务端直接交给 go-webauthn 解析）。
         `name` 走 query（可选，缺省「新设备」）。不建会话（用户已登录），只存凭证。
+
+        补建凭证也是「改登录因子」：账号已有密码时 attestation 里附带 `currentPassword`，
+        没有密码但有 Passkey 时附带 `stepUpToken`（`POST /v1/auth/stepup/passkey` 换得）；
+        两者都没有的账户（无密码、无 Passkey）才允许自举。缺少或无效 → `403`。
       operationId: passkeyRegister
       security: [{ session: [] }]
       parameters:
@@ -496,6 +500,7 @@ paths:
               schema: { $ref: "#/components/schemas/OkResult" }
         "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
 
   /v1/auth/passkeys/{id}:
@@ -581,8 +586,12 @@ paths:
         body `{currentPassword, newPassword}`。首次设置忽略 `currentPassword`；已有密码时
         **必须**校验当前密码。新密码 8–128 字符（按 rune，全空白拒绝）。
 
+        首次设置同时是「改登录因子」：账号已有 Passkey 时必须带 `stepUpToken`（Passkey 复核），
+        否则只凭会话 Cookie 就能自造一把密码（`403`）。没有任何密码与 Passkey 的账户可自举，
+        不需要复核材料。
+
         不吊销已有会话（改密码 ≠ 踢其它设备下线）。失败一律 `400`（新密码不合规 / 当前密码错），
-        文案为中文，前端可直接展示。
+        文案为中文，前端可直接展示；缺少复核材料/凭据不新鲜 `403`。
       operationId: setPassword
       security: [{ session: [] }]
       requestBody:
@@ -598,6 +607,7 @@ paths:
               schema: { $ref: "#/components/schemas/PasswordSetResult" }
         "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
     delete:
       tags: [auth]
@@ -637,9 +647,13 @@ paths:
         未设置密码时给 `stepUpToken`（由 `POST /v1/auth/stepup/passkey` 换得）。
         只凭会话 Cookie 拒绝 `403` —— 否则一个被盗的 Cookie 就能作废机主全部恢复码。
 
-        复核材料必须**早于当前会话**：本次登录后新设置的密码、本次登录后新登记的 Passkey
+        复核材料必须**严格早于当前会话**：本次登录后新设置的密码、本次登录后新登记的 Passkey
         都会被拒（`403`，文案提示重新登录）—— 它们只能证明发请求的人握着这个会话，
         不能证明他是机主（#598 review：否则先设密码再拿它复核，两步就能绕过）。
+
+        「改登录因子」本身也复核（见 `POST /v1/auth/password` 与补建 Passkey 两跳）：拿到会话
+        Cookie 的人无法先造一个凭据再去换 `stepUpToken`。既无密码也无 Passkey 的账户只能自举
+        第一个凭据（没有可复核的因子，服务端无法仅凭会话区分机主与 Cookie 持有者）。
       operationId: regenerateRecoveryCodes
       security: [{ session: [] }]
       requestBody:
@@ -1893,6 +1907,11 @@ components:
         newPassword:
           type: string
           description: 8–128 字符（按 rune 计），不能全为空白
+        stepUpToken:
+          type: string
+          description: |
+            首次设密码且账号已有 Passkey 时的复核凭证（`POST /v1/auth/stepup/passkey` 换得，
+            一次性）。没有任何密码与 Passkey 的账户可省略（只能自举第一个凭据）。
 
     PasswordRemoveRequest:
       type: object

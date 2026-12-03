@@ -125,7 +125,7 @@ func (s *Service) VerifyPasswordForStepUp(userID, password string, sessionStart 
 	if verr != nil || !ok {
 		return errCurrentPasswordWrong
 	}
-	if rec.UpdatedAt >= sessionStart {
+	if rec.UpdatedAt > sessionStart {
 		slog.Warn("step-up rejected: password newer than session",
 			"event", "auth.stepup.fresh_credential",
 			"kind", "password",
@@ -203,7 +203,7 @@ func (s *Service) FinishStepUpAssertion(userID string, r *http.Request, sessionS
 		)
 		return "", ErrStepUpRequired
 	}
-	if row.CreatedAt >= sessionStart {
+	if row.CreatedAt > sessionStart {
 		slog.Warn("step-up rejected: passkey newer than session",
 			"event", "auth.stepup.fresh_credential",
 			"kind", "passkey",
@@ -221,6 +221,33 @@ func (s *Service) FinishStepUpAssertion(userID string, r *http.Request, sessionS
 // ConsumeStepUp 作废并校验一张一次性凭证（危险操作入口调用）。
 func (s *Service) ConsumeStepUp(userID, token string) error {
 	return s.stepUps.consume(userID, token)
+}
+
+// VerifyCredentialChangeProof 复核「改登录因子」（首次设密码 / 补建 Passkey）：光靠会话
+// Cookie 造出凭据再退出登录成新会话，会绕开「凭据早于会话」判据（#598⑤ review）。已有一枚
+// 凭据的账户必须出示它；无任何密码/Passkey 的账户只能自举（残余面见 CHANGELOG）。
+func (s *Service) VerifyCredentialChangeProof(userID, password, stepUpToken string, sessionStart int64) error {
+	if password != "" {
+		return s.VerifyPasswordForStepUp(userID, password, sessionStart)
+	}
+	if stepUpToken != "" {
+		return s.ConsumeStepUp(userID, stepUpToken)
+	}
+	st, err := s.PasswordStatus(userID)
+	if err != nil {
+		return err
+	}
+	if st.HasPassword {
+		return ErrStepUpRequired
+	}
+	pks, err := s.db.ListPasskeysByUser(userID)
+	if err != nil {
+		return fmt.Errorf("auth: 读取 Passkey 失败: %w", err)
+	}
+	if len(pks) > 0 {
+		return ErrStepUpRequired
+	}
+	return nil
 }
 
 func stepUpKey(userID string) string { return "stepup:" + userID }

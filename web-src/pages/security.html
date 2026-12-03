@@ -1702,6 +1702,8 @@
       confirmLabel: t("security.passkey.name_confirm", "添加"),
     });
     if (name === null) return; // 用户取消
+    const proof = await requestStepUp();
+    if (!proof) return;
     try {
       // 已登录用户补建凭证（走 /auth/passkeys/register*，区别于注册新用户）
       const optRes = await fetch(API + "/auth/passkeys/register/options", {
@@ -1740,8 +1742,8 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
-          // body 为裸 WebAuthn attestation JSON，后端 go-webauthn 直接从 body 解析
-          body: JSON.stringify(credential),
+          // 裸 attestation body；复核材料并排带上（后端读完原样交给 go-webauthn）。
+          body: JSON.stringify({ ...credential, ...proof }),
         },
       );
       if (!regRes.ok) {
@@ -2015,8 +2017,9 @@
     renderRecovery();
   }
 
-  /* #598⑤：重签恢复码前的身份复核 */
-  async function recoveryStepUp() {
+  /* #598⑤：改登录因子 / 重签前的复核；无因子返回 {}（自举），null = 取消或失败。 */
+  async function requestStepUp(opts) {
+    const o = opts || {};
     let hasPassword =
       PWD && typeof PWD.hasPassword === "boolean" ? PWD.hasPassword : null;
     if (hasPassword === null) {
@@ -2025,13 +2028,12 @@
       });
       hasPassword = !!(data && data.hasPassword);
     }
-    if (hasPassword) {
+    if (hasPassword && !o.passkeyOnly) {
       const pwd = await Anotify.promptInput({
-        title: t("security.recovery.stepup_password_title", "先确认是你本人"),
-        body: t(
-          "security.recovery.stepup_password_body",
-          "重新生成会让旧码全部立即失效，请输入当前密码。",
-        ),
+        title:
+          o.title || t("security.recovery.stepup_password_title", "先确认是你本人"),
+        body:
+          o.body || t("security.stepup_body", "请输入当前密码确认是你本人。"),
         label: t("security.password.modal.current_label", "当前密码"),
         type: "password",
         confirmLabel: t("security.recovery.stepup_continue", "继续"),
@@ -2039,6 +2041,7 @@
       if (pwd === null) return null;
       return { currentPassword: pwd };
     }
+    if (!PASSKEYS.length) return {};
     if (!window.PublicKeyCredential || !navigator.credentials?.get) {
       toast(
         t(
@@ -2121,7 +2124,12 @@
     ) {
       return;
     }
-    const stepUp = await recoveryStepUp();
+    const stepUp = await requestStepUp({
+      body: t(
+        "security.recovery.stepup_password_body",
+        "重新生成会让旧码全部立即失效，请输入当前密码。",
+      ),
+    });
     if (!stepUp) return;
     const btn = document.getElementById("recovery-regen-btn");
     const prev = btn ? btn.textContent : "";
@@ -2408,6 +2416,14 @@
       return;
     }
 
+    let stepUpToken = "";
+    if (pwdMode === "set" && PASSKEYS.length) {
+      const proof = await requestStepUp({ passkeyOnly: true });
+      if (!proof) return;
+      stepUpToken = proof.stepUpToken || "";
+      if (!stepUpToken) return;
+    }
+
     pwdBusy = true;
     if (submit) submit.disabled = true;
     try {
@@ -2416,7 +2432,7 @@
           ? { currentPassword }
           : pwdMode === "change"
             ? { currentPassword, newPassword }
-            : { newPassword };
+            : { newPassword, stepUpToken };
       const res = await fetch(API + "/auth/password", {
         method: pwdMode === "remove" ? "DELETE" : "POST",
         credentials: "same-origin",

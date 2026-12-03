@@ -662,6 +662,7 @@ security:
   subtitle: Passkey · Contraseña · Sesiones · Códigos de recuperación
   intro: 'Gestiona todo sobre quién eres: credenciales Passkey, contraseña, sesiones de acceso y códigos de recuperación. Es un eje distinto de a dónde van los eventos (capacidades y fuentes).'
   add_passkey: Añadir Passkey
+  stepup_body: 'Introduce tu contraseña actual para confirmar que eres tú.'
   passkey:
     title: Credenciales Passkey
     subtitle: Tus credenciales de acceso sin contraseña. Una cuenta puede tener varios Passkeys, sincronizados entre dispositivos del mismo ecosistema.

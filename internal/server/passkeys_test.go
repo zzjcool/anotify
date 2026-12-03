@@ -306,6 +306,38 @@ func TestPasskeys_AddCredentialEndpointsExist(t *testing.T) {
 	}
 }
 
+// TestPasskeys_AddCredentialRequiresExistingFactor：已有 Passkey 时光有 Cookie 不能补建。
+func TestPasskeys_AddCredentialRequiresExistingFactor(t *testing.T) {
+	env := newPasskeysTestEnv(t)
+	cred := &store.Passkey{
+		ID: "cred-root-1", UserID: env.userID, PublicKey: []byte{1}, Name: "root",
+		Transports: []string{"internal"}, CreatedAt: store.Now() - 60,
+	}
+	if err := env.db.CreatePasskey(cred); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+
+	rr := pkReq(t, env, "POST", "/v1/auth/passkeys/register/options", map[string]any{}, true)
+	if rr.Code != 200 {
+		t.Fatalf("已登录 options 应 200, got %d (body=%s)", rr.Code, rr.Body.String())
+	}
+	rr = pkReq(t, env, "POST", "/v1/auth/passkeys/register", map[string]any{"name": "attacker"}, true)
+	if rr.Code != 403 {
+		t.Fatalf("已有凭据时无复核的补建必须 403, got %d %s", rr.Code, rr.Body.String())
+	}
+	rr = pkReq(t, env, "POST", "/v1/auth/passkeys/register", map[string]any{"name": "attacker", "stepUpToken": "nope"}, true)
+	if rr.Code != 403 {
+		t.Fatalf("无效 stepUpToken 必须 403, got %d %s", rr.Code, rr.Body.String())
+	}
+	pks, err := env.db.ListPasskeysByUser(env.userID)
+	if err != nil {
+		t.Fatalf("list passkeys: %v", err)
+	}
+	if len(pks) != 1 {
+		t.Fatalf("被拒的补建不得落库, got %d 枚", len(pks))
+	}
+}
+
 func keysOf(m map[string]any) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
