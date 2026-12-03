@@ -44,7 +44,6 @@ import (
 // taskAPI 是 Task / Event / Trace / logs / emissions / console events 的路由集合。
 type taskAPI struct{ d *serverDeps }
 
-// newTaskAPI 绑定共享依赖。
 func newTaskAPI(d *serverDeps) *taskAPI { return &taskAPI{d: d} }
 
 const (
@@ -139,9 +138,7 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 
 // ---------- GET …/tasks/{taskId} ----------
 
-// get 读单个任务信封。
-//
-// 跨命名空间与「不存在」逐字节相同（404）：调用方无法据此探测别的 ns 里有没有这个 id。
+// 读单个任务信封（跨命名空间与「不存在」逐字节相同 404：不泄露别的 ns 里有没有这个 id）。
 func (a *taskAPI) get(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -268,6 +265,8 @@ func (a *taskAPI) requestStop(w http.ResponseWriter, r *http.Request, intent sto
 
 type taskRerunRequest struct {
 	Version int `json:"version,omitempty"`
+	// Params 是**覆盖**原任务 params（浅合并），不是替换：webhook 派生的参数只能从原任务复制（#861）。
+	Params map[string]any `json:"params,omitempty"`
 }
 
 func (a *taskAPI) rerun(w http.ResponseWriter, r *http.Request) {
@@ -312,7 +311,11 @@ func (a *taskAPI) rerun(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	// 输入只有一份（原任务钉住的那份），但要按**目标版本**的契约归一：不合契约 → 400 + causes。
+	// 先复制原任务的 params，再用入参逐字段覆盖（浅覆盖，深合并是另一个话题）。
+	for name, value := range body.Params {
+		input[name] = value
+	}
+	// 合并结果只有一份，但要按**目标版本**的契约归一：不合契约 → 400 + causes。
 	params, prune := route.PrepareParams(target.Spec.Params, input)
 	if prune != nil {
 		writeAPIError(w, capabilityParamError(prune))
