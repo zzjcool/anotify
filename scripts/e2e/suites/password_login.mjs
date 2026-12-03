@@ -867,6 +867,14 @@ async function main() {
 	await page.waitForLoadState("load").catch(() => {});
 
 	const signupSess = await cookieVal();
+	H.eq(
+		"#715 勾选「我已保存」后写入本机恢复码确认位",
+		await page.evaluate(
+			(name) => window.Anotify.recoveryAcked(name),
+			signupUser,
+		),
+		true,
+	);
 	H.check("密码注册后会话 Cookie 已建立", !!signupSess);
 	const me2 = await H.req(server.base, "/v1/auth/me", { session: signupSess });
 	H.eq("密码注册后 GET /v1/auth/me → 200", me2.status, 200);

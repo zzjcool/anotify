@@ -205,8 +205,8 @@ export const SUITE_SURFACES = {
 		pages: ["capabilities", "index", "login", "nodes", "sources"],
 	},
 	recovery_next: {
-		why: "恢复码登录跳转（?next= 白名单）+ #453 重新生成失败时不造假码",
-		pages: ["keys", "login", "security"],
+		why: "恢复码登录跳转（?next= 白名单）+ #453 重新生成失败时不造假码 + #715 明文可能已丢时的首页提醒",
+		pages: ["index", "keys", "login", "security"],
 	},
 	keys_create: {
 		why: "#616 Key 页「新建 Key」的重复提交：双击「生成」只许 1 个 POST /v1/keys、进行中 disabled、失败恢复可点、完成时按服务端重拉列表",

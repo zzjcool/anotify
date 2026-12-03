@@ -322,6 +322,153 @@ async function main() {
 		await ctx.close();
 	}
 
+	// ---------- 5. #715 明文可能已丢：首次进工作台要提醒重新生成 ----------
+	console.log("--- #715 未确认保存 → 首页提醒（不勾选就离开 / 换了设备）---");
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		await ctx.addCookies([
+			{
+				name: "anotify_session",
+				value: seeded.session,
+				domain: new URL(server.base).hostname,
+				path: "/",
+				httpOnly: true,
+			},
+		]);
+		const page = await ctx.newPage();
+		await page.goto(server.base + "/index.html", {
+			waitUntil: "domcontentloaded",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(page, "workspace", {
+			dataAnchor: "#sidebar-username",
+		});
+		await page.waitForSelector("#recovery-lost:not(.hidden)", {
+			timeout: 10000,
+		});
+		const shown = await page.evaluate(() => {
+			const box = document.getElementById("recovery-lost");
+			const link = box && box.querySelector("a");
+			return {
+				visible: !!box && !box.classList.contains("hidden"),
+				text: (box?.textContent || "").trim(),
+				href: link ? link.getAttribute("href") : "",
+			};
+		});
+		H.check(
+			"#715 没确认过保存 → 首页出现提醒条",
+			shown.visible,
+			JSON.stringify(shown),
+		);
+		H.check(
+			"#715 提醒写明重新生成会让旧码失效",
+			/旧码/.test(shown.text) && /失效/.test(shown.text),
+			shown.text,
+		);
+		H.eq(
+			"#715 提醒指向 security.html#recovery-regen-btn",
+			shown.href,
+			"security.html#recovery-regen-btn",
+		);
+
+		await page.click("#recovery-lost a");
+		await page.waitForURL(/\/security\.html#recovery-regen-btn$/, {
+			timeout: 10000,
+		});
+		await H.waitForAppReady(page, "security");
+		await page.waitForFunction(
+			() => {
+				const btn = document.getElementById("recovery-regen-btn");
+				if (!btn || !btn.matches(":target")) return false;
+				const r = btn.getBoundingClientRect();
+				return r.top >= 0 && r.bottom <= window.innerHeight;
+			},
+			null,
+			{ timeout: 10000 },
+		);
+		H.check(
+			"#715 深链落到重新生成按钮（:target + 在视口内 + 拿到焦点）",
+			await page.evaluate(
+				() => document.activeElement?.id === "recovery-regen-btn",
+			),
+			"activeElement 不是 #recovery-regen-btn",
+		);
+
+		await page.goto(server.base + "/index.html", {
+			waitUntil: "load",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(page, "workspace", {
+			dataAnchor: "#sidebar-username",
+		});
+		await page.waitForSelector("#recovery-lost:not(.hidden)", {
+			timeout: 10000,
+		});
+		await page.click("#recovery-lost-ack");
+		await page.waitForFunction(
+			() =>
+				document
+					.getElementById("recovery-lost")
+					?.classList.contains("hidden"),
+			null,
+			{ timeout: 5000 },
+		);
+		await page.reload({ waitUntil: "load", timeout: 15000 });
+		await H.waitForAppReady(page, "workspace", {
+			dataAnchor: "#sidebar-username",
+		});
+		const afterAck = await page.evaluate(
+			(name) => ({
+				hidden: !!document
+					.getElementById("recovery-lost")
+					?.classList.contains("hidden"),
+				acked: window.Anotify.recoveryAcked(name),
+			}),
+			username,
+		);
+		H.check(
+			"#715 点「我已保存」后刷新不再提醒",
+			afterAck.hidden && afterAck.acked,
+			JSON.stringify(afterAck),
+		);
+
+		await page.goto(server.base + "/security.html", {
+			waitUntil: "load",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(page, "security");
+		await page.click("#recovery-regen-btn");
+		const confirmOk = page.locator("#anotify-dialog [data-dialog-ok]");
+		await confirmOk.waitFor({ state: "visible", timeout: 5000 });
+		await confirmOk.click();
+		await page.waitForFunction(
+			() => document.querySelectorAll("#recovery-codes code").length === 8,
+			null,
+			{ timeout: 10000 },
+		);
+		await page.goto(server.base + "/index.html", {
+			waitUntil: "load",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(page, "workspace", {
+			dataAnchor: "#sidebar-username",
+		});
+		await page.waitForSelector("#recovery-lost:not(.hidden)", {
+			timeout: 10000,
+		});
+		H.check(
+			"#715 重新生成一组码后（还没确认）首页提醒回来",
+			await page.evaluate(() => {
+				const box = document.getElementById("recovery-lost");
+				return !!box && !box.classList.contains("hidden");
+			}),
+			"重新生成后提醒条没有再出现",
+		);
+		await page.close();
+		await ctx.close();
+	}
+
 	const passed = H.summary(SUITE);
 	await browser.close();
 	server.stop();

@@ -408,6 +408,35 @@ test("readScope 从已有 localStorage 恢复范围", () => {
 	assert.equal(A.nsPath("tasks"), "/v1/namespaces/prod/tasks");
 });
 
+test("recovery ack 只认本机确认过的那一个用户名（#715）", () => {
+	const { A, store } = loadAnotify();
+	assert.equal(A.RECOVERY_ACK_KEY, "anotify.recovery-ack");
+	assert.equal(A.recoveryAcked("alice"), false, "没人确认过时按未确认处理");
+	assert.equal(A.ackRecoveryCodes("Alice"), true);
+	assert.equal(store.get("anotify.recovery-ack"), "alice");
+	assert.equal(A.recoveryAcked("alice"), true);
+	assert.equal(A.recoveryAcked("ALICE"), true, "用户名大小写不敏感");
+	assert.equal(A.recoveryAcked("bob"), false, "换用户不能继承别人的确认位");
+	assert.equal(A.recoveryAcked(""), false);
+	assert.equal(A.ackRecoveryCodes(""), false, "空用户名不落盘");
+	A.forgetRecoveryAck();
+	assert.equal(A.recoveryAcked("alice"), false, "重新生成一组码后旧的确认位必须失效");
+});
+
+test("recovery ack 读不到 localStorage 时按未确认处理（不抛）", () => {
+	const { A, sandbox } = loadAnotify({
+		storage: { "anotify.recovery-ack": "alice" },
+	});
+	sandbox.localStorage.getItem = () => {
+		throw new Error("storage denied");
+	};
+	sandbox.localStorage.setItem = () => {
+		throw new Error("storage denied");
+	};
+	assert.equal(A.recoveryAcked("alice"), false);
+	assert.equal(A.ackRecoveryCodes("alice"), false);
+});
+
 test("saveScope 写入时清掉 v3 遗留的 namespaceId", () => {
 	const { A, store } = loadAnotify({
 		storage: {
