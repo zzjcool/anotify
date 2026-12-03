@@ -236,6 +236,40 @@ func TestLeaseTTLEnvParsing(t *testing.T) {
 	}
 }
 
+// TestUpgradeStuckEnvParsing: ANOTIFY_UPGRADE_STUCK_SEC（#863）非法值走 -1 哨兵，启动即拒。
+func TestUpgradeStuckEnvParsing(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want int
+	}{
+		{"未设置 = 默认 60", "", 60},
+		{"整数秒", "120", 120},
+		{"上限内最大", "3600", 3600},
+		{"零（不提供关闭）", "0", -1},
+		{"负数", "-5", -1},
+		{"超过上限（不静默截断）", "3601", -1},
+		{"duration 写法不是单位秒（不静默按默认）", "2m", -1},
+		{"写错", "sixty", -1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("ANOTIFY_UPGRADE_STUCK_SEC", c.raw)
+			cfg := FromEnv()
+			if cfg.UpgradeStuckSec != c.want {
+				t.Errorf("ANOTIFY_UPGRADE_STUCK_SEC=%q → %d, want %d", c.raw, cfg.UpgradeStuckSec, c.want)
+			}
+			err := cfg.Validate()
+			if c.want < 0 && err == nil {
+				t.Errorf("ANOTIFY_UPGRADE_STUCK_SEC=%q 必须在 Validate 里报错", c.raw)
+			}
+			if c.want > 0 && err != nil && strings.Contains(err.Error(), "ANOTIFY_UPGRADE_STUCK_SEC") {
+				t.Errorf("合法值被 Validate 拒绝: %v", err)
+			}
+		})
+	}
+}
+
 // TestLeaseTTLValidate 钉住「启动即拒」的几类错配：0、负数、低于下限、不足 3 个续租周期。
 func TestLeaseTTLValidate(t *testing.T) {
 	bad := []struct {

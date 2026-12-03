@@ -1582,6 +1582,7 @@ nodes:
       download_failed: The node could not download the agent binary
       not_supported: This platform does not support replacing itself (e.g. a read-only filesystem inside a container)
       drain_unconfirmed: 'The node could not finish draining (process groups not yet reaped); the binary was not replaced and the node resumed work'
+      restarting_stuck: The binary was replaced, but the process did not restart on the new version (restart the node manually)
       node_offline: 'The node is offline — cannot reach it'
       agent_binary_unavailable: The hub does not ship an agent binary
   status:

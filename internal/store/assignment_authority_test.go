@@ -42,7 +42,6 @@ func TestProposeTaskAssignmentNoChurn(t *testing.T) {
 		first.NodeID != node.ID || first.ProposedAttempt != 1 {
 		t.Fatalf("first proposal = %+v", first)
 	}
-	// 提案不授执行权。
 	got, err := db.GetTask(ctx, task.NamespaceID, task.ID)
 	if err != nil {
 		t.Fatal(err)

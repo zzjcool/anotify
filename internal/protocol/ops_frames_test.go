@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // A1 日志 attempt 补丁的具名回归。
@@ -133,6 +134,28 @@ func TestUpgradeStatusValidation(t *testing.T) {
 	if err := ValidateUpgradeStatus(&UpgradeStatusFrame{Type: FrameUpgradeStatus, Phase: UpgradePhaseReplaced,
 		Error: UpgradeErrNeedRoot, Message: "需要 root"}); err != nil {
 		t.Fatalf("失败阶段带原因被拒: %v", err)
+	}
+}
+
+func TestClampUpgradeMessageKeepsUTF8AndValidFrame(t *testing.T) {
+	long := strings.Repeat("错", 300) // 900 字节，必然超过上限
+	got := ClampUpgradeMessage(long)
+	if len(got) > UpgradeStatusMessageMax {
+		t.Fatalf("截断后 %d 字节，超过上限 %d", len(got), UpgradeStatusMessageMax)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatal("截断必须落在 UTF-8 边界上")
+	}
+	if len(got) == 0 {
+		t.Fatal("截断不能丢掉整条原因")
+	}
+	if short := "drain 超时"; ClampUpgradeMessage(short) != short {
+		t.Fatalf("短消息被改动: %q", ClampUpgradeMessage(short))
+	}
+	// 截断后的帧必须仍能通过中枢的校验：否则「无害的失败」还是会断开连接。
+	if err := ValidateUpgradeStatus(&UpgradeStatusFrame{Type: FrameUpgradeStatus,
+		Phase: UpgradePhaseDownloaded, Error: UpgradeErrBadSHA, Message: got}); err != nil {
+		t.Fatalf("截断后的帧被判协议违例: %v", err)
 	}
 }
 

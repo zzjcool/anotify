@@ -768,8 +768,8 @@ async function partUpgrade(base, session, nsId) {
 	}, { timeoutMs: 25000, intervalMs: 250 });
 	H.check("stuck 的错误码是 restarting_stuck（可判别，不是一句泛泛的失败）",
 		up.error === "restarting_stuck", JSON.stringify(up));
-	H.check("stuck 带一句人话（控制台直接显示，不需要 ssh 看日志）",
-		typeof up.message === "string" && up.message.length > 0, JSON.stringify(up.message));
+	H.check("stuck 只带可判别短码，不夹带服务端中文 message",
+		up.message === undefined || up.message === "", JSON.stringify(up.message));
 	H.check("stuck 不改 toVersion / 时间线（失败原因与进度是两件事）",
 		up.toVersion === frame.targetVersion && up.phases.length === UPGRADE_PHASES.length,
 		JSON.stringify(up));

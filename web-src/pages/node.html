@@ -580,7 +580,8 @@
     let text = t('upgrade_status_' + up.status);
     if (versions) text += ' · ' + versions;
     if (failed) {
-      const reason = up.message || A.upgradeErrorText(up.error) || up.error || t('failed_unknown');
+      /* #863 review：message 只可能是中文，已知错误码必须优先本地化；原文落 data-message。 */
+      const reason = A.upgradeErrorText(up.error) || up.message || t('failed_unknown');
       text += ' · ' + (up.phase
         ? t('upgrade_failed_reason').replace('{phase}', t('upgrade_phase_' + up.phase)).replace('{reason}', reason)
         : t('upgrade_failed_only_reason').replace('{reason}', reason));
@@ -588,6 +589,7 @@
     summary.textContent = text;
     summary.dataset.upgradeStatus = up.status;
     if (up.error) summary.dataset.reason = up.error;
+    if (up.message) summary.dataset.message = up.message;
     const advice = $('node-upgrade-advice');
     advice.hidden = up.status !== 'stuck';
     if (up.status === 'stuck') advice.replaceChildren(make('span', 'nd-drift-ico', '!'), make('span', null, t('upgrade_stuck_hint')));

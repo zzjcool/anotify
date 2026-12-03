@@ -607,7 +607,6 @@ func TestLogsRequestCorrelatesHistoryAndEmptyPrevious(t *testing.T) {
 		t.Fatalf("错 taskId 回包应 ErrLogsCorrelation，得到 %v/%+v", got.err, got.result)
 	}
 
-	// 正确回包。
 	ch2 := make(chan outcome, 1)
 	go func() {
 		res, err := e.hub.RequestLogs(context.Background(), e.ns.ID, task.ID, 1, false, 100, 30, 3*time.Second)
@@ -760,12 +759,13 @@ func TestUpgradeFrameAndAck(t *testing.T) {
 	if !ok || frame.TargetVersion != "v9.0.0" || frame.SHA256 != sha || frame.URLPath != protocol.NodeBinaryPath {
 		t.Fatalf("upgrade 帧不对: %+v", frame)
 	}
+	// 旧 ack 在 Restart() 前发出：只证明二进制换过，不能写版本列、也不能把 status 翻成 ok（#863）。
 	e.send(t, conn, &protocol.UpgradeAckFrame{Type: protocol.FrameUpgradeAck, OK: true, Version: "v9.0.0", Commit: "c1"})
 	if !waitFor(t, time.Second, func() bool {
 		node, err := e.db.GetNode(context.Background(), e.node.ID)
-		return err == nil && node.AgentVersion == "v9.0.0" && node.AgentCommit == "c1"
+		return err == nil && node.AgentUpgrade.Phase == "replaced"
 	}) {
-		t.Fatal("upgrade_ack ok 应写版本事实")
+		t.Fatal("upgrade_ack ok 应把 replaced 记进时间线")
 	}
 	// 失败回报：版本列保持旧值（二进制没换，不谎报成功）。
 	e.send(t, conn, &protocol.UpgradeAckFrame{Type: protocol.FrameUpgradeAck, OK: false, Error: "mystery"})
@@ -775,11 +775,11 @@ func TestUpgradeFrameAndAck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读节点: %v", err)
 	}
-	if node.AgentVersion != "v9.0.0" {
-		t.Fatalf("失败回报不得改版本列: %q", node.AgentVersion)
+	if node.AgentVersion != "" || node.AgentCommit != "" {
+		t.Fatalf("旧 ack 不得改版本列: version=%q commit=%q", node.AgentVersion, node.AgentCommit)
 	}
-	if node.AgentUpgrade.Phase != "replaced" {
-		t.Fatalf("旧 ack 只能记到 replaced，不能声称重连: %+v", node.AgentUpgrade)
+	if node.AgentUpgrade.Phase != "replaced" || node.AgentUpgrade.Status != store.AgentUpgradeFailed {
+		t.Fatalf("旧 ack 只能记到 replaced（失败的尝试保持 failed）: %+v", node.AgentUpgrade)
 	}
 	if err := e.hub.RequestUpgrade(context.Background(), e.node.ID, "v9.1.0", sha, protocol.NodeBinaryPath); err != nil {
 		t.Fatalf("RequestUpgrade v9.1.0: %v", err)

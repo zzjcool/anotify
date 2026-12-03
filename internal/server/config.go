@@ -66,9 +66,12 @@ type Config struct {
 	UpgradeStuckSec         int
 }
 
-const defaultUpgradeStuckSec = 60
+const (
+	defaultUpgradeStuckSec = 60
+	upgradeStuckMaxSec     = 3600
+)
 
-// UpgradeStuckAfter 把配置换成 hub 要的宽限期（0/负数 → 默认）。
+// UpgradeStuckAfter 把配置换成 hub 要的宽限期（未填 / 非法哨兵 → 默认）。
 func (c Config) UpgradeStuckAfter() time.Duration {
 	sec := c.UpgradeStuckSec
 	if sec <= 0 {
@@ -77,17 +80,17 @@ func (c Config) UpgradeStuckAfter() time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
+// upgradeStuckFromEnv 读 ANOTIFY_UPGRADE_STUCK_SEC（#863）：1..3600 的整数秒；写错 / 0 /
+// 负数 / 超上限 → -1 哨兵，由 Validate 拦在启动那一刻（口径同 leaseTTLFromEnv）。
+// 静默按默认跑会让「替换完没重启」的结论来得莫名其妙；这是谎报的唯一出口，不提供关闭。
 func upgradeStuckFromEnv(key string, def int) int {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
 		return def
 	}
 	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return def
-	}
-	if n > 3600 {
-		return 3600
+	if err != nil || n <= 0 || n > upgradeStuckMaxSec {
+		return -1
 	}
 	return n
 }
@@ -600,6 +603,10 @@ func (c Config) Validate() error {
 	// 带上 env 里的原值，否则运维只会看到「低于下限」却不知道自己配了什么。
 	if err := protocol.ValidateLeaseTTL(c.LeaseGrantTTL(), protocol.LeaseRenewInterval); err != nil {
 		return fmt.Errorf("ANOTIFY_LEASE_TTL 非法（当前 %q）：%w", os.Getenv("ANOTIFY_LEASE_TTL"), err)
+	}
+	if c.UpgradeStuckSec < 0 {
+		return fmt.Errorf("ANOTIFY_UPGRADE_STUCK_SEC 取值非法（当前 %q）：只接受 1..%d 的整数秒",
+			os.Getenv("ANOTIFY_UPGRADE_STUCK_SEC"), upgradeStuckMaxSec)
 	}
 	// 自助注册策略（#574）：值域外的取值启动即拒；invite 单独报「尚未实现」。
 	switch c.registrationMode() {

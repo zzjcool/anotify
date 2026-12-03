@@ -81,7 +81,7 @@ func TestNodeAgentVersionRoundTrip(t *testing.T) {
 	}
 }
 
-// TestNodeAgentUpgradeStatusRoundTrip 升级状态机在库里的三种落点（sent / failed / ok）。
+// TestNodeAgentUpgradeStatusRoundTrip 升级状态机在库里的三种落点（sent / failed / 旧 ack 的 replaced）。
 func TestNodeAgentUpgradeStatusRoundTrip(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -119,23 +119,35 @@ func TestNodeAgentUpgradeStatusRoundTrip(t *testing.T) {
 			got.AgentVersion, got.AgentCommit)
 	}
 
-	if err := db.RecordAgentUpgrade(ctx, n.ID, "1.5.0+bbb", "bbb", 333); err != nil {
-		t.Fatalf("record upgrade: %v", err)
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.5.0+bbb", 300); err != nil {
+		t.Fatalf("mark sent again: %v", err)
+	}
+	// 旧节点的 upgrade_ack ok=true 只证明二进制替换过（进程还没换）：status 必须留在
+	// sent 等 hello 确认，版本列也不能提前写成新版本（#863 review）。
+	if marked, err := db.RecordAgentUpgradeReplaced(ctx, n.ID, 333); err != nil || !marked {
+		t.Fatalf("record legacy ack: marked=%v err=%v", marked, err)
 	}
 	got, err = db.GetNode(ctx, n.ID)
 	if err != nil {
 		t.Fatalf("get node: %v", err)
 	}
-	if got.AgentVersion != "1.5.0+bbb" || got.AgentCommit != "bbb" {
-		t.Fatalf("ok 之后版本列 = (%q, %q), want (1.5.0+bbb, bbb)", got.AgentVersion, got.AgentCommit)
-	}
 	want = AgentUpgrade{
-		Status: AgentUpgradeOK, Phase: "replaced", TargetVersion: "1.5.0+bbb",
+		Status: AgentUpgradeSent, Phase: "replaced", TargetVersion: "1.5.0+bbb",
 		Phases:    []AgentUpgradePhase{{Phase: "replaced", At: 333}},
-		StartedAt: 111, At: 333,
+		StartedAt: 300, At: 333,
 	}
 	if !reflect.DeepEqual(got.AgentUpgrade, want) {
-		t.Fatalf("ok 状态 = %+v, want %+v", got.AgentUpgrade, want)
+		t.Fatalf("旧 ack 之后 = %+v, want %+v", got.AgentUpgrade, want)
+	}
+	if got.AgentVersion != "" || got.AgentCommit != "" {
+		t.Fatalf("旧 ack 之后版本列 = (%q, %q), want 空串（进程可能还在跑旧代码）", got.AgentVersion, got.AgentCommit)
+	}
+	// 没有在飞尝试时旧 ack 不制造记录（已 failed 的尝试不能被一条迟到 ack 改回 sent）。
+	if err := db.FailAgentUpgrade(ctx, n.ID, "bad_sha", 400); err != nil {
+		t.Fatalf("fail upgrade: %v", err)
+	}
+	if marked, err := db.RecordAgentUpgradeReplaced(ctx, n.ID, 500); err != nil || marked {
+		t.Fatalf("迟到的旧 ack 改写了已失败的尝试: marked=%v err=%v", marked, err)
 	}
 }
 
@@ -156,8 +168,9 @@ func TestNodeAgentWritesUnknownNodeRefused(t *testing.T) {
 		"fail": func() error {
 			return db.FailAgentUpgrade(ctx, "nod_missing", "need_root", 1)
 		},
-		"record ok": func() error {
-			return db.RecordAgentUpgrade(ctx, "nod_missing", "1.5.0+xxx", "xxx", 1)
+		"record legacy ack": func() error {
+			_, err := db.RecordAgentUpgradeReplaced(ctx, "nod_missing", 1)
+			return err
 		},
 	}
 	for name, call := range calls {
@@ -227,8 +240,9 @@ func TestNodeAgentUpgradeTimelineAndStuck(t *testing.T) {
 	if got.AgentUpgrade.Status != AgentUpgradeStuck || got.AgentUpgrade.Error != "restarting_stuck" {
 		t.Fatalf("stuck 状态 = %+v", got.AgentUpgrade)
 	}
-	if got.AgentUpgrade.Message == "" {
-		t.Fatal("stuck 必须带一句人话（控制台要直接显示它）")
+	// 中枢结论只有短码，句子由控制台按码本地化（中文 message 会让 en/es/ja 整句变中文）。
+	if got.AgentUpgrade.Message != "" {
+		t.Fatalf("stuck 不该带服务端中文 message: %q", got.AgentUpgrade.Message)
 	}
 	if got.AgentVersion != "1.4.0" {
 		t.Fatalf("stuck 不该改版本列: %q", got.AgentVersion)
@@ -324,6 +338,17 @@ func TestNodeAgentUpgradeReconnectFromStuck(t *testing.T) {
 	}
 	if got.AgentUpgrade.Phase != "reconnected" {
 		t.Fatalf("迟到重连之后 = %+v", got.AgentUpgrade)
+	}
+	// 已确认的升级不能再被判 stuck：sweep 直接查库（没有 hub 的节流），过多久都不改。
+	if stuck, err := db.SweepStuckAgentUpgrades(ctx, 600, 60*time.Second); err != nil || len(stuck) != 0 {
+		t.Fatalf("ok 之后 sweep = %v err=%v, want 空", stuck, err)
+	}
+	got, err = db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeOK || got.AgentUpgrade.Error != "" {
+		t.Fatalf("sweep 改写了已确认的升级: %+v", got.AgentUpgrade)
 	}
 }
 

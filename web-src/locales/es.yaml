@@ -1582,6 +1582,7 @@ nodes:
       download_failed: El nodo no pudo descargar el binario del agent
       not_supported: Esta plataforma no permite reemplazarse a sí misma (p. ej. un sistema de archivos de solo lectura dentro de un contenedor)
       drain_unconfirmed: 'El nodo no pudo completar el drenaje (grupos de procesos sin confirmar); no se reemplazó el binario y el nodo volvió a aceptar trabajo'
+      restarting_stuck: 'El binario se reemplazó, pero el proceso no se reinició con la nueva versión (reinicia el nodo manualmente)'
       node_offline: 'El nodo está desconectado: no se puede contactar'
       agent_binary_unavailable: El hub no incluye el binario del agent
   status:

@@ -131,9 +131,20 @@ func TestUpgradeStuckThenLateHelloConfirms(t *testing.T) {
 	if got.AgentVersion != "v2.0.0" {
 		t.Fatalf("迟到重连的版本事实 = %q", got.AgentVersion)
 	}
+	// 上一次 sweep 把 5s 节流窗口占着：不清掉的话这里 0 是「没查库」，证明不了任何事。
+	resetUpgradeSweep(e.hub)
 	if n, err := e.hub.SweepStuckUpgrades(context.Background()); err != nil || n != 0 {
 		t.Fatalf("ok 之后 sweep = %d err=%v", n, err)
 	}
+	if got := upgradeNode(t, e); got.AgentUpgrade.Status != store.AgentUpgradeOK {
+		t.Fatalf("已确认的升级被 sweep 再次判成 %q", got.AgentUpgrade.Status)
+	}
+}
+
+func resetUpgradeSweep(h *Hub) {
+	h.upgradeSweepMu.Lock()
+	h.upgradeSweptAt = time.Time{}
+	h.upgradeSweepMu.Unlock()
 }
 
 func TestUpgradeStuckSweepThrottled(t *testing.T) {
@@ -184,12 +195,22 @@ func TestLegacyUpgradeAckDoesNotClaimReconnected(t *testing.T) {
 	e.send(t, conn, &protocol.UpgradeAckFrame{Type: protocol.FrameUpgradeAck, OK: true, Version: "v9.0.0", Commit: "legacy"})
 	e.handled(t, conn)
 	got := upgradeNode(t, e)
-	if got.AgentUpgrade.Status != store.AgentUpgradeOK || got.AgentUpgrade.Phase != "replaced" {
-		t.Fatalf("旧 ack 之后 = %+v, want ok/replaced", got.AgentUpgrade)
+	if got.AgentUpgrade.Status != store.AgentUpgradeSent || got.AgentUpgrade.Phase != "replaced" {
+		t.Fatalf("旧 ack 之后 = %+v, want sent/replaced（进程还没换，不能报 ok）", got.AgentUpgrade)
+	}
+	if got.AgentVersion == "v9.0.0" {
+		t.Fatal("旧 ack 不得写版本列：那正是 #863 的谎报")
 	}
 	for _, phase := range got.AgentUpgrade.Phases {
 		if phase.Phase == "reconnected" {
 			t.Fatalf("旧节点在重启前发 ack，不能记 reconnected: %+v", got.AgentUpgrade.Phases)
 		}
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+	next := e.helloWith(t, "v9.0.0", "legacy-restarted", "none")
+	defer next.Close(websocket.StatusNormalClosure, "")
+	got = upgradeNode(t, e)
+	if got.AgentUpgrade.Status != store.AgentUpgradeOK || got.AgentUpgrade.Phase != "reconnected" {
+		t.Fatalf("旧节点换版本重连后 = %+v, want ok/reconnected", got.AgentUpgrade)
 	}
 }

@@ -250,7 +250,7 @@ func tailString(data []byte, max int) string {
 	return string(data[start:])
 }
 
-// SendFunc 是 hub 提供的并发安全上行发送入口（升级 ack 用）。
+// SendFunc 是 hub 提供的并发安全上行发送入口（升级阶段帧用）。
 type SendFunc func(frame any) error
 
 // HandleUpgrade 处理 upgrade：下载 → 校验 → 自检 → drain → 原子替换 → 重启。
@@ -274,17 +274,15 @@ func (a *Agent) HandleUpgrade(ctx context.Context, f *protocol.UpgradeFrame, sen
 			Phase:         phase,
 			TargetVersion: f.TargetVersion,
 			Error:         code,
-			Message:       message,
+			Message:       protocol.ClampUpgradeMessage(message),
 		}
 		if err := send(frame); err != nil {
 			a.logf("ops: 发送 upgrade_status(%s) 失败：%v", phase, err)
 		}
 	}
-	ack := a.apply(ctx, f, report)
-	if ack.Error != "" {
+	if code := a.apply(ctx, f, report); code != "" {
 		return
 	}
-	ack.OK = true
 	if a.Restart == nil {
 		a.logf("ops: 已替换二进制到 %s，但没有重启钩子，恢复接单（重启后才生效）", a.target())
 		a.cancelDrain("重启钩子缺失")
@@ -295,14 +293,12 @@ func (a *Agent) HandleUpgrade(ctx context.Context, f *protocol.UpgradeFrame, sen
 	a.Restart()
 }
 
-func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame, report func(phase, code, message string)) *protocol.UpgradeAckFrame {
-	ack := &protocol.UpgradeAckFrame{Type: protocol.FrameUpgradeAck}
-	fail := func(phase, code, message string) *protocol.UpgradeAckFrame {
-		ack.OK = false
-		ack.Error = code
+// apply 返回失败短码（空 = 二进制已替换，等重启）；成功不产生 ack 帧（见 HandleUpgrade）。
+func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame, report func(phase, code, message string)) string {
+	fail := func(phase, code, message string) string {
 		a.logf("ops: upgrade 失败（%s）%s: %s", phase, code, message)
 		report(phase, code, message)
-		return ack
+		return code
 	}
 	sha := strings.ToLower(strings.TrimSpace(f.SHA256))
 	if !protocol.ValidArtifactSHA256(sha) {
@@ -356,7 +352,7 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame, report func
 		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrDownloadFailed, fmt.Sprintf("chmod 0755: %v", err))
 	}
 	// 下载文件的实际 --version 自检也在 drain 之前：无效文件不能破坏旧二进制。
-	version, commit, err := executableVersion(ctx, tmpName)
+	version, _, err := executableVersion(ctx, tmpName)
 	if err != nil {
 		return fail(protocol.UpgradePhaseVerified, protocol.UpgradeErrDownloadFailed, fmt.Sprintf("二进制自检: %v", err))
 	}
@@ -397,10 +393,8 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame, report func
 		return fail(protocol.UpgradePhaseReplaced, protocol.UpgradeErrBadSHA, fmt.Sprintf("替换后自检失败: %v", err))
 	}
 	report(protocol.UpgradePhaseReplaced, "", "")
-	ack.Version = version
-	ack.Commit = commit
 	a.logf("ops: 已替换二进制 target=%s version=%s，等待重启确认", target, version)
-	return ack
+	return ""
 }
 
 func (a *Agent) cancelDrain(reason string) {

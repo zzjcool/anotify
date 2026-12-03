@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // 保留的运维帧：升级与节点日志。
@@ -156,10 +157,11 @@ func NormalizeUpgradeError(code string) string {
 	return ""
 }
 
-// UpgradeAckFrame 是节点对 upgrade 的回报。
+// UpgradeAckFrame 是**旧节点**对 upgrade 的回报（新节点只发 UpgradeStatusFrame）。
 //
-// ok=false 时 Error 是可判别短码；中枢落库时成功写版本列、失败只写升级状态
-// （节点上的二进制没换，版本列保持旧值才诚实）。
+// ok=false 时 Error 是可判别短码，中枢只写升级状态（版本列保持旧值）。ok=true 发生在
+// Restart() **之前**，只证明二进制已替换：中枢记 replaced、status 留在 sent，等 hello
+// 确认或宽限期判 stuck（#863）。
 type UpgradeAckFrame struct {
 	Type string `json:"type"`
 	OK   bool   `json:"ok"`
@@ -191,6 +193,23 @@ type UpgradeStatusFrame struct {
 
 // UpgradeStatusMessageMax 是 upgrade_status.message 的字节上限（原样落库并出线给控制台）。
 const UpgradeStatusMessageMax = 512
+
+// ClampUpgradeMessage 把 message 截到 UpgradeStatusMessageMax 字节内，并对齐到 UTF-8
+// 边界（节点上报前必须调用，见 #863）。
+//
+// 为什么截断在发送侧：超限的帧会被中枢判成协议违例并断开连接，于是一次无害的失败
+// （例如「sha256 不符」后面跟一条很长的二进制路径）会把升级中的 WS 打掉，控制台的
+// 时间线停在上一阶段、看起来像节点失联。
+func ClampUpgradeMessage(s string) string {
+	if len(s) <= UpgradeStatusMessageMax {
+		return s
+	}
+	cut := UpgradeStatusMessageMax
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
 
 // ValidateUpgradeStatus 校验阶段帧的封闭参数域。
 func ValidateUpgradeStatus(f *UpgradeStatusFrame) error {

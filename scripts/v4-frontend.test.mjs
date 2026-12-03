@@ -5027,6 +5027,7 @@ test('#863 node upgrade facts: 时间线、失败原因、stuck 出口与 superv
 		'nodes.v4.upgrade_supervisor_none_hint': '此节点没有进程管理器。',
 		'nodes.v4.upgrade_from_to': '{from} → {to}',
 		'nodes.upgrade.err.bad_sha': '服务端二进制可能被改动，已拒绝',
+		'nodes.upgrade.err.restarting_stuck': '二进制已替换，但进程没有以新版本重启（需要人工重启节点）',
 		'nodes.v4.upgrade': '请求升级',
 		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
 		'nodes.v4.upgrade_latest': '已是最新',
@@ -5050,7 +5051,7 @@ test('#863 node upgrade facts: 时间线、失败原因、stuck 出口与 superv
 			status: 'stuck', phase: 'restarting',
 			phases: ['downloaded', 'verified', 'drained', 'replaced', 'restarting'].map((phase, i) => ({ phase, at: at(60 - i) })),
 			fromVersion: '1.4.0', toVersion: '1.5.0', error: 'restarting_stuck',
-			message: '二进制已替换，但进程未以新版本重启（需要人工重启节点）',
+			message: '服务端原始 message（不应出现在句子里）',
 			startedAt: at(90), updatedAt: at(30),
 		});
 	});
@@ -5068,10 +5069,36 @@ test('#863 node upgrade facts: 时间线、失败原因、stuck 出口与 superv
 	const summary = stuck.get('node-upgrade-summary');
 	assert.equal(summary.dataset.upgradeStatus, 'stuck');
 	assert.equal(summary.dataset.reason, 'restarting_stuck');
+	assert.equal(summary.dataset.message, '服务端原始 message（不应出现在句子里）',
+		'服务端 message 原文只落 data-message，供排障');
 	assert.equal(summary.textContent,
-		'需要人工重启 · 1.4.0 → 1.5.0 · 停在「正在重启」：二进制已替换，但进程未以新版本重启（需要人工重启节点）');
+		'需要人工重启 · 1.4.0 → 1.5.0 · 停在「正在重启」：二进制已替换，但进程没有以新版本重启（需要人工重启节点）',
+		'已知错误码必须走本地化句子，不能被服务端 message 顶掉');
 	assert.equal(stuck.get('node-upgrade-advice').hidden, false, 'stuck 要给人话出口，不是只有一枚徽章');
 	assert.equal(b2Text(stuck.get('node-upgrade-advice')).includes('二进制已替换'), true);
+
+	// en 控制台不得出现整句中文：已知错误码优先本地化，message 只落 data-message（#863 review）。
+	const enDict = plain({
+		'nodes.v4.upgrade_status_stuck': 'Needs a manual restart',
+		'nodes.v4.upgrade_failed_reason': 'Stopped at {phase}: {reason}',
+		'nodes.v4.upgrade_phase_restarting': 'Restarting',
+		'nodes.v4.upgrade_from_to': '{from} → {to}',
+		'nodes.upgrade.err.restarting_stuck': 'The binary was replaced, but the process did not restart on the new version',
+	});
+	const stuckEn = await b2Page('node', '?id=upgrade-stuck-en&namespace=default', async ({ req, Mock, sandbox }) => {
+		sandbox.AnotifyI18n = enDict;
+		await seed(req, Mock, 'upgrade-stuck-en', {
+			status: 'stuck', phase: 'restarting', phases: [{ phase: 'replaced', at: at(60) }],
+			fromVersion: '1.4.0', toVersion: '1.5.0', error: 'restarting_stuck',
+			message: '二进制已替换，但进程未以新版本重启（需要人工重启节点）',
+			startedAt: at(90), updatedAt: at(30),
+		});
+	});
+	const enSummary = stuckEn.get('node-upgrade-summary');
+	assert.equal(enSummary.textContent,
+		'Needs a manual restart · 1.4.0 → 1.5.0 · Stopped at Restarting: The binary was replaced, but the process did not restart on the new version');
+	assert.equal(/[\u4e00-\u9fff]/.test(enSummary.textContent), false, 'en 控制台不得出现中文句子');
+	assert.equal(enSummary.dataset.message, '二进制已替换，但进程未以新版本重启（需要人工重启节点）');
 
 	const legacy = await b2Page('node', '?id=upgrade-legacy&namespace=default', async ({ req, Mock, sandbox }) => {
 		sandbox.AnotifyI18n = dict;

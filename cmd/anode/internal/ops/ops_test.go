@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/resultstore"
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -310,5 +311,50 @@ func TestUpgradeRejectsForeignOrigin(t *testing.T) {
 	}
 	if *restarted {
 		t.Fatal("拒绝升级不能重启")
+	}
+}
+
+func TestUpgradeBadSHAMessageIsClampedBeforeSend(t *testing.T) {
+	target := filepath.Join(t.TempDir(), strings.Repeat("x", 400))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("not-the-declared-binary"))
+	}))
+	defer srv.Close()
+	var sent []*protocol.UpgradeStatusFrame
+	agent := &Agent{
+		Upgrade: UpgradeConfig{TargetPath: target, ServerURL: "ws" + strings.TrimPrefix(srv.URL, "http")},
+		Restart: func() { t.Fatal("sha 不符不得重启") },
+	}
+	agent.HandleUpgrade(context.Background(), &protocol.UpgradeFrame{
+		Type: protocol.FrameUpgrade, TargetVersion: "v9.9.9",
+		SHA256: strings.Repeat("a", 64), URLPath: "/binary",
+	}, func(frame any) error {
+		f, ok := frame.(*protocol.UpgradeStatusFrame)
+		if !ok {
+			t.Fatalf("上行帧类型 = %T", frame)
+		}
+		sent = append(sent, f)
+		return nil
+	})
+	var bad *protocol.UpgradeStatusFrame
+	for _, f := range sent {
+		if f.Error == protocol.UpgradeErrBadSHA {
+			bad = f
+		}
+	}
+	if bad == nil {
+		t.Fatalf("应上行一帧 bad_sha，实际 %d 帧", len(sent))
+	}
+	if len(bad.Message) == 0 || len(bad.Message) > protocol.UpgradeStatusMessageMax {
+		t.Fatalf("message 长度 = %d, want 1..%d", len(bad.Message), protocol.UpgradeStatusMessageMax)
+	}
+	if !utf8.ValidString(bad.Message) {
+		t.Fatal("截断必须落在 UTF-8 边界上")
+	}
+	if !strings.HasPrefix(bad.Message, "sha256 不符") {
+		t.Fatalf("截断应保留句子开头（失败原因），实际 %q", bad.Message)
+	}
+	if err := protocol.ValidateUpgradeStatus(bad); err != nil {
+		t.Fatalf("截断后的帧仍会断开连接: %v", err)
 	}
 }

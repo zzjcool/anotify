@@ -1456,9 +1456,11 @@ components:
     UpgradeAckFrame:
       type: object
       description: |
-        **上行** · 旧节点对 `upgrade` 的回报（新节点只发 `upgrade_status`）。成功写版本列；失败只写
-        升级状态（节点上的二进制没换，版本列保持旧值才诚实）。旧节点在重启**之前**发 ack，所以
-        成功只说明二进制已替换：升级时间线记到 `replaced`，`reconnected` 只由 hello 证明。
+        **上行** · 旧节点对 `upgrade` 的回报（新节点只发 `upgrade_status`）。
+
+        旧节点在重启**之前**发 ack，所以 `ok=true` 只说明二进制已替换、进程可能还在跑旧代码：
+        中枢把 `replaced` 记进时间线，`status` 保持 `sent`，**不写版本列**——成功仍由新进程换过
+        版本的 hello 证明（或宽限期判 `stuck`）。`ok=false` 只写升级状态（版本列保持旧值）。
       required: [type, ok, error]
       properties:
         type:

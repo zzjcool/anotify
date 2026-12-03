@@ -496,8 +496,9 @@ func (d *DB) TouchNode(ctx context.Context, nodeID string, at int64) error {
 
 // UpdateNodeAgentVersion 记录节点自报的 agent 版本（hello.agentVersion，D-I13）。
 //
-// 只写 version，**不碰** agent_commit：hello 帧里没有 commit，而 commit 是
-// upgrade_ack 的产物（见 RecordAgentUpgrade）。空串是事实（未知），不保留上一版的旧值。
+// 只写 version，**不碰** agent_commit：hello 帧里没有 commit，commit 随
+// RecordHello 一起落（旧节点 upgrade_ack 的 commit 不再当作事实，见
+// RecordAgentUpgradeReplaced）。空串是事实（未知），不保留上一版的旧值。
 func (d *DB) UpdateNodeAgentVersion(ctx context.Context, nodeID, version string) error {
 	res, err := d.ExecContext(ctx,
 		`UPDATE nodes SET agent_version = ?, resource_version = resource_version + 1
@@ -544,57 +545,20 @@ func (d *DB) MarkAgentUpgradeSent(ctx context.Context, nodeID, targetVersion str
 	return nil
 }
 
-// RecordAgentUpgrade 记录一次**成功**的 agent 升级（旧节点的 upgrade_ack；新节点走
-// RecordAgentUpgradeReconnected）。
+// RecordAgentUpgradeReplaced 记录旧节点的 upgrade_ack ok=true：**只**说明二进制已替换。
 //
-// 一个 UPDATE 同时写三样：agent_version / agent_commit / agent_upgrade(status=ok)。
-// 版本与状态必须一起变，否则会列出「agentVersion=新版本、agentUpgrade 还是 sent」。
-// 旧节点在 Restart() **之前**发 ack，本身证明不了重连，时间线只记到 replaced（#863）。
-func (d *DB) RecordAgentUpgrade(ctx context.Context, nodeID, version, commit string, at int64) error {
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("record node agent upgrade begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	var raw, oldVersion string
-	err = tx.QueryRowContext(ctx,
-		`SELECT agent_upgrade, agent_version FROM nodes WHERE id = ?`, nodeID).Scan(&raw, &oldVersion)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("record node agent upgrade read: %w", err)
-	}
-	var up AgentUpgrade
-	if raw != "" && raw != "{}" {
-		_ = json.Unmarshal([]byte(raw), &up)
-	}
-	up.Status = AgentUpgradeOK
-	up.TargetVersion = version
-	up.Error = ""
-	up.Message = ""
-	up.At = at
-	if up.StartedAt == 0 {
-		up.StartedAt = at
-	}
-	if up.FromVersion == "" && oldVersion != "" && oldVersion != version {
-		up.FromVersion = oldVersion
-	}
-	appendUpgradePhase(&up, protocol.UpgradePhaseReplaced, at)
-	out, err := json.Marshal(up)
-	if err != nil {
-		return fmt.Errorf("encode agent upgrade: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE nodes SET agent_version = ?, agent_commit = ?, agent_upgrade = ?,
-		        resource_version = resource_version + 1
-		  WHERE id = ?`, version, commit, string(out), nodeID); err != nil {
-		return fmt.Errorf("record node agent upgrade write: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("record node agent upgrade commit: %w", err)
-	}
-	return nil
+// 旧节点在 Restart() **之前**发 ack，进程有没有换过它证明不了；把它写成 ok 正是 #863 的
+// 现场（替换完 45 秒后旧 PID 还在跑，控制台却显示完成）。所以只记 replaced、status 留在
+// sent、版本列不动 —— 成功由换过版本的 hello 认，换不回来由宽限期判 stuck。
+func (d *DB) RecordAgentUpgradeReplaced(ctx context.Context, nodeID string, at int64) (bool, error) {
+	return d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, _ string) bool {
+		if up.Status != AgentUpgradeSent {
+			return false
+		}
+		up.At = at
+		appendUpgradePhase(up, protocol.UpgradePhaseReplaced, at)
+		return true
+	})
 }
 
 // FailAgentUpgrade 记录一次**失败**的 agent 升级（upgrade_ack ok=false）。
@@ -775,7 +739,8 @@ func (d *DB) MarkAgentUpgradeStuck(ctx context.Context, nodeID string, at int64)
 		}
 		up.Status = AgentUpgradeStuck
 		up.Error = protocol.UpgradeErrRestartStuck
-		up.Message = "二进制已替换，但进程未以新版本重启（需要人工重启节点）"
+		// 不写 message：中枢的结论只有短码，句子由控制台按码本地化（四语言一致，#863 review）。
+		up.Message = ""
 		up.At = at
 		return true
 	})
