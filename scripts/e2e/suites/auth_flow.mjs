@@ -358,7 +358,6 @@ async function firstRunCase() {
 		null,
 		{ timeout: 15000 },
 	);
-	// location 变了不等于新文档的脚本已跑完：等 partials.js 真的挂上 Anotify 再读确认位。
 	await page.waitForFunction(() => !!window.Anotify?.recoveryAcked, null, {
 		timeout: 10000,
 	});
