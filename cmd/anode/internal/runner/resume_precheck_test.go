@@ -2,9 +2,12 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -114,6 +117,60 @@ func TestResumePreCheckPassesThenEntrypointRuns(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(execenv.SystemWorkDir(h.workRoot, "t1", 1), "marker")); err != nil {
 		t.Fatalf("入口脚本必须执行：%v", err)
+	}
+}
+
+func readPidFile(t *testing.T, path string) int {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读 pid 文件 %s: %v", path, err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 {
+		t.Fatalf("pid 文件 %s 内容不是正整数: %q (%v)", path, raw, err)
+	}
+	return pid
+}
+
+// TestResumePreCheckTimeoutKillsProcessGroup：前置条件超时必须按进程组杀死（只看 shell 的话，
+// 它起的子进程会被 init 收养继续跑），且整次 attempt 记 resume_precheck_failed。「超时」这条路
+// 不能用 60s 常量测：用可注入的 resumePreCheckTimeout。
+func TestResumePreCheckTimeoutKillsProcessGroup(t *testing.T) {
+	old := resumePreCheckTimeout
+	resumePreCheckTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { resumePreCheckTimeout = old })
+
+	h := newHarness(t)
+	a, digest := resumeArtifact(t, h, "echo $$ > parent.pid; sleep 30 & echo $! > child.pid; wait")
+
+	h.dispatchResume("t1", 1, a, digest, true)
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+	h.grant("t1", 1, "lease-1", "token-1")
+
+	res := h.result(t, "t1")
+	if res.Phase != protocol.TaskPhaseFailed || res.Result.Error == nil ||
+		res.Result.Error.Reason != protocol.ReasonResumePreCheckFailed {
+		t.Fatalf("前置条件超时必须 failed/resume_precheck_failed：%+v", res)
+	}
+	if !strings.Contains(res.Result.Error.Message, "超时") {
+		t.Fatalf("失败消息要说明是超时：%q", res.Result.Error.Message)
+	}
+	dir := execenv.SystemWorkDir(h.workRoot, "t1", 1)
+	if err := syscall.Kill(readPidFile(t, filepath.Join(dir, "parent.pid")), 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("超时后 shell 必须已被回收，kill(0) = %v", err)
+	}
+	child := readPidFile(t, filepath.Join(dir, "child.pid"))
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		err := syscall.Kill(child, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("前置条件起的子进程（pid %d）也必须被进程组信号杀掉，kill(0) = %v", child, err)
+		}
+		<-time.After(10 * time.Millisecond)
 	}
 }
 

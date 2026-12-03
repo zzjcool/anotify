@@ -6,7 +6,6 @@ import (
 
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
-	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -117,7 +116,6 @@ func TestDispatchFailureAutoResumesOnDeclaredReason(t *testing.T) {
 		t.Fatalf("续跑事实必须带谱系根（轮数口径），实际 %q != %q", payload.ResumeRootID, task.ID)
 	}
 
-	// 幂等：重放同一条失败不该续出第二条。
 	if err := New(f.db).DispatchFailure(testCtx(), mustTask(t, f.db, task.ID)); err != nil {
 		t.Fatalf("重放: %v", err)
 	}
@@ -162,7 +160,6 @@ func TestDispatchFailureResumeStopsAtMaxRounds(t *testing.T) {
 	}
 	rerun := f.childTasks(t, first)[0]
 
-	// 续跑那一轮也失败了（同 trace、同 reason）：预算 1 已用掉 → 这次交给 onFailure。
 	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ?, result_json = ? WHERE id = ?`,
 		store.TaskFailed, "脚本退出", `{"phase":"failed","reason":"script_failed"}`, rerun.ID); err != nil {
 		t.Fatalf("置续跑任务终态: %v", err)
@@ -246,6 +243,96 @@ func TestDispatchFailurePreCheckBlockedCarriesFinding(t *testing.T) {
 	}
 }
 
+// TestDispatchFailureStrictFallbackSchemaKeepsFallback：平台注入参数不能剪掉严格 schema 的兜底（#862 review 2）。
+func TestDispatchFailureStrictFallbackSchemaKeepsFallback(t *testing.T) {
+	cases := []struct {
+		name       string
+		record     string
+		wantReason bool
+	}{
+		{
+			name: "只声明 failure_reason",
+			record: `{"type":"object","required":["repo","issue"],
+				"additionalProperties":false,
+				"properties":{"repo":{"type":"string"},"issue":{"type":"integer"},
+				              "outcome":{"type":"string"},"failure_reason":{"type":"string"}}}`,
+			wantReason: true,
+		},
+		{
+			name: "两个都没声明",
+			record: `{"type":"object","required":["repo","issue"],
+				"additionalProperties":false,
+				"properties":{"repo":{"type":"string"},"issue":{"type":"integer"},
+				              "outcome":{"type":"string"}}}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFailureFixtureWithRecord(t, &artifact.Fallback{
+				To:     "issue-record",
+				Params: map[string]any{"outcome": "interrupted"},
+			}, tc.record)
+			task := f.seedFailed(t, protocol.ReasonResumePreCheckFailed)
+
+			if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+				t.Fatalf("失败兜底: %v", err)
+			}
+			children := f.childTasks(t, task)
+			if len(children) != 1 || children[0].RerunOf != "" || children[0].Capability != "issue-record" {
+				t.Fatalf("严格 schema 下仍必须建出兜底任务，实际 %+v", children)
+			}
+			var params map[string]any
+			if err := json.Unmarshal(children[0].Params, &params); err != nil {
+				t.Fatalf("兜底参数不是对象: %v", err)
+			}
+			if _, ok := params[ResumeBlockedParam]; ok {
+				t.Fatalf("目标没声明 %s 时必须撤掉它，实际 %v", ResumeBlockedParam, params)
+			}
+			_, hasReason := params[FallbackReasonParam]
+			if hasReason != tc.wantReason {
+				t.Fatalf("%s 是否传 failure_reason = %v，want %v（%v）", tc.name, hasReason, tc.wantReason, params)
+			}
+		})
+	}
+}
+
+// TestDispatchFailureReplansWhenResumeQuotaLost：事务内发现轮数用尽时改按 onFailure 落账（#862 review 2）。
+func TestDispatchFailureReplansWhenResumeQuotaLost(t *testing.T) {
+	f := newResumeFixture(t, &artifact.Resume{
+		When: []string{protocol.ReasonScriptFailed},
+		Mode: artifact.ResumeModeRerun,
+	})
+	task := f.seedFailed(t, protocol.ReasonScriptFailed)
+	calls := 0
+	record := func(fact store.FailureFact) (bool, error) {
+		calls++
+		if calls == 1 {
+			if fact.Resume == nil {
+				t.Fatal("第一次落账应带续跑额度")
+			}
+			return false, store.ErrResumeRoundsExhausted
+		}
+		if fact.Resume != nil {
+			t.Fatal("额度用尽后必须丢掉续跑、改按 onFailure 重规划")
+		}
+		return f.db.RecordFailureFact(testCtx(), fact)
+	}
+	if err := New(f.db).dispatchFailure(testCtx(), task, record); err != nil {
+		t.Fatalf("失败后置动作: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("应只重规划一次，实际落账 %d 次", calls)
+	}
+	children := f.childTasks(t, task)
+	if len(children) != 1 || children[0].Capability != "issue-record" || children[0].RerunOf != "" {
+		t.Fatalf("改道后只应建兜底任务，实际 %+v", children)
+	}
+	events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID)
+	if events[protocol.ReasonTaskFailed] != 1 || events[protocol.ReasonAutoResumed] != 0 {
+		t.Fatalf("只落一条失败事实、不得留续跑事实，实际 %v", events)
+	}
+}
+
 // TestDispatchFailureResumeRespectsBudget：续跑是 trace 上的又一跳，预算到顶就不再续。
 func TestDispatchFailureResumeRespectsBudget(t *testing.T) {
 	f := newResumeFixture(t, &artifact.Resume{
@@ -276,7 +363,6 @@ func TestDispatchFailureResumeCopiesBuildRowSnapshot(t *testing.T) {
 	task := f.seedFailedTask(t, protocol.ReasonScriptFailed, func(task *store.Task) {
 		task.Outcomes = outcomes
 		task.ConcurrencyKey = "repo:zzjcool/anotify"
-		task.ConcurrencyPolicy = sourcespec.PolicyQueue
 	})
 
 	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
@@ -290,9 +376,9 @@ func TestDispatchFailureResumeCopiesBuildRowSnapshot(t *testing.T) {
 	if string(child.Outcomes) != string(outcomes) {
 		t.Fatalf("续跑任务必须带上失败任务的结局表快照，实际 %q", child.Outcomes)
 	}
-	if child.ConcurrencyKey != task.ConcurrencyKey || child.ConcurrencyPolicy != task.ConcurrencyPolicy {
-		t.Fatalf("续跑任务必须同业务并发键（key=%q policy=%q），实际 key=%q policy=%q",
-			task.ConcurrencyKey, task.ConcurrencyPolicy, child.ConcurrencyKey, child.ConcurrencyPolicy)
+	if child.ConcurrencyKey != task.ConcurrencyKey {
+		t.Fatalf("续跑任务必须同业务并发键（key=%q），实际 key=%q",
+			task.ConcurrencyKey, child.ConcurrencyKey)
 	}
 }
 

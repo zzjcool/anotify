@@ -70,6 +70,11 @@ type HelloFrame struct {
 // lease.ack{accepted=false}（授权已作废，立刻收敛执行）并据此停止续租与重发（#791）。
 const FeatureLeaseReject = "lease.ack.reject"
 
+// FeatureResumePreCheck 是节点理解 task.dispatch.resume 的声明（#862）：收到 resume=true
+// 的派发会先跑 lifecycle.resume.preCheck。没声明的旧节点会忽略这个字段直接执行入口脚本，
+// 所以中枢不把续跑任务派给它们——否则「前置条件不满足就不续跑」会在混合版本集群里静默失效。
+const FeatureResumePreCheck = "resume.precheck"
+
 // HasProtocolFeature 报告 features 里是否声明了 name。
 func HasProtocolFeature(features []string, name string) bool {
 	for _, f := range features {

@@ -499,7 +499,6 @@
       location.href = "capability.html?namespace=" + encodeURIComponent(task.namespace) +
         "&name=" + encodeURIComponent(task.capability.name) + "&rerun=1";
     }
-    // 能力自己声明的恢复策略摆在「重跑」旁边（#862）：人点之前就知道会不会自动续。
     function renderRerunResume(resource) {
       const box = node("rerun-resume");
       box.classList.add("hidden");
@@ -514,7 +513,7 @@
         .replace("{reasons}", resume.when.join(" / ")).replace("{rounds}", String(rounds)));
       const checks = Array.isArray(resume.preCheck) ? resume.preCheck.map(c => c && c.name).filter(Boolean) : [];
       if (checks.length) {
-        parts.push(t("message.v4.rerun_resume_precheck", "续跑前按顺序检查 {checks}；任一条不满足就不续，交给兜底（findings 里会写明是哪条）。")
+        parts.push(t("message.v4.rerun_resume_precheck", "续跑前按顺序检查 {checks}；任一条不满足就不执行（这里的人工重跑也一样），整次 attempt 记 resume_precheck_failed，交给兜底（兜底任务里会注明是哪一条）。")
           .replace("{checks}", checks.join(" / ")));
       }
       box.textContent = parts.join(" ");

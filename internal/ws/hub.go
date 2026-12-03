@@ -508,7 +508,11 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 		}
 		nsVars := h.namespaceVarsFor(ctx, task)
 		proposed := task.Attempt + 1
-		for _, node := range h.dispatchCandidates(task, nodes, budgets, now) { // node 来自 EligibleNodesForTask（nodeColumns 含 token_hash，每轮新读），下面的凭证比对不需要额外查询
+		candidates := h.dispatchCandidates(task, nodes, budgets, now)
+		if task.RerunOf != "" {
+			candidates = h.resumeCapableCandidates(ctx, task, candidates, now)
+		}
+		for _, node := range candidates { // node 来自 EligibleNodesForTask（nodeColumns 含 token_hash，每轮新读），下面的凭证比对不需要额外查询
 			if free[node.ID] <= 0 {
 				continue
 			}
@@ -580,6 +584,28 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 		}
 	}
 	return dispatched
+}
+
+// resumeCapableCandidates 只留下声明了 resume.precheck 的会话（#862）：旧节点会忽略
+// task.dispatch.resume 直接执行入口脚本，把续跑任务派过去等于绕过能力自己声明的检查。
+func (h *Hub) resumeCapableCandidates(ctx context.Context, task *store.Task, candidates []*store.Node, now int64) []*store.Node {
+	out := make([]*store.Node, 0, len(candidates))
+	reasons := make(map[string]string, len(candidates))
+	for _, node := range candidates {
+		sess := h.session(node.ID)
+		if sess == nil {
+			continue
+		}
+		if sess.supportsResumePreCheck() {
+			out = append(out, node)
+			continue
+		}
+		reasons[node.ID] = "resume_precheck_unsupported"
+	}
+	if len(out) == 0 && len(reasons) > 0 {
+		h.noteNoCandidate(ctx, task, reasons, now)
+	}
+	return out
 }
 
 // dispatchCandidates 排本轮试点顺序（#681）：未到期的当前候选节点最前，然后「有余量 > 没余量」

@@ -422,7 +422,7 @@ func (d *DB) FallbackDispatched(ctx context.Context, namespaceID, traceID, taskI
 // ResumeChainRoot 返回任务在**本 trace 内**沿 rerun_of 追到的根任务（#862 轮数口径）。
 //
 // 只在本 trace 内追：人工重跑会开新 trace（CreateRerunTask），那是一次新的、由人发起的
-// 决策，不该继续吃上一轮自动续跑的预算。断链/环按「自己就是根」处理——宁可少续，也不无限续。
+// 决策，不该继续吃上一轮自动续跑的预算。断链按「自己就是根」处理——宁可少续，也不无限续。
 func (d *DB) ResumeChainRoot(ctx context.Context, namespaceID, traceID, taskID string) (string, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return "", ErrNamespaceRequired

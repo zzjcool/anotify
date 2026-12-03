@@ -2285,6 +2285,10 @@ paths:
         合并后的结果照旧过目标版本的参数契约（与复制路径同一条归一：补 `default`、丢契约外
         字段；契约声明 `additionalProperties: false` 时多余字段 → `400 param_type`）。
 
+        新任务还会带 `task.dispatch.resume=true`：若目标能力声明了 `lifecycle.resume.preCheck`，
+        节点先跑前置条件，任一条非零 → 新任务以 `resume_precheck_failed` 失败（入口脚本不执行，
+        原任务不受影响）。所以对一条**已成功**的任务重跑，也可能先被前置条件拦下。
+
         **复制（或覆盖后）的输入要过目标版本的参数契约**：归一（补齐 `spec.params` 里带 `default`
         的字段、丢掉契约外的字段）后落进新任务；不合契约（缺必填、类型不符、schema 不可用）→
         `400`，`reason` 用封闭码 `param_missing` / `param_type` / `param_schema`，
@@ -2866,10 +2870,11 @@ components:
           maximum: 10
           description: |
             自动续跑轮数（省略 = 1，0 = 声明了但当前关掉）。每续一轮落一条
-            `reason=auto_resumed` 的观察行；轮数到顶才走 `onFailure` → record 记
-            `interrupted`。轮数按**续跑谱系**算：同一 trace 里每条失败链（沿 `spec.rerunOf`
-            追到的根任务）各有自己的一份额度，第二圈 review 不吃第一圈的预算；人工重跑会开
-            新 trace，同样不占这份预算。
+            `reason=auto_resumed` 的观察行；轮数到顶后按 `onFailure` 的作用域走兜底
+            （失败码不在 `onFailure.reasons` 里就不走，链停在 failed）。示例 `issue-fix`
+            的 `record` 就靠这条路径记 `interrupted`。轮数按**续跑谱系**算：同一 trace 里
+            每条失败链（沿 `spec.rerunOf` 追到的根任务）各有自己的一份额度，第二圈 review
+            不吃第一圈的预算；人工重跑会开新 trace，同样不占这份预算。
         preCheck:
           type: array
           maxItems: 8
@@ -2877,8 +2882,13 @@ components:
             $ref: '#/components/schemas/CapabilityResumePreCheck'
           description: |
             续跑前置条件：任一条非零就当作「不该续」——续跑那一轮在 exec **之前**被拦下
-            （入口脚本从未执行、不留副作用），整次 attempt 以 `resume_precheck_failed` 失败，
-            然后走 `onFailure`，并把前置条件名带进 findings。
+            （入口脚本从未执行、不留副作用），整次 attempt 以 `resume_precheck_failed` 失败。
+            要让它真的走到 `onFailure`，能力还需把 `resume_precheck_failed` 写进
+            `onFailure.reasons`（示例 `issue-fix/review` 就这么做）；前置条件名随失败消息
+            注入兜底参数 `resume_blocked`，供收尾能力写进 findings。
+
+            人工重跑（`POST …/tasks/{id}/rerun`）同样带 `task.dispatch.resume=true`，
+            所以同样先跑这里——一条已成功的任务重跑也可能以 `resume_precheck_failed` 结束。
     CapabilityResumePreCheck:
       type: object
       required: [name, run]

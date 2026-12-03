@@ -71,12 +71,11 @@ func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artif
 		Digest:       task.Digest,
 		Params:       append(json.RawMessage(nil), task.Params...),
 		// 建行快照（#522/#807）：漏掉 = 成功终态不铸决策凭据，DispatchTerminal 直接 return。
-		Outcomes:          append(json.RawMessage(nil), task.Outcomes...),
-		ConcurrencyKey:    task.ConcurrencyKey,
-		ConcurrencyPolicy: task.ConcurrencyPolicy,
-		Phase:             store.TaskPending,
-		CreatedAt:         r.Now(),
-		RerunOf:           task.ID,
+		Outcomes:       append(json.RawMessage(nil), task.Outcomes...),
+		ConcurrencyKey: task.ConcurrencyKey,
+		Phase:          store.TaskPending,
+		CreatedAt:      r.Now(),
+		RerunOf:        task.ID,
 	}
 	payload, err := json.Marshal(map[string]any{
 		"taskId": task.ID, "rerunTaskId": rerun.ID, "resumeRoot": root,

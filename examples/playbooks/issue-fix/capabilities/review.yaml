@@ -38,7 +38,7 @@ spec:
     idleTimeoutSec: 900
     onFailure:
       to: '{{values.project}}-record'
-      reasons: [timeout, no_progress, max_attempts_exceeded]
+      reasons: [timeout, no_progress, max_attempts_exceeded, script_failed, resume_precheck_failed]
       params:
         outcome: interrupted
         findings: '现场见 artifacts/agent.log 与 trace'
@@ -46,6 +46,9 @@ spec:
       when: [script_failed, no_progress]
       mode: rerun
       maxRounds: 1
+      preCheck:
+        - name: pr-still-open
+          run: 'test -z "$ANOTIFY_PARAM_PR" || [ "$(gh pr view "$ANOTIFY_PARAM_PR" --repo "$ANOTIFY_PARAM_REPO" --json state -q .state 2>/dev/null)" = OPEN ]'
   run:
     entrypoint: run.sh
     files:

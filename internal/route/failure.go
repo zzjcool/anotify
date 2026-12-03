@@ -65,12 +65,18 @@ func (r *Router) DispatchFailure(ctx context.Context, task *store.Task) error {
 	if task.Phase != store.TaskFailed && task.Phase != store.TaskAbandoned && task.Phase != store.TaskCancelled {
 		return nil
 	}
+	return r.dispatchFailure(ctx, task, func(fact store.FailureFact) (bool, error) {
+		return r.db.RecordFailureFact(ctx, fact)
+	})
+}
+
+func (r *Router) dispatchFailure(ctx context.Context, task *store.Task, record func(store.FailureFact) (bool, error)) error {
 	allowResume := true
 	for {
 		fact, planErr := r.failureFact(ctx, task, allowResume)
 		fact.MarkDispatched = planErr == nil
 		fact.Now = r.Now()
-		_, err := r.db.RecordFailureFact(ctx, fact)
+		_, err := record(fact)
 		if errors.Is(err, store.ErrResumeRoundsExhausted) && allowResume {
 			allowResume = false
 			continue
@@ -182,27 +188,35 @@ func (r *Router) failureCapability(ctx context.Context, task *store.Task) (*stor
 const FallbackReasonParam = "failure_reason"
 
 func (r *Router) fallbackPlan(ctx context.Context, task *store.Task, fallback *artifact.Fallback, reason string) (*Plan, error) {
-	data, err := fallbackData(task.Params, fallback.Params, platformParams(task, reason))
-	if err != nil {
-		return nil, err
+	platform := platformParams(task, reason)
+	for {
+		data, err := fallbackData(task.Params, fallback.Params, platform)
+		if err != nil {
+			return nil, err
+		}
+		plan, err := r.PlanFromFallback(ctx, task, fallback.To, data)
+		if err != nil {
+			return plan, err
+		}
+		// 平台注入的参数不是兜底的硬前提：目标是 additionalProperties:false 又没声明它时，
+		// 逐个撤掉重试，免得整条兜底只剩一条 param_type 剪枝（#862 review 2）。
+		name := prunedPlatformParam(plan, platform)
+		if name == "" {
+			return plan, nil
+		}
+		delete(platform, name)
 	}
-	plan, err := r.PlanFromFallback(ctx, task, fallback.To, data)
-	if err != nil || reason == "" || !prunedOnReasonParam(plan) {
-		return plan, err
-	}
-	if data, err = fallbackData(task.Params, fallback.Params, platformParams(task, "")); err != nil {
-		return nil, err
-	}
-	return r.PlanFromFallback(ctx, task, fallback.To, data)
 }
 
-func prunedOnReasonParam(plan *Plan) bool {
+func prunedPlatformParam(plan *Plan, platform map[string]any) string {
 	for _, prune := range plan.Pruned {
-		if prune.Field == "params."+FallbackReasonParam {
-			return true
+		for name := range platform {
+			if prune.Field == "params."+name {
+				return name
+			}
 		}
 	}
-	return false
+	return ""
 }
 
 func fallbackData(parent json.RawMessage, declared map[string]any, platform map[string]any) (json.RawMessage, error) {
@@ -215,7 +229,7 @@ func fallbackData(parent json.RawMessage, declared map[string]any, platform map[
 	for name, value := range declared {
 		merged[name] = value
 	}
-	for name, value := range platform { // 平台事实（failure_reason / resume_blocked）最高
+	for name, value := range platform { // 平台事实最高，但调用方会按目标 schema 撤掉它不认识的键
 		merged[name] = value
 	}
 	data, err := json.Marshal(merged)

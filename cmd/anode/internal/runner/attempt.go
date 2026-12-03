@@ -330,7 +330,7 @@ func (a *Attempt) runResumePreChecks() error {
 	return nil
 }
 
-const resumePreCheckTimeout = 60 * time.Second
+var resumePreCheckTimeout = 60 * time.Second
 
 const resumePreCheckOutputBytes = 512
 
