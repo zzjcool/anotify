@@ -204,6 +204,23 @@ emit 到不存在的下游         → 包校验期就会红（渲染后查 unre
 
 `node_lost` 没有生产者，已从失败码闭集里删掉（此前只活在文档里）。
 
+`review` 声明了自描述的恢复策略（`spec.lifecycle.resume`，#862）：
+
+```yaml
+resume:
+  when: [script_failed, no_progress]
+  mode: rerun
+  maxRounds: 1
+```
+
+链路遇到模型 API 502 / 网络抖动（`script_failed`）时，平台**自己**建一条同参数同版本的
+重跑任务（`spec.rerunOf` 指向失败的那条，并落一条 `reason=auto_resumed` 事实），不再等人
+点「重跑」；轮数到顶才走 `onFailure`。`implement` / `fix` 没有声明它 —— 那两步的副作用
+（开 PR / 推分支）能不能重跑只有作者知道，写错了就是第二条 PR。声明的 `preCheck`
+（shell 单行命令）在**节点**上、与 `run.entrypoint` 同一沙箱同一 `requires` 执行，
+不满足时入口脚本不跑、整次 attempt 记 `resume_precheck_failed`，再交给 `record`；
+平台把失败消息注入 `resume_blocked`，`record` 把它写进 findings。
+
 ## 已知边界
 
 1. **`timeoutSec` 是整任务上限**：triage 1800s、implement/review/fix 3600s。agent 跑太久会被杀，

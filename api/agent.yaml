@@ -866,6 +866,13 @@ components:
             中枢给出的**派发窗口**（初值 30s，A3，UTC）。中枢与节点用同一个窗口判 pending
             reservation 的有效期：Node 从 accept 到 grant 的有界期限就是它。
             它**不含**执行 lease/token/slot 授权。
+        resume:
+          type: boolean
+          description: |
+            这次派发是**自动续跑**（任务 `spec.rerunOf` 指向失败的原任务，#862）。为真时
+            节点在执行前跑能力 `lifecycle.resume.preCheck`：任一非零 → 整次 attempt 以
+            `resume_precheck_failed` 失败，入口脚本不执行（与 `run.entrypoint` 同一沙箱、
+            同一 `requires`，中枢侧从不执行它）。省略 = false（首次执行）。
     TaskAcceptFrame:
       type: object
       description: |

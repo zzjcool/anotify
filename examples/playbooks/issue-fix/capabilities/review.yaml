@@ -42,6 +42,10 @@ spec:
       params:
         outcome: interrupted
         findings: '现场见 artifacts/agent.log 与 trace'
+    resume:
+      when: [script_failed, no_progress]
+      mode: rerun
+      maxRounds: 1
   run:
     entrypoint: run.sh
     files:

@@ -338,6 +338,40 @@ func TestInsertRouteObservationVocabulary(t *testing.T) {
 	}
 }
 
+func TestCountRouteObservationsCountsOnlyRouteFacts(t *testing.T) {
+	env := newDecisionEnv(t, decisionOutcomes)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if err := env.db.InsertRouteObservation(ctx, env.nsID, env.task.TraceID,
+			protocol.ReasonAutoResumed, map[string]any{"taskId": env.task.ID, "round": i + 1}); err != nil {
+			t.Fatalf("写续跑事实: %v", err)
+		}
+	}
+	if err := env.db.InsertRouteObservation(ctx, env.nsID, env.task.TraceID,
+		protocol.ReasonTaskFailed, map[string]any{"taskId": env.task.ID}); err != nil {
+		t.Fatalf("写失败事实: %v", err)
+	}
+	if _, err := env.db.Exec(`INSERT INTO events (id, namespace_id, trace_id, source, type, payload, created_at)
+		VALUES (?, ?, ?, 'webhook', ?, '{}', ?)`, NewEventID(), env.nsID, env.task.TraceID,
+		protocol.ReasonAutoResumed, Now()); err != nil {
+		t.Fatalf("写外部事件: %v", err)
+	}
+
+	got, err := env.db.CountRouteObservations(ctx, env.nsID, env.task.TraceID, protocol.ReasonAutoResumed)
+	if err != nil {
+		t.Fatalf("数续跑事实: %v", err)
+	}
+	if got != 2 {
+		t.Fatalf("auto_resumed 事实 = %d，want 2（外部同码事件不算）", got)
+	}
+	if got, err = env.db.CountRouteObservations(ctx, env.nsID, "trace-empty", protocol.ReasonAutoResumed); err != nil || got != 0 {
+		t.Fatalf("空 trace = %d/%v，want 0/nil", got, err)
+	}
+	if _, err := env.db.CountRouteObservations(ctx, env.nsID, env.task.TraceID, "bogus_code"); err == nil {
+		t.Fatal("未登记的观察码必须被拒（封闭词表）")
+	}
+}
+
 func countTraceTasks(t *testing.T, db *DB, nsID, traceID string) int {
 	t.Helper()
 	var n int

@@ -559,6 +559,7 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 				NamespaceVarsRevision: strconv.FormatInt(task.NamespaceVarsRevision, 10),
 				ConfigRevision:        revision,
 				AssignmentExpiresAt:   timeUnix(proposal.ExpiresAt),
+				Resume:                task.RerunOf != "",
 			}
 			if err := sess.Send(ctx, frame); err != nil {
 				h.log.Warn("send dispatch failed", "task_id", task.ID, "node_id", node.ID, "err", err)

@@ -37,6 +37,7 @@ type Attempt struct {
 	namespace     string
 	ref           protocol.CapabilityRef
 	art           *artifact.Artifact
+	resume        bool
 	params        []byte
 	nsVars        map[string]string
 	slot          int
@@ -108,6 +109,7 @@ func newAttempt(r *Runner, res *reservation, grant *protocol.LeaseGrantFrame) *A
 		namespace:     res.namespace,
 		ref:           res.ref,
 		art:           res.art,
+		resume:        res.resume,
 		params:        res.params,
 		nsVars:        res.nsVars,
 		slot:          res.slot,
@@ -128,7 +130,6 @@ func newAttempt(r *Runner, res *reservation, grant *protocol.LeaseGrantFrame) *A
 	}
 }
 
-// noteAck 用「最后一次 ACK + 本地 TTL」刷新 deadline，并叫醒续租循环重算。
 func (a *Attempt) noteAck(deadline time.Time) {
 	a.mu.Lock()
 	if !a.leaseOK {
@@ -305,7 +306,73 @@ func (a *Attempt) prepare() error {
 	if err := execenv.Materialize(a.workDir, a.art.Spec.Run.Files, a.art.Spec.Run.Entrypoint); err != nil {
 		return err
 	}
+	return a.runResumePreChecks()
+}
+
+// runResumePreChecks 执行能力声明的续跑前置条件（#862）：在节点、与 entrypoint 同一沙箱
+// 同一 requires，因为中枢没有执行面；非零 = 整次 attempt 记 resume_precheck_failed。
+func (a *Attempt) runResumePreChecks() error {
+	if !a.resume || a.art == nil || a.art.Spec.Lifecycle.Resume == nil {
+		return nil
+	}
+	checks := a.art.Spec.Lifecycle.Resume.PreCheck
+	if len(checks) == 0 {
+		return nil
+	}
+	for _, check := range checks {
+		out, err := a.runResumePreCheck(check.Run)
+		if err == nil {
+			continue
+		}
+		return &execenv.Error{Reason: protocol.ReasonResumePreCheckFailed,
+			Message: fmt.Sprintf("续跑前置条件不满足：%s（%v）%s", check.Name, err, strings.TrimSpace(out))}
+	}
 	return nil
+}
+
+const resumePreCheckTimeout = 60 * time.Second
+
+const resumePreCheckOutputBytes = 512
+
+func (a *Attempt) runResumePreCheck(run string) (string, error) {
+	cmd := exec.Command("/bin/sh", "-c", run)
+	cmd.Dir = a.workDir
+	cmd.Env = a.resolved.Env()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var out bytes.Buffer
+	cmd.Stdout = &limitedWriter{w: &out, left: resumePreCheckOutputBytes}
+	cmd.Stderr = &limitedWriter{w: &out, left: resumePreCheckOutputBytes}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return out.String(), err
+	case <-time.After(resumePreCheckTimeout):
+		// 与入口脚本同口径：超时杀整个进程组（#862）。
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
+		return out.String(), fmt.Errorf("超时（%s）", resumePreCheckTimeout)
+	}
+}
+
+type limitedWriter struct {
+	w    *bytes.Buffer
+	left int
+}
+
+func (l *limitedWriter) Write(p []byte) (int, error) {
+	if l.left > 0 {
+		chunk := p
+		if len(chunk) > l.left {
+			chunk = chunk[:l.left]
+		}
+		l.w.Write(chunk)
+		l.left -= len(chunk)
+	}
+	return len(p), nil
 }
 
 func systemDirOf(a *Attempt) string {
@@ -361,8 +428,6 @@ func (a *Attempt) resolveWorkDir() error {
 	return nil
 }
 
-// spawnRetries 是 ETXTBSY 的退避序列（总量有界，≈26ms）。
-//
 // 为什么需要：execve 在目标 inode 仍有写句柄时返回 ETXTBSY。入口脚本在 prepare 阶段写进
 // workDir 后立刻 exec，而**另一个并发任务**的 fork 会复制这份写句柄：CLOEXEC 只在 execve
 // 那刻才关，fork→execve 窗口里 i_writecount 仍 > 0，健康任务偶发被判 script_failed
@@ -400,7 +465,6 @@ func (a *Attempt) start(entry string, stdout, stderr *os.File) (*exec.Cmd, error
 	}
 }
 
-// spawn 真 shebang 直接 exec（无 shell 包裹），进程放进独立进程组。
 func (a *Attempt) spawn() error {
 	// os.Pipe 返回 (读端, 写端)：cmd 拿写端，父进程 Start 后关写端，collector 持
 	// 读端读到 EOF。反接的话子进程往读端写会 EBADF 直接退出（exit 1、零输出）。

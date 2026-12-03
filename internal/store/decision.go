@@ -396,6 +396,30 @@ func (d *DB) FallbackDispatched(ctx context.Context, namespaceID, traceID, taskI
 	return found == 1, nil
 }
 
+// CountRouteObservations 数某条 trace 上同一决策通道观察码的行数。
+//
+// #862 的自动续跑轮数判据：每续一轮落一条 `auto_resumed` 观察行（与新建任务同一事务），
+// 数它比读 RerunOf 链准——人工重跑也是 RerunOf，不能吃掉能力声明的自动续跑预算。
+func (d *DB) CountRouteObservations(ctx context.Context, namespaceID, traceID, reason string) (int, error) {
+	if namespaceID == "" || namespaceID == AllNamespaces {
+		return 0, ErrNamespaceRequired
+	}
+	if traceID == "" || reason == "" {
+		return 0, nil
+	}
+	if !protocol.IsRouteObservationReason(reason) {
+		return 0, fmt.Errorf("route observation: %q 不是决策通道观察码（允许：%v）",
+			reason, protocol.RouteObservationReasons())
+	}
+	var n int
+	if err := d.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ? AND source = ?`,
+		namespaceID, traceID, reason, EventPruneSource).Scan(&n); err != nil {
+		return 0, fmt.Errorf("route observation: 数 %s: %w", reason, err)
+	}
+	return n, nil
+}
+
 func outcomeDispatchDoneOn(ctx context.Context, ex queryExec, taskID string) (bool, error) {
 	var at sql.NullInt64
 	if err := ex.queryRowContext(ctx,
