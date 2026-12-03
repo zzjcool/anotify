@@ -5114,7 +5114,13 @@
 		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
 		if (!row) return notFound("任务 ");
 		const body = ctx.body || {};
-		if (body.params != null) return badRequest("BadRequest", "重跑不接受 params（输入一律复制原任务）");
+		const params = clone(row.params || {});
+		if (body.params != null) {
+			if (!configObject(body.params)) {
+				return badRequest("BadRequest", "params 必须是对象（在复制的原任务输入之上逐字段覆盖）");
+			}
+			for (const k of Object.keys(body.params)) params[k] = clone(body.params[k]);
+		}
 		const version = body.version == null ? 0 : Number(body.version);
 		if (!Number.isInteger(version) || version < 0) {
 			return badRequest("BadRequest", "version 必须是 ≥0 的整数（0 = live）");
@@ -5135,7 +5141,7 @@
 			rerunOf: row.name,
 			capability: row.capability,
 			capabilityVersion: target.version,
-			params: clone(row.params || {}),
+			params: params,
 			phase: "pending",
 			attempt: 0,
 			maxAttempts: 3,

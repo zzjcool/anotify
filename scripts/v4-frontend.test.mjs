@@ -2412,6 +2412,48 @@ test("mock: task 只读列表/详情（phase 小写、attempt、waitingReason、
 	assert.equal(create.body.kind, "Status");
 });
 
+test("mock: rerun 的 params 是覆盖（浅合并原任务输入）而非 400（#861，镜像 api 的浅覆盖语义）", async () => {
+	const { req } = loadMock();
+	const orig = await req("/v1/namespaces/default/tasks/tsk_mock_1");
+	assert.deepEqual(orig.body.spec.params, { repo: "acme/api", environment: "prod" });
+
+	const overridden = await req(
+		"/v1/namespaces/default/tasks/tsk_mock_1/rerun",
+		jsonInit("POST", { params: { environment: "staging" } }),
+	);
+	assert.equal(overridden.status, 200);
+	assert.equal(overridden.body.kind, "Task");
+	assert.equal(overridden.body.spec.rerunOf, "tsk_mock_1");
+	assert.deepEqual(
+		overridden.body.spec.params,
+		{ repo: "acme/api", environment: "staging" },
+		"只改给出的键，其余沿用原任务",
+	);
+
+	for (const body of [{}, { params: null }, { params: {} }]) {
+		const res = await req(
+			"/v1/namespaces/default/tasks/tsk_mock_1/rerun",
+			jsonInit("POST", body),
+		);
+		assert.equal(res.status, 200, JSON.stringify(body));
+		assert.deepEqual(
+			res.body.spec.params,
+			{ repo: "acme/api", environment: "prod" },
+			"省略 / null / {} = 不覆盖任何字段：" + JSON.stringify(body),
+		);
+	}
+
+	const after = await req("/v1/namespaces/default/tasks/tsk_mock_1");
+	assert.deepEqual(after.body.spec.params, { repo: "acme/api", environment: "prod" }, "原任务不被写回");
+
+	const notObject = await req(
+		"/v1/namespaces/default/tasks/tsk_mock_1/rerun",
+		jsonInit("POST", { params: "environment=staging" }),
+	);
+	assert.equal(notObject.status, 400);
+	assert.equal(notObject.body.reason, "BadRequest");
+});
+
 test("mock: edges / deployments 是只读投影（无 port/priority）；trace 是 {events,tasks,pruned}", async () => {
 	const { req } = loadMock();
 	const edges = await req("/v1/namespaces/default/edges");
