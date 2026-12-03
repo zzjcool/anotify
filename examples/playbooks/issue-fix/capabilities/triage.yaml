@@ -139,7 +139,14 @@ spec:
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-triage-$issue.XXXXXX")
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
-        git -C "$repo_dir" fetch --prune origin
+        fetch_origin() {
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "$1" 2>/dev/null; do
+            _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
+          done
+        }
+        fetch_origin "$BASE_BRANCH"
+        git -C "$repo_dir" fetch --prune origin 2>/dev/null || true
         git -C "$repo_dir" worktree add --detach "$wt" "origin/$BASE_BRANCH"
         cd "$wt"
 
