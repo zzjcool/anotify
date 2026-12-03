@@ -368,10 +368,8 @@ func namespaceYAMLText(ns *store.Namespace, cfg *store.NamespaceConfig) ([]byte,
 		return nil, fmt.Errorf("namespace yaml: encode vars: %w", err)
 	}
 	if len(vars) == 0 {
-		// 空 map 用流式 `{}`；没有条目就没有地方挂注释（yaml.v3 会把 HeadComment 丢掉）。
+		// 空 map 用流式 `{}`：块式会只剩一行 `vars:`，读起来像缺值。
 		varsNode.Style = yaml.FlowStyle
-	} else {
-		varsNode.HeadComment = "namespace defaults; a node may override them (see the per-node effective values table)"
 	}
 	doc := namespaceYAMLDoc{
 		APIVersion: namespaceYAMLHeader,

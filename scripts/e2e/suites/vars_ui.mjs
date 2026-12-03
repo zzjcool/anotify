@@ -353,7 +353,7 @@ async function main() {
 		// ① 值与来源逐键对照服务端 effectiveVars。
 		for (const name of ["SOURCE_ROOT", "NODE_ONLY", "NS_ONLY"]) {
 			H.eq(name + " 的值 = effectiveVars.value", byName[name]?.value, effective[name]?.value);
-			H.eq(name + " 的来源 = effectiveVars.source", byName[name]?.source, effective[name]?.source);
+			H.eq(name + " 的来源 = effectiveVars.source", byName[name]?.sourceAttr, effective[name]?.source);
 			H.eq(name + " 不是红标（有生效值）", byName[name]?.missing, false);
 		}
 		// ② 需求侧：SOURCE_ROOT 被两个能力要求（build / deploy）。
@@ -397,8 +397,8 @@ async function main() {
 		const byName = Object.fromEntries((rows || []).map((r) => [r.name, r]));
 		H.check("命名空间页表渲染了同一批行", rows && rows.length === 4, JSON.stringify(rows));
 		H.eq("命名空间页 SOURCE_ROOT 值与 effectiveVars 一致", byName.SOURCE_ROOT?.value, effective.SOURCE_ROOT?.value);
-		H.eq("命名空间页 SOURCE_ROOT 来源 = node", byName.SOURCE_ROOT?.source, "node");
-		H.eq("命名空间页 NS_ONLY 来源 = namespace", byName.NS_ONLY?.source, "namespace");
+		H.eq("命名空间页 SOURCE_ROOT 来源 = node", byName.SOURCE_ROOT?.sourceAttr, "node");
+		H.eq("命名空间页 NS_ONLY 来源 = namespace", byName.NS_ONLY?.sourceAttr, "namespace");
 		H.eq("命名空间页 JAVA_HOME 红标", byName.JAVA_HOME?.missing, true);
 		const capsText = byName.SOURCE_ROOT?.used || "";
 		H.check("命名空间页需求列同样点名 build@1 / deploy@1", capsText.includes("build@1") && capsText.includes("deploy@1"), capsText);

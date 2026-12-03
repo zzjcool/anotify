@@ -1179,45 +1179,189 @@
 		return { syncScope };
 	}
 
-	async function createNamespace() { // 返回新建的 name（取消/失败返回空串，提示已弹）；调用方决定建完去哪（切换器 or 详情页）
-		const slug = String(
-			window.prompt(
-				t("scope.new_ns_prompt", "新命名空间 slug（小写字母 / 数字 / 连字符）"),
-				"",
-			) || "",
-		).trim();
-		if (!slug) return "";
-		try {
-			const r = await fetch("/v1/namespaces", {
-				method: "POST",
-				credentials: "include",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					apiVersion: "anotify/v1",
-					kind: "Namespace",
-					metadata: { name: slug, displayName: slug },
-					spec: {},
-				}),
+	async function createNamespace() { // 返回新建的 name（取消/失败返回空串，提示已留在弹层里）；调用方决定建完去哪（切换器 or 详情页）
+		const slugRe = /^[a-z0-9][a-z0-9-]{0,30}$/;
+		return new Promise((resolve) => {
+			const backdrop = el("div", {
+				class: "modal-backdrop hidden",
+				role: "dialog",
+				"aria-modal": "true",
+				"aria-labelledby": "ns-create-title",
 			});
-			const j = await r.json().catch(() => null);
-			if (!r.ok) {
-				window.alert( // 失败原因在 Status.message（不再是 {error}）
-					(j && (j.message || j.error)) || t("scope.new_ns_failed", "创建失败"),
-				);
-				return "";
+			const closeBtn = el("button", {
+				type: "button",
+				class: "btn btn-ghost btn-icon",
+				"aria-label": t("common.action.close", "关闭"),
+				text: "×",
+			});
+			const head = el(
+				"div",
+				{ class: "modal-head" },
+				el(
+					"div",
+					{ class: "modal-head-main" },
+					el(
+						"div",
+						{ class: "modal-title-wrap" },
+						el("h2", {
+							id: "ns-create-title",
+							class: "modal-title",
+							text: t("scope.new_ns", "新建命名空间"),
+						}),
+					),
+				),
+				closeBtn,
+			);
+			const nameInput = el("input", {
+				id: "ns-create-name",
+				class: "input",
+				type: "text",
+				autocomplete: "off",
+				spellcheck: "false",
+				maxlength: "31",
+				placeholder: "payments",
+			});
+			const nameError = el("p", { id: "ns-create-name-error", class: "field-error", hidden: "" });
+			const displayInput = el("input", {
+				id: "ns-create-display",
+				class: "input",
+				type: "text",
+				autocomplete: "off",
+			});
+			const failText = el("p", { id: "ns-create-error", class: "field-error", hidden: "" });
+			const body = el(
+				"div",
+				{ class: "modal-body" },
+				el(
+					"div",
+					{ class: "field" },
+					el("label", {
+						class: "field-label",
+						for: "ns-create-name",
+						text: t("scope.new_ns_name", "名字"),
+					}),
+					nameInput,
+					el("p", {
+						class: "field-hint",
+						text: t(
+							"scope.new_ns_name_hint",
+							"只能用小写字母、数字和 -，以字母或数字开头，最长 31 位。例如 payments",
+						),
+					}),
+					nameError,
+				),
+				el(
+					"div",
+					{ class: "field" },
+					el("label", {
+						class: "field-label",
+						for: "ns-create-display",
+						text: t("scope.new_ns_display", "显示名（可选）"),
+					}),
+					displayInput,
+					el("p", {
+						class: "field-hint",
+						text: t("scope.new_ns_display_hint", "留空时与名字相同。"),
+					}),
+				),
+				failText,
+			);
+			const cancel = el("button", {
+				type: "button",
+				id: "ns-create-cancel",
+				class: "btn btn-ghost",
+				text: t("common.dialog.cancel", "取消"),
+			});
+			const ok = el("button", {
+				type: "button",
+				id: "ns-create-ok",
+				class: "btn btn-primary",
+				disabled: "",
+				text: t("scope.new_ns_create", "创建"),
+			});
+			const foot = el("div", { class: "modal-foot" }, cancel, ok);
+			backdrop.append(el("div", { class: "modal-panel" }, head, body, foot));
+			document.body.append(backdrop);
+
+			let settled = false;
+			const finish = (value) => {
+				if (settled) return;
+				settled = true;
+				closeModal(backdrop);
+				backdrop.remove();
+				resolve(value);
+			};
+			const valid = () => slugRe.test(nameInput.value.trim());
+			const paint = () => {
+				const slug = nameInput.value.trim();
+				const bad = slug !== "" && !valid();
+				nameInput.classList.toggle("is-invalid", bad);
+				nameError.hidden = !bad;
+				if (bad) nameError.textContent = t("scope.new_ns_name_hint", "只能用小写字母、数字和 -，以字母或数字开头，最长 31 位。例如 payments");
+				if (displayInput.value === "") displayInput.placeholder = slug;
+				ok.disabled = !valid();
+			};
+			const submit = async () => {
+				paint();
+				if (!valid()) {
+					nameInput.focus();
+					return;
+				}
+				const slug = nameInput.value.trim();
+				const displayName = displayInput.value.trim() || slug;
+				ok.disabled = true;
+				failText.hidden = true;
+				try {
+					const created = await api("/v1/namespaces", {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({
+							apiVersion: "anotify/v1",
+							kind: "Namespace",
+							metadata: { name: slug, displayName },
+							spec: {},
+						}),
+					});
+					const name =
+						created && created.metadata && created.metadata.name
+							? String(created.metadata.name)
+							: slug;
+					toast(t("scope.new_ns_created", "已创建命名空间 {name}").replace("{name}", name));
+					finish(name);
+				} catch (e) {
+					failText.hidden = false;
+					failText.textContent =
+						e && e.status === 409 && e.reason === "AlreadyExists"
+							? t("scope.new_ns_taken", "已经有叫 {name} 的命名空间了").replace("{name}", slug)
+							: t("scope.new_ns_failed", "创建失败") +
+								(e && e.detail ? "：" + e.detail : "");
+					paint();
+					nameInput.focus();
+				}
+			};
+			nameInput.addEventListener("input", paint);
+			for (const field of [nameInput, displayInput]) {
+				field.addEventListener("keydown", (event) => {
+					if (event.key === "Enter") {
+						event.preventDefault();
+						submit();
+					}
+				});
 			}
-			const created = j && j.metadata && j.metadata.name;
-			if (!created) { // 2xx 但回包里没有 metadata.name：不算建好，报错不 reload（否则用户看到空刷新以为成功）
-				window.alert(
-					(j && (j.message || j.error)) || t("scope.new_ns_failed", "创建失败"),
-				);
-				return "";
-			}
-			return String(created);
-		} catch (e) {
-			window.alert(t("scope.new_ns_failed", "创建失败"));
-			return "";
-		}
+			ok.addEventListener("click", submit);
+			cancel.addEventListener("click", () => finish(""));
+			closeBtn.addEventListener("click", () => finish(""));
+			backdrop.addEventListener("click", (event) => {
+				if (event.target === backdrop) finish("");
+			});
+			backdrop.addEventListener("modal:dismiss", (event) => {
+				event.preventDefault();
+				finish("");
+			});
+			paint();
+			openModal(backdrop);
+			nameInput.focus();
+		});
 	}
 
 	/* 集群级页面（节点 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
@@ -6191,6 +6335,7 @@
 		switchScope,
 		setScope,
 		ensureScope,
+		createNamespace,
 		ready,
 		expectGraphics,
 		graphLib,

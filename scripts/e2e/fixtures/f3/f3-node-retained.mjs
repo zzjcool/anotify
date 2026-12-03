@@ -335,9 +335,9 @@ export async function nodeRetained(d,mode){
     await page.selectOption('#namespace-node', 'anode-1');
     await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"]').waitFor();
     assert.equal(await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"] td').nth(1).innerText(), '/local-src');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"] td').nth(2).innerText(), 'local');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="NODE_ONLY"] td').nth(2).innerText(), 'node');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="NS_ONLY"] td').nth(2).innerText(), 'namespace');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"]').getAttribute('data-source'), 'local');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="NODE_ONLY"]').getAttribute('data-source'), 'node');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="NS_ONLY"]').getAttribute('data-source'), 'namespace');
     await page.selectOption('#config-namespace', 'prod');
     if (await page.locator('#anotify-dialog:not(.hidden)').count()) await acceptOpenDialog(page);
     await page.waitForFunction(() => (document.querySelector('#namespace-context-revision [data-key="namespace"] .nd-v')?.textContent || '').trim() === 'prod');
@@ -568,14 +568,15 @@ export async function nodeRetained(d,mode){
     await page.selectOption('#namespace-node', 'anode-1');
     await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"]').waitFor();
     assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"] td').nth(1).innerText(), 'from-namespace');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"] td').nth(2).innerText(), 'namespace', '覆盖来源由服务端给出');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"]').getAttribute('data-source'), 'namespace', '覆盖来源由服务端给出（data-source 是机器码，界面文案另行本地化）');
     // 行点击与 select 是同一个选中态（维度反转：在 ns 页选节点）。
     await page.locator('#namespace-nodes [data-node="anode-2"]').click();
     await page.waitForFunction(() => document.getElementById('namespace-node').value === 'anode-2');
     await page.locator('#namespace-nodes [data-node="anode-1"]').click();
     await page.waitForFunction(() => document.getElementById('namespace-node').value === 'anode-1');
 
-    // 只读 Namespace YAML：kind: Namespace + spec.vars，**没有**编辑框。
+    // 只读 Namespace YAML：kind: Namespace + spec.vars，**没有**编辑框（在「高级：以文档方式编辑」折叠里）。
+    await page.locator('#ns-advanced').evaluate(el => { el.open = true; });
     await page.waitForFunction(() => (document.getElementById('namespace-yaml-text')?.textContent || '').includes('kind: Namespace'));
     const nsYaml = await page.locator('#namespace-yaml-text').innerText();
     assert.ok(nsYaml.includes('apiVersion: anotify/v1'), 'YAML 有 apiVersion');

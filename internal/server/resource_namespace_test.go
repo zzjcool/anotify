@@ -739,8 +739,8 @@ func TestNamespaceResourceDeleteBlockedAndForce(t *testing.T) {
 	if field := nsrStr(t, cause, "field"); field != "blocking" {
 		t.Fatalf("causes[0].field = %q, want blocking（客户端靠它分支）", field)
 	}
-	if msg := nsrStr(t, cause, "message"); !strings.Contains(msg, "dependent") {
-		t.Fatalf("causes[0].message 应说明有依赖对象，得到 %q", msg)
+	if msg := nsrStr(t, cause, "message"); !strings.Contains(msg, "capabilities") || !strings.Contains(msg, "=") {
+		t.Fatalf("causes[0].message 应逐条列出阻塞对象（label=count），得到 %q", msg)
 	}
 	// 人话（Status.message）也必须说清「非空」，不能只是一个 409 码。
 	if msg := nsrStr(t, obj, "message"); !strings.Contains(msg, "not empty") {
