@@ -606,3 +606,26 @@ func TestIssueFixEveryRepoHopAllowsTwoPerNode(t *testing.T) {
 		t.Fatalf("只检查了 %d 个能力，守卫会空转", n)
 	}
 }
+
+// TestIssueFixFixTimeoutMatchesImplement：fix 在同分支上追加提交，工作量与 implement 同量级；#598 的 fix
+// 推完 2 个提交、在收尾时被 3600s 上限杀掉（agent 还在 thinking，没写 verdict）。两者预算必须一致。
+func TestIssueFixFixTimeoutMatchesImplement(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	var fix, impl int
+	for _, c := range res.Capabilities {
+		switch {
+		case strings.HasSuffix(c.Metadata.Name, "-fix"):
+			fix = c.Spec.Lifecycle.TimeoutSec
+		case strings.Contains(c.Metadata.Name, "-implement-"):
+			if impl == 0 || c.Spec.Lifecycle.TimeoutSec < impl {
+				impl = c.Spec.Lifecycle.TimeoutSec
+			}
+		}
+	}
+	if fix == 0 || impl == 0 {
+		t.Fatal("没找到 fix/implement 的 timeoutSec，守卫会空转")
+	}
+	if fix < impl {
+		t.Fatalf("fix 的 timeoutSec=%d 小于 implement 的 %d", fix, impl)
+	}
+}
