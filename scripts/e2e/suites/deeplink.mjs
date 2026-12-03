@@ -228,8 +228,7 @@ async function main() {
 		404,
 	);
 
-	// #861：params 是**覆盖**（浅覆盖原任务的 params），不是替换 —— 「续跑只改一个 round」不必再
-	// 建临时源（临时源会在事件流里永久留下一个来路不明的 eventType）。
+	// #861：params 是浅覆盖而非替换，「续跑只改一个 round」不必再建临时源。
 	const overridden = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
 		method: "POST",
 		session: s.session,
@@ -610,7 +609,6 @@ async function main() {
 			bad.json?.details?.causes?.[0]?.field,
 			"params.repo",
 		);
-		// 覆盖一个不合契约的值 → 同一条 400 边界（不是「覆盖就不校验了」）。
 		const badOverride = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
 			method: "POST",
 			session: s.session,
@@ -631,7 +629,6 @@ async function main() {
 		);
 		H.eq("被拒的重跑没有建任务（只有三次成功的重跑）", rerunRows.length, 3);
 
-		// #861：覆盖能把「原输入已不合新契约」的任务救回来 —— 不必绕去能力页试跑（那条路会丢掉 rerunOf）。
 		const filled = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
 			method: "POST",
 			session: s.session,
