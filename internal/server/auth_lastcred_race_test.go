@@ -95,6 +95,15 @@ func (e *lastCredEnv) enablePassword(t *testing.T, password string) {
 	if _, err := e.svc.SetPassword(e.userID, "", password); err != nil {
 		t.Fatalf("set password: %v", err)
 	}
+	// 复核判据是「密码早于会话」（#598⑤ review）：会话已先建好，这里把 updated_at 回填到
+	// 1 小时前，模拟「登录前就有的密码」，而不是本会话里刚设的那把。
+	rec, err := e.db.GetUserPassword(e.userID)
+	if err != nil {
+		t.Fatalf("get password: %v", err)
+	}
+	if err := e.db.SetUserPassword(e.userID, rec.Hash, store.Now()-3600); err != nil {
+		t.Fatalf("backdate password: %v", err)
+	}
 	e.password = password
 }
 

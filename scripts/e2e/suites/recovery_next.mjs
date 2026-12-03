@@ -381,6 +381,54 @@ async function main() {
 				JSON.stringify(fallback),
 			);
 			H.eq("#598④ 剪贴板兜底没有原生 prompt", nativeDialogs.length, 0);
+			// 关掉这层，下一步要验「复制全部」的多行模式。
+			await page.click("#anotify-input-dialog [data-dialog-ok]");
+		}
+
+		// #598 review：「复制全部」把多枚码连换行一起给 —— 单行 <input> 会按 value
+		// sanitization 丢掉 CR/LF，排版成一串；promptInput 必须有真正的多行模式。
+		{
+			const codes = await page.evaluate(() => {
+				Object.defineProperty(navigator, "clipboard", {
+					configurable: true,
+					value: { writeText: () => Promise.reject(new Error("denied")) },
+				});
+				document.getElementById("recovery-copy-all").click();
+				return Array.from(
+					document.querySelectorAll("#recovery-codes code"),
+				).map((x) => x.textContent);
+			});
+			await page.waitForFunction(
+				() => {
+					const d = document.getElementById("anotify-input-dialog");
+					return !!d && !d.classList.contains("hidden");
+				},
+				null,
+				{ timeout: 5000 },
+			);
+			const box = await page.evaluate(() => {
+				const field = document.getElementById("anotify-input-field");
+				return {
+					tag: field ? field.tagName : null,
+					value: field ? field.value : null,
+					allSelected:
+						!!field &&
+						field.selectionStart === 0 &&
+						field.selectionEnd === field.value.length,
+				};
+			});
+			H.eq("#598 review 复制全部用多行框（textarea）", box.tag, "TEXTAREA");
+			H.eq(
+				"#598 review 复制全部的文本逐行给出（不黏成一串）",
+				box.value,
+				codes.join("\n"),
+			);
+			H.check(
+				"#598 review 多行框文本已全选",
+				box.allSelected === true,
+				JSON.stringify(box),
+			);
+			await page.click("#anotify-input-dialog [data-dialog-ok]");
 		}
 		await page.close();
 		await ctx.close();

@@ -455,7 +455,7 @@ func TestEnroll_ApiKeyKindGuard(t *testing.T) {
 
 	// 创建一个 apikey-kind 的 cli-auth 会话
 	cliMgr := auth.NewCliAuthManager(env.db, 0)
-	created, err := cliMgr.CreateSession("test-device", []string{"notify:send"})
+	created, err := cliMgr.CreateSession("test-device", []string{"notify:send"}, "")
 	if err != nil {
 		t.Fatalf("create cli-auth session: %v", err)
 	}
@@ -481,7 +481,7 @@ func TestEnroll_CliAuthZeroRegression(t *testing.T) {
 	cliMgr := auth.NewCliAuthManager(env.db, 0)
 
 	// 建 apikey 会话
-	created, err := cliMgr.CreateSession("test", []string{"notify:send"})
+	created, err := cliMgr.CreateSession("test", []string{"notify:send"}, "")
 	if err != nil {
 		t.Fatalf("create cli-auth session: %v", err)
 	}
@@ -672,7 +672,7 @@ func TestPasskeyEnrollApprove_NonInitiatorOnAPIKeyKind_Returns404(t *testing.T) 
 	env := newEnrollTestEnv(t)
 	other := env.addUser(t, "bob")
 	cliMgr := auth.NewCliAuthManager(env.db, 0)
-	created, err := cliMgr.CreateSession("test", []string{"notify:send"})
+	created, err := cliMgr.CreateSession("test", []string{"notify:send"}, "")
 	if err != nil {
 		t.Fatalf("create cli-auth session: %v", err)
 	}

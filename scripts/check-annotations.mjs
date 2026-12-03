@@ -267,6 +267,10 @@ export const ANCHOR_MIN = ANNOTATION_MIN.anchors;
 // B1（删 docs/v4 五份清单）后 D 311→248、B2（删 docs/research + docs/perf）后 210：它们整篇落在规则 D 的扫描面里，删掉即降（C 不动）。
 // V4-D7 删掉 f3 夹具里的推送页用例块（连带其注释），实测 C 296→295 —— 同批下调。
 export const CLAIM_UNBACKED_BASELINE = 290; // 本批收窄扫描面注释，按实测下调（只降不升）；#639 重写本页脏检查注释后再按实测 293
+// #598 review：上一版为了让新注释过账，把基线从 209 降到 207 —— 代价是删掉了无关文件里
+// 十几处带锚点的「为什么」（handlers.go 的调用纪律、keys.html 的 #385 理由、
+// partials.js 的空 catch 说明…）。那些注释已按原意恢复（#385 那块压缩成两行、不再带
+// 具体行数/px 计数），所以本条基线按实测落到 207 —— 恢复理由不靠计数型字面兜。
 export const COUNT_UNMARKED_BASELINE = 207;
 
 /* ---------- 判据 ---------- */

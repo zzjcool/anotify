@@ -37,6 +37,9 @@ type ctxKey string
 // ctxUserID 是注入 context 的 userID 键。
 const ctxUserID ctxKey = "anotify.userID"
 
+// ctxSessionStart 是注入 context 的会话创建时间键（Unix 秒）。
+const ctxSessionStart ctxKey = "anotify.sessionStart"
+
 // UserIDFromContext 从 context 取 userID（未登录返回空串）。
 func UserIDFromContext(ctx context.Context) string {
 	if v, ok := ctx.Value(ctxUserID).(string); ok {
@@ -54,6 +57,20 @@ func WithUserID(ctx context.Context, userID string) context.Context {
 // withUserID 把 userID 注入 context。
 func withUserID(ctx context.Context, userID string) context.Context {
 	return context.WithValue(ctx, ctxUserID, userID)
+}
+
+// SessionStartFromContext 返回当前请求所用会话的创建时间（Unix 秒）；0 表示没有会话
+// （API Key 入口）或无从得知。危险操作的复核判定用它区分「会话之前就有的凭据」与
+// 「本会话里新造的凭据」（#598⑤ review：后者可被偷 Cookie 的人自己造出来）。
+func SessionStartFromContext(ctx context.Context) int64 {
+	if v, ok := ctx.Value(ctxSessionStart).(int64); ok {
+		return v
+	}
+	return 0
+}
+
+func withSession(ctx context.Context, userID string, sessionStart int64) context.Context {
+	return context.WithValue(withUserID(ctx, userID), ctxSessionStart, sessionStart)
 }
 
 // 会话鉴权链的三种失败（文案与改造前逐字一致，e2e 可能锁着它们）。
@@ -255,7 +272,7 @@ func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 		}
 		// 会话校验走缓存热路径：命中时 0 次 DB 往返，未命中才 GetSession+GetUserByID。
 		// 用户禁用判定在 authSession 里（DB 读错误必须 fail-closed，不再静默放行）。
-		userID, entry, err := m.authSession(c.Value)
+		userID, sessionStart, entry, err := m.authSession(c.Value)
 		if err != nil {
 			if errors.Is(err, errSessionDisabled) {
 				slog.Warn("session user disabled",
@@ -278,7 +295,7 @@ func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 		// 刷新活跃时间：touchInterval 内（默认 60s 窗口）最多落库一次，
 		// 不再让每个请求都背一个同步 UPDATE 写事务。条件键是令牌的哈希（见 touchSession）。
 		m.touchSession(HashSessionToken(c.Value), entry)
-		next.ServeHTTP(w, r.WithContext(withUserID(r.Context(), userID)))
+		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), userID, sessionStart)))
 	})
 }
 

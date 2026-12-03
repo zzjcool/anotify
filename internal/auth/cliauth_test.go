@@ -42,7 +42,7 @@ func TestCliAuth_CreateSession_Success(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1000000, 0)}
 	m := newCliAuthManagerWithClock(db, clock)
 
-	created, err := m.CreateSession("my-macbook", []string{ScopeNotifySend})
+	created, err := m.CreateSession("my-macbook", []string{ScopeNotifySend}, "")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestCliAuth_CreateSession_InvalidParams(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := m.CreateSession(tc.deviceName, tc.scopes)
+			_, err := m.CreateSession(tc.deviceName, tc.scopes, "")
 			if !errors.Is(err, ErrInvalidParam) {
 				t.Errorf("应返回 ErrInvalidParam, got %v", err)
 			}
@@ -117,7 +117,7 @@ func TestCliAuth_StateMachine_AllTransitions(t *testing.T) {
 	m := newCliAuthManagerWithClock(db, clock)
 
 	// pending → approved → consumed
-	created, _ := m.CreateSession("dev1", []string{ScopeNotifySend})
+	created, _ := m.CreateSession("dev1", []string{ScopeNotifySend}, "")
 	if err := m.Approve(created.SessionID, userID, []string{ScopeNotifySend}); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestCliAuth_DenyTransition(t *testing.T) {
 	m := newCliAuthManagerWithClock(db, clock)
 
 	// pending → denied
-	created, _ := m.CreateSession("dev2", []string{ScopeNotifySend})
+	created, _ := m.CreateSession("dev2", []string{ScopeNotifySend}, "")
 	if err := m.Deny(created.SessionID); err != nil {
 		t.Fatalf("deny: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestCliAuth_OneTimeConsumption(t *testing.T) {
 	clock := &fakeClock{t: time.Now()}
 	m := newCliAuthManagerWithClock(db, clock)
 
-	created, _ := m.CreateSession("dev3", []string{ScopeNotifySend})
+	created, _ := m.CreateSession("dev3", []string{ScopeNotifySend}, "")
 	m.Approve(created.SessionID, userID, []string{ScopeNotifySend})
 
 	// 第一次 poll 拿到 Key
@@ -221,7 +221,7 @@ func TestCliAuth_WrongSecretDoesNotConsume(t *testing.T) {
 	clock := &fakeClock{t: time.Now()}
 	m := newCliAuthManagerWithClock(db, clock)
 
-	created, _ := m.CreateSession("dev4", []string{ScopeNotifySend})
+	created, _ := m.CreateSession("dev4", []string{ScopeNotifySend}, "")
 	m.Approve(created.SessionID, userID, []string{ScopeNotifySend})
 
 	// 错误 secret → ErrUnauthorized，不消费
@@ -248,7 +248,7 @@ func TestCliAuth_CodeNormalization(t *testing.T) {
 	clock := &fakeClock{t: time.Now()}
 	m := newCliAuthManagerWithClock(db, clock)
 
-	created, _ := m.CreateSession("dev5", []string{ScopeNotifySend})
+	created, _ := m.CreateSession("dev5", []string{ScopeNotifySend}, "")
 
 	// 用带连字符、小写的形式查
 	got, err := m.GetByCode(strings.ToLower(FormatUserCode(created.UserCode)))
@@ -278,7 +278,7 @@ func TestCliAuth_TTLExpiry(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1000000, 0)}
 	m := newCliAuthManagerWithClock(db, clock)
 
-	created, _ := m.CreateSession("dev6", []string{ScopeNotifySend})
+	created, _ := m.CreateSession("dev6", []string{ScopeNotifySend}, "")
 
 	// 未过期时 approve 成功
 	if err := m.Approve(created.SessionID, userID, []string{ScopeNotifySend}); err != nil {
@@ -301,7 +301,7 @@ func TestCliAuth_TTLExpiry(t *testing.T) {
 	}
 
 	// 过期后 approve 被拒
-	created2, _ := m.CreateSession("dev7", []string{ScopeNotifySend})
+	created2, _ := m.CreateSession("dev7", []string{ScopeNotifySend}, "")
 	clock.advance(11 * time.Minute)
 	if err := m.Approve(created2.SessionID, userID, []string{ScopeNotifySend}); !errors.Is(err, ErrAlreadyTerminal) {
 		t.Errorf("过期后 approve 应 ErrAlreadyTerminal, got %v", err)
@@ -320,7 +320,7 @@ func TestCliAuth_ScopeSubsetValidation(t *testing.T) {
 	m := newCliAuthManagerWithClock(db, clock)
 
 	// 申请 send + receive
-	created, _ := m.CreateSession("dev8", []string{ScopeNotifySend})
+	created, _ := m.CreateSession("dev8", []string{ScopeNotifySend}, "")
 
 	// 批准时减量（只 send）→ 成功
 	if err := m.Approve(created.SessionID, userID, []string{ScopeNotifySend}); err != nil {
@@ -334,13 +334,13 @@ func TestCliAuth_ScopeSubsetValidation(t *testing.T) {
 	}
 
 	// 未申请的 scope 被拒：用已退役的 devices:read 表达（它既没申请也不合法）。
-	created2, _ := m.CreateSession("dev9", []string{ScopeNotifySend})
+	created2, _ := m.CreateSession("dev9", []string{ScopeNotifySend}, "")
 	if err := m.Approve(created2.SessionID, userID, []string{"devices:read"}); !errors.Is(err, ErrInvalidParam) {
 		t.Errorf("未申请/已退役 scope 应 ErrInvalidParam, got %v", err)
 	}
 
 	// 空 grantedScopes 被拒
-	created3, _ := m.CreateSession("dev10", []string{ScopeNotifySend})
+	created3, _ := m.CreateSession("dev10", []string{ScopeNotifySend}, "")
 	if err := m.Approve(created3.SessionID, userID, []string{}); !errors.Is(err, ErrInvalidParam) {
 		t.Errorf("空 grantedScopes 应 ErrInvalidParam, got %v", err)
 	}
@@ -352,7 +352,7 @@ func TestCliAuth_KeyUsableAfterMint(t *testing.T) {
 	clock := &fakeClock{t: time.Now()}
 	m := newCliAuthManagerWithClock(db, clock)
 
-	created, _ := m.CreateSession("dev11", []string{ScopeNotifySend})
+	created, _ := m.CreateSession("dev11", []string{ScopeNotifySend}, "")
 	m.Approve(created.SessionID, userID, []string{ScopeNotifySend})
 	res, _ := m.Poll(created.SessionID, created.Secret)
 
@@ -439,7 +439,7 @@ func TestCliAuth_UserCodeUniqueRetry(t *testing.T) {
 		return "UNIQUE000", nil
 	})
 
-	created, err := m.CreateSession("retry-test", []string{ScopeNotifySend})
+	created, err := m.CreateSession("retry-test", []string{ScopeNotifySend}, "")
 	if err != nil {
 		t.Fatalf("CreateSession with collision retry: %v", err)
 	}
@@ -470,7 +470,7 @@ func TestCliAuth_UserCodeRetryExhausted(t *testing.T) {
 	}
 	db.CreateCliAuthSession(pre)
 
-	_, err := m.CreateSession("exhaust-test", []string{ScopeNotifySend})
+	_, err := m.CreateSession("exhaust-test", []string{ScopeNotifySend}, "")
 	if err == nil {
 		t.Fatal("连续冲突应报错，但 CreateSession 成功了")
 	}
@@ -537,6 +537,36 @@ func TestGenerateUserCode_Statistical(t *testing.T) {
 	for _, c := range userCodeCharset {
 		if n := counts[c]; n < 1700 || n > 2300 {
 			t.Errorf("字符 %q 出现 %d 次，超出 [1700,2300]（期望 %d）", c, n, draws/len(userCodeCharset))
+		}
+	}
+}
+
+// TestCliAuthCreateSession_RequestIPNormalized 守住来源 IP 的落库判据（#598 review）：只接受
+// 能解析成 IP 的值（允许端口/方括号），其余落空串 —— 别把对方塞的字节直接存进授权页。
+func TestCliAuthCreateSession_RequestIPNormalized(t *testing.T) {
+	m := NewCliAuthManager(newTestDB(t), 0)
+	cases := []struct{ raw, want string }{
+		{"203.0.113.7", "203.0.113.7"},
+		{" 203.0.113.7 ", "203.0.113.7"},
+		{"203.0.113.7:443", "203.0.113.7"},
+		{"[2001:db8::1]:443", "2001:db8::1"},
+		{"2001:db8::1", "2001:db8::1"},
+		{"not-an-ip", ""},
+		{"203.0.113.7<script>", ""},
+		{strings.Repeat("a", 100), ""},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		created, err := m.CreateSession("dev-ip", []string{ScopeNotifySend}, tc.raw)
+		if err != nil {
+			t.Fatalf("CreateSession(%q): %v", tc.raw, err)
+		}
+		got, err := m.GetByID(created.SessionID)
+		if err != nil {
+			t.Fatalf("GetByID(%q): %v", tc.raw, err)
+		}
+		if got.RequestIP != tc.want {
+			t.Errorf("requestIP %q 落库为 %q, want %q", tc.raw, got.RequestIP, tc.want)
 		}
 	}
 }

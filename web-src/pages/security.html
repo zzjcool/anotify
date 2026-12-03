@@ -1384,7 +1384,8 @@
     }
   }
 
-  // fetchApiResult：同 fetchApi，但带回 HTTP 状态 —— 「后端挂了」与「一个都没有」必须分开画。
+  // fetchApiResult：同 fetchApi，但把 HTTP 状态一起带回来 —— 失败原本一律折成 null，
+  // 「后端挂了」和「一个 Passkey 都没有」画成了同一个空态（计数还写死 0），带上 status 才分得开。
   async function fetchApiResult(path, options) {
     try {
       const res = await fetch(
@@ -1668,6 +1669,7 @@
   }
 
   async function addPasskey() {
+    // 情况 1：浏览器不支持 WebAuthn —— 硬件限制，无法绕过。
     if (!window.PublicKeyCredential || !navigator.credentials?.create) {
       Anotify.errorBar(
         t(
@@ -1924,6 +1926,7 @@
           "浏览器不让直接写剪贴板。下面的文本已全选，按 Ctrl/Cmd+C 复制。",
         ),
         value: text,
+        multiline: true,
         confirmLabel: t("common.action.close", "关闭"),
         cancelLabel: t("common.dialog.cancel", "取消"),
       });
@@ -2134,7 +2137,20 @@
         body: JSON.stringify(stepUp),
       });
       if (!res.ok) {
-        throw new Error(await Anotify.errorMessage(res));
+        const msg = await Anotify.errorMessage(res);
+        // 403 是可操作的（密码错 / 凭据是本次登录后新设的）：照原样给服务端说明，否则
+        // 「请退出后重新登录」会被折成「生成失败，请重试」反复撞墙（#598⑤ review）。
+        if (res.status === 403) {
+          toast(
+            t("security.recovery.stepup_failed", "身份校验失败：{msg}").replace(
+              "{msg}",
+              msg,
+            ),
+            true,
+          );
+          return;
+        }
+        throw new Error(msg);
       }
       const data = await res.json();
       const codes = Array.isArray(data.recoveryCodes)
@@ -2183,8 +2199,8 @@
     } catch (_) {}
   }
 
-  // ==================== 密码登录：GET / POST / DELETE /v1/auth/password ====================
-  // PWD = { hasPassword, updatedAt }；null = 载入失败（渲染错误态，不当成「未设置」）。
+  // 密码登录（第二套登录模型）：GET / POST / DELETE /v1/auth/password
+  // PWD = { hasPassword, updatedAt }；null = 还没载入 / 载入失败 —— 必须渲染成错误态，不能当成「未设置」。
   let PWD = null;
   let pwdMode = "set"; // set | change | remove
   let pwdBusy = false;
@@ -2331,7 +2347,8 @@
     }
 
     Anotify.openModal(modal);
-    // 同步聚焦：setTimeout 延迟会与用户的下一击赛跑，把焦点抢走（慢机器上实测）。
+    // 同步聚焦，不要用 setTimeout(…, 30)：延迟回调会与「用户（或密码管理器）立刻点进另一个
+    // 输入框」赛跑，把焦点抢走（慢机器上实测会让键入落到错误字段）；openModal 已同步可聚焦。
     const first = needCurrent ? cur : nw;
     if (first) first.focus();
   }

@@ -336,7 +336,8 @@
         border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
         background: var(--accent-soft);
       }
-      /* 未申请的 scope 由 JS 置 disabled：按 :disabled 收光标与透明度 */
+      /* 未申请的 scope 被 JS 置 disabled：这里直接按 :disabled 收光标与透明度，
+         不依赖 JS 加的那些工具类（tailwind 工具类会输给页内同优先级规则）。 */
       .scope-option:has(input:disabled) {
         cursor: not-allowed;
         opacity: 0.5;

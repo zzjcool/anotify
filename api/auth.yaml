@@ -636,6 +636,10 @@ paths:
         **需要重新验证身份**（#598）：已设置密码时必须在 body 里给 `currentPassword`；
         未设置密码时给 `stepUpToken`（由 `POST /v1/auth/stepup/passkey` 换得）。
         只凭会话 Cookie 拒绝 `403` —— 否则一个被盗的 Cookie 就能作废机主全部恢复码。
+
+        复核材料必须**早于当前会话**：本次登录后新设置的密码、本次登录后新登记的 Passkey
+        都会被拒（`403`，文案提示重新登录）—— 它们只能证明发请求的人握着这个会话，
+        不能证明他是机主（#598 review：否则先设密码再拿它复核，两步就能绕过）。
       operationId: regenerateRecoveryCodes
       security: [{ session: [] }]
       requestBody:
@@ -661,6 +665,7 @@ paths:
       description: |
         当前登录用户的 assertion options，交给 `navigator.credentials.get()`。用于「未设置密码」
         的账户在危险操作前重新验证身份（#598⑤）；有密码的账户直接用密码，不走这里。
+        断言必须来自**本次登录之前**登记过的 Passkey（本会话里新加的凭证不算复核材料）。
       operationId: beginStepUpPasskey
       security: [{ session: [] }]
       responses:
@@ -680,7 +685,7 @@ paths:
       description: |
         校验 assertion（body 是裸 WebAuthn assertion JSON），成功后返回 `stepUpToken`：
         一次性、5 分钟有效、只属于当前用户，交给 `POST /v1/auth/recovery/regenerate`。
-        不建新会话；会话还是原来那个。断言无效/过期 → `403`。
+        不建新会话；会话还是原来那个。断言无效/过期、或签名凭证是本次登录后新登记的 → `403`。
       operationId: finishStepUpPasskey
       security: [{ session: [] }]
       responses:
@@ -2123,7 +2128,7 @@ components:
           type: string
           description: 明文 API Key（**仅此一次**，之后不再返回）
         keyId: { type: string, description: 已签发 Key 的 id }
-        name: { type: string, description: 已签发 Key 的名称 }
+        name: { type: string, description: "已签发 Key 的名称（≤64 个字符，按 rune 计；与 deviceName 的字节判据不同）" }
         scopes:
           type: array
           items: { type: string }

@@ -81,8 +81,8 @@ type CreatedEnrollSession struct {
 // 返回的 Secret 仅此一次可见，由调用方传递给新设备。
 func (m *PasskeyEnrollManager) CreateSession(userID, deviceName string) (*CreatedEnrollSession, error) {
 	deviceName = strings.TrimSpace(deviceName)
-	if deviceName == "" || len(deviceName) > deviceNameMaxLen {
-		return nil, fmt.Errorf("%w: deviceName 必须非空且不超过 %d 字节", ErrInvalidParam, deviceNameMaxLen)
+	if deviceName == "" || len(deviceName) > deviceNameMaxBytes {
+		return nil, fmt.Errorf("%w: deviceName 必须非空且不超过 %d 字节", ErrInvalidParam, deviceNameMaxBytes)
 	}
 	if userID == "" {
 		return nil, fmt.Errorf("%w: userID 不能为空", ErrInvalidParam)

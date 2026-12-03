@@ -121,7 +121,7 @@ func TestAC3_CLIAuthSecretNotInLogs(t *testing.T) {
 
 	// 创建 CLI auth 会话（apikey kind）
 	cliMgr := auth.NewCliAuthManager(env.db, 0)
-	created, err := cliMgr.CreateSession("test-cli", []string{"notify:send"})
+	created, err := cliMgr.CreateSession("test-cli", []string{"notify:send"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

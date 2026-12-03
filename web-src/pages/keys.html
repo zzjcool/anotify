@@ -353,7 +353,8 @@
     <div class="page-head">
       <div class="min-w-0">
         <h2 class="page-title">{{t "keys.title"}}</h2>
-        <!-- #385：只留「Agent 用哪条接口上报」这一句；安全提示在下方卡片里，悬停看整句。 -->
+        <!-- #385：副标题在 390 宽下折成多行会把第一行 Key 挤下去，这里只留「Agent 用哪条
+             接口上报」（两行以内）；安全提示本来就在下方「Key 的安全实践」卡里逐条写着（去重，不是丢失），悬停看整句。 -->
         <p class="page-sub" title="{{t "keys.desc_tip"}}">
           {{t "keys.desc_prefix"}}<code class="kx-inline-code">POST /v1/namespaces/{namespace}/events</code>{{t "keys.desc_suffix"}}
         </p>
@@ -573,7 +574,7 @@
             type="text"
             autocomplete="off"
             required
-            maxlength="64"
+            maxlength="128"
             placeholder="{{t "keys.create.name_placeholder"}}"
           />
         </div>
@@ -673,7 +674,8 @@
       let CREATED_IN_MODAL = false;
       let LAST_FOCUS = null; // 弹层关闭后焦点归还到这个元素
       let FETCH_ERROR = null; // 最近一次请求失败的原因（渲染错误态用，不伪造数据）
-      /* #377/#585：首屏只拉一页，搜索只过滤已加载的页；q/pages 写进 URL。 */
+      /* #377：首屏只拉一页，搜索只过滤已加载的页，加载更多翻下一页 —— DOM 不随总条数增长。
+         #585：`q` / `pages` 写进 URL，返回/后退/刷新/分享都看到同一份筛选与已加载深度。 */
       const KEYS_PAGE = 20;
       const listState = window.Anotify.listState({
         page: "keys.html",
@@ -1100,6 +1102,17 @@
             "keys.error.name_required",
             "给这个 Key 起个名字，方便以后吊销它",
           );
+          errEl.classList.remove("hidden");
+          if (nameEl) nameEl.focus({ preventScroll: true });
+          return;
+        }
+        // #598 review：maxlength 按 UTF-16 码元计、服务端按 rune 计 —— 这里同用码点数判据。
+        const nameLen = [...name].length;
+        if (nameLen > 64) {
+          errEl.textContent = t(
+            "keys.error.name_too_long",
+            "名字最多 64 个字符（当前 {n} 个）",
+          ).replace("{n}", String(nameLen));
           errEl.classList.remove("hidden");
           if (nameEl) nameEl.focus({ preventScroll: true });
           return;

@@ -914,6 +914,9 @@ func (h *authHandler) recoveryRegenerate(w http.ResponseWriter, r *http.Request)
 		writeInternal(w, err)
 		return
 	}
+	// 复核材料必须是本会话之前就已存在的因子：会话里新设的密码 / 新登记的 Passkey
+	// 只能证明「发请求的人握着这个会话」，不能证明他是机主（#598⑤ review）。
+	sessionStart := auth.SessionStartFromContext(r.Context())
 	if st.HasPassword {
 		if rateLimited(w, h.rl.stepUpPasswordIP, clientIP(r)) {
 			return
@@ -921,7 +924,7 @@ func (h *authHandler) recoveryRegenerate(w http.ResponseWriter, r *http.Request)
 		if rateLimited(w, h.rl.stepUpPasswordUser, uid) {
 			return
 		}
-		if err := h.svc.VerifyPasswordForStepUp(uid, req.CurrentPassword); err != nil {
+		if err := h.svc.VerifyPasswordForStepUp(uid, req.CurrentPassword, sessionStart); err != nil {
 			slog.Warn("recovery regenerate step-up rejected",
 				"event", "auth.recovery.regenerate.stepup_rejected",
 				"method", "password",
@@ -981,6 +984,7 @@ func (h *authHandler) stepUpOptions(w http.ResponseWriter, r *http.Request) {
 }
 
 // stepUpAssertion POST /v1/auth/stepup/passkey —— 需登录；校验 assertion，回一次性凭证。
+// 断言必须来自本会话之前就登记过的 Passkey（#598⑤ review），否则 403。
 func (h *authHandler) stepUpAssertion(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
@@ -991,7 +995,7 @@ func (h *authHandler) stepUpAssertion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "未登录")
 		return
 	}
-	token, err := h.svc.FinishStepUpAssertion(uid, r)
+	token, err := h.svc.FinishStepUpAssertion(uid, r, auth.SessionStartFromContext(r.Context()))
 	if err != nil {
 		slog.Warn("stepup assertion rejected",
 			"event", "auth.stepup.assertion_rejected",

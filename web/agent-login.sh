@@ -1,7 +1,8 @@
 #!/bin/sh
 # anotify · CLI 设备授权登录脚本
 #
-# 用途：为 Agent/插件申请 Anotify 上报凭证（API Key）；明文不打印、不进对话上下文。
+# 用途：在本机为 Agent/插件申请一个 Anotify 上报凭证（API Key），全程
+#       Key 明文不打印到终端、不进入对话上下文。
 #
 # 用法：
 #   ANOTIFY_BASE_URL=https://push.example.com sh web/agent-login.sh
@@ -25,7 +26,8 @@ set -eu
 # 工具函数
 # ----------------------------------------------------------------------------
 
-# json_str 从 JSON 文本里提取 "key":"value" 的 value（首处匹配；只用于本脚本已知的扁平响应体）。
+# json_str 从 JSON 文本里提取 "key":"value" 的 value（首处匹配）。
+# 仅用于本脚本已知的简单扁平响应体（apiKey/server/deviceName 等不含双引号的值）。
 json_str() {
 	_key="$1"
 	printf '%s' "$2" \
@@ -93,10 +95,11 @@ detect_device_name() {
 		printf '%s\n' "$_candidate"
 		return 0
 	done
-	_os="$(uname -s 2>/dev/null)"
+	# `|| :`：set -e 下命令替换失败会直接终止脚本（赋值失败无任何输出），兜底就永远到不了。
+	_os="$(uname -s 2>/dev/null)" || :
 	[ -n "$_os" ] || _os="unknown-os"
 	_user="${USER:-${LOGNAME:-}}"
-	[ -n "$_user" ] || _user="$(id -un 2>/dev/null)"
+	[ -n "$_user" ] || _user="$(id -un 2>/dev/null)" || :
 	[ -n "$_user" ] || _user="unknown-user"
 	printf '%s · %s\n' "$_os" "$_user"
 }

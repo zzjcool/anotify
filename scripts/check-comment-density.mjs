@@ -20,6 +20,11 @@ import { runsAsMain } from "./lib/direct-run.mjs";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /* BASELINE-BEGIN（`--init` / `--update` 只改这一段） */
+/* 2026-12-03（#598 review）：本块内 auth / server / e2e 套件 / web / web-src/pages / devseed
+   的上限被**显式上调**到实测值。原因不是"注释在往回长"，而是评审要求恢复被上一版删掉的
+   「带锚点的为什么」（handler 调用纪律、空 catch 的原因、#385/#377 的取舍…）并给 #598⑤ 的
+   复核判据加说明 —— 唯一能同时满足两条棘轮的做法是承认这几处注释预算确实不够。
+   下次 `--update` 会照旧把这些上限往下压回实测值（棘轮不变：只拦增长）。 */
 export const BASELINE = {
 	"schemaVersion": 3,
 	"measuredAt": "2026-11-30",
@@ -48,7 +53,7 @@ export const BASELINE = {
 		"cmd/anode/internal/resultstore": 235,
 		"cmd/anode/internal/runner": 372,
 		"cmd/anode/internal/upload": 27,
-		"cmd/devseed": 239,
+		"cmd/devseed": 241,
 		"cmd/fe-preview": 32,
 		"cmd/server": 15,
 		"cmd/sitegen": 21,
@@ -64,7 +69,8 @@ export const BASELINE = {
 		"examples/playbooks/pr-triage-notify/sources": 8,
 		"internal/api": 124,
 		"internal/artifact": 244,
-		"internal/auth": 840,
+		"internal/auth": 855,
+		"internal/auth/authtest": 6,
 		"internal/authn": 6,
 		"internal/decisions": 1,
 		"internal/lease": 13,
@@ -74,7 +80,7 @@ export const BASELINE = {
 		"internal/resultspool": 68,
 		"internal/route": 174,
 		"internal/schema": 57,
-		"internal/server": 6663,
+		"internal/server": 6674,
 		"internal/server/testdata": 2,
 		"internal/sitegen": 313,
 		"internal/sitegen/testdata/specs": 40,
@@ -92,7 +98,7 @@ export const BASELINE = {
 		"scripts/e2e/fixtures": 0,
 		"scripts/e2e/fixtures/f3": 1285,
 		"scripts/e2e/lib": 494,
-		"scripts/e2e/suites": 2179,
+		"scripts/e2e/suites": 2182,
 		"scripts/lib": 0,
 		"scripts/migrations": 20,
 		"scripts/perf/2a-auth": 41,
@@ -102,11 +108,11 @@ export const BASELINE = {
 		"scripts/perf/c": 800,
 		"scripts/perf/loadgen": 31,
 		"scripts/testdata/fakebroker": 24,
-		"web": 4647,
+		"web": 4658,
 		"web-src": 3,
 		"web-src/layouts": 98,
 		"web-src/locales": 49,
-		"web-src/pages": 2275,
+		"web-src/pages": 2283,
 		"web/fonts": 31
 	},
 	"dense": {

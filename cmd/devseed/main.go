@@ -38,6 +38,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
@@ -100,12 +101,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	sm := auth.NewSessionManager(db, 0, false)
-	sess, err := sm.Create(uid, "devseed · CLI")
-	if err != nil {
-		log.Fatal(err)
-	}
-
+	// 密码先落库、会话后建（顺序反了就没法重签恢复码）：复核要求「密码早于会话」（#598⑤）。
 	if *password != "" {
 		svc, err := auth.NewService(db, auth.Config{
 			RPDisplayName: "Anotify DevSeed",
@@ -115,10 +111,21 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		if _, err := svc.SetPassword(uid, "", *password); err != nil {
+		st, err := svc.SetPassword(uid, "", *password)
+		if err != nil {
 			log.Fatal(err)
 		}
+		// 两列都是秒精度，判据是 >=：等过这一秒再建会话，否则种子库会被判成「本会话内刚设」。
+		for time.Now().Unix() <= st.UpdatedAt {
+			time.Sleep(20 * time.Millisecond)
+		}
 		fmt.Printf("PASSWORD=%s\n", *password)
+	}
+
+	sm := auth.NewSessionManager(db, 0, false)
+	sess, err := sm.Create(uid, "devseed · CLI")
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	fmt.Printf("UID=%s\n", uid)

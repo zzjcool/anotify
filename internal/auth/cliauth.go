@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"time"
 
@@ -18,11 +19,15 @@ import (
 
 // CLI 授权会话相关常量。
 const (
-	cliAuthTTL       = 10 * time.Minute // 会话有效期
-	userCodeLen      = 8                // 短码长度
-	userCodeCharset  = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-	secretRandomLen  = 32 // secret 原始字节数
-	deviceNameMaxLen = 64 // 设备名最大长度（字节；CLI 脚本按字节截断，见 web/agent-login.sh）
+	cliAuthTTL      = 10 * time.Minute // 会话有效期
+	userCodeLen     = 8                // 短码长度
+	userCodeCharset = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+	secretRandomLen = 32 // secret 原始字节数
+	// deviceNameMaxBytes 是设备名上限（**字节**）：CLI 脚本按字节截断（web/agent-login.sh）。
+	// 不要与 Key 名称的 keyNameMaxRunes（rune 数，见 apikey.go）混用。
+	deviceNameMaxBytes = 64
+	// requestIPMaxBytes 是来源 IP 的落库上限：X-Forwarded-For 由客户端控制，不设限就是让对方塞任意长串。
+	requestIPMaxBytes = 64
 )
 
 // ErrInvalidParam 参数校验错误（建会话/批准时输入不合法）。
@@ -79,12 +84,12 @@ func (m *CliAuthManager) SetCodeGenerator(f func() (string, error)) {
 }
 
 // CreateSession 建一条 awaiting-approval 授权会话：deviceName 非空且 ≤64 字节（判据是 len()），
-// scopes 非空且全部合法，返回的 Secret 仅此一次可见。requestIP 可选：调用方有真实连接来源时
-// 传 clientIP（#598 授权页要展示「哪台机器发起的」），测试等无连接上下文时省略。
-func (m *CliAuthManager) CreateSession(deviceName string, scopes []string, requestIP ...string) (*CreatedCliAuthSession, error) {
+// scopes 非空且全部合法，返回的 Secret 仅此一次可见。requestIP 是调用方看到的来源 IP
+// （#598 授权页要展示「哪台机器发起的」），无连接上下文时传空串；不像 IP 的一律存空串。
+func (m *CliAuthManager) CreateSession(deviceName string, scopes []string, requestIP string) (*CreatedCliAuthSession, error) {
 	deviceName = strings.TrimSpace(deviceName)
-	if deviceName == "" || len(deviceName) > deviceNameMaxLen {
-		return nil, fmt.Errorf("%w: deviceName 必须非空且不超过 %d 字节", ErrInvalidParam, deviceNameMaxLen)
+	if deviceName == "" || len(deviceName) > deviceNameMaxBytes {
+		return nil, fmt.Errorf("%w: deviceName 必须非空且不超过 %d 字节", ErrInvalidParam, deviceNameMaxBytes)
 	}
 	if err := validateScopes(scopes); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidParam, err.Error())
@@ -93,10 +98,7 @@ func (m *CliAuthManager) CreateSession(deviceName string, scopes []string, reque
 	now := m.timeNow()
 	nowUnix := now.Unix()
 	expiresAt := nowUnix + int64(m.ttl.Seconds())
-	optIP := ""
-	if len(requestIP) > 0 {
-		optIP = strings.TrimSpace(requestIP[0])
-	}
+	optIP := normalizeRequestIP(requestIP)
 
 	// 生成 secret（明文只返回，库中存 sha256 hex）。
 	secret, secretHash, err := generateSecret()
@@ -150,6 +152,23 @@ func (m *CliAuthManager) CreateSession(deviceName string, scopes []string, reque
 		ExpiresAt:    expiresAt,
 		PollInterval: 2,
 	}, nil
+}
+
+// normalizeRequestIP 只留下「能解析成 IP」的来源（允许端口/方括号），其余一律空串 ——
+// X-Forwarded-For 第一段完全由调用方控制，原样落库就是让客户端决定授权页显示什么（#598 review）。
+func normalizeRequestIP(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	}
+	raw = strings.TrimSuffix(strings.TrimPrefix(raw, "["), "]")
+	if len(raw) > requestIPMaxBytes || net.ParseIP(raw) == nil {
+		return ""
+	}
+	return raw
 }
 
 // GetByID 按 sessionId 查会话。读取时执行惰性过期迁移。

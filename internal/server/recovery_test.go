@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
+
 	"github.com/zzjcool/anotify/internal/auth"
+	"github.com/zzjcool/anotify/internal/auth/authtest"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -22,6 +25,8 @@ type recoveryTestEnv struct {
 	cookie   *http.Cookie
 	rl       *rateLimiters
 	password string
+	// sessionStart 是 fixture 会话的创建时间（复核判据的另一半）。
+	sessionStart int64
 }
 
 func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
@@ -55,6 +60,14 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 	if _, err := svc.SetPassword(uid, "", reauthPassword); err != nil {
 		t.Fatalf("set password: %v", err)
 	}
+	// 复核判据是「密码早于会话」，两列都是秒精度：回填到 1 小时前，测试才不赌墙钟秒边界。
+	pwRec, err := db.GetUserPassword(uid)
+	if err != nil {
+		t.Fatalf("get password: %v", err)
+	}
+	if err := db.SetUserPassword(uid, pwRec.Hash, store.Now()-3600); err != nil {
+		t.Fatalf("backdate password: %v", err)
+	}
 
 	lims := newRateLimiters(Config{})
 	authH := &authHandler{svc: svc, db: db, rl: lims}
@@ -67,12 +80,16 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 	mux.Handle("/v1/auth/recovery/status", noStore(sessMW(http.HandlerFunc(authH.recoveryStatus))))
 	mux.Handle("/v1/auth/stepup/passkey/options", noStore(sessMW(http.HandlerFunc(authH.stepUpOptions))))
 	mux.Handle("/v1/auth/stepup/passkey", noStore(sessMW(http.HandlerFunc(authH.stepUpAssertion))))
+	// 密码端点必须带会话中间件：兜底 catch-all 是给匿名端点用的，不带 sessMW（#598⑤ 的
+	// 复现链要的正是「会话 Cookie + 设密码」这条真实路径）。
+	mux.Handle("/v1/auth/password", noStore(sessMW(http.HandlerFunc(authH.password))))
 	mux.Handle("/v1/auth/", noStore(http.HandlerFunc(authH.ServeHTTP)))
 
 	return &recoveryTestEnv{
 		mux: mux, db: db, svc: svc, userID: uid, username: "recuser", rl: lims,
-		cookie:   &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
-		password: reauthPassword,
+		cookie:       &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
+		password:     reauthPassword,
+		sessionStart: sess.CreatedAt,
 	}
 }
 
@@ -314,5 +331,127 @@ func TestRecoveryRegenerate_NoPasswordRequiresStepUpToken(t *testing.T) {
 	}
 	if _, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil {
 		t.Fatalf("count: %v", err)
+	}
+}
+
+// passkeyStepUpToken 走一遍 HTTP 复核管线并返回凭证与状态码。
+func passkeyStepUpToken(t *testing.T, env *recoveryTestEnv, authn *authtest.Authenticator) (string, int) {
+	t.Helper()
+	rr := recReq(t, env, "POST", "/v1/auth/stepup/passkey/options", nil, true)
+	if rr.Code != 200 {
+		return "", rr.Code
+	}
+	var assertion protocol.CredentialAssertion
+	if err := json.Unmarshal(rr.Body.Bytes(), &assertion); err != nil {
+		t.Fatalf("decode assertion options: %v", err)
+	}
+	body, err := authn.Assertion(&assertion)
+	if err != nil {
+		t.Fatalf("sign assertion: %v", err)
+	}
+	req := httptest.NewRequest("POST", "/v1/auth/stepup/passkey", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(env.cookie)
+	rec := httptest.NewRecorder()
+	env.mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		return "", rec.Code
+	}
+	var out struct {
+		StepUpToken string `json:"stepUpToken"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode step-up result: %v", err)
+	}
+	return out.StepUpToken, rec.Code
+}
+
+// TestStepUpPasskey_HTTP_PipelineAllowsRegenerate 是 #598⑤ 的成功路径（review 第 3 条）：
+// options → 签名 → stepUpToken → 重签 200，坏掉时只表现为「无密码账户永远无法重签」。
+func TestStepUpPasskey_HTTP_PipelineAllowsRegenerate(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(env.userID, "test-passkey", env.sessionStart-60)
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := env.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+
+	token, code := passkeyStepUpToken(t, env, authn)
+	if code != 200 || token == "" {
+		t.Fatalf("Passkey 复核应换到一次性凭证: code=%d token=%q", code, token)
+	}
+	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"stepUpToken": token}, true)
+	if rr.Code != 200 {
+		t.Fatalf("带合法 stepUpToken 的重签应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	var regen map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &regen); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if codes, ok := regen["recoveryCodes"].([]any); !ok || len(codes) == 0 {
+		t.Fatalf("missing recoveryCodes: %v", regen)
+	}
+	// 一次性：同一张凭证再用一次 → 403。
+	if rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"stepUpToken": token}, true); rr.Code != 403 {
+		t.Fatalf("stepUpToken 第二次使用应 403, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+// TestStepUpPasskey_HTTP_RejectsCredentialRegisteredInThisSession：本会话里加的 Passkey 不算复核材料。
+func TestStepUpPasskey_HTTP_RejectsCredentialRegisteredInThisSession(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(env.userID, "attacker-passkey", store.Now())
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := env.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+	if _, code := passkeyStepUpToken(t, env, authn); code != 403 {
+		t.Fatalf("本会话内登记的 Passkey 不能换复核凭证, got %d", code)
+	}
+	if rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", nil, true); rr.Code != 403 {
+		t.Fatalf("重签应 403, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+// TestRecoveryRegenerate_RejectsPasswordSetInThisSession 复现 review 第 1 条：
+// Cookie → 设密码 → 拿它过复核 → 重签，必须 403 且不作废任何恢复码。
+func TestRecoveryRegenerate_RejectsPasswordSetInThisSession(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	const fresh = "test-only-not-secret"
+	rr := recReq(t, env, "POST", "/v1/auth/password", map[string]string{"newPassword": fresh}, true)
+	if rr.Code != 200 {
+		t.Fatalf("首次设置密码应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	before, err := env.db.CountUnusedRecoveryCodes(env.userID)
+	if err != nil {
+		t.Fatalf("count codes: %v", err)
+	}
+	rr = recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": fresh}, true)
+	if rr.Code != 403 {
+		t.Fatalf("本会话内设置的密码不能当复核材料, got %d %s", rr.Code, rr.Body.String())
+	}
+	if after, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil || after != before {
+		t.Fatalf("被拒的重签不得作废旧码: before=%d after=%d err=%v", before, after, err)
 	}
 }

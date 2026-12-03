@@ -463,7 +463,7 @@ func TestEnrollE2E_ApiKeyKindGuardFull(t *testing.T) {
 
 	// 创建 apikey-kind 会话
 	cliMgr := auth.NewCliAuthManager(env.db, 0)
-	created, err := cliMgr.CreateSession("test-device", []string{"notify:send"})
+	created, err := cliMgr.CreateSession("test-device", []string{"notify:send"}, "")
 	if err != nil {
 		t.Fatalf("create cli-auth session: %v", err)
 	}
@@ -850,7 +850,7 @@ func TestEnrollE2E_CliAuthZeroRegression(t *testing.T) {
 	cliMgr := auth.NewCliAuthManager(env.db, 0)
 
 	// 建 apikey 会话
-	created, err := cliMgr.CreateSession("test", []string{"notify:send"})
+	created, err := cliMgr.CreateSession("test", []string{"notify:send"}, "")
 	if err != nil {
 		t.Fatalf("create cli-auth session: %v", err)
 	}

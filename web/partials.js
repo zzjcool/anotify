@@ -407,6 +407,7 @@
 			try {
 				localStorage.setItem(THEME_KEY, m);
 			} catch (e) {
+				/* 写不进去就退化成“本次会话有效”，不影响渲染 */
 			}
 		}
 		paintThemeToggle(m);
@@ -534,6 +535,7 @@
 		try {
 			localStorage.setItem(LANG_HINT_KEY, JSON.stringify(state));
 		} catch (_) {
+			/* 写不进去：本次照常，只是下次还会提示 */
 		}
 	}
 	function rememberDismissedLang(code) {
@@ -1592,6 +1594,7 @@
 			),
 		);
 
+		/* ----- 顶栏 ----- */
 		const overlay = el("div", {
 			id: "sidebar-overlay",
 			class: "sidebar-overlay fixed inset-0 z-30 hidden lg:hidden",
@@ -1903,6 +1906,7 @@
 			),
 		);
 
+		/* ----- 重组 DOM ----- */
 		const footer = el("footer", {
 			class: "app-footer",
 			text: t(
@@ -2025,6 +2029,7 @@
 			if (a) closeSidebar(false);
 		});
 
+		/* 滚动渐入 */
 		const io = new IntersectionObserver(
 			(entries) =>
 				entries.forEach(
@@ -2785,6 +2790,7 @@
 					return;
 				}
 			} catch (e) {
+				/* 落到 fail */
 			}
 			fail();
 		});
@@ -4538,7 +4544,8 @@
 		const foot = el("div", { class: "modal-foot" }, cancel, ok);
 		const panel = el("div", { class: "modal-panel" }, head, body, foot);
 		backdrop.append(panel);
-		/* 必须真的挂进文档：openModal 只切 .hidden/.flex，不负责挂载 */
+		/* 必须真的挂进文档：openModal 只切 .hidden/.flex，不负责挂载。
+		 * （少了这一行弹层永远不可见 —— e2e 只能等到 5s 超时。） */
 		document.body.append(backdrop);
 
 		const settle = (value) => {
@@ -4665,7 +4672,18 @@
 			type: "text",
 			autocomplete: "off",
 		});
-		const field = el("div", { class: "field" }, label, input);
+		/* 多行模式（#598 review）：单行 <input> 会按 value sanitization 丢掉 CR/LF，
+		   「复制全部」的多枚码会黏成一串。两个元素共用同一个 id，按模式切换。 */
+		const textarea = el("textarea", {
+			class: "input hidden",
+			autocomplete: "off",
+			rows: "8",
+			spellcheck: "false",
+		});
+		textarea.style.height = "180px";
+		textarea.style.resize = "vertical";
+		textarea.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, monospace";
+		const field = el("div", { class: "field" }, label, input, textarea);
 		const body = el("div", { class: "modal-body" }, bodyText, field);
 		const cancel = el("button", {
 			type: "button",
@@ -4684,15 +4702,17 @@
 		backdrop.append(panel);
 		document.body.append(backdrop);
 
+		const activeField = () => (INPUT_MULTILINE ? textarea : input);
 		const settle = (value) => {
 			if (!INPUT_SETTLE) return;
 			const resolve = INPUT_SETTLE;
 			INPUT_SETTLE = null;
 			input.value = "";
+			textarea.value = "";
 			closeModal(backdrop);
 			resolve(value);
 		};
-		const submit = () => settle(input.value);
+		const submit = () => settle(activeField().value);
 		cancel.addEventListener("click", () => settle(null));
 		headClose.addEventListener("click", () => settle(null));
 		ok.addEventListener("click", submit);
@@ -4710,12 +4730,23 @@
 			settle(null);
 		});
 
-		INPUT_DIALOG = { backdrop, title, bodyText, label, field, input, cancel, ok };
+		INPUT_DIALOG = {
+			backdrop,
+			title,
+			bodyText,
+			label,
+			field,
+			input,
+			textarea,
+			cancel,
+			ok,
+		};
 		return INPUT_DIALOG;
 	}
 
 	/* promptInput(opts) → Promise<string|null>：opts = {title, body, label, value,
-	   placeholder, type, confirmLabel, cancelLabel}；null 表示取消（含 Esc / 点背景）。 */
+	   placeholder, type, confirmLabel, cancelLabel, multiline}；null 表示取消（含 Esc / 点背景）。 */
+	let INPUT_MULTILINE = false;
 	function promptInput(opts) {
 		const o = opts && typeof opts === "object" ? opts : {};
 		const dlg = inputDialog();
@@ -4731,15 +4762,24 @@
 			dlg.bodyText.classList.toggle("hidden", !o.body);
 			dlg.label.textContent = o.label || "";
 			dlg.label.classList.toggle("hidden", !o.label);
-			dlg.input.value = typeof o.value === "string" ? o.value : "";
+			INPUT_MULTILINE = !!o.multiline;
+			const active = INPUT_MULTILINE ? dlg.textarea : dlg.input;
+			const idle = INPUT_MULTILINE ? dlg.input : dlg.textarea;
+			dlg.input.classList.toggle("hidden", INPUT_MULTILINE);
+			dlg.textarea.classList.toggle("hidden", !INPUT_MULTILINE);
+			dlg.input.id = INPUT_MULTILINE ? "" : "anotify-input-field";
+			dlg.textarea.id = INPUT_MULTILINE ? "anotify-input-field" : "";
+			dlg.label.setAttribute("for", "anotify-input-field");
+			active.value = typeof o.value === "string" ? o.value : "";
+			idle.value = "";
 			dlg.input.type = o.type === "password" ? "password" : "text";
-			dlg.input.placeholder = o.placeholder || "";
+			active.placeholder = o.placeholder || "";
 			dlg.ok.textContent = o.confirmLabel || t("common.dialog.confirm", "确认");
 			dlg.cancel.textContent = o.cancelLabel || t("common.dialog.cancel", "取消");
 			openModal(dlg.backdrop);
 			try {
-				dlg.input.focus({ preventScroll: true });
-				dlg.input.select();
+				active.focus({ preventScroll: true });
+				active.select();
 			} catch (e) {
 				/* 无 focus 环境忽略 */
 			}

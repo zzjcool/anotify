@@ -20,6 +20,11 @@ import (
 // 提示语是给用户看的动作指引，不含任何凭据细节。
 var ErrStepUpRequired = errors.New("auth: 需要重新验证身份")
 
+// ErrStepUpFreshCredential 是「你用的这个凭据是本次登录之后才设的」：它只能证明动作发起人
+// 手上握着这个会话，不能证明他是机主 —— 偷到 Cookie 的人可以先设一把密码/加一枚自己的
+// Passkey，再拿它过复核（#598⑤ review）。
+var ErrStepUpFreshCredential = errors.New("auth: 这个凭据是本次登录后新设的，请退出后重新登录再试")
+
 const (
 	stepUpTTL  = 5 * time.Minute
 	maxStepUps = 4096
@@ -99,7 +104,13 @@ func (s *stepUpStore) consume(userID, plaintext string) error {
 
 // VerifyPasswordForStepUp 只回答「当前密码对不对」，既不签发会话也不改任何状态（#598⑤：
 // 重签恢复码前的一次性校验，与「修改密码需要当前密码」同一口径）。
-func (s *Service) VerifyPasswordForStepUp(userID, password string) error {
+//
+// sessionStart 是当前会话的创建时间（Unix 秒）：密码必须**早于**它才算复核材料。
+// 会话里新设的密码同样能通过 verifyKey，但那正是攻击者自己刚造出来的东西。
+func (s *Service) VerifyPasswordForStepUp(userID, password string, sessionStart int64) error {
+	if sessionStart <= 0 {
+		return ErrStepUpRequired
+	}
 	rec, err := s.db.GetUserPassword(userID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -113,6 +124,14 @@ func (s *Service) VerifyPasswordForStepUp(userID, password string) error {
 	ok, verr := verifyKey(password, rec.Hash)
 	if verr != nil || !ok {
 		return errCurrentPasswordWrong
+	}
+	if rec.UpdatedAt >= sessionStart {
+		slog.Warn("step-up rejected: password newer than session",
+			"event", "auth.stepup.fresh_credential",
+			"kind", "password",
+			"user_id", userID,
+		)
+		return ErrStepUpFreshCredential
 	}
 	return nil
 }
@@ -147,7 +166,11 @@ func (s *Service) BeginStepUpAssertion(userID string) (*protocol.CredentialAsser
 }
 
 // FinishStepUpAssertion 校验断言并签一张一次性凭证。不建会话：原来那个会话继续用。
-func (s *Service) FinishStepUpAssertion(userID string, r *http.Request) (string, error) {
+// sessionStart 的含义同 VerifyPasswordForStepUp：本会话里新登记的 Passkey 不算复核材料。
+func (s *Service) FinishStepUpAssertion(userID string, r *http.Request, sessionStart int64) (string, error) {
+	if sessionStart <= 0 {
+		return "", ErrStepUpRequired
+	}
 	user, err := s.db.GetUserByID(userID)
 	if err != nil {
 		return "", ErrStepUpRequired
@@ -170,6 +193,24 @@ func (s *Service) FinishStepUpAssertion(userID string, r *http.Request) (string,
 		return "", ErrStepUpRequired
 	}
 	_ = s.db.UpdatePasskeySignCount(encodeCredID(cred.ID), int64(cred.Authenticator.SignCount), store.Now())
+	// #598⑤ review：断言由哪枚凭证签的，就以那枚凭证的登记时间判断新鲜度。
+	row, err := s.db.GetPasskeyByID(encodeCredID(cred.ID))
+	if err != nil {
+		slog.Warn("webauthn: step-up credential lookup failed",
+			"event", "auth.stepup.assertion_failed",
+			"user_id", userID,
+			"error", err.Error(),
+		)
+		return "", ErrStepUpRequired
+	}
+	if row.CreatedAt >= sessionStart {
+		slog.Warn("step-up rejected: passkey newer than session",
+			"event", "auth.stepup.fresh_credential",
+			"kind", "passkey",
+			"user_id", userID,
+		)
+		return "", ErrStepUpFreshCredential
+	}
 	token, err := s.stepUps.mint(userID)
 	if err != nil {
 		return "", fmt.Errorf("auth: 签发一次性凭证失败: %w", err)
