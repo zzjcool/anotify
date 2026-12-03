@@ -122,3 +122,67 @@ func TestRelatedRerunTracesFollowsScatteredHistory(t *testing.T) {
 		t.Fatalf("未知命名空间 err = %v, want nil + 空列表", err)
 	}
 }
+
+func TestRerunAttemptIndexesFork(t *testing.T) {
+	ctx := context.Background()
+	db, _ := newTestDBFile(t)
+	ns, _ := newTestNS(t, db)
+	capID := seedRerunCapability(t, db, ns, "pr-check", 1, "sha256:fork-v1")
+
+	base := Now()
+	first := seedChainTask(t, db, ns, capID, "trace_fork", "", base)
+	second := seedChainTask(t, db, ns, capID, "trace_fork", first.ID, base+1)
+	fork := seedChainTask(t, db, ns, capID, "trace_fork", first.ID, base+2)
+	third := seedChainTask(t, db, ns, capID, "trace_fork", second.ID, base+3)
+
+	got, err := db.RerunAttemptIndexes(ctx, ns, []string{first.ID, second.ID, fork.ID, third.ID})
+	if err != nil {
+		t.Fatalf("rerun attempt indexes: %v", err)
+	}
+	want := map[string]int{first.ID: 1, second.ID: 2, fork.ID: 2, third.ID: 3}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("分叉序号 = %v, want %v（同父的两条重跑并列第 2 轮）", got, want)
+	}
+}
+
+func TestRerunAttemptIndexesAfterAncestorReclaim(t *testing.T) {
+	ctx := context.Background()
+	db, _ := newTestDBFile(t)
+	ns, _ := newTestNS(t, db)
+	capID := seedRerunCapability(t, db, ns, "pr-check", 1, "sha256:reclaim-v1")
+
+	base := Now()
+	first := seedChainTask(t, db, ns, capID, "trace_reclaim", "", base)
+	second := seedChainTask(t, db, ns, capID, "trace_reclaim", first.ID, base+1)
+	third := seedChainTask(t, db, ns, capID, "trace_reclaim", second.ID, base+2)
+	fourth := seedChainTask(t, db, ns, capID, "trace_reclaim", third.ID, base+3)
+
+	indexes := func(ids ...string) map[string]int {
+		t.Helper()
+		got, err := db.RerunAttemptIndexes(ctx, ns, ids)
+		if err != nil {
+			t.Fatalf("rerun attempt indexes: %v", err)
+		}
+		return got
+	}
+
+	mustExec(t, db, `DELETE FROM tasks WHERE id = ?`, second.ID)
+	got := indexes(first.ID, third.ID, fourth.ID)
+	want := map[string]int{first.ID: 1, third.ID: 1, fourth.ID: 2}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("中间行回收后序号 = %v, want %v（悬空边不计入）", got, want)
+	}
+
+	mustExec(t, db, `DELETE FROM tasks WHERE id = ?`, first.ID)
+	got = indexes(third.ID, fourth.ID)
+	want = map[string]int{third.ID: 1, fourth.ID: 2}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("根回收后序号 = %v, want %v", got, want)
+	}
+
+	mustExec(t, db, `DELETE FROM tasks WHERE id = ?`, third.ID)
+	got = indexes(fourth.ID)
+	if got[fourth.ID] != 1 {
+		t.Fatalf("孤立尾行序号 = %d, want 1", got[fourth.ID])
+	}
+}

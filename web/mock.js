@@ -2029,6 +2029,7 @@
 			nodeName: row.nodeName || null,
 			instanceId: row.instanceId == null ? null : row.instanceId,
 			attempt: row.attempt == null ? 1 : row.attempt,
+			attemptIndex: row.attemptIndex == null ? 1 : row.attemptIndex,
 			maxAttempts: row.maxAttempts == null ? 3 : row.maxAttempts,
 			idempotent: taskIdempotent(row),
 			leaseExpiresAt: row.leaseExpiresAt || null,
@@ -2157,7 +2158,30 @@
 			events: events.map((e) => eventResource(e, { ownPruneOnly: true })),
 			tasks: tasks.map(taskResource),
 			pruned: pruned,
+			relatedTraces: relatedTracesOf(uid, ns),
 		};
+	}
+
+	function relatedTracesOf(uid, ns) {
+		const rows = state.tasks.filter((t) => t.ns === ns);
+		const parent = new Map(rows.filter((t) => t.rerunOf).map((t) => [t.name, t.rerunOf]));
+		const byName = new Map(rows.map((t) => [t.name, t]));
+		const visited = new Set(rows.filter((t) => t.traceUID === uid).map((t) => t.name));
+		const queue = [...visited];
+		while (queue.length) {
+			const id = queue.shift();
+			const next = [];
+			if (parent.get(id)) next.push(parent.get(id));
+			for (const [child, up] of parent) if (up === id) next.push(child);
+			for (const n of next) {
+				if (visited.has(n) || !byName.has(n)) continue;
+				visited.add(n);
+				queue.push(n);
+			}
+		}
+		const out = new Set();
+		for (const t of rows) if (visited.has(t.name) && t.traceUID !== uid) out.add(t.traceUID);
+		return [...out].sort();
 	}
 
 	// edges 只读投影：能力边来自 `spec.next`，源入口边来自 `source.spec.targets`。

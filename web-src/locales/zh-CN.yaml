@@ -2143,6 +2143,9 @@ trace:
   legend_bad: "执行失败"
   legend_pruned: "未执行（配置里有、这次没走）"
   graph_legend: "图例"
+  attempt_n: "第 {n} 次尝试"
+  related_title: "相关链路（旧数据）"
+  related_desc: "这些 trace 里也有同一件事的尝试：重跑曾经每次新开一条链路，历史行不迁移。"
   title: 链路
   subtitle: '一条 trace 的全貌：谁触发的、走了哪条路、每个任务多久'
   back: 返回事件流

@@ -811,6 +811,9 @@
 			name: flat.name || meta.name || null,
 			phase: phaseRaw == null ? null : String(phaseRaw).toLowerCase(),
 			attempt: flat.attempt !== undefined ? flat.attempt : st.attempt,
+			attemptIndex:
+				flat.attemptIndex !== undefined ? flat.attemptIndex : st.attemptIndex == null ? 1 : st.attemptIndex,
+			rerunOf: flat.rerunOf !== undefined ? flat.rerunOf : spec.rerunOf || null,
 			parentTaskId:
 				flat.parentTaskId !== undefined ? flat.parentTaskId : spec.parentTaskId || null,
 			parentRef: flat.parentRef !== undefined ? flat.parentRef : spec.parentRef || null,
@@ -880,7 +883,7 @@
 		// id 空间），点击必须能直接命中那一次任务，而不是去能力索引里空找。
 		const byTaskName = new Map(rows.map((tk) => [tk.name, tk]));
 
-		// 状态严重度：节点汇总时取最坏的那个（failed 比 succeeded 更该被看见）
+		// 没有 rerunOf 的并发扇出（同一能力跑几次、彼此无上下游）仍聚合成一个节点、取最坏相位。
 		const SEVERITY = {
 			failed: 5,
 			abandoned: 4,
@@ -913,26 +916,78 @@
 		const capOfTask = new Map(
 			rows.map((tk) => [tk.name, tk.capability && tk.capability.name ? tk.capability.name : ""]),
 		);
+		// #880：重跑链展开成「每个尝试一个节点」（id = 任务名），否则折叠成「最坏相位」，
+		// 最后一次重跑成功也会画成失败；attempt 之间的边就是真实的重跑顺序。
+		const compareAttempts = (a, b) => {
+			const ai = a.attemptIndex == null ? 1 : a.attemptIndex;
+			const bi = b.attemptIndex == null ? 1 : b.attemptIndex;
+			return ai - bi || a.sortAt - b.sortAt || (a.name < b.name ? -1 : 1);
+		};
+		const latestOf = (list) => list.slice().sort(compareAttempts).pop();
+		const attemptGroups = new Map();
+		if (!useTaskIds) {
+			for (const [cap, hits] of byCapability) {
+				if (hits.length < 2) continue;
+				if (!hits.some((tk) => tk.rerunOf || (tk.attemptIndex || 1) > 1)) continue;
+				attemptGroups.set(cap, hits.slice().sort(compareAttempts));
+			}
+		}
+		const nodeIdOf = (tk) => {
+			if (!tk || !tk.capability || !tk.capability.name) return "";
+			return useTaskIds || attemptGroups.has(tk.capability.name) ? tk.name : tk.capability.name;
+		};
+		const attemptLabel = (tk) =>
+			t("trace.attempt_n", "第 {n} 次尝试").replace(
+				"{n}",
+				String(tk.attemptIndex == null ? 1 : tk.attemptIndex),
+			);
+		const attemptBits = (tk) => {
+			const st = tk.phase || "pending";
+			const bits = [attemptLabel(tk), phaseLabel(st, t)];
+			if (tk.startedSec != null && tk.finishedSec != null)
+				bits.push(fmtDur((tk.finishedSec - tk.startedSec) * 1000));
+			if (tk.attempt > 1) bits.push("×" + tk.attempt);
+			return bits;
+		};
+		const attemptNode = (n, tk, roleIcon) => {
+			const st = tk.phase || "pending";
+			const bits = attemptBits(tk);
+			const struct = flowSub(n, t);
+			if (struct) bits.push(struct);
+			return {
+				id: tk.name,
+				label: topoNodeLabel(n),
+				sub: bits.join(" · "),
+				kind: kindForStatus(st),
+				icon: roleIcon,
+				role: n.kind,
+				entry: false,
+				badge: STATUS_COLOR[st] || STATUS_COLOR.pending,
+				accent: st === "failed" ? STATUS_COLOR.failed : null,
+			};
+		};
 		const beats = sortedRows
 			.filter((tk) => tk.capability)
 			.map((tk) => ({
-				cap: useTaskIds ? tk.name : tk.capability.name,
+				cap: nodeIdOf(tk),
 				from: tk.parentTaskId
-					? useTaskIds
-						? tk.parentTaskId
-						: capOfTask.get(tk.parentTaskId) || ""
-					: "",
+					? nodeIdOf(byTaskName.get(tk.parentTaskId))
+					: tk.rerunOf
+						? nodeIdOf(byTaskName.get(tk.rerunOf))
+						: "",
 				// v4 没有出口名：节拍不带 port（渲染层把空串当"不画"）
 				port: "",
-				kind: kindForStatus(tk.phase || "pending"), // 一拍 = 一张卡：条上/HUD 的「任务」数按拍数，不按 worst() 折过的节点数
+				kind: kindForStatus(tk.phase || "pending"), // 一拍 = 一张卡：条上/HUD 的「任务」数按拍数
 			}));
 
 		let nodes;
 		let edges;
+		const nodeTask = new Map();
 
 		if (base && base.nodes && base.nodes.length) {
 			// ------- 有底图：配置拓扑 + 执行染色 -------
-			nodes = base.nodes.map((n) => {
+			nodes = [];
+			for (const n of base.nodes) {
 				// 图标永远表达**结构身份**（pipe / end / unknown），
 				// 颜色和徽章表达**执行状态**。
 				const roleIcon = ICON[n.kind] || ICON.pipe;
@@ -941,7 +996,7 @@
 					// 剪枝：这条分支这次没走。
 					// unknown（引用解析不到）不该说"未执行"：它根本执行不了，
 					// 副标题走 flowSub —— 和源详情页同一条推导。
-					return {
+					nodes.push({
 						id: n.id,
 						label: topoNodeLabel(n),
 						sub: n.unknown
@@ -952,7 +1007,17 @@
 						role: n.kind,
 						entry: n.entry,
 						dead: true,
-					};
+					});
+					continue;
+				}
+				const instances = attemptGroups.get(n.id);
+				if (instances) {
+					for (const tk of instances) {
+						const node = attemptNode(n, tk, roleIcon);
+						nodeTask.set(node.id, tk);
+						nodes.push(node);
+					}
+					continue;
 				}
 				const tk = worst(hits);
 				const st = tk.phase || "pending";
@@ -967,7 +1032,8 @@
 				// 只写执行状态的话，读者分不清"这条链到头了"和"这次刚好没往下走"。
 				const struct = flowSub(n, t);
 				if (struct) bits.push(struct);
-				return {
+				nodeTask.set(n.id, latestOf(hits));
+				nodes.push({
 					id: n.id,
 					label: topoNodeLabel(n),
 					sub: bits.join(" · "),
@@ -977,11 +1043,20 @@
 					entry: n.entry,
 					badge: STATUS_COLOR[st] || STATUS_COLOR.pending,
 					accent: st === "failed" ? STATUS_COLOR.failed : null,
-					_task: tk,
-				};
-			});
+				});
+			}
 
-			// 每条边**实际被走过几次**（纯执行事实：重试/回环会让同一段路走多遍）
+			const nodeById = new Map(nodes.map((node) => [node.id, node]));
+			const expandFrom = (cap) => {
+				const inst = attemptGroups.get(cap);
+				return inst ? inst[inst.length - 1].name : cap;
+			};
+			const expandTo = (cap) => {
+				const inst = attemptGroups.get(cap);
+				return inst ? inst[0].name : cap;
+			};
+
+			// 每条边走几次按**能力对**数：展开成尝试节点后仍要数全（A 的第 2 次尝试派给 B 也算 A→B）。
 			const walkCount = new Map();
 			for (const tk of rows) {
 				if (!tk.parentTaskId || !tk.capability || !tk.capability.name) continue;
@@ -998,15 +1073,16 @@
 			);
 
 			edges = base.edges.map((e) => {
-				const fromNode = nodes.find((n) => n.id === e.from);
-				const toNode = nodes.find((n) => n.id === e.to);
+				const from = expandFrom(e.from);
+				const to = expandTo(e.to);
+				const fromNode = nodeById.get(from);
+				const toNode = nodeById.get(to);
 				const bothAlive = !(fromNode && fromNode.dead) && !(toNode && toNode.dead);
-				const key = e.from + "\u0000" + e.to;
-				const walked = walkCount.get(key) || 0;
-				const isCycle = backEdges.has(key);
+				const walked = walkCount.get(e.from + "\u0000" + e.to) || 0;
+				const isCycle = backEdges.has(e.from + "\u0000" + e.to);
 				return {
-					from: e.from,
-					to: e.to,
+					from,
+					to,
 					// v4 没有出口名要标：port 恒为空串
 					port: "",
 					// **真实**遍历次数（边上标 ×N 用），不掺"这是环所以 +1"的调味
@@ -1017,6 +1093,21 @@
 					muted: !bothAlive || walked === 0 || !!e.muted,
 				};
 			});
+
+			for (const instances of attemptGroups.values()) {
+				for (const tk of instances) {
+					if (!tk.rerunOf || !instances.some((prev) => prev.name === tk.rerunOf)) continue;
+					edges.push({
+						from: tk.rerunOf,
+						to: tk.name,
+						port: "",
+						times: 1,
+						heat: 1,
+						loopback: false,
+						muted: false,
+					});
+				}
+			}
 
 			// ---- 源节点：这条 trace 是谁触发的 ----
 			if (opts.sourceLabel) {
@@ -1050,7 +1141,7 @@
 					if (!isRoot && executedCaps.has(n.id)) continue;
 					edges.push({
 						from: SRC_NODE_ID,
-						to: n.id,
+						to: expandTo(n.id),
 						// v4 没有出口名：入口边一律不带 port
 						port: "",
 						// 没被这次走用的入口要显式画成"未走"（虚线）
@@ -1072,6 +1163,7 @@
 				const bits = [phaseLabel(st, t)];
 				if (dur != null) bits.push(fmtDur(dur));
 				if (tk.attempt > 1) bits.push("×" + tk.attempt);
+				nodeTask.set(tk.name, tk);
 				return {
 					id: tk.name,
 					label: tk.capability
@@ -1083,7 +1175,6 @@
 					icon: STATUS_ICON[st] || ICON.pipe,
 					badge: STATUS_COLOR[st] || STATUS_COLOR.pending,
 					accent: st === "failed" ? STATUS_COLOR.failed : null,
-					_task: tk,
 				};
 			});
 
@@ -1121,27 +1212,15 @@
 				beats: beats,
 				root: opts.sourceLabel ? "__trigger__" : "",
 				t: t,
-				nodes: cut.nodes.map((n) => {
-					const out = Object.assign({}, n);
-					delete out._task;
-					return out;
-				}),
+				nodes: cut.nodes,
 				edges: cut.edges,
 				// 链路图这一页没有标题栏的「全屏」入口，所以需要工具栏版本
 				showFullscreen: !!opts.showFullscreen,
 				onNodeClick: (n) => {
 					if (!opts.onNodeClick) return;
-					// 节点 id 空间随图模式而变：没底图时是任务名，有底图时是能力名。
-					// 回调统一交出**规范化 Task**（字段是 `name`；Task 没有 `id`），
-					// 调用方不该猜当前图的 id 空间。
-					if (useTaskIds) {
-						const task = byTaskName.get(n.id);
-						if (task) opts.onNodeClick(task);
-						return;
-					}
-					// 有底图时节点 id 是能力名，映射回该能力的一次任务
-					const hit = byCapability.get(n.id);
-					if (hit && hit.length) opts.onNodeClick(hit[0]);
+					// 展开的重跑节点 = 那一次任务；聚合节点 = 最新一次。
+					const task = nodeTask.get(n.id);
+					if (task) opts.onNodeClick(task);
 				},
 			},
 			// ✅ 唯一一处 silk：**只有 trace 页的链路图**换成 Silk 皮肤。

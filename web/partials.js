@@ -5648,6 +5648,7 @@
 			nodeName: st.nodeName == null ? null : st.nodeName,
 			instanceId: st.instanceId == null ? null : st.instanceId,
 			attempt: st.attempt == null ? null : st.attempt,
+			attemptIndex: st.attemptIndex == null ? 1 : st.attemptIndex,
 			maxAttempts: st.maxAttempts == null ? null : st.maxAttempts,
 			idempotent: st.idempotent === true,
 			leaseExpiresAt: st.leaseExpiresAt == null ? null : st.leaseExpiresAt,

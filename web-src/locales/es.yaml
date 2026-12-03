@@ -2142,6 +2142,9 @@ trace:
   legend_bad: "Fallido"
   legend_pruned: "No ejecutado (configurado pero omitido esta vez)"
   graph_legend: "Leyenda"
+  attempt_n: "Intento {n}"
+  related_title: "Trazas relacionadas (datos antiguos)"
+  related_desc: "Estas trazas también contienen intentos del mismo trabajo: antes cada reejecución abría una traza nueva y esas filas de historial no se migran."
   title: Traza
   subtitle: 'Una traza completa — qué la activó, qué ruta siguió y cuánto tardó cada tarea'
   back: Volver a eventos

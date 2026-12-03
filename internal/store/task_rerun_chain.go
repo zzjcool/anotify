@@ -9,10 +9,15 @@ import (
 
 // RerunAttemptIndexes 返回每个任务在 rerun 链上的序号（1-based：链的原始任务 = 1）。
 //
-// 只沿 rerun_of 上溯。祖先被保留期回收后，链从库里剩下的那一段重新计数——这是「当前事实」
-// 的读数，不编造被删掉的行。链上的行不存在（老库缺行 / 跨命名空间）时该 id 不出现在结果里，
-// 调用方按 1 处理。CTE 按 root（发起上溯的那个任务）分组：同一批里既给原任务又给它的重跑时，
-// 原任务也会作为别人的祖先出现（depth 更大），不分组就会把它的序号算成链长。
+// 只沿 rerun_of 上溯，且只数**库里还在**的行：指向已回收行的边不计入（父行不存在就停），
+// 所以祖先被保留期回收后链从剩下的**连续**一段重新计数（孤立的尾行 = 1，而不是「链长」）。
+// 这是「当前事实」的读数，不编造被删掉的行。链上的行不存在（老库缺行 / 跨命名空间）时
+// 该 id 不出现在结果里，调用方按 1 处理。CTE 按 root（发起上溯的那个任务）分组：同一批里
+// 既给原任务又给它的重跑时，原任务也会作为别人的祖先出现（depth 更大），不分组就会把它的
+// 序号算成链长。
+//
+// 序号**不保证唯一**：同一任务被重跑两次就是分叉，两条都是 2（见
+// TestRerunAttemptIndexesFork）。它回答的是「第几轮」，不是「第几条」。
 func (d *DB) RerunAttemptIndexes(ctx context.Context, namespaceID string, taskIDs []string) (map[string]int, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return nil, ErrNamespaceRequired
@@ -32,6 +37,7 @@ func (d *DB) RerunAttemptIndexes(ctx context.Context, namespaceID string, taskID
 		    UNION
 		    SELECT c.root, t.rerun_of, c.depth + 1
 		      FROM tasks t JOIN chain c ON t.id = c.id
+		      JOIN tasks p ON p.id = t.rerun_of AND p.namespace_id = t.namespace_id
 		     WHERE t.namespace_id = ? AND t.rerun_of <> '' AND c.depth < ?
 		)
 		SELECT root, MAX(depth) FROM chain GROUP BY root`,
@@ -64,6 +70,10 @@ func (d *DB) RerunAttemptIndexes(ctx context.Context, namespaceID string, taskID
 // 重跑；rerun_of 上没有索引，逐层递归扫表更贵），在内存里做双向 BFS；再一次按走到的行
 // 取它们各自的 trace_id（祖先那一侧没有 rerun_of，边表里查不到它的 trace；IN 的条数 =
 // 这条链的长度，不是命名空间的规模）。
+//
+// 边界（#880）：这条查询是 O(命名空间的重跑边数)，每次打开 trace 页跑一次。至今可接受；
+// 当这个命名空间的 rerun 边数让 trace 页出现可感知延迟（经验阈值：边数进入 1e5，或该
+// 查询超过 ~10ms）时，补 (namespace_id, rerun_of) 索引并把边表查询改成按命名空间递归。
 func (d *DB) RelatedRerunTraces(ctx context.Context, namespaceID, traceID string) ([]string, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return nil, ErrNamespaceRequired

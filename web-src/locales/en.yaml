@@ -2142,6 +2142,9 @@ trace:
   legend_bad: "Failed"
   legend_pruned: "Not executed (configured but skipped this time)"
   graph_legend: "Legend"
+  attempt_n: "Attempt {n}"
+  related_title: "Related traces"
+  related_desc: "These traces also hold attempts of the same work: a rerun used to open a new trace each time, and those history rows are not migrated."
   title: Trace
   subtitle: 'One trace end to end — what triggered it, which path it took, how long each task ran'
   back: Back to events

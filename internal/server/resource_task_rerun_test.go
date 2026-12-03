@@ -288,3 +288,36 @@ func mustJSON(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+// list 端点走的是 taskAttemptIndexes 的**批量**路径（一次查库）；这条用例直接打
+// `GET …/tasks?traceId=`，守住 #880 之前只有 get/trace 间接覆盖的分支。
+func TestTaskListCarriesBatchAttemptIndexes(t *testing.T) {
+	env := newTaskResEnv(t)
+	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{"number":99}`, store.TaskFailed)
+	first := trWant(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), "{}"), 200)
+	firstID := trString(t, first, "metadata", "name")
+	second := trWant(t, env.do("POST", env.taskPath(env.ns, firstID, "/rerun"), "{}"), 200)
+	secondID := trString(t, second, "metadata", "name")
+
+	rr := env.do("GET", env.tasksPath()+"?traceId="+traceIDOf(orig)+"&limit=50", nil)
+	doc := trWant(t, rr, 200)
+	if got := trString(t, doc, "kind"); got != "TaskList" {
+		t.Fatalf("kind = %q, want TaskList", got)
+	}
+	items := trArray(t, doc, "items")
+	if len(items) != 3 {
+		t.Fatalf("items = %d, want 3（同一条 trace 的三次尝试）", len(items))
+	}
+	got := map[string]float64{}
+	for _, raw := range items {
+		row := trObject(t, raw.(map[string]any))
+		id := trString(t, row, "metadata", "name")
+		got[id] = trNumber(t, row, "status", "attemptIndex")
+	}
+	want := map[string]float64{orig: 1, firstID: 2, secondID: 3}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("list[].status.attemptIndex = %v, want %v", got, want)
+	}
+}
+
+func traceIDOf(taskID string) string { return "trace_" + taskID }

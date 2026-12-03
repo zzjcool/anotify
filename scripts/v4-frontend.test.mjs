@@ -2475,7 +2475,9 @@ test("mock: edges / deployments 是只读投影（无 port/priority）；trace �
 	const trace = await req("/v1/namespaces/default/traces/trace_mock_t1");
 	assert.equal(trace.status, 200);
 	// TraceView 是读模型：api/events.yaml 明确没有 apiVersion/kind/metadata/traceUID 自述字段。
-	assert.deepEqual(Object.keys(trace.body).sort(), ["events", "pruned", "tasks"]);
+	assert.deepEqual(Object.keys(trace.body).sort(), ["events", "pruned", "relatedTraces", "tasks"]);
+	assert.deepEqual(trace.body.relatedTraces, [], "mock 没有旧数据散开的 trace");
+	assert.ok(trace.body.tasks.every((t) => t.status.attemptIndex === 1), "没有重跑链 → 第 1 轮");
 	assert.ok(trace.body.tasks.length >= 5);
 	assert.ok(trace.body.events.length >= 3);
 	assert.equal(trace.body.pruned[0].reason, "param_schema");
