@@ -674,8 +674,9 @@ components:
       type: object
       description: |
         一条 trace 的全景读模型。**不是**资源、没有 `apiVersion`/`kind`/`metadata`，
-        也不能 apply：它只是三份既有事实的汇编。三个数组恒存在、恒 `[]`。
-      required: [events, tasks, pruned]
+        也不能 apply：它只是既有事实的汇编。`events`/`tasks`/`pruned`/`relatedTraces`
+        四个数组恒存在、恒 `[]`。
+      required: [events, tasks, pruned, relatedTraces]
       properties:
         events:
           type: array
@@ -685,7 +686,10 @@ components:
             $ref: '#/components/schemas/Event'
         tasks:
           type: array
-          description: 该 trace 建出的任务（含未解析派发失败的任务），按建行顺序
+          description: |
+            该 trace 建出的任务（含未解析派发失败的任务），按建行顺序。#880 起重跑继承原
+            trace 的 `traceUID`，所以这里会有同一能力的多次尝试——用 `spec.rerunOf` 与
+            `status.attemptIndex` 区分「第几轮」。
           items:
             $ref: './resource.yaml#/components/schemas/Task'
         pruned:
@@ -695,6 +699,13 @@ components:
             （`downstream_missing` / `task_failed`）不算剪枝，所以不会出现在这里。
           items:
             $ref: '#/components/schemas/Event'
+        relatedTraces:
+          type: array
+          items: {type: string}
+          description: |
+            沿 `spec.rerunOf` 与这条 trace 相连的**其它** trace id（升序去重，不含自己）。
+            新数据（#880 起重跑继承原 trace）这里恒 `[]`；更早的库每次重跑都新开 trace，
+            一条 issue 的历史散在 N 条里——顺着这个数组能把老记录一次看全（历史行不迁移）。
       additionalProperties: false
     # ------------------------------------------------- 聚合读模型（v3 冻结形状）
     Stats:

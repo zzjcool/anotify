@@ -2275,9 +2275,15 @@ paths:
       security: [{session: []}]
       summary: "用相同输入新建一条任务（原任务不变）"
       description: |
-        以原任务钉住的 `capability` + `params` 建一条**新**任务（新 trace、新 taskId，
+        以原任务钉住的 `capability` + `params` 建一条**新**任务（新 taskId，
         `spec.rerunOf` 指向原任务），原任务的任何字段都不变——重跑不是「让同一条任务
         再跑一次」，事件与任务行仍然不可改写。
+
+        **新任务的 `spec.traceUID` 与原任务相同**（#880）：trace 回答的是「这件事一共跑了
+        几轮、每轮结论什么」，重跑是同一件事的下一次尝试，不是一件新事；新开 trace 会让
+        一条 issue 的历史散在 N 条里。往原 trace 里**插入**新任务行不改写任何既有行，
+        事件行仍然一条不动（`spec.rerunOf` 区分「重跑」与「链路的一跳」，
+        `status.attemptIndex` 给出这是链上第几次）。
 
         `params` **不接受入参**（body 里带 `params` 就是 `400 unknown_field`）：webhook 派生的
         参数（`$(payload.number)` 等）在任务页只能看、带不走，所以输入一律由服务端从原任务
@@ -5008,7 +5014,8 @@ components:
           description: |
             这条任务是哪条任务的**重跑**（`POST …/tasks/{taskId}/rerun` 建的行）。
             与 `parentTaskId` 是两件事：后者是业务 emit 的父子关系（路由链的一环），
-            重跑不改链路。null = 不是重跑。
+            重跑不改链路。`rerunOf` 指向**上一次执行**，沿它能上溯整条链；链上的任务
+            共享同一个 `traceUID`（#880）。null = 不是重跑。
         capability:
           oneOf: [{$ref: '#/components/schemas/TaskCapabilityRef'}, {type: 'null'}]
         params:
@@ -5119,8 +5126,8 @@ components:
           pattern: '^[a-f0-9]{64}$'
     TaskStatus:
       type: object
-      description: "全部从 tasks 行派生（S2）。`configRevision`/`namespaceVarsRevision` 是**生效版本**，不是 CAS。"
-      required: [phase, waitingReason, nextAttemptAt, nodeName, attempt, maxAttempts, leaseExpiresAt, assignmentExpiresAt, startedAt, finishedAt, cancelRequestedAt, cancelReason, stopIntent, dispatchStaleRejects, configRevision, namespaceVarsRevision, result]
+      description: "全部从 tasks 行派生（S2）。`configRevision`/`namespaceVarsRevision` 是**生效版本**，不是 CAS；`attemptIndex` 沿 `spec.rerunOf` 上溯得出。"
+      required: [phase, waitingReason, nextAttemptAt, nodeName, attempt, attemptIndex, maxAttempts, leaseExpiresAt, assignmentExpiresAt, startedAt, finishedAt, cancelRequestedAt, cancelReason, stopIntent, dispatchStaleRejects, configRevision, namespaceVarsRevision, result]
       properties:
         phase:
           type: string
@@ -5140,6 +5147,14 @@ components:
         attempt:
           type: integer
           description: "只有 lease.grant 生效才递增；未派发即失败的任务恒为 0"
+        attemptIndex:
+          type: integer
+          minimum: 1
+          description: |
+            这是 rerun 链上的**第几次人工尝试**（1-based：链的原始任务 = 1，由
+            `spec.rerunOf` 上溯得出，不落库）。与 `attempt` 是两件事：后者是同一条任务行内
+            的执行代数（节点重试），前者是「同一件事重跑了几轮」——同一条 trace 里因此能
+            同时看到多次尝试（#880）。
         maxAttempts:
           type: integer
           description: "建行时从 `spec.lifecycle.maxAttempts` 钉住的总尝试预算（含第一次，默认 3）；之后改能力正文不追溯在途任务"

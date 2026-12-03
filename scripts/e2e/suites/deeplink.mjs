@@ -197,6 +197,47 @@ async function main() {
 		rerun.json?.spec?.capability?.version,
 		origBefore.json?.spec?.capability?.version,
 	);
+	// #880：重跑继承原 trace。一条 issue 跑 N 轮 = 一条 trace 里 N 组任务，
+	// 历史不再散在 N 条 trace 里（#625 的 fix 一跳就散在好几条 trace 上）。
+	const traceUID = origBefore.json?.spec?.traceUID;
+	H.eq("重跑继承原 trace（#880）", rerun.json?.spec?.traceUID, traceUID);
+	H.eq("重跑是链上第 2 次尝试", rerun.json?.status?.attemptIndex, 2);
+	const rerunAgain = await H.req(server.base, V.P.tasks(NS) + "/" + rerunId + "/rerun", {
+		method: "POST",
+		session: s.session,
+		body: {},
+	});
+	V.expectStatus("再重跑一次 → 200", rerunAgain, 200);
+	const rerunAgainId = rerunAgain.json?.metadata?.name;
+	H.check(
+		"第二次重跑仍是新任务",
+		typeof rerunAgainId === "string" && rerunAgainId.length > 0 && rerunAgainId !== rerunId,
+		String(rerunAgainId),
+	);
+	H.eq("第二次重跑的 rerunOf 指向上一次执行", rerunAgain.json?.spec?.rerunOf, rerunId);
+	H.eq("第二次重跑也在同一条 trace 上", rerunAgain.json?.spec?.traceUID, traceUID);
+	H.eq("第二次重跑是链上第 3 次尝试", rerunAgain.json?.status?.attemptIndex, 3);
+	const traceView = await H.req(server.base, V.P.trace(NS, traceUID), { session: s.session });
+	V.expectStatus("读这条 trace → 200", traceView, 200);
+	const attempts = (traceView.json?.tasks || []).map((it) => ({
+		id: it?.metadata?.name,
+		index: it?.status?.attemptIndex,
+		up: it?.spec?.rerunOf ?? null,
+	}));
+	H.eq("一条 trace 里看到三次尝试（#880 验收 5）", attempts.length, 3);
+	// 任务数组按 (created_at, id) 排；同一秒内建的两条重跑没有先后保证，
+	// 所以按 attemptIndex 归位再断言链（序号本身才是「第几次」的真源）。
+	const chain = attempts.slice().sort((a, b) => a.index - b.index);
+	H.eq("尝试序号是 1/2/3（原始任务算第 1 次）", chain.map((it) => it.index).join(","), "1,2,3");
+	H.eq("尝试链与原任务接通", chain.map((it) => it.id).join(","), [taskId, rerunId, rerunAgainId].join(","));
+	H.eq("原任务是链的起点（rerunOf=null）", chain[0]?.up, null);
+	H.eq("第二次尝试指回原任务", chain[1]?.up, taskId);
+	H.eq("第三次尝试指回第二次", chain[2]?.up, rerunId);
+	H.eq(
+		"新数据没有散到别的 trace（relatedTraces 恒 []）",
+		(traceView.json?.relatedTraces || []).length,
+		0,
+	);
 	const origAfter = await H.req(server.base, V.P.tasks(NS) + "/" + taskId, {
 		session: s.session,
 	});
@@ -208,6 +249,25 @@ async function main() {
 		JSON.stringify(origAfter.json?.spec?.params),
 	);
 	H.check("原任务没有 rerunOf（重跑不改原任务）", !origAfter.json?.spec?.rerunOf, JSON.stringify(origAfter.json?.spec));
+	// 验收 3：原 task 行的任何字段都没变（tasks 没有 resourceVersion，能比的是文档本身）。
+	// 只比「重跑可能碰到的面」：spec/metadata 恒不可变，status 里比结果与相位——
+	// 派发时刻列（assignmentExpiresAt / leaseExpiresAt…）由后台派发推进，不是这条断言的靶子。
+	const immutableFace = (doc) => JSON.stringify({
+		metadata: doc?.metadata,
+		spec: doc?.spec,
+		phase: doc?.status?.phase,
+		attempt: doc?.status?.attempt,
+		attemptIndex: doc?.status?.attemptIndex,
+		result: doc?.status?.result,
+		startedAt: doc?.status?.startedAt,
+		finishedAt: doc?.status?.finishedAt,
+		cancelRequestedAt: doc?.status?.cancelRequestedAt,
+	});
+	H.check(
+		"两次重跑后原任务的不可变面逐字段不变（任务行不可改写）",
+		immutableFace(origAfter.json) === immutableFace(origBefore.json),
+		`before=${immutableFace(origBefore.json).slice(0, 240)} after=${immutableFace(origAfter.json).slice(0, 240)}`,
+	);
 	V.expectReason(
 		"重跑未知字段 → 400 unknown_field（参数域封闭）",
 		await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {

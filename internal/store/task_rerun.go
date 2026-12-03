@@ -19,6 +19,11 @@ type RerunInputs struct {
 	Now            int64
 }
 
+// CreateRerunTask 以原任务钉住的输入建一条新任务（原行一个字段都不动）。
+//
+// 新任务的 trace 继承原任务（#880）：trace 的回答是「这件事一共跑了几轮」，重跑是同一件
+// 事的下一次人工尝试，不是一件新事。事件行仍然不可改写——往原 trace 里**插入**新任务行
+// 没有改动任何既有行；rerun_of 区分「重跑」与「链路的一跳」。
 func (d *DB) CreateRerunTask(ctx context.Context, in RerunInputs) (*Task, error) {
 	if in.NamespaceID == "" || in.NamespaceID == AllNamespaces {
 		return nil, ErrNamespaceRequired
@@ -86,7 +91,7 @@ func (d *DB) CreateRerunTask(ctx context.Context, in RerunInputs) (*Task, error)
 	copy(params, in.PreparedParams)
 	task := &Task{
 		NamespaceID:  in.NamespaceID,
-		TraceID:      NewEventID(),
+		TraceID:      orig.TraceID,
 		CapabilityID: capID,
 		Capability:   name,
 		Version:      version,
