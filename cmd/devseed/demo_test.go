@@ -29,6 +29,7 @@ import (
 	"github.com/zzjcool/anotify/internal/source"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/version"
 )
 
 // newDemoTestDB 开一个临时库并用真实注册路径拿到默认命名空间。
@@ -428,4 +429,59 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+// TestMarkDemoNodeMergesTags 钉住示例标签是**合并**：同名节点可能是用户登记的、或用户自己
+// 加过 tags，重跑 devseed 不能把那些标签静默清掉，也不能每次都重写（#614 review）。
+func TestMarkDemoNodeMergesTags(t *testing.T) {
+	ctx := context.Background()
+	db, _ := newDemoTestDB(t)
+	if _, err := db.CreateNode(ctx, &store.Node{Name: demoNodeName, Tags: []string{"gpu", "mine"}}); err != nil {
+		t.Fatalf("建节点: %v", err)
+	}
+	if err := markDemoNode(ctx, db); err != nil {
+		t.Fatalf("打 demo 标签: %v", err)
+	}
+	first, err := db.GetNodeByName(ctx, demoNodeName)
+	if err != nil {
+		t.Fatalf("读节点: %v", err)
+	}
+	if got, want := strings.Join(first.Tags, ","), "gpu,mine,demo"; got != want {
+		t.Fatalf("tags = %q，期望 %q（合并而非覆盖）", got, want)
+	}
+	if err := markDemoNode(ctx, db); err != nil {
+		t.Fatalf("重跑 markDemoNode: %v", err)
+	}
+	second, err := db.GetNodeByName(ctx, demoNodeName)
+	if err != nil {
+		t.Fatalf("重读节点: %v", err)
+	}
+	if got, want := strings.Join(second.Tags, ","), "gpu,mine,demo"; got != want {
+		t.Fatalf("重跑后 tags = %q，期望 %q（不重复）", got, want)
+	}
+	if second.ResourceVersion != first.ResourceVersion {
+		t.Fatalf("已带 demo 标签时重跑不该写库（resourceVersion %d → %d）", first.ResourceVersion, second.ResourceVersion)
+	}
+}
+
+// TestDemoHelloReportsAgentVersion 钉住 demo 节点的 hello 自报版本（#614）：
+// 不带 AgentVersion 的会话断开后，中枢没有「连过」的持久化事实，控制台会把一台
+// 刚刚在线过的节点说成「从未连接」。AppliedRevision 必须留空 —— 造假更糟。
+func TestDemoHelloReportsAgentVersion(t *testing.T) {
+	hello := demoHello("demo-node", "ant_node_x", "default")
+	if hello.Type != "hello" || hello.Name != "demo-node" {
+		t.Fatalf("hello 形状不对: %+v", hello)
+	}
+	if hello.AgentVersion != version.String() {
+		t.Fatalf("AgentVersion = %q，期望 %q（demo 节点也要自报版本）", hello.AgentVersion, version.String())
+	}
+	if hello.AgentCommit != version.Commit {
+		t.Fatalf("AgentCommit = %q，期望 %q", hello.AgentCommit, version.Commit)
+	}
+	if hello.AppliedRevision != "" || hello.AppliedHash != "" {
+		t.Fatalf("devseed 不落盘配置，不得回报 applied（revision=%q hash=%q）", hello.AppliedRevision, hello.AppliedHash)
+	}
+	if len(hello.Capabilities) != 0 || len(hello.Instances) != 0 {
+		t.Fatalf("demo 节点没有能力/槽位，必须是空声明: caps=%v instances=%v", hello.Capabilities, hello.Instances)
+	}
 }

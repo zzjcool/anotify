@@ -5539,9 +5539,8 @@
 
 	/**
 	 * Node 模型（cluster-scoped）。
-	 * 三层配置：machineVars（机器）/ nodeVars（节点默认）/ namespaceVars（ns 上下文）；
-	 * 双 revision：configRevision（机器级）≠ appliedRevision（节点回报）。
-	 * `pending` = appliedRevision !== configRevision。
+	 * 三层配置：machineVars / nodeVars / namespaceVars；双 revision：configRevision ≠ appliedRevision。
+	 * `connectState` 是页面上唯一的「连接状态」（#614）：「连过」= 此刻有会话（status.online）或节点自报过硬事实；lastSeenAt 会被 drain 刷新，不能当判据。
 	 */
 	function modelNode(res) {
 		const meta = metaOf(res), spec = specOf(res), st = statusOf(res);
@@ -5551,6 +5550,12 @@
 		const readContext = isObj(res && res.context) ? res.context : {};
 		const context = readContext.namespace ? { namespace: readContext.namespace } : null;
 		const configRevision = st.configRevision ?? null, appliedRevision = st.appliedRevision ?? null;
+		const lastSeenAt = st.lastSeenAt ? String(st.lastSeenAt) : null;
+		const agentVersion = st.agentVersion ? String(st.agentVersion) : null;
+		const appliedHash = st.appliedHash ? String(st.appliedHash) : null;
+		const appliedNumber = Number(String(appliedRevision ?? ""));
+		const everConnected = st.online === true || agentVersion != null || appliedHash != null || (Number.isFinite(appliedNumber) && appliedNumber > 0);
+		const pending = everConnected && String(appliedRevision ?? "") !== String(configRevision ?? "");
 		const localLimits = obj(st.localLimits), nodeLimits = obj(spec.limits);
 		// 实例槽位（v4）：`NodeInstanceRef` 只有 `{id, task, busy}`（api/resource.yaml）。
 		// `id` 是实例身份（`nins_…`），**没有** v3 的 slot / taskId / assignmentId /
@@ -5574,13 +5579,42 @@
 				total: localLimits.total ?? nodeLimits.total ?? null,
 				perCapability: { ...obj(nodeLimits.perCapability), ...obj(localLimits.perCapability) },
 			},
-			configRevision, appliedRevision, appliedHash: st.appliedHash ?? null,
-			pending: String(appliedRevision ?? "") !== String(configRevision ?? ""),
+			configRevision, appliedRevision, appliedHash,
+			agentVersion,
+			lastSeenAt, pending,
+			connectState: !everConnected
+				? "never"
+				: st.online === true
+					? (pending ? "applying" : st.draining === true ? "draining" : "online")
+					: st.online === false ? "offline" : "unknown",
+			// 排空是独立事实（api/resource.yaml · NodeStatus.draining）：离线也能被置排空。
+			draining: st.draining === true,
 			overrideStale: typeof st.overrideStale === "boolean" ? st.overrideStale : null,
 			instances, effectiveNamespaces: arr(st.effectiveNamespaces), context,
 			namespaceVars: context ? obj(st.namespaceVars) : null,
 			effectiveVars: context ? obj(st.effectiveVars) : null,
 		};
+	}
+
+	const CONNECT_TONE = { online: "badge-success", applying: "badge-warn", draining: "badge-warn" };
+	function nodeConnectTone(n) {
+		return CONNECT_TONE[(n && n.connectState) || ""] || "badge-neutral";
+	}
+	function nodeDrainActive(n) {
+		return Boolean(n && n.draining === true && n.connectState !== "draining");
+	}
+	function nodeConnectLabel(n) {
+		const state = n && n.connectState;
+		if (state === "never") return t("uxaudit.res.common.never_connected");
+		if (state === "offline") {
+			return n.lastSeenAt
+				? t("uxaudit.res.common.offline_since").replace("{ago}", timeAgo(n.lastSeenAt))
+				: t("uxaudit.res.common.offline");
+		}
+		if (state === "applying") return t("uxaudit.res.common.applying_config");
+		if (state === "draining") return t("uxaudit.res.common.draining_online");
+		if (state === "online") return t("uxaudit.res.common.online");
+		return t("nodes.v4.unknown");
 	}
 
 	/**
@@ -5985,6 +6019,9 @@
 		PLATFORM_META,
 		detectPlatform,
 		timeAgo,
+		nodeConnectLabel,
+		nodeConnectTone,
+		nodeDrainActive,
 		fmt,
 		loadMe,
 		logout,

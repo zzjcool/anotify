@@ -1707,11 +1707,11 @@ nodes:
     unknown: "Unknown (no explicit local assertion)"
     occupied: "Occupied (running, reserved or reaping)"
     idle: "Idle"
-    slots: "Physical slot facts"
+    slots: "Task slot facts"
     slot_note: "Only busy=false on a valid slot means idle; slot 0 is valid. A terminal Task is not evidence of physical reaping. Missing busy/instances never implies idle."
-    effective_namespaces: "Effective namespaces (declared ∩ allowed)"
+    effective_namespaces: 'Effective (hub-allowed ∩ node-declared)'
     authorized: 'Namespaces the hub authorizes'
-    authorized_note: 'Only the namespaces this node declares take effect.'
+    authorized_note: 'The machine declares its list in its own anode.yaml: the hub can narrow the authorization, but cannot change what that machine declares.'
     none: "None"
     config: "Node detail"
     vars: "vars (nonsecret JSON name → string)"
@@ -1788,7 +1788,7 @@ nodes:
     key: "Name / leaf field"
     value: "Value"
     ns_config: "Namespace vars configuration (no limits)"
-    ns_hint: 'Only affects that namespace''s next task; it is not written into the node''s defaults.'
+    ns_hint: 'This node has never connected, so there is no declaration yet: what is effective shows up after its first connect to anode.'
     retention: "System retention (administrator)"
     retention_hint: "Seconds; 0 means keep forever."
     admin_only: "Only administrators may read or edit system retention."
@@ -1820,9 +1820,9 @@ nodes:
     yaml_dirty: 'Draft changed; the server normalizes it on save.'
     yaml_reset_done: 'Rewritten from the current config (not saved yet).'
     yaml_unparsable: 'The form cannot read this document as written: edit it in the text box instead (the server validates on save).'
-    authorized_title: "Authorized namespaces (who may use this node)"
-    effective_title: "Effective namespaces (read-only)"
-    effective_hint: "Declared by the node ∩ authorized by the hub. To revoke everything, empty the authorization list."
+    authorized_title: 'Allowed by the hub (who may use this node)'
+    effective_title: 'Effective (read-only)'
+    effective_hint: 'Effective = allowed by the hub ∩ declared by the node. The node declares its list in anode.yaml; restart anode after changing it.'
     open_namespace: "Open a namespace page"
     per_cap_default: 'default'
 sources:
@@ -2503,15 +2503,24 @@ uxaudit:
   res:
     common:
       cancel: 'Cancel'
+      never_connected: 'Never connected'
+      offline_since: 'Offline · last seen {ago}'
+      online: 'Online'
+      offline: 'Offline'
+      applying_config: 'Online · applying config…'
+      draining_online: 'Online · draining'
+      draining: 'Draining'
+      pending_apply: 'New config waiting for the node'
+      demo_badge: 'Sample'
+      after_connect: '— (shown after first connect)'
+      slots_value: '{busy} busy / {idle} idle'
+      slots_value_unknown: '{busy} busy / {idle} idle / {unknown} unknown'
+      version_hint: 'Agent version reported by the node'
     nodes:
       unknown: '— (unknown)'
-      ns_label: 'Authorized namespaces'
-      config_rev: 'Config revision'
-      applied_rev: 'Applied revision'
-      slots_label: 'Physical slots'
-      occ_short: 'occupied'
-      idle_short: 'idle'
-      unk_short: 'unknown'
+      ns_label: 'Namespaces'
+      slots_label: 'Slots'
+      version_label: 'Version'
       ttl_result: 'Task result retention'
       ttl_event: 'Event retention'
       ttl_task: 'Task retention'
@@ -2522,12 +2531,16 @@ uxaudit:
       unknown: '— (unknown)'
       hostname: 'Hostname'
       platform: 'Platform'
-      ns_label: 'Authorized namespaces'
-      apply_state: 'Apply state'
-      pending_short: 'pending'
-      applied_short: 'in effect'
-      config_rev: 'Config revision'
-      applied_rev: 'Applied revision'
+      ns_label: 'Allowed by the hub'
+      ns_all: 'All (*)'
+      version_label: 'Version'
+      apply_never: 'This node has never connected. Install anode on that machine: the first time it connects, this is where you see whether its config is in effect.'
+      apply_offline: 'The node is offline right now; the hub config took effect on its last connection.'
+      apply_offline_pending: 'The node is offline right now, and the hub has a newer config that is not in effect on it yet; it takes effect the next time it connects.'
+      apply_applying: 'The hub published a new config and the node is applying it…'
+      apply_draining: 'The node is draining: it finishes the tasks it has and takes no new ones.'
+      apply_online: 'The config is in effect on this node.'
+      apply_unknown: 'Cannot read this node connection state.'
       applied_hash: 'Applied hash'
       override_stale: 'Local override still active'
       ctx_namespace: 'Context namespace'
@@ -2604,8 +2617,6 @@ uxaudit:
     copy: 'Copy'
     raw: 'View raw JSON'
     event_id: 'Event ID'
-    drift: 'Config out of sync: config revision {config}, node currently at {rev}'
-    drift_short: 'Awaiting node apply'
     field: 'Field'
     type: 'Type'
     required: 'Required'

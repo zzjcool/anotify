@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { acceptDialog, acceptOpenDialog, dismissDialog } from './f3-dialogs.mjs';
 import { poll } from '../../lib/v4.mjs';
+import { wsConnect } from '../../lib/wsclient.mjs';
 /* B-1 的编辑面（方向变更 2026-11-19：YAML 是节点页的**唯一**写入口）。
    命名沿用同一组 id：编辑面 `#node-yaml-input`（textarea）+ 保存 `#node-yaml-save`；
    上一版把它收在 `<details id="node-yaml-edit">` 里，所以先把折叠块打开。
@@ -82,6 +83,12 @@ export async function nodeRetained(d,mode){
     const nodeRow = page.locator('[data-node="browser-new-node"]');
     assert.equal(await nodeRow.locator('.menu').isVisible(), false, '行尾「⋯」菜单默认收起（危险动作不占行首）');
     assert.equal(await nodeRow.locator('.menu [data-act="rotate"]').count(), 1, '轮换令牌在「⋯」菜单里（唯一入口）');
+    const neverBadge = nodeRow.locator('[data-connect-state="never"]');
+    assert.equal(await neverBadge.count(), 1, '刚登记的节点连接态必须是 never（不是 offline，更不是已应用）');
+    assert.equal((await neverBadge.innerText()).trim(), (await dict())['uxaudit.res.common.never_connected']);
+    assert.equal(await nodeRow.locator('[data-connect-state="offline"]').count(), 0, '从未连接不能说成「离线 · 最后在线」');
+    assert.ok((await nodeRow.innerText()).includes((await dict())['uxaudit.res.common.after_connect']), '槽位/命名空间在没连过时写「连上后显示」，不是 0 或「无」');
+    assert.equal(await nodeRow.locator('[data-drift="config-vs-applied"]').count(), 0, '从未连接没有「待应用」可言');
     const openRowMenu = async () => {
       const menu = nodeRow.locator('.menu');
       if (!(await menu.isVisible())) await nodeRow.locator('.act-more').click();
@@ -106,8 +113,56 @@ export async function nodeRetained(d,mode){
     assert.equal(await page.locator('#reg-result').isVisible(), false, '409 不得展示一次性令牌');
     assert.equal(await page.locator('#reg-token').textContent(), '');
     assert.ok((await calls()).every(c => !(c.method === 'GET' && c.url.endsWith('/tokens'))));
+    const detailNever = async () => {
+      await goto('node', 'en', '?id=browser-new-node');
+      await page.waitForFunction(() => document.querySelector('#node-applied [data-apply-state]')?.getAttribute('data-apply-state') === 'never', null, { timeout: 15000 });
+      const box = page.locator('#node-applied [data-apply-state]');
+      assert.equal(await box.getAttribute('data-apply-state'), 'never');
+      assert.equal((await box.innerText()).trim(), (await dict())['uxaudit.res.node.apply_never']);
+      assert.equal(await page.locator('#node-ns-never').isVisible(), true, '没连过的节点要说明「连上后才有申报」');
+      assert.ok((await page.locator('#node-effective-namespaces').innerText()).includes((await dict())['uxaudit.res.common.after_connect']), '生效命名空间写「连上后显示」，不是「无」');
+      assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '事实条徽章仍是 never');
+    };
+    await detailNever();
+    const drained = await d.response('/v1/nodes/browser-new-node/drain', {}, 'POST');
+    assert.equal(drained.status, 200, '排空不要求节点在线（api/resource.yaml · /v1/nodes/{name}/drain 只有 200/400/401/404/500）');
+    await detailNever();
+    assert.equal(await page.locator('#node-facts [data-draining="true"]').count(), 1, '排空事实不能被 never 吞掉');
+    assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '排空刷新 last_seen_at 之后仍然是从未连接');
+    if (!d.mock) {
+      const probe = 'browser-probe-online';
+      const made = await d.api('/v1/nodes', { method: 'POST', body: JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Node', metadata: { name: probe }, spec: { namespaces: ['default'] } }) });
+      assert.equal(made.status, 201, 'probe 节点必须走真实登记入口');
+      const issuedProbe = await d.api('/v1/nodes/' + probe + '/tokens', { method: 'POST', body: '{}' });
+      assert.equal(issuedProbe.status, 200);
+      const probeFrames = [];
+      const probeConn = await wsConnect(base, issuedProbe.body.token);
+      probeConn.onFrame((frame) => probeFrames.push(frame));
+      probeConn.send({ type: 'hello', name: probe, token: issuedProbe.body.token, namespaces: ['default'], localVars: {}, agentVersion: 'e2e-probe', facts: {}, capabilities: [], instances: [] });
+      await poll('probe 节点收到 welcome', () => probeFrames.some((f) => f.type === 'welcome'), { timeoutMs: 8000 });
+      const wire = (await d.api('/v1/nodes/' + probe)).body;
+      assert.equal(wire.status.online, true, '会话建立后 status.online 必须是 true');
+      assert.equal(wire.status.appliedRevision, '0', 'probe 从不回报 applied：这正是 review 实测的 wire 形状');
+      assert.equal(wire.status.appliedHash, '', 'probe 从不回报 appliedHash');
+      assert.notEqual(wire.status.configRevision, wire.status.appliedRevision, '这台节点上新配置还没被应用（configRevision ≠ appliedRevision）');
+      await goto('nodes', 'en', '?namespace=default');
+      const probeRow = page.locator('[data-node="' + probe + '"]');
+      await probeRow.waitFor();
+      const applied = probeRow.locator('[data-connect-state="applying"]');
+      assert.equal(await applied.count(), 1, 'online + 没回报 applied 必须是「生效中」，不是「从未连接」');
+      assert.equal(await probeRow.locator('[data-connect-state="never"]').count(), 0, '它此刻明明在线，不能写「从未连接」');
+      assert.equal((await applied.innerText()).trim(), (await dict())['uxaudit.res.common.applying_config']);
+      probeConn.close();
+      await poll('probe 节点断开后 online=false', async () => (await d.api('/v1/nodes/' + probe)).body.status.online === false, { timeoutMs: 8000 });
+      await goto('node', 'en', '?id=' + probe);
+      await page.waitForFunction(() => !!document.querySelector('#node-facts [data-connect-state="offline"]'), null, { timeout: 15000 });
+      assert.ok((await page.locator('#node-facts [data-connect-state="offline"]').innerText()).startsWith((await dict())['uxaudit.res.common.offline_since'].split('{')[0]), '断开后是「离线 · 最后在线 …」，不是「从未连接」');
+      assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 0);
+      assert.equal(await page.locator('#node-applied [data-apply-state]').getAttribute('data-apply-state'), 'offline');
+      assert.equal((await page.locator('#node-applied [data-apply-state]').innerText()).trim(), (await dict())['uxaudit.res.node.apply_offline_pending'], '离线且配置没追平：文案只能说「有新配置没被应用」');
+    }
     await shot('create409-draft-no-token'); await noLeaks(); await clean('create and rotation');
-    check('Actual offline envelope POST → {} token action; once-only long identity, masked reads, confirmed rotation invalidates old identity, duplicate409 preserves input; one-liner bootstrap (curl -fsSL … | sh -s -- --name/--server/--token) + copy button + close clears plaintext; exact anode.yaml/install/serve/emit; no auto-registration or GET token');
+    check('Actual offline envelope POST → {} token action; once-only long identity, masked reads, confirmed rotation invalidates old identity, duplicate409 preserves input; one-liner bootstrap (curl -fsSL … | sh -s -- --name/--server/--token) + copy button + close clears plaintext; exact anode.yaml/install/serve/emit; no auto-registration or GET token; never-connected stays never after drain');
   }
   if (mode === 'config') {
     /* #569 审计：汇总只取在线节点的原因 —— anode-1 在线、anode-2 离线，没部署到在线节点的能力必须是 NotDeployed。 */
@@ -181,10 +236,16 @@ export async function nodeRetained(d,mode){
     /* 应用状态由中枢的 config.changed 决定（#569）：真节点（f3-node.mjs）收到就追平，mock 没有生产者。 */
     if (d.mock) {
       assert.equal(saved.appliedRevision, config.appliedRevision, '保存只动配置，不动已应用版本');
-      // 旧版靠英文协议字面量 ConfigPending，本轮该文案已本地化，改用语言中立的 data 钩子。
-      await page.waitForFunction(() => (document.querySelector('#node-applied [data-apply-state]')?.getAttribute('data-apply-state') || '') === 'pending', null, { timeout: 15000 });
-      assert.equal(await page.locator('#node-applied [data-apply-state]').getAttribute('data-apply-state'), 'pending');
-      assert.equal(await page.locator('#node-applied [data-key="configRevision"] .nd-v').innerText(), String(saved.configRevision), '版本对里的 configRevision 必须等于服务端新版本');
+      // 旧版靠英文协议字面量 ConfigPending，本轮该文案已本地化，改用语言中立的 data 钩子（#614：待应用的旧值 pending → applying）。
+      await page.waitForFunction(() => (document.querySelector('#node-applied [data-apply-state]')?.getAttribute('data-apply-state') || '') === 'applying', null, { timeout: 15000 });
+      assert.equal(await page.locator('#node-applied [data-apply-state]').getAttribute('data-apply-state'), 'applying');
+      await page.waitForFunction((rev) => {
+        const dev = document.getElementById('node-dev');
+        if (dev) dev.open = true;
+        const shown = document.querySelector('#node-dev [data-key="configRevision"] .devf-v');
+        return (shown?.textContent || '').trim() === rev;
+      }, String(saved.configRevision), { timeout: 15000 });
+      assert.equal(await page.locator('#node-dev [data-key="configRevision"] .devf-v').innerText(), String(saved.configRevision), '开发者信息里的 configRevision 必须等于服务端新版本');
     } else {
       await poll('节点消费 config.changed 后 appliedRevision 追平', async () => {
         const now = (await req(configPath)).body;
@@ -193,8 +254,8 @@ export async function nodeRetained(d,mode){
       await goto('node', 'en', '?id=anode-1');
       await page.waitForFunction((rev) => {
         const box = document.querySelector('#node-applied [data-apply-state]');
-        const shown = document.querySelector('#node-applied [data-key="configRevision"] .nd-v');
-        return !!box && box.getAttribute('data-apply-state') === 'applied' && (shown?.textContent || '').trim() === rev;
+        const shown = document.querySelector('#node-dev [data-key="configRevision"] .devf-v');
+        return !!box && box.getAttribute('data-apply-state') === 'online' && (shown?.textContent || '').trim() === rev;
       }, String(saved.configRevision), { timeout: 15000 });
     }
 

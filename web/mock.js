@@ -239,6 +239,7 @@
 			{
 				name: "anode-1",
 				displayName: "构建机 1",
+				connected: true,
 				spec: {
 					// 中枢**授权**（管理员的意愿）
 					namespaces: ["default", "prod"],
@@ -274,6 +275,7 @@
 			{
 				name: "anode-2",
 				displayName: "构建机 2",
+				connected: true,
 				spec: {
 					namespaces: ["default"],
 					vars: { TOOLCHAIN: "/opt/go1.25" },
@@ -303,6 +305,7 @@
 			{
 				name: "anode-3",
 				displayName: "团队 A 的机器",
+				connected: true,
 				spec: {
 					// 授权 team-a，但本机只申报了 default → 生效命名空间为空
 					namespaces: ["team-a"],
@@ -332,6 +335,7 @@
 			{
 				name: "anode-laptop",
 				displayName: "笔记本（旧配置机）",
+				connected: true,
 				spec: {
 					namespaces: ["default"],
 					vars: {},
@@ -360,6 +364,7 @@
 			{
 				name: "anode-offline",
 				displayName: "生产机（离线）",
+				connected: false,
 				spec: {
 					namespaces: ["prod"],
 					vars: {},
@@ -1549,11 +1554,9 @@
 		return declared.filter((ns) => authorized.indexOf(ns) >= 0);
 	}
 
-	// 心跳 5 分钟内算在线（与真后端的离线判定同一量级）。
+	// 在线 = 这一刻有已认证的会话（NodeStatus.online），不是「lastSeenAt 很新」：真 store 的 drain 也会刷新它（#614）。
 	function nodeOnline(row) {
-		const seen = row.facts && row.facts.lastSeenAt ? Date.parse(row.facts.lastSeenAt) : NaN;
-		if (!Number.isFinite(seen)) return false;
-		return Date.now() - seen <= 5 * 60 * 1000;
+		return row.connected === true;
 	}
 
 	// 配置是否已生效：appliedRevision 落后 configRevision 就是 ConfigPending。
@@ -1585,7 +1588,7 @@
 			machineVars: machineVars,
 			configRevision: String(row.configRevision),
 			appliedRevision: String(row.appliedRevision),
-			appliedHash: mockDigest("applied-" + row.name + "-" + row.appliedRevision),
+			appliedHash: row.appliedRevision ? mockDigest("applied-" + row.name + "-" + row.appliedRevision) : "",
 			effectiveNamespaces: nodeEffectiveNamespaces(row),
 			agentVersion: f.agentVersion || "",
 			...(Array.isArray(f.instances) ? { instances: clone(f.instances) } : {}),
@@ -3149,7 +3152,7 @@
 		return null;
 	}
 	function nodeConfig(row) {
-		return { metadata: { resourceVersion: String(row.rv) }, namespaces: clone(row.spec.namespaces), vars: clone(row.spec.vars), limits: clone(row.spec.limits), configRevision: String(row.configRevision), appliedRevision: String(row.appliedRevision), appliedHash: mockDigest("applied-" + row.name + "-" + row.appliedRevision) };
+		return { metadata: { resourceVersion: String(row.rv) }, namespaces: clone(row.spec.namespaces), vars: clone(row.spec.vars), limits: clone(row.spec.limits), configRevision: String(row.configRevision), appliedRevision: String(row.appliedRevision), appliedHash: row.appliedRevision ? mockDigest("applied-" + row.name + "-" + row.appliedRevision) : "" };
 	}
 	function updateNodeConfig(row, body) {
 		const invalid = configFields(body, ["metadata", "namespaces", "vars", "limits"]) || checkCas(body, row) || validateNodeConfig(body);
@@ -3178,7 +3181,7 @@
 		const spec = { namespaces: ["*"], vars: {}, limits: { total: 1, perCapability: {} }, tags: [], ...(body.spec || {}) };
 		if (Object.keys(spec).some(k => !["namespaces", "vars", "limits", "tags"].includes(k))) return badRequest("unknown_field", "Node spec contains an unknown field");
 		const err = validateNodeConfig(spec); if (err) return err;
-		const row = { name, uid: nextUID("node"), displayName: body.metadata.displayName || "", spec, declared: [], facts: {}, rv: nextRV(), configRevision: "1", appliedRevision: "", createdAt: isoNow() };
+		const row = { name, uid: nextUID("node"), displayName: body.metadata.displayName || "", spec, declared: [], facts: {}, connected: false, rv: nextRV(), configRevision: "1", appliedRevision: "", createdAt: isoNow() };
 		state.nodes.push(row); return json(nodeResource(row), 201);
 	});
 	on("GET", /^\/v1\/nodes\/([^/]+)$/, ctx => {
@@ -3203,8 +3206,7 @@
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
 		if (ctx.body != null && (!configObject(ctx.body) || Object.keys(ctx.body).length)) return badRequest("unknown_field", "tokens accepts an empty body");
 		row.identityToken = "ant_node_mock_" + row.name + "_" + nextRV();
-		// Identity rotation invalidates existing connected authorization; no auto hello.
-		row.facts.lastSeenAt = null;
+		// 轮换令牌只换哈希：SetNodeTokenHash（internal/store/node.go:602）不碰 last_seen_at。
 		return json({ apiVersion: API_VERSION, kind: "NodeToken", node: { name: row.name }, token: row.identityToken });
 	});
 	on("GET", /^\/v1\/nodes\/([^/]+)\/config$/, ctx => {
@@ -3359,8 +3361,8 @@
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/drain$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
-		if (!nodeOnline(row)) return statusErr(409, "node_offline", "Node is offline");
-		row.draining = true; return json({ status: "draining" });
+		row.draining = true; row.facts.lastSeenAt = isoNow(); row.rv = nextRV();
+		return json(nodeResource(row));
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/upgrade$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");

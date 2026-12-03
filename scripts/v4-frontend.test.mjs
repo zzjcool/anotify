@@ -1486,6 +1486,68 @@ test("model.node：三层 vars、双 revision、pending、?namespace 上下文",
 	assert.equal(empty.effectiveVars, null);
 });
 
+test("#614 model.node.connectState：五态 + 「连上过」= 有会话或节点自报的硬事实", () => {
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = {
+		"uxaudit.res.common.never_connected": "never-connected",
+		"uxaudit.res.common.offline_since": "offline-since {ago}",
+	};
+	const at = patch =>
+		plain(A.model.node(Object.assign({}, NODE_RES, { status: Object.assign({}, NODE_RES.status, patch) })));
+
+	const never = at({ configRevision: "0", appliedRevision: "0", appliedHash: "", agentVersion: "", lastSeenAt: undefined, online: false, draining: false });
+	assert.equal(never.connectState, "never", "刚登记（两个 revision 都是 0）不是「已应用」");
+	assert.equal(never.pending, false, "从未连接不存在「已应用 / 待应用」");
+	assert.equal(A.nodeConnectLabel(never), "never-connected", "徽章必须是 never_connected，不能是 offline");
+	assert.equal(A.nodeConnectTone(never), "badge-neutral");
+	assert.equal(A.nodeDrainActive(never), false);
+
+	const drainedNever = at({ appliedRevision: "0", appliedHash: "", agentVersion: "", lastSeenAt: "2024-01-02T00:00:00Z", online: false, draining: true });
+	assert.equal(drainedNever.connectState, "never", "点过排空不能把从未连接说成「离线 · 最后在线 刚刚」");
+	assert.equal(drainedNever.pending, false);
+	assert.equal(drainedNever.draining, true);
+	assert.equal(A.nodeDrainActive(drainedNever), true);
+
+	const offline = at({ appliedRevision: "7", online: false, draining: false });
+	assert.equal(offline.connectState, "offline");
+	assert.equal(offline.pending, false);
+	assert.match(A.nodeConnectLabel(offline), /^offline-since /);
+	const offlinePending = at({ appliedRevision: "6", online: false, draining: false });
+	assert.equal(offlinePending.connectState, "offline");
+	assert.equal(offlinePending.pending, true, "离线 + 配置没追平是可判定的事实，不能只剩一句「离线」");
+	assert.equal(A.nodeDrainActive(offlinePending), false);
+
+	const applying = at({ appliedRevision: "6", online: true, draining: false });
+	assert.equal(applying.connectState, "applying");
+	assert.equal(A.nodeConnectLabel(applying), "uxaudit.res.common.applying_config");
+	assert.equal(A.nodeConnectTone(applying), "badge-warn");
+	const draining = at({ appliedRevision: "7", online: true, draining: true });
+	assert.equal(draining.connectState, "draining");
+	assert.equal(draining.pending, false);
+	assert.equal(A.nodeDrainActive(draining), false, "连接态自己已经说了排空，不再叠一个徽章");
+	const online = at({ appliedRevision: "7", online: true, draining: false });
+	assert.equal(online.connectState, "online");
+	assert.equal(A.nodeConnectLabel(online), "uxaudit.res.common.online");
+	assert.equal(A.nodeConnectTone(online), "badge-success");
+
+	assert.equal(at({ appliedRevision: "", appliedHash: "sha256:x", agentVersion: "", online: false }).connectState, "offline", "appliedHash 是节点自报的硬事实");
+	assert.equal(at({ appliedRevision: "0", appliedHash: "", agentVersion: "1.4.0", online: false }).connectState, "offline", "hello 报过 agentVersion");
+	assert.equal(at({ appliedRevision: "3", appliedHash: "", agentVersion: "", online: false }).connectState, "offline", "回报过 applied 版本");
+
+	const liveNoVersion = plain(A.model.node({
+		apiVersion: "anotify/v1", kind: "Node",
+		metadata: { name: "probe-online-never", resourceVersion: "1" },
+		spec: { namespaces: ["*"] },
+		status: { online: true, configRevision: "1", appliedRevision: "0", appliedHash: "", lastSeenAt: "2026-12-03T01:32:44Z" },
+	}));
+	assert.equal(liveNoVersion.connectState, "applying", "online + 没回报 applied（revision 1 vs 0）必须是「生效中」，不是「从未连接」");
+	assert.equal(liveNoVersion.pending, true, "#374：configRevision 1 vs appliedRevision 0 的待应用信号不能丢");
+	assert.equal(A.nodeConnectLabel(liveNoVersion), "uxaudit.res.common.applying_config");
+	const liveInSync = at({ configRevision: "3", appliedRevision: "3", appliedHash: "", agentVersion: "", online: true, lastSeenAt: "2024-01-02T00:00:00Z" });
+	assert.equal(liveInSync.connectState, "online", "online 本身就是「连过」的证据（不靠自报版本）");
+	assert.equal(liveInSync.pending, false);
+});
+
 test("model.edge：只留 v4 的 from/to/kind，v3 的 fromIsSource/position/port 一律丢掉", () => {
 	const { A } = loadAnotify();
 	const m = plain(
@@ -4593,6 +4655,110 @@ test("#607 node detail: offline node offers reinstall, online node does not, no 
  assert.equal(offline.get('node-reinstall-card').hidden, false, '离线节点显示重装入口');
  offline.get('node-reinstall').onclick();
  assert.match(offline.sandbox.location.href, /^nodes\.html\?reinstall=/, '入口回到同一个向导（第 2 步）');
+});
+
+test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排空与待应用各有出口）", async () => {
+	const dict = plain({
+		"uxaudit.res.common.never_connected": "Never connected",
+		"uxaudit.res.common.offline_since": "Offline · last seen {ago}",
+		"uxaudit.res.common.applying_config": "Online · applying config…",
+		"uxaudit.res.common.after_connect": "— (shown after first connect)",
+		"uxaudit.res.common.demo_badge": "Sample",
+		"uxaudit.res.common.pending_apply": "New config waiting for the node",
+		"uxaudit.res.common.draining": "Draining",
+		"uxaudit.res.common.slots_value_unknown": "{busy} busy / {idle} idle / {unknown} unknown",
+		"uxaudit.res.node.apply_never": "This node has never connected.",
+		"uxaudit.res.node.apply_offline_pending": "Offline, and the latest config is not applied yet.",
+	});
+	const list = await b2Page('nodes', '?namespace=default', async ({ req, Mock, sandbox }) => {
+		sandbox.AnotifyI18n = dict;
+		const created = await req('/v1/nodes', jsonInit('POST', c2NodeBody('never-connected')));
+		assert.equal(created.status, 201);
+		assert.equal((await req('/v1/nodes', jsonInit('POST', c2NodeBody('demo-sample', { tags: ['demo'] })))).status, 201);
+		assert.equal((await req('/v1/nodes', jsonInit('POST', c2NodeBody('online-no-version')))).status, 201);
+		const live = Mock.state.nodes.find(n => n.name === 'online-no-version');
+		assert.equal(live.facts.agentVersion, undefined, '夹具必须是「hello 不带版本」的真实形状');
+		assert.equal(live.appliedRevision, '');
+		live.connected = true;
+		const offline = Mock.state.nodes.find(n => n.facts && Date.parse(n.facts.lastSeenAt || '') < Date.now() - 3600 * 1000);
+		assert.ok(offline, '夹具里要有一台离线节点');
+		offline.configRevision = String(Number(offline.appliedRevision) + 1);
+		offline.draining = true;
+		Mock.state.nodes[0].facts.instances = [
+			{ id: 'nins_busy', task: null, busy: true },
+			{ id: 'nins_unknown', task: null },
+			{ id: 'nins_idle', task: null, busy: false },
+		];
+	});
+	const rowOf = name => b2Find(list.get('nodes-list'), n => n && n.dataset && n.dataset.node === name)[0];
+	const neverRow = rowOf('never-connected');
+	assert.ok(neverRow, '刚登记、从未连接的节点必须出现在列表里');
+	assert.equal(b2Find(neverRow, n => n && n.dataset && n.dataset.connectState === 'never')[0]?.textContent, 'Never connected');
+	assert.equal(b2Find(neverRow, n => n && n.dataset && n.dataset.connectState === 'offline').length, 0, '从未连接不能显示成「离线 · 最后在线」');
+	assert.match(b2Text(neverRow), /shown after first connect/, '槽位/命名空间写「连上后显示」，不是 0 或「无」');
+	assert.equal(b2Find(neverRow, n => n && n.dataset && n.dataset.drift === 'config-vs-applied').length, 0, '从未连接没有「待应用」可言');
+
+	const offlineName = list.Mock.state.nodes.find(n => Date.parse(n.facts.lastSeenAt || '') < Date.now() - 3600 * 1000).name;
+	const offlineRow = rowOf(offlineName);
+	assert.match(b2Find(offlineRow, n => n && n.dataset && n.dataset.connectState === 'offline')[0]?.textContent || '', /^Offline · last seen /);
+	assert.equal(b2Find(offlineRow, n => n && n.dataset && n.dataset.drift === 'config-vs-applied')[0]?.textContent, 'New config waiting for the node',
+		'离线 + 配置未追平必须有「待应用」标记（#374 的信号不能只剩一句「离线」）');
+	assert.equal(b2Find(offlineRow, n => n && n.dataset && n.dataset.draining === 'true')[0]?.textContent, 'Draining',
+		'离线也能被置排空：排空事实必须单独可见，不能被连接态吞掉');
+
+	assert.match(b2Text(rowOf('anode-1')), /1 busy \/ 1 idle \/ 1 unknown/,
+		'缺 busy 的槽是未知：只给「1/3 忙」会被读成 2 个空闲');
+
+	const liveRow = rowOf('online-no-version');
+	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.connectState === 'applying')[0]?.textContent, 'Online · applying config…',
+		'online + 没回报 applied 必须是「在线 · 配置生效中…」');
+	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.connectState === 'never').length, 0, '在线不能说成「从未连接」');
+	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.drift === 'config-vs-applied').length, 0, 'applying 徽章已表达待应用，不叠第二个');
+
+	assert.equal(b2Find(rowOf('demo-sample'), n => n && n.dataset && n.dataset.demo === 'true')[0]?.textContent, 'Sample', 'tags 含 demo → 示例徽章');
+	assert.equal(b2Find(rowOf('anode-1'), n => n && n.dataset && n.dataset.demo === 'true').length, 0, '没有 demo 标签的节点不显示示例徽章');
+
+	const order = list.get('nodes-list').children.filter(row => row && row.dataset && row.dataset.node).map(row => row.dataset.node);
+	const idx = name => order.indexOf(name);
+	const onlineNames = list.Mock.state.nodes.filter(row => row.connected === true).map(row => row.name);
+	assert.ok(onlineNames.length >= 2, '夹具里必须有多台在线节点');
+	assert.ok(onlineNames.includes(order[0]), '第一行必须是已连上的节点（stateRank 把在线排最前），实际顺序 ' + order.join(' → '));
+	for (const name of onlineNames) {
+		assert.ok(idx(name) >= 0 && idx(name) < idx(offlineName), `在线节点 ${name} 必须排在离线节点 ${offlineName} 之前：` + order.join(' → '));
+	}
+	assert.ok(idx('never-connected') > idx(offlineName), '从未连接排在离线之后（stateRank never=2）：' + order.join(' → '));
+	assert.ok(idx('demo-sample') > idx(offlineName), '示例节点没有连接事实，也排在离线之后：' + order.join(' → '));
+
+	const detail = await b2Page('node', '?id=never-drained&namespace=default', async ({ req, Mock, sandbox }) => {
+		sandbox.AnotifyI18n = dict;
+		assert.equal((await req('/v1/nodes', jsonInit('POST', c2NodeBody('never-drained')))).status, 201);
+		const row = Mock.state.nodes.find(n => n.name === 'never-drained');
+		const rvBefore = row.rv, seenBefore = row.facts.lastSeenAt;
+		assert.equal((await req('/v1/nodes/never-drained/drain', jsonInit('POST', {}))).status, 200, '排空不要求节点在线（api/resource.yaml · /nodes/{name}/drain）');
+		assert.notEqual(row.rv, rvBefore, 'drain 与真 store.UpdateNodeStatus 一样抬 rv');
+		assert.ok(row.facts.lastSeenAt && row.facts.lastSeenAt !== seenBefore,
+			'drain 与真 store 一样刷新 lastSeenAt（否则下面这条 never 断言在 mock 是空跑）');
+	});
+	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.connectState === 'never')[0]?.textContent, 'Never connected',
+		'排空刷了 last_seen_at 也不能把从未连接说成「离线 · 最后在线 刚刚」');
+	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true')[0]?.textContent, 'Draining', '排空事实不能被 never 吞掉');
+	const applyState = b2Find(detail.get('node-applied'), n => n && n.dataset && n.dataset.applyState)[0];
+	assert.equal(applyState?.dataset.applyState, 'never');
+	assert.equal(applyState?.textContent, 'This node has never connected.');
+	assert.match(b2Text(detail.get('node-effective-namespaces')), /shown after first connect/, '生效命名空间在没连过时写「连上后显示」，不写「无」');
+	assert.equal(detail.get('node-ns-never').hidden, false);
+
+	const safe = await b2Page('node', '?id=never-click&namespace=default', async ({ req, sandbox }) => {
+		sandbox.AnotifyI18n = dict;
+		assert.equal((await req('/v1/nodes', jsonInit('POST', c2NodeBody('never-click')))).status, 201);
+	});
+	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.connectState === 'never').length, 1);
+	await safe.get('node-drain').onclick(); await safe.settle();
+	assert.ok(safe.calls.some(c => c.url === '/v1/nodes/never-click/drain' && c.opts && c.opts.method === 'POST'), '排空入口必须真的发 POST …/drain');
+	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.connectState === 'never').length, 1, '点过排空之后仍然是从未连接');
+	assert.ok(safe.Mock.state.nodes.find(n => n.name === 'never-click').facts.lastSeenAt,
+		'UI 排空也要刷新 lastSeenAt（与真 store 同步，否则这条 never 断言在 mock 是空跑）');
+	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true').length, 1);
 });
 
 /* ================================================================== *
