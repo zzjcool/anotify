@@ -1707,7 +1707,7 @@ nodes:
     unknown: "Desconocido (sin declaración local explícita)"
     occupied: "Ocupado (ejecución, reserva o recuperación)"
     idle: "Libre"
-    slots: "Estado físico de ranuras"
+    slots: "Estado de las ranuras de tareas"
     slot_note: "Solo busy=false en una ranura válida implica libre; slot 0 es válido. Una tarea terminal no prueba recuperación física. La ausencia de busy/instances nunca implica libre."
     effective_namespaces: 'Efectivo (permitido por el hub ∩ declarado por el nodo)'
     authorized: 'Espacios de nombres autorizados por el hub'
@@ -2506,6 +2506,7 @@ uxaudit:
       never_connected: 'Nunca conectado'
       offline_since: 'Sin conexión · visto por última vez {ago}'
       online: 'En línea'
+      offline: 'Sin conexión'
       applying_config: 'En línea · aplicando configuración…'
       draining_online: 'En línea · vaciando'
       draining: 'Vaciando'
@@ -2534,7 +2535,7 @@ uxaudit:
       ns_all: 'Todos (*)'
       version_label: 'Versión'
       apply_never: 'Este nodo nunca se ha conectado. Instala anode en esa máquina: en su primera conexión verás aquí si la configuración está aplicada.'
-      apply_offline: 'El nodo está sin conexión ahora; la nueva configuración del hub se aplica la próxima vez que conecte.'
+      apply_offline: 'El nodo está sin conexión ahora; la configuración del hub se aplicó en su última conexión.'
       apply_offline_pending: 'El nodo está sin conexión y aún no ha aplicado la última configuración del hub; se aplica la próxima vez que conecte.'
       apply_applying: 'El hub publicó una configuración nueva y el nodo la está aplicando…'
       apply_draining: 'El nodo está vaciándose: termina las tareas que tiene y no acepta nuevas.'

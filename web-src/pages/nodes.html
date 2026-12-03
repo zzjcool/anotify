@@ -503,20 +503,24 @@
   const stateRank = n => (n.connectState === 'online' || n.connectState === 'applying' || n.connectState === 'draining') ? 0 : n.connectState === 'offline' ? 1 : 2;
   function visibleNodes() {
     const q = NODES_QUERY.trim().toLowerCase();
-    const rows = NODES.map(resource => ({ resource, n: A.model.node(resource) }));
-    const matched = q ? rows.filter(({ n }) => [n.name, ...(n.effectiveNamespaces || []), ...(n.spec.tags || [])].filter(Boolean).join(' ').toLowerCase().includes(q)) : rows;
-    return matched.sort((a, b) => stateRank(a.n) - stateRank(b.n));
+    const models = NODES.map(resource => A.model.node(resource));
+    const matched = q ? models.filter(n => [n.name, ...(n.effectiveNamespaces || []), ...(n.spec.tags || [])].filter(Boolean).join(' ').toLowerCase().includes(q)) : models;
+    return matched.sort((a, b) => stateRank(a) - stateRank(b));
   }
   function renderNodes() {
     const rows = visibleNodes();
     $('nodes-list').replaceChildren();
-    for (const { n } of rows) {
+    for (const n of rows) {
       const row = make('div', 'c2-row nd-row'); row.dataset.node = n.name;
       const main = make('div', 'c2-main'), head = make('div', 'nd-head'), link = make('a', 'c2-name', n.name);
       link.href = 'node.html?id=' + encodeURIComponent(n.name) + '&namespace=' + encodeURIComponent(A.readScope()?.namespace || 'default');
       head.append(link, statusBadge(n));
       for (const badge of [drainBadge(n), pendingBadge(n)]) if (badge) head.append(badge);
-      if ((n.spec.tags || []).includes('demo')) head.append(make('span', 'badge badge-neutral', xc('demo_badge')));
+      if ((n.spec.tags || []).includes('demo')) {
+        const demo = make('span', 'badge badge-neutral', xc('demo_badge'));
+        demo.dataset.demo = 'true';
+        head.append(demo);
+      }
       main.append(head, kvGrid(n));
       row.append(main, make('div', 'nd-acts'));
       row.lastChild.append(actionMenu([{ label: t('rotate'), act: 'rotate', danger: true, run: () => rotate(n.name) }]));

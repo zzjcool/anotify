@@ -5540,7 +5540,7 @@
 	/**
 	 * Node 模型（cluster-scoped）。
 	 * 三层配置：machineVars / nodeVars / namespaceVars；双 revision：configRevision ≠ appliedRevision。
-	 * `connectState` 是页面上唯一的「连接状态」（#614）：「连过」只认节点自报的硬事实（lastSeenAt 会被 drain 刷新）。
+	 * `connectState` 是页面上唯一的「连接状态」（#614）：「连过」= 此刻有会话（status.online）或节点自报过硬事实；lastSeenAt 会被 drain 刷新，不能当判据。
 	 */
 	function modelNode(res) {
 		const meta = metaOf(res), spec = specOf(res), st = statusOf(res);
@@ -5554,7 +5554,7 @@
 		const agentVersion = st.agentVersion ? String(st.agentVersion) : null;
 		const appliedHash = st.appliedHash ? String(st.appliedHash) : null;
 		const appliedNumber = Number(String(appliedRevision ?? ""));
-		const everConnected = agentVersion != null || appliedHash != null || (Number.isFinite(appliedNumber) && appliedNumber > 0);
+		const everConnected = st.online === true || agentVersion != null || appliedHash != null || (Number.isFinite(appliedNumber) && appliedNumber > 0);
 		const pending = everConnected && String(appliedRevision ?? "") !== String(configRevision ?? "");
 		const localLimits = obj(st.localLimits), nodeLimits = obj(spec.limits);
 		// 实例槽位（v4）：`NodeInstanceRef` 只有 `{id, task, busy}`（api/resource.yaml）。
@@ -5609,7 +5609,7 @@
 		if (state === "offline") {
 			return n.lastSeenAt
 				? t("uxaudit.res.common.offline_since").replace("{ago}", timeAgo(n.lastSeenAt))
-				: t("nodes.v4.offline");
+				: t("uxaudit.res.common.offline");
 		}
 		if (state === "applying") return t("uxaudit.res.common.applying_config");
 		if (state === "draining") return t("uxaudit.res.common.draining_online");

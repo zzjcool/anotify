@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { acceptDialog, acceptOpenDialog, dismissDialog } from './f3-dialogs.mjs';
 import { poll } from '../../lib/v4.mjs';
+import { wsConnect } from '../../lib/wsclient.mjs';
 /* B-1 的编辑面（方向变更 2026-11-19：YAML 是节点页的**唯一**写入口）。
    命名沿用同一组 id：编辑面 `#node-yaml-input`（textarea）+ 保存 `#node-yaml-save`；
    上一版把它收在 `<details id="node-yaml-edit">` 里，所以先把折叠块打开。
@@ -128,6 +129,38 @@ export async function nodeRetained(d,mode){
     await detailNever();
     assert.equal(await page.locator('#node-facts [data-draining="true"]').count(), 1, '排空事实不能被 never 吞掉');
     assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '排空刷新 last_seen_at 之后仍然是从未连接');
+    if (!d.mock) {
+      const probe = 'browser-probe-online';
+      const made = await d.api('/v1/nodes', { method: 'POST', body: JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Node', metadata: { name: probe }, spec: { namespaces: ['default'] } }) });
+      assert.equal(made.status, 201, 'probe 节点必须走真实登记入口');
+      const issuedProbe = await d.api('/v1/nodes/' + probe + '/tokens', { method: 'POST', body: '{}' });
+      assert.equal(issuedProbe.status, 200);
+      const probeFrames = [];
+      const probeConn = await wsConnect(base, issuedProbe.body.token);
+      probeConn.onFrame((frame) => probeFrames.push(frame));
+      probeConn.send({ type: 'hello', name: probe, token: issuedProbe.body.token, namespaces: ['default'], localVars: {}, agentVersion: 'e2e-probe', facts: {}, capabilities: [], instances: [] });
+      await poll('probe 节点收到 welcome', () => probeFrames.some((f) => f.type === 'welcome'), { timeoutMs: 8000 });
+      const wire = (await d.api('/v1/nodes/' + probe)).body;
+      assert.equal(wire.status.online, true, '会话建立后 status.online 必须是 true');
+      assert.equal(wire.status.appliedRevision, '0', 'probe 从不回报 applied：这正是 review 实测的 wire 形状');
+      assert.equal(wire.status.appliedHash, '', 'probe 从不回报 appliedHash');
+      assert.notEqual(wire.status.configRevision, wire.status.appliedRevision, '这台节点上新配置还没被应用（configRevision ≠ appliedRevision）');
+      await goto('nodes', 'en', '?namespace=default');
+      const probeRow = page.locator('[data-node="' + probe + '"]');
+      await probeRow.waitFor();
+      const applied = probeRow.locator('[data-connect-state="applying"]');
+      assert.equal(await applied.count(), 1, 'online + 没回报 applied 必须是「生效中」，不是「从未连接」');
+      assert.equal(await probeRow.locator('[data-connect-state="never"]').count(), 0, '它此刻明明在线，不能写「从未连接」');
+      assert.equal((await applied.innerText()).trim(), (await dict())['uxaudit.res.common.applying_config']);
+      probeConn.close();
+      await poll('probe 节点断开后 online=false', async () => (await d.api('/v1/nodes/' + probe)).body.status.online === false, { timeoutMs: 8000 });
+      await goto('node', 'en', '?id=' + probe);
+      await page.waitForFunction(() => !!document.querySelector('#node-facts [data-connect-state="offline"]'), null, { timeout: 15000 });
+      assert.ok((await page.locator('#node-facts [data-connect-state="offline"]').innerText()).startsWith((await dict())['uxaudit.res.common.offline_since'].split('{')[0]), '断开后是「离线 · 最后在线 …」，不是「从未连接」');
+      assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 0);
+      assert.equal(await page.locator('#node-applied [data-apply-state]').getAttribute('data-apply-state'), 'offline');
+      assert.equal((await page.locator('#node-applied [data-apply-state]').innerText()).trim(), (await dict())['uxaudit.res.node.apply_offline_pending'], '离线且配置没追平：文案只能说「有新配置没被应用」');
+    }
     await shot('create409-draft-no-token'); await noLeaks(); await clean('create and rotation');
     check('Actual offline envelope POST → {} token action; once-only long identity, masked reads, confirmed rotation invalidates old identity, duplicate409 preserves input; one-liner bootstrap (curl -fsSL … | sh -s -- --name/--server/--token) + copy button + close clears plaintext; exact anode.yaml/install/serve/emit; no auto-registration or GET token; never-connected stays never after drain');
   }

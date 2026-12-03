@@ -59,6 +59,7 @@ import (
 	"github.com/zzjcool/anotify/internal/source"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/version"
 )
 
 // demoNodeName 是示例节点的名字（集群内唯一；重开 devseed 复用同一行，只轮换 token）。
@@ -436,22 +437,7 @@ type demoNode struct {
 func dialDemoNode(ctx context.Context, baseURL, nodeName, token, namespaceSlug string) (*demoNode, error) {
 	url := nodeStreamURL(baseURL)
 
-	hello := protocol.HelloFrame{
-		Type:  "hello",
-		Name:  nodeName,
-		Token: token,
-		Namespaces: []string{
-			namespaceSlug,
-		},
-		LocalVars: map[string]string{},
-		Facts:     demoNodeFacts(),
-		// 两个空数组是**声明**，不是省略：
-		//   - capabilities: 这台"节点"上没有部署任何能力（devseed 不持有产物字节）；
-		//   - instances:    它没有并发槽位（没有执行器）。
-		// 中枢据此不会把任务派给它 —— 这正是我们要的事实，别为了好看谎报。
-		Capabilities: []protocol.HelloCapability{},
-		Instances:    []protocol.HelloInstance{},
-	}
+	hello := demoHello(nodeName, token, namespaceSlug)
 	raw, err := json.Marshal(hello)
 	if err != nil {
 		return nil, fmt.Errorf("编码 hello: %w", err)
@@ -489,6 +475,23 @@ func dialDemoNode(ctx context.Context, baseURL, nodeName, token, namespaceSlug s
 		}
 	}
 	return &demoNode{conn: conn, name: nodeName}, nil
+}
+
+func demoHello(nodeName, token, namespaceSlug string) protocol.HelloFrame {
+	return protocol.HelloFrame{
+		Type:       "hello",
+		Name:       nodeName,
+		Token:      token,
+		Namespaces: []string{namespaceSlug},
+		LocalVars:  map[string]string{},
+		// #614：中断后「连过」靠 hello 自报的版本持久化；AppliedRevision 仍留空（不落盘就不报「已应用」）。
+		AgentVersion: version.String(),
+		AgentCommit:  version.Commit,
+		Facts:        demoNodeFacts(),
+		// 空数组是**声明**不是省略：这台"节点"没部署能力、没槽位，中枢不该把任务派给它。
+		Capabilities: []protocol.HelloCapability{},
+		Instances:    []protocol.HelloInstance{},
+	}
 }
 
 // watch 读帧直到连接结束。任务派发帧只记录：这台节点没有执行器，接了就是伪执行。

@@ -29,6 +29,7 @@ import (
 	"github.com/zzjcool/anotify/internal/source"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/version"
 )
 
 // newDemoTestDB 开一个临时库并用真实注册路径拿到默认命名空间。
@@ -460,5 +461,27 @@ func TestMarkDemoNodeMergesTags(t *testing.T) {
 	}
 	if second.ResourceVersion != first.ResourceVersion {
 		t.Fatalf("已带 demo 标签时重跑不该写库（resourceVersion %d → %d）", first.ResourceVersion, second.ResourceVersion)
+	}
+}
+
+// TestDemoHelloReportsAgentVersion 钉住 demo 节点的 hello 自报版本（#614）：
+// 不带 AgentVersion 的会话断开后，中枢没有「连过」的持久化事实，控制台会把一台
+// 刚刚在线过的节点说成「从未连接」。AppliedRevision 必须留空 —— 造假更糟。
+func TestDemoHelloReportsAgentVersion(t *testing.T) {
+	hello := demoHello("demo-node", "ant_node_x", "default")
+	if hello.Type != "hello" || hello.Name != "demo-node" {
+		t.Fatalf("hello 形状不对: %+v", hello)
+	}
+	if hello.AgentVersion != version.String() {
+		t.Fatalf("AgentVersion = %q，期望 %q（demo 节点也要自报版本）", hello.AgentVersion, version.String())
+	}
+	if hello.AgentCommit != version.Commit {
+		t.Fatalf("AgentCommit = %q，期望 %q", hello.AgentCommit, version.Commit)
+	}
+	if hello.AppliedRevision != "" || hello.AppliedHash != "" {
+		t.Fatalf("devseed 不落盘配置，不得回报 applied（revision=%q hash=%q）", hello.AppliedRevision, hello.AppliedHash)
+	}
+	if len(hello.Capabilities) != 0 || len(hello.Instances) != 0 {
+		t.Fatalf("demo 节点没有能力/槽位，必须是空声明: caps=%v instances=%v", hello.Capabilities, hello.Instances)
 	}
 }

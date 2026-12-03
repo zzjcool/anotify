@@ -1708,7 +1708,7 @@ nodes:
     unknown: "未知（没有明确本机断言）"
     occupied: "占用（运行、预留或回收中）"
     idle: "空闲"
-    slots: "物理槽位事实"
+    slots: "任务槽事实"
     slot_note: "只有有效 slot 上的 busy=false 是空闲；slot 0 有效。Task 终态不表示进程组已回收；缺 busy/instances 不推断空闲。"
     effective_namespaces: '实际生效（中枢允许 ∩ 本机申报）'
     authorized: '中枢授权命名空间'
@@ -2507,6 +2507,7 @@ uxaudit:
       never_connected: '从未连接'
       offline_since: '离线 · 最后在线 {ago}'
       online: '在线'
+      offline: '离线'
       applying_config: '在线 · 配置生效中…'
       draining_online: '在线 · 排空中'
       draining: '排空中'
@@ -2535,7 +2536,7 @@ uxaudit:
       ns_all: '全部 (*)'
       version_label: '版本'
       apply_never: '这台节点还没连上过：在目标节点上装好 anode，第一次连上后这里会显示配置是否生效。'
-      apply_offline: '节点现在离线，中枢的新配置要等它下次连上才会生效。'
+      apply_offline: '节点现在离线；中枢的配置已在它上次连接时生效。'
       apply_offline_pending: '节点现在离线，中枢的新配置还没被应用，等它下次连上就会生效。'
       apply_applying: '中枢已经发布了新配置，节点正在应用…'
       apply_draining: '节点正在排空：跑完手上的任务后不再接新任务。'

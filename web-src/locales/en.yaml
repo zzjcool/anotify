@@ -1707,7 +1707,7 @@ nodes:
     unknown: "Unknown (no explicit local assertion)"
     occupied: "Occupied (running, reserved or reaping)"
     idle: "Idle"
-    slots: "Physical slot facts"
+    slots: "Task slot facts"
     slot_note: "Only busy=false on a valid slot means idle; slot 0 is valid. A terminal Task is not evidence of physical reaping. Missing busy/instances never implies idle."
     effective_namespaces: 'Effective (hub-allowed ∩ node-declared)'
     authorized: 'Namespaces the hub authorizes'
@@ -2506,6 +2506,7 @@ uxaudit:
       never_connected: 'Never connected'
       offline_since: 'Offline · last seen {ago}'
       online: 'Online'
+      offline: 'Offline'
       applying_config: 'Online · applying config…'
       draining_online: 'Online · draining'
       draining: 'Draining'
@@ -2534,7 +2535,7 @@ uxaudit:
       ns_all: 'All (*)'
       version_label: 'Version'
       apply_never: 'This node has never connected. Install anode on that machine: the first time it connects, this is where you see whether its config is in effect.'
-      apply_offline: 'The node is offline right now; a new config from the hub takes effect the next time it connects.'
+      apply_offline: 'The node is offline right now; the hub config took effect on its last connection.'
       apply_offline_pending: 'The node is offline right now, and the hub has a newer config that is not in effect on it yet; it takes effect the next time it connects.'
       apply_applying: 'The hub published a new config and the node is applying it…'
       apply_draining: 'The node is draining: it finishes the tasks it has and takes no new ones.'

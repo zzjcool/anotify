@@ -1707,7 +1707,7 @@ nodes:
     unknown: "不明（本機の明示的報告なし）"
     occupied: "使用中（実行・予約・回収中）"
     idle: "空き"
-    slots: "物理スロットの状態"
+    slots: "タスクスロットの状態"
     slot_note: "有効な slot の busy=false のみ空きです。slot 0 は有効です。Task の終端状態はプロセス回収の証拠ではなく、busy/instances の欠落は空きとみなしません。"
     effective_namespaces: '実際に有効（中枢の許可 ∩ ノードの申告）'
     authorized: '中枢が許可した名前空間'
@@ -2506,6 +2506,7 @@ uxaudit:
       never_connected: '未接続'
       offline_since: 'オフライン · 最終オンライン {ago}'
       online: 'オンライン'
+      offline: 'オフライン'
       applying_config: 'オンライン · 設定を適用中…'
       draining_online: 'オンライン · 排出中'
       draining: '排出中'
@@ -2534,7 +2535,7 @@ uxaudit:
       ns_all: 'すべて (*)'
       version_label: 'バージョン'
       apply_never: 'このノードはまだ一度も接続していません。対象のマシンに anode を入れて初回接続すると、ここに設定の適用状況が出ます。'
-      apply_offline: 'ノードは現在オフラインです。中枢の新しい設定は次回接続時に適用されます。'
+      apply_offline: 'ノードは現在オフラインです。中枢の設定は前回の接続時に適用されています。'
       apply_offline_pending: 'ノードは現在オフラインで、中枢の新しい設定はまだ適用されていません。次回接続時に適用されます。'
       apply_applying: '中枢が新しい設定を公開し、ノードが適用中です…'
       apply_draining: 'ノードは排出中です。手元のタスクを終えたら新しいタスクは受け取りません。'
