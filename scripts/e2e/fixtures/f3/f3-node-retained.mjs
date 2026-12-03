@@ -37,7 +37,7 @@ export async function nodeRetained(d,mode){
     const token = await page.locator('#reg-token').textContent();
     const post = (await calls()).find(c => c.method === 'POST' && c.url === '/v1/nodes');
     assert.deepEqual(post.body, { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name: 'browser-new-node' }, spec: { namespaces: ['*'] } });
-    // v4 的 NodeStatus 必须带 online / draining 两个**派生** boolean（api/resource.yaml·NodeStatus）：
+    // v4 的 NodeStatus 必须带 online（派生）与 draining（落库）两个 boolean（api/resource.yaml·NodeStatus）：
     // 控制台「节点」页只认 `typeof status.online === 'boolean'` 来区分在线/离线，缺了它页面
     // 只能显示 Unknown（曾经就是「节点明明在线，控制台说看不到」）。
     // 刚注册、没有任何会话的节点：online=false、draining=false。
@@ -129,7 +129,8 @@ export async function nodeRetained(d,mode){
     assert.equal(drained.status, 200, '排空不要求节点在线（api/resource.yaml · /v1/nodes/{name}/drain 只有 200/400/401/404/500）');
     await detailNever();
     assert.equal(await page.locator('#node-facts [data-draining="true"]').count(), 1, '排空事实不能被 never 吞掉');
-    assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '排空刷新 last_seen_at 之后仍然是从未连接');
+    assert.equal(await page.locator('#node-facts [data-draining-audit="true"]').count(), 1, '排空中要显示操作人/时间（#868 期望 2）');
+    assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '排空只写排空事实、不动 last_seen_at：从未连接的节点仍然是从未连接');
     if (!d.mock) {
       const probe = 'browser-probe-online';
       const made = await d.api('/v1/nodes', { method: 'POST', body: JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Node', metadata: { name: probe }, spec: { namespaces: ['default'] } }) });

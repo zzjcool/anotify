@@ -4724,7 +4724,7 @@ components:
           description: "置排空的时刻（人工置）；只在 `draining=true` 时出现"
         drainedBy:
           type: string
-          description: "置排空的操作人快照（会话用户名；空 = 非会话主体或迁移前）；只在 `draining=true` 时出现"
+          description: "置排空的操作人用户名快照（会话或 API Key 所属用户；空 = 解析不到或迁移前）；只在 `draining=true` 时出现"
         hostIP: {type: string}
         hostname: {type: string}
         os: {type: string}

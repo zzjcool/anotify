@@ -5693,7 +5693,7 @@
 	/**
 	 * Node 模型（cluster-scoped）。
 	 * 三层配置：machineVars / nodeVars / namespaceVars；双 revision：configRevision ≠ appliedRevision。
-	 * `connectState` 是页面上唯一的「连接状态」（#614）：「连过」= 此刻有会话（status.online）或节点自报过硬事实；lastSeenAt 会被 drain 刷新，不能当判据。
+	 * `connectState` 是页面上唯一的「连接状态」（#614）：「连过」= 此刻有会话（status.online）或节点自报过硬事实；lastSeenAt 只说明见过，不能当判据。
 	 */
 	function modelNode(res) {
 		const meta = metaOf(res), spec = specOf(res), st = statusOf(res);
@@ -5735,6 +5735,8 @@
 			configRevision, appliedRevision, appliedHash,
 			agentVersion,
 			lastSeenAt, pending,
+			drainedAt: st.draining === true && st.drainedAt ? String(st.drainedAt) : null,
+			drainedBy: st.draining === true && st.drainedBy ? String(st.drainedBy) : "",
 			connectState: !everConnected
 				? "never"
 				: st.online === true

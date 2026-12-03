@@ -679,16 +679,17 @@ func (a *nodeAPI) putOneConfig(ctx context.Context, upd nodeConfigBatchUpdate) (
 
 // ---------- 动作端点 ----------
 
-// nodeDrainActor 把会话用户 id 解析成排空审计里的用户名快照（失败回落 id，非会话主体为空）。
+// nodeDrainActor 把请求主体（会话用户或 API Key 所属用户）解析成排空审计里的用户名快照；解析不到为空，
+// 不回落 user id：契约声明的是用户名，一个 id 不是用户名（#868 review r1）。
 func (a *nodeAPI) nodeDrainActor(ctx context.Context) string {
 	uid := strings.TrimSpace(auth.UserIDFromContext(ctx))
 	if uid == "" {
 		return ""
 	}
-	if u, err := a.d.DB.GetUserByID(uid); err == nil && u != nil && strings.TrimSpace(u.Username) != "" {
-		return u.Username
+	if u, err := a.d.DB.GetUserByID(uid); err == nil && u != nil {
+		return strings.TrimSpace(u.Username)
 	}
-	return uid
+	return ""
 }
 
 // drain 处理 POST /v1/nodes/{name}/drain：置排空（不再接新任务，已在跑的继续到租约结束）。
@@ -885,7 +886,6 @@ func (a *nodeAPI) readEnvelope(ctx context.Context, n *store.Node, nsID string) 
 	status := nodeStatus{
 		Online:              a.d.Hub != nil && a.d.Hub.Online(n.ID),
 		Draining:            n.Draining,
-		DrainedBy:           n.DrainedBy,
 		HostIP:              n.Facts.HostIP,
 		Hostname:            n.Facts.Hostname,
 		OS:                  n.Facts.OS,
@@ -908,8 +908,13 @@ func (a *nodeAPI) readEnvelope(ctx context.Context, n *store.Node, nsID string) 
 	if n.LastSeenAt != nil {
 		status.LastSeenAt = nodeFormatUnix(*n.LastSeenAt)
 	}
-	if n.DrainedAt != nil {
-		status.DrainedAt = nodeFormatUnix(*n.DrainedAt)
+	// 契约只在排空中投影审计（api/resource.yaml · NodeStatus.drainedAt/drainedBy）：
+	// CreateNode / 手工 SQL 能造出「draining=false + 排空列非空」的行，按 n.Draining 收口。
+	if n.Draining {
+		status.DrainedBy = n.DrainedBy
+		if n.DrainedAt != nil {
+			status.DrainedAt = nodeFormatUnix(*n.DrainedAt)
+		}
 	}
 
 	env := nodeReadEnvelope{apiEnvelope: newEnvelope(kindNode, objectMeta{

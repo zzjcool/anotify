@@ -186,3 +186,31 @@ func TestReclaimNodeSlotHTTP(t *testing.T) {
 		t.Fatalf("重复强释 status = %v，want already_idle", status)
 	}
 }
+
+// TestNodeStatusHidesDrainAuditWhenNotDraining 钉住契约：drainedAt / drainedBy 只在 draining=true 时出现。
+//
+// 正常路径不会露（undrain 会清两列），但 CreateNode / 手工 SQL 能造出「draining=false + 排空列非空」的行；
+// 无条件投影会让读面说出「这台没排空，是 X 在某时刻排空的」这种自相矛盾的事实（#868 review r1）。
+func TestNodeStatusHidesDrainAuditWhenNotDraining(t *testing.T) {
+	env := newNodeTestEnv(t)
+	at := store.Now() - 60
+	if _, err := env.db.CreateNode(context.Background(), &store.Node{
+		Name: "node-stale-audit", DrainedAt: &at, DrainedBy: "ghost",
+	}); err != nil {
+		t.Fatalf("create node: %v", err)
+	}
+	rr := env.do(http.MethodGet, "/v1/nodes/node-stale-audit", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET = %d (body=%s)", rr.Code, rr.Body.String())
+	}
+	status := nodeObject(t, decodeNodeDoc(t, rr), "status")
+	if status["draining"] != false {
+		t.Fatalf("夹具必须是「没在排空」: %v", status)
+	}
+	if _, ok := status["drainedAt"]; ok {
+		t.Fatalf("draining=false 不得投影 drainedAt: %v", status)
+	}
+	if _, ok := status["drainedBy"]; ok {
+		t.Fatalf("draining=false 不得投影 drainedBy: %v", status)
+	}
+}

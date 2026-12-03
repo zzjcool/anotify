@@ -518,3 +518,64 @@ func TestMigrationInstallPinnedTable(t *testing.T) {
 		t.Fatalf("重开后 schema_version 行数 = %d, want %d", rows, headVersion)
 	}
 }
+
+// TestMigrationNodeDrainingBackfill 是块 28 的存量回填验收（#868）。
+//
+// 旧库把排空寄存在 nodes.status='draining'；块 28 要把它搬进 draining/drained_at/drained_by，
+// 并把连接态落成 offline（fail closed：迁移后还没有 hello 能证明这台机器在线）。漏了回填，
+// 升级瞬间所有排空节点会重新接单。
+func TestMigrationNodeDrainingBackfill(t *testing.T) {
+	db, path := newTestDBFile(t)
+	ctx := context.Background()
+	drained := &Node{Name: "v27-drained"}
+	if _, err := db.CreateNode(ctx, drained); err != nil {
+		t.Fatalf("create drained node: %v", err)
+	}
+	online := &Node{Name: "v27-online"}
+	if _, err := db.CreateNode(ctx, online); err != nil {
+		t.Fatalf("create online node: %v", err)
+	}
+	seenAt := Now() - 120
+	mustExec(t, db, `UPDATE nodes SET status = 'draining', last_seen_at = ? WHERE id = ?`, seenAt, drained.ID)
+	mustExec(t, db, `UPDATE nodes SET status = 'online', last_seen_at = ? WHERE id = ?`, seenAt, online.ID)
+	for _, col := range []string{"draining", "drained_at", "drained_by"} {
+		mustExec(t, db, `ALTER TABLE nodes DROP COLUMN `+col)
+	}
+	mustExec(t, db, `DELETE FROM schema_version WHERE version >= 28`)
+	if v, err := db.SchemaVersion(); err != nil || v != 27 {
+		t.Fatalf("退回后的版本 = %d, %v; want 27", v, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	db2, err := Open(path)
+	if err != nil {
+		t.Fatalf("open 记账停在 27 的库（块 28 应被应用）: %v", err)
+	}
+	t.Cleanup(func() { _ = db2.Close() })
+	if v, err := db2.SchemaVersion(); err != nil || v != headVersion {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want %d", v, err, headVersion)
+	}
+	var (
+		draining  int
+		drainedAt sql.NullInt64
+		drainedBy string
+		status    string
+	)
+	if err := db2.QueryRow(`SELECT draining, drained_at, drained_by, status FROM nodes WHERE id = ?`, drained.ID).
+		Scan(&draining, &drainedAt, &drainedBy, &status); err != nil {
+		t.Fatalf("read backfilled row: %v", err)
+	}
+	if draining != 1 || !drainedAt.Valid || drainedAt.Int64 != seenAt || drainedBy != "" || status != NodeStatusOffline {
+		t.Fatalf("回填行 = draining %d / at %v / by %q / status %q, want 1 / %d / \"\" / offline",
+			draining, drainedAt, drainedBy, status, seenAt)
+	}
+	if err := db2.QueryRow(`SELECT draining, drained_at, drained_by, status FROM nodes WHERE id = ?`, online.ID).
+		Scan(&draining, &drainedAt, &drainedBy, &status); err != nil {
+		t.Fatalf("read online row: %v", err)
+	}
+	if draining != 0 || drainedAt.Valid || drainedBy != "" || status != NodeStatusOnline {
+		t.Fatalf("非排空行被迁移改写: draining %d / at %v / by %q / status %q", draining, drainedAt, drainedBy, status)
+	}
+}

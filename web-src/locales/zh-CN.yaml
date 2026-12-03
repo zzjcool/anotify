@@ -1807,9 +1807,10 @@ nodes:
     resume_title: "恢复接单 {name}？"
     resume_confirm: "它会立刻重新接新任务。"
     resume_done: "已恢复接单：{name} 重新开始接新任务。"
-    resume_offline_hint: "{name} 离线，连上后才能恢复接单。"
     resume_failed: "没能恢复接单：{error}"
     not_draining: "这台节点已经不在排空中了。"
+    drained_by: "操作人 {actor}"
+    drained_at: "排空于 {time}"
     upgrade: "请求升级"
     upgrade_title: "升级 {name}？"
     upgrade_confirm: "节点会下载中枢自带的新版本并自动重启，重启期间（通常不到 10 秒）不接新任务，手上的任务不受影响。"
@@ -2542,8 +2543,8 @@ uxaudit:
       online: '在线'
       offline: '离线'
       applying_config: '在线 · 配置生效中…'
-      draining_online: '在线 · 排空中'
-      draining: '排空中'
+      draining_online: '在线 · 排空中（人工置）'
+      draining: '排空中（人工置）'
       pending_apply: '有新配置待应用'
       demo_badge: '示例'
       after_connect: '—（连上后显示）'
