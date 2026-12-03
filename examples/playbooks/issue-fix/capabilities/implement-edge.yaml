@@ -7,7 +7,7 @@ metadata:
 
 spec:
   concurrency:
-    maxPerNode: 2
+    maxPerNode: 4
     locks:
       - name: 'issue:$(vars.REPO_DIR):$(params.issue)'
   params:
@@ -66,6 +66,21 @@ spec:
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-issue-$issue-$area.XXXXXX")
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
+        branch_on_remote() {
+          # 非零退出 = 查询失败，不是「没推送」（#868；判据同 #857：不猜结论）
+          local out rc i=0
+          while :; do
+            out=$(git ls-remote --heads origin "$1" 2>/dev/null); rc=$?
+            if [ "$rc" = 0 ]; then [ -n "$out" ]; return; fi
+            i=$((i + 1))
+            if [ "$i" -ge 4 ]; then
+              echo "git ls-remote origin $1 连续 4 次失败：无法确认分支是否推送（不猜结论）" >&2
+              exit 1
+            fi
+            sleep $((i * 3))
+          done
+        }
+
         fetch_origin() {
           # fetch origin <branch> 不更新 refs/remotes/origin/<branch>，重试后 worktree add 仍挂（#625/#626）：带 refspec
           _n=0
@@ -175,7 +190,7 @@ spec:
           ahead=$(git rev-list --count "origin/$BASE_BRANCH..HEAD" 2>/dev/null || echo 0)
           if [ "$ahead" = 0 ]; then
             stuck_reason="分支没有超前 origin/$BASE_BRANCH（没提交）"
-          elif [ -z "$(git ls-remote --heads origin "$branch")" ]; then
+          elif ! branch_on_remote "$branch"; then
             stuck_reason="分支 $branch 没有推送到 origin"
           elif [ -z "$pr" ] || ! gh pr view "$pr" --repo "$repo" --json state > /dev/null 2>&1; then
             stuck_reason="PR 不存在或不可见：${pr:-（裁决里没给）}"
