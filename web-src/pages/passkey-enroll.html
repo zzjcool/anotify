@@ -434,7 +434,7 @@
               type="text"
               class="input mono code-input"
               aria-label="{{t "passkeyenroll.entry.code_label"}}"
-              maxlength="9"
+              maxlength="11"
               placeholder="{{t "cliauth.entry.placeholder"}}"
               autocomplete="off"
               autocapitalize="characters"
@@ -589,10 +589,14 @@
               </div>
             </div>
 
-            <!-- 短码复述 -->
             <div class="wait-code-row">
               <span>{{t "passkeyenroll.wait.code_label"}}</span>
               <span id="wait-code" class="mono wait-code"></span>
+            </div>
+
+            <div class="wait-code-row">
+              <span>{{t "passkeyenroll.panel.sas_label"}}</span>
+              <span id="wait-sas" class="mono wait-code">—</span>
             </div>
           </div>
 
@@ -785,6 +789,7 @@
         let currentExpiresAt = null;
         let currentInitiatorName = null;
         let currentUserCode = null;
+        let currentKnockNonce = null;
         let attestationOptions = null;
         let registrationToken = null;
         let lastAction = null;
@@ -819,10 +824,10 @@
           for (const ch of up) {
             if (CODE_CHARSET.indexOf(ch) >= 0) kept += ch;
           }
-          if (kept.length > 4) {
-            kept = kept.slice(0, 4) + "-" + kept.slice(4, 8);
+          if (kept.length > 5) {
+            kept = kept.slice(0, 5) + "-" + kept.slice(5, 10);
           }
-          return kept.slice(0, 9);
+          return kept.slice(0, 11);
         }
 
         function codeWithoutDash() {
@@ -1082,6 +1087,10 @@
           ).replace("{name}", name);
         }
 
+        function enrollSas() {
+          return (currentKnockNonce || "").slice(0, 4);
+        }
+
         /* ---------- 渲染 confirm-wait ---------- */
         function renderWait(data) {
           const name = data.initiatorName || currentInitiatorName || "—";
@@ -1095,6 +1104,8 @@
           if (currentUserCode) {
             codeEl.textContent = currentUserCode;
           }
+          const sasEl = document.getElementById("wait-sas");
+          if (sasEl) sasEl.textContent = enrollSas() || "—";
         }
 
         /* ---------- 敲门（overview → confirm-wait） ---------- */
@@ -1114,7 +1125,10 @@
             const data = await api(API + "/" + encodeURIComponent(currentSessionId) + "/request", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ deviceHint: deviceHint }),
+              body: JSON.stringify({
+                deviceHint: deviceHint,
+                knockNonce: currentKnockNonce || currentUserCode || "",
+              }),
             });
             if (data && data.secret) {
               currentSecret = data.secret;
@@ -1124,7 +1138,15 @@
               startCountdown(currentExpiresAt, "wait-countdown", "wait-countdown-bar");
             }
           } catch (e) {
-            if (String(e).includes("HTTP 409")) {
+            if (String(e).includes("HTTP 403")) {
+              showFailedState(
+                "notfound",
+                t(
+                  "passkeyenroll.wait.missing_link",
+                  "链接不完整（缺配对码）。请用旧设备上的二维码或完整链接重新打开。",
+                ),
+              );
+            } else if (String(e).includes("HTTP 409")) {
               /* 终态冲突 → 重新 lookup */
               lookupById(currentSessionId);
             } else {
@@ -1357,7 +1379,7 @@
             const formatted = formatCode(input.value);
             if (formatted !== input.value) input.value = formatted;
             const code = codeWithoutDash();
-            if (code.length === 8) {
+            if (code.length === 10) {
               clearTimeout(entryAutoTimer);
               entryAutoTimer = setTimeout(() => submitCode(), 300);
             } else {
@@ -1376,10 +1398,11 @@
 
           async function submitCode() {
             const code = codeWithoutDash();
-            if (code.length !== 8) {
+            if (code.length !== 10) {
               input.focus();
               return;
             }
+            currentUserCode = code;
             setBusy("entry-continue", "entry-continue-label", "entry-continue-busy", true);
             await lookupByCode(code);
             const entryEl = document.getElementById("state-entry");
@@ -1399,7 +1422,9 @@
             triggerCreate();
           });
 
-          /* 启动：模式 A 优先，否则 entry */
+          /* 敲门 nonce 只在 fragment 里（#n=…），lookupByCode 的 replaceState 会清掉它，所以先取下来。 */
+          const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
+          currentKnockNonce = hashParams.get("n") || null;
           const params = new URLSearchParams(location.search);
           const s = params.get("s");
           if (s) {

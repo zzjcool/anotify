@@ -904,9 +904,9 @@ cliauth:
   back_home: 'Back to overview'
   entry:
     heading: Enter authorization code
-    sub: After running the login script in your terminal, enter the 8-character code shown there to authorize it.
-    code_label: 8-character code shown in your terminal
-    placeholder: XXXX-XXXX
+    sub: After running the login script in your terminal, enter the 10-character code shown there to authorize it.
+    code_label: 10-character code shown in your terminal
+    placeholder: XXXXX-XXXXX
     hint: Valid for 10 minutes · Case-insensitive · No ambiguous characters like 0/O or 1/I
     continue: Continue
     busy: Looking up session…
@@ -915,6 +915,7 @@ cliauth:
     heading: Authorize this device?
     sub: Once approved, it will receive an API key that acts as your account with the selected permissions.
     ttl_hint: Authorization session valid for 10 minutes
+    requester_label: Source (server-recorded)
     identity_prefix: 'Authorizing as '
     identity_suffix: ''
     switch_prefix: 'Not '
@@ -988,12 +989,14 @@ passkeyenroll:
     via_qr: via QR code
     via_url: via link
     via_code: via code
+    requester_label: Knock from
+    sas_label: Pairing code
   trust:
     approve_only: A credential is created only after approval on the signed-in device
   entry:
     heading: Enter enrollment code
-    sub: After starting enrollment in Security & Login on a signed-in device, enter the 8-character code shown there.
-    code_label: 8-character add code shown on your other device
+    sub: After starting enrollment in Security & Login on a signed-in device, enter the 10-character code shown there.
+    code_label: 10-character add code shown on your other device
     continue: Continue
     busy: Looking up session…
     not_found: No session matches this code. Check it and try again.
@@ -1013,6 +1016,7 @@ passkeyenroll:
     status: Waiting for approval…
     code_label: Code
     cancel: Cancel and go back
+    missing_link: This link is incomplete (missing pairing code). Open the QR code or full link from your signed-in device.
   creating:
     heading: Creating passkey…
     desc: Finish fingerprint / face / device PIN in the system prompt.

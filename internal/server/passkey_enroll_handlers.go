@@ -10,6 +10,8 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
+const enrollNonceHeader = "X-Enroll-Nonce"
+
 // passkeyEnrollHandler 处理 /v1/passkey-enroll/sessions/* 端点族。
 type passkeyEnrollHandler struct {
 	mgr *auth.PasskeyEnrollManager
@@ -25,7 +27,8 @@ type enrollCreateReq struct {
 
 type enrollCreateResp struct {
 	SessionID    string `json:"sessionId"`
-	Secret       string `json:"secret"` // 仅供旧设备持有，不进二维码/链接
+	Secret       string `json:"secret"`     // 仅供旧设备持有，不进二维码/链接
+	KnockNonce   string `json:"knockNonce"` // 敲门凭证：只应进授权链接的 fragment（#625）
 	UserCode     string `json:"userCode"`
 	AuthURL      string `json:"authUrl"`
 	PollInterval int    `json:"pollInterval"`
@@ -43,9 +46,12 @@ type enrollAnonView struct {
 }
 
 type enrollWatchResp struct {
-	Status     string `json:"status"`
-	DeviceHint string `json:"deviceHint,omitempty"`
-	ExpiresAt  int64  `json:"expiresAt"`
+	Status             string `json:"status"`
+	DeviceHint         string `json:"deviceHint,omitempty"`
+	CreatedAt          int64  `json:"createdAt"`
+	RequesterIP        string `json:"requesterIp,omitempty"`
+	RequesterUserAgent string `json:"requesterUserAgent,omitempty"`
+	ExpiresAt          int64  `json:"expiresAt"`
 }
 
 type enrollPollResp struct {
@@ -57,6 +63,7 @@ type enrollPollResp struct {
 
 type enrollRequestReq struct {
 	DeviceHint string `json:"deviceHint"`
+	KnockNonce string `json:"knockNonce"`
 }
 
 type enrollRequestResp struct {
@@ -91,8 +98,9 @@ func (h *passkeyEnrollHandler) create(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, enrollCreateResp{
 		SessionID:    created.SessionID,
 		Secret:       created.Secret,
+		KnockNonce:   created.KnockNonce,
 		UserCode:     auth.FormatUserCode(created.UserCode),
-		AuthURL:      enrollAuthURL(r, created.SessionID),
+		AuthURL:      enrollAuthURL(r, created.SessionID, created.KnockNonce),
 		PollInterval: created.PollInterval,
 		ExpiresAt:    created.ExpiresAt,
 		Kind:         store.CliAuthKindPasskey,
@@ -155,7 +163,7 @@ func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id 
 		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
-	secret, err := h.mgr.RequestKnock(id, req.DeviceHint)
+	secret, err := h.mgr.RequestKnock(id, req.DeviceHint, req.KnockNonce, clientIP(r), r.UserAgent())
 	if err != nil {
 		h.writeEnrollErr(w, r, id, err)
 		return
@@ -184,9 +192,12 @@ func (h *passkeyEnrollHandler) watch(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 	writeJSON(w, 200, enrollWatchResp{
-		Status:     s.Status,
-		DeviceHint: s.DeviceHint,
-		ExpiresAt:  s.ExpiresAt,
+		Status:             s.Status,
+		DeviceHint:         s.DeviceHint,
+		CreatedAt:          s.CreatedAt,
+		RequesterIP:        s.RequesterIP,
+		RequesterUserAgent: s.RequesterUA,
+		ExpiresAt:          s.ExpiresAt,
 	})
 }
 
@@ -342,7 +353,7 @@ func (h *passkeyEnrollHandler) cancel(w http.ResponseWriter, r *http.Request, id
 	writeJSON(w, 200, map[string]string{"status": "deleted"})
 }
 
-// qr 渲染 ASCII 二维码（匿名，IP 限速）。
+// qr 渲染 ASCII 二维码（匿名，IP 限速 + 敲门 nonce 门控）。
 func (h *passkeyEnrollHandler) qr(w http.ResponseWriter, r *http.Request, id string) {
 	if rateLimited(w, h.rl.qr, clientIP(r)) {
 		return
@@ -356,7 +367,12 @@ func (h *passkeyEnrollHandler) qr(w http.ResponseWriter, r *http.Request, id str
 		writeErr(w, 404, "授权会话不存在或已过期")
 		return
 	}
-	url := enrollAuthURL(r, s.ID)
+	knockNonce := r.Header.Get(enrollNonceHeader)
+	if !auth.VerifyKnockNonce(knockNonce, s.KnockNonceHash) {
+		writeErr(w, 403, "配对码无效，请重新发起")
+		return
+	}
+	url := enrollAuthURL(r, s.ID, knockNonce)
 	ascii, err := renderQRASCII(url)
 	if err != nil {
 		writeErr(w, 500, "二维码生成失败")
@@ -408,6 +424,10 @@ func (h *passkeyEnrollHandler) writeEnrollErr(w http.ResponseWriter, r *http.Req
 		writeErr(w, 404, "授权会话不存在或已过期")
 		return
 	}
+	if errors.Is(err, auth.ErrKnockNonce) {
+		writeErr(w, 403, "配对码无效：请用旧设备上的二维码或完整链接重新打开")
+		return
+	}
 	if errors.Is(err, auth.ErrInvalidParam) {
 		writeErr(w, 400, err.Error())
 		return
@@ -424,8 +444,8 @@ func (h *passkeyEnrollHandler) writeEnrollErr(w http.ResponseWriter, r *http.Req
 	writeInternal(w, err)
 }
 
-// enrollAuthURL 构造授权链接：<scheme>://<host>/passkey-enroll.html?s=<sessionId>
-func enrollAuthURL(r *http.Request, sessionID string) string {
+// enrollAuthURL 构造授权链接：<scheme>://<host>/passkey-enroll.html?s=<sessionId>#n=<knockNonce>
+func enrollAuthURL(r *http.Request, sessionID, knockNonce string) string {
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
@@ -438,5 +458,9 @@ func enrollAuthURL(r *http.Request, sessionID string) string {
 			scheme = xfp
 		}
 	}
-	return scheme + "://" + r.Host + "/passkey-enroll.html?s=" + sessionID
+	u := scheme + "://" + r.Host + "/passkey-enroll.html?s=" + sessionID
+	if knockNonce != "" {
+		u += "#n=" + knockNonce
+	}
+	return u
 }

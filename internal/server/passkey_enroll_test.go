@@ -139,6 +139,15 @@ func enrollDoReqAs(t *testing.T, env *enrollTestEnv, method, path string, body a
 	return rr
 }
 
+func enrollQR(t *testing.T, env *enrollTestEnv, sid, nonce string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/v1/passkey-enroll/sessions/"+sid+"/qr.txt", nil)
+	req.Header.Set(enrollNonceHeader, nonce)
+	rr := httptest.NewRecorder()
+	env.mux.ServeHTTP(rr, req)
+	return rr
+}
+
 func enrollDecodeBody(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
 	var m map[string]any
@@ -149,10 +158,11 @@ func enrollDecodeBody(t *testing.T, rr *httptest.ResponseRecorder) map[string]an
 }
 
 type createdEnrollSession struct {
-	sessionID string
-	secret    string
-	userCode  string
-	authUrl   string
+	sessionID  string
+	secret     string
+	knockNonce string
+	userCode   string
+	authUrl    string
 }
 
 func enrollCreateHelper(t *testing.T, env *enrollTestEnv) createdEnrollSession {
@@ -164,10 +174,11 @@ func enrollCreateHelper(t *testing.T, env *enrollTestEnv) createdEnrollSession {
 	}
 	m := enrollDecodeBody(t, rr)
 	return createdEnrollSession{
-		sessionID: m["sessionId"].(string),
-		secret:    m["secret"].(string),
-		userCode:  m["userCode"].(string),
-		authUrl:   m["authUrl"].(string),
+		sessionID:  m["sessionId"].(string),
+		secret:     m["secret"].(string),
+		knockNonce: m["knockNonce"].(string),
+		userCode:   m["userCode"].(string),
+		authUrl:    m["authUrl"].(string),
 	}
 }
 
@@ -269,7 +280,7 @@ func TestEnroll_Knock(t *testing.T) {
 
 	// 敲门 → 200 + secret
 	rr := enrollDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+created.sessionID+"/request",
-		map[string]any{"deviceHint": "Chrome · macOS"}, false)
+		map[string]any{"deviceHint": "Chrome · macOS", "knockNonce": created.knockNonce}, false)
 	if rr.Code != 200 {
 		t.Fatalf("knock status=%d body=%s", rr.Code, rr.Body.String())
 	}
@@ -285,7 +296,7 @@ func TestEnroll_Knock(t *testing.T) {
 
 	// 重复敲门 → 409（已 requested）
 	rr2 := enrollDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+created.sessionID+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": created.knockNonce}, false)
 	if rr2.Code != 409 {
 		t.Errorf("重复敲门应 409, got %d", rr2.Code)
 	}
@@ -298,7 +309,7 @@ func TestEnroll_Watch(t *testing.T) {
 
 	// 敲门
 	rr := enrollDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+created.sessionID+"/request",
-		map[string]any{"deviceHint": "Chrome · macOS"}, false)
+		map[string]any{"deviceHint": "Chrome · macOS", "knockNonce": created.knockNonce}, false)
 	if rr.Code != 200 {
 		t.Fatalf("knock status=%d", rr.Code)
 	}
@@ -330,7 +341,7 @@ func TestEnroll_ApproveDeny(t *testing.T) {
 
 	// 先敲门
 	_ = enrollDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+created.sessionID+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": created.knockNonce}, false)
 
 	// 批准 → 200
 	rr := enrollDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+created.sessionID+"/approve", nil, true)
@@ -380,7 +391,7 @@ func TestEnroll_Poll_StatusPoll(t *testing.T) {
 	// 敲门
 	time.Sleep(100 * time.Millisecond)
 	rr2 := enrollDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+created.sessionID+"/request",
-		map[string]any{"deviceHint": "Chrome"}, false)
+		map[string]any{"deviceHint": "Chrome", "knockNonce": created.knockNonce}, false)
 	knockSecret := enrollDecodeBody(t, rr2)["secret"].(string)
 
 	// 敲门后 poll → requested
@@ -411,7 +422,7 @@ func TestEnroll_QR(t *testing.T) {
 	env := newEnrollTestEnv(t)
 	created := enrollCreateHelper(t, env)
 
-	rr := enrollDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+created.sessionID+"/qr.txt", nil, false)
+	rr := enrollQR(t, env, created.sessionID, created.knockNonce)
 	if rr.Code != 200 {
 		t.Fatalf("qr.txt status=%d", rr.Code)
 	}
@@ -522,7 +533,7 @@ func TestPasskeyEnrollApprove_NonInitiator_Returns404AndKeepsOwner(t *testing.T)
 	created := enrollCreateHelper(t, env)
 	base := "/v1/passkey-enroll/sessions/" + created.sessionID
 
-	_ = enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome"}, false)
+	_ = enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome", "knockNonce": created.knockNonce}, false)
 
 	other := env.addUser(t, "bob")
 	rr := enrollDoReqAs(t, env, "POST", base+"/approve", nil, other)
@@ -555,7 +566,7 @@ func TestPasskeyEnrollDeny_NonInitiator_Returns404(t *testing.T) {
 	created := enrollCreateHelper(t, env)
 	base := "/v1/passkey-enroll/sessions/" + created.sessionID
 
-	_ = enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome"}, false)
+	_ = enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome", "knockNonce": created.knockNonce}, false)
 
 	other := env.addUser(t, "bob")
 	rr := enrollDoReqAs(t, env, "POST", base+"/deny", nil, other)
@@ -577,7 +588,7 @@ func TestPasskeyEnrollNonInitiator_ExpiredSessionStill404(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			created := enrollCreateHelper(t, env)
 			base := "/v1/passkey-enroll/sessions/" + created.sessionID
-			if rr := enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome"}, false); rr.Code != 200 {
+			if rr := enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome", "knockNonce": created.knockNonce}, false); rr.Code != 200 {
 				t.Fatalf("knock: %d %s", rr.Code, rr.Body.String())
 			}
 
@@ -634,7 +645,7 @@ func TestPasskeyEnrollNonInitiator_NoStateChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			created := enrollCreateHelper(t, env)
 			base := "/v1/passkey-enroll/sessions/" + created.sessionID
-			if rr := enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome"}, false); rr.Code != 200 {
+			if rr := enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome", "knockNonce": created.knockNonce}, false); rr.Code != 200 {
 				t.Fatalf("knock: %d %s", rr.Code, rr.Body.String())
 			}
 			if tc.expired {
@@ -676,7 +687,7 @@ func TestPasskeyEnrollApprove_NonInitiatorOnAPIKeyKind_Returns404(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create cli-auth session: %v", err)
 	}
-	if _, err := env.db.UpdateCliAuthSessionRequestedWithSecret(created.SessionID, "Chrome", "hash"); err != nil {
+	if _, err := env.db.KnockCliAuthSession(created.SessionID, "", "Chrome", "hash", "203.0.113.9", "UA"); err != nil {
 		t.Fatalf("mark requested: %v", err)
 	}
 
@@ -693,7 +704,7 @@ func TestPasskeyEnrollWatch_InitiatorStillSeesAfterApprove(t *testing.T) {
 	created := enrollCreateHelper(t, env)
 	base := "/v1/passkey-enroll/sessions/" + created.sessionID
 
-	_ = enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome"}, false)
+	_ = enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome", "knockNonce": created.knockNonce}, false)
 	if rr := enrollDoReq(t, env, "POST", base+"/approve", nil, true); rr.Code != 200 {
 		t.Fatalf("发起者批准应 200, got %d body=%s", rr.Code, rr.Body.String())
 	}
@@ -712,7 +723,7 @@ func TestPasskeyEnrollKnock_OnlyOnce(t *testing.T) {
 	created := enrollCreateHelper(t, env)
 	base := "/v1/passkey-enroll/sessions/" + created.sessionID
 
-	rr := enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome · macOS"}, false)
+	rr := enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Chrome · macOS", "knockNonce": created.knockNonce}, false)
 	if rr.Code != 200 {
 		t.Fatalf("首次敲门 status=%d body=%s", rr.Code, rr.Body.String())
 	}
@@ -721,7 +732,7 @@ func TestPasskeyEnrollKnock_OnlyOnce(t *testing.T) {
 		t.Fatalf("get session: %v", err)
 	}
 
-	rr2 := enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Firefox"}, false)
+	rr2 := enrollDoReq(t, env, "POST", base+"/request", map[string]any{"deviceHint": "Firefox", "knockNonce": created.knockNonce}, false)
 	if rr2.Code != 409 {
 		t.Fatalf("重复敲门应 409, got %d body=%s", rr2.Code, rr.Body.String())
 	}
@@ -732,5 +743,113 @@ func TestPasskeyEnrollKnock_OnlyOnce(t *testing.T) {
 	}
 	if after.DeviceHint != before.DeviceHint {
 		t.Errorf("重复敲门不得重写 deviceHint: got %q want %q", after.DeviceHint, before.DeviceHint)
+	}
+}
+
+// TestPasskeyEnrollKnock_NonceRequired 只知道 sessionId 的第三方敲不动门：
+// 没有建会话时登记的一次性 nonce 一律 403，且会话仍停在 pending、secret 不变（#625）。
+func TestPasskeyEnrollKnock_NonceRequired(t *testing.T) {
+	env := newEnrollTestEnv(t)
+	created := enrollCreateHelper(t, env)
+	base := "/v1/passkey-enroll/sessions/" + created.sessionID
+	before, err := env.mgr.GetByID(created.sessionID)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+
+	for name, body := range map[string]map[string]any{
+		"缺 knockNonce": {"deviceHint": "attacker"},
+		"错 knockNonce": {"deviceHint": "attacker", "knockNonce": strings.Repeat("A", len(created.knockNonce))},
+	} {
+		rr := enrollDoReq(t, env, "POST", base+"/request", body, false)
+		if rr.Code != 403 {
+			t.Fatalf("%s: 应 403, got %d body=%s", name, rr.Code, rr.Body.String())
+		}
+		if strings.Contains(rr.Body.String(), "secret") {
+			t.Fatalf("%s: 响应不应带 secret: %s", name, rr.Body.String())
+		}
+	}
+
+	after, _ := env.db.GetCliAuthSession(created.sessionID)
+	if after.Status != store.CliAuthPending {
+		t.Errorf("失败敲门不应推进状态机: %q", after.Status)
+	}
+	if after.SecretHash != before.SecretHash || after.DeviceHint != "" {
+		t.Errorf("失败敲门不应写库: secretHash=%q deviceHint=%q", after.SecretHash, after.DeviceHint)
+	}
+
+	rr := enrollDoReq(t, env, "POST", base+"/request",
+		map[string]any{"deviceHint": "Chrome", "knockNonce": created.knockNonce}, false)
+	if rr.Code != 200 {
+		t.Fatalf("带对 nonce 的敲门应 200, got %d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
+// TestPasskeyEnrollQR_NonceGated 二维码正文含敲门 nonce，所以渲染端点必须被 nonce 门控。
+func TestPasskeyEnrollQR_NonceGated(t *testing.T) {
+	env := newEnrollTestEnv(t)
+	created := enrollCreateHelper(t, env)
+
+	if rr := enrollQR(t, env, created.sessionID, ""); rr.Code != 403 {
+		t.Errorf("缺 nonce 的 qr.txt 应 403, got %d", rr.Code)
+	}
+	if rr := enrollQR(t, env, created.sessionID, "wrong-nonce"); rr.Code != 403 {
+		t.Errorf("错 nonce 的 qr.txt 应 403, got %d", rr.Code)
+	}
+	rr := enrollQR(t, env, created.sessionID, created.knockNonce)
+	if rr.Code != 200 {
+		t.Fatalf("带对 nonce 的 qr.txt 应 200, got %d", rr.Code)
+	}
+	if rr.Body.String() == "" {
+		t.Fatal("qr.txt 正文为空")
+	}
+}
+
+// TestPasskeyEnrollWatch_RequesterContext 批准页能看到服务端确认的敲门来源（不是新设备自报的）。
+func TestPasskeyEnrollWatch_RequesterContext(t *testing.T) {
+	env := newEnrollTestEnv(t)
+	created := enrollCreateHelper(t, env)
+	base := "/v1/passkey-enroll/sessions/" + created.sessionID
+
+	req := httptest.NewRequest("POST", base+"/request",
+		strings.NewReader(`{"deviceHint":"Chrome · macOS","knockNonce":"`+created.knockNonce+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (iPhone) TestUA/1.0")
+	rrKnock := httptest.NewRecorder()
+	env.mux.ServeHTTP(rrKnock, req)
+	if rrKnock.Code != 200 {
+		t.Fatalf("knock status=%d body=%s", rrKnock.Code, rrKnock.Body.String())
+	}
+
+	rr := enrollDoReq(t, env, "GET", base+"/watch", nil, true)
+	if rr.Code != 200 {
+		t.Fatalf("watch status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	m := enrollDecodeBody(t, rr)
+	if m["createdAt"] == nil {
+		t.Error("watch 应回 createdAt")
+	}
+	if m["requesterUserAgent"] != "Mozilla/5.0 (iPhone) TestUA/1.0" {
+		t.Errorf("requesterUserAgent got %v", m["requesterUserAgent"])
+	}
+	if _, ok := m["requesterIp"]; !ok {
+		t.Log("requesterIp 缺省（httptest 的 RemoteAddr 可能存在）")
+	}
+}
+
+// TestPasskeyEnrollKnock_ShortCodePath 短码路径没有 fragment 可传 nonce：
+// 用旧设备上显示的短码当敲门凭证同样能敲门（#625）。
+func TestPasskeyEnrollKnock_ShortCodePath(t *testing.T) {
+	env := newEnrollTestEnv(t)
+	created := enrollCreateHelper(t, env)
+	base := "/v1/passkey-enroll/sessions/" + created.sessionID
+
+	rr := enrollDoReq(t, env, "POST", base+"/request",
+		map[string]any{"deviceHint": "Chrome", "knockNonce": strings.ReplaceAll(created.userCode, "-", "")}, false)
+	if rr.Code != 200 {
+		t.Fatalf("短码敲门应 200, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	if m := enrollDecodeBody(t, rr); m["secret"] == "" {
+		t.Error("短码敲门应返回 secret")
 	}
 }

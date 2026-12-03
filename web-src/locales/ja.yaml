@@ -906,7 +906,7 @@ cliauth:
     heading: 認証コードを入力
     sub: ターミナルでログインスクリプトを実行後、表示された 8 文字のコードを入力して承認してください
     code_label: ターミナルに表示される 8 文字のコード
-    placeholder: XXXX-XXXX
+    placeholder: XXXXX-XXXXX
     hint: コードは 10 分間有効 · 大文字小文字は区別しません · 0/O・1/I などの紛らわしい文字は含まれません
     continue: 続ける
     busy: セッションを検索中…
@@ -915,6 +915,7 @@ cliauth:
     heading: このデバイスを承認しますか？
     sub: 承認すると、選択した権限であなたのアカウントとして動作する API キーが発行されます
     ttl_hint: 認証セッションは 10 分間有効です
+    requester_label: 接続元（サーバー記録）
     identity_prefix: ''
     identity_suffix: ' として承認します'
     switch_prefix: ''
@@ -988,6 +989,8 @@ passkeyenroll:
     via_qr: QRコードで接続
     via_url: リンクで接続
     via_code: コードで接続
+    requester_label: 接続元
+    sas_label: ペアリングコード
   trust:
     approve_only: ログイン済みデバイスでの承認後にのみ作成されます
   entry:
@@ -1013,6 +1016,7 @@ passkeyenroll:
     status: 承認待ち…
     code_label: コード
     cancel: キャンセルして戻る
+    missing_link: リンクが不完全です（ペアリングコードがありません）。サインイン済み端末の QR コードまたは完全なリンクから開いてください。
   creating:
     heading: パスキーを作成中…
     desc: システムのダイアログで指紋 / 顔 / デバイスパスコードを完了してください
