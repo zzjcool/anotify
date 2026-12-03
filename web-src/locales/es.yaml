@@ -1833,6 +1833,7 @@ nodes:
     upgrade_status_failed: "Actualización fallida"
     upgrade_status_stuck: "Requiere reinicio manual"
     upgrade_failed_reason: "Se detuvo en {phase}: {reason}"
+    upgrade_failed_only_reason: "Motivo: {reason}"
     upgrade_stuck_hint: "El binario se reemplazó pero el proceso no se reinició con la versión nueva. Reinicia anode en el nodo (systemctl restart anode o vuelve a lanzar el proceso)."
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "Sin gestor de procesos"

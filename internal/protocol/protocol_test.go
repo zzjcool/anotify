@@ -242,9 +242,9 @@ func frameFixtures() []frameFixture {
 		{
 			name: "upgrade_status",
 			frame: &UpgradeStatusFrame{
-				Type: FrameUpgradeStatus, Phase: UpgradePhaseRestarting,
+				Type: FrameUpgradeStatus, Phase: UpgradePhaseDrained,
 				TargetVersion: "1.6.0", FromVersion: "1.5.0",
-				Error: UpgradeErrRestartFailed, Message: "restart: operation not permitted",
+				Error: UpgradeErrDrainUnconfirmed, Message: "drain timed out",
 			},
 			wantKeys: []string{"error", "fromVersion", "message", "phase", "targetVersion", "type"},
 		},

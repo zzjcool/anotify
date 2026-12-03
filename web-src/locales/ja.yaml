@@ -1833,6 +1833,7 @@ nodes:
     upgrade_status_failed: "アップグレード失敗"
     upgrade_status_stuck: "手動での再起動が必要"
     upgrade_failed_reason: "{phase} で停止：{reason}"
+    upgrade_failed_only_reason: "理由：{reason}"
     upgrade_stuck_hint: "バイナリは置換されましたが、プロセスが新しいバージョンで再起動していません。ノードで anode を再起動してください（systemctl restart anode など）。"
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "プロセス管理なし"

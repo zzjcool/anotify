@@ -412,8 +412,8 @@ func TestRealCurrentBinaryUpgradeReplacesRestartsReconnectsAndReaps(t *testing.T
 	var phases []string
 	for {
 		st := f.until(c, func(v any) bool {
-			s, ok := v.(*protocol.UpgradeStatusFrame)
-			return ok && (s.Error != "" || s.Phase == protocol.UpgradePhaseRestarting || s.Phase != "")
+			_, ok := v.(*protocol.UpgradeStatusFrame)
+			return ok
 		}, func(v any) {
 			if a, ok := v.(*protocol.CancelAckFrame); ok && a.TaskID == "logical-task" && a.LeaseID == "lease-1" && a.Slot != nil && *a.Slot == 0 && a.ProcessGroupReaped {
 				reaped = true

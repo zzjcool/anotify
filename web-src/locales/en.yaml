@@ -1833,6 +1833,7 @@ nodes:
     upgrade_status_failed: "Upgrade failed"
     upgrade_status_stuck: "Needs a manual restart"
     upgrade_failed_reason: "Stopped at {phase}: {reason}"
+    upgrade_failed_only_reason: "Reason: {reason}"
     upgrade_stuck_hint: "The binary was replaced but the process did not restart on the new version. Restart anode on the node (systemctl restart anode, or start the process again)."
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "No process supervisor"

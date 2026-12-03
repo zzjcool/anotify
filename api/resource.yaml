@@ -4778,8 +4778,9 @@ components:
           type: string
           enum: [sent, ok, failed, stuck]
           description: |
-            `sent` = 已下发、在飞；`ok` = 节点已以目标版本重连；`failed` = 失败（版本列保持旧值）；
-            `stuck` = 二进制已替换，但节点没有在宽限期内以新版本重连（**需要人工重启**）。
+            `sent` = 已下发、在飞；`ok` = 节点已换版本重连（hello 自报版本与下发时不同，或等于
+            `toVersion`；`stuck` 之后迟到的 hello 也能翻成 `ok`）；`failed` = 失败（版本列保持旧值）；
+            `stuck` = 二进制已替换，但节点没有在宽限期内换版本重连（通常**需要人工重启**）。
         phase:
           type: string
           enum: [downloaded, verified, drained, replaced, restarting, reconnected]
@@ -4795,7 +4796,7 @@ components:
           type: string
           description: |
             失败短码（封闭集合）：`need_root` / `bad_sha` / `download_failed` / `not_supported` /
-            `drain_unconfirmed` / `restart_failed` / `restarting_stuck`。
+            `drain_unconfirmed` / `restarting_stuck`（后者由中枢派生：没等到换版本重连）。
         message: {type: string, description: "给人看的一句失败原因"}
         startedAt: {type: string, format: date-time, description: "这次尝试下发的时刻"}
         updatedAt: {type: string, format: date-time, description: "最后一条状态事实的时刻"}

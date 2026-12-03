@@ -70,7 +70,7 @@ type Agent struct {
 	Results   *resultstore.Store
 	Runner    Drainer
 	Upgrade   UpgradeConfig
-	// Restart 是替换成功并 ack 之后的重启钩子（N3 main 注入；测试里是 fake）。
+	// Restart 是替换成功并上报 restarting 之后的重启钩子（N3 main 注入；测试里是 fake）。
 	Restart func()
 	Logf    func(format string, args ...any)
 }
@@ -256,12 +256,12 @@ type SendFunc func(frame any) error
 // HandleUpgrade 处理 upgrade：下载 → 校验 → 自检 → drain → 原子替换 → 重启。
 //
 // 每个阶段完成后上行一帧 upgrade_status（#863）。**成功不发 upgrade_ack**：re-exec
-// 成功时本进程已经不存在，能证明「换掉了」的只有新进程以目标版本重连的那次 hello；
+// 成功时本进程已经不存在，能证明「换掉了」的只有新进程换过版本重连的那次 hello；
 // 提前 ack 正是这次要修的谎报（二进制换了、进程还在跑旧代码）。
 //
 // 失败**绝不重启、绝不换掉旧二进制**；错误码用协议封闭集合（need_root / bad_sha /
-// download_failed / not_supported / drain_unconfirmed / restart_failed），drain 未
-// 确认或替换失败时恢复接单。
+// download_failed / not_supported / drain_unconfirmed），drain 未确认或替换失败时恢复接单。
+// re-exec 失败在旧进程退出前已无法发帧，由中枢的宽限期判成 restarting_stuck。
 func (a *Agent) HandleUpgrade(ctx context.Context, f *protocol.UpgradeFrame, send SendFunc) {
 	if f == nil || f.Type != protocol.FrameUpgrade || send == nil {
 		return

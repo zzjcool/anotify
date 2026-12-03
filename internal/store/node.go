@@ -72,13 +72,13 @@ type Node struct {
 const (
 	// AgentUpgradeNone 表示从未尝试过升级（零值）。
 	AgentUpgradeNone = ""
-	// AgentUpgradeSent 表示 upgrade 帧已下发，等 upgrade_ack。
+	// AgentUpgradeSent 表示 upgrade 帧已下发，等阶段帧或新版本 hello。
 	AgentUpgradeSent = "sent"
-	// AgentUpgradeOK 表示节点已以目标版本重连（版本列同步更新）。
+	// AgentUpgradeOK 表示节点已换版本重连（版本列同步更新）。
 	AgentUpgradeOK = "ok"
 	// AgentUpgradeFailed 表示升级失败（版本列保持旧值）。
 	AgentUpgradeFailed = "failed"
-	// AgentUpgradeStuck 表示二进制已替换但没重连（#863）：需要人工重启，中枢推不出下一步。
+	// AgentUpgradeStuck 表示二进制已替换但没等到换版本重连（#863）；之后的 hello 仍可翻成 ok。
 	AgentUpgradeStuck = "stuck"
 )
 
@@ -330,12 +330,12 @@ func (d *DB) CreateNode(ctx context.Context, n *Node) (token string, err error) 
 	if _, err := d.ExecContext(ctx,
 		`INSERT INTO nodes
 		   (id, name, tags, status, token_hash, max_instances, max_concurrency,
-		    last_seen_at, created_at, agent_version, agent_commit, agent_upgrade,
+		    last_seen_at, created_at, agent_version, agent_commit, agent_upgrade, supervisor,
 		    facts, declared_capabilities, declared_namespaces, resource_version)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		n.ID, n.Name, string(tagsJSON), n.Status, n.TokenHash,
 		n.MaxInstances, n.MaxConcurrency, n.LastSeenAt, n.CreatedAt,
-		n.AgentVersion, n.AgentCommit, string(upgradeJSON),
+		n.AgentVersion, n.AgentCommit, string(upgradeJSON), n.Supervisor,
 		string(factsJSON), string(capsJSON), namespacesJSON, n.ResourceVersion); err != nil {
 		if isUniqueViolation(err) {
 			return "", fmt.Errorf("%w: %q", ErrNodeExists, n.Name)
@@ -549,6 +549,7 @@ func (d *DB) MarkAgentUpgradeSent(ctx context.Context, nodeID, targetVersion str
 //
 // 一个 UPDATE 同时写三样：agent_version / agent_commit / agent_upgrade(status=ok)。
 // 版本与状态必须一起变，否则会列出「agentVersion=新版本、agentUpgrade 还是 sent」。
+// 旧节点在 Restart() **之前**发 ack，本身证明不了重连，时间线只记到 replaced（#863）。
 func (d *DB) RecordAgentUpgrade(ctx context.Context, nodeID, version, commit string, at int64) error {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
@@ -579,7 +580,7 @@ func (d *DB) RecordAgentUpgrade(ctx context.Context, nodeID, version, commit str
 	if up.FromVersion == "" && oldVersion != "" && oldVersion != version {
 		up.FromVersion = oldVersion
 	}
-	appendUpgradePhase(&up, protocol.UpgradePhaseReconnected, at)
+	appendUpgradePhase(&up, protocol.UpgradePhaseReplaced, at)
 	out, err := json.Marshal(up)
 	if err != nil {
 		return fmt.Errorf("encode agent upgrade: %w", err)
@@ -698,13 +699,23 @@ func (d *DB) RecordAgentUpgradePhase(ctx context.Context, nodeID, phase, targetV
 }
 
 // RecordAgentUpgradeReconnected 用新进程的 hello 确认升级成功（#863）：re-exec 成功时旧进程
-// 已经消失，「替换完就 ack」正是要修的谎报。false = 不在飞 / 版本不匹配，什么都没写。
+// 已经消失，「替换完就 ack」正是要修的谎报。判据是 hello 自报的版本与下发时的 FromVersion
+// 不同（自定义 version 下它与 TargetVersion 不一定相等），或直接等于 TargetVersion。
+// stuck 也接受：宽限期里迟到的那次 hello 才是事实，不能因为中枢先下了结论就拒绝它。
+// false = 不在飞 / 版本没变，什么都没写。
 func (d *DB) RecordAgentUpgradeReconnected(ctx context.Context, nodeID, version, commit string, at int64) (bool, error) {
 	if strings.TrimSpace(version) == "" {
 		return false, nil
 	}
 	return d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, oldVersion string) bool {
-		if up.Status != AgentUpgradeSent || up.TargetVersion == "" || up.TargetVersion != version {
+		if up.Status != AgentUpgradeSent && up.Status != AgentUpgradeStuck {
+			return false
+		}
+		confirmed := up.TargetVersion != "" && up.TargetVersion == version
+		if !confirmed && up.FromVersion != "" && up.FromVersion != version {
+			confirmed = true
+		}
+		if !confirmed {
 			return false
 		}
 		up.Status = AgentUpgradeOK
@@ -759,6 +770,9 @@ func (d *DB) MarkAgentUpgradeStuck(ctx context.Context, nodeID string, at int64)
 		if up.TargetVersion != "" && version == up.TargetVersion {
 			return false
 		}
+		if up.FromVersion != "" && version != up.FromVersion {
+			return false
+		}
 		up.Status = AgentUpgradeStuck
 		up.Error = protocol.UpgradeErrRestartStuck
 		up.Message = "二进制已替换，但进程未以新版本重启（需要人工重启节点）"
@@ -774,7 +788,8 @@ func (d *DB) SweepStuckAgentUpgrades(ctx context.Context, now int64, grace time.
 		return []string{}, nil
 	}
 	rows, err := d.QueryContext(ctx,
-		`SELECT id, agent_version, agent_upgrade FROM nodes`)
+		`SELECT id, agent_version, agent_upgrade FROM nodes
+		  WHERE agent_upgrade LIKE '%"status":"sent"%'`)
 	if err != nil {
 		return nil, fmt.Errorf("sweep stuck upgrades: %w", err)
 	}
@@ -815,6 +830,9 @@ func (d *DB) SweepStuckAgentUpgrades(ctx context.Context, now int64, grace time.
 			continue
 		}
 		if up.TargetVersion != "" && c.version == up.TargetVersion {
+			continue
+		}
+		if up.FromVersion != "" && c.version != up.FromVersion {
 			continue
 		}
 		marked, err := d.MarkAgentUpgradeStuck(ctx, c.id, now)

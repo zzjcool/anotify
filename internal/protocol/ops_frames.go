@@ -89,9 +89,8 @@ const (
 	UpgradeErrNotSupported   = "not_supported"
 
 	UpgradeErrDrainUnconfirmed = "drain_unconfirmed"
-	// UpgradeErrRestartFailed 是 re-exec 本身失败：二进制已替换、进程还在跑旧代码（#863）。
-	UpgradeErrRestartFailed = "restart_failed"
-	// UpgradeErrRestartStuck 是中枢派生的结论（替换完成后没在宽限期内以新版本重连）。
+	// UpgradeErrRestartStuck 是中枢派生的结论（替换完成后没在宽限期内换版本重连，见 #863）。
+	// re-exec 失败后旧进程已经退出、发不出帧，中枢只能从「没有新版本 hello」得出它。
 	UpgradeErrRestartStuck = "restarting_stuck"
 )
 
@@ -151,7 +150,7 @@ func NormalizeSupervisor(raw string) string {
 func NormalizeUpgradeError(code string) string {
 	switch code {
 	case UpgradeErrNeedRoot, UpgradeErrBadSHA, UpgradeErrDownloadFailed, UpgradeErrNotSupported,
-		UpgradeErrDrainUnconfirmed, UpgradeErrRestartFailed:
+		UpgradeErrDrainUnconfirmed:
 		return code
 	}
 	return ""

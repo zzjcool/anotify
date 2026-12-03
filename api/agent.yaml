@@ -1456,8 +1456,9 @@ components:
     UpgradeAckFrame:
       type: object
       description: |
-        **上行** · 节点对 `upgrade` 的回报。成功写版本列；失败只写升级状态（节点上的二进制没换，
-        版本列保持旧值才诚实）。
+        **上行** · 旧节点对 `upgrade` 的回报（新节点只发 `upgrade_status`）。成功写版本列；失败只写
+        升级状态（节点上的二进制没换，版本列保持旧值才诚实）。旧节点在重启**之前**发 ack，所以
+        成功只说明二进制已替换：升级时间线记到 `replaced`，`reconnected` 只由 hello 证明。
       required: [type, ok, error]
       properties:
         type:
@@ -1475,8 +1476,8 @@ components:
           type: string
           description: |
             失败短码（`internal/protocol/ops_frames.go` 的封闭集合；成功时为空串）：
-            `need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed` /
-            `restart_failed`。未知码落库前会被收敛成空串（原始值只进 WARN 日志）。
+            `need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed`。
+            未知码落库前会被收敛成空串（原始值只进 WARN 日志）。
     UpgradeStatusFrame:
       type: object
       description: |
@@ -1487,8 +1488,9 @@ components:
         变成可观测事实。
 
         **成功不靠这个帧收尾**：re-exec 成功时旧进程已经消失，最后一步 `reconnected` 只能由
-        新进程的 `hello`（`agentVersion` == 目标版本）证明，中枢据此把升级标成 `ok`。所以旧
-        进程在 `restarting` 之后不再发 `upgrade_ack`。
+        新进程的 `hello` 证明——自报版本与下发时记录的版本不同（`version` 可自定义，不保证
+        等于 `toVersion`），或就等于 `toVersion`。中枢据此把升级标成 `ok`（`stuck` 之后迟到的
+        hello 同样能翻成 `ok`）。所以旧进程在 `restarting` 之后不再发 `upgrade_ack`。
 
         失败帧的 `phase` 就是**停在的那一步**（例如 `drained` + `error=drain_unconfirmed`）；
         阶段只前进不后退。
@@ -1513,7 +1515,8 @@ components:
           type: string
           description: |
             失败短码（同一封闭集合）：`need_root` / `bad_sha` / `download_failed` /
-            `not_supported` / `drain_unconfirmed` / `restart_failed`。空 = 该阶段成功完成。
+            `not_supported` / `drain_unconfirmed`。空 = 该阶段成功完成。re-exec 失败后旧进程
+            已退出、发不出帧，中枢靠宽限期标成 `stuck`（`restarting_stuck`）。
         message:
           type: string
           maxLength: 512

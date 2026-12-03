@@ -1834,6 +1834,7 @@ nodes:
     upgrade_status_failed: "升级失败"
     upgrade_status_stuck: "需要人工重启"
     upgrade_failed_reason: "停在「{phase}」：{reason}"
+    upgrade_failed_only_reason: "失败原因：{reason}"
     upgrade_stuck_hint: "二进制已替换，但进程没有用新版本重启。请登录节点重启 anode（systemctl restart anode，或重新拉起进程）。"
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "无进程管理器"

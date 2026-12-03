@@ -104,3 +104,71 @@ func TestLogsAttemptDoesNotChangeOtherFrames(t *testing.T) {
 		t.Fatalf("帧总数必须仍是 24，实际 %d", got)
 	}
 }
+
+func TestUpgradeStatusValidation(t *testing.T) {
+	base := &UpgradeStatusFrame{Type: FrameUpgradeStatus, Phase: UpgradePhaseDownloaded}
+	if err := ValidateUpgradeStatus(base); err != nil {
+		t.Fatalf("合法阶段被拒: %v", err)
+	}
+	cases := []struct {
+		name  string
+		frame *UpgradeStatusFrame
+	}{
+		{"nil", nil},
+		{"wrong type", &UpgradeStatusFrame{Type: FrameUpgradeAck, Phase: UpgradePhaseDownloaded}},
+		{"empty phase", &UpgradeStatusFrame{Type: FrameUpgradeStatus}},
+		{"unknown phase", &UpgradeStatusFrame{Type: FrameUpgradeStatus, Phase: "uploaded"}},
+		{"reconnected", &UpgradeStatusFrame{Type: FrameUpgradeStatus, Phase: UpgradePhaseReconnected}},
+		{"unknown error", &UpgradeStatusFrame{Type: FrameUpgradeStatus, Phase: UpgradePhaseDownloaded, Error: "restart_failed"}},
+		{"hub derived error", &UpgradeStatusFrame{Type: FrameUpgradeStatus, Phase: UpgradePhaseDownloaded, Error: UpgradeErrRestartStuck}},
+		{"message on success", &UpgradeStatusFrame{Type: FrameUpgradeStatus, Phase: UpgradePhaseDownloaded, Message: "done"}},
+		{"message too long", &UpgradeStatusFrame{Type: FrameUpgradeStatus, Phase: UpgradePhaseDownloaded,
+			Error: UpgradeErrBadSHA, Message: strings.Repeat("x", UpgradeStatusMessageMax+1)}},
+	}
+	for _, tc := range cases {
+		if err := ValidateUpgradeStatus(tc.frame); err == nil {
+			t.Errorf("%s: ValidateUpgradeStatus 接受了非法帧 %+v", tc.name, tc.frame)
+		}
+	}
+	if err := ValidateUpgradeStatus(&UpgradeStatusFrame{Type: FrameUpgradeStatus, Phase: UpgradePhaseReplaced,
+		Error: UpgradeErrNeedRoot, Message: "需要 root"}); err != nil {
+		t.Fatalf("失败阶段带原因被拒: %v", err)
+	}
+}
+
+func TestUpgradePhaseRankAndSupervisorNormalization(t *testing.T) {
+	phases := []string{UpgradePhaseDownloaded, UpgradePhaseVerified, UpgradePhaseDrained,
+		UpgradePhaseReplaced, UpgradePhaseRestarting, UpgradePhaseReconnected}
+	for i, phase := range phases {
+		if got := UpgradePhaseRank(phase); got != i {
+			t.Errorf("UpgradePhaseRank(%q) = %d, want %d", phase, got, i)
+		}
+		if !ValidUpgradePhase(phase) {
+			t.Errorf("ValidUpgradePhase(%q) = false", phase)
+		}
+	}
+	if UpgradePhaseRank("unknown") != -1 || ValidUpgradePhase("unknown") {
+		t.Error("未知阶段必须落在封闭集合之外")
+	}
+	if !ValidUpgradePhase("") {
+		t.Error("空阶段合法（从未尝试）")
+	}
+	for raw, want := range map[string]string{
+		"systemd": SupervisorSystemd, " SystemD ": SupervisorSystemd,
+		"none": SupervisorNone, "": "", "kubernetes": "",
+	} {
+		if got := NormalizeSupervisor(raw); got != want {
+			t.Errorf("NormalizeSupervisor(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	for code, want := range map[string]string{
+		UpgradeErrNeedRoot: UpgradeErrNeedRoot, UpgradeErrBadSHA: UpgradeErrBadSHA,
+		UpgradeErrDownloadFailed: UpgradeErrDownloadFailed, UpgradeErrNotSupported: UpgradeErrNotSupported,
+		UpgradeErrDrainUnconfirmed: UpgradeErrDrainUnconfirmed,
+		"restart_failed":           "", UpgradeErrRestartStuck: "", "mystery": "",
+	} {
+		if got := NormalizeUpgradeError(code); got != want {
+			t.Errorf("NormalizeUpgradeError(%q) = %q, want %q", code, got, want)
+		}
+	}
+}

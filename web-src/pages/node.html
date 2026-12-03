@@ -579,7 +579,12 @@
     const versions = up.fromVersion && up.toVersion ? t('upgrade_from_to').replace('{from}', up.fromVersion).replace('{to}', up.toVersion) : (up.toVersion || '');
     let text = t('upgrade_status_' + up.status);
     if (versions) text += ' · ' + versions;
-    if (failed && up.phase) text += ' · ' + t('upgrade_failed_reason').replace('{phase}', t('upgrade_phase_' + up.phase)).replace('{reason}', up.message || up.error || t('failed_unknown'));
+    if (failed) {
+      const reason = up.message || A.upgradeErrorText(up.error) || up.error || t('failed_unknown');
+      text += ' · ' + (up.phase
+        ? t('upgrade_failed_reason').replace('{phase}', t('upgrade_phase_' + up.phase)).replace('{reason}', reason)
+        : t('upgrade_failed_only_reason').replace('{reason}', reason));
+    }
     summary.textContent = text;
     summary.dataset.upgradeStatus = up.status;
     if (up.error) summary.dataset.reason = up.error;
@@ -781,7 +786,8 @@
   }
   /* #626：「不可撤销」只留给删除与轮换；「已是最新」要问过一次中枢才知道。 */
   let latestTarget = '', upgrading = '', actionBusy = false, actionTimers = [], upgradeTimer = 0;
-  const UPGRADE_WAIT_MS = 120000;
+  let upgradeRefreshTimer = 0, upgradeRefreshes = 0;
+  const UPGRADE_WAIT_MS = 120000, UPGRADE_REFRESH_MS = 5000, UPGRADE_REFRESH_MAX = 24;
   const occupantCount = () => (n.instances || []).filter(inst => inst.occupancy === 'occupied').length;
   function actionState(text, opts = {}) {
     for (const timer of actionTimers) clearTimeout(timer);
@@ -810,13 +816,24 @@
   }
   /* #626：「升级中…」必须有出口 —— 节点不回来/升级失败时，这个事实条不能挂到会话结束。 */
   function armUpgradeWait() {
-    clearTimeout(upgradeTimer);
+    clearTimeout(upgradeTimer); clearTimeout(upgradeRefreshTimer);
+    upgradeRefreshes = 0;
     upgradeTimer = setTimeout(() => {
       if (!upgrading || !n || n.agentVersion === upgrading) return;
       upgrading = '';
       renderFacts();
       actionState(t('upgrade_timeout'), { key: 'upgrade_timeout', error: true, retry: upgradeNode });
     }, UPGRADE_WAIT_MS);
+    const refresh = () => {
+      if (!upgrading) return;
+      upgradeRefreshes += 1;
+      loadFacts().catch(() => {}).then(() => {
+        if (!upgrading) return;
+        if (n && n.agentVersion === upgrading) { upgrading = ''; clearTimeout(upgradeTimer); renderFacts(); return; }
+        if (upgradeRefreshes < UPGRADE_REFRESH_MAX) upgradeRefreshTimer = setTimeout(refresh, UPGRADE_REFRESH_MS);
+      });
+    };
+    upgradeRefreshTimer = setTimeout(refresh, UPGRADE_REFRESH_MS);
   }
   function renderMore() {
     $('node-more-host').replaceChildren(A.actionMenu([
@@ -832,7 +849,7 @@
     drain.disabled = actionBusy;
     resume.disabled = actionBusy || !online;
     resume.title = online ? '' : t('resume_offline_hint').replace('{name}', n.name);
-    if (upgrading && n.agentVersion === upgrading) { upgrading = ''; clearTimeout(upgradeTimer); }
+    if (upgrading && n.agentVersion === upgrading) { upgrading = ''; clearTimeout(upgradeTimer); clearTimeout(upgradeRefreshTimer); }
     const latest = !!latestTarget && latestTarget === n.agentVersion;
     upgrade.textContent = latest ? t('upgrade_latest') : t('upgrade');
     upgrade.disabled = actionBusy || !online || latest;

@@ -130,8 +130,8 @@ func TestNodeAgentUpgradeStatusRoundTrip(t *testing.T) {
 		t.Fatalf("ok 之后版本列 = (%q, %q), want (1.5.0+bbb, bbb)", got.AgentVersion, got.AgentCommit)
 	}
 	want = AgentUpgrade{
-		Status: AgentUpgradeOK, Phase: "reconnected", TargetVersion: "1.5.0+bbb",
-		Phases:    []AgentUpgradePhase{{Phase: "reconnected", At: 333}},
+		Status: AgentUpgradeOK, Phase: "replaced", TargetVersion: "1.5.0+bbb",
+		Phases:    []AgentUpgradePhase{{Phase: "replaced", At: 333}},
 		StartedAt: 111, At: 333,
 	}
 	if !reflect.DeepEqual(got.AgentUpgrade, want) {
@@ -260,6 +260,15 @@ func TestNodeAgentUpgradeTimelineAndStuck(t *testing.T) {
 func TestNodeSupervisorRoundTrip(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
+	seeded := &Node{Name: "supervisor-seed-" + NewUserID(), Tags: []string{}, Supervisor: "systemd"}
+	if _, err := db.CreateNode(ctx, seeded); err != nil {
+		t.Fatalf("create node with supervisor: %v", err)
+	}
+	if got, err := db.GetNode(ctx, seeded.ID); err != nil {
+		t.Fatalf("get node: %v", err)
+	} else if got.Supervisor != "systemd" {
+		t.Fatalf("CreateNode 丢了 Supervisor：%q", got.Supervisor)
+	}
 	n := newTestNode(t, db, "supervisor")
 	got, err := db.GetNode(ctx, n.ID)
 	if err != nil {
@@ -282,6 +291,80 @@ func TestNodeSupervisorRoundTrip(t *testing.T) {
 	}
 	if err := db.RecordNodeSupervisor(ctx, "nod_missing", "none"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("未知节点 err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestNodeAgentUpgradeReconnectFromStuck(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	n := newTestNode(t, db, "stuck-reconnect")
+	if err := db.UpdateNodeAgentVersion(ctx, n.ID, "1.4.0"); err != nil {
+		t.Fatalf("update agent version: %v", err)
+	}
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.5.0", 100); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	for i, phase := range []string{"replaced", "restarting"} {
+		if ok, err := db.RecordAgentUpgradePhase(ctx, n.ID, phase, "1.5.0", "1.4.0", int64(101+i)); err != nil || !ok {
+			t.Fatalf("record phase %s: ok=%v err=%v", phase, ok, err)
+		}
+	}
+	if stuck, err := db.SweepStuckAgentUpgrades(ctx, 200, 60*time.Second); err != nil || len(stuck) != 1 {
+		t.Fatalf("sweep = %v err=%v, want 1 stuck", stuck, err)
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", "new", 260); err != nil || !ok {
+		t.Fatalf("stuck 之后的迟到重连必须确认: ok=%v err=%v", ok, err)
+	}
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeOK || got.AgentUpgrade.Error != "" || got.AgentUpgrade.Message != "" {
+		t.Fatalf("迟到重连之后 = %+v, want ok 且清掉 stuck 结论", got.AgentUpgrade)
+	}
+	if got.AgentUpgrade.Phase != "reconnected" {
+		t.Fatalf("迟到重连之后 = %+v", got.AgentUpgrade)
+	}
+}
+
+func TestNodeAgentUpgradeCustomTargetVersion(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	n := newTestNode(t, db, "custom-target")
+	if err := db.UpdateNodeAgentVersion(ctx, n.ID, "1.5.0"); err != nil {
+		t.Fatalf("update agent version: %v", err)
+	}
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.6.0", 100); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	for i, phase := range []string{"replaced", "restarting"} {
+		if ok, err := db.RecordAgentUpgradePhase(ctx, n.ID, phase, "1.6.0", "1.5.0", int64(101+i)); err != nil || !ok {
+			t.Fatalf("record phase %s: ok=%v err=%v", phase, ok, err)
+		}
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.6.0+abc", "build", 260); err != nil || !ok {
+		t.Fatalf("产物真实版本与自定义目标版本不同也必须确认: ok=%v err=%v", ok, err)
+	}
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeOK || got.AgentUpgrade.Phase != "reconnected" {
+		t.Fatalf("重连之后 = %+v", got.AgentUpgrade)
+	}
+
+	other := newTestNode(t, db, "custom-target-stuck")
+	if err := db.UpdateNodeAgentVersion(ctx, other.ID, "1.5.0"); err != nil {
+		t.Fatalf("update agent version: %v", err)
+	}
+	if err := db.MarkAgentUpgradeSent(ctx, other.ID, "1.6.0", 100); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	if ok, err := db.RecordAgentUpgradePhase(ctx, other.ID, "restarting", "1.6.0", "1.5.0", 101); err != nil || !ok {
+		t.Fatalf("record restarting: ok=%v err=%v", ok, err)
+	}
+	if stuck, err := db.SweepStuckAgentUpgrades(ctx, 200, 60*time.Second); err != nil || len(stuck) != 1 || stuck[0] != other.ID {
+		t.Fatalf("没换版本的尝试必须仍然判 stuck: %v err=%v", stuck, err)
 	}
 }
 

@@ -778,6 +778,36 @@ func TestUpgradeFrameAndAck(t *testing.T) {
 	if node.AgentVersion != "v9.0.0" {
 		t.Fatalf("失败回报不得改版本列: %q", node.AgentVersion)
 	}
+	if node.AgentUpgrade.Phase != "replaced" {
+		t.Fatalf("旧 ack 只能记到 replaced，不能声称重连: %+v", node.AgentUpgrade)
+	}
+	if err := e.hub.RequestUpgrade(context.Background(), e.node.ID, "v9.1.0", sha, protocol.NodeBinaryPath); err != nil {
+		t.Fatalf("RequestUpgrade v9.1.0: %v", err)
+	}
+	if _, ok := e.read(t, conn).(*protocol.UpgradeFrame); !ok {
+		t.Fatal("第二次升级应先收到 upgrade 帧")
+	}
+	for _, phase := range []string{"downloaded", "replaced", "restarting"} {
+		e.send(t, conn, &protocol.UpgradeStatusFrame{Type: protocol.FrameUpgradeStatus, Phase: phase, TargetVersion: "v9.1.0"})
+	}
+	e.handled(t, conn)
+	node, err = e.db.GetNode(context.Background(), e.node.ID)
+	if err != nil {
+		t.Fatalf("读节点: %v", err)
+	}
+	if node.AgentUpgrade.Status != store.AgentUpgradeSent || node.AgentUpgrade.Phase != "restarting" {
+		t.Fatalf("upgrade_status 未落时间线: %+v", node.AgentUpgrade)
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+	next := e.helloWith(t, "v9.1.0", "new", "")
+	defer next.Close(websocket.StatusNormalClosure, "")
+	node, err = e.db.GetNode(context.Background(), e.node.ID)
+	if err != nil {
+		t.Fatalf("读节点: %v", err)
+	}
+	if node.AgentUpgrade.Status != store.AgentUpgradeOK || node.AgentUpgrade.Phase != "reconnected" {
+		t.Fatalf("新版本 hello 未确认升级: %+v", node.AgentUpgrade)
+	}
 	if err := e.hub.RequestUpgrade(context.Background(), "nd_missing", "v1", sha, protocol.NodeBinaryPath); !errors.Is(err, ErrNodeOffline) {
 		t.Fatalf("离线节点升级必须 ErrNodeOffline，得到 %v", err)
 	}
