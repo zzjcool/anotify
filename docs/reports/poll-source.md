@@ -26,7 +26,7 @@ config:
   schedule: { expr: "*/5 * * * *", tz: UTC }            # 必填，复用 cron 的五段表达式
   timeoutMs: 10000                                      # 默认 10000，区间 [1000,120000]
   maxItems: 100                                         # 默认 100，硬上限 500
-  allowInsecure: false                                  # 测试逃生口：http + 跳过私网判据
+  allowInsecure: false                                  # 测试逃生口：只放宽 scheme=http（#620 起不再跳过私网判据）
   envelope:
     items: "."            # ← 第四指针：在**响应里**定位事件数组（"." = 顶层数组）
     type:       { pointer: type }   # 以下三指针是**每条 item 内部**的路径（与 #515 同一套方言）

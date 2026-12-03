@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -59,7 +60,6 @@ func blockPrivateDial(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// allowLoopbackDial 只放回环（且要部署开关），其余段与 blockPrivateDial 一样拒（#620）。
 func allowLoopbackDial(_, address string, _ syscall.RawConn) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
@@ -78,12 +78,15 @@ func allowLoopbackDial(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
+var errRedirectBlocked = errors.New("poll: 重定向被拒")
+
 func sameHostRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 3 {
-		return fmt.Errorf("poll: 重定向超过 3 跳")
+		return fmt.Errorf("%w：超过 3 跳", errRedirectBlocked)
 	}
-	if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
-		return fmt.Errorf("poll: 不跟随跨主机重定向（%s → %s）", via[0].URL.Host, req.URL.Host)
+	// 换 scheme 也拒（#620）：http 目标走回环 transport，跟到 https 就绕过了 checkResolvedHost。
+	if len(via) > 0 && (!strings.EqualFold(req.URL.Host, via[0].URL.Host) || !strings.EqualFold(req.URL.Scheme, via[0].URL.Scheme)) {
+		return fmt.Errorf("%w：不跟随跨主机或换 scheme 的重定向（%s → %s）", errRedirectBlocked, via[0].URL, req.URL)
 	}
 	return nil
 }
@@ -182,7 +185,11 @@ func (r *Poller) fetch(ctx context.Context, src *store.Source, cfg sourcespec.Co
 	}
 	body, err := readLimited(resp.Body)
 	if err != nil {
-		return fetchResult{}, pollWrap(PollCodeBodyTooLarge, err)
+		code := PollCodeFailed
+		if errors.Is(err, errPollBodyTooLarge) {
+			code = PollCodeBodyTooLarge
+		}
+		return fetchResult{}, pollWrap(code, err)
 	}
 	doc, err := decodeJSON(body)
 	if err != nil {
@@ -246,13 +253,15 @@ func retryAfter(header string, now time.Time) (time.Duration, bool) {
 	return delay, true
 }
 
+var errPollBodyTooLarge = errors.New("poll: 响应体超过上限")
+
 func readLimited(body io.Reader) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, PollMaxBodyBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("poll: 读响应失败: %w", err)
 	}
 	if len(raw) > PollMaxBodyBytes {
-		return nil, fmt.Errorf("poll: 响应体超过上限 %d 字节（不截断，本轮失败）", PollMaxBodyBytes)
+		return nil, fmt.Errorf("%w %d 字节（不截断，本轮失败）", errPollBodyTooLarge, PollMaxBodyBytes)
 	}
 	return raw, nil
 }

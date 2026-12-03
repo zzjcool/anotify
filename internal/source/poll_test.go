@@ -388,6 +388,105 @@ func TestPollFetch_HTTPSPrivateTarget_AlwaysBlocked(t *testing.T) {
 	}
 }
 
+// TestPollFetch_HTTPLoopbackBlockedWhenHatchClosed 是生产默认那层（#620）：逃生口关闭时，
+// http 目标即使 allowInsecure，解析到回环（或直接写回环字面量）也必须 poll_dns_blocked，且目标一次连接都收不到。
+func TestPollFetch_HTTPLoopbackBlockedWhenHatchClosed(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	f.runs = NewPoller(f.db, f.svc, nil,
+		WithResolver(func(context.Context, string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		}))
+	sourcespec.SetPollAllowPrivateTargets(false)
+	for _, target := range []string{server.URL + "/items", "http://rebind.example.test/items"} {
+		cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true}`, target)
+		src := &store.Source{NamespaceID: f.ns.ID, Name: "loopback-http", Config: json.RawMessage(cfg)}
+		_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+		if code := PollErrorCodeOf(err); code != PollCodeDNSBlocked {
+			t.Fatalf("%s 在逃生口关闭时必须 poll_dns_blocked，分类 = %s（%v）", target, code, err)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("被拒的回环目标不该收到任何连接，实际 %d 次", hits.Load())
+	}
+}
+
+// TestPollFetch_ReadFailureIsNotBodyTooLarge 钉住 readLimited 的两种失败分开归类（#620）：
+// 读到一半断开不是「超过 4 MiB」，必须是 poll_failed，否则 502 的分类在撒谎。
+func TestPollFetch_ReadFailureIsNotBodyTooLarge(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "4096")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[{"id":"a"`))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		conn, _, err := hijacker.Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	defer server.Close()
+
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true}`, server.URL+"/items")
+	src := &store.Source{NamespaceID: f.ns.ID, Name: "truncated", Config: json.RawMessage(cfg)}
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeFailed {
+		t.Fatalf("读到一半断开必须归 poll_failed，分类 = %s（%v）", code, err)
+	}
+}
+
+// TestPollFetch_RedirectCannotChangeScheme 是 #620 review 的不变量：http 目标跟到 https 回环时，
+// 不能靠 loopbackTransport 再建一条连接（那会绕过解析预检）。重定向在发出请求前就被拒，归 poll_failed。
+func TestPollFetch_RedirectCannotChangeScheme(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "https://"+r.Host+"/tls", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true}`, server.URL+"/start")
+	src := &store.Source{NamespaceID: f.ns.ID, Name: "scheme-redirect", Config: json.RawMessage(cfg)}
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeFailed {
+		t.Fatalf("http→https 重定向必须被拒且归 poll_failed，分类 = %s（%v）", code, err)
+	}
+	if !strings.Contains(err.Error(), "重定向被拒") {
+		t.Fatalf("被拒的重定向必须留痕，得到 %v", err)
+	}
+}
+
+// TestPollFetch_BodyTooLargeKeepsItsCode 是上一条的反面：真超过 4 MiB 仍然必须是 poll_body_too_large。
+func TestPollFetch_BodyTooLargeKeepsItsCode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", PollMaxBodyBytes+1)))
+	}))
+	defer server.Close()
+
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true}`, server.URL+"/items")
+	src := &store.Source{NamespaceID: f.ns.ID, Name: "oversize", Config: json.RawMessage(cfg)}
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeBodyTooLarge {
+		t.Fatalf("超 4 MiB 必须归 poll_body_too_large，分类 = %s（%v）", code, err)
+	}
+}
+
 func TestPollFetch_HTTPTargetNeedsAllowInsecure(t *testing.T) {
 	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
 	cfg := `{"url":"http://127.0.0.1:9/feed","schedule":{"expr":"*/5 * * * *"}}`
@@ -442,18 +541,49 @@ func TestBlockPrivateDialGuardsActualIP(t *testing.T) {
 	}
 }
 
+// TestAllowLoopbackDialHonorsHatch 是 allowLoopbackDial 的两态表驱动用例（#620）：
+// 部署开关关闭时回环也必须拒（生产默认），打开时只多放回环，私网 / 链路本地照旧拒。
+func TestAllowLoopbackDialHonorsHatch(t *testing.T) {
+	cases := []struct {
+		name    string
+		address string
+		hatch   bool
+		wantErr bool
+	}{
+		{"关闭时拒回环", "127.0.0.1:80", false, true},
+		{"关闭时拒 v6 回环", "[::1]:443", false, true},
+		{"关闭时放行公网", "8.8.8.8:443", false, false},
+		{"打开时放行回环", "127.0.0.1:80", true, false},
+		{"打开时放行 v6 回环", "[::1]:443", true, false},
+		{"打开时仍拒私网", "10.1.2.3:443", true, true},
+		{"打开时仍拒链路本地", "169.254.169.254:80", true, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sourcespec.SetPollAllowPrivateTargets(c.hatch)
+			t.Cleanup(func() { sourcespec.SetPollAllowPrivateTargets(false) })
+			if err := allowLoopbackDial("tcp", c.address, nil); (err != nil) != c.wantErr {
+				t.Fatalf("allowLoopbackDial(%q, hatch=%v) = %v, wantErr %v", c.address, c.hatch, err, c.wantErr)
+			}
+		})
+	}
+}
+
 func TestSameHostRedirectPolicy(t *testing.T) {
-	req := func(host string) *http.Request {
-		return &http.Request{URL: &url.URL{Scheme: "https", Host: host}}
+	req := func(scheme, host string) *http.Request {
+		return &http.Request{URL: &url.URL{Scheme: scheme, Host: host}}
 	}
-	if err := sameHostRedirect(req("api.example.com"), []*http.Request{req("api.example.com")}); err != nil {
-		t.Fatalf("同主机重定向应放行: %v", err)
+	if err := sameHostRedirect(req("https", "api.example.com"), []*http.Request{req("https", "api.example.com")}); err != nil {
+		t.Fatalf("同主机同 scheme 的重定向应放行: %v", err)
 	}
-	if err := sameHostRedirect(req("evil.example.com"), []*http.Request{req("api.example.com")}); err == nil {
+	if err := sameHostRedirect(req("https", "evil.example.com"), []*http.Request{req("https", "api.example.com")}); err == nil {
 		t.Fatal("跨主机重定向必须拒绝")
 	}
-	four := []*http.Request{req("a"), req("a"), req("a"), req("a")}
-	if err := sameHostRedirect(req("a"), four); err == nil {
+	if err := sameHostRedirect(req("https", "api.example.com"), []*http.Request{req("http", "api.example.com")}); err == nil {
+		t.Fatal("换 scheme 的重定向必须拒绝（http 目标跟到 https 会绕过解析预检）")
+	}
+	four := []*http.Request{req("https", "a"), req("https", "a"), req("https", "a"), req("https", "a")}
+	if err := sameHostRedirect(req("https", "a"), four); err == nil {
 		t.Fatal("超过 3 跳必须拒绝")
 	}
 }

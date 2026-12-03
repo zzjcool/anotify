@@ -58,9 +58,10 @@ func PollErrorCodeOf(err error) PollErrorCode {
 	return PollCodeFailed
 }
 
-// classifyDialError 把 client.Do 的失败分流成「连不上」与「TLS 没起来」两类：
-// 两者对运维的含义不同，但对调用方都只是分类码。
 func classifyDialError(err error) PollErrorCode {
+	if errors.Is(err, errRedirectBlocked) {
+		return PollCodeFailed
+	}
 	if errors.Is(err, http.ErrSchemeMismatch) {
 		return PollCodeTLSFailed
 	}

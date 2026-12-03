@@ -13,7 +13,6 @@ import (
 
 const pollAllowedHostMax = 20
 
-// pollAllowPrivateTargets 是部署级逃生口（ANOTIFY_POLL_ALLOW_PRIVATE=1），默认关、只放宽回环上的 http（#620）。
 var pollAllowPrivateTargets atomic.Bool
 
 // SetPollAllowPrivateTargets 由进程入口按 ANOTIFY_POLL_ALLOW_PRIVATE 设置；测试用同一个
@@ -76,7 +75,6 @@ func blockedAddrKind(addr netip.Addr) string {
 }
 
 var (
-	// 能嵌入任意 IPv4 的过渡前缀（NAT64 / 6to4 / Teredo）+ 保留 / 文档 / 基准段，整段拒（#620）。
 	nat64WellKnown = netip.MustParsePrefix("64:ff9b::/96")
 	native64Local  = netip.MustParsePrefix("64:ff9b:1::/48")
 	sixTo4Prefix   = netip.MustParsePrefix("2002::/16")
@@ -122,7 +120,6 @@ var blockedV6Prefixes = []struct {
 	{netip.MustParsePrefix("ff00::/8"), "多播"},
 }
 
-// embeddedIPv4s 取出过渡前缀里嵌的 IPv4（#620）：NAT64 低 32 位、6to4 第 2..6 字节、Teredo 服务端与控制网段取反后的客户端。
 func embeddedIPv4s(addr netip.Addr) []netip.Addr {
 	if !addr.Is6() {
 		return nil

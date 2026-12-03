@@ -46,6 +46,7 @@ type Config struct {
 	Pprof                   bool
 	PprofAddr               string
 	pprofInvalid            string
+	pollAllowPrivateInvalid string
 	BootID                  string
 	HookRatePerMin          int
 	HookRatePerIPPerMin     int
@@ -140,13 +141,19 @@ func retentionDaysFromEnv(key string, def int) int {
 	return n
 }
 
-// envBoolEnabled 读「设了非空且不是 0/false/off 就算开」的开关：写错一律当关（安全的那一边，#620）。
-func envBoolEnabled(key string) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
-	case "", "0", "false", "off", "no":
-		return false
+// envBoolEnabled 严格解析布尔开关，返回「开不开」与「非法输入」（原值，非空 = 非法，交给 Validate 启动即拒）。
+//
+// 只认 1/true/on/yes：拼错必须落在关而不是开 ——「不在黑名单里就算开」正是 #620 的原始缺陷
+// （`ANOTIFY_POLL_ALLOW_PRIVATE=ture` 反而打开了回环逃生口）。#624 把同一条严格性带进 ANOTIFY_PPROF。
+func envBoolEnabled(key string) (on bool, invalid string) {
+	raw := os.Getenv(key)
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "0", "false", "no", "off":
+		return false, ""
+	case "1", "true", "yes", "on":
+		return true, ""
 	}
-	return true
+	return false, raw
 }
 
 // retentionDaysSetFromEnv 报告保留期 env 是否被**显式设置**（非空）。
@@ -456,9 +463,6 @@ func FromEnv() Config {
 		// 自助注册策略（#574）：默认 first-user-only，非法值由 Validate 拦在启动那一刻。
 		Registration: registrationFromEnv("ANOTIFY_REGISTRATION", defaultRegistration),
 
-		// poll 源的回环逃生口（#620）：只放开「http + 回环」，https 与其它私网段永远不放开。
-		PollAllowPrivate: envBoolEnabled("ANOTIFY_POLL_ALLOW_PRIVATE"),
-
 		// hooks 入口双维度限流（issue #245）：每 token 600/min、每 IP 1200/min 为默认。
 		HookRatePerMin:      hookRateFromEnv("ANOTIFY_HOOK_RATE_PER_MIN", defaultHookRatePerMin),
 		HookRatePerIPPerMin: hookRateFromEnv("ANOTIFY_HOOK_RATE_PER_IP_PER_MIN", defaultHookRatePerIPPerMin),
@@ -498,28 +502,10 @@ func FromEnv() Config {
 		MaxHops:         positiveIntFromEnv("ANOTIFY_MAX_HOPS", defaultMaxHops),
 		TraceTaskBudget: positiveIntFromEnv("ANOTIFY_TRACE_TASK_BUDGET", defaultTraceTaskBudget),
 	}
-	// pprof 开关（#624）要在字面量之外赋值：它有两个出口（开/关 + 非法哨兵）。
-	cfg.Pprof, cfg.pprofInvalid = pprofFromEnv()
+	// 布尔开关要在字面量之外赋值：它们有两个出口（开/关 + 非法哨兵），且只认 1/true/on/yes（#624 / #620）。
+	cfg.Pprof, cfg.pprofInvalid = envBoolEnabled("ANOTIFY_PPROF")
+	cfg.PollAllowPrivate, cfg.pollAllowPrivateInvalid = envBoolEnabled("ANOTIFY_POLL_ALLOW_PRIVATE")
 	return cfg
-}
-
-// pprofFromEnv 严格解析 ANOTIFY_PPROF（#624），返回「开不开」与「非法输入」（原值，非空 = 非法）。
-//
-//	未设置 / 空 / 0 / false / no / off（大小写与首尾空白不敏感）→ 关
-//	1 / true / yes / on                                    → 开
-//	其它任何值                                              → 非法（交给 Validate 启动即拒）
-//
-// 为什么要严格而不是「非空即开」：旧实现把 =0 / =false / =" " 全当开，一心想关掉 pprof
-// 的运维反而把它打开了，而 pprof 端点无鉴权、且会泄露 goroutine 栈与堆分布。
-func pprofFromEnv() (on bool, invalid string) {
-	raw := os.Getenv("ANOTIFY_PPROF")
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "0", "false", "no", "off":
-		return false, ""
-	case "1", "true", "yes", "on":
-		return true, ""
-	}
-	return false, raw
 }
 
 // positiveIntFromEnv 读一个**必须为正整数**的额度环境变量。
@@ -559,14 +545,18 @@ func bootIDFromEnv() string {
 
 // Validate 校验关键配置。
 func (c Config) Validate() error {
-	// pprof 开关（#624）：看不懂的取值**启动即拒**，不静默当关。
+	// 布尔开关（#624 / #620）：看不懂的取值**启动即拒**，不静默当关。
 	//
-	// 为什么不能静默：`ANOTIFY_PPROF=ture` 这种手误下服务能起来，运维却以为采样窗口
-	// 已打开 —— 直到发现 /debug/pprof 一直 404。带上原值才能一眼看到自己配了什么。
-	//
-	// 注意：pprofInvalid 只由 FromEnv 填，所以测试里手写的 Config{...} 字面量不会误报。
-	if c.pprofInvalid != "" {
-		return fmt.Errorf("ANOTIFY_PPROF 取值非法（当前 %q）：只接受 1/true/yes/on 或 0/false/no/off", c.pprofInvalid)
+	// 为什么不能静默：`ANOTIFY_PPROF=ture` 下服务能起来，运维却以为采样窗口已打开；
+	// `ANOTIFY_POLL_ALLOW_PRIVATE=ture` 更糟 —— 拼错必须落在关（#620 的原始缺陷就是反过来）。
+	// 带上原值才能一眼看到自己配了什么；*Invalid 只由 FromEnv 填，手写配置字面量不会误报。
+	for _, it := range []struct{ key, invalid string }{
+		{"ANOTIFY_PPROF", c.pprofInvalid},
+		{"ANOTIFY_POLL_ALLOW_PRIVATE", c.pollAllowPrivateInvalid},
+	} {
+		if it.invalid != "" {
+			return fmt.Errorf("%s 取值非法（当前 %q）：只接受 1/true/yes/on 或 0/false/no/off", it.key, it.invalid)
+		}
 	}
 	// 派发预算必须是正整数（契约 §2）：非法值**启动即失败**，不静默用默认。
 	// 报错带上 env 里的原值，否则运维只会看到「必须是正整数」却不知道自己配了什么。

@@ -12,6 +12,7 @@
   - `allowInsecure` 只放宽 `scheme=http` 的测试目标（host 限 localhost / `*.test` / 回环字面量）；
     `https://` **永远**走公网判据 + 解析预检 + dial 守卫。回环目标的 http 拉取改由部署开关
     `ANOTIFY_POLL_ALLOW_PRIVATE=1` 控制（默认关，只给测试 / e2e，开了启动打 WARN）。
+    该开关只认 `1` / `true` / `on` / `yes`：其它取值（含拼错）启动即拒，不会被当成开。
   - 新增 `config.secretAllowedHosts`：`secretRef` 的凭据只发往列表里的主机，**省略 = 一把也不发**
     （该轮失败 `poll_secret_host_blocked`，原文进 `status.lastError`）。**升级注意**：存量
     「poll + secretRef」的源需要补这一项，否则下一轮会失败（不会外发凭据）。
@@ -20,6 +21,8 @@
     `255.255.255.255` 等段。
   - `POST …/sources/{name}/poll` 的 502 只回分类码（`poll_dns_blocked` / `poll_connect_failed` / …），
     错误原文不再回给调用方（以前等于一个内网端口/协议探测器）。
+  - 重定向必须同主机**且同 scheme**（http 目标跟到 https 会绕过解析预检）；响应读到一半断开归
+    `poll_failed`，`poll_body_too_large` 只表示真超 4 MiB。
 
 - **安全：自助注册默认关闭**（#574）。新增 `ANOTIFY_REGISTRATION`：
   - `first-user-only`（**默认**）：只有空库的首个注册者可以建号（成为管理员），之后三条注册入口
