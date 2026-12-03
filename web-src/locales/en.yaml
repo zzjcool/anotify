@@ -223,6 +223,11 @@ index:
     evening: Good evening
     with_name: '{greeting}, {name}'
   loading: Loading event stats…
+  recovery_lost:
+    title: You haven't saved your recovery codes
+    body: Recovery codes are shown in plain text only once, and this browser has no record that you saved them. If you generated codes before, regenerating makes the old ones stop working immediately.
+    action: Regenerate now
+    ack: I've saved them
   kpi:
     total: Total events
     all_time: All time
