@@ -3364,12 +3364,21 @@
 		row.draining = true; row.facts.lastSeenAt = isoNow(); row.rv = nextRV();
 		return json(nodeResource(row));
 	});
+	on("POST", /^\/v1\/nodes\/([^/]+)\/undrain$/, ctx => {
+		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
+		if (row.draining !== true) return statusErr(409, "node_not_draining", "Node is not draining");
+		if (!nodeOnline(row)) return statusErr(409, "node_offline", "Node is offline");
+		row.draining = false; row.rv = nextRV();
+		return json(nodeResource(row));
+	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/upgrade$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
-		if (!state.agentBinary) return statusErr(501, "agent_binary_unavailable", "Server has no node binary; install locally");
 		if (!nodeOnline(row)) return statusErr(409, "node_offline", "Node is offline");
+		if (!state.agentBinary) return statusErr(501, "agent_binary_unavailable", "Server has no node binary; install locally");
 		if (state.upgradeFailCode) return statusErr(500, state.upgradeFailCode, "Node upgrade failed");
-		return statusErr(501, "agent_binary_unavailable", "Preview has no downloadable verified binary; no upgrade was sent");
+		const force = ctx.query.get("force") === "true" || ctx.query.get("force") === "1" || (ctx.body && ctx.body.force === true);
+		if (!force && String((row.facts || {}).agentVersion || "") === AGENT_VERSION) return json({ status: "up_to_date", targetVersion: AGENT_VERSION });
+		return json({ status: "sent", targetVersion: AGENT_VERSION });
 	});
 
 	// ===== Playbook: raw package -> pure render -> atomic additive plan =====

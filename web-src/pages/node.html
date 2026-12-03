@@ -6,7 +6,10 @@
   .c2-note { color: var(--muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
   .c2-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
   .c2-json { min-height: 110px; font-family: var(--font-mono); }
-  .c2-state { margin-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .c2-state { margin-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; transition: opacity .4s; }
+  .c2-state.is-fading { opacity: 0; }
+  .c2-state .btn { margin-left: 8px; }
+  .c2-state:empty { display: none; }
   .vars-paused { color: var(--pill-warn-fg); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
   /* 错误态颜色在 ui.css 的「状态语义修饰 is-*」一节（#372）。 */
   .c2-row { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -85,7 +88,7 @@
   </div>
   <div id="node-load-state" role="status"></div>
   <div id="node-body" class="c2-stack" hidden>
-    <section class="card card-pad"><div id="node-facts" class="nd-chips"></div><div id="head-actions" class="c2-actions"><button id="node-drain" class="btn btn-ghost" type="button">{{t "nodes.v4.drain"}}</button><button id="node-upgrade" class="btn btn-ghost" type="button">{{t "nodes.v4.upgrade"}}</button><button id="node-rotate" class="btn btn-ghost" type="button">{{t "nodes.v4.rotate"}}</button></div><div id="node-action-state" class="c2-state" role="status"></div>
+    <section class="card card-pad"><div id="node-facts" class="nd-chips"></div><div id="head-actions" class="c2-actions"><button id="node-resume" class="btn btn-ghost" type="button" hidden>{{t "nodes.v4.resume"}}</button><button id="node-drain" class="btn btn-ghost" type="button">{{t "nodes.v4.drain"}}</button><button id="node-upgrade" class="btn btn-ghost" type="button">{{t "nodes.v4.upgrade"}}</button><span id="node-more-host"></span></div><div id="node-action-state" class="c2-state" role="status" aria-live="polite"></div>
       <div id="node-dev-host"></div>
       <div id="node-token-result" hidden><p class="c2-note">{{t "nodes.v4.token_warning"}}</p><div class="code-block"><div class="code-head">{{t "nodes.v4.token"}}</div><div class="code-body"><code id="node-token"></code></div></div><button id="node-token-close" class="btn btn-ghost" type="button">{{t "nodes.v4.cancel"}}</button></div>
     </section>
@@ -163,7 +166,6 @@
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('nodes.v4.' + key);
-  // 本轮新增文案统一在 uxaudit.res.* 命名空间（四份 locale 同步）
   const x = key => A.t('uxaudit.res.node.' + key);
   const name = new URLSearchParams(location.search).get('id') || '', path = '/v1/nodes/' + encodeURIComponent(name);
   // IA（#436）：节点是**节点维度**。旧的 `?namespace=` 参数被忽略（书签继续可用），
@@ -555,12 +557,18 @@
   function renderFacts() {
     $('head-name').textContent = n.name; document.title = n.name + ' · Anotify';
     $('node-reinstall-card').hidden = n.status.online !== false;
+    renderActions();
     const facts = $('node-facts'); facts.replaceChildren();
     facts.append(statusBadge());
     if (A.nodeDrainActive(n)) {
       const draining = make('span', 'badge badge-warn', xc('draining'));
       draining.dataset.draining = 'true';
       facts.append(draining);
+    }
+    if (upgrading && n.agentVersion !== upgrading) {
+      const pending = make('span', 'badge badge-warn', t('upgrading'));
+      pending.dataset.upgrading = 'true';
+      facts.append(pending);
     }
     facts.append(chip(x('hostname'), n.status.hostname, 'hostname'));
     facts.append(chip(x('platform'), (n.status.os || n.status.arch) ? (n.status.os || '—') + '/' + (n.status.arch || '—') : '', 'os/arch'));
@@ -693,18 +701,169 @@
       host.replaceChildren(make('p', 'c2-note is-error', errorText(e)));
     }
   }
-  for (const action of ['drain', 'upgrade']) $('node-' + action).onclick = async () => {
-    if (!(await A.confirmDanger({ body: t(action + '_confirm').replace('{name}', name) }))) return;
-    const btn = $('node-' + action); btn.disabled = true; msg('node-action-state', t('loading'));
-    try { const value = await write(path + '/' + action, {}, 'POST'); msg('node-action-state', t('action_done') + JSON.stringify(value)); await loadFacts(); }
-    catch (e) { msg('node-action-state', errorText(e), true); } finally { btn.disabled = false; }
-  };
-  $('node-rotate').onclick = async () => {
-    if (!(await A.confirmDanger({ body: t('rotate_confirm').replace('{name}', name) }))) return;
-    $('node-token').textContent = ''; $('node-token-result').hidden = true; $('node-rotate').disabled = true;
-    try { const response = await write(path + '/tokens', {}, 'POST'); if (response.kind !== 'NodeToken' || response.node?.name !== name || typeof response.token !== 'string') throw new Error('Invalid NodeToken response'); $('node-token').textContent = response.token; $('node-token-result').hidden = false; await loadFacts(); }
-    catch (e) { msg('node-action-state', errorText(e), true); } finally { $('node-rotate').disabled = false; }
-  };
+  /* #626：「不可撤销」只留给删除与轮换；「已是最新」要问过一次中枢才知道。 */
+  let latestTarget = '', upgrading = '', actionBusy = false, actionTimers = [];
+  const occupantCount = () => (n.instances || []).filter(inst => inst.occupancy === 'occupied').length;
+  function actionState(text, opts = {}) {
+    for (const timer of actionTimers) clearTimeout(timer);
+    actionTimers = [];
+    const host = $('node-action-state');
+    host.textContent = text;
+    host.dataset.state = text ? String(opts.key || '') : '';
+    host.classList.toggle('is-error', !!opts.error);
+    host.classList.remove('is-fading');
+    if (text && opts.retry) {
+      const retry = make('button', 'btn btn-ghost btn-sm', t('retry'));
+      retry.type = 'button'; retry.onclick = opts.retry; host.appendChild(retry);
+    }
+    if (text && !opts.error) {
+      actionTimers.push(setTimeout(() => host.classList.add('is-fading'), 2600));
+      actionTimers.push(setTimeout(() => { host.textContent = ''; host.classList.remove('is-fading'); }, 3100));
+    }
+  }
+  function actionMenu(items) {
+    const wrap = make('div', 'act-menu'), trigger = make('button', 'btn btn-ghost btn-sm act-more', '⋯');
+    trigger.type = 'button'; trigger.setAttribute('aria-haspopup', 'menu'); trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-label', t('more'));
+    const menu = make('div', 'menu hidden'); menu.setAttribute('role', 'menu');
+    let open = false;
+    const close = () => {
+      open = false; menu.classList.add('hidden'); trigger.setAttribute('aria-expanded', 'false');
+    };
+    const place = () => {
+      if (typeof trigger.getBoundingClientRect !== 'function' || typeof menu.getBoundingClientRect !== 'function') return;
+      menu.style.left = ''; menu.style.top = '';
+      const box = trigger.getBoundingClientRect(), w = menu.offsetWidth || 0, h = menu.offsetHeight || 0, gap = 8, pad = 8;
+      const left = Math.min(Math.max(pad, box.right - w), Math.max(pad, innerWidth - pad - w));
+      let top = box.bottom + gap;
+      if (top + h > innerHeight - pad && box.top - gap - h >= pad) top = box.top - gap - h;
+      top = Math.min(Math.max(pad, top), Math.max(pad, innerHeight - pad - h));
+      menu.style.left = left + 'px'; menu.style.top = top + 'px';
+    };
+    trigger.onclick = () => {
+      open = !open;
+      menu.classList.toggle('hidden', !open);
+      trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) place();
+    };
+    for (const item of items) {
+      const button = make('button', 'menu-item act-item' + (item.danger ? ' act-danger' : ''), item.label);
+      button.type = 'button'; button.setAttribute('role', 'menuitem');
+      if (item.id) button.setAttribute('id', item.id);
+      if (item.act) button.dataset.act = item.act;
+      button.onclick = () => { close(); item.run(); };
+      menu.append(button);
+    }
+    wrap.append(trigger, menu);
+    wrap.__close = close;
+    return wrap;
+  }
+  document.addEventListener('click', event => {
+    for (const menu of document.querySelectorAll('.act-menu .menu:not(.hidden)')) {
+      const wrap = menu.parentElement;
+      if (wrap && typeof wrap.__close === 'function' && !wrap.contains(event.target)) wrap.__close();
+    }
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    for (const menu of document.querySelectorAll('.act-menu .menu:not(.hidden)')) {
+      const wrap = menu.parentElement, trigger = wrap && wrap.querySelector('.act-more');
+      if (wrap && typeof wrap.__close === 'function') wrap.__close();
+      if (trigger) trigger.focus();
+    }
+  });
+  function renderMore() {
+    $('node-more-host').replaceChildren(actionMenu([
+      { id: 'node-rotate', act: 'rotate', label: t('rotate'), run: rotateNode },
+      { id: 'node-delete', act: 'delete', label: t('delete'), danger: true, run: deleteNode },
+    ]));
+  }
+  function renderActions() {
+    const online = n.status.online === true;
+    const drain = $('node-drain'), resume = $('node-resume'), upgrade = $('node-upgrade');
+    drain.hidden = n.draining === true;
+    resume.hidden = n.draining !== true;
+    drain.disabled = actionBusy;
+    resume.disabled = actionBusy || !online;
+    resume.title = online ? '' : t('resume_offline_hint').replace('{name}', n.name);
+    if (upgrading && n.agentVersion === upgrading) upgrading = '';
+    const latest = !!latestTarget && latestTarget === n.agentVersion;
+    upgrade.textContent = latest ? t('upgrade_latest') : t('upgrade');
+    upgrade.disabled = actionBusy || !online || latest;
+    upgrade.title = latest ? t('latest_hint').replace('{version}', latestTarget)
+      : online ? '' : t('upgrade_offline_hint').replace('{name}', n.name);
+    renderMore();
+  }
+  function setBusy(busy) { actionBusy = busy; renderActions(); }
+  async function drainNode() {
+    if (!(await A.confirmDanger({ title: t('drain_title').replace('{name}', name), body: t('drain_confirm'), danger: false, confirmLabel: t('drain') }))) return;
+    const busy = occupantCount();
+    setBusy(true); actionState(t('loading'), { key: 'loading' });
+    try {
+      await write(path + '/drain', {}, 'POST');
+      await loadFacts();
+      actionState((busy ? t('drain_done_busy').replace('{n}', String(busy)) : t('drain_done')).replace('{name}', name), { key: busy ? 'drain_done_busy' : 'drain_done' });
+    } catch (e) { actionState(t('drain_failed').replace('{error}', errorText(e)), { key: 'drain_failed', error: true, retry: drainNode }); }
+    finally { setBusy(false); }
+  }
+  async function resumeNode() {
+    if (!(await A.confirmDanger({ title: t('resume_title').replace('{name}', name), body: t('resume_confirm'), danger: false, confirmLabel: t('resume') }))) return;
+    setBusy(true); actionState(t('loading'), { key: 'loading' });
+    try {
+      await write(path + '/undrain', {}, 'POST');
+      await loadFacts();
+      actionState(t('resume_done').replace('{name}', name), { key: 'resume_done' });
+    } catch (e) {
+      if (e && e.reason === 'node_not_draining') { await loadFacts(); actionState(t('not_draining'), { key: 'node_not_draining', error: true }); }
+      else if (e && e.reason === 'node_offline') actionState(t('resume_offline_hint').replace('{name}', name), { key: 'node_offline', error: true, retry: resumeNode });
+      else actionState(t('resume_failed').replace('{error}', errorText(e)), { key: 'resume_failed', error: true, retry: resumeNode });
+    } finally { setBusy(false); }
+  }
+  async function upgradeNode() {
+    if (!(await A.confirmDanger({ title: t('upgrade_title').replace('{name}', name), body: t('upgrade_confirm'), danger: false, confirmLabel: t('upgrade') }))) return;
+    setBusy(true); actionState(t('loading'), { key: 'loading' });
+    try {
+      const value = await write(path + '/upgrade', {}, 'POST');
+      if (value?.status !== 'sent' && value?.status !== 'up_to_date') throw new Error('Invalid NodeUpgradeResult');
+      const target = String(value.targetVersion || '');
+      latestTarget = target; upgrading = value.status === 'sent' ? target : '';
+      await loadFacts();
+      actionState(value.status === 'up_to_date'
+        ? t('upgrade_up_to_date').replace('{version}', target || unk())
+        : t('upgrade_sent').replace('{name}', name).replace('{version}', target || unk()),
+      { key: value.status === 'up_to_date' ? 'upgrade_up_to_date' : 'upgrade_sent' });
+    } catch (e) {
+      if (e && e.reason === 'node_offline') actionState(t('upgrade_offline_hint').replace('{name}', name), { key: 'node_offline', error: true, retry: upgradeNode });
+      else if (e && e.reason === 'agent_binary_unavailable') actionState(t('upgrade_no_binary'), { key: 'upgrade_no_binary', error: true, retry: upgradeNode });
+      else actionState(t('upgrade_failed').replace('{error}', errorText(e)), { key: 'upgrade_failed', error: true, retry: upgradeNode });
+    } finally { setBusy(false); }
+  }
+  async function rotateNode() {
+    if (!(await A.confirmDanger({ title: t('rotate'), body: t('rotate_confirm').replace('{name}', name) }))) return;
+    $('node-token').textContent = ''; $('node-token-result').hidden = true;
+    try {
+      const response = await write(path + '/tokens', {}, 'POST');
+      if (response.kind !== 'NodeToken' || response.node?.name !== name || typeof response.token !== 'string') throw new Error('Invalid NodeToken response');
+      $('node-token').textContent = response.token; $('node-token-result').hidden = false;
+      await loadFacts();
+    } catch (e) { actionState(t('rotate_failed').replace('{error}', errorText(e)), { key: 'rotate_failed', error: true, retry: rotateNode }); }
+  }
+  async function deleteNode() {
+    const ok = await A.confirmDanger({
+      title: t('delete_title').replace('{name}', name),
+      body: t('delete_confirm'),
+      confirmLabel: t('delete'),
+      expect: { value: name, label: t('delete_type_prompt').replace('{name}', name) },
+    });
+    if (!ok) return;
+    try {
+      await A.api(A.deletePath(path, n.resourceVersion), { method: 'DELETE' });
+      location.href = 'nodes.html?deleted=' + encodeURIComponent(name);
+    } catch (e) { actionState(t('delete_failed').replace('{error}', errorText(e)), { key: 'delete_failed', error: true, retry: deleteNode }); }
+  }
+  $('node-drain').onclick = drainNode;
+  $('node-resume').onclick = resumeNode;
+  $('node-upgrade').onclick = upgradeNode;
   $('node-token-close').onclick = () => { $('node-token').textContent = ''; $('node-token-result').hidden = true; };
   $('node-reinstall').onclick = () => { location.href = 'nodes.html?reinstall=' + encodeURIComponent(name); };
   /* #546：后台刷新（切回标签页）—— 非用户主动，所以走守卫；不脏时照旧按服务端事实重建。 */

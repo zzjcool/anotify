@@ -148,7 +148,6 @@
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('nodes.v4.' + key);
-  // 本轮新增文案统一在 uxaudit.res.* 命名空间（四份 locale 同步）
   const x = key => A.t('uxaudit.res.nodes.' + key);
   A.mountLayout({ active: 'nodes', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：节点是 cluster 级（路径无 {namespace}）⇒ 静态徽标；按 ns 过滤的两块在 node.html，标题自带范围
   const make = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
@@ -414,6 +413,22 @@
     try { const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST'); showToken(name, response.token); await loadNodes(); }
     catch (e) { A.toast(errorText(e), 'error'); }
   }
+  /* 删除是列表里唯一「不可撤销」的节点动作：要求原样输入节点名，删完从内存里移除再重绘。 */
+  async function removeNode(name, resourceVersion) {
+    const ok = await A.confirmDanger({
+      title: t('delete_title').replace('{name}', name),
+      body: t('delete_confirm'),
+      confirmLabel: t('delete'),
+      expect: { value: name, label: t('delete_type_prompt').replace('{name}', name) },
+    });
+    if (!ok) return;
+    try {
+      await A.api(A.deletePath('/v1/nodes/' + encodeURIComponent(name), resourceVersion), { method: 'DELETE' });
+      NODES = NODES.filter(row => row.metadata.name !== name);
+      renderNodes();
+      A.toast(t('deleted_toast').replace('{name}', name));
+    } catch (e) { A.toast(errorText(e), 'error'); }
+  }
   /* 详情页「重新安装」入口：先二次确认（换令牌 = 踢掉在线节点）再进第 2 步。 */
   async function reinstall(name) {
     if (!name) return;
@@ -523,7 +538,10 @@
       }
       main.append(head, kvGrid(n));
       row.append(main, make('div', 'nd-acts'));
-      row.lastChild.append(actionMenu([{ label: t('rotate'), act: 'rotate', danger: true, run: () => rotate(n.name) }]));
+      row.lastChild.append(actionMenu([
+        { label: t('rotate'), act: 'rotate', danger: true, run: () => rotate(n.name) },
+        { label: t('delete'), act: 'delete', danger: true, run: () => removeNode(n.name, n.resourceVersion) },
+      ]));
       $('nodes-list').appendChild(row);
     }
     if (!NODES.length) $('nodes-list').appendChild(make('div', 'empty', t('empty')));
@@ -556,7 +574,16 @@
      系统保留期在 admin.html —— 本页不再请求那两份配置，也不再是它们的宿主。 */
   async function boot() {
     await loadNodes();
-    const reinstallName = new URLSearchParams(location.search).get('reinstall') || '';
+    const params = new URLSearchParams(location.search);
+    const deleted = params.get('deleted') || '';
+    if (deleted) {
+      A.toast(t('deleted_toast').replace('{name}', deleted));
+      params.delete('deleted');
+      const qs = params.toString();
+      try { history.replaceState(history.state, '', location.pathname + (qs ? '?' + qs : '') + (location.hash || '')); }
+      catch (e) { /* file:// 改不了 URL：留着参数只会刷新时再看一次提示 */ }
+    }
+    const reinstallName = params.get('reinstall') || '';
     if (reinstallName) await reinstall(reinstallName);
   }
   boot();

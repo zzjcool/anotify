@@ -25,6 +25,7 @@ export async function nodeRetained(d,mode){
     而这条断言真正要证的是「状态确实推进到了哪一步」。 */
  const waitStateKey=async(id,key)=>{const t=(await dict())[key];assert.equal(typeof t,'string','字典必须有 '+key);await page.waitForFunction(([id,t])=>(document.getElementById(id)?.textContent||'').includes(t),[id,t]);};
  const waitState=(id,text)=>page.waitForFunction(([id,text])=>document.getElementById(id).textContent.includes(text),[id,text]);
+ const actionStateIs=(...keys)=>page.waitForFunction(list=>list.includes(document.getElementById('node-action-state').dataset.state),keys);
  const nodePath='/v1/nodes/anode-1',configPath=nodePath+'/config';
  const noLeaks=async()=>{ const ui=await page.locator('#page-main').innerText();const gets=await page.evaluate(()=>JSON.stringify(__f3Calls.filter(c=>c.method==='GET'&&c.url.startsWith('/v1/nodes')).map(c=>c.result)));for(const v of ['C2_EXACT_HOST_VALUE_NOT_PUBLIC_728f','COMPLETE_PRIVATE_WHITELIST_NAME','/private/export/absolute/c2-not-public']) {assert.ok(!ui.includes(v));assert.ok(!gets.includes(v));}};
  if(mode==='retained') await d.context.addInitScript(()=>Object.defineProperty(Notification,'permission',{configurable:true,get:()=> 'denied'}));
@@ -445,14 +446,14 @@ export async function nodeRetained(d,mode){
     }
     if(d.mock){
     await page.evaluate(() => { MockApi.noAgentBinary(); });
-    await acceptDialog(page, () => page.locator('#node-upgrade').click()); await waitState('node-action-state', 'agent_binary_unavailable');
+    await acceptDialog(page, () => page.locator('#node-upgrade').click()); await actionStateIs('upgrade_no_binary');
     await page.evaluate(() => { MockApi.noAgentBinary(false); MockApi.failUpgrade('checksum_mismatch'); });
     await acceptDialog(page, () => page.locator('#node-upgrade').click()); await waitState('node-action-state', 'checksum_mismatch'); await shot('actual-checksum-upgrade-failure');
     }
     const before = JSON.stringify((await req(nodePath)).body.status.instances);
     await dismissDialog(page, () => page.locator('#node-drain').click());
     assert.ok(!(await calls()).some(c => c.url.endsWith('/drain')));
-    await acceptDialog(page, () => page.locator('#node-drain').click()); await waitState('node-action-state', 'Hub accepted action');
+    await acceptDialog(page, () => page.locator('#node-drain').click()); await actionStateIs('drain_done', 'drain_done_busy');
     assert.equal(JSON.stringify((await req(nodePath)).body.status.instances), before); await noLeaks(); await shot('real-upgrade-failure-and-physical-occupancy');
     if(d.mock){
     await page.evaluate(() => { delete MockApi.state.nodes[0].facts.instances; }); await page.locator('#node-refresh').click();

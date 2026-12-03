@@ -4527,7 +4527,20 @@
 			text: "",
 		});
 		const noteText = el("p", { id: "anotify-dialog-note", class: "field-hint", text: "" });
-		const body = el("div", { class: "modal-body" }, bodyText, noteText);
+		const expectLabel = el("label", {
+			class: "field-label",
+			for: "anotify-dialog-expect",
+			text: "",
+		});
+		const expectInput = el("input", {
+			id: "anotify-dialog-expect",
+			class: "input",
+			type: "text",
+			autocomplete: "off",
+			spellcheck: "false",
+		});
+		const expectBox = el("div", { id: "anotify-dialog-expect-field", class: "field", hidden: "" }, expectLabel, expectInput);
+		const body = el("div", { class: "modal-body" }, bodyText, noteText, expectBox);
 		const cancel = el("button", {
 			type: "button",
 			class: "btn btn-ghost",
@@ -4572,6 +4585,9 @@
 			title,
 			bodyText,
 			noteText,
+			expectBox,
+			expectLabel,
+			expectInput,
 			cancel,
 			ok,
 			settle,
@@ -4586,10 +4602,10 @@
 	 * @param {string} [opts.title]        标题（默认「危险操作」/「确认操作」）
 	 * @param {string} [opts.body]         一句人话（通常直接给页面已有的 confirm 文案）
 	 * @param {string} [opts.note]         附加说明（默认按 danger/undo 自动给）
-	 * @param {string} [opts.confirmLabel] 主按钮文案
-	 * @param {string} [opts.cancelLabel]  次按钮文案
+	 * @param {string} [opts.confirmLabel] / [opts.cancelLabel] 主按钮 / 次按钮文案
 	 * @param {boolean} [opts.danger]      默认 true；false 用主色按钮
 	 * @param {boolean} [opts.undo]        调用方会提供撤销窗口
+	 * @param {object} [opts.expect]       输入确认 {value, label}：必须原样输入 value，主按钮才可用
 	 * @returns {Promise<boolean>} true=确认，false=取消/Esc
 	 */
 	function confirmDanger(opts) {
@@ -4623,10 +4639,20 @@
 			dlg.ok.className = danger ? "btn btn-danger" : "btn btn-primary";
 			dlg.ok.textContent = o.confirmLabel || t("common.dialog.confirm", "确认");
 			dlg.cancel.textContent = o.cancelLabel || t("common.dialog.cancel", "取消");
+			const expect = o.expect && typeof o.expect === "object" ? o.expect : null;
+			const expected = expect && expect.value != null ? String(expect.value) : "";
+			dlg.expectInput.value = "";
+			dlg.expectLabel.textContent = expected ? String(expect.label || expected) : "";
+			if (expected) dlg.expectBox.removeAttribute("hidden");
+			else dlg.expectBox.setAttribute("hidden", "");
+			dlg.ok.disabled = !!expected;
+			dlg.expectInput.oninput = () => {
+				dlg.ok.disabled = !!expected && dlg.expectInput.value.trim() !== expected;
+			};
 			openModal(dlg.backdrop);
 			// 默认焦点放“取消”：危险动作不能靠一次回车完成（与原生 confirm 相反，故意的）。
 			try {
-				dlg.cancel.focus({ preventScroll: true });
+				(expected ? dlg.expectInput : dlg.cancel).focus({ preventScroll: true });
 			} catch (e) {
 				/* 无 focus 环境忽略 */
 			}
