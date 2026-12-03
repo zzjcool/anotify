@@ -5006,6 +5006,12 @@ test('#626 r1: A.actionMenu 夹进视口、补偿 transform 包含块，并由 r
 	menu.children[0].onclick();
 	assert.equal(ran, 1, '点条目执行动作');
 	assert.equal(trigger.getAttribute('aria-expanded'), 'false', '点完关菜单');
+
+	trigger.onclick();
+	assert.equal(trigger.getAttribute('aria-expanded'), 'true', '再点一次又能打开');
+	box = { top: -100, left: 1200, right: 1260, bottom: -72, width: 60, height: 28 };
+	A.reflowActionMenus();
+	assert.equal(trigger.getAttribute('aria-expanded'), 'false', '触发器整个滚出视口就收掉菜单，不留一条贴边压住正文的浮层');
 });
 
 test('#626 r1: listState/listBackHref 把 ?deleted= / ?reinstall= 当作一次性参数', () => {

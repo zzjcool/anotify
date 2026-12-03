@@ -3885,6 +3885,10 @@
 			menu.style.top = "";
 			if (typeof trigger.getBoundingClientRect !== "function") return;
 			const box = trigger.getBoundingClientRect();
+			if (box.bottom < 0 || box.top > vh) {
+				close();
+				return;
+			}
 			const w = menu.offsetWidth || 0,
 				h = menu.offsetHeight || 0;
 			const left = Math.min(
