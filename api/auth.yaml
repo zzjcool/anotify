@@ -837,7 +837,7 @@ paths:
 
         会话有效期 10 分钟，`pollInterval` 是建议轮询间隔（秒）。限速 10/min/IP，超限 `429`。
 
-        错误 `400`：`deviceName` 为空或超过 64 字符、`scopes` 为空或含未知 scope。
+        错误 `400`：`deviceName` 为空或超过 64 字节、`scopes` 为空或含未知 scope。
       operationId: createCLIAuthSession
       security: []
       requestBody:
@@ -1056,7 +1056,7 @@ paths:
         `userCode`。新设备用短码/二维码加入，旧设备用 `secret` 侧的信道批准。
 
         会话有效期 10 分钟，`pollInterval` 是建议轮询间隔（秒），`kind` 恒为 `passkey`。
-        `deviceName` 为空或超过 64 字符 `400`。
+        `deviceName` 为空或超过 64 字节 `400`。
       operationId: createPasskeyEnrollSession
       security: [{ session: [] }]
       requestBody:
@@ -2059,7 +2059,7 @@ components:
       properties:
         deviceName:
           type: string
-          description: 设备名（如 hostname）；非空且 ≤64 字符（先 TrimSpace）
+          description: 设备名（如 hostname）；非空且 ≤64 字节（先 TrimSpace；判据是 len()，不是字符数）
         scopes:
           type: array
           minItems: 1
@@ -2155,7 +2155,7 @@ components:
       properties:
         deviceName:
           type: string
-          description: 发起设备名；非空且 ≤64 字符（先 TrimSpace）
+          description: 发起设备名；非空且 ≤64 字节（先 TrimSpace）
 
     PasskeyEnrollCreated:
       type: object

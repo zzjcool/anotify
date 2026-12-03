@@ -16,6 +16,20 @@
     `users_existing` / `accepting_registration`），`open` 额外打 `server.registration.open` WARN。
 - 新增匿名只读 `GET /v1/auth/registration` → `{"registration":"open"|"closed"}`（空库 + `first-user-only`
   折算为 `open`），供登录页判断是否展示注册入口；限流 120/min/IP。
+- **安全：重新生成恢复码要求「刚刚验过身份」**（#598⑤）。有密码的账户要再输一次当前密码
+  （argon2 复核，IP + 用户双维限速 10/min），没密码的账户要用一次 Passkey 断言换 5 分钟一次性凭证
+  （`POST /v1/auth/stepup/passkey/options` + `/stepup/passkey`）。只凭会话 Cookie 一律 `403` ——
+  堵住「偷一个 Cookie 就能作废机主全部恢复码」。复核失败/成功都进审计日志。
+  - **升级注意（行为变更）**：既没有密码、也没有 Passkey 的账户（只用恢复码登录的那种）从此
+    **无法重签恢复码**。现有恢复码用尽后该账户将无法再登录。用着这种账户的部署，请先用一枚
+    现有恢复码登录，再到安全页设置密码；安全页与重签失败提示里也写着这条。
+- **安全：重签恢复码的成功路径也受一次身份复核约束**，因此 `POST /v1/auth/recovery/regenerate`
+  的请求体新增 `currentPassword` / `stepUpToken`（契约见 `api/auth.yaml`）。
+- CLI 设备名按**字节**截断（服务端判据是 `len(deviceName) > 64`）：多字节主机名 / `$USER`
+  不会因为「≤64 字符但 >64 字节」在 `agent-login.sh` 建会话时 400（#598⑥）。
+- **修复：新设备授权页 `passkey-enroll.html` 匿名进不去**（#598⑧）。会话门闩把除 `login.html`
+  外的每页都当「需登录」，新设备打开短码/扫码链接就被跳到登录页（它不可能登录）——
+  等待页的「本次短码/完成态」在真实浏览器里永远看不到。`passkey-enroll.html` 现在与登录页同为公开页。
 - Passkey 注册两跳（`register/options`、`register`）补 IP 限流 10/min/IP（#574：此前只有密码注册有限流）。
 - 注册闸门在 store 的注册事务内判定（`BEGIN IMMEDIATE` 里数 `users`，与 INSERT 同事务），
   所以并发首注册仍然恰好一个账号成功。

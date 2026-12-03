@@ -160,6 +160,21 @@ func TestAPIKey_UnknownScopeRejected(t *testing.T) {
 	}
 }
 
+// TestAPIKey_NameLengthLimit 服务端与 keys.html 的 maxlength 同口径：前端拦不到脚本调用。
+func TestAPIKey_NameLengthLimit(t *testing.T) {
+	svc := newTestService(t)
+	user := &store.User{ID: store.NewUserID(), Username: "frank", CreatedAt: store.Now()}
+	if err := svc.db.CreateUser(user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if _, _, err := svc.Keys().CreateKey(user.ID, strings.Repeat("名", 64), []string{ScopeNotifySend}); err != nil {
+		t.Fatalf("64 个字符应放行（按字符不按字节）: %v", err)
+	}
+	if _, _, err := svc.Keys().CreateKey(user.ID, strings.Repeat("名", 65), []string{ScopeNotifySend}); err == nil {
+		t.Error("65 个字符应被拒绝")
+	}
+}
+
 // ---------- RequireScope 中间件 ----------
 
 // statusRecorder 记录 handler 是否被调用。

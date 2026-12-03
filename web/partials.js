@@ -2106,8 +2106,9 @@
 	}
 
 	/* ---------- API 封装 ---------- */
-	// 需登录的页面（工作台各页）；login.html 等公开页不设此标记
-	const isAuthedPage = !/login\.html$/.test(location.pathname);
+	// 需登录的页面（工作台各页）；login.html 与 passkey-enroll.html 公开（#598⑧：新设备匿名，401 会跳去 login）。
+	const PUBLIC_PAGES = ["login.html", "passkey-enroll.html"];
+	const isAuthedPage = !PUBLIC_PAGES.includes(location.pathname.split("/").pop());
 
 	/* ---------- 命名空间（当前范围） ---------- */
 	//
@@ -4687,6 +4688,7 @@
 			if (!INPUT_SETTLE) return;
 			const resolve = INPUT_SETTLE;
 			INPUT_SETTLE = null;
+			input.value = "";
 			closeModal(backdrop);
 			resolve(value);
 		};

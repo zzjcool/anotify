@@ -637,7 +637,12 @@ async function main() {
 	// ============================================================
 	// 12. web_verify：security.html 含「授权新设备」入口
 	// ============================================================
-	await securityPageVerify(server, session);
+	await securityPageVerify(server, seedData);
+
+	// ============================================================
+	// 13. web_verify：等待页短码（#598⑧）+ 完成态脚注（#598⑨）
+	// ============================================================
+	await waitCodeVerify(server, session);
 
 	server.stop();
 	const passed = H.summary("passkey_enroll");
@@ -742,8 +747,9 @@ async function webVerify(server) {
 	await browser.close();
 }
 
-// web_verify：security.html 确认含「授权新设备」入口
-async function securityPageVerify(server, seedSession) {
+// web_verify：security.html 确认含「授权新设备」入口（#598④ 的自定义输入弹层也在这里验）
+async function securityPageVerify(server, seedData) {
+	const seedSession = seedData.session;
 	let chromium;
 	try {
 		({ chromium } = await import("playwright-core"));
@@ -773,6 +779,14 @@ async function securityPageVerify(server, seedSession) {
 	await page.setViewportSize({ width: 1280, height: 800 });
 	const errs = [];
 	page.on("pageerror", (e) => errs.push(String(e)));
+	const nativeDialogs = [];
+	page.on("dialog", (d) => {
+		nativeDialogs.push(d.type());
+		d.dismiss().then(
+			() => {},
+			() => {},
+		);
+	});
 	await page.goto(server.base + "/security.html", {
 		waitUntil: "load",
 		timeout: 15000,
@@ -792,9 +806,229 @@ async function securityPageVerify(server, seedSession) {
 		`body 未含跨设备入口文案`,
 	);
 
+	{
+		await page.locator('.page-actions button[onclick="addPasskey()"]').click();
+		const dlg = page.locator("#anotify-input-dialog");
+		await dlg.waitFor({ state: "visible", timeout: 5000 });
+		const info = await page.evaluate(() => {
+			const i = document.getElementById("anotify-input-field");
+			return { value: i ? i.value : null, type: i ? i.type : null };
+		});
+		H.check(
+			"#598④ 添加 Passkey 走自定义弹层且默认名非空",
+			!!info.value,
+			JSON.stringify(info),
+		);
+		H.eq("#598④ 没有原生 prompt（addPasskey）", nativeDialogs.length, 0);
+		await dlg.locator("[data-dialog-cancel]").click();
+		await page.waitForFunction(
+			() =>
+				document
+					.getElementById("anotify-input-dialog")
+					?.classList.contains("hidden"),
+			null,
+			{ timeout: 5000 },
+		);
+		const left = await page.evaluate(
+			() => document.getElementById("anotify-input-field").value,
+		);
+		H.eq("#598④ 弹层结算后输入框不留值", left, "");
+	}
+
+	{
+		const { DatabaseSync } = await import("node:sqlite");
+		const db = new DatabaseSync(server.dbPath);
+		try {
+			db.prepare(
+				`INSERT INTO passkeys (id, user_id, public_key, sign_count, name, transports, backup_eligible, created_at)
+				 VALUES (?, ?, ?, 0, ?, '[]', 0, ?)`,
+			).run("pk_e2e_rename", seedData.uid, new Uint8Array([0]), "E2E 旧名字", Math.floor(Date.now() / 1000));
+		} finally {
+			db.close();
+		}
+		await page.reload({ waitUntil: "load", timeout: 15000 });
+		await H.waitForAppReady(page, "workspace");
+		await page.getByRole("button", { name: /重命名|Rename/ }).first().click();
+		const dlg = page.locator("#anotify-input-dialog");
+		await dlg.waitFor({ state: "visible", timeout: 5000 });
+		H.eq(
+			"#598④ 重命名弹层预填现名",
+			await page.locator("#anotify-input-field").inputValue(),
+			"E2E 旧名字",
+		);
+		await page.locator("#anotify-input-field").fill("E2E 新名字");
+		await dlg.locator("[data-dialog-ok]").click();
+		await page.waitForFunction(
+			() => document.body.innerText.includes("E2E 新名字"),
+			null,
+			{ timeout: 8000 },
+		);
+		const db2 = new DatabaseSync(server.dbPath);
+		let stored = null;
+		try {
+			stored = db2.prepare("SELECT name FROM passkeys WHERE id = ?").get("pk_e2e_rename")?.name ?? null;
+		} finally {
+			db2.close();
+		}
+		H.eq("#598④ 重命名真的落库（PATCH 200）", stored, "E2E 新名字");
+		H.eq("#598④ 没有原生 prompt（renamePasskey）", nativeDialogs.length, 0);
+		H.check(
+			"#598④ security.html 无 JS pageerror",
+			errs.length === 0,
+			errs[0]?.slice(0, 120),
+		);
+		const db3 = new DatabaseSync(server.dbPath);
+		try {
+			db3.prepare("DELETE FROM passkeys WHERE id = ?").run("pk_e2e_rename");
+		} finally {
+			db3.close();
+		}
+	}
+
 	await page.close();
 	await ctx.close();
 	await browser.close();
+}
+
+async function waitCodeVerify(server, session) {
+	let chromium;
+	try {
+		({ chromium } = await import("playwright-core"));
+	} catch {
+		return;
+	}
+	console.log("\n  -- web_verify（等待页短码 #598⑧ / 完成态脚注 #598⑨）--");
+	const XFF = "203.0.113.9";
+	const browser = await chromium.launch({
+		channel: "chrome",
+		headless: true,
+		args: ["--no-sandbox", "--disable-dev-shm-usage"],
+	});
+	try {
+		{
+			const s = await createEnrollSession(server, session, "wait-code-refresh");
+			const knocked = await H.req(
+				server.base,
+				`/v1/passkey-enroll/sessions/${s.json.sessionId}/request`,
+				{
+					method: "POST",
+					body: { deviceHint: "Chrome · macOS" },
+					headers: { "X-Forwarded-For": XFF },
+				},
+			);
+			H.eq("#598⑧ 刷新用例：敲门 200", knocked.status, 200);
+
+			const ctx = await browser.newContext();
+			await H.mockExternalCdn(ctx);
+			await ctx.setExtraHTTPHeaders({ "X-Forwarded-For": XFF });
+			const page = await ctx.newPage();
+			const errs = [];
+			page.on("pageerror", (e) => errs.push(String(e)));
+			await page.goto(
+				server.base +
+					"/passkey-enroll.html?s=" +
+					encodeURIComponent(s.json.sessionId),
+				{ waitUntil: "load", timeout: 15000 },
+			);
+			await H.waitForAppReady(page, "login");
+			await page.waitForSelector("#state-confirm-wait:not(.hidden)", {
+				timeout: 8000,
+			});
+			H.check(
+				"#598⑧ 无码时整行隐藏",
+				(await page.locator("#wait-code-row").isVisible()) === false,
+				"#wait-code-row 在无码时仍然可见",
+			);
+			H.check(
+				"#598⑧ 刷新路径无 JS pageerror",
+				errs.length === 0,
+				errs[0]?.slice(0, 120),
+			);
+			await page.close();
+			await ctx.close();
+		}
+
+		{
+			const s = await createEnrollSession(server, session, "wait-code-live");
+			const ctx = await browser.newContext();
+			await H.mockExternalCdn(ctx);
+			await ctx.setExtraHTTPHeaders({ "X-Forwarded-For": XFF });
+			await ctx.addInitScript(() => {
+				const fake = async () => ({
+					id: "ZmFrZS1jcmVk",
+					rawId: new Uint8Array([1, 2, 3]).buffer,
+					type: "public-key",
+					response: {
+						clientDataJSON: new Uint8Array([1]).buffer,
+						attestationObject: new Uint8Array([2]).buffer,
+					},
+					getClientExtensionResults: () => ({}),
+				});
+				Object.defineProperty(navigator.credentials, "create", {
+					configurable: true,
+					value: fake,
+				});
+			});
+			const page = await ctx.newPage();
+			await page.route(
+				"**/v1/passkey-enroll/sessions/*/complete*",
+				(route) =>
+					route.fulfill({
+						status: 200,
+						contentType: "application/json",
+						body: JSON.stringify({ ok: true }),
+					}),
+			);
+			const errs = [];
+			page.on("pageerror", (e) => errs.push(String(e)));
+			await page.goto(
+				server.base +
+					"/passkey-enroll.html?s=" +
+					encodeURIComponent(s.json.sessionId),
+				{ waitUntil: "load", timeout: 15000 },
+			);
+			await H.waitForAppReady(page, "login");
+			await page.waitForSelector("#state-overview:not(.hidden)", {
+				timeout: 8000,
+			});
+			await page.click("#overview-continue");
+			await page.waitForSelector("#state-confirm-wait:not(.hidden)", {
+				timeout: 8000,
+			});
+			const shown = await page.evaluate(() => ({
+				visible: !document
+					.getElementById("wait-code-row")
+					.classList.contains("hidden"),
+				text: (document.getElementById("wait-code").textContent || "").trim(),
+			}));
+			H.check("#598⑧ 有码时显示本次短码", shown.visible === true, JSON.stringify(shown));
+			H.eq("#598⑧ 短码与建会话时一致", shown.text, s.json.userCode);
+
+			const ap = await approve(server, s.json.sessionId, session);
+			H.eq("#598⑧ 批准 200", ap.status, 200);
+			await page.waitForSelector("#state-success:not(.hidden)", {
+				timeout: 20000,
+			});
+			const trustHidden = await page.evaluate(() => {
+				const n = document.getElementById("trust-note");
+				return !!n && n.classList.contains("hidden");
+			});
+			H.check(
+				"#598⑨ 完成态隐藏「旧设备批准后才会创建凭证」脚注",
+				trustHidden === true,
+				`trust-note hidden=${trustHidden}`,
+			);
+			H.check(
+				"#598⑧/⑨ 等待页无 JS pageerror",
+				errs.length === 0,
+				errs[0]?.slice(0, 120),
+			);
+			await page.close();
+			await ctx.close();
+		}
+	} finally {
+		await browser.close();
+	}
 }
 
 main().catch((e) => {

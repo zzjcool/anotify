@@ -718,6 +718,8 @@ security:
     stepup_continue: 'Continuar'
     stepup_no_passkey: 'Este navegador no admite Passkey, así que no se puede verificar tu identidad otra vez. Configura antes una contraseña.'
     stepup_failed: 'No se pudo verificar tu identidad: {msg}'
+    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey). Una cuenta sin ninguna de las dos no puede regenerar: si se agotan los códigos ya no podrás entrar, así que configura antes una contraseña.'
+    stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que los códigos no se pueden regenerar. Inicia sesión con un código de recuperación y configura una contraseña; si se agotan, quedarás fuera.'
     toast_regen: Nuevos códigos generados — guárdalos ahora
     toast_regen_failed: No se pudo generar. Inténtalo de nuevo.
     toast_status_failed: No se pudo cargar el estado de los códigos

@@ -600,7 +600,12 @@ async function webVerify(server, seedSession) {
 		);
 		H.check(
 			"#598⑥ 设备卡显示发起时间",
-			origin && /\d{1,2}:\d{2}|\d/.test(origin.text),
+			(() => {
+				const m = origin && origin.text.match(/(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})/);
+				if (!m) return false;
+				const at = new Date(`${m[1]}T${m[2]}`).getTime();
+				return Number.isFinite(at) && Math.abs(Date.now() - at) < 120e3;
+			})(),
 			JSON.stringify(origin),
 		);
 		// 移动视口也无溢出
@@ -680,11 +685,13 @@ async function webVerify(server, seedSession) {
 async function scriptE2E(server, seedSession) {
 	console.log("\n  -- 脚本端到端（AC-21/23/26/27）--");
 	const home = H.mkdtempTmp("anotify-script-");
+	const LONG_DEVICE_NAME = "测试主机".repeat(20);
 	try {
 		// 驱动脚本 → 从 stdout grep 短码 → 用 seed session 查 by-code 拿 sid → approve
 		const scriptPath = path.join(H.ROOT_DIR, "web/agent-login.sh");
 		const env = Object.assign({}, process.env, {
 			ANOTIFY_BASE_URL: server.base,
+			ANOTIFY_DEVICE_NAME: LONG_DEVICE_NAME,
 			SSH_TTY: "/dev/pts/0", // 强制无浏览器路径
 			SSH_CONNECTION: "fake", // 双重保证
 			HOME: home,
@@ -718,6 +725,18 @@ async function scriptE2E(server, seedSession) {
 				H.bad(`AC 脚本端到端 by-code lookup 失败: ${lookup.status}`, lookup.json && lookup.json.error);
 			} else {
 				const sid = lookup.json.sessionId;
+				const storedName = lookup.json.deviceName || "";
+				const storedBytes = Buffer.byteLength(storedName, "utf8");
+				H.check(
+					"#598⑥ 脚本设备名按字节截断 ≤64",
+					storedBytes > 0 && storedBytes <= 64,
+					`bytes=${storedBytes} name=${storedName}`,
+				);
+				H.check(
+					"#598⑥ 截断后仍是合法 UTF-8 前缀（不留半个字符）",
+					LONG_DEVICE_NAME.startsWith(storedName) && !storedName.includes("\uFFFD"),
+					`name=${storedName}`,
+				);
 				const ap = await approve(server, seedSession, sid, ["notify:send"]);
 				H.eq("AC 脚本端到端 approve → 200", ap.status, 200);
 			}

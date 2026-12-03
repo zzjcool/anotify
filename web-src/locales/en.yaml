@@ -718,6 +718,8 @@ security:
     stepup_continue: 'Continue'
     stepup_no_passkey: 'This browser has no Passkey support, so identity can''t be verified again. Set a password first.'
     stepup_failed: 'Could not verify your identity: {msg}'
+    stepup_requirement: 'Regenerating asks you to verify again (current password or Passkey). An account with neither cannot regenerate — once the codes run out you can never sign in again, so set a password first.'
+    stepup_no_credential: 'This account has no password and no Passkey, so the codes cannot be regenerated. Sign in with an existing recovery code and set a password, or you will be locked out when the codes run out.'
     toast_regen: New recovery codes generated — save them now
     toast_regen_failed: Generation failed. Please try again.
     toast_status_failed: Could not load recovery-code status

@@ -22,7 +22,7 @@ const (
 	userCodeLen      = 8                // 短码长度
 	userCodeCharset  = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 	secretRandomLen  = 32 // secret 原始字节数
-	deviceNameMaxLen = 64 // 设备名最大长度
+	deviceNameMaxLen = 64 // 设备名最大长度（字节；CLI 脚本按字节截断，见 web/agent-login.sh）
 )
 
 // ErrInvalidParam 参数校验错误（建会话/批准时输入不合法）。
@@ -78,15 +78,13 @@ func (m *CliAuthManager) SetCodeGenerator(f func() (string, error)) {
 	m.codeGen = f
 }
 
-// CreateSession 建立一个授权会话。
-// deviceName 非空且 ≤64 字符；scopes 非空且全部合法。
-// 返回的 Secret 仅此一次可见。
-// CreateSession 建一条 awaiting-approval 授权会话。requestIP 可选：调用方有真实连接来源时
+// CreateSession 建一条 awaiting-approval 授权会话：deviceName 非空且 ≤64 字节（判据是 len()），
+// scopes 非空且全部合法，返回的 Secret 仅此一次可见。requestIP 可选：调用方有真实连接来源时
 // 传 clientIP（#598 授权页要展示「哪台机器发起的」），测试等无连接上下文时省略。
 func (m *CliAuthManager) CreateSession(deviceName string, scopes []string, requestIP ...string) (*CreatedCliAuthSession, error) {
 	deviceName = strings.TrimSpace(deviceName)
 	if deviceName == "" || len(deviceName) > deviceNameMaxLen {
-		return nil, fmt.Errorf("%w: deviceName 必须非空且不超过 %d 字符", ErrInvalidParam, deviceNameMaxLen)
+		return nil, fmt.Errorf("%w: deviceName 必须非空且不超过 %d 字节", ErrInvalidParam, deviceNameMaxLen)
 	}
 	if err := validateScopes(scopes); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidParam, err.Error())

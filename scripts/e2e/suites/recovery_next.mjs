@@ -18,7 +18,7 @@ const SUITE = "recovery_next";
 let server, browser;
 
 // #598⑤：重签恢复码要先验身份 —— 播种了密码，这里带上当前密码。
-const REAUTH_PASSWORD = "e2e-pass-...";
+const REAUTH_PASSWORD = "test-only-not-secret";
 
 // #598⑤：重签恢复码要先验一次身份 —— 播了密码的账户在输入弹层里填当前密码。
 async function passPasswordStepUp(page, password) {
@@ -340,6 +340,48 @@ async function main() {
 			/请立即保存/.test(ok.toast),
 			ok.toast,
 		);
+
+		{
+			const nativeDialogs = [];
+			page.on("dialog", (d) => {
+				nativeDialogs.push(d.type());
+				d.dismiss().then(
+					() => {},
+					() => {},
+				);
+			});
+			const code = await page.evaluate(() => {
+				Object.defineProperty(navigator, "clipboard", {
+					configurable: true,
+					value: { writeText: () => Promise.reject(new Error("denied")) },
+				});
+				const text = document.querySelector("#recovery-codes code").textContent;
+				document.querySelector("#recovery-codes button").click();
+				return text;
+			});
+			await page.waitForFunction(
+				() => {
+					const d = document.getElementById("anotify-input-dialog");
+					return !!d && !d.classList.contains("hidden");
+				},
+				null,
+				{ timeout: 5000 },
+			);
+			const fallback = await page.evaluate(() => ({
+				value: document.getElementById("anotify-input-field").value,
+				allSelected:
+					document.getElementById("anotify-input-field").selectionStart === 0 &&
+					document.getElementById("anotify-input-field").selectionEnd ===
+						document.getElementById("anotify-input-field").value.length,
+			}));
+			H.eq("#598④ 剪贴板兜底把码放进自定义弹层", fallback.value, code);
+			H.check(
+				"#598④ 兜底文本已全选（直接 Ctrl/Cmd+C）",
+				fallback.allSelected === true,
+				JSON.stringify(fallback),
+			);
+			H.eq("#598④ 剪贴板兜底没有原生 prompt", nativeDialogs.length, 0);
+		}
 		await page.close();
 		await ctx.close();
 	}

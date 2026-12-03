@@ -1,8 +1,7 @@
 #!/bin/sh
 # anotify · CLI 设备授权登录脚本
 #
-# 用途：在本机为 Agent/插件申请一个 Anotify 上报凭证（API Key），全程
-#       Key 明文不打印到终端、不进入对话上下文。
+# 用途：为 Agent/插件申请 Anotify 上报凭证（API Key）；明文不打印、不进对话上下文。
 #
 # 用法：
 #   ANOTIFY_BASE_URL=https://push.example.com sh web/agent-login.sh
@@ -26,8 +25,7 @@ set -eu
 # 工具函数
 # ----------------------------------------------------------------------------
 
-# json_str 从 JSON 文本里提取 "key":"value" 的 value（首处匹配）。
-# 仅用于本脚本已知的简单扁平响应体（apiKey/server/deviceName 等不含双引号的值）。
+# json_str 从 JSON 文本里提取 "key":"value" 的 value（首处匹配；只用于本脚本已知的扁平响应体）。
 json_str() {
 	_key="$1"
 	printf '%s' "$2" \
@@ -41,6 +39,22 @@ json_num() {
 	printf '%s' "$2" \
 		| sed -n 's/.*"'"$_key"'"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
 		| head -n1
+}
+
+# truncate_utf8 BYTES TEXT：按**字节**截断且不留下半个 UTF-8 字符 —— cut -c 按字符截，多字节
+# 主机名 >64 字节仍 400（#598⑥ review）；iconv -c 丢残字节但仍以 1 退出，set -e 下会静默终止脚本。
+truncate_utf8() {
+	_limit="$1"
+	_text="$2"
+	if [ "$(printf '%s' "$_text" | wc -c | tr -d ' ')" -le "$_limit" ]; then
+		printf '%s' "$_text"
+		return 0
+	fi
+	if command -v iconv >/dev/null 2>&1; then
+		printf '%s' "$_text" | head -c "$_limit" | iconv -f UTF-8 -t UTF-8 -c 2>/dev/null || :
+		return 0
+	fi
+	printf '%s' "$_text" | head -c "$_limit"
 }
 
 die() {
@@ -66,8 +80,7 @@ cred_file() {
 }
 
 # detect_device_name 按可靠程度依次尝试，最后兑成「<OS> · <user>」。
-# 只靠 hostname 的话，精减容器 / 部分 Linux 发行版上没有这个命令，授权页就只剩「unknown」，
-# 用户没法判断是不是自己的终端（#598⑥）。localhost 这类同值也没信息量，一并跳过。
+# 精减容器常没有 hostname 命令（授权页只剩「unknown」），localhost 这类同值也没信息量（#598⑥）。
 detect_device_name() {
 	for _candidate in \
 		"$(hostname 2>/dev/null)" \
@@ -102,8 +115,8 @@ fi
 BASE="${BASE%/}"
 
 DEVICE_NAME="${ANOTIFY_DEVICE_NAME:-$(detect_device_name)}"
-# 服务端上限 64 字符（deviceNameMaxLen）；超了建会话直接 400，这里先截断。
-DEVICE_NAME="$(printf '%s' "$DEVICE_NAME" | cut -c1-64)"
+# 服务端上限 64 字节（deviceNameMaxLen）；超了建会话直接 400，这里先按字节安全截断。
+DEVICE_NAME="$(truncate_utf8 64 "$DEVICE_NAME")"
 
 CRED="$(cred_file)"
 

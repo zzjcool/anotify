@@ -51,7 +51,7 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 		t.Fatalf("create session: %v", err)
 	}
 	// #598⑤：重签要先验身份 —— 有密码的账户给当前密码。
-	const reauthPassword = "reauth-pass-1"
+	const reauthPassword = "test-only-not-secret"
 	if _, err := svc.SetPassword(uid, "", reauthPassword); err != nil {
 		t.Fatalf("set password: %v", err)
 	}
@@ -266,6 +266,22 @@ func TestRecovery_HTTP_LoginDisabledAccount(t *testing.T) {
 	msg, _ := decodeBody(t, rr)["error"].(string)
 	if msg != "账户已被禁用，请联系管理员" {
 		t.Fatalf("文案 = %q，期望固定的「账户已被禁用，请联系管理员」", msg)
+	}
+}
+
+// TestRecoveryRegenerate_StepUpPasswordRateLimited 重签前的当前密码复核会跑 argon2：
+// 盗来的会话不能靠它无限猜密码（#598⑤，口径与 passwordLogin 一致）。
+func TestRecoveryRegenerate_StepUpPasswordRateLimited(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	for i := 0; i < rlStepUpPasswordUserPerMin; i++ {
+		rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": "wrong-password"}, true)
+		if rr.Code != 403 {
+			t.Fatalf("第 %d 次猜测应 403, got %d %s", i+1, rr.Code, rr.Body.String())
+		}
+	}
+	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": env.password}, true)
+	if rr.Code != 429 {
+		t.Fatalf("额度用尽后即使密码正确也应 429, got %d %s", rr.Code, rr.Body.String())
 	}
 }
 

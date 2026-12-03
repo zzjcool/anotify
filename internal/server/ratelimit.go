@@ -32,6 +32,9 @@ const (
 	// 灌号”与“argon2 计算洪泛”——两条都是 IP 维能盖住、username 维盖不住的。
 	rlPasswordRegisterPerMin = 10 // 10/min/IP
 
+	rlStepUpPasswordIPPerMin   = 10
+	rlStepUpPasswordUserPerMin = 10
+
 	rlRegistrationStatusPerMin     = 120 // 120/min/IP
 	rlWebAuthnRegisterPerMin       = 10  // 10/min/IP
 	rlWebAuthnRegisterPerIPPerHour = 60  // 60/hour/IP
@@ -55,6 +58,9 @@ type rateLimiters struct {
 	passwordLoginIP   *fixedWindow
 	passwordLoginUser *fixedWindow
 	passwordRegister  *fixedWindow
+
+	stepUpPasswordIP   *fixedWindow
+	stepUpPasswordUser *fixedWindow
 
 	registrationStatusIP *fixedWindow
 
@@ -86,6 +92,9 @@ func newRateLimiters(cfg Config) *rateLimiters {
 		passwordLoginIP:   newFixedWindow(rlPasswordLoginIPPerMin, time.Minute),
 		passwordLoginUser: newFixedWindow(rlPasswordLoginUserPerMin, time.Minute),
 		passwordRegister:  newFixedWindow(rlPasswordRegisterPerMin, time.Minute),
+
+		stepUpPasswordIP:   newFixedWindow(rlStepUpPasswordIPPerMin, time.Minute),
+		stepUpPasswordUser: newFixedWindow(rlStepUpPasswordUserPerMin, time.Minute),
 
 		registrationStatusIP: newFixedWindow(rlRegistrationStatusPerMin, time.Minute),
 

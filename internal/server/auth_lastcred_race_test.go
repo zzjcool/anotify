@@ -212,7 +212,7 @@ func recoveryPrefix(code string) string {
 func TestRecoveryRegenerate_DoubleClickLeavesOneBatch(t *testing.T) {
 	for round := 0; round < 5; round++ {
 		e := newLastCredEnv(t)
-		e.enablePassword(t, "reauth-pass-1")
+		e.enablePassword(t, "test-only-not-secret")
 		var (
 			wg      sync.WaitGroup
 			start   = make(chan struct{})

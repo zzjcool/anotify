@@ -843,6 +843,9 @@
           {{t "security.recovery.status_loading"}}
         </p>
       </div>
+      <p class="field-hint">
+        {{t "security.recovery.stepup_requirement"}}
+      </p>
     </section>
   </div>
 </div>
@@ -1591,8 +1594,8 @@
       confirmLabel: t("security.prompt.rename_save", "保存"),
     });
     if (raw === null) return;
-    const name = raw.trim();
-    if (!name || name === p.name) return;
+    const newName = raw.trim();
+    if (!newName || newName === p.name) return;
     try {
       const res = await fetch(
         API + "/auth/passkeys/" + encodeURIComponent(p.id),
@@ -1665,7 +1668,7 @@
   }
 
   async function addPasskey() {
-      if (!window.PublicKeyCredential || !navigator.credentials?.create) {
+    if (!window.PublicKeyCredential || !navigator.credentials?.create) {
       Anotify.errorBar(
         t(
           "uxaudit.security.alert_no_webauthn",
@@ -2050,7 +2053,13 @@
         credentials: "same-origin",
         body: "{}",
       });
-      if (!optRes.ok) throw new Error(await Anotify.errorMessage(optRes));
+      if (!optRes.ok) {
+        if (optRes.status === 400) {
+          toast(t("security.recovery.stepup_no_credential", ""), true);
+          return null;
+        }
+        throw new Error(await Anotify.errorMessage(optRes));
+      }
       const opts = await optRes.json();
       const publicKey = opts.publicKey || opts;
       publicKey.challenge = b64urlToBuf(publicKey.challenge);

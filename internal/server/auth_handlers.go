@@ -915,11 +915,29 @@ func (h *authHandler) recoveryRegenerate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if st.HasPassword {
+		if rateLimited(w, h.rl.stepUpPasswordIP, clientIP(r)) {
+			return
+		}
+		if rateLimited(w, h.rl.stepUpPasswordUser, uid) {
+			return
+		}
 		if err := h.svc.VerifyPasswordForStepUp(uid, req.CurrentPassword); err != nil {
+			slog.Warn("recovery regenerate step-up rejected",
+				"event", "auth.recovery.regenerate.stepup_rejected",
+				"method", "password",
+				"user_id", uid,
+				"ip", clientIP(r),
+			)
 			writeErr(w, 403, auth.UserMessage(err))
 			return
 		}
 	} else if err := h.svc.ConsumeStepUp(uid, req.StepUpToken); err != nil {
+		slog.Warn("recovery regenerate step-up rejected",
+			"event", "auth.recovery.regenerate.stepup_rejected",
+			"method", "passkey",
+			"user_id", uid,
+			"ip", clientIP(r),
+		)
 		writeErr(w, 403, auth.UserMessage(auth.ErrStepUpRequired))
 		return
 	}
@@ -931,6 +949,11 @@ func (h *authHandler) recoveryRegenerate(w http.ResponseWriter, r *http.Request)
 	if codes == nil {
 		codes = []string{}
 	}
+	slog.Info("recovery codes regenerated",
+		"event", "auth.recovery.regenerated",
+		"user_id", uid,
+		"count", len(codes),
+	)
 	writeJSON(w, 200, map[string]any{"ok": true, "recoveryCodes": codes})
 }
 
@@ -970,6 +993,11 @@ func (h *authHandler) stepUpAssertion(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := h.svc.FinishStepUpAssertion(uid, r)
 	if err != nil {
+		slog.Warn("stepup assertion rejected",
+			"event", "auth.stepup.assertion_rejected",
+			"user_id", uid,
+			"ip", clientIP(r),
+		)
 		writeErr(w, 403, auth.UserMessage(err))
 		return
 	}

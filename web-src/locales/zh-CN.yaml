@@ -719,6 +719,8 @@ security:
     stepup_continue: '继续'
     stepup_no_passkey: '当前浏览器不支持 Passkey，无法重新验证身份。请先设置密码。'
     stepup_failed: '身份校验失败：{msg}'
+    stepup_requirement: '重签要先验证一次身份（当前密码或 Passkey）。既没有密码也没有 Passkey 的账户无法重签 —— 恢复码用尽就再也进不来，请先设置密码。'
+    stepup_no_credential: '该账户没有密码也没有 Passkey，无法重签恢复码。请先用现有恢复码登录并设置密码，否则恢复码用尽后将无法登录。'
     toast_regen: 已生成新恢复码，请立即保存
     toast_regen_failed: 生成失败，请重试
     toast_status_failed: 无法加载恢复码状态

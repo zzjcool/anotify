@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 
@@ -30,6 +31,10 @@ const (
 
 // keyRandomLen 是 Key 随机部分的原始字节数。
 const keyRandomLen = 24
+
+// keyNameMaxLen 与 keys.html 输入框的 maxlength 同一口径（unicode 字符数）。
+// 前端只拦自己，脚本直打 POST /v1/keys 仍能建超长名字，所以服务端同判（#598② review）。
+const keyNameMaxLen = 64
 
 // KeyManager 管理 API Key 的签发与校验。
 //
@@ -119,6 +124,9 @@ func validateScopes(scopes []string) error {
 // CreateKey 签发一个 API Key。
 // 返回完整明文 Key（仅此一次，调用方负责一次性展示）与持久化记录（不含明文）。
 func (m *KeyManager) CreateKey(userID, name string, scopes []string) (plaintext string, record *store.APIKey, err error) {
+	if n := utf8.RuneCountInString(name); n > keyNameMaxLen {
+		return "", nil, fmt.Errorf("Key 名称最多 %d 个字符（当前 %d 个）", keyNameMaxLen, n)
+	}
 	if err := validateScopes(scopes); err != nil {
 		return "", nil, err
 	}
