@@ -20,7 +20,7 @@ import (
 func TestUpgradeDirectoryPermissionReportsNeedRoot(t *testing.T) {
 	if os.Getenv("ANODE_PERMISSION_FIXTURE") == "child" {
 		a := &Agent{Upgrade: UpgradeConfig{TargetPath: os.Getenv("ANODE_PERMISSION_TARGET"), ServerURL: os.Getenv("ANODE_PERMISSION_SERVER")}, Restart: func() { t.Fatal("permission failure restarted") }}
-		ack := a.apply(context.Background(), &protocol.UpgradeFrame{Type: protocol.FrameUpgrade, SHA256: strings.Repeat("0", 64)})
+		ack := a.apply(context.Background(), &protocol.UpgradeFrame{Type: protocol.FrameUpgrade, SHA256: strings.Repeat("0", 64)}, func(string, string, string) {})
 		if ack.OK || ack.Error != protocol.UpgradeErrNeedRoot {
 			t.Fatalf("permission denied must be need_root, not not_supported: %+v", ack)
 		}
@@ -93,7 +93,7 @@ func TestUpgradeRejectsNetworkPathAndCrossOriginRedirect(t *testing.T) {
 	for _, path := range []string{"//" + strings.TrimPrefix(foreign.URL, "http://") + "/binary", "/redirect"} {
 		a := &Agent{Upgrade: UpgradeConfig{TargetPath: target, ServerURL: "ws" + strings.TrimPrefix(home.URL, "http")}}
 		sum := sha256.Sum256([]byte("evil"))
-		ack := a.apply(context.Background(), &protocol.UpgradeFrame{Type: protocol.FrameUpgrade, URLPath: path, SHA256: hex.EncodeToString(sum[:])})
+		ack := a.apply(context.Background(), &protocol.UpgradeFrame{Type: protocol.FrameUpgrade, URLPath: path, SHA256: hex.EncodeToString(sum[:])}, func(string, string, string) {})
 		if ack.OK || ack.Error != protocol.UpgradeErrDownloadFailed {
 			t.Fatalf("cross-origin upgrade accepted: %+v", ack)
 		}

@@ -173,10 +173,29 @@ func (f *fakeDrainer) CancelDrain(reason string) {
 	f.mu.Unlock()
 }
 
-func testAgent(t *testing.T, target string) (*Agent, *fakeDrainer, *[]protocol.UpgradeAckFrame, *bool) {
+type upgradeStatuses []protocol.UpgradeStatusFrame
+
+func (u upgradeStatuses) phases() []string {
+	out := []string{}
+	for _, f := range u {
+		if f.Error == "" {
+			out = append(out, f.Phase)
+		}
+	}
+	return out
+}
+
+func (u upgradeStatuses) last() *protocol.UpgradeStatusFrame {
+	if len(u) == 0 {
+		return nil
+	}
+	return &u[len(u)-1]
+}
+
+func testAgent(t *testing.T, target string) (*Agent, *fakeDrainer, *upgradeStatuses, *bool) {
 	t.Helper()
 	drainer := &fakeDrainer{}
-	var acked []protocol.UpgradeAckFrame
+	var acked upgradeStatuses
 	var restarted bool
 	agent := &Agent{
 		Results: testStore(t),
@@ -212,12 +231,13 @@ func TestUpgradeReplacesTargetAndRestarts(t *testing.T) {
 	agent.HandleUpgrade(context.Background(), &protocol.UpgradeFrame{
 		Type: protocol.FrameUpgrade, TargetVersion: "1.5.0", SHA256: sha,
 	}, func(frame any) error {
-		ack := frame.(*protocol.UpgradeAckFrame)
-		*acked = append(*acked, *ack)
+		st := frame.(*protocol.UpgradeStatusFrame)
+		*acked = append(*acked, *st)
 		return nil
 	})
-	if len(*acked) != 1 || !(*acked)[0].OK || (*acked)[0].Version != "1.5.0" || (*acked)[0].Commit != "c2" || (*acked)[0].Error != "" {
-		t.Fatalf("upgrade_ack 不对：%+v", *acked)
+	want := []string{"downloaded", "verified", "drained", "replaced", "restarting"}
+	if got := acked.phases(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("阶段时间线 = %v, want %v（成功不发 upgrade_ack，进度只有 upgrade_status）", got, want)
 	}
 	data, err := os.ReadFile(target)
 	if err != nil || string(data) != string(binary) {
@@ -251,12 +271,15 @@ func TestUpgradeBadSHADoesNotReplaceOrRestart(t *testing.T) {
 		Type: protocol.FrameUpgrade, TargetVersion: "9.9.9",
 		SHA256: strings.Repeat("ab", 32),
 	}, func(frame any) error {
-		ack := frame.(*protocol.UpgradeAckFrame)
-		*acked = append(*acked, *ack)
+		st := frame.(*protocol.UpgradeStatusFrame)
+		*acked = append(*acked, *st)
 		return nil
 	})
-	if len(*acked) != 1 || (*acked)[0].OK || (*acked)[0].Error != protocol.UpgradeErrBadSHA {
-		t.Fatalf("sha 不符必须 bad_sha：%+v", *acked)
+	if len(*acked) != 1 || (*acked)[0].Error != protocol.UpgradeErrBadSHA || (*acked)[0].Phase != protocol.UpgradePhaseDownloaded {
+		t.Fatalf("sha 不符必须停在 downloaded + bad_sha：%+v", *acked)
+	}
+	if (*acked)[0].Message == "" {
+		t.Fatal("失败帧必须带一句人话（控制台直接显示它，不该让人去 ssh 看日志）")
 	}
 	data, _ := os.ReadFile(target)
 	if string(data) != "old" {
@@ -278,11 +301,11 @@ func TestUpgradeRejectsForeignOrigin(t *testing.T) {
 		Type: protocol.FrameUpgrade, TargetVersion: "2",
 		SHA256: strings.Repeat("ab", 32), URLPath: "https://evil.example.com/bin",
 	}, func(frame any) error {
-		ack := frame.(*protocol.UpgradeAckFrame)
-		*acked = append(*acked, *ack)
+		st := frame.(*protocol.UpgradeStatusFrame)
+		*acked = append(*acked, *st)
 		return nil
 	})
-	if len(*acked) != 1 || (*acked)[0].OK || (*acked)[0].Error != protocol.UpgradeErrDownloadFailed {
+	if len(*acked) != 1 || (*acked)[0].Error != protocol.UpgradeErrDownloadFailed {
 		t.Fatalf("跨源下载必须拒绝：%+v", *acked)
 	}
 	if *restarted {

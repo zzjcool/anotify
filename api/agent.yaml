@@ -90,6 +90,7 @@ x-protocol-frames:
   capability.deployed: CapabilityDeployedFrame
   upgrade: UpgradeFrame
   upgrade_ack: UpgradeAckFrame
+  upgrade_status: UpgradeStatusFrame
   logs_request: LogsRequestFrame
   logs_response: LogsResponseFrame
 paths:
@@ -164,7 +165,8 @@ components:
           | `cancel.ack` | 取消回收回执（`processGroupReaped` 才等于槽位真的释放） |
           | `task.emit` | 把本机 `POST /emit` 的请求原样转给中枢（权威判定在中枢） |
           | `capability.deployed` | 人工部署回执（`applied` / `failed`） |
-          | `upgrade_ack` | 升级回执（`need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed`） |
+          | `upgrade_ack` | 旧节点的升级终态回执（`need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed`）；新节点改发 `upgrade_status`，成功由重连的 `hello` 确认（#863） |
+          | `upgrade_status` | 升级阶段进度（`downloaded` → `verified` → `drained` → `replaced` → `restarting`）+ 失败原因；`reconnected` 由中枢按 `hello` 判定，节点不得自称（#863） |
           | `logs_response` | 按 `requestId` 配对的历史日志回包 |
 
           下行（中枢 → 节点）：
@@ -679,6 +681,14 @@ components:
         agentCommit:
           type: string
           description: 节点自报的 agent 提交（空串 = 未知）
+        supervisor:
+          type: string
+          enum: [systemd, none]
+          description: |
+            本机的进程管理器（#863；省略 = 节点没报，**不是** `none`）。
+
+            systemd 从 `INVOCATION_ID` / `NOTIFY_SOCKET` 判断。`none` 表示容器/裸进程：
+            升级只能靠 re-exec 自重启，失败后需要人工重启——控制台据此在升级按钮旁提示。
         facts:
           $ref: '#/components/schemas/NodeFacts'
         capabilities:
@@ -1465,8 +1475,49 @@ components:
           type: string
           description: |
             失败短码（`internal/protocol/ops_frames.go` 的封闭集合；成功时为空串）：
-            `need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed`。
-            未知码落库前会被收敛成空串（原始值只进 WARN 日志）。
+            `need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed` /
+            `restart_failed`。未知码落库前会被收敛成空串（原始值只进 WARN 日志）。
+    UpgradeStatusFrame:
+      type: object
+      description: |
+        **上行** · 节点在升级过程中逐阶段上行的进度事实（#863）。
+
+        为什么不再只用 `upgrade_ack`：ack 只在**结束时**发一次，「下载失败」与「替换成功但
+        re-exec 失败」在控制台上长得一模一样（版本号没变）。逐阶段上行把「走到哪一步停住」
+        变成可观测事实。
+
+        **成功不靠这个帧收尾**：re-exec 成功时旧进程已经消失，最后一步 `reconnected` 只能由
+        新进程的 `hello`（`agentVersion` == 目标版本）证明，中枢据此把升级标成 `ok`。所以旧
+        进程在 `restarting` 之后不再发 `upgrade_ack`。
+
+        失败帧的 `phase` 就是**停在的那一步**（例如 `drained` + `error=drain_unconfirmed`）；
+        阶段只前进不后退。
+      required: [type, phase]
+      properties:
+        type:
+          type: string
+          enum: [upgrade_status]
+        phase:
+          type: string
+          enum: [downloaded, verified, drained, replaced, restarting]
+          description: |
+            阶段（封闭集合）。`reconnected` 不在此列：它是中枢从 `hello` 推导的事实，
+            节点自称它会把「进程没换」伪装成成功。
+        targetVersion:
+          type: string
+          description: 这次升级的目标版本（中枢下行帧里的那个值）
+        fromVersion:
+          type: string
+          description: 替换前节点自报的版本（可选；中枢自己也落着这个事实）
+        error:
+          type: string
+          description: |
+            失败短码（同一封闭集合）：`need_root` / `bad_sha` / `download_failed` /
+            `not_supported` / `drain_unconfirmed` / `restart_failed`。空 = 该阶段成功完成。
+        message:
+          type: string
+          maxLength: 512
+          description: 给人看的一句原因（仅失败时；成功阶段带 message 是协议违例）
     LogsRequestFrame:
       type: object
       description: |

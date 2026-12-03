@@ -29,7 +29,7 @@ func upgradeServer(t *testing.T, binary []byte) *httptest.Server {
 	return srv
 }
 
-func upgradeAgent(t *testing.T, target string, srv *httptest.Server) (*Agent, *fakeDrainer, *[]protocol.UpgradeAckFrame, *bool) {
+func upgradeAgent(t *testing.T, target string, srv *httptest.Server) (*Agent, *fakeDrainer, *upgradeStatuses, *bool) {
 	t.Helper()
 	agent, drainer, acked, restarted := testAgent(t, target)
 	agent.Upgrade.ServerURL = "ws" + strings.TrimPrefix(srv.URL, "http")
@@ -38,11 +38,11 @@ func upgradeAgent(t *testing.T, target string, srv *httptest.Server) (*Agent, *f
 	return agent, drainer, acked, restarted
 }
 
-func upgradeSend(t *testing.T, agent *Agent, acked *[]protocol.UpgradeAckFrame, frame *protocol.UpgradeFrame) {
+func upgradeSend(t *testing.T, agent *Agent, statuses *upgradeStatuses, frame *protocol.UpgradeFrame) {
 	t.Helper()
 	agent.HandleUpgrade(context.Background(), frame, func(f any) error {
-		ack := f.(*protocol.UpgradeAckFrame)
-		*acked = append(*acked, *ack)
+		st := f.(*protocol.UpgradeStatusFrame)
+		*statuses = append(*statuses, *st)
 		return nil
 	})
 }
@@ -68,11 +68,9 @@ func TestUpgradeDrainTimeoutRollsBackServing(t *testing.T) {
 		Type: protocol.FrameUpgrade, TargetVersion: "1.5.0", SHA256: shaOf(upgradableBinary),
 	})
 
-	if len(*acked) != 1 {
-		t.Fatalf("必须回一条 upgrade_ack：%+v", *acked)
-	}
-	if (*acked)[0].OK || (*acked)[0].Error != protocol.UpgradeErrDrainUnconfirmed {
-		t.Fatalf("drain 超时的错误码必须与 download_failed 区分：%+v", (*acked)[0])
+	if last := acked.last(); last == nil || last.Error != protocol.UpgradeErrDrainUnconfirmed ||
+		last.Phase != protocol.UpgradePhaseDrained {
+		t.Fatalf("drain 超时必须停在 drained + drain_unconfirmed（与 download_failed 区分）：%+v", *acked)
 	}
 	if len(drainer.canceled) == 0 {
 		t.Fatal("drain 失败后必须撤销 draining，否则节点「假在线真罢工」（#795）")
@@ -98,7 +96,8 @@ func TestUpgradeUnreapedSlotsRollsBackServing(t *testing.T) {
 		Type: protocol.FrameUpgrade, TargetVersion: "1.5.0", SHA256: shaOf(upgradableBinary),
 	})
 
-	if len(*acked) != 1 || (*acked)[0].OK || (*acked)[0].Error != protocol.UpgradeErrDrainUnconfirmed {
+	if last := acked.last(); last == nil || last.Error != protocol.UpgradeErrDrainUnconfirmed ||
+		last.Phase != protocol.UpgradePhaseDrained {
 		t.Fatalf("未回收槽位时的错误码必须是 drain_unconfirmed：%+v", *acked)
 	}
 	if len(drainer.canceled) == 0 {
@@ -138,8 +137,13 @@ func TestUpgradeVerifiesBinaryBeforeDrain(t *testing.T) {
 				Type: protocol.FrameUpgrade, TargetVersion: "1.5.0", SHA256: sha,
 			})
 
-			if len(*acked) != 1 || (*acked)[0].Error != tc.wantErr {
-				t.Fatalf("ack 错误码 = %+v, want %s", *acked, tc.wantErr)
+			last := acked.last()
+			wantPhase := protocol.UpgradePhaseDownloaded
+			if tc.name == "self-test-fails" {
+				wantPhase = protocol.UpgradePhaseVerified
+			}
+			if last == nil || last.Error != tc.wantErr || last.Phase != wantPhase {
+				t.Fatalf("失败阶段 = %+v, want %s + %s", last, wantPhase, tc.wantErr)
 			}
 			if drainer.called {
 				t.Fatal("下载/校验/自检必须在 drain 之前：失败时节点根本不该进入 draining（#795）")
@@ -154,13 +158,14 @@ func TestUpgradeVerifiesBinaryBeforeDrain(t *testing.T) {
 	}
 }
 
-func TestUpgradeAckFailureResumesServingAfterReplace(t *testing.T) {
+
+func TestUpgradeStatusSendFailureStillRestarts(t *testing.T) {
 	srv := upgradeServer(t, upgradableBinary)
 	target := filepath.Join(t.TempDir(), "anode")
 	if err := os.WriteFile(target, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	agent, drainer, _, restarted := upgradeAgent(t, target, srv)
+	agent, _, _, restarted := upgradeAgent(t, target, srv)
 
 	agent.HandleUpgrade(context.Background(), &protocol.UpgradeFrame{
 		Type: protocol.FrameUpgrade, TargetVersion: "1.5.0", SHA256: shaOf(upgradableBinary),
@@ -169,11 +174,8 @@ func TestUpgradeAckFailureResumesServingAfterReplace(t *testing.T) {
 	if data, err := os.ReadFile(target); err != nil || string(data) != string(upgradableBinary) {
 		t.Fatalf("替换已成功时目标必须已是新二进制：%q err=%v", data, err)
 	}
-	if *restarted {
-		t.Fatal("ack 未送达不能触发重启")
-	}
-	if len(drainer.canceled) == 0 {
-		t.Fatal("替换成功后 ack 发送失败也必须恢复接单，否则又变成永久 draining（#795 review）")
+	if !*restarted {
+		t.Fatal("进度帧发不出去不影响重启：成功由新进程的 hello 确认，不是由帧送达确认")
 	}
 }
 
@@ -190,8 +192,8 @@ func TestUpgradeWithoutRestartHookResumesServing(t *testing.T) {
 		Type: protocol.FrameUpgrade, TargetVersion: "1.5.0", SHA256: shaOf(upgradableBinary),
 	})
 
-	if len(*acked) != 1 || !(*acked)[0].OK {
-		t.Fatalf("替换成功应回 OK ack：%+v", *acked)
+	if got := (*acked).phases(); len(got) == 0 || got[len(got)-1] != protocol.UpgradePhaseReplaced {
+		t.Fatalf("没有重启钩子时时间线停到 replaced（不发 restarting）：%v", got)
 	}
 	if data, err := os.ReadFile(target); err != nil || string(data) != string(upgradableBinary) {
 		t.Fatalf("目标必须已被替换：%q err=%v", data, err)

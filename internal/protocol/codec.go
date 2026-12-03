@@ -90,6 +90,8 @@ func Decode(data []byte) (any, error) {
 		target = &UpgradeFrame{}
 	case FrameUpgradeAck:
 		target = &UpgradeAckFrame{}
+	case FrameUpgradeStatus:
+		target = &UpgradeStatusFrame{}
 	case FrameLogsRequest:
 		target = &LogsRequestFrame{}
 	case FrameLogsResponse:
@@ -130,6 +132,7 @@ var upstreamFrames = []string{
 	FrameTaskResult,
 	FrameCancelAck,
 	FrameUpgradeAck,
+	FrameUpgradeStatus,
 	FrameLogsResponse,
 	FrameCapabilityDeployed,
 	FrameTaskEmit,
