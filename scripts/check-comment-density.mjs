@@ -69,7 +69,7 @@ export const BASELINE = {
 		"internal/decisions": 1,
 		"internal/lease": 13,
 		"internal/logging": 12,
-		"internal/playbook": 902,
+		"internal/playbook": 903,
 		"internal/protocol": 460,
 		"internal/resultspool": 68,
 		"internal/route": 174,
