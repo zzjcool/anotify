@@ -864,6 +864,7 @@
         const api = A.api || (async () => { throw new Error("HTTP 0"); });
         const toast = A.toast || function () {};
         const loadMe = A.loadMe || (async () => null);
+        const t = A.t || function (k, fb) { return fb || k; };
 
         /* ---------- 常量 ---------- */
         const API = "/v1";

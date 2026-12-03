@@ -17,10 +17,30 @@ const RP = "localhost";
 const SUITE = "recovery_next";
 let server, browser;
 
+// #598⑤：重签恢复码要先验身份 —— 播种了密码，这里带上当前密码。
+const REAUTH_PASSWORD = "e2e-pass-...";
+
+// #598⑤：重签恢复码要先验一次身份 —— 播了密码的账户在输入弹层里填当前密码。
+async function passPasswordStepUp(page, password) {
+	const field = page.locator("#anotify-input-dialog #anotify-input-field");
+	await field.waitFor({ state: "visible", timeout: 5000 });
+	await field.fill(password);
+	await page.locator("#anotify-input-dialog [data-dialog-ok]").click();
+	await page.waitForFunction(
+		() =>
+			document
+				.getElementById("anotify-input-dialog")
+				?.classList.contains("hidden"),
+		null,
+		{ timeout: 5000 },
+	);
+}
+
 async function issueCodes(base, session) {
 	const r = await H.req(base, "/v1/auth/recovery/regenerate", {
 		method: "POST",
 		session,
+		body: { currentPassword: REAUTH_PASSWORD },
 	});
 	if (r.status !== 200) {
 		throw new Error(
@@ -59,7 +79,7 @@ async function main() {
 	});
 
 	const username = "rec_next_" + Date.now();
-	const seeded = H.seed(server.dbPath, username);
+	const seeded = H.seed(server.dbPath, username, { password: REAUTH_PASSWORD });
 	const codes = await issueCodes(server.base, seeded.session);
 
 	// ---------- 1. 有 ?next=keys.html → 落到 keys.html ----------
@@ -206,6 +226,7 @@ async function main() {
 		const confirmOk = page.locator("#anotify-dialog [data-dialog-ok]");
 		await confirmOk.waitFor({ state: "visible", timeout: 5000 });
 		await confirmOk.click();
+		await passPasswordStepUp(page, REAUTH_PASSWORD);
 		// 等这次重新生成真的落定：按钮在 finally 里恢复可点，toast 已经出现。
 		// 不直接等「生成失败」文案 —— 那样一旦回归成假码成功路径，就只能看到超时，
 		// 看不到「页面出现了码」这条真正的红。
@@ -287,6 +308,7 @@ async function main() {
 		const confirmOk = page.locator("#anotify-dialog [data-dialog-ok]");
 		await confirmOk.waitFor({ state: "visible", timeout: 5000 });
 		await confirmOk.click();
+		await passPasswordStepUp(page, REAUTH_PASSWORD);
 		await page.waitForFunction(
 			() => document.querySelectorAll("#recovery-codes code").length === 8,
 			null,

@@ -48,6 +48,9 @@ func main() {
 	username := flag.String("username", "demo", "用户名")
 	admin := flag.Bool("admin", false, "设为超管角色")
 	autoLoginFile := flag.String("autologin-file", "", "写一个自动登录页到指定路径（开发用；空=不写）")
+	// #598⑤：重签恢复码要先验一次身份。E2E 走不了 WebAuthn，所以播种一个密码，
+	// 用它当「当前密码」那一半（打印 PASSWORD= 由 harness 取）。
+	password := flag.String("password", "", "同时设置密码登录的口令（空=不设密码）")
 	demo := flag.Bool("demo", false, "播种 v4 示例资源并用真实 HTTP 投递事件（需要 -demo-url 的服务器在跑；幂等）")
 	demoURL := flag.String("demo-url", "http://localhost:8080", "-demo 要连的服务器地址（事件走 HTTP、节点走 WS，都靠它）")
 	demoFollow := flag.Int("demo-follow-sec", 25, "-demo 有候选节点时等任务进终态的上限秒数")
@@ -101,6 +104,21 @@ func main() {
 	sess, err := sm.Create(uid, "devseed · CLI")
 	if err != nil {
 		log.Fatal(err)
+	}
+
+	if *password != "" {
+		svc, err := auth.NewService(db, auth.Config{
+			RPDisplayName: "Anotify DevSeed",
+			RPID:          "localhost",
+			RPOrigins:     []string{"http://localhost"},
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		if _, err := svc.SetPassword(uid, "", *password); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("PASSWORD=%s\n", *password)
 	}
 
 	fmt.Printf("UID=%s\n", uid)

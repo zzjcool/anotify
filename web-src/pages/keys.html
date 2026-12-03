@@ -1198,17 +1198,14 @@
           if (e.target === MODAL_EL) requestClose();
         });
 
-      // Esc 关闭
-      document.addEventListener("keydown", (e) => {
-        if (e.key !== "Escape") return;
-        const modal = modalEl();
-        if (!modal || modal.classList.contains("hidden")) return;
-        /* 二次确认弹层叠在上面时，Esc 归它（等于「取消」），不要再开一个确认层。 */
-        const dialog = document.getElementById("anotify-dialog");
-        if (dialog && !dialog.classList.contains("hidden")) return;
-        e.preventDefault();
-        requestClose();
-      });
+      /* Esc：不接受 openModal 的默认关闭（那会直接关掉第 2 步），走 requestClose。
+         openModal 在 capture 阶段派发 modal:dismiss，preventDefault 就是「我自己收尾」，
+         否则 #create-modal 会先进入 is-closing、确认框还没答完它就已经 hidden 了。 */
+      if (MODAL_EL)
+        MODAL_EL.addEventListener("modal:dismiss", (e) => {
+          e.preventDefault();
+          requestClose();
+        });
 
       bind("new-key-name", "input", () => {
         const errEl = document.getElementById("create-error");
