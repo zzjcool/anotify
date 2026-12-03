@@ -1325,7 +1325,7 @@
 						created && created.metadata && created.metadata.name
 							? String(created.metadata.name)
 							: slug;
-					toast(t("scope.new_ns_created", "已创建命名空间 {name}").replace("{name}", name));
+					markNamespaceCreated(name);
 					finish(name);
 				} catch (e) {
 					failText.hidden = false;
@@ -1466,6 +1466,15 @@
 		if (!pageMain) {
 			console.error('[partials] 需要 <div id="page-main"> 包裹主内容');
 			return;
+		}
+		const justCreated = takeNamespaceCreated();
+		if (justCreated) {
+			toast(
+				t("scope.new_ns_created", "已创建命名空间 {name}").replace(
+					"{name}",
+					justCreated,
+				),
+			);
 		}
 
 		/* ----- 折叠态（桌面：图标轨 ↔ 展开） -----
@@ -2343,6 +2352,23 @@
 			return note && typeof note.to === "string" && note.to ? note : null;
 		} catch (e) {
 			return null;
+		}
+	}
+
+	const NS_CREATED_KEY = "anotify.ns.created";
+	function markNamespaceCreated(name) {
+		try {
+			sessionStorage.setItem(NS_CREATED_KEY, String(name));
+		} catch (e) { /* 隐私模式：少一条提示，不影响已经建出来的命名空间 */ }
+	}
+	function takeNamespaceCreated() {
+		try {
+			const name = sessionStorage.getItem(NS_CREATED_KEY);
+			if (!name) return "";
+			sessionStorage.removeItem(NS_CREATED_KEY);
+			return name;
+		} catch (e) {
+			return "";
 		}
 	}
 

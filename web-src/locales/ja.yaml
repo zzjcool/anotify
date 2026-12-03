@@ -2799,6 +2799,7 @@ namespace:
     count_nodes: "ノード"
     count_sources: "ソース"
     count_tasks: "タスク"
+    count_tasks_hint: "タスク一覧はノード詳細にあります（先にノードを選択）"
     effective: "あるノードの有効変数"
     node: "ノード"
     effective_hint: 'ローカル > ノード > ネームスペースの順に、変数ごとに解決します。各値の出所はサーバーが示します。'
@@ -2810,7 +2811,9 @@ namespace:
     node_online_draining: "オンライン（ドレイン中）"
     node_status_applied: "設定は反映済み"
     node_status_applying: "設定を反映中…"
+    node_status_pending: "まだ反映されていません"
     revisions: "設定リビジョン {config} · 反映済み {effect}"
+    revisions_pending: "設定リビジョン {config} · まだ反映されていません"
     advanced: "上級：ドキュメントとして編集"
     effective_source_hint: '各値の出所はサーバーが示します：ローカルスナップショット > ノード既定 > ネームスペース既定。ここで設定する既定値に「能力ごと」の層はなく、その層はノード側の limits にだけあります。'
     vars_table_title: "既定の変数"

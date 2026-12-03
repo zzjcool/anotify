@@ -2799,6 +2799,7 @@ namespace:
     count_nodes: "Nodos"
     count_sources: "Fuentes"
     count_tasks: "Tareas"
+    count_tasks_hint: "Las tareas se listan en el detalle del nodo (elige un nodo primero)"
     effective: "Vars efectivas en un nodo"
     node: "Nodo"
     effective_hint: 'Local > nodo > espacio de nombres, resuelto variable por variable; el servidor indica de dónde viene cada valor.'
@@ -2810,7 +2811,9 @@ namespace:
     node_online_draining: "En línea (drenando)"
     node_status_applied: "configuración aplicada"
     node_status_applying: "aplicando configuración…"
+    node_status_pending: "aún no está en vigor"
     revisions: "Revisión de configuración {config} · en vigor {effect}"
+    revisions_pending: "Revisión de configuración {config} · aún no está en vigor"
     advanced: "Avanzado: editar como documento"
     effective_source_hint: 'El servidor marca el origen de cada valor: instantánea local > valor por defecto del nodo > valor por defecto del espacio de nombres. Estos valores no tienen una capa por capacidad; esa capa solo existe en los limits del nodo.'
     vars_table_title: "Vars por defecto"

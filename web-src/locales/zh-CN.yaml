@@ -2800,6 +2800,7 @@ namespace:
     count_nodes: "节点"
     count_sources: "源"
     count_tasks: "任务"
+    count_tasks_hint: "任务列表在节点详情里（先选一台节点）"
     effective: "某台节点的有效变量"
     node: "节点"
     effective_hint: '本机 > 节点 > 命名空间，逐个变量解析；每个变量的来源由服务端给出。'
@@ -2811,7 +2812,9 @@ namespace:
     node_online_draining: "在线（排空）"
     node_status_applied: "配置已生效"
     node_status_applying: "配置生效中…"
+    node_status_pending: "尚未生效"
     revisions: "配置版本 {config} · 已生效 {effect}"
+    revisions_pending: "配置版本 {config} · 尚未生效"
     advanced: "高级：以文档方式编辑"
     effective_source_hint: '来源由服务端逐个变量标注：本机快照 > 节点默认 > 命名空间默认。这里配的默认值没有「能力级」这一层，那一层只在节点侧的 limits 里。'
     vars_table_title: "默认变量"

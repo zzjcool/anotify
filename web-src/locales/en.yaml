@@ -2799,6 +2799,7 @@ namespace:
     count_nodes: "Nodes"
     count_sources: "Sources"
     count_tasks: "Tasks"
+    count_tasks_hint: "Tasks are listed on a node's detail page (pick a node first)"
     effective: "Effective vars on one node"
     node: "Node"
     effective_hint: 'Local > node > namespace, resolved one variable at a time; the server reports where each value comes from.'
@@ -2810,7 +2811,9 @@ namespace:
     node_online_draining: "Online (draining)"
     node_status_applied: "config in effect"
     node_status_applying: "applying config…"
+    node_status_pending: "not in effect yet"
     revisions: "Config revision {config} · in effect {effect}"
+    revisions_pending: "Config revision {config} · not in effect yet"
     advanced: "Advanced: edit as document"
     effective_source_hint: 'The server labels where each value comes from: local snapshot > node default > namespace default. These defaults have no per-capability layer; that layer exists only in the node''s limits.'
     vars_table_title: "Default variables"

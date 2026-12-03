@@ -21,7 +21,6 @@
   .devf[open] > summary::before { content: "▾"; }
   .devf > summary:hover { color: var(--text); }
   .devf-body { display: grid; gap: 10px; padding: 0 12px 12px; min-width: 0; }
-  /* "逐节点"表：点击行 = 选中那台节点（表格与 select 是同一个选中态的两个入口）。 */
   .nst-row { cursor: pointer; }
   .nst-row:hover { background: var(--surface-2); }
   .nst-row[aria-selected="true"] { background: var(--surface-2); }
@@ -32,6 +31,8 @@
   .ns-count { display: inline-flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 12px; text-decoration: none; }
   .ns-count b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
   .ns-count:hover { color: var(--text); }
+  .ns-count.is-static { cursor: default; }
+  .ns-count.is-static:hover { color: var(--muted); }
   .ns-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .ns-scope .select { max-width: 240px; }
   .ns-adv { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); min-width: 0; }
@@ -411,13 +412,21 @@
     link.append(make('span', null, t(key)), make('b', null, value == null || value === '' ? unk() : String(value)));
     return link;
   }
+  /* tasks 没有可跳的列表页（任务在节点详情），计数只给数字与去向说明（#631 review）。 */
+  function countStat(id, key, value, hint) {
+    const el = make('span', 'ns-count is-static');
+    el.id = id;
+    if (hint) el.title = hint;
+    el.append(make('span', null, t(key)), make('b', null, value == null || value === '' ? unk() : String(value)));
+    return el;
+  }
   function renderCounts(resource) {
     const status = resource?.status || {}, counts = status.counts || {};
     $('ns-counts').replaceChildren(
       countLink('link-caps', 'count_capabilities', 'capabilities.html', counts.capabilities),
       countLink('link-sources', 'count_sources', 'sources.html', counts.sources),
       countLink('link-nodes', 'count_nodes', 'nodes.html', counts.nodes),
-      countLink('link-tasks', 'count_tasks', 'events.html', counts.tasks),
+      countStat('link-tasks', 'count_tasks', counts.tasks, t('count_tasks_hint')),
     );
   }
   const contextPair = (label, value, hint) => {
@@ -462,10 +471,13 @@
     for (const tr of $('namespace-nodes').querySelectorAll('[data-node]')) tr.setAttribute('aria-selected', String(tr.dataset.node === current));
     const row = nodeOf(current), st = row?.status || {};
     if (!row) { $('namespace-node-status').textContent = t('pick_node'); $('namespace-node-status').removeAttribute('title'); return; }
-    const known = st.configRevision != null && st.appliedRevision != null;
-    const applied = !known ? '' : String(st.configRevision) === String(st.appliedRevision) ? t('node_status_applied') : t('node_status_applying');
-    $('namespace-node-status').textContent = nodeStatusText(row) + (applied ? ' · ' + applied : '');
-    $('namespace-node-status').title = known ? t('revisions').replace('{config}', String(st.configRevision)).replace('{effect}', String(st.appliedRevision)) : '';
+    /* appliedRevision 为 "0" = 这份配置从没被应用过（服务端两个版本恒为数字串），不能折进「生效中…」（#631 review）。 */
+    const cfgRev = st.configRevision == null ? '' : String(st.configRevision);
+    const appliedRev = st.appliedRevision == null ? '' : String(st.appliedRevision);
+    const pending = cfgRev !== '' && appliedRev === '0';
+    const state = !cfgRev || !appliedRev ? '' : pending ? t('node_status_pending') : appliedRev === cfgRev ? t('node_status_applied') : t('node_status_applying');
+    $('namespace-node-status').textContent = nodeStatusText(row) + (state ? ' · ' + state : '');
+    $('namespace-node-status').title = !cfgRev ? '' : pending ? t('revisions_pending').replace('{config}', cfgRev) : appliedRev ? t('revisions').replace('{config}', cfgRev).replace('{effect}', appliedRev) : '';
   };
   async function loadEffective() {
     const nodeName = $('namespace-node').value;

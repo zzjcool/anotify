@@ -98,9 +98,26 @@ test("errorText：已知 reason 翻人话，未知只给通用失败（原文进
 	assert.equal(errorText(null, t), DICT["common.request_failed"]);
 });
 
+test("页面接线：删除失败走 NL.errorText（页面里没有裸 errText）", () => {
+	const page = readFileSync(path.join(ROOT, "web-src/pages/namespaces.html"), "utf8");
+	const script = page.slice(page.indexOf('{{define "script"}}'));
+	assert.doesNotMatch(script, /(?<![.\w])errText\s*\(/, "namespaces.html 不得调用页内不存在的 errText（#631 第二轮重构删掉了页内定义）");
+	assert.match(script, /A\.toast\(NL\.errorText\(e, A\.t\), 'error'\)/, "删除失败必须用共享 errorText 翻出 stale 文案");
+});
+
+/* 变异点按函数边界定位，不按源码缩进/空行：格式化一次就会让精确匹配假红（#631 review）。 */
+function mutateCleanupFallback(src) {
+	const start = src.indexOf("function cleanupTarget(");
+	const end = src.indexOf("function nextScope(", start);
+	assert.ok(start >= 0 && end > start, "变异锚点必须命中 cleanupTarget 的函数体");
+	const body = src.slice(start, end);
+	const mutated = body.replace("return '';", "return 'sources.html';");
+	assert.notEqual(mutated, body, "变异点必须真的命中 cleanupTarget 的兜底 return");
+	return src.slice(0, start) + mutated + src.slice(end);
+}
+
 test("变异自证：把「不猜目标」改回 sources.html 兜底，全认不出的用例必须变红", () => {
-	const mutated = MODULE_SRC.replace("return '';\n\t}\n\n\tfunction nextScope", "return 'sources.html';\n\t}\n\n\tfunction nextScope");
-	assert.notEqual(mutated, MODULE_SRC, "变异点必须真的命中了 cleanupTarget 的兜底 return");
+	const mutated = mutateCleanupFallback(MODULE_SRC);
 	assert.equal(load(mutated).cleanupTarget([{ label: "" }]), "sources.html");
 	assert.notEqual(load().cleanupTarget([{ label: "" }]), "sources.html", "原实现不许回落");
 });

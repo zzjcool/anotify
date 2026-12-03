@@ -528,6 +528,21 @@ async function main() {
 		await net.idle(); // 切节点触发的 loadEffective 还没停：不等它，下面开编辑器会被它的重建收掉
 		await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done()))); // idle 看不见链上的下一跳，补一帧让同步重绘落地
 
+		// #631 review：「从没应用过」（appliedRevision = 0）必须是独立一档，不能显示成「生效中」+「已生效 0」。
+		const nodeDoc = await H.req(server.base, V.P.node(NODE) + "?namespace=" + NS, { session: s.session });
+		V.expectStatus("读节点状态", nodeDoc, 200);
+		H.eq("前置：这台节点从没上报过 appliedRevision", nodeDoc.json.status.appliedRevision, "0");
+		H.eq(
+			"未应用的节点单独显示「尚未生效」，不是「生效中…」",
+			(await page.locator("#namespace-node-status").innerText()).includes(await page.evaluate(() => window.Anotify.t("namespace.v4.node_status_pending"))),
+			true,
+		);
+		H.eq(
+			"revisions title 写「尚未生效」，不出现「已生效 0」",
+			await page.locator("#namespace-node-status").getAttribute("title"),
+			(await page.evaluate(() => window.Anotify.t("namespace.v4.revisions_pending"))).replace("{config}", String(nodeDoc.json.status.configRevision)),
+		);
+
 		// —— 改命名空间默认值：NS_ONLY: ns-value → ns-value-v2
 		await openVarsEditor(page, "#namespace-effective-vars", '#namespace-effective-vars tr[data-key="NS_ONLY"] [data-act="vars-edit"]');
 		await page.locator('#namespace-effective-vars tr[data-editing="true"] input[data-field="value"]').fill("ns-value-v2");
@@ -901,6 +916,11 @@ async function main() {
 		await page.locator("#ns-create-ok").click();
 		await page.waitForURL(/namespace\.html\?name=e2e-created/, { timeout: 10000 });
 		V.expectStatus("② 弹层创建真的落库", await H.req(server.base, V.P.namespace("e2e-created"), { session: s.session }), 200);
+		H.eq(
+			"② 创建成功的提示落在落地页（不在卸载前的那一帧空转）",
+			(await page.locator("#anotify-toast-host").innerText()).includes((await uiText("scope.new_ns_created")).replace("{name}", "e2e-created")),
+			true,
+		);
 
 		console.log("--- ③ 非空删除：409 → 阻塞清单 → 「输入名字才能级联」 ---");
 		V.expectStatus("③ 造数：给 e2e-created 建一个能力", await V.createCapability(server.base, s.session, "e2e-created", V.capabilityBody({ name: "blocker" })), 201);
@@ -942,6 +962,30 @@ async function main() {
 			await page.locator("#anotify-toast-host").innerText(),
 		);
 		V.expectStatus("④ 空的命名空间一次确认即可删", await H.req(server.base, V.P.namespace("e2e-heal"), { session: s.session }), 404);
+
+		console.log("--- ⑤ CAS 过期：另一处改过 rv 后删除 → stale 提示、命名空间仍在 ---");
+		V.expectStatus("⑤ 造数：建空的 e2e-stale", await V.createNamespace(server.base, s.session, "e2e-stale"), 201);
+		await openList();
+		const staleCfg = await H.req(server.base, V.P.namespaceConfig("e2e-stale"), { session: s.session });
+		V.expectStatus("⑤ 读配置的 CAS 令牌", staleCfg, 200);
+		V.expectStatus("⑤ 另一处先写一次（抬 rv，列表页手里的令牌随即过期）", await H.req(server.base, V.P.namespaceConfig("e2e-stale"), {
+			session: s.session,
+			method: "PUT",
+			body: { metadata: { resourceVersion: staleCfg.json.metadata.resourceVersion }, vars: { E2E_STALE_BUMP: "1" } },
+		}), 200);
+		await openDelete("e2e-stale");
+		await page.locator("#anotify-dialog [data-dialog-ok]").click();
+		await page.locator("#anotify-toast-host [data-error-bar]").waitFor({ timeout: 10000 });
+		H.eq(
+			"⑤ 删除失败 → stale 文案（不是静默失败，也不走「被阻塞」弹层）",
+			(await page.locator("#anotify-toast-host [data-error-bar] span.flex-1").innerText()).trim(),
+			await uiText("namespaces.v4.stale"),
+		);
+		H.eq("⑤ 列表里它还在（删除没发生）", await page.locator('#ns-list [data-ns="e2e-stale"]').count(), 1);
+		H.check("⑤ stale 失败没有 pageerror", errs.length === 0, errs[0]?.slice(0, 160));
+		V.expectStatus("⑤ 命名空间没被删掉", await H.req(server.base, V.P.namespace("e2e-stale"), { session: s.session }), 200);
+		const staleNow = await H.req(server.base, V.P.namespace("e2e-stale"), { session: s.session });
+		V.expectStatus("⑤ 清理：用刷新后的令牌删掉 e2e-stale", await H.req(server.base, V.P.namespace("e2e-stale") + "?resourceVersion=" + encodeURIComponent(staleNow.json.metadata.resourceVersion), { session: s.session, method: "DELETE" }), 204);
 
 		H.check("命名空间列表页无 JS pageerror（#631 阶段）", errs.length === 0, errs[0]?.slice(0, 160));
 		await page.close();

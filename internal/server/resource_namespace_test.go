@@ -753,7 +753,6 @@ func TestNamespaceResourceDeleteBlockedAndForce(t *testing.T) {
 		}
 		messages = append(messages, nsrStr(t, cause, "message"))
 	}
-	// 两条依赖（能力 + 源）必须各占一条，顺序与 store 的探测顺序一致。
 	if got := strings.Join(messages, ","); got != "capabilities=1,sources=1" {
 		t.Fatalf("details.causes = %q, want [capabilities=1 sources=1]（逐条、按探测顺序）", got)
 	}
