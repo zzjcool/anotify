@@ -587,3 +587,22 @@ func TestIssueFixLockIsPerIssue(t *testing.T) {
 		t.Fatalf("只检查了 %d 把锁，守卫会空转", n)
 	}
 }
+
+// TestIssueFixEveryRepoHopAllowsTwoPerNode：锁按 issue 分开之后，同能力并发预算也得跟上：maxPerNode 缺省是 1，
+// 只改锁不改它，一台节点同一时刻仍只跑 1 个 fix（#625/#626 在 host-ws 上 slot_unavailable 40 分钟）。
+func TestIssueFixEveryRepoHopAllowsTwoPerNode(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	n := 0
+	for _, c := range res.Capabilities {
+		if c.Metadata.Name == "anotify-record" {
+			continue
+		}
+		if c.Spec.Concurrency.MaxPerNode == nil || *c.Spec.Concurrency.MaxPerNode < 2 {
+			t.Fatalf("%s 的 maxPerNode=%v：锁已按 issue 分开，同节点却仍只跑 1 个", c.Metadata.Name, c.Spec.Concurrency.MaxPerNode)
+		}
+		n++
+	}
+	if n < 4 {
+		t.Fatalf("只检查了 %d 个能力，守卫会空转", n)
+	}
+}
