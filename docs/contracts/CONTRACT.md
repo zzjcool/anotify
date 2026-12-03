@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     org_id       TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     name         TEXT NOT NULL,               -- mbp-16（可改，id 不变）
     tags         TEXT NOT NULL DEFAULT '[]',  -- JSON 数组，节点池标签
-    status       TEXT NOT NULL DEFAULT 'offline', -- online | offline | draining
+    status       TEXT NOT NULL DEFAULT 'offline', -- online | offline（只回答连接态）；排空是 nodes.draining（+migration 28，#868）
     token_hash   TEXT NOT NULL,               -- sha256，明文只在创建时返回一次
     agent_version TEXT NOT NULL DEFAULT '',   -- 自升级：hello 上报的 agent 版本（internal/version.String()）；
                                               -- 空 = 老 agent 未上报（不是错误）

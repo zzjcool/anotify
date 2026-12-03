@@ -963,3 +963,11 @@ UPDATE tasks
 ALTER TABLE cli_auth_sessions ADD COLUMN knock_nonce_hash TEXT NOT NULL DEFAULT '';
 ALTER TABLE cli_auth_sessions ADD COLUMN requester_ip    TEXT NOT NULL DEFAULT '';
 ALTER TABLE cli_auth_sessions ADD COLUMN requester_ua    TEXT NOT NULL DEFAULT '';
+
+-- +migration 28 node_draining
+-- #868：排空是运维意图，与连接态（status）正交；迁移前的旧值寄存在 status='draining'，回填为 offline（fail closed）。
+ALTER TABLE nodes ADD COLUMN draining    INTEGER NOT NULL DEFAULT 0; -- 1 = 人工排空（跑完手上的、不接新任务）；只由 drain/undrain 改
+ALTER TABLE nodes ADD COLUMN drained_at  INTEGER;                    -- 置排空的时刻（unix 秒）；undrain 清空
+ALTER TABLE nodes ADD COLUMN drained_by  TEXT NOT NULL DEFAULT '';    -- 置排空的操作人快照（空 = 非会话主体或迁移前）
+UPDATE nodes SET draining = 1, drained_at = COALESCE(last_seen_at, created_at) WHERE status = 'draining';
+UPDATE nodes SET status = 'offline' WHERE status = 'draining';

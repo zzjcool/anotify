@@ -199,7 +199,7 @@ func (d *DB) ListNamespaces(ctx context.Context) ([]*Namespace, error) {
 
 // nodeCountsByNamespace 推导每个命名空间的在线节点数（Node.status 的 counts.nodes）。
 //
-// 一台节点算某个 ns 的「在线节点」当且仅当：status=online，且
+// 一台节点算某个 ns 的「在线节点」当且仅当：status=online 且未排空，
 // ns ∈ node_configs.namespaces（授权，缺省 [] = 不授权）∩ nodes.declared_namespaces（申报）。
 // 这与 EligibleNodes 的授权判定同一份实现（intersectNamespaces），不另写一套口径。
 func (d *DB) nodeCountsByNamespace(ctx context.Context, namespaces []*Namespace) (map[string]int, error) {
@@ -211,7 +211,7 @@ func (d *DB) nodeCountsByNamespace(ctx context.Context, namespaces []*Namespace)
 		`SELECT COALESCE(c.namespaces, '["*"]'), n.declared_namespaces
 		   FROM nodes n
 		   LEFT JOIN node_configs c ON c.node_id = n.id
-		  WHERE n.status = ?`, NodeStatusOnline)
+		  WHERE n.status = ? AND n.draining = 0`, NodeStatusOnline)
 	if err != nil {
 		return nil, fmt.Errorf("count namespace nodes: %w", err)
 	}

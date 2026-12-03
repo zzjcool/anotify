@@ -1075,7 +1075,7 @@ func TestTaskDrainingNotLost(t *testing.T) {
 	running := newTask(t, db, ns, c, "trace-run", "")
 	leaseID, _, attempt := grant(t, db, running.ID, node.ID, "asg-1")
 
-	if err := db.UpdateNodeStatus(ctx, node.ID, store.NodeStatusDraining); err != nil {
+	if _, err := db.SetNodeDraining(ctx, node.ID, true, "ops"); err != nil {
 		t.Fatalf("mark draining: %v", err)
 	}
 	// 巡检不把 draining 当失联。
@@ -1119,9 +1119,9 @@ func TestTaskDrainingNotLost(t *testing.T) {
 	}
 	mustPhase(t, db, ns, running.ID, store.TaskSucceeded)
 
-	// 恢复 online 后可以接新任务。
-	if err := db.UpdateNodeStatus(ctx, node.ID, store.NodeStatusOnline); err != nil {
-		t.Fatalf("mark online: %v", err)
+	// 解除排空后可以接新任务（连接态一直没动过）。
+	if _, err := db.SetNodeDraining(ctx, node.ID, false, ""); err != nil {
+		t.Fatalf("clear draining: %v", err)
 	}
 	if err := db.AssignTask(ctx, next.ID, node.ID, "asg-3", 1); err != nil {
 		t.Fatalf("online 后应可 assign：%v", err)

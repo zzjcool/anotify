@@ -36,6 +36,9 @@ func TestUndrainNodeHTTP(t *testing.T) {
 	if got.Status != store.NodeStatusOnline {
 		t.Fatalf("库里的节点状态 = %q，want %q", got.Status, store.NodeStatusOnline)
 	}
+	if got.Draining || got.DrainedAt != nil || got.DrainedBy != "" {
+		t.Fatalf("undrain 必须清空排空事实: %+v", got)
+	}
 
 	rr = f.do(t, http.MethodPost, path+"/undrain", nil)
 	if rr.Code != http.StatusConflict || reasonOf(t, rr) != "node_not_draining" {
@@ -44,6 +47,39 @@ func TestUndrainNodeHTTP(t *testing.T) {
 	}
 }
 
+// TestDrainNodeIsIdempotentAndAudited 钉住 #868：排空记录操作人/时间，重复 drain 幂等。
+func TestDrainNodeIsIdempotentAndAudited(t *testing.T) {
+	env := newNodeTestEnv(t)
+	env.createNode("node-drain-audit", nil)
+	path := "/v1/nodes/node-drain-audit/drain"
+
+	rr := env.do(http.MethodPost, path, map[string]any{})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("drain = %d (body=%s)", rr.Code, rr.Body.String())
+	}
+	status := nodeObject(t, decodeNodeDoc(t, rr), "status")
+	if status["draining"] != true || status["online"] != false {
+		t.Fatalf("drain 后 status = %v，want draining=true online=false", status)
+	}
+	drainedAt, _ := status["drainedAt"].(string)
+	if drainedAt == "" {
+		t.Fatalf("drain 必须投影操作时间: %v", status)
+	}
+	if status["drainedBy"] != "node-tester" {
+		t.Fatalf("drain 必须投影操作人（用户名）: %v", status)
+	}
+
+	rr = env.do(http.MethodPost, path, map[string]any{})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("重复 drain = %d, want 200（幂等） (body=%s)", rr.Code, rr.Body.String())
+	}
+	again := nodeObject(t, decodeNodeDoc(t, rr), "status")
+	if again["drainedAt"] != drainedAt || again["drainedBy"] != "node-tester" {
+		t.Fatalf("重复 drain 不得改写审计: %v", again)
+	}
+}
+
+// TestUndrainNodeOffline：解除排空只清运维意图，不要求活会话（#868）。
 func TestUndrainNodeOffline(t *testing.T) {
 	f := newUpgradeFixture(t, false)
 	path := "/v1/nodes/" + f.node.Name
@@ -52,9 +88,19 @@ func TestUndrainNodeOffline(t *testing.T) {
 		t.Fatalf("drain = %d (body=%s)", rr.Code, rr.Body.String())
 	}
 	rr = f.do(t, http.MethodPost, path+"/undrain", nil)
-	if rr.Code != http.StatusConflict || reasonOf(t, rr) != "node_offline" {
-		t.Fatalf("离线节点 undrain = %d reason %q, want 409 node_offline (body=%s)",
-			rr.Code, reasonOf(t, rr), rr.Body.String())
+	if rr.Code != http.StatusOK {
+		t.Fatalf("离线节点 undrain = %d, want 200 (body=%s)", rr.Code, rr.Body.String())
+	}
+	status := nodeObject(t, decodeNodeDoc(t, rr), "status")
+	if status["draining"] != false || status["online"] != false {
+		t.Fatalf("离线 undrain 后 status = %v，want draining=false online=false", status)
+	}
+	got, err := f.db.GetNodeByName(context.Background(), f.node.Name)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.Draining {
+		t.Fatalf("库里的 draining 仍为 true: %+v", got)
 	}
 }
 

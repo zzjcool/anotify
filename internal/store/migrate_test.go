@@ -403,6 +403,7 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 		{"tasks", "outcome_dispatched_at"}, {"tasks", "outcome_dispatch_attempts"}, {"tasks", "concurrency_key"},
 		{"sessions", "token_hash"}, {"sources", "poll_lease_until"},
 		{"cli_auth_sessions", "knock_nonce_hash"}, {"cli_auth_sessions", "requester_ip"}, {"cli_auth_sessions", "requester_ua"},
+		{"nodes", "draining"}, {"nodes", "drained_at"}, {"nodes", "drained_by"},
 	} {
 		mustExec(t, db, `ALTER TABLE `+col[0]+` DROP COLUMN `+col[1])
 	}

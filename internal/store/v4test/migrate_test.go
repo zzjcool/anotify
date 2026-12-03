@@ -20,22 +20,22 @@ func TestMigrationSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema version: %v", err)
 	}
-	if v != 27 {
-		t.Fatalf("v4 库版本 = %d, want 27", v)
+	if v != 28 {
+		t.Fatalf("v4 库版本 = %d, want 28", v)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 27 {
-		t.Fatalf("schema_version 行数 = %d, want 27（每块只记账一次）", n)
+	if n != 28 {
+		t.Fatalf("schema_version 行数 = %d, want 28（每块只记账一次）", n)
 	}
 	var version int
 	if err := db.QueryRow(`SELECT max(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("read version: %v", err)
 	}
-	if version != 27 {
-		t.Fatalf("记账最高版本 = %d, want 27", version)
+	if version != 28 {
+		t.Fatalf("记账最高版本 = %d, want 28", version)
 	}
 }
 
@@ -69,8 +69,8 @@ func TestMigrationIdempotent(t *testing.T) {
 	if err := db2.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count after reopen: %v", err)
 	}
-	if n != 27 {
-		t.Fatalf("重开后 schema_version 行数 = %d, want 27（每块一行，不重复记账）", n)
+	if n != 28 {
+		t.Fatalf("重开后 schema_version 行数 = %d, want 28（每块一行，不重复记账）", n)
 	}
 	if after := snapshotDatabase(t, path); after != snapshot {
 		t.Fatalf("重开改变了行值/DDL/marker:\n before %s\n after %s", snapshot, after)
@@ -276,6 +276,11 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 			t.Fatalf("drop column cli_auth_sessions.%s: %v", col, err)
 		}
 	}
+	for _, col := range []string{"draining", "drained_at", "drained_by"} {
+		if _, err := db.Exec(`ALTER TABLE nodes DROP COLUMN ` + col); err != nil {
+			t.Fatalf("drop column nodes.%s: %v", col, err)
+		}
+	}
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 13`); err != nil {
 		t.Fatalf("delete ledger 13..16: %v", err)
 	}
@@ -291,8 +296,8 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 		t.Fatalf("reopen 1..12 库: %v", err)
 	}
 	defer func() { _ = db2.Close() }()
-	if v, err := db2.SchemaVersion(); err != nil || v != 27 {
-		t.Fatalf("存量库重开后的版本 = %d, %v; want 27", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 28 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 28", v, err)
 	}
 	for _, idx := range indexes {
 		if !hasIndex(db2, idx) {
@@ -338,6 +343,11 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 			t.Fatalf("drop column cli_auth_sessions.%s: %v", col, err)
 		}
 	}
+	for _, col := range []string{"draining", "drained_at", "drained_by"} {
+		if _, err := db.Exec(`ALTER TABLE nodes DROP COLUMN ` + col); err != nil {
+			t.Fatalf("drop column nodes.%s: %v", col, err)
+		}
+	}
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 17`); err != nil {
 		t.Fatalf("rollback ledger: %v", err)
 	}
@@ -353,8 +363,8 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 		t.Fatalf("reopen 1..16 库: %v", err)
 	}
 	defer func() { _ = db2.Close() }()
-	if v, err := db2.SchemaVersion(); err != nil || v != 27 {
-		t.Fatalf("存量库重开后的版本 = %d, %v; want 27", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 28 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 28", v, err)
 	}
 	backfilled, err := db2.GetNodeConfig(context.Background(), legacy.ID)
 	if err != nil {
