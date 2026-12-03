@@ -219,6 +219,7 @@ const (
 	ReasonOutcomeDropped       = "outcome_dropped"        // 选中空动作结局（drop: []）
 	ReasonTaskFailed           = "task_failed"            // 没有结局表的任务终态失败观察行（payload 带 failureReason）。
 	ReasonOutcomeError         = "outcome_error"          // 结局派发本身失败（#802）：payload 带 error，链已断不再是「全部成功」。
+	ReasonAutoResumed          = "auto_resumed"           // 能力声明 resume 且前置条件全满足：已自动建续跑任务（#862）。
 )
 
 // pruneReasons 是「事件已接收、下游没建 task」的观察原因（capability.md §8.3）。
@@ -246,6 +247,7 @@ var routeObservationReasons = []string{
 	ReasonOutcomeDropped,
 	ReasonOutcomeNotDeclared,
 	ReasonOutcomeError,
+	ReasonAutoResumed,
 }
 
 func IsRouteObservationReason(reason string) bool {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -71,16 +72,32 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 	var (
 		plan    *Plan
 		planErr error
+		resume  resumeDecision
 	)
-	fallback, err := r.failureFallback(ctx, task)
+	lifecycle, err := r.failureLifecycle(ctx, task)
 	if err != nil {
 		planErr = err
-	} else if fallback != nil && fallbackApplies(fallback, reason) {
-		plan, planErr = r.fallbackPlan(ctx, task, fallback, reason)
+	} else if lifecycle != nil {
+		resume, planErr = r.decideResume(ctx, task, lifecycle.Resume, reason)
+		if planErr != nil {
+		} else if resume.apply {
+		} else if fallback := lifecycle.OnFailure; fallback != nil && fallbackApplies(fallback, reason) {
+			plan, planErr = r.fallbackPlan(ctx, task, fallback, reason, resume.blocked)
+		}
 	}
 	created := []string{}
 	fact := store.FailureFact{TaskID: task.ID}
-	if plan != nil {
+	if resume.apply {
+		rerun := resumeTask(task, r.Now())
+		created = append(created, rerun.ID)
+		fact.Dispatch = store.OutcomeDispatchInputs{
+			NamespaceID:  task.NamespaceID,
+			TraceID:      task.TraceID,
+			Now:          r.Now(),
+			Tasks:        []*store.Task{rerun},
+			Observations: []store.Event{autoResumedEvent(task, rerun, reason, resume)},
+		}
+	} else if plan != nil {
 		tasks := plan.Tasks(task.ID)
 		created = make([]string, 0, len(tasks))
 		for _, child := range tasks {
@@ -96,19 +113,142 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 			Prunes:       plan.PruneInputs(),
 		}
 	}
-	payload, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"taskId": task.ID, "capability": task.Capability,
 		"phase": task.Phase, "failureReason": reason, "error": task.Error,
 		"fallbackTasks": created,
-	})
+	}
+	if resume.declared() {
+		payload["resume"] = resume.payload()
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return store.FailureFact{}, fmt.Errorf("失败事实: marshal: %w", err)
 	}
 	fact.Observation = store.Event{
 		NamespaceID: task.NamespaceID, TraceID: task.TraceID,
-		Type: failureObservationReason(task), Payload: payload, CreatedAt: r.Now(),
+		Type: failureObservationReason(task), Payload: body, CreatedAt: r.Now(),
 	}
 	return fact, planErr
+}
+
+type resumeDecision struct {
+	resume    *artifact.Resume
+	reason    string
+	matched   bool     // reason ∈ resume.when
+	apply     bool     // 已判定续跑（前置条件全过且轮数未用尽）
+	round     int      // 这一轮是第几次自动续跑（1 = 第一次）
+	blocked   []string // 不满足 / 未求值的 preCheck 名字
+	exhausted bool     // 轮数用尽
+	executed  []protocol.TaskPreCheck
+}
+
+func (d resumeDecision) declared() bool { return d.resume != nil }
+
+func (d resumeDecision) skipReason() string {
+	switch {
+	case !d.matched:
+		return ""
+	case d.exhausted:
+		return "resume_rounds_exhausted"
+	case len(d.blocked) > 0:
+		return "precheck_failed"
+	}
+	return ""
+}
+
+func (d resumeDecision) payload() map[string]any {
+	out := map[string]any{
+		"mode": d.resume.EffectiveMode(), "when": d.resume.When,
+		"matched": d.matched, "applied": d.apply, "round": d.round,
+		"maxRounds": d.resume.EffectiveMaxRounds(),
+	}
+	if len(d.blocked) > 0 {
+		out["blockedPreChecks"] = d.blocked
+		out["skipReason"] = d.skipReason()
+	}
+	if d.exhausted {
+		out["skipReason"] = d.skipReason()
+	}
+	if len(d.executed) > 0 {
+		checks := make([]map[string]any, 0, len(d.executed))
+		for _, check := range d.executed {
+			checks = append(checks, map[string]any{"name": check.Name, "ok": check.OK, "detail": check.Detail})
+		}
+		out["preChecks"] = checks
+	}
+	return out
+}
+
+func (r *Router) decideResume(ctx context.Context, task *store.Task,
+	resume *artifact.Resume, reason string) (resumeDecision, error) {
+	decision := resumeDecision{resume: resume, reason: reason}
+	if resume == nil || !resume.Allows(reason) {
+		return decision, nil
+	}
+	decision.matched = true
+	depth, err := r.db.RerunDepth(ctx, task.NamespaceID, task.ID)
+	if err != nil {
+		return decision, err
+	}
+	decision.round = depth + 1
+	if depth >= resume.EffectiveMaxRounds() {
+		decision.exhausted = true
+		return decision, nil
+	}
+	done := map[string]bool{}
+	if len(task.ResultJSON) > 0 {
+		var result store.TaskResult
+		if err := json.Unmarshal(task.ResultJSON, &result); err == nil {
+			decision.executed = result.PreChecks
+			for _, check := range result.PreChecks {
+				done[check.Name] = check.OK
+			}
+		}
+	}
+	for _, check := range resume.PreCheck {
+		if !done[check.Name] {
+			decision.blocked = append(decision.blocked, check.Name)
+		}
+	}
+	decision.apply = len(decision.blocked) == 0
+	return decision, nil
+}
+
+// resumeTask 用原任务的钉版快照建续跑任务（同 trace/version/digest/params），不重解析当前版本。
+func resumeTask(task *store.Task, now int64) *store.Task {
+	params := make([]byte, len(task.Params))
+	copy(params, task.Params)
+	outcomes := make([]byte, len(task.Outcomes))
+	copy(outcomes, task.Outcomes)
+	return &store.Task{
+		ID:                store.NewTaskID(),
+		NamespaceID:       task.NamespaceID,
+		TraceID:           task.TraceID,
+		CapabilityID:      task.CapabilityID,
+		Capability:        task.Capability,
+		Version:           task.Version,
+		Digest:            task.Digest,
+		Params:            params,
+		Outcomes:          outcomes,
+		Phase:             store.TaskPending,
+		CreatedAt:         now,
+		RerunOf:           task.ID,
+		ConcurrencyKey:    task.ConcurrencyKey,
+		ConcurrencyPolicy: task.ConcurrencyPolicy,
+	}
+}
+
+func autoResumedEvent(task, rerun *store.Task, reason string, decision resumeDecision) store.Event {
+	payload, _ := json.Marshal(map[string]any{
+		"taskId": rerun.ID, "resumedFrom": task.ID, "capability": task.Capability,
+		"failureReason": reason, "mode": decision.resume.EffectiveMode(),
+		"round": decision.round, "maxRounds": decision.resume.EffectiveMaxRounds(),
+	})
+	return store.Event{
+		NamespaceID: task.NamespaceID, TraceID: task.TraceID,
+		Type: protocol.ReasonAutoResumed, Payload: payload, CreatedAt: rerun.CreatedAt,
+	}
 }
 
 func fallbackApplies(fallback *artifact.Fallback, reason string) bool {
@@ -130,7 +270,7 @@ func failureObservationReason(task *store.Task) string {
 	return protocol.ReasonTaskFailed
 }
 
-func (r *Router) failureFallback(ctx context.Context, task *store.Task) (*artifact.Fallback, error) {
+func (r *Router) failureLifecycle(ctx context.Context, task *store.Task) (*artifact.Lifecycle, error) {
 	if task.CapabilityID == "" {
 		return nil, nil
 	}
@@ -141,37 +281,54 @@ func (r *Router) failureFallback(ctx context.Context, task *store.Task) (*artifa
 	if err != nil {
 		return nil, fmt.Errorf("读取失败任务的能力 %s: %w", task.Capability, err)
 	}
-	return capability.Spec.Lifecycle.OnFailure, nil
+	return &capability.Spec.Lifecycle, nil
 }
 
 const FallbackReasonParam = "failure_reason"
 
-func (r *Router) fallbackPlan(ctx context.Context, task *store.Task, fallback *artifact.Fallback, reason string) (*Plan, error) {
-	data, err := fallbackData(task.Params, fallback.Params, reason)
+const ResumeBlockedParam = "resume_blocked"
+
+func (r *Router) fallbackPlan(ctx context.Context, task *store.Task, fallback *artifact.Fallback,
+	reason string, blocked []string) (*Plan, error) {
+	data, err := fallbackData(task.Params, fallback.Params, reason, blocked)
 	if err != nil {
 		return nil, err
 	}
 	plan, err := r.PlanFromFallback(ctx, task, fallback.To, data)
-	if err != nil || reason == "" || !prunedOnReasonParam(plan) {
+	if err != nil || !prunedOnInjectedParam(plan) {
 		return plan, err
 	}
-	if data, err = fallbackData(task.Params, fallback.Params, ""); err != nil {
+
+	if len(blocked) > 0 {
+		if data, err = fallbackData(task.Params, fallback.Params, reason, nil); err != nil {
+			return nil, err
+		}
+		if plan, err = r.PlanFromFallback(ctx, task, fallback.To, data); err != nil || !prunedOnInjectedParam(plan) {
+			return plan, err
+		}
+	}
+	if reason == "" {
+		return plan, err
+	}
+	if data, err = fallbackData(task.Params, fallback.Params, "", nil); err != nil {
 		return nil, err
 	}
 	return r.PlanFromFallback(ctx, task, fallback.To, data)
 }
 
-// prunedOnReasonParam 判剪枝是否正好落在平台注入的那个键上（根级关键词剪枝的 Field 是 params）。
-func prunedOnReasonParam(plan *Plan) bool {
+func prunedOnInjectedParam(plan *Plan) bool {
+	if plan == nil {
+		return false
+	}
 	for _, prune := range plan.Pruned {
-		if prune.Field == "params."+FallbackReasonParam {
+		if prune.Field == "params."+FallbackReasonParam || prune.Field == "params."+ResumeBlockedParam {
 			return true
 		}
 	}
 	return false
 }
 
-func fallbackData(parent json.RawMessage, declared map[string]any, reason string) (json.RawMessage, error) {
+func fallbackData(parent json.RawMessage, declared map[string]any, reason string, blocked []string) (json.RawMessage, error) {
 	merged := map[string]any{}
 	if len(parent) > 0 {
 		if err := json.Unmarshal(parent, &merged); err != nil {
@@ -183,6 +340,9 @@ func fallbackData(parent json.RawMessage, declared map[string]any, reason string
 	}
 	if reason != "" {
 		merged[FallbackReasonParam] = reason
+	}
+	if len(blocked) > 0 {
+		merged[ResumeBlockedParam] = strings.Join(blocked, ", ")
 	}
 	data, err := json.Marshal(merged)
 	if err != nil {

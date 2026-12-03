@@ -16,6 +16,7 @@ spec:
       pr:       { type: string }
       findings: { type: string }
       failure_reason: { type: string }
+      resume_blocked: { type: string }
   next: []
   requires:
     commands: [gh, awk]
@@ -35,6 +36,7 @@ spec:
         pr=${ANOTIFY_PARAM_PR:-}
         findings=${ANOTIFY_PARAM_FINDINGS:-}
         failure_reason=${ANOTIFY_PARAM_FAILURE_REASON:-}
+        resume_blocked=${ANOTIFY_PARAM_RESUME_BLOCKED:-}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
@@ -68,6 +70,10 @@ spec:
             esac ;;
           *)        line="流程结束：$outcome" ;;
         esac
+
+        if [ -n "$resume_blocked" ]; then
+          line="$line（自动续跑被拦下：$resume_blocked 未满足）"
+        fi
 
         printf '{"repo":"%s","issue":%s,"outcome":"%s","pr":"%s","failureReason":"%s","line":"%s"}\n' \
           "$repo" "$issue" "$outcome" "$pr" "$failure_reason" "$line" > "$art_dir/record.json"

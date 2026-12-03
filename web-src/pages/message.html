@@ -235,7 +235,7 @@
       <button id="rerun-close" type="button" class="btn btn-ghost btn-icon" aria-label="{{t "common.close"}}">×</button>
     </div>
     <div class="modal-body">
-      <p class="field-hint msg-rerun-note">{{t "message.v4.rerun_note"}}</p>
+      <p id="rerun-note" class="field-hint msg-rerun-note">{{t "message.v4.rerun_note"}}</p>
       <fieldset class="field msg-rerun-field">
         <legend class="field-label">{{t "message.v4.rerun_version"}}</legend>
         <div id="rerun-versions" class="msg-rerun-choices"></div>
@@ -518,11 +518,32 @@
       }
       node("rerun-submit").disabled = false;
     }
+    // #862：能力的 resume 声明摆在「重跑」按钮旁边——人点之前就知道这一跳失败后会怎样。
+    function renderRerunResume(lifecycle) {
+      const note = node("rerun-note");
+      const resume = lifecycle && lifecycle.resume ? lifecycle.resume : null;
+      const reasons = resume && Array.isArray(resume.when) ? resume.when.filter(Boolean) : [];
+      if (!reasons.length) {
+        note.textContent = t("message.v4.rerun_note");
+        return;
+      }
+      const names = Array.isArray(resume.preCheck)
+        ? resume.preCheck.map((it) => (it && it.name ? String(it.name) : "")).filter(Boolean)
+        : [];
+      const rounds = Number.isInteger(resume.maxRounds) ? resume.maxRounds : 1;
+      const parts = [t("message.v4.resume_note", "这个能力声明了自动续跑：失败码 {reasons}，最多 {rounds} 轮。")
+        .replace("{reasons}", reasons.join(", ")).replace("{rounds}", String(rounds))];
+      if (names.length) {
+        parts.push(t("message.v4.resume_precheck", "重跑前会检查：{names}。").replace("{names}", names.join(", ")));
+      }
+      note.textContent = parts.join(" ");
+    }
     async function openRerun() {
       if (!task || rerunBusy) return;
       rerunChoice = 0;
       rerunLive = null;
       rerunHasOptions = false;
+      renderRerunResume(null);
       node("rerun-title").textContent = t("message.v4.rerun_title", "重跑 {name}")
         .replace("{name}", task.capability.name);
       node("rerun-error").replaceChildren();
@@ -532,6 +553,7 @@
       A.openModal(node("rerun-modal"));
       try {
         const resource = await api(nsPath("capabilities", task.capability.name));
+        renderRerunResume(resource && resource.spec ? resource.spec.lifecycle : null);
         const live = Number(resource && resource.status ? resource.status.version : NaN);
         rerunLive = Number.isInteger(live) && live > 0 ? live : null;
         rerunHasOptions = true;

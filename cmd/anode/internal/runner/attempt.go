@@ -998,10 +998,25 @@ func (a *Attempt) finalizeResult() {
 		return
 	}
 	frame := a.resultFrame(phase, reasonCode, message, startedAt, finishedAt, exitCode)
+	if phase == protocol.TaskPhaseFailed {
+		frame.Result.PreChecks = a.resumePreChecks(reasonCode)
+	}
 	a.finishRecord(phase, frame)
 	if frame != nil {
 		a.r.sendResult(frame)
 	}
+}
+
+func (a *Attempt) resumePreChecks(reason string) []protocol.TaskPreCheck {
+	resume := a.art.Spec.Lifecycle.Resume
+	if resume == nil || !resume.Allows(reason) || len(resume.PreCheck) == 0 {
+		return nil
+	}
+	if a.resolved == nil || a.workDir == "" {
+		return nil
+	}
+	return runResumePreChecks(context.Background(), a.workDir, a.resolved.Env(),
+		resume.PreCheck, ResumePreCheckTimeout)
 }
 
 func (a *Attempt) uploadManifests(manifest []resultstore.Manifest) error {

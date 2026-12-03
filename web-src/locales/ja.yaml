@@ -399,6 +399,8 @@ message:
     rerun_version_live_unknown: "現在のバージョン"
     rerun_version_original: "元の v{n}"
     rerun_note: "新しいタスクを作成します。元のタスクは変更されません。"
+    resume_note: "この機能は自動再実行を宣言しています：失敗コード {reasons}、最大 {rounds} 回。"
+    resume_precheck: "再実行前の確認：{names}。"
     rerun_params_hint: "パラメータは元のタスクからコピーし、選択したバージョンのパラメータ契約に合わせて正規化します（既定値の補完、契約外フィールドの無視）。契約に合わない場合は拒否されるため「パラメータを編集して再実行」を使ってください。"
     rerun_running: "再実行中…"
     rerun_gone: "この能力は削除または名前変更されたため、再実行できません。"

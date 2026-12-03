@@ -194,6 +194,16 @@ type TaskResult struct {
 	Artifacts []TaskArtifact `json:"artifacts"`
 	// Error 只在失败 / 放弃时非空。
 	Error *TaskResultError `json:"error,omitempty"`
+	// PreChecks 是失败后 resume.preCheck 的求值结果（#862）：只有节点能执行它们（不变量 I1）。
+	PreChecks []TaskPreCheck `json:"preChecks,omitempty"`
+}
+
+// TaskPreCheck 是一条续跑前置条件的求值事实。
+type TaskPreCheck struct {
+	Name     string `json:"name"`
+	OK       bool   `json:"ok"`
+	ExitCode *int   `json:"exitCode,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 // TaskResultFrame 是节点 → 中枢的终态上报。

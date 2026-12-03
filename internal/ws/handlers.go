@@ -223,6 +223,7 @@ func (h *Hub) handleResult(ctx context.Context, sess *Session, f *protocol.TaskR
 		ExitCode:   f.ExitCode,
 		StartedAt:  f.StartedAt,
 		FinishedAt: f.FinishedAt,
+		PreChecks:  f.Result.PreChecks,
 	}
 	if result.Artifacts == nil {
 		result.Artifacts = []protocol.TaskArtifact{}

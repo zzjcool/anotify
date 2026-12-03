@@ -2825,6 +2825,59 @@ components:
             （等外部依赖、等人工），默认开启仍会误杀。
         onFailure:
           $ref: '#/components/schemas/CapabilityFailureFallback'
+        resume:
+          type: object
+          required: [when]
+          additionalProperties: false
+          description: |
+            终态失败后能否**自动续跑**的自描述策略（#862）。省略整段 = 不自动续跑，
+            行为与引入它之前完全一致。
+
+            为什么写在能力里：重跑是否安全取决于这一跳的副作用（开 PR / 发评论 / 推分支），
+            只有作者知道；平台只按声明执行，不猜。
+          properties:
+            when:
+              type: array
+              minItems: 1
+              items:
+                type: string
+              description: |
+                允许自动续跑的失败码（闭集见 `internal/protocol/enums.go` 的 `TaskFailureReasons`）。
+                必填且不得为空：空 = 「任何失败都续跑」会把作者没想过的病因（如 `files_escape`）
+                也当成可重入 —— 想禁止续跑就删掉整段 `resume`。
+            mode:
+              type: string
+              enum: [rerun]
+              description: |
+                恢复方式；省略 = `rerun`（原参数从头跑：新建一条 `spec.rerunOf` 指向原任务的
+                任务，钉住同一 version/digest）。`resume-from-artifact`（从上次的产物接着跑）
+                是预留名字，写入期直接拒绝：声明一个平台不会照做的恢复方式比不支持更危险。
+            maxRounds:
+              type: integer
+              minimum: 1
+              maximum: 10
+              description: "自动续跑的轮数上限（按 `rerun_of` 链深计）；省略 = 1。用尽后走 `onFailure`"
+            preCheck:
+              type: array
+              maxItems: 8
+              description: |
+                续跑前必须全部通过的条件：与 `run.entrypoint` **同一沙箱、同一 `requires`**
+                （节点侧执行，不是绕过隔离的后门）；任一条非零退出或超时就**不续**，走 `onFailure`。
+                节点只在失败码落在 `when` 里时求值；中枢侧失败（如 `dispatch_unreachable`）
+                没有节点事实 → 按「未满足」处理，同样不续。
+              items:
+                type: object
+                required: [name, run]
+                additionalProperties: false
+                properties:
+                  name:
+                    type: string
+                    maxLength: 64
+                    description: "封闭标识（进 `auto_resumed` / 失败事实与兜底参数）；同一能力内不得重复"
+                  run:
+                    type: string
+                    maxLength: 4096
+                    description: "shell 片段（不是模板）：退出码 0 = 条件满足"
     CapabilityFailureFallback:
       type: object
       required: [to]
@@ -2860,6 +2913,10 @@ components:
             下游要在 `spec.params.properties` 里声明这个键才看得见它；没声明（或声明成不相容的类型、
             `additionalProperties: false`）时平台**撤掉这个键**而不是让整条兜底被判成 `param_type` 剪掉——
             拿不到病因可以退化，兜底本身不能不跑（否则 issue 上就又只剩一条观测行）。
+
+            `resume_blocked`（#862）是同一个注入纪律的第二个键：能力声明了 `resume` 但这次
+            没能自动续跑（前置条件未满足 / 未求值、或轮数用尽）时，值是没满足的 `preCheck.name`
+            （逗号分隔），留着它让兜底把真因写进 findings。同样没声明就撤掉。
             写入期还会检查下游 `params.required` 是否能被「父能力 params + 这里的字面值」满足。
     CapabilityConcurrency:
       type: object
@@ -3132,9 +3189,10 @@ components:
           description: |
             观察原因码（`events.type`，闭集见 `internal/protocol/enums.go`）：剪枝码、
             决策通道观察码（`no_decision` / `router_failed` / `task_failed` /
-            `outcome_dropped` / `outcome_not_declared` / `outcome_error`），以及被拒绝的 emit
+            `outcome_dropped` / `outcome_not_declared` / `outcome_error` / `auto_resumed`），以及被拒绝的 emit
             （`target_not_declared`）。`outcome_error` 是结局派发本身失败（#802）：链断在这里，
-            不是「全部成功」。
+            不是「全部成功」。`auto_resumed` 是能力声明 `resume` 后平台自动建了续跑任务（#862）：
+            `payload.taskId` 是新任务、`payload.resumedFrom` 是这次失败的任务。
 
             这里比事件信封的 `EventPruneFact` **更宽**：失败事实行（`downstream_missing` /
             `task_failed`）的 `payload.taskId` 就是那个失败任务，所以按任务归属会落在它的

@@ -903,6 +903,7 @@ type TaskResult struct {
 	ExitCode   *int                    `json:"exitCode"`
 	StartedAt  time.Time               `json:"startedAt"`
 	FinishedAt time.Time               `json:"finishedAt"`
+	PreChecks []protocol.TaskPreCheck `json:"preChecks,omitempty"`
 }
 
 // resultTimeSeconds is only a nullable projection of reported process facts.

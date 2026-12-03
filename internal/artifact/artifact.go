@@ -48,6 +48,14 @@ const (
 	MaxNameLen = 63
 	// MaxWorkDirLen 是 run.workDir 的长度上限。
 	MaxWorkDirLen = 1024
+	// MaxResumeRounds 是自动续跑轮数的上限（#862）：再大就是「永不放弃」，只会烧掉链上的额度。
+	MaxResumeRounds = 10
+	// MaxPreChecks 是 resume.preCheck 的条数上限（每条是一次真实 exec）。
+	MaxPreChecks = 8
+	// MaxPreCheckRunLen 是单条 preCheck.run 脚本的长度上限。
+	MaxPreCheckRunLen = 4096
+	// MaxPreCheckNameLen 是 preCheck.name 的长度上限（它会进事件与错误正文）。
+	MaxPreCheckNameLen = 64
 )
 
 // spec 默认值（capability.md §2.3）。归一化把这些填进产物，所以「省略」与
@@ -59,6 +67,8 @@ const (
 	DefaultResultTTLSec = 604800
 	// DefaultMaxPerNode 是同一能力在一台节点上的并发预算。
 	DefaultMaxPerNode = 1
+	// DefaultResumeRounds 是省略 resume.maxRounds 时的自动续跑轮数（#862）。
+	DefaultResumeRounds = 1
 )
 
 // 问题短码（capability.md §6.1 的封闭集合；BadRequest 是 api-conventions.md §4.2
@@ -345,6 +355,136 @@ type Lifecycle struct {
 	IdleTimeoutSec *int `json:"idleTimeoutSec,omitempty"`
 	// OnFailure 是终态失败的兜底下游（#700）：被 timeout 杀掉的是进程组，脚本回写不了。
 	OnFailure *Fallback `json:"onFailure,omitempty"`
+	// Resume 是终态失败后自动续跑的自描述策略（#862）；nil = 不自动续跑。
+	Resume *Resume `json:"resume,omitempty"`
+}
+
+// Resume 是「这一跳终态失败后能不能自动续跑」的自描述策略（#862）。
+//
+// 为什么写进能力里而不是平台硬编码：重跑是否安全取决于这一跳的副作用（开 PR /
+// 发评论 / 推分支），只有作者知道。平台只负责按这份声明执行，不猜。
+//
+// 省略整段 = 不自动续跑，行为与引入它之前完全一致（fail closed）。
+type Resume struct {
+	// When 是允许自动续跑的失败码（闭集见 protocol.TaskFailureReasons）。
+	//
+	// 必填且不得为空：空 = 「任何失败都续跑」，那会把作者没想过的病因
+	// （如 files_escape）也当成可重入 —— 该写空的场景是删掉整段 resume。
+	When []string `json:"when"`
+	// Mode 是恢复方式；省略 = rerun（原参数从头跑）。
+	Mode string `json:"mode,omitempty"`
+	// MaxRounds 是自动续跑的轮数上限（≥1，默认 1；超了走 onFailure）。
+	MaxRounds *int `json:"maxRounds,omitempty"`
+	// PreCheck 是续跑前必须全部通过的条件（shell，与 run 同一沙箱、同一 requires）。
+	PreCheck []PreCheck `json:"preCheck,omitempty"`
+}
+
+// ResumeModeRerun 是唯一已实现的恢复方式：用原任务参数新建一条任务（#862）。
+const ResumeModeRerun = "rerun"
+
+// ResumeModeFromArtifact 是**预留**的恢复方式：从上次的 artifacts 接着跑。
+//
+// 它需要 agent 进程能读到上一次的产物，是另一个更大的话题；写入期直接拒绝而不是
+// 静默按 rerun 执行 —— 声明与行为不一致比不支持更危险（#862 边界）。
+const ResumeModeFromArtifact = "resume-from-artifact"
+
+// PreCheck 是续跑前的一次条件判定：run 的退出码为 0 才算满足。
+type PreCheck struct {
+	// Name 是条件的封闭标识（进事件与 findings，人读的是一句话）。
+	Name string `json:"name"`
+	// Run 是 shell 片段：非零退出 = 条件不满足。
+	Run string `json:"run"`
+}
+
+func (r *Resume) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return &fieldError{code: CodeBadRequest,
+			msg: "lifecycle.resume 必须是对象（{when,mode,maxRounds,preCheck}），实际 " + compactJSON(data)}
+	}
+	var out Resume
+	for key, value := range raw {
+		switch key {
+		case "when":
+			if err := json.Unmarshal(value, &out.When); err != nil {
+				return &fieldError{code: CodeBadRequest, field: "when", msg: "lifecycle.resume.when 必须是字符串数组"}
+			}
+		case "mode":
+			if err := json.Unmarshal(value, &out.Mode); err != nil {
+				return &fieldError{code: CodeBadRequest, field: "mode", msg: "lifecycle.resume.mode 必须是字符串"}
+			}
+		case "maxRounds":
+			var n int
+			if err := json.Unmarshal(value, &n); err != nil {
+				return &fieldError{code: CodeBadRequest, field: "maxRounds", msg: "lifecycle.resume.maxRounds 必须是整数"}
+			}
+			out.MaxRounds = &n
+		case "preCheck":
+			if err := json.Unmarshal(value, &out.PreCheck); err != nil {
+				return &fieldError{code: CodeBadRequest, field: "preCheck", msg: "lifecycle.resume.preCheck 必须是 {name,run} 数组"}
+			}
+		default:
+			return &fieldError{code: CodeBadRequest, field: key,
+				msg: fmt.Sprintf("lifecycle.resume 不认识的子键 %q（只有 when / mode / maxRounds / preCheck）", key)}
+		}
+	}
+	*r = out
+	return nil
+}
+
+func (p *PreCheck) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return &fieldError{code: CodeBadRequest,
+			msg: "lifecycle.resume.preCheck 的每一项必须是对象（{name,run}），实际 " + compactJSON(data)}
+	}
+	var out PreCheck
+	for key, value := range raw {
+		switch key {
+		case "name":
+			if err := json.Unmarshal(value, &out.Name); err != nil {
+				return &fieldError{code: CodeBadRequest, field: "name", msg: "lifecycle.resume.preCheck.name 必须是字符串"}
+			}
+		case "run":
+			if err := json.Unmarshal(value, &out.Run); err != nil {
+				return &fieldError{code: CodeBadRequest, field: "run", msg: "lifecycle.resume.preCheck.run 必须是字符串"}
+			}
+		default:
+			return &fieldError{code: CodeBadRequest, field: key,
+				msg: fmt.Sprintf("lifecycle.resume.preCheck 不认识的子键 %q（只有 name / run）", key)}
+		}
+	}
+	*p = out
+	return nil
+}
+
+// EffectiveMode 返回生效的恢复方式（省略 → rerun）。
+func (r *Resume) EffectiveMode() string {
+	if r == nil || r.Mode == "" {
+		return ResumeModeRerun
+	}
+	return r.Mode
+}
+
+// EffectiveMaxRounds 返回生效的自动续跑轮数（省略 → 1）。
+func (r *Resume) EffectiveMaxRounds() int {
+	if r == nil || r.MaxRounds == nil {
+		return DefaultResumeRounds
+	}
+	return *r.MaxRounds
+}
+
+// Allows 报告这个失败码是否在 resume.when 里（空 = 不允许，fail closed）。
+func (r *Resume) Allows(reason string) bool {
+	if r == nil || reason == "" {
+		return false
+	}
+	for _, allowed := range r.When {
+		if allowed == reason {
+			return true
+		}
+	}
+	return false
 }
 
 // EffectiveMaxAttempts 返回生效的总尝试次数（省略 → 3）。
@@ -1027,6 +1167,7 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 	addLocated(runProblems, runFields)
 	addProblems(validateLifecycle(&a.Spec.Lifecycle))
 	addProblems(validateOnFailure(&a.Spec.Lifecycle, a.Spec.Next))
+	addProblems(validateResume(&a.Spec.Lifecycle))
 	addProblems(validateConcurrency(&a.Spec.Concurrency, &a.Spec.Requires, params))
 
 	return errIfLocated(p, fields)
@@ -1629,6 +1770,72 @@ func validateOnFailure(lc *Lifecycle, next []string) []string {
 			add("lifecycle.onFailure.reasons 里的 %q 重复", reason)
 		}
 		seen[reason] = true
+	}
+	return p
+}
+
+// validateResume 校验 lifecycle.resume 的形状（#862）：声明与平台行为必须一一对应。
+//
+// 拒绝得比 onFailure 严：兜底只是多派一条下游，续跑是**再来一次真实执行**，声明错
+// 就会烧掉额度甚至重复副作用。
+func validateResume(lc *Lifecycle) []string {
+	if lc == nil || lc.Resume == nil {
+		return nil
+	}
+	resume := lc.Resume
+	var p []string
+	add := func(format string, args ...any) {
+		p = append(p, CodeBadRequest+": "+fmt.Sprintf(format, args...))
+	}
+	if len(resume.When) == 0 {
+		add("lifecycle.resume.when 不能为空：必须显式列出允许续跑的失败码（想禁止续跑就删掉整段 resume）")
+	}
+	seen := make(map[string]bool, len(resume.When))
+	for _, reason := range resume.When {
+		if !protocol.IsTaskFailureReason(reason) {
+			add("lifecycle.resume.when 里的 %q 不是任务失败码（允许：%v）", reason, protocol.TaskFailureReasons())
+			continue
+		}
+		if seen[reason] {
+			add("lifecycle.resume.when 里的 %q 重复", reason)
+		}
+		seen[reason] = true
+	}
+	switch resume.Mode {
+	case "", ResumeModeRerun:
+	case ResumeModeFromArtifact:
+		add("lifecycle.resume.mode %q 还没实现（#862 只做 %q）：不要声明一个平台不会照做的恢复方式",
+			ResumeModeFromArtifact, ResumeModeRerun)
+	default:
+		add("lifecycle.resume.mode %q 不认识（只有 %q）", resume.Mode, ResumeModeRerun)
+	}
+	if resume.MaxRounds != nil && (*resume.MaxRounds < 1 || *resume.MaxRounds > MaxResumeRounds) {
+		add("lifecycle.resume.maxRounds 必须在 1..%d 之间（省略 = %d），实际 %d",
+			MaxResumeRounds, DefaultResumeRounds, *resume.MaxRounds)
+	}
+	if len(resume.PreCheck) > MaxPreChecks {
+		add("lifecycle.resume.preCheck 最多 %d 条，实际 %d", MaxPreChecks, len(resume.PreCheck))
+	}
+	byName := make(map[string]bool, len(resume.PreCheck))
+	for i, check := range resume.PreCheck {
+		name := strings.TrimSpace(check.Name)
+		if name == "" {
+			add("lifecycle.resume.preCheck[%d].name 不能为空（它会进事件与 findings）", i)
+		} else if len(name) > MaxPreCheckNameLen {
+			add("lifecycle.resume.preCheck[%d].name 超过 %d 字节", i, MaxPreCheckNameLen)
+		} else if byName[name] {
+			add("lifecycle.resume.preCheck 的 name %q 重复", name)
+		} else {
+			byName[name] = true
+		}
+		if strings.TrimSpace(check.Run) == "" {
+			add("lifecycle.resume.preCheck[%d].run 不能为空（非零退出 = 不续跑）", i)
+		} else if len(check.Run) > MaxPreCheckRunLen {
+			add("lifecycle.resume.preCheck[%d].run 超过 %d 字节", i, MaxPreCheckRunLen)
+		} else if strings.Contains(check.Run, "$(payload.") || strings.Contains(check.Run, "$(params.") ||
+			strings.Contains(check.Run, "$(vars.") {
+			add("lifecycle.resume.preCheck[%d].run 是 shell，不是模板：$() 只当命令行用，参数请从环境变量读", i)
+		}
 	}
 	return p
 }

@@ -1066,6 +1066,32 @@ components:
             $ref: '#/components/schemas/TaskArtifact'
         error:
           $ref: './resource.yaml#/components/schemas/TaskResultError'
+        preChecks:
+          type: array
+          description: |
+            失败后 `spec.lifecycle.resume.preCheck` 的求值事实（#862）。**只在**失败码落在
+            `resume.when` 里时才有内容；省略 = 没求值（中枢据此按「前置条件未满足」处理，
+            不会自动续跑）。
+
+            为什么由节点上报：preCheck 是 shell，与 `run.entrypoint` 同一沙箱、同一 `requires`，
+            而中枢不得执行脚本（不变量 I1）。
+          items:
+            type: object
+            required: [name, ok]
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+                description: 能力声明里的 `preCheck.name`（中枢不重命名、不翻译）
+              ok:
+                type: boolean
+                description: 退出码是否为 0；非零与超时都是 false
+              exitCode:
+                type: integer
+                description: 退出码；超时 / 未启动时省略
+              detail:
+                type: string
+                description: 给人看的一行（超时、被信号杀掉、输出尾巴）
     TaskResultFrame:
       type: object
       description: |
