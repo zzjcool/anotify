@@ -449,6 +449,7 @@ message:
     logs_live: "リアルタイム追尾中"
     logs_snapshot: "ハブの末尾スナップショット（ノードのアーカイブは利用不可）"
     logs_stream_done: "この実行は終了しました"
+    logs_stream_replaced: "新しい実行に置き換えられました — 最新の実行を追跡します"
     logs_snapshot_at: "ハブの末尾スナップショット（{at} に書き込み）。リアルタイム読み取りではありません"
     logs_follow_previous: "「前回の実行」はリアルタイム追尾に対応していません。「現在」に戻してください"
     logs_offline: "ノードがオフラインのため、この実行のログアーカイブを読めません"

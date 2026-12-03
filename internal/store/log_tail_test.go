@@ -50,7 +50,8 @@ func TestTaskLogTailRoundTrip(t *testing.T) {
 
 	if err := db.SaveTaskLogTail(ctx, TaskLogTail{
 		TaskID: task.ID, Attempt: attempt, NodeID: node.ID,
-		Lines: []protocol.LogLine{lines[1]}, ByteSize: 2048, StoredAt: 1795721900,
+		Lines:    []protocol.LogLine{lines[0], lines[1], {Sequence: 43, Stream: protocol.LogStreamStdout, Text: "ok", At: "2026-11-30T10:00:02Z"}},
+		ByteSize: 6144, StoredAt: 1795721900,
 	}); err != nil {
 		t.Fatalf("overwrite log tail: %v", err)
 	}
@@ -58,8 +59,63 @@ func TestTaskLogTailRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get log tail after overwrite: %v", err)
 	}
-	if len(got.Lines) != 1 || got.Lines[0] != lines[1] || got.Truncated {
+	if len(got.Lines) != 3 || got.Lines[2].Text != "ok" || got.Truncated {
 		t.Fatalf("覆盖写没有替换旧快照：%+v", got)
+	}
+}
+
+// TestTaskLogTailRejectsNarrowerSnapshot 钉「窄读不盖完整快照」（#810 review）：
+// 页面的 tailLines / sinceSeconds 只回一段窗口，用那几行覆盖 32 KiB 的完整尾段，
+// 「节点掉线后还能看到最后几十行」就退化成几行，而 truncated 还在声称完整。
+func TestTaskLogTailRejectsNarrowerSnapshot(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "log-tail-narrow", 1)
+	node := v4Node(t, db, "log-tail-narrow-node", 1)
+	task := v4Task(t, db, nsID, c, "tr_log_tail_narrow", "")
+	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-"+task.ID)
+
+	full := []protocol.LogLine{
+		{Sequence: 1, Stream: protocol.LogStreamStdout, Text: "one", At: "2026-11-30T10:00:00Z"},
+		{Sequence: 2, Stream: protocol.LogStreamStdout, Text: "two", At: "2026-11-30T10:00:01Z"},
+		{Sequence: 3, Stream: protocol.LogStreamStdout, Text: "three", At: "2026-11-30T10:00:02Z"},
+	}
+	if err := db.SaveTaskLogTail(ctx, TaskLogTail{
+		TaskID: task.ID, Attempt: attempt, NodeID: node.ID,
+		Lines: full, ByteSize: 4096, StoredAt: 1795721842,
+	}); err != nil {
+		t.Fatalf("save full log tail: %v", err)
+	}
+
+	narrow := []protocol.LogLine{{Sequence: 3, Stream: protocol.LogStreamStdout, Text: "three", At: "2026-11-30T10:00:02Z"}}
+	if err := db.SaveTaskLogTail(ctx, TaskLogTail{
+		TaskID: task.ID, Attempt: attempt, NodeID: node.ID,
+		Lines: narrow, ByteSize: 512, StoredAt: 1795721999,
+	}); err != nil {
+		t.Fatalf("save narrow log tail: %v", err)
+	}
+	got, err := db.GetTaskLogTail(ctx, task.ID, attempt)
+	if err != nil {
+		t.Fatalf("get log tail: %v", err)
+	}
+	if len(got.Lines) != len(full) || got.ByteSize != 4096 || got.StoredAt != 1795721842 {
+		t.Fatalf("几行的窗口读覆盖了完整快照：%+v", got)
+	}
+
+	if err := db.SaveTaskLogTail(ctx, TaskLogTail{
+		TaskID: task.ID, Attempt: attempt, NodeID: node.ID,
+		Lines:    []protocol.LogLine{full[0], full[1], full[2], {Sequence: 4, Stream: protocol.LogStreamStderr, Text: "four", At: "2026-11-30T10:00:03Z"}},
+		ByteSize: 5000, StoredAt: 1795722001,
+	}); err != nil {
+		t.Fatalf("save broader log tail: %v", err)
+	}
+	got, err = db.GetTaskLogTail(ctx, task.ID, attempt)
+	if err != nil {
+		t.Fatalf("get log tail after broader: %v", err)
+	}
+	if len(got.Lines) != 4 || got.StoredAt != 1795722001 {
+		t.Fatalf("更完整的快照必须能覆盖：%+v", got)
 	}
 }
 

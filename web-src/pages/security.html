@@ -2463,6 +2463,7 @@
         expiresAt: data.expiresAt,
       };
 
+      // 填充 UI
       document.getElementById("enroll-shortcode").textContent =
         data.userCode || "XXXXX-XXXXX";
       document.getElementById("enroll-url-text").textContent =
@@ -2602,7 +2603,8 @@
         }, 1500);
       });
     } else {
-        const ta = document.createElement("textarea");
+      // 降级
+      const ta = document.createElement("textarea");
       ta.value = url;
       document.body.appendChild(ta);
       ta.select();
@@ -2627,6 +2629,7 @@
       const secs = remaining % 60;
       const timeStr = mins + ":" + String(secs).padStart(2, "0");
 
+      // 更新 waiting 和 confirm 的倒计时
       for (const id of ["enroll-countdown", "enroll-countdown-confirm"]) {
         const display = document.getElementById(id);
         if (display) {
@@ -2736,7 +2739,8 @@
     if (status === "requested") {
       // 新设备敲门 → 切 confirm
       showEnrollState("confirm");
-        const hint = data.deviceHint || "—";
+      // 填充设备信息
+      const hint = data.deviceHint || "—";
       document.getElementById("enroll-device-hint").textContent = hint;
       renderEnrollRequester(data);
       const sasEl = document.getElementById("enroll-sas");
@@ -2744,7 +2748,8 @@
       // 平台图标（SEC-3：SVG，不再用 emoji）
       const iconBox = document.getElementById("enroll-device-icon");
       if (iconBox) iconBox.innerHTML = PLATFORM_SVG[platformKind(hint)];
-        toast(t("passkeyenroll.panel.confirm_title", "批准这台新设备？"));
+      // toast 提示
+      toast(t("passkeyenroll.panel.confirm_title", "批准这台新设备？"));
       scheduleEnrollWatch(2000);
       return;
     }
@@ -2763,6 +2768,7 @@
     }
 
     if (status === "consumed") {
+      // 成功！
       stopEnrollWatch();
       stopEnrollCountdown();
       showEnrollState("success");
@@ -2915,6 +2921,7 @@
         openEnrollModal();
       };
     } else {
+      // error
       box.style.background = "var(--error-soft)";
       badge.className = "status-badge status-error mt-4";
       badge.textContent = t(

@@ -26,8 +26,11 @@ type TaskLogTail struct {
 	StoredAt  int64
 }
 
-// SaveTaskLogTail 覆盖写一个 (task, attempt) 的尾段快照；同键重写幂等，
+// SaveTaskLogTail 写一个 (task, attempt) 的尾段快照；同键重写幂等，
 // 且**内容不变时保留原来的 StoredAt**（snapshotAt 说的是这些行有多旧，不是谁刚读过）。
+//
+// 只接受**不更窄**的覆盖（#810 review）：读侧的 tailLines / sinceSeconds 只回一段窗口，
+// 用它盖掉一份完整尾段，会让「节点掉线后还能看到最后 32 KiB」退化成几行且声称完整。
 func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 	if tail.TaskID == "" || tail.Attempt <= 0 {
 		return fmt.Errorf("save task log tail: taskID/attempt required")
@@ -44,7 +47,23 @@ func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 	if storedAt <= 0 {
 		storedAt = Now()
 	}
-	_, err = d.ExecContext(ctx,
+	tx, err := d.BeginTx(ctx, nil) // DSN `_txlock=immediate`：读旧快照与写新快照在同一个写锁下
+	if err != nil {
+		return fmt.Errorf("save task log tail %s: begin: %w", tail.TaskID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var oldLines, oldBytes int
+	switch err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(json_array_length(lines), 0), byte_size FROM task_log_tails WHERE task_id = ? AND attempt = ?`,
+		tail.TaskID, tail.Attempt).Scan(&oldLines, &oldBytes); {
+	case err == nil:
+		if len(lines) < oldLines || tail.ByteSize < oldBytes {
+			return nil // 更窄的读不是「更新的快照」：留着更完整的那份
+		}
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("save task log tail %s/%d: read existing: %w", tail.TaskID, tail.Attempt, err)
+	}
+	_, err = tx.ExecContext(ctx,
 		`INSERT INTO task_log_tails (task_id, attempt, node_id, lines, truncated, byte_size, stored_at)
 		      VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(task_id, attempt) DO UPDATE SET
@@ -63,6 +82,9 @@ func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 		tail.TaskID, tail.Attempt, tail.NodeID, string(raw), boolToInt(tail.Truncated), tail.ByteSize, storedAt)
 	if err != nil {
 		return fmt.Errorf("save task log tail %s/%d: %w", tail.TaskID, tail.Attempt, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("save task log tail %s/%d: commit: %w", tail.TaskID, tail.Attempt, err)
 	}
 	return nil
 }

@@ -335,8 +335,7 @@ func TestGzipJSONPassesServerSentEventsThrough(t *testing.T) {
 	}
 }
 
-// TestTaskLogStreamFramesCarryActualAttempt 钉 #810 review 1：attempt 省略时帧里必须是
-// **节点真实读到**的那次执行，尾段快照也按它落库。
+// TestTaskLogStreamFramesCarryActualAttempt 钉 attempt 省略时帧/快照都带**节点真实读到**的执行。
 func TestTaskLogStreamFramesCarryActualAttempt(t *testing.T) {
 	env := newNodeLogsEnv(t)
 	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 3, nodeName: env.node.Name})
@@ -496,7 +495,6 @@ func TestTaskLogsReadPathDoesNotEnqueueWithoutWriter(t *testing.T) {
 		return frame
 	}, nil, nil)
 
-	// 没有后台写者时不许退化成就地写库。
 	bare := &serverDeps{
 		DB: env.deps.DB, Hub: env.deps.Hub, Log: env.deps.Log,
 		Now: env.deps.Now, Session: env.deps.Session,
@@ -513,8 +511,7 @@ func TestTaskLogsReadPathDoesNotEnqueueWithoutWriter(t *testing.T) {
 	}
 }
 
-// TestTaskLogStreamTailSnapshotSurvivesEmptyTerminalPoll 钉 #810 review 1 的另一半：
-// 协议级增量之后终态那一帧常常没有新行，尾段快照仍必须由已推过的行落下来。
+// TestTaskLogStreamTailSnapshotSurvivesEmptyTerminalPoll 钉终态那一帧没有新行时尾段仍落库。
 func TestTaskLogStreamTailSnapshotSurvivesEmptyTerminalPoll(t *testing.T) {
 	env := newNodeLogsEnv(t)
 	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 1, nodeName: env.node.Name})
@@ -550,5 +547,63 @@ func TestTaskLogStreamTailSnapshotSurvivesEmptyTerminalPoll(t *testing.T) {
 	tail := env.waitLogTail(taskID, 1)
 	if len(tail.Lines) != 2 || tail.Lines[1].Text != "last words" {
 		t.Fatalf("终态没有新行时也必须落下已推过的尾段，得到 %+v", tail.Lines)
+	}
+}
+
+// TestTaskLogStreamEndsWhenFollowedAttemptIsReplaced 钉被新 attempt 取代时以 end 收尾（#810 低 6），
+// 而不是把旧 attempt 轮询到 30 分钟上限。
+func TestTaskLogStreamEndsWhenFollowedAttemptIsReplaced(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 1, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
+
+	lines := []protocol.LogLine{logLine(1, "first attempt")}
+	reply := func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+		frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 1}
+		frame.SetLogLines(lines)
+		return frame
+	}
+	_ = replyLogsLoop(t, env, reply, reply, func() {
+		if _, err := env.db.Exec(`UPDATE tasks SET attempt = 2 WHERE id = ?`, taskID); err != nil {
+			t.Errorf("推进任务 attempt: %v", err)
+		}
+	})
+
+	resp, stop := sseServer(t, env.taskResEnv, env.taskPath(env.ns, taskID, "/logs/stream"))
+	defer stop()
+	frames := readSSE(t, resp, "end", "error")
+	last := frames[len(frames)-1]
+	if last.Event != "end" {
+		t.Fatalf("被新 attempt 取代必须以 end 收尾，得到 %+v", frames)
+	}
+	if last.Data["reason"] != logStreamReasonAttemptReplaced {
+		t.Fatalf("end.reason = %v，want %s", last.Data["reason"], logStreamReasonAttemptReplaced)
+	}
+	if last.Data["attempt"] != float64(1) {
+		t.Fatalf("end 说的是被取代的那次执行（attempt 1），得到 %v", last.Data["attempt"])
+	}
+	if last.Data["phase"] != store.TaskRunning {
+		t.Fatalf("end 带的是任务收尾时的真实相位，得到 %v", last.Data["phase"])
+	}
+}
+
+// TestTaskLogsNarrowReadMarksTailTruncated 钉窗口读落快照时如实标 truncated（#810 中 3）。
+func TestTaskLogsNarrowReadMarksTailTruncated(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskSucceeded, attempt: 1, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
+
+	window := []protocol.LogLine{logLine(9, "window only")}
+	_ = replyLogsLoop(t, env, func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+		frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 1}
+		frame.SetLogLines(window)
+		return frame
+	}, nil, nil)
+
+	rr := env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs")+"?sinceSeconds=60", nil)
+	trWant(t, rr, http.StatusOK)
+	tail := env.waitLogTail(taskID, 1)
+	if !tail.Truncated {
+		t.Fatalf("带 sinceSeconds 的读只回时间窗内的行，快照必须标 truncated：%+v", tail)
 	}
 }

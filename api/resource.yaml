@@ -2330,6 +2330,11 @@ paths:
         attempt 的档案；`503 node_offline` 节点离线；`504 timeout` 节点超时未回；
         `502` 其它节点侧错误（透传节点错误码）。唯一的空成功是 `previous=true` 且
         确实没有上一次 attempt → `200` + `attempt:0` + `lines:[]`。
+
+        终态任务真读到日志时，中枢会把这次读到的尾段落成快照（节点档案消失后由
+        `snapshot:true` 兜底）。**窗口读不进快照为主**：带 `tailLines` / `sinceSeconds`
+        的读只回一段窗口，落快照时 `truncated=true`，且更窄的快照不会覆盖已存下的更完整那份
+        （「节点掉线后还能看到最后 32 KiB」不能退化成几行）。
       parameters:
         - name: previous
           in: query
@@ -2391,7 +2396,9 @@ paths:
         - `snapshot`：节点取不到档案（离线 / 过期）但中枢有尾段快照时，先推快照再 `end`；
           `snapshot:true` 明示这些行**不是**实时从节点读到的。
         - `end`：没有更多行可推，连接随即关闭：任务已进入终态，或跟随的那次执行被新
-          attempt 取代（`phase` 是收尾时任务所在的相位，正常情况下就是终态）。
+          attempt 取代（`reason: attempt_replaced`，`phase` 是收尾时任务所在的相位，
+          此时可能是活跃相位）。被取代是可判定的：中枢比对任务事实的 `attempt`，不靠
+          节点回包（节点按显式 `attempt` 定位，永远回同一次执行）。
         - `error`：取不到日志（`reason` 用与 `GET …/logs` 相同的封闭码），连接随即关闭。
 
         增量是**协议级**的：首帧之后中枢只按 `afterSequence`（= 已推过的最后序号）向节点要
@@ -5388,9 +5395,10 @@ components:
         reason:
           type: string
           description: |
-            `error` / `snapshot` 事件的封闭原因码：与 `GET …/logs` 同族
-            （`no_local_archive` / `node_offline` / `timeout` / `internal`），
-            或节点给的封闭码（`logs_unreadable` 等）。
+            `error` / `snapshot` / `end` 事件的封闭原因码：`error` / `snapshot` 用与
+            `GET …/logs` 同族的码（`no_local_archive` / `node_offline` / `timeout` /
+            `internal`），或节点给的封闭码（`logs_unreadable` 等）；`end` 只在跟随的
+            执行被新 attempt 取代时带 `attempt_replaced`（正常终态收尾不带 `reason`）。
         message:
           type: string
           description: "`error` 事件的人可读原因（排障用，不做程序判据）"

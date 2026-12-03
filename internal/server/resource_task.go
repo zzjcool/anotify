@@ -67,7 +67,6 @@ func newLogStreamGate() *logStreamGate {
 	return &logStreamGate{perTask: make(map[string]int)}
 }
 
-// acquire 登记一条流；false = 超限（调用方回 429，不建流）。
 func (g *logStreamGate) acquire(taskID string) bool {
 	if g == nil {
 		return true
@@ -127,6 +126,8 @@ const (
 	taskLogLineOverheadBytes = 128
 	// logStreamReasonInternal 是流内兜底码：契约写小写 internal，不是信封的 InternalError。
 	logStreamReasonInternal = "internal"
+	// logStreamReasonAttemptReplaced 是 end 的第二种收尾原因：跟随的执行被新 attempt 取代。
+	logStreamReasonAttemptReplaced = "attempt_replaced"
 )
 
 // register 挂上本域的全部路由。
@@ -562,7 +563,9 @@ func (a *taskAPI) logs(w http.ResponseWriter, r *http.Request) {
 		lines = []protocol.LogLine{}
 	}
 	if !previous && store.IsTerminalPhase(task.Phase) {
-		a.rememberLogTail(task, res.Frame.Attempt, lines, res.Frame.Truncated)
+		// 带 tailLines / sinceSeconds 的请求只回一段窗口：落快照时如实标 truncated（#810 review）。
+		a.rememberLogTail(task, res.Frame.Attempt, lines,
+			res.Frame.Truncated || tailLines > 0 || sinceSeconds > 0)
 	}
 	writeJSON(w, http.StatusOK, taskLogsDoc{
 		TaskID:    id,
@@ -585,8 +588,6 @@ func writeLogsGone(w http.ResponseWriter, taskID string) {
 	writeAPIError(w, errStatus(http.StatusGone, protocol.LogsErrNoLocalArchive,
 		fmt.Sprintf("no local log archive for task %s", taskID)))
 }
-
-// 实时日志流（#810）：增量落到节点协议（logs_request.afterSequence）。
 
 type taskLogStreamEvent struct {
 	TaskID     string             `json:"taskId"`
@@ -680,7 +681,6 @@ func (a *taskAPI) logsStream(w http.ResponseWriter, r *http.Request) {
 	a.runLogStream(r.Context(), w, flusher, task, attempt, afterSequence, tailLines)
 }
 
-// logFrame 是一帧节点事实：**实际读到的** attempt + 该 attempt 下的记录。
 type logFrame struct {
 	attempt   int
 	lines     []protocol.LogLine
@@ -695,17 +695,26 @@ func (a *taskAPI) runLogStream(ctx context.Context, w io.Writer, flusher http.Fl
 	emitted := 0
 	first := true
 	lastWrite := time.Now()
-	// 尾段快照要的是「这次执行最后几十行」：增量帧只带新行，所以这里攒一份
-	// 最近的窗口——终态那一帧常常一行都没有（#810 review）。
+	// 增量帧只带新行，所以尾段要自己攒：终态那一帧常常一行都没有（#810 review）。
 	var tail []protocol.LogLine
-	tailTruncated := false
+	// 续读点之后的行只是这次连接看到的增量，不是「这段执行的全部」：收尾写快照时如实标 truncated。
+	tailTruncated := afterSequence > 0
 
 	for {
-		phase, perr := a.taskPhase(ctx, task)
+		current, perr := a.d.DB.GetTask(ctx, task.NamespaceID, task.ID)
 		if perr != nil {
 			return // 客户端断开 / 库已关
 		}
-		// 只有首帧回看上下文（tailLines）；之后由节点侧的 afterSequence 只回增量。
+		phase := current.Phase
+		// ws.RequestLogs 按显式 attempt 定位、永远回同一次执行，所以「被新 attempt 取代」
+		// 只有任务事实能判定；序号在另一次执行里重新计数，混着推就是「跳号」（#810 review）。
+		if streamAttempt > 0 && current.Attempt > streamAttempt {
+			a.writeStreamEvent(w, flusher, "end", taskLogStreamEvent{
+				TaskID: task.ID, Attempt: streamAttempt, Phase: phase,
+				Reason: logStreamReasonAttemptReplaced,
+			})
+			return
+		}
 		catchup := 0
 		if first {
 			catchup = tailLines
@@ -722,15 +731,7 @@ func (a *taskAPI) runLogStream(ctx context.Context, w io.Writer, flusher http.Fl
 			})
 			return
 		}
-		if frame.attempt > 0 && frame.attempt != streamAttempt {
-			if streamAttempt > 0 {
-				// 跟随的执行换了（重试到新 attempt）：序号按 attempt 重新从 1 开始，
-				// 混在一条流里只会让客户端看到"跳号"。以 end 收尾，客户端按新 attempt 重连。
-				a.writeStreamEvent(w, flusher, "end", taskLogStreamEvent{
-					TaskID: task.ID, Attempt: streamAttempt, Phase: phase,
-				})
-				return
-			}
+		if streamAttempt == 0 && frame.attempt > 0 {
 			// attempt 省略时只有节点知道真实执行：帧/end/快照都必须带它（0 = 假事实）。
 			streamAttempt = frame.attempt
 		}
@@ -780,14 +781,6 @@ func (a *taskAPI) runLogStream(ctx context.Context, w io.Writer, flusher http.Fl
 		case <-time.After(taskLogsStreamPollInterval):
 		}
 	}
-}
-
-func (a *taskAPI) taskPhase(ctx context.Context, task *store.Task) (string, error) {
-	current, err := a.d.DB.GetTask(ctx, task.NamespaceID, task.ID)
-	if err != nil {
-		return "", err
-	}
-	return current.Phase, nil
 }
 
 func (a *taskAPI) pullLogFrame(ctx context.Context, ns, taskID string, attempt, afterSequence, tailLines int) (*logFrame, error) {

@@ -70,7 +70,7 @@ func TestMigrationIdempotent(t *testing.T) {
 		t.Fatalf("count after reopen: %v", err)
 	}
 	if n != 28 {
-		t.Fatalf("重开后 schema_version 行数 = %d, want 27（每块一行，不重复记账）", n)
+		t.Fatalf("重开后 schema_version 行数 = %d, want 28（每块一行，不重复记账）", n)
 	}
 	if after := snapshotDatabase(t, path); after != snapshot {
 		t.Fatalf("重开改变了行值/DDL/marker:\n before %s\n after %s", snapshot, after)

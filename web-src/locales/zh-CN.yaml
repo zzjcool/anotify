@@ -450,6 +450,7 @@ message:
     logs_live: "实时跟随中"
     logs_snapshot: "来自中枢尾部快照（节点档案不可用）"
     logs_stream_done: "这次执行已结束"
+    logs_stream_replaced: "这次执行已被新的执行取代，跟随最新一次"
     logs_snapshot_at: "来自中枢尾部快照（写入于 {at}），不是实时读取"
     logs_follow_previous: "「上一次执行」不支持实时跟随：切回「当前」再跟随"
     logs_offline: "节点离线，读不到这次的日志档案"

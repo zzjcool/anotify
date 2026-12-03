@@ -160,7 +160,6 @@
 		latencyMs: 120,
 	};
 
-	// 辅助：按名字取能力（最高版本）—— MockApi.capByName 用它。
 	function capByName(name, ns) {
 		const list = state.capabilities.filter(
 			(c) => c.name === name && (ns == null || c.ns === ns),
@@ -180,11 +179,6 @@
 		return { name: s.slice(0, at), version: v };
 	}
 
-	// 把引用解析成能力行；解析不到返回 null。
-	//
-	// `name`     → 该名字的最高版本（= latest，升级自动生效）
-	// `name@ver` → 那一版（钉死）
-	//
 	// 版本历史在 mock 里存于 `row.versions`（归档行），所以钉死旧版本也要能解析：
 	// 归档行返回一个只含 `{ns,name,version,digest,archived}` 的视图 —— 它有
 	// 部署身份（digest），但没有当前版本才有的 spec/status。
@@ -1928,13 +1922,15 @@
 		return token ? "/v1/hooks/" + token : null;
 	}
 
-	// v4 的源读模型**没有**“解析后的 targets”投影：引用在不在库里由派发事实回答。
+	// v4 的源读模型**没有**“解析后的 targets”投影（那是 v3 的派生字段）：
+	// 引用在不在库里由派发（pending[]/pruned）与任务事实回答。
 
 	function deriveSourceStatus(row) {
 		const declared = row.targets || [];
 		// 与真实读模型逐字对齐（resource_source.go·srcEnvelopeOf / srcHealth）：
-		// health 只看 enabled 与“**声明**了出口没有”；引用解析不到**不降级**
-		// （哪个引用不存在由派发事实说）；
+		// · health 只看 enabled 与“**声明**了出口没有”（ok / blocked / disabled）；
+		// 引用解析不到**不降级**——“哪个引用不存在”是派发事实（pending[]/任务
+		// 剪枝留痕）说的，不是读模型猜的；
 		// · targetsResolved 是「声明了至少一个出口」（boolean），不是“全部能解析”。
 		let health = "ok";
 		if (!row.enabled) health = "disabled";
@@ -2180,8 +2176,9 @@
 	//
 	// 契约是**裸 `{deployments:[…]}`**，不是 `*List` 信封、也不是资源信封 —— 行字段严格按
 	// Deployment schema：id / namespaceId / nodeId / capabilityId / capability / version /
-	// digest / state / reason / createdAt / updatedAt（**没有** spec/node/status）。
-	// 裸 `{deployments:[…]}` 不套信封：mock 不该替契约圆谎。
+	// digest / state / reason / createdAt / updatedAt（**没有** v3 的 spec/node/status）。
+	// 以前这里发 DeploymentList 信封 + 展平的 `node`，页面对照契约写了 apiList 也能跑 ——
+	// 真实服务一接就把「不是 *List 信封」变成整块 malformed_list（mock 不该替契约圆谎）。
 	function deploymentItems(ns) {
 		return state.deployments
 			.filter((d) => d.ns === ns)
@@ -4462,7 +4459,6 @@
 	);
 
 	// 原始 YAML：`{yaml}` 文档（不是信封 —— 没有 apiVersion/kind/metadata 外壳）。
-	// 取该 name 的**最高版本**（与 GET 单资源同一行），正文含 run.files 全文。
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/capabilities\/([^/]+)\/yaml$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -5227,7 +5223,8 @@
 		const miss = nsMissing(ns);
 		if (miss) return miss;
 		// 契约（resource.yaml · listEdges / EdgeList）：只读投影是 `{items}` 文档，
-		// **没有** apiVersion/kind —— 发信封会让页面照着信封写，接真服务就整页错误。
+		// **没有** apiVersion/kind。以前这里发 EdgeList 信封，让页面误以为可以走
+		// apiList，真实服务一接就把「不是 *List 信封」变成整页错误。
 		return json({ items: edgeItems(ns) });
 	});
 

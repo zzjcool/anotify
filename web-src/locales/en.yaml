@@ -449,6 +449,7 @@ message:
     logs_live: "Following live"
     logs_snapshot: "From the hub tail snapshot (node archive unavailable)"
     logs_stream_done: "This attempt has finished"
+    logs_stream_replaced: "A newer attempt replaced this one — following the latest"
     logs_snapshot_at: "From the hub tail snapshot (written at {at}), not a live read"
     logs_follow_previous: "Live follow is not available for the previous attempt: switch back to current"
     logs_offline: "The node is offline, so this attempt's log archive cannot be read"

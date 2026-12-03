@@ -13,8 +13,7 @@ import (
 // maxLogTailQueue 是待落库快照的键数上限（超出时挤掉最旧的一条）。
 const maxLogTailQueue = 256
 
-// logTailWriter 是尾段日志快照的后台写者（#810 review）：读路径只入队，
-// 库写与关停收尾（WaitBackground）都在这里（#259 / #340）。
+// logTailWriter 是尾段日志快照的后台写者：读路径只入队，库写与关停收尾都在这里（#259 / #340）。
 type logTailWriter struct {
 	db     *store.DB
 	logger *slog.Logger
@@ -28,7 +27,6 @@ type logTailWriter struct {
 	saved func(store.TaskLogTail)
 }
 
-// newLogTailWriter 构造空队列；Run 之前 Submit 的条目会在第一次唤醒时落库。
 func newLogTailWriter(db *store.DB, logger *slog.Logger) *logTailWriter {
 	return &logTailWriter{
 		db:     db,
