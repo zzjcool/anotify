@@ -373,7 +373,9 @@ func TestMigrationPlaybookReleaseBackfill(t *testing.T) {
 // pending 行会按 3 次预算跑（spec 的 maxAttempts:1 正是「绝不重跑」的表达）；而 attempt>0 的行
 // 预算已在 grant 时钉住，回填它们等于追溯改写正在执行的任务。
 //
-// 造库方式是「跑完整迁移再把 19 的记账删掉」：块 19 是纯 DML，停在 18 的库与 head 结构完全一样。
+// 造库方式是「跑完整迁移再把回填块的记账删掉」：回填块是纯 DML，删掉它的记账只让这一块重放。
+// 不能删 head 的记账（head 可能是 DDL 块：库结构比记账新，Open 会按旧版本结构判红），
+// 也不能删 ALTER 块的记账（重放会报 duplicate column）。
 func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	db, path := newTestDBFile(t)
 	nsID, _ := newTestNS(t, db)
@@ -393,7 +395,8 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	executed := v4Task(t, db, nsID, c, "tr_legacy_executed", "")
 	mustExec(t, db, `UPDATE tasks SET max_attempts = 3, idempotent = 0 WHERE id IN (?,?)`, pending.ID, executed.ID)
 	mustExec(t, db, `UPDATE tasks SET attempt = 1 WHERE id = ?`, executed.ID)
-	mustExec(t, db, `DELETE FROM schema_version WHERE version = ?`, headVersion)
+	const budgetBackfillVersion = 26 // -- +migration 26 task_budget_backfill（纯 DML）
+	mustExec(t, db, `DELETE FROM schema_version WHERE version = ?`, budgetBackfillVersion)
 	if err := db.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}

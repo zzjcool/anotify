@@ -589,10 +589,12 @@
               </div>
             </div>
 
-            <!-- 短码复述 -->
-            <div class="wait-code-row">
-              <span>{{t "passkeyenroll.wait.code_label"}}</span>
-              <span id="wait-code" class="mono wait-code"></span>
+            <!-- #598⑧ -->
+            <div id="wait-code-row" class="hidden">
+              <div class="wait-code-row">
+                <span>{{t "passkeyenroll.wait.code_label"}}</span>
+                <span id="wait-code" class="mono wait-code"></span>
+              </div>
             </div>
           </div>
 
@@ -745,12 +747,14 @@
         </section>
       </div>
 
-      <!-- 信任脚注（会话有效期只在上方短码旁的提示里说，这里不重复） -->
-      <div class="trust-note">
-        <span class="trust-item">
-          <span class="dot dot-success"></span>
-          {{t "passkeyenroll.trust.approve_only"}}
-        </span>
+      <!-- #598⑨ -->
+      <div id="trust-note">
+        <div class="trust-note">
+          <span class="trust-item">
+            <span class="dot dot-success"></span>
+            {{t "passkeyenroll.trust.approve_only"}}
+          </span>
+        </div>
       </div>
 
 {{end}}
@@ -810,6 +814,9 @@
           }
           const focusEl = document.querySelector("#" + target + " .state-title");
           if (focusEl) focusEl.focus({ preventScroll: true });
+          /* #598⑨：完成态不再提示「旧设备批准后才会创建凭证」 */
+          const trust = document.getElementById("trust-note");
+          if (trust) trust.classList.toggle("hidden", name === "success");
         }
 
         /* ---------- 短码输入格式化（与 cli-auth 完全一致） ---------- */
@@ -1092,9 +1099,9 @@
           ).replace("{name}", name);
           /* 短码复述 */
           const codeEl = document.getElementById("wait-code");
-          if (currentUserCode) {
-            codeEl.textContent = currentUserCode;
-          }
+          const codeRow = document.getElementById("wait-code-row");
+          if (codeEl && currentUserCode) codeEl.textContent = currentUserCode;
+          if (codeRow) codeRow.classList.toggle("hidden", !currentUserCode);
         }
 
         /* ---------- 敲门（overview → confirm-wait） ---------- */
@@ -1118,6 +1125,8 @@
             });
             if (data && data.secret) {
               currentSecret = data.secret;
+              /* #598⑧：短码来自敲门响应（之前这个变量从未被赋值） */
+              currentUserCode = data.userCode ? formatCode(data.userCode) : null;
               renderWait({ initiatorName: currentInitiatorName });
               showState("confirm-wait");
               startPoll();

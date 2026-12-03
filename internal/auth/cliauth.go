@@ -81,7 +81,9 @@ func (m *CliAuthManager) SetCodeGenerator(f func() (string, error)) {
 // CreateSession 建立一个授权会话。
 // deviceName 非空且 ≤64 字符；scopes 非空且全部合法。
 // 返回的 Secret 仅此一次可见。
-func (m *CliAuthManager) CreateSession(deviceName string, scopes []string) (*CreatedCliAuthSession, error) {
+// CreateSession 建一条 awaiting-approval 授权会话。requestIP 可选：调用方有真实连接来源时
+// 传 clientIP（#598 授权页要展示「哪台机器发起的」），测试等无连接上下文时省略。
+func (m *CliAuthManager) CreateSession(deviceName string, scopes []string, requestIP ...string) (*CreatedCliAuthSession, error) {
 	deviceName = strings.TrimSpace(deviceName)
 	if deviceName == "" || len(deviceName) > deviceNameMaxLen {
 		return nil, fmt.Errorf("%w: deviceName 必须非空且不超过 %d 字符", ErrInvalidParam, deviceNameMaxLen)
@@ -93,6 +95,10 @@ func (m *CliAuthManager) CreateSession(deviceName string, scopes []string) (*Cre
 	now := m.timeNow()
 	nowUnix := now.Unix()
 	expiresAt := nowUnix + int64(m.ttl.Seconds())
+	optIP := ""
+	if len(requestIP) > 0 {
+		optIP = strings.TrimSpace(requestIP[0])
+	}
 
 	// 生成 secret（明文只返回，库中存 sha256 hex）。
 	secret, secretHash, err := generateSecret()
@@ -114,6 +120,7 @@ func (m *CliAuthManager) CreateSession(deviceName string, scopes []string) (*Cre
 			SecretHash:      secretHash,
 			UserCode:        code,
 			DeviceName:      deviceName,
+			RequestIP:       optIP,
 			ScopesRequested: scopes,
 			Status:          store.CliAuthPending,
 			CreatedAt:       nowUnix,

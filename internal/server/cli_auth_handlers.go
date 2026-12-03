@@ -43,6 +43,7 @@ type createSessionResp struct {
 type sessionView struct {
 	SessionID       string   `json:"sessionId"`
 	DeviceName      string   `json:"deviceName"`
+	RequestIP       string   `json:"requestIP,omitempty"`
 	RequestedScopes []string `json:"requestedScopes"`
 	Status          string   `json:"status"`
 	CreatedAt       int64    `json:"createdAt"`
@@ -85,7 +86,7 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "scopes 不能为空")
 		return
 	}
-	created, err := h.mgr.CreateSession(req.DeviceName, req.Scopes)
+	created, err := h.mgr.CreateSession(req.DeviceName, req.Scopes, clientIP(r))
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidParam) {
 			writeErr(w, 400, err.Error())
@@ -335,6 +336,7 @@ func toSessionView(s *store.CliAuthSession) sessionView {
 	return sessionView{
 		SessionID:       s.ID,
 		DeviceName:      s.DeviceName,
+		RequestIP:       s.RequestIP,
 		RequestedScopes: rs,
 		Status:          s.Status,
 		CreatedAt:       s.CreatedAt,

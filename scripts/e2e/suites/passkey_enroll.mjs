@@ -131,11 +131,25 @@ async function setupApprovedSession(server, session) {
 		`secret=${knockResp.json.secret}`,
 	);
 
+	// #598⑧：敲门响应要带本次短码 —— 新设备等待页那一行「本次短码」靠它填，
+	// 之前 currentUserCode 从未被赋值，标签旁边的值永远是空的。
+	H.eq(
+		"#598⑧ 敲门响应带本次短码（= 建会话时的 userCode）",
+		knockResp.json.userCode,
+		create.json.userCode,
+	);
+
 	// 4. 旧设备 watch → requested + deviceHint
 	const watchResp = await watch(server, create.json.sessionId, session);
 	H.eq("PE-04 watch 200", watchResp.status, 200);
 	H.eq("PE-04 status=requested", watchResp.json.status, "requested");
 	H.eq("PE-04 deviceHint", watchResp.json.deviceHint, "Chrome · macOS");
+	// #598⑧：同一个短码也要出现在旧设备的批准卡上，用户才能「两边码一致再批准」。
+	H.eq(
+		"#598⑧ watch 也带同一个短码（旧设备可核对）",
+		watchResp.json.userCode,
+		create.json.userCode,
+	);
 
 	// 5. 旧设备批准
 	const approveResp = await approve(server, create.json.sessionId, session);

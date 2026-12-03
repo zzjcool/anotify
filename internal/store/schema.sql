@@ -958,3 +958,8 @@ UPDATE tasks
  WHERE tasks.capability_id = cv.id
    AND tasks.attempt = 0
    AND tasks.phase = 'pending';
+
+-- +migration 27 cliauth_request_ip
+-- #598：授权页要回答「这次授权是不是我发起的」，所以把建会话时的来源 IP 落库。
+-- 只能由服务端从连接里取（客户端自报的 device_hint 不可信）；旧行留空串，前端空值不显示这一行。
+ALTER TABLE cli_auth_sessions ADD COLUMN request_ip TEXT NOT NULL DEFAULT '';

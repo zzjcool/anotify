@@ -22,7 +22,6 @@ func TestCliAuthSession_RoundTrip(t *testing.T) {
 		ExpiresAt:       1600,
 	}
 
-	// Create → Get by ID
 	if err := db.CreateCliAuthSession(s); err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -33,7 +32,6 @@ func TestCliAuthSession_RoundTrip(t *testing.T) {
 	}
 	assertCliAuthSession(t, got, s)
 
-	// Get by code
 	gotByCode, err := db.GetCliAuthSessionByCode("ABCD1234")
 	if err != nil {
 		t.Fatalf("get by code: %v", err)
@@ -52,6 +50,50 @@ func TestCliAuthSession_RoundTrip(t *testing.T) {
 	}
 	if got.ConsumedAt.Valid {
 		t.Errorf("批准前 ConsumedAt 应为 NULL, got %v", got.ConsumedAt)
+	}
+}
+
+// TestCliAuthSession_RequestIPRoundTrip 是 #598⑥ 的往返用例（迁移 27 加的列）。
+func TestCliAuthSession_RequestIPRoundTrip(t *testing.T) {
+	db := newTestDB(t)
+
+	s := &CliAuthSession{
+		ID: "cas_ip1", SecretHash: "h", UserCode: "IPTR0001",
+		DeviceName: "dev", RequestIP: "203.0.113.7",
+		ScopesRequested: []string{"notify:send"},
+		Status:          CliAuthPending, CreatedAt: 1000, ExpiresAt: 1600,
+	}
+	if err := db.CreateCliAuthSession(s); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, err := db.GetCliAuthSession("cas_ip1")
+	if err != nil {
+		t.Fatalf("get by id: %v", err)
+	}
+	if got.RequestIP != "203.0.113.7" {
+		t.Errorf("RequestIP by id got %q want %q", got.RequestIP, "203.0.113.7")
+	}
+	gotByCode, err := db.GetCliAuthSessionByCode("IPTR0001")
+	if err != nil {
+		t.Fatalf("get by code: %v", err)
+	}
+	if gotByCode.RequestIP != "203.0.113.7" {
+		t.Errorf("RequestIP by code got %q want %q", gotByCode.RequestIP, "203.0.113.7")
+	}
+	empty := &CliAuthSession{
+		ID: "cas_ip2", SecretHash: "h", UserCode: "IPTR0002",
+		DeviceName: "dev", ScopesRequested: []string{"notify:send"},
+		Status: CliAuthPending, CreatedAt: 1000, ExpiresAt: 1600,
+	}
+	if err := db.CreateCliAuthSession(empty); err != nil {
+		t.Fatalf("create empty: %v", err)
+	}
+	gotEmpty, err := db.GetCliAuthSession("cas_ip2")
+	if err != nil {
+		t.Fatalf("get empty: %v", err)
+	}
+	if gotEmpty.RequestIP != "" {
+		t.Errorf("空 RequestIP 应读回空串, got %q", gotEmpty.RequestIP)
 	}
 }
 
@@ -139,7 +181,6 @@ func TestCliAuthSession_ExpiredMigration(t *testing.T) {
 		t.Errorf("status got %q want %q", got.Status, CliAuthExpired)
 	}
 
-	// 已 expired 的再 mark 不影响
 	_ = db.MarkCliAuthSessionExpired("cas_expire1")
 	got2, _ := db.GetCliAuthSession("cas_expire1")
 	if got2.Status != CliAuthExpired {
@@ -297,6 +338,7 @@ func assertCliAuthSession(t *testing.T, got, want *CliAuthSession) {
 	if got.ID != want.ID || got.SecretHash != want.SecretHash ||
 		got.UserCode != want.UserCode || got.DeviceName != want.DeviceName ||
 		got.Kind != want.Kind || got.DeviceHint != want.DeviceHint ||
+		got.RequestIP != want.RequestIP ||
 		got.Status != want.Status || got.CreatedAt != want.CreatedAt ||
 		got.ExpiresAt != want.ExpiresAt {
 		t.Errorf("字段不匹配:\n got  %+v\n want %+v", got, want)

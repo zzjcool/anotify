@@ -21,6 +21,7 @@ type recoveryTestEnv struct {
 	username string
 	cookie   *http.Cookie
 	rl       *rateLimiters
+	password string
 }
 
 func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
@@ -49,6 +50,11 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
+	// #598⑤：重签要先验身份 —— 有密码的账户给当前密码。
+	const reauthPassword = "reauth-pass-1"
+	if _, err := svc.SetPassword(uid, "", reauthPassword); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
 
 	lims := newRateLimiters(Config{})
 	authH := &authHandler{svc: svc, db: db, rl: lims}
@@ -59,11 +65,14 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 	mux.Handle("/v1/auth/passkeys/", noStore(sessMW(http.HandlerFunc(authH.passkeysItem))))
 	mux.Handle("/v1/auth/recovery/regenerate", noStore(sessMW(http.HandlerFunc(authH.recoveryRegenerate))))
 	mux.Handle("/v1/auth/recovery/status", noStore(sessMW(http.HandlerFunc(authH.recoveryStatus))))
+	mux.Handle("/v1/auth/stepup/passkey/options", noStore(sessMW(http.HandlerFunc(authH.stepUpOptions))))
+	mux.Handle("/v1/auth/stepup/passkey", noStore(sessMW(http.HandlerFunc(authH.stepUpAssertion))))
 	mux.Handle("/v1/auth/", noStore(http.HandlerFunc(authH.ServeHTTP)))
 
 	return &recoveryTestEnv{
 		mux: mux, db: db, svc: svc, userID: uid, username: "recuser", rl: lims,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
+		cookie:   &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
+		password: reauthPassword,
 	}
 }
 
@@ -94,8 +103,17 @@ func TestRecovery_HTTP_RegenerateLoginStatus(t *testing.T) {
 		t.Fatalf("regenerate without cookie: %d %s", rr.Code, rr.Body.String())
 	}
 
-	// 登录后 regenerate
+	// #598⑤：登录了但没有身份复核材料 → 403
 	rr = recReq(t, env, "POST", "/v1/auth/recovery/regenerate", nil, true)
+	if rr.Code != 403 {
+		t.Fatalf("regenerate without step-up: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": "wrong"}, true)
+	if rr.Code != 403 {
+		t.Fatalf("regenerate with wrong password: %d %s", rr.Code, rr.Body.String())
+	}
+
+	rr = recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": env.password}, true)
 	if rr.Code != 200 {
 		t.Fatalf("regenerate: %d %s", rr.Code, rr.Body.String())
 	}
@@ -226,7 +244,7 @@ func TestRecovery_HTTP_LoginRateLimitUser(t *testing.T) {
 
 func TestRecovery_HTTP_LoginDisabledAccount(t *testing.T) {
 	env := newRecoveryTestEnv(t)
-	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", nil, true)
+	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": env.password}, true)
 	if rr.Code != 200 {
 		t.Fatalf("regenerate: %d %s", rr.Code, rr.Body.String())
 	}
@@ -248,5 +266,37 @@ func TestRecovery_HTTP_LoginDisabledAccount(t *testing.T) {
 	msg, _ := decodeBody(t, rr)["error"].(string)
 	if msg != "账户已被禁用，请联系管理员" {
 		t.Fatalf("文案 = %q，期望固定的「账户已被禁用，请联系管理员」", msg)
+	}
+}
+
+// TestStepUp_HTTP_Gates 守住 #598⑤ 的复核入口：匿名、无 Passkey、无效断言都不放行。
+func TestStepUp_HTTP_Gates(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+
+	if rr := recReq(t, env, "POST", "/v1/auth/stepup/passkey/options", nil, false); rr.Code != 401 {
+		t.Fatalf("匿名 stepup options: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := recReq(t, env, "POST", "/v1/auth/stepup/passkey/options", nil, true); rr.Code != 400 {
+		t.Fatalf("无 Passkey 的账户 stepup options 应 400, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := recReq(t, env, "POST", "/v1/auth/stepup/passkey", map[string]any{"id": "bogus"}, true); rr.Code != 403 {
+		t.Fatalf("伪造断言的 stepup: %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+// TestRecoveryRegenerate_NoPasswordRequiresStepUpToken：无密码账户缺/错 stepUpToken 都是 403。
+func TestRecoveryRegenerate_NoPasswordRequiresStepUpToken(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	for _, body := range []any{nil, map[string]string{"stepUpToken": "bogus"}} {
+		rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", body, true)
+		if rr.Code != 403 {
+			t.Fatalf("无密码账户缺 stepUpToken 应 403, body=%v got %d %s", body, rr.Code, rr.Body.String())
+		}
+	}
+	if _, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil {
+		t.Fatalf("count: %v", err)
 	}
 }

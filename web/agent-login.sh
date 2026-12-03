@@ -10,7 +10,7 @@
 #
 # 环境变量：
 #   ANOTIFY_BASE_URL      服务器地址（必填，或第一个位置参数）
-#   ANOTIFY_DEVICE_NAME   覆盖设备名（默认 hostname）
+#   ANOTIFY_DEVICE_NAME   覆盖设备名（默认自动探测，见 detect_device_name）
 #
 # 退出码：
 #   0  成功（凭证已写入）
@@ -65,6 +65,29 @@ cred_file() {
 	printf '%s/credentials.json' "$(config_dir)"
 }
 
+# detect_device_name 按可靠程度依次尝试，最后兑成「<OS> · <user>」。
+# 只靠 hostname 的话，精减容器 / 部分 Linux 发行版上没有这个命令，授权页就只剩「unknown」，
+# 用户没法判断是不是自己的终端（#598⑥）。localhost 这类同值也没信息量，一并跳过。
+detect_device_name() {
+	for _candidate in \
+		"$(hostname 2>/dev/null)" \
+		"$(uname -n 2>/dev/null)" \
+		"${HOSTNAME:-}" \
+		"$(cat /etc/hostname 2>/dev/null)"; do
+		case "$_candidate" in
+		"" | unknown | localhost | localhost.localdomain) continue ;;
+		esac
+		printf '%s\n' "$_candidate"
+		return 0
+	done
+	_os="$(uname -s 2>/dev/null)"
+	[ -n "$_os" ] || _os="unknown-os"
+	_user="${USER:-${LOGNAME:-}}"
+	[ -n "$_user" ] || _user="$(id -un 2>/dev/null)"
+	[ -n "$_user" ] || _user="unknown-user"
+	printf '%s · %s\n' "$_os" "$_user"
+}
+
 # ----------------------------------------------------------------------------
 # 参数与自检
 # ----------------------------------------------------------------------------
@@ -78,7 +101,9 @@ fi
 # 去掉尾部斜杠
 BASE="${BASE%/}"
 
-DEVICE_NAME="${ANOTIFY_DEVICE_NAME:-$(hostname 2>/dev/null || echo unknown)}"
+DEVICE_NAME="${ANOTIFY_DEVICE_NAME:-$(detect_device_name)}"
+# 服务端上限 64 字符（deviceNameMaxLen）；超了建会话直接 400，这里先截断。
+DEVICE_NAME="$(printf '%s' "$DEVICE_NAME" | cut -c1-64)"
 
 CRED="$(cred_file)"
 

@@ -1032,6 +1032,7 @@
                 >{{t "passkeyenroll.panel.via_qr"}}</span
               >
               · <span>{{t "common.time.just_now"}}</span>
+              · <span id="enroll-device-code" class="mono hidden"></span>
             </div>
           </div>
         </div>
@@ -1344,6 +1345,25 @@
     return "desktop";
   }
 
+  /* #598④：默认名按 UA 推断成「浏览器 · 系统」，识别不出才退回「新设备」 */
+  function defaultPasskeyName() {
+    const ua = navigator.userAgent || "";
+    let browser = "";
+    if (/Edg\//.test(ua)) browser = "Edge";
+    else if (/OPR\//.test(ua)) browser = "Opera";
+    else if (/Firefox\//.test(ua)) browser = "Firefox";
+    else if (/Chrome\//.test(ua)) browser = "Chrome";
+    else if (/Safari\//.test(ua)) browser = "Safari";
+    let os = "";
+    if (/iPhone|iPad|iPod/.test(ua)) os = "iOS";
+    else if (/Android/.test(ua)) os = "Android";
+    else if (/Mac OS X|Macintosh/.test(ua)) os = "macOS";
+    else if (/Windows/.test(ua)) os = "Windows";
+    else if (/Linux/.test(ua)) os = "Linux";
+    const guess = [browser, os].filter(Boolean).join(" · ");
+    return guess || t("uxaudit.security.default_new_name", "新设备");
+  }
+
   // 401 委托给 Anotify.api（其内置路由守卫会跳登录页）；
   // 其他失败记入 loadFailed，渲染「载入失败 + 重试」——**不伪造数据**（#273）。
   async function fetchApi(path, options) {
@@ -1361,11 +1381,7 @@
     }
   }
 
-  // fetchApiResult：同 fetchApi，但把 HTTP 状态一起带回来。
-  //
-  // 为什么需要：失败原本一律折成 null，页面只能知道「没数据」——于是
-  // 「后端挂了」和「一个 Passkey 都没有」画成了同一个空态，计数还写死 0。
-  // 带上 status 才分得开：错误要 error 卡 + 重试，空才是空态。
+  // fetchApiResult：同 fetchApi，但带回 HTTP 状态 —— 「后端挂了」与「一个都没有」必须分开画。
   async function fetchApiResult(path, options) {
     try {
       const res = await fetch(
@@ -1567,12 +1583,16 @@
   }
 
   async function renamePasskey(p) {
-    const name = prompt(
-      t("security.prompt.rename", "给这个 Passkey 起个新名字："),
-      p.name,
-    );
-    if (!name || !name.trim() || name.trim() === p.name) return;
-    const newName = name.trim();
+    /* #598④：原生 prompt 下线 —— 同一套输入弹层，默认值就是现名。 */
+    const raw = await Anotify.promptInput({
+      title: t("security.prompt.rename_title", "重命名 Passkey"),
+      label: t("security.prompt.rename_label", "新名字"),
+      value: p.name,
+      confirmLabel: t("security.prompt.rename_save", "保存"),
+    });
+    if (raw === null) return;
+    const name = raw.trim();
+    if (!name || name === p.name) return;
     try {
       const res = await fetch(
         API + "/auth/passkeys/" + encodeURIComponent(p.id),
@@ -1645,8 +1665,7 @@
   }
 
   async function addPasskey() {
-    // 情况 1：浏览器不支持 WebAuthn —— 硬件限制，无法绕过。
-    if (!window.PublicKeyCredential || !navigator.credentials?.create) {
+      if (!window.PublicKeyCredential || !navigator.credentials?.create) {
       Anotify.errorBar(
         t(
           "uxaudit.security.alert_no_webauthn",
@@ -1666,14 +1685,17 @@
       );
       return;
     }
-    // 让用户给新凭证起个名字
-    const name = prompt(
-      t(
-        "uxaudit.security.prompt_new_name",
-        "给这个 Passkey 起个名字（如「主力手机」）：",
+    // 让用户给新凭证起个名字（#598④：默认值按 UA 推断，比「新设备」有信息量）
+    const name = await Anotify.promptInput({
+      title: t("uxaudit.security.prompt_new_name_title", "给这个 Passkey 起个名字"),
+      body: t(
+        "uxaudit.security.prompt_new_name_hint",
+        "名字只用于在你自己的设备列表里辨认它。",
       ),
-      t("uxaudit.security.default_new_name", "新设备"),
-    );
+      label: t("security.passkey.name_label", "名称"),
+      value: defaultPasskeyName(),
+      confirmLabel: t("security.passkey.name_confirm", "添加"),
+    });
     if (name === null) return; // 用户取消
     try {
       // 已登录用户补建凭证（走 /auth/passkeys/register*，区别于注册新用户）
@@ -1890,12 +1912,22 @@
         btn.textContent = prev || t(labelKey, "复制");
       }, 1500);
     };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, () => {
-        window.prompt(t("security.recovery.copy_all", "复制全部"), text);
+    /* #598④：剪贴板兜底也走输入弹层（文本已全选），不再弹原生 prompt。 */
+    const manual = () =>
+      Anotify.promptInput({
+        title: t("security.recovery.copy_all", "复制全部"),
+        body: t(
+          "security.recovery.copy_manual",
+          "浏览器不让直接写剪贴板。下面的文本已全选，按 Ctrl/Cmd+C 复制。",
+        ),
+        value: text,
+        confirmLabel: t("common.action.close", "关闭"),
+        cancelLabel: t("common.dialog.cancel", "取消"),
       });
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, manual);
     } else {
-      window.prompt(t("security.recovery.copy_all", "复制全部"), text);
+      manual();
       done();
     }
   }
@@ -1977,6 +2009,94 @@
     renderRecovery();
   }
 
+  /* #598⑤：重签恢复码前的身份复核 */
+  async function recoveryStepUp() {
+    let hasPassword =
+      PWD && typeof PWD.hasPassword === "boolean" ? PWD.hasPassword : null;
+    if (hasPassword === null) {
+      const data = await fetchApi(API + "/auth/password", {
+        credentials: "same-origin",
+      });
+      hasPassword = !!(data && data.hasPassword);
+    }
+    if (hasPassword) {
+      const pwd = await Anotify.promptInput({
+        title: t("security.recovery.stepup_password_title", "先确认是你本人"),
+        body: t(
+          "security.recovery.stepup_password_body",
+          "重新生成会让旧码全部立即失效，请输入当前密码。",
+        ),
+        label: t("security.password.modal.current_label", "当前密码"),
+        type: "password",
+        confirmLabel: t("security.recovery.stepup_continue", "继续"),
+      });
+      if (pwd === null) return null;
+      return { currentPassword: pwd };
+    }
+    if (!window.PublicKeyCredential || !navigator.credentials?.get) {
+      toast(
+        t(
+          "security.recovery.stepup_no_passkey",
+          "当前浏览器不支持 Passkey，无法重新验证身份。请先设置密码。",
+        ),
+        true,
+      );
+      return null;
+    }
+    try {
+      const optRes = await fetch(API + "/auth/stepup/passkey/options", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: "{}",
+      });
+      if (!optRes.ok) throw new Error(await Anotify.errorMessage(optRes));
+      const opts = await optRes.json();
+      const publicKey = opts.publicKey || opts;
+      publicKey.challenge = b64urlToBuf(publicKey.challenge);
+      if (publicKey.allowCredentials) {
+        publicKey.allowCredentials = publicKey.allowCredentials.map((c) => ({
+          ...c,
+          id: b64urlToBuf(c.id),
+        }));
+      }
+      const assertion = await navigator.credentials.get({ publicKey });
+      const payload = {
+        id: assertion.id,
+        rawId: bufToB64url(assertion.rawId),
+        type: assertion.type,
+        response: {
+          clientDataJSON: bufToB64url(assertion.response.clientDataJSON),
+          authenticatorData: bufToB64url(assertion.response.authenticatorData),
+          signature: bufToB64url(assertion.response.signature),
+          userHandle: assertion.response.userHandle
+            ? bufToB64url(assertion.response.userHandle)
+            : null,
+        },
+      };
+      const res = await fetch(API + "/auth/stepup/passkey", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(await Anotify.errorMessage(res));
+      const data = await res.json();
+      if (!data || !data.stepUpToken) throw new Error("no stepUpToken");
+      return { stepUpToken: data.stepUpToken };
+    } catch (e) {
+      if (e && e.name === "NotAllowedError") return null; // 用户取消
+      toast(
+        t("security.recovery.stepup_failed", "身份校验失败：{msg}").replace(
+          "{msg}",
+          (e && e.message) || String(e),
+        ),
+        true,
+      );
+      return null;
+    }
+  }
+
   async function regenRecoveryCodes() {
     if (
       !(await Anotify.confirmDanger({
@@ -1989,6 +2109,8 @@
     ) {
       return;
     }
+    const stepUp = await recoveryStepUp();
+    if (!stepUp) return;
     const btn = document.getElementById("recovery-regen-btn");
     const prev = btn ? btn.textContent : "";
     if (btn) {
@@ -2000,7 +2122,7 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify(stepUp),
       });
       if (!res.ok) {
         throw new Error(await Anotify.errorMessage(res));
@@ -2052,10 +2174,8 @@
     } catch (_) {}
   }
 
-  // ==================== 密码登录（第二套登录模型） ====================
-  // 端点：GET / POST / DELETE /v1/auth/password
-  // PWD = { hasPassword, updatedAt }；null = 还没载入 / 载入失败。
-  // 后一种情况必须渲染成错误态，不能渲染成「未设置」（不伪造数据）。
+  // ==================== 密码登录：GET / POST / DELETE /v1/auth/password ====================
+  // PWD = { hasPassword, updatedAt }；null = 载入失败（渲染错误态，不当成「未设置」）。
   let PWD = null;
   let pwdMode = "set"; // set | change | remove
   let pwdBusy = false;
@@ -2202,10 +2322,7 @@
     }
 
     Anotify.openModal(modal);
-    // 同步聚焦，不要用 setTimeout(…, 30) 延迟：那个延迟回调会与「用户（或密码管理器）
-    // 立刻点进另一个输入框」赛跑，把焦点从当前输入框抢走——实测在慢速机器上
-    // 会让键入落到错误的字段（当前密码框变成 old+new 拼接、新密码框被清空）。
-    // openModal 已同步摘掉 hidden/flex，元素此刻就可聚焦。
+    // 同步聚焦：setTimeout 延迟会与用户的下一击赛跑，把焦点抢走（慢机器上实测）。
     const first = needCurrent ? cur : nw;
     if (first) first.focus();
   }
@@ -2715,6 +2832,12 @@
       // 填充设备信息
       const hint = data.deviceHint || "—";
       document.getElementById("enroll-device-hint").textContent = hint;
+      /* #598⑧：同一个短码也显示在旧设备上，两边一致再批准 */
+      const codeEl = document.getElementById("enroll-device-code");
+      if (codeEl) {
+        codeEl.textContent = data.userCode || "";
+        codeEl.classList.toggle("hidden", !data.userCode);
+      }
       // 平台图标（SEC-3：SVG，不再用 emoji）
       const iconBox = document.getElementById("enroll-device-icon");
       if (iconBox) iconBox.innerHTML = PLATFORM_SVG[platformKind(hint)];

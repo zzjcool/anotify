@@ -559,6 +559,50 @@ async function webVerify(server, seedSession) {
 		const bodyText = await waitForBodyText(page, (t) => t.includes("verify-host") && /notify:send|发送/i.test(t));
 		H.check("AC-05 confirm 态显示设备名", bodyText.includes("verify-host"), `body 未含 verify-host`);
 		H.check("AC-05 confirm 态显示 notify:send 勾选项", /notify:send|发送/i.test(bodyText), `body 未含 send scope`);
+		// #598⑦：scope 代码与说明都不许被 uppercase（页内 .scope-group 与 ui.css 的同名类撞了，
+		// 整组继承 text-transform: uppercase，实测渲染成「NOTIFY:SEND」「允许 AGENT …」）。
+		const scopeStyle = await page.evaluate(() => {
+			const code = document.querySelector("#state-confirm .scope-code");
+			const desc = document.querySelector("#state-confirm .scope-desc");
+			const cs = (n) => (n ? getComputedStyle(n) : null);
+			return {
+				codeText: code ? code.textContent.trim() : null,
+				codeTransform: cs(code)?.textTransform || "",
+				codeRendered: code ? code.getBoundingClientRect().width : 0,
+				descTransform: cs(desc)?.textTransform || "",
+				descText: desc ? desc.textContent.trim() : "",
+			};
+		});
+		H.eq("#598⑦ scope 代码按原样小写渲染", scopeStyle.codeText, "notify:send");
+		H.check(
+			"#598⑦ scope 代码没有 text-transform: uppercase",
+			scopeStyle.codeTransform === "none",
+			`text-transform=${scopeStyle.codeTransform}`,
+		);
+		H.check(
+			"#598⑦ scope 说明没有 text-transform: uppercase",
+			scopeStyle.descTransform === "none",
+			`text-transform=${scopeStyle.descTransform}`,
+		);
+		// #598⑥：设备名旁要显示请求来源 IP 与发起时间（建会话时服务端看到的那个 IP）
+		const origin = await page.evaluate(() => {
+			const n = document.getElementById("confirm-device-origin");
+			if (!n) return null;
+			return {
+				hidden: n.classList.contains("hidden"),
+				text: (n.textContent || "").trim(),
+			};
+		});
+		H.check(
+			"#598⑥ 设备卡显示请求来源 IP",
+			origin && origin.hidden === false && origin.text.includes("198.51.100."),
+			JSON.stringify(origin),
+		);
+		H.check(
+			"#598⑥ 设备卡显示发起时间",
+			origin && /\d{1,2}:\d{2}|\d/.test(origin.text),
+			JSON.stringify(origin),
+		);
 		// 移动视口也无溢出
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.waitForSelector("#lang-switcher-login button[aria-haspopup]", { timeout: 5000 });

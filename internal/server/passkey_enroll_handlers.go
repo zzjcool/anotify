@@ -45,7 +45,9 @@ type enrollAnonView struct {
 type enrollWatchResp struct {
 	Status     string `json:"status"`
 	DeviceHint string `json:"deviceHint,omitempty"`
-	ExpiresAt  int64  `json:"expiresAt"`
+	// UserCode 是本次授权的短码（#598）：旧设备拿它与新设备屏幕核对。
+	UserCode  string `json:"userCode,omitempty"`
+	ExpiresAt int64  `json:"expiresAt"`
 }
 
 type enrollPollResp struct {
@@ -61,6 +63,8 @@ type enrollRequestReq struct {
 
 type enrollRequestResp struct {
 	Secret string `json:"secret"`
+	// UserCode 回给新设备（#598）：等待页那一行「本次短码」。
+	UserCode string `json:"userCode,omitempty"`
 }
 
 // ---------- 路由分发 ----------
@@ -167,7 +171,11 @@ func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id 
 		"ip", clientIP(r),
 		"device_hint", auth.SanitizeDeviceHint(req.DeviceHint),
 	)
-	writeJSON(w, 200, enrollRequestResp{Secret: secret})
+	resp := enrollRequestResp{Secret: secret}
+	if s, serr := h.mgr.GetByID(id); serr == nil && s != nil {
+		resp.UserCode = auth.FormatUserCode(s.UserCode)
+	}
+	writeJSON(w, 200, resp)
 }
 
 // watch 旧设备轮询（需登录 Cookie，属主校验）。
@@ -186,6 +194,7 @@ func (h *passkeyEnrollHandler) watch(w http.ResponseWriter, r *http.Request, id 
 	writeJSON(w, 200, enrollWatchResp{
 		Status:     s.Status,
 		DeviceHint: s.DeviceHint,
+		UserCode:   auth.FormatUserCode(s.UserCode),
 		ExpiresAt:  s.ExpiresAt,
 	})
 }

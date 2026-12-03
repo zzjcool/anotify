@@ -239,6 +239,14 @@
         font-size: 11px;
         color: var(--faint);
       }
+      /* #598⑥：来源 IP / 发起时间，空则整行隐藏 */
+      .device-origin {
+        margin-top: 2px;
+        font-size: 11px;
+        line-height: 1.5;
+        color: var(--faint);
+        overflow-wrap: anywhere;
+      }
 
       /* 身份条（防错账号）：沿用 .list-row 的行高/内距语言，底色走 accent token。
          刻意不用 .card —— 这是强调块而不是又一张卡片（卡片已经在外面了）。 */
@@ -292,7 +300,8 @@
         text-decoration: underline;
       }
 
-      .scope-group {
+      /* 不能叫 .scope-group：ui.css 里那个同名类带 text-transform: uppercase（#598⑦） */
+      .cli-scope-group {
         margin-top: 18px;
       }
       .scope-label {
@@ -327,8 +336,7 @@
         border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
         background: var(--accent-soft);
       }
-      /* 未申请的 scope 被 JS 置 disabled：这里直接按 :disabled 收光标与透明度，
-         不依赖 JS 加的那些工具类（tailwind 工具类会输给页内同优先级规则）。 */
+      /* 未申请的 scope 由 JS 置 disabled：按 :disabled 收光标与透明度 */
       .scope-option:has(input:disabled) {
         cursor: not-allowed;
         opacity: 0.5;
@@ -547,6 +555,7 @@
               </span>
               <div class="device-meta">
                 <div id="confirm-device" class="device-name" title=""></div>
+                <div id="confirm-device-origin" class="device-origin hidden"></div>
                 <div class="device-hint">
                   {{t "cliauth.confirm.ttl_hint"}}
                 </div>
@@ -574,7 +583,7 @@
             </div>
 
             <!-- 权限勾选组：勾选态统一 accent；未申请的项由 JS 置 disabled -->
-            <div class="scope-group">
+            <div class="cli-scope-group">
               <span class="scope-label">{{t "cliauth.confirm.scopes_label"}}</span>
               <div class="scope-list">
                 <label class="scope-option">
@@ -972,6 +981,29 @@
           const devEl = document.getElementById("confirm-device");
           devEl.textContent = data.deviceName || "—";
           devEl.setAttribute("title", data.deviceName || "");
+
+          /* #598⑥：来源 IP + 发起时间，空就不出这一行 */
+          const originEl = document.getElementById("confirm-device-origin");
+          if (originEl) {
+            const bits = [];
+            if (data.requestIP)
+              bits.push(
+                t("cliauth.confirm.request_from", "来源 {ip}").replace(
+                  "{ip}",
+                  data.requestIP,
+                ),
+              );
+            if (data.createdAt)
+              bits.push(
+                t("cliauth.confirm.requested_at", "发起于 {time}").replace(
+                  "{time}",
+                  Anotify.fmt.text(data.createdAt, "time", ""),
+                ),
+              );
+            const text = bits.filter(Boolean).join(" · ");
+            originEl.textContent = text;
+            originEl.classList.toggle("hidden", !text);
+          }
 
           /* 当前登录身份（/v1/auth/me） */
           const me = await loadMe();

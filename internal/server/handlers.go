@@ -51,21 +51,15 @@ func readJSON(r *http.Request, v any) error {
 	return json.NewDecoder(r.Body).Decode(v)
 }
 
-// isJSONMediaType 解 Content-Type 参数后比 media type（大小写不敏感）。
-//
-// 用 mime.ParseMediaType 而不是 strings.HasPrefix：`application/json; charset=utf-8`
-// 是浏览器与常见 SDK 的默认写法，前缀匹配会把它们一起拒掉；反过来手写切分又容易把
-// `application/jsonx` 当 JSON。ParseMediaType 同时做了下划线与参数格式校验。
+// isJSONMediaType 解 Content-Type 参数后比 media type（大小写不敏感）：前缀匹配会拒掉
+// `application/json; charset=utf-8`（浏览器默认写法），手写切分又会把 `application/jsonx` 当 JSON。
 func isJSONMediaType(ct string) bool {
 	mt, _, err := mime.ParseMediaType(ct)
 	return err == nil && strings.EqualFold(mt, "application/json")
 }
 
 // writeReadJSONErr 把 readJSON 的错误翻译成响应：非 JSON → 415，其余 → 400。
-//
-// 调用纪律：凡是用 readJSON 的 handler 都必须走它（而不是自己 writeErr(w, 400, ...)），
-// 否则「Content-Type 不对」会被报成「请求体解析失败」，客户端永远查不出原因。
-// 参数 msg 保留各端点原来的 400 文案（有的端点用「缺少 role」而不是「解析失败」）。
+// 用 readJSON 的 handler 必须走它，否则「Content-Type 不对」会被报成「解析失败」。
 func writeReadJSONErr(w http.ResponseWriter, err error, msg string) {
 	if errors.Is(err, errUnsupportedMediaType) {
 		writeErr(w, http.StatusUnsupportedMediaType, "请求体必须是 application/json")
@@ -74,11 +68,8 @@ func writeReadJSONErr(w http.ResponseWriter, err error, msg string) {
 	writeErr(w, http.StatusBadRequest, msg)
 }
 
-// readOptionalJSON 读「可选 body」的两种端点（Content-Type 只在**真的有 body 时**校验）。
-//
-// 空 body 对调用方是合法输入（discoverable 登录 / 删除密码时前端可以不传 body），
-// 所以 EOF 必须放行；但「有 body 且不是 JSON」不能静默吞掉 —— 旧写法 `_ = readJSON`
-// 会让带 body 的跨站表单看起来「成功但字段全空」，比报错更难查。
+// readOptionalJSON 读「可选 body」：空 body 放行（EOF），但「有 body 且不是 JSON」不能
+// 静默吞掉 —— 旧写法 `_ = readJSON` 会让跨站表单看起来「成功但字段全空」。
 func readOptionalJSON(r *http.Request, v any) error {
 	err := readJSON(r, v)
 	if err == nil || errors.Is(err, io.EOF) {

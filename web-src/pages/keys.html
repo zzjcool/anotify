@@ -353,10 +353,7 @@
     <div class="page-head">
       <div class="min-w-0">
         <h2 class="page-title">{{t "keys.title"}}</h2>
-        <!-- #385：副标题在 390 下原本折成 4 行（~168px 页头），把第一行 Key 挤到
-             587px。这里只留「Agent 用哪条接口上报」这一句（≤2 行），
-             安全提示（只展示一次 / 只存哈希）本来就在下方「Key 的安全实践」卡里
-             逐条写着，不是丢失而是去重；悬停仍能看到被收起的整句。 -->
+        <!-- #385：只留「Agent 用哪条接口上报」这一句；安全提示在下方卡片里，悬停看整句。 -->
         <p class="page-sub" title="{{t "keys.desc_tip"}}">
           {{t "keys.desc_prefix"}}<code class="kx-inline-code">POST /v1/namespaces/{namespace}/events</code>{{t "keys.desc_suffix"}}
         </p>
@@ -569,11 +566,14 @@
         <p class="card-sub">{{t "keys.create.subtitle"}}</p>
         <div class="field kx-field">
           <label class="field-label" for="new-key-name">{{t "keys.create.name_label"}}</label>
+          <!-- #598②：名称必填（拦截在 generateKey，行内错误，不用原生气泡）。 -->
           <input
             id="new-key-name"
             class="input"
             type="text"
             autocomplete="off"
+            required
+            maxlength="64"
             placeholder="{{t "keys.create.name_placeholder"}}"
           />
         </div>
@@ -673,9 +673,7 @@
       let CREATED_IN_MODAL = false;
       let LAST_FOCUS = null; // 弹层关闭后焦点归还到这个元素
       let FETCH_ERROR = null; // 最近一次请求失败的原因（渲染错误态用，不伪造数据）
-      /* #377：首屏只拉一页（≤20 条），DOM 不随总条数线性增长；
-         搜索只在已加载的页上本地过滤，加载更多翻下一页。
-         #585：`q` / `pages` 写进 URL —— 返回、后退、刷新、分享链接都看到同一份筛选与已加载深度。 */
+      /* #377/#585：首屏只拉一页，搜索只过滤已加载的页；q/pages 写进 URL。 */
       const KEYS_PAGE = 20;
       const listState = window.Anotify.listState({
         page: "keys.html",
@@ -1034,6 +1032,39 @@
         if (first) first.focus({ preventScroll: true });
       }
 
+      /* #598①：第 2 步的 Key 已落库，关掉就没有第二次明文 —— Esc / 遮罩 / ✕ 先问一句。 */
+      let CLOSE_PENDING = false;
+      async function requestClose() {
+        if (CLOSE_PENDING) return;
+        const step2 = document.getElementById("create-step-2");
+        if (step2 && !step2.classList.contains("hidden")) {
+          CLOSE_PENDING = true;
+          let ok = false;
+          try {
+            ok = await window.Anotify.confirmDanger({
+              title: t("keys.confirm.close_unsaved_title", "关闭前先确认已保存"),
+              body: t(
+                "keys.confirm.close_unsaved",
+                "关闭后就再也看不到这个 Key 了。确定已经保存好了吗？",
+              ),
+              note: "",
+              confirmLabel: t("keys.confirm.close_unsaved_ok", "我已保存，关闭"),
+              cancelLabel: t("keys.confirm.close_unsaved_cancel", "留在这里"),
+            });
+          } finally {
+            CLOSE_PENDING = false;
+          }
+          if (!ok) return;
+        }
+        /* 已落库：关掉时按服务端重拉，否则列表里看不到刚建的那把。 */
+        const created = CREATED_IN_MODAL;
+        closeCreate();
+        if (created) {
+          window.Anotify.toast(t("keys.toast.created", "Key 已创建"));
+          await loadKeys();
+        }
+      }
+
       function closeCreate() {
         const modal = modalEl();
         Anotify.closeModal(modal);
@@ -1060,11 +1091,19 @@
         // #616：disabled 必须在第一个 await 之前置上（双击的第二下就不再派发 click）；
         // POST /v1/keys 不幂等 —— 多建的那把只展示后到的明文，先到的那把用户永远拿不到。
         if (btn && btn.disabled) return;
-        const name =
-          document.getElementById("new-key-name").value.trim() ||
-          t("keys.unnamed_key", "未命名 Key");
+        const nameEl = document.getElementById("new-key-name");
+        const name = nameEl ? nameEl.value.trim() : "";
         const scopes = selectedScopes();
         const errEl = document.getElementById("create-error");
+        if (!name) {
+          errEl.textContent = t(
+            "keys.error.name_required",
+            "给这个 Key 起个名字，方便以后吊销它",
+          );
+          errEl.classList.remove("hidden");
+          if (nameEl) nameEl.focus({ preventScroll: true });
+          return;
+        }
         if (scopes.length === 0) {
           errEl.textContent = t("keys.error.no_scope", "请至少选择一个权限范围");
           errEl.classList.remove("hidden");
@@ -1136,7 +1175,7 @@
       }
 
       // ==================== 事件绑定 ====================
-      // 弹层挂到 document.body 上：页面内容外层 .reveal 有 transform，position:fixed 的后代会被真的裁在那层容器里。
+      // 弹层要挂到 body：外层 .reveal 的 transform 会裁掉 position:fixed 的后代。
       const MODAL_EL = modalEl();
       if (MODAL_EL && MODAL_EL.parentNode !== document.body)
         document.body.appendChild(MODAL_EL);
@@ -1147,8 +1186,8 @@
       };
       bind("btn-create", "click", (e) => openCreate(e.currentTarget));
       bind("btn-create-empty", "click", (e) => openCreate(e.currentTarget));
-      bind("create-close", "click", () => closeCreate());
-      bind("create-cancel", "click", () => closeCreate());
+      bind("create-close", "click", () => requestClose());
+      bind("create-cancel", "click", () => requestClose());
       bind("create-submit", "click", () => generateKey());
       bind("create-done", "click", () => finishCreate());
       bind("new-key-copy", "click", (e) => copyNewKey(e.currentTarget));
@@ -1156,7 +1195,7 @@
       // 点遮罩关闭（只有点在遮罩本身、不是面板里才算）
       if (MODAL_EL)
         MODAL_EL.addEventListener("click", (e) => {
-          if (e.target === MODAL_EL) closeCreate();
+          if (e.target === MODAL_EL) requestClose();
         });
 
       // Esc 关闭
@@ -1164,8 +1203,16 @@
         if (e.key !== "Escape") return;
         const modal = modalEl();
         if (!modal || modal.classList.contains("hidden")) return;
+        /* 二次确认弹层叠在上面时，Esc 归它（等于「取消」），不要再开一个确认层。 */
+        const dialog = document.getElementById("anotify-dialog");
+        if (dialog && !dialog.classList.contains("hidden")) return;
         e.preventDefault();
-        closeCreate();
+        requestClose();
+      });
+
+      bind("new-key-name", "input", () => {
+        const errEl = document.getElementById("create-error");
+        if (errEl) errEl.classList.add("hidden");
       });
 
       // ==================== 页面组装 ====================

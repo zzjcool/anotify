@@ -40,6 +40,7 @@ type CliAuthSession struct {
 	SecretHash      string
 	UserCode        string
 	DeviceName      string
+	RequestIP       string // 建会话时服务端看到的来源 IP（#598；旧行为空串）
 	Kind            string // apikey 或 passkey（默认 apikey）
 	DeviceHint      string // Passkey 授权：新设备敲门时自报的设备信息
 	ScopesRequested []string
@@ -74,17 +75,17 @@ func (d *DB) CreateCliAuthSession(s *CliAuthSession) error {
 	if s.KeyID != "" {
 		keyID = s.KeyID
 	}
-	// kind 为空时默认 apikey（向后兼容现有 CLI 调用方）
+	// kind 为空时默认 apikey
 	kind := s.Kind
 	if kind == "" {
 		kind = CliAuthKindAPIKey
 	}
 	_, err = d.Exec(
 		`INSERT INTO cli_auth_sessions
-		   (id, secret_hash, user_code, device_name, kind, device_hint, scopes_requested, scopes_granted,
+		   (id, secret_hash, user_code, device_name, request_ip, kind, device_hint, scopes_requested, scopes_granted,
 		    status, user_id, key_id, created_at, expires_at, consumed_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		s.ID, s.SecretHash, s.UserCode, s.DeviceName, kind, s.DeviceHint, string(sr), sg,
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		s.ID, s.SecretHash, s.UserCode, s.DeviceName, s.RequestIP, kind, s.DeviceHint, string(sr), sg,
 		s.Status, userID, keyID, s.CreatedAt, s.ExpiresAt, s.ConsumedAt,
 	)
 	if err != nil {
@@ -102,10 +103,10 @@ func (d *DB) GetCliAuthSession(id string) (*CliAuthSession, error) {
 	var sr, sg sql.NullString
 	var userID, keyID sql.NullString
 	err := d.QueryRow(
-		`SELECT id, secret_hash, user_code, device_name, kind, device_hint, scopes_requested, scopes_granted,
+		`SELECT id, secret_hash, user_code, device_name, request_ip, kind, device_hint, scopes_requested, scopes_granted,
 		        status, user_id, key_id, created_at, expires_at, consumed_at
 		 FROM cli_auth_sessions WHERE id = ?`, id,
-	).Scan(&s.ID, &s.SecretHash, &s.UserCode, &s.DeviceName, &s.Kind, &s.DeviceHint, &sr, &sg,
+	).Scan(&s.ID, &s.SecretHash, &s.UserCode, &s.DeviceName, &s.RequestIP, &s.Kind, &s.DeviceHint, &sr, &sg,
 		&s.Status, &userID, &keyID, &s.CreatedAt, &s.ExpiresAt, &s.ConsumedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -129,10 +130,10 @@ func (d *DB) GetCliAuthSessionByCode(code string) (*CliAuthSession, error) {
 	var sr, sg sql.NullString
 	var userID, keyID sql.NullString
 	err := d.QueryRow(
-		`SELECT id, secret_hash, user_code, device_name, kind, device_hint, scopes_requested, scopes_granted,
+		`SELECT id, secret_hash, user_code, device_name, request_ip, kind, device_hint, scopes_requested, scopes_granted,
 		        status, user_id, key_id, created_at, expires_at, consumed_at
 		 FROM cli_auth_sessions WHERE user_code = ?`, code,
-	).Scan(&s.ID, &s.SecretHash, &s.UserCode, &s.DeviceName, &s.Kind, &s.DeviceHint, &sr, &sg,
+	).Scan(&s.ID, &s.SecretHash, &s.UserCode, &s.DeviceName, &s.RequestIP, &s.Kind, &s.DeviceHint, &sr, &sg,
 		&s.Status, &userID, &keyID, &s.CreatedAt, &s.ExpiresAt, &s.ConsumedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

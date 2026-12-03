@@ -407,7 +407,6 @@
 			try {
 				localStorage.setItem(THEME_KEY, m);
 			} catch (e) {
-				/* 写不进去就退化成“本次会话有效”，不影响渲染 */
 			}
 		}
 		paintThemeToggle(m);
@@ -535,7 +534,6 @@
 		try {
 			localStorage.setItem(LANG_HINT_KEY, JSON.stringify(state));
 		} catch (_) {
-			/* 写不进去：本次照常，只是下次还会提示 */
 		}
 	}
 	function rememberDismissedLang(code) {
@@ -1600,7 +1598,6 @@
 			onclick: () => closeSidebar(),
 		});
 
-		/* ----- 顶栏 ----- */
 		const menuBtn = el(
 			"button",
 			{
@@ -1906,7 +1903,6 @@
 			),
 		);
 
-		/* ----- 重组 DOM ----- */
 		const footer = el("footer", {
 			class: "app-footer",
 			text: t(
@@ -2029,7 +2025,6 @@
 			if (a) closeSidebar(false);
 		});
 
-		/* 滚动渐入 */
 		const io = new IntersectionObserver(
 			(entries) =>
 				entries.forEach(
@@ -2789,7 +2784,6 @@
 					return;
 				}
 			} catch (e) {
-				/* 落到 fail */
 			}
 			fail();
 		});
@@ -4543,8 +4537,7 @@
 		const foot = el("div", { class: "modal-foot" }, cancel, ok);
 		const panel = el("div", { class: "modal-panel" }, head, body, foot);
 		backdrop.append(panel);
-		/* 必须真的挂进文档：openModal 只切 .hidden/.flex，不负责挂载。
-		 * （少了这一行弹层永远不可见 —— e2e 只能等到 5s 超时。） */
+		/* 必须真的挂进文档：openModal 只切 .hidden/.flex，不负责挂载 */
 		document.body.append(backdrop);
 
 		const settle = (value) => {
@@ -4627,6 +4620,124 @@
 			// 默认焦点放“取消”：危险动作不能靠一次回车完成（与原生 confirm 相反，故意的）。
 			try {
 				dlg.cancel.focus({ preventScroll: true });
+			} catch (e) {
+				/* 无 focus 环境忽略 */
+			}
+		});
+	}
+
+	/* ---------- #598④ 统一输入弹层：替代原生 prompt ---------- */
+	let INPUT_DIALOG = null;
+	let INPUT_SETTLE = null;
+
+	function inputDialog() {
+		if (INPUT_DIALOG) return INPUT_DIALOG;
+		const backdrop = el("div", {
+			id: "anotify-input-dialog",
+			class: "modal-backdrop hidden",
+			role: "dialog",
+			"aria-modal": "true",
+			"aria-labelledby": "anotify-input-title",
+		});
+		const title = el("h3", {
+			id: "anotify-input-title",
+			class: "card-title",
+			text: "",
+		});
+		const headClose = el("button", {
+			type: "button",
+			class: "btn btn-ghost btn-icon",
+			"aria-label": t("common.action.close", "关闭"),
+			"data-dialog-close": "",
+			text: "×",
+		});
+		const head = el("div", { class: "modal-head" }, title, headClose);
+		const bodyText = el("p", { class: "card-sub", text: "" });
+		const label = el("label", {
+			class: "field-label",
+			for: "anotify-input-field",
+			text: "",
+		});
+		const input = el("input", {
+			id: "anotify-input-field",
+			class: "input",
+			type: "text",
+			autocomplete: "off",
+		});
+		const field = el("div", { class: "field" }, label, input);
+		const body = el("div", { class: "modal-body" }, bodyText, field);
+		const cancel = el("button", {
+			type: "button",
+			class: "btn btn-ghost",
+			"data-dialog-cancel": "",
+			text: t("common.dialog.cancel", "取消"),
+		});
+		const ok = el("button", {
+			type: "button",
+			class: "btn btn-primary",
+			"data-dialog-ok": "",
+			text: t("common.dialog.confirm", "确认"),
+		});
+		const foot = el("div", { class: "modal-foot" }, cancel, ok);
+		const panel = el("div", { class: "modal-panel" }, head, body, foot);
+		backdrop.append(panel);
+		document.body.append(backdrop);
+
+		const settle = (value) => {
+			if (!INPUT_SETTLE) return;
+			const resolve = INPUT_SETTLE;
+			INPUT_SETTLE = null;
+			closeModal(backdrop);
+			resolve(value);
+		};
+		const submit = () => settle(input.value);
+		cancel.addEventListener("click", () => settle(null));
+		headClose.addEventListener("click", () => settle(null));
+		ok.addEventListener("click", submit);
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				submit();
+			}
+		});
+		backdrop.addEventListener("click", (event) => {
+			if (event.target === backdrop) settle(null);
+		});
+		backdrop.addEventListener("modal:dismiss", (event) => {
+			event.preventDefault();
+			settle(null);
+		});
+
+		INPUT_DIALOG = { backdrop, title, bodyText, label, field, input, cancel, ok };
+		return INPUT_DIALOG;
+	}
+
+	/* promptInput(opts) → Promise<string|null>：opts = {title, body, label, value,
+	   placeholder, type, confirmLabel, cancelLabel}；null 表示取消（含 Esc / 点背景）。 */
+	function promptInput(opts) {
+		const o = opts && typeof opts === "object" ? opts : {};
+		const dlg = inputDialog();
+		return new Promise((resolve) => {
+			if (INPUT_SETTLE) {
+				const prev = INPUT_SETTLE;
+				INPUT_SETTLE = null;
+				prev(null);
+			}
+			INPUT_SETTLE = resolve;
+			dlg.title.textContent = o.title || t("common.dialog.input_title", "输入");
+			dlg.bodyText.textContent = o.body || "";
+			dlg.bodyText.classList.toggle("hidden", !o.body);
+			dlg.label.textContent = o.label || "";
+			dlg.label.classList.toggle("hidden", !o.label);
+			dlg.input.value = typeof o.value === "string" ? o.value : "";
+			dlg.input.type = o.type === "password" ? "password" : "text";
+			dlg.input.placeholder = o.placeholder || "";
+			dlg.ok.textContent = o.confirmLabel || t("common.dialog.confirm", "确认");
+			dlg.cancel.textContent = o.cancelLabel || t("common.dialog.cancel", "取消");
+			openModal(dlg.backdrop);
+			try {
+				dlg.input.focus({ preventScroll: true });
+				dlg.input.select();
 			} catch (e) {
 				/* 无 focus 环境忽略 */
 			}
@@ -5981,6 +6092,7 @@
 		errorFacts,
 		errorMessage,
 		confirmDanger,
+		promptInput,
 		guardDirty,
 		guardUnload,
 		undoBar,
@@ -6140,7 +6252,6 @@
 		   produce an English hint). */
 		let target = null;
 		for (const pref of prefs) {			let resolved = null;
-			/* exact match */
 			for (const lower of Object.keys(lowerToCanon)) {
 				if (lower === pref) {
 					resolved = lowerToCanon[lower];

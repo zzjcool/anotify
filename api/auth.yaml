@@ -628,12 +628,21 @@ paths:
   /v1/auth/recovery/regenerate:
     post:
       tags: [auth]
-      summary: 重新生成恢复码（作废全部未用旧码）
+      summary: 重新生成恢复码（作废全部未用旧码，需重新验证身份）
       description: |
         作废当前用户全部未使用恢复码并签发新一批（8 个），明文仅在本响应返回**一次**。
         签发失败 `400`。无码时 `recoveryCodes` 是 `[]`（不是 `null`）。
+
+        **需要重新验证身份**（#598）：已设置密码时必须在 body 里给 `currentPassword`；
+        未设置密码时给 `stepUpToken`（由 `POST /v1/auth/stepup/passkey` 换得）。
+        只凭会话 Cookie 拒绝 `403` —— 否则一个被盗的 Cookie 就能作废机主全部恢复码。
       operationId: regenerateRecoveryCodes
       security: [{ session: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecoveryRegenerateRequest" }
       responses:
         "200":
           description: 新恢复码明文（仅此一次）
@@ -642,6 +651,46 @@ paths:
               schema: { $ref: "#/components/schemas/RecoveryCodesResult" }
         "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
+        "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
+
+  /v1/auth/stepup/passkey/options:
+    post:
+      tags: [auth]
+      summary: 身份复核（step-up）的 Passkey assertion options
+      description: |
+        当前登录用户的 assertion options，交给 `navigator.credentials.get()`。用于「未设置密码」
+        的账户在危险操作前重新验证身份（#598⑤）；有密码的账户直接用密码，不走这里。
+      operationId: beginStepUpPasskey
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: assertion options
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebAuthnRequestOptions" }
+        "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
+        "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
+
+  /v1/auth/stepup/passkey:
+    post:
+      tags: [auth]
+      summary: 用 Passkey 断言换一次性 step-up 凭证
+      description: |
+        校验 assertion（body 是裸 WebAuthn assertion JSON），成功后返回 `stepUpToken`：
+        一次性、5 分钟有效、只属于当前用户，交给 `POST /v1/auth/recovery/regenerate`。
+        不建新会话；会话还是原来那个。断言无效/过期 → `403`。
+      operationId: finishStepUpPasskey
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: 一次性凭证
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StepUpResult" }
+        "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
 
   /v1/auth/recovery/status:
@@ -1894,6 +1943,28 @@ components:
           items: { type: string }
           description: 8 个一次性恢复码明文；无码时是 `[]`（不是 `null`）
 
+    RecoveryRegenerateRequest:
+      type: object
+      description: |
+        重新生成恢复码的身份复核材料（#598）：已设置密码时给 `currentPassword`，
+        未设置密码时给 `stepUpToken`。两者都缺 → `403`。
+      properties:
+        currentPassword:
+          type: string
+          description: 当前密码（已设置密码的账户必带）
+        stepUpToken:
+          type: string
+          description: 由 `POST /v1/auth/stepup/passkey` 换得的一次性凭证（未设置密码的账户必带）
+
+    StepUpResult:
+      type: object
+      required: [ok, stepUpToken]
+      properties:
+        ok: { type: boolean }
+        stepUpToken:
+          type: string
+          description: 一次性凭证（5 分钟内有效，用完即焚）
+
     RecoveryStatus:
       type: object
       required: [unusedCount, hasCodes]
@@ -2022,6 +2093,11 @@ components:
       properties:
         sessionId: { type: string }
         deviceName: { type: string }
+        requestIP:
+          type: string
+          description: |
+            命令行侧建会话时服务端看到的来源 IP（#598），授权页用它回答「这是不是我发起的」；
+            旧会话（迁移前建的行）为空串，前端不显示这一行。
         requestedScopes:
           type: array
           items: { type: string }
@@ -2123,6 +2199,11 @@ components:
         deviceHint:
           type: string
           description: 新设备自报的设备信息；**缺省**表示新设备还没敲门
+        userCode:
+          type: string
+          description: |
+            本次授权的短码（#598），旧设备据此与新设备屏幕核对「两边一致再批准」；
+            请求来自不认识的会话时缺省。
         expiresAt: { type: integer, format: int64 }
 
     PasskeyEnrollPollResult:
@@ -2161,6 +2242,9 @@ components:
       required: [secret]
       properties:
         secret: { type: string, description: 后续 `poll` 用的明文 secret（仅此一次返回） }
+        userCode:
+          type: string
+          description: 本次授权的短码（#598），等待页用于「两边码一致再批准」
 
     PasskeyEnrollCompleteResult:
       type: object
