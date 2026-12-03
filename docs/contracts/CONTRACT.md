@@ -227,10 +227,10 @@ CREATE TABLE IF NOT EXISTS nodes (
   * 一个 WS 连接 = 一个节点 = 一个命名空间。
   *
   * `agent_version` / `agent_commit` / `agent_upgrade` 三列由 **`+migration 3`** 追加（baseline 里没有它们）：
-  * 老库按 `migrate.go` 的 hooks 补列（幂等），新库走 baseline + 该块。
-  * 前两列是**观测**位（hello 上报，不参与派发选点）；`agent_upgrade` 是**下发结果**位
-  * （`sent` 由 `POST /v1/nodes/{id}/upgrade` 写，`ok`/`failed` 由 `upgrade_ack` 覆盖）——
-  * 它落库的唯一理由：刷新页面后上一次的升级结果（尤其失败原因）还在。 */
+  * 前两列是**观测**位（hello 上报，不参与派发选点）；`agent_upgrade` 是**下发结果**位（`sent` 由
+  * `POST /v1/nodes/{id}/upgrade` 写，`ok`/`failed` 由 `upgrade_ack` 覆盖），落库只为刷新后结果还在。
+  * `draining` / `drained_at` / `drained_by` 三列由 **`+migration 28`** 追加（#868，baseline 里没有它们）：
+  * 排空是运维意图、与 `status` 正交；该块把旧库的 `status='draining'` 回填成 `draining=1` + `status='offline'`。 */
 
 -- 节点声明「我有 review@1」——名字 + 版本，外加节点**自报的执行方式**（run_spec）。
 -- 没有 argv、没有出口、没有 kind：run_spec 是节点自己的数据（JSON 原文），

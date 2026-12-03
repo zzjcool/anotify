@@ -679,7 +679,7 @@ func (a *nodeAPI) putOneConfig(ctx context.Context, upd nodeConfigBatchUpdate) (
 
 // ---------- 动作端点 ----------
 
-// nodeDrainActor 把请求主体（会话用户或 API Key 所属用户）解析成排空审计里的用户名快照；解析不到为空，
+// nodeDrainActor 把 drain 的会话用户解析成排空审计里的用户名快照；解析不到为空，
 // 不回落 user id：契约声明的是用户名，一个 id 不是用户名（#868 review r1）。
 func (a *nodeAPI) nodeDrainActor(ctx context.Context) string {
 	uid := strings.TrimSpace(auth.UserIDFromContext(ctx))

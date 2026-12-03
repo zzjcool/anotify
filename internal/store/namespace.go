@@ -16,7 +16,7 @@ import (
 //
 // 一句话：能力 / 边 / 源 / 事件 / 任务 / 部署 / 预案**全部**属于某个命名空间。
 // 节点是集群级对象（不绑 ns）：一台机器服务哪些 ns 由「申报 ∩ 授权」决定，
-// 这里的 NodeCount 是**推导量**（在线且被授权使用该 ns 的机器数），不是所有权。
+// 这里的 NodeCount 是**推导量**（在线、未排空且被授权使用该 ns 的机器数），不是所有权。
 // 组织（org）这一层已经删除：一套部署 = 一个团队，`namespace_id`
 // 是行上唯一的隔离维度，没有比它更粗的过滤锚点了。
 const (
@@ -157,7 +157,7 @@ func (d *DB) GetNamespaceBySlug(ctx context.Context, slug string) (*Namespace, e
 // 空列表返回 []（不变量 I9）。
 func (d *DB) ListNamespaces(ctx context.Context) ([]*Namespace, error) {
 	rows, err := d.cachedQueryContext(ctx,
-		// v4 的 nodes 是集群级对象（不绑 ns），NodeCount 由「在线 × 申报 ∩ 授权」
+		// v4 的 nodes 是集群级对象（不绑 ns），NodeCount 由「在线 ∧ 未排空 × 申报 ∩ 授权」
 		// 在 Go 侧推导（见下面 nodeCountsByNamespace）：它是展示计数，不是所有权。
 		`SELECT n.id, n.slug, n.name, n.created_at, n.resource_version,
 		        (SELECT count(*) FROM capability_versions c WHERE c.namespace_id = n.id AND c.deleted_at IS NULL),

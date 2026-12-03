@@ -197,7 +197,7 @@ func ValidateNodeName(name string) string {
 	return ""
 }
 
-// nodeColumns 是统一的列顺序，scanNodeRow 依赖它（与 schema.sql 的 nodes 定义同序）。
+// nodeColumns 是 scanNodeRow 依赖的列顺序：draining/drained_at/drained_by 由 `+migration 28` 追加在表尾，与 schema.sql 的 nodes 声明序不同。
 const nodeColumns = `id, name, tags, status, draining, drained_at, drained_by, token_hash,
 	max_instances, max_concurrency, last_seen_at, created_at, agent_version, agent_commit, agent_upgrade,
 	facts, declared_capabilities, declared_namespaces,

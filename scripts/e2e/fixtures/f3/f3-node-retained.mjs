@@ -129,7 +129,7 @@ export async function nodeRetained(d,mode){
     assert.equal(drained.status, 200, '排空不要求节点在线（api/resource.yaml · /v1/nodes/{name}/drain 只有 200/400/401/404/500）');
     await detailNever();
     assert.equal(await page.locator('#node-facts [data-draining="true"]').count(), 1, '排空事实不能被 never 吞掉');
-    assert.equal(await page.locator('#node-facts [data-draining-audit="true"]').count(), 1, '排空中要显示操作人/时间（#868 期望 2）');
+    assert.equal(await page.locator('#node-facts [data-draining-audit="true"]').count(), 1, '排空中要显示操作人/时间（一条审计 chip，不是两个 chip）');
     assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '排空只写排空事实、不动 last_seen_at：从未连接的节点仍然是从未连接');
     if (!d.mock) {
       const probe = 'browser-probe-online';
