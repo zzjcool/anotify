@@ -90,14 +90,12 @@ func (c *challengeStore) drop(key string) {
 	delete(c.entries, key)
 }
 
-// len 返回当前条目数（测试 / 诊断用）。
 func (c *challengeStore) len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.entries)
 }
 
-// sweepLocked 按间隔清扫过期条目。调用方持锁。
 func (c *challengeStore) sweepLocked(now time.Time) {
 	if !c.lastSweep.IsZero() && now.Sub(c.lastSweep) < c.sweepEvery {
 		return

@@ -13,7 +13,7 @@
  *   - poll 过快 429 用同一个会话连发两次（第二次必触发）
  */
 import { spawn } from "node:child_process";
-import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, readFileSync, readdirSync, statSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
@@ -633,63 +633,109 @@ async function webVerify(server, seedSession) {
 }
 
 // 脚本端到端：后台启动 agent-login.sh，approve 对应短码，验证退出码/权限/stdout 无密
-async function scriptE2E(server, seedSession) {
-	console.log("\n  -- 脚本端到端（AC-21/23/26/27）--");
+// 脚本端到端：后台启动 agent-login.sh，approve 对应短码，验证退出码/权限/stdout 无密。
+// #598⑥ 的核心行为（设备名不再是 unknown）此前没有断言：唯一一次运行总注入 ANOTIFY_DEVICE_NAME，
+// 默认探测退化成 "unknown" 也全绿。所以跑三次：超长名 / 默认探测 / 探测全失败兜底。
+
+function spawnAgentScript(server, extraEnv) {
 	const home = H.mkdtempTmp("anotify-script-");
-	try {
-		// 驱动脚本 → 从 stdout grep 短码 → 用 seed session 查 by-code 拿 sid → approve
-		const scriptPath = path.join(H.ROOT_DIR, "web/agent-login.sh");
-		const env = Object.assign({}, process.env, {
+	const env = Object.assign(
+		{},
+		process.env,
+		{
 			ANOTIFY_BASE_URL: server.base,
 			SSH_TTY: "/dev/pts/0", // 强制无浏览器路径
 			SSH_CONNECTION: "fake", // 双重保证
 			HOME: home,
 			XDG_CONFIG_HOME: "", // 确保 ~/.config 路径
-		});
+		},
+		extraEnv,
+	);
+	// 没有显式注入 = 「走默认探测」：父进程若恰好带着 ANOTIFY_DEVICE_NAME 会污染那条路径。
+	if (!Object.prototype.hasOwnProperty.call(extraEnv, "ANOTIFY_DEVICE_NAME"))
+		delete env.ANOTIFY_DEVICE_NAME;
+	const proc = spawn("sh", [path.join(H.ROOT_DIR, "web/agent-login.sh")], {
+		env,
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+	const out = { stdout: "", stderr: "" };
+	proc.stdout.on("data", (d) => {
+		out.stdout += d;
+	});
+	proc.stderr.on("data", (d) => {
+		out.stderr += d;
+	});
+	return { proc, home, env, out };
+}
 
-		const proc = spawn("sh", [scriptPath], {
-			env,
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		let stdout = "";
-		let stderr = "";
-		proc.stdout.on("data", (d) => { stdout += d; });
-		proc.stderr.on("data", (d) => { stderr += d; });
+async function waitUserCode(out, label) {
+	const deadline = Date.now() + 15000;
+	while (Date.now() < deadline) {
+		const m = out.stdout.match(/验证码：\s*([A-Z2-9]{5}-[A-Z2-9]{5})/);
+		if (m) return m[1];
+		await new Promise((r) => setTimeout(r, 200));
+	}
+	H.check(
+		`${label} 脚本打印短码`,
+		false,
+		`stdout=${out.stdout.slice(0, 200)} stderr=${out.stderr.slice(0, 200)}`,
+	);
+	return null;
+}
 
-		// 等待脚本打印短码（格式：  验证码：XXXXX-XXXXX）
-		let userCode = null;
-		const codeDeadline = Date.now() + 15000;
-		while (Date.now() < codeDeadline && !userCode) {
-			const m = stdout.match(/验证码：\s*([A-Z2-9]{5}-[A-Z2-9]{5})/);
-			if (m) { userCode = m[1]; break; }
-			await new Promise((r) => setTimeout(r, 200));
-		}
-		H.check("AC-23 脚本打印短码", !!userCode, `stdout=${stdout.slice(0, 200)}`);
+async function waitExit(proc, timeoutMs = 30000) {
+	return await new Promise((resolve) => {
+		const to = setTimeout(() => {
+			proc.kill("SIGKILL");
+			resolve(-1);
+		}, timeoutMs);
+		proc.on("exit", (c) => {
+			clearTimeout(to);
+			resolve(c);
+		});
+	});
+}
+
+function byCode(server, seedSession, userCode) {
+	const code = userCode.replace("-", "");
+	return H.req(server.base, `/v1/cli-auth/sessions/by-code?code=${code}`, {
+		session: seedSession,
+	});
+}
+
+// ① 注入超长设备名：服务端按字节判 64，脚本必须先按字节安全截断。
+async function scriptLongDeviceName(server, seedSession) {
+	const LONG_DEVICE_NAME = "测试主机".repeat(20);
+	const run = spawnAgentScript(server, { ANOTIFY_DEVICE_NAME: LONG_DEVICE_NAME });
+	const { proc, home, env, out } = run;
+	try {
+		const userCode = await waitUserCode(out, "AC-23");
+		H.check("AC-23 脚本打印短码", !!userCode, `stdout=${out.stdout.slice(0, 200)}`);
 
 		if (userCode) {
-			// 用 seed session 查 by-code 拿 sessionId，approve
-			const code = userCode.replace("-", "");
-			const lookup = await H.req(server.base, `/v1/cli-auth/sessions/by-code?code=${code}`, { session: seedSession });
+			const lookup = await byCode(server, seedSession, userCode);
 			if (lookup.status !== 200) {
 				H.bad(`AC 脚本端到端 by-code lookup 失败: ${lookup.status}`, lookup.json && lookup.json.error);
 			} else {
 				const sid = lookup.json.sessionId;
+				const storedName = lookup.json.deviceName || "";
+				const storedBytes = Buffer.byteLength(storedName, "utf8");
+				H.check(
+					"#598⑥ 脚本设备名按字节截断 ≤64",
+					storedBytes > 0 && storedBytes <= 64,
+					`bytes=${storedBytes} name=${storedName}`,
+				);
+				H.check(
+					"#598⑥ 截断后仍是合法 UTF-8 前缀（不留半个字符）",
+					LONG_DEVICE_NAME.startsWith(storedName) && !storedName.includes("\uFFFD"),
+					`name=${storedName}`,
+				);
 				const ap = await approve(server, seedSession, sid, ["notify:send"]);
 				H.eq("AC 脚本端到端 approve → 200", ap.status, 200);
 			}
 		}
 
-		// 等脚本退出（领证后应退出 0）
-		// setTimeout 保留：等外部进程退出的超时保护，非页面等待
-		const exitCode = await new Promise((resolve) => {
-			const to = setTimeout(() => {
-				proc.kill("SIGKILL");
-				resolve(-1);
-			}, 30000);
-			proc.on("exit", (c) => { clearTimeout(to); resolve(c); });
-		});
-
-		H.eq("AC-21 脚本退出码 0", exitCode, 0);
+		H.eq("AC-21 脚本退出码 0", await waitExit(proc), 0);
 
 		// 凭据文件
 		const credPath = path.join(home, ".config/anotify/credentials.json");
@@ -714,28 +760,108 @@ async function scriptE2E(server, seedSession) {
 		// AC-23 stdout/stderr 无 Key 明文、无 secret
 		// 注意：脚本自己建的会话的 secret 不在 stdout（脚本不打印 secret）；
 		// 但 Key 明文绝不出现
-		const allOut = stdout + stderr;
+		const allOut = out.stdout + out.stderr;
 		H.check("AC-23 stdout 无 ant_ Key 明文", !/ant_(send|recv|full|key)_/.test(allOut), "stdout 含 Key 明文!");
 		// secret 也不应出现（脚本从不打印 secret）
 		H.check("AC-23 stdout 无 secret 字样泄露", !allOut.includes('"secret"'), "");
 
 		// AC-26 无浏览器环境：脚本应走二维码/短码路径（已通过打印短码验证）
-		H.check("AC-26 无浏览器路径（打印了二维码/短码）", /验证码/.test(stdout), "未打印验证码");
+		H.check("AC-26 无浏览器路径（打印了二维码/短码）", /验证码/.test(out.stdout), "未打印验证码");
 
 		// AC-21 幂等：再跑一次，应「已登录」退出 0
-		const proc2 = spawn("sh", [scriptPath], { env, stdio: ["ignore", "pipe", "pipe"] });
-		let out2 = "";
-		proc2.stdout.on("data", (d) => { out2 += d; });
-		// setTimeout 保留：等外部进程退出的超时保护，非页面等待
-		const exit2 = await new Promise((resolve) => {
-			const to = setTimeout(() => { proc2.kill("SIGKILL"); resolve(-1); }, 10000);
-			proc2.on("exit", (c) => { clearTimeout(to); resolve(c); });
+		const proc2 = spawn("sh", [path.join(H.ROOT_DIR, "web/agent-login.sh")], {
+			env,
+			stdio: ["ignore", "pipe", "pipe"],
 		});
-		H.eq("AC-21 幂等再跑退出 0", exit2, 0);
-		H.check("AC-21 幂等提示已登录", /已登录/.test(out2), `out=${out2.slice(0,150)}`);
+		let out2 = "";
+		proc2.stdout.on("data", (d) => {
+			out2 += d;
+		});
+		H.eq("AC-21 幂等再跑退出 0", await waitExit(proc2, 10000), 0);
+		H.check("AC-21 幂等提示已登录", /已登录/.test(out2), `out=${out2.slice(0, 150)}`);
 	} finally {
 		H.removeTmpDir(home);
 	}
+}
+
+async function scriptDefaultDeviceName(server, seedSession) {
+	const run = spawnAgentScript(server, {});
+	const { proc, home, out } = run;
+	try {
+		const userCode = await waitUserCode(out, "AC-21b");
+		if (!userCode) return;
+		const lookup = await byCode(server, seedSession, userCode);
+		if (lookup.status !== 200) {
+			H.bad(`AC-21b by-code lookup 失败: ${lookup.status}`, lookup.json && lookup.json.error);
+			return;
+		}
+		const name = lookup.json.deviceName || "";
+		H.check("#598⑥ 默认探测的设备名非空", name.length > 0, `name=${JSON.stringify(name)}`);
+		H.check(
+			"#598⑥ 默认探测不落到 unknown/localhost",
+			!/^(unknown|localhost(\.localdomain)?)$/i.test(name),
+			`name=${JSON.stringify(name)}`,
+		);
+		const ap = await approve(server, seedSession, lookup.json.sessionId, ["notify:send"]);
+		H.eq("AC-21b 默认探测能走完授权", ap.status, 200);
+		H.eq("AC-21b 默认探测脚本退出码 0", await waitExit(proc), 0);
+		const credPath = path.join(home, ".config/anotify/credentials.json");
+		H.check("AC-21b 默认探测也落盘凭证", existsSync(credPath), `path=${credPath}`);
+		if (existsSync(credPath)) {
+			H.eq("AC-21b 凭证里的设备名 = 服务端记录", JSON.parse(readFileSync(credPath, "utf8")).deviceName, name);
+		}
+	} finally {
+		H.removeTmpDir(home);
+	}
+}
+
+// ③ 探测全线失败：hostname/uname/id/cat /etc/hostname 都报错。脚本必须真的走到
+// 注释里承诺的「<OS> · <user>」兜底，而不是在 set -eu 下静默 exit 1（见 review 意见）。
+async function scriptDeviceNameFallback(server, seedSession) {
+	const stub = H.mkdtempTmp("anotify-stub-");
+	const writeStub = (name, body) => {
+		const f = path.join(stub, name);
+		writeFileSync(f, body);
+		chmodSync(f, 0o755);
+	};
+	writeStub("hostname", "#!/bin/sh\nexit 1\n");
+	writeStub("uname", "#!/bin/sh\nexit 1\n");
+	writeStub("id", "#!/bin/sh\nexit 1\n");
+	writeStub("cat", '#!/bin/sh\ncase "$1" in /etc/hostname) exit 1;; esac\nexec /bin/cat "$@"\n');
+	const run = spawnAgentScript(server, {
+		PATH: stub + ":" + process.env.PATH,
+		HOSTNAME: "",
+		USER: "",
+		LOGNAME: "",
+	});
+	const { proc, home, out } = run;
+	try {
+		const userCode = await waitUserCode(out, "#598⑥ 兜底");
+		H.check(
+			"#598⑥ 探测全失败时脚本没有 set -e 自杀（仍建出会话）",
+			!!userCode,
+			`stdout=${out.stdout.slice(0, 200)} stderr=${out.stderr.slice(0, 200)}`,
+		);
+		if (!userCode) return;
+		const lookup = await byCode(server, seedSession, userCode);
+		if (lookup.status !== 200) {
+			H.bad(`#598⑥ 兜底路径 by-code lookup 失败: ${lookup.status}`, lookup.json && lookup.json.error);
+			return;
+		}
+		H.eq("#598⑥ 最终兜底是「<OS> · <user>」", lookup.json.deviceName, "unknown-os · unknown-user");
+	} finally {
+		proc.kill("SIGKILL");
+		await waitExit(proc, 5000);
+		H.removeTmpDir(home);
+		H.removeTmpDir(stub);
+	}
+}
+
+async function scriptE2E(server, seedSession) {
+	console.log("\n  -- 脚本端到端（AC-21/23/26/27 + #598⑥）--");
+	await scriptLongDeviceName(server, seedSession);
+	await scriptDefaultDeviceName(server, seedSession);
+	await scriptDeviceNameFallback(server, seedSession);
 }
 
 function byId404msg(actual, expected) {

@@ -617,6 +617,20 @@ test("api 401 保留白名单跳转（行为不变）", async () => {
 	assert.equal(location.href, "login.html?next=capabilities.html");
 });
 
+test("api 401 在公开页（passkey-enroll）不跳登录：新设备是匿名的（#598⑧）", async () => {
+	const { A, calls, location } = loadAnotify({
+		fetch: async () => jsonResponse({ message: "unauthorized" }, 401),
+		pathname: "/passkey-enroll.html",
+	});
+	A.saveScope({ namespace: "default" });
+	const err = await rejectsWith(A.api("/v1/passkey-enroll/sessions/cas_x"));
+	assert.equal(err.message, "HTTP 401");
+	assert.equal(location.href, "", "公开页不应当写 location.href");
+	assert.deepEqual(calls.map((c) => c.path), [
+		"/v1/passkey-enroll/sessions/cas_x",
+	]);
+});
+
 test("api 并发 401 只跳一次登录页（重复赋值会打断同一个导航，登录页反而可能加载不完）", async () => {
 	const { A, hrefWrites, location } = loadAnotify({
 		fetch: async () => jsonResponse({ message: "unauthorized" }, 401),
@@ -7503,7 +7517,7 @@ const finalR1Fetch = window.fetch; window.fetch = (p,o) => p === '/v1/admin/fina
 });
 test('FINALR1 m1 registered UX22 rejects a no-op button despite the preexisting positive empty-list copy', async () => {
   const list = { innerText: 'Add on this device', textContent: 'Add on this device' };
-  const document = { getElementById: id => id === 'passkey-list' ? list : null, querySelectorAll: sel => sel === 'button' ? [list] : [] };
+  const document = { getElementById: id => id === 'passkey-list' ? list : null, querySelector: () => null, querySelectorAll: sel => sel === 'button' ? [list] : [] };
   const control = { filter() { return this; }, first() { return this; }, count: async () => 1, click: async () => {} };
   const d = { base: 'http://fixture', calls: async () => [], finish: async () => {}, page: {
     goto: async () => {}, waitForFunction: async () => {}, waitForTimeout: async () => {}, url: () => 'http://fixture/security.html', locator: () => control, on() {}, off() {},
