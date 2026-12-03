@@ -7,7 +7,7 @@ metadata:
 
 spec:
   concurrency:
-    maxPerNode: 2
+    maxPerNode: 4
     locks:
       - name: 'issue:$(vars.REPO_DIR):$(params.issue)'
   params:
@@ -104,7 +104,8 @@ spec:
         1. 你已经在分支 ${branch:-当前分支} 的独立 worktree 里。在这个分支上追加提交，
            不要另开分支、不要重开 PR、不要 reset。
         2. 逐条处理意见；不认同的要在裁决里写清理由（不许静默跳过）。
-        3. 改完真跑相关测试，把输出留在日志里。
+        3. 改完真跑相关测试，把输出留在日志里。**不要跑 make pr-ready / make ci**（各 20–40 分钟，CI 会做；
+           实测有一跳把 90 分钟预算烧在 pr-ready 上被砍，见 issue 880）。
         4. 提交并推送（追加提交，不 force push）。
         5. **推完就收工**：不要在你这跳等 CI、不要轮询 gh pr checks、不要 sleep 等结果。
            review 会自己看 CI；实测有跳把 18 分钟预算耗在 sleep 60 × 18 上，最后撞超时被杀（#626）。
@@ -148,6 +149,21 @@ spec:
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-fix-$issue.XXXXXX")
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
+        branch_on_remote() {
+          # 非零退出 = 查询失败，不是「没推送」（#868；判据同 #857：不猜结论）
+          local out rc i=0
+          while :; do
+            out=$(git ls-remote --heads origin "$1" 2>/dev/null); rc=$?
+            if [ "$rc" = 0 ]; then [ -n "$out" ]; return; fi
+            i=$((i + 1))
+            if [ "$i" -ge 4 ]; then
+              echo "git ls-remote origin $1 连续 4 次失败：无法确认分支是否推送（不猜结论）" >&2
+              exit 1
+            fi
+            sleep $((i * 3))
+          done
+        }
+
         fetch_origin() {
           # fetch origin <branch> 不更新 refs/remotes/origin/<branch>，重试后 worktree add 仍挂（#625/#626）：带 refspec
           _n=0
@@ -184,7 +200,7 @@ spec:
           fetch_origin "$branch"
           if [ "$(git rev-list --count "$base_sha..origin/$branch" 2>/dev/null || echo 0)" = 0 ]; then
             stuck_reason="分支 $branch 上没有新提交（review 的意见还没有被处理）"
-          elif [ -z "$(git ls-remote --heads origin "$branch")" ]; then
+          elif ! branch_on_remote "$branch"; then
             stuck_reason="分支 $branch 没有推送到 origin"
           else
             while IFS= read -r cmd; do

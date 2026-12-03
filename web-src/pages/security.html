@@ -300,6 +300,14 @@
     flex-wrap: wrap;
     gap: 8px;
   }
+  /* 首页「你还没有保存恢复码」的深链接到这里：固定顶栏 64px，不预留就会藏在它下面。 */
+  #recovery-regen-btn {
+    scroll-margin-top: 84px;
+  }
+  #recovery-regen-btn:target {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
   /* 恢复码栅格：列数由内容宽度决定 —— auto-fit + 9rem 下限，窄屏自动降列不挤 */
   #recovery-codes {
     display: grid;
@@ -2020,6 +2028,7 @@
       // 200 但没给码 = 生成失败：不能当成功渲染（否则又是一次「空成功」）
       if (!codes.length) throw new Error("no recovery codes returned");
       recoveryPlaintext = codes;
+      Anotify.forgetRecoveryAck(); // #715：新码还没人确认保存过，首页提醒要回来
       recoveryStatus = {
         unusedCount: codes.length,
         hasCodes: codes.length > 0,
@@ -2058,6 +2067,14 @@
       url.searchParams.delete("from");
       history.replaceState({}, "", url.pathname + url.search + url.hash);
     } catch (_) {}
+  }
+
+  function focusRecoveryDeepLink() {
+    if (location.hash !== "#recovery-regen-btn") return;
+    const btn = document.getElementById("recovery-regen-btn");
+    if (!btn) return;
+    btn.focus({ preventScroll: true });
+    btn.scrollIntoView({ block: "center" });
   }
 
   // ==================== 密码登录（第二套登录模型） ====================
@@ -2360,6 +2377,7 @@
   loadPasswordStatus();
   loadRecoveryStatus();
   maybeShowRecoveryNudge();
+  focusRecoveryDeepLink();
   /* 下拉刷新：重新拉取 Passkey、会话、密码状态与恢复码状态 */
   mountPullRefresh(async () => {
     recoveryPlaintext = null;

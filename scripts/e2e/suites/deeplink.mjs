@@ -339,6 +339,40 @@ async function main() {
 		}),
 		404,
 	);
+
+	// #861：params 是浅覆盖而非替换，「续跑只改一个 round」不必再建临时源。
+	const overridden = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
+		method: "POST",
+		session: s.session,
+		body: { params: { round: 3 } },
+	});
+	V.expectStatus("重跑带 params 覆盖 → 200", overridden, 200);
+	V.assertEnvelope("覆盖重跑回执仍是新任务信封", overridden.json, "Task");
+	const origParams = origBefore.json?.spec?.params || {};
+	const overParams = overridden.json?.spec?.params || {};
+	H.eq("覆盖后的 round 是入参值", overParams.round, 3);
+	H.eq(
+		"浅覆盖：键集 = 原参数 + round",
+		Object.keys(overParams).filter((k) => k !== "round").sort(),
+		Object.keys(origParams).filter((k) => k !== "round").sort(),
+	);
+	H.check(
+		"浅覆盖：未覆盖的字段逐个沿用原任务",
+		Object.keys(origParams).every(
+			(k) => JSON.stringify(overParams[k]) === JSON.stringify(origParams[k]),
+		),
+		`over=${JSON.stringify(overParams)} orig=${JSON.stringify(origParams)}`,
+	);
+	H.eq("覆盖后的新任务仍指向原任务（rerunOf）", overridden.json?.spec?.rerunOf, taskId);
+	const afterOverride = await H.req(server.base, V.P.tasks(NS) + "/" + taskId, {
+		session: s.session,
+	});
+	V.expectStatus("覆盖后读原任务 → 200", afterOverride, 200);
+	H.check(
+		"覆盖不写回原任务",
+		JSON.stringify(afterOverride.json?.spec?.params) === JSON.stringify(origParams),
+		JSON.stringify(afterOverride.json?.spec?.params),
+	);
 	const cancelled = await H.req(server.base, V.P.tasks(NS) + "/" + rerunId + "/cancel", {
 		method: "POST",
 		session: s.session,
@@ -346,6 +380,12 @@ async function main() {
 	});
 	V.expectStatus("取消重跑出来的任务 → 200", cancelled, 200);
 	H.eq("取消后是终态 cancelled", cancelled.json?.status?.phase, "cancelled");
+	const cancelledOverride = await H.req(
+		server.base,
+		V.P.tasks(NS) + "/" + overridden.json?.metadata?.name + "/cancel",
+		{ method: "POST", session: s.session, body: {} },
+	);
+	V.expectStatus("取消覆盖重跑出来的任务 → 200", cancelledOverride, 200);
 
 	browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 
@@ -686,11 +726,36 @@ async function main() {
 			bad.json?.details?.causes?.[0]?.field,
 			"params.repo",
 		);
+		const badOverride = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
+			method: "POST",
+			session: s.session,
+			body: { params: { repo: 42 } },
+		});
+		V.expectReason("覆盖值不合 v3 契约 → 400 param_type", badOverride, 400, "param_type");
+		H.eq(
+			"覆盖 400 的 details.causes[0].field 指到字段",
+			badOverride.json?.details?.causes?.[0]?.field,
+			"params.repo",
+		);
 		const afterBad = await H.req(server.base, V.P.tasks(NS), {
 			session: s.session,
 		});
 		V.expectStatus("400 之后读任务列表 → 200", afterBad, 200);
 		H.eq("被拒的重跑没有建任务（成功的重跑数不变）", childCount(afterBad), childCount(childrenBefore));
+		const rerunRows = (afterBad.json?.items || []).filter(
+			(t) => t?.spec?.rerunOf === taskId,
+		);
+		H.eq("被拒的重跑没有建任务（只有三次成功的重跑）", rerunRows.length, 3);
+
+		const filled = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
+			method: "POST",
+			session: s.session,
+			body: { params: { repo: "acme/api" } },
+		});
+		V.expectStatus("补上缺的必填参数后重跑 → 200", filled, 200);
+		H.eq("覆盖后的 params 对上 v3 契约", filled.json?.spec?.params, { repo: "acme/api" });
+		H.eq("覆盖重跑钉住 live v3", filled.json?.spec?.capability?.version, v3.version);
+		H.eq("覆盖重跑仍指回原任务", filled.json?.spec?.rerunOf, taskId);
 
 		const pinned = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
 			method: "POST",
@@ -700,7 +765,7 @@ async function main() {
 		V.expectStatus("显式点名 v2 重跑 → 200", pinned, 200);
 		H.eq("显式版本钉住的还是 v2（不回退到 live v3）", pinned.json?.spec?.capability?.version, v2.version);
 
-		for (const id of [norm.json?.metadata?.name, pinned.json?.metadata?.name]) {
+		for (const id of [norm.json?.metadata?.name, pinned.json?.metadata?.name, filled.json?.metadata?.name]) {
 			if (!id) continue;
 			const r = await H.req(server.base, V.P.tasks(NS) + "/" + id + "/cancel", {
 				method: "POST",

@@ -44,7 +44,6 @@ import (
 // taskAPI 是 Task / Event / Trace / logs / emissions / console events 的路由集合。
 type taskAPI struct{ d *serverDeps }
 
-// newTaskAPI 绑定共享依赖。
 func newTaskAPI(d *serverDeps) *taskAPI { return &taskAPI{d: d} }
 
 const (
@@ -145,7 +144,7 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 
 // ---------- GET …/tasks/{taskId} ----------
 
-// 跨命名空间与「不存在」逐字节相同（404）：调用方无法据此探测别的 ns 里有没有这个 id。
+// 读单个任务信封（跨命名空间与「不存在」逐字节相同 404：不泄露别的 ns 里有没有这个 id）。
 func (a *taskAPI) get(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -273,17 +272,14 @@ func (a *taskAPI) requestStop(w http.ResponseWriter, r *http.Request, intent sto
 				"namespace", ns, "task_id", id, "error", derr.Error())
 		}
 	}
-	indexes, xerr := a.taskAttemptIndexes(r.Context(), ns, []*store.Task{updated})
-	if xerr != nil {
-		writeAPIError(w, xerr)
-		return
-	}
 	writeEnvelope(w, http.StatusOK, taskEnvelope(updated, a.d.namespaceDisplay(r.Context(), ns), nil,
-		taskAttemptIndexOf(indexes, updated.ID)))
+		a.attemptIndexAfterWrite(r.Context(), ns, updated)))
 }
 
 type taskRerunRequest struct {
 	Version int `json:"version,omitempty"`
+	// Params 是**覆盖**原任务 params（浅合并），不是替换：webhook 派生的参数只能从原任务复制（#861）。
+	Params map[string]any `json:"params,omitempty"`
 }
 
 func (a *taskAPI) rerun(w http.ResponseWriter, r *http.Request) {
@@ -328,7 +324,11 @@ func (a *taskAPI) rerun(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	// 输入只有一份（原任务钉住的那份），但要按**目标版本**的契约归一：不合契约 → 400 + causes。
+	// 先复制原任务的 params，再用入参逐字段覆盖（浅覆盖，深合并是另一个话题）。
+	for field, value := range body.Params {
+		input[field] = value
+	}
+	// 合并结果只有一份，但要按**目标版本**的契约归一：不合契约 → 400 + causes。
 	params, prune := route.PrepareParams(target.Spec.Params, input)
 	if prune != nil {
 		writeAPIError(w, capabilityParamError(prune))
@@ -349,13 +349,8 @@ func (a *taskAPI) rerun(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	indexes, xerr := a.taskAttemptIndexes(r.Context(), ns, []*store.Task{created})
-	if xerr != nil {
-		writeAPIError(w, xerr)
-		return
-	}
 	writeEnvelope(w, http.StatusOK, taskEnvelope(created, a.d.namespaceDisplay(r.Context(), ns), nil,
-		taskAttemptIndexOf(indexes, created.ID)))
+		a.attemptIndexAfterWrite(r.Context(), ns, created)))
 }
 
 func (a *taskAPI) rerunTargetVersion(ctx context.Context, ns, name string, version int) (*store.CapabilityVersion, error) {
@@ -667,12 +662,14 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 
 // ---------- GET …/traces/{traceId} ----------
 
-// trace 返回一条 trace 的全景（§7.7：{events[], tasks[], pruned[]}）。
+// trace 返回一条 trace 的全景（§7.7：{events[], tasks[], pruned[], relatedTraces[]}）。
 //
-// 三份事实各自的真相来源：
+// 四份事实各自的真相来源：
 //   - events：store.ListEvents（带 traceId 时**含**剪枝行，过滤规则在 store 层）；
 //   - tasks：store.ListTasksByTrace（建行顺序，时间线按它走）；
-//   - pruned：events 里 source='route' 的那些行（中枢自己的剪枝观察），原样给事件信封。
+//   - pruned：events 里 source='route' 的那些行（中枢自己的剪枝观察），原样给事件信封；
+//   - relatedTraces：store.RelatedRerunTraces——#880 之前每次重跑都新开 trace，历史行不迁移，
+//     这里只把散了的老 trace 指出来。
 //
 // 两个信号都空 = 这条 trace 在本命名空间不存在 → 404（不区分「没事件」与「不存在」：
 // trace_id 只由事件/任务产生，两者都没有就是没有）。
@@ -1031,6 +1028,21 @@ func (a *taskAPI) taskAttemptIndexes(ctx context.Context, ns string, tasks []*st
 		}
 	}
 	return a.d.DB.RerunAttemptIndexes(ctx, ns, ids)
+}
+
+// attemptIndexAfterWrite 取一条已经写入库的任务的链上序号。
+//
+// 查询失败只能降级成 1（并记 WARN），不能报 500：写已经提交，500 会让客户端重试，
+// 而 rerun 没有幂等键、rerun_of 链也不判重——重试就多一条重跑任务（#880 review）。
+func (a *taskAPI) attemptIndexAfterWrite(ctx context.Context, ns string, t *store.Task) int {
+	indexes, err := a.taskAttemptIndexes(ctx, ns, []*store.Task{t})
+	if err != nil {
+		a.d.logger().Warn("task attempt index unavailable after commit",
+			"event", "task.attempt_index.failed",
+			"namespace", ns, "task_id", t.ID, "error", err.Error())
+		return 1
+	}
+	return taskAttemptIndexOf(indexes, t.ID)
 }
 
 // taskAttemptIndexOf 取一条任务的序号；链上游的行不在库里（祖先被保留期回收）时按 1。
@@ -1415,7 +1427,7 @@ func taskEmissionItemOf(rec *store.EmitRecord) taskEmissionItem {
 	return item
 }
 
-// taskTraceView 是一条 trace 的全景读模型（§7.7）：三份事实各自成数组，恒 `[]` 不为 null。
+// taskTraceView 是一条 trace 的全景读模型（§7.7）：每份事实各自成数组，恒 `[]` 不为 null。
 type taskTraceView struct {
 	Events        []apiEnvelope `json:"events"`
 	Tasks         []apiEnvelope `json:"tasks"`

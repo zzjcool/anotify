@@ -121,7 +121,8 @@ func TestTaskRerunRejectsBadInput(t *testing.T) {
 	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{}`, store.TaskFailed)
 
 	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"verison":2}`), 400, "unknown_field")
-	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"params":{"repo":"x"}}`), 400, "unknown_field")
+	// `params` 现在是合法字段，但它必须是对象：给了数组 = 取值不符，不是未知字段。
+	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"params":[1,2]}`), 400, reasonValueInvalid)
 	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"version":-1}`), 400, reasonBadRequest)
 	// 截断的 JSON 是「不完整」，不是未知字段：报 invalid_json 才符合封闭码语义。
 	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{`), 400, reasonInvalidJSON)
@@ -266,6 +267,72 @@ func TestTraceViewListsScatteredRerunTraces(t *testing.T) {
 	}
 	if got := len(trArray(t, view, "tasks")); got != 1 {
 		t.Fatalf("老 trace 的 tasks = %d, want 1（不迁移历史行，只给指针）", got)
+	}
+}
+
+func TestTaskRerunMergesParamOverrides(t *testing.T) {
+	env := newTaskResEnv(t)
+	env.seedCapabilitySpec(env.ns, "review", 2, "sha256:taskres-v2",
+		`{"params":{"type":"object","required":["repo"],"properties":{"repo":{"type":"string"},"round":{"type":"integer","default":1}}}}`)
+	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{"repo":"acme/api","number":99}`, store.TaskFailed)
+
+	// #861：params 是**覆盖**——原任务的 repo 留下，只改 round；契约外的 number 照旧被丢掉。
+	doc := trWant(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"params":{"round":3}}`), 200)
+	params, ok := trValue(t, doc, "spec", "params").(map[string]any)
+	if !ok {
+		t.Fatalf("spec.params 不是对象：%s", mustJSON(t, doc))
+	}
+	want := map[string]any{"repo": "acme/api", "round": float64(3)}
+	if !reflect.DeepEqual(params, want) {
+		t.Fatalf("覆盖后的 spec.params = %v, want %v（浅覆盖 + 按契约归一）", params, want)
+	}
+	if got := trString(t, doc, "spec", "rerunOf"); got != orig {
+		t.Fatalf("spec.rerunOf = %q, want %q（覆盖不脱开原任务）", got, orig)
+	}
+	origDoc := trWant(t, env.do("GET", env.taskPath(env.ns, orig, ""), nil), 200)
+	if got := trValue(t, origDoc, "spec", "params"); !reflect.DeepEqual(got, map[string]any{"repo": "acme/api", "number": float64(99)}) {
+		t.Fatalf("原任务 params 被改写了：%v", got)
+	}
+
+	// 省略 / null / {} 三种写法都是「不覆盖」：与原行为逐字一致（round 拿 default）。
+	for _, body := range []string{"", "{}", `{"params":null}`, `{"params":{}}`} {
+		eq := trWant(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), body), 200)
+		got, ok := trValue(t, eq, "spec", "params").(map[string]any)
+		if !ok {
+			t.Fatalf("body %q 的 spec.params 不是对象：%s", body, mustJSON(t, eq))
+		}
+		if !reflect.DeepEqual(got, map[string]any{"repo": "acme/api", "round": float64(1)}) {
+			t.Fatalf("body %q 的 spec.params = %v, want 补 default 后的原参数", body, got)
+		}
+	}
+}
+
+func TestTaskRerunRejectsOverrideThatViolatesTargetContract(t *testing.T) {
+	env := newTaskResEnv(t)
+	env.seedCapabilitySpec(env.ns, "review", 2, "sha256:taskres-v2",
+		`{"params":{"type":"object","required":["repo"],"properties":{"repo":{"type":"string"},"round":{"type":"integer"}}}}`)
+	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{"repo":"acme/api"}`, store.TaskFailed)
+	countRows := func() int {
+		t.Helper()
+		var n int
+		if err := env.db.QueryRowContext(context.Background(),
+			`SELECT COUNT(*) FROM tasks WHERE namespace_id = ? AND rerun_of = ?`, env.ns, orig).Scan(&n); err != nil {
+			t.Fatalf("count rerun rows: %v", err)
+		}
+		return n
+	}
+
+	body := trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"params":{"round":"三"}}`), 400, protocol.ReasonParamType)
+	causes := trArray(t, body, "details", "causes")
+	if len(causes) != 1 {
+		t.Fatalf("details.causes = %v, want 一条", causes)
+	}
+	cause, _ := causes[0].(map[string]any)
+	if got, _ := cause["field"].(string); got != "params.round" {
+		t.Fatalf("details.causes[0].field = %q, want params.round", got)
+	}
+	if n := countRows(); n != 0 {
+		t.Fatalf("被拒的覆盖建出了 %d 行任务", n)
 	}
 }
 

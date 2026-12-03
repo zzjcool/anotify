@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -66,6 +68,74 @@ func TestRerunAttemptIndexesWalkChain(t *testing.T) {
 	}
 	if empty == nil || len(empty) != 0 {
 		t.Fatalf("空入参 = %v, want 空 map（不是 nil）", empty)
+	}
+}
+
+// TestRelatedRerunTracesEdgeQueryPlan 钉住边表查询的计划（#880 review）：trace 页每开一次
+// 就跑一遍 RelatedRerunTraces，而它的边表查询曾经是整表扫 tasks——代价跟命名空间任务
+// 行数走（实测 100k 行、1 条边 = 33.4ms），跟注释声称的「跟边数走」不符。迁移块 28 的
+// 部分索引 idx_tasks_rerun_of 让它回到 O(边数)。
+//
+// 为什么必须 ANALYZE（与 TestObservedCountsQueryPlan 同一个理由）：没有 sqlite_stat1 时
+// 规划器对部分索引的估值可能退化成 `SCAN tasks`，那样的断言是假绿。
+func TestRelatedRerunTracesEdgeQueryPlan(t *testing.T) {
+	ctx := context.Background()
+	db, _ := newTestDBFile(t)
+	ns, _ := newTestNS(t, db)
+	capID := seedRerunCapability(t, db, ns, "pr-check", 1, "sha256:plan-chain-v1")
+
+	// 真实形状：一个命名空间里任务行远多于重跑边（人工重跑是低频事实）。
+	base := Now()
+	seq := 0
+	var lastChain *Task
+	const rows = 600
+	for i := 0; i < rows; i++ {
+		seq++
+		rerunOf := ""
+		if lastChain != nil && i%200 == 0 {
+			rerunOf = lastChain.ID
+		}
+		task := seedChainTask(t, db, ns, capID, fmt.Sprintf("trc_plan_%04d", seq), rerunOf, base+int64(i))
+		lastChain = task
+	}
+	if _, err := db.Exec(`ANALYZE`); err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	var stat string
+	if err := db.QueryRow(`SELECT stat FROM sqlite_stat1 WHERE tbl = 'tasks' AND idx = 'idx_tasks_rerun_of'`).
+		Scan(&stat); err != nil {
+		t.Fatalf("sqlite_stat1 里没有 idx_tasks_rerun_of 的统计: %v", err)
+	}
+	t.Logf("sqlite_stat1[idx_tasks_rerun_of] = %s", stat)
+
+	plan := strings.Join(explainQueryPlan(t, db, relatedRerunEdgesSQL, ns), "\n")
+	t.Logf("EXPLAIN QUERY PLAN（rerun 边）:\n%s", plan)
+	if strings.Contains(plan, "SCAN tasks") {
+		t.Errorf("rerun 边表查询出现 `SCAN tasks`（代价跟任务行数走）:\n%s", plan)
+	}
+	if !strings.Contains(plan, "idx_tasks_rerun_of") {
+		t.Errorf("rerun 边表查询没有走 idx_tasks_rerun_of:\n%s", plan)
+	}
+
+	// 族谱上其它路径也不能回退：种子按 (namespace_id, trace_id) 走 idx_tasks_trace，
+	// 递归的两跳都是主键查找。
+	chainPlan := strings.Join(explainQueryPlan(t, db, rerunAttemptIndexesSQL,
+		ns, `["tsk_plan_missing"]`, ns, maxAncestorDepth), "\n")
+	t.Logf("EXPLAIN QUERY PLAN（attempt 序号 CTE）:\n%s", chainPlan)
+	if strings.Contains(chainPlan, "SCAN tasks") {
+		t.Errorf("attempt 序号 CTE 出现 `SCAN tasks`:\n%s", chainPlan)
+	}
+	// 递归步必须按主键走（不带 namespace_id 的索引扇出）——每一次上溯只碰一行。
+	if strings.Contains(chainPlan, "idx_tasks_rerun_of") {
+		t.Errorf("attempt 序号 CTE 的上溯又按命名空间扫索引了（代价跟边数×跳数走）:\n%s", chainPlan)
+	}
+
+	got, err := db.RelatedRerunTraces(ctx, ns, "trc_plan_0200")
+	if err != nil {
+		t.Fatalf("related rerun traces: %v", err)
+	}
+	if len(got) == 0 {
+		t.Fatal("计划用例里的链条没接上：relatedTraces 为空")
 	}
 }
 

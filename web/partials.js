@@ -940,8 +940,7 @@
 			"aria-orientation": "vertical",
 		});
 
-		// 一条可选项。lead 固定是 #：侧栏只有命名空间这一个维度，
-		// 不再有组织头像那种第二种 lead。
+		// 一条可选项。lead 固定是 #：侧栏只有命名空间这一个维度，不再有组织头像那种第二种 lead。
 		const item = (ns) => {
 			const checked = ns.name === nsId;
 			const b = el(
@@ -2698,7 +2697,6 @@
 		}
 	}
 
-	// logout 调后端吊销会话并跳回登录页。
 	async function logout() {
 		try {
 			await fetch("/v1/auth/logout", {
@@ -2709,6 +2707,35 @@
 			/* 忽略网络错误，仍跳登录页 */
 		}
 		location.href = "login.html";
+	}
+
+	/* #715：服务端没有「恢复码已确认」这个字段，确认位只落本机；值 = 确认时的用户名，
+	   读不到或换了用户都按未确认处理（宁可多提醒一次，也不把没保存的人当成已保存）。 */
+	const RECOVERY_ACK_KEY = "anotify.recovery-ack";
+	function recoveryAcked(username) {
+		const want = String(username || "").trim().toLowerCase();
+		if (!want) return false;
+		try {
+			const got = String(localStorage.getItem(RECOVERY_ACK_KEY) || "");
+			return got.trim().toLowerCase() === want;
+		} catch {
+			return false;
+		}
+	}
+	function ackRecoveryCodes(username) {
+		const name = String(username || "").trim().toLowerCase();
+		if (!name) return false;
+		try {
+			localStorage.setItem(RECOVERY_ACK_KEY, name);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	function forgetRecoveryAck() {
+		try {
+			localStorage.removeItem(RECOVERY_ACK_KEY);
+		} catch {}
 	}
 
 	/* ---------- 小工具 ---------- */
@@ -6182,6 +6209,10 @@
 		fmt,
 		loadMe,
 		logout,
+		RECOVERY_ACK_KEY,
+		recoveryAcked,
+		ackRecoveryCodes,
+		forgetRecoveryAck,
 		mountLoginLangSwitcher,
 		mountLangHint,
 		/* v4 canonical scope / API / 模型层（页面与 scripts/v4-frontend.test.mjs 统一用） */

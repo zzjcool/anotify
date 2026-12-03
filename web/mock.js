@@ -2162,6 +2162,21 @@
 		};
 	}
 
+	// 重跑链上的序号（1-based）：沿 rerunOf 上溯，父行不在库里就停。
+	// 与被测产品（store.RerunAttemptIndexes）同口径，两者的分叉/回收语义要一起变。
+	function attemptIndexOf(row, ns) {
+		const byName = new Map(state.tasks.filter((t) => t.ns === ns).map((t) => [t.name, t]));
+		let depth = 1;
+		let cur = row;
+		while (depth < 64 && cur && cur.rerunOf) {
+			const up = byName.get(cur.rerunOf);
+			if (!up) break;
+			cur = up;
+			depth++;
+		}
+		return depth;
+	}
+
 	function relatedTracesOf(uid, ns) {
 		const rows = state.tasks.filter((t) => t.ns === ns);
 		const parent = new Map(rows.filter((t) => t.rerunOf).map((t) => [t.name, t.rerunOf]));
@@ -5138,7 +5153,13 @@
 		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
 		if (!row) return notFound("任务 ");
 		const body = ctx.body || {};
-		if (body.params != null) return badRequest("BadRequest", "重跑不接受 params（输入一律复制原任务）");
+		const params = clone(row.params || {});
+		if (body.params != null) {
+			if (!configObject(body.params)) {
+				return badRequest("BadRequest", "params 必须是对象（在复制的原任务输入之上逐字段覆盖）");
+			}
+			for (const k of Object.keys(body.params)) params[k] = clone(body.params[k]);
+		}
 		const version = body.version == null ? 0 : Number(body.version);
 		if (!Number.isInteger(version) || version < 0) {
 			return badRequest("BadRequest", "version 必须是 ≥0 的整数（0 = live）");
@@ -5151,7 +5172,11 @@
 		const created = {
 			ns: row.ns,
 			name: nextTaskName(),
-			traceUID: "trace_mock_" + (state.tasks.length + 1),
+			// #880：重跑是同一件事的下一次尝试，不是新一件事——沿用原 trace，序号 +1。
+			// 旧版这里开新 trace + attemptIndex 兜底成 1，正好把本 PR 要消灭的现象当成
+			// 默认演示演了出来（relatedTraces 卡片能对上，但那条路是真后端兼容旧数据才走的）。
+			traceUID: row.traceUID,
+			attemptIndex: Math.min(64, attemptIndexOf(row, ns) + 1),
 			sequence: 1,
 			sourceRef: null,
 			parentRef: null,
@@ -5159,7 +5184,7 @@
 			rerunOf: row.name,
 			capability: row.capability,
 			capabilityVersion: target.version,
-			params: clone(row.params || {}),
+			params: params,
 			phase: "pending",
 			attempt: 0,
 			maxAttempts: 3,

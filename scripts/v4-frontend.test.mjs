@@ -408,6 +408,35 @@ test("readScope 从已有 localStorage 恢复范围", () => {
 	assert.equal(A.nsPath("tasks"), "/v1/namespaces/prod/tasks");
 });
 
+test("recovery ack 只认本机确认过的那一个用户名（#715）", () => {
+	const { A, store } = loadAnotify();
+	assert.equal(A.RECOVERY_ACK_KEY, "anotify.recovery-ack");
+	assert.equal(A.recoveryAcked("alice"), false, "没人确认过时按未确认处理");
+	assert.equal(A.ackRecoveryCodes("Alice"), true);
+	assert.equal(store.get("anotify.recovery-ack"), "alice");
+	assert.equal(A.recoveryAcked("alice"), true);
+	assert.equal(A.recoveryAcked("ALICE"), true, "用户名大小写不敏感");
+	assert.equal(A.recoveryAcked("bob"), false, "换用户不能继承别人的确认位");
+	assert.equal(A.recoveryAcked(""), false);
+	assert.equal(A.ackRecoveryCodes(""), false, "空用户名不落盘");
+	A.forgetRecoveryAck();
+	assert.equal(A.recoveryAcked("alice"), false, "重新生成一组码后旧的确认位必须失效");
+});
+
+test("recovery ack 读不到 localStorage 时按未确认处理（不抛）", () => {
+	const { A, sandbox } = loadAnotify({
+		storage: { "anotify.recovery-ack": "alice" },
+	});
+	sandbox.localStorage.getItem = () => {
+		throw new Error("storage denied");
+	};
+	sandbox.localStorage.setItem = () => {
+		throw new Error("storage denied");
+	};
+	assert.equal(A.recoveryAcked("alice"), false);
+	assert.equal(A.ackRecoveryCodes("alice"), false);
+});
+
 test("saveScope 写入时清掉 v3 遗留的 namespaceId", () => {
 	const { A, store } = loadAnotify({
 		storage: {
@@ -2412,6 +2441,48 @@ test("mock: task 只读列表/详情（phase 小写、attempt、waitingReason、
 	assert.equal(create.body.kind, "Status");
 });
 
+test("mock: rerun 的 params 是覆盖（浅合并原任务输入）而非 400（#861，镜像 api 的浅覆盖语义）", async () => {
+	const { req } = loadMock();
+	const orig = await req("/v1/namespaces/default/tasks/tsk_mock_1");
+	assert.deepEqual(orig.body.spec.params, { repo: "acme/api", environment: "prod" });
+
+	const overridden = await req(
+		"/v1/namespaces/default/tasks/tsk_mock_1/rerun",
+		jsonInit("POST", { params: { environment: "staging" } }),
+	);
+	assert.equal(overridden.status, 200);
+	assert.equal(overridden.body.kind, "Task");
+	assert.equal(overridden.body.spec.rerunOf, "tsk_mock_1");
+	assert.deepEqual(
+		overridden.body.spec.params,
+		{ repo: "acme/api", environment: "staging" },
+		"只改给出的键，其余沿用原任务",
+	);
+
+	for (const body of [{}, { params: null }, { params: {} }]) {
+		const res = await req(
+			"/v1/namespaces/default/tasks/tsk_mock_1/rerun",
+			jsonInit("POST", body),
+		);
+		assert.equal(res.status, 200, JSON.stringify(body));
+		assert.deepEqual(
+			res.body.spec.params,
+			{ repo: "acme/api", environment: "prod" },
+			"省略 / null / {} = 不覆盖任何字段：" + JSON.stringify(body),
+		);
+	}
+
+	const after = await req("/v1/namespaces/default/tasks/tsk_mock_1");
+	assert.deepEqual(after.body.spec.params, { repo: "acme/api", environment: "prod" }, "原任务不被写回");
+
+	const notObject = await req(
+		"/v1/namespaces/default/tasks/tsk_mock_1/rerun",
+		jsonInit("POST", { params: "environment=staging" }),
+	);
+	assert.equal(notObject.status, 400);
+	assert.equal(notObject.body.reason, "BadRequest");
+});
+
 test("mock: edges / deployments 是只读投影（无 port/priority）；trace 是 {events,tasks,pruned}", async () => {
 	const { req } = loadMock();
 	const edges = await req("/v1/namespaces/default/edges");
@@ -2485,6 +2556,50 @@ test("mock: edges / deployments 是只读投影（无 port/priority）；trace �
 
 	const absent = await req("/v1/namespaces/default/traces/nope");
 	assert.equal(absent.status, 404);
+});
+
+test("mock: 重跑续在原 trace 上（attemptIndex 递增，不新开 trace）+ params 浅覆盖", async () => {
+	const { req } = loadMock();
+	const orig = await req("/v1/namespaces/default/tasks/tsk_mock_4");
+	assert.equal(orig.body.status.phase, "failed");
+	const origTrace = orig.body.spec.traceUID;
+	assert.ok(origTrace);
+
+	// 写侧与读侧必须是同一套语义：#880 之前 mock 的重跑开新 trace、attemptIndex 兜底成 1，
+	// 预览里每次重跑都把本 PR 要消灭的现象演一遍（relatedTraces 卡片当旧数据）。
+	const first = await req("/v1/namespaces/default/tasks/tsk_mock_4/rerun", {
+		method: "POST",
+		body: JSON.stringify({}),
+	});
+	assert.equal(first.status, 200);
+	assert.equal(first.body.spec.rerunOf, "tsk_mock_4");
+	assert.equal(first.body.spec.traceUID, origTrace, "重跑继承原 trace");
+	assert.equal(first.body.status.attemptIndex, 2, "第一次重跑 = 链上第 2 次尝试");
+	assert.deepEqual(first.body.spec.params, { suite: "unit" }, "不传 params：原样复制原任务输入");
+
+	const second = await req(
+		`/v1/namespaces/default/tasks/${first.body.metadata.name}/rerun`,
+		{ method: "POST", body: JSON.stringify({ params: { round: 3 } }) },
+	);
+	assert.equal(second.status, 200);
+	assert.equal(second.body.spec.traceUID, origTrace);
+	assert.equal(second.body.status.attemptIndex, 3, "链上第 3 次尝试");
+	assert.deepEqual(
+		second.body.spec.params,
+		{ suite: "unit", round: 3 },
+		"params 是浅覆盖：原任务的 suite 留着",
+	);
+
+	const trace = await req("/v1/namespaces/default/traces/" + origTrace);
+	const chain = trace.body.tasks
+		.filter((t) => t.metadata.name === "tsk_mock_4" || t.spec.rerunOf)
+		.map((t) => t.status.attemptIndex)
+		.sort();
+	assert.deepEqual(chain, [1, 2, 3], "同一条 trace 里看得到三次尝试的先后");
+	assert.deepEqual(trace.body.relatedTraces, [], "新数据不散，不需要旧数据指针");
+
+	const after = await req("/v1/namespaces/default/tasks/tsk_mock_4");
+	assert.deepEqual(after.body, orig.body, "重跑不改写原任务");
 });
 
 function constKeys(obj) {
@@ -2797,6 +2912,69 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 		view.setView(v);
 		assert.equal(view.getView(), v);
 	}
+});
+
+test("graphs: 没有底图时重跑链也要画边和「第 N 次尝试」；有底图时入口标记留在链的第一轮（#880）", async () => {
+	const { sandbox } = loadMock({ graphs: true });
+	const G = sandbox.AnotifyGraphs;
+	const t = (k, d) => d || k;
+	const attemptWord = (n) => t("trace.attempt_n", "第 {n} 次尝试").replace("{n}", String(n));
+	const flat = (name, extra) =>
+		Object.assign(
+			{
+				name,
+				phase: "failed",
+				attempt: 1,
+				capability: { name: "run-tests", version: 3 },
+				rerunOf: null,
+				parentTaskId: null,
+			},
+			extra,
+			{
+				startedSec: extra.at,
+				finishedSec: extra.at + 10,
+				createdSec: extra.at,
+				sortAt: extra.at,
+			},
+		);
+	const tasks = [
+		flat("tsk_a", { attemptIndex: 1, at: 100 }),
+		flat("tsk_b", { attemptIndex: 2, rerunOf: "tsk_a", at: 200 }),
+		flat("tsk_c", { attemptIndex: 3, rerunOf: "tsk_b", at: 300, phase: "succeeded" }),
+	];
+
+	// 没有底图（源已删 / 未知源 / traceview 抽屉 / 首页）：节点 id 仍是任务名，
+	// 但多次尝试不能是几个同名、无先后、无边的孤立节点。
+	const host = sandbox.document.createElement("div");
+	G.taskChain(host, { tasks, t });
+	const spec = host._graphSpec;
+	assert.deepEqual(plain(spec.nodes.map((n) => n.id)), ["tsk_a", "tsk_b", "tsk_c"]);
+	assert.deepEqual(
+		plain(spec.edges.map((e) => e.from + ">" + e.to)).sort(),
+		["tsk_a>tsk_b", "tsk_b>tsk_c"],
+		"没有底图也要画重跑边",
+	);
+	for (const [id, n] of [
+		["tsk_a", 1],
+		["tsk_b", 2],
+		["tsk_c", 3],
+	]) {
+		const node = spec.nodes.find((x) => x.id === id);
+		assert.ok(node.sub.includes(attemptWord(n)), id + " 的副标题要标出第几次尝试：" + node.sub);
+	}
+
+	// 有底图：链展开成尝试节点后，根能力的 is-entry 不能凭空消失（entry 跟着第一轮）。
+	const base = {
+		nodes: [{ id: "run-tests", kind: "end", entry: true, label: "run-tests" }],
+		edges: [],
+	};
+	const host2 = sandbox.document.createElement("div");
+	G.taskChain(host2, { tasks, baseGraph: base, t });
+	const spec2 = host2._graphSpec;
+	assert.deepEqual(plain(spec2.nodes.map((n) => n.id)), ["tsk_a", "tsk_b", "tsk_c"]);
+	assert.equal(spec2.nodes[0].entry, true, "展开后入口标记留在链的第一轮");
+	assert.equal(spec2.nodes[1].entry, false);
+	assert.equal(spec2.nodes[2].entry, false);
 });
 
 /* ================================================================== *

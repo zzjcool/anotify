@@ -645,3 +645,31 @@ func TestIssueFixFixStopsAfterPush(t *testing.T) {
 		}
 	}
 }
+
+// TestIssueFixRemoteBranchCheckDistinguishesQueryFailure：judge 用 `git ls-remote` 判「分支有没有推到
+// origin」，但空输出既可能是「没推」也可能是「查询失败」。#868 的 implement 明明推了（远端有
+// 8b1faf5b），一次网络失败就被判 stuck。判据同 #857：只有拿到明确否定才下结论，查询失败就大声退出。
+func TestIssueFixRemoteBranchCheckDistinguishesQueryFailure(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	checked := 0
+	for _, c := range res.Capabilities {
+		name := c.Metadata.Name
+		if !strings.HasSuffix(name, "-fix") && !strings.Contains(name, "-implement-") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, `branch_on_remote "$branch"`) {
+			t.Fatalf("%s 的判定没有用 branch_on_remote（裸 ls-remote 会把查询失败当成没推送）", name)
+		}
+		if strings.Contains(body, `[ -z "$(git ls-remote`) {
+			t.Fatalf("%s 还留着裸 ls-remote 判空", name)
+		}
+		if !strings.Contains(body, "无法确认分支是否推送") {
+			t.Fatalf("%s 的 branch_on_remote 没有「查询失败就大声退出」的分支", name)
+		}
+		checked++
+	}
+	if checked < 12 {
+		t.Fatalf("只检查了 %d 个能力，守卫会空转", checked)
+	}
+}

@@ -925,13 +925,15 @@
 		};
 		const latestOf = (list) => list.slice().sort(compareAttempts).pop();
 		const attemptGroups = new Map();
-		if (!useTaskIds) {
-			for (const [cap, hits] of byCapability) {
-				if (hits.length < 2) continue;
-				if (!hits.some((tk) => tk.rerunOf || (tk.attemptIndex || 1) > 1)) continue;
-				attemptGroups.set(cap, hits.slice().sort(compareAttempts));
-			}
+		for (const [cap, hits] of byCapability) {
+			if (hits.length < 2) continue;
+			if (!hits.some((tk) => tk.rerunOf || (tk.attemptIndex || 1) > 1)) continue;
+			attemptGroups.set(cap, hits.slice().sort(compareAttempts));
 		}
+		// 上面这张表在**没有底图**时也要建：图上不展开（节点 id 本来就是任务名），
+		// 但「第 N 次尝试」副标题与重跑边要靠它判定「这几个节点是同一条能力链上的不同轮」。
+		const attemptLabeled = (tk) =>
+			!!tk.capability && attemptGroups.has(tk.capability.name);
 		const nodeIdOf = (tk) => {
 			if (!tk || !tk.capability || !tk.capability.name) return "";
 			return useTaskIds || attemptGroups.has(tk.capability.name) ? tk.name : tk.capability.name;
@@ -949,7 +951,7 @@
 			if (tk.attempt > 1) bits.push("×" + tk.attempt);
 			return bits;
 		};
-		const attemptNode = (n, tk, roleIcon) => {
+		const attemptNode = (n, tk, roleIcon, isChainRoot) => {
 			const st = tk.phase || "pending";
 			const bits = attemptBits(tk);
 			const struct = flowSub(n, t);
@@ -961,7 +963,8 @@
 				kind: kindForStatus(st),
 				icon: roleIcon,
 				role: n.kind,
-				entry: false,
+				// 入口标记跟着链的第一轮：展开后根能力不能凭空失去 is-entry。
+				entry: !!n.entry && isChainRoot,
 				badge: STATUS_COLOR[st] || STATUS_COLOR.pending,
 				accent: st === "failed" ? STATUS_COLOR.failed : null,
 			};
@@ -1012,11 +1015,11 @@
 				}
 				const instances = attemptGroups.get(n.id);
 				if (instances) {
-					for (const tk of instances) {
-						const node = attemptNode(n, tk, roleIcon);
+					instances.forEach((tk, i) => {
+						const node = attemptNode(n, tk, roleIcon, i === 0);
 						nodeTask.set(node.id, tk);
 						nodes.push(node);
-					}
+					});
 					continue;
 				}
 				const tk = worst(hits);
@@ -1160,7 +1163,9 @@
 					tk.startedSec != null && tk.finishedSec != null
 						? (tk.finishedSec - tk.startedSec) * 1000
 						: null;
-				const bits = [phaseLabel(st, t)];
+				// 同一条能力链上的多轮要能看出先后：只写相位的话，几次尝试是同名、
+				// 无先后、无边的几个节点（#880 review）。
+				const bits = attemptLabeled(tk) ? [attemptLabel(tk), phaseLabel(st, t)] : [phaseLabel(st, t)];
 				if (dur != null) bits.push(fmtDur(dur));
 				if (tk.attempt > 1) bits.push("×" + tk.attempt);
 				nodeTask.set(tk.name, tk);
@@ -1179,11 +1184,14 @@
 			});
 
 			edges = [];
-			for (const tk of rows) {
-				if (!tk.parentTaskId || !byId.has(tk.parentTaskId)) continue;
+			const seenPairs = new Set();
+			const link = (from, to) => {
+				const key = from + "\u0000" + to;
+				if (seenPairs.has(key)) return;
+				seenPairs.add(key);
 				edges.push({
-					from: tk.parentTaskId,
-					to: tk.name,
+					from,
+					to,
 					// v4 没有出口名：这条边不标 port
 					port: "",
 					cycle: false,
@@ -1194,6 +1202,16 @@
 					heat: 1,
 					muted: false,
 				});
+			};
+			for (const tk of rows) {
+				if (!tk.parentTaskId || !byId.has(tk.parentTaskId)) continue;
+				link(tk.parentTaskId, tk.name);
+			}
+			// 重跑边：没有底图时也要画（traceview 抽屉 / 首页 / 源已删的 trace 页），
+			// 否则同一能力的多次尝试就是几个孤立节点。
+			for (const tk of rows) {
+				if (!tk.rerunOf || !byId.has(tk.rerunOf)) continue;
+				link(tk.rerunOf, tk.name);
 			}
 		}
 
