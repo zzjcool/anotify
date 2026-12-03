@@ -23,7 +23,8 @@ var knownFields = map[string]map[string]bool{
 	KindPoll: {
 		"url": true, "headers": true, "secretRef": true, "secret": true, "schedule": true,
 		"timeoutMs": true, "maxItems": true, "allowInsecure": true, "envelope": true,
-		"payload": true, "payloadSchema": true, "sample": true,
+		"secretAllowedHosts": true,
+		"payload":            true, "payloadSchema": true, "sample": true,
 	},
 }
 

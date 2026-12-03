@@ -63,6 +63,8 @@ type Config struct {
 	CapabilityGCIntervalSec int
 	LeaseTTL                time.Duration
 	Registration            string
+	// PollAllowPrivate 是 poll 源「能否访问回环目标」的部署级开关（#620），默认 false。
+	PollAllowPrivate bool
 }
 
 // hookRateLimits 把两个字段归宿成最终额度（perToken, perIP）。
@@ -136,6 +138,15 @@ func retentionDaysFromEnv(key string, def int) int {
 		return maxEventRetentionDays // 溢出保护：钳到上限，理由见 maxEventRetentionDays 的注释
 	}
 	return n
+}
+
+// envBoolEnabled 读「设了非空且不是 0/false/off 就算开」的开关：写错一律当关（安全的那一边，#620）。
+func envBoolEnabled(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "", "0", "false", "off", "no":
+		return false
+	}
+	return true
 }
 
 // retentionDaysSetFromEnv 报告保留期 env 是否被**显式设置**（非空）。
@@ -444,6 +455,9 @@ func FromEnv() Config {
 
 		// 自助注册策略（#574）：默认 first-user-only，非法值由 Validate 拦在启动那一刻。
 		Registration: registrationFromEnv("ANOTIFY_REGISTRATION", defaultRegistration),
+
+		// poll 源的回环逃生口（#620）：只放开「http + 回环」，https 与其它私网段永远不放开。
+		PollAllowPrivate: envBoolEnabled("ANOTIFY_POLL_ALLOW_PRIVATE"),
 
 		// hooks 入口双维度限流（issue #245）：每 token 600/min、每 IP 1200/min 为默认。
 		HookRatePerMin:      hookRateFromEnv("ANOTIFY_HOOK_RATE_PER_MIN", defaultHookRatePerMin),

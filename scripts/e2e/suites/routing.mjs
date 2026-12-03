@@ -1759,10 +1759,13 @@ async function main() {
 	failFeed.state.etag = '"e2"';
 	failFeed.state.body = { feed: { items: [] } };
 	const failed = await pollNow("poll.now-fail");
-	V.expectReason("15.3 envelope.items 取不到顶层 items 数组", failed, 502, "poll_failed");
+	V.expectReason("15.3 envelope.items 取不到顶层 items 数组", failed, 502, "poll_bad_response");
 	H.check(
-		"15.3 502 回的是错误原文（message 非空）",
-		typeof failed.json?.message === "string" && failed.json.message.length > 0,
+		"15.3 502 只给分类码（#620）：message 非空且不带原文",
+		typeof failed.json?.message === "string" &&
+			failed.json.message.length > 0 &&
+			!String(failed.json.message).includes("不是数组") &&
+			!String(failed.json.message).includes("127.0.0.1"),
 		JSON.stringify(failed.json),
 	);
 	const cursorAfter = await pollStatus("poll.now-fail");

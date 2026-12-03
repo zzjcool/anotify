@@ -346,10 +346,7 @@ func (a *sourceAPI) patch(w http.ResponseWriter, r *http.Request) {
 	writeEnvelope(w, http.StatusOK, srcEnvelopeOf(updated, a.d.namespaceDisplay(r.Context(), updated.NamespaceID)))
 }
 
-// remove 处理 DELETE …/sources/{name}?resourceVersion=（无请求体）。
-//
-// 成功给 204：源删除没有需要回给客户端的对象状态或回执（v4 只有 playbook 的
-// DELETE 有 `kept` 回执），回一个空的成功状态比编造一个响应文档干净。
+// remove 处理 DELETE …/sources/{name}?resourceVersion=：成功给 204 —— 源删除没有需要回给调用方的对象状态。
 func (a *sourceAPI) remove(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -395,9 +392,6 @@ func (a *sourceAPI) fire(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, srcReceiptDocOf(receipt))
 }
 
-// poll 处理 POST …/sources/{name}/poll：立即拉取一次（#555）。语义全部复用同一个 Poller：
-// 在飞 → 409（同一把锁，不排队）、本轮失败 → 502 且游标不动（与定时轮询同一条不变量）、
-// SSRF 三道闸照常生效；与排期唯一的差别是不写 nextFireAt。
 func (a *sourceAPI) poll(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -429,14 +423,18 @@ func (a *sourceAPI) poll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, srcPollResultDocOf(res))
 }
 
-// writePollError 把两种失败分开：在飞是 409（重试有意义），本轮失败是 502（原文回给调用方）。
+// writePollError：在飞是 409（重试有意义），本轮失败是 502 且**只回分类码**（#620）——
+// err.Error() 里有目标地址与连接层细节，原样回给调用方等于一个内网端口/协议探针；
+// 原文只进 slog 与该源的 status.lastError。
 func (a *sourceAPI) writePollError(w http.ResponseWriter, err error) {
 	if errors.Is(err, source.ErrPollInFlight) {
 		writeStatus(w, http.StatusConflict, reasonPollInProgress,
 			"this source already has a poll round in flight", nil)
 		return
 	}
-	writeStatus(w, http.StatusBadGateway, reasonPollFailed, err.Error(), nil)
+	code := string(source.PollErrorCodeOf(err))
+	writeStatus(w, http.StatusBadGateway, code,
+		"poll round failed; details are in the server log and source status.lastError", nil)
 }
 
 // auditSourcePolled 记一行 `source.polled_manually`：写不进去只记日志（那一轮已经真的跑完了）。
@@ -981,11 +979,10 @@ type srcReceiptDoc struct {
 	Pruned    []route.Prune    `json:"pruned"`
 }
 
-// source 域的三个动作语义词（#555）：与 api 里 Status409 / Status502 的 description 逐字对应。
+// source 域的动作语义词（#555）：与 api 里 Status409 的 description 逐字对应；502 的 reason 是分类码（#620）。
 const (
 	reasonNotPollSource  = "not_poll_source"
 	reasonPollInProgress = "poll_in_progress"
-	reasonPollFailed     = "poll_failed"
 	reasonSourceDisabled = "source_disabled"
 )
 

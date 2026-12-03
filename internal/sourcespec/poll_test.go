@@ -3,6 +3,8 @@ package sourcespec
 import (
 	"encoding/json"
 	"errors"
+	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -77,20 +79,96 @@ func TestPollURLRejectsNonPublicHosts(t *testing.T) {
 
 func TestPollURLAllowInsecure(t *testing.T) {
 	ok := []string{
-		`{"url":"http://localhost:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
 		`{"url":"http://poll.e2e.test/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
-		`{"url":"http://127.0.0.1:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
 	}
 	for _, raw := range ok {
 		pollConfigOf(t, raw)
 	}
 	bad := []string{
+		`{"url":"http://localhost:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
+		`{"url":"http://127.0.0.1:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
 		`{"url":"http://example.com/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
 		`{"url":"http://localhost/x","schedule":{"expr":"* * * * *"}}`,
 	}
 	for _, raw := range bad {
 		if _, err := NormalizeConfig(KindPoll, json.RawMessage(raw)); !errors.Is(err, ErrInvalidConfig) {
 			t.Errorf("应被拒：%s → %v", raw, err)
+		}
+	}
+
+	t.Run("部署开关只放开 http 回环", func(t *testing.T) {
+		SetPollAllowPrivateTargets(true)
+		t.Cleanup(func() { SetPollAllowPrivateTargets(false) })
+		for _, raw := range []string{
+			`{"url":"http://127.0.0.1:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
+			`{"url":"http://localhost:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
+		} {
+			pollConfigOf(t, raw)
+		}
+		for _, raw := range []string{
+			`{"url":"https://127.0.0.1/x","schedule":{"expr":"* * * * *"}}`,
+			`{"url":"https://169.254.169.254/latest/meta-data","schedule":{"expr":"* * * * *"},"allowInsecure":true}`,
+			`{"url":"https://localhost/x","schedule":{"expr":"* * * * *"},"allowInsecure":true}`,
+			`{"url":"https://10.0.0.5/x","schedule":{"expr":"* * * * *"}}`,
+		} {
+			if _, err := NormalizeConfig(KindPoll, json.RawMessage(raw)); !errors.Is(err, ErrInvalidConfig) {
+				t.Errorf("https 私网目标必须永远被拒：%s → %v", raw, err)
+			}
+		}
+	})
+}
+
+func TestBlockedIPKind_Table(t *testing.T) {
+	blocked := []string{
+		"0.0.0.0", "0.1.2.3", "10.1.2.3", "100.64.0.1", "100.127.255.254", "127.0.0.1",
+		"169.254.169.254", "172.16.3.4", "192.0.0.1", "192.0.2.1", "192.168.1.1",
+		"198.18.0.1", "198.19.255.254", "198.51.100.1", "203.0.113.1", "224.0.0.1",
+		"240.0.0.1", "255.255.255.255",
+		"::", "::1", "fc00::1", "fd00::1", "fe80::1", "ff02::1", "2001:db8::1",
+		"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::7f00:1",
+		"2002:7f00:100::", "2002:a9fe:a9fe::",
+		"2001:0:4136:e378:8000:63bf:80ff:fffe", "2001:0:4136:e378:8000:63bf:5601:5601",
+		"64:ff9b::8.8.8.8", "2002:808:808::",
+	}
+	for _, text := range blocked {
+		t.Run(text, func(t *testing.T) {
+			if kind := BlockedIPKind(net.ParseIP(text)); kind == "" {
+				t.Fatalf("%s 被判成公网（应拦）", text)
+			}
+		})
+	}
+	for _, text := range []string{"8.8.8.8", "93.184.216.34", "2606:4700:4700::1111", "::ffff:8.8.8.8"} {
+		t.Run("放行 "+text, func(t *testing.T) {
+			if kind := BlockedIPKind(net.ParseIP(text)); kind != "" {
+				t.Fatalf("%s 是公网地址，不该拦：%s", text, kind)
+			}
+		})
+	}
+}
+
+func TestSecretAllowedHosts(t *testing.T) {
+	raw := `{"url":"https://api.github.com/x","schedule":{"expr":"* * * * *"},
+		"secretRef":{"name":"gh","header":"Authorization"},
+		"secretAllowedHosts":["API.GitHub.com.","api.github.com","10.0.0.5"]}`
+	out := pollConfigOf(t, raw)
+	if !strings.Contains(string(out), `"secretAllowedHosts":["10.0.0.5","api.github.com"]`) {
+		t.Fatalf("白名单必须小写、去尾点、去重、排序：%s", out)
+	}
+	cfg := ParseConfig(KindPoll, out)
+	if !SecretHostAllowed(cfg.SecretAllowedHosts, "api.github.com") {
+		t.Fatal("列出的主机应放行")
+	}
+	if SecretHostAllowed(cfg.SecretAllowedHosts, "evil.test") || SecretHostAllowed(nil, "api.github.com") {
+		t.Fatal("未列出的主机（含空列表）必须拒")
+	}
+	for _, bad := range []string{
+		`{"url":"https://example.com/x","schedule":{"expr":"* * * * *"},"secretAllowedHosts":"api.github.com"}`,
+		`{"url":"https://example.com/x","schedule":{"expr":"* * * * *"},"secretAllowedHosts":["https://api.github.com/x"]}`,
+		`{"url":"https://example.com/x","schedule":{"expr":"* * * * *"},"secretAllowedHosts":["api.github.com:443"]}`,
+		`{"url":"https://example.com/x","schedule":{"expr":"* * * * *"},"secretAllowedHosts":["*.github.com"]}`,
+	} {
+		if _, err := NormalizeConfig(KindPoll, json.RawMessage(bad)); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("应被拒：%s → %v", bad, err)
 		}
 	}
 }

@@ -6,6 +6,21 @@
 
 ### 中枢（anotify）
 
+- **安全：poll 源的 SSRF 防护收口成一份策略**（#620）。以前 `allowInsecure` 是普通配置字段，
+  一开就把「目标必须是公网」整体关掉（连 `https://169.254.169.254` 都能建成功），凭据也能被发往
+  任意主机：
+  - `allowInsecure` 只放宽 `scheme=http` 的测试目标（host 限 localhost / `*.test` / 回环字面量）；
+    `https://` **永远**走公网判据 + 解析预检 + dial 守卫。回环目标的 http 拉取改由部署开关
+    `ANOTIFY_POLL_ALLOW_PRIVATE=1` 控制（默认关，只给测试 / e2e，开了启动打 WARN）。
+  - 新增 `config.secretAllowedHosts`：`secretRef` 的凭据只发往列表里的主机，**省略 = 一把也不发**
+    （该轮失败 `poll_secret_host_blocked`，原文进 `status.lastError`）。**升级注意**：存量
+    「poll + secretRef」的源需要补这一项，否则下一轮会失败（不会外发凭据）。
+  - IP 分类器改成反向判断（只有全局单播公网才放行），并取出 NAT64 / 6to4 / Teredo 里嵌的 IPv4
+    递归判一次；补齐 `0.0.0.0/8`、`198.18.0.0/15`、`192.0.0.0/24`、`240.0.0.0/4`、
+    `255.255.255.255` 等段。
+  - `POST …/sources/{name}/poll` 的 502 只回分类码（`poll_dns_blocked` / `poll_connect_failed` / …），
+    错误原文不再回给调用方（以前等于一个内网端口/协议探测器）。
+
 - **安全：自助注册默认关闭**（#574）。新增 `ANOTIFY_REGISTRATION`：
   - `first-user-only`（**默认**）：只有空库的首个注册者可以建号（成为管理员），之后三条注册入口
     （Passkey `register/options` + `register`、密码注册）一律 `403 registration_closed`；

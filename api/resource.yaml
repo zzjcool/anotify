@@ -3676,8 +3676,24 @@ components:
               schedule:  { expr: "*/5 * * * *", tz: UTC }                # 与 cron 同一套表达式
               timeoutMs: 10000        # 默认 10000，允许 [1000, 120000]；越界 = 400（不夹取）
               maxItems:  100          # 默认 100，硬上限 500；超限 = 该轮失败不截断
-              allowInsecure: false    # 只给 e2e：允许 http + 跳过私网判据
+              allowInsecure: false    # 只放宽 scheme=http 的测试目标（见下），不再放宽私网判据
+              secretAllowedHosts: [api.github.com]   # secretRef 的凭据能发往哪些主机
               envelope:  { items: ".", type: {pointer: type}, deliveryId: {pointer: id}, payload: {pointer: ""} }
+
+            SSRF 判据（#620）是**部署级**的，不是配置级：写入期、解析预检、dial 三层共用同一份
+            「只有公网全局单播才放行」的反向判断（`0.0.0.0/8`、`100.64.0.0/10`、`192.0.0.0/24`、
+            `192.0.2.0/24`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`240.0.0.0/4`、
+            `255.255.255.255`、`64:ff9b::/96`、`64:ff9b:1::/48`、Teredo / 6to4、`2001:db8::/32`、
+            `fc00::/7`、`fe80::/10` 等；NAT64 / 6to4 / Teredo 里嵌的 IPv4 会被取出来再判一次）。
+            `https://` 目标**永远**过这条判据：`allowInsecure` 只放宽 `scheme=http`（且 host 必须是
+            localhost / `*.test` / 回环字面量），回环目标的 http 拉取另需部署开关
+            `ANOTIFY_POLL_ALLOW_PRIVATE=1`（默认关，只给测试/e2e）。
+
+            `secretAllowedHosts`（#620）是 `secretRef` 的**主机白名单**：凭据只发往列表里的主机，
+            **省略 / 空列表 = 一把也不发**（该轮失败 `poll_secret_host_blocked`）。不这么绑的话，
+            `url` 与 `secretRef` 由同一个人写，任何登录用户都能把命名空间凭据发到自己的监听器上
+            （击穿值的「永不回显」承诺）。主写主机名或 IP 字面量（不带 scheme / 端口 / 通配），
+            最多 20 项，写入期归一成小写并去重排序。
 
             `envelope.items` 是**第四个指针**：在响应里定位事件数组（`.` = 顶层数组，`$.data` /
             `data.items` 都行）；空/非数组 → 该次轮询失败（不是「0 条」）。其余三指针是**每个
@@ -3879,7 +3895,7 @@ components:
         一轮「立即拉取」的可观测事实（**不是**资源信封）。
         `items` 是 `config.envelope.items` 取到的条数；`created`/`duplicates` 按入库回执的
         去重位分（同 `deliveryId` 命中窗口 → duplicates）。本轮失败不给这个文档：回
-        502 `poll_failed`（`message` 是错误原文），且游标不动。
+        502（`reason` 是分类码，见 Status502），且游标不动。
       required: [items, created, duplicates, durationMs, cursorAdvanced]
       properties:
         items: {type: integer, description: "envelope.items 取到的条数"}
@@ -5428,8 +5444,16 @@ components:
           schema: {$ref: '#/components/schemas/Status'}
     Status502:
       description: |
-        上游返回不可用响应（透传节点错误码），或 `poll_failed`（一轮拉取失败：
-        `message` 是错误原文，游标不前进、退避与失败计数照常记）
+        上游返回不可用响应（透传节点错误码），或一轮 poll 拉取失败（#555 / #620）。
+        后者的 `reason` 是**封闭分类码**，`message` 只是给人看的一句话——错误原文（目标地址、
+        解析到的 IP、连接层细节）不进响应体，只进服务端日志与该源的 `status.lastError`：
+        `poll_dns_blocked`（解析被拒 / 私网目标）、`poll_connect_failed`（连不上、超时）、
+        `poll_tls_failed`（TLS 未建立 / 证书不通过）、`poll_http_status`（非 200/304）、
+        `poll_body_too_large`（超 4 MiB）、`poll_not_json`（响应不是 JSON）、
+        `poll_bad_response`（`envelope.items` 取不到数组、item 不合法、超 maxItems）、
+        `poll_secret_host_blocked`（`url` 的主机不在 `config.secretAllowedHosts` 里）、
+        `poll_config_invalid`（`http` 目标没写 `allowInsecure`、凭据取不到等配置面失败）、
+        `poll_failed`（其余，含入库失败）。失败轮游标不前进、退避与失败计数照常记。
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}

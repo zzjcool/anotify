@@ -21,6 +21,7 @@ import (
 
 	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/server"
+	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/version"
 )
 
@@ -99,6 +100,16 @@ func main() {
 			"error", err.Error(),
 		)
 		os.Exit(1)
+	}
+
+	// poll 源的回环逃生口（#620）：判据在 sourcespec，写入期与运行期共用同一份，
+	// 所以必须在装配任何源之前落定。
+	sourcespec.SetPollAllowPrivateTargets(cfg.PollAllowPrivate)
+	if cfg.PollAllowPrivate {
+		slog.Warn("poll 源的回环逃生口已开启（只放开 http + 127.0.0.0/8 / ::1；https 与其它私网段仍然拒）",
+			"event", "server.poll.allow_private",
+			"note", "ANOTIFY_POLL_ALLOW_PRIVATE 只给测试部署用：开着它，任何登录用户都能让中枢去请求它自己监听的端口",
+		)
 	}
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

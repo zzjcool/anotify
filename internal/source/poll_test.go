@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +33,8 @@ type fixture struct {
 
 func newFixture(t *testing.T, cfg string) *fixture {
 	t.Helper()
+	sourcespec.SetPollAllowPrivateTargets(true)
+	t.Cleanup(func() { sourcespec.SetPollAllowPrivateTargets(false) })
 	db, err := store.Open(t.TempDir() + "/poll.db")
 	if err != nil {
 		t.Fatalf("打开测试库: %v", err)
@@ -328,6 +331,7 @@ func TestPollSecretRefResolvesCredential(t *testing.T) {
 	defer server.Close()
 	cfg := `{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
 		"secretRef":{"name":"gh-token","header":"Authorization","prefix":"Bearer "},
+		"secretAllowedHosts":["127.0.0.1"],
 		"secret":"poll-fixture-token",
 		"envelope":{"items":".","deliveryId":{"pointer":"id"}}}`
 	f := newFixture(t, fmt.Sprintf(cfg, server.URL))
@@ -351,6 +355,79 @@ func TestPollSecretRefResolvesCredential(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "config.secretRef") {
 		t.Fatalf("缺失凭据引用必须写入期 400（cause 带 config.secretRef）: %v", err)
+	}
+}
+
+func TestPollFetch_HTTPSPrivateTarget_AlwaysBlocked(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	for _, target := range []string{
+		server.URL + "/items",
+		"https://169.254.169.254/latest/meta-data",
+		"https://10.0.0.5/items",
+		"https://[fd00::1]/items",
+	} {
+		cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true}`, target)
+		src := &store.Source{NamespaceID: f.ns.ID, Name: "private-https", Config: json.RawMessage(cfg)}
+		_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+		if err == nil {
+			t.Fatalf("%s 必须被拒（https 不走回环/私网逃生口）", target)
+		}
+		if code := PollErrorCodeOf(err); code != PollCodeDNSBlocked {
+			t.Fatalf("%s 的分类 = %s，want %s（%v）", target, code, PollCodeDNSBlocked, err)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("被拒的 https 目标不该收到任何连接，实际 %d 次", hits.Load())
+	}
+}
+
+func TestPollFetch_HTTPTargetNeedsAllowInsecure(t *testing.T) {
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	cfg := `{"url":"http://127.0.0.1:9/feed","schedule":{"expr":"*/5 * * * *"}}`
+	src := &store.Source{NamespaceID: f.ns.ID, Name: "plain-http", Config: json.RawMessage(cfg)}
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeConfigInvalid {
+		t.Fatalf("分类 = %s，want %s（%v）", code, PollCodeConfigInvalid, err)
+	}
+}
+
+func TestPollFetch_SecretNotSentToUnlistedHost(t *testing.T) {
+	var hits atomic.Int32
+	var gotAuth atomic.Value
+	gotAuth.Store("")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		gotAuth.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+
+	cfg := `{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
+		"secretAllowedHosts":["api.github.com"],
+		"secretRef":{"name":"gh-token","header":"Authorization","prefix":"Bearer "},
+		"secret":"poll-fixture-token",
+		"envelope":{"items":".","deliveryId":{"pointer":"id"}}}`
+	f := newFixture(t, fmt.Sprintf(cfg, server.URL))
+	_, err := f.runs.roundOnce(context.Background(), f.source(t), true, nil)
+	if err == nil {
+		t.Fatal("未列出的主机必须让这一轮失败")
+	}
+	if code := PollErrorCodeOf(err); code != PollCodeSecretHostBlocked {
+		t.Fatalf("分类 = %s，want %s（%v）", code, PollCodeSecretHostBlocked, err)
+	}
+	if hits.Load() != 0 || gotAuth.Load().(string) != "" {
+		t.Fatalf("凭据不该发往未列出的主机：hits=%d auth=%q", hits.Load(), gotAuth.Load())
+	}
+	src := f.source(t)
+	if src.ConsecutiveFailures != 1 || !strings.Contains(src.LastError, "secretAllowedHosts") {
+		t.Fatalf("失败必须落成事实（原文进 status.lastError）: %+v", src)
 	}
 }
 

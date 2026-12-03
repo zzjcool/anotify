@@ -17,6 +17,7 @@ import (
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/source"
+	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -33,6 +34,8 @@ type secretResEnv struct {
 
 func newSecretResEnv(t *testing.T) *secretResEnv {
 	t.Helper()
+	sourcespec.SetPollAllowPrivateTargets(true)
+	t.Cleanup(func() { sourcespec.SetPollAllowPrivateTargets(false) })
 	ctx := context.Background()
 	db, err := store.Open(filepath.Join(t.TempDir(), "secret.db"))
 	if err != nil {
@@ -402,11 +405,12 @@ func TestSecretResourceRotationTakesEffectOnNextPoll(t *testing.T) {
 
 	env.putSecret("gh-token", v1)
 	created := env.createPollSource("poll-src", map[string]any{
-		"url":           upstream.URL,
-		"schedule":      map[string]any{"expr": "*/5 * * * *"},
-		"allowInsecure": true,
-		"secretRef":     map[string]any{"name": "gh-token", "header": "Authorization", "prefix": "Bearer "},
-		"envelope":      map[string]any{"items": ".", "type": map[string]any{"pointer": "type"}, "deliveryId": map[string]any{"pointer": "id"}},
+		"url":                upstream.URL,
+		"schedule":           map[string]any{"expr": "*/5 * * * *"},
+		"allowInsecure":      true,
+		"secretRef":          map[string]any{"name": "gh-token", "header": "Authorization", "prefix": "Bearer "},
+		"secretAllowedHosts": []string{"127.0.0.1"},
+		"envelope":           map[string]any{"items": ".", "type": map[string]any{"pointer": "type"}, "deliveryId": map[string]any{"pointer": "id"}},
 	})
 	if created.Code != http.StatusCreated {
 		t.Fatalf("建 poll 源期望 201，得到 %d：%s", created.Code, created.Body.String())
