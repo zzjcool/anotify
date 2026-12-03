@@ -116,3 +116,24 @@ func TestResumePreCheckPassesThenEntrypointRuns(t *testing.T) {
 		t.Fatalf("入口脚本必须执行：%v", err)
 	}
 }
+
+// TestResumePreCheckBothStreamsNoRace：stdout/stderr 各有一个 copy goroutine 写同一 buffer，
+// 必须串行化 —— 直接写 bytes.Buffer 在 `go test -race` 下是 DATA RACE。
+func TestResumePreCheckBothStreamsNoRace(t *testing.T) {
+	h := newHarness(t)
+	a, digest := resumeArtifact(t, h, "i=0; while [ $i -lt 200 ]; do echo out-$i; echo err-$i >&2; i=$((i+1)); done; exit 3")
+
+	h.dispatchResume("t1", 1, a, digest, true)
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+	h.grant("t1", 1, "lease-1", "token-1")
+
+	res := h.result(t, "t1")
+	if res.Result.Error == nil || res.Result.Error.Reason != protocol.ReasonResumePreCheckFailed {
+		t.Fatalf("前置条件非零必须 failed/resume_precheck_failed：%+v", res)
+	}
+	for _, want := range []string{"out-", "err-"} {
+		if !strings.Contains(res.Result.Error.Message, want) {
+			t.Fatalf("两个流的输出都要进失败消息（%q 缺失）：%q", want, res.Result.Error.Message)
+		}
+	}
+}

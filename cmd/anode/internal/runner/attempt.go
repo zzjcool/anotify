@@ -339,9 +339,9 @@ func (a *Attempt) runResumePreCheck(run string) (string, error) {
 	cmd.Dir = a.workDir
 	cmd.Env = a.resolved.Env()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	var out bytes.Buffer
-	cmd.Stdout = &limitedWriter{w: &out, left: resumePreCheckOutputBytes}
-	cmd.Stderr = &limitedWriter{w: &out, left: resumePreCheckOutputBytes}
+	out := &lockedBuffer{}
+	cmd.Stdout = &limitedWriter{w: out, left: resumePreCheckOutputBytes}
+	cmd.Stderr = &limitedWriter{w: out, left: resumePreCheckOutputBytes}
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
@@ -358,8 +358,25 @@ func (a *Attempt) runResumePreCheck(run string) (string, error) {
 	}
 }
 
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 type limitedWriter struct {
-	w    *bytes.Buffer
+	w    io.Writer
 	left int
 }
 

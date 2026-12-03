@@ -11,8 +11,10 @@ import (
 )
 
 type resumeOutcome struct {
-	Task *store.Task
-	Fact store.Event
+	Task      *store.Task
+	Fact      store.Event
+	Root      string
+	MaxRounds int
 }
 
 func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artifact.Resume, reason string) (*resumeOutcome, error) {
@@ -32,7 +34,19 @@ func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artif
 	if task.CapabilityID == "" || task.Digest == "" || task.Version <= 0 {
 		return nil, nil
 	}
-	used, err := r.db.CountRouteObservations(ctx, task.NamespaceID, task.TraceID, protocol.ReasonAutoResumed)
+	// 停用 = 不再接受新触发（capability-lifecycle §6.1），自动续跑也是新触发。
+	accepting, err := r.capabilityAccepting(ctx, task.NamespaceID, task.Capability)
+	if err != nil {
+		return nil, fmt.Errorf("自动续跑: %w", err)
+	}
+	if !accepting {
+		return nil, nil
+	}
+	root, err := r.db.ResumeChainRoot(ctx, task.NamespaceID, task.TraceID, task.ID)
+	if err != nil {
+		return nil, fmt.Errorf("自动续跑: %w", err)
+	}
+	used, err := r.db.CountResumeRounds(ctx, task.NamespaceID, task.TraceID, root)
 	if err != nil {
 		return nil, fmt.Errorf("自动续跑: %w", err)
 	}
@@ -40,19 +54,12 @@ func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artif
 	if used >= rounds {
 		return nil, nil
 	}
-	prune, err := r.checkBudgetWithin(ctx, task.NamespaceID, task.TraceID, task.ID, FallbackClosingQuota)
+	prune, err := r.checkBudgetWithin(ctx, task.NamespaceID, task.TraceID, task.ID, 0)
 	if err != nil {
 		return nil, fmt.Errorf("自动续跑: %w", err)
 	}
 	if prune != nil {
 		return nil, nil
-	}
-	payload, err := json.Marshal(map[string]any{
-		"taskId": task.ID, "capability": task.Capability,
-		"failureReason": reason, "round": used + 1, "maxRounds": rounds,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("自动续跑: marshal: %w", err)
 	}
 	rerun := &store.Task{
 		ID:           store.NewTaskID(),
@@ -63,9 +70,21 @@ func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artif
 		Version:      task.Version,
 		Digest:       task.Digest,
 		Params:       append(json.RawMessage(nil), task.Params...),
-		Phase:        store.TaskPending,
-		CreatedAt:    r.Now(),
-		RerunOf:      task.ID,
+		// 建行快照（#522/#807）：漏掉 = 成功终态不铸决策凭据，DispatchTerminal 直接 return。
+		Outcomes:          append(json.RawMessage(nil), task.Outcomes...),
+		ConcurrencyKey:    task.ConcurrencyKey,
+		ConcurrencyPolicy: task.ConcurrencyPolicy,
+		Phase:             store.TaskPending,
+		CreatedAt:         r.Now(),
+		RerunOf:           task.ID,
+	}
+	payload, err := json.Marshal(map[string]any{
+		"taskId": task.ID, "rerunTaskId": rerun.ID, "resumeRoot": root,
+		"capability": task.Capability, "failureReason": reason,
+		"round": used + 1, "maxRounds": rounds,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("自动续跑: marshal: %w", err)
 	}
 	return &resumeOutcome{
 		Task: rerun,
@@ -73,6 +92,8 @@ func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artif
 			NamespaceID: task.NamespaceID, TraceID: task.TraceID,
 			Type: protocol.ReasonAutoResumed, Payload: payload, CreatedAt: r.Now(),
 		},
+		Root:      root,
+		MaxRounds: rounds,
 	}, nil
 }
 

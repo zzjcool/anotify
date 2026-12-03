@@ -502,7 +502,7 @@
     // 能力自己声明的恢复策略摆在「重跑」旁边（#862）：人点之前就知道会不会自动续。
     function renderRerunResume(resource) {
       const box = node("rerun-resume");
-      box.hidden = true;
+      box.classList.add("hidden");
       box.textContent = "";
       const lifecycle = resource && resource.spec ? resource.spec.lifecycle : null;
       const resume = lifecycle ? lifecycle.resume : null;
@@ -518,7 +518,7 @@
           .replace("{checks}", checks.join(" / ")));
       }
       box.textContent = parts.join(" ");
-      box.hidden = false;
+      box.classList.remove("hidden");
     }
     function rerunChoiceRow(value, text, checked) {
       const input = el("input", { type: "radio", name: "rerun-version", value: String(value) });

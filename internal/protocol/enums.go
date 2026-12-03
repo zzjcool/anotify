@@ -223,7 +223,9 @@ const (
 	ReasonTaskFailed           = "task_failed"            // 没有结局表的任务终态失败观察行（payload 带 failureReason）。
 	ReasonOutcomeError         = "outcome_error"          // 结局派发本身失败（#802）：payload 带 error，链已断不再是「全部成功」。
 	// ReasonAutoResumed 是「外部故障后平台按能力的 resume 声明自动续了一轮」（#862）：
-	// payload 带 rerunTaskId / round。它替代 onFailure，是新任务唯一的自动来源事实。
+	// payload 带 taskId（失败任务）/ rerunTaskId（新建的续跑任务）/ resumeRoot（谱系根）/
+	// round / maxRounds。它替代 onFailure，是续跑任务唯一的自动来源事实；
+	// 它**不是剪枝**（任务真的建出来了），status.pruned / prunedCount 都不算它。
 	ReasonAutoResumed = "auto_resumed"
 )
 

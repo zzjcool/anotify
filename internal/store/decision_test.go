@@ -338,37 +338,104 @@ func TestInsertRouteObservationVocabulary(t *testing.T) {
 	}
 }
 
-func TestCountRouteObservationsCountsOnlyRouteFacts(t *testing.T) {
+// TestResumeChainRootAndRoundCount ：续跑轮数按**谱系**数（同 trace 沿 rerun_of 追到的根任务），
+// 不是按 trace —— 同 trace 第二圈 review 是另一次触发，不该被上一圈吃掉预算（#862 review）。
+func TestResumeChainRootAndRoundCount(t *testing.T) {
 	env := newDecisionEnv(t, decisionOutcomes)
 	ctx := context.Background()
+	traceID := env.task.TraceID
+	newTask := func(trace, rerunOf string) *Task {
+		t.Helper()
+		task := &Task{
+			NamespaceID: env.nsID, TraceID: trace, RerunOf: rerunOf,
+			CapabilityID: env.router.ID, Capability: env.router.Name,
+			Version: env.router.Version, Digest: env.router.Digest, Params: json.RawMessage(`{}`),
+		}
+		if err := env.db.CreateTasks(ctx, []*Task{task}); err != nil {
+			t.Fatalf("建任务: %v", err)
+		}
+		return task
+	}
+	root := newTask(traceID, "")
+	child := newTask(traceID, root.ID)
+	grandchild := newTask(traceID, child.ID)
+	foreign := newTask("trace-other", root.ID) // 跨 trace 的 rerun_of（人工重跑）不并入谱系
+
+	for _, tc := range []struct{ name, trace, task, want string }{
+		{"根任务", traceID, root.ID, root.ID},
+		{"续跑任务", traceID, child.ID, root.ID},
+		{"第二轮续跑", traceID, grandchild.ID, root.ID},
+		{"跨 trace 不从别人那儿继承预算", "trace-other", foreign.ID, foreign.ID},
+	} {
+		got, err := env.db.ResumeChainRoot(ctx, env.nsID, tc.trace, tc.task)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got != tc.want {
+			t.Fatalf("%s 的谱系根 = %s，want %s", tc.name, got, tc.want)
+		}
+	}
+
 	for i := 0; i < 2; i++ {
-		if err := env.db.InsertRouteObservation(ctx, env.nsID, env.task.TraceID,
-			protocol.ReasonAutoResumed, map[string]any{"taskId": env.task.ID, "round": i + 1}); err != nil {
+		if err := env.db.InsertRouteObservation(ctx, env.nsID, traceID,
+			protocol.ReasonAutoResumed, map[string]any{"taskId": child.ID, "resumeRoot": root.ID, "round": i + 1}); err != nil {
 			t.Fatalf("写续跑事实: %v", err)
 		}
 	}
-	if err := env.db.InsertRouteObservation(ctx, env.nsID, env.task.TraceID,
-		protocol.ReasonTaskFailed, map[string]any{"taskId": env.task.ID}); err != nil {
-		t.Fatalf("写失败事实: %v", err)
+	other := newTask(traceID, "")
+	if err := env.db.InsertRouteObservation(ctx, env.nsID, traceID,
+		protocol.ReasonAutoResumed, map[string]any{"taskId": other.ID, "resumeRoot": other.ID, "round": 1}); err != nil {
+		t.Fatalf("写另一条谱系的续跑事实: %v", err)
 	}
 	if _, err := env.db.Exec(`INSERT INTO events (id, namespace_id, trace_id, source, type, payload, created_at)
-		VALUES (?, ?, ?, 'webhook', ?, '{}', ?)`, NewEventID(), env.nsID, env.task.TraceID,
-		protocol.ReasonAutoResumed, Now()); err != nil {
+		VALUES (?, ?, ?, 'webhook', ?, ?, ?)`, NewEventID(), env.nsID, traceID,
+		protocol.ReasonAutoResumed, `{"resumeRoot":"`+root.ID+`"}`, Now()); err != nil {
 		t.Fatalf("写外部事件: %v", err)
 	}
 
-	got, err := env.db.CountRouteObservations(ctx, env.nsID, env.task.TraceID, protocol.ReasonAutoResumed)
+	got, err := env.db.CountResumeRounds(ctx, env.nsID, traceID, root.ID)
 	if err != nil {
 		t.Fatalf("数续跑事实: %v", err)
 	}
 	if got != 2 {
-		t.Fatalf("auto_resumed 事实 = %d，want 2（外部同码事件不算）", got)
+		t.Fatalf("本谱系的续跑轮数 = %d，want 2（别的谱系/外部事件不算）", got)
 	}
-	if got, err = env.db.CountRouteObservations(ctx, env.nsID, "trace-empty", protocol.ReasonAutoResumed); err != nil || got != 0 {
+	if got, err = env.db.CountResumeRounds(ctx, env.nsID, "trace-empty", root.ID); err != nil || got != 0 {
 		t.Fatalf("空 trace = %d/%v，want 0/nil", got, err)
 	}
-	if _, err := env.db.CountRouteObservations(ctx, env.nsID, env.task.TraceID, "bogus_code"); err == nil {
-		t.Fatal("未登记的观察码必须被拒（封闭词表）")
+}
+
+// TestFailureFactRefusesResumeWhenRoundsExhausted ：轮数是硬上限，判定在写事务里。
+func TestFailureFactRefusesResumeWhenRoundsExhausted(t *testing.T) {
+	env := newDecisionEnv(t, decisionOutcomes)
+	ctx := context.Background()
+	task := env.task
+	if err := env.db.InsertRouteObservation(ctx, env.nsID, task.TraceID, protocol.ReasonAutoResumed,
+		map[string]any{"taskId": task.ID, "resumeRoot": task.ID, "round": 1}); err != nil {
+		t.Fatalf("写续跑事实: %v", err)
+	}
+	fact := FailureFact{
+		TaskID: task.ID,
+		Observation: Event{
+			NamespaceID: env.nsID, TraceID: task.TraceID,
+			Type: protocol.ReasonTaskFailed, Payload: json.RawMessage(`{"taskId":"` + task.ID + `"}`),
+		},
+		Resume: &ResumeLimit{RootTaskID: task.ID, MaxRounds: 1},
+	}
+	if _, err := env.db.RecordFailureFact(ctx, fact); !errors.Is(err, ErrResumeRoundsExhausted) {
+		t.Fatalf("轮数已用尽必须拒绝整笔写入，得到 %v", err)
+	}
+	var facts int
+	if err := env.db.QueryRow(`SELECT COUNT(*) FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,
+		env.nsID, task.TraceID, protocol.ReasonTaskFailed).Scan(&facts); err != nil {
+		t.Fatalf("数失败事实: %v", err)
+	}
+	if facts != 0 {
+		t.Fatalf("被拒绝的事务不许留下失败事实，实际 %d 条", facts)
+	}
+	fact.Resume.MaxRounds = 2
+	if _, err := env.db.RecordFailureFact(ctx, fact); err != nil {
+		t.Fatalf("还有余量时应写成功: %v", err)
 	}
 }
 

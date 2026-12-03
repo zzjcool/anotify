@@ -6,6 +6,7 @@ import (
 
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
+	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -89,10 +90,12 @@ func TestDispatchFailureAutoResumesOnDeclaredReason(t *testing.T) {
 	}
 
 	var payload struct {
-		Round     int    `json:"round"`
-		MaxRounds int    `json:"maxRounds"`
-		Reason    string `json:"failureReason"`
-		TaskID    string `json:"taskId"`
+		Round        int    `json:"round"`
+		MaxRounds    int    `json:"maxRounds"`
+		Reason       string `json:"failureReason"`
+		TaskID       string `json:"taskId"`
+		RerunTaskID  string `json:"rerunTaskId"`
+		ResumeRootID string `json:"resumeRoot"`
 	}
 	row := f.db.QueryRow(`SELECT payload FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,
 		f.ns.ID, task.TraceID, protocol.ReasonAutoResumed)
@@ -106,6 +109,12 @@ func TestDispatchFailureAutoResumesOnDeclaredReason(t *testing.T) {
 	if payload.Round != 1 || payload.MaxRounds != 1 || payload.Reason != protocol.ReasonScriptFailed ||
 		payload.TaskID != task.ID {
 		t.Fatalf("续跑事实要带轮次/上限/失败码/原任务，实际 %+v", payload)
+	}
+	if payload.RerunTaskID != child.ID {
+		t.Fatalf("续跑事实必须带新任务 id，实际 %q != %q", payload.RerunTaskID, child.ID)
+	}
+	if payload.ResumeRootID != task.ID {
+		t.Fatalf("续跑事实必须带谱系根（轮数口径），实际 %q != %q", payload.ResumeRootID, task.ID)
 	}
 
 	// 幂等：重放同一条失败不该续出第二条。
@@ -254,5 +263,213 @@ func TestDispatchFailureResumeRespectsBudget(t *testing.T) {
 		if child.RerunOf != "" {
 			t.Fatalf("预算到顶时不许再续跑，实际建了 %s", child.ID)
 		}
+	}
+}
+
+// TestDispatchFailureResumeCopiesBuildRowSnapshot 是 #862 review 1：续跑要带建行快照（结局表 / 并发键）。
+func TestDispatchFailureResumeCopiesBuildRowSnapshot(t *testing.T) {
+	f := newResumeFixture(t, &artifact.Resume{
+		When: []string{protocol.ReasonScriptFailed},
+		Mode: artifact.ResumeModeRerun,
+	})
+	outcomes := json.RawMessage(`{"close":[{"capability":"issue-record","params":{"outcome":"done"}}]}`)
+	task := f.seedFailedTask(t, protocol.ReasonScriptFailed, func(task *store.Task) {
+		task.Outcomes = outcomes
+		task.ConcurrencyKey = "repo:zzjcool/anotify"
+		task.ConcurrencyPolicy = sourcespec.PolicyQueue
+	})
+
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("失败后置动作: %v", err)
+	}
+	children := f.childTasks(t, task)
+	if len(children) != 1 || children[0].RerunOf != task.ID {
+		t.Fatalf("应只建一条续跑任务，实际 %+v", children)
+	}
+	child := children[0]
+	if string(child.Outcomes) != string(outcomes) {
+		t.Fatalf("续跑任务必须带上失败任务的结局表快照，实际 %q", child.Outcomes)
+	}
+	if child.ConcurrencyKey != task.ConcurrencyKey || child.ConcurrencyPolicy != task.ConcurrencyPolicy {
+		t.Fatalf("续跑任务必须同业务并发键（key=%q policy=%q），实际 key=%q policy=%q",
+			task.ConcurrencyKey, task.ConcurrencyPolicy, child.ConcurrencyKey, child.ConcurrencyPolicy)
+	}
+}
+
+// TestDispatchFailureResumeDoesNotSpendFallbackQuota 是 #862 review 3a：续跑不吃 onFailure 的收尾配额。
+func TestDispatchFailureResumeDoesNotSpendFallbackQuota(t *testing.T) {
+	f := newResumeFixture(t, &artifact.Resume{
+		When: []string{protocol.ReasonScriptFailed},
+		Mode: artifact.ResumeModeRerun,
+	})
+	traceID := store.NewEventID()
+	parent := testPendingTask(t, f.db, f.ns.ID, traceID, f.impl)
+	task := f.seedFailedTask(t, protocol.ReasonScriptFailed, func(task *store.Task) {
+		task.TraceID = traceID
+		task.ParentTaskID = &parent.ID
+	})
+	router := New(f.db).WithBudget(Budget{MaxHops: 3, TraceTaskBudget: 512})
+
+	if err := router.DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("失败后置动作: %v", err)
+	}
+	records := 0
+	for _, child := range f.childTasks(t, task) {
+		if child.RerunOf != "" {
+			t.Fatalf("预算到顶时续跑不许借兜底收尾配额越界，实际建了 %s", child.ID)
+		}
+		if child.Capability == "issue-record" {
+			records++
+		}
+	}
+	if records != 1 {
+		t.Fatalf("配额只给兜底一跳：应建 1 条 record，实际 %d 条", records)
+	}
+}
+
+func TestDispatchFailureResumeIsNotAFallbackDispatch(t *testing.T) {
+	f := newResumeFixture(t, &artifact.Resume{
+		When: []string{protocol.ReasonScriptFailed},
+		Mode: artifact.ResumeModeRerun,
+	})
+	router := New(f.db).WithBudget(Budget{MaxHops: 3, TraceTaskBudget: 512})
+	task := f.seedFailed(t, protocol.ReasonScriptFailed)
+	if err := router.DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("第一轮续跑: %v", err)
+	}
+	rerun := f.childTasks(t, task)[0]
+
+	var payload struct {
+		FallbackTasks []string `json:"fallbackTasks"`
+		ResumeTasks   []string `json:"resumeTasks"`
+	}
+	row := f.db.QueryRow(`SELECT payload FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,
+		f.ns.ID, task.TraceID, protocol.ReasonTaskFailed)
+	var raw string
+	if err := row.Scan(&raw); err != nil {
+		t.Fatalf("读失败事实: %v", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("失败事实不是 JSON: %v", err)
+	}
+	if len(payload.FallbackTasks) != 0 {
+		t.Fatalf("续跑任务不许混进 fallbackTasks，实际 %v", payload.FallbackTasks)
+	}
+	if len(payload.ResumeTasks) != 1 || payload.ResumeTasks[0] != rerun.ID {
+		t.Fatalf("续跑任务要进单独的 resumeTasks，实际 %v", payload.ResumeTasks)
+	}
+	born, err := f.db.FallbackDispatched(testCtx(), f.ns.ID, task.TraceID, rerun.ID)
+	if err != nil {
+		t.Fatalf("兜底判据: %v", err)
+	}
+	if born {
+		t.Fatal("续跑任务不是兜底派发建的：FallbackDispatched 必须为 false")
+	}
+
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, error = ?, result_json = ? WHERE id = ?`,
+		store.TaskFailed, "脚本退出", `{"phase":"failed","reason":"script_failed"}`, rerun.ID); err != nil {
+		t.Fatalf("置续跑任务终态: %v", err)
+	}
+	if err := router.DispatchFailure(testCtx(), mustTask(t, f.db, rerun.ID)); err != nil {
+		t.Fatalf("第二轮: %v", err)
+	}
+	records := 0
+	for _, child := range f.childTasks(t, rerun) {
+		if child.Capability == "issue-record" {
+			records++
+		}
+	}
+	if records != 1 {
+		t.Fatalf("轮数到顶且预算到顶时必须仍能建出 1 条 record，实际 %d 条", records)
+	}
+}
+
+// TestDispatchFailureResumeHonorsCapabilitySwitch 是 #862 review 4：停用时不接受任何新触发。
+func TestDispatchFailureResumeHonorsCapabilitySwitch(t *testing.T) {
+	f := newResumeFixture(t, &artifact.Resume{
+		When: []string{protocol.ReasonScriptFailed},
+		Mode: artifact.ResumeModeRerun,
+	})
+	if _, err := f.db.SetCapabilitySwitch(testCtx(), store.CapabilitySwitchInput{
+		NamespaceID: f.ns.ID, Name: f.impl.Name, Enabled: false, Reason: "#862 review",
+	}); err != nil {
+		t.Fatalf("停用能力: %v", err)
+	}
+	task := f.seedFailed(t, protocol.ReasonScriptFailed)
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("失败后置动作: %v", err)
+	}
+	records := 0
+	for _, child := range f.childTasks(t, task) {
+		if child.RerunOf == task.ID {
+			t.Fatalf("能力停用时不许自动续跑，实际建了 %s", child.ID)
+		}
+		if child.Capability == "issue-record" {
+			records++
+		}
+	}
+	if records != 1 {
+		t.Fatalf("停用只关续跑，不阻断 onFailure：应建 1 条 record，实际 %d 条", records)
+	}
+	events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID)
+	if events[protocol.ReasonAutoResumed] != 0 {
+		t.Fatalf("没续跑就不许有 auto_resumed 事实：%v", events)
+	}
+}
+
+// TestDispatchFailureResumeRoundsArePerLineage 是 #862 review 5：maxRounds 按任务谱系算，不是按 trace。
+func TestDispatchFailureResumeRoundsArePerLineage(t *testing.T) {
+	f := newResumeFixture(t, &artifact.Resume{
+		When: []string{protocol.ReasonScriptFailed},
+		Mode: artifact.ResumeModeRerun,
+	})
+	router := New(f.db)
+	first := f.seedFailed(t, protocol.ReasonScriptFailed)
+	if err := router.DispatchFailure(testCtx(), first); err != nil {
+		t.Fatalf("第一圈续跑: %v", err)
+	}
+	if children := f.childTasks(t, first); len(children) != 1 || children[0].RerunOf != first.ID {
+		t.Fatalf("第一圈应续跑，实际 %+v", children)
+	}
+
+	second := f.seedFailedTask(t, protocol.ReasonScriptFailed, func(task *store.Task) {
+		task.TraceID = first.TraceID // 同一 trace 上的第二圈（真环）
+	})
+	if err := router.DispatchFailure(testCtx(), second); err != nil {
+		t.Fatalf("第二圈: %v", err)
+	}
+	resumedSecond := false
+	for _, child := range f.childTasks(t, second) {
+		if child.RerunOf == second.ID {
+			resumedSecond = true
+		}
+	}
+	if !resumedSecond {
+		t.Fatal("同 trace 的第二圈是另一次触发，必须拿到自己的 maxRounds 额度")
+	}
+
+	rounds := map[string]int{}
+	rows, err := f.db.Query(`SELECT payload FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ?`,
+		f.ns.ID, first.TraceID, protocol.ReasonAutoResumed)
+	if err != nil {
+		t.Fatalf("读续跑事实: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		var payload struct {
+			TaskID string `json:"taskId"`
+			Round  int    `json:"round"`
+		}
+		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+			t.Fatalf("续跑事实不是 JSON: %v", err)
+		}
+		rounds[payload.TaskID] = payload.Round
+	}
+	if rounds[first.ID] != 1 || rounds[second.ID] != 1 {
+		t.Fatalf("每条谱系都从第 1 轮起算，实际 %v", rounds)
 	}
 }

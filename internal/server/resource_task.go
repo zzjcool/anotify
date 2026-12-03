@@ -702,8 +702,8 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 	for _, e := range rows {
 		env := eventEnvelope(e, a.d.namespaceDisplay(r.Context(), e.NamespaceID), summary, false)
 		view.Events = append(view.Events, env)
-		// pruned[] 只收**纯剪枝**；失败事实行（终态失败 Task 的伴随行，含 cancelled/abandoned）算进来会让 trace 自相矛盾。
-		if e.Source == store.EventPruneSource && !eventIsFailureFact(e) {
+		// pruned[] 只收**纯剪枝**：失败事实行与 auto_resumed（真的建了任务）都不算。
+		if eventIsPruneFact(e) {
 			view.Pruned = append(view.Pruned, env)
 		}
 	}
@@ -1220,9 +1220,8 @@ func eventEnvelope(e *store.Event, nsDisplay string, sum store.TraceSummary, rep
 		payload = json.RawMessage("{}")
 	}
 	reason := e.Reason
-	if eventIsFailureFact(e) {
-		// 失败事实行在 store 里的 reason 固定为 'Pruned'（insertPruneFactEventOn 的
-		// 同一份边写）：直接给出去等于把「任务失败」报告成「剪枝」。省略比编造安全。
+	if e.Source == store.EventPruneSource && !eventIsPruneFact(e) {
+		// 非剪枝观察行的 reason 固定是 'Pruned'（insertPruneFactEventOn 同边写）：照抄会报成剪枝。
 		reason = ""
 	}
 	var replayedFrom *string
@@ -1288,9 +1287,9 @@ func eventIsFailureFact(e *store.Event) bool {
 //
 // 剪枝行的 type 就是原因码（store 保证是封闭集合），payload 里另有一份 reason + detail
 // （+ capability/taskId 等诊断），这里只用 reason/detail：其它字段属于内部链路身份。
-// 失败事实行不是剪枝 → status.pruned 必须是 null。
+// 失败事实行与 auto_resumed 都不是剪枝 → status.pruned 必须是 null。
 func eventPruneFactOf(e *store.Event) *pruneFactDoc {
-	if e == nil || e.Source != store.EventPruneSource || eventIsFailureFact(e) {
+	if !eventIsPruneFact(e) {
 		return nil
 	}
 	var payload struct {
@@ -1303,6 +1302,14 @@ func eventPruneFactOf(e *store.Event) *pruneFactDoc {
 		reason = e.Type
 	}
 	return &pruneFactDoc{Reason: reason, Detail: payload.Detail}
+}
+
+// eventIsPruneFact 报告 route 观察行是不是「收到了但没派发」的剪枝；auto_resumed 不是（#862）。
+func eventIsPruneFact(e *store.Event) bool {
+	if e == nil || e.Source != store.EventPruneSource || eventIsFailureFact(e) {
+		return false
+	}
+	return e.Type != protocol.ReasonAutoResumed
 }
 
 // ---------- wire 形状：logs / emissions / trace（例外文档）----------

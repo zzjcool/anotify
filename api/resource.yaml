@@ -2867,7 +2867,9 @@ components:
           description: |
             自动续跑轮数（省略 = 1，0 = 声明了但当前关掉）。每续一轮落一条
             `reason=auto_resumed` 的观察行；轮数到顶才走 `onFailure` → record 记
-            `interrupted`。人工重跑不占这个预算。
+            `interrupted`。轮数按**续跑谱系**算：同一 trace 里每条失败链（沿 `spec.rerunOf`
+            追到的根任务）各有自己的一份额度，第二圈 review 不吃第一圈的预算；人工重跑会开
+            新 trace，同样不占这份预算。
         preCheck:
           type: array
           maxItems: 8
@@ -3205,7 +3207,8 @@ components:
             决策通道观察码（`no_decision` / `router_failed` / `task_failed` /
             `outcome_dropped` / `outcome_not_declared` / `outcome_error`），以及被拒绝的 emit
             （`target_not_declared`）。`outcome_error` 是结局派发本身失败（#802）：链断在这里，
-            不是「全部成功」。
+            不是「全部成功」。`auto_resumed` 也在观察码闭集里，但它代表平台**真的建了续跑任务**
+            （#862），不是剪枝，所以不进本字段 / 事件信封的 `pruned[]` / `prunedCount`。
 
             这里比事件信封的 `EventPruneFact` **更宽**：失败事实行（`downstream_missing` /
             `task_failed`）的 `payload.taskId` 就是那个失败任务，所以按任务归属会落在它的

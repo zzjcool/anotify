@@ -16,6 +16,10 @@ import (
 
 // router 的判决与结局派发（#522）。
 
+// ErrResumeRoundsExhausted 表示事务内发现自动续跑轮数已用尽（#862）：调用方改按 onFailure 重规划。
+// 规划期预读在事务外，轮数又是硬上限，所以真正的判定必须在写事务里（`_txlock=immediate`）。
+var ErrResumeRoundsExhausted = errors.New("resume_rounds_exhausted")
+
 var (
 	ErrDecisionInvalid          = errors.New("invalid_decision")
 	ErrDecisionNotRouter        = errors.New("not_a_router_task")
@@ -326,6 +330,16 @@ type FailureFact struct {
 	Dispatch       OutcomeDispatchInputs
 	MarkDispatched bool // 兜底计划已解析成功 = 后置动作这一次真的走完了；false 让补偿巡检重试
 	Now            int64
+	Resume         *ResumeLimit
+}
+
+// ResumeLimit 是一次自动续跑要占用的轮数额度（#862）。轮数按**续跑谱系**算（同 trace 沿
+// rerun_of 追到的根任务），不是按 trace：第二圈 review 是另一次触发，不该被第一圈吃掉预算；
+// 人工重跑开新 trace（CreateRerunTask），同理不占这份预算。非空时 RecordFailureFact 在本事务
+// 里再数一次，用尽就整笔拒绝（调用方改按 onFailure 重规划）。
+type ResumeLimit struct {
+	RootTaskID string
+	MaxRounds  int
 }
 
 // RecordFailureFact 在同一事务里先证「本任务还没有失败事实」：cancel.ack 无回执，重连即重放（#700）。
@@ -350,6 +364,15 @@ func (d *DB) RecordFailureFact(ctx context.Context, in FailureFact) (bool, error
 	}
 	if done { // 事实与兜底都已落账：重放不该再写第二份，也不该再把标记盖一遍
 		return false, nil
+	}
+	if in.Resume != nil {
+		used, rerr := countResumeRoundsOn(ctx, ex, in.Observation.NamespaceID, in.Observation.TraceID, in.Resume.RootTaskID)
+		if rerr != nil {
+			return false, rerr
+		}
+		if used >= in.Resume.MaxRounds {
+			return false, ErrResumeRoundsExhausted
+		}
 	}
 	var seen int
 	if err := ex.queryRowContext(ctx,
@@ -396,26 +419,59 @@ func (d *DB) FallbackDispatched(ctx context.Context, namespaceID, traceID, taskI
 	return found == 1, nil
 }
 
-// CountRouteObservations 数某条 trace 上同一决策通道观察码的行数。
+// ResumeChainRoot 返回任务在**本 trace 内**沿 rerun_of 追到的根任务（#862 轮数口径）。
 //
-// #862 的自动续跑轮数判据：每续一轮落一条 `auto_resumed` 观察行（与新建任务同一事务），
-// 数它比读 RerunOf 链准——人工重跑也是 RerunOf，不能吃掉能力声明的自动续跑预算。
-func (d *DB) CountRouteObservations(ctx context.Context, namespaceID, traceID, reason string) (int, error) {
+// 只在本 trace 内追：人工重跑会开新 trace（CreateRerunTask），那是一次新的、由人发起的
+// 决策，不该继续吃上一轮自动续跑的预算。断链/环按「自己就是根」处理——宁可少续，也不无限续。
+func (d *DB) ResumeChainRoot(ctx context.Context, namespaceID, traceID, taskID string) (string, error) {
+	if namespaceID == "" || namespaceID == AllNamespaces {
+		return "", ErrNamespaceRequired
+	}
+	if traceID == "" || taskID == "" {
+		return taskID, nil
+	}
+	var root string
+	err := d.QueryRowContext(ctx,
+		`WITH RECURSIVE chain(id, rerun_of) AS (
+		     SELECT id, COALESCE(rerun_of, '') FROM tasks
+		      WHERE namespace_id = ? AND trace_id = ? AND id = ?
+		     UNION ALL
+		     SELECT t.id, COALESCE(t.rerun_of, '') FROM tasks t
+		       JOIN chain c ON t.id = c.rerun_of
+		      WHERE t.namespace_id = ? AND t.trace_id = ?)
+		 SELECT id FROM chain WHERE rerun_of = '' LIMIT 1`,
+		namespaceID, traceID, taskID, namespaceID, traceID).Scan(&root)
+	if errors.Is(err, sql.ErrNoRows) {
+		return taskID, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("resume chain root %s: %w", taskID, err)
+	}
+	return root, nil
+}
+
+// CountResumeRounds 数一条续跑谱系上已经续过的轮数（#862）。
+//
+// 每续一轮落一条 `auto_resumed` 观察行（与新建任务同一事务），payload.resumeRoot 指向
+// 谱系根任务；数它而不是数同 trace 的全部 `auto_resumed`，才不会让第一圈吃掉第二圈的预算。
+func (d *DB) CountResumeRounds(ctx context.Context, namespaceID, traceID, rootTaskID string) (int, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return 0, ErrNamespaceRequired
 	}
-	if traceID == "" || reason == "" {
+	if traceID == "" || rootTaskID == "" {
 		return 0, nil
 	}
-	if !protocol.IsRouteObservationReason(reason) {
-		return 0, fmt.Errorf("route observation: %q 不是决策通道观察码（允许：%v）",
-			reason, protocol.RouteObservationReasons())
-	}
+	return countResumeRoundsOn(ctx, d, namespaceID, traceID, rootTaskID)
+}
+
+func countResumeRoundsOn(ctx context.Context, ex queryExec, namespaceID, traceID, rootTaskID string) (int, error) {
 	var n int
-	if err := d.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM events WHERE namespace_id = ? AND trace_id = ? AND type = ? AND source = ?`,
-		namespaceID, traceID, reason, EventPruneSource).Scan(&n); err != nil {
-		return 0, fmt.Errorf("route observation: 数 %s: %w", reason, err)
+	if err := ex.queryRowContext(ctx,
+		`SELECT COUNT(*) FROM events
+		  WHERE namespace_id = ? AND trace_id = ? AND type = ? AND source = ?
+		    AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.resumeRoot') END = ?`,
+		namespaceID, traceID, protocol.ReasonAutoResumed, EventPruneSource, rootTaskID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("resume rounds: 数 %s: %w", rootTaskID, err)
 	}
 	return n, nil
 }

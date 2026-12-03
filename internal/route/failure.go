@@ -47,10 +47,12 @@ func TaskFailureReason(task *store.Task) string {
 // DispatchFailure 落一条终态失败事实并（声明允许时）派发兜底；幂等判据在 store 同一事务里。
 //
 // 自动续跑（#862）优先于兜底：失败码落在能力 `lifecycle.resume.when` 里、mode=rerun、
-// 本 trace 的 auto_resumed 事实未到 maxRounds、预算（含兜底收尾配额）还有余量时，用原参数原版本
+// 本谱系的 auto_resumed 事实未到 maxRounds、能力仍在接单、预算还有余量时，用原参数原版本
 // 建一条 spec.rerunOf 指向本任务的新任务，并与失败事实**同一事务**落一条 reason=auto_resumed
 // 的事实例；否则原样走 onFailure。前置条件自己拦下的（resume_precheck_failed）与人的
 // cancel / abandon 永不再续 —— 那都不是外部故障。
+// 续跑是常规派发：不吃 FallbackClosingQuota，进 payload.resumeTasks 而不是 fallbackTasks；
+// 轮数在 RecordFailureFact 的事务里再判一次，没抢到额度的这次改按 onFailure 重规划。
 // 终态含 failed / abandoned / cancelled（#801）：取消也是链的终点，不落事实就等于
 // 整条 trace 静默停摆；是否真的派兜底仍由 onFailure.reasons 的作用域决定。
 //
@@ -63,16 +65,21 @@ func (r *Router) DispatchFailure(ctx context.Context, task *store.Task) error {
 	if task.Phase != store.TaskFailed && task.Phase != store.TaskAbandoned && task.Phase != store.TaskCancelled {
 		return nil
 	}
-	fact, planErr := r.failureFact(ctx, task)
-	fact.MarkDispatched = planErr == nil
-	fact.Now = r.Now()
-	if _, err := r.db.RecordFailureFact(ctx, fact); err != nil {
+	allowResume := true
+	for {
+		fact, planErr := r.failureFact(ctx, task, allowResume)
+		fact.MarkDispatched = planErr == nil
+		fact.Now = r.Now()
+		_, err := r.db.RecordFailureFact(ctx, fact)
+		if errors.Is(err, store.ErrResumeRoundsExhausted) && allowResume {
+			allowResume = false
+			continue
+		}
 		return errors.Join(planErr, err)
 	}
-	return planErr
 }
 
-func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.FailureFact, error) {
+func (r *Router) failureFact(ctx context.Context, task *store.Task, allowResume bool) (store.FailureFact, error) {
 	reason := TaskFailureReason(task)
 	var (
 		plan    *Plan
@@ -83,7 +90,9 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 	if err != nil {
 		planErr = err
 	} else if capability != nil {
-		resumed, planErr = r.resumePlan(ctx, task, capability.Spec.Lifecycle.Resume, reason)
+		if allowResume {
+			resumed, planErr = r.resumePlan(ctx, task, capability.Spec.Lifecycle.Resume, reason)
+		}
 		if planErr == nil && resumed == nil {
 			fallback := capability.Spec.Lifecycle.OnFailure
 			if fallback != nil && fallbackApplies(fallback, reason) {
@@ -91,11 +100,13 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 			}
 		}
 	}
-	created := []string{}
+	fallbackTasks := []string{}
+	resumeTasks := []string{}
 	fact := store.FailureFact{TaskID: task.ID}
 	switch {
 	case resumed != nil:
-		created = append(created, resumed.Task.ID)
+		resumeTasks = append(resumeTasks, resumed.Task.ID)
+		fact.Resume = &store.ResumeLimit{RootTaskID: resumed.Root, MaxRounds: resumed.MaxRounds}
 		fact.Dispatch = store.OutcomeDispatchInputs{
 			NamespaceID:  task.NamespaceID,
 			TraceID:      task.TraceID,
@@ -106,9 +117,9 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 		}
 	case plan != nil:
 		tasks := plan.Tasks(task.ID)
-		created = make([]string, 0, len(tasks))
+		fallbackTasks = make([]string, 0, len(tasks))
 		for _, child := range tasks {
-			created = append(created, child.ID)
+			fallbackTasks = append(fallbackTasks, child.ID)
 		}
 		fact.Dispatch = store.OutcomeDispatchInputs{
 			NamespaceID:  task.NamespaceID,
@@ -123,7 +134,7 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 	payload, err := json.Marshal(map[string]any{
 		"taskId": task.ID, "capability": task.Capability,
 		"phase": task.Phase, "failureReason": reason, "error": task.Error,
-		"fallbackTasks": created, "autoResumed": resumed != nil,
+		"fallbackTasks": fallbackTasks, "resumeTasks": resumeTasks, "autoResumed": resumed != nil,
 	})
 	if err != nil {
 		return store.FailureFact{}, fmt.Errorf("失败事实: marshal: %w", err)
