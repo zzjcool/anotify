@@ -629,3 +629,18 @@ func TestIssueFixFixTimeoutMatchesImplement(t *testing.T) {
 		t.Fatalf("fix 的 timeoutSec=%d 小于 implement 的 %d", fix, impl)
 	}
 }
+
+// TestIssueFixFixStopsAfterPush：fix 的 agent 推完代码后不能等 CI。#626 的 fix 把 18 分钟耗在
+// sleep 60 × 18 轮询 gh pr checks 上，撞 3600s 上限被杀（#850 只给 implement 写了这条）。
+func TestIssueFixFixStopsAfterPush(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	for _, c := range res.Capabilities {
+		if !strings.HasSuffix(c.Metadata.Name, "-fix") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, "推完就收工") || !strings.Contains(body, "gh pr checks") {
+			t.Fatalf("%s 的 prompt 没有「推完就收工、不要轮询 gh pr checks」", c.Metadata.Name)
+		}
+	}
+}
