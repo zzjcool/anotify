@@ -54,7 +54,7 @@ export const BASELINE = {
 		"cmd/sitegen": 21,
 		"examples/capabilities": 53,
 		"examples/playbooks/issue-fix": 0,
-		"examples/playbooks/issue-fix/capabilities": 10,
+		"examples/playbooks/issue-fix/capabilities": 13,
 		"examples/playbooks/issue-fix/sources": 0,
 		"examples/playbooks/issue-solve": 0,
 		"examples/playbooks/issue-solve/capabilities": 3,

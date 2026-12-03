@@ -556,6 +556,9 @@ func TestIssueFixFetchesWithRetry(t *testing.T) {
 		if strings.Contains(body, "fetch --prune origin\n") {
 			t.Fatalf("%s 的 fetch --prune 仍会让整跳失败", c.Metadata.Name)
 		}
+		if strings.Contains(body, `"$wt" "origin/$`) && !strings.Contains(body, `+refs/heads/$1:refs/remotes/origin/$1`) {
+			t.Fatalf("%s 用 origin/<branch> 检出但 fetch 没带 refspec", c.Metadata.Name)
+		}
 		n++
 	}
 	if n < 4 {
