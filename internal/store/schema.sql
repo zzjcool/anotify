@@ -963,3 +963,16 @@ UPDATE tasks
 ALTER TABLE cli_auth_sessions ADD COLUMN knock_nonce_hash TEXT NOT NULL DEFAULT '';
 ALTER TABLE cli_auth_sessions ADD COLUMN requester_ip    TEXT NOT NULL DEFAULT '';
 ALTER TABLE cli_auth_sessions ADD COLUMN requester_ua    TEXT NOT NULL DEFAULT '';
+
+-- +migration 28 task_log_tail
+-- 尾段日志快照（#810）：节点离线/档案过期后仍能看到失败前的最后几十行。只是中枢侧缓存。
+CREATE TABLE IF NOT EXISTS task_log_tails (
+    task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    attempt    INTEGER NOT NULL,
+    node_id    TEXT NOT NULL DEFAULT '',
+    lines      TEXT NOT NULL DEFAULT '[]',
+    truncated  INTEGER NOT NULL DEFAULT 0,
+    byte_size  INTEGER NOT NULL DEFAULT 0,
+    stored_at  INTEGER NOT NULL,
+    PRIMARY KEY (task_id, attempt)
+);

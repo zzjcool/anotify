@@ -40,8 +40,7 @@
     overflow-wrap: anywhere;
   }
   .msg-unset b {
-    /* 标签与字段名之间只用空格分隔（JS 里 b 的文本自带一个尾随空格）：
-       中文的「：」在 en/es 里会变成全角冒号，ASCII 的「:」在中文里又偏窄。 */
+    /* 标签与字段名之间只用空格：全角/半角冒号在四语言里都不对。 */
     font-weight: 500;
     color: var(--muted);
   }
@@ -841,6 +840,7 @@
         });
       }
       renderLogsControls();
+      maybeAutoFollow();
       const emitted = section(t("message.v4.emissions"), "task-emissions");
       /* emit 事实是异步拉的：先藏整块，拿到东西再显出来（没拿到就是没这块）。 */
       emissionsCard = emitted.parentElement;
@@ -862,8 +862,18 @@
         el("label", { class: "field-label", text: "tailLines" }, el("input", { id: "logs-tail", class: "input", type: "number", min: "0", value: "100" })),
         el("label", { class: "field-label", text: "sinceSeconds" }, el("input", { id: "logs-since", class: "input", type: "number", min: "0" })),
         el("button", { class: "btn btn-ghost", type: "submit", text: t("events.v4.refresh") }));
-      controls.addEventListener("submit", event => { event.preventDefault(); loadLogs(); });
-      choice.addEventListener("change", () => loadLogs());
+      if (followSupported) {
+        const follow = el("button", { id: "logs-follow", class: "btn btn-ghost btn-sm", type: "button",
+          "aria-pressed": "false", text: t("message.v4.logs_follow", "实时跟随") });
+        follow.addEventListener("click", event => {
+          event.preventDefault();
+          if (followSource) { followStopped = true; stopFollow(); }
+          else { followStopped = false; startFollow(currentAttempt()); }
+        });
+        controls.append(follow);
+      }
+      controls.addEventListener("submit", event => { event.preventDefault(); stopFollow(); loadLogs(); });
+      if (followSupported) choice.addEventListener("change", () => { stopFollow(); loadLogs(); });
       logs.append(controls, el("div", { id: "logs-status", class: "card-sub" }), el("div", { id: "logs-output" }));
     }
     function logParts(at) { // ISO 拆成 [日期, HH:MM:SS.mmm]；解析不出来就原样放时钟位（不猜也不隐藏）
@@ -910,6 +920,13 @@
       } catch {
         return "";
       }
+    }
+    /* 活跃任务的日志默认跟着（#810）；手动停过就不再自动开启。 */
+    function maybeAutoFollow() {
+      if (!followSupported || followStopped || followSource || !task) return;
+      if (terminal.has(task.phase) || neverRan()) return;
+      if (!node("logs-output")) return;
+      startFollow(currentAttempt());
     }
     let logRequest = 0;
     async function loadLogs(attempt) {
@@ -967,6 +984,105 @@
         }
         output.replaceChildren(inlineFailure(error, loadLogs));
       }
+    }
+    /* #810：实时跟随（SSE）——逐秒重拉 /logs 会重传整段尾部并把新行推迟一个往返。 */
+    const FOLLOW_MAX_LINES = 5000;
+    const followSupported = typeof EventSource === "function";
+    let followSource = null;
+    let followLines = [];
+    let followAttempt = 0;
+    let followTruncated = false;
+    let followNote = "";
+    let followStopped = false;
+    function currentAttempt() {
+      const wanted = node("logs-previous") && node("logs-previous").value === "true" ? 0 : task.attempt;
+      return typeof wanted === "number" && wanted > 0 ? wanted : 0;
+    }
+    function followNode() { return node("logs-follow"); }
+    function paintFollow() {
+      const output = node("logs-output");
+      if (!output) return;
+      output.replaceChildren();
+      if (!followLines.length) output.append(el("p", { class: "card-sub", text: t("message.v4.logs_empty") }));
+      else output.append(logLines(followLines, t("message.v4.logs")));
+      const status = node("logs-status");
+      if (!status) return;
+      const parts = [t("message.v4.attempt") + " " + (followAttempt || "—"),
+        t(followTruncated ? "message.v4.truncated" : "message.v4.complete")];
+      if (followSource) parts.push(t("message.v4.logs_live", "实时跟随中"));
+      if (followNote) parts.push(followNote);
+      status.textContent = parts.join(" · ");
+    }
+    function mergeFollow(fact) {
+      for (const line of fact.lines || []) {
+        if (!line || typeof line.sequence !== "number") continue;
+        const lastSeq = followLines.length ? followLines[followLines.length - 1].sequence : 0;
+        if (line.sequence <= lastSeq) continue; // 重连会重放已到的行
+        followLines.push(line);
+      }
+      if (followLines.length > FOLLOW_MAX_LINES) followLines = followLines.slice(-FOLLOW_MAX_LINES);
+      if (typeof fact.truncated === "boolean") followTruncated = fact.truncated;
+    }
+    function stopFollow() {
+      if (followSource) {
+        followSource.close();
+        followSource = null;
+      }
+      const button = followNode();
+      if (button) {
+        button.setAttribute("aria-pressed", "false");
+        button.textContent = t("message.v4.logs_follow", "实时跟随");
+      }
+      if (followLines.length) paintFollow();
+    }
+    function startFollow(attempt) {
+      if (!followSupported || !name) return;
+      stopFollow();
+      followAttempt = typeof attempt === "number" ? attempt : 0;
+      followLines = [];
+      followTruncated = false;
+      followNote = "";
+      const params = new URLSearchParams({ tailLines: "200" });
+      if (followAttempt > 0) params.set("attempt", String(followAttempt));
+      const output = node("logs-output");
+      if (output) output.replaceChildren(el("p", { class: "card-sub", text: t("events.v4.loading") }));
+      const source = new EventSource(nsPath("tasks", name) + "/logs/stream?" + params);
+      followSource = source;
+      const button = followNode();
+      if (button) {
+        button.setAttribute("aria-pressed", "true");
+        button.textContent = t("message.v4.logs_follow_stop", "停止跟随");
+      }
+      source.addEventListener("logs", event => {
+        const fact = JSON.parse(event.data);
+        mergeFollow(fact);
+        paintFollow();
+      });
+      // 节点档案取不到但有尾段快照：行是真的，但不是这次实时读到的。
+      source.addEventListener("snapshot", event => {
+        const fact = JSON.parse(event.data);
+        mergeFollow(fact);
+        followNote = t("message.v4.logs_snapshot", "来自中枢尾部快照（节点档案不可用）");
+        paintFollow();
+      });
+      source.addEventListener("end", () => {
+        followNote = t("message.v4.logs_stream_done", "这次执行已结束");
+        stopFollow();
+      });
+      source.addEventListener("error", event => {
+        // 只有服务端发来的 error 事件带 data；传输层断开会自动重连。
+        if (!event || typeof event.data !== "string" || !event.data) return;
+        let reason = "";
+        try { reason = JSON.parse(event.data).reason || ""; } catch { reason = ""; }
+        stopFollow();
+        const box = node("logs-output");
+        if (box) box.replaceChildren(stateNode({
+          compact: true,
+          title: t("message.v4.logs_expired", "日志档案已不可用"),
+          desc: reason || t("message.v4.logs_not_archived_hint", "节点还在执行，或日志刚生成尚未归档；结束后再刷新。"),
+        }));
+      });
+      paintFollow();
     }
     async function loadEmissions(more = false) {
       if (emissionBusy) return;

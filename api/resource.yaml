@@ -2369,6 +2369,65 @@ paths:
         '503': {$ref: '#/components/responses/Status503'}
         '504': {$ref: '#/components/responses/Status504'}
 
+  /v1/namespaces/{namespace}/tasks/{taskId}/logs/stream:
+    parameters:
+      - $ref: '#/components/parameters/NamespacePath'
+      - $ref: '#/components/parameters/TaskIDPath'
+    get:
+      operationId: streamTaskLogs
+      tags: [tasks]
+      security: [{session: []}]
+      summary: "实时跟随某次执行的日志（Server-Sent Events）"
+      description: |
+        一跳 5~45 分钟的任务不该逼用户反复点刷新，所以这条端点把日志**按到达顺序**
+        推给浏览器：`text/event-stream`，每帧一个事件（`event:` + `data:` 单行 JSON）。
+
+        事件名是闭集：
+
+        - `logs`：`afterSequence` 之后的增量行（首帧按 `tailLines` 回看一段上下文）。
+        - `snapshot`：节点取不到档案（离线 / 过期）但中枢有尾段快照时，先推快照再 `end`；
+          `snapshot:true` 明示这些行**不是**实时从节点读到的。
+        - `end`：任务已进入终态且没有更多行，连接随即关闭。
+        - `error`：取不到日志（`reason` 用与 `GET …/logs` 相同的封闭码），连接随即关闭。
+
+        注释帧 `: ping` 是空闲心跳，客户端应按 SSE 规范忽略。响应不走 gzip、不做小包
+        缓冲：逐段推送一旦被攒批，实时性就没有了。
+      parameters:
+        - name: attempt
+          in: query
+          required: false
+          description: "跟随**指定 attempt**（`0` = 当前 attempt）。"
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: afterSequence
+          in: query
+          required: false
+          description: |
+            只推**序号大于**它的行（断线重连的续传点）。`0` = 从头（受 `tailLines` 约束）。
+            序号在一次执行内从 1 连续递增，所以客户端能确定地看出缺口。
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: tailLines
+          in: query
+          required: false
+          description: "首帧回看多少行（0..5000）；之后的帧只推增量。"
+          schema: {type: integer, minimum: 0, maximum: 5000, default: 200}
+      responses:
+        '200':
+          description: |
+            SSE 流。连接在 `end` / `error` 事件后关闭，或由客户端断开；
+            单次订阅的硬上限是 30 分钟。
+          headers:
+            Cache-Control:
+              description: "恒为 `no-store`（实时事实，缓存一帧就会说谎）"
+              schema: {type: string}
+          content:
+            text/event-stream:
+              schema: {$ref: '#/components/schemas/TaskLogStreamEvent'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '500': {$ref: '#/components/responses/Status500'}
+        '502': {$ref: '#/components/responses/Status502'}
+
   /v1/namespaces/{namespace}/tasks/{taskId}/emissions:
     parameters:
       - $ref: '#/components/parameters/NamespacePath'
@@ -5270,6 +5329,46 @@ components:
           type: array
           items: {$ref: '#/components/schemas/TaskLogLine'}
         truncated: {type: boolean}
+        snapshot:
+          type: boolean
+          description: |
+            `true` = 这些行来自中枢的尾段快照，**不是**这次实时从节点读到的
+            （节点离线或本地档案已过期）。缺省即实时读取。
+        snapshotAt:
+          type: string
+          format: date-time
+          description: "快照写入时刻（只在 `snapshot:true` 时出现）"
+    TaskLogStreamEvent:
+      type: object
+      description: |
+        `GET …/tasks/{taskId}/logs/stream` 的一帧（`data:` 里的单行 JSON）。
+        事件名决定哪些字段有意义：`logs`/`snapshot` 带 `lines`，`end` 带 `phase`，
+        `error` 带 `reason` + `message`。
+      required: [taskId, attempt]
+      properties:
+        taskId: {type: string}
+        attempt:
+          type: integer
+          description: "这些行属于哪次执行（`0` = 还没有执行事实）"
+        lines:
+          type: array
+          items: {$ref: '#/components/schemas/TaskLogLine'}
+        truncated: {type: boolean}
+        snapshot:
+          type: boolean
+          description: "`true` = 这一帧来自中枢尾段快照，不是实时读取"
+        phase:
+          type: string
+          description: "`end` 事件里任务当时所在的（终态）相位"
+        reason:
+          type: string
+          description: |
+            `error` / `snapshot` 事件的封闭原因码：与 `GET …/logs` 同族
+            （`no_local_archive` / `node_offline` / `timeout` / `internal`），
+            或节点给的封闭码（`logs_unreadable` 等）。
+        message:
+          type: string
+          description: "`error` 事件的人可读原因（排障用，不做程序判据）"
     TaskEmissionItem:
       type: object
       description: |

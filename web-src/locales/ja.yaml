@@ -444,6 +444,11 @@ message:
     logs_expired_gone: "保持期間を過ぎたかノードが破棄したため、元には戻りません。"
     logs_not_archived: "この実行のログアーカイブはまだありません"
     logs_not_archived_hint: "ノードがまだ実行中か、ログがまだアーカイブされていません。終了後に再読み込みしてください。"
+    logs_follow: "リアルタイム追尾"
+    logs_follow_stop: "追尾を停止"
+    logs_live: "リアルタイム追尾中"
+    logs_snapshot: "ハブの末尾スナップショット（ノードのアーカイブは利用不可）"
+    logs_stream_done: "この実行は終了しました"
     emissions: "emit 記録（拒否を含む）"
     missing: "URL にタスク id がありません。"
     not_found: "タスクがない、削除済み、または別の名前空間です。"
@@ -2196,6 +2201,7 @@ trace:
     pruned_link: '剪枝の詳細を見る'
     empty: "このトレースから送出されたタスクはありません。"
     no_pruned: "保持されている枝刈り記録はありません。"
+    autorefresh: "自動更新中（{n} 秒ごと）"
     missing: "URL にトレース ID がありません（?traceId=trace_xxx）。"
 
 srcpage:

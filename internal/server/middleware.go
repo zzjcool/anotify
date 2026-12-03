@@ -43,7 +43,6 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
-// Write 也触发 status（确保 200 默认值正确）。
 func (w *statusWriter) Write(b []byte) (int, error) {
 	if w.status == 0 {
 		w.status = 200
@@ -116,10 +115,8 @@ func accessLog(next http.Handler) http.Handler {
 			sw.status = 200
 		}
 
-		// 单位必须是**毫秒**：字段叫 latency_ms，任何按它做的 P95/超时告警都信任这个名字。
-		// 曾经这里取 Microseconds()，于是 12ms 的请求写成 latency_ms=12000——
-		// 按秒设阈值的告警永远误报，按"12 看起来正常"调阈值又会掩盖真慢请求（#249）。
-		// 保留小数（µs 精度），避免亚毫秒请求全被记成 0。
+		// 单位必须是**毫秒**（#249）：取过 Microseconds() 让 12ms 写成 latency_ms=12000，
+		// 按秒设阈值的告警永远误报。保留小数，避免亚毫秒请求全被记成 0。
 		latencyMs := float64(time.Since(start).Microseconds()) / 1000.0
 		// r.URL.Path 天然不含 query（AC-3: secret/registrationToken 走 query 传输，不会泄露）
 		// 但 webhook 的凭据就在 path 里（POST /v1/hooks/{token}），必须脱敏后再落日志：
@@ -281,6 +278,11 @@ func (w *gzipResponseWriter) WriteHeader(code int) {
 		if isCompressibleContentType(w.Header().Get("Content-Type")) {
 			appendVaryAcceptEncoding(w.Header())
 		}
+		w.decided, w.wroteHeader = true, true
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	if isServerStreamContentType(w.Header().Get("Content-Type")) {
 		w.decided, w.wroteHeader = true, true
 		w.ResponseWriter.WriteHeader(code)
 		return
@@ -477,15 +479,23 @@ func qValueIsZero(params string) bool {
 // isCompressibleContentType 判断这份 Content-Type 值不值得压（契约 §3.3 第 4 条）。
 func isCompressibleContentType(ct string) bool {
 	// 去掉 "; charset=utf-8" 之类的参数再比对。
-	if i := strings.IndexByte(ct, ';'); i >= 0 {
-		ct = ct[:i]
-	}
-	ct = strings.ToLower(strings.TrimSpace(ct))
+	ct = contentTypeBase(ct)
 	switch ct {
 	case "application/json", "application/javascript", "image/svg+xml":
 		return true
 	}
 	return strings.HasPrefix(ct, "text/")
+}
+
+func isServerStreamContentType(ct string) bool {
+	return contentTypeBase(ct) == "text/event-stream"
+}
+
+func contentTypeBase(ct string) string {
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = ct[:i]
+	}
+	return strings.ToLower(strings.TrimSpace(ct))
 }
 
 // bodyAllowed 报告该状态码是否可能有响应体（契约 §3.3 第 6 条）。

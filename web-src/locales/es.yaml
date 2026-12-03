@@ -444,6 +444,11 @@ message:
     logs_expired_gone: "El archivo superó su plazo de retención o el nodo lo descartó, y no se recuperará."
     logs_not_archived: "Todavía no hay archivo de logs para esta ejecución"
     logs_not_archived_hint: "El nodo sigue ejecutando, o los logs aún no se han archivado; recarga al terminar."
+    logs_follow: "Seguir en vivo"
+    logs_follow_stop: "Dejar de seguir"
+    logs_live: "Siguiendo en vivo"
+    logs_snapshot: "Desde la instantánea del tramo final del hub (archivo del nodo no disponible)"
+    logs_stream_done: "Esta ejecución ya terminó"
     emissions: "Hechos emit (incluye rechazos)"
     missing: "Falta el id de tarea en la URL."
     not_found: "Tarea inexistente, eliminada o de otro espacio."
@@ -2196,6 +2201,7 @@ trace:
     pruned_link: 'Ver detalle de la poda'
     empty: "Esta traza no envió tareas."
     no_pruned: "No hay registros de poda retenidos."
+    autorefresh: "Actualización automática (cada {n} s)"
     missing: "Falta el ID de traza en la URL (?traceId=trace_xxx)."
 
 srcpage:

@@ -444,6 +444,11 @@ message:
     logs_expired_gone: "The archive has passed its retention window or the node dropped it, and it will not come back."
     logs_not_archived: "No log archive for this attempt yet"
     logs_not_archived_hint: "The node is still running, or the logs have not been archived yet; reload when it finishes."
+    logs_follow: "Follow live"
+    logs_follow_stop: "Stop following"
+    logs_live: "Following live"
+    logs_snapshot: "From the hub tail snapshot (node archive unavailable)"
+    logs_stream_done: "This attempt has finished"
     emissions: "Emit facts (rejections included)"
     missing: "URL is missing task id."
     not_found: "Task not found, cleaned up, or outside this namespace."
@@ -2196,6 +2201,7 @@ trace:
     pruned_link: 'See pruned detail'
     empty: "This trace dispatched no tasks."
     no_pruned: "No retained pruning facts."
+    autorefresh: "Auto-refreshing (every {n}s)"
     missing: "The URL is missing the Trace ID (?traceId=trace_xxx)."
 
 srcpage:

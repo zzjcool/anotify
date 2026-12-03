@@ -1928,15 +1928,13 @@
 		return token ? "/v1/hooks/" + token : null;
 	}
 
-	// v4 的源读模型**没有**“解析后的 targets”投影（那是 v3 的派生字段）：
-	// 引用在不在库里由派发（pending[]/pruned）与任务事实回答。
+	// v4 的源读模型**没有**“解析后的 targets”投影：引用在不在库里由派发事实回答。
 
 	function deriveSourceStatus(row) {
 		const declared = row.targets || [];
 		// 与真实读模型逐字对齐（resource_source.go·srcEnvelopeOf / srcHealth）：
-		// · health 只看 enabled 与“**声明**了出口没有”（ok / blocked / disabled）；
-		// 引用解析不到**不降级**——“哪个引用不存在”是派发事实（pending[]/任务
-		// 剪枝留痕）说的，不是读模型猜的；
+		// health 只看 enabled 与“**声明**了出口没有”；引用解析不到**不降级**
+		// （哪个引用不存在由派发事实说）；
 		// · targetsResolved 是「声明了至少一个出口」（boolean），不是“全部能解析”。
 		let health = "ok";
 		if (!row.enabled) health = "disabled";
@@ -2182,9 +2180,8 @@
 	//
 	// 契约是**裸 `{deployments:[…]}`**，不是 `*List` 信封、也不是资源信封 —— 行字段严格按
 	// Deployment schema：id / namespaceId / nodeId / capabilityId / capability / version /
-	// digest / state / reason / createdAt / updatedAt（**没有** v3 的 spec/node/status）。
-	// 以前这里发 DeploymentList 信封 + 展平的 `node`，页面对照契约写了 apiList 也能跑 ——
-	// 真实服务一接就把「不是 *List 信封」变成整块 malformed_list（mock 不该替契约圆谎）。
+	// digest / state / reason / createdAt / updatedAt（**没有** spec/node/status）。
+	// 裸 `{deployments:[…]}` 不套信封：mock 不该替契约圆谎。
 	function deploymentItems(ns) {
 		return state.deployments
 			.filter((d) => d.ns === ns)
@@ -5037,6 +5034,30 @@
 		return json({ taskId: row.name, attempt, lines, truncated });
 	});
 
+	// #810：日志实时流（SSE）。mock 只把当前档案切一段再补 end，预览里能走完整个路径。
+	on("GET", /^\/v1\/namespaces\/([^/]+)\/tasks\/([^/]+)\/logs\/stream$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
+		if (!row) return notFound("任务 ");
+		const archives = state.taskLogs.filter(l => l.task === row.name).sort((a, b) => b.attempt - a.attempt);
+		const wantAttempt = Number(ctx.query.get("attempt") || 0);
+		const attempt = wantAttempt > 0 ? wantAttempt : (archives[0]?.attempt || row.attempt || 0);
+		const after = Number(ctx.query.get("afterSequence") || 0);
+		const log = archives.find(l => l.attempt === attempt);
+		const lines = log ? clone(log.lines || []).filter(l => Number(l.sequence) > after) : [];
+		const frames = [];
+		if (lines.length) {
+			frames.push("event: logs\ndata: " + JSON.stringify({ taskId: row.name, attempt: attempt, lines: lines, truncated: !!(log && log.truncated) }) + "\n\n");
+		}
+		frames.push("event: end\ndata: " + JSON.stringify({ taskId: row.name, attempt: attempt, phase: row.phase }) + "\n\n");
+		const text = frames.join("");
+		const headers = { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" };
+		if (typeof Response === "function") return new Response(text, { status: 200, headers: headers });
+		return { ok: true, status: 200, headers: { get: k => headers[k] || null }, text: async () => text };
+	});
+
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/tasks\/([^/]+)\/emissions$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -5200,8 +5221,7 @@
 		const miss = nsMissing(ns);
 		if (miss) return miss;
 		// 契约（resource.yaml · listEdges / EdgeList）：只读投影是 `{items}` 文档，
-		// **没有** apiVersion/kind。以前这里发 EdgeList 信封，让页面误以为可以走
-		// apiList，真实服务一接就把「不是 *List 信封」变成整页错误。
+		// **没有** apiVersion/kind —— 发信封会让页面照着信封写，接真服务就整页错误。
 		return json({ items: edgeItems(ns) });
 	});
 
@@ -5733,6 +5753,67 @@
 		console.warn("mock 未实现：" + method + " " + pathOnly);
 		return statusErr(501, "BadRequest", "mock 未实现：" + method + " " + pathOnly);
 	};
+
+	// ---------- EventSource 垫片（#810）----------
+	// SSE 由浏览器自己发起、**不经过** fetch：垫片把 /v1/* 也拉回上面那份路由表，
+	// 并且必须**无条件覆盖**原生实现（原生 EventSource 永远存在，条件安装等于不生效）。
+	{
+		const OPEN = 1;
+		const CLOSED = 2;
+		class MockEventSource {
+			constructor(url) {
+				this.url = String(url);
+				this.readyState = OPEN;
+				this.onerror = null;
+				this._listeners = new Map();
+				this._closed = false;
+				Promise.resolve()
+					.then(() => window.fetch(this.url))
+					.then(async (res) => {
+						if (!res || !res.ok) throw new Error("HTTP " + (res ? res.status : 0));
+						const text = await res.text();
+						if (this._closed) return;
+						for (const block of text.split("\n\n")) this._dispatchBlock(block);
+					})
+					.catch((err) => {
+						if (this._closed) return;
+						this.readyState = CLOSED;
+						if (typeof this.onerror === "function") this.onerror({ type: "error", data: undefined });
+						else console.warn("mock EventSource 失败：" + err.message);
+					});
+			}
+			addEventListener(type, fn) {
+				if (!this._listeners.has(type)) this._listeners.set(type, []);
+				this._listeners.get(type).push(fn);
+			}
+			removeEventListener(type, fn) {
+				const list = this._listeners.get(type) || [];
+				const at = list.indexOf(fn);
+				if (at >= 0) list.splice(at, 1);
+			}
+			_dispatchBlock(block) {
+				let event = "message";
+				const data = [];
+				for (const line of String(block).split("\n")) {
+					if (!line || line.charAt(0) === ":") continue;
+					if (line.indexOf("event: ") === 0) event = line.slice(7).trim();
+					else if (line.indexOf("data: ") === 0) data.push(line.slice(6));
+				}
+				if (!data.length) return;
+				const payload = { type: event, data: data.join("\n") };
+				for (const fn of this._listeners.get(event) || []) fn(payload);
+				if (event === "error" && typeof this.onerror === "function") this.onerror(payload);
+			}
+			close() {
+				this._closed = true;
+				this.readyState = CLOSED;
+			}
+		}
+		MockEventSource.CONNECTING = 0;
+		MockEventSource.OPEN = OPEN;
+		MockEventSource.CLOSED = CLOSED;
+		window.EventSource = MockEventSource;
+	}
 
 	// ---------- 预览提示条 ----------
 	//

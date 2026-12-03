@@ -221,7 +221,10 @@
         <h2 class="page-title font-display">{{t "trace.title"}}</h2>
         <p id="trace-sub" class="page-sub b2-wrap"></p>
       </div>
-      <button id="trace-refresh" class="btn btn-ghost" type="button">{{t "events.v4.refresh"}}</button>
+      <div class="flex flex-wrap items-center gap-4">
+        <span id="trace-auto" class="card-sub" hidden></span>
+        <button id="trace-refresh" class="btn btn-ghost" type="button">{{t "events.v4.refresh"}}</button>
+      </div>
     </div>
     <div id="trace-error" role="status"></div>
     <div id="trace-content" class="grid gap-4" aria-busy="true">
@@ -375,13 +378,9 @@
       if (graph?.destroy) graph.destroy();
       graph = null;
       content.replaceChildren();
-      // 图**自带**标题栏（源 · 任务数 · 回放）与外框：外面再裹一层 card + 卡片标题
-      // 就是两层框套在一起（"真实业务任务链"那层纯装饰）。直接把图放进内容区。
-      // 容器仍叫 #trace-graph：renderFlow 会把 flograph--silk 之类的类挂在它身上，
-      // e2e 也按这个 id 找节点。
-      // 容器**不再**带 overflow-x-auto：flograph 已经在 .flograph-scroll 里自己做横向
-      // 滚动 + 细滚动条，外面再套一层滚动容器就是二次裁剪（滚两下才到边，移动端
-      // 还会吃掉一档可用宽度）。图的裁剪/图例/对比度归 flograph（A 集群）。
+      // 图**自带**标题栏与外框：外面再裹 card 就是两层框套在一起。容器仍叫
+      // #trace-graph（renderFlow 挂类、e2e 按 id 找），且**不再**带 overflow-x-auto
+      // （flograph 自己滚动，外层再套就是二次裁剪）。
       const flow = el("div", { id: "trace-graph" });
       const tasks = section(t("trace.v4.tasks"), "trace-tasks");
       const events = section(t("trace.v4.events"), "trace-events");
@@ -393,9 +392,8 @@
         const triggeredBy = sourceEventOf(doc);
         const result = graphs.taskChain(flow, {
           tasks: doc.tasks,
-          // 底图 = 这个源在「源」页配置的静态拓扑。**没有它就没有触发器节点**，
-          // 也没有"被剪枝的分支"——图上只剩执行过的那一条直线，而这页要回答的
-          // 恰恰是"为什么另一条没走"（taskChain 的源码把 root 节点建在 base 分支里）。
+          // 底图 = 源页的静态拓扑：没有它就没有触发器节点、也没有"被剪枝的分支"，
+          // 图上只剩执行过的那条直线，而这页要答的恰恰是"为什么另一条没走"。
           baseGraph: baseGraph,
           sourceLabel: triggeredBy?.spec.involvedObject?.name || "",
           sourceSub: triggeredBy?.spec.eventType || "",
@@ -403,13 +401,13 @@
           // 传 false 会直接落到最终态 —— 打开这页看到的永远是"已经播完"的图，
           // 而偏偏这页最该看懂的就是"先谁后谁"。
           t,
-          // 这一页没有卡片标题上的「全屏」入口（源详情页有），所以必须保留工具栏版本 ——
-          // 否则链路图根本没法全屏看（flograph 的默认是「不放进工具栏」）。
+          // 本页没有卡片标题上的全屏入口，必须保留工具栏版本（否则图没法全屏）。
           showFullscreen: true,
           onNodeClick(task) { location.href = taskLink(task.name); },
         });
         graph = result?.graph;
         tasks.body.append(...doc.tasks.map(taskRow));
+        autoWanted = doc.tasks.some(resource => ACTIVE_PHASES.has(model.task(resource).phase));
       } else {
         flow.append(stateNode({
           icon: ICON_SEARCH,
@@ -418,6 +416,7 @@
           back: { href: backToList(), text: t("trace.back", "返回事件流") },
         }));
         tasks.body.append(el("p", { class: "tr-meta", text: t("trace.v4.empty") }));
+        autoWanted = false;
       }
       for (const resource of doc.events) {
         const event = model.event(resource);
@@ -506,8 +505,10 @@
         // 图库是 defer 加载的：走 partials.js 的统一门闩（重试用同一入口，已 resolved）。
         const graphs = await A.graphLib(t("trace.nolib"));
         render(doc, graphs, await loadBaseGraph(doc));
+        scheduleAutoRefresh();
       } catch (error) {
         if (graph?.destroy) graph.destroy();
+        stopAutoRefresh();
         content.replaceChildren();
         /* 缺参用 #582 那句指向 `?traceUID=evt_…` 的说明（四语文案与用例都钉住了）；
            404 走 #576 的共享「找不到」组件。 */
@@ -525,6 +526,40 @@
         content.removeAttribute("aria-busy");
         button.disabled = false;
       }
+    }
+    /* #810：链路上还有活跃任务时轻量自动刷新：只有 pending/assigned/acked/running 才
+       续期（全终态自己停），切后台立刻停、切回再续，同一时刻只有一个定时器。 */
+    const ACTIVE_PHASES = new Set(["pending", "assigned", "acked", "running"]);
+    const AUTO_REFRESH_MS = 5000;
+    let autoTimer = null;
+    let autoWanted = false;
+    function autoLabel() {
+      return node('trace-auto');
+    }
+    function node(id) { return document.getElementById(id); }
+    function stopAutoRefresh() {
+      if (autoTimer) clearTimeout(autoTimer);
+      autoTimer = null;
+      const label = autoLabel();
+      if (label) label.hidden = true;
+    }
+    function scheduleAutoRefresh() {
+      if (autoTimer) clearTimeout(autoTimer);
+      autoTimer = null;
+      // 严格比较 "visible"：拿不到 Page Visibility 就不猜，宁可不刷。
+      if (!autoWanted || document.visibilityState !== "visible") return;
+      autoTimer = setTimeout(() => { autoTimer = null; load(); }, AUTO_REFRESH_MS);
+      const label = autoLabel();
+      if (label) {
+        label.textContent = t("trace.v4.autorefresh", "自动刷新中（每 {n} 秒）").replace("{n}", String(AUTO_REFRESH_MS / 1000));
+        label.hidden = false;
+      }
+    }
+    if (document.addEventListener) {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") scheduleAutoRefresh();
+        else stopAutoRefresh();
+      });
     }
     document.getElementById("trace-refresh").addEventListener("click", load);
     A.mountPullRefresh(load);
