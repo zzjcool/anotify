@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/auth"
+	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -1109,5 +1110,143 @@ func TestPlaybookStatusAggregatesMemberConditions(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("items 里应有能力行: %+v", doc.Status.Items)
+	}
+}
+
+// TestPlaybookStatusIgnoresDeletedMemberCapability 守 #907：装出来的能力被软删后行还在（deleted_at），
+// 所以「这次安装装出了什么」必须按 deleted_at 过滤——否则体检的 members / items / total 都把它算进去。
+func TestPlaybookStatusIgnoresDeletedMemberCapability(t *testing.T) {
+	ctx := context.Background()
+	env := newPlaybookTestEnv(t)
+	slug := "status-deleted-member"
+	files := pbTestBundle(slug)
+	delete(files, "capabilities/review.yaml")
+	files["playbook.yaml"] = pbTestEntryDoc(slug, 1,
+		[]string{"capabilities/gone.yaml", "capabilities/kept.yaml"}, []string{"sources/on-push.yaml"})
+	files["capabilities/gone.yaml"] = pbTestCapabilityDoc("{{values.project}}-gone", nil)
+	files["capabilities/kept.yaml"] = pbTestCapabilityDoc("{{values.project}}-kept", nil)
+	files["sources/on-push.yaml"] = pbTestSourceDoc("{{values.project}}-on-push", []string{"{{values.project}}-kept"}, "")
+	env.create(t, slug, files)
+
+	if rec := env.do(t, "POST", env.path("/"+slug+"/install"), map[string]any{"values": pbTestValues("agg")}); rec.Code != http.StatusOK {
+		t.Fatalf("install 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	gone, err := env.db.GetCapabilityLatest(ctx, env.nsID, "agg-gone")
+	if err != nil {
+		t.Fatalf("get installed capability: %v", err)
+	}
+	if err := env.db.DeleteCapability(ctx, env.nsID, "agg-gone", store.ResourceVersion(gone.ID, gone.ResourceVersion)); err != nil {
+		t.Fatalf("soft delete capability: %v", err)
+	}
+
+	rec := env.do(t, "GET", env.path("/"+slug), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var doc struct {
+		Status struct {
+			Conditions []struct {
+				Type    string   `json:"type"`
+				Status  string   `json:"status"`
+				Members []string `json:"members"`
+			} `json:"conditions"`
+			Items []struct {
+				Kind string `json:"kind"`
+				Name string `json:"name"`
+			} `json:"items"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("decode: %v (%s)", err, rec.Body.String())
+	}
+	var downstream *string
+	for _, c := range doc.Status.Conditions {
+		if c.Type != protocol.ConditionDownstreamResolved {
+			continue
+		}
+		for _, m := range c.Members {
+			if m == "agg-gone" {
+				t.Fatalf("已删能力不该出现在 members: %+v", c)
+			}
+		}
+		status := c.Status
+		downstream = &status
+	}
+	if downstream == nil || *downstream != protocol.ConditionStatusTrue {
+		t.Fatalf("DownstreamResolved 应为 True（已删成员不参与聚合），got %+v", doc.Status.Conditions)
+	}
+	for _, item := range doc.Status.Items {
+		if item.Name == "agg-gone" {
+			t.Fatalf("items 里不该有已删能力: %+v", doc.Status.Items)
+		}
+	}
+}
+
+// TestPlaybookStatusDeletedDownstreamStaysFalse 是 #907 的反面：删除成员行只该让它自己退出成员集，
+// 不许把「活着的成员 next 指向它」也一起洗成 True——那是真实的解析失败，必须继续报 NotFound。
+func TestPlaybookStatusDeletedDownstreamStaysFalse(t *testing.T) {
+	ctx := context.Background()
+	env := newPlaybookTestEnv(t)
+	slug := "status-deleted-downstream"
+	files := pbTestBundle(slug)
+	delete(files, "capabilities/review.yaml")
+	delete(files, "sources/on-push.yaml")
+	files["playbook.yaml"] = pbTestEntryDoc(slug, 1,
+		[]string{"capabilities/ghost.yaml", "capabilities/consumer.yaml"}, nil)
+	files["capabilities/ghost.yaml"] = pbTestCapabilityDoc("{{values.project}}-ghost", nil)
+	files["capabilities/consumer.yaml"] = pbTestCapabilityDoc("{{values.project}}-consumer", []string{"{{values.project}}-ghost"})
+	env.create(t, slug, files)
+
+	if rec := env.do(t, "POST", env.path("/"+slug+"/install"), map[string]any{"values": pbTestValues("agg")}); rec.Code != http.StatusOK {
+		t.Fatalf("install 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	ghost, err := env.db.GetCapabilityLatest(ctx, env.nsID, "agg-ghost")
+	if err != nil {
+		t.Fatalf("get installed capability: %v", err)
+	}
+	if err := env.db.DeleteCapability(ctx, env.nsID, "agg-ghost", store.ResourceVersion(ghost.ID, ghost.ResourceVersion)); err != nil {
+		t.Fatalf("soft delete capability: %v", err)
+	}
+
+	rec := env.do(t, "GET", env.path("/"+slug), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var doc struct {
+		Status struct {
+			Conditions []struct {
+				Type    string   `json:"type"`
+				Status  string   `json:"status"`
+				Reason  string   `json:"reason"`
+				Members []string `json:"members"`
+			} `json:"conditions"`
+			Items []struct {
+				Name string `json:"name"`
+			} `json:"items"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("decode: %v (%s)", err, rec.Body.String())
+	}
+	found := false
+	for _, c := range doc.Status.Conditions {
+		if c.Type != protocol.ConditionDownstreamResolved {
+			continue
+		}
+		found = true
+		if c.Status != protocol.ConditionStatusFalse || c.Reason != protocol.ConditionReasonNotFound {
+			t.Fatalf("活成员的下游解析失败必须继续报 False/NotFound: %+v", c)
+		}
+		if len(c.Members) != 1 || c.Members[0] != "agg-consumer" {
+			t.Fatalf("members 应只指名活着的失败成员，got %+v", c.Members)
+		}
+	}
+	if !found {
+		t.Fatalf("应有 DownstreamResolved 条: %+v", doc.Status.Conditions)
+	}
+	for _, item := range doc.Status.Items {
+		if item.Name == "agg-ghost" {
+			t.Fatalf("items 里不该有已删能力: %+v", doc.Status.Items)
+		}
 	}
 }

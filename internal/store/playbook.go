@@ -687,9 +687,10 @@ func (d *DB) listPlaybookInstalls(ctx context.Context, namespaceID, currentPlayb
 		return out, nil
 	}
 
-	// 能力：组内所有 install id 的 installed_from 并集（每个 create 行只记首次那一次）。
+	// 能力：组内 install id 并集反查（每个 create 行只记首次）；#907 起排除软删行，否则体检反查会 404。
 	capQuery := `SELECT installed_from, name, version FROM capability_versions
-	              WHERE namespace_id = ? AND installed_from IN (` + placeholdersFor(len(pageIDs)) + `)
+	              WHERE namespace_id = ? AND deleted_at IS NULL
+	                AND installed_from IN (` + placeholdersFor(len(pageIDs)) + `)
 	              ORDER BY name, version`
 	capRows, err := d.cachedQueryContext(ctx, capQuery, append([]any{namespaceID}, anyArgs(pageIDs)...)...)
 	if err != nil {
