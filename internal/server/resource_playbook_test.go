@@ -1332,3 +1332,71 @@ func TestPlaybookStatusSupersededMemberVersion(t *testing.T) {
 		}
 	}
 }
+
+// TestPlaybookStatusItemsKeepLatestVersionPerName 守 #910：items 里每个能力名只出一行最高版本。
+// 安装是加法（capability_versions 只追加），三次升级后库里的 v1..v3 都是历史；但「这个预案现在有什么」
+// 按名字只有一个答案——少了这条去重，items 会长出 3 行、total 跟着虚高。
+func TestPlaybookStatusItemsKeepLatestVersionPerName(t *testing.T) {
+	ctx := context.Background()
+	env := newPlaybookTestEnv(t)
+	slug := "status-items-latest"
+	bundle := func(pkgVersion int, marker string) map[string]string {
+		return map[string]string{
+			"playbook.yaml": pbTestEntryDoc(slug, pkgVersion,
+				[]string{"capabilities/review.yaml"}, []string{"sources/on-push.yaml"}),
+			"capabilities/review.yaml": strings.Replace(
+				pbTestCapabilityDoc("{{values.project}}-review", nil), "echo ok", marker, 1),
+			"sources/on-push.yaml": pbTestSourceDoc("{{values.project}}-on-push",
+				[]string{"{{values.project}}-review"}, ""),
+		}
+	}
+	created := env.create(t, slug, bundle(1, "echo v1"))
+	rv := created.Metadata.ResourceVersion
+	for v, marker := range []string{"echo v1", "echo v2", "echo v3"} {
+		if v > 0 {
+			rec := env.do(t, "PUT", env.path("/"+slug), pbTestPutBody(t, slug, bundle(v+1, marker), rv))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("v%d PUT 应 200, got %d: %s", v+1, rec.Code, rec.Body.String())
+			}
+			var updated pbTestEnvelope
+			if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
+				t.Fatalf("decode PUT: %v (%s)", err, rec.Body.String())
+			}
+			rv = updated.Metadata.ResourceVersion
+		}
+		if rec := env.do(t, "POST", env.path("/"+slug+"/install"), map[string]any{"values": pbTestValues("agg")}); rec.Code != http.StatusOK {
+			t.Fatalf("v%d install 应 200, got %d: %s", v+1, rec.Code, rec.Body.String())
+		}
+	}
+	for want := 1; want <= 3; want++ {
+		if _, err := env.db.GetCapability(ctx, env.nsID, "agg-review", want); err != nil {
+			t.Fatalf("夹具前提：agg-review@%d 应留在库里（安装只追加）: %v", want, err)
+		}
+	}
+
+	rec := env.do(t, "GET", env.path("/"+slug), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var doc pbTestEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("decode: %v (%s)", err, rec.Body.String())
+	}
+	caps := 0
+	for _, item := range doc.Status.Items {
+		if item.Kind != "capability" {
+			continue
+		}
+		caps++
+		if item.Name != "agg-review" || item.Version != 3 {
+			t.Fatalf("同名能力只该出一行最高版本 agg-review@3，got %+v", item)
+		}
+	}
+	if caps != 1 {
+		t.Fatalf("agg-review 的 3 个历史版本必须折叠成 1 行，实际 %d 行: %+v", caps, doc.Status.Items)
+	}
+	if len(doc.Status.Items) != 2 || doc.Status.Total != 2 || doc.Status.Sources.Total != 1 {
+		t.Fatalf("total 应是「唯一能力名数 + 源数」= 2，got total=%d sources=%+v items=%+v",
+			doc.Status.Total, doc.Status.Sources, doc.Status.Items)
+	}
+}

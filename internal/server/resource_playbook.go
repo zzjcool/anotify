@@ -727,18 +727,7 @@ func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
 	capStates := map[string]string{}
 	caps := newCapabilityAPI(a.d)
 	// 同名能力有多行（升级只加不删旧行）：只聚合最高版本，否则老版本行的 next 指着已删能力时整个包永远 NotFound（#907）。
-	latest := map[string]int{}
-	for _, group := range groups {
-		for _, ref := range group.Capabilities {
-			name, version, _ := store.SplitRef(ref)
-			if name == "" {
-				continue
-			}
-			if have, ok := latest[name]; !ok || version > have {
-				latest[name] = version
-			}
-		}
-	}
+	latest := capabilityLatestVersionByName(groups)
 	names := make([]string, 0, len(latest))
 	for name := range latest {
 		names = append(names, name)
@@ -791,24 +780,36 @@ func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
 	return out, capStates
 }
 
+func capabilityLatestVersionByName(groups []store.PlaybookInstallGroup) map[string]int {
+	latest := map[string]int{}
+	for _, group := range groups {
+		for _, ref := range group.Capabilities {
+			name, version, _ := store.SplitRef(ref)
+			if name == "" {
+				continue
+			}
+			if have, ok := latest[name]; !ok || version > have {
+				latest[name] = version
+			}
+		}
+	}
+	return latest
+}
+
 // playbookItemsFromInstalls 把折叠组反查出来的能力 / 源名字并成 items（去重 + 稳定排序；同一行可能出现在多个组里，
-// 所以先按身份去重：能力是 name@version，源只有名字）。
+// 所以先按身份去重：能力是名字、只留最高版本（同名旧行是安装历史，#910），源只有名字）。
 func playbookItemsFromInstalls(groups []store.PlaybookInstallGroup) []playbookItem {
 	const (
 		kindCapability = "capability"
 		kindSource     = "source"
 	)
 	seen := map[string]playbookItem{}
-	for _, g := range groups {
-		for _, ref := range g.Capabilities {
-			name, version, _ := store.SplitRef(ref)
-			if name == "" {
-				continue
-			}
-			seen[kindCapability+"\x00"+store.FormatRef(name, version)] = playbookItem{
-				Kind: kindCapability, Name: name, Version: version, State: playbookItemOK,
-			}
+	for name, version := range capabilityLatestVersionByName(groups) {
+		seen[kindCapability+"\x00"+name] = playbookItem{
+			Kind: kindCapability, Name: name, Version: version, State: playbookItemOK,
 		}
+	}
+	for _, g := range groups {
 		for _, name := range g.Sources {
 			if name == "" {
 				continue
