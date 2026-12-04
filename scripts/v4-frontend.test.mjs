@@ -1546,10 +1546,15 @@ test("#614 model.node.connectState：五态 + 「连上过」= 有会话或节�
 	assert.equal(applying.connectState, "applying");
 	assert.equal(A.nodeConnectLabel(applying), "uxaudit.res.common.applying_config");
 	assert.equal(A.nodeConnectTone(applying), "badge-warn");
-	const draining = at({ appliedRevision: "7", online: true, draining: true });
+	const draining = at({ appliedRevision: "7", online: true, draining: true, drainedAt: "2026-12-03T01:32:44Z", drainedBy: "alice" });
 	assert.equal(draining.connectState, "draining");
 	assert.equal(draining.pending, false);
+	assert.equal(draining.drainedAt, "2026-12-03T01:32:44Z");
+	assert.equal(draining.drainedBy, "alice");
 	assert.equal(A.nodeDrainActive(draining), false, "连接态自己已经说了排空，不再叠一个徽章");
+	const staleAudit = at({ appliedRevision: "7", online: false, draining: false, drainedAt: "2026-12-03T01:32:44Z", drainedBy: "alice" });
+	assert.equal(staleAudit.drainedAt, null, "契约：drainedAt 只在 draining=true 时出现");
+	assert.equal(staleAudit.drainedBy, "", "契约：drainedBy 只在 draining=true 时出现");
 	const online = at({ appliedRevision: "7", online: true, draining: false });
 	assert.equal(online.connectState, "online");
 	assert.equal(A.nodeConnectLabel(online), "uxaudit.res.common.online");
@@ -4864,10 +4869,12 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 		"uxaudit.res.common.after_connect": "— (shown after first connect)",
 		"uxaudit.res.common.demo_badge": "Sample",
 		"uxaudit.res.common.pending_apply": "New config waiting for the node",
-		"uxaudit.res.common.draining": "Draining",
+		"uxaudit.res.common.draining": "Draining (manual)",
 		"uxaudit.res.common.slots_value_unknown": "{busy} busy / {idle} idle / {unknown} unknown",
 		"uxaudit.res.node.apply_never": "This node has never connected.",
 		"uxaudit.res.node.apply_offline_pending": "Offline, and the latest config is not applied yet.",
+		"nodes.v4.drained_by": "by {actor}",
+		"nodes.v4.drained_at": "drained {time}",
 	});
 	const list = await b2Page('nodes', '?namespace=default', async ({ req, Mock, sandbox }) => {
 		sandbox.AnotifyI18n = dict;
@@ -4902,7 +4909,7 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 	assert.match(b2Find(offlineRow, n => n && n.dataset && n.dataset.connectState === 'offline')[0]?.textContent || '', /^Offline · last seen /);
 	assert.equal(b2Find(offlineRow, n => n && n.dataset && n.dataset.drift === 'config-vs-applied')[0]?.textContent, 'New config waiting for the node',
 		'离线 + 配置未追平必须有「待应用」标记（#374 的信号不能只剩一句「离线」）');
-	assert.equal(b2Find(offlineRow, n => n && n.dataset && n.dataset.draining === 'true')[0]?.textContent, 'Draining',
+	assert.equal(b2Find(offlineRow, n => n && n.dataset && n.dataset.draining === 'true')[0]?.textContent, 'Draining (manual)',
 		'离线也能被置排空：排空事实必须单独可见，不能被连接态吞掉');
 
 	assert.match(b2Text(rowOf('anode-1')), /1 busy \/ 1 idle \/ 1 unknown/,
@@ -4934,13 +4941,16 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 		const row = Mock.state.nodes.find(n => n.name === 'never-drained');
 		const rvBefore = row.rv, seenBefore = row.facts.lastSeenAt;
 		assert.equal((await req('/v1/nodes/never-drained/drain', jsonInit('POST', {}))).status, 200, '排空不要求节点在线（api/resource.yaml · /nodes/{name}/drain）');
-		assert.notEqual(row.rv, rvBefore, 'drain 与真 store.UpdateNodeStatus 一样抬 rv');
-		assert.ok(row.facts.lastSeenAt && row.facts.lastSeenAt !== seenBefore,
-			'drain 与真 store 一样刷新 lastSeenAt（否则下面这条 never 断言在 mock 是空跑）');
+		assert.notEqual(row.rv, rvBefore, 'drain 抬 rv（setNodeDraining 的 resource_version +1）');
+		assert.equal(row.facts.lastSeenAt, seenBefore, 'drain 只写排空三列，不刷新 lastSeenAt（真 store.SetNodeDraining）');
 	});
 	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.connectState === 'never')[0]?.textContent, 'Never connected',
-		'排空刷了 last_seen_at 也不能把从未连接说成「离线 · 最后在线 刚刚」');
-	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true')[0]?.textContent, 'Draining', '排空事实不能被 never 吞掉');
+		'排空不会伪造连接事实：从未连接的节点仍然是从未连接');
+	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true')[0]?.textContent, 'Draining (manual)', '排空事实不能被 never 吞掉');
+	const audit = b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.drainingAudit === 'true')[0];
+	assert.ok(audit, '排空中必须显示操作人/时间（#868 期望 2）');
+	assert.equal(audit.dataset.drainedBy, 'demo', '操作人跟着 drain 走了服务端快照');
+	assert.match(audit.textContent, /^by demo · drained /, '操作人与时间是人话，不是原始 JSON');
 	const applyState = b2Find(detail.get('node-applied'), n => n && n.dataset && n.dataset.applyState)[0];
 	assert.equal(applyState?.dataset.applyState, 'never');
 	assert.equal(applyState?.textContent, 'This node has never connected.');
@@ -4955,12 +4965,13 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 	await safe.get('node-drain').onclick(); await safe.settle();
 	assert.ok(safe.calls.some(c => c.url === '/v1/nodes/never-click/drain' && c.opts && c.opts.method === 'POST'), '排空入口必须真的发 POST …/drain');
 	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.connectState === 'never').length, 1, '点过排空之后仍然是从未连接');
-	assert.ok(safe.Mock.state.nodes.find(n => n.name === 'never-click').facts.lastSeenAt,
-		'UI 排空也要刷新 lastSeenAt（与真 store 同步，否则这条 never 断言在 mock 是空跑）');
+	assert.equal(safe.Mock.state.nodes.find(n => n.name === 'never-click').facts.lastSeenAt, undefined,
+		'UI 排空也不得伪造 lastSeenAt（真 store.SetNodeDraining 不写它）');
 	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true').length, 1);
+	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.drainingAudit === 'true').length, 1, 'UI 排空之后也要显示操作人/时间');
 });
 
-test('#626 node lifecycle: drain/resume round-trip, human action results, offline disabled, typed delete', async () => {
+test('#626 node lifecycle: drain/resume round-trip, human action results, offline undrain, typed delete', async () => {
 	const dict = plain({
 		'nodes.v4.drain_done': '已排空 {name}：现在不再接新任务。',
 		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
@@ -4969,7 +4980,6 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
 		'nodes.v4.upgrade_latest': '已是最新',
 		'nodes.v4.upgrade_offline_hint': '{name} 离线，连上后才能升级。',
-		'nodes.v4.resume_offline_hint': '{name} 离线，连上后才能恢复接单。',
 		'nodes.v4.upgrading': '升级中…',
 	});
 	const stateOf = (page) => page.get('node-action-state');
@@ -5020,8 +5030,12 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 	assert.equal(offline.get('node-upgrade').disabled, true, '离线节点的升级入口必须禁用（不是点了才报英文错误）');
 	assert.equal(offline.get('node-upgrade').title, offlineName + ' 离线，连上后才能升级。');
 	assert.equal(offline.get('node-resume').hidden, false, '排空中的离线节点也要有「恢复接单」');
-	assert.equal(offline.get('node-resume').disabled, true);
-	assert.equal(offline.get('node-resume').title, offlineName + ' 离线，连上后才能恢复接单。');
+	assert.equal(offline.get('node-resume').disabled, false, '离线不挡解除排空（#868）：唯一入口不能按连接态禁用');
+	assert.equal(/连上后才能恢复接单/.test(offline.get('node-resume').title || ''), false, '不再有「离线不能恢复」的提示');
+	await offline.get('node-resume').onclick(); await offline.settle();
+	assert.equal(stateOf(offline).dataset.state, 'resume_done', '离线节点 undrain 只清 draining，服务端回 200');
+	assert.equal(offline.get('node-drain').hidden, false, '解除后回到「排空」入口');
+	assert.equal(offline.get('node-resume').hidden, true);
 	const del = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
 	const deleteItem = b2Find(del.get('node-more-host'), n => n && n.dataset && n.dataset.act === 'delete');
 	assert.equal(deleteItem.length, 1, '「⋯」菜单必须有删除入口');
@@ -5044,12 +5058,11 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 	assert.equal(list.Mock.state.nodes.some(n => n.name === 'anode-1'), false, '删除真的发到了服务端');
 });
 
-test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 两个 409、升级超时与「已是最新」出口、菜单只建一次', async () => {
+test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只认「没在排空」、升级超时与「已是最新」出口、菜单只建一次', async () => {
 	const dict = plain({
 		'nodes.v4.drain_done': '已排空 {name}：现在不再接新任务。',
 		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
 		'nodes.v4.resume_done': '已恢复接单：{name} 重新开始接新任务。',
-		'nodes.v4.resume_offline_hint': '{name} 离线，连上后才能恢复接单。',
 		'nodes.v4.not_draining': '这台节点已经不在排空中了。',
 		'nodes.v4.upgrade': '请求升级',
 		'nodes.v4.upgrade_latest': '已是最新',
@@ -5130,9 +5143,10 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 两�
 	});
 	dropped.Mock.state.nodes.find((row) => row.name === 'anode-1').connected = false;
 	await dropped.get('node-resume').onclick(); await dropped.settle();
-	assert.equal(stateOf(dropped).dataset.state, 'node_offline', '409 node_offline 走离线提示');
-	assert.equal(stateOf(dropped).textContent, 'anode-1 离线，连上后才能恢复接单。');
-	assert.equal(retryIn(stateOf(dropped)).length, 1, '离线失败也要给「重试」（节点可能刚好又连上）');
+	assert.equal(stateOf(dropped).dataset.state, 'resume_done', '离线不挡解除排空（#868）：undrain 只清 draining，不再回 409 node_offline');
+	assert.equal(stateOf(dropped).textContent, '已恢复接单：anode-1 重新开始接新任务。');
+	assert.equal(retryIn(stateOf(dropped)).length, 0, '成功路径不需要「重试」');
+	assert.equal(b2Find(dropped.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true').length, 0, '解除后排空徽章消失');
 
 	const latest = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
 	await latest.get('node-upgrade').onclick(); await latest.settle();

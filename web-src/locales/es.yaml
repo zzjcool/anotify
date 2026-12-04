@@ -1819,9 +1819,10 @@ nodes:
     resume_title: "¿Reanudar {name}?"
     resume_confirm: "Volverá a aceptar tareas nuevas de inmediato."
     resume_done: "Reanudado: {name} vuelve a aceptar tareas nuevas."
-    resume_offline_hint: "{name} está fuera de línea. Podrás reanudarlo cuando se reconecte."
     resume_failed: "No se pudo reanudar: {error}"
     not_draining: "Este nodo ya no está drenando."
+    drained_by: "por {actor}"
+    drained_at: "drenado {time}"
     upgrade: "Solicitar actualización"
     upgrade_title: "¿Actualizar {name}?"
     upgrade_confirm: "El nodo descarga la versión que trae el hub y se reinicia solo. Durante el reinicio (normalmente menos de 10 segundos) no acepta tareas nuevas; las tareas en curso no se ven afectadas."
@@ -2557,8 +2558,8 @@ uxaudit:
       online: 'En línea'
       offline: 'Sin conexión'
       applying_config: 'En línea · aplicando configuración…'
-      draining_online: 'En línea · vaciando'
-      draining: 'Vaciando'
+      draining_online: 'En línea · vaciando (manual)'
+      draining: 'Vaciando (manual)'
       pending_apply: 'Hay configuración nueva sin aplicar'
       demo_badge: 'Ejemplo'
       after_connect: '— (se muestra tras la primera conexión)'

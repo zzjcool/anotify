@@ -254,7 +254,7 @@ func TestAgentBinaryEndpoint(t *testing.T) {
 	})
 
 	t.Run("排空中的节点仍可下载（维护动作不是接新任务）", func(t *testing.T) {
-		if err := f.db.UpdateNodeStatus(context.Background(), f.node.ID, store.NodeStatusDraining); err != nil {
+		if _, err := f.db.SetNodeDraining(context.Background(), f.node.ID, true, "test"); err != nil {
 			t.Fatalf("drain node: %v", err)
 		}
 		rr := f.doBinary(t, "Bearer "+f.token)

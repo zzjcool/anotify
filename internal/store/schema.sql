@@ -968,3 +968,11 @@ ALTER TABLE cli_auth_sessions ADD COLUMN requester_ua    TEXT NOT NULL DEFAULT '
 CREATE INDEX IF NOT EXISTS idx_tasks_rerun_of
     ON tasks(namespace_id, rerun_of)
  WHERE rerun_of <> '';
+
+-- +migration 29 node_draining
+-- #868：排空是运维意图，与连接态（status）正交；迁移前的旧值寄存在 status='draining'，回填成 draining=1 + status='offline'（fail closed：断线中的排空节点不会因回填变成可派发）。
+ALTER TABLE nodes ADD COLUMN draining    INTEGER NOT NULL DEFAULT 0; -- 1 = 人工排空（跑完手上的、不接新任务）；只由 drain/undrain 改
+ALTER TABLE nodes ADD COLUMN drained_at  INTEGER;                    -- 置排空的时刻（unix 秒）；undrain 清空
+ALTER TABLE nodes ADD COLUMN drained_by  TEXT NOT NULL DEFAULT '';    -- 置排空的操作人快照（空 = 非会话主体或迁移前）
+UPDATE nodes SET draining = 1, drained_at = COALESCE(last_seen_at, created_at) WHERE status = 'draining';
+UPDATE nodes SET status = 'offline' WHERE status = 'draining';

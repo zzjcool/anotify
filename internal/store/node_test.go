@@ -574,7 +574,7 @@ func TestLeaseInstanceDeadSlotIgnored(t *testing.T) {
 	}
 }
 
-// TestNodeStatusTransitions：三种状态可选，别的值一律拒；offline 会把槽位标成不可派发。
+// TestNodeStatusTransitions：连接态只有 online/offline，别的值一律拒；offline 会把槽位标成不可派发。
 func TestNodeStatusTransitions(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -583,7 +583,7 @@ func TestNodeStatusTransitions(t *testing.T) {
 		t.Fatalf("upsert: %v", err)
 	}
 
-	for _, status := range []string{NodeStatusOnline, NodeStatusDraining, NodeStatusOffline} {
+	for _, status := range []string{NodeStatusOnline, NodeStatusOffline} {
 		if err := db.UpdateNodeStatus(ctx, n.ID, status); err != nil {
 			t.Fatalf("status %s: %v", status, err)
 		}
@@ -597,6 +597,9 @@ func TestNodeStatusTransitions(t *testing.T) {
 	}
 	if err := db.UpdateNodeStatus(ctx, n.ID, "nope"); err == nil {
 		t.Fatal("非法状态应被拒")
+	}
+	if err := db.UpdateNodeStatus(ctx, n.ID, "draining"); err == nil {
+		t.Fatal("UpdateNodeStatus 不得接受 draining（排空是正交字段）")
 	}
 	if err := db.UpdateNodeStatus(ctx, "nd_missing", NodeStatusOnline); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("未知节点应 ErrNotFound, got %v", err)
@@ -625,6 +628,88 @@ func TestNodeStatusTransitions(t *testing.T) {
 	}
 	if insts[0].BusyTask == nil {
 		t.Fatalf("offline 不该释放 busy 账本: %+v", insts[0])
+	}
+}
+
+func TestNodeDrainingIsIndependentOfConnectionState(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	n, _ := mkNode(t, db, "drain-node")
+
+	if got, err := db.GetNode(ctx, n.ID); err != nil || got.Draining || got.DrainedAt != nil || got.DrainedBy != "" {
+		t.Fatalf("新节点不该带排空事实: %+v / %v", got, err)
+	}
+
+	changed, err := db.SetNodeDraining(ctx, n.ID, true, "alice")
+	if err != nil || !changed {
+		t.Fatalf("置排空 changed=%v err=%v", changed, err)
+	}
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if !got.Draining || got.DrainedAt == nil || got.DrainedBy != "alice" {
+		t.Fatalf("排空事实往返不一致: %+v", got)
+	}
+	if got.Status != NodeStatusOffline {
+		t.Fatalf("排空不该改连接态，status = %q", got.Status)
+	}
+
+	again, err := db.SetNodeDraining(ctx, n.ID, true, "bob")
+	if err != nil || again {
+		t.Fatalf("重复置排空应幂等（changed=false），得到 changed=%v err=%v", again, err)
+	}
+	if got, _ := db.GetNode(ctx, n.ID); got.DrainedBy != "alice" {
+		t.Fatalf("幂等重复不得覆盖操作人: %+v", got)
+	}
+
+	if err := db.UpdateNodeStatus(ctx, n.ID, NodeStatusOnline); err != nil {
+		t.Fatalf("reconnect: %v", err)
+	}
+	if got, _ := db.GetNode(ctx, n.ID); !got.Draining {
+		t.Fatalf("重连不得清掉排空意图（#868）: %+v", got)
+	}
+	if err := db.MarkNodeOffline(ctx, n.ID, Now()); err != nil {
+		t.Fatalf("mark offline: %v", err)
+	}
+	if got, _ := db.GetNode(ctx, n.ID); !got.Draining || got.Status != NodeStatusOffline {
+		t.Fatalf("离线后应保持 draining 且连接态 offline: %+v", got)
+	}
+
+	changed, err = db.SetNodeDraining(ctx, n.ID, false, "")
+	if err != nil || !changed {
+		t.Fatalf("解除排空 changed=%v err=%v", changed, err)
+	}
+	got, _ = db.GetNode(ctx, n.ID)
+	if got.Draining || got.DrainedAt != nil || got.DrainedBy != "" {
+		t.Fatalf("解除排空必须清空全部排空事实: %+v", got)
+	}
+	if got.Status != NodeStatusOffline {
+		t.Fatalf("解除排空不该动连接态: %q", got.Status)
+	}
+	if changed, err := db.SetNodeDraining(ctx, n.ID, false, ""); err != nil || changed {
+		t.Fatalf("重复解除应幂等，得到 changed=%v err=%v", changed, err)
+	}
+	if _, err := db.SetNodeDraining(ctx, "nd_missing", true, "alice"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("未知节点应 ErrNotFound, got %v", err)
+	}
+}
+
+func TestNodeDrainingRoundTrip(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	at := Now() - 60
+	n := &Node{Name: "roundtrip-drain", Status: NodeStatusOnline,
+		Draining: true, DrainedAt: &at, DrainedBy: "alice"}
+	if _, err := db.CreateNode(ctx, n); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !got.Draining || got.DrainedAt == nil || *got.DrainedAt != at || got.DrainedBy != "alice" {
+		t.Fatalf("排空事实往返不一致: %+v", got)
 	}
 }
 

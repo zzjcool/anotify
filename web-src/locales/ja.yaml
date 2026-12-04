@@ -1819,9 +1819,10 @@ nodes:
     resume_title: "{name} の受付を再開しますか？"
     resume_confirm: "すぐに新しいタスクを受け取り始めます。"
     resume_done: "再開しました：{name} は新しいタスクを受け取ります。"
-    resume_offline_hint: "{name} はオフラインです。接続が戻ってから再開できます。"
     resume_failed: "再開できませんでした：{error}"
     not_draining: "このノードはすでに排出中ではありません。"
+    drained_by: "実行者 {actor}"
+    drained_at: "排出: {time}"
     upgrade: "更新を要求"
     upgrade_title: "{name} を更新しますか？"
     upgrade_confirm: "ノードは中枢が同梱する新しいバージョンをダウンロードして自動で再起動します。再起動中（通常 10 秒未満）は新しいタスクを受け取りませんが、実行中のタスクには影響しません。"
@@ -2557,8 +2558,8 @@ uxaudit:
       online: 'オンライン'
       offline: 'オフライン'
       applying_config: 'オンライン · 設定を適用中…'
-      draining_online: 'オンライン · 排出中'
-      draining: '排出中'
+      draining_online: 'オンライン · 排出中（手動）'
+      draining: '排出中（手動）'
       pending_apply: '未適用の新しい設定があります'
       demo_badge: 'サンプル'
       after_connect: '—（接続後に表示）'

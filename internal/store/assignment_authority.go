@@ -117,23 +117,25 @@ func (d *DB) ProposeTaskAssignment(ctx context.Context, in AssignmentProposalInp
 		}, nil // 只读命中，回滚空事务
 	}
 
-	// 目标节点候选事实同 tx 检查：存在、online、当前 ns 授权覆盖。
+	// 目标节点候选事实同 tx 检查：存在、online 且未排空、当前 ns 授权覆盖。
 	var (
 		nodeName      string
 		nodeStatus    string
+		nodeDraining  bool
 		rawDeclaredNS string
 	)
 	err = ex.queryRowContext(ctx,
-		`SELECT name, status, declared_namespaces FROM nodes WHERE id = ?`, in.NodeID).
-		Scan(&nodeName, &nodeStatus, &rawDeclaredNS)
+		`SELECT name, status, draining, declared_namespaces FROM nodes WHERE id = ?`, in.NodeID).
+		Scan(&nodeName, &nodeStatus, &nodeDraining, &rawDeclaredNS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AssignmentProposal{}, fmt.Errorf("%w: node %s", ErrNotFound, in.NodeID)
 	}
 	if err != nil {
 		return AssignmentProposal{}, fmt.Errorf("propose assignment %s: read node: %w", in.TaskID, err)
 	}
-	if nodeStatus != NodeStatusOnline {
-		return AssignmentProposal{}, fmt.Errorf("%w: node %s is %s（不再接新任务）", ErrInvalidTransition, in.NodeID, nodeStatus)
+	if nodeStatus != NodeStatusOnline || nodeDraining {
+		return AssignmentProposal{}, fmt.Errorf("%w: node %s 不接新任务（online=%t draining=%t）",
+			ErrInvalidTransition, in.NodeID, nodeStatus == NodeStatusOnline, nodeDraining)
 	}
 	if err := namespaceAllowedOn(ctx, ex, in.NodeID, rawDeclaredNS, namespaceID); err != nil {
 		return AssignmentProposal{}, err
