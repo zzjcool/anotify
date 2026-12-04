@@ -4957,7 +4957,8 @@ components:
           description: |
             `sent` = 已下发、在飞；`ok` = 节点已换版本重连（hello 自报版本与下发时不同，或等于
             `toVersion`；下发时记录的版本本来就等于 `toVersion` 时两条都失效——同版本重装与
-            `dev` / `*-dirty` 构建——这时只认时间线已到 `replaced`；`stuck` 之后迟到的 hello 也能翻成 `ok`）
+            `dev` / `*-dirty` 构建——这时要求时间线已到 `replaced` 且 hello 来自**新会话**（同一连接的
+            rehello 由还在跑旧代码的进程发出）；`stuck` 之后迟到的 hello 也能翻成 `ok`）
             ——**只有 hello 能写 `ok`**；
             `failed` = 失败（版本列保持旧值）；`stuck` = 二进制已替换（时间线已到 `replaced`），
             但节点没有在宽限期内产生新会话 hello（同版本目标也判得出来：版本列相同不再当作

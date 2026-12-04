@@ -888,6 +888,14 @@ async function partUpgrade(base, session, nsId) {
 	H.check("同版本目标成立：fromVersion == toVersion == 节点自报版本",
 		sameReplaced.fromVersion === sameReplaced.toVersion && sameReplaced.toVersion === sameFrame.targetVersion,
 		JSON.stringify({ from: sameReplaced.fromVersion, to: sameReplaced.toVersion, target: sameFrame.targetVersion }));
+	sameMock.conn.send(N.nodeHello({
+		name: sameName, token: sameNode.token, namespaces: [NS], slots: 1,
+		agentVersion: sameFrame.targetVersion,
+	}));
+	await sameMock.waitFrame("welcome", () => true, 5000);
+	const sameRehello = await nodeUpgrade(base, session, sameName);
+	H.check("同一连接上的 rehello 来自旧进程，不确认升级（仍是 sent）",
+		sameRehello?.status === "sent", JSON.stringify(sameRehello));
 	sameMock.close();
 	const sameStuck = await pollUntil("同版本目标超期未重连被判成 stuck", async () => {
 		const cur = await nodeUpgrade(base, session, sameName);
@@ -978,7 +986,6 @@ async function main() {
 		await partReject(server.base, session, seeded, mock, capSource);
 		await partCancel(server.base, session, seeded, mock, capSource, pendingSource);
 
-		// K. 升级阶段（#863）
 		await partUpgrade(server.base, session, nsId);
 
 		// I. 帧边界（用独立节点，避免影响前面的会话）

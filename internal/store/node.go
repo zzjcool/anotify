@@ -715,11 +715,13 @@ func (d *DB) RecordAgentUpgradePhase(ctx context.Context, nodeID, phase, targetV
 // FromVersion 不同（自定义 version 下它与 TargetVersion 不一定相等），或直接等于 TargetVersion。
 //
 // 同版本目标（force 重装、dev / dirty 构建）下两条判据同时退化成「hello 里恰好写着这个
-// 版本」，一次无关的重连就能把升级标成完成（#863 review）：这时只认时间线已到 replaced ——
-// 新节点重启前必发这一阶段，旧节点的 ack ok=true 也记到它。
+// 版本」，一次无关的重连就能把升级标成完成（#863 review）：这时要求时间线已到 replaced
+// （新节点重启前必发这一阶段，旧节点的 ack ok=true 也记到它）**且** hello 来自新会话 ——
+// 同一连接的 rehello 由还在跑旧代码的进程发出，它证明不了换过。
 // stuck 也接受：宽限期里迟到的那次 hello 才是事实，不能因为中枢先下了结论就拒绝它。
-// false = 不在飞 / 版本没变 / 同版本目标还没替换，什么都没写。
-func (d *DB) RecordAgentUpgradeReconnected(ctx context.Context, nodeID, version, commit string, at int64) (bool, error) {
+// newSession 由 applyHello 的会话纪元给出（本连接的第一个 hello 且节点此前已 hello 过）。
+// false = 不在飞 / 版本没变 / 同版本目标还不是新会话的 hello，什么都没写。
+func (d *DB) RecordAgentUpgradeReconnected(ctx context.Context, nodeID, version string, newSession bool, at int64) (bool, error) {
 	if strings.TrimSpace(version) == "" {
 		return false, nil
 	}
@@ -728,7 +730,8 @@ func (d *DB) RecordAgentUpgradeReconnected(ctx context.Context, nodeID, version,
 			return false
 		}
 		sameVersionTarget := up.FromVersion != "" && up.TargetVersion == up.FromVersion
-		if sameVersionTarget && protocol.UpgradePhaseRank(up.Phase) < protocol.UpgradePhaseRank(protocol.UpgradePhaseReplaced) {
+		if sameVersionTarget && (!newSession ||
+			protocol.UpgradePhaseRank(up.Phase) < protocol.UpgradePhaseRank(protocol.UpgradePhaseReplaced)) {
 			return false
 		}
 		confirmed := up.TargetVersion != "" && up.TargetVersion == version

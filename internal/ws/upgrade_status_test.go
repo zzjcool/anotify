@@ -126,12 +126,27 @@ func TestUpgradeSameVersionHelloAloneDoesNotConfirm(t *testing.T) {
 	e.send(t, next, &protocol.UpgradeStatusFrame{Type: protocol.FrameUpgradeStatus,
 		Phase: protocol.UpgradePhaseReplaced, TargetVersion: "dev", FromVersion: "dev"})
 	e.handled(t, next)
+	e.send(t, next, &protocol.HelloFrame{
+		Type: protocol.FrameHello, Name: e.node.Name, Token: e.token,
+		Namespaces:       []string{"default"},
+		Instances:        []protocol.HelloInstance{{Slot: intPtr(0)}},
+		AgentVersion:     "dev",
+		AgentCommit:      "same",
+		ProtocolFeatures: []string{protocol.FeatureLeaseReject},
+	})
+	if _, ok := e.read(t, next).(*protocol.WelcomeFrame); !ok {
+		t.Fatal("同一连接上的 rehello 应收到 welcome")
+	}
+	got = upgradeNode(t, e)
+	if got.AgentUpgrade.Status != store.AgentUpgradeSent {
+		t.Fatalf("同一连接上的 rehello 来自旧进程，不得确认升级: %+v", got.AgentUpgrade)
+	}
 	_ = next.Close(websocket.StatusNormalClosure, "")
 	again := e.helloWith(t, "dev", "same", "systemd")
 	defer again.Close(websocket.StatusNormalClosure, "")
 	got = upgradeNode(t, e)
 	if got.AgentUpgrade.Status != store.AgentUpgradeOK || got.AgentUpgrade.Phase != "reconnected" {
-		t.Fatalf("replaced 之后的重连必须确认: %+v", got.AgentUpgrade)
+		t.Fatalf("replaced 之后新会话的重连必须确认: %+v", got.AgentUpgrade)
 	}
 }
 

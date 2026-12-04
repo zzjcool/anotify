@@ -181,14 +181,12 @@ type UpgradeAckFrame struct {
 // 新进程的 hello（agentVersion == targetVersion）证明，中枢据此把升级标成 ok。
 // 所以旧进程在 restarting 之后**不再发 upgrade_ack**。
 type UpgradeStatusFrame struct {
-	Type string `json:"type"`
-	// Phase ∈ downloaded / verified / drained / replaced / restarting。
+	Type          string `json:"type"`
 	Phase         string `json:"phase"`
 	TargetVersion string `json:"targetVersion,omitempty"`
 	FromVersion   string `json:"fromVersion,omitempty"`
-	// Error 是失败原因短码（封闭集合）；空 = 该阶段成功完成。
-	Error   string `json:"error,omitempty"`
-	Message string `json:"message,omitempty"`
+	Error         string `json:"error,omitempty"`
+	Message       string `json:"message,omitempty"`
 }
 
 // UpgradeStatusMessageMax 是 upgrade_status.message 的字节上限（原样落库并出线给控制台）。

@@ -1505,8 +1505,10 @@ components:
 
         **成功不靠这个帧收尾**：re-exec 成功时旧进程已经消失，最后一步 `reconnected` 只能由
         新进程的 `hello` 证明——自报版本与下发时记录的版本不同（`version` 可自定义，不保证
-        等于 `toVersion`），或就等于 `toVersion`。中枢据此把升级标成 `ok`（`stuck` 之后迟到的
-        hello 同样能翻成 `ok`）。所以旧进程在 `restarting` 之后不再发 `upgrade_ack`。
+        等于 `toVersion`），或就等于 `toVersion`。两条判据都建立在「版本确实变了」上：同版本目标
+        （`force` 重装、`dev` / `*-dirty` 构建）还要求时间线已到 `replaced` 且 hello 来自新会话。
+        中枢据此把升级标成 `ok`（`stuck` 之后迟到的 hello 同样能翻成 `ok`）。所以旧进程在
+        `restarting` 之后不再发 `upgrade_ack`。
 
         失败帧的 `phase` 就是**停在的那一步**（例如 `drained` + `error=drain_unconfirmed`）；
         阶段只前进不后退。

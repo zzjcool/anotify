@@ -353,7 +353,7 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 	if err := h.db.RecordNodeSupervisor(ctx, sess.nodeID, protocol.NormalizeSupervisor(hello.Supervisor)); err != nil {
 		return err
 	}
-	if confirmed, err := h.db.RecordAgentUpgradeReconnected(ctx, sess.nodeID, hello.AgentVersion, hello.AgentCommit, h.Now()); err != nil {
+	if confirmed, err := h.db.RecordAgentUpgradeReconnected(ctx, sess.nodeID, hello.AgentVersion, reconnected, h.Now()); err != nil {
 		return err
 	} else if confirmed {
 		h.log.Info("node upgrade confirmed by reconnect", "node_id", sess.nodeID,

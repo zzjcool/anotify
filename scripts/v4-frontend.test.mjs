@@ -5321,7 +5321,6 @@ test('#863 node upgrade facts: 时间线、失败原因、stuck 出口与 superv
 	assert.equal(stuck.get('node-upgrade-advice').hidden, false, 'stuck 要给人话出口，不是只有一枚徽章');
 	assert.equal(b2Text(stuck.get('node-upgrade-advice')).includes('二进制已替换'), true);
 
-	// en 控制台不得出现整句中文：已知错误码优先本地化，message 只落 data-message（#863 review）。
 	const enDict = plain({
 		'nodes.v4.upgrade_status_stuck': 'Needs a manual restart',
 		'nodes.v4.upgrade_failed_reason': 'Stopped at {phase}: {reason}',

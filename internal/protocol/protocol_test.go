@@ -45,7 +45,6 @@ func TestFrameNamesAreWireValues(t *testing.T) {
 			t.Fatalf("帧类型常量 = %q，期望 %q", got, wire)
 		}
 	}
-	// 24 帧一个不多一个不少：上行 ∪ 下行 = 全集，且两边不相交。
 	up, down := UpstreamFrames(), DownstreamFrames()
 	if len(up)+len(down) != len(want) {
 		t.Fatalf("上行 %d + 下行 %d 帧，期望共 %d", len(up), len(down), len(want))

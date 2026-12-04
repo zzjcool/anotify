@@ -254,10 +254,10 @@ func TestNodeAgentUpgradeTimelineAndStuck(t *testing.T) {
 	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.5.0", 500); err != nil {
 		t.Fatalf("mark sent again: %v", err)
 	}
-	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.4.0", "old", 510); err != nil || ok {
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.4.0", true, 510); err != nil || ok {
 		t.Fatalf("旧版本重连不该确认升级: ok=%v err=%v", ok, err)
 	}
-	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", "new", 520); err != nil || !ok {
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", true, 520); err != nil || !ok {
 		t.Fatalf("新版本重连必须确认升级: ok=%v err=%v", ok, err)
 	}
 	got, err = db.GetNode(ctx, n.ID)
@@ -326,7 +326,7 @@ func TestNodeAgentUpgradeReconnectFromStuck(t *testing.T) {
 	if stuck, err := db.SweepStuckAgentUpgrades(ctx, 200, 60*time.Second); err != nil || len(stuck) != 1 {
 		t.Fatalf("sweep = %v err=%v, want 1 stuck", stuck, err)
 	}
-	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", "new", 260); err != nil || !ok {
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", true, 260); err != nil || !ok {
 		t.Fatalf("stuck 之后的迟到重连必须确认: ok=%v err=%v", ok, err)
 	}
 	got, err := db.GetNode(ctx, n.ID)
@@ -367,7 +367,7 @@ func TestNodeAgentUpgradeCustomTargetVersion(t *testing.T) {
 			t.Fatalf("record phase %s: ok=%v err=%v", phase, ok, err)
 		}
 	}
-	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.6.0+abc", "build", 260); err != nil || !ok {
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.6.0+abc", true, 260); err != nil || !ok {
 		t.Fatalf("产物真实版本与自定义目标版本不同也必须确认: ok=%v err=%v", ok, err)
 	}
 	got, err := db.GetNode(ctx, n.ID)
@@ -405,7 +405,7 @@ func TestNodeAgentUpgradeSameVersionTargetNeedsReplaced(t *testing.T) {
 	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "dev", 100); err != nil {
 		t.Fatalf("mark sent: %v", err)
 	}
-	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "dev", "same", 110); err != nil || ok {
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "dev", true, 110); err != nil || ok {
 		t.Fatalf("同版本目标的裸 hello 不该确认升级: ok=%v err=%v", ok, err)
 	}
 	got, err := db.GetNode(ctx, n.ID)
@@ -419,8 +419,11 @@ func TestNodeAgentUpgradeSameVersionTargetNeedsReplaced(t *testing.T) {
 	if ok, err := db.RecordAgentUpgradePhase(ctx, n.ID, "replaced", "dev", "dev", 120); err != nil || !ok {
 		t.Fatalf("record replaced: ok=%v err=%v", ok, err)
 	}
-	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "dev", "same", 130); err != nil || !ok {
-		t.Fatalf("replaced 之后的重连必须确认: ok=%v err=%v", ok, err)
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "dev", false, 125); err != nil || ok {
+		t.Fatalf("同一连接上的 rehello 仍是旧进程，不该确认升级: ok=%v err=%v", ok, err)
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "dev", true, 130); err != nil || !ok {
+		t.Fatalf("replaced 之后新会话的重连必须确认: ok=%v err=%v", ok, err)
 	}
 	got, err = db.GetNode(ctx, n.ID)
 	if err != nil {
@@ -470,7 +473,7 @@ func TestNodeAgentUpgradeFailureNeedsInFlight(t *testing.T) {
 	if ok, err := db.RecordAgentUpgradePhase(ctx, n.ID, "replaced", "1.6.0", "1.5.0", 310); err != nil || !ok {
 		t.Fatalf("record replaced: ok=%v err=%v", ok, err)
 	}
-	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.6.0", "new", 320); err != nil || !ok {
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.6.0", true, 320); err != nil || !ok {
 		t.Fatalf("confirm upgrade: ok=%v err=%v", ok, err)
 	}
 	if recorded, err := db.FailAgentUpgradePhase(ctx, n.ID, "drained", "drain_unconfirmed", "", 400); err != nil || recorded {
@@ -514,10 +517,10 @@ func TestNodeAgentUpgradeReconnectedWithoutFromVersion(t *testing.T) {
 	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.5.0", 100); err != nil {
 		t.Fatalf("mark sent: %v", err)
 	}
-	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0+abc", "build", 110); err != nil || ok {
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0+abc", true, 110); err != nil || ok {
 		t.Fatalf("FromVersion 为空时自报版本不同不能证明换过: ok=%v err=%v", ok, err)
 	}
-	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", "build", 120); err != nil || !ok {
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", true, 120); err != nil || !ok {
 		t.Fatalf("自报版本等于目标版本时必须确认: ok=%v err=%v", ok, err)
 	}
 	got, err := db.GetNode(ctx, n.ID)
@@ -578,7 +581,7 @@ func TestNodeAgentUpgradeLegacyAckSweepsToStuck(t *testing.T) {
 	if got.AgentVersion != "1.4.0" {
 		t.Fatalf("旧 ack 不得改版本列: %q", got.AgentVersion)
 	}
-	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", "late", 260); err != nil || !ok {
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", true, 260); err != nil || !ok {
 		t.Fatalf("stuck 之后迟到的 hello 必须翻成 ok: ok=%v err=%v", ok, err)
 	}
 }
