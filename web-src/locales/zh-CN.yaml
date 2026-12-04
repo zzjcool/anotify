@@ -2823,6 +2823,7 @@ source_detail:
   secret_history_close: '关闭'
   secret_action_created: '创建'
   secret_action_rotated: '轮换'
+  secret_action_allowed_hosts_changed: '授权主机变更'
   secret_action_deleted: '删除'
 namespaces:
   v4:

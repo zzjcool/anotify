@@ -63,6 +63,8 @@ const (
 	srcHealthOK       = "ok"
 	srcHealthBlocked  = "blocked"
 	srcHealthDisabled = "disabled"
+	// 写 config.secret 会新增/轮换命名空间凭据，而凭据能产生出网行为（#620）：只给 admin。
+	reasonCredentialReferenceRequiresAdmin = "credential_reference_requires_admin"
 )
 
 // sourceAPI 是一个资源域的 handler 集合（依赖来自冻结的 serverDeps）。
@@ -239,6 +241,11 @@ func (a *sourceAPI) createCore(w http.ResponseWriter, r *http.Request, meta obje
 		writeAPIError(w, err)
 		return
 	}
+	kind := srcSpecKind(spec.Kind)
+	if err := a.rejectNonAdminCredentialWrite(r, kind, spec.Config); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	enabled := true
 	if spec.Enabled != nil {
 		enabled = *spec.Enabled
@@ -247,7 +254,7 @@ func (a *sourceAPI) createCore(w http.ResponseWriter, r *http.Request, meta obje
 		NamespaceID: ns,
 		Name:        strings.TrimSpace(name),
 		DisplayName: strings.TrimSpace(meta.DisplayName),
-		Kind:        srcSpecKind(spec.Kind),
+		Kind:        kind,
 		Config:      srcConfigBytes(spec.Config),
 		Targets:     srcTargets(spec.Targets),
 		Enabled:     enabled,
@@ -316,6 +323,10 @@ func (a *sourceAPI) patch(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	if err := a.rejectNonAdminCredentialWrite(r, cur.Kind, spec.Config); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 
 	patch := store.SourcePatch{}
 	// displayName 的「省略」与「显式空串」在解码后不可区分，按省略处理（保持原值）：
@@ -346,10 +357,7 @@ func (a *sourceAPI) patch(w http.ResponseWriter, r *http.Request) {
 	writeEnvelope(w, http.StatusOK, srcEnvelopeOf(updated, a.d.namespaceDisplay(r.Context(), updated.NamespaceID)))
 }
 
-// remove 处理 DELETE …/sources/{name}?resourceVersion=（无请求体）。
-//
-// 成功给 204：源删除没有需要回给客户端的对象状态或回执（v4 只有 playbook 的
-// DELETE 有 `kept` 回执），回一个空的成功状态比编造一个响应文档干净。
+// remove 处理 DELETE …/sources/{name}?resourceVersion=：成功给 204 —— 源删除没有需要回给调用方的对象状态。
 func (a *sourceAPI) remove(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -395,9 +403,6 @@ func (a *sourceAPI) fire(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, srcReceiptDocOf(receipt))
 }
 
-// poll 处理 POST …/sources/{name}/poll：立即拉取一次（#555）。语义全部复用同一个 Poller：
-// 在飞 → 409（同一把锁，不排队）、本轮失败 → 502 且游标不动（与定时轮询同一条不变量）、
-// SSRF 三道闸照常生效；与排期唯一的差别是不写 nextFireAt。
 func (a *sourceAPI) poll(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -429,14 +434,18 @@ func (a *sourceAPI) poll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, srcPollResultDocOf(res))
 }
 
-// writePollError 把两种失败分开：在飞是 409（重试有意义），本轮失败是 502（原文回给调用方）。
+// writePollError：在飞是 409（重试有意义），本轮失败是 502 且**只回分类码**（#620）——
+// err.Error() 里有目标地址与连接层细节，原样回给调用方等于一个内网端口/协议探针；
+// 原文只进 slog 与该源的 status.lastError。
 func (a *sourceAPI) writePollError(w http.ResponseWriter, err error) {
 	if errors.Is(err, source.ErrPollInFlight) {
 		writeStatus(w, http.StatusConflict, reasonPollInProgress,
 			"this source already has a poll round in flight", nil)
 		return
 	}
-	writeStatus(w, http.StatusBadGateway, reasonPollFailed, err.Error(), nil)
+	code := string(source.PollErrorCodeOf(err))
+	writeStatus(w, http.StatusBadGateway, code,
+		"poll round failed; details are in the server log and source status.lastError", nil)
 }
 
 // auditSourcePolled 记一行 `source.polled_manually`：写不进去只记日志（那一轮已经真的跑完了）。
@@ -919,6 +928,32 @@ func srcYAMLNumbers(v any) any {
 	}
 }
 
+// rejectNonAdminCredentialWrite 把「引用命名空间凭据」钉成 admin 特权（#620）：poll 源写
+// config.secretRef / config.secret 都会产生带凭据的出网行为，非 admin 既不能声明值、也不能借
+// 已有的值把请求发出去（allowedHosts 只封顶主机，不封顶谁在花钱）。webhook 的 config.secret
+// 是入站验签密钥（无出网行为），不受这条闸门管。
+func (a *sourceAPI) rejectNonAdminCredentialWrite(r *http.Request, kind string, cfg json.RawMessage) error {
+	if kind != store.SourceKindPoll || !pollConfigReferencesCredential(cfg) {
+		return nil
+	}
+	return requireAdminRole(r.Context(), a.d.DB, reasonCredentialReferenceRequiresAdmin,
+		"writing a poll source that references a namespace credential requires administrator")
+}
+
+func pollConfigReferencesCredential(cfg json.RawMessage) bool {
+	if len(bytes.TrimSpace(cfg)) == 0 {
+		return false
+	}
+	var fields struct {
+		Secret    string                `json:"secret"`
+		SecretRef *sourcespec.SecretRef `json:"secretRef"`
+	}
+	if err := json.Unmarshal(cfg, &fields); err != nil {
+		return false
+	}
+	return fields.Secret != "" || fields.SecretRef != nil
+}
+
 // srcRejectReadOnlyConfig 拒绝写请求里的只读投影字段（config.hookUrl / config.secretSet）。
 //
 // 为什么不静默忽略：忽略会让客户端以为「我写的 hookUrl 生效了」，而真正生效的是
@@ -981,11 +1016,10 @@ type srcReceiptDoc struct {
 	Pruned    []route.Prune    `json:"pruned"`
 }
 
-// source 域的三个动作语义词（#555）：与 api 里 Status409 / Status502 的 description 逐字对应。
+// source 域的动作语义词（#555）：与 api 里 Status409 的 description 逐字对应；502 的 reason 是分类码（#620）。
 const (
 	reasonNotPollSource  = "not_poll_source"
 	reasonPollInProgress = "poll_in_progress"
-	reasonPollFailed     = "poll_failed"
 	reasonSourceDisabled = "source_disabled"
 )
 

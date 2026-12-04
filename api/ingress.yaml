@@ -318,10 +318,16 @@ paths:
 
         - **同一把锁**：该源已有一轮在飞（后台排期或另一次手动触发）→ 409 `poll_in_progress`，
           不排队、不并发。
-        - **失败不前进游标**（与定时轮询同一条不变量）→ 502 `poll_failed`，`message` 是错误原文，
-          `status.cursor` 不动；`status.consecutiveFailures` / `status.lastError` 照常记。
+        - **失败不前进游标**（与定时轮询同一条不变量）→ 502，`reason` 是分类码（见
+          `resource.yaml` 的 Status502：`poll_dns_blocked` / `poll_connect_failed` / `poll_tls_failed` /
+          `poll_http_status` / `poll_body_too_large` / `poll_not_json` / `poll_bad_response` /
+          `poll_secret_host_blocked` / `poll_config_invalid` / `poll_failed`），`message` 不含错误
+          原文（#620：原文等于一个内网端口/协议探测器）——原文只进服务端日志与
+          `status.lastError`；`status.cursor` 不动；`status.consecutiveFailures` / `status.lastError` 照常记。
         - **不改变排期**：`nextFireAt` 原样保留（手动触发不是「重排」，失败退避也不写它）。
-        - **SSRF 三道闸照常生效**：手动触发不是绕过口，走的是同一个 fetch。
+        - **SSRF 三道闸照常生效**：手动触发不是绕过口，走的是同一个 fetch（`allowInsecure` 只放宽
+          scheme=http 的测试目标，https 的私网目标永远拒；凭据只发往凭据 `allowedHosts` ∩
+          `config.secretAllowedHosts`）。
         - 非 `kind: poll` → 409 `not_poll_source`；已停用 → 409 `source_disabled`。
 
         审计：每次触发记一行 `source.polled_manually`（actor + 本轮计数）。

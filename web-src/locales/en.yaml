@@ -2822,6 +2822,7 @@ source_detail:
   secret_history_close: 'Close'
   secret_action_created: 'Created'
   secret_action_rotated: 'Rotated'
+  secret_action_allowed_hosts_changed: 'Allowed hosts changed'
   secret_action_deleted: 'Deleted'
 namespaces:
   v4:

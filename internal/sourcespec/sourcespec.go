@@ -139,15 +139,16 @@ type Config struct {
 	Envelope     *Envelope
 	Signature    *Signature
 	MaxBodyBytes int
-	// URL / Headers / SecretRef / Schedule / TimeoutMs / MaxItems / AllowInsecure 是
+	// URL / Headers / SecretRef / SecretAllowedHosts / Schedule / TimeoutMs / MaxItems / AllowInsecure 是
 	// kind=poll 的拉取参数（#532），缺省已在此处补齐。
-	URL           string
-	Headers       map[string]string
-	SecretRef     *SecretRef
-	Schedule      PollSchedule
-	TimeoutMs     int
-	MaxItems      int
-	AllowInsecure bool
+	URL                string
+	Headers            map[string]string
+	SecretRef          *SecretRef
+	SecretAllowedHosts []string
+	Schedule           PollSchedule
+	TimeoutMs          int
+	MaxItems           int
+	AllowInsecure      bool
 }
 
 // ParseConfig 把 config 字节按 kind 解释成结构化形态（坏字节 → 零值，不报错）。
@@ -213,6 +214,9 @@ func ParseConfig(kind string, raw json.RawMessage) Config {
 			if json.Unmarshal(v, &ref) == nil && ref.Name != "" {
 				cfg.SecretRef = &ref
 			}
+		}
+		if v, ok := fields["secretAllowedHosts"]; ok {
+			_ = json.Unmarshal(v, &cfg.SecretAllowedHosts)
 		}
 		if v, ok := fields["schedule"]; ok {
 			_ = json.Unmarshal(v, &cfg.Schedule)
