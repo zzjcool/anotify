@@ -2014,6 +2014,13 @@ paths:
       tags: [nodes]
       security: [{session: []}]
       summary: "排空节点（不再派新任务；已在跑的不动）"
+      description: |
+        置 `status.draining=true`（落库事实，见 `nodes.draining`）。排空是**渐进退役**：已在跑的
+        任务继续到租约自然结束，不主动取消；新的 assign / grant / 部署候选都不再选它。
+
+        排空与连接态正交（#868）：节点断线重连只会把 `status.online` 写回 true，
+        `draining` 保持到显式 undrain。重复 drain 幂等：已是排空中仍回 `200`，
+        且不改 `status.drainedAt` / `status.drainedBy`。
       responses:
         '200':
           description: "排空后的 Node"
@@ -2034,11 +2041,10 @@ paths:
       security: [{session: []}]
       summary: "解除排空（立即恢复接单，不用重启/断连）"
       description: |
-        把节点从 `draining` 原子切回 `online`（#811）。派发候选只看库里的节点状态，所以切回后
-        下一轮派发即恢复接单；节点侧不需要复位任何本地标志（`draining` 不是节点自报事实）。
+        只清 `status.draining`（#868），**不动连接态**：离线节点也能解除，重连的 hello 会自己
+        把 `status.online` 写回 true；所以解除后只要节点在线，下一轮派发即恢复接单。
 
-        只有 `draining` 可解：不在排空中的节点回 `409 node_not_draining`（不静默 no-op）；
-        节点没有活会话回 `409 node_offline`（没有可恢复的接单方，等它重连的 hello 自己回 online）。
+        只有 `draining` 可解：不在排空中的节点回 `409 node_not_draining`（不静默 no-op）。
       responses:
         '200':
           description: "解除排空后的 Node（`status.draining` 已是 false）"
@@ -3251,7 +3257,7 @@ components:
           description: "省略 / 0 = 最新（live）版本；显式版本不存在 → 404；负数 → 400"
         nodes:
           type: array
-          description: "目标节点名；省略 = 全部已授权且在线节点"
+          description: "目标节点名；省略 = 全部已授权、在线且未排空的节点"
           items: {type: string}
     CapabilityDeployOutcome:
       type: object
@@ -3304,7 +3310,7 @@ components:
           description: |
             试跑诊断用的**候选节点白名单**（节点名或 id）：给出时回执的 `warnings` 只按这些节点
             判「有没有机器能跑」；解析不到 → 404。
-            注意：v4 的派发在 `lease.grant` 时按「在线 + 授权 + 已 applied + 持有所需 digest」选点，
+            注意：v4 的派发在 `lease.grant` 时按「在线且未排空 + 授权 + 已 applied + 持有所需 digest」选点，
             任务行**不钉节点**，所以本字段不改变最终派发到哪台机器。
           items: {type: string}
     CapabilityTestWarning:
@@ -4718,7 +4724,14 @@ components:
           description: "这一刻有没有一条**已认证**的节点 WebSocket 会话（派生事实，不落库；不是用 lastSeenAt 猜的）。控制台靠它区分在线/离线"
         draining:
           type: boolean
-          description: "是否被置为排空中（`POST /v1/nodes/{name}/drain`）：跑完手上的任务后不再接新任务（派生自 nodes.status=draining）"
+          description: "人工置的排空意图（落库 `nodes.draining`，`POST /v1/nodes/{name}/drain` 置、undrain 清）。与 online 正交：重连/离线都不会清掉它（#868）"
+        drainedAt:
+          type: string
+          format: date-time
+          description: "置排空的时刻（人工置）；只在 `draining=true` 时出现；迁移前置排空的行为空（旧库没有记录）"
+        drainedBy:
+          type: string
+          description: "置排空的操作人用户名快照（drain 端点的会话用户；空 = 解析不到或迁移前）；只在 `draining=true` 时出现"
         hostIP: {type: string}
         hostname: {type: string}
         os: {type: string}

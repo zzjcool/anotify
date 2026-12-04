@@ -439,8 +439,8 @@
      来源由服务端逐键解析，页面不自己拿三层变量表猜。 */
   let nodes = [];
   const nodeOf = name => nodes.find(row => row.metadata?.name === name);
-  /* 节点状态：online / draining 是两个**独立**的派生 boolean（api/resource.yaml·NodeStatus）。
-     缺一个就把「排空中的在线节点」错报成离线 —— 所以两维都要看，不拿 one 字段猜。 */
+  /* 节点状态：online（派生：这一刻有无已认证会话）/ draining（落库：nodes.draining）是两个**独立**的
+     boolean（api/resource.yaml·NodeStatus，#868）；缺一个就把「排空中的在线节点」错报成离线。 */
   const nodeStatusText = row => {
     const st = row?.status || {};
     if (st.online === true) return st.draining === true ? t('node_online_draining') : t('node_online');
