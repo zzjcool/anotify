@@ -84,10 +84,18 @@ spec:
         if [ -n "$area" ] && [ -z "$area_agents" ]; then echo "modules.json 里没有 area=$area" >&2; exit 1; fi
 
         notes_file="$art_dir/issue-comments.json"
-        if ! gh issue view "$issue" --repo "$repo" --json comments > "$notes_file"; then
-          echo "读 issue #$issue 的评论失败（gh issue view 非零退出）—— 不拿空意见盲修" >&2
-          exit 1
-        fi
+        gh_issue_comments() {
+          local i=0
+          until gh issue view "$issue" --repo "$repo" --json comments > "$notes_file" 2>/dev/null; do
+            i=$((i + 1))
+            if [ "$i" -ge 4 ]; then
+              echo "读 issue #$issue 的评论失败（gh issue view 连续 4 次非零退出）—— 不拿空意见盲修" >&2
+              exit 1
+            fi
+            sleep $((i * 5))
+          done
+        }
+        gh_issue_comments
         review_notes=$(jq -r '[.comments | reverse | .[].body] | join("\n---\n") | .[0:4000]' "$notes_file")
 
         prompt="review 在仓库 $repo 的 issue #$issue 修复 PR${pr:+（$pr）}上提了问题，你要逐条修掉。
@@ -106,6 +114,9 @@ spec:
         2. 逐条处理意见；不认同的要在裁决里写清理由（不许静默跳过）。
         3. 改完真跑相关测试，把输出留在日志里。**不要跑 make pr-ready / make ci**（各 20–40 分钟，CI 会做；
            实测有一跳把 90 分钟预算烧在 pr-ready 上被砍，见 issue 880）。
+           跑门禁前先 git merge origin/$BASE_BRANCH：门禁判的是「你的分支 + 最新 main」。
+        3.5 **不写解释性注释**：只留导出符号的 doc 注释与带锚点的「为什么」。加了 N 行实现注释就在同一目录删 N 行
+           能自述的旧注释——棘轮是新注释自己付账，红了只许删，不许改基线。
         4. 提交并推送（追加提交，不 force push）。
         5. **推完就收工**：不要在你这跳等 CI、不要轮询 gh pr checks、不要 sleep 等结果。
            review 会自己看 CI；实测有跳把 18 分钟预算耗在 sleep 60 × 18 上，最后撞超时被杀（#626）。

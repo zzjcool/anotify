@@ -28,7 +28,6 @@ func TestCapabilityTestEventIsDispatched(t *testing.T) {
 	ctx := context.Background()
 	capability := e.capability(t, "test-run", "", false, nil)
 	conn := e.dial(t)
-	// 派发候选的硬条件：节点持有并 applied 了这个 digest。
 	e.deployApplied(t, capability)
 
 	params := json.RawMessage(`{"diff":"a b"}`)
@@ -87,7 +86,6 @@ func TestCapabilityTestEventIsDispatched(t *testing.T) {
 		t.Fatalf("试跑任务没钉住能力身份：%+v", stored)
 	}
 
-	// 真派发：生产调度入口扫到这条 pending 任务，并给节点写出 task.dispatch 帧。
 	dispatched, err := e.hub.DispatchOnce(ctx, 10)
 	if err != nil || dispatched != 1 {
 		t.Fatalf("DispatchOnce = %d, %v（试跑任务必须和普通任务一样是可派发的）", dispatched, err)

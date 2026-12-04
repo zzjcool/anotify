@@ -44,11 +44,34 @@ function fakeNode(tag = "div") {
 			children.length = 0;
 			for (const item of c) if (item != null) children.push(item);
 		},
-		className: "",
+		get className() {
+			return attrs.get("class") || "";
+		},
+		set className(value) {
+			attrs.set("class", String(value));
+		},
 		textContent: "",
 		dataset: {},
 		style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => "" },
-		classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+		classList: {
+			add(...cs) {
+				const set = new Set(String(node.className).split(/\s+/).filter(Boolean));
+				for (const c of cs) set.add(String(c));
+				node.className = [...set].join(" ");
+			},
+			remove(...cs) {
+				const drop = new Set(cs.map(String));
+				node.className = String(node.className).split(/\s+/).filter(c => c && !drop.has(c)).join(" ");
+			},
+			toggle(c, force) {
+				const want = force === undefined ? !this.contains(c) : !!force;
+				if (want) this.add(c); else this.remove(c);
+				return want;
+			},
+			contains(c) {
+				return String(node.className).split(/\s+/).includes(String(c));
+			},
+		},
 		children,
 		append(...items) {
 			for (const item of items) if (item != null) children.push(item);
@@ -642,6 +665,20 @@ test("api 401 保留白名单跳转（行为不变）", async () => {
 	const err = await rejectsWith(A.api("/v1/namespaces/default/capabilities"));
 	assert.equal(err.message, "HTTP 401");
 	assert.equal(location.href, "login.html?next=capabilities.html");
+});
+
+test("api 401 在公开页（passkey-enroll）不跳登录：新设备是匿名的（#598⑧）", async () => {
+	const { A, calls, location } = loadAnotify({
+		fetch: async () => jsonResponse({ message: "unauthorized" }, 401),
+		pathname: "/passkey-enroll.html",
+	});
+	A.saveScope({ namespace: "default" });
+	const err = await rejectsWith(A.api("/v1/passkey-enroll/sessions/cas_x"));
+	assert.equal(err.message, "HTTP 401");
+	assert.equal(location.href, "", "公开页不应当写 location.href");
+	assert.deepEqual(calls.map((c) => c.path), [
+		"/v1/passkey-enroll/sessions/cas_x",
+	]);
 });
 
 test("api 并发 401 只跳一次登录页（重复赋值会打断同一个导航，登录页反而可能加载不完）", async () => {
@@ -1546,10 +1583,15 @@ test("#614 model.node.connectState：五态 + 「连上过」= 有会话或节�
 	assert.equal(applying.connectState, "applying");
 	assert.equal(A.nodeConnectLabel(applying), "uxaudit.res.common.applying_config");
 	assert.equal(A.nodeConnectTone(applying), "badge-warn");
-	const draining = at({ appliedRevision: "7", online: true, draining: true });
+	const draining = at({ appliedRevision: "7", online: true, draining: true, drainedAt: "2026-12-03T01:32:44Z", drainedBy: "alice" });
 	assert.equal(draining.connectState, "draining");
 	assert.equal(draining.pending, false);
+	assert.equal(draining.drainedAt, "2026-12-03T01:32:44Z");
+	assert.equal(draining.drainedBy, "alice");
 	assert.equal(A.nodeDrainActive(draining), false, "连接态自己已经说了排空，不再叠一个徽章");
+	const staleAudit = at({ appliedRevision: "7", online: false, draining: false, drainedAt: "2026-12-03T01:32:44Z", drainedBy: "alice" });
+	assert.equal(staleAudit.drainedAt, null, "契约：drainedAt 只在 draining=true 时出现");
+	assert.equal(staleAudit.drainedBy, "", "契约：drainedBy 只在 draining=true 时出现");
 	const online = at({ appliedRevision: "7", online: true, draining: false });
 	assert.equal(online.connectState, "online");
 	assert.equal(A.nodeConnectLabel(online), "uxaudit.res.common.online");
@@ -2140,7 +2182,6 @@ test("mock: source GET 投影只有 hookUrl/secretSet（无 token/secret），PA
 	assert.equal(typeof hook.status.targetsResolved, "boolean");
 	assert.equal(hook.status.health, "ok");
 
-	// 三种 kind 都在种子里
 	const kinds = list.body.items.map((s) => s.spec.kind);
 	assert.ok(kinds.includes("cron"));
 	assert.ok(kinds.includes("webhook"));
@@ -2173,7 +2214,6 @@ test("mock: source GET 投影只有 hookUrl/secretSet（无 token/secret），PA
 	assert.equal(patched.body.spec.config.hookUrl, "/v1/hooks/src_mock_deploy_hook");
 	assert.equal("token" in patched.body.spec.config, false);
 
-	// 换 kind 拒绝
 	const kindChange = await req("/v1/namespaces/default/sources/deploy-hook", jsonInit("PATCH", {
 		kind: "Source",
 		metadata: { name: "deploy-hook", resourceVersion: patched.body.metadata.resourceVersion },
@@ -3733,8 +3773,11 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   // 真页面里有 DOMContentLoaded 才启动的控制器（playbook/playbooks/capabilities）：
   // fakeDocument 的 addEventListener 是 no-op，这里先收集再在脚本求值后真实触发一次。
   const domReady = [];
+  const docListeners = new Map();
   run.sandbox.document.addEventListener = (type, callback) => {
-    if (type === 'DOMContentLoaded') domReady.push(callback);
+    if (type === 'DOMContentLoaded') { domReady.push(callback); return; }
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push(callback);
   };
   const calls = [];
   const fetches = [];
@@ -3770,7 +3813,10 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(setImmediate); };
   for (const callback of domReady) await callback();
   await settle();
-  return { ...run, nodes, calls, fetches, settle, get: id => run.sandbox.document.getElementById(id) };
+  const fireDoc = async (type, event = {}) => {
+    for (const callback of docListeners.get(type) || []) await callback(event);
+  };
+  return { ...run, nodes, calls, fetches, settle, fireDoc, get: id => run.sandbox.document.getElementById(id) };
 }
 function b2Text(node) {
   return [node?.textContent || '', ...(node?.children || []).map(b2Text)].join(' ');
@@ -3870,6 +3916,36 @@ test("F2b2 message controller: diagnostics mask env, actual previous logs/emissi
   const expiredLink = b2Find(expired.get('task-result'), n => n.tagName === 'A')[0];
   await expiredLink.fire('click'); await expired.settle();
   assert.match(b2Text(expired.get('task-result')), /message.v4.artifact_expired/);
+});
+
+test('#862 message rerun dialog really shows the declared resume policy (no hidden class/attribute mixup)', async () => {
+  const run = await b2Page('message', '?namespace=default&id=tsk_mock_5', (page) => {
+    const { Mock } = page;
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_5');
+    task.phase = 'failed';
+    const cap = Mock.state.capabilities.find(c => c.ns === 'default' && c.name === 'run-tests');
+    cap.spec.lifecycle = Object.assign({}, cap.spec.lifecycle, {
+      resume: {
+        when: ['script_failed'],
+        mode: 'rerun',
+        maxRounds: 2,
+        preCheck: [{ name: 'pr-still-open', run: 'gh pr view --json state' }],
+      },
+    });
+    page.cap = cap;
+  });
+  await run.get('task-rerun').fire('click'); await run.settle();
+  const box = run.get('rerun-resume');
+  assert.equal(box.classList.contains('hidden'), false, '声明了 resume 时提示必须可见：hidden 属性摘掉不会解除 .hidden class 的 display:none');
+  assert.match(b2Text(box), /script_failed/, '提示要写出哪些失败码会自动续');
+  assert.match(b2Text(box), /2/, '提示要写出轮数');
+  assert.match(b2Text(box), /pr-still-open/, '提示要写出续跑前置条件');
+  await run.get('rerun-close').fire('click'); await run.settle();
+
+  delete run.cap.spec.lifecycle.resume;
+  await run.get('task-rerun').fire('click'); await run.settle();
+  assert.equal(run.get('rerun-resume').classList.contains('hidden'), true, '没声明 resume 时提示必须真的藏起来');
+  assert.equal(b2Text(run.get('rerun-resume')).trim(), '', '没声明 resume 时不能残留上一次的提示');
 });
 
 test('#586 message logs render real plain-text lines (stderr kept, no JSON quoting) and a never-run task asks for no logs', async () => {
@@ -4864,10 +4940,12 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 		"uxaudit.res.common.after_connect": "— (shown after first connect)",
 		"uxaudit.res.common.demo_badge": "Sample",
 		"uxaudit.res.common.pending_apply": "New config waiting for the node",
-		"uxaudit.res.common.draining": "Draining",
+		"uxaudit.res.common.draining": "Draining (manual)",
 		"uxaudit.res.common.slots_value_unknown": "{busy} busy / {idle} idle / {unknown} unknown",
 		"uxaudit.res.node.apply_never": "This node has never connected.",
 		"uxaudit.res.node.apply_offline_pending": "Offline, and the latest config is not applied yet.",
+		"nodes.v4.drained_by": "by {actor}",
+		"nodes.v4.drained_at": "drained {time}",
 	});
 	const list = await b2Page('nodes', '?namespace=default', async ({ req, Mock, sandbox }) => {
 		sandbox.AnotifyI18n = dict;
@@ -4902,7 +4980,7 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 	assert.match(b2Find(offlineRow, n => n && n.dataset && n.dataset.connectState === 'offline')[0]?.textContent || '', /^Offline · last seen /);
 	assert.equal(b2Find(offlineRow, n => n && n.dataset && n.dataset.drift === 'config-vs-applied')[0]?.textContent, 'New config waiting for the node',
 		'离线 + 配置未追平必须有「待应用」标记（#374 的信号不能只剩一句「离线」）');
-	assert.equal(b2Find(offlineRow, n => n && n.dataset && n.dataset.draining === 'true')[0]?.textContent, 'Draining',
+	assert.equal(b2Find(offlineRow, n => n && n.dataset && n.dataset.draining === 'true')[0]?.textContent, 'Draining (manual)',
 		'离线也能被置排空：排空事实必须单独可见，不能被连接态吞掉');
 
 	assert.match(b2Text(rowOf('anode-1')), /1 busy \/ 1 idle \/ 1 unknown/,
@@ -4934,13 +5012,16 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 		const row = Mock.state.nodes.find(n => n.name === 'never-drained');
 		const rvBefore = row.rv, seenBefore = row.facts.lastSeenAt;
 		assert.equal((await req('/v1/nodes/never-drained/drain', jsonInit('POST', {}))).status, 200, '排空不要求节点在线（api/resource.yaml · /nodes/{name}/drain）');
-		assert.notEqual(row.rv, rvBefore, 'drain 与真 store.UpdateNodeStatus 一样抬 rv');
-		assert.ok(row.facts.lastSeenAt && row.facts.lastSeenAt !== seenBefore,
-			'drain 与真 store 一样刷新 lastSeenAt（否则下面这条 never 断言在 mock 是空跑）');
+		assert.equal(row.rv, rvBefore, 'drain 不改对外 resourceVersion（真 API 的 rv 来自 node_configs，不随排空变）');
+		assert.equal(row.facts.lastSeenAt, seenBefore, 'drain 只写排空三列，不刷新 lastSeenAt（真 store.SetNodeDraining）');
 	});
 	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.connectState === 'never')[0]?.textContent, 'Never connected',
-		'排空刷了 last_seen_at 也不能把从未连接说成「离线 · 最后在线 刚刚」');
-	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true')[0]?.textContent, 'Draining', '排空事实不能被 never 吞掉');
+		'排空不会伪造连接事实：从未连接的节点仍然是从未连接');
+	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true')[0]?.textContent, 'Draining (manual)', '排空事实不能被 never 吞掉');
+	const audit = b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.drainingAudit === 'true')[0];
+	assert.ok(audit, '排空中必须显示操作人/时间（#868 期望 2）');
+	assert.equal(audit.dataset.drainedBy, 'demo', '操作人跟着 drain 走了服务端快照');
+	assert.match(audit.textContent, /^by demo · drained /, '操作人与时间是人话，不是原始 JSON');
 	const applyState = b2Find(detail.get('node-applied'), n => n && n.dataset && n.dataset.applyState)[0];
 	assert.equal(applyState?.dataset.applyState, 'never');
 	assert.equal(applyState?.textContent, 'This node has never connected.');
@@ -4955,12 +5036,13 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 	await safe.get('node-drain').onclick(); await safe.settle();
 	assert.ok(safe.calls.some(c => c.url === '/v1/nodes/never-click/drain' && c.opts && c.opts.method === 'POST'), '排空入口必须真的发 POST …/drain');
 	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.connectState === 'never').length, 1, '点过排空之后仍然是从未连接');
-	assert.ok(safe.Mock.state.nodes.find(n => n.name === 'never-click').facts.lastSeenAt,
-		'UI 排空也要刷新 lastSeenAt（与真 store 同步，否则这条 never 断言在 mock 是空跑）');
+	assert.equal(safe.Mock.state.nodes.find(n => n.name === 'never-click').facts.lastSeenAt, undefined,
+		'UI 排空也不得伪造 lastSeenAt（真 store.SetNodeDraining 不写它）');
 	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true').length, 1);
+	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.drainingAudit === 'true').length, 1, 'UI 排空之后也要显示操作人/时间');
 });
 
-test('#626 node lifecycle: drain/resume round-trip, human action results, offline disabled, typed delete', async () => {
+test('#626 node lifecycle: drain/resume round-trip, human action results, offline undrain, typed delete', async () => {
 	const dict = plain({
 		'nodes.v4.drain_done': '已排空 {name}：现在不再接新任务。',
 		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
@@ -4969,7 +5051,6 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
 		'nodes.v4.upgrade_latest': '已是最新',
 		'nodes.v4.upgrade_offline_hint': '{name} 离线，连上后才能升级。',
-		'nodes.v4.resume_offline_hint': '{name} 离线，连上后才能恢复接单。',
 		'nodes.v4.upgrading': '升级中…',
 	});
 	const stateOf = (page) => page.get('node-action-state');
@@ -5020,8 +5101,12 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 	assert.equal(offline.get('node-upgrade').disabled, true, '离线节点的升级入口必须禁用（不是点了才报英文错误）');
 	assert.equal(offline.get('node-upgrade').title, offlineName + ' 离线，连上后才能升级。');
 	assert.equal(offline.get('node-resume').hidden, false, '排空中的离线节点也要有「恢复接单」');
-	assert.equal(offline.get('node-resume').disabled, true);
-	assert.equal(offline.get('node-resume').title, offlineName + ' 离线，连上后才能恢复接单。');
+	assert.equal(offline.get('node-resume').disabled, false, '离线不挡解除排空（#868）：唯一入口不能按连接态禁用');
+	assert.equal(/连上后才能恢复接单/.test(offline.get('node-resume').title || ''), false, '不再有「离线不能恢复」的提示');
+	await offline.get('node-resume').onclick(); await offline.settle();
+	assert.equal(stateOf(offline).dataset.state, 'resume_done', '离线节点 undrain 只清 draining，服务端回 200');
+	assert.equal(offline.get('node-drain').hidden, false, '解除后回到「排空」入口');
+	assert.equal(offline.get('node-resume').hidden, true);
 	const del = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
 	const deleteItem = b2Find(del.get('node-more-host'), n => n && n.dataset && n.dataset.act === 'delete');
 	assert.equal(deleteItem.length, 1, '「⋯」菜单必须有删除入口');
@@ -5044,12 +5129,11 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 	assert.equal(list.Mock.state.nodes.some(n => n.name === 'anode-1'), false, '删除真的发到了服务端');
 });
 
-test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 两个 409、升级超时与「已是最新」出口、菜单只建一次', async () => {
+test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只认「没在排空」、升级超时与「已是最新」出口、菜单只建一次', async () => {
 	const dict = plain({
 		'nodes.v4.drain_done': '已排空 {name}：现在不再接新任务。',
 		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
 		'nodes.v4.resume_done': '已恢复接单：{name} 重新开始接新任务。',
-		'nodes.v4.resume_offline_hint': '{name} 离线，连上后才能恢复接单。',
 		'nodes.v4.not_draining': '这台节点已经不在排空中了。',
 		'nodes.v4.upgrade': '请求升级',
 		'nodes.v4.upgrade_latest': '已是最新',
@@ -5130,9 +5214,10 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 两�
 	});
 	dropped.Mock.state.nodes.find((row) => row.name === 'anode-1').connected = false;
 	await dropped.get('node-resume').onclick(); await dropped.settle();
-	assert.equal(stateOf(dropped).dataset.state, 'node_offline', '409 node_offline 走离线提示');
-	assert.equal(stateOf(dropped).textContent, 'anode-1 离线，连上后才能恢复接单。');
-	assert.equal(retryIn(stateOf(dropped)).length, 1, '离线失败也要给「重试」（节点可能刚好又连上）');
+	assert.equal(stateOf(dropped).dataset.state, 'resume_done', '离线不挡解除排空（#868）：undrain 只清 draining，不再回 409 node_offline');
+	assert.equal(stateOf(dropped).textContent, '已恢复接单：anode-1 重新开始接新任务。');
+	assert.equal(retryIn(stateOf(dropped)).length, 0, '成功路径不需要「重试」');
+	assert.equal(b2Find(dropped.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true').length, 0, '解除后排空徽章消失');
 
 	const latest = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
 	await latest.get('node-upgrade').onclick(); await latest.settle();
@@ -5823,7 +5908,6 @@ test('R1 A2d capability detail observed: taskId/24h 计数/emits(ok)/pruned/50 �
     '到服务端 50 条上限必须给出截断提示（新增词条 caps.observed.truncated）',
   );
 
-  // ⑤ {}
   const emptyRun = await b2Page('capability', '?namespace=default&name=sketch');
   const emptySec = observedSection(emptyRun);
   const emptyText = flat(emptySec);
@@ -7704,7 +7788,7 @@ const finalR1Fetch = window.fetch; window.fetch = (p,o) => p === '/v1/admin/fina
 });
 test('FINALR1 m1 registered UX22 rejects a no-op button despite the preexisting positive empty-list copy', async () => {
   const list = { innerText: 'Add on this device', textContent: 'Add on this device' };
-  const document = { getElementById: id => id === 'passkey-list' ? list : null, querySelectorAll: sel => sel === 'button' ? [list] : [] };
+  const document = { getElementById: id => id === 'passkey-list' ? list : null, querySelector: () => null, querySelectorAll: sel => sel === 'button' ? [list] : [] };
   const control = { filter() { return this; }, first() { return this; }, count: async () => 1, click: async () => {} };
   const d = { base: 'http://fixture', calls: async () => [], finish: async () => {}, page: {
     goto: async () => {}, waitForFunction: async () => {}, waitForTimeout: async () => {}, url: () => 'http://fixture/security.html', locator: () => control, on() {}, off() {},
@@ -8076,4 +8160,275 @@ test('R2 A1 capability editor: 只改 displayName 不走新版本、也不丢 co
 	assert.ok(created, '改 maxPerNode = 改内容，必须 POST 新版本');
 	assert.deepEqual(plain(JSON.parse(created.opts.body).spec.concurrency), { maxPerNode: 3, locks },
 		'新版本必须带着 locks（否则保存一次就撤销了互斥）');
+});
+
+// fake EventSource：followSupported 在页面求值期算出，必须在 inline script 之前装（#810 review）。
+function stubEventSource(run) {
+	const sources = [];
+	run.sandbox.EventSource = class {
+		constructor(url) {
+			this.url = String(url);
+			this.listeners = new Map();
+			this.closed = false;
+			sources.push(this);
+		}
+		readyState = 0; // CONNECTING：规范会在这种状态下自己重连
+		addEventListener(type, fn) {
+			if (!this.listeners.has(type)) this.listeners.set(type, []);
+			this.listeners.get(type).push(fn);
+		}
+		emit(type, payload) {
+			for (const fn of this.listeners.get(type) || []) fn({ type, data: JSON.stringify(payload) });
+		}
+		close() {
+			this.closed = true;
+		}
+	};
+	run.sources = sources;
+	return run;
+}
+
+test('#810 review: one-shot logs spell out the snapshot source and time (not "complete" as if live)', async () => {
+	const run = await b2Page('message', '?namespace=default&id=tsk_mock_4', (run) => {
+		run.sandbox.AnotifyI18n = {
+			'message.v4.logs_snapshot_at': 'snapshot written {at}',
+			'message.v4.attempt': 'attempt',
+			'message.v4.complete': 'complete',
+		};
+		const real = run.A.api;
+		run.A.api = async (url, opts) => {
+			if (/\/logs(\?|$)/.test(String(url))) {
+				return {
+					taskId: 'tsk_mock_4', attempt: 2, truncated: false,
+					lines: [{ sequence: 1, stream: 'stdout', text: 'last words', at: '2026-11-30T09:00:00Z' }],
+					snapshot: true, snapshotAt: '2026-11-30T09:05:00Z',
+				};
+			}
+			return real(url, opts);
+		};
+	});
+	const status = b2Text(run.get('logs-status'));
+	assert.match(status, /snapshot written/, 'snapshot source must be in the status line, got: ' + status);
+	assert.match(status, /2026/, 'the snapshot timestamp must be rendered, got: ' + status);
+	assert.match(b2Text(run.get('logs-output')), /last words/);
+});
+
+test('#810 review: the snapshot note survives the end frame, and a mid-stream failure keeps the lines', async () => {
+	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = {
+			'message.v4.logs_snapshot_at': 'snapshot written {at}',
+			'message.v4.logs_stream_done': 'stream done',
+			'message.v4.logs_offline': 'node is offline',
+			'message.v4.attempt': 'attempt',
+			'message.v4.complete': 'complete',
+			'message.v4.truncated': 'truncated',
+			'message.v4.logs_empty': 'no output',
+			'message.v4.logs': 'logs',
+			'message.v4.logs_live': 'following',
+		};
+	});
+	assert.ok(run.sources.length >= 1, 'an active task must auto-follow (a real EventSource was opened)');
+	const source = run.sources.at(-1);
+	source.emit('snapshot', {
+		taskId: 'tsk_mock_6', attempt: 2, snapshot: true, truncated: false,
+		snapshotAt: '2026-11-30T09:05:00Z', reason: 'node_offline',
+		lines: [{ sequence: 4, stream: 'stdout', text: 'survives', at: '2026-11-30T09:00:00Z' }],
+	});
+	let status = b2Text(run.get('logs-status'));
+	assert.match(status, /snapshot written/, 'snapshot source must be shown: ' + status);
+	source.emit('end', { taskId: 'tsk_mock_6', attempt: 2, phase: 'failed' });
+	status = b2Text(run.get('logs-status'));
+	assert.match(status, /snapshot written/, 'end must not overwrite the snapshot source: ' + status);
+	assert.match(status, /stream done/, 'end still says the stream finished: ' + status);
+	assert.match(b2Text(run.get('logs-output')), /survives/, 'snapshot lines stay on screen');
+
+	// 中途失败：状态行给原因，已到达的行不能被清掉（issue 要留的就是这几行）。
+	const failing = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = {
+			'message.v4.logs_offline': 'node is offline',
+			'message.v4.attempt': 'attempt',
+			'message.v4.complete': 'complete',
+			'message.v4.logs_live': 'following',
+			'message.v4.logs': 'logs',
+			'message.v4.logs_empty': 'no output',
+		};
+	});
+	const live = failing.sources.at(-1);
+	live.emit('logs', {
+		taskId: 'tsk_mock_6', attempt: 2, truncated: false,
+		lines: [{ sequence: 1, stream: 'stdout', text: 'kept line', at: '2026-11-30T09:00:00Z' }],
+	});
+	live.emit('error', { taskId: 'tsk_mock_6', attempt: 2, reason: 'node_offline', message: 'node went away' });
+	const out = b2Text(failing.get('logs-output'));
+	assert.match(out, /kept line/, 'a failed follow must keep the lines already received, got: ' + out);
+	assert.match(b2Text(failing.get('logs-status')), /node is offline/, 'the closed reason code must be shown as human text');
+	assert.doesNotMatch(b2Text(failing.get('logs-status')), /node_offline/, 'the raw machine code is not the user-facing text');
+});
+
+function fakeClock(run) {
+	const pending = new Map();
+	let seq = 0;
+	run.sandbox.setTimeout = (fn, ms) => {
+		seq += 1;
+		pending.set(seq, { fn, ms });
+		return seq;
+	};
+	run.sandbox.clearTimeout = (id) => {
+		pending.delete(id);
+	};
+	return {
+		scheduled: () => [...pending.values()].map((timer) => timer.ms),
+		next() {
+			const entry = [...pending.entries()][0];
+			if (!entry) return false;
+			pending.delete(entry[0]);
+			entry[1].fn();
+			return true;
+		},
+	};
+}
+
+test('#810 review: "previous attempt" disables live follow instead of following the current attempt', async () => {
+	// 活跃任务（tsk_mock_6）：默认真开一条流，切换后它必须被关掉。用终态任务时该断言恒真。
+	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+		stubEventSource(run);
+	});
+	const follow = run.get('logs-follow');
+	assert.ok(follow, 'the follow button exists when EventSource is available');
+	assert.equal(follow.disabled, false, 'current attempt can be followed');
+	assert.ok(run.sources.filter(s => !s.closed).length >= 1, 'an active task auto-follows before the switch');
+	run.get('logs-previous').value = 'true';
+	await run.get('logs-previous').fire('change');
+	await run.settle();
+	assert.equal(follow.disabled, true, 'previous attempt cannot be followed (its attempt key lives on the node side)');
+	assert.match(String(follow.getAttribute('title')), /message\.v4\.logs_follow_previous|上一次/, 'the button explains why');
+	assert.equal(run.sources.filter(s => !s.closed).length, 0, 'no stream stays open while "previous" is selected');
+});
+
+test('#810 review: message facts auto-refresh while visible and never rebuild the log panel', async () => {
+	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+		stubEventSource(run);
+	});
+	const clock = fakeClock(run);
+	run.sandbox.document.visibilityState = 'visible';
+	await run.fireDoc('visibilitychange');
+	assert.deepEqual(clock.scheduled(), [5000], 'visible + running → exactly one refresh timer');
+
+	run.sources.at(-1).emit('logs', {
+		taskId: 'tsk_mock_6', attempt: 1, truncated: false,
+		lines: [{ sequence: 1, stream: 'stdout', text: 'kept line', at: '2026-11-30T09:00:00Z' }],
+	});
+	run.Mock.state.tasks.find((task) => task.name === 'tsk_mock_6').phase = 'succeeded';
+	clock.next();
+	await run.settle();
+
+	assert.equal(run.get('task-phase').getAttribute('data-phase'), 'succeeded', '相位徽章必须自己走到终态');
+	assert.match(b2Text(run.get('logs-output')), /kept line/, '重画任务事实不许清掉日志面板');
+	assert.deepEqual(clock.scheduled(), [], '终态之后不再排定时器');
+
+	run.Mock.state.tasks.find((task) => task.name === 'tsk_mock_6').phase = 'running';
+	run.sandbox.document.visibilityState = 'hidden';
+	await run.fireDoc('visibilitychange');
+	assert.deepEqual(clock.scheduled(), [], '不可见时不排定时器');
+});
+
+test('#810 review: a hidden tab pauses the log stream and resumes it from the last sequence', async () => {
+	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+		stubEventSource(run);
+	});
+	fakeClock(run);
+	const first = run.sources.at(-1);
+	assert.ok(first && !first.closed, 'active task auto-follows');
+	first.emit('logs', {
+		taskId: 'tsk_mock_6', attempt: 1, truncated: false,
+		lines: [{ sequence: 7, stream: 'stdout', text: 'before hide', at: '2026-11-30T09:00:00Z' }],
+	});
+
+	run.sandbox.document.visibilityState = 'hidden';
+	await run.fireDoc('visibilitychange');
+	assert.equal(first.closed, true, '切后台必须掐掉流（否则还在每秒向节点要一次日志）');
+
+	run.sandbox.document.visibilityState = 'visible';
+	await run.fireDoc('visibilitychange');
+	assert.equal(run.sources.length, 2, '切回可见要续上跟随');
+	assert.match(run.sources[1].url, /afterSequence=7/, '续传点：重连不重放已到的行');
+	assert.match(b2Text(run.get('logs-output')), /before hide/, '已到达的行留在页面上');
+});
+
+test('#810 review: end with reason=attempt_replaced says a newer attempt took over', async () => {
+	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = { 'message.v4.logs_stream_replaced': 'replaced by a newer attempt' };
+	});
+	run.sources.at(-1).emit('end', { taskId: 'tsk_mock_6', attempt: 1, phase: 'running', reason: 'attempt_replaced' });
+	assert.match(b2Text(run.get('logs-status')), /replaced by a newer attempt/,
+		'被新执行取代必须说清是「取代」，不是「已结束」');
+});
+
+test('#810 review: an HTTP refusal (EventSource CLOSED) stops following instead of waiting forever', async () => {
+	// HTTP 非 200 是 fail-the-connection（不重连）：页面必须在 CLOSED 的 error 上收尾（#810 review 4）。
+	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = {
+			'message.v4.logs_stream_refused': 'server refused the stream',
+			'message.v4.logs_live': 'following',
+			'message.v4.logs_follow': 'follow live',
+			'message.v4.logs_follow_stop': 'stop following',
+			'message.v4.attempt': 'attempt',
+			'message.v4.complete': 'complete',
+			'message.v4.logs_empty': 'no output',
+			'message.v4.logs': 'logs',
+		};
+	});
+	const source = run.sources.at(-1);
+	assert.ok(source && !source.closed, 'an active task auto-follows first');
+	source.emit('logs', {
+		taskId: 'tsk_mock_6', attempt: 1, truncated: false,
+		lines: [{ sequence: 1, stream: 'stdout', text: 'kept before refusal', at: '2026-11-30T09:00:00Z' }],
+	});
+	source.readyState = 2; // CLOSED：非 200 时浏览器就是这样给的
+	source.emit('error');
+	const status = b2Text(run.get('logs-status'));
+	assert.match(status, /server refused the stream/, 'the refusal reason must be shown, got: ' + status);
+	assert.doesNotMatch(status, /following/, 'a refused stream must not claim to be following, got: ' + status);
+	assert.equal(source.closed, true, 'a CLOSED stream must be torn down');
+	assert.match(b2Text(run.get('logs-output')), /kept before refusal/, 'lines already received stay on screen');
+
+	// CONNECTING 是规范要求自动重连的抖动：这时不能收尾（否则一次网络抖动就杀了跟随）。
+	const flaky = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = {
+			'message.v4.logs_live': 'following',
+			'message.v4.attempt': 'attempt',
+			'message.v4.complete': 'complete',
+			'message.v4.logs_empty': 'no output',
+			'message.v4.logs': 'logs',
+		};
+	});
+	const retrying = flaky.sources.at(-1);
+	retrying.readyState = 0;
+	retrying.emit('error');
+	assert.equal(retrying.closed, false, 'CONNECTING must keep the EventSource open (the browser reconnects)');
+	retrying.emit('logs', {
+		taskId: 'tsk_mock_6', attempt: 1, truncated: false,
+		lines: [{ sequence: 2, stream: 'stdout', text: 'still following', at: '2026-11-30T09:00:01Z' }],
+	});
+	assert.match(b2Text(flaky.get('logs-output')), /still following/, 'the follow keeps receiving lines');
+	assert.match(b2Text(flaky.get('logs-status')), /following/, 'a reconnecting transport is still a live follow');
+});
+
+test('#810 review: trace auto-refresh label disappears once every task is terminal', async () => {
+	const run = traceStartup();
+	run.sandbox.document.visibilityState = 'visible';
+	run.loadGraphs();
+	await run.fireDomReady();
+	await run.settle();
+	const label = run.get('trace-auto');
+	assert.equal(label.hidden, false, 'an active task keeps the label visible');
+	for (const task of run.Mock.state.tasks) task.phase = 'succeeded';
+	await run.get('trace-refresh').fire('click');
+	await run.settle();
+	assert.equal(label.hidden, true, 'all-terminal: the timer AND the label must stop (no stale "auto-refreshing")');
 });

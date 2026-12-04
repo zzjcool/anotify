@@ -221,8 +221,6 @@ func ValidatePayload(raw json.RawMessage, payload map[string]any) *Prune {
 	return nil
 }
 
-// marshalObject 把 map 序列成 JSON 对象（确定性：encoding/json 对 map 键排序）。
-//
 // 空 map 输出 `{}`；序列化失败返回错误，不吞成 `{}`（#805）。
 func marshalObject(m map[string]any) (json.RawMessage, error) {
 	if m == nil {

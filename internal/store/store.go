@@ -90,7 +90,6 @@ func openWithOptions(path string, modify func(*migrationSet), maxConns int) (*DB
 		maxConns = 1
 	}
 
-	// modernc.org/sqlite 驱动名 "sqlite"
 	dsn := path
 	if path != ":memory:" {
 		dsn = "file:" + path

@@ -33,7 +33,6 @@ func TestCliAuthSession_RoundTrip(t *testing.T) {
 	}
 	assertCliAuthSession(t, got, s)
 
-	// Get by code
 	gotByCode, err := db.GetCliAuthSessionByCode("ABCD1234")
 	if err != nil {
 		t.Fatalf("get by code: %v", err)

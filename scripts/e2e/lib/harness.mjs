@@ -913,6 +913,7 @@ export async function startServer({
 export function seed(dbPath, username = "e2e", opts = {}) {
 	const args = ["-db", dbPath, "-username", username];
 	if (opts.admin) args.push("-admin");
+	if (opts.password) args.push("-password", opts.password);
 	const out = execFileSync(DEVSEED_BIN, args, { encoding: "utf8" });
 	const get = (k) => (out.match(new RegExp(`^${k}=(.*)$`, "m")) || [])[1];
 	const session = get("SESSION");
@@ -924,6 +925,7 @@ export function seed(dbPath, username = "e2e", opts = {}) {
 		uid: get("UID"),
 		sendKey: get("SEND_KEY"),
 		session,
+		password: get("PASSWORD") || opts.password || "",
 	};
 }
 

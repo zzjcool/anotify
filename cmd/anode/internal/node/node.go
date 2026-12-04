@@ -195,7 +195,7 @@ func (n *Node) Hello() protocol.HelloFrame {
 		AgentCommit:      n.commit,
 		Facts:            n.facts,
 		Capabilities:     n.capabilitiesLocked(),
-		ProtocolFeatures: []string{protocol.FeatureLeaseReject},
+		ProtocolFeatures: []string{protocol.FeatureLeaseReject, protocol.FeatureResumePreCheck},
 	}
 	n.mu.Unlock()
 	// 槽位账本可能反查机器级生效值（runner → Applied → MachineState）：必须在

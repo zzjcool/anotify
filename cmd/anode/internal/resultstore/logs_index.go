@@ -91,25 +91,19 @@ const (
 // 不能返回空成功。
 var ErrLogUnreadable = errors.New("resultstore: 日志记录索引不可读")
 
-// errIndexPartialLine 是「尾部有半条记录」的内部信号（不是损坏：正在追加，
-// 或崩溃在一条记录中间）。它只允许把已完整前缀作为 truncated 结果返回。
+// errIndexPartialLine 是「尾部有半条记录」的内部信号（正在追加或崩在记录中间）：
+// 只允许把已完整前缀作为 truncated 返回，不当损坏。
 var errIndexPartialLine = errors.New("resultstore: 索引尾部记录未写完")
 
-// errIndexLineTooLong 是「一行超出上限」的损坏/不支持信号。
 var errIndexLineTooLong = errors.New("resultstore: 索引行超过读取上限")
 
-// logIndexHeader 是索引首行。未知 format/version 一律不可读。
 type logIndexHeader struct {
 	Format  string `json:"format"`
 	Version int    `json:"version"`
 }
 
-// logIndexCompletion 是 index.done 的完成事实（R9-A）。
-//
-// Records 与 LastSequence 必须同时与实际内容一致：记录序号从 1 连续递增，所以
-// 两者在健康档案里相等，读侧显式核对两者（不拿 attempt.finishedAt 代替）。
-// Size 是索引文件在完成时刻的字节数（header+全部记录行），用来证明「完成事实之后
-// 没有多出/缺少任何字节」。
+// logIndexCompletion 是 index.done 的完成事实（R9-A）：Records/LastSequence/Size
+// 必须与实际内容逐项一致（序号从 1 连续递增，所以前两者在健康档案里相等）。
 type logIndexCompletion struct {
 	Format       string `json:"format"`
 	Version      int    `json:"version"`
@@ -118,15 +112,13 @@ type logIndexCompletion struct {
 	Size         int64  `json:"size"`
 }
 
-// logIndexFile 是索引写入用到的最小文件操作（真实实现是 *os.File；测试注入小 I/O
-// 故障，不新增公开 protocol/构造参数）。
+// logIndexFile 是最小文件操作：测试靠它注入小 I/O 故障。
 type logIndexFile interface {
 	Write(p []byte) (int, error)
 	Sync() error
 	Close() error
 }
 
-// logIndexFS 是索引/标记/完成事实用到的最小文件系统操作。
 type logIndexFS interface {
 	OpenIndex(name string) (logIndexFile, error)
 	WriteFile(name string, data []byte, perm os.FileMode) error
@@ -134,7 +126,6 @@ type logIndexFS interface {
 	Remove(name string) error
 }
 
-// osLogIndexFS 是 logIndexFS 的真实实现。
 type osLogIndexFS struct{}
 
 func (osLogIndexFS) OpenIndex(name string) (logIndexFile, error) {
@@ -499,6 +490,8 @@ type LogQuery struct {
 	Now          time.Time
 	// TailLines 是条数上限（0 = 不限，上限 protocol.LogsTailLinesMax）。
 	TailLines int
+	// AfterSequence 是增量续读点（0 = 从头）：只回 sequence 大于它的记录（#810 review）。
+	AfterSequence int
 }
 
 // LogArchive 是一次档案读取的真实结果（raw 尾部窗口 + 结构化记录）。
@@ -590,7 +583,6 @@ func (s *Store) attemptDir(taskID string, attempt int) (dir string, got int, fou
 }
 
 // readLogIndex 读取结构化索引（R2/R9-A）。
-//
 // 完整性判定：
 //   - index.error 存在 = 写侧锁存过故障 → logs_unreadable；
 //   - 同进程活跃 writer：先取健康/提交字节的原子快照。锁存错误 → unreadable；
@@ -647,28 +639,58 @@ func (s *Store) readLogIndex(dir string, q LogQuery) ([]protocol.LogLine, bool, 
 	}
 	defer f.Close()
 
+	// 增量续读（#810 review）：指纹对不上（索引被 O_TRUNC 重写 / offset 超过长度）就退回完整扫描。
+	start, resumable := logIndexCursor{}, false
+	if q.AfterSequence > 0 {
+		if cur, ok := s.cursorFor(path, q.AfterSequence, f); ok {
+			if _, seekErr := f.Seek(cur.offset, io.SeekStart); seekErr == nil {
+				start, resumable = cur, true
+			}
+		}
+	}
+
 	var src io.Reader = f
 	if committed >= 0 {
-		src = io.LimitReader(f, committed)
+		// committed 是绝对字节数：续读时窗口相应缩短，早于续读点则从头读。
+		if resumable && committed >= start.offset {
+			src = io.LimitReader(f, committed-start.offset)
+		} else {
+			if resumable {
+				if _, seekErr := f.Seek(0, io.SeekStart); seekErr != nil {
+					return nil, false, false, fmt.Errorf("%w: 回退到索引起点: %v", ErrLogUnreadable, seekErr)
+				}
+				resumable = false
+			}
+			src = io.LimitReader(f, committed)
+		}
 	}
 	br := bufio.NewReaderSize(src, logIndexMaxLineBytes)
-	headerLine, err := readIndexLine(br)
-	if err != nil {
-		return nil, false, false, fmt.Errorf("%w: 索引头不完整或超长: %v", ErrLogUnreadable, err)
-	}
-	var header logIndexHeader
-	if err := decodeIndexJSON(headerLine, &header); err != nil {
-		return nil, false, false, fmt.Errorf("%w: 索引头不是合法 JSON: %v", ErrLogUnreadable, err)
-	}
-	if header.Format != LogIndexFormat {
-		return nil, false, false, fmt.Errorf("%w: 未知索引格式 %q", ErrLogUnreadable, header.Format)
-	}
-	if header.Version != LogIndexVersion {
-		return nil, false, false, fmt.Errorf("%w: 不支持的索引版本 %d（支持 %d）",
-			ErrLogUnreadable, header.Version, LogIndexVersion)
-	}
 	// offset 是已消费的完整行字节数（含每行结尾 LF），用于核对完成事实的 size。
-	offset := int64(len(headerLine) + 1)
+	// 续读时 offset/prev 都从续读点接上，完整性核对口径不变。
+	var (
+		offset int64
+		prev   int
+	)
+	if resumable {
+		offset, prev = start.offset, start.sequence
+	} else {
+		headerLine, herr := readIndexLine(br)
+		if herr != nil {
+			return nil, false, false, fmt.Errorf("%w: 索引头不完整或超长: %v", ErrLogUnreadable, herr)
+		}
+		var header logIndexHeader
+		if err := decodeIndexJSON(headerLine, &header); err != nil {
+			return nil, false, false, fmt.Errorf("%w: 索引头不是合法 JSON: %v", ErrLogUnreadable, err)
+		}
+		if header.Format != LogIndexFormat {
+			return nil, false, false, fmt.Errorf("%w: 未知索引格式 %q", ErrLogUnreadable, header.Format)
+		}
+		if header.Version != LogIndexVersion {
+			return nil, false, false, fmt.Errorf("%w: 不支持的索引版本 %d（支持 %d）",
+				ErrLogUnreadable, header.Version, LogIndexVersion)
+		}
+		offset = int64(len(headerLine) + 1)
+	}
 
 	var cutoff time.Time
 	if q.SinceSeconds > 0 {
@@ -689,7 +711,6 @@ func (s *Store) readLogIndex(dir string, q LogQuery) ([]protocol.LogLine, bool, 
 	}
 
 	var (
-		prev      int
 		kept      []protocol.LogLine
 		keptBytes int
 		omitted   bool
@@ -730,6 +751,9 @@ func (s *Store) readLogIndex(dir string, q LogQuery) ([]protocol.LogLine, bool, 
 			return nil, false, false, fmt.Errorf("%w: 记录 %d 的 at=%q 不是 RFC3339Nano: %v",
 				ErrLogUnreadable, rec.Sequence, rec.At, err)
 		}
+		if rec.Sequence <= q.AfterSequence {
+			continue // 已发过的记录：仍逐条校验（完整性判据依赖序号连续性），只是不进回包
+		}
 		if !cutoff.IsZero() && at.Before(cutoff) {
 			continue
 		}
@@ -750,7 +774,7 @@ func (s *Store) readLogIndex(dir string, q LogQuery) ([]protocol.LogLine, bool, 
 
 	if committed >= 0 {
 		// 活跃快照：committed 必须是完整行边界；快照之后追加的字节不算记录，
-		// 只通过 truncated 表达「还有内容没进这次快照」。
+		// 只通过 truncated 表达。
 		if offset != committed {
 			return nil, false, false, fmt.Errorf("%w: 活跃索引长度与已提交字节不一致（读 %d / 提交 %d）",
 				ErrLogUnreadable, offset, committed)
@@ -787,6 +811,11 @@ func (s *Store) readLogIndex(dir string, q LogQuery) ([]protocol.LogLine, bool, 
 		}
 	}
 
+	if prev > 0 {
+		if tail, derr := logIndexTailDigest(f, offset); derr == nil {
+			s.rememberCursor(path, prev, offset, tail)
+		}
+	}
 	if kept == nil {
 		kept = []protocol.LogLine{}
 	}

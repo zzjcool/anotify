@@ -2031,6 +2031,13 @@ paths:
       tags: [nodes]
       security: [{session: []}]
       summary: "排空节点（不再派新任务；已在跑的不动）"
+      description: |
+        置 `status.draining=true`（落库事实，见 `nodes.draining`）。排空是**渐进退役**：已在跑的
+        任务继续到租约自然结束，不主动取消；新的 assign / grant / 部署候选都不再选它。
+
+        排空与连接态正交（#868）：节点断线重连只会把 `status.online` 写回 true，
+        `draining` 保持到显式 undrain。重复 drain 幂等：已是排空中仍回 `200`，
+        且不改 `status.drainedAt` / `status.drainedBy`。
       responses:
         '200':
           description: "排空后的 Node"
@@ -2051,11 +2058,10 @@ paths:
       security: [{session: []}]
       summary: "解除排空（立即恢复接单，不用重启/断连）"
       description: |
-        把节点从 `draining` 原子切回 `online`（#811）。派发候选只看库里的节点状态，所以切回后
-        下一轮派发即恢复接单；节点侧不需要复位任何本地标志（`draining` 不是节点自报事实）。
+        只清 `status.draining`（#868），**不动连接态**：离线节点也能解除，重连的 hello 会自己
+        把 `status.online` 写回 true；所以解除后只要节点在线，下一轮派发即恢复接单。
 
-        只有 `draining` 可解：不在排空中的节点回 `409 node_not_draining`（不静默 no-op）；
-        节点没有活会话回 `409 node_offline`（没有可恢复的接单方，等它重连的 hello 自己回 online）。
+        只有 `draining` 可解：不在排空中的节点回 `409 node_not_draining`（不静默 no-op）。
       responses:
         '200':
           description: "解除排空后的 Node（`status.draining` 已是 false）"
@@ -2306,6 +2312,10 @@ paths:
         不是替换）——「webhook 派生的参数只能从原任务看」意味着调用方没法从零填，但改其中几个
         字段是续跑最常见的操作（典型：`round`）。不传 / `{}` / `null` 时行为与不带 body 完全一致。
 
+        新任务还会带 `task.dispatch.resume=true`：若目标能力声明了 `lifecycle.resume.preCheck`，
+        节点先跑前置条件，任一条非零 → 新任务以 `resume_precheck_failed` 失败（入口脚本不执行，
+        原任务不受影响）。所以对一条**已成功**的任务重跑，也可能先被前置条件拦下。
+
         **复制（或覆盖后）的输入要过目标版本的参数契约**：归一（补齐 `spec.params` 里带 `default`
         的字段、丢掉契约外的字段）后落进新任务；不合契约（缺必填、类型不符、schema 不可用）→
         `400`，`reason` 用封闭码 `param_missing` / `param_type` / `param_schema`，
@@ -2351,6 +2361,14 @@ paths:
         attempt 的档案；`503 node_offline` 节点离线；`504 timeout` 节点超时未回；
         `502` 其它节点侧错误（透传节点错误码）。唯一的空成功是 `previous=true` 且
         确实没有上一次 attempt → `200` + `attempt:0` + `lines:[]`。
+
+        终态任务真读到日志时，中枢会把这次读到的尾段落成快照（节点档案消失后由
+        `snapshot:true` 兜底）；`previous=true` 与显式历史 `attempt` 同理——它们指定的执行
+        已经结束，快照按那次执行的键（`task_attempts`）落库与读取，所以节点掉线 / 档案
+        过期时这两个入口也与当前 attempt 同一口径（`200` + `snapshot:true`）。
+        **窗口读不进快照为主**：带 `tailLines` / `sinceSeconds`
+        的读只回一段窗口，落快照时 `truncated=true`，且更窄的快照不会覆盖已存下的更完整那份
+        （「节点掉线后还能看到最后 32 KiB」不能退化成几行）。
       parameters:
         - name: previous
           in: query
@@ -2392,6 +2410,77 @@ paths:
         '502': {$ref: '#/components/responses/Status502'}
         '503': {$ref: '#/components/responses/Status503'}
         '504': {$ref: '#/components/responses/Status504'}
+
+  /v1/namespaces/{namespace}/tasks/{taskId}/logs/stream:
+    parameters:
+      - $ref: '#/components/parameters/NamespacePath'
+      - $ref: '#/components/parameters/TaskIDPath'
+    get:
+      operationId: streamTaskLogs
+      tags: [tasks]
+      security: [{session: []}]
+      summary: "实时跟随某次执行的日志（Server-Sent Events）"
+      description: |
+        一跳 5~45 分钟的任务不该逼用户反复点刷新，所以这条端点把日志**按到达顺序**
+        推给浏览器：`text/event-stream`，每帧一个事件（`event:` + `data:` 单行 JSON）。
+
+        事件名是闭集：
+
+        - `logs`：`afterSequence` 之后的增量行（首帧按 `tailLines` 回看一段上下文）。
+        - `snapshot`：节点取不到档案（离线 / 过期）但中枢有尾段快照时，先推快照再 `end`；
+          `snapshot:true` 明示这些行**不是**实时从节点读到的。
+        - `end`：没有更多行可推，连接随即关闭：任务已进入终态，或**连接建立之后**跟随的
+          那次执行被新 attempt 取代（`reason: attempt_replaced`，`phase` 是收尾时任务所在
+          的相位，此时可能是活跃相位）。被取代是可判定的：中枢比对任务事实的 `attempt`，
+          不靠节点回包（节点按显式 `attempt` 定位，永远回同一次执行）。连接之前就已被
+          取代的 attempt 是**完整的历史档案**（显式 `attempt` 指定它）：中枢把档案推完再
+          正常 `end`（不带 `reason`，`phase` 是**那次执行自己的**相位）——「回头查看
+          失败现场」正是这个用法。
+        - `error`：取不到日志（`reason` 用与 `GET …/logs` 相同的封闭码），连接随即关闭。
+
+        增量是**协议级**的：首帧之后中枢只按 `afterSequence`（= 已推过的最后序号）向节点要
+        新记录，节点的 `logs_request` 也据此跳过已读记录，不再每秒重拉整段档案。这份省下来
+        的开销是**每条流一份**：同一任务最多 4 条并发流、整个中枢最多 64 条，超限回 429
+        （`Retry-After`）。多个观看者不会合并成一条上游请求——想要更省就复用同一条流。
+
+        注释帧 `: ping` 是空闲心跳，客户端应按 SSE 规范忽略。响应不走 gzip、不做小包
+        缓冲：逐段推送一旦被攒批，实时性就没有了。
+      parameters:
+        - name: attempt
+          in: query
+          required: false
+          description: "跟随**指定 attempt**（`0` = 当前 attempt）。"
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: afterSequence
+          in: query
+          required: false
+          description: |
+            只推**序号大于**它的行（断线重连的续传点）。`0` = 从头（受 `tailLines` 约束）。
+            序号在一次执行内从 1 连续递增，所以客户端能确定地看出缺口。
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: tailLines
+          in: query
+          required: false
+          description: "首帧回看多少行（0..5000）；之后的帧只推增量。"
+          schema: {type: integer, minimum: 0, maximum: 5000, default: 200}
+      responses:
+        '200':
+          description: |
+            SSE 流。连接在 `end` / `error` 事件后关闭，或由客户端断开；
+            单次订阅的硬上限是 30 分钟。
+          headers:
+            Cache-Control:
+              description: "恒为 `no-store`（实时事实，缓存一帧就会说谎）"
+              schema: {type: string}
+          content:
+            text/event-stream:
+              schema: {$ref: '#/components/schemas/TaskLogStreamEvent'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '429': {$ref: '#/components/responses/Status429'}
+        '500': {$ref: '#/components/responses/Status500'}
+        '502': {$ref: '#/components/responses/Status502'}
 
   /v1/namespaces/{namespace}/tasks/{taskId}/emissions:
     parameters:
@@ -2849,6 +2938,82 @@ components:
             （等外部依赖、等人工），默认开启仍会误杀。
         onFailure:
           $ref: '#/components/schemas/CapabilityFailureFallback'
+        resume:
+          $ref: '#/components/schemas/CapabilityResume'
+    CapabilityResume:
+      type: object
+      required: [when, mode]
+      additionalProperties: false
+      description: |
+        能力自描述的恢复策略（#862）：外部故障（模型 API 5xx、网络抖动、节点断线）后
+        **哪些失败码允许平台自动续跑、怎么续、续跑前要满足什么**。
+
+        为什么写在能力里：重跑是否安全取决于能力的副作用（开 PR / 发评论 / 推分支），
+        只有作者知道 —— review 可以从头审，implement 重跑会再开一个 PR。
+
+        省略 `resume` 的能力行为与没有这个字段之前**完全一致**：失败就是终态失败，
+        由 `onFailure` 兜底或停在中断状态等人。
+      properties:
+        when:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: |
+            允许自动续跑的失败码（闭集见 `internal/protocol/enums.go` 的 `taskFailureReasons`）。
+            不在这里的失败（如 `timeout`）照旧走 `onFailure`。`resume_precheck_failed`
+            不允许写进来（否则就是绕过自己声明的检查）。
+        mode:
+          type: string
+          enum: [rerun, resume-from-artifact]
+          description: |
+            续跑方式。本版只实现 `rerun`：用原参数、原版本建一条新任务，`spec.rerunOf`
+            指向失败的原任务，等价于人点一次「重跑」。`resume-from-artifact`（从上次的
+            artifacts 续）是 #862 预留的名字，写入期**明确拒绝**（不会静默按 rerun 跑）。
+        maxRounds:
+          type: integer
+          minimum: 0
+          maximum: 10
+          description: |
+            自动续跑轮数（省略 = 1，0 = 声明了但当前关掉）。每续一轮落一条
+            `reason=auto_resumed` 的观察行；轮数到顶后按 `onFailure` 的作用域走兜底
+            （失败码不在 `onFailure.reasons` 里就不走，链停在 failed）。示例 `issue-fix`
+            的 `record` 就靠这条路径记 `interrupted`。轮数按**续跑谱系**算：同一 trace 里
+            每条失败链（沿 `spec.rerunOf` 追到的根任务）各有自己的一份额度，第二圈 review
+            不吃第一圈的预算；人工重跑会开新 trace，同样不占这份预算。
+        preCheck:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/CapabilityResumePreCheck'
+          description: |
+            续跑前置条件：任一条非零就当作「不该续」——续跑那一轮在 exec **之前**被拦下
+            （入口脚本从未执行、不留副作用），整次 attempt 以 `resume_precheck_failed` 失败。
+            要让它真的走到 `onFailure`，能力还需把 `resume_precheck_failed` 写进
+            `onFailure.reasons`（示例 `issue-fix/review` 就这么做）；前置条件名随失败消息
+            注入兜底参数 `resume_blocked`，供收尾能力写进 findings。
+
+            人工重跑（`POST …/tasks/{id}/rerun`）同样带 `task.dispatch.resume=true`，
+            所以同样先跑这里——一条已成功的任务重跑也可能以 `resume_precheck_failed` 结束。
+    CapabilityResumePreCheck:
+      type: object
+      required: [name, run]
+      additionalProperties: false
+      description: |
+        一条续跑前置条件：shell 单行命令，与 `run.entrypoint` **同一沙箱、同一 `requires`**
+        （由节点在执行前跑，中枢从不执行它 —— 否则就是把执行面搬到平台进程里）。
+        非零 = 不续；stdout/stderr 截断后进入失败消息，供 record 写 findings。
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: "findings 里显示的名字（同一能力内唯一）"
+        run:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: "shell 单行命令（`$(…)` 命令替换照常可用；多行请拆成多条或用 && 串联）"
     CapabilityFailureFallback:
       type: object
       required: [to]
@@ -3158,7 +3323,8 @@ components:
             决策通道观察码（`no_decision` / `router_failed` / `task_failed` /
             `outcome_dropped` / `outcome_not_declared` / `outcome_error`），以及被拒绝的 emit
             （`target_not_declared`）。`outcome_error` 是结局派发本身失败（#802）：链断在这里，
-            不是「全部成功」。
+            不是「全部成功」。`auto_resumed` 也在观察码闭集里，但它代表平台**真的建了续跑任务**
+            （#862），不是剪枝，所以不进本字段 / 事件信封的 `pruned[]` / `prunedCount`。
 
             这里比事件信封的 `EventPruneFact` **更宽**：失败事实行（`downstream_missing` /
             `task_failed`）的 `payload.taskId` 就是那个失败任务，所以按任务归属会落在它的
@@ -3268,7 +3434,7 @@ components:
           description: "省略 / 0 = 最新（live）版本；显式版本不存在 → 404；负数 → 400"
         nodes:
           type: array
-          description: "目标节点名；省略 = 全部已授权且在线节点"
+          description: "目标节点名；省略 = 全部已授权、在线且未排空的节点"
           items: {type: string}
     CapabilityDeployOutcome:
       type: object
@@ -3321,7 +3487,7 @@ components:
           description: |
             试跑诊断用的**候选节点白名单**（节点名或 id）：给出时回执的 `warnings` 只按这些节点
             判「有没有机器能跑」；解析不到 → 404。
-            注意：v4 的派发在 `lease.grant` 时按「在线 + 授权 + 已 applied + 持有所需 digest」选点，
+            注意：v4 的派发在 `lease.grant` 时按「在线且未排空 + 授权 + 已 applied + 持有所需 digest」选点，
             任务行**不钉节点**，所以本字段不改变最终派发到哪台机器。
           items: {type: string}
     CapabilityTestWarning:
@@ -4777,7 +4943,14 @@ components:
           description: "这一刻有没有一条**已认证**的节点 WebSocket 会话（派生事实，不落库；不是用 lastSeenAt 猜的）。控制台靠它区分在线/离线"
         draining:
           type: boolean
-          description: "是否被置为排空中（`POST /v1/nodes/{name}/drain`）：跑完手上的任务后不再接新任务（派生自 nodes.status=draining）"
+          description: "人工置的排空意图（落库 `nodes.draining`，`POST /v1/nodes/{name}/drain` 置、undrain 清）。与 online 正交：重连/离线都不会清掉它（#868）"
+        drainedAt:
+          type: string
+          format: date-time
+          description: "置排空的时刻（人工置）；只在 `draining=true` 时出现；迁移前置排空的行为空（旧库没有记录）"
+        drainedBy:
+          type: string
+          description: "置排空的操作人用户名快照（drain 端点的会话用户；空 = 解析不到或迁移前）；只在 `draining=true` 时出现"
         hostIP: {type: string}
         hostname: {type: string}
         os: {type: string}
@@ -5357,6 +5530,60 @@ components:
           type: array
           items: {$ref: '#/components/schemas/TaskLogLine'}
         truncated: {type: boolean}
+        snapshot:
+          type: boolean
+          description: |
+            `true` = 这些行来自中枢的尾段快照，**不是**这次实时从节点读到的
+            （节点离线或本地档案已过期）。缺省即实时读取。
+        snapshotAt:
+          type: string
+          format: date-time
+          description: |
+            快照**内容的最后更新时刻**（只在 `snapshot:true` 时出现）。同一次执行的终态
+            读取会反复覆盖写同一份快照，内容没变就不推进这个时间——它回答的是「这些行
+            有多旧」，不是「最后一次有人打开页面」
+    TaskLogStreamEvent:
+      type: object
+      description: |
+        `GET …/tasks/{taskId}/logs/stream` 的一帧（`data:` 里的单行 JSON）。
+        事件名决定哪些字段有意义：`logs`/`snapshot` 带 `lines`，`end` 带 `phase`，
+        `error` 带 `reason` + `message`。
+      required: [taskId, attempt]
+      properties:
+        taskId: {type: string}
+        attempt:
+          type: integer
+          description: "这些行属于哪次执行（`0` = 还没有执行事实）"
+        lines:
+          type: array
+          items: {$ref: '#/components/schemas/TaskLogLine'}
+        truncated: {type: boolean}
+        snapshot:
+          type: boolean
+          description: "`true` = 这一帧来自中枢尾段快照，不是实时读取"
+        snapshotAt:
+          type: string
+          format: date-time
+          description: "快照内容的最后更新时刻（只在 `snapshot:true` 时出现，语义同 `TaskLogs.snapshotAt`）"
+        phase:
+          type: string
+          description: |
+            `end` 事件的相位。跟随的是**历史 attempt**（连接前就已被新 attempt 取代）时，
+            是**那次执行自己的**相位（`task_attempts.phase`：终态或 `requeued`，重跑之后
+            任务可能又在 running，不能拿任务此刻的相位冒充它）。其余收尾是任务收尾时所在
+            的相位：正常终态（succeeded / failed / cancelled / abandoned），或跟随时被取代
+            时可能活跃的相位。
+        reason:
+          type: string
+          description: |
+            `error` / `snapshot` / `end` 事件的封闭原因码：`error` / `snapshot` 用与
+            `GET …/logs` 同族的码（`no_local_archive` / `node_offline` / `timeout` /
+            `internal`），或节点给的封闭码（`logs_unreadable` 等）；`end` 只在**连接期间**
+            跟随的执行被新 attempt 取代时带 `attempt_replaced`（正常终态收尾、以及连接前
+            就已被取代的历史 attempt，都不带 `reason`）。
+        message:
+          type: string
+          description: "`error` 事件的人可读原因（排障用，不做程序判据）"
     TaskEmissionItem:
       type: object
       description: |

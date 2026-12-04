@@ -568,7 +568,7 @@ func TestLogsRequestCorrelatesHistoryAndEmptyPrevious(t *testing.T) {
 	_, _ = e.directGrant(t, task)
 
 	// previous 且没有更早 attempt：真空结果，且**不**给节点发请求。
-	result, err := e.hub.RequestLogs(context.Background(), e.ns.ID, task.ID, 0, true, 0, 0, 2*time.Second)
+	result, err := e.hub.RequestLogs(context.Background(), e.ns.ID, task.ID, 0, true, 0, 0, 0, 2*time.Second)
 	if err != nil {
 		t.Fatalf("previous 无历史应返回空结果而不是错误: %v", err)
 	}
@@ -588,7 +588,7 @@ func TestLogsRequestCorrelatesHistoryAndEmptyPrevious(t *testing.T) {
 	}
 	ch := make(chan outcome, 1)
 	go func() {
-		res, err := e.hub.RequestLogs(context.Background(), e.ns.ID, task.ID, 1, false, 100, 30, 3*time.Second)
+		res, err := e.hub.RequestLogs(context.Background(), e.ns.ID, task.ID, 1, false, 100, 30, 0, 3*time.Second)
 		ch <- outcome{result: res, err: err}
 	}()
 	req, ok := e.read(t, conn).(*protocol.LogsRequestFrame)
@@ -610,7 +610,7 @@ func TestLogsRequestCorrelatesHistoryAndEmptyPrevious(t *testing.T) {
 	// 正确回包。
 	ch2 := make(chan outcome, 1)
 	go func() {
-		res, err := e.hub.RequestLogs(context.Background(), e.ns.ID, task.ID, 1, false, 100, 30, 3*time.Second)
+		res, err := e.hub.RequestLogs(context.Background(), e.ns.ID, task.ID, 1, false, 100, 30, 0, 3*time.Second)
 		ch2 <- outcome{result: res, err: err}
 	}()
 	req2, ok := e.read(t, conn).(*protocol.LogsRequestFrame)
@@ -641,12 +641,12 @@ func TestLogsRequestCorrelatesHistoryAndEmptyPrevious(t *testing.T) {
 	if !waitFor(t, 2*time.Second, func() bool { return !e.hub.Online(e.node.ID) }) {
 		t.Fatal("节点应已离线")
 	}
-	if _, err := e.hub.RequestLogs(context.Background(), e.ns.ID, task.ID, 1, false, 0, 0, time.Second); !errors.Is(err, ErrNodeOffline) {
+	if _, err := e.hub.RequestLogs(context.Background(), e.ns.ID, task.ID, 1, false, 0, 0, 0, time.Second); !errors.Is(err, ErrNodeOffline) {
 		t.Fatalf("离线节点必须 ErrNodeOffline，得到 %v", err)
 	}
 	// 没有 attempt 的任务：真实错误，不是空成功。
 	pending := e.pendingTask(t, capability)
-	if _, err := e.hub.RequestLogs(context.Background(), e.ns.ID, pending.ID, 0, false, 0, 0, time.Second); !errors.Is(err, ErrNoAttempt) {
+	if _, err := e.hub.RequestLogs(context.Background(), e.ns.ID, pending.ID, 0, false, 0, 0, 0, time.Second); !errors.Is(err, ErrNoAttempt) {
 		t.Fatalf("无 attempt 必须 ErrNoAttempt，得到 %v", err)
 	}
 	// 跨 namespace：任务不可见（404 语义），不是空日志。
@@ -654,7 +654,7 @@ func TestLogsRequestCorrelatesHistoryAndEmptyPrevious(t *testing.T) {
 	if err != nil {
 		t.Fatalf("建第二个 ns: %v", err)
 	}
-	if _, err := e.hub.RequestLogs(context.Background(), otherNS.ID, task.ID, 1, false, 0, 0, time.Second); !errors.Is(err, store.ErrNotFound) {
+	if _, err := e.hub.RequestLogs(context.Background(), otherNS.ID, task.ID, 1, false, 0, 0, 0, time.Second); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("跨 ns 日志请求必须 NotFound，得到 %v", err)
 	}
 }

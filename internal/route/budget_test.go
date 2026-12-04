@@ -136,7 +136,6 @@ func TestEmitMaxHopsPrunesAtBoundary(t *testing.T) {
 	router := New(db).WithBudget(Budget{MaxHops: 3, TraceTaskBudget: 100})
 	loop := mustCapability(t, db, ns.ID, "loop")
 
-	// depth 1 的父任务 emit 出来的是 depth 2（2 < 3）→ 放行。
 	shallow := chain(t, db, ns, "trace-hop-ok", loop, 1)
 	ok, err := router.Emit(testCtx(), EmitInput{
 		Auth: runTask(t, db, shallow, node, tokenHash, 0), To: "loop", Data: json.RawMessage(`{}`),
@@ -148,7 +147,6 @@ func TestEmitMaxHopsPrunesAtBoundary(t *testing.T) {
 		t.Fatalf("depth 2 < max_hops 3 必须放行: %+v", ok.Response)
 	}
 
-	// depth 2 的父任务 emit 出来的是 depth 3 == max_hops → 剪，且不建任务。
 	deep := chain(t, db, ns, "trace-hop-prune", loop, 2)
 	before, err := db.CountTasksByTrace(testCtx(), ns.ID, "trace-hop-prune")
 	if err != nil || before != 2 {

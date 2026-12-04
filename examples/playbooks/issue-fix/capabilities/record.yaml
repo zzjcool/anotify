@@ -16,6 +16,7 @@ spec:
       pr:       { type: string }
       findings: { type: string }
       failure_reason: { type: string }
+      resume_blocked: { type: string }
   next: []
   requires:
     commands: [gh, awk]
@@ -35,6 +36,7 @@ spec:
         pr=${ANOTIFY_PARAM_PR:-}
         findings=${ANOTIFY_PARAM_FINDINGS:-}
         failure_reason=${ANOTIFY_PARAM_FAILURE_REASON:-}
+        resume_blocked=${ANOTIFY_PARAM_RESUME_BLOCKED:-}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
@@ -58,14 +60,18 @@ spec:
             fi ;;
           noop)     line="issue 不是 OPEN（已关闭或不存在）：本轮不做任何改动，也不评论" ;;
           stuck)    line="执行体没能完成：$findings" ;;
-          failure)  line="这一跳没能完成（脚本非零退出 / 超时 / 无进展 / 环境不满足）：$findings" ;;
+          failure)  line="这一跳没能完成（脚本非零退出 / 超时 / 无进展 / 环境不满足）：$findings${resume_blocked:+；续跑前置条件不满足：$resume_blocked}" ;;
           timeout)  line="因超时或无进展终止：$findings" ;;
           interrupted)
-            case "$failure_reason" in
-              timeout|no_progress)   line="因超时或无进展终止（$failure_reason）：$findings" ;;
-              max_attempts_exceeded) line="重试预算用尽：上面那一步中途掉线/被回收，链不再重派，需要人接手。$findings" ;;
-              *)                     line="平台终结了这一步（${failure_reason:-未给失败码}）。$findings" ;;
-            esac ;;
+            if [ -n "$resume_blocked" ]; then
+              line="续跑前置条件不满足，没有自动续跑：$resume_blocked"
+            else
+              case "$failure_reason" in
+                timeout|no_progress)   line="因超时或无进展终止（$failure_reason）：$findings" ;;
+                max_attempts_exceeded) line="重试预算用尽：上面那一步中途掉线/被回收，链不再重派，需要人接手。$findings" ;;
+                *)                     line="平台终结了这一步（${failure_reason:-未给失败码}）。$findings" ;;
+              esac
+            fi ;;
           *)        line="流程结束：$outcome" ;;
         esac
 

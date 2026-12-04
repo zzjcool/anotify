@@ -10,7 +10,7 @@ import (
 
 // 命名空间列表计数与删除语义的外部验收（api-conventions §7.5）。
 
-// TestNamespaceNodeCountDerived NodeCount = 在线 × (申报 ∩ 授权)，不是配置出来的一列。
+// TestNamespaceNodeCountDerived NodeCount = 在线 ∧ 未排空 × (申报 ∩ 授权)，不是配置出来的一列。
 func TestNamespaceNodeCountDerived(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
@@ -32,6 +32,15 @@ func TestNamespaceNodeCountDerived(t *testing.T) {
 	// 机器 3：离线，不计数。
 	n3 := newClusterNode(t, db, "node-3")
 	declareHello(t, db, n3.ID, []string{"*"}, nil, nil)
+
+	// 机器 4：在线、已授权但排空 —— 排空不接新任务，也不是「在线节点」。
+	n4 := newClusterNode(t, db, "node-4")
+	nodeOnline(t, db, n4.ID)
+	declareHello(t, db, n4.ID, []string{"*"}, nil, nil)
+	putNodeCfg(t, db, n4.ID, []string{"*"}, nil, nil)
+	if _, err := db.SetNodeDraining(ctx, n4.ID, true, "ops"); err != nil {
+		t.Fatalf("drain node-4: %v", err)
+	}
 
 	namespaces, err := db.ListNamespaces(ctx)
 	if err != nil {
@@ -63,6 +72,25 @@ func TestNamespaceNodeCountDerived(t *testing.T) {
 	}
 	if counts["team-a"] != 2 {
 		t.Errorf("team-a NodeCount = %d, want 2", counts["team-a"])
+	}
+
+	// 解除排空 → 同一口径的另一侧：在线且未排空的它立刻计回来（两个 ns 都授权）。
+	if _, err := db.SetNodeDraining(ctx, n4.ID, false, ""); err != nil {
+		t.Fatalf("undrain node-4: %v", err)
+	}
+	namespaces, err = db.ListNamespaces(ctx)
+	if err != nil {
+		t.Fatalf("list namespaces: %v", err)
+	}
+	counts = map[string]int{}
+	for _, ns := range namespaces {
+		counts[ns.Slug] = ns.NodeCount
+	}
+	if counts["team-a"] != 3 {
+		t.Errorf("解除排空后 team-a NodeCount = %d, want 3（node-4 重新计入）", counts["team-a"])
+	}
+	if counts["team-b"] != 1 {
+		t.Errorf("解除排空后 team-b NodeCount = %d, want 1（node-4 申报/授权都是 *）", counts["team-b"])
 	}
 
 	// 两个 ns 都在（隔离维度没有被推导打乱）。

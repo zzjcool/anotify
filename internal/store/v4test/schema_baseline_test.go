@@ -49,6 +49,7 @@ var baselineTables = []string{
 	"task_artifact_uploads",
 	"task_join_members",
 	"task_joins",
+	"task_log_tails",
 	"task_attempts",
 	"tasks",
 	"users",
@@ -189,6 +190,9 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 			"namespace_vars_revision", "phase", "error",
 			"started_at", "finished_at", "reaped_at", "reclaim_reason",
 			"capability_id", "artifacts", "result_json", "result_accepted_at",
+		},
+		"task_log_tails": {
+			"task_id", "attempt", "node_id", "lines", "truncated", "byte_size", "stored_at",
 		},
 		"task_artifact_objects":   {"id", "created_at", "expired_at", "purged_at"},
 		"task_artifact_uploads":   {"id", "task_id", "attempt", "path", "sha256", "size", "object_id", "expires_at"},
@@ -571,7 +575,7 @@ func sortedKeys(m map[string]bool) []string {
 func TestSchemaBaselineNodeFactsColumns(t *testing.T) {
 	db := openTestDB(t)
 	nodes := columnNames(t, db, "nodes")
-	for _, col := range []string{"facts", "declared_capabilities", "declared_namespaces"} {
+	for _, col := range []string{"facts", "declared_capabilities", "declared_namespaces", "draining", "drained_at", "drained_by"} {
 		if !nodes[col] {
 			t.Errorf("nodes 缺列 %q（现有 %v）", col, sortedKeys(nodes))
 		}
@@ -637,15 +641,15 @@ func TestSchemaBaselineLayoutMarkerIsSeparateFromLedger(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("新库 PRAGMA user_version = %d, want 4（v4 布局格式标记）", got)
 	}
-	if v, err := db.SchemaVersion(); err != nil || v != 30 {
-		t.Fatalf("SchemaVersion = %d, %v; want 30（记账 = 块数，不是布局标记）", v, err)
+	if v, err := db.SchemaVersion(); err != nil || v != 32 {
+		t.Fatalf("SchemaVersion = %d, %v; want 32（记账 = 块数，不是布局标记）", v, err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 30 {
-		t.Fatalf("schema_version 行数 = %d, want 30（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点、源业务并发键、会话凭据哈希、轮询租约、扇入屏障、attempt 时间类型、在途预算回填、cli_auth 授权请求方上下文、重跑边索引、凭据授权集合、凭据审计动作（授权集合变更））", n)
+	if n != 32 {
+		t.Fatalf("schema_version 行数 = %d, want 32（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点、源业务并发键、会话凭据哈希、轮询租约、扇入屏障、attempt 时间类型、在途预算回填、cli_auth 授权请求方上下文、重跑边索引、节点排空意图拆列、尾段日志快照、凭据授权集合、凭据审计动作（授权集合变更））", n)
 	}
 }
 

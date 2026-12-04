@@ -295,7 +295,6 @@ func (h *cliAuthHandler) keysSelf(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "API Key 无效")
 		return
 	}
-	// 取记录拿 name/prefix
 	prefix := tok
 	if len(prefix) > 16 {
 		prefix = prefix[:16]
@@ -381,7 +380,6 @@ func authURL(r *http.Request, sessionID string) string {
 		scheme = "https"
 	}
 	if xfp := r.Header.Get("X-Forwarded-Proto"); xfp != "" {
-		// 取第一段
 		if i := strings.Index(xfp, ","); i >= 0 {
 			xfp = strings.TrimSpace(xfp[:i])
 		}

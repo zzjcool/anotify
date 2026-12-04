@@ -124,7 +124,6 @@ func TestEnroll_RequestKnock_Success(t *testing.T) {
 		t.Error("敲门 secret 不应与建会话 secret 相同")
 	}
 
-	// 验证状态
 	got, _ := db.GetCliAuthSession(created.SessionID)
 	if got.Status != store.CliAuthRequested {
 		t.Errorf("status got %q want requested", got.Status)

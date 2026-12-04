@@ -42,6 +42,9 @@ type serverDeps struct {
 	// 「上传写进 A 目录、下载从 B 目录读」会变成一个只在特定启动顺序下复现的 410。
 	Spool *resultspool.Store
 
+	// LogTails 是尾段日志快照的后台写者（#810 review）；nil = 不落快照。
+	LogTails *logTailWriter
+
 	rl     *rateLimiters
 	rlOnce sync.Once
 
@@ -63,6 +66,13 @@ func (d *serverDeps) limits() *rateLimiters {
 	return d.rl
 }
 
+func (d *serverDeps) submitLogTail(tail store.TaskLogTail) {
+	if d == nil || d.LogTails == nil {
+		return
+	}
+	d.LogTails.Submit(tail)
+}
+
 // session 用会话中间件包住 handler；未注入时直接透传（仅测试构造可能为 nil）。
 func (d *serverDeps) session(h http.Handler) http.Handler {
 	if d == nil || d.Session == nil {
@@ -71,7 +81,6 @@ func (d *serverDeps) session(h http.Handler) http.Handler {
 	return d.Session(h)
 }
 
-// backpressure 用背压中间件包住 handler；未注入时透传。
 func (d *serverDeps) backpressure(h http.Handler) http.Handler {
 	if d == nil || d.Backpressure == nil {
 		return h
