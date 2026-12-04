@@ -2074,10 +2074,11 @@
     if (!PASSKEYS.length) return {};
     if (!window.PublicKeyCredential || !navigator.credentials?.get) {
       toast(
-        t(
-          "security.recovery.stepup_no_passkey",
-          "当前浏览器不支持 Passkey，无法重新验证身份。请先设置密码。",
-        ),
+        o.noPasskeyMessage ||
+          t(
+            "security.recovery.stepup_no_passkey",
+            "当前浏览器不支持 Passkey，无法重新验证身份。请先设置密码。",
+          ),
         true,
       );
       return null;
@@ -2462,7 +2463,13 @@
 
     let stepUpToken = "";
     if (pwdMode === "set" && PASSKEYS.length) {
-      const proof = await requestStepUp({ passkeyOnly: true });
+      const proof = await requestStepUp({
+        passkeyOnly: true,
+        noPasskeyMessage: t(
+          "security.recovery.stepup_no_passkey_setting",
+          "当前浏览器不支持 Passkey，而该账户已有 Passkey，无法重新验证身份来设置密码。请换用支持 Passkey 的浏览器，或在已添加 Passkey 的设备上操作。",
+        ),
+      });
       if (!proof) return;
       stepUpToken = proof.stepUpToken || "";
       if (!stepUpToken) return;

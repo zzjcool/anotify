@@ -18,6 +18,7 @@
  *    修复建议：poll 不应 consume，应留给 complete 做 approved→consumed。
  * 2. knock 对不存在的会话返回 500（writeEnrollErr 未处理 store.ErrNotFound），应 404。
  */
+import { spawnSync } from "node:child_process";
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
 
@@ -233,6 +234,21 @@ async function main() {
 		!!seedData.password,
 		JSON.stringify(seedData.password),
 	);
+	// #598②：同一个库重跑 seed 必须幂等（-password 不再要求旧口令）。
+	{
+		const again = spawnSync(
+			H.DEVSEED_BIN,
+			["-db", server.dbPath, "-username", "enrolluser", "-password", ENROLL_PASSWORD],
+			{ encoding: "utf8" },
+		);
+		H.eq("#598② 同库重跑 devseed（相同密码）退出码 0", again.status, 0);
+		H.check(
+			"#598② 重跑复用同一个用户",
+			(again.stdout || "").includes(`UID=${seedData.uid}`),
+			(again.stdout || "").slice(0, 200),
+		);
+	}
+
 	// 造数：无 targets 的源（只用于 D-C-7 验「Key 能进投递入口」）。
 	await V.mkSource(server.base, session, "github", { namespace: NS });
 
@@ -1103,6 +1119,91 @@ async function securityPageVerify(server, seedData) {
 		} finally {
 			db3.close();
 		}
+	}
+
+	// #598⑤：只有真跑一遍 ceremony 才能守住 handler 的「取复核材料 → 回填 r.Body」。
+	{
+		const cdp = await ctx.newCDPSession(page);
+		await cdp.send("WebAuthn.enable");
+		await cdp.send("WebAuthn.addVirtualAuthenticator", {
+			options: {
+				protocol: "ctap2",
+				transport: "internal",
+				hasResidentKey: true,
+				hasUserVerification: true,
+				isUserVerified: true,
+				automaticPresenceSimulation: true,
+			},
+		});
+		const pkName = "E2E 补建 Passkey";
+		await page.locator('.page-actions button[onclick="addPasskey()"]').click();
+		const inputDlg = page.locator("#anotify-input-dialog");
+		await inputDlg.waitFor({ state: "visible", timeout: 5000 });
+		await page.locator("#anotify-input-field").fill(pkName);
+		await inputDlg.locator("[data-dialog-ok]").click();
+		// 该账号有密码 → 复核弹「输入当前密码」，填完才触发认证器 create。
+		await page.waitForFunction(
+			() =>
+				document.getElementById("anotify-input-field")?.type ===
+				"password",
+			null,
+			{ timeout: 5000 },
+		);
+		const regReq = page.waitForRequest(
+			(r) =>
+				r.method() === "POST" &&
+				r.url().includes("/v1/auth/passkeys/register?"),
+			{ timeout: 15000 },
+		);
+		await page.locator("#anotify-input-field").fill(ENROLL_PASSWORD);
+		await inputDlg.locator("[data-dialog-ok]").click();
+		const register = await regReq;
+		const regResp = await register.response();
+		H.eq(
+			"#598⑤ 补建 Passkey POST /v1/auth/passkeys/register → 200",
+			regResp?.status(),
+			200,
+		);
+		const regBody = register.postDataJSON();
+		H.eq(
+			"#598⑤ 复核材料与 attestation 同一请求体（currentPassword）",
+			regBody?.currentPassword,
+			ENROLL_PASSWORD,
+		);
+		H.check(
+			"#598⑤ 请求体保留 attestationObject",
+			typeof regBody?.response?.attestationObject === "string" &&
+				regBody.response.attestationObject.length > 20,
+			JSON.stringify(Object.keys(regBody || {})),
+		);
+		const listed = await H.req(server.base, "/v1/auth/passkeys", {
+			session: seedSession,
+		});
+		H.check(
+			"#598⑤ 补建的 Passkey 出现在列表里",
+			listed.status === 200 &&
+				(listed.json?.passkeys || []).some((p) => p.name === pkName),
+			`status=${listed.status} keys=${(listed.json?.passkeys || []).map((p) => p.name).join(",")}`,
+		);
+		const { DatabaseSync } = await import("node:sqlite");
+		const db4 = new DatabaseSync(server.dbPath);
+		let stored = 0;
+		try {
+			stored =
+				db4
+					.prepare(
+						"SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ? AND name = ?",
+					)
+					.get(seedData.uid, pkName)?.n ?? 0;
+		} finally {
+			db4.close();
+		}
+		H.eq("#598⑤ 补建的 Passkey 真的落库", stored, 1);
+		H.check(
+			"#598⑤ 补建全程无 JS pageerror",
+			errs.length === 0,
+			errs[0]?.slice(0, 120),
+		);
 	}
 
 	await page.close();

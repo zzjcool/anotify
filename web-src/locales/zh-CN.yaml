@@ -731,6 +731,7 @@ security:
     stepup_password_body: '重新生成会让旧码全部立即失效，请输入当前密码。'
     stepup_continue: '继续'
     stepup_no_passkey: '当前浏览器不支持 Passkey，无法重新验证身份。请先设置密码。'
+    stepup_no_passkey_setting: '当前浏览器不支持 Passkey，而该账户已有 Passkey，无法重新验证身份来设置密码。请换用支持 Passkey 的浏览器，或在已添加 Passkey 的设备上操作。'
     stepup_failed: '身份校验失败：{msg}'
     stepup_requirement: '重签要先验证一次身份（当前密码或 Passkey），且这个凭据必须是本次登录之前就有的：本次登录后刚设的密码、刚加的 Passkey 都不算，请退出后重新登录再试。既没有密码也没有 Passkey 的账户无法重签 —— 恢复码用尽就再也进不来，请先设置密码。'
     stepup_requirement_have: '重签前会再验证一次身份（当前密码或 Passkey）。凭据需是本次登录之前就有的 —— 登录后刚设的凭据请退出重登再试。'

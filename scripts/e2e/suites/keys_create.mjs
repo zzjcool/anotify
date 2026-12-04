@@ -408,7 +408,6 @@ async function main() {
 		await ctx.close();
 	}
 
-	const passed = H.summary(SUITE);
 	console.log("--- #598② 服务端也拒绝空名称（脚本/CLI 不走页面校验） ---");
 	{
 		const r = await H.req(server.base, "/v1/keys", {
@@ -428,6 +427,7 @@ async function main() {
 		);
 	}
 
+	const passed = H.summary(SUITE);
 	await browser.close();
 	server.stop();
 	process.exit(passed ? 0 : 1);

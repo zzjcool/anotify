@@ -730,6 +730,7 @@ security:
     stepup_password_body: 'Regenerating invalidates every old code. Enter your current password to continue.'
     stepup_continue: 'Continue'
     stepup_no_passkey: 'This browser has no Passkey support, so identity can''t be verified again. Set a password first.'
+    stepup_no_passkey_setting: 'This browser has no Passkey support, and the account already has a Passkey, so identity can''t be verified to set a password. Use a browser that supports Passkeys, or a device where the Passkey is registered.'
     stepup_failed: 'Could not verify your identity: {msg}'
     stepup_requirement: 'Regenerating asks you to verify again (current password or Passkey), and that credential must predate this sign-in: a password set or a Passkey added during this session does not count, so sign out and back in first. An account with neither cannot regenerate — once the codes run out you can never sign in again, so set a password first.'
     stepup_requirement_have: 'Regenerating asks you to verify again (current password or Passkey). That credential must predate this sign-in, so a password set or a Passkey added in this session means signing out and back in first.'
