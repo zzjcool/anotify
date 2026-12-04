@@ -48,7 +48,7 @@ spec:
       maxRounds: 1
       preCheck:
         - name: pr-still-open
-          run: 'test -z "$ANOTIFY_PARAM_PR" || [ "$(gh pr view "$ANOTIFY_PARAM_PR" --repo "$ANOTIFY_PARAM_REPO" --json state -q .state 2>/dev/null)" = OPEN ]'
+          run: 'test -z "$ANOTIFY_PARAM_PR" || for i in 1 2 3; do s=$(gh pr view "$ANOTIFY_PARAM_PR" --repo "$ANOTIFY_PARAM_REPO" --json state -q .state 2>/dev/null) && [ "$s" = OPEN ] && exit 0; sleep $((i*5)); done; exit 1'
   run:
     entrypoint: run.sh
     files:
@@ -136,7 +136,7 @@ spec:
           fetch_origin "$head_sha"
           git -C "$repo_dir" cat-file -e "$head_sha^{commit}" 2>/dev/null || head_sha=""
         fi
-        git -C "$repo_dir" fetch --prune origin 2>/dev/null || true
+        [ -n "$head_sha" ] || fetch_origin "${branch:-$BASE_BRANCH}"
         [ -n "$head_sha" ] || head_sha="origin/${branch:-$BASE_BRANCH}"
         git -C "$repo_dir" worktree add --detach "$wt" "$head_sha"
         cd "$wt"
