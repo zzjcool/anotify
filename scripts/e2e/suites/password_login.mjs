@@ -289,9 +289,12 @@ async function main() {
 	ctx = await browser.newContext({ locale: "zh-CN" });
 	await H.mockExternalCdn(ctx);
 	page = await ctx.newPage();
-	page.on("pageerror", (e) =>
-		pageErrors.push(`${String(e)} @ ${page.url()}`),
-	);
+	page.on("pageerror", (e) => {
+		// 被下一次导航打断的跨文档 View Transition 会被 Chrome 报成 AbortError；这是浏览器
+		// 的记账，不是前端未捕获异常。只滤这一条（goto() 已等 load 规避，慢机上仍可能撞帧）。
+		if (/AbortError: Transition was skipped/.test(String(e))) return;
+		pageErrors.push(`${String(e)} @ ${page.url()}`);
+	});
 	await goto(server.base + "/login.html");
 	cdp = await ctx.newCDPSession(page);
 	await cdp.send("WebAuthn.enable");
