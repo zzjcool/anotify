@@ -219,7 +219,6 @@ function codeBlock(title, body) {
   box.append(head, pre);
   return box;
 }
-/* 外部系统要的是完整 URL（GitHub 的 Payload URL 必须是绝对地址）；服务端只给相对路径。 */
 function absoluteUrl(path) {
   const text = String(path || "");
   return !text || /^https?:\/\//i.test(text) ? text : location.origin + text;
