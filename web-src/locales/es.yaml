@@ -224,11 +224,6 @@ index:
     evening: Buenas noches
     with_name: '{greeting}, {name}'
   loading: Cargando estadísticas de eventos…
-  recovery_lost:
-    title: Aún no guardaste tus códigos de recuperación
-    body: El texto plano de los códigos se muestra una sola vez y este navegador no tiene registro de que los guardaras. Si ya los habías generado antes, regenerarlos invalida los anteriores de inmediato.
-    action: Regenerar ahora
-    ack: Ya los guardé
   kpi:
     total: Eventos totales
     all_time: Histórico
@@ -329,14 +324,8 @@ scope:
   missing: "Todavía no hay un espacio de nombres definido"
   empty_hint: "Aún no hay espacios de nombres. Crea uno para empezar."
   new_ns: "Nuevo espacio de nombres"
+  new_ns_prompt: "Slug del nuevo espacio (minúsculas / dígitos / guiones)"
   new_ns_failed: "Error al crear"
-  new_ns_name: "Nombre"
-  new_ns_name_hint: "Solo minúsculas, dígitos y -, empezando por letra o dígito (máx. 31). Ej.: payments"
-  new_ns_display: "Nombre visible (opcional)"
-  new_ns_display_hint: "Si se deja vacío, es igual al nombre."
-  new_ns_create: "Crear"
-  new_ns_taken: "Ya existe un espacio de nombres llamado {name}."
-  new_ns_created: "Espacio de nombres {name} creado"
   deployment_wide: "Todo el despliegue"
   all_namespaces: "Todos los espacios de nombres"
   all_sub: "Suma de todos los espacios de nombres"
@@ -731,8 +720,8 @@ security:
     stepup_continue: 'Continuar'
     stepup_no_passkey: 'Este navegador no admite Passkey, así que no se puede verificar tu identidad otra vez. Configura antes una contraseña.'
     stepup_failed: 'No se pudo verificar tu identidad: {msg}'
-    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey), y esa credencial debe ser anterior a este inicio de sesión: una contraseña puesta o una Passkey añadida en esta sesión no cuenta, así que cierra sesión y vuelve a entrar.'
-    stepup_no_factor: 'Esta cuenta no tiene ni contraseña ni Passkey, así que no puede verificar: si se agotan los códigos ya no podrás entrar, configura antes una contraseña o añade una Passkey.'
+    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey), y esa credencial debe ser anterior a este inicio de sesión: una contraseña puesta o una Passkey añadida en esta sesión no cuenta, así que cierra sesión y vuelve a entrar. Una cuenta sin ninguna de las dos no puede regenerar: si se agotan los códigos ya no podrás entrar, así que configura antes una contraseña.'
+    stepup_requirement_have: 'Regenerar pide verificar de nuevo tu identidad (contraseña actual o Passkey). Esa credencial debe ser anterior a este inicio de sesión, así que si la pusiste o añadiste en esta sesión, cierra sesión y vuelve a entrar.'
     stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que los códigos no se pueden regenerar. Inicia sesión con un código de recuperación y configura una contraseña; si se agotan, quedarás fuera.'
     toast_regen: Nuevos códigos generados — guárdalos ahora
     toast_regen_failed: No se pudo generar. Inténtalo de nuevo.
@@ -1788,8 +1777,6 @@ nodes:
     vars_source_local: "Instantánea de la máquina"
     vars_source_node: "Valor del nodo"
     vars_source_namespace: "Espacio de nombres"
-    vars_overridden_namespace: "El valor por defecto del espacio de nombres queda cubierto por {source} (cambiarlo aquí no tiene efecto)"
-    vars_overridden_node: "El valor por defecto del nodo queda cubierto por {source} (cambiarlo aquí no tiene efecto)"
     vars_missing_value: "(falta)"
     vars_required_badge: "obligatorio"
     vars_used_by_n: "{n} capacidades"
@@ -2176,9 +2163,6 @@ trace:
   legend_bad: "Fallido"
   legend_pruned: "No ejecutado (configurado pero omitido esta vez)"
   graph_legend: "Leyenda"
-  attempt_n: "Intento {n}"
-  related_title: "Trazas relacionadas (datos antiguos)"
-  related_desc: "Estas trazas también contienen intentos del mismo trabajo: antes cada reejecución abría una traza nueva y esas filas de historial no se migran."
   title: Traza
   subtitle: 'Una traza completa — qué la activó, qué ruta siguió y cuánto tardó cada tarea'
   back: Volver a eventos
@@ -2797,39 +2781,19 @@ namespaces:
     col_nodes: "Nodos"
     col_sources: "Fuentes"
     col_tasks: "Tareas"
-    col_playbooks: "Playbooks"
-    col_events: "Eventos"
-    col_deployments: "Despliegues"
     col_created: "Creado"
-    create: "Nuevo espacio de nombres"
-    delete: "Eliminar"
-    delete_title: "¿Eliminar el espacio de nombres {name}?"
-    delete_body: "No se puede deshacer; lo que hay dentro del espacio desaparece con él."
-    delete_last: "Debe quedar al menos un espacio de nombres."
-    delete_blocked_title: "Este espacio de nombres no está vacío"
-    delete_blocked_body: "Elimine o mueva primero los recursos de abajo y luego borre el espacio."
-    delete_blocked_no_target: "Estas dependencias no tienen una página de limpieza propia (las tareas y los despliegues viven en cada nodo); use la eliminación en cascada de abajo para vaciar el espacio."
-    delete_go_cleanup: "Limpiar →"
-    delete_force_toggle: "Eliminar estos recursos junto con el espacio"
-    delete_force_hint: "Escriba {name} para confirmar"
-    delete_force: "Eliminar junto con estos recursos"
-    deleted: "Espacio de nombres {name} eliminado"
-    stale: "Este espacio de nombres acaba de cambiar en otro sitio; actualice e inténtelo de nuevo."
-    delete_blocked_generic: "Quedan dependencias en este espacio de nombres; la eliminación fue rechazada."
-    delete_blocked_unreaped: "Quedan {n} tarea(s) sin recoger y {m} registro(s) de ocupación; inténtelo cuando terminen."
-    delete_blocked_retained: "Otro espacio de nombres aún referencia objetos de aquí; no se pueden eliminar junto con él."
-    delete_blocked_unknown: "El servidor informó una dependencia que no aparece aquí (pase el cursor para ver el mensaje original)."
 namespace:
   v4:
     title: "Espacio de nombres"
-    subtitle: "Vars por defecto · vars efectivas por nodo"
+    subtitle: "Vars por defecto · revisión de configuración · vars efectivas por nodo"
     back: "Volver a espacios de nombres"
+    scope: "Espacio actual"
     scope_label: "Espacio de nombres"
+    counts: "Recuentos (derivados)"
     count_capabilities: "Capacidades"
     count_nodes: "Nodos"
     count_sources: "Fuentes"
     count_tasks: "Tareas"
-    count_tasks_hint: "Las tareas se listan en el detalle del nodo (elige un nodo primero)"
     effective: "Vars efectivas en un nodo"
     node: "Nodo"
     effective_hint: 'Local > nodo > espacio de nombres, resuelto variable por variable; el servidor indica de dónde viene cada valor.'
@@ -2839,21 +2803,19 @@ namespace:
     node_offline: "Sin conexión"
     node_draining: "Drenando"
     node_online_draining: "En línea (drenando)"
-    node_status_applied: "configuración aplicada"
-    node_status_applying: "aplicando configuración…"
-    node_status_pending: "aún no está en vigor"
-    revisions: "Revisión de configuración {config} · en vigor {effect}"
-    revisions_pending: "Revisión de configuración {config} · aún no está en vigor"
-    advanced: "Avanzado: editar como documento"
     effective_source_hint: 'El servidor marca el origen de cada valor: instantánea local > valor por defecto del nodo > valor por defecto del espacio de nombres. Estos valores no tienen una capa por capacidad; esa capa solo existe en los limits del nodo.'
-    vars_table_title: "Vars por defecto"
+    vars_table_title: "Variables del espacio de nombres (esta tabla escribe los valores por defecto)"
     vars_table_hint: "Los valores y orígenes se resuelven para el nodo seleccionado; lo que edites aquí son los valores por defecto del espacio de nombres y se serializan en el mismo documento YAML (la única vía de escritura)."
-    vars_raw_title: "JSON sin procesar"
+    vars_raw_title: "JSON sin procesar (avanzado)"
     vars_raw_hint: "Guardar aquí escribe el mismo documento YAML; la tabla es la entrada estructurada del mismo hecho."
     yaml_title: "YAML del espacio de nombres (solo lectura)"
     yaml_hint: 'Un documento de solo lectura que el servidor genera a partir de la configuración actual.'
     yaml_view: "Documento actual"
     context_namespace: "Contexto del espacio"
+    links: "Otras cosas en este espacio"
+    link_caps: "Capacidades →"
+    link_sources: "Fuentes →"
+    link_events: "Eventos →"
     pick_node: "Elija un nodo para ver sus vars efectivas en este espacio."
     no_nodes: "Todavía no hay nodos."
     no_param: "Falta el parámetro name: entre desde la lista de espacios."

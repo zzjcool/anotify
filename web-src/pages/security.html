@@ -300,14 +300,6 @@
     flex-wrap: wrap;
     gap: 8px;
   }
-  /* 首页「你还没有保存恢复码」的深链接到这里：固定顶栏 64px，不预留就会藏在它下面。 */
-  #recovery-regen-btn {
-    scroll-margin-top: 84px;
-  }
-  #recovery-regen-btn:target {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
   /* 恢复码栅格：列数由内容宽度决定 —— auto-fit + 9rem 下限，窄屏自动降列不挤 */
   #recovery-codes {
     display: grid;
@@ -851,11 +843,8 @@
           {{t "security.recovery.status_loading"}}
         </p>
       </div>
-      <p class="field-hint">
-        {{t "security.recovery.stepup_requirement"}}
-      </p>
-      <p id="recovery-no-factor-hint" class="field-hint hidden">
-        {{t "security.recovery.stepup_no_factor"}}
+      <p id="recovery-stepup-hint" class="field-hint">
+        {{t "security.recovery.stepup_requirement_have"}}
       </p>
     </section>
   </div>
@@ -1044,8 +1033,8 @@
               <span id="enroll-via-badge"
                 >{{t "passkeyenroll.panel.via_qr"}}</span
               >
-              · <span>{{t "common.time.just_now"}}</span
-              ><span id="enroll-device-code" class="mono hidden"></span>
+              · <span>{{t "common.time.just_now"}}</span>
+              <span id="enroll-device-code-sep" class="hidden">· </span><span id="enroll-device-code" class="mono hidden"></span>
             </div>
           </div>
         </div>
@@ -1461,19 +1450,7 @@
       loadFailed.passkeys = true;
     }
     renderPasskeys();
-    renderRecoveryStepUpHint();
-  }
-
-  // 零因子账户（既没密码也没 Passkey）的警告只在确实如此时出现；两边加载失败都不显示。
-  function renderRecoveryStepUpHint() {
-    const el = document.getElementById("recovery-no-factor-hint");
-    if (!el) return;
-    const known =
-      PWD !== null && !loadFailed.passkeys && typeof PWD.hasPassword === "boolean";
-    el.classList.toggle(
-      "hidden",
-      !(known && !PWD.hasPassword && PASSKEYS.length === 0),
-    );
+    renderStepUpRequirement();
   }
 
   async function loadSessions() {
@@ -2047,6 +2024,22 @@
     renderRecovery();
   }
 
+  // 零因子账户才需要「恢复码用尽就进不来」这条警告（#886 review #4）。
+  function renderStepUpRequirement() {
+    const el = document.getElementById("recovery-stepup-hint");
+    if (!el || PWD === null) return;
+    const hasFactor = PWD.hasPassword || PASSKEYS.length > 0;
+    el.textContent = hasFactor
+      ? t(
+          "security.recovery.stepup_requirement_have",
+          "重签前会再验证一次身份（当前密码或 Passkey）。凭据需是本次登录之前就有的 —— 登录后刚设的凭据请退出重登再试。",
+        )
+      : t(
+          "security.recovery.stepup_requirement",
+          "重签要先验证一次身份（当前密码或 Passkey），且这个凭据必须是本次登录之前就有的。既没有密码也没有 Passkey 的账户无法重签 —— 恢复码用尽就再也进不来，请先设置密码。",
+        );
+  }
+
   async function requestStepUp(opts) {
     const o = opts || {};
     let hasPassword =
@@ -2196,7 +2189,6 @@
       // 200 但没给码 = 生成失败：不能当成功渲染（否则又是一次「空成功」）
       if (!codes.length) throw new Error("no recovery codes returned");
       recoveryPlaintext = codes;
-      Anotify.forgetRecoveryAck(); // #715：新码还没人确认保存过，首页提醒要回来
       recoveryStatus = {
         unusedCount: codes.length,
         hasCodes: codes.length > 0,
@@ -2235,14 +2227,6 @@
       url.searchParams.delete("from");
       history.replaceState({}, "", url.pathname + url.search + url.hash);
     } catch (_) {}
-  }
-
-  function focusRecoveryDeepLink() {
-    if (location.hash !== "#recovery-regen-btn") return;
-    const btn = document.getElementById("recovery-regen-btn");
-    if (!btn) return;
-    btn.focus({ preventScroll: true });
-    btn.scrollIntoView({ block: "center" });
   }
 
   // ==================== 密码登录（第二套登录模型） ====================
@@ -2323,7 +2307,7 @@
           }
         : null;
     renderPasswordStatus();
-    renderRecoveryStepUpHint();
+    renderStepUpRequirement();
   }
 
   function passwordModalEl() {
@@ -2542,7 +2526,6 @@
     });
   })();
 
-  // ==================== 页面组装 ====================
   Anotify.mountLayout({
     active: "security",
     scopeLevel: "deployment",
@@ -2554,7 +2537,6 @@
   loadPasswordStatus();
   loadRecoveryStatus();
   maybeShowRecoveryNudge();
-  focusRecoveryDeepLink();
   /* 下拉刷新：重新拉取 Passkey、会话、密码状态与恢复码状态 */
   mountPullRefresh(async () => {
     recoveryPlaintext = null;
@@ -2942,12 +2924,15 @@
       if (sasEl) sasEl.textContent = enrollSas();
       const codeEl = document.getElementById("enroll-device-code");
       if (codeEl) {
-        codeEl.textContent = data.userCode ? " · " + data.userCode : "";
+        codeEl.textContent = data.userCode || "";
         codeEl.classList.toggle("hidden", !data.userCode);
       }
+      const codeSepEl = document.getElementById("enroll-device-code-sep");
+      if (codeSepEl) codeSepEl.classList.toggle("hidden", !data.userCode);
       // 平台图标（SEC-3：SVG，不再用 emoji）
       const iconBox = document.getElementById("enroll-device-icon");
       if (iconBox) iconBox.innerHTML = PLATFORM_SVG[platformKind(hint)];
+      // toast 提示
       toast(t("passkeyenroll.panel.confirm_title", "批准这台新设备？"));
       scheduleEnrollWatch(2000);
       return;
@@ -2994,6 +2979,7 @@
       return;
     }
 
+    // pending → 继续轮询
     scheduleEnrollWatch(2000);
   }
 
@@ -3028,6 +3014,14 @@
         doEnrollWatch();
         return;
       }
+      if (res.status === 403) {
+        toast(await Anotify.errorMessage(res), true);
+        btn.disabled = false;
+        label.classList.remove("hidden");
+        busy.classList.add("hidden");
+        document.getElementById("enroll-deny-btn").disabled = false;
+        return;
+      }
       if (!res.ok) {
         throw new Error(await Anotify.errorMessage(res));
       }
@@ -3039,8 +3033,7 @@
       waitingArea.classList.add("flex");
     } catch (e) {
       toast(
-        (e && e.message) ||
-          t("passkeyenroll.panel.error_desc", "请检查网络连接后重试。"),
+        t("passkeyenroll.panel.error_desc", "请检查网络连接后重试。"),
         true,
       );
       btn.disabled = false;

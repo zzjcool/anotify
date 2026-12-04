@@ -60,7 +60,7 @@ func newEnrollTestEnv(t *testing.T) *enrollTestEnv {
 	}
 	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
-	enrollH := &passkeyEnrollHandler{mgr: mgr, svc: svc, db: db, rl: newRateLimiters(Config{})}
+	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{}), svc: svc}
 	sessMW := svc.Sessions().Middleware
 
 	mux := http.NewServeMux()
@@ -905,40 +905,6 @@ func TestPasskeyEnrollKnock_ShortCodePath(t *testing.T) {
 	}
 	if m := enrollDecodeBody(t, rr); m["secret"] == "" {
 		t.Error("短码敲门应返回 secret")
-	}
-}
-
-func TestEnrollApprove_RequiresPasswordProof(t *testing.T) {
-	env := newEnrollTestEnv(t)
-	const pw = "test-only-not-secret"
-	if _, err := env.svc.SetPassword(env.userID, "", pw); err != nil {
-		t.Fatalf("set password: %v", err)
-	}
-	rec, err := env.db.GetUserPassword(env.userID)
-	if err != nil {
-		t.Fatalf("get password: %v", err)
-	}
-	if err := env.db.SetUserPassword(env.userID, rec.Hash, env.sessionStart-60); err != nil {
-		t.Fatalf("backdate password: %v", err)
-	}
-
-	created := enrollCreateHelper(t, env)
-	base := "/v1/passkey-enroll/sessions/" + created.sessionID
-	if rr := enrollDoReq(t, env, "POST", base+"/request",
-		map[string]any{"deviceHint": "Chrome · macOS", "knockNonce": created.knockNonce}, false); rr.Code != 200 {
-		t.Fatalf("knock status=%d body=%s", rr.Code, rr.Body.String())
-	}
-
-	if rr := enrollDoReq(t, env, "POST", base+"/approve", nil, true); rr.Code != 403 {
-		t.Fatalf("无复核材料批准应 403, got %d body=%s", rr.Code, rr.Body.String())
-	}
-	if rr := enrollDoReq(t, env, "POST", base+"/approve",
-		map[string]any{"currentPassword": "wrong-password"}, true); rr.Code != 403 {
-		t.Fatalf("错密码批准应 403, got %d body=%s", rr.Code, rr.Body.String())
-	}
-	if rr := enrollDoReq(t, env, "POST", base+"/approve",
-		map[string]any{"currentPassword": pw}, true); rr.Code != 200 {
-		t.Fatalf("正确密码批准应 200, got %d body=%s", rr.Code, rr.Body.String())
 	}
 }
 

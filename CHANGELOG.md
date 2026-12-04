@@ -6,14 +6,6 @@
 
 ### 中枢（anotify）
 
-- **任务重跑继承原 trace**（#880）：`POST …/tasks/{id}/rerun` 建的新任务改用原任务的 `traceUID`，
-  一条 issue 的多轮尝试落在同一条 trace 里（此前每轮新开一条，历史散在 N 条 trace 里要手工回溯）。
-  新增任务 `status.attemptIndex`（这条重跑链上的第几轮，1-based：原始任务 = 1；同一任务被重跑两次
-  时分叉并列，不保证唯一）与 `GET …/traces/{id}` 的 `relatedTraces`（沿 `rerunOf` 反查旧数据里散开的
-  trace；历史行不迁移）。控制台同步可见：链路图把同一能力的多次尝试**各画一个节点**（不再折叠成
-  「最坏相位」——最后一次成功也显示失败），任务行标「第 N 次尝试」与重跑来源，旧数据散开的 trace
-  在 trace 页的「相关链路」里列出入口。
-  原任务行仍然一个字段都不改，事件流仍然只有源事件。
 - **安全：自助注册默认关闭**（#574）。新增 `ANOTIFY_REGISTRATION`：
   - `first-user-only`（**默认**）：只有空库的首个注册者可以建号（成为管理员），之后三条注册入口
     （Passkey `register/options` + `register`、密码注册）一律 `403 registration_closed`；
@@ -31,10 +23,10 @@
   `POST /v1/auth/recovery/regenerate` 的请求体因此新增 `currentPassword` / `stepUpToken`
   （契约见 `api/auth.yaml`）。零因子账户不在此列，见下面的「残余面」。
   - **改登录因子本身也要复核**：首次设密码（`POST /v1/auth/password`）、补建 Passkey
-    （`/v1/auth/passkeys/register*`）与「批准新设备」（`/v1/passkey-enroll/sessions/{id}/approve`）
+    （`/v1/auth/passkeys/register*`）与**批准新设备**（`POST /v1/passkey-enroll/sessions/{id}/approve`）
     同样要求一个已有因子——有密码给密码，没密码给 Passkey 断言换的 `stepUpToken`，否则 `403`。
-    少了这一环，被偷的会话 Cookie 可以先造一把自己的密码/Passkey（或把自己的 Passkey 挂到
-    账号上），退出后再用它登录成新会话，复核的「凭据早于会话」判据就被绕开了。
+    少了这一环，被偷的会话 Cookie 可以先造一把自己的密码/Passkey，退出后再用它登录成新会话，
+    复核的「凭据早于会话」判据就被绕开了（#886 review：approve 曾是同一能力的旁路）。
   - 复核材料必须**严格早于**本次会话：本次登录后新设的密码、新登记的 Passkey 都会被拒
     （`403`，提示重新登录）。两列都是秒精度，相等时只有「注册把账户、凭据、会话写进同一秒」
     这种放行（否则新用户第一次重签就被自己的注册拦下）。
@@ -44,18 +36,17 @@
     相等时按「账户是否也在同一秒建」分辨），但自举后退出、用新凭据登录成新会话，它就变成
     「会话之前的凭据」——这一小段无法由服务端堵住（follow-up 见 #890）。这类账户在设置密码前
     无法通过复核（也就无法重签），请在恢复码用尽前先登录并设置密码（安全页会提示）。
-  - **升级注意（行为变更）**：没有密码但有 Passkey 的账户，第一次设密码/再加 Passkey 时会要求
-    先做一次 Passkey 复核（安全页已经内置该流程）。
+  - **升级注意（行为变更）**：没有密码但有 Passkey 的账户，第一次设密码/再加 Passkey/批准新
+    设备时会要求先做一次 Passkey 复核（安全页已经内置该流程）。
 - CLI 设备名按**字节**截断（服务端判据是 `len(deviceName) > 64`）：多字节主机名 / `$USER`
   不会因为「≤64 字符但 >64 字节」在 `agent-login.sh` 建会话时 400（#598⑥）。
 - 新设备授权页的「本次短码」不再永远是空标签（#598⑧）：敲门响应、匿名 lookup 与旧设备侧的
   watch 都带同一个短码，两边对一遍再批准；拿不到码（迁移前的老会话）时整行隐藏。完成态
-  隐藏「旧设备批准后才会创建凭证」的脚注（#598⑨）。
-  **已知取舍**：匿名 lookup 现在也回短码——知道 `sessionId` 就能读到它（授权链接原本就带
-  敲门 nonce，增量有限）。这是让用户「两边码一致再批准」的代价，接受；不要把短码当额外的
-  授权秘密。
-- Key 名称改为必填（#598②）：页面内联报错、不发 `POST /v1/keys`；服务端 `CreateKey` 同样拒绝
-  空/全空白名称（`400`），脚本与 CLI 不再能造出无法区分的「未命名 Key」。
+  隐藏「旧设备批准后才会创建凭证」的脚注（#598⑨）。**副作用**：短码对匿名 lookup 可见，
+  从「只存在于旧设备屏幕」变成「知道 sessionId 就能读到」（增量有限：授权链接本来就有
+  sessionId，敲门仍需 nonce 或这串短码）——`api/auth.yaml` 已写明（#886 review #5）。
+- API Key 名称在服务端必填（#598②）：`POST /v1/keys` 对空/全空白名称回 `400`，并 `TrimSpace`
+  后落库；以前只有 `keys.html` 拦，脚本/CLI 仍能造出一串无法区分的「未命名 Key」。
 - Passkey 注册两跳（`register/options`、`register`）补 IP 限流 10/min/IP（#574：此前只有密码注册有限流）。
 - 注册闸门在 store 的注册事务内判定（`BEGIN IMMEDIATE` 里数 `users`，与 INSERT 同事务），
   所以并发首注册仍然恰好一个账号成功。
