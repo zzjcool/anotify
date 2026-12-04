@@ -73,6 +73,15 @@ func WithHelloTimeout(d time.Duration) Option {
 	}
 }
 
+// WithUpgradeStuckAfter 覆盖「二进制已替换但进程没重连」的宽限期（默认 60s，#863）。
+func WithUpgradeStuckAfter(d time.Duration) Option {
+	return func(h *Hub) {
+		if d > 0 {
+			h.upgradeStuckAfter = d
+		}
+	}
+}
+
 // WithWriteTimeout 覆盖单帧写上限（默认 10s）。
 func WithWriteTimeout(d time.Duration) Option {
 	return func(h *Hub) {
@@ -104,8 +113,11 @@ type Hub struct {
 	log    *slog.Logger
 	now    Clock
 
-	helloTimeout time.Duration
-	writeTimeout time.Duration
+	helloTimeout      time.Duration
+	writeTimeout      time.Duration
+	upgradeStuckAfter time.Duration
+	upgradeSweepMu    sync.Mutex
+	upgradeSweptAt    time.Time
 
 	mu       sync.Mutex
 	sessions map[string]*Session // nodeID → session（同一节点只保留最新连接）
@@ -129,11 +141,12 @@ type Hub struct {
 func NewHub(db *store.DB, router *route.Router, opts ...Option) *Hub {
 	h := &Hub{
 		db: db, router: router, log: slog.Default(),
-		now:          func() int64 { return store.Now() },
-		helloTimeout: 10 * time.Second,
-		writeTimeout: 10 * time.Second,
-		sessions:     map[string]*Session{},
-		logs:         map[string]*logRequest{},
+		now:               func() int64 { return store.Now() },
+		helloTimeout:      10 * time.Second,
+		writeTimeout:      10 * time.Second,
+		upgradeStuckAfter: 60 * time.Second,
+		sessions:          map[string]*Session{},
+		logs:              map[string]*logRequest{},
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -337,6 +350,15 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 		hello.AgentVersion, hello.AgentCommit); err != nil {
 		return err
 	}
+	if err := h.db.RecordNodeSupervisor(ctx, sess.nodeID, protocol.NormalizeSupervisor(hello.Supervisor)); err != nil {
+		return err
+	}
+	if confirmed, err := h.db.RecordAgentUpgradeReconnected(ctx, sess.nodeID, hello.AgentVersion, reconnected, h.Now()); err != nil {
+		return err
+	} else if confirmed {
+		h.log.Info("node upgrade confirmed by reconnect", "node_id", sess.nodeID,
+			"version", hello.AgentVersion)
+	}
 	if err := h.db.UpdateNodeStatus(ctx, sess.nodeID, store.NodeStatusOnline); err != nil {
 		return err
 	}
@@ -508,7 +530,11 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 		}
 		nsVars := h.namespaceVarsFor(ctx, task)
 		proposed := task.Attempt + 1
-		for _, node := range h.dispatchCandidates(task, nodes, budgets, now) { // node 来自 EligibleNodesForTask（nodeColumns 含 token_hash，每轮新读），下面的凭证比对不需要额外查询
+		candidates := h.dispatchCandidates(task, nodes, budgets, now)
+		if task.RerunOf != "" {
+			candidates = h.resumeCapableCandidates(ctx, task, candidates, now)
+		}
+		for _, node := range candidates { // node 来自 EligibleNodesForTask（nodeColumns 含 token_hash，每轮新读），下面的凭证比对不需要额外查询
 			if free[node.ID] <= 0 {
 				continue
 			}
@@ -559,6 +585,7 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 				NamespaceVarsRevision: strconv.FormatInt(task.NamespaceVarsRevision, 10),
 				ConfigRevision:        revision,
 				AssignmentExpiresAt:   timeUnix(proposal.ExpiresAt),
+				Resume:                task.RerunOf != "",
 			}
 			if err := sess.Send(ctx, frame); err != nil {
 				h.log.Warn("send dispatch failed", "task_id", task.ID, "node_id", node.ID, "err", err)
@@ -579,6 +606,28 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 		}
 	}
 	return dispatched
+}
+
+// resumeCapableCandidates 只留下声明了 resume.precheck 的会话（#862）：旧节点会忽略
+// task.dispatch.resume 直接执行入口脚本，把续跑任务派过去等于绕过能力自己声明的检查。
+func (h *Hub) resumeCapableCandidates(ctx context.Context, task *store.Task, candidates []*store.Node, now int64) []*store.Node {
+	out := make([]*store.Node, 0, len(candidates))
+	reasons := make(map[string]string, len(candidates))
+	for _, node := range candidates {
+		sess := h.session(node.ID)
+		if sess == nil {
+			continue
+		}
+		if sess.supportsResumePreCheck() {
+			out = append(out, node)
+			continue
+		}
+		reasons[node.ID] = "resume_precheck_unsupported"
+	}
+	if len(out) == 0 && len(reasons) > 0 {
+		h.noteNoCandidate(ctx, task, reasons, now)
+	}
+	return out
 }
 
 // dispatchCandidates 排本轮试点顺序（#681）：未到期的当前候选节点最前，然后「有余量 > 没余量」
@@ -636,6 +685,35 @@ func (h *Hub) dispatchCandidates(task *store.Task, nodes []*store.Node,
 	return out
 }
 
+const UpgradeStuckSweepInterval = 5 * time.Second
+
+// SweepStuckUpgrades 把「二进制已替换、但节点没在宽限期内以新版本重连」的升级标成
+// stuck（#863）。节流在调用方（RunDispatchLoop）之外也生效：测试可以直接调用它。
+func (h *Hub) SweepStuckUpgrades(ctx context.Context) (int, error) {
+	grace := h.upgradeStuckAfter
+	if grace <= 0 {
+		return 0, nil
+	}
+	now := time.Now()
+	h.upgradeSweepMu.Lock()
+	if !h.upgradeSweptAt.IsZero() && now.Sub(h.upgradeSweptAt) < UpgradeStuckSweepInterval {
+		h.upgradeSweepMu.Unlock()
+		return 0, nil
+	}
+	h.upgradeSweptAt = now
+	h.upgradeSweepMu.Unlock()
+
+	stuck, err := h.db.SweepStuckAgentUpgrades(ctx, h.Now(), grace)
+	if err != nil {
+		return 0, err
+	}
+	for _, nodeID := range stuck {
+		h.log.Warn("node upgrade stuck: binary replaced but process not restarted",
+			"node_id", nodeID, "grace_sec", int(grace/time.Second))
+	}
+	return len(stuck), nil
+}
+
 // RunDispatchLoop 按 interval 周期扫描派发，直到 ctx 结束。
 func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
@@ -650,6 +728,9 @@ func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 		case <-ticker.C:
 			// 兜底补推 config.changed（#569）：写入口负责即时推送，这里补通知丢了的节点。
 			h.nudgeStaleConfigs(ctx)
+			if _, err := h.SweepStuckUpgrades(ctx); err != nil {
+				h.log.Warn("upgrade stuck sweep failed", "err", err)
+			}
 			if _, err := h.DispatchOnce(ctx, 100); err != nil {
 				h.log.Warn("dispatch sweep failed", "err", err)
 			}
@@ -736,7 +817,7 @@ func (h *Hub) Deploy(ctx context.Context, namespaceID, name string, version int,
 	}
 	targets := append([]string(nil), nodeIDs...)
 	if len(targets) == 0 {
-		// 省略目标 = 契约的「全部已授权且在线节点」。
+		// 省略目标 = 契约的「全部已授权、在线且未排空节点」。
 		//
 		// 必须用**部署**判据 DeployCandidateNodes，不能用派发判据 EligibleNodes：
 		// 后者要求「这台机器已经 applied 过该 digest」，于是**首次**部署的候选恒为空 ——
@@ -747,7 +828,7 @@ func (h *Hub) Deploy(ctx context.Context, namespaceID, name string, version int,
 		}
 		for _, node := range candidates {
 			if h.session(node.ID) == nil {
-				continue // 契约只把**在线**节点当作省略目标的默认集合
+				continue // 契约只把**在线且未排空**的节点当作省略目标的默认集合
 			}
 			targets = append(targets, node.ID)
 		}
@@ -845,8 +926,8 @@ type LogsResult struct {
 // RequestLogs 向执行过目标 attempt 的节点要一次日志回包。attempt>0 = 指定历史 attempt；
 // attempt==0 = 当前 attempt；previous=true 取「上一次执行」（没有 → Empty=true）。
 // 节点按 task_attempts 的历史 node 定位，不拿当前节点冒充另一次执行。
-// tailLines/sinceSeconds 是**节点侧**查询参数：中枢只转发，不拼 raw、不重编号、不二次过滤。
-func (h *Hub) RequestLogs(ctx context.Context, namespaceID, taskID string, attempt int, previous bool, tailLines, sinceSeconds int, timeout time.Duration) (*LogsResult, error) {
+// tailLines/sinceSeconds/afterSequence 是**节点侧**查询参数：中枢只转发，不拼 raw、不重编号、不二次过滤。
+func (h *Hub) RequestLogs(ctx context.Context, namespaceID, taskID string, attempt int, previous bool, tailLines, sinceSeconds, afterSequence int, timeout time.Duration) (*LogsResult, error) {
 	task, err := h.db.GetTask(ctx, namespaceID, taskID)
 	if err != nil {
 		return nil, err
@@ -898,7 +979,7 @@ func (h *Hub) RequestLogs(ctx context.Context, namespaceID, taskID string, attem
 	}()
 	if err := sess.Send(ctx, &protocol.LogsRequestFrame{
 		Type: protocol.FrameLogsRequest, TaskID: taskID, RequestID: requestID, Attempt: attempt,
-		TailLines: tailLines, SinceSeconds: sinceSeconds,
+		TailLines: tailLines, SinceSeconds: sinceSeconds, AfterSequence: afterSequence,
 	}); err != nil {
 		h.detachSessionOnWriteFailure(sess, err)
 		return nil, err

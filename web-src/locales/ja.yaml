@@ -63,6 +63,7 @@ common:
     discard_body: このフォームの変更はまだ保存されていません。
     discard_confirm: 破棄
     keep_editing: 編集を続ける
+    input_title: '入力'
   undo:
     deleted: 「{name}」を削除しました
     revoked: 「{name}」を失効しました
@@ -223,6 +224,11 @@ index:
     evening: こんばんは
     with_name: '{greeting}、{name}'
   loading: イベント統計を読み込み中…
+  recovery_lost:
+    title: リカバリーコードを保存していません
+    body: リカバリーコードの平文は生成時に一度だけ表示されます。このブラウザーには保存済みの記録がありません。以前に生成している場合、再生成すると古いコードはすぐに使えなくなります。
+    action: いますぐ再生成
+    ack: 保存しました
   kpi:
     total: イベント総数
     all_time: 累計
@@ -323,8 +329,14 @@ scope:
   missing: "ネームスペースがまだ決まっていません"
   empty_hint: "ネームスペースがありません。まず 1 つ作成してください。"
   new_ns: "ネームスペースを作成"
-  new_ns_prompt: "新しいネームスペースの slug（小文字・数字・ハイフン）"
   new_ns_failed: "作成に失敗しました"
+  new_ns_name: "名前"
+  new_ns_name_hint: "小文字の英字・数字・- のみ、英字または数字で始まり 31 文字まで。例：payments"
+  new_ns_display: "表示名（任意）"
+  new_ns_display_hint: "空のときは名前と同じになります。"
+  new_ns_create: "作成"
+  new_ns_taken: "{name} というネームスペースは既にあります。"
+  new_ns_created: "ネームスペース {name} を作成しました"
   deployment_wide: "デプロイ全体で共通"
   all_namespaces: "すべてのネームスペース"
   all_sub: "すべてのネームスペースの合計"
@@ -400,6 +412,8 @@ message:
     rerun_version_original: "元の v{n}"
     rerun_note: "新しいタスクを作成します。元のタスクは変更されません。"
     rerun_params_hint: "パラメータは元のタスクからコピーし、選択したバージョンのパラメータ契約に合わせて正規化します（既定値の補完、契約外フィールドの無視）。契約に合わない場合は拒否されるため「パラメータを編集して再実行」を使ってください。"
+    rerun_resume_auto: "この能力は自動再開（rerun）を宣言しています：{reasons} のときプラットフォームが再実行タスクを作成し、最大 {rounds} 回までです。"
+    rerun_resume_precheck: "再開前に {checks} を順に確認します。どれかが満たされない場合は実行せず（ここからの手動再実行も同じ）、attempt は resume_precheck_failed になり、フォールバックに回します（どの条件かはフォールバック側に残ります）。"
     rerun_running: "再実行中…"
     rerun_gone: "この能力は削除または名前変更されたため、再実行できません。"
     rerun_prefill_unavailable: "ブラウザがパラメータを保存できませんでした（ストレージ利用不可）。能力ページで入力し直してください。"
@@ -444,6 +458,20 @@ message:
     logs_expired_gone: "保持期間を過ぎたかノードが破棄したため、元には戻りません。"
     logs_not_archived: "この実行のログアーカイブはまだありません"
     logs_not_archived_hint: "ノードがまだ実行中か、ログがまだアーカイブされていません。終了後に再読み込みしてください。"
+    logs_follow: "リアルタイム追尾"
+    logs_follow_stop: "追尾を停止"
+    logs_live: "リアルタイム追尾中"
+    logs_snapshot: "ハブの末尾スナップショット（ノードのアーカイブは利用不可）"
+    logs_stream_done: "この実行は終了しました"
+    logs_stream_replaced: "新しい実行に置き換えられました — 最新の実行を追跡します"
+    logs_snapshot_at: "ハブの末尾スナップショット（{at} に書き込み）。リアルタイム読み取りではありません"
+    logs_follow_previous: "「前回の実行」はリアルタイム追尾に対応していません。「現在」に戻してください"
+    logs_offline: "ノードがオフラインのため、この実行のログアーカイブを読めません"
+    logs_timeout: "ノードが制限時間内に応答しませんでした"
+    logs_unreadable: "ノード上のログアーカイブを読み取れません"
+    logs_internal: "ハブ内部エラーです。しばらくしてから再試行してください"
+    logs_stream_failed: "ログストリームが中断しました：{reason}"
+    logs_stream_refused: "サーバーがライブ追跡を拒否しました（同時接続上限またはセッション切れ）。停止しました。後で再試行してください"
     emissions: "emit 記録（拒否を含む）"
     missing: "URL にタスク id がありません。"
     not_found: "タスクがない、削除済み、または別の名前空間です。"
@@ -639,6 +667,10 @@ keys:
     revoke: 失効
   confirm:
     revoke: 「{name}」を失効しますか？この Key を使う Agent は報告できなくなります。
+    close_unsaved_title: '閉じる前に保存を確認'
+    close_unsaved: '閉じるとこのキーは二度と表示できません。保存しましたか？'
+    close_unsaved_ok: '保存しました — 閉じる'
+    close_unsaved_cancel: 'ここに留まる'
   toast:
     revoked: 「{name}」を失効しました
     revoke_failed: 失効に失敗：{msg}
@@ -647,6 +679,8 @@ keys:
     created: Key を作成しました
   error:
     no_scope: 少なくとも1つのスコープを選択してください
+    name_required: '後で無効化できるよう、このキーに名前を付けてください'
+    name_too_long: '名前は 64 文字までです（現在 {n} 文字）'
     no_plaintext: サーバーが Key の平文を返しませんでした
     create_failed: 作成に失敗：{msg}。サーバーが起動しているか確認して再試行してください。
   emptyTitle: 'API キーがまだありません'
@@ -655,10 +689,13 @@ security:
   subtitle: Passkey · パスワード · セッション · リカバリーコード
   intro: 「あなたは誰か」をすべて管理：Passkey 認証情報、パスワード、ログインセッション、 リカバリーコード。これらは「イベントをどこへ送るか」（ケイパビリティとソース）とは独立した軸です。
   add_passkey: Passkey を追加
+  stepup_body: '本人確認のため、現在のパスワードを入力してください。'
   passkey:
     title: Passkey 認証情報
     subtitle: パスワード不要のログイン認証情報。1アカウントで複数の Passkey を保持でき、同じエコシステム内のデバイス間で同期できます
     count: 件の認証情報
+    name_label: '名前'
+    name_confirm: '追加'
   password:
     title: パスワードログイン
     subtitle: Passkey に並ぶ2つ目のログイン手段。プラットフォーム認証器がない端末でも使えます。各アカウントは常に1つ以上のログイン手段を保持します
@@ -705,10 +742,20 @@ security:
     hint_none: 利用可能なリカバリーコードがありません。「再生成」で新しいセットを発行できます。
     hint_plaintext: 今すぐコピーして保存 · 離れるか再読み込みすると残数のみ表示されます
     confirm_regen: 再生成すると古いリカバリーコードはすべて直ちに無効になります。続行しますか？
+    stepup_password_title: '本人確認'
+    stepup_password_body: '再生成すると古いコードはすべて無効になります。現在のパスワードを入力してください。'
+    stepup_continue: '続行'
+    stepup_no_passkey: 'このブラウザは Passkey に対応していないため、本人確認をやり直せません。先にパスワードを設定してください。'
+    stepup_no_passkey_setting: 'このブラウザは Passkey に対応しておらず、アカウントにはすでに Passkey があります。本人確認ができないためパスワードを設定できません。Passkey に対応したブラウザ、または Passkey を登録した端末で操作してください。'
+    stepup_failed: '本人確認に失敗しました：{msg}'
+    stepup_requirement: '再生成には本人確認（現在のパスワードまたは Passkey）が必要で、その資格情報は今回のログインより前に存在する必要があります。今回のログイン後に設定したパスワードや追加した Passkey は使えないため、一度ログアウトして再ログインしてください。どちらも無いアカウントは再生成できません — コードを使い切ると二度とログインできないため、先にパスワードを設定してください。'
+    stepup_requirement_have: '再生成の前に本人確認（現在のパスワードまたは Passkey）が必要です。資格情報は今回のログインより前に存在する必要があるため、今回のログイン後に設定・追加した場合は一度ログアウトして再ログインしてください。'
+    stepup_no_credential: 'このアカウントにはパスワードも Passkey も無いため、リカバリーコードを再生成できません。既存のコードでログインしてパスワードを設定してください。使い切るとログインできなくなります。'
     toast_regen: 新しいリカバリーコードを生成しました。今すぐ保存してください
     toast_regen_failed: 生成に失敗しました。もう一度お試しください
     toast_status_failed: リカバリーコードの状態を読み込めません
     copy_all: すべてコピー
+    copy_manual: 'ブラウザがクリップボードへの書き込みを許可しませんでした。下のテキストは選択済みです。Ctrl/Cmd+C でコピーしてください。'
     copy: コピー
     copied: コピー済み
     status_loading: 読み込み中…
@@ -732,7 +779,9 @@ security:
   revoke: 失効
   last_active: 最終アクティブ {time}
   prompt:
-    rename: この Passkey に新しい名前を付けてください：
+    rename_title: 'Passkey の名前を変更'
+    rename_label: '新しい名前'
+    rename_save: '保存'
   confirm:
     delete: 'Passkey「{name}」を削除しますか？
 
@@ -1582,6 +1631,7 @@ nodes:
       download_failed: ノードが agent バイナリをダウンロードできませんでした
       not_supported: このプラットフォームは自己置き換えに対応していません（コンテナ内の読み取り専用 FS など）
       drain_unconfirmed: 'ノードのドレインが完了しませんでした（プロセスグループの終了を確認できず）。バイナリは置換されず、ノードはタスク受付を再開しています'
+      restarting_stuck: 'バイナリは置き換わりましたが、プロセスが新しいバージョンで再起動していません（ノードを手動で再起動してください）'
       node_offline: ノードがオフラインのため接続できません
       agent_binary_unavailable: ハブに agent バイナリが含まれていません
   status:
@@ -1756,6 +1806,8 @@ nodes:
     vars_source_local: "マシンのスナップショット"
     vars_source_node: "ノード既定値"
     vars_source_namespace: "名前空間"
+    vars_overridden_namespace: "名前空間の既定値は{source}で上書きされています（ここを変えても効きません）"
+    vars_overridden_node: "ノードの既定値は{source}で上書きされています（ここを変えても効きません）"
     vars_missing_value: "（欠落）"
     vars_required_badge: "必須"
     vars_used_by_n: "{n} 個の能力"
@@ -1806,9 +1858,10 @@ nodes:
     resume_title: "{name} の受付を再開しますか？"
     resume_confirm: "すぐに新しいタスクを受け取り始めます。"
     resume_done: "再開しました：{name} は新しいタスクを受け取ります。"
-    resume_offline_hint: "{name} はオフラインです。接続が戻ってから再開できます。"
     resume_failed: "再開できませんでした：{error}"
     not_draining: "このノードはすでに排出中ではありません。"
+    drained_by: "実行者 {actor}"
+    drained_at: "排出: {time}"
     upgrade: "更新を要求"
     upgrade_title: "{name} を更新しますか？"
     upgrade_confirm: "ノードは中枢が同梱する新しいバージョンをダウンロードして自動で再起動します。再起動中（通常 10 秒未満）は新しいタスクを受け取りませんが、実行中のタスクには影響しません。"
@@ -1821,6 +1874,23 @@ nodes:
     upgrade_failed: "更新は完了しませんでした。ノードは旧バージョンのままです（{error}）。"
     upgrading: "更新中…"
     upgrade_timeout: "更新が 2 分以内に完了しませんでした：ノードがまだダウンロード中か、失敗した可能性があります。再試行できます。"
+    upgrade_timeline: "アップグレードの進行状況"
+    upgrade_phase_downloaded: "ダウンロード済み"
+    upgrade_phase_verified: "検証済み"
+    upgrade_phase_drained: "新規受付を停止"
+    upgrade_phase_replaced: "バイナリを置換済み"
+    upgrade_phase_restarting: "再起動中"
+    upgrade_phase_reconnected: "新しいバージョンで再接続"
+    upgrade_status_sent: "アップグレード中"
+    upgrade_status_ok: "アップグレード完了"
+    upgrade_status_failed: "アップグレード失敗"
+    upgrade_status_stuck: "手動での再起動が必要"
+    upgrade_failed_reason: "{phase} で停止：{reason}"
+    upgrade_failed_only_reason: "理由：{reason}"
+    upgrade_stuck_hint: "バイナリは置換されましたが、プロセスが新しいバージョンで再起動していません。ノードで anode を再起動してください（systemctl restart anode など）。"
+    upgrade_from_to: "{from} → {to}"
+    upgrade_supervisor_none: "プロセス管理なし"
+    upgrade_supervisor_none_hint: "このノードにはプロセス管理（systemd など）がありません。アップグレードは自己再起動に依存し、失敗時は手動での再起動が必要です。"
     failed_unknown: "もう一度お試しください。失敗が続く場合は管理者に詳細を送ってください。"
     retry: "再試行"
     rotate_failed: "ローテーションできませんでした：{error}"
@@ -2176,6 +2246,9 @@ trace:
   legend_bad: "失敗"
   legend_pruned: "未実行（設定にあるが今回は通らなかった）"
   graph_legend: "凡例"
+  attempt_n: "試行 {n}"
+  related_title: "関連トレース（旧データ）"
+  related_desc: "これらのトレースにも同じ作業の試行があります。以前は再実行のたびに新しいトレースを作っていたため、履歴行は移行していません。"
   title: トレース
   subtitle: '1 本のトレースの全体像 — 何が起点で、どの経路を通り、各タスクがどれだけかかったか'
   back: イベント一覧へ戻る
@@ -2230,6 +2303,7 @@ trace:
     pruned_link: '剪枝の詳細を見る'
     empty: "このトレースから送出されたタスクはありません。"
     no_pruned: "保持されている枝刈り記録はありません。"
+    autorefresh: "自動更新中（{n} 秒ごと）"
     missing: "URL にトレース ID がありません（?traceId=trace_xxx）。"
 
 srcpage:
@@ -2575,8 +2649,8 @@ uxaudit:
       online: 'オンライン'
       offline: 'オフライン'
       applying_config: 'オンライン · 設定を適用中…'
-      draining_online: 'オンライン · 排出中'
-      draining: '排出中'
+      draining_online: 'オンライン · 排出中（手動）'
+      draining: '排出中（手動）'
       pending_apply: '未適用の新しい設定があります'
       demo_badge: 'サンプル'
       after_connect: '—（接続後に表示）'
@@ -2639,7 +2713,8 @@ uxaudit:
     session_empty_title: '有効なセッションがありません'
     default_new_name: '新しいデバイス'
     alert_no_webauthn: 'このブラウザは WebAuthn に対応していないため、Passkey を追加できません。最新の Chrome / Safari / Firefox をご利用ください。'
-    prompt_new_name: 'この Passkey の名前を入力してください（例：「メイン端末」）：'
+    prompt_new_name_title: 'この Passkey の名前'
+    prompt_new_name_hint: '名前は自分のデバイス一覧で見分けるためだけに使われます。'
 
   work:
     spark_na: トレンドデータなし
@@ -2796,19 +2871,39 @@ namespaces:
     col_nodes: "ノード"
     col_sources: "ソース"
     col_tasks: "タスク"
+    col_playbooks: "プレイブック"
+    col_events: "イベント"
+    col_deployments: "デプロイ"
     col_created: "作成日時"
+    create: "ネームスペースを作成"
+    delete: "削除"
+    delete_title: "ネームスペース {name} を削除しますか？"
+    delete_body: "元に戻せません。ネームスペース内のものも一緒に消えます。"
+    delete_last: "ネームスペースは最低 1 つ必要です。"
+    delete_blocked_title: "このネームスペースにはまだ中身があります"
+    delete_blocked_body: "下のリソースを先に削除するか移してから、ネームスペースを削除してください。"
+    delete_blocked_no_target: "これらの依存を個別に整理するページはありません（タスクとデプロイはノード詳細にあります）。空にするには下のまとめて削除を使ってください。"
+    delete_go_cleanup: "整理する →"
+    delete_force_toggle: "これらのリソースごと削除する"
+    delete_force_hint: "確認のため {name} を入力"
+    delete_force: "リソースごと削除"
+    deleted: "ネームスペース {name} を削除しました"
+    stale: "このネームスペースは他で変更されました。更新してからやり直してください。"
+    delete_blocked_generic: "依存リソースが残っているため削除できません。"
+    delete_blocked_unreaped: "回収待ちのタスクが {n} 件、占有記録が {m} 件残っています。解消してから再試行してください。"
+    delete_blocked_retained: "他のネームスペースがここのオブジェクトを参照しているため、まとめて削除できません。"
+    delete_blocked_unknown: "サーバーが一覧にない依存関係を報告しました（ホバーで原文を表示）。"
 namespace:
   v4:
     title: "ネームスペース"
-    subtitle: "既定 vars · 設定リビジョン · ノードごとの有効変数"
+    subtitle: "既定 vars · ノードごとの有効変数"
     back: "ネームスペース一覧へ"
-    scope: "現在のネームスペース"
     scope_label: "ネームスペース"
-    counts: "件数（派生）"
     count_capabilities: "能力"
     count_nodes: "ノード"
     count_sources: "ソース"
     count_tasks: "タスク"
+    count_tasks_hint: "タスク一覧はノード詳細にあります（先にノードを選択）"
     effective: "あるノードの有効変数"
     node: "ノード"
     effective_hint: 'ローカル > ノード > ネームスペースの順に、変数ごとに解決します。各値の出所はサーバーが示します。'
@@ -2818,19 +2913,21 @@ namespace:
     node_offline: "オフライン"
     node_draining: "ドレイン中"
     node_online_draining: "オンライン（ドレイン中）"
+    node_status_applied: "設定は反映済み"
+    node_status_applying: "設定を反映中…"
+    node_status_pending: "まだ反映されていません"
+    revisions: "設定リビジョン {config} · 反映済み {effect}"
+    revisions_pending: "設定リビジョン {config} · まだ反映されていません"
+    advanced: "上級：ドキュメントとして編集"
     effective_source_hint: '各値の出所はサーバーが示します：ローカルスナップショット > ノード既定 > ネームスペース既定。ここで設定する既定値に「能力ごと」の層はなく、その層はノード側の limits にだけあります。'
-    vars_table_title: "名前空間変数（この表は名前空間の既定値を書きます）"
+    vars_table_title: "既定の変数"
     vars_table_hint: "値と出所は選択中のノードで解決されます。ここでの増減・変更は名前空間の既定値で、保存時に同じ YAML 文書へ直列化されます（唯一の書き込み口）。"
-    vars_raw_title: "生 JSON（上級）"
+    vars_raw_title: "生 JSON"
     vars_raw_hint: "保存も同じ YAML 文書に書き込みます。表は同じ事実の構造化された入力口です。"
     yaml_title: "ネームスペース YAML（読み取り専用）"
     yaml_hint: '現在の設定からサーバーが生成する読み取り専用のドキュメントです。'
     yaml_view: "現在のドキュメント"
     context_namespace: "ネームスペースのコンテキスト"
-    links: "このネームスペースの他のもの"
-    link_caps: "能力 →"
-    link_sources: "ソース →"
-    link_events: "イベント →"
     pick_node: "ノードを選ぶと、このネームスペースでの有効変数が表示されます。"
     no_nodes: "ノードがまだありません。"
     no_param: "name パラメータがありません：ネームスペース一覧から入ってください。"

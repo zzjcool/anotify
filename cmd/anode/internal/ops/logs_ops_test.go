@@ -151,7 +151,6 @@ func TestLogsRequestNoArchiveRawOnlyAndUnreadable(t *testing.T) {
 		t.Fatalf("raw-only 档案必须 logs_unreadable（不是空成功）：%+v", resp)
 	}
 
-	// 坏索引同样是 logs_unreadable。
 	writeIndexed(t, store, "broken", 1, nil, logFeed{protocol.LogStreamStdout, []byte("x\n")})
 	indexPath := filepath.Join(store.Root, hexNameForOps("broken"), "1", resultstore.LogsDirName, resultstore.LogIndexFileName)
 	if err := os.WriteFile(indexPath, []byte("not-json\n"), 0o600); err != nil {

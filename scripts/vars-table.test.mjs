@@ -105,7 +105,7 @@ test('buildRows：五列数据（名字/值/来源/被谁要/缺）与 effective
 	assert.deepEqual(plain(byName.SOURCE_ROOT), {
 		name: 'SOURCE_ROOT', value: '/local-src', source: 'local',
 		usedBy: ['build@3', 'test@1'], missing: false, locked: true, shadowed: false,
-		owned: false,
+		overridden: [], owned: false,
 	});
 	assert.equal(byName.NODE_ONLY.value, 'node-default');
 	assert.equal(byName.NODE_ONLY.source, 'node');
@@ -165,6 +165,29 @@ test('rowsToVars：只收有值的行；missing 与 deleted 都不写', () => {
 	assert.deepEqual(plain(Object.keys(filled).sort()), ['JAVA_HOME', 'NODE_ONLY']);
 	// 别的层的行即使有值也不会被写进本层默认值（行编辑后才会置 owned）。
 	assert.deepEqual(plain(V.rowsToVars(rows.map((r) => ({ ...r, owned: false })))), {});
+});
+
+test('buildRows：被上层压住的低层值逐条列出（同值不列）', () => {
+	const V = load();
+	const rows = V.buildRows({
+		effective: {
+			REGION: { value: 'local-machine', source: 'local' },
+			TEAM: { value: 'infra', source: 'node' },
+			SAME: { value: 'x', source: 'local' },
+		},
+		local: { REGION: 'local-machine', SAME: 'x' },
+		nodeVars: { REGION: 'node-region', TEAM: 'infra', SAME: 'x' },
+		namespaceVars: { REGION: 'ns-default', TEAM: 'ns-team', SAME: 'x' },
+		required: {},
+		layer: 'namespace',
+	});
+	const byName = Object.fromEntries(rows.map((r) => [r.name, r]));
+	assert.deepEqual(plain(byName.REGION.overridden), [
+		{ source: 'namespace', value: 'ns-default' },
+		{ source: 'node', value: 'node-region' },
+	], '本机值与两份低层值不同 → 两份都要看得见（命名空间页要回答「改了为什么没生效」）');
+	assert.deepEqual(plain(byName.TEAM.overridden), [{ source: 'namespace', value: 'ns-team' }]);
+	assert.deepEqual(plain(byName.SAME.overridden), [], '同值不算被覆盖（列出来只会让人以为改了不生效）');
 });
 
 test('rowsToVars：文档里已有、但被上层压住的键不会被表格保存顺手删掉', () => {

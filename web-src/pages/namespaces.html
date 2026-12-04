@@ -7,9 +7,10 @@
      ui_shift 的 #384 门禁把「主内容需要横滚才能读」判为失败。行 + 自动换行的
      chip 在窄屏自然折成两行，信息一个不少。 */
   .nsl-list { display: grid; min-width: 0; }
-  .nsl-row { display: grid; gap: 10px; padding: 14px 16px; border-top: 1px solid var(--line); color: inherit; text-decoration: none; min-width: 0; }
+  .nsl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px; border-top: 1px solid var(--line); min-width: 0; }
   .nsl-row:first-child { border-top: 0; }
   .nsl-row:hover { background: var(--surface-2); }
+  .nsl-main { display: grid; gap: 10px; padding: 14px 16px; color: inherit; text-decoration: none; min-width: 0; }
   .nsl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
   .nsl-name { color: var(--text); font-weight: 600; }
   .nsl-sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -17,22 +18,52 @@
   .nsl-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-1); font-size: 11px; color: var(--muted); }
   .nsl-chip b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
   .nsl-created { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .nsl-aside { padding: 8px 10px 0 0; }
   .nsl-message { padding: 16px; }
+  .nsd-body { display: grid; gap: 10px; min-width: 0; }
+  .nsd-list { display: grid; gap: 4px; margin: 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 </style>
 {{end}}
 {{define "content"}}
 <div id="page-main"><div class="page c2-stack">
   <div class="page-head">
     <div class="min-w-0"><h2 class="page-title">{{t "namespaces.v4.title"}}</h2><p class="page-sub">{{t "namespaces.v4.subtitle"}}</p></div>
-    <div class="page-actions"><button id="ns-refresh" class="btn btn-ghost" type="button">{{t "namespaces.v4.refresh"}}</button></div>
+    <div class="page-actions">
+      <button id="ns-create" class="btn btn-primary" type="button">{{t "namespaces.v4.create"}}</button>
+      <button id="ns-refresh" class="btn btn-ghost" type="button">{{t "namespaces.v4.refresh"}}</button>
+    </div>
   </div>
   <section class="card" aria-live="polite"><div id="ns-list" class="nsl-list"><div class="nsl-message c2-note">{{t "namespaces.v4.loading"}}</div></div></section>
 </div></div>
+<div id="ns-delete" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ns-delete-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <div class="modal-head-main"><div class="modal-title-wrap"><h2 id="ns-delete-title" class="modal-title"></h2></div></div>
+      <button id="ns-delete-close" class="modal-close" type="button" aria-label="{{t "common.close"}}">×</button>
+    </div>
+    <div class="modal-body nsd-body">
+      <p id="ns-delete-body" class="c2-note"></p>
+      <ul id="ns-delete-blockers" class="nsd-list"></ul>
+      <div id="ns-delete-force-box" class="field" hidden>
+        <label id="ns-delete-expect-label" class="field-label" for="ns-delete-expect"></label>
+        <input id="ns-delete-expect" class="input" type="text" autocomplete="off" spellcheck="false">
+      </div>
+      <p id="ns-delete-error" class="field-error" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <div class="modal-foot-start"><button id="ns-delete-force-toggle" class="btn btn-danger" type="button" hidden></button></div>
+      <button id="ns-delete-cancel" class="btn btn-ghost" type="button">{{t "common.dialog.cancel"}}</button>
+      <button id="ns-delete-cleanup" class="btn btn-primary" type="button"></button>
+      <button id="ns-delete-force" class="btn btn-danger" type="button" disabled hidden></button>
+    </div>
+  </div>
+</div>
 {{end}}
 {{define "script"}}
+<script src="/namespace-list.js"></script>
 <script>
 (() => {
-  const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('namespaces.v4.' + key);
+  const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('namespaces.v4.' + key), NL = window.AnotifyNamespaceList;
   A.mountLayout({ active: 'namespaces', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：列表本身是部署级的 ⇒ 侧栏给静态徽标，不再给点了什么都不变的切换器
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
   const unk = () => A.t('common.unknown');
@@ -40,13 +71,17 @@
     const n = status && status.counts ? status.counts[key] : undefined;
     return Number.isInteger(n) ? String(n) : unk();
   };
+  const nsPath = name => '/v1/namespaces/' + encodeURIComponent(name);
+  let NAMES = [], DELETE = null;
+  const scopeName = () => (A.readScope() || {}).namespace || '';
   /* displayName 是**用户数据**，不是界面文案：用 data-raw-content 标记成
      只能包文本的 SPAN —— i18n 矩阵据此豁免它（并仍禁止拿标记包 UI 容器）。 */
   function row(resource) {
     const meta = resource.metadata || {}, status = resource.status || {};
-    const row = make('a', 'nsl-row');
-    row.dataset.ns = meta.name || '';
-    row.href = 'namespace.html?name=' + encodeURIComponent(meta.name || '');
+    const row = make('div', 'nsl-row');
+    const link = make('a', 'nsl-main');
+    link.dataset.ns = meta.name || '';
+    link.href = 'namespace.html?name=' + encodeURIComponent(meta.name || '');
     const head = make('div', 'nsl-head');
     head.append(make('span', 'nsl-name', meta.name || unk()));
     if (meta.displayName) {
@@ -61,12 +96,15 @@
       chip.append(make('b', null, count(status, key)));
       chips.append(chip);
     }
-    row.append(head, chips);
+    link.append(head, chips);
     if (meta.creationTimestamp) {
       const created = make('span', 'nsl-created', t('col_created') + ' · '); // 本地年月日：切 ISO 串取的是 UTC 日期
       created.append(A.fmt.time(meta.creationTimestamp, { mode: 'date' }));
-      row.append(created);
+      link.append(created);
     }
+    const aside = make('div', 'nsl-aside');
+    aside.append(A.actionMenu([{ label: t('delete'), danger: true, act: 'ns-delete', run: () => removeNamespace(resource) }]));
+    row.append(link, aside);
     return row;
   }
   const message = (node, text) => {
@@ -74,19 +112,119 @@
     if (text != null) box.append(make('p', 'c2-note', text)); else box.append(node);
     return box;
   };
-  /* 命名空间是 cluster 级资源：列表页只读一份真实 NamespaceList（含派生计数）。
-     不发明「批量删除 / 配额」这类没有 API 的动作：这里能做的事就是进入某个 ns。 */
   async function load() {
     $('ns-list').replaceChildren(message(null, t('loading')));
     try {
       const doc = await A.api('/v1/namespaces');
       if (!doc || !Array.isArray(doc.items)) throw new Error(A.t('common.request_failed'));
-      const rows = doc.items.map(row);
+      NAMES = doc.items;
+      const rows = NAMES.map(row);
       $('ns-list').replaceChildren(...(rows.length ? rows : [message(null, t('empty'))]));
     } catch (e) {
       $('ns-list').replaceChildren(message(A.loadErrorNode(e, load), null));
     }
   }
+  function causesOf(err) {
+    return err && err.details && Array.isArray(err.details.causes) ? err.details.causes : [];
+  }
+  /* 认不出的服务端句子不冒充本地化正文：正文给通用说法，原文落在 title 上排障（#631 review）。 */
+  function renderBlockers(err) {
+    const blockers = NL.blockersOf(causesOf(err), A.t);
+    $('ns-delete-blockers').replaceChildren(...blockers.map(item => {
+      const li = make('li', null, item.text);
+      if (item.raw) li.title = item.raw;
+      return li;
+    }));
+    return blockers;
+  }
+  function closeDelete() { A.closeModal($('ns-delete')); DELETE = null; }
+  function showDeleteError(e) {
+    $('ns-delete-error').hidden = false;
+    $('ns-delete-error').textContent = NL.errorText(e, A.t);
+    $('ns-delete-error').dataset.reason = String((e && e.reason) || '');
+  }
+  function paintCleanup(name, blockers) {
+    const page = NL.cleanupTarget(blockers);
+    $('ns-delete-body').textContent = page ? t('delete_blocked_body') : t('delete_blocked_no_target');
+    $('ns-delete-cleanup').textContent = t('delete_go_cleanup');
+    $('ns-delete-cleanup').hidden = !page;
+    $('ns-delete-cleanup').onclick = () => {
+      A.closeModal($('ns-delete'));
+      location.assign(page + '?namespace=' + encodeURIComponent(name));
+    };
+  }
+  function openBlocked(resource, err) {
+    DELETE = resource;
+    const name = resource.metadata.name, blockers = renderBlockers(err);
+    $('ns-delete-title').textContent = t('delete_blocked_title').replace('{name}', name);
+    paintCleanup(name, blockers);
+    $('ns-delete-force-toggle').hidden = false;
+    $('ns-delete-force-toggle').textContent = t('delete_force_toggle');
+    $('ns-delete-force').textContent = t('delete_force');
+    $('ns-delete-force-box').hidden = true;
+    $('ns-delete-force').hidden = true;
+    $('ns-delete-force').disabled = true;
+    $('ns-delete-expect').value = '';
+    $('ns-delete-expect-label').textContent = t('delete_force_hint').replace('{name}', name);
+    $('ns-delete-error').hidden = true;
+    A.openModal($('ns-delete'));
+  }
+  async function afterDelete(name) {
+    const gone = scopeName() === name;
+    let switched = '';
+    if (gone) {
+      // 落盘走 saveScope（总写）：setScope 只比模块内存里的 scope，另一标签页改过
+      // localStorage 时它会直接 early return，正好留下指向已删 ns 的范围（#631 review）。
+      const next = NL.nextScope(NAMES.map(row => row.metadata.name), name);
+      if (next) { A.saveScope({ namespace: next }); switched = next; }
+    }
+    A.toast(switched ? A.t('scope.healed').replace('{ns}', switched) : t('deleted').replace('{name}', name));
+    await load();
+  }
+  async function removeNamespace(resource) {
+    const name = resource.metadata.name;
+    if (NAMES.length <= 1) { A.toast(t('delete_last'), 'error'); return; }
+    const ok = await A.confirmDanger({ title: t('delete_title').replace('{name}', name), body: t('delete_body'), confirmLabel: t('delete') });
+    if (!ok) return;
+    try {
+      await A.api(A.deletePath(nsPath(name), resource.metadata.resourceVersion), { method: 'DELETE' });
+      await afterDelete(name);
+    } catch (e) {
+      if (e && e.status === 409 && e.reason === 'Conflict') { openBlocked(resource, e); return; }
+      A.toast(NL.errorText(e, A.t), 'error');
+    }
+  }
+  $('ns-delete-force-toggle').onclick = () => {
+    $('ns-delete-force-toggle').hidden = true;
+    $('ns-delete-force-box').hidden = false;
+    $('ns-delete-force').hidden = false;
+    $('ns-delete-expect').focus();
+  };
+  $('ns-delete-expect').oninput = () => {
+    $('ns-delete-force').disabled = !DELETE || $('ns-delete-expect').value.trim() !== DELETE.metadata.name;
+  };
+  $('ns-delete-force').onclick = async () => {
+    if (!DELETE) return;
+    const resource = DELETE, name = resource.metadata.name;
+    $('ns-delete-force').disabled = true;
+    $('ns-delete-error').hidden = true;
+    try {
+      await A.api(A.deletePath(nsPath(name), resource.metadata.resourceVersion) + '&force=true', { method: 'DELETE' });
+      A.closeModal($('ns-delete')); DELETE = null;
+      await afterDelete(name);
+    } catch (e) {
+      if (e && e.status === 409 && e.reason === 'Conflict') paintCleanup(name, renderBlockers(e));
+      showDeleteError(e);
+      $('ns-delete-force').disabled = false;
+    }
+  };
+  for (const id of ['ns-delete-cancel', 'ns-delete-close']) $(id).onclick = closeDelete;
+  $('ns-delete').addEventListener('click', event => { if (event.target === $('ns-delete')) closeDelete(); });
+  $('ns-delete').addEventListener('modal:dismiss', event => { event.preventDefault(); closeDelete(); });
+  $('ns-create').onclick = async () => {
+    const created = await A.createNamespace();
+    if (created) location.assign('namespace.html?name=' + encodeURIComponent(created));
+  };
   $('ns-refresh').onclick = load;
   load();
 })();

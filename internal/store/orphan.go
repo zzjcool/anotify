@@ -14,7 +14,7 @@ import (
 // 「孤儿」是**派不出去**的 pending 任务，两种病因要分开处置：
 //
 //	no_capability  任务钉住的能力行已经不存在（能力/版本被删）——只能放弃或重放
-//	no_online_node 能力还在，但没有任何在线节点能跑它（节点全下线 / 机器级配置未 apply）
+//	no_online_node 能力还在，但没有任何在线且未排空的节点能跑它（节点全下线 / 排空中 / 机器级配置未 apply）
 //
 // 为什么不自动 abandon：孤儿任务是**事故证据**（「这条事件本该被处理，却没被处理」），
 // 自动删掉会把现场一起清掉。要不要自动化、阈值多少是运营策略，不是数据层的事。
@@ -23,7 +23,7 @@ import (
 const (
 	// OrphanNoCapability 表示任务钉住的能力行已不存在。
 	OrphanNoCapability = "no_capability"
-	// OrphanNoOnlineNode 表示能力还在，但没有在线节点能跑它。
+	// OrphanNoOnlineNode 表示能力还在，但没有在线且未排空的节点能跑它。
 	OrphanNoOnlineNode = "no_online_node"
 )
 
@@ -48,13 +48,13 @@ type OrphanPendingTask struct {
 //
 //  1. no_capability：`tasks.capability_id` 在 capability_versions 里查不到（被删/被换版）；
 //  2. no_online_node：能力行在，但**没有一台节点满足**派发前提。这一条与派发路径
-//     用的是**同一份判定**（EligibleNodesForTask → nodeEligibility）：在线 + ns 申报∩授权
+//     用的是**同一份判定**（EligibleNodesForTask → nodeEligibility）：在线且未排空 + ns 申报∩授权
 //     + 机器级配置已 applied + 部署了该 digest(applied) + commands 全 found +
 //     `spec.requires.values` 在**任务钉住的 ns 输入快照**里都能解析。
 //     不用「online + 已部署」这种近似判据：那会把「配置没 apply」「缺命令」「缺值」
 //     的任务从孤儿视图里漏掉，而它们正是最需要被看见的一批。
 //
-// olderThanSec 是安全阀：刚建出来的任务在派发瞬间也可能短暂「没有在线节点」，
+// olderThanSec 是安全阀：刚建出来的任务在派发瞬间也可能短暂「没有可派发的节点」，
 // 把它当孤儿会误报。<=0 按 1 小时兜底——这里不允许「立刻把所有 pending 都列成孤儿」。
 // no_capability 那一类不受安全阀约束：能力行都没了，等再久也不会自己好。
 //

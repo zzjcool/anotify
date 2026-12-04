@@ -7,7 +7,7 @@ metadata:
 
 spec:
   concurrency:
-    maxPerNode: 2
+    maxPerNode: 4
     locks:
       - name: 'issue:$(vars.REPO_DIR):$(params.issue)'
         mode: shared
@@ -38,10 +38,17 @@ spec:
     idleTimeoutSec: 900
     onFailure:
       to: '{{values.project}}-record'
-      reasons: [timeout, no_progress, max_attempts_exceeded]
+      reasons: [timeout, no_progress, max_attempts_exceeded, script_failed, resume_precheck_failed]
       params:
         outcome: interrupted
         findings: '现场见 artifacts/agent.log 与 trace'
+    resume:
+      when: [script_failed, no_progress]
+      mode: rerun
+      maxRounds: 1
+      preCheck:
+        - name: pr-still-open
+          run: 'test -z "$ANOTIFY_PARAM_PR" || [ "$(gh pr view "$ANOTIFY_PARAM_PR" --repo "$ANOTIFY_PARAM_REPO" --json state -q .state 2>/dev/null)" = OPEN ]'
   run:
     entrypoint: run.sh
     files:
@@ -122,8 +129,7 @@ spec:
           done
         }
         if [ -n "$head_sha" ]; then
-          # fix 刚推完远端可能还没就绪（#598：invalid reference），显式取该 sha 并重试；sha 只进 FETCH_HEAD，
-          # 下面用 cat-file 确认对象在，再 worktree add <sha>
+          # fix 刚推完远端可能还没就绪（#598）：取 sha 并重试、只进 FETCH_HEAD，再用 cat-file 确认
           fetch_origin "$head_sha"
           git -C "$repo_dir" cat-file -e "$head_sha^{commit}" 2>/dev/null || head_sha=""
         fi

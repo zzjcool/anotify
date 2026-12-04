@@ -221,7 +221,10 @@
         <h2 class="page-title font-display">{{t "trace.title"}}</h2>
         <p id="trace-sub" class="page-sub b2-wrap"></p>
       </div>
-      <button id="trace-refresh" class="btn btn-ghost" type="button">{{t "events.v4.refresh"}}</button>
+      <div class="flex flex-wrap items-center gap-4">
+        <span id="trace-auto" class="card-sub" hidden></span>
+        <button id="trace-refresh" class="btn btn-ghost" type="button">{{t "events.v4.refresh"}}</button>
+      </div>
     </div>
     <div id="trace-error" role="status"></div>
     <div id="trace-content" class="grid gap-4" aria-busy="true">
@@ -270,6 +273,9 @@
     const content = document.getElementById("trace-content");
     const errorBox = document.getElementById("trace-error");
     let graph = null;
+    function traceLink(uid) {
+      return "trace.html?namespace=" + encodeURIComponent(readScope().namespace) + "&traceUID=" + encodeURIComponent(uid);
+    }
     function taskLink(name) {
       return "message.html?namespace=" + encodeURIComponent(readScope().namespace) + "&id=" + encodeURIComponent(name);
     }
@@ -354,14 +360,25 @@
     function taskRow(resource) {
       const task = model.task(resource);
       const row = el("div", { class: "tr-task", "data-task": task.name, "data-parent": task.parentTaskId || "" });
+      const attemptIndex = task.attemptIndex == null ? 1 : task.attemptIndex;
       row.append(el("div", { class: "tr-head" },
         el("span", { class: "tr-cap", text: task.capability.name }),
         el("span", { class: "tr-ver", text: "@" + task.capability.version }),
         el("a", { class: "tr-id", href: taskLink(task.name), text: task.name }),
         el("span", { class: "badge " + (PHASE_BADGE[task.phase] || "badge-neutral"), "data-phase": task.phase,
-          text: A.codeLabel("phase", task.phase) || "—" })));
+          text: A.codeLabel("phase", task.phase) || "—" }),
+        attemptIndex > 1
+          ? el("span", { class: "tr-ver", "data-attempt-index": attemptIndex,
+              text: t("trace.attempt_n", "第 {n} 次尝试").replace("{n}", String(attemptIndex)) })
+          : null));
       row.append(el("p", { class: "tr-meta", text: t("message.v4.attempt", "尝试 / 上限") + " " +
         task.attempt + "/" + task.maxAttempts + (task.waitingReason ? " · " + task.waitingReason : "") }));
+      if (task.rerunOf) {
+        row.append(el("p", { class: "tr-meta" },
+          el("span", { text: t("message.v4.rerun_of_prefix", "这是") }),
+          el("a", { class: "tr-id", href: taskLink(task.rerunOf), text: task.rerunOf }),
+          el("span", { text: t("message.v4.rerun_of_suffix", "的重跑。") })));
+      }
       /* 空值字段不占位（同 MSG-1）：只列真正有值的那几个，不留一屏 '—' */
       const extras = [];
       if (task.parentTaskId) extras.push("parentTaskId: " + task.parentTaskId);
@@ -375,27 +392,32 @@
       if (graph?.destroy) graph.destroy();
       graph = null;
       content.replaceChildren();
-      // 图**自带**标题栏（源 · 任务数 · 回放）与外框：外面再裹一层 card + 卡片标题
-      // 就是两层框套在一起（"真实业务任务链"那层纯装饰）。直接把图放进内容区。
-      // 容器仍叫 #trace-graph：renderFlow 会把 flograph--silk 之类的类挂在它身上，
-      // e2e 也按这个 id 找节点。
-      // 容器**不再**带 overflow-x-auto：flograph 已经在 .flograph-scroll 里自己做横向
-      // 滚动 + 细滚动条，外面再套一层滚动容器就是二次裁剪（滚两下才到边，移动端
-      // 还会吃掉一档可用宽度）。图的裁剪/图例/对比度归 flograph（A 集群）。
+      // 图**自带**标题栏与外框：外面再裹 card 就是两层框套在一起。容器仍叫
+      // #trace-graph（renderFlow 挂类、e2e 按 id 找），且**不再**带 overflow-x-auto
+      // （flograph 自己滚动，外层再套就是二次裁剪）。
       const flow = el("div", { id: "trace-graph" });
       const tasks = section(t("trace.v4.tasks"), "trace-tasks");
       const events = section(t("trace.v4.events"), "trace-events");
       const pruned = section(t("trace.v4.pruned"), "trace-pruned");
+      /* #880：旧数据的每次 rerun 都新开一条 trace（历史行不迁移），relatedTraces 是反查出来的入口。 */
+      const related = Array.isArray(doc.relatedTraces) ? doc.relatedTraces : [];
+      const relatedCard = related.length
+        ? (() => {
+            const rel = section(t("trace.related_title", "相关链路（旧数据）"), "trace-related");
+            rel.body.append(el("p", { class: "tr-meta", text: t("trace.related_desc", "这些 trace 里也有同一件事的尝试：这条链的历史曾经每次重跑都新开一条 trace，历史行不迁移。") }));
+            related.forEach((id) => rel.body.append(el("a", { class: "tr-id", href: traceLink(id), text: id })));
+            return rel.card;
+          })()
+        : null;
       // #375：剪枝/失败原因上移到事件事实之前（它回答的是「哪一步没走 / 为什么」），
       // 事件原始的 JSON 事实放后面并默认收起。
-      content.append(flow, tasks.card, pruned.card, events.card);
+      content.append(flow, ...(relatedCard ? [relatedCard] : []), tasks.card, pruned.card, events.card);
       if (doc.tasks.length) {
         const triggeredBy = sourceEventOf(doc);
         const result = graphs.taskChain(flow, {
           tasks: doc.tasks,
-          // 底图 = 这个源在「源」页配置的静态拓扑。**没有它就没有触发器节点**，
-          // 也没有"被剪枝的分支"——图上只剩执行过的那一条直线，而这页要回答的
-          // 恰恰是"为什么另一条没走"（taskChain 的源码把 root 节点建在 base 分支里）。
+          // 底图 = 源页的静态拓扑：没有它就没有触发器节点、也没有"被剪枝的分支"，
+          // 图上只剩执行过的那条直线，而这页要答的恰恰是"为什么另一条没走"。
           baseGraph: baseGraph,
           sourceLabel: triggeredBy?.spec.involvedObject?.name || "",
           sourceSub: triggeredBy?.spec.eventType || "",
@@ -403,13 +425,13 @@
           // 传 false 会直接落到最终态 —— 打开这页看到的永远是"已经播完"的图，
           // 而偏偏这页最该看懂的就是"先谁后谁"。
           t,
-          // 这一页没有卡片标题上的「全屏」入口（源详情页有），所以必须保留工具栏版本 ——
-          // 否则链路图根本没法全屏看（flograph 的默认是「不放进工具栏」）。
+          // 本页没有卡片标题上的全屏入口，必须保留工具栏版本（否则图没法全屏）。
           showFullscreen: true,
           onNodeClick(task) { location.href = taskLink(task.name); },
         });
         graph = result?.graph;
         tasks.body.append(...doc.tasks.map(taskRow));
+        autoWanted = doc.tasks.some(resource => ACTIVE_PHASES.has(model.task(resource).phase));
       } else {
         flow.append(stateNode({
           icon: ICON_SEARCH,
@@ -418,6 +440,7 @@
           back: { href: backToList(), text: t("trace.back", "返回事件流") },
         }));
         tasks.body.append(el("p", { class: "tr-meta", text: t("trace.v4.empty") }));
+        autoWanted = false;
       }
       for (const resource of doc.events) {
         const event = model.event(resource);
@@ -506,8 +529,10 @@
         // 图库是 defer 加载的：走 partials.js 的统一门闩（重试用同一入口，已 resolved）。
         const graphs = await A.graphLib(t("trace.nolib"));
         render(doc, graphs, await loadBaseGraph(doc));
+        scheduleAutoRefresh();
       } catch (error) {
         if (graph?.destroy) graph.destroy();
+        stopAutoRefresh();
         content.replaceChildren();
         /* 缺参用 #582 那句指向 `?traceUID=evt_…` 的说明（四语文案与用例都钉住了）；
            404 走 #576 的共享「找不到」组件。 */
@@ -525,6 +550,45 @@
         content.removeAttribute("aria-busy");
         button.disabled = false;
       }
+    }
+    /* #810：链路上还有活跃任务时轻量自动刷新：v4 的活跃相位只有 pending / running
+       （assigned/acked 是 v3 词表，store 的相位闭集里没有它们）。全终态自己停、
+       切后台立刻停、切回再续，同一时刻只有一个定时器。 */
+    const ACTIVE_PHASES = new Set(["pending", "running"]);
+    const AUTO_REFRESH_MS = 5000;
+    let autoTimer = null;
+    let autoWanted = false;
+    function autoLabel() {
+      return node('trace-auto');
+    }
+    function node(id) { return document.getElementById(id); }
+    function stopAutoRefresh() {
+      if (autoTimer) clearTimeout(autoTimer);
+      autoTimer = null;
+      const label = autoLabel();
+      if (label) label.hidden = true;
+    }
+    function scheduleAutoRefresh() {
+      if (autoTimer) clearTimeout(autoTimer);
+      autoTimer = null;
+      // 严格比较 "visible"：拿不到 Page Visibility 就不猜，宁可不刷。
+      // 停的时候必须走 stopAutoRefresh：只清定时器会留下「自动刷新中」标签（#810 review）。
+      if (!autoWanted || document.visibilityState !== "visible") {
+        stopAutoRefresh();
+        return;
+      }
+      autoTimer = setTimeout(() => { autoTimer = null; load(); }, AUTO_REFRESH_MS);
+      const label = autoLabel();
+      if (label) {
+        label.textContent = t("trace.v4.autorefresh", "自动刷新中（每 {n} 秒）").replace("{n}", String(AUTO_REFRESH_MS / 1000));
+        label.hidden = false;
+      }
+    }
+    if (document.addEventListener) {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") scheduleAutoRefresh();
+        else stopAutoRefresh();
+      });
     }
     document.getElementById("trace-refresh").addEventListener("click", load);
     A.mountPullRefresh(load);

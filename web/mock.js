@@ -106,7 +106,6 @@
 	// 独立的创建序号在删除/快照恢复后仍保留；只在成功创建/commit 时分配。
 	const nextUID = (kind) => kind + "_mock_created_" + (++state.allocationCounters[0].uidSeq);
 
-	// 命名空间（cluster-scoped）。三个：默认 / 生产 / 团队 A。
 	const NS_DEFAULT = "default";
 
 	// agent 自升级：中枢自己带的 agent 二进制版本（真环境来自 internal/version.String()）。
@@ -160,7 +159,6 @@
 		latencyMs: 120,
 	};
 
-	// 辅助：按名字取能力（最高版本）—— MockApi.capByName 用它。
 	function capByName(name, ns) {
 		const list = state.capabilities.filter(
 			(c) => c.name === name && (ns == null || c.ns === ns),
@@ -180,11 +178,6 @@
 		return { name: s.slice(0, at), version: v };
 	}
 
-	// 把引用解析成能力行；解析不到返回 null。
-	//
-	// `name`     → 该名字的最高版本（= latest，升级自动生效）
-	// `name@ver` → 那一版（钉死）
-	//
 	// 版本历史在 mock 里存于 `row.versions`（归档行），所以钉死旧版本也要能解析：
 	// 归档行返回一个只含 `{ns,name,version,digest,archived}` 的视图 —— 它有
 	// 部署身份（digest），但没有当前版本才有的 spec/status。
@@ -1554,7 +1547,7 @@
 		return declared.filter((ns) => authorized.indexOf(ns) >= 0);
 	}
 
-	// 在线 = 这一刻有已认证的会话（NodeStatus.online），不是「lastSeenAt 很新」：真 store 的 drain 也会刷新它（#614）。
+	// 在线 = 这一刻有已认证的会话（NodeStatus.online），不是「lastSeenAt 很新」（#614）。
 	function nodeOnline(row) {
 		return row.connected === true;
 	}
@@ -1579,6 +1572,8 @@
 			homeDir: f.homeDir || "",
 			online: nodeOnline(row),
 			draining: row.draining === true,
+			...(row.draining === true && row.drainedAt ? { drainedAt: row.drainedAt } : {}),
+			...(row.draining === true && row.drainedBy ? { drainedBy: row.drainedBy } : {}),
 			localLimits: clone(f.localLimits || {}),
 			machineLimits: clone(f.machineLimits || { total: f.localLimits?.total ?? row.spec?.limits?.total ?? 1, perCapability: { ...(row.spec?.limits?.perCapability || {}), ...(f.localLimits?.perCapability || {}) } }),
 			overrideStale: row.overrideStale === true,
@@ -1591,6 +1586,8 @@
 			appliedHash: row.appliedRevision ? mockDigest("applied-" + row.name + "-" + row.appliedRevision) : "",
 			effectiveNamespaces: nodeEffectiveNamespaces(row),
 			agentVersion: f.agentVersion || "",
+			...(row.supervisor ? { supervisor: String(row.supervisor) } : {}),
+			...(row.upgrade ? { upgrade: clone(row.upgrade) } : {}),
 			...(Array.isArray(f.instances) ? { instances: clone(f.instances) } : {}),
 			lastSeenAt: f.lastSeenAt || null,
 		};
@@ -2031,6 +2028,7 @@
 			nodeName: row.nodeName || null,
 			instanceId: row.instanceId == null ? null : row.instanceId,
 			attempt: row.attempt == null ? 1 : row.attempt,
+			attemptIndex: row.attemptIndex == null ? 1 : row.attemptIndex,
 			maxAttempts: row.maxAttempts == null ? 3 : row.maxAttempts,
 			idempotent: taskIdempotent(row),
 			leaseExpiresAt: row.leaseExpiresAt || null,
@@ -2159,7 +2157,44 @@
 			events: events.map((e) => eventResource(e, { ownPruneOnly: true })),
 			tasks: tasks.map(taskResource),
 			pruned: pruned,
+			relatedTraces: relatedTracesOf(uid, ns),
 		};
+	}
+
+	// 重跑链上的序号（1-based）：沿 rerunOf 上溯，父行不在库里就停（与 store.RerunAttemptIndexes 同口径）。
+	function attemptIndexOf(row, ns) {
+		const byName = new Map(state.tasks.filter((t) => t.ns === ns).map((t) => [t.name, t]));
+		let depth = 1;
+		let cur = row;
+		while (depth < 64 && cur && cur.rerunOf) {
+			const up = byName.get(cur.rerunOf);
+			if (!up) break;
+			cur = up;
+			depth++;
+		}
+		return depth;
+	}
+
+	function relatedTracesOf(uid, ns) {
+		const rows = state.tasks.filter((t) => t.ns === ns);
+		const parent = new Map(rows.filter((t) => t.rerunOf).map((t) => [t.name, t.rerunOf]));
+		const byName = new Map(rows.map((t) => [t.name, t]));
+		const visited = new Set(rows.filter((t) => t.traceUID === uid).map((t) => t.name));
+		const queue = [...visited];
+		while (queue.length) {
+			const id = queue.shift();
+			const next = [];
+			if (parent.get(id)) next.push(parent.get(id));
+			for (const [child, up] of parent) if (up === id) next.push(child);
+			for (const n of next) {
+				if (visited.has(n) || !byName.has(n)) continue;
+				visited.add(n);
+				queue.push(n);
+			}
+		}
+		const out = new Set();
+		for (const t of rows) if (visited.has(t.name) && t.traceUID !== uid) out.add(t.traceUID);
+		return [...out].sort();
 	}
 
 	// edges 只读投影：能力边来自 `spec.next`，源入口边来自 `source.spec.targets`。
@@ -3137,6 +3172,30 @@
 		return json(namespaceResource(row));
 	});
 
+	on("DELETE", /^\/v1\/namespaces\/([^/]+)$/, (ctx) => {
+		const name = decodeURIComponent(ctx.m[1]);
+		const row = nsRow(name);
+		if (!row) return notFound("命名空间 ");
+		if (state.namespaces.length <= 1) return badRequest("BadRequest", "不允许删除最后一个命名空间");
+		const cas = checkCasQuery(ctx.query, row);
+		if (cas) return cas;
+		const owned = [["capabilities", state.capabilities], ["sources", state.sources], ["playbooks", state.playbooks], ["tasks", state.tasks], ["events", state.events], ["deployments", state.deployments]];
+		const blocking = owned.map(([label, list]) => [label, list.filter((row => row.ns === name)).length]).filter(([, n]) => n > 0).map(([label, n]) => label + "=" + n);
+		const force = ctx.query.get("force") === "true" || ctx.query.get("force") === "1";
+		if (blocking.length && !force) {
+			return statusErr(409, "Conflict", "namespace is not empty", {
+				causes: blocking.map((message) => ({ reason: "Conflict", field: "blocking", message: message })),
+			});
+		}
+		state.namespaces.splice(state.namespaces.indexOf(row), 1);
+		delete state.nsVars[name];
+		delete state.nsConfig[name];
+		for (const [, list] of owned) {
+			for (let i = list.length - 1; i >= 0; i--) if (list[i].ns === name) list.splice(i, 1);
+		}
+		return noContent();
+	});
+
 	// ===== Node/config (W4/W5/A3): one fact and CAS per node =====
 	const configObject = v => !!v && typeof v === "object" && !Array.isArray(v);
 	const findNode = name => state.nodes.find(n => n.name === name);
@@ -3363,14 +3422,13 @@
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/drain$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
-		row.draining = true; row.facts.lastSeenAt = isoNow(); row.rv = nextRV();
+		if (row.draining !== true) { row.draining = true; row.drainedAt = isoNow(); row.drainedBy = ME.username; }
 		return json(nodeResource(row));
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/undrain$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
 		if (row.draining !== true) return statusErr(409, "node_not_draining", "Node is not draining");
-		if (!nodeOnline(row)) return statusErr(409, "node_offline", "Node is offline");
-		row.draining = false; row.rv = nextRV();
+		row.draining = false; row.drainedAt = null; row.drainedBy = "";
 		return json(nodeResource(row));
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/upgrade$/, ctx => {
@@ -4467,7 +4525,6 @@
 	);
 
 	// 原始 YAML：`{yaml}` 文档（不是信封 —— 没有 apiVersion/kind/metadata 外壳）。
-	// 取该 name 的**最高版本**（与 GET 单资源同一行），正文含 run.files 全文。
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/capabilities\/([^/]+)\/yaml$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -5039,6 +5096,30 @@
 		return json({ taskId: row.name, attempt, lines, truncated });
 	});
 
+	// #810：日志实时流（SSE）。mock 只把当前档案切一段再补 end，预览里能走完整个路径。
+	on("GET", /^\/v1\/namespaces\/([^/]+)\/tasks\/([^/]+)\/logs\/stream$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
+		if (!row) return notFound("任务 ");
+		const archives = state.taskLogs.filter(l => l.task === row.name).sort((a, b) => b.attempt - a.attempt);
+		const wantAttempt = Number(ctx.query.get("attempt") || 0);
+		const attempt = wantAttempt > 0 ? wantAttempt : (archives[0]?.attempt || row.attempt || 0);
+		const after = Number(ctx.query.get("afterSequence") || 0);
+		const log = archives.find(l => l.attempt === attempt);
+		const lines = log ? clone(log.lines || []).filter(l => Number(l.sequence) > after) : [];
+		const frames = [];
+		if (lines.length) {
+			frames.push("event: logs\ndata: " + JSON.stringify({ taskId: row.name, attempt: attempt, lines: lines, truncated: !!(log && log.truncated) }) + "\n\n");
+		}
+		frames.push("event: end\ndata: " + JSON.stringify({ taskId: row.name, attempt: attempt, phase: row.phase }) + "\n\n");
+		const text = frames.join("");
+		const headers = { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" };
+		if (typeof Response === "function") return new Response(text, { status: 200, headers: headers });
+		return { ok: true, status: 200, headers: { get: k => headers[k] || null }, text: async () => text };
+	});
+
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/tasks\/([^/]+)\/emissions$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -5116,7 +5197,13 @@
 		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
 		if (!row) return notFound("任务 ");
 		const body = ctx.body || {};
-		if (body.params != null) return badRequest("BadRequest", "重跑不接受 params（输入一律复制原任务）");
+		const params = clone(row.params || {});
+		if (body.params != null) {
+			if (!configObject(body.params)) {
+				return badRequest("BadRequest", "params 必须是对象（在复制的原任务输入之上逐字段覆盖）");
+			}
+			for (const k of Object.keys(body.params)) params[k] = clone(body.params[k]);
+		}
 		const version = body.version == null ? 0 : Number(body.version);
 		if (!Number.isInteger(version) || version < 0) {
 			return badRequest("BadRequest", "version 必须是 ≥0 的整数（0 = live）");
@@ -5129,7 +5216,10 @@
 		const created = {
 			ns: row.ns,
 			name: nextTaskName(),
-			traceUID: "trace_mock_" + (state.tasks.length + 1),
+			// #880：重跑沿用原 trace、序号 +1（旧版开新 trace + attemptIndex 兜底成 1，
+			// 把本 PR 要消灭的现象当成默认演示演了出来）。
+			traceUID: row.traceUID,
+			attemptIndex: Math.min(64, attemptIndexOf(row, ns) + 1),
 			sequence: 1,
 			sourceRef: null,
 			parentRef: null,
@@ -5137,7 +5227,7 @@
 			rerunOf: row.name,
 			capability: row.capability,
 			capabilityVersion: target.version,
-			params: clone(row.params || {}),
+			params: params,
 			phase: "pending",
 			attempt: 0,
 			maxAttempts: 3,
@@ -5735,6 +5825,67 @@
 		console.warn("mock 未实现：" + method + " " + pathOnly);
 		return statusErr(501, "BadRequest", "mock 未实现：" + method + " " + pathOnly);
 	};
+
+	// ---------- EventSource 垫片（#810）----------
+	// SSE 由浏览器自己发起、**不经过** fetch：垫片把 /v1/* 也拉回上面那份路由表，
+	// 并且必须**无条件覆盖**原生实现（原生 EventSource 永远存在，条件安装等于不生效）。
+	{
+		const OPEN = 1;
+		const CLOSED = 2;
+		class MockEventSource {
+			constructor(url) {
+				this.url = String(url);
+				this.readyState = OPEN;
+				this.onerror = null;
+				this._listeners = new Map();
+				this._closed = false;
+				Promise.resolve()
+					.then(() => window.fetch(this.url))
+					.then(async (res) => {
+						if (!res || !res.ok) throw new Error("HTTP " + (res ? res.status : 0));
+						const text = await res.text();
+						if (this._closed) return;
+						for (const block of text.split("\n\n")) this._dispatchBlock(block);
+					})
+					.catch((err) => {
+						if (this._closed) return;
+						this.readyState = CLOSED;
+						if (typeof this.onerror === "function") this.onerror({ type: "error", data: undefined });
+						else console.warn("mock EventSource 失败：" + err.message);
+					});
+			}
+			addEventListener(type, fn) {
+				if (!this._listeners.has(type)) this._listeners.set(type, []);
+				this._listeners.get(type).push(fn);
+			}
+			removeEventListener(type, fn) {
+				const list = this._listeners.get(type) || [];
+				const at = list.indexOf(fn);
+				if (at >= 0) list.splice(at, 1);
+			}
+			_dispatchBlock(block) {
+				let event = "message";
+				const data = [];
+				for (const line of String(block).split("\n")) {
+					if (!line || line.charAt(0) === ":") continue;
+					if (line.indexOf("event: ") === 0) event = line.slice(7).trim();
+					else if (line.indexOf("data: ") === 0) data.push(line.slice(6));
+				}
+				if (!data.length) return;
+				const payload = { type: event, data: data.join("\n") };
+				for (const fn of this._listeners.get(event) || []) fn(payload);
+				if (event === "error" && typeof this.onerror === "function") this.onerror(payload);
+			}
+			close() {
+				this._closed = true;
+				this.readyState = CLOSED;
+			}
+		}
+		MockEventSource.CONNECTING = 0;
+		MockEventSource.OPEN = OPEN;
+		MockEventSource.CLOSED = CLOSED;
+		window.EventSource = MockEventSource;
+	}
 
 	// ---------- 预览提示条 ----------
 	//

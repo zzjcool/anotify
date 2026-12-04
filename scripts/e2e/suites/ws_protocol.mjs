@@ -22,7 +22,7 @@
  *   F. 结果绑定：错 attempt / 错 lease / 取消在飞 → **显式否定**（accepted=false）且任务不动 /
  *      正确绑定 → accepted=true，任务终态、槽位释放
  *   G. 日志：GET logs → 中枢发 logs_request → 回 logs_response → 行序/流分开；
- *      没有档案（pending 任务 / 节点回 no_local_archive）→ **410 no_local_archive**
+ *      没有档案（pending / 从未读过日志的终态任务回 no_local_archive）→ 410；已被真读过日志的终态任务 → 200 + snapshot:true
  *   H. 取消：task.cancel 带完整历史绑定（taskId+attempt+leaseId+slot+reason+grace）/
  *      错绑定的 cancel.ack 不清槽 / 正确绑定 → cancelled + 槽位真释放 /
  *      pending 取消直接终态（attempt=0）/ 重复取消 → 409
@@ -110,7 +110,6 @@ async function mkNode(base, session, name) {
 	return { id, name, token: tok.json?.token || "" };
 }
 
-// helloAndWelcome 发 v4 hello 并等 welcome。
 async function helloAndWelcome(base, node, { slots = 1, namespaces = [NS] } = {}) {
 	const mock = await mkMock(base, node.name, node.token);
 	mock.conn.send(N.nodeHello({ name: node.name, token: node.token, namespaces, slots }));
@@ -118,7 +117,6 @@ async function helloAndWelcome(base, node, { slots = 1, namespaces = [NS] } = {}
 	return { mock, welcome };
 }
 
-// closeExpect 连一条会话、发一帧、等连接被服务端关掉（返回关闭原因）。
 async function closeExpect(base, node, send) {
 	const mock = await mkMock(base, node.name, node.token);
 	if (send) await send(mock);
@@ -488,8 +486,35 @@ async function partReject(base, session, seeded, mock, capSource) {
 }
 
 // ---------- G. 日志 ----------
-async function partLogs(base, session, seeded, mock, taskId, attempt, pendingTaskId) {
-	console.log("--- G. 日志：logs_request/logs_response 与 410 语义 ---");
+
+async function waitLogTailStored(dbPath, taskId, attempt) {
+	await pollUntil(`尾段快照落库 ${taskId}/${attempt}`, () => V.withDB(dbPath, (db) => {
+		const row = db.prepare("SELECT count(*) AS n FROM task_log_tails WHERE task_id = ? AND attempt = ?").get(taskId, attempt);
+		return Number(row?.n ?? 0) > 0;
+	}), { timeoutMs: 8000, intervalMs: 50 });
+}
+
+async function replyNoLocalArchive(base, session, mock, taskId, seenRequestIds) {
+	const pending = H.req(base, V.P.taskLogs(NS, taskId), { session });
+	const req = await pollUntil(`logs_request（${taskId}）`, async () =>
+		mock.framesOf("logs_request").find((f) => f.taskId === taskId && !seenRequestIds.has(f.requestId)),
+	{ timeoutMs: 4000, intervalMs: 25 });
+	mock.conn.send({
+		type: "logs_response",
+		taskId,
+		requestId: req.requestId,
+		stdout: "",
+		stderr: "",
+		truncated: false,
+		bytes: 0,
+		error: "no_local_archive",
+	});
+	return await pending;
+}
+
+async function partLogs(server, session, seeded, mock, taskId, attempt, pendingTaskId, capSource) {
+	const base = server.base;
+	console.log("--- G. 日志：logs_request/logs_response、410 语义与尾段快照兜底 ---");
 	mock.reset();
 	// 中枢向节点要日志：帧里只有「哪条任务的哪次请求」，不搬 params。
 	const logsP = H.req(base, `${V.P.taskLogs(NS, taskId)}?tailLines=50`, { session });
@@ -519,22 +544,41 @@ async function partLogs(base, session, seeded, mock, taskId, attempt, pendingTas
 	H.check("stdout / stderr 分到不同 stream", (logs.json?.lines || []).some((l) => l.stream === "stdout" && l.text === "ws stdout") && (logs.json?.lines || []).some((l) => l.stream === "stderr" && l.text === "ws stderr"), JSON.stringify(logs.json?.lines));
 	H.check("每行带节点采集序号", (logs.json?.lines || []).every((l) => Number.isInteger(l.sequence)), JSON.stringify(logs.json?.lines?.map((l) => l.sequence)));
 
-	// 节点说「这台机器上没有那次执行的档案」→ 410（不能伪装成「这次什么都没打印」）。
+	const seenRequestIds = new Set([req.requestId]);
+	await waitLogTailStored(server.dbPath, taskId, attempt);
 	{
-		const p = H.req(base, V.P.taskLogs(NS, taskId), { session });
-		const req2 = await pollUntil("第二条 logs_request", async () => mock.framesOf("logs_request").find((f) => f.requestId !== req.requestId), { timeoutMs: 4000 });
+		const response = await replyNoLocalArchive(base, session, mock, taskId, seenRequestIds);
+		V.expectStatus("已真读过日志的终态任务 → 节点回 no_local_archive 是 200（快照兜底）", response, 200);
+		H.eq("快照响应必须明示 snapshot:true（不是实时读到的）", response.json?.snapshot, true);
+		H.check("快照响应带 snapshotAt（说的是这些行有多旧）",
+			typeof response.json?.snapshotAt === "string" && response.json.snapshotAt.length > 0, JSON.stringify(response.json?.snapshotAt));
+		H.eq("快照行就是刚才真读到的那两行", (response.json?.lines || []).map((l) => l.text).join("|"), "ws stdout|ws stderr");
+	}
+
+	// (b) G3-D3 的反向判据：从未读过日志的终态任务回 no_local_archive 仍然是 410。
+	{
+		const neverReadId = await emitTask(base, seeded.sendKey, capSource, "ws.logs.never-read");
+		const { dispatch, grant } = await dispatchAcceptGrant(mock);
+		H.eq("never-read 任务的派发属于它自己", dispatch.taskId, neverReadId);
 		mock.conn.send({
-			type: "logs_response",
-			taskId,
-			requestId: req2.requestId,
-			stdout: "",
-			stderr: "",
-			truncated: false,
-			bytes: 0,
-			error: "no_local_archive",
+			type: "task.result",
+			taskId: neverReadId,
+			attempt: grant.attempt,
+			node: mock.name,
+			leaseId: grant.leaseId,
+			phase: "succeeded",
+			exitCode: 0,
+			result: { summary: "no logs were ever read", artifacts: [] },
+			startedAt: new Date().toISOString(),
+			finishedAt: new Date().toISOString(),
 		});
-		const r = await p;
-		V.expectReason("节点回 no_local_archive → 410（缺档案不是空成功）", r, 410, "no_local_archive");
+		await pollUntil("never-read 任务进入终态", async () => {
+			const t = await getTask(base, session, neverReadId);
+			return t.status?.phase === "succeeded" ? t : null;
+		});
+		const response = await replyNoLocalArchive(base, session, mock, neverReadId, new Set());
+		V.expectReason("从未读过日志的终态任务，节点回 no_local_archive → 410（缺档案不是空成功）",
+			response, 410, "no_local_archive");
 	}
 
 	// 还没有任何 attempt 的任务（pending）：中枢没有档案可问 → 410，不发帧。
@@ -705,11 +749,211 @@ async function partFrameBoundaries(base, session, node) {
 	}
 }
 
+const UPGRADE_PHASES = ["downloaded", "verified", "drained", "replaced", "restarting"];
+
+async function nodeUpgrade(base, session, name) {
+	const r = await H.req(base, `/v1/nodes/${encodeURIComponent(name)}`, { session });
+	V.expectStatus(`读节点 ${name}`, r, 200);
+	return r.json?.status?.upgrade || null;
+}
+
+async function sendPhases(base, session, name, mock, targetVersion) {
+	let want = [];
+	for (const phase of UPGRADE_PHASES) {
+		mock.conn.send({ type: "upgrade_status", phase, targetVersion });
+		want = want.concat(phase);
+		await pollUntil(`节点 ${name} 的升级阶段 ${phase} 落库`, async () => {
+			const up = await nodeUpgrade(base, session, name);
+			return up && up.phases.map((p) => p.phase).join(",") === want.join(",") ? up : null;
+		}, { timeoutMs: 8000 });
+	}
+}
+
+async function partUpgrade(base, session, nsId) {
+	const name = "ws-upgrade-node";
+	const node = await mkNode(base, session, name);
+	const mock = await mkMock(base, name, node.token);
+	mock.conn.send({ ...N.nodeHello({ name, token: node.token, namespaces: [NS], slots: 1 }), supervisor: "none" });
+	await mock.waitFrame("welcome", () => true, 5000);
+	let read = await H.req(base, `/v1/nodes/${encodeURIComponent(name)}`, { session });
+	V.expectStatus("读节点（supervisor）", read, 200);
+	H.check("hello.supervisor 落到 Node.status（#863）", read.json?.status?.supervisor === "none",
+		`status.supervisor=${JSON.stringify(read.json?.status?.supervisor)}`);
+	H.check("从未升级时 status.upgrade 是省略（不是空对象）", read.json?.status?.upgrade === undefined,
+		JSON.stringify(read.json?.status?.upgrade));
+
+	const sent = await H.req(base, `/v1/nodes/${encodeURIComponent(name)}/upgrade`, { session, body: {} });
+	V.expectStatus("触发升级", sent, 200);
+	const frame = await mock.waitFrame("upgrade");
+	H.check("upgrade 帧带 targetVersion（中枢自己的版本）", typeof frame.targetVersion === "string" && !!frame.targetVersion,
+		JSON.stringify(frame));
+	H.check("upgrade 帧带 sha256 + urlPath（二进制走 HTTP 下载，不进帧）",
+		/^[0-9a-f]{64}$/.test(String(frame.sha256)) && frame.urlPath === "/v1/node/binary",
+		JSON.stringify({ sha256: frame.sha256, urlPath: frame.urlPath }));
+
+	await sendPhases(base, session, name, mock, frame.targetVersion);
+	let up = await nodeUpgrade(base, session, name);
+	H.check("阶段时间线逐条出现、顺序与服务端枚举一致",
+		Array.isArray(up?.phases) && up.phases.map((p) => p.phase).join(",") === UPGRADE_PHASES.join(","),
+		JSON.stringify(up?.phases));
+	H.check("在飞状态是 sent，phase 停在 restarting", up?.status === "sent" && up?.phase === "restarting",
+		JSON.stringify({ status: up?.status, phase: up?.phase }));
+	H.check("toVersion = 目标版本，fromVersion = 升级前版本",
+		up?.toVersion === frame.targetVersion && typeof up?.fromVersion === "string",
+		JSON.stringify({ from: up?.fromVersion, to: up?.toVersion }));
+
+	mock.close();
+	up = await pollUntil("超期未重连被判成 stuck（restarting_stuck）", async () => {
+		const cur = await nodeUpgrade(base, session, name);
+		return cur && cur.status === "stuck" ? cur : null;
+	}, { timeoutMs: 25000, intervalMs: 250 });
+	H.check("stuck 的错误码是 restarting_stuck（可判别，不是一句泛泛的失败）",
+		up.error === "restarting_stuck", JSON.stringify(up));
+	H.check("stuck 只带可判别短码，不夹带服务端中文 message",
+		up.message === undefined || up.message === "", JSON.stringify(up.message));
+	H.check("stuck 不改 toVersion / 时间线（失败原因与进度是两件事）",
+		up.toVersion === frame.targetVersion && up.phases.length === UPGRADE_PHASES.length,
+		JSON.stringify(up));
+
+	const okName = "ws-upgrade-ok-node";
+	const okNode = await mkNode(base, session, okName);
+	const okMock = await helloAndWelcome(base, okNode);
+	const okSent = await H.req(base, `/v1/nodes/${encodeURIComponent(okName)}/upgrade`, { session, body: {} });
+	V.expectStatus("触发升级（成功路径）", okSent, 200);
+	const okFrame = await okMock.mock.waitFrame("upgrade");
+	await sendPhases(base, session, okName, okMock.mock, okFrame.targetVersion);
+	okMock.mock.close();
+	const reconnected = await mkMock(base, okName, okNode.token);
+	reconnected.conn.send(N.nodeHello({
+		name: okName, token: okNode.token, namespaces: [NS], slots: 1,
+		agentVersion: okFrame.targetVersion, agentCommit: "e2e-upgraded",
+	}));
+	await reconnected.waitFrame("welcome", () => true, 5000);
+	const okUp = await pollUntil("以目标版本重连后升级被确认", async () => {
+		const cur = await nodeUpgrade(base, session, okName);
+		return cur && cur.status === "ok" ? cur : null;
+	}, { timeoutMs: 10000, intervalMs: 200 });
+	H.check("重连确认后 status=ok、phase=reconnected",
+		okUp.phase === "reconnected", JSON.stringify(okUp));
+	H.check("确认路径也把 reconnected 记进时间线（不是只翻一个标志位）",
+		okUp.phases.some((p) => p.phase === "reconnected"), JSON.stringify(okUp.phases));
+	const okRead = await H.req(base, `/v1/nodes/${encodeURIComponent(okName)}`, { session });
+	V.expectStatus("读节点（升级完成）", okRead, 200);
+	H.check("ok 之后 agentVersion = 目标版本（升级的版本判据是节点自报，不是中枢推算）",
+		okRead.json?.status?.agentVersion === okFrame.targetVersion,
+		`agentVersion=${JSON.stringify(okRead.json?.status?.agentVersion)} want=${okFrame.targetVersion}`);
+
+	const forced = await H.req(base, `/v1/nodes/${encodeURIComponent(okName)}/upgrade`, {
+		session, body: { force: true },
+	});
+	V.expectStatus("同版本重装（force）", forced, 200);
+	const forcedFrame = await reconnected.waitFrame("upgrade");
+	H.check("force 下发的目标版本 = 节点当前自报版本（同版本目标成立）",
+		forcedFrame.targetVersion === okFrame.targetVersion, JSON.stringify(forcedFrame));
+	reconnected.close();
+	const bounced = await mkMock(base, okName, okNode.token);
+	bounced.conn.send(N.nodeHello({
+		name: okName, token: okNode.token, namespaces: [NS], slots: 1,
+		agentVersion: forcedFrame.targetVersion, agentCommit: "e2e-bounced",
+	}));
+	await bounced.waitFrame("welcome", () => true, 5000);
+	const bouncedUp = await nodeUpgrade(base, session, okName);
+	H.check("同版本目标的裸重连不改状态（仍是 sent，不是 ok）",
+		bouncedUp?.status === "sent", JSON.stringify(bouncedUp));
+	H.check("同版本目标的裸重连不写 reconnected",
+		!bouncedUp?.phases?.some((p) => p.phase === "reconnected"), JSON.stringify(bouncedUp?.phases));
+	bounced.close();
+
+	// 同版本目标也要判得出 stuck：节点换成同版本二进制后没重启，版本列不会变（#863 review）。
+	// 用独立节点，okName 上的 force 尝试还没到 replaced（那正是上面那条断言的前提）。
+	const sameName = "ws-upgrade-same-stuck-node";
+	const sameNode = await mkNode(base, session, sameName);
+	const sameMock = await mkMock(base, sameName, sameNode.token);
+	sameMock.conn.send(N.nodeHello({
+		name: sameName, token: sameNode.token, namespaces: [NS], slots: 1,
+		agentVersion: okFrame.targetVersion,
+	}));
+	await sameMock.waitFrame("welcome", () => true, 5000);
+	const sameSent = await H.req(base, `/v1/nodes/${encodeURIComponent(sameName)}/upgrade`, { session, body: {} });
+	V.expectStatus("同版本目标下发升级", sameSent, 200);
+	const sameFrame = await sameMock.waitFrame("upgrade");
+	sameMock.conn.send({
+		type: "upgrade_status", phase: "replaced",
+		targetVersion: sameFrame.targetVersion, fromVersion: sameFrame.targetVersion,
+	});
+	const sameReplaced = await pollUntil("同版本目标的 replaced 落库", async () => {
+		const cur = await nodeUpgrade(base, session, sameName);
+		return cur && cur.phase === "replaced" ? cur : null;
+	}, { timeoutMs: 8000, intervalMs: 200 });
+	H.check("同版本目标成立：fromVersion == toVersion == 节点自报版本",
+		sameReplaced.fromVersion === sameReplaced.toVersion && sameReplaced.toVersion === sameFrame.targetVersion,
+		JSON.stringify({ from: sameReplaced.fromVersion, to: sameReplaced.toVersion, target: sameFrame.targetVersion }));
+	sameMock.conn.send(N.nodeHello({
+		name: sameName, token: sameNode.token, namespaces: [NS], slots: 1,
+		agentVersion: sameFrame.targetVersion,
+	}));
+	await sameMock.waitFrame("welcome", () => true, 5000);
+	const sameRehello = await nodeUpgrade(base, session, sameName);
+	H.check("同一连接上的 rehello 来自旧进程，不确认升级（仍是 sent）",
+		sameRehello?.status === "sent", JSON.stringify(sameRehello));
+	sameMock.close();
+	const sameStuck = await pollUntil("同版本目标超期未重连被判成 stuck", async () => {
+		const cur = await nodeUpgrade(base, session, sameName);
+		return cur && cur.status === "stuck" ? cur : null;
+	}, { timeoutMs: 25000, intervalMs: 250 });
+	H.check("同版本目标（replaced 之后没重启）也有 stuck 结论（可判别短码）",
+		sameStuck.error === "restarting_stuck" && sameStuck.toVersion === sameFrame.targetVersion,
+		JSON.stringify(sameStuck));
+
+	const failName = "ws-upgrade-fail-node";
+	const failNode = await mkNode(base, session, failName);
+	const failMock = await helloAndWelcome(base, failNode);
+	const failSent = await H.req(base, `/v1/nodes/${encodeURIComponent(failName)}/upgrade`, { session, body: {} });
+	V.expectStatus("触发升级（失败路径）", failSent, 200);
+	const failFrame = await failMock.mock.waitFrame("upgrade");
+	failMock.mock.conn.send({ type: "upgrade_status", phase: "downloaded", targetVersion: failFrame.targetVersion });
+	failMock.mock.conn.send({
+		type: "upgrade_status", phase: "verified", targetVersion: failFrame.targetVersion,
+		error: "drain_unconfirmed", message: "drain timeout: 2 processes",
+	});
+	const failed = await pollUntil("失败帧落到节点 upgrade", async () => {
+		const cur = await nodeUpgrade(base, session, failName);
+		return cur && cur.status === "failed" ? cur : null;
+	}, { timeoutMs: 10000, intervalMs: 200 });
+	H.check("失败帧 → status=failed，停在失败阶段",
+		failed.phase === "verified" && Array.isArray(failed.phases) &&
+			failed.phases.map((p) => p.phase).join(",") === "downloaded",
+		JSON.stringify({ status: failed.status, phase: failed.phase, phases: failed.phases }));
+	H.check("失败短码与节点侧细节原样可见（error 与 message 是两件事）",
+		failed.error === "drain_unconfirmed" && failed.message === "drain timeout: 2 processes",
+		JSON.stringify(failed));
+	const failRead = await H.req(base, `/v1/nodes/${encodeURIComponent(failName)}`, { session });
+	V.expectStatus("读节点（升级失败）", failRead, 200);
+	H.check("失败不改版本列（版本判据只认 hello 自报）",
+		(failRead.json?.status?.agentVersion || "") !== failFrame.targetVersion,
+		`agentVersion=${JSON.stringify(failRead.json?.status?.agentVersion)} target=${failFrame.targetVersion}`);
+	failMock.mock.close();
+
+	const idleName = "ws-upgrade-idle-node";
+	const idleNode = await mkNode(base, session, idleName);
+	const idleMock = await helloAndWelcome(base, idleNode);
+	idleMock.mock.conn.send({ type: "upgrade_status", phase: "downloaded", error: "bad_sha", message: "sha256 mismatch" });
+	idleMock.mock.conn.send({ type: "config.get" });
+	await pollUntil("被忽略的失败帧之后会话仍工作", async () => idleMock.mock.framesOf("welcome")[1], { timeoutMs: 4000 });
+	const idleUp = await nodeUpgrade(base, session, idleName);
+	H.check("无在飞尝试的失败帧不制造升级记录", idleUp === null, JSON.stringify(idleUp));
+	idleMock.mock.close();
+}
+
 // ---------- 主流程 ----------
 async function main() {
 	H.startTimer();
 	console.log("=== SUITE: ws_protocol（v4 帧级协议）===");
-	const server = await H.startServer({ suiteName: SUITE, rpId: "localhost" });
+	const server = await H.startServer({
+		suiteName: SUITE,
+		rpId: "localhost",
+		extraEnv: { ANOTIFY_UPGRADE_STUCK_SEC: "2" },
+	});
 	const mocks = [];
 	try {
 		const seeded = H.seed(server.dbPath, "wsproto");
@@ -738,9 +982,11 @@ async function main() {
 		// 一个 pending 任务（不部署 → 不会派发）供日志 410 断言用。
 		const pendingTaskId = await emitTask(server.base, seeded.sendKey, pendingSource, "ws.logs.pending");
 
-		await partLogs(server.base, session, seeded, mock, taskId, attempt, pendingTaskId);
+		await partLogs(server, session, seeded, mock, taskId, attempt, pendingTaskId, capSource);
 		await partReject(server.base, session, seeded, mock, capSource);
 		await partCancel(server.base, session, seeded, mock, capSource, pendingSource);
+
+		await partUpgrade(server.base, session, nsId);
 
 		// I. 帧边界（用独立节点，避免影响前面的会话）
 		const edgeNode = await mkNode(server.base, session, "ws-edge-node");

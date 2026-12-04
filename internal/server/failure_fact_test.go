@@ -90,3 +90,47 @@ func TestTaskResourceFailureFactIsNotPrune(t *testing.T) {
 		t.Fatalf("router 失败 trace 的投递行 prunedCount = %v，want 1", got)
 	}
 }
+
+// TestTaskResourceAutoResumedIsNotPrune 是 #862 review 8：auto_resumed 是真派发，不是剪枝。
+func TestTaskResourceAutoResumedIsNotPrune(t *testing.T) {
+	env := newTaskResEnv(t)
+	base := store.Now() - 60
+	traceID := "trace_auto_resumed"
+	deliveryUID := env.seedEvent(env.ns, traceID, "github", "push", `{"issue":702}`, "", base)
+	failedID := env.insertTask(seededTask{trace: traceID, phase: store.TaskFailed, errText: protocol.ReasonScriptFailed})
+	resumedID := env.insertTask(seededTask{trace: traceID})
+	env.seedEvent(env.ns, traceID, store.EventPruneSource, protocol.ReasonTaskFailed,
+		`{"taskId":"`+failedID+`","capability":"review","phase":"failed","failureReason":"script_failed",`+
+			`"fallbackTasks":[],"resumeTasks":["`+resumedID+`"],"autoResumed":true}`,
+		store.EventReasonPruned, base+1)
+	resumedUID := env.seedEvent(env.ns, traceID, store.EventPruneSource, protocol.ReasonAutoResumed,
+		`{"taskId":"`+failedID+`","rerunTaskId":"`+resumedID+`","resumeRoot":"`+failedID+`","round":1,"maxRounds":1}`,
+		store.EventReasonPruned, base+2)
+
+	trace := trWant(t, env.do(http.MethodGet, "/v1/namespaces/"+env.ns+"/traces/"+traceID, nil), http.StatusOK)
+	if got := len(trArray(t, trace, "pruned")); got != 0 {
+		t.Fatalf("auto_resumed 不是剪枝，trace pruned[] 应为 0，实际 %d 条", got)
+	}
+	row := traceEventRow(t, trace, resumedUID)
+	if got := trNumber(t, row, "status", "prunedCount"); got != 0 {
+		t.Fatalf("auto_resumed 行的 status.prunedCount = %v，want 0", got)
+	}
+	if pruned := trObject(t, row, "status")["pruned"]; pruned != nil {
+		t.Fatalf("auto_resumed 行的 status.pruned 必须是 null，得到 %v", pruned)
+	}
+	if reason, has := trObject(t, row, "spec")["reason"]; has {
+		t.Fatalf("auto_resumed 不许把 store 的 'Pruned' 当 reason 回给客户端，实际 %v", reason)
+	}
+
+	events := trWant(t, env.do(http.MethodGet, "/v1/namespaces/"+env.ns+"/events?trace="+traceID, nil), http.StatusOK)
+	delivery := findEventRow(t, events, deliveryUID)
+	if got := trNumber(t, delivery, "status", "prunedCount"); got != 0 {
+		t.Fatalf("投递行的 status.prunedCount = %v，want 0（auto_resumed 不是剪枝）", got)
+	}
+	if pruned := trObject(t, delivery, "status")["pruned"]; pruned != nil {
+		t.Fatalf("投递行的 status.pruned 必须是 null（auto_resumed 不当代表），得到 %v", pruned)
+	}
+	if got := trNumber(t, delivery, "status", "dispatched"); got != 2 {
+		t.Fatalf("投递行的 status.dispatched = %v，want 2（失败任务 + 续跑任务都真的建过）", got)
+	}
+}

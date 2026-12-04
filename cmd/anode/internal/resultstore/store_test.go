@@ -150,9 +150,7 @@ func TestCollectRespectsTTLActiveAndUserWorkDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1) TTL 0 = 永不清理。
 	never := beginAttempt(t, s, "never", 1, 0)
-	// 2) 已过期（TTL 3600，createdAt 2h 前）。
 	expired, err := s.Begin(Record{
 		TaskID: "expired", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
 		TTL: 3600, Phase: "succeeded", CreatedAt: now.Add(-2 * time.Hour),
@@ -165,7 +163,6 @@ func TestCollectRespectsTTLActiveAndUserWorkDir(t *testing.T) {
 	if err := os.MkdirAll(expired.Record().SystemWorkDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// 3) 用户 workDir：进度/原文件永不删。
 	userRec, err := s.Begin(Record{
 		TaskID: "user", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
 		TTL: 1, Phase: "succeeded", CreatedAt: now.Add(-48 * time.Hour),
@@ -178,7 +175,6 @@ func TestCollectRespectsTTLActiveAndUserWorkDir(t *testing.T) {
 	if err := os.WriteFile(keepFile, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// 4) 活动任务不删。
 	active := beginAttempt(t, s, "active", 1, 1)
 	if err := active.Finish("succeeded", nil, now); err != nil {
 		t.Fatal(err)

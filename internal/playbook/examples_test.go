@@ -452,6 +452,57 @@ func TestIssueFixFallbackCarriesFailureReason(t *testing.T) {
 	}
 }
 
+// TestIssueFixResumePreCheckReachesRecord 钉住 #862 review 2 的示例与验收 3：示例链里
+// 必须真有一步声明 preCheck，且 preCheck 不满足时能走到 record（onFailure 覆盖那个码、
+// record 声明并读 resume_blocked）。只写 README 不写声明的示例会在真链上永远走不到。
+func TestIssueFixResumePreCheckReachesRecord(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	var review, record *artifact.Artifact
+	for _, c := range res.Capabilities {
+		switch {
+		case strings.HasSuffix(c.Metadata.Name, "-review"):
+			review = c
+		case strings.HasSuffix(c.Metadata.Name, "-record"):
+			record = c
+		}
+	}
+	if review == nil || record == nil {
+		t.Fatalf("示例链缺 review/record 能力：%v %v", review != nil, record != nil)
+	}
+	resume := review.Spec.Lifecycle.Resume
+	if resume == nil || len(resume.PreCheck) == 0 || resume.PreCheck[0].Name == "" {
+		t.Fatalf("review 必须声明带名字的 resume.preCheck，实际 %+v", resume)
+	}
+	fb := review.Spec.Lifecycle.OnFailure
+	if fb == nil {
+		t.Fatal("review 没有 onFailure：preCheck 不满足时链会停在 failed")
+	}
+	want := map[string]bool{protocol.ReasonResumePreCheckFailed: false, protocol.ReasonScriptFailed: false}
+	for _, reason := range fb.Reasons {
+		if _, ok := want[reason]; ok {
+			want[reason] = true
+		}
+	}
+	for reason, ok := range want {
+		if !ok {
+			t.Fatalf("review.onFailure.reasons = %v 缺 %s：该码不会走到 record", fb.Reasons, reason)
+		}
+	}
+	var schema struct {
+		Properties map[string]any `json:"properties"`
+	}
+	if err := json.Unmarshal(record.Spec.Params, &schema); err != nil {
+		t.Fatalf("record.params 不是对象: %v", err)
+	}
+	const blockedParam = "resume_blocked"
+	if _, ok := schema.Properties[blockedParam]; !ok {
+		t.Fatalf("record.params 没声明 %q：additionalProperties:false 会把兜底剪掉", blockedParam)
+	}
+	if body := record.Spec.Run.Files[record.Spec.Run.Entrypoint]; !strings.Contains(body, "ANOTIFY_PARAM_RESUME_BLOCKED") {
+		t.Fatal("record 脚本没读 ANOTIFY_PARAM_RESUME_BLOCKED：被拦下的条件名传到了但没人写进 findings")
+	}
+}
+
 // TestIssueFixFixJudgesRemoteAheadOfCheckout：fix 判「有没有新提交」必须比「远端比检出时多了什么」。
 // worktree 是从 agent 跑之前的 origin/<branch> 检出的，agent 推送后远端领先，写反方向
 // （origin/<branch>..HEAD）恒为 0，真实的新提交全被记成 stuck（#600 第 4、5 次真跑）。
@@ -642,6 +693,77 @@ func TestIssueFixFixStopsAfterPush(t *testing.T) {
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
 		if !strings.Contains(body, "推完就收工") || !strings.Contains(body, "gh pr checks") {
 			t.Fatalf("%s 的 prompt 没有「推完就收工、不要轮询 gh pr checks」", c.Metadata.Name)
+		}
+	}
+}
+
+// TestIssueFixRemoteBranchCheckDistinguishesQueryFailure：judge 用 `git ls-remote` 判「分支有没有推到
+// origin」，但空输出既可能是「没推」也可能是「查询失败」。#868 的 implement 明明推了（远端有
+// 8b1faf5b），一次网络失败就被判 stuck。判据同 #857：只有拿到明确否定才下结论，查询失败就大声退出。
+func TestIssueFixRemoteBranchCheckDistinguishesQueryFailure(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	checked := 0
+	for _, c := range res.Capabilities {
+		name := c.Metadata.Name
+		if !strings.HasSuffix(name, "-fix") && !strings.Contains(name, "-implement-") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, `branch_on_remote "$branch"`) {
+			t.Fatalf("%s 的判定没有用 branch_on_remote（裸 ls-remote 会把查询失败当成没推送）", name)
+		}
+		if strings.Contains(body, `[ -z "$(git ls-remote`) {
+			t.Fatalf("%s 还留着裸 ls-remote 判空", name)
+		}
+		if !strings.Contains(body, "无法确认分支是否推送") {
+			t.Fatalf("%s 的 branch_on_remote 没有「查询失败就大声退出」的分支", name)
+		}
+		checked++
+	}
+	if checked < 12 {
+		t.Fatalf("只检查了 %d 个能力，守卫会空转", checked)
+	}
+}
+
+// TestIssueFixPromptsMergeMainAndForbidExplanatoryComments：#598/#863 的 implement 本地跑棘轮全绿
+// （目录 0 个超基线），合入最新 main 后却红 —— e2e/suites 与 web-src/pages 顶在基线上，agent
+// 跑的是「分支 + 检出时的 main」，看不到 CI 判的那棵树。这条锁住 prompt 里的两句话：
+// 先 merge 再跑检查、不写解释性注释（加了就在同目录删等量）。
+func TestIssueFixPromptsMergeMainAndForbidExplanatoryComments(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	checked := 0
+	for _, c := range res.Capabilities {
+		name := c.Metadata.Name
+		if !strings.HasSuffix(name, "-fix") && !strings.Contains(name, "-implement-") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		for _, want := range []string{"git merge origin/$BASE_BRANCH", "不写解释性注释", "同一目录"} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s 的 prompt 缺少 %q", name, want)
+			}
+		}
+		checked++
+	}
+	if checked < 12 {
+		t.Fatalf("只检查了 %d 个能力，守卫会空转", checked)
+	}
+}
+
+// TestIssueFixReadsIssueCommentsWithRetry：gh 的 TLS 抖动会让 `gh issue view` 非零退出，
+// 2026-12-04 两次 fix 因此在 10 秒内判失败（脚本本身拒绝盲修是对的，但一次抖动不该杀掉整跳）。
+func TestIssueFixReadsIssueCommentsWithRetry(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	for _, c := range res.Capabilities {
+		if !strings.HasSuffix(c.Metadata.Name, "-fix") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, "gh_issue_comments") {
+			t.Fatalf("%s 读 issue 评论没有重试包装", c.Metadata.Name)
+		}
+		if !strings.Contains(body, "连续 4 次") {
+			t.Fatalf("%s 的重试没有「连续多次失败才退出」的判据", c.Metadata.Name)
 		}
 	}
 }

@@ -63,6 +63,7 @@ common:
     discard_body: Los cambios de este formulario no se han guardado.
     discard_confirm: Descartar
     keep_editing: Seguir editando
+    input_title: 'Introduce un valor'
   undo:
     deleted: 'Se eliminó «{name}»'
     revoked: 'Se revocó «{name}»'
@@ -223,6 +224,11 @@ index:
     evening: Buenas noches
     with_name: '{greeting}, {name}'
   loading: Cargando estadísticas de eventos…
+  recovery_lost:
+    title: Aún no guardaste tus códigos de recuperación
+    body: El texto plano de los códigos se muestra una sola vez y este navegador no tiene registro de que los guardaras. Si ya los habías generado antes, regenerarlos invalida los anteriores de inmediato.
+    action: Regenerar ahora
+    ack: Ya los guardé
   kpi:
     total: Eventos totales
     all_time: Histórico
@@ -323,8 +329,14 @@ scope:
   missing: "Todavía no hay un espacio de nombres definido"
   empty_hint: "Aún no hay espacios de nombres. Crea uno para empezar."
   new_ns: "Nuevo espacio de nombres"
-  new_ns_prompt: "Slug del nuevo espacio (minúsculas / dígitos / guiones)"
   new_ns_failed: "Error al crear"
+  new_ns_name: "Nombre"
+  new_ns_name_hint: "Solo minúsculas, dígitos y -, empezando por letra o dígito (máx. 31). Ej.: payments"
+  new_ns_display: "Nombre visible (opcional)"
+  new_ns_display_hint: "Si se deja vacío, es igual al nombre."
+  new_ns_create: "Crear"
+  new_ns_taken: "Ya existe un espacio de nombres llamado {name}."
+  new_ns_created: "Espacio de nombres {name} creado"
   deployment_wide: "Todo el despliegue"
   all_namespaces: "Todos los espacios de nombres"
   all_sub: "Suma de todos los espacios de nombres"
@@ -400,6 +412,8 @@ message:
     rerun_version_original: "Original v{n}"
     rerun_note: "Esto crea una tarea nueva; la original no cambia."
     rerun_params_hint: "Los parámetros se copian de la tarea original y se ajustan al contrato de la versión elegida (se rellenan los valores por defecto y se ignoran los campos fuera del contrato); si no cumple se rechaza: usa «Editar parámetros y ejecutar»."
+    rerun_resume_auto: "Esta capacidad declara reanudación automática (rerun): con {reasons} la plataforma crea otra tarea de reejecución, como máximo {rounds} ronda(s)."
+    rerun_resume_precheck: "Antes de reanudar comprueba {checks} en orden; si alguna no se cumple no se ejecuta (la reejecución manual desde aquí también), el intento termina como resume_precheck_failed y pasa al fallback (la tarea de fallback indica cuál)."
     rerun_running: "Ejecutando de nuevo…"
     rerun_gone: "Esta capacidad se eliminó o cambió de nombre; no se puede ejecutar de nuevo."
     rerun_prefill_unavailable: "El navegador no permitió guardar los parámetros (almacenamiento no disponible); vuelve a escribirlos en la página de la capacidad."
@@ -444,6 +458,20 @@ message:
     logs_expired_gone: "El archivo superó su plazo de retención o el nodo lo descartó, y no se recuperará."
     logs_not_archived: "Todavía no hay archivo de logs para esta ejecución"
     logs_not_archived_hint: "El nodo sigue ejecutando, o los logs aún no se han archivado; recarga al terminar."
+    logs_follow: "Seguir en vivo"
+    logs_follow_stop: "Dejar de seguir"
+    logs_live: "Siguiendo en vivo"
+    logs_snapshot: "Desde la instantánea del tramo final del hub (archivo del nodo no disponible)"
+    logs_stream_done: "Esta ejecución ya terminó"
+    logs_stream_replaced: "Una ejecución nueva reemplazó a esta — siguiendo la más reciente"
+    logs_snapshot_at: "Desde la instantánea del tramo final del hub (escrita en {at}), no es una lectura en vivo"
+    logs_follow_previous: "La ejecución anterior no admite seguimiento en vivo: vuelve a «actual»"
+    logs_offline: "El nodo está desconectado, así que no se puede leer el archivo de esta ejecución"
+    logs_timeout: "El nodo no respondió dentro del límite de tiempo"
+    logs_unreadable: "El archivo de registros del nodo no se puede leer"
+    logs_internal: "Error interno del hub; inténtalo de nuevo en un momento"
+    logs_stream_failed: "El flujo de registros se interrumpió: {reason}"
+    logs_stream_refused: "El servidor rechazó el seguimiento en vivo (límite de conexiones o sesión caducada); detenido, reintenta luego"
     emissions: "Hechos emit (incluye rechazos)"
     missing: "Falta el id de tarea en la URL."
     not_found: "Tarea inexistente, eliminada o de otro espacio."
@@ -639,6 +667,10 @@ keys:
     revoke: Revocar
   confirm:
     revoke: ¿Revocar "{name}"? Los Agents que lo usen ya no podrán reportar.
+    close_unsaved_title: 'Confirma antes de cerrar'
+    close_unsaved: 'No podrás volver a ver esta clave. ¿Ya la has guardado?'
+    close_unsaved_ok: 'Ya la guardé, cerrar'
+    close_unsaved_cancel: 'Seguir aquí'
   toast:
     revoked: Revocado "{name}"
     revoke_failed: 'Error al revocar: {msg}'
@@ -647,6 +679,8 @@ keys:
     created: Key creado
   error:
     no_scope: Selecciona al menos un ámbito
+    name_required: 'Ponle un nombre a esta clave para poder revocarla después'
+    name_too_long: 'El nombre admite hasta 64 caracteres (ahora {n})'
     no_plaintext: El servidor no devolvió el texto plano del Key
     create_failed: 'Error al crear: {msg}. Comprueba que el servidor esté activo y vuelve a intentarlo.'
   emptyTitle: 'Aún no hay claves de API'
@@ -655,10 +689,13 @@ security:
   subtitle: Passkey · Contraseña · Sesiones · Códigos de recuperación
   intro: 'Gestiona todo sobre quién eres: credenciales Passkey, contraseña, sesiones de acceso y códigos de recuperación. Es un eje distinto de a dónde van los eventos (capacidades y fuentes).'
   add_passkey: Añadir Passkey
+  stepup_body: 'Introduce tu contraseña actual para confirmar que eres tú.'
   passkey:
     title: Credenciales Passkey
     subtitle: Tus credenciales de acceso sin contraseña. Una cuenta puede tener varios Passkeys, sincronizados entre dispositivos del mismo ecosistema.
     count: ' credenciales'
+    name_label: 'Nombre'
+    name_confirm: 'Añadir'
   password:
     title: Acceso con contraseña
     subtitle: Una segunda forma de entrar además del Passkey, útil en dispositivos sin autenticador de plataforma. Cada cuenta conserva siempre al menos una forma de entrar
@@ -705,10 +742,20 @@ security:
     hint_none: Aún no hay códigos. Pulsa Regenerar para emitir un juego nuevo.
     hint_plaintext: Copia y guarda ahora · al salir o actualizar solo verás la cantidad restante
     confirm_regen: Regenerar anula de inmediato todos los códigos antiguos. ¿Continuar?
+    stepup_password_title: 'Confirma que eres tú'
+    stepup_password_body: 'Regenerar invalida todos los códigos anteriores. Introduce tu contraseña actual para continuar.'
+    stepup_continue: 'Continuar'
+    stepup_no_passkey: 'Este navegador no admite Passkey, así que no se puede verificar tu identidad otra vez. Configura antes una contraseña.'
+    stepup_no_passkey_setting: 'Este navegador no admite Passkey y la cuenta ya tiene una Passkey, así que no se puede verificar tu identidad para configurar la contraseña. Usa un navegador compatible con Passkey o el dispositivo donde está registrada.'
+    stepup_failed: 'No se pudo verificar tu identidad: {msg}'
+    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey), y esa credencial debe ser anterior a este inicio de sesión: una contraseña puesta o una Passkey añadida en esta sesión no cuenta, así que cierra sesión y vuelve a entrar. Una cuenta sin ninguna de las dos no puede regenerar: si se agotan los códigos ya no podrás entrar, así que configura antes una contraseña.'
+    stepup_requirement_have: 'Regenerar pide verificar de nuevo tu identidad (contraseña actual o Passkey). Esa credencial debe ser anterior a este inicio de sesión, así que si la pusiste o añadiste en esta sesión, cierra sesión y vuelve a entrar.'
+    stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que los códigos no se pueden regenerar. Inicia sesión con un código de recuperación y configura una contraseña; si se agotan, quedarás fuera.'
     toast_regen: Nuevos códigos generados — guárdalos ahora
     toast_regen_failed: No se pudo generar. Inténtalo de nuevo.
     toast_status_failed: No se pudo cargar el estado de los códigos
     copy_all: Copiar todos
+    copy_manual: 'El navegador no permitió escribir en el portapapeles. El texto de abajo está seleccionado: pulsa Ctrl/Cmd+C para copiar.'
     copy: Copiar
     copied: Copiado
     status_loading: Cargando…
@@ -732,7 +779,9 @@ security:
   revoke: Revocar
   last_active: Última actividad {time}
   prompt:
-    rename: 'Introduce un nuevo nombre para este Passkey:'
+    rename_title: 'Renombrar passkey'
+    rename_label: 'Nombre nuevo'
+    rename_save: 'Guardar'
   confirm:
     delete: '¿Eliminar Passkey "{name}"?
 
@@ -1582,6 +1631,7 @@ nodes:
       download_failed: El nodo no pudo descargar el binario del agent
       not_supported: Esta plataforma no permite reemplazarse a sí misma (p. ej. un sistema de archivos de solo lectura dentro de un contenedor)
       drain_unconfirmed: 'El nodo no pudo completar el drenaje (grupos de procesos sin confirmar); no se reemplazó el binario y el nodo volvió a aceptar trabajo'
+      restarting_stuck: 'El binario se reemplazó, pero el proceso no se reinició con la nueva versión (reinicia el nodo manualmente)'
       node_offline: 'El nodo está desconectado: no se puede contactar'
       agent_binary_unavailable: El hub no incluye el binario del agent
   status:
@@ -1756,6 +1806,8 @@ nodes:
     vars_source_local: "Instantánea de la máquina"
     vars_source_node: "Valor del nodo"
     vars_source_namespace: "Espacio de nombres"
+    vars_overridden_namespace: "El valor por defecto del espacio de nombres queda cubierto por {source} (cambiarlo aquí no tiene efecto)"
+    vars_overridden_node: "El valor por defecto del nodo queda cubierto por {source} (cambiarlo aquí no tiene efecto)"
     vars_missing_value: "(falta)"
     vars_required_badge: "obligatorio"
     vars_used_by_n: "{n} capacidades"
@@ -1806,9 +1858,10 @@ nodes:
     resume_title: "¿Reanudar {name}?"
     resume_confirm: "Volverá a aceptar tareas nuevas de inmediato."
     resume_done: "Reanudado: {name} vuelve a aceptar tareas nuevas."
-    resume_offline_hint: "{name} está fuera de línea. Podrás reanudarlo cuando se reconecte."
     resume_failed: "No se pudo reanudar: {error}"
     not_draining: "Este nodo ya no está drenando."
+    drained_by: "por {actor}"
+    drained_at: "drenado {time}"
     upgrade: "Solicitar actualización"
     upgrade_title: "¿Actualizar {name}?"
     upgrade_confirm: "El nodo descarga la versión que trae el hub y se reinicia solo. Durante el reinicio (normalmente menos de 10 segundos) no acepta tareas nuevas; las tareas en curso no se ven afectadas."
@@ -1821,6 +1874,23 @@ nodes:
     upgrade_failed: "La actualización no se completó; el nodo sigue con la versión anterior ({error})."
     upgrading: "Actualizando…"
     upgrade_timeout: "La actualización no terminó en 2 minutos: el nodo puede seguir descargando o haber fallado. Puedes reintentar."
+    upgrade_timeline: "Progreso de la actualización"
+    upgrade_phase_downloaded: "Descargado"
+    upgrade_phase_verified: "Verificado"
+    upgrade_phase_drained: "Dejó de aceptar tareas"
+    upgrade_phase_replaced: "Binario reemplazado"
+    upgrade_phase_restarting: "Reiniciando"
+    upgrade_phase_reconnected: "Reconectado con la versión nueva"
+    upgrade_status_sent: "Actualización en curso"
+    upgrade_status_ok: "Actualización completada"
+    upgrade_status_failed: "Actualización fallida"
+    upgrade_status_stuck: "Requiere reinicio manual"
+    upgrade_failed_reason: "Se detuvo en {phase}: {reason}"
+    upgrade_failed_only_reason: "Motivo: {reason}"
+    upgrade_stuck_hint: "El binario se reemplazó pero el proceso no se reinició con la versión nueva. Reinicia anode en el nodo (systemctl restart anode o vuelve a lanzar el proceso)."
+    upgrade_from_to: "{from} → {to}"
+    upgrade_supervisor_none: "Sin gestor de procesos"
+    upgrade_supervisor_none_hint: "Este nodo no tiene gestor de procesos (contenedor o proceso suelto): la actualización depende del auto-reinicio y, si falla, requiere un reinicio manual."
     failed_unknown: "Vuelve a intentarlo; si sigue fallando, envía los detalles al administrador."
     retry: "Reintentar"
     rotate_failed: "No se completó la rotación: {error}"
@@ -2176,6 +2246,9 @@ trace:
   legend_bad: "Fallido"
   legend_pruned: "No ejecutado (configurado pero omitido esta vez)"
   graph_legend: "Leyenda"
+  attempt_n: "Intento {n}"
+  related_title: "Trazas relacionadas (datos antiguos)"
+  related_desc: "Estas trazas también contienen intentos del mismo trabajo: antes cada reejecución abría una traza nueva y esas filas de historial no se migran."
   title: Traza
   subtitle: 'Una traza completa — qué la activó, qué ruta siguió y cuánto tardó cada tarea'
   back: Volver a eventos
@@ -2230,6 +2303,7 @@ trace:
     pruned_link: 'Ver detalle de la poda'
     empty: "Esta traza no envió tareas."
     no_pruned: "No hay registros de poda retenidos."
+    autorefresh: "Actualización automática (cada {n} s)"
     missing: "Falta el ID de traza en la URL (?traceId=trace_xxx)."
 
 srcpage:
@@ -2575,8 +2649,8 @@ uxaudit:
       online: 'En línea'
       offline: 'Sin conexión'
       applying_config: 'En línea · aplicando configuración…'
-      draining_online: 'En línea · vaciando'
-      draining: 'Vaciando'
+      draining_online: 'En línea · vaciando (manual)'
+      draining: 'Vaciando (manual)'
       pending_apply: 'Hay configuración nueva sin aplicar'
       demo_badge: 'Ejemplo'
       after_connect: '— (se muestra tras la primera conexión)'
@@ -2639,7 +2713,8 @@ uxaudit:
     session_empty_title: 'No hay sesiones activas'
     default_new_name: 'Dispositivo nuevo'
     alert_no_webauthn: 'Este navegador no admite WebAuthn, así que no se puede añadir un Passkey. Usa la última versión de Chrome, Safari o Firefox.'
-    prompt_new_name: 'Ponle un nombre a este Passkey (por ejemplo, «Móvil principal»):'
+    prompt_new_name_title: 'Ponle nombre a este passkey'
+    prompt_new_name_hint: 'El nombre solo sirve para distinguirlo en tu propia lista de dispositivos.'
 
   work:
     spark_na: Sin datos de tendencia
@@ -2796,19 +2871,39 @@ namespaces:
     col_nodes: "Nodos"
     col_sources: "Fuentes"
     col_tasks: "Tareas"
+    col_playbooks: "Playbooks"
+    col_events: "Eventos"
+    col_deployments: "Despliegues"
     col_created: "Creado"
+    create: "Nuevo espacio de nombres"
+    delete: "Eliminar"
+    delete_title: "¿Eliminar el espacio de nombres {name}?"
+    delete_body: "No se puede deshacer; lo que hay dentro del espacio desaparece con él."
+    delete_last: "Debe quedar al menos un espacio de nombres."
+    delete_blocked_title: "Este espacio de nombres no está vacío"
+    delete_blocked_body: "Elimine o mueva primero los recursos de abajo y luego borre el espacio."
+    delete_blocked_no_target: "Estas dependencias no tienen una página de limpieza propia (las tareas y los despliegues viven en cada nodo); use la eliminación en cascada de abajo para vaciar el espacio."
+    delete_go_cleanup: "Limpiar →"
+    delete_force_toggle: "Eliminar estos recursos junto con el espacio"
+    delete_force_hint: "Escriba {name} para confirmar"
+    delete_force: "Eliminar junto con estos recursos"
+    deleted: "Espacio de nombres {name} eliminado"
+    stale: "Este espacio de nombres acaba de cambiar en otro sitio; actualice e inténtelo de nuevo."
+    delete_blocked_generic: "Quedan dependencias en este espacio de nombres; la eliminación fue rechazada."
+    delete_blocked_unreaped: "Quedan {n} tarea(s) sin recoger y {m} registro(s) de ocupación; inténtelo cuando terminen."
+    delete_blocked_retained: "Otro espacio de nombres aún referencia objetos de aquí; no se pueden eliminar junto con él."
+    delete_blocked_unknown: "El servidor informó una dependencia que no aparece aquí (pase el cursor para ver el mensaje original)."
 namespace:
   v4:
     title: "Espacio de nombres"
-    subtitle: "Vars por defecto · revisión de configuración · vars efectivas por nodo"
+    subtitle: "Vars por defecto · vars efectivas por nodo"
     back: "Volver a espacios de nombres"
-    scope: "Espacio actual"
     scope_label: "Espacio de nombres"
-    counts: "Recuentos (derivados)"
     count_capabilities: "Capacidades"
     count_nodes: "Nodos"
     count_sources: "Fuentes"
     count_tasks: "Tareas"
+    count_tasks_hint: "Las tareas se listan en el detalle del nodo (elige un nodo primero)"
     effective: "Vars efectivas en un nodo"
     node: "Nodo"
     effective_hint: 'Local > nodo > espacio de nombres, resuelto variable por variable; el servidor indica de dónde viene cada valor.'
@@ -2818,19 +2913,21 @@ namespace:
     node_offline: "Sin conexión"
     node_draining: "Drenando"
     node_online_draining: "En línea (drenando)"
+    node_status_applied: "configuración aplicada"
+    node_status_applying: "aplicando configuración…"
+    node_status_pending: "aún no está en vigor"
+    revisions: "Revisión de configuración {config} · en vigor {effect}"
+    revisions_pending: "Revisión de configuración {config} · aún no está en vigor"
+    advanced: "Avanzado: editar como documento"
     effective_source_hint: 'El servidor marca el origen de cada valor: instantánea local > valor por defecto del nodo > valor por defecto del espacio de nombres. Estos valores no tienen una capa por capacidad; esa capa solo existe en los limits del nodo.'
-    vars_table_title: "Variables del espacio de nombres (esta tabla escribe los valores por defecto)"
+    vars_table_title: "Vars por defecto"
     vars_table_hint: "Los valores y orígenes se resuelven para el nodo seleccionado; lo que edites aquí son los valores por defecto del espacio de nombres y se serializan en el mismo documento YAML (la única vía de escritura)."
-    vars_raw_title: "JSON sin procesar (avanzado)"
+    vars_raw_title: "JSON sin procesar"
     vars_raw_hint: "Guardar aquí escribe el mismo documento YAML; la tabla es la entrada estructurada del mismo hecho."
     yaml_title: "YAML del espacio de nombres (solo lectura)"
     yaml_hint: 'Un documento de solo lectura que el servidor genera a partir de la configuración actual.'
     yaml_view: "Documento actual"
     context_namespace: "Contexto del espacio"
-    links: "Otras cosas en este espacio"
-    link_caps: "Capacidades →"
-    link_sources: "Fuentes →"
-    link_events: "Eventos →"
     pick_node: "Elija un nodo para ver sus vars efectivas en este espacio."
     no_nodes: "Todavía no hay nodos."
     no_param: "Falta el parámetro name: entre desde la lista de espacios."

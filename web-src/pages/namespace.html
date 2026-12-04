@@ -2,7 +2,6 @@
 {{define "style"}}
 <style>
   .c2-stack { display: grid; gap: 16px; min-width: 0; }
-  .c2-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px; }
   .c2-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
   .c2-note { color: var(--muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
   .c2-state { margin-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -22,13 +21,26 @@
   .devf[open] > summary::before { content: "▾"; }
   .devf > summary:hover { color: var(--text); }
   .devf-body { display: grid; gap: 10px; padding: 0 12px 12px; min-width: 0; }
-  /* "逐节点"表：点击行 = 选中那台节点（表格与 select 是同一个选中态的两个入口）。 */
   .nst-row { cursor: pointer; }
   .nst-row:hover { background: var(--surface-2); }
   .nst-row[aria-selected="true"] { background: var(--surface-2); }
   .yd-block { margin-top: 12px; }
   .yd-pre { max-height: 340px; overflow: auto; margin: 0; }
-  @media (max-width: 760px) { .c2-grid { grid-template-columns: minmax(0,1fr); } }
+  .ns-overview { display: grid; gap: 12px; }
+  .ns-counts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; min-width: 0; }
+  .ns-count { display: inline-flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 12px; text-decoration: none; }
+  .ns-count b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
+  .ns-count:hover { color: var(--text); }
+  .ns-count.is-static { cursor: default; }
+  .ns-count.is-static:hover { color: var(--muted); }
+  .ns-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ns-scope .select { max-width: 240px; }
+  .ns-adv { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); min-width: 0; }
+  .ns-adv > summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; list-style: none; }
+  .ns-adv > summary::-webkit-details-marker { display: none; }
+  .ns-adv > summary::before { content: "▸"; color: var(--faint); font-size: 11px; }
+  .ns-adv[open] > summary::before { content: "▾"; }
+  .ns-adv-body { display: grid; gap: 16px; padding: 0 16px 16px; min-width: 0; }
 </style>
 {{end}}
 {{define "content"}}
@@ -39,58 +51,54 @@
   </div>
   <div id="ns-load-state" role="status"></div>
   <div id="ns-body" class="c2-stack" hidden>
-    <section class="card card-pad">
-      <div class="card-title">{{t "namespace.v4.scope"}}</div>
-      <div class="field"><label class="field-label" for="config-namespace">{{t "namespace.v4.scope_label"}}</label><select id="config-namespace" class="select"></select></div>
+    <section class="card card-pad ns-overview">
+      <div id="ns-counts" class="ns-counts"></div>
+      <div class="ns-scope"><label class="field-label" for="config-namespace">{{t "namespace.v4.scope_label"}}</label><select id="config-namespace" class="select"></select></div>
     </section>
-    <div class="c2-grid">
-      <section class="card card-pad">
-        <div class="card-title">{{t "namespace.v4.vars_raw_title"}}</div>
-        <p class="c2-note">{{t "namespace.v4.vars_raw_hint"}}</p>
-        <details class="devf">
-          <summary>{{t "uxaudit.dev.summary"}}</summary>
-          <div class="devf-body"><div id="namespace-revisions" class="c2-note"></div></div>
-        </details>
-        <div class="field"><label for="namespace-vars" class="field-label">{{t "nodes.v4.vars"}}</label><textarea id="namespace-vars" class="input c2-json" spellcheck="false" disabled></textarea></div>
-        <div class="c2-actions"><button id="namespace-save" class="btn" type="button" disabled>{{t "nodes.v4.save"}}</button><button id="namespace-reload" class="btn btn-ghost" type="button">{{t "nodes.v4.reload"}}</button></div>
-        <div id="namespace-state" class="c2-state" role="status"></div>
-      </section>
-      <section class="card card-pad c2-stack" id="namespace-vars-card">
-        <div class="card-title">{{t "namespace.v4.counts"}}</div>
-        <div id="ns-counts"></div>
-        <div class="card-title">{{t "namespace.v4.vars_table_title"}}</div>
-        <p class="c2-note">{{t "namespace.v4.vars_table_hint"}}</p>
-        <div id="namespace-nodes"></div>
-        <div class="field"><label class="field-label" for="namespace-node">{{t "namespace.v4.node"}}</label><select id="namespace-node" class="select"></select></div>
-        <div id="namespace-node-status" class="c2-note"></div>
-        <div id="namespace-context-revision" class="c2-note"></div>
-        <div id="namespace-effective-vars"></div>
-        <p id="namespace-vars-missing" class="c2-note" role="status" hidden></p>
-        <div class="c2-actions">
-          <button id="namespace-vars-add" class="btn btn-ghost" type="button">{{t "nodes.v4.vars_add"}}</button>
-          <button id="namespace-vars-save" class="btn btn-primary" type="button" disabled>{{t "nodes.v4.vars_save"}}</button>
-          <button id="namespace-vars-reset" class="btn btn-ghost" type="button">{{t "nodes.v4.vars_reset"}}</button>
-        </div>
-        <div id="namespace-vars-state" class="c2-state" role="status"></div>
-        <datalist id="namespace-vars-suggest"></datalist>
-        <p class="c2-note">{{t "namespace.v4.effective_source_hint"}}</p>
-      </section>
-    </div>
-    <!-- Namespace YAML（IA ③ / #476）：服务端按当前事实重建的规范化文档，只读。
-         写入口只有一条：两个编辑器都序列化进同一份文档后 PUT …/yaml（CAS = resourceVersion）；
-         同一个事实不提供第二条写路径（`/config` 只剩 GET 读投影）。 -->
-    <section class="card card-pad">
-      <div class="card-title">{{t "namespace.v4.yaml_title"}}</div>
-      <p class="c2-note">{{t "namespace.v4.yaml_hint"}}</p>
-      <div class="yd-block">
-        <div class="code-block"><div class="code-head"><span>{{t "namespace.v4.yaml_view"}}</span><button id="namespace-yaml-copy" class="copy-btn" type="button">{{t "nodes.v4.copy"}}</button></div><pre class="code-body yd-pre"><code id="namespace-yaml-text"></code></pre></div>
+    <section class="card card-pad c2-stack" id="namespace-vars-card">
+      <div class="card-title">{{t "namespace.v4.vars_table_title"}}</div>
+      <p class="c2-note">{{t "namespace.v4.vars_table_hint"}}</p>
+      <div class="field"><label class="field-label" for="namespace-node">{{t "namespace.v4.node"}}</label><select id="namespace-node" class="select"></select></div>
+      <div id="namespace-node-status" class="c2-note"></div>
+      <div id="namespace-context-revision" class="c2-note"></div>
+      <div id="namespace-nodes"></div>
+      <div id="namespace-effective-vars"></div>
+      <p id="namespace-vars-missing" class="c2-note" role="status" hidden></p>
+      <div class="c2-actions">
+        <button id="namespace-vars-add" class="btn btn-ghost" type="button">{{t "nodes.v4.vars_add"}}</button>
+        <button id="namespace-vars-save" class="btn btn-primary" type="button" disabled>{{t "nodes.v4.vars_save"}}</button>
+        <button id="namespace-vars-reset" class="btn btn-ghost" type="button">{{t "nodes.v4.vars_reset"}}</button>
       </div>
-      <div id="namespace-yaml-state" class="c2-state" role="status"></div>
+      <div id="namespace-vars-state" class="c2-state" role="status"></div>
+      <datalist id="namespace-vars-suggest"></datalist>
+      <p class="c2-note">{{t "namespace.v4.effective_source_hint"}}</p>
     </section>
-    <section class="card card-pad">
-      <div class="card-title">{{t "namespace.v4.links"}}</div>
-      <div class="c2-actions"><a id="link-caps" class="btn btn-ghost" href="capabilities.html">{{t "namespace.v4.link_caps"}}</a><a id="link-sources" class="btn btn-ghost" href="sources.html">{{t "namespace.v4.link_sources"}}</a><a id="link-events" class="btn btn-ghost" href="events.html">{{t "namespace.v4.link_events"}}</a></div>
-    </section>
+    <!-- 原始 JSON 与只读 YAML 是同一份文档的两个窗口：默认展开（#namespace-vars 是整份文档的批量编辑面，
+         也是页面就绪锚点）；写入口只有一条：两者都序列化进同一份文档后 PUT …/yaml（CAS = resourceVersion）。 -->
+    <details class="ns-adv" id="ns-advanced" open>
+      <summary>{{t "namespace.v4.advanced"}}</summary>
+      <div class="ns-adv-body">
+        <div class="c2-stack">
+          <div class="card-title">{{t "namespace.v4.vars_raw_title"}}</div>
+          <p class="c2-note">{{t "namespace.v4.vars_raw_hint"}}</p>
+          <div class="field"><label for="namespace-vars" class="field-label">{{t "nodes.v4.vars"}}</label><textarea id="namespace-vars" class="input c2-json" spellcheck="false" disabled></textarea></div>
+          <div class="c2-actions"><button id="namespace-save" class="btn" type="button" disabled>{{t "nodes.v4.save"}}</button><button id="namespace-reload" class="btn btn-ghost" type="button">{{t "nodes.v4.reload"}}</button></div>
+          <div id="namespace-state" class="c2-state" role="status"></div>
+          <details class="devf">
+            <summary>{{t "uxaudit.dev.summary"}}</summary>
+            <div class="devf-body"><div id="namespace-revisions" class="c2-note"></div></div>
+          </details>
+        </div>
+        <div class="c2-stack">
+          <div class="card-title">{{t "namespace.v4.yaml_title"}}</div>
+          <p class="c2-note">{{t "namespace.v4.yaml_hint"}}</p>
+          <div class="yd-block">
+            <div class="code-block"><div class="code-head"><span>{{t "namespace.v4.yaml_view"}}</span><button id="namespace-yaml-copy" class="copy-btn" type="button">{{t "nodes.v4.copy"}}</button></div><pre class="code-body yd-pre"><code id="namespace-yaml-text"></code></pre></div>
+          </div>
+          <div id="namespace-yaml-state" class="c2-state" role="status"></div>
+        </div>
+      </div>
+    </details>
   </div>
 </div></div>
 {{end}}
@@ -159,9 +167,6 @@
     $('ns-name').textContent = head;
     document.title = head + ' · Anotify';
     $('ns-sub').textContent = t('subtitle');
-    for (const [id, page] of [['link-caps', 'capabilities.html'], ['link-sources', 'sources.html'], ['link-events', 'events.html']]) {
-      $(id).href = page + (selectedNamespace && selectedNamespace !== nsMissing ? '?namespace=' + encodeURIComponent(selectedNamespace) : '');
-    }
   }
 
   /* #576：404 / 缺参用共享的「找不到」组件。命名空间自己不在时没有「当前 ns」可显示，
@@ -259,14 +264,27 @@
     const button = make('button', 'btn btn-ghost btn-sm', label);
     button.type = 'button'; button.dataset.act = act; button.onclick = onclick; return button;
   }
+  function varsValueCell(row) {
+    const cell = make('td', 'vars-value'); cell.dataset.label = n('vars_col_value');
+    cell.dataset.value = row.value == null ? '' : row.value; // 机器可读的生效值：被压住的低层值另列在 .vars-overridden 里
+    cell.textContent = row.value == null ? n('vars_missing_value') : row.value;
+    for (const over of row.overridden || []) {
+      const box = make('div', 'vars-overridden');
+      box.appendChild(make('s', null, over.value));
+      const key = over.source === 'namespace' ? 'vars_overridden_namespace' : 'vars_overridden_node';
+      box.appendChild(make('span', 'vars-hint is-warn', n(key).replace('{source}', varsSourceLabel(row.source))));
+      cell.appendChild(box);
+    }
+    return cell;
+  }
   function varsPlainRow(row) {
     const tr = make('tr');
     tr.dataset.key = row.name; tr.dataset.source = row.source || ''; tr.dataset.missing = String(!!row.missing);
     if (row.deleted) tr.dataset.deleted = 'true';
     tr.appendChild(varsCell('vars-name', n('vars_col_name'), row.name));
-    tr.appendChild(varsCell('vars-value', n('vars_col_value'), row.value == null ? n('vars_missing_value') : row.value));
+    tr.appendChild(varsValueCell(row));
     const sourceCell = make('td', 'vars-source'); sourceCell.dataset.label = n('vars_col_source');
-    sourceCell.appendChild(make('span', 'badge ' + (row.source ? 'badge-neutral' : 'badge-error'), row.source ? row.source : '—'));
+    sourceCell.appendChild(make('span', 'badge ' + (row.source ? 'badge-neutral' : 'badge-error'), row.source ? varsSourceLabel(row.source) : '—'));
     tr.appendChild(sourceCell);
     const usedCell = make('td', 'vars-used'); usedCell.dataset.label = n('vars_col_used');
     if (row.missing) usedCell.appendChild(make('span', 'badge badge-error', '⚠ ' + n('vars_required_badge')));
@@ -387,22 +405,28 @@
   };
 
   /* ---------- 身份 / 计数（都来自真实 NamespaceList，不另开一份口径） ---------- */
-  function pair(label, value, hint) {
-    const cell = make('div', 'nd-pair'), dt = make('dt', 'nd-k', label), dd = make('dd', 'nd-v', value == null || value === '' ? unk() : String(value));
-    if (hint) dt.title = hint;
-    if (value == null || value === '') dd.classList.add('is-unknown');
-    cell.append(dt, dd); return cell;
+  function countLink(id, key, page, value) {
+    const link = make('a', 'ns-count');
+    link.id = id;
+    link.href = page + (selectedNamespace ? '?namespace=' + encodeURIComponent(selectedNamespace) : '');
+    link.append(make('span', null, t(key)), make('b', null, value == null || value === '' ? unk() : String(value)));
+    return link;
+  }
+  function countStat(id, key, value, hint) {
+    const el = make('span', 'ns-count is-static');
+    el.id = id;
+    if (hint) el.title = hint;
+    el.append(make('span', null, t(key)), make('b', null, value == null || value === '' ? unk() : String(value)));
+    return el;
   }
   function renderCounts(resource) {
     const status = resource?.status || {}, counts = status.counts || {};
-    const dl = make('dl', 'nd-kv');
-    dl.append(
-      pair(t('count_capabilities'), counts.capabilities, 'counts.capabilities'),
-      pair(t('count_nodes'), counts.nodes, 'counts.nodes'),
-      pair(t('count_sources'), counts.sources, 'counts.sources'),
-      pair(t('count_tasks'), counts.tasks, 'counts.tasks'),
+    $('ns-counts').replaceChildren(
+      countLink('link-caps', 'count_capabilities', 'capabilities.html', counts.capabilities),
+      countLink('link-sources', 'count_sources', 'sources.html', counts.sources),
+      countLink('link-nodes', 'count_nodes', 'nodes.html', counts.nodes),
+      countStat('link-tasks', 'count_tasks', counts.tasks, t('count_tasks_hint')),
     );
-    $('ns-counts').replaceChildren(dl);
   }
   const contextPair = (label, value, hint) => {
     const cell = make('div', 'nd-pair'), dt = make('dt', 'nd-k', label), dd = make('dd', 'nd-v', value);
@@ -415,8 +439,8 @@
      来源由服务端逐键解析，页面不自己拿三层变量表猜。 */
   let nodes = [];
   const nodeOf = name => nodes.find(row => row.metadata?.name === name);
-  /* 节点状态：online / draining 是两个**独立**的派生 boolean（api/resource.yaml·NodeStatus）。
-     缺一个就把「排空中的在线节点」错报成离线 —— 所以两维都要看，不拿 one 字段猜。 */
+  /* 节点状态：online（派生：这一刻有无已认证会话）/ draining（落库：nodes.draining）是两个**独立**的
+     boolean（api/resource.yaml·NodeStatus，#868）；缺一个就把「排空中的在线节点」错报成离线。 */
   const nodeStatusText = row => {
     const st = row?.status || {};
     if (st.online === true) return st.draining === true ? t('node_online_draining') : t('node_online');
@@ -444,9 +468,15 @@
   const syncSelectedRow = () => {
     const current = $('namespace-node').value;
     for (const tr of $('namespace-nodes').querySelectorAll('[data-node]')) tr.setAttribute('aria-selected', String(tr.dataset.node === current));
-    const row = nodeOf(current);
-    const st = row?.status || {};
-    $('namespace-node-status').textContent = !row ? t('pick_node') : nodeStatusText(row) + ' · configRevision=' + (st.configRevision ?? unk()) + ' · appliedRevision=' + (st.appliedRevision ?? unk());
+    const row = nodeOf(current), st = row?.status || {};
+    if (!row) { $('namespace-node-status').textContent = t('pick_node'); $('namespace-node-status').removeAttribute('title'); return; }
+    /* appliedRevision 为 "0" = 这份配置从没被应用过（服务端两个版本恒为数字串），不能折进「生效中…」（#631 review）。 */
+    const cfgRev = st.configRevision == null ? '' : String(st.configRevision);
+    const appliedRev = st.appliedRevision == null ? '' : String(st.appliedRevision);
+    const pending = cfgRev !== '' && appliedRev === '0';
+    const state = !cfgRev || !appliedRev ? '' : pending ? t('node_status_pending') : appliedRev === cfgRev ? t('node_status_applied') : t('node_status_applying');
+    $('namespace-node-status').textContent = nodeStatusText(row) + (state ? ' · ' + state : '');
+    $('namespace-node-status').title = !cfgRev ? '' : pending ? t('revisions_pending').replace('{config}', cfgRev) : appliedRev ? t('revisions').replace('{config}', cfgRev).replace('{effect}', appliedRev) : '';
   };
   async function loadEffective() {
     const nodeName = $('namespace-node').value;
@@ -465,7 +495,7 @@
       $('namespace-context-revision').replaceChildren(ctx);
       nsRequired = VT.requiredNames(Array.isArray(capDoc?.items) ? capDoc.items : []);
       const st = resource.status || {};
-      varsRows = VT.buildRows({ effectiveVars: st.effectiveVars, machineVars: st.machineVars, localVars: st.localVars, namespaceVars: st.namespaceVars, required: nsRequired, layer: 'namespace' });
+      varsRows = VT.buildRows({ effectiveVars: st.effectiveVars, machineVars: st.machineVars, localVars: st.localVars, nodeVars: st.nodeVars, namespaceVars: st.namespaceVars, required: nsRequired, layer: 'namespace' });
       varsEditing = null; varsDirty = false;
       renderVarsTable(); renderVarsMissing();
     } catch (e) {

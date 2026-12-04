@@ -126,6 +126,74 @@ type Store struct {
 
 	// metaMu 串行化 meta 的读-改-写与整体写：写入者分布在读循环、attempt 协程与复核协程里。
 	metaMu sync.Mutex
+
+	// cursorMu 保护 cursors（#810 review）：索引只追加，实时跟随每秒读一次，
+	// 没有续读点就得把整份档案从头解析一遍。前置条件不成立就退回完整扫描。
+	cursorMu sync.Mutex
+	cursors  map[string]logIndexCursor
+}
+
+// maxLogIndexCursors 是续读点表的硬上限：超了直接清空（退回完整扫描，不无界增长）。
+const maxLogIndexCursors = 1024
+
+// logIndexCursor 是续读点：最后一条记录序号 + 绝对字节偏移 + 偏移前那段字节的摘要。
+type logIndexCursor struct {
+	sequence int
+	offset   int64
+	// tail 是 offset 之前 logIndexCursorTailBytes 字节的 sha256：追加不改这些字节，
+	// 截断重建（O_TRUNC）会改，所以它是「索引仍从同一个 offset 续下去」的判据（#810 review 3）。
+	tail [sha256.Size]byte
+}
+
+const logIndexCursorTailBytes = 256
+
+func (s *Store) cursorFor(path string, afterSequence int, f *os.File) (logIndexCursor, bool) {
+	if s == nil || afterSequence <= 0 || f == nil {
+		return logIndexCursor{}, false
+	}
+	s.cursorMu.Lock()
+	cur, ok := s.cursors[path]
+	s.cursorMu.Unlock()
+	if !ok || cur.sequence != afterSequence {
+		return logIndexCursor{}, false
+	}
+	tail, err := logIndexTailDigest(f, cur.offset)
+	if err != nil || tail != cur.tail {
+		return logIndexCursor{}, false
+	}
+	return cur, true
+}
+
+// logIndexTailDigest 算 [offset-N, offset) 的摘要；offset 超过文件长度时报错 = 指纹不成立。
+func logIndexTailDigest(f *os.File, offset int64) ([sha256.Size]byte, error) {
+	var sum [sha256.Size]byte
+	start := offset - logIndexCursorTailBytes
+	if start < 0 {
+		start = 0
+	}
+	if offset <= start {
+		return sum, nil
+	}
+	buf := make([]byte, offset-start)
+	if _, err := f.ReadAt(buf, start); err != nil {
+		return sum, err
+	}
+	return sha256.Sum256(buf), nil
+}
+
+func (s *Store) rememberCursor(path string, sequence int, offset int64, tail [sha256.Size]byte) {
+	if s == nil || path == "" || sequence <= 0 || offset <= 0 {
+		return
+	}
+	s.cursorMu.Lock()
+	defer s.cursorMu.Unlock()
+	if s.cursors == nil {
+		s.cursors = make(map[string]logIndexCursor)
+	}
+	if len(s.cursors) >= maxLogIndexCursors {
+		s.cursors = make(map[string]logIndexCursor)
+	}
+	s.cursors[path] = logIndexCursor{sequence: sequence, offset: offset, tail: tail}
 }
 
 func (s *Store) registerLive(key string, r *LogRecorder) {

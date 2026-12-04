@@ -58,7 +58,6 @@ async function main() {
 			ok(`notification 帧 (title=${f.title})`);
 			if (f.title === "ws-集成测试") ok("通知标题正确");
 			else bad(`标题不符: ${f.title}`);
-			// 回 ack
 			ws.send(JSON.stringify({ type: "ack", event_ids: [f.event_id] }));
 		}
 		if (f.type === "error") bad(`收到 error 帧: ${f.message}`);
@@ -78,7 +77,6 @@ async function main() {
 
 	await new Promise((r) => setTimeout(r, 800)); // 等 hello
 
-	// 发一条通知
 	console.log("=== POST /v1/notify ===");
 	const resp = await fetch(BASE + "/v1/notify", {
 		method: "POST",

@@ -289,9 +289,12 @@ async function main() {
 	ctx = await browser.newContext({ locale: "zh-CN" });
 	await H.mockExternalCdn(ctx);
 	page = await ctx.newPage();
-	page.on("pageerror", (e) =>
-		pageErrors.push(`${String(e)} @ ${page.url()}`),
-	);
+	page.on("pageerror", (e) => {
+		// 被下一次导航打断的跨文档 View Transition 会被 Chrome 报成 AbortError；这是浏览器
+		// 的记账，不是前端未捕获异常。只滤这一条（goto() 已等 load 规避，慢机上仍可能撞帧）。
+		if (/AbortError: Transition was skipped/.test(String(e))) return;
+		pageErrors.push(`${String(e)} @ ${page.url()}`);
+	});
 	await goto(server.base + "/login.html");
 	cdp = await ctx.newCDPSession(page);
 	await cdp.send("WebAuthn.enable");
@@ -737,6 +740,16 @@ async function main() {
 		() => document.querySelectorAll("#codes-grid .code-row").length,
 	);
 	H.eq("恢复码一次展示 8 个", signupCodeCount, 8);
+	// #715：确认位只能在用户勾选并点「继续」时写；弹层出现本身不是确认。
+	// 把 ack 挪到 showCodesPanel 开头（= 打开弹层即确认）的变异就靠这条抓。
+	H.eq(
+		"#715 弹层已出现但还没勾选 → 本机没有确认位",
+		await page.evaluate(
+			(name) => window.Anotify.recoveryAcked(name),
+			signupUser,
+		),
+		false,
+	);
 	// #381：恢复码弹窗加了「我已保存」硬门禁 —— 未勾选时 #codes-continue 真的是 disabled
 	// （置灰 + 点不动），所以这里先勾上。断言不删，只补上新的必经交互。
 	H.check(
@@ -867,6 +880,14 @@ async function main() {
 	await page.waitForLoadState("load").catch(() => {});
 
 	const signupSess = await cookieVal();
+	H.eq(
+		"#715 勾选「我已保存」后写入本机恢复码确认位",
+		await page.evaluate(
+			(name) => window.Anotify.recoveryAcked(name),
+			signupUser,
+		),
+		true,
+	);
 	H.check("密码注册后会话 Cookie 已建立", !!signupSess);
 	const me2 = await H.req(server.base, "/v1/auth/me", { session: signupSess });
 	H.eq("密码注册后 GET /v1/auth/me → 200", me2.status, 200);
@@ -917,7 +938,74 @@ async function main() {
 		!!sessionFromSetCookie(signupLogin.headers["set-cookie"]),
 	);
 
-	// ---------- 14. 前端无未捕获异常 ----------
+	// 14. 无密码 + 有 Passkey：重签走 WebAuthn 复核（#598⑤ 的浏览器路径）。
+	// 以前只有 Go 的软件认证器覆盖，解码回归发现不了（#886 review #3）。
+	{
+		const stepupUser = "stepup_" + Date.now();
+		await goto(server.base + "/login.html");
+		H.eq(
+			"#598⑤ 注册一个无密码、有 Passkey 的账号",
+			await webauthnRegister(stepupUser),
+			200,
+		);
+		const stepupSess = await cookieVal();
+		H.check("#598⑤ 注册后会话 Cookie 已建立", !!stepupSess);
+
+		await goto(server.base + "/security.html");
+		await H.waitForAppReady(page, "workspace", { dataAnchor: "#password-status" });
+		await waitForText("#password-status", "未设置");
+		const pkLoaded = await page
+			.waitForFunction(
+				() => document.querySelectorAll("#passkey-list .list-row").length > 0,
+				null,
+				{ timeout: 8000 },
+			)
+			.then(() => true)
+			.catch(() => false);
+		const pkRows = await page.evaluate(
+			() => document.querySelectorAll("#passkey-list .list-row").length,
+		);
+		H.check(
+			"#598⑤ WebAuthn 分支前提：账号有 1 枚 Passkey",
+			pkLoaded && pkRows === 1,
+			`loaded=${pkLoaded} rows=${pkRows}`,
+		);
+		const hint = (await page.textContent("#recovery-stepup-hint")) || "";
+		H.check(
+			"#598⑤ 有 Passkey 时提示条是「会再验一次」而非零因子锁定警告",
+			hint.includes("Passkey") && !hint.includes("再也进不来"),
+			hint,
+		);
+
+		const errsBefore = pageErrors.length;
+		await page.click("#recovery-regen-btn");
+		await page.waitForSelector("#anotify-dialog:not(.hidden)", { timeout: 5000 });
+		await page.click("#anotify-dialog [data-dialog-ok]");
+		const codesShown = await page
+			.waitForFunction(
+				() => document.querySelectorAll("#recovery-codes .sec-rec-row").length === 8,
+				null,
+				{ timeout: 15000 },
+			)
+			.then(() => true)
+			.catch(() => false);
+		H.check("#598⑤ WebAuthn 复核后渲染 8 枚新码", codesShown);
+		H.check(
+			"#598⑤ WebAuthn 分支没有弹密码框",
+			(await page.isVisible("#anotify-input-dialog")) === false,
+		);
+		const st = await H.req(server.base, "/v1/auth/recovery/status", {
+			session: stepupSess,
+		});
+		H.eq("#598⑤ 服务端确认重签后未用码数为 8", st.json?.unusedCount, 8);
+		H.check(
+			"#598⑤ WebAuthn 复核路径无 JS pageerror",
+			pageErrors.length === errsBefore,
+			pageErrors.slice(errsBefore, errsBefore + 3).join(" | "),
+		);
+	}
+
+	// ---------- 15. 前端无未捕获异常 ----------
 	H.check(
 		"UI 流程无未捕获前端异常（pageerror）",
 		pageErrors.length === 0,

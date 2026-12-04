@@ -37,7 +37,7 @@ export async function nodeRetained(d,mode){
     const token = await page.locator('#reg-token').textContent();
     const post = (await calls()).find(c => c.method === 'POST' && c.url === '/v1/nodes');
     assert.deepEqual(post.body, { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name: 'browser-new-node' }, spec: { namespaces: ['*'] } });
-    // v4 的 NodeStatus 必须带 online / draining 两个**派生** boolean（api/resource.yaml·NodeStatus）：
+    // v4 的 NodeStatus 必须带 online（派生）与 draining（落库）两个 boolean（api/resource.yaml·NodeStatus）：
     // 控制台「节点」页只认 `typeof status.online === 'boolean'` 来区分在线/离线，缺了它页面
     // 只能显示 Unknown（曾经就是「节点明明在线，控制台说看不到」）。
     // 刚注册、没有任何会话的节点：online=false、draining=false。
@@ -129,7 +129,8 @@ export async function nodeRetained(d,mode){
     assert.equal(drained.status, 200, '排空不要求节点在线（api/resource.yaml · /v1/nodes/{name}/drain 只有 200/400/401/404/500）');
     await detailNever();
     assert.equal(await page.locator('#node-facts [data-draining="true"]').count(), 1, '排空事实不能被 never 吞掉');
-    assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '排空刷新 last_seen_at 之后仍然是从未连接');
+    assert.equal(await page.locator('#node-facts [data-draining-audit="true"]').count(), 1, '排空中要显示操作人/时间（一条审计 chip，不是两个 chip）');
+    assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '排空只写排空事实、不动 last_seen_at：从未连接的节点仍然是从未连接');
     if (!d.mock) {
       const probe = 'browser-probe-online';
       const made = await d.api('/v1/nodes', { method: 'POST', body: JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Node', metadata: { name: probe }, spec: { namespaces: ['default'] } }) });
@@ -334,15 +335,18 @@ export async function nodeRetained(d,mode){
     await page.locator('#namespace-vars:not([disabled])').waitFor();
     await page.selectOption('#namespace-node', 'anode-1');
     await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"]').waitFor();
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"] td').nth(1).innerText(), '/local-src');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"] td').nth(2).innerText(), 'local');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="NODE_ONLY"] td').nth(2).innerText(), 'node');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="NS_ONLY"] td').nth(2).innerText(), 'namespace');
+    const sourceRootValue = page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"] td.vars-value');
+    assert.equal(await sourceRootValue.getAttribute('data-value'), '/local-src', '值单元格的机器可读真值 = 生效值（td.vars-value[data-value]）');
+    assert.deepEqual(await sourceRootValue.locator('.vars-overridden s').allInnerTexts(), ['/ns-default', '/node-default'], '被压住的低层值逐条以删除线列出（namespace → node）');
+    assert.match(await sourceRootValue.innerText(), /\/local-src/, '可见的首行仍是生效值，覆盖提示不替掉它');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"]').getAttribute('data-source'), 'local');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="NODE_ONLY"]').getAttribute('data-source'), 'node');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="NS_ONLY"]').getAttribute('data-source'), 'namespace');
     await page.selectOption('#config-namespace', 'prod');
     if (await page.locator('#anotify-dialog:not(.hidden)').count()) await acceptOpenDialog(page);
     await page.waitForFunction(() => (document.querySelector('#namespace-context-revision [data-key="namespace"] .nd-v')?.textContent || '').trim() === 'prod');
     await page.locator('#namespace-effective-vars [data-key="NS_ONLY"]').waitFor();
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="NS_ONLY"] td').nth(1).innerText(), 'prod-visible');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="NS_ONLY"] td.vars-value').getAttribute('data-value'), 'prod-visible');
     await noLeaks(); await shot('ns-context-limits-revisions'); await clean('Node config and namespace context');
     check('YAML is the only write entry: real PUT …/yaml save changes node vars, zero page-side PUT …/config, no raw-JSON editor, concurrent write yields stale409 with byte-exact draft and 0 writes then a successful recovery save, YAML keeps spec.tags when /config omits it (#454), independent config/applied revisions, local>node>ns sources on the namespace page, per-leaf two-layer limits and machine applied excludes ns');
   }
@@ -567,15 +571,15 @@ export async function nodeRetained(d,mode){
     assert.ok((await page.locator('#namespace-nodes [data-node="anode-1"] td:nth-child(2)').innerText()).trim().length > 0, '状态列非空');
     await page.selectOption('#namespace-node', 'anode-1');
     await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"]').waitFor();
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"] td').nth(1).innerText(), 'from-namespace');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"] td').nth(2).innerText(), 'namespace', '覆盖来源由服务端给出');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"] td.vars-value').getAttribute('data-value'), 'from-namespace');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"]').getAttribute('data-source'), 'namespace', '覆盖来源由服务端给出（data-source 是机器码，界面文案另行本地化）');
     // 行点击与 select 是同一个选中态（维度反转：在 ns 页选节点）。
     await page.locator('#namespace-nodes [data-node="anode-2"]').click();
     await page.waitForFunction(() => document.getElementById('namespace-node').value === 'anode-2');
     await page.locator('#namespace-nodes [data-node="anode-1"]').click();
     await page.waitForFunction(() => document.getElementById('namespace-node').value === 'anode-1');
 
-    // 只读 Namespace YAML：kind: Namespace + spec.vars，**没有**编辑框。
+    // 只读 Namespace YAML：kind: Namespace + spec.vars，**没有**编辑框（在「高级：以文档方式编辑」里）。
     await page.waitForFunction(() => (document.getElementById('namespace-yaml-text')?.textContent || '').includes('kind: Namespace'));
     const nsYaml = await page.locator('#namespace-yaml-text').innerText();
     assert.ok(nsYaml.includes('apiVersion: anotify/v1'), 'YAML 有 apiVersion');

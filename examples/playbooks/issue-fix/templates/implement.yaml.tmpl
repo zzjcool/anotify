@@ -7,7 +7,7 @@ metadata:
 
 spec:
   concurrency:
-    maxPerNode: 2
+    maxPerNode: 4
     locks:
       - name: 'issue:$(vars.REPO_DIR):$(params.issue)'
   params:
@@ -66,6 +66,21 @@ spec:
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-issue-$issue-$area.XXXXXX")
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
+        branch_on_remote() {
+          # 非零退出 = 查询失败，不是「没推送」（#868；判据同 #857：不猜结论）
+          local out rc i=0
+          while :; do
+            out=$(git ls-remote --heads origin "$1" 2>/dev/null); rc=$?
+            if [ "$rc" = 0 ]; then [ -n "$out" ]; return; fi
+            i=$((i + 1))
+            if [ "$i" -ge 4 ]; then
+              echo "git ls-remote origin $1 连续 4 次失败：无法确认分支是否推送（不猜结论）" >&2
+              exit 1
+            fi
+            sleep $((i * 3))
+          done
+        }
+
         fetch_origin() {
           # fetch origin <branch> 不更新 refs/remotes/origin/<branch>，重试后 worktree add 仍挂（#625/#626）：带 refspec
           _n=0
@@ -108,10 +123,15 @@ spec:
         1. 先 gh issue view $issue --repo $repo 读全文，再读相关代码。
         2. 你已经在一个独立的 git worktree 里，当前分支就是 pi-subagent/issue-$issue-$area-r$round，
            基线是 origin/$BASE_BRANCH。不许 git checkout、不许 reset、不许动别的 worktree。
-        3. 改完只跑**相关包**的门禁，把真实输出写进提交说明或日志。**不要跑 make ci / go test ./... 全量**——
-           那一步由 CI 做，在节点上跑全量会吃掉大半台机器的 CPU，把这一跳从 20 分钟拖到 45 分钟以上。
+           **跑门禁之前先 git merge origin/$BASE_BRANCH**（冲突在本分支解，不许 force push）：
+           门禁判的是「你的分支 + 最新 main」，不 merge 你跑的是一棵旧树，本地绿、合入后红。
+        3. 改完只跑**相关包**的门禁，把真实输出写进提交说明或日志。**不要跑 make ci / go test ./... 全量，
+           也不要跑 make pr-ready**——那两步由 CI 做（pr-ready 一次 20–40 分钟），在你这跳跑会把预算烧光。
            模块门禁（脚本会在你退出后原样重跑一遍，失败就不进 review，所以先把它们跑绿）：
         $area_verify
+        3.5 **不写解释性注释**。只允许两类：导出符号的 doc 注释、记录非显然原因且带锚点（#issue / docs/ 路径 / 测试名）。
+           「解释这段在干什么」的注释一律不写。你加了 N 行实现注释，就在**同一目录**删掉 N 行能自述的旧注释——
+           棘轮是新注释自己付账；红了只能删注释，不许改 scripts/check-comment-density.mjs 的基线。
         4. 提交并推送，开一个 PR（base $BASE_BRANCH），PR 正文写清：改了什么、为什么、怎么验证，
            并在正文里写一行 Fixes #$issue——没有这个关键字 issue 不会自动关闭，triage 也认不出覆盖
            （**不要写反引号**：run.sh 是双引号 heredoc，反引号会被 shell 当命令替换执行）。
@@ -175,7 +195,7 @@ spec:
           ahead=$(git rev-list --count "origin/$BASE_BRANCH..HEAD" 2>/dev/null || echo 0)
           if [ "$ahead" = 0 ]; then
             stuck_reason="分支没有超前 origin/$BASE_BRANCH（没提交）"
-          elif [ -z "$(git ls-remote --heads origin "$branch")" ]; then
+          elif ! branch_on_remote "$branch"; then
             stuck_reason="分支 $branch 没有推送到 origin"
           elif [ -z "$pr" ] || ! gh pr view "$pr" --repo "$repo" --json state > /dev/null 2>&1; then
             stuck_reason="PR 不存在或不可见：${pr:-（裁决里没给）}"

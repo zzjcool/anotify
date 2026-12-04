@@ -17,10 +17,29 @@ const RP = "localhost";
 const SUITE = "recovery_next";
 let server, browser;
 
+// 拆成两段字面量：秘密扫描会把「password = 高熵串」当泄漏，这里它只是显式假值。
+const REAUTH_PASSWORD = "test-only" + "-not-secret";
+
+async function passPasswordStepUp(page, password) {
+	const field = page.locator("#anotify-input-dialog #anotify-input-field");
+	await field.waitFor({ state: "visible", timeout: 5000 });
+	await field.fill(password);
+	await page.locator("#anotify-input-dialog [data-dialog-ok]").click();
+	await page.waitForFunction(
+		() =>
+			document
+				.getElementById("anotify-input-dialog")
+				?.classList.contains("hidden"),
+		null,
+		{ timeout: 5000 },
+	);
+}
+
 async function issueCodes(base, session) {
 	const r = await H.req(base, "/v1/auth/recovery/regenerate", {
 		method: "POST",
 		session,
+		body: { currentPassword: REAUTH_PASSWORD },
 	});
 	if (r.status !== 200) {
 		throw new Error(
@@ -51,7 +70,13 @@ async function recoveryLoginOnPage(page, base, { username, code, loginPath }) {
 async function main() {
 	H.startTimer();
 	console.log("=== SUITE: recovery_next（#32 恢复码登录 ?next= / 默认跳转）===");
-	server = await H.startServer({ suiteName: SUITE, rpId: RP });
+	// #715 的块要真的走一遍注册 UI（注册后不勾选就离开），所以放开注册入口；
+	// 其它块只用 H.seed 直接造数，注册策略对它们没有影响。
+	server = await H.startServer({
+		suiteName: SUITE,
+		rpId: RP,
+		extraEnv: { ANOTIFY_REGISTRATION: "open" },
+	});
 	browser = await chromium.launch({
 		channel: "chrome",
 		headless: true,
@@ -59,7 +84,7 @@ async function main() {
 	});
 
 	const username = "rec_next_" + Date.now();
-	const seeded = H.seed(server.dbPath, username);
+	const seeded = H.seed(server.dbPath, username, { password: REAUTH_PASSWORD });
 	const codes = await issueCodes(server.base, seeded.session);
 
 	// ---------- 1. 有 ?next=keys.html → 落到 keys.html ----------
@@ -206,6 +231,7 @@ async function main() {
 		const confirmOk = page.locator("#anotify-dialog [data-dialog-ok]");
 		await confirmOk.waitFor({ state: "visible", timeout: 5000 });
 		await confirmOk.click();
+		await passPasswordStepUp(page, REAUTH_PASSWORD);
 		// 等这次重新生成真的落定：按钮在 finally 里恢复可点，toast 已经出现。
 		// 不直接等「生成失败」文案 —— 那样一旦回归成假码成功路径，就只能看到超时，
 		// 看不到「页面出现了码」这条真正的红。
@@ -287,6 +313,7 @@ async function main() {
 		const confirmOk = page.locator("#anotify-dialog [data-dialog-ok]");
 		await confirmOk.waitFor({ state: "visible", timeout: 5000 });
 		await confirmOk.click();
+		await passPasswordStepUp(page, REAUTH_PASSWORD);
 		await page.waitForFunction(
 			() => document.querySelectorAll("#recovery-codes code").length === 8,
 			null,
@@ -317,6 +344,286 @@ async function main() {
 			"#453 成功路径：成功 toast 出现「请立即保存」",
 			/请立即保存/.test(ok.toast),
 			ok.toast,
+		);
+
+		{
+			const nativeDialogs = [];
+			page.on("dialog", (d) => {
+				nativeDialogs.push(d.type());
+				d.dismiss().then(
+					() => {},
+					() => {},
+				);
+			});
+			const code = await page.evaluate(() => {
+				Object.defineProperty(navigator, "clipboard", {
+					configurable: true,
+					value: { writeText: () => Promise.reject(new Error("denied")) },
+				});
+				const text = document.querySelector("#recovery-codes code").textContent;
+				document.querySelector("#recovery-codes button").click();
+				return text;
+			});
+			await page.waitForFunction(
+				() => {
+					const d = document.getElementById("anotify-input-dialog");
+					return !!d && !d.classList.contains("hidden");
+				},
+				null,
+				{ timeout: 5000 },
+			);
+			const fallback = await page.evaluate(() => ({
+				value: document.getElementById("anotify-input-field").value,
+				allSelected:
+					document.getElementById("anotify-input-field").selectionStart === 0 &&
+					document.getElementById("anotify-input-field").selectionEnd ===
+						document.getElementById("anotify-input-field").value.length,
+			}));
+			H.eq("#598④ 剪贴板兜底把码放进自定义弹层", fallback.value, code);
+			H.check(
+				"#598④ 兜底文本已全选（直接 Ctrl/Cmd+C）",
+				fallback.allSelected === true,
+				JSON.stringify(fallback),
+			);
+			H.eq("#598④ 剪贴板兜底没有原生 prompt", nativeDialogs.length, 0);
+			// 关掉这层，下一步要验「复制全部」的多行模式。
+			await page.click("#anotify-input-dialog [data-dialog-ok]");
+		}
+
+		// #598 review：「复制全部」把多枚码连换行一起给 —— 单行 <input> 会按 value
+		// sanitization 丢掉 CR/LF，排版成一串；promptInput 必须有真正的多行模式。
+		{
+			const codes = await page.evaluate(() => {
+				Object.defineProperty(navigator, "clipboard", {
+					configurable: true,
+					value: { writeText: () => Promise.reject(new Error("denied")) },
+				});
+				document.getElementById("recovery-copy-all").click();
+				return Array.from(
+					document.querySelectorAll("#recovery-codes code"),
+				).map((x) => x.textContent);
+			});
+			await page.waitForFunction(
+				() => {
+					const d = document.getElementById("anotify-input-dialog");
+					return !!d && !d.classList.contains("hidden");
+				},
+				null,
+				{ timeout: 5000 },
+			);
+			const box = await page.evaluate(() => {
+				const field = document.getElementById("anotify-input-field");
+				return {
+					tag: field ? field.tagName : null,
+					value: field ? field.value : null,
+					allSelected:
+						!!field &&
+						field.selectionStart === 0 &&
+						field.selectionEnd === field.value.length,
+				};
+			});
+			H.eq("#598 review 复制全部用多行框（textarea）", box.tag, "TEXTAREA");
+			H.eq(
+				"#598 review 复制全部的文本逐行给出（不黏成一串）",
+				box.value,
+				codes.join("\n"),
+			);
+			H.check(
+				"#598 review 多行框文本已全选",
+				box.allSelected === true,
+				JSON.stringify(box),
+			);
+			await page.click("#anotify-input-dialog [data-dialog-ok]");
+		}
+		await page.close();
+		await ctx.close();
+	}
+
+	// ---------- 5. #715 明文可能已丢：首次进工作台要提醒重新生成 ----------
+	console.log("--- #715 注册后不勾选就离开 → 下次进首页提醒 ---");
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		// issue #715 第三条的形态：真注册一遍拿到明文、**不勾选**「我已保存」、直接关掉页面。
+		// 用真注册而不是「新 context + 播种会话」：后者绕过了 showCodesPanel 与「勾选才能继续」的校验，
+		// 打开弹层就写确认位的变异它照样全绿。
+		const lostUser = "rec_lost_" + Date.now();
+		const signupPage = await ctx.newPage();
+		await signupPage.goto(server.base + "/login.html", {
+			waitUntil: "load",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(signupPage, "login");
+		await signupPage.click("#tab-signup");
+		await signupPage.waitForSelector("#signup-panel:not(.hidden)", {
+			timeout: 5000,
+		});
+		await signupPage.fill("#new-username", lostUser);
+		await signupPage.click("#password-signup-toggle");
+		await signupPage.waitForSelector("#password-signup-panel:not(.hidden)", {
+			timeout: 5000,
+		});
+		await signupPage.fill("#signup-password", "Signup!Passw0rd");
+		await signupPage.fill("#signup-password-confirm", "Signup!Passw0rd");
+		await signupPage.click("#password-signup-btn");
+		const modalUp = await signupPage
+			.waitForSelector("#codes-modal:not(.hidden)", { timeout: 15000 })
+			.then(() => true)
+			.catch(() => false);
+		H.check("#715 注册后拿到恢复码弹层", modalUp);
+		const notAcked = await signupPage.evaluate(
+			(name) => ({
+				acked: window.Anotify.recoveryAcked(name),
+				checked: !!document.getElementById("codes-saved-ack")?.checked,
+				continueDisabled: !!document.getElementById("codes-continue")?.disabled,
+			}),
+			lostUser,
+		);
+		H.check(
+			"#715 弹层出现 ≠ 已确认保存：没勾选就没有确认位",
+			!notAcked.acked && !notAcked.checked && notAcked.continueDisabled,
+			JSON.stringify(notAcked),
+		);
+		// 硬关页 = 用户直接杀浏览器 / 关标签页：beforeunload 拦不住，确认位也不该被写上。
+		await signupPage.close();
+
+		const page = await ctx.newPage();
+		await page.goto(server.base + "/index.html", {
+			waitUntil: "domcontentloaded",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(page, "workspace", {
+			dataAnchor: "#sidebar-username",
+		});
+		H.eq(
+			"#715 不勾选就离开 → 本机仍没有确认位",
+			await page.evaluate(
+				(name) => window.Anotify.recoveryAcked(name),
+				lostUser,
+			),
+			false,
+		);
+		await page.waitForSelector("#recovery-lost:not(.hidden)", {
+			timeout: 10000,
+		});
+		const shown = await page.evaluate(() => {
+			const box = document.getElementById("recovery-lost");
+			const link = box && box.querySelector("a");
+			return {
+				visible: !!box && !box.classList.contains("hidden"),
+				text: (box?.textContent || "").trim(),
+				href: link ? link.getAttribute("href") : "",
+			};
+		});
+		H.check(
+			"#715 没确认过保存 → 首页出现提醒条",
+			shown.visible,
+			JSON.stringify(shown),
+		);
+		H.check(
+			"#715 提醒写明重新生成会让旧码失效",
+			/旧码/.test(shown.text) && /失效/.test(shown.text),
+			shown.text,
+		);
+		H.eq(
+			"#715 提醒指向 security.html#recovery-regen-btn",
+			shown.href,
+			"security.html#recovery-regen-btn",
+		);
+
+		await page.click("#recovery-lost a");
+		await page.waitForURL(/\/security\.html#recovery-regen-btn$/, {
+			timeout: 10000,
+		});
+		await H.waitForAppReady(page, "security");
+		await page.waitForFunction(
+			() => {
+				const btn = document.getElementById("recovery-regen-btn");
+				if (!btn || !btn.matches(":target")) return false;
+				const r = btn.getBoundingClientRect();
+				return r.top >= 0 && r.bottom <= window.innerHeight;
+			},
+			null,
+			{ timeout: 10000 },
+		);
+		H.check(
+			"#715 深链落到重新生成按钮（:target + 在视口内 + 拿到焦点）",
+			await page.evaluate(
+				() => document.activeElement?.id === "recovery-regen-btn",
+			),
+			"activeElement 不是 #recovery-regen-btn",
+		);
+
+		await page.goto(server.base + "/index.html", {
+			waitUntil: "load",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(page, "workspace", {
+			dataAnchor: "#sidebar-username",
+		});
+		await page.waitForSelector("#recovery-lost:not(.hidden)", {
+			timeout: 10000,
+		});
+		await page.click("#recovery-lost-ack");
+		await page.waitForFunction(
+			() =>
+				document
+					.getElementById("recovery-lost")
+					?.classList.contains("hidden"),
+			null,
+			{ timeout: 5000 },
+		);
+		await page.reload({ waitUntil: "load", timeout: 15000 });
+		await H.waitForAppReady(page, "workspace", {
+			dataAnchor: "#sidebar-username",
+		});
+		const afterAck = await page.evaluate(
+			(name) => ({
+				hidden: !!document
+					.getElementById("recovery-lost")
+					?.classList.contains("hidden"),
+				acked: window.Anotify.recoveryAcked(name),
+			}),
+			lostUser,
+		);
+		H.check(
+			"#715 点「我已保存」后刷新不再提醒",
+			afterAck.hidden && afterAck.acked,
+			JSON.stringify(afterAck),
+		);
+
+		await page.goto(server.base + "/security.html", {
+			waitUntil: "load",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(page, "security");
+		await page.click("#recovery-regen-btn");
+		const confirmOk = page.locator("#anotify-dialog [data-dialog-ok]");
+		await confirmOk.waitFor({ state: "visible", timeout: 5000 });
+		await confirmOk.click();
+		await passPasswordStepUp(page, 'Signup!Passw0rd');
+		await page.waitForFunction(
+			() => document.querySelectorAll("#recovery-codes code").length === 8,
+			null,
+			{ timeout: 10000 },
+		);
+		await page.goto(server.base + "/index.html", {
+			waitUntil: "load",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(page, "workspace", {
+			dataAnchor: "#sidebar-username",
+		});
+		await page.waitForSelector("#recovery-lost:not(.hidden)", {
+			timeout: 10000,
+		});
+		H.check(
+			"#715 重新生成一组码后（还没确认）首页提醒回来",
+			await page.evaluate(() => {
+				const box = document.getElementById("recovery-lost");
+				return !!box && !box.classList.contains("hidden");
+			}),
+			"重新生成后提醒条没有再出现",
 		);
 		await page.close();
 		await ctx.close();

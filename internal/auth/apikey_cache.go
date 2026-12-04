@@ -265,8 +265,6 @@ func (m *KeyManager) touchThrottled(e *keyEntry, now time.Time) {
 	_ = m.db.TouchAPIKey(e.keyID, store.Now())
 }
 
-// cloneScopes 复制一份 scopes 给调用方。
-//
 // 为什么必须复制：缓存条目会被后续请求复用，若把内部切片直接给出去，调用方
 // （中间件、handler）任何一次 append/改写都会静默污染缓存，等于让一个请求的
 // bug 变成全局越权。复制是每次命中 1 次小分配，相对 argon2 的 64MB 可以忽略。

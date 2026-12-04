@@ -57,7 +57,7 @@ func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
 	}
 	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
-	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{})}
+	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{}), svc: svc}
 	authH := &authHandler{svc: svc, db: db, rl: newRateLimiters(Config{})}
 	sessMW := svc.Sessions().Middleware
 
@@ -148,7 +148,6 @@ func e2eDecodeBody(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
 func e2eCreateAndApprove(t *testing.T, env *enrollE2EEnv) (sessionID, knockSecret, regToken string, attestOpts map[string]any) {
 	t.Helper()
 
-	// 1. 旧设备建会话
 	rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions",
 		map[string]any{"deviceName": "old-macbook"}, true)
 	if rr.Code != 200 {
@@ -168,7 +167,6 @@ func e2eCreateAndApprove(t *testing.T, env *enrollE2EEnv) (sessionID, knockSecre
 		t.Error("authUrl 不应含 secret")
 	}
 
-	// 2. 新设备匿名 lookup → pending
 	rr2 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sessionID, nil, false)
 	if rr2.Code != 200 {
 		t.Fatalf("lookup status=%d", rr2.Code)
@@ -184,7 +182,6 @@ func e2eCreateAndApprove(t *testing.T, env *enrollE2EEnv) (sessionID, knockSecre
 		t.Error("匿名 lookup 不应返回 userId")
 	}
 
-	// 3. 新设备敲门
 	rr3 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sessionID+"/request",
 		map[string]any{"deviceHint": "Chrome · macOS", "knockNonce": m["knockNonce"].(string)}, false)
 	if rr3.Code != 200 {
@@ -196,7 +193,6 @@ func e2eCreateAndApprove(t *testing.T, env *enrollE2EEnv) (sessionID, knockSecre
 		t.Fatal("敲门应返回 secret")
 	}
 
-	// 4. 旧设备 watch → requested + deviceHint
 	rr4 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sessionID+"/watch", nil, true)
 	if rr4.Code != 200 {
 		t.Fatalf("watch status=%d", rr4.Code)
@@ -209,13 +205,11 @@ func e2eCreateAndApprove(t *testing.T, env *enrollE2EEnv) (sessionID, knockSecre
 		t.Errorf("deviceHint=%v want Chrome · macOS", m4["deviceHint"])
 	}
 
-	// 5. 旧设备批准
 	rr5 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sessionID+"/approve", nil, true)
 	if rr5.Code != 200 {
 		t.Fatalf("approve status=%d body=%s", rr5.Code, rr5.Body.String())
 	}
 
-	// 6. 新设备 poll → approved + attestationOptions + registrationToken
 	time.Sleep(2200 * time.Millisecond) // 避开 pollGuard
 	rr6 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sessionID+"/poll?secret="+knockSecret, nil, false)
 	if rr6.Code != 200 {
@@ -302,7 +296,6 @@ func TestEnrollE2E_HappyPath(t *testing.T) {
 func TestEnrollE2E_SecretNotInPublicChannels(t *testing.T) {
 	env := newEnrollE2EEnv(t)
 
-	// 建会话
 	rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions",
 		map[string]any{"deviceName": "old-mac"}, true)
 	m := e2eDecodeBody(t, rr)
@@ -356,7 +349,6 @@ func TestEnrollE2E_CompleteMissingToken(t *testing.T) {
 	m := e2eDecodeBody(t, rr)
 	sid2 := m["sessionId"].(string)
 
-	// 敲门 + 批准
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid2+"/request",
 		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid2+"/approve", nil, true)
@@ -388,7 +380,6 @@ func TestEnrollE2E_CompleteWrongToken(t *testing.T) {
 func TestEnrollE2E_CompleteNotApproved(t *testing.T) {
 	env := newEnrollE2EEnv(t)
 
-	// 建会话但不敲门不批准
 	rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions",
 		map[string]any{"deviceName": "test"}, true)
 	m := e2eDecodeBody(t, rr)
@@ -470,7 +461,6 @@ func TestEnrollE2E_PollDoesNotConsumeSession(t *testing.T) {
 func TestEnrollE2E_ApiKeyKindGuardFull(t *testing.T) {
 	env := newEnrollE2EEnv(t)
 
-	// 创建 apikey-kind 会话
 	cliMgr := auth.NewCliAuthManager(env.db, 0)
 	created, err := cliMgr.CreateSession("test-device", []string{"notify:send"})
 	if err != nil {
@@ -538,7 +528,6 @@ func TestEnrollE2E_PasskeyNeverReturnsApiKey(t *testing.T) {
 	env := newEnrollE2EEnv(t)
 	sid, knockSecret, _, _ := e2eCreateAndApprove(t, env)
 
-	// poll approved 响应
 	time.Sleep(100 * time.Millisecond)
 	// 此时会话已 consumed（poll 在 e2eCreateAndApprove 里已消费）
 	rr := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/poll?secret="+knockSecret, nil, false)
@@ -553,17 +542,14 @@ func TestEnrollE2E_PasskeyNeverReturnsApiKey(t *testing.T) {
 func TestEnrollE2E_CredentialUserIDBinding(t *testing.T) {
 	env := newEnrollE2EEnv(t)
 
-	// 建会话
 	rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions",
 		map[string]any{"deviceName": "old-mac"}, true)
 	m := e2eDecodeBody(t, rr)
 	sid := m["sessionId"].(string)
 
-	// 敲门
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
 		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 
-	// 批准
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve", nil, true)
 
 	// 验证 DB 中 session.user_id = 批准者（env.userID）
@@ -614,7 +600,6 @@ func TestEnrollE2E_DeniedSessionOps(t *testing.T) {
 	m := e2eDecodeBody(t, rr)
 	sid := m["sessionId"].(string)
 
-	// 敲门 + 拒绝
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
 		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
 	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/deny", nil, true)
@@ -769,6 +754,45 @@ func TestEnrollE2E_UnauthApprove(t *testing.T) {
 	rr2 := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve", nil, false)
 	if rr2.Code != 401 {
 		t.Errorf("未登录批准应 401, got %d", rr2.Code)
+	}
+}
+
+// TestEnrollE2E_ApproveRequiresExistingFactor：批准 = 用会话给账号加一枚登录凭据，
+// 已有密码的账户只凭 Cookie 必须 403，出示当前密码才放行（#598⑤ review）。
+func TestEnrollE2E_ApproveRequiresExistingFactor(t *testing.T) {
+	env := newEnrollE2EEnv(t)
+	const password = "test-only" + "-not-secret"
+	if _, err := env.svc.SetPassword(env.userID, "", password); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	pwRec, err := env.db.GetUserPassword(env.userID)
+	if err != nil {
+		t.Fatalf("get password: %v", err)
+	}
+	if err := env.db.SetUserPassword(env.userID, pwRec.Hash, store.Now()-7200); err != nil {
+		t.Fatalf("backdate password: %v", err)
+	}
+
+	rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions",
+		map[string]any{"deviceName": "test"}, true)
+	m := e2eDecodeBody(t, rr)
+	sid := m["sessionId"].(string)
+	_ = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
+		map[string]any{"deviceHint": "Chrome", "knockNonce": m["knockNonce"].(string)}, false)
+
+	if rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve", nil, true); rr.Code != 403 {
+		t.Fatalf("只凭 Cookie 批准应 403, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve",
+		map[string]any{"currentPassword": "wrong-password"}, true); rr.Code != 403 {
+		t.Fatalf("错密码批准应 403, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/watch", nil, true); e2eDecodeBody(t, rr)["status"] != store.CliAuthRequested {
+		t.Fatalf("403 之后状态应仍是 requested, got %s", rr.Body.String())
+	}
+	if rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve",
+		map[string]any{"currentPassword": password}, true); rr.Code != 200 {
+		t.Fatalf("带当前密码批准应 200, got %d %s", rr.Code, rr.Body.String())
 	}
 }
 

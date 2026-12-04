@@ -374,7 +374,7 @@ func TestMigrationPlaybookReleaseBackfill(t *testing.T) {
 // 预算已在 grant 时钉住，回填它们等于追溯改写正在执行的任务。
 //
 // 造库方式是「跑完整迁移再把 19 起的记账删掉」并把 27 起的列撤掉：块 19 是纯 DML（停在 18 的库
-// 与当时的结构一样），但 head 之后就未必是 DML 了——27 加了三列，不撤掉它们会让「记账停在 18」
+// 与当时的结构一样），但 head 之后就未必是 DML 了——27..29 加了列，不撤掉它们会让「记账停在 18」
 // 的库在布局核对时被判成多余列（ErrSchemaInvalid）。
 func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	db, path := newTestDBFile(t)
@@ -402,7 +402,9 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	for _, col := range [][2]string{
 		{"tasks", "outcome_dispatched_at"}, {"tasks", "outcome_dispatch_attempts"}, {"tasks", "concurrency_key"},
 		{"sessions", "token_hash"}, {"sources", "poll_lease_until"},
+		{"nodes", "supervisor"},
 		{"cli_auth_sessions", "knock_nonce_hash"}, {"cli_auth_sessions", "requester_ip"}, {"cli_auth_sessions", "requester_ua"},
+		{"nodes", "draining"}, {"nodes", "drained_at"}, {"nodes", "drained_by"},
 	} {
 		mustExec(t, db, `ALTER TABLE `+col[0]+` DROP COLUMN `+col[1])
 	}
@@ -515,5 +517,67 @@ func TestMigrationInstallPinnedTable(t *testing.T) {
 	}
 	if rows != headVersion {
 		t.Fatalf("重开后 schema_version 行数 = %d, want %d", rows, headVersion)
+	}
+}
+
+// TestMigrationNodeDrainingBackfill 是块 29 的存量回填验收（#868）。
+//
+// 旧库把排空寄存在 nodes.status='draining'；块 29 要把它搬进 draining，并把连接态落成
+// offline（fail closed：迁移后还没有 hello 能证明这台机器在线）。旧库没有排空时刻/操作人，
+// drained_at/drained_by 留空（不拿 last_seen_at 编造审计事实）。漏了回填，升级瞬间所有
+// 排空节点会重新接单。
+func TestMigrationNodeDrainingBackfill(t *testing.T) {
+	db, path := newTestDBFile(t)
+	ctx := context.Background()
+	drained := &Node{Name: "v28-drained"}
+	if _, err := db.CreateNode(ctx, drained); err != nil {
+		t.Fatalf("create drained node: %v", err)
+	}
+	online := &Node{Name: "v28-online"}
+	if _, err := db.CreateNode(ctx, online); err != nil {
+		t.Fatalf("create online node: %v", err)
+	}
+	seenAt := Now() - 120
+	mustExec(t, db, `UPDATE nodes SET status = 'draining', last_seen_at = ? WHERE id = ?`, seenAt, drained.ID)
+	mustExec(t, db, `UPDATE nodes SET status = 'online', last_seen_at = ? WHERE id = ?`, seenAt, online.ID)
+	for _, col := range []string{"draining", "drained_at", "drained_by", "supervisor"} {
+		mustExec(t, db, `ALTER TABLE nodes DROP COLUMN `+col)
+	}
+	mustExec(t, db, `DELETE FROM schema_version WHERE version >= 29`)
+	if v, err := db.SchemaVersion(); err != nil || v != 28 {
+		t.Fatalf("退回后的版本 = %d, %v; want 28", v, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	db2, err := Open(path)
+	if err != nil {
+		t.Fatalf("open 记账停在 28 的库（块 29 应被应用）: %v", err)
+	}
+	t.Cleanup(func() { _ = db2.Close() })
+	if v, err := db2.SchemaVersion(); err != nil || v != headVersion {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want %d", v, err, headVersion)
+	}
+	var (
+		draining  int
+		drainedAt sql.NullInt64
+		drainedBy string
+		status    string
+	)
+	if err := db2.QueryRow(`SELECT draining, drained_at, drained_by, status FROM nodes WHERE id = ?`, drained.ID).
+		Scan(&draining, &drainedAt, &drainedBy, &status); err != nil {
+		t.Fatalf("read backfilled row: %v", err)
+	}
+	if draining != 1 || drainedAt.Valid || drainedBy != "" || status != NodeStatusOffline {
+		t.Fatalf("回填行 = draining %d / at %v / by %q / status %q, want 1 / NULL / \"\" / offline",
+			draining, drainedAt, drainedBy, status)
+	}
+	if err := db2.QueryRow(`SELECT draining, drained_at, drained_by, status FROM nodes WHERE id = ?`, online.ID).
+		Scan(&draining, &drainedAt, &drainedBy, &status); err != nil {
+		t.Fatalf("read online row: %v", err)
+	}
+	if draining != 0 || drainedAt.Valid || drainedBy != "" || status != NodeStatusOnline {
+		t.Fatalf("非排空行被迁移改写: draining %d / at %v / by %q / status %q", draining, drainedAt, drainedBy, status)
 	}
 }
