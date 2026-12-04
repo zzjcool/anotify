@@ -7,15 +7,6 @@ import (
 	"sort"
 )
 
-// rerunAttemptIndexesSQL 是 RerunAttemptIndexes 的链上溯 CTE。
-//
-// 递归步刻意**不写** `t.rerun_of <> ”`：`p.id = t.rerun_of` 已经蕴含它，但写上它
-// 规划器就会挑部分索引 idx_tasks_rerun_of 并把每一跳变成整个命名空间的边扫
-// （实测：去掉前 `SCAN t USING INDEX idx_tasks_rerun_of`，去掉后两跳都是
-// `SEARCH ... sqlite_autoindex_tasks_1 (id=?)`，见 TestRelatedRerunTracesEdgeQueryPlan）。
-//
-// 单独抽成常量是为了让那条计划用例能对**产品真跑的那条 SQL** 做断言（另写一条同形的
-// 串就是假绿）。
 const rerunAttemptIndexesSQL = `
 		WITH RECURSIVE chain(root, id, depth) AS (
 		    SELECT id, id, 1 FROM tasks
@@ -69,33 +60,15 @@ func (d *DB) RerunAttemptIndexes(ctx context.Context, namespaceID string, taskID
 	return out, rows.Err()
 }
 
-// relatedRerunEdgesSQL 是 RelatedRerunTraces 的边表查询。
-//
-// 单独抽成常量是为了让 TestRelatedRerunTracesEdgeQueryPlan 能对**产品真跑的那条 SQL**
-// 做计划断言（另写一条同形的串就是假绿）。
 const relatedRerunEdgesSQL = `SELECT id, rerun_of FROM tasks WHERE namespace_id = ? AND rerun_of <> ''`
 
 // RelatedRerunTraces 返回与这条 trace 通过 rerun 链相连的**其它** trace id（升序去重）。
 //
-// 存在的理由是旧数据：#880 之前每次 rerun 都新开一条 trace，一条 issue 的历次尝试散在
-// N 条 trace 里（#625 跨 5 条）。这里沿 rerun_of 双向走一格一格接上（旧 trace 的任务 →
-// 它的重跑 → 那条 trace 的再重跑 …），让散了的老 trace 也能一次找全。新数据本来就落在
-// 同一条 trace 上，结果是 []。不迁移任何历史行。
+// 存在的理由是旧数据：#880 之前每次 rerun 都新开一条 trace（#625 跨 5 条），这里沿
+// rerun_of 双向走把散了的老 trace 找全；新数据本来就在同一条 trace 上，结果是 []。
 //
-// 走法是两次查询：一次取本命名空间全部 rerun 边（人工重跑是低频事实，边数 = 点过多少次
-// 重跑），在内存里做双向 BFS；再一次按走到的行取它们各自的 trace_id（祖先那一侧没有
-// rerun_of，边表里查不到它的 trace；IN 的条数 = 这条链的长度，不是命名空间的规模）。
-//
-// 代价（#880 review 实测：store.Open 建库 → 100k 任务行 / 1 条 rerun 边 → ANALYZE）：
-//   - 加索引前：38–67ms（边表查询是 `SCAN tasks`，代价跟任务行数走，跟「跟边数走」
-//     的说法不符）；
-//   - 加上迁移块 28 的部分索引 idx_tasks_rerun_of 后：0.3–0.7ms（`SEARCH tasks USING INDEX
-//     idx_tasks_rerun_of (namespace_id=?)`）；
-//   - 把 sqlite_stat1 清空（批量导入/恢复后、第一次 30s MaintainStats 之前）：又回到 ~37ms
-//     —— 规划器看不到「部分索引很小」就照旧扫表。这个窗口自愈，不在这里兜。
-//
-// 计划断言在 TestRelatedRerunTracesEdgeQueryPlan：走 idx_tasks_rerun_of，且不出现
-// `SCAN tasks`。扫到**任务表**就是回退，那条用例会红。
+// 代价（#880 review 实测，100k 任务行 / 1 条边）：加迁移块 28 的部分索引前 38–67ms（`SCAN
+// tasks`，跟任务行数走），加后 0.3–0.7ms。sqlite_stat1 清空时退回 ~37ms，30s 后自愈。
 func (d *DB) RelatedRerunTraces(ctx context.Context, namespaceID, traceID string) ([]string, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return nil, ErrNamespaceRequired

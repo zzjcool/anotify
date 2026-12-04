@@ -71,20 +71,15 @@ func TestRerunAttemptIndexesWalkChain(t *testing.T) {
 	}
 }
 
-// TestRelatedRerunTracesEdgeQueryPlan 钉住边表查询的计划（#880 review）：trace 页每开一次
-// 就跑一遍 RelatedRerunTraces，而它的边表查询曾经是整表扫 tasks——代价跟命名空间任务
-// 行数走（实测 100k 行、1 条边 = 33.4ms），跟注释声称的「跟边数走」不符。迁移块 28 的
-// 部分索引 idx_tasks_rerun_of 让它回到 O(边数)。
-//
-// 为什么必须 ANALYZE（与 TestObservedCountsQueryPlan 同一个理由）：没有 sqlite_stat1 时
-// 规划器对部分索引的估值可能退化成 `SCAN tasks`，那样的断言是假绿。
+// TestRelatedRerunTracesEdgeQueryPlan 钉住两条热路径的计划（#880 review）；必须 ANALYZE，否则断言是假绿。
+// 上溯 CTE 的递归步刻意不写 `t.rerun_of <> ”`（`p.id = t.rerun_of` 已蕴含）：写上它规划器
+// 就会挑部分索引 idx_tasks_rerun_of，把每一跳变成整命名空间的边扫。
 func TestRelatedRerunTracesEdgeQueryPlan(t *testing.T) {
 	ctx := context.Background()
 	db, _ := newTestDBFile(t)
 	ns, _ := newTestNS(t, db)
 	capID := seedRerunCapability(t, db, ns, "pr-check", 1, "sha256:plan-chain-v1")
 
-	// 真实形状：一个命名空间里任务行远多于重跑边（人工重跑是低频事实）。
 	base := Now()
 	seq := 0
 	var lastChain *Task
@@ -117,15 +112,12 @@ func TestRelatedRerunTracesEdgeQueryPlan(t *testing.T) {
 		t.Errorf("rerun 边表查询没有走 idx_tasks_rerun_of:\n%s", plan)
 	}
 
-	// 族谱上其它路径也不能回退：种子按 (namespace_id, trace_id) 走 idx_tasks_trace，
-	// 递归的两跳都是主键查找。
 	chainPlan := strings.Join(explainQueryPlan(t, db, rerunAttemptIndexesSQL,
 		ns, `["tsk_plan_missing"]`, ns, maxAncestorDepth), "\n")
 	t.Logf("EXPLAIN QUERY PLAN（attempt 序号 CTE）:\n%s", chainPlan)
 	if strings.Contains(chainPlan, "SCAN tasks") {
 		t.Errorf("attempt 序号 CTE 出现 `SCAN tasks`:\n%s", chainPlan)
 	}
-	// 递归步必须按主键走（不带 namespace_id 的索引扇出）——每一次上溯只碰一行。
 	if strings.Contains(chainPlan, "idx_tasks_rerun_of") {
 		t.Errorf("attempt 序号 CTE 的上溯又按命名空间扫索引了（代价跟边数×跳数走）:\n%s", chainPlan)
 	}

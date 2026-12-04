@@ -67,8 +67,6 @@ const (
 	taskCancelGraceSeconds = 5
 )
 
-// register 挂上本域的全部路由。
-//
 // 全部过会话中间件（未登录 401），并且 no-store：这些都是实时事实，缓存一帧就会
 // 让「我刚取消的任务」在页面上继续显示 running。
 func (a *taskAPI) register(mux *http.ServeMux) {
@@ -144,7 +142,6 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 
 // ---------- GET …/tasks/{taskId} ----------
 
-// 读单个任务信封（跨命名空间与「不存在」逐字节相同 404：不泄露别的 ns 里有没有这个 id）。
 func (a *taskAPI) get(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -192,12 +189,10 @@ const (
 	stopIntentAbandon
 )
 
-// cancel 记录取消意图（reason 缺省 = cancelled_by_user）。
 func (a *taskAPI) cancel(w http.ResponseWriter, r *http.Request) {
 	a.requestStop(w, r, stopIntentCancel)
 }
 
-// abandon 记录放弃意图（reason 缺省 = abandoned_by_user；与 cancel 同一套状态机）。
 func (a *taskAPI) abandon(w http.ResponseWriter, r *http.Request) {
 	a.requestStop(w, r, stopIntentAbandon)
 }
@@ -1019,7 +1014,6 @@ type taskResultErrorDoc struct {
 	Message string `json:"message,omitempty"`
 }
 
-// taskAttemptIndexes 批量取 rerun 链上的序号（#880）：一次查库，不按任务行 N+1。
 func (a *taskAPI) taskAttemptIndexes(ctx context.Context, ns string, tasks []*store.Task) (map[string]int, error) {
 	ids := make([]string, 0, len(tasks))
 	for _, t := range tasks {
@@ -1030,10 +1024,8 @@ func (a *taskAPI) taskAttemptIndexes(ctx context.Context, ns string, tasks []*st
 	return a.d.DB.RerunAttemptIndexes(ctx, ns, ids)
 }
 
-// attemptIndexAfterWrite 取一条已经写入库的任务的链上序号。
-//
-// 查询失败只能降级成 1（并记 WARN），不能报 500：写已经提交，500 会让客户端重试，
-// 而 rerun 没有幂等键、rerun_of 链也不判重——重试就多一条重跑任务（#880 review）。
+// attemptIndexAfterWrite 取一条已写入库的任务的链上序号；查询失败只能降级成 1（记 WARN），
+// 不能报 500——写已提交，rerun 没有幂等键也不判重，客户端重试就多一条重跑任务（#880 review）。
 func (a *taskAPI) attemptIndexAfterWrite(ctx context.Context, ns string, t *store.Task) int {
 	indexes, err := a.taskAttemptIndexes(ctx, ns, []*store.Task{t})
 	if err != nil {
@@ -1045,7 +1037,6 @@ func (a *taskAPI) attemptIndexAfterWrite(ctx context.Context, ns string, t *stor
 	return taskAttemptIndexOf(indexes, t.ID)
 }
 
-// taskAttemptIndexOf 取一条任务的序号；链上游的行不在库里（祖先被保留期回收）时按 1。
 func taskAttemptIndexOf(indexes map[string]int, id string) int {
 	if n := indexes[id]; n > 0 {
 		return n

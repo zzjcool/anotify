@@ -186,8 +186,6 @@ func TestTaskRerunRejectsInputThatViolatesTargetContract(t *testing.T) {
 	}
 }
 
-// TestTaskRerunChainStaysInOneTrace 是 #880 的验收：重跑两次后一条 trace 里能看到三次尝试，
-// 原任务的任何字段都没变，事件侧不受影响（任务行是插入，不是改写）。
 func TestTaskRerunChainStaysInOneTrace(t *testing.T) {
 	env := newTaskResEnv(t)
 	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{"number":99}`, store.TaskFailed)
@@ -231,7 +229,6 @@ func TestTaskRerunChainStaysInOneTrace(t *testing.T) {
 		index, _ := status["attemptIndex"].(float64)
 		indexes = append(indexes, index)
 	}
-	// tasks[] 的序是 (created_at, id)：同一秒内建的行没有先后保证，按序号归位再比。
 	sort.Float64s(indexes)
 	if !reflect.DeepEqual(indexes, []float64{1, 2, 3}) {
 		t.Fatalf("trace.tasks[].status.attemptIndex = %v, want [1 2 3]", indexes)
@@ -247,8 +244,6 @@ func TestTaskRerunChainStaysInOneTrace(t *testing.T) {
 	}
 }
 
-// TestTraceViewListsScatteredRerunTraces 守 #880 的旧数据兼容：#880 之前每次重跑都新开
-// trace，历史行不迁移——trace 视图用 relatedTraces 把散了的老记录指出来。
 func TestTraceViewListsScatteredRerunTraces(t *testing.T) {
 	env := newTaskResEnv(t)
 	first := env.insertTask(seededTask{trace: "trace_scattered_1", phase: store.TaskFailed, attempt: 1, errText: "script_failed"})
@@ -356,8 +351,6 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
-// list 端点走的是 taskAttemptIndexes 的**批量**路径（一次查库）；这条用例直接打
-// `GET …/tasks?traceId=`，守住 #880 之前只有 get/trace 间接覆盖的分支。
 func TestTaskListCarriesBatchAttemptIndexes(t *testing.T) {
 	env := newTaskResEnv(t)
 	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{"number":99}`, store.TaskFailed)

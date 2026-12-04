@@ -2423,7 +2423,6 @@ test("mock: task 只读列表/详情（phase 小写、attempt、waitingReason、
 	assert.equal(em.body.items[0].to, "analyze-pr");
 	assert.equal(em.body.items[0].taskId, "tsk_mock_2");
 
-	// 取消 / 放弃（终态不能再动）
 	const cancelled = await req("/v1/namespaces/default/tasks/tsk_mock_7/cancel", jsonInit("POST", {}));
 	assert.equal(cancelled.status, 200);
 	assert.equal(cancelled.body.status.phase, "cancelled");
@@ -2565,8 +2564,7 @@ test("mock: 重跑续在原 trace 上（attemptIndex 递增，不新开 trace）
 	const origTrace = orig.body.spec.traceUID;
 	assert.ok(origTrace);
 
-	// 写侧与读侧必须是同一套语义：#880 之前 mock 的重跑开新 trace、attemptIndex 兜底成 1，
-	// 预览里每次重跑都把本 PR 要消灭的现象演一遍（relatedTraces 卡片当旧数据）。
+	// 写侧与读侧必须同一套语义（旧 mock 在这里开新 trace + attemptIndex 兜底成 1）。
 	const first = await req("/v1/namespaces/default/tasks/tsk_mock_4/rerun", {
 		method: "POST",
 		body: JSON.stringify({}),
@@ -2943,8 +2941,6 @@ test("graphs: 没有底图时重跑链也要画边和「第 N 次尝试」；有
 		flat("tsk_c", { attemptIndex: 3, rerunOf: "tsk_b", at: 300, phase: "succeeded" }),
 	];
 
-	// 没有底图（源已删 / 未知源 / traceview 抽屉 / 首页）：节点 id 仍是任务名，
-	// 但多次尝试不能是几个同名、无先后、无边的孤立节点。
 	const host = sandbox.document.createElement("div");
 	G.taskChain(host, { tasks, t });
 	const spec = host._graphSpec;
@@ -2963,7 +2959,6 @@ test("graphs: 没有底图时重跑链也要画边和「第 N 次尝试」；有
 		assert.ok(node.sub.includes(attemptWord(n)), id + " 的副标题要标出第几次尝试：" + node.sub);
 	}
 
-	// 有底图：链展开成尝试节点后，根能力的 is-entry 不能凭空消失（entry 跟着第一轮）。
 	const base = {
 		nodes: [{ id: "run-tests", kind: "end", entry: true, label: "run-tests" }],
 		edges: [],

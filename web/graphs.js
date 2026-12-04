@@ -883,7 +883,6 @@
 		// id 空间），点击必须能直接命中那一次任务，而不是去能力索引里空找。
 		const byTaskName = new Map(rows.map((tk) => [tk.name, tk]));
 
-		// 没有 rerunOf 的并发扇出（同一能力跑几次、彼此无上下游）仍聚合成一个节点、取最坏相位。
 		const SEVERITY = {
 			failed: 5,
 			abandoned: 4,
@@ -916,8 +915,7 @@
 		const capOfTask = new Map(
 			rows.map((tk) => [tk.name, tk.capability && tk.capability.name ? tk.capability.name : ""]),
 		);
-		// #880：重跑链展开成「每个尝试一个节点」（id = 任务名），否则折叠成「最坏相位」，
-		// 最后一次重跑成功也会画成失败；attempt 之间的边就是真实的重跑顺序。
+		// #880：重跑链展开成「每个尝试一个节点」；否则折叠成最坏相位，最后一次成功会画成失败。
 		const compareAttempts = (a, b) => {
 			const ai = a.attemptIndex == null ? 1 : a.attemptIndex;
 			const bi = b.attemptIndex == null ? 1 : b.attemptIndex;
@@ -930,8 +928,7 @@
 			if (!hits.some((tk) => tk.rerunOf || (tk.attemptIndex || 1) > 1)) continue;
 			attemptGroups.set(cap, hits.slice().sort(compareAttempts));
 		}
-		// 上面这张表在**没有底图**时也要建：图上不展开（节点 id 本来就是任务名），
-		// 但「第 N 次尝试」副标题与重跑边要靠它判定「这几个节点是同一条能力链上的不同轮」。
+		// 没有底图时也建这张表：「第 N 次尝试」副标题与重跑边靠它判断同一条能力的第几轮。
 		const attemptLabeled = (tk) =>
 			!!tk.capability && attemptGroups.has(tk.capability.name);
 		const nodeIdOf = (tk) => {
@@ -1163,8 +1160,7 @@
 					tk.startedSec != null && tk.finishedSec != null
 						? (tk.finishedSec - tk.startedSec) * 1000
 						: null;
-				// 同一条能力链上的多轮要能看出先后：只写相位的话，几次尝试是同名、
-				// 无先后、无边的几个节点（#880 review）。
+				// 同一条链上的多轮要能看出先后（否则是同名、无先后、无边的几个节点）。
 				const bits = attemptLabeled(tk) ? [attemptLabel(tk), phaseLabel(st, t)] : [phaseLabel(st, t)];
 				if (dur != null) bits.push(fmtDur(dur));
 				if (tk.attempt > 1) bits.push("×" + tk.attempt);
@@ -1207,8 +1203,7 @@
 				if (!tk.parentTaskId || !byId.has(tk.parentTaskId)) continue;
 				link(tk.parentTaskId, tk.name);
 			}
-			// 重跑边：没有底图时也要画（traceview 抽屉 / 首页 / 源已删的 trace 页），
-			// 否则同一能力的多次尝试就是几个孤立节点。
+			// 重跑边：没有底图时也要画，否则多次尝试就是几个孤立节点。
 			for (const tk of rows) {
 				if (!tk.rerunOf || !byId.has(tk.rerunOf)) continue;
 				link(tk.rerunOf, tk.name);
@@ -1236,7 +1231,6 @@
 				showFullscreen: !!opts.showFullscreen,
 				onNodeClick: (n) => {
 					if (!opts.onNodeClick) return;
-					// 展开的重跑节点 = 那一次任务；聚合节点 = 最新一次。
 					const task = nodeTask.get(n.id);
 					if (task) opts.onNodeClick(task);
 				},

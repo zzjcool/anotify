@@ -51,8 +51,6 @@ async function main() {
 	server = await H.startServer({ suiteName: "deeplink", rpId: "localhost" });
 	const s = H.seed(server.dbPath, "deeplink");
 
-	// ---------- 建能力 + 入口边（源 targets）+ 真节点，让事件能派成任务 ----------
-	//
 	// v4 没有 `/v1/edges` 写入口：边是**只读派生投影**（能力边来自 `spec.next`，
 	// 入口边来自 `source.spec.targets`，api-conventions §9 / A5）。所以这里改用语
 	// 资源本身表达同一条拓扑：`deeplink.src --go--> review`。
@@ -111,15 +109,11 @@ async function main() {
 		tasks: tasks0,
 		pruned: ev.json?.pruned,
 	}));
-	// v4 的回执元素是 `{taskId, capability}`（v3 的 `id` 已退役）。
 	const taskId = tasks0[0]?.taskId;
 	H.check("任务有 ID", typeof taskId === "string" && taskId.length > 0, JSON.stringify(tasks0[0]));
 	H.eq("任务能力是 review", tasks0[0]?.capability, "review");
 
-	// 派发证据：v4 的 assign 只记**候选**（phase 仍可能是 pending、没有租约），
-	// 所以「派到了这台节点」的证据是 node_id + assignment_id + node_name 写上，
-	// 而不是「离开 pending」。这条替换 v3 的「节点已上线」：后者只是造数前置，
-	// 而这里直接钉住「任务真的落到了那台节点」。
+	// assign 只记候选（phase 仍可能 pending），派到了的证据是 node_id + assignment_id 写上。
 	const dispatchedRow = await V.poll(
 		`任务 ${taskId} 被派到节点 ${node.name}`,
 		() => {
@@ -197,8 +191,6 @@ async function main() {
 		rerun.json?.spec?.capability?.version,
 		origBefore.json?.spec?.capability?.version,
 	);
-	// #880：重跑继承原 trace。一条 issue 跑 N 轮 = 一条 trace 里 N 组任务，
-	// 历史不再散在 N 条 trace 里（#625 的 fix 一跳就散在好几条 trace 上）。
 	const traceUID = origBefore.json?.spec?.traceUID;
 	H.eq("重跑继承原 trace（#880）", rerun.json?.spec?.traceUID, traceUID);
 	H.eq("重跑是链上第 2 次尝试", rerun.json?.status?.attemptIndex, 2);
@@ -225,8 +217,7 @@ async function main() {
 		up: it?.spec?.rerunOf ?? null,
 	}));
 	H.eq("一条 trace 里看到三次尝试（#880 验收 5）", attempts.length, 3);
-	// 任务数组按 (created_at, id) 排；同一秒内建的两条重跑没有先后保证，
-	// 所以按 attemptIndex 归位再断言链（序号本身才是「第几次」的真源）。
+	// tasks[] 按 (created_at, id) 排，同一秒内建的重跑没有先后保证：按序号归位再断言链。
 	const chain = attempts.slice().sort((a, b) => a.index - b.index);
 	H.eq("尝试序号是 1/2/3（原始任务算第 1 次）", chain.map((it) => it.index).join(","), "1,2,3");
 	H.eq("尝试链与原任务接通", chain.map((it) => it.id).join(","), [taskId, rerunId, rerunAgainId].join(","));
@@ -249,9 +240,7 @@ async function main() {
 		JSON.stringify(origAfter.json?.spec?.params),
 	);
 	H.check("原任务没有 rerunOf（重跑不改原任务）", !origAfter.json?.spec?.rerunOf, JSON.stringify(origAfter.json?.spec));
-	// 验收 3：原 task 行的任何字段都没变（tasks 没有 resourceVersion，能比的是文档本身）。
-	// 只比「重跑可能碰到的面」：spec/metadata 恒不可变，status 里比结果与相位——
-	// 派发时刻列（assignmentExpiresAt / leaseExpiresAt…）由后台派发推进，不是这条断言的靶子。
+	// 原 task 行任何字段不变；只比 spec/metadata 与 status 的结果相位（派发时刻列由后台推进）。
 	const immutableFace = (doc) => JSON.stringify({
 		metadata: doc?.metadata,
 		spec: doc?.spec,
@@ -269,7 +258,6 @@ async function main() {
 		`before=${immutableFace(origBefore.json).slice(0, 240)} after=${immutableFace(origAfter.json).slice(0, 240)}`,
 	);
 
-	// #880：分叉时两条重跑都是第 2 轮（attemptIndex 回答第几轮，不是唯一序号）。
 	const fork = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
 		method: "POST",
 		session: s.session,
@@ -286,7 +274,6 @@ async function main() {
 		.sort((a, b) => a - b);
 	H.eq("分叉后 trace 里的轮次 = 1/2/2/3", forkIndexes.join(","), "1,2,2,3");
 
-	// list 端点的**批量**取序号路径（不按行 N+1）：与 get/trace 同一套事实。
 	const listed = await H.req(
 		server.base,
 		V.P.tasks(NS) + "?traceId=" + encodeURIComponent(traceUID) + "&limit=50",
@@ -741,11 +728,12 @@ async function main() {
 			session: s.session,
 		});
 		V.expectStatus("400 之后读任务列表 → 200", afterBad, 200);
-		H.eq("被拒的重跑没有建任务（成功的重跑数不变）", childCount(afterBad), childCount(childrenBefore));
 		const rerunRows = (afterBad.json?.items || []).filter(
 			(t) => t?.spec?.rerunOf === taskId,
 		);
-		H.eq("被拒的重跑没有建任务（只有三次成功的重跑）", rerunRows.length, 3);
+		// 不写死条数：本支的分叉用例也是 taskId 的重跑，#881 的覆盖用例又在前面加了一次。
+		H.eq("被拒的重跑没有建任务（成功的重跑数不变）", childCount(afterBad), childCount(childrenBefore));
+		H.eq("被拒的重跑没有建任务（重跑行数不变）", rerunRows.length, childCount(childrenBefore));
 
 		const filled = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
 			method: "POST",

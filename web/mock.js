@@ -180,7 +180,6 @@
 		return { name: s.slice(0, at), version: v };
 	}
 
-	// 把引用解析成能力行；解析不到返回 null。
 	//
 	// `name`     → 该名字的最高版本（= latest，升级自动生效）
 	// `name@ver` → 那一版（钉死）
@@ -2162,8 +2161,7 @@
 		};
 	}
 
-	// 重跑链上的序号（1-based）：沿 rerunOf 上溯，父行不在库里就停。
-	// 与被测产品（store.RerunAttemptIndexes）同口径，两者的分叉/回收语义要一起变。
+	// 重跑链上的序号（1-based）：沿 rerunOf 上溯，父行不在库里就停（与 store.RerunAttemptIndexes 同口径）。
 	function attemptIndexOf(row, ns) {
 		const byName = new Map(state.tasks.filter((t) => t.ns === ns).map((t) => [t.name, t]));
 		let depth = 1;
@@ -4504,7 +4502,6 @@
 	);
 
 	// 原始 YAML：`{yaml}` 文档（不是信封 —— 没有 apiVersion/kind/metadata 外壳）。
-	// 取该 name 的**最高版本**（与 GET 单资源同一行），正文含 run.files 全文。
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/capabilities\/([^/]+)\/yaml$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -5172,9 +5169,8 @@
 		const created = {
 			ns: row.ns,
 			name: nextTaskName(),
-			// #880：重跑是同一件事的下一次尝试，不是新一件事——沿用原 trace，序号 +1。
-			// 旧版这里开新 trace + attemptIndex 兜底成 1，正好把本 PR 要消灭的现象当成
-			// 默认演示演了出来（relatedTraces 卡片能对上，但那条路是真后端兼容旧数据才走的）。
+			// #880：重跑沿用原 trace、序号 +1（旧版开新 trace + attemptIndex 兜底成 1，
+			// 把本 PR 要消灭的现象当成默认演示演了出来）。
 			traceUID: row.traceUID,
 			attemptIndex: Math.min(64, attemptIndexOf(row, ns) + 1),
 			sequence: 1,

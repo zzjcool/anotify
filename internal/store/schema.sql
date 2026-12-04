@@ -967,4 +967,4 @@ ALTER TABLE cli_auth_sessions ADD COLUMN requester_ua    TEXT NOT NULL DEFAULT '
 -- +migration 28 task_rerun_edge_index
 CREATE INDEX IF NOT EXISTS idx_tasks_rerun_of
     ON tasks(namespace_id, rerun_of)
- WHERE rerun_of <> ''; -- #880：trace 页要沿 rerun 链找散在旧 trace 里的重跑，原先这条边表查询是整扫 tasks（代价跟命名空间任务行数走）
+ WHERE rerun_of <> '';
