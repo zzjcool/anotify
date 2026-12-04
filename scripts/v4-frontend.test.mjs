@@ -44,11 +44,34 @@ function fakeNode(tag = "div") {
 			children.length = 0;
 			for (const item of c) if (item != null) children.push(item);
 		},
-		className: "",
+		get className() {
+			return attrs.get("class") || "";
+		},
+		set className(value) {
+			attrs.set("class", String(value));
+		},
 		textContent: "",
 		dataset: {},
 		style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => "" },
-		classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+		classList: {
+			add(...cs) {
+				const set = new Set(String(node.className).split(/\s+/).filter(Boolean));
+				for (const c of cs) set.add(String(c));
+				node.className = [...set].join(" ");
+			},
+			remove(...cs) {
+				const drop = new Set(cs.map(String));
+				node.className = String(node.className).split(/\s+/).filter(c => c && !drop.has(c)).join(" ");
+			},
+			toggle(c, force) {
+				const want = force === undefined ? !this.contains(c) : !!force;
+				if (want) this.add(c); else this.remove(c);
+				return want;
+			},
+			contains(c) {
+				return String(node.className).split(/\s+/).includes(String(c));
+			},
+		},
 		children,
 		append(...items) {
 			for (const item of items) if (item != null) children.push(item);
@@ -3870,6 +3893,36 @@ test("F2b2 message controller: diagnostics mask env, actual previous logs/emissi
   const expiredLink = b2Find(expired.get('task-result'), n => n.tagName === 'A')[0];
   await expiredLink.fire('click'); await expired.settle();
   assert.match(b2Text(expired.get('task-result')), /message.v4.artifact_expired/);
+});
+
+test('#862 message rerun dialog really shows the declared resume policy (no hidden class/attribute mixup)', async () => {
+  const run = await b2Page('message', '?namespace=default&id=tsk_mock_5', (page) => {
+    const { Mock } = page;
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_5');
+    task.phase = 'failed';
+    const cap = Mock.state.capabilities.find(c => c.ns === 'default' && c.name === 'run-tests');
+    cap.spec.lifecycle = Object.assign({}, cap.spec.lifecycle, {
+      resume: {
+        when: ['script_failed'],
+        mode: 'rerun',
+        maxRounds: 2,
+        preCheck: [{ name: 'pr-still-open', run: 'gh pr view --json state' }],
+      },
+    });
+    page.cap = cap;
+  });
+  await run.get('task-rerun').fire('click'); await run.settle();
+  const box = run.get('rerun-resume');
+  assert.equal(box.classList.contains('hidden'), false, '声明了 resume 时提示必须可见：hidden 属性摘掉不会解除 .hidden class 的 display:none');
+  assert.match(b2Text(box), /script_failed/, '提示要写出哪些失败码会自动续');
+  assert.match(b2Text(box), /2/, '提示要写出轮数');
+  assert.match(b2Text(box), /pr-still-open/, '提示要写出续跑前置条件');
+  await run.get('rerun-close').fire('click'); await run.settle();
+
+  delete run.cap.spec.lifecycle.resume;
+  await run.get('task-rerun').fire('click'); await run.settle();
+  assert.equal(run.get('rerun-resume').classList.contains('hidden'), true, '没声明 resume 时提示必须真的藏起来');
+  assert.equal(b2Text(run.get('rerun-resume')).trim(), '', '没声明 resume 时不能残留上一次的提示');
 });
 
 test('#586 message logs render real plain-text lines (stderr kept, no JSON quoting) and a never-run task asks for no logs', async () => {

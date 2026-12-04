@@ -18,7 +18,7 @@ as_of: 2026-11-30 · area: routing · 门禁: `go test ./internal/route/... ./in
 1. **只做纯投影，不越层写库**：`internal/sourcespec` 与 `internal/schema` 保持无 IO 纯函数；原子落账（事件、去重窗、任务、剪枝、并发防重）统一交给 `store` 单事务完成。
 2. **剪枝永远留痕**：参数不符、match 未命中、能力停用、预算超限、并发键冲突都不是 4xx 错误——事件照常接收，并落明确的封闭剪枝码。
 3. **终态后置动作唯一入口**：成功走 `DispatchOutcome`、失败/放弃/取消走 `DispatchFailure`，统一经 `DispatchTerminal` 落幂等账并受 `lease.Sweeper` 补偿。
-4. **预算兜底不破环**：普通派发严守 `MaxHops` / `TraceTaskBudget`；`onFailure` 收尾配额只给一跳（`FallbackDispatched` 判定）。
+4. **预算兜底不破环**：普通派发严守 `MaxHops` / `TraceTaskBudget`；`onFailure` 收尾配额只给一跳（`FallbackDispatched` 判定，判据是失败事实 `payload.fallbackTasks`）。自动续跑是常规派发：不吃收尾配额，任务 id 只进 `payload.resumeTasks`。
 
 ## 4. 门禁
 

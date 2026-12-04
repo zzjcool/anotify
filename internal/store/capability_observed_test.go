@@ -207,6 +207,24 @@ func TestObservedForCapabilityWithFacts(t *testing.T) {
 	}
 }
 
+// TestObservedForCapabilityExcludesAutoResumed：auto_resumed 是续跑事实，不是剪枝（#862 review 2）。
+func TestObservedForCapabilityExcludesAutoResumed(t *testing.T) {
+	f := newObservedFixture(t)
+	base := Now() - 60
+	f.seedRecentTask(t, base)
+	f.seedPruneEvent(t, f.traceID, protocol.ReasonAutoResumed, "issue-router", "", f.taskID, base+1)
+	f.seedPruneEvent(t, f.traceID, protocol.ReasonParamMissing, "lint-fix", "缺 diff", f.taskID, base+2)
+
+	got, err := f.db.ObservedForCapability(context.Background(), f.nsID, f.capName)
+	if err != nil {
+		t.Fatalf("ObservedForCapability: %v", err)
+	}
+	want := []CapabilityObservedPrune{{To: "lint-fix", Reason: protocol.ReasonParamMissing, Detail: "缺 diff"}}
+	if len(got.Pruned) != len(want) || got.Pruned[0] != want[0] {
+		t.Fatalf("Pruned = %#v, want %#v（auto_resumed 不是剪枝）", got.Pruned, want)
+	}
+}
+
 // ---------- 上限与窗口 ----------
 
 // TestObservedForCapabilityLimits：emits / pruned 各自只回上限条，窗口外的任务不计入。
@@ -403,7 +421,7 @@ func TestObservedPruneQueryPlan(t *testing.T) {
 		t.Fatalf("analyze: %v", err)
 	}
 	plan := strings.Join(explainQueryPlan(t, db, observedPruneSQL,
-		nsID, "trc_plan_007", EventPruneSource, "tsk_plan_007", ObservedPruneLimit), "\n")
+		nsID, "trc_plan_007", EventPruneSource, protocol.ReasonAutoResumed, "tsk_plan_007", ObservedPruneLimit), "\n")
 	t.Logf("EXPLAIN QUERY PLAN（最近任务的剪枝事件）:\n%s", plan)
 	if !strings.Contains(plan, "idx_events_trace") {
 		t.Errorf("剪枝查询没有走 idx_events_trace:\n%s", plan)
@@ -412,7 +430,6 @@ func TestObservedPruneQueryPlan(t *testing.T) {
 		t.Errorf("剪枝查询出现 `SCAN events`（全表扫）:\n%s", plan)
 	}
 
-	// 产品真的跑的是这条 SQL（不是测试里另写的一份）。
 	if _, err := db.ObservedForCapability(ctx, nsID, "no-such-capability"); err != nil {
 		t.Fatalf("ObservedForCapability: %v", err)
 	}

@@ -188,21 +188,47 @@ emit 到不存在的下游         → 包校验期就会红（渲染后查 unre
 平台在脚本之外终结这一步    → 派 record（outcome=interrupted，带 failure_reason 真实失败码）
 ```
 
-兜底的作用域是 `[timeout, no_progress, max_attempts_exceeded]`：前两个是这一步跑太久，
-第三个是**节点中途掉线 → 租约被回收 → attempt 预算用尽**（`internal/store/task.go` 里
-`abandoned` + `max_attempts_exceeded`）。第三种也是「这条 issue 再也不会被这条链处理」的
-时刻，所以同样落 record；否则人只看到一条 `task_failed` 观测行，issue 和 PR 上什么都没有。
+兜底的作用域是 `[timeout, no_progress, max_attempts_exceeded, script_failed, resume_precheck_failed]`：
+前两个是这一步跑太久，第三个是**节点中途掉线 → 租约被回收 → attempt 预算用尽**
+（`internal/store/task.go` 里 `abandoned` + `max_attempts_exceeded`）。这三个也是
+「这条 issue 再也不会被这条链处理」的时刻，所以同样落 record；否则人只看到一条
+`task_failed` 观测行，issue 和 PR 上什么都没有。后两个属于 `review` 的自动续跑路径：
+`script_failed` 在续跑轮数用尽后落到 record；`resume_precheck_failed` 是前置条件不满足、
+不再续跑，直接交回 record 并带上被拦下的条件名。
 
 `lease_expired` 故意留在作用域外：它是 `IsRetryableInfra` 的病因码，正常路径随即重派，
 不是结论（只有 `maxAttempts<=0` 的存量行才会因它终局）。
 
 兜底参数里，平台会注入 `failure_reason` = 真实失败码，优先级高于 `onFailure.params` 里
 的同名声明（病因不许由静态文案写死）。`record` 在 `spec.params.properties` 里声明了它，
-脚本按码分话术：`ANOTIFY_PARAM_FAILURE_REASON`。目标能力没在 `params.properties` 里声明
-这个键（或声明成不相容的类型）时，平台**撤掉它**而不是让 `additionalProperties: false`
+脚本按码分话术：`ANOTIFY_PARAM_FAILURE_REASON`。`resume_precheck_failed` 还会带
+`resume_blocked` = 被拦下的前置条件与输出。目标能力没在 `params.properties` 里声明
+这两个键（或声明成不相容的类型）时，平台**逐个撤掉它们**而不是让 `additionalProperties: false`
 把整条兜底剪成一条 `param_type` 观测——拿不到病因可以退化，record 不能不跑。
 
 `node_lost` 没有生产者，已从失败码闭集里删掉（此前只活在文档里）。
+
+`review` 声明了自描述的恢复策略（`spec.lifecycle.resume`，#862）：
+
+```yaml
+resume:
+  when: [script_failed, no_progress]
+  mode: rerun
+  maxRounds: 1
+  preCheck:
+    - name: pr-still-open
+      run: 'test -z "$ANOTIFY_PARAM_PR" || [ "$(gh pr view "$ANOTIFY_PARAM_PR" --repo "$ANOTIFY_PARAM_REPO" --json state -q .state 2>/dev/null)" = OPEN ]'
+```
+
+链路遇到模型 API 502 / 网络抖动（`script_failed`）时，平台**自己**建一条同参数同版本的
+重跑任务（`spec.rerunOf` 指向失败的那条，并落一条 `reason=auto_resumed` 事实），不再等人
+点「重跑」；轮数到顶才走 `onFailure`。`implement` / `fix` 没有声明它 —— 那两步的副作用
+（开 PR / 推分支）能不能重跑只有作者知道，写错了就是第二条 PR。声明的 `preCheck`
+（shell 单行命令）在**节点**上、与 `run.entrypoint` 同一沙箱同一 `requires` 执行，
+不满足时入口脚本不跑、整次 attempt 记 `resume_precheck_failed`，再交给 `record`；
+示例里这条检查是「PR 还开着」：合并/关闭之后重跑 review 没有意义，前置条件把它拦下。
+平台把失败消息注入 `resume_blocked`，`record` 把它写进 findings。人工点「重跑」也走
+同一个标记，所以同样会先过这条前置条件。
 
 ## 已知边界
 

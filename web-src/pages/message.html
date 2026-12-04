@@ -236,6 +236,7 @@
     </div>
     <div class="modal-body">
       <p class="field-hint msg-rerun-note">{{t "message.v4.rerun_note"}}</p>
+      <p id="rerun-resume" class="field-hint msg-rerun-note hidden"></p>
       <fieldset class="field msg-rerun-field">
         <legend class="field-label">{{t "message.v4.rerun_version"}}</legend>
         <div id="rerun-versions" class="msg-rerun-choices"></div>
@@ -498,6 +499,26 @@
       location.href = "capability.html?namespace=" + encodeURIComponent(task.namespace) +
         "&name=" + encodeURIComponent(task.capability.name) + "&rerun=1";
     }
+    function renderRerunResume(resource) {
+      const box = node("rerun-resume");
+      box.classList.add("hidden");
+      box.textContent = "";
+      const lifecycle = resource && resource.spec ? resource.spec.lifecycle : null;
+      const resume = lifecycle ? lifecycle.resume : null;
+      if (!resume || !Array.isArray(resume.when) || !resume.when.length) return;
+      const rounds = Number.isInteger(resume.maxRounds) ? resume.maxRounds : 1;
+      const parts = [];
+      if (resume.mode !== "rerun") return;
+      parts.push(t("message.v4.rerun_resume_auto", "这个能力声明了自动续跑（rerun）：失败码 {reasons} 时平台自己建一条重跑任务，最多 {rounds} 轮。")
+        .replace("{reasons}", resume.when.join(" / ")).replace("{rounds}", String(rounds)));
+      const checks = Array.isArray(resume.preCheck) ? resume.preCheck.map(c => c && c.name).filter(Boolean) : [];
+      if (checks.length) {
+        parts.push(t("message.v4.rerun_resume_precheck", "续跑前按顺序检查 {checks}；任一条不满足就不执行（这里的人工重跑也一样），整次 attempt 记 resume_precheck_failed，交给兜底（兜底任务里会注明是哪一条）。")
+          .replace("{checks}", checks.join(" / ")));
+      }
+      box.textContent = parts.join(" ");
+      box.classList.remove("hidden");
+    }
     function rerunChoiceRow(value, text, checked) {
       const input = el("input", { type: "radio", name: "rerun-version", value: String(value) });
       input.checked = !!checked;
@@ -528,6 +549,7 @@
       node("rerun-error").replaceChildren();
       node("rerun-versions").replaceChildren(el("p", { class: "field-hint", text: t("events.v4.loading") }));
       node("rerun-params").replaceChildren(json(task.params == null ? {} : task.params, "JSON"));
+      renderRerunResume(null);
       node("rerun-submit").disabled = true;
       A.openModal(node("rerun-modal"));
       try {
@@ -536,6 +558,7 @@
         rerunLive = Number.isInteger(live) && live > 0 ? live : null;
         rerunHasOptions = true;
         renderRerunChoices();
+        renderRerunResume(resource);
       } catch (error) {
         node("rerun-versions").replaceChildren();
         node("rerun-error").replaceChildren(el("p", { class: "card-sub b2-wrap",

@@ -452,6 +452,57 @@ func TestIssueFixFallbackCarriesFailureReason(t *testing.T) {
 	}
 }
 
+// TestIssueFixResumePreCheckReachesRecord 钉住 #862 review 2 的示例与验收 3：示例链里
+// 必须真有一步声明 preCheck，且 preCheck 不满足时能走到 record（onFailure 覆盖那个码、
+// record 声明并读 resume_blocked）。只写 README 不写声明的示例会在真链上永远走不到。
+func TestIssueFixResumePreCheckReachesRecord(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	var review, record *artifact.Artifact
+	for _, c := range res.Capabilities {
+		switch {
+		case strings.HasSuffix(c.Metadata.Name, "-review"):
+			review = c
+		case strings.HasSuffix(c.Metadata.Name, "-record"):
+			record = c
+		}
+	}
+	if review == nil || record == nil {
+		t.Fatalf("示例链缺 review/record 能力：%v %v", review != nil, record != nil)
+	}
+	resume := review.Spec.Lifecycle.Resume
+	if resume == nil || len(resume.PreCheck) == 0 || resume.PreCheck[0].Name == "" {
+		t.Fatalf("review 必须声明带名字的 resume.preCheck，实际 %+v", resume)
+	}
+	fb := review.Spec.Lifecycle.OnFailure
+	if fb == nil {
+		t.Fatal("review 没有 onFailure：preCheck 不满足时链会停在 failed")
+	}
+	want := map[string]bool{protocol.ReasonResumePreCheckFailed: false, protocol.ReasonScriptFailed: false}
+	for _, reason := range fb.Reasons {
+		if _, ok := want[reason]; ok {
+			want[reason] = true
+		}
+	}
+	for reason, ok := range want {
+		if !ok {
+			t.Fatalf("review.onFailure.reasons = %v 缺 %s：该码不会走到 record", fb.Reasons, reason)
+		}
+	}
+	var schema struct {
+		Properties map[string]any `json:"properties"`
+	}
+	if err := json.Unmarshal(record.Spec.Params, &schema); err != nil {
+		t.Fatalf("record.params 不是对象: %v", err)
+	}
+	const blockedParam = "resume_blocked"
+	if _, ok := schema.Properties[blockedParam]; !ok {
+		t.Fatalf("record.params 没声明 %q：additionalProperties:false 会把兜底剪掉", blockedParam)
+	}
+	if body := record.Spec.Run.Files[record.Spec.Run.Entrypoint]; !strings.Contains(body, "ANOTIFY_PARAM_RESUME_BLOCKED") {
+		t.Fatal("record 脚本没读 ANOTIFY_PARAM_RESUME_BLOCKED：被拦下的条件名传到了但没人写进 findings")
+	}
+}
+
 // TestIssueFixFixJudgesRemoteAheadOfCheckout：fix 判「有没有新提交」必须比「远端比检出时多了什么」。
 // worktree 是从 agent 跑之前的 origin/<branch> 检出的，agent 推送后远端领先，写反方向
 // （origin/<branch>..HEAD）恒为 0，真实的新提交全被记成 stuck（#600 第 4、5 次真跑）。
