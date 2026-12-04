@@ -123,6 +123,10 @@
     font-size: 12px;
     color: var(--faint);
     cursor: pointer;
+    /* #611：WCAG 2.5.8 的 24×24 下限 —— 18px 的行高在触屏上点不准。 */
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
   }
   .ev-details > summary:hover {
     color: var(--muted);
