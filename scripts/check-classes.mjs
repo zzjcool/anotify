@@ -748,7 +748,6 @@ async function main() {
 	const inlineClasses = await inlineStyleClasses(allFiles);
 	const hookClasses = await jsHookClasses(allFiles);
 
-	// 收集所有 class="..." 的静态值
 	const used = new Set();
 	const usageByClass = new Map();
 	const htmlByFile = new Map();
@@ -791,7 +790,6 @@ async function main() {
 		}
 	}
 
-	// 判定死类
 	const dead = [];
 	const knownDead = [];
 	for (const cls of used) {

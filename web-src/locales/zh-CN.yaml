@@ -2027,6 +2027,42 @@ sources:
     poll_cred_pair: '凭据名称与请求头要么都填、要么都留空'
     poll_env_whole: '整个条目作为载荷'
     draft_dry: "草稿试运行（无需保存）"
+    sender: "发送方"
+    sender_hint: "决定外部系统怎么发、本系统怎么读"
+    sender_github: "GitHub"
+    sender_envelope: "Anotify 包装体（自定义脚本、curl）"
+    sender_custom: "其它（高级：保留现有信封）"
+    sender_custom_hint: '沿用这个源已有的 envelope / signature，表单不覆盖；要改请用「原始 YAML」。'
+    gh_events: "只处理这些事件"
+    gh_events_hint: '写在每个目标的 match.types 上；其它事件照常入库、不派发任务。'
+    gh_ev_opened: "PR 新建（opened）"
+    gh_ev_synchronize: "PR 有新提交（synchronize）"
+    gh_ev_reopened: "PR 重新打开（reopened）"
+    gh_ev_closed: "PR 关闭（closed）"
+    gh_sample_fill: "填入 GitHub PR 示例"
+    gh_secret_gen: "生成随机 Secret"
+    gh_secret_copy: "复制 Secret"
+    gh_secret_hint: 'Secret 与 GitHub 里填的一致；本系统按 X-Hub-Signature-256 校验，保存后不再显示。'
+    gh_secret_required: "GitHub 发送方必须有 Secret（GitHub 里也要填同一个）"
+    gh_secret_keep: "这个源已经存了 Secret：留空保存就继续用它。"
+    gh_types_split: "各目标的事件过滤不一样（这里显示的是并集）：不动勾选保存，各自原样保留；改了勾选就统一写成勾选的事件。"
+    dry_from_sample: "用的是提示样例（「本次载荷覆盖」为空）"
+    dry_event_type: "事件类型 {type}"
+    done_title: "接到 GitHub"
+    done_lead: "填进 GitHub 仓库的 Settings → Webhooks → Add webhook"
+    done_steps: "四步：Payload URL、Content type、Secret、事件。Secret 只显示这一次。"
+    done_payload_url: "1 · Payload URL（完整地址）"
+    done_content_type: "2 · Content type"
+    done_secret: "3 · Secret（只显示这一次）"
+    done_events: "4 · 事件（Let me select → Pull requests）"
+    done_events_all: "全部事件"
+    done_wait: "等待 GitHub 的第一次投递（ping）…"
+    done_ok: "✓ 已收到 ping，可以开 PR 试试了"
+    done_timeout: "还没收到？先确认 Content type 是 application/json、Secret 与这里一致。"
+    done_retry_hint: '也可以回来看这个源的「近期回执」：被拒绝的投递不会留下事件。'
+    done_copy: "复制"
+    done_later: "稍后再说"
+    done_finish: "完成"
     namespace: "命名空间"
     rv: '版本令牌'
     health: "健康状态"
@@ -2149,9 +2185,9 @@ sources:
     hook_url: "回调地址"
     hook_url_pending: '保存后生成（形如 <code>/v1/hooks/src_xxx</code>）'
     hook_github: "GitHub 那边怎么配"
-    hook_github_events: "只勾这个就够；其它事件不会派发"
-    hook_github_secret: "GitHub 的 Secret 由 GitHub 侧校验；本系统暂不校验签名，建议用长随机 token 的 URL"
-    hook_github_why: '填好后点「Add webhook」。GitHub 会立刻发一个 ping，事件照收；回来看「目标能力」把参数接上。'
+    hook_github_events: "这里列出的就是会派发的事件；其它事件照常入库、不派发"
+    hook_github_secret: 'Secret 与 GitHub 里填的一致；本系统按 X-Hub-Signature-256 校验，不匹配的投递返回 401、不留事件'
+    hook_github_why: '填好后点「Add webhook」。GitHub 会立刻发一个 ping；回来看「目标能力」把参数接上。'
     ref_tip: "从事件或变量取值"
     ref_mix_tip: "模板拼接，结果按文本传入"
     bad_placeholder: "参数 {k}：占位符没闭合"
@@ -2797,9 +2833,12 @@ source_detail:
   secret_missing: '凭据不存在'
   secret_only_self: '只有本源引用'
   secret_used_by_failed: '引用者加载失败'
-  hook_url: 'Hook URL'
+  hook_url: '回调地址（Payload URL）'
   secret_set_yes: 'HMAC 签名已设置（只写不读）'
   secret_set_no: '没有 HMAC 签名'
+  gh_content_type: 'Content type'
+  gh_events: '事件类型（match.types）'
+  gh_events_all: '全部事件（未设 match.types）'
   schema_none: '载荷契约没有声明字段'
   params_none: '没有配置参数'
   recent: '近期回执'

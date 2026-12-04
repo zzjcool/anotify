@@ -219,6 +219,30 @@ function codeBlock(title, body) {
   box.append(head, pre);
   return box;
 }
+function absoluteUrl(path) {
+  const text = String(path || "");
+  return !text || /^https?:\/\//i.test(text) ? text : location.origin + text;
+}
+function githubCard(res) {
+  const spec = isObj(res) && isObj(res.spec) ? res.spec : {};
+  const cfg = isObj(spec.config) ? spec.config : {};
+  const scheme = isObj(cfg.signature) ? cfg.signature.scheme : undefined;
+  const header = isObj(cfg.envelope) && isObj(cfg.envelope.type) ? cfg.envelope.type.header : undefined;
+  if (scheme !== "github-sha256" && String(header || "").toLowerCase() !== "x-github-event") return null;
+  const types = [];
+  for (const target of Array.isArray(spec.targets) ? spec.targets : []) {
+    const list = isObj(target) && isObj(target.match) && Array.isArray(target.match.types) ? target.match.types : [];
+    for (const type of list) if (!types.includes(type)) types.push(type);
+  }
+  const box = el("div", { class: "sd-target" });
+  box.append(txt("p", "sd-sec-title", t("sources.form.hook_github", "GitHub 那边怎么配")));
+  box.append(txt("p", "field-hint", t("sources.form.hook_github_why", "")));
+  box.append(codeBlock(t("source_detail.gh_content_type", "Content type"), "application/json"));
+  box.append(codeBlock(t("source_detail.gh_events", "事件类型（match.types）"), types.length ? types.join("\n") : t("source_detail.gh_events_all", "全部事件（未设 match.types）")));
+  box.append(txt("p", "field-hint", t("sources.form.hook_github_events", "")));
+  box.append(txt("p", "field-hint", t("sources.form.hook_github_secret", "")));
+  return box;
+}
 function skeleton() {
   const box = el("div", { class: "sd-skel" });
   for (const width of ["62%", "88%", "74%"]) {
@@ -841,8 +865,10 @@ function render(res) {
   );
   cfgSec.append(cfgKv);
   if (m.kind === "webhook") {
-    cfgSec.append(codeBlock(t("source_detail.hook_url", "Hook URL"), cfg.hookUrl || "—"));
+    cfgSec.append(codeBlock(t("source_detail.hook_url", "Hook URL"), absoluteUrl(cfg.hookUrl) || "—"));
     cfgSec.append(txt("p", "field-hint", cfg.secretSet ? t("source_detail.secret_set_yes", "HMAC 签名已设置（只写不读）") : t("source_detail.secret_set_no", "没有 HMAC 签名")));
+    const gh = githubCard(res);
+    if (gh) cfgSec.append(gh);
   }
   if (cfg.payloadSchema) cfgSec.append(schemaTable(cfg.payloadSchema));
   body.append(cfgSec);

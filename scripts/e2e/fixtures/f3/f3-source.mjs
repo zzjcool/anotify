@@ -39,6 +39,7 @@ export async function source(d){
   await visible('#src-modal:not(.hidden)');
   await page.locator('#f-name').fill('ui-webhook');
   await page.locator('#f-kind').selectOption('webhook');
+  await page.locator('#f-sender-envelope').check();
   await page.locator('#f-token').fill('ui-hook-token');
   await page.locator('#f-secret').fill('ui-private-hmac');
   await page.locator('#f-sample').fill('{"repo":"example/repo","environment":"staging"}');
