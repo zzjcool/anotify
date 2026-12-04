@@ -67,9 +67,7 @@ probe_get() {
 	printf '%s' "$m"
 }
 
-# ---------------------------------------------------------------------------
 # 0. 环境
-# ---------------------------------------------------------------------------
 pc_require_env || exit 1
 pc_build || exit 1
 
@@ -103,9 +101,7 @@ log ""
 log "--- internal/server/dist 指纹产物（pc_build 的 make fe 输出，取前 12 个）---"
 ls -1 "$PC_REPO/internal/server/dist" 2>/dev/null | head -12 | sed 's/^/    /' >>"$HDR"
 
-# ---------------------------------------------------------------------------
 # 1. 从 HTML 抽取真实资源 URL（不硬编码）
-# ---------------------------------------------------------------------------
 hr "1. 从 GET / 的 HTML 抽取真实资源 URL"
 
 fetch() { "${CURL[@]}" -sS --max-time 8 "$1" 2>&1; }
@@ -236,9 +232,7 @@ log "  首屏合计（HTML + $N_SUB 个子资源，plain）: $FS_PLUS_DOC 字节
 log "  其中子资源 plain=$FS_PLAIN 字节；同内容 gzip -9 估算=$FS_GZ 字节"
 awk -v a="$FS_PLAIN" -v b="$FS_GZ" 'BEGIN{if (b>0) printf "    子资源压缩比 plain/gzip9 = %.2fx\n", a/b}' >>"$HDR"
 
-# ---------------------------------------------------------------------------
 # 2. 逐对象探测
-# ---------------------------------------------------------------------------
 # probe_object <key> <path>：6 组探测 + 记一行 TSV/表格。
 probe_object() {
 	local key="$1" p="$2"
@@ -370,9 +364,7 @@ probe_object not_found_hashed "/ghost.0123abcd.js"
 probe_object dir_no_slash "/assets"
 probe_object en_dir "/en"
 
-# ---------------------------------------------------------------------------
 # 3. 补充事实：embed.FS 的 modtime / 首屏字节账 / 404 的 Cache-Control
-# ---------------------------------------------------------------------------
 hr "3. 归因需要的补充事实"
 
 log "--- internal/server/static.go 里是否有任何地方设置 ETag / gzip ---"
@@ -423,9 +415,7 @@ awk -F'\t' '$1=="root"||$1=="sw_js"||$1=="manifest"{printf "    %-10s %-24s plai
 log "--- 带指纹子资源字节账（本地 gzip -9 估算，raw/firstscreen-bytes.tsv）---"
 awk -F'\t' '{printf "    %-9s gzip9-est=%-8s %s\n", $1, $2, $3}' "$RAW/firstscreen-bytes.tsv" >>"$HDR" 2>/dev/null || true
 
-# ---------------------------------------------------------------------------
 # 4. finding.md
-# ---------------------------------------------------------------------------
 ROOT_PLAIN=$(awk -F'\t' '$1=="root"{print $11}' "$TAB")
 SW_PLAIN=$(awk -F'\t' '$1=="sw_js"{print $11}' "$TAB")
 MAN_PLAIN=$(awk -F'\t' '$1=="manifest"{print $11}' "$TAB")

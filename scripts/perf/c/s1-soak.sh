@@ -110,9 +110,7 @@ s1_count_where() { s1_sql "select count(*) from $1 where $2" | tr -d ' '; }
 # s1_health：/health 的状态码与 time_total（服务是否还活着 + 延迟是否劣化）。
 s1_health() { curl -s -o /dev/null --max-time 5 -w '%{http_code}/%{time_total}' "$PC_BASE/health" 2>/dev/null; }
 
-# ---------------------------------------------------------------------------
 # 收尾：任何退出路径都要收掉压测/采样/节点/服务，避免残留进程抢核抢端口。
-# ---------------------------------------------------------------------------
 CLEANED=0
 cleanup() {
 	[ "$CLEANED" = 1 ] && return 0
@@ -131,15 +129,11 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# ---------------------------------------------------------------------------
 # 0. 环境自检 + 构建（带 embeddist，静态资源场景同款二进制）
-# ---------------------------------------------------------------------------
 pc_require_env || die "pc_require_env 失败（taskset/curl/jq/分核/端口段）"
 pc_build || die "pc_build 失败（见 $PC_ROOT/logs/fe.log）"
 
-# ---------------------------------------------------------------------------
 # 1. 起服务：7940 首选；被别人的服务占着就顺延到契约保留的 7943
-# ---------------------------------------------------------------------------
 PORT_OK=""
 for p in 7940 7943; do
 	if pc_start soak "$p" >/dev/null 2>&1; then PORT_OK="$p"; break; fi
@@ -151,7 +145,6 @@ log "服务已就绪 base=$PC_BASE db=$PC_DB pid=$PC_PID"
 T0=$(date +%s)
 touch "$S1_DIR/.running"
 
-# ---------------------------------------------------------------------------
 # 2. 播种 → 建能力（含 next）→ 建源
 #
 # v3 这一段建两条边（`POST /v1/edges`）并给 perf.echo 补 outputs=["go"]；v4 三条概念全退役：
@@ -169,7 +162,6 @@ touch "$S1_DIR/.running"
 #   源 perf.echo --(targets)--> perf.echo    主压事件的派发入口（v3 的 E1 入口边）。
 # 建完断言这两条边**确实物化**——v3 断言的是两次 `POST /v1/edges` 都返回 200，
 # v4 没有写端点，等价事实是 edges 投影里真有这两行（少一行链路就不通，照样不压）。
-# ---------------------------------------------------------------------------
 pc_seed || die "pc_seed 失败（devseed 或 /v1/namespaces）"
 log "seed 完成 ns=$PC_NS uid=$PC_UID"
 
@@ -225,13 +217,11 @@ jq -nc --arg src "perf.echo" --arg t "$EVENT_TYPE" \
 	'{source:$src, type:$t, payload:{n:1, msg:"soak", at:"perf-c-s1"}}' >"$BODY_JSON"
 log "请求体 $(wc -c <"$BODY_JSON") 字节：$(cat "$BODY_JSON")"
 
-# ---------------------------------------------------------------------------
 # 3. 常驻节点 → 部署（v4 的派发前提）→ 链路自检
 #
 # 顺序是刻意的：deploy 必须在自检之前。v4 的派发要求 deployments.state=applied，
 # 而 deploy 的收敛是「中枢下发 capability.deploy → 节点回 capability.deployed」一个
 # WS 往返；没收敛前派发判据是 NotDeployed，任务只会堆在 pending。
-# ---------------------------------------------------------------------------
 # 节点申报 **perf.echo**（源的 targets）：v4 派发判据按 name@version 匹配 hello.capabilities。
 # --tick-ms 5s：采样器每 30s 一行，tick 太稀会让 extra.csv / 段断言读到 30s 前的旧数。
 node "$PC_REPO/scripts/perf/c/agent.mjs" --base "$PC_BASE" --db "$PC_DB" --ns "$PC_NS" \
@@ -329,9 +319,7 @@ if [ "${ACKED_AFTER:-0}" -le "${ACKED_BEFORE:-0}" ] || [ "${RESULTED_AFTER:-0}" 
 	die "v4 帧链未打通（acked/resulted 不涨）—— 这正是本卡要防的静默失败"
 fi
 
-# ---------------------------------------------------------------------------
 # 4. t≈0 的基线 profile + argon2 单请求复现
-# ---------------------------------------------------------------------------
 GPROF_T0=$(pc_pprof soak heap)
 curl -s "$PC_BASE/debug/pprof/goroutine?debug=1" >"$RAW/goroutine_t0.txt"
 pc_pprof soak goroutine >/dev/null
@@ -367,9 +355,7 @@ HEAP4=$(pc_pprof heap-4req heap)
 } >"$RAW/argon2.txt" 2>&1
 log "argon2 三点量测完成（v4 有 key 缓存 ⇒ 三点应持平 ≈64MB；持平即缓存生效，明细见 raw/argon2.txt）"
 
-# ---------------------------------------------------------------------------
 # 5. 三个后台采样/触发循环（每行立刻落盘 → 跑崩也有前半段数据）
-# ---------------------------------------------------------------------------
 pc_sample_header >"$RAW/samples.csv"
 # agent_tick_acked / agent_tick_resulted 是「节点真的在吃任务」的两列：v4 的 tasks 在接收
 # 事务里就落库，tasks 涨不能证明帧到过节点（issue 007）。两列一直持平 = 节点没在消费。
@@ -426,13 +412,11 @@ HOOK_PID=$!
 ) &
 PROF_PID=$!
 
-# ---------------------------------------------------------------------------
 # 6. 主压：同一份代码预编译成二进制再跑（`go run` 每段都要重新编译，会在
 #    分段落盘时插进几秒空档并抢核；预编译后三段之间只隔几十毫秒，10 分钟连续）。
 #    v4 的投递 URL 是命名空间子资源（v3 的 /v1/events 已 404）：
 #    等价命令：taskset -c 8-11 go run ./scripts/perf/loadgen \
 #                -url $PC_BASE/v1/namespaces/$PC_NS/events ...
-# ---------------------------------------------------------------------------
 S1_EVENTS_URL="$PC_BASE/v1/namespaces/$PC_NS/events"
 mkdir -p "$S1_DIR/bin"
 LG_BIN="$S1_DIR/bin/loadgen"
@@ -527,9 +511,7 @@ fi
 s1_seg $(( SEG_A + SEG_B )) "$DURATION"
 s1_seg_assert "$(( SEG_A + SEG_B ))-$DURATION" "$A_SEG" "$R_SEG" "$T_SEG"
 
-# ---------------------------------------------------------------------------
 # 7. 收尾：最后一次采样（仍在 running 标记内）→ 停采 → 停服务 → 停节点
-# ---------------------------------------------------------------------------
 # 等 CPU profile 那一路落完；若本次主压根本没跑到抓取点（比如冒烟跑），直接收掉再不会白等。
 if kill -0 "${PROF_PID:-0}" 2>/dev/null; then
 	if [ "$(elapsed_s)" -lt "$CPU_PROFILE_AT" ]; then kill "$PROF_PID" 2>/dev/null; fi
