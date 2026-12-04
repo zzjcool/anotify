@@ -6,6 +6,14 @@
 
 ### 中枢（anotify）
 
+- **任务重跑继承原 trace**（#880）：`POST …/tasks/{id}/rerun` 建的新任务改用原任务的 `traceUID`，
+  一条 issue 的多轮尝试落在同一条 trace 里（此前每轮新开一条，历史散在 N 条 trace 里要手工回溯）。
+  新增任务 `status.attemptIndex`（这条重跑链上的第几轮，1-based：原始任务 = 1；同一任务被重跑两次
+  时分叉并列，不保证唯一）与 `GET …/traces/{id}` 的 `relatedTraces`（沿 `rerunOf` 反查旧数据里散开的
+  trace；历史行不迁移）。控制台同步可见：链路图把同一能力的多次尝试**各画一个节点**（不再折叠成
+  「最坏相位」——最后一次成功也显示失败），任务行标「第 N 次尝试」与重跑来源，旧数据散开的 trace
+  在 trace 页的「相关链路」里列出入口。
+  原任务行仍然一个字段都不改，事件流仍然只有源事件。
 - **安全：自助注册默认关闭**（#574）。新增 `ANOTIFY_REGISTRATION`：
   - `first-user-only`（**默认**）：只有空库的首个注册者可以建号（成为管理员），之后三条注册入口
     （Passkey `register/options` + `register`、密码注册）一律 `403 registration_closed`；
