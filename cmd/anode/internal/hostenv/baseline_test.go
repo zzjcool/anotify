@@ -101,3 +101,28 @@ func TestPassthroughSnapshotOnlyNames(t *testing.T) {
 		t.Fatalf("passthrough 值漂移: %q", v)
 	}
 }
+
+func TestSupervisorReadsProcessManagerEnv(t *testing.T) {
+	env := func(values map[string]string) func(string) string {
+		return func(key string) string { return values[key] }
+	}
+	cases := []struct {
+		name string
+		vals map[string]string
+		want string
+	}{
+		{"systemd invocation", map[string]string{"INVOCATION_ID": "abc"}, "systemd"},
+		{"systemd notify", map[string]string{"NOTIFY_SOCKET": "/run/systemd/notify"}, "systemd"},
+		{"blank values", map[string]string{"INVOCATION_ID": "  ", "NOTIFY_SOCKET": ""}, "none"},
+		{"container", map[string]string{}, "none"},
+	}
+	for _, tc := range cases {
+		if got := Supervisor(env(tc.vals)); got != tc.want {
+			t.Errorf("%s: Supervisor = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	t.Setenv("INVOCATION_ID", "real-env")
+	if got := Supervisor(nil); got != "systemd" {
+		t.Errorf("nil getenv 必须读真实环境: %q", got)
+	}
+}

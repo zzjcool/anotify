@@ -154,6 +154,7 @@ type reservation struct {
 	nsVars       map[string]string
 	nsRevision   string
 	cfgRevision  string
+	resume       bool
 	art          *artifact.Artifact
 	slot         int
 	locks        []artifact.Lock
@@ -719,6 +720,7 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 		nsVars:       cloneMap(f.NamespaceVars),
 		nsRevision:   f.NamespaceVarsRevision,
 		cfgRevision:  f.ConfigRevision,
+		resume:       f.Resume,
 		art:          art,
 		slot:         slot,
 		locks:        locks,

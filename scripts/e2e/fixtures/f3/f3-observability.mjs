@@ -18,6 +18,12 @@ import { acceptDialog } from './f3-dialogs.mjs';
 export async function observability(d, mode) {
  const {page,goto,calls,req,check,shot,clean,archive:archiveCalls}=d;
  const count=sel=>page.locator(sel).count();
+
+ const assertSingleTraceRead = async (label) => {
+   const reads=(await calls()).filter(c=>c.url.includes('/traces/'));
+   assert.ok(reads.length>=1&&reads.length<=2, label+'：trace 读次数必须是 1..2（首次 + 至多一次 5s 自动刷新；钉死 1 次会在跨过刷新周期的慢机器上偶发红），实际 '+reads.length);
+   assert.equal(new Set(reads.map(c=>c.url)).size, 1, label+'：重复读必须是同一条 trace，实际 '+JSON.stringify(reads.map(c=>c.url)));
+ };
  /* 事件面板的「查询已落下」锚点 —— 用真实条件而不是时长。
   * 病根（#493）：events 页的查询是**事件驱动**的（change/submit/refresh 各一轮），每轮先
   * 把 `#ev-list` 换成骨架行（reset() → skeletonRows()）再等 fetch 回来画行；骨架行没有文本
@@ -284,7 +290,7 @@ export async function observability(d, mode) {
       assert.ok(mockPrunedText.includes(mockPruneDict['prune.param_schema']),
         '剪枝面板必须显示人话「' + mockPruneDict['prune.param_schema'] + '」，实际：' + mockPrunedText);
       assert.match(await page.locator('#trace-events').innerText(), /capability.emit/);
-      assert.equal((await calls()).filter(c => c.url.includes('/traces/')).length, 1);
+      await assertSingleTraceRead('mock trace 页');
       assert.match(await page.locator('#trace-tasks [data-task="tsk_mock_4"]').innerText(), /3\/3/);
       await shot('nonempty-graph-pruned');
       await archiveCalls();
@@ -327,7 +333,7 @@ export async function observability(d, mode) {
     // `capability.emit`：剪枝观察行的 type 就是原因码）。
     const eventsText = await page.locator('#trace-events').innerText();
     for (const event of model.body.events) assert.ok(eventsText.includes(event.spec.eventType), '事件面板必须显示 ' + event.spec.eventType);
-    assert.equal((await calls()).filter(c => c.url.includes('/traces/')).length, 1);
+    await assertSingleTraceRead('real trace 页');
     const firstTask = model.body.tasks[0];
     assert.match(await page.locator('#trace-tasks [data-task="' + firstTask.metadata.name + '"]').innerText(),
       new RegExp(firstTask.status.attempt + '/' + firstTask.status.maxAttempts));

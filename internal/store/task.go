@@ -647,7 +647,7 @@ func (d *DB) CountTasksByTrace(ctx context.Context, namespaceID, traceID string)
 	return n, nil
 }
 
-const maxAncestorDepth = 64 // 递归上限：parent_task_id 被写坏成环时不许打穿
+const maxAncestorDepth = 64 // 递归上限：parent_task_id / rerun_of 被写坏成环时不许打穿（rerun_of 那条链的上限已写进 api/resource.yaml 的 status.attemptIndex）
 
 // AncestorDepth 返回任务深度（含自身：根 = 1；查不到 = 0）：派发预算用它算 hop。
 func (d *DB) AncestorDepth(ctx context.Context, namespaceID, taskID string) (int, error) {
@@ -749,7 +749,7 @@ func (d *DB) SetTaskWaitingReason(ctx context.Context, taskID, reason string) (b
 //
 // 两条硬条件写在**同一条 UPDATE** 里（不先读后写）：
 // - cancel_requested_at IS NULL：已请求取消的任务永不再被选点；
-// - 目标节点必须仍 online（EXISTS 子查询）：draining/offline 的节点不接新任务。
+// - 目标节点必须仍 online 且未排空（EXISTS 子查询）：draining/offline 的节点不接新任务。
 //
 // 前面的节点状态读只用于给出准确错误，真正的判定在 UPDATE 的 WHERE 里（原子）。
 //
@@ -767,17 +767,22 @@ func (d *DB) AssignTaskAt(ctx context.Context, taskID, nodeID, assignmentID stri
 	if now == 0 {
 		now = Now()
 	}
-	// 槽位已在此前抢过；节点不存在/非 online → 不该选它（EligibleNodes 的硬条件）。
-	var nodeStatus string
-	nerr := d.QueryRowContext(ctx, `SELECT status FROM nodes WHERE id = ?`, nodeID).Scan(&nodeStatus)
+	// 槽位已在此前抢过；节点不存在 / 非 online / 排空中 → 不该选它（EligibleNodes 的硬条件）。
+	var (
+		nodeStatus   string
+		nodeDraining bool
+	)
+	nerr := d.QueryRowContext(ctx, `SELECT status, draining FROM nodes WHERE id = ?`, nodeID).
+		Scan(&nodeStatus, &nodeDraining)
 	if errors.Is(nerr, sql.ErrNoRows) {
 		return fmt.Errorf("%w: node %s", ErrNotFound, nodeID)
 	}
 	if nerr != nil {
 		return fmt.Errorf("assign task %s: read node: %w", taskID, nerr)
 	}
-	if nodeStatus != NodeStatusOnline {
-		return fmt.Errorf("%w: node %s is %s（不再接新任务）", ErrInvalidTransition, nodeID, nodeStatus)
+	if nodeStatus != NodeStatusOnline || nodeDraining {
+		return fmt.Errorf("%w: node %s 不接新任务（online=%t draining=%t）",
+			ErrInvalidTransition, nodeID, nodeStatus == NodeStatusOnline, nodeDraining)
 	}
 
 	cur, cerr := d.getTaskByID(ctx, taskID)
@@ -801,7 +806,7 @@ func (d *DB) AssignTaskAt(ctx context.Context, taskID, nodeID, assignmentID stri
 		        assignment_expires_at = ?
 		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL
 		    AND assignment_id <> ?
-		    AND EXISTS (SELECT 1 FROM nodes WHERE id = ? AND status = ?)`,
+		    AND EXISTS (SELECT 1 FROM nodes WHERE id = ? AND status = ? AND draining = 0)`,
 		assignmentID, nodeID, proposedAttempt, expiresAt,
 		taskID, TaskPending, assignmentID, nodeID, NodeStatusOnline)
 	if err != nil {

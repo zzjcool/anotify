@@ -155,16 +155,19 @@ func TestNodeAgentUpgrade(t *testing.T) {
 	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.5.0", 300); err != nil {
 		t.Fatalf("mark sent again: %v", err)
 	}
-	if err := db.RecordAgentUpgrade(ctx, n.ID, "1.5.0", "c0ffee", 400); err != nil {
-		t.Fatalf("record upgrade: %v", err)
+	if marked, err := db.RecordAgentUpgradeReplaced(ctx, n.ID, 400); err != nil || !marked {
+		t.Fatalf("record legacy ack: marked=%v err=%v", marked, err)
 	}
 	got, err = db.GetNode(ctx, n.ID)
 	if err != nil {
 		t.Fatalf("get node: %v", err)
 	}
-	if got.AgentVersion != "1.5.0" || got.AgentCommit != "c0ffee" ||
-		got.AgentUpgrade.Status != store.AgentUpgradeOK || got.AgentUpgrade.At != 400 {
-		t.Fatalf("ok 后 = version %q commit %q upgrade %+v", got.AgentVersion, got.AgentCommit, got.AgentUpgrade)
+	if got.AgentUpgrade.Status != store.AgentUpgradeSent || got.AgentUpgrade.Phase != "replaced" ||
+		got.AgentUpgrade.At != 400 {
+		t.Fatalf("旧 ack 后 upgrade = %+v, want sent/replaced", got.AgentUpgrade)
+	}
+	if got.AgentVersion != "" || got.AgentCommit != "" {
+		t.Fatalf("旧 ack 只证明二进制替换过，不得写版本列: version %q commit %q", got.AgentVersion, got.AgentCommit)
 	}
 
 	if err := db.FailAgentUpgrade(ctx, "nd_missing", "x", 1); !errors.Is(err, store.ErrNotFound) {

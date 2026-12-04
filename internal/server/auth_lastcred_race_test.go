@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -19,11 +18,12 @@ import (
 // #609 的 HTTP 层回归：A 并发删两个 Passkey；B 双击「重新生成恢复码」。都必须用文件库（:memory: 被压成单连接）。
 
 type lastCredEnv struct {
-	mux    http.Handler
-	db     *store.DB
-	svc    *auth.Service
-	userID string
-	cookie *http.Cookie
+	mux      http.Handler
+	db       *store.DB
+	svc      *auth.Service
+	userID   string
+	cookie   *http.Cookie
+	password string
 }
 
 func newLastCredEnv(t *testing.T) *lastCredEnv {
@@ -52,7 +52,6 @@ func newLastCredEnv(t *testing.T) *lastCredEnv {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-
 	authH := &authHandler{svc: svc, db: db, rl: newRateLimiters(Config{})}
 	sessMW := svc.Sessions().Middleware
 	mux := http.NewServeMux()
@@ -71,7 +70,14 @@ func newLastCredEnv(t *testing.T) *lastCredEnv {
 
 func (e *lastCredEnv) do(t *testing.T, method, path string) (int, []string) {
 	t.Helper()
-	req := httptest.NewRequest(method, path, bytes.NewReader(nil))
+	payload := ""
+	if e.password != "" {
+		payload = `{"currentPassword":"` + e.password + `"}`
+	}
+	req := httptest.NewRequest(method, path, strings.NewReader(payload))
+	if payload != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.AddCookie(e.cookie)
 	rec := httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, req)
@@ -80,6 +86,22 @@ func (e *lastCredEnv) do(t *testing.T, method, path string) (int, []string) {
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
 	return rec.Code, body.RecoveryCodes
+}
+
+func (e *lastCredEnv) enablePassword(t *testing.T, password string) {
+	t.Helper()
+	if _, err := e.svc.SetPassword(e.userID, "", password); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	// 判据是「密码早于会话」（#598⑤ review）：回填到 1 小时前，模拟登录前就有的密码。
+	rec, err := e.db.GetUserPassword(e.userID)
+	if err != nil {
+		t.Fatalf("get password: %v", err)
+	}
+	if err := e.db.SetUserPassword(e.userID, rec.Hash, store.Now()-3600); err != nil {
+		t.Fatalf("backdate password: %v", err)
+	}
+	e.password = password
 }
 
 // holdWriteLock 在另一条连接上拿住写锁（`_txlock=immediate` → BEGIN IMMEDIATE），返回 release。
@@ -196,6 +218,7 @@ func recoveryPrefix(code string) string {
 func TestRecoveryRegenerate_DoubleClickLeavesOneBatch(t *testing.T) {
 	for round := 0; round < 5; round++ {
 		e := newLastCredEnv(t)
+		e.enablePassword(t, "test-only-not-secret")
 		var (
 			wg      sync.WaitGroup
 			start   = make(chan struct{})

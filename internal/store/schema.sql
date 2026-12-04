@@ -149,11 +149,12 @@ CREATE TABLE IF NOT EXISTS system_config (
 );
 
 -- 节点（集群级对象，不绑命名空间）。name 是用户可读名（集群内唯一）。
--- tags 是节点池标签；status = online | offline | draining。
+-- tags 是节点池标签；status = online | offline（排空是 nodes.draining，+migration 29）。
 -- token_hash 存 sha256，明文只在创建时返回一次。
 -- max_instances 是实例数硬顶；max_concurrency 是节点级并发上限。
 -- agent_version / agent_commit 是 hello 自报的版本事实（空串 = 未知）。
--- agent_upgrade 是最近一次升级尝试的状态 JSON。
+-- agent_upgrade 是最近一次升级尝试的状态 + 阶段时间线 JSON（#863）。
+-- supervisor 是 hello.supervisor：systemd / none / 空串（节点没报）。
 -- facts 是 hello 上报的内置机器事实（hostIP/hostname/os/arch/cpu/workRoot/homeDir）。
 -- declared_capabilities 是 hello.capabilities[]：中枢据此回答 CommandMissing。
 -- declared_namespaces 是本机申报的 ns 列表（与 node_configs.namespaces 取交集）。
@@ -963,3 +964,34 @@ UPDATE tasks
 ALTER TABLE cli_auth_sessions ADD COLUMN knock_nonce_hash TEXT NOT NULL DEFAULT '';
 ALTER TABLE cli_auth_sessions ADD COLUMN requester_ip    TEXT NOT NULL DEFAULT '';
 ALTER TABLE cli_auth_sessions ADD COLUMN requester_ua    TEXT NOT NULL DEFAULT '';
+
+-- +migration 28 task_rerun_edge_index
+CREATE INDEX IF NOT EXISTS idx_tasks_rerun_of
+    ON tasks(namespace_id, rerun_of)
+ WHERE rerun_of <> '';
+
+-- +migration 29 node_draining
+-- #868：排空是运维意图，与连接态（status）正交；迁移前的旧值寄存在 status='draining'，回填成 draining=1 + status='offline'（fail closed：断线中的排空节点不会因回填变成可派发）。旧库没记录排空时刻/操作人，drained_at/drained_by 留空，不拿 last_seen_at 编造审计事实。
+ALTER TABLE nodes ADD COLUMN draining    INTEGER NOT NULL DEFAULT 0; -- 1 = 人工排空（跑完手上的、不接新任务）；只由 drain/undrain 改
+ALTER TABLE nodes ADD COLUMN drained_at  INTEGER;                    -- 置排空的时刻（unix 秒）；undrain 清空；迁移回填的行留 NULL（旧库没记录）
+ALTER TABLE nodes ADD COLUMN drained_by  TEXT NOT NULL DEFAULT '';    -- 置排空的操作人快照（空 = 非会话主体或迁移前）
+UPDATE nodes SET draining = 1 WHERE status = 'draining';
+UPDATE nodes SET status = 'offline' WHERE status = 'draining';
+-- +migration 30 task_log_tail
+-- 尾段日志快照（#810）：节点离线/档案过期后仍能看到失败前的最后几十行。只是中枢侧缓存。
+CREATE TABLE IF NOT EXISTS task_log_tails (
+    task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    attempt    INTEGER NOT NULL,
+    node_id    TEXT NOT NULL DEFAULT '',
+    lines      TEXT NOT NULL DEFAULT '[]',
+    truncated  INTEGER NOT NULL DEFAULT 0,
+    byte_size  INTEGER NOT NULL DEFAULT 0,
+    stored_at  INTEGER NOT NULL,
+    PRIMARY KEY (task_id, attempt)
+);
+
+-- +migration 31 node_supervisor
+-- #863：容器/裸进程节点没有 supervisor，升级只能靠 re-exec 自重启，失败了必须
+-- 人工介入。中枢要能在升级**之前**就说清楚这件事，所以把进程管理器作为 hello
+-- 事实落库（空串 = 老节点没报，不是 none）。
+ALTER TABLE nodes ADD COLUMN supervisor TEXT NOT NULL DEFAULT '';

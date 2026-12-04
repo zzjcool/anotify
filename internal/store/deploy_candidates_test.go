@@ -35,8 +35,11 @@ func TestDeployCandidateNodesIgnoresDeploymentFact(t *testing.T) {
 	fresh := mk("cand-fresh", NodeStatusOnline, []string{"*"}, []string{"*"})
 	// ② 未授权：申报与授权都不含本 ns。
 	other := mk("cand-other-ns", NodeStatusOnline, []string{"other-ns"}, []string{"other-ns"})
-	// ③ 排空中：授权没问题，但不再接新活。
-	draining := mk("cand-draining", NodeStatusDraining, []string{"*"}, []string{"*"})
+	// ③ 排空中：授权没问题，但不再接新活（排空是独立于连接态的运维意图，#868）。
+	draining := mk("cand-draining", NodeStatusOnline, []string{"*"}, []string{"*"})
+	if _, err := db.SetNodeDraining(ctx, draining.ID, true, "test"); err != nil {
+		t.Fatalf("drain candidate: %v", err)
+	}
 	// ④ 离线但授权：仍然是候选（离线只影响「省略目标」时的默认集合，不影响能不能接意图）。
 	offline := mk("cand-offline", NodeStatusOffline, []string{"*"}, []string{"*"})
 

@@ -1722,7 +1722,7 @@
               ? reg.recoveryCodes.filter(Boolean)
               : [];
             if (codes.length) {
-              showCodesPanel(codes, () => {
+              showCodesPanel(codes, username, () => {
                 navigate(nextTarget());
               });
             } else {
@@ -1873,7 +1873,7 @@
               ? reg.recoveryCodes.filter(Boolean)
               : [];
             if (codes.length) {
-              showCodesPanel(codes, () => {
+              showCodesPanel(codes, username, () => {
                 navigate(nextTarget());
               });
             } else {
@@ -2110,7 +2110,7 @@
           }
         }
 
-        function showCodesPanel(codes, onContinue) {
+        function showCodesPanel(codes, codeOwner, onContinue) {
           bindCodesGuard();
           const grid = document.getElementById("codes-grid");
           grid.replaceChildren();
@@ -2145,6 +2145,7 @@
           };
           cont.onclick = () => {
             if (!ack.checked) return; // 唯一的出口：勾了才走
+            Anotify.ackRecoveryCodes(codeOwner);
             Anotify.closeModal(codesModal);
             if (typeof onContinue === "function") onContinue();
           };

@@ -63,6 +63,7 @@ common:
     discard_body: Your edits in this form have not been saved.
     discard_confirm: Discard
     keep_editing: Keep editing
+    input_title: 'Enter a value'
   undo:
     deleted: 'Deleted "{name}"'
     revoked: 'Revoked "{name}"'
@@ -223,6 +224,11 @@ index:
     evening: Good evening
     with_name: '{greeting}, {name}'
   loading: Loading event stats…
+  recovery_lost:
+    title: You haven't saved your recovery codes
+    body: Recovery codes are shown in plain text only once, and this browser has no record that you saved them. If you generated codes before, regenerating makes the old ones stop working immediately.
+    action: Regenerate now
+    ack: I've saved them
   kpi:
     total: Total events
     all_time: All time
@@ -323,8 +329,14 @@ scope:
   missing: "No namespace selected yet"
   empty_hint: "No namespaces yet. Create one to get started."
   new_ns: "New namespace"
-  new_ns_prompt: "New namespace slug (lowercase letters / digits / hyphens)"
   new_ns_failed: "Create failed"
+  new_ns_name: "Name"
+  new_ns_name_hint: "Lowercase letters, digits and -, starting with a letter or digit (max 31). e.g. payments"
+  new_ns_display: "Display name (optional)"
+  new_ns_display_hint: "Defaults to the name when left empty."
+  new_ns_create: "Create"
+  new_ns_taken: "A namespace named {name} already exists."
+  new_ns_created: "Namespace {name} created"
   deployment_wide: "Deployment-wide"
   all_namespaces: "All namespaces"
   all_sub: "Summed over every namespace"
@@ -400,6 +412,8 @@ message:
     rerun_version_original: "Original v{n}"
     rerun_note: "This creates a new task; the original stays unchanged."
     rerun_params_hint: "Parameters are copied from the original task and aligned to the selected version's params contract (defaults filled, fields outside the contract ignored); a violation is rejected — use \"Edit params and run again\"."
+    rerun_resume_auto: "This capability declares automatic resume (rerun): when {reasons} happens the platform creates a new rerun task itself, at most {rounds} round(s)."
+    rerun_resume_precheck: "Before resuming it checks {checks} in order; if any fails the attempt is not executed (manual reruns from here too) and ends as resume_precheck_failed, then falls back to onFailure (the fallback task names the check)."
     rerun_running: "Starting re-run…"
     rerun_gone: "This capability was deleted or renamed, so it cannot be re-run."
     rerun_prefill_unavailable: "The browser refused to stash the parameters (storage unavailable); re-enter them on the capability page."
@@ -444,6 +458,20 @@ message:
     logs_expired_gone: "The archive has passed its retention window or the node dropped it, and it will not come back."
     logs_not_archived: "No log archive for this attempt yet"
     logs_not_archived_hint: "The node is still running, or the logs have not been archived yet; reload when it finishes."
+    logs_follow: "Follow live"
+    logs_follow_stop: "Stop following"
+    logs_live: "Following live"
+    logs_snapshot: "From the hub tail snapshot (node archive unavailable)"
+    logs_stream_done: "This attempt has finished"
+    logs_stream_replaced: "A newer attempt replaced this one — following the latest"
+    logs_snapshot_at: "From the hub tail snapshot (written at {at}), not a live read"
+    logs_follow_previous: "Live follow is not available for the previous attempt: switch back to current"
+    logs_offline: "The node is offline, so this attempt's log archive cannot be read"
+    logs_timeout: "The node did not answer within the time limit"
+    logs_unreadable: "The log archive on the node cannot be read"
+    logs_internal: "Internal hub error; try again shortly"
+    logs_stream_failed: "The log stream stopped: {reason}"
+    logs_stream_refused: "The server refused the live stream (concurrency limit or expired session); stop and retry"
     emissions: "Emit facts (rejections included)"
     missing: "URL is missing task id."
     not_found: "Task not found, cleaned up, or outside this namespace."
@@ -639,6 +667,10 @@ keys:
     revoke: Revoke
   confirm:
     revoke: Revoke "{name}"? Agents using it will no longer be able to report.
+    close_unsaved_title: 'Confirm before closing'
+    close_unsaved: 'You won''t be able to see this key again. Have you saved it?'
+    close_unsaved_ok: 'Saved — close'
+    close_unsaved_cancel: 'Stay here'
   toast:
     revoked: Revoked "{name}"
     revoke_failed: 'Revoke failed: {msg}'
@@ -647,6 +679,8 @@ keys:
     created: Key created
   error:
     no_scope: Please select at least one scope
+    name_required: 'Name this key so you can find and revoke it later'
+    name_too_long: 'Name is limited to 64 characters (currently {n})'
     no_plaintext: Server did not return the Key plaintext
     create_failed: 'Create failed: {msg}. Make sure the server is running, then retry.'
   emptyTitle: 'No API keys yet'
@@ -655,10 +689,13 @@ security:
   subtitle: Passkey · Password · Sessions · Recovery codes
   intro: 'Everything about who you are: Passkeys, password, sessions, recovery codes. It is a different axis from where events go (capabilities and sources).'
   add_passkey: Add Passkey
+  stepup_body: "Enter your current password to confirm it's you."
   passkey:
     title: Passkey credentials
     subtitle: Your passwordless login credentials. One account can hold multiple Passkeys, synced across devices in the same ecosystem.
     count: ' credentials'
+    name_label: 'Name'
+    name_confirm: 'Add'
   password:
     title: Password sign-in
     subtitle: A second way in besides Passkey, handy on devices without a platform authenticator. Every account always keeps at least one way to sign in.
@@ -705,10 +742,20 @@ security:
     hint_none: No recovery codes yet. Tap Regenerate to issue a new set.
     hint_plaintext: Copy and save now · after you leave or refresh, only the remaining count is shown
     confirm_regen: Regenerating voids all old recovery codes immediately. Continue?
+    stepup_password_title: 'Confirm it''s you'
+    stepup_password_body: 'Regenerating invalidates every old code. Enter your current password to continue.'
+    stepup_continue: 'Continue'
+    stepup_no_passkey: 'This browser has no Passkey support, so identity can''t be verified again. Set a password first.'
+    stepup_no_passkey_setting: 'This browser has no Passkey support, and the account already has a Passkey, so identity can''t be verified to set a password. Use a browser that supports Passkeys, or a device where the Passkey is registered.'
+    stepup_failed: 'Could not verify your identity: {msg}'
+    stepup_requirement: 'Regenerating asks you to verify again (current password or Passkey), and that credential must predate this sign-in: a password set or a Passkey added during this session does not count, so sign out and back in first. An account with neither cannot regenerate — once the codes run out you can never sign in again, so set a password first.'
+    stepup_requirement_have: 'Regenerating asks you to verify again (current password or Passkey). That credential must predate this sign-in, so a password set or a Passkey added in this session means signing out and back in first.'
+    stepup_no_credential: 'This account has no password and no Passkey, so the codes cannot be regenerated. Sign in with an existing recovery code and set a password, or you will be locked out when the codes run out.'
     toast_regen: New recovery codes generated — save them now
     toast_regen_failed: Generation failed. Please try again.
     toast_status_failed: Could not load recovery-code status
     copy_all: Copy all
+    copy_manual: 'The browser blocked the clipboard. The text below is selected — press Ctrl/Cmd+C to copy.'
     copy: Copy
     copied: Copied
     status_loading: Loading…
@@ -732,7 +779,9 @@ security:
   revoke: Revoke
   last_active: Last active {time}
   prompt:
-    rename: 'Enter a new name for this Passkey:'
+    rename_title: 'Rename passkey'
+    rename_label: 'New name'
+    rename_save: 'Save'
   confirm:
     delete: 'Delete Passkey "{name}"?
 
@@ -1582,6 +1631,7 @@ nodes:
       download_failed: The node could not download the agent binary
       not_supported: This platform does not support replacing itself (e.g. a read-only filesystem inside a container)
       drain_unconfirmed: 'The node could not finish draining (process groups not yet reaped); the binary was not replaced and the node resumed work'
+      restarting_stuck: The binary was replaced, but the process did not restart on the new version (restart the node manually)
       node_offline: 'The node is offline — cannot reach it'
       agent_binary_unavailable: The hub does not ship an agent binary
   status:
@@ -1756,6 +1806,8 @@ nodes:
     vars_source_local: "Machine snapshot"
     vars_source_node: "Node default"
     vars_source_namespace: "Namespace"
+    vars_overridden_namespace: "The namespace default is overridden by {source} (changing it here has no effect)"
+    vars_overridden_node: "The node default is overridden by {source} (changing it here has no effect)"
     vars_missing_value: "(missing)"
     vars_required_badge: "required"
     vars_used_by_n: "{n} capabilities"
@@ -1806,9 +1858,10 @@ nodes:
     resume_title: "Resume {name}?"
     resume_confirm: "It starts taking new tasks again right away."
     resume_done: "Resumed: {name} takes new tasks again."
-    resume_offline_hint: "{name} is offline. Resume it once it reconnects."
     resume_failed: "Could not resume: {error}"
     not_draining: "This node is no longer draining."
+    drained_by: "by {actor}"
+    drained_at: "drained {time}"
     upgrade: "Request upgrade"
     upgrade_title: "Upgrade {name}?"
     upgrade_confirm: "The node downloads the version bundled with the hub and restarts on its own. It takes no new tasks while restarting (usually under 10 seconds); running tasks are not affected."
@@ -1821,6 +1874,23 @@ nodes:
     upgrade_failed: "The upgrade did not complete; the node still runs the old version ({error})."
     upgrading: "Upgrading…"
     upgrade_timeout: "The upgrade did not finish within 2 minutes: the node may still be downloading, or it failed. You can retry."
+    upgrade_timeline: "Upgrade progress"
+    upgrade_phase_downloaded: "Downloaded"
+    upgrade_phase_verified: "Verified"
+    upgrade_phase_drained: "Stopped taking tasks"
+    upgrade_phase_replaced: "Binary replaced"
+    upgrade_phase_restarting: "Restarting"
+    upgrade_phase_reconnected: "Reconnected on the new version"
+    upgrade_status_sent: "Upgrade in progress"
+    upgrade_status_ok: "Upgrade complete"
+    upgrade_status_failed: "Upgrade failed"
+    upgrade_status_stuck: "Needs a manual restart"
+    upgrade_failed_reason: "Stopped at {phase}: {reason}"
+    upgrade_failed_only_reason: "Reason: {reason}"
+    upgrade_stuck_hint: "The binary was replaced but the process did not restart on the new version. Restart anode on the node (systemctl restart anode, or start the process again)."
+    upgrade_from_to: "{from} → {to}"
+    upgrade_supervisor_none: "No process supervisor"
+    upgrade_supervisor_none_hint: "This node has no process supervisor (container or bare process): the upgrade relies on self-restart, and a failure needs a manual restart."
     failed_unknown: "Try again; if it keeps failing, send the details to your administrator."
     retry: "Retry"
     rotate_failed: "Rotation did not complete: {error}"
@@ -2143,6 +2213,9 @@ trace:
   legend_pruned: "Not executed (configured but skipped this time)"
   node_deleted: "{name} (deleted)"
   graph_legend: "Legend"
+  attempt_n: "Attempt {n}"
+  related_title: "Related traces"
+  related_desc: "These traces also hold attempts of the same work: a rerun used to open a new trace each time, and those history rows are not migrated."
   title: Trace
   subtitle: 'One trace end to end — what triggered it, which path it took, how long each task ran'
   back: Back to events
@@ -2197,6 +2270,7 @@ trace:
     pruned_link: 'See pruned detail'
     empty: "This trace dispatched no tasks."
     no_pruned: "No retained pruning facts."
+    autorefresh: "Auto-refreshing (every {n}s)"
     missing: "The URL is missing the Trace ID (?traceId=trace_xxx)."
 
 srcpage:
@@ -2542,8 +2616,8 @@ uxaudit:
       online: 'Online'
       offline: 'Offline'
       applying_config: 'Online · applying config…'
-      draining_online: 'Online · draining'
-      draining: 'Draining'
+      draining_online: 'Online · draining (manual)'
+      draining: 'Draining (manual)'
       pending_apply: 'New config waiting for the node'
       demo_badge: 'Sample'
       after_connect: '— (shown after first connect)'
@@ -2606,7 +2680,8 @@ uxaudit:
     session_empty_title: 'No active sessions'
     default_new_name: 'New device'
     alert_no_webauthn: "This browser doesn't support WebAuthn, so a Passkey can't be added. Please use the latest Chrome, Safari or Firefox."
-    prompt_new_name: 'Name this Passkey (for example "Main phone"):'
+    prompt_new_name_title: 'Name this passkey'
+    prompt_new_name_hint: 'The name is only used to tell it apart in your own device list.'
 
   work:
     spark_na: No trend data
@@ -2760,19 +2835,39 @@ namespaces:
     col_nodes: "Nodes"
     col_sources: "Sources"
     col_tasks: "Tasks"
+    col_playbooks: "Playbooks"
+    col_events: "Events"
+    col_deployments: "Deployments"
     col_created: "Created"
+    create: "New namespace"
+    delete: "Delete"
+    delete_title: "Delete namespace {name}?"
+    delete_body: "This cannot be undone; anything inside the namespace goes with it."
+    delete_last: "At least one namespace must remain."
+    delete_blocked_title: "This namespace is not empty"
+    delete_blocked_body: "Remove or move the resources below first, then delete the namespace."
+    delete_blocked_no_target: "These dependencies have no dedicated cleanup page (tasks and deployments live under a node); use the cascade delete below to clear the namespace."
+    delete_go_cleanup: "Clean up →"
+    delete_force_toggle: "Delete these resources together with the namespace"
+    delete_force_hint: "Type {name} to confirm"
+    delete_force: "Delete together with these resources"
+    deleted: "Namespace {name} deleted"
+    stale: "This namespace just changed elsewhere; refresh and try again."
+    delete_blocked_generic: "Dependencies remain in this namespace, so deletion was refused."
+    delete_blocked_unreaped: "{n} task(s) are still being reaped and {m} occupancy record(s) remain; try again once they settle."
+    delete_blocked_retained: "Another namespace still references objects here; they cannot be deleted along with it."
+    delete_blocked_unknown: "The server reported a dependency that is not listed here (hover to read the original message)."
 namespace:
   v4:
     title: "Namespace"
-    subtitle: "Default vars · config revision · per-node effective vars"
+    subtitle: "Default vars · per-node effective vars"
     back: "Back to namespaces"
-    scope: "Current namespace"
     scope_label: "Namespace"
-    counts: "Counts (derived)"
     count_capabilities: "Capabilities"
     count_nodes: "Nodes"
     count_sources: "Sources"
     count_tasks: "Tasks"
+    count_tasks_hint: "Tasks are listed on a node's detail page (pick a node first)"
     effective: "Effective vars on one node"
     node: "Node"
     effective_hint: 'Local > node > namespace, resolved one variable at a time; the server reports where each value comes from.'
@@ -2782,19 +2877,21 @@ namespace:
     node_offline: "Offline"
     node_draining: "Draining"
     node_online_draining: "Online (draining)"
+    node_status_applied: "config in effect"
+    node_status_applying: "applying config…"
+    node_status_pending: "not in effect yet"
+    revisions: "Config revision {config} · in effect {effect}"
+    revisions_pending: "Config revision {config} · not in effect yet"
+    advanced: "Advanced: edit as document"
     effective_source_hint: 'The server labels where each value comes from: local snapshot > node default > namespace default. These defaults have no per-capability layer; that layer exists only in the node''s limits.'
-    vars_table_title: "Namespace variables (this table writes namespace defaults)"
+    vars_table_title: "Default variables"
     vars_table_hint: "Values and sources are resolved for the selected node; edits here change the namespace defaults and are serialized into the same YAML document (the only write path)."
-    vars_raw_title: "Raw JSON (advanced)"
+    vars_raw_title: "Raw JSON"
     vars_raw_hint: "Saving here writes the same YAML document; the table is the structured entry for the same fact."
     yaml_title: "Namespace YAML (read-only)"
     yaml_hint: 'A read-only document generated by the server from the current configuration.'
     yaml_view: "Current document"
     context_namespace: "Namespace context"
-    links: "Other things in this namespace"
-    link_caps: "Capabilities →"
-    link_sources: "Sources →"
-    link_events: "Events →"
     pick_node: "Pick a node to see its effective vars in this namespace."
     no_nodes: "No nodes yet."
     no_param: "Missing the name parameter: enter from the namespace list."

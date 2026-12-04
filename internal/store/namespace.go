@@ -16,7 +16,7 @@ import (
 //
 // 一句话：能力 / 边 / 源 / 事件 / 任务 / 部署 / 预案**全部**属于某个命名空间。
 // 节点是集群级对象（不绑 ns）：一台机器服务哪些 ns 由「申报 ∩ 授权」决定，
-// 这里的 NodeCount 是**推导量**（在线且被授权使用该 ns 的机器数），不是所有权。
+// 这里的 NodeCount 是**推导量**（在线、未排空且被授权使用该 ns 的机器数），不是所有权。
 // 组织（org）这一层已经删除：一套部署 = 一个团队，`namespace_id`
 // 是行上唯一的隔离维度，没有比它更粗的过滤锚点了。
 const (
@@ -157,7 +157,7 @@ func (d *DB) GetNamespaceBySlug(ctx context.Context, slug string) (*Namespace, e
 // 空列表返回 []（不变量 I9）。
 func (d *DB) ListNamespaces(ctx context.Context) ([]*Namespace, error) {
 	rows, err := d.cachedQueryContext(ctx,
-		// v4 的 nodes 是集群级对象（不绑 ns），NodeCount 由「在线 × 申报 ∩ 授权」
+		// v4 的 nodes 是集群级对象（不绑 ns），NodeCount 由「在线 ∧ 未排空 × 申报 ∩ 授权」
 		// 在 Go 侧推导（见下面 nodeCountsByNamespace）：它是展示计数，不是所有权。
 		`SELECT n.id, n.slug, n.name, n.created_at, n.resource_version,
 		        (SELECT count(*) FROM capability_versions c WHERE c.namespace_id = n.id AND c.deleted_at IS NULL),
@@ -199,7 +199,7 @@ func (d *DB) ListNamespaces(ctx context.Context) ([]*Namespace, error) {
 
 // nodeCountsByNamespace 推导每个命名空间的在线节点数（Node.status 的 counts.nodes）。
 //
-// 一台节点算某个 ns 的「在线节点」当且仅当：status=online，且
+// 一台节点算某个 ns 的「在线节点」当且仅当：status=online 且未排空，
 // ns ∈ node_configs.namespaces（授权，缺省 [] = 不授权）∩ nodes.declared_namespaces（申报）。
 // 这与 EligibleNodes 的授权判定同一份实现（intersectNamespaces），不另写一套口径。
 func (d *DB) nodeCountsByNamespace(ctx context.Context, namespaces []*Namespace) (map[string]int, error) {
@@ -211,7 +211,7 @@ func (d *DB) nodeCountsByNamespace(ctx context.Context, namespaces []*Namespace)
 		`SELECT COALESCE(c.namespaces, '["*"]'), n.declared_namespaces
 		   FROM nodes n
 		   LEFT JOIN node_configs c ON c.node_id = n.id
-		  WHERE n.status = ?`, NodeStatusOnline)
+		  WHERE n.status = ? AND n.draining = 0`, NodeStatusOnline)
 	if err != nil {
 		return nil, fmt.Errorf("count namespace nodes: %w", err)
 	}

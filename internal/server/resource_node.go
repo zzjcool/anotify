@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 	"github.com/zzjcool/anotify/internal/ws"
@@ -41,11 +42,9 @@ import (
 //     DeleteNodeByName），本文件不自己算 resourceVersion、不自己开事务。
 //   - **令牌明文只出现在 tokens 动作的响应体里一次**：Node / config / 读端点全部用
 //     显式投影（从不 marshal store.Node），所以 token_hash 结构上就没有出口。
-//   - **status 只放可以从事实算出来的值**（nodes / node_configs / node_instances / 活连接），
-//     拿不到的字段省略，不编造。生命周期两个字段是**派生事实**，不是新落库的字段：
-//     `online` = 这一刻有没有已认证的 WS 会话（ws.Hub.Online），`draining` = 运维置的排空标记。
-//     控制台「节点」页正是拿这两个 boolean 决定显示在线 / 离线 / 排空中；不投影它们，
-//     页面就只能显示「未知」（真实故障：节点明明在线，控制台说看不到）。
+//   - **status 只放可以从事实算出来的值**（nodes / node_configs / node_instances / 活连接）：
+//     `online` 是派生事实（有没有已认证 WS 会话），`draining` 是落库的运维意图（#868）。
+//     控制台靠这两个 boolean 区分在线 / 离线 / 排空中，不投影就只能显示「未知」。
 
 // 本域的三个 kind 字面量（NodeToken 是动作文档，不是资源）。
 const (
@@ -166,19 +165,35 @@ type nodeInstanceRef struct {
 	Busy bool    `json:"busy"`
 }
 
+type nodeUpgradePhase struct {
+	Phase string `json:"phase"`
+	At    string `json:"at"`
+}
+
+type nodeUpgradeStatus struct {
+	Status      string             `json:"status"`
+	Phase       string             `json:"phase,omitempty"`
+	Phases      []nodeUpgradePhase `json:"phases"`
+	FromVersion string             `json:"fromVersion,omitempty"`
+	ToVersion   string             `json:"toVersion,omitempty"`
+	Error       string             `json:"error,omitempty"`
+	Message     string             `json:"message,omitempty"`
+	StartedAt   string             `json:"startedAt,omitempty"`
+	UpdatedAt   string             `json:"updatedAt,omitempty"`
+}
+
 // nodeStatus 是 Node.status（只从事实派生，不落库）。
 //
 // 只有 store 行里真实存在的字段；取不到的省略（omitempty）。localVars/nodeVars/
 // machineVars/effectiveNamespaces/instances 恒出现（空给 `{}` / `[]`）——它们是
 // 「配置长什么样」的答案，缺省与"没有"必须可区分。
 type nodeStatus struct {
-	// 生命周期（派生量，不落库）：
-	//   online   = 这一刻有没有一条**已认证**的 WebSocket 会话（不是 lastSeenAt 猜的）
-	//   draining = 运维动过 POST /v1/nodes/{name}/drain（跑完手上的任务后不再接新的）
-	// 两个都**总是输出**（不是 omitempty）：页面靠 boolean 区分「在线 / 离线」，
-	// 缺字段就只能显示「未知」。
-	Online   bool `json:"online"`
-	Draining bool `json:"draining"`
+	// online 是派生事实（有无已认证 WS 会话）；draining 是落库的运维意图（#868），两者总输出。
+	// drainedAt / drainedBy 只在排空中出现（人工置的操作人/时间）。
+	Online    bool   `json:"online"`
+	Draining  bool   `json:"draining"`
+	DrainedAt string `json:"drainedAt,omitempty"`
+	DrainedBy string `json:"drainedBy,omitempty"`
 
 	HostIP   string        `json:"hostIP,omitempty"`
 	Hostname string        `json:"hostname,omitempty"`
@@ -203,6 +218,9 @@ type nodeStatus struct {
 	AgentVersion        string            `json:"agentVersion,omitempty"`
 	Instances           []nodeInstanceRef `json:"instances"`
 	LastSeenAt          string            `json:"lastSeenAt,omitempty"`
+
+	Supervisor string             `json:"supervisor,omitempty"`
+	Upgrade    *nodeUpgradeStatus `json:"upgrade,omitempty"`
 
 	// 只有 GET /v1/nodes/{name}?namespace=X 才出现（§7.4：有效值必须带 ns 上下文，
 	// 不存在一份覆盖全部 ns 的扁平 effectiveVars）。
@@ -681,12 +699,23 @@ func (a *nodeAPI) putOneConfig(ctx context.Context, upd nodeConfigBatchUpdate) (
 
 // ---------- 动作端点 ----------
 
-// drain 处理 POST /v1/nodes/{name}/drain：置 draining（不再接新任务）。
+// nodeDrainActor 把 drain 的会话用户解析成排空审计里的用户名快照；解析不到为空，
+// 不回落 user id：契约声明的是用户名，一个 id 不是用户名（#868 review r1）。
+func (a *nodeAPI) nodeDrainActor(ctx context.Context) string {
+	uid := strings.TrimSpace(auth.UserIDFromContext(ctx))
+	if uid == "" {
+		return ""
+	}
+	if u, err := a.d.DB.GetUserByID(uid); err == nil && u != nil {
+		return strings.TrimSpace(u.Username)
+	}
+	return ""
+}
+
+// drain 处理 POST /v1/nodes/{name}/drain：置排空（不再接新任务，已在跑的继续到租约结束）。
 //
-// 排空是**渐进退役**：已在跑的任务继续到租约自然结束，不主动 Cancel
-// （取消是破坏性操作，语义不同）。store 没有独立的 Drain 入口，
-// 等价事实是 UpdateNodeStatus(nodeID, NodeStatusDraining)
-// （internal/store/node.go:437，同时刷新 last_seen_at 并 bump resource_version）。
+// store 只写 nodes.draining（SetNodeDraining），不动连接态，所以重连的 hello 不会把它冲掉（#868）；
+// 重复 drain 幂等（200，且不改 drainedAt / drainedBy）。
 func (a *nodeAPI) drain(w http.ResponseWriter, r *http.Request) {
 	if err := nodeRejectNonEmptyBody(r, "drain"); err != nil {
 		writeAPIError(w, err)
@@ -697,9 +726,15 @@ func (a *nodeAPI) drain(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	if err := a.d.DB.UpdateNodeStatus(r.Context(), n.ID, store.NodeStatusDraining); err != nil {
+	actorID := auth.UserIDFromContext(r.Context())
+	changed, err := a.d.DB.SetNodeDraining(r.Context(), n.ID, true, a.nodeDrainActor(r.Context()))
+	if err != nil {
 		writeAPIError(w, err)
 		return
+	}
+	if changed {
+		a.d.logger().Info("node drained",
+			"event", "api.nodes.drain", "node", n.Name, "node_id", n.ID, "actor", actorID)
 	}
 	if n, err = a.nodeByName(r.Context(), r.PathValue("name")); err != nil {
 		writeAPIError(w, err)
@@ -713,6 +748,9 @@ func (a *nodeAPI) drain(w http.ResponseWriter, r *http.Request) {
 	writeEnvelope(w, http.StatusOK, env)
 }
 
+// undrain 只清 draining、不动连接态（#868）：离线节点也能解除，重连的 hello 自己回 online。
+//
+// 没在排空中的节点回 409 node_not_draining（不静默 no-op）。
 func (a *nodeAPI) undrain(w http.ResponseWriter, r *http.Request) {
 	if err := nodeRejectNonEmptyBody(r, "undrain"); err != nil {
 		writeAPIError(w, err)
@@ -724,18 +762,18 @@ func (a *nodeAPI) undrain(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	if n.Status != store.NodeStatusDraining {
-		writeAPIError(w, errStatus(http.StatusConflict, "node_not_draining", "node is not draining"))
-		return
-	}
-	if a.d.Hub == nil || !a.d.Hub.Online(n.ID) {
-		writeAPIError(w, errStatus(http.StatusConflict, "node_offline", "node has no live connection"))
-		return
-	}
-	if err := a.d.DB.UpdateNodeStatus(r.Context(), n.ID, store.NodeStatusOnline); err != nil {
+	changed, err := a.d.DB.SetNodeDraining(r.Context(), n.ID, false, "")
+	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
+	if !changed {
+		writeAPIError(w, errStatus(http.StatusConflict, "node_not_draining", "node is not draining"))
+		return
+	}
+	a.d.logger().Info("node undrained",
+		"event", "api.nodes.undrain", "node", n.Name, "node_id", n.ID,
+		"actor", auth.UserIDFromContext(r.Context()))
 	if n, err = a.nodeByName(r.Context(), name); err != nil {
 		writeAPIError(w, err)
 		return
@@ -867,7 +905,7 @@ func (a *nodeAPI) readEnvelope(ctx context.Context, n *store.Node, nsID string) 
 
 	status := nodeStatus{
 		Online:              a.d.Hub != nil && a.d.Hub.Online(n.ID),
-		Draining:            n.Status == store.NodeStatusDraining,
+		Draining:            n.Draining,
 		HostIP:              n.Facts.HostIP,
 		Hostname:            n.Facts.Hostname,
 		OS:                  n.Facts.OS,
@@ -883,12 +921,22 @@ func (a *nodeAPI) readEnvelope(ctx context.Context, n *store.Node, nsID string) 
 		EffectiveNamespaces: nodeNonNilStrings(effective),
 		AgentVersion:        n.AgentVersion,
 		Instances:           nodeInstanceRefs(insts),
+		Supervisor:          n.Supervisor,
+		Upgrade:             nodeUpgradeDoc(n.AgentUpgrade),
 	}
 	if n.Facts.CPU > 0 {
 		status.Capacity = &nodeCapacity{CPU: strconv.Itoa(n.Facts.CPU)}
 	}
 	if n.LastSeenAt != nil {
 		status.LastSeenAt = nodeFormatUnix(*n.LastSeenAt)
+	}
+	// 契约只在排空中投影审计（api/resource.yaml · NodeStatus.drainedAt/drainedBy）：
+	// CreateNode / 手工 SQL 能造出「draining=false + 排空列非空」的行，按 n.Draining 收口。
+	if n.Draining {
+		status.DrainedBy = n.DrainedBy
+		if n.DrainedAt != nil {
+			status.DrainedAt = nodeFormatUnix(*n.DrainedAt)
+		}
 	}
 
 	env := nodeReadEnvelope{apiEnvelope: newEnvelope(kindNode, objectMeta{
@@ -921,6 +969,29 @@ func (a *nodeAPI) readEnvelope(ctx context.Context, n *store.Node, nsID string) 
 		env.Context = &nodeReadContext{Namespace: a.d.namespaceDisplay(ctx, nsID)}
 	}
 	return env, nil
+}
+
+func nodeUpgradeDoc(up store.AgentUpgrade) *nodeUpgradeStatus {
+	if up.Status == "" {
+		return nil
+	}
+	out := &nodeUpgradeStatus{
+		Status:      up.Status,
+		Phase:       up.Phase,
+		Phases:      []nodeUpgradePhase{},
+		FromVersion: up.FromVersion,
+		ToVersion:   up.TargetVersion,
+		Error:       up.Error,
+		Message:     up.Message,
+		UpdatedAt:   nodeFormatUnix(up.At),
+	}
+	if up.StartedAt > 0 {
+		out.StartedAt = nodeFormatUnix(up.StartedAt)
+	}
+	for _, phase := range up.Phases {
+		out.Phases = append(out.Phases, nodeUpgradePhase{Phase: phase.Phase, At: nodeFormatUnix(phase.At)})
+	}
+	return out
 }
 
 // nodeConfigWrap 把 store 的配置行投影成 wire wrapper（W5）。

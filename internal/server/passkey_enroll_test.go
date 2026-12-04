@@ -12,17 +12,19 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/internal/auth"
+	"github.com/zzjcool/anotify/internal/auth/authtest"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
 // enrollTestEnv 装配一个 Passkey 设备授权测试环境。
 type enrollTestEnv struct {
-	mux    http.Handler
-	mgr    *auth.PasskeyEnrollManager
-	db     *store.DB
-	svc    *auth.Service
-	userID string
-	cookie *http.Cookie
+	mux          http.Handler
+	mgr          *auth.PasskeyEnrollManager
+	db           *store.DB
+	svc          *auth.Service
+	userID       string
+	cookie       *http.Cookie
+	sessionStart int64
 }
 
 func newEnrollTestEnv(t *testing.T) *enrollTestEnv {
@@ -58,7 +60,7 @@ func newEnrollTestEnv(t *testing.T) *enrollTestEnv {
 	}
 	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
-	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{})}
+	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{}), svc: svc}
 	sessMW := svc.Sessions().Middleware
 
 	mux := http.NewServeMux()
@@ -92,7 +94,7 @@ func newEnrollTestEnv(t *testing.T) *enrollTestEnv {
 		enrollH.cancel(w, r, r.PathValue("id"))
 	}))))
 
-	return &enrollTestEnv{mux: mux, mgr: mgr, db: db, svc: svc, userID: uid, cookie: cookie}
+	return &enrollTestEnv{mux: mux, mgr: mgr, db: db, svc: svc, userID: uid, cookie: cookie, sessionStart: sess.CreatedAt}
 }
 
 func enrollDoReq(t *testing.T, env *enrollTestEnv, method, path string, body any, withCookie bool) *httptest.ResponseRecorder {
@@ -903,5 +905,50 @@ func TestPasskeyEnrollKnock_ShortCodePath(t *testing.T) {
 	}
 	if m := enrollDecodeBody(t, rr); m["secret"] == "" {
 		t.Error("短码敲门应返回 secret")
+	}
+}
+
+func TestEnrollApprove_RequiresStepUpTokenForPasskeyAccount(t *testing.T) {
+	env := newEnrollTestEnv(t)
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(env.userID, "existing-passkey", env.sessionStart-60)
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := env.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+
+	created := enrollCreateHelper(t, env)
+	base := "/v1/passkey-enroll/sessions/" + created.sessionID
+	if rr := enrollDoReq(t, env, "POST", base+"/request",
+		map[string]any{"deviceHint": "Chrome · macOS", "knockNonce": created.knockNonce}, false); rr.Code != 200 {
+		t.Fatalf("knock status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	if rr := enrollDoReq(t, env, "POST", base+"/approve", nil, true); rr.Code != 403 {
+		t.Fatalf("有 Passkey 但无复核材料批准应 403, got %d body=%s", rr.Code, rr.Body.String())
+	}
+
+	opts, err := env.svc.BeginStepUpAssertion(env.userID)
+	if err != nil {
+		t.Fatalf("BeginStepUpAssertion: %v", err)
+	}
+	body, err := authn.Assertion(opts)
+	if err != nil {
+		t.Fatalf("sign assertion: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/stepup/passkey", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	token, err := env.svc.FinishStepUpAssertion(env.userID, req, env.sessionStart)
+	if err != nil {
+		t.Fatalf("FinishStepUpAssertion: %v", err)
+	}
+	if rr := enrollDoReq(t, env, "POST", base+"/approve",
+		map[string]any{"stepUpToken": token}, true); rr.Code != 200 {
+		t.Fatalf("带 stepUpToken 批准应 200, got %d body=%s", rr.Code, rr.Body.String())
 	}
 }

@@ -353,7 +353,7 @@ async function main() {
 		// ① 值与来源逐键对照服务端 effectiveVars。
 		for (const name of ["SOURCE_ROOT", "NODE_ONLY", "NS_ONLY"]) {
 			H.eq(name + " 的值 = effectiveVars.value", byName[name]?.value, effective[name]?.value);
-			H.eq(name + " 的来源 = effectiveVars.source", byName[name]?.source, effective[name]?.source);
+			H.eq(name + " 的来源 = effectiveVars.source", byName[name]?.sourceAttr, effective[name]?.source);
 			H.eq(name + " 不是红标（有生效值）", byName[name]?.missing, false);
 		}
 		// ② 需求侧：SOURCE_ROOT 被两个能力要求（build / deploy）。
@@ -397,8 +397,8 @@ async function main() {
 		const byName = Object.fromEntries((rows || []).map((r) => [r.name, r]));
 		H.check("命名空间页表渲染了同一批行", rows && rows.length === 4, JSON.stringify(rows));
 		H.eq("命名空间页 SOURCE_ROOT 值与 effectiveVars 一致", byName.SOURCE_ROOT?.value, effective.SOURCE_ROOT?.value);
-		H.eq("命名空间页 SOURCE_ROOT 来源 = node", byName.SOURCE_ROOT?.source, "node");
-		H.eq("命名空间页 NS_ONLY 来源 = namespace", byName.NS_ONLY?.source, "namespace");
+		H.eq("命名空间页 SOURCE_ROOT 来源 = node", byName.SOURCE_ROOT?.sourceAttr, "node");
+		H.eq("命名空间页 NS_ONLY 来源 = namespace", byName.NS_ONLY?.sourceAttr, "namespace");
 		H.eq("命名空间页 JAVA_HOME 红标", byName.JAVA_HOME?.missing, true);
 		const capsText = byName.SOURCE_ROOT?.used || "";
 		H.check("命名空间页需求列同样点名 build@1 / deploy@1", capsText.includes("build@1") && capsText.includes("deploy@1"), capsText);
@@ -527,6 +527,20 @@ async function main() {
 		await page.locator('#namespace-effective-vars tr[data-key="NS_ONLY"] [data-act="vars-edit"]').waitFor({ timeout: 10000 });
 		await net.idle(); // 切节点触发的 loadEffective 还没停：不等它，下面开编辑器会被它的重建收掉
 		await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done()))); // idle 看不见链上的下一跳，补一帧让同步重绘落地
+
+		const nodeDoc = await H.req(server.base, V.P.node(NODE) + "?namespace=" + NS, { session: s.session });
+		V.expectStatus("读节点状态", nodeDoc, 200);
+		H.eq("前置：这台节点从没上报过 appliedRevision", nodeDoc.json.status.appliedRevision, "0");
+		H.eq(
+			"未应用的节点单独显示「尚未生效」，不是「生效中…」",
+			(await page.locator("#namespace-node-status").innerText()).includes(await page.evaluate(() => window.Anotify.t("namespace.v4.node_status_pending"))),
+			true,
+		);
+		H.eq(
+			"revisions title 写「尚未生效」，不出现「已生效 0」",
+			await page.locator("#namespace-node-status").getAttribute("title"),
+			(await page.evaluate(() => window.Anotify.t("namespace.v4.revisions_pending"))).replace("{config}", String(nodeDoc.json.status.configRevision)),
+		);
 
 		// —— 改命名空间默认值：NS_ONLY: ns-value → ns-value-v2
 		await openVarsEditor(page, "#namespace-effective-vars", '#namespace-effective-vars tr[data-key="NS_ONLY"] [data-act="vars-edit"]');
@@ -848,6 +862,130 @@ async function main() {
 			[await page.evaluate(() => window.__varsUnloadSentinel), await textarea.inputValue()], ["alive", DRAFT]);
 
 		H.check("命名空间页无 JS pageerror（#639 阶段）", errs.length === 0, errs[0]?.slice(0, 160));
+		await page.close();
+		await ctx.close();
+	}
+
+	console.log("--- #631：命名空间列表的创建与删除 ---");
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		await injectSession(ctx, s.session, server.base);
+		const page = await ctx.newPage();
+		const errs = [];
+		page.on("pageerror", (e) => errs.push(String(e)));
+		const uiText = (key) => page.evaluate((k) => window.Anotify.t(k), key);
+		const rowOf = (name) => page.locator("#ns-list .nsl-row").filter({ has: page.locator(`[data-ns="${name}"]`) });
+		const openDelete = async (name) => {
+			await rowOf(name).locator(".act-more").click();
+			await rowOf(name).locator('[data-act="ns-delete"]').click();
+		};
+		const openList = async () => {
+			await page.goto(server.base + "/namespaces.html", { waitUntil: "load", timeout: 15000 });
+			await H.waitForAppReady(page, "workspace");
+			await page.locator('#ns-list [data-ns="default"]').waitFor({ timeout: 10000 });
+		};
+		await openList();
+		const nsBefore = (await H.req(server.base, V.P.namespaces(), { session: s.session })).json.items.length;
+
+		console.log("--- ① 创建弹层：slug 即时校验 + 重名 409 就地报错 ---");
+		await page.locator("#ns-create").click();
+		await page.locator("#ns-create-name").waitFor();
+		await page.locator("#ns-create-name").fill("Bad_Name");
+		H.eq("① 非法 slug → 「创建」禁用", await page.locator("#ns-create-ok").isDisabled(), true);
+		H.eq("① 非法 slug → 字段错误可见", await page.locator("#ns-create-name-error").isVisible(), true);
+		await page.locator("#ns-create-name").fill("default");
+		H.eq("① 合法 slug → 「创建」可用", await page.locator("#ns-create-ok").isDisabled(), false);
+		await page.locator("#ns-create-ok").click();
+		await page.locator("#ns-create-error").waitFor({ state: "visible", timeout: 5000 });
+		H.eq(
+			"① 重名 → 弹层里就地给出「已经有叫 default 的命名空间了」",
+			(await page.locator("#ns-create-error").innerText()).trim(),
+			(await uiText("scope.new_ns_taken")).replace("{name}", "default"),
+		);
+		await page.keyboard.press("Escape");
+		await page.waitForFunction(() => !document.getElementById("ns-create-name"), null, { timeout: 5000 });
+		const nsAfterCancel = await H.req(server.base, V.P.namespaces(), { session: s.session });
+		H.eq("① Esc 关掉弹层且没有创建任何命名空间", nsAfterCancel.json.items.length, nsBefore);
+
+		console.log("--- ② 合法 slug：弹层创建 → 详情页 ---");
+		await page.locator("#ns-create").click();
+		await page.locator("#ns-create-name").fill("e2e-created");
+		await page.locator("#ns-create-ok").click();
+		await page.waitForURL(/namespace\.html\?name=e2e-created/, { timeout: 10000 });
+		V.expectStatus("② 弹层创建真的落库", await H.req(server.base, V.P.namespace("e2e-created"), { session: s.session }), 200);
+		H.eq(
+			"② 创建成功的提示落在落地页（不在卸载前的那一帧空转）",
+			(await page.locator("#anotify-toast-host").innerText()).includes((await uiText("scope.new_ns_created")).replace("{name}", "e2e-created")),
+			true,
+		);
+
+		console.log("--- ③ 非空删除：409 → 阻塞清单 → 「输入名字才能级联」 ---");
+		V.expectStatus("③ 造数：给 e2e-created 建一个能力", await V.createCapability(server.base, s.session, "e2e-created", V.capabilityBody({ name: "blocker" })), 201);
+		await openList();
+		await openDelete("e2e-created");
+		await page.locator("#anotify-dialog [data-dialog-ok]").click();
+		await page.locator("#ns-delete-blockers li").first().waitFor({ timeout: 10000 });
+		H.eq(
+			"③ 阻塞清单逐条列出 409 causes（能力 1）",
+			await page.locator("#ns-delete-blockers li").allInnerTexts(),
+			[(await uiText("namespaces.v4.col_capabilities")) + " 1"],
+		);
+		H.eq("③ 有可清理页 → 「去清理」可见", await page.locator("#ns-delete-cleanup").isVisible(), true);
+		H.eq("③ 开关未点前不显示级联按钮", await page.locator("#ns-delete-force").isHidden(), true);
+		await page.locator("#ns-delete-force-toggle").click();
+		H.eq("③ 输入名字前级联按钮禁用", await page.locator("#ns-delete-force").isDisabled(), true);
+		await page.locator("#ns-delete-expect").fill("e2e-create");
+		H.eq("③ 名字差一个字仍禁用", await page.locator("#ns-delete-force").isDisabled(), true);
+		await page.locator("#ns-delete-expect").fill("e2e-created");
+		H.eq("③ 名字精确匹配才可用", await page.locator("#ns-delete-force").isDisabled(), false);
+		await page.locator("#ns-delete-force").click();
+		await page.waitForFunction(() => document.getElementById("ns-delete").classList.contains("hidden"), null, { timeout: 10000 });
+		V.expectStatus("③ 级联后命名空间 404", await H.req(server.base, V.P.namespace("e2e-created"), { session: s.session }), 404);
+		H.eq("③ 列表里不再有它", await page.locator('#ns-list [data-ns="e2e-created"]').count(), 0);
+
+		console.log("--- ④ 删除当前范围（另一标签页刚改过 localStorage）→ 范围自愈落盘 ---");
+		V.expectStatus("④ 造数：建空的 e2e-heal", await V.createNamespace(server.base, s.session, "e2e-heal"), 201);
+		await openList();
+		await rowOf("e2e-heal").locator(".act-more").waitFor({ timeout: 10000 });
+		await page.evaluate(() => localStorage.setItem("anotify.scope", JSON.stringify({ namespace: "e2e-heal" })));
+		H.eq("④ 前置：另一标签页把盘上范围改到 e2e-heal（本页内存仍是 default）", await page.evaluate(() => window.Anotify.readScope().namespace), "e2e-heal");
+		await openDelete("e2e-heal");
+		await page.locator("#anotify-dialog [data-dialog-ok]").click();
+		await page.waitForFunction(() => JSON.parse(localStorage.getItem("anotify.scope") || "{}").namespace === "default", null, { timeout: 10000 });
+		H.eq("④ 删掉当前范围 → localStorage 自愈到 default", await page.evaluate(() => window.Anotify.readScope().namespace), "default");
+		H.check(
+			"④ 自愈提示说清切换到了哪个命名空间",
+			(await page.locator("#anotify-toast-host").innerText()).includes("default"),
+			await page.locator("#anotify-toast-host").innerText(),
+		);
+		V.expectStatus("④ 空的命名空间一次确认即可删", await H.req(server.base, V.P.namespace("e2e-heal"), { session: s.session }), 404);
+
+		console.log("--- ⑤ CAS 过期：另一处改过 rv 后删除 → stale 提示、命名空间仍在 ---");
+		V.expectStatus("⑤ 造数：建空的 e2e-stale", await V.createNamespace(server.base, s.session, "e2e-stale"), 201);
+		await openList();
+		const staleCfg = await H.req(server.base, V.P.namespaceConfig("e2e-stale"), { session: s.session });
+		V.expectStatus("⑤ 读配置的 CAS 令牌", staleCfg, 200);
+		V.expectStatus("⑤ 另一处先写一次（抬 rv，列表页手里的令牌随即过期）", await H.req(server.base, V.P.namespaceConfig("e2e-stale"), {
+			session: s.session,
+			method: "PUT",
+			body: { metadata: { resourceVersion: staleCfg.json.metadata.resourceVersion }, vars: { E2E_STALE_BUMP: "1" } },
+		}), 200);
+		await openDelete("e2e-stale");
+		await page.locator("#anotify-dialog [data-dialog-ok]").click();
+		await page.locator("#anotify-toast-host [data-error-bar]").waitFor({ timeout: 10000 });
+		H.eq(
+			"⑤ 删除失败 → stale 文案（不是静默失败，也不走「被阻塞」弹层）",
+			(await page.locator("#anotify-toast-host [data-error-bar] span.flex-1").innerText()).trim(),
+			await uiText("namespaces.v4.stale"),
+		);
+		H.eq("⑤ 列表里它还在（删除没发生）", await page.locator('#ns-list [data-ns="e2e-stale"]').count(), 1);
+		H.check("⑤ stale 失败没有 pageerror", errs.length === 0, errs[0]?.slice(0, 160));
+		V.expectStatus("⑤ 命名空间没被删掉", await H.req(server.base, V.P.namespace("e2e-stale"), { session: s.session }), 200);
+		const staleNow = await H.req(server.base, V.P.namespace("e2e-stale"), { session: s.session });
+		V.expectStatus("⑤ 清理：用刷新后的令牌删掉 e2e-stale", await H.req(server.base, V.P.namespace("e2e-stale") + "?resourceVersion=" + encodeURIComponent(staleNow.json.metadata.resourceVersion), { session: s.session, method: "DELETE" }), 204);
+
+		H.check("命名空间列表页无 JS pageerror（#631 阶段）", errs.length === 0, errs[0]?.slice(0, 160));
 		await page.close();
 		await ctx.close();
 	}

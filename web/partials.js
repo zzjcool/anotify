@@ -915,7 +915,6 @@
 
 		const nsOf = () => list.find((n) => n.name === nsId) || list[0] || null;
 
-		/* ---- 触发器：# + 命名空间 + 箭头（没有第二个维度了） ---- */
 		/* 全部模式下 lead 是 `*`（与 URL 的 `?namespace=*` 同形）：写 `#` 会读成
 		 * 「真的有一个叫『全部命名空间』的命名空间」。 */
 		const hashEl = el("span", { class: "scope-hash", text: "#" });
@@ -940,8 +939,7 @@
 			"aria-orientation": "vertical",
 		});
 
-		// 一条可选项。lead 固定是 #：侧栏只有命名空间这一个维度，
-		// 不再有组织头像那种第二种 lead。
+		// 一条可选项。lead 固定是 #：侧栏只有命名空间这一个维度，不再有组织头像那种第二种 lead。
 		const item = (ns) => {
 			const checked = ns.name === nsId;
 			const b = el(
@@ -1179,45 +1177,189 @@
 		return { syncScope };
 	}
 
-	async function createNamespace() { // 返回新建的 name（取消/失败返回空串，提示已弹）；调用方决定建完去哪（切换器 or 详情页）
-		const slug = String(
-			window.prompt(
-				t("scope.new_ns_prompt", "新命名空间 slug（小写字母 / 数字 / 连字符）"),
-				"",
-			) || "",
-		).trim();
-		if (!slug) return "";
-		try {
-			const r = await fetch("/v1/namespaces", {
-				method: "POST",
-				credentials: "include",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					apiVersion: "anotify/v1",
-					kind: "Namespace",
-					metadata: { name: slug, displayName: slug },
-					spec: {},
-				}),
+	async function createNamespace() { // 返回新建的 name（取消/失败返回空串，提示已留在弹层里）；调用方决定建完去哪（切换器 or 详情页）
+		const slugRe = /^[a-z0-9][a-z0-9-]{0,30}$/;
+		return new Promise((resolve) => {
+			const backdrop = el("div", {
+				class: "modal-backdrop hidden",
+				role: "dialog",
+				"aria-modal": "true",
+				"aria-labelledby": "ns-create-title",
 			});
-			const j = await r.json().catch(() => null);
-			if (!r.ok) {
-				window.alert( // 失败原因在 Status.message（不再是 {error}）
-					(j && (j.message || j.error)) || t("scope.new_ns_failed", "创建失败"),
-				);
-				return "";
+			const closeBtn = el("button", {
+				type: "button",
+				class: "btn btn-ghost btn-icon",
+				"aria-label": t("common.action.close", "关闭"),
+				text: "×",
+			});
+			const head = el(
+				"div",
+				{ class: "modal-head" },
+				el(
+					"div",
+					{ class: "modal-head-main" },
+					el(
+						"div",
+						{ class: "modal-title-wrap" },
+						el("h2", {
+							id: "ns-create-title",
+							class: "modal-title",
+							text: t("scope.new_ns", "新建命名空间"),
+						}),
+					),
+				),
+				closeBtn,
+			);
+			const nameInput = el("input", {
+				id: "ns-create-name",
+				class: "input",
+				type: "text",
+				autocomplete: "off",
+				spellcheck: "false",
+				maxlength: "31",
+				placeholder: "payments",
+			});
+			const nameError = el("p", { id: "ns-create-name-error", class: "field-error", hidden: "" });
+			const displayInput = el("input", {
+				id: "ns-create-display",
+				class: "input",
+				type: "text",
+				autocomplete: "off",
+			});
+			const failText = el("p", { id: "ns-create-error", class: "field-error", hidden: "" });
+			const body = el(
+				"div",
+				{ class: "modal-body" },
+				el(
+					"div",
+					{ class: "field" },
+					el("label", {
+						class: "field-label",
+						for: "ns-create-name",
+						text: t("scope.new_ns_name", "名字"),
+					}),
+					nameInput,
+					el("p", {
+						class: "field-hint",
+						text: t(
+							"scope.new_ns_name_hint",
+							"只能用小写字母、数字和 -，以字母或数字开头，最长 31 位。例如 payments",
+						),
+					}),
+					nameError,
+				),
+				el(
+					"div",
+					{ class: "field" },
+					el("label", {
+						class: "field-label",
+						for: "ns-create-display",
+						text: t("scope.new_ns_display", "显示名（可选）"),
+					}),
+					displayInput,
+					el("p", {
+						class: "field-hint",
+						text: t("scope.new_ns_display_hint", "留空时与名字相同。"),
+					}),
+				),
+				failText,
+			);
+			const cancel = el("button", {
+				type: "button",
+				id: "ns-create-cancel",
+				class: "btn btn-ghost",
+				text: t("common.dialog.cancel", "取消"),
+			});
+			const ok = el("button", {
+				type: "button",
+				id: "ns-create-ok",
+				class: "btn btn-primary",
+				disabled: "",
+				text: t("scope.new_ns_create", "创建"),
+			});
+			const foot = el("div", { class: "modal-foot" }, cancel, ok);
+			backdrop.append(el("div", { class: "modal-panel" }, head, body, foot));
+			document.body.append(backdrop);
+
+			let settled = false;
+			const finish = (value) => {
+				if (settled) return;
+				settled = true;
+				closeModal(backdrop);
+				backdrop.remove();
+				resolve(value);
+			};
+			const valid = () => slugRe.test(nameInput.value.trim());
+			const paint = () => {
+				const slug = nameInput.value.trim();
+				const bad = slug !== "" && !valid();
+				nameInput.classList.toggle("is-invalid", bad);
+				nameError.hidden = !bad;
+				if (bad) nameError.textContent = t("scope.new_ns_name_hint", "只能用小写字母、数字和 -，以字母或数字开头，最长 31 位。例如 payments");
+				if (displayInput.value === "") displayInput.placeholder = slug;
+				ok.disabled = !valid();
+			};
+			const submit = async () => {
+				paint();
+				if (!valid()) {
+					nameInput.focus();
+					return;
+				}
+				const slug = nameInput.value.trim();
+				const displayName = displayInput.value.trim() || slug;
+				ok.disabled = true;
+				failText.hidden = true;
+				try {
+					const created = await api("/v1/namespaces", {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({
+							apiVersion: "anotify/v1",
+							kind: "Namespace",
+							metadata: { name: slug, displayName },
+							spec: {},
+						}),
+					});
+					const name =
+						created && created.metadata && created.metadata.name
+							? String(created.metadata.name)
+							: slug;
+					markNamespaceCreated(name);
+					finish(name);
+				} catch (e) {
+					failText.hidden = false;
+					failText.textContent =
+						e && e.status === 409 && e.reason === "AlreadyExists"
+							? t("scope.new_ns_taken", "已经有叫 {name} 的命名空间了").replace("{name}", slug)
+							: t("scope.new_ns_failed", "创建失败") +
+								(e && e.detail ? "：" + e.detail : "");
+					paint();
+					nameInput.focus();
+				}
+			};
+			nameInput.addEventListener("input", paint);
+			for (const field of [nameInput, displayInput]) {
+				field.addEventListener("keydown", (event) => {
+					if (event.key === "Enter") {
+						event.preventDefault();
+						submit();
+					}
+				});
 			}
-			const created = j && j.metadata && j.metadata.name;
-			if (!created) { // 2xx 但回包里没有 metadata.name：不算建好，报错不 reload（否则用户看到空刷新以为成功）
-				window.alert(
-					(j && (j.message || j.error)) || t("scope.new_ns_failed", "创建失败"),
-				);
-				return "";
-			}
-			return String(created);
-		} catch (e) {
-			window.alert(t("scope.new_ns_failed", "创建失败"));
-			return "";
-		}
+			ok.addEventListener("click", submit);
+			cancel.addEventListener("click", () => finish(""));
+			closeBtn.addEventListener("click", () => finish(""));
+			backdrop.addEventListener("click", (event) => {
+				if (event.target === backdrop) finish("");
+			});
+			backdrop.addEventListener("modal:dismiss", (event) => {
+				event.preventDefault();
+				finish("");
+			});
+			paint();
+			openModal(backdrop);
+			nameInput.focus();
+		});
 	}
 
 	/* 集群级页面（节点 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
@@ -1323,6 +1465,15 @@
 		if (!pageMain) {
 			console.error('[partials] 需要 <div id="page-main"> 包裹主内容');
 			return;
+		}
+		const justCreated = takeNamespaceCreated();
+		if (justCreated) {
+			toast(
+				t("scope.new_ns_created", "已创建命名空间 {name}").replace(
+					"{name}",
+					justCreated,
+				),
+			);
 		}
 
 		/* ----- 折叠态（桌面：图标轨 ↔ 展开） -----
@@ -1600,7 +1751,6 @@
 			onclick: () => closeSidebar(),
 		});
 
-		/* ----- 顶栏 ----- */
 		const menuBtn = el(
 			"button",
 			{
@@ -1906,7 +2056,6 @@
 			),
 		);
 
-		/* ----- 重组 DOM ----- */
 		const footer = el("footer", {
 			class: "app-footer",
 			text: t(
@@ -2200,6 +2349,23 @@
 			return note && typeof note.to === "string" && note.to ? note : null;
 		} catch (e) {
 			return null;
+		}
+	}
+
+	const NS_CREATED_KEY = "anotify.ns.created";
+	function markNamespaceCreated(name) {
+		try {
+			sessionStorage.setItem(NS_CREATED_KEY, String(name));
+		} catch (e) { /* 隐私模式：少一条提示，不影响已经建出来的命名空间 */ }
+	}
+	function takeNamespaceCreated() {
+		try {
+			const name = sessionStorage.getItem(NS_CREATED_KEY);
+			if (!name) return "";
+			sessionStorage.removeItem(NS_CREATED_KEY);
+			return name;
+		} catch (e) {
+			return "";
 		}
 	}
 
@@ -2698,7 +2864,6 @@
 		}
 	}
 
-	// logout 调后端吊销会话并跳回登录页。
 	async function logout() {
 		try {
 			await fetch("/v1/auth/logout", {
@@ -2709,6 +2874,35 @@
 			/* 忽略网络错误，仍跳登录页 */
 		}
 		location.href = "login.html";
+	}
+
+	/* #715：服务端没有「恢复码已确认」这个字段，确认位只落本机；值 = 确认时的用户名，
+	   读不到或换了用户都按未确认处理（宁可多提醒一次，也不把没保存的人当成已保存）。 */
+	const RECOVERY_ACK_KEY = "anotify.recovery-ack";
+	function recoveryAcked(username) {
+		const want = String(username || "").trim().toLowerCase();
+		if (!want) return false;
+		try {
+			const got = String(localStorage.getItem(RECOVERY_ACK_KEY) || "");
+			return got.trim().toLowerCase() === want;
+		} catch {
+			return false;
+		}
+	}
+	function ackRecoveryCodes(username) {
+		const name = String(username || "").trim().toLowerCase();
+		if (!name) return false;
+		try {
+			localStorage.setItem(RECOVERY_ACK_KEY, name);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	function forgetRecoveryAck() {
+		try {
+			localStorage.removeItem(RECOVERY_ACK_KEY);
+		} catch {}
 	}
 
 	/* ---------- 小工具 ---------- */
@@ -4786,6 +4980,153 @@
 		});
 	}
 
+	let INPUT_DIALOG = null;
+	let INPUT_SETTLE = null;
+
+	function inputDialog() {
+		if (INPUT_DIALOG) return INPUT_DIALOG;
+		const backdrop = el("div", {
+			id: "anotify-input-dialog",
+			class: "modal-backdrop hidden",
+			role: "dialog",
+			"aria-modal": "true",
+			"aria-labelledby": "anotify-input-title",
+		});
+		const title = el("h3", {
+			id: "anotify-input-title",
+			class: "card-title",
+			text: "",
+		});
+		const headClose = el("button", {
+			type: "button",
+			class: "btn btn-ghost btn-icon",
+			"aria-label": t("common.action.close", "关闭"),
+			"data-dialog-close": "",
+			text: "×",
+		});
+		const head = el("div", { class: "modal-head" }, title, headClose);
+		const bodyText = el("p", { class: "card-sub", text: "" });
+		const label = el("label", {
+			class: "field-label",
+			for: "anotify-input-field",
+			text: "",
+		});
+		const input = el("input", {
+			id: "anotify-input-field",
+			class: "input",
+			type: "text",
+			autocomplete: "off",
+		});
+		/* 多行模式（#598 review）：单行 <input> 会丢 CR/LF，多枚恢复码会黏成一串。 */
+		const textarea = el("textarea", {
+			class: "input hidden",
+			autocomplete: "off",
+			rows: "8",
+			spellcheck: "false",
+		});
+		textarea.style.height = "180px";
+		textarea.style.resize = "vertical";
+		textarea.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, monospace";
+		const field = el("div", { class: "field" }, label, input, textarea);
+		const body = el("div", { class: "modal-body" }, bodyText, field);
+		const cancel = el("button", {
+			type: "button",
+			class: "btn btn-ghost",
+			"data-dialog-cancel": "",
+			text: t("common.dialog.cancel", "取消"),
+		});
+		const ok = el("button", {
+			type: "button",
+			class: "btn btn-primary",
+			"data-dialog-ok": "",
+			text: t("common.dialog.confirm", "确认"),
+		});
+		const foot = el("div", { class: "modal-foot" }, cancel, ok);
+		const panel = el("div", { class: "modal-panel" }, head, body, foot);
+		backdrop.append(panel);
+		document.body.append(backdrop);
+
+		const activeField = () => (INPUT_MULTILINE ? textarea : input);
+		const settle = (value) => {
+			if (!INPUT_SETTLE) return;
+			const resolve = INPUT_SETTLE;
+			INPUT_SETTLE = null;
+			input.value = "";
+			textarea.value = "";
+			closeModal(backdrop);
+			resolve(value);
+		};
+		const submit = () => settle(activeField().value);
+		cancel.addEventListener("click", () => settle(null));
+		headClose.addEventListener("click", () => settle(null));
+		ok.addEventListener("click", submit);
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				submit();
+			}
+		});
+		backdrop.addEventListener("click", (event) => {
+			if (event.target === backdrop) settle(null);
+		});
+		backdrop.addEventListener("modal:dismiss", (event) => {
+			event.preventDefault();
+			settle(null);
+		});
+
+		INPUT_DIALOG = {
+			backdrop,
+			title,
+			bodyText,
+			label,
+			field,
+			input,
+			textarea,
+			cancel,
+			ok,
+		};
+		return INPUT_DIALOG;
+	}
+
+	let INPUT_MULTILINE = false;
+	function promptInput(opts) {
+		const o = opts && typeof opts === "object" ? opts : {};
+		const dlg = inputDialog();
+		return new Promise((resolve) => {
+			if (INPUT_SETTLE) {
+				const prev = INPUT_SETTLE;
+				INPUT_SETTLE = null;
+				prev(null);
+			}
+			INPUT_SETTLE = resolve;
+			dlg.title.textContent = o.title || t("common.dialog.input_title", "输入");
+			dlg.bodyText.textContent = o.body || "";
+			dlg.bodyText.classList.toggle("hidden", !o.body);
+			dlg.label.textContent = o.label || "";
+			dlg.label.classList.toggle("hidden", !o.label);
+			INPUT_MULTILINE = !!o.multiline;
+			const active = INPUT_MULTILINE ? dlg.textarea : dlg.input;
+			const idle = INPUT_MULTILINE ? dlg.input : dlg.textarea;
+			dlg.input.classList.toggle("hidden", INPUT_MULTILINE);
+			dlg.textarea.classList.toggle("hidden", !INPUT_MULTILINE);
+			dlg.input.id = INPUT_MULTILINE ? "" : "anotify-input-field";
+			dlg.textarea.id = INPUT_MULTILINE ? "anotify-input-field" : "";
+			dlg.label.setAttribute("for", "anotify-input-field");
+			active.value = typeof o.value === "string" ? o.value : "";
+			idle.value = "";
+			dlg.input.type = o.type === "password" ? "password" : "text";
+			active.placeholder = o.placeholder || "";
+			dlg.ok.textContent = o.confirmLabel || t("common.dialog.confirm", "确认");
+			dlg.cancel.textContent = o.cancelLabel || t("common.dialog.cancel", "取消");
+			openModal(dlg.backdrop);
+			try {
+				active.focus({ preventScroll: true });
+				active.select();
+			} catch (e) {
+			}
+		});
+	}
+
 	function formSnapshot(root) {
 		const out = [];
 		if (!root || typeof root.querySelectorAll !== "function") return "";
@@ -5648,6 +5989,7 @@
 			nodeName: st.nodeName == null ? null : st.nodeName,
 			instanceId: st.instanceId == null ? null : st.instanceId,
 			attempt: st.attempt == null ? null : st.attempt,
+			attemptIndex: st.attemptIndex == null ? 1 : st.attemptIndex,
 			maxAttempts: st.maxAttempts == null ? null : st.maxAttempts,
 			idempotent: st.idempotent === true,
 			leaseExpiresAt: st.leaseExpiresAt == null ? null : st.leaseExpiresAt,
@@ -5693,7 +6035,7 @@
 	/**
 	 * Node 模型（cluster-scoped）。
 	 * 三层配置：machineVars / nodeVars / namespaceVars；双 revision：configRevision ≠ appliedRevision。
-	 * `connectState` 是页面上唯一的「连接状态」（#614）：「连过」= 此刻有会话（status.online）或节点自报过硬事实；lastSeenAt 会被 drain 刷新，不能当判据。
+	 * `connectState` 是页面上唯一的「连接状态」（#614）：「连过」= 此刻有会话（status.online）或节点自报过硬事实；lastSeenAt 只说明见过，不能当判据。
 	 */
 	function modelNode(res) {
 		const meta = metaOf(res), spec = specOf(res), st = statusOf(res);
@@ -5735,6 +6077,8 @@
 			configRevision, appliedRevision, appliedHash,
 			agentVersion,
 			lastSeenAt, pending,
+			drainedAt: st.draining === true && st.drainedAt ? String(st.drainedAt) : null,
+			drainedBy: st.draining === true && st.drainedBy ? String(st.drainedBy) : "",
 			connectState: !everConnected
 				? "never"
 				: st.online === true
@@ -5742,6 +6086,20 @@
 					: st.online === false ? "offline" : "unknown",
 			// 排空是独立事实（api/resource.yaml · NodeStatus.draining）：离线也能被置排空。
 			draining: st.draining === true,
+			supervisor: st.supervisor == null ? null : String(st.supervisor),
+			upgrade: isObj(st.upgrade) ? {
+				status: String(st.upgrade.status || ""),
+				phase: st.upgrade.phase == null ? null : String(st.upgrade.phase),
+				phases: (Array.isArray(st.upgrade.phases) ? st.upgrade.phases : [])
+					.filter((p) => isObj(p))
+					.map((p) => ({ phase: String(p.phase || ""), at: p.at == null ? null : String(p.at) })),
+				fromVersion: st.upgrade.fromVersion == null ? null : String(st.upgrade.fromVersion),
+				toVersion: st.upgrade.toVersion == null ? null : String(st.upgrade.toVersion),
+				error: st.upgrade.error == null ? null : String(st.upgrade.error),
+				message: st.upgrade.message == null ? null : String(st.upgrade.message),
+				startedAt: st.upgrade.startedAt == null ? null : String(st.upgrade.startedAt),
+				updatedAt: st.upgrade.updatedAt == null ? null : String(st.upgrade.updatedAt),
+			} : null,
 			overrideStale: typeof st.overrideStale === "boolean" ? st.overrideStale : null,
 			instances, effectiveNamespaces: arr(st.effectiveNamespaces), context,
 			namespaceVars: context ? obj(st.namespaceVars) : null,
@@ -6134,6 +6492,7 @@
 		errorFacts,
 		errorMessage,
 		confirmDanger,
+		promptInput,
 		guardDirty,
 		guardUnload,
 		undoBar,
@@ -6181,6 +6540,10 @@
 		fmt,
 		loadMe,
 		logout,
+		RECOVERY_ACK_KEY,
+		recoveryAcked,
+		ackRecoveryCodes,
+		forgetRecoveryAck,
 		mountLoginLangSwitcher,
 		mountLangHint,
 		/* v4 canonical scope / API / 模型层（页面与 scripts/v4-frontend.test.mjs 统一用） */
@@ -6191,6 +6554,7 @@
 		switchScope,
 		setScope,
 		ensureScope,
+		createNamespace,
 		ready,
 		expectGraphics,
 		graphLib,
@@ -6295,7 +6659,8 @@
 		   language (e.g. prefs ["zh-CN","en"] on a zh-CN page must NOT
 		   produce an English hint). */
 		let target = null;
-		for (const pref of prefs) {			let resolved = null;
+		for (const pref of prefs) {
+			let resolved = null;
 			/* exact match */
 			for (const lower of Object.keys(lowerToCanon)) {
 				if (lower === pref) {

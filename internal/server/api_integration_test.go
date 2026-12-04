@@ -443,7 +443,6 @@ func TestAPIIntegrationCASRejectsABA(t *testing.T) {
 	if delNoTok.Code != http.StatusBadRequest {
 		t.Fatalf("delete without ?resourceVersion = %d, want 400; body=%s", delNoTok.Code, delNoTok.Body.String())
 	}
-	// 旧令牌 → 409。
 	delStale := e.do(t, http.MethodDelete, base+"/it-cas?resourceVersion="+oldRV, nil)
 	if delStale.Code != http.StatusConflict {
 		t.Fatalf("delete with stale token = %d, want 409; body=%s", delStale.Code, delStale.Body.String())

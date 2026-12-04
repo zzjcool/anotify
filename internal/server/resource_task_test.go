@@ -53,6 +53,10 @@ type taskResEnv struct {
 	// deps 是装配指针：logs 用例要把 taskAPI 的 Hub 换成「背后有真 WebSocket 会话」
 	// 的那一个（handler 在请求期读 a.d.Hub，注册后再改也生效）。
 	deps *serverDeps
+	// api 是挂到 mux 上的那个 taskAPI：并发上限等进程级状态在它身上，用例要能预占。
+	api *taskAPI
+	// savedTails 是后台写者落库后的信号（断言等它，不轮询）。
+	savedTails chan store.TaskLogTail
 }
 
 // newTaskResEnv 建库 / 用户 / 两个命名空间 + 一条能力行 + 挂好路由。
@@ -92,11 +96,62 @@ func newTaskResEnv(t *testing.T) *taskResEnv {
 			})
 		},
 	}
+	// 尾段快照由后台写者落库（#810 review）：断言要用 env.waitLogTail 等信号。
+	env.savedTails = make(chan store.TaskLogTail, 16)
+	deps.LogTails = startTestLogTails(t, db, env.savedTails)
+	api := newTaskAPI(deps)
 	mux := http.NewServeMux()
-	newTaskAPI(deps).register(mux)
+	api.register(mux)
 	env.mux = mux
 	env.deps = deps
+	env.api = api
 	return env
+}
+
+// startTestLogTails 起一条生产同形的尾段写者；published 用于让断言等落库信号。
+func startTestLogTails(t *testing.T, db *store.DB, saved chan<- store.TaskLogTail) *logTailWriter {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	writer := newLogTailWriter(db, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	writer.published = func(tail store.TaskLogTail) {
+		select {
+		case saved <- tail:
+		default:
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		writer.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return writer
+}
+
+// waitLogTail 等后台写者真的把 (task, attempt) 的快照落库，再按库里的结果断言。
+func (e *taskResEnv) waitLogTail(taskID string, attempt int) *store.TaskLogTail {
+	e.t.Helper()
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case tail := <-e.savedTails:
+			if tail.TaskID != taskID || tail.Attempt != attempt {
+				continue
+			}
+			stored, err := e.db.GetTaskLogTail(context.Background(), taskID, attempt)
+			if err != nil {
+				e.t.Fatalf("写者报告已落库但读不到（task=%s attempt=%d）：%v", taskID, attempt, err)
+			}
+			return stored
+		case <-timeout.C:
+			e.t.Fatalf("尾段快照没有落库（task=%s attempt=%d）", taskID, attempt)
+			return nil
+		}
+	}
 }
 
 // do 发一个请求（body 为 string 时按原样发送，便于构造坏 JSON）。
@@ -271,7 +326,6 @@ func trWant(t *testing.T, rr *httptest.ResponseRecorder, code int) map[string]an
 	return trBody(t, rr)
 }
 
-// trObject 按路径取嵌套对象。
 func trObject(t *testing.T, doc map[string]any, path ...string) map[string]any {
 	t.Helper()
 	cur := trValue(t, doc, path...)
@@ -1024,7 +1078,6 @@ func TestTaskResourceEventsAndTrace(t *testing.T) {
 		http.StatusNotFound, reasonNotFound)
 }
 
-// TestTaskResourceTraceDeletedCapability 守 #845：软删能力的 displayName 仍随 TraceView 下发。
 func TestTaskResourceTraceDeletedCapability(t *testing.T) {
 	env := newTaskResEnv(t)
 	const displayName = "评审 PR"
@@ -1065,12 +1118,10 @@ func TestTaskResourceTraceDeletedCapability(t *testing.T) {
 		t.Fatalf("tasks[0].spec.capability.name = %q, want review", got)
 	}
 
-	// 删除语义不变（能力列表/详情仍按 deleted_at IS NULL 读）。
 	if _, err := env.db.GetCapability(context.Background(), env.ns, "review", 1); err == nil {
 		t.Fatal("软删后 GetCapability 仍能读到「review」：删除语义被这条读法带漏了")
 	}
 
-	// 行不存在（未解析任务连 capability_id 都没有）→ 没有可报的软删事实。
 	ghostTrace := "trace_gone_row"
 	finished := store.Now()
 	env.seedEvent(env.ns, ghostTrace, "github", "push", `{}`, "", store.Now()+1)
@@ -1331,6 +1382,7 @@ func TestTaskResourceRoutesAreSessionWrapped(t *testing.T) {
 		{http.MethodPost, env.taskPath(env.ns, "tsk_x", "/cancel")},
 		{http.MethodPost, env.taskPath(env.ns, "tsk_x", "/abandon")},
 		{http.MethodGet, env.taskPath(env.ns, "tsk_x", "/logs")},
+		{http.MethodGet, env.taskPath(env.ns, "tsk_x", "/logs/stream")},
 		{http.MethodGet, env.taskPath(env.ns, "tsk_x", "/emissions")},
 		{http.MethodGet, "/v1/namespaces/" + env.ns + "/events"},
 		{http.MethodGet, "/v1/namespaces/" + env.ns + "/traces/trace_x"},

@@ -80,14 +80,14 @@
 	 *   layer         页面在编辑哪一层：'node'（节点默认）或 'namespace'（ns 默认）
 	 *   effectiveVars status.effectiveVars（server 给的 {value, source}；可缺）
 	 *   machineVars   status.machineVars（local 压 node）
-	 *   localVars     status.localVars（本机快照）
+	 *   localVars     status.localVars（本机快照）；nodeVars = status.nodeVars（节点默认层，用来显示被本机覆盖的值）
 	 *   namespaceVars status.namespaceVars（仅 ?namespace= 时出现）
 	 *   required      requiredNames() 的结果
 	 *
 	 * 行字段：
 	 *   name / value（string|null）/ source（local|node|namespace|''）/
 	 *   usedBy（能力标签数组）/ missing（被要求但没有生效值）/ locked（本层改不了）/
-	 *   shadowed（本层写进去也压不住上层）
+	 *   shadowed（本层写进去也压不住上层）/ overridden（被上层压住的低层值，逐条 {source, value}）
 	 *
 	 * 「缺但被要求」= 有能力的 requires.values 要它，而**有效值不存在**。注意不是
 	 * 「本层没有」：node 层被 local 覆盖、ns 层被 node 覆盖时，任务照样解析得到值，
@@ -100,10 +100,12 @@
 		var effective = src.effectiveVars || src.effective || {};
 		var machine = src.machineVars || src.machine || {};
 		var local = src.localVars || src.local || {};
+		var nodeVars = src.nodeVars || {};
 		var namespaceVars = src.namespaceVars || {};
 		var required = src.required || {};
 		var layer = src.layer === 'namespace' ? 'namespace' : 'node';
 
+		var priority = { namespace: 1, node: 2, local: 3 };
 		var names = [];
 		var seen = {};
 		function add(name) {
@@ -143,6 +145,23 @@
 			// （那会把 local/namespace 的值复制成 node 默认，悄悄多出一层覆盖）。
 			// 用户显式编辑/新增的行由页面置 owned=true。
 			var owned = source === layer;
+			// 只列与生效值不同的低层：同值列出来只会让「改这里」显得多余（层序 = 服务端 merge 口径 local > node > namespace）。
+			var overridden = [];
+			if (priority[source]) {
+				var lower = [
+					{ source: 'namespace', value: namespaceVars[name] },
+					{ source: 'node', value: nodeVars[name] },
+					{ source: 'local', value: local[name] },
+				];
+				for (var l = 0; l < lower.length; l++) {
+					var cand = lower[l];
+					if (!priority[cand.source] || priority[cand.source] >= priority[source]) continue;
+					if (cand.value == null) continue;
+					var text = String(cand.value);
+					if (text === value) continue;
+					overridden.push({ source: cand.source, value: text });
+				}
+			}
 			return {
 				name: name,
 				value: value,
@@ -151,12 +170,12 @@
 				missing: missing,
 				locked: locked,
 				shadowed: shadowed,
+				overridden: overridden,
 				owned: owned,
 			};
 		});
 	}
 
-	/* rowsToVars 把表格行折回「这一层要写的 vars 映射」。 */
 	function rowsToVars(rows, base) {
 		var out = {};
 		var source = base && typeof base === 'object' && !Array.isArray(base) ? base : {};
@@ -174,8 +193,7 @@
 		return out;
 	}
 
-	/* suggestNames = 现有名字 ∪ 能力要求但本层缺失的名字（新增时的下拉建议）。
-	 * 排序去重；被删除的行不算「现有」。 */
+	/* suggestNames = 现有名字 ∪ 能力要求但本层缺失的名字（下拉建议）；排序去重，被删除的行不算「现有」。 */
 	function suggestNames(rows, required) {
 		var out = [];
 		var seen = {};

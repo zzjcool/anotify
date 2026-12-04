@@ -589,7 +589,7 @@
               </div>
             </div>
 
-            <div class="wait-code-row">
+            <div id="wait-code-row" class="wait-code-row hidden">
               <span>{{t "passkeyenroll.wait.code_label"}}</span>
               <span id="wait-code" class="mono wait-code"></span>
             </div>
@@ -749,8 +749,7 @@
         </section>
       </div>
 
-      <!-- 信任脚注（会话有效期只在上方短码旁的提示里说，这里不重复） -->
-      <div class="trust-note">
+      <div id="trust-note" class="trust-note">
         <span class="trust-item">
           <span class="dot dot-success"></span>
           {{t "passkeyenroll.trust.approve_only"}}
@@ -815,6 +814,8 @@
           }
           const focusEl = document.querySelector("#" + target + " .state-title");
           if (focusEl) focusEl.focus({ preventScroll: true });
+          const trust = document.getElementById("trust-note");
+          if (trust) trust.classList.toggle("hidden", name === "success");
         }
 
         /* ---------- 短码输入格式化（与 cli-auth 完全一致） ---------- */
@@ -1048,6 +1049,7 @@
           }
           currentSessionId = data.sessionId;
           currentInitiatorName = data.initiatorName || "";
+          if (data.userCode) currentUserCode = formatCode(data.userCode);
           currentExpiresAt = data.expiresAt;
           const status = data.status;
 
@@ -1099,11 +1101,10 @@
             "passkeyenroll.wait.desc",
             "「{name}」的批准面板正在等待你确认",
           ).replace("{name}", name);
-          /* 短码复述 */
           const codeEl = document.getElementById("wait-code");
-          if (currentUserCode) {
-            codeEl.textContent = currentUserCode;
-          }
+          const codeRow = document.getElementById("wait-code-row");
+          if (codeEl && currentUserCode) codeEl.textContent = currentUserCode;
+          if (codeRow) codeRow.classList.toggle("hidden", !currentUserCode);
           const sasEl = document.getElementById("wait-sas");
           if (sasEl) sasEl.textContent = enrollSas() || "—";
         }
@@ -1132,6 +1133,7 @@
             });
             if (data && data.secret) {
               currentSecret = data.secret;
+              if (data.userCode) currentUserCode = formatCode(data.userCode);
               renderWait({ initiatorName: currentInitiatorName });
               showState("confirm-wait");
               startPoll();

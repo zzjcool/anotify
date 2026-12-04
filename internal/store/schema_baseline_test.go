@@ -94,11 +94,11 @@ func TestBaselineReopenIsIdempotent(t *testing.T) {
 
 // TestLegacyDatabaseRejected squash 之前建的库必须被**明确**拦截。
 //
-// 做法：手工造一个「v28 老库」——schema_version 里记着 1..28（squash 之前的最高版本），
+// 做法：手工造一个「v29 老库」——schema_version 里记着 1..29（squash 之前的最高版本），
 // 外加一张带数据的老表。期望 Open 直接返回那句可操作的错误，而且**不动数据**
 // （绝不能"静默删库重建"：那是用户的目录）。
 func TestLegacyDatabaseRejected(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy-v28.db")
+	path := filepath.Join(t.TempDir(), "legacy-v29.db")
 
 	raw, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
@@ -106,7 +106,7 @@ func TestLegacyDatabaseRejected(t *testing.T) {
 	}
 	raw.SetMaxOpenConns(1)
 	mustExec(t, raw, `CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`)
-	for v := 1; v <= 28; v++ {
+	for v := 1; v <= 29; v++ {
 		mustExec(t, raw, `INSERT INTO schema_version (version, applied_at) VALUES (?, ?)`, v, 1700000000)
 	}
 	mustExec(t, raw, `CREATE TABLE legacy_marker (id TEXT PRIMARY KEY)`)
@@ -124,7 +124,7 @@ func TestLegacyDatabaseRejected(t *testing.T) {
 	for _, frag := range []string{
 		"不是 v4 新建的库",
 		"不支持旧库升级",
-		"最高版本 28",
+		"最高版本 29",
 		"没有 v4 布局标记",
 		"不会自动删除数据",
 	} {
@@ -151,8 +151,8 @@ func TestLegacyDatabaseRejected(t *testing.T) {
 	if err := raw.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&versions); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if versions != 28 {
-		t.Fatalf("schema_version 行数 = %d，期望 28（拦截不许改账）", versions)
+	if versions != 29 {
+		t.Fatalf("schema_version 行数 = %d，期望 29（拦截不许改账）", versions)
 	}
 	// 也不许"先建一半再说"：新模型的表一张都不该出现。
 	var fresh int

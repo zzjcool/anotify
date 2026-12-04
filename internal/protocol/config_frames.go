@@ -51,6 +51,7 @@ type HelloFrame struct {
 	// 它们不进 digest、不进配置 revision：只用于 NodesAvailable / Node.status / upgrade。
 	AgentVersion string `json:"agentVersion"`
 	AgentCommit  string `json:"agentCommit"`
+	Supervisor   string `json:"supervisor,omitempty"`
 	// Facts 是节点内置事实（anode.md §3.6）：能力用 status.* 引用它们，
 	// 中枢用它回答 Node.status 与「这台机器能不能跑」。它们只走 hello/welcome，
 	// 不新增帧、也不参与节点匹配的配置 revision。
@@ -69,6 +70,11 @@ type HelloFrame struct {
 // FeatureLeaseReject 是 HelloFrame.ProtocolFeatures 里的一个声明：节点理解
 // lease.ack{accepted=false}（授权已作废，立刻收敛执行）并据此停止续租与重发（#791）。
 const FeatureLeaseReject = "lease.ack.reject"
+
+// FeatureResumePreCheck 是节点理解 task.dispatch.resume 的声明（#862）：收到 resume=true
+// 的派发会先跑 lifecycle.resume.preCheck。没声明的旧节点会忽略这个字段直接执行入口脚本，
+// 所以中枢不把续跑任务派给它们——否则「前置条件不满足就不续跑」会在混合版本集群里静默失效。
+const FeatureResumePreCheck = "resume.precheck"
 
 // HasProtocolFeature 报告 features 里是否声明了 name。
 func HasProtocolFeature(features []string, name string) bool {
