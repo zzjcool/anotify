@@ -2,11 +2,10 @@
 /**
  * 注释密度 + 文档面棘轮（docs/lint-guards.md · L12 / #495 / #767）
  * 单向天花板：实现注释只拦超基线、减少放行（避免并发 PR 互撞 BASELINE），定期 `--update` 锁定更低上限；
- * `--strict` 可做等值核对。导出声明 doc 注释只守下限不设上限。
+ * `--strict` 可做等值核对。doc 注释只统计、不判红（2026-12-04 起取消下限）。
  *
  * @guard scripts/check-comment-density.mjs#DIR_OVER
  * @guard scripts/check-comment-density.mjs#DENSE_UNPINNED
- * @guard scripts/check-comment-density.mjs#DOC_COMMENT_UNDER
  * @guard scripts/check-comment-density.mjs#DOC_DIR_FORBIDDEN
  * @count node scripts/check-comment-density.mjs --report
  */
@@ -173,7 +172,6 @@ export const CODES = {
 	DIR_NEW: "DIR_NEW",
 	TOTAL_OVER: "TOTAL_OVER",
 	TOTAL_UNDER: "TOTAL_UNDER",
-	DOC_COMMENT_UNDER: "DOC_COMMENT_UNDER",
 	DENSE_UNPINNED: "DENSE_UNPINNED",
 	DENSE_OVER: "DENSE_OVER",
 	DENSE_UNDER: "DENSE_UNDER",
@@ -580,10 +578,8 @@ export function evaluate({ measured, docs }, baseline, opts = {}) {
 		if (measured.total.impl < caps.impl)
 			pushNotice(CODES.TOTAL_UNDER, `仓库实现注释行 ${measured.total.impl} < 基线 ${caps.impl} —— 可用 --update 降到 ${measured.total.impl}`);
 	}
-	// doc 只有下限：新导出符号带来新 doc 是正常的（#767）。旧格式基线没记 doc 时取当时实测，等于不判。
-	const docFloor = caps.doc ?? measured.total.doc;
-	if (measured.total.doc < docFloor)
-		push(CODES.DOC_COMMENT_UNDER, `导出符号的 doc 注释行 ${measured.total.doc} < 下限 ${docFloor} —— 删了导出符号就同批跑 --update 把下限降到 ${measured.total.doc}`);
+	// doc 注释只计量、不判红：它是 `go doc` 的脸面，但下限会逼着「为了数字保住注释」，
+	// 与本仓「过时注释比没有更有害」的口径冲突（业主 2026-12-04 决定取消下限）。
 
 	const pins = baseline.dense ?? {};
 	const seen = new Set();
@@ -756,7 +752,6 @@ const DETAIL = {
 	[CODES.DIR_NEW]: "新目录自带注释预算只有 NEW_DIR_COMMENT_MAX 行；要更多就得显式改基线（review 可见）。",
 	[CODES.TOTAL_OVER]: "实现注释总量在往回长 —— 基线的意义就是不许它长。导出符号的 doc 注释不在这条里。",
 	[CODES.TOTAL_UNDER]: "实现注释已收紧：把基线降到实测值。",
-	[CODES.DOC_COMMENT_UNDER]: "导出符号的 doc 注释是 `go doc` 能看见的 API 契约，只守下限、不设上限；删导出符号时同批下调下限。",
 	[CODES.DENSE_UNPINNED]: "单文件注释密度超阈值且没登记。先删注释；确属「代码无法自述」的那些，再手工登记进基线。",
 	[CODES.DENSE_OVER]: "登记过预算的文件又长了。",
 	[CODES.DENSE_UNDER]: "登记过预算的文件已收紧：把预算降到实测值。",
@@ -827,7 +822,7 @@ function runCheck({ strict = false } = {}) {
 	console.log("🔍 注释密度棘轮（docs/lint-guards.md · L12）");
 	console.log(`   扫描 ${measured.total.files} 个文件（下限 ${MIN_SCANNED.files}）· 代码行 ${measured.total.code}`);
 	console.log(`   实现注释 ${measured.total.impl} / 基线 ${caps.impl}（${modeLabel}）`);
-	console.log(`   doc 注释 ${measured.total.doc} / 下限 ${caps.doc ?? `未登记（取实测 ${measured.total.doc}）`}（只守下限，不设上限）`);
+	console.log(`   doc 注释 ${measured.total.doc}（只计量，不判红）`);
 	console.log(`   docs 面 ${docs.total} 份 / ${docs.lines} 行 · 待收缩 ${Object.entries(baseline.docs ?? {}).map(([k, v]) => `${k}=${v.files}份/${v.lines}行`).join(" ")}`);
 	console.log(`   目录：${Object.keys(baseline.dirs ?? {}).length} 个有基线，${Object.entries(measured.dirs).filter(([d, c]) => baseline.dirs?.[d] !== undefined && c > baseline.dirs[d]).length} 个超基线`);
 	console.log("");
@@ -1166,7 +1161,7 @@ export function selfTest() {
 		const grownImpl = run(mk(5, 11), base);
 		check("⑭ doc 注释增长不是不一致（5→9 绿，不设上限）", grownDoc.issues.length === 0, JSON.stringify(grownDoc.issues));
 		check("⑭' doc 注释等于下限 → 绿", floorEq.issues.length === 0, JSON.stringify(floorEq.issues));
-		check("⑭'' doc 注释低于下限 → DOC_COMMENT_UNDER", kinds(loweredDoc).includes(CODES.DOC_COMMENT_UNDER), JSON.stringify(kinds(loweredDoc)));
+		check("⑭'' doc 注释减少不判红（2026-12-04 取消下限）", loweredDoc.issues.length === 0, JSON.stringify(kinds(loweredDoc)));
 		check("⑭''' 同一批里 impl 增长仍然 TOTAL_OVER", kinds(grownImpl).includes(CODES.TOTAL_OVER), JSON.stringify(kinds(grownImpl)));
 	}
 	{
@@ -1255,7 +1250,7 @@ function usage() {
 			"  node scripts/check-comment-density.mjs --report     盘点目录/热点/文档面（含 doc 与 impl 两本账），exit 0",
 			"  node scripts/check-comment-density.mjs --self-test  判据红/绿双侧自证",
 			"  node scripts/check-comment-density.mjs --init       首次建立基线（已初始化时拒绝）",
-			"  node scripts/check-comment-density.mjs --update     收紧基线到实测值（只降不升；doc 下限同批跟着降）",
+			"  node scripts/check-comment-density.mjs --update     收紧基线到实测值（只降不升）",
 			"退出码：0 通过 / 1 有 findings / 2 BASELINE 未初始化或用法错误",
 		].join("\n"),
 	);
