@@ -767,3 +767,23 @@ func TestIssueFixReadsIssueCommentsWithRetry(t *testing.T) {
 		}
 	}
 }
+
+// TestIssueFixReviewPreCheckRetriesGh：#907 的 review 失败于 resume_precheck_failed——
+// preCheck 里的 `gh pr view` 一次 TLS 抖动输出空串，`[ "" = OPEN ]` 恒假，于是「PR 还开着」
+// 被判成不满足。续跑被误拒（PR 908 当时确实是 OPEN）。
+func TestIssueFixReviewPreCheckRetriesGh(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	for _, c := range res.Capabilities {
+		if !strings.HasSuffix(c.Metadata.Name, "-review") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		run := c.Spec.Lifecycle.Resume.PreCheck[0].Run
+		if strings.Contains(run, `2>/dev/null)" = OPEN ]`) {
+			t.Fatalf("review 的 preCheck 仍是「单次 gh + 判空」，一次抖动就会误拒续跑：%q", run)
+		}
+		if !strings.Contains(run, "for i in 1 2 3") || !strings.Contains(body, "fetch_origin \"${branch:-$BASE_BRANCH}\"") {
+			t.Fatalf("review 的 preCheck 没有重试，或取不到 head_sha 时没有先按分支 fetch：%q", run)
+		}
+	}
+}
