@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -384,5 +385,51 @@ func TestPasskeys_DeleteLastOneRejected(t *testing.T) {
 	rr3 := pkReq(t, env, "DELETE", "/v1/auth/passkeys/cred-only-2", nil, true)
 	if rr3.Code != 409 {
 		t.Errorf("删剩最后一个应 409, got %d", rr3.Code)
+	}
+}
+
+// TestPasskeys_AddCredentialRejectsBootstrappedAccount 锁死 #890 的副作用范围：
+// 带自举标记的账号补建 Passkey 一律 403，且拒绝理由必须来自新哨兵（换任何别的 403 都过不了）。
+func TestPasskeys_AddCredentialRejectsBootstrappedAccount(t *testing.T) {
+	env := newPasskeysTestEnv(t)
+	const pw = "test-only-not-secret"
+	if _, err := env.svc.SetPassword(env.userID, "", pw); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	if err := env.svc.MarkBootstrapOnly(env.userID); err != nil {
+		t.Fatalf("MarkBootstrapOnly: %v", err)
+	}
+	if rr := pkReq(t, env, "POST", "/v1/auth/passkeys/register/options", map[string]any{}, true); rr.Code != 200 {
+		t.Fatalf("已登录 options 应 200, got %d (body=%s)", rr.Code, rr.Body.String())
+	}
+	rr := pkReq(t, env, "POST", "/v1/auth/passkeys/register",
+		map[string]any{"id": "bad", "currentPassword": pw}, true)
+	if rr.Code != 403 {
+		t.Fatalf("带标记的账号补建 Passkey 必须 403, got %d %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "仅凭会话自举") {
+		t.Fatalf("403 的理由必须来自 ErrStepUpBootstrapOnly, got %s", rr.Body.String())
+	}
+	if pks, err := env.db.ListPasskeysByUser(env.userID); err != nil || len(pks) != 0 {
+		t.Fatalf("被拒的补建不得落库: n=%d err=%v", len(pks), err)
+	}
+}
+
+// TestPasskeys_AddCredentialInvalidAttestationDoesNotMarkBootstrap 守住 #890 review 第 4 条：
+// 零因子自举的标记必须落在 attestation 校验之后 —— 坏 payload 不留永久标记。
+func TestPasskeys_AddCredentialInvalidAttestationDoesNotMarkBootstrap(t *testing.T) {
+	env := newPasskeysTestEnv(t)
+	if rr := pkReq(t, env, "POST", "/v1/auth/passkeys/register/options", map[string]any{}, true); rr.Code != 200 {
+		t.Fatalf("已登录 options 应 200, got %d (body=%s)", rr.Code, rr.Body.String())
+	}
+	rr := pkReq(t, env, "POST", "/v1/auth/passkeys/register", map[string]any{
+		"id": "bad", "rawId": "bad", "type": "public-key",
+		"response": map[string]any{"clientDataJSON": "e30", "attestationObject": "e30"},
+	}, true)
+	if rr.Code != 400 {
+		t.Fatalf("坏 attestation 应 400, got %d %s", rr.Code, rr.Body.String())
+	}
+	if only, err := env.db.UserBootstrapOnly(env.userID); err != nil || only {
+		t.Fatalf("校验不过的补建不得留下自举标记: only=%v err=%v", only, err)
 	}
 }

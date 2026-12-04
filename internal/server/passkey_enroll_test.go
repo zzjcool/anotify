@@ -952,3 +952,38 @@ func TestEnrollApprove_RequiresStepUpTokenForPasskeyAccount(t *testing.T) {
 		t.Fatalf("带 stepUpToken 批准应 200, got %d body=%s", rr.Code, rr.Body.String())
 	}
 }
+
+// TestEnroll_ApproveMarksBootstrapOnly 锁死 #890 的批准新设备分支：零因子账号（无密码、无 Passkey）
+// 的批准只能自举，必须把标记落到账号上 —— 否则「批准 → 新设备登录成新会话」就能绕开复核。
+func TestEnroll_ApproveMarksBootstrapOnly(t *testing.T) {
+	env := newEnrollTestEnv(t)
+	created := enrollCreateHelper(t, env)
+	base := "/v1/passkey-enroll/sessions/" + created.sessionID
+	if rr := enrollDoReq(t, env, "POST", base+"/request",
+		map[string]any{"deviceHint": "Chrome · macOS", "knockNonce": created.knockNonce}, false); rr.Code != 200 {
+		t.Fatalf("knock status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if only, err := env.db.UserBootstrapOnly(env.userID); err != nil || only {
+		t.Fatalf("批准前不该带标记: only=%v err=%v", only, err)
+	}
+	if rr := enrollDoReq(t, env, "POST", base+"/approve", nil, true); rr.Code != 200 {
+		t.Fatalf("零因子自举应 200, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	if only, err := env.db.UserBootstrapOnly(env.userID); err != nil || !only {
+		t.Fatalf("零因子批准必须落成账号标记: only=%v err=%v", only, err)
+	}
+}
+
+// TestEnroll_ApproveRejectedDoesNotMarkBootstrap 守住 #890 review 第 4 条的另一半：
+// 批准前置校验（Approvable：属主/kind/过期/状态）在落标记之前，注定 409 的请求不留标记。
+func TestEnroll_ApproveRejectedDoesNotMarkBootstrap(t *testing.T) {
+	env := newEnrollTestEnv(t)
+	created := enrollCreateHelper(t, env)
+	base := "/v1/passkey-enroll/sessions/" + created.sessionID
+	if rr := enrollDoReq(t, env, "POST", base+"/approve", nil, true); rr.Code != 409 {
+		t.Fatalf("pending 态批准应 409, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	if only, err := env.db.UserBootstrapOnly(env.userID); err != nil || only {
+		t.Fatalf("被拒的批准不得留下自举标记: only=%v err=%v", only, err)
+	}
+}

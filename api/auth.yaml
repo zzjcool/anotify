@@ -478,7 +478,13 @@ paths:
 
         补建凭证也是「改登录因子」：账号已有密码时 attestation 里附带 `currentPassword`，
         没有密码但有 Passkey 时附带 `stepUpToken`（`POST /v1/auth/stepup/passkey` 换得）；
-        两者都没有的账户（无密码、无 Passkey）才允许自举。缺少或无效 → `403`。
+        两者都没有的账户（无密码、无 Passkey）才允许自举（同时给账号打上自举标记）。
+        缺少或无效 → `403`。
+
+        **自举标记（`users.bootstrap_only`）存在时一律 `403`，这是有意的封死**（`#890`）：
+        这类账号没有任何可复核因子，放它继续补建就等于「拿到会话 Cookie 就能永久加一枚自己的
+        凭据」。代价是它补不了 Passkey、也删不掉最后一个密码（`DELETE /v1/auth/password` 回 `409`）；
+        清标记是运维动作（见 `CHANGELOG.md`「升级注意（零因子账户）」），产品内不提供自助入口。
       operationId: passkeyRegister
       security: [{ session: [] }]
       parameters:
@@ -568,6 +574,12 @@ paths:
       description: |
         只回答「有没有密码、什么时候改的」——**不返回**哈希（连前缀也不返回）。
         未设置时 `updatedAt` 为 `0`。读库失败 `500`（不伪造「未设置」）。
+
+        `bootstrapOnly` 是账号级的「零因子自举」标记（`users.bootstrap_only`，`#890`）：
+        为真时这个账号的密码与 Passkey 断言都不能当身份复核材料 —— `POST /v1/auth/recovery/regenerate`、
+        `POST /v1/auth/passkeys/register`、`POST /v1/passkey-enroll/sessions/{id}/approve` 三跳一律 `403`。
+        标记不会自行清除（重新登录也不清）；清标记属于**运维动作**，见 `CHANGELOG.md` 的
+        「升级注意（零因子账户）」。安全页据此提示「重签不可用」，不再建议「先设置密码再重签」。
       operationId: getPasswordStatus
       security: [{ session: [] }]
       responses:
@@ -589,7 +601,9 @@ paths:
         首次设置同时是「改登录因子」：账号已有 Passkey 时必须带 `stepUpToken`（Passkey 复核），
         否则只凭会话 Cookie 就能自造一把密码（`403`）。既没有密码也没有 Passkey 的账户可自举，
         不需要复核材料，但这次自举会给**账号**留下标记：此后它的密码、Passkey 断言都不能当复核
-        材料（重签恢复码会被 `403`）—— 否则「自举 → 退出 → 用新凭据登录」就能绕过复核（#890）。
+        材料（重签恢复码、补建 Passkey、批准新设备一律 `403`）—— 否则「自举 → 退出 → 用新凭据登录」
+        就能绕过复核（#890）。标记不会自行清除，清标记是运维动作（见 `CHANGELOG.md`
+        「升级注意（零因子账户）」）；已有密码时改密码只看 `currentPassword`，不受标记影响。
 
         不吊销已有会话（改密码 ≠ 踢其它设备下线）。失败一律 `400`（新密码不合规 / 当前密码错），
         文案为中文，前端可直接展示；缺少复核材料/凭据不新鲜 `403`。
@@ -656,7 +670,9 @@ paths:
         「改登录因子」本身也复核（见 `POST /v1/auth/password`、补建 Passkey、
         `POST /v1/passkey-enroll/sessions/{id}/approve` 三跳）：拿到会话 Cookie 的人无法先造
         一个凭据再去换 `stepUpToken`。既无密码也无 Passkey 的账户只能自举第一个凭据，
-        而自举会把账号标成「没有可信因子」，此后它的凭据一律不能过复核（`403`，`#890`）。
+        而自举会把账号标成「没有可信因子」，此后它的凭据一律不能过复核（`403`，`#890`）——
+        连同补建 Passkey 与批准新设备也一并拒绝（`403`）。标记不会自行清除（重新登录也不清），
+        清标记是运维动作，见 `CHANGELOG.md`「升级注意（零因子账户）」。
       operationId: regenerateRecoveryCodes
       security: [{ session: [] }]
       requestBody:
@@ -1404,6 +1420,8 @@ paths:
         在 body 里给 `currentPassword`，没密码但有 Passkey 的账户给 `stepUpToken`；缺少或无效
         → `403`。两者都没有的零因子账户可省略，但这次自举会把账号标成「没有可信因子」
         （此后它的凭据不能过复核，见 `POST /v1/auth/recovery/regenerate`，`#890`）。
+        已带自举标记的账号一律 `403`（与补建 Passkey 同一个判据；封死是有意的，清标记是运维动作，
+        见 `CHANGELOG.md`「升级注意（零因子账户）」）。
 
         非发起者一律回 `404`（与 `watch` 一致，不泄露会话是否存在）——属主校验先于
         惰性过期迁移与复核，因此会话即使已过期也同样是 `404`，不会变成 `409`，也不会因为
@@ -1982,13 +2000,19 @@ components:
     PasswordStatus:
       type: object
       description: 「这个账号有没有密码」的对外视图（不含哈希）。
-      required: [hasPassword, updatedAt]
+      required: [hasPassword, updatedAt, bootstrapOnly]
       properties:
         hasPassword: { type: boolean }
         updatedAt:
           type: integer
           format: int64
           description: 最近一次设置/修改密码的时刻（unix 秒）；`0` = 从未设置
+        bootstrapOnly:
+          type: boolean
+          description: |
+            这个账号的首个登录凭据是零因子自举出来的（`users.bootstrap_only`，`#890`）：
+            密码与 Passkey 断言都不再是复核材料，重签恢复码 / 补建 Passkey / 批准新设备一律 `403`。
+            标记不会自行清除（重新登录也不清），清标记是运维动作（见 `CHANGELOG.md`）。
 
     PasswordSetResult:
       type: object

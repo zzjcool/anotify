@@ -30,6 +30,10 @@ var ErrStepUpFreshCredential = errors.New("auth: 这个凭据是本次登录后�
 // 落在账号上（#890）。
 var ErrStepUpBootstrapOnly = errors.New("auth: 这个账号的登录凭据是仅凭会话自举的，不能用于身份复核")
 
+// ErrBootstrapMarkFailed 是「零因子自举的账号标记没落库」：它比作成功能更要紧，对外的
+// 说法是 500（不是 400 —— 请求本身没错，是服务端没能记住），也不会写出未标记的凭据（#890）。
+var ErrBootstrapMarkFailed = errors.New("auth: 标记自举账户失败")
+
 const (
 	stepUpTTL  = 5 * time.Minute
 	maxStepUps = 4096
@@ -279,10 +283,11 @@ func (s *Service) VerifyCredentialChangeProof(userID, password, stepUpToken stri
 }
 
 // MarkBootstrapOnly 把「零因子自举」落在账号上：此后它的密码与 Passkey 断言都不再是复核
-// 材料（#890）。写库失败就拒绝请求 —— 记住比作成功能更要紧。
+// 材料（#890）。写库失败就拒绝请求 —— 记住比作成功能更要紧。调用方必须在本轮凭据真正
+// 通过校验之后、落库之前调它（`TestRecoveryRegenerate_BootstrapMarkFollowsValidation`）。
 func (s *Service) MarkBootstrapOnly(userID string) error {
 	if err := s.db.SetUserBootstrapOnly(userID, true); err != nil {
-		return fmt.Errorf("auth: 标记自举账户失败: %w", err)
+		return fmt.Errorf("%w: %v", ErrBootstrapMarkFailed, err)
 	}
 	slog.Warn("account bootstrapped from session only",
 		"event", "auth.stepup.bootstrap_only_marked",

@@ -634,11 +634,17 @@
         {{/* #376：同一个「添加 Passkey」原来有三个入口（页头两个 + 空态一个），
              且文案教用户“点右上角”。页头只留 1 主（本机）+ 1 次（新设备）；
              空态不再自带按钮，改成指向页头的同一个主按钮。 */}}
-        <button type="button" onclick="addPasskey()" class="btn btn-primary">
+        <button
+          type="button"
+          id="passkey-add-btn"
+          onclick="addPasskey()"
+          class="btn btn-primary"
+        >
           + {{t "passkeyenroll.local_button"}}
         </button>
         <button
           type="button"
+          id="enroll-entry-btn"
           onclick="openEnrollModal()"
           class="btn btn-ghost"
         >
@@ -1258,7 +1264,6 @@
         err ? 4000 : 1500,
       );
     });
-    // 点击 toast 立即关闭
     el.addEventListener("click", () => el.classList.remove("show"));
   });
 </script>
@@ -1266,7 +1271,6 @@
 {{end}} {{define "script"}}
 
 <script>
-  // ==================== Data layer ====================
   const { el, t, mountPullRefresh, b64urlToBuf, bufToB64url } = window.Anotify;
   const API = "/v1";
 
@@ -1687,6 +1691,17 @@
   }
 
   async function addPasskey() {
+    // 已标记的零因子账号补建 Passkey 必然 403（#890）：先给解释，不把按钮的点击变成一条无出路的报错。
+    if (PWD && PWD.bootstrapOnly) {
+      toast(
+        t(
+          "security.recovery.stepup_requirement_bootstrapped",
+          "这个账号的登录凭据是仅凭会话自举出来的（此前既没有密码也没有 Passkey）：重签恢复码不可用，补建 Passkey 与批准新设备同样被拒，重新登录也不会恢复。请保管好现有恢复码；要恢复这些能力，需由运维清除该账号的自举标记（users.bootstrap_only）。",
+        ),
+        true,
+      );
+      return;
+    }
     // 情况 1：浏览器不支持 WebAuthn —— 硬件限制，无法绕过。
     if (!window.PublicKeyCredential || !navigator.credentials?.create) {
       Anotify.errorBar(
@@ -2032,20 +2047,34 @@
     renderRecovery();
   }
 
-  // 零因子账户才需要「恢复码用尽就进不来」这条警告（#886 review #4）。
+  // 三态：没标记且已有因子 / 没标记且零因子 / 已标记（#890）。第三态的账号重签、补建 Passkey、
+  // 批准新设备都是 403，且重新登录不会恢复 —— 这里把三个入口一并锁住并说明由谁清标记。
   function renderStepUpRequirement() {
     const el = document.getElementById("recovery-stepup-hint");
     if (!el || PWD === null) return;
     const hasFactor = PWD.hasPassword || PASSKEYS.length > 0;
-    el.textContent = hasFactor
+    const locked = !!PWD.bootstrapOnly;
+    el.textContent = locked
       ? t(
-          "security.recovery.stepup_requirement_have",
-          "重签前会再验证一次身份（当前密码或 Passkey）。凭据需是本次登录之前就有的 —— 登录后刚设的凭据请退出重登再试。",
+          "security.recovery.stepup_requirement_bootstrapped",
+          "这个账号的登录凭据是仅凭会话自举出来的（此前既没有密码也没有 Passkey）：重签恢复码不可用，补建 Passkey 与批准新设备同样被拒，重新登录也不会恢复。请保管好现有恢复码；要恢复这些能力，需由运维清除该账号的自举标记（users.bootstrap_only）。",
         )
-      : t(
-          "security.recovery.stepup_requirement",
-          "重签要先验证一次身份（当前密码或 Passkey），且这个凭据必须是本次登录之前就有的。既没有密码也没有 Passkey 的账户无法重签 —— 恢复码用尽就再也进不来，请先设置密码。",
-        );
+      : hasFactor
+        ? t(
+            "security.recovery.stepup_requirement_have",
+            "重签前会再验证一次身份（当前密码或 Passkey）。凭据需是本次登录之前就有的 —— 登录后刚设的凭据请退出重登再试。",
+          )
+        : t(
+            "security.recovery.stepup_requirement",
+            "重签要先验证一次身份（当前密码或 Passkey），且这个凭据必须是本次登录之前就有的。既没有密码也没有 Passkey 的账户无法重签 —— 现在设置密码只解决「以后还能登录」，不会恢复重签能力（这次自举会标记账号）。请立即把现有恢复码保存到安全的地方：用尽就再也进不来。",
+          );
+    for (const id of ["passkey-add-btn", "enroll-entry-btn", "recovery-regen-btn"]) {
+      const btn = document.getElementById(id);
+      if (!btn) continue;
+      btn.disabled = locked;
+      if (locked) btn.title = el.textContent;
+      else btn.removeAttribute("title");
+    }
   }
 
   async function requestStepUp(opts) {
@@ -2249,7 +2278,7 @@
 
   // ==================== 密码登录（第二套登录模型） ====================
   // 端点：GET / POST / DELETE /v1/auth/password
-  // PWD = { hasPassword, updatedAt }；null = 还没载入 / 载入失败。
+  // PWD = { hasPassword, updatedAt, bootstrapOnly }；null = 还没载入 / 载入失败。
   // 后一种情况必须渲染成错误态，不能渲染成「未设置」（不伪造数据）。
   let PWD = null;
   let pwdMode = "set"; // set | change | remove
@@ -2322,6 +2351,7 @@
         ? {
             hasPassword: !!data.hasPassword,
             updatedAt: Number(data.updatedAt) || 0,
+            bootstrapOnly: !!data.bootstrapOnly,
           }
         : null;
     renderPasswordStatus();

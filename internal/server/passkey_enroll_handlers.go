@@ -284,6 +284,10 @@ func (h *passkeyEnrollHandler) approve(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	if !proven {
+		// 标记必须先于状态迁移（fail-closed）：迁移后再标，一次写库失败就产出一个能在
+		// 新会话里当复核材料的凭据。它前面的 Approvable 已经验过属主/kind/过期/状态，
+		// 所以这里只剩「同一会话被别人抢先迁移」的竞争；那一刻 proven=false 说明账号确实
+		// 没有任何因子，标记本身仍然属实（#890）。
 		if err := h.svc.MarkBootstrapOnly(uid); err != nil {
 			writeInternal(w, err)
 			return

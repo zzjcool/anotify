@@ -592,3 +592,59 @@ func TestRecoveryRegenerate_BootstrapChainClosed(t *testing.T) {
 		t.Fatalf("被拒的重签不得作废旧码: before=%d after=%d err=%v", before, after, err)
 	}
 }
+
+// TestRecoveryRegenerate_BootstrapMarkFollowsValidation 守住 #890 review 第 4 条：自举标记只在
+// 凭据真的会落库时才写 —— 一个注定 400 的新密码（太短 / 全空白）不得给账号留下永久标记。
+func TestRecoveryRegenerate_BootstrapMarkFollowsValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pass string
+	}{
+		{"太短", "short7c"},
+		{"全空白", "        "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newRecoveryTestEnv(t)
+			if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+				t.Fatalf("clear password: %v", err)
+			}
+			rr := recReq(t, env, "POST", "/v1/auth/password", map[string]string{"newPassword": tc.pass}, true)
+			if rr.Code != 400 {
+				t.Fatalf("不合规的新密码应 400, got %d %s", rr.Code, rr.Body.String())
+			}
+			if only, err := env.db.UserBootstrapOnly(env.userID); err != nil || only {
+				t.Fatalf("被拒的设密码不得留下自举标记: only=%v err=%v", only, err)
+			}
+			if st, err := env.svc.PasswordStatus(env.userID); err != nil || st.HasPassword {
+				t.Fatalf("被拒的设密码不得落库: st=%+v err=%v", st, err)
+			}
+		})
+	}
+}
+
+// TestPasswordStatus_ExposesBootstrapOnly 是安全页第三态的数据来源（#890）：状态接口必须
+// 明确告诉前端「账号已标记」，否则页面只能继续给「先设置密码」这条反向指引。
+func TestPasswordStatus_ExposesBootstrapOnly(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	decode := func(rr *httptest.ResponseRecorder) map[string]any {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &m); err != nil {
+			t.Fatalf("decode: %v (%s)", err, rr.Body.String())
+		}
+		return m
+	}
+	rr := recReq(t, env, "GET", "/v1/auth/password", nil, true)
+	if rr.Code != 200 {
+		t.Fatalf("status 应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	if got := decode(rr)["bootstrapOnly"]; got != false {
+		t.Fatalf("未标记时 bootstrapOnly 必须是 false, got %v", got)
+	}
+	if err := env.svc.MarkBootstrapOnly(env.userID); err != nil {
+		t.Fatalf("MarkBootstrapOnly: %v", err)
+	}
+	if got := decode(recReq(t, env, "GET", "/v1/auth/password", nil, true))["bootstrapOnly"]; got != true {
+		t.Fatalf("置位后 bootstrapOnly 必须是 true, got %v", got)
+	}
+}
