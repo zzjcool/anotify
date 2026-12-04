@@ -458,6 +458,20 @@ message:
     logs_expired_gone: "保持期間を過ぎたかノードが破棄したため、元には戻りません。"
     logs_not_archived: "この実行のログアーカイブはまだありません"
     logs_not_archived_hint: "ノードがまだ実行中か、ログがまだアーカイブされていません。終了後に再読み込みしてください。"
+    logs_follow: "リアルタイム追尾"
+    logs_follow_stop: "追尾を停止"
+    logs_live: "リアルタイム追尾中"
+    logs_snapshot: "ハブの末尾スナップショット（ノードのアーカイブは利用不可）"
+    logs_stream_done: "この実行は終了しました"
+    logs_stream_replaced: "新しい実行に置き換えられました — 最新の実行を追跡します"
+    logs_snapshot_at: "ハブの末尾スナップショット（{at} に書き込み）。リアルタイム読み取りではありません"
+    logs_follow_previous: "「前回の実行」はリアルタイム追尾に対応していません。「現在」に戻してください"
+    logs_offline: "ノードがオフラインのため、この実行のログアーカイブを読めません"
+    logs_timeout: "ノードが制限時間内に応答しませんでした"
+    logs_unreadable: "ノード上のログアーカイブを読み取れません"
+    logs_internal: "ハブ内部エラーです。しばらくしてから再試行してください"
+    logs_stream_failed: "ログストリームが中断しました：{reason}"
+    logs_stream_refused: "サーバーがライブ追跡を拒否しました（同時接続上限またはセッション切れ）。停止しました。後で再試行してください"
     emissions: "emit 記録（拒否を含む）"
     missing: "URL にタスク id がありません。"
     not_found: "タスクがない、削除済み、または別の名前空間です。"
@@ -2237,6 +2251,7 @@ trace:
     pruned_link: '剪枝の詳細を見る'
     empty: "このトレースから送出されたタスクはありません。"
     no_pruned: "保持されている枝刈り記録はありません。"
+    autorefresh: "自動更新中（{n} 秒ごと）"
     missing: "URL にトレース ID がありません（?traceId=trace_xxx）。"
 
 srcpage:

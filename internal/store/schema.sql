@@ -976,3 +976,15 @@ ALTER TABLE nodes ADD COLUMN drained_at  INTEGER;                    -- 置排�
 ALTER TABLE nodes ADD COLUMN drained_by  TEXT NOT NULL DEFAULT '';    -- 置排空的操作人快照（空 = 非会话主体或迁移前）
 UPDATE nodes SET draining = 1 WHERE status = 'draining';
 UPDATE nodes SET status = 'offline' WHERE status = 'draining';
+-- +migration 30 task_log_tail
+-- 尾段日志快照（#810）：节点离线/档案过期后仍能看到失败前的最后几十行。只是中枢侧缓存。
+CREATE TABLE IF NOT EXISTS task_log_tails (
+    task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    attempt    INTEGER NOT NULL,
+    node_id    TEXT NOT NULL DEFAULT '',
+    lines      TEXT NOT NULL DEFAULT '[]',
+    truncated  INTEGER NOT NULL DEFAULT 0,
+    byte_size  INTEGER NOT NULL DEFAULT 0,
+    stored_at  INTEGER NOT NULL,
+    PRIMARY KEY (task_id, attempt)
+);

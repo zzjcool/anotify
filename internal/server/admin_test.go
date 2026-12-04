@@ -45,7 +45,6 @@ func newAdminTestEnv(t *testing.T) *adminTestEnv {
 	if err != nil {
 		t.Fatalf("register admin: %v", err)
 	}
-	// member 用户
 	memberU := &store.User{ID: store.NewUserID(), Username: "member", DisplayName: "成员", CreatedAt: store.Now()}
 	if _, err := db.RegisterUser(ctx, memberU); err != nil {
 		t.Fatalf("register member: %v", err)
@@ -179,7 +178,6 @@ func TestAdmin_ChangeRole(t *testing.T) {
 	if rec.Code != 200 {
 		t.Errorf("提权 member 应 200, got %d body=%s", rec.Code, rec.Body.String())
 	}
-	// 校验落库
 	u, _ := env.db.GetUserByID(env.memberID)
 	if u.Role != store.RoleAdmin {
 		t.Errorf("member role 应已变 admin, got %q", u.Role)

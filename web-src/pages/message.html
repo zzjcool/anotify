@@ -68,8 +68,6 @@
     display: block;
   }
   /* 错误态的颜色在 ui.css 的「状态语义修饰 is-*」一节（#372：页面不再写一份）。 */
-  /* 卡片内的小块（日志 / emissions / 动作错误）：图标与内距收一档，
-     不要在一个区块里画一个整页空态 */
   .msg-state.is-compact {
     gap: 6px;
     padding: 18px 12px;
@@ -337,9 +335,6 @@
         back: { href: backToList(), text: t("message.back_events", "返回事件流") },
       });
     }
-    /* 三种「不是载入失败」的打开方式：缺参 / 404 / 其他，各自给正确的下一步。
-       404 与缺参走共享的「找不到」组件（#576）：任务过期被清理是**高频正常场景**，
-       不能再画成「载入失败」+ 重试 + 复制详情。 */
     function openState(error) {
       if (error && error.status === 404) {
         // #576：任务过期被清理是高频正常场景，必须走共享的「找不到」组件（含保留期说明）。
@@ -377,7 +372,6 @@
       abandoned: "badge-neutral",
       lease_expired: "badge-neutral",
     };
-    /* 卡片内的小失败态：同口径文案，但用紧凑骨架（不带「返回事件流」）。 */
     function inlineFailure(error, retry) {
       const facts = A.errorFacts(error);
       return stateNode({
@@ -388,10 +382,10 @@
         retry: facts.retry ? retry : undefined,
       });
     }
-    function section(title, id) {
+    function section(title, id, mount) {
       const body = el("div", { id, class: "grid gap-4" });
       const card = el("section", { class: "card card-pad grid gap-4" }, el("h3", { class: "card-title", text: title }), body);
-      content.append(card);
+      (mount || content).append(card);
       return body;
     }
     function json(value, label) {
@@ -423,8 +417,6 @@
       return box;
     }
     /* ---------- #375：结构化视图帮手 ---------- */
-    /* 参数/错误对象 → 键值表（标量直接显示，嵌套对象给紧凑 JSON 字符串）。
-       空对象不编一行空表，只说「无」。 */
     function kvList(value, emptyText, prefix) {
       if (!value || typeof value !== "object" || Array.isArray(value) || !Object.keys(value).length)
         return el("p", { class: "card-sub", text: emptyText });
@@ -458,7 +450,6 @@
        也不写「没有保留…」这类占位句。 */
     function envRows(facts) {
       const list = el("dl", { class: "grid b2-facts gap-4" });
-      // Model strips values and unknown diagnostic fields, including per attempt.
       facts.forEach(fact => list.append(field(fact.name, fact.source)));
       return list;
     }
@@ -709,6 +700,32 @@
       trace.hidden = !task.traceUID;
       if (task.traceUID) trace.href = "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceUID=" + encodeURIComponent(task.traceUID);
       const facts = section(t("message.v4.diagnostics"), "task-facts");
+      paintFacts(facts);
+      const params = section(t("message.v4.params"), "task-params");
+      params.append(kvList(task.params, t("uxaudit.dev.none"), ""), rawFold(t("message.v4.params"), task.params));
+      if (task.envDiagnostics.length) {
+        const env = section(t("message.v4.env"), "task-env");
+        env.append(el("p", { class: "card-sub", text: t("message.v4.env_hint") }), envRows(task.envDiagnostics));
+      }
+      const result = section(t("message.v4.result"), "task-result");
+      paintResult(result);
+      content.append(el("div", { id: "task-attempts-slot" }));
+      paintAttempts();
+      renderLogsControls();
+      maybeAutoFollow();
+      const emitted = section(t("message.v4.emissions"), "task-emissions");
+      emissionsCard = emitted.parentElement;
+      if (emissionsCard) emissionsCard.hidden = true;
+      emitted.append(el("div", { id: "emissions-list", class: "grid gap-4" }),
+        el("div", { id: "emissions-error", role: "status" }));
+      const more = el("button", { id: "emissions-more", class: "btn btn-ghost", type: "button", text: t("events.v4.more") });
+      more.disabled = true;
+      more.addEventListener("click", () => loadEmissions(true));
+      emitted.append(more);
+    }
+    /* 三个 paint* 都可重复调用（先清空自己那一块）：整页重画会清掉已到的日志行与选区。 */
+    function paintFacts(body) {
+      body.replaceChildren();
       /* MSG-1：空值字段不占位。真实值进网格，空字段收成一行 11.5px 注脚
          （仍留在 #task-facts 的文本里：e2e 按字段名断言，不把「没有值」
          当成字段不存在）。 */
@@ -782,15 +799,15 @@
         cancelBadge.setAttribute("title", t("message.v4.cancelling_hint"));
         badges.push(cancelBadge);
       }
-      facts.append(...badges,
+      body.append(...badges,
         el("dl", { class: "grid b2-facts gap-4" }, ...filled.map(([label, value]) => field(label, value))));
       if (unset.length) {
-        facts.append(el("p", { class: "msg-unset" },
+        body.append(el("p", { class: "msg-unset" },
           el("b", { text: t("uxaudit.doc.msg_unset", "未设置") + " " }),
           el("span", { text: unset.join(" · ") })));
       }
-      facts.append(devFold(devEntries));
-      if (task.phase === "pending" && !task.attempt && !task.waitingReason) facts.append(pendingDiagnosis());
+      body.append(devFold(devEntries));
+      if (task.phase === "pending" && !task.attempt && !task.waitingReason) body.append(pendingDiagnosis());
       const actions = el("div", { class: "flex flex-wrap gap-2" });
       if (terminal.has(task.phase)) {
         const rerun = el("button", { id: "task-rerun", class: "btn", type: "button", text: t("message.v4.rerun") });
@@ -805,75 +822,64 @@
         button.addEventListener("click", () => action(kind));
         actions.append(button);
       }
-      facts.append(actions, el("div", { id: "task-action-error", role: "status" }));
+      body.append(actions, el("div", { id: "task-action-error", role: "status" }));
       if (terminal.has(task.phase) && task.idempotent === false) {
-        facts.append(el("p", { id: "task-no-retry", class: "card-sub b2-wrap", text: t("message.v4.retry_note") }));
+        body.append(el("p", { id: "task-no-retry", class: "card-sub b2-wrap", text: t("message.v4.retry_note") }));
       }
-      const params = section(t("message.v4.params"), "task-params");
-      params.append(kvList(task.params, t("uxaudit.dev.none"), ""), rawFold(t("message.v4.params"), task.params));
-      /* C-4：没有数据的块整块不占版面 —— 标题与空态都不渲染，只留真有的内容。 */
-      if (task.envDiagnostics.length) {
-        const env = section(t("message.v4.env"), "task-env");
-        env.append(el("p", { class: "card-sub", text: t("message.v4.env_hint") }), envRows(task.envDiagnostics));
-      }
-      const result = section(t("message.v4.result"), "task-result");
+    }
+    function paintResult(body) {
+      body.replaceChildren();
       /* #375：结果 = 摘要 + 结构化错误 + 产物清单；原始 JSON 进「查看原始」。
          注：产物 sha256 保留在首屏 —— 它是下载寻址的清单哈希（不是内部字段）。 */
-      result.append(el("p", { class: "b2-wrap" },
+      body.append(el("p", { class: "b2-wrap" },
         el("span", { "data-raw-content": "", text: task.result.summary || "—" })));
-      if (task.result.error) result.append(errorFacts(task.result.error));
-      task.result.artifacts.forEach(artifact => result.append(artifactRow(artifact)));
-      result.append(rawFold("JSON", { summary: task.result.summary, error: task.result.error }));
-      if (task.attempts.length) {
-        const attempts = section(t("message.v4.attempts"), "task-attempts");
-        attempts.append(el("p", { class: "card-sub", text: t("message.v4.attempts_hint") }));
-        const attemptDuration = (fact) => {
-          if (fact.durationSec != null) return fact.durationSec + "s";
-          if (fact.startedAt && fact.finishedAt) {
-            const ms = Date.parse(fact.finishedAt) - Date.parse(fact.startedAt);
-            if (Number.isFinite(ms) && ms >= 0) return Math.round(ms / 1000) + "s";
-          }
-          return t("message.v4.attempt_running");
-        };
+      if (task.result.error) body.append(errorFacts(task.result.error));
+      task.result.artifacts.forEach(artifact => body.append(artifactRow(artifact)));
+      body.append(rawFold("JSON", { summary: task.result.summary, error: task.result.error }));
+    }
+    function paintAttempts() {
+      const slot = node("task-attempts-slot");
+      if (!slot) return;
+      slot.replaceChildren();
+      slot.hidden = !task.attempts.length;
+      if (!task.attempts.length) return;
+      const attempts = section(t("message.v4.attempts"), "task-attempts", slot);
+      attempts.append(el("p", { class: "card-sub", text: t("message.v4.attempts_hint") }));
+      const attemptDuration = (fact) => {
+        if (fact.durationSec != null) return fact.durationSec + "s";
+        if (fact.startedAt && fact.finishedAt) {
+          const ms = Date.parse(fact.finishedAt) - Date.parse(fact.startedAt);
+          if (Number.isFinite(ms) && ms >= 0) return Math.round(ms / 1000) + "s";
+        }
+        return t("message.v4.attempt_running");
+      };
 
-        task.attempts.forEach(fact => {
-          const { ...safeFacts } = fact;
-          const box = el("div", { class: "card card-pad grid gap-4", "data-attempt": String(fact.attempt) });
-          const head = el("div", { class: "flex flex-wrap items-center gap-4" },
-            el("span", { class: "badge badge-neutral", text: "#" + fact.attempt }),
-            el("span", { class: "mono b2-wrap", text: fact.nodeName || "—" }),
-            el("span", { class: "card-sub", text: t("message.v4.phase." + fact.phase) }),
-            el("span", { class: "card-sub", text: t("message.v4.slot_label") + " " + (fact.slot == null ? "—" : fact.slot) }),
-            el("span", { class: "card-sub", text: attemptDuration(fact) }));
-          const logsButton = el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("message.v4.attempt_logs") });
-          logsButton.addEventListener("click", () => loadLogs(fact.attempt));
-          head.append(logsButton);
-          box.append(head);
-          const facts = el("dl", { class: "grid gap-4" },
-            field(t("message.v4.started_at_label"), fact.startedAt || "—"),
-            field(t("message.v4.finished_at_label"), fact.finishedAt || "—"),
-            field(t("message.v4.reclaim_label"), fact.reclaimReason || "—"),
-            field(t("message.v4.exit_code_label"), fact.exitCode == null ? "—" : fact.exitCode));
-          box.append(facts);
-          if (fact.error) box.append(el("p", { class: "card-sub mono b2-wrap", text: fact.error }));
-          const fold = el("details", { class: "devf" });
-          fold.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") })),
-            el("div", { class: "devf-body" }, json(safeFacts, "JSON")));
-          box.append(fold);
-          attempts.append(box);
-        });
-      }
-      renderLogsControls();
-      const emitted = section(t("message.v4.emissions"), "task-emissions");
-      /* emit 事实是异步拉的：先藏整块，拿到东西再显出来（没拿到就是没这块）。 */
-      emissionsCard = emitted.parentElement;
-      if (emissionsCard) emissionsCard.hidden = true;
-      emitted.append(el("div", { id: "emissions-list", class: "grid gap-4" }),
-        el("div", { id: "emissions-error", role: "status" }));
-      const more = el("button", { id: "emissions-more", class: "btn btn-ghost", type: "button", text: t("events.v4.more") });
-      more.disabled = true;
-      more.addEventListener("click", () => loadEmissions(true));
-      emitted.append(more);
+      task.attempts.forEach(fact => {
+        const { ...safeFacts } = fact;
+        const box = el("div", { class: "card card-pad grid gap-4", "data-attempt": String(fact.attempt) });
+        const head = el("div", { class: "flex flex-wrap items-center gap-4" },
+          el("span", { class: "badge badge-neutral", text: "#" + fact.attempt }),
+          el("span", { class: "mono b2-wrap", text: fact.nodeName || "—" }),
+          el("span", { class: "card-sub", text: t("message.v4.phase." + fact.phase) }),
+          el("span", { class: "card-sub", text: t("message.v4.slot_label") + " " + (fact.slot == null ? "—" : fact.slot) }),
+          el("span", { class: "card-sub", text: attemptDuration(fact) }));
+        const logsButton = el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("message.v4.attempt_logs") });
+        logsButton.addEventListener("click", () => loadLogs(fact.attempt));
+        head.append(logsButton);
+        box.append(head);
+        const facts = el("dl", { class: "grid gap-4" },
+          field(t("message.v4.started_at_label"), fact.startedAt || "—"),
+          field(t("message.v4.finished_at_label"), fact.finishedAt || "—"),
+          field(t("message.v4.reclaim_label"), fact.reclaimReason || "—"),
+          field(t("message.v4.exit_code_label"), fact.exitCode == null ? "—" : fact.exitCode));
+        box.append(facts);
+        if (fact.error) box.append(el("p", { class: "card-sub mono b2-wrap", text: fact.error }));
+        const fold = el("details", { class: "devf" });
+        fold.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") })),
+          el("div", { class: "devf-body" }, json(safeFacts, "JSON")));
+        box.append(fold);
+        attempts.append(box);
+      });
     }
     function renderLogsControls() {
       const logs = section(t("message.v4.logs"), "task-logs");
@@ -885,9 +891,21 @@
         el("label", { class: "field-label", text: "tailLines" }, el("input", { id: "logs-tail", class: "input", type: "number", min: "0", value: "100" })),
         el("label", { class: "field-label", text: "sinceSeconds" }, el("input", { id: "logs-since", class: "input", type: "number", min: "0" })),
         el("button", { class: "btn btn-ghost", type: "submit", text: t("events.v4.refresh") }));
-      controls.addEventListener("submit", event => { event.preventDefault(); loadLogs(); });
-      choice.addEventListener("change", () => loadLogs());
+      if (followSupported) {
+        const follow = el("button", { id: "logs-follow", class: "btn btn-ghost btn-sm", type: "button",
+          "aria-pressed": "false", text: t("message.v4.logs_follow", "实时跟随") });
+        follow.addEventListener("click", event => {
+          event.preventDefault();
+          if (followSource) { followStopped = true; stopFollow(); }
+          else { followStopped = false; startFollow(currentAttempt()); }
+        });
+        controls.append(follow);
+      }
+      controls.addEventListener("submit", event => { event.preventDefault(); stopFollow(); loadLogs(); });
+      /* 无条件绑定：没有 EventSource 时切换「当前 / 上一次执行」也必须有反应。 */
+      choice.addEventListener("change", () => { stopFollow(); syncFollowAvailability(); loadLogs(); });
       logs.append(controls, el("div", { id: "logs-status", class: "card-sub" }), el("div", { id: "logs-output" }));
+      syncFollowAvailability();
     }
     function logParts(at) { // ISO 拆成 [日期, HH:MM:SS.mmm]；解析不出来就原样放时钟位（不猜也不隐藏）
       const text = at == null ? "" : String(at);
@@ -934,6 +952,77 @@
         return "";
       }
     }
+    /* 快照不是实时读取：来源与时间写在状态行上，否则看起来像节点还在回话（#810 review）。 */
+    function snapshotNote(at) {
+      if (!at) return t("message.v4.logs_snapshot", "来自中枢尾部快照（节点档案不可用）");
+      return t("message.v4.logs_snapshot_at", "来自中枢尾部快照（写入于 {at}），不是实时读取")
+        .replace("{at}", A.fmt.absolute(at));
+    }
+    function logsStatusLine(doc) {
+      const parts = [t("message.v4.attempt") + " " + doc.attempt,
+        t(doc.truncated ? "message.v4.truncated" : "message.v4.complete")];
+      if (doc.snapshot) parts.push(snapshotNote(doc.snapshotAt));
+      return parts.join(" · ");
+    }
+    /* 「上一次执行」的跟随要先把 previous 换算成 attempt；这里直接禁用更省事（#810 review）。 */
+    function syncFollowAvailability() {
+      const button = followNode();
+      if (!button) return;
+      const previous = node("logs-previous") && node("logs-previous").value === "true";
+      button.disabled = previous;
+      button.setAttribute("aria-disabled", previous ? "true" : "false");
+      button.setAttribute("title", previous
+        ? t("message.v4.logs_follow_previous", "「上一次执行」不支持实时跟随：切回「当前」再跟随")
+        : "");
+    }
+    /* 活跃任务的日志默认跟着（#810）；手动停过就不再自动开启。 */
+    function maybeAutoFollow() {
+      if (!followSupported || followStopped || followSource || !task) return;
+      if (terminal.has(task.phase) || neverRan()) return;
+      if (!node("logs-output")) return;
+      startFollow(currentAttempt());
+    }
+    /* 可见性感知的事实轮询（#810）：SSE 只送日志，相位徽章不会自己走到终态。 */
+    const ACTIVE_PHASES = new Set(["pending", "running"]);
+    const TASK_REFRESH_MS = 5000;
+    let factsTimer = null;
+    function factsKey(fact) {
+      return JSON.stringify([fact.phase, fact.attempt, fact.maxAttempts, fact.waitingReason,
+        fact.nextAttemptAt, fact.finishedAt, fact.nodeName, fact.cancelRequestedAt,
+        fact.result, fact.attempts]);
+    }
+    function stopFactsRefresh() {
+      if (factsTimer) clearTimeout(factsTimer);
+      factsTimer = null;
+    }
+    function scheduleFactsRefresh() {
+      stopFactsRefresh();
+      // 严格比较 "visible"：拿不到 Page Visibility 就不猜；不可见的页面不该继续拉节点。
+      if (!task || !ACTIVE_PHASES.has(task.phase) || document.visibilityState !== "visible") return;
+      factsTimer = setTimeout(() => { factsTimer = null; refreshFacts(); }, TASK_REFRESH_MS);
+    }
+    async function refreshFacts() {
+      const current = revision;
+      try {
+        const resource = await api(nsPath("tasks", name));
+        if (current !== revision || resource.kind !== "Task") return;
+        const next = model.task(resource);
+        if (factsKey(next) === factsKey(task)) return;
+        task = next;
+        repaintFacts();
+      } catch {
+        // 读失败不拆页面：下一轮再试。
+      } finally {
+        if (current === revision) scheduleFactsRefresh();
+      }
+    }
+    function repaintFacts() {
+      paintFacts(node("task-facts"));
+      paintResult(node("task-result"));
+      paintAttempts();
+      syncFollowAvailability();
+      maybeAutoFollow();
+    }
     let logRequest = 0;
     async function loadLogs(attempt) {
       const current = revision;
@@ -961,8 +1050,7 @@
         const doc = await api(nsPath("tasks", name) + "/logs?" + params);
         if (current !== revision || request !== logRequest) return;
         if (doc.taskId !== name || !Array.isArray(doc.lines) || typeof doc.truncated !== "boolean") throw new Error("malformed Task logs");
-        node("logs-status").textContent = t("message.v4.attempt") + " " + doc.attempt +
-          " · " + t(doc.truncated ? "message.v4.truncated" : "message.v4.complete");
+        node("logs-status").textContent = logsStatusLine(doc);
         output.replaceChildren();
         if (!doc.lines.length) output.append(el("p", { class: "card-sub", text: t("message.v4.logs_empty") }));
         else output.append(logLines(doc.lines, t("message.v4.logs")));
@@ -991,6 +1079,143 @@
         output.replaceChildren(inlineFailure(error, loadLogs));
       }
     }
+    const FOLLOW_MAX_LINES = 5000;
+    const followSupported = typeof EventSource === "function";
+    let followSource = null;
+    let followLines = [];
+    let followAttempt = 0;
+    let followTruncated = false;
+    let followOrigin = "";  // 快照来源：一旦这些行来自快照，它就是这个**事实**，收尾不能覆盖
+    let followNote = "";    // 收尾提示（已结束 / 中断原因）
+    let followStopped = false;
+    let followHidden = false;  // 后台标签页掐掉的流（不是用户停的），切回来要续
+    function currentAttempt() {
+      return typeof task.attempt === "number" && task.attempt > 0 ? task.attempt : 0;
+    }
+    /* 封闭码 → 人话（#810 review）；未知码原样带上，排障需要它。 */
+    const FOLLOW_REASON_TEXT = {
+      node_offline: ["message.v4.logs_offline", "节点离线，读不到这次的日志档案"],
+      timeout: ["message.v4.logs_timeout", "节点没有在时限内回话"],
+      no_local_archive: ["message.v4.logs_expired", "日志档案已不可用"],
+      logs_unreadable: ["message.v4.logs_unreadable", "节点上的日志档案读不出来"],
+      internal: ["message.v4.logs_internal", "中枢内部错误，稍后再试"],
+    };
+    function followErrorText(reason) {
+      const hit = FOLLOW_REASON_TEXT[reason];
+      if (hit) return t(hit[0], hit[1]);
+      return reason
+        ? t("message.v4.logs_stream_failed", "日志流中断：{reason}").replace("{reason}", reason)
+        : t("message.v4.logs_stream_failed", "日志流中断：{reason}").replace("{reason}", "—");
+    }
+    function followNode() { return node("logs-follow"); }
+    function paintFollow() {
+      const output = node("logs-output");
+      if (!output) return;
+      output.replaceChildren();
+      if (!followLines.length) output.append(el("p", { class: "card-sub", text: t("message.v4.logs_empty") }));
+      else output.append(logLines(followLines, t("message.v4.logs")));
+      const status = node("logs-status");
+      if (!status) return;
+      const parts = [t("message.v4.attempt") + " " + (followAttempt || "—"),
+        t(followTruncated ? "message.v4.truncated" : "message.v4.complete")];
+      if (followSource) parts.push(t("message.v4.logs_live", "实时跟随中"));
+      if (followOrigin) parts.push(followOrigin);
+      if (followNote) parts.push(followNote);
+      status.textContent = parts.join(" · ");
+    }
+    function mergeFollow(fact) {
+      for (const line of fact.lines || []) {
+        if (!line || typeof line.sequence !== "number") continue;
+        const lastSeq = followLines.length ? followLines[followLines.length - 1].sequence : 0;
+        if (line.sequence <= lastSeq) continue; // 重连会重放已到的行
+        followLines.push(line);
+      }
+      if (followLines.length > FOLLOW_MAX_LINES) followLines = followLines.slice(-FOLLOW_MAX_LINES);
+      if (typeof fact.truncated === "boolean") followTruncated = fact.truncated;
+      if (typeof fact.attempt === "number" && fact.attempt > 0) followAttempt = fact.attempt;
+    }
+    function stopFollow() {
+      if (followSource) {
+        followSource.close();
+        followSource = null;
+      }
+      const button = followNode();
+      if (button) {
+        button.setAttribute("aria-pressed", "false");
+        button.textContent = t("message.v4.logs_follow", "实时跟随");
+      }
+      paintFollow();
+    }
+    function lastFollowSequence() {
+      const last = followLines.length ? followLines[followLines.length - 1] : null;
+      return last && typeof last.sequence === "number" ? last.sequence : 0;
+    }
+    /* afterSequence 只在切后台又切回来时传：续传点让重连不重放已到的行（#810）。 */
+    function startFollow(attempt, afterSequence) {
+      if (!followSupported || !name) return;
+      stopFollow();
+      followAttempt = typeof attempt === "number" ? attempt : 0;
+      followHidden = false;
+      const resume = typeof afterSequence === "number" && afterSequence > 0;
+      if (!resume) {
+        followLines = [];
+        followTruncated = false;
+        followOrigin = "";
+        followNote = "";
+      }
+      const params = new URLSearchParams({ tailLines: "200" });
+      if (followAttempt > 0) params.set("attempt", String(followAttempt));
+      if (resume) params.set("afterSequence", String(afterSequence));
+      const output = node("logs-output");
+      if (output) output.replaceChildren(el("p", { class: "card-sub", text: t("events.v4.loading") }));
+      const source = new EventSource(nsPath("tasks", name) + "/logs/stream?" + params);
+      followSource = source;
+      const button = followNode();
+      if (button) {
+        button.setAttribute("aria-pressed", "true");
+        button.textContent = t("message.v4.logs_follow_stop", "停止跟随");
+      }
+      source.addEventListener("logs", event => {
+        const fact = JSON.parse(event.data);
+        mergeFollow(fact);
+        paintFollow();
+      });
+      source.addEventListener("snapshot", event => {
+        const fact = JSON.parse(event.data);
+        mergeFollow(fact);
+        followOrigin = snapshotNote(fact.snapshotAt);
+        paintFollow();
+      });
+      source.addEventListener("end", event => {
+        let reason = "";
+        try { reason = JSON.parse(String(event && event.data) || "{}").reason || ""; } catch { reason = ""; }
+        followNote = reason === "attempt_replaced"
+          ? t("message.v4.logs_stream_replaced", "这次执行已被新的执行取代，跟随最新一次")
+          : t("message.v4.logs_stream_done", "这次执行已结束");
+        stopFollow();
+        if (reason === "attempt_replaced") refreshFacts();
+      });
+      source.addEventListener("error", event => {
+        // 服务端发来的 error 事件带 data（封闭码）；传输层事件的 data 为空。
+        if (event && typeof event.data === "string" && event.data) {
+          let reason = "";
+          try { reason = JSON.parse(event.data).reason || ""; } catch { reason = ""; }
+          followStopped = true;
+          stopFollow();
+          followNote = followErrorText(reason);
+          paintFollow();
+          return;
+        }
+        // EventSource 只在 CONNECTING 时自动重连；CLOSED = HTTP 非 200（429/401/404），
+        // 不收尾就会一直显示「实时跟随中」（#810 review 4）。
+        if (source.readyState !== 2) return;
+        followStopped = true;
+        stopFollow();
+        followNote = t("message.v4.logs_stream_refused", "服务器拒绝了实时跟随（并发上限或会话过期）；已停止，稍后重试");
+        paintFollow();
+      });
+      paintFollow();
+    }
     async function loadEmissions(more = false) {
       if (emissionBusy) return;
       const current = revision;
@@ -1002,7 +1227,6 @@
         if (more && emissionCursor) params.set("continue", emissionCursor);
         const doc = await api(nsPath("tasks", name) + "/emissions?" + params);
         if (current !== revision) return;
-        // 分页游标可省略（末页不给 metadata.continue）：缺省即"没有更多"，不是畸形。
         if (!Array.isArray(doc.items) || (doc.metadata?.continue != null && typeof doc.metadata.continue !== "string")) throw new Error("malformed Task emissions");
         /* 一条 emission 的稳定身份**不一定**是 eventId：emit 建出下游任务时回执里
          * 只有 taskId（eventId 只在剪枝/派发失败这类"有事件行"的情形才有，见
@@ -1032,7 +1256,6 @@
           list.append(row);
         }
         if (!emissions.size) {
-          /* 没有 emit 就是没有：不写「没有保留的 emit 事实」。 */
           if (emissionsCard) emissionsCard.hidden = true;
         } else if (emissionsCard) {
           emissionsCard.hidden = false;
@@ -1068,6 +1291,7 @@
         await Promise.all([loadLogs(), loadEmissions()]);
       } catch (error) {
         if (current === revision) {
+          stopFactsRefresh();
           content.replaceChildren();
           node("msg-trace").hidden = true;
           node("msg-error").replaceChildren(openState(error));
@@ -1076,8 +1300,29 @@
         if (current === revision) {
           content.removeAttribute("aria-busy");
           node("msg-refresh").disabled = false;
+          scheduleFactsRefresh();
         }
       }
+    }
+    /* #810：不可见就停手（SSE 仍在每秒向节点要日志），切回可见再续。 */
+    function resumeOnVisible() {
+      scheduleFactsRefresh();
+      if (!followHidden) return;
+      followHidden = false;
+      if (!followStopped && !followSource) startFollow(currentAttempt(), lastFollowSequence());
+    }
+    if (document.addEventListener) {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          resumeOnVisible();
+          return;
+        }
+        stopFactsRefresh();
+        if (followSource) {
+          followHidden = true;
+          stopFollow();
+        }
+      });
     }
     node("msg-refresh").addEventListener("click", load);
     node("rerun-submit").addEventListener("click", submitRerun);

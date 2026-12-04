@@ -458,6 +458,20 @@ message:
     logs_expired_gone: "The archive has passed its retention window or the node dropped it, and it will not come back."
     logs_not_archived: "No log archive for this attempt yet"
     logs_not_archived_hint: "The node is still running, or the logs have not been archived yet; reload when it finishes."
+    logs_follow: "Follow live"
+    logs_follow_stop: "Stop following"
+    logs_live: "Following live"
+    logs_snapshot: "From the hub tail snapshot (node archive unavailable)"
+    logs_stream_done: "This attempt has finished"
+    logs_stream_replaced: "A newer attempt replaced this one — following the latest"
+    logs_snapshot_at: "From the hub tail snapshot (written at {at}), not a live read"
+    logs_follow_previous: "Live follow is not available for the previous attempt: switch back to current"
+    logs_offline: "The node is offline, so this attempt's log archive cannot be read"
+    logs_timeout: "The node did not answer within the time limit"
+    logs_unreadable: "The log archive on the node cannot be read"
+    logs_internal: "Internal hub error; try again shortly"
+    logs_stream_failed: "The log stream stopped: {reason}"
+    logs_stream_refused: "The server refused the live stream (concurrency limit or expired session); stop and retry"
     emissions: "Emit facts (rejections included)"
     missing: "URL is missing task id."
     not_found: "Task not found, cleaned up, or outside this namespace."
@@ -2237,6 +2251,7 @@ trace:
     pruned_link: 'See pruned detail'
     empty: "This trace dispatched no tasks."
     no_pruned: "No retained pruning facts."
+    autorefresh: "Auto-refreshing (every {n}s)"
     missing: "The URL is missing the Trace ID (?traceId=trace_xxx)."
 
 srcpage:

@@ -378,6 +378,12 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		rl:      lims,
 		display: &nsDisplay{},
 	}
+	// 尾段日志快照的后台写者（#810 review）：读路径只入队，库写与关停收尾都在 app 上。
+	deps.LogTails = newLogTailWriter(db, slog.Default())
+	app.runBackgroundLoop(ctx, "log-tail", func(loopCtx context.Context) error {
+		deps.LogTails.Run(loopCtx)
+		return nil
+	})
 
 	var artifactGC *resultspool.GC
 	if spool != nil && cfg.ArtifactGCInterval() > 0 {

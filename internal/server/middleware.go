@@ -285,6 +285,11 @@ func (w *gzipResponseWriter) WriteHeader(code int) {
 		w.ResponseWriter.WriteHeader(code)
 		return
 	}
+	if isServerStreamContentType(w.Header().Get("Content-Type")) {
+		w.decided, w.wroteHeader = true, true
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if !w.canCompress {
 		// 客户端不接受 gzip：没有"要不要压"的悬念，立即定局（只补 Vary）。
 		// 不把响应多攒一层——不压的时候缓冲纯是白付延迟。
@@ -477,15 +482,23 @@ func qValueIsZero(params string) bool {
 // isCompressibleContentType 判断这份 Content-Type 值不值得压（契约 §3.3 第 4 条）。
 func isCompressibleContentType(ct string) bool {
 	// 去掉 "; charset=utf-8" 之类的参数再比对。
-	if i := strings.IndexByte(ct, ';'); i >= 0 {
-		ct = ct[:i]
-	}
-	ct = strings.ToLower(strings.TrimSpace(ct))
+	ct = contentTypeBase(ct)
 	switch ct {
 	case "application/json", "application/javascript", "image/svg+xml":
 		return true
 	}
 	return strings.HasPrefix(ct, "text/")
+}
+
+func isServerStreamContentType(ct string) bool {
+	return contentTypeBase(ct) == "text/event-stream"
+}
+
+func contentTypeBase(ct string) string {
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = ct[:i]
+	}
+	return strings.ToLower(strings.TrimSpace(ct))
 }
 
 // bodyAllowed 报告该状态码是否可能有响应体（契约 §3.3 第 6 条）。

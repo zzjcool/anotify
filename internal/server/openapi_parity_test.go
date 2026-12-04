@@ -125,7 +125,7 @@ const (
 	// bareMountFloor 是 bareMountSpec() 的条目数。
 	bareMountFloor = 25
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 146
+	muxPatternCount = 147
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
@@ -162,8 +162,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 154 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 154（152 + #598 身份复核的两条 stepup 路径）", len(ops))
+	if len(ops) != 155 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 155（152 + #598 身份复核的两条 stepup 路径 + #810 任务日志实时流）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -3277,6 +3277,7 @@ func parityPairs() []parityPair {
 		{GoLabel: "taskEnvDiagnostic", File: "resource.yaml", Schema: "TaskEnvDiagnostic", Sample: taskEnvDiagnostic{}},
 		{GoLabel: "taskAttemptDoc", File: "resource.yaml", Schema: "TaskAttempt", Sample: taskAttemptDoc{}},
 		{GoLabel: "taskLogsDoc", File: "resource.yaml", Schema: "TaskLogs", Sample: taskLogsDoc{}},
+		{GoLabel: "taskLogStreamEvent", File: "resource.yaml", Schema: "TaskLogStreamEvent", Sample: taskLogStreamEvent{}},
 		{GoLabel: "protocol.LogLine", File: "resource.yaml", Schema: "TaskLogLine", Sample: protocol.LogLine{}},
 		{GoLabel: "taskEmissionsList", File: "resource.yaml", Schema: "TaskEmissions", Sample: taskEmissionsList{}},
 		{GoLabel: "taskEmissionItem", File: "resource.yaml", Schema: "TaskEmissionItem", Sample: taskEmissionItem{}},
@@ -5992,6 +5993,11 @@ var nonJSONResponseOps = map[string]statusException{
 	"GET /v1/passkey-enroll/sessions/{id}/qr.txt": {
 		Reason:  "passkey 注册的二维码 ASCII 文本（text/plain），同上",
 		Witness: "internal/server/passkey_enroll_handlers.go:qr",
+	},
+	"GET /v1/namespaces/{namespace}/tasks/{taskId}/logs/stream": {
+		Reason: "响应体是 SSE 帧序列（text/event-stream），不是单个 JSON 文档：" +
+			"每帧一个事件名 + 单行 JSON，帧的形态由契约的 TaskLogStreamEvent 描述，而不是整体可反射的 DTO",
+		Witness: "internal/server/resource_task.go:logsStream",
 	},
 }
 

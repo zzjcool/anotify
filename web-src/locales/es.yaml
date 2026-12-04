@@ -458,6 +458,20 @@ message:
     logs_expired_gone: "El archivo superó su plazo de retención o el nodo lo descartó, y no se recuperará."
     logs_not_archived: "Todavía no hay archivo de logs para esta ejecución"
     logs_not_archived_hint: "El nodo sigue ejecutando, o los logs aún no se han archivado; recarga al terminar."
+    logs_follow: "Seguir en vivo"
+    logs_follow_stop: "Dejar de seguir"
+    logs_live: "Siguiendo en vivo"
+    logs_snapshot: "Desde la instantánea del tramo final del hub (archivo del nodo no disponible)"
+    logs_stream_done: "Esta ejecución ya terminó"
+    logs_stream_replaced: "Una ejecución nueva reemplazó a esta — siguiendo la más reciente"
+    logs_snapshot_at: "Desde la instantánea del tramo final del hub (escrita en {at}), no es una lectura en vivo"
+    logs_follow_previous: "La ejecución anterior no admite seguimiento en vivo: vuelve a «actual»"
+    logs_offline: "El nodo está desconectado, así que no se puede leer el archivo de esta ejecución"
+    logs_timeout: "El nodo no respondió dentro del límite de tiempo"
+    logs_unreadable: "El archivo de registros del nodo no se puede leer"
+    logs_internal: "Error interno del hub; inténtalo de nuevo en un momento"
+    logs_stream_failed: "El flujo de registros se interrumpió: {reason}"
+    logs_stream_refused: "El servidor rechazó el seguimiento en vivo (límite de conexiones o sesión caducada); detenido, reintenta luego"
     emissions: "Hechos emit (incluye rechazos)"
     missing: "Falta el id de tarea en la URL."
     not_found: "Tarea inexistente, eliminada o de otro espacio."
@@ -2237,6 +2251,7 @@ trace:
     pruned_link: 'Ver detalle de la poda'
     empty: "Esta traza no envió tareas."
     no_pruned: "No hay registros de poda retenidos."
+    autorefresh: "Actualización automática (cada {n} s)"
     missing: "Falta el ID de traza en la URL (?traceId=trace_xxx)."
 
 srcpage:
