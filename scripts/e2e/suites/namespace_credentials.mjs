@@ -360,9 +360,9 @@ async function main() {
 	H.check("G3 轮换响应不含新值", !rotReplace.text.includes(v2), "响应正文含明文值");
 	H.check("G4 轮换响应不含旧值", !rotReplace.text.includes(v1), "响应正文含明文值");
 	H.check(
-		"G5 轮换不改变读面形状（仍恰好三键）",
+		"G5 轮换不改变读面形状（仍恰好四键）",
 		JSON.stringify(Object.keys(rotReplace.json || {}).sort()) ===
-			JSON.stringify(["name", "updatedAt", "usedBy"]),
+			JSON.stringify(["allowedHosts", "name", "updatedAt", "usedBy"]),
 		JSON.stringify(Object.keys(rotReplace.json || {})),
 	);
 	const rotGet = await call(S("rot-token"));
