@@ -81,7 +81,6 @@ func TestCliAuthSession_ApproveDeny_AtomicConflict(t *testing.T) {
 		t.Fatalf("approve 应成功")
 	}
 
-	// 验证批准后字段
 	got, _ := db.GetCliAuthSession("cas_approve1")
 	if got.Status != CliAuthApproved {
 		t.Errorf("status got %q want %q", got.Status, CliAuthApproved)
@@ -192,7 +191,6 @@ func TestCliAuthSession_ConsumeAndCreateKey(t *testing.T) {
 		t.Errorf("approved 会话首次消费应返回 alreadyConsumed=false")
 	}
 
-	// 验证会话 consumed + key_id 回填
 	got, _ := db.GetCliAuthSession("cas_consume1")
 	if got.Status != CliAuthConsumed {
 		t.Errorf("status got %q want %q", got.Status, CliAuthConsumed)

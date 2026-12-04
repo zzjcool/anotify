@@ -963,3 +963,8 @@ UPDATE tasks
 ALTER TABLE cli_auth_sessions ADD COLUMN knock_nonce_hash TEXT NOT NULL DEFAULT '';
 ALTER TABLE cli_auth_sessions ADD COLUMN requester_ip    TEXT NOT NULL DEFAULT '';
 ALTER TABLE cli_auth_sessions ADD COLUMN requester_ua    TEXT NOT NULL DEFAULT '';
+
+-- +migration 28 task_rerun_edge_index
+CREATE INDEX IF NOT EXISTS idx_tasks_rerun_of
+    ON tasks(namespace_id, rerun_of)
+ WHERE rerun_of <> '';

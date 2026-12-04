@@ -420,6 +420,29 @@ export function readTaskRow(dbPath, id) {
 	);
 }
 
+// setTaskRerunOf 直改 tasks.rerun_of：**只用于造 #880 之前的旧数据形状**。
+//
+// 当年每次 rerun 都新开一条 trace，现在产品路径不会再产生这种行；要守住「散开的老 trace
+// 能被 relatedTraces 指出来」只能按当年的落盘形状直插/直改（历史行不迁移）。
+export function setTaskRerunOf(dbPath, taskID, rerunOf) {
+	return withDB(dbPath, (db) =>
+		db.prepare(`UPDATE tasks SET rerun_of = ? WHERE id = ?`).run(rerunOf, taskID),
+	);
+}
+
+// setTaskPhase 直改 tasks.phase：把重跑链摆成 #880 的真实现场（失败 → 失败 → 成功）。
+//
+// 任务是从真实 rerun 路径建出来的真行；只有相位直改，因为 mock WS 节点只回应套件显式
+// 驱动的帧，不会自己把这些 pending 行跑成终态（不会有并发写者覆盖）。
+export function setTaskPhase(dbPath, taskID, phase) {
+	const now = Math.floor(Date.now() / 1000);
+	return withDB(dbPath, (db) =>
+		db
+			.prepare(`UPDATE tasks SET phase = ?, finished_at = COALESCE(finished_at, ?) WHERE id = ?`)
+			.run(phase, now, taskID),
+	);
+}
+
 // seedPendingTask 直插一条 pending 任务并把 created_at 拨到过去。
 //
 // 为什么直插而不是「造出真实的派不出去」：真实路径需要「节点声明了能力但槽位占满」，

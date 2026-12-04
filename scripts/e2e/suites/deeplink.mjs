@@ -51,8 +51,6 @@ async function main() {
 	server = await H.startServer({ suiteName: "deeplink", rpId: "localhost" });
 	const s = H.seed(server.dbPath, "deeplink");
 
-	// ---------- 建能力 + 入口边（源 targets）+ 真节点，让事件能派成任务 ----------
-	//
 	// v4 没有 `/v1/edges` 写入口：边是**只读派生投影**（能力边来自 `spec.next`，
 	// 入口边来自 `source.spec.targets`，api-conventions §9 / A5）。所以这里改用语
 	// 资源本身表达同一条拓扑：`deeplink.src --go--> review`。
@@ -111,15 +109,11 @@ async function main() {
 		tasks: tasks0,
 		pruned: ev.json?.pruned,
 	}));
-	// v4 的回执元素是 `{taskId, capability}`（v3 的 `id` 已退役）。
 	const taskId = tasks0[0]?.taskId;
 	H.check("任务有 ID", typeof taskId === "string" && taskId.length > 0, JSON.stringify(tasks0[0]));
 	H.eq("任务能力是 review", tasks0[0]?.capability, "review");
 
-	// 派发证据：v4 的 assign 只记**候选**（phase 仍可能是 pending、没有租约），
-	// 所以「派到了这台节点」的证据是 node_id + assignment_id + node_name 写上，
-	// 而不是「离开 pending」。这条替换 v3 的「节点已上线」：后者只是造数前置，
-	// 而这里直接钉住「任务真的落到了那台节点」。
+	// assign 只记候选（phase 仍可能 pending），派到了的证据是 node_id + assignment_id 写上。
 	const dispatchedRow = await V.poll(
 		`任务 ${taskId} 被派到节点 ${node.name}`,
 		() => {
@@ -197,6 +191,44 @@ async function main() {
 		rerun.json?.spec?.capability?.version,
 		origBefore.json?.spec?.capability?.version,
 	);
+	const traceUID = origBefore.json?.spec?.traceUID;
+	H.eq("重跑继承原 trace（#880）", rerun.json?.spec?.traceUID, traceUID);
+	H.eq("重跑是链上第 2 次尝试", rerun.json?.status?.attemptIndex, 2);
+	const rerunAgain = await H.req(server.base, V.P.tasks(NS) + "/" + rerunId + "/rerun", {
+		method: "POST",
+		session: s.session,
+		body: {},
+	});
+	V.expectStatus("再重跑一次 → 200", rerunAgain, 200);
+	const rerunAgainId = rerunAgain.json?.metadata?.name;
+	H.check(
+		"第二次重跑仍是新任务",
+		typeof rerunAgainId === "string" && rerunAgainId.length > 0 && rerunAgainId !== rerunId,
+		String(rerunAgainId),
+	);
+	H.eq("第二次重跑的 rerunOf 指向上一次执行", rerunAgain.json?.spec?.rerunOf, rerunId);
+	H.eq("第二次重跑也在同一条 trace 上", rerunAgain.json?.spec?.traceUID, traceUID);
+	H.eq("第二次重跑是链上第 3 次尝试", rerunAgain.json?.status?.attemptIndex, 3);
+	const traceView = await H.req(server.base, V.P.trace(NS, traceUID), { session: s.session });
+	V.expectStatus("读这条 trace → 200", traceView, 200);
+	const attempts = (traceView.json?.tasks || []).map((it) => ({
+		id: it?.metadata?.name,
+		index: it?.status?.attemptIndex,
+		up: it?.spec?.rerunOf ?? null,
+	}));
+	H.eq("一条 trace 里看到三次尝试（#880 验收 5）", attempts.length, 3);
+	// tasks[] 按 (created_at, id) 排，同一秒内建的重跑没有先后保证：按序号归位再断言链。
+	const chain = attempts.slice().sort((a, b) => a.index - b.index);
+	H.eq("尝试序号是 1/2/3（原始任务算第 1 次）", chain.map((it) => it.index).join(","), "1,2,3");
+	H.eq("尝试链与原任务接通", chain.map((it) => it.id).join(","), [taskId, rerunId, rerunAgainId].join(","));
+	H.eq("原任务是链的起点（rerunOf=null）", chain[0]?.up, null);
+	H.eq("第二次尝试指回原任务", chain[1]?.up, taskId);
+	H.eq("第三次尝试指回第二次", chain[2]?.up, rerunId);
+	H.eq(
+		"新数据没有散到别的 trace（relatedTraces 恒 []）",
+		(traceView.json?.relatedTraces || []).length,
+		0,
+	);
 	const origAfter = await H.req(server.base, V.P.tasks(NS) + "/" + taskId, {
 		session: s.session,
 	});
@@ -208,6 +240,73 @@ async function main() {
 		JSON.stringify(origAfter.json?.spec?.params),
 	);
 	H.check("原任务没有 rerunOf（重跑不改原任务）", !origAfter.json?.spec?.rerunOf, JSON.stringify(origAfter.json?.spec));
+	// 原 task 行任何字段不变；只比 spec/metadata 与 status 的结果相位（派发时刻列由后台推进）。
+	const immutableFace = (doc) => JSON.stringify({
+		metadata: doc?.metadata,
+		spec: doc?.spec,
+		phase: doc?.status?.phase,
+		attempt: doc?.status?.attempt,
+		attemptIndex: doc?.status?.attemptIndex,
+		result: doc?.status?.result,
+		startedAt: doc?.status?.startedAt,
+		finishedAt: doc?.status?.finishedAt,
+		cancelRequestedAt: doc?.status?.cancelRequestedAt,
+	});
+	H.check(
+		"两次重跑后原任务的不可变面逐字段不变（任务行不可改写）",
+		immutableFace(origAfter.json) === immutableFace(origBefore.json),
+		`before=${immutableFace(origBefore.json).slice(0, 240)} after=${immutableFace(origAfter.json).slice(0, 240)}`,
+	);
+
+	const fork = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
+		method: "POST",
+		session: s.session,
+		body: {},
+	});
+	V.expectStatus("原任务第二次重跑（分叉）→ 200", fork, 200);
+	const forkId = fork.json?.metadata?.name;
+	H.eq("分叉重跑的 rerunOf 指回原任务", fork.json?.spec?.rerunOf, taskId);
+	H.eq("分叉重跑并列第 2 轮（attemptIndex 不是唯一序号）", fork.json?.status?.attemptIndex, 2);
+	const forkView = await H.req(server.base, V.P.trace(NS, traceUID), { session: s.session });
+	V.expectStatus("分叉后读这条 trace → 200", forkView, 200);
+	const forkIndexes = (forkView.json?.tasks || [])
+		.map((it) => it?.status?.attemptIndex)
+		.sort((a, b) => a - b);
+	H.eq("分叉后 trace 里的轮次 = 1/2/2/3", forkIndexes.join(","), "1,2,2,3");
+
+	const listed = await H.req(
+		server.base,
+		V.P.tasks(NS) + "?traceId=" + encodeURIComponent(traceUID) + "&limit=50",
+		{ session: s.session },
+	);
+	V.assertListEnvelope("分叉后的任务列表", listed, "TaskList");
+	const listIndexes = V.items(listed)
+		.map((it) => it?.status?.attemptIndex)
+		.sort((a, b) => a - b);
+	H.eq("任务列表批量序号 = 1/2/2/3", listIndexes.join(","), "1,2,2,3");
+
+	// 摆成 #880 的真实现场（失败 → 失败 → 成功）；mock WS 节点不会自己改这些行。
+	V.setTaskPhase(server.dbPath, taskId, "failed");
+	V.setTaskPhase(server.dbPath, forkId, "failed");
+	V.setTaskPhase(server.dbPath, rerunAgainId, "succeeded");
+
+	const legacy = await V.ingestEvent(server.base, s.sendKey, NS, {
+		source: "deeplink.src",
+		type: "go",
+		payload: { title: "旧数据-散开的链路" },
+	});
+	V.expectStatus("旧数据形状的第二个事件 → 200", legacy, 200);
+	const legacyTaskId = legacy.json?.tasks?.[0]?.taskId;
+	const legacyTraceId = legacy.json?.traceId;
+	H.check("旧数据形状造出了任务", typeof legacyTaskId === "string" && legacyTaskId.length > 0, JSON.stringify(legacy.json?.tasks));
+	V.setTaskRerunOf(server.dbPath, legacyTaskId, rerunAgainId);
+	const legacyView = await H.req(server.base, V.P.trace(NS, traceUID), { session: s.session });
+	V.expectStatus("读带旧数据的 trace → 200", legacyView, 200);
+	H.check(
+		"散开的旧 trace 出现在 relatedTraces 里（历史行不迁移）",
+		(legacyView.json?.relatedTraces || []).includes(legacyTraceId),
+		JSON.stringify(legacyView.json?.relatedTraces),
+	);
 	V.expectReason(
 		"重跑未知字段 → 400 unknown_field（参数域封闭）",
 		await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
@@ -598,6 +697,11 @@ async function main() {
 				},
 			}),
 		});
+		// 用前后差判：分叉/版本段都可能给 taskId 添子任务，绝对数字会被合法重跑打红。
+		const childrenBefore = await H.req(server.base, V.P.tasks(NS), { session: s.session });
+		V.expectStatus("拒绝前读任务列表 → 200", childrenBefore, 200);
+		const childCount = (doc) =>
+			(doc.json?.items || []).filter((t) => t?.spec?.rerunOf === taskId).length;
 		const bad = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
 			method: "POST",
 			session: s.session,
@@ -627,7 +731,9 @@ async function main() {
 		const rerunRows = (afterBad.json?.items || []).filter(
 			(t) => t?.spec?.rerunOf === taskId,
 		);
-		H.eq("被拒的重跑没有建任务（只有三次成功的重跑）", rerunRows.length, 3);
+		// 不写死条数：本支的分叉用例也是 taskId 的重跑，#881 的覆盖用例又在前面加了一次。
+		H.eq("被拒的重跑没有建任务（成功的重跑数不变）", childCount(afterBad), childCount(childrenBefore));
+		H.eq("被拒的重跑没有建任务（重跑行数不变）", rerunRows.length, childCount(childrenBefore));
 
 		const filled = await H.req(server.base, V.P.tasks(NS) + "/" + taskId + "/rerun", {
 			method: "POST",
@@ -718,6 +824,71 @@ async function main() {
 		H.check("普通试跑的提示行已还原（不再说「已带入任务」）", !plain.hint.includes("已带入任务"), plain.hint);
 		H.check("普通试跑的表单没有残留上一条任务的参数", !plain.params.includes(rerunId), plain.params.slice(0, 160));
 		H.check("重跑被拒 → 改走试跑全程无 JS pageerror", errs.length === 0, errs[0]?.slice(0, 160));
+		await page.close();
+		await ctx.close();
+	}
+
+	console.log("--- 链路页：重跑的多次尝试各占一个节点（#880） ---");
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		await injectSession(ctx, s.session, server.base);
+		const page = await ctx.newPage();
+		const errs = [];
+		page.on("pageerror", (e) => errs.push(String(e)));
+		await page.goto(
+			server.base + "/trace.html?namespace=" + NS + "&traceUID=" + encodeURIComponent(traceUID),
+			{ waitUntil: "load", timeout: 15000 },
+		);
+		await H.waitForAppReady(page, "workspace");
+		await page.locator("#trace-graph [data-node-id]").first().waitFor({ timeout: 10000 });
+		const nodeIds = await page.$$eval("#trace-graph [data-node-id]", (nodes) =>
+			nodes.map((n) => n.getAttribute("data-node-id")),
+		);
+		for (const [label, id] of [
+			["第 1 次", taskId],
+			["第 2 次", rerunId],
+			["分叉的第 2 次", forkId],
+			["第 3 次", rerunAgainId],
+		]) {
+			H.check(`链路图为${label}尝试单独成节点（不折叠）`, nodeIds.includes(id), nodeIds.join(","));
+		}
+		const dict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
+		const word = (key, n) => String(dict[key] || "").replace("{n}", String(n));
+		const latestText = await page.locator('#trace-graph [data-node-id="' + rerunAgainId + '"]').innerText();
+		H.check("最新一次尝试显示成功（不取最坏相位）", latestText.includes(dict["message.v4.phase.succeeded"]), latestText);
+		H.check("最新一次尝试不显示失败", !latestText.includes(dict["message.v4.phase.failed"]), latestText);
+		H.check("节点标出第 3 次尝试", latestText.includes(word("trace.attempt_n", 3)), latestText);
+		const firstText = await page.locator('#trace-graph [data-node-id="' + taskId + '"]').innerText();
+		H.check("第一次尝试仍如实显示失败", firstText.includes(dict["message.v4.phase.failed"]), firstText);
+		await page.locator("#trace-tasks [data-task]").first().waitFor();
+		const rowText = await page.locator('#trace-tasks [data-task="' + rerunAgainId + '"]').innerText();
+		H.check("任务行标出第 3 次尝试", rowText.includes(word("trace.attempt_n", 3)), rowText);
+		H.check("任务行显示重跑自上一次（可点）", rowText.includes(rerunId), rowText);
+		const relatedCount = await page.locator("#trace-related").count();
+		H.check("相关链路卡片存在（旧数据看得见）", relatedCount === 1, String(relatedCount));
+		const relatedText = relatedCount ? await page.locator("#trace-related").innerText() : "";
+		H.check("相关链路卡片列出散开的旧 trace", relatedText.includes(legacyTraceId), relatedText);
+		const relatedHref = relatedCount
+			? await page.locator('#trace-related a[href*="' + legacyTraceId + '"]').getAttribute("href")
+			: "";
+		H.check(
+			"相关链路的链接指向那条旧 trace",
+			String(relatedHref).includes("trace.html") && String(relatedHref).includes(legacyTraceId),
+			String(relatedHref),
+		);
+		await page.locator('#trace-graph [data-node-id="' + rerunAgainId + '"]').click();
+		await page.waitForFunction(
+			(id) => location.pathname.endsWith("/message.html") && new URLSearchParams(location.search).get("id") === id,
+			rerunAgainId,
+			{ timeout: 10000 },
+		);
+		H.check(
+			"节点点击落到最新一次尝试（不是失败那次）",
+			(await page.evaluate(() => location.search)).includes("id=" + rerunAgainId),
+			await page.evaluate(() => location.href),
+		);
+		H.check("链路页无 JS pageerror", errs.length === 0, errs[0]?.slice(0, 160));
 		await page.close();
 		await ctx.close();
 	}

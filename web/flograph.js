@@ -663,7 +663,6 @@
 			const x2 = horizontal ? dst.x - dst.width / 2 : dst.x;
 			const y2 = horizontal ? dst.y : dst.y - dst.height / 2;
 
-			// 取 dagre 给的绕行点：它知道怎么避开中间的节点
 			const le = g.edge(e.from, e.to, "e" + i);
 			const pts = (le && le.points) || [];
 

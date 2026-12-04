@@ -179,7 +179,6 @@
 		return { name: s.slice(0, at), version: v };
 	}
 
-	// 把引用解析成能力行；解析不到返回 null。
 	//
 	// `name`     → 该名字的最高版本（= latest，升级自动生效）
 	// `name@ver` → 那一版（钉死）
@@ -2028,6 +2027,7 @@
 			nodeName: row.nodeName || null,
 			instanceId: row.instanceId == null ? null : row.instanceId,
 			attempt: row.attempt == null ? 1 : row.attempt,
+			attemptIndex: row.attemptIndex == null ? 1 : row.attemptIndex,
 			maxAttempts: row.maxAttempts == null ? 3 : row.maxAttempts,
 			idempotent: taskIdempotent(row),
 			leaseExpiresAt: row.leaseExpiresAt || null,
@@ -2156,7 +2156,44 @@
 			events: events.map((e) => eventResource(e, { ownPruneOnly: true })),
 			tasks: tasks.map(taskResource),
 			pruned: pruned,
+			relatedTraces: relatedTracesOf(uid, ns),
 		};
+	}
+
+	// 重跑链上的序号（1-based）：沿 rerunOf 上溯，父行不在库里就停（与 store.RerunAttemptIndexes 同口径）。
+	function attemptIndexOf(row, ns) {
+		const byName = new Map(state.tasks.filter((t) => t.ns === ns).map((t) => [t.name, t]));
+		let depth = 1;
+		let cur = row;
+		while (depth < 64 && cur && cur.rerunOf) {
+			const up = byName.get(cur.rerunOf);
+			if (!up) break;
+			cur = up;
+			depth++;
+		}
+		return depth;
+	}
+
+	function relatedTracesOf(uid, ns) {
+		const rows = state.tasks.filter((t) => t.ns === ns);
+		const parent = new Map(rows.filter((t) => t.rerunOf).map((t) => [t.name, t.rerunOf]));
+		const byName = new Map(rows.map((t) => [t.name, t]));
+		const visited = new Set(rows.filter((t) => t.traceUID === uid).map((t) => t.name));
+		const queue = [...visited];
+		while (queue.length) {
+			const id = queue.shift();
+			const next = [];
+			if (parent.get(id)) next.push(parent.get(id));
+			for (const [child, up] of parent) if (up === id) next.push(child);
+			for (const n of next) {
+				if (visited.has(n) || !byName.has(n)) continue;
+				visited.add(n);
+				queue.push(n);
+			}
+		}
+		const out = new Set();
+		for (const t of rows) if (visited.has(t.name) && t.traceUID !== uid) out.add(t.traceUID);
+		return [...out].sort();
 	}
 
 	// edges 只读投影：能力边来自 `spec.next`，源入口边来自 `source.spec.targets`。
@@ -4488,7 +4525,6 @@
 	);
 
 	// 原始 YAML：`{yaml}` 文档（不是信封 —— 没有 apiVersion/kind/metadata 外壳）。
-	// 取该 name 的**最高版本**（与 GET 单资源同一行），正文含 run.files 全文。
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/capabilities\/([^/]+)\/yaml$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -5156,7 +5192,10 @@
 		const created = {
 			ns: row.ns,
 			name: nextTaskName(),
-			traceUID: "trace_mock_" + (state.tasks.length + 1),
+			// #880：重跑沿用原 trace、序号 +1（旧版开新 trace + attemptIndex 兜底成 1，
+			// 把本 PR 要消灭的现象当成默认演示演了出来）。
+			traceUID: row.traceUID,
+			attemptIndex: Math.min(64, attemptIndexOf(row, ns) + 1),
 			sequence: 1,
 			sourceRef: null,
 			parentRef: null,

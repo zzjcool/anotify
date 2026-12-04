@@ -67,8 +67,6 @@ const (
 	taskCancelGraceSeconds = 5
 )
 
-// register 挂上本域的全部路由。
-//
 // 全部过会话中间件（未登录 401），并且 no-store：这些都是实时事实，缓存一帧就会
 // 让「我刚取消的任务」在页面上继续显示 running。
 func (a *taskAPI) register(mux *http.ServeMux) {
@@ -129,16 +127,21 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	indexes, err := a.taskAttemptIndexes(r.Context(), ns, rows)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	items := make([]apiEnvelope, 0, len(rows))
 	for _, t := range rows {
-		items = append(items, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns), nil))
+		items = append(items, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns), nil,
+			taskAttemptIndexOf(indexes, t.ID)))
 	}
 	writeList(w, http.StatusOK, "TaskList", listMeta{}, items)
 }
 
 // ---------- GET …/tasks/{taskId} ----------
 
-// 读单个任务信封（跨命名空间与「不存在」逐字节相同 404：不泄露别的 ns 里有没有这个 id）。
 func (a *taskAPI) get(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -160,7 +163,13 @@ func (a *taskAPI) get(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, aerr)
 		return
 	}
-	writeEnvelope(w, http.StatusOK, taskEnvelope(task, a.d.namespaceDisplay(r.Context(), ns), attempts))
+	indexes, xerr := a.taskAttemptIndexes(r.Context(), ns, []*store.Task{task})
+	if xerr != nil {
+		writeAPIError(w, xerr)
+		return
+	}
+	writeEnvelope(w, http.StatusOK, taskEnvelope(task, a.d.namespaceDisplay(r.Context(), ns), attempts,
+		taskAttemptIndexOf(indexes, task.ID)))
 }
 
 // ---------- POST …/tasks/{taskId}/cancel · /abandon ----------
@@ -180,12 +189,10 @@ const (
 	stopIntentAbandon
 )
 
-// cancel 记录取消意图（reason 缺省 = cancelled_by_user）。
 func (a *taskAPI) cancel(w http.ResponseWriter, r *http.Request) {
 	a.requestStop(w, r, stopIntentCancel)
 }
 
-// abandon 记录放弃意图（reason 缺省 = abandoned_by_user；与 cancel 同一套状态机）。
 func (a *taskAPI) abandon(w http.ResponseWriter, r *http.Request) {
 	a.requestStop(w, r, stopIntentAbandon)
 }
@@ -260,7 +267,8 @@ func (a *taskAPI) requestStop(w http.ResponseWriter, r *http.Request, intent sto
 				"namespace", ns, "task_id", id, "error", derr.Error())
 		}
 	}
-	writeEnvelope(w, http.StatusOK, taskEnvelope(updated, a.d.namespaceDisplay(r.Context(), ns), nil))
+	writeEnvelope(w, http.StatusOK, taskEnvelope(updated, a.d.namespaceDisplay(r.Context(), ns), nil,
+		a.attemptIndexAfterWrite(r.Context(), ns, updated)))
 }
 
 type taskRerunRequest struct {
@@ -312,8 +320,8 @@ func (a *taskAPI) rerun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 先复制原任务的 params，再用入参逐字段覆盖（浅覆盖，深合并是另一个话题）。
-	for name, value := range body.Params {
-		input[name] = value
+	for field, value := range body.Params {
+		input[field] = value
 	}
 	// 合并结果只有一份，但要按**目标版本**的契约归一：不合契约 → 400 + causes。
 	params, prune := route.PrepareParams(target.Spec.Params, input)
@@ -336,7 +344,8 @@ func (a *taskAPI) rerun(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	writeEnvelope(w, http.StatusOK, taskEnvelope(created, a.d.namespaceDisplay(r.Context(), ns), nil))
+	writeEnvelope(w, http.StatusOK, taskEnvelope(created, a.d.namespaceDisplay(r.Context(), ns), nil,
+		a.attemptIndexAfterWrite(r.Context(), ns, created)))
 }
 
 func (a *taskAPI) rerunTargetVersion(ctx context.Context, ns, name string, version int) (*store.CapabilityVersion, error) {
@@ -648,12 +657,14 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 
 // ---------- GET …/traces/{traceId} ----------
 
-// trace 返回一条 trace 的全景（§7.7：{events[], tasks[], pruned[]}）。
+// trace 返回一条 trace 的全景（§7.7：{events[], tasks[], pruned[], relatedTraces[]}）。
 //
-// 三份事实各自的真相来源：
+// 四份事实各自的真相来源：
 //   - events：store.ListEvents（带 traceId 时**含**剪枝行，过滤规则在 store 层）；
 //   - tasks：store.ListTasksByTrace（建行顺序，时间线按它走）；
-//   - pruned：events 里 source='route' 的那些行（中枢自己的剪枝观察），原样给事件信封。
+//   - pruned：events 里 source='route' 的那些行（中枢自己的剪枝观察），原样给事件信封；
+//   - relatedTraces：store.RelatedRerunTraces——#880 之前每次重跑都新开 trace，历史行不迁移，
+//     这里只把散了的老 trace 指出来。
 //
 // 两个信号都空 = 这条 trace 在本命名空间不存在 → 404（不区分「没事件」与「不存在」：
 // trace_id 只由事件/任务产生，两者都没有就是没有）。
@@ -688,10 +699,16 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	related, rerr := a.d.DB.RelatedRerunTraces(r.Context(), ns, traceID)
+	if rerr != nil {
+		writeAPIError(w, rerr)
+		return
+	}
 	view := taskTraceView{
-		Events: make([]apiEnvelope, 0, len(rows)),
-		Tasks:  make([]apiEnvelope, 0, len(tasks)),
-		Pruned: make([]apiEnvelope, 0, len(rows)),
+		Events:        make([]apiEnvelope, 0, len(rows)),
+		Tasks:         make([]apiEnvelope, 0, len(tasks)),
+		Pruned:        make([]apiEnvelope, 0, len(rows)),
+		RelatedTraces: related,
 	}
 	summary := store.TraceSummary{Tasks: len(tasks), RouteEvents: make([]*store.Event, 0, len(rows))}
 	for _, e := range rows {
@@ -707,8 +724,14 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 			view.Pruned = append(view.Pruned, env)
 		}
 	}
+	indexes, xerr := a.taskAttemptIndexes(r.Context(), ns, tasks)
+	if xerr != nil {
+		writeAPIError(w, xerr)
+		return
+	}
 	for _, t := range tasks {
-		view.Tasks = append(view.Tasks, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns), nil))
+		view.Tasks = append(view.Tasks, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns), nil,
+			taskAttemptIndexOf(indexes, t.ID)))
 	}
 	writeJSON(w, http.StatusOK, view)
 }
@@ -938,6 +961,7 @@ type taskStatusDoc struct {
 	NextAttemptAt *string `json:"nextAttemptAt"`
 	NodeName      *string `json:"nodeName"`
 	Attempt       int     `json:"attempt"`
+	AttemptIndex  int     `json:"attemptIndex"`
 	MaxAttempts   int     `json:"maxAttempts"`
 
 	Idempotent bool `json:"idempotent"`
@@ -990,8 +1014,38 @@ type taskResultErrorDoc struct {
 	Message string `json:"message,omitempty"`
 }
 
+func (a *taskAPI) taskAttemptIndexes(ctx context.Context, ns string, tasks []*store.Task) (map[string]int, error) {
+	ids := make([]string, 0, len(tasks))
+	for _, t := range tasks {
+		if t != nil {
+			ids = append(ids, t.ID)
+		}
+	}
+	return a.d.DB.RerunAttemptIndexes(ctx, ns, ids)
+}
+
+// attemptIndexAfterWrite 取一条已写入库的任务的链上序号；查询失败只能降级成 1（记 WARN），
+// 不能报 500——写已提交，rerun 没有幂等键也不判重，客户端重试就多一条重跑任务（#880 review）。
+func (a *taskAPI) attemptIndexAfterWrite(ctx context.Context, ns string, t *store.Task) int {
+	indexes, err := a.taskAttemptIndexes(ctx, ns, []*store.Task{t})
+	if err != nil {
+		a.d.logger().Warn("task attempt index unavailable after commit",
+			"event", "task.attempt_index.failed",
+			"namespace", ns, "task_id", t.ID, "error", err.Error())
+		return 1
+	}
+	return taskAttemptIndexOf(indexes, t.ID)
+}
+
+func taskAttemptIndexOf(indexes map[string]int, id string) int {
+	if n := indexes[id]; n > 0 {
+		return n
+	}
+	return 1
+}
+
 // taskEnvelope 组装 Task 信封（attempts 为 nil = 本次没加载 → 省略 status.attempts；给了就是 []）。
-func taskEnvelope(t *store.Task, nsDisplay string, attempts []*store.TaskAttempt) apiEnvelope {
+func taskEnvelope(t *store.Task, nsDisplay string, attempts []*store.TaskAttempt, attemptIndex int) apiEnvelope {
 	if t == nil {
 		return newEnvelope("Task", objectMeta{}, nil, nil)
 	}
@@ -1005,7 +1059,7 @@ func taskEnvelope(t *store.Task, nsDisplay string, attempts []*store.TaskAttempt
 		// 刻意不给 ResourceVersion：tasks 没有 resource_version 列、Task 无 CAS。
 		CreationTimestamp: taskTimestamp(t.CreatedAt),
 	}
-	status := taskStatusOf(t)
+	status := taskStatusOf(t, attemptIndex)
 	if attempts != nil {
 		docs := taskAttemptsOf(attempts)
 		status.Attempts = &docs
@@ -1079,7 +1133,7 @@ func taskSpecOf(t *store.Task) taskSpecDoc {
 	return doc
 }
 
-func taskStatusOf(t *store.Task) taskStatusDoc {
+func taskStatusOf(t *store.Task, attemptIndex int) taskStatusDoc {
 	artifacts := t.Artifacts
 	if artifacts == nil {
 		artifacts = []protocol.TaskArtifact{}
@@ -1091,6 +1145,7 @@ func taskStatusOf(t *store.Task) taskStatusDoc {
 		NextAttemptAt:         taskTimestampPtr(t.NextAttemptAt),
 		NodeName:              taskOptionalString(t.NodeName),
 		Attempt:               t.Attempt,
+		AttemptIndex:          attemptIndex,
 		MaxAttempts:           t.MaxAttempts,
 		LeaseExpiresAt:        taskTimestampPtr(t.LeaseUntil),
 		AssignmentExpiresAt:   taskTimestampPtr(t.AssignmentExpiresAt),
@@ -1363,11 +1418,12 @@ func taskEmissionItemOf(rec *store.EmitRecord) taskEmissionItem {
 	return item
 }
 
-// taskTraceView 是一条 trace 的全景读模型（§7.7）：三份事实各自成数组，恒 `[]` 不为 null。
+// taskTraceView 是一条 trace 的全景读模型（§7.7）：每份事实各自成数组，恒 `[]` 不为 null。
 type taskTraceView struct {
-	Events []apiEnvelope `json:"events"`
-	Tasks  []apiEnvelope `json:"tasks"`
-	Pruned []apiEnvelope `json:"pruned"`
+	Events        []apiEnvelope `json:"events"`
+	Tasks         []apiEnvelope `json:"tasks"`
+	Pruned        []apiEnvelope `json:"pruned"`
+	RelatedTraces []string      `json:"relatedTraces"`
 }
 
 // ---------- 小工具 ----------
@@ -1439,7 +1495,6 @@ func eventOriginQuery(r *http.Request) (string, error) {
 	return raw, nil
 }
 
-// taskQueryBool 取布尔 query 参数（true / 1 为真，其它为假）。
 func taskQueryBool(r *http.Request, name string) bool {
 	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get(name))) {
 	case "true", "1":
