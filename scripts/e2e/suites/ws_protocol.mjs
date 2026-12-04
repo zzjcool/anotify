@@ -489,7 +489,6 @@ async function partReject(base, session, seeded, mock, capSource) {
 
 // ---------- G. 日志 ----------
 
-// waitLogTailStored 等后台写者落库（同步动作，不是断言）：早一毫秒发请求只能拿到 410。
 async function waitLogTailStored(dbPath, taskId, attempt) {
 	await pollUntil(`尾段快照落库 ${taskId}/${attempt}`, () => V.withDB(dbPath, (db) => {
 		const row = db.prepare("SELECT count(*) AS n FROM task_log_tails WHERE task_id = ? AND attempt = ?").get(taskId, attempt);
@@ -547,7 +546,6 @@ async function partLogs(server, session, seeded, mock, taskId, attempt, pendingT
 	H.check("stdout / stderr 分到不同 stream", (logs.json?.lines || []).some((l) => l.stream === "stdout" && l.text === "ws stdout") && (logs.json?.lines || []).some((l) => l.stream === "stderr" && l.text === "ws stderr"), JSON.stringify(logs.json?.lines));
 	H.check("每行带节点采集序号", (logs.json?.lines || []).every((l) => Number.isInteger(l.sequence)), JSON.stringify(logs.json?.lines?.map((l) => l.sequence)));
 
-	// (a) 这条任务刚被真读到过日志：节点回 no_local_archive 时按 #810 契约回 200 + 快照。
 	const seenRequestIds = new Set([req.requestId]);
 	await waitLogTailStored(server.dbPath, taskId, attempt);
 	{
