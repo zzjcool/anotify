@@ -819,13 +819,39 @@ async function partUpgrade(base, session, nsId) {
 	H.check("同版本目标的裸重连不写 reconnected",
 		!bouncedUp?.phases?.some((p) => p.phase === "reconnected"), JSON.stringify(bouncedUp?.phases));
 	bounced.close();
-	const bouncedStuck = await pollUntil("同版本目标超期未重连被判成 stuck", async () => {
-		const cur = await nodeUpgrade(base, session, okName);
+
+	// 同版本目标也要判得出 stuck：节点换成同版本二进制后没重启，版本列不会变（#863 review）。
+	// 用独立节点，okName 上的 force 尝试还没到 replaced（那正是上面那条断言的前提）。
+	const sameName = "ws-upgrade-same-stuck-node";
+	const sameNode = await mkNode(base, session, sameName);
+	const sameMock = await mkMock(base, sameName, sameNode.token);
+	sameMock.conn.send(N.nodeHello({
+		name: sameName, token: sameNode.token, namespaces: [NS], slots: 1,
+		agentVersion: okFrame.targetVersion,
+	}));
+	await sameMock.waitFrame("welcome", () => true, 5000);
+	const sameSent = await H.req(base, `/v1/nodes/${encodeURIComponent(sameName)}/upgrade`, { session, body: {} });
+	V.expectStatus("同版本目标下发升级", sameSent, 200);
+	const sameFrame = await sameMock.waitFrame("upgrade");
+	sameMock.conn.send({
+		type: "upgrade_status", phase: "replaced",
+		targetVersion: sameFrame.targetVersion, fromVersion: sameFrame.targetVersion,
+	});
+	const sameReplaced = await pollUntil("同版本目标的 replaced 落库", async () => {
+		const cur = await nodeUpgrade(base, session, sameName);
+		return cur && cur.phase === "replaced" ? cur : null;
+	}, { timeoutMs: 8000, intervalMs: 200 });
+	H.check("同版本目标成立：fromVersion == toVersion == 节点自报版本",
+		sameReplaced.fromVersion === sameReplaced.toVersion && sameReplaced.toVersion === sameFrame.targetVersion,
+		JSON.stringify({ from: sameReplaced.fromVersion, to: sameReplaced.toVersion, target: sameFrame.targetVersion }));
+	sameMock.close();
+	const sameStuck = await pollUntil("同版本目标超期未重连被判成 stuck", async () => {
+		const cur = await nodeUpgrade(base, session, sameName);
 		return cur && cur.status === "stuck" ? cur : null;
 	}, { timeoutMs: 25000, intervalMs: 250 });
-	H.check("同版本目标（force）也有 stuck 结论（可判别短码）",
-		bouncedStuck.error === "restarting_stuck" && bouncedStuck.toVersion === forcedFrame.targetVersion,
-		JSON.stringify(bouncedStuck));
+	H.check("同版本目标（replaced 之后没重启）也有 stuck 结论（可判别短码）",
+		sameStuck.error === "restarting_stuck" && sameStuck.toVersion === sameFrame.targetVersion,
+		JSON.stringify(sameStuck));
 
 	const failName = "ws-upgrade-fail-node";
 	const failNode = await mkNode(base, session, failName);

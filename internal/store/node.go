@@ -784,6 +784,8 @@ func (d *DB) FailAgentUpgradePhase(ctx context.Context, nodeID, phase, errCode, 
 
 // MarkAgentUpgradeStuck 把「二进制已替换但进程没换」的升级标成 stuck（#863）。
 // 只改仍在飞且已越过 replaced 的尝试（判据必须在事务里，见 mutateAgentUpgrade）。
+// 同版本目标（force / dev / *-dirty）下版本列恒等于目标，拿它当「已经换过」会永远判不出
+// stuck（#863 review），所以只在版本列真的变过时才跳过。
 func (d *DB) MarkAgentUpgradeStuck(ctx context.Context, nodeID string, at int64) (bool, error) {
 	return d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, version string) bool {
 		if up.Status != AgentUpgradeSent {
@@ -793,7 +795,6 @@ func (d *DB) MarkAgentUpgradeStuck(ctx context.Context, nodeID string, at int64)
 		if rank < protocol.UpgradePhaseRank(protocol.UpgradePhaseReplaced) {
 			return false
 		}
-		// 同版本目标（force / dev / *-dirty）下版本列恒等于目标，拿它当「已经换过」会永远判不出 stuck（#863 review）。
 		if up.FromVersion != version && up.TargetVersion != "" && version == up.TargetVersion {
 			return false
 		}
