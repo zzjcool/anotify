@@ -153,7 +153,8 @@ CREATE TABLE IF NOT EXISTS system_config (
 -- token_hash 存 sha256，明文只在创建时返回一次。
 -- max_instances 是实例数硬顶；max_concurrency 是节点级并发上限。
 -- agent_version / agent_commit 是 hello 自报的版本事实（空串 = 未知）。
--- agent_upgrade 是最近一次升级尝试的状态 JSON。
+-- agent_upgrade 是最近一次升级尝试的状态 + 阶段时间线 JSON（#863）。
+-- supervisor 是 hello.supervisor：systemd / none / 空串（节点没报）。
 -- facts 是 hello 上报的内置机器事实（hostIP/hostname/os/arch/cpu/workRoot/homeDir）。
 -- declared_capabilities 是 hello.capabilities[]：中枢据此回答 CommandMissing。
 -- declared_namespaces 是本机申报的 ns 列表（与 node_configs.namespaces 取交集）。
@@ -989,11 +990,16 @@ CREATE TABLE IF NOT EXISTS task_log_tails (
     PRIMARY KEY (task_id, attempt)
 );
 
--- +migration 31 secret_allowed_hosts
+-- +migration 31 node_supervisor
+-- #863：容器/裸进程节点没有 supervisor，升级只能靠 re-exec 自重启，失败了必须
+-- 人工介入。中枢要能在升级**之前**就说清楚这件事，所以把进程管理器作为 hello
+-- 事实落库（空串 = 老节点没报，不是 none）。
+ALTER TABLE nodes ADD COLUMN supervisor TEXT NOT NULL DEFAULT '';
+-- +migration 32 secret_allowed_hosts
 ALTER TABLE namespace_secrets ADD COLUMN allowed_hosts TEXT NOT NULL DEFAULT '[]';
 
--- +migration 32 secret_audit_allowed_hosts
-CREATE TABLE namespace_secret_audit_v32 (
+-- +migration 33 secret_audit_allowed_hosts
+CREATE TABLE namespace_secret_audit_v33 (
     id           TEXT PRIMARY KEY,
     namespace_id TEXT NOT NULL REFERENCES namespaces(id) ON DELETE CASCADE,
     name         TEXT NOT NULL,
@@ -1001,9 +1007,9 @@ CREATE TABLE namespace_secret_audit_v32 (
     actor_id     TEXT NOT NULL DEFAULT '',
     created_at   INTEGER NOT NULL
 );
-INSERT INTO namespace_secret_audit_v32 (id, namespace_id, name, action, actor_id, created_at)
+INSERT INTO namespace_secret_audit_v33 (id, namespace_id, name, action, actor_id, created_at)
 SELECT id, namespace_id, name, action, actor_id, created_at FROM namespace_secret_audit;
 DROP TABLE namespace_secret_audit;
-ALTER TABLE namespace_secret_audit_v32 RENAME TO namespace_secret_audit;
+ALTER TABLE namespace_secret_audit_v33 RENAME TO namespace_secret_audit;
 CREATE INDEX idx_namespace_secret_audit_ns
     ON namespace_secret_audit(namespace_id, name, created_at);

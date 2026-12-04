@@ -44,21 +44,23 @@ type Options struct {
 	// AgentVersion / AgentCommit 是自报版本事实（空串 = 未知）。
 	AgentVersion string
 	AgentCommit  string
+	Supervisor   string
 	// Fetcher 是产物拉取客户端；nil 时用 Config.Server / Config.Token 构造。
 	Fetcher *capability.Fetcher
 }
 
 // Node 是单台节点的配置/缓存事实源。
 type Node struct {
-	cfg      *config.Config
-	store    *applied.Store
-	cache    *capability.Cache
-	baseline hostenv.Baseline
-	facts    protocol.NodeFacts
-	version  string
-	commit   string
-	fetcher  *capability.Fetcher
-	deployer *capability.Deployer
+	cfg        *config.Config
+	store      *applied.Store
+	cache      *capability.Cache
+	baseline   hostenv.Baseline
+	facts      protocol.NodeFacts
+	version    string
+	commit     string
+	supervisor string
+	fetcher    *capability.Fetcher
+	deployer   *capability.Deployer
 
 	mu        sync.Mutex
 	applied   protocol.AppliedConfig
@@ -81,13 +83,14 @@ func New(opts Options) (*Node, error) {
 		return nil, errors.New("node: 缺少产物缓存")
 	}
 	n := &Node{
-		cfg:      opts.Config,
-		store:    opts.Store,
-		cache:    opts.Cache,
-		baseline: opts.Baseline,
-		facts:    opts.Facts,
-		version:  opts.AgentVersion,
-		commit:   opts.AgentCommit,
+		cfg:        opts.Config,
+		store:      opts.Store,
+		cache:      opts.Cache,
+		baseline:   opts.Baseline,
+		facts:      opts.Facts,
+		version:    opts.AgentVersion,
+		commit:     opts.AgentCommit,
+		supervisor: protocol.NormalizeSupervisor(opts.Supervisor),
 		// welcome 之前只知道申报值；授权由 welcome 收窄（本地不能扩张）。
 		effective: opts.Config.DeclaredNamespaces(),
 	}
@@ -193,6 +196,7 @@ func (n *Node) Hello() protocol.HelloFrame {
 		AppliedHash:      hash,
 		AgentVersion:     n.version,
 		AgentCommit:      n.commit,
+		Supervisor:       n.supervisor,
 		Facts:            n.facts,
 		Capabilities:     n.capabilitiesLocked(),
 		ProtocolFeatures: []string{protocol.FeatureLeaseReject, protocol.FeatureResumePreCheck},

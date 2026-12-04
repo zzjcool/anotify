@@ -374,7 +374,7 @@ func TestMigrationPlaybookReleaseBackfill(t *testing.T) {
 // 预算已在 grant 时钉住，回填它们等于追溯改写正在执行的任务。
 //
 // 造库方式是「跑完整迁移再把 19 起的记账删掉」并把 27 起加过的列撤掉：块 19 是纯 DML（停在 18
-// 的库与当时结构一样），但 27、29、31 加了列、32 重建了审计表 CHECK，不撤掉会被判成坏库。
+// 的库与当时结构一样），但 27、29、31 加了列、32 加了列、33 重建了审计表 CHECK，不撤掉会被判成坏库。
 func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	db, path := newTestDBFile(t)
 	nsID, _ := newTestNS(t, db)
@@ -402,6 +402,7 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	for _, col := range [][2]string{
 		{"tasks", "outcome_dispatched_at"}, {"tasks", "outcome_dispatch_attempts"}, {"tasks", "concurrency_key"},
 		{"sessions", "token_hash"}, {"sources", "poll_lease_until"},
+		{"nodes", "supervisor"},
 		{"cli_auth_sessions", "knock_nonce_hash"}, {"cli_auth_sessions", "requester_ip"}, {"cli_auth_sessions", "requester_ua"},
 		{"nodes", "draining"}, {"nodes", "drained_at"}, {"nodes", "drained_by"},
 		{"namespace_secrets", "allowed_hosts"},
@@ -540,7 +541,7 @@ func TestMigrationNodeDrainingBackfill(t *testing.T) {
 	seenAt := Now() - 120
 	mustExec(t, db, `UPDATE nodes SET status = 'draining', last_seen_at = ? WHERE id = ?`, seenAt, drained.ID)
 	mustExec(t, db, `UPDATE nodes SET status = 'online', last_seen_at = ? WHERE id = ?`, seenAt, online.ID)
-	for _, col := range []string{"draining", "drained_at", "drained_by"} {
+	for _, col := range []string{"draining", "drained_at", "drained_by", "supervisor"} {
 		mustExec(t, db, `ALTER TABLE nodes DROP COLUMN `+col)
 	}
 	mustExec(t, db, `ALTER TABLE namespace_secrets DROP COLUMN allowed_hosts`)

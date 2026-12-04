@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // 保留的运维帧：升级与节点日志。
@@ -14,8 +15,11 @@ import (
 const (
 	// FrameUpgrade 让节点去下载并替换自己的二进制。
 	FrameUpgrade = "upgrade"
-	// FrameUpgradeAck 是节点对一次 upgrade 的回报。
+	// FrameUpgradeAck 是节点对一次 upgrade 的回报（旧节点的终态回执；新节点改为
+	// 逐阶段上行 upgrade_status，成功由重连后的 hello 确认，见 #863）。
 	FrameUpgradeAck = "upgrade_ack"
+	// FrameUpgradeStatus 是节点在升级过程中逐阶段上行的进度事实（#863）。
+	FrameUpgradeStatus = "upgrade_status"
 	// FrameLogsRequest 让节点把本机某次执行的日志尾巴回给中枢。
 	FrameLogsRequest = "logs_request"
 	// FrameLogsResponse 是节点对 logs_request 的回答（按 requestId 配对）。
@@ -76,7 +80,7 @@ type UpgradeFrame struct {
 	URLPath string `json:"urlPath"`
 }
 
-// 节点升级失败的判别短码（upgrade_ack.error）。
+// 节点升级失败的判别短码（upgrade_ack.error / upgrade_status.error）。
 //
 // 它们会原样落库并出线给控制台，所以字符串是冻结契约的一部分。
 const (
@@ -86,7 +90,59 @@ const (
 	UpgradeErrNotSupported   = "not_supported"
 
 	UpgradeErrDrainUnconfirmed = "drain_unconfirmed"
+	// UpgradeErrRestartStuck 是中枢派生的结论（替换完成后没在宽限期内换版本重连，见 #863）。
+	// re-exec 失败后旧进程已经退出、发不出帧，中枢只能从「没有新版本 hello」得出它。
+	UpgradeErrRestartStuck = "restarting_stuck"
 )
+
+// 升级阶段（封闭集合，顺序即真实顺序；控制台按枚举画时间线）。
+const (
+	UpgradePhaseDownloaded  = "downloaded"
+	UpgradePhaseVerified    = "verified"
+	UpgradePhaseDrained     = "drained"
+	UpgradePhaseReplaced    = "replaced"
+	UpgradePhaseRestarting  = "restarting"
+	UpgradePhaseReconnected = "reconnected"
+)
+
+var upgradePhaseOrder = []string{
+	UpgradePhaseDownloaded, UpgradePhaseVerified, UpgradePhaseDrained,
+	UpgradePhaseReplaced, UpgradePhaseRestarting, UpgradePhaseReconnected,
+}
+
+// UpgradePhaseRank 返回阶段在时间线上的位置（未知阶段 = -1）。
+func UpgradePhaseRank(phase string) int {
+	for i, p := range upgradePhaseOrder {
+		if p == phase {
+			return i
+		}
+	}
+	return -1
+}
+
+// ValidUpgradePhase 报告 phase 是否属于封闭集合（空串合法）。
+func ValidUpgradePhase(phase string) bool {
+	return phase == "" || UpgradePhaseRank(phase) >= 0
+}
+
+// 节点进程管理器（hello.supervisor）是封闭集合："" = 节点没报（未知），不是可推断的默认值。
+const (
+	// SupervisorSystemd：节点跑在 systemd 单元里（Restart=always 兜住 re-exec 失败）。
+	SupervisorSystemd = "systemd"
+	// SupervisorNone：容器/裸进程（无 supervisor），升级完全依赖自重启。
+	SupervisorNone = "none"
+)
+
+// NormalizeSupervisor 把上报值收敛到封闭集合（未知 → ""，不猜）。
+func NormalizeSupervisor(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case SupervisorSystemd:
+		return SupervisorSystemd
+	case SupervisorNone:
+		return SupervisorNone
+	}
+	return ""
+}
 
 // NormalizeUpgradeError 把 ack 里的错误码收敛到契约枚举（未知码 → ""）。
 //
@@ -101,10 +157,11 @@ func NormalizeUpgradeError(code string) string {
 	return ""
 }
 
-// UpgradeAckFrame 是节点对 upgrade 的回报。
+// UpgradeAckFrame 是**旧节点**对 upgrade 的回报（新节点只发 UpgradeStatusFrame）。
 //
-// ok=false 时 Error 是可判别短码；中枢落库时成功写版本列、失败只写升级状态
-// （节点上的二进制没换，版本列保持旧值才诚实）。
+// ok=false 时 Error 是可判别短码，中枢只写升级状态（版本列保持旧值）。ok=true 发生在
+// Restart() **之前**，只证明二进制已替换：中枢记 replaced、status 留在 sent，等 hello
+// 确认或宽限期判 stuck（#863）。
 type UpgradeAckFrame struct {
 	Type string `json:"type"`
 	OK   bool   `json:"ok"`
@@ -112,6 +169,70 @@ type UpgradeAckFrame struct {
 	Version string `json:"version,omitempty"`
 	Commit  string `json:"commit,omitempty"`
 	Error   string `json:"error"`
+}
+
+// UpgradeStatusFrame 是节点在升级过程中逐阶段上行的进度事实（#863）。
+//
+// 为什么不再只用 upgrade_ack：ack 只在**结束时**发一次，而「下载失败」「替换成功
+// 但 re-exec 失败」在控制台上长得一模一样（版本号没变）。逐阶段上行把「走到哪一步
+// 停住」变成可观测事实。
+//
+// 成功**不靠这个帧收尾**：re-exec 成功时旧进程已经消失，最后一步 reconnected 只能由
+// 新进程的 hello（agentVersion == targetVersion）证明，中枢据此把升级标成 ok。
+// 所以旧进程在 restarting 之后**不再发 upgrade_ack**。
+type UpgradeStatusFrame struct {
+	Type          string `json:"type"`
+	Phase         string `json:"phase"`
+	TargetVersion string `json:"targetVersion,omitempty"`
+	FromVersion   string `json:"fromVersion,omitempty"`
+	Error         string `json:"error,omitempty"`
+	Message       string `json:"message,omitempty"`
+}
+
+// UpgradeStatusMessageMax 是 upgrade_status.message 的字节上限（原样落库并出线给控制台）。
+const UpgradeStatusMessageMax = 512
+
+// ClampUpgradeMessage 把 message 截到 UpgradeStatusMessageMax 字节内，并对齐到 UTF-8
+// 边界（节点上报前必须调用，见 #863）。
+//
+// 为什么截断在发送侧：超限的帧会被中枢判成协议违例并断开连接，于是一次无害的失败
+// （例如「sha256 不符」后面跟一条很长的二进制路径）会把升级中的 WS 打掉，控制台的
+// 时间线停在上一阶段、看起来像节点失联。
+func ClampUpgradeMessage(s string) string {
+	if len(s) <= UpgradeStatusMessageMax {
+		return s
+	}
+	cut := UpgradeStatusMessageMax
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// ValidateUpgradeStatus 校验阶段帧的封闭参数域。
+func ValidateUpgradeStatus(f *UpgradeStatusFrame) error {
+	if f == nil {
+		return errors.New("protocol: upgrade_status 为空")
+	}
+	if f.Type != FrameUpgradeStatus {
+		return fmt.Errorf("protocol: 帧类型 %q 不是 %s", f.Type, FrameUpgradeStatus)
+	}
+	if !ValidUpgradePhase(f.Phase) || f.Phase == "" {
+		return fmt.Errorf("protocol: upgrade_status.phase=%q 不在封闭集合内", f.Phase)
+	}
+	if f.Phase == UpgradePhaseReconnected {
+		return errors.New("protocol: upgrade_status 不接受 reconnected（由中枢按 hello 判定）")
+	}
+	if f.Error != "" && NormalizeUpgradeError(f.Error) == "" {
+		return fmt.Errorf("protocol: upgrade_status.error=%q 不在封闭集合内", f.Error)
+	}
+	if len(f.Message) > UpgradeStatusMessageMax {
+		return fmt.Errorf("protocol: upgrade_status.message 超过 %d 字节", UpgradeStatusMessageMax)
+	}
+	if f.Error == "" && f.Message != "" {
+		return errors.New("protocol: upgrade_status 成功阶段不能带 message")
+	}
+	return nil
 }
 
 // NodeBinaryPath 是节点下载二进制的路径（GET 到中枢根上）。

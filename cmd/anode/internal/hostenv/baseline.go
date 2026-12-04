@@ -16,6 +16,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/zzjcool/anotify/internal/protocol"
 )
 
 // Baseline 是守护进程启动期的环境快照。
@@ -110,4 +112,22 @@ func findExecutable(path string) (string, error) {
 		return "", fmt.Errorf("%w: %s", exec.ErrNotFound, path)
 	}
 	return abs, nil
+}
+
+// Supervisor 从环境判断当前进程由谁看着（#863）。
+//
+// 只有 systemd 能被**可靠**认出来：单元里跑的子进程一定带 INVOCATION_ID（systemd
+// 236+），NOTIFY_SOCKET 只在 Type=notify 时才有，所以两个都要看。认不出来一律报
+// none —— 这是个「没有 supervisor，升级只能靠 re-exec 自重启，失败要人工介入」的
+// 断言，猜成 systemd 会让控制台把最需要提示的机器当成有兜底。
+//
+// env 由调用方注入（测试用假环境），nil = 读真实进程环境。
+func Supervisor(getenv func(string) string) string {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if strings.TrimSpace(getenv("INVOCATION_ID")) != "" || strings.TrimSpace(getenv("NOTIFY_SOCKET")) != "" {
+		return protocol.SupervisorSystemd
+	}
+	return protocol.SupervisorNone
 }

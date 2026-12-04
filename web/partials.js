@@ -6086,6 +6086,20 @@
 					: st.online === false ? "offline" : "unknown",
 			// 排空是独立事实（api/resource.yaml · NodeStatus.draining）：离线也能被置排空。
 			draining: st.draining === true,
+			supervisor: st.supervisor == null ? null : String(st.supervisor),
+			upgrade: isObj(st.upgrade) ? {
+				status: String(st.upgrade.status || ""),
+				phase: st.upgrade.phase == null ? null : String(st.upgrade.phase),
+				phases: (Array.isArray(st.upgrade.phases) ? st.upgrade.phases : [])
+					.filter((p) => isObj(p))
+					.map((p) => ({ phase: String(p.phase || ""), at: p.at == null ? null : String(p.at) })),
+				fromVersion: st.upgrade.fromVersion == null ? null : String(st.upgrade.fromVersion),
+				toVersion: st.upgrade.toVersion == null ? null : String(st.upgrade.toVersion),
+				error: st.upgrade.error == null ? null : String(st.upgrade.error),
+				message: st.upgrade.message == null ? null : String(st.upgrade.message),
+				startedAt: st.upgrade.startedAt == null ? null : String(st.upgrade.startedAt),
+				updatedAt: st.upgrade.updatedAt == null ? null : String(st.upgrade.updatedAt),
+			} : null,
 			overrideStale: typeof st.overrideStale === "boolean" ? st.overrideStale : null,
 			instances, effectiveNamespaces: arr(st.effectiveNamespaces), context,
 			namespaceVars: context ? obj(st.namespaceVars) : null,

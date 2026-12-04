@@ -51,6 +51,7 @@ type HelloFrame struct {
 	// 它们不进 digest、不进配置 revision：只用于 NodesAvailable / Node.status / upgrade。
 	AgentVersion string `json:"agentVersion"`
 	AgentCommit  string `json:"agentCommit"`
+	Supervisor   string `json:"supervisor,omitempty"`
 	// Facts 是节点内置事实（anode.md §3.6）：能力用 status.* 引用它们，
 	// 中枢用它回答 Node.status 与「这台机器能不能跑」。它们只走 hello/welcome，
 	// 不新增帧、也不参与节点匹配的配置 revision。

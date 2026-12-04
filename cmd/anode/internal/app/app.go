@@ -7,7 +7,7 @@
 //	<dataDir>/results/<hex(task)>/<attempt>/  logs/ + 托管产物副本 + meta.json
 //	<dataDir>/work/<hex(task)>/<attempt>/     系统创建的任务目录（默认 workDir）
 //
-// 一个进程一条 WS 连接：配置 5 帧 + 执行 10 帧 + 运维 4 帧 + emit 转发 2 帧共用。
+// 一个进程一条 WS 连接：配置 5 帧 + 执行 10 帧 + 运维 5 帧 + emit 转发 2 帧共用。
 package app
 
 import (
@@ -106,6 +106,7 @@ func Assemble(opts Options) (*App, error) {
 		Facts:        node.RuntimeFacts(workRoot, ""),
 		AgentVersion: opts.Version,
 		AgentCommit:  opts.Commit,
+		Supervisor:   hostenv.Supervisor(nil),
 	})
 	if err != nil {
 		return nil, err
