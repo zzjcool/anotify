@@ -62,6 +62,10 @@
     color: var(--accent-strong);
     overflow-wrap: anywhere;
     transition: color var(--dur-fast) var(--ease);
+    /* #611：19px 的行高不够 WCAG 2.5.8 的 24×24 命中区。 */
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
   }
   .tr-id:hover {
     color: var(--text);

@@ -27,6 +27,8 @@
         color: var(--muted);
         text-decoration: none;
         transition: color var(--dur) var(--ease);
+        /* #611：18px 的行高不够 WCAG 2.5.8 的 24×24 命中区。 */
+        min-height: 24px;
       }
       .kx-link:hover {
         color: var(--text);

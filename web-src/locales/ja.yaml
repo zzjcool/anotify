@@ -144,6 +144,7 @@ common:
         es: Mantener {lang}
   sidebar:
     deployment: セルフホスト · メインワークスペース
+    not_connected: 未接続
   footer:
     copyright: Anotify · MIT License · セルフホスト · データはあなたのサーバーにのみ保存
     login_copyright: © 2026 Anotify · MIT License · Passkey のみ
@@ -2635,6 +2636,7 @@ uxaudit:
       ttl_unit: '秒 · 0 は永久'
       ttl_hint: '{n} 秒 ≈ {days} 日'
       ttl_zero: '0 秒 = 永久保持（自動削除なし）'
+      ttl_bad_integer: '0 以上の整数秒を入力してください'
     node:
       unknown: '—（不明）'
       hostname: 'ホスト名'
@@ -2823,6 +2825,7 @@ source_detail:
   secret_history_close: '閉じる'
   secret_action_created: '作成'
   secret_action_rotated: 'ローテーション'
+  secret_action_allowed_hosts_changed: '許可ホスト変更'
   secret_action_deleted: '削除'
 namespaces:
   v4:

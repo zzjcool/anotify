@@ -570,13 +570,15 @@ paths:
       operationId: listNamespaceSecretAudit
       tags: [sources]
       security: [{session: []}]
-      summary: "该凭据的最近操作（created / rotated / deleted，最新在前）"
+      summary: "该凭据的最近操作（created / rotated / allowed_hosts_changed / deleted，最新在前）"
       description: |
         非信封：派生观察，不是可寻址资源。
 
         `items` 按 `created_at DESC, rowid DESC`（最新在前），空为 `[]`（不是 `null`）。
-        `action` 闭集是 `created` / `rotated` / `deleted`；`actor` 空串 = 非会话主体
-        （CLI/系统），不做伪造；`at` 是 RFC3339（UTC）。
+        `action` 闭集是 `created` / `rotated` / `allowed_hosts_changed` / `deleted`；
+        `actor` 空串 = 非会话主体（CLI/系统），不做伪造；`at` 是 RFC3339（UTC）。
+        `allowed_hosts_changed` 只在 PUT 显式给出 `allowedHosts` 且集合真的变了时另记一条，
+        所以「改安全判据」与「只轮换值」在审计上可区分。
 
         审计**只有**名字、动作、actor 与时间：表里没有值列，端点也不补 ——
         `value` 与 `detail` 都不在这个 DTO 里（凭据值只写不读）。
@@ -705,13 +707,20 @@ paths:
       operationId: putNamespaceSecret
       tags: [sources]
       security: [{session: []}]
-      summary: "新建或轮换凭据（只写；轮换下一轮 poll 即生效）"
+      summary: "新建或轮换凭据 + 声明 allowedHosts（只给 admin）"
       description: |
-        `value` 是**唯一**可写字段，且永不回显（响应只给读投影）。同名再 PUT = 轮换，
-        只保留最新值（不做版本历史）；每一轮 poll 都在取用时重读，所以轮换对
-        「下一次 poll」立即生效，不需要改源。
+        **只给 admin**（#620）：非 admin → 403 `credential_write_requires_admin`。凭据的
+        `allowedHosts` 是出网判据，能写它的人必须与写 `url` / `secretRef` 的人分开，否则
+        同一个成员可以自己声明「凭据能发到哪」再把它引到自己的监听器上。
+
+        `value` 与 `allowedHosts` 可写，`value` 永不回显（响应只给读投影）。同名再 PUT 且
+        省略 `allowedHosts` = 只轮换值、保留原授权集合；显式给数组 = 整体替换（`[]` 表示
+        收回全部授权 = 从此不出网）；新建时省略 = `[]`（fail closed）。每一轮 poll 都在取用
+        时重读，所以轮换对「下一次 poll」立即生效，不需要改源。
 
         动作留一条审计（`created` / `rotated`）：只记名字与 actor，**不记值**。
+        显式给出 `allowedHosts` 且集合变化时另记一条 `allowed_hosts_changed`（同样不含值），
+        让安全判据的变更在审计里与单纯轮换值可区分。
       requestBody:
         required: true
         content:
@@ -725,14 +734,18 @@ paths:
               schema: {$ref: '#/components/schemas/NamespaceSecret'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '403': {$ref: '#/components/responses/Status403'}
         '404': {$ref: '#/components/responses/Status404'}
         '500': {$ref: '#/components/responses/Status500'}
     delete:
       operationId: deleteNamespaceSecret
       tags: [sources]
       security: [{session: []}]
-      summary: "删除凭据（被源引用 → 409 secret_in_use）"
+      summary: "删除凭据（只给 admin；被源引用 → 409 secret_in_use）"
       description: |
+        **只给 admin**（#620）：非 admin → 403 `credential_delete_requires_admin`。
+        删除会拿走这份凭据的授权集合，属安全面操作，与 PUT 同一道闸门。
+
         被任一源引用时不删：409 `secret_in_use`，`details.causes[]` 逐条列引用它的源名
         （`field: source`）。先改那些源的 `secretRef`，再删。
 
@@ -742,6 +755,7 @@ paths:
           description: "已删除（无响应体）"
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '403': {$ref: '#/components/responses/Status403'}
         '404': {$ref: '#/components/responses/Status404'}
         '409': {$ref: '#/components/responses/Status409'}
         '500': {$ref: '#/components/responses/Status500'}
@@ -789,6 +803,7 @@ paths:
               schema: {$ref: '#/components/schemas/Source'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '403': {$ref: '#/components/responses/Status403'}
         '404': {$ref: '#/components/responses/Status404'}
         '409': {$ref: '#/components/responses/Status409'}
         '500': {$ref: '#/components/responses/Status500'}
@@ -815,7 +830,7 @@ paths:
         400 `unknown_field`（只读投影不可写回），错误消息不含 config 原文。
 
         响应集与它的 JSON 兄弟 `POST …/sources` **逐字一致**（`201` / `400` / `401` /
-        `404` / `409` / `500`，不多不少）：YAML 只是另一种输入形状，不新增失败模式，
+        `403` / `404` / `409` / `500`，不多不少）：YAML 只是另一种输入形状，不新增失败模式，
         也不吞掉任何一种 —— 包括 `404`（路径里的命名空间不存在时
         `authorizePathNamespace` 真的 404）与 `AuthError401`（401 恒由会话中间件
         产出，handler 内产不出）。
@@ -832,6 +847,7 @@ paths:
               schema: {$ref: '#/components/schemas/Source'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '403': {$ref: '#/components/responses/Status403'}
         '404': {$ref: '#/components/responses/Status404'}
         '409': {$ref: '#/components/responses/Status409'}
         '500': {$ref: '#/components/responses/Status500'}
@@ -876,6 +892,7 @@ paths:
               schema: {$ref: '#/components/schemas/Source'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '403': {$ref: '#/components/responses/Status403'}
         '404': {$ref: '#/components/responses/Status404'}
         '409': {$ref: '#/components/responses/Status409'}
         '500': {$ref: '#/components/responses/Status500'}
@@ -3572,7 +3589,7 @@ components:
         id: {type: string}
         action:
           type: string
-          enum: [created, rotated, deleted]
+          enum: [created, rotated, allowed_hosts_changed, deleted]
         actor:
           type: string
           description: "发起操作的用户 id；空串 = 非会话主体（CLI / 系统），不做伪造"
@@ -3849,8 +3866,25 @@ components:
               schedule:  { expr: "*/5 * * * *", tz: UTC }                # 与 cron 同一套表达式
               timeoutMs: 10000        # 默认 10000，允许 [1000, 120000]；越界 = 400（不夹取）
               maxItems:  100          # 默认 100，硬上限 500；超限 = 该轮失败不截断
-              allowInsecure: false    # 只给 e2e：允许 http + 跳过私网判据
+              allowInsecure: false    # 只放宽 scheme=http 的测试目标（见下），不再放宽私网判据
+              secretAllowedHosts: [api.github.com]   # secretRef 的凭据能发往哪些主机
               envelope:  { items: ".", type: {pointer: type}, deliveryId: {pointer: id}, payload: {pointer: ""} }
+
+            SSRF 判据（#620）是**部署级**的，不是配置级：写入期、解析预检、dial 三层共用同一份
+            「只有公网全局单播才放行」的反向判断（`0.0.0.0/8`、`100.64.0.0/10`、`192.0.0.0/24`、
+            `192.0.2.0/24`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`240.0.0.0/4`、
+            `255.255.255.255`、`64:ff9b::/96`、`64:ff9b:1::/48`、Teredo / 6to4、`2001:db8::/32`、
+            `fc00::/7`、`fe80::/10` 等；NAT64 / 6to4 / Teredo 里嵌的 IPv4 会被取出来再判一次）。
+            `https://` 目标**永远**过这条判据：`allowInsecure` 只放宽 `scheme=http`（且 host 必须是
+            localhost / `*.test` / 回环字面量），回环目标的 http 拉取另需部署开关
+            `ANOTIFY_POLL_ALLOW_PRIVATE=1`（默认关，只给测试/e2e）。
+
+            `secretAllowedHosts`（#620）是这条源对凭据授权的**收窄**：最终放行主机 =
+            凭据自己的 `allowedHosts`（`PUT …/secrets/{name}` 由 admin 声明）∩ 这里的列表，
+            任一侧为空 = 一把也不发（该轮失败 `poll_secret_host_blocked`）。把这里写大没有用：
+            交集已经封顶。判据不能由源自己声明 —— `url` 与 `secretRef` 是同一个人写的，让他
+            同时决定「凭据能发到哪」等于自己给自己授权（击穿值的「永不回显」承诺）。主写主机名
+            或 IP 字面量（不带 scheme / 端口 / 通配），最多 20 项，写入期归一成小写并去重排序。
 
             `envelope.items` 是**第四个指针**：在响应里定位事件数组（`.` = 顶层数组，`$.data` /
             `data.items` 都行）；空/非数组 → 该次轮询失败（不是「0 条」）。其余三指针是**每个
@@ -3866,6 +3900,17 @@ components:
             `secretRef.name` 指向命名空间凭据：值是 write-only 的 `secret`（写一次即落库，读取
             永不回显，PATCH 省略 = 保留），`sources.config` 里只有引用。引用不存在且本次没给
             `secret` → 400（`details.causes[].field = config.secretRef`）。
+
+            `kind: poll` 且 `config` 引用命名空间凭据（`secretRef` 或 `secret`）是 **admin 特权**（#620）：
+            非 admin → 403 `credential_reference_requires_admin`，请求不落库 —— 两种写法都会
+            产生带凭据的出网行为，而 `allowedHosts` 只封顶主机、不封顶谁在花这份凭据。凭据能发往
+            哪些主机由 `PUT …/secrets/{name}` 的 `allowedHosts` 声明，源只能收窄（见
+            `secretAllowedHosts`）。只改 `metadata`（请求不带 `spec.config`）或把 `config` 改成
+            不再有凭据引用，不受这条闸门管。webhook 的 `config.secret` 是入站验签密钥，不在这条闸门内。
+
+            这一路的 `secret` 只落**值**，不声明主机授权：经它**新建**的凭据 `allowedHosts`
+            为空（不出网，下一轮 `poll_secret_host_blocked`），要出网必须由 admin 用
+            `PUT …/secrets/{name}` 带上 `allowedHosts` 再写一次；轮换既有凭据则保留原集合。
           additionalProperties: true
         targets:
           type: array
@@ -4052,7 +4097,7 @@ components:
         一轮「立即拉取」的可观测事实（**不是**资源信封）。
         `items` 是 `config.envelope.items` 取到的条数；`created`/`duplicates` 按入库回执的
         去重位分（同 `deliveryId` 命中窗口 → duplicates）。本轮失败不给这个文档：回
-        502 `poll_failed`（`message` 是错误原文），且游标不动。
+        502（`reason` 是分类码，见 Status502），且游标不动。
       required: [items, created, duplicates, durationMs, cursorAdvanced]
       properties:
         items: {type: integer, description: "envelope.items 取到的条数"}
@@ -4784,7 +4829,8 @@ components:
       description: |
         命名空间凭据的**读投影**（#554）：没有 `value` —— 值只写不读，
         任何响应/日志/审计里都不出现。`updatedAt` 是最后一次写入（创建或轮换）的时间。
-      required: [name, updatedAt, usedBy]
+        `allowedHosts` 是这份凭据的授权集合（判据，非机密）：源只能把它收窄（#620）。
+      required: [name, updatedAt, usedBy, allowedHosts]
       properties:
         name: {type: string}
         updatedAt:
@@ -4793,6 +4839,12 @@ components:
         usedBy:
           type: array
           description: "引用它的源名（本命名空间内，按名字排序）；空为 `[]` 不是 `null`"
+          items: {type: string}
+        allowedHosts:
+          type: array
+          description: |
+            凭据能发往的主机（归一后的小写主机名 / IP 字面量，去重排序）。空为 `[]`
+            不是 `null`，表示这份凭据不出网（fail closed）。
           items: {type: string}
       additionalProperties: false
     NamespaceSecretList:
@@ -4806,7 +4858,7 @@ components:
       additionalProperties: false
     NamespaceSecretWrite:
       type: object
-      description: "PUT 请求体：`value` 是唯一可写字段"
+      description: "PUT 请求体：`value` 必填，`allowedHosts` 可选（省略 = 新建空集合 / 轮换保留原集合）"
       required: [value]
       properties:
         value:
@@ -4815,6 +4867,14 @@ components:
           description: |
             凭据值（只写不读）。非空、不含 CR/LF（它会被塞进 `secretRef.header` 指定的
             请求头），最长 8192 字节。轮换 = 用同一个名字再 PUT 一次。
+        allowedHosts:
+          type: array
+          description: |
+            凭据能发往的主机（判据；#620）。只写主机名或 IP 字面量（不带 scheme / 端口 /
+            通配），最多 20 项，写入期归一成小写并去重排序；非法 → 400 `value_invalid`
+            且 `details.causes[].field = allowedHosts`。省略 = 新建空集合 / 轮换保留原集合；
+            显式 `[]` = 收回全部授权。
+          items: {type: string}
       additionalProperties: false
     Retention:
       type: object
@@ -5749,8 +5809,16 @@ components:
           schema: {$ref: '#/components/schemas/Status'}
     Status502:
       description: |
-        上游返回不可用响应（透传节点错误码），或 `poll_failed`（一轮拉取失败：
-        `message` 是错误原文，游标不前进、退避与失败计数照常记）
+        上游返回不可用响应（透传节点错误码），或一轮 poll 拉取失败（#555 / #620）。
+        后者的 `reason` 是**封闭分类码**，`message` 只是给人看的一句话——错误原文（目标地址、
+        解析到的 IP、连接层细节）不进响应体，只进服务端日志与该源的 `status.lastError`：
+        `poll_dns_blocked`（解析被拒 / 私网目标）、`poll_connect_failed`（连不上、超时）、
+        `poll_tls_failed`（TLS 未建立 / 证书不通过）、`poll_http_status`（非 200/304）、
+        `poll_body_too_large`（超 4 MiB）、`poll_not_json`（响应不是 JSON）、
+        `poll_bad_response`（`envelope.items` 取不到数组、item 不合法、超 maxItems）、
+        `poll_secret_host_blocked`（`url` 的主机不在凭据 `allowedHosts` ∩ `config.secretAllowedHosts` 里）、
+        `poll_config_invalid`（`http` 目标没写 `allowInsecure`、凭据取不到等配置面失败）、
+        `poll_failed`（其余，含入库失败）。失败轮游标不前进、退避与失败计数照常记。
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}

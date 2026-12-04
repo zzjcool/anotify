@@ -175,6 +175,16 @@ test("#587 非 JSON / 空体：退回 HTTP <status>", async () => {
 	assert.equal(await Anotify.errorMessage({ status: 0 }), "HTTP 0", "网络不可达（没有 res.json）也要有话说");
 });
 
+test("#611 网关嵌套错误体：取 error.message，不把 [object Object] 当原文", async () => {
+	assert.equal(
+		await Anotify.errorMessage(fakeResponse(502, { error: { code: "upstream", message: "bad gateway from proxy" } })),
+		"bad gateway from proxy",
+	);
+	const odd = await Anotify.errorMessage(fakeResponse(502, { error: { code: "upstream" } }));
+	assert.equal(odd, '{"code":"upstream"}', "没有 message 的对象就截断 JSON，而不是 String(obj)");
+	assert.doesNotMatch(odd, /\[object Object\]/);
+});
+
 test("#587 响应体只读一次", async () => {
 	const res = fakeResponse(400, { error: "读一次就好" });
 	assert.equal(await Anotify.errorMessage(res), "读一次就好");

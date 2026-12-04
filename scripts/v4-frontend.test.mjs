@@ -585,7 +585,7 @@ test("nsApi 空 scope：先 GET /v1/namespaces（envelope，取 default）再 GE
 	assert.equal(A.readScope().namespace, "default");
 });
 
-test("nsApi 引导失败：抛 namespace_required，且不对目标端点发请求", async () => {
+test("nsApi 引导失败：抛引导请求自己的错误（不是 namespace_required），且不对目标端点发请求", async () => {
 	const { A, calls } = loadAnotify({
 		fetch: async (p) => {
 			assert.equal(p, "/v1/namespaces", "失败路径只允许发引导请求");
@@ -603,7 +603,23 @@ test("nsApi 引导失败：抛 namespace_required，且不对目标端点发请�
 		},
 	});
 
-	await rejectsWith(A.nsApi("capabilities"), { reason: "namespace_required" });
+	const err = await rejectsWith(A.nsApi("capabilities"), { status: 500, reason: "internal" });
+	assert.equal(err.message, "boom", "#611：引导失败要把服务端的真实原因报上去");
+	assert.deepEqual(calls.map((c) => c.path), ["/v1/namespaces"]);
+});
+
+test("#611 引导请求连不上：nsApi 抛网络错误本身，errorFacts 判成 offline", async () => {
+	const { A, calls } = loadAnotify({
+		fetch: async (p) => {
+			assert.equal(p, "/v1/namespaces");
+			throw new TypeError("Failed to fetch");
+		},
+	});
+
+	const err = await rejectsWith(A.nsApi("capabilities"));
+	assert.equal(err.message, "Failed to fetch");
+	assert.equal(err.reason, undefined, "连不上不是「还没有确定命名空间」");
+	assert.equal(A.errorFacts(err).kind, "offline");
 	assert.deepEqual(calls.map((c) => c.path), ["/v1/namespaces"]);
 });
 
@@ -636,11 +652,11 @@ test("nsList 空 scope：先引导 scope 再取严格列表，返回 {items,warn
 	assert.equal(out.warnings.length, 1);
 });
 
-test("nsList 引导失败：抛 namespace_required，不请求列表端点", async () => {
+test("nsList 引导失败：抛引导请求自己的错误，不请求列表端点", async () => {
 	const { A, calls } = loadAnotify({
 		fetch: async () => jsonResponse({ kind: "Status", reason: "internal", message: "boom" }, 500),
 	});
-	await rejectsWith(A.nsList("sources"), { reason: "namespace_required" });
+	await rejectsWith(A.nsList("sources"), { status: 500, reason: "internal" });
 	assert.deepEqual(calls.map((c) => c.path), ["/v1/namespaces"]);
 });
 
@@ -5917,6 +5933,25 @@ test("#584 copyText(button, '文本') 只认文本本身，不再把文本当 CS
   A.copyText(fakeNode('button'), 'pi install npm:pi-anotify');
   await new Promise(setImmediate);
   assert.deepEqual(clips, ['pi install npm:pi-anotify'], '字符串参数就是剪贴板内容（#584 之前走 querySelector 抛 SyntaxError，一个字节都没写）');
+});
+
+test("#611 copyText 剪贴板不可用：报失败文案并选中文本，不抛未捕获错误", async () => {
+  const { A, sandbox } = loadMock();
+  sandbox.navigator.clipboard = undefined;
+  let picked = null;
+  let added = 0;
+  sandbox.document.createRange = () => ({ selectNodeContents: node => { picked = node; } });
+  sandbox.getSelection = () => ({
+    removeAllRanges() {},
+    addRange() { added += 1; },
+  });
+  const btn = fakeNode('button');
+  btn.textContent = '复制';
+  A.copyText(btn, 'reg token');
+  await new Promise(setImmediate);
+  assert.equal(btn.textContent, '复制失败，请手动选择复制');
+  assert.equal(added, 1, '失败时要把文本选中（Ctrl+C 能救回来）');
+  assert.equal(picked && picked.textContent, 'reg token');
 });
 
 test("R1 A1 artifacts: valid logical path + malformed hash stays display-only (no link, no artifact request)", async () => {

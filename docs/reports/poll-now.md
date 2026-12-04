@@ -22,7 +22,7 @@
 | 数据 | `internal/store/source_audit.go` + `schema.sql`（migration 9） | `source_audit`（append-only）：一行 `source.polled_manually`（actor + 本轮计数摘要） |
 | HTTP | `internal/server/resource_source.go:98` | `POST /v1/namespaces/{ns}/sources/{name}/poll`（`noStore(session(backpressure(...)))`，与 `fire` 同形态） |
 | HTTP | `internal/server/resource_source.go:401` | handler `poll`：ns 授权 → 取源（404）→ `kind != poll` → 409 `not_poll_source`；`!enabled` → 409 `source_disabled`；然后 `PollOnce` |
-| HTTP | `internal/server/resource_source.go:433` | `writePollError`：`ErrPollInFlight` → 409 `poll_in_progress`；其余 → 502 `poll_failed`（`message` = 本轮错误原文） |
+| HTTP | `internal/server/resource_source.go:433` | `writePollError`：`ErrPollInFlight` → 409 `poll_in_progress`；其余 → 502 `poll_failed`（`message` = 本轮错误原文）。**#620 起已改口径**：502 的 `reason` 是分类码（`poll_dns_blocked` / `poll_failed` / …），`message` 不再带错误原文，原文只进 `status.lastError` |
 | 契约 | `api/ingress.yaml`（新 operation `pollSourceNow`）· `api/resource.yaml`（新 schema `SourcePollResult` + `Status409` / `Status502` 的 description 补 reason） | 200 `{items,created,duplicates,durationMs,cursorAdvanced}` |
 | UI | `web-src/pages/source-detail.html`（`pollNowRow`）· 四份 locale · `web/mock.js` | 「拉取」区块的「立即拉取」按钮（仅 `kind=poll` 且 `enabled`） |
 | e2e | `scripts/e2e/suites/routing.mjs` §15（`15.1`–`15.6`）· `scripts/e2e/lib/v4.mjs` `P.sourcePoll` | 成功计数 + 事件页 / 并发 409 / 失败 502 且游标不动 / 非 poll 源 409 / 未登录 401 / 停用 409 |
@@ -67,9 +67,9 @@
 | --- | --- | --- |
 | 1 | 手动拉一次 → 计数正确；事件页出现这批事件 | e2e `15.1`（`items=2 / created=2 / duplicates=0 / cursorAdvanced=true`，事件页 2 条 + `deliveryId=a,b` + `eventType=advisory`）· 单测 `TestPollOnceReportsCountsAndDedupes` |
 | 2 | 立刻再点一次（慢 URL）→ 409 `poll_in_progress`；放行后再点成功 | e2e `15.2`（feed 挂住不 `end()`，第一次在飞时第二次 409，放行后 200，锁释放后再点 200）· 单测 `TestPollOnceAndSweepShareOneLock` · handler `TestSourcePollNowInFlightConflict` |
-| 3 | 写错 `envelope.items` → 502 `poll_failed`，之后 `status.cursor` 没变 | e2e `15.3`（先成功拿到 `cursor="e1"`，再喂新 ETag + 结构里没有 items → 502 + `cursor` 逐字未变 + `consecutiveFailures=1`）· 单测 `TestPollOnceFailureKeepsCursorAndSchedule` · handler `TestSourcePollNowFailureKeepsCursor` |
+| 3 | 写错 `envelope.items` → 502 分类码 `poll_bad_response`（#620 起；此前是 502 + 原文），之后 `status.cursor` 没变 | e2e `15.3`（先成功拿到 `cursor="e1"`，再喂新 ETag + 结构里没有 items → 502 + `cursor` 逐字未变 + `consecutiveFailures=1`）· 单测 `TestPollOnceFailureKeepsCursorAndSchedule` · handler `TestSourcePollNowFailureKeepsCursor` |
 | 4 | 非 poll 源 → 409 `not_poll_source` | e2e `15.4` · handler `TestSourcePollNowRejectsNonPollAndDisabled` |
-| 5 | SSRF：运行期私网同样被拦（复用 #533 的夹具） | 单测 `TestPollOnceRefusesPrivateHostAtRuntime`（`WithResolver` 返回 `127.0.0.1` + 非 allowInsecure → 一轮失败、游标不动、0 事件）；写入期拒绝仍由 e2e `14.1` 六种形状覆盖 |
+| 5 | SSRF：运行期私网同样被拦（复用 #533 的夹具） | 单测 `TestPollOnceRefusesPrivateHostAtRuntime`（`WithResolver` 返回 `127.0.0.1` → 一轮失败、游标不动、0 事件）；写入期拒绝仍由 e2e `14.1` 六种形状覆盖 |
 | 6 | UI：按钮出现 / 禁用 / 结果回显 / 409 提示各一条断言 | `f3-source-poll.mjs` `POLL-10`（出现 + 点一次只发一次无 body 的 POST + 在飞 disabled + 四项计数回显）、`POLL-10b`（409 `poll_in_progress` → 「正在轮询中，稍等」）、`POLL-10c`（非 poll 无按钮、停用无按钮） |
 | 7 | 变异 ①/② 必红 | §7 |
 | 8 | `make ci` exit 0；`make e2e-affected` 绿；known-env 空；注释密度不上调 | §6（`make ci` **2m44.5s / EXIT=0**；e2e 见同节）；`scripts/e2e/known-env-failures.json` 的 `entries: []` 保持为空（这次没有新增任何豁免）；注释行棘轮实测**与基线完全一致** |
