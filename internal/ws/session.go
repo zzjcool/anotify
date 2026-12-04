@@ -44,6 +44,10 @@ func (s *Session) supportsLeaseReject() bool {
 	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureLeaseReject)
 }
 
+func (s *Session) supportsResumePreCheck() bool {
+	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureResumePreCheck)
+}
+
 // Send 编码并写出一帧（写串行化 + 有界写超时）。
 //
 // 写超时上下文**不继承调用方的可取消性**（context.WithoutCancel）。
