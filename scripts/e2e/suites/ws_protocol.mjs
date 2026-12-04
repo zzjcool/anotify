@@ -819,6 +819,52 @@ async function partUpgrade(base, session, nsId) {
 	H.check("同版本目标的裸重连不写 reconnected",
 		!bouncedUp?.phases?.some((p) => p.phase === "reconnected"), JSON.stringify(bouncedUp?.phases));
 	bounced.close();
+	const bouncedStuck = await pollUntil("同版本目标超期未重连被判成 stuck", async () => {
+		const cur = await nodeUpgrade(base, session, okName);
+		return cur && cur.status === "stuck" ? cur : null;
+	}, { timeoutMs: 25000, intervalMs: 250 });
+	H.check("同版本目标（force）也有 stuck 结论（可判别短码）",
+		bouncedStuck.error === "restarting_stuck" && bouncedStuck.toVersion === forcedFrame.targetVersion,
+		JSON.stringify(bouncedStuck));
+
+	const failName = "ws-upgrade-fail-node";
+	const failNode = await mkNode(base, session, failName);
+	const failMock = await helloAndWelcome(base, failNode);
+	const failSent = await H.req(base, `/v1/nodes/${encodeURIComponent(failName)}/upgrade`, { session, body: {} });
+	V.expectStatus("触发升级（失败路径）", failSent, 200);
+	const failFrame = await failMock.mock.waitFrame("upgrade");
+	failMock.mock.conn.send({ type: "upgrade_status", phase: "downloaded", targetVersion: failFrame.targetVersion });
+	failMock.mock.conn.send({
+		type: "upgrade_status", phase: "verified", targetVersion: failFrame.targetVersion,
+		error: "drain_unconfirmed", message: "drain timeout: 2 processes",
+	});
+	const failed = await pollUntil("失败帧落到节点 upgrade", async () => {
+		const cur = await nodeUpgrade(base, session, failName);
+		return cur && cur.status === "failed" ? cur : null;
+	}, { timeoutMs: 10000, intervalMs: 200 });
+	H.check("失败帧 → status=failed，停在失败阶段",
+		failed.phase === "verified" && Array.isArray(failed.phases) &&
+			failed.phases.map((p) => p.phase).join(",") === "downloaded",
+		JSON.stringify({ status: failed.status, phase: failed.phase, phases: failed.phases }));
+	H.check("失败短码与节点侧细节原样可见（error 与 message 是两件事）",
+		failed.error === "drain_unconfirmed" && failed.message === "drain timeout: 2 processes",
+		JSON.stringify(failed));
+	const failRead = await H.req(base, `/v1/nodes/${encodeURIComponent(failName)}`, { session });
+	V.expectStatus("读节点（升级失败）", failRead, 200);
+	H.check("失败不改版本列（版本判据只认 hello 自报）",
+		(failRead.json?.status?.agentVersion || "") !== failFrame.targetVersion,
+		`agentVersion=${JSON.stringify(failRead.json?.status?.agentVersion)} target=${failFrame.targetVersion}`);
+	failMock.mock.close();
+
+	const idleName = "ws-upgrade-idle-node";
+	const idleNode = await mkNode(base, session, idleName);
+	const idleMock = await helloAndWelcome(base, idleNode);
+	idleMock.mock.conn.send({ type: "upgrade_status", phase: "downloaded", error: "bad_sha", message: "sha256 mismatch" });
+	idleMock.mock.conn.send({ type: "config.get" });
+	await pollUntil("被忽略的失败帧之后会话仍工作", async () => idleMock.mock.framesOf("welcome")[1], { timeoutMs: 4000 });
+	const idleUp = await nodeUpgrade(base, session, idleName);
+	H.check("无在飞尝试的失败帧不制造升级记录", idleUp === null, JSON.stringify(idleUp));
+	idleMock.mock.close();
 }
 
 // ---------- 主流程 ----------

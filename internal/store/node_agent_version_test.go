@@ -538,3 +538,81 @@ func newTestNode(t *testing.T, db *DB, name string) *Node {
 	}
 	return n
 }
+
+// TestNodeAgentUpgradeLegacyAckSweepsToStuck 旧节点的 ack ok=true 只记 replaced；宽限期过后
+// 没有新会话 hello 就必须判成 stuck（#863：替换完进程没换正是要报的那种现场）。
+func TestNodeAgentUpgradeLegacyAckSweepsToStuck(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	n := newTestNode(t, db, "legacy-ack-stuck")
+	if err := db.UpdateNodeAgentVersion(ctx, n.ID, "1.4.0"); err != nil {
+		t.Fatalf("update agent version: %v", err)
+	}
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.5.0", 100); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	if ok, err := db.MarkAgentUpgradeStuck(ctx, n.ID, 110); err != nil || ok {
+		t.Fatalf("还没到 replaced 就判 stuck: ok=%v err=%v", ok, err)
+	}
+	recorded, err := db.RecordAgentUpgradeReplaced(ctx, n.ID, 120)
+	if err != nil || !recorded {
+		t.Fatalf("record replaced: recorded=%v err=%v", recorded, err)
+	}
+	if stuck, err := db.SweepStuckAgentUpgrades(ctx, 150, 60*time.Second); err != nil || len(stuck) != 0 {
+		t.Fatalf("宽限期内不该标 stuck: %v err=%v", stuck, err)
+	}
+	stuck, err := db.SweepStuckAgentUpgrades(ctx, 200, 60*time.Second)
+	if err != nil || len(stuck) != 1 || stuck[0] != n.ID {
+		t.Fatalf("旧 ack 后超期未重连的 sweep = %v err=%v, want [%s]", stuck, err, n.ID)
+	}
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeStuck || got.AgentUpgrade.Error != "restarting_stuck" {
+		t.Fatalf("stuck 状态 = %+v", got.AgentUpgrade)
+	}
+	if got.AgentUpgrade.Phase != "replaced" {
+		t.Fatalf("stuck 停在 %q, want replaced（节点没报过 restarting）", got.AgentUpgrade.Phase)
+	}
+	if got.AgentVersion != "1.4.0" {
+		t.Fatalf("旧 ack 不得改版本列: %q", got.AgentVersion)
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", "late", 260); err != nil || !ok {
+		t.Fatalf("stuck 之后迟到的 hello 必须翻成 ok: ok=%v err=%v", ok, err)
+	}
+}
+
+// TestNodeAgentUpgradeSameVersionTargetSweepsToStuck 同版本目标（force 重装 / dev / *-dirty）
+// 下版本列恒等于目标，不能拿它当「已经换过」的证据：replaced 之后没有新会话 hello 就是 stuck（#863 review）。
+func TestNodeAgentUpgradeSameVersionTargetSweepsToStuck(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	n := newTestNode(t, db, "same-version-stuck")
+	if err := db.UpdateNodeAgentVersion(ctx, n.ID, "dev"); err != nil {
+		t.Fatalf("update agent version: %v", err)
+	}
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "dev", 100); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	if ok, err := db.RecordAgentUpgradePhase(ctx, n.ID, "replaced", "dev", "dev", 120); err != nil || !ok {
+		t.Fatalf("record replaced: ok=%v err=%v", ok, err)
+	}
+	if stuck, err := db.SweepStuckAgentUpgrades(ctx, 150, 60*time.Second); err != nil || len(stuck) != 0 {
+		t.Fatalf("宽限期内不该标 stuck: %v err=%v", stuck, err)
+	}
+	stuck, err := db.SweepStuckAgentUpgrades(ctx, 200, 60*time.Second)
+	if err != nil || len(stuck) != 1 || stuck[0] != n.ID {
+		t.Fatalf("同版本目标超期未重连 = %v err=%v, want [%s]", stuck, err, n.ID)
+	}
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeStuck || got.AgentUpgrade.Error != "restarting_stuck" {
+		t.Fatalf("同版本目标的 stuck 状态 = %+v", got.AgentUpgrade)
+	}
+	if ok, err := db.MarkAgentUpgradeStuck(ctx, n.ID, 210); err != nil || ok {
+		t.Fatalf("已经 stuck 的尝试不该被再标一次: ok=%v err=%v", ok, err)
+	}
+}

@@ -745,7 +745,8 @@ func (d *DB) MarkAgentUpgradeStuck(ctx context.Context, nodeID string, at int64)
 		if rank < protocol.UpgradePhaseRank(protocol.UpgradePhaseReplaced) {
 			return false
 		}
-		if up.TargetVersion != "" && version == up.TargetVersion {
+		// 同版本目标（force / dev / *-dirty）下版本列恒等于目标，拿它当「已经换过」会永远判不出 stuck（#863 review）。
+		if up.FromVersion != version && up.TargetVersion != "" && version == up.TargetVersion {
 			return false
 		}
 		if up.FromVersion != "" && version != up.FromVersion {
@@ -808,7 +809,7 @@ func (d *DB) SweepStuckAgentUpgrades(ctx context.Context, now int64, grace time.
 		if protocol.UpgradePhaseRank(up.Phase) < protocol.UpgradePhaseRank(protocol.UpgradePhaseReplaced) {
 			continue
 		}
-		if up.TargetVersion != "" && c.version == up.TargetVersion {
+		if up.FromVersion != c.version && up.TargetVersion != "" && c.version == up.TargetVersion {
 			continue
 		}
 		if up.FromVersion != "" && c.version != up.FromVersion {

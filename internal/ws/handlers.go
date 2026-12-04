@@ -518,7 +518,7 @@ func (h *Hub) handleUpgradeStatus(ctx context.Context, sess *Session, f *protoco
 				"phase", f.Phase, "reason", f.Error)
 			return nil
 		}
-		h.log.Warn("node upgrade failed to report a phase", "node_id", sess.nodeID, "phase", f.Phase,
+		h.log.Warn("node reported upgrade phase failure", "node_id", sess.nodeID, "phase", f.Phase,
 			"reason", f.Error, "message", f.Message)
 		return nil
 	}

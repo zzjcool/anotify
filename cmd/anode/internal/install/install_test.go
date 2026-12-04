@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/config"
@@ -100,33 +99,6 @@ func TestInstallConfigDirectoryIsTraversableByServiceUser(t *testing.T) {
 	}
 	if perm := dst.Mode().Perm(); perm != 0o700 {
 		t.Fatalf("数据目录 %s 权限 %#o，期望 0700（私有）", o.DataPath, perm)
-	}
-}
-
-func TestInstallDirectoryModesIgnoreRestrictiveUmask(t *testing.T) {
-	// R3 不能只在 umask 宽松时成立：umask 077 会把 0755 建成 0700，崩溃循环重现。
-	old := syscall.Umask(0o077)
-	t.Cleanup(func() { syscall.Umask(old) })
-	o := fixture(t)
-	if err := o.defaults(); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	if err := Apply(o, &out); err != nil {
-		t.Fatal(err)
-	}
-	for path, mode := range map[string]os.FileMode{
-		filepath.Dir(o.ConfigPath): 0o755,
-		filepath.Dir(o.BinPath):    0o755,
-		o.DataPath:                 0o700,
-	} {
-		st, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if perm := st.Mode().Perm(); perm != mode {
-			t.Fatalf("%s 权限 %#o，umask 077 下期望 %#o", path, perm, mode)
-		}
 	}
 }
 

@@ -143,7 +143,7 @@ func serve(args []string, out, errOut io.Writer) error {
 		}
 		if err := syscall.Exec(exe, argv, env); err != nil {
 			// 没有 supervisor 时这就是终点：中枢靠宽限期标成 restarting_stuck（#863）。
-			logger.Printf("anode: restart failed after upgrade (binary replaced, process still running old code): %v", err)
+			logger.Printf("anode: restart failed after upgrade (binary replaced, process exiting; a supervisor may restart it): %v", err)
 			return fmt.Errorf("restart (supervisor may retry): %w", err)
 		}
 	default:

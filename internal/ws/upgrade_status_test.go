@@ -254,3 +254,69 @@ func TestLegacyUpgradeAckDoesNotClaimReconnected(t *testing.T) {
 		t.Fatalf("旧节点换版本重连后 = %+v, want ok/reconnected", got.AgentUpgrade)
 	}
 }
+
+// TestUpgradeStatusFailureLandsPhaseAndMessage 节点上行带 error+message 的失败帧 → failed/phase/error/message。
+// 中枢那几行参数顺序写错也编译得过，只能靠落库事实钉住（#863 验收 4）。
+func TestUpgradeStatusFailureLandsPhaseAndMessage(t *testing.T) {
+	e := newEnv(t)
+	conn := e.dial(t)
+	if err := e.db.UpdateNodeAgentVersion(context.Background(), e.node.ID, "v1.0.0"); err != nil {
+		t.Fatalf("seed version: %v", err)
+	}
+	if err := e.hub.RequestUpgrade(context.Background(), e.node.ID, "v2.0.0",
+		strings.Repeat("a", 64), protocol.NodeBinaryPath); err != nil {
+		t.Fatalf("RequestUpgrade: %v", err)
+	}
+	if _, ok := e.read(t, conn).(*protocol.UpgradeFrame); !ok {
+		t.Fatal("应先收到 upgrade 帧")
+	}
+	sendUpgradePhases(t, e, conn, "v2.0.0", protocol.UpgradePhaseDownloaded)
+	e.send(t, conn, &protocol.UpgradeStatusFrame{
+		Type: protocol.FrameUpgradeStatus, Phase: protocol.UpgradePhaseVerified,
+		TargetVersion: "v2.0.0", FromVersion: "v1.0.0",
+		Error: protocol.UpgradeErrDrainUnconfirmed, Message: "drain timeout: 2 processes",
+	})
+	e.handled(t, conn)
+	defer conn.Close(websocket.StatusNormalClosure, "")
+
+	got := upgradeNode(t, e)
+	up := got.AgentUpgrade
+	if up.Status != store.AgentUpgradeFailed || up.Phase != protocol.UpgradePhaseVerified {
+		t.Fatalf("失败帧之后 = %+v, want failed/verified", up)
+	}
+	if up.Error != protocol.UpgradeErrDrainUnconfirmed || up.Message != "drain timeout: 2 processes" {
+		t.Fatalf("失败原因 = (%q, %q)", up.Error, up.Message)
+	}
+	if up.TargetVersion != "v2.0.0" || up.FromVersion != "v1.0.0" {
+		t.Fatalf("版本 = from %q to %q", up.FromVersion, up.TargetVersion)
+	}
+	if got.AgentVersion != "v1.0.0" || got.AgentCommit != "" {
+		t.Fatalf("失败不得改版本列: (%q, %q)", got.AgentVersion, got.AgentCommit)
+	}
+	if len(up.Phases) != 1 || up.Phases[0].Phase != protocol.UpgradePhaseDownloaded {
+		t.Fatalf("时间线 = %+v（失败阶段只落在 phase，不追加到已完成时间线）", up.Phases)
+	}
+}
+
+// TestUpgradeStatusFailureIgnoredWithoutInFlight 没有在飞尝试时失败帧不落库、不制造记录（#863 review）。
+func TestUpgradeStatusFailureIgnoredWithoutInFlight(t *testing.T) {
+	e := newEnv(t)
+	conn := e.dial(t)
+	e.send(t, conn, &protocol.UpgradeStatusFrame{
+		Type: protocol.FrameUpgradeStatus, Phase: protocol.UpgradePhaseDownloaded,
+		Error: protocol.UpgradeErrBadSHA, Message: "sha256 不符",
+	})
+	e.handled(t, conn)
+	defer conn.Close(websocket.StatusNormalClosure, "")
+
+	got := upgradeNode(t, e)
+	if got.AgentUpgrade.Status != "" || got.AgentUpgrade.Error != "" || got.AgentUpgrade.At != 0 {
+		t.Fatalf("无在飞尝试的失败帧造出了记录: %+v", got.AgentUpgrade)
+	}
+	if got.AgentUpgrade.Phases != nil {
+		t.Fatalf("无在飞尝试的失败帧写进了时间线: %+v", got.AgentUpgrade.Phases)
+	}
+	if !e.hub.Online(e.node.ID) {
+		t.Fatal("被忽略的失败帧不得断开节点连接")
+	}
+}

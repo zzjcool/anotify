@@ -352,7 +352,7 @@ func TestFrameRoundTripAndKeys(t *testing.T) {
 }
 
 // TestLegacyFramesKeepLenientDecode 只有 task.emit / task.emit.ack 是父批准的
-// 严格字段帧；其余 **21 帧保持既有宽松语义**——一条老/新帧多一个键不该整帧被拒
+// 严格字段帧；其余 **22 帧保持既有宽松语义**——一条老/新帧多一个键不该整帧被拒
 // （不断连）。这条和两条 emit 的严格测试成对，防止解 E1 时顺手改全包语义。
 func TestLegacyFramesKeepLenientDecode(t *testing.T) {
 	checked := 0
@@ -373,7 +373,7 @@ func TestLegacyFramesKeepLenientDecode(t *testing.T) {
 		checked++
 	}
 	if want := len(UpstreamFrames()) + len(DownstreamFrames()) - 2; checked != want {
-		t.Fatalf("宽松帧覆盖 = %d，期望全部 %d 帧（23 帧 - 2 严格帧）", checked, want)
+		t.Fatalf("宽松帧覆盖 = %d，期望全部 %d 帧（24 帧 - 2 严格帧）", checked, want)
 	}
 }
 

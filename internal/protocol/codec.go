@@ -85,7 +85,7 @@ func Decode(data []byte) (any, error) {
 		target = &TaskCancelFrame{}
 	case FrameCancelAck:
 		target = &CancelAckFrame{}
-	// 保留运维 4 帧。
+	// 保留运维 5 帧。
 	case FrameUpgrade:
 		target = &UpgradeFrame{}
 	case FrameUpgradeAck:
@@ -111,7 +111,7 @@ func Decode(data []byte) (any, error) {
 	}
 	// E1 两帧（task.emit / task.emit.ack）是父批准的「严格字段」帧：未知顶层/嵌套
 	// 字段一律拒绝，并且解码成功就立即 Validate——不给调用方「解出来就算数、忘调
-	// Validate」的机会。其余 21 帧保持既有宽松语义：一条老/新帧多一个键不该断连。
+	// Validate」的机会。其余 22 帧保持既有宽松语义：一条老/新帧多一个键不该断连。
 	if strict, ok := target.(strictFrame); ok {
 		return decodeStrictEmit(frameType, data, strict)
 	}

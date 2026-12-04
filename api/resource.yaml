@@ -4786,8 +4786,9 @@ components:
             `toVersion`；下发时记录的版本本来就等于 `toVersion` 时两条都失效——同版本重装与
             `dev` / `*-dirty` 构建——这时只认时间线已到 `replaced`；`stuck` 之后迟到的 hello 也能翻成 `ok`）
             ——**只有 hello 能写 `ok`**；
-            `failed` = 失败（版本列保持旧值）；`stuck` = 二进制已替换，但节点没有在宽限期内换版本
-            重连（通常**需要人工重启**）。
+            `failed` = 失败（版本列保持旧值）；`stuck` = 二进制已替换（时间线已到 `replaced`），
+            但节点没有在宽限期内产生新会话 hello（同版本目标也判得出来：版本列相同不再当作
+            「已经换过」的证据），通常**需要人工重启**。
 
             旧节点（v3 面）的 `upgrade_ack ok=true` 发生在重启**之前**，证明不了进程换过：它只把
             `replaced` 记进时间线，`status` 保持 `sent`，同样等 hello 确认或宽限期判 `stuck`。
