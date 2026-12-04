@@ -921,7 +921,6 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 			if f.GraceSec > 0 {
 				grace = time.Duration(f.GraceSec) * time.Second
 			}
-			// Fence authorization synchronously; process reap/ACK remains async.
 			att.mu.Lock()
 			att.hubCancelled = true
 			att.mu.Unlock()

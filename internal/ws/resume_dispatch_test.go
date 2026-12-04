@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 )
@@ -16,13 +17,23 @@ func markResumeTask(t *testing.T, e *env, task *store.Task) {
 	}
 }
 
-// TestDispatchCarriesResumeOnlyToResumeCapableNodes：resume 只发给声明 resume.precheck 的节点，非续跑任务恒为 false（#862）。
+func withResumePreCheck(spec *artifact.Spec) {
+	spec.Lifecycle.Resume = &artifact.Resume{
+		When: []string{protocol.ReasonScriptFailed},
+		Mode: artifact.ResumeModeRerun,
+		PreCheck: []artifact.ResumeCheck{{
+			Name: "pr-still-open", Run: "gh pr view --json state",
+		}},
+	}
+}
+
+// TestDispatchCarriesResumeOnlyToResumeCapableNodes：声明了 preCheck 的续跑只发给声明 resume.precheck 的节点，非续跑任务恒为 false（#862）。
 func TestDispatchCarriesResumeOnlyToResumeCapableNodes(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("未声明特性的节点收不到续跑", func(t *testing.T) {
+	t.Run("未声明特性的节点收不到带 preCheck 的续跑", func(t *testing.T) {
 		e := newEnv(t)
-		capability := e.capability(t, "issue-fix", "", true, nil)
+		capability := e.capability(t, "issue-fix", "", true, nil, withResumePreCheck)
 		conn := e.dial(t)
 		e.deployApplied(t, capability)
 		task := e.pendingTask(t, capability)
@@ -39,9 +50,29 @@ func TestDispatchCarriesResumeOnlyToResumeCapableNodes(t *testing.T) {
 		}
 	})
 
-	t.Run("声明特性的节点收到 resume=true", func(t *testing.T) {
+	t.Run("没声明 preCheck 的重跑照样发给旧节点", func(t *testing.T) {
 		e := newEnv(t)
 		capability := e.capability(t, "issue-fix", "", true, nil)
+		conn := e.dial(t)
+		e.deployApplied(t, capability)
+		task := e.pendingTask(t, capability)
+		markResumeTask(t, e, task)
+
+		if n, err := e.hub.DispatchOnce(ctx, 10); err != nil || n != 1 {
+			t.Fatalf("DispatchOnce = %d, %v（没声明 preCheck 时旧节点没有要跳过的东西）", n, err)
+		}
+		frame, ok := e.read(t, conn).(*protocol.TaskDispatchFrame)
+		if !ok || !frame.Resume || frame.TaskID != task.ID {
+			t.Fatalf("重跑派发必须带 resume=true 且指向该任务，得到 %+v", frame)
+		}
+		if got := e.task(t, task.ID); got.WaitingReason != "" {
+			t.Fatalf("派出去之后等待原因必须清掉，实际 %q", got.WaitingReason)
+		}
+	})
+
+	t.Run("声明特性的节点收到 resume=true", func(t *testing.T) {
+		e := newEnv(t)
+		capability := e.capability(t, "issue-fix", "", true, nil, withResumePreCheck)
 		conn := e.dialNodeWithFeatures(t, e.node.Name, e.token,
 			[]string{protocol.FeatureLeaseReject, protocol.FeatureResumePreCheck})
 		e.deployApplied(t, capability)

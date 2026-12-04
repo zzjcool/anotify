@@ -227,12 +227,17 @@ resume:
 （shell 单行命令）在**节点**上、与 `run.entrypoint` 同一沙箱同一 `requires` 执行，
 不满足时入口脚本不跑、整次 attempt 记 `resume_precheck_failed`，再交给 `record`；
 示例里这条检查是「PR 还开着」：合并/关闭之后重跑 review 没有意义，前置条件把它拦下。
-平台把失败消息注入 `resume_blocked`，`record` 把它写进 findings。人工点「重跑」也走
-同一个标记，所以同样会先过这条前置条件。
+平台把失败消息注入 `resume_blocked`（消息本身以「续跑前置条件不满足：」开头，`record`
+直接引用它，不再重复一遍前缀），`record` 把它写进 findings。人工点「重跑」也走同一个
+标记，所以同样会先过这条前置条件；重跑是另一次由人发起的决策，不继承上一圈自动续跑
+用掉的 `maxRounds` 额度。
+
+单条前置条件最多 60s、`stdout`/`stderr` 各截断 512B（截断后的输出就是失败消息的尾巴），
+耗时也计入 `lifecycle.timeoutSec` —— 检查自己慢/不收敛同样会变成 `resume_precheck_failed`。
 
 ## 已知边界
 
-1. **`timeoutSec` 是整任务上限**：triage 1800s、implement/review/fix 3600s。agent 跑太久会被杀，
+1. **`timeoutSec` 是整任务上限**（含节点上的续跑前置条件）：triage 1800s、implement/review/fix 3600s。agent 跑太久会被杀，
    现场留在 `agent.log` —— 这时应当改小任务范围，而不是调大超时。
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。

@@ -333,10 +333,10 @@ type FailureFact struct {
 	Resume         *ResumeLimit
 }
 
-// ResumeLimit 是一次自动续跑要占用的轮数额度（#862）。轮数按**续跑谱系**算（同 trace 沿
-// rerun_of 追到的根任务），不是按 trace：第二圈 review 是另一次触发，不该被第一圈吃掉预算；
-// 人工重跑开新 trace（CreateRerunTask），同理不占这份预算。非空时 RecordFailureFact 在本事务
-// 里再数一次，用尽就整笔拒绝（调用方改按 onFailure 重规划）。
+// ResumeLimit 是一次自动续跑要占用的轮数额度（#862）。轮数按**续跑谱系**算（沿 rerun_of 只跨
+// 自动续跑那几跳），不是按 trace：第二圈 review 是另一次触发，不该被第一圈吃掉预算；人工重跑
+// （#880 起留在原 trace）是人发起的下一次决策，谱系在它那里断开，同样不占这份预算。非空时
+// RecordFailureFact 在本事务里再数一次，用尽就整笔拒绝（调用方改按 onFailure 重规划）。
 type ResumeLimit struct {
 	RootTaskID string
 	MaxRounds  int
@@ -419,10 +419,12 @@ func (d *DB) FallbackDispatched(ctx context.Context, namespaceID, traceID, taskI
 	return found == 1, nil
 }
 
-// ResumeChainRoot 返回任务在**本 trace 内**沿 rerun_of 追到的根任务（#862 轮数口径）。
+// ResumeChainRoot 返回任务在**续跑谱系**上的根任务（#862 轮数口径）。
 //
-// 只在本 trace 内追：人工重跑会开新 trace（CreateRerunTask），那是一次新的、由人发起的
-// 决策，不该继续吃上一轮自动续跑的预算。断链按「自己就是根」处理——宁可少续，也不无限续。
+// 只跨「平台自动续跑建出来的那几跳」，判据是 `auto_resumed` 观察行的 payload.rerunTaskId——与
+// CountResumeRounds 数的是同一批事实。人工重跑也是 rerun_of，但它是人发起的下一次决策，该从头
+// 领一份额度（#880 起它留在原 trace 上，单看 trace 分不开这两类跳）。断链按「自己就是根」处理
+// ——宁可少续，也不无限续。
 func (d *DB) ResumeChainRoot(ctx context.Context, namespaceID, traceID, taskID string) (string, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return "", ErrNamespaceRequired
@@ -432,15 +434,20 @@ func (d *DB) ResumeChainRoot(ctx context.Context, namespaceID, traceID, taskID s
 	}
 	var root string
 	err := d.QueryRowContext(ctx,
-		`WITH RECURSIVE chain(id, rerun_of) AS (
-		     SELECT id, COALESCE(rerun_of, '') FROM tasks
+		`WITH RECURSIVE chain(id, rerun_of, depth) AS (
+		     SELECT id, COALESCE(rerun_of, ''), 0 FROM tasks
 		      WHERE namespace_id = ? AND trace_id = ? AND id = ?
 		     UNION ALL
-		     SELECT t.id, COALESCE(t.rerun_of, '') FROM tasks t
+		     SELECT t.id, COALESCE(t.rerun_of, ''), c.depth + 1 FROM tasks t
 		       JOIN chain c ON t.id = c.rerun_of
-		      WHERE t.namespace_id = ? AND t.trace_id = ?)
-		 SELECT id FROM chain WHERE rerun_of = '' LIMIT 1`,
-		namespaceID, traceID, taskID, namespaceID, traceID).Scan(&root)
+		      WHERE t.namespace_id = ? AND t.trace_id = ?
+		        AND EXISTS (SELECT 1 FROM events e
+		                     WHERE e.namespace_id = ? AND e.trace_id = ? AND e.type = ? AND e.source = ?
+		                       AND CASE WHEN json_valid(e.payload)
+		                                THEN json_extract(e.payload, '$.rerunTaskId') END = c.id))
+		 SELECT id FROM chain WHERE depth = (SELECT MAX(depth) FROM chain)`,
+		namespaceID, traceID, taskID, namespaceID, traceID,
+		namespaceID, traceID, protocol.ReasonAutoResumed, EventPruneSource).Scan(&root)
 	if errors.Is(err, sql.ErrNoRows) {
 		return taskID, nil
 	}

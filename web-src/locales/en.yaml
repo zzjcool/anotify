@@ -409,6 +409,7 @@ message:
     rerun_version_live: "Current v{n} (your latest edit)"
     rerun_version_live_unknown: "Current version"
     rerun_version_original: "Original v{n}"
+    rerun_resume_version: "As declared by v{n} (the original version): "
     rerun_note: "This creates a new task; the original stays unchanged."
     rerun_params_hint: "Parameters are copied from the original task and aligned to the selected version's params contract (defaults filled, fields outside the contract ignored); a violation is rejected — use \"Edit params and run again\"."
     rerun_resume_auto: "This capability declares automatic resume (rerun): when {reasons} happens the platform creates a new rerun task itself, at most {rounds} round(s)."

@@ -559,3 +559,98 @@ func TestDispatchFailureResumeRoundsArePerLineage(t *testing.T) {
 		t.Fatalf("每条谱系都从第 1 轮起算，实际 %v", rounds)
 	}
 }
+
+func failTask(t *testing.T, db *store.DB, taskID, reason string) *store.Task {
+	t.Helper()
+	raw, err := json.Marshal(store.TaskResult{Phase: store.TaskFailed, Reason: reason, Error: "超时"})
+	if err != nil {
+		t.Fatalf("编码结果: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE tasks SET phase = ?, error = ?, result_json = ? WHERE id = ?`,
+		store.TaskFailed, "超时", string(raw), taskID); err != nil {
+		t.Fatalf("置终态: %v", err)
+	}
+	return mustTask(t, db, taskID)
+}
+
+func TestDispatchFailureManualRerunGetsOwnResumeBudget(t *testing.T) {
+	one := 1
+	f := newResumeFixture(t, &artifact.Resume{
+		When:      []string{protocol.ReasonScriptFailed},
+		Mode:      artifact.ResumeModeRerun,
+		MaxRounds: &one,
+	})
+	router := New(f.db)
+
+	first := f.seedFailed(t, protocol.ReasonScriptFailed)
+	if err := router.DispatchFailure(testCtx(), first); err != nil {
+		t.Fatalf("第一圈续跑: %v", err)
+	}
+	children := f.childTasks(t, first)
+	if len(children) != 1 || children[0].RerunOf != first.ID {
+		t.Fatalf("第一圈应续跑，实际 %+v", children)
+	}
+	automatic := children[0]
+
+	exhausted := failTask(t, f.db, automatic.ID, protocol.ReasonScriptFailed)
+	if err := router.DispatchFailure(testCtx(), exhausted); err != nil {
+		t.Fatalf("额度用尽后的失败: %v", err)
+	}
+	for _, child := range f.childTasks(t, exhausted) {
+		if child.RerunOf == exhausted.ID {
+			t.Fatalf("maxRounds: 1 已用尽，不许再自动续跑，实际建了 %s", child.ID)
+		}
+	}
+
+	manual, err := f.db.CreateRerunTask(testCtx(), store.RerunInputs{
+		NamespaceID: f.ns.ID, TaskID: exhausted.ID, PreparedParams: exhausted.Params, Now: 1,
+	})
+	if err != nil {
+		t.Fatalf("人工重跑: %v", err)
+	}
+	if manual.TraceID != exhausted.TraceID {
+		t.Fatalf("人工重跑继承原 trace（#880），实际 %s != %s", manual.TraceID, exhausted.TraceID)
+	}
+	rerun := failTask(t, f.db, manual.ID, protocol.ReasonScriptFailed)
+	if err := router.DispatchFailure(testCtx(), rerun); err != nil {
+		t.Fatalf("人工重跑失败: %v", err)
+	}
+	resumed := false
+	for _, child := range f.childTasks(t, rerun) {
+		if child.RerunOf == rerun.ID {
+			resumed = true
+		}
+	}
+	if !resumed {
+		t.Fatal("人工重跑不继承上一圈的自动续跑额度（#880 同 trace、#862 review 1）：它失败后必须还能按 maxRounds 续一轮")
+	}
+}
+
+func TestDispatchFailureResumeStopsAtSoftDeletedCapability(t *testing.T) {
+	f := newResumeFixture(t, &artifact.Resume{
+		When: []string{protocol.ReasonScriptFailed},
+		Mode: artifact.ResumeModeRerun,
+	})
+	task := f.seedFailed(t, protocol.ReasonScriptFailed)
+	if err := f.db.DeleteCapability(testCtx(), f.ns.ID, f.impl.Name, store.ResourceVersion(f.impl.ID, f.impl.ResourceVersion)); err != nil {
+		t.Fatalf("软删能力: %v", err)
+	}
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("失败后置动作: %v", err)
+	}
+	records := 0
+	for _, child := range f.childTasks(t, task) {
+		if child.RerunOf == task.ID {
+			t.Fatalf("能力已软删时不许自动续跑（软删比停用更硬，#862 review 2），实际建了 %s", child.ID)
+		}
+		if child.Capability == "issue-record" {
+			records++
+		}
+	}
+	if records != 1 {
+		t.Fatalf("软删只关续跑，不阻断 onFailure：应建 1 条 record，实际 %d 条", records)
+	}
+	if events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID); events[protocol.ReasonAutoResumed] != 0 {
+		t.Fatalf("没续跑就不许有 auto_resumed 事实：%v", events)
+	}
+}

@@ -46,6 +46,11 @@ func (h *harness) result(t *testing.T, taskID string) *protocol.TaskResultFrame 
 
 func resumeArtifact(t *testing.T, h *harness, preCheck string) (*artifact.Artifact, string) {
 	t.Helper()
+	return resumeArtifactTuned(t, h, preCheck, nil)
+}
+
+func resumeArtifactTuned(t *testing.T, h *harness, preCheck string, tweak func(*artifact.Artifact)) (*artifact.Artifact, string) {
+	t.Helper()
 	return h.artifact(func(a *artifact.Artifact) {
 		a.Spec.Run.Files["run.sh"] = "#!/bin/sh\necho ran > marker\n"
 		a.Spec.Lifecycle.Resume = &artifact.Resume{
@@ -54,6 +59,9 @@ func resumeArtifact(t *testing.T, h *harness, preCheck string) (*artifact.Artifa
 			PreCheck: []artifact.ResumeCheck{{
 				Name: "pr-still-open", Run: preCheck,
 			}},
+		}
+		if tweak != nil {
+			tweak(a)
 		}
 	})
 }
@@ -221,4 +229,98 @@ func TestResumePreCheckDiesWithCancel(t *testing.T) {
 		ack, ok := f.(*protocol.CancelAckFrame)
 		return ok && ack.TaskID == "t1"
 	}, 3*time.Second)
+}
+
+// assertResumePreCheckLeaseStop：租约一失效 preCheck 就得跟着收手 —— 中枢可能已把任务重派给
+// 别人，本机却还挂在最多 8×60s 的检查上，槽位要等它跑完才释放（#862 review 3）。
+func assertResumePreCheckLeaseStop(t *testing.T, h *harness, att *Attempt, pid int) {
+	t.Helper()
+	waitClosed(t, att.done, "租约失效后 preCheck 仍没收敛")
+	att.mu.Lock()
+	phase, reason := att.phase, att.errCode
+	att.mu.Unlock()
+	if phase != protocol.TaskPhaseFailed || reason != protocol.ReasonLeaseExpired {
+		t.Fatalf("租约失效的结论必须保留，实际 %s/%s", phase, reason)
+	}
+	if _, err := os.Stat(filepath.Join(execenv.SystemWorkDir(h.workRoot, "t1", 1), "marker")); err == nil {
+		t.Fatal("租约已失效时不许再 spawn 一次入口脚本")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for groupAlive(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("preCheck 的进程组 %d 必须被回收", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func startResumePreCheck(t *testing.T, h *harness, preCheck string) (*Attempt, int) {
+	t.Helper()
+	a, digest := resumeArtifact(t, h, preCheck)
+	h.dispatchResume("t1", 1, a, digest, true)
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+	h.grant("t1", 1, "lease-1", "token-1")
+	var att *Attempt
+	h.waitUntil(t, "preCheck 进程已起", func() bool {
+		h.r.mu.Lock()
+		att = h.r.running["t1"]
+		h.r.mu.Unlock()
+		if att == nil {
+			return false
+		}
+		att.mu.Lock()
+		defer att.mu.Unlock()
+		return att.preCheckPID > 0
+	}, testWaitLimit)
+	att.mu.Lock()
+	defer att.mu.Unlock()
+	return att, att.preCheckPID
+}
+
+func TestResumePreCheckDiesWithLeaseExpiry(t *testing.T) {
+	h := newHarness(t)
+	att, pid := startResumePreCheck(t, h, "sleep 30")
+	h.clk.Advance(protocol.LeaseTTL + time.Second)
+	assertResumePreCheckLeaseStop(t, h, att, pid)
+}
+
+func TestResumePreCheckDiesWithRejectedRenew(t *testing.T) {
+	h := newHarness(t)
+	att, pid := startResumePreCheck(t, h, "sleep 30")
+	no := false
+	h.r.HandleLeaseAck(&protocol.LeaseAckFrame{
+		Type: protocol.FrameLeaseAck, TaskID: "t1", Attempt: 1, LeaseID: "lease-1",
+		Accepted: &no, Reason: protocol.LeaseRejectAuthorization,
+	})
+	assertResumePreCheckLeaseStop(t, h, att, pid)
+}
+
+func TestResumePreCheckCountsTowardTimeout(t *testing.T) {
+	h := newHarness(t)
+	a, digest := resumeArtifactTuned(t, h, "sleep 30", func(a *artifact.Artifact) {
+		a.Spec.Lifecycle.TimeoutSec = 5
+	})
+	h.dispatchResume("t1", 1, a, digest, true)
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+	h.grant("t1", 1, "lease-1", "token-1")
+	h.waitUntil(t, "preCheck 进程已起", func() bool {
+		h.r.mu.Lock()
+		att := h.r.running["t1"]
+		h.r.mu.Unlock()
+		if att == nil {
+			return false
+		}
+		att.mu.Lock()
+		defer att.mu.Unlock()
+		return att.preCheckPID > 0
+	}, testWaitLimit)
+
+	h.clk.Advance(6 * time.Second)
+	res := h.result(t, "t1")
+	if res.Phase != protocol.TaskPhaseFailed || res.Result.Error == nil || res.Result.Error.Reason != protocol.ReasonTimeout {
+		t.Fatalf("超时预算必须覆盖 preCheck（#862 review 5）：%+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(execenv.SystemWorkDir(h.workRoot, "t1", 1), "marker")); err == nil {
+		t.Fatal("超时后不许再执行入口脚本")
+	}
 }

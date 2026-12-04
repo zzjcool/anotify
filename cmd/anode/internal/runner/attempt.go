@@ -74,6 +74,8 @@ type Attempt struct {
 
 	stdoutR, stderrR *os.File
 	copiesDone       chan struct{}
+	procDoneOnce     sync.Once
+	timersOnce       sync.Once
 	groupReaped      bool
 	groupMu          sync.Mutex
 	// pipesClosed 是「回收路径自己关掉了读端」（受 mu 保护），把 intentional close 与真实复制错误（V4-10）分开。
@@ -168,6 +170,7 @@ func (a *Attempt) emitAllowed() bool {
 func (a *Attempt) run() {
 	defer close(a.done)
 	defer a.r.finishAttempt(a)
+	defer a.finishProcWindow()
 	// Lease authorization spans preparation, execution and result submission,
 	// not merely the process lifetime: only trusted result ACK/cancel/expiry
 	// ends the authorization and permits the physically reaped slot to be freed.
@@ -180,11 +183,15 @@ func (a *Attempt) run() {
 		a.cancelUpload()
 		<-a.leaseDone
 	}()
+	a.startLifecycleLoops()
 
 	if err := a.prepare(); err != nil {
 		a.fail(execenv.ReasonOf(err), err.Error())
 		a.finalizeResult()
 		a.waitResultAck()
+		return
+	}
+	if a.giveUpBeforeSpawn() {
 		return
 	}
 	if err := a.spawn(); err != nil {
@@ -320,15 +327,28 @@ func (a *Attempt) runResumePreChecks() error {
 	if len(checks) == 0 {
 		return nil
 	}
+	a.startLifecycleLoops()
 	for _, check := range checks {
 		out, err := a.runResumePreCheck(check.Run)
 		if err == nil {
 			continue
 		}
+		if a.stopReason() != "" {
+			return nil
+		}
 		return &execenv.Error{Reason: protocol.ReasonResumePreCheckFailed,
 			Message: fmt.Sprintf("续跑前置条件不满足：%s（%v）%s", check.Name, err, strings.TrimSpace(out))}
 	}
 	return nil
+}
+
+func (a *Attempt) stopReason() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.terminating {
+		return ""
+	}
+	return a.termReason
 }
 
 var resumePreCheckTimeout = 60 * time.Second
@@ -346,17 +366,17 @@ func (a *Attempt) runResumePreCheck(run string) (string, error) {
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
-	// 取消要在 preCheck 期间立刻生效（#862）：检查的进程组也得由 stop 杀掉。
+	// 取消/失租约要在 preCheck 期间立刻生效（#862）：检查的进程组也得由 stop 杀掉。
 	a.mu.Lock()
 	a.preCheckPID = cmd.Process.Pid
-	cancelled := a.terminating && isCancelReason(a.termReason)
+	stopped := a.terminating
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
 		a.preCheckPID = 0
 		a.mu.Unlock()
 	}()
-	if cancelled {
+	if stopped {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	done := make(chan error, 1)
@@ -561,13 +581,11 @@ func (a *Attempt) spawn() error {
 	}
 	a.mu.Unlock()
 	if terminating {
-		// grant 与 spawn 之间已经到了 cancel/timeout/lease 失效：立刻终止刚起来的进程组。
 		pgid := a.pgid
 		_ = syscall.Kill(-pgid, syscall.SIGTERM)
 		go func() {
 			if !a.waitGone(pgid, termGrace) {
 				_ = syscall.Kill(-pgid, syscall.SIGKILL)
-				// SIGKILL 之后只等内核事实（真实时间有界），不再吃注入时钟。
 				waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, nil)
 			}
 		}()
@@ -589,13 +607,44 @@ func (a *Attempt) spawn() error {
 		close(a.copiesDone)
 	}()
 
-	if timeout := a.art.Spec.Lifecycle.EffectiveTimeoutSec(); timeout > 0 {
-		go a.timeoutLoop(time.Duration(timeout) * time.Second)
-	}
-	if idle := a.idleTimeout(); idle > 0 {
-		go a.idleLoop(idle)
-	}
 	return nil
+}
+
+// startLifecycleLoops 是 timeoutSec / idleTimeoutSec 的起算点（#862）：续跑前置条件也在预算里，
+// 否则 preCheck 的 8×60s 整个落在上限之外。
+func (a *Attempt) startLifecycleLoops() {
+	a.timersOnce.Do(func() {
+		if timeout := a.art.Spec.Lifecycle.EffectiveTimeoutSec(); timeout > 0 {
+			go a.timeoutLoop(time.Duration(timeout) * time.Second)
+		}
+		if idle := a.idleTimeout(); idle > 0 {
+			go a.idleLoop(idle)
+		}
+	})
+}
+
+func (a *Attempt) finishProcWindow() {
+	a.procDoneOnce.Do(func() { close(a.procDone) })
+}
+
+// giveUpBeforeSpawn 收掉一次不再执行的 attempt（#862）：结局已经定下，这里只补上时间戳，
+// 不再为一条已丢租约/已取消的任务多跑一次入口脚本（槽位要等它跑完才释放）。
+func (a *Attempt) giveUpBeforeSpawn() bool {
+	a.mu.Lock()
+	if !a.terminating {
+		a.mu.Unlock()
+		return false
+	}
+	if a.finishedAt.IsZero() {
+		a.finishedAt = a.r.clk.Now()
+	}
+	if a.startedAt.IsZero() {
+		a.startedAt = a.finishedAt
+	}
+	a.mu.Unlock()
+	a.finalizeResult()
+	a.waitResultAck()
+	return true
 }
 
 // copyLog 把一条流写进本机档案；滚动写入，不把全文留在内存。raw 先写、结构化 writer 再消费
@@ -715,7 +764,7 @@ func (a *Attempt) leaseLoop() {
 	}
 }
 
-// timeoutLoop 是 lifecycle.timeoutSec：从真 spawn 起算，到点终止并报 timeout。
+// timeoutLoop 是 lifecycle.timeoutSec：从执行窗口起算（含续跑前置条件），到点终止并报 timeout。
 func (a *Attempt) timeoutLoop(d time.Duration) {
 	timer := a.r.clk.NewTimer(d)
 	select {
@@ -832,7 +881,6 @@ func (a *Attempt) workActivity() string {
 	return b.String()
 }
 
-// statSample 读 /proc/<pid>/stat 的进程组号、启动时刻与累计 CPU 时间（jiffies）。
 func statSample(pid int) (pgrp int, startTime int64, cpuTicks int64, ok bool) {
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
@@ -900,6 +948,7 @@ func (a *Attempt) noteActivity() {
 // stop ends the process/emit window. A local lifecycle stop (timeout / no_progress) is not a
 // revocation of the hub grant: export/upload/failed keep renewing until a trusted result ACK.
 // Actual cancel/expiry always revoke, even if a previous local stop already stopped the process.
+// Any stop also kills the resume-preCheck group: it runs under the same grant (#862).
 func (a *Attempt) stop(reason string, grace time.Duration) {
 	revoke := !isLocalLifecycleStop(reason)
 	a.mu.Lock()
@@ -914,27 +963,23 @@ func (a *Attempt) stop(reason string, grace time.Duration) {
 		a.grace = grace
 	}
 	pgid := a.pgid
-	preCheck := 0
-	if revoke && isCancelReason(reason) {
-		preCheck = a.preCheckPID
-	}
+	preCheck := a.preCheckPID
 	a.mu.Unlock()
 	if revoke {
 		a.cancelUpload()
 	}
 	a.r.dropToken(a)
-	if alreadyStopping {
-		return
-	}
 	if preCheck > 0 {
 		_ = syscall.Kill(-preCheck, syscall.SIGKILL)
+	}
+	if alreadyStopping {
+		return
 	}
 	if pgid > 0 && !a.groupReapedNow() {
 		_ = syscall.Kill(-pgid, syscall.SIGTERM)
 		go func() {
 			if !a.waitGone(pgid, grace) {
 				_ = syscall.Kill(-pgid, syscall.SIGKILL)
-				// SIGKILL 之后只等内核事实（真实时间有界），不再吃注入时钟。
 				waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, nil)
 			}
 		}()
@@ -973,7 +1018,7 @@ func (a *Attempt) waitProcess() {
 		a.closePipes()
 		<-a.copiesDone
 	}
-	close(a.procDone)
+	a.finishProcWindow()
 
 	a.mu.Lock()
 	pgid := a.pgid
@@ -1222,7 +1267,6 @@ func (a *Attempt) setGroupReaped(reaped bool) {
 	a.groupMu.Unlock()
 }
 
-// pgidValue 返回持久化的进程组 id（0 = 还没 spawn）。
 func (a *Attempt) pgidValue() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1261,7 +1305,6 @@ func exitCodeOf(err error) *int {
 	return nil
 }
 
-// groupAlive 报告进程组里是否还有进程（kill(-pgid, 0)）。
 func groupAlive(pgid int) bool {
 	if pgid <= 0 {
 		return false

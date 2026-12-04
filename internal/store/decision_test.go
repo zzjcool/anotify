@@ -338,8 +338,9 @@ func TestInsertRouteObservationVocabulary(t *testing.T) {
 	}
 }
 
-// TestResumeChainRootAndRoundCount ：续跑轮数按**谱系**数（同 trace 沿 rerun_of 追到的根任务），
-// 不是按 trace —— 同 trace 第二圈 review 是另一次触发，不该被上一圈吃掉预算（#862 review）。
+// TestResumeChainRootAndRoundCount ：续跑轮数按**续跑谱系**数（沿 rerun_of 只跨自动续跑那几跳），
+// 不是按 trace —— 同 trace 第二圈 review 是另一次触发，不该被上一圈吃掉预算；人工重跑同样是
+// rerun_of，但它留了人的决策边界：谱系在它那里断开，额度从头算（#862 review 1）。
 func TestResumeChainRootAndRoundCount(t *testing.T) {
 	env := newDecisionEnv(t, decisionOutcomes)
 	ctx := context.Background()
@@ -356,16 +357,30 @@ func TestResumeChainRootAndRoundCount(t *testing.T) {
 		}
 		return task
 	}
+	resumeFact := func(task, rerunOf, root string, round int) {
+		t.Helper()
+		if err := env.db.InsertRouteObservation(ctx, env.nsID, traceID, protocol.ReasonAutoResumed,
+			map[string]any{"taskId": task, "rerunTaskId": rerunOf, "resumeRoot": root, "round": round}); err != nil {
+			t.Fatalf("写续跑事实: %v", err)
+		}
+	}
 	root := newTask(traceID, "")
 	child := newTask(traceID, root.ID)
+	resumeFact(root.ID, child.ID, root.ID, 1)
 	grandchild := newTask(traceID, child.ID)
-	foreign := newTask("trace-other", root.ID) // 跨 trace 的 rerun_of（人工重跑）不并入谱系
+	resumeFact(child.ID, grandchild.ID, root.ID, 2)
+	// 人工重跑（CreateRerunTask）：同 trace、rerun_of 指向失败任务，但没有 auto_resumed 事实。
+	manual := newTask(traceID, grandchild.ID)
+	resumedManual := newTask(traceID, manual.ID)
+	resumeFact(manual.ID, resumedManual.ID, manual.ID, 1)
 
 	for _, tc := range []struct{ name, trace, task, want string }{
 		{"根任务", traceID, root.ID, root.ID},
 		{"续跑任务", traceID, child.ID, root.ID},
 		{"第二轮续跑", traceID, grandchild.ID, root.ID},
-		{"跨 trace 不从别人那儿继承预算", "trace-other", foreign.ID, foreign.ID},
+		{"人工重跑自领一份额度", traceID, manual.ID, manual.ID},
+		{"人工重跑之后的自动续跑从它算起", traceID, resumedManual.ID, manual.ID},
+		{"跨 trace 不从别人那儿继承预算", "trace-other", resumedManual.ID, resumedManual.ID},
 	} {
 		got, err := env.db.ResumeChainRoot(ctx, env.nsID, tc.trace, tc.task)
 		if err != nil {
@@ -376,31 +391,25 @@ func TestResumeChainRootAndRoundCount(t *testing.T) {
 		}
 	}
 
-	for i := 0; i < 2; i++ {
-		if err := env.db.InsertRouteObservation(ctx, env.nsID, traceID,
-			protocol.ReasonAutoResumed, map[string]any{"taskId": child.ID, "resumeRoot": root.ID, "round": i + 1}); err != nil {
-			t.Fatalf("写续跑事实: %v", err)
-		}
-	}
-	other := newTask(traceID, "")
-	if err := env.db.InsertRouteObservation(ctx, env.nsID, traceID,
-		protocol.ReasonAutoResumed, map[string]any{"taskId": other.ID, "resumeRoot": other.ID, "round": 1}); err != nil {
-		t.Fatalf("写另一条谱系的续跑事实: %v", err)
-	}
 	if _, err := env.db.Exec(`INSERT INTO events (id, namespace_id, trace_id, source, type, payload, created_at)
 		VALUES (?, ?, ?, 'webhook', ?, ?, ?)`, NewEventID(), env.nsID, traceID,
 		protocol.ReasonAutoResumed, `{"resumeRoot":"`+root.ID+`"}`, Now()); err != nil {
 		t.Fatalf("写外部事件: %v", err)
 	}
 
-	got, err := env.db.CountResumeRounds(ctx, env.nsID, traceID, root.ID)
-	if err != nil {
-		t.Fatalf("数续跑事实: %v", err)
+	for _, tc := range []struct {
+		name, trace, root string
+		want              int
+	}{{"本谱系", traceID, root.ID, 2}, {"人工重跑那条", traceID, manual.ID, 1}} {
+		got, err := env.db.CountResumeRounds(ctx, env.nsID, tc.trace, tc.root)
+		if err != nil {
+			t.Fatalf("%s 数续跑事实: %v", tc.name, err)
+		}
+		if got != tc.want {
+			t.Fatalf("%s 的续跑轮数 = %d，want %d（别的谱系/外部事件不算）", tc.name, got, tc.want)
+		}
 	}
-	if got != 2 {
-		t.Fatalf("本谱系的续跑轮数 = %d，want 2（别的谱系/外部事件不算）", got)
-	}
-	if got, err = env.db.CountResumeRounds(ctx, env.nsID, "trace-empty", root.ID); err != nil || got != 0 {
+	if got, err := env.db.CountResumeRounds(ctx, env.nsID, "trace-empty", root.ID); err != nil || got != 0 {
 		t.Fatalf("空 trace = %d/%v，want 0/nil", got, err)
 	}
 }

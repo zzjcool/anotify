@@ -3930,6 +3930,50 @@ test('#862 message rerun dialog really shows the declared resume policy (no hidd
   assert.match(b2Text(run.get('rerun-resume')), /当前关闭/, 'maxRounds:0 要写出当前关闭，人点之前就知道失败会直接走兜底');
 });
 
+test('#862 message rerun dialog describes the picked version, not just the live one', async () => {
+  const run = await b2Page('message', '?namespace=default&id=tsk_mock_5', ({ Mock }) => {
+    Mock.state.tasks.find(t => t.name === 'tsk_mock_5').phase = 'failed';
+    const cap = Mock.state.capabilities.find(c => c.ns === 'default' && c.name === 'run-tests');
+    const pinned = plain(cap.spec);
+    pinned.lifecycle = Object.assign({}, pinned.lifecycle, {
+      resume: {
+        when: ['script_failed'],
+        mode: 'rerun',
+        maxRounds: 0,
+        preCheck: [{ name: 'task-pinned-check', run: 'true' }],
+      },
+    });
+    cap.versions = [{ version: cap.version, spec: pinned, digest: cap.digest, at: cap.versionAt }];
+    cap.spec = Object.assign({}, cap.spec, {
+      lifecycle: Object.assign({}, cap.spec.lifecycle, {
+        resume: {
+          when: ['script_failed'],
+          mode: 'rerun',
+          maxRounds: 2,
+          preCheck: [{ name: 'live-check', run: 'true' }],
+        },
+      }),
+    });
+    cap.version = cap.version + 1;
+    return cap;
+  });
+  await run.get('task-rerun').fire('click'); await run.settle();
+  const box = run.get('rerun-resume');
+  assert.match(b2Text(box), /live-check/, '打开弹窗时先按 live 版本的声明渲染');
+  assert.equal(b2Text(box).includes('task-pinned-check'), false);
+
+  const pinnedRadio = b2Find(run.get('rerun-versions'), n => n.tagName === 'INPUT' && String(n.getAttribute('value')) === '3')[0];
+  assert.ok(pinnedRadio, '任务钉的是 v3，原版本单选必须出现');
+  pinnedRadio.checked = true;
+  await pinnedRadio.fire('change'); await run.settle();
+
+  const text = b2Text(box);
+  assert.match(text, /task-pinned-check/, '切到原版本后提示必须换成 v3 的声明（服务端按所选版本钉 digest）');
+  assert.equal(text.includes('live-check'), false, '原版本的提示不许留着 live 版本的检查名');
+  assert.match(text, /当前关闭/, 'v3 的 maxRounds: 0 要写成「当前关闭」');
+  assert.match(text, /v3/, '提示要写明这是哪个版本的声明');
+});
+
 test('#586 message logs render real plain-text lines (stderr kept, no JSON quoting) and a never-run task asks for no logs', async () => {
   const run = await b2Page('message', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
     Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [

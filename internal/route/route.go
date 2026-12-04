@@ -298,7 +298,6 @@ func (r *Router) PlanFromSource(ctx context.Context, src *store.Source, traceID,
 	return plan, nil
 }
 
-// marshalOutcomes 把渲染好的结局表序列化成任务行的快照字节（空表 → nil）。
 func marshalOutcomes(outcomes map[string][]sourcespec.OutcomeAction) (json.RawMessage, error) {
 	if len(outcomes) == 0 {
 		return nil, nil

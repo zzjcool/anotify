@@ -509,7 +509,7 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 		nsVars := h.namespaceVarsFor(ctx, task)
 		proposed := task.Attempt + 1
 		candidates := h.dispatchCandidates(task, nodes, budgets, now)
-		if task.RerunOf != "" {
+		if task.RerunOf != "" && h.resumePreCheckDeclared(ctx, task) {
 			candidates = h.resumeCapableCandidates(ctx, task, candidates, now)
 		}
 		for _, node := range candidates { // node 来自 EligibleNodesForTask（nodeColumns 含 token_hash，每轮新读），下面的凭证比对不需要额外查询
@@ -534,7 +534,6 @@ func (h *Hub) dispatchTasks(ctx context.Context, tasks []*store.Task, memo *stor
 				continue
 			}
 			if proposal.NodeID != node.ID {
-				// 未到期提案属于另一节点：本轮不换绑定（等它到期或对方报事实）。
 				h.log.Debug("task already proposed to another node",
 					"task_id", task.ID, "held_by", proposal.NodeID, "candidate", node.ID)
 				continue
@@ -606,6 +605,21 @@ func (h *Hub) resumeCapableCandidates(ctx context.Context, task *store.Task, can
 		h.noteNoCandidate(ctx, task, reasons, now)
 	}
 	return out
+}
+
+// resumePreCheckDeclared 报告任务钉住的版本是否真的声明了 lifecycle.resume.preCheck（#862）：
+// 没声明的重跑在旧节点上什么都不用跳过，一律按 resume 筛候选会让「重跑」在半升级的集群里永远 pending。
+func (h *Hub) resumePreCheckDeclared(ctx context.Context, task *store.Task) bool {
+	if task.CapabilityID == "" {
+		return true
+	}
+	capability, err := h.db.GetCapabilityByIDIncludingDeleted(ctx, task.NamespaceID, task.CapabilityID)
+	if err != nil {
+		h.log.Warn("dispatch: 读不到任务钉住的能力，按声明了 preCheck 处理", "task_id", task.ID, "err", err)
+		return true
+	}
+	resume := capability.Spec.Lifecycle.Resume
+	return resume != nil && len(resume.PreCheck) > 0
 }
 
 // dispatchCandidates 排本轮试点顺序（#681）：未到期的当前候选节点最前，然后「有余量 > 没余量」
@@ -702,7 +716,6 @@ func (h *Hub) CancelTask(ctx context.Context, namespaceID, taskID, reason string
 		return err
 	}
 	if task.Phase != store.TaskRunning || task.NodeID == nil || task.Attempt <= 0 {
-		// 已经终结（pending 直接取消）或没有执行绑定：没有帧可发。
 		return nil
 	}
 	attempt, err := h.db.GetTaskAttempt(ctx, taskID, task.Attempt)

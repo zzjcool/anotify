@@ -3,6 +3,7 @@ package route
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/zzjcool/anotify/internal/artifact"
@@ -33,6 +34,13 @@ func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artif
 	}
 	if task.CapabilityID == "" || task.Digest == "" || task.Version <= 0 {
 		return nil, nil
+	}
+	// 软删比停用更硬（#862）：续跑也是新触发，不许把已删版本再派回节点执行一遍。
+	if _, err := r.db.GetCapabilityByID(ctx, task.NamespaceID, task.CapabilityID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("自动续跑: %w", err)
 	}
 	// 停用 = 不再接受新触发（capability-lifecycle §6.1），自动续跑也是新触发。
 	accepting, err := r.capabilityAccepting(ctx, task.NamespaceID, task.Capability)

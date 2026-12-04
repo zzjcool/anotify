@@ -60,7 +60,7 @@ spec:
             fi ;;
           noop)     line="issue 不是 OPEN（已关闭或不存在）：本轮不做任何改动，也不评论" ;;
           stuck)    line="执行体没能完成：$findings" ;;
-          failure)  line="这一跳没能完成（脚本非零退出 / 超时 / 无进展 / 环境不满足）：$findings${resume_blocked:+；续跑前置条件不满足：$resume_blocked}" ;;
+          failure)  line="这一跳没能完成（脚本非零退出 / 超时 / 无进展 / 环境不满足）：$findings${resume_blocked:+；$resume_blocked}" ;;
           timeout)  line="因超时或无进展终止：$findings" ;;
           interrupted)
             if [ -n "$resume_blocked" ]; then

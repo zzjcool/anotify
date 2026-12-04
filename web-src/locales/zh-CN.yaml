@@ -410,6 +410,7 @@ message:
     rerun_version_live: "当前 v{n}（你修改后的版本）"
     rerun_version_live_unknown: "当前版本"
     rerun_version_original: "原版本 v{n}"
+    rerun_resume_version: "按 v{n}（原版本）的声明："
     rerun_note: "这会新建一个任务，原任务保持不变。"
     rerun_params_hint: "参数复制自原任务，并按所选版本的参数契约归一（补默认值、忽略契约外的字段）；不合契约会被拒绝，改用「修改参数后重跑」。"
     rerun_resume_auto: "这个能力声明了自动续跑（rerun）：失败码 {reasons} 时平台自己建一条重跑任务，最多 {rounds} 轮。"

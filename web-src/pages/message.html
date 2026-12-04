@@ -280,6 +280,8 @@
     let rerunBusy = false;
     let rerunLive = null;
     let rerunHasOptions = false;
+    let rerunResumeToken = 0;
+    const rerunResumeCache = new Map();
 
     // value 可以是节点：时间字段传 <time datetime title>，只有节点才能带悬停信息
     function field(label, value) {
@@ -499,7 +501,7 @@
       location.href = "capability.html?namespace=" + encodeURIComponent(task.namespace) +
         "&name=" + encodeURIComponent(task.capability.name) + "&rerun=1";
     }
-    function renderRerunResume(resource) {
+    function renderRerunResume(resource, choice) {
       const box = node("rerun-resume");
       box.classList.add("hidden");
       box.textContent = "";
@@ -509,6 +511,9 @@
       const rounds = Number.isInteger(resume.maxRounds) ? resume.maxRounds : 1;
       const parts = [];
       if (resume.mode !== "rerun") return;
+      if (choice > 0) {
+        parts.push(t("message.v4.rerun_resume_version", "按 v{n}（原版本）的声明：").replace("{n}", String(choice)));
+      }
       const reasons = resume.when.join(" / ");
       if (!rounds) {
         parts.push(t("message.v4.rerun_resume_off", "这个能力声明了自动续跑，但当前关闭（maxRounds: 0）：{reasons} 时直接走兜底。")
@@ -528,8 +533,35 @@
     function rerunChoiceRow(value, text, checked) {
       const input = el("input", { type: "radio", name: "rerun-version", value: String(value) });
       input.checked = !!checked;
-      input.addEventListener("change", () => { if (input.checked) rerunChoice = value; });
+      input.addEventListener("change", () => {
+        if (!input.checked) return;
+        rerunChoice = value;
+        refreshRerunResume();
+      });
       return el("label", { class: "msg-rerun-choice" }, input, el("span", { text }));
+    }
+    // 服务端按所选版本钉 digest，弹窗里的续跑说明也得跟着换：每个版本各有一份 lifecycle.resume（#862 review 6）。
+    function rerunResumeResource(choice) {
+      const key = String(choice);
+      if (!rerunResumeCache.has(key)) {
+        const pending = api(choice > 0
+          ? nsPath("capabilities", task.capability.name) + "/versions/" + encodeURIComponent(String(choice)) + "?includeBody=true"
+          : nsPath("capabilities", task.capability.name));
+        pending.catch(() => { if (rerunResumeCache.get(key) === pending) rerunResumeCache.delete(key); });
+        rerunResumeCache.set(key, pending);
+      }
+      return rerunResumeCache.get(key);
+    }
+    async function refreshRerunResume() {
+      if (!task) return;
+      const choice = rerunChoice;
+      const token = ++rerunResumeToken;
+      try {
+        const resource = await rerunResumeResource(choice);
+        if (token === rerunResumeToken) renderRerunResume(resource, choice);
+      } catch (error) {
+        if (token === rerunResumeToken) renderRerunResume(null, choice);
+      }
     }
     function renderRerunChoices() {
       const host = node("rerun-versions");
@@ -550,12 +582,14 @@
       rerunChoice = 0;
       rerunLive = null;
       rerunHasOptions = false;
+      rerunResumeToken += 1;
+      rerunResumeCache.clear();
       node("rerun-title").textContent = t("message.v4.rerun_title", "重跑 {name}")
         .replace("{name}", task.capability.name);
       node("rerun-error").replaceChildren();
       node("rerun-versions").replaceChildren(el("p", { class: "field-hint", text: t("events.v4.loading") }));
       node("rerun-params").replaceChildren(json(task.params == null ? {} : task.params, "JSON"));
-      renderRerunResume(null);
+      renderRerunResume(null, 0);
       node("rerun-submit").disabled = true;
       A.openModal(node("rerun-modal"));
       try {
@@ -563,8 +597,9 @@
         const live = Number(resource && resource.status ? resource.status.version : NaN);
         rerunLive = Number.isInteger(live) && live > 0 ? live : null;
         rerunHasOptions = true;
+        rerunResumeCache.set("0", Promise.resolve(resource));
         renderRerunChoices();
-        renderRerunResume(resource);
+        renderRerunResume(resource, 0);
       } catch (error) {
         node("rerun-versions").replaceChildren();
         node("rerun-error").replaceChildren(el("p", { class: "card-sub b2-wrap",

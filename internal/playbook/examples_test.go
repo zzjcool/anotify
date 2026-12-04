@@ -498,8 +498,14 @@ func TestIssueFixResumePreCheckReachesRecord(t *testing.T) {
 	if _, ok := schema.Properties[blockedParam]; !ok {
 		t.Fatalf("record.params 没声明 %q：additionalProperties:false 会把兜底剪掉", blockedParam)
 	}
-	if body := record.Spec.Run.Files[record.Spec.Run.Entrypoint]; !strings.Contains(body, "ANOTIFY_PARAM_RESUME_BLOCKED") {
+	body := record.Spec.Run.Files[record.Spec.Run.Entrypoint]
+	if !strings.Contains(body, "ANOTIFY_PARAM_RESUME_BLOCKED") {
 		t.Fatal("record 脚本没读 ANOTIFY_PARAM_RESUME_BLOCKED：被拦下的条件名传到了但没人写进 findings")
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if strings.Contains(line, "续跑前置条件不满足：$resume_blocked") {
+			t.Fatalf("record 的失败话术重复了注入值自带的前缀：%s", strings.TrimSpace(line))
+		}
 	}
 }
 

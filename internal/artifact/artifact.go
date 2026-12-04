@@ -341,7 +341,7 @@ type Lifecycle struct {
 	MaxAttempts *int `json:"maxAttempts,omitempty"`
 	// ResultTTLSec 是结果保留期（秒，≥0，默认 604800；0 = 永不清理）。
 	ResultTTLSec *int `json:"resultTtlSec,omitempty"`
-	// TimeoutSec 是本地执行超时（从子进程启动起算，0..86400；0 = 不设）。
+	// TimeoutSec 是本地执行超时（从执行窗口起算、含续跑前置条件，0..86400；0 = 不设）。
 	TimeoutSec int `json:"timeoutSec"`
 	// IdleTimeoutSec 是「无进展」上限（秒，省略 = 节点默认，节点缺省 = 关闭；0 = 关闭）（#700）。
 	IdleTimeoutSec *int `json:"idleTimeoutSec,omitempty"`

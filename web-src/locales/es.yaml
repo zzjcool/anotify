@@ -409,6 +409,7 @@ message:
     rerun_version_live: "Actual v{n} (tu última edición)"
     rerun_version_live_unknown: "Versión actual"
     rerun_version_original: "Original v{n}"
+    rerun_resume_version: "Según lo declarado por v{n} (la versión original): "
     rerun_note: "Esto crea una tarea nueva; la original no cambia."
     rerun_params_hint: "Los parámetros se copian de la tarea original y se ajustan al contrato de la versión elegida (se rellenan los valores por defecto y se ignoran los campos fuera del contrato); si no cumple se rechaza: usa «Editar parámetros y ejecutar»."
     rerun_resume_auto: "Esta capacidad declara reanudación automática (rerun): con {reasons} la plataforma crea otra tarea de reejecución, como máximo {rounds} ronda(s)."

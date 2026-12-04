@@ -2821,7 +2821,9 @@ components:
           type: integer
           minimum: 0
           maximum: 86400
-          description: "本地执行超时（秒，0 = 不设）"
+          description: |
+            本地执行超时（秒，0 = 不设）。从节点的执行窗口起算：准备、续跑前置条件
+            （`lifecycle.resume.preCheck`）与入口脚本合起来是整任务上限。
         idleTimeoutSec:
           type: integer
           minimum: 0
@@ -2877,8 +2879,10 @@ components:
             `reason=auto_resumed` 的观察行；轮数到顶后按 `onFailure` 的作用域走兜底
             （失败码不在 `onFailure.reasons` 里就不走，链停在 failed）。示例 `issue-fix`
             的 `record` 就靠这条路径记 `interrupted`。轮数按**续跑谱系**算：同一 trace 里
-            每条失败链（沿 `spec.rerunOf` 追到的根任务）各有自己的一份额度，第二圈 review
-            不吃第一圈的预算；人工重跑会开新 trace，同样不占这份预算。
+            每条失败链（沿 `spec.rerunOf` 只跨平台自动续跑那几跳追到的根任务）各有自己的
+            一份额度，第二圈 review 不吃第一圈的预算；人工重跑是另一次由人发起的决策，
+            谱系在它那里断开、同样不占这份预算（#880 起重跑仍在原 trace 上，靠
+            `auto_resumed` 那一跳区分两者）。
         preCheck:
           type: array
           maxItems: 8
@@ -2893,6 +2897,10 @@ components:
 
             人工重跑（`POST …/tasks/{id}/rerun`）同样带 `task.dispatch.resume=true`，
             所以同样先跑这里——一条已成功的任务重跑也可能以 `resume_precheck_failed` 结束。
+
+            单条最多 60s，`stdout`/`stderr` 各截断 512B（这段输出就是失败消息的尾巴）：
+            慢检查自己会变成 `resume_precheck_failed`。检查的耗时也算在 `lifecycle.timeoutSec`
+            里，不会落在整任务预算之外。
     CapabilityResumePreCheck:
       type: object
       required: [name, run]
