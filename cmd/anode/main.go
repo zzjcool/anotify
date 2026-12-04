@@ -188,7 +188,7 @@ func checkIdentity(cfgPath, dataDir string, out io.Writer) error {
 		// 预检不探测能力/不申报槽位（那需要读本地缓存/账本）；空列表不是 null。
 		Capabilities:     []protocol.HelloCapability{},
 		Instances:        []protocol.HelloInstance{},
-		ProtocolFeatures: []string{protocol.FeatureLeaseReject},
+		ProtocolFeatures: []string{protocol.FeatureLeaseReject, protocol.FeatureResumePreCheck},
 	}
 	if err := hub.Check(ctx, cfg.Server, cfg.Token, hello); err != nil {
 		if errors.Is(err, hub.ErrAuthRejected) {

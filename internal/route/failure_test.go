@@ -40,6 +40,10 @@ func newFailureFixtureWithRecord(t *testing.T, fallback *artifact.Fallback, reco
 }
 
 func (f *failureFixture) seedFailed(t *testing.T, reason string) *store.Task {
+	return f.seedFailedTask(t, reason, nil)
+}
+
+func (f *failureFixture) seedFailedTask(t *testing.T, reason string, tweak func(*store.Task)) *store.Task {
 	t.Helper()
 	task := &store.Task{
 		ID:           store.NewTaskID(),
@@ -51,6 +55,9 @@ func (f *failureFixture) seedFailed(t *testing.T, reason string) *store.Task {
 		Digest:       f.impl.Digest,
 		Params:       json.RawMessage(`{"repo":"zzjcool/anotify","issue":700}`),
 		Phase:        store.TaskPending,
+	}
+	if tweak != nil {
+		tweak(task)
 	}
 	if err := f.db.CreateTasks(testCtx(), []*store.Task{task}); err != nil {
 		t.Fatalf("建任务行: %v", err)
@@ -333,7 +340,7 @@ func TestDispatchFailureRetryAfterPlanFailureCreatesFallback(t *testing.T) {
 	})
 	task := f.seedFailed(t, protocol.ReasonTimeout)
 	router := New(f.db)
-	fact, err := router.failureFact(testCtx(), mustTask(t, f.db, task.ID))
+	fact, err := router.failureFact(testCtx(), mustTask(t, f.db, task.ID), true)
 	if err != nil {
 		t.Fatalf("组失败事实: %v", err)
 	}

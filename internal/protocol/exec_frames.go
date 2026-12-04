@@ -64,6 +64,9 @@ type TaskDispatchFrame struct {
 	// 中枢与节点用同一个窗口判 pending reservation 的有效期：Node 从 accept 到
 	// grant 的有界期限就是它。它不含执行 lease/token/slot 授权。
 	AssignmentExpiresAt time.Time `json:"assignmentExpiresAt"`
+	// Resume 标记这次派发是「自动续跑」（任务 spec.rerunOf 指向失败的原任务，#862）：
+	// 有它才执行能力 `lifecycle.resume.preCheck` —— 前置条件属于续跑决策，不是每次执行。
+	Resume bool `json:"resume,omitempty"`
 }
 
 // TaskAcceptFrame 是节点在配置校验通过后的接受。

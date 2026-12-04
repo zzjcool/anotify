@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"github.com/zzjcool/anotify/internal/protocol"
 )
 
 // observed 的三个上限/窗口都是**读面契约**的一部分：测试直接断言它们，查询里因此
@@ -78,9 +80,10 @@ const observedCountsSQL = `SELECT count(*), count(CASE WHEN phase = 'failed' THE
 // 过滤写在 SQL 里而不是读出来再筛：LIMIT 必须作用在**匹配行**上，否则一个 trace 里
 // 别的任务的剪枝会把真正的 50 条挤出去。
 // CASE 包住 json_extract：历史上若有坏 payload，宁可当作不匹配，也不让整条查询报错。
+// auto_resumed 是「平台真的建了续跑任务」，不是剪枝（#862 review 2）：收进来会让能力页显示成「被剪枝」。
 const observedPruneSQL = `SELECT type, payload
 	  FROM events
-	 WHERE namespace_id = ? AND trace_id = ? AND source = ?
+	 WHERE namespace_id = ? AND trace_id = ? AND source = ? AND type <> ?
 	   AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.taskId') END = ?
 	 ORDER BY created_at, id
 	 LIMIT ?`
@@ -171,7 +174,7 @@ func (d *DB) observedEmits(ctx context.Context, taskID string, out *CapabilityOb
 
 // observedPrunes 读最近任务的剪枝观察事件（至多 ObservedPruneLimit 条）。
 func (d *DB) observedPrunes(ctx context.Context, namespaceID, traceID, taskID string, out *CapabilityObserved) error {
-	rows, err := d.queryContext(ctx, observedPruneSQL, namespaceID, traceID, EventPruneSource, taskID, ObservedPruneLimit)
+	rows, err := d.queryContext(ctx, observedPruneSQL, namespaceID, traceID, EventPruneSource, protocol.ReasonAutoResumed, taskID, ObservedPruneLimit)
 	if err != nil {
 		return fmt.Errorf("observed %s: 读剪枝事件: %w", taskID, err)
 	}

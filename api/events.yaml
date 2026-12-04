@@ -489,12 +489,16 @@ components:
         reason:
           type: string
           description: |
-            观察原因码（与剪枝原因同词表）。**省略**的两种情况：
+            观察原因码（与剪枝原因同词表）。**省略**的三种情况：
             ① 普通事件没有 reason 事实；② **失败事实行**（`downstream_missing` /
             `task_failed`）——store 把观察行统一写成 `Pruned`，照抄会把"任务失败"报告成
-            "剪枝"，所以宁可不给。这些行的失败码看 `spec.eventType`；`task_failed` 的
+            "剪枝"，所以宁可不给；③ **自动续跑行**（`auto_resumed`）——它代表平台真的建了
+            续跑任务，`reason` 这个键属于剪枝留痕，续跑不是剪枝（#862）。
+            失败事实行的失败码看 `spec.eventType`；`task_failed` 的
             payload 把任务失败码放在 `failureReason`（`reason` 这个键属于剪枝留痕，
-            两边不同义），并用 `fallbackTasks`（任务 id 数组）列出这次兜底派发建出的任务。
+            两边不同义），并用 `fallbackTasks`（任务 id 数组）列出这次兜底派发建出的任务、
+            用 `resumeTasks` 列出这次自动续跑建出的任务、用 `autoResumed`（boolean）标记
+            这次失败是否走了自动续跑。
         eventType:
           type: string
           description: |
@@ -610,7 +614,8 @@ components:
 
             **失败事实行**（`downstream_missing` / `task_failed`，都是终态失败 Task
             （`failed` / `abandoned` / `cancelled`）的伴随行）不是剪枝，所以它们自己的
-            `pruned` 恒为 `null`（也不占用「首条代表」）。
+            `pruned` 恒为 `null`（也不占用「首条代表」）。`auto_resumed`（#862）同理：它代表
+            平台真的建了续跑任务，报成剪枝会把「已派发」说成「没派发」。
 
             形状保持对象（`{reason, detail}`）而不是数组：既有客户端（trace 视图、
             控制台展开明细）按对象读；条数由 `prunedCount` 承担，全量逐条走 trace 视图。
@@ -618,7 +623,8 @@ components:
           type: integer
           description: |
             该 trace 的**纯剪枝**条数（`source=route` 且不是失败事实行：`downstream_missing` /
-            `task_failed`；`router_failed` 沿用 #522 的剪枝口径）。
+            `task_failed`；`router_failed` 沿用 #522 的剪枝口径）。`auto_resumed` 不算：它
+            是自动续跑的派发事实（真的建了任务），不是剪枝。
             `pruned` 只给其中首条；要逐条诊断走 `GET …/traces/{traceId}` 的 `pruned[]`。
       additionalProperties: false
     EventPruneFact:
@@ -637,10 +643,12 @@ components:
             （`no_target` / `event_schema` / `param_schema` / `param_type` / `param_missing` /
             `capability_disabled` / `no_match` / `max_hops` / `budget`）、决策通道观察码
             `routeObservationReasons` 的全部（`no_decision` / `router_failed` /
-            `outcome_dropped` / `outcome_not_declared` / `outcome_error`），以及被拒绝的 emit 留下的
-            `target_not_declared`
+            `outcome_dropped` / `outcome_not_declared` / `outcome_error` / `auto_resumed`），
+            以及被拒绝的 emit 留下的 `target_not_declared`
             （调用方拿到 400，闭集见 `internal/store/emission.go` 的 `emitRejectionReasons`；
             它进 `pruned[]` 是为了让「为什么下游没跑」可查，不表示这次 emit 被接受）。
+            `auto_resumed` 虽在观察码闭集里，但**不是剪枝**：它代表平台真的建了续跑任务，
+            `pruned[]` / `prunedCount` / `status.pruned` 都不算它。
 
             **失败事实行不在此列**：`downstream_missing`（未解析派发失败）与
             `task_failed`（普通任务终态失败：`failed` / `abandoned` / `cancelled`）都是
