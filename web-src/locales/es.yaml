@@ -2043,6 +2043,8 @@ sources:
     gh_secret_copy: "Copiar secreto"
     gh_secret_hint: "El mismo secreto que en GitHub; se verifica con X-Hub-Signature-256 y no se vuelve a mostrar al guardar."
     gh_secret_required: "Un remitente GitHub necesita un secreto (el mismo que pongas en GitHub)"
+    gh_secret_keep: "Este origen ya guarda un secreto: déjalo vacío para seguir usándolo."
+    gh_types_split: "Los destinos filtran eventos distintos (esta lista es la unión): si no tocas las casillas cada uno conserva el suyo; si las cambias, todos los destinos reciben el conjunto marcado."
     dry_from_sample: "Usando la muestra de ayuda (la carga de esta prueba está vacía)"
     dry_event_type: "Tipo de evento {type}"
     done_title: "Conectar con GitHub"

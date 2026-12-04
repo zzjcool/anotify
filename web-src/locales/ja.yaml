@@ -2043,6 +2043,8 @@ sources:
     gh_secret_copy: "Secret をコピー"
     gh_secret_hint: "GitHub に入れるのと同じ Secret。X-Hub-Signature-256 で検証し、保存後は表示しません。"
     gh_secret_required: "GitHub 送信元には Secret が必要です（GitHub 側にも同じ値を入力）"
+    gh_secret_keep: "このソースには Secret が保存済みです：空のまま保存するとそれを引き続き使います。"
+    gh_types_split: "ターゲットごとにイベントの絞り込みが異なります（ここはその和集合）：チェックを変えずに保存すれば各ターゲットはそのまま、変えると全ターゲットがチェックしたイベントになります。"
     dry_from_sample: "ヒントのサンプルを使用（今回のペイロード上書きが空）"
     dry_event_type: "イベント種別 {type}"
     done_title: "GitHub に接続"

@@ -2043,6 +2043,8 @@ sources:
     gh_secret_copy: "Copy secret"
     gh_secret_hint: "The same secret as on GitHub; verified via X-Hub-Signature-256 and not shown again after saving."
     gh_secret_required: "A GitHub sender needs a secret (put the same one into GitHub)"
+    gh_secret_keep: "This source already has a secret: leave the field empty to keep using it."
+    gh_types_split: "The targets filter on different events (this list is their union): save without touching the boxes and each keeps its own; change them and every target gets the checked set."
     dry_from_sample: "Using the hint sample (payload override is empty)"
     dry_event_type: "Event type {type}"
     done_title: "Connect to GitHub"

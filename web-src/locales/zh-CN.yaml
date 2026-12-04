@@ -2044,6 +2044,8 @@ sources:
     gh_secret_copy: "复制 Secret"
     gh_secret_hint: 'Secret 与 GitHub 里填的一致；本系统按 X-Hub-Signature-256 校验，保存后不再显示。'
     gh_secret_required: "GitHub 发送方必须有 Secret（GitHub 里也要填同一个）"
+    gh_secret_keep: "这个源已经存了 Secret：留空保存就继续用它。"
+    gh_types_split: "各目标的事件过滤不一样（这里显示的是并集）：不动勾选保存，各自原样保留；改了勾选就统一写成勾选的事件。"
     dry_from_sample: "用的是提示样例（「本次载荷覆盖」为空）"
     dry_event_type: "事件类型 {type}"
     done_title: "接到 GitHub"

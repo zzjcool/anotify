@@ -231,6 +231,8 @@ ${A.t("sources.v4.gh_events")}
 <p class="field-hint">
 ${A.t("sources.v4.gh_events_hint")}
 </p>
+<p id="f-gh-types-hint" class="field-hint hidden" role="note">
+</p>
 </div>
 <div class="source-hints">
 <button id="f-gh-sample" class="btn btn-ghost btn-sm" type="button">${A.t("sources.v4.gh_sample_fill")}</button>
@@ -381,7 +383,6 @@ ${A.t("sources.v4.done_finish")}
 </div>
 </div>`;
 
-  /* ---------- 上下文（调用方给的，不是全局隐式状态） ---------- */
   const CTX = { onSaved: null, onClose: null, namespace: "" };
   let DOM = null;
   let EDITING = null;
@@ -393,12 +394,14 @@ ${A.t("sources.v4.done_finish")}
   let POLLERR = null;
   let KIND = null;
   let GUARD = null;
+  let SENDER_AT_OPEN = "github";
+  let GH_TYPES_DIRTY = false;
   const POLL_HEADER_MAX = 10;
   const POLL_TIMEOUT_DEFAULT = 10000;
   const POLL_MAXITEMS_DEFAULT = 100;
   const FORM_OWNS = { /* 表单 own 的 config 键（每 kind 一张）：不在表里的键**没有控件**，保存时从存储值原样带走（见 configBase，#568） */
     cron: ["expr", "tz", "payload", "payloadSchema"],
-    webhook: ["token", "secret", "sample", "payloadSchema", "envelope", "signature"],
+    webhook: ["token", "secret", "sample", "payloadSchema"],
     manual: ["payload", "payloadSchema"],
     poll: ["url", "headers", "secretRef", "secret", "schedule", "timeoutMs", "maxItems", "envelope", "payload", "payloadSchema"],
   };
@@ -569,7 +572,9 @@ async function openEditor(src){
   $("dry-payload").value="";
   $("f-secret").type="password";
   renderGithubEvents(targetEventTypes(m?.targets));
-  setSender(senderOf(m?.kind==="webhook" ? cfg : null,!!m));
+  SENDER_AT_OPEN=senderOf(m?.kind==="webhook" ? cfg : null,!!m);
+  GH_TYPES_DIRTY=false;
+  setSender(SENDER_AT_OPEN);
   $("f-custom-raw").textContent=JSON.stringify({
   envelope:cfg.envelope||null,signature:cfg.signature||null
   },null,2);
@@ -653,7 +658,13 @@ function syncSender(){
   const sender=senderNow();
   $("f-gh-wrap").classList.toggle("hidden",sender!=="github");
   $("f-custom-wrap").classList.toggle("hidden",sender!=="custom");
-  $("f-secret-hint").textContent=sender==="github" ? t("gh_secret_hint") : t("hmac");
+  $("f-secret-hint").textContent=secretHint(sender);
+  syncGithubTypesHint();
+}
+/* 读投影不回显 secret（internal/server/resource_source.go 的 srcReadConfig）：编辑已有源时留空 = 保留存储那份。 */
+function secretHint(sender){
+  if(sender!=="github")return t("hmac");
+  return EDITING?.spec?.config?.secretSet ? t("gh_secret_hint")+" "+t("gh_secret_keep") : t("gh_secret_hint");
 }
 function setSender(value){
   for(const input of $("f-sender").querySelectorAll("input"))input.checked=input.value===value;
@@ -700,6 +711,34 @@ function withMatchTypes(targets,types){
     else delete target.match;
   }
   return targets;
+}
+function typesDiffer(targets){
+  const seen=new Set();
+  for(const target of targets||[]){
+    const types=target&&target.match&&Array.isArray(target.match.types) ? target.match.types : [];
+    seen.add(types.map(String).sort().join("\u0000"));
+    if(seen.size>1)return true;
+  }
+  return false;
+}
+function syncGithubTypesHint(){
+  const box=$("f-gh-types-hint");
+  if(!box)return;
+  const show=!!EDITING&&senderNow()==="github"&&typesDiffer(EDITING?.spec?.targets);
+  box.textContent=show ? t("gh_types_split") : "";
+  box.classList.toggle("hidden",!show);
+}
+/* GitHub 发送方只在新建 / 显式切换时写 envelope / signature / 事件清单：编辑已有源一律以存储为准，
+ * 否则「只改显示名」也会改掉投递语义（#627 BLOCKER-0 / HIGH-3 / MEDIUM-4）。secret 省略 = 保留已有
+ * （sourcespec.MergeConfig）：没记下 secret 的用户必须还能改名（#627 BLOCKER-1）。 */
+function applyGithubPreset(cfg,targets,opts){
+  if(opts.rewrite){
+    cfg.envelope=JSON.parse(JSON.stringify(GITHUB_ENVELOPE));
+    cfg.signature=JSON.parse(JSON.stringify(GITHUB_SIGNATURE));
+  }
+  if(!cfg.secret&&!opts.secretSet)throw failField("f-secret",t("gh_secret_required"));
+  if(opts.rewrite||opts.typesDirty)withMatchTypes(targets,opts.types);
+  return cfg;
 }
 function randomSecret(){
   const bytes=new Uint8Array(24);
@@ -911,6 +950,11 @@ function syncKept(){ /* 表单不认识但会被原样保留的 config 键必须
 }
 function writeSource(){
   const kind=$("f-kind").value;
+  const targets=[...$("f-targets").children].map(row=>Object.assign({ /* 以原 target 为底：只覆盖两个控件 own 的键，match / outcomes 原样带走 */
+  },ORIG_TARGETS.get(row)||{
+  },{
+    capability:row.querySelector("input").value.trim(),params:json(row.querySelector("textarea"))
+  }));
   const config=kind==="poll" ? pollConfig() : configBase();
   if(kind!=="poll"){
     config.payloadSchema=json($("f-payload-schema"),true)||null;
@@ -924,23 +968,18 @@ function writeSource(){
         if(value)config[key]=value;
       }
       const sender=senderNow();
-      if(sender==="github"){
-        config.envelope=JSON.parse(JSON.stringify(GITHUB_ENVELOPE));
-        config.signature=Object.assign({
-        },GITHUB_SIGNATURE);
-        if(!config.secret)throw failField("f-secret",t("gh_secret_required"));
-      }else if(sender==="envelope"){
+      if(sender==="github")applyGithubPreset(config,targets,{
+        rewrite:!EDITING||sender!==SENDER_AT_OPEN,
+        secretSet:!!EDITING?.spec?.config?.secretSet,
+        types:checkedTypes(),
+        typesDirty:GH_TYPES_DIRTY,
+      });
+      else if(sender==="envelope"){
         delete config.envelope;
         delete config.signature;
       }
     }else config.payload=json($("f-payload")); /* cron 与 manual 共用这个 else：cron 的 payload 也是表单控件（#f-payload-wrap 只对 webhook 隐藏），摘掉它 = 在表单里改 cron 的 payload 保存后静默不生效（review r1 BLOCKER） */
   }
-  const targets=[...$("f-targets").children].map(row=>Object.assign({ /* 以原 target 为底：只覆盖两个控件 own 的键，match / outcomes 原样带走 */
-  },ORIG_TARGETS.get(row)||{
-  },{
-    capability:row.querySelector("input").value.trim(),params:json(row.querySelector("textarea"))
-  }));
-  if(kind==="webhook"&&senderNow()==="github")withMatchTypes(targets,checkedTypes());
   const name=$("f-name").value.trim();
   /* 必填失败必须给出看得见的反馈（字段红框 + 文案 + toast）：只写进 #form-result 在可视区外。 */
   if(!name){
@@ -1136,18 +1175,19 @@ function watchPing(name,watermark){
 }
 
     function bindActions() {
-  /* ---------- 提交 / 试运行 / 409 重载 ---------- */
   $("modal-save").onclick=async()=>{
     const btn=$("modal-save");
     btn.disabled=true;
     try{
       let body=writeSource();
+      const created=!EDITING;
       if(EDITING)body=A.withResourceVersion(body,EDITING.metadata.resourceVersion);
       const saved=await request(EDITING?.metadata.name,body,"",EDITING?"PATCH":"POST");
       await (CTX.onSaved ? CTX.onSaved() : Promise.resolve());
       const savedCfg=(saved&&saved.spec&&saved.spec.config)||{
       };
-      if(body.spec.kind==="webhook"&&senderNow()==="github"&&savedCfg.hookUrl){
+      /* 完成页的「Secret 只显示一次」只在新建时是真的：编辑时省略 secret = 保留存储那份（#627 BLOCKER-2）。 */
+      if(created&&body.spec.kind==="webhook"&&senderNow()==="github"&&savedCfg.hookUrl){
         if(GUARD)GUARD.markClean();
         showDone({
           name:body.metadata.name,
@@ -1277,6 +1317,9 @@ function syncScrollHint(){
     $("f-name").addEventListener("input", () => flagField("f-name", ""));
     $("f-kind").onchange = syncKind;
     $("f-sender").addEventListener("change", syncSender);
+    $("f-gh-events").addEventListener("change", () => {
+      GH_TYPES_DIRTY = true;
+    });
     $("f-gh-sample").onclick = () => {
       $("f-sample").value = JSON.stringify(GH_SAMPLE, null, 2);
       suggest();
@@ -1325,7 +1368,6 @@ function syncScrollHint(){
     return DOM;
   }
 
-  /* ---------- 对外 API ---------- */
   async function open(opts) {
     const o = opts || {};
     CTX.onSaved = typeof o.onSaved === "function" ? o.onSaved : null;
@@ -1346,7 +1388,9 @@ function syncScrollHint(){
     preset: {
       senderOf,
       eventTypes: targetEventTypes,
+      typesDiffer,
       withMatchTypes,
+      applyGithubPreset,
       envelope: GITHUB_ENVELOPE,
       signature: GITHUB_SIGNATURE,
       defaultTypes: GH_DEFAULT_TYPES,
