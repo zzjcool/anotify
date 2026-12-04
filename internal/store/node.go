@@ -41,16 +41,17 @@ const NodeNameMaxLen = 63
 // Node 是 nodes 表的一行（一台机器）。 TokenHash 是 sha256(token)，明文只在创建时返回一次，所以它带 `json:"-"`，
 // 任何 API 响应都不会泄漏哈希。Facts / DeclaredCapabilities / DeclaredNamespaces 都是 hello 上报的**事实快照**：中枢不据此推断，只据此匹配与展示。
 type Node struct {
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	Tags           []string `json:"tags"`
-	Status         string   `json:"status"`
-	Draining       bool     `json:"draining"`
-	DrainedAt      *int64   `json:"drainedAt,omitempty"`
-	DrainedBy      string   `json:"drainedBy,omitempty"`
-	TokenHash      string   `json:"-"`
-	MaxInstances   int      `json:"maxInstances"`
-	MaxConcurrency int      `json:"maxConcurrency"`
+	ID   string   `json:"id"`
+	Name string   `json:"name"`
+	Tags []string `json:"tags"`
+	// Status 是连接态 ∈ online / offline；人工排空是 Draining（与它正交，#868）。
+	Status         string `json:"status"`
+	Draining       bool   `json:"draining"`
+	DrainedAt      *int64 `json:"drainedAt,omitempty"`
+	DrainedBy      string `json:"drainedBy,omitempty"`
+	TokenHash      string `json:"-"`
+	MaxInstances   int    `json:"maxInstances"`
+	MaxConcurrency int    `json:"maxConcurrency"`
 	// AgentVersion / AgentCommit 是节点上跑的那个 anode 的版本信息（空串 = 未知）。 AgentVersion/AgentCommit 由 hello 自报（D-I13）；两者都是事实，不参与 digest。
 	AgentVersion string `json:"agentVersion"`
 	AgentCommit  string `json:"agentCommit"`
@@ -323,7 +324,7 @@ func (d *DB) CreateNode(ctx context.Context, n *Node) (token string, err error) 
 		    max_instances, max_concurrency, last_seen_at, created_at, agent_version, agent_commit, agent_upgrade,
 		    facts, declared_capabilities, declared_namespaces, resource_version)
 		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		n.ID, n.Name, string(tagsJSON), n.Status, boolInt(n.Draining), n.DrainedAt, n.DrainedBy, n.TokenHash,
+		n.ID, n.Name, string(tagsJSON), n.Status, boolToInt(n.Draining), n.DrainedAt, n.DrainedBy, n.TokenHash,
 		n.MaxInstances, n.MaxConcurrency, n.LastSeenAt, n.CreatedAt,
 		n.AgentVersion, n.AgentCommit, string(upgradeJSON),
 		string(factsJSON), string(capsJSON), namespacesJSON, n.ResourceVersion); err != nil {
@@ -500,13 +501,6 @@ func (d *DB) SetNodeDraining(ctx context.Context, nodeID string, draining bool, 
 		return false, fmt.Errorf("set node draining: read node: %w", err)
 	}
 	return false, nil
-}
-
-func boolInt(v bool) int {
-	if v {
-		return 1
-	}
-	return 0
 }
 
 // nodeRowsAffected 把「更新了 0 行」翻译成 ErrNotFound（节点行的几个 UPDATE 共用）。
@@ -1463,7 +1457,7 @@ type nodeConfigSnapshot struct {
 
 // EligibleNodes 返回能执行 (namespace, capability@digest) 的节点，以及**逐节点**不可用原因。
 //
-// 判定条件（capability.md §2.4 NodesAvailable）：在线、ns ∈ 申报 ∩ 授权、
+// 判定条件（capability.md §2.4 NodesAvailable）：在线、未排空、ns ∈ 申报 ∩ 授权、
 // 机器级配置已 applied（node_configs.applied_revision == revision）、
 // deployments 有该 digest（applied）、hello 申报的对应能力 commands 全部 found、
 // spec.requires.values 全部可解析（local > node > 任务 ns）。
@@ -1542,8 +1536,8 @@ func (d *DB) EligibleNodesForTask(ctx context.Context, t *Task) ([]*Node, map[st
 
 // DeployCandidateNodes 返回「可以把能力**部署**到本命名空间」的节点。
 //
-// 契约（api/resource.yaml CapabilityDeployRequest.nodes）写的是「省略 = 全部已授权且在线
-// 节点」—— 所以这里的判据只有两条：ns ∈ 申报 ∩ 授权，且不在 draining（在线由调用方
+// 契约（api/resource.yaml CapabilityDeployRequest.nodes）写的是「省略 = 全部已授权、在线且
+// 未排空的节点」—— 所以这里的判据只有两条：ns ∈ 申报 ∩ 授权，且不在 draining（在线由调用方
 // 按连接事实再筛：store 不知道 WS 会话）。
 //
 // **不能**拿 EligibleNodes 当部署候选（真实死结）：它是**派发**判据，其中一条是

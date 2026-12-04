@@ -3423,13 +3423,13 @@
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/drain$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
-		if (row.draining !== true) { row.draining = true; row.drainedAt = isoNow(); row.drainedBy = ME.username; row.rv = nextRV(); }
+		if (row.draining !== true) { row.draining = true; row.drainedAt = isoNow(); row.drainedBy = ME.username; }
 		return json(nodeResource(row));
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/undrain$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
 		if (row.draining !== true) return statusErr(409, "node_not_draining", "Node is not draining");
-		row.draining = false; row.drainedAt = null; row.drainedBy = ""; row.rv = nextRV();
+		row.draining = false; row.drainedAt = null; row.drainedBy = "";
 		return json(nodeResource(row));
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/upgrade$/, ctx => {

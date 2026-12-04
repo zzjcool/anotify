@@ -4941,7 +4941,7 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 		const row = Mock.state.nodes.find(n => n.name === 'never-drained');
 		const rvBefore = row.rv, seenBefore = row.facts.lastSeenAt;
 		assert.equal((await req('/v1/nodes/never-drained/drain', jsonInit('POST', {}))).status, 200, '排空不要求节点在线（api/resource.yaml · /nodes/{name}/drain）');
-		assert.notEqual(row.rv, rvBefore, 'drain 抬 rv（setNodeDraining 的 resource_version +1）');
+		assert.equal(row.rv, rvBefore, 'drain 不改对外 resourceVersion（真 API 的 rv 来自 node_configs，不随排空变）');
 		assert.equal(row.facts.lastSeenAt, seenBefore, 'drain 只写排空三列，不刷新 lastSeenAt（真 store.SetNodeDraining）');
 	});
 	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.connectState === 'never')[0]?.textContent, 'Never connected',

@@ -521,9 +521,10 @@ func TestMigrationInstallPinnedTable(t *testing.T) {
 
 // TestMigrationNodeDrainingBackfill 是块 29 的存量回填验收（#868）。
 //
-// 旧库把排空寄存在 nodes.status='draining'；块 29 要把它搬进 draining/drained_at/drained_by，
-// 并把连接态落成 offline（fail closed：迁移后还没有 hello 能证明这台机器在线）。漏了回填，
-// 升级瞬间所有排空节点会重新接单。
+// 旧库把排空寄存在 nodes.status='draining'；块 29 要把它搬进 draining，并把连接态落成
+// offline（fail closed：迁移后还没有 hello 能证明这台机器在线）。旧库没有排空时刻/操作人，
+// drained_at/drained_by 留空（不拿 last_seen_at 编造审计事实）。漏了回填，升级瞬间所有
+// 排空节点会重新接单。
 func TestMigrationNodeDrainingBackfill(t *testing.T) {
 	db, path := newTestDBFile(t)
 	ctx := context.Background()
@@ -567,9 +568,9 @@ func TestMigrationNodeDrainingBackfill(t *testing.T) {
 		Scan(&draining, &drainedAt, &drainedBy, &status); err != nil {
 		t.Fatalf("read backfilled row: %v", err)
 	}
-	if draining != 1 || !drainedAt.Valid || drainedAt.Int64 != seenAt || drainedBy != "" || status != NodeStatusOffline {
-		t.Fatalf("回填行 = draining %d / at %v / by %q / status %q, want 1 / %d / \"\" / offline",
-			draining, drainedAt, drainedBy, status, seenAt)
+	if draining != 1 || drainedAt.Valid || drainedBy != "" || status != NodeStatusOffline {
+		t.Fatalf("回填行 = draining %d / at %v / by %q / status %q, want 1 / NULL / \"\" / offline",
+			draining, drainedAt, drainedBy, status)
 	}
 	if err := db2.QueryRow(`SELECT draining, drained_at, drained_by, status FROM nodes WHERE id = ?`, online.ID).
 		Scan(&draining, &drainedAt, &drainedBy, &status); err != nil {

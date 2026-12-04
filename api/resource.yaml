@@ -3257,7 +3257,7 @@ components:
           description: "省略 / 0 = 最新（live）版本；显式版本不存在 → 404；负数 → 400"
         nodes:
           type: array
-          description: "目标节点名；省略 = 全部已授权且在线节点"
+          description: "目标节点名；省略 = 全部已授权、在线且未排空的节点"
           items: {type: string}
     CapabilityDeployOutcome:
       type: object
@@ -3310,7 +3310,7 @@ components:
           description: |
             试跑诊断用的**候选节点白名单**（节点名或 id）：给出时回执的 `warnings` 只按这些节点
             判「有没有机器能跑」；解析不到 → 404。
-            注意：v4 的派发在 `lease.grant` 时按「在线 + 授权 + 已 applied + 持有所需 digest」选点，
+            注意：v4 的派发在 `lease.grant` 时按「在线且未排空 + 授权 + 已 applied + 持有所需 digest」选点，
             任务行**不钉节点**，所以本字段不改变最终派发到哪台机器。
           items: {type: string}
     CapabilityTestWarning:
@@ -4728,7 +4728,7 @@ components:
         drainedAt:
           type: string
           format: date-time
-          description: "置排空的时刻（人工置）；只在 `draining=true` 时出现"
+          description: "置排空的时刻（人工置）；只在 `draining=true` 时出现；迁移前置排空的行为空（旧库没有记录）"
         drainedBy:
           type: string
           description: "置排空的操作人用户名快照（drain 端点的会话用户；空 = 解析不到或迁移前）；只在 `draining=true` 时出现"
