@@ -184,6 +184,9 @@ test-frontend: ## 前端单测（node:test）：消息流字段映射（#456）+
 	@# #473：文档层的转义/字段顺序/空集合/省略规则 + 「读 → 表单编辑 → 写 → 再读」字段保真，
 	@# 并把「换回页面各自拼一份」写成同一份测试里的变异自证（旧实现必须让保真判据红）。
 	node --test scripts/yamldoc.test.mjs
+	@# #906：playbook 页的包文档解析器 —— 它 2026-11-26 起把合法折行标量判成
+	@# 「unexpected indentation at line 27」，整个 playbook 页打不开，而服务端 install 一直 200。
+	node --test scripts/playbook-yaml.test.mjs
 	@# #476：表格的行聚合 / 「缺但被要求」判据（含变异自证）。
 	node --test scripts/vars-table.test.mjs
 	@# #631：命名空间列表的阻塞清单 / 清理目标 / 范围自愈（含变异自证）。
