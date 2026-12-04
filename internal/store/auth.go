@@ -130,7 +130,31 @@ func (d *DB) GetUserByID(id string) (*User, error) {
 	return &u, nil
 }
 
-// ---------- User Password ----------
+// UserBootstrapOnly 回答「这个账号的首个登录凭据是不是零因子自举（仅凭会话与恢复码登录）」。
+// 置位的账号不可用它的密码/Passkey 过身份复核（#890）。
+func (d *DB) UserBootstrapOnly(userID string) (bool, error) {
+	var on int
+	err := d.QueryRow(`SELECT bootstrap_only FROM users WHERE id = ?`, userID).Scan(&on)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("get user bootstrap_only: %w", err)
+	}
+	return on != 0, nil
+}
+
+// SetUserBootstrapOnly 置/清标记。0 行受影响（用户不存在）→ ErrNotFound。
+func (d *DB) SetUserBootstrapOnly(userID string, on bool) error {
+	res, err := d.Exec(`UPDATE users SET bootstrap_only = ? WHERE id = ?`, boolToInt(on), userID)
+	if err != nil {
+		return fmt.Errorf("set user bootstrap_only: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
 
 // UserPassword 是 users 表的密码列（迁移 8：第二套登录模型，与 Passkey 并存）。
 // 哈希挂上去就是一次真实泄露。空串 Hash = 未设置密码；UpdatedAt = 最近一次设置/修改的 unix 秒。

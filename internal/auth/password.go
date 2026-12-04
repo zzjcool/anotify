@@ -59,9 +59,13 @@ func UserMessage(err error) string {
 }
 
 // PasswordStatus 是「这个账号有没有密码」的对外视图（不含哈希）。
+//
+// BootstrapOnly 来自 `users.bootstrap_only`（#890）：账号的首个登录凭据是零因子自举出来的，
+// 此后它的密码与 Passkey 断言都不算身份复核材料，安全页据此提示「重签不可用」。
 type PasswordStatus struct {
-	HasPassword bool
-	UpdatedAt   int64
+	HasPassword   bool
+	UpdatedAt     int64
+	BootstrapOnly bool
 }
 
 // ValidatePassword 校验新密码是否合规。
@@ -118,7 +122,11 @@ func (s *Service) PasswordStatus(userID string) (*PasswordStatus, error) {
 		}
 		return nil, fmt.Errorf("auth: 读取密码状态失败: %w", err)
 	}
-	return &PasswordStatus{HasPassword: rec.Hash != "", UpdatedAt: rec.UpdatedAt}, nil
+	only, err := s.db.UserBootstrapOnly(userID)
+	if err != nil {
+		return nil, fmt.Errorf("auth: 读取自举标记失败: %w", err)
+	}
+	return &PasswordStatus{HasPassword: rec.Hash != "", UpdatedAt: rec.UpdatedAt, BootstrapOnly: only}, nil
 }
 
 // SetPassword 设置或修改密码：设置时忽略 currentPassword，修改时**必须**校验它；
@@ -156,7 +164,7 @@ func (s *Service) SetPassword(userID, currentPassword, newPassword string) (*Pas
 		"user_id", userID,
 		"created", rec.Hash == "",
 	)
-	return &PasswordStatus{HasPassword: true, UpdatedAt: now}, nil
+	return s.PasswordStatus(userID)
 }
 
 // RemovePassword 移除密码。顺序：用户存在 → 已有密码（未设置即幂等成功）→ 旧密码正确 →

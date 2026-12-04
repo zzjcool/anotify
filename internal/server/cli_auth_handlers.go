@@ -265,7 +265,6 @@ func (h *cliAuthHandler) qr(w http.ResponseWriter, r *http.Request, id string) {
 	if rateLimited(w, h.rl.qr, clientIP(r)) {
 		return
 	}
-	// 先校验会话存在（不泄露 secret，仅 404）
 	s, err := h.mgr.GetByID(id)
 	if err != nil {
 		writeErr(w, 404, "授权会话不存在或已过期")

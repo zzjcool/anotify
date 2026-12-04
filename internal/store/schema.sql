@@ -1013,3 +1013,7 @@ DROP TABLE namespace_secret_audit;
 ALTER TABLE namespace_secret_audit_v33 RENAME TO namespace_secret_audit;
 CREATE INDEX idx_namespace_secret_audit_ns
     ON namespace_secret_audit(namespace_id, name, created_at);
+
+-- +migration 34 user_bootstrap_only
+-- #890：零因子账户的首个凭据只能仅凭会话自举；不记住它，退出重登后「凭据早于会话」就过得了复核。
+ALTER TABLE users ADD COLUMN bootstrap_only INTEGER NOT NULL DEFAULT 0;

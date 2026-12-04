@@ -20,22 +20,22 @@ func TestMigrationSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema version: %v", err)
 	}
-	if v != 33 {
-		t.Fatalf("v4 库版本 = %d, want 33", v)
+	if v != 34 {
+		t.Fatalf("v4 库版本 = %d, want 34", v)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 33 {
-		t.Fatalf("schema_version 行数 = %d, want 33（每块只记账一次）", n)
+	if n != 34 {
+		t.Fatalf("schema_version 行数 = %d, want 34（每块只记账一次）", n)
 	}
 	var version int
 	if err := db.QueryRow(`SELECT max(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("read version: %v", err)
 	}
-	if version != 33 {
-		t.Fatalf("记账最高版本 = %d, want 33", version)
+	if version != 34 {
+		t.Fatalf("记账最高版本 = %d, want 34", version)
 	}
 }
 
@@ -69,8 +69,8 @@ func TestMigrationIdempotent(t *testing.T) {
 	if err := db2.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count after reopen: %v", err)
 	}
-	if n != 33 {
-		t.Fatalf("重开后 schema_version 行数 = %d, want 33（每块一行，不重复记账）", n)
+	if n != 34 {
+		t.Fatalf("重开后 schema_version 行数 = %d, want 34（每块一行，不重复记账）", n)
 	}
 	if after := snapshotDatabase(t, path); after != snapshot {
 		t.Fatalf("重开改变了行值/DDL/marker:\n before %s\n after %s", snapshot, after)
@@ -277,6 +277,9 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 	if _, err := db.Exec(`ALTER TABLE nodes DROP COLUMN supervisor`); err != nil {
 		t.Fatalf("drop column nodes.supervisor: %v", err)
 	}
+	if _, err := db.Exec(`ALTER TABLE users DROP COLUMN bootstrap_only`); err != nil {
+		t.Fatalf("drop column users.bootstrap_only: %v", err)
+	}
 	for _, col := range []string{"knock_nonce_hash", "requester_ip", "requester_ua"} {
 		if _, err := db.Exec(`ALTER TABLE cli_auth_sessions DROP COLUMN ` + col); err != nil {
 			t.Fatalf("drop column cli_auth_sessions.%s: %v", col, err)
@@ -306,8 +309,8 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 		t.Fatalf("reopen 1..12 库: %v", err)
 	}
 	defer func() { _ = db2.Close() }()
-	if v, err := db2.SchemaVersion(); err != nil || v != 33 {
-		t.Fatalf("存量库重开后的版本 = %d, %v; want 33", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 34 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 34", v, err)
 	}
 	for _, idx := range indexes {
 		if !hasIndex(db2, idx) {
@@ -377,6 +380,9 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 	if _, err := db.Exec(`ALTER TABLE nodes DROP COLUMN supervisor`); err != nil {
 		t.Fatalf("drop column nodes.supervisor: %v", err)
 	}
+	if _, err := db.Exec(`ALTER TABLE users DROP COLUMN bootstrap_only`); err != nil {
+		t.Fatalf("drop column users.bootstrap_only: %v", err)
+	}
 	for _, col := range []string{"knock_nonce_hash", "requester_ip", "requester_ua"} {
 		if _, err := db.Exec(`ALTER TABLE cli_auth_sessions DROP COLUMN ` + col); err != nil {
 			t.Fatalf("drop column cli_auth_sessions.%s: %v", col, err)
@@ -406,8 +412,8 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 		t.Fatalf("reopen 1..16 库: %v", err)
 	}
 	defer func() { _ = db2.Close() }()
-	if v, err := db2.SchemaVersion(); err != nil || v != 33 {
-		t.Fatalf("存量库重开后的版本 = %d, %v; want 33", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 34 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 34", v, err)
 	}
 	backfilled, err := db2.GetNodeConfig(context.Background(), legacy.ID)
 	if err != nil {
@@ -443,6 +449,7 @@ func TestMigration32SecretAllowedHostsFailClosed(t *testing.T) {
 	revertSecretAuditToV9(t, db)
 	for _, stmt := range []string{
 		`ALTER TABLE namespace_secrets DROP COLUMN allowed_hosts`,
+		`ALTER TABLE users DROP COLUMN bootstrap_only`,
 		`DELETE FROM schema_version WHERE version >= 32`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
@@ -461,8 +468,8 @@ func TestMigration32SecretAllowedHostsFailClosed(t *testing.T) {
 		t.Fatalf("reopen 存量库: %v", err)
 	}
 	defer func() { _ = reopened.Close() }()
-	if v, err := reopened.SchemaVersion(); err != nil || v != 33 {
-		t.Fatalf("存量库迁移后的版本 = %d, %v; want 33", v, err)
+	if v, err := reopened.SchemaVersion(); err != nil || v != 34 {
+		t.Fatalf("存量库迁移后的版本 = %d, %v; want 34", v, err)
 	}
 	var raw string
 	if err := reopened.QueryRow(

@@ -298,7 +298,10 @@ func (s *Service) BeginAddCredential(userID string) (*protocol.CredentialCreatio
 }
 
 // FinishAddCredential 完成补建凭证：校验 attestation → 存凭证。不建会话（已登录）。
-func (s *Service) FinishAddCredential(userID, name string, r *http.Request) error {
+//
+// bootstrapOnly（来自 VerifyCredentialChangeProof 的 proven=false）的标记落在本轮 attestation
+// 通过之后、写凭证之前：校验不过的请求不会给账号留下永久标记（#890）。
+func (s *Service) FinishAddCredential(userID, name string, r *http.Request, bootstrapOnly bool) error {
 	session, err := s.takeChallenge(addCredKey(userID))
 	if err != nil {
 		return err
@@ -314,6 +317,11 @@ func (s *Service) FinishAddCredential(userID, name string, r *http.Request) erro
 	cred, err := s.wa.FinishRegistration(waUser, session, r)
 	if err != nil {
 		return fmt.Errorf("finish add credential: %w", err)
+	}
+	if bootstrapOnly {
+		if err := s.MarkBootstrapOnly(userID); err != nil {
+			return err
+		}
 	}
 	if name == "" {
 		name = "新设备"

@@ -629,6 +629,83 @@ async function main() {
 		await ctx.close();
 	}
 
+	// ---------- 6. #890 自举标记：安全页第三态 ----------
+	console.log("--- #890 自举标记：安全页显示第三态并锁住三个入口 ---");
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		await ctx.addCookies([
+			{
+				name: "anotify_session",
+				value: seeded.session,
+				domain: new URL(server.base).hostname,
+				path: "/",
+				httpOnly: true,
+			},
+		]);
+		const page = await ctx.newPage();
+		await page.route("**/v1/auth/passkeys?*", (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: '{"passkeys":[]}',
+			}),
+		);
+		await page.route("**/v1/auth/password", (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					hasPassword: true,
+					updatedAt: 1700000000,
+					bootstrapOnly: true,
+				}),
+			}),
+		);
+		await page.goto(server.base + "/security.html", {
+			waitUntil: "domcontentloaded",
+			timeout: 15000,
+		});
+		await H.waitForAppReady(page, "security");
+		await page.waitForFunction(
+			() =>
+				(
+					document.getElementById("recovery-stepup-hint")?.textContent || ""
+				).includes("自举"),
+			null,
+			{ timeout: 10000 },
+		);
+		const state = await page.evaluate(() => ({
+			hint:
+				document.getElementById("recovery-stepup-hint")?.textContent || "",
+			regen: document.getElementById("recovery-regen-btn")?.disabled,
+			add: document.getElementById("passkey-add-btn")?.disabled,
+			enroll: document.getElementById("enroll-entry-btn")?.disabled,
+		}));
+		H.check(
+			"#890 第三态写明重签不可用、不随重新登录恢复、由运维清标记",
+			state.hint.includes("自举") &&
+				state.hint.includes("不会恢复") &&
+				state.hint.includes("运维") &&
+				state.hint.includes("users.bootstrap_only"),
+			state.hint,
+		);
+		H.check(
+			"#890 第三态不再建议「先设置密码」（那条会把零因子账号带进不可重签）",
+			!state.hint.includes("请先设置密码"),
+			state.hint,
+		);
+		H.check(
+			"#890 第三态锁住重签 / 补建 Passkey / 批准新设备三个入口",
+			state.regen === true &&
+				state.add === true &&
+				state.enroll === true,
+			JSON.stringify(state),
+		);
+		await page.close();
+		await ctx.close();
+	}
+
 	const passed = H.summary(SUITE);
 	await browser.close();
 	server.stop();

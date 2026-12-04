@@ -750,9 +750,10 @@ security:
     stepup_no_passkey: '当前浏览器不支持 Passkey，无法重新验证身份。请先设置密码。'
     stepup_no_passkey_setting: '当前浏览器不支持 Passkey，而该账户已有 Passkey，无法重新验证身份来设置密码。请换用支持 Passkey 的浏览器，或在已添加 Passkey 的设备上操作。'
     stepup_failed: '身份校验失败：{msg}'
-    stepup_requirement: '重签要先验证一次身份（当前密码或 Passkey），且这个凭据必须是本次登录之前就有的：本次登录后刚设的密码、刚加的 Passkey 都不算，请退出后重新登录再试。既没有密码也没有 Passkey 的账户无法重签 —— 恢复码用尽就再也进不来，请先设置密码。'
+    stepup_requirement: '重签要先验证一次身份（当前密码或 Passkey），且这个凭据必须是本次登录之前就有的。既没有密码也没有 Passkey 的账户无法重签 —— 现在设置密码只解决「以后还能登录」，不会恢复重签能力（这次自举会标记账号）。请立即把现有恢复码保存到安全的地方：用尽就再也进不来。'
     stepup_requirement_have: '重签前会再验证一次身份（当前密码或 Passkey）。凭据需是本次登录之前就有的 —— 登录后刚设的凭据请退出重登再试。'
-    stepup_no_credential: '该账户没有密码也没有 Passkey，无法重签恢复码。请先用现有恢复码登录并设置密码，否则恢复码用尽后将无法登录。'
+    stepup_requirement_bootstrapped: '这个账号的登录凭据是仅凭会话自举出来的（此前既没有密码也没有 Passkey）：重签恢复码不可用，补建 Passkey 与批准新设备同样被拒，重新登录也不会恢复。请保管好现有恢复码；要恢复这些能力，需由运维清除该账号的自举标记（users.bootstrap_only）。'
+    stepup_no_credential: '该账户没有密码也没有 Passkey，无法重签恢复码。请先用现有恢复码登录并设置密码（这样恢复码用尽后还能用密码登录）；重签能力不会因此恢复，需运维清掉自举标记。'
     toast_regen: 已生成新恢复码，请立即保存
     toast_regen_failed: 生成失败，请重试
     toast_status_failed: 无法加载恢复码状态

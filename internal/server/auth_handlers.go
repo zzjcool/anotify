@@ -106,7 +106,6 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 	if !h.registrationGate(w, r) {
 		return
 	}
-	// username 从 query 传（WebAuthn 断言在 body）
 	username := r.URL.Query().Get("username")
 	if username == "" {
 		writeErr(w, 400, "缺少 username（query）")
@@ -428,7 +427,6 @@ func (h *authHandler) passkeysItem(w http.ResponseWriter, r *http.Request) {
 	case sub == "register" && r.Method == http.MethodPost:
 		h.addPasskeyFinish(w, r)
 	case strings.Contains(sub, "/"):
-		// /v1/auth/passkeys/register/options 已在上面处理；其它多段路径不接受。
 		writeErr(w, 404, "unknown passkey endpoint: "+sub)
 	case r.Method == http.MethodPatch:
 		h.renamePasskey(w, r, sub)
@@ -578,7 +576,8 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.svc.VerifyCredentialChangeProof(uid, proof.CurrentPassword, proof.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+	proven, err := h.svc.VerifyCredentialChangeProof(uid, proof.CurrentPassword, proof.StepUpToken, auth.SessionStartFromContext(r.Context()))
+	if err != nil {
 		slog.Warn("passkey add step-up rejected",
 			"event", "auth.passkey.add_stepup_rejected",
 			"user_id", uid,
@@ -588,7 +587,11 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
-	if err := h.svc.FinishAddCredential(uid, name, r); err != nil {
+	if err := h.svc.FinishAddCredential(uid, name, r, !proven); err != nil {
+		if errors.Is(err, auth.ErrBootstrapMarkFailed) {
+			writeInternal(w, err)
+			return
+		}
 		slog.Warn("passkey add failed",
 			"event", "auth.passkey.add_fail",
 			"user_id", uid,
@@ -616,7 +619,6 @@ func (h *authHandler) renamePasskey(w http.ResponseWriter, r *http.Request, id s
 		writeErr(w, 401, "未登录")
 		return
 	}
-	// 先校验凭证属于当前用户（越权转 404）。
 	p, err := h.svc.GetPasskey(id)
 	if err != nil || p.UserID != uid {
 		writeErr(w, 404, "凭证不存在")
@@ -737,7 +739,6 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	// IP 限速先于读 body：挡住空请求洪泛（不解析 JSON、不打 argon2）。
 	if rateLimited(w, h.rl.passwordRegister, clientIP(r)) {
 		return
 	}
@@ -806,7 +807,7 @@ func (h *authHandler) password(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// passwordStatus GET /v1/auth/password —— {hasPassword, updatedAt}。
+// passwordStatus GET /v1/auth/password —— {hasPassword, updatedAt, bootstrapOnly}。
 // 不返回哈希（也不返回前缀）：密码的存在性对前端已足够。
 func (h *authHandler) passwordStatus(w http.ResponseWriter, uid string) {
 	st, err := h.svc.PasswordStatus(uid)
@@ -816,8 +817,9 @@ func (h *authHandler) passwordStatus(w http.ResponseWriter, uid string) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{
-		"hasPassword": st.HasPassword,
-		"updatedAt":   st.UpdatedAt,
+		"hasPassword":   st.HasPassword,
+		"updatedAt":     st.UpdatedAt,
+		"bootstrapOnly": st.BootstrapOnly,
 	})
 }
 
@@ -843,7 +845,14 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 		return
 	}
 	if !st.HasPassword {
-		if err := h.svc.VerifyCredentialChangeProof(uid, "", req.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+		// 新密码先过自己的判据，再落账号标记：否则一个注定 400 的请求（太短/全空白）
+		// 也会给账号打上永久标记（#890 review）。
+		if verr := auth.ValidatePassword(req.NewPassword); verr != nil {
+			writeErr(w, 400, verr.Error())
+			return
+		}
+		proven, err := h.svc.VerifyCredentialChangeProof(uid, "", req.StepUpToken, auth.SessionStartFromContext(r.Context()))
+		if err != nil {
 			slog.Warn("password set step-up rejected",
 				"event", "auth.password.set_stepup_rejected",
 				"user_id", uid,
@@ -852,10 +861,15 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 			writeErr(w, 403, auth.UserMessage(err))
 			return
 		}
+		if !proven {
+			if err := h.svc.MarkBootstrapOnly(uid); err != nil {
+				writeInternal(w, err)
+				return
+			}
+		}
 	}
 	st, err = h.svc.SetPassword(uid, req.CurrentPassword, req.NewPassword)
 	if err != nil {
-		// 契约枚举的失败面只有这个：新密码不合规 / 当前密码错（都是 400）。
 		writeErr(w, 400, err.Error())
 		return
 	}

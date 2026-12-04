@@ -75,7 +75,6 @@ func TestPasskey_CRUD(t *testing.T) {
 	if len(list) != 1 {
 		t.Errorf("list len got %d want 1", len(list))
 	}
-	// 更新签名计数。
 	if err := db.UpdatePasskeySignCount("cred-1", 5, Now()); err != nil {
 		t.Fatalf("update sign count: %v", err)
 	}
@@ -229,5 +228,35 @@ func TestRevokeAPIKeyForUser_Ownership(t *testing.T) {
 	//    SQLite 不会因为「新值等于旧值」就报 0），所以重复吊销回 200 而不是 404。
 	if ok, err := db.RevokeAPIKeyForUser(owner.ID, k.ID); err != nil || !ok {
 		t.Fatalf("重复吊销自己的 key 应 (true, nil), got ok=%v err=%v", ok, err)
+	}
+}
+
+// TestUser_BootstrapOnlyRoundTrip 锁死迁移 34 的列：写什么读什么，且默认是「没标记」（#890）。
+func TestUser_BootstrapOnlyRoundTrip(t *testing.T) {
+	db := newTestDB(t)
+	u := &User{ID: NewUserID(), Username: "boot", DisplayName: "Boot", CreatedAt: Now()}
+	if err := db.CreateUser(u); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if on, err := db.UserBootstrapOnly(u.ID); err != nil || on {
+		t.Fatalf("新建用户默认不带标记: on=%v err=%v", on, err)
+	}
+	if err := db.SetUserBootstrapOnly(u.ID, true); err != nil {
+		t.Fatalf("set true: %v", err)
+	}
+	if on, err := db.UserBootstrapOnly(u.ID); err != nil || !on {
+		t.Fatalf("置位后应为 true: on=%v err=%v", on, err)
+	}
+	if err := db.SetUserBootstrapOnly(u.ID, false); err != nil {
+		t.Fatalf("set false: %v", err)
+	}
+	if on, err := db.UserBootstrapOnly(u.ID); err != nil || on {
+		t.Fatalf("清掉后应为 false: on=%v err=%v", on, err)
+	}
+	if err := db.SetUserBootstrapOnly("nope", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在的用户应 ErrNotFound, got %v", err)
+	}
+	if _, err := db.UserBootstrapOnly("nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在的用户应 ErrNotFound, got %v", err)
 	}
 }
