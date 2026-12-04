@@ -266,6 +266,167 @@ async function main() {
 		await ctx.close();
 	}
 
+	console.log("--- #598 名称必填：空名称不发 POST /v1/keys ---");
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		await ctx.addCookies([cookie]);
+		const page = await openKeysPage(ctx, server.base);
+		const pageErrors = [];
+		page.on("pageerror", (e) => pageErrors.push(String(e)));
+		let posts = 0;
+		page.on("request", (req) => {
+			if (req.method() === "POST" && /\/v1\/keys(\?|$)/.test(req.url()))
+				posts += 1;
+		});
+
+		await page.locator("#btn-create").click();
+		await page.waitForSelector("#create-step-1:not(.hidden)", { timeout: 5000 });
+		await page.locator("#create-submit").click();
+		await page.waitForFunction(
+			() =>
+				!document.getElementById("create-error")?.classList.contains("hidden"),
+			null,
+			{ timeout: 5000 },
+		);
+		const state = await page.evaluate(() => ({
+			errText: document.getElementById("create-error")?.textContent || "",
+			step1: !document
+				.getElementById("create-step-1")
+				?.classList.contains("hidden"),
+			nameRequired: document.getElementById("new-key-name")?.required === true,
+		}));
+		H.check(
+			"#598 空名称时 #create-error 显示行内错误",
+			state.errText.trim().length > 0,
+			state.errText,
+		);
+		H.check("#598 空名称仍停在第一步", state.step1 === true, JSON.stringify(state));
+		H.check("#598 名称输入框标了 required", state.nameRequired === true, JSON.stringify(state));
+		H.eq("#598 空名称 0 个 POST /v1/keys", posts, 0);
+
+		await page.locator("#new-key-name").fill("c598-name-" + Date.now());
+		const errHidden = await page.evaluate(() =>
+			document.getElementById("create-error").classList.contains("hidden"),
+		);
+		H.check("#598 输入名称后行内错误消失", errHidden === true, String(errHidden));
+		H.check("#598 全程无 pageerror", pageErrors.length === 0, pageErrors.join(" | "));
+		await page.close();
+		await ctx.close();
+	}
+
+	console.log("--- #598 第 2 步 Esc / 遮罩要二次确认（明文只有这一次） ---");
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		await ctx.addCookies([cookie]);
+		const page = await openKeysPage(ctx, server.base);
+		const name = "c598-esc-" + Date.now();
+		await page.locator("#btn-create").click();
+		await page.locator("#new-key-name").fill(name);
+		await page.locator("#create-submit").click();
+		await page.waitForSelector("#create-step-2:not(.hidden)", { timeout: 15000 });
+		const plaintext = await page.locator("#new-key-value").innerText();
+		H.check(
+			"#598 前置：第 2 步已展示明文",
+			typeof plaintext === "string" && plaintext.trim().length > 10,
+			String(plaintext).slice(0, 12),
+		);
+
+		await page.keyboard.press("Escape");
+		await page.waitForSelector("#anotify-dialog:not(.hidden)", { timeout: 5000 });
+		const afterEsc = await page.evaluate(() => ({
+			modalHidden: document
+				.getElementById("create-modal")
+				.classList.contains("hidden"),
+			step2: !document
+				.getElementById("create-step-2")
+				.classList.contains("hidden"),
+			value: document.getElementById("new-key-value").textContent || "",
+		}));
+		H.check(
+			"#598 第 2 步按 Esc 后 #create-modal 仍可见（先问一句）",
+			afterEsc.modalHidden === false,
+			JSON.stringify(afterEsc),
+		);
+		H.check("#598 第 2 步按 Esc 明文仍在", afterEsc.value.length > 10, String(afterEsc.value).slice(0, 12));
+
+		await page.locator("#anotify-dialog [data-dialog-cancel]").click();
+		await page.waitForFunction(
+			() => document.getElementById("anotify-dialog")?.classList.contains("hidden"),
+			null,
+			{ timeout: 5000 },
+		);
+		const afterCancel = await page.evaluate(() => ({
+			modalHidden: document
+				.getElementById("create-modal")
+				.classList.contains("hidden"),
+			value: document.getElementById("new-key-value").textContent || "",
+		}));
+		H.check(
+			"#598 确认层点「留在这里」：弹层与明文都还在",
+			afterCancel.modalHidden === false && afterCancel.value.length > 10,
+			JSON.stringify(afterCancel),
+		);
+
+		await page.mouse.click(5, 5);
+		await page.waitForSelector("#anotify-dialog:not(.hidden)", { timeout: 5000 });
+		await page.locator("#anotify-dialog [data-dialog-cancel]").click();
+		await page.waitForFunction(
+			() => document.getElementById("anotify-dialog")?.classList.contains("hidden"),
+			null,
+			{ timeout: 5000 },
+		);
+		H.check(
+			"#598 点遮罩也会先确认（#create-modal 仍可见）",
+			(await page.evaluate(() =>
+				document.getElementById("create-modal").classList.contains("hidden"),
+			)) === false,
+		);
+
+		// 确认已保存 → 关闭，列表里出现刚建的那把
+		await page.keyboard.press("Escape");
+		await page.waitForSelector("#anotify-dialog:not(.hidden)", { timeout: 5000 });
+		await page.locator("#anotify-dialog [data-dialog-ok]").click();
+		await page.waitForFunction(
+			() => document.getElementById("create-modal")?.classList.contains("hidden"),
+			null,
+			{ timeout: 5000 },
+		);
+		await page.waitForFunction(
+			(n) =>
+				[...document.querySelectorAll("#keys-body tr")].some((tr) =>
+					(tr.textContent || "").includes(n),
+				),
+			name,
+			{ timeout: 10000 },
+		);
+		const truth = await serverKeysNamed(server.base, seeded.session, name);
+		H.eq("#598 确认后关闭：服务端确实有这把 Key", truth.named.length, 1);
+		H.ok("#598 确认后关闭：列表按服务端重拉，能看见刚建的那把");
+		await page.close();
+		await ctx.close();
+	}
+
+	console.log("--- #598② 服务端也拒绝空名称（脚本/CLI 不走页面校验） ---");
+	{
+		const r = await H.req(server.base, "/v1/keys", {
+			method: "POST",
+			session: seeded.session,
+			body: { name: "   ", scopes: ["notify:send"] },
+		});
+		H.eq("#598② 全空白名称 POST /v1/keys → 400", r.status, 400);
+		const after = await H.req(server.base, "/v1/keys?limit=100", {
+			session: seeded.session,
+		});
+		const keys = Array.isArray(after.json?.keys) ? after.json.keys : [];
+		H.check(
+			"#598② 列表里没有空名称的 Key",
+			keys.every((k) => (k.name || "").trim() !== ""),
+			keys.map((k) => k.name).join(","),
+		);
+	}
+
 	const passed = H.summary(SUITE);
 	await browser.close();
 	server.stop();

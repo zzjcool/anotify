@@ -851,6 +851,9 @@
           {{t "security.recovery.status_loading"}}
         </p>
       </div>
+      <p id="recovery-stepup-hint" class="field-hint">
+        {{t "security.recovery.stepup_requirement_have"}}
+      </p>
     </section>
   </div>
 </div>
@@ -1039,6 +1042,7 @@
                 >{{t "passkeyenroll.panel.via_qr"}}</span
               >
               · <span>{{t "common.time.just_now"}}</span>
+              <span id="enroll-device-code-sep" class="hidden">· </span><span id="enroll-device-code" class="mono hidden"></span>
             </div>
           </div>
         </div>
@@ -1360,6 +1364,24 @@
     return "desktop";
   }
 
+  function defaultPasskeyName() {
+    const ua = navigator.userAgent || "";
+    let browser = "";
+    if (/Edg\//.test(ua)) browser = "Edge";
+    else if (/OPR\//.test(ua)) browser = "Opera";
+    else if (/Firefox\//.test(ua)) browser = "Firefox";
+    else if (/Chrome\//.test(ua)) browser = "Chrome";
+    else if (/Safari\//.test(ua)) browser = "Safari";
+    let os = "";
+    if (/iPhone|iPad|iPod/.test(ua)) os = "iOS";
+    else if (/Android/.test(ua)) os = "Android";
+    else if (/Mac OS X|Macintosh/.test(ua)) os = "macOS";
+    else if (/Windows/.test(ua)) os = "Windows";
+    else if (/Linux/.test(ua)) os = "Linux";
+    const guess = [browser, os].filter(Boolean).join(" · ");
+    return guess || t("uxaudit.security.default_new_name", "新设备");
+  }
+
   // 401 委托给 Anotify.api（其内置路由守卫会跳登录页）；
   // 其他失败记入 loadFailed，渲染「载入失败 + 重试」——**不伪造数据**（#273）。
   async function fetchApi(path, options) {
@@ -1436,6 +1458,7 @@
       loadFailed.passkeys = true;
     }
     renderPasskeys();
+    renderStepUpRequirement();
   }
 
   async function loadSessions() {
@@ -1582,12 +1605,15 @@
   }
 
   async function renamePasskey(p) {
-    const name = prompt(
-      t("security.prompt.rename", "给这个 Passkey 起个新名字："),
-      p.name,
-    );
-    if (!name || !name.trim() || name.trim() === p.name) return;
-    const newName = name.trim();
+    const raw = await Anotify.promptInput({
+      title: t("security.prompt.rename_title", "重命名 Passkey"),
+      label: t("security.prompt.rename_label", "新名字"),
+      value: p.name,
+      confirmLabel: t("security.prompt.rename_save", "保存"),
+    });
+    if (raw === null) return;
+    const newName = raw.trim();
+    if (!newName || newName === p.name) return;
     try {
       const res = await fetch(
         API + "/auth/passkeys/" + encodeURIComponent(p.id),
@@ -1681,15 +1707,19 @@
       );
       return;
     }
-    // 让用户给新凭证起个名字
-    const name = prompt(
-      t(
-        "uxaudit.security.prompt_new_name",
-        "给这个 Passkey 起个名字（如「主力手机」）：",
+    const name = await Anotify.promptInput({
+      title: t("uxaudit.security.prompt_new_name_title", "给这个 Passkey 起个名字"),
+      body: t(
+        "uxaudit.security.prompt_new_name_hint",
+        "名字只用于在你自己的设备列表里辨认它。",
       ),
-      t("uxaudit.security.default_new_name", "新设备"),
-    );
+      label: t("security.passkey.name_label", "名称"),
+      value: defaultPasskeyName(),
+      confirmLabel: t("security.passkey.name_confirm", "添加"),
+    });
     if (name === null) return; // 用户取消
+    const proof = await requestStepUp();
+    if (!proof) return;
     try {
       // 已登录用户补建凭证（走 /auth/passkeys/register*，区别于注册新用户）
       const optRes = await fetch(API + "/auth/passkeys/register/options", {
@@ -1728,8 +1758,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
-          // body 为裸 WebAuthn attestation JSON，后端 go-webauthn 直接从 body 解析
-          body: JSON.stringify(credential),
+          body: JSON.stringify({ ...credential, ...proof }),
         },
       );
       if (!regRes.ok) {
@@ -1905,12 +1934,22 @@
         btn.textContent = prev || t(labelKey, "复制");
       }, 1500);
     };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, () => {
-        window.prompt(t("security.recovery.copy_all", "复制全部"), text);
+    const manual = () =>
+      Anotify.promptInput({
+        title: t("security.recovery.copy_all", "复制全部"),
+        body: t(
+          "security.recovery.copy_manual",
+          "浏览器不让直接写剪贴板。下面的文本已全选，按 Ctrl/Cmd+C 复制。",
+        ),
+        value: text,
+        multiline: true,
+        confirmLabel: t("common.action.close", "关闭"),
+        cancelLabel: t("common.dialog.cancel", "取消"),
       });
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, manual);
     } else {
-      window.prompt(t("security.recovery.copy_all", "复制全部"), text);
+      manual();
       done();
     }
   }
@@ -1992,6 +2031,117 @@
     renderRecovery();
   }
 
+  // 零因子账户才需要「恢复码用尽就进不来」这条警告（#886 review #4）。
+  function renderStepUpRequirement() {
+    const el = document.getElementById("recovery-stepup-hint");
+    if (!el || PWD === null) return;
+    const hasFactor = PWD.hasPassword || PASSKEYS.length > 0;
+    el.textContent = hasFactor
+      ? t(
+          "security.recovery.stepup_requirement_have",
+          "重签前会再验证一次身份（当前密码或 Passkey）。凭据需是本次登录之前就有的 —— 登录后刚设的凭据请退出重登再试。",
+        )
+      : t(
+          "security.recovery.stepup_requirement",
+          "重签要先验证一次身份（当前密码或 Passkey），且这个凭据必须是本次登录之前就有的。既没有密码也没有 Passkey 的账户无法重签 —— 恢复码用尽就再也进不来，请先设置密码。",
+        );
+  }
+
+  async function requestStepUp(opts) {
+    const o = opts || {};
+    let hasPassword =
+      PWD && typeof PWD.hasPassword === "boolean" ? PWD.hasPassword : null;
+    if (hasPassword === null) {
+      const data = await fetchApi(API + "/auth/password", {
+        credentials: "same-origin",
+      });
+      hasPassword = !!(data && data.hasPassword);
+    }
+    if (hasPassword && !o.passkeyOnly) {
+      const pwd = await Anotify.promptInput({
+        title:
+          o.title || t("security.recovery.stepup_password_title", "先确认是你本人"),
+        body:
+          o.body || t("security.stepup_body", "请输入当前密码确认是你本人。"),
+        label: t("security.password.modal.current_label", "当前密码"),
+        type: "password",
+        confirmLabel: t("security.recovery.stepup_continue", "继续"),
+      });
+      if (pwd === null) return null;
+      return { currentPassword: pwd };
+    }
+    if (!PASSKEYS.length) return {};
+    if (!window.PublicKeyCredential || !navigator.credentials?.get) {
+      toast(
+        o.noPasskeyMessage ||
+          t(
+            "security.recovery.stepup_no_passkey",
+            "当前浏览器不支持 Passkey，无法重新验证身份。请先设置密码。",
+          ),
+        true,
+      );
+      return null;
+    }
+    try {
+      const optRes = await fetch(API + "/auth/stepup/passkey/options", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: "{}",
+      });
+      if (!optRes.ok) {
+        if (optRes.status === 400) {
+          toast(t("security.recovery.stepup_no_credential", ""), true);
+          return null;
+        }
+        throw new Error(await Anotify.errorMessage(optRes));
+      }
+      const opts = await optRes.json();
+      const publicKey = opts.publicKey || opts;
+      publicKey.challenge = b64urlToBuf(publicKey.challenge);
+      if (publicKey.allowCredentials) {
+        publicKey.allowCredentials = publicKey.allowCredentials.map((c) => ({
+          ...c,
+          id: b64urlToBuf(c.id),
+        }));
+      }
+      const assertion = await navigator.credentials.get({ publicKey });
+      const payload = {
+        id: assertion.id,
+        rawId: bufToB64url(assertion.rawId),
+        type: assertion.type,
+        response: {
+          clientDataJSON: bufToB64url(assertion.response.clientDataJSON),
+          authenticatorData: bufToB64url(assertion.response.authenticatorData),
+          signature: bufToB64url(assertion.response.signature),
+          userHandle: assertion.response.userHandle
+            ? bufToB64url(assertion.response.userHandle)
+            : null,
+        },
+      };
+      const res = await fetch(API + "/auth/stepup/passkey", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(await Anotify.errorMessage(res));
+      const data = await res.json();
+      if (!data || !data.stepUpToken) throw new Error("no stepUpToken");
+      return { stepUpToken: data.stepUpToken };
+    } catch (e) {
+      if (e && e.name === "NotAllowedError") return null; // 用户取消
+      toast(
+        t("security.recovery.stepup_failed", "身份校验失败：{msg}").replace(
+          "{msg}",
+          (e && e.message) || String(e),
+        ),
+        true,
+      );
+      return null;
+    }
+  }
+
   async function regenRecoveryCodes() {
     if (
       !(await Anotify.confirmDanger({
@@ -2004,6 +2154,13 @@
     ) {
       return;
     }
+    const stepUp = await requestStepUp({
+      body: t(
+        "security.recovery.stepup_password_body",
+        "重新生成会让旧码全部立即失效，请输入当前密码。",
+      ),
+    });
+    if (!stepUp) return;
     const btn = document.getElementById("recovery-regen-btn");
     const prev = btn ? btn.textContent : "";
     if (btn) {
@@ -2015,10 +2172,23 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify(stepUp),
       });
       if (!res.ok) {
-        throw new Error(await Anotify.errorMessage(res));
+        const msg = await Anotify.errorMessage(res);
+        // 403 是可操作的（密码错 / 凭据是本次登录后新设的）：照原样给服务端说明，否则
+        // 「请退出后重新登录」会被折成「生成失败，请重试」反复撞墙（#598⑤ review）。
+        if (res.status === 403) {
+          toast(
+            t("security.recovery.stepup_failed", "身份校验失败：{msg}").replace(
+              "{msg}",
+              msg,
+            ),
+            true,
+          );
+          return;
+        }
+        throw new Error(msg);
       }
       const data = await res.json();
       const codes = Array.isArray(data.recoveryCodes)
@@ -2154,6 +2324,7 @@
           }
         : null;
     renderPasswordStatus();
+    renderStepUpRequirement();
   }
 
   function passwordModalEl() {
@@ -2289,6 +2460,20 @@
       return;
     }
 
+    let stepUpToken = "";
+    if (pwdMode === "set" && PASSKEYS.length) {
+      const proof = await requestStepUp({
+        passkeyOnly: true,
+        noPasskeyMessage: t(
+          "security.recovery.stepup_no_passkey_setting",
+          "当前浏览器不支持 Passkey，而该账户已有 Passkey，无法重新验证身份来设置密码。请换用支持 Passkey 的浏览器，或在已添加 Passkey 的设备上操作。",
+        ),
+      });
+      if (!proof) return;
+      stepUpToken = proof.stepUpToken || "";
+      if (!stepUpToken) return;
+    }
+
     pwdBusy = true;
     if (submit) submit.disabled = true;
     try {
@@ -2297,7 +2482,7 @@
           ? { currentPassword }
           : pwdMode === "change"
             ? { currentPassword, newPassword }
-            : { newPassword };
+            : { newPassword, stepUpToken };
       const res = await fetch(API + "/auth/password", {
         method: pwdMode === "remove" ? "DELETE" : "POST",
         credentials: "same-origin",
@@ -2364,7 +2549,6 @@
     });
   })();
 
-  // ==================== 页面组装 ====================
   Anotify.mountLayout({
     active: "security",
     scopeLevel: "deployment",
@@ -2762,6 +2946,13 @@
       renderEnrollRequester(data);
       const sasEl = document.getElementById("enroll-sas");
       if (sasEl) sasEl.textContent = enrollSas();
+      const codeEl = document.getElementById("enroll-device-code");
+      if (codeEl) {
+        codeEl.textContent = data.userCode || "";
+        codeEl.classList.toggle("hidden", !data.userCode);
+      }
+      const codeSepEl = document.getElementById("enroll-device-code-sep");
+      if (codeSepEl) codeSepEl.classList.toggle("hidden", !data.userCode);
       // 平台图标（SEC-3：SVG，不再用 emoji）
       const iconBox = document.getElementById("enroll-device-icon");
       if (iconBox) iconBox.innerHTML = PLATFORM_SVG[platformKind(hint)];
@@ -2819,6 +3010,8 @@
   // ---------- approve / deny ----------
   async function enrollApprove() {
     if (!enrollSession) return;
+    const stepUp = await requestStepUp();
+    if (!stepUp) return;
     const btn = document.getElementById("enroll-approve-btn");
     const label = document.getElementById("enroll-approve-label");
     const busy = document.getElementById("enroll-approve-busy");
@@ -2833,11 +3026,23 @@
           "/passkey-enroll/sessions/" +
           encodeURIComponent(enrollSession.sessionId) +
           "/approve",
-        { method: "POST", credentials: "same-origin" },
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(stepUp),
+        },
       );
       if (res.status === 409) {
-        // 终态冲突 → 重新查
         doEnrollWatch();
+        return;
+      }
+      if (res.status === 403) {
+        toast(await Anotify.errorMessage(res), true);
+        btn.disabled = false;
+        label.classList.remove("hidden");
+        busy.classList.add("hidden");
+        document.getElementById("enroll-deny-btn").disabled = false;
         return;
       }
       if (!res.ok) {

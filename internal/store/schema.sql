@@ -149,7 +149,7 @@ CREATE TABLE IF NOT EXISTS system_config (
 );
 
 -- 节点（集群级对象，不绑命名空间）。name 是用户可读名（集群内唯一）。
--- tags 是节点池标签；status = online | offline | draining。
+-- tags 是节点池标签；status = online | offline（排空是 nodes.draining，+migration 29）。
 -- token_hash 存 sha256，明文只在创建时返回一次。
 -- max_instances 是实例数硬顶；max_concurrency 是节点级并发上限。
 -- agent_version / agent_commit 是 hello 自报的版本事实（空串 = 未知）。
@@ -968,3 +968,11 @@ ALTER TABLE cli_auth_sessions ADD COLUMN requester_ua    TEXT NOT NULL DEFAULT '
 CREATE INDEX IF NOT EXISTS idx_tasks_rerun_of
     ON tasks(namespace_id, rerun_of)
  WHERE rerun_of <> '';
+
+-- +migration 29 node_draining
+-- #868：排空是运维意图，与连接态（status）正交；迁移前的旧值寄存在 status='draining'，回填成 draining=1 + status='offline'（fail closed：断线中的排空节点不会因回填变成可派发）。旧库没记录排空时刻/操作人，drained_at/drained_by 留空，不拿 last_seen_at 编造审计事实。
+ALTER TABLE nodes ADD COLUMN draining    INTEGER NOT NULL DEFAULT 0; -- 1 = 人工排空（跑完手上的、不接新任务）；只由 drain/undrain 改
+ALTER TABLE nodes ADD COLUMN drained_at  INTEGER;                    -- 置排空的时刻（unix 秒）；undrain 清空；迁移回填的行留 NULL（旧库没记录）
+ALTER TABLE nodes ADD COLUMN drained_by  TEXT NOT NULL DEFAULT '';    -- 置排空的操作人快照（空 = 非会话主体或迁移前）
+UPDATE nodes SET draining = 1 WHERE status = 'draining';
+UPDATE nodes SET status = 'offline' WHERE status = 'draining';

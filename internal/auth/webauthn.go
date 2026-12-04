@@ -55,6 +55,9 @@ type Service struct {
 
 	// challenges 是匿名可写的一次性 challenge 表（容量 / 清扫见 challenge.go）。
 	challenges *challengeStore
+
+	// stepUps 是「刚刚重新验过身份」的一次性凭证表（#598⑤，无密码账户走 Passkey 断言）。
+	stepUps *stepUpStore
 }
 
 // Config 是 Relying Party 配置。
@@ -93,6 +96,7 @@ func NewService(db *store.DB, cfg Config) (*Service, error) {
 		sess:       NewSessionManagerTuned(db, cfg.SessionTTL, cfg.SecureCookie, cfg.SessionCacheTTL),
 		keys:       NewKeyManagerTuned(db, cfg.KeyCacheTTL),
 		challenges: newChallengeStore(maxChallenges),
+		stepUps:    newStepUpStore(),
 	}
 	return s, nil
 }

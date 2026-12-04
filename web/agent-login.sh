@@ -10,7 +10,7 @@
 #
 # 环境变量：
 #   ANOTIFY_BASE_URL      服务器地址（必填，或第一个位置参数）
-#   ANOTIFY_DEVICE_NAME   覆盖设备名（默认 hostname）
+#   ANOTIFY_DEVICE_NAME   覆盖设备名（默认自动探测，见 detect_device_name）
 #
 # 退出码：
 #   0  成功（凭证已写入）
@@ -43,6 +43,21 @@ json_num() {
 		| head -n1
 }
 
+# truncate_utf8 按字节截断且不留半个字符（cut -c 是字符，#598⑥；iconv -c 丢残字节但会以 1 退出）。
+truncate_utf8() {
+	_limit="$1"
+	_text="$2"
+	if [ "$(printf '%s' "$_text" | wc -c | tr -d ' ')" -le "$_limit" ]; then
+		printf '%s' "$_text"
+		return 0
+	fi
+	if command -v iconv >/dev/null 2>&1; then
+		printf '%s' "$_text" | head -c "$_limit" | iconv -f UTF-8 -t UTF-8 -c 2>/dev/null || :
+		return 0
+	fi
+	printf '%s' "$_text" | head -c "$_limit"
+}
+
 die() {
 	echo "✗ $*" >&2
 	exit 1
@@ -65,6 +80,26 @@ cred_file() {
 	printf '%s/credentials.json' "$(config_dir)"
 }
 
+detect_device_name() {
+	for _candidate in \
+		"$(hostname 2>/dev/null)" \
+		"$(uname -n 2>/dev/null)" \
+		"${HOSTNAME:-}" \
+		"$(cat /etc/hostname 2>/dev/null)"; do
+		case "$_candidate" in
+		"" | unknown | localhost | localhost.localdomain) continue ;;
+		esac
+		printf '%s\n' "$_candidate"
+		return 0
+	done
+	_os="$(uname -s 2>/dev/null)" || :
+	[ -n "$_os" ] || _os="unknown-os"
+	_user="${USER:-${LOGNAME:-}}"
+	[ -n "$_user" ] || _user="$(id -un 2>/dev/null)" || :
+	[ -n "$_user" ] || _user="unknown-user"
+	printf '%s · %s\n' "$_os" "$_user"
+}
+
 # ----------------------------------------------------------------------------
 # 参数与自检
 # ----------------------------------------------------------------------------
@@ -78,7 +113,8 @@ fi
 # 去掉尾部斜杠
 BASE="${BASE%/}"
 
-DEVICE_NAME="${ANOTIFY_DEVICE_NAME:-$(hostname 2>/dev/null || echo unknown)}"
+DEVICE_NAME="${ANOTIFY_DEVICE_NAME:-$(detect_device_name)}"
+DEVICE_NAME="$(truncate_utf8 64 "$DEVICE_NAME")" # 服务端按 64 字节判（deviceNameMaxBytes），超了 400
 
 CRED="$(cred_file)"
 

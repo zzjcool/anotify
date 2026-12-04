@@ -655,16 +655,21 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 	}
 
 	// 节点存在/状态必须在授予事务内重查（身份已在 ① 校验过）。
-	var nodeName, nodeStat string
-	if qerr := tx.QueryRowContext(ctx, `SELECT name, status FROM nodes WHERE id = ?`, auth.NodeID).
-		Scan(&nodeName, &nodeStat); qerr != nil {
+	var (
+		nodeName     string
+		nodeStat     string
+		nodeDraining bool
+	)
+	if qerr := tx.QueryRowContext(ctx, `SELECT name, status, draining FROM nodes WHERE id = ?`, auth.NodeID).
+		Scan(&nodeName, &nodeStat, &nodeDraining); qerr != nil {
 		if errors.Is(qerr, sql.ErrNoRows) {
 			return "", "", "", 0, 0, fmt.Errorf("%w: node %s", ErrNotFound, auth.NodeID)
 		}
 		return "", "", "", 0, 0, fmt.Errorf("grant lease %s: read node: %w", taskID, qerr)
 	}
-	if nodeStat != NodeStatusOnline {
-		return "", "", "", 0, 0, fmt.Errorf("%w: node %s is %s（不再接新任务）", ErrInvalidTransition, auth.NodeID, nodeStat)
+	if nodeStat != NodeStatusOnline || nodeDraining {
+		return "", "", "", 0, 0, fmt.Errorf("%w: node %s 不接新任务（online=%t draining=%t）",
+			ErrInvalidTransition, auth.NodeID, nodeStat == NodeStatusOnline, nodeDraining)
 	}
 
 	// ② 候选身份必须精确匹配（assignment + node + proposedAttempt）。

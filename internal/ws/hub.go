@@ -776,7 +776,7 @@ func (h *Hub) Deploy(ctx context.Context, namespaceID, name string, version int,
 	}
 	targets := append([]string(nil), nodeIDs...)
 	if len(targets) == 0 {
-		// 省略目标 = 契约的「全部已授权且在线节点」。
+		// 省略目标 = 契约的「全部已授权、在线且未排空节点」。
 		//
 		// 必须用**部署**判据 DeployCandidateNodes，不能用派发判据 EligibleNodes：
 		// 后者要求「这台机器已经 applied 过该 digest」，于是**首次**部署的候选恒为空 ——
@@ -787,7 +787,7 @@ func (h *Hub) Deploy(ctx context.Context, namespaceID, name string, version int,
 		}
 		for _, node := range candidates {
 			if h.session(node.ID) == nil {
-				continue // 契约只把**在线**节点当作省略目标的默认集合
+				continue // 契约只把**在线且未排空**的节点当作省略目标的默认集合
 			}
 			targets = append(targets, node.ID)
 		}

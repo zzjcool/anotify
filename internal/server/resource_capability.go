@@ -637,8 +637,8 @@ func (a *capabilityAPI) deploy(w http.ResponseWriter, r *http.Request) {
 
 // resolveDeployTargets 把动作 body 里的目标节点解析成节点 id。
 //
-// 契约面是**节点名**（CapabilityDeployRequest.nodes「目标节点名；省略 = 全部已授权且在线
-// 节点」）；id 也接受——它是集群内唯一且无歧义的身份，历史调用方/调试都直接拿 id。
+// 契约面是**节点名**（CapabilityDeployRequest.nodes「目标节点名；省略 = 全部已授权、在线
+// 且未排空的节点」）；id 也接受——它是集群内唯一且无歧义的身份，历史调用方/调试都直接拿 id。
 // 先按名查、未命中再按 id 查，每个条目至多两次点查（不引入降解析外的行为变化）。
 //
 // 语义边界三条：
@@ -706,7 +706,7 @@ type capabilitySwitchRequest struct {
 //
 // - `version` 省略 / 0 = 当前 live 版本（与 PATCH/deploy 同一条解析）；
 // - `params` 按 `spec.params` 的 JSON Schema 校验（`route.PrepareParams`）；
-// - `nodes` 限定目标节点名；省略 = 全部持有所需 digest 的在线节点。
+// - `nodes` 限定目标节点名；省略 = 全部持有所需 digest 的在线且未排空节点。
 type capabilityTestRequest struct {
 	Version int            `json:"version,omitempty"`
 	Params  map[string]any `json:"params,omitempty"`
@@ -924,7 +924,7 @@ func capabilityParamError(prune *route.Prune) error {
 
 // testWarnings 判断这次试跑有没有「一个节点都跑不了」的事实（只观察，不改结果）。
 //
-// 判据复用派发路径的同一份实现（`EligibleNodesForTask`：在线 × 授权 × 配置已 apply ×
+// 判据复用派发路径的同一份实现（`EligibleNodesForTask`：在线且未排空 × 授权 × 配置已 apply ×
 // 持有该 digest × 命令/值齐），所以「回执说能跑」与「调度真的能派」不会分叉。
 // 显式给了 nodes 就只看那几台（用户已经缩小了范围，别拿别的机器安抚他）。
 func (a *capabilityAPI) testWarnings(ctx context.Context, task *store.Task, explicit []string) []capabilityTestWarning {

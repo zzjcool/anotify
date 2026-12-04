@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     org_id       TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     name         TEXT NOT NULL,               -- mbp-16（可改，id 不变）
     tags         TEXT NOT NULL DEFAULT '[]',  -- JSON 数组，节点池标签
-    status       TEXT NOT NULL DEFAULT 'offline', -- online | offline | draining
+    status       TEXT NOT NULL DEFAULT 'offline', -- online | offline（只回答连接态）；排空是 nodes.draining（+migration 29，#868）
     token_hash   TEXT NOT NULL,               -- sha256，明文只在创建时返回一次
     agent_version TEXT NOT NULL DEFAULT '',   -- 自升级：hello 上报的 agent 版本（internal/version.String()）；
                                               -- 空 = 老 agent 未上报（不是错误）
@@ -227,10 +227,11 @@ CREATE TABLE IF NOT EXISTS nodes (
   * 一个 WS 连接 = 一个节点 = 一个命名空间。
   *
   * `agent_version` / `agent_commit` / `agent_upgrade` 三列由 **`+migration 3`** 追加（baseline 里没有它们）：
-  * 老库按 `migrate.go` 的 hooks 补列（幂等），新库走 baseline + 该块。
-  * 前两列是**观测**位（hello 上报，不参与派发选点）；`agent_upgrade` 是**下发结果**位
-  * （`sent` 由 `POST /v1/nodes/{id}/upgrade` 写，`ok`/`failed` 由 `upgrade_ack` 覆盖）——
-  * 它落库的唯一理由：刷新页面后上一次的升级结果（尤其失败原因）还在。 */
+  * 前两列是**观测**位（hello 上报，不参与派发选点）；`agent_upgrade` 是**下发结果**位（`sent` 由
+  * `POST /v1/nodes/{id}/upgrade` 写，`ok`/`failed` 由 `upgrade_ack` 覆盖），落库只为刷新后结果还在。
+  * `draining` / `drained_at` / `drained_by` 三列由 **`+migration 29`** 追加（#868，baseline 里没有它们）：
+  * 排空是运维意图、与 `status` 正交；该块把旧库的 `status='draining'` 回填成 `draining=1` + `status='offline'`；
+  * 旧库没有排空时刻/操作人，`drained_at` / `drained_by` 留空，不拿 `last_seen_at` 编造审计事实。 */
 
 -- 节点声明「我有 review@1」——名字 + 版本，外加节点**自报的执行方式**（run_spec）。
 -- 没有 argv、没有出口、没有 kind：run_spec 是节点自己的数据（JSON 原文），
@@ -634,12 +635,12 @@ CREATE INDEX IF NOT EXISTS idx_playbooks_ns ON playbooks(namespace_id, created_a
 ### 3.7 孤儿任务（`pending` 却没有执行者）
 
 判定：`status='pending'` **且** `created_at <= now - olderThan` **且** 该命名空间内
-**没有任何在线节点**声明该 `capability_id`（具体版本，不是能力名）。
+**没有任何在线且未排空的节点**声明该 `capability_id`（具体版本，不是能力名）。
 
 | 原因 | 含义 | 处置 |
 |---|---|---|
 | `no_node_declares` | 没有任何节点声明这个能力版本 | 加节点 / 回滚能力版本 / 确认该能力是否还需要 |
-| `no_online_node` | 有节点声明，但都不在线 | 救节点（启动、排空后恢复） |
+| `no_online_node` | 有节点声明，但没有在线且未排空的（离线 / 全部排空） | 救节点（启动、排空后恢复） |
 
 `GET /v1/orphans` 只读列出，`POST /v1/tasks/{id}/abandon` 显式处置。
 
@@ -696,7 +697,7 @@ CREATE INDEX IF NOT EXISTS idx_playbooks_ns ON playbooks(namespace_id, created_a
 
 ③ 找节点
    SELECT node_id FROM node_capabilities WHERE capability_id=?
-   （只在这个命名空间的在线节点里挑，I11）
+   （只在这个命名空间的在线且未排空的节点里挑，I11）
    → M 行（M=0 则记 pruned/no_node，结束）
 
 ④ 挑一台

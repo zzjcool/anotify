@@ -63,6 +63,7 @@ common:
     discard_body: Your edits in this form have not been saved.
     discard_confirm: Discard
     keep_editing: Keep editing
+    input_title: 'Enter a value'
   undo:
     deleted: 'Deleted "{name}"'
     revoked: 'Revoked "{name}"'
@@ -654,6 +655,10 @@ keys:
     revoke: Revoke
   confirm:
     revoke: Revoke "{name}"? Agents using it will no longer be able to report.
+    close_unsaved_title: 'Confirm before closing'
+    close_unsaved: 'You won''t be able to see this key again. Have you saved it?'
+    close_unsaved_ok: 'Saved — close'
+    close_unsaved_cancel: 'Stay here'
   toast:
     revoked: Revoked "{name}"
     revoke_failed: 'Revoke failed: {msg}'
@@ -662,6 +667,8 @@ keys:
     created: Key created
   error:
     no_scope: Please select at least one scope
+    name_required: 'Name this key so you can find and revoke it later'
+    name_too_long: 'Name is limited to 64 characters (currently {n})'
     no_plaintext: Server did not return the Key plaintext
     create_failed: 'Create failed: {msg}. Make sure the server is running, then retry.'
   emptyTitle: 'No API keys yet'
@@ -670,10 +677,13 @@ security:
   subtitle: Passkey · Password · Sessions · Recovery codes
   intro: 'Everything about who you are: Passkeys, password, sessions, recovery codes. It is a different axis from where events go (capabilities and sources).'
   add_passkey: Add Passkey
+  stepup_body: "Enter your current password to confirm it's you."
   passkey:
     title: Passkey credentials
     subtitle: Your passwordless login credentials. One account can hold multiple Passkeys, synced across devices in the same ecosystem.
     count: ' credentials'
+    name_label: 'Name'
+    name_confirm: 'Add'
   password:
     title: Password sign-in
     subtitle: A second way in besides Passkey, handy on devices without a platform authenticator. Every account always keeps at least one way to sign in.
@@ -720,10 +730,20 @@ security:
     hint_none: No recovery codes yet. Tap Regenerate to issue a new set.
     hint_plaintext: Copy and save now · after you leave or refresh, only the remaining count is shown
     confirm_regen: Regenerating voids all old recovery codes immediately. Continue?
+    stepup_password_title: 'Confirm it''s you'
+    stepup_password_body: 'Regenerating invalidates every old code. Enter your current password to continue.'
+    stepup_continue: 'Continue'
+    stepup_no_passkey: 'This browser has no Passkey support, so identity can''t be verified again. Set a password first.'
+    stepup_no_passkey_setting: 'This browser has no Passkey support, and the account already has a Passkey, so identity can''t be verified to set a password. Use a browser that supports Passkeys, or a device where the Passkey is registered.'
+    stepup_failed: 'Could not verify your identity: {msg}'
+    stepup_requirement: 'Regenerating asks you to verify again (current password or Passkey), and that credential must predate this sign-in: a password set or a Passkey added during this session does not count, so sign out and back in first. An account with neither cannot regenerate — once the codes run out you can never sign in again, so set a password first.'
+    stepup_requirement_have: 'Regenerating asks you to verify again (current password or Passkey). That credential must predate this sign-in, so a password set or a Passkey added in this session means signing out and back in first.'
+    stepup_no_credential: 'This account has no password and no Passkey, so the codes cannot be regenerated. Sign in with an existing recovery code and set a password, or you will be locked out when the codes run out.'
     toast_regen: New recovery codes generated — save them now
     toast_regen_failed: Generation failed. Please try again.
     toast_status_failed: Could not load recovery-code status
     copy_all: Copy all
+    copy_manual: 'The browser blocked the clipboard. The text below is selected — press Ctrl/Cmd+C to copy.'
     copy: Copy
     copied: Copied
     status_loading: Loading…
@@ -747,7 +767,9 @@ security:
   revoke: Revoke
   last_active: Last active {time}
   prompt:
-    rename: 'Enter a new name for this Passkey:'
+    rename_title: 'Rename passkey'
+    rename_label: 'New name'
+    rename_save: 'Save'
   confirm:
     delete: 'Delete Passkey "{name}"?
 
@@ -1823,9 +1845,10 @@ nodes:
     resume_title: "Resume {name}?"
     resume_confirm: "It starts taking new tasks again right away."
     resume_done: "Resumed: {name} takes new tasks again."
-    resume_offline_hint: "{name} is offline. Resume it once it reconnects."
     resume_failed: "Could not resume: {error}"
     not_draining: "This node is no longer draining."
+    drained_by: "by {actor}"
+    drained_at: "drained {time}"
     upgrade: "Request upgrade"
     upgrade_title: "Upgrade {name}?"
     upgrade_confirm: "The node downloads the version bundled with the hub and restarts on its own. It takes no new tasks while restarting (usually under 10 seconds); running tasks are not affected."
@@ -2561,8 +2584,8 @@ uxaudit:
       online: 'Online'
       offline: 'Offline'
       applying_config: 'Online · applying config…'
-      draining_online: 'Online · draining'
-      draining: 'Draining'
+      draining_online: 'Online · draining (manual)'
+      draining: 'Draining (manual)'
       pending_apply: 'New config waiting for the node'
       demo_badge: 'Sample'
       after_connect: '— (shown after first connect)'
@@ -2625,7 +2648,8 @@ uxaudit:
     session_empty_title: 'No active sessions'
     default_new_name: 'New device'
     alert_no_webauthn: "This browser doesn't support WebAuthn, so a Passkey can't be added. Please use the latest Chrome, Safari or Firefox."
-    prompt_new_name: 'Name this Passkey (for example "Main phone"):'
+    prompt_new_name_title: 'Name this passkey'
+    prompt_new_name_hint: 'The name is only used to tell it apart in your own device list.'
 
   work:
     spark_na: No trend data

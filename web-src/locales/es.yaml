@@ -63,6 +63,7 @@ common:
     discard_body: Los cambios de este formulario no se han guardado.
     discard_confirm: Descartar
     keep_editing: Seguir editando
+    input_title: 'Introduce un valor'
   undo:
     deleted: 'Se eliminó «{name}»'
     revoked: 'Se revocó «{name}»'
@@ -654,6 +655,10 @@ keys:
     revoke: Revocar
   confirm:
     revoke: ¿Revocar "{name}"? Los Agents que lo usen ya no podrán reportar.
+    close_unsaved_title: 'Confirma antes de cerrar'
+    close_unsaved: 'No podrás volver a ver esta clave. ¿Ya la has guardado?'
+    close_unsaved_ok: 'Ya la guardé, cerrar'
+    close_unsaved_cancel: 'Seguir aquí'
   toast:
     revoked: Revocado "{name}"
     revoke_failed: 'Error al revocar: {msg}'
@@ -662,6 +667,8 @@ keys:
     created: Key creado
   error:
     no_scope: Selecciona al menos un ámbito
+    name_required: 'Ponle un nombre a esta clave para poder revocarla después'
+    name_too_long: 'El nombre admite hasta 64 caracteres (ahora {n})'
     no_plaintext: El servidor no devolvió el texto plano del Key
     create_failed: 'Error al crear: {msg}. Comprueba que el servidor esté activo y vuelve a intentarlo.'
   emptyTitle: 'Aún no hay claves de API'
@@ -670,10 +677,13 @@ security:
   subtitle: Passkey · Contraseña · Sesiones · Códigos de recuperación
   intro: 'Gestiona todo sobre quién eres: credenciales Passkey, contraseña, sesiones de acceso y códigos de recuperación. Es un eje distinto de a dónde van los eventos (capacidades y fuentes).'
   add_passkey: Añadir Passkey
+  stepup_body: 'Introduce tu contraseña actual para confirmar que eres tú.'
   passkey:
     title: Credenciales Passkey
     subtitle: Tus credenciales de acceso sin contraseña. Una cuenta puede tener varios Passkeys, sincronizados entre dispositivos del mismo ecosistema.
     count: ' credenciales'
+    name_label: 'Nombre'
+    name_confirm: 'Añadir'
   password:
     title: Acceso con contraseña
     subtitle: Una segunda forma de entrar además del Passkey, útil en dispositivos sin autenticador de plataforma. Cada cuenta conserva siempre al menos una forma de entrar
@@ -720,10 +730,20 @@ security:
     hint_none: Aún no hay códigos. Pulsa Regenerar para emitir un juego nuevo.
     hint_plaintext: Copia y guarda ahora · al salir o actualizar solo verás la cantidad restante
     confirm_regen: Regenerar anula de inmediato todos los códigos antiguos. ¿Continuar?
+    stepup_password_title: 'Confirma que eres tú'
+    stepup_password_body: 'Regenerar invalida todos los códigos anteriores. Introduce tu contraseña actual para continuar.'
+    stepup_continue: 'Continuar'
+    stepup_no_passkey: 'Este navegador no admite Passkey, así que no se puede verificar tu identidad otra vez. Configura antes una contraseña.'
+    stepup_no_passkey_setting: 'Este navegador no admite Passkey y la cuenta ya tiene una Passkey, así que no se puede verificar tu identidad para configurar la contraseña. Usa un navegador compatible con Passkey o el dispositivo donde está registrada.'
+    stepup_failed: 'No se pudo verificar tu identidad: {msg}'
+    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey), y esa credencial debe ser anterior a este inicio de sesión: una contraseña puesta o una Passkey añadida en esta sesión no cuenta, así que cierra sesión y vuelve a entrar. Una cuenta sin ninguna de las dos no puede regenerar: si se agotan los códigos ya no podrás entrar, así que configura antes una contraseña.'
+    stepup_requirement_have: 'Regenerar pide verificar de nuevo tu identidad (contraseña actual o Passkey). Esa credencial debe ser anterior a este inicio de sesión, así que si la pusiste o añadiste en esta sesión, cierra sesión y vuelve a entrar.'
+    stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que los códigos no se pueden regenerar. Inicia sesión con un código de recuperación y configura una contraseña; si se agotan, quedarás fuera.'
     toast_regen: Nuevos códigos generados — guárdalos ahora
     toast_regen_failed: No se pudo generar. Inténtalo de nuevo.
     toast_status_failed: No se pudo cargar el estado de los códigos
     copy_all: Copiar todos
+    copy_manual: 'El navegador no permitió escribir en el portapapeles. El texto de abajo está seleccionado: pulsa Ctrl/Cmd+C para copiar.'
     copy: Copiar
     copied: Copiado
     status_loading: Cargando…
@@ -747,7 +767,9 @@ security:
   revoke: Revocar
   last_active: Última actividad {time}
   prompt:
-    rename: 'Introduce un nuevo nombre para este Passkey:'
+    rename_title: 'Renombrar passkey'
+    rename_label: 'Nombre nuevo'
+    rename_save: 'Guardar'
   confirm:
     delete: '¿Eliminar Passkey "{name}"?
 
@@ -1823,9 +1845,10 @@ nodes:
     resume_title: "¿Reanudar {name}?"
     resume_confirm: "Volverá a aceptar tareas nuevas de inmediato."
     resume_done: "Reanudado: {name} vuelve a aceptar tareas nuevas."
-    resume_offline_hint: "{name} está fuera de línea. Podrás reanudarlo cuando se reconecte."
     resume_failed: "No se pudo reanudar: {error}"
     not_draining: "Este nodo ya no está drenando."
+    drained_by: "por {actor}"
+    drained_at: "drenado {time}"
     upgrade: "Solicitar actualización"
     upgrade_title: "¿Actualizar {name}?"
     upgrade_confirm: "El nodo descarga la versión que trae el hub y se reinicia solo. Durante el reinicio (normalmente menos de 10 segundos) no acepta tareas nuevas; las tareas en curso no se ven afectadas."
@@ -2561,8 +2584,8 @@ uxaudit:
       online: 'En línea'
       offline: 'Sin conexión'
       applying_config: 'En línea · aplicando configuración…'
-      draining_online: 'En línea · vaciando'
-      draining: 'Vaciando'
+      draining_online: 'En línea · vaciando (manual)'
+      draining: 'Vaciando (manual)'
       pending_apply: 'Hay configuración nueva sin aplicar'
       demo_badge: 'Ejemplo'
       after_connect: '— (se muestra tras la primera conexión)'
@@ -2625,7 +2648,8 @@ uxaudit:
     session_empty_title: 'No hay sesiones activas'
     default_new_name: 'Dispositivo nuevo'
     alert_no_webauthn: 'Este navegador no admite WebAuthn, así que no se puede añadir un Passkey. Usa la última versión de Chrome, Safari o Firefox.'
-    prompt_new_name: 'Ponle un nombre a este Passkey (por ejemplo, «Móvil principal»):'
+    prompt_new_name_title: 'Ponle nombre a este passkey'
+    prompt_new_name_hint: 'El nombre solo sirve para distinguirlo en tu propia lista de dispositivos.'
 
   work:
     spark_na: Sin datos de tendencia

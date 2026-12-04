@@ -32,7 +32,7 @@ const baselineVersion = 1
 //
 // 块序列从 `-- +migration 1 baseline` 起算，之后按编号追加（v3 的迁移块一个都不许出现：
 // v3→v4 升级路径不存在，见 ErrUnsupportedFormat）。每追加一块都要同步 +1， 否则新块永远不会被应用、而参照结构又会把「缺列」判成坏库。
-const headVersion = 28
+const headVersion = 29
 
 // layoutFormatV4 是 v4 **布局格式**标记（SQLite 的 PRAGMA user_version）。
 //
@@ -358,7 +358,6 @@ type columnRequirement struct {
 // v4RetiredColumns 是 v3 有、v4 明确删掉的列。
 //
 // marker=4 的库里出现它们，说明这个文件不是「完整应用过 v4 baseline」的 v4 库 （半写、或者被旧版本代码/手工改动过）→ ErrSchemaInvalid。
-// 注意 nodes.status 是 v4 自己的列（offline|online|draining），不是 v3 的 tasks.status。
 var v4RetiredColumns = []columnRequirement{
 	{"nodes", []string{"namespace_id"}},
 	{"node_instances", []string{"namespace_id"}},
