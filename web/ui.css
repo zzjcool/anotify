@@ -6246,6 +6246,8 @@ html {
 .vars-table .vars-ops .btn-sm{margin-right:4px}
 .vars-hint{display:block;font-size:11px;line-height:1.5;color:var(--faint);overflow-wrap:anywhere}
 .vars-hint.is-warn{color:var(--warn)}
+.vars-overridden{display:block;margin-top:4px;min-width:0}
+.vars-overridden s{color:var(--faint);overflow-wrap:anywhere}
 .vars-editor{display:grid;gap:6px;min-width:0}
 .vars-editor .input{width:100%}
 .vars-editor-acts{display:flex;flex-wrap:wrap;gap:6px}
@@ -6258,4 +6260,5 @@ html {
   .vars-table td[data-label]::before{content:attr(data-label) ":";color:var(--muted);font-size:11px;line-height:1.6}
   .vars-table .vars-ops{white-space:normal}
   .vars-table .vars-hint{grid-column:1 / -1}
+  .vars-table .vars-overridden{grid-column:1 / -1}
 }

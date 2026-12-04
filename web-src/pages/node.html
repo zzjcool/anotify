@@ -226,7 +226,7 @@
       if (seq !== varsSeq) return;
       varsRequired = VT.requiredNames(Array.isArray(capDoc?.items) ? capDoc.items : []);
       const st = resource.status || {};
-      varsRows = VT.buildRows({ effectiveVars: st.effectiveVars, machineVars: st.machineVars, localVars: st.localVars, namespaceVars: st.namespaceVars, required: varsRequired, layer: 'node' });
+      varsRows = VT.buildRows({ effectiveVars: st.effectiveVars, machineVars: st.machineVars, localVars: st.localVars, nodeVars: st.nodeVars, namespaceVars: st.namespaceVars, required: varsRequired, layer: 'node' });
       varsEditing = null; varsDirty = false;
       renderVarsTable();
       const missing = varsRows.filter(row => row.missing).length;
@@ -239,14 +239,27 @@
       $('node-vars-table').replaceChildren(A.loadErrorNode(e, () => refreshVars(true)));
     }
   }
+  function varsValueCell(row) {
+    const cell = make('td', 'vars-value'); cell.dataset.label = t('vars_col_value');
+    cell.dataset.value = row.value == null ? '' : row.value; // 机器可读的生效值：被压住的低层值另列在 .vars-overridden 里
+    cell.textContent = row.value == null ? t('vars_missing_value') : row.value;
+    for (const over of row.overridden || []) {
+      const box = make('div', 'vars-overridden');
+      box.appendChild(make('s', null, over.value));
+      const key = over.source === 'namespace' ? 'vars_overridden_namespace' : 'vars_overridden_node';
+      box.appendChild(make('span', 'vars-hint is-warn', t(key).replace('{source}', varsSourceLabel(row.source))));
+      cell.appendChild(box);
+    }
+    return cell;
+  }
   function varsPlainRow(row) {
     const tr = make('tr');
     tr.dataset.key = row.name; tr.dataset.source = row.source || ''; tr.dataset.missing = String(!!row.missing);
     if (row.deleted) tr.dataset.deleted = 'true';
     tr.appendChild(varsCell('vars-name', t('vars_col_name'), row.name));
-    tr.appendChild(varsCell('vars-value', t('vars_col_value'), row.value == null ? t('vars_missing_value') : row.value));
+    tr.appendChild(varsValueCell(row));
     const sourceCell = make('td', 'vars-source'); sourceCell.dataset.label = t('vars_col_source');
-    sourceCell.appendChild(make('span', 'badge ' + (row.source ? 'badge-neutral' : 'badge-error'), row.source ? row.source : '—'));
+    sourceCell.appendChild(make('span', 'badge ' + (row.source ? 'badge-neutral' : 'badge-error'), row.source ? varsSourceLabel(row.source) : '—'));
     tr.appendChild(sourceCell);
     const usedCell = make('td', 'vars-used'); usedCell.dataset.label = t('vars_col_used');
     if (row.missing) usedCell.appendChild(make('span', 'badge badge-error', '⚠ ' + t('vars_required_badge')));

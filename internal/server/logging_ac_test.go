@@ -78,7 +78,6 @@ func TestAC3_SecretNotInLogs(t *testing.T) {
 		t.Fatalf("poll: %d %s", rr.Code, rr.Body.String())
 	}
 
-	// 检查日志输出
 	logOutput := logBuf.String()
 
 	// AC-3 核心断言：secret 绝不进日志
@@ -148,7 +147,6 @@ func TestAC3_CLIAuthSecretNotInLogs(t *testing.T) {
 		t.Fatal("expected APIKey in poll result")
 	}
 
-	// 检查日志输出
 	logOutput := logBuf.String()
 
 	// secret 绝不进日志

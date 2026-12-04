@@ -6,8 +6,6 @@
 // 函数 —— 断言的是一长串行为（路径怎么拼、错误怎么解析、模型长什么样），
 // 不是「文件存在」「字符串出现在源码里」这种假测试。
 //
-// F1a 覆盖 §3.4.1；F1b / F2a / F2b / F2c / F3 会在这份文件上继续追加。
-//
 // 跑法：`node --test scripts/v4-frontend.test.mjs`
 
 import { readFileSync } from "node:fs";
@@ -2371,6 +2369,34 @@ test("mock: node 列表/详情是 v4 信封；?namespace= 带 context/namespaceV
 
 	const missingNode = await req("/v1/nodes/ghost");
 	assert.equal(missingNode.status, 404);
+});
+
+test("mock: DELETE /v1/namespaces/{name} 默认 409 列 causes，force=true 才级联，最后一个不可删", async () => {
+	const { req } = loadMock();
+	const one = await req("/v1/namespaces/team-a");
+	const rv = one.body.metadata.resourceVersion;
+	const noToken = await req("/v1/namespaces/team-a", jsonInit("DELETE"));
+	assert.equal(noToken.status, 400, "DELETE 必须带 resourceVersion（CAS 在 query）");
+	const blocked = await req(`/v1/namespaces/team-a?resourceVersion=${rv}`, jsonInit("DELETE"));
+	assert.equal(blocked.status, 409);
+	assert.equal(blocked.body.reason, "Conflict");
+	const causes = blocked.body.details.causes;
+	assert.ok(causes.length >= 1, "非空命名空间必须给出阻塞清单");
+	for (const cause of causes) {
+		assert.equal(cause.field, "blocking");
+		assert.match(cause.message, /^[a-z][a-z0-9_]*=\d+$/, "cause 形状必须与 store 的 Blocking 一致：" + cause.message);
+	}
+	assert.ok(causes.some((c) => c.message.startsWith("capabilities=")), "team-a 的种子能力必须在清单里");
+	assert.equal((await req("/v1/namespaces/team-a")).status, 200, "被阻塞的删除是零写");
+	const forced = await req(`/v1/namespaces/team-a?resourceVersion=${rv}&force=true`, jsonInit("DELETE"));
+	assert.equal(forced.status, 204);
+	assert.equal((await req("/v1/namespaces/team-a")).status, 404);
+	const prod = await req("/v1/namespaces/prod");
+	assert.equal((await req(`/v1/namespaces/prod?resourceVersion=${prod.body.metadata.resourceVersion}&force=true`, jsonInit("DELETE"))).status, 204);
+	const last = await req("/v1/namespaces/default");
+	const refused = await req(`/v1/namespaces/default?resourceVersion=${last.body.metadata.resourceVersion}&force=true`, jsonInit("DELETE"));
+	assert.equal(refused.status, 400, "最后一个命名空间不可删");
+	assert.equal((await req("/v1/namespaces/default")).status, 200);
 });
 
 test("mock: task 只读列表/详情（phase 小写、attempt、waitingReason、envDiagnostics 无值）+ cancel/abandon", async () => {

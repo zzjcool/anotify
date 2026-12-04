@@ -186,9 +186,11 @@ func writeAPIError(w http.ResponseWriter, err error) {
 
 	var blocked *store.NamespaceBlockedError
 	if errors.As(err, &blocked) {
-		writeStatus(w, http.StatusConflict, reasonConflict, "namespace is not empty", &statusDetails{
-			Causes: []statusCause{{Reason: reasonConflict, Message: "namespace has dependent resources", Field: "blocking"}},
-		})
+		causes := make([]statusCause, 0, len(blocked.Blocking))
+		for _, item := range blocked.Blocking {
+			causes = append(causes, statusCause{Reason: reasonConflict, Field: "blocking", Message: item})
+		}
+		writeStatus(w, http.StatusConflict, reasonConflict, "namespace is not empty", &statusDetails{Causes: causes})
 		return
 	}
 

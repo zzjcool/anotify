@@ -106,7 +106,6 @@
 	// 独立的创建序号在删除/快照恢复后仍保留；只在成功创建/commit 时分配。
 	const nextUID = (kind) => kind + "_mock_created_" + (++state.allocationCounters[0].uidSeq);
 
-	// 命名空间（cluster-scoped）。三个：默认 / 生产 / 团队 A。
 	const NS_DEFAULT = "default";
 
 	// agent 自升级：中枢自己带的 agent 二进制版本（真环境来自 internal/version.String()）。
@@ -3133,6 +3132,30 @@
 		const row = nsRow(name);
 		if (!row) return notFound("命名空间 ");
 		return json(namespaceResource(row));
+	});
+
+	on("DELETE", /^\/v1\/namespaces\/([^/]+)$/, (ctx) => {
+		const name = decodeURIComponent(ctx.m[1]);
+		const row = nsRow(name);
+		if (!row) return notFound("命名空间 ");
+		if (state.namespaces.length <= 1) return badRequest("BadRequest", "不允许删除最后一个命名空间");
+		const cas = checkCasQuery(ctx.query, row);
+		if (cas) return cas;
+		const owned = [["capabilities", state.capabilities], ["sources", state.sources], ["playbooks", state.playbooks], ["tasks", state.tasks], ["events", state.events], ["deployments", state.deployments]];
+		const blocking = owned.map(([label, list]) => [label, list.filter((row => row.ns === name)).length]).filter(([, n]) => n > 0).map(([label, n]) => label + "=" + n);
+		const force = ctx.query.get("force") === "true" || ctx.query.get("force") === "1";
+		if (blocking.length && !force) {
+			return statusErr(409, "Conflict", "namespace is not empty", {
+				causes: blocking.map((message) => ({ reason: "Conflict", field: "blocking", message: message })),
+			});
+		}
+		state.namespaces.splice(state.namespaces.indexOf(row), 1);
+		delete state.nsVars[name];
+		delete state.nsConfig[name];
+		for (const [, list] of owned) {
+			for (let i = list.length - 1; i >= 0; i--) if (list[i].ns === name) list.splice(i, 1);
+		}
+		return noContent();
 	});
 
 	// ===== Node/config (W4/W5/A3): one fact and CAS per node =====
