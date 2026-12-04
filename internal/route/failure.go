@@ -50,7 +50,10 @@ func TaskFailureReason(task *store.Task) string {
 // 本谱系的 auto_resumed 事实未到 maxRounds、能力仍在接单、预算还有余量时，用原参数原版本
 // 建一条 spec.rerunOf 指向本任务的新任务，并与失败事实**同一事务**落一条 reason=auto_resumed
 // 的事实例；否则原样走 onFailure。前置条件自己拦下的（resume_precheck_failed）与人的
-// cancel / abandon 永不再续 —— 那都不是外部故障。
+// cancel / abandon 永不再续 —— 那都不是外部故障。判据是落库的停止意图（tasks.stop_intent）
+// 与相位：人的取消 reason 允许是人话、也可能正好写成失败码，只看失败码会把它续起来。
+// 没续成的原因（轮数到顶 / 能力停用 / 版本软删 / 预算到顶 / 原因码不在 when 里）随失败事实
+// 落进 payload.resumeSkipped，线上排查不必读代码。
 // 续跑是常规派发：不吃 FallbackClosingQuota，进 payload.resumeTasks 而不是 fallbackTasks；
 // 轮数在 RecordFailureFact 的事务里再判一次，没抢到额度的这次改按 onFailure 重规划。
 // 终态含 failed / abandoned / cancelled（#801）：取消也是链的终点，不落事实就等于
@@ -88,16 +91,20 @@ func (r *Router) dispatchFailure(ctx context.Context, task *store.Task, record f
 func (r *Router) failureFact(ctx context.Context, task *store.Task, allowResume bool) (store.FailureFact, error) {
 	reason := TaskFailureReason(task)
 	var (
-		plan    *Plan
-		planErr error
-		resumed *resumeOutcome
+		plan          *Plan
+		planErr       error
+		resumed       *resumeOutcome
+		resumeSkipped string
 	)
 	capability, err := r.failureCapability(ctx, task)
 	if err != nil {
 		planErr = err
 	} else if capability != nil {
 		if allowResume {
-			resumed, planErr = r.resumePlan(ctx, task, capability.Spec.Lifecycle.Resume, reason)
+			resumed, resumeSkipped, planErr = r.resumePlan(ctx, task, capability.Spec.Lifecycle.Resume, reason)
+		} else {
+			// 写事务里发现额度已被抢走：这次改走 onFailure，但要留下「差在哪」。
+			resumeSkipped = resumeSkipRoundsExhausted
 		}
 		if planErr == nil && resumed == nil {
 			fallback := capability.Spec.Lifecycle.OnFailure
@@ -137,17 +144,21 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task, allowResume 
 			Prunes:       plan.PruneInputs(),
 		}
 	}
-	payload, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"taskId": task.ID, "capability": task.Capability,
 		"phase": task.Phase, "failureReason": reason, "error": task.Error,
 		"fallbackTasks": fallbackTasks, "resumeTasks": resumeTasks, "autoResumed": resumed != nil,
-	})
+	}
+	if resumeSkipped != "" {
+		payload["resumeSkipped"] = resumeSkipped
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return store.FailureFact{}, fmt.Errorf("失败事实: marshal: %w", err)
 	}
 	fact.Observation = store.Event{
 		NamespaceID: task.NamespaceID, TraceID: task.TraceID,
-		Type: failureObservationReason(task), Payload: payload, CreatedAt: r.Now(),
+		Type: failureObservationReason(task), Payload: raw, CreatedAt: r.Now(),
 	}
 	return fact, planErr
 }

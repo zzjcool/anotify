@@ -232,8 +232,11 @@ resume:
 标记，所以同样会先过这条前置条件；重跑是另一次由人发起的决策，不继承上一圈自动续跑
 用掉的 `maxRounds` 额度。
 
-单条前置条件最多 60s、`stdout`/`stderr` 各截断 512B（截断后的输出就是失败消息的尾巴），
-耗时也计入 `lifecycle.timeoutSec` —— 检查自己慢/不收敛同样会变成 `resume_precheck_failed`。
+单条前置条件最多 60s、`stdout`/`stderr` 各截断 512B（截断后的输出就是失败消息的尾巴）。
+`timeoutSec` / `idleTimeoutSec` 从这次 attempt 开始就起算（准备、前置条件与入口脚本合起来
+是同一个上限），先到哪一个就按哪个码收尾：单条检查自己超过 60s 才是
+`resume_precheck_failed`；比它更早撞到整任务上限则是 `timeout` / `no_progress`（示例的
+`resume.when` 含 `no_progress`，会再续一轮）。
 
 ## 已知边界
 

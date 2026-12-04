@@ -146,88 +146,96 @@ func (c *ResumeCheck) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// validateResume 校验 resume 的语义（默认值由 Normalize 补）。
-func validateResume(lc *Lifecycle) []string {
+// validateResume 校验 resume 的语义（默认值由 Normalize 补），问题带完整字段路径，
+// 让写入期的 400 用 causes[0].field 指到出错的子键（api/resource.yaml 的严格解码段）。
+func validateResume(lc *Lifecycle) ([]string, []string) {
 	if lc == nil || lc.Resume == nil {
-		return nil
+		return nil, nil
 	}
 	r := lc.Resume
-	var p []string
-	add := func(format string, args ...any) {
+	var p, fields []string
+	addAt := func(field, format string, args ...any) {
 		p = append(p, CodeResumeInvalid+": "+fmt.Sprintf(format, args...))
+		fields = append(fields, field)
 	}
+	const (
+		modeField      = "spec.lifecycle.resume.mode"
+		whenField      = "spec.lifecycle.resume.when"
+		maxRoundsField = "spec.lifecycle.resume.maxRounds"
+		preCheckField  = "spec.lifecycle.resume.preCheck"
+	)
 	switch r.Mode {
 	case ResumeModeRerun:
 	case ResumeModeFromArtifact:
-		add("lifecycle.resume.mode=%q 是 #862 预留的名字（从上次 artifacts 续跑），本版只实现 %q",
+		addAt(modeField, "lifecycle.resume.mode=%q 是 #862 预留的名字（从上次 artifacts 续跑），本版只实现 %q",
 			ResumeModeFromArtifact, ResumeModeRerun)
 	case "":
-		add("lifecycle.resume.mode 必填（本版只有 %q）", ResumeModeRerun)
+		addAt(modeField, "lifecycle.resume.mode 必填（本版只有 %q）", ResumeModeRerun)
 	default:
-		add("lifecycle.resume.mode=%q 不认识（本版只有 %q）", r.Mode, ResumeModeRerun)
+		addAt(modeField, "lifecycle.resume.mode=%q 不认识（本版只有 %q）", r.Mode, ResumeModeRerun)
 	}
 	if len(r.When) == 0 {
-		add("lifecycle.resume.when 不能为空：必须写明哪些失败码允许自动续跑（省略 resume 才是不续）")
+		addAt(whenField, "lifecycle.resume.when 不能为空：必须写明哪些失败码允许自动续跑（省略 resume 才是不续）")
 	}
 	seen := make(map[string]bool, len(r.When))
 	for _, reason := range r.When {
 		if reason == protocol.ReasonResumePreCheckFailed {
-			add("lifecycle.resume.when 不能包含 %q：前置条件没满足就是这个码，续它等于绕过自己声明的检查",
+			addAt(whenField, "lifecycle.resume.when 不能包含 %q：前置条件没满足就是这个码，续它等于绕过自己声明的检查",
 				protocol.ReasonResumePreCheckFailed)
 			continue
 		}
 		if reason == protocol.ReasonCancelledByUser || reason == protocol.ReasonAbandonedByUser {
-			add("lifecycle.resume.when 不能包含 %q：人主动结束的那一次不自动续跑（续跑只接外部故障）", reason)
+			addAt(whenField, "lifecycle.resume.when 不能包含 %q：人主动结束的那一次不自动续跑（续跑只接外部故障）", reason)
 			continue
 		}
 		if !protocol.IsTaskFailureReason(reason) {
-			add("lifecycle.resume.when 里的 %q 不是任务失败码（允许：%v）", reason, protocol.TaskFailureReasons())
+			addAt(whenField, "lifecycle.resume.when 里的 %q 不是任务失败码（允许：%v）", reason, protocol.TaskFailureReasons())
 			continue
 		}
 		if seen[reason] {
-			add("lifecycle.resume.when 里的 %q 重复", reason)
+			addAt(whenField, "lifecycle.resume.when 里的 %q 重复", reason)
 		}
 		seen[reason] = true
 	}
 	if rounds := r.EffectiveMaxRounds(); rounds < 0 || rounds > MaxResumeMaxRounds {
-		add("lifecycle.resume.maxRounds 必须在 0..%d 之间（0 = 关掉自动续跑），实际 %d",
+		addAt(maxRoundsField, "lifecycle.resume.maxRounds 必须在 0..%d 之间（0 = 关掉自动续跑），实际 %d",
 			MaxResumeMaxRounds, rounds)
 	}
 	if len(r.PreCheck) > MaxResumePreChecks {
-		add("lifecycle.resume.preCheck 最多 %d 条，实际 %d", MaxResumePreChecks, len(r.PreCheck))
+		addAt(preCheckField, "lifecycle.resume.preCheck 最多 %d 条，实际 %d", MaxResumePreChecks, len(r.PreCheck))
 	}
 	names := make(map[string]bool, len(r.PreCheck))
 	for i, check := range r.PreCheck {
-		field := fmt.Sprintf("lifecycle.resume.preCheck[%d]", i)
+		field := fmt.Sprintf("%s[%d]", preCheckField, i)
 		name := strings.TrimSpace(check.Name)
 		switch {
 		case name == "":
-			add("%s.name 不能为空：findings 里要靠它说清是哪条前置条件拦下了续跑", field)
+			addAt(field+".name", "%s.name 不能为空：findings 里要靠它说清是哪条前置条件拦下了续跑", field)
 		case len(name) > maxResumePreCheckNameLen:
-			add("%s.name 最长 %d 字节，实际 %d", field, maxResumePreCheckNameLen, len(name))
+			addAt(field+".name", "%s.name 最长 %d 字节，实际 %d", field, maxResumePreCheckNameLen, len(name))
 		case names[name]:
-			add("%s.name %q 重复（findings 里分不清是哪条）", field, name)
+			addAt(field+".name", "%s.name %q 重复（findings 里分不清是哪条）", field, name)
 		}
 		names[name] = true
-		addResumeRunProblems(add, field, check.Run)
+		addResumeRunProblems(addAt, field+".run", check.Run)
 	}
-	return p
+	return p, fields
 }
 
 // addResumeRunProblems 校验 preCheck.run 的形状：它是 shell 单行命令，不是多行脚本。
 //
 // 为什么钉死形状：这条命令在节点上以能力自己的身份执行，「形状宽松」就是把
 // run.entrypoint 的沙箱纪律打个洞（#862 边界）。
-func addResumeRunProblems(add func(string, ...any), field, run string) {
+func addResumeRunProblems(addAt func(string, string, ...any), field, run string) {
 	switch {
 	case strings.TrimSpace(run) == "":
-		add("%s.run 不能为空（shell 单行命令）", field)
+		addAt(field, "%s 不能为空（shell 单行命令）", field)
 	case len(run) > MaxResumePreCheckRunBytes:
-		add("%s.run 最长 %d 字节，实际 %d", field, MaxResumePreCheckRunBytes, len(run))
+		addAt(field, "%s 最长 %d 字节，实际 %d", field, MaxResumePreCheckRunBytes, len(run))
 	case strings.ContainsRune(run, 0):
-		add("%s.run 不能包含 NUL", field)
+		addAt(field, "%s 不能包含 NUL", field)
 	case strings.ContainsAny(run, "\n\r"):
-		add("%s.run 必须是单行命令（多行前置条件请拆成多条 preCheck，或用 && 串联）", field)
+		addAt(field, "%s 必须是单行命令（多行前置条件请拆成多条 preCheck，或用 && 串联）", field)
 	}
 }
 

@@ -880,12 +880,13 @@ components:
             执行它）。人工重跑一条**已成功**的任务同样会先过前置条件，所以也可能以
             `resume_precheck_failed` 结束。
 
-            省略 = false（首次执行）。只有能力真的声明了 `lifecycle.resume.preCheck`、且
-            `hello.protocolFeatures` 声明了 `resume.precheck` 的节点才会收到本字段为 true 的
-            派发（否则旧节点会忽略它直接执行入口脚本，那正是绕过检查）。升级窗口里的代价：
-            声明了 preCheck 的重跑在旧节点上不会派出去，任务停在 pending
-            （`status.waitingReason = no_eligible_node`）直到有节点升级；没声明 preCheck 的
-            重跑不受影响，照常派给旧节点。
+            省略 = false（首次执行）。本字段为 true 不单独要求节点能力：能力没声明
+            `lifecycle.resume.preCheck` 的重跑照常派给旧节点（旧解码器忽略它，语义与首次执行
+            一致）。只有能力真的声明了 `lifecycle.resume.preCheck` 时，中枢才把这次派发**限定**
+            给 `hello.protocolFeatures` 声明了 `resume.precheck` 的节点 —— 否则旧节点会忽略
+            本字段直接执行入口脚本，那正是绕过检查。升级窗口里的代价：声明了 preCheck 的重跑
+            在旧节点上不会派出去，任务停在 pending（`status.waitingReason = no_eligible_node`）
+            直到有节点升级。
     TaskAcceptFrame:
       type: object
       description: |

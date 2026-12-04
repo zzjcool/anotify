@@ -59,15 +59,12 @@ type EmitInput struct {
 	To string
 	// EmitID 是可选显式幂等键（业务域：同一逻辑 task 内）。
 	EmitID string
-	// Data 是请求体（下游 params 的同名直取来源）。
-	Data json.RawMessage
+	Data   json.RawMessage
 }
 
 // EmitResult 是一次 emit 的结论。
 type EmitResult struct {
-	// Response 是回给节点的回执（含剪枝形状 taskId:null + pruned）。
-	Response protocol.EmitResponse
-	// Duplicate 表示这是同 id 同请求的幂等回放（没有新建任务）。
+	Response  protocol.EmitResponse
 	Duplicate bool
 }
 

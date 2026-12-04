@@ -108,7 +108,6 @@ type EmitRecord struct {
 type EmitAuth struct {
 	// TaskID 是发起 emit 的逻辑任务。
 	TaskID string
-	// NodeID 是提交这次 emit 的节点。
 	NodeID string
 	// NodeTokenHash 是节点身份令牌的 sha256（与 nodes.token_hash 比对）。
 	NodeTokenHash string

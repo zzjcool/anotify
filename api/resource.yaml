@@ -2837,6 +2837,8 @@ components:
           description: |
             「无进展」上限（秒）：管道、`$ANOTIFY_ARTIFACT_DIR` 与进程组的累计 CPU 连续
             这么久都没有变化 → 节点按 `no_progress` 提前终止，而不是干等到 `timeoutSec`。
+            与 `timeoutSec` 同一个起算点：从这次 attempt 开始（准备、续跑前置条件与入口脚本
+            合起来算），不是只算入口脚本的进程。
             三个面一起看是因为「不打印」不等于「挂死」：agent 的输出常被重定向进文件，
             非 TTY 时还可能整段缓冲，只看输出就是把在干活的任务判死。省略 = 节点配置的
             `idleTimeoutSec`（节点 `anode.yaml` 的同名键，见 `docs/anode-install.md` §10；
@@ -2871,11 +2873,12 @@ components:
             不允许写进来（否则就是绕过自己声明的检查）。
         mode:
           type: string
-          enum: [rerun, resume-from-artifact]
+          enum: [rerun]
           description: |
-            续跑方式。本版只实现 `rerun`：用原参数、原版本建一条新任务，`spec.rerunOf`
+            续跑方式。本版只接受 `rerun`：用原参数、原版本建一条新任务，`spec.rerunOf`
             指向失败的原任务，等价于人点一次「重跑」。`resume-from-artifact`（从上次的
-            artifacts 续）是 #862 预留的名字，写入期**明确拒绝**（不会静默按 rerun 跑）。
+            artifacts 续）是 #862 预留的名字，**不在 enum 里**：写入期一律 `resume_invalid`
+            （不会静默按 rerun 跑）。
         maxRounds:
           type: integer
           minimum: 0
@@ -2905,8 +2908,9 @@ components:
             所以同样先跑这里——一条已成功的任务重跑也可能以 `resume_precheck_failed` 结束。
 
             单条最多 60s，`stdout`/`stderr` 各截断 512B（这段输出就是失败消息的尾巴）：
-            慢检查自己会变成 `resume_precheck_failed`。检查的耗时也算在 `lifecycle.timeoutSec`
-            里，不会落在整任务预算之外。
+            单条检查自己超过这个上限才会变成 `resume_precheck_failed`。检查的耗时也算在
+            `lifecycle.timeoutSec` 与 `lifecycle.idleTimeoutSec` 里，不会落在整任务预算之外：
+            先到整任务上限就按 `timeout` / `no_progress` 收尾，不是 `resume_precheck_failed`。
     CapabilityResumePreCheck:
       type: object
       required: [name, run]

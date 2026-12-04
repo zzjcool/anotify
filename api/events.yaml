@@ -498,7 +498,10 @@ components:
             payload 把任务失败码放在 `failureReason`（`reason` 这个键属于剪枝留痕，
             两边不同义），并用 `fallbackTasks`（任务 id 数组）列出这次兜底派发建出的任务、
             用 `resumeTasks` 列出这次自动续跑建出的任务、用 `autoResumed`（boolean）标记
-            这次失败是否走了自动续跑。
+            这次失败是否走了自动续跑。能力声明了 `lifecycle.resume` 却**没**续跑时，
+            `resumeSkipped`（string）给出原因码：`reason_not_allowed`（失败码不在 `when` 里）/
+            `rounds_exhausted` / `capability_disabled` / `version_deleted` / `budget` /
+            `stop_intent`（人的 cancel / abandon）/ `mode_unsupported` / `no_pinned_version`。
         eventType:
           type: string
           description: |

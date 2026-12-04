@@ -18,56 +18,73 @@ type resumeOutcome struct {
 	MaxRounds int
 }
 
-func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artifact.Resume, reason string) (*resumeOutcome, error) {
+// 自动续跑被跳过的原因码，落进失败事实 payload.resumeSkipped（#862 review 2）。
+const (
+	resumeSkipRoundsExhausted    = "rounds_exhausted"
+	resumeSkipCapabilityDisabled = "capability_disabled"
+	resumeSkipVersionDeleted     = "version_deleted"
+	resumeSkipBudget             = "budget"
+	resumeSkipStopIntent         = "stop_intent"
+	resumeSkipReasonNotAllowed   = "reason_not_allowed"
+	resumeSkipMode               = "mode_unsupported"
+	resumeSkipNoPinnedVersion    = "no_pinned_version"
+)
+
+// resumePlan 返回（要建的续跑任务，跳过原因，错误）；能力没声明 resume 时跳过原因为空串。
+func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artifact.Resume, reason string) (*resumeOutcome, string, error) {
 	if resume == nil || task == nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	if resume.Mode != artifact.ResumeModeRerun {
-		return nil, nil
+		return nil, resumeSkipMode, nil
+	}
+	// 人的 cancel / abandon 永不再续（#801）：判据是落库的停止意图，不是失败码（reason 允许是人话）。
+	if task.StopIntent != "" || task.Phase == store.TaskCancelled {
+		return nil, resumeSkipStopIntent, nil
 	}
 	if reason == protocol.ReasonResumePreCheckFailed || reason == protocol.ReasonCancelledByUser ||
 		reason == protocol.ReasonAbandonedByUser {
-		return nil, nil
+		return nil, resumeSkipStopIntent, nil
 	}
 	if !resume.AllowsReason(reason) {
-		return nil, nil
+		return nil, resumeSkipReasonNotAllowed, nil
 	}
 	if task.CapabilityID == "" || task.Digest == "" || task.Version <= 0 {
-		return nil, nil
+		return nil, resumeSkipNoPinnedVersion, nil
 	}
 	// 软删比停用更硬（#862）：续跑也是新触发，不许把已删版本再派回节点执行一遍。
 	if _, err := r.db.GetCapabilityByID(ctx, task.NamespaceID, task.CapabilityID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, nil
+			return nil, resumeSkipVersionDeleted, nil
 		}
-		return nil, fmt.Errorf("自动续跑: %w", err)
+		return nil, "", fmt.Errorf("自动续跑: %w", err)
 	}
 	// 停用 = 不再接受新触发（capability-lifecycle §6.1），自动续跑也是新触发。
 	accepting, err := r.capabilityAccepting(ctx, task.NamespaceID, task.Capability)
 	if err != nil {
-		return nil, fmt.Errorf("自动续跑: %w", err)
+		return nil, "", fmt.Errorf("自动续跑: %w", err)
 	}
 	if !accepting {
-		return nil, nil
+		return nil, resumeSkipCapabilityDisabled, nil
 	}
 	root, err := r.db.ResumeChainRoot(ctx, task.NamespaceID, task.TraceID, task.ID)
 	if err != nil {
-		return nil, fmt.Errorf("自动续跑: %w", err)
+		return nil, "", fmt.Errorf("自动续跑: %w", err)
 	}
 	used, err := r.db.CountResumeRounds(ctx, task.NamespaceID, task.TraceID, root)
 	if err != nil {
-		return nil, fmt.Errorf("自动续跑: %w", err)
+		return nil, "", fmt.Errorf("自动续跑: %w", err)
 	}
 	rounds := resume.EffectiveMaxRounds()
 	if used >= rounds {
-		return nil, nil
+		return nil, resumeSkipRoundsExhausted, nil
 	}
 	prune, err := r.checkBudgetWithin(ctx, task.NamespaceID, task.TraceID, task.ID, 0)
 	if err != nil {
-		return nil, fmt.Errorf("自动续跑: %w", err)
+		return nil, "", fmt.Errorf("自动续跑: %w", err)
 	}
 	if prune != nil {
-		return nil, nil
+		return nil, resumeSkipBudget, nil
 	}
 	rerun := &store.Task{
 		ID:           store.NewTaskID(),
@@ -91,7 +108,7 @@ func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artif
 		"round": used + 1, "maxRounds": rounds,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("自动续跑: marshal: %w", err)
+		return nil, "", fmt.Errorf("自动续跑: marshal: %w", err)
 	}
 	return &resumeOutcome{
 		Task: rerun,
@@ -101,7 +118,7 @@ func (r *Router) resumePlan(ctx context.Context, task *store.Task, resume *artif
 		},
 		Root:      root,
 		MaxRounds: rounds,
-	}, nil
+	}, "", nil
 }
 
 const ResumeBlockedParam = "resume_blocked"

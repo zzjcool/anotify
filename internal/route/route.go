@@ -68,23 +68,20 @@ const (
 
 // Target 是一条已解析的下游目标（成功或带原因的失败）。
 type Target struct {
-	// Ref 是声明侧原样的引用（`name` / `name@version`）。
 	Ref string `json:"ref"`
 	// Capability / Version / Digest 是解析结果（missing 时为空）。
-	Capability   string `json:"capability,omitempty"`
-	Version      int    `json:"version,omitempty"`
-	Digest       string `json:"digest,omitempty"`
-	CapabilityID string `json:"-"`
-	// Params 是校验/补默认值后的任务参数（ready 时有效）。
-	Params json.RawMessage `json:"params,omitempty"`
+	Capability   string          `json:"capability,omitempty"`
+	Version      int             `json:"version,omitempty"`
+	Digest       string          `json:"digest,omitempty"`
+	CapabilityID string          `json:"-"`
+	Params       json.RawMessage `json:"params,omitempty"`
 	// Outcomes 是 router 的**结局表快照**（#522，已按本次事件载荷求值过 payload 段，
 	// decision 段留给判决执行时求值）。空 = 不是 router 任务；不进 wire。
 	Outcomes json.RawMessage `json:"-"`
 	// ConcurrencyKey / ConcurrencyPolicy 是业务并发键的展开结果（#807）；空 key = 不串行，不进 wire。
 	ConcurrencyKey    string `json:"-"`
 	ConcurrencyPolicy string `json:"-"`
-	// State ∈ ready / pruned / missing。
-	State string `json:"state"`
+	State             string `json:"state"`
 	// Reason / Detail 只在非 ready 时出现，reason 取封闭词表。
 	Reason string `json:"reason,omitempty"`
 	Detail string `json:"detail,omitempty"`
@@ -101,8 +98,7 @@ type Plan struct {
 	NamespaceID string
 	TraceID     string
 	Join        *JoinDecl
-	// Targets 按声明顺序（源）或单条（emit）出现，包含被剪枝的行。
-	Targets []Target
+	Targets     []Target
 	// Pruned 是与 Targets 里非 ready 行一一对应的观察原因（含 no_target/event_schema）。
 	Pruned []Prune
 }

@@ -344,6 +344,7 @@ type Lifecycle struct {
 	// TimeoutSec 是本地执行超时（从执行窗口起算、含续跑前置条件，0..86400；0 = 不设）。
 	TimeoutSec int `json:"timeoutSec"`
 	// IdleTimeoutSec 是「无进展」上限（秒，省略 = 节点默认，节点缺省 = 关闭；0 = 关闭）（#700）。
+	// 与 TimeoutSec 同一起算点：从 attempt 开始，含准备与续跑前置条件。
 	IdleTimeoutSec *int `json:"idleTimeoutSec,omitempty"`
 	// OnFailure 是终态失败的兜底下游（#700）：被 timeout 杀掉的是进程组，脚本回写不了。
 	OnFailure *Fallback `json:"onFailure,omitempty"`
@@ -1036,7 +1037,8 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 	addLocated(runProblems, runFields)
 	addProblems(validateLifecycle(&a.Spec.Lifecycle))
 	addProblems(validateOnFailure(&a.Spec.Lifecycle, a.Spec.Next))
-	addProblems(validateResume(&a.Spec.Lifecycle))
+	resumeProblems, resumeFields := validateResume(&a.Spec.Lifecycle)
+	addLocated(resumeProblems, resumeFields)
 	addProblems(validateConcurrency(&a.Spec.Concurrency, &a.Spec.Requires, params))
 
 	return errIfLocated(p, fields)

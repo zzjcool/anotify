@@ -145,6 +145,9 @@ func TestDispatchFailureResumeHonorsReasonScope(t *testing.T) {
 	if events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID); events[protocol.ReasonAutoResumed] != 0 {
 		t.Fatalf("没续跑就不该有 auto_resumed 事实：%v", events)
 	}
+	if got := failureFactPayload(t, f.db, f.ns.ID, task.TraceID, task.ID)["resumeSkipped"]; got != resumeSkipReasonNotAllowed {
+		t.Fatalf("失败事实要说明为什么没续，resumeSkipped = %v，want %q", got, resumeSkipReasonNotAllowed)
+	}
 }
 
 // TestDispatchFailureResumeStopsAtMaxRounds 是验收 4：轮数到顶才走 onFailure。
@@ -182,6 +185,9 @@ func TestDispatchFailureResumeStopsAtMaxRounds(t *testing.T) {
 	}
 	if events := traceEventTypes(t, f.db, f.ns.ID, first.TraceID); events[protocol.ReasonAutoResumed] != 1 {
 		t.Fatalf("同一 trace 的自动续跑不该超过 maxRounds=1：%v", events)
+	}
+	if got := failureFactPayload(t, f.db, f.ns.ID, first.TraceID, rerun.ID)["resumeSkipped"]; got != resumeSkipRoundsExhausted {
+		t.Fatalf("轮数到顶的跳过原因要可查，resumeSkipped = %v，want %q", got, resumeSkipRoundsExhausted)
 	}
 }
 
@@ -351,6 +357,9 @@ func TestDispatchFailureResumeRespectsBudget(t *testing.T) {
 			t.Fatalf("预算到顶时不许再续跑，实际建了 %s", child.ID)
 		}
 	}
+	if got := failureFactPayload(t, f.db, f.ns.ID, task.TraceID, task.ID)["resumeSkipped"]; got != resumeSkipBudget {
+		t.Fatalf("预算到顶的跳过原因要可查，resumeSkipped = %v，want %q", got, resumeSkipBudget)
+	}
 }
 
 // TestDispatchFailureResumeCopiesBuildRowSnapshot 是 #862 review 1：续跑要带建行快照（结局表 / 并发键）。
@@ -500,6 +509,9 @@ func TestDispatchFailureResumeHonorsCapabilitySwitch(t *testing.T) {
 	events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID)
 	if events[protocol.ReasonAutoResumed] != 0 {
 		t.Fatalf("没续跑就不许有 auto_resumed 事实：%v", events)
+	}
+	if got := failureFactPayload(t, f.db, f.ns.ID, task.TraceID, task.ID)["resumeSkipped"]; got != resumeSkipCapabilityDisabled {
+		t.Fatalf("停用的跳过原因要可查，resumeSkipped = %v，want %q", got, resumeSkipCapabilityDisabled)
 	}
 }
 
@@ -652,5 +664,132 @@ func TestDispatchFailureResumeStopsAtSoftDeletedCapability(t *testing.T) {
 	}
 	if events := traceEventTypes(t, f.db, f.ns.ID, task.TraceID); events[protocol.ReasonAutoResumed] != 0 {
 		t.Fatalf("没续跑就不许有 auto_resumed 事实：%v", events)
+	}
+	if got := failureFactPayload(t, f.db, f.ns.ID, task.TraceID, task.ID)["resumeSkipped"]; got != resumeSkipVersionDeleted {
+		t.Fatalf("软删的跳过原因要可查，resumeSkipped = %v，want %q", got, resumeSkipVersionDeleted)
+	}
+}
+
+// failureFactPayload 读某条任务的失败事实 payload（同一 trace 里可能有多条失败事实）。
+func failureFactPayload(t *testing.T, db *store.DB, namespaceID, traceID, taskID string) map[string]any {
+	t.Helper()
+	rows, err := db.Query(`SELECT payload FROM events WHERE namespace_id = ? AND trace_id = ? ORDER BY id`,
+		namespaceID, traceID)
+	if err != nil {
+		t.Fatalf("读失败事实: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		payload := map[string]any{}
+		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+			continue
+		}
+		if payload["taskId"] == taskID {
+			return payload
+		}
+	}
+	t.Fatalf("trace %s 里找不到任务 %s 的失败事实", traceID, taskID)
+	return nil
+}
+
+// TestDispatchFailureResumeSkipsHumansStoppedTask 是 #862 review 2 的阻塞项：人的 cancel / abandon
+// 永不再续，判据是落库的停止意图 —— 取消 reason 允许是人话，也可能正好是失败码（timeout 等）。
+func TestDispatchFailureResumeSkipsHumansStoppedTask(t *testing.T) {
+	stopCancel := func(t *testing.T, db *store.DB, id, reason string) {
+		t.Helper()
+		if err := db.RequestCancel(testCtx(), id, reason, store.Now()); err != nil {
+			t.Fatalf("取消: %v", err)
+		}
+	}
+	stopAbandon := func(t *testing.T, db *store.DB, id, reason string) {
+		t.Helper()
+		if err := db.RequestAbandon(testCtx(), id, reason, store.Now()); err != nil {
+			t.Fatalf("放弃: %v", err)
+		}
+	}
+	cases := []struct {
+		name   string
+		stop   func(*testing.T, *store.DB, string, string)
+		reason string
+	}{
+		{"cancel reason 写成失败码", stopCancel, protocol.ReasonTimeout},
+		{"cancel 默认 reason", stopCancel, ""},
+		{"abandon reason 写成失败码", stopAbandon, protocol.ReasonNoProgress},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newResumeFixture(t, &artifact.Resume{
+				When: []string{protocol.ReasonTimeout, protocol.ReasonNoProgress},
+				Mode: artifact.ResumeModeRerun,
+			})
+			task := &store.Task{
+				ID: store.NewTaskID(), NamespaceID: f.ns.ID, TraceID: store.NewEventID(),
+				CapabilityID: f.impl.ID, Capability: f.impl.Name,
+				Version: f.impl.Version, Digest: f.impl.Digest,
+				Params: json.RawMessage(`{"repo":"zzjcool/anotify","issue":702}`),
+				Phase:  store.TaskPending,
+			}
+			if err := f.db.CreateTasks(testCtx(), []*store.Task{task}); err != nil {
+				t.Fatalf("建任务行: %v", err)
+			}
+			tc.stop(t, f.db, task.ID, tc.reason)
+			stopped := mustTask(t, f.db, task.ID)
+			if stopped.StopIntent == "" {
+				t.Fatalf("取消/放弃必须落停止意图（本例 reason=%q）", tc.reason)
+			}
+
+			if err := New(f.db).DispatchFailure(testCtx(), stopped); err != nil {
+				t.Fatalf("失败后置动作: %v", err)
+			}
+			records := 0
+			for _, child := range f.childTasks(t, stopped) {
+				if child.RerunOf == stopped.ID {
+					t.Fatalf("人主动结束的任务不许自动续跑，实际建了 %s", child.ID)
+				}
+				if child.Capability == "issue-record" {
+					records++
+				}
+			}
+			if records != 1 {
+				t.Fatalf("停止意图只关续跑，不阻断 onFailure：应建 1 条 record，实际 %d 条", records)
+			}
+			if events := traceEventTypes(t, f.db, f.ns.ID, stopped.TraceID); events[protocol.ReasonAutoResumed] != 0 {
+				t.Fatalf("没续跑就不许有 auto_resumed 事实：%v", events)
+			}
+			if got := failureFactPayload(t, f.db, f.ns.ID, stopped.TraceID, stopped.ID)["resumeSkipped"]; got != resumeSkipStopIntent {
+				t.Fatalf("失败事实要说明为什么没续，resumeSkipped = %v，want %q", got, resumeSkipStopIntent)
+			}
+		})
+	}
+}
+
+// TestDispatchFailureResumeKeepsInfraAbandon：没有停止意图的 abandoned（租约回收把 attempt
+// 预算跑尽）是外部故障，仍要能自动续跑（#862 review 2：别把相位判据写成「abandoned 一律不续」）。
+func TestDispatchFailureResumeKeepsInfraAbandon(t *testing.T) {
+	f := newResumeFixture(t, &artifact.Resume{
+		When: []string{protocol.ReasonMaxAttemptsExceeded},
+		Mode: artifact.ResumeModeRerun,
+	})
+	task := f.seedFailedTask(t, protocol.ReasonMaxAttemptsExceeded, func(task *store.Task) {
+		task.Params = json.RawMessage(`{"repo":"zzjcool/anotify","issue":703}`)
+	})
+	if _, err := f.db.Exec(`UPDATE tasks SET phase = ?, result_json = '{}', error = ? WHERE id = ?`,
+		store.TaskAbandoned, protocol.ReasonMaxAttemptsExceeded, task.ID); err != nil {
+		t.Fatalf("置 abandoned: %v", err)
+	}
+	task = mustTask(t, f.db, task.ID)
+	if task.StopIntent != "" {
+		t.Fatalf("基础设施放弃不该有停止意图，实际 %q", task.StopIntent)
+	}
+	if err := New(f.db).DispatchFailure(testCtx(), task); err != nil {
+		t.Fatalf("失败后置动作: %v", err)
+	}
+	children := f.childTasks(t, task)
+	if len(children) != 1 || children[0].RerunOf != task.ID {
+		t.Fatalf("非人工 abandoned 仍要按声明续跑，实际 %+v", children)
 	}
 }

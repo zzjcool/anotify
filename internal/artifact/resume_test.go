@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -127,5 +128,38 @@ func TestResumeEffectiveMaxRounds(t *testing.T) {
 	r := &Resume{When: []string{protocol.ReasonTimeout}, Mode: ResumeModeRerun, MaxRounds: &zero}
 	if got := r.EffectiveMaxRounds(); got != 0 {
 		t.Fatalf("显式 0 = 关掉自动续跑，实际 %d", got)
+	}
+}
+
+// TestResumeProblemsCarryLocatedFields 钉住 #862 review 2：resume 的语义错误也带字段路径，
+// 与 api/resource.yaml「causes[0].field 指到出错的子键」一致（写入期 400 不再没有 causes[]）。
+func TestResumeProblemsCarryLocatedFields(t *testing.T) {
+	cases := map[string]string{
+		"spec.lifecycle.resume.mode":            "  lifecycle:\n    resume: {when: [script_failed], mode: retry}\n",
+		"spec.lifecycle.resume.when":            "  lifecycle:\n    resume: {when: [not_a_reason], mode: rerun}\n",
+		"spec.lifecycle.resume.maxRounds":       "  lifecycle:\n    resume: {when: [timeout], mode: rerun, maxRounds: 11}\n",
+		"spec.lifecycle.resume.preCheck":        "  lifecycle:\n    resume: {when: [timeout], mode: rerun, preCheck: [{name: a, run: 'true'}, {name: b, run: 'true'}, {name: c, run: 'true'}, {name: d, run: 'true'}, {name: e, run: 'true'}, {name: f, run: 'true'}, {name: g, run: 'true'}, {name: h, run: 'true'}, {name: i, run: 'true'}]}\n",
+		"spec.lifecycle.resume.preCheck[0].run": "  lifecycle:\n    resume: {when: [timeout], mode: rerun, preCheck: [{name: a, run: \"  \"}]}\n",
+	}
+	for wantField, lifecycle := range cases {
+		t.Run(wantField, func(t *testing.T) {
+			_, err := parseWithLifecycle(t, lifecycle)
+			var artifactErr *Error
+			if !errors.As(err, &artifactErr) {
+				t.Fatalf("期望 *Error，实际 %v", err)
+			}
+			if len(artifactErr.Fields) != len(artifactErr.Problems) {
+				t.Fatalf("Fields 与 Problems 必须平行，实际 %v vs %v", artifactErr.Fields, artifactErr.Problems)
+			}
+			found := false
+			for _, field := range artifactErr.Fields {
+				if field == wantField {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("Fields = %v，want 含 %q（%v）", artifactErr.Fields, wantField, artifactErr.Problems)
+			}
+		})
 	}
 }
