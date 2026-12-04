@@ -3733,6 +3733,10 @@ components:
             主机由 `PUT …/secrets/{name}` 的 `allowedHosts` 声明，源只能收窄（见
             `secretAllowedHosts`）；只写 `secretRef` 引用既有凭据不受这条闸门管。
             webhook 的 `config.secret` 是入站验签密钥，不在这条闸门内。
+
+            这一路的 `secret` 只落**值**，不声明主机授权：经它**新建**的凭据 `allowedHosts`
+            为空（不出网，下一轮 `poll_secret_host_blocked`），要出网必须由 admin 用
+            `PUT …/secrets/{name}` 带上 `allowedHosts` 再写一次；轮换既有凭据则保留原集合。
           additionalProperties: true
         targets:
           type: array

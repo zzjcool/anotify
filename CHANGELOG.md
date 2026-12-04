@@ -21,7 +21,9 @@
     `credential_reference_requires_admin`；只引用既有凭据（`secretRef`）不受这条闸门管。
     **升级注意**：迁移把存量凭据的 `allowed_hosts` 回填成 `[]`（fail closed），所以存量
     「poll + secretRef」的源下一轮会失败、不会外发凭据；admin 用
-    `PUT …/secrets/{name}` 带上 `allowedHosts` 显式声明后才恢复。
+    `PUT …/secrets/{name}` 带上 `allowedHosts` 显式声明后才恢复。用 `config.secret` 一次
+    建源那一路只落值：**新建**的凭据同样从不放行，要出网先由 admin 声明 `allowedHosts`
+    （轮换既有凭据则保留原集合）。
   - IP 分类器改成反向判断（只有全局单播公网才放行），并取出 NAT64 / 6to4 / Teredo 里嵌的 IPv4
     递归判一次；补齐 `0.0.0.0/8`、`198.18.0.0/15`、`192.0.0.0/24`、`240.0.0.0/4`、
     `255.255.255.255` 等段。
