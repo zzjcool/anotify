@@ -5909,7 +5909,21 @@
 				if (text.endsWith("+")) return result + "\n";
 				return result.replace(/\n+$/, "") + "\n";
 			}
-			if (text) return inline(text);
+			if (text) {
+				// 折行标量：续行缩进更深且不是「键:」/序列项 → 同一段文字（YAML 允许），拼空格。
+				const parts = [text];
+				while (index < lines.length) {
+					const line = lines[index];
+					if (!line.trim()) { skip(); continue; }
+					if (indent(line) <= parentIndent) break;
+					const cont = clean(line.slice(indent(line))).trim();
+					if (pair(cont) || /^(?:-|>|\|)(?:\s|$)/.test(cont)) break;
+					// 引号只开不合的续行不做拼接：那样拼出来的串是坏的，交给 inline() 照旧报「invalid … scalar」。
+					if (/^["']/.test(parts[parts.length - 1]) && !/["']$/.test(cont)) break;
+					parts.push(cont); index++;
+				}
+				return inline(parts.join(" "));
+			}
 			skip(); return index < lines.length && indent(lines[index]) > parentIndent ? block(indent(lines[index])) : null;
 		}
 		function assign(out, entry, level) {
