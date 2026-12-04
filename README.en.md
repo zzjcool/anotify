@@ -179,6 +179,7 @@ The two Passkey values in `.env.local` must match the address you open. `ANOTIFY
 | `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn origin, including the scheme |
 | `ANOTIFY_CDN_PREFIX` | empty | CDN prefix for static assets |
 | `ANOTIFY_REGISTRATION` | `first-user-only` | Self-service registration. `first-user-only`: only the first user on an empty database can register; later attempts get 403 `registration_closed`. `open`: anyone can register, and startup logs a warning — do not use this on a public host. `invite` is not implemented; setting it refuses to start. The live policy is `GET /v1/auth/registration`. |
+| `ANOTIFY_POLL_ALLOW_PRIVATE` | empty (closed) | Loopback escape hatch for poll sources (#620). `1` / `true` / `on` / `yes` = on; `0` / `false` / `no` / `off` / empty = off; any other value refuses to start (a typo never turns it on). When on, a `kind: poll` source may fetch **http** targets on loopback (`127.0.0.0/8`, `::1`), and startup logs a warning. Private `https://` targets and every other internal range stay blocked; do not enable this in production. |
 
 On upgrade, the default changed from open registration to `first-user-only`. An instance that already has users closes registration as soon as it comes up on this default. Set `ANOTIFY_REGISTRATION=open` to keep the old behavior.
 

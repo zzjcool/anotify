@@ -6,6 +6,36 @@
 
 ### 中枢（anotify）
 
+- **安全：poll 源的 SSRF 防护收口成一份策略**（#620）。以前 `allowInsecure` 是普通配置字段，
+  一开就把「目标必须是公网」整体关掉（连 `https://169.254.169.254` 都能建成功），凭据也能被发往
+  任意主机：
+  - `allowInsecure` 只放宽 `scheme=http` 的测试目标（host 限 localhost / `*.test` / 回环字面量）；
+    `https://` **永远**走公网判据 + 解析预检 + dial 守卫。回环目标的 http 拉取改由部署开关
+    `ANOTIFY_POLL_ALLOW_PRIVATE=1` 控制（默认关，只给测试 / e2e，开了启动打 WARN）。
+    该开关 `1` / `true` / `on` / `yes` = 开，`0` / `false` / `no` / `off` / 空 = 关；其它取值
+    （含拼错）启动即拒，不会被当成开。
+  - 凭据的主机授权改成**凭据记录上的事实**：`PUT …/secrets/{name}` 的 `allowedHosts`（只给
+    admin）声明这份凭据能发往哪些主机；源的 `config.secretAllowedHosts` 降级为**收窄**
+    （最终放行 = 两者交集，任一侧为空 = 一把也不发，该轮失败 `poll_secret_host_blocked`，
+    原文进 `status.lastError`）。判据与目标必须由不同的人声明 —— 源里写大没有用，交集已经封顶。
+    poll 源引用凭据（`config.secretRef` 或 `config.secret`）同属 admin 特权：非 admin → 403
+    `credential_reference_requires_admin`（两种写法都会带凭据出网；只改 metadata 或解除引用不受限）。
+    **升级注意**：迁移把存量凭据的 `allowed_hosts` 回填成 `[]`（fail closed），所以存量
+    「poll + secretRef」的源下一轮会失败、不会外发凭据；admin 用
+    `PUT …/secrets/{name}` 带上 `allowedHosts` 显式声明后才恢复。用 `config.secret` 一次
+    建源那一路只落值：**新建**的凭据同样从不放行，要出网先由 admin 声明 `allowedHosts`
+    （轮换既有凭据则保留原集合）。删凭据同属 admin 操作：`DELETE …/secrets/{name}` 非 admin →
+    403 `credential_delete_requires_admin`。审计在 `created` / `rotated` 之外新增
+    `allowed_hosts_changed`（PUT 显式给出 `allowedHosts` 且集合真的变了才另记一条），
+    让「改安全判据」与「只轮换值」可区分。
+  - IP 分类器改成反向判断（只有全局单播公网才放行），并取出 NAT64 / 6to4 / Teredo 里嵌的 IPv4
+    递归判一次；补齐 `0.0.0.0/8`、`198.18.0.0/15`、`192.0.0.0/24`、`240.0.0.0/4`、
+    `255.255.255.255` 等段。
+  - `POST …/sources/{name}/poll` 的 502 只回分类码（`poll_dns_blocked` / `poll_connect_failed` / …），
+    错误原文不再回给调用方（以前等于一个内网端口/协议探测器）。
+  - 重定向必须同主机**且同 scheme**（http 目标跟到 https 会绕过解析预检）；响应读到一半断开归
+    `poll_failed`，`poll_body_too_large` 只表示真超 4 MiB。
+
 - **任务重跑继承原 trace**（#880）：`POST …/tasks/{id}/rerun` 建的新任务改用原任务的 `traceUID`，
   一条 issue 的多轮尝试落在同一条 trace 里（此前每轮新开一条，历史散在 N 条 trace 里要手工回溯）。
   新增任务 `status.attemptIndex`（这条重跑链上的第几轮，1-based：原始任务 = 1；同一任务被重跑两次
@@ -40,7 +70,7 @@
     这种放行（否则新用户第一次重签就被自己的注册拦下）。
   - **零因子账户（#890）**：既没有密码、也没有 Passkey 的账户（只能用恢复码登录的那种；正常
     注册不会产出这种状态）没有可复核的因子，第一个凭据只能「自举」——仅凭会话 Cookie。
-    因此自举会把**账号**标记成 `users.bootstrap_only`（迁移 32）：此后它的密码/Passkey 断言都
+    因此自举会把**账号**标记成 `users.bootstrap_only`（迁移 34）：此后它的密码/Passkey 断言都
     不再算复核材料，也就过不了重签。少了这个标记，「自举 → 退出 → 用新凭据登录成新会话」
     会让自举出来的凭据变成「会话之前的凭据」，仅凭会话无法区分机主与拿到 Cookie 的人。
   - **标记的副作用范围（有意的 fail-closed）**：置位后三跳一律 `403` —— 重签恢复码、补建 Passkey
@@ -55,7 +85,7 @@
     - 清标记（恢复重签/补建 Passkey 的能力）：`UPDATE users SET bootstrap_only = 0 WHERE id = '<user id>';`
       —— 清之前先走带外渠道确认是机主本人；
     - 置标记（**升级前就已经自举过的存量账号**，见下一条）：`UPDATE users SET bootstrap_only = 1 WHERE id = '<user id>';`
-  - **升级注意（存量账号不自动补标记）**：迁移 32 只给新列默认 `0`，本次修复只能拦住升级之后的
+  - **升级注意（存量账号不自动补标记）**：迁移 34 只给新列默认 `0`，本次修复只能拦住升级之后的
     自举。升级前就已经「无密码无 Passkey → 仅凭会话设了密码」的账号（正是 #890 描述的那批）
     仍能过重签，需用上一条的 SQL 手动置位；不置位等于旧行为照旧存在。
   - **升级注意（行为变更）**：没有密码但有 Passkey 的账户，第一次设密码/再加 Passkey/批准新

@@ -23,10 +23,11 @@ config:
   headers: { Accept: application/vnd.github+json }      # 可选，≤20 项，键/值禁 CR/LF
   secretRef: { name: gh-token, header: Authorization, prefix: "Bearer " }
   secret: "…"                                           # 只写：落 namespace_secrets，不进 config
+  secretAllowedHosts: [api.github.com]                  # 收窄凭据的授权主机（最终 = 凭据 allowedHosts ∩ 这里；#620）
   schedule: { expr: "*/5 * * * *", tz: UTC }            # 必填，复用 cron 的五段表达式
   timeoutMs: 10000                                      # 默认 10000，区间 [1000,120000]
   maxItems: 100                                         # 默认 100，硬上限 500
-  allowInsecure: false                                  # 测试逃生口：http + 跳过私网判据
+  allowInsecure: false                                  # 测试逃生口：只放宽 scheme=http（#620 起不再跳过私网判据）
   envelope:
     items: "."            # ← 第四指针：在**响应里**定位事件数组（"." = 顶层数组）
     type:       { pointer: type }   # 以下三指针是**每条 item 内部**的路径（与 #515 同一套方言）
@@ -78,14 +79,14 @@ config:
 | --- | --- |
 | `internal/sourcespec/poll.go` | 新增：`pollConfig` 归一化、`CheckPollURL`（写入期 SSRF）、`BlockedIPKind`（唯一 IP 分类器）、`NextPollTime`、`ParsePointerOrRoot` / `LookupIn` / `LookupItems`、`SecretRef` / `PollSchedule` |
 | `internal/sourcespec/envelope.go` | `Envelope` 加 `Items`（第四指针）；`normalizeEnvelope` 加 `withItems` 开关（webhook 仍不认它） |
-| `internal/sourcespec/config.go` · `sourcespec.go` | `KindPoll` 注册 + `knownFields[KindPoll]`（12 键）+ `Config` 的 poll 字段与读侧默认值 |
+| `internal/sourcespec/config.go` · `sourcespec.go` | `KindPoll` 注册 + `knownFields[KindPoll]`（13 键）+ `Config` 的 poll 字段与读侧默认值 |
 | `internal/store/schema.sql` | `-- +migration 6 poll_source`：`sources` 加 5 列 + `namespace_secrets` 表（块 5 是 #522 的 router 结局表，本分支 rebase 到 main 后顺延） |
 | `internal/store/source.go` | `Source` 的 5 个轮询状态字段、`ListDueSourcesOfKind`、`MarkSourcePolled`、`BumpSourceSkippedOverlaps`、`sourceNextFire` 支持 poll |
 | `internal/store/namespace_credential.go` | 新增：凭据 upsert/get、`pollSecretOf`、`resolveSourceSecret`（缺失即 400 的 cause） |
 | `internal/source/poll.go` · `poll_fetch.go` · `poll_items.go` | 新增：`Poller`（tick/不重叠/退避/游标）、HTTP 客户端（三道 SSRF 闸 + 重定向策略 + 4 MiB）、item→`Input` 映射 |
 | `internal/server/resource_source.go` | `srcStatusView` 加 `cursor/lastPollAt/consecutiveFailures/skippedOverlaps`，`lastError` 从「恒 null」变成真实事实 |
 | `internal/server/mux.go` | 登记 `poll` 后台循环（5s tick，走 `runBackgroundLoop` 的关停屏障） |
-| `api/resource.yaml` | `SourceStatus` 五个字段 + `SourceSpec.kind`/`config` 文档（poll 的 12 个键与 items 语义） |
+| `api/resource.yaml` | `SourceStatus` 五个字段 + `SourceSpec.kind`/`config` 文档（poll 的 13 个键与 items 语义） |
 | `web/partials.js` · `web-src/pages/source-detail.html` · `web/mock.js` | `modelSource` 建模四个 status 字段；详情页基本信息追加「最近轮询」「连续失败」两行（不改布局） |
 | `scripts/e2e/suites/routing.mjs` | 新增 §14（48 条断言；§13 是 #522 的决策通道） |
 
@@ -208,7 +209,7 @@ $ go test ./internal/store/ -run TestNamespaceCredentialResolvesPollSecretRef -v
 
 | 面 | 位置 / 证据 |
 | --- | --- |
-| `api/resource.yaml` | `SourceSpec.kind`（`webhook`/`cron`/`manual`/`poll`）、`config` 的 poll 12 键与 items 语义、`SourceStatus` 的 `cursor`/`lastPollAt`/`consecutiveFailures`/`skippedOverlaps`（后两者进 `required`）+ `lastError` 描述改写 |
+| `api/resource.yaml` | `SourceSpec.kind`（`webhook`/`cron`/`manual`/`poll`）、`config` 的 poll 13 键与 items 语义、`SourceStatus` 的 `cursor`/`lastPollAt`/`consecutiveFailures`/`skippedOverlaps`（后两者进 `required`）+ `lastError` 描述改写 |
 | parity | `TestOpenAPIParityDTOFields`（`srcStatusView ↔ SourceStatus` 双向字段核对，无新增 schema 所以棘轮不动）；`make contract` 的 `check_openapi` / `check_envelope` 通过 |
 | DTO | `internal/server/resource_source.go` 的 `srcStatusView` + `srcEnvelopeOf` 填充 |
 | e2e | `scripts/e2e/suites/routing.mjs` §14（48 条断言，见 §5 数字） |

@@ -367,15 +367,14 @@ func TestMigrationPlaybookReleaseBackfill(t *testing.T) {
 	}
 }
 
-// TestMigrationTaskBudgetBackfill 是块 19 的存量回填验收（#800）。
+// TestMigrationTaskBudgetBackfill 是预算回填块的存量回填验收（#800；块 19 引入，块 26 重述）。
 //
 // 旧版本建行只写默认 3/0，新代码改为建行即钉住 spec：不回填的话，升级瞬间那些还没被 propose 过的
 // pending 行会按 3 次预算跑（spec 的 maxAttempts:1 正是「绝不重跑」的表达）；而 attempt>0 的行
 // 预算已在 grant 时钉住，回填它们等于追溯改写正在执行的任务。
 //
-// 造库方式是「跑完整迁移再把 19 起的记账删掉」并把 27 起的列撤掉：块 19 是纯 DML（停在 18 的库
-// 与当时的结构一样），但 head 之后就未必是 DML 了——27..29 加了列，不撤掉它们会让「记账停在 18」
-// 的库在布局核对时被判成多余列（ErrSchemaInvalid）。
+// 造库方式是「跑完整迁移再把 19 起的记账删掉」并把 27 起加过的列撤掉：块 19 是纯 DML（停在 18
+// 的库与当时结构一样），但 27、29、31 加了列、32 加了列、33 重建了审计表 CHECK，不撤掉会被判成坏库。
 func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	db, path := newTestDBFile(t)
 	nsID, _ := newTestNS(t, db)
@@ -396,9 +395,10 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	mustExec(t, db, `UPDATE tasks SET max_attempts = 3, idempotent = 0 WHERE id IN (?,?)`, pending.ID, executed.ID)
 	mustExec(t, db, `UPDATE tasks SET attempt = 1 WHERE id = ?`, executed.ID)
 	mustExec(t, db, `DELETE FROM schema_version WHERE version >= 19`)
-	for _, idx := range []string{"idx_tasks_outcome_pending", "idx_tasks_concurrency_key", "idx_sessions_token_hash"} {
+	for _, idx := range []string{"idx_tasks_outcome_pending", "idx_tasks_concurrency_key", "idx_sessions_token_hash", "idx_tasks_rerun_of"} {
 		mustExec(t, db, `DROP INDEX IF EXISTS `+idx)
 	}
+	revertSecretAudit(t, db)
 	for _, col := range [][2]string{
 		{"tasks", "outcome_dispatched_at"}, {"tasks", "outcome_dispatch_attempts"}, {"tasks", "concurrency_key"},
 		{"sessions", "token_hash"}, {"sources", "poll_lease_until"},
@@ -406,6 +406,7 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 		{"cli_auth_sessions", "knock_nonce_hash"}, {"cli_auth_sessions", "requester_ip"}, {"cli_auth_sessions", "requester_ua"},
 		{"nodes", "draining"}, {"nodes", "drained_at"}, {"nodes", "drained_by"},
 		{"users", "bootstrap_only"},
+		{"namespace_secrets", "allowed_hosts"},
 	} {
 		mustExec(t, db, `ALTER TABLE `+col[0]+` DROP COLUMN `+col[1])
 	}
@@ -414,7 +415,7 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	}
 	reopened, err := Open(path)
 	if err != nil {
-		t.Fatalf("open 记账停在 18 的库（块 19 应被应用）: %v", err)
+		t.Fatalf("open 缺回填块记账的库（块 26 应被应用）: %v", err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	if v, err := reopened.SchemaVersion(); err != nil || v != headVersion {
@@ -545,6 +546,8 @@ func TestMigrationNodeDrainingBackfill(t *testing.T) {
 		mustExec(t, db, `ALTER TABLE nodes DROP COLUMN `+col)
 	}
 	mustExec(t, db, `ALTER TABLE users DROP COLUMN bootstrap_only`)
+	mustExec(t, db, `ALTER TABLE namespace_secrets DROP COLUMN allowed_hosts`)
+	revertSecretAudit(t, db)
 	mustExec(t, db, `DELETE FROM schema_version WHERE version >= 29`)
 	if v, err := db.SchemaVersion(); err != nil || v != 28 {
 		t.Fatalf("退回后的版本 = %d, %v; want 28", v, err)
@@ -582,4 +585,18 @@ func TestMigrationNodeDrainingBackfill(t *testing.T) {
 	if draining != 0 || drainedAt.Valid || drainedBy != "" || status != NodeStatusOnline {
 		t.Fatalf("非排空行被迁移改写: draining %d / at %v / by %q / status %q", draining, drainedAt, drainedBy, status)
 	}
+}
+
+func revertSecretAudit(t *testing.T, db *DB) {
+	t.Helper()
+	mustExec(t, db, `DROP TABLE namespace_secret_audit`)
+	mustExec(t, db, `CREATE TABLE namespace_secret_audit (
+		id TEXT PRIMARY KEY,
+		namespace_id TEXT NOT NULL REFERENCES namespaces(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		action TEXT NOT NULL CHECK (action IN ('created', 'rotated', 'deleted')),
+		actor_id TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL
+	)`)
+	mustExec(t, db, `CREATE INDEX idx_namespace_secret_audit_ns ON namespace_secret_audit(namespace_id, name, created_at)`)
 }

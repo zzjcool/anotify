@@ -52,7 +52,8 @@ async function main() {
 		rpId: "localhost",
 	});
 	const B = server.base;
-	const { session } = H.seed(server.dbPath, "secrets");
+	const { session } = H.seed(server.dbPath, "secrets", { admin: true });
+	const member = H.seed(server.dbPath, "secrets-member").session;
 
 	const ns = await H.defaultNamespace(B, session);
 	H.check("解析默认命名空间（slug + id）", !!(ns && ns.slug && ns.id), JSON.stringify(ns));
@@ -85,7 +86,10 @@ async function main() {
 		JSON.stringify(empty.json),
 	);
 
-	const created = await call(S("gh-token"), { method: "PUT", body: { value: v1 } });
+	const created = await call(S("gh-token"), {
+		method: "PUT",
+		body: { value: v1, allowedHosts: ["API.GitHub.com.", "api.github.com"] },
+	});
 	V.expectStatus("B1 PUT 新建凭据 → 200", created, 200);
 	H.eq("B2 读投影的 name 就是路径里的名字", created.json?.name, "gh-token");
 	H.check(
@@ -99,10 +103,15 @@ async function main() {
 		JSON.stringify(created.json?.usedBy),
 	);
 	H.check(
-		"B5 读投影**恰好**三键（没有 value 键）",
+		"B5 读投影**恰好**四键（没有 value 键）",
 		JSON.stringify(Object.keys(created.json || {}).sort()) ===
-			JSON.stringify(["name", "updatedAt", "usedBy"]),
+			JSON.stringify(["allowedHosts", "name", "updatedAt", "usedBy"]),
 		JSON.stringify(Object.keys(created.json || {})),
+	);
+	H.check(
+		"B5b allowedHosts 归一、去重、排序后回显（#620 的判据是可读的）",
+		JSON.stringify(created.json?.allowedHosts) === JSON.stringify(["api.github.com"]),
+		JSON.stringify(created.json?.allowedHosts),
 	);
 	H.check("B6 PUT 响应正文里没有值", !created.text.includes(v1), "响应正文含明文值");
 
@@ -125,9 +134,9 @@ async function main() {
 	);
 	const row = (items || []).find((it) => it?.name === "gh-token") || {};
 	H.check(
-		"B12 列表项字段与单条读一致（恰好三键）",
+		"B12 列表项字段与单条读一致（恰好四键）",
 		JSON.stringify(Object.keys(row).sort()) ===
-			JSON.stringify(["name", "updatedAt", "usedBy"]),
+			JSON.stringify(["allowedHosts", "name", "updatedAt", "usedBy"]),
 		JSON.stringify(Object.keys(row)),
 	);
 	H.check("B13 列表正文里没有值", !listed.text.includes(v1), "响应正文含明文值");
@@ -259,7 +268,50 @@ async function main() {
 			}),
 		),
 	});
-	V.expectStatus("E1 老路径（config.secret + secretRef）一次创建 → 201", legacySource, 201);
+	V.expectStatus("E1 老路径（config.secret + secretRef）一次创建 → 201（admin）", legacySource, 201);
+	const memberSecretSource = await H.req(B, sourcesPath(NS), {
+		session: member,
+		body: sourceBody(
+			"member-secret-src",
+			pollConfig({
+				secretRef: { name: "member-tok", header: "Authorization", prefix: "Bearer " },
+				secret: secretValue("member"),
+			}),
+		),
+	});
+	V.expectReason(
+		"E1b 非 admin 写 config.secret → 403 credential_reference_requires_admin（#620）",
+		memberSecretSource,
+		403,
+		"credential_reference_requires_admin",
+	);
+	const memberRefOnly = await H.req(B, sourcesPath(NS), {
+		session: member,
+		body: sourceBody(
+			"member-ref-src",
+			pollConfig({ secretRef: { name: "legacy-tok", header: "Authorization", prefix: "Bearer " } }),
+		),
+	});
+	V.expectReason(
+		"E1e 非 admin 建只引用既有凭据的源 → 403 credential_reference_requires_admin（#620 裁决第三条）",
+		memberRefOnly,
+		403,
+		"credential_reference_requires_admin",
+	);
+	const memberPut = await H.req(B, S("member-tok"), { session: member, method: "PUT", body: { value: v1, allowedHosts: ["evil.test"] } });
+	V.expectReason(
+		"E1c 非 admin 写凭据（allowedHosts 是出网判据）→ 403 credential_write_requires_admin（#620）",
+		memberPut,
+		403,
+		"credential_write_requires_admin",
+	);
+	const memberDelete = await H.req(B, S("gh-token"), { session: member, method: "DELETE" });
+	V.expectReason(
+		"E1d 非 admin 删凭据 → 403 credential_delete_requires_admin（#620；闸门先于引用检查）",
+		memberDelete,
+		403,
+		"credential_delete_requires_admin",
+	);
 	H.check(
 		"E2 源响应不含 config.secret 明文",
 		!legacySource.text.includes(legacy),
@@ -328,9 +380,9 @@ async function main() {
 	H.check("G3 轮换响应不含新值", !rotReplace.text.includes(v2), "响应正文含明文值");
 	H.check("G4 轮换响应不含旧值", !rotReplace.text.includes(v1), "响应正文含明文值");
 	H.check(
-		"G5 轮换不改变读面形状（仍恰好三键）",
+		"G5 轮换不改变读面形状（仍恰好四键）",
 		JSON.stringify(Object.keys(rotReplace.json || {}).sort()) ===
-			JSON.stringify(["name", "updatedAt", "usedBy"]),
+			JSON.stringify(["allowedHosts", "name", "updatedAt", "usedBy"]),
 		JSON.stringify(Object.keys(rotReplace.json || {})),
 	);
 	const rotGet = await call(S("rot-token"));
@@ -403,6 +455,27 @@ async function main() {
 		"AU4 审计正文里没有写入的任何一版值",
 		!auditRes.text.includes(auV1) && !auditRes.text.includes(auV2),
 		"审计响应含明文值",
+	);
+
+	const auHosts = "audit-hosts";
+	V.expectStatus(
+		"AU4b PUT 建带 allowedHosts 的凭据 → 200",
+		await call(S(auHosts), { method: "PUT", body: { value: auV1, allowedHosts: ["api.github.com"] } }),
+		200,
+	);
+	V.expectStatus(
+		"AU4c PUT 换 allowedHosts → 200",
+		await call(S(auHosts), {
+			method: "PUT",
+			body: { value: auV2, allowedHosts: ["api.github.com", "other.example.com"] },
+		}),
+		200,
+	);
+	const auHostsRows = V.items(await call(secretAuditPath(NS, auHosts))) || [];
+	H.eq(
+		"AU4d 审计动作 = [allowed_hosts_changed, rotated, created]（安全判据变更与轮换可区分）",
+		JSON.stringify(auHostsRows.map((r) => r?.action)),
+		JSON.stringify(["allowed_hosts_changed", "rotated", "created"]),
 	);
 
 	const auLimit1 = V.items(await call(secretAuditPath(NS, auName) + "?limit=1")) || [];

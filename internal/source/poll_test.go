@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +33,13 @@ type fixture struct {
 
 func newFixture(t *testing.T, cfg string) *fixture {
 	t.Helper()
+	return newFixtureBefore(t, cfg, nil)
+}
+
+func newFixtureBefore(t *testing.T, cfg string, before func(*store.DB, *store.Namespace)) *fixture {
+	t.Helper()
+	sourcespec.SetPollAllowPrivateTargets(true)
+	t.Cleanup(func() { sourcespec.SetPollAllowPrivateTargets(false) })
 	db, err := store.Open(t.TempDir() + "/poll.db")
 	if err != nil {
 		t.Fatalf("打开测试库: %v", err)
@@ -50,6 +58,9 @@ func newFixture(t *testing.T, cfg string) *fixture {
 		},
 	}); err != nil {
 		t.Fatalf("建能力: %v", err)
+	}
+	if before != nil {
+		before(db, ns)
 	}
 	if err := db.CreateSource(ctx, &store.Source{
 		NamespaceID: ns.ID, Name: "poll-1", Kind: sourcespec.KindPoll,
@@ -328,9 +339,13 @@ func TestPollSecretRefResolvesCredential(t *testing.T) {
 	defer server.Close()
 	cfg := `{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
 		"secretRef":{"name":"gh-token","header":"Authorization","prefix":"Bearer "},
-		"secret":"poll-fixture-token",
+		"secretAllowedHosts":["127.0.0.1"],
 		"envelope":{"items":".","deliveryId":{"pointer":"id"}}}`
-	f := newFixture(t, fmt.Sprintf(cfg, server.URL))
+	f := newFixtureBefore(t, fmt.Sprintf(cfg, server.URL), func(db *store.DB, ns *store.Namespace) {
+		if _, err := db.PutNamespaceSecret(context.Background(), ns.ID, "gh-token", "poll-fixture-token", []string{"127.0.0.1"}, ""); err != nil {
+			t.Fatalf("建凭据: %v", err)
+		}
+	})
 	src := f.source(t)
 	if strings.Contains(string(src.Config), "poll-fixture-token") || !strings.Contains(string(src.Config), "gh-token") {
 		t.Fatalf("config 只许有引用、不许有值: %s", src.Config)
@@ -354,6 +369,266 @@ func TestPollSecretRefResolvesCredential(t *testing.T) {
 	}
 }
 
+func TestPollFetch_HTTPSPrivateTarget_AlwaysBlocked(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	for _, target := range []string{
+		server.URL + "/items",
+		"https://169.254.169.254/latest/meta-data",
+		"https://10.0.0.5/items",
+		"https://[fd00::1]/items",
+	} {
+		cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true}`, target)
+		src := &store.Source{NamespaceID: f.ns.ID, Name: "private-https", Config: json.RawMessage(cfg)}
+		_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+		if err == nil {
+			t.Fatalf("%s 必须被拒（https 不走回环/私网逃生口）", target)
+		}
+		if code := PollErrorCodeOf(err); code != PollCodeDNSBlocked {
+			t.Fatalf("%s 的分类 = %s，want %s（%v）", target, code, PollCodeDNSBlocked, err)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("被拒的 https 目标不该收到任何连接，实际 %d 次", hits.Load())
+	}
+}
+
+// TestPollFetch_HTTPLoopbackBlockedWhenHatchClosed 是生产默认那层（#620）：逃生口关闭时，
+// http 目标即使 allowInsecure，解析到回环（或直接写回环字面量）也必须 poll_dns_blocked，且目标一次连接都收不到。
+func TestPollFetch_HTTPLoopbackBlockedWhenHatchClosed(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	f.runs = NewPoller(f.db, f.svc, nil,
+		WithResolver(func(context.Context, string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		}))
+	sourcespec.SetPollAllowPrivateTargets(false)
+	for _, target := range []string{server.URL + "/items", "http://rebind.example.test/items"} {
+		cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true}`, target)
+		src := &store.Source{NamespaceID: f.ns.ID, Name: "loopback-http", Config: json.RawMessage(cfg)}
+		_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+		if code := PollErrorCodeOf(err); code != PollCodeDNSBlocked {
+			t.Fatalf("%s 在逃生口关闭时必须 poll_dns_blocked，分类 = %s（%v）", target, code, err)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("被拒的回环目标不该收到任何连接，实际 %d 次", hits.Load())
+	}
+}
+
+// TestPollFetch_ReadFailureIsNotBodyTooLarge 钉住 readLimited 的两种失败分开归类（#620）：
+// 读到一半断开不是「超过 4 MiB」，必须是 poll_failed，否则 502 的分类在撒谎。
+func TestPollFetch_ReadFailureIsNotBodyTooLarge(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "4096")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[{"id":"a"`))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		conn, _, err := hijacker.Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	defer server.Close()
+
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true}`, server.URL+"/items")
+	src := &store.Source{NamespaceID: f.ns.ID, Name: "truncated", Config: json.RawMessage(cfg)}
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeFailed {
+		t.Fatalf("读到一半断开必须归 poll_failed，分类 = %s（%v）", code, err)
+	}
+}
+
+// TestPollFetch_RedirectCannotChangeScheme 是 #620 review 的不变量：http 目标跟到 https 回环时，
+// 不能靠 loopbackTransport 再建一条连接（那会绕过解析预检）。重定向在发出请求前就被拒，归 poll_failed。
+func TestPollFetch_RedirectCannotChangeScheme(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "https://"+r.Host+"/tls", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true}`, server.URL+"/start")
+	src := &store.Source{NamespaceID: f.ns.ID, Name: "scheme-redirect", Config: json.RawMessage(cfg)}
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeFailed {
+		t.Fatalf("http→https 重定向必须被拒且归 poll_failed，分类 = %s（%v）", code, err)
+	}
+	if !strings.Contains(err.Error(), "重定向被拒") {
+		t.Fatalf("被拒的重定向必须留痕，得到 %v", err)
+	}
+}
+
+// TestPollFetch_BodyTooLargeKeepsItsCode 是上一条的反面：真超过 4 MiB 仍然必须是 poll_body_too_large。
+func TestPollFetch_BodyTooLargeKeepsItsCode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", PollMaxBodyBytes+1)))
+	}))
+	defer server.Close()
+
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true}`, server.URL+"/items")
+	src := &store.Source{NamespaceID: f.ns.ID, Name: "oversize", Config: json.RawMessage(cfg)}
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeBodyTooLarge {
+		t.Fatalf("超 4 MiB 必须归 poll_body_too_large，分类 = %s（%v）", code, err)
+	}
+}
+
+func TestPollFetch_HTTPTargetNeedsAllowInsecure(t *testing.T) {
+	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
+	cfg := `{"url":"http://127.0.0.1:9/feed","schedule":{"expr":"*/5 * * * *"}}`
+	src := &store.Source{NamespaceID: f.ns.ID, Name: "plain-http", Config: json.RawMessage(cfg)}
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeConfigInvalid {
+		t.Fatalf("分类 = %s，want %s（%v）", code, PollCodeConfigInvalid, err)
+	}
+}
+
+func TestPollFetch_SecretNotSentToUnlistedHost(t *testing.T) {
+	var hits atomic.Int32
+	var gotAuth atomic.Value
+	gotAuth.Store("")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		gotAuth.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+
+	cfg := `{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
+		"secretAllowedHosts":["api.github.com"],
+		"secretRef":{"name":"gh-token","header":"Authorization","prefix":"Bearer "},
+		"envelope":{"items":".","deliveryId":{"pointer":"id"}}}`
+	f := newFixtureBefore(t, fmt.Sprintf(cfg, server.URL), func(db *store.DB, ns *store.Namespace) {
+		if _, err := db.PutNamespaceSecret(context.Background(), ns.ID, "gh-token", "poll-fixture-token", []string{"127.0.0.1"}, ""); err != nil {
+			t.Fatalf("建凭据: %v", err)
+		}
+	})
+	_, err := f.runs.roundOnce(context.Background(), f.source(t), true, nil)
+	if err == nil {
+		t.Fatal("未列出的主机必须让这一轮失败")
+	}
+	if code := PollErrorCodeOf(err); code != PollCodeSecretHostBlocked {
+		t.Fatalf("分类 = %s，want %s（%v）", code, PollCodeSecretHostBlocked, err)
+	}
+	if hits.Load() != 0 || gotAuth.Load().(string) != "" {
+		t.Fatalf("凭据不该发往未列出的主机：hits=%d auth=%q", hits.Load(), gotAuth.Load())
+	}
+	src := f.source(t)
+	if src.ConsecutiveFailures != 1 || !strings.Contains(src.LastError, "secretAllowedHosts") {
+		t.Fatalf("失败必须落成事实（原文进 status.lastError）: %+v", src)
+	}
+}
+
+// @guard internal/source/poll_test.go#TestPollFetch_SecretHostsAreIntersected
+// TestPollFetch_SecretHostsAreIntersected 是 #620 review 的变异守卫：凭据的 allowedHosts 是天花板，
+// 源把 config.secretAllowedHosts 写大没有用。判定改回「只看源」时，b.test 这一侧会放行 → 本用例红。
+func TestPollFetch_SecretHostsAreIntersected(t *testing.T) {
+	var hits atomic.Int32
+	var gotAuth atomic.Value
+	gotAuth.Store("")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		gotAuth.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	addr := strings.TrimPrefix(server.URL, "http://")
+	port := addr[strings.LastIndex(addr, ":"):]
+
+	f := newFixtureBefore(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`,
+		func(db *store.DB, ns *store.Namespace) {
+			if _, err := db.PutNamespaceSecret(context.Background(), ns.ID, "gh-token", "tok-a", []string{"127.0.0.1"}, ""); err != nil {
+				t.Fatalf("建凭据: %v", err)
+			}
+		})
+	f.runs = NewPoller(f.db, f.svc, nil, WithResolver(func(context.Context, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	}))
+	cfg := func(host string) string {
+		return fmt.Sprintf(`{"url":"http://%s%s/items","schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
+			"secretRef":{"name":"gh-token","header":"Authorization","prefix":"Bearer "},
+			"secretAllowedHosts":["127.0.0.1","b.test"],
+			"envelope":{"items":".","deliveryId":{"pointer":"id"}}}`, host, port)
+	}
+
+	wide := &store.Source{NamespaceID: f.ns.ID, Name: "wide", Config: json.RawMessage(cfg("b.test"))}
+	_, err := f.runs.fetch(context.Background(), wide, sourcespec.ParseConfig(sourcespec.KindPoll, wide.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeSecretHostBlocked {
+		t.Fatalf("凭据只授权 127.0.0.1 时 b.test 必须被拒（交集封顶），分类 = %s（%v）", code, err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("被拒的主机不该收到连接，实际 %d 次", hits.Load())
+	}
+
+	narrow := &store.Source{NamespaceID: f.ns.ID, Name: "narrow", Config: json.RawMessage(cfg("127.0.0.1"))}
+	if _, err := f.runs.fetch(context.Background(), narrow, sourcespec.ParseConfig(sourcespec.KindPoll, narrow.Config)); err != nil {
+		t.Fatalf("两边都授权的主机必须放行: %v", err)
+	}
+	if hits.Load() != 1 || gotAuth.Load().(string) != "Bearer tok-a" {
+		t.Fatalf("命中的主机应收到一次带凭据的请求：hits=%d auth=%q", hits.Load(), gotAuth.Load())
+	}
+}
+
+// TestPollFetch_SecretWithoutCredentialHostsNeverLeaves 钉住 fail closed（#620）：凭据没声明
+// allowedHosts 时，源里的白名单写得再全也不出网。
+func TestPollFetch_SecretWithoutCredentialHostsNeverLeaves(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	addr := strings.TrimPrefix(server.URL, "http://")
+	port := addr[strings.LastIndex(addr, ":"):]
+
+	f := newFixtureBefore(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`,
+		func(db *store.DB, ns *store.Namespace) {
+			if _, err := db.PutNamespaceSecret(context.Background(), ns.ID, "gh-token", "tok-a", nil, ""); err != nil {
+				t.Fatalf("建凭据: %v", err)
+			}
+		})
+	f.runs = NewPoller(f.db, f.svc, nil, WithResolver(func(context.Context, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	}))
+	cfg := fmt.Sprintf(`{"url":"http://a.test%s/items","schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
+		"secretRef":{"name":"gh-token","header":"Authorization","prefix":"Bearer "},
+		"secretAllowedHosts":["a.test"],
+		"envelope":{"items":".","deliveryId":{"pointer":"id"}}}`, port)
+	src := &store.Source{NamespaceID: f.ns.ID, Name: "no-hosts", Config: json.RawMessage(cfg)}
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeSecretHostBlocked {
+		t.Fatalf("凭据没声明 allowedHosts 时任何主机都拒，分类 = %s（%v）", code, err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("fail closed 的目标不该收到连接，实际 %d 次", hits.Load())
+	}
+}
+
 func TestBlockPrivateDialGuardsActualIP(t *testing.T) {
 	for _, address := range []string{"127.0.0.1:80", "169.254.169.254:80", "10.1.2.3:443", "[fd00::1]:443", "[::1]:443"} {
 		if err := blockPrivateDial("tcp", address, nil); err == nil {
@@ -365,18 +640,49 @@ func TestBlockPrivateDialGuardsActualIP(t *testing.T) {
 	}
 }
 
+// TestAllowLoopbackDialHonorsHatch 是 allowLoopbackDial 的两态表驱动用例（#620）：
+// 部署开关关闭时回环也必须拒（生产默认），打开时只多放回环，私网 / 链路本地照旧拒。
+func TestAllowLoopbackDialHonorsHatch(t *testing.T) {
+	cases := []struct {
+		name    string
+		address string
+		hatch   bool
+		wantErr bool
+	}{
+		{"关闭时拒回环", "127.0.0.1:80", false, true},
+		{"关闭时拒 v6 回环", "[::1]:443", false, true},
+		{"关闭时放行公网", "8.8.8.8:443", false, false},
+		{"打开时放行回环", "127.0.0.1:80", true, false},
+		{"打开时放行 v6 回环", "[::1]:443", true, false},
+		{"打开时仍拒私网", "10.1.2.3:443", true, true},
+		{"打开时仍拒链路本地", "169.254.169.254:80", true, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sourcespec.SetPollAllowPrivateTargets(c.hatch)
+			t.Cleanup(func() { sourcespec.SetPollAllowPrivateTargets(false) })
+			if err := allowLoopbackDial("tcp", c.address, nil); (err != nil) != c.wantErr {
+				t.Fatalf("allowLoopbackDial(%q, hatch=%v) = %v, wantErr %v", c.address, c.hatch, err, c.wantErr)
+			}
+		})
+	}
+}
+
 func TestSameHostRedirectPolicy(t *testing.T) {
-	req := func(host string) *http.Request {
-		return &http.Request{URL: &url.URL{Scheme: "https", Host: host}}
+	req := func(scheme, host string) *http.Request {
+		return &http.Request{URL: &url.URL{Scheme: scheme, Host: host}}
 	}
-	if err := sameHostRedirect(req("api.example.com"), []*http.Request{req("api.example.com")}); err != nil {
-		t.Fatalf("同主机重定向应放行: %v", err)
+	if err := sameHostRedirect(req("https", "api.example.com"), []*http.Request{req("https", "api.example.com")}); err != nil {
+		t.Fatalf("同主机同 scheme 的重定向应放行: %v", err)
 	}
-	if err := sameHostRedirect(req("evil.example.com"), []*http.Request{req("api.example.com")}); err == nil {
+	if err := sameHostRedirect(req("https", "evil.example.com"), []*http.Request{req("https", "api.example.com")}); err == nil {
 		t.Fatal("跨主机重定向必须拒绝")
 	}
-	four := []*http.Request{req("a"), req("a"), req("a"), req("a")}
-	if err := sameHostRedirect(req("a"), four); err == nil {
+	if err := sameHostRedirect(req("https", "api.example.com"), []*http.Request{req("http", "api.example.com")}); err == nil {
+		t.Fatal("换 scheme 的重定向必须拒绝（http 目标跟到 https 会绕过解析预检）")
+	}
+	four := []*http.Request{req("https", "a"), req("https", "a"), req("https", "a"), req("https", "a")}
+	if err := sameHostRedirect(req("https", "a"), four); err == nil {
 		t.Fatal("超过 3 跳必须拒绝")
 	}
 }
@@ -840,5 +1146,36 @@ func TestPollLeaseRenewIsTimeBased(t *testing.T) {
 	f.runs.renewIfDue(ctx, src, lease)
 	if lease.until != extended {
 		t.Fatalf("丢锁后不再续租：until %d → %d", extended, lease.until)
+	}
+}
+
+func TestPollErrorNilFieldsDoNotPanic(t *testing.T) {
+	var nilErr *PollError
+	if got := nilErr.Error(); got == "" {
+		t.Fatal("nil *PollError 的 Error() 必须有兜底文案")
+	}
+	if nilErr.Unwrap() != nil {
+		t.Fatal("nil *PollError 的 Unwrap() 必须是 nil")
+	}
+	if got := (&PollError{Code: PollCodeHTTPStatus}).Error(); got != string(PollCodeHTTPStatus) {
+		t.Fatalf("没有 Err 时 Error() 用分类码兜底，得到 %q", got)
+	}
+}
+
+func TestPollFetchCredentialLookupFailureIsPollFailed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("取凭据失败时不该向上游发出请求")
+	}))
+	defer server.Close()
+	cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
+		"secret":"tok","secretRef":{"name":"gone","header":"Authorization"}}`, server.URL)
+	f := newFixture(t, cfg)
+	if _, err := f.db.Exec(`DELETE FROM namespace_secrets WHERE namespace_id = ?`, f.ns.ID); err != nil {
+		t.Fatalf("删掉凭据制造取用失败: %v", err)
+	}
+	src := f.source(t)
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeFailed {
+		t.Fatalf("取凭据失败是运行时故障，分类 = %s（want %s）：%v", code, PollCodeFailed, err)
 	}
 }

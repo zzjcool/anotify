@@ -301,7 +301,7 @@
     const params = new URLSearchParams(location.search);
     const name = params.get("id") || "";
     const restoredRelease = params.get("restored") || "";
-    Anotify.mountLayout({ active: "playbooks", title: t("pb.title"), subtitle: t("pb.v4.detail_hint") });
+    Anotify.mountLayout({ active: "playbooks", title: t("pb.detail_title"), subtitle: t("pb.v4.detail_hint") });
     let resource, schema, draft, filePath, templateRV;
     let fields = [], jsonValues = null, loading = false, currentVersion = 0;
     const path = suffix => nsPath("playbooks", name) + (suffix || "");

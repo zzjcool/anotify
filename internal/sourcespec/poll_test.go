@@ -3,6 +3,9 @@ package sourcespec
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -77,14 +80,14 @@ func TestPollURLRejectsNonPublicHosts(t *testing.T) {
 
 func TestPollURLAllowInsecure(t *testing.T) {
 	ok := []string{
-		`{"url":"http://localhost:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
 		`{"url":"http://poll.e2e.test/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
-		`{"url":"http://127.0.0.1:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
 	}
 	for _, raw := range ok {
 		pollConfigOf(t, raw)
 	}
 	bad := []string{
+		`{"url":"http://localhost:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
+		`{"url":"http://127.0.0.1:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
 		`{"url":"http://example.com/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
 		`{"url":"http://localhost/x","schedule":{"expr":"* * * * *"}}`,
 	}
@@ -92,6 +95,116 @@ func TestPollURLAllowInsecure(t *testing.T) {
 		if _, err := NormalizeConfig(KindPoll, json.RawMessage(raw)); !errors.Is(err, ErrInvalidConfig) {
 			t.Errorf("应被拒：%s → %v", raw, err)
 		}
+	}
+
+	t.Run("部署开关只放开 http 回环", func(t *testing.T) {
+		SetPollAllowPrivateTargets(true)
+		t.Cleanup(func() { SetPollAllowPrivateTargets(false) })
+		for _, raw := range []string{
+			`{"url":"http://127.0.0.1:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
+			`{"url":"http://localhost:18081/x","allowInsecure":true,"schedule":{"expr":"* * * * *"}}`,
+		} {
+			pollConfigOf(t, raw)
+		}
+		for _, raw := range []string{
+			`{"url":"https://127.0.0.1/x","schedule":{"expr":"* * * * *"}}`,
+			`{"url":"https://169.254.169.254/latest/meta-data","schedule":{"expr":"* * * * *"},"allowInsecure":true}`,
+			`{"url":"https://localhost/x","schedule":{"expr":"* * * * *"},"allowInsecure":true}`,
+			`{"url":"https://10.0.0.5/x","schedule":{"expr":"* * * * *"}}`,
+		} {
+			if _, err := NormalizeConfig(KindPoll, json.RawMessage(raw)); !errors.Is(err, ErrInvalidConfig) {
+				t.Errorf("https 私网目标必须永远被拒：%s → %v", raw, err)
+			}
+		}
+	})
+}
+
+func TestBlockedIPKind_Table(t *testing.T) {
+	blocked := []string{
+		"0.0.0.0", "0.1.2.3", "10.1.2.3", "100.64.0.1", "100.127.255.254", "127.0.0.1",
+		"169.254.169.254", "172.16.3.4", "192.0.0.1", "192.0.2.1", "192.168.1.1",
+		"198.18.0.1", "198.19.255.254", "198.51.100.1", "203.0.113.1", "224.0.0.1",
+		"240.0.0.1", "255.255.255.255",
+		"::", "::1", "fc00::1", "fd00::1", "fe80::1", "ff02::1", "2001:db8::1",
+		"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::7f00:1",
+		"2002:7f00:100::", "2002:a9fe:a9fe::",
+		"2001:0:4136:e378:8000:63bf:80ff:fffe", "2001:0:4136:e378:8000:63bf:5601:5601",
+		"64:ff9b::8.8.8.8", "2002:808:808::",
+	}
+	for _, text := range blocked {
+		t.Run(text, func(t *testing.T) {
+			if kind := BlockedIPKind(net.ParseIP(text)); kind == "" {
+				t.Fatalf("%s 被判成公网（应拦）", text)
+			}
+		})
+	}
+	for _, text := range []string{"8.8.8.8", "93.184.216.34", "2606:4700:4700::1111", "::ffff:8.8.8.8"} {
+		t.Run("放行 "+text, func(t *testing.T) {
+			if kind := BlockedIPKind(net.ParseIP(text)); kind != "" {
+				t.Fatalf("%s 是公网地址，不该拦：%s", text, kind)
+			}
+		})
+	}
+}
+
+func TestSecretAllowedHosts(t *testing.T) {
+	raw := `{"url":"https://api.github.com/x","schedule":{"expr":"* * * * *"},
+		"secretRef":{"name":"gh","header":"Authorization"},
+		"secretAllowedHosts":["API.GitHub.com.","api.github.com","10.0.0.5"]}`
+	out := pollConfigOf(t, raw)
+	if !strings.Contains(string(out), `"secretAllowedHosts":["10.0.0.5","api.github.com"]`) {
+		t.Fatalf("白名单必须小写、去尾点、去重、排序：%s", out)
+	}
+	cfg := ParseConfig(KindPoll, out)
+	credential := []string{"api.github.com"}
+	if !SecretHostAllowed(credential, cfg.SecretAllowedHosts, "api.github.com") {
+		t.Fatal("两边都列出的主机应放行")
+	}
+	if SecretHostAllowed(credential, cfg.SecretAllowedHosts, "evil.test") {
+		t.Fatal("未列出的主机必须拒")
+	}
+	if SecretHostAllowed(nil, cfg.SecretAllowedHosts, "api.github.com") {
+		t.Fatal("凭据没声明 allowedHosts = 一律不许出网（fail closed）")
+	}
+	if SecretHostAllowed(credential, nil, "api.github.com") {
+		t.Fatal("源没收窄到这台主机时也不许发")
+	}
+	if SecretHostAllowed([]string{"a.com"}, []string{"a.com", "b.com"}, "b.com") {
+		t.Fatal("源把白名单写大没有用：交集封顶")
+	}
+	for _, bad := range []string{
+		`{"url":"https://example.com/x","schedule":{"expr":"* * * * *"},"secretAllowedHosts":"api.github.com"}`,
+		`{"url":"https://example.com/x","schedule":{"expr":"* * * * *"},"secretAllowedHosts":["https://api.github.com/x"]}`,
+		`{"url":"https://example.com/x","schedule":{"expr":"* * * * *"},"secretAllowedHosts":["api.github.com:443"]}`,
+		`{"url":"https://example.com/x","schedule":{"expr":"* * * * *"},"secretAllowedHosts":["*.github.com"]}`,
+	} {
+		if _, err := NormalizeConfig(KindPoll, json.RawMessage(bad)); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("应被拒：%s → %v", bad, err)
+		}
+	}
+}
+
+// TestPollSecretValueShapes 让 config.secret 与 PUT …/secrets 共用同一份值校验（#620）：
+// CR/LF 会被 net/http 当成非法头值、超长绕过 /secrets 的上限，两者都必须在写入期拒。
+func TestPollSecretValueShapes(t *testing.T) {
+	cfg := func(secret string) string {
+		raw, err := json.Marshal(map[string]any{
+			"url":      "https://example.com/x",
+			"schedule": map[string]any{"expr": "* * * * *"},
+			"secret":   secret,
+		})
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		return string(raw)
+	}
+	for _, bad := range []string{"a\r\nX-Evil: 1", "a\nb", strings.Repeat("x", SecretValueMaxBytes+1)} {
+		if _, err := NormalizeConfig(KindPoll, json.RawMessage(cfg(bad))); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("非法凭据值应写入期拒绝：%q → %v", bad[:min(len(bad), 16)], err)
+		}
+	}
+	if _, err := NormalizeConfig(KindPoll, json.RawMessage(cfg(strings.Repeat("x", SecretValueMaxBytes)))); err != nil {
+		t.Fatalf("恰好 %d 字节必须放行：%v", SecretValueMaxBytes, err)
 	}
 }
 
@@ -185,5 +298,19 @@ func TestNextPollTimeReusesCron(t *testing.T) {
 	}
 	if _, err := NextPollTime(json.RawMessage(`{"url":"https://example.com/a","timeoutMs":10000,"maxItems":100}`), after); err == nil {
 		t.Fatal("没有 schedule.expr 必须报错")
+	}
+}
+
+func TestNormalizeSecretHostsCap(t *testing.T) {
+	hosts := make([]string, 0, pollAllowedHostMax+1)
+	for i := 0; i < pollAllowedHostMax; i++ {
+		hosts = append(hosts, fmt.Sprintf("h%d.example.com", i))
+	}
+	got, err := NormalizeSecretHosts(hosts)
+	if err != nil || len(got) != pollAllowedHostMax {
+		t.Fatalf("上限 %d 项必须放行：len=%d %v", pollAllowedHostMax, len(got), err)
+	}
+	if _, err := NormalizeSecretHosts(append(hosts, "over.example.com")); err == nil {
+		t.Fatalf("超过上限 %d 项必须写入期拒绝", pollAllowedHostMax)
 	}
 }

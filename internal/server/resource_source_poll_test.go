@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -197,11 +198,11 @@ func TestSourcePollNowFailureKeepsCursor(t *testing.T) {
 		t.Fatalf("失败轮期望 502，得到 %d：%s", rr.Code, rr.Body.String())
 	}
 	body := e.doc(rr)
-	if body["reason"] != "poll_failed" {
-		t.Fatalf("reason = %v，want poll_failed", body["reason"])
+	if body["reason"] != "poll_bad_response" {
+		t.Fatalf("reason = %v，want poll_bad_response（#620：reason 就是分类码）", body["reason"])
 	}
-	if msg, _ := body["message"].(string); msg == "" {
-		t.Fatalf("502 必须带错误原文：%v", body)
+	if msg, _ := body["message"].(string); msg == "" || strings.Contains(msg, "不是数组") {
+		t.Fatalf("502 只给分类码，不给错误原文：%v", body)
 	}
 	proj := e.doc(e.request(http.MethodGet, e.sourcePath("poll.bad"), nil))
 	status := sourceResObj(t, proj["status"])
@@ -210,5 +211,32 @@ func TestSourcePollNowFailureKeepsCursor(t *testing.T) {
 	}
 	if status["consecutiveFailures"] != float64(1) {
 		t.Fatalf("失败事实没落库：%v", status)
+	}
+	if lastErr, _ := status["lastError"].(string); !strings.Contains(lastErr, "不是数组") {
+		t.Fatalf("status.lastError 必须是原文：%v", status)
+	}
+}
+
+// TestPollEndpoint_ErrorBodyHasNoRawDetail 是 #620 验收 5：指向关着的本机端口，断言 502 里没有地址/端口/连接层细节。
+func TestPollEndpoint_ErrorBodyHasNoRawDetail(t *testing.T) {
+	e := newSourceResEnv(t)
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedPort := closed.URL
+	closed.Close() // 端口已关：dial 一定失败，且错误文本里带着地址与原因
+	e.createSource(pollNowSourceSpec(closedPort+"/items", true), map[string]any{"name": "poll.closed"})
+
+	rr := e.request(http.MethodPost, e.sourcePath("poll.closed")+"/poll", nil)
+	if rr.Code != http.StatusBadGateway {
+		t.Fatalf("失败轮期望 502，得到 %d：%s", rr.Code, rr.Body.String())
+	}
+	raw := rr.Body.String()
+	body := e.doc(rr)
+	if body["reason"] != "poll_connect_failed" {
+		t.Fatalf("reason = %v，want poll_connect_failed", body["reason"])
+	}
+	for _, leak := range []string{"127.0.0.1", closedPort[strings.LastIndex(closedPort, ":")+1:], "http:", "dial tcp", "connect:", "EOF"} {
+		if strings.Contains(raw, leak) {
+			t.Fatalf("502 响应体不得含 %q：%s", leak, raw)
+		}
 	}
 }

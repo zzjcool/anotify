@@ -144,6 +144,7 @@ common:
         es: Mantener {lang}
   sidebar:
     deployment: Self-hosted · Espacio principal
+    not_connected: Sin conexión
   footer:
     copyright: Anotify · Licencia MIT · Self-hosted · Tus datos solo en tu servidor
     login_copyright: © 2026 Anotify · Licencia MIT · Solo Passkey
@@ -2212,6 +2213,7 @@ trace:
   legend_ok: "Correcto"
   legend_bad: "Fallido"
   legend_pruned: "No ejecutado (configurado pero omitido esta vez)"
+  node_deleted: "{name} (eliminada)"
   graph_legend: "Leyenda"
   attempt_n: "Intento {n}"
   related_title: "Trazas relacionadas (datos antiguos)"
@@ -2635,6 +2637,7 @@ uxaudit:
       ttl_unit: 'segundos · 0 = permanente'
       ttl_hint: '{n} s ≈ {days} d'
       ttl_zero: '0 s = se conserva para siempre, sin limpieza automática'
+      ttl_bad_integer: 'Introduce un número entero de segundos (0 o más)'
     node:
       unknown: '— (desconocido)'
       hostname: 'Nombre de host'
@@ -2823,6 +2826,7 @@ source_detail:
   secret_history_close: 'Cerrar'
   secret_action_created: 'Creación'
   secret_action_rotated: 'Rotación'
+  secret_action_allowed_hosts_changed: 'Hosts permitidos cambiados'
   secret_action_deleted: 'Eliminación'
 namespaces:
   v4:

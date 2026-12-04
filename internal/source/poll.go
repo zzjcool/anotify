@@ -39,7 +39,7 @@ type Poller struct {
 	now      func() time.Time
 	resolve  resolverFunc
 	strict   *http.Client
-	insecure *http.Client
+	loopback *http.Client
 
 	mu       sync.Mutex
 	inflight map[string]struct{}
@@ -75,7 +75,7 @@ func NewPoller(db *store.DB, services *Service, log *slog.Logger, opts ...Option
 		now:      time.Now,
 		resolve:  defaultResolver,
 		strict:   &http.Client{Transport: strictTransport(), CheckRedirect: sameHostRedirect},
-		insecure: &http.Client{Transport: &http.Transport{Proxy: nil}, CheckRedirect: sameHostRedirect},
+		loopback: &http.Client{Transport: loopbackTransport(), CheckRedirect: sameHostRedirect},
 		inflight: map[string]struct{}{},
 		warned:   map[string]struct{}{},
 	}
@@ -377,10 +377,10 @@ func (r *Poller) items(cfg sourcespec.Config, doc any) ([]any, error) {
 	}
 	items, ok := sourcespec.LookupItems(doc, path)
 	if !ok {
-		return nil, fmt.Errorf("poll: 响应里的 %q 不是数组（envelope.items 写错，或该轮没有事件）", path)
+		return nil, pollErr(PollCodeBadResponse, "poll: 响应里的 %q 不是数组（envelope.items 写错，或该轮没有事件）", path)
 	}
 	if len(items) > cfg.MaxItems {
-		return nil, fmt.Errorf("poll: item 数 %d 超过 maxItems %d（不截断，本轮失败）", len(items), cfg.MaxItems)
+		return nil, pollErr(PollCodeBadResponse, "poll: item 数 %d 超过 maxItems %d（不截断，本轮失败）", len(items), cfg.MaxItems)
 	}
 	return items, nil
 }
@@ -390,7 +390,7 @@ func (r *Poller) ingest(ctx context.Context, src *store.Source, cfg sourcespec.C
 		r.renewIfDue(ctx, src, lease)
 		in, key, err := inputFor(src, cfg, item)
 		if err != nil {
-			return created, duplicates, hashed, missing, fmt.Errorf("poll: 第 %d 条 item 不合法: %w", i, err)
+			return created, duplicates, hashed, missing, pollErr(PollCodeBadResponse, "poll: 第 %d 条 item 不合法: %v", i, err)
 		}
 		switch key {
 		case pollKeyHash:
@@ -400,7 +400,7 @@ func (r *Poller) ingest(ctx context.Context, src *store.Source, cfg sourcespec.C
 		}
 		receipt, err := r.services.Ingest(ctx, in)
 		if err != nil {
-			return created, duplicates, hashed, missing, fmt.Errorf("poll: 第 %d 条 item 入站失败: %w", i, err)
+			return created, duplicates, hashed, missing, pollWrap(PollCodeFailed, fmt.Errorf("poll: 第 %d 条 item 入站失败: %w", i, err))
 		}
 		if receipt != nil && receipt.Duplicate { // 去重口径以入库回执为准
 			duplicates++

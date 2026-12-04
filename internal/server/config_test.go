@@ -379,6 +379,49 @@ func TestConfig_Pprof_OnlyExplicitTrue(t *testing.T) {
 	})
 }
 
+// TestConfig_PollAllowPrivate_Strict 钉住 ANOTIFY_POLL_ALLOW_PRIVATE 的严格解析（#620）。
+//
+// 旧实现是「不在 {"",0,false,off,no} 里就算开」：`=ture` / `=disable` / `=2` 都会把回环
+// 逃生口打开。现在的语义与 ANOTIFY_PPROF 一致：只有 1/true/on/yes 算开，其余启动即拒（带原值）。
+func TestConfig_PollAllowPrivate_Strict(t *testing.T) {
+	for _, raw := range []string{"1", "true", "TRUE", " on", "yes"} {
+		t.Run("开 "+raw, func(t *testing.T) {
+			t.Setenv("ANOTIFY_POLL_ALLOW_PRIVATE", raw)
+			pinValidateNeutralEnv(t)
+			cfg := FromEnv()
+			if !cfg.PollAllowPrivate {
+				t.Fatalf("ANOTIFY_POLL_ALLOW_PRIVATE=%q → 关，want 开", raw)
+			}
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("ANOTIFY_POLL_ALLOW_PRIVATE=%q 是合法取值，Validate 却报错：%v", raw, err)
+			}
+		})
+	}
+	for _, raw := range []string{"", "0", "false", "no", "off"} {
+		t.Run("关 "+raw, func(t *testing.T) {
+			t.Setenv("ANOTIFY_POLL_ALLOW_PRIVATE", raw)
+			pinValidateNeutralEnv(t)
+			if cfg := FromEnv(); cfg.PollAllowPrivate {
+				t.Fatalf("ANOTIFY_POLL_ALLOW_PRIVATE=%q → 开，want 关", raw)
+			}
+		})
+	}
+	for _, raw := range []string{"ture", "disable", "n", "2"} {
+		t.Run("拼错启动即拒 "+raw, func(t *testing.T) {
+			t.Setenv("ANOTIFY_POLL_ALLOW_PRIVATE", raw)
+			pinValidateNeutralEnv(t)
+			cfg := FromEnv()
+			if cfg.PollAllowPrivate {
+				t.Fatalf("ANOTIFY_POLL_ALLOW_PRIVATE=%q 拼错却打开了逃生口", raw)
+			}
+			err := cfg.Validate()
+			if err == nil || !strings.Contains(err.Error(), raw) {
+				t.Fatalf("ANOTIFY_POLL_ALLOW_PRIVATE=%q 必须启动即拒且带原值，得到 %v", raw, err)
+			}
+		})
+	}
+}
+
 // pinValidateNeutralEnv 把 Validate 会看、但本条测试不关心的 env 钉成「未设置」。
 //
 // 为什么需要：FromEnv 会读一堆别的 env（预算 / 租约），外部环境里若有非法值，

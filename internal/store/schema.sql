@@ -995,7 +995,25 @@ CREATE TABLE IF NOT EXISTS task_log_tails (
 -- 人工介入。中枢要能在升级**之前**就说清楚这件事，所以把进程管理器作为 hello
 -- 事实落库（空串 = 老节点没报，不是 none）。
 ALTER TABLE nodes ADD COLUMN supervisor TEXT NOT NULL DEFAULT '';
+-- +migration 32 secret_allowed_hosts
+ALTER TABLE namespace_secrets ADD COLUMN allowed_hosts TEXT NOT NULL DEFAULT '[]';
 
--- +migration 32 user_bootstrap_only
+-- +migration 33 secret_audit_allowed_hosts
+CREATE TABLE namespace_secret_audit_v33 (
+    id           TEXT PRIMARY KEY,
+    namespace_id TEXT NOT NULL REFERENCES namespaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    action       TEXT NOT NULL CHECK (action IN ('created', 'rotated', 'allowed_hosts_changed', 'deleted')),
+    actor_id     TEXT NOT NULL DEFAULT '',
+    created_at   INTEGER NOT NULL
+);
+INSERT INTO namespace_secret_audit_v33 (id, namespace_id, name, action, actor_id, created_at)
+SELECT id, namespace_id, name, action, actor_id, created_at FROM namespace_secret_audit;
+DROP TABLE namespace_secret_audit;
+ALTER TABLE namespace_secret_audit_v33 RENAME TO namespace_secret_audit;
+CREATE INDEX idx_namespace_secret_audit_ns
+    ON namespace_secret_audit(namespace_id, name, created_at);
+
+-- +migration 34 user_bootstrap_only
 -- #890：零因子账户的首个凭据只能仅凭会话自举；不记住它，退出重登后「凭据早于会话」就过得了复核。
 ALTER TABLE users ADD COLUMN bootstrap_only INTEGER NOT NULL DEFAULT 0;

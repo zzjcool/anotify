@@ -42,16 +42,67 @@ func (d *DB) GetNamespaceSecret(ctx context.Context, namespaceID, name string) (
 }
 
 func getNamespaceSecretOn(ctx context.Context, ex queryExec, namespaceID, name string) (string, error) {
-	var value string
+	cred, err := getNamespaceCredentialOn(ctx, ex, namespaceID, name)
+	if err != nil {
+		return "", err
+	}
+	return cred.Value, nil
+}
+
+// NamespaceCredential 是运行期取用凭据的完整事实：值 + 允许发往的主机集合。
+type NamespaceCredential struct {
+	Name         string
+	Value        string
+	AllowedHosts []string
+}
+
+// GetNamespaceCredential 返回运行期取用凭据所需的全部事实（值与授权主机集合）。
+func (d *DB) GetNamespaceCredential(ctx context.Context, namespaceID, name string) (*NamespaceCredential, error) {
+	return getNamespaceCredentialOn(ctx, d, namespaceID, name)
+}
+
+func getNamespaceCredentialOn(ctx context.Context, ex queryExec, namespaceID, name string) (*NamespaceCredential, error) {
+	cred := &NamespaceCredential{Name: name}
+	var hosts string
 	err := ex.queryRowContext(ctx,
-		`SELECT value FROM namespace_secrets WHERE namespace_id = ? AND name = ?`, namespaceID, name).Scan(&value)
+		`SELECT value, allowed_hosts FROM namespace_secrets WHERE namespace_id = ? AND name = ?`,
+		namespaceID, name).Scan(&cred.Value, &hosts)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%w: %q", ErrNamespaceSecretNotFound, name)
+		return nil, fmt.Errorf("%w: %q", ErrNamespaceSecretNotFound, name)
 	}
 	if err != nil {
-		return "", fmt.Errorf("get namespace secret: %w", err)
+		return nil, fmt.Errorf("get namespace secret: %w", err)
 	}
-	return value, nil
+	cred.AllowedHosts = decodeSecretHosts(hosts)
+	return cred, nil
+}
+
+func decodeSecretHosts(raw string) []string {
+	var hosts []string
+	if err := json.Unmarshal([]byte(raw), &hosts); err != nil || hosts == nil {
+		return []string{}
+	}
+	return hosts
+}
+
+func putNamespaceSecretOn(ctx context.Context, ex queryExec, namespaceID, name, value string, allowedHosts []string) error {
+	raw, err := json.Marshal(allowedHosts)
+	if err != nil {
+		return fmt.Errorf("put namespace secret: encode allowed hosts: %w", err)
+	}
+	now := Now()
+	_, err = ex.execContext(ctx,
+		`INSERT INTO namespace_secrets (namespace_id, name, value, allowed_hosts, created_at, updated_at)
+		 VALUES (?,?,?,?,?,?)
+		 ON CONFLICT(namespace_id, name) DO UPDATE SET
+		     value = excluded.value,
+		     allowed_hosts = excluded.allowed_hosts,
+		     updated_at = excluded.updated_at`,
+		namespaceID, name, value, string(raw), now, now)
+	if err != nil {
+		return fmt.Errorf("put namespace secret: %w", err)
+	}
+	return nil
 }
 
 // pollSecretOf 必须在归一化之前取：NormalizeConfig 的输出不含 secret（它不属于落库的 config）。
@@ -68,8 +119,6 @@ func pollSecretOf(kind string, raw json.RawMessage) string {
 	return fields.Secret
 }
 
-// resolveSourceSecretOn 落本轮 secret 并保证 secretRef 可解析：没给值又查不到 → 400
-// （cause 带 config.secretRef，前端点得到那一行）。
 func resolveSourceSecretOn(ctx context.Context, ex queryExec, namespaceID, kind string, cfg json.RawMessage, secret string) error {
 	if kind != SourceKindPoll {
 		return nil
@@ -102,18 +151,32 @@ func resolveSourceSecretOn(ctx context.Context, ex queryExec, namespaceID, kind 
 }
 
 type NamespaceSecretFact struct {
-	NamespaceID string
-	Name        string
-	CreatedAt   int64
-	UpdatedAt   int64
-	UsedBy      []string
+	NamespaceID  string
+	Name         string
+	CreatedAt    int64
+	UpdatedAt    int64
+	UsedBy       []string
+	AllowedHosts []string
 }
 
 const (
-	NamespaceSecretCreated = "created"
-	NamespaceSecretRotated = "rotated"
-	NamespaceSecretDeleted = "deleted"
+	NamespaceSecretCreated             = "created"
+	NamespaceSecretRotated             = "rotated"
+	NamespaceSecretAllowedHostsChanged = "allowed_hosts_changed"
+	NamespaceSecretDeleted             = "deleted"
 )
+
+func sameSecretHosts(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
 
 type NamespaceSecretAuditEntry struct {
 	ID          string
@@ -143,7 +206,7 @@ func (d *DB) ListNamespaceSecrets(ctx context.Context, namespaceID string) ([]Na
 		return nil, err
 	}
 	rows, err := d.queryContext(ctx,
-		`SELECT name, created_at, updated_at FROM namespace_secrets WHERE namespace_id = ? ORDER BY name`,
+		`SELECT name, allowed_hosts, created_at, updated_at FROM namespace_secrets WHERE namespace_id = ? ORDER BY name`,
 		namespaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list namespace secrets: %w", err)
@@ -152,9 +215,11 @@ func (d *DB) ListNamespaceSecrets(ctx context.Context, namespaceID string) ([]Na
 	out := []NamespaceSecretFact{}
 	for rows.Next() {
 		f := NamespaceSecretFact{NamespaceID: namespaceID}
-		if err := rows.Scan(&f.Name, &f.CreatedAt, &f.UpdatedAt); err != nil {
+		var hosts string
+		if err := rows.Scan(&f.Name, &hosts, &f.CreatedAt, &f.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan namespace secret: %w", err)
 		}
+		f.AllowedHosts = decodeSecretHosts(hosts)
 		f.UsedBy = usedByOf(usage, f.Name)
 		out = append(out, f)
 	}
@@ -173,15 +238,17 @@ func getNamespaceSecretMetaOn(ctx context.Context, ex queryExec, namespaceID, na
 		return nil, ErrNamespaceRequired
 	}
 	f := &NamespaceSecretFact{NamespaceID: namespaceID, Name: name}
+	var hosts string
 	err := ex.queryRowContext(ctx,
-		`SELECT created_at, updated_at FROM namespace_secrets WHERE namespace_id = ? AND name = ?`,
-		namespaceID, name).Scan(&f.CreatedAt, &f.UpdatedAt)
+		`SELECT allowed_hosts, created_at, updated_at FROM namespace_secrets WHERE namespace_id = ? AND name = ?`,
+		namespaceID, name).Scan(&hosts, &f.CreatedAt, &f.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: %q", ErrNamespaceSecretNotFound, name)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get namespace secret meta: %w", err)
 	}
+	f.AllowedHosts = decodeSecretHosts(hosts)
 	usage, err := secretUsageOn(ctx, ex, namespaceID)
 	if err != nil {
 		return nil, err
@@ -224,7 +291,10 @@ func usedByOf(usage map[string][]string, name string) []string {
 	return []string{}
 }
 
-func (d *DB) PutNamespaceSecret(ctx context.Context, namespaceID, name, value, actorID string) (bool, error) {
+// PutNamespaceSecret 写凭据值，并在 allowedHosts 非 nil 时整体替换凭据的授权主机集合
+// （nil = 本次不声明，保留原集合；新建时为空 = fail closed）。allowedHosts 是判据，
+// 只有这个入口能声明（#620）：源里的 config.secretAllowedHosts 只能收窄。
+func (d *DB) PutNamespaceSecret(ctx context.Context, namespaceID, name, value string, allowedHosts []string, actorID string) (bool, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return false, ErrNamespaceRequired
 	}
@@ -234,6 +304,14 @@ func (d *DB) PutNamespaceSecret(ctx context.Context, namespaceID, name, value, a
 	if value == "" {
 		return false, fmt.Errorf("put namespace secret: value 不能为空")
 	}
+	var hosts []string
+	if allowedHosts != nil {
+		norm, err := sourcespec.NormalizeSecretHosts(allowedHosts)
+		if err != nil {
+			return false, fmt.Errorf("put namespace secret: allowedHosts: %w", err)
+		}
+		hosts = norm
+	}
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("put namespace secret: begin: %w", err)
@@ -241,22 +319,33 @@ func (d *DB) PutNamespaceSecret(ctx context.Context, namespaceID, name, value, a
 	defer func() { _ = tx.Rollback() }()
 	ex := txExec{tx: tx}
 
-	var probe int
+	var current string
 	err = ex.queryRowContext(ctx,
-		`SELECT 1 FROM namespace_secrets WHERE namespace_id = ? AND name = ?`, namespaceID, name).Scan(&probe)
+		`SELECT allowed_hosts FROM namespace_secrets WHERE namespace_id = ? AND name = ?`, namespaceID, name).Scan(&current)
 	created := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !created {
 		return false, fmt.Errorf("put namespace secret: probe: %w", err)
 	}
-	if err := upsertNamespaceSecretOn(ctx, ex, namespaceID, name, value); err != nil {
+	if hosts == nil {
+		if err := upsertNamespaceSecretOn(ctx, ex, namespaceID, name, value); err != nil {
+			return false, err
+		}
+	} else if err := putNamespaceSecretOn(ctx, ex, namespaceID, name, value, hosts); err != nil {
 		return false, err
 	}
-	action := NamespaceSecretRotated
 	if created {
-		action = NamespaceSecretCreated
-	}
-	if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, action, actorID); err != nil {
-		return false, err
+		if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretCreated, actorID); err != nil {
+			return false, err
+		}
+	} else {
+		if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretRotated, actorID); err != nil {
+			return false, err
+		}
+		if hosts != nil && !sameSecretHosts(decodeSecretHosts(current), hosts) {
+			if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretAllowedHostsChanged, actorID); err != nil {
+				return false, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("put namespace secret: commit: %w", err)
@@ -309,7 +398,7 @@ func (d *DB) DeleteNamespaceSecret(ctx context.Context, namespaceID, name, actor
 
 func appendNamespaceSecretAuditOn(ctx context.Context, ex queryExec, namespaceID, name, action, actorID string) error {
 	switch action {
-	case NamespaceSecretCreated, NamespaceSecretRotated, NamespaceSecretDeleted:
+	case NamespaceSecretCreated, NamespaceSecretRotated, NamespaceSecretAllowedHostsChanged, NamespaceSecretDeleted:
 	default:
 		return fmt.Errorf("namespace secret audit: action %q 不在闭集内", action)
 	}

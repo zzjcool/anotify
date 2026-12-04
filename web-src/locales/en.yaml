@@ -144,6 +144,7 @@ common:
         es: Mantener {lang}
   sidebar:
     deployment: Self-hosted · Main workspace
+    not_connected: Not connected
   footer:
     copyright: Anotify · MIT License · Self-hosted · Your data stays on your server
     login_copyright: © 2026 Anotify · MIT License · Passkey-only
@@ -2212,6 +2213,7 @@ trace:
   legend_ok: "Succeeded"
   legend_bad: "Failed"
   legend_pruned: "Not executed (configured but skipped this time)"
+  node_deleted: "{name} (deleted)"
   graph_legend: "Legend"
   attempt_n: "Attempt {n}"
   related_title: "Related traces"
@@ -2635,6 +2637,7 @@ uxaudit:
       ttl_unit: 'seconds · 0 = forever'
       ttl_hint: '{n} s ≈ {days} d'
       ttl_zero: '0 s = keep forever, never cleaned up'
+      ttl_bad_integer: 'Enter a whole number of seconds (0 or more)'
     node:
       unknown: '— (unknown)'
       hostname: 'Hostname'
@@ -2823,6 +2826,7 @@ source_detail:
   secret_history_close: 'Close'
   secret_action_created: 'Created'
   secret_action_rotated: 'Rotated'
+  secret_action_allowed_hosts_changed: 'Allowed hosts changed'
   secret_action_deleted: 'Deleted'
 namespaces:
   v4:

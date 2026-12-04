@@ -231,7 +231,7 @@ func TestRevokeAPIKeyForUser_Ownership(t *testing.T) {
 	}
 }
 
-// TestUser_BootstrapOnlyRoundTrip 锁死迁移 32 的列：写什么读什么，且默认是「没标记」（#890）。
+// TestUser_BootstrapOnlyRoundTrip 锁死迁移 34 的列：写什么读什么，且默认是「没标记」（#890）。
 func TestUser_BootstrapOnlyRoundTrip(t *testing.T) {
 	db := newTestDB(t)
 	u := &User{ID: NewUserID(), Username: "boot", DisplayName: "Boot", CreatedAt: Now()}
