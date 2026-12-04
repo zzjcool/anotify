@@ -19,7 +19,7 @@
 // 和「节点报了个空」分不开。
 //
 // 帧集合 = 配置 5 帧（config.md §4.2）+ 执行 10 帧（capability.md §8.5）+ 保留的
-// 运维 4 帧（upgrade / upgrade_ack / logs_request / logs_response）+ 人工部署 2 帧
+// 运维 5 帧（upgrade / upgrade_ack / upgrade_status / logs_request / logs_response）+ 人工部署 2 帧
 // （capability.deploy / capability.deployed，父 CONTRACT rev2 §7）+ emit 转发 2 帧
 // （task.emit 上行 / task.emit.ack 下行，父 E1 批准）。
 //

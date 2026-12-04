@@ -1632,6 +1632,7 @@ nodes:
       download_failed: 节点下载 agent 二进制失败
       not_supported: 这个平台不支持自替换（例如容器内只读文件系统）
       drain_unconfirmed: '节点排空未完成（还有进程组未确认退出），本次不替换二进制，节点已恢复接单'
+      restarting_stuck: '二进制已替换，但进程没有以新版本重启（需要人工重启节点）'
       node_offline: 节点离线，连不上它
       agent_binary_unavailable: 服务端没带 agent 二进制
   status:
@@ -1874,6 +1875,23 @@ nodes:
     upgrade_failed: "升级没有完成（{error}），节点会继续按当前版本工作。"
     upgrading: "升级中…"
     upgrade_timeout: "升级没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。"
+    upgrade_timeline: "升级进度"
+    upgrade_phase_downloaded: "已下载"
+    upgrade_phase_verified: "已校验"
+    upgrade_phase_drained: "已停止接单"
+    upgrade_phase_replaced: "已替换二进制"
+    upgrade_phase_restarting: "正在重启"
+    upgrade_phase_reconnected: "已用新版本重连"
+    upgrade_status_sent: "升级进行中"
+    upgrade_status_ok: "升级完成"
+    upgrade_status_failed: "升级失败"
+    upgrade_status_stuck: "需要人工重启"
+    upgrade_failed_reason: "停在「{phase}」：{reason}"
+    upgrade_failed_only_reason: "失败原因：{reason}"
+    upgrade_stuck_hint: "二进制已替换，但进程没有用新版本重启。请登录节点重启 anode（systemctl restart anode，或重新拉起进程）。"
+    upgrade_from_to: "{from} → {to}"
+    upgrade_supervisor_none: "无进程管理器"
+    upgrade_supervisor_none_hint: "此节点没有进程管理器（容器或裸进程）：升级依赖自重启，若失败需要人工重启。"
     failed_unknown: "请重试；一直失败就把详情发给管理员。"
     retry: "重试"
     rotate_failed: "轮换没有完成：{error}"

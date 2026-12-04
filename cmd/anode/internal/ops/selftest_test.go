@@ -40,19 +40,28 @@ func testSelfCheck(t *testing.T, binary string, valid bool) {
 	a, _, _, restarted := testAgent(t, target)
 	a.Upgrade.ServerURL = "ws" + strings.TrimPrefix(srv.URL, "http")
 	a.Upgrade.NodeToken = "node-token"
-	var ack *protocol.UpgradeAckFrame
-	a.HandleUpgrade(context.Background(), &protocol.UpgradeFrame{Type: protocol.FrameUpgrade, TargetVersion: "untrusted-requested-version", SHA256: hex.EncodeToString(sum[:])}, func(f any) error { ack = f.(*protocol.UpgradeAckFrame); return nil })
-	if ack == nil {
-		t.Fatal("missing ACK")
+	var statuses upgradeStatuses
+	a.HandleUpgrade(context.Background(), &protocol.UpgradeFrame{Type: protocol.FrameUpgrade, TargetVersion: "untrusted-requested-version", SHA256: hex.EncodeToString(sum[:])}, func(f any) error {
+		statuses = append(statuses, *f.(*protocol.UpgradeStatusFrame))
+		return nil
+	})
+	if len(statuses) == 0 {
+		t.Fatal("missing upgrade_status")
 	}
 	if valid {
-		if !ack.OK || ack.Version != "actual-v2" || !*restarted {
-			t.Fatalf("not actual executable version: %+v restarted=%v", ack, *restarted)
+		if got := statuses.phases(); len(got) == 0 || got[len(got)-1] != protocol.UpgradePhaseRestarting || !*restarted {
+			t.Fatalf("自检通过应走到 restarting: %v restarted=%v", got, *restarted)
+		}
+		if after, err := os.ReadFile(target); err != nil || string(after) != binary {
+			t.Fatalf("自检通过后目标应已是新二进制: %q err=%v", after, err)
 		}
 	} else {
 		got, err := os.ReadFile(target)
-		if err != nil || string(got) != "old" || ack.OK || *restarted {
-			t.Fatalf("invalid executable replaced target: %q, %v, %+v", got, err, ack)
+		if err != nil || string(got) != "old" || *restarted {
+			t.Fatalf("invalid executable replaced target: %q, %v restarted=%v", got, err, *restarted)
+		}
+		if last := statuses.last(); last == nil || last.Error == "" || last.Phase != protocol.UpgradePhaseVerified {
+			t.Fatalf("自检失败应停在 verified: %+v", statuses)
 		}
 	}
 }

@@ -4919,6 +4919,14 @@ components:
           type: array
           items: {type: string}
         agentVersion: {type: string}
+        supervisor:
+          type: string
+          enum: [systemd, none]
+          description: |
+            本机的进程管理器（#863；省略 = 节点没报，**不是** `none`）。`none` = 容器/裸进程：
+            升级只能靠 re-exec 自重启，失败后需要人工重启（控制台在升级按钮旁提示）。
+        upgrade:
+          $ref: '#/components/schemas/NodeUpgradeStatus'
         instances:
           type: array
           items: {$ref: '#/components/schemas/NodeInstanceRef'}
@@ -4933,6 +4941,64 @@ components:
           additionalProperties:
             type: object
             additionalProperties: true
+    NodeUpgradeStatus:
+      type: object
+      description: |
+        最近一次升级尝试的阶段事实（#863）。只在有过尝试时出现（从未尝试 = 省略，不是一个
+        空对象）：给空对象会让「没升过」与「升级信息丢了」长得一样。
+
+        `status` 说「这次成不成功」，`phase`/`phases` 说「走到哪一步」——失败时停在失败的
+        那一步，控制台不需要 ssh 上机翻日志。
+      required: [status, phases]
+      properties:
+        status:
+          type: string
+          enum: [sent, ok, failed, stuck]
+          description: |
+            `sent` = 已下发、在飞；`ok` = 节点已换版本重连（hello 自报版本与下发时不同，或等于
+            `toVersion`；下发时记录的版本本来就等于 `toVersion` 时两条都失效——同版本重装与
+            `dev` / `*-dirty` 构建——这时要求时间线已到 `replaced` 且 hello 来自**新会话**（同一连接的
+            rehello 由还在跑旧代码的进程发出）；`stuck` 之后迟到的 hello 也能翻成 `ok`）
+            ——**只有 hello 能写 `ok`**；
+            `failed` = 失败（版本列保持旧值）；`stuck` = 二进制已替换（时间线已到 `replaced`），
+            但节点没有在宽限期内产生新会话 hello（同版本目标也判得出来：版本列相同不再当作
+            「已经换过」的证据），通常**需要人工重启**。
+
+            旧节点（v3 面）的 `upgrade_ack ok=true` 发生在重启**之前**，证明不了进程换过：它只把
+            `replaced` 记进时间线，`status` 保持 `sent`，同样等 hello 确认或宽限期判 `stuck`。
+        phase:
+          type: string
+          enum: [downloaded, verified, drained, replaced, restarting, reconnected]
+          description: 最后完成（失败时 = 停在）的阶段
+        phases:
+          type: array
+          description: 阶段时间线（按发生顺序，同一阶段只记一次）
+          items:
+            $ref: '#/components/schemas/NodeUpgradePhase'
+        fromVersion: {type: string, description: "这次升级前的版本（空 = 未知）"}
+        toVersion: {type: string, description: "这次尝试的目标版本"}
+        error:
+          type: string
+          description: |
+            失败短码（封闭集合）：`need_root` / `bad_sha` / `download_failed` / `not_supported` /
+            `drain_unconfirmed` / `restarting_stuck`（后者由中枢派生：没等到换版本重连）。
+        message:
+          type: string
+          description: |
+            节点侧的自由文本细节（例如 drain 超时的那一句），**不是**本地化文案：控制台应优先按
+            `error` 短码本地化，只在没有码时兜底显示它（原文另存 `data-message`）。`restarting_stuck`
+            由中枢派生，不带 message。
+        startedAt: {type: string, format: date-time, description: "这次尝试下发的时刻"}
+        updatedAt: {type: string, format: date-time, description: "最后一条状态事实的时刻"}
+    NodeUpgradePhase:
+      type: object
+      description: 升级时间线上的一项（#863）
+      required: [phase, at]
+      properties:
+        phase:
+          type: string
+          enum: [downloaded, verified, drained, replaced, restarting, reconnected]
+        at: {type: string, format: date-time}
     NodeReadContext:
       type: object
       required: [namespace]

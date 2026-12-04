@@ -1631,6 +1631,7 @@ nodes:
       download_failed: The node could not download the agent binary
       not_supported: This platform does not support replacing itself (e.g. a read-only filesystem inside a container)
       drain_unconfirmed: 'The node could not finish draining (process groups not yet reaped); the binary was not replaced and the node resumed work'
+      restarting_stuck: The binary was replaced, but the process did not restart on the new version (restart the node manually)
       node_offline: 'The node is offline — cannot reach it'
       agent_binary_unavailable: The hub does not ship an agent binary
   status:
@@ -1873,6 +1874,23 @@ nodes:
     upgrade_failed: "The upgrade did not complete; the node still runs the old version ({error})."
     upgrading: "Upgrading…"
     upgrade_timeout: "The upgrade did not finish within 2 minutes: the node may still be downloading, or it failed. You can retry."
+    upgrade_timeline: "Upgrade progress"
+    upgrade_phase_downloaded: "Downloaded"
+    upgrade_phase_verified: "Verified"
+    upgrade_phase_drained: "Stopped taking tasks"
+    upgrade_phase_replaced: "Binary replaced"
+    upgrade_phase_restarting: "Restarting"
+    upgrade_phase_reconnected: "Reconnected on the new version"
+    upgrade_status_sent: "Upgrade in progress"
+    upgrade_status_ok: "Upgrade complete"
+    upgrade_status_failed: "Upgrade failed"
+    upgrade_status_stuck: "Needs a manual restart"
+    upgrade_failed_reason: "Stopped at {phase}: {reason}"
+    upgrade_failed_only_reason: "Reason: {reason}"
+    upgrade_stuck_hint: "The binary was replaced but the process did not restart on the new version. Restart anode on the node (systemctl restart anode, or start the process again)."
+    upgrade_from_to: "{from} → {to}"
+    upgrade_supervisor_none: "No process supervisor"
+    upgrade_supervisor_none_hint: "This node has no process supervisor (container or bare process): the upgrade relies on self-restart, and a failure needs a manual restart."
     failed_unknown: "Try again; if it keeps failing, send the details to your administrator."
     retry: "Retry"
     rotate_failed: "Rotation did not complete: {error}"

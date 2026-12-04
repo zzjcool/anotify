@@ -18,6 +18,7 @@ import (
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/app"
 	"github.com/zzjcool/anotify/cmd/anode/internal/config"
+	"github.com/zzjcool/anotify/cmd/anode/internal/hostenv"
 	"github.com/zzjcool/anotify/cmd/anode/internal/hub"
 	"github.com/zzjcool/anotify/cmd/anode/internal/install"
 	"github.com/zzjcool/anotify/cmd/anode/internal/node"
@@ -141,6 +142,8 @@ func serve(args []string, out, errOut io.Writer) error {
 			return fmt.Errorf("restart executable: %w", err)
 		}
 		if err := syscall.Exec(exe, argv, env); err != nil {
+			// 没有 supervisor 时这就是终点：中枢靠宽限期标成 restarting_stuck（#863）。
+			logger.Printf("anode: restart failed after upgrade (binary replaced, process exiting; a supervisor may restart it): %v", err)
 			return fmt.Errorf("restart (supervisor may retry): %w", err)
 		}
 	default:
@@ -173,8 +176,7 @@ func checkIdentity(cfgPath, dataDir string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
-	// hello 自己构造：事实与 app.Assemble 同源（workRoot = dataDir/work），但**不**读
-	// 磁盘上的 applied/能力缓存（AppliedRevision/AppliedHash 留空 = 本机无 applied，中枢回全量 welcome）。
+	// hello 自己构造（事实与 app.Assemble 同源），但不读磁盘上的 applied/能力缓存。
 	hello := protocol.HelloFrame{
 		Type:         protocol.FrameHello,
 		Name:         cfg.Name,
@@ -185,6 +187,7 @@ func checkIdentity(cfgPath, dataDir string, out io.Writer) error {
 		AgentVersion: version,
 		AgentCommit:  commit,
 		Facts:        node.RuntimeFacts(filepath.Join(dataDir, "work"), ""),
+		Supervisor:   hostenv.Supervisor(nil),
 		// 预检不探测能力/不申报槽位（那需要读本地缓存/账本）；空列表不是 null。
 		Capabilities:     []protocol.HelloCapability{},
 		Instances:        []protocol.HelloInstance{},

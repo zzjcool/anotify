@@ -747,7 +747,6 @@ func TestLogsWaiterBoundedCorrelationAndWake(t *testing.T) {
 		t.Fatalf("no_local_archive 必须原样转发: %v/%+v", got.err, got.result)
 	}
 
-	// ⑥ 超时唤醒。
 	ch = startLogsRequest(e, task.ID, 1, 0, 0, 150*time.Millisecond)
 	if _, ok := e.read(t, conn).(*protocol.LogsRequestFrame); !ok {
 		t.Fatal("应收到第五次 logs_request")
