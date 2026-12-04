@@ -144,6 +144,7 @@ common:
         es: Mantener {lang}
   sidebar:
     deployment: Self-hosted · Main workspace
+    not_connected: Not connected
   footer:
     copyright: Anotify · MIT License · Self-hosted · Your data stays on your server
     login_copyright: © 2026 Anotify · MIT License · Passkey-only
@@ -2668,6 +2669,7 @@ uxaudit:
       ttl_unit: 'seconds · 0 = forever'
       ttl_hint: '{n} s ≈ {days} d'
       ttl_zero: '0 s = keep forever, never cleaned up'
+      ttl_bad_integer: 'Enter a whole number of seconds (0 or more)'
     node:
       unknown: '— (unknown)'
       hostname: 'Hostname'
@@ -2859,6 +2861,7 @@ source_detail:
   secret_history_close: 'Close'
   secret_action_created: 'Created'
   secret_action_rotated: 'Rotated'
+  secret_action_allowed_hosts_changed: 'Allowed hosts changed'
   secret_action_deleted: 'Deleted'
 namespaces:
   v4:

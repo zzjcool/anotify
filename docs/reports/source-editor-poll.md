@@ -45,8 +45,8 @@ url」→ 400；或者把 kind 一起改了 → 400 `source_kind_immutable`。�
   own 的键：`url` / `headers` / `secretRef` / `secret`(只写) / `schedule{expr,tz}` / `timeoutMs` /
   `maxItems` / `envelope`。`allowInsecure` / `sample` / `payloadSchema` 以及**将来新增的键**都不在表单里，
   因此原样留着 —— 这正是「编辑一次不许丢配置」的落点，也是变异 ② 的判别点。
-- **D2 `allowInsecure` 不做 UI 开关**。issue 的字段表里没有它，而它不是一个普通字段：`true` 会**跳过
-  全部私网判据**（https 指向 `10.0.0.5` 也能存）。它该由 YAML 那条面显式改；编辑器只负责**别弄丢**。
+- **D2 `allowInsecure` 不做 UI 开关**。issue 的字段表里没有它，而它不是一个普通字段：`true` 会放开
+  `scheme=http` 的测试目标（#620 起不再跳过私网判据）。它该由 YAML 那条面显式改；编辑器只负责**别弄丢**。
 - **D3 读面不扩投影**。`config.headers` 不塞进 `Anotify.model.source`：读面是给人看的，写面才是编辑面；
   同一份事实两个投影各自演化正是 #537 刻意避开的东西。代价是打开 poll 编辑时多一次
   `GET …/sources/{name}`（只对 poll、只在编辑态）。

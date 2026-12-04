@@ -20,6 +20,10 @@ const (
 	pollSecretNameMax    = 64
 )
 
+// SecretValueMaxBytes 是 write-only 凭据值的上限：PUT …/secrets 与 config.secret 两条写入口共用，
+// 否则同一条凭据会因写入口不同而能存下不同长度的值（#620）。
+const SecretValueMaxBytes = 8 << 10
+
 // SecretRef 指向命名空间凭据：值不进 config，运行期按 (namespace, name) 取。
 type SecretRef struct {
 	Name   string `json:"name"`
@@ -34,17 +38,18 @@ type PollSchedule struct {
 
 // pollConfig 的 `secret` 故意不在输出里：它是 write-only 指令，落库目标是 namespace_secrets。
 type pollConfig struct {
-	URL           string            `json:"url"`
-	Headers       map[string]string `json:"headers,omitempty"`
-	SecretRef     *SecretRef        `json:"secretRef,omitempty"`
-	Schedule      PollSchedule      `json:"schedule"`
-	TimeoutMs     int               `json:"timeoutMs"`
-	MaxItems      int               `json:"maxItems"`
-	AllowInsecure bool              `json:"allowInsecure,omitempty"`
-	Envelope      *Envelope         `json:"envelope,omitempty"`
-	Payload       map[string]any    `json:"payload,omitempty"`
-	PayloadSchema json.RawMessage   `json:"payloadSchema,omitempty"`
-	Sample        map[string]any    `json:"sample,omitempty"`
+	URL                string            `json:"url"`
+	Headers            map[string]string `json:"headers,omitempty"`
+	SecretRef          *SecretRef        `json:"secretRef,omitempty"`
+	SecretAllowedHosts []string          `json:"secretAllowedHosts,omitempty"`
+	Schedule           PollSchedule      `json:"schedule"`
+	TimeoutMs          int               `json:"timeoutMs"`
+	MaxItems           int               `json:"maxItems"`
+	AllowInsecure      bool              `json:"allowInsecure,omitempty"`
+	Envelope           *Envelope         `json:"envelope,omitempty"`
+	Payload            map[string]any    `json:"payload,omitempty"`
+	PayloadSchema      json.RawMessage   `json:"payloadSchema,omitempty"`
+	Sample             map[string]any    `json:"sample,omitempty"`
 }
 
 func normalizePollConfig(fields map[string]json.RawMessage) (json.RawMessage, error) {
@@ -99,10 +104,21 @@ func normalizePollConfig(fields map[string]json.RawMessage) (json.RawMessage, er
 			out.SecretRef = ref
 		}
 	}
+	if raw, ok := fields["secretAllowedHosts"]; ok && !isNull(raw) {
+		if hosts, err := normalizeSecretHosts(raw); err != nil {
+			add("secretAllowedHosts", err.Error())
+		} else {
+			out.SecretAllowedHosts = hosts
+		}
+	}
 	if raw, ok := fields["secret"]; ok && !isNull(raw) {
 		var text string
 		if err := json.Unmarshal(raw, &text); err != nil {
 			add("secret", "必须是字符串")
+		} else if strings.ContainsAny(text, "\r\n") {
+			add("secret", "不能含 CR/LF")
+		} else if len(text) > SecretValueMaxBytes {
+			add("secret", fmt.Sprintf("最长 %d 字节", SecretValueMaxBytes))
 		}
 	}
 	if raw, ok := fields["schedule"]; ok && !isNull(raw) {
@@ -361,8 +377,13 @@ func LookupItems(doc any, path string) ([]any, bool) {
 	return items, ok
 }
 
-// CheckPollURL 是写入期 SSRF 判据：只允许 https（http 要 allowInsecure + 测试 host），
-// 拒 userinfo、非公网 IP 字面量、localhost、.internal/.local。allowInsecure 跳过私网判据。
+// CheckPollURL 是写入期 SSRF 判据：只允许 https（http 是测试形态，要 allowInsecure + 测试 host），
+// 拒 userinfo、非公网 IP 字面量、localhost、.internal/.local。
+//
+// allowInsecure 只放宽 **scheme=http 的目标**（且仍限测试 host），**不再**放宽私网判据（#620）：
+// 它是任何登录用户都能写的普通配置字段，一开放行就等于把「目标必须是公网」整体关掉，
+// 连 https://169.254.169.254 都能建成功。回环目标的生产外放开在部署开关
+// ANOTIFY_POLL_ALLOW_PRIVATE 上（见 SetPollAllowPrivateTargets）。
 func CheckPollURL(raw string, allowInsecure bool) (string, error) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
@@ -373,6 +394,7 @@ func CheckPollURL(raw string, allowInsecure bool) (string, error) {
 		return "", fmt.Errorf("无法解析：%v", err)
 	}
 	host := strings.ToLower(u.Hostname())
+	loopbackOK := false
 	switch strings.ToLower(u.Scheme) {
 	case "https":
 	case "http":
@@ -382,6 +404,7 @@ func CheckPollURL(raw string, allowInsecure bool) (string, error) {
 		if !isTestHost(host) {
 			return "", fmt.Errorf("http 只允许测试 host（localhost / *.test / 环回字面量），得到 %q", host)
 		}
+		loopbackOK = true
 	default:
 		return "", fmt.Errorf("只允许 https，得到 scheme %q", u.Scheme)
 	}
@@ -391,11 +414,8 @@ func CheckPollURL(raw string, allowInsecure bool) (string, error) {
 	if u.User != nil {
 		return "", errors.New("不能带 userinfo —— 凭据只走 config.secretRef")
 	}
-	if allowInsecure {
-		return text, nil
-	}
-	if reason := blockedHostReason(host); reason != "" {
-		return "", fmt.Errorf("%s %q 不是公网地址（SSRF 默认拒；测试请显式 allowInsecure: true）", reason, host)
+	if reason := blockedHostReason(host, loopbackOK); reason != "" {
+		return "", fmt.Errorf("%s %q 不是公网地址（SSRF 默认拒）", reason, host)
 	}
 	return text, nil
 }
@@ -407,46 +427,23 @@ func isTestHost(host string) bool {
 	return host == "localhost" || strings.HasSuffix(host, ".test")
 }
 
-func blockedHostReason(host string) string {
+func blockedHostReason(host string, loopbackOK bool) string {
 	h := strings.TrimSuffix(strings.ToLower(host), ".")
 	switch {
 	case h == "":
 		return "空 host"
 	case h == "localhost":
+		if loopbackOK && PollPrivateTargetsAllowed() {
+			return ""
+		}
 		return "环回地址"
 	case strings.HasSuffix(h, ".internal"), strings.HasSuffix(h, ".local"):
 		return "内部域名"
 	}
 	if ip := net.ParseIP(h); ip != nil {
-		if kind := BlockedIPKind(ip); kind != "" {
+		if kind := TargetBlockReason(ip, loopbackOK); kind != "" {
 			return kind + "地址"
 		}
-	}
-	return ""
-}
-
-// BlockedIPKind 是非公网 IP 的唯一分类器：写入期与运行期（解析后 / dial 时）共用同一份判断。
-func BlockedIPKind(ip net.IP) string {
-	if ip == nil {
-		return ""
-	}
-	if v4 := ip.To4(); v4 != nil {
-		ip = v4
-	}
-	switch {
-	case ip.IsUnspecified():
-		return "未指定"
-	case ip.IsLoopback():
-		return "环回"
-	case ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast():
-		return "链路本地"
-	case ip.IsMulticast():
-		return "多播"
-	case ip.IsPrivate():
-		return "私网"
-	}
-	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
-		return "运营商级 NAT"
 	}
 	return ""
 }

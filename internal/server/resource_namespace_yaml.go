@@ -334,6 +334,11 @@ func (a *namespaceAPI) getSystemYAML(w http.ResponseWriter, r *http.Request) {
 // 「网络坏了」区分开（AdminMiddleware 回的是明文 `{"error":…}`）。判据与中间件逐条一致：
 // 未登录/用户不存在/已禁用都是 401（视同未认证），只有角色不足是 403。
 func requireAdminUser(ctx context.Context, db *store.DB) error {
+	return requireAdminRole(ctx, db, reasonForbidden, "administrator required")
+}
+
+// requireAdminRole 与 requireAdminUser 同一套判据，reason/文案由调用方给（凭据面有具名 reason）。
+func requireAdminRole(ctx context.Context, db *store.DB, reason, message string) error {
 	uid, err := requireUser(ctx)
 	if err != nil {
 		return err
@@ -346,7 +351,7 @@ func requireAdminUser(ctx context.Context, db *store.DB) error {
 		return store.ErrAuthRequired
 	}
 	if u.Role != store.RoleAdmin {
-		return errStatus(http.StatusForbidden, reasonForbidden, "administrator required")
+		return errStatus(http.StatusForbidden, reason, message)
 	}
 	return nil
 }

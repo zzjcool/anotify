@@ -32,6 +32,7 @@ import (
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/source"
+	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 	"gopkg.in/yaml.v3"
 )
@@ -52,6 +53,9 @@ type sourceResEnv struct {
 // Source 路由表（newSourceAPI(...).register —— 测的是真实注册结果，不是手抄的 pattern）。
 func newSourceResEnv(t *testing.T) *sourceResEnv {
 	t.Helper()
+	// poll 夹具指向 httptest 的 127.0.0.1：回环目标要部署级逃生口（#620）。
+	sourcespec.SetPollAllowPrivateTargets(true)
+	t.Cleanup(func() { sourcespec.SetPollAllowPrivateTargets(false) })
 	ctx := context.Background()
 
 	dir := t.TempDir()

@@ -37,6 +37,7 @@ import * as V from "../lib/v4.mjs";
 import * as N from "../lib/nodes.mjs";
 
 let server, session, sendKey, nsId, NS;
+let adminSession;
 const nodes = []; // 本套件起的 mock 节点（退出前统一关连接）
 
 // ---------- 节点：共享 MockNode（两段式握手 + 部署回执）----------
@@ -161,6 +162,7 @@ async function main() {
 	const s = H.seed(server.dbPath, "routing");
 	session = s.session;
 	sendKey = s.sendKey;
+	adminSession = H.seed(server.dbPath, "routing-admin", { admin: true }).session;
 
 	const ns = await H.defaultNamespace(server.base, session);
 	H.check("拿到默认命名空间（slug + id）", !!(ns && ns.slug && ns.id), JSON.stringify(ns));
@@ -1596,20 +1598,32 @@ async function main() {
 
 	const pollRef = { name: "e2e-poll-cred", header: "Authorization", prefix: "Bearer " };
 	const pollConfig = { url: "https://example.com/feed", schedule: POLL_QUIET_SCHEDULE, secretRef: pollRef };
-	const refOnly = await V.createSource(server.base, session, NS, pollBody("poll.ref-only", pollConfig));
-	V.expectReason("14.3 只给 secretRef 而命名空间里还没有这条凭据", refOnly, 400, "invalid_source_config");
+	const refOnly = await V.createSource(server.base, adminSession, NS, pollBody("poll.ref-only", pollConfig));
+	V.expectReason("14.3 admin 只给 secretRef 而命名空间里还没有这条凭据", refOnly, 400, "invalid_source_config");
 	H.eq(
 		"14.3 只给引用：causes[0].field 精确到 spec.config.secretRef",
 		refOnly.json?.details?.causes?.[0]?.field,
 		"spec.config.secretRef",
 	);
-	const withSecret = await V.createSource(
+	const memberSecret = await V.createSource(
 		server.base,
 		session,
 		NS,
+		pollBody("poll.member-secret", { ...pollConfig, secret: POLL_SECRET }),
+	);
+	V.expectReason(
+		"14.3 非 admin 写 config.secret → 403 credential_reference_requires_admin（#620）",
+		memberSecret,
+		403,
+		"credential_reference_requires_admin",
+	);
+	const withSecret = await V.createSource(
+		server.base,
+		adminSession,
+		NS,
 		pollBody("poll.with-secret", { ...pollConfig, secret: POLL_SECRET }),
 	);
-	V.expectStatus("14.3 同一份配置补上 write-only secret → 201", withSecret, 201);
+	V.expectStatus("14.3 admin 写 write-only secret → 201", withSecret, 201);
 	H.check(
 		"14.3 创建响应里没有 config.secret 键（凭据只写不读）",
 		!(withSecret.json?.spec?.config && "secret" in withSecret.json.spec.config),
@@ -1620,7 +1634,14 @@ async function main() {
 		!String(withSecret.text).includes(POLL_SECRET),
 		String(withSecret.text).slice(0, 200),
 	);
-	const reused = await V.createSource(server.base, session, NS, pollBody("poll.reuse", pollConfig));
+	const memberRef = await V.createSource(server.base, session, NS, pollBody("poll.member-ref", pollConfig));
+	V.expectReason(
+		"14.3 非 admin 建只引用凭据的源 → 403 credential_reference_requires_admin（#620 裁决第三条）",
+		memberRef,
+		403,
+		"credential_reference_requires_admin",
+	);
+	const reused = await V.createSource(server.base, adminSession, NS, pollBody("poll.reuse", pollConfig));
 	V.expectStatus("14.3 第二个源只给同名 secretRef、不带 secret → 201（复用命名空间凭据）", reused, 201);
 
 	const pollProj = await H.req(server.base, V.P.source(NS, "poll.with-secret"), { session });
@@ -1759,10 +1780,13 @@ async function main() {
 	failFeed.state.etag = '"e2"';
 	failFeed.state.body = { feed: { items: [] } };
 	const failed = await pollNow("poll.now-fail");
-	V.expectReason("15.3 envelope.items 取不到顶层 items 数组", failed, 502, "poll_failed");
+	V.expectReason("15.3 envelope.items 取不到顶层 items 数组", failed, 502, "poll_bad_response");
 	H.check(
-		"15.3 502 回的是错误原文（message 非空）",
-		typeof failed.json?.message === "string" && failed.json.message.length > 0,
+		"15.3 502 只给分类码（#620）：message 非空且不带原文",
+		typeof failed.json?.message === "string" &&
+			failed.json.message.length > 0 &&
+			!String(failed.json.message).includes("不是数组") &&
+			!String(failed.json.message).includes("127.0.0.1"),
 		JSON.stringify(failed.json),
 	);
 	const cursorAfter = await pollStatus("poll.now-fail");

@@ -713,13 +713,8 @@ export function findFreePort(base) {
 	});
 }
 
-// LIVE_SERVERS 记录本进程启动过的 server 子进程。
-//
-// 为什么需要：套件正常结束时自己会调 stop()，但**并行运行器超时用的是
-// SIGKILL**——那时 stop() 永远执行不到，server 进程会一直活着占着端口和
-// 内存。曾经因此累积了 138 个孤儿进程、1.9GB 常驻内存，把后续
-// `make e2e` 逼到随机失败（表现是多个套件"0通过/0失败"，看起来像
-// 代码问题，其实是资源被自己人吃光了）。
+// LIVE_SERVERS 记录本进程启动过的 server 子进程：并行运行器超时用 SIGKILL，stop() 执行不到，
+// 不兜底就留下孤儿进程占满端口与内存（曾经累积 138 个 / 1.9GB，把 make e2e 逼成随机失败）。
 const LIVE_SERVERS = new Set();
 let exitHookInstalled = false;
 function installExitHook() {
@@ -801,6 +796,10 @@ export async function startServer({
 				ANOTIFY_STATIC: "",
 				ANOTIFY_RP_ID: rpId || "localhost",
 				ANOTIFY_RP_ORIGIN: origin,
+				// poll 源的回环逃生口（#620）：套件里有多个 httptest/本机 feed（routing 15.x、f3 轮询夹具），
+				// 而 spec 的 allowInsecure 现在只放宽 scheme=http。它只放开回环，https 与其它私网段仍然拒
+				// （routing 14.1 的 169.254.169.254 / 10.x / localhost 用例照旧 400）。
+				ANOTIFY_POLL_ALLOW_PRIVATE: "1",
 				// 服务端会在 /health 里回显它（见 Config.BootID / issue #215）
 				ANOTIFY_BOOT_ID: expectBoot,
 			},

@@ -17,13 +17,17 @@ import (
 const (
 	reasonSecretInUse   = "secret_in_use"
 	reasonSecretAbsent  = "secret_not_found"
-	secretValueMaxBytes = 8 << 10
+	secretValueMaxBytes = sourcespec.SecretValueMaxBytes
+	// 凭据的授权集合是出网判据（#620）：写凭据 = 声明「这把值能发到哪」，只给 admin。
+	reasonCredentialWriteRequiresAdmin  = "credential_write_requires_admin"
+	reasonCredentialDeleteRequiresAdmin = "credential_delete_requires_admin"
 )
 
 type namespaceSecretDoc struct {
-	Name      string   `json:"name"`
-	UpdatedAt string   `json:"updatedAt"`
-	UsedBy    []string `json:"usedBy"`
+	Name         string   `json:"name"`
+	UpdatedAt    string   `json:"updatedAt"`
+	UsedBy       []string `json:"usedBy"`
+	AllowedHosts []string `json:"allowedHosts"`
 }
 
 type namespaceSecretListDoc struct {
@@ -42,7 +46,8 @@ type secretAuditListDoc struct {
 }
 
 type namespaceSecretWrite struct {
-	Value *string `json:"value"`
+	Value        *string  `json:"value"`
+	AllowedHosts []string `json:"allowedHosts"`
 }
 
 type secretAPI struct{ d *serverDeps }
@@ -63,7 +68,11 @@ func secretDocOf(f *store.NamespaceSecretFact) namespaceSecretDoc {
 	if usedBy == nil {
 		usedBy = []string{}
 	}
-	return namespaceSecretDoc{Name: f.Name, UpdatedAt: rfc3339(f.UpdatedAt), UsedBy: usedBy}
+	hosts := f.AllowedHosts
+	if hosts == nil {
+		hosts = []string{}
+	}
+	return namespaceSecretDoc{Name: f.Name, UpdatedAt: rfc3339(f.UpdatedAt), UsedBy: usedBy, AllowedHosts: hosts}
 }
 
 func secretNameFromPath(r *http.Request) (string, error) {
@@ -86,40 +95,47 @@ func secretNameFromPath(r *http.Request) (string, error) {
 	return name, nil
 }
 
-func decodeSecretWrite(r *http.Request) (string, error) {
+func decodeSecretWrite(r *http.Request) (string, []string, error) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
-		return "", errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return "", nil, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
 	}
 	_ = r.Body.Close()
 	dec := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(raw)))
 	dec.DisallowUnknownFields()
 	var body namespaceSecretWrite
 	if err := dec.Decode(&body); err != nil {
-		return "", strictJSONError(err, bytes.TrimSpace(raw), &body, "")
+		return "", nil, strictJSONError(err, bytes.TrimSpace(raw), &body, "")
 	}
-	invalid := func(msg string) error {
+	invalid := func(field, msg string) error {
 		return &apiError{
 			Code:    http.StatusBadRequest,
 			Reason:  reasonValueInvalid,
 			Message: msg,
-			Details: &statusDetails{Causes: []statusCause{{Reason: reasonValueInvalid, Message: msg, Field: "value"}}},
+			Details: &statusDetails{Causes: []statusCause{{Reason: reasonValueInvalid, Message: msg, Field: field}}},
 		}
 	}
 	if body.Value == nil {
-		return "", invalid("value 必填（轮换就写新值；删凭据用 DELETE）")
+		return "", nil, invalid("value", "value 必填（轮换就写新值；删凭据用 DELETE）")
 	}
 	value := *body.Value
 	if value == "" {
-		return "", invalid("value 不能为空")
+		return "", nil, invalid("value", "value 不能为空")
 	}
 	if strings.ContainsAny(value, "\r\n") {
-		return "", invalid("value 不能含 CR/LF")
+		return "", nil, invalid("value", "value 不能含 CR/LF")
 	}
 	if len(value) > secretValueMaxBytes {
-		return "", invalid(fmt.Sprintf("value 最长 %d 字节", secretValueMaxBytes))
+		return "", nil, invalid("value", fmt.Sprintf("value 最长 %d 字节", secretValueMaxBytes))
 	}
-	return value, nil
+	if body.AllowedHosts == nil {
+		return value, nil, nil
+	}
+	hosts, err := sourcespec.NormalizeSecretHosts(body.AllowedHosts)
+	if err != nil {
+		return "", nil, invalid("allowedHosts", "allowedHosts 非法："+err.Error())
+	}
+	return value, hosts, nil
 }
 
 func (a *secretAPI) list(w http.ResponseWriter, r *http.Request) {
@@ -174,12 +190,17 @@ func (a *secretAPI) put(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	value, err := decodeSecretWrite(r)
+	if err := requireAdminRole(r.Context(), a.d.DB, reasonCredentialWriteRequiresAdmin,
+		"storing namespace credentials (and their allowedHosts) requires administrator"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	value, hosts, err := decodeSecretWrite(r)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
-	if _, err := a.d.DB.PutNamespaceSecret(r.Context(), nsID, name, value, auth.UserIDFromContext(r.Context())); err != nil {
+	if _, err := a.d.DB.PutNamespaceSecret(r.Context(), nsID, name, value, hosts, auth.UserIDFromContext(r.Context())); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -199,6 +220,11 @@ func (a *secretAPI) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	name, err := secretNameFromPath(r)
 	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := requireAdminRole(r.Context(), a.d.DB, reasonCredentialDeleteRequiresAdmin,
+		"deleting namespace credentials requires administrator"); err != nil {
 		writeAPIError(w, err)
 		return
 	}

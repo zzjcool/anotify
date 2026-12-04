@@ -364,6 +364,7 @@ async function nsAudit(plural, name, limit) {
 function secretActionLabel(action) {
   if (action === "created") return t("source_detail.secret_action_created", "创建");
   if (action === "rotated") return t("source_detail.secret_action_rotated", "轮换");
+  if (action === "allowed_hosts_changed") return t("source_detail.secret_action_allowed_hosts_changed", "授权主机变更");
   if (action === "deleted") return t("source_detail.secret_action_deleted", "删除");
   return action == null ? "—" : String(action);
 }
