@@ -84,10 +84,18 @@ spec:
         if [ -n "$area" ] && [ -z "$area_agents" ]; then echo "modules.json 里没有 area=$area" >&2; exit 1; fi
 
         notes_file="$art_dir/issue-comments.json"
-        if ! gh issue view "$issue" --repo "$repo" --json comments > "$notes_file"; then
-          echo "读 issue #$issue 的评论失败（gh issue view 非零退出）—— 不拿空意见盲修" >&2
-          exit 1
-        fi
+        gh_issue_comments() {
+          local i=0
+          until gh issue view "$issue" --repo "$repo" --json comments > "$notes_file" 2>/dev/null; do
+            i=$((i + 1))
+            if [ "$i" -ge 4 ]; then
+              echo "读 issue #$issue 的评论失败（gh issue view 连续 4 次非零退出）—— 不拿空意见盲修" >&2
+              exit 1
+            fi
+            sleep $((i * 5))
+          done
+        }
+        gh_issue_comments
         review_notes=$(jq -r '[.comments | reverse | .[].body] | join("\n---\n") | .[0:4000]' "$notes_file")
 
         prompt="review 在仓库 $repo 的 issue #$issue 修复 PR${pr:+（$pr）}上提了问题，你要逐条修掉。

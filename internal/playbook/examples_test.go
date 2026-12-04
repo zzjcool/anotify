@@ -749,3 +749,21 @@ func TestIssueFixPromptsMergeMainAndForbidExplanatoryComments(t *testing.T) {
 		t.Fatalf("只检查了 %d 个能力，守卫会空转", checked)
 	}
 }
+
+// TestIssueFixReadsIssueCommentsWithRetry：gh 的 TLS 抖动会让 `gh issue view` 非零退出，
+// 2026-12-04 两次 fix 因此在 10 秒内判失败（脚本本身拒绝盲修是对的，但一次抖动不该杀掉整跳）。
+func TestIssueFixReadsIssueCommentsWithRetry(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	for _, c := range res.Capabilities {
+		if !strings.HasSuffix(c.Metadata.Name, "-fix") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, "gh_issue_comments") {
+			t.Fatalf("%s 读 issue 评论没有重试包装", c.Metadata.Name)
+		}
+		if !strings.Contains(body, "连续 4 次") {
+			t.Fatalf("%s 的重试没有「连续多次失败才退出」的判据", c.Metadata.Name)
+		}
+	}
+}
