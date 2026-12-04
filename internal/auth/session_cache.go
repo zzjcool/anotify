@@ -18,6 +18,8 @@ type sessEntry struct {
 	expiresAt int64
 	createdAt time.Time
 	lastTouch atomic.Int64
+	// sessionStart 是会话行的创建时间（不是缓存写入时刻）：复核判据要前者，刷新不能改它。
+	sessionStart int64
 }
 
 func (e *sessEntry) fresh(now time.Time, ttl time.Duration) bool {
@@ -45,7 +47,7 @@ func (m *SessionManager) cacheLookup(tokenHash string) *sessEntry {
 }
 
 // cacheStore 原地刷新已有条目以保留 lastTouch 节流窗（#241）。
-func (m *SessionManager) cacheStore(tokenHash, userID string, expiresAt int64, now time.Time) *sessEntry {
+func (m *SessionManager) cacheStore(tokenHash, userID string, expiresAt, sessionStart int64, now time.Time) *sessEntry {
 	if !m.cacheEnabled() {
 		return nil
 	}
@@ -55,6 +57,7 @@ func (m *SessionManager) cacheStore(tokenHash, userID string, expiresAt int64, n
 		e.userID = userID
 		e.expiresAt = expiresAt
 		e.createdAt = now
+		e.sessionStart = sessionStart
 		return e
 	}
 	if len(m.cache) >= maxSessionCacheEntries {
@@ -65,7 +68,7 @@ func (m *SessionManager) cacheStore(tokenHash, userID string, expiresAt int64, n
 			return nil
 		}
 	}
-	e := &sessEntry{userID: userID, expiresAt: expiresAt, createdAt: now}
+	e := &sessEntry{userID: userID, expiresAt: expiresAt, createdAt: now, sessionStart: sessionStart}
 	m.cache[tokenHash] = e
 	return e
 }
@@ -129,11 +132,11 @@ func (m *SessionManager) CacheStats() (entries int, hits, misses uint64) {
 	return entries, m.hits.Load(), m.misses.Load()
 }
 
-// authSession 把会话 Cookie 值解析成 userID。
+// authSession 把会话 Cookie 值解析成 userID 与会话创建时间。
 //
 // 返回的 *sessEntry 交给调用方做 TouchSession 节流；缓存关闭或写满时为 nil。
 // userID 在「账户被禁用」这个错误路径上也会返回（用于日志），其它错误路径返回空串。
-func (m *SessionManager) authSession(token string) (string, *sessEntry, error) {
+func (m *SessionManager) authSession(token string) (string, int64, *sessEntry, error) {
 	now := time.Now()
 	// 令牌原文只在这里被哈希一次，之后（缓存 key / DB 条件 / 活跃时间写）用的都是哈希：
 	// 服务端没有任何一处按「明文令牌」去比较或查库（#589）。
@@ -142,7 +145,7 @@ func (m *SessionManager) authSession(token string) (string, *sessEntry, error) {
 	// 命中路径：0 次 DB 往返（GetSessionByTokenHash + GetUserByID 都省掉）。
 	if e := m.cacheLookup(tokenHash); e != nil && e.fresh(now, m.cacheTTL) {
 		m.hits.Add(1)
-		return e.userID, e, nil
+		return e.userID, e.sessionStart, e, nil
 	}
 	m.misses.Add(1)
 
@@ -150,10 +153,10 @@ func (m *SessionManager) authSession(token string) (string, *sessEntry, error) {
 	if err != nil {
 		// 不区分「会话不存在」和「查询失败」，统一按无效会话处理：
 		// 既避免泄露会话是否存在，也保证 DB 故障时 fail-closed。
-		return "", nil, errSessionInvalid
+		return "", 0, nil, errSessionInvalid
 	}
 	if now.Unix() > s.ExpiresAt {
-		return s.UserID, nil, errSessionExpired
+		return s.UserID, s.CreatedAt, nil, errSessionExpired
 	}
 	u, err := m.db.GetUserByID(s.UserID)
 	if err != nil {
@@ -161,15 +164,15 @@ func (m *SessionManager) authSession(token string) (string, *sessEntry, error) {
 		//	if u, err := m.db.GetUserByID(...); err == nil && u.Disabled {
 		// —— DB 查询出错（或该用户已被删除）时会**静默放行**，属于安全 bug。
 		// 现在必须 fail-closed：查不到用户 = 未登录（401），绝不进入业务逻辑。
-		return "", nil, errSessionInvalid
+		return "", 0, nil, errSessionInvalid
 	}
 	if u.Disabled {
-		return s.UserID, nil, errSessionDisabled
+		return s.UserID, s.CreatedAt, nil, errSessionDisabled
 	}
 	// 写缓存。注意「账户被禁用」不进缓存（负结果不缓存）：宁可让禁用账户每次都走一次 DB，
 	// 也不要把「禁用」固化进缓存、或是让批量禁用账户把缓存冲满。
-	entry := m.cacheStore(tokenHash, s.UserID, s.ExpiresAt, now)
-	return s.UserID, entry, nil
+	entry := m.cacheStore(tokenHash, s.UserID, s.ExpiresAt, s.CreatedAt, now)
+	return s.UserID, s.CreatedAt, entry, nil
 }
 
 // touchSession 节流刷新 last_seen。

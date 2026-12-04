@@ -18,11 +18,12 @@ import (
 
 // CLI 授权会话相关常量。
 const (
-	cliAuthTTL       = 10 * time.Minute // 会话有效期
-	userCodeLen      = 10               // 短码长度
-	userCodeCharset  = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-	secretRandomLen  = 32 // secret 原始字节数
-	deviceNameMaxLen = 64 // 设备名最大长度
+	cliAuthTTL      = 10 * time.Minute // 会话有效期
+	userCodeLen     = 10               // 短码长度
+	userCodeCharset = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+	secretRandomLen = 32 // secret 原始字节数
+	// deviceNameMaxBytes 是设备名上限（字节；web/agent-login.sh 按字节截断，#598⑥）。
+	deviceNameMaxBytes = 64
 )
 
 // ErrInvalidParam 参数校验错误（建会话/批准时输入不合法）。
@@ -87,8 +88,8 @@ func (m *CliAuthManager) SetCodeGenerator(f func() (string, error)) {
 // 返回的 Secret 仅此一次可见。
 func (m *CliAuthManager) CreateSession(deviceName string, scopes []string) (*CreatedCliAuthSession, error) {
 	deviceName = strings.TrimSpace(deviceName)
-	if deviceName == "" || len(deviceName) > deviceNameMaxLen {
-		return nil, fmt.Errorf("%w: deviceName 必须非空且不超过 %d 字符", ErrInvalidParam, deviceNameMaxLen)
+	if deviceName == "" || len(deviceName) > deviceNameMaxBytes {
+		return nil, fmt.Errorf("%w: deviceName 必须非空且不超过 %d 字节", ErrInvalidParam, deviceNameMaxBytes)
 	}
 	if err := validateScopes(scopes); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidParam, err.Error())
