@@ -290,9 +290,7 @@ async function main() {
 		// 匿名 lookup 不含 secret（已在 setupApprovedSession 验证）
 	}
 
-	// ============================================================
 	// 3. D-C-2: complete 四项校验
-	// ============================================================
 	{
 		// 需要新的 approved 会话（mainSession 已 consumed）
 		const s = await createEnrollSession(server, session, "test2");
@@ -331,13 +329,11 @@ async function main() {
 		);
 	}
 
-	// ============================================================
 	// 4. D-C-4: complete 无效 attestation → 4xx（会话保持 approved 可重试）
 	//    修复后：poll 不 consume，会话仍 approved。合法 token + 空 attestation
 	//    → FinishEnrollCredential 失败 → 400。会话保持 approved，可重新 poll 拿新 token 重试。
 	//    （真正的防重放：complete 成功后 → consumed，第二次 complete → 409。
 	//     需真实 WebAuthn attestation 才能到达 consumed，测试环境无法覆盖。）
-	// ============================================================
 	{
 		const replay = await H.req(
 			server.base,
@@ -365,9 +361,7 @@ async function main() {
 		);
 	}
 
-	// ============================================================
 	// 5. D-C-6: kind 不可绕过
-	// ============================================================
 	{
 		// 建 apikey-kind 会话（通过 cli-auth 端点）
 		const cliCreate = await H.req(server.base, "/v1/cli-auth/sessions", {
@@ -415,9 +409,7 @@ async function main() {
 		);
 	}
 
-	// ============================================================
 	// 6. 状态机边界
-	// ============================================================
 	// pending 态直接批准 → 409
 	{
 		const s = await createEnrollSession(server, session, "pending-test");
@@ -479,9 +471,7 @@ async function main() {
 		H.eq("DELETE 后 poll → 404", pollResp.status, 404);
 	}
 
-	// ============================================================
 	// 7. 鉴权边界
-	// ============================================================
 	{
 		// 未登录建会话 → 401
 		const noAuth = await H.req(server.base, "/v1/passkey-enroll/sessions", {
@@ -624,9 +614,7 @@ async function main() {
 		H.eq("#598⑤ 正确密码批准 → 200", ok.status, 200);
 	}
 
-	// ============================================================
 	// 8. by-code 匿名 lookup
-	// ============================================================
 	{
 		const s = await createEnrollSession(server, session, "bycode-test");
 		const code = s.json.userCode.replace("-", "");
@@ -662,9 +650,7 @@ async function main() {
 		H.eq("by-code 防枚举文案一致", r3.json.error, r4.json.error);
 	}
 
-	// ============================================================
 	// 9. D-C-7: cli_auth 零回归
-	// ============================================================
 	{
 		// 建 apikey 会话 → approve → poll → 领证
 		const s = await H.req(server.base, "/v1/cli-auth/sessions", {
@@ -716,9 +702,7 @@ async function main() {
 		H.eq("D-C-7 cli-auth Key 可用 → 200", notify.status, 200);
 	}
 
-	// ============================================================
 	// 9b. 敲门凭证（#625）：只知道 sessionId 的第三方敲不动门
-	// ============================================================
 	{
 		const s = await createEnrollSession(server, session, "nonce-guard");
 		const sid = s.json.sessionId;
@@ -762,14 +746,10 @@ async function main() {
 		H.eq("敲门: 带对 nonce → 200", ok.status, 200);
 	}
 
-	// ============================================================
 	// 9c. 扫码/链接路径：页面从 authUrl 的 fragment 取 nonce 再敲门（#625 核心链路）
-	// ============================================================
 	await hashLinkKnockVerify(server, session);
 
-	// ============================================================
 	// 10. qr.txt 不存在会话 → 404
-	// ============================================================
 	{
 		const qr = await H.req(
 			server.base,
@@ -778,14 +758,10 @@ async function main() {
 		H.eq("qr.txt 不存在会话 → 404", qr.status, 404);
 	}
 
-	// ============================================================
 	// 11. web_verify：passkey-enroll 页四语言 × 双视口
-	// ============================================================
 	await webVerify(server);
 
-	// ============================================================
 	// 12. web_verify：security.html 含「授权新设备」入口
-	// ============================================================
 	await securityPageVerify(server, seedData);
 
 	// 13. web_verify：等待页短码 / 完成态脚注（#598⑧⑨）

@@ -94,9 +94,7 @@ s6_settled() { [ "$(s6_unsettled)" = "0" ]; }
 # s6_offline：当前没有任何节点在线（kill -9 后 server 已收尸）
 s6_offline() { [ "$(pb_online)" = "0" ]; }
 
-# ============================================================
 # 基线 + 节点
-# ============================================================
 pb_say "建节点 $NAME（instances=2，v2 每槽恒 1 个任务，命令 sleep 0.3）"
 pb_node "$NAME" 2 1 "$CMD" 30
 s6_poll "节点 online" 40 s6_node_online "$NAME" || pb_die "节点没连上（agent 日志见 $OUT/$NAME.log）"
@@ -110,9 +108,7 @@ ROWS=$OUT/s6-rounds.txt
 printf '%-6s %-10s %-10s %-5s %s\n' round goroutine 'RSS(KB)' fd online | tee -a "$ROWS"
 printf '%-6s %-10s %-10s %-5s %s\n' 0 "$g0" "$rss0" "$fd0" "$on0" | tee -a "$ROWS"
 
-# ============================================================
 # 10 轮 kill + 重启
-# ============================================================
 pb_say "$ROUNDS 轮：每轮触发 $PER_ROUND 个任务（P$PER_ROUND）→ kill -9 → 同一 yaml 重启"
 t_rounds0=$(pb_secs)
 for r in $(seq 1 "$ROUNDS"); do
@@ -141,9 +137,7 @@ for r in $(seq 1 "$ROUNDS"); do
 done
 t_rounds=$(pb_sub "$(pb_secs)" "$t_rounds0")
 
-# ============================================================
 # 收尾：等租约过期 + 重派走完，再取最终快照
-# ============================================================
 pb_say '收尾：等 40s（租约 30s 过期 + 退避 10s）后轮询「全部任务落地」'
 sleep 40
 s6_poll "所有任务进终态（巡检重派走完）" 60 s6_settled || true
@@ -172,9 +166,7 @@ CLOSED_N=$(
 	grep -cF '"node.ws.closed"' "$OUT/server.log" 2>/dev/null || true
 )
 
-# ============================================================
 # 报告
-# ============================================================
 {
 	echo "== S6 断连重连 ×$ROUNDS（instances=2 concurrency=1，每轮 $PER_ROUND 个短任务后 kill -9 → 同一 yaml 重启）=="
 	printf '采集时间       %s\n' "$(date '+%F %T')"

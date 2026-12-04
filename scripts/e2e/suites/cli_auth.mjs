@@ -67,9 +67,7 @@ async function main() {
 	// 造数：无 targets 的源（只用于验「哪些 Key 能进投递入口」，不建任务）。
 	await V.mkSource(server.base, session, "github", { namespace: NS });
 
-	// ============================================================
 	// 4.1 建会话（AC-01/02/03）
-	// ============================================================
 	{
 		const r = await createSession(server, {
 			deviceName: "my-macbook",
@@ -100,9 +98,7 @@ async function main() {
 		H.eq("AC-03 空设备名 → 400", emptyName.status, 400);
 	}
 
-	// ============================================================
 	// 4.2 三入口（AC-05/06/07/08/10）
-	// ============================================================
 	let sess1; // 主会话，贯穿后续流程
 	{
 		sess1 = await createSession(server, { deviceName: "my-macbook", scopes: ["notify:send"] });
@@ -153,7 +149,6 @@ async function main() {
 		H.eq("by-id 匿名 → 401", anon.status, 401);
 	}
 
-	// ============================================================
 	// 4.3 批准/拒绝与 scope 减量（AC-11/12/13/14/15/16）
 	// ============================================================ AC-11 批准默认 scope → poll 领证 → Key 可用
 	{
@@ -254,9 +249,7 @@ async function main() {
 		H.eq("AC-16 409 body.status == denied", ap2.json.status, "denied");
 	}
 
-	// ============================================================
 	// 4.4 一次性领取（AC-17/18/19/20）
-	// ============================================================
 	// AC-17/18 首次明文、二次 consumed 无明文（sess1 已领证过）
 	{
 		const p2 = await pollSafe(server, sess1.json.sessionId, sess1.json.secret);
@@ -300,9 +293,7 @@ async function main() {
 		H.check("AC-17 DB 不含 secret", !contains(sess1.json.secret), "secret 出现在 DB!");
 	}
 
-	// ============================================================
 	// 4.6 poll 节奏（AC-31）
-	// ============================================================
 	{
 		const s31 = await createSession(server, { deviceName: "poll-fast", scopes: ["notify:send"] });
 		await approve(server, session, s31.json.sessionId, ["notify:send"]);
@@ -327,9 +318,7 @@ async function main() {
 		H.eq("AC-31 同会话过快 poll → 429", r2.status, 429);
 	}
 
-	// ============================================================
 	// 4.7 与现有产品一致性（AC-32/33/34）
-	// ============================================================
 	// AC-32 自动建的 Key 在 /v1/keys 列表可见
 	{
 		const keys = await H.req(server.base, "/v1/keys", { session });
@@ -367,9 +356,7 @@ async function main() {
 		H.check("AC-34 干净流程 poll 无 429", p.status === 200 && p.json.apiKey, `status=${p.status}`);
 	}
 
-	// ============================================================
 	// 4.4 AC-17 续：Key 停用后 401（AC-32 后半）
-	// ============================================================
 	{
 		// 找到 sess1 对应的 key id 并停用
 		const keys = await H.req(server.base, "/v1/keys", { session });
@@ -387,9 +374,7 @@ async function main() {
 		}
 	}
 
-	// ============================================================
 	// AC-25 脚本分发
-	// ============================================================
 	{
 		const s = await H.req(server.base, "/agent-login.sh");
 		H.eq("AC-25 /agent-login.sh → 200", s.status, 200);
@@ -399,9 +384,7 @@ async function main() {
 		H.check("AC-25 不含机密", !s.text.includes("ANT_NOTIFY_SECRET"), "脚本含机密占位");
 	}
 
-	// ============================================================
 	// keys/self 自检端点
-	// ============================================================
 	{
 		const ok = await H.req(server.base, "/v1/keys/self", { key: seedData.sendKey });
 		H.eq("keys/self sendKey → 200", ok.status, 200);
@@ -413,19 +396,13 @@ async function main() {
 		H.eq("keys/self 无 Key → 401", none.status, 401);
 	}
 
-	// ============================================================
 	// 脚本端到端（AC-21/23/26/27）：后台跑脚本 → approve 短码 → 退出 0 + 凭据 0600 + stdout 无 Key
-	// ============================================================
 	await scriptE2E(server, session);
 
-	// ============================================================
 	// AC-35 web_verify：cli-auth 页四语言 × 双视口
-	// ============================================================
 	await webVerify(server, session);
 
-	// ============================================================
 	// TTL/状态机（AC-28/29/30）：引用 Go 单测结论 + HTTP 层不可达说明
-	// =============================================================
 	H.check("AC-28/29/30 TTL 10分钟与状态机非法迁移拒绝 → 见 internal/auth/cliauth_test.go（SetClock 注入，HTTP 层无 TTL 覆盖入口，不硬等 10 分钟）", true);
 
 	server.stop();
