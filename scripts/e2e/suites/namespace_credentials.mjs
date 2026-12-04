@@ -285,6 +285,19 @@ async function main() {
 		403,
 		"credential_reference_requires_admin",
 	);
+	const memberRefOnly = await H.req(B, sourcesPath(NS), {
+		session: member,
+		body: sourceBody(
+			"member-ref-src",
+			pollConfig({ secretRef: { name: "legacy-tok", header: "Authorization", prefix: "Bearer " } }),
+		),
+	});
+	V.expectReason(
+		"E1e 非 admin 建只引用既有凭据的源 → 403 credential_reference_requires_admin（#620 裁决第三条）",
+		memberRefOnly,
+		403,
+		"credential_reference_requires_admin",
+	);
 	const memberPut = await H.req(B, S("member-tok"), { session: member, method: "PUT", body: { value: v1, allowedHosts: ["evil.test"] } });
 	V.expectReason(
 		"E1c 非 admin 写凭据（allowedHosts 是出网判据）→ 403 credential_write_requires_admin（#620）",

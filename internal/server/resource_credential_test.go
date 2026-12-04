@@ -606,14 +606,14 @@ func TestSecretResourceWriteRequiresAdmin(t *testing.T) {
 	}
 }
 
-// TestSourceCredentialWriteRequiresAdmin 是 #620 review 的第 3 条：写 config.secret（新增/轮换
-// 命名空间凭据）的创建/更新只给 admin；只引用（不带值）不受这道闸门管。
+// TestSourceCredentialWriteRequiresAdmin 是 #620 review 的第 3 条：引用命名空间凭据（config.secret
+// 或 config.secretRef）的创建/更新只给 admin —— 两种写法都会产生带凭据的出网行为。
 func TestSourceCredentialWriteRequiresAdmin(t *testing.T) {
 	env := newSecretResEnv(t)
 	env.putSecretWithHosts("gh-token", "tok-1", []string{"example.com"})
-	cfg := func(withSecret bool) map[string]any {
+	cfg := func(url string, withSecret bool) map[string]any {
 		out := map[string]any{
-			"url":       "https://example.com/feed",
+			"url":       url,
 			"schedule":  map[string]any{"expr": "*/5 * * * *"},
 			"secretRef": map[string]any{"name": "gh-token", "header": "Authorization"},
 		}
@@ -622,44 +622,64 @@ func TestSourceCredentialWriteRequiresAdmin(t *testing.T) {
 		}
 		return out
 	}
-
-	denied := env.requestAs(env.memberID, http.MethodPost, env.sourcesPath(), map[string]any{
-		"apiVersion": "anotify/v1", "kind": "Source",
-		"metadata": map[string]any{"name": "member-src"},
-		"spec":     map[string]any{"kind": "poll", "config": cfg(true)},
-	})
-	if denied.Code != http.StatusForbidden {
-		t.Fatalf("非 admin 写 config.secret 必须 403，得到 %d：%s", denied.Code, denied.Body.String())
-	}
-	if !strings.Contains(denied.Body.String(), reasonCredentialReferenceRequiresAdmin) {
-		t.Fatalf("403 的 reason 必须是 %q：%s", reasonCredentialReferenceRequiresAdmin, denied.Body.String())
-	}
-	if got := env.request(http.MethodGet, env.sourcesPath()+"/member-src", nil); got.Code != http.StatusNotFound {
-		t.Fatalf("被拒的创建不得落库：%d %s", got.Code, got.Body.String())
+	target := "https://example.com/feed"
+	createAs := func(uid, name string, config map[string]any) *httptest.ResponseRecorder {
+		return env.requestAs(uid, http.MethodPost, env.sourcesPath(), map[string]any{
+			"apiVersion": "anotify/v1", "kind": "Source",
+			"metadata": map[string]any{"name": name},
+			"spec":     map[string]any{"kind": "poll", "config": config},
+		})
 	}
 
-	if ref := env.requestAs(env.memberID, http.MethodPost, env.sourcesPath(), map[string]any{
-		"apiVersion": "anotify/v1", "kind": "Source",
-		"metadata": map[string]any{"name": "ref-only"},
-		"spec":     map[string]any{"kind": "poll", "config": cfg(false)},
-	}); ref.Code != http.StatusCreated {
-		t.Fatalf("只引用既有凭据不受 admin 闸门管，期望 201，得到 %d：%s", ref.Code, ref.Body.String())
+	for _, tc := range []struct {
+		name    string
+		withVal bool
+	}{
+		{"member-secret-src", true},
+		{"member-ref-src", false},
+	} {
+		denied := createAs(env.memberID, tc.name, cfg(target, tc.withVal))
+		if denied.Code != http.StatusForbidden {
+			t.Fatalf("非 admin 建引用凭据的源（withSecret=%v）必须 403，得到 %d：%s", tc.withVal, denied.Code, denied.Body.String())
+		}
+		if !strings.Contains(denied.Body.String(), reasonCredentialReferenceRequiresAdmin) {
+			t.Fatalf("403 的 reason 必须是 %q：%s", reasonCredentialReferenceRequiresAdmin, denied.Body.String())
+		}
+		if got := env.request(http.MethodGet, env.sourcesPath()+"/"+tc.name, nil); got.Code != http.StatusNotFound {
+			t.Fatalf("被拒的创建不得落库：%d %s", got.Code, got.Body.String())
+		}
 	}
 
-	cur := env.request(http.MethodGet, env.sourcesPath()+"/ref-only", nil)
-	if cur.Code != http.StatusOK {
-		t.Fatalf("读源取 CAS 令牌失败：%d %s", cur.Code, cur.Body.String())
+	if ref := createAs(env.userID, "ref-only", cfg(target, false)); ref.Code != http.StatusCreated {
+		t.Fatalf("admin 只引用既有凭据必须 201，得到 %d：%s", ref.Code, ref.Body.String())
 	}
-	rv, _ := env.doc(cur)["metadata"].(map[string]any)["resourceVersion"].(string)
-	patched := env.requestAs(env.memberID, http.MethodPatch, env.sourcesPath()+"/ref-only", map[string]any{
-		"apiVersion": "anotify/v1", "kind": "Source",
-		"metadata": map[string]any{"name": "ref-only", "resourceVersion": rv},
-		"spec":     map[string]any{"kind": "poll", "config": cfg(true)},
-	})
-	if patched.Code != http.StatusForbidden {
-		t.Fatalf("非 admin 用 PATCH 写 config.secret 必须 403，得到 %d：%s", patched.Code, patched.Body.String())
+	patchAs := func(uid string, config map[string]any) *httptest.ResponseRecorder {
+		cur := env.request(http.MethodGet, env.sourcesPath()+"/ref-only", nil)
+		if cur.Code != http.StatusOK {
+			t.Fatalf("读源取 CAS 令牌失败：%d %s", cur.Code, cur.Body.String())
+		}
+		rv, _ := env.doc(cur)["metadata"].(map[string]any)["resourceVersion"].(string)
+		return env.requestAs(uid, http.MethodPatch, env.sourcesPath()+"/ref-only", map[string]any{
+			"apiVersion": "anotify/v1", "kind": "Source",
+			"metadata": map[string]any{"name": "ref-only", "resourceVersion": rv},
+			"spec":     map[string]any{"kind": "poll", "config": config},
+		})
 	}
-	if ok := env.createPollSource("admin-src", cfg(true)); ok.Code != http.StatusCreated {
+	if denied := patchAs(env.memberID, cfg("https://example.com/other", false)); denied.Code != http.StatusForbidden {
+		t.Fatalf("非 admin 改引用凭据的 config（换 url）必须 403，得到 %d：%s", denied.Code, denied.Body.String())
+	}
+	if denied := patchAs(env.memberID, cfg(target, true)); denied.Code != http.StatusForbidden {
+		t.Fatalf("非 admin 用 PATCH 写 config.secret 必须 403，得到 %d：%s", denied.Code, denied.Body.String())
+	}
+	if ok := patchAs(env.userID, cfg(target, true)); ok.Code != http.StatusOK {
+		t.Fatalf("admin 用 PATCH 写 config.secret 必须 200，得到 %d：%s", ok.Code, ok.Body.String())
+	}
+	if drop := patchAs(env.memberID, map[string]any{
+		"url": "https://example.com/feed", "schedule": map[string]any{"expr": "*/5 * * * *"},
+	}); drop.Code != http.StatusOK {
+		t.Fatalf("非 admin 解除凭据引用（config 不再有 secretRef）必须放行，得到 %d：%s", drop.Code, drop.Body.String())
+	}
+	if ok := env.createPollSource("admin-src", cfg(target, true)); ok.Code != http.StatusCreated {
 		t.Fatalf("admin 写 config.secret 必须 201，得到 %d：%s", ok.Code, ok.Body.String())
 	}
 }

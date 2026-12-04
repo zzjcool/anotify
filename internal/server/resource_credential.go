@@ -17,7 +17,7 @@ import (
 const (
 	reasonSecretInUse   = "secret_in_use"
 	reasonSecretAbsent  = "secret_not_found"
-	secretValueMaxBytes = 8 << 10
+	secretValueMaxBytes = sourcespec.SecretValueMaxBytes
 	// 凭据的授权集合是出网判据（#620）：写凭据 = 声明「这把值能发到哪」，只给 admin。
 	reasonCredentialWriteRequiresAdmin  = "credential_write_requires_admin"
 	reasonCredentialDeleteRequiresAdmin = "credential_delete_requires_admin"

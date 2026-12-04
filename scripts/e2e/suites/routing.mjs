@@ -1598,8 +1598,8 @@ async function main() {
 
 	const pollRef = { name: "e2e-poll-cred", header: "Authorization", prefix: "Bearer " };
 	const pollConfig = { url: "https://example.com/feed", schedule: POLL_QUIET_SCHEDULE, secretRef: pollRef };
-	const refOnly = await V.createSource(server.base, session, NS, pollBody("poll.ref-only", pollConfig));
-	V.expectReason("14.3 只给 secretRef 而命名空间里还没有这条凭据", refOnly, 400, "invalid_source_config");
+	const refOnly = await V.createSource(server.base, adminSession, NS, pollBody("poll.ref-only", pollConfig));
+	V.expectReason("14.3 admin 只给 secretRef 而命名空间里还没有这条凭据", refOnly, 400, "invalid_source_config");
 	H.eq(
 		"14.3 只给引用：causes[0].field 精确到 spec.config.secretRef",
 		refOnly.json?.details?.causes?.[0]?.field,
@@ -1634,7 +1634,14 @@ async function main() {
 		!String(withSecret.text).includes(POLL_SECRET),
 		String(withSecret.text).slice(0, 200),
 	);
-	const reused = await V.createSource(server.base, session, NS, pollBody("poll.reuse", pollConfig));
+	const memberRef = await V.createSource(server.base, session, NS, pollBody("poll.member-ref", pollConfig));
+	V.expectReason(
+		"14.3 非 admin 建只引用凭据的源 → 403 credential_reference_requires_admin（#620 裁决第三条）",
+		memberRef,
+		403,
+		"credential_reference_requires_admin",
+	);
+	const reused = await V.createSource(server.base, adminSession, NS, pollBody("poll.reuse", pollConfig));
 	V.expectStatus("14.3 第二个源只给同名 secretRef、不带 secret → 201（复用命名空间凭据）", reused, 201);
 
 	const pollProj = await H.req(server.base, V.P.source(NS, "poll.with-secret"), { session });

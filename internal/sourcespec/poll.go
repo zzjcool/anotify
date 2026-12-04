@@ -20,6 +20,10 @@ const (
 	pollSecretNameMax    = 64
 )
 
+// SecretValueMaxBytes 是 write-only 凭据值的上限：PUT …/secrets 与 config.secret 两条写入口共用，
+// 否则同一条凭据会因写入口不同而能存下不同长度的值（#620）。
+const SecretValueMaxBytes = 8 << 10
+
 // SecretRef 指向命名空间凭据：值不进 config，运行期按 (namespace, name) 取。
 type SecretRef struct {
 	Name   string `json:"name"`
@@ -111,6 +115,10 @@ func normalizePollConfig(fields map[string]json.RawMessage) (json.RawMessage, er
 		var text string
 		if err := json.Unmarshal(raw, &text); err != nil {
 			add("secret", "必须是字符串")
+		} else if strings.ContainsAny(text, "\r\n") {
+			add("secret", "不能含 CR/LF")
+		} else if len(text) > SecretValueMaxBytes {
+			add("secret", fmt.Sprintf("最长 %d 字节", SecretValueMaxBytes))
 		}
 	}
 	if raw, ok := fields["schedule"]; ok && !isNull(raw) {

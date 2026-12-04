@@ -18,8 +18,8 @@
     admin）声明这份凭据能发往哪些主机；源的 `config.secretAllowedHosts` 降级为**收窄**
     （最终放行 = 两者交集，任一侧为空 = 一把也不发，该轮失败 `poll_secret_host_blocked`，
     原文进 `status.lastError`）。判据与目标必须由不同的人声明 —— 源里写大没有用，交集已经封顶。
-    写 `config.secret`（新增/轮换 poll 凭据值）同属 admin 特权：非 admin → 403
-    `credential_reference_requires_admin`；只引用既有凭据（`secretRef`）不受这条闸门管。
+    poll 源引用凭据（`config.secretRef` 或 `config.secret`）同属 admin 特权：非 admin → 403
+    `credential_reference_requires_admin`（两种写法都会带凭据出网；只改 metadata 或解除引用不受限）。
     **升级注意**：迁移把存量凭据的 `allowed_hosts` 回填成 `[]`（fail closed），所以存量
     「poll + secretRef」的源下一轮会失败、不会外发凭据；admin 用
     `PUT …/secrets/{name}` 带上 `allowedHosts` 显式声明后才恢复。用 `config.secret` 一次

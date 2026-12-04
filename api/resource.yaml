@@ -3901,11 +3901,12 @@ components:
             永不回显，PATCH 省略 = 保留），`sources.config` 里只有引用。引用不存在且本次没给
             `secret` → 400（`details.causes[].field = config.secretRef`）。
 
-            `kind: poll` 且 `config.secret` 非空（新增或轮换凭据值）是 **admin 特权**（#620）：
-            非 admin → 403 `credential_reference_requires_admin`，请求不落库。凭据能发往哪些
-            主机由 `PUT …/secrets/{name}` 的 `allowedHosts` 声明，源只能收窄（见
-            `secretAllowedHosts`）；只写 `secretRef` 引用既有凭据不受这条闸门管。
-            webhook 的 `config.secret` 是入站验签密钥，不在这条闸门内。
+            `kind: poll` 且 `config` 引用命名空间凭据（`secretRef` 或 `secret`）是 **admin 特权**（#620）：
+            非 admin → 403 `credential_reference_requires_admin`，请求不落库 —— 两种写法都会
+            产生带凭据的出网行为，而 `allowedHosts` 只封顶主机、不封顶谁在花这份凭据。凭据能发往
+            哪些主机由 `PUT …/secrets/{name}` 的 `allowedHosts` 声明，源只能收窄（见
+            `secretAllowedHosts`）。只改 `metadata`（请求不带 `spec.config`）或把 `config` 改成
+            不再有凭据引用，不受这条闸门管。webhook 的 `config.secret` 是入站验签密钥，不在这条闸门内。
 
             这一路的 `secret` 只落**值**，不声明主机授权：经它**新建**的凭据 `allowedHosts`
             为空（不出网，下一轮 `poll_secret_host_blocked`），要出网必须由 admin 用

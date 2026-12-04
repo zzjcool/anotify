@@ -242,7 +242,7 @@ func (a *sourceAPI) createCore(w http.ResponseWriter, r *http.Request, meta obje
 		return
 	}
 	kind := srcSpecKind(spec.Kind)
-	if err := a.rejectNonAdminSecretWrite(r, kind, spec.Config); err != nil {
+	if err := a.rejectNonAdminCredentialWrite(r, kind, spec.Config); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -323,7 +323,7 @@ func (a *sourceAPI) patch(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	if err := a.rejectNonAdminSecretWrite(r, cur.Kind, spec.Config); err != nil {
+	if err := a.rejectNonAdminCredentialWrite(r, cur.Kind, spec.Config); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -928,21 +928,30 @@ func srcYAMLNumbers(v any) any {
 	}
 }
 
-// rejectNonAdminSecretWrite 把「写凭据值」钉成 admin 特权（#620）：poll 的 config.secret 落进
-// namespace_secrets，而 allowedHosts 是出网判据 —— 非 admin 既不能声明它，也不能借写值轮换别人的
-// 凭据。webhook 的 config.secret 是入站验签密钥（无出网行为），不受这条闸门管。
-func (a *sourceAPI) rejectNonAdminSecretWrite(r *http.Request, kind string, cfg json.RawMessage) error {
-	if kind != store.SourceKindPoll || len(bytes.TrimSpace(cfg)) == 0 {
-		return nil
-	}
-	var fields struct {
-		Secret string `json:"secret"`
-	}
-	if err := json.Unmarshal(cfg, &fields); err != nil || fields.Secret == "" {
+// rejectNonAdminCredentialWrite 把「引用命名空间凭据」钉成 admin 特权（#620）：poll 源写
+// config.secretRef / config.secret 都会产生带凭据的出网行为，非 admin 既不能声明值、也不能借
+// 已有的值把请求发出去（allowedHosts 只封顶主机，不封顶谁在花钱）。webhook 的 config.secret
+// 是入站验签密钥（无出网行为），不受这条闸门管。
+func (a *sourceAPI) rejectNonAdminCredentialWrite(r *http.Request, kind string, cfg json.RawMessage) error {
+	if kind != store.SourceKindPoll || !pollConfigReferencesCredential(cfg) {
 		return nil
 	}
 	return requireAdminRole(r.Context(), a.d.DB, reasonCredentialReferenceRequiresAdmin,
-		"writing config.secret (a namespace credential) requires administrator")
+		"writing a poll source that references a namespace credential requires administrator")
+}
+
+func pollConfigReferencesCredential(cfg json.RawMessage) bool {
+	if len(bytes.TrimSpace(cfg)) == 0 {
+		return false
+	}
+	var fields struct {
+		Secret    string                `json:"secret"`
+		SecretRef *sourcespec.SecretRef `json:"secretRef"`
+	}
+	if err := json.Unmarshal(cfg, &fields); err != nil {
+		return false
+	}
+	return fields.Secret != "" || fields.SecretRef != nil
 }
 
 // srcRejectReadOnlyConfig 拒绝写请求里的只读投影字段（config.hookUrl / config.secretSet）。

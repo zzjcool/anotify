@@ -184,6 +184,30 @@ func TestSecretAllowedHosts(t *testing.T) {
 	}
 }
 
+// TestPollSecretValueShapes 让 config.secret 与 PUT …/secrets 共用同一份值校验（#620）：
+// CR/LF 会被 net/http 当成非法头值、超长绕过 /secrets 的上限，两者都必须在写入期拒。
+func TestPollSecretValueShapes(t *testing.T) {
+	cfg := func(secret string) string {
+		raw, err := json.Marshal(map[string]any{
+			"url":      "https://example.com/x",
+			"schedule": map[string]any{"expr": "* * * * *"},
+			"secret":   secret,
+		})
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		return string(raw)
+	}
+	for _, bad := range []string{"a\r\nX-Evil: 1", "a\nb", strings.Repeat("x", SecretValueMaxBytes+1)} {
+		if _, err := NormalizeConfig(KindPoll, json.RawMessage(cfg(bad))); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("非法凭据值应写入期拒绝：%q → %v", bad[:min(len(bad), 16)], err)
+		}
+	}
+	if _, err := NormalizeConfig(KindPoll, json.RawMessage(cfg(strings.Repeat("x", SecretValueMaxBytes)))); err != nil {
+		t.Fatalf("恰好 %d 字节必须放行：%v", SecretValueMaxBytes, err)
+	}
+}
+
 // TestPollEnvelopeContentHashIsOptIn 钉住 #805 的开关口径：内容哈希去重默认关闭（不静默合并
 // 同页相同内容），显式 contentHash:true 才开启；webhook 与 manual 不认这个键。
 func TestPollEnvelopeContentHashIsOptIn(t *testing.T) {
