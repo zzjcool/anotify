@@ -1547,7 +1547,7 @@
 		return declared.filter((ns) => authorized.indexOf(ns) >= 0);
 	}
 
-	// 在线 = 这一刻有已认证的会话（NodeStatus.online），不是「lastSeenAt 很新」：真 store 的 drain 也会刷新它（#614）。
+	// 在线 = 这一刻有已认证的会话（NodeStatus.online），不是「lastSeenAt 很新」（#614）。
 	function nodeOnline(row) {
 		return row.connected === true;
 	}
@@ -1572,6 +1572,8 @@
 			homeDir: f.homeDir || "",
 			online: nodeOnline(row),
 			draining: row.draining === true,
+			...(row.draining === true && row.drainedAt ? { drainedAt: row.drainedAt } : {}),
+			...(row.draining === true && row.drainedBy ? { drainedBy: row.drainedBy } : {}),
 			localLimits: clone(f.localLimits || {}),
 			machineLimits: clone(f.machineLimits || { total: f.localLimits?.total ?? row.spec?.limits?.total ?? 1, perCapability: { ...(row.spec?.limits?.perCapability || {}), ...(f.localLimits?.perCapability || {}) } }),
 			overrideStale: row.overrideStale === true,
@@ -3416,14 +3418,13 @@
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/drain$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
-		row.draining = true; row.facts.lastSeenAt = isoNow(); row.rv = nextRV();
+		if (row.draining !== true) { row.draining = true; row.drainedAt = isoNow(); row.drainedBy = ME.username; }
 		return json(nodeResource(row));
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/undrain$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
 		if (row.draining !== true) return statusErr(409, "node_not_draining", "Node is not draining");
-		if (!nodeOnline(row)) return statusErr(409, "node_offline", "Node is offline");
-		row.draining = false; row.rv = nextRV();
+		row.draining = false; row.drainedAt = null; row.drainedBy = "";
 		return json(nodeResource(row));
 	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/upgrade$/, ctx => {

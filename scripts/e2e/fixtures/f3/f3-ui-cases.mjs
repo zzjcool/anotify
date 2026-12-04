@@ -1176,11 +1176,12 @@ async function ux22(c) {
     try { await add.click(); await d.page.waitForTimeout(900); }
     finally { d.page.off("dialog", answer); }
     assert.equal(d.page.url(), before, "#22 the add click stays on the live security page");
-    const feedback = await d.page.evaluate(() => ({ toast: (document.getElementById("toast")?.textContent || "").trim(), list: (document.getElementById("passkey-list")?.innerText || "").slice(0, 160) }));
+    const feedback = await d.page.evaluate(() => ({ toast: (document.getElementById("toast")?.textContent || "").trim(), list: (document.getElementById("passkey-list")?.innerText || "").slice(0, 160), inputOpen: !!document.querySelector("#anotify-input-dialog:not(.hidden)") }));
     const actionCalls = (await d.calls()).slice(beforeCalls).filter(c => c.method === "POST" && /\/v1\/auth\/passkeys\//.test(c.url));
-    assert.ok(actionCalls.length > 0 || dialogs.some(x => ["prompt", "alert"].includes(x.type) && x.message.trim().length > 0) || (feedback.toast.length > 0 && feedback.toast !== beforeFeedback.toast) || feedback.list !== beforeFeedback.list, "#22 the add click is answered, never silent: " + JSON.stringify({ ...feedback, dialogs }));
+    assert.ok(actionCalls.length > 0 || dialogs.some(x => ["prompt", "alert"].includes(x.type) && x.message.trim().length > 0) || feedback.inputOpen || (feedback.toast.length > 0 && feedback.toast !== beforeFeedback.toast) || feedback.list !== beforeFeedback.list, "#22 the add click is answered, never silent: " + JSON.stringify({ ...feedback, dialogs }));
+    if (feedback.inputOpen) await d.page.locator("#anotify-input-dialog [data-dialog-cancel]").click();
     await d.finish(); count.inc();
-    return ok(count.n, [{ page: "security", lang: "zh-CN", theme: "light", viewport: "desktop", attempted: true, ok: true, passkeys: copy.count, response: { dialogs, actionCount: actionCalls.length, changedFeedback: feedback.toast !== beforeFeedback.toast || feedback.list !== beforeFeedback.list } }]);
+    return ok(count.n, [{ page: "security", lang: "zh-CN", theme: "light", viewport: "desktop", attempted: true, ok: true, passkeys: copy.count, response: { dialogs, inputOpen: feedback.inputOpen, actionCount: actionCalls.length, changedFeedback: feedback.toast !== beforeFeedback.toast || feedback.list !== beforeFeedback.list } }]);
   });
 }
 async function ux23(c) {

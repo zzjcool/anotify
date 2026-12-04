@@ -32,12 +32,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
@@ -48,6 +50,8 @@ func main() {
 	username := flag.String("username", "demo", "用户名")
 	admin := flag.Bool("admin", false, "设为超管角色")
 	autoLoginFile := flag.String("autologin-file", "", "写一个自动登录页到指定路径（开发用；空=不写）")
+	// #598⑤：重签要先验身；E2E 走不了 WebAuthn，所以播种一个密码当「当前密码」（由 harness 取）。
+	password := flag.String("password", "", "同时设置密码登录的口令（空=不设密码）")
 	demo := flag.Bool("demo", false, "播种 v4 示例资源并用真实 HTTP 投递事件（需要 -demo-url 的服务器在跑；幂等）")
 	demoURL := flag.String("demo-url", "http://localhost:8080", "-demo 要连的服务器地址（事件走 HTTP、节点走 WS，都靠它）")
 	demoFollow := flag.Int("demo-follow-sec", 25, "-demo 有候选节点时等任务进终态的上限秒数")
@@ -59,7 +63,6 @@ func main() {
 	}
 	ctx := context.Background()
 
-	// 幂等：用户名已存在则复用（并按 -admin 提权）
 	var uid string
 	if u, err := db.GetUserByUsername(*username); err == nil && u != nil {
 		uid = u.ID
@@ -97,15 +100,60 @@ func main() {
 		log.Fatal(err)
 	}
 
-	sm := auth.NewSessionManager(db, 0, false)
-	sess, err := sm.Create(uid, "devseed · CLI")
-	if err != nil {
-		log.Fatal(err)
+	var seededSession string
+	if *password != "" {
+		if verr := auth.ValidatePassword(*password); verr != nil {
+			log.Fatal(verr)
+		}
+		svc, err := auth.NewService(db, auth.Config{
+			RPDisplayName: "Anotify DevSeed",
+			RPID:          "localhost",
+			RPOrigins:     []string{"http://localhost"},
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		status, err := svc.PasswordStatus(uid)
+		if err != nil {
+			log.Fatal(err)
+		}
+		matched := false
+		if status.HasPassword {
+			// #598：devseed 要对同一个库可重跑——先证明参数就是既有口令，不一致才重设。
+			if tok, err := svc.LoginWithPassword(*username, *password, "devseed · CLI"); err == nil {
+				matched = true
+				seededSession = tok
+			} else if !errors.Is(err, auth.ErrInvalidCredentials) {
+				log.Fatal(err)
+			} else if err := db.SetUserPassword(uid, "", store.Now()); err != nil {
+				log.Fatal(err)
+			}
+		}
+		if !matched {
+			st, err := svc.SetPassword(uid, "", *password)
+			if err != nil {
+				log.Fatal(err)
+			}
+			// 两列都是秒精度，判据是 >=：等过这一秒再建会话，否则种子库会被判成「本会话内刚设」。
+			for time.Now().Unix() <= st.UpdatedAt {
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+		fmt.Printf("PASSWORD=%s\n", *password)
+	}
+
+	if seededSession == "" {
+		sm := auth.NewSessionManager(db, 0, false)
+		sess, err := sm.Create(uid, "devseed · CLI")
+		if err != nil {
+			log.Fatal(err)
+		}
+		seededSession = sess.Token
 	}
 
 	fmt.Printf("UID=%s\n", uid)
 	fmt.Printf("SEND_KEY=%s\n", sendPlain)
-	fmt.Printf("SESSION=%s\n", sess.Token) // 令牌原文只在这里交给开发工具；库里只存哈希
+	fmt.Printf("SESSION=%s\n", seededSession) // 令牌原文只在这里交给开发工具；库里只存哈希
 	if u, err := db.GetUserByID(uid); err == nil {
 		fmt.Printf("ROLE=%s\n", u.Role)
 	}
@@ -118,7 +166,7 @@ func main() {
 	}
 
 	if *autoLoginFile != "" {
-		if err := writeAutoLoginPage(*autoLoginFile, sess.Token, *username); err != nil {
+		if err := writeAutoLoginPage(*autoLoginFile, seededSession, *username); err != nil {
 			log.Fatalf("写自动登录页失败: %v", err)
 		}
 		log.Printf("自动登录页已写入: %s", *autoLoginFile)

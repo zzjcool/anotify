@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -542,7 +545,7 @@ func (h *authHandler) addPasskeyOptions(w http.ResponseWriter, r *http.Request) 
 }
 
 // addPasskeyFinish POST /v1/auth/passkeys/register —— 完成补建凭证（body 是裸 attestation JSON，
-// name 从 ?name= 取）；不能预读 body，go-webauthn 的 FinishRegistration 直接从 r.Body 解析。
+// name 从 ?name= 取）；复核材料与 attestation 平级（读完放回 r.Body），密码复核与重签同限速。
 func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
@@ -557,6 +560,34 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "新设备"
 	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, 400, "请求体读取失败")
+		return
+	}
+	var proof struct {
+		CurrentPassword string `json:"currentPassword"`
+		StepUpToken     string `json:"stepUpToken"`
+	}
+	_ = json.Unmarshal(raw, &proof)
+	if proof.CurrentPassword != "" {
+		if rateLimited(w, h.rl.stepUpPasswordIP, clientIP(r)) {
+			return
+		}
+		if rateLimited(w, h.rl.stepUpPasswordUser, uid) {
+			return
+		}
+	}
+	if err := h.svc.VerifyCredentialChangeProof(uid, proof.CurrentPassword, proof.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+		slog.Warn("passkey add step-up rejected",
+			"event", "auth.passkey.add_stepup_rejected",
+			"user_id", uid,
+			"ip", clientIP(r),
+		)
+		writeErr(w, 403, auth.UserMessage(err))
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 	if err := h.svc.FinishAddCredential(uid, name, r); err != nil {
 		slog.Warn("passkey add failed",
 			"event", "auth.passkey.add_fail",
@@ -796,6 +827,7 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 	var req struct {
 		CurrentPassword string `json:"currentPassword"`
 		NewPassword     string `json:"newPassword"`
+		StepUpToken     string `json:"stepUpToken"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeReadJSONErr(w, err, "缺少 newPassword")
@@ -805,7 +837,23 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 		writeErr(w, 400, "缺少 newPassword")
 		return
 	}
-	st, err := h.svc.SetPassword(uid, req.CurrentPassword, req.NewPassword)
+	st, err := h.svc.PasswordStatus(uid)
+	if err != nil {
+		writeInternal(w, err)
+		return
+	}
+	if !st.HasPassword {
+		if err := h.svc.VerifyCredentialChangeProof(uid, "", req.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+			slog.Warn("password set step-up rejected",
+				"event", "auth.password.set_stepup_rejected",
+				"user_id", uid,
+				"ip", clientIP(r),
+			)
+			writeErr(w, 403, auth.UserMessage(err))
+			return
+		}
+	}
+	st, err = h.svc.SetPassword(uid, req.CurrentPassword, req.NewPassword)
 	if err != nil {
 		// 契约枚举的失败面只有这个：新密码不合规 / 当前密码错（都是 400）。
 		writeErr(w, 400, err.Error())
@@ -889,7 +937,7 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// recoveryRegenerate POST /v1/auth/recovery/regenerate —— 需登录；作废旧码、签发新集合，明文仅返回一次。
+// recoveryRegenerate POST /v1/auth/recovery/regenerate —— 需登录 + 一次身份复核（#598⑤）：光有会话 Cookie 就能作废机主全部恢复码。
 func (h *authHandler) recoveryRegenerate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
@@ -900,6 +948,48 @@ func (h *authHandler) recoveryRegenerate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 401, "未登录")
 		return
 	}
+	var req struct {
+		CurrentPassword string `json:"currentPassword"`
+		StepUpToken     string `json:"stepUpToken"`
+	}
+	if err := readOptionalJSON(r, &req); err != nil {
+		writeReadJSONErr(w, err, "请求体解析失败")
+		return
+	}
+	st, err := h.svc.PasswordStatus(uid)
+	if err != nil {
+		writeInternal(w, err)
+		return
+	}
+	// 复核材料必须是本会话之前已存在的因子：本会话里新设的密码 / 新登记的 Passkey 只能证明握着会话（#598⑤ review）。
+	sessionStart := auth.SessionStartFromContext(r.Context())
+	if st.HasPassword {
+		if rateLimited(w, h.rl.stepUpPasswordIP, clientIP(r)) {
+			return
+		}
+		if rateLimited(w, h.rl.stepUpPasswordUser, uid) {
+			return
+		}
+		if err := h.svc.VerifyPasswordForStepUp(uid, req.CurrentPassword, sessionStart); err != nil {
+			slog.Warn("recovery regenerate step-up rejected",
+				"event", "auth.recovery.regenerate.stepup_rejected",
+				"method", "password",
+				"user_id", uid,
+				"ip", clientIP(r),
+			)
+			writeErr(w, 403, auth.UserMessage(err))
+			return
+		}
+	} else if err := h.svc.ConsumeStepUp(uid, req.StepUpToken); err != nil {
+		slog.Warn("recovery regenerate step-up rejected",
+			"event", "auth.recovery.regenerate.stepup_rejected",
+			"method", "passkey",
+			"user_id", uid,
+			"ip", clientIP(r),
+		)
+		writeErr(w, 403, auth.UserMessage(auth.ErrStepUpRequired))
+		return
+	}
 	codes, err := h.svc.RegenerateRecoveryCodes(uid)
 	if err != nil {
 		writeErr(w, 400, err.Error())
@@ -908,7 +998,58 @@ func (h *authHandler) recoveryRegenerate(w http.ResponseWriter, r *http.Request)
 	if codes == nil {
 		codes = []string{}
 	}
+	slog.Info("recovery codes regenerated",
+		"event", "auth.recovery.regenerated",
+		"user_id", uid,
+		"count", len(codes),
+	)
 	writeJSON(w, 200, map[string]any{"ok": true, "recoveryCodes": codes})
+}
+
+func (h *authHandler) stepUpOptions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, 405, "method not allowed")
+		return
+	}
+	uid := auth.UserIDFromContext(r.Context())
+	if uid == "" {
+		writeErr(w, 401, "未登录")
+		return
+	}
+	opts, err := h.svc.BeginStepUpAssertion(uid)
+	if err != nil {
+		if errors.Is(err, auth.ErrNoPasskey) || errors.Is(err, auth.ErrUserNotFound) {
+			writeErr(w, 400, auth.UserMessage(err))
+			return
+		}
+		writeInternal(w, err)
+		return
+	}
+	writeJSON(w, 200, opts)
+}
+
+// stepUpAssertion POST /v1/auth/stepup/passkey —— 需登录；断言必须来自本会话之前的 Passkey（#598⑤ review）。
+func (h *authHandler) stepUpAssertion(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, 405, "method not allowed")
+		return
+	}
+	uid := auth.UserIDFromContext(r.Context())
+	if uid == "" {
+		writeErr(w, 401, "未登录")
+		return
+	}
+	token, err := h.svc.FinishStepUpAssertion(uid, r, auth.SessionStartFromContext(r.Context()))
+	if err != nil {
+		slog.Warn("stepup assertion rejected",
+			"event", "auth.stepup.assertion_rejected",
+			"user_id", uid,
+			"ip", clientIP(r),
+		)
+		writeErr(w, 403, auth.UserMessage(err))
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "stepUpToken": token})
 }
 
 // recoveryStatus GET /v1/auth/recovery/status —— 需登录；返回未用码数量（不含明文）。

@@ -23,11 +23,10 @@ import (
 // 生效 = 申报 ∩ 授权（权限只能收紧，不做「本地优先」）。节点的身份令牌不绑 ns。执行资格由 hello 上报的事实（facts / declared_capabilities / appliedRevision）
 // 与中枢配置（node_configs.revision）+ 部署事实共同决定：见 EligibleNodes。
 
-// 节点状态（api-conventions §7.4 / anode.md §0）。
+// 节点状态（api-conventions §7.4 / anode.md §0）：只回答**连接态**；排空见 nodes.draining（#868）。
 const (
-	NodeStatusOnline   = "online"
-	NodeStatusOffline  = "offline"
-	NodeStatusDraining = "draining"
+	NodeStatusOnline  = "online"
+	NodeStatusOffline = "offline"
 )
 
 // 节点默认硬顶（schema 默认值，api-conventions §7.4）。
@@ -45,8 +44,11 @@ type Node struct {
 	ID   string   `json:"id"`
 	Name string   `json:"name"`
 	Tags []string `json:"tags"`
-	// Status ∈ online / offline / draining。
+	// Status 是连接态 ∈ online / offline；人工排空是 Draining（与它正交，#868）。
 	Status         string `json:"status"`
+	Draining       bool   `json:"draining"`
+	DrainedAt      *int64 `json:"drainedAt,omitempty"`
+	DrainedBy      string `json:"drainedBy,omitempty"`
 	TokenHash      string `json:"-"`
 	MaxInstances   int    `json:"maxInstances"`
 	MaxConcurrency int    `json:"maxConcurrency"`
@@ -196,9 +198,9 @@ func ValidateNodeName(name string) string {
 	return ""
 }
 
-// nodeColumns 是统一的列顺序，scanNodeRow 依赖它（与 schema.sql 的 nodes 定义同序）。
-const nodeColumns = `id, name, tags, status, token_hash, max_instances, max_concurrency,
-	last_seen_at, created_at, agent_version, agent_commit, agent_upgrade,
+// nodeColumns 是 scanNodeRow 依赖的列顺序：draining/drained_at/drained_by 由 `+migration 29` 追加在表尾，与 schema.sql 的 nodes 声明序不同。
+const nodeColumns = `id, name, tags, status, draining, drained_at, drained_by, token_hash,
+	max_instances, max_concurrency, last_seen_at, created_at, agent_version, agent_commit, agent_upgrade,
 	facts, declared_capabilities, declared_namespaces,
 	COALESCE((SELECT c.resource_version FROM node_configs c WHERE c.node_id = nodes.id), 1)`
 
@@ -208,7 +210,7 @@ func scanNodeRow(rows scanner) (*Node, error) {
 		tags, agentUpgrade, facts string
 		declaredCaps, declaredNS  string
 	)
-	if err := rows.Scan(&n.ID, &n.Name, &tags, &n.Status, &n.TokenHash,
+	if err := rows.Scan(&n.ID, &n.Name, &tags, &n.Status, &n.Draining, &n.DrainedAt, &n.DrainedBy, &n.TokenHash,
 		&n.MaxInstances, &n.MaxConcurrency, &n.LastSeenAt, &n.CreatedAt,
 		&n.AgentVersion, &n.AgentCommit, &agentUpgrade,
 		&facts, &declaredCaps, &declaredNS, &n.ResourceVersion); err != nil {
@@ -318,11 +320,11 @@ func (d *DB) CreateNode(ctx context.Context, n *Node) (token string, err error) 
 	}
 	if _, err := d.ExecContext(ctx,
 		`INSERT INTO nodes
-		   (id, name, tags, status, token_hash, max_instances, max_concurrency,
-		    last_seen_at, created_at, agent_version, agent_commit, agent_upgrade,
+		   (id, name, tags, status, draining, drained_at, drained_by, token_hash,
+		    max_instances, max_concurrency, last_seen_at, created_at, agent_version, agent_commit, agent_upgrade,
 		    facts, declared_capabilities, declared_namespaces, resource_version)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		n.ID, n.Name, string(tagsJSON), n.Status, n.TokenHash,
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		n.ID, n.Name, string(tagsJSON), n.Status, boolToInt(n.Draining), n.DrainedAt, n.DrainedBy, n.TokenHash,
 		n.MaxInstances, n.MaxConcurrency, n.LastSeenAt, n.CreatedAt,
 		n.AgentVersion, n.AgentCommit, string(upgradeJSON),
 		string(factsJSON), string(capsJSON), namespacesJSON, n.ResourceVersion); err != nil {
@@ -440,12 +442,15 @@ func (d *DB) ListNodesPage(ctx context.Context, afterName, afterID string, limit
 	return out, rows.Err()
 }
 
-// UpdateNodeStatus 改节点状态（online/offline/draining），并刷新 last_seen_at。
+// UpdateNodeStatus 改节点的**连接态**（online/offline），并刷新 last_seen_at。
+//
+// 不碰 nodes.draining：重连复位的是连接事实，不是人工排空意图（#868）。需要改排空走
+// SetNodeDraining。
 func (d *DB) UpdateNodeStatus(ctx context.Context, nodeID, status string) error {
 	switch status {
-	case NodeStatusOnline, NodeStatusOffline, NodeStatusDraining:
+	case NodeStatusOnline, NodeStatusOffline:
 	default:
-		return fmt.Errorf("update node status: invalid status %q", status)
+		return fmt.Errorf("update node status: invalid status %q（连接态只有 online/offline）", status)
 	}
 	res, err := d.ExecContext(ctx,
 		`UPDATE nodes SET status = ?, last_seen_at = ?, resource_version = resource_version + 1
@@ -454,6 +459,48 @@ func (d *DB) UpdateNodeStatus(ctx context.Context, nodeID, status string) error 
 		return fmt.Errorf("update node status: %w", err)
 	}
 	return nodeRowsAffected(res, "update node status")
+}
+
+// SetNodeDraining 改人工排空意图，返回是否真的改了（幂等：已是目标状态时不写库）。
+//
+// 只写 draining / drained_at / drained_by，**不改连接态**：离线节点也能被解除排空，
+// 重连的 hello 也只更新 status（#868）。drained_by 是操作人快照（空 = 非会话主体）。
+func (d *DB) SetNodeDraining(ctx context.Context, nodeID string, draining bool, actor string) (bool, error) {
+	if nodeID == "" {
+		return false, fmt.Errorf("set node draining: empty node_id")
+	}
+	var (
+		res sql.Result
+		err error
+	)
+	if draining {
+		res, err = d.ExecContext(ctx,
+			`UPDATE nodes SET draining = 1, drained_at = ?, drained_by = ?, resource_version = resource_version + 1
+			  WHERE id = ? AND draining = 0`, Now(), strings.TrimSpace(actor), nodeID)
+	} else {
+		res, err = d.ExecContext(ctx,
+			`UPDATE nodes SET draining = 0, drained_at = NULL, drained_by = '', resource_version = resource_version + 1
+			  WHERE id = ? AND draining = 1`, nodeID)
+	}
+	if err != nil {
+		return false, fmt.Errorf("set node draining: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("set node draining rows: %w", err)
+	}
+	if n > 0 {
+		return true, nil
+	}
+	var one int
+	err = d.QueryRowContext(ctx, `SELECT 1 FROM nodes WHERE id = ?`, nodeID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("set node draining: read node: %w", err)
+	}
+	return false, nil
 }
 
 // nodeRowsAffected 把「更新了 0 行」翻译成 ErrNotFound（节点行的几个 UPDATE 共用）。
@@ -1410,7 +1457,7 @@ type nodeConfigSnapshot struct {
 
 // EligibleNodes 返回能执行 (namespace, capability@digest) 的节点，以及**逐节点**不可用原因。
 //
-// 判定条件（capability.md §2.4 NodesAvailable）：在线、ns ∈ 申报 ∩ 授权、
+// 判定条件（capability.md §2.4 NodesAvailable）：在线、未排空、ns ∈ 申报 ∩ 授权、
 // 机器级配置已 applied（node_configs.applied_revision == revision）、
 // deployments 有该 digest（applied）、hello 申报的对应能力 commands 全部 found、
 // spec.requires.values 全部可解析（local > node > 任务 ns）。
@@ -1489,8 +1536,8 @@ func (d *DB) EligibleNodesForTask(ctx context.Context, t *Task) ([]*Node, map[st
 
 // DeployCandidateNodes 返回「可以把能力**部署**到本命名空间」的节点。
 //
-// 契约（api/resource.yaml CapabilityDeployRequest.nodes）写的是「省略 = 全部已授权且在线
-// 节点」—— 所以这里的判据只有两条：ns ∈ 申报 ∩ 授权，且不在 draining（在线由调用方
+// 契约（api/resource.yaml CapabilityDeployRequest.nodes）写的是「省略 = 全部已授权、在线且
+// 未排空的节点」—— 所以这里的判据只有两条：ns ∈ 申报 ∩ 授权，且不在 draining（在线由调用方
 // 按连接事实再筛：store 不知道 WS 会话）。
 //
 // **不能**拿 EligibleNodes 当部署候选（真实死结）：它是**派发**判据，其中一条是
@@ -1554,7 +1601,7 @@ func (d *DB) DeployCandidateNodes(ctx context.Context, namespaceID string) ([]*N
 	out := []*Node{}
 	for _, n := range nodes {
 		// 排空中 = 跑完手上的任务后不再接新活，不往里推新部署。
-		if n.Status == NodeStatusDraining {
+		if n.Draining {
 			continue
 		}
 		authorized, ok := authored[n.ID]
@@ -1729,7 +1776,7 @@ func (d *DB) nodeEligibility(ctx context.Context, namespaceID, namespaceName str
 // 同时存在离线与缺值时先报 NodeOffline（anode.md §6 的裁定）。
 func nodeIneligibilityReason(n *Node, cfg nodeConfigSnapshot, nsVars map[string]string,
 	namespaceName string, deployed bool, capName string, capVersion int, spec artifact.Spec) string {
-	if n.Status != NodeStatusOnline {
+	if n.Status != NodeStatusOnline || n.Draining {
 		return protocol.ConditionReasonNodeOffline
 	}
 	if !namespacesAllow(intersectNamespaces(cfg.namespaces, n.DeclaredNamespaces), namespaceName) {

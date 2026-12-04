@@ -279,6 +279,11 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 			t.Fatalf("drop column cli_auth_sessions.%s: %v", col, err)
 		}
 	}
+	for _, col := range []string{"draining", "drained_at", "drained_by"} {
+		if _, err := db.Exec(`ALTER TABLE nodes DROP COLUMN ` + col); err != nil {
+			t.Fatalf("drop column nodes.%s: %v", col, err)
+		}
+	}
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 13`); err != nil {
 		t.Fatalf("delete ledger 13..16: %v", err)
 	}
@@ -342,6 +347,11 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 	for _, col := range []string{"knock_nonce_hash", "requester_ip", "requester_ua"} {
 		if _, err := db.Exec(`ALTER TABLE cli_auth_sessions DROP COLUMN ` + col); err != nil {
 			t.Fatalf("drop column cli_auth_sessions.%s: %v", col, err)
+		}
+	}
+	for _, col := range []string{"draining", "drained_at", "drained_by"} {
+		if _, err := db.Exec(`ALTER TABLE nodes DROP COLUMN ` + col); err != nil {
+			t.Fatalf("drop column nodes.%s: %v", col, err)
 		}
 	}
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 17`); err != nil {

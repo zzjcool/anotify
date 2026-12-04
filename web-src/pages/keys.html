@@ -574,6 +574,8 @@
             class="input"
             type="text"
             autocomplete="off"
+            required
+            maxlength="128"
             placeholder="{{t "keys.create.name_placeholder"}}"
           />
         </div>
@@ -1034,6 +1036,37 @@
         if (first) first.focus({ preventScroll: true });
       }
 
+      let CLOSE_PENDING = false;
+      async function requestClose() {
+        if (CLOSE_PENDING) return;
+        const step2 = document.getElementById("create-step-2");
+        if (step2 && !step2.classList.contains("hidden")) {
+          CLOSE_PENDING = true;
+          let ok = false;
+          try {
+            ok = await window.Anotify.confirmDanger({
+              title: t("keys.confirm.close_unsaved_title", "关闭前先确认已保存"),
+              body: t(
+                "keys.confirm.close_unsaved",
+                "关闭后就再也看不到这个 Key 了。确定已经保存好了吗？",
+              ),
+              note: "",
+              confirmLabel: t("keys.confirm.close_unsaved_ok", "我已保存，关闭"),
+              cancelLabel: t("keys.confirm.close_unsaved_cancel", "留在这里"),
+            });
+          } finally {
+            CLOSE_PENDING = false;
+          }
+          if (!ok) return;
+        }
+        const created = CREATED_IN_MODAL;
+        closeCreate();
+        if (created) {
+          window.Anotify.toast(t("keys.toast.created", "Key 已创建"));
+          await loadKeys();
+        }
+      }
+
       function closeCreate() {
         const modal = modalEl();
         Anotify.closeModal(modal);
@@ -1060,11 +1093,30 @@
         // #616：disabled 必须在第一个 await 之前置上（双击的第二下就不再派发 click）；
         // POST /v1/keys 不幂等 —— 多建的那把只展示后到的明文，先到的那把用户永远拿不到。
         if (btn && btn.disabled) return;
-        const name =
-          document.getElementById("new-key-name").value.trim() ||
-          t("keys.unnamed_key", "未命名 Key");
+        const nameEl = document.getElementById("new-key-name");
+        const name = nameEl ? nameEl.value.trim() : "";
         const scopes = selectedScopes();
         const errEl = document.getElementById("create-error");
+        if (!name) {
+          errEl.textContent = t(
+            "keys.error.name_required",
+            "给这个 Key 起个名字，方便以后吊销它",
+          );
+          errEl.classList.remove("hidden");
+          if (nameEl) nameEl.focus({ preventScroll: true });
+          return;
+        }
+        // #598 review：maxlength 按 UTF-16 码元计、服务端按 rune 计 —— 这里同用码点数判据。
+        const nameLen = [...name].length;
+        if (nameLen > 64) {
+          errEl.textContent = t(
+            "keys.error.name_too_long",
+            "名字最多 64 个字符（当前 {n} 个）",
+          ).replace("{n}", String(nameLen));
+          errEl.classList.remove("hidden");
+          if (nameEl) nameEl.focus({ preventScroll: true });
+          return;
+        }
         if (scopes.length === 0) {
           errEl.textContent = t("keys.error.no_scope", "请至少选择一个权限范围");
           errEl.classList.remove("hidden");
@@ -1147,8 +1199,8 @@
       };
       bind("btn-create", "click", (e) => openCreate(e.currentTarget));
       bind("btn-create-empty", "click", (e) => openCreate(e.currentTarget));
-      bind("create-close", "click", () => closeCreate());
-      bind("create-cancel", "click", () => closeCreate());
+      bind("create-close", "click", () => requestClose());
+      bind("create-cancel", "click", () => requestClose());
       bind("create-submit", "click", () => generateKey());
       bind("create-done", "click", () => finishCreate());
       bind("new-key-copy", "click", (e) => copyNewKey(e.currentTarget));
@@ -1156,16 +1208,21 @@
       // 点遮罩关闭（只有点在遮罩本身、不是面板里才算）
       if (MODAL_EL)
         MODAL_EL.addEventListener("click", (e) => {
-          if (e.target === MODAL_EL) closeCreate();
+          if (e.target === MODAL_EL) requestClose();
         });
 
-      // Esc 关闭
-      document.addEventListener("keydown", (e) => {
-        if (e.key !== "Escape") return;
-        const modal = modalEl();
-        if (!modal || modal.classList.contains("hidden")) return;
-        e.preventDefault();
-        closeCreate();
+      /* Esc：不接受 openModal 的默认关闭（那会直接关掉第 2 步），走 requestClose。
+         openModal 在 capture 阶段派发 modal:dismiss，preventDefault 就是「我自己收尾」，
+         否则 #create-modal 会先进入 is-closing、确认框还没答完它就已经 hidden 了。 */
+      if (MODAL_EL)
+        MODAL_EL.addEventListener("modal:dismiss", (e) => {
+          e.preventDefault();
+          requestClose();
+        });
+
+      bind("new-key-name", "input", () => {
+        const errEl = document.getElementById("create-error");
+        if (errEl) errEl.classList.add("hidden");
       });
 
       // ==================== 页面组装 ====================

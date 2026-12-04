@@ -239,7 +239,6 @@
         font-size: 11px;
         color: var(--faint);
       }
-
       /* 身份条（防错账号）：沿用 .list-row 的行高/内距语言，底色走 accent token。
          刻意不用 .card —— 这是强调块而不是又一张卡片（卡片已经在外面了）。 */
       .identity {
@@ -292,7 +291,7 @@
         text-decoration: underline;
       }
 
-      .scope-group {
+      .cli-scope-group {
         margin-top: 18px;
       }
       .scope-label {
@@ -575,7 +574,7 @@
             </div>
 
             <!-- 权限勾选组：勾选态统一 accent；未申请的项由 JS 置 disabled -->
-            <div class="scope-group">
+            <div class="cli-scope-group">
               <span class="scope-label">{{t "cliauth.confirm.scopes_label"}}</span>
               <div class="scope-list">
                 <label class="scope-option">
