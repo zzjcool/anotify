@@ -713,7 +713,7 @@ var playbookConditionOrder = []string{
 
 // memberConditions 把成员能力的四条 condition 聚合成包级的四条（playbook.md §6.1）。
 //
-// 输入是反查出来的成员行（groups[].capabilities = "name@version"）。逐行调用能力自己的 status 派生（与 GET capability 同源，不另写一套判定），再按 type 归并：
+// 输入是反查出来的成员行（groups[].capabilities = "name@version"）；同名能力取最高版本那一行（更早的行是安装历史，不是当前成员）。逐行调用能力自己的 status 派生（与 GET capability 同源，不另写一套判定），再按 type 归并：
 // 任一成员 False ⇒ 该 type False；reason/message 取第一个失败成员；members = 失败成员名；同时给出
 // items[].state 需要的 "no_node"（该能力的 NodesAvailable 不为 True）—— 词表沿用 playbook.md §6.1（ok / no_node），不新造第三套。
 func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
@@ -726,37 +726,51 @@ func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
 	tallies := map[string]*tally{}
 	capStates := map[string]string{}
 	caps := newCapabilityAPI(a.d)
+	// 同名能力有多行（升级只加不删旧行）：只聚合最高版本，否则老版本行的 next 指着已删能力时整个包永远 NotFound（#907）。
+	latest := map[string]int{}
 	for _, group := range groups {
 		for _, ref := range group.Capabilities {
 			name, version, _ := store.SplitRef(ref)
-			row, err := a.d.DB.GetCapability(ctx, ns, name, version)
-			if err != nil {
-				// 成员行反查不到（能力被删/改名）：不参与聚合，也不编造一条 condition。
+			if name == "" {
 				continue
 			}
-			view, err := caps.statusFor(ctx, row)
-			if err != nil {
+			if have, ok := latest[name]; !ok || version > have {
+				latest[name] = version
+			}
+		}
+	}
+	names := make([]string, 0, len(latest))
+	for name := range latest {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		row, err := a.d.DB.GetCapability(ctx, ns, name, latest[name])
+		if err != nil {
+			continue
+		}
+		view, err := caps.statusFor(ctx, row)
+		if err != nil {
+			continue
+		}
+		for _, c := range view.Conditions {
+			slot := tallies[c.Type]
+			if slot == nil {
+				slot = &tally{}
+				tallies[c.Type] = slot
+			}
+			slot.total++
+			if c.Type == protocol.ConditionNodesAvailable && c.Status != protocol.ConditionStatusTrue {
+				capStates[name] = playbookItemStateNoNode
+			}
+			if c.Status == protocol.ConditionStatusTrue {
 				continue
 			}
-			for _, c := range view.Conditions {
-				slot := tallies[c.Type]
-				if slot == nil {
-					slot = &tally{}
-					tallies[c.Type] = slot
-				}
-				slot.total++
-				if c.Type == protocol.ConditionNodesAvailable && c.Status != protocol.ConditionStatusTrue {
-					capStates[name] = playbookItemStateNoNode
-				}
-				if c.Status == protocol.ConditionStatusTrue {
-					continue
-				}
-				slot.failed++
-				if slot.failed == 1 {
-					slot.reason, slot.message = c.Reason, c.Message
-				}
-				slot.members = append(slot.members, name)
+			slot.failed++
+			if slot.failed == 1 {
+				slot.reason, slot.message = c.Reason, c.Message
 			}
+			slot.members = append(slot.members, name)
 		}
 	}
 	out := make([]playbookCondition, 0, len(playbookConditionOrder))

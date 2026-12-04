@@ -103,7 +103,7 @@ type PlaybookInstallGroup struct {
 	LastInstallID string `json:"lastInstallId"`
 	// UninstalledAt 是这组全部回执都已卸载时的卸载时刻（RFC3339，#553）；生效中的组没有这个键。
 	UninstalledAt string `json:"uninstalledAt,omitempty"`
-	// Capabilities / Sources 是组内**所有** install id 反查 installed_from 的行的并集。
+	// Capabilities / Sources 是组内**所有** install id 反查 installed_from 的行的并集（能力只列未软删的，#907）。
 	Capabilities []string `json:"capabilities"`
 	Sources      []string `json:"sources"`
 }
@@ -687,7 +687,7 @@ func (d *DB) listPlaybookInstalls(ctx context.Context, namespaceID, currentPlayb
 		return out, nil
 	}
 
-	// 能力：组内 install id 并集反查（每个 create 行只记首次）；#907 起排除软删行，否则体检反查会 404。
+	// 能力：组内 install id 并集反查（每个 create 行只记首次）；#907 起排除软删行（否则体检 items / total 多算）。
 	capQuery := `SELECT installed_from, name, version FROM capability_versions
 	              WHERE namespace_id = ? AND deleted_at IS NULL
 	                AND installed_from IN (` + placeholdersFor(len(pageIDs)) + `)

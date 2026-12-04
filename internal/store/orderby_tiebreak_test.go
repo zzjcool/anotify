@@ -1688,9 +1688,9 @@ const (
 	// **只许降不许升**：修掉一条就把这里的数字与 orderByKnownGaps 对应登记一起下调；
 	// 新缺口要通过本门禁只能走进 orderByExemptions（证明顺序无害），不许抬高预算蒙混。
 	//
-	// 12 → 11（2026-11-18）ListUsersWithStats 补 `, u.rowid`；11 → 10（2026-12-04）#907 补 `deleted_at IS NULL`：
-	// 登记项过期即删，按纪律下调预算（不跟着擦账，TestStoreOrderByTiebreak 会报「登记项过期」）。
-	orderByKnownGapBudget = 10
+	// 12 → 11（2026-11-18）ListUsersWithStats 补 `, u.rowid`；11 → 10（2026-12-04）#907 补 `deleted_at IS NULL`
+	// 删掉对应登记；10 → 8 把实测缺口之外的历史松量一并收掉。
+	orderByKnownGapBudget = 8
 )
 
 // orderByExemption 是一条「证明顺序无语义」的白名单登记。

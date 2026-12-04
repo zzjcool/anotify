@@ -1113,8 +1113,9 @@ func TestPlaybookStatusAggregatesMemberConditions(t *testing.T) {
 	}
 }
 
-// TestPlaybookStatusIgnoresDeletedMemberCapability 守 #907：装出来的能力被软删后行还在（deleted_at），
-// 所以「这次安装装出了什么」必须按 deleted_at 过滤——否则体检的 members / items / total 都把它算进去。
+// TestPlaybookStatusIgnoresDeletedMemberCapability 守 #907 的 store 一半：软删的能力行不算「这次安装装出了什么」，
+// 红点是 items（= total）。这个夹具里没有活成员引用它，DownstreamResolved 改不改都是 True；
+// 把 False 翻成 True 的现场用例是 TestPlaybookStatusSupersededMemberVersion。
 func TestPlaybookStatusIgnoresDeletedMemberCapability(t *testing.T) {
 	ctx := context.Background()
 	env := newPlaybookTestEnv(t)
@@ -1246,6 +1247,87 @@ func TestPlaybookStatusDeletedDownstreamStaysFalse(t *testing.T) {
 	}
 	for _, item := range doc.Status.Items {
 		if item.Name == "agg-ghost" {
+			t.Fatalf("items 里不该有已删能力: %+v", doc.Status.Items)
+		}
+	}
+}
+
+// TestPlaybookStatusSupersededMemberVersion 守 #907 的真实现场：升级包是加法安装，老版本行不会被软删；
+// 老 triage 的 next 指着被拆掉的能力名时，体检必须按同名能力的最高版本聚合，否则整个包永远 NotFound。
+func TestPlaybookStatusSupersededMemberVersion(t *testing.T) {
+	ctx := context.Background()
+	env := newPlaybookTestEnv(t)
+	slug := "status-superseded"
+	files := map[string]string{
+		"playbook.yaml":            pbTestEntryDoc(slug, 1, []string{"capabilities/triage.yaml", "capabilities/impl.yaml"}, nil),
+		"capabilities/triage.yaml": pbTestCapabilityDoc("{{values.project}}-triage", []string{"{{values.project}}-impl"}),
+		"capabilities/impl.yaml":   pbTestCapabilityDoc("{{values.project}}-impl", nil),
+	}
+	created := env.create(t, slug, files)
+	if rec := env.do(t, "POST", env.path("/"+slug+"/install"), map[string]any{"values": pbTestValues("agg")}); rec.Code != http.StatusOK {
+		t.Fatalf("v1 install 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	impl, err := env.db.GetCapabilityLatest(ctx, env.nsID, "agg-impl")
+	if err != nil {
+		t.Fatalf("get installed capability: %v", err)
+	}
+	if err := env.db.DeleteCapability(ctx, env.nsID, "agg-impl", store.ResourceVersion(impl.ID, impl.ResourceVersion)); err != nil {
+		t.Fatalf("soft delete capability: %v", err)
+	}
+
+	v2 := map[string]string{
+		"playbook.yaml":            pbTestEntryDoc(slug, 2, []string{"capabilities/triage.yaml", "capabilities/impl.yaml"}, nil),
+		"capabilities/triage.yaml": strings.Replace(pbTestCapabilityDoc("{{values.project}}-triage", []string{"{{values.project}}-impl2"}), "echo ok", "echo v2", 1),
+		"capabilities/impl.yaml":   pbTestCapabilityDoc("{{values.project}}-impl2", nil),
+	}
+	if rec := env.do(t, "PUT", env.path("/"+slug), pbTestPutBody(t, slug, v2, created.Metadata.ResourceVersion)); rec.Code != http.StatusOK {
+		t.Fatalf("v2 PUT 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := env.do(t, "POST", env.path("/"+slug+"/install"), map[string]any{"values": pbTestValues("agg")}); rec.Code != http.StatusOK {
+		t.Fatalf("v2 install 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := env.db.GetCapability(ctx, env.nsID, "agg-triage", 1); err != nil {
+		t.Fatalf("夹具前提：老的 triage@1 仍应 live: %v", err)
+	}
+	if _, err := env.db.GetCapability(ctx, env.nsID, "agg-triage", 2); err != nil {
+		t.Fatalf("夹具前提：v2 安装必须新建 triage@2: %v", err)
+	}
+
+	rec := env.do(t, "GET", env.path("/"+slug), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var doc struct {
+		Status struct {
+			Conditions []struct {
+				Type    string   `json:"type"`
+				Status  string   `json:"status"`
+				Reason  string   `json:"reason"`
+				Members []string `json:"members"`
+			} `json:"conditions"`
+			Items []struct {
+				Name string `json:"name"`
+			} `json:"items"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("decode: %v (%s)", err, rec.Body.String())
+	}
+	found := false
+	for _, c := range doc.Status.Conditions {
+		if c.Type != protocol.ConditionDownstreamResolved {
+			continue
+		}
+		found = true
+		if c.Status != protocol.ConditionStatusTrue {
+			t.Fatalf("同名能力的最高版本引用齐全时 DownstreamResolved 应为 True，got %+v", c)
+		}
+	}
+	if !found {
+		t.Fatalf("应有 DownstreamResolved 条: %+v", doc.Status.Conditions)
+	}
+	for _, item := range doc.Status.Items {
+		if item.Name == "agg-impl" {
 			t.Fatalf("items 里不该有已删能力: %+v", doc.Status.Items)
 		}
 	}

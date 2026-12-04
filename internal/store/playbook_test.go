@@ -597,7 +597,7 @@ func TestPlaybookInstallEmptyManifest(t *testing.T) {
 }
 
 // TestListPlaybookInstallsSkipsDeletedCapability 守 #907：软删的能力行仍带着 installed_from，
-// 但「这次安装装出了什么」只该回还活着的行，否则体检把它反查成 404、整个包判 NotFound。
+// 但「这次安装装出了什么」只该回还活着的行，否则体检的 items / total 多算一行已删能力。
 func TestListPlaybookInstallsSkipsDeletedCapability(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
