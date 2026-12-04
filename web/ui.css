@@ -2634,6 +2634,27 @@ a.side-link svg {
 	border-top: 1px solid var(--line);
 	color: var(--muted);
 	font-size: 12px;
+	/* #611：内距跟 .app-main 的 px-5 / sm:px-8 对齐，否则页脚文字比内容左移 32px。 */
+	padding: 12px 20px;
+	text-wrap: balance;
+}
+@media (min-width: 640px) {
+	.app-footer {
+		padding-inline: 32px;
+	}
+}
+
+/* #611：剪贴板不可用时的「手动选择复制」落点。1px 透明框，不进布局也不抢焦点。 */
+.copy-fallback {
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	opacity: 0;
+	white-space: pre-wrap;
+	pointer-events: none;
 }
 
 /* ---------- 页面容器 ---------- */
@@ -6130,8 +6151,8 @@ html {
 
 /* ---------- 二、安全区（只在窄档生效） ---------- */
 /* 为什么整段关在 @media (max-width: 819.98px) 里：桌面没有刘海/手势区，
- * env() 恒 0，但 `.app-footer` 写的是 `max(10px, env())` —— 在桌面就是**多出 10px**
- * （rev-404 实测：1440 下页脚高度 +10px，整页截图 AE 不再为 0）。
+ * env() 恒 0，但 `.app-footer` 底边距写的是 `max(12px, env())` —— 在桌面就是
+ * **多出 12px**（rev-404 实测：1440 下页脚高度 +10px，整页截图 AE 不再为 0）。
  * 安全区是「窄档 + 触屏」的事，桌面不该为它付账。
  *
  * 顶栏（sticky top-0）让开状态栏 / 刘海。min-height 由 --topbar-h 决定，加的是
@@ -6142,7 +6163,7 @@ html {
 	}
 	/* 文档底部：app 外壳的 footer 与 focus/login 布局的 footer 都贴视口底边。 */
 	.app-footer {
-		padding-bottom: max(10px, env(safe-area-inset-bottom));
+		padding-bottom: max(12px, env(safe-area-inset-bottom));
 	}
 	/* focus/login 布局的 footer 在 .app-shell 里，不是 body 的直接子节点，而且带着
 	 * Tailwind 的 `.py-6`（0,1,0）。所以：①选择器不能写成 `body > footer`（matched 不到）；

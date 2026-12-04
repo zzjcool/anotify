@@ -145,6 +145,7 @@ common:
         es: Mantener {lang}
   sidebar:
     deployment: 私有化部署 · 主工作台
+    not_connected: 未连接
   footer:
     copyright: Anotify · MIT License · 私有化部署 · 数据仅存于你的服务器
     login_copyright: © 2026 Anotify · MIT License · Passkey 免密
@@ -2635,6 +2636,7 @@ uxaudit:
       ttl_unit: '秒 · 0 表示永久'
       ttl_hint: '{n} 秒 ≈ {days} 天'
       ttl_zero: '0 秒 = 永久保留，不自动清理'
+      ttl_bad_integer: '请输入不小于 0 的整数秒'
     node:
       unknown: '—（未知）'
       hostname: '主机名'

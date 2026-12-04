@@ -190,11 +190,6 @@
 					icon: "capabilities",
 				},
 				{
-					// 预案 = 把「能力 + 下游 + 触发器」打在一起的零件，
-					// 所以紧挨能力之后、节点之前（节点是它的实现方）
-					//
-					// 注：出口页已经删掉了（CONTRACT-downstream-edit §5）——能力的下游
-					// 只能在能力编辑里改，没有第二个页面。
 					id: "playbooks",
 					labelKey: "common.nav.playbooks",
 					fallback: "预案",
@@ -830,12 +825,6 @@
 	// 一个触发器 + 一个分节菜单。**刻意不用原生 <select>**：原生下拉在暗色界面里就是系统控件的样子（白底、方角、系统字体、没有悬浮反馈），
 	// 放在侧栏顶部，跟整套设计像两个时代的拼贴。
 	//
-	// 命名空间是侧栏唯一的维度（#203）。组织那一层是幽灵 UI：组织端点
-	// （orgs）在真后端根本不存在，探测 404 之后整个切换器永远不渲染，用户被
-	// 锁死在 `default`。现在只认 `GET /v1/namespaces`（不带组织参数）；拿不到
-	// （未登录 / 老后端没有该端点）就保持隐藏，页面行为一点不变 —— 不需要为
-	// mock 和真后端分叉代码路径。
-	//
 	// v4 起列表是 `NamespaceList` 信封：条目读 `metadata.name`（slug，也是路径
 	// 里的 {namespace}）与 `metadata.displayName`（人读名）。`data-ns-id` 属性
 	// 保留给 e2e 定位，值就是 namespace name。
@@ -939,7 +928,6 @@
 			"aria-orientation": "vertical",
 		});
 
-		// 一条可选项。lead 固定是 #：侧栏只有命名空间这一个维度，不再有组织头像那种第二种 lead。
 		const item = (ns) => {
 			const checked = ns.name === nsId;
 			const b = el(
@@ -1060,7 +1048,6 @@
 			const n = nsOf();
 			nsText.removeAttribute("data-raw-content");
 			if (allActive) {
-				// 全部命名空间：触发器的文字就是这一项本身，不借任何具体 ns 的名字。
 				hashEl.textContent = "*";
 				nsText.textContent = t("scope.all_namespaces");
 			} else {
@@ -1079,7 +1066,6 @@
 					plus,
 				),
 			);
-			// 「全部命名空间」排在具体 ns 之前：它是一个**范围**，其余是同级的取值。
 			if (showAll) menu.append(allItem());
 			if (!list.length) {
 				menu.append(empty);
@@ -1124,7 +1110,6 @@
 			if (menu.classList.contains("hidden")) open(ev.detail === 0);
 			else close();
 		});
-		// 键盘：Esc 关、上下键在条目间移动（菜单的可访问性底线）
 		menu.addEventListener("keydown", (ev) => {
 			if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
 			ev.preventDefault();
@@ -1435,7 +1420,8 @@
 				active: "",
 				title: "",
 				subtitle: "",
-				username: "zheng",
+				/* #611：首帧不许出现具体人名 —— 账号名只来自 /v1/auth/me。 */
+				username: "",
 				// "deployment" = 这一页确实不随命名空间切换（今天是密钥 / 安全 / 管理
 				// 三页；能力与节点已随命名空间）。页面必须标出来，否则用户切了
 				// 命名空间发现列表没变，只会以为功能坏了。
@@ -1457,6 +1443,16 @@
 		 * adoptUrlNamespace）。其他页面永远是 false。 */
 		scopeAllMode = !!(o.scopeAll && o.scopeAllActive);
 		scopeParam = typeof o.scopeParam === "string" ? o.scopeParam.trim() : "";
+		const accountName = String(o.username || "").trim();
+		/* #611：名字到之前头像位是骨架，不是首字母也不是占位人名。 */
+		const avatarContent = () =>
+			accountName
+				? accountName[0].toUpperCase()
+				: el("span", {
+						class: "skeleton h-full w-full",
+						style: "border-radius: var(--r-full)",
+						"aria-hidden": "true",
+					});
 		// 侧栏、首帧与之后的读写必须看到同一个显式范围：先 adopt，再挂任何 DOM。
 		// 页面自有参数（`?name=`）比 `?namespace=` 更具体，后 adopt ⇒ 以它为准。
 		adoptUrlNamespace();
@@ -1486,7 +1482,6 @@
 		 * 命名空间列表回来后再画一次（存本地的选择可能已失效，切换器会回落到第一个）。 */
 		let scopeCrumbEl = null;
 
-		/* 命名空间名直接读 scope；拿不到就写与切换器同一句空态文案，不编一个假 namespace。 */
 		function paintScopeCrumb() {
 			if (!scopeCrumbEl) return;
 			/* 全部模式：面包屑说「全部命名空间」，**不是** scopeLevel:"deployment"
@@ -1499,9 +1494,7 @@
 				return;
 			}
 			const ns = scopeNamespace();
-			scopeCrumbEl.textContent = ns
-				? "#" + ns
-				: t("scope.none", "（还没有命名空间）");
+			scopeCrumbEl.textContent = ns ? "#" + ns : "—";
 			scopeCrumbEl.title = ns
 				? t("uxaudit.shell.scope_hint", "当前命名空间，可在左侧切换")
 				: t("scope.missing", "还没有确定命名空间");
@@ -1689,28 +1682,31 @@
 			{ class: "side-user" },
 			/* 头像本身是链接（进账户安全页）：折叠态下这是 footer 里唯一的入口，
 			 * 所以它必须具备可点击语义，不能只是个装饰性 span。 */
-			el("a", {
-				href: "security.html",
-				id: "sidebar-avatar",
-				/* ui.css 没给这个 id 配套组件类（.app-avatar-btn 是按钮样式，
-				 * 带 cursor:pointer + hover 背景，用在这里会看起来像按钮）。
-				 * 这里用 token 内联：两套主题自动跟着走，不出现硬编码色值。 */
-				class:
-					"flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-medium",
-				style:
-					"background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--line-strong)",
-				"aria-label": t("ui.menu.security", "账户安全"),
-				text: (o.username[0] || "…").toUpperCase(),
-			}),
+			el(
+				"a",
+				{
+					href: "security.html",
+					id: "sidebar-avatar",
+					/* ui.css 没给这个 id 配套组件类（.app-avatar-btn 是按钮样式，
+					 * 带 cursor:pointer + hover 背景，用在这里会看起来像按钮）。
+					 * 这里用 token 内联：两套主题自动跟着走，不出现硬编码色值。 */
+					class:
+						"flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-medium",
+					style:
+						"background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--line-strong)",
+					"aria-label": t("ui.menu.security", "账户安全"),
+				},
+				avatarContent(),
+			),
 			el(
 				"div",
 				{ class: "side-user-main" },
-				el("div", {
-					id: "sidebar-username",
-					/* textContent 必须只剩用户名：e2e 断言 trim() 后逐字相等 */
-					class: "truncate",
-					text: o.username || "…",
-				}),
+				el(
+					"div",
+					{ id: "sidebar-username", class: "truncate" },
+					accountName ||
+						el("span", { class: "skeleton h-3 w-10", "aria-hidden": "true" }),
+				),
 				el("div", {
 					class: "side-user-meta",
 					text: t("common.sidebar.deployment", "私有化部署 · 主工作台"),
@@ -1912,17 +1908,19 @@
 			bellDot,
 		);
 
-		const avatarBtn = el("button", {
-			id: "topbar-avatar",
-			type: "button",
-			/* 尺寸/圆形/主题色全由 .app-avatar-btn 提供（ui.css） */
-			class: "app-avatar-btn",
-			"aria-haspopup": "menu",
-			"aria-expanded": "false",
-			"aria-label": t("ui.menu.account", "账户菜单"),
-			/* 内容只允许是首字母文本节点：loadMe 用 textContent 覆盖它 */
-			text: (o.username[0] || "…").toUpperCase(),
-		});
+		const avatarBtn = el(
+			"button",
+			{
+				id: "topbar-avatar",
+				type: "button",
+				/* 尺寸/圆形/主题色全由 .app-avatar-btn 提供（ui.css） */
+				class: "app-avatar-btn",
+				"aria-haspopup": "menu",
+				"aria-expanded": "false",
+				"aria-label": t("ui.menu.account", "账户菜单"),
+			},
+			avatarContent(),
+		);
 
 		const topbarMenu = el("div", {
 			id: "topbar-menu",
@@ -2198,12 +2196,18 @@
 
 		/* 异步填充真实用户名（覆盖占位） */
 		loadMe().then((me) => {
-			if (!me) return;
-			const name = me.displayName || me.username || "";
-			const initial = (name[0] || "A").toUpperCase();
 			const su = document.getElementById("sidebar-username");
 			const sa = document.getElementById("sidebar-avatar");
 			const ta = document.getElementById("topbar-avatar");
+			if (!me) {
+				/* #611：拿不到身份时说「未连接」，而不是留一个像人的名字。 */
+				if (su) su.textContent = t("common.sidebar.not_connected", "未连接");
+				if (sa) sa.textContent = "…";
+				if (ta) ta.textContent = "…";
+				return;
+			}
+			const name = me.displayName || me.username || "";
+			const initial = (name[0] || "A").toUpperCase();
 			if (su) su.textContent = name;
 			if (sa) sa.textContent = initial;
 			if (ta) ta.textContent = initial;
@@ -2312,8 +2316,6 @@
 		/* 历史脏值（旧版本页把 `*` 写进去过）：这次写盘顺手清掉，不继续带它走。 */
 		if (scope && scope.namespace === "*") scope.namespace = "";
 		scope = Object.assign({}, scope, next);
-		// v3 的 scope 里还有一个 `namespaceId`（旧扁平接口的 query 参数）。它已经
-		// 没有任何消费方了，留着只会在 localStorage 里冒充“当前范围”，写回前清掉。
 		delete scope.namespaceId;
 		try {
 			localStorage.setItem(SCOPE_KEY, JSON.stringify(scope));
@@ -2481,6 +2483,12 @@
 		return err;
 	}
 
+	/* #611：引导失败的真实原因优先 —— 网络不通要报「连不上服务端」，
+	 * 不能一律说成「还没有确定命名空间」。 */
+	function scopePathError() {
+		return scopeGuideError || scopeMissingError();
+	}
+
 	/**
 	 * v4 命名空间私有资源路径：`/v1/namespaces/{ns}/{plural}[/{name}]`。
 	 *
@@ -2489,7 +2497,7 @@
 	 */
 	function nsPath(plural, name) {
 		const ns = scopeNamespace();
-		if (!ns) throw scopeMissingError();
+		if (!ns) throw scopePathError();
 		const base = "/v1/namespaces/" + encodeURIComponent(ns) + "/" + String(plural);
 		return name == null || name === "" ? base : base + "/" + encodeURIComponent(name);
 	}
@@ -2509,9 +2517,12 @@
 	//
 	// v4 严格：`items` 非数组（裸数组 / `{namespaces:[]}`）视为失败，不静默回退
 	// 旧形状；失败不缓存（后端刚起来时下一次请求还能再试）。失败不阻塞页面，
-	// 但也**不会**让已有请求变通：`nsApi`/`nsList`/`ready` 先 await 本函数再拼
-	// ns 路径；引导失败时由 `nsPath()` 把“没有 scope”报成可显示错误。
+	// 也不 reject：`api()` 对 cluster 级路径也调本函数，引导请求挂了不该把节点 /
+	// 命名空间这类不需要 scope 的读面一起拉黑。失败原因存在 `scopeGuideError`，
+	// 由 `nsPath()` 把它当可显示错误抛上去（#611：连不上服务端不等于「还没有确定
+	// 命名空间」）。
 	let scopeReady = null;
+	let scopeGuideError = null;
 	function ensureScope() {
 		// 所有 ns 路径/请求的唯一入口：先对齐 URL 的显式 namespace，再判断要不要引导。
 		adoptUrlNamespace();
@@ -2522,8 +2533,22 @@
 		if (scopeNamespace()) return Promise.resolve(scope);
 		if (scopeReady) return scopeReady;
 		scopeReady = fetch("/v1/namespaces", { credentials: "include" })
-			.then((r) => (r.ok ? r.json() : null))
-			.then((j) => {
+			.then((r) => {
+				if (r.ok) return r.json().then((j) => ({ body: j }));
+				return r
+					.json()
+					.then(
+						(j) => ({ error: apiError(r.status, j, responseRequestID(r)) }),
+						() => ({ error: apiError(r.status, null, responseRequestID(r)) }),
+					);
+			})
+			.then((out) => {
+				if (out.error) {
+					scopeReady = null;
+					scopeGuideError = out.error;
+					return scope;
+				}
+				const j = out.body;
 				if (!j || !Array.isArray(j.items)) {
 					// 畸形列表：不能当成空列表，也不能缓存这次结果
 					scopeReady = null;
@@ -2532,15 +2557,25 @@
 				const names = j.items
 					.map((it) => (it && it.metadata ? it.metadata.name : null))
 					.filter((n) => typeof n === "string" && n);
-				if (!names.length) return scope;
+				if (!names.length) {
+					scopeGuideError = null;
+					return scope;
+				}
 				saveScope({
 					namespace: names.indexOf("default") >= 0 ? "default" : names[0],
 				});
+				scopeGuideError = null;
 				return scope;
 			})
-			.catch(() => {
+			.catch((err) => {
 				// 失败不缓存：下一次请求还能再试（后端刚起来时常见）
 				scopeReady = null;
+				/* 不判 instanceof：跨 realm 的 Error（iframe / vm）也要原样留下，
+				 * errorKind 靠 message 才认得出「连不上服务端」。 */
+				scopeGuideError =
+					err && typeof err === "object"
+						? err
+						: new Error(String(err == null ? "" : err));
 				return scope;
 			});
 		return scopeReady;
@@ -2663,6 +2698,21 @@
 		}
 	}
 
+	/* #611：错误体里的 message/error 可能是对象（网关把 `{"error":{...}}` 包一层），
+	 * 直接 String() 会把 `[object Object]` 当「服务端原文」画进错误态。 */
+	function statusText(raw) {
+		if (raw == null) return "";
+		if (typeof raw === "string") return raw;
+		if (typeof raw !== "object") return String(raw);
+		if (typeof raw.message === "string" && raw.message) return raw.message;
+		try {
+			const text = JSON.stringify(raw);
+			return text.length > 200 ? text.slice(0, 200) + "…" : text;
+		} catch (e) {
+			return "";
+		}
+	}
+
 	// apiError 把 v4 的 `Status` 错误体摊平成 Error 上的字段：
 	//	 err.status / code / reason / message / details / currentResourceVersion。
 	// `err.message` 同时保留在 `err.detail`（老页面/保留域仍在读 detail）。
@@ -2670,7 +2720,7 @@
 	function apiError(status, body, requestId) {
 		const st = body && typeof body === "object" ? body : null;
 		const isStatus = !!st && (st.kind === "Status" || typeof st.reason === "string");
-		const message = st ? String(st.message || st.error || "") : "";
+		const message = st ? statusText(st.message != null ? st.message : st.error) : "";
 		const err = new Error(message || "HTTP " + status);
 		err.status = status;
 		err.detail = message;
@@ -2699,8 +2749,7 @@
 		try {
 			const body = await res.json();
 			if (!body || typeof body !== "object") return fallback;
-			const msg = body.message || body.error;
-			return typeof msg === "string" && msg ? msg : fallback;
+			return statusText(body.message != null ? body.message : body.error) || fallback;
 		} catch (e) {
 			return fallback;
 		}
@@ -2906,15 +2955,63 @@
 	}
 
 	/* ---------- 小工具 ---------- */
+	/* 剪贴板只有一个失败口：调用方拿到 true/false 再决定文案，不抛未捕获 rejection。
+	 * 非安全上下文（http + 非 localhost）下 `navigator.clipboard` 根本不存在（#611）。 */
+	function clipWrite(text) {
+		return new Promise((resolve) => {
+			try {
+				if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+					navigator.clipboard.writeText(text).then(
+						() => resolve(true),
+						() => resolve(false),
+					);
+					return;
+				}
+			} catch (e) {
+				/* 落到 false */
+			}
+			resolve(false);
+		});
+	}
+
+	/* #611：复制失败时把文本选中，用户 Ctrl+C 就能救回来（按钮文案只说「手动选择复制」）。
+	 * 容器是 1px 透明框（ui.css .copy-fallback）：不占位、不闪，选区就是那段文本。 */
+	function selectCopyFallback(text) {
+		try {
+			let box = document.getElementById("copy-fallback-text");
+			if (!box) {
+				box = el("pre", {
+					id: "copy-fallback-text",
+					class: "copy-fallback",
+					"aria-hidden": "true",
+				});
+				document.body.append(box);
+			}
+			box.textContent = text == null ? "" : String(text);
+			const range = document.createRange();
+			range.selectNodeContents(box);
+			const sel = window.getSelection();
+			if (!sel) return;
+			sel.removeAllRanges();
+			sel.addRange(range);
+		} catch (e) {
+			/* 选区不可用（无 Range 的环境）：至少按钮已报失败 */
+		}
+	}
+
 	// copyText 的第二个参数：函数 = 取文本的闭包，字符串 = 文本本身。
 	// #584 之前字符串被当成 CSS 选择器（document.querySelector(getText).innerText），
 	// 命令文本不是合法选择器 → SyntaxError、剪贴板没内容。别把选择器分支加回来。
 	function copyText(btn, getText) {
 		const text = typeof getText === "function" ? getText() : getText;
-		navigator.clipboard.writeText(text).then(() => {
-			const orig = btn.textContent;
-			btn.textContent = t("common.copy.copied", "已复制 ✓");
-			setTimeout(() => (btn.textContent = orig), 1500);
+		const idle = btn.dataset.copyIdle || btn.textContent;
+		btn.dataset.copyIdle = idle;
+		clipWrite(text).then((ok) => {
+			if (!ok) selectCopyFallback(text);
+			btn.textContent = ok
+				? t("common.copy.copied", "已复制 ✓")
+				: t("common.copy.failed", "复制失败，请手动选择复制");
+			setTimeout(() => (btn.textContent = idle), 1500);
 		});
 	}
 
@@ -2975,17 +3072,10 @@
 			};
 			const fail = () => {
 				btn.textContent = t("common.copy.failed", "复制失败，请手动选择复制");
+				selectCopyFallback(text);
 				reset();
 			};
-			try {
-				if (navigator.clipboard && navigator.clipboard.writeText) {
-					navigator.clipboard.writeText(text).then(ok, fail);
-					return;
-				}
-			} catch (e) {
-				/* 落到 fail */
-			}
-			fail();
+			clipWrite(text).then((done) => (done ? ok() : fail()));
 		});
 		return btn;
 	}
