@@ -22,7 +22,7 @@
  *   F. 结果绑定：错 attempt / 错 lease / 取消在飞 → **显式否定**（accepted=false）且任务不动 /
  *      正确绑定 → accepted=true，任务终态、槽位释放
  *   G. 日志：GET logs → 中枢发 logs_request → 回 logs_response → 行序/流分开；
- *      没有档案（pending 任务 / 节点回 no_local_archive）→ **410 no_local_archive**
+ *      没有档案（pending / 从未读过日志的终态任务回 no_local_archive）→ 410；已被真读过日志的终态任务 → 200 + snapshot:true
  *   H. 取消：task.cancel 带完整历史绑定（taskId+attempt+leaseId+slot+reason+grace）/
  *      错绑定的 cancel.ack 不清槽 / 正确绑定 → cancelled + 槽位真释放 /
  *      pending 取消直接终态（attempt=0）/ 重复取消 → 409
@@ -488,8 +488,36 @@ async function partReject(base, session, seeded, mock, capSource) {
 }
 
 // ---------- G. 日志 ----------
-async function partLogs(base, session, seeded, mock, taskId, attempt, pendingTaskId) {
-	console.log("--- G. 日志：logs_request/logs_response 与 410 语义 ---");
+
+// waitLogTailStored 等后台写者落库（同步动作，不是断言）：早一毫秒发请求只能拿到 410。
+async function waitLogTailStored(dbPath, taskId, attempt) {
+	await pollUntil(`尾段快照落库 ${taskId}/${attempt}`, () => V.withDB(dbPath, (db) => {
+		const row = db.prepare("SELECT count(*) AS n FROM task_log_tails WHERE task_id = ? AND attempt = ?").get(taskId, attempt);
+		return Number(row?.n ?? 0) > 0;
+	}), { timeoutMs: 8000, intervalMs: 50 });
+}
+
+async function replyNoLocalArchive(base, session, mock, taskId, seenRequestIds) {
+	const pending = H.req(base, V.P.taskLogs(NS, taskId), { session });
+	const req = await pollUntil(`logs_request（${taskId}）`, async () =>
+		mock.framesOf("logs_request").find((f) => f.taskId === taskId && !seenRequestIds.has(f.requestId)),
+	{ timeoutMs: 4000, intervalMs: 25 });
+	mock.conn.send({
+		type: "logs_response",
+		taskId,
+		requestId: req.requestId,
+		stdout: "",
+		stderr: "",
+		truncated: false,
+		bytes: 0,
+		error: "no_local_archive",
+	});
+	return await pending;
+}
+
+async function partLogs(server, session, seeded, mock, taskId, attempt, pendingTaskId, capSource) {
+	const base = server.base;
+	console.log("--- G. 日志：logs_request/logs_response、410 语义与尾段快照兜底 ---");
 	mock.reset();
 	// 中枢向节点要日志：帧里只有「哪条任务的哪次请求」，不搬 params。
 	const logsP = H.req(base, `${V.P.taskLogs(NS, taskId)}?tailLines=50`, { session });
@@ -519,22 +547,42 @@ async function partLogs(base, session, seeded, mock, taskId, attempt, pendingTas
 	H.check("stdout / stderr 分到不同 stream", (logs.json?.lines || []).some((l) => l.stream === "stdout" && l.text === "ws stdout") && (logs.json?.lines || []).some((l) => l.stream === "stderr" && l.text === "ws stderr"), JSON.stringify(logs.json?.lines));
 	H.check("每行带节点采集序号", (logs.json?.lines || []).every((l) => Number.isInteger(l.sequence)), JSON.stringify(logs.json?.lines?.map((l) => l.sequence)));
 
-	// 节点说「这台机器上没有那次执行的档案」→ 410（不能伪装成「这次什么都没打印」）。
+	// (a) 这条任务刚被真读到过日志：节点回 no_local_archive 时按 #810 契约回 200 + 快照。
+	const seenRequestIds = new Set([req.requestId]);
+	await waitLogTailStored(server.dbPath, taskId, attempt);
 	{
-		const p = H.req(base, V.P.taskLogs(NS, taskId), { session });
-		const req2 = await pollUntil("第二条 logs_request", async () => mock.framesOf("logs_request").find((f) => f.requestId !== req.requestId), { timeoutMs: 4000 });
+		const response = await replyNoLocalArchive(base, session, mock, taskId, seenRequestIds);
+		V.expectStatus("已真读过日志的终态任务 → 节点回 no_local_archive 是 200（快照兜底）", response, 200);
+		H.eq("快照响应必须明示 snapshot:true（不是实时读到的）", response.json?.snapshot, true);
+		H.check("快照响应带 snapshotAt（说的是这些行有多旧）",
+			typeof response.json?.snapshotAt === "string" && response.json.snapshotAt.length > 0, JSON.stringify(response.json?.snapshotAt));
+		H.eq("快照行就是刚才真读到的那两行", (response.json?.lines || []).map((l) => l.text).join("|"), "ws stdout|ws stderr");
+	}
+
+	// (b) G3-D3 的反向判据：从未读过日志的终态任务回 no_local_archive 仍然是 410。
+	{
+		const neverReadId = await emitTask(base, seeded.sendKey, capSource, "ws.logs.never-read");
+		const { dispatch, grant } = await dispatchAcceptGrant(mock);
+		H.eq("never-read 任务的派发属于它自己", dispatch.taskId, neverReadId);
 		mock.conn.send({
-			type: "logs_response",
-			taskId,
-			requestId: req2.requestId,
-			stdout: "",
-			stderr: "",
-			truncated: false,
-			bytes: 0,
-			error: "no_local_archive",
+			type: "task.result",
+			taskId: neverReadId,
+			attempt: grant.attempt,
+			node: mock.name,
+			leaseId: grant.leaseId,
+			phase: "succeeded",
+			exitCode: 0,
+			result: { summary: "no logs were ever read", artifacts: [] },
+			startedAt: new Date().toISOString(),
+			finishedAt: new Date().toISOString(),
 		});
-		const r = await p;
-		V.expectReason("节点回 no_local_archive → 410（缺档案不是空成功）", r, 410, "no_local_archive");
+		await pollUntil("never-read 任务进入终态", async () => {
+			const t = await getTask(base, session, neverReadId);
+			return t.status?.phase === "succeeded" ? t : null;
+		});
+		const response = await replyNoLocalArchive(base, session, mock, neverReadId, new Set());
+		V.expectReason("从未读过日志的终态任务，节点回 no_local_archive → 410（缺档案不是空成功）",
+			response, 410, "no_local_archive");
 	}
 
 	// 还没有任何 attempt 的任务（pending）：中枢没有档案可问 → 410，不发帧。
@@ -738,7 +786,7 @@ async function main() {
 		// 一个 pending 任务（不部署 → 不会派发）供日志 410 断言用。
 		const pendingTaskId = await emitTask(server.base, seeded.sendKey, pendingSource, "ws.logs.pending");
 
-		await partLogs(server.base, session, seeded, mock, taskId, attempt, pendingTaskId);
+		await partLogs(server, session, seeded, mock, taskId, attempt, pendingTaskId, capSource);
 		await partReject(server.base, session, seeded, mock, capSource);
 		await partCancel(server.base, session, seeded, mock, capSource, pendingSource);
 

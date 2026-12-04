@@ -191,6 +191,9 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 			"started_at", "finished_at", "reaped_at", "reclaim_reason",
 			"capability_id", "artifacts", "result_json", "result_accepted_at",
 		},
+		"task_log_tails": {
+			"task_id", "attempt", "node_id", "lines", "truncated", "byte_size", "stored_at",
+		},
 		"task_artifact_objects":   {"id", "created_at", "expired_at", "purged_at"},
 		"task_artifact_uploads":   {"id", "task_id", "attempt", "path", "sha256", "size", "object_id", "expires_at"},
 		"task_artifact_manifests": {"task_id", "attempt", "namespace_id", "capability_id", "path", "sha256", "size", "object_id", "published_at", "expires_at", "expired_at", "result_ref"},

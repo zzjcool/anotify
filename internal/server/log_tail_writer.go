@@ -23,8 +23,9 @@ type logTailWriter struct {
 	order []string
 	wake  chan struct{}
 
-	// saved 只在测试里非 nil：落库后回调一次，让断言等信号而不是轮询。
-	saved func(store.TaskLogTail)
+	// published 是**私有测试 seam**（生产恒为 nil）：快照提交进库、即对读侧可见时调用一次，
+	// 让回归用例等发布信号而不是轮询库；不是 wire 契约、不是构造参数、不参与生产行为。
+	published func(store.TaskLogTail)
 }
 
 func newLogTailWriter(db *store.DB, logger *slog.Logger) *logTailWriter {
@@ -94,8 +95,8 @@ func (w *logTailWriter) Run(ctx context.Context) {
 					"task_id", tail.TaskID, "attempt", tail.Attempt, "error", err)
 				continue
 			}
-			if w.saved != nil {
-				w.saved(tail)
+			if w.published != nil {
+				w.published(tail)
 			}
 		}
 	}

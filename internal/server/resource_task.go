@@ -774,7 +774,8 @@ func (a *taskAPI) runLogStream(ctx context.Context, w io.Writer, flusher http.Fl
 				a.rememberLogTail(ctx, task, streamAttempt, tail, tailTruncated)
 			}
 			a.writeStreamEvent(w, flusher, "end", taskLogStreamEvent{
-				TaskID: task.ID, Attempt: streamAttempt, Phase: phase,
+				TaskID: task.ID, Attempt: streamAttempt,
+				Phase: a.logEndPhase(ctx, task, streamAttempt, phase),
 			})
 			return
 		}
@@ -912,7 +913,8 @@ func (a *taskAPI) writeLogSnapshotEvent(ctx context.Context, w io.Writer, flushe
 		return true
 	}
 	a.writeStreamEvent(w, flusher, "end", taskLogStreamEvent{
-		TaskID: task.ID, Attempt: tailAttempt, Phase: phase,
+		TaskID: task.ID, Attempt: tailAttempt,
+		Phase: a.logEndPhase(ctx, task, tailAttempt, phase),
 	})
 	return true
 }
@@ -937,18 +939,33 @@ func (a *taskAPI) rememberLogTail(ctx context.Context, task *store.Task, attempt
 	})
 }
 
+// trimLogTail 取尾部一段；**至少保留最后一行**，哪怕它自己就超预算——单行可达
+// protocol.LogLineTextMaxBytes（64 KiB），清空会让长行失败的任务没有任何证据（#810 review 4）。
 func trimLogTail(lines []protocol.LogLine, budget int) ([]protocol.LogLine, int) {
 	total := 0
 	start := len(lines)
 	for start > 0 {
 		size := len(lines[start-1].Text) + taskLogLineOverheadBytes
-		if total+size > budget {
+		if total+size > budget && start < len(lines) {
 			break
 		}
 		total += size
 		start--
 	}
 	return lines[start:], total
+}
+
+// logEndPhase 是 end 帧要报的相位：跟随历史 attempt 时用它自己的相位（task_attempts.phase），
+// 否则用调用方给的、任务收尾时的相位（当前 attempt 的终态 / 被取代时可能活跃）。#810 review 2。
+func (a *taskAPI) logEndPhase(ctx context.Context, task *store.Task, attempt int, fallback string) string {
+	if task == nil || attempt <= 0 || attempt >= task.Attempt {
+		return fallback
+	}
+	att, err := a.d.DB.GetTaskAttempt(ctx, task.ID, attempt)
+	if err != nil || att == nil || att.Phase == "" {
+		return fallback
+	}
+	return att.Phase
 }
 
 // ---------- GET …/tasks/{taskId}/emissions ----------

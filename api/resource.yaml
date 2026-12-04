@@ -2413,7 +2413,8 @@ paths:
           的相位，此时可能是活跃相位）。被取代是可判定的：中枢比对任务事实的 `attempt`，
           不靠节点回包（节点按显式 `attempt` 定位，永远回同一次执行）。连接之前就已被
           取代的 attempt 是**完整的历史档案**（显式 `attempt` 指定它）：中枢把档案推完再
-          正常 `end`（不带 `reason`）——「回头查看失败现场」正是这个用法。
+          正常 `end`（不带 `reason`，`phase` 是**那次执行自己的**相位）——「回头查看
+          失败现场」正是这个用法。
         - `error`：取不到日志（`reason` 用与 `GET …/logs` 相同的封闭码），连接随即关闭。
 
         增量是**协议级**的：首帧之后中枢只按 `afterSequence`（= 已推过的最后序号）向节点要
@@ -5427,8 +5428,11 @@ components:
         phase:
           type: string
           description: |
-            `end` 事件里任务当时所在的相位。正常收尾是终态（succeeded / failed /
-            cancelled / abandoned）；跟随的 attempt 被新 attempt 取代时也可能是活跃相位。
+            `end` 事件的相位。跟随的是**历史 attempt**（连接前就已被新 attempt 取代）时，
+            是**那次执行自己的**相位（`task_attempts.phase`：终态或 `requeued`，重跑之后
+            任务可能又在 running，不能拿任务此刻的相位冒充它）。其余收尾是任务收尾时所在
+            的相位：正常终态（succeeded / failed / cancelled / abandoned），或跟随时被取代
+            时可能活跃的相位。
         reason:
           type: string
           description: |

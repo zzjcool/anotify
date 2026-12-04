@@ -29,8 +29,9 @@ type TaskLogTail struct {
 // SaveTaskLogTail 写一个 (task, attempt) 的尾段快照；同键重写幂等，
 // 且**内容不变时保留原来的 StoredAt**（snapshotAt 说的是这些行有多旧，不是谁刚读过）。
 //
-// 只接受**不更窄**的覆盖（#810 review）：读侧的 tailLines / sinceSeconds 只回一段窗口，
-// 用它盖掉一份完整尾段，会让「节点掉线后还能看到最后 32 KiB」退化成几行且声称完整。
+// 只接受**不更窄**的覆盖（#810 review），而「窄/宽」只用 ByteSize 一个度量（= 行文字
+// 加每行开销，行数已含在里面）：读侧的 tailLines / sinceSeconds 只回一段窗口，用它盖掉
+// 一份完整尾段，会让「节点掉线后还能看到最后 32 KiB」退化成几行且声称完整。
 func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 	if tail.TaskID == "" || tail.Attempt <= 0 {
 		return fmt.Errorf("save task log tail: taskID/attempt required")
@@ -52,12 +53,12 @@ func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 		return fmt.Errorf("save task log tail %s: begin: %w", tail.TaskID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var oldLines, oldBytes int
+	var oldBytes int
 	switch err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(json_array_length(lines), 0), byte_size FROM task_log_tails WHERE task_id = ? AND attempt = ?`,
-		tail.TaskID, tail.Attempt).Scan(&oldLines, &oldBytes); {
+		`SELECT byte_size FROM task_log_tails WHERE task_id = ? AND attempt = ?`,
+		tail.TaskID, tail.Attempt).Scan(&oldBytes); {
 	case err == nil:
-		if len(lines) < oldLines || tail.ByteSize < oldBytes {
+		if tail.ByteSize < oldBytes {
 			return nil // 更窄的读不是「更新的快照」：留着更完整的那份
 		}
 	case !errors.Is(err, sql.ErrNoRows):

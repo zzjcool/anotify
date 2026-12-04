@@ -108,12 +108,12 @@ func newTaskResEnv(t *testing.T) *taskResEnv {
 	return env
 }
 
-// startTestLogTails 起一条生产同形的尾段写者；saved 用于让断言等落库信号。
+// startTestLogTails 起一条生产同形的尾段写者；published 用于让断言等落库信号。
 func startTestLogTails(t *testing.T, db *store.DB, saved chan<- store.TaskLogTail) *logTailWriter {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	writer := newLogTailWriter(db, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	writer.saved = func(tail store.TaskLogTail) {
+	writer.published = func(tail store.TaskLogTail) {
 		select {
 		case saved <- tail:
 		default:

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -116,6 +117,45 @@ func TestTaskLogTailRejectsNarrowerSnapshot(t *testing.T) {
 	}
 	if len(got.Lines) != 4 || got.StoredAt != 1795722001 {
 		t.Fatalf("更完整的快照必须能覆盖：%+v", got)
+	}
+}
+
+// TestTaskLogTailNarrowIsMeasuredInBytesOnly 钉「窄/宽」只有一个度量（#810 review 5）：
+// 三行但字节更少的快照仍然比一行大快照窄——按字节拒绝，不把行数当第二个尺度。
+func TestTaskLogTailNarrowIsMeasuredInBytesOnly(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "log-tail-unit", 1)
+	node := v4Node(t, db, "log-tail-unit-node", 1)
+	task := v4Task(t, db, nsID, c, "tr_log_tail_unit", "")
+	_, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-"+task.ID)
+
+	oneBig := []protocol.LogLine{{Sequence: 1, Stream: protocol.LogStreamStdout, Text: strings.Repeat("x", 24<<10), At: "2026-11-30T10:00:00Z"}}
+	if err := db.SaveTaskLogTail(ctx, TaskLogTail{
+		TaskID: task.ID, Attempt: attempt, NodeID: node.ID,
+		Lines: oneBig, ByteSize: 24<<10 + 128, StoredAt: 1795721842,
+	}); err != nil {
+		t.Fatalf("save big log tail: %v", err)
+	}
+
+	threeSmall := []protocol.LogLine{
+		{Sequence: 1, Stream: protocol.LogStreamStdout, Text: strings.Repeat("a", 800), At: "2026-11-30T10:00:00Z"},
+		{Sequence: 2, Stream: protocol.LogStreamStdout, Text: strings.Repeat("b", 800), At: "2026-11-30T10:00:01Z"},
+		{Sequence: 3, Stream: protocol.LogStreamStdout, Text: strings.Repeat("c", 800), At: "2026-11-30T10:00:02Z"},
+	}
+	if err := db.SaveTaskLogTail(ctx, TaskLogTail{
+		TaskID: task.ID, Attempt: attempt, NodeID: node.ID,
+		Lines: threeSmall, ByteSize: 3 * (800 + 128), StoredAt: 1795721999,
+	}); err != nil {
+		t.Fatalf("save narrow-by-bytes log tail: %v", err)
+	}
+	got, err := db.GetTaskLogTail(ctx, task.ID, attempt)
+	if err != nil {
+		t.Fatalf("get log tail: %v", err)
+	}
+	if len(got.Lines) != 1 || got.ByteSize != 24<<10+128 {
+		t.Fatalf("字节更少的快照覆盖了更大的旧快照：%+v", got.ByteSize)
 	}
 }
 

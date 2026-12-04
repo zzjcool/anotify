@@ -671,6 +671,11 @@ func TestTaskLogStreamFollowsHistoricalAttemptArchive(t *testing.T) {
 	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 2, nodeName: env.node.Name})
 	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
 	env.insertAttempt(taskID, 2, env.node.ID, env.node.Name)
+	// 那次执行已经失败，任务重跑后又在 running：历史收尾的 phase 必须说 attempt 1 的结论（#810 review 2）。
+	if _, err := env.db.Exec(`UPDATE task_attempts SET phase = ? WHERE task_id = ? AND attempt = 1`,
+		store.TaskFailed, taskID); err != nil {
+		t.Fatalf("seed attempt 1 phase: %v", err)
+	}
 
 	lines := []protocol.LogLine{logLine(1, "attempt-1-failure-line")}
 	seen := make(chan *protocol.LogsRequestFrame, 8)
@@ -701,6 +706,9 @@ func TestTaskLogStreamFollowsHistoricalAttemptArchive(t *testing.T) {
 	if last.Data["attempt"] != float64(1) {
 		t.Fatalf("end 必须说被跟随的那次执行（attempt 1），得到 %v", last.Data["attempt"])
 	}
+	if last.Data["phase"] != store.TaskFailed {
+		t.Fatalf("end.phase 必须是那次执行的相位（failed），不是任务此刻的 running：%+v", last.Data)
+	}
 	req := drainLogRequests(t, seen, 1)[0]
 	if req.Attempt != 1 {
 		t.Fatalf("logs_request.attempt = %d，want 1（显式跟随历史执行）", req.Attempt)
@@ -708,6 +716,70 @@ func TestTaskLogStreamFollowsHistoricalAttemptArchive(t *testing.T) {
 	tail := env.waitLogTail(taskID, 1)
 	if len(tail.Lines) != 1 || tail.Lines[0].Text != "attempt-1-failure-line" {
 		t.Fatalf("历史 attempt 的尾段快照应按它自己的键落库，得到 %+v", tail.Lines)
+	}
+}
+
+// TestTaskLogStreamHistoricalSnapshotEndCarriesAttemptPhase 钉 #810 review 2 的另一半：
+// 历史 attempt 走快照兜底时，end 的 phase 也只能是那次执行的相位。
+func TestTaskLogStreamHistoricalSnapshotEndCarriesAttemptPhase(t *testing.T) {
+	env := newTaskResEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 2, nodeName: "node-next"})
+	env.insertAttempt(taskID, 1, "nd_hist_snap_gone", "node-gone")
+	env.insertAttempt(taskID, 2, "nd_hist_snap_next", "node-next")
+	if _, err := env.db.Exec(`UPDATE task_attempts SET phase = ? WHERE task_id = ? AND attempt = 1`,
+		store.TaskFailed, taskID); err != nil {
+		t.Fatalf("seed attempt 1 phase: %v", err)
+	}
+	if err := env.db.SaveTaskLogTail(context.Background(), store.TaskLogTail{
+		TaskID: taskID, Attempt: 1, NodeID: "nd_hist_snap_gone",
+		Lines: []protocol.LogLine{logLine(1, "boom")}, ByteSize: 300, StoredAt: 1795721900,
+	}); err != nil {
+		t.Fatalf("seed log tail: %v", err)
+	}
+
+	resp, stop := sseServer(t, env, env.taskPath(env.ns, taskID, "/logs/stream")+"?attempt=1")
+	defer stop()
+	frames := readSSE(t, resp, "end", "error")
+	last := frames[len(frames)-1]
+	if last.Event != "end" || last.Data["phase"] != store.TaskFailed {
+		t.Fatalf("历史 attempt 的快照收尾必须带它自己的相位（failed），得到 %+v", last)
+	}
+}
+
+// TestTrimLogTailKeepsOversizedLastLine 钉 #810 review 4：末行自己就超预算时也要留下它，
+// 否则「打了一条长行然后失败」的任务连唯一那行证据都落不了快照。
+func TestTrimLogTailKeepsOversizedLastLine(t *testing.T) {
+	long := strings.Repeat("x", 40<<10)
+	lines := []protocol.LogLine{logLine(1, "before"), logLine(2, long)}
+	tail, size := trimLogTail(lines, taskLogTailBudgetBytes)
+	if len(tail) != 1 || tail[0].Text != long {
+		t.Fatalf("超预算的末行必须保留（得到 %d 行）", len(tail))
+	}
+	if want := len(long) + taskLogLineOverheadBytes; size != want || size <= taskLogTailBudgetBytes {
+		t.Fatalf("ByteSize = %d，want %d（实际留下的字节，哪怕超过预算）", size, want)
+	}
+	if got, n := trimLogTail(nil, taskLogTailBudgetBytes); len(got) != 0 || n != 0 {
+		t.Fatalf("没有行时不能凭空造一行：%+v / %d", got, n)
+	}
+}
+
+// TestTaskLogsOversizedLineStillSnapshots 是上一条的读侧：单行超预算也必须落进尾段快照。
+func TestTaskLogsOversizedLineStillSnapshots(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskSucceeded, attempt: 1, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
+	long := strings.Repeat("y", 40<<10)
+	_ = replyLogsLoop(t, env, func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+		frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 1}
+		frame.SetLogLines([]protocol.LogLine{logLine(1, long)})
+		return frame
+	}, nil, nil)
+
+	rr := env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs"), nil)
+	trWant(t, rr, http.StatusOK)
+	tail := env.waitLogTail(taskID, 1)
+	if len(tail.Lines) != 1 || tail.Lines[0].Text != long {
+		t.Fatalf("单行超预算也必须落快照（得到 %d 行，首行长度 %d）", len(tail.Lines), len(tail.Lines[0].Text))
 	}
 }
 
