@@ -9,18 +9,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
+
 	"github.com/zzjcool/anotify/internal/auth"
+	"github.com/zzjcool/anotify/internal/auth/authtest"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
 type recoveryTestEnv struct {
-	mux      http.Handler
-	db       *store.DB
-	svc      *auth.Service
-	userID   string
-	username string
-	cookie   *http.Cookie
-	rl       *rateLimiters
+	mux          http.Handler
+	db           *store.DB
+	svc          *auth.Service
+	userID       string
+	username     string
+	cookie       *http.Cookie
+	rl           *rateLimiters
+	password     string
+	sessionStart int64
 }
 
 func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
@@ -45,9 +50,30 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 	if err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	sess, err := svc.Sessions().Create(uid, "Test · Linux")
-	if err != nil {
+	tok := "test-session-" + uid
+	now := store.Now()
+	sess := &store.Session{
+		ID:         store.NewSessionID(),
+		UserID:     uid,
+		TokenHash:  auth.HashSessionToken(tok),
+		DeviceName: "Test · Linux",
+		CreatedAt:  now - 3600,
+		ExpiresAt:  now + 3600,
+		LastSeen:   now - 3600,
+	}
+	if err := db.CreateSession(sess); err != nil {
 		t.Fatalf("create session: %v", err)
+	}
+	const reauthPassword = "test-only-not-secret"
+	if _, err := svc.SetPassword(uid, "", reauthPassword); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	pwRec, err := db.GetUserPassword(uid)
+	if err != nil {
+		t.Fatalf("get password: %v", err)
+	}
+	if err := db.SetUserPassword(uid, pwRec.Hash, now-7200); err != nil {
+		t.Fatalf("backdate password: %v", err)
 	}
 
 	lims := newRateLimiters(Config{})
@@ -59,11 +85,16 @@ func newRecoveryTestEnv(t *testing.T) *recoveryTestEnv {
 	mux.Handle("/v1/auth/passkeys/", noStore(sessMW(http.HandlerFunc(authH.passkeysItem))))
 	mux.Handle("/v1/auth/recovery/regenerate", noStore(sessMW(http.HandlerFunc(authH.recoveryRegenerate))))
 	mux.Handle("/v1/auth/recovery/status", noStore(sessMW(http.HandlerFunc(authH.recoveryStatus))))
+	mux.Handle("/v1/auth/stepup/passkey/options", noStore(sessMW(http.HandlerFunc(authH.stepUpOptions))))
+	mux.Handle("/v1/auth/stepup/passkey", noStore(sessMW(http.HandlerFunc(authH.stepUpAssertion))))
+	mux.Handle("/v1/auth/password", noStore(sessMW(http.HandlerFunc(authH.password))))
 	mux.Handle("/v1/auth/", noStore(http.HandlerFunc(authH.ServeHTTP)))
 
 	return &recoveryTestEnv{
 		mux: mux, db: db, svc: svc, userID: uid, username: "recuser", rl: lims,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
+		cookie:       &http.Cookie{Name: auth.SessionCookieName, Value: tok},
+		password:     reauthPassword,
+		sessionStart: sess.CreatedAt,
 	}
 }
 
@@ -94,8 +125,16 @@ func TestRecovery_HTTP_RegenerateLoginStatus(t *testing.T) {
 		t.Fatalf("regenerate without cookie: %d %s", rr.Code, rr.Body.String())
 	}
 
-	// 登录后 regenerate
 	rr = recReq(t, env, "POST", "/v1/auth/recovery/regenerate", nil, true)
+	if rr.Code != 403 {
+		t.Fatalf("regenerate without step-up: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": "wrong"}, true)
+	if rr.Code != 403 {
+		t.Fatalf("regenerate with wrong password: %d %s", rr.Code, rr.Body.String())
+	}
+
+	rr = recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": env.password}, true)
 	if rr.Code != 200 {
 		t.Fatalf("regenerate: %d %s", rr.Code, rr.Body.String())
 	}
@@ -226,7 +265,7 @@ func TestRecovery_HTTP_LoginRateLimitUser(t *testing.T) {
 
 func TestRecovery_HTTP_LoginDisabledAccount(t *testing.T) {
 	env := newRecoveryTestEnv(t)
-	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", nil, true)
+	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": env.password}, true)
 	if rr.Code != 200 {
 		t.Fatalf("regenerate: %d %s", rr.Code, rr.Body.String())
 	}
@@ -248,5 +287,255 @@ func TestRecovery_HTTP_LoginDisabledAccount(t *testing.T) {
 	msg, _ := decodeBody(t, rr)["error"].(string)
 	if msg != "账户已被禁用，请联系管理员" {
 		t.Fatalf("文案 = %q，期望固定的「账户已被禁用，请联系管理员」", msg)
+	}
+}
+
+// TestRecoveryRegenerate_StepUpPasswordRateLimited 重签前的当前密码复核会跑 argon2：
+// 盗来的会话不能靠它无限猜密码（#598⑤，口径与 passwordLogin 一致）。
+func TestRecoveryRegenerate_StepUpPasswordRateLimited(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	for i := 0; i < rlStepUpPasswordUserPerMin; i++ {
+		rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": "wrong-password"}, true)
+		if rr.Code != 403 {
+			t.Fatalf("第 %d 次猜测应 403, got %d %s", i+1, rr.Code, rr.Body.String())
+		}
+	}
+	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": env.password}, true)
+	if rr.Code != 429 {
+		t.Fatalf("额度用尽后即使密码正确也应 429, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+// TestStepUp_HTTP_Gates 守住 #598⑤ 的复核入口：匿名、无 Passkey、无效断言都不放行。
+func TestStepUp_HTTP_Gates(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+
+	if rr := recReq(t, env, "POST", "/v1/auth/stepup/passkey/options", nil, false); rr.Code != 401 {
+		t.Fatalf("匿名 stepup options: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := recReq(t, env, "POST", "/v1/auth/stepup/passkey/options", nil, true); rr.Code != 400 {
+		t.Fatalf("无 Passkey 的账户 stepup options 应 400, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := recReq(t, env, "POST", "/v1/auth/stepup/passkey", map[string]any{"id": "bogus"}, true); rr.Code != 403 {
+		t.Fatalf("伪造断言的 stepup: %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+// TestRecoveryRegenerate_NoPasswordRequiresStepUpToken：无密码账户缺/错 stepUpToken 都是 403。
+func TestRecoveryRegenerate_NoPasswordRequiresStepUpToken(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	for _, body := range []any{nil, map[string]string{"stepUpToken": "bogus"}} {
+		rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", body, true)
+		if rr.Code != 403 {
+			t.Fatalf("无密码账户缺 stepUpToken 应 403, body=%v got %d %s", body, rr.Code, rr.Body.String())
+		}
+	}
+	if _, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+}
+
+func passkeyStepUpToken(t *testing.T, env *recoveryTestEnv, authn *authtest.Authenticator) (string, int) {
+	t.Helper()
+	rr := recReq(t, env, "POST", "/v1/auth/stepup/passkey/options", nil, true)
+	if rr.Code != 200 {
+		return "", rr.Code
+	}
+	var assertion protocol.CredentialAssertion
+	if err := json.Unmarshal(rr.Body.Bytes(), &assertion); err != nil {
+		t.Fatalf("decode assertion options: %v", err)
+	}
+	body, err := authn.Assertion(&assertion)
+	if err != nil {
+		t.Fatalf("sign assertion: %v", err)
+	}
+	req := httptest.NewRequest("POST", "/v1/auth/stepup/passkey", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(env.cookie)
+	rec := httptest.NewRecorder()
+	env.mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		return "", rec.Code
+	}
+	var out struct {
+		StepUpToken string `json:"stepUpToken"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode step-up result: %v", err)
+	}
+	return out.StepUpToken, rec.Code
+}
+
+// TestStepUpPasskey_HTTP_PipelineAllowsRegenerate 是 #598⑤ 的成功路径（review 第 3 条）：
+// options → 签名 → stepUpToken → 重签 200，坏掉时只表现为「无密码账户永远无法重签」。
+func TestStepUpPasskey_HTTP_PipelineAllowsRegenerate(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(env.userID, "test-passkey", env.sessionStart-60)
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := env.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+
+	token, code := passkeyStepUpToken(t, env, authn)
+	if code != 200 || token == "" {
+		t.Fatalf("Passkey 复核应换到一次性凭证: code=%d token=%q", code, token)
+	}
+	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"stepUpToken": token}, true)
+	if rr.Code != 200 {
+		t.Fatalf("带合法 stepUpToken 的重签应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	var regen map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &regen); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if codes, ok := regen["recoveryCodes"].([]any); !ok || len(codes) == 0 {
+		t.Fatalf("missing recoveryCodes: %v", regen)
+	}
+	if rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"stepUpToken": token}, true); rr.Code != 403 {
+		t.Fatalf("stepUpToken 第二次使用应 403, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+// TestStepUpPasskey_HTTP_RejectsCredentialRegisteredInThisSession：本会话里加的 Passkey 不算复核材料。
+func TestStepUpPasskey_HTTP_RejectsCredentialRegisteredInThisSession(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(env.userID, "attacker-passkey", store.Now())
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := env.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+	if _, code := passkeyStepUpToken(t, env, authn); code != 403 {
+		t.Fatalf("本会话内登记的 Passkey 不能换复核凭证, got %d", code)
+	}
+	if rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", nil, true); rr.Code != 403 {
+		t.Fatalf("重签应 403, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+// TestRecoveryRegenerate_RejectsPasswordSetInThisSession 复现 review 第 1 条：
+// Cookie → 设密码 → 拿它过复核 → 重签，必须 403 且不作废任何恢复码。
+func TestRecoveryRegenerate_RejectsPasswordSetInThisSession(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	const fresh = "test-only-not-secret"
+	rr := recReq(t, env, "POST", "/v1/auth/password", map[string]string{"newPassword": fresh}, true)
+	if rr.Code != 200 {
+		t.Fatalf("首次设置密码应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	before, err := env.db.CountUnusedRecoveryCodes(env.userID)
+	if err != nil {
+		t.Fatalf("count codes: %v", err)
+	}
+	rr = recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": fresh}, true)
+	if rr.Code != 403 {
+		t.Fatalf("本会话内设置的密码不能当复核材料, got %d %s", rr.Code, rr.Body.String())
+	}
+	if after, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil || after != before {
+		t.Fatalf("被拒的重签不得作废旧码: before=%d after=%d err=%v", before, after, err)
+	}
+}
+
+// TestRecoveryRegenerate_SameSecondBootstrapStillForbidden 是 review 第 1 条的复现链：
+// 老账户的会话 Cookie → 设密码（零因子自举 200）→ 立刻拿它过复核 → 重签必须 403（同一秒也不行）。
+func TestRecoveryRegenerate_SameSecondBootstrapStillForbidden(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	now := store.Now()
+	if _, err := env.db.Exec(`UPDATE users SET created_at = ? WHERE id = ?`, now-86400, env.userID); err != nil {
+		t.Fatalf("backdate user: %v", err)
+	}
+	if err := env.db.SetUserPassword(env.userID, "", now-86400); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	tok := "same-second-" + env.userID
+	if err := env.db.CreateSession(&store.Session{
+		ID:         store.NewSessionID(),
+		UserID:     env.userID,
+		TokenHash:  auth.HashSessionToken(tok),
+		DeviceName: "Test · Linux",
+		CreatedAt:  now,
+		ExpiresAt:  now + 3600,
+		LastSeen:   now,
+	}); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	env.cookie = &http.Cookie{Name: auth.SessionCookieName, Value: tok}
+
+	const fresh = "test-only-not-secret"
+	if rr := recReq(t, env, "POST", "/v1/auth/password", map[string]string{"newPassword": fresh}, true); rr.Code != 200 {
+		t.Fatalf("零因子账户的自举应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	before, err := env.db.CountUnusedRecoveryCodes(env.userID)
+	if err != nil {
+		t.Fatalf("count codes: %v", err)
+	}
+	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": fresh}, true)
+	if rr.Code != 403 {
+		t.Fatalf("自举出来的密码不能过复核（同一秒也不行）, got %d %s", rr.Code, rr.Body.String())
+	}
+	if after, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil || after != before {
+		t.Fatalf("被拒的重签不得作废旧码: before=%d after=%d err=%v", before, after, err)
+	}
+}
+
+// TestRecoveryRegenerate_RejectsCookieMintedCredential：有 Passkey 无密码时 Cookie 设不了密码。
+func TestRecoveryRegenerate_RejectsCookieMintedCredential(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(env.userID, "owner-passkey", env.sessionStart-60)
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := env.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+
+	before, err := env.db.CountUnusedRecoveryCodes(env.userID)
+	if err != nil {
+		t.Fatalf("count codes: %v", err)
+	}
+	const fresh = "test-only-not-secret"
+	rr := recReq(t, env, "POST", "/v1/auth/password", map[string]string{"newPassword": fresh}, true)
+	if rr.Code != 403 {
+		t.Fatalf("有 Passkey 时仅凭会话 Cookie 设密码必须 403, got %d %s", rr.Code, rr.Body.String())
+	}
+	token, code := passkeyStepUpToken(t, env, authn)
+	if code != 200 || token == "" {
+		t.Fatalf("Passkey 复核应换到一次性凭证: code=%d token=%q", code, token)
+	}
+	rr = recReq(t, env, "POST", "/v1/auth/password", map[string]string{"newPassword": fresh, "stepUpToken": token}, true)
+	if rr.Code != 200 {
+		t.Fatalf("带 Passkey 复核凭证设密码应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	if after, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil || after != before {
+		t.Fatalf("设密码不得作废恢复码: before=%d after=%d err=%v", before, after, err)
 	}
 }

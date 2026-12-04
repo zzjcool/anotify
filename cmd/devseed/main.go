@@ -38,6 +38,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
@@ -48,6 +49,8 @@ func main() {
 	username := flag.String("username", "demo", "用户名")
 	admin := flag.Bool("admin", false, "设为超管角色")
 	autoLoginFile := flag.String("autologin-file", "", "写一个自动登录页到指定路径（开发用；空=不写）")
+	// #598⑤：重签要先验身；E2E 走不了 WebAuthn，所以播种一个密码当「当前密码」（由 harness 取）。
+	password := flag.String("password", "", "同时设置密码登录的口令（空=不设密码）")
 	demo := flag.Bool("demo", false, "播种 v4 示例资源并用真实 HTTP 投递事件（需要 -demo-url 的服务器在跑；幂等）")
 	demoURL := flag.String("demo-url", "http://localhost:8080", "-demo 要连的服务器地址（事件走 HTTP、节点走 WS，都靠它）")
 	demoFollow := flag.Int("demo-follow-sec", 25, "-demo 有候选节点时等任务进终态的上限秒数")
@@ -95,6 +98,26 @@ func main() {
 	sendPlain, _, err := km.CreateKey(uid, "dev-send", []string{"notify:send"})
 	if err != nil {
 		log.Fatal(err)
+	}
+
+	if *password != "" {
+		svc, err := auth.NewService(db, auth.Config{
+			RPDisplayName: "Anotify DevSeed",
+			RPID:          "localhost",
+			RPOrigins:     []string{"http://localhost"},
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		st, err := svc.SetPassword(uid, "", *password)
+		if err != nil {
+			log.Fatal(err)
+		}
+		// 两列都是秒精度，判据是 >=：等过这一秒再建会话，否则种子库会被判成「本会话内刚设」。
+		for time.Now().Unix() <= st.UpdatedAt {
+			time.Sleep(20 * time.Millisecond)
+		}
+		fmt.Printf("PASSWORD=%s\n", *password)
 	}
 
 	sm := auth.NewSessionManager(db, 0, false)

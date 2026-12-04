@@ -42,12 +42,14 @@ type enrollAnonView struct {
 	Status        string `json:"status"`
 	InitiatorName string `json:"initiatorName,omitempty"` // 所有状态都回（建会话时已存发起者）
 	DeviceHint    string `json:"deviceHint,omitempty"`    // 仅 requested/approved/consumed
+	UserCode      string `json:"userCode,omitempty"`
 	ExpiresAt     int64  `json:"expiresAt"`
 }
 
 type enrollWatchResp struct {
 	Status             string `json:"status"`
 	DeviceHint         string `json:"deviceHint,omitempty"`
+	UserCode           string `json:"userCode,omitempty"`
 	CreatedAt          int64  `json:"createdAt"`
 	RequesterIP        string `json:"requesterIp,omitempty"`
 	RequesterUserAgent string `json:"requesterUserAgent,omitempty"`
@@ -67,7 +69,8 @@ type enrollRequestReq struct {
 }
 
 type enrollRequestResp struct {
-	Secret string `json:"secret"`
+	Secret   string `json:"secret"`
+	UserCode string `json:"userCode,omitempty"`
 }
 
 // ---------- 路由分发 ----------
@@ -175,7 +178,11 @@ func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id 
 		"ip", clientIP(r),
 		"device_hint", auth.SanitizeDeviceHint(req.DeviceHint),
 	)
-	writeJSON(w, 200, enrollRequestResp{Secret: secret})
+	resp := enrollRequestResp{Secret: secret}
+	if s, err := h.mgr.GetByID(id); err == nil {
+		resp.UserCode = auth.FormatUserCode(s.UserCode)
+	}
+	writeJSON(w, 200, resp)
 }
 
 // watch 旧设备轮询（需登录 Cookie，属主校验）。
@@ -194,6 +201,7 @@ func (h *passkeyEnrollHandler) watch(w http.ResponseWriter, r *http.Request, id 
 	writeJSON(w, 200, enrollWatchResp{
 		Status:             s.Status,
 		DeviceHint:         s.DeviceHint,
+		UserCode:           auth.FormatUserCode(s.UserCode),
 		CreatedAt:          s.CreatedAt,
 		RequesterIP:        s.RequesterIP,
 		RequesterUserAgent: s.RequesterUA,
@@ -393,6 +401,7 @@ func (h *passkeyEnrollHandler) toEnrollAnonView(s *store.CliAuthSession) enrollA
 	v := enrollAnonView{
 		SessionID:     s.ID,
 		Status:        s.Status,
+		UserCode:      auth.FormatUserCode(s.UserCode),
 		ExpiresAt:     s.ExpiresAt,
 		InitiatorName: h.initiatorName(s),
 	}

@@ -24,6 +24,32 @@
     `users_existing` / `accepting_registration`），`open` 额外打 `server.registration.open` WARN。
 - 新增匿名只读 `GET /v1/auth/registration` → `{"registration":"open"|"closed"}`（空库 + `first-user-only`
   折算为 `open`），供登录页判断是否展示注册入口；限流 120/min/IP。
+- **安全：重新生成恢复码要求「刚刚验过身份」**（#598⑤）。有密码的账户要再输一次当前密码
+  （argon2 复核，IP + 用户双维限速 10/min），没密码的账户要用一次 Passkey 断言换 5 分钟一次性凭证
+  （`POST /v1/auth/stepup/passkey/options` + `/stepup/passkey`）。**已有任一因子（密码或 Passkey）的
+  账户**，只凭会话 Cookie 换不到复核材料，`403`；复核失败/成功都进审计日志。
+  `POST /v1/auth/recovery/regenerate` 的请求体因此新增 `currentPassword` / `stepUpToken`
+  （契约见 `api/auth.yaml`）。零因子账户不在此列，见下面的「残余面」。
+  - **改登录因子本身也要复核**：首次设密码（`POST /v1/auth/password`）与补建 Passkey
+    （`/v1/auth/passkeys/register*`）同样要求一个已有因子——有密码给密码，没密码给 Passkey
+    断言换的 `stepUpToken`，否则 `403`。少了这一环，被偷的会话 Cookie 可以先造一把自己的密码/
+    Passkey，退出后再用它登录成新会话，复核的「凭据早于会话」判据就被绕开了。
+  - 复核材料必须**严格早于**本次会话：本次登录后新设的密码、新登记的 Passkey 都会被拒
+    （`403`，提示重新登录）。两列都是秒精度，相等时只有「注册把账户、凭据、会话写进同一秒」
+    这种放行（否则新用户第一次重签就被自己的注册拦下）。
+  - **限制（残余面）**：既没有密码、也没有 Passkey 的账户（只能用恢复码登录的那种；正常注册
+    不会产出这种状态）不存在可复核的因子，只能自举第一个凭据；仅凭会话无法区分机主与拿到
+    Cookie 的人。自举出来的凭据不能当本次会话的复核材料（与「凭据必须早于会话」同一条判据，
+    相等时按「账户是否也在同一秒建」分辨），但自举后退出、用新凭据登录成新会话，它就变成
+    「会话之前的凭据」——这一小段无法由服务端堵住（follow-up 见 #890）。这类账户在设置密码前
+    无法通过复核（也就无法重签），请在恢复码用尽前先登录并设置密码（安全页会提示）。
+  - **升级注意（行为变更）**：没有密码但有 Passkey 的账户，第一次设密码/再加 Passkey 时会要求
+    先做一次 Passkey 复核（安全页已经内置该流程）。
+- CLI 设备名按**字节**截断（服务端判据是 `len(deviceName) > 64`）：多字节主机名 / `$USER`
+  不会因为「≤64 字符但 >64 字节」在 `agent-login.sh` 建会话时 400（#598⑥）。
+- 新设备授权页的「本次短码」不再永远是空标签（#598⑧）：敲门响应、匿名 lookup 与旧设备侧的
+  watch 都带同一个短码，两边对一遍再批准；拿不到码（迁移前的老会话）时整行隐藏。完成态
+  隐藏「旧设备批准后才会创建凭证」的脚注（#598⑨）。
 - Passkey 注册两跳（`register/options`、`register`）补 IP 限流 10/min/IP（#574：此前只有密码注册有限流）。
 - 注册闸门在 store 的注册事务内判定（`BEGIN IMMEDIATE` 里数 `users`，与 INSERT 同事务），
   所以并发首注册仍然恰好一个账号成功。

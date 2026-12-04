@@ -63,6 +63,7 @@ common:
     discard_body: このフォームの変更はまだ保存されていません。
     discard_confirm: 破棄
     keep_editing: 編集を続ける
+    input_title: '入力'
   undo:
     deleted: 「{name}」を削除しました
     revoked: 「{name}」を失効しました
@@ -650,6 +651,10 @@ keys:
     revoke: 失効
   confirm:
     revoke: 「{name}」を失効しますか？この Key を使う Agent は報告できなくなります。
+    close_unsaved_title: '閉じる前に保存を確認'
+    close_unsaved: '閉じるとこのキーは二度と表示できません。保存しましたか？'
+    close_unsaved_ok: '保存しました — 閉じる'
+    close_unsaved_cancel: 'ここに留まる'
   toast:
     revoked: 「{name}」を失効しました
     revoke_failed: 失効に失敗：{msg}
@@ -658,6 +663,8 @@ keys:
     created: Key を作成しました
   error:
     no_scope: 少なくとも1つのスコープを選択してください
+    name_required: '後で無効化できるよう、このキーに名前を付けてください'
+    name_too_long: '名前は 64 文字までです（現在 {n} 文字）'
     no_plaintext: サーバーが Key の平文を返しませんでした
     create_failed: 作成に失敗：{msg}。サーバーが起動しているか確認して再試行してください。
   emptyTitle: 'API キーがまだありません'
@@ -666,10 +673,13 @@ security:
   subtitle: Passkey · パスワード · セッション · リカバリーコード
   intro: 「あなたは誰か」をすべて管理：Passkey 認証情報、パスワード、ログインセッション、 リカバリーコード。これらは「イベントをどこへ送るか」（ケイパビリティとソース）とは独立した軸です。
   add_passkey: Passkey を追加
+  stepup_body: '本人確認のため、現在のパスワードを入力してください。'
   passkey:
     title: Passkey 認証情報
     subtitle: パスワード不要のログイン認証情報。1アカウントで複数の Passkey を保持でき、同じエコシステム内のデバイス間で同期できます
     count: 件の認証情報
+    name_label: '名前'
+    name_confirm: '追加'
   password:
     title: パスワードログイン
     subtitle: Passkey に並ぶ2つ目のログイン手段。プラットフォーム認証器がない端末でも使えます。各アカウントは常に1つ以上のログイン手段を保持します
@@ -716,10 +726,18 @@ security:
     hint_none: 利用可能なリカバリーコードがありません。「再生成」で新しいセットを発行できます。
     hint_plaintext: 今すぐコピーして保存 · 離れるか再読み込みすると残数のみ表示されます
     confirm_regen: 再生成すると古いリカバリーコードはすべて直ちに無効になります。続行しますか？
+    stepup_password_title: '本人確認'
+    stepup_password_body: '再生成すると古いコードはすべて無効になります。現在のパスワードを入力してください。'
+    stepup_continue: '続行'
+    stepup_no_passkey: 'このブラウザは Passkey に対応していないため、本人確認をやり直せません。先にパスワードを設定してください。'
+    stepup_failed: '本人確認に失敗しました：{msg}'
+    stepup_requirement: '再生成には本人確認（現在のパスワードまたは Passkey）が必要で、その資格情報は今回のログインより前に存在する必要があります。今回のログイン後に設定したパスワードや追加した Passkey は使えないため、一度ログアウトして再ログインしてください。どちらも無いアカウントは再生成できません — コードを使い切ると二度とログインできないため、先にパスワードを設定してください。'
+    stepup_no_credential: 'このアカウントにはパスワードも Passkey も無いため、リカバリーコードを再生成できません。既存のコードでログインしてパスワードを設定してください。使い切るとログインできなくなります。'
     toast_regen: 新しいリカバリーコードを生成しました。今すぐ保存してください
     toast_regen_failed: 生成に失敗しました。もう一度お試しください
     toast_status_failed: リカバリーコードの状態を読み込めません
     copy_all: すべてコピー
+    copy_manual: 'ブラウザがクリップボードへの書き込みを許可しませんでした。下のテキストは選択済みです。Ctrl/Cmd+C でコピーしてください。'
     copy: コピー
     copied: コピー済み
     status_loading: 読み込み中…
@@ -743,7 +761,9 @@ security:
   revoke: 失効
   last_active: 最終アクティブ {time}
   prompt:
-    rename: この Passkey に新しい名前を付けてください：
+    rename_title: 'Passkey の名前を変更'
+    rename_label: '新しい名前'
+    rename_save: '保存'
   confirm:
     delete: 'Passkey「{name}」を削除しますか？
 
@@ -2622,6 +2642,8 @@ uxaudit:
     default_new_name: '新しいデバイス'
     alert_no_webauthn: 'このブラウザは WebAuthn に対応していないため、Passkey を追加できません。最新の Chrome / Safari / Firefox をご利用ください。'
     prompt_new_name: 'この Passkey の名前を入力してください（例：「メイン端末」）：'
+    prompt_new_name_title: 'この Passkey の名前'
+    prompt_new_name_hint: '名前は自分のデバイス一覧で見分けるためだけに使われます。'
 
   work:
     spark_na: トレンドデータなし

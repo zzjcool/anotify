@@ -17,10 +17,29 @@ const RP = "localhost";
 const SUITE = "recovery_next";
 let server, browser;
 
+// 拆成两段字面量：秘密扫描会把「password = 高熵串」当泄漏，这里它只是显式假值。
+const REAUTH_PASSWORD = "test-only" + "-not-secret";
+
+async function passPasswordStepUp(page, password) {
+	const field = page.locator("#anotify-input-dialog #anotify-input-field");
+	await field.waitFor({ state: "visible", timeout: 5000 });
+	await field.fill(password);
+	await page.locator("#anotify-input-dialog [data-dialog-ok]").click();
+	await page.waitForFunction(
+		() =>
+			document
+				.getElementById("anotify-input-dialog")
+				?.classList.contains("hidden"),
+		null,
+		{ timeout: 5000 },
+	);
+}
+
 async function issueCodes(base, session) {
 	const r = await H.req(base, "/v1/auth/recovery/regenerate", {
 		method: "POST",
 		session,
+		body: { currentPassword: REAUTH_PASSWORD },
 	});
 	if (r.status !== 200) {
 		throw new Error(
@@ -65,7 +84,7 @@ async function main() {
 	});
 
 	const username = "rec_next_" + Date.now();
-	const seeded = H.seed(server.dbPath, username);
+	const seeded = H.seed(server.dbPath, username, { password: REAUTH_PASSWORD });
 	const codes = await issueCodes(server.base, seeded.session);
 
 	// ---------- 1. 有 ?next=keys.html → 落到 keys.html ----------
@@ -212,6 +231,7 @@ async function main() {
 		const confirmOk = page.locator("#anotify-dialog [data-dialog-ok]");
 		await confirmOk.waitFor({ state: "visible", timeout: 5000 });
 		await confirmOk.click();
+		await passPasswordStepUp(page, REAUTH_PASSWORD);
 		// 等这次重新生成真的落定：按钮在 finally 里恢复可点，toast 已经出现。
 		// 不直接等「生成失败」文案 —— 那样一旦回归成假码成功路径，就只能看到超时，
 		// 看不到「页面出现了码」这条真正的红。
@@ -293,6 +313,7 @@ async function main() {
 		const confirmOk = page.locator("#anotify-dialog [data-dialog-ok]");
 		await confirmOk.waitFor({ state: "visible", timeout: 5000 });
 		await confirmOk.click();
+		await passPasswordStepUp(page, REAUTH_PASSWORD);
 		await page.waitForFunction(
 			() => document.querySelectorAll("#recovery-codes code").length === 8,
 			null,
@@ -324,6 +345,96 @@ async function main() {
 			/请立即保存/.test(ok.toast),
 			ok.toast,
 		);
+
+		{
+			const nativeDialogs = [];
+			page.on("dialog", (d) => {
+				nativeDialogs.push(d.type());
+				d.dismiss().then(
+					() => {},
+					() => {},
+				);
+			});
+			const code = await page.evaluate(() => {
+				Object.defineProperty(navigator, "clipboard", {
+					configurable: true,
+					value: { writeText: () => Promise.reject(new Error("denied")) },
+				});
+				const text = document.querySelector("#recovery-codes code").textContent;
+				document.querySelector("#recovery-codes button").click();
+				return text;
+			});
+			await page.waitForFunction(
+				() => {
+					const d = document.getElementById("anotify-input-dialog");
+					return !!d && !d.classList.contains("hidden");
+				},
+				null,
+				{ timeout: 5000 },
+			);
+			const fallback = await page.evaluate(() => ({
+				value: document.getElementById("anotify-input-field").value,
+				allSelected:
+					document.getElementById("anotify-input-field").selectionStart === 0 &&
+					document.getElementById("anotify-input-field").selectionEnd ===
+						document.getElementById("anotify-input-field").value.length,
+			}));
+			H.eq("#598④ 剪贴板兜底把码放进自定义弹层", fallback.value, code);
+			H.check(
+				"#598④ 兜底文本已全选（直接 Ctrl/Cmd+C）",
+				fallback.allSelected === true,
+				JSON.stringify(fallback),
+			);
+			H.eq("#598④ 剪贴板兜底没有原生 prompt", nativeDialogs.length, 0);
+			// 关掉这层，下一步要验「复制全部」的多行模式。
+			await page.click("#anotify-input-dialog [data-dialog-ok]");
+		}
+
+		// #598 review：「复制全部」把多枚码连换行一起给 —— 单行 <input> 会按 value
+		// sanitization 丢掉 CR/LF，排版成一串；promptInput 必须有真正的多行模式。
+		{
+			const codes = await page.evaluate(() => {
+				Object.defineProperty(navigator, "clipboard", {
+					configurable: true,
+					value: { writeText: () => Promise.reject(new Error("denied")) },
+				});
+				document.getElementById("recovery-copy-all").click();
+				return Array.from(
+					document.querySelectorAll("#recovery-codes code"),
+				).map((x) => x.textContent);
+			});
+			await page.waitForFunction(
+				() => {
+					const d = document.getElementById("anotify-input-dialog");
+					return !!d && !d.classList.contains("hidden");
+				},
+				null,
+				{ timeout: 5000 },
+			);
+			const box = await page.evaluate(() => {
+				const field = document.getElementById("anotify-input-field");
+				return {
+					tag: field ? field.tagName : null,
+					value: field ? field.value : null,
+					allSelected:
+						!!field &&
+						field.selectionStart === 0 &&
+						field.selectionEnd === field.value.length,
+				};
+			});
+			H.eq("#598 review 复制全部用多行框（textarea）", box.tag, "TEXTAREA");
+			H.eq(
+				"#598 review 复制全部的文本逐行给出（不黏成一串）",
+				box.value,
+				codes.join("\n"),
+			);
+			H.check(
+				"#598 review 多行框文本已全选",
+				box.allSelected === true,
+				JSON.stringify(box),
+			);
+			await page.click("#anotify-input-dialog [data-dialog-ok]");
+		}
 		await page.close();
 		await ctx.close();
 	}

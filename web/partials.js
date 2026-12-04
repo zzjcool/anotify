@@ -1751,7 +1751,6 @@
 			onclick: () => closeSidebar(),
 		});
 
-		/* ----- 顶栏 ----- */
 		const menuBtn = el(
 			"button",
 			{
@@ -2057,7 +2056,6 @@
 			),
 		);
 
-		/* ----- 重组 DOM ----- */
 		const footer = el("footer", {
 			class: "app-footer",
 			text: t(
@@ -4982,6 +4980,153 @@
 		});
 	}
 
+	let INPUT_DIALOG = null;
+	let INPUT_SETTLE = null;
+
+	function inputDialog() {
+		if (INPUT_DIALOG) return INPUT_DIALOG;
+		const backdrop = el("div", {
+			id: "anotify-input-dialog",
+			class: "modal-backdrop hidden",
+			role: "dialog",
+			"aria-modal": "true",
+			"aria-labelledby": "anotify-input-title",
+		});
+		const title = el("h3", {
+			id: "anotify-input-title",
+			class: "card-title",
+			text: "",
+		});
+		const headClose = el("button", {
+			type: "button",
+			class: "btn btn-ghost btn-icon",
+			"aria-label": t("common.action.close", "关闭"),
+			"data-dialog-close": "",
+			text: "×",
+		});
+		const head = el("div", { class: "modal-head" }, title, headClose);
+		const bodyText = el("p", { class: "card-sub", text: "" });
+		const label = el("label", {
+			class: "field-label",
+			for: "anotify-input-field",
+			text: "",
+		});
+		const input = el("input", {
+			id: "anotify-input-field",
+			class: "input",
+			type: "text",
+			autocomplete: "off",
+		});
+		/* 多行模式（#598 review）：单行 <input> 会丢 CR/LF，多枚恢复码会黏成一串。 */
+		const textarea = el("textarea", {
+			class: "input hidden",
+			autocomplete: "off",
+			rows: "8",
+			spellcheck: "false",
+		});
+		textarea.style.height = "180px";
+		textarea.style.resize = "vertical";
+		textarea.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, monospace";
+		const field = el("div", { class: "field" }, label, input, textarea);
+		const body = el("div", { class: "modal-body" }, bodyText, field);
+		const cancel = el("button", {
+			type: "button",
+			class: "btn btn-ghost",
+			"data-dialog-cancel": "",
+			text: t("common.dialog.cancel", "取消"),
+		});
+		const ok = el("button", {
+			type: "button",
+			class: "btn btn-primary",
+			"data-dialog-ok": "",
+			text: t("common.dialog.confirm", "确认"),
+		});
+		const foot = el("div", { class: "modal-foot" }, cancel, ok);
+		const panel = el("div", { class: "modal-panel" }, head, body, foot);
+		backdrop.append(panel);
+		document.body.append(backdrop);
+
+		const activeField = () => (INPUT_MULTILINE ? textarea : input);
+		const settle = (value) => {
+			if (!INPUT_SETTLE) return;
+			const resolve = INPUT_SETTLE;
+			INPUT_SETTLE = null;
+			input.value = "";
+			textarea.value = "";
+			closeModal(backdrop);
+			resolve(value);
+		};
+		const submit = () => settle(activeField().value);
+		cancel.addEventListener("click", () => settle(null));
+		headClose.addEventListener("click", () => settle(null));
+		ok.addEventListener("click", submit);
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				submit();
+			}
+		});
+		backdrop.addEventListener("click", (event) => {
+			if (event.target === backdrop) settle(null);
+		});
+		backdrop.addEventListener("modal:dismiss", (event) => {
+			event.preventDefault();
+			settle(null);
+		});
+
+		INPUT_DIALOG = {
+			backdrop,
+			title,
+			bodyText,
+			label,
+			field,
+			input,
+			textarea,
+			cancel,
+			ok,
+		};
+		return INPUT_DIALOG;
+	}
+
+	let INPUT_MULTILINE = false;
+	function promptInput(opts) {
+		const o = opts && typeof opts === "object" ? opts : {};
+		const dlg = inputDialog();
+		return new Promise((resolve) => {
+			if (INPUT_SETTLE) {
+				const prev = INPUT_SETTLE;
+				INPUT_SETTLE = null;
+				prev(null);
+			}
+			INPUT_SETTLE = resolve;
+			dlg.title.textContent = o.title || t("common.dialog.input_title", "输入");
+			dlg.bodyText.textContent = o.body || "";
+			dlg.bodyText.classList.toggle("hidden", !o.body);
+			dlg.label.textContent = o.label || "";
+			dlg.label.classList.toggle("hidden", !o.label);
+			INPUT_MULTILINE = !!o.multiline;
+			const active = INPUT_MULTILINE ? dlg.textarea : dlg.input;
+			const idle = INPUT_MULTILINE ? dlg.input : dlg.textarea;
+			dlg.input.classList.toggle("hidden", INPUT_MULTILINE);
+			dlg.textarea.classList.toggle("hidden", !INPUT_MULTILINE);
+			dlg.input.id = INPUT_MULTILINE ? "" : "anotify-input-field";
+			dlg.textarea.id = INPUT_MULTILINE ? "anotify-input-field" : "";
+			dlg.label.setAttribute("for", "anotify-input-field");
+			active.value = typeof o.value === "string" ? o.value : "";
+			idle.value = "";
+			dlg.input.type = o.type === "password" ? "password" : "text";
+			active.placeholder = o.placeholder || "";
+			dlg.ok.textContent = o.confirmLabel || t("common.dialog.confirm", "确认");
+			dlg.cancel.textContent = o.cancelLabel || t("common.dialog.cancel", "取消");
+			openModal(dlg.backdrop);
+			try {
+				active.focus({ preventScroll: true });
+				active.select();
+			} catch (e) {
+			}
+		});
+	}
+
 	function formSnapshot(root) {
 		const out = [];
 		if (!root || typeof root.querySelectorAll !== "function") return "";
@@ -6331,6 +6476,7 @@
 		errorFacts,
 		errorMessage,
 		confirmDanger,
+		promptInput,
 		guardDirty,
 		guardUnload,
 		undoBar,
@@ -6497,7 +6643,8 @@
 		   language (e.g. prefs ["zh-CN","en"] on a zh-CN page must NOT
 		   produce an English hint). */
 		let target = null;
-		for (const pref of prefs) {			let resolved = null;
+		for (const pref of prefs) {
+			let resolved = null;
 			/* exact match */
 			for (const lower of Object.keys(lowerToCanon)) {
 				if (lower === pref) {
