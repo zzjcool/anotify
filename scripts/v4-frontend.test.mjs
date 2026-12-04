@@ -3923,6 +3923,11 @@ test('#862 message rerun dialog really shows the declared resume policy (no hidd
   await run.get('task-rerun').fire('click'); await run.settle();
   assert.equal(run.get('rerun-resume').classList.contains('hidden'), true, '没声明 resume 时提示必须真的藏起来');
   assert.equal(b2Text(run.get('rerun-resume')).trim(), '', '没声明 resume 时不能残留上一次的提示');
+
+  run.cap.spec.lifecycle.resume = { when: ['script_failed'], mode: 'rerun', maxRounds: 0 };
+  await run.get('task-rerun').fire('click'); await run.settle();
+  assert.doesNotMatch(b2Text(run.get('rerun-resume')), /最多 0 轮/, 'maxRounds:0 不是「最多 0 轮」：要说清自动续跑当前是关闭的');
+  assert.match(b2Text(run.get('rerun-resume')), /当前关闭/, 'maxRounds:0 要写出当前关闭，人点之前就知道失败会直接走兜底');
 });
 
 test('#586 message logs render real plain-text lines (stderr kept, no JSON quoting) and a never-run task asks for no logs', async () => {

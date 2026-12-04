@@ -509,8 +509,14 @@
       const rounds = Number.isInteger(resume.maxRounds) ? resume.maxRounds : 1;
       const parts = [];
       if (resume.mode !== "rerun") return;
-      parts.push(t("message.v4.rerun_resume_auto", "这个能力声明了自动续跑（rerun）：失败码 {reasons} 时平台自己建一条重跑任务，最多 {rounds} 轮。")
-        .replace("{reasons}", resume.when.join(" / ")).replace("{rounds}", String(rounds)));
+      const reasons = resume.when.join(" / ");
+      if (!rounds) {
+        parts.push(t("message.v4.rerun_resume_off", "这个能力声明了自动续跑，但当前关闭（maxRounds: 0）：{reasons} 时直接走兜底。")
+          .replace("{reasons}", reasons));
+      } else {
+        parts.push(t("message.v4.rerun_resume_auto", "这个能力声明了自动续跑（rerun）：失败码 {reasons} 时平台自己建一条重跑任务，最多 {rounds} 轮。")
+          .replace("{reasons}", reasons).replace("{rounds}", String(rounds)));
+      }
       const checks = Array.isArray(resume.preCheck) ? resume.preCheck.map(c => c && c.name).filter(Boolean) : [];
       if (checks.length) {
         parts.push(t("message.v4.rerun_resume_precheck", "续跑前按顺序检查 {checks}；任一条不满足就不执行（这里的人工重跑也一样），整次 attempt 记 resume_precheck_failed，交给兜底（兜底任务里会注明是哪一条）。")

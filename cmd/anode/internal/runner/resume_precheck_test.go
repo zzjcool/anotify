@@ -194,3 +194,31 @@ func TestResumePreCheckBothStreamsNoRace(t *testing.T) {
 		}
 	}
 }
+
+// TestResumePreCheckDiesWithCancel：preCheck 期间的中枢取消要立刻生效，而不是等满整串检查
+// （单条 60s 上限）：stop 一直只杀 spawn 出来的进程组，前置条件的进程组也必须跟着走。
+func TestResumePreCheckDiesWithCancel(t *testing.T) {
+	h := newHarness(t)
+	a, digest := resumeArtifact(t, h, "sleep 30")
+
+	h.dispatchResume("t1", 1, a, digest, true)
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+	h.grant("t1", 1, "lease-1", "token-1")
+	h.waitUntil(t, "preCheck 进程已起", func() bool {
+		h.r.mu.Lock()
+		att := h.r.running["t1"]
+		h.r.mu.Unlock()
+		if att == nil {
+			return false
+		}
+		att.mu.Lock()
+		defer att.mu.Unlock()
+		return att.preCheckPID > 0
+	}, testWaitLimit)
+
+	h.cancel("t1", 1, "lease-1")
+	h.waitFrame(t, func(f any) bool {
+		ack, ok := f.(*protocol.CancelAckFrame)
+		return ok && ack.TaskID == "t1"
+	}, 3*time.Second)
+}

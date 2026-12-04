@@ -100,8 +100,8 @@ paths:
         - 类型不符 → `value_invalid`，`message` 用 JSON 词汇（必须是数组 / 整数 / 对象，
           实际是字符串 / 对象 …），不出现 Go 类型名；
         - 自带严格解码的结构化字段（`spec.run.env` / `spec.requires` /
-          `spec.lifecycle.onFailure` / `spec.concurrency`）形状不对 → 该字段自己的码
-          （`env_invalid` / `requires_invalid` / `BadRequest` / `concurrency_invalid`），
+          `spec.lifecycle.onFailure` / `spec.lifecycle.resume` / `spec.concurrency`）形状不对 → 该字段自己的码
+          （`env_invalid` / `requires_invalid` / `BadRequest` / `resume_invalid` / `concurrency_invalid`），
           `causes[0].field` 指到出错的子键（如 `spec.run.env.JOBS`）。
       requestBody:
         required: true
@@ -2898,8 +2898,10 @@ components:
       required: [name, run]
       additionalProperties: false
       description: |
-        一条续跑前置条件：shell 单行命令，与 `run.entrypoint` **同一沙箱、同一 `requires`**
+        一条续跑前置条件：shell 单行命令，与 `run.entrypoint` **同一沙箱、同一 `requires`、同一 env**
         （由节点在执行前跑，中枢从不执行它 —— 否则就是把执行面搬到平台进程里）。
+        它带着能力自己的身份（`ANOTIFY_PARAM_*` / 任务与决策凭据），所以只能写成检查：
+        有副作用的动作属于入口脚本，不属于前置条件。
         非零 = 不续；stdout/stderr 截断后进入失败消息，供 record 写 findings。
       properties:
         name:

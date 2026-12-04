@@ -48,8 +48,9 @@ type Resume struct {
 
 // ResumeCheck 是续跑前要满足的一条前置条件。
 //
-// Run 是 shell 单行命令，与 run.entrypoint 同一沙箱、同一 requires（由节点在执行前跑，
-// 见 internal/protocol 的 task.dispatch.resume）；它拿不到平台凭据，只用来否决续跑。
+// Run 是 shell 单行命令，与 run.entrypoint 同一沙箱、同一 requires、同一 env（由节点在执行前跑，
+// 见 internal/protocol 的 task.dispatch.resume）：平台只拿它的退出码决定续不续 —— 它能做的事
+// 入口脚本也能做，所以声明方要自己保证它没有副作用。
 type ResumeCheck struct {
 	Name string `json:"name"`
 	Run  string `json:"run"`

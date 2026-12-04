@@ -413,6 +413,7 @@ message:
     rerun_note: "这会新建一个任务，原任务保持不变。"
     rerun_params_hint: "参数复制自原任务，并按所选版本的参数契约归一（补默认值、忽略契约外的字段）；不合契约会被拒绝，改用「修改参数后重跑」。"
     rerun_resume_auto: "这个能力声明了自动续跑（rerun）：失败码 {reasons} 时平台自己建一条重跑任务，最多 {rounds} 轮。"
+    rerun_resume_off: "这个能力声明了自动续跑，但当前关闭（maxRounds: 0）：{reasons} 时直接走兜底。"
     rerun_resume_precheck: "续跑前按顺序检查 {checks}；任一条不满足就不执行（这里的人工重跑也一样），整次 attempt 记 resume_precheck_failed，交给兜底（兜底任务里会注明是哪一条）。"
     rerun_running: "重跑中…"
     rerun_gone: "这个能力已删除或已改名，无法重跑。"

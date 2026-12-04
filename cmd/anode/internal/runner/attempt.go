@@ -55,6 +55,7 @@ type Attempt struct {
 	grace        time.Duration
 	deadline     time.Time
 	pgid         int
+	preCheckPID  int
 	proc         *exec.Cmd
 
 	uploadCtx    context.Context
@@ -344,6 +345,19 @@ func (a *Attempt) runResumePreCheck(run string) (string, error) {
 	cmd.Stderr = &limitedWriter{w: out, left: resumePreCheckOutputBytes}
 	if err := cmd.Start(); err != nil {
 		return "", err
+	}
+	// 取消要在 preCheck 期间立刻生效（#862）：检查的进程组也得由 stop 杀掉。
+	a.mu.Lock()
+	a.preCheckPID = cmd.Process.Pid
+	cancelled := a.terminating && isCancelReason(a.termReason)
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.preCheckPID = 0
+		a.mu.Unlock()
+	}()
+	if cancelled {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -900,6 +914,10 @@ func (a *Attempt) stop(reason string, grace time.Duration) {
 		a.grace = grace
 	}
 	pgid := a.pgid
+	preCheck := 0
+	if revoke && isCancelReason(reason) {
+		preCheck = a.preCheckPID
+	}
 	a.mu.Unlock()
 	if revoke {
 		a.cancelUpload()
@@ -907,6 +925,9 @@ func (a *Attempt) stop(reason string, grace time.Duration) {
 	a.r.dropToken(a)
 	if alreadyStopping {
 		return
+	}
+	if preCheck > 0 {
+		_ = syscall.Kill(-preCheck, syscall.SIGKILL)
 	}
 	if pgid > 0 && !a.groupReapedNow() {
 		_ = syscall.Kill(-pgid, syscall.SIGTERM)
@@ -954,7 +975,6 @@ func (a *Attempt) waitProcess() {
 	}
 	close(a.procDone)
 
-	// 槽位只在进程组真正回收后释放：残留子孙也一并收掉。
 	a.mu.Lock()
 	pgid := a.pgid
 	a.mu.Unlock()

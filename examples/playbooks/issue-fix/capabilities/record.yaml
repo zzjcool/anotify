@@ -64,7 +64,7 @@ spec:
           timeout)  line="因超时或无进展终止：$findings" ;;
           interrupted)
             if [ -n "$resume_blocked" ]; then
-              line="续跑前置条件不满足，没有自动续跑：$resume_blocked"
+              line="没有自动续跑：$resume_blocked"
             else
               case "$failure_reason" in
                 timeout|no_progress)   line="因超时或无进展终止（$failure_reason）：$findings" ;;
