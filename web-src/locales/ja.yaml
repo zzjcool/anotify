@@ -1593,6 +1593,7 @@ nodes:
       download_failed: ノードが agent バイナリをダウンロードできませんでした
       not_supported: このプラットフォームは自己置き換えに対応していません（コンテナ内の読み取り専用 FS など）
       drain_unconfirmed: 'ノードのドレインが完了しませんでした（プロセスグループの終了を確認できず）。バイナリは置換されず、ノードはタスク受付を再開しています'
+      restarting_stuck: 'バイナリは置き換わりましたが、プロセスが新しいバージョンで再起動していません（ノードを手動で再起動してください）'
       node_offline: ノードがオフラインのため接続できません
       agent_binary_unavailable: ハブに agent バイナリが含まれていません
   status:
@@ -1834,6 +1835,23 @@ nodes:
     upgrade_failed: "更新は完了しませんでした。ノードは旧バージョンのままです（{error}）。"
     upgrading: "更新中…"
     upgrade_timeout: "更新が 2 分以内に完了しませんでした：ノードがまだダウンロード中か、失敗した可能性があります。再試行できます。"
+    upgrade_timeline: "アップグレードの進行状況"
+    upgrade_phase_downloaded: "ダウンロード済み"
+    upgrade_phase_verified: "検証済み"
+    upgrade_phase_drained: "新規受付を停止"
+    upgrade_phase_replaced: "バイナリを置換済み"
+    upgrade_phase_restarting: "再起動中"
+    upgrade_phase_reconnected: "新しいバージョンで再接続"
+    upgrade_status_sent: "アップグレード中"
+    upgrade_status_ok: "アップグレード完了"
+    upgrade_status_failed: "アップグレード失敗"
+    upgrade_status_stuck: "手動での再起動が必要"
+    upgrade_failed_reason: "{phase} で停止：{reason}"
+    upgrade_failed_only_reason: "理由：{reason}"
+    upgrade_stuck_hint: "バイナリは置換されましたが、プロセスが新しいバージョンで再起動していません。ノードで anode を再起動してください（systemctl restart anode など）。"
+    upgrade_from_to: "{from} → {to}"
+    upgrade_supervisor_none: "プロセス管理なし"
+    upgrade_supervisor_none_hint: "このノードにはプロセス管理（systemd など）がありません。アップグレードは自己再起動に依存し、失敗時は手動での再起動が必要です。"
     failed_unknown: "もう一度お試しください。失敗が続く場合は管理者に詳細を送ってください。"
     retry: "再試行"
     rotate_failed: "ローテーションできませんでした：{error}"

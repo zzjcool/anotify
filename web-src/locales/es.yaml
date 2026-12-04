@@ -1593,6 +1593,7 @@ nodes:
       download_failed: El nodo no pudo descargar el binario del agent
       not_supported: Esta plataforma no permite reemplazarse a sí misma (p. ej. un sistema de archivos de solo lectura dentro de un contenedor)
       drain_unconfirmed: 'El nodo no pudo completar el drenaje (grupos de procesos sin confirmar); no se reemplazó el binario y el nodo volvió a aceptar trabajo'
+      restarting_stuck: 'El binario se reemplazó, pero el proceso no se reinició con la nueva versión (reinicia el nodo manualmente)'
       node_offline: 'El nodo está desconectado: no se puede contactar'
       agent_binary_unavailable: El hub no incluye el binario del agent
   status:
@@ -1834,6 +1835,23 @@ nodes:
     upgrade_failed: "La actualización no se completó; el nodo sigue con la versión anterior ({error})."
     upgrading: "Actualizando…"
     upgrade_timeout: "La actualización no terminó en 2 minutos: el nodo puede seguir descargando o haber fallado. Puedes reintentar."
+    upgrade_timeline: "Progreso de la actualización"
+    upgrade_phase_downloaded: "Descargado"
+    upgrade_phase_verified: "Verificado"
+    upgrade_phase_drained: "Dejó de aceptar tareas"
+    upgrade_phase_replaced: "Binario reemplazado"
+    upgrade_phase_restarting: "Reiniciando"
+    upgrade_phase_reconnected: "Reconectado con la versión nueva"
+    upgrade_status_sent: "Actualización en curso"
+    upgrade_status_ok: "Actualización completada"
+    upgrade_status_failed: "Actualización fallida"
+    upgrade_status_stuck: "Requiere reinicio manual"
+    upgrade_failed_reason: "Se detuvo en {phase}: {reason}"
+    upgrade_failed_only_reason: "Motivo: {reason}"
+    upgrade_stuck_hint: "El binario se reemplazó pero el proceso no se reinició con la versión nueva. Reinicia anode en el nodo (systemctl restart anode o vuelve a lanzar el proceso)."
+    upgrade_from_to: "{from} → {to}"
+    upgrade_supervisor_none: "Sin gestor de procesos"
+    upgrade_supervisor_none_hint: "Este nodo no tiene gestor de procesos (contenedor o proceso suelto): la actualización depende del auto-reinicio y, si falla, requiere un reinicio manual."
     failed_unknown: "Vuelve a intentarlo; si sigue fallando, envía los detalles al administrador."
     retry: "Reintentar"
     rotate_failed: "No se completó la rotación: {error}"

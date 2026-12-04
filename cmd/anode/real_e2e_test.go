@@ -409,13 +409,27 @@ func TestRealCurrentBinaryUpgradeReplacesRestartsReconnectsAndReaps(t *testing.T
 	sum := sha256.Sum256(newBytes)
 	f.write(c, &protocol.UpgradeFrame{Type: protocol.FrameUpgrade, TargetVersion: "requested-label-must-not-win", URLPath: protocol.NodeBinaryPath, SHA256: hex.EncodeToString(sum[:])})
 	reaped := false
-	ack := f.until(c, func(v any) bool { _, ok := v.(*protocol.UpgradeAckFrame); return ok }, func(v any) {
-		if a, ok := v.(*protocol.CancelAckFrame); ok && a.TaskID == "logical-task" && a.LeaseID == "lease-1" && a.Slot != nil && *a.Slot == 0 && a.ProcessGroupReaped {
-			reaped = true
+	var phases []string
+	for {
+		st := f.until(c, func(v any) bool {
+			_, ok := v.(*protocol.UpgradeStatusFrame)
+			return ok
+		}, func(v any) {
+			if a, ok := v.(*protocol.CancelAckFrame); ok && a.TaskID == "logical-task" && a.LeaseID == "lease-1" && a.Slot != nil && *a.Slot == 0 && a.ProcessGroupReaped {
+				reaped = true
+			}
+		}).(*protocol.UpgradeStatusFrame)
+		if st.Error != "" {
+			t.Fatalf("升级失败阶段: %+v", st)
 		}
-	}).(*protocol.UpgradeAckFrame)
-	if !ack.OK || ack.Version != "actual-v2" || ack.Commit != "new-commit" {
-		t.Fatalf("actual selftest ACK: %+v", ack)
+		phases = append(phases, st.Phase)
+		if st.Phase == protocol.UpgradePhaseRestarting {
+			break
+		}
+	}
+	want := []string{"downloaded", "verified", "drained", "replaced", "restarting"}
+	if strings.Join(phases, ",") != strings.Join(want, ",") {
+		t.Fatalf("阶段时间线 = %v, want %v（成功不靠旧进程 ack，由新 hello 确认）", phases, want)
 	}
 	got, err := os.ReadFile(f.binary)
 	if err != nil || !bytes.Equal(got, newBytes) {
@@ -434,7 +448,7 @@ func TestRealCurrentBinaryUpgradeReplacesRestartsReconnectsAndReaps(t *testing.T
 			t.Fatalf("restart reported unreaped/unknown slot: %+v", slot)
 		}
 	}
-	t.Log("current executable replaced by raw new binary; actual version/commit ACK; exec restart reconnects with reaped idle slots")
+	t.Log("current executable replaced by raw new binary; phase timeline up to restarting; exec restart reconnects with new binary and reaped idle slots")
 }
 func TestRealCurrentBinaryBadSHAKeepsOldProcessAndFile(t *testing.T) {
 	newBytes, err := os.ReadFile(builtNew)
@@ -449,9 +463,12 @@ func TestRealCurrentBinaryBadSHAKeepsOldProcessAndFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(c, &protocol.UpgradeFrame{Type: protocol.FrameUpgrade, SHA256: strings.Repeat("0", 64), TargetVersion: "bad"})
-	ack := f.until(c, func(v any) bool { _, ok := v.(*protocol.UpgradeAckFrame); return ok }, nil).(*protocol.UpgradeAckFrame)
-	if ack.OK || ack.Error != protocol.UpgradeErrBadSHA {
-		t.Fatalf("bad SHA: %+v", ack)
+	st := f.until(c, func(v any) bool {
+		s, ok := v.(*protocol.UpgradeStatusFrame)
+		return ok && s.Error != ""
+	}, nil).(*protocol.UpgradeStatusFrame)
+	if st.Error != protocol.UpgradeErrBadSHA || st.Phase != protocol.UpgradePhaseDownloaded {
+		t.Fatalf("bad SHA: %+v", st)
 	}
 	after, err := os.ReadFile(f.binary)
 	if err != nil || !bytes.Equal(before, after) {
@@ -469,7 +486,7 @@ func TestRealCurrentBinaryBadSHAKeepsOldProcessAndFile(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "old-v1") {
 		t.Fatalf("old binary lost: %d %s", code, out)
 	}
-	t.Log("bad SHA: ACK bad_sha, old executable unchanged, same old WS still responsive, no reconnect")
+	t.Log("bad SHA: upgrade_status bad_sha at downloaded, old executable unchanged, same old WS still responsive, no reconnect")
 }
 
 type nodeTaskMeta struct {

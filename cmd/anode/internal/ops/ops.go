@@ -70,7 +70,7 @@ type Agent struct {
 	Results   *resultstore.Store
 	Runner    Drainer
 	Upgrade   UpgradeConfig
-	// Restart 是替换成功并 ack 之后的重启钩子（N3 main 注入；测试里是 fake）。
+	// Restart 是替换成功并上报 restarting 之后的重启钩子（N3 main 注入；测试里是 fake）。
 	Restart func()
 	Logf    func(format string, args ...any)
 }
@@ -250,31 +250,37 @@ func tailString(data []byte, max int) string {
 	return string(data[start:])
 }
 
-// SendFunc 是 hub 提供的并发安全上行发送入口（升级 ack 用）。
+// SendFunc 是 hub 提供的并发安全上行发送入口（升级阶段帧用）。
 type SendFunc func(frame any) error
 
-// HandleUpgrade 处理 upgrade：下载 → 校验 → 自检 → drain → 原子替换 → ack 实际版本 → 重启。
+// HandleUpgrade 处理 upgrade：下载 → 校验 → 自检 → drain → 原子替换 → 重启。
+//
+// 每个阶段完成后上行一帧 upgrade_status（#863）。**成功不发 upgrade_ack**：re-exec
+// 成功时本进程已经不存在，能证明「换掉了」的只有新进程换过版本重连的那次 hello；
+// 提前 ack 正是这次要修的谎报（二进制换了、进程还在跑旧代码）。
 //
 // 失败**绝不重启、绝不换掉旧二进制**；错误码用协议封闭集合（need_root / bad_sha /
-// download_failed / not_supported / drain_unconfirmed），drain 未确认时恢复接单。
+// download_failed / not_supported / drain_unconfirmed），drain 未确认或替换失败时恢复接单。
+// re-exec 失败在旧进程退出前已无法发帧，由中枢的宽限期判成 restarting_stuck。
 func (a *Agent) HandleUpgrade(ctx context.Context, f *protocol.UpgradeFrame, send SendFunc) {
 	if f == nil || f.Type != protocol.FrameUpgrade || send == nil {
 		return
 	}
 	a.upgradeMu.Lock()
 	defer a.upgradeMu.Unlock()
-	ack := a.apply(ctx, f)
-	if ack.Error == "" {
-		ack.OK = true
-	}
-	if err := send(ack); err != nil {
-		a.logf("ops: 发送 upgrade_ack 失败：%v", err)
-		if ack.OK {
-			a.cancelDrain("upgrade_ack 发送失败")
+	report := func(phase, code, message string) {
+		frame := &protocol.UpgradeStatusFrame{
+			Type:          protocol.FrameUpgradeStatus,
+			Phase:         phase,
+			TargetVersion: f.TargetVersion,
+			Error:         code,
+			Message:       protocol.ClampUpgradeMessage(message),
 		}
-		return
+		if err := send(frame); err != nil {
+			a.logf("ops: 发送 upgrade_status(%s) 失败：%v", phase, err)
+		}
 	}
-	if !ack.OK {
+	if code := a.apply(ctx, f, report); code != "" {
 		return
 	}
 	if a.Restart == nil {
@@ -282,29 +288,29 @@ func (a *Agent) HandleUpgrade(ctx context.Context, f *protocol.UpgradeFrame, sen
 		a.cancelDrain("重启钩子缺失")
 		return
 	}
-	a.logf("ops: 已替换二进制到 %s，触发重启", a.target())
+	report(protocol.UpgradePhaseRestarting, "", "")
+	a.logf("ops: 已替换二进制到 %s，触发重启（成功后由新进程的 hello 确认）", a.target())
 	a.Restart()
 }
 
-func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.UpgradeAckFrame {
-	ack := &protocol.UpgradeAckFrame{Type: protocol.FrameUpgradeAck}
-	fail := func(code, message string) *protocol.UpgradeAckFrame {
-		ack.OK = false
-		ack.Error = code
-		a.logf("ops: upgrade 失败 %s: %s", code, message)
-		return ack
+// apply 返回失败短码（空 = 二进制已替换，等重启）；成功不产生 ack 帧（见 HandleUpgrade）。
+func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame, report func(phase, code, message string)) string {
+	fail := func(phase, code, message string) string {
+		a.logf("ops: upgrade 失败（%s）%s: %s", phase, code, message)
+		report(phase, code, message)
+		return code
 	}
 	sha := strings.ToLower(strings.TrimSpace(f.SHA256))
 	if !protocol.ValidArtifactSHA256(sha) {
-		return fail(protocol.UpgradeErrBadSHA, fmt.Sprintf("sha256 形状不合法（%q）", f.SHA256))
+		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrBadSHA, fmt.Sprintf("sha256 形状不合法（%q）", f.SHA256))
 	}
 	target, err := a.targetPath()
 	if err != nil {
-		return fail(protocol.UpgradeErrNotSupported, err.Error())
+		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrNotSupported, err.Error())
 	}
 	endpoint, err := a.downloadURL(f.URLPath)
 	if err != nil {
-		return fail(protocol.UpgradeErrDownloadFailed, err.Error())
+		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrDownloadFailed, err.Error())
 	}
 
 	// 1) 先下载+校验+自检：任何一步失败都不能把节点留在 draining（#795）。
@@ -312,9 +318,9 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.U
 	tmp, err := os.CreateTemp(dir, ".anode-upgrade-*")
 	if err != nil {
 		if isPermission(err) {
-			return fail(protocol.UpgradeErrNeedRoot, fmt.Sprintf("目标目录不可写 %s: %v", dir, err))
+			return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrNeedRoot, fmt.Sprintf("目标目录不可写 %s: %v", dir, err))
 		}
-		return fail(protocol.UpgradeErrDownloadFailed, err.Error())
+		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrDownloadFailed, err.Error())
 	}
 	tmpName := tmp.Name()
 	keep := false
@@ -328,31 +334,33 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.U
 	got, err := a.download(ctx, endpoint, tmp)
 	if err != nil {
 		if isPermission(err) {
-			return fail(protocol.UpgradeErrNeedRoot, err.Error())
+			return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrNeedRoot, err.Error())
 		}
-		return fail(protocol.UpgradeErrDownloadFailed, err.Error())
+		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrDownloadFailed, err.Error())
 	}
 	if got != sha {
-		return fail(protocol.UpgradeErrBadSHA,
+		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrBadSHA,
 			fmt.Sprintf("sha256 不符：下载 %s，声明 %s（已丢弃，%s 未改动）", got, sha, target))
 	}
 	if err := tmp.Sync(); err != nil {
-		return fail(protocol.UpgradeErrDownloadFailed, fmt.Sprintf("fsync 下载文件: %v", err))
+		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrDownloadFailed, fmt.Sprintf("fsync 下载文件: %v", err))
 	}
 	if err := tmp.Close(); err != nil {
-		return fail(protocol.UpgradeErrDownloadFailed, fmt.Sprintf("关闭下载文件: %v", err))
+		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrDownloadFailed, fmt.Sprintf("关闭下载文件: %v", err))
 	}
 	if err := os.Chmod(tmpName, 0o755); err != nil {
-		return fail(protocol.UpgradeErrDownloadFailed, fmt.Sprintf("chmod 0755: %v", err))
+		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrDownloadFailed, fmt.Sprintf("chmod 0755: %v", err))
 	}
 	// 下载文件的实际 --version 自检也在 drain 之前：无效文件不能破坏旧二进制。
-	version, commit, err := executableVersion(ctx, tmpName)
+	version, _, err := executableVersion(ctx, tmpName)
 	if err != nil {
-		return fail(protocol.UpgradeErrDownloadFailed, fmt.Sprintf("二进制自检: %v", err))
+		return fail(protocol.UpgradePhaseVerified, protocol.UpgradeErrDownloadFailed, fmt.Sprintf("二进制自检: %v", err))
 	}
 	if err := verifyFile(tmpName, sha); err != nil {
-		return fail(protocol.UpgradeErrBadSHA, fmt.Sprintf("自检后下载文件变化: %v", err))
+		return fail(protocol.UpgradePhaseVerified, protocol.UpgradeErrBadSHA, fmt.Sprintf("自检后下载文件变化: %v", err))
 	}
+	report(protocol.UpgradePhaseDownloaded, "", "")
+	report(protocol.UpgradePhaseVerified, "", "")
 
 	// 2) drain 放到“新二进制已就绪”之后：超时或残留槽位就恢复接单，不赌节点静默罢工。
 	if a.Runner != nil {
@@ -362,31 +370,31 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame) *protocol.U
 		cancel()
 		if drainErr != nil {
 			a.cancelDrain("upgrade drain 超时")
-			return fail(protocol.UpgradeErrDrainUnconfirmed, "drain 超时，未确认进程组回收，不替换（已恢复接单）")
+			return fail(protocol.UpgradePhaseDrained, protocol.UpgradeErrDrainUnconfirmed, "drain 超时，未确认进程组回收，不替换（已恢复接单）")
 		}
 		if active := a.Runner.ActiveTasks(); len(active) != 0 {
 			a.cancelDrain("尚有未回收物理槽位")
-			return fail(protocol.UpgradeErrDrainUnconfirmed, fmt.Sprintf("尚有 %d 个未回收物理槽位，不替换（已恢复接单）", len(active)))
+			return fail(protocol.UpgradePhaseDrained, protocol.UpgradeErrDrainUnconfirmed, fmt.Sprintf("尚有 %d 个未回收物理槽位，不替换（已恢复接单）", len(active)))
 		}
 	}
+	report(protocol.UpgradePhaseDrained, "", "")
 
 	// 3) 原子替换：失败同样恢复接单，旧二进制原样（临时文件随后删除）。
 	if err := os.Rename(tmpName, target); err != nil {
 		a.cancelDrain("替换失败")
 		if isPermission(err) {
-			return fail(protocol.UpgradeErrNeedRoot, fmt.Sprintf("替换 %s 需要权限: %v", target, err))
+			return fail(protocol.UpgradePhaseReplaced, protocol.UpgradeErrNeedRoot, fmt.Sprintf("替换 %s 需要权限: %v", target, err))
 		}
-		return fail(protocol.UpgradeErrDownloadFailed, fmt.Sprintf("替换 %s: %v", target, err))
+		return fail(protocol.UpgradePhaseReplaced, protocol.UpgradeErrDownloadFailed, fmt.Sprintf("替换 %s: %v", target, err))
 	}
 	keep = true
 	if err := verifyFile(target, sha); err != nil {
 		a.cancelDrain("替换后自检失败")
-		return fail(protocol.UpgradeErrBadSHA, fmt.Sprintf("替换后自检失败: %v", err))
+		return fail(protocol.UpgradePhaseReplaced, protocol.UpgradeErrBadSHA, fmt.Sprintf("替换后自检失败: %v", err))
 	}
-	ack.Version = version
-	ack.Commit = commit
-	a.logf("ops: upgrade 成功 target=%s version=%s", target, version)
-	return ack
+	report(protocol.UpgradePhaseReplaced, "", "")
+	a.logf("ops: 已替换二进制 target=%s version=%s，等待重启确认", target, version)
+	return ""
 }
 
 func (a *Agent) cancelDrain(reason string) {

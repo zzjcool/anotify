@@ -481,18 +481,49 @@ func (h *Hub) namespaceIDBySlug(ctx context.Context, slug string) (string, error
 	return "", store.ErrNotFound
 }
 
-// handleUpgradeAck 处理 upgrade_ack：成功写版本列，失败只写升级状态。
+// handleUpgradeAck 处理旧节点（v3 面）的 upgrade_ack。
 //
-// 保留 v3 的运维帧语义（协议已搬进共享包，行为不变）：ok=false 时**不**改
-// agent_version —— 二进制没换，把它写成目标版本就是谎报成功。
+// ok=true 不等于升级成功：旧节点在 Restart() 之前发这条 ack，进程有没有换过它证明不了。
+// 所以只记 replaced、status 留在 sent 等 hello 确认；ok=false 才落 failed（写成功就是谎报）。
 func (h *Hub) handleUpgradeAck(ctx context.Context, sess *Session, f *protocol.UpgradeAckFrame) error {
-	if f.OK {
-		if f.Version == "" {
-			return fmt.Errorf("%w: upgrade_ack ok=true 但缺 version", errProtocolViolation)
-		}
-		return h.db.RecordAgentUpgrade(ctx, sess.nodeID, f.Version, f.Commit, h.Now())
+	if !f.OK {
+		return h.db.FailAgentUpgrade(ctx, sess.nodeID, protocol.NormalizeUpgradeError(f.Error), h.Now())
 	}
-	return h.db.FailAgentUpgrade(ctx, sess.nodeID, protocol.NormalizeUpgradeError(f.Error), h.Now())
+	if f.Version == "" {
+		return fmt.Errorf("%w: upgrade_ack ok=true 但缺 version", errProtocolViolation)
+	}
+	recorded, err := h.db.RecordAgentUpgradeReplaced(ctx, sess.nodeID, h.Now())
+	if err != nil {
+		return err
+	}
+	if !recorded {
+		h.log.Debug("legacy upgrade_ack ignored (no attempt in flight)", "node_id", sess.nodeID)
+	}
+	return nil
+}
+
+func (h *Hub) handleUpgradeStatus(ctx context.Context, sess *Session, f *protocol.UpgradeStatusFrame) error {
+	if err := protocol.ValidateUpgradeStatus(f); err != nil {
+		return fmt.Errorf("%w: %v", errProtocolViolation, err)
+	}
+	now := h.Now()
+	if f.Error != "" {
+		if err := h.db.FailAgentUpgradePhase(ctx, sess.nodeID, f.Phase,
+			protocol.NormalizeUpgradeError(f.Error), f.Message, now); err != nil {
+			return err
+		}
+		h.log.Warn("node upgrade failed to report a phase", "node_id", sess.nodeID, "phase", f.Phase,
+			"reason", f.Error, "message", f.Message)
+		return nil
+	}
+	recorded, err := h.db.RecordAgentUpgradePhase(ctx, sess.nodeID, f.Phase, f.TargetVersion, f.FromVersion, now)
+	if err != nil {
+		return err
+	}
+	if !recorded {
+		h.log.Debug("upgrade phase ignored (no attempt in flight)", "node_id", sess.nodeID, "phase", f.Phase)
+	}
+	return nil
 }
 
 // RequestUpgrade 向在线节点下发一次二进制升级（帧里不带二进制，节点自己 HTTP 下载）。

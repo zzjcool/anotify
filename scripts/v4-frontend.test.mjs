@@ -5168,6 +5168,135 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 两�
 	assert.equal(menu.get('node-token-result').hidden, false);
 });
 
+
+test('#863 node upgrade facts: 时间线、失败原因、stuck 出口与 supervisor 都来自服务端事实', async () => {
+	const dict = plain({
+		'nodes.v4.upgrade_status_stuck': '需要人工重启',
+		'nodes.v4.upgrade_status_failed': '升级失败',
+		'nodes.v4.upgrade_phase_downloaded': '已下载',
+		'nodes.v4.upgrade_phase_verified': '已校验',
+		'nodes.v4.upgrade_phase_drained': '已停止接单',
+		'nodes.v4.upgrade_phase_replaced': '已替换二进制',
+		'nodes.v4.upgrade_phase_restarting': '正在重启',
+		'nodes.v4.upgrade_phase_reconnected': '已用新版本重连',
+		'nodes.v4.upgrade_failed_reason': '停在「{phase}」：{reason}',
+		'nodes.v4.upgrade_failed_only_reason': '失败原因：{reason}',
+		'nodes.v4.upgrade_stuck_hint': '二进制已替换，但进程没有用新版本重启。',
+		'nodes.v4.upgrade_supervisor_none': '无进程管理器',
+		'nodes.v4.upgrade_supervisor_none_hint': '此节点没有进程管理器。',
+		'nodes.v4.upgrade_from_to': '{from} → {to}',
+		'nodes.upgrade.err.bad_sha': '服务端二进制可能被改动，已拒绝',
+		'nodes.upgrade.err.restarting_stuck': '二进制已替换，但进程没有以新版本重启（需要人工重启节点）',
+		'nodes.v4.upgrade': '请求升级',
+		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
+		'nodes.v4.upgrade_latest': '已是最新',
+		'nodes.v4.upgrade_timeout': '升级超时。',
+		'nodes.v4.retry': '重试',
+	});
+	const seed = async (req, Mock, name, upgrade) => {
+		assert.equal((await req('/v1/nodes', jsonInit('POST', c2NodeBody(name)))).status, 201);
+		const row = Mock.state.nodes.find(n => n.name === name);
+		row.connected = true;
+		row.supervisor = 'none';
+		row.facts.agentVersion = '1.4.0';
+		row.facts.lastSeenAt = new Date().toISOString();
+		row.upgrade = upgrade;
+		return row;
+	};
+	const at = n => new Date(Date.now() - n * 1000).toISOString();
+	const stuck = await b2Page('node', '?id=upgrade-stuck&namespace=default', async ({ req, Mock, sandbox }) => {
+		sandbox.AnotifyI18n = dict;
+		await seed(req, Mock, 'upgrade-stuck', {
+			status: 'stuck', phase: 'restarting',
+			phases: ['downloaded', 'verified', 'drained', 'replaced', 'restarting'].map((phase, i) => ({ phase, at: at(60 - i) })),
+			fromVersion: '1.4.0', toVersion: '1.5.0', error: 'restarting_stuck',
+			message: '服务端原始 message（不应出现在句子里）',
+			startedAt: at(90), updatedAt: at(30),
+		});
+	});
+	const supervisor = b2Find(stuck.get('node-facts'), n => n && n.dataset && n.dataset.supervisor === 'none');
+	assert.equal(supervisor.length, 1, 'supervisor=none 必须有徽章');
+	assert.equal(supervisor[0].textContent, '无进程管理器');
+	assert.equal(supervisor[0].title, '此节点没有进程管理器。');
+	const steps = b2Find(stuck.get('node-upgrade-timeline'), n => n && n.dataset && n.dataset.phase);
+	assert.deepEqual(steps.map(s => s.dataset.phase),
+		['downloaded', 'verified', 'drained', 'replaced', 'restarting', 'reconnected']);
+	assert.deepEqual(steps.map(s => s.dataset.reached), ['true', 'true', 'true', 'true', 'true', 'false']);
+	const restarting = steps.find(s => s.dataset.phase === 'restarting');
+	assert.equal(restarting.dataset.state, 'failed', '失败停住的那一步要标出来');
+	assert.equal(restarting.dataset.current, 'true');
+	const summary = stuck.get('node-upgrade-summary');
+	assert.equal(summary.dataset.upgradeStatus, 'stuck');
+	assert.equal(summary.dataset.reason, 'restarting_stuck');
+	assert.equal(summary.dataset.message, '服务端原始 message（不应出现在句子里）',
+		'服务端 message 原文只落 data-message，供排障');
+	assert.equal(summary.textContent,
+		'需要人工重启 · 1.4.0 → 1.5.0 · 停在「正在重启」：二进制已替换，但进程没有以新版本重启（需要人工重启节点）',
+		'已知错误码必须走本地化句子，不能被服务端 message 顶掉');
+	assert.equal(stuck.get('node-upgrade-advice').hidden, false, 'stuck 要给人话出口，不是只有一枚徽章');
+	assert.equal(b2Text(stuck.get('node-upgrade-advice')).includes('二进制已替换'), true);
+
+	// en 控制台不得出现整句中文：已知错误码优先本地化，message 只落 data-message（#863 review）。
+	const enDict = plain({
+		'nodes.v4.upgrade_status_stuck': 'Needs a manual restart',
+		'nodes.v4.upgrade_failed_reason': 'Stopped at {phase}: {reason}',
+		'nodes.v4.upgrade_phase_restarting': 'Restarting',
+		'nodes.v4.upgrade_from_to': '{from} → {to}',
+		'nodes.upgrade.err.restarting_stuck': 'The binary was replaced, but the process did not restart on the new version',
+	});
+	const stuckEn = await b2Page('node', '?id=upgrade-stuck-en&namespace=default', async ({ req, Mock, sandbox }) => {
+		sandbox.AnotifyI18n = enDict;
+		await seed(req, Mock, 'upgrade-stuck-en', {
+			status: 'stuck', phase: 'restarting', phases: [{ phase: 'replaced', at: at(60) }],
+			fromVersion: '1.4.0', toVersion: '1.5.0', error: 'restarting_stuck',
+			message: '二进制已替换，但进程未以新版本重启（需要人工重启节点）',
+			startedAt: at(90), updatedAt: at(30),
+		});
+	});
+	const enSummary = stuckEn.get('node-upgrade-summary');
+	assert.equal(enSummary.textContent,
+		'Needs a manual restart · 1.4.0 → 1.5.0 · Stopped at Restarting: The binary was replaced, but the process did not restart on the new version');
+	assert.equal(/[\u4e00-\u9fff]/.test(enSummary.textContent), false, 'en 控制台不得出现中文句子');
+	assert.equal(enSummary.dataset.message, '二进制已替换，但进程未以新版本重启（需要人工重启节点）');
+
+	const legacy = await b2Page('node', '?id=upgrade-legacy&namespace=default', async ({ req, Mock, sandbox }) => {
+		sandbox.AnotifyI18n = dict;
+		await seed(req, Mock, 'upgrade-legacy', {
+			status: 'failed', phase: null, phases: [],
+			fromVersion: '1.4.0', toVersion: '1.5.0', error: 'bad_sha', message: '',
+			startedAt: at(90), updatedAt: at(30),
+		});
+	});
+	const legacySummary = legacy.get('node-upgrade-summary');
+	assert.equal(legacySummary.dataset.upgradeStatus, 'failed');
+	assert.equal(legacySummary.dataset.reason, 'bad_sha');
+	assert.equal(legacySummary.textContent, '升级失败 · 1.4.0 → 1.5.0 · 失败原因：服务端二进制可能被改动，已拒绝',
+		'旧节点的 ack 失败没有 phase，原因也必须显示（不是只留在 data-reason）');
+	assert.equal(legacySummary.textContent.includes('bad_sha'), false);
+
+	const auto = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	const pending = new Map();
+	let seq = 0;
+	auto.sandbox.setTimeout = (fn, ms) => { seq += 1; pending.set(seq, { fn, ms }); return seq; };
+	auto.sandbox.clearTimeout = (id) => { pending.delete(id); };
+	const tick = (ms) => { for (const [id, timer] of [...pending]) if (timer.ms <= ms) { pending.delete(id); timer.fn(); } };
+	const reads = () => auto.calls.filter(c => /^\/v1\/nodes\/anode-2$/.test(c.url) && (!c.opts || !c.opts.method || c.opts.method === 'GET')).length;
+	const before = reads();
+	await auto.get('node-upgrade').onclick(); await auto.settle();
+	const row = auto.Mock.state.nodes.find(n => n.name === 'anode-2');
+	row.upgrade = {
+		status: 'sent', phase: 'replaced',
+		phases: [{ phase: 'downloaded', at: at(20) }, { phase: 'verified', at: at(19) }, { phase: 'drained', at: at(18) }, { phase: 'replaced', at: at(17) }],
+		fromVersion: '1.4.9', toVersion: row.facts.agentVersion, startedAt: at(30), updatedAt: at(17),
+	};
+	tick(5000);
+	await auto.settle();
+	assert.ok(reads() > before, '升级等待期间必须周期性重读节点，而不是到点才发现');
+	const replaced = b2Find(auto.get('node-upgrade-timeline'), n => n && n.dataset && n.dataset.phase === 'replaced');
+	assert.equal(replaced.length, 1);
+	assert.equal(replaced[0].dataset.reached, 'true');
+});
+
 test('#626 r1: A.actionMenu 夹进视口、补偿 transform 包含块，并由 reflowActionMenus 跟着滚动重排', () => {
 	const { A, sandbox } = loadAnotify({});
 	sandbox.innerWidth = 1440;

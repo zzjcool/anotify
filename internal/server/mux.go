@@ -325,7 +325,10 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	}
 
 	router := route.New(db).WithBudget(route.Budget{MaxHops: cfg.MaxHops, TraceTaskBudget: cfg.TraceTaskBudget})
-	hub := ws.NewHub(db, router, ws.WithLogger(slog.Default()))
+	hub := ws.NewHub(db, router,
+		ws.WithLogger(slog.Default()),
+		ws.WithUpgradeStuckAfter(cfg.UpgradeStuckAfter()),
+	)
 	sources := source.New(db, router)
 	sched := trigger.New(db, sources, slog.Default())
 	poller := source.NewPoller(db, sources, slog.Default())

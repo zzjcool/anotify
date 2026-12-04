@@ -226,8 +226,29 @@ func EnsureDirectory(path string, mode os.FileMode) error {
 	if err := safePath(path); err != nil {
 		return err
 	}
+	// MkdirAll 的 mode 会被 umask 掩掉（umask 077 的机器上 0755 变 0700，非 root 服务用户
+	// 连目录都进不去），所以新建出来的目录逐个显式 chmod 回 mode（R3 / TestInstallDirectoryModesIgnoreRestrictiveUmask）。
+	var created []string
+	for p := path; ; p = filepath.Dir(p) {
+		_, err := os.Lstat(p)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		created = append(created, p)
+		if parent := filepath.Dir(p); parent == p {
+			break
+		}
+	}
 	if err := os.MkdirAll(path, mode); err != nil {
 		return fmt.Errorf("create %s (administrator permissions may be required): %w", path, err)
+	}
+	for _, p := range created {
+		if err := os.Chmod(p, mode); err != nil {
+			return fmt.Errorf("chmod %s: %w", p, err)
+		}
 	}
 	st, err := os.Lstat(path)
 	if err != nil {

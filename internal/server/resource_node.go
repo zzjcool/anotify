@@ -166,6 +166,23 @@ type nodeInstanceRef struct {
 	Busy bool    `json:"busy"`
 }
 
+type nodeUpgradePhase struct {
+	Phase string `json:"phase"`
+	At    string `json:"at"`
+}
+
+type nodeUpgradeStatus struct {
+	Status      string             `json:"status"`
+	Phase       string             `json:"phase,omitempty"`
+	Phases      []nodeUpgradePhase `json:"phases"`
+	FromVersion string             `json:"fromVersion,omitempty"`
+	ToVersion   string             `json:"toVersion,omitempty"`
+	Error       string             `json:"error,omitempty"`
+	Message     string             `json:"message,omitempty"`
+	StartedAt   string             `json:"startedAt,omitempty"`
+	UpdatedAt   string             `json:"updatedAt,omitempty"`
+}
+
 // nodeStatus 是 Node.status（只从事实派生，不落库）。
 //
 // 只有 store 行里真实存在的字段；取不到的省略（omitempty）。localVars/nodeVars/
@@ -203,6 +220,9 @@ type nodeStatus struct {
 	AgentVersion        string            `json:"agentVersion,omitempty"`
 	Instances           []nodeInstanceRef `json:"instances"`
 	LastSeenAt          string            `json:"lastSeenAt,omitempty"`
+
+	Supervisor string             `json:"supervisor,omitempty"`
+	Upgrade    *nodeUpgradeStatus `json:"upgrade,omitempty"`
 
 	// 只有 GET /v1/nodes/{name}?namespace=X 才出现（§7.4：有效值必须带 ns 上下文，
 	// 不存在一份覆盖全部 ns 的扁平 effectiveVars）。
@@ -883,6 +903,8 @@ func (a *nodeAPI) readEnvelope(ctx context.Context, n *store.Node, nsID string) 
 		EffectiveNamespaces: nodeNonNilStrings(effective),
 		AgentVersion:        n.AgentVersion,
 		Instances:           nodeInstanceRefs(insts),
+		Supervisor:          n.Supervisor,
+		Upgrade:             nodeUpgradeDoc(n.AgentUpgrade),
 	}
 	if n.Facts.CPU > 0 {
 		status.Capacity = &nodeCapacity{CPU: strconv.Itoa(n.Facts.CPU)}
@@ -921,6 +943,29 @@ func (a *nodeAPI) readEnvelope(ctx context.Context, n *store.Node, nsID string) 
 		env.Context = &nodeReadContext{Namespace: a.d.namespaceDisplay(ctx, nsID)}
 	}
 	return env, nil
+}
+
+func nodeUpgradeDoc(up store.AgentUpgrade) *nodeUpgradeStatus {
+	if up.Status == "" {
+		return nil
+	}
+	out := &nodeUpgradeStatus{
+		Status:      up.Status,
+		Phase:       up.Phase,
+		Phases:      []nodeUpgradePhase{},
+		FromVersion: up.FromVersion,
+		ToVersion:   up.TargetVersion,
+		Error:       up.Error,
+		Message:     up.Message,
+		UpdatedAt:   nodeFormatUnix(up.At),
+	}
+	if up.StartedAt > 0 {
+		out.StartedAt = nodeFormatUnix(up.StartedAt)
+	}
+	for _, phase := range up.Phases {
+		out.Phases = append(out.Phases, nodeUpgradePhase{Phase: phase.Phase, At: nodeFormatUnix(phase.At)})
+	}
+	return out
 }
 
 // nodeConfigWrap 把 store 的配置行投影成 wire wrapper（W5）。

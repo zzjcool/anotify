@@ -267,7 +267,6 @@ func TestBenchmarksTargetRealPaths(t *testing.T) {
 	env := newBenchEnv(t)
 	ctx := context.Background()
 
-	// ① CreateTasks 真的落行
 	task := env.createOne(t, ctx, "trc_guard_create")
 	var rows int
 	if err := env.db.QueryRow(`SELECT count(*) FROM tasks WHERE trace_id = ?`, "trc_guard_create").Scan(&rows); err != nil {

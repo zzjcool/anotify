@@ -73,6 +73,15 @@ func WithHelloTimeout(d time.Duration) Option {
 	}
 }
 
+// WithUpgradeStuckAfter 覆盖「二进制已替换但进程没重连」的宽限期（默认 60s，#863）。
+func WithUpgradeStuckAfter(d time.Duration) Option {
+	return func(h *Hub) {
+		if d > 0 {
+			h.upgradeStuckAfter = d
+		}
+	}
+}
+
 // WithWriteTimeout 覆盖单帧写上限（默认 10s）。
 func WithWriteTimeout(d time.Duration) Option {
 	return func(h *Hub) {
@@ -104,8 +113,11 @@ type Hub struct {
 	log    *slog.Logger
 	now    Clock
 
-	helloTimeout time.Duration
-	writeTimeout time.Duration
+	helloTimeout      time.Duration
+	writeTimeout      time.Duration
+	upgradeStuckAfter time.Duration
+	upgradeSweepMu    sync.Mutex
+	upgradeSweptAt    time.Time
 
 	mu       sync.Mutex
 	sessions map[string]*Session // nodeID → session（同一节点只保留最新连接）
@@ -129,11 +141,12 @@ type Hub struct {
 func NewHub(db *store.DB, router *route.Router, opts ...Option) *Hub {
 	h := &Hub{
 		db: db, router: router, log: slog.Default(),
-		now:          func() int64 { return store.Now() },
-		helloTimeout: 10 * time.Second,
-		writeTimeout: 10 * time.Second,
-		sessions:     map[string]*Session{},
-		logs:         map[string]*logRequest{},
+		now:               func() int64 { return store.Now() },
+		helloTimeout:      10 * time.Second,
+		writeTimeout:      10 * time.Second,
+		upgradeStuckAfter: 60 * time.Second,
+		sessions:          map[string]*Session{},
+		logs:              map[string]*logRequest{},
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -336,6 +349,15 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 		hello.Namespaces, hello.LocalVars, limitsToMap(hello.LocalLimits),
 		hello.AgentVersion, hello.AgentCommit); err != nil {
 		return err
+	}
+	if err := h.db.RecordNodeSupervisor(ctx, sess.nodeID, protocol.NormalizeSupervisor(hello.Supervisor)); err != nil {
+		return err
+	}
+	if confirmed, err := h.db.RecordAgentUpgradeReconnected(ctx, sess.nodeID, hello.AgentVersion, hello.AgentCommit, h.Now()); err != nil {
+		return err
+	} else if confirmed {
+		h.log.Info("node upgrade confirmed by reconnect", "node_id", sess.nodeID,
+			"version", hello.AgentVersion)
 	}
 	if err := h.db.UpdateNodeStatus(ctx, sess.nodeID, store.NodeStatusOnline); err != nil {
 		return err
@@ -636,6 +658,35 @@ func (h *Hub) dispatchCandidates(task *store.Task, nodes []*store.Node,
 	return out
 }
 
+const UpgradeStuckSweepInterval = 5 * time.Second
+
+// SweepStuckUpgrades 把「二进制已替换、但节点没在宽限期内以新版本重连」的升级标成
+// stuck（#863）。节流在调用方（RunDispatchLoop）之外也生效：测试可以直接调用它。
+func (h *Hub) SweepStuckUpgrades(ctx context.Context) (int, error) {
+	grace := h.upgradeStuckAfter
+	if grace <= 0 {
+		return 0, nil
+	}
+	now := time.Now()
+	h.upgradeSweepMu.Lock()
+	if !h.upgradeSweptAt.IsZero() && now.Sub(h.upgradeSweptAt) < UpgradeStuckSweepInterval {
+		h.upgradeSweepMu.Unlock()
+		return 0, nil
+	}
+	h.upgradeSweptAt = now
+	h.upgradeSweepMu.Unlock()
+
+	stuck, err := h.db.SweepStuckAgentUpgrades(ctx, h.Now(), grace)
+	if err != nil {
+		return 0, err
+	}
+	for _, nodeID := range stuck {
+		h.log.Warn("node upgrade stuck: binary replaced but process not restarted",
+			"node_id", nodeID, "grace_sec", int(grace/time.Second))
+	}
+	return len(stuck), nil
+}
+
 // RunDispatchLoop 按 interval 周期扫描派发，直到 ctx 结束。
 func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
@@ -650,6 +701,9 @@ func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 		case <-ticker.C:
 			// 兜底补推 config.changed（#569）：写入口负责即时推送，这里补通知丢了的节点。
 			h.nudgeStaleConfigs(ctx)
+			if _, err := h.SweepStuckUpgrades(ctx); err != nil {
+				h.log.Warn("upgrade stuck sweep failed", "err", err)
+			}
 			if _, err := h.DispatchOnce(ctx, 100); err != nil {
 				h.log.Warn("dispatch sweep failed", "err", err)
 			}

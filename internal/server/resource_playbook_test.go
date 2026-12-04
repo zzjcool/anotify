@@ -612,7 +612,6 @@ func TestPlaybookResourcePutCAS(t *testing.T) {
 	if updated.Metadata.ResourceVersion == rv {
 		t.Fatalf("替换后 resourceVersion 必须变（CAS 令牌不可复用）: %q", rv)
 	}
-	// 默认仍是摘要投影。
 	if len(updated.Spec) != 0 {
 		t.Fatalf("PUT 响应默认也是摘要, got %v", updated.Spec)
 	}
@@ -846,7 +845,6 @@ func TestPlaybookResourceInstallReceiptsAndDeleteKeeps(t *testing.T) {
 		t.Fatalf("组里应指向本次回执, got %+v", installs.Installs[0])
 	}
 
-	// 单次回执直达。
 	rec = env.do(t, "GET", env.path("/"+slug+"/installs/"+rcpt.Install.ID), nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("单回执应 200, got %d: %s", rec.Code, rec.Body.String())

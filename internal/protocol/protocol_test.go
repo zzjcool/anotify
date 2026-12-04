@@ -32,6 +32,7 @@ func TestFrameNamesAreWireValues(t *testing.T) {
 		"cancel.ack":          FrameCancelAck,
 		"upgrade":             FrameUpgrade,
 		"upgrade_ack":         FrameUpgradeAck,
+		"upgrade_status":      FrameUpgradeStatus,
 		"logs_request":        FrameLogsRequest,
 		"logs_response":       FrameLogsResponse,
 		"capability.deploy":   FrameCapabilityDeploy,
@@ -44,7 +45,7 @@ func TestFrameNamesAreWireValues(t *testing.T) {
 			t.Fatalf("帧类型常量 = %q，期望 %q", got, wire)
 		}
 	}
-	// 23 帧一个不多一个不少：上行 ∪ 下行 = 全集，且两边不相交。
+	// 24 帧一个不多一个不少：上行 ∪ 下行 = 全集，且两边不相交。
 	up, down := UpstreamFrames(), DownstreamFrames()
 	if len(up)+len(down) != len(want) {
 		t.Fatalf("上行 %d + 下行 %d 帧，期望共 %d", len(up), len(down), len(want))
@@ -111,6 +112,7 @@ func frameFixtures() []frameFixture {
 				AppliedHash:     "abc123",
 				AgentVersion:    "1.4.0",
 				AgentCommit:     "3fd5a59",
+				Supervisor:      SupervisorSystemd,
 				Facts: NodeFacts{
 					HostIP: "10.0.0.7", Hostname: "node-a", OS: "linux", Arch: "amd64",
 					CPU: 8, WorkRoot: "/var/lib/anode/runs", HomeDir: "/home/anode",
@@ -125,7 +127,7 @@ func frameFixtures() []frameFixture {
 			wantKeys: []string{
 				"agentCommit", "agentVersion", "appliedHash", "appliedRevision",
 				"capabilities", "facts", "instances", "localLimits", "localVars",
-				"name", "namespaces", "protocolFeatures", "token", "type",
+				"name", "namespaces", "protocolFeatures", "supervisor", "token", "type",
 			},
 		},
 		{
@@ -236,6 +238,15 @@ func frameFixtures() []frameFixture {
 			name:     "upgrade_ack",
 			frame:    &UpgradeAckFrame{Type: FrameUpgradeAck, OK: true, Version: "1.6.0", Commit: "deadbee", Error: ""},
 			wantKeys: []string{"commit", "error", "ok", "type", "version"},
+		},
+		{
+			name: "upgrade_status",
+			frame: &UpgradeStatusFrame{
+				Type: FrameUpgradeStatus, Phase: UpgradePhaseDrained,
+				TargetVersion: "1.6.0", FromVersion: "1.5.0",
+				Error: UpgradeErrDrainUnconfirmed, Message: "drain timed out",
+			},
+			wantKeys: []string{"error", "fromVersion", "message", "phase", "targetVersion", "type"},
 		},
 		{
 			name:     "logs_request",

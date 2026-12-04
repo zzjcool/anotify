@@ -212,6 +212,8 @@ func (h *Hub) dispatchFrame(ctx context.Context, sess *Session, frame any) error
 		return h.handleEmit(ctx, sess, f)
 	case *protocol.UpgradeAckFrame:
 		return h.handleUpgradeAck(ctx, sess, f)
+	case *protocol.UpgradeStatusFrame:
+		return h.handleUpgradeStatus(ctx, sess, f)
 	default:
 		return nil
 	}

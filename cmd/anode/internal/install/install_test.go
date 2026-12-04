@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/config"
@@ -99,6 +100,33 @@ func TestInstallConfigDirectoryIsTraversableByServiceUser(t *testing.T) {
 	}
 	if perm := dst.Mode().Perm(); perm != 0o700 {
 		t.Fatalf("数据目录 %s 权限 %#o，期望 0700（私有）", o.DataPath, perm)
+	}
+}
+
+func TestInstallDirectoryModesIgnoreRestrictiveUmask(t *testing.T) {
+	// R3 不能只在 umask 宽松时成立：umask 077 会把 0755 建成 0700，崩溃循环重现。
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+	o := fixture(t)
+	if err := o.defaults(); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Apply(o, &out); err != nil {
+		t.Fatal(err)
+	}
+	for path, mode := range map[string]os.FileMode{
+		filepath.Dir(o.ConfigPath): 0o755,
+		filepath.Dir(o.BinPath):    0o755,
+		o.DataPath:                 0o700,
+	} {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := st.Mode().Perm(); perm != mode {
+			t.Fatalf("%s 权限 %#o，umask 077 下期望 %#o", path, perm, mode)
+		}
 	}
 }
 
@@ -215,7 +243,6 @@ func TestInstallUnitUserHomeAndPathTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readUnit(t, o)
-	// 三行都紧跟 Type=simple，且 PATH 用 : 按给出顺序连接。
 	want := "Type=simple\nUser=node-runner\nEnvironment=HOME=/home/node-runner\nEnvironment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin\nExecStart="
 	if !strings.Contains(got, want) {
 		t.Fatalf("unit 模板不含预期行:\nwant substring: %q\ngot:\n%s", want, got)
@@ -300,7 +327,6 @@ func TestInstallUnitEnvRerunByteEqualAndModifiedUnitRefused(t *testing.T) {
 	}
 	first := readUnit(t, o)
 
-	// 同一组 flag 重跑：unit 必须 byte-equal 且成功（不触发"unknown/modified"）。
 	if err := Apply(o, &bytes.Buffer{}); err != nil {
 		t.Fatalf("同参数重跑失败: %v", err)
 	}
@@ -308,7 +334,6 @@ func TestInstallUnitEnvRerunByteEqualAndModifiedUnitRefused(t *testing.T) {
 		t.Fatalf("同参数重跑 unit 变了:\nfirst:\n%s\nsecond:\n%s", first, second)
 	}
 
-	// 改 unit-user 重跑：模板不同 → 命中既有的"未知/被改过"拒绝。
 	o.UnitUser = "other-runner"
 	err := Apply(o, &bytes.Buffer{})
 	if err == nil {

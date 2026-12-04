@@ -705,11 +705,117 @@ async function partFrameBoundaries(base, session, node) {
 	}
 }
 
+// ---------- K. 升级阶段（#863）：判据是产品读面（GET /v1/nodes/{name}），不是库里的 JSON。 ----------
+const UPGRADE_PHASES = ["downloaded", "verified", "drained", "replaced", "restarting"];
+
+async function nodeUpgrade(base, session, name) {
+	const r = await H.req(base, `/v1/nodes/${encodeURIComponent(name)}`, { session });
+	V.expectStatus(`读节点 ${name}`, r, 200);
+	return r.json?.status?.upgrade || null;
+}
+
+async function sendPhases(base, session, name, mock, targetVersion) {
+	let want = [];
+	for (const phase of UPGRADE_PHASES) {
+		mock.conn.send({ type: "upgrade_status", phase, targetVersion });
+		want = want.concat(phase);
+		await pollUntil(`节点 ${name} 的升级阶段 ${phase} 落库`, async () => {
+			const up = await nodeUpgrade(base, session, name);
+			return up && up.phases.map((p) => p.phase).join(",") === want.join(",") ? up : null;
+		}, { timeoutMs: 8000 });
+	}
+}
+
+async function partUpgrade(base, session, nsId) {
+	const name = "ws-upgrade-node";
+	const node = await mkNode(base, session, name);
+	// hello 自报 supervisor=none（容器/裸进程）：中枢要能在升级**之前**说清「失败需人工重启」。
+	const mock = await mkMock(base, name, node.token);
+	mock.conn.send({ ...N.nodeHello({ name, token: node.token, namespaces: [NS], slots: 1 }), supervisor: "none" });
+	await mock.waitFrame("welcome", () => true, 5000);
+	let read = await H.req(base, `/v1/nodes/${encodeURIComponent(name)}`, { session });
+	V.expectStatus("读节点（supervisor）", read, 200);
+	H.check("hello.supervisor 落到 Node.status（#863）", read.json?.status?.supervisor === "none",
+		`status.supervisor=${JSON.stringify(read.json?.status?.supervisor)}`);
+	H.check("从未升级时 status.upgrade 是省略（不是空对象）", read.json?.status?.upgrade === undefined,
+		JSON.stringify(read.json?.status?.upgrade));
+
+	const sent = await H.req(base, `/v1/nodes/${encodeURIComponent(name)}/upgrade`, { session, body: {} });
+	V.expectStatus("触发升级", sent, 200);
+	const frame = await mock.waitFrame("upgrade");
+	H.check("upgrade 帧带 targetVersion（中枢自己的版本）", typeof frame.targetVersion === "string" && !!frame.targetVersion,
+		JSON.stringify(frame));
+	H.check("upgrade 帧带 sha256 + urlPath（二进制走 HTTP 下载，不进帧）",
+		/^[0-9a-f]{64}$/.test(String(frame.sha256)) && frame.urlPath === "/v1/node/binary",
+		JSON.stringify({ sha256: frame.sha256, urlPath: frame.urlPath }));
+
+	await sendPhases(base, session, name, mock, frame.targetVersion);
+	let up = await nodeUpgrade(base, session, name);
+	H.check("阶段时间线逐条出现、顺序与服务端枚举一致",
+		Array.isArray(up?.phases) && up.phases.map((p) => p.phase).join(",") === UPGRADE_PHASES.join(","),
+		JSON.stringify(up?.phases));
+	H.check("在飞状态是 sent，phase 停在 restarting", up?.status === "sent" && up?.phase === "restarting",
+		JSON.stringify({ status: up?.status, phase: up?.phase }));
+	H.check("toVersion = 目标版本，fromVersion = 升级前版本",
+		up?.toVersion === frame.targetVersion && typeof up?.fromVersion === "string",
+		JSON.stringify({ from: up?.fromVersion, to: up?.toVersion }));
+
+	// 「替换成功但进程没换」：旧进程照旧断线，新进程没有回来。
+	mock.close();
+	up = await pollUntil("超期未重连被判成 stuck（restarting_stuck）", async () => {
+		const cur = await nodeUpgrade(base, session, name);
+		return cur && cur.status === "stuck" ? cur : null;
+	}, { timeoutMs: 25000, intervalMs: 250 });
+	H.check("stuck 的错误码是 restarting_stuck（可判别，不是一句泛泛的失败）",
+		up.error === "restarting_stuck", JSON.stringify(up));
+	H.check("stuck 只带可判别短码，不夹带服务端中文 message",
+		up.message === undefined || up.message === "", JSON.stringify(up.message));
+	H.check("stuck 不改 toVersion / 时间线（失败原因与进度是两件事）",
+		up.toVersion === frame.targetVersion && up.phases.length === UPGRADE_PHASES.length,
+		JSON.stringify(up));
+
+	// 第二台节点走成功路径：同一串阶段 + 以**目标版本**重连 ⇒ ok + reconnected。
+	const okName = "ws-upgrade-ok-node";
+	const okNode = await mkNode(base, session, okName);
+	const okMock = await helloAndWelcome(base, okNode);
+	const okSent = await H.req(base, `/v1/nodes/${encodeURIComponent(okName)}/upgrade`, { session, body: {} });
+	V.expectStatus("触发升级（成功路径）", okSent, 200);
+	const okFrame = await okMock.mock.waitFrame("upgrade");
+	await sendPhases(base, session, okName, okMock.mock, okFrame.targetVersion);
+	okMock.mock.close();
+	// 新进程：同令牌、自报目标版本重连。中枢只认这个（旧进程发不出 ack）。
+	const reconnected = await mkMock(base, okName, okNode.token);
+	reconnected.conn.send(N.nodeHello({
+		name: okName, token: okNode.token, namespaces: [NS], slots: 1,
+		agentVersion: okFrame.targetVersion, agentCommit: "e2e-upgraded",
+	}));
+	await reconnected.waitFrame("welcome", () => true, 5000);
+	const okUp = await pollUntil("以目标版本重连后升级被确认", async () => {
+		const cur = await nodeUpgrade(base, session, okName);
+		return cur && cur.status === "ok" ? cur : null;
+	}, { timeoutMs: 10000, intervalMs: 200 });
+	H.check("重连确认后 status=ok、phase=reconnected",
+		okUp.phase === "reconnected", JSON.stringify(okUp));
+	H.check("确认路径也把 reconnected 记进时间线（不是只翻一个标志位）",
+		okUp.phases.some((p) => p.phase === "reconnected"), JSON.stringify(okUp.phases));
+	const okRead = await H.req(base, `/v1/nodes/${encodeURIComponent(okName)}`, { session });
+	V.expectStatus("读节点（升级完成）", okRead, 200);
+	H.check("ok 之后 agentVersion = 目标版本（升级的版本判据是节点自报，不是中枢推算）",
+		okRead.json?.status?.agentVersion === okFrame.targetVersion,
+		`agentVersion=${JSON.stringify(okRead.json?.status?.agentVersion)} want=${okFrame.targetVersion}`);
+	reconnected.close();
+}
+
 // ---------- 主流程 ----------
 async function main() {
 	H.startTimer();
 	console.log("=== SUITE: ws_protocol（v4 帧级协议）===");
-	const server = await H.startServer({ suiteName: SUITE, rpId: "localhost" });
+	// #863：升级重连宽限期压到 2s，否则「替换成功但进程没换」要等默认 60s 才可见。
+	const server = await H.startServer({
+		suiteName: SUITE,
+		rpId: "localhost",
+		extraEnv: { ANOTIFY_UPGRADE_STUCK_SEC: "2" },
+	});
 	const mocks = [];
 	try {
 		const seeded = H.seed(server.dbPath, "wsproto");
@@ -741,6 +847,9 @@ async function main() {
 		await partLogs(server.base, session, seeded, mock, taskId, attempt, pendingTaskId);
 		await partReject(server.base, session, seeded, mock, capSource);
 		await partCancel(server.base, session, seeded, mock, capSource, pendingSource);
+
+		// K. 升级阶段（#863）
+		await partUpgrade(server.base, session, nsId);
 
 		// I. 帧边界（用独立节点，避免影响前面的会话）
 		const edgeNode = await mkNode(server.base, session, "ws-edge-node");
