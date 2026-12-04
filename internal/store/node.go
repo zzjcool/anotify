@@ -662,17 +662,25 @@ func (d *DB) RecordAgentUpgradePhase(ctx context.Context, nodeID, phase, targetV
 	})
 }
 
-// RecordAgentUpgradeReconnected 用新进程的 hello 确认升级成功（#863）：re-exec 成功时旧进程
-// 已经消失，「替换完就 ack」正是要修的谎报。判据是 hello 自报的版本与下发时的 FromVersion
-// 不同（自定义 version 下它与 TargetVersion 不一定相等），或直接等于 TargetVersion。
+// RecordAgentUpgradeReconnected 用重连 hello 确认升级成功（#863）：re-exec 成功时旧进程
+// 已经消失，「替换完就 ack」正是要修的谎报。判据是 hello 自报的版本与下发时记录的
+// FromVersion 不同（自定义 version 下它与 TargetVersion 不一定相等），或直接等于 TargetVersion。
+//
+// 同版本目标（force 重装、dev / dirty 构建）下两条判据同时退化成「hello 里恰好写着这个
+// 版本」，一次无关的重连就能把升级标成完成（#863 review）：这时只认时间线已到 replaced ——
+// 新节点重启前必发这一阶段，旧节点的 ack ok=true 也记到它。
 // stuck 也接受：宽限期里迟到的那次 hello 才是事实，不能因为中枢先下了结论就拒绝它。
-// false = 不在飞 / 版本没变，什么都没写。
+// false = 不在飞 / 版本没变 / 同版本目标还没替换，什么都没写。
 func (d *DB) RecordAgentUpgradeReconnected(ctx context.Context, nodeID, version, commit string, at int64) (bool, error) {
 	if strings.TrimSpace(version) == "" {
 		return false, nil
 	}
-	return d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, oldVersion string) bool {
+	return d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, _ string) bool {
 		if up.Status != AgentUpgradeSent && up.Status != AgentUpgradeStuck {
+			return false
+		}
+		sameVersionTarget := up.FromVersion != "" && up.TargetVersion == up.FromVersion
+		if sameVersionTarget && protocol.UpgradePhaseRank(up.Phase) < protocol.UpgradePhaseRank(protocol.UpgradePhaseReplaced) {
 			return false
 		}
 		confirmed := up.TargetVersion != "" && up.TargetVersion == version
@@ -689,9 +697,6 @@ func (d *DB) RecordAgentUpgradeReconnected(ctx context.Context, nodeID, version,
 		if up.StartedAt == 0 {
 			up.StartedAt = at
 		}
-		if up.FromVersion == "" && oldVersion != "" && oldVersion != version {
-			up.FromVersion = oldVersion
-		}
 		appendUpgradePhase(up, protocol.UpgradePhaseReconnected, at)
 		return true
 	})
@@ -699,12 +704,22 @@ func (d *DB) RecordAgentUpgradeReconnected(ctx context.Context, nodeID, version,
 
 // FailAgentUpgradeReason 是 FailAgentUpgrade 的带原因版本（阶段帧带来的人话）。
 func (d *DB) FailAgentUpgradeReason(ctx context.Context, nodeID, errCode, message string, at int64) error {
-	return d.FailAgentUpgradePhase(ctx, nodeID, "", errCode, message, at)
+	_, err := d.FailAgentUpgradePhase(ctx, nodeID, "", errCode, message, at)
+	return err
 }
 
 // FailAgentUpgradePhase 记下失败停在哪一步（#863）；阶段只前进不后退。
-func (d *DB) FailAgentUpgradePhase(ctx context.Context, nodeID, phase, errCode, message string, at int64) error {
-	_, err := d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, _ string) bool {
+//
+// 只接受仍在飞的尝试：没有在飞尝试时失败帧不制造记录，已经 ok 的尝试也不能被一条迟到的
+// 失败帧改写（重连窗口 / 同一 token 多实例，见 #863 review）。stuck 同样拒绝 —— 那时结论
+// 已经是「二进制换了、进程没回来」，让失败帧盖上去会连带封掉随后那次真重连
+// （RecordAgentUpgradeReconnected 接受 stuck → ok）。
+// false = 这条失败事实被忽略（不是错误）。
+func (d *DB) FailAgentUpgradePhase(ctx context.Context, nodeID, phase, errCode, message string, at int64) (bool, error) {
+	return d.mutateAgentUpgrade(ctx, nodeID, func(up *AgentUpgrade, _ string) bool {
+		if up.Status != AgentUpgradeSent {
+			return false
+		}
 		up.Status = AgentUpgradeFailed
 		up.Error = errCode
 		up.Message = message
@@ -717,7 +732,6 @@ func (d *DB) FailAgentUpgradePhase(ctx context.Context, nodeID, phase, errCode, 
 		}
 		return true
 	})
-	return err
 }
 
 // MarkAgentUpgradeStuck 把「二进制已替换但进程没换」的升级标成 stuck（#863）。

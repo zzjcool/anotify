@@ -393,6 +393,142 @@ func TestNodeAgentUpgradeCustomTargetVersion(t *testing.T) {
 	}
 }
 
+// TestNodeAgentUpgradeSameVersionTargetNeedsReplaced 同版本目标（force 重装、dev/dirty
+// 构建）下，一次重连 hello 证明不了「换过」：只有时间线已到 replaced 才认（#863 review）。
+func TestNodeAgentUpgradeSameVersionTargetNeedsReplaced(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	n := newTestNode(t, db, "same-version-target")
+	if err := db.UpdateNodeAgentVersion(ctx, n.ID, "dev"); err != nil {
+		t.Fatalf("update agent version: %v", err)
+	}
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "dev", 100); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "dev", "same", 110); err != nil || ok {
+		t.Fatalf("同版本目标的裸 hello 不该确认升级: ok=%v err=%v", ok, err)
+	}
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeSent || got.AgentUpgrade.Phase != "" || len(got.AgentUpgrade.Phases) != 0 {
+		t.Fatalf("裸 hello 之后 = %+v, want 仍在飞且时间线为空", got.AgentUpgrade)
+	}
+
+	if ok, err := db.RecordAgentUpgradePhase(ctx, n.ID, "replaced", "dev", "dev", 120); err != nil || !ok {
+		t.Fatalf("record replaced: ok=%v err=%v", ok, err)
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "dev", "same", 130); err != nil || !ok {
+		t.Fatalf("replaced 之后的重连必须确认: ok=%v err=%v", ok, err)
+	}
+	got, err = db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeOK || got.AgentUpgrade.Phase != "reconnected" {
+		t.Fatalf("replaced 之后的重连 = %+v, want ok/reconnected", got.AgentUpgrade)
+	}
+}
+
+// TestNodeAgentUpgradeFailureNeedsInFlight 失败帧只在有在飞尝试时落库（#863 review）。
+func TestNodeAgentUpgradeFailureNeedsInFlight(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	n := newTestNode(t, db, "failure-guard")
+
+	if recorded, err := db.FailAgentUpgradePhase(ctx, n.ID, "downloaded", "bad_sha", "sha 不符", 100); err != nil || recorded {
+		t.Fatalf("无在飞尝试的失败帧不该落库: recorded=%v err=%v", recorded, err)
+	}
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if !reflect.DeepEqual(got.AgentUpgrade, AgentUpgrade{}) {
+		t.Fatalf("无在飞尝试的失败帧造出了残缺记录: %+v", got.AgentUpgrade)
+	}
+
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.5.0", 200); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	if recorded, err := db.FailAgentUpgradePhase(ctx, n.ID, "downloaded", "bad_sha", "sha 不符", 210); err != nil || !recorded {
+		t.Fatalf("在飞尝试的失败帧必须落库: recorded=%v err=%v", recorded, err)
+	}
+	got, err = db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeFailed || got.AgentUpgrade.Error != "bad_sha" ||
+		got.AgentUpgrade.Message != "sha 不符" || got.AgentUpgrade.Phase != "downloaded" ||
+		got.AgentUpgrade.TargetVersion != "1.5.0" || got.AgentUpgrade.StartedAt != 200 {
+		t.Fatalf("failed 状态 = %+v", got.AgentUpgrade)
+	}
+
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.6.0", 300); err != nil {
+		t.Fatalf("mark sent again: %v", err)
+	}
+	if ok, err := db.RecordAgentUpgradePhase(ctx, n.ID, "replaced", "1.6.0", "1.5.0", 310); err != nil || !ok {
+		t.Fatalf("record replaced: ok=%v err=%v", ok, err)
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.6.0", "new", 320); err != nil || !ok {
+		t.Fatalf("confirm upgrade: ok=%v err=%v", ok, err)
+	}
+	if recorded, err := db.FailAgentUpgradePhase(ctx, n.ID, "drained", "drain_unconfirmed", "", 400); err != nil || recorded {
+		t.Fatalf("迟到的失败帧改写了已完成的升级: recorded=%v err=%v", recorded, err)
+	}
+	got, err = db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeOK || got.AgentUpgrade.Error != "" {
+		t.Fatalf("失败帧之后 = %+v, want 仍为 ok", got.AgentUpgrade)
+	}
+
+	stuck := newTestNode(t, db, "failure-stuck")
+	if err := db.MarkAgentUpgradeSent(ctx, stuck.ID, "1.6.0", 500); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	if ok, err := db.RecordAgentUpgradePhase(ctx, stuck.ID, "restarting", "1.6.0", "", 510); err != nil || !ok {
+		t.Fatalf("record restarting: ok=%v err=%v", ok, err)
+	}
+	if marked, err := db.SweepStuckAgentUpgrades(ctx, 600, 60*time.Second); err != nil || len(marked) != 1 || marked[0] != stuck.ID {
+		t.Fatalf("sweep = %v err=%v, want [%s]", marked, err, stuck.ID)
+	}
+	if recorded, err := db.FailAgentUpgradePhase(ctx, stuck.ID, "replaced", "restart_failed", "", 700); err != nil || recorded {
+		t.Fatalf("失败帧改写了 stuck 结论: recorded=%v err=%v", recorded, err)
+	}
+	got, err = db.GetNode(ctx, stuck.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeStuck {
+		t.Fatalf("stuck 之后的状态 = %+v, want stuck", got.AgentUpgrade)
+	}
+}
+
+// TestNodeAgentUpgradeReconnectedWithoutFromVersion 下发时版本未知（FromVersion 空）的真实结局。
+func TestNodeAgentUpgradeReconnectedWithoutFromVersion(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	n := newTestNode(t, db, "no-from-version")
+	if err := db.MarkAgentUpgradeSent(ctx, n.ID, "1.5.0", 100); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0+abc", "build", 110); err != nil || ok {
+		t.Fatalf("FromVersion 为空时自报版本不同不能证明换过: ok=%v err=%v", ok, err)
+	}
+	if ok, err := db.RecordAgentUpgradeReconnected(ctx, n.ID, "1.5.0", "build", 120); err != nil || !ok {
+		t.Fatalf("自报版本等于目标版本时必须确认: ok=%v err=%v", ok, err)
+	}
+	got, err := db.GetNode(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.AgentUpgrade.Status != AgentUpgradeOK || got.AgentUpgrade.FromVersion != "" {
+		t.Fatalf("确认之后 = %+v, want ok 且 FromVersion 保持空（不补写 hello 里的新版本）", got.AgentUpgrade)
+	}
+}
+
 // newTestNode 建一台节点（名字唯一）并返回那一行。
 func newTestNode(t *testing.T, db *DB, name string) *Node {
 	t.Helper()

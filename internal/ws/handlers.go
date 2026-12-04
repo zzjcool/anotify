@@ -508,9 +508,15 @@ func (h *Hub) handleUpgradeStatus(ctx context.Context, sess *Session, f *protoco
 	}
 	now := h.Now()
 	if f.Error != "" {
-		if err := h.db.FailAgentUpgradePhase(ctx, sess.nodeID, f.Phase,
-			protocol.NormalizeUpgradeError(f.Error), f.Message, now); err != nil {
+		recorded, err := h.db.FailAgentUpgradePhase(ctx, sess.nodeID, f.Phase,
+			protocol.NormalizeUpgradeError(f.Error), f.Message, now)
+		if err != nil {
 			return err
+		}
+		if !recorded {
+			h.log.Debug("upgrade failure ignored (no attempt in flight)", "node_id", sess.nodeID,
+				"phase", f.Phase, "reason", f.Error)
+			return nil
 		}
 		h.log.Warn("node upgrade failed to report a phase", "node_id", sess.nodeID, "phase", f.Phase,
 			"reason", f.Error, "message", f.Message)

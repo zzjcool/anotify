@@ -4783,7 +4783,9 @@ components:
           enum: [sent, ok, failed, stuck]
           description: |
             `sent` = 已下发、在飞；`ok` = 节点已换版本重连（hello 自报版本与下发时不同，或等于
-            `toVersion`；`stuck` 之后迟到的 hello 也能翻成 `ok`）——**只有 hello 能写 `ok`**；
+            `toVersion`；下发时记录的版本本来就等于 `toVersion` 时两条都失效——同版本重装与
+            `dev` / `*-dirty` 构建——这时只认时间线已到 `replaced`；`stuck` 之后迟到的 hello 也能翻成 `ok`）
+            ——**只有 hello 能写 `ok`**；
             `failed` = 失败（版本列保持旧值）；`stuck` = 二进制已替换，但节点没有在宽限期内换版本
             重连（通常**需要人工重启**）。
 

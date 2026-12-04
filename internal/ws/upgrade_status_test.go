@@ -95,6 +95,46 @@ func TestUpgradeStatusTimelineAndHelloConfirmation(t *testing.T) {
 	next.Close(websocket.StatusNormalClosure, "")
 }
 
+// TestUpgradeSameVersionHelloAloneDoesNotConfirm 同版本目标（force 重装 / dev 构建）下
+// 一次重连 hello 不能把升级标成 ok（#863 review 的 probe：下发时版本 == 目标版本 == 自报版本）。
+func TestUpgradeSameVersionHelloAloneDoesNotConfirm(t *testing.T) {
+	e := newEnv(t)
+	conn := e.dial(t)
+	if err := e.db.UpdateNodeAgentVersion(context.Background(), e.node.ID, "dev"); err != nil {
+		t.Fatalf("seed version: %v", err)
+	}
+	if err := e.hub.RequestUpgrade(context.Background(), e.node.ID, "dev",
+		strings.Repeat("f", 64), protocol.NodeBinaryPath); err != nil {
+		t.Fatalf("RequestUpgrade: %v", err)
+	}
+	if _, ok := e.read(t, conn).(*protocol.UpgradeFrame); !ok {
+		t.Fatal("应先收到 upgrade 帧")
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+
+	next := e.helloWith(t, "dev", "same", "systemd")
+	got := upgradeNode(t, e)
+	if got.AgentUpgrade.Status != store.AgentUpgradeSent || got.AgentUpgrade.Phase != "" {
+		t.Fatalf("同版本目标的裸重连不得确认升级: %+v", got.AgentUpgrade)
+	}
+	for _, phase := range got.AgentUpgrade.Phases {
+		if phase.Phase == "reconnected" {
+			t.Fatalf("裸重连写进了时间线: %+v", got.AgentUpgrade.Phases)
+		}
+	}
+
+	e.send(t, next, &protocol.UpgradeStatusFrame{Type: protocol.FrameUpgradeStatus,
+		Phase: protocol.UpgradePhaseReplaced, TargetVersion: "dev", FromVersion: "dev"})
+	e.handled(t, next)
+	_ = next.Close(websocket.StatusNormalClosure, "")
+	again := e.helloWith(t, "dev", "same", "systemd")
+	defer again.Close(websocket.StatusNormalClosure, "")
+	got = upgradeNode(t, e)
+	if got.AgentUpgrade.Status != store.AgentUpgradeOK || got.AgentUpgrade.Phase != "reconnected" {
+		t.Fatalf("replaced 之后的重连必须确认: %+v", got.AgentUpgrade)
+	}
+}
+
 func TestUpgradeStuckThenLateHelloConfirms(t *testing.T) {
 	e := newEnv(t)
 	conn := e.dial(t)

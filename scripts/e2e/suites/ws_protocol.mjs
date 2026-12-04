@@ -798,7 +798,27 @@ async function partUpgrade(base, session, nsId) {
 	H.check("ok 之后 agentVersion = 目标版本（升级的版本判据是节点自报，不是中枢推算）",
 		okRead.json?.status?.agentVersion === okFrame.targetVersion,
 		`agentVersion=${JSON.stringify(okRead.json?.status?.agentVersion)} want=${okFrame.targetVersion}`);
+
+	const forced = await H.req(base, `/v1/nodes/${encodeURIComponent(okName)}/upgrade`, {
+		session, body: { force: true },
+	});
+	V.expectStatus("同版本重装（force）", forced, 200);
+	const forcedFrame = await reconnected.waitFrame("upgrade");
+	H.check("force 下发的目标版本 = 节点当前自报版本（同版本目标成立）",
+		forcedFrame.targetVersion === okFrame.targetVersion, JSON.stringify(forcedFrame));
 	reconnected.close();
+	const bounced = await mkMock(base, okName, okNode.token);
+	bounced.conn.send(N.nodeHello({
+		name: okName, token: okNode.token, namespaces: [NS], slots: 1,
+		agentVersion: forcedFrame.targetVersion, agentCommit: "e2e-bounced",
+	}));
+	await bounced.waitFrame("welcome", () => true, 5000);
+	const bouncedUp = await nodeUpgrade(base, session, okName);
+	H.check("同版本目标的裸重连不改状态（仍是 sent，不是 ok）",
+		bouncedUp?.status === "sent", JSON.stringify(bouncedUp));
+	H.check("同版本目标的裸重连不写 reconnected",
+		!bouncedUp?.phases?.some((p) => p.phase === "reconnected"), JSON.stringify(bouncedUp?.phases));
+	bounced.close();
 }
 
 // ---------- 主流程 ----------
