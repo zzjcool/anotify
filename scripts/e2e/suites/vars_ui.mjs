@@ -528,7 +528,6 @@ async function main() {
 		await net.idle(); // 切节点触发的 loadEffective 还没停：不等它，下面开编辑器会被它的重建收掉
 		await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done()))); // idle 看不见链上的下一跳，补一帧让同步重绘落地
 
-		// #631 review：「从没应用过」（appliedRevision = 0）必须是独立一档，不能显示成「生效中」+「已生效 0」。
 		const nodeDoc = await H.req(server.base, V.P.node(NODE) + "?namespace=" + NS, { session: s.session });
 		V.expectStatus("读节点状态", nodeDoc, 200);
 		H.eq("前置：这台节点从没上报过 appliedRevision", nodeDoc.json.status.appliedRevision, "0");
@@ -867,7 +866,6 @@ async function main() {
 		await ctx.close();
 	}
 
-	/* ================= #631：命名空间列表：建 / 删 / 范围自愈 ================= */
 	console.log("--- #631：命名空间列表的创建与删除 ---");
 	{
 		const ctx = await browser.newContext();

@@ -412,7 +412,6 @@
     link.append(make('span', null, t(key)), make('b', null, value == null || value === '' ? unk() : String(value)));
     return link;
   }
-  /* tasks 没有可跳的列表页（任务在节点详情），计数只给数字与去向说明（#631 review）。 */
   function countStat(id, key, value, hint) {
     const el = make('span', 'ns-count is-static');
     el.id = id;
