@@ -1326,6 +1326,7 @@ func TestTaskResourceRoutesAreSessionWrapped(t *testing.T) {
 		{http.MethodPost, env.taskPath(env.ns, "tsk_x", "/cancel")},
 		{http.MethodPost, env.taskPath(env.ns, "tsk_x", "/abandon")},
 		{http.MethodGet, env.taskPath(env.ns, "tsk_x", "/logs")},
+		{http.MethodGet, env.taskPath(env.ns, "tsk_x", "/logs/stream")},
 		{http.MethodGet, env.taskPath(env.ns, "tsk_x", "/emissions")},
 		{http.MethodGet, "/v1/namespaces/" + env.ns + "/events"},
 		{http.MethodGet, "/v1/namespaces/" + env.ns + "/traces/trace_x"},

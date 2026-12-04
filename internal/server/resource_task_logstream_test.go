@@ -249,6 +249,24 @@ func TestTaskLogStreamNodeOfflineFallsBackToSnapshot(t *testing.T) {
 	}
 }
 
+// TestTaskLogStreamErrorEventWhenNodeOfflineAndNoSnapshot 节点离线且**没有**快照：只推一帧 error，
+// 不推假的空 logs（与读侧 503 同一结论）。
+func TestTaskLogStreamErrorEventWhenNodeOfflineAndNoSnapshot(t *testing.T) {
+	env := newTaskResEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskFailed, attempt: 1, nodeName: "node-gone"})
+	env.insertAttempt(taskID, 1, "nd_logstream_nosnap", "node-gone")
+
+	resp, stop := sseServer(t, env, env.taskPath(env.ns, taskID, "/logs/stream"))
+	defer stop()
+	frames := readSSE(t, resp, "end", "error")
+	if len(frames) != 1 || frames[0].Event != "error" {
+		t.Fatalf("无快照时只该有一帧 error，得到 %+v", frames)
+	}
+	if frames[0].Data["reason"] != "node_offline" {
+		t.Fatalf("error 帧必须带封闭码 node_offline：%+v", frames[0].Data)
+	}
+}
+
 // TestTaskLogsSnapshotFill 节点离线且**没有**快照：仍是 503，不回 200 空。
 func TestTaskLogsSnapshotFill(t *testing.T) {
 	env := newTaskResEnv(t)

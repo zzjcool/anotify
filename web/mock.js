@@ -178,10 +178,6 @@
 		return { name: s.slice(0, at), version: v };
 	}
 
-	//
-	// `name`     → 该名字的最高版本（= latest，升级自动生效）
-	// `name@ver` → 那一版（钉死）
-	//
 	// 版本历史在 mock 里存于 `row.versions`（归档行），所以钉死旧版本也要能解析：
 	// 归档行返回一个只含 `{ns,name,version,digest,archived}` 的视图 —— 它有
 	// 部署身份（digest），但没有当前版本才有的 spec/status。
