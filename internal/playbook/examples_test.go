@@ -187,8 +187,8 @@ func TestIssueFixAgentLogIsBounded(t *testing.T) {
 }
 
 // TestIssueFixCapabilitiesLockTheRepo pins 例包真的用上 concurrency.locks（#808 的现场）：
-// 四个能力名不同却共享同一个 REPO_DIR，不声明同名锁的话这条链合并后默认仍会同机
-// 并发 reset/checkout 同一个仓库（锁是 opt-in 的，只能由包声明）。
+// 能力名不同却共享同一个 REPO_DIR，不声明同名锁的话同机并发会动同一个分支（锁是 opt-in 的，
+// 只能由包声明）。锁名带 issue：不同 issue 各在 mktemp worktree 里，只共享 fetch，可以并行（#625）。
 func TestIssueFixCapabilitiesLockTheRepo(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	wantMode := []struct {
@@ -213,11 +213,11 @@ func TestIssueFixCapabilitiesLockTheRepo(t *testing.T) {
 			if len(locks) != 1 {
 				t.Fatalf("%s 必须只声明一把仓库锁，实际 %+v", c.Metadata.Name, locks)
 			}
-			if locks[0].Name != "repo:$(vars.REPO_DIR)" || locks[0].Mode != g.mode {
-				t.Fatalf("%s 的锁必须是 repo:$(vars.REPO_DIR) mode=%s，实际 %+v",
+			if locks[0].Name != "issue:$(vars.REPO_DIR):$(params.issue)" || locks[0].Mode != g.mode {
+				t.Fatalf("%s 的锁必须是 issue:$(vars.REPO_DIR):$(params.issue) mode=%s，实际 %+v",
 					c.Metadata.Name, g.mode, locks[0])
 			}
-			if got := artifact.ResolveLocks(locks, vars, nil); got[0].Name != "repo:/srv/repo" {
+			if got := artifact.ResolveLocksForTask(locks, vars, nil, json.RawMessage(`{"issue":7}`)); got[0].Name != "issue:/srv/repo:7" {
 				t.Fatalf("%s 的锁展开成 %q，与其它能力的资源名不同（互斥失效）",
 					c.Metadata.Name, got[0].Name)
 			}
@@ -475,8 +475,9 @@ func TestIssueFixFixJudgesRemoteAheadOfCheckout(t *testing.T) {
 		if checkout < 0 || added < 0 || checkout < added {
 			t.Fatalf("%s 必须在检出 origin/<branch> 之后立刻记下 base_sha", c.Metadata.Name)
 		}
-		if fetch := strings.LastIndex(prior, `fetch --quiet origin "$branch"`); fetch < checkout {
-			t.Fatalf("%s 判定之前必须重新 fetch origin/<branch>", c.Metadata.Name)
+		// 判定前的 fetch 也必须带 refspec（#871 只修了检出前那次，#598 复跑时仍记 stuck）
+		if fetch := strings.LastIndex(prior, `fetch_origin "$branch"`); fetch < checkout {
+			t.Fatalf("%s 判定之前必须用 fetch_origin 刷新 origin/<branch>", c.Metadata.Name)
 		}
 	}
 }
@@ -537,5 +538,138 @@ func TestIssueFixEmitRetriesUnknownResult(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("没有能力用 emit_event：这条守卫会空转")
+	}
+}
+
+// TestIssueFixFetchesWithRetry：fetch 一次不成不能让整跳失败。#598/#626 的 fix 在波动时 `fetch --prune` 挂、
+// 远端分支明明在，worktree add 直接 invalid reference。四个脚本都必须显式取目标并重试，--prune 只做清理。
+func TestIssueFixFetchesWithRetry(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	n := 0
+	for _, c := range res.Capabilities {
+		if c.Metadata.Name == "anotify-record" {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, "fetch_origin()") || !strings.Contains(body, "until git") {
+			t.Fatalf("%s 没有 fetch_origin() 重试", c.Metadata.Name)
+		}
+		if strings.Contains(body, "fetch --prune origin\n") {
+			t.Fatalf("%s 的 fetch --prune 仍会让整跳失败", c.Metadata.Name)
+		}
+		if strings.Contains(body, `"$wt" "origin/$`) && !strings.Contains(body, `+refs/heads/$1:refs/remotes/origin/$1`) {
+			t.Fatalf("%s 用 origin/<branch> 检出但 fetch 没带 refspec", c.Metadata.Name)
+		}
+		n++
+	}
+	if n < 4 {
+		t.Fatalf("只检查了 %d 个能力，守卫会空转", n)
+	}
+}
+
+// TestIssueFixLockIsPerIssue：锁的本意是「同一 issue 的 review/fix 别同时动同一分支」，不是整个仓库一把。
+// 写成 repo:REPO_DIR 时 12 核节点同一时刻只跑 1 跳，3 条链并行时第 3 条 pending 45 分钟并触发背压（#625）。
+// 每跳都在自己的 mktemp worktree 里，跨 issue 只共享 fetch 与 refs/remotes，git 本身允许并发。
+func TestIssueFixLockIsPerIssue(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	n := 0
+	for _, c := range res.Capabilities {
+		for _, l := range c.Spec.Concurrency.Locks {
+			if l.Name == "repo:$(vars.REPO_DIR)" {
+				t.Fatalf("%s 的锁是整仓库一把：跨 issue 并行被卡死", c.Metadata.Name)
+			}
+			if !strings.Contains(l.Name, "$(params.issue)") {
+				t.Fatalf("%s 的锁 %q 不含 issue：review/fix 会同时动同一分支", c.Metadata.Name, l.Name)
+			}
+			n++
+		}
+	}
+	if n < 4 {
+		t.Fatalf("只检查了 %d 把锁，守卫会空转", n)
+	}
+}
+
+// TestIssueFixEveryRepoHopAllowsTwoPerNode：锁按 issue 分开之后，同能力并发预算也得跟上：maxPerNode 缺省是 1，
+// 只改锁不改它，一台节点同一时刻仍只跑 1 个 fix（#625/#626 在 host-ws 上 slot_unavailable 40 分钟）。
+func TestIssueFixEveryRepoHopAllowsTwoPerNode(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	n := 0
+	for _, c := range res.Capabilities {
+		if c.Metadata.Name == "anotify-record" {
+			continue
+		}
+		if c.Spec.Concurrency.MaxPerNode == nil || *c.Spec.Concurrency.MaxPerNode < 2 {
+			t.Fatalf("%s 的 maxPerNode=%v：锁已按 issue 分开，同节点却仍只跑 1 个", c.Metadata.Name, c.Spec.Concurrency.MaxPerNode)
+		}
+		n++
+	}
+	if n < 4 {
+		t.Fatalf("只检查了 %d 个能力，守卫会空转", n)
+	}
+}
+
+// TestIssueFixFixTimeoutMatchesImplement：fix 在同分支上追加提交，工作量与 implement 同量级；#598 的 fix
+// 推完 2 个提交、在收尾时被 3600s 上限杀掉（agent 还在 thinking，没写 verdict）。两者预算必须一致。
+func TestIssueFixFixTimeoutMatchesImplement(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	var fix, impl int
+	for _, c := range res.Capabilities {
+		switch {
+		case strings.HasSuffix(c.Metadata.Name, "-fix"):
+			fix = c.Spec.Lifecycle.TimeoutSec
+		case strings.Contains(c.Metadata.Name, "-implement-"):
+			if impl == 0 || c.Spec.Lifecycle.TimeoutSec < impl {
+				impl = c.Spec.Lifecycle.TimeoutSec
+			}
+		}
+	}
+	if fix == 0 || impl == 0 {
+		t.Fatal("没找到 fix/implement 的 timeoutSec，守卫会空转")
+	}
+	if fix < impl {
+		t.Fatalf("fix 的 timeoutSec=%d 小于 implement 的 %d", fix, impl)
+	}
+}
+
+// TestIssueFixFixStopsAfterPush：fix 的 agent 推完代码后不能等 CI。#626 的 fix 把 18 分钟耗在
+// sleep 60 × 18 轮询 gh pr checks 上，撞 3600s 上限被杀（#850 只给 implement 写了这条）。
+func TestIssueFixFixStopsAfterPush(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	for _, c := range res.Capabilities {
+		if !strings.HasSuffix(c.Metadata.Name, "-fix") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, "推完就收工") || !strings.Contains(body, "gh pr checks") {
+			t.Fatalf("%s 的 prompt 没有「推完就收工、不要轮询 gh pr checks」", c.Metadata.Name)
+		}
+	}
+}
+
+// TestIssueFixRemoteBranchCheckDistinguishesQueryFailure：judge 用 `git ls-remote` 判「分支有没有推到
+// origin」，但空输出既可能是「没推」也可能是「查询失败」。#868 的 implement 明明推了（远端有
+// 8b1faf5b），一次网络失败就被判 stuck。判据同 #857：只有拿到明确否定才下结论，查询失败就大声退出。
+func TestIssueFixRemoteBranchCheckDistinguishesQueryFailure(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	checked := 0
+	for _, c := range res.Capabilities {
+		name := c.Metadata.Name
+		if !strings.HasSuffix(name, "-fix") && !strings.Contains(name, "-implement-") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		if !strings.Contains(body, `branch_on_remote "$branch"`) {
+			t.Fatalf("%s 的判定没有用 branch_on_remote（裸 ls-remote 会把查询失败当成没推送）", name)
+		}
+		if strings.Contains(body, `[ -z "$(git ls-remote`) {
+			t.Fatalf("%s 还留着裸 ls-remote 判空", name)
+		}
+		if !strings.Contains(body, "无法确认分支是否推送") {
+			t.Fatalf("%s 的 branch_on_remote 没有「查询失败就大声退出」的分支", name)
+		}
+		checked++
+	}
+	if checked < 12 {
+		t.Fatalf("只检查了 %d 个能力，守卫会空转", checked)
 	}
 }

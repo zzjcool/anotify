@@ -61,8 +61,21 @@ func TestCreateRerun_DefaultsToLiveVersionAndStoresPreparedParams(t *testing.T) 
 	if created.ID == "" || created.ID == orig.ID {
 		t.Fatalf("rerun task id = %q（必须是一条新任务）", created.ID)
 	}
-	if created.TraceID == orig.TraceID {
-		t.Fatalf("rerun trace = %q（必须是新 trace，原任务的事件不可改写）", created.TraceID)
+	if created.TraceID != orig.TraceID {
+		t.Fatalf("rerun trace = %q, want %q（#880：重跑继承原 trace，历史不散成多条）",
+			created.TraceID, orig.TraceID)
+	}
+	inTrace, terr := db.ListTasksByTrace(ctx, ns, orig.TraceID)
+	if terr != nil {
+		t.Fatalf("list tasks by trace: %v", terr)
+	}
+	seen := map[string]bool{}
+	for _, t := range inTrace {
+		seen[t.ID] = true
+	}
+	if len(inTrace) != 2 || !seen[orig.ID] || !seen[created.ID] {
+		t.Fatalf("同 trace 任务数 = %d（原任务 %v / 重跑 %v），want 两条都在",
+			len(inTrace), seen[orig.ID], seen[created.ID])
 	}
 	if created.Version != 2 || created.Digest != "sha256:rerun-v2" {
 		t.Fatalf("rerun 钉住 %d/%s, want 2/sha256:rerun-v2（默认 live）", created.Version, created.Digest)

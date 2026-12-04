@@ -78,7 +78,7 @@ async function main() {
 		H.eq("AC-01 建会话 200", r.status, 200);
 		H.check("AC-01 sessionId 非空", !!r.json.sessionId, `got ${r.json.sessionId}`);
 		H.check("AC-01 secret 非空且够长", typeof r.json.secret === "string" && r.json.secret.length >= 32, `secret=${r.json.secret}`);
-		H.check("AC-01 userCode 8位去歧义", /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(r.json.userCode || ""), `code=${r.json.userCode}`);
+		H.check("AC-01 userCode 10位去歧义", /^[A-Z2-9]{5}-[A-Z2-9]{5}$/.test(r.json.userCode || ""), `code=${r.json.userCode}`);
 		H.check("AC-01 authUrl 含 sessionId", (r.json.authUrl || "").includes(r.json.sessionId), `authUrl=${r.json.authUrl}`);
 		H.eq("AC-01 pollInterval=2", r.json.pollInterval, 2);
 		H.check("AC-01 expiresAt≈now+600", Math.abs(r.json.expiresAt - (Date.now() / 1000 | 0) - 600) <= 5, `expiresAt=${r.json.expiresAt}`);
@@ -656,11 +656,11 @@ async function scriptE2E(server, seedSession) {
 		proc.stdout.on("data", (d) => { stdout += d; });
 		proc.stderr.on("data", (d) => { stderr += d; });
 
-		// 等待脚本打印短码（格式：  验证码：XXXX-XXXX）
+		// 等待脚本打印短码（格式：  验证码：XXXXX-XXXXX）
 		let userCode = null;
 		const codeDeadline = Date.now() + 15000;
 		while (Date.now() < codeDeadline && !userCode) {
-			const m = stdout.match(/验证码：\s*([A-Z2-9]{4}-[A-Z2-9]{4})/);
+			const m = stdout.match(/验证码：\s*([A-Z2-9]{5}-[A-Z2-9]{5})/);
 			if (m) { userCode = m[1]; break; }
 			await new Promise((r) => setTimeout(r, 200));
 		}

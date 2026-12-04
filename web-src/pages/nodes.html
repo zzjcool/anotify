@@ -148,91 +148,12 @@
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('nodes.v4.' + key);
-  // 本轮新增文案统一在 uxaudit.res.* 命名空间（四份 locale 同步）
   const x = key => A.t('uxaudit.res.nodes.' + key);
   A.mountLayout({ active: 'nodes', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：节点是 cluster 级（路径无 {namespace}）⇒ 静态徽标；按 ns 过滤的两块在 node.html，标题自带范围
   const make = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
-  /* B-6：行内动作收成「⋯」菜单（与 sources.html 同一套形状：.act-menu / .menu / .act-more
-     全局样式已存在）。轮换身份令牌会立刻踢掉在线节点，不再与「进入详情」同权重摆在行首。 */
-  const actionMenu = (items) => {
-    const wrap = make('div', 'act-menu');
-    const trigger = make('button', 'btn btn-ghost btn-sm act-more', '⋯');
-    trigger.type = 'button';
-    trigger.setAttribute('aria-haspopup', 'menu');
-    trigger.setAttribute('aria-expanded', 'false');
-    trigger.setAttribute('aria-label', t('more'));
-    const menu = make('div', 'menu hidden');
-    menu.setAttribute('role', 'menu');
-    const setOpen = open => {
-      menu.classList.toggle('hidden', !open);
-      trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if (open) placeMenu(wrap);
-    };
-    trigger.onclick = () => setOpen(menu.classList.contains('hidden'));
-    for (const item of items) {
-      const b = make('button', 'menu-item act-item' + (item.danger ? ' act-danger' : ''));
-      b.type = 'button';
-      b.setAttribute('role', 'menuitem');
-      if (item.act) b.dataset.act = item.act;
-      /* 只有带 hint 的条目才拆两行；单行条目保持纯文本。 */
-      if (item.hint) b.append(make('span', null, item.label), make('span', 'act-item-hint', item.hint));
-      else b.textContent = item.label;
-      b.onclick = () => { setOpen(false); item.run(b); };
-      menu.append(b);
-    }
-    wrap.append(trigger, menu);
-    return wrap;
-  };
-  const closeMenus = except => {
-    for (const menu of document.querySelectorAll('.act-menu .menu:not(.hidden)')) {
-      const wrap = menu.parentElement;
-      if (except && wrap.contains(except)) continue;
-      menu.classList.add('hidden');
-      const trigger = wrap.querySelector('.act-more');
-      if (trigger) trigger.setAttribute('aria-expanded', 'false');
-    }
-  };
-  /* 菜单是 fixed 浮层（ui.css），left/top 按触发器的矩形夹进视口：
-     行尾的触发器离右缘近，右对齐后会越出视口被裁掉。 */
-  function placeMenu(wrap) {
-    const trigger = wrap.querySelector('.act-more'), menu = wrap.querySelector('.menu');
-    if (!trigger || !menu || menu.classList.contains('hidden')) return;
-    const gap = 8, pad = 8;
-    /* 先清掉上次打开留下的 left/top 再量宽高：超出视口的旧 left 会把可用宽度压小 */
-    menu.style.left = '';
-    menu.style.top = '';
-    const box = trigger.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
-    const left = Math.min(Math.max(pad, box.right - w), Math.max(pad, innerWidth - pad - w));
-    let top = box.bottom + gap;
-    if (top + h > innerHeight - pad && box.top - gap - h >= pad) top = box.top - gap - h;
-    top = Math.min(Math.max(pad, top), Math.max(pad, innerHeight - pad - h));
-    menu.style.left = left + 'px';
-    menu.style.top = top + 'px';
-    /* 行 :active 的按压缩放带 transform，会让 fixed 的包含块变成那个祖先；按矩形差补一次 */
-    const rect = menu.getBoundingClientRect();
-    if (Math.abs(rect.left - left) > 0.5 || Math.abs(rect.top - top) > 0.5) {
-      menu.style.left = (left + (left - rect.left)) + 'px';
-      menu.style.top = (top + (top - rect.top)) + 'px';
-    }
-  }
-  const reflowMenus = () => {
-    if (!document.querySelector('.act-menu .menu:not(.hidden)')) return;
-    for (const menu of document.querySelectorAll('.act-menu .menu:not(.hidden)')) placeMenu(menu.parentElement);
-  };
-  document.addEventListener('click', event => closeMenus(event.target));
-  document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
-    const open = document.querySelector('.act-menu .menu:not(.hidden)');
-    if (!open) return;
-    const wrap = open.parentElement;
-    closeMenus(null);
-    /* 关掉之后再把焦点还给触发器 */
-    const trigger = wrap.querySelector('.act-more');
-    if (trigger) trigger.focus();
-  });
-  document.addEventListener('scroll', reflowMenus, { passive: true, capture: true });
-  window.addEventListener('resize', reflowMenus);
-  document.addEventListener('transitionend', reflowMenus, true);
+  /* B-6：行内动作收成「⋯」菜单。轮换身份令牌会立刻踢掉在线节点，不再与「进入详情」同权重摆在行首。
+     定位 / 视口夹取 / 滚动重排全在共享的 A.actionMenu 里（#626：详情页不再是第三份抄写）。 */
+  const actionMenu = items => A.actionMenu(items);
   const message = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
   const errorText = e => e.status === 409 && e.reason === 'resource_version_conflict' ? t('stale') : t('error') + ': ' + (e.reason || '') + ' ' + e.message;
   const write = (path, body, method = 'PUT') => A.api(path, { method, body: JSON.stringify(body) });
@@ -414,6 +335,21 @@
     try { const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST'); showToken(name, response.token); await loadNodes(); }
     catch (e) { A.toast(errorText(e), 'error'); }
   }
+  async function removeNode(name, resourceVersion) {
+    const ok = await A.confirmDanger({
+      title: t('delete_title').replace('{name}', name),
+      body: t('delete_confirm'),
+      confirmLabel: t('delete'),
+      expect: { value: name, label: t('delete_type_prompt').replace('{name}', name) },
+    });
+    if (!ok) return;
+    try {
+      await A.api(A.deletePath('/v1/nodes/' + encodeURIComponent(name), resourceVersion), { method: 'DELETE' });
+      NODES = NODES.filter(row => row.metadata.name !== name);
+      renderNodes();
+      A.toast(t('deleted_toast').replace('{name}', name));
+    } catch (e) { A.toast(errorText(e), 'error'); }
+  }
   /* 详情页「重新安装」入口：先二次确认（换令牌 = 踢掉在线节点）再进第 2 步。 */
   async function reinstall(name) {
     if (!name) return;
@@ -523,7 +459,10 @@
       }
       main.append(head, kvGrid(n));
       row.append(main, make('div', 'nd-acts'));
-      row.lastChild.append(actionMenu([{ label: t('rotate'), act: 'rotate', danger: true, run: () => rotate(n.name) }]));
+      row.lastChild.append(actionMenu([
+        { label: t('rotate'), act: 'rotate', danger: true, run: () => rotate(n.name) },
+        { label: t('delete'), act: 'delete', danger: true, run: () => removeNode(n.name, n.resourceVersion) },
+      ]));
       $('nodes-list').appendChild(row);
     }
     if (!NODES.length) $('nodes-list').appendChild(make('div', 'empty', t('empty')));
@@ -556,7 +495,15 @@
      系统保留期在 admin.html —— 本页不再请求那两份配置，也不再是它们的宿主。 */
   async function boot() {
     await loadNodes();
-    const reinstallName = new URLSearchParams(location.search).get('reinstall') || '';
+    const params = new URLSearchParams(location.search);
+    const deleted = params.get('deleted') || '', reinstallName = params.get('reinstall') || '';
+    if (deleted || reinstallName) {
+      params.delete('deleted'); params.delete('reinstall');
+      const qs = params.toString();
+      try { history.replaceState(history.state, '', location.pathname + (qs ? '?' + qs : '') + (location.hash || '')); }
+      catch (e) {}
+      if (deleted) A.toast(t('deleted_toast').replace('{name}', deleted));
+    }
     if (reinstallName) await reinstall(reinstallName);
   }
   boot();

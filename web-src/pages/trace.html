@@ -270,6 +270,9 @@
     const content = document.getElementById("trace-content");
     const errorBox = document.getElementById("trace-error");
     let graph = null;
+    function traceLink(uid) {
+      return "trace.html?namespace=" + encodeURIComponent(readScope().namespace) + "&traceUID=" + encodeURIComponent(uid);
+    }
     function taskLink(name) {
       return "message.html?namespace=" + encodeURIComponent(readScope().namespace) + "&id=" + encodeURIComponent(name);
     }
@@ -354,14 +357,25 @@
     function taskRow(resource) {
       const task = model.task(resource);
       const row = el("div", { class: "tr-task", "data-task": task.name, "data-parent": task.parentTaskId || "" });
+      const attemptIndex = task.attemptIndex == null ? 1 : task.attemptIndex;
       row.append(el("div", { class: "tr-head" },
         el("span", { class: "tr-cap", text: task.capability.name }),
         el("span", { class: "tr-ver", text: "@" + task.capability.version }),
         el("a", { class: "tr-id", href: taskLink(task.name), text: task.name }),
         el("span", { class: "badge " + (PHASE_BADGE[task.phase] || "badge-neutral"), "data-phase": task.phase,
-          text: A.codeLabel("phase", task.phase) || "—" })));
+          text: A.codeLabel("phase", task.phase) || "—" }),
+        attemptIndex > 1
+          ? el("span", { class: "tr-ver", "data-attempt-index": attemptIndex,
+              text: t("trace.attempt_n", "第 {n} 次尝试").replace("{n}", String(attemptIndex)) })
+          : null));
       row.append(el("p", { class: "tr-meta", text: t("message.v4.attempt", "尝试 / 上限") + " " +
         task.attempt + "/" + task.maxAttempts + (task.waitingReason ? " · " + task.waitingReason : "") }));
+      if (task.rerunOf) {
+        row.append(el("p", { class: "tr-meta" },
+          el("span", { text: t("message.v4.rerun_of_prefix", "这是") }),
+          el("a", { class: "tr-id", href: taskLink(task.rerunOf), text: task.rerunOf }),
+          el("span", { text: t("message.v4.rerun_of_suffix", "的重跑。") })));
+      }
       /* 空值字段不占位（同 MSG-1）：只列真正有值的那几个，不留一屏 '—' */
       const extras = [];
       if (task.parentTaskId) extras.push("parentTaskId: " + task.parentTaskId);
@@ -386,9 +400,19 @@
       const tasks = section(t("trace.v4.tasks"), "trace-tasks");
       const events = section(t("trace.v4.events"), "trace-events");
       const pruned = section(t("trace.v4.pruned"), "trace-pruned");
+      /* #880：旧数据的每次 rerun 都新开一条 trace（历史行不迁移），relatedTraces 是反查出来的入口。 */
+      const related = Array.isArray(doc.relatedTraces) ? doc.relatedTraces : [];
+      const relatedCard = related.length
+        ? (() => {
+            const rel = section(t("trace.related_title", "相关链路（旧数据）"), "trace-related");
+            rel.body.append(el("p", { class: "tr-meta", text: t("trace.related_desc", "这些 trace 里也有同一件事的尝试：这条链的历史曾经每次重跑都新开一条 trace，历史行不迁移。") }));
+            related.forEach((id) => rel.body.append(el("a", { class: "tr-id", href: traceLink(id), text: id })));
+            return rel.card;
+          })()
+        : null;
       // #375：剪枝/失败原因上移到事件事实之前（它回答的是「哪一步没走 / 为什么」），
       // 事件原始的 JSON 事实放后面并默认收起。
-      content.append(flow, tasks.card, pruned.card, events.card);
+      content.append(flow, ...(relatedCard ? [relatedCard] : []), tasks.card, pruned.card, events.card);
       if (doc.tasks.length) {
         const triggeredBy = sourceEventOf(doc);
         const result = graphs.taskChain(flow, {

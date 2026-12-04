@@ -106,7 +106,6 @@
 	// 独立的创建序号在删除/快照恢复后仍保留；只在成功创建/commit 时分配。
 	const nextUID = (kind) => kind + "_mock_created_" + (++state.allocationCounters[0].uidSeq);
 
-	// 命名空间（cluster-scoped）。三个：默认 / 生产 / 团队 A。
 	const NS_DEFAULT = "default";
 
 	// agent 自升级：中枢自己带的 agent 二进制版本（真环境来自 internal/version.String()）。
@@ -180,7 +179,6 @@
 		return { name: s.slice(0, at), version: v };
 	}
 
-	// 把引用解析成能力行；解析不到返回 null。
 	//
 	// `name`     → 该名字的最高版本（= latest，升级自动生效）
 	// `name@ver` → 那一版（钉死）
@@ -2029,6 +2027,7 @@
 			nodeName: row.nodeName || null,
 			instanceId: row.instanceId == null ? null : row.instanceId,
 			attempt: row.attempt == null ? 1 : row.attempt,
+			attemptIndex: row.attemptIndex == null ? 1 : row.attemptIndex,
 			maxAttempts: row.maxAttempts == null ? 3 : row.maxAttempts,
 			idempotent: taskIdempotent(row),
 			leaseExpiresAt: row.leaseExpiresAt || null,
@@ -2157,7 +2156,44 @@
 			events: events.map((e) => eventResource(e, { ownPruneOnly: true })),
 			tasks: tasks.map(taskResource),
 			pruned: pruned,
+			relatedTraces: relatedTracesOf(uid, ns),
 		};
+	}
+
+	// 重跑链上的序号（1-based）：沿 rerunOf 上溯，父行不在库里就停（与 store.RerunAttemptIndexes 同口径）。
+	function attemptIndexOf(row, ns) {
+		const byName = new Map(state.tasks.filter((t) => t.ns === ns).map((t) => [t.name, t]));
+		let depth = 1;
+		let cur = row;
+		while (depth < 64 && cur && cur.rerunOf) {
+			const up = byName.get(cur.rerunOf);
+			if (!up) break;
+			cur = up;
+			depth++;
+		}
+		return depth;
+	}
+
+	function relatedTracesOf(uid, ns) {
+		const rows = state.tasks.filter((t) => t.ns === ns);
+		const parent = new Map(rows.filter((t) => t.rerunOf).map((t) => [t.name, t.rerunOf]));
+		const byName = new Map(rows.map((t) => [t.name, t]));
+		const visited = new Set(rows.filter((t) => t.traceUID === uid).map((t) => t.name));
+		const queue = [...visited];
+		while (queue.length) {
+			const id = queue.shift();
+			const next = [];
+			if (parent.get(id)) next.push(parent.get(id));
+			for (const [child, up] of parent) if (up === id) next.push(child);
+			for (const n of next) {
+				if (visited.has(n) || !byName.has(n)) continue;
+				visited.add(n);
+				queue.push(n);
+			}
+		}
+		const out = new Set();
+		for (const t of rows) if (visited.has(t.name) && t.traceUID !== uid) out.add(t.traceUID);
+		return [...out].sort();
 	}
 
 	// edges 只读投影：能力边来自 `spec.next`，源入口边来自 `source.spec.targets`。
@@ -3135,6 +3171,30 @@
 		return json(namespaceResource(row));
 	});
 
+	on("DELETE", /^\/v1\/namespaces\/([^/]+)$/, (ctx) => {
+		const name = decodeURIComponent(ctx.m[1]);
+		const row = nsRow(name);
+		if (!row) return notFound("命名空间 ");
+		if (state.namespaces.length <= 1) return badRequest("BadRequest", "不允许删除最后一个命名空间");
+		const cas = checkCasQuery(ctx.query, row);
+		if (cas) return cas;
+		const owned = [["capabilities", state.capabilities], ["sources", state.sources], ["playbooks", state.playbooks], ["tasks", state.tasks], ["events", state.events], ["deployments", state.deployments]];
+		const blocking = owned.map(([label, list]) => [label, list.filter((row => row.ns === name)).length]).filter(([, n]) => n > 0).map(([label, n]) => label + "=" + n);
+		const force = ctx.query.get("force") === "true" || ctx.query.get("force") === "1";
+		if (blocking.length && !force) {
+			return statusErr(409, "Conflict", "namespace is not empty", {
+				causes: blocking.map((message) => ({ reason: "Conflict", field: "blocking", message: message })),
+			});
+		}
+		state.namespaces.splice(state.namespaces.indexOf(row), 1);
+		delete state.nsVars[name];
+		delete state.nsConfig[name];
+		for (const [, list] of owned) {
+			for (let i = list.length - 1; i >= 0; i--) if (list[i].ns === name) list.splice(i, 1);
+		}
+		return noContent();
+	});
+
 	// ===== Node/config (W4/W5/A3): one fact and CAS per node =====
 	const configObject = v => !!v && typeof v === "object" && !Array.isArray(v);
 	const findNode = name => state.nodes.find(n => n.name === name);
@@ -3364,12 +3424,21 @@
 		row.draining = true; row.facts.lastSeenAt = isoNow(); row.rv = nextRV();
 		return json(nodeResource(row));
 	});
+	on("POST", /^\/v1\/nodes\/([^/]+)\/undrain$/, ctx => {
+		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
+		if (row.draining !== true) return statusErr(409, "node_not_draining", "Node is not draining");
+		if (!nodeOnline(row)) return statusErr(409, "node_offline", "Node is offline");
+		row.draining = false; row.rv = nextRV();
+		return json(nodeResource(row));
+	});
 	on("POST", /^\/v1\/nodes\/([^/]+)\/upgrade$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
-		if (!state.agentBinary) return statusErr(501, "agent_binary_unavailable", "Server has no node binary; install locally");
 		if (!nodeOnline(row)) return statusErr(409, "node_offline", "Node is offline");
+		if (!state.agentBinary) return statusErr(501, "agent_binary_unavailable", "Server has no node binary; install locally");
 		if (state.upgradeFailCode) return statusErr(500, state.upgradeFailCode, "Node upgrade failed");
-		return statusErr(501, "agent_binary_unavailable", "Preview has no downloadable verified binary; no upgrade was sent");
+		const force = ctx.query.get("force") === "true" || ctx.query.get("force") === "1" || (ctx.body && ctx.body.force === true);
+		if (!force && String((row.facts || {}).agentVersion || "") === AGENT_VERSION) return json({ status: "up_to_date", targetVersion: AGENT_VERSION });
+		return json({ status: "sent", targetVersion: AGENT_VERSION });
 	});
 
 	// ===== Playbook: raw package -> pure render -> atomic additive plan =====
@@ -4456,7 +4525,6 @@
 	);
 
 	// 原始 YAML：`{yaml}` 文档（不是信封 —— 没有 apiVersion/kind/metadata 外壳）。
-	// 取该 name 的**最高版本**（与 GET 单资源同一行），正文含 run.files 全文。
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/capabilities\/([^/]+)\/yaml$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -5105,7 +5173,13 @@
 		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
 		if (!row) return notFound("任务 ");
 		const body = ctx.body || {};
-		if (body.params != null) return badRequest("BadRequest", "重跑不接受 params（输入一律复制原任务）");
+		const params = clone(row.params || {});
+		if (body.params != null) {
+			if (!configObject(body.params)) {
+				return badRequest("BadRequest", "params 必须是对象（在复制的原任务输入之上逐字段覆盖）");
+			}
+			for (const k of Object.keys(body.params)) params[k] = clone(body.params[k]);
+		}
 		const version = body.version == null ? 0 : Number(body.version);
 		if (!Number.isInteger(version) || version < 0) {
 			return badRequest("BadRequest", "version 必须是 ≥0 的整数（0 = live）");
@@ -5118,7 +5192,10 @@
 		const created = {
 			ns: row.ns,
 			name: nextTaskName(),
-			traceUID: "trace_mock_" + (state.tasks.length + 1),
+			// #880：重跑沿用原 trace、序号 +1（旧版开新 trace + attemptIndex 兜底成 1，
+			// 把本 PR 要消灭的现象当成默认演示演了出来）。
+			traceUID: row.traceUID,
+			attemptIndex: Math.min(64, attemptIndexOf(row, ns) + 1),
 			sequence: 1,
 			sourceRef: null,
 			parentRef: null,
@@ -5126,7 +5203,7 @@
 			rerunOf: row.name,
 			capability: row.capability,
 			capabilityVersion: target.version,
-			params: clone(row.params || {}),
+			params: params,
 			phase: "pending",
 			attempt: 0,
 			maxAttempts: 3,

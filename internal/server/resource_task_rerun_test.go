@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"sort"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -62,8 +63,12 @@ func TestTaskRerunCreatesNewTaskAndKeepsOriginal(t *testing.T) {
 	if v, ok := trObject(t, doc, "spec")["parentTaskId"]; !ok || v != nil {
 		t.Fatalf("重跑任务的 parentTaskId = %v, want null", v)
 	}
-	if got := trString(t, doc, "spec", "traceUID"); got == "" || got == "trace_"+orig {
-		t.Fatalf("traceUID = %q（必须是一条新 trace）", got)
+	// #880：重跑继承原任务的 trace（历史不散成 N 条），原行仍然一个字段都不动。
+	if got := trString(t, doc, "spec", "traceUID"); got != "trace_"+orig {
+		t.Fatalf("traceUID = %q, want %q（重跑继承原 trace）", got, "trace_"+orig)
+	}
+	if got := trNumber(t, doc, "status", "attemptIndex"); got != 2 {
+		t.Fatalf("status.attemptIndex = %v, want 2（原始任务算第 1 次）", got)
 	}
 
 	origDoc := trWant(t, env.do("GET", env.taskPath(env.ns, orig, ""), nil), 200)
@@ -116,7 +121,8 @@ func TestTaskRerunRejectsBadInput(t *testing.T) {
 	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{}`, store.TaskFailed)
 
 	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"verison":2}`), 400, "unknown_field")
-	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"params":{"repo":"x"}}`), 400, "unknown_field")
+	// `params` 现在是合法字段，但它必须是对象：给了数组 = 取值不符，不是未知字段。
+	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"params":[1,2]}`), 400, reasonValueInvalid)
 	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"version":-1}`), 400, reasonBadRequest)
 	// 截断的 JSON 是「不完整」，不是未知字段：报 invalid_json 才符合封闭码语义。
 	trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{`), 400, reasonInvalidJSON)
@@ -180,6 +186,151 @@ func TestTaskRerunRejectsInputThatViolatesTargetContract(t *testing.T) {
 	}
 }
 
+func TestTaskRerunChainStaysInOneTrace(t *testing.T) {
+	env := newTaskResEnv(t)
+	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{"number":99}`, store.TaskFailed)
+	traceID := "trace_" + orig
+	origBefore := trWant(t, env.do("GET", env.taskPath(env.ns, orig, ""), nil), 200)
+
+	first := trWant(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), "{}"), 200)
+	firstID := trString(t, first, "metadata", "name")
+	second := trWant(t, env.do("POST", env.taskPath(env.ns, firstID, "/rerun"), "{}"), 200)
+	secondID := trString(t, second, "metadata", "name")
+
+	wantIndex := map[string]int{orig: 1, firstID: 2, secondID: 3}
+	wantRerunOf := map[string]string{firstID: orig, secondID: firstID}
+	for id, want := range wantIndex {
+		doc := trWant(t, env.do("GET", env.taskPath(env.ns, id, ""), nil), 200)
+		if got := trString(t, doc, "spec", "traceUID"); got != traceID {
+			t.Fatalf("任务 %s 的 traceUID = %q, want %q（整条重跑链同一条 trace）", id, got, traceID)
+		}
+		if got := trNumber(t, doc, "status", "attemptIndex"); got != float64(want) {
+			t.Fatalf("任务 %s 的 attemptIndex = %v, want %d", id, got, want)
+		}
+		up, hasUp := trObject(t, doc, "spec")["rerunOf"]
+		if wantUp, isRerun := wantRerunOf[id]; isRerun {
+			if !hasUp || up != wantUp {
+				t.Fatalf("任务 %s 的 rerunOf = %v, want %q", id, up, wantUp)
+			}
+		} else if up != nil {
+			t.Fatalf("原任务 %s 的 rerunOf = %v, want null", id, up)
+		}
+	}
+
+	view := trWant(t, env.do("GET", "/v1/namespaces/"+env.ns+"/traces/"+traceID, nil), 200)
+	tasks := trArray(t, view, "tasks")
+	if len(tasks) != 3 {
+		t.Fatalf("trace.tasks = %d 条, want 3（三次尝试都在同一条 trace 里）", len(tasks))
+	}
+	indexes := make([]float64, 0, len(tasks))
+	for _, raw := range tasks {
+		row, _ := raw.(map[string]any)
+		status, _ := row["status"].(map[string]any)
+		index, _ := status["attemptIndex"].(float64)
+		indexes = append(indexes, index)
+	}
+	sort.Float64s(indexes)
+	if !reflect.DeepEqual(indexes, []float64{1, 2, 3}) {
+		t.Fatalf("trace.tasks[].status.attemptIndex = %v, want [1 2 3]", indexes)
+	}
+	if related := trArray(t, view, "relatedTraces"); len(related) != 0 {
+		t.Fatalf("trace.relatedTraces = %v, want []（新数据不散）", related)
+	}
+
+	origAfter := trWant(t, env.do("GET", env.taskPath(env.ns, orig, ""), nil), 200)
+	if !reflect.DeepEqual(origBefore, origAfter) {
+		t.Fatalf("原任务在两次重跑后变了：\n before = %s\n after  = %s",
+			mustJSON(t, origBefore), mustJSON(t, origAfter))
+	}
+}
+
+func TestTraceViewListsScatteredRerunTraces(t *testing.T) {
+	env := newTaskResEnv(t)
+	first := env.insertTask(seededTask{trace: "trace_scattered_1", phase: store.TaskFailed, attempt: 1, errText: "script_failed"})
+	second := env.insertTask(seededTask{trace: "trace_scattered_2", phase: store.TaskFailed, attempt: 1, errText: "script_failed"})
+	third := env.insertTask(seededTask{trace: "trace_scattered_3", phase: store.TaskPending})
+	for child, up := range map[string]string{second: first, third: second} {
+		if _, err := env.db.Exec(`UPDATE tasks SET rerun_of = ? WHERE id = ?`, up, child); err != nil {
+			t.Fatalf("seed rerun_of: %v", err)
+		}
+	}
+
+	view := trWant(t, env.do("GET", "/v1/namespaces/"+env.ns+"/traces/trace_scattered_1", nil), 200)
+	related := trArray(t, view, "relatedTraces")
+	if !reflect.DeepEqual(related, []any{"trace_scattered_2", "trace_scattered_3"}) {
+		t.Fatalf("relatedTraces = %v, want [trace_scattered_2 trace_scattered_3]", related)
+	}
+	if got := len(trArray(t, view, "tasks")); got != 1 {
+		t.Fatalf("老 trace 的 tasks = %d, want 1（不迁移历史行，只给指针）", got)
+	}
+}
+
+func TestTaskRerunMergesParamOverrides(t *testing.T) {
+	env := newTaskResEnv(t)
+	env.seedCapabilitySpec(env.ns, "review", 2, "sha256:taskres-v2",
+		`{"params":{"type":"object","required":["repo"],"properties":{"repo":{"type":"string"},"round":{"type":"integer","default":1}}}}`)
+	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{"repo":"acme/api","number":99}`, store.TaskFailed)
+
+	// #861：params 是**覆盖**——原任务的 repo 留下，只改 round；契约外的 number 照旧被丢掉。
+	doc := trWant(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"params":{"round":3}}`), 200)
+	params, ok := trValue(t, doc, "spec", "params").(map[string]any)
+	if !ok {
+		t.Fatalf("spec.params 不是对象：%s", mustJSON(t, doc))
+	}
+	want := map[string]any{"repo": "acme/api", "round": float64(3)}
+	if !reflect.DeepEqual(params, want) {
+		t.Fatalf("覆盖后的 spec.params = %v, want %v（浅覆盖 + 按契约归一）", params, want)
+	}
+	if got := trString(t, doc, "spec", "rerunOf"); got != orig {
+		t.Fatalf("spec.rerunOf = %q, want %q（覆盖不脱开原任务）", got, orig)
+	}
+	origDoc := trWant(t, env.do("GET", env.taskPath(env.ns, orig, ""), nil), 200)
+	if got := trValue(t, origDoc, "spec", "params"); !reflect.DeepEqual(got, map[string]any{"repo": "acme/api", "number": float64(99)}) {
+		t.Fatalf("原任务 params 被改写了：%v", got)
+	}
+
+	// 省略 / null / {} 三种写法都是「不覆盖」：与原行为逐字一致（round 拿 default）。
+	for _, body := range []string{"", "{}", `{"params":null}`, `{"params":{}}`} {
+		eq := trWant(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), body), 200)
+		got, ok := trValue(t, eq, "spec", "params").(map[string]any)
+		if !ok {
+			t.Fatalf("body %q 的 spec.params 不是对象：%s", body, mustJSON(t, eq))
+		}
+		if !reflect.DeepEqual(got, map[string]any{"repo": "acme/api", "round": float64(1)}) {
+			t.Fatalf("body %q 的 spec.params = %v, want 补 default 后的原参数", body, got)
+		}
+	}
+}
+
+func TestTaskRerunRejectsOverrideThatViolatesTargetContract(t *testing.T) {
+	env := newTaskResEnv(t)
+	env.seedCapabilitySpec(env.ns, "review", 2, "sha256:taskres-v2",
+		`{"params":{"type":"object","required":["repo"],"properties":{"repo":{"type":"string"},"round":{"type":"integer"}}}}`)
+	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{"repo":"acme/api"}`, store.TaskFailed)
+	countRows := func() int {
+		t.Helper()
+		var n int
+		if err := env.db.QueryRowContext(context.Background(),
+			`SELECT COUNT(*) FROM tasks WHERE namespace_id = ? AND rerun_of = ?`, env.ns, orig).Scan(&n); err != nil {
+			t.Fatalf("count rerun rows: %v", err)
+		}
+		return n
+	}
+
+	body := trReason(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), `{"params":{"round":"三"}}`), 400, protocol.ReasonParamType)
+	causes := trArray(t, body, "details", "causes")
+	if len(causes) != 1 {
+		t.Fatalf("details.causes = %v, want 一条", causes)
+	}
+	cause, _ := causes[0].(map[string]any)
+	if got, _ := cause["field"].(string); got != "params.round" {
+		t.Fatalf("details.causes[0].field = %q, want params.round", got)
+	}
+	if n := countRows(); n != 0 {
+		t.Fatalf("被拒的覆盖建出了 %d 行任务", n)
+	}
+}
+
 func TestTaskStatusIdempotentIsExposed(t *testing.T) {
 	env := newTaskResEnv(t)
 	id := env.insertTask(seededTask{phase: store.TaskFailed, attempt: 1, errText: "script_failed", finished: taskResInt64(store.Now())})
@@ -199,3 +350,34 @@ func mustJSON(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+func TestTaskListCarriesBatchAttemptIndexes(t *testing.T) {
+	env := newTaskResEnv(t)
+	orig := env.seedRerunTask(env.ns, env.cap, "review", 1, "sha256:taskres", `{"number":99}`, store.TaskFailed)
+	first := trWant(t, env.do("POST", env.taskPath(env.ns, orig, "/rerun"), "{}"), 200)
+	firstID := trString(t, first, "metadata", "name")
+	second := trWant(t, env.do("POST", env.taskPath(env.ns, firstID, "/rerun"), "{}"), 200)
+	secondID := trString(t, second, "metadata", "name")
+
+	rr := env.do("GET", env.tasksPath()+"?traceId="+traceIDOf(orig)+"&limit=50", nil)
+	doc := trWant(t, rr, 200)
+	if got := trString(t, doc, "kind"); got != "TaskList" {
+		t.Fatalf("kind = %q, want TaskList", got)
+	}
+	items := trArray(t, doc, "items")
+	if len(items) != 3 {
+		t.Fatalf("items = %d, want 3（同一条 trace 的三次尝试）", len(items))
+	}
+	got := map[string]float64{}
+	for _, raw := range items {
+		row := trObject(t, raw.(map[string]any))
+		id := trString(t, row, "metadata", "name")
+		got[id] = trNumber(t, row, "status", "attemptIndex")
+	}
+	want := map[string]float64{orig: 1, firstID: 2, secondID: 3}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("list[].status.attemptIndex = %v, want %v", got, want)
+	}
+}
+
+func traceIDOf(taskID string) string { return "trace_" + taskID }

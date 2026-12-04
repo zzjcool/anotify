@@ -42,6 +42,9 @@ type CliAuthSession struct {
 	DeviceName      string
 	Kind            string // apikey 或 passkey（默认 apikey）
 	DeviceHint      string // Passkey 授权：新设备敲门时自报的设备信息
+	KnockNonceHash  string
+	RequesterIP     string
+	RequesterUA     string
 	ScopesRequested []string
 	ScopesGranted   []string // nil 表示未批准
 	UserID          string   // 空串表示未批准
@@ -81,10 +84,12 @@ func (d *DB) CreateCliAuthSession(s *CliAuthSession) error {
 	}
 	_, err = d.Exec(
 		`INSERT INTO cli_auth_sessions
-		   (id, secret_hash, user_code, device_name, kind, device_hint, scopes_requested, scopes_granted,
+		   (id, secret_hash, user_code, device_name, kind, device_hint, knock_nonce_hash,
+		    requester_ip, requester_ua, scopes_requested, scopes_granted,
 		    status, user_id, key_id, created_at, expires_at, consumed_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		s.ID, s.SecretHash, s.UserCode, s.DeviceName, kind, s.DeviceHint, string(sr), sg,
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		s.ID, s.SecretHash, s.UserCode, s.DeviceName, kind, s.DeviceHint, s.KnockNonceHash,
+		s.RequesterIP, s.RequesterUA, string(sr), sg,
 		s.Status, userID, keyID, s.CreatedAt, s.ExpiresAt, s.ConsumedAt,
 	)
 	if err != nil {
@@ -102,10 +107,12 @@ func (d *DB) GetCliAuthSession(id string) (*CliAuthSession, error) {
 	var sr, sg sql.NullString
 	var userID, keyID sql.NullString
 	err := d.QueryRow(
-		`SELECT id, secret_hash, user_code, device_name, kind, device_hint, scopes_requested, scopes_granted,
+		`SELECT id, secret_hash, user_code, device_name, kind, device_hint, knock_nonce_hash,
+		        requester_ip, requester_ua, scopes_requested, scopes_granted,
 		        status, user_id, key_id, created_at, expires_at, consumed_at
 		 FROM cli_auth_sessions WHERE id = ?`, id,
-	).Scan(&s.ID, &s.SecretHash, &s.UserCode, &s.DeviceName, &s.Kind, &s.DeviceHint, &sr, &sg,
+	).Scan(&s.ID, &s.SecretHash, &s.UserCode, &s.DeviceName, &s.Kind, &s.DeviceHint, &s.KnockNonceHash,
+		&s.RequesterIP, &s.RequesterUA, &sr, &sg,
 		&s.Status, &userID, &keyID, &s.CreatedAt, &s.ExpiresAt, &s.ConsumedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -129,10 +136,12 @@ func (d *DB) GetCliAuthSessionByCode(code string) (*CliAuthSession, error) {
 	var sr, sg sql.NullString
 	var userID, keyID sql.NullString
 	err := d.QueryRow(
-		`SELECT id, secret_hash, user_code, device_name, kind, device_hint, scopes_requested, scopes_granted,
+		`SELECT id, secret_hash, user_code, device_name, kind, device_hint, knock_nonce_hash,
+		        requester_ip, requester_ua, scopes_requested, scopes_granted,
 		        status, user_id, key_id, created_at, expires_at, consumed_at
 		 FROM cli_auth_sessions WHERE user_code = ?`, code,
-	).Scan(&s.ID, &s.SecretHash, &s.UserCode, &s.DeviceName, &s.Kind, &s.DeviceHint, &sr, &sg,
+	).Scan(&s.ID, &s.SecretHash, &s.UserCode, &s.DeviceName, &s.Kind, &s.DeviceHint, &s.KnockNonceHash,
+		&s.RequesterIP, &s.RequesterUA, &sr, &sg,
 		&s.Status, &userID, &keyID, &s.CreatedAt, &s.ExpiresAt, &s.ConsumedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -282,34 +291,17 @@ func decodeScopesNullable(s string) []string {
 	return out
 }
 
-// ---------- Passkey 设备授权专用方法 ----------
-
-// UpdateCliAuthSessionRequested 原子迁移 pending→requested（Passkey 授权敲门）。
-// 设置 device_hint。返回 false 表示会话不在 pending 状态。
-func (d *DB) UpdateCliAuthSessionRequested(id, deviceHint string) (bool, error) {
+// KnockCliAuthSession 原子迁移 pending→requested，写入新 secret、请求方上下文与设备自报信息。
+// knock_nonce_hash 参与 CAS：只有持有建会话时登记的那个 nonce 才改得动这一行（#625）。
+func (d *DB) KnockCliAuthSession(id, knockNonceHash, deviceHint, secretHash, requesterIP, requesterUA string) (bool, error) {
 	res, err := d.Exec(
-		`UPDATE cli_auth_sessions SET status = ?, device_hint = ? WHERE id = ? AND status = ?`,
-		CliAuthRequested, deviceHint, id, CliAuthPending,
+		`UPDATE cli_auth_sessions
+		    SET status = ?, device_hint = ?, secret_hash = ?, requester_ip = ?, requester_ua = ?
+		  WHERE id = ? AND status = ? AND knock_nonce_hash = ?`,
+		CliAuthRequested, deviceHint, secretHash, requesterIP, requesterUA, id, CliAuthPending, knockNonceHash,
 	)
 	if err != nil {
-		return false, fmt.Errorf("update cli_auth_session requested: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("rows affected: %w", err)
-	}
-	return n > 0, nil
-}
-
-// UpdateCliAuthSessionRequestedWithSecret 原子迁移 pending→requested + 更新 secret_hash。
-// 敲门时重新生成 secret（新设备获得独立轮询凭证）。返回 false 表示不在 pending 态。
-func (d *DB) UpdateCliAuthSessionRequestedWithSecret(id, deviceHint, secretHash string) (bool, error) {
-	res, err := d.Exec(
-		`UPDATE cli_auth_sessions SET status = ?, device_hint = ?, secret_hash = ? WHERE id = ? AND status = ?`,
-		CliAuthRequested, deviceHint, secretHash, id, CliAuthPending,
-	)
-	if err != nil {
-		return false, fmt.Errorf("update cli_auth_session requested with secret: %w", err)
+		return false, fmt.Errorf("knock cli_auth_session: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -373,6 +365,21 @@ func (d *DB) DeleteCliAuthSession(id string) error {
 	_, err := d.Exec(`DELETE FROM cli_auth_sessions WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete cli_auth_session: %w", err)
+	}
+	return nil
+}
+
+// UpdateCliAuthSessionRequester 记录发起授权请求那一侧的来源上下文（空值不覆盖已有值）。
+func (d *DB) UpdateCliAuthSessionRequester(id, requesterIP, requesterUA string) error {
+	_, err := d.Exec(
+		`UPDATE cli_auth_sessions
+		    SET requester_ip = CASE WHEN ? <> '' THEN ? ELSE requester_ip END,
+		        requester_ua = CASE WHEN ? <> '' THEN ? ELSE requester_ua END
+		  WHERE id = ?`,
+		requesterIP, requesterIP, requesterUA, requesterUA, id,
+	)
+	if err != nil {
+		return fmt.Errorf("update cli_auth_session requester: %w", err)
 	}
 	return nil
 }

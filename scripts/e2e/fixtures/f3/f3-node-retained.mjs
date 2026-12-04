@@ -25,6 +25,7 @@ export async function nodeRetained(d,mode){
     而这条断言真正要证的是「状态确实推进到了哪一步」。 */
  const waitStateKey=async(id,key)=>{const t=(await dict())[key];assert.equal(typeof t,'string','字典必须有 '+key);await page.waitForFunction(([id,t])=>(document.getElementById(id)?.textContent||'').includes(t),[id,t]);};
  const waitState=(id,text)=>page.waitForFunction(([id,text])=>document.getElementById(id).textContent.includes(text),[id,text]);
+ const actionStateIs=(...keys)=>page.waitForFunction(list=>list.includes(document.getElementById('node-action-state').dataset.state),keys);
  const nodePath='/v1/nodes/anode-1',configPath=nodePath+'/config';
  const noLeaks=async()=>{ const ui=await page.locator('#page-main').innerText();const gets=await page.evaluate(()=>JSON.stringify(__f3Calls.filter(c=>c.method==='GET'&&c.url.startsWith('/v1/nodes')).map(c=>c.result)));for(const v of ['C2_EXACT_HOST_VALUE_NOT_PUBLIC_728f','COMPLETE_PRIVATE_WHITELIST_NAME','/private/export/absolute/c2-not-public']) {assert.ok(!ui.includes(v));assert.ok(!gets.includes(v));}};
  if(mode==='retained') await d.context.addInitScript(()=>Object.defineProperty(Notification,'permission',{configurable:true,get:()=> 'denied'}));
@@ -333,15 +334,18 @@ export async function nodeRetained(d,mode){
     await page.locator('#namespace-vars:not([disabled])').waitFor();
     await page.selectOption('#namespace-node', 'anode-1');
     await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"]').waitFor();
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"] td').nth(1).innerText(), '/local-src');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"] td').nth(2).innerText(), 'local');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="NODE_ONLY"] td').nth(2).innerText(), 'node');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="NS_ONLY"] td').nth(2).innerText(), 'namespace');
+    const sourceRootValue = page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"] td.vars-value');
+    assert.equal(await sourceRootValue.getAttribute('data-value'), '/local-src', '值单元格的机器可读真值 = 生效值（td.vars-value[data-value]）');
+    assert.deepEqual(await sourceRootValue.locator('.vars-overridden s').allInnerTexts(), ['/ns-default', '/node-default'], '被压住的低层值逐条以删除线列出（namespace → node）');
+    assert.match(await sourceRootValue.innerText(), /\/local-src/, '可见的首行仍是生效值，覆盖提示不替掉它');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"]').getAttribute('data-source'), 'local');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="NODE_ONLY"]').getAttribute('data-source'), 'node');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="NS_ONLY"]').getAttribute('data-source'), 'namespace');
     await page.selectOption('#config-namespace', 'prod');
     if (await page.locator('#anotify-dialog:not(.hidden)').count()) await acceptOpenDialog(page);
     await page.waitForFunction(() => (document.querySelector('#namespace-context-revision [data-key="namespace"] .nd-v')?.textContent || '').trim() === 'prod');
     await page.locator('#namespace-effective-vars [data-key="NS_ONLY"]').waitFor();
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="NS_ONLY"] td').nth(1).innerText(), 'prod-visible');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="NS_ONLY"] td.vars-value').getAttribute('data-value'), 'prod-visible');
     await noLeaks(); await shot('ns-context-limits-revisions'); await clean('Node config and namespace context');
     check('YAML is the only write entry: real PUT …/yaml save changes node vars, zero page-side PUT …/config, no raw-JSON editor, concurrent write yields stale409 with byte-exact draft and 0 writes then a successful recovery save, YAML keeps spec.tags when /config omits it (#454), independent config/applied revisions, local>node>ns sources on the namespace page, per-leaf two-layer limits and machine applied excludes ns');
   }
@@ -445,14 +449,14 @@ export async function nodeRetained(d,mode){
     }
     if(d.mock){
     await page.evaluate(() => { MockApi.noAgentBinary(); });
-    await acceptDialog(page, () => page.locator('#node-upgrade').click()); await waitState('node-action-state', 'agent_binary_unavailable');
+    await acceptDialog(page, () => page.locator('#node-upgrade').click()); await actionStateIs('upgrade_no_binary');
     await page.evaluate(() => { MockApi.noAgentBinary(false); MockApi.failUpgrade('checksum_mismatch'); });
-    await acceptDialog(page, () => page.locator('#node-upgrade').click()); await waitState('node-action-state', 'checksum_mismatch'); await shot('actual-checksum-upgrade-failure');
+    await acceptDialog(page, () => page.locator('#node-upgrade').click()); await actionStateIs('upgrade_failed'); await shot('actual-checksum-upgrade-failure');
     }
     const before = JSON.stringify((await req(nodePath)).body.status.instances);
     await dismissDialog(page, () => page.locator('#node-drain').click());
     assert.ok(!(await calls()).some(c => c.url.endsWith('/drain')));
-    await acceptDialog(page, () => page.locator('#node-drain').click()); await waitState('node-action-state', 'Hub accepted action');
+    await acceptDialog(page, () => page.locator('#node-drain').click()); await actionStateIs('drain_done', 'drain_done_busy');
     assert.equal(JSON.stringify((await req(nodePath)).body.status.instances), before); await noLeaks(); await shot('real-upgrade-failure-and-physical-occupancy');
     if(d.mock){
     await page.evaluate(() => { delete MockApi.state.nodes[0].facts.instances; }); await page.locator('#node-refresh').click();
@@ -566,15 +570,15 @@ export async function nodeRetained(d,mode){
     assert.ok((await page.locator('#namespace-nodes [data-node="anode-1"] td:nth-child(2)').innerText()).trim().length > 0, '状态列非空');
     await page.selectOption('#namespace-node', 'anode-1');
     await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"]').waitFor();
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"] td').nth(1).innerText(), 'from-namespace');
-    assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"] td').nth(2).innerText(), 'namespace', '覆盖来源由服务端给出');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"] td.vars-value').getAttribute('data-value'), 'from-namespace');
+    assert.equal(await page.locator('#namespace-effective-vars [data-key="F3_NS_DETAIL"]').getAttribute('data-source'), 'namespace', '覆盖来源由服务端给出（data-source 是机器码，界面文案另行本地化）');
     // 行点击与 select 是同一个选中态（维度反转：在 ns 页选节点）。
     await page.locator('#namespace-nodes [data-node="anode-2"]').click();
     await page.waitForFunction(() => document.getElementById('namespace-node').value === 'anode-2');
     await page.locator('#namespace-nodes [data-node="anode-1"]').click();
     await page.waitForFunction(() => document.getElementById('namespace-node').value === 'anode-1');
 
-    // 只读 Namespace YAML：kind: Namespace + spec.vars，**没有**编辑框。
+    // 只读 Namespace YAML：kind: Namespace + spec.vars，**没有**编辑框（在「高级：以文档方式编辑」里）。
     await page.waitForFunction(() => (document.getElementById('namespace-yaml-text')?.textContent || '').includes('kind: Namespace'));
     const nsYaml = await page.locator('#namespace-yaml-text').innerText();
     assert.ok(nsYaml.includes('apiVersion: anotify/v1'), 'YAML 有 apiVersion');

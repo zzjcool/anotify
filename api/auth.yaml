@@ -784,7 +784,7 @@ paths:
       summary: 创建 CLI 设备授权会话（匿名，IP 限速 10/min）
       description: |
         命令行客户端发起：提交设备名与需要的 scope，拿回 `secret`（轮询凭证，**仅此一次**返回）
-        与 `userCode`（人去浏览器里输入的 8 字符短码，展示为 `XXXX-XXXX`）。
+        与 `userCode`（人去浏览器里输入的 10 字符短码，展示为 `XXXXX-XXXXX`）。
 
         会话有效期 10 分钟，`pollInterval` 是建议轮询间隔（秒）。限速 10/min/IP，超限 `429`。
 
@@ -884,7 +884,13 @@ paths:
 
         IP 维取的就是 `clientIP`：部署在反向代理后需要设 `ANOTIFY_TRUST_PROXY=1`，
         否则所有请求被算成同一个 IP（与既有 `rlCreate` 同口径），IP 维会退化成
-        全实例共享的 20/min。
+        全实例共享的 20/min。开启后取 `X-Forwarded-For` 的**最右一跳**（紧邻代理
+        追加的那一段），客户端自带的左端值不参与；多级可信代理目前不按跳数展开，
+        会把最近一层代理看到的对端当作来源。
+
+        响应除了 CLI **自报**的 `deviceName`，还带服务端记录的带外事实：`createdAt`、
+        `requesterIp`（发起会话那一侧的来源 IP，反代后是最近一层代理看到的对端）与
+        `requesterUserAgent`（裁剪过的 UA）。批准前请核对它们，不要只凭设备名（#625）。
       operationId: findCLIAuthSessionByCode
       security: [{ session: [] }]
       parameters:
@@ -892,7 +898,7 @@ paths:
           in: query
           required: true
           schema: { type: string }
-          description: 8 字符短码（`XXXX-XXXX`，大小写不敏感、容忍连字符）
+          description: 10 字符短码（`XXXXX-XXXXX`，大小写不敏感、容忍连字符）
       responses:
         "200":
           description: 会话信息
@@ -966,10 +972,13 @@ paths:
   /v1/cli-auth/sessions/{id}/deny:
     post:
       tags: [cli-auth]
-      summary: 拒绝授权（需登录）
+      summary: 拒绝授权（需登录，按用户限速 10/min）
       description: |
         把会话推到 `denied` 终态。终态冲突 `409`（body `{"status":"<当前状态>"}`）、
         会话不存在 `404`、参数不合法 `400`、其它 `500`。
+
+        CLI 授权会话是匿名创建的，没有属主可校验，所以拒绝只按登录用户限速
+        10/min（#625）；同一用户对任意会话共用这个额度，超限 `429`。
       operationId: denyCLIAuthSession
       security: [{ session: [] }]
       parameters:
@@ -988,6 +997,7 @@ paths:
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "404": { $ref: "./resource.yaml#/components/responses/AuthError404" }
         "409": { $ref: "./resource.yaml#/components/responses/AuthFlow409" }
+        "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
 
   # ======================================================================================
@@ -1003,8 +1013,13 @@ paths:
       tags: [passkey-enroll]
       summary: 旧设备发起 Passkey 补建会话（需登录）
       description: |
-        已登录设备（旧设备）发起：拿回 `secret`（**仅供旧设备持有，不进二维码/链接**）与
-        `userCode`。新设备用短码/二维码加入，旧设备用 `secret` 侧的信道批准。
+        已登录设备（旧设备）发起：拿回 `secret`（**仅供旧设备持有，不进二维码/链接**）、
+        `knockNonce` 与 `userCode`。新设备用短码/二维码加入，旧设备用 `secret` 侧的信道批准。
+
+        `knockNonce` 是**敲门凭证**：只在 `authUrl` 的 fragment（`#n=<knockNonce>`）里交给新设备，
+        浏览器不会把它发给服务端（因此反代/访问日志里没有它）；服务端只存它的 sha256。
+        `POST /{id}/request` 必须带上它，否则任何知道 `sessionId` 的人都能抢先敲门、
+        在批准后拿到属于发起者的 `registrationToken`（#625）。
 
         会话有效期 10 分钟，`pollInterval` 是建议轮询间隔（秒），`kind` 恒为 `passkey`。
         `deviceName` 为空或超过 64 字符 `400`。
@@ -1039,7 +1054,7 @@ paths:
           in: query
           required: true
           schema: { type: string }
-          description: 8 字符短码（`XXXX-XXXX`）
+          description: 10 字符短码（`XXXXX-XXXXX`，大小写不敏感、容忍连字符）
       responses:
         "200":
           description: 会话的最小视图（不含 secret / user_id）
@@ -1108,18 +1123,28 @@ paths:
       summary: 新设备敲门（pending → requested，返回 secret）
       description: |
         新设备自报设备信息（`deviceHint`）并进入 `requested`，等旧设备批准。返回的 `secret`
-        供后续 `poll` 使用。限速 10/min/IP。
+        供后续 `poll` 使用。限速 10/min/IP，匿名可调。
 
-        敲门只接受一次（`pending` → `requested` 是既有状态机行为）：会话进入 `requested`
-        后再次敲门回 `409`，且**不重发 secret**（`secret_hash` 不变），第三方无法在合法
-        新设备敲门后替换其轮询凭证。注意：首次敲门仍是匿名的，`pending` 窗口内的抢占
-        需要一次性 nonce/SAS 才能防（#625 未完成项，本轮未实现）。
+        **必须带敲门凭证**（字段名仍是 `knockNonce`，二选一）：建会话返回的 `knockNonce`
+        （只出现在 `authUrl` 的 fragment 里），或该会话的 10 字符 `userCode`（旧设备屏上显示、
+        人读给新设备——短码路径没有 fragment 可用）。服务端对 nonce 做常量时间 sha256 比对、
+        对短码做归一化后等值比对。没有凭证时，任何知道 `sessionId` 的匿名方都能抢先敲门，
+        等发起者批准后用自己的 `secret` 轮询走 `registrationToken`——等于把发起者的 Passkey
+        登录凭证交出去（#625）。凭证缺失/不匹配一律 `403`，且在写入任何状态之前就被拒
+        （不推进状态机、不重发 secret）。
+
+        敲门只接受一次：会话进入 `requested` 后再次敲门回 `409`，且**不重发 secret**
+        （`secret_hash` 不变）。
         `deviceHint` 由客户端自报：服务端剔除 Unicode 控制字符（含换行/制表）、
         行/段分隔符与双向文本控制符，并按字符截断到 64；它只是展示给发起者核对的
         参考信息，不参与任何授权判断。
 
-        错误：body 解析失败 `400`；会话不存在 `404`；状态不对（已 approved/denied/expired）
-        `409`（body `{"status":"<当前状态>"}`）。
+        `deviceHint` 之外，服务端还会记下敲门那一侧的 `requesterIp` / `requesterUserAgent`
+        （IP 反代后是最近一层代理看到的对端，不是请求方自报的 XFF 左端），只回给发起者
+        （`/watch`），供批准前核对。
+
+        错误：body 解析失败 `400`；配对码缺失或不匹配 `403`；会话不存在 `404`；
+        状态不对（已 approved/denied/expired）`409`（body `{"status":"<当前状态>"}`）。
       operationId: requestPasskeyEnrollment
       security: []
       parameters:
@@ -1140,6 +1165,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PasskeyEnrollKnockResult" }
         "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "404": { $ref: "./resource.yaml#/components/responses/AuthError404" }
         "409": { $ref: "./resource.yaml#/components/responses/AuthFlow409" }
         "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
@@ -1230,10 +1256,14 @@ paths:
   /v1/passkey-enroll/sessions/{id}/qr.txt:
     get:
       tags: [passkey-enroll]
-      summary: 补建会话的 ASCII 二维码（匿名，IP 限速 30/min）
+      summary: 补建会话的 ASCII 二维码（匿名，IP 限速 30/min + 敲门 nonce 门控）
       description: |
-        内容 = `<scheme>://<host>/passkey-enroll.html?s=<sessionId>` 的 ASCII 半块字符二维码，
-        返回 `text/plain`。kind 不匹配或会话不存在都是 `404`。
+        内容 = `<scheme>://<host>/passkey-enroll.html?s=<sessionId>#n=<knockNonce>` 的 ASCII
+        半块字符二维码，返回 `text/plain`。kind 不匹配或会话不存在都是 `404`。
+
+        二维码正文里含敲门 nonce，所以它本身就是敲门凭证：必须带 `X-Enroll-Nonce`
+        （建会话返回的那个明文 nonce），不匹配或缺失 `403`。否则任何知道 `sessionId`
+        的人都能从这里取走 nonce，nonce 就形同虚设（#625）。
       operationId: getPasskeyEnrollQRCode
       security: []
       parameters:
@@ -1242,12 +1272,18 @@ paths:
           required: true
           schema: { type: string }
           description: 补建会话 id
+        - name: X-Enroll-Nonce
+          in: header
+          required: true
+          schema: { type: string }
+          description: 建会话返回的明文 `knockNonce`（不进 URL，避免落进访问日志）
       responses:
         "200":
           description: ASCII 二维码正文
           content:
             text/plain:
               schema: { type: string }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "404": { $ref: "./resource.yaml#/components/responses/AuthError404" }
         "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
@@ -1261,7 +1297,9 @@ paths:
         （`user_id` 在 pending/requested 阶段就是发起者，批准不会改写它）。
         属主校验先于惰性过期迁移：非发起者的请求恒为 `404`，也不会替发起者的会话推进状态机。
 
-        `deviceHint` 在该会话进入 requested 之后才有值。kind 不匹配也是 `404`。
+        `deviceHint` 在该会话进入 requested 之后才有值。进入 requested 之后还会回
+        `requesterIp` / `requesterUserAgent`——服务端看到的敲门来源，供发起者在批准前
+        核对；`deviceHint` 只是新设备自报的字符串，别把它当事实（#625）。
       operationId: watchPasskeyEnrollSession
       security: [{ session: [] }]
       parameters:
@@ -2006,7 +2044,7 @@ components:
         secret: { type: string, description: 轮询凭证（仅此一次返回，不进 URL、不进二维码） }
         userCode:
           type: string
-          description: 8 字符短码，展示为 `XXXX-XXXX`（去歧义字符集）
+          description: 10 字符短码，展示为 `XXXXX-XXXXX`（去歧义字符集）
         authUrl: { type: string, description: '浏览器授权链接（`<host>/cli-auth.html?s=<sessionId>`）' }
         pollInterval: { type: integer, description: 建议轮询间隔（秒），当前恒为 2 }
         expiresAt: { type: integer, format: int64, description: 过期时刻（unix 秒；TTL 10 分钟） }
@@ -2021,7 +2059,7 @@ components:
       required: [sessionId, deviceName, requestedScopes, status, createdAt, expiresAt]
       properties:
         sessionId: { type: string }
-        deviceName: { type: string }
+        deviceName: { type: string, description: CLI **自报**的设备名，只用于展示 }
         requestedScopes:
           type: array
           items: { type: string }
@@ -2031,6 +2069,12 @@ components:
           enum: [pending, approved, consumed, denied, expired]
           description: apikey-kind 会话的状态机（没有 `requested`）
         createdAt: { type: integer, format: int64 }
+        requesterIp:
+          type: string
+          description: 发起会话那一侧的来源 IP（最近一层代理看到的对端；**缺省**表示没有记到）
+        requesterUserAgent:
+          type: string
+          description: 发起会话那一侧的 User-Agent（裁剪过；**缺省**表示没有记到）
         expiresAt: { type: integer, format: int64 }
 
     CLIAuthPollResult:
@@ -2083,13 +2127,20 @@ components:
 
     PasskeyEnrollCreated:
       type: object
-      description: 旧设备发起后的响应。`secret` 仅供旧设备持有，**不进二维码/链接**。
-      required: [sessionId, secret, userCode, authUrl, pollInterval, expiresAt, kind]
+      description: |
+        旧设备发起后的响应。`secret` 仅供旧设备持有，**不进二维码/链接**；`knockNonce`
+        只应进 `authUrl` 的 fragment（`#n=...`）与二维码渲染请求头。
+      required: [sessionId, secret, knockNonce, userCode, authUrl, pollInterval, expiresAt, kind]
       properties:
         sessionId: { type: string }
         secret: { type: string, description: 旧设备侧持有的密钥（仅此一次返回） }
-        userCode: { type: string, description: 8 字符短码，展示为 `XXXX-XXXX` }
-        authUrl: { type: string, description: '新设备授权链接（`<host>/passkey-enroll.html?s=<sessionId>`）' }
+        knockNonce:
+          type: string
+          description: |
+            敲门一次性凭证（仅此一次返回）。新设备从 `authUrl` 的 fragment 取出它并在
+            `/request` 里提交；服务端只存 sha256，不再回显。
+        userCode: { type: string, description: 10 字符短码，展示为 `XXXXX-XXXXX` }
+        authUrl: { type: string, description: '新设备授权链接（`<host>/passkey-enroll.html?s=<sessionId>#n=<knockNonce>`）' }
         pollInterval: { type: integer, description: 建议轮询间隔（秒），当前恒为 2 }
         expiresAt: { type: integer, format: int64, description: 过期时刻（unix 秒；TTL 10 分钟） }
         kind: { type: string, enum: [passkey], description: 恒为 `passkey` }
@@ -2123,6 +2174,13 @@ components:
         deviceHint:
           type: string
           description: 新设备自报的设备信息；**缺省**表示新设备还没敲门
+        createdAt: { type: integer, format: int64, description: 建会话时刻（unix 秒） }
+        requesterIp:
+          type: string
+          description: 敲门那一侧的来源 IP（最近一层代理看到的对端，进入 requested 后才有；**缺省**表示还没有）
+        requesterUserAgent:
+          type: string
+          description: 敲门那一侧的 User-Agent（已裁剪；**缺省**表示还没有）
         expiresAt: { type: integer, format: int64 }
 
     PasskeyEnrollPollResult:
@@ -2147,7 +2205,13 @@ components:
 
     PasskeyEnrollKnockRequest:
       type: object
+      required: [knockNonce]
       properties:
+        knockNonce:
+          type: string
+          description: |
+            敲门凭证：建会话返回的明文 nonce（新设备从 `authUrl` 的 fragment 读取），
+            或该会话的 10 字符 `userCode`（短码路径）。两者都不匹配 `403`。
         deviceHint:
           type: string
           maxLength: 64

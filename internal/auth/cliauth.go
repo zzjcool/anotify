@@ -19,7 +19,7 @@ import (
 // CLI 授权会话相关常量。
 const (
 	cliAuthTTL       = 10 * time.Minute // 会话有效期
-	userCodeLen      = 8                // 短码长度
+	userCodeLen      = 10               // 短码长度
 	userCodeCharset  = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 	secretRandomLen  = 32 // secret 原始字节数
 	deviceNameMaxLen = 64 // 设备名最大长度
@@ -37,6 +37,10 @@ var ErrAlreadyTerminal = errors.New("auth: 会话已处于终态")
 // ErrAlreadyConsumed 会话已被消费（明文 Key 已领取过）。
 var ErrAlreadyConsumed = errors.New("auth: 会话已被消费")
 
+// ErrKnockNonce 表示敲门请求没带对建会话时登记的一次性 nonce（授权链接 fragment 里那个）。
+// 拿不到授权链接就不该换得到 secret（#625：pending 窗口内的匿名抢占）。
+var ErrKnockNonce = errors.New("auth: 敲门配对码无效")
+
 // ErrNotOwner 表示当前用户不是该授权会话的发起者（属主）。
 // 设备授权会话的 user_id 只表示「谁发起」：批准/拒绝/取消都必须由发起者本人操作。
 var ErrNotOwner = errors.New("auth: 不是会话发起者")
@@ -45,7 +49,7 @@ var ErrNotOwner = errors.New("auth: 不是会话发起者")
 type CreatedCliAuthSession struct {
 	SessionID    string
 	Secret       string // 明文 secret，仅此一次返回（调用方负责传递给脚本）
-	UserCode     string // 归一化后的 8 字符大写码
+	UserCode     string // 归一化后的大写短码
 	DeviceName   string
 	Scopes       []string // 请求的 scopes
 	ExpiresAt    int64
@@ -362,7 +366,7 @@ func generateSecret() (plaintext, hashHex string, err error) {
 	return plaintext, hashHex, nil
 }
 
-// generateUserCode 生成一个 8 字符短码（去歧义字符集）。
+// generateUserCode 生成一个 userCodeLen 字符短码（去歧义字符集，拒绝采样无模偏差）。
 func generateUserCode() (string, error) {
 	return generateUserCodeFrom(rand.Reader)
 }
@@ -406,11 +410,12 @@ func NormalizeUserCode(code string) string {
 	return code
 }
 
-// FormatUserCode 格式化短码为 XXXX-XXXX 显示形式。
+// FormatUserCode 把短码对半分成两段显示（10 字符 → XXXXX-XXXXX）。
 func FormatUserCode(code string) string {
 	normalized := NormalizeUserCode(code)
-	if len(normalized) <= 4 {
+	half := len(normalized) / 2
+	if half == 0 {
 		return normalized
 	}
-	return normalized[:4] + "-" + normalized[4:]
+	return normalized[:half] + "-" + normalized[half:]
 }

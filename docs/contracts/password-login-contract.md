@@ -253,24 +253,7 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
   `#password-modal-submit`、`#password-modal-error`、`#toast`。
 - API：见 §2；e2e 用 `H.req(base, "/v1/auth/password", { session })` 断言状态码/JSON。
 
-## 8. 文件所有权（并行时不得越界）
-
-**be-password（后端）**：
-`internal/store/schema.sql`、`internal/store/migrate.go`、`internal/store/auth.go`、
-`internal/store/password_test.go`、`internal/auth/password.go`、
-`internal/auth/password_test.go`、`internal/server/auth_handlers.go`、
-`internal/server/mux.go`、`internal/server/ratelimit.go`、
-`internal/server/password_test.go`、`api/openapi.yaml`。
-
-**fe-password（前端）**：
-`web-src/pages/login.html`、`web-src/pages/security.html`、
-`web-src/locales/{zh-CN,en,ja,es}.yaml`。
-
-**coordinator**：`scripts/e2e/**`、`DEVELOPMENT.md`、`README*`、`.pi-orchestrator/**`、
-最终合并与全量验证。**worker 不要改 `web/`、`internal/server/dist/`（生成物）**，
-也不要 commit。
-
-## 9. 验证命令
+## 8. 验证命令
 
 后端：
 ```bash
@@ -402,7 +385,7 @@ func (d *DB) RegisterUserWithPassword(
 - 提交：先 `refreshUsername(true)` 校验用户名；密码按码点 8–128；两次一致。
   不满足就地报错（不发请求）。
 - POST `/v1/auth/password/register` body `{username, displayName: username, password}`。
-  成功：`recoveryCodes` 非空 → 复用 `showCodesPanel(codes, () => navigate(nextTarget()))`；
+  成功：`recoveryCodes` 非空 → 复用 `showCodesPanel(codes, username, () => navigate(nextTarget()))`；
   为空 → `showStatus(success)` + `navigate(nextTarget(), 600)`。
   失败：429 → `login.signup.password.err_rate_limited`（warn）；其它 →
   `login.status.signup_failed` 模板（error，`{msg}` 用服务端 error）。
@@ -410,8 +393,8 @@ func (d *DB) RegisterUserWithPassword(
 - 全局 Enter 处理器：在 `#password-signup-panel` 内部的回车交给表单原生 submit，
   不得再触发一次 Passkey 注册 ceremony（与密码登录同一处守卫，写法一致）。
 - **不改** `#new-username` / `#signup-btn` / `#username-hint` / `#username-error` /
-  `#codes-modal` / `showCodesPanel` 的契约与行为；`.auth-or` / `.auth-password` 复用
-  已定义的页内样式。
+  `#codes-modal` 的契约与行为；`showCodesPanel` 只加一个 `codeOwner` 参数（见 A7）。
+  `.auth-or` / `.auth-password` 复用已定义的页内样式。
 - 密码注册**不要求** WebAuthn 支持（无 Passkey 的浏览器也能注册）。
 
 i18n（四语：zh-CN / en / ja / es，全部非空）：
@@ -432,3 +415,15 @@ i18n（四语：zh-CN / en / ja / es，全部非空）：
   登录页切注册 tab → 用密码注册新用户 → `#codes-modal` 出现且 8 条码 → 继续进入工作台
   → `/v1/auth/me` 用户名正确、`/v1/auth/passkeys` 为 `[]`、密码状态 true
   → 登出后密码登录该账号 200；重复用户名注册 400。
+
+## A7. 恢复码确认位（本机状态 `anotify.recovery-ack`，#715）
+
+明文只显示一次，服务端只有 `hasCodes` / `unusedCount`，**没有「用户已保存」字段**，所以确认位只落本机
+（issue #715 的第一条：二选一，需定契约 —— 选本机，不改 API）：
+
+- 键：`localStorage["anotify.recovery-ack"]`，值 = 确认时的用户名（小写）。
+- 写入：`Anotify.ackRecoveryCodes(username)`，只在恢复码弹层勾选「我已保存」并点 `#codes-continue` 时调用；
+  弹层出现 / 看到明文本身**不算**确认（`showCodesPanel(codes, codeOwner, onContinue)`，Passkey 与密码注册都传）。
+- 读取：`Anotify.recoveryAcked(username)`，大小写不敏感、只认当前用户名；读不到 / localStorage 不可用 / 换了用户 = 未确认。
+- 清除：`Anotify.forgetRecoveryAck()`，`security.html` 重新生成一组码时调用（新码还没人确认过）。
+- 消费：`index.html` 首屏 `#recovery-lost` 提醒（`cmd/fe-preview` 的 mock 预览不显示）；文案对「从未生成过」的条件式成立。

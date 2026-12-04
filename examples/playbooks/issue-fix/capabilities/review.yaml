@@ -7,9 +7,9 @@ metadata:
 
 spec:
   concurrency:
-    maxPerNode: 2
+    maxPerNode: 4
     locks:
-      - name: 'repo:$(vars.REPO_DIR)'
+      - name: 'issue:$(vars.REPO_DIR):$(params.issue)'
         mode: shared
   params:
     type: object
@@ -114,8 +114,19 @@ spec:
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-review-$issue.XXXXXX")
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
-        git -C "$repo_dir" fetch --prune origin
         head_sha=$(gh pr view "$pr" --repo "$repo" --json headRefOid -q .headRefOid 2>/dev/null || true)
+        fetch_origin() {
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "$1" 2>/dev/null; do
+            _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
+          done
+        }
+        if [ -n "$head_sha" ]; then
+          # fix 刚推完远端可能还没就绪（#598）：取 sha 并重试、只进 FETCH_HEAD，再用 cat-file 确认
+          fetch_origin "$head_sha"
+          git -C "$repo_dir" cat-file -e "$head_sha^{commit}" 2>/dev/null || head_sha=""
+        fi
+        git -C "$repo_dir" fetch --prune origin 2>/dev/null || true
         [ -n "$head_sha" ] || head_sha="origin/${branch:-$BASE_BRANCH}"
         git -C "$repo_dir" worktree add --detach "$wt" "$head_sha"
         cd "$wt"

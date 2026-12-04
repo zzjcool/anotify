@@ -373,8 +373,9 @@ func TestMigrationPlaybookReleaseBackfill(t *testing.T) {
 // pending 行会按 3 次预算跑（spec 的 maxAttempts:1 正是「绝不重跑」的表达）；而 attempt>0 的行
 // 预算已在 grant 时钉住，回填它们等于追溯改写正在执行的任务。
 //
-// 造库方式是「跑完整迁移再把回填块的记账删掉」：它是纯 DML，删掉记账后库结构与 head 完全一样，
-// 重开时只有这一块会被重放。不能删 headVersion 的记账 —— 那要求 head 也得是纯 DML。
+// 造库方式是「跑完整迁移再把 19 起的记账删掉」并把 27 起加过的列撤掉：块 19 是纯 DML（停在 18
+// 的库与当时的结构一样），但 head 之后就未必是 DML 了——27 与 29 都加了列，不撤掉它们会让
+// 「记账停在 18」的库在布局核对时被判成多余列（ErrSchemaInvalid）。
 func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	db, path := newTestDBFile(t)
 	nsID, _ := newTestNS(t, db)
@@ -394,7 +395,18 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	executed := v4Task(t, db, nsID, c, "tr_legacy_executed", "")
 	mustExec(t, db, `UPDATE tasks SET max_attempts = 3, idempotent = 0 WHERE id IN (?,?)`, pending.ID, executed.ID)
 	mustExec(t, db, `UPDATE tasks SET attempt = 1 WHERE id = ?`, executed.ID)
-	mustExec(t, db, `DELETE FROM schema_version WHERE version = ?`, 26)
+	mustExec(t, db, `DELETE FROM schema_version WHERE version >= 19`)
+	for _, idx := range []string{"idx_tasks_outcome_pending", "idx_tasks_concurrency_key", "idx_sessions_token_hash", "idx_tasks_rerun_of"} {
+		mustExec(t, db, `DROP INDEX IF EXISTS `+idx)
+	}
+	for _, col := range [][2]string{
+		{"tasks", "outcome_dispatched_at"}, {"tasks", "outcome_dispatch_attempts"}, {"tasks", "concurrency_key"},
+		{"sessions", "token_hash"}, {"sources", "poll_lease_until"},
+		{"cli_auth_sessions", "knock_nonce_hash"}, {"cli_auth_sessions", "requester_ip"}, {"cli_auth_sessions", "requester_ua"},
+		{"namespace_secrets", "allowed_hosts"},
+	} {
+		mustExec(t, db, `ALTER TABLE `+col[0]+` DROP COLUMN `+col[1])
+	}
 	if err := db.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}

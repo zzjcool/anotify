@@ -223,6 +223,11 @@ index:
     evening: こんばんは
     with_name: '{greeting}、{name}'
   loading: イベント統計を読み込み中…
+  recovery_lost:
+    title: リカバリーコードを保存していません
+    body: リカバリーコードの平文は生成時に一度だけ表示されます。このブラウザーには保存済みの記録がありません。以前に生成している場合、再生成すると古いコードはすぐに使えなくなります。
+    action: いますぐ再生成
+    ack: 保存しました
   kpi:
     total: イベント総数
     all_time: 累計
@@ -323,8 +328,14 @@ scope:
   missing: "ネームスペースがまだ決まっていません"
   empty_hint: "ネームスペースがありません。まず 1 つ作成してください。"
   new_ns: "ネームスペースを作成"
-  new_ns_prompt: "新しいネームスペースの slug（小文字・数字・ハイフン）"
   new_ns_failed: "作成に失敗しました"
+  new_ns_name: "名前"
+  new_ns_name_hint: "小文字の英字・数字・- のみ、英字または数字で始まり 31 文字まで。例：payments"
+  new_ns_display: "表示名（任意）"
+  new_ns_display_hint: "空のときは名前と同じになります。"
+  new_ns_create: "作成"
+  new_ns_taken: "{name} というネームスペースは既にあります。"
+  new_ns_created: "ネームスペース {name} を作成しました"
   deployment_wide: "デプロイ全体で共通"
   all_namespaces: "すべてのネームスペース"
   all_sub: "すべてのネームスペースの合計"
@@ -904,9 +915,9 @@ cliauth:
   back_home: '概要に戻る'
   entry:
     heading: 認証コードを入力
-    sub: ターミナルでログインスクリプトを実行後、表示された 8 文字のコードを入力して承認してください
-    code_label: ターミナルに表示される 8 文字のコード
-    placeholder: XXXX-XXXX
+    sub: ターミナルでログインスクリプトを実行後、表示された 10 文字のコードを入力して承認してください
+    code_label: ターミナルに表示される 10 文字のコード
+    placeholder: XXXXX-XXXXX
     hint: コードは 10 分間有効 · 大文字小文字は区別しません · 0/O・1/I などの紛らわしい文字は含まれません
     continue: 続ける
     busy: セッションを検索中…
@@ -915,6 +926,7 @@ cliauth:
     heading: このデバイスを承認しますか？
     sub: 承認すると、選択した権限であなたのアカウントとして動作する API キーが発行されます
     ttl_hint: 認証セッションは 10 分間有効です
+    requester_label: 接続元（サーバー記録）
     identity_prefix: ''
     identity_suffix: ' として承認します'
     switch_prefix: ''
@@ -988,12 +1000,14 @@ passkeyenroll:
     via_qr: QRコードで接続
     via_url: リンクで接続
     via_code: コードで接続
+    requester_label: 接続元
+    sas_label: ペアリングコード
   trust:
     approve_only: ログイン済みデバイスでの承認後にのみ作成されます
   entry:
     heading: 追加コードを入力
-    sub: ログイン済みデバイスの「安全とログイン」で追加を開始後、表示された 8 文字のコードを入力してください
-    code_label: ログイン済みデバイスに表示される 8 文字の追加コード
+    sub: ログイン済みデバイスの「安全とログイン」で追加を開始後、表示された 10 文字のコードを入力してください
+    code_label: ログイン済みデバイスに表示される 10 文字の追加コード
     continue: 続ける
     busy: セッションを検索中…
     not_found: このコードに対応するセッションが見つかりません。確認して再入力してください
@@ -1013,6 +1027,7 @@ passkeyenroll:
     status: 承認待ち…
     code_label: コード
     cancel: キャンセルして戻る
+    missing_link: リンクが不完全です（ペアリングコードがありません）。サインイン済み端末の QR コードまたは完全なリンクから開いてください。
   creating:
     heading: パスキーを作成中…
     desc: システムのダイアログで指紋 / 顔 / デバイスパスコードを完了してください
@@ -1752,6 +1767,8 @@ nodes:
     vars_source_local: "マシンのスナップショット"
     vars_source_node: "ノード既定値"
     vars_source_namespace: "名前空間"
+    vars_overridden_namespace: "名前空間の既定値は{source}で上書きされています（ここを変えても効きません）"
+    vars_overridden_node: "ノードの既定値は{source}で上書きされています（ここを変えても効きません）"
     vars_missing_value: "（欠落）"
     vars_required_badge: "必須"
     vars_used_by_n: "{n} 個の能力"
@@ -1793,10 +1810,39 @@ nodes:
     retention_hint: "単位は秒です。0 は永久保存を意味します。"
     admin_only: "管理者のみシステム保持期間を閲覧・編集できます。"
     drain: "ノードを排出"
-    drain_confirm: "{name} を排出しますか？新規タスクを停止し、既存の占有は実際の回収を待ちます。"
+    drain_title: "{name} を排出しますか？"
+    drain_confirm: "実行中のタスクを終えたあと、新しいタスクを受け取らなくなります。「受付を再開」でいつでも戻せます。"
+    drain_done: "{name} を排出しました：新しいタスクは受け取りません。"
+    drain_done_busy: "{name} を排出しました：実行中の {n} 件が終わったあと、新しいタスクは受け取りません。"
+    drain_failed: "排出できませんでした：{error}"
+    resume: "受付を再開"
+    resume_title: "{name} の受付を再開しますか？"
+    resume_confirm: "すぐに新しいタスクを受け取り始めます。"
+    resume_done: "再開しました：{name} は新しいタスクを受け取ります。"
+    resume_offline_hint: "{name} はオフラインです。接続が戻ってから再開できます。"
+    resume_failed: "再開できませんでした：{error}"
+    not_draining: "このノードはすでに排出中ではありません。"
     upgrade: "更新を要求"
-    upgrade_confirm: "{name} の更新を要求しますか？バイナリの置換・再起動があり得ます。実際の結果のみ表示します。"
-    action_done: "中枢が操作を受け付けました："
+    upgrade_title: "{name} を更新しますか？"
+    upgrade_confirm: "ノードは中枢が同梱する新しいバージョンをダウンロードして自動で再起動します。再起動中（通常 10 秒未満）は新しいタスクを受け取りませんが、実行中のタスクには影響しません。"
+    upgrade_latest: "最新です"
+    latest_hint: "このノードはすでに最新バージョン {version} です。"
+    upgrade_offline_hint: "{name} はオフラインです。接続が戻ってから更新できます。"
+    upgrade_up_to_date: "すでに最新バージョン {version} です。"
+    upgrade_sent: "{name} に {version} への更新を通知しました。ノードは自動で再起動します。"
+    upgrade_no_binary: "この中枢はノードのバイナリを同梱していないため、リモート更新はできません。"
+    upgrade_failed: "更新は完了しませんでした。ノードは旧バージョンのままです（{error}）。"
+    upgrading: "更新中…"
+    upgrade_timeout: "更新が 2 分以内に完了しませんでした：ノードがまだダウンロード中か、失敗した可能性があります。再試行できます。"
+    failed_unknown: "もう一度お試しください。失敗が続く場合は管理者に詳細を送ってください。"
+    retry: "再試行"
+    rotate_failed: "ローテーションできませんでした：{error}"
+    delete: "ノードを削除"
+    delete_title: "ノード {name} を削除しますか？"
+    delete_confirm: "トークンは即座に無効になり、接続も切断されます。デプロイ記録とスロットも一緒に削除されます。マシン上の anode は自分で削除してください：sh install-anode.sh --uninstall。"
+    delete_type_prompt: "確認のためノード名 {name} を入力"
+    delete_failed: "削除できませんでした：{error}"
+    deleted_toast: "ノード {name} を削除しました"
     not_found: "ノードがありません。ノード一覧へ戻ってください。"
     load_failed: 'このノードを読み込めませんでした。再試行するか、ノード一覧に戻ってください。'
     back: "ノード一覧へ"
@@ -2109,6 +2155,9 @@ trace:
   legend_bad: "失敗"
   legend_pruned: "未実行（設定にあるが今回は通らなかった）"
   graph_legend: "凡例"
+  attempt_n: "試行 {n}"
+  related_title: "関連トレース（旧データ）"
+  related_desc: "これらのトレースにも同じ作業の試行があります。以前は再実行のたびに新しいトレースを作っていたため、履歴行は移行していません。"
   title: トレース
   subtitle: '1 本のトレースの全体像 — 何が起点で、どの経路を通り、各タスクがどれだけかかったか'
   back: イベント一覧へ戻る
@@ -2726,19 +2775,39 @@ namespaces:
     col_nodes: "ノード"
     col_sources: "ソース"
     col_tasks: "タスク"
+    col_playbooks: "プレイブック"
+    col_events: "イベント"
+    col_deployments: "デプロイ"
     col_created: "作成日時"
+    create: "ネームスペースを作成"
+    delete: "削除"
+    delete_title: "ネームスペース {name} を削除しますか？"
+    delete_body: "元に戻せません。ネームスペース内のものも一緒に消えます。"
+    delete_last: "ネームスペースは最低 1 つ必要です。"
+    delete_blocked_title: "このネームスペースにはまだ中身があります"
+    delete_blocked_body: "下のリソースを先に削除するか移してから、ネームスペースを削除してください。"
+    delete_blocked_no_target: "これらの依存を個別に整理するページはありません（タスクとデプロイはノード詳細にあります）。空にするには下のまとめて削除を使ってください。"
+    delete_go_cleanup: "整理する →"
+    delete_force_toggle: "これらのリソースごと削除する"
+    delete_force_hint: "確認のため {name} を入力"
+    delete_force: "リソースごと削除"
+    deleted: "ネームスペース {name} を削除しました"
+    stale: "このネームスペースは他で変更されました。更新してからやり直してください。"
+    delete_blocked_generic: "依存リソースが残っているため削除できません。"
+    delete_blocked_unreaped: "回収待ちのタスクが {n} 件、占有記録が {m} 件残っています。解消してから再試行してください。"
+    delete_blocked_retained: "他のネームスペースがここのオブジェクトを参照しているため、まとめて削除できません。"
+    delete_blocked_unknown: "サーバーが一覧にない依存関係を報告しました（ホバーで原文を表示）。"
 namespace:
   v4:
     title: "ネームスペース"
-    subtitle: "既定 vars · 設定リビジョン · ノードごとの有効変数"
+    subtitle: "既定 vars · ノードごとの有効変数"
     back: "ネームスペース一覧へ"
-    scope: "現在のネームスペース"
     scope_label: "ネームスペース"
-    counts: "件数（派生）"
     count_capabilities: "能力"
     count_nodes: "ノード"
     count_sources: "ソース"
     count_tasks: "タスク"
+    count_tasks_hint: "タスク一覧はノード詳細にあります（先にノードを選択）"
     effective: "あるノードの有効変数"
     node: "ノード"
     effective_hint: 'ローカル > ノード > ネームスペースの順に、変数ごとに解決します。各値の出所はサーバーが示します。'
@@ -2748,19 +2817,21 @@ namespace:
     node_offline: "オフライン"
     node_draining: "ドレイン中"
     node_online_draining: "オンライン（ドレイン中）"
+    node_status_applied: "設定は反映済み"
+    node_status_applying: "設定を反映中…"
+    node_status_pending: "まだ反映されていません"
+    revisions: "設定リビジョン {config} · 反映済み {effect}"
+    revisions_pending: "設定リビジョン {config} · まだ反映されていません"
+    advanced: "上級：ドキュメントとして編集"
     effective_source_hint: '各値の出所はサーバーが示します：ローカルスナップショット > ノード既定 > ネームスペース既定。ここで設定する既定値に「能力ごと」の層はなく、その層はノード側の limits にだけあります。'
-    vars_table_title: "名前空間変数（この表は名前空間の既定値を書きます）"
+    vars_table_title: "既定の変数"
     vars_table_hint: "値と出所は選択中のノードで解決されます。ここでの増減・変更は名前空間の既定値で、保存時に同じ YAML 文書へ直列化されます（唯一の書き込み口）。"
-    vars_raw_title: "生 JSON（上級）"
+    vars_raw_title: "生 JSON"
     vars_raw_hint: "保存も同じ YAML 文書に書き込みます。表は同じ事実の構造化された入力口です。"
     yaml_title: "ネームスペース YAML（読み取り専用）"
     yaml_hint: '現在の設定からサーバーが生成する読み取り専用のドキュメントです。'
     yaml_view: "現在のドキュメント"
     context_namespace: "ネームスペースのコンテキスト"
-    links: "このネームスペースの他のもの"
-    link_caps: "能力 →"
-    link_sources: "ソース →"
-    link_events: "イベント →"
     pick_node: "ノードを選ぶと、このネームスペースでの有効変数が表示されます。"
     no_nodes: "ノードがまだありません。"
     no_param: "name パラメータがありません：ネームスペース一覧から入ってください。"

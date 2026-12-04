@@ -224,6 +224,11 @@ index:
     evening: 晚上好
     with_name: '{greeting}，{name}'
   loading: 正在加载事件统计…
+  recovery_lost:
+    title: 你还没有保存恢复码
+    body: 恢复码明文只在生成时显示一次，这台浏览器里没有你确认保存过的记录。之前生成过的话，重新生成会立即使旧码失效。
+    action: 现在重新生成
+    ack: 我已保存
   kpi:
     total: 事件总数
     all_time: 累计
@@ -324,8 +329,14 @@ scope:
   missing: "还没有确定命名空间"
   empty_hint: "还没有命名空间，先建一个再开始。"
   new_ns: "新建命名空间"
-  new_ns_prompt: "新命名空间 slug（小写字母 / 数字 / 连字符）"
   new_ns_failed: "创建失败"
+  new_ns_name: "名字"
+  new_ns_name_hint: "只能用小写字母、数字和 -，以字母或数字开头，最长 31 位。例如 payments"
+  new_ns_display: "显示名（可选）"
+  new_ns_display_hint: "留空时与名字相同。"
+  new_ns_create: "创建"
+  new_ns_taken: "已经有叫 {name} 的命名空间了。"
+  new_ns_created: "已创建命名空间 {name}"
   deployment_wide: "全部署通用"
   deployment_wide_hint: "这一页的内容不随命名空间切换变化"
   all_namespaces: "全部命名空间"
@@ -905,9 +916,9 @@ cliauth:
   back_home: '返回总览'
   entry:
     heading: 输入授权码
-    sub: 在终端运行登录脚本后，输入终端显示的 8 位短码完成授权
-    code_label: 终端显示的 8 位授权码
-    placeholder: XXXX-XXXX
+    sub: 在终端运行登录脚本后，输入终端显示的 10 位短码完成授权
+    code_label: 终端显示的 10 位授权码
+    placeholder: XXXXX-XXXXX
     hint: 短码 10 分钟内有效 · 不区分大小写 · 不含 0/O、1/I 等易混淆字符
     continue: 继续
     busy: 正在查找会话…
@@ -916,6 +927,7 @@ cliauth:
     heading: 授权这台设备？
     sub: 批准后它将获得一个 API Key，以你的账号执行勾选的权限
     ttl_hint: 授权会话 10 分钟内有效
+    requester_label: 来源（服务端记录）
     identity_prefix: 以
     identity_suffix: 的身份授权
     switch_prefix: 不是
@@ -989,12 +1001,14 @@ passkeyenroll:
     via_qr: 扫码接入
     via_url: 链接接入
     via_code: 短码接入
+    requester_label: 敲门来源
+    sas_label: 配对码
   trust:
     approve_only: 旧设备批准后才会创建凭证
   entry:
     heading: 输入添加短码
-    sub: 在已登录设备的「安全与登录」页发起添加后，输入其显示的 8 位短码
-    code_label: 另一台设备上显示的 8 位添加码
+    sub: 在已登录设备的「安全与登录」页发起添加后，输入其显示的 10 位短码
+    code_label: 另一台设备上显示的 10 位添加码
     continue: 继续
     busy: 正在查找会话…
     not_found: 未找到该短码对应的会话，请核对后重试
@@ -1014,6 +1028,7 @@ passkeyenroll:
     status: 等待批准中…
     code_label: 本次短码
     cancel: 取消并返回
+    missing_link: 链接不完整（缺配对码）。请用旧设备上的二维码或完整链接重新打开。
   creating:
     heading: 正在创建 Passkey…
     desc: 请在系统弹窗中完成指纹 / 面容 / 设备密码验证
@@ -1753,6 +1768,8 @@ nodes:
     vars_source_local: "本机快照"
     vars_source_node: "节点默认"
     vars_source_namespace: "命名空间"
+    vars_overridden_namespace: "命名空间默认值被{source}覆盖（改这里不生效）"
+    vars_overridden_node: "节点默认值被{source}覆盖（改这里不生效）"
     vars_missing_value: "（缺）"
     vars_required_badge: "必填"
     vars_used_by_n: "{n} 个能力"
@@ -1794,10 +1811,39 @@ nodes:
     retention_hint: "单位为秒；0 表示永久保留。"
     admin_only: "仅管理员可读取或编辑系统保留配置。"
     drain: "排空节点"
-    drain_confirm: "排空 {name}？停止接收新任务；已有物理占用仍等真实回收。"
+    drain_title: "排空 {name}？"
+    drain_confirm: "它会跑完手上的任务，之后不再接新任务。随时可以点「恢复接单」。"
+    drain_done: "已排空 {name}：现在不再接新任务。"
+    drain_done_busy: "已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。"
+    drain_failed: "排空没有完成：{error}"
+    resume: "恢复接单"
+    resume_title: "恢复接单 {name}？"
+    resume_confirm: "它会立刻重新接新任务。"
+    resume_done: "已恢复接单：{name} 重新开始接新任务。"
+    resume_offline_hint: "{name} 离线，连上后才能恢复接单。"
+    resume_failed: "没能恢复接单：{error}"
+    not_draining: "这台节点已经不在排空中了。"
     upgrade: "请求升级"
-    upgrade_confirm: "请求升级 {name}？可能替换并重启节点二进制；仅显示中枢与节点实际结果。"
-    action_done: "中枢已接受动作："
+    upgrade_title: "升级 {name}？"
+    upgrade_confirm: "节点会下载中枢自带的新版本并自动重启，重启期间（通常不到 10 秒）不接新任务，手上的任务不受影响。"
+    upgrade_latest: "已是最新"
+    latest_hint: "这台节点已经是最新版本 {version}。"
+    upgrade_offline_hint: "{name} 离线，连上后才能升级。"
+    upgrade_up_to_date: "已是最新版本 {version}。"
+    upgrade_sent: "已通知 {name} 升级到 {version}，节点会自动重启。"
+    upgrade_no_binary: "这个中枢没有携带节点二进制，无法远程升级。"
+    upgrade_failed: "升级没有完成（{error}），节点会继续按当前版本工作。"
+    upgrading: "升级中…"
+    upgrade_timeout: "升级没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。"
+    failed_unknown: "请重试；一直失败就把详情发给管理员。"
+    retry: "重试"
+    rotate_failed: "轮换没有完成：{error}"
+    delete: "删除节点"
+    delete_title: "删除节点 {name}？"
+    delete_confirm: "它的令牌会立即失效、连接会被断开。部署记录和槽位一起删除；这台节点上的 anode 需要你自己卸载：sh install-anode.sh --uninstall。"
+    delete_type_prompt: "输入节点名 {name} 确认"
+    delete_failed: "删除没有完成：{error}"
+    deleted_toast: "已删除节点 {name}"
     not_found: "节点不存在；返回节点列表。"
     load_failed: '没读出这台节点。可以重试，或返回节点列表。'
     back: "返回节点列表"
@@ -2110,6 +2156,9 @@ trace:
   legend_bad: "执行失败"
   legend_pruned: "未执行（配置里有、这次没走）"
   graph_legend: "图例"
+  attempt_n: "第 {n} 次尝试"
+  related_title: "相关链路（旧数据）"
+  related_desc: "这些 trace 里也有同一件事的尝试：重跑曾经每次新开一条链路，历史行不迁移。"
   title: 链路
   subtitle: '一条 trace 的全貌：谁触发的、走了哪条路、每个任务多久'
   back: 返回事件流
@@ -2727,19 +2776,39 @@ namespaces:
     col_nodes: "节点"
     col_sources: "源"
     col_tasks: "任务"
+    col_playbooks: "预案"
+    col_events: "事件流"
+    col_deployments: "部署"
     col_created: "创建时间"
+    create: "新建命名空间"
+    delete: "删除"
+    delete_title: "删除命名空间 {name}？"
+    delete_body: "删除后不可恢复，命名空间里的内容会一起消失。"
+    delete_last: "至少要保留一个命名空间。"
+    delete_blocked_title: "这个命名空间里还有东西"
+    delete_blocked_body: "先把下面这些资源删掉或移走，再删除命名空间。"
+    delete_blocked_no_target: "这些依赖没有可逐个清理的页面（任务与部署在节点详情里）；要清空这个命名空间，请用下面的级联删除。"
+    delete_go_cleanup: "去清理 →"
+    delete_force_toggle: "我确定要连同这些资源一起删除"
+    delete_force_hint: "输入 {name} 确认"
+    delete_force: "连同资源一起删除"
+    deleted: "已删除命名空间 {name}"
+    stale: "这个命名空间刚在别处被改过，请刷新后重试。"
+    delete_blocked_generic: "命名空间里还有依赖项，删除被拒绝。"
+    delete_blocked_unreaped: "还有 {n} 个任务没收尾、{m} 个占用记录没清；等它们结束后再试。"
+    delete_blocked_retained: "别的命名空间还在引用这里的对象，不能连同资源一起删除。"
+    delete_blocked_unknown: "服务端还报告了未列出的依赖项（鼠标停在上面可看原文）。"
 namespace:
   v4:
     title: "命名空间"
-    subtitle: "默认 vars · 配置版本 · 逐节点有效变量"
+    subtitle: "默认变量 · 逐节点有效变量"
     back: "返回命名空间列表"
-    scope: "当前命名空间"
     scope_label: "命名空间"
-    counts: "计数（派生）"
     count_capabilities: "能力"
     count_nodes: "节点"
     count_sources: "源"
     count_tasks: "任务"
+    count_tasks_hint: "任务列表在节点详情里（先选一台节点）"
     effective: "某台节点的有效变量"
     node: "节点"
     effective_hint: '本机 > 节点 > 命名空间，逐个变量解析；每个变量的来源由服务端给出。'
@@ -2749,19 +2818,21 @@ namespace:
     node_offline: "离线"
     node_draining: "排空"
     node_online_draining: "在线（排空）"
+    node_status_applied: "配置已生效"
+    node_status_applying: "配置生效中…"
+    node_status_pending: "尚未生效"
+    revisions: "配置版本 {config} · 已生效 {effect}"
+    revisions_pending: "配置版本 {config} · 尚未生效"
+    advanced: "高级：以文档方式编辑"
     effective_source_hint: '来源由服务端逐个变量标注：本机快照 > 节点默认 > 命名空间默认。这里配的默认值没有「能力级」这一层，那一层只在节点侧的 limits 里。'
-    vars_table_title: "命名空间变量（这张表写命名空间默认值）"
+    vars_table_title: "默认变量"
     vars_table_hint: "值 / 来源按所选节点解析；在这里增删改写的是命名空间默认值，保存会序列化进同一份 YAML 文档（唯一写入口）。"
-    vars_raw_title: "原始 JSON（高级）"
+    vars_raw_title: "原始 JSON"
     vars_raw_hint: "保存同样写入上面那份 YAML 文档；表格是同一个事实的结构化入口。"
     yaml_title: "命名空间 YAML（只读）"
     yaml_hint: '服务端按当前配置生成的只读文档。'
     yaml_view: "当前文档"
     context_namespace: "命名空间上下文"
-    links: "这个命名空间里的其他东西"
-    link_caps: "能力 →"
-    link_sources: "源 →"
-    link_events: "事件流 →"
     pick_node: "选择一台节点，看它在这个命名空间下的有效变量。"
     no_nodes: "还没有节点。"
     no_param: "缺少 name 参数：从命名空间列表进入。"

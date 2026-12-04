@@ -647,7 +647,7 @@ func (d *DB) CountTasksByTrace(ctx context.Context, namespaceID, traceID string)
 	return n, nil
 }
 
-const maxAncestorDepth = 64 // 递归上限：parent_task_id 被写坏成环时不许打穿
+const maxAncestorDepth = 64 // 递归上限：parent_task_id / rerun_of 被写坏成环时不许打穿（rerun_of 那条链的上限已写进 api/resource.yaml 的 status.attemptIndex）
 
 // AncestorDepth 返回任务深度（含自身：根 = 1；查不到 = 0）：派发预算用它算 hop。
 func (d *DB) AncestorDepth(ctx context.Context, namespaceID, taskID string) (int, error) {

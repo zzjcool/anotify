@@ -959,6 +959,16 @@ UPDATE tasks
    AND tasks.attempt = 0
    AND tasks.phase = 'pending';
 
+-- +migration 27 cli_auth_requester_context
+ALTER TABLE cli_auth_sessions ADD COLUMN knock_nonce_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE cli_auth_sessions ADD COLUMN requester_ip    TEXT NOT NULL DEFAULT '';
+ALTER TABLE cli_auth_sessions ADD COLUMN requester_ua    TEXT NOT NULL DEFAULT '';
+
+-- +migration 28 task_rerun_edge_index
+CREATE INDEX IF NOT EXISTS idx_tasks_rerun_of
+    ON tasks(namespace_id, rerun_of)
+ WHERE rerun_of <> '';
+
 -- 凭据的授权主机集合（#620）：PUT …/secrets/{name}（admin）声明，源只能收窄；空 = 不出网。
--- +migration 27 secret_allowed_hosts
+-- +migration 29 secret_allowed_hosts
 ALTER TABLE namespace_secrets ADD COLUMN allowed_hosts TEXT NOT NULL DEFAULT '[]';

@@ -157,9 +157,10 @@ export const SUITE_SURFACES = {
 		paths: ["internal/sitegen/**", "cmd/sitegen/**", "web-src/layouts/**", "web-src/locales/**", "web/yamldoc.js", "web/source-editor.js"],
 	},
 	vars_ui: {
-		why: "#476 节点页/命名空间页的可视化 vars：表格数据 = effectiveVars + requires.values，保存只走 PUT …/yaml（真 server + 真 Chrome，零 /config 写）；文档文本的序列化器是 web/yamldoc.js（#473），改它就会改变这两个页面的写面",
-		pages: ["node", "namespace"],
-		paths: ["web/vars-table.js", "web/yamldoc.js", "internal/server/resource_namespace_yaml.go"],
+		why: "#476 节点页/命名空间页的可视化 vars：表格数据 = effectiveVars + requires.values，保存只走 PUT …/yaml（真 server + 真 Chrome，零 /config 写）；文档文本的序列化器是 web/yamldoc.js（#473），改它就会改变这两个页面的写面。" +
+			"#631 命名空间列表：创建弹层的 slug 校验/重名 409、非空删除的阻塞清单 → 输入名字级联、删掉当前范围后的 localStorage 自愈",
+		pages: ["node", "namespace", "namespaces"],
+		paths: ["web/vars-table.js", "web/namespace-list.js", "web/yamldoc.js", "internal/server/resource_namespace_yaml.go"],
 	},
 	i18n: {
 		why: "全部页面 × 4 语言的本地化 AC（批次遍历 PAGES）",
@@ -205,8 +206,8 @@ export const SUITE_SURFACES = {
 		pages: ["capabilities", "index", "login", "nodes", "sources"],
 	},
 	recovery_next: {
-		why: "恢复码登录跳转（?next= 白名单）+ #453 重新生成失败时不造假码",
-		pages: ["keys", "login", "security"],
+		why: "恢复码登录跳转（?next= 白名单）+ #453 重新生成失败时不造假码 + #715 明文可能已丢时的首页提醒",
+		pages: ["index", "keys", "login", "security"],
 	},
 	keys_create: {
 		why: "#616 Key 页「新建 Key」的重复提交：双击「生成」只许 1 个 POST /v1/keys、进行中 disabled、失败恢复可点、完成时按服务端重拉列表",
