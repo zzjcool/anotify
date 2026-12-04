@@ -326,7 +326,6 @@ func trWant(t *testing.T, rr *httptest.ResponseRecorder, code int) map[string]an
 	return trBody(t, rr)
 }
 
-// trObject 按路径取嵌套对象。
 func trObject(t *testing.T, doc map[string]any, path ...string) map[string]any {
 	t.Helper()
 	cur := trValue(t, doc, path...)
@@ -1077,6 +1076,63 @@ func TestTaskResourceEventsAndTrace(t *testing.T) {
 	// 未知 trace → 404（不区分「没事件」与「不存在」）。
 	trReason(t, env.do(http.MethodGet, "/v1/namespaces/"+env.ns+"/traces/trace_missing", nil),
 		http.StatusNotFound, reasonNotFound)
+}
+
+func TestTaskResourceTraceDeletedCapability(t *testing.T) {
+	env := newTaskResEnv(t)
+	const displayName = "评审 PR"
+	if _, err := env.db.Exec(`UPDATE capability_versions SET display_name = ? WHERE id = ?`, displayName, env.cap); err != nil {
+		t.Fatalf("seed display_name: %v", err)
+	}
+	traceID := "trace_gone_cap"
+	env.seedEvent(env.ns, traceID, "github", "push", `{}`, "", store.Now())
+	env.insertTask(seededTask{trace: traceID, phase: store.TaskFailed})
+	tracePath := "/v1/namespaces/" + env.ns + "/traces/" + traceID
+
+	trace := trWant(t, env.do(http.MethodGet, tracePath, nil), http.StatusOK)
+	if got := trArray(t, trace, "deletedCapabilities"); len(got) != 0 {
+		t.Fatalf("删除前 deletedCapabilities = %v, want []", got)
+	}
+
+	if _, err := env.db.Exec(`UPDATE capability_versions SET deleted_at = ? WHERE id = ?`, store.Now(), env.cap); err != nil {
+		t.Fatalf("软删能力: %v", err)
+	}
+
+	trace = trWant(t, env.do(http.MethodGet, tracePath, nil), http.StatusOK)
+	gone := trArray(t, trace, "deletedCapabilities")
+	if len(gone) != 1 {
+		t.Fatalf("deletedCapabilities = %v, want 1 条（tasks 钉住的那一行）", gone)
+	}
+	row := gone[0].(map[string]any)
+	if got := trString(t, row, "name"); got != "review" {
+		t.Fatalf("deletedCapabilities[0].name = %q, want review", got)
+	}
+	if got := trString(t, row, "displayName"); got != displayName {
+		t.Fatalf("deletedCapabilities[0].displayName = %q, want %q", got, displayName)
+	}
+	if v, ok := row["version"].(float64); !ok || int(v) != 1 {
+		t.Fatalf("deletedCapabilities[0].version = %v, want 1", row["version"])
+	}
+	tasks := trArray(t, trace, "tasks")
+	if got := trString(t, tasks[0].(map[string]any), "spec", "capability", "name"); got != "review" {
+		t.Fatalf("tasks[0].spec.capability.name = %q, want review", got)
+	}
+
+	if _, err := env.db.GetCapability(context.Background(), env.ns, "review", 1); err == nil {
+		t.Fatal("软删后 GetCapability 仍能读到「review」：删除语义被这条读法带漏了")
+	}
+
+	ghostTrace := "trace_gone_row"
+	finished := store.Now()
+	env.seedEvent(env.ns, ghostTrace, "github", "push", `{}`, "", store.Now()+1)
+	env.insertTask(seededTask{
+		trace: ghostTrace, unresolved: true, capName: "ghost", version: 2,
+		phase: store.TaskFailed, errText: "downstream_missing", finished: &finished,
+	})
+	ghost := trWant(t, env.do(http.MethodGet, "/v1/namespaces/"+env.ns+"/traces/"+ghostTrace, nil), http.StatusOK)
+	if got := trArray(t, ghost, "deletedCapabilities"); len(got) != 0 {
+		t.Fatalf("没有能力行时 deletedCapabilities = %v, want []（前端退回「能力已删除」）", got)
+	}
 }
 
 func findEventRow(t *testing.T, list map[string]any, uid string) map[string]any {

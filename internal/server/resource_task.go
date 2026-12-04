@@ -1112,14 +1112,15 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 
 // ---------- GET …/traces/{traceId} ----------
 
-// trace 返回一条 trace 的全景（§7.7：{events[], tasks[], pruned[], relatedTraces[]}）。
+// trace 返回一条 trace 的全景（§7.7：{events[], tasks[], pruned[], relatedTraces[], deletedCapabilities[]}）。
 //
-// 四份事实各自的真相来源：
+// 五份事实各自的真相来源：
 //   - events：store.ListEvents（带 traceId 时**含**剪枝行，过滤规则在 store 层）；
 //   - tasks：store.ListTasksByTrace（建行顺序，时间线按它走）；
 //   - pruned：events 里 source='route' 的那些行（中枢自己的剪枝观察），原样给事件信封；
 //   - relatedTraces：store.RelatedRerunTraces——#880 之前每次重跑都新开 trace，历史行不迁移，
 //     这里只把散了的老 trace 指出来。
+//   - deletedCapabilities：store.ListDeletedCapabilitiesByIDs——#845 之前这条读法丢名字。
 //
 // 两个信号都空 = 这条 trace 在本命名空间不存在 → 404（不区分「没事件」与「不存在」：
 // trace_id 只由事件/任务产生，两者都没有就是没有）。
@@ -1160,11 +1161,18 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := taskTraceView{
-		Events:        make([]apiEnvelope, 0, len(rows)),
-		Tasks:         make([]apiEnvelope, 0, len(tasks)),
-		Pruned:        make([]apiEnvelope, 0, len(rows)),
-		RelatedTraces: related,
+		Events:              make([]apiEnvelope, 0, len(rows)),
+		Tasks:               make([]apiEnvelope, 0, len(tasks)),
+		Pruned:              make([]apiEnvelope, 0, len(rows)),
+		RelatedTraces:       related,
+		DeletedCapabilities: make([]deletedCapabilityDoc, 0, len(tasks)),
 	}
+	gone, err := a.traceDeletedCapabilities(r.Context(), ns, tasks)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	view.DeletedCapabilities = gone
 	summary := store.TraceSummary{Tasks: len(tasks), RouteEvents: make([]*store.Event, 0, len(rows))}
 	for _, e := range rows {
 		if e.Source == store.EventPruneSource {
@@ -1189,6 +1197,40 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 			taskAttemptIndexOf(indexes, t.ID)))
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (a *taskAPI) traceDeletedCapabilities(ctx context.Context, namespaceID string, tasks []*store.Task) ([]deletedCapabilityDoc, error) {
+	out := make([]deletedCapabilityDoc, 0, len(tasks))
+	ids := make([]string, 0, len(tasks))
+	seen := make(map[string]struct{}, len(tasks))
+	for _, t := range tasks {
+		if t == nil || t.CapabilityID == "" {
+			continue
+		}
+		if _, ok := seen[t.CapabilityID]; ok {
+			continue
+		}
+		seen[t.CapabilityID] = struct{}{}
+		ids = append(ids, t.CapabilityID)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := a.d.DB.ListDeletedCapabilitiesByIDs(ctx, namespaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range rows {
+		out = append(out, deletedCapabilityDoc{Name: c.Name, Version: c.Version, DisplayName: c.DisplayName})
+	}
+	// 稳定序（name, version）：IN 查询的行序不承诺，前端与快照测试都不该依赖它。
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Version < out[j].Version
+	})
+	return out, nil
 }
 
 // ---------- GET /v1/console/events ----------
@@ -1884,15 +1926,21 @@ func taskEmissionItemOf(rec *store.EmitRecord) taskEmissionItem {
 
 // taskTraceView 是一条 trace 的全景读模型（§7.7）：每份事实各自成数组，恒 `[]` 不为 null。
 type taskTraceView struct {
-	Events        []apiEnvelope `json:"events"`
-	Tasks         []apiEnvelope `json:"tasks"`
-	Pruned        []apiEnvelope `json:"pruned"`
-	RelatedTraces []string      `json:"relatedTraces"`
+	Events              []apiEnvelope          `json:"events"`
+	Tasks               []apiEnvelope          `json:"tasks"`
+	Pruned              []apiEnvelope          `json:"pruned"`
+	RelatedTraces       []string               `json:"relatedTraces"`
+	DeletedCapabilities []deletedCapabilityDoc `json:"deletedCapabilities"`
+}
+
+type deletedCapabilityDoc struct {
+	Name        string `json:"name"`
+	Version     int    `json:"version"`
+	DisplayName string `json:"displayName,omitempty"`
 }
 
 // ---------- 小工具 ----------
 
-// taskPathID 取并校验路径里的任务 id。
 func taskPathID(r *http.Request) (string, error) {
 	id := strings.TrimSpace(r.PathValue("taskId"))
 	if id == "" {

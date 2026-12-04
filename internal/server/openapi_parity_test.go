@@ -3392,6 +3392,7 @@ func parityPairs() []parityPair {
 
 		// ---- events.yaml 的保留读模型 ----
 		{GoLabel: "taskTraceView", File: "events.yaml", Schema: "TraceView", Sample: taskTraceView{}},
+		{GoLabel: "deletedCapabilityDoc", File: "events.yaml", Schema: "DeletedCapability", Sample: deletedCapabilityDoc{}},
 		{GoLabel: "retainedReadAPI.orphans", File: "events.yaml", Schema: "Orphans",
 			Wire: &goWire{File: "retained_reads.go", Func: "retainedReadAPI.orphans", Kind: "response", Select: -1}},
 

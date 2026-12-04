@@ -2248,6 +2248,7 @@ trace:
   legend_ok: "Succeeded"
   legend_bad: "Failed"
   legend_pruned: "Not executed (configured but skipped this time)"
+  node_deleted: "{name} (deleted)"
   graph_legend: "Legend"
   attempt_n: "Attempt {n}"
   related_title: "Related traces"

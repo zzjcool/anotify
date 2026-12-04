@@ -2249,6 +2249,7 @@ trace:
   legend_ok: "执行成功"
   legend_bad: "执行失败"
   legend_pruned: "未执行（配置里有、这次没走）"
+  node_deleted: "{name}（已删除）"
   graph_legend: "图例"
   attempt_n: "第 {n} 次尝试"
   related_title: "相关链路（旧数据）"
