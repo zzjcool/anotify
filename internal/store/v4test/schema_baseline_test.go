@@ -49,6 +49,7 @@ var baselineTables = []string{
 	"task_artifact_uploads",
 	"task_join_members",
 	"task_joins",
+	"task_log_tails",
 	"task_attempts",
 	"tasks",
 	"users",
@@ -637,15 +638,15 @@ func TestSchemaBaselineLayoutMarkerIsSeparateFromLedger(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("新库 PRAGMA user_version = %d, want 4（v4 布局格式标记）", got)
 	}
-	if v, err := db.SchemaVersion(); err != nil || v != 28 {
-		t.Fatalf("SchemaVersion = %d, %v; want 28（记账 = 块数，不是布局标记）", v, err)
+	if v, err := db.SchemaVersion(); err != nil || v != 29 {
+		t.Fatalf("SchemaVersion = %d, %v; want 29（记账 = 块数，不是布局标记）", v, err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 28 {
-		t.Fatalf("schema_version 行数 = %d, want 28（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点、源业务并发键、会话凭据哈希、轮询租约、扇入屏障、attempt 时间类型、在途预算回填、cli_auth 授权请求方上下文、重跑边索引）", n)
+	if n != 29 {
+		t.Fatalf("schema_version 行数 = %d, want 29（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点、源业务并发键、会话凭据哈希、轮询租约、扇入屏障、attempt 时间类型、在途预算回填、cli_auth 授权请求方上下文、重跑边索引、尾段日志快照）", n)
 	}
 }
 

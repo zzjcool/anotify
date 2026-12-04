@@ -1504,6 +1504,13 @@ components:
           description: |
             时间窗（0/省略 = 不限）。节点用自己的当前时间算阈值，只回采集时间不早于阈值的记录；
             中枢不按服务器时钟二次过滤。
+        afterSequence:
+          type: integer
+          minimum: 0
+          description: |
+            增量续读点（0/省略 = 从头）：只回 `sequence` 大于它的记录。实时跟随（SSE）首帧之后
+            每秒读一次同一份索引，靠它跳过已发过的记录（#810）。老节点忽略这个键只会多回几行，
+            中枢仍按序号去重——不是正确性问题。
     LogLine:
       type: object
       description: |

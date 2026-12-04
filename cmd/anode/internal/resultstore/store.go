@@ -118,14 +118,55 @@ type Store struct {
 	// WorkRoot 是系统创建的任务目录根（status.workRoot）。
 	WorkRoot string
 
-	// 同进程活跃日志索引写入者的私有登记（R9-A）：key = logs 目录绝对路径。
-	// 只用于读侧区分「正常活跃的零记录」与「崩溃留下的 header-only」，不是
-	// wire 协议、不跨进程、不落盘。
+	// 同进程活跃日志索引写入者的私有登记（R9-A），key = logs 目录绝对路径：
+	// 只用于读侧区分「正常活跃的零记录」与「崩溃留下的 header-only」。
 	liveMu sync.Mutex
 	live   map[string]*LogRecorder
 
 	// metaMu 串行化 meta 的读-改-写与整体写：写入者分布在读循环、attempt 协程与复核协程里。
 	metaMu sync.Mutex
+
+	// cursorMu 保护 cursors（#810 review）：索引只追加，实时跟随每秒读一次，
+	// 没有续读点就得把整份档案从头解析一遍。前置条件不成立就退回完整扫描。
+	cursorMu sync.Mutex
+	cursors  map[string]logIndexCursor
+}
+
+// maxLogIndexCursors 是续读点表的硬上限：超了直接清空（退回完整扫描，不无界增长）。
+const maxLogIndexCursors = 1024
+
+// logIndexCursor 是续读点：最后一条记录序号 + 绝对字节偏移。
+type logIndexCursor struct {
+	sequence int
+	offset   int64
+}
+
+func (s *Store) cursorFor(path string, afterSequence int) (logIndexCursor, bool) {
+	if s == nil || afterSequence <= 0 {
+		return logIndexCursor{}, false
+	}
+	s.cursorMu.Lock()
+	defer s.cursorMu.Unlock()
+	cur, ok := s.cursors[path]
+	if !ok || cur.sequence != afterSequence {
+		return logIndexCursor{}, false
+	}
+	return cur, true
+}
+
+func (s *Store) rememberCursor(path string, sequence int, offset int64) {
+	if s == nil || path == "" || sequence <= 0 || offset <= 0 {
+		return
+	}
+	s.cursorMu.Lock()
+	defer s.cursorMu.Unlock()
+	if s.cursors == nil {
+		s.cursors = make(map[string]logIndexCursor)
+	}
+	if len(s.cursors) >= maxLogIndexCursors {
+		s.cursors = make(map[string]logIndexCursor)
+	}
+	s.cursors[path] = logIndexCursor{sequence: sequence, offset: offset}
 }
 
 func (s *Store) registerLive(key string, r *LogRecorder) {
@@ -218,7 +259,6 @@ func (s *Store) Begin(rec Record) (*Attempt, error) {
 	return a, nil
 }
 
-// mkdirOwned 逐级创建 root 下的目录，拒绝把已存在的符号链接当目录用。
 func mkdirOwned(root, dir string) error {
 	if !under(root, dir) {
 		return fmt.Errorf("resultstore: %s 不在结果根 %s 下", dir, root)
@@ -797,9 +837,7 @@ func copyOwned(src, dst string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
-// Logs 读取 (taskID, attempt) 的精确本机档案。
-//
-// attempt=0 表示最新一次有档案的 attempt（logs_request 省略 attempt 时的语义）。
+// Logs 读取 (taskID, attempt) 的精确本机档案；attempt=0 = 最新一次有档案的 attempt。
 func (s *Store) Logs(taskID string, attempt int) (got int, stdout, stderr []byte, found bool, err error) {
 	if attempt > 0 {
 		dir := filepath.Join(s.Root, hexName(taskID), strconv.Itoa(attempt))
@@ -819,9 +857,7 @@ func (s *Store) Logs(taskID string, attempt int) (got int, stdout, stderr []byte
 	return s.LatestLogs(taskID)
 }
 
-// LatestLogs 读取某逻辑 task 最近一次有档案的 attempt 的双流日志。
-//
-// 返回 attempt 号、两段内容与「是否还有更多」标记。
+// LatestLogs 返回某逻辑 task 最近一次有档案的 attempt 与双流内容。
 func (s *Store) LatestLogs(taskID string) (attempt int, stdout, stderr []byte, found bool, err error) {
 	base := filepath.Join(s.Root, hexName(taskID))
 	entries, err := os.ReadDir(base)
@@ -1069,7 +1105,6 @@ func removeOwned(root, target string) error {
 	return os.RemoveAll(targetClean)
 }
 
-// under 报告 target 是否是 root 的后代（root 本身不算）。
 func under(root, target string) bool {
 	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(target))
 	if err != nil {

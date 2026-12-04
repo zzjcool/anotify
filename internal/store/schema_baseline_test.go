@@ -151,7 +151,7 @@ func TestLegacyDatabaseRejected(t *testing.T) {
 	if err := raw.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&versions); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if versions != 28 {
+	if versions != 29 {
 		t.Fatalf("schema_version 行数 = %d，期望 28（拦截不许改账）", versions)
 	}
 	// 也不许"先建一半再说"：新模型的表一张都不该出现。

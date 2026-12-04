@@ -159,7 +159,6 @@
 		latencyMs: 120,
 	};
 
-	// 辅助：按名字取能力（最高版本）—— MockApi.capByName 用它。
 	function capByName(name, ns) {
 		const list = state.capabilities.filter(
 			(c) => c.name === name && (ns == null || c.ns === ns),
@@ -5096,6 +5095,30 @@
 		return json({ taskId: row.name, attempt, lines, truncated });
 	});
 
+	// #810：日志实时流（SSE）。mock 只把当前档案切一段再补 end，预览里能走完整个路径。
+	on("GET", /^\/v1\/namespaces\/([^/]+)\/tasks\/([^/]+)\/logs\/stream$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
+		if (!row) return notFound("任务 ");
+		const archives = state.taskLogs.filter(l => l.task === row.name).sort((a, b) => b.attempt - a.attempt);
+		const wantAttempt = Number(ctx.query.get("attempt") || 0);
+		const attempt = wantAttempt > 0 ? wantAttempt : (archives[0]?.attempt || row.attempt || 0);
+		const after = Number(ctx.query.get("afterSequence") || 0);
+		const log = archives.find(l => l.attempt === attempt);
+		const lines = log ? clone(log.lines || []).filter(l => Number(l.sequence) > after) : [];
+		const frames = [];
+		if (lines.length) {
+			frames.push("event: logs\ndata: " + JSON.stringify({ taskId: row.name, attempt: attempt, lines: lines, truncated: !!(log && log.truncated) }) + "\n\n");
+		}
+		frames.push("event: end\ndata: " + JSON.stringify({ taskId: row.name, attempt: attempt, phase: row.phase }) + "\n\n");
+		const text = frames.join("");
+		const headers = { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" };
+		if (typeof Response === "function") return new Response(text, { status: 200, headers: headers });
+		return { ok: true, status: 200, headers: { get: k => headers[k] || null }, text: async () => text };
+	});
+
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/tasks\/([^/]+)\/emissions$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -5801,6 +5824,67 @@
 		console.warn("mock 未实现：" + method + " " + pathOnly);
 		return statusErr(501, "BadRequest", "mock 未实现：" + method + " " + pathOnly);
 	};
+
+	// ---------- EventSource 垫片（#810）----------
+	// SSE 由浏览器自己发起、**不经过** fetch：垫片把 /v1/* 也拉回上面那份路由表，
+	// 并且必须**无条件覆盖**原生实现（原生 EventSource 永远存在，条件安装等于不生效）。
+	{
+		const OPEN = 1;
+		const CLOSED = 2;
+		class MockEventSource {
+			constructor(url) {
+				this.url = String(url);
+				this.readyState = OPEN;
+				this.onerror = null;
+				this._listeners = new Map();
+				this._closed = false;
+				Promise.resolve()
+					.then(() => window.fetch(this.url))
+					.then(async (res) => {
+						if (!res || !res.ok) throw new Error("HTTP " + (res ? res.status : 0));
+						const text = await res.text();
+						if (this._closed) return;
+						for (const block of text.split("\n\n")) this._dispatchBlock(block);
+					})
+					.catch((err) => {
+						if (this._closed) return;
+						this.readyState = CLOSED;
+						if (typeof this.onerror === "function") this.onerror({ type: "error", data: undefined });
+						else console.warn("mock EventSource 失败：" + err.message);
+					});
+			}
+			addEventListener(type, fn) {
+				if (!this._listeners.has(type)) this._listeners.set(type, []);
+				this._listeners.get(type).push(fn);
+			}
+			removeEventListener(type, fn) {
+				const list = this._listeners.get(type) || [];
+				const at = list.indexOf(fn);
+				if (at >= 0) list.splice(at, 1);
+			}
+			_dispatchBlock(block) {
+				let event = "message";
+				const data = [];
+				for (const line of String(block).split("\n")) {
+					if (!line || line.charAt(0) === ":") continue;
+					if (line.indexOf("event: ") === 0) event = line.slice(7).trim();
+					else if (line.indexOf("data: ") === 0) data.push(line.slice(6));
+				}
+				if (!data.length) return;
+				const payload = { type: event, data: data.join("\n") };
+				for (const fn of this._listeners.get(event) || []) fn(payload);
+				if (event === "error" && typeof this.onerror === "function") this.onerror(payload);
+			}
+			close() {
+				this._closed = true;
+				this.readyState = CLOSED;
+			}
+		}
+		MockEventSource.CONNECTING = 0;
+		MockEventSource.OPEN = OPEN;
+		MockEventSource.CLOSED = CLOSED;
+		window.EventSource = MockEventSource;
+	}
 
 	// ---------- 预览提示条 ----------
 	//

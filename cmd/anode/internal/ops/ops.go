@@ -110,9 +110,10 @@ func (a *Agent) HandleLogsRequest(ctx context.Context, f *protocol.LogsRequestFr
 		return resp
 	}
 	arch, found, err := a.Results.ReadLogs(f.TaskID, f.Attempt, resultstore.LogQuery{
-		SinceSeconds: f.SinceSeconds,
-		Now:          time.Now().UTC(),
-		TailLines:    f.TailLines,
+		SinceSeconds:  f.SinceSeconds,
+		Now:           time.Now().UTC(),
+		TailLines:     f.TailLines,
+		AfterSequence: f.AfterSequence,
 	})
 	if err != nil {
 		resp.Error = protocol.LogsErrUnreadable

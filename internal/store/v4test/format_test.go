@@ -27,9 +27,9 @@ func TestFormatNewDatabaseWritesLayoutMarker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open fresh: %v", err)
 	}
-	// 记账 = headVersion：baseline（1）之后还有增量块（2 release、3 卸载标记、4 包版本历史、5 router 结局表/判决凭据、6 轮询状态、7 依赖索引、8 安装时快照、9 凭据审计、10 手动拉取审计、11 复原审计、12 保留期表达式索引、13 能力引用列索引、14 产物对象回收索引、15 上传任务索引、16 派发过期拒绝计数、17 节点授权回填、18 任务重跑关系、19 终态后置动作标记、20 补偿尝试计数与终态锚点、21 源业务并发键、22 会话凭据哈希、23 轮询租约、24 扇入屏障、25 attempt 时间类型、26 在途预算回填、27 cli_auth 授权请求方上下文、28 重跑边索引）。
-	if v, err := db.SchemaVersion(); err != nil || v != 28 {
-		t.Fatalf("SchemaVersion = %d, %v; want 28", v, err)
+	// 记账 = headVersion：baseline（1）之后还有增量块（2 release、3 卸载标记、4 包版本历史、5 router 结局表/判决凭据、6 轮询状态、7 依赖索引、8 安装时快照、9 凭据审计、10 手动拉取审计、11 复原审计、12 保留期表达式索引、13 能力引用列索引、14 产物对象回收索引、15 上传任务索引、16 派发过期拒绝计数、17 节点授权回填、18 任务重跑关系、19 终态后置动作标记、20 补偿尝试计数与终态锚点、21 源业务并发键、22 会话凭据哈希、23 轮询租约、24 扇入屏障、25 attempt 时间类型、26 在途预算回填、27 cli_auth 授权请求方上下文、28 重跑边索引、29 尾段日志快照）。
+	if v, err := db.SchemaVersion(); err != nil || v != 29 {
+		t.Fatalf("SchemaVersion = %d, %v; want 29", v, err)
 	}
 	// 布局标记是**独立**的另一件事。
 	if got := rawUserVersion(t, path); got != 4 {
@@ -49,8 +49,8 @@ func TestFormatNewDatabaseWritesLayoutMarker(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("重开后 PRAGMA user_version = %d, want 4", got)
 	}
-	if v, err := db2.SchemaVersion(); err != nil || v != 28 {
-		t.Fatalf("重开后 SchemaVersion = %d, %v; want 28", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 29 {
+		t.Fatalf("重开后 SchemaVersion = %d, %v; want 29", v, err)
 	}
 	var name, digest, foldKey string
 	if err := db2.QueryRow(
