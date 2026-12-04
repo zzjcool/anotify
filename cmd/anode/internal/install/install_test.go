@@ -215,6 +215,7 @@ func TestInstallUnitUserHomeAndPathTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readUnit(t, o)
+	// 三行都紧跟 Type=simple，且 PATH 用 : 按给出顺序连接。
 	want := "Type=simple\nUser=node-runner\nEnvironment=HOME=/home/node-runner\nEnvironment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin\nExecStart="
 	if !strings.Contains(got, want) {
 		t.Fatalf("unit 模板不含预期行:\nwant substring: %q\ngot:\n%s", want, got)
@@ -299,6 +300,7 @@ func TestInstallUnitEnvRerunByteEqualAndModifiedUnitRefused(t *testing.T) {
 	}
 	first := readUnit(t, o)
 
+	// 同一组 flag 重跑：unit 必须 byte-equal 且成功（不触发"unknown/modified"）。
 	if err := Apply(o, &bytes.Buffer{}); err != nil {
 		t.Fatalf("同参数重跑失败: %v", err)
 	}
@@ -306,6 +308,7 @@ func TestInstallUnitEnvRerunByteEqualAndModifiedUnitRefused(t *testing.T) {
 		t.Fatalf("同参数重跑 unit 变了:\nfirst:\n%s\nsecond:\n%s", first, second)
 	}
 
+	// 改 unit-user 重跑：模板不同 → 命中既有的"未知/被改过"拒绝。
 	o.UnitUser = "other-runner"
 	err := Apply(o, &bytes.Buffer{})
 	if err == nil {
