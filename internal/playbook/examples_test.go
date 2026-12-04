@@ -673,3 +673,28 @@ func TestIssueFixRemoteBranchCheckDistinguishesQueryFailure(t *testing.T) {
 		t.Fatalf("只检查了 %d 个能力，守卫会空转", checked)
 	}
 }
+
+// TestIssueFixPromptsMergeMainAndForbidExplanatoryComments：#598/#863 的 implement 本地跑棘轮全绿
+// （目录 0 个超基线），合入最新 main 后却红 —— e2e/suites 与 web-src/pages 顶在基线上，agent
+// 跑的是「分支 + 检出时的 main」，看不到 CI 判的那棵树。这条锁住 prompt 里的两句话：
+// 先 merge 再跑检查、不写解释性注释（加了就在同目录删等量）。
+func TestIssueFixPromptsMergeMainAndForbidExplanatoryComments(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	checked := 0
+	for _, c := range res.Capabilities {
+		name := c.Metadata.Name
+		if !strings.HasSuffix(name, "-fix") && !strings.Contains(name, "-implement-") {
+			continue
+		}
+		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
+		for _, want := range []string{"git merge origin/$BASE_BRANCH", "不写解释性注释", "同一目录"} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s 的 prompt 缺少 %q", name, want)
+			}
+		}
+		checked++
+	}
+	if checked < 12 {
+		t.Fatalf("只检查了 %d 个能力，守卫会空转", checked)
+	}
+}
