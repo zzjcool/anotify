@@ -705,7 +705,6 @@ async function partFrameBoundaries(base, session, node) {
 	}
 }
 
-// ---------- K. 升级阶段（#863）：判据是产品读面（GET /v1/nodes/{name}），不是库里的 JSON。 ----------
 const UPGRADE_PHASES = ["downloaded", "verified", "drained", "replaced", "restarting"];
 
 async function nodeUpgrade(base, session, name) {
@@ -729,7 +728,6 @@ async function sendPhases(base, session, name, mock, targetVersion) {
 async function partUpgrade(base, session, nsId) {
 	const name = "ws-upgrade-node";
 	const node = await mkNode(base, session, name);
-	// hello 自报 supervisor=none（容器/裸进程）：中枢要能在升级**之前**说清「失败需人工重启」。
 	const mock = await mkMock(base, name, node.token);
 	mock.conn.send({ ...N.nodeHello({ name, token: node.token, namespaces: [NS], slots: 1 }), supervisor: "none" });
 	await mock.waitFrame("welcome", () => true, 5000);
@@ -760,7 +758,6 @@ async function partUpgrade(base, session, nsId) {
 		up?.toVersion === frame.targetVersion && typeof up?.fromVersion === "string",
 		JSON.stringify({ from: up?.fromVersion, to: up?.toVersion }));
 
-	// 「替换成功但进程没换」：旧进程照旧断线，新进程没有回来。
 	mock.close();
 	up = await pollUntil("超期未重连被判成 stuck（restarting_stuck）", async () => {
 		const cur = await nodeUpgrade(base, session, name);
@@ -774,7 +771,6 @@ async function partUpgrade(base, session, nsId) {
 		up.toVersion === frame.targetVersion && up.phases.length === UPGRADE_PHASES.length,
 		JSON.stringify(up));
 
-	// 第二台节点走成功路径：同一串阶段 + 以**目标版本**重连 ⇒ ok + reconnected。
 	const okName = "ws-upgrade-ok-node";
 	const okNode = await mkNode(base, session, okName);
 	const okMock = await helloAndWelcome(base, okNode);
@@ -783,7 +779,6 @@ async function partUpgrade(base, session, nsId) {
 	const okFrame = await okMock.mock.waitFrame("upgrade");
 	await sendPhases(base, session, okName, okMock.mock, okFrame.targetVersion);
 	okMock.mock.close();
-	// 新进程：同令牌、自报目标版本重连。中枢只认这个（旧进程发不出 ack）。
 	const reconnected = await mkMock(base, okName, okNode.token);
 	reconnected.conn.send(N.nodeHello({
 		name: okName, token: okNode.token, namespaces: [NS], slots: 1,
@@ -810,7 +805,6 @@ async function partUpgrade(base, session, nsId) {
 async function main() {
 	H.startTimer();
 	console.log("=== SUITE: ws_protocol（v4 帧级协议）===");
-	// #863：升级重连宽限期压到 2s，否则「替换成功但进程没换」要等默认 60s 才可见。
 	const server = await H.startServer({
 		suiteName: SUITE,
 		rpId: "localhost",

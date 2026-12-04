@@ -374,7 +374,7 @@ func TestMigrationPlaybookReleaseBackfill(t *testing.T) {
 // 预算已在 grant 时钉住，回填它们等于追溯改写正在执行的任务。
 //
 // 造库方式是「跑完整迁移再把 19 起的记账删掉」并把 27 起的列撤掉：块 19 是纯 DML（停在 18 的库
-// 与当时的结构一样），但 head 之后就未必是 DML 了——27/28 加了列，不撤掉它们会让「记账停在 18」
+// 与当时的结构一样），但 head 之后就未必是 DML 了——27..29 加了列，不撤掉它们会让「记账停在 18」
 // 的库在布局核对时被判成多余列（ErrSchemaInvalid）。
 func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	db, path := newTestDBFile(t)
