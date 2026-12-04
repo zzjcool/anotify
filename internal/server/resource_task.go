@@ -571,9 +571,10 @@ func (a *taskAPI) logs(w http.ResponseWriter, r *http.Request) {
 	if lines == nil {
 		lines = []protocol.LogLine{}
 	}
-	if !previous && store.IsTerminalPhase(task.Phase) {
+	// 已结束的执行才落快照（终态 / previous / 历史 attempt）；当前 attempt 的档案还会长。
+	if store.IsTerminalPhase(task.Phase) || previous || (attempt > 0 && attempt < task.Attempt) {
 		// 带 tailLines / sinceSeconds 的请求只回一段窗口：落快照时如实标 truncated（#810 review）。
-		a.rememberLogTail(task, res.Frame.Attempt, lines,
+		a.rememberLogTail(r.Context(), task, res.Frame.Attempt, lines,
 			res.Frame.Truncated || tailLines > 0 || sinceSeconds > 0)
 	}
 	writeJSON(w, http.StatusOK, taskLogsDoc{
@@ -701,6 +702,9 @@ func (a *taskAPI) runLogStream(ctx context.Context, w io.Writer, flusher http.Fl
 	deadline := time.Now().Add(taskLogsStreamMaxDuration)
 	lastSeq := afterSequence
 	streamAttempt := attempt
+	// 只有「跟随的正是连接时的当前 attempt、之后才被推进」才算被取代（#810 review 1）。
+	connectAttempt := task.Attempt
+	historical := streamAttempt > 0 && connectAttempt > streamAttempt
 	emitted := 0
 	first := true
 	lastWrite := time.Now()
@@ -717,7 +721,7 @@ func (a *taskAPI) runLogStream(ctx context.Context, w io.Writer, flusher http.Fl
 		phase := current.Phase
 		// ws.RequestLogs 按显式 attempt 定位、永远回同一次执行，所以「被新 attempt 取代」
 		// 只有任务事实能判定；序号在另一次执行里重新计数，混着推就是「跳号」（#810 review）。
-		if streamAttempt > 0 && current.Attempt > streamAttempt {
+		if !historical && streamAttempt > 0 && current.Attempt > streamAttempt {
 			a.writeStreamEvent(w, flusher, "end", taskLogStreamEvent{
 				TaskID: task.ID, Attempt: streamAttempt, Phase: phase,
 				Reason: logStreamReasonAttemptReplaced,
@@ -764,9 +768,10 @@ func (a *taskAPI) runLogStream(ctx context.Context, w io.Writer, flusher http.Fl
 			}
 			lastWrite = time.Now()
 		}
-		if store.IsTerminalPhase(phase) {
+		if store.IsTerminalPhase(phase) || historical {
+			// 历史 attempt 的档案不会再长：推完即正常收尾（#810 review 1）。
 			if len(tail) > 0 {
-				a.rememberLogTail(task, streamAttempt, tail, tailTruncated)
+				a.rememberLogTail(ctx, task, streamAttempt, tail, tailTruncated)
 			}
 			a.writeStreamEvent(w, flusher, "end", taskLogStreamEvent{
 				TaskID: task.ID, Attempt: streamAttempt, Phase: phase,
@@ -844,12 +849,9 @@ func (a *taskAPI) writeStreamEvent(w io.Writer, flusher http.Flusher, event stri
 }
 
 func (a *taskAPI) serveLogTailSnapshot(w http.ResponseWriter, r *http.Request, task *store.Task, attempt int, previous bool) bool {
-	if previous {
-		return false // previous 的 attempt 由 hub 定位，这里拿不到它的键：不猜
-	}
 	tailAttempt := attempt
 	if tailAttempt <= 0 {
-		tailAttempt = task.Attempt
+		tailAttempt = a.logTailAttempt(r.Context(), task, previous)
 	}
 	if tailAttempt <= 0 {
 		return false
@@ -864,6 +866,21 @@ func (a *taskAPI) serveLogTailSnapshot(w http.ResponseWriter, r *http.Request, t
 		Truncated: tail.Truncated, Snapshot: true, SnapshotAt: at,
 	})
 	return true
+}
+
+// logTailAttempt 解析这次请求指的 attempt 键（0 = 无从得知）；previous 的键在 task_attempts 里。
+func (a *taskAPI) logTailAttempt(ctx context.Context, task *store.Task, previous bool) int {
+	if task == nil {
+		return 0
+	}
+	if !previous {
+		return task.Attempt
+	}
+	prev, err := a.d.DB.PreviousTaskAttempt(ctx, task.ID)
+	if err != nil || prev == nil {
+		return 0
+	}
+	return prev.Attempt
 }
 
 // writeLogSnapshotEvent 推 snapshot 帧再 end；快照也遵守 afterSequence（续传点）。
@@ -901,7 +918,7 @@ func (a *taskAPI) writeLogSnapshotEvent(ctx context.Context, w io.Writer, flushe
 }
 
 // rememberLogTail 把一次**真实读到**的尾段交给后台写者（读路径不写库，#810 review）。
-func (a *taskAPI) rememberLogTail(task *store.Task, attempt int, lines []protocol.LogLine, truncated bool) {
+func (a *taskAPI) rememberLogTail(ctx context.Context, task *store.Task, attempt int, lines []protocol.LogLine, truncated bool) {
 	if task == nil || attempt <= 0 || len(lines) == 0 {
 		return
 	}
@@ -909,9 +926,10 @@ func (a *taskAPI) rememberLogTail(task *store.Task, attempt int, lines []protoco
 	if len(tail) == 0 {
 		return
 	}
+	// 快照回答「哪台机器跑过这次执行」：历史 attempt 可能换过机器（#810 review 5）。
 	nodeID := ""
-	if task.NodeID != nil {
-		nodeID = *task.NodeID
+	if att, err := a.d.DB.GetTaskAttempt(context.WithoutCancel(ctx), task.ID, attempt); err == nil && att != nil {
+		nodeID = att.NodeID
 	}
 	a.d.submitLogTail(store.TaskLogTail{
 		TaskID: task.ID, Attempt: attempt, NodeID: nodeID,

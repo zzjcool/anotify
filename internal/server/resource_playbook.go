@@ -30,6 +30,7 @@ const kindPlaybook = "Playbook"
 // 只持有 serverDeps：作用域 / 授权走 namespace_scope.go，错误映射走 api_status.go， CAS 令牌走 api_cas.go —— 三件共享判据都不在这里再抄一份。
 type playbookAPI struct{ d *serverDeps }
 
+// newPlaybookAPI 构造 Playbook 资源域。
 func newPlaybookAPI(d *serverDeps) *playbookAPI { return &playbookAPI{d: d} }
 
 // register 注册全部 Playbook 路由（全部 session 包裹，未登录直 401）。
@@ -646,6 +647,7 @@ func (a *playbookAPI) envelope(ctx context.Context, ns string, row *store.Playbo
 	return newEnvelope(kindPlaybook, meta, spec, st), nil
 }
 
+// statusFor 从「真实行 + 回执历史」派生 status。
 func (a *playbookAPI) statusFor(ctx context.Context, ns string, row *store.PlaybookRow) (playbookStatus, error) {
 	var capStates map[string]string
 	st := playbookStatus{
@@ -831,6 +833,7 @@ func playbookReady(conditions []playbookCondition, unapplied []playbook.Unapplie
 	return true
 }
 
+// row 取 URL 里的 {slug} 对应清单行。
 func (a *playbookAPI) row(r *http.Request, ns string) (*store.PlaybookRow, error) {
 	slug := strings.TrimSpace(r.PathValue("slug"))
 	if slug == "" {

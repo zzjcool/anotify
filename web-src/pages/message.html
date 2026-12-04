@@ -941,7 +941,7 @@
       if (doc.snapshot) parts.push(snapshotNote(doc.snapshotAt));
       return parts.join(" · ");
     }
-    /* 「上一次执行」的 attempt 键只在节点侧，所以 previous 模式下禁用跟随（#810 review）。 */
+    /* 「上一次执行」的跟随要先把 previous 换算成 attempt；这里直接禁用更省事（#810 review）。 */
     function syncFollowAvailability() {
       const button = followNode();
       if (!button) return;
@@ -1173,13 +1173,22 @@
         if (reason === "attempt_replaced") refreshFacts();
       });
       source.addEventListener("error", event => {
-        // 只有服务端发来的 error 事件带 data；传输层断开会自动重连。
-        if (!event || typeof event.data !== "string" || !event.data) return;
-        let reason = "";
-        try { reason = JSON.parse(event.data).reason || ""; } catch { reason = ""; }
+        // 服务端发来的 error 事件带 data（封闭码）；传输层事件的 data 为空。
+        if (event && typeof event.data === "string" && event.data) {
+          let reason = "";
+          try { reason = JSON.parse(event.data).reason || ""; } catch { reason = ""; }
+          followStopped = true;
+          stopFollow();
+          followNote = followErrorText(reason);
+          paintFollow();
+          return;
+        }
+        // EventSource 只在 CONNECTING 时自动重连；CLOSED = HTTP 非 200（429/401/404），
+        // 不收尾就会一直显示「实时跟随中」（#810 review 4）。
+        if (source.readyState !== 2) return;
         followStopped = true;
         stopFollow();
-        followNote = followErrorText(reason);
+        followNote = t("message.v4.logs_stream_refused", "服务器拒绝了实时跟随（并发上限或会话过期）；已停止，稍后重试");
         paintFollow();
       });
       paintFollow();

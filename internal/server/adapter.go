@@ -17,6 +17,7 @@ func (a keyValidatorAdapter) ValidateKey(_ context.Context, key string) (string,
 	return a.km.ValidateKey(key)
 }
 
+// asKeyValidator 适配。
 func asKeyValidator(km *auth.KeyManager) authn.KeyValidator {
 	return keyValidatorAdapter{km: km}
 }

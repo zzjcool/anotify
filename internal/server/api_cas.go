@@ -18,6 +18,8 @@ import (
 // 不并存 If-Match 头，DELETE 也没有请求体——两套协议并存时，客户端与服务端对
 // 「哪个令牌生效」永远各说一套，冲突时无法判定谁错了。
 
+// casTokenFromQuery 取 DELETE 的 CAS 令牌。
+//
 // 缺失直接 400 resource_version_required：静默 last-write-wins 会让「两个人的删除
 // 互相覆盖」变成正常现象，比报错危险得多。
 func casTokenFromQuery(r *http.Request) (string, error) {
@@ -72,6 +74,7 @@ type cursorEnvelope struct {
 	T int64  `json:"t"` // 上一页最后一行的 created_at
 }
 
+// encodeCursor 生成不透明 continue 令牌。
 func encodeCursor(binding, id string, at int64) string {
 	raw, err := json.Marshal(cursorEnvelope{B: binding, I: id, T: at})
 	if err != nil {
@@ -80,6 +83,7 @@ func encodeCursor(binding, id string, at int64) string {
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
+// decodeCursor 解码并校验 binding（ns + 筛选条件）。
 func decodeCursor(raw, binding string) (id string, at int64, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

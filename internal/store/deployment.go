@@ -50,8 +50,9 @@ var ErrDeploymentExists = errors.New("store: deployment already exists")
 // - CreatedAt 删掉：没有行了，就没有落库时间（它唯一的作用是「新的在前」排序，
 // 而按能力取只有一份）。
 type Artifact struct {
-	// P2 起产物不是行身份：它是能力行正文的**派生**（Capability Spec v3 §11），
-	// 所以没有 ID（读到一个永远为空的假标识比没有更糟）。
+	// P2 起产物不再是一个行身份：它是能力行正文的**派生**（Capability Spec v3 §11）。
+	// 曾经留过一个空的 ID 字段做兼容，P2b 已删：没有行身份就没有 ID，
+	// 任何调用方读到它只会得到一个永远为空的假标识。
 	NamespaceID  string `json:"namespaceId"`
 	CapabilityID string `json:"capabilityId"`
 	Digest       string `json:"digest"`

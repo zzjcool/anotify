@@ -639,15 +639,12 @@ func (s *Store) readLogIndex(dir string, q LogQuery) ([]protocol.LogLine, bool, 
 	}
 	defer f.Close()
 
-	// 增量续读（#810 review）：命中上次的续读点就从那个字节偏移继续（索引只追加）；
-	// Size() < offset 等前置条件不成立就退回完整扫描——续读点是加速，不是完整性前提。
+	// 增量续读（#810 review）：指纹对不上（索引被 O_TRUNC 重写 / offset 超过长度）就退回完整扫描。
 	start, resumable := logIndexCursor{}, false
 	if q.AfterSequence > 0 {
-		if cur, ok := s.cursorFor(path, q.AfterSequence); ok {
-			if info, statErr := f.Stat(); statErr == nil && info.Size() >= cur.offset {
-				if _, seekErr := f.Seek(cur.offset, io.SeekStart); seekErr == nil {
-					start, resumable = cur, true
-				}
+		if cur, ok := s.cursorFor(path, q.AfterSequence, f); ok {
+			if _, seekErr := f.Seek(cur.offset, io.SeekStart); seekErr == nil {
+				start, resumable = cur, true
 			}
 		}
 	}
@@ -815,7 +812,9 @@ func (s *Store) readLogIndex(dir string, q LogQuery) ([]protocol.LogLine, bool, 
 	}
 
 	if prev > 0 {
-		s.rememberCursor(path, prev, offset)
+		if tail, derr := logIndexTailDigest(f, offset); derr == nil {
+			s.rememberCursor(path, prev, offset, tail)
+		}
 	}
 	if kept == nil {
 		kept = []protocol.LogLine{}

@@ -31,6 +31,8 @@ type statusWriter struct {
 	rlScope    string
 }
 
+// WriteHeader 记状态码并透传。
+//
 // 只认**第一次** WriteHeader：net/http 的语义就是「第一次赢」（后续会记一行
 // superfluous 并忽略），而旧实现无论第几次都覆盖 status，导致访问日志把
 // 「201 之后又写了个 500」的响应记成 500（响应体其实是 201）。
@@ -41,6 +43,7 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
+// Write 也触发 status（确保 200 默认值正确）。
 func (w *statusWriter) Write(b []byte) (int, error) {
 	if w.status == 0 {
 		w.status = 200
@@ -113,8 +116,10 @@ func accessLog(next http.Handler) http.Handler {
 			sw.status = 200
 		}
 
-		// 单位必须是**毫秒**（#249）：取过 Microseconds() 让 12ms 写成 latency_ms=12000，
-		// 按秒设阈值的告警永远误报。保留小数，避免亚毫秒请求全被记成 0。
+		// 单位必须是**毫秒**：字段叫 latency_ms，任何按它做的 P95/超时告警都信任这个名字。
+		// 曾经这里取 Microseconds()，于是 12ms 的请求写成 latency_ms=12000——
+		// 按秒设阈值的告警永远误报，按"12 看起来正常"调阈值又会掩盖真慢请求（#249）。
+		// 保留小数（µs 精度），避免亚毫秒请求全被记成 0。
 		latencyMs := float64(time.Since(start).Microseconds()) / 1000.0
 		// r.URL.Path 天然不含 query（AC-3: secret/registrationToken 走 query 传输，不会泄露）
 		// 但 webhook 的凭据就在 path 里（POST /v1/hooks/{token}），必须脱敏后再落日志：
@@ -133,6 +138,7 @@ func accessLog(next http.Handler) http.Handler {
 			args = append(args, "user_id", uid)
 		}
 
+		// 健康检查降级为 DEBUG（避免探针刷屏）
 		if path == "/health" {
 			slog.Debug("request", args...)
 			return
@@ -322,6 +328,8 @@ func (w *gzipResponseWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// Flush 实现 http.Flusher。
+//
 // 语义要求"已经写的必须真的出去"：先把缓冲定局（不够阈值就明文发，绝不为了
 // 压缩比把流卡在缓冲区里），再冲 gzip 的压缩缓冲，最后冲底层连接。
 func (w *gzipResponseWriter) Flush() {

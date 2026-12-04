@@ -468,6 +468,7 @@ message:
     logs_unreadable: "ノード上のログアーカイブを読み取れません"
     logs_internal: "ハブ内部エラーです。しばらくしてから再試行してください"
     logs_stream_failed: "ログストリームが中断しました：{reason}"
+    logs_stream_refused: "サーバーがライブ追跡を拒否しました（同時接続上限またはセッション切れ）。停止しました。後で再試行してください"
     emissions: "emit 記録（拒否を含む）"
     missing: "URL にタスク id がありません。"
     not_found: "タスクがない、削除済み、または別の名前空間です。"

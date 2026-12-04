@@ -469,6 +469,7 @@ message:
     logs_unreadable: "节点上的日志档案读不出来"
     logs_internal: "中枢内部错误，稍后再试"
     logs_stream_failed: "日志流中断：{reason}"
+    logs_stream_refused: "服务器拒绝了实时跟随（并发上限或会话过期）；已停止，稍后重试"
     emissions: "emit 事实（含被拒绝的调用）"
     missing: "URL 缺少任务 id。"
     not_found: "任务不存在、已清理或不属于此命名空间。"

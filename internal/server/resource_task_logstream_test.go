@@ -91,6 +91,14 @@ func sseServer(t *testing.T, env *taskResEnv, path string) (*http.Response, func
 
 func replyLogsLoop(t *testing.T, env *logsNodeEnv, first, then func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame,
 	after func()) <-chan error {
+	return replyLogsLoopRecording(t, env, nil, first, then, after)
+}
+
+// replyLogsLoopRecording 是 replyLogsLoop 加上「把收到的 logs_request 留下来」：
+// 协议级增量（Attempt/AfterSequence）只能靠它钉住（#810 review 6）。
+func replyLogsLoopRecording(t *testing.T, env *logsNodeEnv, seen chan<- *protocol.LogsRequestFrame,
+	first, then func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame,
+	after func()) <-chan error {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() {
@@ -112,6 +120,9 @@ func replyLogsLoop(t *testing.T, env *logsNodeEnv, first, then func(req *protoco
 				done <- nil
 				return
 			}
+			if seen != nil {
+				seen <- req
+			}
 			out, eerr := protocol.Encode(build(req))
 			if eerr != nil {
 				done <- eerr
@@ -130,6 +141,22 @@ func replyLogsLoop(t *testing.T, env *logsNodeEnv, first, then func(req *protoco
 	return done
 }
 
+// drainLogRequests 取出已到达的 logs_request（至多 n 条，超时即当作没有更多）。
+func drainLogRequests(t *testing.T, seen chan *protocol.LogsRequestFrame, n int) []*protocol.LogsRequestFrame {
+	t.Helper()
+	out := make([]*protocol.LogsRequestFrame, 0, n)
+	deadline := time.After(2 * time.Second)
+	for len(out) < n {
+		select {
+		case req := <-seen:
+			out = append(out, req)
+		case <-deadline:
+			t.Fatalf("只收到 %d 次 logs_request，需要 %d 次", len(out), n)
+		}
+	}
+	return out
+}
+
 func logLine(seq int, text string) protocol.LogLine {
 	return protocol.LogLine{
 		Sequence: seq, Stream: protocol.LogStreamStdout, Text: text,
@@ -144,7 +171,8 @@ func TestTaskLogStreamPushesIncrementsThenEnds(t *testing.T) {
 	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
 
 	lines := []protocol.LogLine{logLine(1, "make build"), logLine(2, "make test")}
-	_ = replyLogsLoop(t, env,
+	seen := make(chan *protocol.LogsRequestFrame, 8)
+	_ = replyLogsLoopRecording(t, env, seen,
 		func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
 			frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 1}
 			frame.SetLogLines(lines)
@@ -189,6 +217,16 @@ func TestTaskLogStreamPushesIncrementsThenEnds(t *testing.T) {
 	last := frames[len(frames)-1]
 	if last.Event != "end" || last.Data["phase"] != store.TaskSucceeded {
 		t.Fatalf("末帧应是 end + 终态相位，得到 %+v", last)
+	}
+	// 增量是**协议级**的（#810 review 6）：首帧要整段上下文，之后只按已推过的最后序号要。
+	reqs := drainLogRequests(t, seen, 2)
+	if reqs[0].Attempt != 1 || reqs[0].AfterSequence != 0 {
+		t.Fatalf("首帧请求应是 attempt=1/afterSequence=0，得到 attempt=%d/afterSequence=%d",
+			reqs[0].Attempt, reqs[0].AfterSequence)
+	}
+	if reqs[1].Attempt != 1 || reqs[1].AfterSequence != 2 {
+		t.Fatalf("第二次请求的续读点应是已推的最后序号 2，得到 attempt=%d/afterSequence=%d",
+			reqs[1].Attempt, reqs[1].AfterSequence)
 	}
 }
 
@@ -623,5 +661,130 @@ func TestTaskLogsNarrowReadMarksTailTruncated(t *testing.T) {
 	tail := env.waitLogTail(taskID, 1)
 	if !tail.Truncated {
 		t.Fatalf("带 sinceSeconds 的读只回时间窗内的行，快照必须标 truncated：%+v", tail)
+	}
+}
+
+// TestTaskLogStreamFollowsHistoricalAttemptArchive 钉 #810 review 1：连接前就被新 attempt
+// 取代的历史执行是**可读档案**，要推完再正常收尾，不能立刻 end(attempt_replaced) 交白卷。
+func TestTaskLogStreamFollowsHistoricalAttemptArchive(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 2, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
+	env.insertAttempt(taskID, 2, env.node.ID, env.node.Name)
+
+	lines := []protocol.LogLine{logLine(1, "attempt-1-failure-line")}
+	seen := make(chan *protocol.LogsRequestFrame, 8)
+	reply := func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+		frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 1}
+		frame.SetLogLines(lines)
+		return frame
+	}
+	_ = replyLogsLoopRecording(t, env, seen, reply, reply, nil)
+
+	resp, stop := sseServer(t, env.taskResEnv, env.taskPath(env.ns, taskID, "/logs/stream")+"?attempt=1")
+	defer stop()
+	frames := readSSE(t, resp, "end", "error")
+	if len(frames) < 2 || frames[0].Event != "logs" {
+		t.Fatalf("历史 attempt 必须先推档案，得到 %+v", frames)
+	}
+	got := sseLines(t, frames[0])
+	if len(got) != 1 || got[0]["text"] != "attempt-1-failure-line" {
+		t.Fatalf("历史 attempt 的档案行不对：%+v", got)
+	}
+	last := frames[len(frames)-1]
+	if last.Event != "end" {
+		t.Fatalf("推完档案必须正常 end，得到 %+v", last)
+	}
+	if _, ok := last.Data["reason"]; ok {
+		t.Fatalf("连接前就被取代不是「跟随期间被取代」：end 不带 reason，得到 %+v", last.Data)
+	}
+	if last.Data["attempt"] != float64(1) {
+		t.Fatalf("end 必须说被跟随的那次执行（attempt 1），得到 %v", last.Data["attempt"])
+	}
+	req := drainLogRequests(t, seen, 1)[0]
+	if req.Attempt != 1 {
+		t.Fatalf("logs_request.attempt = %d，want 1（显式跟随历史执行）", req.Attempt)
+	}
+	tail := env.waitLogTail(taskID, 1)
+	if len(tail.Lines) != 1 || tail.Lines[0].Text != "attempt-1-failure-line" {
+		t.Fatalf("历史 attempt 的尾段快照应按它自己的键落库，得到 %+v", tail.Lines)
+	}
+}
+
+// TestTaskLogsPreviousServesSnapshotWhenNodeOffline 钉 #810 review 2：previous 的 attempt
+// 键在 task_attempts 里，节点离线时同样要回快照（200 + snapshot:true），不是 503。
+func TestTaskLogsPreviousServesSnapshotWhenNodeOffline(t *testing.T) {
+	env := newTaskResEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 2, nodeName: "node-next"})
+	env.insertAttempt(taskID, 1, "nd_prev_gone", "node-gone")
+	env.insertAttempt(taskID, 2, "nd_prev_next", "node-next")
+	if err := env.db.SaveTaskLogTail(context.Background(), store.TaskLogTail{
+		TaskID: taskID, Attempt: 1, NodeID: "nd_prev_gone",
+		Lines: []protocol.LogLine{logLine(9, "previous-attempt-boom")}, ByteSize: 400, StoredAt: 1795721900,
+	}); err != nil {
+		t.Fatalf("seed log tail: %v", err)
+	}
+
+	rr := env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs")+"?previous=true", nil)
+	body := trWant(t, rr, http.StatusOK)
+	if body["snapshot"] != true || body["attempt"] != float64(1) {
+		t.Fatalf("previous 的快照兜底必须带 snapshot:true 与真实 attempt：%v", body)
+	}
+	lines, _ := body["lines"].([]any)
+	if len(lines) != 1 {
+		t.Fatalf("快照应给出一行，得到 %v", body["lines"])
+	}
+}
+
+// TestTaskLogsNoLocalArchiveFallsBackToSnapshot 钉 410 的同一条兜底：节点在线但档案不在时，
+// 已落库的快照仍是 200 + snapshot:true（#810 review 6）。
+func TestTaskLogsNoLocalArchiveFallsBackToSnapshot(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskFailed, attempt: 1, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
+	if err := env.db.SaveTaskLogTail(context.Background(), store.TaskLogTail{
+		TaskID: taskID, Attempt: 1, NodeID: env.node.ID,
+		Lines: []protocol.LogLine{logLine(4, "archived line")}, ByteSize: 300, StoredAt: 1795721900,
+	}); err != nil {
+		t.Fatalf("seed log tail: %v", err)
+	}
+
+	_ = replyLogsLoop(t, env, func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+		return &protocol.LogsResponseFrame{
+			Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID,
+			Attempt: 1, Error: protocol.LogsErrNoLocalArchive,
+		}
+	}, nil, nil)
+
+	rr := env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs"), nil)
+	body := trWant(t, rr, http.StatusOK)
+	if body["snapshot"] != true {
+		t.Fatalf("档案不在但有快照时应回 snapshot:true，得到 %v", body)
+	}
+	lines, _ := body["lines"].([]any)
+	if len(lines) != 1 {
+		t.Fatalf("快照应给出一行，得到 %v", body["lines"])
+	}
+}
+
+// TestTaskLogsSnapshotRecordsAttemptNode 钉 #810 review 5：快照的 node_id 是**跑过这次执行**
+// 的机器（task_attempts），不是任务此刻的节点。
+func TestTaskLogsSnapshotRecordsAttemptNode(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 2, nodeName: "node-next"})
+	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
+	env.insertAttempt(taskID, 2, "nd_snapshot_next", "node-next")
+
+	_ = replyLogsLoop(t, env, func(req *protocol.LogsRequestFrame) *protocol.LogsResponseFrame {
+		frame := &protocol.LogsResponseFrame{Type: protocol.FrameLogsResponse, TaskID: taskID, RequestID: req.RequestID, Attempt: 1}
+		frame.SetLogLines([]protocol.LogLine{logLine(1, "old attempt line")})
+		return frame
+	}, nil, nil)
+
+	rr := env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs")+"?attempt=1", nil)
+	trWant(t, rr, http.StatusOK)
+	tail := env.waitLogTail(taskID, 1)
+	if tail.NodeID != env.node.ID {
+		t.Fatalf("快照 node_id = %q，want %q（跑过 attempt 1 的机器）", tail.NodeID, env.node.ID)
 	}
 }

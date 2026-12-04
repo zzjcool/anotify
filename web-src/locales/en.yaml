@@ -468,6 +468,7 @@ message:
     logs_unreadable: "The log archive on the node cannot be read"
     logs_internal: "Internal hub error; try again shortly"
     logs_stream_failed: "The log stream stopped: {reason}"
+    logs_stream_refused: "The server refused the live stream (concurrency limit or expired session); stop and retry"
     emissions: "Emit facts (rejections included)"
     missing: "URL is missing task id."
     not_found: "Task not found, cleaned up, or outside this namespace."

@@ -8091,6 +8091,7 @@ function stubEventSource(run) {
 			this.closed = false;
 			sources.push(this);
 		}
+		readyState = 0; // CONNECTING：规范会在这种状态下自己重连
 		addEventListener(type, fn) {
 			if (!this.listeners.has(type)) this.listeners.set(type, []);
 			this.listeners.get(type).push(fn);
@@ -8283,6 +8284,58 @@ test('#810 review: end with reason=attempt_replaced says a newer attempt took ov
 	run.sources.at(-1).emit('end', { taskId: 'tsk_mock_6', attempt: 1, phase: 'running', reason: 'attempt_replaced' });
 	assert.match(b2Text(run.get('logs-status')), /replaced by a newer attempt/,
 		'被新执行取代必须说清是「取代」，不是「已结束」');
+});
+
+test('#810 review: an HTTP refusal (EventSource CLOSED) stops following instead of waiting forever', async () => {
+	// HTTP 非 200 是 fail-the-connection（不重连）：页面必须在 CLOSED 的 error 上收尾（#810 review 4）。
+	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = {
+			'message.v4.logs_stream_refused': 'server refused the stream',
+			'message.v4.logs_live': 'following',
+			'message.v4.logs_follow': 'follow live',
+			'message.v4.logs_follow_stop': 'stop following',
+			'message.v4.attempt': 'attempt',
+			'message.v4.complete': 'complete',
+			'message.v4.logs_empty': 'no output',
+			'message.v4.logs': 'logs',
+		};
+	});
+	const source = run.sources.at(-1);
+	assert.ok(source && !source.closed, 'an active task auto-follows first');
+	source.emit('logs', {
+		taskId: 'tsk_mock_6', attempt: 1, truncated: false,
+		lines: [{ sequence: 1, stream: 'stdout', text: 'kept before refusal', at: '2026-11-30T09:00:00Z' }],
+	});
+	source.readyState = 2; // CLOSED：非 200 时浏览器就是这样给的
+	source.emit('error');
+	const status = b2Text(run.get('logs-status'));
+	assert.match(status, /server refused the stream/, 'the refusal reason must be shown, got: ' + status);
+	assert.doesNotMatch(status, /following/, 'a refused stream must not claim to be following, got: ' + status);
+	assert.equal(source.closed, true, 'a CLOSED stream must be torn down');
+	assert.match(b2Text(run.get('logs-output')), /kept before refusal/, 'lines already received stay on screen');
+
+	// CONNECTING 是规范要求自动重连的抖动：这时不能收尾（否则一次网络抖动就杀了跟随）。
+	const flaky = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = {
+			'message.v4.logs_live': 'following',
+			'message.v4.attempt': 'attempt',
+			'message.v4.complete': 'complete',
+			'message.v4.logs_empty': 'no output',
+			'message.v4.logs': 'logs',
+		};
+	});
+	const retrying = flaky.sources.at(-1);
+	retrying.readyState = 0;
+	retrying.emit('error');
+	assert.equal(retrying.closed, false, 'CONNECTING must keep the EventSource open (the browser reconnects)');
+	retrying.emit('logs', {
+		taskId: 'tsk_mock_6', attempt: 1, truncated: false,
+		lines: [{ sequence: 2, stream: 'stdout', text: 'still following', at: '2026-11-30T09:00:01Z' }],
+	});
+	assert.match(b2Text(flaky.get('logs-output')), /still following/, 'the follow keeps receiving lines');
+	assert.match(b2Text(flaky.get('logs-status')), /following/, 'a reconnecting transport is still a live follow');
 });
 
 test('#810 review: trace auto-refresh label disappears once every task is terminal', async () => {

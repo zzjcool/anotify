@@ -185,7 +185,8 @@ func (d *DB) SystemStats(ctx context.Context, sinceSec int64) (*SystemStats, err
 	//	SucceededTasks = 成功任务数（phase=succeeded）
 	//	FinishedTasks  = 已结束任务数（四个终态相位）
 	//
-	// 语义是"任务办成了没有"——推送只是其中一种任务结果。
+	// 以前查 deliveries 表统计"推送送达"，但那张表随旧消息模型一起删除了。
+	// 现在的语义是"任务办成了没有"——推送只是其中一种任务结果。
 	if err := d.QueryRowContext(ctx,
 		`SELECT
 		   COALESCE(SUM(CASE WHEN phase = ? THEN 1 ELSE 0 END),0),

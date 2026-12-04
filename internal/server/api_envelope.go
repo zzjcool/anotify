@@ -84,6 +84,7 @@ func newEnvelope(kind string, meta objectMeta, spec, status any) apiEnvelope {
 	return apiEnvelope{APIVersion: apiVersionV1, Kind: kind, Metadata: meta, Spec: spec, Status: status}
 }
 
+// writeEnvelope 写信封响应。
 func writeEnvelope(w http.ResponseWriter, code int, v any) {
 	writeJSON(w, code, v)
 }

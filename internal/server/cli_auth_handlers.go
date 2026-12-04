@@ -73,6 +73,7 @@ func (h *cliAuthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeErr(w, 405, "method not allowed")
 }
 
+// create 建会话（匿名，IP 限速）。
 func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 	if rateLimited(w, h.rl.create, clientIP(r)) {
 		return
@@ -123,6 +124,7 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 	)
 }
 
+// get 按 ID 查会话（需登录）。
 func (h *cliAuthHandler) get(w http.ResponseWriter, r *http.Request, id string) {
 	s, err := h.mgr.GetByID(id)
 	if err != nil {
@@ -151,6 +153,7 @@ func (h *cliAuthHandler) byCode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, toSessionView(s))
 }
 
+// approve 批准（需登录）。
 func (h *cliAuthHandler) approve(w http.ResponseWriter, r *http.Request, id string) {
 	uid := auth.UserIDFromContext(r.Context())
 	var req approveReq
@@ -292,6 +295,7 @@ func (h *cliAuthHandler) keysSelf(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "API Key 无效")
 		return
 	}
+	// 取记录拿 name/prefix
 	prefix := tok
 	if len(prefix) > 16 {
 		prefix = prefix[:16]
@@ -377,6 +381,7 @@ func authURL(r *http.Request, sessionID string) string {
 		scheme = "https"
 	}
 	if xfp := r.Header.Get("X-Forwarded-Proto"); xfp != "" {
+		// 取第一段
 		if i := strings.Index(xfp, ","); i >= 0 {
 			xfp = strings.TrimSpace(xfp[:i])
 		}

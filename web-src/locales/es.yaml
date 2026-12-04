@@ -468,6 +468,7 @@ message:
     logs_unreadable: "El archivo de registros del nodo no se puede leer"
     logs_internal: "Error interno del hub; inténtalo de nuevo en un momento"
     logs_stream_failed: "El flujo de registros se interrumpió: {reason}"
+    logs_stream_refused: "El servidor rechazó el seguimiento en vivo (límite de conexiones o sesión caducada); detenido, reintenta luego"
     emissions: "Hechos emit (incluye rechazos)"
     missing: "Falta el id de tarea en la URL."
     not_found: "Tarea inexistente, eliminada o de otro espacio."
