@@ -578,7 +578,8 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.svc.VerifyCredentialChangeProof(uid, proof.CurrentPassword, proof.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+	proven, err := h.svc.VerifyCredentialChangeProof(uid, proof.CurrentPassword, proof.StepUpToken, auth.SessionStartFromContext(r.Context()))
+	if err != nil {
 		slog.Warn("passkey add step-up rejected",
 			"event", "auth.passkey.add_stepup_rejected",
 			"user_id", uid,
@@ -586,6 +587,12 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 		)
 		writeErr(w, 403, auth.UserMessage(err))
 		return
+	}
+	if !proven {
+		if err := h.svc.MarkBootstrapOnly(uid); err != nil {
+			writeInternal(w, err)
+			return
+		}
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	if err := h.svc.FinishAddCredential(uid, name, r); err != nil {
@@ -843,7 +850,8 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 		return
 	}
 	if !st.HasPassword {
-		if err := h.svc.VerifyCredentialChangeProof(uid, "", req.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+		proven, err := h.svc.VerifyCredentialChangeProof(uid, "", req.StepUpToken, auth.SessionStartFromContext(r.Context()))
+		if err != nil {
 			slog.Warn("password set step-up rejected",
 				"event", "auth.password.set_stepup_rejected",
 				"user_id", uid,
@@ -851,6 +859,12 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 			)
 			writeErr(w, 403, auth.UserMessage(err))
 			return
+		}
+		if !proven {
+			if err := h.svc.MarkBootstrapOnly(uid); err != nil {
+				writeInternal(w, err)
+				return
+			}
 		}
 	}
 	st, err = h.svc.SetPassword(uid, req.CurrentPassword, req.NewPassword)

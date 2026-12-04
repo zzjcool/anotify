@@ -272,7 +272,8 @@ func (h *passkeyEnrollHandler) approve(w http.ResponseWriter, r *http.Request, i
 			return
 		}
 	}
-	if err := h.svc.VerifyCredentialChangeProof(uid, req.CurrentPassword, req.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+	proven, err := h.svc.VerifyCredentialChangeProof(uid, req.CurrentPassword, req.StepUpToken, auth.SessionStartFromContext(r.Context()))
+	if err != nil {
 		slog.Warn("enroll approve step-up rejected",
 			"event", "enroll.session.approve_stepup_rejected",
 			"session_id", id,
@@ -281,6 +282,12 @@ func (h *passkeyEnrollHandler) approve(w http.ResponseWriter, r *http.Request, i
 		)
 		writeErr(w, 403, auth.UserMessage(err))
 		return
+	}
+	if !proven {
+		if err := h.svc.MarkBootstrapOnly(uid); err != nil {
+			writeInternal(w, err)
+			return
+		}
 	}
 	if err := h.mgr.Approve(id, uid); err != nil {
 		h.writeEnrollErr(w, r, id, err)

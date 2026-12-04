@@ -405,6 +405,7 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 		{"nodes", "supervisor"},
 		{"cli_auth_sessions", "knock_nonce_hash"}, {"cli_auth_sessions", "requester_ip"}, {"cli_auth_sessions", "requester_ua"},
 		{"nodes", "draining"}, {"nodes", "drained_at"}, {"nodes", "drained_by"},
+		{"users", "bootstrap_only"},
 	} {
 		mustExec(t, db, `ALTER TABLE `+col[0]+` DROP COLUMN `+col[1])
 	}
@@ -543,6 +544,7 @@ func TestMigrationNodeDrainingBackfill(t *testing.T) {
 	for _, col := range []string{"draining", "drained_at", "drained_by", "supervisor"} {
 		mustExec(t, db, `ALTER TABLE nodes DROP COLUMN `+col)
 	}
+	mustExec(t, db, `ALTER TABLE users DROP COLUMN bootstrap_only`)
 	mustExec(t, db, `DELETE FROM schema_version WHERE version >= 29`)
 	if v, err := db.SchemaVersion(); err != nil || v != 28 {
 		t.Fatalf("退回后的版本 = %d, %v; want 28", v, err)

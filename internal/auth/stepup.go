@@ -25,6 +25,11 @@ var ErrStepUpRequired = errors.New("auth: 需要重新验证身份")
 // Passkey，再拿它过复核（#598⑤ review）。
 var ErrStepUpFreshCredential = errors.New("auth: 这个凭据是本次登录后新设的，请退出后重新登录再试")
 
+// ErrStepUpBootstrapOnly 是「这个账号的凭据是零因子自举出来的」：它背后只会有会话，没有任何
+// 带外因子。自举后退出、用它登成新会话会把它伪装成「会话之前的凭据」，所以这个标记不看会话，
+// 落在账号上（#890）。
+var ErrStepUpBootstrapOnly = errors.New("auth: 这个账号的登录凭据是仅凭会话自举的，不能用于身份复核")
+
 const (
 	stepUpTTL  = 5 * time.Minute
 	maxStepUps = 4096
@@ -122,6 +127,15 @@ func (s *Service) VerifyPasswordForStepUp(userID, password string, sessionStart 
 	if verr != nil || !ok {
 		return errCurrentPasswordWrong
 	}
+	if only, oerr := s.db.UserBootstrapOnly(userID); oerr != nil {
+		return ErrStepUpRequired
+	} else if only {
+		slog.Warn("step-up rejected: bootstrapped account",
+			"event", "auth.stepup.bootstrap_only",
+			"user_id", userID,
+		)
+		return ErrStepUpBootstrapOnly
+	}
 	if rec.UpdatedAt > sessionStart || (rec.UpdatedAt == sessionStart && !s.accountCreatedWithSession(userID, sessionStart)) {
 		slog.Warn("step-up rejected: password newer than session",
 			"event", "auth.stepup.fresh_credential",
@@ -180,6 +194,11 @@ func (s *Service) FinishStepUpAssertion(userID string, r *http.Request, sessionS
 	if err != nil {
 		return "", ErrStepUpRequired
 	}
+	if only, oerr := s.db.UserBootstrapOnly(userID); oerr != nil {
+		return "", ErrStepUpRequired
+	} else if only {
+		return "", ErrStepUpBootstrapOnly
+	}
 	session, err := s.takeChallenge(stepUpKey(userID))
 	if err != nil {
 		return "", ErrStepUpRequired
@@ -229,30 +248,46 @@ func (s *Service) ConsumeStepUp(userID, token string) error {
 	return s.stepUps.consume(userID, token)
 }
 
-// VerifyCredentialChangeProof 复核「改登录因子」（首次设密码 / 补建 Passkey）：光靠会话
-// Cookie 造出凭据再退出登录成新会话，会绕开「凭据早于会话」判据（#598⑤ review）。已有一枚
-// 凭据的账户必须出示它；无任何密码/Passkey 的账户只能自举（残余面见 CHANGELOG）。
-func (s *Service) VerifyCredentialChangeProof(userID, password, stepUpToken string, sessionStart int64) error {
+// VerifyCredentialChangeProof 复核「改登录因子」（首次设密码 / 补建 Passkey / 批准新设备）：
+// 光靠会话 Cookie 造出凭据再退出登录成新会话，会绕开「凭据早于会话」判据（#598⑤ review）。
+// 已有一枚凭据的账户必须出示它。
+//
+// proven=false 是「零因子自举」（账户没有任何可复核的因子）：调用方必须用 MarkBootstrapOnly
+// 记住它，否则自举出来的凭据换个会话就成了复核材料（#890）。
+func (s *Service) VerifyCredentialChangeProof(userID, password, stepUpToken string, sessionStart int64) (proven bool, err error) {
 	if password != "" {
-		return s.VerifyPasswordForStepUp(userID, password, sessionStart)
+		return true, s.VerifyPasswordForStepUp(userID, password, sessionStart)
 	}
 	if stepUpToken != "" {
-		return s.ConsumeStepUp(userID, stepUpToken)
+		return true, s.ConsumeStepUp(userID, stepUpToken)
 	}
 	st, err := s.PasswordStatus(userID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if st.HasPassword {
-		return ErrStepUpRequired
+		return false, ErrStepUpRequired
 	}
 	pks, err := s.db.ListPasskeysByUser(userID)
 	if err != nil {
-		return fmt.Errorf("auth: 读取 Passkey 失败: %w", err)
+		return false, fmt.Errorf("auth: 读取 Passkey 失败: %w", err)
 	}
 	if len(pks) > 0 {
-		return ErrStepUpRequired
+		return false, ErrStepUpRequired
 	}
+	return false, nil
+}
+
+// MarkBootstrapOnly 把「零因子自举」落在账号上：此后它的密码与 Passkey 断言都不再是复核
+// 材料（#890）。写库失败就拒绝请求 —— 记住比作成功能更要紧。
+func (s *Service) MarkBootstrapOnly(userID string) error {
+	if err := s.db.SetUserBootstrapOnly(userID, true); err != nil {
+		return fmt.Errorf("auth: 标记自举账户失败: %w", err)
+	}
+	slog.Warn("account bootstrapped from session only",
+		"event", "auth.stepup.bootstrap_only_marked",
+		"user_id", userID,
+	)
 	return nil
 }
 

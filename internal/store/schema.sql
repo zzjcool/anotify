@@ -995,3 +995,7 @@ CREATE TABLE IF NOT EXISTS task_log_tails (
 -- 人工介入。中枢要能在升级**之前**就说清楚这件事，所以把进程管理器作为 hello
 -- 事实落库（空串 = 老节点没报，不是 none）。
 ALTER TABLE nodes ADD COLUMN supervisor TEXT NOT NULL DEFAULT '';
+
+-- +migration 32 user_bootstrap_only
+-- #890：零因子账户的首个凭据只能仅凭会话自举；不记住它，退出重登后「凭据早于会话」就过得了复核。
+ALTER TABLE users ADD COLUMN bootstrap_only INTEGER NOT NULL DEFAULT 0;

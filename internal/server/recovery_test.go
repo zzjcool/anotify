@@ -539,3 +539,56 @@ func TestRecoveryRegenerate_RejectsCookieMintedCredential(t *testing.T) {
 		t.Fatalf("设密码不得作废恢复码: before=%d after=%d err=%v", before, after, err)
 	}
 }
+
+// TestRecoveryRegenerate_BootstrapChainClosed 是 #890 的残余面：零因子账户只有会话 Cookie
+// 也能自举一把密码，退出后用它登成新会话，「凭据早于会话」判据就把它当复核材料 —— 于是
+// 拿到会话的人能作废机主全部恢复码。自举落成账号标记后，这条链必须断在复核上。
+func TestRecoveryRegenerate_BootstrapChainClosed(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	if err := env.db.SetUserPassword(env.userID, "", store.Now()); err != nil {
+		t.Fatalf("clear password: %v", err)
+	}
+	if only, err := env.db.UserBootstrapOnly(env.userID); err != nil || only {
+		t.Fatalf("自举前不该带标记: only=%v err=%v", only, err)
+	}
+	const fresh = "test-only-not-secret"
+	if rr := recReq(t, env, "POST", "/v1/auth/password", map[string]string{"newPassword": fresh}, true); rr.Code != 200 {
+		t.Fatalf("零因子自举应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	if only, err := env.db.UserBootstrapOnly(env.userID); err != nil || !only {
+		t.Fatalf("自举必须落成账号标记（写库失败就该拒绝）, only=%v err=%v", only, err)
+	}
+	pw, err := env.db.GetUserPassword(env.userID)
+	if err != nil {
+		t.Fatalf("get password: %v", err)
+	}
+	if err := env.db.SetUserPassword(env.userID, pw.Hash, store.Now()-60); err != nil {
+		t.Fatalf("backdate password: %v", err)
+	}
+	tok := "bootstrapped-" + env.userID
+	now := store.Now()
+	if err := env.db.CreateSession(&store.Session{
+		ID:         store.NewSessionID(),
+		UserID:     env.userID,
+		TokenHash:  auth.HashSessionToken(tok),
+		DeviceName: "Test · Linux",
+		CreatedAt:  now,
+		ExpiresAt:  now + 3600,
+		LastSeen:   now,
+	}); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	env.cookie = &http.Cookie{Name: auth.SessionCookieName, Value: tok}
+
+	before, err := env.db.CountUnusedRecoveryCodes(env.userID)
+	if err != nil {
+		t.Fatalf("count codes: %v", err)
+	}
+	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"currentPassword": fresh}, true)
+	if rr.Code != 403 {
+		t.Fatalf("自举出来的凭据换了会话也不能过复核, got %d %s", rr.Code, rr.Body.String())
+	}
+	if after, err := env.db.CountUnusedRecoveryCodes(env.userID); err != nil || after != before {
+		t.Fatalf("被拒的重签不得作废旧码: before=%d after=%d err=%v", before, after, err)
+	}
+}
