@@ -110,7 +110,6 @@ async function mkNode(base, session, name) {
 	return { id, name, token: tok.json?.token || "" };
 }
 
-// helloAndWelcome 发 v4 hello 并等 welcome。
 async function helloAndWelcome(base, node, { slots = 1, namespaces = [NS] } = {}) {
 	const mock = await mkMock(base, node.name, node.token);
 	mock.conn.send(N.nodeHello({ name: node.name, token: node.token, namespaces, slots }));
@@ -118,7 +117,6 @@ async function helloAndWelcome(base, node, { slots = 1, namespaces = [NS] } = {}
 	return { mock, welcome };
 }
 
-// closeExpect 连一条会话、发一帧、等连接被服务端关掉（返回关闭原因）。
 async function closeExpect(base, node, send) {
 	const mock = await mkMock(base, node.name, node.token);
 	if (send) await send(mock);
