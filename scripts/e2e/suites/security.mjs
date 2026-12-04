@@ -329,7 +329,6 @@ async function partInjection(base, seeded) {
 // ---------- I. 背压 ----------
 // 背压的判据是「最老 pending 任务的等待时长」（#228），所以要直插一条老 pending 行：
 // 真路径需要「节点声明了能力但槽位吃满」的时序，那是不稳定的。
-// 断言两件事：
 //   ① 写入口（events / sources fire）变成 503 + Retry-After，body 是 backpressure；
 //   ② **读模型全部照常 200**（tasks / capabilities / stats / console events）——
 //      背压只拒新写入，不许把「我现在看不了自己的队列」当保护。

@@ -59,7 +59,7 @@
   （`POST /v1/auth/stepup/passkey/options` + `/stepup/passkey`）。**已有任一因子（密码或 Passkey）的
   账户**，只凭会话 Cookie 换不到复核材料，`403`；复核失败/成功都进审计日志。
   `POST /v1/auth/recovery/regenerate` 的请求体因此新增 `currentPassword` / `stepUpToken`
-  （契约见 `api/auth.yaml`）。零因子账户不在此列，见下面的「残余面」。
+  （契约见 `api/auth.yaml`）。零因子账户的处理见下面的「零因子账户（#890）」。
   - **改登录因子本身也要复核**：首次设密码（`POST /v1/auth/password`）、补建 Passkey
     （`/v1/auth/passkeys/register*`）与**批准新设备**（`POST /v1/passkey-enroll/sessions/{id}/approve`）
     同样要求一个已有因子——有密码给密码，没密码给 Passkey 断言换的 `stepUpToken`，否则 `403`。
