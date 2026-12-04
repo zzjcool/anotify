@@ -233,7 +233,7 @@ components:
           - 鉴权通过但中枢没带二进制（`ANOTIFY_AGENT_BIN` 指向的文件不存在/不可读）→ `501`
             `agent_binary_unavailable`：**明确**说「这里没有升级源」，调用方据此退出（CLI 退出码 2），
             而不是当成网络错误重试。
-          - 排空中的节点（`status=draining`）**仍然可以**下载：升级是维护动作，不是接新任务。
+          - 排空中的节点（`status.draining=true`）**仍然可以**下载：升级是维护动作，不是接新任务。
 
           二进制**不走** WebSocket：agent 是 15 MB 量级，塞进一帧会阻塞同一条连接上的心跳与
           派发（节点读超时 = 掉线）。`upgrade` 帧里只有版本 + sha256 + 路径，字节走这条 HTTP。

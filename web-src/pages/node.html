@@ -535,6 +535,10 @@
   const unk = () => x('unknown');
   const xc = key => A.t('uxaudit.res.common.' + key);
   const revText = value => (value == null || value === '') ? unk() : String(value);
+  const drainAudit = node => [
+    node.drainedBy ? t('drained_by').replace('{actor}', node.drainedBy) : '',
+    node.drainedAt ? t('drained_at').replace('{time}', A.timeAgo(node.drainedAt)) : '',
+  ].filter(Boolean).join(' · ');
   function statusBadge() {
     const badge = make('span', 'badge ' + A.nodeConnectTone(n), A.nodeConnectLabel(n));
     badge.dataset.connectState = n.connectState || 'unknown';
@@ -647,6 +651,14 @@
       const draining = make('span', 'badge badge-warn', xc('draining'));
       draining.dataset.draining = 'true';
       facts.append(draining);
+    }
+    const audit = n.draining === true ? drainAudit(n) : '';
+    if (audit) {
+      const chip = make('span', 'nd-chip', audit);
+      chip.dataset.drainingAudit = 'true';
+      if (n.drainedBy) chip.dataset.drainedBy = n.drainedBy;
+      if (n.drainedAt) chip.dataset.drainedAt = n.drainedAt;
+      facts.append(chip);
     }
     if (upgrading && n.agentVersion !== upgrading) {
       const pending = make('span', 'badge badge-warn', t('upgrading'));
@@ -861,8 +873,7 @@
     drain.hidden = n.draining === true;
     resume.hidden = n.draining !== true;
     drain.disabled = actionBusy;
-    resume.disabled = actionBusy || !online;
-    resume.title = online ? '' : t('resume_offline_hint').replace('{name}', n.name);
+    resume.disabled = actionBusy;
     if (upgrading && n.agentVersion === upgrading) { upgrading = ''; clearTimeout(upgradeTimer); clearTimeout(upgradeRefreshTimer); }
     const latest = !!latestTarget && latestTarget === n.agentVersion;
     upgrade.textContent = latest ? t('upgrade_latest') : t('upgrade');
@@ -894,7 +905,6 @@
     } catch (e) {
       const reason = e && e.reason;
       if (reason === 'node_not_draining') { await loadFacts(); actionState(t('not_draining'), { key: 'node_not_draining', error: true, reason }); }
-      else if (reason === 'node_offline') actionState(t('resume_offline_hint').replace('{name}', name), { key: 'node_offline', error: true, reason, retry: resumeNode });
       else actionState(t('resume_failed').replace('{error}', reasonText(e)), { key: 'resume_failed', error: true, reason, retry: resumeNode });
     } finally { setBusy(false); }
   }

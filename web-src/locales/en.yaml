@@ -1820,9 +1820,10 @@ nodes:
     resume_title: "Resume {name}?"
     resume_confirm: "It starts taking new tasks again right away."
     resume_done: "Resumed: {name} takes new tasks again."
-    resume_offline_hint: "{name} is offline. Resume it once it reconnects."
     resume_failed: "Could not resume: {error}"
     not_draining: "This node is no longer draining."
+    drained_by: "by {actor}"
+    drained_at: "drained {time}"
     upgrade: "Request upgrade"
     upgrade_title: "Upgrade {name}?"
     upgrade_confirm: "The node downloads the version bundled with the hub and restarts on its own. It takes no new tasks while restarting (usually under 10 seconds); running tasks are not affected."
@@ -2575,8 +2576,8 @@ uxaudit:
       online: 'Online'
       offline: 'Offline'
       applying_config: 'Online · applying config…'
-      draining_online: 'Online · draining'
-      draining: 'Draining'
+      draining_online: 'Online · draining (manual)'
+      draining: 'Draining (manual)'
       pending_apply: 'New config waiting for the node'
       demo_badge: 'Sample'
       after_connect: '— (shown after first connect)'
