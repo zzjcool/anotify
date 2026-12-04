@@ -2212,6 +2212,7 @@ trace:
   legend_ok: "成功"
   legend_bad: "失敗"
   legend_pruned: "未実行（設定にあるが今回は通らなかった）"
+  node_deleted: "{name}（削除済み）"
   graph_legend: "凡例"
   attempt_n: "試行 {n}"
   related_title: "関連トレース（旧データ）"

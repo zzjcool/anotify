@@ -457,6 +457,38 @@
 		return "";
 	}
 
+	function deletedCapIndex(list) {
+		const out = new Map();
+		for (const row of Array.isArray(list) ? list : []) {
+			if (!row || !row.name) continue;
+			const name = String(row.name);
+			let byVersion = out.get(name);
+			if (!byVersion) {
+				byVersion = new Map();
+				out.set(name, byVersion);
+			}
+			byVersion.set(row.version == null ? null : Number(row.version), String(row.displayName || ""));
+		}
+		return out;
+	}
+
+	function deletedCapOf(index, name, version) {
+		const byVersion = index.get(name);
+		if (!byVersion) return null;
+		const v = version == null ? null : Number(version);
+		const exact = byVersion.has(v) ? byVersion.get(v) : "";
+		if (exact) return { displayName: exact };
+		for (const dn of byVersion.values()) if (dn) return { displayName: dn };
+		return { displayName: exact };
+	}
+
+	/** deletedCapLabel：「<原名>（已删除）」。模板在 locale（`trace.node_deleted`）：括号形式逐语言不同。 */
+	function deletedCapLabel(t, displayName, fallback) {
+		const base = String(displayName || "").trim() || String(fallback || "");
+		const tpl = String(t("trace.node_deleted", "{name}（已删除）"));
+		return tpl.indexOf("{name}") >= 0 ? tpl.split("{name}").join(base) : base + " " + tpl;
+	}
+
 	function phaseLabel(st, t) {
 		const A = window.Anotify;
 		if (A && A.codeLabel) return A.codeLabel("phase", st);
@@ -609,7 +641,6 @@
 		enqueue(rootId);
 		let i = 0;
 		for (;;) {
-			// queue 会在遍历中增长：i < queue.length 每轮重新求值，就是 BFS。
 			while (i < queue.length) {
 				const cur = queue[i++];
 				for (const e of adj.get(cur) || []) {
@@ -701,7 +732,6 @@
 		const edges = topo.edges.map((e) => ({
 			from: e.from,
 			to: e.to,
-			// v4 没有端口：边上一律不标出口名（flograph 允许 port 为空串）
 			port: "",
 			cycle: !!e.cycle,
 			// 环上的边绕出去画，和 trace 页同一个形状。
@@ -870,6 +900,8 @@
 		// 当覆盖层，被剪枝的分支会以灰色留在原地。
 		const base = opts.baseGraph || null;
 
+		const goneCaps = deletedCapIndex(opts.deletedCapabilities);
+
 		// ------- 执行状态索引：能力名 → 该能力本条 trace 的任务列表 -------
 		// 同一个能力可能执行多次（失败重试后再次进入同一步），所以是数组。
 		const byCapability = new Map();
@@ -1021,6 +1053,9 @@
 				}
 				const tk = worst(hits);
 				const st = tk.phase || "pending";
+				const gone = n.unknown
+					? deletedCapOf(goneCaps, n.id, tk.capability ? tk.capability.version : null)
+					: null;
 				const dur =
 					tk.startedSec != null && tk.finishedSec != null
 						? (tk.finishedSec - tk.startedSec) * 1000
@@ -1030,12 +1065,12 @@
 				if (hits.length > 1) bits.push("×" + hits.length);
 				// 结构身份也要在场：终端能力（空 next）旁边没有别的节点，
 				// 只写执行状态的话，读者分不清"这条链到头了"和"这次刚好没往下走"。
-				const struct = flowSub(n, t);
+				const struct = gone ? "" : flowSub(n, t);
 				if (struct) bits.push(struct);
 				nodeTask.set(n.id, latestOf(hits));
 				nodes.push({
 					id: n.id,
-					label: topoNodeLabel(n),
+					label: gone ? deletedCapLabel(t, gone.displayName, n.id) : topoNodeLabel(n),
 					sub: bits.join(" · "),
 					kind: kindForStatus(st),
 					icon: roleIcon,
@@ -1164,12 +1199,17 @@
 				const bits = attemptLabeled(tk) ? [attemptLabel(tk), phaseLabel(st, t)] : [phaseLabel(st, t)];
 				if (dur != null) bits.push(fmtDur(dur));
 				if (tk.attempt > 1) bits.push("×" + tk.attempt);
+				const rawLabel = tk.capability
+					? tk.capability.name + "@" + (tk.capability.version == null ? "?" : tk.capability.version)
+					: tk.name;
+				const gone =
+					tk.capability && tk.capability.name
+						? deletedCapOf(goneCaps, tk.capability.name, tk.capability.version)
+						: null;
 				nodeTask.set(tk.name, tk);
 				return {
 					id: tk.name,
-					label: tk.capability
-						? tk.capability.name + "@" + (tk.capability.version == null ? "?" : tk.capability.version)
-						: tk.name,
+					label: gone ? deletedCapLabel(t, gone.displayName, rawLabel) : rawLabel,
 					sub: bits.join(" · "),
 					kind: kindForStatus(st),
 					// 没有底图时不知道结构身份，只能用状态图标

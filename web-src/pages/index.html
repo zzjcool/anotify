@@ -1636,6 +1636,7 @@
         }
         G.taskChain(host, {
           tasks: doc.tasks, baseGraph: baseGraph, sourceLabel: sourceName,
+          deletedCapabilities: doc.deletedCapabilities,
           sourceSub: source?.spec.eventType || "", t,
           onNodeClick(task) {
             // 任务也在那条 trace 的 ns 里（全部模式下不能读「当前范围」）。
