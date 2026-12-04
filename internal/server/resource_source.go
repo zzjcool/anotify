@@ -63,6 +63,8 @@ const (
 	srcHealthOK       = "ok"
 	srcHealthBlocked  = "blocked"
 	srcHealthDisabled = "disabled"
+	// 写 config.secret 会新增/轮换命名空间凭据，而凭据能产生出网行为（#620）：只给 admin。
+	reasonCredentialReferenceRequiresAdmin = "credential_reference_requires_admin"
 )
 
 // sourceAPI 是一个资源域的 handler 集合（依赖来自冻结的 serverDeps）。
@@ -239,6 +241,11 @@ func (a *sourceAPI) createCore(w http.ResponseWriter, r *http.Request, meta obje
 		writeAPIError(w, err)
 		return
 	}
+	kind := srcSpecKind(spec.Kind)
+	if err := a.rejectNonAdminSecretWrite(r, kind, spec.Config); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	enabled := true
 	if spec.Enabled != nil {
 		enabled = *spec.Enabled
@@ -247,7 +254,7 @@ func (a *sourceAPI) createCore(w http.ResponseWriter, r *http.Request, meta obje
 		NamespaceID: ns,
 		Name:        strings.TrimSpace(name),
 		DisplayName: strings.TrimSpace(meta.DisplayName),
-		Kind:        srcSpecKind(spec.Kind),
+		Kind:        kind,
 		Config:      srcConfigBytes(spec.Config),
 		Targets:     srcTargets(spec.Targets),
 		Enabled:     enabled,
@@ -313,6 +320,10 @@ func (a *sourceAPI) patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := srcRejectReadOnlyConfig(spec.Config); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := a.rejectNonAdminSecretWrite(r, cur.Kind, spec.Config); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -915,6 +926,23 @@ func srcYAMLNumbers(v any) any {
 	default:
 		return v
 	}
+}
+
+// rejectNonAdminSecretWrite 把「写凭据值」钉成 admin 特权（#620）：poll 的 config.secret 落进
+// namespace_secrets，而 allowedHosts 是出网判据 —— 非 admin 既不能声明它，也不能借写值轮换别人的
+// 凭据。webhook 的 config.secret 是入站验签密钥（无出网行为），不受这条闸门管。
+func (a *sourceAPI) rejectNonAdminSecretWrite(r *http.Request, kind string, cfg json.RawMessage) error {
+	if kind != store.SourceKindPoll || len(bytes.TrimSpace(cfg)) == 0 {
+		return nil
+	}
+	var fields struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(cfg, &fields); err != nil || fields.Secret == "" {
+		return nil
+	}
+	return requireAdminRole(r.Context(), a.d.DB, reasonCredentialReferenceRequiresAdmin,
+		"writing config.secret (a namespace credential) requires administrator")
 }
 
 // srcRejectReadOnlyConfig 拒绝写请求里的只读投影字段（config.hookUrl / config.secretSet）。

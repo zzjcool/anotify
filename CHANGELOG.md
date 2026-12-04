@@ -13,9 +13,15 @@
     `https://` **永远**走公网判据 + 解析预检 + dial 守卫。回环目标的 http 拉取改由部署开关
     `ANOTIFY_POLL_ALLOW_PRIVATE=1` 控制（默认关，只给测试 / e2e，开了启动打 WARN）。
     该开关只认 `1` / `true` / `on` / `yes`：其它取值（含拼错）启动即拒，不会被当成开。
-  - 新增 `config.secretAllowedHosts`：`secretRef` 的凭据只发往列表里的主机，**省略 = 一把也不发**
-    （该轮失败 `poll_secret_host_blocked`，原文进 `status.lastError`）。**升级注意**：存量
-    「poll + secretRef」的源需要补这一项，否则下一轮会失败（不会外发凭据）。
+  - 凭据的主机授权改成**凭据记录上的事实**：`PUT …/secrets/{name}` 的 `allowedHosts`（只给
+    admin）声明这份凭据能发往哪些主机；源的 `config.secretAllowedHosts` 降级为**收窄**
+    （最终放行 = 两者交集，任一侧为空 = 一把也不发，该轮失败 `poll_secret_host_blocked`，
+    原文进 `status.lastError`）。判据与目标必须由不同的人声明 —— 源里写大没有用，交集已经封顶。
+    写 `config.secret`（新增/轮换 poll 凭据值）同属 admin 特权：非 admin → 403
+    `credential_reference_requires_admin`；只引用既有凭据（`secretRef`）不受这条闸门管。
+    **升级注意**：迁移把存量凭据的 `allowed_hosts` 回填成 `[]`（fail closed），所以存量
+    「poll + secretRef」的源下一轮会失败、不会外发凭据；admin 用
+    `PUT …/secrets/{name}` 带上 `allowedHosts` 显式声明后才恢复。
   - IP 分类器改成反向判断（只有全局单播公网才放行），并取出 NAT64 / 6to4 / Teredo 里嵌的 IPv4
     递归判一次；补齐 `0.0.0.0/8`、`198.18.0.0/15`、`192.0.0.0/24`、`240.0.0.0/4`、
     `255.255.255.255` 等段。

@@ -161,16 +161,16 @@ func (r *Poller) fetch(ctx context.Context, src *store.Source, cfg sourcespec.Co
 	}
 	setConditional(req, src.PollCursor)
 	if cfg.SecretRef != nil {
-		if !sourcespec.SecretHostAllowed(cfg.SecretAllowedHosts, target.Hostname()) {
-			return fetchResult{}, pollErr(PollCodeSecretHostBlocked,
-				"poll: 凭据 %q 不允许发往主机 %q（需在 config.secretAllowedHosts 声明；#620）",
-				cfg.SecretRef.Name, target.Hostname())
-		}
-		secret, err := r.db.GetNamespaceSecret(ctx, src.NamespaceID, cfg.SecretRef.Name)
+		cred, err := r.db.GetNamespaceCredential(ctx, src.NamespaceID, cfg.SecretRef.Name)
 		if err != nil {
 			return fetchResult{}, pollErr(PollCodeConfigInvalid, "poll: 取凭据 %q 失败: %v", cfg.SecretRef.Name, err)
 		}
-		req.Header.Set(cfg.SecretRef.Header, cfg.SecretRef.Prefix+secret)
+		if !sourcespec.SecretHostAllowed(cred.AllowedHosts, cfg.SecretAllowedHosts, target.Hostname()) {
+			return fetchResult{}, pollErr(PollCodeSecretHostBlocked,
+				"poll: 凭据 %q 不允许发往主机 %q（凭据 allowedHosts 与 config.secretAllowedHosts 都要含该主机；#620）",
+				cfg.SecretRef.Name, target.Hostname())
+		}
+		req.Header.Set(cfg.SecretRef.Header, cfg.SecretRef.Prefix+cred.Value)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

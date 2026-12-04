@@ -19,7 +19,7 @@ func TestNamespaceSecretPutListGetRoundTrip(t *testing.T) {
 		t.Fatalf("空列表必须是 [] 不是 nil: %v %#v", err, list)
 	}
 
-	created, err := db.PutNamespaceSecret(ctx, nsID, "gh-token", "v1-SECRET", "usr_actor")
+	created, err := db.PutNamespaceSecret(ctx, nsID, "gh-token", "v1-SECRET", []string{"API.GitHub.com.", "api.github.com"}, "usr_actor")
 	if err != nil || !created {
 		t.Fatalf("首次 PUT 必须是 created: %v %v", created, err)
 	}
@@ -37,13 +37,32 @@ func TestNamespaceSecretPutListGetRoundTrip(t *testing.T) {
 	if meta.UsedBy == nil || len(meta.UsedBy) != 0 {
 		t.Fatalf("未引用的凭据 usedBy 必须是 []: %#v", meta.UsedBy)
 	}
+	if got := strings.Join(meta.AllowedHosts, ","); got != "api.github.com" {
+		t.Fatalf("allowedHosts 往返不一致（要归一、去重、排序）: %q", got)
+	}
+	cred, err := db.GetNamespaceCredential(ctx, nsID, "gh-token")
+	if err != nil || cred.Value != "v1-SECRET" || strings.Join(cred.AllowedHosts, ",") != "api.github.com" {
+		t.Fatalf("运行期取用面必须同时给值与 allowedHosts: %+v %v", cred, err)
+	}
 
-	rotated, err := db.PutNamespaceSecret(ctx, nsID, "gh-token", "v2-SECRET", "usr_actor")
+	rotated, err := db.PutNamespaceSecret(ctx, nsID, "gh-token", "v2-SECRET", nil, "usr_actor")
 	if err != nil || rotated {
 		t.Fatalf("同名 PUT 必须是 rotated: %v %v", rotated, err)
 	}
 	if value, _ := db.GetNamespaceSecret(ctx, nsID, "gh-token"); value != "v2-SECRET" {
 		t.Fatalf("轮换后必须读回新值: %q", value)
+	}
+	if meta, err := db.GetNamespaceSecretMeta(ctx, nsID, "gh-token"); err != nil || len(meta.AllowedHosts) != 1 {
+		t.Fatalf("只轮换值（allowedHosts 省略）不得清掉授权集合: %+v %v", meta, err)
+	}
+	if _, err := db.PutNamespaceSecret(ctx, nsID, "gh-token", "v3-SECRET", []string{"*.evil.test"}, "usr_actor"); err == nil {
+		t.Fatal("非法主机名（通配）必须写入期拒绝")
+	}
+	if _, err := db.PutNamespaceSecret(ctx, nsID, "default-hosts", "v4-SECRET", nil, "usr_actor"); err != nil {
+		t.Fatalf("新建时不声明 allowedHosts 必须成功: %v", err)
+	}
+	if meta, err := db.GetNamespaceSecretMeta(ctx, nsID, "default-hosts"); err != nil || meta.AllowedHosts == nil || len(meta.AllowedHosts) != 0 {
+		t.Fatalf("未声明 allowedHosts 的新凭据必须是空集合（fail closed，不是 null）: %+v %v", meta, err)
 	}
 	audit, err := db.ListNamespaceSecretAudit(ctx, nsID, "gh-token", 0, 10)
 	if err != nil {
@@ -68,7 +87,7 @@ func TestNamespaceSecretUsageAndDeleteGuard(t *testing.T) {
 	nsID, _ := newTestNS(t, db)
 	sourceFixtureCap(t, db, nsID, "demo.polsec")
 
-	if _, err := db.PutNamespaceSecret(ctx, nsID, "gh-token", "tok", ""); err != nil {
+	if _, err := db.PutNamespaceSecret(ctx, nsID, "gh-token", "tok", []string{"127.0.0.1"}, ""); err != nil {
 		t.Fatalf("建凭据: %v", err)
 	}
 	cfg := `{"url":"https://example.com/feed","schedule":{"expr":"*/5 * * * *"},
@@ -99,7 +118,7 @@ func TestNamespaceSecretUsageAndDeleteGuard(t *testing.T) {
 		t.Fatalf("拒删不得删掉它: %v", err)
 	}
 
-	if _, err := db.PutNamespaceSecret(ctx, nsID, "other", "tok2", ""); err != nil {
+	if _, err := db.PutNamespaceSecret(ctx, nsID, "other", "tok2", nil, ""); err != nil {
 		t.Fatalf("建替代凭据: %v", err)
 	}
 	for _, name := range []string{"src-a", "src-b"} {
@@ -143,7 +162,7 @@ func TestNamespaceSecretNameRuleIsShared(t *testing.T) {
 		if err := sourcespec.ValidateSecretName(name); err == nil {
 			t.Fatalf("%q 必须是非法名字", name)
 		}
-		if _, err := db.PutNamespaceSecret(ctx, nsID, name, "v", ""); err == nil {
+		if _, err := db.PutNamespaceSecret(ctx, nsID, name, "v", nil, ""); err == nil {
 			t.Fatalf("新面必须拒 %q", name)
 		}
 		cfg := `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"},

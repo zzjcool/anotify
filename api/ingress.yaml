@@ -326,7 +326,8 @@ paths:
           `status.lastError`；`status.cursor` 不动；`status.consecutiveFailures` / `status.lastError` 照常记。
         - **不改变排期**：`nextFireAt` 原样保留（手动触发不是「重排」，失败退避也不写它）。
         - **SSRF 三道闸照常生效**：手动触发不是绕过口，走的是同一个 fetch（`allowInsecure` 只放宽
-          scheme=http 的测试目标，https 的私网目标永远拒；凭据只发往 `config.secretAllowedHosts`）。
+          scheme=http 的测试目标，https 的私网目标永远拒；凭据只发往凭据 `allowedHosts` ∩
+          `config.secretAllowedHosts`）。
         - 非 `kind: poll` → 409 `not_poll_source`；已停用 → 409 `source_disabled`。
 
         审计：每次触发记一行 `source.polled_manually`（actor + 本轮计数）。

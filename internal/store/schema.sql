@@ -958,3 +958,7 @@ UPDATE tasks
  WHERE tasks.capability_id = cv.id
    AND tasks.attempt = 0
    AND tasks.phase = 'pending';
+
+-- 凭据的授权主机集合（#620）：PUT …/secrets/{name}（admin）声明，源只能收窄；空 = 不出网。
+-- +migration 27 secret_allowed_hosts
+ALTER TABLE namespace_secrets ADD COLUMN allowed_hosts TEXT NOT NULL DEFAULT '[]';

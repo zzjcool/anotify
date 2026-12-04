@@ -705,13 +705,19 @@ paths:
       operationId: putNamespaceSecret
       tags: [sources]
       security: [{session: []}]
-      summary: "新建或轮换凭据（只写；轮换下一轮 poll 即生效）"
+      summary: "新建或轮换凭据 + 声明 allowedHosts（只给 admin）"
       description: |
-        `value` 是**唯一**可写字段，且永不回显（响应只给读投影）。同名再 PUT = 轮换，
-        只保留最新值（不做版本历史）；每一轮 poll 都在取用时重读，所以轮换对
-        「下一次 poll」立即生效，不需要改源。
+        **只给 admin**（#620）：非 admin → 403 `credential_write_requires_admin`。凭据的
+        `allowedHosts` 是出网判据，能写它的人必须与写 `url` / `secretRef` 的人分开，否则
+        同一个成员可以自己声明「凭据能发到哪」再把它引到自己的监听器上。
 
-        动作留一条审计（`created` / `rotated`）：只记名字与 actor，**不记值**。
+        `value` 与 `allowedHosts` 可写，`value` 永不回显（响应只给读投影）。同名再 PUT 且
+        省略 `allowedHosts` = 只轮换值、保留原授权集合；显式给数组 = 整体替换（`[]` 表示
+        收回全部授权 = 从此不出网）；新建时省略 = `[]`（fail closed）。每一轮 poll 都在取用
+        时重读，所以轮换对「下一次 poll」立即生效，不需要改源。
+
+        动作留一条审计（`created` / `rotated`）：只记名字与 actor，**不记值**，也不记
+        `allowedHosts`。
       requestBody:
         required: true
         content:
@@ -725,6 +731,7 @@ paths:
               schema: {$ref: '#/components/schemas/NamespaceSecret'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '403': {$ref: '#/components/responses/Status403'}
         '404': {$ref: '#/components/responses/Status404'}
         '500': {$ref: '#/components/responses/Status500'}
     delete:
@@ -789,6 +796,7 @@ paths:
               schema: {$ref: '#/components/schemas/Source'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '403': {$ref: '#/components/responses/Status403'}
         '404': {$ref: '#/components/responses/Status404'}
         '409': {$ref: '#/components/responses/Status409'}
         '500': {$ref: '#/components/responses/Status500'}
@@ -815,7 +823,7 @@ paths:
         400 `unknown_field`（只读投影不可写回），错误消息不含 config 原文。
 
         响应集与它的 JSON 兄弟 `POST …/sources` **逐字一致**（`201` / `400` / `401` /
-        `404` / `409` / `500`，不多不少）：YAML 只是另一种输入形状，不新增失败模式，
+        `403` / `404` / `409` / `500`，不多不少）：YAML 只是另一种输入形状，不新增失败模式，
         也不吞掉任何一种 —— 包括 `404`（路径里的命名空间不存在时
         `authorizePathNamespace` 真的 404）与 `AuthError401`（401 恒由会话中间件
         产出，handler 内产不出）。
@@ -832,6 +840,7 @@ paths:
               schema: {$ref: '#/components/schemas/Source'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '403': {$ref: '#/components/responses/Status403'}
         '404': {$ref: '#/components/responses/Status404'}
         '409': {$ref: '#/components/responses/Status409'}
         '500': {$ref: '#/components/responses/Status500'}
@@ -876,6 +885,7 @@ paths:
               schema: {$ref: '#/components/schemas/Source'}
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '403': {$ref: '#/components/responses/Status403'}
         '404': {$ref: '#/components/responses/Status404'}
         '409': {$ref: '#/components/responses/Status409'}
         '500': {$ref: '#/components/responses/Status500'}
@@ -3689,11 +3699,12 @@ components:
             localhost / `*.test` / 回环字面量），回环目标的 http 拉取另需部署开关
             `ANOTIFY_POLL_ALLOW_PRIVATE=1`（默认关，只给测试/e2e）。
 
-            `secretAllowedHosts`（#620）是 `secretRef` 的**主机白名单**：凭据只发往列表里的主机，
-            **省略 / 空列表 = 一把也不发**（该轮失败 `poll_secret_host_blocked`）。不这么绑的话，
-            `url` 与 `secretRef` 由同一个人写，任何登录用户都能把命名空间凭据发到自己的监听器上
-            （击穿值的「永不回显」承诺）。主写主机名或 IP 字面量（不带 scheme / 端口 / 通配），
-            最多 20 项，写入期归一成小写并去重排序。
+            `secretAllowedHosts`（#620）是这条源对凭据授权的**收窄**：最终放行主机 =
+            凭据自己的 `allowedHosts`（`PUT …/secrets/{name}` 由 admin 声明）∩ 这里的列表，
+            任一侧为空 = 一把也不发（该轮失败 `poll_secret_host_blocked`）。把这里写大没有用：
+            交集已经封顶。判据不能由源自己声明 —— `url` 与 `secretRef` 是同一个人写的，让他
+            同时决定「凭据能发到哪」等于自己给自己授权（击穿值的「永不回显」承诺）。主写主机名
+            或 IP 字面量（不带 scheme / 端口 / 通配），最多 20 项，写入期归一成小写并去重排序。
 
             `envelope.items` 是**第四个指针**：在响应里定位事件数组（`.` = 顶层数组，`$.data` /
             `data.items` 都行）；空/非数组 → 该次轮询失败（不是「0 条」）。其余三指针是**每个
@@ -3709,6 +3720,12 @@ components:
             `secretRef.name` 指向命名空间凭据：值是 write-only 的 `secret`（写一次即落库，读取
             永不回显，PATCH 省略 = 保留），`sources.config` 里只有引用。引用不存在且本次没给
             `secret` → 400（`details.causes[].field = config.secretRef`）。
+
+            `kind: poll` 且 `config.secret` 非空（新增或轮换凭据值）是 **admin 特权**（#620）：
+            非 admin → 403 `credential_reference_requires_admin`，请求不落库。凭据能发往哪些
+            主机由 `PUT …/secrets/{name}` 的 `allowedHosts` 声明，源只能收窄（见
+            `secretAllowedHosts`）；只写 `secretRef` 引用既有凭据不受这条闸门管。
+            webhook 的 `config.secret` 是入站验签密钥，不在这条闸门内。
           additionalProperties: true
         targets:
           type: array
@@ -4627,7 +4644,8 @@ components:
       description: |
         命名空间凭据的**读投影**（#554）：没有 `value` —— 值只写不读，
         任何响应/日志/审计里都不出现。`updatedAt` 是最后一次写入（创建或轮换）的时间。
-      required: [name, updatedAt, usedBy]
+        `allowedHosts` 是这份凭据的授权集合（判据，非机密）：源只能把它收窄（#620）。
+      required: [name, updatedAt, usedBy, allowedHosts]
       properties:
         name: {type: string}
         updatedAt:
@@ -4636,6 +4654,12 @@ components:
         usedBy:
           type: array
           description: "引用它的源名（本命名空间内，按名字排序）；空为 `[]` 不是 `null`"
+          items: {type: string}
+        allowedHosts:
+          type: array
+          description: |
+            凭据能发往的主机（归一后的小写主机名 / IP 字面量，去重排序）。空为 `[]`
+            不是 `null`，表示这份凭据不出网（fail closed）。
           items: {type: string}
       additionalProperties: false
     NamespaceSecretList:
@@ -4649,7 +4673,7 @@ components:
       additionalProperties: false
     NamespaceSecretWrite:
       type: object
-      description: "PUT 请求体：`value` 是唯一可写字段"
+      description: "PUT 请求体：`value` 必填，`allowedHosts` 可选（省略 = 新建空集合 / 轮换保留原集合）"
       required: [value]
       properties:
         value:
@@ -4658,6 +4682,14 @@ components:
           description: |
             凭据值（只写不读）。非空、不含 CR/LF（它会被塞进 `secretRef.header` 指定的
             请求头），最长 8192 字节。轮换 = 用同一个名字再 PUT 一次。
+        allowedHosts:
+          type: array
+          description: |
+            凭据能发往的主机（判据；#620）。只写主机名或 IP 字面量（不带 scheme / 端口 /
+            通配），最多 20 项，写入期归一成小写并去重排序；非法 → 400 `value_invalid`
+            且 `details.causes[].field = allowedHosts`。省略 = 新建空集合 / 轮换保留原集合；
+            显式 `[]` = 收回全部授权。
+          items: {type: string}
       additionalProperties: false
     Retention:
       type: object
@@ -5451,7 +5483,7 @@ components:
         `poll_tls_failed`（TLS 未建立 / 证书不通过）、`poll_http_status`（非 200/304）、
         `poll_body_too_large`（超 4 MiB）、`poll_not_json`（响应不是 JSON）、
         `poll_bad_response`（`envelope.items` 取不到数组、item 不合法、超 maxItems）、
-        `poll_secret_host_blocked`（`url` 的主机不在 `config.secretAllowedHosts` 里）、
+        `poll_secret_host_blocked`（`url` 的主机不在凭据 `allowedHosts` ∩ `config.secretAllowedHosts` 里）、
         `poll_config_invalid`（`http` 目标没写 `allowInsecure`、凭据取不到等配置面失败）、
         `poll_failed`（其余，含入库失败）。失败轮游标不前进、退避与失败计数照常记。
       content:

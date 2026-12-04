@@ -367,13 +367,14 @@ func TestMigrationPlaybookReleaseBackfill(t *testing.T) {
 	}
 }
 
-// TestMigrationTaskBudgetBackfill 是块 19 的存量回填验收（#800）。
+// TestMigrationTaskBudgetBackfill 是预算回填块的存量回填验收（#800；块 19 引入，块 26 重述）。
 //
 // 旧版本建行只写默认 3/0，新代码改为建行即钉住 spec：不回填的话，升级瞬间那些还没被 propose 过的
 // pending 行会按 3 次预算跑（spec 的 maxAttempts:1 正是「绝不重跑」的表达）；而 attempt>0 的行
 // 预算已在 grant 时钉住，回填它们等于追溯改写正在执行的任务。
 //
-// 造库方式是「跑完整迁移再把 19 的记账删掉」：块 19 是纯 DML，停在 18 的库与 head 结构完全一样。
+// 造库方式是「跑完整迁移再把回填块的记账删掉」：它是纯 DML，删掉记账后库结构与 head 完全一样，
+// 重开时只有这一块会被重放。不能删 headVersion 的记账 —— 那要求 head 也得是纯 DML。
 func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	db, path := newTestDBFile(t)
 	nsID, _ := newTestNS(t, db)
@@ -393,13 +394,13 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	executed := v4Task(t, db, nsID, c, "tr_legacy_executed", "")
 	mustExec(t, db, `UPDATE tasks SET max_attempts = 3, idempotent = 0 WHERE id IN (?,?)`, pending.ID, executed.ID)
 	mustExec(t, db, `UPDATE tasks SET attempt = 1 WHERE id = ?`, executed.ID)
-	mustExec(t, db, `DELETE FROM schema_version WHERE version = ?`, headVersion)
+	mustExec(t, db, `DELETE FROM schema_version WHERE version = ?`, 26)
 	if err := db.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 	reopened, err := Open(path)
 	if err != nil {
-		t.Fatalf("open 记账停在 18 的库（块 19 应被应用）: %v", err)
+		t.Fatalf("open 缺回填块记账的库（块 26 应被应用）: %v", err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	if v, err := reopened.SchemaVersion(); err != nil || v != headVersion {

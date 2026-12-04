@@ -37,6 +37,7 @@ import * as V from "../lib/v4.mjs";
 import * as N from "../lib/nodes.mjs";
 
 let server, session, sendKey, nsId, NS;
+let adminSession;
 const nodes = []; // 本套件起的 mock 节点（退出前统一关连接）
 
 // ---------- 节点：共享 MockNode（两段式握手 + 部署回执）----------
@@ -161,6 +162,7 @@ async function main() {
 	const s = H.seed(server.dbPath, "routing");
 	session = s.session;
 	sendKey = s.sendKey;
+	adminSession = H.seed(server.dbPath, "routing-admin", { admin: true }).session;
 
 	const ns = await H.defaultNamespace(server.base, session);
 	H.check("拿到默认命名空间（slug + id）", !!(ns && ns.slug && ns.id), JSON.stringify(ns));
@@ -1603,13 +1605,25 @@ async function main() {
 		refOnly.json?.details?.causes?.[0]?.field,
 		"spec.config.secretRef",
 	);
-	const withSecret = await V.createSource(
+	const memberSecret = await V.createSource(
 		server.base,
 		session,
 		NS,
+		pollBody("poll.member-secret", { ...pollConfig, secret: POLL_SECRET }),
+	);
+	V.expectReason(
+		"14.3 非 admin 写 config.secret → 403 credential_reference_requires_admin（#620）",
+		memberSecret,
+		403,
+		"credential_reference_requires_admin",
+	);
+	const withSecret = await V.createSource(
+		server.base,
+		adminSession,
+		NS,
 		pollBody("poll.with-secret", { ...pollConfig, secret: POLL_SECRET }),
 	);
-	V.expectStatus("14.3 同一份配置补上 write-only secret → 201", withSecret, 201);
+	V.expectStatus("14.3 admin 写 write-only secret → 201", withSecret, 201);
 	H.check(
 		"14.3 创建响应里没有 config.secret 键（凭据只写不读）",
 		!(withSecret.json?.spec?.config && "secret" in withSecret.json.spec.config),

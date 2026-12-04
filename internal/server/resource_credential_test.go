@@ -24,12 +24,13 @@ import (
 const secretResClock = 1_700_000_000
 
 type secretResEnv struct {
-	t      *testing.T
-	db     *store.DB
-	mux    http.Handler
-	svc    *source.Service
-	nsID   string
-	userID string
+	t        *testing.T
+	db       *store.DB
+	mux      http.Handler
+	svc      *source.Service
+	nsID     string
+	userID   string
+	memberID string
 }
 
 func newSecretResEnv(t *testing.T) *secretResEnv {
@@ -49,6 +50,13 @@ func newSecretResEnv(t *testing.T) *secretResEnv {
 	userID, err := db.InsertUser(ctx, "", "secuser", "Secret User")
 	if err != nil {
 		t.Fatalf("insert user: %v", err)
+	}
+	if _, err := db.UpdateUserRole(ctx, userID, store.RoleAdmin); err != nil {
+		t.Fatalf("promote user: %v", err)
+	}
+	memberID, err := db.InsertUser(ctx, "", "secmember", "Secret Member")
+	if err != nil {
+		t.Fatalf("insert member: %v", err)
 	}
 	ns, err := db.CreateNamespace(ctx, "default", "默认")
 	if err != nil {
@@ -74,14 +82,18 @@ func newSecretResEnv(t *testing.T) *secretResEnv {
 		Now:     func() int64 { return secretResClock * 1000 },
 		Session: func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				next.ServeHTTP(w, r.WithContext(auth.WithUserID(r.Context(), userID)))
+				uid := r.Header.Get("X-Test-User")
+				if uid == "" {
+					uid = userID
+				}
+				next.ServeHTTP(w, r.WithContext(auth.WithUserID(r.Context(), uid)))
 			})
 		},
 	}
 	mux := http.NewServeMux()
 	newSecretAPI(deps).register(mux)
 	newSourceAPI(deps).register(mux)
-	return &secretResEnv{t: t, db: db, mux: mux, svc: svc, nsID: ns.ID, userID: userID}
+	return &secretResEnv{t: t, db: db, mux: mux, svc: svc, nsID: ns.ID, userID: userID, memberID: memberID}
 }
 
 func (e *secretResEnv) secretsPath() string { return "/v1/namespaces/" + e.nsID + "/secrets" }
@@ -91,6 +103,11 @@ func (e *secretResEnv) secretPath(name string) string { return e.secretsPath() +
 func (e *secretResEnv) sourcesPath() string { return "/v1/namespaces/" + e.nsID + "/sources" }
 
 func (e *secretResEnv) request(method, target string, body any) *httptest.ResponseRecorder {
+	e.t.Helper()
+	return e.requestAs(e.userID, method, target, body)
+}
+
+func (e *secretResEnv) requestAs(userID, method, target string, body any) *httptest.ResponseRecorder {
 	e.t.Helper()
 	var reader io.Reader
 	switch v := body.(type) {
@@ -105,7 +122,11 @@ func (e *secretResEnv) request(method, target string, body any) *httptest.Respon
 		reader = bytes.NewReader(raw)
 	}
 	rr := httptest.NewRecorder()
-	e.mux.ServeHTTP(rr, httptest.NewRequest(method, target, reader))
+	req := httptest.NewRequest(method, target, reader)
+	if userID != e.userID {
+		req.Header.Set("X-Test-User", userID)
+	}
+	e.mux.ServeHTTP(rr, req)
 	return rr
 }
 
@@ -403,7 +424,7 @@ func TestSecretResourceRotationTakesEffectOnNextPoll(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env.putSecret("gh-token", v1)
+	env.putSecretWithHosts("gh-token", v1, []string{"127.0.0.1"})
 	created := env.createPollSource("poll-src", map[string]any{
 		"url":                upstream.URL,
 		"schedule":           map[string]any{"expr": "*/5 * * * *"},
@@ -458,7 +479,7 @@ func TestSecretResourceRotationTakesEffectOnNextPoll(t *testing.T) {
 	}
 
 	first := round(v1, nil)
-	env.putSecret("gh-token", v2)
+	env.putSecretWithHosts("gh-token", v2, []string{"127.0.0.1"})
 	now = now.Add(5 * time.Minute)
 	second := round(v2, first)
 	if *second == *first {
@@ -527,5 +548,118 @@ func TestSecretResourcePlaintextNeverLeaks(t *testing.T) {
 		if strings.Contains(auditDump.String(), value) {
 			t.Fatalf("审计里出现了明文值 %q：%s", value, auditDump.String())
 		}
+	}
+}
+
+func (e *secretResEnv) putSecretWithHosts(name, value string, hosts []string) map[string]any {
+	e.t.Helper()
+	rr := e.request(http.MethodPut, e.secretPath(name), map[string]any{"value": value, "allowedHosts": hosts})
+	if rr.Code != http.StatusOK {
+		e.t.Fatalf("PUT 凭据（带 allowedHosts）期望 200，得到 %d：%s", rr.Code, rr.Body.String())
+	}
+	return e.doc(rr)
+}
+
+// TestSecretResourceAllowedHostsRoundTrip 钉住凭据的授权集合（#620）：归一/去重/排序，
+// 轮换省略 allowedHosts = 保留，显式空数组 = 收回全部授权（fail closed）。
+func TestSecretResourceAllowedHostsRoundTrip(t *testing.T) {
+	env := newSecretResEnv(t)
+	doc := env.putSecretWithHosts("gh-token", "tok-1", []string{"API.GitHub.com.", "api.github.com", "10.0.0.5"})
+	hosts, _ := doc["allowedHosts"].([]any)
+	if len(hosts) != 2 || hosts[0] != "10.0.0.5" || hosts[1] != "api.github.com" {
+		t.Fatalf("allowedHosts 读投影必须归一、去重、排序: %v", doc["allowedHosts"])
+	}
+	kept := env.putSecret("gh-token", "tok-2")
+	if got, _ := kept["allowedHosts"].([]any); len(got) != 2 {
+		t.Fatalf("省略 allowedHosts 的轮换不得清掉授权集合: %v", kept["allowedHosts"])
+	}
+	cleared := env.putSecretWithHosts("gh-token", "tok-3", []string{})
+	if got, ok := cleared["allowedHosts"].([]any); !ok || len(got) != 0 {
+		t.Fatalf("显式空数组 = 收回全部授权，读投影必须是 []: %v", cleared["allowedHosts"])
+	}
+	bad := env.request(http.MethodPut, env.secretPath("gh-token"), map[string]any{
+		"value": "tok-4", "allowedHosts": []string{"*.github.com"},
+	})
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("通配项必须 400，得到 %d：%s", bad.Code, bad.Body.String())
+	}
+	if cause := expectCauseField(t, bad, "allowedHosts"); cause["reason"] != reasonValueInvalid {
+		t.Fatalf("allowedHosts 的 cause 必须点到该字段: %v", cause)
+	}
+}
+
+// TestSecretResourceWriteRequiresAdmin 是 #620 review 的第 1 条：allowedHosts 是判据，
+// 写凭据（判据 + 值）只给 admin，否则同一个成员可以既声明「能发到哪」又声明「发什么」。
+func TestSecretResourceWriteRequiresAdmin(t *testing.T) {
+	env := newSecretResEnv(t)
+	rr := env.requestAs(env.memberID, http.MethodPut, env.secretPath("gh-token"), map[string]any{
+		"value": "v", "allowedHosts": []string{"evil.test"},
+	})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("非 admin 写凭据必须 403，得到 %d：%s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), reasonCredentialWriteRequiresAdmin) {
+		t.Fatalf("403 的 reason 必须是 %q：%s", reasonCredentialWriteRequiresAdmin, rr.Body.String())
+	}
+	if got := env.request(http.MethodGet, env.secretPath("gh-token"), nil); got.Code != http.StatusNotFound {
+		t.Fatalf("被拒的写不得落库：%d %s", got.Code, got.Body.String())
+	}
+}
+
+// TestSourceCredentialWriteRequiresAdmin 是 #620 review 的第 3 条：写 config.secret（新增/轮换
+// 命名空间凭据）的创建/更新只给 admin；只引用（不带值）不受这道闸门管。
+func TestSourceCredentialWriteRequiresAdmin(t *testing.T) {
+	env := newSecretResEnv(t)
+	env.putSecretWithHosts("gh-token", "tok-1", []string{"example.com"})
+	cfg := func(withSecret bool) map[string]any {
+		out := map[string]any{
+			"url":       "https://example.com/feed",
+			"schedule":  map[string]any{"expr": "*/5 * * * *"},
+			"secretRef": map[string]any{"name": "gh-token", "header": "Authorization"},
+		}
+		if withSecret {
+			out["secret"] = "rotated-secret"
+		}
+		return out
+	}
+
+	denied := env.requestAs(env.memberID, http.MethodPost, env.sourcesPath(), map[string]any{
+		"apiVersion": "anotify/v1", "kind": "Source",
+		"metadata": map[string]any{"name": "member-src"},
+		"spec":     map[string]any{"kind": "poll", "config": cfg(true)},
+	})
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("非 admin 写 config.secret 必须 403，得到 %d：%s", denied.Code, denied.Body.String())
+	}
+	if !strings.Contains(denied.Body.String(), reasonCredentialReferenceRequiresAdmin) {
+		t.Fatalf("403 的 reason 必须是 %q：%s", reasonCredentialReferenceRequiresAdmin, denied.Body.String())
+	}
+	if got := env.request(http.MethodGet, env.sourcesPath()+"/member-src", nil); got.Code != http.StatusNotFound {
+		t.Fatalf("被拒的创建不得落库：%d %s", got.Code, got.Body.String())
+	}
+
+	if ref := env.requestAs(env.memberID, http.MethodPost, env.sourcesPath(), map[string]any{
+		"apiVersion": "anotify/v1", "kind": "Source",
+		"metadata": map[string]any{"name": "ref-only"},
+		"spec":     map[string]any{"kind": "poll", "config": cfg(false)},
+	}); ref.Code != http.StatusCreated {
+		t.Fatalf("只引用既有凭据不受 admin 闸门管，期望 201，得到 %d：%s", ref.Code, ref.Body.String())
+	}
+
+	cur := env.request(http.MethodGet, env.sourcesPath()+"/ref-only", nil)
+	if cur.Code != http.StatusOK {
+		t.Fatalf("读源取 CAS 令牌失败：%d %s", cur.Code, cur.Body.String())
+	}
+	rv, _ := env.doc(cur)["metadata"].(map[string]any)["resourceVersion"].(string)
+	patched := env.requestAs(env.memberID, http.MethodPatch, env.sourcesPath()+"/ref-only", map[string]any{
+		"apiVersion": "anotify/v1", "kind": "Source",
+		"metadata": map[string]any{"name": "ref-only", "resourceVersion": rv},
+		"spec":     map[string]any{"kind": "poll", "config": cfg(true)},
+	})
+	if patched.Code != http.StatusForbidden {
+		t.Fatalf("非 admin 用 PATCH 写 config.secret 必须 403，得到 %d：%s", patched.Code, patched.Body.String())
+	}
+	if ok := env.createPollSource("admin-src", cfg(true)); ok.Code != http.StatusCreated {
+		t.Fatalf("admin 写 config.secret 必须 201，得到 %d：%s", ok.Code, ok.Body.String())
 	}
 }

@@ -33,6 +33,11 @@ type fixture struct {
 
 func newFixture(t *testing.T, cfg string) *fixture {
 	t.Helper()
+	return newFixtureBefore(t, cfg, nil)
+}
+
+func newFixtureBefore(t *testing.T, cfg string, before func(*store.DB, *store.Namespace)) *fixture {
+	t.Helper()
 	sourcespec.SetPollAllowPrivateTargets(true)
 	t.Cleanup(func() { sourcespec.SetPollAllowPrivateTargets(false) })
 	db, err := store.Open(t.TempDir() + "/poll.db")
@@ -53,6 +58,9 @@ func newFixture(t *testing.T, cfg string) *fixture {
 		},
 	}); err != nil {
 		t.Fatalf("建能力: %v", err)
+	}
+	if before != nil {
+		before(db, ns)
 	}
 	if err := db.CreateSource(ctx, &store.Source{
 		NamespaceID: ns.ID, Name: "poll-1", Kind: sourcespec.KindPoll,
@@ -332,9 +340,12 @@ func TestPollSecretRefResolvesCredential(t *testing.T) {
 	cfg := `{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
 		"secretRef":{"name":"gh-token","header":"Authorization","prefix":"Bearer "},
 		"secretAllowedHosts":["127.0.0.1"],
-		"secret":"poll-fixture-token",
 		"envelope":{"items":".","deliveryId":{"pointer":"id"}}}`
-	f := newFixture(t, fmt.Sprintf(cfg, server.URL))
+	f := newFixtureBefore(t, fmt.Sprintf(cfg, server.URL), func(db *store.DB, ns *store.Namespace) {
+		if _, err := db.PutNamespaceSecret(context.Background(), ns.ID, "gh-token", "poll-fixture-token", []string{"127.0.0.1"}, ""); err != nil {
+			t.Fatalf("建凭据: %v", err)
+		}
+	})
 	src := f.source(t)
 	if strings.Contains(string(src.Config), "poll-fixture-token") || !strings.Contains(string(src.Config), "gh-token") {
 		t.Fatalf("config 只许有引用、不许有值: %s", src.Config)
@@ -511,9 +522,12 @@ func TestPollFetch_SecretNotSentToUnlistedHost(t *testing.T) {
 	cfg := `{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
 		"secretAllowedHosts":["api.github.com"],
 		"secretRef":{"name":"gh-token","header":"Authorization","prefix":"Bearer "},
-		"secret":"poll-fixture-token",
 		"envelope":{"items":".","deliveryId":{"pointer":"id"}}}`
-	f := newFixture(t, fmt.Sprintf(cfg, server.URL))
+	f := newFixtureBefore(t, fmt.Sprintf(cfg, server.URL), func(db *store.DB, ns *store.Namespace) {
+		if _, err := db.PutNamespaceSecret(context.Background(), ns.ID, "gh-token", "poll-fixture-token", []string{"127.0.0.1"}, ""); err != nil {
+			t.Fatalf("建凭据: %v", err)
+		}
+	})
 	_, err := f.runs.roundOnce(context.Background(), f.source(t), true, nil)
 	if err == nil {
 		t.Fatal("未列出的主机必须让这一轮失败")
@@ -527,6 +541,91 @@ func TestPollFetch_SecretNotSentToUnlistedHost(t *testing.T) {
 	src := f.source(t)
 	if src.ConsecutiveFailures != 1 || !strings.Contains(src.LastError, "secretAllowedHosts") {
 		t.Fatalf("失败必须落成事实（原文进 status.lastError）: %+v", src)
+	}
+}
+
+// @guard internal/source/poll_test.go#TestPollFetch_SecretHostsAreIntersected
+// TestPollFetch_SecretHostsAreIntersected 是 #620 review 的变异守卫：凭据的 allowedHosts 是天花板，
+// 源把 config.secretAllowedHosts 写大没有用。判定改回「只看源」时，b.test 这一侧会放行 → 本用例红。
+func TestPollFetch_SecretHostsAreIntersected(t *testing.T) {
+	var hits atomic.Int32
+	var gotAuth atomic.Value
+	gotAuth.Store("")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		gotAuth.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	addr := strings.TrimPrefix(server.URL, "http://")
+	port := addr[strings.LastIndex(addr, ":"):]
+
+	f := newFixtureBefore(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`,
+		func(db *store.DB, ns *store.Namespace) {
+			if _, err := db.PutNamespaceSecret(context.Background(), ns.ID, "gh-token", "tok-a", []string{"127.0.0.1"}, ""); err != nil {
+				t.Fatalf("建凭据: %v", err)
+			}
+		})
+	f.runs = NewPoller(f.db, f.svc, nil, WithResolver(func(context.Context, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	}))
+	cfg := func(host string) string {
+		return fmt.Sprintf(`{"url":"http://%s%s/items","schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
+			"secretRef":{"name":"gh-token","header":"Authorization","prefix":"Bearer "},
+			"secretAllowedHosts":["127.0.0.1","b.test"],
+			"envelope":{"items":".","deliveryId":{"pointer":"id"}}}`, host, port)
+	}
+
+	wide := &store.Source{NamespaceID: f.ns.ID, Name: "wide", Config: json.RawMessage(cfg("b.test"))}
+	_, err := f.runs.fetch(context.Background(), wide, sourcespec.ParseConfig(sourcespec.KindPoll, wide.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeSecretHostBlocked {
+		t.Fatalf("凭据只授权 127.0.0.1 时 b.test 必须被拒（交集封顶），分类 = %s（%v）", code, err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("被拒的主机不该收到连接，实际 %d 次", hits.Load())
+	}
+
+	narrow := &store.Source{NamespaceID: f.ns.ID, Name: "narrow", Config: json.RawMessage(cfg("127.0.0.1"))}
+	if _, err := f.runs.fetch(context.Background(), narrow, sourcespec.ParseConfig(sourcespec.KindPoll, narrow.Config)); err != nil {
+		t.Fatalf("两边都授权的主机必须放行: %v", err)
+	}
+	if hits.Load() != 1 || gotAuth.Load().(string) != "Bearer tok-a" {
+		t.Fatalf("命中的主机应收到一次带凭据的请求：hits=%d auth=%q", hits.Load(), gotAuth.Load())
+	}
+}
+
+// TestPollFetch_SecretWithoutCredentialHostsNeverLeaves 钉住 fail closed（#620）：凭据没声明
+// allowedHosts 时，源里的白名单写得再全也不出网。
+func TestPollFetch_SecretWithoutCredentialHostsNeverLeaves(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(pollBody("a")))
+	}))
+	defer server.Close()
+	addr := strings.TrimPrefix(server.URL, "http://")
+	port := addr[strings.LastIndex(addr, ":"):]
+
+	f := newFixtureBefore(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`,
+		func(db *store.DB, ns *store.Namespace) {
+			if _, err := db.PutNamespaceSecret(context.Background(), ns.ID, "gh-token", "tok-a", nil, ""); err != nil {
+				t.Fatalf("建凭据: %v", err)
+			}
+		})
+	f.runs = NewPoller(f.db, f.svc, nil, WithResolver(func(context.Context, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	}))
+	cfg := fmt.Sprintf(`{"url":"http://a.test%s/items","schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
+		"secretRef":{"name":"gh-token","header":"Authorization","prefix":"Bearer "},
+		"secretAllowedHosts":["a.test"],
+		"envelope":{"items":".","deliveryId":{"pointer":"id"}}}`, port)
+	src := &store.Source{NamespaceID: f.ns.ID, Name: "no-hosts", Config: json.RawMessage(cfg)}
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeSecretHostBlocked {
+		t.Fatalf("凭据没声明 allowedHosts 时任何主机都拒，分类 = %s（%v）", code, err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("fail closed 的目标不该收到连接，实际 %d 次", hits.Load())
 	}
 }
 

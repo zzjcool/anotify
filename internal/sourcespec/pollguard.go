@@ -138,16 +138,22 @@ func embeddedIPv4s(addr netip.Addr) []netip.Addr {
 
 func v4Of(a, b, c, d byte) netip.Addr { return netip.AddrFrom4([4]byte{a, b, c, d}) }
 
-// SecretHostAllowed 判定凭据能不能发往 host：config.secretAllowedHosts 是**唯一**依据，
-// 空列表 = 一把也不发（fail closed）。为什么必须显式声明（#620）：url 与 secretRef 是同一个人
-// 写的，没有这层绑定时任何登录用户都能把命名空间凭据发到自己的监听器上，击穿 #554 的「值永不回显」。
-func SecretHostAllowed(allowed []string, host string) bool {
+// SecretHostAllowed 判定凭据能不能发往 host：凭据自己声明的 allowedHosts（判据）与源的
+// config.secretAllowedHosts（收窄）取交集，任一为空 = 一把也不发（fail closed）。
+//
+// 判据必须来自凭据记录而不是源（#620）：url 与 secretRef 是同一个人写的，让他自己声明
+// 「凭据能发到哪」等于自己给自己授权；源只能把凭据已声明的集合收窄，写大没有用。
+func SecretHostAllowed(credentialAllowed, sourceAllowed []string, host string) bool {
 	want := canonicalHost(host)
 	if want == "" {
 		return false
 	}
+	return containsHost(credentialAllowed, want) && containsHost(sourceAllowed, want)
+}
+
+func containsHost(allowed []string, want string) bool {
 	for _, entry := range allowed {
-		if entry == want {
+		if canonicalHost(entry) == want {
 			return true
 		}
 	}
@@ -158,11 +164,8 @@ func canonicalHost(host string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 }
 
-func normalizeSecretHosts(raw json.RawMessage) ([]string, error) {
-	var hosts []string
-	if err := json.Unmarshal(raw, &hosts); err != nil {
-		return nil, errors.New("必须是主机名数组（如 [\"api.github.com\"]）")
-	}
+// NormalizeSecretHosts 归一化一组主机名（小写、去重、排序）并校验形状，写侧共用这一份。
+func NormalizeSecretHosts(hosts []string) ([]string, error) {
 	if len(hosts) > pollAllowedHostMax {
 		return nil, fmt.Errorf("最多 %d 项，得到 %d", pollAllowedHostMax, len(hosts))
 	}
@@ -181,6 +184,14 @@ func normalizeSecretHosts(raw json.RawMessage) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+func normalizeSecretHosts(raw json.RawMessage) ([]string, error) {
+	var hosts []string
+	if err := json.Unmarshal(raw, &hosts); err != nil {
+		return nil, errors.New("必须是主机名数组（如 [\"api.github.com\"]）")
+	}
+	return NormalizeSecretHosts(hosts)
 }
 
 func checkSecretHost(host string) error {

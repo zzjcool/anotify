@@ -155,11 +155,21 @@ func TestSecretAllowedHosts(t *testing.T) {
 		t.Fatalf("白名单必须小写、去尾点、去重、排序：%s", out)
 	}
 	cfg := ParseConfig(KindPoll, out)
-	if !SecretHostAllowed(cfg.SecretAllowedHosts, "api.github.com") {
-		t.Fatal("列出的主机应放行")
+	credential := []string{"api.github.com"}
+	if !SecretHostAllowed(credential, cfg.SecretAllowedHosts, "api.github.com") {
+		t.Fatal("两边都列出的主机应放行")
 	}
-	if SecretHostAllowed(cfg.SecretAllowedHosts, "evil.test") || SecretHostAllowed(nil, "api.github.com") {
-		t.Fatal("未列出的主机（含空列表）必须拒")
+	if SecretHostAllowed(credential, cfg.SecretAllowedHosts, "evil.test") {
+		t.Fatal("未列出的主机必须拒")
+	}
+	if SecretHostAllowed(nil, cfg.SecretAllowedHosts, "api.github.com") {
+		t.Fatal("凭据没声明 allowedHosts = 一律不许出网（fail closed）")
+	}
+	if SecretHostAllowed(credential, nil, "api.github.com") {
+		t.Fatal("源没收窄到这台主机时也不许发")
+	}
+	if SecretHostAllowed([]string{"a.com"}, []string{"a.com", "b.com"}, "b.com") {
+		t.Fatal("源把白名单写大没有用：交集封顶")
 	}
 	for _, bad := range []string{
 		`{"url":"https://example.com/x","schedule":{"expr":"* * * * *"},"secretAllowedHosts":"api.github.com"}`,

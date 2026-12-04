@@ -119,7 +119,7 @@ func (e *auditReadEnv) appendSourceAudit(nsID, sourceID string, at int64) {
 
 func (e *auditReadEnv) putSecret(nsID, name, value string) {
 	e.t.Helper()
-	if _, err := e.db.PutNamespaceSecret(context.Background(), nsID, name, value, e.userID); err != nil {
+	if _, err := e.db.PutNamespaceSecret(context.Background(), nsID, name, value, nil, e.userID); err != nil {
 		e.t.Fatalf("写凭据 %s: %v", name, err)
 	}
 }
