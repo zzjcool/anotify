@@ -596,6 +596,40 @@ func TestPlaybookInstallEmptyManifest(t *testing.T) {
 	}
 }
 
+// TestListPlaybookInstallsSkipsDeletedCapability 守 #907：软删的能力行仍带着 installed_from，
+// 但「这次安装装出了什么」只该回还活着的行，否则体检的 items / total 多算一行已删能力。
+func TestListPlaybookInstallsSkipsDeletedCapability(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	row := pbCreate(t, db, nsID, "pr-review", pbBundle("pr-review"))
+	if _, err := db.InstallPlaybook(ctx, nsID, "pr-review", "", pbValues("demo"), false); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	cap0, err := db.GetCapabilityLatest(ctx, nsID, "demo-review")
+	if err != nil {
+		t.Fatalf("get installed capability: %v", err)
+	}
+	if err := db.DeleteCapability(ctx, nsID, "demo-review", ResourceVersion(cap0.ID, cap0.ResourceVersion)); err != nil {
+		t.Fatalf("soft delete capability: %v", err)
+	}
+
+	list, err := db.ListPlaybookInstalls(ctx, nsID, row.ID)
+	if err != nil {
+		t.Fatalf("list installs: %v", err)
+	}
+	if list.Total != 1 || len(list.Installs) != 1 {
+		t.Fatalf("安装组本身不受软删影响: %+v", list.Installs)
+	}
+	group := list.Installs[0]
+	if len(group.Capabilities) != 0 {
+		t.Fatalf("已删能力不该算装出来的，got %v", group.Capabilities)
+	}
+	if len(group.Sources) != 1 || group.Sources[0] != "demo-on-push" {
+		t.Fatalf("未删的源仍要列出，got %v", group.Sources)
+	}
+}
+
 // TestListPlaybookInstallsGroups：实例清单按 `(包, valuesDigest)` 折叠， attempts 是同组回执数；caps/sources 是组内回执反查的并集。
 func TestListPlaybookInstallsGroups(t *testing.T) {
 	db := newTestDB(t)

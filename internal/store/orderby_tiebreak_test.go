@@ -1688,9 +1688,9 @@ const (
 	// **只许降不许升**：修掉一条就把这里的数字与 orderByKnownGaps 对应登记一起下调；
 	// 新缺口要通过本门禁只能走进 orderByExemptions（证明顺序无害），不许抬高预算蒙混。
 	//
-	// 12 → 11（2026-11-18）：ListUsersWithStats 与 1461f7e4 同形，
-	// 补 `, u.rowid` 后登记项过期，按纪律下调预算（不跟着擦账，TestStoreOrderByTiebreak 会报「登记项过期」）。
-	orderByKnownGapBudget = 11
+	// 12 → 11（2026-11-18）ListUsersWithStats 补 `, u.rowid`；11 → 10（2026-12-04）#907 补 `deleted_at IS NULL`
+	// 删掉对应登记；10 → 8 把实测缺口之外的历史松量一并收掉。
+	orderByKnownGapBudget = 8
 )
 
 // orderByExemption 是一条「证明顺序无语义」的白名单登记。
@@ -1817,14 +1817,6 @@ var orderByKnownGaps = []orderByKnownGap{
 		Risk: "按能力列部署（deployment.go:279）：deployments 的唯一键是 (node_id, capability_id, digest)，" +
 			"同一节点对同一能力可以有多个 digest → node_id 并列，返回顺序不确定",
 		Fix: "ORDER BY d.node_id, d.digest（或 d.id）",
-	},
-	{
-		File:   "playbook.go",
-		Clause: "order by name, version",
-		Risk: "install 回执的 kept 能力清单（playbook.go:608）：WHERE **没有** deleted_at IS NULL，" +
-			"部分唯一索引 idx_cap_live_name_ver(namespace_id,name,version) 不生效 → 已删能力的 (name,version) 可与活行重复，" +
-			"顺序与内容都不确定（顺带把已删能力算进 kept？这是产品口径问题，不是本门禁能定的）",
-		Fix: "补上 `AND deleted_at IS NULL`（同文件 playbook_tx.go:452-456 就是这么写的），再 ORDER BY name, version",
 	},
 }
 
