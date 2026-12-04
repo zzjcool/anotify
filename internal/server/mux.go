@@ -283,7 +283,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		rl:       lims,
 	}
 
-	enrollH := &passkeyEnrollHandler{mgr: enrollMgr, db: db, rl: lims}
+	enrollH := &passkeyEnrollHandler{mgr: enrollMgr, svc: authSvc, db: db, rl: lims}
 
 	// 自带 agent 二进制（CONTRACT-agent-upgrade §2）：中枢同时是节点的**升级源**。
 	// 文件不存在 = 功能未启用（loadAgentBinary 只 WARN），此时 GET /v1/node/binary

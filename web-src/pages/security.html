@@ -854,6 +854,9 @@
       <p class="field-hint">
         {{t "security.recovery.stepup_requirement"}}
       </p>
+      <p id="recovery-no-factor-hint" class="field-hint hidden">
+        {{t "security.recovery.stepup_no_factor"}}
+      </p>
     </section>
   </div>
 </div>
@@ -1041,8 +1044,8 @@
               <span id="enroll-via-badge"
                 >{{t "passkeyenroll.panel.via_qr"}}</span
               >
-              · <span>{{t "common.time.just_now"}}</span>
-              · <span id="enroll-device-code" class="mono hidden"></span>
+              · <span>{{t "common.time.just_now"}}</span
+              ><span id="enroll-device-code" class="mono hidden"></span>
             </div>
           </div>
         </div>
@@ -1458,6 +1461,19 @@
       loadFailed.passkeys = true;
     }
     renderPasskeys();
+    renderRecoveryStepUpHint();
+  }
+
+  // 零因子账户（既没密码也没 Passkey）的警告只在确实如此时出现；两边加载失败都不显示。
+  function renderRecoveryStepUpHint() {
+    const el = document.getElementById("recovery-no-factor-hint");
+    if (!el) return;
+    const known =
+      PWD !== null && !loadFailed.passkeys && typeof PWD.hasPassword === "boolean";
+    el.classList.toggle(
+      "hidden",
+      !(known && !PWD.hasPassword && PASSKEYS.length === 0),
+    );
   }
 
   async function loadSessions() {
@@ -2307,6 +2323,7 @@
           }
         : null;
     renderPasswordStatus();
+    renderRecoveryStepUpHint();
   }
 
   function passwordModalEl() {
@@ -2925,13 +2942,12 @@
       if (sasEl) sasEl.textContent = enrollSas();
       const codeEl = document.getElementById("enroll-device-code");
       if (codeEl) {
-        codeEl.textContent = data.userCode || "";
+        codeEl.textContent = data.userCode ? " · " + data.userCode : "";
         codeEl.classList.toggle("hidden", !data.userCode);
       }
       // 平台图标（SEC-3：SVG，不再用 emoji）
       const iconBox = document.getElementById("enroll-device-icon");
       if (iconBox) iconBox.innerHTML = PLATFORM_SVG[platformKind(hint)];
-      // toast 提示
       toast(t("passkeyenroll.panel.confirm_title", "批准这台新设备？"));
       scheduleEnrollWatch(2000);
       return;
@@ -2978,13 +2994,14 @@
       return;
     }
 
-    // pending → 继续轮询
     scheduleEnrollWatch(2000);
   }
 
   // ---------- approve / deny ----------
   async function enrollApprove() {
     if (!enrollSession) return;
+    const stepUp = await requestStepUp();
+    if (!stepUp) return;
     const btn = document.getElementById("enroll-approve-btn");
     const label = document.getElementById("enroll-approve-label");
     const busy = document.getElementById("enroll-approve-busy");
@@ -2999,7 +3016,12 @@
           "/passkey-enroll/sessions/" +
           encodeURIComponent(enrollSession.sessionId) +
           "/approve",
-        { method: "POST", credentials: "same-origin" },
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(stepUp),
+        },
       );
       if (res.status === 409) {
         // 终态冲突 → 重新查
@@ -3017,7 +3039,8 @@
       waitingArea.classList.add("flex");
     } catch (e) {
       toast(
-        t("passkeyenroll.panel.error_desc", "请检查网络连接后重试。"),
+        (e && e.message) ||
+          t("passkeyenroll.panel.error_desc", "请检查网络连接后重试。"),
         true,
       );
       btn.disabled = false;

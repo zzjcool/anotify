@@ -731,7 +731,8 @@ security:
     stepup_continue: 'Continue'
     stepup_no_passkey: 'This browser has no Passkey support, so identity can''t be verified again. Set a password first.'
     stepup_failed: 'Could not verify your identity: {msg}'
-    stepup_requirement: 'Regenerating asks you to verify again (current password or Passkey), and that credential must predate this sign-in: a password set or a Passkey added during this session does not count, so sign out and back in first. An account with neither cannot regenerate — once the codes run out you can never sign in again, so set a password first.'
+    stepup_requirement: 'Regenerating asks you to verify again (current password or Passkey), and that credential must predate this sign-in: a password set or a Passkey added during this session does not count, so sign out and back in first.'
+    stepup_no_factor: 'This account has neither a password nor a Passkey, so it cannot verify: once the codes run out you can never sign in again, so set a password or add a Passkey first.'
     stepup_no_credential: 'This account has no password and no Passkey, so the codes cannot be regenerated. Sign in with an existing recovery code and set a password, or you will be locked out when the codes run out.'
     toast_regen: New recovery codes generated — save them now
     toast_regen_failed: Generation failed. Please try again.
@@ -2641,7 +2642,6 @@ uxaudit:
     session_empty_title: 'No active sessions'
     default_new_name: 'New device'
     alert_no_webauthn: "This browser doesn't support WebAuthn, so a Passkey can't be added. Please use the latest Chrome, Safari or Firefox."
-    prompt_new_name: 'Name this Passkey (for example "Main phone"):'
     prompt_new_name_title: 'Name this passkey'
     prompt_new_name_hint: 'The name is only used to tell it apart in your own device list.'
 

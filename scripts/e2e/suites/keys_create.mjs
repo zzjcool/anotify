@@ -409,6 +409,25 @@ async function main() {
 	}
 
 	const passed = H.summary(SUITE);
+	console.log("--- #598② 服务端也拒绝空名称（脚本/CLI 不走页面校验） ---");
+	{
+		const r = await H.req(server.base, "/v1/keys", {
+			method: "POST",
+			session: seeded.session,
+			body: { name: "   ", scopes: ["notify:send"] },
+		});
+		H.eq("#598② 全空白名称 POST /v1/keys → 400", r.status, 400);
+		const after = await H.req(server.base, "/v1/keys?limit=100", {
+			session: seeded.session,
+		});
+		const keys = Array.isArray(after.json?.keys) ? after.json.keys : [];
+		H.check(
+			"#598② 列表里没有空名称的 Key",
+			keys.every((k) => (k.name || "").trim() !== ""),
+			keys.map((k) => k.name).join(","),
+		);
+	}
+
 	await browser.close();
 	server.stop();
 	process.exit(passed ? 0 : 1);

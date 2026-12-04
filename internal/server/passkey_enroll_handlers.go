@@ -15,6 +15,7 @@ const enrollNonceHeader = "X-Enroll-Nonce"
 // passkeyEnrollHandler 处理 /v1/passkey-enroll/sessions/* 端点族。
 type passkeyEnrollHandler struct {
 	mgr *auth.PasskeyEnrollManager
+	svc *auth.Service
 	db  *store.DB
 	rl  *rateLimiters
 }
@@ -249,9 +250,35 @@ func (h *passkeyEnrollHandler) poll(w http.ResponseWriter, r *http.Request, id s
 	writeJSON(w, 200, resp)
 }
 
-// approve 旧设备批准（需登录 Cookie，requested→approved）。
+// approve 旧设备批准（需登录 Cookie，requested→approved）；与补建 Passkey 同一能力，必须先过复核（#598⑤ review）。
 func (h *passkeyEnrollHandler) approve(w http.ResponseWriter, r *http.Request, id string) {
 	uid := auth.UserIDFromContext(r.Context())
+	var proof struct {
+		CurrentPassword string `json:"currentPassword"`
+		StepUpToken     string `json:"stepUpToken"`
+	}
+	if err := readOptionalJSON(r, &proof); err != nil {
+		writeReadJSONErr(w, err, "请求体解析失败")
+		return
+	}
+	if proof.CurrentPassword != "" {
+		if rateLimited(w, h.rl.stepUpPasswordIP, clientIP(r)) {
+			return
+		}
+		if rateLimited(w, h.rl.stepUpPasswordUser, uid) {
+			return
+		}
+	}
+	if err := h.svc.VerifyCredentialChangeProof(uid, proof.CurrentPassword, proof.StepUpToken, auth.SessionStartFromContext(r.Context())); err != nil {
+		slog.Warn("enroll approve step-up rejected",
+			"event", "enroll.approve.stepup_rejected",
+			"session_id", id,
+			"user_id", uid,
+			"ip", clientIP(r),
+		)
+		writeErr(w, 403, auth.UserMessage(err))
+		return
+	}
 	err := h.mgr.Approve(id, uid)
 	if err != nil {
 		h.writeEnrollErr(w, r, id, err)

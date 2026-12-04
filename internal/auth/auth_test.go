@@ -175,6 +175,20 @@ func TestAPIKey_NameLengthLimit(t *testing.T) {
 	}
 }
 
+// TestAPIKey_NameRequired 空/全空白名称在服务端也要拒：前端拦不到脚本调用（#598②）。
+func TestAPIKey_NameRequired(t *testing.T) {
+	svc := newTestService(t)
+	user := &store.User{ID: store.NewUserID(), Username: "gina", CreatedAt: store.Now()}
+	if err := svc.db.CreateUser(user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	for _, name := range []string{"", "   ", "\t\n"} {
+		if _, _, err := svc.Keys().CreateKey(user.ID, name, []string{ScopeNotifySend}); err == nil {
+			t.Errorf("名称 %q 应被拒绝", name)
+		}
+	}
+}
+
 // ---------- RequireScope 中间件 ----------
 
 // statusRecorder 记录 handler 是否被调用。

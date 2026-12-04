@@ -731,7 +731,8 @@ security:
     stepup_continue: '続行'
     stepup_no_passkey: 'このブラウザは Passkey に対応していないため、本人確認をやり直せません。先にパスワードを設定してください。'
     stepup_failed: '本人確認に失敗しました：{msg}'
-    stepup_requirement: '再生成には本人確認（現在のパスワードまたは Passkey）が必要で、その資格情報は今回のログインより前に存在する必要があります。今回のログイン後に設定したパスワードや追加した Passkey は使えないため、一度ログアウトして再ログインしてください。どちらも無いアカウントは再生成できません — コードを使い切ると二度とログインできないため、先にパスワードを設定してください。'
+    stepup_requirement: '再生成には本人確認（現在のパスワードまたは Passkey）が必要で、その資格情報は今回のログインより前に存在する必要があります。今回のログイン後に設定したパスワードや追加した Passkey は使えないため、一度ログアウトして再ログインしてください。'
+    stepup_no_factor: 'このアカウントにはパスワードも Passkey も無いため本人確認ができません。コードを使い切ると二度とログインできなくなるので、先にパスワード設定か Passkey 追加を行ってください。'
     stepup_no_credential: 'このアカウントにはパスワードも Passkey も無いため、リカバリーコードを再生成できません。既存のコードでログインしてパスワードを設定してください。使い切るとログインできなくなります。'
     toast_regen: 新しいリカバリーコードを生成しました。今すぐ保存してください
     toast_regen_failed: 生成に失敗しました。もう一度お試しください
@@ -2641,7 +2642,6 @@ uxaudit:
     session_empty_title: '有効なセッションがありません'
     default_new_name: '新しいデバイス'
     alert_no_webauthn: 'このブラウザは WebAuthn に対応していないため、Passkey を追加できません。最新の Chrome / Safari / Firefox をご利用ください。'
-    prompt_new_name: 'この Passkey の名前を入力してください（例：「メイン端末」）：'
     prompt_new_name_title: 'この Passkey の名前'
     prompt_new_name_hint: '名前は自分のデバイス一覧で見分けるためだけに使われます。'
 

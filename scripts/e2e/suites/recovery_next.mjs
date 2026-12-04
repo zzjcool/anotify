@@ -601,6 +601,7 @@ async function main() {
 		const confirmOk = page.locator("#anotify-dialog [data-dialog-ok]");
 		await confirmOk.waitFor({ state: "visible", timeout: 5000 });
 		await confirmOk.click();
+		await passPasswordStepUp(page, 'Signup!Passw0rd');
 		await page.waitForFunction(
 			() => document.querySelectorAll("#recovery-codes code").length === 8,
 			null,

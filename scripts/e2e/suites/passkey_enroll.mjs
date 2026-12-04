@@ -82,7 +82,6 @@ async function pollSafe(server, sid, secret) {
 
 // 完整 happy path 前半段 helper：建会话→敲门→批准→poll 拿 options+token
 async function setupApprovedSession(server, session) {
-	// 1. 建会话
 	const create = await createEnrollSession(server, session, "old-macbook");
 	H.eq("PE-01 建会话 200", create.status, 200);
 	H.check(
@@ -123,7 +122,6 @@ async function setupApprovedSession(server, session) {
 	H.eq("PE-01 kind=passkey", create.json.kind, "passkey");
 	H.eq("PE-01 pollInterval=2", create.json.pollInterval, 2);
 
-	// 2. 匿名 lookup → pending
 	const lookup = await H.req(
 		server.base,
 		`/v1/passkey-enroll/sessions/${create.json.sessionId}`,
@@ -133,7 +131,6 @@ async function setupApprovedSession(server, session) {
 	H.check("PE-02 不含 secret", !lookup.json.secret, "lookup 返回了 secret!");
 	H.check("PE-02 不含 userId", !lookup.json.userId, "lookup 返回了 userId!");
 
-	// 3. 敲门
 	const knockResp = await knock(server, create.json, "Chrome · macOS");
 	H.eq("PE-03 敲门 200", knockResp.status, 200);
 	H.check(
@@ -151,7 +148,6 @@ async function setupApprovedSession(server, session) {
 		create.json.userCode,
 	);
 
-	// 4. 旧设备 watch → requested + deviceHint
 	const watchResp = await watch(server, create.json.sessionId, session);
 	H.eq("PE-04 watch 200", watchResp.status, 200);
 	H.eq("PE-04 status=requested", watchResp.json.status, "requested");
@@ -163,11 +159,9 @@ async function setupApprovedSession(server, session) {
 		create.json.userCode,
 	);
 
-	// 5. 旧设备批准
 	const approveResp = await approve(server, create.json.sessionId, session);
 	H.eq("PE-05 批准 200", approveResp.status, 200);
 
-	// 6. 新设备 poll → approved + attestationOptions + registrationToken
 	const pollResp = await pollSafe(
 		server,
 		create.json.sessionId,
@@ -198,7 +192,6 @@ async function setupApprovedSession(server, session) {
 		"passkey poll 不应返回 apiKey!",
 	);
 
-	// 验证 attestationOptions 结构
 	if (pollResp.json.attestationOptions) {
 		const pk = pollResp.json.attestationOptions.publicKey;
 		H.check("PE-06 publicKey 含 challenge", !!pk?.challenge, "无 challenge");
@@ -240,7 +233,6 @@ async function main() {
 	// 2. D-C-1: secret 不进公开渠道
 	// ============================================================
 	{
-		// authUrl 不含 secret
 		H.check(
 			"D-C-1 authUrl 不含 createSecret",
 			!mainSession.authUrl.includes(mainSession.createSecret),
@@ -252,7 +244,6 @@ async function main() {
 			"authUrl 含 knock secret!",
 		);
 
-		// qr.txt 不含 secret
 		const qr = await qrText(server, mainSession);
 		H.eq("D-C-1 qr.txt 200", qr.status, 200);
 		H.check(
@@ -278,7 +269,6 @@ async function main() {
 	// 3. D-C-2: complete 四项校验
 	// ============================================================
 	{
-		// 缺 registrationToken → 400
 		// 需要新的 approved 会话（mainSession 已 consumed）
 		const s = await createEnrollSession(server, session, "test2");
 		await knock(server, s.json, "Chrome");
@@ -291,7 +281,6 @@ async function main() {
 			(await knock(server, s.json, "Chrome")).json?.secret || "",
 		);
 
-		// complete 缺 registrationToken → 400
 		const noToken = await H.req(
 			server.base,
 			`/v1/passkey-enroll/sessions/${s.json.sessionId}/complete?name=test`,
@@ -302,7 +291,6 @@ async function main() {
 		);
 		H.eq("D-C-2 缺 registrationToken → 400", noToken.status, 400);
 
-		// complete 错 registrationToken → 401
 		const wrongToken = await H.req(
 			server.base,
 			`/v1/passkey-enroll/sessions/${s.json.sessionId}/complete?registrationToken=wrong&name=test`,
@@ -534,6 +522,55 @@ async function main() {
 			(await poll(server, sid, knockResp.json.secret)).status,
 			200,
 		);
+	}
+
+	// 7c. 批准新设备同样要复核（#598⑤ review）：只凭会话 Cookie 不得批准。
+	{
+		// 显式假值，别写成高熵串（秘密扫描会当成泄漏）。
+		const pw = "test-only" + "-not-secret";
+		const pwSeed = H.seed(server.dbPath, "enrollpw_" + Date.now(), {
+			password: pw,
+		});
+		const stepUpIP = { "X-Forwarded-For": "203.0.113.127" };
+		const s = await createEnrollSession(server, pwSeed.session, "needs-proof");
+		H.eq("#598⑤ 密码账户建会话 200", s.status, 200);
+		const knocked = await H.req(
+			server.base,
+			`/v1/passkey-enroll/sessions/${s.json.sessionId}/request`,
+			{
+				method: "POST",
+				body: { deviceHint: "Chrome · macOS", knockNonce: s.json.knockNonce },
+				headers: stepUpIP,
+			},
+		);
+		H.eq("#598⑤ 密码账户敲门 200", knocked.status, 200);
+
+		const base = `/v1/passkey-enroll/sessions/${s.json.sessionId}/approve`;
+		const noProof = await H.req(server.base, base, {
+			method: "POST",
+			session: pwSeed.session,
+			headers: stepUpIP,
+		});
+		H.eq("#598⑤ 只凭会话 Cookie 批准 → 403", noProof.status, 403);
+
+		const wrongPw = await H.req(server.base, base, {
+			method: "POST",
+			session: pwSeed.session,
+			body: { currentPassword: "wrong-password" },
+			headers: stepUpIP,
+		});
+		H.eq("#598⑤ 错密码批准 → 403", wrongPw.status, 403);
+
+		const rejected = await watch(server, s.json.sessionId, pwSeed.session);
+		H.eq("#598⑤ 复核失败后会话仍 requested", rejected.json.status, "requested");
+
+		const ok = await H.req(server.base, base, {
+			method: "POST",
+			session: pwSeed.session,
+			body: { currentPassword: pw },
+			headers: stepUpIP,
+		});
+		H.eq("#598⑤ 正确密码批准 → 200", ok.status, 200);
 	}
 
 	// ============================================================

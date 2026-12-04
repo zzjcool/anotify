@@ -731,7 +731,8 @@ security:
     stepup_continue: 'Continuar'
     stepup_no_passkey: 'Este navegador no admite Passkey, así que no se puede verificar tu identidad otra vez. Configura antes una contraseña.'
     stepup_failed: 'No se pudo verificar tu identidad: {msg}'
-    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey), y esa credencial debe ser anterior a este inicio de sesión: una contraseña puesta o una Passkey añadida en esta sesión no cuenta, así que cierra sesión y vuelve a entrar. Una cuenta sin ninguna de las dos no puede regenerar: si se agotan los códigos ya no podrás entrar, así que configura antes una contraseña.'
+    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey), y esa credencial debe ser anterior a este inicio de sesión: una contraseña puesta o una Passkey añadida en esta sesión no cuenta, así que cierra sesión y vuelve a entrar.'
+    stepup_no_factor: 'Esta cuenta no tiene ni contraseña ni Passkey, así que no puede verificar: si se agotan los códigos ya no podrás entrar, configura antes una contraseña o añade una Passkey.'
     stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que los códigos no se pueden regenerar. Inicia sesión con un código de recuperación y configura una contraseña; si se agotan, quedarás fuera.'
     toast_regen: Nuevos códigos generados — guárdalos ahora
     toast_regen_failed: No se pudo generar. Inténtalo de nuevo.
@@ -2641,7 +2642,6 @@ uxaudit:
     session_empty_title: 'No hay sesiones activas'
     default_new_name: 'Dispositivo nuevo'
     alert_no_webauthn: 'Este navegador no admite WebAuthn, así que no se puede añadir un Passkey. Usa la última versión de Chrome, Safari o Firefox.'
-    prompt_new_name: 'Ponle un nombre a este Passkey (por ejemplo, «Móvil principal»):'
     prompt_new_name_title: 'Ponle nombre a este passkey'
     prompt_new_name_hint: 'El nombre solo sirve para distinguirlo en tu propia lista de dispositivos.'
 

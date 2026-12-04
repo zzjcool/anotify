@@ -123,6 +123,9 @@ func validateScopes(scopes []string) error {
 // CreateKey 签发一个 API Key。
 // 返回完整明文 Key（仅此一次，调用方负责一次性展示）与持久化记录（不含明文）。
 func (m *KeyManager) CreateKey(userID, name string, scopes []string) (plaintext string, record *store.APIKey, err error) {
+	if strings.TrimSpace(name) == "" {
+		return "", nil, errors.New("给这个 Key 起个名字，方便以后吊销它")
+	}
 	if n := utf8.RuneCountInString(name); n > keyNameMaxRunes {
 		return "", nil, fmt.Errorf("Key 名称最多 %d 个字符（当前 %d 个）", keyNameMaxRunes, n)
 	}

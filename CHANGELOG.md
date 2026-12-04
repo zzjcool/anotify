@@ -30,10 +30,11 @@
   账户**，只凭会话 Cookie 换不到复核材料，`403`；复核失败/成功都进审计日志。
   `POST /v1/auth/recovery/regenerate` 的请求体因此新增 `currentPassword` / `stepUpToken`
   （契约见 `api/auth.yaml`）。零因子账户不在此列，见下面的「残余面」。
-  - **改登录因子本身也要复核**：首次设密码（`POST /v1/auth/password`）与补建 Passkey
-    （`/v1/auth/passkeys/register*`）同样要求一个已有因子——有密码给密码，没密码给 Passkey
-    断言换的 `stepUpToken`，否则 `403`。少了这一环，被偷的会话 Cookie 可以先造一把自己的密码/
-    Passkey，退出后再用它登录成新会话，复核的「凭据早于会话」判据就被绕开了。
+  - **改登录因子本身也要复核**：首次设密码（`POST /v1/auth/password`）、补建 Passkey
+    （`/v1/auth/passkeys/register*`）与「批准新设备」（`/v1/passkey-enroll/sessions/{id}/approve`）
+    同样要求一个已有因子——有密码给密码，没密码给 Passkey 断言换的 `stepUpToken`，否则 `403`。
+    少了这一环，被偷的会话 Cookie 可以先造一把自己的密码/Passkey（或把自己的 Passkey 挂到
+    账号上），退出后再用它登录成新会话，复核的「凭据早于会话」判据就被绕开了。
   - 复核材料必须**严格早于**本次会话：本次登录后新设的密码、新登记的 Passkey 都会被拒
     （`403`，提示重新登录）。两列都是秒精度，相等时只有「注册把账户、凭据、会话写进同一秒」
     这种放行（否则新用户第一次重签就被自己的注册拦下）。
@@ -50,6 +51,11 @@
 - 新设备授权页的「本次短码」不再永远是空标签（#598⑧）：敲门响应、匿名 lookup 与旧设备侧的
   watch 都带同一个短码，两边对一遍再批准；拿不到码（迁移前的老会话）时整行隐藏。完成态
   隐藏「旧设备批准后才会创建凭证」的脚注（#598⑨）。
+  **已知取舍**：匿名 lookup 现在也回短码——知道 `sessionId` 就能读到它（授权链接原本就带
+  敲门 nonce，增量有限）。这是让用户「两边码一致再批准」的代价，接受；不要把短码当额外的
+  授权秘密。
+- Key 名称改为必填（#598②）：页面内联报错、不发 `POST /v1/keys`；服务端 `CreateKey` 同样拒绝
+  空/全空白名称（`400`），脚本与 CLI 不再能造出无法区分的「未命名 Key」。
 - Passkey 注册两跳（`register/options`、`register`）补 IP 限流 10/min/IP（#574：此前只有密码注册有限流）。
 - 注册闸门在 store 的注册事务内判定（`BEGIN IMMEDIATE` 里数 `users`，与 INSERT 同事务），
   所以并发首注册仍然恰好一个账号成功。
