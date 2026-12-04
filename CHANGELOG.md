@@ -12,7 +12,8 @@
   - `allowInsecure` 只放宽 `scheme=http` 的测试目标（host 限 localhost / `*.test` / 回环字面量）；
     `https://` **永远**走公网判据 + 解析预检 + dial 守卫。回环目标的 http 拉取改由部署开关
     `ANOTIFY_POLL_ALLOW_PRIVATE=1` 控制（默认关，只给测试 / e2e，开了启动打 WARN）。
-    该开关只认 `1` / `true` / `on` / `yes`：其它取值（含拼错）启动即拒，不会被当成开。
+    该开关 `1` / `true` / `on` / `yes` = 开，`0` / `false` / `no` / `off` / 空 = 关；其它取值
+    （含拼错）启动即拒，不会被当成开。
   - 凭据的主机授权改成**凭据记录上的事实**：`PUT …/secrets/{name}` 的 `allowedHosts`（只给
     admin）声明这份凭据能发往哪些主机；源的 `config.secretAllowedHosts` 降级为**收窄**
     （最终放行 = 两者交集，任一侧为空 = 一把也不发，该轮失败 `poll_secret_host_blocked`，
@@ -23,7 +24,10 @@
     「poll + secretRef」的源下一轮会失败、不会外发凭据；admin 用
     `PUT …/secrets/{name}` 带上 `allowedHosts` 显式声明后才恢复。用 `config.secret` 一次
     建源那一路只落值：**新建**的凭据同样从不放行，要出网先由 admin 声明 `allowedHosts`
-    （轮换既有凭据则保留原集合）。
+    （轮换既有凭据则保留原集合）。删凭据同属 admin 操作：`DELETE …/secrets/{name}` 非 admin →
+    403 `credential_delete_requires_admin`。审计在 `created` / `rotated` 之外新增
+    `allowed_hosts_changed`（PUT 显式给出 `allowedHosts` 且集合真的变了才另记一条），
+    让「改安全判据」与「只轮换值」可区分。
   - IP 分类器改成反向判断（只有全局单播公网才放行），并取出 NAT64 / 6to4 / Teredo 里嵌的 IPv4
     递归判一次；补齐 `0.0.0.0/8`、`198.18.0.0/15`、`192.0.0.0/24`、`240.0.0.0/4`、
     `255.255.255.255` 等段。

@@ -374,8 +374,8 @@ func TestMigrationPlaybookReleaseBackfill(t *testing.T) {
 // 预算已在 grant 时钉住，回填它们等于追溯改写正在执行的任务。
 //
 // 造库方式是「跑完整迁移再把 19 起的记账删掉」并把 27 起加过的列撤掉：块 19 是纯 DML（停在 18
-// 的库与当时的结构一样），但 head 之后就未必是 DML 了——27 与 29 都加了列，不撤掉它们会让
-// 「记账停在 18」的库在布局核对时被判成多余列（ErrSchemaInvalid）。
+// 的库与当时的结构一样），但 head 之后就未必是 DML 了——27 与 29 加了列、30 重建了审计表的
+// CHECK，不撤掉它们会让「记账停在 18」的库在布局核对时被判成多余列或 CHECK 不一致（ErrSchemaInvalid）。
 func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	db, path := newTestDBFile(t)
 	nsID, _ := newTestNS(t, db)
@@ -399,6 +399,16 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	for _, idx := range []string{"idx_tasks_outcome_pending", "idx_tasks_concurrency_key", "idx_sessions_token_hash", "idx_tasks_rerun_of"} {
 		mustExec(t, db, `DROP INDEX IF EXISTS `+idx)
 	}
+	mustExec(t, db, `DROP TABLE namespace_secret_audit`)
+	mustExec(t, db, `CREATE TABLE namespace_secret_audit (
+		id TEXT PRIMARY KEY,
+		namespace_id TEXT NOT NULL REFERENCES namespaces(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		action TEXT NOT NULL CHECK (action IN ('created', 'rotated', 'deleted')),
+		actor_id TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL
+	)`)
+	mustExec(t, db, `CREATE INDEX idx_namespace_secret_audit_ns ON namespace_secret_audit(namespace_id, name, created_at)`)
 	for _, col := range [][2]string{
 		{"tasks", "outcome_dispatched_at"}, {"tasks", "outcome_dispatch_attempts"}, {"tasks", "concurrency_key"},
 		{"sessions", "token_hash"}, {"sources", "poll_lease_until"},

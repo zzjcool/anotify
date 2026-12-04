@@ -160,10 +160,23 @@ type NamespaceSecretFact struct {
 }
 
 const (
-	NamespaceSecretCreated = "created"
-	NamespaceSecretRotated = "rotated"
-	NamespaceSecretDeleted = "deleted"
+	NamespaceSecretCreated             = "created"
+	NamespaceSecretRotated             = "rotated"
+	NamespaceSecretAllowedHostsChanged = "allowed_hosts_changed"
+	NamespaceSecretDeleted             = "deleted"
 )
+
+func sameSecretHosts(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
 
 type NamespaceSecretAuditEntry struct {
 	ID          string
@@ -314,17 +327,25 @@ func (d *DB) PutNamespaceSecret(ctx context.Context, namespaceID, name, value st
 		return false, fmt.Errorf("put namespace secret: probe: %w", err)
 	}
 	if hosts == nil {
-		hosts = decodeSecretHosts(current)
-	}
-	if err := putNamespaceSecretOn(ctx, ex, namespaceID, name, value, hosts); err != nil {
+		if err := upsertNamespaceSecretOn(ctx, ex, namespaceID, name, value); err != nil {
+			return false, err
+		}
+	} else if err := putNamespaceSecretOn(ctx, ex, namespaceID, name, value, hosts); err != nil {
 		return false, err
 	}
-	action := NamespaceSecretRotated
 	if created {
-		action = NamespaceSecretCreated
-	}
-	if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, action, actorID); err != nil {
-		return false, err
+		if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretCreated, actorID); err != nil {
+			return false, err
+		}
+	} else {
+		if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretRotated, actorID); err != nil {
+			return false, err
+		}
+		if hosts != nil && !sameSecretHosts(decodeSecretHosts(current), hosts) {
+			if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretAllowedHostsChanged, actorID); err != nil {
+				return false, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("put namespace secret: commit: %w", err)
@@ -377,7 +398,7 @@ func (d *DB) DeleteNamespaceSecret(ctx context.Context, namespaceID, name, actor
 
 func appendNamespaceSecretAuditOn(ctx context.Context, ex queryExec, namespaceID, name, action, actorID string) error {
 	switch action {
-	case NamespaceSecretCreated, NamespaceSecretRotated, NamespaceSecretDeleted:
+	case NamespaceSecretCreated, NamespaceSecretRotated, NamespaceSecretAllowedHostsChanged, NamespaceSecretDeleted:
 	default:
 		return fmt.Errorf("namespace secret audit: action %q 不在闭集内", action)
 	}

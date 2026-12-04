@@ -34,9 +34,22 @@ type PollError struct {
 	Err  error
 }
 
-func (e *PollError) Error() string { return e.Err.Error() }
+func (e *PollError) Error() string {
+	if e == nil {
+		return "poll failed"
+	}
+	if e.Err == nil {
+		return string(e.Code)
+	}
+	return e.Err.Error()
+}
 
-func (e *PollError) Unwrap() error { return e.Err }
+func (e *PollError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
 
 func pollErr(code PollErrorCode, format string, args ...any) error {
 	return &PollError{Code: code, Err: fmt.Errorf(format, args...)}

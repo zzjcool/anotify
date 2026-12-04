@@ -663,3 +663,43 @@ func TestSourceCredentialWriteRequiresAdmin(t *testing.T) {
 		t.Fatalf("admin 写 config.secret 必须 201，得到 %d：%s", ok.Code, ok.Body.String())
 	}
 }
+
+// TestSecretResourceDeleteRequiresAdmin 与 PUT 同一道闸门（#620）：删凭据会拿走授权集合，属安全面操作。
+func TestSecretResourceDeleteRequiresAdmin(t *testing.T) {
+	env := newSecretResEnv(t)
+	env.putSecret("gh-token", "tok-1")
+	rr := env.requestAs(env.memberID, http.MethodDelete, env.secretPath("gh-token"), nil)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("非 admin 删凭据必须 403，得到 %d：%s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), reasonCredentialDeleteRequiresAdmin) {
+		t.Fatalf("403 的 reason 必须是 %q：%s", reasonCredentialDeleteRequiresAdmin, rr.Body.String())
+	}
+	if got := env.request(http.MethodGet, env.secretPath("gh-token"), nil); got.Code != http.StatusOK {
+		t.Fatalf("被拒的删除不得落库：%d %s", got.Code, got.Body.String())
+	}
+}
+
+// TestSecretResourceAllowedHostsChangeIsAudited 让「改安全判据」与「只轮换值」在审计上可区分（#620）。
+func TestSecretResourceAllowedHostsChangeIsAudited(t *testing.T) {
+	env := newSecretResEnv(t)
+	env.putSecretWithHosts("gh-token", "tok-1", []string{"api.github.com"})
+	env.putSecretWithHosts("gh-token", "tok-2", []string{"API.GitHub.com."})
+	env.putSecret("gh-token", "tok-3")
+	env.putSecretWithHosts("gh-token", "tok-4", []string{"api.github.com", "other.example.com"})
+
+	var actions []string
+	for _, row := range env.auditRows("gh-token") {
+		actions = append(actions, row.Action)
+	}
+	want := []string{
+		store.NamespaceSecretAllowedHostsChanged,
+		store.NamespaceSecretRotated,
+		store.NamespaceSecretRotated,
+		store.NamespaceSecretRotated,
+		store.NamespaceSecretCreated,
+	}
+	if strings.Join(actions, ",") != strings.Join(want, ",") {
+		t.Fatalf("审计动作 = %v, want %v（同名集合不算变更）", actions, want)
+	}
+}

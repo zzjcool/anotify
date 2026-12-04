@@ -972,3 +972,19 @@ CREATE INDEX IF NOT EXISTS idx_tasks_rerun_of
 -- 凭据的授权主机集合（#620）：PUT …/secrets/{name}（admin）声明，源只能收窄；空 = 不出网。
 -- +migration 29 secret_allowed_hosts
 ALTER TABLE namespace_secrets ADD COLUMN allowed_hosts TEXT NOT NULL DEFAULT '[]';
+
+-- +migration 30 secret_audit_allowed_hosts
+CREATE TABLE namespace_secret_audit_v30 (
+    id           TEXT PRIMARY KEY,
+    namespace_id TEXT NOT NULL REFERENCES namespaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    action       TEXT NOT NULL CHECK (action IN ('created', 'rotated', 'allowed_hosts_changed', 'deleted')),
+    actor_id     TEXT NOT NULL DEFAULT '',
+    created_at   INTEGER NOT NULL
+);
+INSERT INTO namespace_secret_audit_v30 (id, namespace_id, name, action, actor_id, created_at)
+SELECT id, namespace_id, name, action, actor_id, created_at FROM namespace_secret_audit;
+DROP TABLE namespace_secret_audit;
+ALTER TABLE namespace_secret_audit_v30 RENAME TO namespace_secret_audit;
+CREATE INDEX idx_namespace_secret_audit_ns
+    ON namespace_secret_audit(namespace_id, name, created_at);

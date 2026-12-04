@@ -20,22 +20,22 @@ func TestMigrationSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema version: %v", err)
 	}
-	if v != 29 {
-		t.Fatalf("v4 库版本 = %d, want 29", v)
+	if v != 30 {
+		t.Fatalf("v4 库版本 = %d, want 30", v)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 29 {
-		t.Fatalf("schema_version 行数 = %d, want 29（每块只记账一次）", n)
+	if n != 30 {
+		t.Fatalf("schema_version 行数 = %d, want 30（每块只记账一次）", n)
 	}
 	var version int
 	if err := db.QueryRow(`SELECT max(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("read version: %v", err)
 	}
-	if version != 29 {
-		t.Fatalf("记账最高版本 = %d, want 29", version)
+	if version != 30 {
+		t.Fatalf("记账最高版本 = %d, want 30", version)
 	}
 }
 
@@ -69,8 +69,8 @@ func TestMigrationIdempotent(t *testing.T) {
 	if err := db2.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count after reopen: %v", err)
 	}
-	if n != 29 {
-		t.Fatalf("重开后 schema_version 行数 = %d, want 29（每块一行，不重复记账）", n)
+	if n != 30 {
+		t.Fatalf("重开后 schema_version 行数 = %d, want 30（每块一行，不重复记账）", n)
 	}
 	if after := snapshotDatabase(t, path); after != snapshot {
 		t.Fatalf("重开改变了行值/DDL/marker:\n before %s\n after %s", snapshot, after)
@@ -282,6 +282,7 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 	if _, err := db.Exec(`ALTER TABLE namespace_secrets DROP COLUMN allowed_hosts`); err != nil {
 		t.Fatalf("drop column namespace_secrets.allowed_hosts: %v", err)
 	}
+	revertSecretAuditToV9(t, db)
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 13`); err != nil {
 		t.Fatalf("delete ledger 13..16: %v", err)
 	}
@@ -297,8 +298,8 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 		t.Fatalf("reopen 1..12 库: %v", err)
 	}
 	defer func() { _ = db2.Close() }()
-	if v, err := db2.SchemaVersion(); err != nil || v != 29 {
-		t.Fatalf("存量库重开后的版本 = %d, %v; want 29", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 30 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 30", v, err)
 	}
 	for _, idx := range indexes {
 		if !hasIndex(db2, idx) {
@@ -306,6 +307,29 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 		}
 	}
 }
+func revertSecretAuditToV9(t *testing.T, db *store.DB) {
+	t.Helper()
+	for _, stmt := range []string{
+		`CREATE TABLE namespace_secret_audit_v9 (
+			id TEXT PRIMARY KEY,
+			namespace_id TEXT NOT NULL REFERENCES namespaces(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			action TEXT NOT NULL CHECK (action IN ('created', 'rotated', 'deleted')),
+			actor_id TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL
+		)`,
+		`INSERT INTO namespace_secret_audit_v9 (id, namespace_id, name, action, actor_id, created_at)
+		 SELECT id, namespace_id, name, action, actor_id, created_at FROM namespace_secret_audit`,
+		`DROP TABLE namespace_secret_audit`,
+		`ALTER TABLE namespace_secret_audit_v9 RENAME TO namespace_secret_audit`,
+		`CREATE INDEX idx_namespace_secret_audit_ns ON namespace_secret_audit(namespace_id, name, created_at)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("退回审计表结构（%s）: %v", stmt, err)
+		}
+	}
+}
+
 func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 	db, path := openTestDBWithPath(t)
 	legacy := newClusterNode(t, db, "legacy-node")
@@ -350,6 +374,7 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 	if _, err := db.Exec(`ALTER TABLE namespace_secrets DROP COLUMN allowed_hosts`); err != nil {
 		t.Fatalf("drop column namespace_secrets.allowed_hosts: %v", err)
 	}
+	revertSecretAuditToV9(t, db)
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 17`); err != nil {
 		t.Fatalf("rollback ledger: %v", err)
 	}
@@ -365,8 +390,8 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 		t.Fatalf("reopen 1..16 库: %v", err)
 	}
 	defer func() { _ = db2.Close() }()
-	if v, err := db2.SchemaVersion(); err != nil || v != 29 {
-		t.Fatalf("存量库重开后的版本 = %d, %v; want 29", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 30 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 30", v, err)
 	}
 	backfilled, err := db2.GetNodeConfig(context.Background(), legacy.ID)
 	if err != nil {
@@ -381,5 +406,71 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 	}
 	if !sameStrings(tightened.Namespaces, []string{"team-a"}) {
 		t.Fatalf("已有配置被回填覆盖: %v, want [team-a]", tightened.Namespaces)
+	}
+}
+
+// TestMigration30SecretAllowedHostsFailClosed #620：存量凭据升级后 allowed_hosts 是 []（不是 null、不是空串），值不变。
+func TestMigration30SecretAllowedHostsFailClosed(t *testing.T) {
+	ctx := context.Background()
+	db, path := openTestDBWithPath(t)
+	nsID := newNS(t, db, "creds")
+	if _, err := db.Exec(
+		`INSERT INTO namespace_secrets (namespace_id, name, value, created_at, updated_at) VALUES (?, 'gh-token', 'legacy-value', 1, 1)`,
+		nsID); err != nil {
+		t.Fatalf("造存量凭据: %v", err)
+	}
+	if _, err := db.Exec(
+		`INSERT INTO namespace_secret_audit (id, namespace_id, name, action, actor_id, created_at) VALUES (?, ?, 'gh-token', 'created', 'usr_legacy', 1)`,
+		store.NewNamespaceSecretAuditID(), nsID); err != nil {
+		t.Fatalf("造存量审计行: %v", err)
+	}
+	revertSecretAuditToV9(t, db)
+	for _, stmt := range []string{
+		`ALTER TABLE namespace_secrets DROP COLUMN allowed_hosts`,
+		`DELETE FROM schema_version WHERE version >= 29`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("退回记着 1..28 的存量库（%s）: %v", stmt, err)
+		}
+	}
+	if v, err := db.SchemaVersion(); err != nil || v != 28 {
+		t.Fatalf("退回后的版本 = %d, %v; want 28", v, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	reopened, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("reopen 存量库: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+	if v, err := reopened.SchemaVersion(); err != nil || v != 30 {
+		t.Fatalf("存量库迁移后的版本 = %d, %v; want 30", v, err)
+	}
+	var raw string
+	if err := reopened.QueryRow(
+		`SELECT allowed_hosts FROM namespace_secrets WHERE namespace_id = ? AND name = 'gh-token'`, nsID).Scan(&raw); err != nil {
+		t.Fatalf("读 allowed_hosts: %v", err)
+	}
+	if raw != "[]" {
+		t.Fatalf("存量凭据回填的 allowed_hosts = %q, want []", raw)
+	}
+	cred, err := reopened.GetNamespaceCredential(ctx, nsID, "gh-token")
+	if err != nil {
+		t.Fatalf("读凭据: %v", err)
+	}
+	if cred.Value != "legacy-value" {
+		t.Fatalf("迁移改了存量值: %q", cred.Value)
+	}
+	if cred.AllowedHosts == nil || len(cred.AllowedHosts) != 0 {
+		t.Fatalf("存量凭据迁移后必须 fail closed（[] 而不是 null）: %#v", cred.AllowedHosts)
+	}
+	audit, err := reopened.ListNamespaceSecretAudit(ctx, nsID, "gh-token", 0, 10)
+	if err != nil {
+		t.Fatalf("读审计: %v", err)
+	}
+	if len(audit) != 1 || audit[0].Action != store.NamespaceSecretCreated || audit[0].ActorID != "usr_legacy" {
+		t.Fatalf("审计表重建不得丢存量行: %+v", audit)
 	}
 }

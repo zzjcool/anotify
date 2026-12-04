@@ -292,6 +292,13 @@ async function main() {
 		403,
 		"credential_write_requires_admin",
 	);
+	const memberDelete = await H.req(B, S("gh-token"), { session: member, method: "DELETE" });
+	V.expectReason(
+		"E1d 非 admin 删凭据 → 403 credential_delete_requires_admin（#620；闸门先于引用检查）",
+		memberDelete,
+		403,
+		"credential_delete_requires_admin",
+	);
 	H.check(
 		"E2 源响应不含 config.secret 明文",
 		!legacySource.text.includes(legacy),
@@ -435,6 +442,27 @@ async function main() {
 		"AU4 审计正文里没有写入的任何一版值",
 		!auditRes.text.includes(auV1) && !auditRes.text.includes(auV2),
 		"审计响应含明文值",
+	);
+
+	const auHosts = "audit-hosts";
+	V.expectStatus(
+		"AU4b PUT 建带 allowedHosts 的凭据 → 200",
+		await call(S(auHosts), { method: "PUT", body: { value: auV1, allowedHosts: ["api.github.com"] } }),
+		200,
+	);
+	V.expectStatus(
+		"AU4c PUT 换 allowedHosts → 200",
+		await call(S(auHosts), {
+			method: "PUT",
+			body: { value: auV2, allowedHosts: ["api.github.com", "other.example.com"] },
+		}),
+		200,
+	);
+	const auHostsRows = V.items(await call(secretAuditPath(NS, auHosts))) || [];
+	H.eq(
+		"AU4d 审计动作 = [allowed_hosts_changed, rotated, created]（安全判据变更与轮换可区分）",
+		JSON.stringify(auHostsRows.map((r) => r?.action)),
+		JSON.stringify(["allowed_hosts_changed", "rotated", "created"]),
 	);
 
 	const auLimit1 = V.items(await call(secretAuditPath(NS, auName) + "?limit=1")) || [];

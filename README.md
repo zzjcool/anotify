@@ -179,7 +179,7 @@ make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e
 | `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn 的 Origin，含协议 |
 | `ANOTIFY_CDN_PREFIX` | 空 | 静态资源的 CDN 前缀 |
 | `ANOTIFY_REGISTRATION` | `first-user-only` | 自助注册。`first-user-only`：只有空库的第一个用户能注册，之后注册入口返回 403 `registration_closed`。`open`：任何人可注册，启动时打警告，公网不要用。`invite` 还没实现，配了会拒绝启动。当前策略看 `GET /v1/auth/registration`。 |
-| `ANOTIFY_POLL_ALLOW_PRIVATE` | 空（不放开） | poll 源的回环逃生口（#620）。只有 `1` / `true` / `on` / `yes` 才算开（其它取值启动即拒，拼错不会被当成开）；开了才允许 `kind: poll` 去请求回环地址（`127.0.0.0/8`、`::1`）上的 http 目标，启动时打 WARN。`https://` 的私网目标与其它内网段永远拒；生产不要开。 |
+| `ANOTIFY_POLL_ALLOW_PRIVATE` | 空（不放开） | poll 源的回环逃生口（#620）。`1` / `true` / `on` / `yes` = 开；`0` / `false` / `no` / `off` / 空 = 关；其它取值启动即拒（拼错不会被当成开）；开了才允许 `kind: poll` 去请求回环地址（`127.0.0.0/8`、`::1`）上的 http 目标，启动时打 WARN。`https://` 的私网目标与其它内网段永远拒；生产不要开。 |
 
 升级注意：默认从「谁都能注册」收成 `first-user-only`。已经有用户的实例升级之后，注册会立刻关闭。要保持旧行为，设 `ANOTIFY_REGISTRATION=open`。
 

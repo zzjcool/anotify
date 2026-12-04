@@ -163,7 +163,7 @@ func (r *Poller) fetch(ctx context.Context, src *store.Source, cfg sourcespec.Co
 	if cfg.SecretRef != nil {
 		cred, err := r.db.GetNamespaceCredential(ctx, src.NamespaceID, cfg.SecretRef.Name)
 		if err != nil {
-			return fetchResult{}, pollErr(PollCodeConfigInvalid, "poll: 取凭据 %q 失败: %v", cfg.SecretRef.Name, err)
+			return fetchResult{}, pollErr(PollCodeFailed, "poll: 取凭据 %q 失败: %v", cfg.SecretRef.Name, err)
 		}
 		if !sourcespec.SecretHostAllowed(cred.AllowedHosts, cfg.SecretAllowedHosts, target.Hostname()) {
 			return fetchResult{}, pollErr(PollCodeSecretHostBlocked,

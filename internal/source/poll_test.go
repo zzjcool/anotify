@@ -1148,3 +1148,34 @@ func TestPollLeaseRenewIsTimeBased(t *testing.T) {
 		t.Fatalf("丢锁后不再续租：until %d → %d", extended, lease.until)
 	}
 }
+
+func TestPollErrorNilFieldsDoNotPanic(t *testing.T) {
+	var nilErr *PollError
+	if got := nilErr.Error(); got == "" {
+		t.Fatal("nil *PollError 的 Error() 必须有兜底文案")
+	}
+	if nilErr.Unwrap() != nil {
+		t.Fatal("nil *PollError 的 Unwrap() 必须是 nil")
+	}
+	if got := (&PollError{Code: PollCodeHTTPStatus}).Error(); got != string(PollCodeHTTPStatus) {
+		t.Fatalf("没有 Err 时 Error() 用分类码兜底，得到 %q", got)
+	}
+}
+
+func TestPollFetchCredentialLookupFailureIsPollFailed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("取凭据失败时不该向上游发出请求")
+	}))
+	defer server.Close()
+	cfg := fmt.Sprintf(`{"url":%q,"schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,
+		"secret":"tok","secretRef":{"name":"gone","header":"Authorization"}}`, server.URL)
+	f := newFixture(t, cfg)
+	if _, err := f.db.Exec(`DELETE FROM namespace_secrets WHERE namespace_id = ?`, f.ns.ID); err != nil {
+		t.Fatalf("删掉凭据制造取用失败: %v", err)
+	}
+	src := f.source(t)
+	_, err := f.runs.fetch(context.Background(), src, sourcespec.ParseConfig(sourcespec.KindPoll, src.Config))
+	if code := PollErrorCodeOf(err); code != PollCodeFailed {
+		t.Fatalf("取凭据失败是运行时故障，分类 = %s（want %s）：%v", code, PollCodeFailed, err)
+	}
+}

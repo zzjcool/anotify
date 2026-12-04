@@ -3,6 +3,7 @@ package sourcespec
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -273,5 +274,19 @@ func TestNextPollTimeReusesCron(t *testing.T) {
 	}
 	if _, err := NextPollTime(json.RawMessage(`{"url":"https://example.com/a","timeoutMs":10000,"maxItems":100}`), after); err == nil {
 		t.Fatal("没有 schedule.expr 必须报错")
+	}
+}
+
+func TestNormalizeSecretHostsCap(t *testing.T) {
+	hosts := make([]string, 0, pollAllowedHostMax+1)
+	for i := 0; i < pollAllowedHostMax; i++ {
+		hosts = append(hosts, fmt.Sprintf("h%d.example.com", i))
+	}
+	got, err := NormalizeSecretHosts(hosts)
+	if err != nil || len(got) != pollAllowedHostMax {
+		t.Fatalf("上限 %d 项必须放行：len=%d %v", pollAllowedHostMax, len(got), err)
+	}
+	if _, err := NormalizeSecretHosts(append(hosts, "over.example.com")); err == nil {
+		t.Fatalf("超过上限 %d 项必须写入期拒绝", pollAllowedHostMax)
 	}
 }

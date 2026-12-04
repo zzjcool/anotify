@@ -570,13 +570,15 @@ paths:
       operationId: listNamespaceSecretAudit
       tags: [sources]
       security: [{session: []}]
-      summary: "该凭据的最近操作（created / rotated / deleted，最新在前）"
+      summary: "该凭据的最近操作（created / rotated / allowed_hosts_changed / deleted，最新在前）"
       description: |
         非信封：派生观察，不是可寻址资源。
 
         `items` 按 `created_at DESC, rowid DESC`（最新在前），空为 `[]`（不是 `null`）。
-        `action` 闭集是 `created` / `rotated` / `deleted`；`actor` 空串 = 非会话主体
-        （CLI/系统），不做伪造；`at` 是 RFC3339（UTC）。
+        `action` 闭集是 `created` / `rotated` / `allowed_hosts_changed` / `deleted`；
+        `actor` 空串 = 非会话主体（CLI/系统），不做伪造；`at` 是 RFC3339（UTC）。
+        `allowed_hosts_changed` 只在 PUT 显式给出 `allowedHosts` 且集合真的变了时另记一条，
+        所以「改安全判据」与「只轮换值」在审计上可区分。
 
         审计**只有**名字、动作、actor 与时间：表里没有值列，端点也不补 ——
         `value` 与 `detail` 都不在这个 DTO 里（凭据值只写不读）。
@@ -716,8 +718,9 @@ paths:
         收回全部授权 = 从此不出网）；新建时省略 = `[]`（fail closed）。每一轮 poll 都在取用
         时重读，所以轮换对「下一次 poll」立即生效，不需要改源。
 
-        动作留一条审计（`created` / `rotated`）：只记名字与 actor，**不记值**，也不记
-        `allowedHosts`。
+        动作留一条审计（`created` / `rotated`）：只记名字与 actor，**不记值**。
+        显式给出 `allowedHosts` 且集合变化时另记一条 `allowed_hosts_changed`（同样不含值），
+        让安全判据的变更在审计里与单纯轮换值可区分。
       requestBody:
         required: true
         content:
@@ -738,8 +741,11 @@ paths:
       operationId: deleteNamespaceSecret
       tags: [sources]
       security: [{session: []}]
-      summary: "删除凭据（被源引用 → 409 secret_in_use）"
+      summary: "删除凭据（只给 admin；被源引用 → 409 secret_in_use）"
       description: |
+        **只给 admin**（#620）：非 admin → 403 `credential_delete_requires_admin`。
+        删除会拿走这份凭据的授权集合，属安全面操作，与 PUT 同一道闸门。
+
         被任一源引用时不删：409 `secret_in_use`，`details.causes[]` 逐条列引用它的源名
         （`field: source`）。先改那些源的 `secretRef`，再删。
 
@@ -749,6 +755,7 @@ paths:
           description: "已删除（无响应体）"
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
+        '403': {$ref: '#/components/responses/Status403'}
         '404': {$ref: '#/components/responses/Status404'}
         '409': {$ref: '#/components/responses/Status409'}
         '500': {$ref: '#/components/responses/Status500'}
@@ -3416,7 +3423,7 @@ components:
         id: {type: string}
         action:
           type: string
-          enum: [created, rotated, deleted]
+          enum: [created, rotated, allowed_hosts_changed, deleted]
         actor:
           type: string
           description: "发起操作的用户 id；空串 = 非会话主体（CLI / 系统），不做伪造"

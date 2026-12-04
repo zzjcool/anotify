@@ -19,7 +19,8 @@ const (
 	reasonSecretAbsent  = "secret_not_found"
 	secretValueMaxBytes = 8 << 10
 	// 凭据的授权集合是出网判据（#620）：写凭据 = 声明「这把值能发到哪」，只给 admin。
-	reasonCredentialWriteRequiresAdmin = "credential_write_requires_admin"
+	reasonCredentialWriteRequiresAdmin  = "credential_write_requires_admin"
+	reasonCredentialDeleteRequiresAdmin = "credential_delete_requires_admin"
 )
 
 type namespaceSecretDoc struct {
@@ -219,6 +220,11 @@ func (a *secretAPI) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	name, err := secretNameFromPath(r)
 	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := requireAdminRole(r.Context(), a.d.DB, reasonCredentialDeleteRequiresAdmin,
+		"deleting namespace credentials requires administrator"); err != nil {
 		writeAPIError(w, err)
 		return
 	}

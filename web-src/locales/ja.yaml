@@ -2763,6 +2763,7 @@ source_detail:
   secret_history_close: '閉じる'
   secret_action_created: '作成'
   secret_action_rotated: 'ローテーション'
+  secret_action_allowed_hosts_changed: '許可ホスト変更'
   secret_action_deleted: '削除'
 namespaces:
   v4:
