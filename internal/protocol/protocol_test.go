@@ -1063,7 +1063,7 @@ func TestAckRejectionIsExplicitOnTheWire(t *testing.T) {
 func TestHelloProtocolFeaturesAndLegacyShape(t *testing.T) {
 	modern := &HelloFrame{
 		Type: FrameHello, Name: "node-a", Token: "tok",
-		ProtocolFeatures: []string{FeatureLeaseReject, "some.future.feature"},
+		ProtocolFeatures: []string{FeatureLeaseReject, FeatureResumePreCheck, "some.future.feature"},
 	}
 	raw, err := Encode(modern)
 	if err != nil {
@@ -1077,7 +1077,8 @@ func TestHelloProtocolFeaturesAndLegacyShape(t *testing.T) {
 	if !ok {
 		t.Fatalf("Decode 返回 %T", decoded)
 	}
-	if len(got.ProtocolFeatures) != 2 || !HasProtocolFeature(got.ProtocolFeatures, FeatureLeaseReject) {
+	if len(got.ProtocolFeatures) != 3 || !HasProtocolFeature(got.ProtocolFeatures, FeatureLeaseReject) ||
+		!HasProtocolFeature(got.ProtocolFeatures, FeatureResumePreCheck) {
 		t.Fatalf("protocolFeatures 往返丢了：%v", got.ProtocolFeatures)
 	}
 	if !HasProtocolFeature(got.ProtocolFeatures, "some.future.feature") {
@@ -1091,7 +1092,7 @@ func TestHelloProtocolFeaturesAndLegacyShape(t *testing.T) {
 	if bytes.Contains(legacy, []byte(`"protocolFeatures"`)) {
 		t.Fatalf("旧节点的 hello 不得多出 protocolFeatures 键（%s）", legacy)
 	}
-	if HasProtocolFeature(nil, FeatureLeaseReject) {
-		t.Fatal("没有声明特性的节点不得被当成声明了 lease.ack.reject")
+	if HasProtocolFeature(nil, FeatureLeaseReject) || HasProtocolFeature(nil, FeatureResumePreCheck) {
+		t.Fatal("没有声明特性的节点不得被当成声明了 lease.ack.reject / resume.precheck")
 	}
 }

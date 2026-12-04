@@ -1,10 +1,6 @@
 #!/usr/bin/env node
 /* SUITE: passkeys — Passkey 管理端点
  *
- * 复现 bug：安全页加载时请求 GET /v1/auth/passkeys，后端无此端点 → 404 →
- * 前端 fetchApi 返回 null → demoMode.passkeys=true → 点「添加 Passkey」
- * 弹「演示模式」提示，根本走不到 WebAuthn 流程。
- *
  * 修复后期望：
  *   - GET    /v1/auth/passkeys        → 200 + {passkeys: []}（首用户空列表）
  *   - GET    /v1/auth/passkeys        → 200 + 真实凭证（非 demo 数据）

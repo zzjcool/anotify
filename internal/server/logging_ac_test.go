@@ -26,7 +26,6 @@ func TestAC3_SecretNotInLogs(t *testing.T) {
 
 	env := newEnrollE2EEnv(t)
 
-	// 1. 旧设备发起 enroll 会话
 	rr := e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions",
 		map[string]any{"deviceName": "test-device"}, true)
 	if rr.Code != 200 {
@@ -43,14 +42,12 @@ func TestAC3_SecretNotInLogs(t *testing.T) {
 		t.Fatal("no knockNonce in create response")
 	}
 
-	// 2. 匿名 lookup
 	sid := resp["sessionId"].(string)
 	rr = e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid, nil, false)
 	if rr.Code != 200 {
 		t.Fatalf("lookup: %d %s", rr.Code, rr.Body.String())
 	}
 
-	// 3. 敲门
 	rr = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/request",
 		map[string]any{"deviceHint": "Test Browser", "knockNonce": knockNonce}, false)
 	if rr.Code != 200 {
@@ -59,19 +56,16 @@ func TestAC3_SecretNotInLogs(t *testing.T) {
 	json.Unmarshal(rr.Body.Bytes(), &resp)
 	knockSecret := resp["secret"].(string)
 
-	// 4. 旧设备批准
 	rr = e2eDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+sid+"/approve", nil, true)
 	if rr.Code != 200 {
 		t.Fatalf("approve: %d %s", rr.Code, rr.Body.String())
 	}
 
-	// 5. 错误 secret 的 poll（应 401）
 	rr = e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/poll?secret=wrongsecret", nil, false)
 	if rr.Code != 401 {
 		t.Fatalf("wrong secret poll: expected 401, got %d", rr.Code)
 	}
 
-	// 6. 正确 secret 的 poll
 	time.Sleep(2200 * time.Millisecond) // 避开 pollGuard
 	rr = e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/poll?secret="+knockSecret, nil, false)
 	if rr.Code != 200 {
@@ -121,7 +115,6 @@ func TestAC3_CLIAuthSecretNotInLogs(t *testing.T) {
 
 	env := newEnrollE2EEnv(t)
 
-	// 先创建一个用户（FK 约束）
 	uid := "usr_test_ac3"
 	env.db.CreateUser(&store.User{ID: uid, Username: "ac3test", CreatedAt: store.Now()})
 
@@ -132,13 +125,11 @@ func TestAC3_CLIAuthSecretNotInLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 批准
 	err = cliMgr.Approve(created.SessionID, uid, []string{"notify:send"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Poll（会签发 Key）
 	res, err := cliMgr.Poll(created.SessionID, created.Secret)
 	if err != nil {
 		t.Fatal(err)

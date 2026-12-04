@@ -103,6 +103,8 @@ const (
 	CodeParamSchemaInvalid  = "param_schema"          // 运行期不可用的形状（type 不是 object 等，#612）
 	// CodeRequiresInvalid 是 requires 不是对象 / 元素不合格 / 超上限 / 未知子键。
 	CodeRequiresInvalid = "requires_invalid"
+	// CodeResumeInvalid 是 lifecycle.resume 形状/语义不对（未知子键、未实现的 mode、preCheck.run 不是单行命令）。
+	CodeResumeInvalid = "resume_invalid"
 	// CodeVersionContentImmutable 是显式同版内容不同（store 判定，本包给辅助）。
 	CodeVersionContentImmutable = "version_content_immutable"
 )
@@ -345,6 +347,8 @@ type Lifecycle struct {
 	IdleTimeoutSec *int `json:"idleTimeoutSec,omitempty"`
 	// OnFailure 是终态失败的兜底下游（#700）：被 timeout 杀掉的是进程组，脚本回写不了。
 	OnFailure *Fallback `json:"onFailure,omitempty"`
+	// Resume 是「外部故障后能不能自动续跑」的自描述（#862）；省略 = 行为与没有这条一致。
+	Resume *Resume `json:"resume,omitempty"`
 }
 
 // EffectiveMaxAttempts 返回生效的总尝试次数（省略 → 3）。
@@ -931,6 +935,11 @@ func cloneSpec(spec Spec) Spec {
 	} else {
 		out.Lifecycle.ResultTTLSec = intPtr(*spec.Lifecycle.ResultTTLSec)
 	}
+	out.Lifecycle.Resume = cloneResume(spec.Lifecycle.Resume)
+	if out.Lifecycle.Resume != nil && out.Lifecycle.Resume.MaxRounds == nil {
+		// 省略与显式默认必须同 digest（#862）：否则同一个策略改写法就是新版本内容。
+		out.Lifecycle.Resume.MaxRounds = intPtr(DefaultResumeMaxRounds)
+	}
 	if spec.Concurrency.MaxPerNode == nil {
 		out.Concurrency.MaxPerNode = intPtr(DefaultMaxPerNode)
 	} else {
@@ -1027,6 +1036,7 @@ func validateArtifact(a *Artifact, checkParamUsable bool) error {
 	addLocated(runProblems, runFields)
 	addProblems(validateLifecycle(&a.Spec.Lifecycle))
 	addProblems(validateOnFailure(&a.Spec.Lifecycle, a.Spec.Next))
+	addProblems(validateResume(&a.Spec.Lifecycle))
 	addProblems(validateConcurrency(&a.Spec.Concurrency, &a.Spec.Requires, params))
 
 	return errIfLocated(p, fields)

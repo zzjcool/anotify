@@ -270,6 +270,9 @@ type LogsRequestFrame struct {
 	// SinceSeconds 是时间窗（0/省略 = 不限）。节点用自己的当前时间算出阈值，
 	// 只回采集时间不早于阈值的记录；中枢不按服务器时钟二次过滤。
 	SinceSeconds int `json:"sinceSeconds,omitempty"`
+	// AfterSequence 是增量续读点（0/省略 = 从头）：只回 sequence 大于它的记录。实时跟随（SSE）
+	// 每秒重拉整段档案会让节点按 MiB/s 重复解析索引（#810 review）；老节点忽略它只是多回几行。
+	AfterSequence int `json:"afterSequence,omitempty"`
 }
 
 // ValidateLogsRequest 校验 logs_request 的封闭参数域。
@@ -298,6 +301,9 @@ func ValidateLogsRequest(f *LogsRequestFrame) error {
 	}
 	if f.SinceSeconds < 0 {
 		return fmt.Errorf("protocol: logs_request.sinceSeconds 不能为负（%d）", f.SinceSeconds)
+	}
+	if f.AfterSequence < 0 {
+		return fmt.Errorf("protocol: logs_request.afterSequence 不能为负（%d）", f.AfterSequence)
 	}
 	return nil
 }

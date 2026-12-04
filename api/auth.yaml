@@ -473,8 +473,12 @@ paths:
       tags: [auth]
       summary: 补建 Passkey（已登录用户）——提交 attestation
       description: |
-        body 是**裸** WebAuthn attestation JSON（服务端不预读，go-webauthn 直接解析 `r.Body`）。
+        body 是**裸** WebAuthn attestation JSON（服务端直接交给 go-webauthn 解析）。
         `name` 走 query（可选，缺省「新设备」）。不建会话（用户已登录），只存凭证。
+
+        补建凭证也是「改登录因子」：账号已有密码时 attestation 里附带 `currentPassword`，
+        没有密码但有 Passkey 时附带 `stepUpToken`（`POST /v1/auth/stepup/passkey` 换得）；
+        两者都没有的账户（无密码、无 Passkey）才允许自举。缺少或无效 → `403`。
       operationId: passkeyRegister
       security: [{ session: [] }]
       parameters:
@@ -496,6 +500,7 @@ paths:
               schema: { $ref: "#/components/schemas/OkResult" }
         "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
 
   /v1/auth/passkeys/{id}:
@@ -581,8 +586,12 @@ paths:
         body `{currentPassword, newPassword}`。首次设置忽略 `currentPassword`；已有密码时
         **必须**校验当前密码。新密码 8–128 字符（按 rune，全空白拒绝）。
 
+        首次设置同时是「改登录因子」：账号已有 Passkey 时必须带 `stepUpToken`（Passkey 复核），
+        否则只凭会话 Cookie 就能自造一把密码（`403`）。没有任何密码与 Passkey 的账户可自举，
+        不需要复核材料。
+
         不吊销已有会话（改密码 ≠ 踢其它设备下线）。失败一律 `400`（新密码不合规 / 当前密码错），
-        文案为中文，前端可直接展示。
+        文案为中文，前端可直接展示；缺少复核材料/凭据不新鲜 `403`。
       operationId: setPassword
       security: [{ session: [] }]
       requestBody:
@@ -598,6 +607,7 @@ paths:
               schema: { $ref: "#/components/schemas/PasswordSetResult" }
         "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
     delete:
       tags: [auth]
@@ -628,12 +638,30 @@ paths:
   /v1/auth/recovery/regenerate:
     post:
       tags: [auth]
-      summary: 重新生成恢复码（作废全部未用旧码）
+      summary: 重新生成恢复码（作废全部未用旧码，需重新验证身份）
       description: |
         作废当前用户全部未使用恢复码并签发新一批（8 个），明文仅在本响应返回**一次**。
         签发失败 `400`。无码时 `recoveryCodes` 是 `[]`（不是 `null`）。
+
+        **需要重新验证身份**（#598）：已设置密码时必须在 body 里给 `currentPassword`；
+        未设置密码时给 `stepUpToken`（由 `POST /v1/auth/stepup/passkey` 换得）。
+        只凭会话 Cookie 拒绝 `403` —— 否则一个被盗的 Cookie 就能作废机主全部恢复码。
+
+        复核材料必须**严格早于当前会话**：本次登录后新设置的密码、本次登录后新登记的 Passkey
+        都会被拒（`403`，文案提示重新登录）—— 它们只能证明发请求的人握着这个会话，
+        不能证明他是机主（#598 review：否则先设密码再拿它复核，两步就能绕过）。
+
+        「改登录因子」本身也复核（见 `POST /v1/auth/password`、补建 Passkey、
+        `POST /v1/passkey-enroll/sessions/{id}/approve` 三跳）：拿到会话 Cookie 的人无法先造
+        一个凭据再去换 `stepUpToken`。既无密码也无 Passkey 的账户只能自举第一个凭据
+        （没有可复核的因子，服务端无法仅凭会话区分机主与 Cookie 持有者）。
       operationId: regenerateRecoveryCodes
       security: [{ session: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecoveryRegenerateRequest" }
       responses:
         "200":
           description: 新恢复码明文（仅此一次）
@@ -642,6 +670,47 @@ paths:
               schema: { $ref: "#/components/schemas/RecoveryCodesResult" }
         "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
+        "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
+
+  /v1/auth/stepup/passkey/options:
+    post:
+      tags: [auth]
+      summary: 身份复核（step-up）的 Passkey assertion options
+      description: |
+        当前登录用户的 assertion options，交给 `navigator.credentials.get()`。用于「未设置密码」
+        的账户在危险操作前重新验证身份（#598⑤）；有密码的账户直接用密码，不走这里。
+        断言必须来自**本次登录之前**登记过的 Passkey（本会话里新加的凭证不算复核材料）。
+      operationId: beginStepUpPasskey
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: assertion options
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebAuthnRequestOptions" }
+        "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
+        "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
+
+  /v1/auth/stepup/passkey:
+    post:
+      tags: [auth]
+      summary: 用 Passkey 断言换一次性 step-up 凭证
+      description: |
+        校验 assertion（body 是裸 WebAuthn assertion JSON），成功后返回 `stepUpToken`：
+        一次性、5 分钟有效、只属于当前用户，交给 `POST /v1/auth/recovery/regenerate`。
+        不建新会话；会话还是原来那个。断言无效/过期、或签名凭证是本次登录后新登记的 → `403`。
+      operationId: finishStepUpPasskey
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: 一次性凭证
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StepUpResult" }
+        "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
 
   /v1/auth/recovery/status:
@@ -788,7 +857,7 @@ paths:
 
         会话有效期 10 分钟，`pollInterval` 是建议轮询间隔（秒）。限速 10/min/IP，超限 `429`。
 
-        错误 `400`：`deviceName` 为空或超过 64 字符、`scopes` 为空或含未知 scope。
+        错误 `400`：`deviceName` 为空或超过 64 字节、`scopes` 为空或含未知 scope。
       operationId: createCLIAuthSession
       security: []
       requestBody:
@@ -1022,7 +1091,7 @@ paths:
         在批准后拿到属于发起者的 `registrationToken`（#625）。
 
         会话有效期 10 分钟，`pollInterval` 是建议轮询间隔（秒），`kind` 恒为 `passkey`。
-        `deviceName` 为空或超过 64 字符 `400`。
+        `deviceName` 为空或超过 64 字节 `400`。
       operationId: createPasskeyEnrollSession
       security: [{ session: [] }]
       requestBody:
@@ -1071,8 +1140,12 @@ paths:
       summary: 匿名查补建会话（IP 限速 10/min）
       description: |
         新设备扫码后打开授权页时用：只回最小视图（`sessionId` / `status` / `initiatorName` /
-        `deviceHint` / `expiresAt`），**不含** secret 与 user_id。`initiatorName` 所有状态都回
+        `deviceHint` / `userCode` / `expiresAt`），**不含** secret 与 user_id。`initiatorName` 所有状态都回
         （建会话时已存 user_id），让新设备在 pending 态就能核对「给哪个账号加 Passkey」。
+
+        `userCode` 对匿名调用者也返回（#598⑧：刷新后仍要能核对短码）。它因此从「只存在于
+        旧设备屏幕」变成「知道 sessionId 就能读到」——授权链接里本来就有 sessionId，且敲门
+        仍需要 nonce 或这串短码，增量可见面仅此一项（#886 review #5）。
 
         kind 不匹配（apikey-kind 会话）也回 `404`。
       operationId: getPasskeyEnrollSession
@@ -1324,13 +1397,19 @@ paths:
       description: |
         只有会话发起者（建会话时写入的 `user_id`）可以批准；`user_id` 不会被批准者覆盖，
         批准后新设备的 `poll` 才能拿到归属发起者的 attestation options。
+
+        批准 = 用会话给账号加一枚登录凭据，因此与补建 Passkey 同口径：已有密码的账户必须
+        在 body 里给 `currentPassword`，没密码但有 Passkey 的账户给 `stepUpToken`；缺少或无效
+        → `403`。两者都没有的零因子账户可省略（残余面见 `POST /v1/auth/recovery/regenerate`）。
+
         非发起者一律回 `404`（与 `watch` 一致，不泄露会话是否存在）——属主校验先于
-        惰性过期迁移，因此会话即使已过期也同样是 `404`，不会变成 `409`。
+        惰性过期迁移与复核，因此会话即使已过期也同样是 `404`，不会变成 `409`，也不会因为
+        缺复核材料变成 `403`。
         属主校验也先于 kind guard：非发起者拿 apikey-kind 会话的 id 来批准回 `404`
         （不是 `400`，少一层存在性泄露）；发起者操作 apikey-kind 会话才是 `400`。
         发起者操作过期会话则回 `409`（body `{"status":"expired"}`）。
-        错误：参数不合法 `400`；会话不存在或不是发起者 `404`；状态不对 `409`
-        （body `{"status":"<当前状态>"}`）；其它 `500`。
+        错误：参数不合法 `400`；会话不存在或不是发起者 `404`；需要复核/复核失败 `403`；
+        状态不对 `409`（body `{"status":"<当前状态>"}`）；其它 `500`。
       operationId: approvePasskeyEnrollment
       security: [{ session: [] }]
       parameters:
@@ -1339,6 +1418,11 @@ paths:
           required: true
           schema: { type: string }
           description: 补建会话 id
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasskeyEnrollApproveRequest" }
       responses:
         "200":
           description: 已批准
@@ -1347,6 +1431,7 @@ paths:
               schema: { $ref: "#/components/schemas/PasskeyEnrollStatusResult" }
         "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "404": { $ref: "./resource.yaml#/components/responses/AuthError404" }
         "409": { $ref: "./resource.yaml#/components/responses/AuthFlow409" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
@@ -1877,6 +1962,11 @@ components:
         newPassword:
           type: string
           description: 8–128 字符（按 rune 计），不能全为空白
+        stepUpToken:
+          type: string
+          description: |
+            首次设密码且账号已有 Passkey 时的复核凭证（`POST /v1/auth/stepup/passkey` 换得，
+            一次性）。没有任何密码与 Passkey 的账户可省略（只能自举第一个凭据）。
 
     PasswordRemoveRequest:
       type: object
@@ -1931,6 +2021,28 @@ components:
           type: array
           items: { type: string }
           description: 8 个一次性恢复码明文；无码时是 `[]`（不是 `null`）
+
+    RecoveryRegenerateRequest:
+      type: object
+      description: |
+        重新生成恢复码的身份复核材料（#598）：已设置密码时给 `currentPassword`，
+        未设置密码时给 `stepUpToken`。两者都缺 → `403`。
+      properties:
+        currentPassword:
+          type: string
+          description: 当前密码（已设置密码的账户必带）
+        stepUpToken:
+          type: string
+          description: 由 `POST /v1/auth/stepup/passkey` 换得的一次性凭证（未设置密码的账户必带）
+
+    StepUpResult:
+      type: object
+      required: [ok, stepUpToken]
+      properties:
+        ok: { type: boolean }
+        stepUpToken:
+          type: string
+          description: 一次性凭证（5 分钟内有效，用完即焚）
 
     RecoveryStatus:
       type: object
@@ -1988,7 +2100,11 @@ components:
       type: object
       required: [name, scopes]
       properties:
-        name: { type: string }
+        name:
+          type: string
+          description: |
+            非空（TrimSpace 后）；≤64 个字符（按 rune 计）。缺失/空/全空白 → `400`
+            （与服务端同一判据；前端校验只是提前拦截）。
         scopes:
           type: array
           minItems: 1
@@ -2026,7 +2142,7 @@ components:
       properties:
         deviceName:
           type: string
-          description: 设备名（如 hostname）；非空且 ≤64 字符（先 TrimSpace）
+          description: 设备名（如 hostname）；非空且 ≤64 字节（先 TrimSpace；判据是 len()，不是字符数）
         scopes:
           type: array
           minItems: 1
@@ -2091,7 +2207,7 @@ components:
           type: string
           description: 明文 API Key（**仅此一次**，之后不再返回）
         keyId: { type: string, description: 已签发 Key 的 id }
-        name: { type: string, description: 已签发 Key 的名称 }
+        name: { type: string, description: "已签发 Key 的名称（≤64 个字符，按 rune 计；与 deviceName 的字节判据不同）" }
         scopes:
           type: array
           items: { type: string }
@@ -2123,7 +2239,20 @@ components:
       properties:
         deviceName:
           type: string
-          description: 发起设备名；非空且 ≤64 字符（先 TrimSpace）
+          description: 发起设备名；非空且 ≤64 字节（先 TrimSpace）
+
+    PasskeyEnrollApproveRequest:
+      type: object
+      description: |
+        批准时的身份复核材料（#598⑤ review）：已设密码给 `currentPassword`，无密码但有
+        Passkey 给 `stepUpToken`。两者都缺时，只有零因子账户（无密码、无 Passkey）能通过。
+      properties:
+        currentPassword:
+          type: string
+          description: 当前密码（已设置密码的账户必带，错误或凭据不新鲜 `403`）
+        stepUpToken:
+          type: string
+          description: 由 `POST /v1/auth/stepup/passkey` 换得的一次性凭证（无密码的账户必带）
 
     PasskeyEnrollCreated:
       type: object
@@ -2161,6 +2290,9 @@ components:
         deviceHint:
           type: string
           description: 新设备自报的设备信息；只在 requested 之后有值（**缺省**表示还没有）
+        userCode:
+          type: string
+          description: 本次授权的短码（#598⑧），新设备拿它与旧设备屏幕核对；**缺省**表示拿不到
         expiresAt: { type: integer, format: int64 }
 
     PasskeyEnrollWatchView:
@@ -2181,6 +2313,11 @@ components:
         requesterUserAgent:
           type: string
           description: 敲门那一侧的 User-Agent（已裁剪；**缺省**表示还没有）
+        userCode:
+          type: string
+          description: |
+            本次授权的短码（#598），旧设备据此与新设备屏幕核对「两边一致再批准」；
+            请求来自不认识的会话时缺省。
         expiresAt: { type: integer, format: int64 }
 
     PasskeyEnrollPollResult:
@@ -2225,6 +2362,9 @@ components:
       required: [secret]
       properties:
         secret: { type: string, description: 后续 `poll` 用的明文 secret（仅此一次返回） }
+        userCode:
+          type: string
+          description: 本次授权的短码（#598），等待页用于「两边码一致再批准」
 
     PasskeyEnrollCompleteResult:
       type: object

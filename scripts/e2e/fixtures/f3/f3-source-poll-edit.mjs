@@ -136,7 +136,15 @@ export async function sourcePollEdit(d) {
   assert.equal(await kv('排期'), EDIT_EXPR + ' · UTC', '详情页的排期必须是新表达式，实际 ' + await kv('排期'));
   assert.equal(await kv('单次超时'), '12000 ms', '没改的超时必须保持原值');
   await goto('sources', 'namespace=default&edit=' + SOURCE);
-  await page.waitForFunction((name) => document.querySelector('#f-name')?.value === name, SOURCE, { timeout: 20000 });
+  await page.waitForFunction(
+    ([name, expr]) => {
+      const max = document.querySelector('#f-poll-maxitems');
+      const e = document.querySelector('#f-expr');
+      return document.querySelector('#f-name')?.value === name && max?.value === '42' && e?.value === expr;
+    },
+    [SOURCE, EDIT_EXPR],
+    { timeout: 20000 },
+  );
   assert.equal(await page.locator('#f-poll-maxitems').inputValue(), '42', '重新打开必须看到新值');
   assert.equal(await page.locator('#f-expr').inputValue(), EDIT_EXPR, '重新打开必须看到新排期');
   await page.locator('#modal-cancel').click();

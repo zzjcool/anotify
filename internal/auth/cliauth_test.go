@@ -47,7 +47,6 @@ func TestCliAuth_CreateSession_Success(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 
-	// 验证返回字段
 	if !strings.HasPrefix(created.SessionID, "cas_") {
 		t.Errorf("SessionID 前缀错误: %q", created.SessionID)
 	}
@@ -138,7 +137,6 @@ func TestCliAuth_StateMachine_AllTransitions(t *testing.T) {
 		t.Errorf("Scopes got %v want [notify:send]", res.Scopes)
 	}
 
-	// 验证 consumed
 	got, _ := db.GetCliAuthSession(created.SessionID)
 	if got.Status != store.CliAuthConsumed {
 		t.Errorf("status got %q want consumed", got.Status)

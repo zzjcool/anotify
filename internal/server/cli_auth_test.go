@@ -103,7 +103,6 @@ func setupAgentLoginFixture(t *testing.T) func() {
 	return cleanup
 }
 
-// doReq 发请求，返回响应。
 func doReq(t *testing.T, env *cliAuthTestEnv, method, path string, body any, withCookie bool) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
@@ -136,7 +135,6 @@ func decodeBody(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
 func TestCliAuthCreateSession(t *testing.T) {
 	env := newCliAuthTestEnv(t)
 
-	// 正常建会话
 	rr := doReq(t, env, "POST", "/v1/cli-auth/sessions",
 		map[string]any{"deviceName": "my-macbook", "scopes": []string{"notify:send"}}, false)
 	if rr.Code != 200 {
@@ -156,7 +154,6 @@ func TestCliAuthCreateSession(t *testing.T) {
 	if m["authUrl"] == nil {
 		t.Fatal("authUrl 为空")
 	}
-	// authUrl 应含 sessionId
 	authURL, _ := m["authUrl"].(string)
 	if !strings.Contains(authURL, sid) {
 		t.Errorf("authUrl %q 不含 sessionId %q", authURL, sid)
@@ -288,7 +285,6 @@ func TestCliAuthPollOnceKey(t *testing.T) {
 	env := newCliAuthTestEnv(t)
 	created := createSessionHelper(t, env)
 
-	// 先批准
 	rr := doReq(t, env, "POST", "/v1/cli-auth/sessions/"+created.sessionID+"/approve",
 		map[string]any{"scopes": []string{"notify:send"}}, true)
 	if rr.Code != 200 {
@@ -312,7 +308,6 @@ func TestCliAuthPollOnceKey(t *testing.T) {
 		t.Fatal("首次 poll 应返回明文 apiKey")
 	}
 
-	// 验证 Key 真可用
 	_, _, err := env.keys.ValidateKey(apiKey)
 	if err != nil {
 		t.Errorf("领证的 Key 不可用: %v", err)
@@ -338,7 +333,6 @@ func TestCliAuthPollWrongSecret(t *testing.T) {
 	env := newCliAuthTestEnv(t)
 	created := createSessionHelper(t, env)
 
-	// 批准
 	_ = doReq(t, env, "POST", "/v1/cli-auth/sessions/"+created.sessionID+"/approve",
 		map[string]any{"scopes": []string{"notify:send"}}, true)
 
@@ -369,7 +363,6 @@ func TestCliAuthDenyFlow(t *testing.T) {
 	env := newCliAuthTestEnv(t)
 	created := createSessionHelper(t, env)
 
-	// deny
 	rr := doReq(t, env, "POST", "/v1/cli-auth/sessions/"+created.sessionID+"/deny", nil, true)
 	if rr.Code != 200 {
 		t.Fatalf("deny status=%d", rr.Code)
@@ -462,7 +455,6 @@ func TestCliAuthQR(t *testing.T) {
 func TestKeysSelf(t *testing.T) {
 	env := newCliAuthTestEnv(t)
 
-	// 建一个 Key
 	plaintext, _, err := env.keys.CreateKey(env.userID, "test-key", []string{"notify:send"})
 	if err != nil {
 		t.Fatalf("CreateKey: %v", err)
@@ -609,8 +601,6 @@ func TestClientIPTrustProxy(t *testing.T) {
 		t.Errorf("trustProxy=true 但无 XFF 应回退 RemoteAddr, got %q want 203.0.113.2", got)
 	}
 }
-
-// --- helpers ---
 
 type createdSession struct {
 	sessionID string

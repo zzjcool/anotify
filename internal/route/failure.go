@@ -45,6 +45,14 @@ func TaskFailureReason(task *store.Task) string {
 }
 
 // DispatchFailure 落一条终态失败事实并（声明允许时）派发兜底；幂等判据在 store 同一事务里。
+//
+// 自动续跑（#862）优先于兜底：失败码落在能力 `lifecycle.resume.when` 里、mode=rerun、
+// 本谱系的 auto_resumed 事实未到 maxRounds、能力仍在接单、预算还有余量时，用原参数原版本
+// 建一条 spec.rerunOf 指向本任务的新任务，并与失败事实**同一事务**落一条 reason=auto_resumed
+// 的事实例；否则原样走 onFailure。前置条件自己拦下的（resume_precheck_failed）与人的
+// cancel / abandon 永不再续 —— 那都不是外部故障。
+// 续跑是常规派发：不吃 FallbackClosingQuota，进 payload.resumeTasks 而不是 fallbackTasks；
+// 轮数在 RecordFailureFact 的事务里再判一次，没抢到额度的这次改按 onFailure 重规划。
 // 终态含 failed / abandoned / cancelled（#801）：取消也是链的终点，不落事实就等于
 // 整条 trace 静默停摆；是否真的派兜底仍由 onFailure.reasons 的作用域决定。
 //
@@ -57,34 +65,67 @@ func (r *Router) DispatchFailure(ctx context.Context, task *store.Task) error {
 	if task.Phase != store.TaskFailed && task.Phase != store.TaskAbandoned && task.Phase != store.TaskCancelled {
 		return nil
 	}
-	fact, planErr := r.failureFact(ctx, task)
-	fact.MarkDispatched = planErr == nil
-	fact.Now = r.Now()
-	if _, err := r.db.RecordFailureFact(ctx, fact); err != nil {
-		return errors.Join(planErr, err)
-	}
-	return planErr
+	return r.dispatchFailure(ctx, task, func(fact store.FailureFact) (bool, error) {
+		return r.db.RecordFailureFact(ctx, fact)
+	})
 }
 
-func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.FailureFact, error) {
+func (r *Router) dispatchFailure(ctx context.Context, task *store.Task, record func(store.FailureFact) (bool, error)) error {
+	allowResume := true
+	for {
+		fact, planErr := r.failureFact(ctx, task, allowResume)
+		fact.MarkDispatched = planErr == nil
+		fact.Now = r.Now()
+		_, err := record(fact)
+		if errors.Is(err, store.ErrResumeRoundsExhausted) && allowResume {
+			allowResume = false
+			continue
+		}
+		return errors.Join(planErr, err)
+	}
+}
+
+func (r *Router) failureFact(ctx context.Context, task *store.Task, allowResume bool) (store.FailureFact, error) {
 	reason := TaskFailureReason(task)
 	var (
 		plan    *Plan
 		planErr error
+		resumed *resumeOutcome
 	)
-	fallback, err := r.failureFallback(ctx, task)
+	capability, err := r.failureCapability(ctx, task)
 	if err != nil {
 		planErr = err
-	} else if fallback != nil && fallbackApplies(fallback, reason) {
-		plan, planErr = r.fallbackPlan(ctx, task, fallback, reason)
+	} else if capability != nil {
+		if allowResume {
+			resumed, planErr = r.resumePlan(ctx, task, capability.Spec.Lifecycle.Resume, reason)
+		}
+		if planErr == nil && resumed == nil {
+			fallback := capability.Spec.Lifecycle.OnFailure
+			if fallback != nil && fallbackApplies(fallback, reason) {
+				plan, planErr = r.fallbackPlan(ctx, task, fallback, reason)
+			}
+		}
 	}
-	created := []string{}
+	fallbackTasks := []string{}
+	resumeTasks := []string{}
 	fact := store.FailureFact{TaskID: task.ID}
-	if plan != nil {
+	switch {
+	case resumed != nil:
+		resumeTasks = append(resumeTasks, resumed.Task.ID)
+		fact.Resume = &store.ResumeLimit{RootTaskID: resumed.Root, MaxRounds: resumed.MaxRounds}
+		fact.Dispatch = store.OutcomeDispatchInputs{
+			NamespaceID:  task.NamespaceID,
+			TraceID:      task.TraceID,
+			ParentTaskID: task.ID,
+			Now:          r.Now(),
+			Tasks:        []*store.Task{resumed.Task},
+			Observations: []store.Event{resumed.Fact},
+		}
+	case plan != nil:
 		tasks := plan.Tasks(task.ID)
-		created = make([]string, 0, len(tasks))
+		fallbackTasks = make([]string, 0, len(tasks))
 		for _, child := range tasks {
-			created = append(created, child.ID)
+			fallbackTasks = append(fallbackTasks, child.ID)
 		}
 		fact.Dispatch = store.OutcomeDispatchInputs{
 			NamespaceID:  task.NamespaceID,
@@ -99,7 +140,7 @@ func (r *Router) failureFact(ctx context.Context, task *store.Task) (store.Failu
 	payload, err := json.Marshal(map[string]any{
 		"taskId": task.ID, "capability": task.Capability,
 		"phase": task.Phase, "failureReason": reason, "error": task.Error,
-		"fallbackTasks": created,
+		"fallbackTasks": fallbackTasks, "resumeTasks": resumeTasks, "autoResumed": resumed != nil,
 	})
 	if err != nil {
 		return store.FailureFact{}, fmt.Errorf("失败事实: marshal: %w", err)
@@ -130,7 +171,7 @@ func failureObservationReason(task *store.Task) string {
 	return protocol.ReasonTaskFailed
 }
 
-func (r *Router) failureFallback(ctx context.Context, task *store.Task) (*artifact.Fallback, error) {
+func (r *Router) failureCapability(ctx context.Context, task *store.Task) (*store.CapabilityVersion, error) {
 	if task.CapabilityID == "" {
 		return nil, nil
 	}
@@ -141,37 +182,44 @@ func (r *Router) failureFallback(ctx context.Context, task *store.Task) (*artifa
 	if err != nil {
 		return nil, fmt.Errorf("读取失败任务的能力 %s: %w", task.Capability, err)
 	}
-	return capability.Spec.Lifecycle.OnFailure, nil
+	return capability, nil
 }
 
 const FallbackReasonParam = "failure_reason"
 
 func (r *Router) fallbackPlan(ctx context.Context, task *store.Task, fallback *artifact.Fallback, reason string) (*Plan, error) {
-	data, err := fallbackData(task.Params, fallback.Params, reason)
-	if err != nil {
-		return nil, err
+	platform := platformParams(task, reason)
+	for {
+		data, err := fallbackData(task.Params, fallback.Params, platform)
+		if err != nil {
+			return nil, err
+		}
+		plan, err := r.PlanFromFallback(ctx, task, fallback.To, data)
+		if err != nil {
+			return plan, err
+		}
+		// 平台注入的参数不是兜底的硬前提：目标是 additionalProperties:false 又没声明它时，
+		// 逐个撤掉重试，免得整条兜底只剩一条 param_type 剪枝（#862 review 2）。
+		name := prunedPlatformParam(plan, platform)
+		if name == "" {
+			return plan, nil
+		}
+		delete(platform, name)
 	}
-	plan, err := r.PlanFromFallback(ctx, task, fallback.To, data)
-	if err != nil || reason == "" || !prunedOnReasonParam(plan) {
-		return plan, err
-	}
-	if data, err = fallbackData(task.Params, fallback.Params, ""); err != nil {
-		return nil, err
-	}
-	return r.PlanFromFallback(ctx, task, fallback.To, data)
 }
 
-// prunedOnReasonParam 判剪枝是否正好落在平台注入的那个键上（根级关键词剪枝的 Field 是 params）。
-func prunedOnReasonParam(plan *Plan) bool {
+func prunedPlatformParam(plan *Plan, platform map[string]any) string {
 	for _, prune := range plan.Pruned {
-		if prune.Field == "params."+FallbackReasonParam {
-			return true
+		for name := range platform {
+			if prune.Field == "params."+name {
+				return name
+			}
 		}
 	}
-	return false
+	return ""
 }
 
-func fallbackData(parent json.RawMessage, declared map[string]any, reason string) (json.RawMessage, error) {
+func fallbackData(parent json.RawMessage, declared map[string]any, platform map[string]any) (json.RawMessage, error) {
 	merged := map[string]any{}
 	if len(parent) > 0 {
 		if err := json.Unmarshal(parent, &merged); err != nil {
@@ -181,8 +229,8 @@ func fallbackData(parent json.RawMessage, declared map[string]any, reason string
 	for name, value := range declared {
 		merged[name] = value
 	}
-	if reason != "" {
-		merged[FallbackReasonParam] = reason
+	for name, value := range platform { // 平台事实最高，但调用方会按目标 schema 撤掉它不认识的键
+		merged[name] = value
 	}
 	data, err := json.Marshal(merged)
 	if err != nil {

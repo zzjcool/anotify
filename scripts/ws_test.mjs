@@ -77,7 +77,6 @@ async function main() {
 
 	await new Promise((r) => setTimeout(r, 800)); // 等 hello
 
-	// 发一条通知
 	console.log("=== POST /v1/notify ===");
 	const resp = await fetch(BASE + "/v1/notify", {
 		method: "POST",

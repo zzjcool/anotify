@@ -63,6 +63,7 @@ common:
     discard_body: Los cambios de este formulario no se han guardado.
     discard_confirm: Descartar
     keep_editing: Seguir editando
+    input_title: 'Introduce un valor'
   undo:
     deleted: 'Se eliminó «{name}»'
     revoked: 'Se revocó «{name}»'
@@ -411,6 +412,8 @@ message:
     rerun_version_original: "Original v{n}"
     rerun_note: "Esto crea una tarea nueva; la original no cambia."
     rerun_params_hint: "Los parámetros se copian de la tarea original y se ajustan al contrato de la versión elegida (se rellenan los valores por defecto y se ignoran los campos fuera del contrato); si no cumple se rechaza: usa «Editar parámetros y ejecutar»."
+    rerun_resume_auto: "Esta capacidad declara reanudación automática (rerun): con {reasons} la plataforma crea otra tarea de reejecución, como máximo {rounds} ronda(s)."
+    rerun_resume_precheck: "Antes de reanudar comprueba {checks} en orden; si alguna no se cumple no se ejecuta (la reejecución manual desde aquí también), el intento termina como resume_precheck_failed y pasa al fallback (la tarea de fallback indica cuál)."
     rerun_running: "Ejecutando de nuevo…"
     rerun_gone: "Esta capacidad se eliminó o cambió de nombre; no se puede ejecutar de nuevo."
     rerun_prefill_unavailable: "El navegador no permitió guardar los parámetros (almacenamiento no disponible); vuelve a escribirlos en la página de la capacidad."
@@ -455,6 +458,20 @@ message:
     logs_expired_gone: "El archivo superó su plazo de retención o el nodo lo descartó, y no se recuperará."
     logs_not_archived: "Todavía no hay archivo de logs para esta ejecución"
     logs_not_archived_hint: "El nodo sigue ejecutando, o los logs aún no se han archivado; recarga al terminar."
+    logs_follow: "Seguir en vivo"
+    logs_follow_stop: "Dejar de seguir"
+    logs_live: "Siguiendo en vivo"
+    logs_snapshot: "Desde la instantánea del tramo final del hub (archivo del nodo no disponible)"
+    logs_stream_done: "Esta ejecución ya terminó"
+    logs_stream_replaced: "Una ejecución nueva reemplazó a esta — siguiendo la más reciente"
+    logs_snapshot_at: "Desde la instantánea del tramo final del hub (escrita en {at}), no es una lectura en vivo"
+    logs_follow_previous: "La ejecución anterior no admite seguimiento en vivo: vuelve a «actual»"
+    logs_offline: "El nodo está desconectado, así que no se puede leer el archivo de esta ejecución"
+    logs_timeout: "El nodo no respondió dentro del límite de tiempo"
+    logs_unreadable: "El archivo de registros del nodo no se puede leer"
+    logs_internal: "Error interno del hub; inténtalo de nuevo en un momento"
+    logs_stream_failed: "El flujo de registros se interrumpió: {reason}"
+    logs_stream_refused: "El servidor rechazó el seguimiento en vivo (límite de conexiones o sesión caducada); detenido, reintenta luego"
     emissions: "Hechos emit (incluye rechazos)"
     missing: "Falta el id de tarea en la URL."
     not_found: "Tarea inexistente, eliminada o de otro espacio."
@@ -650,6 +667,10 @@ keys:
     revoke: Revocar
   confirm:
     revoke: ¿Revocar "{name}"? Los Agents que lo usen ya no podrán reportar.
+    close_unsaved_title: 'Confirma antes de cerrar'
+    close_unsaved: 'No podrás volver a ver esta clave. ¿Ya la has guardado?'
+    close_unsaved_ok: 'Ya la guardé, cerrar'
+    close_unsaved_cancel: 'Seguir aquí'
   toast:
     revoked: Revocado "{name}"
     revoke_failed: 'Error al revocar: {msg}'
@@ -658,6 +679,8 @@ keys:
     created: Key creado
   error:
     no_scope: Selecciona al menos un ámbito
+    name_required: 'Ponle un nombre a esta clave para poder revocarla después'
+    name_too_long: 'El nombre admite hasta 64 caracteres (ahora {n})'
     no_plaintext: El servidor no devolvió el texto plano del Key
     create_failed: 'Error al crear: {msg}. Comprueba que el servidor esté activo y vuelve a intentarlo.'
   emptyTitle: 'Aún no hay claves de API'
@@ -666,10 +689,13 @@ security:
   subtitle: Passkey · Contraseña · Sesiones · Códigos de recuperación
   intro: 'Gestiona todo sobre quién eres: credenciales Passkey, contraseña, sesiones de acceso y códigos de recuperación. Es un eje distinto de a dónde van los eventos (capacidades y fuentes).'
   add_passkey: Añadir Passkey
+  stepup_body: 'Introduce tu contraseña actual para confirmar que eres tú.'
   passkey:
     title: Credenciales Passkey
     subtitle: Tus credenciales de acceso sin contraseña. Una cuenta puede tener varios Passkeys, sincronizados entre dispositivos del mismo ecosistema.
     count: ' credenciales'
+    name_label: 'Nombre'
+    name_confirm: 'Añadir'
   password:
     title: Acceso con contraseña
     subtitle: Una segunda forma de entrar además del Passkey, útil en dispositivos sin autenticador de plataforma. Cada cuenta conserva siempre al menos una forma de entrar
@@ -716,10 +742,20 @@ security:
     hint_none: Aún no hay códigos. Pulsa Regenerar para emitir un juego nuevo.
     hint_plaintext: Copia y guarda ahora · al salir o actualizar solo verás la cantidad restante
     confirm_regen: Regenerar anula de inmediato todos los códigos antiguos. ¿Continuar?
+    stepup_password_title: 'Confirma que eres tú'
+    stepup_password_body: 'Regenerar invalida todos los códigos anteriores. Introduce tu contraseña actual para continuar.'
+    stepup_continue: 'Continuar'
+    stepup_no_passkey: 'Este navegador no admite Passkey, así que no se puede verificar tu identidad otra vez. Configura antes una contraseña.'
+    stepup_no_passkey_setting: 'Este navegador no admite Passkey y la cuenta ya tiene una Passkey, así que no se puede verificar tu identidad para configurar la contraseña. Usa un navegador compatible con Passkey o el dispositivo donde está registrada.'
+    stepup_failed: 'No se pudo verificar tu identidad: {msg}'
+    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey), y esa credencial debe ser anterior a este inicio de sesión: una contraseña puesta o una Passkey añadida en esta sesión no cuenta, así que cierra sesión y vuelve a entrar. Una cuenta sin ninguna de las dos no puede regenerar: si se agotan los códigos ya no podrás entrar, así que configura antes una contraseña.'
+    stepup_requirement_have: 'Regenerar pide verificar de nuevo tu identidad (contraseña actual o Passkey). Esa credencial debe ser anterior a este inicio de sesión, así que si la pusiste o añadiste en esta sesión, cierra sesión y vuelve a entrar.'
+    stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que los códigos no se pueden regenerar. Inicia sesión con un código de recuperación y configura una contraseña; si se agotan, quedarás fuera.'
     toast_regen: Nuevos códigos generados — guárdalos ahora
     toast_regen_failed: No se pudo generar. Inténtalo de nuevo.
     toast_status_failed: No se pudo cargar el estado de los códigos
     copy_all: Copiar todos
+    copy_manual: 'El navegador no permitió escribir en el portapapeles. El texto de abajo está seleccionado: pulsa Ctrl/Cmd+C para copiar.'
     copy: Copiar
     copied: Copiado
     status_loading: Cargando…
@@ -743,7 +779,9 @@ security:
   revoke: Revocar
   last_active: Última actividad {time}
   prompt:
-    rename: 'Introduce un nuevo nombre para este Passkey:'
+    rename_title: 'Renombrar passkey'
+    rename_label: 'Nombre nuevo'
+    rename_save: 'Guardar'
   confirm:
     delete: '¿Eliminar Passkey "{name}"?
 
@@ -2231,6 +2269,7 @@ trace:
     pruned_link: 'Ver detalle de la poda'
     empty: "Esta traza no envió tareas."
     no_pruned: "No hay registros de poda retenidos."
+    autorefresh: "Actualización automática (cada {n} s)"
     missing: "Falta el ID de traza en la URL (?traceId=trace_xxx)."
 
 srcpage:
@@ -2640,7 +2679,8 @@ uxaudit:
     session_empty_title: 'No hay sesiones activas'
     default_new_name: 'Dispositivo nuevo'
     alert_no_webauthn: 'Este navegador no admite WebAuthn, así que no se puede añadir un Passkey. Usa la última versión de Chrome, Safari o Firefox.'
-    prompt_new_name: 'Ponle un nombre a este Passkey (por ejemplo, «Móvil principal»):'
+    prompt_new_name_title: 'Ponle nombre a este passkey'
+    prompt_new_name_hint: 'El nombre solo sirve para distinguirlo en tu propia lista de dispositivos.'
 
   work:
     spark_na: Sin datos de tendencia

@@ -712,8 +712,11 @@ components:
             | 特性名 | 含义 |
             | --- | --- |
             | `lease.ack.reject` | 节点理解 `lease.ack{accepted=false}`：立刻收敛执行，不再续租/重发（#791） |
+            | `resume.precheck` | 节点理解 `task.dispatch.resume`：执行前跑能力 `lifecycle.resume.preCheck`（#862） |
 
             没声明 `lease.ack.reject` 的节点收不到续租否定回执（旧契约：静默）。
+            没声明 `resume.precheck` 的节点收不到 `resume=true` 的派发：旧解码器会忽略该字段
+            直接执行入口脚本，中枢不能让它冒充「前置条件已检查」。
           items:
             type: string
     WelcomeFrame:
@@ -876,6 +879,17 @@ components:
             中枢给出的**派发窗口**（初值 30s，A3，UTC）。中枢与节点用同一个窗口判 pending
             reservation 的有效期：Node 从 accept 到 grant 的有界期限就是它。
             它**不含**执行 lease/token/slot 授权。
+        resume:
+          type: boolean
+          description: |
+            这次派发是**续跑/重跑**（任务 `spec.rerunOf` 非空，#862）：包括平台在失败后
+            自动续跑的任务，也包括人通过 `POST …/tasks/{id}/rerun` 发起的重跑（后者在新
+            trace 上）。为真时节点在执行前跑能力 `lifecycle.resume.preCheck`：任一非零 →
+            整次 attempt 以 `resume_precheck_failed` 失败，入口脚本不执行（与 `run.entrypoint`
+            同一沙箱、同一 `requires`，中枢侧从不执行它）。人工重跑一条**已成功**的任务
+            同样会先过前置条件，所以也可能以 `resume_precheck_failed` 结束。
+            省略 = false（首次执行）。只有 `hello.protocolFeatures` 声明了 `resume.precheck`
+            的节点才会收到本字段为 true 的派发（旧节点会忽略它直接执行入口脚本）。
     TaskAcceptFrame:
       type: object
       description: |
@@ -1560,6 +1574,13 @@ components:
           description: |
             时间窗（0/省略 = 不限）。节点用自己的当前时间算阈值，只回采集时间不早于阈值的记录；
             中枢不按服务器时钟二次过滤。
+        afterSequence:
+          type: integer
+          minimum: 0
+          description: |
+            增量续读点（0/省略 = 从头）：只回 `sequence` 大于它的记录。实时跟随（SSE）首帧之后
+            每秒读一次同一份索引，靠它跳过已发过的记录（#810）。老节点忽略这个键只会多回几行，
+            中枢仍按序号去重——不是正确性问题。
     LogLine:
       type: object
       description: |

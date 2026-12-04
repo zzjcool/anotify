@@ -647,7 +647,7 @@ func startLogsRequest(e *env, taskID string, attempt int, tailLines, sinceSecond
 	}, 1)
 	go func() {
 		result, err := e.hub.RequestLogs(context.Background(), e.ns.ID, taskID, attempt, false,
-			tailLines, sinceSeconds, timeout)
+			tailLines, sinceSeconds, 0, timeout)
 		ch <- struct {
 			result *LogsResult
 			err    error

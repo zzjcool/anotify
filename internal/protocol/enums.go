@@ -190,6 +190,9 @@ const (
 	// 派发不出去，任务不再重排（failed，attempt 仍为 0）。它不是执行失败（没有进程跑过，
 	// 也没有 infra 事实），所以不归 abandoned。
 	ReasonDispatchUnreachable = "dispatch_unreachable"
+	// ReasonResumePreCheckFailed 是能力的 resume.preCheck 未满足（#862）：续跑那一轮在
+	// exec 之前就被拦下，入口脚本从未执行，所以不计入能力自身的失败码语义。
+	ReasonResumePreCheckFailed = "resume_precheck_failed"
 
 	// 派发期观察原因（剪枝，不是任务失败）。
 	ReasonDownstreamMissing = "downstream_missing"
@@ -219,6 +222,11 @@ const (
 	ReasonOutcomeDropped       = "outcome_dropped"        // 选中空动作结局（drop: []）
 	ReasonTaskFailed           = "task_failed"            // 没有结局表的任务终态失败观察行（payload 带 failureReason）。
 	ReasonOutcomeError         = "outcome_error"          // 结局派发本身失败（#802）：payload 带 error，链已断不再是「全部成功」。
+	// ReasonAutoResumed 是「外部故障后平台按能力的 resume 声明自动续了一轮」（#862）：
+	// payload 带 taskId（失败任务）/ rerunTaskId（新建的续跑任务）/ resumeRoot（谱系根）/
+	// round / maxRounds。它替代 onFailure，是续跑任务唯一的自动来源事实；
+	// 它**不是剪枝**（任务真的建出来了），status.pruned / prunedCount 都不算它。
+	ReasonAutoResumed = "auto_resumed"
 )
 
 // pruneReasons 是「事件已接收、下游没建 task」的观察原因（capability.md §8.3）。
@@ -246,6 +254,7 @@ var routeObservationReasons = []string{
 	ReasonOutcomeDropped,
 	ReasonOutcomeNotDeclared,
 	ReasonOutcomeError,
+	ReasonAutoResumed,
 }
 
 func IsRouteObservationReason(reason string) bool {
@@ -302,6 +311,7 @@ var taskFailureReasons = []string{
 	ReasonStaleConfig,
 	ReasonSlotUnavailable,
 	ReasonDispatchUnreachable,
+	ReasonResumePreCheckFailed,
 }
 
 func IsTaskFailureReason(reason string) bool {

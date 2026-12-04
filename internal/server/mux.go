@@ -283,7 +283,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		rl:       lims,
 	}
 
-	enrollH := &passkeyEnrollHandler{mgr: enrollMgr, db: db, rl: lims}
+	enrollH := &passkeyEnrollHandler{mgr: enrollMgr, db: db, rl: lims, svc: authSvc}
 
 	// 自带 agent 二进制（CONTRACT-agent-upgrade §2）：中枢同时是节点的**升级源**。
 	// 文件不存在 = 功能未启用（loadAgentBinary 只 WARN），此时 GET /v1/node/binary
@@ -381,6 +381,12 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		rl:      lims,
 		display: &nsDisplay{},
 	}
+	// 尾段日志快照的后台写者（#810 review）：读路径只入队，库写与关停收尾都在 app 上。
+	deps.LogTails = newLogTailWriter(db, slog.Default())
+	app.runBackgroundLoop(ctx, "log-tail", func(loopCtx context.Context) error {
+		deps.LogTails.Run(loopCtx)
+		return nil
+	})
 
 	var artifactGC *resultspool.GC
 	if spool != nil && cfg.ArtifactGCInterval() > 0 {
@@ -465,6 +471,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	// 恢复码：regenerate/status 需登录；login 走 /v1/auth/ 兜底（匿名）。
 	mux.Handle("/v1/auth/recovery/regenerate", noStore(sessMW(http.HandlerFunc(authH.recoveryRegenerate))))
 	mux.Handle("/v1/auth/recovery/status", noStore(sessMW(http.HandlerFunc(authH.recoveryStatus))))
+	mux.Handle("/v1/auth/stepup/passkey/options", noStore(sessMW(http.HandlerFunc(authH.stepUpOptions))))
+	mux.Handle("/v1/auth/stepup/passkey", noStore(sessMW(http.HandlerFunc(authH.stepUpAssertion))))
 	mux.Handle("/v1/auth/", noStore(http.HandlerFunc(authH.ServeHTTP)))
 	// 以下需登录会话（Cookie）
 	mux.Handle("/v1/keys", noStore(sessMW(keysH)))
