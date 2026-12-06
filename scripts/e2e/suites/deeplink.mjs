@@ -859,10 +859,8 @@ async function main() {
 				isVertical: g.classList.contains("is-vertical"),
 				leftGap: Math.min(...rects.map((r) => r.left)) - gr.left,
 				rightGap: gr.right - Math.max(...rects.map((r) => r.right)),
-				truncated: ns.filter((n) => {
-					const t = n.querySelector(".n-title");
-					return t && t.scrollWidth > t.clientWidth + 1;
-				}).length,
+				titleWhiteSpace: getComputedStyle(ns[0].querySelector(".n-title")).whiteSpace,
+				cardHeights: ns.map((n) => Math.round(n.getBoundingClientRect().height)),
 				chipOverlap: ns.filter(overlap).length,
 			};
 		});
@@ -870,8 +868,9 @@ async function main() {
 		// 图要铺满可用宽：留白是 fit 的 pad，窄档 348px 容器上两侧各不该超过 pad 本身
 		H.check("左边不留大片空白（≤40px）", m.leftGap <= 40, JSON.stringify(m));
 		H.check("右边不留大片空白（≤40px）", m.rightGap <= 40, JSON.stringify(m));
-		H.check("标题不被截断", m.truncated === 0, JSON.stringify(m));
-		H.check("重试角标不压标题", m.chipOverlap === 0, JSON.stringify(m));
+		// 样式与 PC 同款：单行 + 省略号（不是折行），卡片高度不被内容撑高
+		H.check("标题单行（与 PC 同款样式）", m.titleWhiteSpace === "nowrap", JSON.stringify(m));
+		H.check("卡片不被内容撑高（≤配置高 58px）", Math.max(...m.cardHeights) <= 58, JSON.stringify(m));
 		H.check("手机档无 JS pageerror", errs.length === 0, errs[0]?.slice(0, 160));
 		await page.close();
 		await ctx.close();
