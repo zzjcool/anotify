@@ -828,6 +828,55 @@ async function main() {
 		await ctx.close();
 	}
 
+	console.log("--- 链路页：手机档铺满容器宽（390） ---");
+	{
+		const ctx = await browser.newContext({
+			viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2,
+		});
+		await H.mockExternalCdn(ctx);
+		await injectSession(ctx, s.session, server.base);
+		const page = await ctx.newPage();
+		const errs = [];
+		page.on("pageerror", (e) => errs.push(String(e)));
+		await page.goto(
+			server.base + "/trace.html?namespace=" + NS + "&traceUID=" + encodeURIComponent(traceUID),
+			{ waitUntil: "load", timeout: 15000 },
+		);
+		await H.waitForAppReady(page, "workspace");
+		await page.locator("#trace-graph [data-node-id]").first().waitFor({ timeout: 10000 });
+		const m = await page.evaluate(() => {
+			const g = document.querySelector("#trace-graph");
+			const ns = [...g.querySelectorAll(".wf-node")];
+			const rects = ns.map((n) => n.getBoundingClientRect());
+			const gr = g.getBoundingClientRect();
+			const overlap = (n) => {
+				const c = n.querySelector(".n-attempts"), t = n.querySelector(".n-title");
+				if (!c || !t) return false;
+				const a = c.getBoundingClientRect(), b = t.getBoundingClientRect();
+				return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+			};
+			return {
+				isVertical: g.classList.contains("is-vertical"),
+				leftGap: Math.min(...rects.map((r) => r.left)) - gr.left,
+				rightGap: gr.right - Math.max(...rects.map((r) => r.right)),
+				truncated: ns.filter((n) => {
+					const t = n.querySelector(".n-title");
+					return t && t.scrollWidth > t.clientWidth + 1;
+				}).length,
+				chipOverlap: ns.filter(overlap).length,
+			};
+		});
+		H.check("手机档仍是横向（用户第二轮裁决）", m.isVertical === false, JSON.stringify(m));
+		// 图要铺满可用宽：留白是 fit 的 pad，窄档 348px 容器上两侧各不该超过 pad 本身
+		H.check("左边不留大片空白（≤40px）", m.leftGap <= 40, JSON.stringify(m));
+		H.check("右边不留大片空白（≤40px）", m.rightGap <= 40, JSON.stringify(m));
+		H.check("标题不被截断", m.truncated === 0, JSON.stringify(m));
+		H.check("重试角标不压标题", m.chipOverlap === 0, JSON.stringify(m));
+		H.check("手机档无 JS pageerror", errs.length === 0, errs[0]?.slice(0, 160));
+		await page.close();
+		await ctx.close();
+	}
+
 	console.log("--- 链路页：重跑的多次尝试各占一个节点（#880） ---");
 	{
 		const ctx = await browser.newContext();

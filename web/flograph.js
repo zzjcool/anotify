@@ -3426,7 +3426,9 @@
 			const view = scroll.getBoundingClientRect();
 			if (!view.width || !view.height) return 1;
 			const target = box || { w: geo.contentW, h: geo.contentH };
-			const pad = 48;
+			/* 留白跟布局档位走：硬编码 48 在桌面 1110px 上只是 9%，在手机 348px
+			 * 容器上两侧共 96px（28% 的宽度）—— 图永远铺不满，右边空一截。 */
+			const pad = isNarrow() ? SILK_CFG.mobile.PAD : 34;
 			const s = Math.min((view.width - pad * 2) / target.w, (view.height - pad * 2) / target.h);
 			return Math.max(0.2, Math.min(1, s));
 		}
