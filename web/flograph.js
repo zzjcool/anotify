@@ -2575,12 +2575,26 @@
 			if (vertical) return computeGeoVertical(inset);
 			const nm = isNarrow() ? SILK_CFG.mobile : SILK_CFG;
 			const P = nm.PAD;
-			const W = nm.W;
+			let W = nm.W;
 			const H = nm.H;
 			const GX = nm.GX;
 			const GY = nm.GY;
-			const TRIGW = nm.TRIGW;
+			let TRIGW = nm.TRIGW;
 			const TOP = inset;
+			/* 窄档按容器实宽收窄：手机 342px 装 6 个横排节点，固定 148px 宽的卡
+			 * 排出来 874px，fit 只能缩到 0.29 —— 字读不出、下面空一大片、还提示
+			 * 「可横向拖动」。收窄到 MINW 仍装不下才退回横向滚动。 */
+			if (isNarrow()) {
+				const cols = G.maxDepth + 1;
+				const avail = layoutWidth() - P * 2;
+				const trigW = trigger ? nm.TRIGW + GX : 0;
+				const fitW = Math.floor((avail - trigW - (cols - 1) * GX) / cols);
+				if (fitW < W) {
+					const k = Math.max(nm.MINW, fitW) / W;
+					W = Math.max(nm.MINW, fitW);
+					TRIGW = Math.round(nm.TRIGW * k);
+				}
+			}
 			// 触发器列只在**真有触发器节点**时占位。
 			// 无底图的链路（首页只画执行链、或源已被删）里没有 __trigger__ 节点，
 			// 无条件留 198+92px 会让整张图整体右移，左边空出一大片空白 —— 看上去
@@ -2716,21 +2730,46 @@
 			const availW = layoutWidth();
 			const P = inset;
 			const inner = Math.max(cfg.MINW, availW - inset * 2);
-			const fitW = Math.floor((inner - (cols - 1) * GX) / cols);
-			const W = Math.max(cfg.MINW, Math.min(cfg.W, fitW));
-			const innerW = cols * W + (cols - 1) * GX;
+			/* 窄档每行**只放一个**节点：同 depth 的兄弟纵向排开，而不是并排。
+			 * 原来 cols=maxRow+1 把宽度按兄弟数平分，手机 342px 两个兄弟就只剩
+			 * 124px（MINW），卡片只占一半宽、名字被截成「anotify…」。
+			 * 纵向滚动是天然的（下面还有 498px 高的舞台），不需要省高度。 */
+			const oneCol = isNarrow();
+			const effCols = oneCol ? 1 : cols;
+			// 单列时允许吃满容器宽（MINW 只在多列平分时才需要兜底）
+			const floorW = oneCol ? 0 : cfg.MINW;
+			const fitW = Math.floor((inner - (effCols - 1) * GX) / effCols);
+			const capW = oneCol ? Math.max(cfg.W, inner) : cfg.W;
+			const W = Math.max(floorW, Math.min(capW, fitW));
+			const innerW = effCols * W + (effCols - 1) * GX;
 			// 触发器占**顶部整行**（横贯画布）；节点列在它下面居中
 			const trigW = trigger ? Math.max(innerW, inner) : 0;
 			const offX = P + Math.max(0, Math.floor((inner - innerW) / 2));
 			const topOff = trigger ? H + GY : 0;
+			/* 单列时每行只放一个节点：全局游标按 (depth, row) 顺序往下排，
+			 * 否则相邻 depth 的累计量各算各的，record 会和 review 撞在同一 y。 */
+			const single = nodes
+				.filter((n) => n.id !== ROOT_ID)
+				.slice()
+				.sort((a, b) => {
+					const da = G.depth.get(a.id) || 0, db = G.depth.get(b.id) || 0;
+					return da - db || (G.row.get(a.id) || 0) - (G.row.get(b.id) || 0);
+				});
+			const slotOf = new Map();
+			single.forEach((n, i) => slotOf.set(n.id, i));
 			for (const n of nodes) {
 				if (n.id === ROOT_ID) continue;
 				const d = G.depth.get(n.id) || 0;
 				const r = G.row.get(n.id) || 0;
 				n.depth = d;
 				n.row = r;
-				n.x = offX + r * (W + GX);
-				n.y = P + topOff + d * (H + GY);
+				if (oneCol) {
+					n.x = offX;
+					n.y = P + topOff + slotOf.get(n.id) * (H + GY);
+				} else {
+					n.x = offX + r * (W + GX);
+					n.y = P + topOff + d * (H + GY);
+				}
 				n.w = W;
 				n.h = H;
 			}
