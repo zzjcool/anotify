@@ -76,10 +76,8 @@
 
 	// v4 六个 phase → 颜色。与瀑布图、状态点用同一套（唯一来源是 tokens.css 的
 	// --st-*），跨视图一致；亮/暗主题各自给值，切换主题时重新取色。
-	//
 	// 这里保留一份十六进制**兜底值**：file:// 直开或 CSS 还没加载时
 	// getComputedStyle 拿不到变量，没有兜底图就会全白。
-	//
 	// ⚠️ 拼写：v4 的 phase 是 `cancelled`（两个 l），而 tokens.css / ui.css 里的
 	// 变量与类名是历史的 `canceled`（一个 l）。映射只在这里做一处 ——
 	// 不去 tokens.css 里加一个几乎同名的变量（两份迟早漂移）。
@@ -175,7 +173,6 @@
 		}
 		refreshStatusColors();
 		// silk 是**纯渲染开关**，不是图的一部分。
-		//
 		// 为什么不写进 spec：trace 页与源详情页的 spec 必须逐字段相等
 		// （e2e 的 checkSharedTopology 直接比对两页的 _graphSpec）。把
 		// "这一页用哪种皮肤"塞进 spec，等价于把一个纯视觉选择伪装成
@@ -557,7 +554,6 @@
 	 * 同一个组件在两个页面长得不一样（图例就是这么丢的）。
 	 */
 	// 入场动画每次**页面加载**只播一次。
-	//
 	// 用户要的是"打开的时候有动画"；每次在瀑布图/图之间来回切都重播
 	// 2.4s，对比视图时会一直看到一片灰，反而是干扰。
 	let enterAnimated = false;
@@ -589,6 +585,14 @@
 			rankdir: spec.rankdir || (longChain ? "TB" : "LR"),
 			rankSep: spec.rankSep != null ? spec.rankSep : longChain ? 40 : 96,
 			nodeSep: spec.nodeSep != null ? spec.nodeSep : longChain ? 22 : 26,
+			// 纵向排布与「未执行分支收起」是渲染选项，不是拓扑事实：spec 不带，
+			// 只走 mount options（与 silk 同一口径，见 render() 的注释）。
+			vertical: spec.vertical,
+			hidePruned: spec.hidePruned,
+			expandedCaps: spec.expandedCaps,
+			onToggleAttempts: spec.onToggleAttempts,
+			flipFrom: spec.flipFrom,
+			carryZoom: spec.carryZoom,
 			t: t,
 			onNodeClick: spec.onNodeClick,
 		}, { silk: !!silk });
@@ -741,7 +745,6 @@
 		}));
 
 		// 源节点 → 首层能力：topology 里每个 entry 节点**逐个**连一条。
-		//
 		// 不在遍历时判「谁是首层」（那种状态标记曾经在菱形上丢线），
 		// 而是按节点身上的 entry 事实连 —— N 条入口边就是 N 条线，这是构造保证。
 		for (const n of topo.nodes) {
@@ -893,7 +896,6 @@
 		}
 
 		// 底图：这个 trace 所属源在「源」页配置的静态拓扑。
-		//
 		// 为什么用底图而不是只画执行过的那条链：只画链的话，"为什么这条
 		// 分支没走"这个问题图上根本看不见 —— 剪枝的分支压根不出现，
 		// 用户看到的永远是一条顺顺利利的直线。用配置拓扑当底、执行状态
@@ -954,15 +956,25 @@
 			return ai - bi || a.sortAt - b.sortAt || (a.name < b.name ? -1 : 1);
 		};
 		const latestOf = (list) => list.slice().sort(compareAttempts).pop();
-		const attemptGroups = new Map();
+				const allAttemptGroups = new Map();
 		for (const [cap, hits] of byCapability) {
 			if (hits.length < 2) continue;
 			if (!hits.some((tk) => tk.rerunOf || (tk.attemptIndex || 1) > 1)) continue;
-			attemptGroups.set(cap, hits.slice().sort(compareAttempts));
+			allAttemptGroups.set(cap, hits.slice().sort(compareAttempts));
+		}
+		const expandedCaps = new Set(Array.isArray(opts.expandedCaps) ? opts.expandedCaps : []);
+		const isExpanded = (cap) => expandedCaps.has(cap);
+		const attemptGroups = new Map();
+		for (const [cap, inst] of allAttemptGroups) {
+			if (isExpanded(cap)) attemptGroups.set(cap, inst);
 		}
 		// 没有底图时也建这张表：「第 N 次尝试」副标题与重跑边靠它判断同一条能力的第几轮。
 		const attemptLabeled = (tk) =>
-			!!tk.capability && attemptGroups.has(tk.capability.name);
+			!!tk.capability && allAttemptGroups.has(tk.capability.name);
+		const retryCountOf = (cap) => {
+			const inst = allAttemptGroups.get(cap);
+			return inst ? inst.length : 1;
+		};
 		const nodeIdOf = (tk) => {
 			if (!tk || !tk.capability || !tk.capability.name) return "";
 			return useTaskIds || attemptGroups.has(tk.capability.name) ? tk.name : tk.capability.name;
@@ -980,7 +992,7 @@
 			if (tk.attempt > 1) bits.push("×" + tk.attempt);
 			return bits;
 		};
-		const attemptNode = (n, tk, roleIcon, isChainRoot) => {
+		const attemptNode = (n, tk, roleIcon, isChainRoot, total) => {
 			const st = tk.phase || "pending";
 			const bits = attemptBits(tk);
 			const struct = flowSub(n, t);
@@ -988,6 +1000,9 @@
 			return {
 				id: tk.name,
 				label: topoNodeLabel(n),
+						cap: n.id,
+				expanded: true,
+				attempts: isChainRoot ? total : 0,
 				sub: bits.join(" · "),
 				kind: kindForStatus(st),
 				icon: roleIcon,
@@ -1045,13 +1060,16 @@
 				const instances = attemptGroups.get(n.id);
 				if (instances) {
 					instances.forEach((tk, i) => {
-						const node = attemptNode(n, tk, roleIcon, i === 0);
+						const node = attemptNode(n, tk, roleIcon, i === 0, instances.length);
 						nodeTask.set(node.id, tk);
 						nodes.push(node);
 					});
 					continue;
 				}
-				const tk = worst(hits);
+				// 折叠态用**最后一次**尝试（它的状态才是这个能力的最终结论），
+				// 不是 worst() —— worst 会把「重试后成功」画成失败。
+				const collapsed = !isExpanded(n.id) && allAttemptGroups.has(n.id);
+				const tk = collapsed ? latestOf(hits) : worst(hits);
 				const st = tk.phase || "pending";
 				const gone = n.unknown
 					? deletedCapOf(goneCaps, n.id, tk.capability ? tk.capability.version : null)
@@ -1062,14 +1080,35 @@
 						: null;
 				const bits = [phaseLabel(st, t)];
 				if (dur != null) bits.push(fmtDur(dur));
-				if (hits.length > 1) bits.push("×" + hits.length);
+				const retries = collapsed ? retryCountOf(n.id) : 0;
+				if (retries > 1) {
+					bits.push(
+						t("trace.retried_n", "重试 {n} 次").replace("{n}", String(retries - 1)),
+					);
+				}
+				else if (hits.length > 1) bits.push("×" + hits.length);
 				// 结构身份也要在场：终端能力（空 next）旁边没有别的节点，
 				// 只写执行状态的话，读者分不清"这条链到头了"和"这次刚好没往下走"。
 				const struct = gone ? "" : flowSub(n, t);
 				if (struct) bits.push(struct);
 				nodeTask.set(n.id, latestOf(hits));
+				const attemptRows = collapsed
+					? allAttemptGroups.get(n.id).map((a, i) => ({
+							index: a.attemptIndex == null ? i + 1 : a.attemptIndex,
+							taskId: a.name,
+							phase: a.phase || "pending",
+							node: a.nodeName || "",
+							dur: a.startedSec != null && a.finishedSec != null ? fmtDur((a.finishedSec - a.startedSec) * 1000) : "",
+							rerunOf: a.rerunOf || "",
+						}))
+					: [];
 				nodes.push({
 					id: n.id,
+					// 节点点击要落到具体任务：折叠态指向最后一次尝试（结论）
+					name: tk.name,
+					attempts: collapsed ? retryCountOf(n.id) : 0,
+					attemptRows: attemptRows,
+					cap: n.id,
 					label: gone ? deletedCapLabel(t, gone.displayName, n.id) : topoNodeLabel(n),
 					sub: bits.join(" · "),
 					kind: kindForStatus(st),
@@ -1189,7 +1228,15 @@
 			// ------- 没有底图：退回"只画执行链" -------
 			// 拿不到源配置时（源已删除、trace 来自未知源）仍然要能看图。
 			const byId = new Map(rows.map((x) => [x.name, x]));
-			nodes = rows.map((tk) => {
+			const seenCap = new Set();
+			const rowsForNodes = rows.filter((tk) => {
+				const cap = tk.capability && tk.capability.name;
+				if (!cap || !allAttemptGroups.has(cap) || isExpanded(cap)) return true;
+				if (seenCap.has(cap)) return false;
+				seenCap.add(cap);
+				return true;
+			});
+			nodes = rowsForNodes.map((tk) => {
 				const st = tk.phase || "pending";
 				const dur =
 					tk.startedSec != null && tk.finishedSec != null
@@ -1206,6 +1253,40 @@
 					tk.capability && tk.capability.name
 						? deletedCapOf(goneCaps, tk.capability.name, tk.capability.version)
 						: null;
+				const cap = tk.capability && tk.capability.name;
+				const folded = !!cap && allAttemptGroups.has(cap) && !isExpanded(cap);
+				if (folded) {
+					// 折叠节点代表整组：状态取最后一次尝试（结论），明细给弹层
+					const inst = allAttemptGroups.get(cap);
+					const last = inst[inst.length - 1];
+					const lst = last.phase || "pending";
+					const lbits = [phaseLabel(lst, t)];
+					const ldur = last.startedSec != null && last.finishedSec != null ? (last.finishedSec - last.startedSec) * 1000 : null;
+					if (ldur != null) lbits.push(fmtDur(ldur));
+					lbits.push(t("trace.retried_n", "重试 {n} 次").replace("{n}", String(inst.length - 1)));
+					nodeTask.set(last.name, last);
+					return {
+						id: cap,
+						// 节点点击要能落到具体任务：指向最后一次尝试（结论）
+						name: last.name,
+						cap: cap,
+						attempts: inst.length,
+						attemptRows: inst.map((a, i) => ({
+							index: a.attemptIndex == null ? i + 1 : a.attemptIndex,
+							taskId: a.name,
+							phase: a.phase || "pending",
+							node: a.nodeName || "",
+							dur: a.startedSec != null && a.finishedSec != null ? fmtDur((a.finishedSec - a.startedSec) * 1000) : "",
+							rerunOf: a.rerunOf || "",
+						})),
+						label: gone ? deletedCapLabel(t, gone.displayName, rawLabel) : rawLabel,
+						sub: lbits.join(" · "),
+						kind: kindForStatus(lst),
+						icon: STATUS_ICON[lst] || ICON.pipe,
+						badge: STATUS_COLOR[lst] || STATUS_COLOR.pending,
+						accent: lst === "failed" ? STATUS_COLOR.failed : null,
+					};
+				}
 				nodeTask.set(tk.name, tk);
 				return {
 					id: tk.name,
@@ -1269,6 +1350,12 @@
 				edges: cut.edges,
 				// 链路图这一页没有标题栏的「全屏」入口，所以需要工具栏版本
 				showFullscreen: !!opts.showFullscreen,
+					vertical: opts.vertical,
+				hidePruned: opts.hidePruned,
+				expandedCaps: opts.expandedCaps,
+				onToggleAttempts: opts.onToggleAttempts,
+				flipFrom: opts.flipFrom,
+				carryZoom: opts.carryZoom,
 				onNodeClick: (n) => {
 					if (!opts.onNodeClick) return;
 					const task = nodeTask.get(n.id);
@@ -1339,7 +1426,6 @@
 	// v4 六态 → 视觉分组。注意这一层**不是** i18n 文案，是 CSS 类名后缀，
 	// ui.css 里要有对应的 .wf-node.is-* 才能上色（is-pipe / is-end /
 	// is-running / is-failed / is-unknown 就这几个）。
-	//
 	// failed 与 unknown 分开：那个类的语义是"配置里指向一个不存在的能力"，
 	// 于是一次执行失败和"配置里指向一个不存在的能力"长得一模一样。
 	// cancelled（两个 l）= 用户取消，与 abandoned 一样是"终态且没成功"，

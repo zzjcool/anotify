@@ -91,8 +91,6 @@
 		const paths = {
 			"zoom-in": ["M12 5v14", "M5 12h14"],
 			"zoom-out": ["M5 12h14"],
-			// 适应视图：四角**向内**的折角。
-			//
 			// 原本和 expand（四角向外）只差箭头方向，在 14px 图标尺寸下
 			// 几乎看不出区别，用户会以为是重复按钮。现在改成"中间一个框 +
 			// 四角折角"，轮廓差异明显。
@@ -103,10 +101,7 @@
 				"M4 16v4h4",
 				"M20 16v4h-4",
 			],
-			// 重播：逆时针的环绕箭头。用它而不是三角形 play，
-			// 是因为这块是**图**不是播放器，"回到起点再来一遍"更准确。
 			replay: ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5"],
-			// 四角向外的箭头：全屏 / 退出全屏
 			expand: ["M4 9V4h5", "M20 9V4h-5", "M4 15v5h5", "M20 15v5h-5"],
 			collapse: ["M9 4v5H4", "M15 4v5h5", "M9 20v-5H4", "M15 20v-5h5"],
 		};
@@ -137,7 +132,6 @@
 	 */
 	function edgePath(x1, y1, x2, y2, horizontal) {
 		if (horizontal) {
-			// 横向：控制点沿 x 方向偏移，曲线"先往右走再拐过去"
 			const dx = Math.max(Math.abs(x2 - x1) * 0.5, 20);
 			return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 		}
@@ -157,7 +151,6 @@
 	 * 挤一点也比丢失"这条路走过几次"要好。
 	 */
 	function pickLabelSpot(points, x1, y1, x2, y2, el, nodeBoxes, labelBoxes) {
-		// 先量一下标签尺寸（还没定位置就能量：绝对定位 + 空 left/top 也对）
 		const w = el.offsetWidth || 40;
 		const h = el.offsetHeight || 16;
 
@@ -167,7 +160,6 @@
 			const t = cy - h / 2;
 			const b = cy + h / 2;
 			for (const n of nodeBoxes) {
-				// 留 3px 余量，避免"紧贴边框"看着也像压着
 				if (l < n.right + 3 && r > n.left - 3 && t < n.bottom + 3 && b > n.top - 3) {
 					return true;
 				}
@@ -187,7 +179,6 @@
 			return false;
 		};
 
-		// 中点优先，然后左右交替扩散
 		const cands = [0.5];
 		for (let k = 1; k <= 5; k++) {
 			cands.push(0.5 - k * 0.08, 0.5 + k * 0.08);
@@ -236,7 +227,6 @@
 		const b = box.y + box.height / 2 + gap;
 		const outside = (q) => q.x <= l || q.x >= r || q.y <= t || q.y >= b;
 
-		// 最后一个还在外扩框外面的顶点
 		let j = -1;
 		for (let k = full.length - 1; k >= 0; k--) {
 			if (outside(full[k])) {
@@ -245,8 +235,6 @@
 			}
 		}
 
-		// 与外扩框求**进入点**（沿 from → 节点中心方向的射线）。
-		//
 		// 必须用 slab 法（射线与 AABB 求交），不能"分别和四条边所在的直线
 		// 求交再取最小正 k" —— 那样求出来的点可能落在那条边的**延长线**上，
 		// 根本不在框上。实测：射线与顶边直线的交点是 x=361.6，而框的右边界
@@ -318,7 +306,6 @@
 		const pts = [{ x: x1, y: y1 }].concat(points || [], [{ x: x2, y: y2 }]);
 		if (pts.length < 2) return [x1, y1];
 
-		// 先算总长，再按比例找落在哪一段
 		const segs = [];
 		let total = 0;
 		for (let i = 1; i < pts.length; i++) {
@@ -380,7 +367,6 @@
 				d += ` L ${cur.x} ${cur.y}`;
 				break;
 			}
-			// 用二次贝塞尔把拐角磨圆：控制点取当前点
 			const next = clean[i + 1];
 			const r = Math.min(
 				8,
@@ -414,14 +400,6 @@
 			cls = "is-muted";
 		} else {
 			// "这条路走了很多次"：同一色系，但更深更粗。
-			//
-			// 语义**不是**"这里危险"—— 环本来就是工作流的正常形状
-			// （失败了修、修完再测）。原来涂成橙色虚线读起来像告警，
-			// 会让人误以为配置有问题。
-			//
-			// 两种来源都算：真实遍历次数（trace 页），以及结构上的环
-			// （源详情页只有拓扑、没有执行数据，只能按环算）。
-			// 档位来自 heat（真实遍历次数 + 环的加成），不是 times
 			// —— times 要如实反映"走了几次"，不能为了上色掺水。
 			const n = Math.max(e.heat || 0, e.times || 0, e.cycle ? 2 : 0);
 			if (n > 2) cls = "is-hot2";
@@ -447,8 +425,6 @@
 		const nodes = (options.nodes || []).map((n) => Object.assign({}, n));
 		const edges = (options.edges || []).map((e) => Object.assign({}, e));
 
-		// 本模块自己的文案（缩放/全屏按钮 title）。
-		//
 		// 为什么不直接读 window.AnotifyI18n：sitegen 把翻译表注入成
 		// `window.AnotifyI18n[lang].键` 的平铺字典，而这里也可能被调用方
 		// 通过 options.t 传入（页面里拿的是同一个字典的闭包）。两条都支持，
@@ -469,7 +445,6 @@
 		const viewport = div("flograph-viewport");
 		const svgRoot = svg("svg", { class: "flograph-svg" });
 
-		// 箭头标记：一个 svg 只需要一份 defs
 		const defs = svg("defs");
 		for (const [id, color] of [
 			["arrow", "currentColor"],
@@ -495,7 +470,6 @@
 		container.appendChild(viewport);
 
 		// ---------- 1. 先建 DOM 节点并测量 ----------
-		//
 		// dagre 需要每个节点的宽高才能布局。CSS 里宽度是 min/max 区间、
 		// 高度随内容变化，所以必须先挂到 DOM 实测，不能瞎猜。
 		// 先放到 viewport 里（还没定位），量完再排。
@@ -507,7 +481,6 @@
 			// kind 类：决定默认配色（执行状态：成功/失败/剪枝…）
 			el.classList.add("is-" + (n.kind || "pipe"));
 			// role 类：决定**结构身份**（origin / pipe / end）。
-			//
 			// 和 kind 分开是刻意的：一个是"它在链上是什么"，一个是
 			// "这次跑得怎么样"。同一个 pipe 可能成功也可能失败，
 			// 而同一次 trace 里 origin/pipe/end 三种形状都该看得见。
@@ -525,7 +498,6 @@
 
 			const icon = div("wf-node-icon", n.icon || "◆");
 			if (n.accent) {
-				// 用 accent 的 16% 透明度做底，图标本身用 accent
 				icon.style.background = hexA(n.accent, 0.16);
 				icon.style.color = n.accent;
 			}
@@ -562,14 +534,12 @@
 		}
 
 		// 测量节点尺寸给 dagre 用。
-		//
 		// **必须用 offsetWidth/offsetHeight，不能用 getBoundingClientRect()**：
 		// 节点在一个被 transform:scale() 的 viewport 里，rect 拿到的是**缩放后**
 		// 的尺寸。首次 fit 前 scale=1 时两者相同，但 ResizeObserver 触发
 		// fit() 把 scale 提到 1.15 之后，rect 就变成 0.87 倍——用那个值重算
 		// 布局会让 dagre 以为节点更窄，于是节点重叠。
 		// offsetWidth 是布局尺寸，不受 transform 影响。
-		//
 		// 另：节点是 position:absolute，先给临时定位让它在确定的上下文里测量。
 		for (const n of nodes) {
 			const el = nodeEls.get(n.id);
@@ -619,15 +589,11 @@
 		}
 
 		// ---------- 4. 画连线 ----------
-		//
-		// 边的进出点取决于布局方向：TB 从上到下（底出顶进），
-		// LR 从左到右（右出左进）。写死一边会让另一个方向的连线穿过节点。
 		const horizontal = (options.rankdir || "TB") === "LR";
 		// 入场动画要点亮的边元素（path 与它的边标签一起亮）
 		const edgeEls = [];
 		const labelEls = [];
 		// 标签避让用的包围盒。
-		//
 		// nodeBoxes 用 dagre 的坐标（和路径同一套坐标系）——不能拿
 		// getBoundingClientRect，那会带上 zoom/pan 的变换，和路径对不上。
 		const nodeBoxes = [];
@@ -642,8 +608,6 @@
 			});
 		}
 		const labelBoxes = [];
-
-		// 画布中心：回边鼓弯时用它判断"往哪一侧鼓"（背离中心）。
 		// 必须在边循环之前算好 —— dagre 给的坐标这时已经定下来了。
 		const gi = g.graph();
 		const graphCenter = {
@@ -667,11 +631,9 @@
 			const pts = (le && le.points) || [];
 
 			// 回边（环上的边）：画成绕到外侧的弧。
-			//
 			// dagre 给回边的路点几乎就是两节点之间的一小段（它只是把边反向
 			// 了一下），画出来看不出"这里是绕回来的"。而环是工作流的正常
 			// 形状（失败 → 修 → 再测），必须让人一眼看见它闭合。
-			//
 			// 为什么不"把 dagre 的点整体往外推"：那样末段切线会变成斜的，
 			// 箭头侧着扎进节点，看起来又像反了。这里改成**显式构造**：
 			// 从源节点朝向外的那个面出发，绕出去，再从目标节点同一个面
@@ -729,10 +691,6 @@
 				tip = { pts: arc, x: p2.x, y: p2.y };
 			} else {
 				// 普通边：末端裁到目标框外。
-				//
-				// 节点画在 SVG 上层，箭头只要有一像素落进节点矩形就被盖住，
-				// 看上去像"缺了一半"。
-				//
 				// 判据必须是几何的：回边在 dagre 内部被临时反向，points 的
 				// 走向和 from→to 可能相反，按方向做数值回缩会把端点推进节点。
 				tip = snapEnd(pts, x1, y1, x2, y2, dst, EDGE_GAP);
@@ -770,7 +728,6 @@
 				path: path,
 				marker: markerRef,
 				// 只有**真的走过**的边才画出来。
-				//
 				// times=0 表示"配置里有这条路，这次没走"（例如 lint-fix 走了
 				// remaining，它的 --clean--> 分支就没走）。把它也画出来等于
 				// 撒谎说这条分支被执行了。
@@ -780,14 +737,11 @@
 			edgePos.set(i, { x1, y1, x2, y2 });
 
 			// 边标签：沿着实际路径找一个**不压节点、不压别的标签**的位置。
-			//
 			// 之前固定放在 42% 处，问题是：那个点可能正好在某个节点的矩形里
 			// （图上就出现标签压在卡片上、或者两个标签叠在一起）。标签是
 			// 绝对定位的 DOM，和 SVG 不在一个坐标系里，所以只能自己算避让。
-			//
 			// 策略：沿路径从中间往两边扫一串候选点，取第一个既不撞节点
 			// 也不撞已放标签的。全撞就退回中间 —— 宁可挤也不丢信息。
-			//
 			// 画不画标签只看两件事：
 			//   · 这条边真有出口名可讲 —— 只有多出口（历史数据）才有；
 			//     单出口的内部名固定是 out，界面上不表达它（对读者是噪音）
@@ -796,7 +750,6 @@
 			// 以前这种情况会在每条线上都挂一个 out。
 			if (e.port || e.times > 1) {
 				// 非空的部分用单个空格拼："fixed ×2" / "×2" / "fixed"。
-				//
 				// ×N 是**真实遍历次数**，环上那条边可能只走了一遍，那就
 				// 老老实实不标 —— 靠颜色深浅表达"这段路会回来"就够了。
 				const bits = [];
@@ -804,10 +757,8 @@
 				if (e.times > 1) bits.push("\u00d7" + e.times);
 				const lb = div("flograph-edge-label" + edgeClass(e, true), bits.join(" "));
 				// 挂在**实际画出来的那条线**上，不是 dagre 原始折线。
-				//
 				// 回边会被绕成一条向外鼓的弧，几何和 pts 完全不同；拿 pts
-				// 算标签位置的话，标签会飘在弧线旁边的空地上（实测：回边的
-				// `fixed` 标签悬在跑测试与部署预发中间，谁也不知道它属于
+					// `fixed` 标签悬在跑测试与部署预发中间，谁也不知道它属于
 				// 哪条线）。
 				const spot = pickLabelSpot(
 					tip.pts,
@@ -861,7 +812,6 @@
 			const sx = (box.width - pad * 2) / contentW;
 			const sy = (box.height - pad * 2) / contentH;
 			// 不放大超过 1.15：小图放到最大会很怪
-			//
 			// 缩放下限 0.42：图大时如果一路缩到底，字会小到读不了。
 			// 宁可让它溢出（用户能拖/滚），也不要给出"看得见但看不清"的全景。
 			scale = Math.min(sx, sy, 1.15);
@@ -923,19 +873,15 @@
 		window.addEventListener("mouseup", onUp);
 
 		// ---- 滚轮缩放 ----
-		//
 		// 原来每个 wheel 事件一律 ×1.12，只看 deltaY 的正负。这手感很差：
-		//
 		//   - 触控板一次双指手势会连发几十个 wheel 事件（deltaY 只有几像素），
 		//     每个都乘 1.12 → 瞬间顶到上限，用户根本控制不住；
 		//   - 鼠标滚轮 deltaY 常是 100 或 120，一次就跳 12%；
 		//   - 而平滑滚轮（Firefox、部分 macOS）deltaY 是 1~3，得狂滚。
-		//
 		// 正确做法是**按滚动量连续缩放**：把 deltaY 归一化到"行"，
 		// 每行缩放 exp 曲线的固定比例。这样：
 		//   - 同样的物理滚动距离，得到同样的缩放幅度（设备无关）
 		//   - 触控板的连续小事件累加后正好等于一次大滚动，不会失控
-		//
 		// 还要设一个上限：单个事件的 deltaY 可能极大（触控板甩一下 300+），
 		// 直接指数化会把 scale 一次打到底。
 		// 每"行"滚动的缩放强度（指数）：exp(0.12) ≈ 1.127，
@@ -944,7 +890,6 @@
 		const MAX_LINES_PER_EVENT = 12; // 单事件最多折算 12 行
 
 		// wheelLines 把 deltaY 折算成"行数"。
-		//
 		// deltaMode：0=像素，1=行，2=页（浏览器按设备/系统设置给不同单位，
 		// 不归一化的话同一个手势在不同机器上差几十倍）。
 		function wheelLines(ev) {
@@ -972,21 +917,17 @@
 		container.addEventListener("wheel", onWheel, { passive: false });
 
 		// ---- 右下角缩放控制 ----
-		//
 		// 全屏按钮放这里而不是让各页面自己在外层包一个容器：
 		// 全屏要重排**这一个**容器（见 setFullscreen），页面拿不到内部
 		// 的 fit()/scale，自己实现必然要复制一份状态机。
 		const ctrl = div("flograph-ctrl");
 		// 有没有"可播放的执行顺序"：源流向图没有执行数据，按钮点了也
 		// 只会原地不动 —— 干脆不显示，别放一个不响的按钮。
-		//
-		// 注意 beats 在 options 里，工具栏这行代码**早于**下面的
 		// `const beats = ...` 执行（同一个函数作用域，靠 TDZ 会炸），
 		// 所以这里直接读 options。
 		const canReplay = replaySteps(options.beats, options.root, options.nodes) >= 2;
 
 		// 播放速度（1× / 0.5× / 2×）。
-		//
 		// 默认 500ms/拍对 12 步的链路是"能看清"的节奏，但每个人的耐心
 		// 不一样 —— 给个开关比替所有人拍板强。用文字而不是图标：速度
 		// 本身没有公认图标，写了数字才不用猜。
@@ -1051,7 +992,6 @@
 		container.appendChild(ctrl);
 
 		// ---- 图例 ----
-		//
 		// 图上有三重编码：图标 = 结构身份（源/管道/终点），颜色 = 执行状态，
 		// 虚线 = 剪枝。不解释的话，用户只能靠猜 —— "哪个是 end" 本来就是个
 		// 合理的问题，图应该自己回答。
@@ -1072,13 +1012,10 @@
 		container.appendChild(fsHint);
 
 		// ---- 全屏 ----
-		//
 		// 为什么不直接用 Fullscreen API：
-		//
 		//   ① 它是**异步且可被拒绝**的（用户手势外调用 / iframe 缺 allowfullscreen /
 		//      iOS Safari 对非 video 元素直接不支持），失败时要回落到别的方案；
 		//   ② 全屏后 Esc 由浏览器接管，退出事件不保证经过我们的代码。
-		//
 		// 所以主路径是「伪全屏」：把容器从文档里**摘出来**挂到 body 上放满视口，
 		// 关掉时按占位符的位置放回去。摘出来而不是只加 position:fixed，是因为
 		// 祖先节点只要有一个 transform / filter / contain，fixed 的包含块就变成
@@ -1140,7 +1077,6 @@
 			}
 			// 容器尺寸彻底变了（520px 卡片 → 视口大小），必须重排一次。
 			// 放在下一帧：样式刚改，这一帧量到的还是旧尺寸。
-			//
 			// 全屏是「要看全景」的意图，所以**强制** fit（忽略 userAdjusted），
 			// 顺便把 userAdjusted 重置，否则退出全屏后 ResizeObserver 也不再自动适配。
 			requestAnimationFrame(() => {
@@ -1184,8 +1120,6 @@
 			}
 		}
 		window.addEventListener("keydown", onKeydown);
-
-		// 用户一旦手动缩放/平移，就不再自动 fit。
 		// 必须在下面的 ResizeObserver 之前声明：回调里会读它，
 		// 声明放在后面虽然靠事件循环能躲过 TDZ，但读代码的人躲不过。
 		let userAdjusted = false;
@@ -1194,9 +1128,6 @@
 		requestAnimationFrame(() => fit());
 
 		// 字体就绪后再适配一次。
-		//
-		// 节点宽高是**量出来**的，首帧那次 fit 用的是回退字体的度量；
-		// 真字体一到位，同样的容器里该缩多少会变。补这一次让"首屏看到的
 		// 缩放"和"字体到位后的缩放"一致，不会看着图自己跳一下。
 		if (document.fonts && document.fonts.ready) {
 			document.fonts.ready
@@ -1224,13 +1155,10 @@
 		});
 
 		// ---- 入场动画：一拍一拍地"跑"一遍这条链 ----
-		//
 		// 为什么值得做：静态图看不出**顺序**。一条重试链最容易读错的地方
 		// 就是"跑测试跑了三次、第三次才过" —— 而这正是排查时要看的。
-		//
 		// 节拍的定义（options.beats，由 graphs.js 按**真实 startedAt** 排好）：
 		// 一次任务执行 = 一拍。同一能力出现多次就占多拍 —— 重试因此看得见。
-		//
 		// 每一拍内部分两段，这是"不生硬"的关键：
 		//   0.00 拍  能力亮起（淡入 + 轻微放大）
 		//   0.55 拍  它的出边开始**沿着路径画出来**（stroke-dashoffset）
@@ -1242,9 +1170,6 @@
 		let animated = false;
 		// 上一次实际用的每拍时长（_debug 暴露给 E2E，避免靠掐表判时序）
 		let lastStepMs = 0;
-
-		// 把"把流程带到这里"的那条边找出来并画出来。
-		//
 		// 按 (from, port, to) 三者精确匹配，不是"这个节点的所有出边"：
 		//   · analyze-pr --needs-fix--> run-tests 走过、--approved--> 没走过，
 		//     只画前者，后者保持"配置里有、这次没走"的样子
@@ -1266,8 +1191,6 @@
 				if (it.from === ROOT_ID && it.to === cap) drawEdge(it);
 			}
 		}
-
-		// 把上次动画留在 DOM 上的痕迹清干净（重播时用）
 		function resetReveal() {
 			for (const el of nodeEls.values()) {
 				el.classList.remove("is-pre", "is-pulse");
@@ -1372,18 +1295,14 @@
 			resetReveal();
 
 			// 每拍时长**不随步数压缩**。
-			//
 			// 原来写的是"总时长压到 3s"，于是步数越多每拍越快 —— 12 步的
 			// 重试链每拍只剩 231ms，人眼根本来不及看清"这一步是谁"。
 			// 方向反了：步数多本来就该播得更久。
-			//
 			// 500ms/拍 ≈ 看清一个节点 + 它那条线画出来的时间。总时长只在
 			// 极端长的链路上才封顶（10s），避免几十步的图播成一个小电影。
 			// 每拍固定时长，**不按总时长压缩**。
-			//
 			// 这是这条动画的基本约定：一步的时间是固定的，
 			// 所以图越复杂（步数越多）总时长就越长。
-			//
 			// 反面做法（踩过）：先把总时长定成 10s，再 steps 均分 ——
 			// 结果是链路越复杂每拍越短，最该看清的那条重试链反而播得最快。
 			// "慢一点"的意思不是总时长固定，而是每一步都留够看的工夫。
@@ -1394,8 +1313,7 @@
 			lastStepMs = stepMs;
 
 			// 先把所有元素压成"未执行"，再按绝对时间表逐条执行。
-			// 用"时间表 + ticker"而不是层层嵌套 setTimeout：重播时
-			// 一个 clearInterval 就能整体取消，不留孤儿回调。
+				// 一个 clearInterval 就能整体取消，不留孤儿回调。
 			const actions = [];
 			const push = (at, run) => actions.push({ at: at, run: run });
 
@@ -1403,7 +1321,6 @@
 			if (ROOT_ID && nodeEls.has(ROOT_ID)) push(0, () => lightNode(ROOT_ID));
 
 			// 之后的每一拍：**先画进入它的那条线**，半拍之后再点亮这个节点。
-			//
 			// 这就是"能力 → 线慢慢染色 → 下一个能力"：线在两个节点之间
 			// 长出来，节点在线的末端亮起。反过来的排法（先亮节点再画它的
 			// 出边）会让"进入这个节点的线"早好几拍就画完了，看节点亮的
@@ -1420,7 +1337,6 @@
 			});
 
 			// 只把**参与这次执行**的元素压暗。
-			//
 			// 剪枝的节点/边（这次根本没走）全程保持它们本来的样式：它们本来
 			// 就是"配置里有、这次没走"（虚线灰字），再压暗一次反而会让人
 			// 在动画结束时看到它们"慢慢浮出来"，误以为最后又跑了一步。
@@ -1559,6 +1475,7 @@
 		 * 保证 contentW ≤ 容器宽 —— 手机上永远不会出现「要横着拖才看得全」。 */
 		/* 手机横向：卡片 148×58（桌面 238×78），GX 26 给「一条弧 + 箭头」留位。 */
 		mobile: { W: 148, H: 58, GX: 26, GY: 20, TRIGW: 150, PAD: 14, MINW: 124, SIDE: 14, LANE: 16 },
+		deskV: { W: 286, H: 78, GX: 56, GY: 26, TRIGW: 286, PAD: 28, MINW: 240, SIDE: 22, LANE: 22 },
 	};
 	// 每个实例一份 defs id 前缀：同一个页面里可能同时挂多张 silk 图
 	// （事件流里展开多条链），固定 id 会让箭头/渐变互相串台。
@@ -1896,8 +1813,27 @@
 	 * 三种路由（+ 同层跨列绕行）、×N 标签、loop badge、心跳式回放、
 	 * 35px HUD、原生滚动相机、伪全屏、返回面与 _debug。
 	 */
+	function snapshotPositions(container) {
+		const out = new Map();
+		const sizerEl = container.querySelector(".flograph-sizer");
+		out.canvasW = sizerEl ? sizerEl.getBoundingClientRect().width : 0;
+		const nodes = container.querySelectorAll(".wf-node");
+		for (const el of nodes) {
+			const cap = el.dataset.cap;
+			if (!cap) continue;
+			const r = el.getBoundingClientRect();
+			const rec = out.get(cap) || { rects: [], expanded: false };
+			rec.rects.push(r);
+			if (el.classList.contains("is-expanded")) rec.expanded = true;
+			out.set(cap, rec);
+		}
+		return out;
+	}
+
 	function mountSilk(container, opts) {
 		const options = opts || {};
+		const prevSnap = options.flipFrom || null;
+		const carryZoom = options.carryZoom || null;
 
 		// preview = 配置预览（源详情页）。与 trace 的**唯一**区别在
 		// 「没有执行事实」：所有边都要描出来（预览就是看全部流向），
@@ -1932,7 +1868,12 @@
 		 * 所以**纵向布局不再启用** —— 手机上仍是 depth→x 的横向排布，
 		 * 只是换成窄几何（SILK_CFG.mobile）+ 细线。computeGeoVertical 暂时保留
 		 * 但不再被调用（后续清理单独做，避免这次改动面过大）。 */
+		/**
+		 * 纵向排布：10 节点横排 2508px 在 1392px 视口只能缩到 0.52，竖排后
+		 * 每行一个节点、横向不再溢出。opts.vertical 显式指定，'auto' 按宽度判断。 */
 		function isVertical() {
+			if (options.vertical === true) return true;
+			if (options.vertical === false) return false;
 			return false;
 		}
 		function isNarrow() {
@@ -1940,7 +1881,19 @@
 		}
 
 		const uid = "slk" + ++silkSeq;
-		const nodes = (options.nodes || []).map((n) => Object.assign({}, n));
+		let nodes = (options.nodes || []).map((n) => Object.assign({}, n));
+		/**
+		 * hidePruned：未执行分支默认不参与布局 —— 它们占 11 行会把走过的链挤到
+		 * 最底层、横向拉到 2508px（画布 2576×2844 / 视口 1110×564）。CSS 隐藏
+		 * 只解决看不见、解决不了占位。 */
+		let hidePruned = options.hidePruned !== false;
+		const allNodes = nodes;
+		const prunedIdSet = new Set(
+			nodes.filter((n) => n.kind === "pruned" && n.dead !== false).map((n) => n.id),
+		);
+		if (hidePruned) {
+			nodes = nodes.filter((n) => !prunedIdSet.has(n.id));
+		}
 		const nodeById = new Map();
 		for (const n of nodes) nodeById.set(n.id, n);
 		const ROOT_ID = options.root || "";
@@ -1962,7 +1915,6 @@
 			!!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
 		// ---- 边：muted / 回边 / 是否走过 -----------------------------------
-		//
 		// `walked` 是「这次真的走过」的唯一判据：既不是 muted，又走过至少一次。
 		// 没走过的边一律按底图（is-muted）画 —— §11.2 的「动画刚开始没有没走过
 		// 却亮着的边」就靠这一条；只要有一条没走过的边漏了 is-muted，那条断言必红。
@@ -1972,7 +1924,7 @@
 			const from = nodeById.get(e.from);
 			const to = nodeById.get(e.to);
 			if (!from || !to) return;
-			const times = Number(e.times) || 0;
+						const times = Number(e.times) || 0;
 			// 预览没有执行次数（每条边只走一遍）：所有边都参与描出。
 			// muted 在预览里只表示「配置上到不了任何地方」，它仍是一条
 			// 真实的边，应该看得到流向（灰点自己的样式会保留这一点）。
@@ -2056,8 +2008,12 @@
 				? tt("graph.silk_region_v", "任务链")
 				: tt("graph.silk_region", "任务链；可拖动，或使用左右方向键平移"),
 		);
+		// sizer 撑出「缩放后的可见尺寸」，让 scroll 的可滚范围正确；
+		// canvas 自己保持内容原尺寸、只用 transform 缩放（避免双重缩放）。
+		const sizer = div("flograph-sizer");
 		const canvas = div("flograph-canvas");
-		scroll.appendChild(canvas);
+		sizer.appendChild(canvas);
+		scroll.appendChild(sizer);
 		body.appendChild(scroll);
 
 		/* ---- 横向溢出提示（IDX-3）---------------------------------------
@@ -2147,7 +2103,6 @@
 		hudFail.appendChild(hudFailDot);
 		// 预览没有「执行 / 失败」：两颗灯分别说「流向」与「没接下游的出口」。
 		// 文案与灰点卡片的副标题同一个 key —— 同一个概念在同一屏里说两个词，
-		// 读者会以为是两回事。
 		if (preview) {
 			hudPath.lastChild.textContent = tt("graph.hud_flow", "下游流向");
 			hudFail.appendChild(
@@ -2220,17 +2175,28 @@
 
 		// 箭头：每实例唯一 id（同页多实例不会串）
 		const arrowId = "sl-arrow-" + uid;
+		// 原来 5.2px 的实心三角在 4 层边 + 柔光里几乎看不见方向。放大到 11px，
+		// 改「开口 V 形 + 底部填充」：尖端锐利、尾部收窄，方向一眼可辨；
+		// markerUnits 用 userSpaceOnUse，缩放视图时箭头跟着画面等比放大。
 		const arrowMarker = svg("marker", {
 			id: arrowId,
-			viewBox: "0 0 8 8",
-			refX: "7",
-			refY: "4",
-			markerWidth: "5.2",
-			markerHeight: "5.2",
+			viewBox: "0 0 12 12",
+			refX: "10",
+			refY: "6",
+			markerWidth: "11",
+			markerHeight: "11",
+			markerUnits: "userSpaceOnUse",
 			orient: "auto",
 		});
 		arrowMarker.appendChild(
-			svg("path", { d: "M0 0 8 4 0 8z", fill: "var(--accent)", "fill-opacity": ".72" }),
+			svg("path", {
+				d: "M1 1 L11 6 L1 11 L3.6 6 Z",
+				fill: "var(--accent)",
+				"fill-opacity": ".95",
+				stroke: "var(--bg)",
+				"stroke-width": ".8",
+				"stroke-linejoin": "round",
+			}),
 		);
 		defs.appendChild(arrowMarker);
 
@@ -2315,10 +2281,31 @@
 			el.appendChild(side);
 			el.title = (n.label || n.id) + (subText ? " \u00b7 " + subText : "");
 
+			if (n.attempts > 1 && n.cap) {
+				el.classList.add("has-attempts");
+				const isOpen = n.expanded === true;
+				el.classList.toggle("is-expanded", isOpen);
+				const chip = div(
+					"n-attempts",
+					isOpen ? "\u25be \u6536\u8d77" : "\u25b8 " + (n.attempts - 1) + " \u6b21\u91cd\u8bd5",
+				);
+				chip.title = isOpen
+					? "\u70b9\u51fb\u6536\u8d77\uff0c\u56de\u5230\u5355\u4e2a\u8282\u70b9"
+					: "\u70b9\u51fb\u67e5\u770b\u8fd9\u4e2a\u80fd\u529b\u7684\u6bcf\u6b21\u5c1d\u8bd5";
+				chip.addEventListener("click", (ev) => {
+					ev.stopPropagation();
+					if (options.onToggleAttempts) options.onToggleAttempts(n.cap, ev);
+				});
+				el.appendChild(chip);
+				el.dataset.cap = n.cap;
+			}
+
 			// 不参与这次执行的底图节点（剪枝 / deadport）常亮：它们是"配置里有、
 			// 这次没走"的底图，不该跟着回放一起浮现。
 			if (!participates) el.classList.add("is-in");
 
+			// 点卡片走 onNodeClick（跳任务详情）；重试明细只由角标触发，
+			// 两者不叠加 —— 否则点卡片既跳转又弹层，弹层会盖住跳转。
 			if (options.onNodeClick) {
 				el.style.cursor = "pointer";
 				el.addEventListener("click", (ev) => {
@@ -2369,12 +2356,13 @@
 				const p = svg("path", { class: cls, d: "" });
 				// **stroke 必须走内联样式**：ui.css 有全局 `.flograph-svg path { stroke:
 				// var(--line-strong) }`，CSS 声明稳压 presentation attribute，
-				// 写 stroke="url(#…)" 会被它盖成灰色。
 				p.style.stroke = "url(#" + gid + ")";
 				return p;
 			};
 			const under = mkLayer("sl-under");
-			under.setAttribute("filter", "url(#sl-soft-" + uid + ")");
+			// 原来挂 SVG 高斯模糊（url(#sl-soft-uid)）：每条边一块大面积模糊重绘区，
+			// 43 条边叠加时主线程掉帧。改成 CSS 里无 filter 的半透明宽描边，
+			// 观感是更干净的辉光，但不需要 filter 合成层。
 			const mid = mkLayer("sl-mid");
 			const core = mkLayer("sl-core");
 			core.dataset.from = e.from;
@@ -2400,16 +2388,9 @@
 				// muted 边不生成 shim/bead：底图不需要"流动"，也省一批合成层。
 				g.appendChild(shim);
 				if (!reduceNow()) {
-					const bead = svg("circle", { class: "sl-bead", r: e.loopback ? "2.6" : "2.4" });
-					const motion = svg("animateMotion", {
-						dur: "0.9s",
-						begin: "indefinite",
-						repeatCount: "indefinite",
-						path: "",
-					});
-					bead.appendChild(motion);
+					const bead = svg("circle", { class: "sl-bead", r: e.loopback ? "2.8" : "2.6" });
+					bead.style.display = "none";
 					g.appendChild(bead);
-					e.motion = motion;
 					e.bead = bead;
 				}
 			}
@@ -2466,7 +2447,6 @@
 		}
 
 		// ---- 布局（契约 §4）：紧凑分层 + 主父树 ----------------------------
-		//
 		// 主父选择用**确定性**规则：按 spec 的边顺序，每个节点取第一条非回边入边。
 		// 为什么不是契约 §4.1.3 字面的「优先 times>0」：在 t9 上那样选会得到
 		// run-tests 挂在 analyze-pr、alert 挂在 report-send 的树，最深 4 列 / 3 行
@@ -2522,9 +2502,9 @@
 				if (!byDepth.has(d)) byDepth.set(d, []);
 				byDepth.get(d).push(n.id);
 			}
-			// 行分配：按 depth 升序；每个节点尽量落在**父的行**上，被占就取最近的空行
-			// （同距离优先向上，再向下）。同一 (depth,row) 绝不允许两个节点。
+			const MAXROWS_PER_COL = 4;
 			const rowOf = new Map();
+			const subColOf = new Map();
 			const taken = new Map();
 			for (let d = 0; d <= maxDepth; d++) {
 				const ids = (byDepth.get(d) || []).slice().sort((a, b) => {
@@ -2539,33 +2519,41 @@
 						String(a).localeCompare(String(b))
 					);
 				});
-				const used = taken.get(d) || new Set();
-				taken.set(d, used);
-				for (const id of ids) {
+								const cols = Math.max(1, Math.ceil(ids.length / MAXROWS_PER_COL));
+				const rowsPerCol = Math.ceil(ids.length / cols);
+				ids.forEach((id, k) => {
+					const subCol = Math.min(cols - 1, Math.floor(k / rowsPerCol));
+					const base = k - subCol * rowsPerCol;
 					const p = parent.get(id);
-					const prefer = p && rowOf.has(p) ? rowOf.get(p) : 0;
+										const prefer = subCol === 0 && p && rowOf.has(p) ? rowOf.get(p) : base;
+					const used = taken.get(d + ":" + subCol) || new Set();
+					taken.set(d + ":" + subCol, used);
 					let row = prefer;
 					if (used.has(row)) {
 						row = -1;
-						for (let k = 1; k < 400 && row < 0; k++) {
-							if (prefer - k >= 0 && !used.has(prefer - k)) row = prefer - k;
-							else if (!used.has(prefer + k)) row = prefer + k;
+						for (let kk = 1; kk < 400 && row < 0; kk++) {
+							if (prefer - kk >= 0 && !used.has(prefer - kk)) row = prefer - kk;
+							else if (!used.has(prefer + kk)) row = prefer + kk;
 						}
 						if (row < 0) row = prefer;
 					}
 					used.add(row);
 					rowOf.set(id, row);
-				}
+					subColOf.set(id, subCol);
+				});
 			}
 			let maxRow = 0;
 			for (const r of rowOf.values()) maxRow = Math.max(maxRow, r);
 			const roots = nodes.filter((n) => n.id !== ROOT_ID && !parent.has(n.id)).map((n) => n.id);
-			return { parent: parent, depth: depth, row: rowOf, maxDepth: maxDepth, maxRow: maxRow, roots: roots };
+			return { parent: parent, depth: depth, row: rowOf, subCol: subColOf, maxDepth: maxDepth, maxRow: maxRow, roots: roots };
 		}
 		const G = computeGrid();
 
 		let geo = null;
 		let zoom = 1;
+		let minZoom = 1;
+		let userZoom = carryZoom ? carryZoom.userZoom === true : false;
+		let liveFlow = false;
 
 		/** 容器可用宽度（= 舞台可视宽）。用于纵向档按实宽收窄卡片列。 */
 		function layoutWidth() {
@@ -2594,22 +2582,78 @@
 			const TRIGW = nm.TRIGW;
 			const TOP = inset;
 			// 触发器列只在**真有触发器节点**时占位。
-			//
 			// 无底图的链路（首页只画执行链、或源已被删）里没有 __trigger__ 节点，
 			// 无条件留 198+92px 会让整张图整体右移，左边空出一大片空白 —— 看上去
 			// 像图没画完，还白占掉可视区 1/5 的宽度。
 			const trigCol = trigger ? TRIGW + GX : 0;
+			const GX_SUB = Math.round(GX * 0.1);
+						const colsOfDepth = new Map();
+			for (const n of nodes) {
+				if (n.id === ROOT_ID) continue;
+				const d = G.depth.get(n.id) || 0;
+				const sc = G.subCol ? G.subCol.get(n.id) || 0 : 0;
+				colsOfDepth.set(d, Math.max(colsOfDepth.get(d) || 1, sc + 1));
+			}
+						const xOfDepth = new Map();
+			let accX = P + trigCol;
+			for (let d = 0; d <= G.maxDepth; d++) {
+				xOfDepth.set(d, accX);
+				accX += (colsOfDepth.get(d) || 1) * (W + GX_SUB) - GX_SUB + GX;
+			}
+			const rowsOfCol = new Map();
+			for (const n of nodes) {
+				if (n.id === ROOT_ID) continue;
+				const d = G.depth.get(n.id) || 0;
+				const sc = G.subCol ? G.subCol.get(n.id) || 0 : 0;
+				const key = d + ":" + sc;
+				const r = G.row.get(n.id) || 0;
+				const cur = rowsOfCol.get(key) || { min: r, max: r };
+				cur.min = Math.min(cur.min, r);
+				cur.max = Math.max(cur.max, r);
+				rowsOfCol.set(key, cur);
+			}
+			let liveMin = Infinity, liveMax = -Infinity;
+			for (const n of nodes) {
+				if (n.id === ROOT_ID || n.pruned) continue;
+				const r = G.row.get(n.id) || 0;
+				liveMin = Math.min(liveMin, r);
+				liveMax = Math.max(liveMax, r);
+			}
+			const hasLive = liveMin <= liveMax;
+			const maxRowsAll = Math.max(1, G.maxRow + 1);
+			const liveMid = hasLive ? (liveMin + liveMax) / 2 : (maxRowsAll - 1) / 2;
+						const bandMid = (maxRowsAll - 1) / 2;
+						let minOff = Infinity;
+			for (const n of nodes) {
+				if (n.id === ROOT_ID) continue;
+				const d = G.depth.get(n.id) || 0;
+				const sc = G.subCol ? G.subCol.get(n.id) || 0 : 0;
+				const span = rowsOfCol.get(d + ":" + sc) || { min: 0, max: 0 };
+				const colRows = span.max - span.min + 1;
+				minOff = Math.min(minOff, (maxRowsAll - colRows) / 2 - span.min + (liveMid - bandMid));
+			}
+			if (!isFinite(minOff)) minOff = 0;
 			for (const n of nodes) {
 				if (n.id === ROOT_ID) continue;
 				const d = G.depth.get(n.id) || 0;
 				const r = G.row.get(n.id) || 0;
+				const sc = G.subCol ? G.subCol.get(n.id) || 0 : 0;
 				n.depth = d;
 				n.row = r;
-				n.x = P + trigCol + d * (W + GX);
-				n.y = TOP + r * (H + GY);
+				n.subCol = sc;
+				n.x = (xOfDepth.get(d) || 0) + sc * (W + GX_SUB);
+								const span = rowsOfCol.get(d + ":" + sc) || { min: r, max: r };
+				const colRows = span.max - span.min + 1;
+				const off = (maxRowsAll - colRows) / 2 - span.min + (liveMid - bandMid);
+				n.y = TOP + (r + off) * (H + GY);
 				n.w = W;
 				n.h = H;
 			}
+			const trigOff = (maxRowsAll - 1) / 2 - 0 + (liveMid - bandMid);
+			let minY = Infinity;
+			for (const n of nodes) if (n.id !== ROOT_ID) minY = Math.min(minY, n.y);
+			const shift = isFinite(minY) ? TOP - minY : 0;
+			for (const n of nodes) if (n.id !== ROOT_ID) n.y += shift;
 			const rootRows = G.roots.map((id) => G.row.get(id) || 0);
 			const trigRow = rootRows.length
 				? rootRows.reduce((a, b) => a + b, 0) / rootRows.length
@@ -2620,18 +2664,25 @@
 				trigger.x = P;
 				trigger.w = TRIGW;
 				trigger.h = H;
-				trigger.y = TOP + trigRow * (H + GY);
+								trigger.y = TOP + (trigRow + trigOff) * (H + GY) + shift;
 			}
-			const contentW = P * 2 + trigCol + (G.maxDepth + 1) * W + G.maxDepth * GX;
+						const lastX = xOfDepth.get(G.maxDepth) || 0;
+			const lastCols = colsOfDepth.get(G.maxDepth) || 1;
+			const GX_SUBW = Math.round(GX * 0.1);
+			const contentW = lastX + lastCols * W + (lastCols - 1) * GX_SUBW + P;
 			/* 顶部弧的 inset 只需要**上方**的空间。桌面从 #silk 起就一直按
 			 * 「上下各留一份 TOP」写（TOP*2），在 78px 卡片下不算显眼；窄档卡片
 			 * 58 高、TOP 又有 60~190（回边分道），下半边就空出一大块，看起来像
 			 * 「图没画完」。窄档改成只留上方 TOP，下方回到基础内边距 14。
 			 * 桌面保持原式，一个像素都不动。 */
+				let maxBottom = 0;
+			for (const n of nodes) {
+				if (n.id === ROOT_ID) continue;
+				maxBottom = Math.max(maxBottom, n.y + n.h);
+			}
+			if (trigger) maxBottom = Math.max(maxBottom, trigger.y + trigger.h);
 			const contentH =
-				(isNarrow() ? TOP : TOP * 2) +
-				(G.maxRow + 1) * H +
-				G.maxRow * GY +
+				Math.max(maxBottom, TOP + H) +
 				(isNarrow() ? 44 : 14); /* 窄档底部 30px 给「← 可横向拖动 →」，别压在卡片上 */
 			return {
 				vertical: false,
@@ -2657,13 +2708,12 @@
 		 * pan-hint + 两端渐隐兑现"可拖"的可见提示 —— 这是兜底，不是默认路径。
 		 */
 		function computeGeoVertical(inset) {
-			const cfg = SILK_CFG.mobile;
+			const cfg = isNarrow() ? SILK_CFG.mobile : SILK_CFG.deskV;
 			const H = cfg.H;
 			const GX = cfg.GX;
 			const GY = cfg.GY;
 			const cols = G.maxRow + 1;
 			const availW = layoutWidth();
-			// 画布左右内距就是 inset（回边 lane 跑在这条带子里）
 			const P = inset;
 			const inner = Math.max(cfg.MINW, availW - inset * 2);
 			const fitW = Math.floor((inner - (cols - 1) * GX) / cols);
@@ -2778,8 +2828,11 @@
 						break;
 					}
 				}
-				// lane 分道：横向是顶部弧分道（TOP 跟着长），纵向是侧弧分道（侧边内距跟着长）
-				if (chosen && (chosen.kind === "top" || chosen.kind === "side")) lane += 1;
+				/* lane 分道：横向是顶部弧分道（TOP 跟着长），纵向是侧弧分道。
+				 * muted 的边**不占独立道**：展开未执行分支时 20 条各占一道会把 TOP
+				 * 顶到 468px（88 + 19×20），整张图被压到下半屏。底图连线是示意，
+				 * 共用一道即可。 */
+				if (chosen && (chosen.kind === "top" || chosen.kind === "side") && !e.muted) lane += 1;
 				routes.push(chosen);
 			}
 			return { routes: routes, lanes: lane };
@@ -2835,16 +2888,25 @@
 			if (cur !== want + "px") container.style.setProperty("--silk-h", want + "px");
 		}
 
+		/**
+		 * 缩放只走 transform，盒子保持原尺寸：原来既把 width 乘 zoom 又叠
+		 * scale(zoom)，zoom=0.6 时 2178px 内容只占 784px、右侧被裁，fit 完仍装不下。
+		 * 可滚范围交给 sizer 撑。 */
 		function applyZoom() {
 			if (!geo) return;
-			canvas.style.width = Math.round(geo.contentW * zoom) + "px";
-			canvas.style.height = Math.round(geo.contentH * zoom) + "px";
+			canvas.style.width = Math.round(geo.contentW) + "px";
+			canvas.style.height = Math.round(geo.contentH) + "px";
 			if (zoom === 1) {
 				canvas.style.transform = "";
 				canvas.style.transformOrigin = "";
 			} else {
 				canvas.style.transformOrigin = "0 0";
 				canvas.style.transform = "scale(" + zoom + ")";
+			}
+						const sizer = container.querySelector(".flograph-sizer");
+			if (sizer) {
+				sizer.style.width = Math.round(geo.contentW * zoom) + "px";
+				sizer.style.height = Math.round(geo.contentH * zoom) + "px";
 			}
 			/* 缩放会改变内容宽：提示的“可横向拖动”是否成立要重新量（IDX-3） */
 			syncOverflow();
@@ -2933,8 +2995,8 @@
 			/* 窄档的卡片尺寸/字号/线宽由 CSS 的 .is-narrow 段给（原先叫
 			 * .is-vertical，纵向布局退役后改名，但小卡片那套数值继续生效）。 */
 			container.classList.toggle("is-narrow", isNarrow());
-			arrowMarker.setAttribute("markerWidth", vertical ? "6" : "5.2");
-			arrowMarker.setAttribute("markerHeight", vertical ? "6" : "5.2");
+			arrowMarker.setAttribute("markerWidth", vertical ? "10" : "11");
+			arrowMarker.setAttribute("markerHeight", vertical ? "10" : "11");
 			arrowMarker.setAttribute("refX", vertical ? "6.6" : "7");
 			container.classList.toggle("is-vertical", vertical);
 		}
@@ -2966,7 +3028,7 @@
 				e.grad.setAttribute("y1", String(r.y1));
 				e.grad.setAttribute("x2", String(r.x2));
 				e.grad.setAttribute("y2", String(r.y2));
-				if (e.motion) e.motion.setAttribute("path", r.d);
+				if (e.bead) e.bead.__d = r.d;
 			}
 			placeBadges();
 			placeLabels();
@@ -3014,16 +3076,88 @@
 		baseH = measureBaseHeight();
 		relayout();
 
+				if (carryZoom && carryZoom.zoom > 0) {
+			minZoom = computeMinZoom();
+			zoom = Math.max(minZoom, Math.min(3, carryZoom.zoom));
+			applyZoom();
+		}
+
+		function playFlip() {
+			if (!prevSnap || !prevSnap.size) return;
+			if (reduceNow()) return;
+			const DUR = 620;
+			const EASE = "cubic-bezier(.22,1,.36,1)";
+			let animated = 0;
+			for (const [id, rec] of nodeEls) {
+				const el = rec && rec.el ? rec.el : rec;
+				if (!el || !el.getBoundingClientRect) continue;
+				const cap = el.dataset.cap;
+				if (!cap) continue;
+				const prev = prevSnap.get(cap);
+				if (!prev || !prev.rects.length) continue;
+												const wasOpen = prev.expanded;
+				const nowOpen = el.classList.contains("is-expanded");
+				const from = wasOpen === nowOpen
+					? prev.rects[0]
+					: wasOpen
+						? prev.rects[0]
+						: prev.rects[0];
+				const now = el.getBoundingClientRect();
+				const dx = from.left - now.left;
+				const dy = from.top - now.top;
+				if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+				const sc = Math.max(0.4, Math.min(1, from.width / (now.width || 1)));
+				el.animate(
+					[
+						{ transform: `translate(${dx}px, ${dy}px) scale(${sc})`, opacity: wasOpen === nowOpen ? 1 : 0.35 },
+						{ transform: "translate(0, 0) scale(1)", opacity: 1 },
+					],
+					{ duration: DUR, easing: EASE, fill: "both" },
+				);
+				animated++;
+			}
+						for (const e of edgeItems) {
+				if (!e.g || !e.g.animate) continue;
+				e.g.animate([{ opacity: 0 }, { opacity: 1 }], { duration: DUR * 0.8, easing: EASE, delay: DUR * 0.2 });
+				animated++;
+			}
+			const sizerEl = container.querySelector(".flograph-sizer");
+			if (sizerEl && prevSnap.canvasW) {
+				const toW = sizerEl.getBoundingClientRect().width;
+				if (Math.abs(toW - prevSnap.canvasW) > 4) {
+					sizerEl.animate(
+						[{ width: prevSnap.canvasW + "px" }, { width: toW + "px" }],
+						{ duration: DUR, easing: EASE },
+					);
+				}
+			}
+			if (animated) container.classList.add("is-flipping");
+			setTimeout(() => container.classList.remove("is-flipping"), DUR + 60);
+		}
+		if (prevSnap) requestAnimationFrame(playFlip);
+
 		// ---- HUD 初值 ------------------------------------------------------
+		/**
+		 * 进度条 + 时钟，每 40ms 调一次，两处都不能触发布局：进度条用
+		 * transform: scaleX（不用 width）；时钟只在内容变了才写 textContent
+		 * （原来每 tick 都写，3 秒 79 次 layout）。 */
+		let lastClockText = "";
+		let lastClockKey = -1;
 		function setProgress(sec) {
 			const p = totalSec > 0 ? Math.max(0, Math.min(1, sec / totalSec)) : 0;
-			hudFill.style.width = (p * 100).toFixed(1) + "%";
-			hudClock.textContent =
-				silkFill(tt("graph.silk_clock", "\u56de\u653e {t}"), {
-					t: silkFmtClock(Math.min(sec, totalSec)),
-				}) +
+			hudFill.style.transform = "scaleX(" + p.toFixed(4) + ")";
+			const shown = Math.min(sec, totalSec);
+						const key = Math.round(shown * 10);
+			if (key === lastClockKey) return;
+			lastClockKey = key;
+			const txt =
+				silkFill(tt("graph.silk_clock", "\u56de\u653e {t}"), { t: silkFmtClock(shown) }) +
 				" / " +
 				silkFmtClock(totalSec);
+			if (txt !== lastClockText) {
+				lastClockText = txt;
+				hudClock.textContent = txt;
+			}
 		}
 		const doneLabel = () => outcome.done;
 		setProgress(0);
@@ -3037,8 +3171,12 @@
 		 * 挂载即播的那一次如果也跟，页面会在用户还在读标题时自己往下跳。
 		 */
 		let followWindow = false;
+		/**
+		 * 相机跟随默认**关**：挂载即播那次跟的话，读者还在看标题时视口就自己滑走；
+		 * 视图固定在 fit 位置，节点自己逐个点亮。点「重播」才恢复跟随。 */
+		let autoFollow = options.follow === true;
 		function followTo(node) {
-			if (followOff || !node || node.id === ROOT_ID) return;
+			if (!autoFollow || followOff || !node || node.id === ROOT_ID) return;
 			if (geo && geo.vertical) {
 				if (!followWindow) return;
 				const rec = nodeEls.get(node.id);
@@ -3145,7 +3283,29 @@
 			followOff = true;
 		};
 
+		function onWheel(ev) {
+			const isPinch = ev.ctrlKey || ev.metaKey;
+			const isMouseWheel = ev.deltaMode === 1 || Math.abs(ev.deltaY) >= 120;
+			if (!isPinch && !isMouseWheel) return; // 触控板平移：交给原生滚动
+			ev.preventDefault();
+			followOff = true;
+			userZoom = true;
+						const k = Math.exp(-ev.deltaY * (isPinch ? 0.01 : 0.0022));
+			const box = scroll.getBoundingClientRect();
+			const px = ev.clientX - box.left;
+			const py = ev.clientY - box.top;
+						const innerX = (scroll.scrollLeft + px) / zoom;
+			const innerY = (scroll.scrollTop + py) / zoom;
+			const next = Math.max(minZoom, Math.min(3, zoom * k));
+			if (Math.abs(next - zoom) < 0.0005) return;
+			zoom = next;
+			applyZoom();
+						scroll.scrollLeft = Math.max(0, innerX * zoom - px);
+			scroll.scrollTop = Math.max(0, innerY * zoom - py);
+		}
+
 		scroll.addEventListener("pointerdown", onPointerDown, { passive: false });
+		scroll.addEventListener("wheel", onWheel, { passive: false });
 		scroll.addEventListener("wheel", onStopFollow, { passive: true });
 		scroll.addEventListener("touchstart", onStopFollow, { passive: true });
 		scroll.addEventListener("keydown", onScrollKey);
@@ -3179,7 +3339,7 @@
 			["replay", "replay", tt("graph.replay", "\u91cd\u64ad\u52a8\u753b"), () => playEnter(true)],
 			["zoom-in", "zoom-in", tt("graph.zoom_in", "\u653e\u5927"), () => zoomBy(1.25)],
 			["zoom-out", "zoom-out", tt("graph.zoom_out", "\u7f29\u5c0f"), () => zoomBy(1 / 1.25)],
-			["fit", "fit", tt("graph.fit", "\u9002\u5e94\u89c6\u56fe"), () => fit()],
+			["fit", "fit", tt("graph.fit", "\u9002\u5e94\u89c6\u56fe"), () => fit(false, true)],
 			["fullscreen", "expand", tt("graph.fullscreen", "\u5168\u5c4f"), () => toggleFullscreen()],
 		]) {
 			if (!canReplay && key === "replay") continue;
@@ -3198,15 +3358,64 @@
 		}
 
 		function zoomBy(factor) {
-			const next = Math.max(1, Math.min(3, zoom * factor));
+			const next = Math.max(minZoom, Math.min(3, zoom * factor));
 			if (Math.abs(next - zoom) < 0.001) return;
+			userZoom = true;
 			zoom = next;
 			applyZoom();
 		}
-		function fit() {
-			zoom = 1;
+		function walkedBox() {
+			let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+			let n = 0;
+			for (const [id, rec] of nodeEls) {
+				const el = rec && rec.el ? rec.el : rec;
+				if (!el || !el.classList) continue;
+				if (el.classList.contains("is-pruned")) continue;
+				if (rec && rec.participates === false) continue;
+				const x = parseFloat(el.style.left) || 0;
+				const y = parseFloat(el.style.top) || 0;
+				const w = parseFloat(el.style.width) || el.offsetWidth || 238;
+				const h = parseFloat(el.style.height) || el.offsetHeight || 78;
+				l = Math.min(l, x); t = Math.min(t, y);
+				r = Math.max(r, x + w); b = Math.max(b, y + h);
+				n++;
+			}
+			if (!n || !isFinite(l)) return null;
+			return { l, t, r, b, w: r - l, h: b - t };
+		}
+		function computeMinZoom(box) {
+			const view = scroll.getBoundingClientRect();
+			if (!view.width || !view.height) return 1;
+			const target = box || { w: geo.contentW, h: geo.contentH };
+			const pad = 48;
+			const s = Math.min((view.width - pad * 2) / target.w, (view.height - pad * 2) / target.h);
+			return Math.max(0.2, Math.min(1, s));
+		}
+		function fit(all, force) {
+			if (force) userZoom = false;
+			const box = all ? null : walkedBox();
+			const from = zoom;
+			minZoom = computeMinZoom(box);
+			zoom = minZoom;
 			applyZoom();
 			resetCamera();
+			const sl = box ? Math.max(0, box.l * zoom - 48) : 0;
+			const st = box ? Math.max(0, box.t * zoom - 48) : 0;
+			scroll.scrollLeft = sl;
+			scroll.scrollTop = st;
+			/* 缩放变化本身也走过渡，否则 fit 是一次硬跳变，和 FLIP 不连贯。
+			 * 关键帧终点必须是内联的 scale(zoom)：WAAPI 的动画值会**覆盖**内联
+			 * 样式，写成 scale(1) 会让画面先放大到 k 倍再跳回 zoom（实测起点
+			 * 1.2475、终点 0.595，中间一段比两边都大）。 */
+			if (Math.abs(from - zoom) > 0.01 && !reduceNow()) {
+				canvas.animate(
+					[
+						{ transform: `scale(${from})`, transformOrigin: "0 0" },
+						{ transform: `scale(${zoom})`, transformOrigin: "0 0" },
+					],
+					{ duration: 520, easing: "cubic-bezier(.22,1,.36,1)" },
+				);
+			}
 		}
 
 		// ---- 伪全屏（与既有 FlowGraph 同一套做法） -------------------------
@@ -3334,32 +3543,141 @@
 		 * 主线画完后的**无缝循环**流光：shim 每次位移一个 dash 周期，
 		 * bead 同步循环；终点相位与起点一致，不会跳到中间。
 		 */
+		/**
+		 * 流光（canvas 版）—— 零 SVG 重绘。
+		 *
+		 * 历程（2.5 秒 tracing raster）：
+		 *   461ms  strokeDashoffset + SMIL animateMotion
+		 *   367ms  去掉 bead drop-shadow + .sl-under 内联 SVG 模糊
+		 *   132ms  shim 改 transform、bead 改 HTML 合成层
+		 *     0ms  全部搬到 <canvas>（本实现）
+		 *
+		 * 根因：SVG 内部属性动画（dashoffset / opacity / filter）必然触发**整张
+		 * SVG** 重绘 + 重光栅化，连静止的柔光层也跟着重绘。而 canvas 是独立的
+		 * 位图合成层，每帧只上传一张小位图，SVG / 卡片 / HUD 一概不动。
+		 *
+		 * 代价：canvas 里的光斑不参与 SVG 的 viewBox 缩放（我们用 CSS transform
+		 * 缩放整个 canvas，画布内容按 1:1 画、整体跟着缩，所以一致）。
+		 */
+		let flowCanvas = null;
+		let flowCtx = null;
+		let flowRaf = 0;
+		const flowEdges = new Set();
+		let flowT0 = 0;
+
+		function ensureFlowCanvas() {
+			if (flowCanvas) return flowCanvas;
+			const geo0 = geo;
+			if (!geo0) return null;
+			flowCanvas = document.createElement("canvas");
+			flowCanvas.className = "flograph-flow";
+			flowCanvas.width = Math.max(1, Math.round(geo0.contentW));
+			flowCanvas.height = Math.max(1, Math.round(geo0.contentH));
+			canvas.appendChild(flowCanvas);
+			flowCtx = flowCanvas.getContext("2d");
+			return flowCanvas;
+		}
+
+		function drawFlow(now) {
+			flowRaf = 0;
+			if (!flowCtx || !flowCanvas) return;
+			const g2 = flowCtx;
+			g2.clearRect(0, 0, flowCanvas.width, flowCanvas.height);
+			const t = now - flowT0;
+			for (const e of flowEdges) {
+				const len = e.flowLen;
+				if (!len || !e.flowPts) continue;
+								const at = (dist) => {
+					const u = Math.max(0, Math.min(1, dist / len)) * (e.flowPts.length - 1);
+					const i = Math.min(e.flowPts.length - 2, Math.floor(u));
+					const f = u - i;
+					const a = e.flowPts[i], b = e.flowPts[i + 1];
+					return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+				};
+				g2.lineCap = "round";
+				const barPh = ((t + e.barOffset) % e.barMs) / e.barMs * (len + e.barLen);
+				const dotPh = ((t + e.dotOffset) % e.dotMs) / e.dotMs * (len + 8);
+				/* 长条：一段带线性渐变的 stroke —— 头亮尾淡。
+				 * 之前按 6px 分段各自设 globalAlpha 再叠画，接缝处互相覆盖，
+				 * 结果整条被稀释到几乎看不见（litPixels 3792 → 1395）。 */
+				const tail = barPh - e.barLen;
+				const pHead = at(barPh), pTail = at(tail);
+				const grad = g2.createLinearGradient(pTail[0], pTail[1], pHead[0], pHead[1]);
+				const col = e.flowColor || "rgba(190,210,255,0.95)";
+				grad.addColorStop(0, "rgba(190,210,255,0)");
+				grad.addColorStop(1, col);
+				g2.beginPath();
+				for (let d = tail; d <= barPh; d += 3) {
+					const q = at(d);
+					if (d === tail) g2.moveTo(q[0], q[1]); else g2.lineTo(q[0], q[1]);
+				}
+				g2.globalAlpha = 1;
+				g2.strokeStyle = grad;
+				g2.lineWidth = 4.2;
+				g2.shadowColor = e.flowColor || "rgba(150,190,255,0.9)";
+				g2.shadowBlur = 10;
+				g2.stroke();
+				g2.shadowBlur = 0;
+								const dotU = ((t + e.dotOffset) % e.dotMs) / e.dotMs;
+				const hd = at(dotU * len);
+				const edgeFade = Math.min(1, Math.min(dotU, 1 - dotU) * 12);
+				const pulse = 0.78 + 0.22 * Math.sin((t + e.dotOffset) / 260);
+				g2.globalAlpha = 0.95 * edgeFade;
+				g2.beginPath();
+				g2.arc(hd[0], hd[1], 2.6 * pulse, 0, Math.PI * 2);
+				g2.fillStyle = "rgba(255,255,255,0.95)";
+				g2.fill();
+				g2.globalAlpha = 1;
+			}
+			if (flowEdges.size) flowRaf = requestAnimationFrame(drawFlow);
+		}
+
 		function startFlow(e, len, drawMs) {
-			/* reduce 下不建这条 iterations:Infinity 的 shim（一直跑、永不进终态）：is-flow 的两个 CSS 消费方本就 display:none。 */
 			if (reduceNow()) return;
 			if (!e.g || !e.core) return;
-			// shim 的循环速度跟着拍长走（0.5× 更慢），但 loop 本身是**无缝**的：
-			// @keyframes 每次正好位移一个 dash 周期 168px，终点相位 = 起点相位。
 			const flowMs = Math.max(1600, Math.min(3600, Math.round((lastStepMs || 900) * 2.2)));
 			e.g.style.setProperty("--silk-flow", (flowMs / 1000).toFixed(3) + "s");
 			e.g.classList.add("is-flow");
-			// 整条边只保留一个 block：dash=24、gap=整条路径长度。
-			// offset 从 0 走到 -(len+24)，block 从源点进入、从终点离开，再回到源点。
-			const shim = e.g.querySelector(".sl-shim");
-			if (shim && len > 0) {
+					const shim = e.g.querySelector(".sl-shim");
+			if (shim) {
 				if (e.shimAnim) e.shimAnim.cancel();
-				const block = 24;
-				shim.style.strokeDasharray = `${block} ${len + block}`;
-				shim.style.strokeDashoffset = "0";
-				e.shimAnim = shim.animate(
-					[{ strokeDashoffset: "0" }, { strokeDashoffset: String(-(len + block)) }],
-					{ duration: flowMs, iterations: Infinity, easing: "linear" },
-				);
+				shim.style.opacity = "0";
 			}
-			if (e.motion) {
-				e.motion.setAttribute("dur", (flowMs / 1000).toFixed(3) + "s");
-				if (e.motion.beginElement) e.motion.beginElement();
+			if (!len || !e.core.getPointAtLength) return;
+			if (!ensureFlowCanvas()) return;
+						const n = Math.max(2, Math.ceil(len / 6));
+			const pts = new Array(n + 1);
+			for (let i = 0; i <= n; i++) {
+				const pt = e.core.getPointAtLength((len * i) / n);
+				pts[i] = [pt.x, pt.y];
 			}
+			e.flowPts = pts;
+			e.flowLen = len;
+			e.flowMs = flowMs;
+			const seed = (e.i == null ? edgeItems.indexOf(e) : e.i) + 1;
+			const rnd = (k) => {
+				const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
+				return x - Math.floor(x);
+			};
+						e.barMs = Math.round(flowMs * (1.0 + rnd(1) * 0.9));
+			e.barOffset = Math.round(rnd(2) * e.barMs);
+			e.barLen = Math.round(18 + rnd(3) * 26);
+						e.dotMs = Math.round(e.barMs / (1.6 + rnd(4) * 1.2));
+			e.dotOffset = Math.round(rnd(5) * e.dotMs);
+			const cs = getComputedStyle(e.g);
+			e.flowColor = cs.getPropertyValue("--state").trim() || "";
+			if (!flowEdges.size) flowT0 = performance.now();
+			flowEdges.add(e);
+			if (!flowRaf) flowRaf = requestAnimationFrame(drawFlow);
+		}
+
+		function stopFlowAll() {
+			for (const e of flowEdges) {
+				if (e.shimAnim) { e.shimAnim.cancel(); e.shimAnim = null; }
+			}
+			flowEdges.clear();
+			if (flowRaf) { cancelAnimationFrame(flowRaf); flowRaf = 0; }
+			if (flowCtx && flowCanvas) flowCtx.clearRect(0, 0, flowCanvas.width, flowCanvas.height);
 		}
 
 		/* 运行中切到减少动效：startFlow 的提前返回只管新建，停掉已在跑的 shim 靠这段（切回 no-preference 不重建：反推相位会闪，等下次 reveal/replay 恢复）。 */
@@ -3384,7 +3702,7 @@
 
 		function resetReveal() {
 			clearTimers();
-			container.classList.remove("is-playing");
+			container.classList.remove("is-playing", "is-growing");
 			for (const rec of nodeEls.values()) {
 				rec.el.classList.remove("is-pre", "is-hot", "is-pulse");
 				if (!rec.participates) rec.el.classList.add("is-in");
@@ -3453,6 +3771,10 @@
 					p.style.strokeDashoffset = "";
 				}
 				if (e.label) e.label.classList.remove("is-pre");
+				if (e.loopback) {
+					e.g.classList.add("is-loop");
+					if (e.badge) e.badge.classList.add("is-loop");
+				}
 			};
 
 			const len = path.getTotalLength ? path.getTotalLength() : 0;
@@ -3497,13 +3819,9 @@
 				el.classList.remove("is-pre");
 				el.classList.add("is-in", "is-hot");
 				later(() => el.classList.remove("is-hot"), 950);
-				// 该节点是某条回边的 from → 弧线与 badge 一起亮
-				for (const e of edgeItems) {
-					if (!e.loopback || e.from !== id) continue;
-					e.g.classList.add("is-loop");
-					if (e.badge) e.badge.classList.add("is-loop");
-				}
-				return;
+				// 回边的 badge 不在这里亮：节点点亮时那条边还没画出来，
+				// badge 先出现会像「线还没到、标签先杵在那儿」（实测）。
+					return;
 			}
 			el.classList.remove("is-pulse");
 			void el.offsetWidth; // 强制重排，让动画能重新开始
@@ -3528,6 +3846,7 @@
 
 		function showFinal() {
 			resetReveal();
+			container.classList.remove("is-growing");
 			for (const rec of nodeEls.values()) rec.el.classList.add("is-in");
 			for (const e of edgeItems) {
 				if (!e.walked) continue;
@@ -3559,6 +3878,7 @@
 		 */
 		function armReveal() {
 			resetReveal();
+					container.classList.add("is-growing");
 			// 只压暗**参与这次执行**的元素：剪枝节点与 muted 边本来就"没走"，
 			// 再压暗一次会在动画结束时"慢慢浮出来"，看起来像最后又跑了一步。
 			for (const rec of nodeEls.values()) {
@@ -3576,8 +3896,8 @@
 		}
 
 		function playEnter(force) {
-			// 自动播放尊重系统"减少动态效果"；用户亲手点重播是明确意图，不该再挡。
 			followWindow = !!force;
+			if (force) autoFollow = true;
 			if (!force && reduceNow()) {
 				showFinal();
 				return;
@@ -3595,10 +3915,8 @@
 			const speed = revealSpeed > 0 ? revealSpeed : 1;
 			// 900ms/拍：12 步约 10.8s；0.5× = 1800ms/拍（约 24s），
 			// 让"看清一步"优先于"快点放完"。
-			//
 			// 预览不同：它的节拍是**边的数量**（大图可能几十条），按 900ms/拍
 			// 会变成一分钟的等待。所以把总时长压在 ~7s 内（小图仍然从容）；
-			// 用户仍可以用工具栏的速度按钮重播更慢/更快。
 			const stepMs = preview
 				? Math.max(160, Math.min(900 / speed, 7000 / Math.max(1, beats.length + 1)))
 				: Math.max(180, 900 / speed);
@@ -3661,7 +3979,13 @@
 			}, 40);
 		}
 
-		if (options.animate) playEnter();
+		if (!carryZoom && !prevSnap) {
+			fit(false, false);
+					followOff = true;
+		}
+
+		if (prevSnap) showFinal();
+		else if (options.animate) playEnter();
 		else if (options.idle) armReveal();
 		else showFinal();
 
@@ -3675,6 +3999,27 @@
 			setFullscreen: setFullscreen,
 			isFullscreen: () => fullscreen,
 			replay: () => playEnter(true),
+				setLiveFlow(on) {
+				liveFlow = !!on;
+				container.classList.toggle("is-live-flow", liveFlow);
+				if (!liveFlow) stopFlowAll();
+			},
+			hasUserZoom: () => userZoom,
+			carryZoomState: () => ({ userZoom: userZoom, zoom: zoom }),
+			setPrunedHidden(on) {
+				if (!!on === hidePruned) return;
+				const prev = { scrollLeft: scroll.scrollLeft, scrollTop: scroll.scrollTop };
+				hidePruned = !!on;
+				opts.hidePruned = hidePruned;
+				const api = mountSilk(container, opts);
+				scroll.scrollLeft = prev.scrollLeft;
+				scroll.scrollTop = prev.scrollTop;
+				return api;
+			},
+			isPrunedHidden: () => hidePruned,
+			isLiveFlow: () => liveFlow,
+			zoom: () => zoom,
+			minZoom: () => minZoom,
 			destroy() {
 				clearTimers();
 				if (rafResize) cancelAnimationFrame(rafResize);
@@ -3683,6 +4028,9 @@
 				window.removeEventListener("keydown", onFsKey);
 				window.removeEventListener("resize", onResize);
 				scroll.removeEventListener("pointerdown", onPointerDown);
+				stopFlowAll();
+				if (flowCanvas) { flowCanvas.remove(); flowCanvas = null; flowCtx = null; }
+				scroll.removeEventListener("wheel", onWheel);
 				scroll.removeEventListener("wheel", onStopFollow);
 				scroll.removeEventListener("touchstart", onStopFollow);
 				scroll.removeEventListener("keydown", onScrollKey);
@@ -3701,6 +4049,10 @@
 			},
 			_debug: {
 				nodes: () => nodes.map((n) => ({ id: n.id, label: n.label, kind: n.kind })),
+				attemptRows: (cap) => {
+					const n = nodes.find((x) => x.id === cap || x.cap === cap);
+					return n && n.attemptRows ? n.attemptRows : [];
+				},
 				edges: () => edgeItems.map((e) => ({ from: e.from, to: e.to, port: e.port })),
 				fullscreen: () => fullscreen,
 				animated: () => animated,

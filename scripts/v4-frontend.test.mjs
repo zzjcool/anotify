@@ -3074,9 +3074,20 @@ test("graphs: 没有底图时重跑链也要画边和「第 N 次尝试」；有
 	const host = sandbox.document.createElement("div");
 	G.taskChain(host, { tasks, t });
 	const spec = host._graphSpec;
-	assert.deepEqual(plain(spec.nodes.map((n) => n.id)), ["tsk_a", "tsk_b", "tsk_c"]);
+	assert.deepEqual(plain(spec.nodes.map((n) => n.id)), ["run-tests"]);
+	const folded = spec.nodes[0];
+	assert.equal(folded.attempts, 3, "折叠节点要记下总尝试次数");
+	assert.deepEqual(plain(folded.attemptRows.map((r) => r.taskId)), ["tsk_a", "tsk_b", "tsk_c"]);
+	assert.deepEqual(plain(folded.attemptRows.map((r) => r.phase)), ["failed", "failed", "succeeded"]);
+	assert.equal(folded.attemptRows[1].rerunOf, "tsk_a", "重跑来源要带上");
+	assert.ok(folded.sub.includes("2"), "折叠节点副标题要写明重试了几次：" + folded.sub);
+
+	const hostX = sandbox.document.createElement("div");
+	G.taskChain(hostX, { tasks, t, expandedCaps: ["run-tests"] });
+	const specX = hostX._graphSpec;
+	assert.deepEqual(plain(specX.nodes.map((n) => n.id)), ["tsk_a", "tsk_b", "tsk_c"]);
 	assert.deepEqual(
-		plain(spec.edges.map((e) => e.from + ">" + e.to)).sort(),
+		plain(specX.edges.map((e) => e.from + ">" + e.to)).sort(),
 		["tsk_a>tsk_b", "tsk_b>tsk_c"],
 		"没有底图也要画重跑边",
 	);
@@ -3085,7 +3096,7 @@ test("graphs: 没有底图时重跑链也要画边和「第 N 次尝试」；有
 		["tsk_b", 2],
 		["tsk_c", 3],
 	]) {
-		const node = spec.nodes.find((x) => x.id === id);
+		const node = specX.nodes.find((x) => x.id === id);
 		assert.ok(node.sub.includes(attemptWord(n)), id + " 的副标题要标出第几次尝试：" + node.sub);
 	}
 
@@ -3094,7 +3105,7 @@ test("graphs: 没有底图时重跑链也要画边和「第 N 次尝试」；有
 		edges: [],
 	};
 	const host2 = sandbox.document.createElement("div");
-	G.taskChain(host2, { tasks, baseGraph: base, t });
+	G.taskChain(host2, { tasks, baseGraph: base, t, expandedCaps: ["run-tests"] });
 	const spec2 = host2._graphSpec;
 	assert.deepEqual(plain(spec2.nodes.map((n) => n.id)), ["tsk_a", "tsk_b", "tsk_c"]);
 	assert.equal(spec2.nodes[0].entry, true, "展开后入口标记留在链的第一轮");

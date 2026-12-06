@@ -86,6 +86,7 @@ const WHITELIST = new Set([
 	// graphs.js 的 options（布局参数），不是资源 spec
 	"animate", "beats", "idle", "nodeSep", "rankSep", "rankdir", "root", "scope",
 	"preview", "showFullscreen", "onNodeClick", "t", "nodes", "edges", "next",
+	"vertical", "hidePruned", "expandedCaps", "onToggleAttempts", "flipFrom", "carryZoom",
 ]);
 
 /* 已知遗留：服务端不发、契约里也没有，但当前**不产生用户可见的错误显示**。
