@@ -235,8 +235,7 @@
 			}
 		}
 
-		// 必须用 slab 法（射线与 AABB 求交），不能"分别和四条边所在的直线
-		// 求交再取最小正 k" —— 那样求出来的点可能落在那条边的**延长线**上，
+		// 必须用 slab 法：四条边分别求交会落在边的延长线上。
 		// 根本不在框上。实测：射线与顶边直线的交点是 x=361.6，而框的右边界
 		// 只到 340，那个点其实在框外右侧 25px —— 箭头就悬在那儿。
 		const firstHit = (from) => {
@@ -289,8 +288,7 @@
 			if (tip) return { pts: full.slice(1, j + 1), x: tip.x, y: tip.y };
 		}
 
-		// 所有点都在外扩框里（极短的边）：从**起点一侧**朝中心找交点，
-		// 这样箭头落在靠近源的那一面，而不是穿到对面去。
+		// 极短的边：从起点一侧朝中心找交点，箭头落在靠近源的那一面。
 		const near = firstHit(full[0]);
 		if (near) return { pts: [], x: near.x, y: near.y };
 		return { pts: [], x: box.x, y: t };
@@ -345,11 +343,9 @@
 	 * 同时严格贴着 dagre 给的通道走，不穿节点。
 	 */
 	function pathFromPoints(points, x1, y1, x2, y2) {
-		// dagre 的 points 可能是空数组（直接相邻），此时退化成直线
 		const pts = [{ x: x1, y: y1 }].concat(points || [], [{ x: x2, y: y2 }]);
 		if (pts.length < 2) return "";
 
-		// 去掉连续重复点，否则拐角处会画出零长度段
 		const clean = [pts[0]];
 		for (let i = 1; i < pts.length; i++) {
 			const a = clean[clean.length - 1];
@@ -399,8 +395,7 @@
 		if (e.muted) {
 			cls = "is-muted";
 		} else {
-			// "这条路走了很多次"：同一色系，但更深更粗。
-			// —— times 要如实反映"走了几次"，不能为了上色掺水。
+			// times 要如实反映"走了几次"，不能为了上色掺水。
 			const n = Math.max(e.heat || 0, e.times || 0, e.cycle ? 2 : 0);
 			if (n > 2) cls = "is-hot2";
 			else if (n > 1) cls = "is-hot";
@@ -420,15 +415,12 @@
 
 	function mount(container, opts) {
 		const options = opts || {};
-		// 唯一允许改的既有代码：silk 是**纯渲染开关**，走另一套渲染器（见 mountSilk）。
 		if (options.silk) return mountSilk(container, options);
 		const nodes = (options.nodes || []).map((n) => Object.assign({}, n));
 		const edges = (options.edges || []).map((e) => Object.assign({}, e));
 
-		// 为什么不直接读 window.AnotifyI18n：sitegen 把翻译表注入成
-		// `window.AnotifyI18n[lang].键` 的平铺字典，而这里也可能被调用方
-		// 通过 options.t 传入（页面里拿的是同一个字典的闭包）。两条都支持，
-		// 都拿不到就用中文默认值 —— 图上的控件没字也不会崩。
+		// sitegen 注入成 window.AnotifyI18n[lang].键 的平铺字典，调用方也可能
+		// 通过 options.t 传入同一个字典的闭包。两条都支持，都拿不到用中文默认值。
 		const tt = (k, d) => {
 			if (typeof options.t === "function") {
 				const v = options.t(k, d);
@@ -1690,6 +1682,22 @@
 		return silkCubic(x1, y1, x1 - k, y1, x2 + k, y2, x2, y2, "forward");
 	}
 
+	/**
+	 * 同列上行（x 重叠、目标在上方）：从 from 侧边出、沿列外侧 lane 上行。
+	 * 走顶部弧每条占一道，11 条就把 TOP 顶到 688px；直线会穿过中间的兄弟。
+	 */
+	function silkColUp(from, to, lane, dir, laneStep) {
+		const outLeft = dir < 0;
+		const x1 = outLeft ? from.x : from.x + from.w;
+		const y1 = from.y + from.h / 2;
+		const x2 = outLeft ? to.x - 2.5 : to.x + to.w + 2.5;
+		const y2 = to.y + to.h / 2;
+		const span = 8 + lane * laneStep;
+		const lx = outLeft ? Math.min(from.x, to.x) - span : Math.max(from.x + from.w, to.x + to.w) + span;
+		const k = Math.max(10, Math.min(Math.abs(y1 - y2) * 0.35, 40));
+		return silkCubic(x1, y1, lx, y1, lx, y2, x2, y2, "side");
+	}
+
 	/** 顶部弧（契约 §5.3）：回边 / 跨两行以上 / 同行后退。lane 决定弧高。 */
 	function silkTopArc(from, to, lane) {
 		const x1 = from.x + from.w / 2;
@@ -2057,6 +2065,8 @@
 				const max = scroll.scrollWidth - scroll.clientWidth;
 				const over = max > 2;
 				container.classList.toggle("is-h-overflow", over);
+				/* 纵向溢出时取消垂直居中（见 ui.css 的 .is-t-overflow） */
+				container.classList.toggle("is-t-overflow", scroll.scrollHeight - scroll.clientHeight > 2);
 				/* 两端渐隐用 mask（.can-left / .can-right）：到边即撤，
 				 * 让用户看得出「这里真的到底了」。 */
 				scroll.classList.toggle("can-left", over && scroll.scrollLeft > 4);
@@ -2520,7 +2530,9 @@
 				if (!byDepth.has(d)) byDepth.set(d, []);
 				byDepth.get(d).push(n.id);
 			}
-			const MAXROWS_PER_COL = 4;
+			/* 折列：同 depth 超 4 行就开子列。全量拓扑预览传 stackSiblings 关掉 ——
+			 * 13 个同层兄弟折成 3 列会把树打散，后续层被推到更右、跨列边交叉。 */
+			const MAXROWS_PER_COL = options.stackSiblings ? Infinity : 4;
 			const rowOf = new Map();
 			const subColOf = new Map();
 			const taken = new Map();
@@ -2868,10 +2880,16 @@
 					/* 相邻两卡之间先试短曲线（窄档与桌面都用）：让连线在两张卡
 					 * 之间的空隙里走完，而不是绕到卡片上方。往右走右侧出→左侧入，
 					 * 往左走左侧出→右侧入。 */
-					if (rowDiff <= 1 && x2 - x1 >= 8) cands.push(silkHFlow(from, to));
+					/* 不看 rowDiff：兄弟竖排时 triage→implement-* 的 rowDiff 是 2~12，
+					 * 但它们就在相邻列。限 rowDiff<=1 会让这 22 条边全落到顶部弧。 */
+					if (x2 - x1 >= 8) cands.push(silkHFlow(from, to));
 					/* 往左走：判据是「from 左边 − to 右边」的间隙，不是 x1−x2 ——
 					 * 两卡上下叠着时 x1−x2 为正但实际没有左右间隙，会算出负 gap。 */
-					if (rowDiff <= 1 && from.x - (to.x + to.w) >= 8) cands.push(silkHFlowBack(from, to));
+					if (from.x - (to.x + to.w) >= 8) cands.push(silkHFlowBack(from, to));
+					if (to.y + to.h <= from.y && Math.min(from.x + from.w, to.x + to.w) - Math.max(from.x, to.x) > from.w * 0.5) {
+						cands.push(silkColUp(from, to, lane, -1, 14));
+						cands.push(silkColUp(from, to, lane, 1, 14));
+					}
 					if (forward) cands.push(silkBezierRoute(x1, y1, x2, y2));
 					if (rowDiff === 1) cands.push(silkBandRoute(from, to, g.GY));
 					// 同层跨列：优先走顶部弧（lab 的形态），长横带只做
@@ -3451,8 +3469,11 @@
 			/* 留白跟布局档位走：硬编码 48 在桌面 1110px 上只是 9%，在手机 348px
 			 * 容器上两侧共 96px（28% 的宽度）—— 图永远铺不满，右边空一截。 */
 			const pad = isNarrow() ? SILK_CFG.mobile.PAD : 34;
-			const s = Math.min((view.width - pad * 2) / target.w, (view.height - pad * 2) / target.h);
-			return Math.max(0.2, Math.min(1, s));
+			const sw = (view.width - pad * 2) / target.w;
+			const sh = (view.height - pad * 2) / target.h;
+			/* 内容远高于视口时只按宽度 fit：按高度算 zoom 会压到 0.41、字读不出。 */
+			if (sh < sw && target.h > view.height * 1.6) return Math.max(0.2, Math.min(1, sw));
+			return Math.max(0.2, Math.min(1, Math.min(sw, sh)));
 		}
 		function fit(all, force) {
 			if (force) userZoom = false;
@@ -3463,9 +3484,9 @@
 			applyZoom();
 			resetCamera();
 			const sl = box ? Math.max(0, box.l * zoom - 48) : 0;
-			const st = box ? Math.max(0, box.t * zoom - 48) : 0;
+			/* 纵向回到顶部：包围盒的 t 可能是被挤到中间那一列（实测 684），照它滚会裁掉第一行。 */
 			scroll.scrollLeft = sl;
-			scroll.scrollTop = st;
+			scroll.scrollTop = 0;
 			/* 缩放变化本身也走过渡，否则 fit 是一次硬跳变，和 FLIP 不连贯。
 			 * 关键帧终点必须是内联的 scale(zoom)：WAAPI 的动画值会**覆盖**内联
 			 * 样式，写成 scale(1) 会让画面先放大到 k 倍再跳回 zoom（实测起点
