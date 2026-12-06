@@ -1672,6 +1672,24 @@
 		return silkCubic(x1, y1, x1 + k, y1, x2 - k, y2, x2, y2, "forward");
 	}
 
+	/**
+	 * silkHFlow 的反向：目标在**左边**时，从左边出线、从目标右边进线。
+	 * 缺了它，往左的相邻边只能退回 silkBandRoute（底出→顶入）—— 实测
+	 * review→record 两卡水平只隔 92px、直连 107px，却绕成 331px 的 S 弧。
+	 */
+	function silkHFlowBack(from, to) {
+		const x1 = from.x;
+		const y1 = from.y + from.h / 2;
+		const x2 = to.x + to.w + 2.5;
+		const y2 = to.y + to.h / 2;
+		const gap = Math.max(6, x1 - x2);
+		const k = Math.max(4, Math.min(gap * 0.5, 22));
+		if (Math.abs(y2 - y1) < 3) {
+			return silkCubic(x1, y1, x1 - k, y1 - k * 0.3, x2 + k, y2 + k * 0.3, x2, y2, "forward");
+		}
+		return silkCubic(x1, y1, x1 - k, y1, x2 + k, y2, x2, y2, "forward");
+	}
+
 	/** 顶部弧（契约 §5.3）：回边 / 跨两行以上 / 同行后退。lane 决定弧高。 */
 	function silkTopArc(from, to, lane) {
 		const x1 = from.x + from.w / 2;
@@ -2847,9 +2865,13 @@
 				} else if (e.loopback) {
 					cands.push(silkTopArc(from, to, lane));
 				} else {
-					/* 窄档（手机横向）：先试「右侧出 → 左侧入」的短曲线，
-					 * 让连线在两张卡之间走完，而不是绕到卡片上方。 */
-					if (isNarrow() && rowDiff <= 1 && x2 - x1 >= 8) cands.push(silkHFlow(from, to));
+					/* 相邻两卡之间先试短曲线（窄档与桌面都用）：让连线在两张卡
+					 * 之间的空隙里走完，而不是绕到卡片上方。往右走右侧出→左侧入，
+					 * 往左走左侧出→右侧入。 */
+					if (rowDiff <= 1 && x2 - x1 >= 8) cands.push(silkHFlow(from, to));
+					/* 往左走：判据是「from 左边 − to 右边」的间隙，不是 x1−x2 ——
+					 * 两卡上下叠着时 x1−x2 为正但实际没有左右间隙，会算出负 gap。 */
+					if (rowDiff <= 1 && from.x - (to.x + to.w) >= 8) cands.push(silkHFlowBack(from, to));
 					if (forward) cands.push(silkBezierRoute(x1, y1, x2, y2));
 					if (rowDiff === 1) cands.push(silkBandRoute(from, to, g.GY));
 					// 同层跨列：优先走顶部弧（lab 的形态），长横带只做
