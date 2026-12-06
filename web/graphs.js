@@ -59,13 +59,11 @@
 	function capLabel(cap, opts) {
 		const A = window.Anotify;
 		if (A && typeof A.capLabel === "function") return A.capLabel(cap, opts);
-		// 回落：至少别崩，也别显示 "undefined"
-		if (!cap) return "";
+			if (!cap) return "";
 		return String(cap.name || "") + (cap.version != null ? "@" + cap.version : "");
 	}
 
-	// ==================== 内部工具 ====================
-
+	
 	const ICON = {
 		trigger: "⚡",
 		origin: "⚡",
@@ -124,8 +122,7 @@
 	}
 	refreshStatusColors();
 
-	// 已挂载的图宿主：主题切换后需要按当前主题重新取色重绘。
-	// 用 Set 而不是查 DOM，是因为宿主可能是页面里临时插入的子容器。
+	// 用 Set 而不是查 DOM：宿主可能是页面里临时插入的子容器。
 	const graphHosts = new Set();
 
 	const STATUS_ICON = {
@@ -588,6 +585,7 @@
 			// 纵向排布与「未执行分支收起」是渲染选项，不是拓扑事实：spec 不带，
 			// 只走 mount options（与 silk 同一口径，见 render() 的注释）。
 			vertical: spec.vertical,
+			stackSiblings: spec.stackSiblings,
 			hidePruned: spec.hidePruned,
 			expandedCaps: spec.expandedCaps,
 			onToggleAttempts: spec.onToggleAttempts,
@@ -775,6 +773,8 @@
 				// preview 只影响**文案与状态色**（没有执行事实，不能说「全部成功」），
 				// 不改变拓扑事实。
 				preview: true,
+				// 全量拓扑预览：同层兄弟竖排一列，保持树状（不折列）
+				stackSiblings: true,
 				onNodeClick: (n) => {
 					if (n.kind === "unknown" || n.kind === "trigger") return;
 					if (opts.onNodeClick) opts.onNodeClick(n);

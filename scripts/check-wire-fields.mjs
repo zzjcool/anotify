@@ -87,6 +87,7 @@ const WHITELIST = new Set([
 	"animate", "beats", "idle", "nodeSep", "rankSep", "rankdir", "root", "scope",
 	"preview", "showFullscreen", "onNodeClick", "t", "nodes", "edges", "next",
 	"vertical", "hidePruned", "expandedCaps", "onToggleAttempts", "flipFrom", "carryZoom",
+	"stackSiblings",
 ]);
 
 /* 已知遗留：服务端不发、契约里也没有，但当前**不产生用户可见的错误显示**。
