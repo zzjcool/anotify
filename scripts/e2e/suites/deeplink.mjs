@@ -828,6 +828,48 @@ async function main() {
 		await ctx.close();
 	}
 
+	console.log("--- 链路页：手机档自动竖排并吃满容器宽 ---");
+	{
+		const ctx = await browser.newContext({
+			viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2,
+		});
+		await H.mockExternalCdn(ctx);
+		await injectSession(ctx, s.session, server.base);
+		const page = await ctx.newPage();
+		const errs = [];
+		page.on("pageerror", (e) => errs.push(String(e)));
+		await page.goto(
+			server.base + "/trace.html?namespace=" + NS + "&traceUID=" + encodeURIComponent(traceUID),
+			{ waitUntil: "load", timeout: 15000 },
+		);
+		await H.waitForAppReady(page, "workspace");
+		await page.locator("#trace-graph [data-node-id]").first().waitFor({ timeout: 10000 });
+		const m = await page.evaluate(() => {
+			const g = document.querySelector("#trace-graph");
+			const cv = g.querySelector(".flograph-canvas");
+			const sc = g.querySelector(".flograph-scroll");
+			const ns = [...g.querySelectorAll(".wf-node")];
+			const ys = ns.map((n) => parseFloat(n.style.top) || 0);
+			const ws = ns.map((n) => parseFloat(n.style.width) || 0);
+			return {
+				isVertical: g.classList.contains("is-vertical"),
+				viewW: sc.clientWidth,
+				canvasW: parseFloat(cv.style.width) || 0,
+				zoom: (cv.style.transform.match(/scale\(([^)]+)\)/) || [])[1],
+				maxNodeW: Math.max(...ws),
+				overlap: ys.filter((y, i) => ys.indexOf(y) !== i).length,
+			};
+		});
+		H.check("手机档自动竖排", m.isVertical === true, JSON.stringify(m));
+		H.check("画布不超容器宽（不需要横向拖动）", m.canvasW <= m.viewW + 1, JSON.stringify(m));
+		H.check("节点吃满容器宽（≥80%）", m.maxNodeW >= m.viewW * 0.8, JSON.stringify(m));
+		H.check("zoom 可读（≥0.6）", parseFloat(m.zoom) >= 0.6, JSON.stringify(m));
+		H.check("节点无重叠", m.overlap === 0, JSON.stringify(m));
+		H.check("手机档无 JS pageerror", errs.length === 0, errs[0]?.slice(0, 160));
+		await page.close();
+		await ctx.close();
+	}
+
 	console.log("--- 链路页：重跑的多次尝试各占一个节点（#880） ---");
 	{
 		const ctx = await browser.newContext();

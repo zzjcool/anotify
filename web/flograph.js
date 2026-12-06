@@ -1871,10 +1871,13 @@
 		/**
 		 * 纵向排布：10 节点横排 2508px 在 1392px 视口只能缩到 0.52，竖排后
 		 * 每行一个节点、横向不再溢出。opts.vertical 显式指定，'auto' 按宽度判断。 */
+		/* 窄档（手机）自动竖排：横排 6 个节点要 754px 塞进 348px，MINW 兜住后
+		 * zoom 只剩 0.35，字读不出。竖排每行一个节点、纵向滚动是天然的。
+		 * 显式 vertical=true/false 仍然优先（桌面想强制横排就传 false）。 */
 		function isVertical() {
 			if (options.vertical === true) return true;
 			if (options.vertical === false) return false;
-			return false;
+			return isNarrow();
 		}
 		function isNarrow() {
 			return !!(window.matchMedia && window.matchMedia(VERTICAL_MQ).matches);
@@ -3427,7 +3430,11 @@
 			if (!view.width || !view.height) return 1;
 			const target = box || { w: geo.contentW, h: geo.contentH };
 			const pad = 48;
-			const s = Math.min((view.width - pad * 2) / target.w, (view.height - pad * 2) / target.h);
+			const sw = (view.width - pad * 2) / target.w;
+			/* 纵向档只按宽度算：竖着排本来就要滚动，高度不该把字号压下去
+			 * （6 个节点 462px 高、舞台 242px 时，zoom 会被压到 0.5）。 */
+			if (isVertical()) return Math.max(0.2, Math.min(1, sw));
+			const s = Math.min(sw, (view.height - pad * 2) / target.h);
 			return Math.max(0.2, Math.min(1, s));
 		}
 		function fit(all, force) {
