@@ -6314,11 +6314,12 @@ html {
 
 .flograph--silk .wf-node.has-attempts { overflow: visible; }
 .flograph--silk .wf-node .n-attempts {
-	/* 放卡片内侧右上角：top 负值会伸到卡片外，被画布/滚动容器裁掉导致点不到。
-	 * z-index 抬到卡片内容之上，否则被节点自身的层盖住（实测 elementFromPoint 命中卡片）。 */
+	/* 放在卡片**顶边外侧**：放内侧右上角会压住标题右侧 24px（实测 163px 宽的卡上
+	 * 角标占 x 106→157、标题占 34→130）。卡片顶边离画布顶边有 59~97px 余量，
+	 * 伸出去不会被裁；z-index 抬到卡片内容之上，否则被节点自身的层盖住。 */
 	position: absolute;
 	right: 8px;
-	top: 6px;
+	top: -13px;
 	z-index: 5;
 	padding: 2px 8px;
 	border-radius: 999px;

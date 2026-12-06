@@ -850,10 +850,14 @@ async function main() {
 			const rects = ns.map((n) => n.getBoundingClientRect());
 			const gr = g.getBoundingClientRect();
 			const overlap = (n) => {
-				const c = n.querySelector(".n-attempts"), t = n.querySelector(".n-title");
-				if (!c || !t) return false;
-				const a = c.getBoundingClientRect(), b = t.getBoundingClientRect();
-				return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+				const c = n.querySelector(".n-attempts");
+				if (!c) return false;
+				const a = c.getBoundingClientRect();
+				return [n.querySelector(".n-title"), n.querySelector(".n-sub")].some((t) => {
+					if (!t) return false;
+					const b = t.getBoundingClientRect();
+					return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+				});
 			};
 			return {
 				isVertical: g.classList.contains("is-vertical"),
@@ -871,6 +875,7 @@ async function main() {
 		// 样式与 PC 同款：单行 + 省略号（不是折行），卡片高度不被内容撑高
 		H.check("标题单行（与 PC 同款样式）", m.titleWhiteSpace === "nowrap", JSON.stringify(m));
 		H.check("卡片不被内容撑高（≤配置高 58px）", Math.max(...m.cardHeights) <= 58, JSON.stringify(m));
+		H.check("重试角标不压标题/副标题", m.chipOverlap === 0, JSON.stringify(m));
 		H.check("手机档无 JS pageerror", errs.length === 0, errs[0]?.slice(0, 160));
 		await page.close();
 		await ctx.close();
