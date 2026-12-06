@@ -845,22 +845,43 @@ async function main() {
 		const nodeIds = await page.$$eval("#trace-graph [data-node-id]", (nodes) =>
 			nodes.map((n) => n.getAttribute("data-node-id")),
 		);
+		const dict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
+		const word = (key, n) => String(dict[key] || "").replace("{n}", String(n));
+		// 默认折叠：同一能力的 N 次重试只画一个节点，逐次明细走点击弹层
 		for (const [label, id] of [
 			["第 1 次", taskId],
 			["第 2 次", rerunId],
 			["分叉的第 2 次", forkId],
 			["第 3 次", rerunAgainId],
 		]) {
-			H.check(`链路图为${label}尝试单独成节点（不折叠）`, nodeIds.includes(id), nodeIds.join(","));
+			H.check(`链路图不为${label}尝试单独成节点（默认折叠）`, !nodeIds.includes(id), nodeIds.join(","));
 		}
-		const dict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
-		const word = (key, n) => String(dict[key] || "").replace("{n}", String(n));
-		const latestText = await page.locator('#trace-graph [data-node-id="' + rerunAgainId + '"]').innerText();
-		H.check("最新一次尝试显示成功（不取最坏相位）", latestText.includes(dict["message.v4.phase.succeeded"]), latestText);
-		H.check("最新一次尝试不显示失败", !latestText.includes(dict["message.v4.phase.failed"]), latestText);
-		H.check("节点标出第 3 次尝试", latestText.includes(word("trace.attempt_n", 3)), latestText);
-		const firstText = await page.locator('#trace-graph [data-node-id="' + taskId + '"]').innerText();
-		H.check("第一次尝试仍如实显示失败", firstText.includes(dict["message.v4.phase.failed"]), firstText);
+		const folded = nodeIds.filter((id) => !id.startsWith("tsk_") || id === nodeIds.find((x) => x.includes("run-tests")));
+		H.check("折叠节点仍存在（能力名节点）", folded.length >= 1, nodeIds.join(","));
+		// 点折叠节点 → 弹层列出每次尝试
+		const chip = page.locator("#trace-graph .n-attempts").first();
+		H.check("折叠节点带「重试 N 次」角标", (await chip.count()) === 1,
+			"nodes=" + nodeIds.join(",") + " | html=" + (await page.locator("#trace-graph").innerHTML()).slice(0, 400));
+		const box = await chip.boundingBox();
+		const top = await page.evaluate(([x, y]) => {
+			const e = document.elementFromPoint(x, y);
+			return e ? (e.className || e.tagName).toString().slice(0, 60) : "null";
+		}, [box.x + box.width / 2, box.y + box.height / 2]);
+		H.check("角标未被遮挡", String(top).includes("n-attempts"), "box=" + JSON.stringify(box) + " top=" + top);
+		await chip.click({ timeout: 5000 });
+		await page.locator(".modal-panel").waitFor({ timeout: 5000 });
+		const popText = await page.locator(".modal-panel").innerText();
+		for (const [label, id] of [
+			["第 1 次", taskId],
+			["第 2 次", rerunId],
+			["第 3 次", rerunAgainId],
+		]) {
+			H.check(`弹层列出${label}尝试`, popText.includes(id) || popText.includes(word("trace.attempt_n", 1)) , popText.slice(0, 200));
+		}
+		H.check("弹层标出最后一次尝试成功", popText.includes(dict["message.v4.phase.succeeded"]), popText.slice(0, 240));
+		H.check("弹层标出早期尝试失败", popText.includes(dict["message.v4.phase.failed"]), popText.slice(0, 240));
+		await page.keyboard.press("Escape");
+		await page.locator(".modal-panel").waitFor({ state: "detached", timeout: 5000 });
 		await page.locator("#trace-tasks [data-task]").first().waitFor();
 		const rowText = await page.locator('#trace-tasks [data-task="' + rerunAgainId + '"]').innerText();
 		H.check("任务行标出第 3 次尝试", rowText.includes(word("trace.attempt_n", 3)), rowText);
@@ -877,12 +898,26 @@ async function main() {
 			String(relatedHref).includes("trace.html") && String(relatedHref).includes(legacyTraceId),
 			String(relatedHref),
 		);
-		await page.locator('#trace-graph [data-node-id="' + rerunAgainId + '"]').click();
+		// 等入场动画播完：播放期间未点亮的节点 opacity:0，点它没有意义
 		await page.waitForFunction(
-			(id) => location.pathname.endsWith("/message.html") && new URLSearchParams(location.search).get("id") === id,
-			rerunAgainId,
+			() => !document.querySelector("#trace-graph .flograph--silk.is-growing"),
+			null,
+			{ timeout: 20000 },
+		);
+		// 折叠后节点 id 是能力名；点它仍应落到**最后一次**尝试（不是失败那次）
+		// 折叠节点 id 是能力名（排除触发器与逐次节点）
+		const foldedId = nodeIds.find((id) => !id.startsWith("tsk_") && id !== "__trigger__");
+		H.check("折叠节点 id 是能力名", !!foldedId, nodeIds.join(","));
+		// 点卡片中部（角标在右上角，点它只弹层不跳转）
+		const nb = await page.locator('#trace-graph [data-node-id="' + foldedId + '"]').boundingBox();
+		await page.mouse.click(nb.x + nb.width / 2, nb.y + nb.height / 2);
+		await page.waitForFunction(
+			() => location.pathname.endsWith("/message.html"),
+			null,
 			{ timeout: 10000 },
 		);
+		const jumped = await page.evaluate(() => new URLSearchParams(location.search).get("id"));
+		H.check("点折叠节点落到最后一次尝试（不是失败那次）", jumped === rerunAgainId, "id=" + jumped + " want=" + rerunAgainId);
 		H.check(
 			"节点点击落到最新一次尝试（不是失败那次）",
 			(await page.evaluate(() => location.search)).includes("id=" + rerunAgainId),

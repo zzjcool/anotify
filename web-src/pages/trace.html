@@ -416,6 +416,33 @@
       // #375：剪枝/失败原因上移到事件事实之前（它回答的是「哪一步没走 / 为什么」），
       // 事件原始的 JSON 事实放后面并默认收起。
       content.append(flow, ...(relatedCard ? [relatedCard] : []), tasks.card, pruned.card, events.card);
+      function showAttempts(cap, rows) {
+        const list = el("div", { class: "grid gap-2" });
+        for (const r of rows) {
+          const ok = r.phase === "succeeded";
+          list.append(el("a", { class: "tr-fact-row", href: taskLink(r.taskId), "data-attempt": r.taskId },
+            el("span", { class: "tr-id", text: t("trace.attempt_n", "第 {n} 次尝试").replace("{n}", String(r.index)) }),
+            el("span", { class: "tr-meta", text: [r.dur, r.node].filter(Boolean).join(" · ") }),
+            el("span", { class: "badge " + (ok ? "badge-success" : "badge-error"), text: t("message.v4.phase." + r.phase, r.phase) }),
+          ));
+        }
+        const panel = el("div", { class: "modal-panel" },
+          el("div", { class: "modal-head" },
+            el("div", { class: "modal-title-wrap" },
+              el("h2", { class: "modal-title", text: cap }),
+              el("p", { class: "modal-sub", text: t("trace.attempts_n", "{n} 次尝试").replace("{n}", String(rows.length)) }),
+            ),
+            el("button", { class: "modal-close", "aria-label": t("common.close", "关闭"), onclick: close }, "×"),
+          ),
+          el("div", { class: "modal-body" }, list),
+        );
+        const backdrop = el("div", { class: "modal-backdrop", onclick: (e) => { if (e.target === backdrop) close(); } }, panel);
+        function close() { backdrop.remove(); document.removeEventListener("keydown", onKey); }
+        function onKey(e) { if (e.key === "Escape") close(); }
+        document.addEventListener("keydown", onKey);
+        document.body.append(backdrop);
+      }
+
       if (doc.tasks.length) {
         const triggeredBy = sourceEventOf(doc);
         const result = graphs.taskChain(flow, {
@@ -432,7 +459,13 @@
           t,
           // 本页没有卡片标题上的全屏入口，必须保留工具栏版本（否则图没法全屏）。
           showFullscreen: true,
-          onNodeClick(task) { location.href = taskLink(task.name); },
+          onNodeClick(task) {
+            location.href = taskLink(task.name);
+          },
+          onToggleAttempts(cap) {
+            const rows = result?.graph?._debug?.attemptRows?.(cap) || [];
+            if (rows.length > 1) showAttempts(cap, rows);
+          },
         });
         graph = result?.graph;
         tasks.body.append(...doc.tasks.map(taskRow));

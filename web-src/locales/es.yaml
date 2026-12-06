@@ -2252,6 +2252,8 @@ trace:
   node_deleted: "{name} (eliminada)"
   graph_legend: "Leyenda"
   attempt_n: "Intento {n}"
+  attempts_n: "{n} intentos"
+  retried_n: "Reintentado {n} veces"
   related_title: "Trazas relacionadas (datos antiguos)"
   related_desc: "Estas trazas también contienen intentos del mismo trabajo: antes cada reejecución abría una traza nueva y esas filas de historial no se migran."
   title: Traza

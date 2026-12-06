@@ -2253,6 +2253,8 @@ trace:
   node_deleted: "{name}（已删除）"
   graph_legend: "图例"
   attempt_n: "第 {n} 次尝试"
+  attempts_n: "{n} 次尝试"
+  retried_n: "重试 {n} 次"
   related_title: "相关链路（旧数据）"
   related_desc: "这些 trace 里也有同一件事的尝试：重跑曾经每次新开一条链路，历史行不迁移。"
   title: 链路

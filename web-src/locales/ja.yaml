@@ -2252,6 +2252,8 @@ trace:
   node_deleted: "{name}（削除済み）"
   graph_legend: "凡例"
   attempt_n: "試行 {n}"
+  attempts_n: "{n} 回の試行"
+  retried_n: "再試行 {n} 回"
   related_title: "関連トレース（旧データ）"
   related_desc: "これらのトレースにも同じ作業の試行があります。以前は再実行のたびに新しいトレースを作っていたため、履歴行は移行していません。"
   title: トレース

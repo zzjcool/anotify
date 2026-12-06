@@ -2252,6 +2252,8 @@ trace:
   node_deleted: "{name} (deleted)"
   graph_legend: "Legend"
   attempt_n: "Attempt {n}"
+  attempts_n: "{n} attempts"
+  retried_n: "Retried {n} times"
   related_title: "Related traces"
   related_desc: "These traces also hold attempts of the same work: a rerun used to open a new trace each time, and those history rows are not migrated."
   title: Trace

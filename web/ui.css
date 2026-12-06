@@ -4968,11 +4968,11 @@ html.theme-switching *::after {
 .flograph--silk .flograph-svg .sl-under {
 	fill: none;
 	stroke-linecap: round;
-	stroke-width: 30;
-	opacity: 0.28;
-	/* lab 用 filter: url(#sl-soft)；生产的 defs id 带每次 mount 的唯一 uid，
-	 * CSS 里无法引用，直接内联同参数（stdDeviation 5）的高斯模糊 */
-	filter: blur(5px);
+	stroke-width: 22;
+	opacity: 0.2;
+	/* 原来是 stroke-width:30 + filter:blur(5px)：每条边一块大面积模糊重绘区，
+	 * 43 条边叠加时把主线程拖到掉帧。改成无 filter 的纯半透明宽描边，
+	 * 观感接近（更干净的辉光），但不触发 filter 合成层。 */
 }
 .flograph--silk .flograph-svg .sl-mid {
 	fill: none;
@@ -4999,16 +4999,30 @@ html.theme-switching *::after {
 	opacity: 0.95;
 	/* dashoffset 由 JS 的 WAAPI 逐边驱动：整条边一个 block，从源点走到终点 */
 }
+/* 常驻流光是 43 条边 × 2 个 infinite 动画（shim 的 strokeDashoffset 不可合成
+ * → 主线程逐帧重绘；bead 的 animateMotion 同理）。默认播完即停，
+ * 只有用户显式开「常驻流光」才恢复。 */
+.flograph--silk:not(.is-live-flow) .flograph-svg .sl-edge.is-flow .sl-shim {
+	opacity: 0;
+}
 .flograph--silk .flograph-svg .sl-bead {
 	fill: color-mix(in srgb, var(--text) 74%, var(--accent));
 	opacity: 0;
-	filter: drop-shadow(0 0 6px var(--accent));
+	/* 原来挂 drop-shadow(0 0 6px)：每个 bead 一个 filter 合成层，
+	 * 常驻流光时逐帧重绘 6px 模糊。改成把光晕画进 radius（r 2.4 → 3.4）
+	 * + 半透明描边，观感接近但不需要 filter。 */
+	stroke: color-mix(in srgb, var(--accent) 55%, transparent);
+	stroke-width: 2.2;
 }
 /* 圆点也循环；首尾各用 10% 淡入/淡出，遮住 animateMotion 从终点
  * 跳回起点的那一帧。周期与 --silk-flow 一致，和 shim 同速。 */
 .flograph--silk .flograph-svg .sl-edge.is-flow .sl-bead {
 	opacity: 0.95;
 	animation: sl-bead-fade var(--silk-flow, 2.4s) linear infinite;
+}
+.flograph--silk:not(.is-live-flow) .flograph-svg .sl-edge.is-flow .sl-bead {
+	opacity: 0;
+	animation: none;
 }
 @keyframes sl-bead-fade {
 	0%,
@@ -5378,12 +5392,17 @@ html.theme-switching *::after {
 }
 .flograph--silk .hud-track i {
 	display: block;
-	width: 0;
+	/* 宽度固定 100%，进度由 JS 写 transform: scaleX（合成层，不触发布局）。
+	 * 原来 width: 0 → 逐帧改 width，每 40ms 一次 layout（实测 3 秒 185 次）。 */
+	width: 100%;
 	height: 100%;
 	border-radius: 2px;
 	background: var(--art, var(--accent));
 	box-shadow: 0 0 8px var(--art, var(--accent));
-	transition: width 0.12s linear;
+	transform: scaleX(0);
+	transform-origin: 0 50%;
+	transition: transform 0.12s linear;
+	will-change: transform;
 }
 .flograph--silk .hud-active {
 	flex: 0 1 auto;
@@ -6283,3 +6302,94 @@ html {
   .vars-table .vars-hint{grid-column:1 / -1}
   .vars-table .vars-overridden{grid-column:1 / -1}
 }
+
+.flograph--silk.is-pruned-hidden .wf-node.is-pruned {
+	visibility: hidden;
+	pointer-events: none;
+}
+.flograph--silk.is-pruned-hidden .flograph-svg .sl-edge[data-to-pruned="1"],
+.flograph--silk.is-pruned-hidden .flograph-svg .sl-edge[data-from-pruned="1"] {
+	visibility: hidden;
+}
+
+.flograph--silk .wf-node.has-attempts { overflow: visible; }
+.flograph--silk .wf-node .n-attempts {
+	/* 放卡片内侧右上角：top 负值会伸到卡片外，被画布/滚动容器裁掉导致点不到。
+	 * z-index 抬到卡片内容之上，否则被节点自身的层盖住（实测 elementFromPoint 命中卡片）。 */
+	position: absolute;
+	right: 8px;
+	top: 6px;
+	z-index: 5;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font: 10.5px var(--font-mono);
+	line-height: 1.4;
+	color: var(--accent-strong);
+	background: var(--bg-raise);
+	border: 1px solid var(--accent);
+	cursor: pointer;
+	white-space: nowrap;
+	transition: background 0.16s var(--ease), color 0.16s var(--ease);
+}
+.flograph--silk .wf-node .n-attempts:hover {
+	background: var(--accent);
+	color: var(--bg);
+}
+
+.flograph--silk .flograph-sizer {
+	position: relative;
+	flex: none;
+}
+.flograph--silk .flograph-sizer > .flograph-canvas {
+	position: absolute;
+	left: 0;
+	top: 0;
+	transform-origin: 0 0;
+}
+
+/* 未点亮的节点：完全不可见（原来 is-pre 只是压暗 + 虚线框，节点一开始
+ * 就全在画面里）。入场动画走到那一步才淡入 + 点亮，读者看到的是
+ * 「链一步步长出来」，而不是「一张画好的图逐格变色」。 */
+.flograph--silk.is-growing .sl-node.is-pre {
+	opacity: 0;
+	filter: none;
+	transform: translateY(8px) scale(0.97);
+	/* 视觉上还没长出来，但角标/链接仍可点：用户不该等入场动画结束才能操作。 */
+	pointer-events: auto;
+}
+.flograph--silk.is-growing .sl-node.is-pre > *:not(.n-attempts) {
+	pointer-events: none;
+}
+.flograph--silk.is-growing .sl-node.is-pre .n-title,
+.flograph--silk.is-growing .sl-node.is-pre .n-sub {
+	color: transparent;
+}
+.flograph--silk.is-growing .flograph-svg .sl-edge.is-pre,
+.flograph--silk.is-growing .flograph-svg .sl-edge:not(.is-on) {
+	opacity: 0;
+}
+
+.flograph--silk .flograph-svg .sl-edge.is-flow .sl-bead {
+	animation: none;
+	opacity: 0.95;
+}
+
+.flograph--silk .hud-clock {
+	contain: layout paint;
+	min-width: 96px;
+	font-variant-numeric: tabular-nums;
+}
+
+
+/* 流光 canvas：独立位图合成层。每帧只上传这一张小位图，
+ * SVG / 卡片 / HUD 一概不重绘（实测 raster 461ms → 0）。 */
+.flograph--silk .flograph-flow {
+	position: absolute;
+	left: 0;
+	top: 0;
+	pointer-events: none;
+	z-index: 3;
+	will-change: transform;
+}
+.flograph--silk .flograph-svg .sl-edge.is-flow .sl-shim,
+.flograph--silk .flograph-svg .sl-edge.is-flow .sl-bead,
