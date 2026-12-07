@@ -10,17 +10,20 @@
 				{
 					"file": "internal/server/production_mux_test.go",
 					"reason": "负例：真装配下断言该端点不再由 API 提供",
-					"witness": "TestProductionMuxBootsAndServesRetainedDomains"
+					"witness": "TestProductionMuxBootsAndServesRetainedDomains",
+					"hits": 1
 				},
 				{
 					"file": "internal/sitegen/testdata/specs/auth.yaml",
 					"reason": "sitegen 的假 spec 夹具：这里就是要一份带该端点的 spec 来验 group/tag 解析",
-					"witness": "F3a/R2 TEST FIXTURE"
+					"witness": "F3a/R2 TEST FIXTURE",
+					"hits": 1
 				},
 				{
 					"file": "internal/sitegen/openapi_test.go",
 					"reason": "负例来源同上：断言夹具里的 JSON Pointer 转义解析（不碰真实 spec）",
-					"witness": "TestFixtureOperationDocsReferences"
+					"witness": "TestFixtureOperationDocsReferences",
+					"hits": 1
 				}
 			]
 		},
@@ -33,7 +36,8 @@
 				{
 					"file": "internal/server/production_mux_test.go",
 					"reason": "负例：真装配下断言 VAPID 公钥端点不再由 API 提供",
-					"witness": "TestProductionMuxBootsAndServesRetainedDomains"
+					"witness": "TestProductionMuxBootsAndServesRetainedDomains",
+					"hits": 1
 				}
 			]
 		},
@@ -46,32 +50,38 @@
 				{
 					"file": "scripts/e2e/suites/auth_flow.mjs",
 					"reason": "负例：已退役 scope 建 Key 必须 400",
-					"witness": "退休 scope notify:receive 建 Key → 400"
+					"witness": "退休 scope notify:receive 建 Key → 400",
+					"hits": 3
 				},
 				{
 					"file": "scripts/e2e/suites/cli_auth.mjs",
 					"reason": "负例：设备授权批准已退役 scope 必须 400（AC-12）",
-					"witness": "AC-12b 批准退休 scope notify:receive → 400"
+					"witness": "AC-12b 批准退休 scope notify:receive → 400",
+					"hits": 4
 				},
 				{
 					"file": "scripts/e2e/suites/api_contract.mjs",
 					"reason": "负例：契约面断言已退役 scope 被拒",
-					"witness": "退役scope"
+					"witness": "退役scope",
+					"hits": 1
 				},
 				{
 					"file": "scripts/e2e/suites/security.mjs",
 					"reason": "负例：越权用例用已退役 scope 表达不合法取值",
-					"witness": "sec-retired-scope"
+					"witness": "sec-retired-scope",
+					"hits": 1
 				},
 				{
 					"file": "scripts/ws_test.mjs",
 					"reason": "负例：说明接收侧复用 send Key 的历史原因",
-					"witness": "SEND_KEY"
+					"witness": "SEND_KEY",
+					"hits": 1
 				},
 				{
 					"file": "scripts/perf/c/s5-slowquery.sh",
 					"reason": "压测报告原件：记录 v3 两把 Key 的形态与当时的 403 行为",
-					"witness": "SEND_KEY"
+					"witness": "SEND_KEY",
+					"hits": 4
 				}
 			]
 		},
@@ -84,12 +94,14 @@
 				{
 					"file": "internal/auth/cliauth_test.go",
 					"reason": "负例：未申请的已退役 scope 必须被拒",
-					"witness": "TestCliAuth_ScopeSubsetValidation"
+					"witness": "TestCliAuth_ScopeSubsetValidation",
+					"hits": 2
 				},
 				{
 					"file": "internal/server/cli_auth_test.go",
 					"reason": "负例：含已退役 scope 的批准请求必须 400",
-					"witness": "TestCliAuthApproveSubset"
+					"witness": "TestCliAuthApproveSubset",
+					"hits": 2
 				}
 			]
 		},
@@ -123,13 +135,28 @@
 				{
 					"file": "internal/store/migrate.go",
 					"reason": "v3 旧库判定清单：devices 是 v3 才有的表名，删掉会让 v3 库被当成 v4 布局",
-					"witness": "legacyBusinessTables"
+					"witness": "legacyBusinessTables",
+					"hits": 1
 				}
 			]
 		},
 		{
 			"kind": "env",
-			"id": "ANOTIFY_VAPID",
+			"id": "ANOTIFY_VAPID_PUBLIC_KEY",
+			"decision": "V4-D7",
+			"at": "2026-11-25",
+			"allow": []
+		},
+		{
+			"kind": "env",
+			"id": "ANOTIFY_VAPID_PRIVATE_KEY",
+			"decision": "V4-D7",
+			"at": "2026-11-25",
+			"allow": []
+		},
+		{
+			"kind": "env",
+			"id": "ANOTIFY_VAPID_SUBJECT",
 			"decision": "V4-D7",
 			"at": "2026-11-25",
 			"allow": []
@@ -143,12 +170,14 @@
 				{
 					"file": "internal/server/retained_reads_test.go",
 					"reason": "负例：说明 stats 里 deviceCount 是用户维度、不是命名空间维度",
-					"witness": "deviceCount"
+					"witness": "deviceCount",
+					"hits": 1
 				},
 				{
 					"file": "scripts/v4-frontend.test.mjs",
 					"reason": "负例：断言 stats 不再带 deviceCount",
-					"witness": "F2b2 stats"
+					"witness": "F2b2 stats",
+					"hits": 3
 				}
 			]
 		},
@@ -161,7 +190,8 @@
 				{
 					"file": "scripts/v4-frontend.test.mjs",
 					"reason": "负例：断言 admin/stats 不再带 enabledDevices",
-					"witness": "F2b2 stats"
+					"witness": "F2b2 stats",
+					"hits": 1
 				}
 			]
 		},
@@ -181,12 +211,14 @@
 				{
 					"file": ".gitignore",
 					"reason": "旧部署盘上仍可能留 vapid.json（VAPID 私钥文件），忽略规则防私钥入库；删这条前先确认没有私有部署还会生成它",
-					"witness": "vapid.json"
+					"witness": "vapid.json",
+					"hits": 1
 				},
 				{
 					"file": ".dockerignore",
 					"reason": "同上：镜像构建上下文里不该带旧私钥文件",
-					"witness": "vapid.json"
+					"witness": "vapid.json",
+					"hits": 1
 				}
 			]
 		}

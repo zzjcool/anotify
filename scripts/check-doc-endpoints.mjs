@@ -13,9 +13,8 @@
  *   d. 历史提及（#961 收紧：措辞本身不再是免死金牌）：
  *      ① 同一行既写了「已废弃 / 已删除 / 已下线 / 已退役」等措辞，**又**带决策号 `V4-D<n>`；
  *      ② 整段包进 `<!-- docs-endpoints:historical V4-D<n> … -->` … `<!-- /docs-endpoints:historical -->`；
- *      ③ 整份文档是冻结件：前 40 行有 `snapshot-doc:` / `frozen-doc:`（`scripts/check-annotations.mjs` 的既有标记）。
- *      三条都要求「这份文档自己说明了为什么不是当前事实」，所以一行措辞换不来豁免。
- *      **只对「引用不存在」生效**：端点存在时照常算解析成功。
+ *      ③ 整份文档是归档件：只认本检查器登记表 ARCHIVE_DOCS（reason + witness；证人不在或没豁免任何引用即红）—— 文档自己写的 snapshot-doc / frozen-doc 在这里都不生效；
+ *      ④ 同一行在引用之前写「不新增 / 不提供 / 不存在 / 禁止 / 不得」——它断言的就是「这条路径不该有」。四种都对「引用不存在」生效，端点存在时照常算解析成功。
  *   e. 反假绿：`html` 里的 `<script>` 与 HTML 注释先遮罩（那是客户端代码/给人看的注释，
  *      不是教学文案）；扫面解析出空集（spec 路径 / 文件 / 引用任一为 0）一律**退出码 2** ——
  *      「绿」与「没检查」不能同形。`paths:` 块解析必须 fail-loud，不认识的形状不许静默跳过。
@@ -42,10 +41,25 @@ export const FLOORS = { specPaths: 50, files: 20, tokens: 60 };
 
 export const DECISION_RE = /\bV4-D\d+\b/;
 
-export const FROZEN_RE = /(snapshot-doc|frozen-doc)\s*[:：]/;
-export const FROZEN_LINE_LIMIT = 40;
+export const ARCHIVE_DOCS = new Map([
+	["docs/contracts/CONTRACT.md", { reason: "v1 冻结契约原件（v4 全量切换后不再是判据），端点与 DDL 按原样保留", witness: "v1 快照（历史文档）" }],
+	["docs/contracts/console-declares/CONTRACT-protocol.md", { reason: "2026-11-19 迁移原件：协议端点按当时形态保留，不对应当前 api/*.yaml", witness: "冻结契约 · 协议与部署状态机" }],
+	["docs/contracts/console-declares/CONTRACT-artifact.md", { reason: "2026-11-19 迁移原件：产物格式与端点按当时形态保留", witness: "冻结契约 · 能力产物格式（Artifact v1）" }],
+	["docs/contracts/console-declares/ISSUE.md", { reason: "v3 史诗原件（cmd/agent 已退役）：文内端点与引用按原样保留", witness: "v3 史诗原件" }],
+	["docs/reports/docs-endpoint-guard.md", { reason: "#457 交付报告原件：文中端点是当时的对照样本", witness: "历史快照" }],
+	["docs/reports/ui-audit-whitebox.md", { reason: "2026-11-19 白盒审计原件：端点是当时的现场记录", witness: "历史快照" }],
+	["docs/reports/retire-push.md", { reason: "V4-D7 退役动工原件：已删端点按原样保留", witness: "推送域整体退役（V4-D7）" }],
+	["docs/reports/capacity-and-backpressure.md", { reason: "容量体检报告原件：复算命令见文内，端点按当时形态保留", witness: "容量体检的定格数字" }],
+	["docs/reports/observe-events-race.md", { reason: "#493 取证报告原件：现场命令、端点与输出按当时形态保留", witness: "取证与交付时的定格数字" }],
+	["docs/reports/issue-612-write-validation-r2.md", { reason: "2026-11-27 返工取证原件：门禁输出与端点引用按当次实跑定格", witness: "返工取证快照" }],
+	["docs/reports/vars-visibility.md", { reason: "#476 实施报告原件：行号、命令与端点引用是当次运行的快照", witness: "#476 的实测证据" }],
+	["docs/reports/ui-audit-remediation.md", { reason: "#453–#458 批量处置报告原件：数量与行号取自那次收尾实测", witness: "一次批量处置的**当时快照**" }],
+]);
+export const NEGATED_RE = /(不新增|不提供|不存在|禁止|不得|不是端点|非端点)/;
+export const NEGATED_MAX = 10;
 
 export const HIST_START = "docs-endpoints:historical";
+export const HIST_START_RE = /^\s*(?:>\s*)?<!--\s*docs-endpoints:historical\b/;
 export const HIST_END = "/docs-endpoints:historical";
 
 /** 「明确标注已废弃」的措辞（大小写不敏感）。 */
@@ -62,8 +76,6 @@ export const DEPRECATED_WORDS = [
 	"removed",
 	"deleted",
 ];
-
-/* ────────────────────────── spec 侧：paths ────────────────────────── */
 
 /**
  * 从一份 OpenAPI 文本里取 `paths:` 块的路径键。
@@ -105,8 +117,6 @@ export function parseSpecPaths(text, file = "spec.yaml") {
 	if (sawPaths && paths.length === 0) errs.push(`${file}: paths: 块里一条路径都没解析出来`);
 	return { paths, errs };
 }
-
-/* ────────────────────────── 文档侧：归一化与比对 ────────────────────────── */
 
 const PATH_TAIL_CHARS = "/{}:?=&%._~+-*…";
 
@@ -195,8 +205,6 @@ export function docPathExists(docPath, specPaths) {
 	return false;
 }
 
-/* ────────────────────────── 文档侧：遮罩与扫描 ────────────────────────── */
-
 /** HTML 注释与 <script> 不是教学文案（前者是给人看的注，后者是客户端代码）。 */
 export function maskNonCopy(text, isHtml) {
 	let out = text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "));
@@ -237,21 +245,19 @@ export function lineExemptsHistory(line) {
 
 /**
  * 扫一份文档。纯函数（无 fs / 无全局状态），self-test 直接喂 fixture。
- * 返回 { findings, tokens, historical, markerErrors }。
+ * 返回 { findings, tokens, historical, negated, markerErrors }。
  */
-export function scanDoc(name, text, specPaths) {
+export function scanDoc(name, text, specPaths, archive = ARCHIVE_DOCS.get(name) ?? null) {
 	const isHtml = name.endsWith(".html");
 	const rawLines = text.split("\n");
-	const frozen = rawLines.slice(0, FROZEN_LINE_LIMIT).some((line) => FROZEN_RE.test(line));
 	const maskedLines = maskNonCopy(text, isHtml).split("\n");
-
 	// 历史区：`<!-- docs-endpoints:historical -->` … `<!-- /docs-endpoints:historical -->`
 	const historicalLines = new Set();
 	const markerErrors = [];
 	let inHist = false;
 	for (let i = 0; i < rawLines.length; i++) {
 		const line = rawLines[i];
-		const starts = line.includes(HIST_START);
+		const starts = HIST_START_RE.test(line);
 		const ends = line.includes(HIST_END);
 		if (!inHist && starts) {
 			inHist = true;
@@ -266,17 +272,23 @@ export function scanDoc(name, text, specPaths) {
 		if (inHist) historicalLines.add(i);
 	}
 	if (inHist) markerErrors.push(`${name}: 历史区标记没闭合（缺 ${HIST_END}）`);
-	if (frozen) markerErrors.length = 0;
 
 	const findings = [];
 	let tokens = 0;
 	let historical = 0;
+	let negated = 0;
+	let archived = 0;
 	for (let i = 0; i < maskedLines.length; i++) {
 		for (const t of tokensIn(maskedLines[i])) {
 			tokens += 1;
 			if (docPathExists(t.token, specPaths)) continue;
-			if (frozen) {
+			if (archive) {
 				historical += 1;
+				archived += 1;
+				continue;
+			}
+			if (NEGATED_RE.test(rawLines[i].slice(0, t.col))) {
+				negated += 1;
 				continue;
 			}
 			if (lineExemptsHistory(rawLines[i]) || lineExemptsHistory(rawLines[i - 1] ?? "")) {
@@ -290,10 +302,16 @@ export function scanDoc(name, text, specPaths) {
 			findings.push({ file: name, line: i + 1, token: t.token });
 		}
 	}
-	return { findings, tokens, historical, markerErrors };
+	if (archive) {
+		if (!text.includes(archive.witness)) {
+			markerErrors.push(`${name}: ARCHIVE_DOCS 登记的证人「${archive.witness}」不在文件里 —— 文档形态变了就重核对这条豁免`);
+		}
+		if (archived === 0) {
+			markerErrors.push(`${name}: ARCHIVE_DOCS 登记的整篇豁免没用上（该文件的端点现在都能解析）—— 删掉这条登记`);
+		}
+	}
+	return { findings, tokens, historical, negated, markerErrors, archived };
 }
-
-/* ────────────────────────── 文件收集 ────────────────────────── */
 
 async function walk(dir, root) {
 	const out = [];
@@ -358,8 +376,6 @@ export function floorProblems(counts) {
 	return bad;
 }
 
-/* ────────────────────────── main ────────────────────────── */
-
 async function main() {
 	const root = path.resolve(process.argv.find((a) => a.startsWith("--root="))?.slice(7) ?? ".");
 	const reportOnly = process.argv.includes("--report");
@@ -381,6 +397,7 @@ async function main() {
 	const markerErrors = [];
 	let tokens = 0;
 	let historical = 0;
+	let negated = 0;
 	for (const rel of targets) {
 		const text = await fs.readFile(path.join(root, rel), "utf8");
 		const r = scanDoc(rel, text, specPaths);
@@ -388,6 +405,13 @@ async function main() {
 		markerErrors.push(...r.markerErrors);
 		tokens += r.tokens;
 		historical += r.historical;
+		negated += r.negated;
+	}
+	for (const rel of ARCHIVE_DOCS.keys()) {
+		if (!targets.includes(rel)) markerErrors.push(`${rel}: ARCHIVE_DOCS 登记了它，但它不在扫描面内 —— 删掉这条登记（否则豁免是假的）`);
+	}
+	if (negated > NEGATED_MAX) {
+		markerErrors.push(`明确否定的引用 ${negated} 处 > 上限 ${NEGATED_MAX}：这已经不像「个别几条不该存在的路径」，先逐条核对再用`);
 	}
 
 	const floors = floorProblems({ specPaths: specPaths.length, files: targets.length, tokens });
@@ -398,9 +422,10 @@ async function main() {
 	}
 
 	const head = `${specPaths.length} 条 spec 路径（${specFiles.join(" / ")}）· ${targets.length} 个文档文件 · ${tokens} 处 /v1/ 引用`;
+	const exempted = `历史提及 ${historical} 处 / 明确否定 ${negated} 处`;
 
 	if (markerErrors.length) {
-		console.error(`❌ 文档端点检查：历史区标记坏了 ${markerErrors.length} 处`);
+		console.error(`❌ 文档端点检查：豁免标记坏了 ${markerErrors.length} 处`);
 		for (const e of markerErrors) console.error(`   ${e}`);
 		if (!reportOnly) process.exit(1);
 	}
@@ -411,19 +436,18 @@ async function main() {
 			console.error(`   ${f.file}:${f.line}  ${f.token}`);
 		}
 		console.error("");
-		console.error("   改法只有三种（#961）：① 换成本仓真实存在的端点；");
+		console.error("   改法只有四种（#961）：① 换成本仓真实存在的端点；");
 		console.error(`   ② 历史对照：同一行同时写「已废弃」与决策号（V4-D<n>），或用`);
 		console.error(`      <!-- ${HIST_START} V4-D<n> --> … <!-- ${HIST_END} --> 包住；`);
-		console.error("   ③ 整份文档是冻结件 ⇒ 文件头加 snapshot-doc: / frozen-doc: 理由。");
-		console.error(`   本轮检查面：${head}；历史提及（已废弃/整段豁免）：${historical} 处`);
+		console.error("   ③ 整份文档是归档件 ⇒ 在 scripts/check-doc-endpoints.mjs 的 ARCHIVE_DOCS 登记 {file, reason, witness}（文档自己写的 marker 不算）；");
+		console.error("   ④ 明确否定：同一行在路径之前写「不新增/不提供/不存在/禁止/不得」（仅对存在于文档里的非端点生效，单独计数）。");
+		console.error(`   本轮检查面：${head}；${exempted}`);
 		if (!reportOnly) process.exit(1);
 		return;
 	}
 
-	console.log(`✅ 文档端点检查：${head} 全部存在于 api/*.yaml（历史提及 ${historical} 处）`);
+	console.log(`✅ 文档端点检查：${head} 全部存在于 api/*.yaml（${exempted}）`);
 }
-
-/* ────────────────────────── self-test ────────────────────────── */
 
 const SPEC_FIXTURE = [
 	"/v1/namespaces/{namespace}/events",
@@ -521,6 +545,56 @@ export function selfTestCases() {
 			src: "所有动态接口带 /v1/ 前缀",
 			want: [],
 		},
+		{
+			name: "green: 守卫侧登记的归档件（reason + witness）整篇豁免",
+			src: "# 历史快照\nPOST /v1/notify",
+			want: [],
+			archive: { reason: "交付报告原件", witness: "历史快照" },
+		},
+		{
+			name: "red: snapshot-doc: 不再豁免整篇（它只豁免 check-annotations 的计数棘轮）",
+			src: "# 体检快照\n> snapshot-doc: 2026-11-19 的数字定格\nPOST /v1/notify",
+			want: ["doc-endpoint-missing"],
+		},
+		{
+			name: "red: 文档自己写 frozen-doc 也不豁免（豁免只能登记在守卫侧的 ARCHIVE_DOCS）",
+			src: "> frozen-doc: 2026-11-19 的原件定格\nPOST /v1/notify",
+			want: ["doc-endpoint-missing"],
+		},
+		{
+			name: "red: ARCHIVE_DOCS 登记的证人不在文件里 ⇒ 豁免过期",
+			src: "POST /v1/notify",
+			want: [],
+			wantMarkers: 1,
+			archive: { reason: "交付报告原件", witness: "历史快照" },
+		},
+		{
+			name: "red: ARCHIVE_DOCS 登记没豁免任何引用 ⇒ 删掉这条登记",
+			src: "POST /v1/keys",
+			want: [],
+			wantMarkers: 1,
+			archive: { reason: "交付报告原件", witness: "POST" },
+		},
+		{
+			name: "green: 同一行在路径之前明确否定（不新增） ⇒ 不是端点引用",
+			src: "不新增 `/v1/notify`、`/v1/events` 或旧路径兼容alias",
+			want: [],
+		},
+		{
+			name: "red: 否定词在路径之后不算（不能事后补一块牌子）",
+			src: "POST /v1/notify 不新增",
+			want: ["doc-endpoint-missing"],
+		},
+		{
+			name: "red: 否定词在上一行不算（逐行判定，不逐段）",
+			src: "不新增这些别名：\nPOST /v1/notify",
+			want: ["doc-endpoint-missing"],
+		},
+		{
+			name: "green: 否定只对「引用不存在」生效（真端点照常算解析成功）",
+			src: "不新增 POST /v1/keys",
+			want: [],
+		},
 	];
 }
 
@@ -532,11 +606,16 @@ async function selfTest() {
 	};
 
 	for (const c of selfTestCases()) {
-		const r = scanDoc(c.html ? "fixture.html" : "fixture.yaml", c.src, SPEC_FIXTURE);
+		const r = scanDoc(c.html ? "fixture.html" : "fixture.yaml", c.src, SPEC_FIXTURE, c.archive ?? null);
 		const got = r.findings.map(() => "doc-endpoint-missing");
 		const ok = JSON.stringify(got) === JSON.stringify(c.want) && (r.markerErrors.length === (c.wantMarkers ?? 0));
 		check(ok, c.name, `want ${JSON.stringify(c.want)} markers=${c.wantMarkers ?? 0}, got ${JSON.stringify(got)} markers=${r.markerErrors.length}`);
 	}
+
+	const arc = scanDoc("fixture.yaml", "POST /v1/notify", SPEC_FIXTURE, { reason: "交付报告原件", witness: "历史快照" });
+	check(arc.archived === 1 && arc.markerErrors.length === 1, "ARCHIVE_DOCS 的证人不在文件里 ⇒ 登记过期", JSON.stringify(arc));
+	const arcOk = scanDoc("fixture.yaml", "# 历史快照\nPOST /v1/notify", SPEC_FIXTURE, { reason: "交付报告原件", witness: "历史快照" });
+	check(arcOk.archived === 1 && arcOk.markerErrors.length === 0 && arcOk.findings.length === 0, "ARCHIVE_DOCS 登记齐备 ⇒ 豁免生效", JSON.stringify(arcOk));
 
 	// 行号必须指向真实行（不能是一句「某处」）
 	const lr = scanDoc("fixture.yaml", "ok\n\nPOST /v1/notify", SPEC_FIXTURE);

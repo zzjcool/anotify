@@ -2,7 +2,16 @@
 /* 已退役功能登记表（#961 / docs/lint-guards.md L15）
  * @guard scripts/check-retired.mjs#RETIRED_LIVE
  * @guard scripts/check-retired.mjs#RETIRED_ALLOW_STALE
+ * @guard scripts/check-retired.mjs#RETIRED_ALLOW_DRIFT
  * @count node scripts/check-retired.mjs --report
+ *
+ * 三种匹配面：
+ *   · 文本：`endpoint` / `field` / `scope` / `localePrefix` / `table` / `file` 的字面量出现在扫描面里；
+ *     `env` 的 id 允许 `_` 续写：登记的是完整变量名时，带额外 `_` 后缀的变体也算命中（不允许续写的话，登记项会因为一个下划线而永远不落网）。
+ *   · 存在：`page` / `file` 命中 `git ls-files` 里的真实路径 —— 把退役页面/文件原样加回来不写它的名字，
+ *     文本匹配抓不到；光靠文本等于「重建文件不红，只有别人恰好写了指向它的链接才红」。
+ *   · allow 的粒度是「文件 × 钉住的命中数」（`hits: n`）：同一文件里再多一处同类命中即红，
+ *     不只是「这个文件出现过一次就永久放行」。
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -18,12 +27,15 @@ export const CODES = {
 	RETIRED_LIVE: "RETIRED_LIVE",
 	RETIRED_ALLOW_STALE: "RETIRED_ALLOW_STALE",
 	RETIRED_ALLOW_BAD: "RETIRED_ALLOW_BAD",
+	RETIRED_ALLOW_DRIFT: "RETIRED_ALLOW_DRIFT",
 	RETIRED_REGISTRY: "RETIRED_REGISTRY",
 	RETIRED_SCAN_TOO_SMALL: "RETIRED_SCAN_TOO_SMALL",
 };
 export const KINDS = new Set(["endpoint", "field", "scope", "page", "localePrefix", "table", "env", "file"]);
 
 const TABLE_FILES = new Set(["internal/store/schema.sql", "internal/store/migrate.go"]);
+export const PAGE_DIR = "web-src/pages";
+export const EXISTENCE_KINDS = new Set(["page", "file"]);
 export const LOCALE_DIR = "web-src/locales";
 const LITERAL_EXTS = new Set([".go", ".mjs", ".js", ".ts", ".html", ".css", ".sh", ".yml", ".yaml", ".sql", ".json", ".example", ".toml"]);
 const LITERAL_BASENAMES = new Set(["Makefile", "Dockerfile", "Dockerfile.anode", ".gitignore", ".dockerignore", ".golangci.yml"]);
@@ -39,7 +51,22 @@ export function matcherFor(entry) {
 	if (id === "") throw new Error("退役条目缺少 id");
 	if (!KINDS.has(entry.kind)) throw new Error(`退役条目 ${id} 的 kind「${entry.kind}」不在 ${[...KINDS].join("/")} 里`);
 	if (entry.kind === "field" || entry.kind === "table") return new RegExp(`\\b${escapeRe(id)}\\b`);
+	if (entry.kind === "env") return new RegExp(`\\b${escapeRe(id)}(?![A-Za-z0-9])`);
 	return new RegExp(`${escapeRe(id)}(?![A-Za-z0-9_])`);
+}
+
+/** page / file：退役路径重新出现在 `git ls-files` 里就是命中（报在路径上，不受文件内容影响）。 */
+export function scanExistence(paths, entries) {
+	const hits = [];
+	for (const entry of entries) {
+		if (!EXISTENCE_KINDS.has(entry.kind)) continue;
+		const want = entry.kind === "page" ? `${PAGE_DIR}/${entry.id}` : entry.id;
+		for (const p of paths) {
+			const matched = entry.kind === "page" ? p === want : p === want || p.endsWith(`/${want}`);
+			if (matched) hits.push({ file: p, line: 1, id: entry.id, kind: entry.kind, exists: true });
+		}
+	}
+	return hits;
 }
 
 /** 逐个字面量 kind 的扫描：返回 [{file, line, id, kind}]。 */
@@ -123,6 +150,13 @@ export function evaluate({ registry, hits, texts, filesScanned, localeFiles, flo
 			if (typeof a?.reason !== "string" || a.reason.trim().length < 8) {
 				failures.push({ kind: CODES.RETIRED_ALLOW_BAD, message: `${where}：allow 条目必须写理由（≥8 字）` });
 			}
+			const pinned = a?.hits;
+			if (!Number.isInteger(pinned) || pinned < 1) {
+				failures.push({
+					kind: CODES.RETIRED_ALLOW_BAD,
+					message: `${where}：allow 必须钉住该文件里的命中数（hits: 正整数）—— 不钉的话同一文件里新增的同类命中会被一并放行`,
+				});
+			}
 			if (typeof a?.witness !== "string" || a.witness.trim() === "") {
 				failures.push({ kind: CODES.RETIRED_ALLOW_BAD, message: `${where}：allow 条目必须给证人符号（witness）` });
 				continue;
@@ -135,6 +169,11 @@ export function evaluate({ registry, hits, texts, filesScanned, localeFiles, flo
 			const own = (hitsByFile.get(a.file) ?? []).filter((h) => h.id === entry.id);
 			if (own.length === 0) {
 				failures.push({ kind: CODES.RETIRED_ALLOW_STALE, message: `${where}：该文件里已没有「${entry.id}」——负例消失，删掉这条 allow` });
+			} else if (Number.isInteger(pinned) && pinned >= 1 && own.length !== pinned) {
+				failures.push({
+					kind: CODES.RETIRED_ALLOW_DRIFT,
+					message: `${where}：allow 钉住 ${pinned} 处命中，实测 ${own.length} 处（行 ${own.map((h) => h.line).join(",")}）—— 新增/消失的命中点要逐条核对，并把 hits 改成实测值`,
+				});
 			}
 			if (!text.includes(a.witness)) {
 				failures.push({ kind: CODES.RETIRED_ALLOW_STALE, message: `${where}：证人符号「${a.witness}」不在了——allow 已过期` });
@@ -145,7 +184,9 @@ export function evaluate({ registry, hits, texts, filesScanned, localeFiles, flo
 			if (allowedFiles.has(h.file)) continue;
 			failures.push({
 				kind: CODES.RETIRED_LIVE,
-				message: `${h.file}:${h.line} 仍出现已退役的 ${h.kind}「${h.id}」（决策 ${entry.decision}）——漏删一处，或把它登记成带理由与证人的负例`,
+				message: h.exists
+					? `${h.file} 就是已退役的 ${h.kind}「${h.id}」（决策 ${entry.decision}）——文件本身又回来了，不是「文本里提到」`
+					: `${h.file}:${h.line} 仍出现已退役的 ${h.kind}「${h.id}」（决策 ${entry.decision}）——漏删一处，或把它登记成带理由与证人的负例`,
 			});
 		}
 	}
@@ -162,14 +203,15 @@ export function evaluate({ registry, hits, texts, filesScanned, localeFiles, flo
 	return { ok: failures.length === 0, failures, counts: { entries: entries.length, files: filesScanned, localeFiles, hits: hits.length, allows: entries.reduce((n, e) => n + (Array.isArray(e.allow) ? e.allow.length : 0), 0) } };
 }
 
-function listFiles(root) {
+function listRepoPaths(root) {
 	const out = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" });
-	return out
-		.split("\0")
-		.filter(Boolean)
+	return out.split("\0").filter(Boolean).sort();
+}
+
+function listFiles(root, paths = listRepoPaths(root)) {
+	return paths
 		.filter((f) => f !== REGISTRY_FILE && !EXCLUDED_PREFIXES.some((p) => f.startsWith(p)))
-		.filter((f) => LITERAL_EXTS.has(path.extname(f)) || LITERAL_BASENAMES.has(f))
-		.sort();
+		.filter((f) => LITERAL_EXTS.has(path.extname(f)) || LITERAL_BASENAMES.has(f));
 }
 
 export function loadRegistry(root) {
@@ -180,7 +222,8 @@ export function loadRegistry(root) {
 function collect(root) {
 	const registry = loadRegistry(root);
 	const entries = registry.entries ?? [];
-	const files = listFiles(root);
+	const paths = listRepoPaths(root);
+	const files = listFiles(root, paths);
 	const texts = new Map();
 	const hits = [];
 	let localeFiles = 0;
@@ -193,6 +236,7 @@ function collect(root) {
 			hits.push(...scanLocaleText(rel, text, entries));
 		}
 	}
+	hits.push(...scanExistence(paths, entries));
 	return { registry, texts, hits, files, localeFiles };
 }
 
@@ -203,6 +247,12 @@ function main() {
 	const res = evaluate({ registry, hits, texts, filesScanned: files.length, localeFiles });
 	const c = res.counts;
 	console.log(`🔍 退役登记表：${c.entries} 条退役项 · ${c.allows} 条负例白名单 · 扫 ${c.files} 个文件 / ${c.localeFiles} 份 locale · 命中 ${c.hits} 处`);
+	const idle = (registry.entries ?? []).filter(
+		(e) => KINDS.has(e?.kind) && !hits.some((h) => h.id === e.id) && !(Array.isArray(e.allow) && e.allow.length > 0),
+	);
+	if (idle.length) {
+		console.log(`   ℹ️ 0 命中且 0 allow：${idle.map((e) => `${e.kind}:${e.id}`).join("、")}（退役后 0 命中是常态；列在这里是为了核对每个 id 的形状真能匹配到人写的形态）`);
+	}
 	if (res.ok) {
 		console.log("✅ 退役登记表：所有命中都落在带理由与证人的负例白名单里，且白名单没有过期");
 		return 0;
@@ -233,6 +283,11 @@ export function selfTest() {
 	const FIXTURE_FLOORS = { entries: 1, files: 1, localeFiles: 1 };
 	const EP = "/v1/dev" + "ices";
 	const SCOPE = "notify:" + "receive";
+	const ENV_PREFIX = "ANOTIFY_" + "VAPID";
+	const ENV_PUBLIC = `${ENV_PREFIX}_PUB` + "LIC_KEY";
+	const ENV_PRIVATE = `${ENV_PREFIX}_PRI` + "VATE_KEY";
+	const PAGE_ID = "receiv" + "ers.html";
+	const FILE_ID = "vap" + "id.json";
 	const base = {
 		schemaVersion: 1,
 		entries: [
@@ -241,7 +296,7 @@ export function selfTest() {
 				id: EP,
 				decision: "V4-D7",
 				at: "2026-11-25",
-				allow: [{ file: "server_test.go", reason: "负例：断言端点已下线", witness: "TestRetiredGone" }],
+				allow: [{ file: "server_test.go", reason: "负例：断言端点已下线", witness: "TestRetiredGone", hits: 1 }],
 			},
 		],
 	};
@@ -272,9 +327,19 @@ export function selfTest() {
 		check("red: allow 指向不在扫描面的文件", !res.ok && res.failures.some((f) => f.kind === CODES.RETIRED_ALLOW_STALE && f.message.includes("不在扫描面")), JSON.stringify(res.failures));
 	}
 	{
-		const noReason = { ...base, entries: [{ ...base.entries[0], allow: [{ file: "server_test.go", reason: "", witness: "TestRetiredGone" }] }] };
+		const noReason = { ...base, entries: [{ ...base.entries[0], allow: [{ file: "server_test.go", reason: "", witness: "TestRetiredGone", hits: 1 }] }] };
 		const res = evaluate({ registry: noReason, hits: negative, texts, filesScanned: 400, localeFiles: 4, floors: FIXTURE_FLOORS });
 		check("red: allow 没有理由 ⇒ 不许当豁免", !res.ok && res.failures.some((f) => f.kind === CODES.RETIRED_ALLOW_BAD), JSON.stringify(res.failures));
+	}
+	{
+		const noPin = { ...base, entries: [{ ...base.entries[0], allow: [{ file: "server_test.go", reason: "负例：断言端点已下线", witness: "TestRetiredGone" }] }] };
+		const res = evaluate({ registry: noPin, hits: negative, texts, filesScanned: 400, localeFiles: 4, floors: FIXTURE_FLOORS });
+		check("red: allow 没钉命中数 ⇒ 同一文件里新增命中会被一并放行", !res.ok && res.failures.some((f) => f.kind === CODES.RETIRED_ALLOW_BAD && f.message.includes("hits")), JSON.stringify(res.failures));
+	}
+	{
+		const second = { file: "server_test.go", line: 3, id: EP, kind: "endpoint" };
+		const res = evaluate({ registry: base, hits: [...negative, second], texts, filesScanned: 400, localeFiles: 4, floors: FIXTURE_FLOORS });
+		check("red: 白名单文件里多了第 2 处命中 ⇒ allow 命中数漂移", !res.ok && res.failures.some((f) => f.kind === CODES.RETIRED_ALLOW_DRIFT && f.message.includes("钉住 1")), JSON.stringify(res.failures));
 	}
 	{
 		const bad = { entries: [{ kind: "nope", id: "x", decision: "V4-D7", at: "2026-11-25" }, { kind: "env", id: "y", decision: "later", at: "11月" }] };
@@ -306,6 +371,29 @@ export function selfTest() {
 		const e = [{ kind: "scope", id: SCOPE, decision: "V4-D7", at: "2026-11-25" }];
 		const hits = scanText("a.mjs", `scopes: ["${SCOPE}"]\n`, e);
 		check("scope: 冒号 id 不被词边界吃掉", hits.length === 1, JSON.stringify(hits));
+	}
+	{
+		const e = [{ kind: "env", id: ENV_PREFIX, decision: "V4-D7", at: "2026-11-25" }];
+		const hits = scanText("docker-compose.yml", `environment:\n  ${ENV_PUBLIC}: "abc"\n  OTHER_${ENV_PREFIX}: "x"\n`, e);
+		check("env: 前缀能拓到带下划线后缀的真实变量名（_ 续写不算新词）", hits.length === 1 && hits[0].line === 2, JSON.stringify(hits));
+	}
+	{
+		const e = [{ kind: "env", id: ENV_PRIVATE, decision: "V4-D7", at: "2026-11-25" }];
+		const hits = scanText("a.env", `${ENV_PRIVATE}="k" # 旧部署\n${ENV_PRIVATE}PAIR="x"\n`, e);
+		check("env: 显式变量名命中，且不误伤更长的标识符", hits.length === 1 && hits[0].line === 1, JSON.stringify(hits));
+	}
+	{
+		const e = [{ kind: "page", id: PAGE_ID, decision: "V4-D7", at: "2026-11-25" }];
+		const back = scanExistence([`web-src/pages/${PAGE_ID}`], e);
+		const elsewhere = scanExistence([`docs/reports/${PAGE_ID}`], e);
+		const res = evaluate({ registry: { entries: e }, hits: back, texts: new Map(), filesScanned: 400, localeFiles: 4, floors: FIXTURE_FLOORS });
+		check("page: 页面文件被原样加回来（内容一个字没提它）就判红", back.length === 1 && elsewhere.length === 0 && !res.ok && res.failures.some((f) => f.kind === CODES.RETIRED_LIVE && f.message.includes("文件本身")), JSON.stringify([back, elsewhere, res.failures]));
+	}
+	{
+		const e = [{ kind: "file", id: FILE_ID, decision: "V4-D7", at: "2026-11-25" }];
+		const back = scanExistence([`deploy/${FILE_ID}`], e);
+		const unused = scanExistence(["deploy/other.json"], e);
+		check("file: 退役文件名重新入库即命中（绝对路径或子目录下的同名文件）", back.length === 1 && unused.length === 0, JSON.stringify([back, unused]));
 	}
 
 	const root = ROOT;

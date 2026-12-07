@@ -12,7 +12,7 @@
  * 判据（全部纯函数，可 --self-test 自证红/绿两侧）
  *   a. 源码里引用的每个 key，必须在 4 份 locale 里都存在（逐语言报缺，带 文件:行）。
  *   b. 4 份 locale 的 key 集合必须两两相等（报每个语言的差集；未被引用的 key 也算）。
- *   c. 死词条（无引用）是单向天花板棘轮（#961）：超 UNREFERENCED_MAX 即红，收缩后用 --update 下调。
+ *   c. 死词条（无引用）是单向天花板棘轮（#961）：超 UNREFERENCED_MAX 即红，收缩后用 --update 下调；动态拼接前缀覆盖的键算已引用。
  *   d. 反假绿：打印 解析文件数 / key 总数 / 引用点总数，且三者都有下限（见 FLOORS）；
  *      解析出 0 个 key 或 0 个引用点一律红 —— 「绿」与「没检查」不能同形。
  *   e. 解析必须 fail-loud：locale YAML 里出现本脚本不认识的语法 → 退出码 2，
@@ -88,7 +88,7 @@ const FLOORS = {
 	refs: 1861,
 };
 
-export const UNREFERENCED_MAX = 907;
+export const UNREFERENCED_MAX = 634;
 
 /** 扁平 key 的字面量形状：至少一个点（locale 顶层全是映射，扁平后必带点）。 */
 const KEY_LIKE = /^[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$/;
@@ -553,13 +553,15 @@ export function analyze({
 		});
 	}
 
-	const unreferenced = sortedUnion.filter((k) => !refsByKey.has(k));
+	const dynamicPrefixes = [...new Set(dynamic.map((d) => d.prefix).filter(Boolean))];
+	const unreferenced = sortedUnion.filter((k) => !refsByKey.has(k) && !dynamicPrefixes.some((p) => k.startsWith(p)));
+	const dynamicKeys = sortedUnion.filter((k) => !refsByKey.has(k) && dynamicPrefixes.some((p) => k.startsWith(p)));
 	const deadList = `${unreferenced.slice(0, 12).join(", ")}${unreferenced.length > 12 ? " …" : ""}`;
 	if (unreferenced.length > unreferencedMax) {
 		failures.push({
 			rule: "unreferenced-grew",
 			at: "scripts/check-i18n-keys.mjs",
-			message: `死词条 ${unreferenced.length} 个 > 上限 ${unreferencedMax}（新增的死词条必须删掉，或补上引用点）：${deadList}`,
+			message: `死词条 ${unreferenced.length} 个 > 上限 ${unreferencedMax}（合法出路：删掉词条、补上字面量引用点，或让它落在某个动态拼接前缀下 —— 已按 ${dynamicPrefixes.length} 个动态前缀算过 ${dynamicKeys.length} 个键）：${deadList}`,
 		});
 	} else if (unreferenced.length < unreferencedMax) {
 		warns.push({
@@ -609,6 +611,8 @@ export function analyze({
 		loose: loose.length,
 		unreferenced: unreferenced.length,
 		unreferencedMax,
+		dynamicPrefixes: dynamicPrefixes.length,
+		dynamicCoveredKeys: dynamicKeys.length,
 	};
 	for (const [name, floor] of Object.entries(floors)) {
 		const got = counts[name] ?? 0;
@@ -860,6 +864,36 @@ export async function selfTest() {
 				const refs = [{ file: "f.html", line: 1, key: "a.b", form: 't("...")' }];
 				const res = analyze({ locales, refs, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 1 });
 				return res.ok && !res.warns.some((w) => w.rule === "unreferenced");
+			},
+		},
+		{
+			name: "green: 动态前缀覆盖的键算已引用（往活前缀家族加键不判红）",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_ABCD)]));
+				const refs = [{ file: "f.html", line: 1, key: "a.b", form: 't("...")' }];
+				const dynamic = [{ file: "f.html", line: 1, raw: '"a." + x', prefix: "a.", form: "t(...)" }];
+				const res = analyze({ locales, refs, dynamic, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 0 });
+				return res.ok && res.counts.unreferenced === 0 && res.counts.dynamicCoveredKeys === 2;
+			},
+		},
+		{
+			name: "red: 动态前缀覆盖不到的死词条仍然计入棘轮",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale("a:\n  b: 乙\nz:\n  q: 未用\n")]));
+				const refs = [{ file: "f.html", line: 1, key: "a.b", form: 't("...")' }];
+				const dynamic = [{ file: "f.html", line: 1, raw: '"a." + x', prefix: "a.", form: "t(...)" }];
+				const res = analyze({ locales, refs, dynamic, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 0 });
+				return !res.ok && res.failures.some((f) => f.rule === "unreferenced-grew" && f.message.includes("z.q"));
+			},
+		},
+		{
+			name: "red: 无前缀的动态引用（t(k)）覆盖不到任何键 ⇒ 死词条照旧计入",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_ABCD)]));
+				const refs = [{ file: "f.html", line: 1, key: "a.b", form: 't("...")' }];
+				const dynamic = [{ file: "f.html", line: 1, raw: "k", prefix: null, form: "t(...)" }];
+				const res = analyze({ locales, refs, dynamic, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 1 });
+				return !res.ok && res.counts.unreferenced === 2;
 			},
 		},
 		{
