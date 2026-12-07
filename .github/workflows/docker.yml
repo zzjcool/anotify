@@ -60,9 +60,6 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
 
-      # 版本元数据（#960）：镜像里的 anotify 与自带 anode 都靠这三个值，漏传 build-arg
-      # 会让两者恒报 dev（isUniqueVersion 拒绝 dev ⇒「已是最新」永不命中）。
-      # 唯一实现是 scripts/build-version.sh；build-args 由 scripts/check-release-injection.mjs 守。
       - name: Compute version metadata
         id: ver
         run: |

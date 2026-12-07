@@ -68,7 +68,6 @@ export const FULL_SURFACES = [
 	{ glob: "cmd/devseed/**", why: "每个套件都用 devseed 播种身份/Key" },
 	{ glob: "go.mod", why: "依赖图变了，无法局部判定" },
 	{ glob: "go.sum", why: "依赖图变了，无法局部判定" },
-	// 版本注入的唯一实现（#960）：逐套件的 paths 只对页面生效，所以放这里而不是 live_agent。
 	{ glob: "scripts/build-version.sh", why: "e2e 三个二进制的版本注入面（#960）：无法局部判定" },
 ];
 

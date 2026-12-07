@@ -40,7 +40,6 @@ const SUITE = "live_agent";
 const NS = V.DEFAULT_NS;
 const ANODE_BIN = H.ANODE_BIN;
 
-// 构建标签（run_all.sh 导出；单独跑套件时回落到同一个脚本，判据仍是「二进制 == 构建事实」）。
 const BUILD_VERSION =
 	process.env.E2E_BUILD_VERSION ||
 	spawnSync("sh", [path.join(H.ROOT_DIR, "scripts/build-version.sh"), "--field", "label"], { encoding: "utf8" }).stdout.trim();

@@ -863,7 +863,6 @@ async function partUpgrade(base, session, nsId) {
 		!bouncedUp?.phases?.some((p) => p.phase === "reconnected"), JSON.stringify(bouncedUp?.phases));
 	bounced.close();
 
-	// #960：e2e 二进制曾恒报 dev（isUniqueVersion 拒绝 dev 当目标）⇒「已最新」短路从未被走到。
 	const upName = "ws-upgrade-uptodate-node";
 	const upNode = await mkNode(base, session, upName);
 	const upMock = await mkMock(base, upName, upNode.token);
