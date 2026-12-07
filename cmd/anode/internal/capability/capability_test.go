@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -274,6 +275,7 @@ func TestFetchStatusErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			fetcher.Policy.Backoff = backoff.Options{Base: time.Millisecond, Max: 4 * time.Millisecond}
 			_, _, err = fetcher.Fetch(context.Background(), refFor(digest))
 			if err == nil || !IsCode(err, tc.code) {
 				t.Fatalf("err = %v, want code %s", err, tc.code)
@@ -284,6 +286,34 @@ func TestFetchStatusErrors(t *testing.T) {
 			}
 			assertFetchErrorSafe(t, err, "private-node-token", "raw-fetch-body-marker", "<html>")
 		})
+	}
+}
+
+func TestFetchRetriesTransientGateways(t *testing.T) {
+	want, digest, data := testArtifact(t, "greeter", 3, []string{"sh"})
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch hits.Add(1) {
+		case 1:
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		case 2:
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		default:
+			_, _ = w.Write(data)
+		}
+	}))
+	defer srv.Close()
+	fetcher, err := NewFetcher("ws"+strings.TrimPrefix(srv.URL, "http"), "private-node-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetcher.Policy.Backoff = backoff.Options{Base: time.Millisecond, Max: 4 * time.Millisecond}
+	got, gotDigest, err := fetcher.Fetch(context.Background(), refFor(digest))
+	if err != nil || gotDigest != digest || got == nil || got.Metadata.Version != want.Metadata.Version {
+		t.Fatalf("502/503 后重试应成功：digest=%s err=%v", gotDigest, err)
+	}
+	if hits.Load() != 3 {
+		t.Fatalf("请求次数 = %d，期望 3（502 → 503 → 200）", hits.Load())
 	}
 }
 

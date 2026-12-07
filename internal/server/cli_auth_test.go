@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/internal/auth"
-	"github.com/zzjcool/anotify/internal/authn"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -51,14 +50,9 @@ func newCliAuthTestEnv(t *testing.T) *cliAuthTestEnv {
 	}
 	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
-	keyV := authn.KeyValidatorFunc(func(_ context.Context, key string) (string, []string, error) {
-		return km.ValidateKey(key)
-	})
-
 	cliH := &cliAuthHandler{
 		mgr:      mgr,
 		keys:     km,
-		keysV:    keyV,
 		db:       db,
 		staticFS: http.Dir("testdata"), // /agent-login.sh fixture
 		rl:       newRateLimiters(Config{}),
@@ -492,6 +486,20 @@ func TestKeysSelf(t *testing.T) {
 	env.mux.ServeHTTP(rr3, req3)
 	if rr3.Code != 401 {
 		t.Errorf("错 Key 应 401, got %d", rr3.Code)
+	}
+
+	rr4 := httptest.NewRecorder()
+	env.mux.ServeHTTP(rr4, httptest.NewRequest("GET", "/v1/keys/self?access_token="+plaintext, nil))
+	if rr4.Code != 401 {
+		t.Errorf("?access_token= 应 401, got %d", rr4.Code)
+	}
+
+	rr5 := httptest.NewRecorder()
+	req5 := httptest.NewRequest("GET", "/v1/keys/self", nil)
+	req5.Header.Set("Authorization", "Basic "+plaintext)
+	env.mux.ServeHTTP(rr5, req5)
+	if rr5.Code != 401 {
+		t.Errorf("非 Bearer 形态应 401, got %d", rr5.Code)
 	}
 }
 

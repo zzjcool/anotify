@@ -1,10 +1,10 @@
 # auth · 模块约定
 
-as_of: 2026-11-30 · area: auth · 门禁: `go test ./internal/auth/... ./internal/authn/... -count=1`
+as_of: 2026-12-08 · area: auth · 门禁: `go test ./internal/auth/... ./internal/authn/... -count=1`
 
 ## 1. 边界
 
-- **负责**：WebAuthn / Passkey、密码认证、恢复码、会话与缓存（`internal/auth`）、API Key 校验与主体抽象（`internal/authn`）、CLI/新设备授权会话。
+- **负责**：WebAuthn / Passkey、密码认证、恢复码、会话与缓存、API Key 校验与 scope 判据（均在 `internal/auth`）、Bearer 令牌抽取（`internal/authn` 只做这一件事，唯一实现在 `internal/protocol`）、CLI/新设备授权会话。
 - **不负责**：HTTP 路由注册与中间件装配（`internal/server`）、底层 SQL 表结构（`internal/store`）。
 
 ## 2. 改之前必读
@@ -12,7 +12,7 @@ as_of: 2026-11-30 · area: auth · 门禁: `go test ./internal/auth/... ./intern
 1. `internal/auth/session.go:1`（会话 Cookie 属性一致性与中间件错误体）
 2. `internal/auth/password.go:1`（防枚举错误哨兵与 `UserMessage` 映射）
 3. `internal/auth/webauthn.go:1`（Passkey 注册/登录与 `BackupEligible` 持久化）
-4. `internal/authn/authn.go:1`（主体与 scope 校验边界）
+4. `internal/authn/authn.go:1`（Bearer 令牌抽取：只认 `Authorization` 头，不认 `?access_token=`）
 
 ## 3. 硬红线
 

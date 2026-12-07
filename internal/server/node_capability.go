@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/artifact"
-	"github.com/zzjcool/anotify/internal/authn"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -116,28 +115,26 @@ var (
 // 同时接住隐式 `HEAD`，其余方法由同名裸 pattern（methodNotAllowedAllowGet）回 405；
 // handler 内再判一次会只把 `GET` 写进 Allow 却按 405 拒 HEAD，与裸 pattern 自相矛盾（#600 review）。
 func (h *nodeCapabilityContentHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// ① 节点身份。token 明文**绝不**进日志/响应（它是这台节点的全部凭据）。
-	token := authn.BearerToken(r)
-	if token == "" {
+	// ① 节点身份。token 明文**绝不**进日志/响应（它是这台节点的全部凭据）；
+	// 查询失败（含 token 不匹配 / 节点已删 / 令牌已轮换）一律 401：撤销要**立即**生效。
+	node, err := requireNode(r.Context(), h.db, r.Header.Get("Authorization"))
+	switch {
+	case errors.Is(err, errNodeTokenMissing):
 		h.log.Warn("capability content rejected: missing node token",
 			"event", "node.capability.auth_failed",
-			"reason", "missing_node_token",
+			"reason", nodeTokenMissing,
 			"ip", r.RemoteAddr,
 		)
-		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, "missing_node_token", nil)
+		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, nodeTokenMissing, nil)
 		return
-	}
-	node, err := h.db.GetNodeByTokenHash(r.Context(), store.HashNodeToken(token))
-	if err != nil {
-		// 查询失败（含 token 不匹配 / 节点已删 / 令牌已轮换）一律 401：撤销要**立即**生效，
-		// 而「旧令牌还能问出点什么」正是撤销最不该留下的后门。
+	case err != nil:
 		h.log.Warn("capability content rejected: unknown node token",
 			"event", "node.capability.auth_failed",
-			"reason", "invalid_node_token",
+			"reason", nodeTokenInvalid,
 			"error", err.Error(),
 			"ip", r.RemoteAddr,
 		)
-		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, "invalid_node_token", nil)
+		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, nodeTokenInvalid, nil)
 		return
 	}
 

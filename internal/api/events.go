@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/authn"
 	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/route"
@@ -44,7 +45,7 @@ import (
 // 共用一份回执」这条纪律在第四个地方分叉。
 type EventHandler struct {
 	Sources *source.Service
-	Keys    authn.KeyValidator
+	Keys    *auth.KeyManager
 
 	// ResolveNamespace 把路径里的命名空间标识（对外是 slug，兼容 store id）解析成
 	// store 事实表用的 namespace_id，并顺带完成「该 user 能否访问这个 ns」的收口。
@@ -56,7 +57,7 @@ type EventHandler struct {
 }
 
 // NewEventHandler 装配投递入口。
-func NewEventHandler(sources *source.Service, keys authn.KeyValidator) *EventHandler {
+func NewEventHandler(sources *source.Service, keys *auth.KeyManager) *EventHandler {
 	return &EventHandler{Sources: sources, Keys: keys}
 }
 
@@ -84,15 +85,20 @@ func (h *EventHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, err := authn.Authenticate(r, h.Keys, authn.ScopeNotifySend)
+	token := authn.BearerToken(r.Header.Get("Authorization"))
+	if token == "" {
+		writeAPIStatus(w, http.StatusUnauthorized, reasonUnauthorized, auth.ErrUnauthorized.Error())
+		return
+	}
+	userID, scopes, err := h.Keys.ValidateKey(token)
 	if err != nil {
-		// 401 与 403 必须分开：401 = 没带/令牌无效（去换一个），403 = 令牌有效但
-		// scope 不够（去加 scope）。合并成一个码会让调用方在错误的方向上重试。
-		if errors.Is(err, authn.ErrForbidden) {
-			writeAPIStatus(w, http.StatusForbidden, reasonForbidden, err.Error())
-			return
-		}
-		writeAPIStatus(w, http.StatusUnauthorized, reasonUnauthorized, err.Error())
+		writeAPIStatus(w, http.StatusUnauthorized, reasonUnauthorized, auth.ErrUnauthorized.Error())
+		return
+	}
+	// 401 与 403 必须分开：401 = 没带/令牌无效（去换一个），403 = 令牌有效但
+	// scope 不够（去加 scope）。合并成一个码会让调用方在错误的方向上重试。
+	if !auth.HasScope(scopes, auth.ScopeNotifySend) {
+		writeAPIStatus(w, http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
 		return
 	}
 

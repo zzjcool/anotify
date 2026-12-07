@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,6 +27,12 @@ const (
 const (
 	ScopeNotifySend = "notify:send"
 )
+
+// ErrUnauthorized 表示凭据缺失或无效（API Key / CLI 授权 secret 共用一份，跨包 errors.Is 才判得出来）。
+var ErrUnauthorized = errors.New("auth: 未授权")
+
+// ErrForbidden 表示凭据有效但 scope 不足。
+var ErrForbidden = errors.New("auth: 权限不足")
 
 // keyRandomLen 是 Key 随机部分的原始字节数。
 const keyRandomLen = 24
@@ -331,43 +336,6 @@ func HasScope(scopes []string, target string) bool {
 		}
 	}
 	return false
-}
-
-// RequireScope 返回一个中间件：从 Authorization: Bearer 取 Key 校验，
-// scope 不足返回 403，校验通过把 userID 注入 request context。
-func (m *KeyManager) RequireScope(scope string) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			key := bearerToken(r)
-			if key == "" {
-				writeAuthError(w, http.StatusUnauthorized, "缺少 API Key")
-				return
-			}
-			userID, scopes, err := m.ValidateKey(key)
-			if err != nil {
-				writeAuthError(w, http.StatusUnauthorized, err.Error())
-				return
-			}
-			if !HasScope(scopes, scope) {
-				writeAuthError(w, http.StatusForbidden, "权限不足（需要 "+scope+"）")
-				return
-			}
-			next.ServeHTTP(w, r.WithContext(withUserID(r.Context(), userID)))
-		})
-	}
-}
-
-// bearerToken 从 Authorization 头提取 Bearer token。
-func bearerToken(r *http.Request) string {
-	h := r.Header.Get("Authorization")
-	if h == "" {
-		return ""
-	}
-	parts := strings.SplitN(h, " ", 2)
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		return ""
-	}
-	return strings.TrimSpace(parts[1])
 }
 
 // hashKey 用 argon2id 计算 Key 的哈希（编码为标准 PHC 字符串）。

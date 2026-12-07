@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -106,7 +107,7 @@ type Client struct {
 
 	Dial      DialFunc
 	Sleep     SleepFunc
-	Backoff   Backoff
+	Backoff   backoff.Backoff
 	ReadLimit int64
 	Logf      func(format string, args ...any)
 
@@ -133,7 +134,8 @@ func New(serverURL, token string, handler Handler) (*Client, error) {
 	if _, err := StreamURL(serverURL); err != nil {
 		return nil, err
 	}
-	return &Client{ServerURL: serverURL, Token: token, Handler: handler}, nil
+	return &Client{ServerURL: serverURL, Token: token, Handler: handler,
+		Backoff: backoff.Backoff{Opts: ReconnectBackoff()}}, nil
 }
 
 // Check 做一次性身份预检：连接 → hello → 等到 welcome → 返回（`anode serve --check` 的实现，
@@ -206,7 +208,7 @@ func checkContextErr(ctx context.Context, err error) error {
 
 // Run 连接中枢并保持配置同步，直到 ctx 结束或**身份被拒**。
 //
-// 断线/连接失败按有界指数退避重连（封顶 DefaultBackoffMax）。终态只有身份类：401/403 与
+// 断线/连接失败按有界指数退避重连（backoff.Reconnect：1s 起、×2、封顶 30s、无抖动）。终态只有身份类：401/403 与
 // welcome 之前的 close 1008（token 未知/name 不符/节点已删）；其余 close code（1013/1011/
 // 1006）是中枢暂时不行，退避重连即可（#590）。每次连接（含重连）都重发 hello 全量对齐。
 func (c *Client) Run(ctx context.Context) error {
