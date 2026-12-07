@@ -363,12 +363,15 @@ var defaultHTTP = newDefaultHTTP()
 
 func newDefaultHTTP() *http.Client {
 	policy := httpclient.Write()
-	policy.Timeout = 0
-	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
-		clone := transport.Clone()
-		clone.ResponseHeaderTimeout = RequestTimeout
-		policy.Transport = clone
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		policy.Timeout = RequestTimeout
+		return httpclient.New(policy)
 	}
+	policy.Timeout = 0
+	clone := transport.Clone()
+	clone.ResponseHeaderTimeout = RequestTimeout
+	policy.Transport = clone
 	return httpclient.New(policy)
 }
 

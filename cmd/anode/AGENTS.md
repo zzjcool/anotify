@@ -20,6 +20,9 @@ as_of: 2026-11-30 · area: node · 门禁: `go test ./cmd/anode/... -count=1`
 3. **资源锁两侧同口径**：节点侧锁解析必须复用 `internal/artifact` 的 `ResolveLocksForTask` / `LocksConflict`（`internal/runner/runner.go:694`），不另写第二套实现。
 4. **物理事实优先**：重启恢复只认持久化记录与真实进程组状态，不得因内存为空假报 idle（`internal/runner/runner.go:388`）。
 5. **CLI 面与文档对齐**：增改子命令或 flag 必须同步手册与 `scripts/install-anode.sh`，由 `make check-anode-skill` 校验。
+6. **出站 HTTP 与退避各只有一份实现**：出站请求只走 `cmd/anode/internal/httpclient`（`Read`/`Write` + `Do`），
+   等待只走 `cmd/anode/internal/backoff`（`Reconnect`/`Retry`/`Upload`/`Spawn`）；不另写 `http.Client{` 字面量
+   （`rg -F 'http.Client{' cmd/anode -g '*.go'` 只许命中工厂）或第二套曲线。
 
 ## 4. 门禁
 

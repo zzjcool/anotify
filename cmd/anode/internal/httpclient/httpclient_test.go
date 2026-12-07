@@ -2,8 +2,10 @@ package httpclient_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,13 +93,16 @@ func TestDoRedirectPolicy(t *testing.T) {
 	}))
 	defer target.Close()
 	var sameOriginHits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/same":
 			sameOriginHits.Add(1)
 			_, _ = w.Write([]byte("ok"))
 		case "/cross":
 			http.Redirect(w, r, target.URL, http.StatusFound)
+		case "/userinfo":
+			http.Redirect(w, r, strings.Replace(srv.URL, "://", "://node:tok@", 1)+"/same", http.StatusFound)
 		default:
 			http.Redirect(w, r, "/same", http.StatusFound)
 		}
@@ -116,8 +121,8 @@ func TestDoRedirectPolicy(t *testing.T) {
 		status int
 	}{
 		{"reject-all", fastRead(), "/start", http.StatusFound},
-		{"same-origin-rejected", fastRead(), "/start", http.StatusFound},
 		{"same-origin-followed", sameOrigin(), "/start", http.StatusOK},
+		{"same-origin-userinfo-rejected", sameOrigin(), "/userinfo", http.StatusFound},
 		{"cross-origin-rejected", sameOrigin(), "/cross", http.StatusFound},
 	}
 	for _, tc := range cases {
@@ -144,6 +149,61 @@ func TestDoRedirectPolicy(t *testing.T) {
 				t.Fatalf("同源目标收到 %d 次请求，期望 %d", sameOriginHits.Load(), wantSameOrigin)
 			}
 		})
+	}
+}
+
+func TestDoSameOriginRedirectLimit(t *testing.T) {
+	var farHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/start":
+			http.Redirect(w, r, "/hop", http.StatusFound)
+		case "/hop":
+			http.Redirect(w, r, "/far", http.StatusFound)
+		default:
+			farHits.Add(1)
+			_, _ = w.Write([]byte("ok"))
+		}
+	}))
+	defer srv.Close()
+
+	policy := fastRead()
+	policy.Redirect = httpclient.SameOriginRedirects
+	policy.MaxRedirects = 1
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/start", nil)
+	resp, err := httpclient.Do(nil, policy, req)
+	if err != nil {
+		t.Fatalf("超出预算的那一跳应作为原响应返回：%v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d，期望 %d", resp.StatusCode, http.StatusFound)
+	}
+	if farHits.Load() != 0 {
+		t.Fatalf("MaxRedirects=1 之后仍请求了第 2 跳：%d 次", farHits.Load())
+	}
+}
+
+func TestDoDoesNotRetryUnrewindableBody(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	body := io.NopCloser(strings.NewReader("payload"))
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPut, srv.URL, body)
+	if req.GetBody != nil {
+		t.Fatal("前提：该请求体不能由 GetBody 重建")
+	}
+	resp, err := httpclient.Do(nil, fastRead(), req)
+	if resp != nil || err == nil {
+		t.Fatalf("不可重建的请求体不该重投：resp=%v err=%v", resp, err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("请求次数 = %d，期望 1", hits.Load())
 	}
 }
 

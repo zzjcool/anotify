@@ -622,6 +622,18 @@ func TestDefaultHTTPHasNoWholeRequestTimeout(t *testing.T) {
 	}
 }
 
+func TestDefaultHTTPFallbackKeepsRequestTimeout(t *testing.T) {
+	original := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return original.RoundTrip(r)
+	})
+	t.Cleanup(func() { http.DefaultTransport = original })
+	client := newDefaultHTTP()
+	if client.Timeout != RequestTimeout {
+		t.Fatalf("非 *http.Transport 的 fallback 必须保留 RequestTimeout，实际 Timeout=%v", client.Timeout)
+	}
+}
+
 // HTTP 留空是生产装配（app.Assemble 只注入测试 client），这条接缝必须真的走 defaultHTTP。
 func TestOnceUsesDefaultClientWhenInjectedClientAbsent(t *testing.T) {
 	srv, _ := newServer(t, func(_ int, c captured, w http.ResponseWriter) {

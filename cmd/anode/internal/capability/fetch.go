@@ -74,7 +74,7 @@ type Fetcher struct {
 	token   string
 	http    *http.Client
 
-	// Policy 是出站口径（零值不生效：NewFetcher 已填入 httpclient.Read()）。
+	// Policy 是出站口径：Retries/Backoff/Redirect 每次生效，Timeout/Transport 只在 New（SetHTTPClient(nil) 重建）时套用。
 	Policy httpclient.Policy
 
 	// AllowNamespace 是客户端的 ns 授权预检（生效 = 本机申报 ∩ 中枢授权）。
