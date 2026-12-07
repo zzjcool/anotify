@@ -1125,7 +1125,7 @@
         async function switchAccount(e) {
           e.preventDefault();
           try {
-            await fetch("/v1/auth/logout", { method: "POST", credentials: "include" });
+            await A.api("/v1/auth/logout", { method: "POST" });
           } catch (_) {}
           const next =
             "cli-auth.html" + (location.search || "");

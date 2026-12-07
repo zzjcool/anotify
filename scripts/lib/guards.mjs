@@ -27,6 +27,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-makefile.mjs", mode: "self-test", target: "check-makefile" },
 	{ script: "scripts/check-no-raw-errors.mjs", mode: "self-test", target: "check-no-raw-errors" },
 	{ script: "scripts/check-pr-comments.mjs", mode: "self-test", target: "check-pr-comments" },
+	{ script: "scripts/check-raw-fetch.mjs", mode: "self-test", target: "check-raw-fetch" },
 	{ script: "scripts/check-release-injection.mjs", mode: "self-test", target: "check-release-injection" },
 	{ script: "scripts/check-secrets.mjs", mode: "self-test", target: "check-secrets" },
 	{ script: "scripts/check-tailwind-css.mjs", mode: "self-test", target: "check-tailwind" },
