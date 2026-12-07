@@ -10,13 +10,10 @@
  * 两次都不是逻辑写错，而是「前端以为有这个字段」。mock 又往往比契约宽松，
  * 于是 e2e/截图全绿，只有真机才露。
  *
- * 判定方法（#965 起按作用域登记精确判）：作用域 = `<文件>:<顶层函数名>`，`WIRE` 里登记它读的
- * `spec.` / `st.` 各指向哪几个 `api/*.yaml` schema —— 字段只由登记的那几个担保（旧判据是全仓
- * json tag ∪ api 属性名并集，任一存在即放行，防不住「刚被删、同名在别处还活着」的字段）。
- *
- * 登记表也有执行者（过期即红）：指向的文件/函数已不存在、schema 名不存在、登记了某类读取却
- * 一条 `x.y` 都没扫到，都判红（三条各有一组自测钉着，见 ⑪⑫⑬）。
- * `LOCAL` 是「名字叫 spec/st 但不是 wire 对象」的唯一口子，必须给理由 + 证人（证人解析不了即红）。
+ * 判定方法（#965 起按作用域登记精确判）：作用域 = `<文件>:<顶层函数名>`，`WIRE` 登记它读的 `spec.` /
+ * `st.` 各指向哪几个 `api/*.yaml` schema，字段只由登记的那几个担保 —— 旧判据（全仓 json tag ∪ api
+ * 属性名并集，任一存在即放行）防不住「刚被删、同名在别处还活着」的字段。
+ * 登记表也有执行者：函数已不存在、schema 名不存在、登记了某类读取却零命中都判红（⑪⑫⑬）；`LOCAL` 是「不是 wire 对象」的唯一口子，须给理由 + 证人。
  *
  * 只扫 model 层的读取点（`spec.X` / `st.X` / `status.X`），不扫页面里对**已建模对象**的访问 ——
  * 那一层是 `model.event().reason` 这种形态，名字已经过这次校验。
@@ -45,8 +42,7 @@ export const CODES = {
 	API_PARSE: "API_PARSE",
 };
 
-/* 值是该作用域里 `spec.` / `st.` 分别指向的 schema。`st.attemptIndex` 只能由 TaskStatus 担保 ——
- * 别处同名不算数。 */
+/* 值是该作用域里 `spec.` / `st.` 分别指向的 schema —— 别处同名不算数。 */
 const WIRE = {
 	"web/partials.js:modelEvent": { spec: ["EventSpec"], status: ["EventStatus"] },
 	"web/partials.js:modelSource": { spec: ["SourceSpec"], status: ["SourceStatus"] },
@@ -77,8 +73,7 @@ export const KNOWN_DEAD_UNTIL = "2027-06-30";
 
 /* 已知遗留：服务端不发、契约里也没有，但当前**不产生用户可见的错误显示**。
  * @guard scripts/check-wire-fields.mjs#UNKNOWN_FIELD
- * 写在这里是为了让守卫只对「新出现」的字段报错；每条都注明为什么不修。
- * 登记了却没有读取点命中 → KNOWN_DEAD_STALE；过了 KNOWN_DEAD_UNTIL → KNOWN_DEAD_EXPIRED。 */
+ * 写在这里是为了让守卫只对「新出现」的字段报错；每条都注明为什么不修。登记了却没命中 → STALE，过期 → EXPIRED。 */
 const KNOWN_DEAD = new Map([
 	["warnings@web/partials.js", "API 错误信封（Status）的可选 warnings：Status 契约里没有这个字段、服务端恒不发；前端是「有就用」，无展示位。资源写入回执的顶层 warnings[]（string[]，见 CONTRACT.md §3.1）是另一条面，不在本条目范围内——本条目带文件后缀，只豁免这一个读取点"],
 	["machineLimits", "node：服务端不发，页面已回退到 localLimits（显示正确）"],
