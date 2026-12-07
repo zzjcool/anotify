@@ -255,14 +255,10 @@ func (d *DB) DeleteExpiredPlaybookInstalls(ctx context.Context, cutoff int64, li
 	if limit <= 0 {
 		return 0, nil
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("delete expired playbook installs: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	res, err := tx.ExecContext(ctx,
-		`DELETE FROM playbook_installs WHERE id IN (
+	var retv0 int64
+	if err := d.writeTx(ctx, "delete expired playbook installs", func(ex txExec) error {
+		res, err := ex.execContext(ctx,
+			`DELETE FROM playbook_installs WHERE id IN (
 		   SELECT pi.id FROM playbook_installs pi
 		    WHERE pi.created_at < ?
 		      AND NOT EXISTS (SELECT 1 FROM capability_versions cv WHERE cv.installed_from = pi.id)
@@ -271,17 +267,19 @@ func (d *DB) DeleteExpiredPlaybookInstalls(ctx context.Context, cutoff int64, li
 		      AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.trace_id = pi.id)
 		    ORDER BY pi.created_at
 		    LIMIT ?)`, cutoff, limit)
-	if err != nil {
-		return 0, fmt.Errorf("delete expired playbook installs: %w", err)
+		if err != nil {
+			return fmt.Errorf("delete expired playbook installs: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("delete expired playbook installs rows affected: %w", err)
+		}
+		retv0 = n
+		return nil
+	}); err != nil {
+		return 0, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("delete expired playbook installs rows affected: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("delete expired playbook installs: commit: %w", err)
-	}
-	return n, nil
+	return retv0, nil
 }
 
 // drainRetention 按批调用 one，返回删掉的总行数与「预算是否用尽」：每批都删满
@@ -334,22 +332,21 @@ func (d *DB) PurgeDeletedCapabilities(ctx context.Context, limit int) (int64, er
 	if limit <= 0 {
 		return 0, nil
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
+	var retv0 int64
+	if err := d.writeTx(ctx, "purge deleted capabilities", func(ex txExec) error {
+		res, err := ex.execContext(ctx,
+			`DELETE FROM capability_versions WHERE id IN (`+purgeDeletedCapabilitiesCandidateSQL()+`)`, limit)
+		if err != nil {
+			return fmt.Errorf("purge capability references: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		retv0 = n
+		return nil
+	}); err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx,
-		`DELETE FROM capability_versions WHERE id IN (`+purgeDeletedCapabilitiesCandidateSQL()+`)`, limit)
-	if err != nil {
-		return 0, fmt.Errorf("purge capability references: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return n, nil
+	return retv0, nil
 }

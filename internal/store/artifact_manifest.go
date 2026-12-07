@@ -89,29 +89,27 @@ func (d *DB) BeginArtifactUpload(ctx context.Context, auth EmitAuth, in protocol
 	if auth.Now == 0 {
 		auth.Now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("begin artifact upload: %w", err)
-	}
-	defer tx.Rollback()
-	ex := txExec{tx: tx}
-	if err := uploadAuthOn(ctx, ex, auth, in); err != nil {
+	var retv0 *ArtifactUpload
+	if err := d.writeTx(ctx, "artifact upload", func(ex txExec) error {
+		if err := uploadAuthOn(ctx, ex, auth, in); err != nil {
+			return err
+		}
+		if _, _, err := registeredArtifactOn(ctx, ex, in); err != nil {
+			return err
+		}
+		u := &ArtifactUpload{id: newID("upl"), object: ArtifactObjectID{id: newID("obj")}, response: in}
+		if _, err := ex.execContext(ctx, `INSERT INTO task_artifact_objects(id,created_at) VALUES (?,?)`, u.object.id, auth.Now); err != nil {
+			return fmt.Errorf("artifact object: %w", err)
+		}
+		if _, err := ex.execContext(ctx, `INSERT INTO task_artifact_uploads(id,task_id,attempt,path,sha256,size,object_id,expires_at) VALUES (?,?,?,?,?,?,?,?)`, u.id, in.TaskID, in.Attempt, in.Path, in.SHA256, in.Size, u.object.id, auth.Now+30); err != nil {
+			return fmt.Errorf("artifact ticket: %w", err)
+		}
+		retv0 = u
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if _, _, err := registeredArtifactOn(ctx, ex, in); err != nil {
-		return nil, err
-	}
-	u := &ArtifactUpload{id: newID("upl"), object: ArtifactObjectID{id: newID("obj")}, response: in}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO task_artifact_objects(id,created_at) VALUES (?,?)`, u.object.id, auth.Now); err != nil {
-		return nil, fmt.Errorf("artifact object: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO task_artifact_uploads(id,task_id,attempt,path,sha256,size,object_id,expires_at) VALUES (?,?,?,?,?,?,?,?)`, u.id, in.TaskID, in.Attempt, in.Path, in.SHA256, in.Size, u.object.id, auth.Now+30); err != nil {
-		return nil, fmt.Errorf("artifact ticket: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("begin artifact commit: %w", err)
-	}
-	return u, nil
+	return retv0, nil
 }
 
 // registeredArtifactOn checks an exact logical key; identical bytes/size are idempotent, all other reuse conflicts. Authorization MUST run before this.
@@ -170,69 +168,75 @@ func (d *DB) registerArtifactUpload(ctx context.Context, auth EmitAuth, u *Artif
 	if auth.Now == 0 {
 		auth.Now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return empty, 0, fmt.Errorf("register artifact begin: %w", err)
-	}
-	defer tx.Rollback()
-	ex := txExec{tx: tx}
-	if err := uploadAuthOn(ctx, ex, auth, in); err != nil {
-		return empty, 0, err
-	}
-	registeredObject, exists, err := registeredArtifactOn(ctx, ex, in)
-	if err != nil {
-		return empty, 0, err
-	}
-	if exists {
-		// The new spool is not a manifest owner. Its object stays GC-visible.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM task_artifact_uploads WHERE id=?`, u.id); err != nil {
-			return empty, 0, fmt.Errorf("finish duplicate upload: %w", err)
+	var retv0 protocol.ArtifactUploadResponse
+	var retv1 int
+	if err := d.writeTx(ctx, "register artifact", func(ex txExec) error {
+		var err error
+		if err := uploadAuthOn(ctx, ex, auth, in); err != nil {
+			return err
 		}
-		if err := tx.Commit(); err != nil {
-			return empty, 0, err
+		registeredObject, exists, err := registeredArtifactOn(ctx, ex, in)
+		if err != nil {
+			return err
 		}
-		*publishedObject = registeredObject
-		return in, protocol.ArtifactUploadStatusOK, nil
-	}
-	var expiry int64
-	err = tx.QueryRowContext(ctx, `SELECT expires_at FROM task_artifact_uploads WHERE id=? AND task_id=? AND attempt=? AND path=? AND sha256=? AND size=? AND object_id=?`, u.id, in.TaskID, in.Attempt, in.Path, in.SHA256, in.Size, u.object.id).Scan(&expiry)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && expiry <= auth.Now {
-		return empty, 0, ErrArtifactUploadExpired
-	}
-	if err != nil {
-		return empty, 0, fmt.Errorf("read upload ticket: %w", err)
-	}
-	var items int
-	var total int64
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(size),0) FROM task_artifact_manifests WHERE task_id=? AND attempt=?`, in.TaskID, in.Attempt).Scan(&items, &total); err != nil {
-		return empty, 0, fmt.Errorf("artifact quota: %w", err)
-	}
-	if items >= protocol.MaxArtifactTransferItems || total+in.Size > protocol.MaxAttemptArtifactBytes {
-		return empty, 0, ErrArtifactTooLarge
-	}
-	var ns, cap string
-	if err := tx.QueryRowContext(ctx, `SELECT namespace_id,capability_id FROM tasks WHERE id=?`, in.TaskID).Scan(&ns, &cap); err != nil {
+		if exists {
+			// The new spool is not a manifest owner. Its object stays GC-visible.
+			if _, err := ex.execContext(ctx, `DELETE FROM task_artifact_uploads WHERE id=?`, u.id); err != nil {
+				return fmt.Errorf("finish duplicate upload: %w", err)
+			}
+			if err := ex.commit(); err != nil {
+				return err
+			}
+			*publishedObject = registeredObject
+			retv0 = in
+			retv1 = protocol.ArtifactUploadStatusOK
+			return nil
+		}
+		var expiry int64
+		err = ex.queryRowContext(ctx, `SELECT expires_at FROM task_artifact_uploads WHERE id=? AND task_id=? AND attempt=? AND path=? AND sha256=? AND size=? AND object_id=?`, u.id, in.TaskID, in.Attempt, in.Path, in.SHA256, in.Size, u.object.id).Scan(&expiry)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && expiry <= auth.Now {
+			return ErrArtifactUploadExpired
+		}
+		if err != nil {
+			return fmt.Errorf("read upload ticket: %w", err)
+		}
+		var items int
+		var total int64
+		if err := ex.queryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(size),0) FROM task_artifact_manifests WHERE task_id=? AND attempt=?`, in.TaskID, in.Attempt).Scan(&items, &total); err != nil {
+			return fmt.Errorf("artifact quota: %w", err)
+		}
+		if items >= protocol.MaxArtifactTransferItems || total+in.Size > protocol.MaxAttemptArtifactBytes {
+			return ErrArtifactTooLarge
+		}
+		var ns, cap string
+		if err := ex.queryRowContext(ctx, `SELECT namespace_id,capability_id FROM tasks WHERE id=?`, in.TaskID).Scan(&ns, &cap); err != nil {
+			return err
+		}
+		ttl := DefaultRetentionResultTTLSec
+		if err := ex.queryRowContext(ctx, `SELECT retention_result_ttl_sec FROM system_config WHERE id=1`).Scan(&ttl); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("artifact TTL: %w", err)
+		}
+		expires := int64(0)
+		if ttl > 0 {
+			expires = auth.Now + ttl
+		}
+		if _, err := ex.execContext(ctx, `INSERT INTO task_artifact_manifests(task_id,attempt,namespace_id,capability_id,path,sha256,size,object_id,published_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)`, in.TaskID, in.Attempt, ns, cap, in.Path, in.SHA256, in.Size, u.object.id, auth.Now, expires); err != nil {
+			return fmt.Errorf("register artifact: %w", err)
+		}
+		if _, err := ex.execContext(ctx, `DELETE FROM task_artifact_uploads WHERE id=?`, u.id); err != nil {
+			return err
+		}
+		if err := ex.commit(); err != nil {
+			return err
+		}
+		*publishedObject = u.object
+		retv0 = in
+		retv1 = protocol.ArtifactUploadStatusCreated
+		return nil
+	}); err != nil {
 		return empty, 0, err
 	}
-	ttl := DefaultRetentionResultTTLSec
-	if err := tx.QueryRowContext(ctx, `SELECT retention_result_ttl_sec FROM system_config WHERE id=1`).Scan(&ttl); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return empty, 0, fmt.Errorf("artifact TTL: %w", err)
-	}
-	expires := int64(0)
-	if ttl > 0 {
-		expires = auth.Now + ttl
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO task_artifact_manifests(task_id,attempt,namespace_id,capability_id,path,sha256,size,object_id,published_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)`, in.TaskID, in.Attempt, ns, cap, in.Path, in.SHA256, in.Size, u.object.id, auth.Now, expires); err != nil {
-		return empty, 0, fmt.Errorf("register artifact: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM task_artifact_uploads WHERE id=?`, u.id); err != nil {
-		return empty, 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return empty, 0, fmt.Errorf("register artifact commit: %w", err)
-	}
-	*publishedObject = u.object
-	return in, protocol.ArtifactUploadStatusCreated, nil
+	return retv0, retv1, nil
 }
 
 // AbortArtifactUpload relinquishes this ticket only; any registered manifest remains untouched, and its orphan system object is returned by the bounded GC.
@@ -416,47 +420,47 @@ func (d *DB) ExpireArtifactObjects(ctx context.Context, now int64, limit int) ([
 	if now == 0 {
 		now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM task_artifact_uploads WHERE id IN (SELECT id FROM task_artifact_uploads WHERE expires_at<=? ORDER BY expires_at,id LIMIT ?)`, now, limit); err != nil {
-		return nil, err
-	}
-	// 回收放在清 ticket 之后：「最后一份引用刚过期」的对象行同一轮就能删掉（见 artifactObjectsReclaimSQL）。
-	if _, err := tx.ExecContext(ctx, artifactObjectsReclaimSQL, limit); err != nil {
-		return nil, fmt.Errorf("reclaim artifact objects: %w", err)
-	}
-	rows, err := tx.QueryContext(ctx, artifactObjectsExpireSQL, now, limit)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
+	var retv0 []ArtifactObjectID
+	if err := d.writeTx(ctx, "expire artifact objects", func(ex txExec) error {
+		var err error
+		if _, err := ex.execContext(ctx, `DELETE FROM task_artifact_uploads WHERE id IN (SELECT id FROM task_artifact_uploads WHERE expires_at<=? ORDER BY expires_at,id LIMIT ?)`, now, limit); err != nil {
+			return err
 		}
-		out = append(out, ArtifactObjectID{id: id})
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
+		// 回收放在清 ticket 之后：「最后一份引用刚过期」的对象行同一轮就能删掉（见 artifactObjectsReclaimSQL）。
+		if _, err := ex.execContext(ctx, artifactObjectsReclaimSQL, limit); err != nil {
+			return fmt.Errorf("reclaim artifact objects: %w", err)
+		}
+		rows, err := ex.queryContext(ctx, artifactObjectsExpireSQL, now, limit)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			out = append(out, ArtifactObjectID{id: id})
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		for _, id := range out {
+			if _, err := ex.execContext(ctx, `UPDATE task_artifact_objects SET expired_at=COALESCE(expired_at,?) WHERE id=?`, now, id.id); err != nil {
+				return err
+			}
+			if _, err := ex.execContext(ctx, `UPDATE task_artifact_manifests SET expired_at=COALESCE(expired_at,?) WHERE object_id=?`, now, id.id); err != nil {
+				return err
+			}
+		}
+		retv0 = out
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	for _, id := range out {
-		if _, err := tx.ExecContext(ctx, `UPDATE task_artifact_objects SET expired_at=COALESCE(expired_at,?) WHERE id=?`, now, id.id); err != nil {
-			return nil, err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE task_artifact_manifests SET expired_at=COALESCE(expired_at,?) WHERE object_id=?`, now, id.id); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return retv0, nil
 }
 
 // AckArtifactObjectPurged records completion only for already-revoked IDs. purged_at is not the end of the row's life: artifactObjectsReclaimSQL deletes it once nothing references it; while the row exists a retried ack is an idempotent no-op (COALESCE keeps the first purged_at), and ErrInvalidTransition appears only after reclaim removed it.

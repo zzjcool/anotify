@@ -38,73 +38,71 @@ func (d *DB) CreateRerunTask(ctx context.Context, in RerunInputs) (*Task, error)
 		in.Now = Now()
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create rerun task: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
+	var retv0 *Task
+	if err := d.writeTx(ctx, "create rerun task", func(ex txExec) error {
+		var err error
+		if err := requireNamespaceOn(ctx, ex, in.NamespaceID); err != nil {
+			return err
+		}
+		orig, err := getTaskOn(ctx, ex, in.NamespaceID, in.TaskID)
+		if err != nil {
+			return err
+		}
+		name := strings.TrimSpace(orig.Capability)
+		if name == "" {
+			return fmt.Errorf("%w: 任务 %s 没有能力名，无法确定要重跑什么", ErrTaskNotRerunnable, orig.ID)
+		}
 
-	if err := requireNamespaceOn(ctx, ex, in.NamespaceID); err != nil {
-		return nil, err
-	}
-	orig, err := getTaskOn(ctx, ex, in.NamespaceID, in.TaskID)
-	if err != nil {
-		return nil, err
-	}
-	name := strings.TrimSpace(orig.Capability)
-	if name == "" {
-		return nil, fmt.Errorf("%w: 任务 %s 没有能力名，无法确定要重跑什么", ErrTaskNotRerunnable, orig.ID)
-	}
-
-	var (
-		capID   string
-		version int
-		digest  string
-	)
-	if in.Version > 0 {
-		err = ex.queryRowContext(ctx,
-			`SELECT id, version, digest FROM capability_versions
+		var (
+			capID   string
+			version int
+			digest  string
+		)
+		if in.Version > 0 {
+			err = ex.queryRowContext(ctx,
+				`SELECT id, version, digest FROM capability_versions
 			  WHERE namespace_id = ? AND name = ? AND version = ? AND deleted_at IS NULL`,
-			in.NamespaceID, name, in.Version).Scan(&capID, &version, &digest)
-	} else {
-		err = ex.queryRowContext(ctx,
-			`SELECT id, version, digest FROM capability_versions
+				in.NamespaceID, name, in.Version).Scan(&capID, &version, &digest)
+		} else {
+			err = ex.queryRowContext(ctx,
+				`SELECT id, version, digest FROM capability_versions
 			  WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL
 			  ORDER BY version DESC LIMIT 1`,
-			in.NamespaceID, name).Scan(&capID, &version, &digest)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("create rerun task: resolve capability %s: %w", name, err)
-	}
-	if capID == "" || digest == "" || version <= 0 {
-		return nil, fmt.Errorf("create rerun task: capability %s@%d 没有真实 version/digest", name, version)
-	}
+				in.NamespaceID, name).Scan(&capID, &version, &digest)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("create rerun task: resolve capability %s: %w", name, err)
+		}
+		if capID == "" || digest == "" || version <= 0 {
+			return fmt.Errorf("create rerun task: capability %s@%d 没有真实 version/digest", name, version)
+		}
 
-	params := make([]byte, len(in.PreparedParams))
-	copy(params, in.PreparedParams)
-	task := &Task{
-		NamespaceID:  in.NamespaceID,
-		TraceID:      orig.TraceID,
-		CapabilityID: capID,
-		Capability:   name,
-		Version:      version,
-		Digest:       digest,
-		Params:       params,
-		Phase:        TaskPending,
-		CreatedAt:    in.Now,
-		RerunOf:      orig.ID,
-	}
-	if err := d.createTasksTx(ctx, tx, []*Task{task}); err != nil {
+		params := make([]byte, len(in.PreparedParams))
+		copy(params, in.PreparedParams)
+		task := &Task{
+			NamespaceID:  in.NamespaceID,
+			TraceID:      orig.TraceID,
+			CapabilityID: capID,
+			Capability:   name,
+			Version:      version,
+			Digest:       digest,
+			Params:       params,
+			Phase:        TaskPending,
+			CreatedAt:    in.Now,
+			RerunOf:      orig.ID,
+		}
+		if err := d.createTasksTx(ctx, ex.tx, []*Task{task}); err != nil {
+			return err
+		}
+		retv0 = task
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("create rerun task: commit: %w", err)
-	}
-	return task, nil
+	return retv0, nil
 }
 
 func getTaskOn(ctx context.Context, ex queryExec, namespaceID, id string) (*Task, error) {

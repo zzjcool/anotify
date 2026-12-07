@@ -91,249 +91,251 @@ func (d *DB) UninstallPlaybookReleaseWithOptions(ctx context.Context, namespaceI
 	if err != nil {
 		return nil, err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("uninstall playbook: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
+	var retv0 *PlaybookUninstallResult
+	if err := d.writeTx(ctx, "uninstall playbook", func(ex txExec) error {
 
-	row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
-	if err != nil {
-		return nil, err
-	}
-	receipts, err := releaseReceiptsOn(ctx, ex, namespaceID, row.ID, rel)
-	if err != nil {
-		return nil, err
-	}
-	if len(receipts) == 0 {
-		return nil, fmt.Errorf("%w: release %q", ErrPlaybookReleaseNotFound, rel)
-	}
-	ids := make([]string, 0, len(receipts))
-	uninstalled, lastAt := true, int64(0)
-	for _, r := range receipts {
-		ids = append(ids, r.id)
-		if r.uninstalledAt == 0 {
-			uninstalled = false
-		} else if r.uninstalledAt > lastAt {
-			lastAt = r.uninstalledAt
-		}
-	}
-	if pin := strings.TrimSpace(pinInstallID); pin != "" && !stringInSlice(ids, pin) {
-		return nil, fmt.Errorf("%w: %s", ErrPlaybookInstallMismatch, pin)
-	}
-	if uninstalled {
-		// 幂等的落点：一个字都不写（回滚由 defer 完成），两个列表与 kept 都是空。
-		return &PlaybookUninstallResult{
-			Release:            rel,
-			AlreadyUninstalled: true,
-			UninstalledAt:      time.Unix(lastAt, 0).UTC().Format(time.RFC3339),
-			InstallIDs:         ids,
-			Removed:            PlaybookKept{Capabilities: []string{}, Sources: []string{}},
-			Kept:               []PlaybookUninstallKept{},
-			Note:               PlaybookUninstallNote,
-		}, nil
-	}
-
-	caps, err := uninstallCandidateCapabilitiesOn(ctx, ex, namespaceID, ids)
-	if err != nil {
-		return nil, err
-	}
-	srcs, err := uninstallCandidateSourcesOn(ctx, ex, namespaceID, ids)
-	if err != nil {
-		return nil, err
-	}
-	sharedCaps, sharedSrcs, err := sharedReleaseRefsOn(ctx, ex, namespaceID, ids)
-	if err != nil {
-		return nil, err
-	}
-
-	if !opts.Force {
-		refs, err := inFlightCapabilityRefsOn(ctx, ex, namespaceID, caps, sharedCaps)
+		row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if len(refs) > 0 {
-			return nil, fmt.Errorf("%w: %s", ErrPlaybookTasksInFlight, strings.Join(refs, "、"))
+		receipts, err := releaseReceiptsOn(ctx, ex, namespaceID, row.ID, rel)
+		if err != nil {
+			return err
 		}
-	}
+		if len(receipts) == 0 {
+			return fmt.Errorf("%w: release %q", ErrPlaybookReleaseNotFound, rel)
+		}
+		ids := make([]string, 0, len(receipts))
+		uninstalled, lastAt := true, int64(0)
+		for _, r := range receipts {
+			ids = append(ids, r.id)
+			if r.uninstalledAt == 0 {
+				uninstalled = false
+			} else if r.uninstalledAt > lastAt {
+				lastAt = r.uninstalledAt
+			}
+		}
+		if pin := strings.TrimSpace(pinInstallID); pin != "" && !stringInSlice(ids, pin) {
+			return fmt.Errorf("%w: %s", ErrPlaybookInstallMismatch, pin)
+		}
+		if uninstalled {
+			// 幂等的落点：一个字都不写（回滚由 defer 完成），两个列表与 kept 都是空。
+			retv0 = &PlaybookUninstallResult{
+				Release:            rel,
+				AlreadyUninstalled: true,
+				UninstalledAt:      time.Unix(lastAt, 0).UTC().Format(time.RFC3339),
+				InstallIDs:         ids,
+				Removed:            PlaybookKept{Capabilities: []string{}, Sources: []string{}},
+				Kept:               []PlaybookUninstallKept{},
+				Note:               PlaybookUninstallNote,
+			}
+			return nil
+		}
 
-	now := Now()
-	kept := []PlaybookUninstallKept{}
-	added := map[string]bool{}
-	addKept := func(e PlaybookUninstallKept) {
-		key := fmt.Sprintf("%s\x00%s\x00%d\x00%s\x00%s", e.Kind, e.Name, e.Version, e.Reason, e.OwnerRelease)
-		if added[key] {
-			return
+		caps, err := uninstallCandidateCapabilitiesOn(ctx, ex, namespaceID, ids)
+		if err != nil {
+			return err
 		}
-		added[key] = true
-		kept = append(kept, e)
-	}
-	owners := map[string]string{}
-	ownerOn := func(installID string) (string, error) {
-		if installID == "" {
-			return "", nil
+		srcs, err := uninstallCandidateSourcesOn(ctx, ex, namespaceID, ids)
+		if err != nil {
+			return err
 		}
-		if rel, ok := owners[installID]; ok {
+		sharedCaps, sharedSrcs, err := sharedReleaseRefsOn(ctx, ex, namespaceID, ids)
+		if err != nil {
+			return err
+		}
+
+		if !opts.Force {
+			refs, err := inFlightCapabilityRefsOn(ctx, ex, namespaceID, caps, sharedCaps)
+			if err != nil {
+				return err
+			}
+			if len(refs) > 0 {
+				return fmt.Errorf("%w: %s", ErrPlaybookTasksInFlight, strings.Join(refs, "、"))
+			}
+		}
+
+		now := Now()
+		kept := []PlaybookUninstallKept{}
+		added := map[string]bool{}
+		addKept := func(e PlaybookUninstallKept) {
+			key := fmt.Sprintf("%s\x00%s\x00%d\x00%s\x00%s", e.Kind, e.Name, e.Version, e.Reason, e.OwnerRelease)
+			if added[key] {
+				return
+			}
+			added[key] = true
+			kept = append(kept, e)
+		}
+		owners := map[string]string{}
+		ownerOn := func(installID string) (string, error) {
+			if installID == "" {
+				return "", nil
+			}
+			if rel, ok := owners[installID]; ok {
+				return rel, nil
+			}
+			var rel string
+			err := ex.queryRowContext(ctx,
+				`SELECT release FROM playbook_installs WHERE namespace_id = ? AND id = ?`,
+				namespaceID, installID).Scan(&rel)
+			if errors.Is(err, sql.ErrNoRows) {
+				// 悬挂引用（回执被显式 GC 过）：当无主，不编造 ownerRelease。
+				rel = ""
+			} else if err != nil {
+				return "", fmt.Errorf("uninstall playbook: release of install %s: %w", installID, err)
+			}
+			owners[installID] = rel
 			return rel, nil
 		}
-		var rel string
-		err := ex.queryRowContext(ctx,
-			`SELECT release FROM playbook_installs WHERE namespace_id = ? AND id = ?`,
-			namespaceID, installID).Scan(&rel)
-		if errors.Is(err, sql.ErrNoRows) {
-			// 悬挂引用（回执被显式 GC 过）：当无主，不编造 ownerRelease。
-			rel = ""
-		} else if err != nil {
-			return "", fmt.Errorf("uninstall playbook: release of install %s: %w", installID, err)
-		}
-		owners[installID] = rel
-		return rel, nil
-	}
 
-	// 同名但**不是本 release 装的**未删行：手工行记 manual，别的安装记 other_release。
-	capNames := []string{}
-	for _, c := range caps {
-		if len(capNames) == 0 || capNames[len(capNames)-1] != c.name {
-			capNames = append(capNames, c.name)
-		}
-	}
-	for _, name := range capNames {
-		foreign, err := foreignCapabilityRowsOn(ctx, ex, namespaceID, name, ids)
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range foreign {
-			reason, owner := uninstallReasonManual, ""
-			if f.installedFrom != "" {
-				reason = uninstallReasonOther
-				if owner, err = ownerOn(f.installedFrom); err != nil {
-					return nil, err
-				}
+		// 同名但**不是本 release 装的**未删行：手工行记 manual，别的安装记 other_release。
+		capNames := []string{}
+		for _, c := range caps {
+			if len(capNames) == 0 || capNames[len(capNames)-1] != c.name {
+				capNames = append(capNames, c.name)
 			}
-			addKept(PlaybookUninstallKept{Kind: "capability", Name: name, Version: f.version, Reason: reason, OwnerRelease: owner})
 		}
-	}
-	for _, s := range srcs {
-		foreign, err := foreignSourceRowsOn(ctx, ex, namespaceID, s.Name, ids)
-		if err != nil {
-			return nil, err
-		}
-		for _, from := range foreign {
-			reason, owner := uninstallReasonManual, ""
-			if from != "" {
-				reason = uninstallReasonOther
-				if owner, err = ownerOn(from); err != nil {
-					return nil, err
-				}
+		for _, name := range capNames {
+			foreign, err := foreignCapabilityRowsOn(ctx, ex, namespaceID, name, ids)
+			if err != nil {
+				return err
 			}
-			addKept(PlaybookUninstallKept{Kind: "source", Name: s.Name, Reason: reason, OwnerRelease: owner})
+			for _, f := range foreign {
+				reason, owner := uninstallReasonManual, ""
+				if f.installedFrom != "" {
+					reason = uninstallReasonOther
+					if owner, err = ownerOn(f.installedFrom); err != nil {
+						return err
+					}
+				}
+				addKept(PlaybookUninstallKept{Kind: "capability", Name: name, Version: f.version, Reason: reason, OwnerRelease: owner})
+			}
 		}
-	}
-	// 本 release 自己建的行，被另一个仍生效的 release 记在 skipped（复用）里：留下它。
-	for _, c := range caps {
-		if owner, ok := sharedCaps[FormatRef(c.name, c.version)]; ok {
-			addKept(PlaybookUninstallKept{Kind: "capability", Name: c.name, Version: c.version, Reason: uninstallReasonShared, OwnerRelease: owner})
+		for _, s := range srcs {
+			foreign, err := foreignSourceRowsOn(ctx, ex, namespaceID, s.Name, ids)
+			if err != nil {
+				return err
+			}
+			for _, from := range foreign {
+				reason, owner := uninstallReasonManual, ""
+				if from != "" {
+					reason = uninstallReasonOther
+					if owner, err = ownerOn(from); err != nil {
+						return err
+					}
+				}
+				addKept(PlaybookUninstallKept{Kind: "source", Name: s.Name, Reason: reason, OwnerRelease: owner})
+			}
 		}
-	}
-	for _, s := range srcs {
-		if owner, ok := sharedSrcs[s.Name]; ok {
-			addKept(PlaybookUninstallKept{Kind: "source", Name: s.Name, Reason: uninstallReasonShared, OwnerRelease: owner})
+		// 本 release 自己建的行，被另一个仍生效的 release 记在 skipped（复用）里：留下它。
+		for _, c := range caps {
+			if owner, ok := sharedCaps[FormatRef(c.name, c.version)]; ok {
+				addKept(PlaybookUninstallKept{Kind: "capability", Name: c.name, Version: c.version, Reason: uninstallReasonShared, OwnerRelease: owner})
+			}
 		}
-	}
+		for _, s := range srcs {
+			if owner, ok := sharedSrcs[s.Name]; ok {
+				addKept(PlaybookUninstallKept{Kind: "source", Name: s.Name, Reason: uninstallReasonShared, OwnerRelease: owner})
+			}
+		}
 
-	// 删前记住每个名字的可见最高版本：只有它被删掉时才需要重算这个名字的边投影。
-	maxVisible := map[string]int{}
-	for _, name := range capNames {
-		if maxVisible[name], err = maxVisibleCapabilityVersionOn(ctx, ex, namespaceID, name); err != nil {
-			return nil, err
+		// 删前记住每个名字的可见最高版本：只有它被删掉时才需要重算这个名字的边投影。
+		maxVisible := map[string]int{}
+		for _, name := range capNames {
+			if maxVisible[name], err = maxVisibleCapabilityVersionOn(ctx, ex, namespaceID, name); err != nil {
+				return err
+			}
 		}
-	}
-	removedCaps := []string{}
-	deleted := map[string]map[int]bool{}
-	for _, c := range caps {
-		if _, ok := sharedCaps[FormatRef(c.name, c.version)]; ok {
-			continue
-		}
-		res, err := ex.execContext(ctx,
-			`UPDATE capability_versions SET deleted_at = ?, resource_version = resource_version + 1
+		removedCaps := []string{}
+		deleted := map[string]map[int]bool{}
+		for _, c := range caps {
+			if _, ok := sharedCaps[FormatRef(c.name, c.version)]; ok {
+				continue
+			}
+			res, err := ex.execContext(ctx,
+				`UPDATE capability_versions SET deleted_at = ?, resource_version = resource_version + 1
 			  WHERE namespace_id = ? AND name = ? AND id = ? AND resource_version = ? AND deleted_at IS NULL`,
-			now, namespaceID, c.name, c.id, c.rv)
-		if err != nil {
-			return nil, fmt.Errorf("uninstall playbook: delete capability %s@%d: %w", c.name, c.version, err)
-		}
-		if err := requireCASRow(res, c.id, c.rv); err != nil {
-			return nil, err
-		}
-		removedCaps = append(removedCaps, FormatRef(c.name, c.version))
-		if deleted[c.name] == nil {
-			deleted[c.name] = map[int]bool{}
-		}
-		deleted[c.name][c.version] = true
-	}
-	for _, name := range capNames {
-		if !deleted[name][maxVisible[name]] {
-			continue
-		}
-		latest, err := getCapabilityLatestOn(ctx, ex, namespaceID, name)
-		switch {
-		case errors.Is(err, ErrNotFound):
-			if _, err := ex.execContext(ctx,
-				`DELETE FROM edges WHERE namespace_id = ? AND from_is_source = 0 AND from_ref = ?`,
-				namespaceID, name); err != nil {
-				return nil, fmt.Errorf("uninstall playbook: drop projection of %q: %w", name, err)
+				now, namespaceID, c.name, c.id, c.rv)
+			if err != nil {
+				return fmt.Errorf("uninstall playbook: delete capability %s@%d: %w", c.name, c.version, err)
 			}
-		case err != nil:
-			return nil, err
-		default:
-			if err := rebuildCapabilityEdgesOn(ctx, ex, namespaceID, name, latest.Spec.Next); err != nil {
-				return nil, err
+			if err := requireCASRow(res, c.id, c.rv); err != nil {
+				return err
+			}
+			removedCaps = append(removedCaps, FormatRef(c.name, c.version))
+			if deleted[c.name] == nil {
+				deleted[c.name] = map[int]bool{}
+			}
+			deleted[c.name][c.version] = true
+		}
+		for _, name := range capNames {
+			if !deleted[name][maxVisible[name]] {
+				continue
+			}
+			latest, err := getCapabilityLatestOn(ctx, ex, namespaceID, name)
+			switch {
+			case errors.Is(err, ErrNotFound):
+				if _, err := ex.execContext(ctx,
+					`DELETE FROM edges WHERE namespace_id = ? AND from_is_source = 0 AND from_ref = ?`,
+					namespaceID, name); err != nil {
+					return fmt.Errorf("uninstall playbook: drop projection of %q: %w", name, err)
+				}
+			case err != nil:
+				return err
+			default:
+				if err := rebuildCapabilityEdgesOn(ctx, ex, namespaceID, name, latest.Spec.Next); err != nil {
+					return err
+				}
 			}
 		}
-	}
 
-	removedSrcs := []string{}
-	for _, s := range srcs {
-		if _, ok := sharedSrcs[s.Name]; ok {
-			continue
+		removedSrcs := []string{}
+		for _, s := range srcs {
+			if _, ok := sharedSrcs[s.Name]; ok {
+				continue
+			}
+			if err := deleteSourceOn(ctx, ex, s); err != nil {
+				return err
+			}
+			removedSrcs = append(removedSrcs, s.Name)
 		}
-		if err := deleteSourceOn(ctx, ex, s); err != nil {
-			return nil, err
-		}
-		removedSrcs = append(removedSrcs, s.Name)
-	}
 
-	if _, err := ex.execContext(ctx,
-		`UPDATE playbook_installs SET uninstalled_at = ?
+		if _, err := ex.execContext(ctx,
+			`UPDATE playbook_installs SET uninstalled_at = ?
 		  WHERE namespace_id = ? AND playbook_id = ? AND release = ? AND uninstalled_at = 0`,
-		now, namespaceID, row.ID, rel); err != nil {
-		return nil, fmt.Errorf("uninstall playbook: mark receipts: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("uninstall playbook: commit: %w", err)
-	}
+			now, namespaceID, row.ID, rel); err != nil {
+			return fmt.Errorf("uninstall playbook: mark receipts: %w", err)
+		}
+		if err := ex.commit(); err != nil {
+			return err
+		}
 
-	sort.Strings(removedCaps)
-	sort.Strings(removedSrcs)
-	sort.SliceStable(kept, func(i, j int) bool {
-		a, b := kept[i], kept[j]
-		if a.Kind != b.Kind {
-			return a.Kind < b.Kind
+		sort.Strings(removedCaps)
+		sort.Strings(removedSrcs)
+		sort.SliceStable(kept, func(i, j int) bool {
+			a, b := kept[i], kept[j]
+			if a.Kind != b.Kind {
+				return a.Kind < b.Kind
+			}
+			if a.Name != b.Name {
+				return a.Name < b.Name
+			}
+			return a.Version < b.Version
+		})
+		retv0 = &PlaybookUninstallResult{
+			Release:            rel,
+			AlreadyUninstalled: false,
+			UninstalledAt:      time.Unix(now, 0).UTC().Format(time.RFC3339),
+			InstallIDs:         ids,
+			Removed:            PlaybookKept{Capabilities: removedCaps, Sources: removedSrcs},
+			Kept:               kept,
+			Note:               PlaybookUninstallNote,
 		}
-		if a.Name != b.Name {
-			return a.Name < b.Name
-		}
-		return a.Version < b.Version
-	})
-	return &PlaybookUninstallResult{
-		Release:            rel,
-		AlreadyUninstalled: false,
-		UninstalledAt:      time.Unix(now, 0).UTC().Format(time.RFC3339),
-		InstallIDs:         ids,
-		Removed:            PlaybookKept{Capabilities: removedCaps, Sources: removedSrcs},
-		Kept:               kept,
-		Note:               PlaybookUninstallNote,
-	}, nil
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return retv0, nil
 }
 
 // playbookReleaseReceipt 是一行回执的卸载事实（判 already 只看这两列）。

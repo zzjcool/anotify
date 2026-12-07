@@ -31,6 +31,9 @@ as_of: 2026-11-16 · area: store · 门禁: `go test ./internal/store/... -count
 3. 新增/修改字段必须加「往返一致性」单测：存进去什么，读出来就是什么。
 4. **事务内的读必须走 `tx`**（`queryExec`），不许用 `d.QueryContext`：否则读到事务外的快照，
    校验与提交之间会出现「检查时成立、提交后不成立」的窗口（`txexec.go` 头部有完整原因）。
+   写事务入口一律走 `(*DB).writeTx`（`txwrite.go`）：begin 包装、`defer Rollback`、commit 包装都在它内部，
+   事务体内只用传入的 `ex`；中途要结束事务用 `ex.commit()` / `ex.rollback()`，不要自己 `BeginTx`。
+   `TestBeginTxOnlyInsideWriteTx` / `TestWriteTxBodiesDoNotUsePool` 把这两条钉成静态判据。
 5. 空列表返回 `[]` 不返 `null`；资源 `status` 无事实时返 `{}` 不返 `null`。
 6. 写路径用 `BEGIN IMMEDIATE`（DSN `_txlock=immediate` + `busy_timeout=5000`），别靠重试兜锁。
    连接池是 8（`store.go:38`）——**不要**假设单连接串行化。

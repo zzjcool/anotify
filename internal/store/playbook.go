@@ -185,28 +185,26 @@ func (d *DB) CreatePlaybookAs(ctx context.Context, namespaceID, slug string, fil
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create playbook: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	if _, err := ex.execContext(ctx,
-		`INSERT INTO playbooks (`+playbookColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-		row.ID, row.NamespaceID, row.Slug, row.Name, row.DisplayName, row.Description, row.Version,
-		string(rawFiles), row.Source, row.ResourceVersion, row.CreatedAt, row.UpdatedAt); err != nil {
-		if isUniqueConstraintError(err) || isUniqueViolation(err) {
-			return nil, fmt.Errorf("%w: %q", ErrSlugTaken, slug)
+	var retv0 *PlaybookRow
+	if err := d.writeTx(ctx, "create playbook: begin tx", func(ex txExec) error {
+		if _, err := ex.execContext(ctx,
+			`INSERT INTO playbooks (`+playbookColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+			row.ID, row.NamespaceID, row.Slug, row.Name, row.DisplayName, row.Description, row.Version,
+			string(rawFiles), row.Source, row.ResourceVersion, row.CreatedAt, row.UpdatedAt); err != nil {
+			if isUniqueConstraintError(err) || isUniqueViolation(err) {
+				return fmt.Errorf("%w: %q", ErrSlugTaken, slug)
+			}
+			return fmt.Errorf("create playbook: %w", err)
 		}
-		return nil, fmt.Errorf("create playbook: %w", err)
+		if err := recordPlaybookVersionOn(ctx, ex, row.ID, row.Version, pkg.Files, createdBy, now); err != nil {
+			return fmt.Errorf("create playbook: %w", err)
+		}
+		retv0 = row
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	if err := recordPlaybookVersionOn(ctx, ex, row.ID, row.Version, pkg.Files, createdBy, now); err != nil {
-		return nil, fmt.Errorf("create playbook: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("create playbook: commit: %w", err)
-	}
-	return row, nil
+	return retv0, nil
 }
 
 // ListPlaybooksPage 是 ListPlaybooks 的 keyset 分页版（#377）：同一排序 (created_at ASC, id ASC)。`afterID == ""` 表示第一页。
@@ -312,49 +310,49 @@ func (d *DB) ReplacePlaybookAs(ctx context.Context, namespaceID, slug string, ex
 	if err != nil {
 		return nil, fmt.Errorf("replace playbook: marshal files: %w", err)
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("replace playbook: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-
-	row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResourceVersion(expectedVersion, row.ID, row.ResourceVersion); err != nil {
-		return nil, err
-	}
-	// 「内容变了」的判据是包体自己的 digest（与回执 / 版本列表同一个算法），不看 mtime / rv。
-	changed := playbook.FilesDigest(row.Files) != playbook.FilesDigest(pkg.Files)
-	now := Now()
-	if _, err := ex.execContext(ctx,
-		`UPDATE playbooks
+	var retv0 *PlaybookRow
+	if err := d.writeTx(ctx, "replace playbook: begin tx", func(ex txExec) error {
+		row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, row.ID, row.ResourceVersion); err != nil {
+			return err
+		}
+		// 「内容变了」的判据是包体自己的 digest（与回执 / 版本列表同一个算法），不看 mtime / rv。
+		changed := playbook.FilesDigest(row.Files) != playbook.FilesDigest(pkg.Files)
+		now := Now()
+		if _, err := ex.execContext(ctx,
+			`UPDATE playbooks
 		    SET name = ?, display_name = ?, descr = ?, version = ?, files = ?, source = ?,
 		        resource_version = resource_version + 1, updated_at = ?
 		  WHERE namespace_id = ? AND slug = ? AND id = ? AND resource_version = ?`,
-		pkg.Name, pkg.DisplayName, pkg.Description, pkg.Version, string(rawFiles), source, now,
-		namespaceID, slug, row.ID, row.ResourceVersion); err != nil {
-		return nil, fmt.Errorf("replace playbook: %w", err)
-	}
-	if changed {
-		if err := recordPlaybookVersionOn(ctx, ex, row.ID, pkg.Version, pkg.Files, createdBy, now); err != nil {
-			return nil, fmt.Errorf("replace playbook: %w", err)
+			pkg.Name, pkg.DisplayName, pkg.Description, pkg.Version, string(rawFiles), source, now,
+			namespaceID, slug, row.ID, row.ResourceVersion); err != nil {
+			return fmt.Errorf("replace playbook: %w", err)
 		}
+		if changed {
+			if err := recordPlaybookVersionOn(ctx, ex, row.ID, pkg.Version, pkg.Files, createdBy, now); err != nil {
+				return fmt.Errorf("replace playbook: %w", err)
+			}
+		}
+		if err := ex.commit(); err != nil {
+			return err
+		}
+		row.Name = pkg.Name
+		row.DisplayName = pkg.DisplayName
+		row.Description = pkg.Description
+		row.Version = pkg.Version
+		row.Files = pkg.Files
+		row.Source = source
+		row.ResourceVersion++
+		row.UpdatedAt = now
+		retv0 = row
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("replace playbook: commit: %w", err)
-	}
-	row.Name = pkg.Name
-	row.DisplayName = pkg.DisplayName
-	row.Description = pkg.Description
-	row.Version = pkg.Version
-	row.Files = pkg.Files
-	row.Source = source
-	row.ResourceVersion++
-	row.UpdatedAt = now
-	return row, nil
+	return retv0, nil
 }
 
 //	RenderPlaybook 是 `render` 端点（§2.4）：只读包体 → Parse → Render。**纯只读**：不读安装冲突库、不写库、不产生回执 （D19：render 是 helm template，dryRun 才读库），所以它不可能因为库里已有同名能力而失败，也不会留下任何行；
@@ -402,95 +400,90 @@ func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, rele
 	if err != nil {
 		return nil, err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("install playbook: begin tx: %w", err)
-	}
-	// 所有 return 路径都回滚；普通安装只在最后 Commit 成功后才离开。
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
+	var retv0 *playbook.Receipt
+	if err := d.writeTx(ctx, "install playbook: begin tx", func(ex txExec) error {
+		row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
+		if err != nil {
+			return err
+		}
+		files, pinned, err := resolvePlaybookFilesOn(ctx, ex, row, version)
+		if err != nil {
+			return err
+		}
+		pkg, err := playbook.Parse(files)
+		if err != nil {
+			return err
+		}
+		if pkg.Name != row.Slug {
+			return fmt.Errorf("%w: 库里的包 %q 自述 metadata.name %q", ErrPlaybookSlugMismatch, row.Slug, pkg.Name)
+		}
 
-	row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
-	if err != nil {
+		// ② 快照：每个查询的 error 都记录在 installSnapshot 里，Plan 之后统一裁决。
+		snap := newInstallSnapshot(ctx, ex, namespaceID)
+		plan, planErr := playbook.PlanForRelease(pkg, values, rel, snap)
+		if snap.err != nil {
+			// 读失败优先于「冲突」：快照不可信时任何判定都不作数（更不能写）。
+			return fmt.Errorf("install playbook %q: read snapshot: %w", slug, snap.err)
+		}
+		if planErr != nil {
+			return planErr
+		}
+		// 回执的包身份记这次真的用的那一版（钉住的版本 + 那份文件的 digest），不是包当下的版本。
+		plan.Playbook.Version = pinned
+
+		nsSlug, err := getNamespaceSlugOn(ctx, ex, namespaceID)
+		if err != nil {
+			return fmt.Errorf("install playbook: %w", err)
+		}
+		now := Now()
+		installID := newID("ins")
+
+		// ④ 只写 create 条目：能力在前、源在后（源入口边只对新源写；能力边随行重建）。
+		for _, pc := range plan.Capabilities {
+			if pc.Action != playbook.ActionCreate {
+				continue
+			}
+			if err := insertInstalledCapabilityOn(ctx, ex, namespaceID, installID, pc); err != nil {
+				return fmt.Errorf("install playbook %q: %w", slug, err)
+			}
+		}
+		for _, ps := range plan.Sources {
+			if ps.Action != playbook.ActionCreate {
+				continue
+			}
+			if err := d.createInstalledSourceOn(ctx, ex, namespaceID, installID, ps, now); err != nil {
+				return fmt.Errorf("install playbook %q: %w", slug, err)
+			}
+		}
+
+		// ⑤ 回执：values 打码、digest 对打码前算（BuildReceipt 的约定）。安装时快照（#551）必须在 BuildReceipt **之前**装进 plan（回执是它唯一的出口，dryRun 也走这条）。
+		if plan.Created.Pinned, err = pinnedRefsOn(ctx, ex, namespaceID, plan.Created); err != nil {
+			return fmt.Errorf("install playbook %q: %w", slug, err)
+		}
+		if plan.Skipped.Pinned, err = pinnedRefsOn(ctx, ex, namespaceID, plan.Skipped); err != nil { // 复用的对象也记
+			return fmt.Errorf("install playbook %q: %w", slug, err)
+		}
+		receipt := playbook.BuildReceipt(plan, plan.Values, plan.ValuesDigest, playbook.InstallMeta{
+			ID:        installID,
+			At:        time.Unix(now, 0).UTC().Format(time.RFC3339),
+			DryRun:    dryRun,
+			Namespace: nsSlug,
+			Release:   plan.Release,
+			Source:    row.Source,
+		})
+		if err := insertPlaybookInstallOn(ctx, ex, namespaceID, row, &receipt, now); err != nil {
+			return fmt.Errorf("install playbook %q: %w", slug, err)
+		}
+
+		retv0 = &receipt
+		if dryRun {
+			return ex.rollback()
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	files, pinned, err := resolvePlaybookFilesOn(ctx, ex, row, version)
-	if err != nil {
-		return nil, err
-	}
-	pkg, err := playbook.Parse(files)
-	if err != nil {
-		return nil, err
-	}
-	if pkg.Name != row.Slug {
-		return nil, fmt.Errorf("%w: 库里的包 %q 自述 metadata.name %q", ErrPlaybookSlugMismatch, row.Slug, pkg.Name)
-	}
-
-	// ② 快照：每个查询的 error 都记录在 installSnapshot 里，Plan 之后统一裁决。
-	snap := newInstallSnapshot(ctx, ex, namespaceID)
-	plan, planErr := playbook.PlanForRelease(pkg, values, rel, snap)
-	if snap.err != nil {
-		// 读失败优先于「冲突」：快照不可信时任何判定都不作数（更不能写）。
-		return nil, fmt.Errorf("install playbook %q: read snapshot: %w", slug, snap.err)
-	}
-	if planErr != nil {
-		return nil, planErr
-	}
-	// 回执的包身份记这次真的用的那一版（钉住的版本 + 那份文件的 digest），不是包当下的版本。
-	plan.Playbook.Version = pinned
-
-	nsSlug, err := getNamespaceSlugOn(ctx, ex, namespaceID)
-	if err != nil {
-		return nil, fmt.Errorf("install playbook: %w", err)
-	}
-	now := Now()
-	installID := newID("ins")
-
-	// ④ 只写 create 条目：能力在前、源在后（源入口边只对新源写；能力边随行重建）。
-	for _, pc := range plan.Capabilities {
-		if pc.Action != playbook.ActionCreate {
-			continue
-		}
-		if err := insertInstalledCapabilityOn(ctx, ex, namespaceID, installID, pc); err != nil {
-			return nil, fmt.Errorf("install playbook %q: %w", slug, err)
-		}
-	}
-	for _, ps := range plan.Sources {
-		if ps.Action != playbook.ActionCreate {
-			continue
-		}
-		if err := d.createInstalledSourceOn(ctx, ex, namespaceID, installID, ps, now); err != nil {
-			return nil, fmt.Errorf("install playbook %q: %w", slug, err)
-		}
-	}
-
-	// ⑤ 回执：values 打码、digest 对打码前算（BuildReceipt 的约定）。安装时快照（#551）必须在 BuildReceipt **之前**装进 plan（回执是它唯一的出口，dryRun 也走这条）。
-	if plan.Created.Pinned, err = pinnedRefsOn(ctx, ex, namespaceID, plan.Created); err != nil {
-		return nil, fmt.Errorf("install playbook %q: %w", slug, err)
-	}
-	if plan.Skipped.Pinned, err = pinnedRefsOn(ctx, ex, namespaceID, plan.Skipped); err != nil { // 复用的对象也记
-		return nil, fmt.Errorf("install playbook %q: %w", slug, err)
-	}
-	receipt := playbook.BuildReceipt(plan, plan.Values, plan.ValuesDigest, playbook.InstallMeta{
-		ID:        installID,
-		At:        time.Unix(now, 0).UTC().Format(time.RFC3339),
-		DryRun:    dryRun,
-		Namespace: nsSlug,
-		Release:   plan.Release,
-		Source:    row.Source,
-	})
-	if err := insertPlaybookInstallOn(ctx, ex, namespaceID, row, &receipt, now); err != nil {
-		return nil, fmt.Errorf("install playbook %q: %w", slug, err)
-	}
-
-	if dryRun {
-		// 同一路径已经执行到「写回执」：Rollback 由 defer 完成，所有表 0 持久写。
-		return &receipt, nil
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("install playbook: commit: %w", err)
-	}
-	return &receipt, nil
+	return retv0, nil
 }
 
 // DeletePlaybook 只删清单（§7）：CAS 校验在同一事务里，回执 / 已装对象一行不动。
@@ -503,42 +496,39 @@ func (d *DB) DeletePlaybook(ctx context.Context, namespaceID, slug string, expec
 		return nil, ErrNamespaceRequired
 	}
 	slug = strings.TrimSpace(slug)
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("delete playbook: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
+	var retv0 *PlaybookDeleteResult
+	if err := d.writeTx(ctx, "delete playbook: begin tx", func(ex txExec) error {
+		row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, row.ID, row.ResourceVersion); err != nil {
+			return err
+		}
 
-	row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
-	if err != nil {
+		kept, err := keptPlaybookObjectsOn(ctx, ex, namespaceID, row.ID)
+		if err != nil {
+			return err
+		}
+		values, err := playbookInstallValuesOn(ctx, ex, namespaceID, row.ID)
+		if err != nil {
+			return err
+		}
+		if _, err := ex.execContext(ctx,
+			`DELETE FROM playbooks WHERE namespace_id = ? AND slug = ? AND id = ? AND resource_version = ?`, namespaceID, slug, row.ID, row.ResourceVersion); err != nil {
+			return fmt.Errorf("delete playbook: %w", err)
+		}
+		retv0 = &PlaybookDeleteResult{
+			Deleted: true,
+			Kept:    kept,
+			Values:  values,
+			Note:    DeletePlaybookNote,
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if err := checkResourceVersion(expectedVersion, row.ID, row.ResourceVersion); err != nil {
-		return nil, err
-	}
-
-	kept, err := keptPlaybookObjectsOn(ctx, ex, namespaceID, row.ID)
-	if err != nil {
-		return nil, err
-	}
-	values, err := playbookInstallValuesOn(ctx, ex, namespaceID, row.ID)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := ex.execContext(ctx,
-		`DELETE FROM playbooks WHERE namespace_id = ? AND slug = ? AND id = ? AND resource_version = ?`, namespaceID, slug, row.ID, row.ResourceVersion); err != nil {
-		return nil, fmt.Errorf("delete playbook: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("delete playbook: commit: %w", err)
-	}
-	return &PlaybookDeleteResult{
-		Deleted: true,
-		Kept:    kept,
-		Values:  values,
-		Note:    DeletePlaybookNote,
-	}, nil
+	return retv0, nil
 }
 
 // ListPlaybookInstalls 是实例清单（§4.10）：按 `(ns, 原包 id, release, valuesDigest)` 折叠成

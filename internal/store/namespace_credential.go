@@ -312,45 +312,43 @@ func (d *DB) PutNamespaceSecret(ctx context.Context, namespaceID, name, value st
 		}
 		hosts = norm
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("put namespace secret: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-
-	var current string
-	err = ex.queryRowContext(ctx,
-		`SELECT allowed_hosts FROM namespace_secrets WHERE namespace_id = ? AND name = ?`, namespaceID, name).Scan(&current)
-	created := errors.Is(err, sql.ErrNoRows)
-	if err != nil && !created {
-		return false, fmt.Errorf("put namespace secret: probe: %w", err)
-	}
-	if hosts == nil {
-		if err := upsertNamespaceSecretOn(ctx, ex, namespaceID, name, value); err != nil {
-			return false, err
+	var retv0 bool
+	if err := d.writeTx(ctx, "put namespace secret", func(ex txExec) error {
+		var err error
+		var current string
+		err = ex.queryRowContext(ctx,
+			`SELECT allowed_hosts FROM namespace_secrets WHERE namespace_id = ? AND name = ?`, namespaceID, name).Scan(&current)
+		created := errors.Is(err, sql.ErrNoRows)
+		if err != nil && !created {
+			return fmt.Errorf("put namespace secret: probe: %w", err)
 		}
-	} else if err := putNamespaceSecretOn(ctx, ex, namespaceID, name, value, hosts); err != nil {
-		return false, err
-	}
-	if created {
-		if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretCreated, actorID); err != nil {
-			return false, err
+		if hosts == nil {
+			if err := upsertNamespaceSecretOn(ctx, ex, namespaceID, name, value); err != nil {
+				return err
+			}
+		} else if err := putNamespaceSecretOn(ctx, ex, namespaceID, name, value, hosts); err != nil {
+			return err
 		}
-	} else {
-		if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretRotated, actorID); err != nil {
-			return false, err
-		}
-		if hosts != nil && !sameSecretHosts(decodeSecretHosts(current), hosts) {
-			if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretAllowedHostsChanged, actorID); err != nil {
-				return false, err
+		if created {
+			if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretCreated, actorID); err != nil {
+				return err
+			}
+		} else {
+			if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretRotated, actorID); err != nil {
+				return err
+			}
+			if hosts != nil && !sameSecretHosts(decodeSecretHosts(current), hosts) {
+				if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretAllowedHostsChanged, actorID); err != nil {
+					return err
+				}
 			}
 		}
+		retv0 = created
+		return nil
+	}); err != nil {
+		return false, err
 	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("put namespace secret: commit: %w", err)
-	}
-	return created, nil
+	return retv0, nil
 }
 
 func (d *DB) DeleteNamespaceSecret(ctx context.Context, namespaceID, name, actorID string) error {
@@ -360,40 +358,33 @@ func (d *DB) DeleteNamespaceSecret(ctx context.Context, namespaceID, name, actor
 	if err := sourcespec.ValidateSecretName(name); err != nil {
 		return fmt.Errorf("delete namespace secret: %w", err)
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("delete namespace secret: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-
-	var probe int
-	err = ex.queryRowContext(ctx,
-		`SELECT 1 FROM namespace_secrets WHERE namespace_id = ? AND name = ?`, namespaceID, name).Scan(&probe)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: %q", ErrNamespaceSecretNotFound, name)
-	}
-	if err != nil {
-		return fmt.Errorf("delete namespace secret: probe: %w", err)
-	}
-	usage, err := secretUsageOn(ctx, ex, namespaceID)
-	if err != nil {
-		return err
-	}
-	if names := usage[name]; len(names) > 0 {
-		return &NamespaceSecretInUseError{Name: name, Sources: names}
-	}
-	if _, err := ex.execContext(ctx,
-		`DELETE FROM namespace_secrets WHERE namespace_id = ? AND name = ?`, namespaceID, name); err != nil {
-		return fmt.Errorf("delete namespace secret: %w", err)
-	}
-	if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretDeleted, actorID); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("delete namespace secret: commit: %w", err)
-	}
-	return nil
+	return d.writeTx(ctx, "delete namespace secret", func(ex txExec) error {
+		var err error
+		var probe int
+		err = ex.queryRowContext(ctx,
+			`SELECT 1 FROM namespace_secrets WHERE namespace_id = ? AND name = ?`, namespaceID, name).Scan(&probe)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %q", ErrNamespaceSecretNotFound, name)
+		}
+		if err != nil {
+			return fmt.Errorf("delete namespace secret: probe: %w", err)
+		}
+		usage, err := secretUsageOn(ctx, ex, namespaceID)
+		if err != nil {
+			return err
+		}
+		if names := usage[name]; len(names) > 0 {
+			return &NamespaceSecretInUseError{Name: name, Sources: names}
+		}
+		if _, err := ex.execContext(ctx,
+			`DELETE FROM namespace_secrets WHERE namespace_id = ? AND name = ?`, namespaceID, name); err != nil {
+			return fmt.Errorf("delete namespace secret: %w", err)
+		}
+		if err := appendNamespaceSecretAuditOn(ctx, ex, namespaceID, name, NamespaceSecretDeleted, actorID); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func appendNamespaceSecretAuditOn(ctx context.Context, ex queryExec, namespaceID, name, action, actorID string) error {

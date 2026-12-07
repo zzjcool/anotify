@@ -115,18 +115,12 @@ func (d *DB) ReplaceCapabilityEdges(ctx context.Context, c *CapabilityVersion) e
 	if strings.TrimSpace(c.Name) == "" {
 		return fmt.Errorf("%w: empty capability name", ErrRefUnresolved)
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("replace capability edges: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := rebuildCapabilityEdgesOn(ctx, txExec{tx: tx}, c.NamespaceID, c.Name, c.Spec.Next); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("replace capability edges: commit: %w", err)
-	}
-	return nil
+	return d.writeTx(ctx, "replace capability edges", func(ex txExec) error {
+		if err := rebuildCapabilityEdgesOn(ctx, ex, c.NamespaceID, c.Name, c.Spec.Next); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // ReplaceSourceEdges 按源 targets 整体替换入口边（同一事务）。
@@ -151,18 +145,12 @@ func (d *DB) ReplaceSourceEdges(ctx context.Context, s *Source) error {
 		}
 		refs = append(refs, ref)
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("replace source edges: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := replaceSourceEdgesOn(ctx, txExec{tx: tx}, s.NamespaceID, s.Name, refs); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("replace source edges: commit: %w", err)
-	}
-	return nil
+	return d.writeTx(ctx, "replace source edges", func(ex txExec) error {
+		if err := replaceSourceEdgesOn(ctx, ex, s.NamespaceID, s.Name, refs); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // replaceSourceEdgesOn 整体替换一个源的入口边（事务内外共用一份 SQL）。

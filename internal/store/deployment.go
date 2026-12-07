@@ -197,30 +197,6 @@ func (d *DB) CreateDeployments(ctx context.Context, namespaceID, capabilityID, d
 	}
 	now := Now()
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("begin create deployments: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	capRow, err := getCapabilityByIDOn(ctx, txExec{tx: tx}, namespaceID, capabilityID)
-	if errors.Is(err, ErrNotFound) {
-		return nil, ErrArtifactNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("resolve deployment capability: %w", err)
-	}
-	if derr := deployable(capRow); derr != nil {
-		return nil, derr
-	}
-	digest = strings.TrimSpace(digest)
-	if digest == "" {
-		digest = capRow.Digest
-	}
-	if digest != capRow.Digest {
-		return nil, ErrArtifactNotFound
-	}
-
 	seen := make(map[string]bool, len(nodeIDs))
 	targets := make([]string, 0, len(nodeIDs))
 	for _, nodeID := range nodeIDs {
@@ -230,41 +206,59 @@ func (d *DB) CreateDeployments(ctx context.Context, namespaceID, capabilityID, d
 		seen[nodeID] = true
 		targets = append(targets, nodeID)
 	}
-	// 权限 pass：显式目标必须**当前**存在且 declared ∩ authorized 覆盖目标 ns。
-	// 任何目标未授权/不存在 → 本包 0 写（不 supersede 先前合法 intent，不建新 pending）。
-	// offline 不是未授权：已配置授权的离线节点仍然是合法的 pending 意图。
-	ex := txExec{tx: tx}
-	for _, nodeID := range targets {
-		var rawDeclared string
-		err := tx.QueryRowContext(ctx, `SELECT declared_namespaces FROM nodes WHERE id = ?`, nodeID).Scan(&rawDeclared)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("create deployments: node %s: %w", nodeID, ErrNotFound)
+	if err := d.writeTx(ctx, "create deployments", func(ex txExec) error {
+		capRow, err := getCapabilityByIDOn(ctx, ex, namespaceID, capabilityID)
+		if errors.Is(err, ErrNotFound) {
+			return ErrArtifactNotFound
 		}
 		if err != nil {
-			return nil, fmt.Errorf("create deployments: probe node %s: %w", nodeID, err)
+			return fmt.Errorf("resolve deployment capability: %w", err)
 		}
-		if err := namespaceAllowedOn(ctx, ex, nodeID, rawDeclared, namespaceID); err != nil {
-			return nil, fmt.Errorf("create deployments: node %s: %w", nodeID, err)
+		if derr := deployable(capRow); derr != nil {
+			return derr
 		}
-	}
-	for _, nodeID := range targets {
-		// 取代范围只能是同一能力的旧行（别的能力不碰）。
-		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM deployments
+		digest = strings.TrimSpace(digest)
+		if digest == "" {
+			digest = capRow.Digest
+		}
+		if digest != capRow.Digest {
+			return ErrArtifactNotFound
+		}
+		// 权限 pass：显式目标必须**当前**存在且 declared ∩ authorized 覆盖目标 ns。
+		// 任何目标未授权/不存在 → 本包 0 写（不 supersede 先前合法 intent，不建新 pending）。
+		// offline 不是未授权：已配置授权的离线节点仍然是合法的 pending 意图。
+		for _, nodeID := range targets {
+			var rawDeclared string
+			err := ex.queryRowContext(ctx, `SELECT declared_namespaces FROM nodes WHERE id = ?`, nodeID).Scan(&rawDeclared)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("create deployments: node %s: %w", nodeID, ErrNotFound)
+			}
+			if err != nil {
+				return fmt.Errorf("create deployments: probe node %s: %w", nodeID, err)
+			}
+			if err := namespaceAllowedOn(ctx, ex, nodeID, rawDeclared, namespaceID); err != nil {
+				return fmt.Errorf("create deployments: node %s: %w", nodeID, err)
+			}
+		}
+		for _, nodeID := range targets {
+			// 取代范围只能是同一能力的旧行（别的能力不碰）。
+			if _, err := ex.execContext(ctx,
+				`DELETE FROM deployments
 			  WHERE namespace_id = ? AND node_id = ? AND capability_id = ? AND digest <> ?`,
-			namespaceID, nodeID, capabilityID, digest); err != nil {
-			return nil, fmt.Errorf("supersede previous deployment: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO deployments (id, namespace_id, node_id, capability_id, digest, state, reason, created_at, updated_at)
+				namespaceID, nodeID, capabilityID, digest); err != nil {
+				return fmt.Errorf("supersede previous deployment: %w", err)
+			}
+			if _, err := ex.execContext(ctx,
+				`INSERT INTO deployments (id, namespace_id, node_id, capability_id, digest, state, reason, created_at, updated_at)
 			 VALUES (?,?,?,?,?,?,'',?,?)
 			 ON CONFLICT(node_id, capability_id, digest) DO NOTHING`,
-			NewDeploymentID(), namespaceID, nodeID, capabilityID, digest, DeploymentPending, now, now); err != nil {
-			return nil, fmt.Errorf("create deployment for %s: %w", nodeID, err)
+				NewDeploymentID(), namespaceID, nodeID, capabilityID, digest, DeploymentPending, now, now); err != nil {
+				return fmt.Errorf("create deployment for %s: %w", nodeID, err)
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit create deployments: %w", err)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
 	out := make([]*Deployment, 0, len(seen))
@@ -523,79 +517,72 @@ func (d *DB) MarkDeployResultAuthorized(ctx context.Context, auth NodeAuthorizat
 		in.Now = Now()
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("mark deploy result %s: begin: %w", in.DeploymentID, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
+	return d.writeTx(ctx, "mark deploy result "+in.DeploymentID, func(ex txExec) error {
+		var err error
+		rawDeclared, err := authorizeNodeOn(ctx, ex, auth)
+		if err != nil {
+			return err
+		}
+		if err := namespaceAllowedOn(ctx, ex, auth.NodeID, rawDeclared, in.NamespaceID); err != nil {
+			return err
+		}
 
-	rawDeclared, err := authorizeNodeOn(ctx, ex, auth)
-	if err != nil {
-		return err
-	}
-	if err := namespaceAllowedOn(ctx, ex, auth.NodeID, rawDeclared, in.NamespaceID); err != nil {
-		return err
-	}
-
-	var (
-		nodeID     string
-		capability string
-		capName    string
-		capVersion int
-		digest     string
-		state      string
-		reason     string
-	)
-	err = ex.queryRowContext(ctx,
-		`SELECT d.node_id, d.capability_id, `+deploymentDigestSQL+`, d.state, d.reason, c.name, c.version
+		var (
+			nodeID     string
+			capability string
+			capName    string
+			capVersion int
+			digest     string
+			state      string
+			reason     string
+		)
+		err = ex.queryRowContext(ctx,
+			`SELECT d.node_id, d.capability_id, `+deploymentDigestSQL+`, d.state, d.reason, c.name, c.version
 		   FROM deployments d
 		   JOIN capability_versions c ON c.id = d.capability_id
 		  WHERE d.namespace_id = ? AND d.id = ?`, in.NamespaceID, in.DeploymentID).
-		Scan(&nodeID, &capability, &digest, &state, &reason, &capName, &capVersion)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: deployment %s", ErrNotFound, in.DeploymentID)
-	}
-	if err != nil {
-		return fmt.Errorf("mark deploy result %s: read intent: %w", in.DeploymentID, err)
-	}
-	if nodeID != auth.NodeID {
-		return fmt.Errorf("%w: deployment %s 属于节点 %s，不是 %s",
-			ErrNodeIdentityMismatch, in.DeploymentID, nodeID, auth.NodeID)
-	}
-	if capability != in.CapabilityID || capName != in.Capability || capVersion != in.Version || digest != in.Digest {
-		return fmt.Errorf("%w: deployment %s 的 intent 身份 %s/%s@%d %s 与回执 %s/%s@%d %s 不一致",
-			ErrDeploymentReceiptConflict, in.DeploymentID, capability, capName, capVersion, digest,
-			in.CapabilityID, in.Capability, in.Version, in.Digest)
-	}
+			Scan(&nodeID, &capability, &digest, &state, &reason, &capName, &capVersion)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: deployment %s", ErrNotFound, in.DeploymentID)
+		}
+		if err != nil {
+			return fmt.Errorf("mark deploy result %s: read intent: %w", in.DeploymentID, err)
+		}
+		if nodeID != auth.NodeID {
+			return fmt.Errorf("%w: deployment %s 属于节点 %s，不是 %s",
+				ErrNodeIdentityMismatch, in.DeploymentID, nodeID, auth.NodeID)
+		}
+		if capability != in.CapabilityID || capName != in.Capability || capVersion != in.Version || digest != in.Digest {
+			return fmt.Errorf("%w: deployment %s 的 intent 身份 %s/%s@%d %s 与回执 %s/%s@%d %s 不一致",
+				ErrDeploymentReceiptConflict, in.DeploymentID, capability, capName, capVersion, digest,
+				in.CapabilityID, in.Capability, in.Version, in.Digest)
+		}
 
-	// 已记录 receipt：精确同结果幂等（0 DML）；changed body 冲突。
-	if state == in.State && reason == in.Reason {
-		return nil // 只读命中，回滚空事务
-	}
-	if state == DeploymentApplied || state == DeploymentFailed {
-		return fmt.Errorf("%w: deployment %s 已记录 %s/%q，拒绝改成 %s/%q",
-			ErrDeploymentReceiptConflict, in.DeploymentID, state, reason, in.State, in.Reason)
-	}
+		// 已记录 receipt：精确同结果幂等（0 DML）；changed body 冲突。
+		if state == in.State && reason == in.Reason {
+			return nil // 只读命中，回滚空事务
+		}
+		if state == DeploymentApplied || state == DeploymentFailed {
+			return fmt.Errorf("%w: deployment %s 已记录 %s/%q，拒绝改成 %s/%q",
+				ErrDeploymentReceiptConflict, in.DeploymentID, state, reason, in.State, in.Reason)
+		}
 
-	res, err := ex.execContext(ctx,
-		`UPDATE deployments SET state = ?, reason = ?, updated_at = ?
+		res, err := ex.execContext(ctx,
+			`UPDATE deployments SET state = ?, reason = ?, updated_at = ?
 		  WHERE namespace_id = ? AND id = ? AND node_id = ? AND capability_id = ?
 		    AND state = ? AND reason = ?`,
-		in.State, in.Reason, in.Now, in.NamespaceID, in.DeploymentID, auth.NodeID, in.CapabilityID,
-		state, reason)
-	if err != nil {
-		return fmt.Errorf("mark deploy result %s: %w", in.DeploymentID, err)
-	}
-	if n, rerr := res.RowsAffected(); rerr != nil {
-		return fmt.Errorf("mark deploy result %s: rows: %w", in.DeploymentID, rerr)
-	} else if n == 0 {
-		return fmt.Errorf("%w: deployment %s 的 intent 已被并发改动", ErrDeploymentReceiptConflict, in.DeploymentID)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("mark deploy result %s: commit: %w", in.DeploymentID, err)
-	}
-	return nil
+			in.State, in.Reason, in.Now, in.NamespaceID, in.DeploymentID, auth.NodeID, in.CapabilityID,
+			state, reason)
+		if err != nil {
+			return fmt.Errorf("mark deploy result %s: %w", in.DeploymentID, err)
+		}
+		if n, rerr := res.RowsAffected(); rerr != nil {
+			return fmt.Errorf("mark deploy result %s: rows: %w", in.DeploymentID, rerr)
+		} else if n == 0 {
+			return fmt.Errorf("%w: deployment %s 的 intent 已被并发改动", ErrDeploymentReceiptConflict, in.DeploymentID)
+		}
+		return nil
+	})
 }
 
 // HeldDigestStats 汇总一次「节点自报持有哪些 digest」的对账结果：Promoted 是节点确认持有、
@@ -634,59 +621,57 @@ func (d *DB) ReconcileHeldDigestDeployments(ctx context.Context, nodeID string, 
 	if now == 0 {
 		now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return stats, fmt.Errorf("reconcile held digests: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	rows, err := tx.QueryContext(ctx,
-		`SELECT d.id, `+deploymentDigestSQL+` AS digest, d.state
+	var retv0 HeldDigestStats
+	if err := d.writeTx(ctx, "reconcile held digests", func(ex txExec) error {
+		rows, err := ex.queryContext(ctx,
+			`SELECT d.id, `+deploymentDigestSQL+` AS digest, d.state
 		   FROM deployments d
 		   JOIN capability_versions c ON c.id = d.capability_id
 		  WHERE d.node_id = ? AND d.state IN (?, ?)`,
-		nodeID, DeploymentApplied, DeploymentPending)
-	if err != nil {
-		return stats, fmt.Errorf("reconcile held digests: read deployments: %w", err)
-	}
-	type row struct{ id, digest, state string }
-	var all []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.digest, &r.state); err != nil {
+			nodeID, DeploymentApplied, DeploymentPending)
+		if err != nil {
+			return fmt.Errorf("reconcile held digests: read deployments: %w", err)
+		}
+		type row struct{ id, digest, state string }
+		var all []row
+		for rows.Next() {
+			var r row
+			if err := rows.Scan(&r.id, &r.digest, &r.state); err != nil {
+				rows.Close()
+				return fmt.Errorf("reconcile held digests: scan deployment: %w", err)
+			}
+			all = append(all, r)
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
-			return stats, fmt.Errorf("reconcile held digests: scan deployment: %w", err)
+			return fmt.Errorf("reconcile held digests: iterate deployments: %w", err)
 		}
-		all = append(all, r)
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		return stats, fmt.Errorf("reconcile held digests: iterate deployments: %w", err)
-	}
-	rows.Close()
 
-	for _, r := range all {
-		state, reason := DeploymentPending, ""
-		switch {
-		case held[r.digest] && r.state == DeploymentPending:
-			state = DeploymentApplied
-			stats.Promoted++
-		case !held[r.digest] && r.state == DeploymentApplied:
-			reason = fmt.Sprintf("missing: 节点已不再持有 %s（本地缓存回收，等重推）", r.digest)
-			stats.Reset++
-		default:
-			continue
+		for _, r := range all {
+			state, reason := DeploymentPending, ""
+			switch {
+			case held[r.digest] && r.state == DeploymentPending:
+				state = DeploymentApplied
+				stats.Promoted++
+			case !held[r.digest] && r.state == DeploymentApplied:
+				reason = fmt.Sprintf("missing: 节点已不再持有 %s（本地缓存回收，等重推）", r.digest)
+				stats.Reset++
+			default:
+				continue
+			}
+			if _, err := ex.execContext(ctx,
+				`UPDATE deployments SET state = ?, reason = ?, updated_at = ? WHERE id = ?`,
+				state, reason, now, r.id); err != nil {
+				return fmt.Errorf("reconcile held digests: mark deployment: %w", err)
+			}
 		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE deployments SET state = ?, reason = ?, updated_at = ? WHERE id = ?`,
-			state, reason, now, r.id); err != nil {
-			return stats, fmt.Errorf("reconcile held digests: mark deployment: %w", err)
-		}
+		retv0 = stats
+		return nil
+	}); err != nil {
+		return stats, err
 	}
-	if err := tx.Commit(); err != nil {
-		return stats, fmt.Errorf("reconcile held digests: commit: %w", err)
-	}
-	return stats, nil
+	return retv0, nil
 }
 
 // DeploymentDelivery 是「把一份产物推给某台节点」所需的全部信息（行 + 产物原文）。

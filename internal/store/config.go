@@ -431,25 +431,21 @@ func (d *DB) PutSystemConfig(ctx context.Context, cfg *SystemConfig, rv int64) e
 		}
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("put system config: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	cur := int64(1) // 无行 = 默认行（见 GetSystemConfig）
-	err = tx.QueryRowContext(ctx,
-		`SELECT resource_version FROM system_config WHERE id = 1`).Scan(&cur)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("put system config: read current: %w", err)
-	}
-	if rv != cur {
-		return fmt.Errorf("%w: 系统配置 resourceVersion %d 已旧（当前 %d）",
-			ErrResourceVersionConflict, rv, cur)
-	}
-	next := cur + 1
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO system_config
+	return d.writeTx(ctx, "put system config", func(ex txExec) error {
+		var err error
+		cur := int64(1) // 无行 = 默认行（见 GetSystemConfig）
+		err = ex.queryRowContext(ctx,
+			`SELECT resource_version FROM system_config WHERE id = 1`).Scan(&cur)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("put system config: read current: %w", err)
+		}
+		if rv != cur {
+			return fmt.Errorf("%w: 系统配置 resourceVersion %d 已旧（当前 %d）",
+				ErrResourceVersionConflict, rv, cur)
+		}
+		next := cur + 1
+		if _, err := ex.execContext(ctx,
+			`INSERT INTO system_config
 		   (id, retention_event_ttl_sec, retention_task_ttl_sec,
 		    retention_result_ttl_sec, resource_version, updated_at)
 		 VALUES (1,?,?,?,?,?)
@@ -459,15 +455,16 @@ func (d *DB) PutSystemConfig(ctx context.Context, cfg *SystemConfig, rv int64) e
 		   retention_result_ttl_sec = excluded.retention_result_ttl_sec,
 		   resource_version = excluded.resource_version,
 		   updated_at = excluded.updated_at`,
-		cfg.RetentionEventTTLSec, cfg.RetentionTaskTTLSec, cfg.RetentionResultTTLSec,
-		next, Now()); err != nil {
-		return fmt.Errorf("put system config: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("put system config: commit: %w", err)
-	}
-	cfg.ResourceVersion = next
-	return nil
+			cfg.RetentionEventTTLSec, cfg.RetentionTaskTTLSec, cfg.RetentionResultTTLSec,
+			next, Now()); err != nil {
+			return fmt.Errorf("put system config: %w", err)
+		}
+		if err := ex.commit(); err != nil {
+			return err
+		}
+		cfg.ResourceVersion = next
+		return nil
+	})
 }
 
 // SeedSystemConfigIfEmpty 在 system_config **无行**时写入给定保留期，返回「确实播种了」；
@@ -580,19 +577,18 @@ func (d *DB) PutNamespaceConfig(ctx context.Context, namespaceID string, vars ma
 	if rv <= 0 {
 		return nil, ErrResourceVersionRequired
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("put namespace config: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	cfg, err := putNamespaceConfigOn(ctx, txExec{tx: tx}, namespaceID, vars, rv)
-	if err != nil {
+	var retv0 *NamespaceConfig
+	if err := d.writeTx(ctx, "put namespace config", func(ex txExec) error {
+		cfg, err := putNamespaceConfigOn(ctx, ex, namespaceID, vars, rv)
+		if err != nil {
+			return err
+		}
+		retv0 = cfg
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("put namespace config: commit: %w", err)
-	}
-	return cfg, nil
+	return retv0, nil
 }
 
 func putNamespaceConfigOn(ctx context.Context, ex queryExec, namespaceID string, vars map[string]string, rv int64) (*NamespaceConfig, error) {
@@ -789,20 +785,17 @@ func (d *DB) PutNodeConfig(ctx context.Context, cfg *NodeConfig) error {
 	if cfg.ResourceVersion <= 0 {
 		return ErrResourceVersionRequired
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("put node config: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	updated := *cfg
-	if err := putNodeConfigOn(ctx, txExec{tx: tx}, &updated, true); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("put node config: commit: %w", err)
-	}
-	*cfg = updated
-	return nil
+	return d.writeTx(ctx, "put node config", func(ex txExec) error {
+		updated := *cfg
+		if err := putNodeConfigOn(ctx, ex, &updated, true); err != nil {
+			return err
+		}
+		if err := ex.commit(); err != nil {
+			return err
+		}
+		*cfg = updated
+		return nil
+	})
 }
 
 // Root spec and config writes share this fact and increment its CAS counter once.
@@ -906,18 +899,13 @@ func (d *DB) RecordApplied(ctx context.Context, nodeID string, revision int64, h
 	if revision < 0 {
 		return fmt.Errorf("record applied: negative revision %d", revision)
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("record applied: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := nodeExistsOn(ctx, txExec{tx: tx}, nodeID); err != nil {
-		return err
-	}
-	now := Now()
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO node_configs
+	return d.writeTx(ctx, "record applied", func(ex txExec) error {
+		if err := nodeExistsOn(ctx, ex, nodeID); err != nil {
+			return err
+		}
+		now := Now()
+		if _, err := ex.execContext(ctx,
+			`INSERT INTO node_configs
 		   (node_id, namespaces, applied_revision, applied_hash, applied_at, updated_at)
 		 VALUES (?,'[]',?,?,?,?)
 		 ON CONFLICT(node_id) DO UPDATE SET
@@ -925,13 +913,11 @@ func (d *DB) RecordApplied(ctx context.Context, nodeID string, revision int64, h
 		   applied_hash = excluded.applied_hash,
 		   applied_at = excluded.applied_at,
 		   updated_at = excluded.updated_at`,
-		nodeID, revision, hash, now, now); err != nil {
-		return fmt.Errorf("record applied: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("record applied: commit: %w", err)
-	}
-	return nil
+			nodeID, revision, hash, now, now); err != nil {
+			return fmt.Errorf("record applied: %w", err)
+		}
+		return nil
+	})
 }
 
 // RecordHello 落一次 hello 上报（config.md §4.2 / anode.md §3.3, D-I3）。
@@ -996,42 +982,35 @@ func (d *DB) RecordHello(ctx context.Context, nodeID string, facts NodeFacts,
 	}
 	now := Now()
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("record hello: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	res, err := tx.ExecContext(ctx,
-		`UPDATE nodes
+	return d.writeTx(ctx, "record hello", func(ex txExec) error {
+		res, err := ex.execContext(ctx,
+			`UPDATE nodes
 		    SET facts = ?, declared_capabilities = ?, declared_namespaces = ?,
 		        agent_version = ?, agent_commit = ?, last_seen_at = ?,
 		        resource_version = resource_version + 1
 		  WHERE id = ?`,
-		string(factsJSON), string(capsJSON), namespacesJSON,
-		agentVersion, agentCommit, now, nodeID)
-	if err != nil {
-		return fmt.Errorf("record hello: update node: %w", err)
-	}
-	if n, rerr := res.RowsAffected(); rerr != nil {
-		return fmt.Errorf("record hello: rows: %w", rerr)
-	} else if n == 0 {
-		return ErrNotFound
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO node_configs (node_id, namespaces, local_vars, local_limits, updated_at)
+			string(factsJSON), string(capsJSON), namespacesJSON,
+			agentVersion, agentCommit, now, nodeID)
+		if err != nil {
+			return fmt.Errorf("record hello: update node: %w", err)
+		}
+		if n, rerr := res.RowsAffected(); rerr != nil {
+			return fmt.Errorf("record hello: rows: %w", rerr)
+		} else if n == 0 {
+			return ErrNotFound
+		}
+		if _, err := ex.execContext(ctx,
+			`INSERT INTO node_configs (node_id, namespaces, local_vars, local_limits, updated_at)
 		 VALUES (?,'[]',?,?,?)
 		 ON CONFLICT(node_id) DO UPDATE SET
 		   local_vars = excluded.local_vars,
 		   local_limits = excluded.local_limits,
 		   updated_at = excluded.updated_at`,
-		nodeID, localVarsJSON, localLimitsJSON, now); err != nil {
-		return fmt.Errorf("record hello: upsert local snapshot: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("record hello: commit: %w", err)
-	}
-	return nil
+			nodeID, localVarsJSON, localLimitsJSON, now); err != nil {
+			return fmt.Errorf("record hello: upsert local snapshot: %w", err)
+		}
+		return nil
+	})
 }
 
 // MergeDeclaredCapability 用一条**最新探测**更新节点申报里的**一项**（同名同版本替换，其它项
@@ -1057,69 +1036,62 @@ func (d *DB) MergeDeclaredCapability(ctx context.Context, nodeID string, cap Dec
 		cap.Commands = []protocol.HelloCommand{}
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("merge declared capability: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var raw string
-	if err := tx.QueryRowContext(ctx, `SELECT declared_capabilities FROM nodes WHERE id = ?`, nodeID).Scan(&raw); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return fmt.Errorf("merge declared capability: read node: %w", err)
-	}
-	var list NodeCapabilityReport
-	if strings.TrimSpace(raw) != "" {
-		if err := json.Unmarshal([]byte(raw), &list); err != nil {
-			return fmt.Errorf("merge declared capability: decode: %w", err)
-		}
-	}
-
-	merged := make(NodeCapabilityReport, 0, len(list)+1)
-	replaced := false
-	for _, item := range list {
-		if item.Name == cap.Name && item.Version == cap.Version {
-			if !replaced {
-				merged = append(merged, cap)
-				replaced = true
+	return d.writeTx(ctx, "merge declared capability", func(ex txExec) error {
+		var raw string
+		if err := ex.queryRowContext(ctx, `SELECT declared_capabilities FROM nodes WHERE id = ?`, nodeID).Scan(&raw); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
 			}
-			continue
+			return fmt.Errorf("merge declared capability: read node: %w", err)
 		}
-		merged = append(merged, item)
-	}
-	if !replaced {
-		merged = append(merged, cap)
-	}
-	// 与 hello 的申报保持同一顺序（name → version → digest），读侧才能稳定比对。
-	sort.SliceStable(merged, func(i, j int) bool {
-		if merged[i].Name != merged[j].Name {
-			return merged[i].Name < merged[j].Name
+		var list NodeCapabilityReport
+		if strings.TrimSpace(raw) != "" {
+			if err := json.Unmarshal([]byte(raw), &list); err != nil {
+				return fmt.Errorf("merge declared capability: decode: %w", err)
+			}
 		}
-		if merged[i].Version != merged[j].Version {
-			return merged[i].Version < merged[j].Version
+
+		merged := make(NodeCapabilityReport, 0, len(list)+1)
+		replaced := false
+		for _, item := range list {
+			if item.Name == cap.Name && item.Version == cap.Version {
+				if !replaced {
+					merged = append(merged, cap)
+					replaced = true
+				}
+				continue
+			}
+			merged = append(merged, item)
 		}
-		return merged[i].Digest < merged[j].Digest
+		if !replaced {
+			merged = append(merged, cap)
+		}
+		// 与 hello 的申报保持同一顺序（name → version → digest），读侧才能稳定比对。
+		sort.SliceStable(merged, func(i, j int) bool {
+			if merged[i].Name != merged[j].Name {
+				return merged[i].Name < merged[j].Name
+			}
+			if merged[i].Version != merged[j].Version {
+				return merged[i].Version < merged[j].Version
+			}
+			return merged[i].Digest < merged[j].Digest
+		})
+		for i := range merged {
+			if merged[i].Commands == nil {
+				merged[i].Commands = []protocol.HelloCommand{}
+			}
+		}
+		capsJSON, err := json.Marshal(merged)
+		if err != nil {
+			return fmt.Errorf("merge declared capability: marshal: %w", err)
+		}
+		if _, err := ex.execContext(ctx,
+			`UPDATE nodes SET declared_capabilities = ?, resource_version = resource_version + 1 WHERE id = ?`,
+			string(capsJSON), nodeID); err != nil {
+			return fmt.Errorf("merge declared capability: update: %w", err)
+		}
+		return nil
 	})
-	for i := range merged {
-		if merged[i].Commands == nil {
-			merged[i].Commands = []protocol.HelloCommand{}
-		}
-	}
-	capsJSON, err := json.Marshal(merged)
-	if err != nil {
-		return fmt.Errorf("merge declared capability: marshal: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE nodes SET declared_capabilities = ?, resource_version = resource_version + 1 WHERE id = ?`,
-		string(capsJSON), nodeID); err != nil {
-		return fmt.Errorf("merge declared capability: update: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("merge declared capability: commit: %w", err)
-	}
-	return nil
 }
 
 // EffectiveVars 解析一批名字在 (node, ns) 上下文里的逐键生效值。

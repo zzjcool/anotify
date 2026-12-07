@@ -139,48 +139,44 @@ func (d *DB) SetCapabilitySwitch(ctx context.Context, in CapabilitySwitchInput) 
 		in.Now = Now()
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("set capability switch: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
+	var retv0 *CapabilitySwitch
+	if err := d.writeTx(ctx, "set capability switch", func(ex txExec) error {
+		if err := requireNamespaceOn(ctx, ex, in.NamespaceID); err != nil {
+			return err
+		}
 
-	// namespace 必须存在：否则审计行会悬空（外键只在开启 foreign_keys 时兜）。
-	if err := requireNamespaceOn(ctx, ex, in.NamespaceID); err != nil {
-		return nil, err
-	}
-
-	enabled := 0
-	if in.Enabled {
-		enabled = 1
-	}
-	if _, err := ex.execContext(ctx,
-		`INSERT INTO capability_switches (namespace_id, name, enabled, reason, updated_at, updated_by)
+		enabled := 0
+		if in.Enabled {
+			enabled = 1
+		}
+		if _, err := ex.execContext(ctx,
+			`INSERT INTO capability_switches (namespace_id, name, enabled, reason, updated_at, updated_by)
 		 VALUES (?,?,?,?,?,?)
 		 ON CONFLICT(namespace_id, name) DO UPDATE SET
 		     enabled = excluded.enabled,
 		     reason = excluded.reason,
 		     updated_at = excluded.updated_at,
 		     updated_by = excluded.updated_by`,
-		in.NamespaceID, in.Name, enabled, in.Reason, in.Now, in.ActorID); err != nil {
-		return nil, fmt.Errorf("set capability switch: %w", err)
-	}
+			in.NamespaceID, in.Name, enabled, in.Reason, in.Now, in.ActorID); err != nil {
+			return fmt.Errorf("set capability switch: %w", err)
+		}
 
-	if _, err := appendCapabilityAuditOn(ctx, ex, CapabilityAuditInput{
-		NamespaceID: in.NamespaceID, Name: in.Name, Action: action,
-		ActorID: in.ActorID, Detail: detail, Now: in.Now,
+		if _, err := appendCapabilityAuditOn(ctx, ex, CapabilityAuditInput{
+			NamespaceID: in.NamespaceID, Name: in.Name, Action: action,
+			ActorID: in.ActorID, Detail: detail, Now: in.Now,
+		}); err != nil {
+			return err
+		}
+
+		retv0 = &CapabilitySwitch{
+			NamespaceID: in.NamespaceID, Name: in.Name, Enabled: in.Enabled,
+			Reason: in.Reason, UpdatedAt: in.Now, UpdatedBy: in.ActorID,
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("set capability switch: commit: %w", err)
-	}
-	return &CapabilitySwitch{
-		NamespaceID: in.NamespaceID, Name: in.Name, Enabled: in.Enabled,
-		Reason: in.Reason, UpdatedAt: in.Now, UpdatedBy: in.ActorID,
-	}, nil
+	return retv0, nil
 }
 
 // AppendCapabilityAudit 追加一条审计（独立事务；试跑路径在事件事务内直接调 on 版本）。

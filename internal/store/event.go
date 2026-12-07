@@ -160,34 +160,30 @@ func (d *DB) InsertEvent(ctx context.Context, e *Event, now int64, windowSec int
 		return true, nil
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("insert event: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-
-	// 源解析与窗口占用必须在**同一个事务**里：否则「解析出旧源 id → 源被删/同名重建
-	// → 占窗」之间会用一个已经不成立的源身份去占用一条新源的投递窗口。
-	sourceKey, err := resolveDeliverySourceKeyOn(ctx, ex, e.NamespaceID, e.Source)
-	if err != nil {
+	var retv0 bool
+	if err := d.writeTx(ctx, "insert event", func(ex txExec) error {
+		sourceKey, err := resolveDeliverySourceKeyOn(ctx, ex, e.NamespaceID, e.Source)
+		if err != nil {
+			return err
+		}
+		hit, err := claimDeliveryOn(ctx, ex, e, sourceKey, now, windowSec)
+		if err != nil {
+			return err
+		}
+		if hit != nil {
+			*e = *hit
+			retv0 = false
+			return nil
+		}
+		if err := insertEventRowOn(ctx, ex, e, payload); err != nil {
+			return err
+		}
+		retv0 = true
+		return nil
+	}); err != nil {
 		return false, err
 	}
-	hit, err := claimDeliveryOn(ctx, ex, e, sourceKey, now, windowSec)
-	if err != nil {
-		return false, err
-	}
-	if hit != nil {
-		*e = *hit
-		return false, nil
-	}
-	if err := insertEventRowOn(ctx, ex, e, payload); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("insert event: commit: %w", err)
-	}
-	return true, nil
+	return retv0, nil
 }
 
 // deliverySourceKeyPrefix 是「源行不存在」时的临时去重键前缀。

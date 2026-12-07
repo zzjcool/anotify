@@ -207,19 +207,12 @@ func (d *DB) CreateSource(ctx context.Context, s *Source) error {
 	}
 	s.NextFireAt = nextFire
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf(SourceWritePrefixCreate+"begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := insertSourceOn(ctx, txExec{tx: tx}, s); err != nil {
-		return fmt.Errorf(SourceWritePrefixCreate+"%w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf(SourceWritePrefixCreate+"commit: %w", err)
-	}
-	return nil
+	return d.writeTx(ctx, "create source", func(ex txExec) error {
+		if err := insertSourceOn(ctx, ex, s); err != nil {
+			return fmt.Errorf(SourceWritePrefixCreate+"%w", err)
+		}
+		return nil
+	})
 }
 
 // insertSourceOn 落一行源 + 同事务重建入口边（CreateSource 与 Playbook 安装共用）；
@@ -529,28 +522,24 @@ func (d *DB) UpdateSource(ctx context.Context, s *Source) error {
 	if s.ResourceVersion <= 0 {
 		return ErrResourceVersionRequired
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf(SourceWritePrefixUpdate+"begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	cur, err := getSourceByIDOn(ctx, ex, s.NamespaceID, s.ID)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceRevision(s.ResourceVersion, cur.ID, cur.ResourceVersion); err != nil {
-		return err
-	}
-	updated := *s
-	if err := d.updateSourceOn(ctx, ex, cur, &updated, true); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf(SourceWritePrefixUpdate+"commit: %w", err)
-	}
-	*s = updated
-	return nil
+	return d.writeTx(ctx, "update source", func(ex txExec) error {
+		cur, err := getSourceByIDOn(ctx, ex, s.NamespaceID, s.ID)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceRevision(s.ResourceVersion, cur.ID, cur.ResourceVersion); err != nil {
+			return err
+		}
+		updated := *s
+		if err := d.updateSourceOn(ctx, ex, cur, &updated, true); err != nil {
+			return err
+		}
+		if err := ex.commit(); err != nil {
+			return err
+		}
+		*s = updated
+		return nil
+	})
 }
 
 func getSourceByIDOn(ctx context.Context, ex queryExec, ns, id string) (*Source, error) {
@@ -649,26 +638,19 @@ func (d *DB) DeleteSource(ctx context.Context, namespaceID, id string, expectedR
 	if expectedRV <= 0 {
 		return ErrResourceVersionRequired
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf(SourceWritePrefixDelete+"begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	cur, err := getSourceByIDOn(ctx, ex, namespaceID, id)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceRevision(expectedRV, cur.ID, cur.ResourceVersion); err != nil {
-		return err
-	}
-	if err := deleteSourceOn(ctx, ex, cur); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf(SourceWritePrefixDelete+"commit: %w", err)
-	}
-	return nil
+	return d.writeTx(ctx, "delete source", func(ex txExec) error {
+		cur, err := getSourceByIDOn(ctx, ex, namespaceID, id)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceRevision(expectedRV, cur.ID, cur.ResourceVersion); err != nil {
+			return err
+		}
+		if err := deleteSourceOn(ctx, ex, cur); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func deleteSourceOn(ctx context.Context, ex queryExec, cur *Source) error {

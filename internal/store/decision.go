@@ -81,97 +81,95 @@ func (d *DB) RecordDecision(ctx context.Context, in DecisionInput) (*DecisionRec
 	if in.Now == 0 {
 		in.Now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("record decision %s: begin: %w", in.TaskID, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-
-	var (
-		namespaceID string
-		traceID     string
-		capability  string
-		phase       string
-		rawOutcomes string
-		rawDecision string
-		tokenHash   string
-		expiresAt   sql.NullInt64
-	)
-	err = ex.queryRowContext(ctx,
-		`SELECT namespace_id, trace_id, capability, phase, outcomes, decision,
+	var retv0 *DecisionRecord
+	if err := d.writeTx(ctx, "record decision "+in.TaskID, func(ex txExec) error {
+		var err error
+		var (
+			namespaceID string
+			traceID     string
+			capability  string
+			phase       string
+			rawOutcomes string
+			rawDecision string
+			tokenHash   string
+			expiresAt   sql.NullInt64
+		)
+		err = ex.queryRowContext(ctx,
+			`SELECT namespace_id, trace_id, capability, phase, outcomes, decision,
 		        decision_token_hash, decision_expires_at
 		   FROM tasks WHERE id = ?`, in.TaskID).
-		Scan(&namespaceID, &traceID, &capability, &phase, &rawOutcomes, &rawDecision, &tokenHash, &expiresAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("%w: task %s 不存在", ErrAttemptTokenInvalid, in.TaskID)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("record decision %s: read: %w", in.TaskID, err)
-	}
-	if tokenHash == "" || !constantTimeHexEqual(hashAttemptToken(in.Token), tokenHash) {
-		return nil, fmt.Errorf("%w: task %s 的决策凭据不匹配", ErrAttemptTokenInvalid, in.TaskID)
-	}
-	if expiresAt.Valid && expiresAt.Int64 < in.Now {
-		return nil, fmt.Errorf("%w: task %s 的决策凭据已过期", ErrAttemptTokenInvalid, in.TaskID)
-	}
-	outcomes := ParseOutcomes(json.RawMessage(rawOutcomes))
-	if len(outcomes) == 0 {
-		return nil, fmt.Errorf("%w: task %s 没有 outcomes 表", ErrDecisionNotRouter, in.TaskID)
-	}
-	if strings.TrimSpace(rawDecision) != "" {
-		return nil, fmt.Errorf("%w: task %s 已经判决过", ErrDecisionAlreadyTaken, in.TaskID)
-	}
-	if IsTerminalPhase(phase) {
-		return nil, fmt.Errorf("%w: task %s 已结束（%s）", ErrTaskNotRunning, in.TaskID, phase)
-	}
-	actions, declared := outcomes[in.Outcome]
-	if !declared {
-		payload, _ := json.Marshal(map[string]any{
-			"taskId":     in.TaskID,
-			"capability": capability,
-			"outcome":    in.Outcome,
-			"declared":   sortedOutcomeNames(outcomes),
-		})
-		if eerr := insertPruneFactEventOn(ctx, ex, &Event{
-			NamespaceID: namespaceID,
-			TraceID:     traceID,
-			Type:        protocol.ReasonOutcomeNotDeclared,
-			Payload:     payload,
-			CreatedAt:   in.Now,
-		}); eerr != nil {
-			return nil, fmt.Errorf("record decision %s: audit: %w", in.TaskID, eerr)
+			Scan(&namespaceID, &traceID, &capability, &phase, &rawOutcomes, &rawDecision, &tokenHash, &expiresAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: task %s 不存在", ErrAttemptTokenInvalid, in.TaskID)
 		}
-		if cerr := tx.Commit(); cerr != nil {
-			return nil, fmt.Errorf("record decision %s: commit audit: %w", in.TaskID, cerr)
+		if err != nil {
+			return fmt.Errorf("record decision %s: read: %w", in.TaskID, err)
 		}
-		return nil, fmt.Errorf("%w: 结局 %q 不在 task %s 的声明表里（已声明：%v）",
-			ErrOutcomeNotDeclared, in.Outcome, in.TaskID, sortedOutcomeNames(outcomes))
-	}
-	decision := Decision{Outcome: in.Outcome, Params: in.Params, At: in.Now}
-	raw, err := json.Marshal(decision)
-	if err != nil {
-		return nil, fmt.Errorf("record decision %s: marshal: %w", in.TaskID, err)
-	}
-	res, err := tx.ExecContext(ctx,
-		`UPDATE tasks SET decision = ?, decision_at = ?
+		if tokenHash == "" || !constantTimeHexEqual(hashAttemptToken(in.Token), tokenHash) {
+			return fmt.Errorf("%w: task %s 的决策凭据不匹配", ErrAttemptTokenInvalid, in.TaskID)
+		}
+		if expiresAt.Valid && expiresAt.Int64 < in.Now {
+			return fmt.Errorf("%w: task %s 的决策凭据已过期", ErrAttemptTokenInvalid, in.TaskID)
+		}
+		outcomes := ParseOutcomes(json.RawMessage(rawOutcomes))
+		if len(outcomes) == 0 {
+			return fmt.Errorf("%w: task %s 没有 outcomes 表", ErrDecisionNotRouter, in.TaskID)
+		}
+		if strings.TrimSpace(rawDecision) != "" {
+			return fmt.Errorf("%w: task %s 已经判决过", ErrDecisionAlreadyTaken, in.TaskID)
+		}
+		if IsTerminalPhase(phase) {
+			return fmt.Errorf("%w: task %s 已结束（%s）", ErrTaskNotRunning, in.TaskID, phase)
+		}
+		actions, declared := outcomes[in.Outcome]
+		if !declared {
+			payload, _ := json.Marshal(map[string]any{
+				"taskId":     in.TaskID,
+				"capability": capability,
+				"outcome":    in.Outcome,
+				"declared":   sortedOutcomeNames(outcomes),
+			})
+			if eerr := insertPruneFactEventOn(ctx, ex, &Event{
+				NamespaceID: namespaceID,
+				TraceID:     traceID,
+				Type:        protocol.ReasonOutcomeNotDeclared,
+				Payload:     payload,
+				CreatedAt:   in.Now,
+			}); eerr != nil {
+				return fmt.Errorf("record decision %s: audit: %w", in.TaskID, eerr)
+			}
+			if err := ex.commit(); err != nil {
+				return err
+			}
+			return fmt.Errorf("%w: 结局 %q 不在 task %s 的声明表里（已声明：%v）",
+				ErrOutcomeNotDeclared, in.Outcome, in.TaskID, sortedOutcomeNames(outcomes))
+		}
+		decision := Decision{Outcome: in.Outcome, Params: in.Params, At: in.Now}
+		raw, err := json.Marshal(decision)
+		if err != nil {
+			return fmt.Errorf("record decision %s: marshal: %w", in.TaskID, err)
+		}
+		res, err := ex.execContext(ctx,
+			`UPDATE tasks SET decision = ?, decision_at = ?
 		  WHERE id = ? AND decision = ''`,
-		string(raw), in.Now, in.TaskID)
-	if err != nil {
-		return nil, fmt.Errorf("record decision %s: write: %w", in.TaskID, err)
+			string(raw), in.Now, in.TaskID)
+		if err != nil {
+			return fmt.Errorf("record decision %s: write: %w", in.TaskID, err)
+		}
+		if n, aerr := res.RowsAffected(); aerr != nil {
+			return fmt.Errorf("record decision %s: rows: %w", in.TaskID, aerr)
+		} else if n != 1 {
+			return fmt.Errorf("%w: task %s 已经判决过", ErrDecisionAlreadyTaken, in.TaskID)
+		}
+		retv0 = &DecisionRecord{
+			TaskID: in.TaskID, Outcome: in.Outcome, Params: in.Params,
+			Actions: len(actions), At: in.Now,
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	if n, aerr := res.RowsAffected(); aerr != nil {
-		return nil, fmt.Errorf("record decision %s: rows: %w", in.TaskID, aerr)
-	} else if n != 1 {
-		return nil, fmt.Errorf("%w: task %s 已经判决过", ErrDecisionAlreadyTaken, in.TaskID)
-	}
-	if cerr := tx.Commit(); cerr != nil {
-		return nil, fmt.Errorf("record decision %s: commit: %w", in.TaskID, cerr)
-	}
-	return &DecisionRecord{
-		TaskID: in.TaskID, Outcome: in.Outcome, Params: in.Params,
-		Actions: len(actions), At: in.Now,
-	}, nil
+	return retv0, nil
 }
 
 // OutcomeDispatchInputs 是一次结局派发的全部动作：任务 / 未解析失败事实 / 剪枝观察 / 额外观察事件。
@@ -199,27 +197,21 @@ func (d *DB) CreateOutcomeDispatch(ctx context.Context, in OutcomeDispatchInputs
 	if !in.hasActions() && in.ParentTaskID == "" { // 空动作结局（drop）不建行：留痕由调用方单独写
 		return nil
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("outcome dispatch: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if in.ParentTaskID != "" {
-		claimed, cerr := claimOutcomeDispatch(ctx, tx, in.ParentTaskID, in.Now)
-		if cerr != nil {
-			return cerr
+	return d.writeTx(ctx, "outcome dispatch", func(ex txExec) error {
+		if in.ParentTaskID != "" {
+			claimed, cerr := claimOutcomeDispatch(ctx, ex.tx, in.ParentTaskID, in.Now)
+			if cerr != nil {
+				return cerr
+			}
+			if !claimed {
+				return fmt.Errorf("%w: task %s", ErrOutcomeAlreadyDispatched, in.ParentTaskID)
+			}
 		}
-		if !claimed {
-			return fmt.Errorf("%w: task %s", ErrOutcomeAlreadyDispatched, in.ParentTaskID)
+		if err := d.createOutcomeDispatchTx(ctx, ex.tx, in); err != nil {
+			return err
 		}
-	}
-	if err := d.createOutcomeDispatchTx(ctx, tx, in); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("outcome dispatch: commit: %w", err)
-	}
-	return nil
+		return nil
+	})
 }
 
 func claimOutcomeDispatch(ctx context.Context, tx *sql.Tx, taskID string, now int64) (bool, error) {
@@ -352,55 +344,56 @@ func (d *DB) RecordFailureFact(ctx context.Context, in FailureFact) (bool, error
 			return false, err
 		}
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("failure fact: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	done, err := outcomeDispatchDoneOn(ctx, ex, in.TaskID)
-	if err != nil {
-		return false, err
-	}
-	if done { // 事实与兜底都已落账：重放不该再写第二份，也不该再把标记盖一遍
-		return false, nil
-	}
-	if in.Resume != nil {
-		used, rerr := countResumeRoundsOn(ctx, ex, in.Observation.NamespaceID, in.Observation.TraceID, in.Resume.RootTaskID)
-		if rerr != nil {
-			return false, rerr
+	var retv0 bool
+	if err := d.writeTx(ctx, "failure fact", func(ex txExec) error {
+		done, err := outcomeDispatchDoneOn(ctx, ex, in.TaskID)
+		if err != nil {
+			return err
 		}
-		if used >= in.Resume.MaxRounds {
-			return false, ErrResumeRoundsExhausted
+		if done { // 事实与兜底都已落账：重放不该再写第二份，也不该再把标记盖一遍
+			return nil
 		}
-	}
-	var seen int
-	if err := ex.queryRowContext(ctx,
-		`SELECT COUNT(*) FROM events WHERE namespace_id = ? AND trace_id = ? AND type IN (?, ?)
-		   AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.taskId') END = ?`,
-		in.Observation.NamespaceID, in.Observation.TraceID, protocol.ReasonTaskFailed,
-		protocol.ReasonRouterFailed, in.TaskID).Scan(&seen); err != nil {
-		return false, fmt.Errorf("failure fact: 查重: %w", err)
-	}
-	wrote := seen == 0
-	if wrote {
-		event := in.Observation
-		if err := insertPruneFactEventOn(ctx, ex, &event); err != nil {
-			return false, err
-		}
-	}
-	if in.MarkDispatched {
-		claimed, cerr := claimOutcomeDispatch(ctx, tx, in.TaskID, in.markAt())
-		if cerr != nil {
-			return false, cerr
-		}
-		if claimed && in.Dispatch.hasActions() {
-			if derr := d.createOutcomeDispatchTx(ctx, tx, in.Dispatch); derr != nil {
-				return false, derr
+		if in.Resume != nil {
+			used, rerr := countResumeRoundsOn(ctx, ex, in.Observation.NamespaceID, in.Observation.TraceID, in.Resume.RootTaskID)
+			if rerr != nil {
+				return rerr
+			}
+			if used >= in.Resume.MaxRounds {
+				return ErrResumeRoundsExhausted
 			}
 		}
+		var seen int
+		if err := ex.queryRowContext(ctx,
+			`SELECT COUNT(*) FROM events WHERE namespace_id = ? AND trace_id = ? AND type IN (?, ?)
+		   AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.taskId') END = ?`,
+			in.Observation.NamespaceID, in.Observation.TraceID, protocol.ReasonTaskFailed,
+			protocol.ReasonRouterFailed, in.TaskID).Scan(&seen); err != nil {
+			return fmt.Errorf("failure fact: 查重: %w", err)
+		}
+		wrote := seen == 0
+		if wrote {
+			event := in.Observation
+			if err := insertPruneFactEventOn(ctx, ex, &event); err != nil {
+				return err
+			}
+		}
+		if in.MarkDispatched {
+			claimed, cerr := claimOutcomeDispatch(ctx, ex.tx, in.TaskID, in.markAt())
+			if cerr != nil {
+				return cerr
+			}
+			if claimed && in.Dispatch.hasActions() {
+				if derr := d.createOutcomeDispatchTx(ctx, ex.tx, in.Dispatch); derr != nil {
+					return derr
+				}
+			}
+		}
+		retv0 = wrote
+		return nil
+	}); err != nil {
+		return false, err
 	}
-	return wrote, commitFailureFact(tx)
+	return retv0, nil
 }
 
 // FallbackDispatched 报告任务是否由一次 onFailure 兜底派发创建（#801 收尾配额判据）。
@@ -492,13 +485,6 @@ func (in FailureFact) markAt() int64 {
 	return Now()
 }
 
-func commitFailureFact(tx *sql.Tx) error {
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failure fact: commit: %w", err)
-	}
-	return nil
-}
-
 // InsertRouteObservation 写一条 source=route 的决策通道观察行。
 //
 // 同一 (trace, 码, payload) 只留一行（#802）：补偿巡检会重跑同一条任务的留痕，重放不该把
@@ -512,31 +498,24 @@ func (d *DB) InsertRouteObservation(ctx context.Context, namespaceID, traceID, r
 	if err != nil {
 		return fmt.Errorf("route observation: marshal: %w", err)
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("route observation: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	var seen int
-	if err := ex.queryRowContext(ctx,
-		`SELECT COUNT(*) FROM events
+	return d.writeTx(ctx, "route observation", func(ex txExec) error {
+		var seen int
+		if err := ex.queryRowContext(ctx,
+			`SELECT COUNT(*) FROM events
 		  WHERE namespace_id = ? AND trace_id = ? AND type = ? AND payload = ?`,
-		namespaceID, traceID, reason, string(raw)).Scan(&seen); err != nil {
-		return fmt.Errorf("route observation: 查重: %w", err)
-	}
-	if seen > 0 {
+			namespaceID, traceID, reason, string(raw)).Scan(&seen); err != nil {
+			return fmt.Errorf("route observation: 查重: %w", err)
+		}
+		if seen > 0 {
+			return nil
+		}
+		if err := insertPruneFactEventOn(ctx, ex, &Event{
+			NamespaceID: namespaceID, TraceID: traceID, Type: reason, Payload: raw, CreatedAt: Now(),
+		}); err != nil {
+			return err
+		}
 		return nil
-	}
-	if err := insertPruneFactEventOn(ctx, ex, &Event{
-		NamespaceID: namespaceID, TraceID: traceID, Type: reason, Payload: raw, CreatedAt: Now(),
-	}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("route observation: commit: %w", err)
-	}
-	return nil
+	})
 }
 
 // OutcomeDispatchMaxAttempts 是补偿巡检对单条任务的尝试上限（#802）。
@@ -560,52 +539,51 @@ func (d *DB) RecordOutcomeCompensation(ctx context.Context, taskID, cause string
 	if maxAttempts <= 0 {
 		maxAttempts = OutcomeDispatchMaxAttempts
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return OutcomeCompensation{}, fmt.Errorf("outcome compensation: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	done, err := outcomeDispatchDoneOn(ctx, ex, taskID)
-	if err != nil {
+	var retv0 OutcomeCompensation
+	if err := d.writeTx(ctx, "outcome compensation", func(ex txExec) error {
+		done, err := outcomeDispatchDoneOn(ctx, ex, taskID)
+		if err != nil {
+			return err
+		}
+		if done {
+			retv0 = OutcomeCompensation{Dispatched: true}
+			return nil
+		}
+		if _, err := ex.execContext(ctx,
+			`UPDATE tasks SET outcome_dispatch_attempts = outcome_dispatch_attempts + 1
+		  WHERE id = ? AND outcome_dispatched_at IS NULL`, taskID); err != nil {
+			return fmt.Errorf("outcome compensation: 计数 %s: %w", taskID, err)
+		}
+		var attempts int
+		var namespaceID, traceID string
+		if err := ex.queryRowContext(ctx,
+			`SELECT outcome_dispatch_attempts, namespace_id, trace_id FROM tasks WHERE id = ?`,
+			taskID).Scan(&attempts, &namespaceID, &traceID); err != nil {
+			return fmt.Errorf("outcome compensation: 读计数 %s: %w", taskID, err)
+		}
+		rev := OutcomeCompensation{Attempts: attempts}
+		if attempts >= maxAttempts {
+			payload, _ := json.Marshal(map[string]any{
+				"taskId": taskID, "attempts": attempts, "gaveUp": true, "error": cause,
+			})
+			now := Now()
+			if err := insertPruneFactEventOn(ctx, ex, &Event{
+				NamespaceID: namespaceID, TraceID: traceID, Type: protocol.ReasonOutcomeError,
+				Payload: payload, CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+			if err := markOutcomeDispatchedOn(ctx, ex, taskID, now, true); err != nil {
+				return err
+			}
+			rev.GivenUp = true
+		}
+		retv0 = rev
+		return nil
+	}); err != nil {
 		return OutcomeCompensation{}, err
 	}
-	if done {
-		return OutcomeCompensation{Dispatched: true}, nil
-	}
-	if _, err := ex.execContext(ctx,
-		`UPDATE tasks SET outcome_dispatch_attempts = outcome_dispatch_attempts + 1
-		  WHERE id = ? AND outcome_dispatched_at IS NULL`, taskID); err != nil {
-		return OutcomeCompensation{}, fmt.Errorf("outcome compensation: 计数 %s: %w", taskID, err)
-	}
-	var attempts int
-	var namespaceID, traceID string
-	if err := ex.queryRowContext(ctx,
-		`SELECT outcome_dispatch_attempts, namespace_id, trace_id FROM tasks WHERE id = ?`,
-		taskID).Scan(&attempts, &namespaceID, &traceID); err != nil {
-		return OutcomeCompensation{}, fmt.Errorf("outcome compensation: 读计数 %s: %w", taskID, err)
-	}
-	rev := OutcomeCompensation{Attempts: attempts}
-	if attempts >= maxAttempts {
-		payload, _ := json.Marshal(map[string]any{
-			"taskId": taskID, "attempts": attempts, "gaveUp": true, "error": cause,
-		})
-		now := Now()
-		if err := insertPruneFactEventOn(ctx, ex, &Event{
-			NamespaceID: namespaceID, TraceID: traceID, Type: protocol.ReasonOutcomeError,
-			Payload: payload, CreatedAt: now,
-		}); err != nil {
-			return OutcomeCompensation{}, err
-		}
-		if err := markOutcomeDispatchedOn(ctx, ex, taskID, now, true); err != nil {
-			return OutcomeCompensation{}, err
-		}
-		rev.GivenUp = true
-	}
-	if err := tx.Commit(); err != nil {
-		return OutcomeCompensation{}, fmt.Errorf("outcome compensation: commit: %w", err)
-	}
-	return rev, nil
+	return retv0, nil
 }
 
 // MarkOutcomeDispatched 把任务标成「终态后置动作已落账」：已标过是 no-op，所以补偿重跑安全。
