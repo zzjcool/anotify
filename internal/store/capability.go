@@ -190,19 +190,12 @@ func marshalCapabilitySpec(spec artifact.Spec) ([]byte, error) {
 //   - 显式 version：已存在且 SameContent → 只读复用；
 //     执行正文不同 → *VersionConflictError（errors.Is(err, ErrVersionConflict)）。
 func (d *DB) CreateCapability(ctx context.Context, c *CapabilityVersion) error {
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("create capability: begin tx: %w", err)
-	}
-	// 早退 / panic 都回滚：留下半条数据是不可撤的。
-	defer func() { _ = tx.Rollback() }()
-	if err := createCapabilityTx(ctx, txExec{tx: tx}, c); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("create capability: commit: %w", err)
-	}
-	return nil
+	return d.writeTx(ctx, "create capability: begin tx", func(ex txExec) error {
+		if err := createCapabilityTx(ctx, ex, c); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // createCapabilityTx 是建能力的**唯一**实现（CreateCapability 只是给它开事务）。
@@ -682,23 +675,19 @@ func (d *DB) SetCapabilityDisplayName(ctx context.Context, namespaceID, id, disp
 	if expectedRV <= 0 {
 		return ErrResourceVersionRequired
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("set capability display name: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	cur, err := getCapabilityByIDOn(ctx, ex, namespaceID, id)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceRevision(expectedRV, cur.ID, cur.ResourceVersion); err != nil {
-		return err
-	}
-	if _, err := updateCapabilityOn(ctx, ex, cur, CapabilityPatch{DisplayName: &displayName}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return d.writeTx(ctx, "set capability display name", func(ex txExec) error {
+		cur, err := getCapabilityByIDOn(ctx, ex, namespaceID, id)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceRevision(expectedRV, cur.ID, cur.ResourceVersion); err != nil {
+			return err
+		}
+		if _, err := updateCapabilityOn(ctx, ex, cur, CapabilityPatch{DisplayName: &displayName}); err != nil {
+			return err
+		}
+		return ex.commit()
+	})
 }
 
 // getPinnedCapabilityByIDOn retains execution facts, even after logical deletion.
@@ -735,8 +724,8 @@ func (d *DB) ListCapabilities(ctx context.Context, namespaceID string) ([]*Capab
 
 // ListCapabilityVersionsByName 列出一个名字的全部可见版本（version 降序；空列表返回 []）。
 func (d *DB) ListCapabilityVersionsByName(ctx context.Context, namespaceID, name string) ([]*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+capabilityColumns+` FROM capability_versions

@@ -119,72 +119,69 @@ func (d *DB) RestorePlaybookRelease(ctx context.Context, namespaceID, slug, rele
 	if err != nil {
 		return nil, err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("restore playbook: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-
-	row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
-	if err != nil {
-		return nil, err
-	}
-	source, err := restoreSourceReceiptOn(ctx, ex, namespaceID, row.ID, rel, digest)
-	if err != nil {
-		return nil, err
-	}
-	pins, err := installPinnedRefsOn(ctx, ex, namespaceID, source.id)
-	if err != nil {
-		return nil, err
-	}
-	if len(pins) == 0 {
-		// 迁移 8 之前的回执没有快照：明说，不猜（拿当前版本凑一份出来就是「假装是复原」）。
-		return nil, fmt.Errorf("%w: release %q valuesDigest %s", ErrPlaybookSnapshotMissing, rel, digest)
-	}
-	cand, err := d.restoreCandidatesOn(ctx, ex, namespaceID, pins)
-	if err != nil {
-		return nil, err
-	}
-	if err := d.restoreMissingSourcesOn(ctx, ex, row, rel, source.receipt, cand); err != nil {
-		return nil, err
-	}
-	if err := cand.err(rel); err != nil {
-		return nil, err
-	}
-
-	nsSlug, err := getNamespaceSlugOn(ctx, ex, namespaceID)
-	if err != nil {
-		return nil, fmt.Errorf("restore playbook: %w", err)
-	}
-	now := Now()
-	installID := newID("ins")
-	for _, snap := range cand.createCaps {
-		a := snap.Artifact()
-		if err := insertInstalledCapabilityOn(ctx, ex, namespaceID, installID, playbook.PlannedCapability{
-			Action: playbook.ActionCreate, Artifact: &a,
-		}); err != nil {
-			return nil, fmt.Errorf("restore playbook %q: %w", slug, err)
+	var retv0 *playbook.Receipt
+	if err := d.writeTx(ctx, "restore playbook: begin tx", func(ex txExec) error {
+		row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
+		if err != nil {
+			return err
 		}
-	}
-	for _, ps := range cand.createSrcs {
-		if err := d.createInstalledSourceOn(ctx, ex, namespaceID, installID, ps, now); err != nil {
-			return nil, fmt.Errorf("restore playbook %q: %w", slug, err)
+		source, err := restoreSourceReceiptOn(ctx, ex, namespaceID, row.ID, rel, digest)
+		if err != nil {
+			return err
 		}
-	}
+		pins, err := installPinnedRefsOn(ctx, ex, namespaceID, source.id)
+		if err != nil {
+			return err
+		}
+		if len(pins) == 0 {
+			// 迁移 8 之前的回执没有快照：明说，不猜（拿当前版本凑一份出来就是「假装是复原」）。
+			return fmt.Errorf("%w: release %q valuesDigest %s", ErrPlaybookSnapshotMissing, rel, digest)
+		}
+		cand, err := d.restoreCandidatesOn(ctx, ex, namespaceID, pins)
+		if err != nil {
+			return err
+		}
+		if err := d.restoreMissingSourcesOn(ctx, ex, row, rel, source.receipt, cand); err != nil {
+			return err
+		}
+		if err := cand.err(rel); err != nil {
+			return err
+		}
 
-	receipt := restoreReceiptOf(row, rel, digest, installID, now, nsSlug, source, cand, pins)
-	if err := insertPlaybookInstallOn(ctx, ex, namespaceID, row, &receipt, now); err != nil {
-		return nil, fmt.Errorf("restore playbook %q: %w", slug, err)
+		nsSlug, err := getNamespaceSlugOn(ctx, ex, namespaceID)
+		if err != nil {
+			return fmt.Errorf("restore playbook: %w", err)
+		}
+		now := Now()
+		installID := newID("ins")
+		for _, snap := range cand.createCaps {
+			a := snap.Artifact()
+			if err := insertInstalledCapabilityOn(ctx, ex, namespaceID, installID, playbook.PlannedCapability{
+				Action: playbook.ActionCreate, Artifact: &a,
+			}); err != nil {
+				return fmt.Errorf("restore playbook %q: %w", slug, err)
+			}
+		}
+		for _, ps := range cand.createSrcs {
+			if err := d.createInstalledSourceOn(ctx, ex, namespaceID, installID, ps, now); err != nil {
+				return fmt.Errorf("restore playbook %q: %w", slug, err)
+			}
+		}
+
+		receipt := restoreReceiptOf(row, rel, digest, installID, now, nsSlug, source, cand, pins)
+		if err := insertPlaybookInstallOn(ctx, ex, namespaceID, row, &receipt, now); err != nil {
+			return fmt.Errorf("restore playbook %q: %w", slug, err)
+		}
+		if err := insertPlaybookRestoreAuditOn(ctx, ex, namespaceID, row, rel, installID, actorID, now,
+			restoreAuditDetail(cand, pins, source.id)); err != nil {
+			return fmt.Errorf("restore playbook %q: %w", slug, err)
+		}
+		retv0 = &receipt
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	if err := insertPlaybookRestoreAuditOn(ctx, ex, namespaceID, row, rel, installID, actorID, now,
-		restoreAuditDetail(cand, pins, source.id)); err != nil {
-		return nil, fmt.Errorf("restore playbook %q: %w", slug, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("restore playbook: commit: %w", err)
-	}
-	return &receipt, nil
+	return retv0, nil
 }
 
 // restoreSource 是「照哪一次安装复原」：回执 id、原文与已存库的打码后 values。

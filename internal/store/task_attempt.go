@@ -533,44 +533,43 @@ func (d *DB) ReapSupersededResultAuthorized(ctx context.Context, auth NodeAuthor
 	if now == 0 {
 		now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("reap superseded result %s/%d: begin: %w", taskID, attempt, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-
-	var tokenHash string
-	if err := ex.queryRowContext(ctx, `SELECT token_hash FROM nodes WHERE id = ?`, auth.NodeID).Scan(&tokenHash); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, fmt.Errorf("%w: node %s 不存在", ErrNodeIdentityMismatch, auth.NodeID)
+	var retv0 bool
+	if err := d.writeTx(ctx, fmt.Sprintf("reap superseded result %s/%d", taskID, attempt), func(ex txExec) error {
+		var tokenHash string
+		if err := ex.queryRowContext(ctx, `SELECT token_hash FROM nodes WHERE id = ?`, auth.NodeID).Scan(&tokenHash); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: node %s 不存在", ErrNodeIdentityMismatch, auth.NodeID)
+			}
+			return fmt.Errorf("reap superseded result %s/%d: read node: %w", taskID, attempt, err)
 		}
-		return false, fmt.Errorf("reap superseded result %s/%d: read node: %w", taskID, attempt, err)
-	}
-	if tokenHash == "" || tokenHash != auth.NodeTokenHash {
-		return false, fmt.Errorf("%w: node %s 的令牌与回收者不一致", ErrNodeIdentityMismatch, auth.NodeID)
-	}
+		if tokenHash == "" || tokenHash != auth.NodeTokenHash {
+			return fmt.Errorf("%w: node %s 的令牌与回收者不一致", ErrNodeIdentityMismatch, auth.NodeID)
+		}
 
-	row, err := getTaskAttemptOn(ctx, ex, taskID, attempt)
-	if errors.Is(err, ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("reap superseded result %s/%d: %w", taskID, attempt, err)
-	}
-	if row.NodeID != auth.NodeID || row.LeaseID != leaseID || row.ReapedAt != nil ||
-		row.Phase != AttemptPhaseRequeued {
-		return false, nil
-	}
-	reaped, err := reapAttemptOn(ctx, ex, taskID, attempt, row.NodeID, row.LeaseID, row.InstanceID,
-		now, ReclaimReasonSupersededResult)
-	if err != nil {
+		row, err := getTaskAttemptOn(ctx, ex, taskID, attempt)
+		if errors.Is(err, ErrNotFound) {
+			retv0 = false
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reap superseded result %s/%d: %w", taskID, attempt, err)
+		}
+		if row.NodeID != auth.NodeID || row.LeaseID != leaseID || row.ReapedAt != nil ||
+			row.Phase != AttemptPhaseRequeued {
+			retv0 = false
+			return nil
+		}
+		reaped, err := reapAttemptOn(ctx, ex, taskID, attempt, row.NodeID, row.LeaseID, row.InstanceID,
+			now, ReclaimReasonSupersededResult)
+		if err != nil {
+			return err
+		}
+		retv0 = reaped
+		return nil
+	}); err != nil {
 		return false, err
 	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("reap superseded result %s/%d: commit: %w", taskID, attempt, err)
-	}
-	return reaped, nil
+	return retv0, nil
 }
 
 // ReapTaskAttempt 是**历史 attempt** 的物理回收入口（旧授权无需 active）。
@@ -606,55 +605,53 @@ func (d *DB) ReapTaskAttempt(ctx context.Context, in ReapedInputs) (bool, error)
 		reason = ReclaimReasonNodeReport
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("reap task attempt %s/%d: begin: %w", in.TaskID, in.Attempt, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
+	var retv0 bool
+	if err := d.writeTx(ctx, fmt.Sprintf("reap task attempt %s/%d", in.TaskID, in.Attempt), func(ex txExec) error {
+		var err error
+		var tokenHash string
+		err = ex.queryRowContext(ctx, `SELECT token_hash FROM nodes WHERE id = ?`, in.NodeID).Scan(&tokenHash)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: node %s 不存在", ErrNodeIdentityMismatch, in.NodeID)
+		}
+		if err != nil {
+			return fmt.Errorf("reap task attempt %s/%d: read node: %w", in.TaskID, in.Attempt, err)
+		}
+		if tokenHash == "" || tokenHash != in.NodeTokenHash {
+			return fmt.Errorf("%w: node %s 的令牌与回收者不一致", ErrNodeIdentityMismatch, in.NodeID)
+		}
 
-	var tokenHash string
-	err = ex.queryRowContext(ctx, `SELECT token_hash FROM nodes WHERE id = ?`, in.NodeID).Scan(&tokenHash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, fmt.Errorf("%w: node %s 不存在", ErrNodeIdentityMismatch, in.NodeID)
-	}
-	if err != nil {
-		return false, fmt.Errorf("reap task attempt %s/%d: read node: %w", in.TaskID, in.Attempt, err)
-	}
-	if tokenHash == "" || tokenHash != in.NodeTokenHash {
-		return false, fmt.Errorf("%w: node %s 的令牌与回收者不一致", ErrNodeIdentityMismatch, in.NodeID)
-	}
+		row, err := getTaskAttemptOn(ctx, ex, in.TaskID, in.Attempt)
+		if errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("%w: attempt %s/%d 不存在", ErrLeaseMismatch, in.TaskID, in.Attempt)
+		}
+		if err != nil {
+			return err
+		}
+		if row.NodeID != in.NodeID {
+			return fmt.Errorf("%w: attempt %s/%d 跑在节点 %s，不是 %s",
+				ErrLeaseMismatch, in.TaskID, in.Attempt, row.NodeID, in.NodeID)
+		}
+		if row.LeaseID != in.LeaseID {
+			return fmt.Errorf("%w: attempt %s/%d 的 lease %s != %s",
+				ErrLeaseMismatch, in.TaskID, in.Attempt, row.LeaseID, in.LeaseID)
+		}
+		if row.Slot != in.Slot {
+			return fmt.Errorf("%w: attempt %s/%d 的 slot %d != %d",
+				ErrLeaseMismatch, in.TaskID, in.Attempt, row.Slot, in.Slot)
+		}
+		if in.InstanceID != "" && row.InstanceID != in.InstanceID {
+			return fmt.Errorf("%w: attempt %s/%d 的实例 %s != %s",
+				ErrLeaseMismatch, in.TaskID, in.Attempt, row.InstanceID, in.InstanceID)
+		}
 
-	row, err := getTaskAttemptOn(ctx, ex, in.TaskID, in.Attempt)
-	if errors.Is(err, ErrNotFound) {
-		return false, fmt.Errorf("%w: attempt %s/%d 不存在", ErrLeaseMismatch, in.TaskID, in.Attempt)
-	}
-	if err != nil {
+		reaped, err := reapAttemptOn(ctx, ex, in.TaskID, in.Attempt, in.NodeID, in.LeaseID, in.InstanceID, now, reason)
+		if err != nil {
+			return err
+		}
+		retv0 = reaped
+		return nil
+	}); err != nil {
 		return false, err
 	}
-	if row.NodeID != in.NodeID {
-		return false, fmt.Errorf("%w: attempt %s/%d 跑在节点 %s，不是 %s",
-			ErrLeaseMismatch, in.TaskID, in.Attempt, row.NodeID, in.NodeID)
-	}
-	if row.LeaseID != in.LeaseID {
-		return false, fmt.Errorf("%w: attempt %s/%d 的 lease %s != %s",
-			ErrLeaseMismatch, in.TaskID, in.Attempt, row.LeaseID, in.LeaseID)
-	}
-	if row.Slot != in.Slot {
-		return false, fmt.Errorf("%w: attempt %s/%d 的 slot %d != %d",
-			ErrLeaseMismatch, in.TaskID, in.Attempt, row.Slot, in.Slot)
-	}
-	if in.InstanceID != "" && row.InstanceID != in.InstanceID {
-		return false, fmt.Errorf("%w: attempt %s/%d 的实例 %s != %s",
-			ErrLeaseMismatch, in.TaskID, in.Attempt, row.InstanceID, in.InstanceID)
-	}
-
-	reaped, err := reapAttemptOn(ctx, ex, in.TaskID, in.Attempt, in.NodeID, in.LeaseID, in.InstanceID, now, reason)
-	if err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("reap task attempt %s/%d: commit: %w", in.TaskID, in.Attempt, err)
-	}
-	return reaped, nil
+	return retv0, nil
 }
