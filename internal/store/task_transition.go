@@ -13,10 +13,7 @@ import (
 // 本文件是 tasks.phase 的**唯一**写入口（#926）：列集合与 CAS 条件都在这里，调用方只挑
 // 「哪一种迁移」并给出原因，不再各自拼 SET 片段（历史上四套列集合，漏一列就是
 // #682 的同族 bug：终态行仍持有授权证据/候选事实）。
-//
-// 三种迁移各有固定列集合：终态、重排回 pending、停止意图。
 const (
-	// terminalSet 让终态行不再像一条可执行任务：授权、候选、决策全部清掉。
 	// attempt_token_hash 例外：终态保留它才能区分「令牌错」与「任务已结束」，
 	// 见 VerifyAttemptToken 上方的注释。
 	terminalSet = `, finished_at = ?, error = ?, summary = ?, artifacts = ?,
@@ -33,7 +30,6 @@ const (
 	        assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL`
 )
 
-// phaseUpdate 是一次相位写入：set 只能取自本文件的常量表。
 type phaseUpdate struct {
 	TaskID          string
 	NamespaceID     string
@@ -45,8 +41,6 @@ type phaseUpdate struct {
 	SetArgs         []any
 }
 
-// updatePhaseOn 是所有「写 tasks.phase」的唯一 SQL 点。返回 0 行 = CAS 条件不成立
-// （并发下已被别的入口推进过），调用方必须放弃本次写。
 func updatePhaseOn(ctx context.Context, ex queryExec, in phaseUpdate) (int64, error) {
 	if in.TaskID == "" {
 		return 0, fmt.Errorf("update task phase: taskID required")
@@ -100,10 +94,6 @@ type FinishInput struct {
 	Now        int64
 }
 
-// finishTxGuarded 是进入终态的唯一入口：写相位 + 清授权列 + 释放物理槽，同一事务。
-//
-// 传 queryExec 而不是直接用池：调用方都在事务里，走池既看不到本事务的写，又会多占
-// 一条连接（SQLite 单写，直接把自己锁死）。
 func finishTxGuarded(ctx context.Context, ex queryExec, in FinishInput) (bool, error) {
 	if !IsTerminalPhase(in.Phase) {
 		return false, fmt.Errorf("%w: finish requires terminal phase, got %q", ErrInvalidTransition, in.Phase)
@@ -218,7 +208,6 @@ func releaseTaskSlotOn(ctx context.Context, ex queryExec, taskID string, now int
 	return nil
 }
 
-// requeueTaskOn 把 running 退回退避里的 pending（非终态迁移，列集合同表）。
 func requeueTaskOn(ctx context.Context, ex queryExec, taskID string, attempt int, at int64) error {
 	_, err := updatePhaseOn(ctx, ex, phaseUpdate{
 		TaskID:          taskID,
