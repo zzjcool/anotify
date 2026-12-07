@@ -288,7 +288,7 @@
 			if (tip) return { pts: full.slice(1, j + 1), x: tip.x, y: tip.y };
 		}
 
-		// 极短的边：从起点一侧朝中心找交点，箭头落在靠近源的那一面。
+
 		const near = firstHit(full[0]);
 		if (near) return { pts: [], x: near.x, y: near.y };
 		return { pts: [], x: box.x, y: t };
@@ -3484,9 +3484,10 @@
 			applyZoom();
 			resetCamera();
 			const sl = box ? Math.max(0, box.l * zoom - 48) : 0;
-			/* 纵向回到顶部：包围盒的 t 可能是被挤到中间那一列（实测 684），照它滚会裁掉第一行。 */
+			/* 纵向滚到内容中间：主链（row 0）在中间，滚到顶部主链全在视口外（实测 4/17 可见）。 */
 			scroll.scrollLeft = sl;
-			scroll.scrollTop = 0;
+			const midY = (geo.contentH * zoom - scroll.clientHeight) / 2;
+			scroll.scrollTop = Math.max(0, midY);
 			/* 缩放变化本身也走过渡，否则 fit 是一次硬跳变，和 FLIP 不连贯。
 			 * 关键帧终点必须是内联的 scale(zoom)：WAAPI 的动画值会**覆盖**内联
 			 * 样式，写成 scale(1) 会让画面先放大到 k 倍再跳回 zoom（实测起点
