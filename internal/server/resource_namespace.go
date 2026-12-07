@@ -174,9 +174,16 @@ func rfc3339(sec int64) string {
 // ns 必须来自 ListNamespaces（它带 CapabilityCount / NodeCount / SourceCount / EdgeCount）；
 // GetNamespace 只读身份列，计数恒 0 —— 直接拿它填 status 会把「有 12 个能力」报成 0。
 func (a *namespaceAPI) statusOf(ctx context.Context, ns *store.Namespace) (namespaceStatus, error) {
-	phases, err := a.d.DB.CountTasksByPhase(ctx, ns.ID, "")
+	byNamespace, err := a.d.DB.CountTasksByPhaseByNamespace(ctx, []string{ns.ID})
 	if err != nil {
 		return namespaceStatus{}, err
+	}
+	return namespaceStatusOf(ns, byNamespace[ns.ID]), nil
+}
+
+func namespaceStatusOf(ns *store.Namespace, phases map[string]int) namespaceStatus {
+	if phases == nil {
+		phases = map[string]int{}
 	}
 	tasks := 0
 	for _, n := range phases {
@@ -190,7 +197,23 @@ func (a *namespaceAPI) statusOf(ctx context.Context, ns *store.Namespace) (names
 			Tasks:        tasks,
 		},
 		Stats: namespaceAggregate{TasksByPhase: phases, Edges: ns.EdgeCount},
-	}, nil
+	}
+}
+
+func (a *namespaceAPI) statuses(ctx context.Context, list []*store.Namespace) ([]namespaceStatus, error) {
+	ids := make([]string, 0, len(list))
+	for _, ns := range list {
+		ids = append(ids, ns.ID)
+	}
+	byNamespace, err := a.d.DB.CountTasksByPhaseByNamespace(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]namespaceStatus, 0, len(list))
+	for _, ns := range list {
+		out = append(out, namespaceStatusOf(ns, byNamespace[ns.ID]))
+	}
+	return out, nil
 }
 
 // counted 取「带派生计数」的命名空间行（传进来的行可以只带身份列）。
@@ -247,13 +270,13 @@ func (a *namespaceAPI) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]apiEnvelope, 0, len(list))
-	for _, ns := range list {
-		status, serr := a.statusOf(r.Context(), ns)
-		if serr != nil {
-			writeAPIError(w, serr)
-			return
-		}
-		items = append(items, newEnvelope(kindNamespace, namespaceMeta(ns), namespaceSpec{}, status))
+	statuses, err := a.statuses(r.Context(), list)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	for i, ns := range list {
+		items = append(items, newEnvelope(kindNamespace, namespaceMeta(ns), namespaceSpec{}, statuses[i]))
 	}
 	writeList(w, http.StatusOK, kindNamespaceList, listMeta{}, items)
 }
