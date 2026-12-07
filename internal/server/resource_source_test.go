@@ -41,10 +41,11 @@ import (
 const sourceResClock = 1_700_000_000
 
 type sourceResEnv struct {
-	t    *testing.T
-	db   *store.DB
-	mux  http.Handler
-	nsID string
+	t       *testing.T
+	db      *store.DB
+	mux     http.Handler
+	sources *source.Service
+	nsID    string
 	// nsSlug 是路径与 metadata.namespace 上的对外名字（store 事实表引用 nsID）。
 	nsSlug string
 }
@@ -111,7 +112,7 @@ func newSourceResEnv(t *testing.T) *sourceResEnv {
 	mux := http.NewServeMux()
 	newSourceAPI(deps).register(mux)
 
-	return &sourceResEnv{t: t, db: db, mux: mux, nsID: ns.ID, nsSlug: ns.Slug}
+	return &sourceResEnv{t: t, db: db, mux: mux, sources: sources, nsID: ns.ID, nsSlug: ns.Slug}
 }
 
 func (e *sourceResEnv) sourcesPath() string { return "/v1/namespaces/" + e.nsID + "/sources" }
@@ -1585,7 +1586,7 @@ func TestSourceResourceFlagsFallenBackConfig(t *testing.T) {
 	if !strings.Contains(text, "maxBodyBytes") || !strings.Contains(text, "回落") {
 		t.Fatalf("warning 要点名字段并标注已回落，得到 %q", text)
 	}
-	if got := source.HookBodyLimit(&store.Source{Kind: "webhook", Config: json.RawMessage(dirty)}); got != sourcespec.DefaultWebhookMaxBodyBytes {
+	if got := env.sources.ConfigOf(&store.Source{Kind: "webhook", Config: json.RawMessage(dirty)}).HookBodyLimit(); got != sourcespec.DefaultWebhookMaxBodyBytes {
 		t.Fatalf("运行期生效值仍是缺省 4 MiB，得到 %d", got)
 	}
 

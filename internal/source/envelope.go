@@ -16,14 +16,13 @@ import (
 
 // hookInput 把一次投递翻译成 Ingest 的输入；没有 envelope 就是今天的三段直读。
 // #622：github-sha256 且未配 envelope.deliveryId 时，缺省拿 X-GitHub-Delivery 当幂等键。
-func hookInput(src *store.Source, body HookBody) (Input, error) {
+func hookInput(src *store.Source, cfg sourcespec.Config, body HookBody) (Input, error) {
 	in := Input{
 		Source:     src,
 		Type:       strings.TrimSpace(body.Type),
 		DeliveryID: strings.TrimSpace(body.ID),
 		Payload:    body.Payload,
 	}
-	cfg := configOf(src)
 	env := cfg.Envelope
 	if env != nil {
 		// envelope 配了就必须能看成对象（指针/whole 都以它为根；不是对象 → 400）。

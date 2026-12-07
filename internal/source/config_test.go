@@ -1,9 +1,12 @@
 package source
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/sourcespec"
@@ -38,20 +41,47 @@ func TestConfigFallbackLogDue(t *testing.T) {
 	}
 }
 
-func TestConfigOfMatchesParseConfig(t *testing.T) {
-	src := &store.Source{
-		ID:     "src_dirty",
+func dirtyWebhook(id string) *store.Source {
+	return &store.Source{
+		ID:     id,
 		Kind:   sourcespec.KindWebhook,
 		Config: json.RawMessage(`{"token":"src_x","maxBodyBytes":8388608}`),
 	}
+}
+
+func TestConfigOfMatchesParseConfig(t *testing.T) {
+	svc := NewWithClock(nil, nil, nil)
+	src := dirtyWebhook("src_dirty_parse")
 	want := sourcespec.ParseConfig(src.Kind, src.Config)
-	if got := configOf(src); !reflect.DeepEqual(got, want) {
-		t.Fatalf("configOf 必须与 ParseConfig 逐字段一致，得到 %#v / %#v", got, want)
+	if got := svc.ConfigOf(src); !reflect.DeepEqual(got, want) {
+		t.Fatalf("ConfigOf 必须与 ParseConfig 逐字段一致，得到 %#v / %#v", got, want)
 	}
-	if got := HookBodyLimit(src); got != sourcespec.DefaultWebhookMaxBodyBytes {
+	if got := svc.ConfigOf(src).HookBodyLimit(); got != sourcespec.DefaultWebhookMaxBodyBytes {
 		t.Fatalf("越界的 maxBodyBytes 运行期按缺省回落，得到 %d", got)
 	}
-	if got := HookBodyLimit(&store.Source{Kind: sourcespec.KindWebhook, Config: json.RawMessage(`{"token":"t","maxBodyBytes":65536}`)}); got != 65536 {
+	if got := svc.ConfigOf(&store.Source{Kind: sourcespec.KindWebhook, Config: json.RawMessage(`{"token":"t","maxBodyBytes":65536}`)}).HookBodyLimit(); got != 65536 {
 		t.Fatalf("合法值必须原样生效，得到 %d", got)
+	}
+}
+
+func TestConfigFallbackUsesInjectedLogger(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	svc := NewWithClock(nil, nil, nil).WithLogger(logger)
+	poller := NewPoller(nil, nil, logger)
+
+	svc.ConfigOf(dirtyWebhook("src_logger_service"))
+	if text := buf.String(); !strings.Contains(text, "src_logger_service") || !strings.Contains(text, "source.config.fallback") {
+		t.Fatalf("service 的回落告警必须走注入的 logger，得到 %q", text)
+	}
+	buf.Reset()
+	poller.configOf(dirtyWebhook("src_logger_poller"))
+	if text := buf.String(); !strings.Contains(text, "src_logger_poller") {
+		t.Fatalf("poller 的回落告警必须走注入的 logger，得到 %q", text)
+	}
+	buf.Reset()
+	svc.ConfigOf(&store.Source{ID: "src_logger_clean", Kind: sourcespec.KindWebhook, Config: json.RawMessage(`{"token":"t"}`)})
+	if buf.Len() != 0 {
+		t.Fatalf("读得懂的 config 不该告警，得到 %q", buf.String())
 	}
 }

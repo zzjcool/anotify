@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -238,13 +239,33 @@ func ParseConfig(kind string, raw json.RawMessage) Config {
 func ParseConfigChecked(kind string, raw json.RawMessage) (Config, []string) {
 	cfg := ParseConfig(kind, raw)
 	if _, err := NormalizeConfig(kind, raw); err != nil {
-		return cfg, []string{configFallbackWarning(err)}
+		return cfg, []string{configFallbackWarning(kind, cfg, raw, err)}
 	}
 	return cfg, nil
 }
 
-func configFallbackWarning(err error) string {
-	return "config 未通过写入期校验，运行期已按缺省回落：" + strings.TrimPrefix(err.Error(), ErrInvalidConfig.Error()+": ")
+func configFallbackWarning(kind string, cfg Config, raw json.RawMessage, err error) string {
+	reason := strings.TrimPrefix(err.Error(), ErrInvalidConfig.Error()+": ")
+	if note := verifiedFallback(kind, cfg, raw); note != "" {
+		return "config 未通过写入期校验（写侧 400）：" + reason + "；" + note
+	}
+	return "config 未通过写入期校验（写侧 400）：" + reason + "；运行期按宽松读路径解释，生效值可能与回显值不同"
+}
+
+func verifiedFallback(kind string, cfg Config, raw json.RawMessage) string {
+	if kind != KindWebhook || cfg.MaxBodyBytes != 0 || !hasConfigField(raw, "maxBodyBytes") {
+		return ""
+	}
+	return "运行期已按缺省回落：maxBodyBytes 生效 " + strconv.Itoa(int(cfg.HookBodyLimit()))
+}
+
+func hasConfigField(raw json.RawMessage, key string) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	_, ok := fields[key]
+	return ok
 }
 
 // Scheme 返回该源的签名口径（缺省 = anotify-sha256）。调用方不自己解 config：「用哪种口径」只有一处解释，否则「验签看 A、文档写 B」这种分叉没法查。

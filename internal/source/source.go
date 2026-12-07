@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -32,11 +33,12 @@ type Service struct {
 	db     *store.DB
 	router *route.Router
 	now    Clock
+	log    *slog.Logger
 }
 
 // New 用真实时钟构造源服务。
 func New(db *store.DB, router *route.Router) *Service {
-	return &Service{db: db, router: router, now: func() int64 { return store.Now() }}
+	return NewWithClock(db, router, nil)
 }
 
 // NewWithClock 是显式时钟版。
@@ -44,7 +46,23 @@ func NewWithClock(db *store.DB, router *route.Router, now Clock) *Service {
 	if now == nil {
 		now = func() int64 { return store.Now() }
 	}
-	return &Service{db: db, router: router, now: now}
+	return &Service{db: db, router: router, now: now, log: slog.Default()}
+}
+
+// WithLogger 覆写源服务的日志出口（缺省 slog.Default）：回落告警只走这一个 slog。
+func (s *Service) WithLogger(log *slog.Logger) *Service {
+	if log != nil {
+		s.log = log
+	}
+	return s
+}
+
+// ConfigOf 是一次投递要用的配置视图：上限 / 签名口径 / secret 一次解析，调用方不再逐字段重解。
+func (s *Service) ConfigOf(src *store.Source) sourcespec.Config {
+	if src == nil {
+		return sourcespec.Config{}
+	}
+	return s.configOf(src)
 }
 
 // Router 返回共享的路由器（编排层复用同一份解析）。
@@ -90,8 +108,12 @@ func (s *Service) Ingest(ctx context.Context, in Input) (*Receipt, error) {
 	if in.Source == nil {
 		return nil, fmt.Errorf("source: 缺少源行")
 	}
+	return s.ingest(ctx, in, s.ConfigOf(in.Source))
+}
+
+func (s *Service) ingest(ctx context.Context, in Input, cfg sourcespec.Config) (*Receipt, error) {
 	src := in.Source
-	payload, perr := s.assemblePayload(src, in.Payload)
+	payload, perr := assemblePayload(cfg, in.Payload)
 	if perr != nil {
 		return nil, perr
 	}
@@ -111,7 +133,7 @@ func (s *Service) Ingest(ctx context.Context, in Input) (*Receipt, error) {
 		failures []store.DispatchFailureInputs
 		prunes   []store.PruneInputs
 	)
-	if prune := route.ValidatePayload(s.payloadSchema(src), payload); prune != nil {
+	if prune := route.ValidatePayload(cfg.PayloadSchema, payload); prune != nil {
 		prunes = append(prunes, store.PruneInputs{
 			Capability: prune.Capability, Reason: prune.Reason, Detail: prune.Detail,
 		})
@@ -237,28 +259,19 @@ func (s *Service) HookSource(ctx context.Context, src *store.Source, body HookBo
 	if src == nil {
 		return nil, fmt.Errorf("source: 缺少源行")
 	}
-	in, err := hookInput(src, body)
+	return s.HookSourceConfig(ctx, src, s.ConfigOf(src), body)
+}
+
+// HookSourceConfig 收**已解析**的 config：handler 读体前就要上限 / 口径 / secret，同一次投递不再重解。
+func (s *Service) HookSourceConfig(ctx context.Context, src *store.Source, cfg sourcespec.Config, body HookBody) (*Receipt, error) {
+	if src == nil {
+		return nil, fmt.Errorf("source: 缺少源行")
+	}
+	in, err := hookInput(src, cfg, body)
 	if err != nil {
 		return nil, err
 	}
-	return s.Ingest(ctx, in)
-}
-
-// HookSecret 返回该 webhook 源的签名 secret（非 webhook / 未配置 → 空 = 不校验）；
-// 「secret 是什么」只有 sourcespec 一处解释（两处解析迟早分叉成「验签 A、接收 B」）。
-func HookSecret(src *store.Source) string {
-	if src == nil || src.Kind != sourcespec.KindWebhook {
-		return ""
-	}
-	return configOf(src).Secret
-}
-
-// HookBodyLimit 返回该源的投递体上限：config.maxBodyBytes（缺省 4 MiB，只能调小，#622）。
-func HookBodyLimit(src *store.Source) int64 {
-	if src == nil || src.Kind != sourcespec.KindWebhook {
-		return sourcespec.DefaultWebhookMaxBodyBytes
-	}
-	return configOf(src).HookBodyLimit()
+	return s.ingest(ctx, in, cfg)
 }
 
 // PreviewTarget 是试运行预览里的一条目标（source.md §5.3）。
@@ -293,19 +306,20 @@ func (s *Service) PreviewSource(ctx context.Context, src *store.Source, eventTyp
 	if src == nil {
 		return nil, fmt.Errorf("source: 缺少源行")
 	}
-	assembled, perr := s.assemblePayload(src, payload)
+	cfg := s.ConfigOf(src)
+	assembled, perr := assemblePayload(cfg, payload)
 	if perr != nil {
 		return nil, perr
 	}
 	if strings.TrimSpace(eventType) == "" {
 		eventType = src.Name
 	}
-	return s.planPreview(ctx, src, eventType, assembled)
+	return s.planPreview(ctx, src, eventType, assembled, cfg.PayloadSchema)
 }
 
-func (s *Service) planPreview(ctx context.Context, src *store.Source, eventType string, payload map[string]any) (*Preview, error) {
+func (s *Service) planPreview(ctx context.Context, src *store.Source, eventType string, payload map[string]any, schema json.RawMessage) (*Preview, error) {
 	preview := &Preview{Targets: []PreviewTarget{}, Pruned: []route.Prune{}}
-	if prune := route.ValidatePayload(s.payloadSchema(src), payload); prune != nil {
+	if prune := route.ValidatePayload(schema, payload); prune != nil {
 		preview.Pruned = append(preview.Pruned, *prune)
 		return preview, nil
 	}
@@ -326,9 +340,9 @@ func (s *Service) planPreview(ctx context.Context, src *store.Source, eventType 
 
 // assemblePayload 装配载荷：以 `config.payload` 打底、入站载荷一层覆盖（不深合并，冲突时
 // **入站覆盖静态**，source.md §5）；投递体不是 JSON 对象 → ErrBadPayload。
-func (s *Service) assemblePayload(src *store.Source, incoming json.RawMessage) (map[string]any, error) {
+func assemblePayload(cfg sourcespec.Config, incoming json.RawMessage) (map[string]any, error) {
 	base := map[string]any{}
-	for name, value := range configOf(src).Payload {
+	for name, value := range cfg.Payload {
 		base[name] = value
 	}
 	overlay, ok := route.DecodePayload(incoming)
@@ -339,11 +353,6 @@ func (s *Service) assemblePayload(src *store.Source, incoming json.RawMessage) (
 		base[name] = value
 	}
 	return base, nil
-}
-
-// payloadSchema 读出源配置里的载荷契约（webhook/cron/manual 通用字段）。
-func (s *Service) payloadSchema(src *store.Source) json.RawMessage {
-	return configOf(src).PayloadSchema
 }
 
 // eventWindow 是投递去重窗口（= events 保留期；0 = 永久）。

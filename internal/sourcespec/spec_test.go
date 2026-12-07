@@ -505,3 +505,66 @@ func TestParseConfigSameRejections(t *testing.T) {
 		t.Fatalf("不认识的 kind 读侧也要有 warning")
 	}
 }
+
+var readPathCases = []struct {
+	name      string
+	kind      string
+	raw       string
+	field     string
+	echoed    string
+	effective string
+	read      func(Config) string
+}{
+	{"webhook 越界 maxBodyBytes", KindWebhook, `{"token":"src_x","maxBodyBytes":8388608}`, "maxBodyBytes",
+		"8388608", fmt.Sprint(DefaultWebhookMaxBodyBytes), func(c Config) string { return fmt.Sprint(c.HookBodyLimit()) }},
+	{"poll 超长 timeoutMs", KindPoll, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *","tz":"UTC"},"timeoutMs":999999999}`, "timeoutMs",
+		"999999999", "999999999", func(c Config) string { return fmt.Sprint(c.TimeoutMs) }},
+	{"poll 超大 maxItems", KindPoll, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *","tz":"UTC"},"maxItems":999999}`, "maxItems",
+		"999999", "999999", func(c Config) string { return fmt.Sprint(c.MaxItems) }},
+	{"cron 坏表达式", KindCron, `{"expr":"61 * * * *"}`, "expr",
+		"61 * * * *", "61 * * * *", func(c Config) string { return c.Expr }},
+}
+
+func TestParseConfigCheckedClaimsMatchReadPath(t *testing.T) {
+	for _, tc := range readPathCases {
+		cfg, warnings := ParseConfigChecked(tc.kind, json.RawMessage(tc.raw))
+		if len(warnings) != 1 {
+			t.Fatalf("%s：写侧拒绝的 config 读侧必须恰好一条 warning，得到 %v", tc.name, warnings)
+		}
+		text := warnings[0]
+		if !strings.Contains(text, tc.field) {
+			t.Fatalf("%s：warning 要点名写侧 400 的那个字段，得到 %q", tc.name, text)
+		}
+		if got := tc.read(cfg); got != tc.effective {
+			t.Fatalf("%s：读路径生效值应是 %s，得到 %s", tc.name, tc.effective, got)
+		}
+		claim := strings.Contains(text, "已按缺省回落")
+		if claim && tc.effective == tc.echoed {
+			t.Fatalf("%s：读路径原样保留 %s，warning 不能声称已回落：%q", tc.name, tc.echoed, text)
+		}
+		if claim && !strings.Contains(text, tc.effective) {
+			t.Fatalf("%s：声明回落时要点明生效值 %s，得到 %q", tc.name, tc.effective, text)
+		}
+		if !reflect.DeepEqual(cfg, ParseConfig(tc.kind, json.RawMessage(tc.raw))) {
+			t.Fatalf("%s：ParseConfigChecked 必须与 ParseConfig 逐字段一致", tc.name)
+		}
+	}
+}
+
+func TestParseConfigCheckedFallbackOnlyWhereVerified(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, raw string
+	}{
+		{"webhook 未知字段", KindWebhook, `{"token":"src_x","maxBodySize":1024}`},
+		{"manual 坏 payload", KindManual, `{"payload":[]}`},
+		{"poll 坏 headers", KindPoll, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"},"headers":{"a":1}}`},
+	} {
+		_, warnings := ParseConfigChecked(tc.kind, json.RawMessage(tc.raw))
+		if len(warnings) != 1 {
+			t.Fatalf("%s：写侧拒绝必须有 warning，得到 %v", tc.name, warnings)
+		}
+		if strings.Contains(warnings[0], "已按缺省回落") {
+			t.Fatalf("%s：这些字段读路径并不回落缺省，不能这么声明：%q", tc.name, warnings[0])
+		}
+	}
+}

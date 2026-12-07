@@ -11,9 +11,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
-
-	"github.com/zzjcool/anotify/internal/sourcespec"
-	"github.com/zzjcool/anotify/internal/store"
 )
 
 // HookSignatureHeader 是缺省口径（anotify-sha256）的头名（契约里逐字冻结）。
@@ -42,15 +39,6 @@ func SignHookBody(secret string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write(body)
 	return HookSignatureScheme + hex.EncodeToString(mac.Sum(nil))
-}
-
-// Scheme 返回该源的签名口径（github-sha256 / 缺省 anotify-sha256）。只有一处解释
-// （sourcespec 的归一化形态）：handler 据此选头名，本包据此验签。
-func HookScheme(src *store.Source) string {
-	if src == nil || src.Kind != sourcespec.KindWebhook {
-		return sourcespec.SchemeAnotifySHA256
-	}
-	return configOf(src).Scheme()
 }
 
 // VerifyHookSignature 校验一次投递的签名头。secret 为空 → 放行且**不看**头（契约：空 =

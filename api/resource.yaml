@@ -3985,7 +3985,8 @@ components:
           description: |
             信封的可选顶层键（§3.1；元素是 string）：省略 = 没有提示。中枢只在这份 config
             **过不了写入期校验**时发（迁移遗留 / 手改库），每条一句「写侧 400 的那条理由 +
-            运行期已回落缺省」——读路径不能因此 500，但回显值与生效值不一致这件事必须看得见（#964）。
+            读路径按宽松解释、生效值可能与回显值不同」——读路径不能因此 500，只在这份 config
+            确实按缺省回落时（webhook 的 maxBodyBytes）才写明生效值（#964）。
     SourceList:
       type: object
       required: [apiVersion, kind, metadata, items]

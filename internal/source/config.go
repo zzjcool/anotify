@@ -18,18 +18,29 @@ type configFallbackLog struct {
 
 var configFallbacks configFallbackLog
 
-func configOf(src *store.Source) sourcespec.Config {
+func parseConfig(src *store.Source, log *slog.Logger) sourcespec.Config {
 	cfg, warnings := sourcespec.ParseConfigChecked(src.Kind, src.Config)
-	configFallbacks.report(src, warnings)
+	configFallbacks.report(log, src, warnings)
 	return cfg
 }
 
-func (c *configFallbackLog) report(src *store.Source, warnings []string) {
+func (s *Service) configOf(src *store.Source) sourcespec.Config {
+	return parseConfig(src, s.log)
+}
+
+func (r *Poller) configOf(src *store.Source) sourcespec.Config {
+	return parseConfig(src, r.log)
+}
+
+func (c *configFallbackLog) report(log *slog.Logger, src *store.Source, warnings []string) {
 	text := strings.Join(warnings, "；")
 	if !c.due(src.ID, text) {
 		return
 	}
-	slog.Warn("source config fallback",
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Warn("source config fallback",
 		"event", "source.config.fallback",
 		"source_id", src.ID, "namespace_id", src.NamespaceID, "source", src.Name,
 		"warnings", text)

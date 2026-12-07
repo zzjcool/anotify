@@ -112,7 +112,7 @@ func NormalizeConfig(kind string, raw json.RawMessage) (json.RawMessage, error) 
 		}
 		// 创建时**真的解析一遍**：只查非空会放过 `61 * * * *` 这种永不触发的配置。
 		if _, err := ParseCron(out.Expr); err != nil {
-			return nil, errf("%v", err)
+			return nil, errf("config.expr 不合法：%v", err)
 		}
 		if err := json.Unmarshal(nonNull(fields["tz"], `""`), &out.TZ); err != nil {
 			return nil, errf("config.tz 必须是字符串")

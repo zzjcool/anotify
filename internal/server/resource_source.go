@@ -637,7 +637,8 @@ func (a *sourceAPI) hook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 定位到源之后才读原始字节：签名就是它；上限按该源配置（缺省 4 MiB，只能调小）。
-	raw, err := readBody(r, source.HookBodyLimit(src))
+	cfg := a.d.Sources.ConfigOf(src)
+	raw, err := readBody(r, cfg.HookBodyLimit())
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -649,10 +650,10 @@ func (a *sourceAPI) hook(w http.ResponseWriter, r *http.Request) {
 	// 头名由 scheme 决定（#513）：两个分支都写**常量**，parity 的 `in: header` 对账按
 	// 「常量/字面量」认出「谁在读这个头」——传变量会让它判成「声明的头没人读」（假红）。
 	sigValue := r.Header.Get(source.HookSignatureHeader)
-	if source.HookScheme(src) == sourcespec.SchemeGitHubSHA256 {
+	if cfg.Scheme() == sourcespec.SchemeGitHubSHA256 {
 		sigValue = r.Header.Get(source.HookSignatureGitHub)
 	}
-	if err := source.VerifyHookSignature(source.HookSecret(src), raw, sigValue); err != nil {
+	if err := source.VerifyHookSignature(cfg.Secret, raw, sigValue); err != nil {
 		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, "webhook signature missing or invalid", nil)
 		return
 	}
@@ -669,7 +670,7 @@ func (a *sourceAPI) hook(w http.ResponseWriter, r *http.Request) {
 	body.Header = r.Header.Get
 	// 用**同一次**查表的源接收：token 在验签与落库之间不再查第二次，
 	// 避免「验的是 A 的 secret、写的是 B 的源」这类缝。
-	receipt, err := a.d.Sources.HookSource(r.Context(), src, body)
+	receipt, err := a.d.Sources.HookSourceConfig(r.Context(), src, cfg, body)
 	if err != nil {
 		a.writeSourceError(w, err)
 		return
