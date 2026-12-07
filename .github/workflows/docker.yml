@@ -1,5 +1,4 @@
 # 构建 Docker 镜像并推送 GHCR
-# 触发：推 main（latest + sha tag）、打 v* tag（版本 tag）、手动 dispatch
 # 密钥：无需额外配置，使用内置 GITHUB_TOKEN（需仓库 Settings → Actions →
 #   General → Workflow permissions 勾选 "Read and write permissions"，
 #   或在 job 里加 permissions: packages: write，本文件已显式声明）。
@@ -55,12 +54,21 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            # git tag v1.2.3 → 1.2.3 和 latest
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            # main 分支 → sha-<短hash> 和 latest
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
+
+      # 版本元数据（#960）：镜像里的 anotify 与自带 anode 都靠这三个值，漏传 build-arg
+      # 会让两者恒报 dev（isUniqueVersion 拒绝 dev ⇒「已是最新」永不命中）。
+      # 唯一实现是 scripts/build-version.sh；build-args 由 scripts/check-release-injection.mjs 守。
+      - name: Compute version metadata
+        id: ver
+        run: |
+          set -euo pipefail
+          ./scripts/build-version.sh --github-output > version.env
+          cat version.env
+          cat version.env >> "$GITHUB_OUTPUT"
 
       - name: Build and push
         uses: docker/build-push-action@v6
@@ -72,3 +80,7 @@ jobs:
           # GitHub Actions 内置缓存后端
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          build-args: |
+            VERSION=${{ steps.ver.outputs.version }}
+            GIT_SHA=${{ steps.ver.outputs.git_sha }}
+            BUILT_AT=${{ steps.ver.outputs.built_at }}

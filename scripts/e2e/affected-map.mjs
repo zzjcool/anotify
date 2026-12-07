@@ -127,7 +127,7 @@ export const SUITE_SURFACES = {
 	},
 	live_agent: {
 		why: "真 anode 的 CLI 面 + 安装/启动/退出生命周期",
-		paths: ["cmd/anode/**", "scripts/install-anode.sh", "web/install-anode.sh"],
+		paths: ["cmd/anode/**", "scripts/install-anode.sh", "web/install-anode.sh", "scripts/build-version.sh"],
 	},
 	node_v4: {
 		why: "真 anode 核心链：hello → 部署 → 真执行 → result → 日志/产物/取消",

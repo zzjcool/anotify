@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Anotify 端到端测试总编排：机器级互斥 → 环境准备 → 构建二进制 → 委托 Node 并行执行器
 # 用法：
 #   ./scripts/e2e/run_all.sh                 # 全量（并行模式）
 #   ./scripts/e2e/run_all.sh --serial        # 全量（串行模式）
@@ -98,13 +97,17 @@ fi
 # 2. 构建三个真实产物（没有 mock）：anotify（cmd/server，带 embeddist）/ devseed（播种身份/Key）
 #    / anode（v4 节点）。v4 已退役 cmd/agent 与旧协议（#331/#332/#333）：节点侧只有 cmd/anode，
 #    帧契约唯一来源是 internal/protocol，旧 AGENT_BIN 随之改名 ANODE_BIN。
+#    版本注入走 scripts/build-version.sh（#960：e2e 二进制曾恒报 dev，从不验证注入）。
 echo "▶ 构建二进制…"
 mkdir -p .e2e-bin
-go build -tags embeddist -o .e2e-bin/anotify ./cmd/server 9>&- || { echo "❌ server 构建失败"; exit 1; }
-go build -o .e2e-bin/devseed ./cmd/devseed 9>&- || { echo "❌ devseed 构建失败"; exit 1; }
-go build -o .e2e-bin/anode ./cmd/anode 9>&- || { echo "❌ anode 构建失败"; exit 1; }
+BUILD_LDFLAGS_SERVER="$(./scripts/build-version.sh --ldflags server)"
+BUILD_LDFLAGS_ANODE="$(./scripts/build-version.sh --ldflags anode)"
+export E2E_BUILD_VERSION="$(./scripts/build-version.sh --field label)"
+go build -tags embeddist -trimpath -ldflags="$BUILD_LDFLAGS_SERVER" -o .e2e-bin/anotify ./cmd/server 9>&- || { echo "❌ server 构建失败"; exit 1; }
+go build -trimpath -ldflags="$BUILD_LDFLAGS_SERVER" -o .e2e-bin/devseed ./cmd/devseed 9>&- || { echo "❌ devseed 构建失败"; exit 1; }
+go build -trimpath -ldflags="$BUILD_LDFLAGS_ANODE" -o .e2e-bin/anode ./cmd/anode 9>&- || { echo "❌ anode 构建失败"; exit 1; }
 export ANOTIFY_BIN="$ROOT/.e2e-bin/anotify" DEVSEED_BIN="$ROOT/.e2e-bin/devseed" ANODE_BIN="$ROOT/.e2e-bin/anode"
-echo "  ✅ 二进制就绪"
+echo "  ✅ 二进制就绪（版本 $E2E_BUILD_VERSION）"
 
 # 3. 委托 Node 并行执行器（go test 已拆到 `make test`，不再阻塞 e2e）。外面套临时目录守卫
 #    （#326）：/tmp 是 tmpfs，守卫给被包命令私有 TMPDIR 并断言没有 anotify-* 残留（见 E2E_TESTING.md）。

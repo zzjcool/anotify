@@ -44,23 +44,20 @@ COPY . .
 # 用指纹产物覆盖（go:embed 在编译期读取 internal/server/dist；
 # web/*.html 已由源码 COPY 进来，但 fe 阶段才是权威产物，故用 fe 覆盖）
 COPY --from=fe /app/internal/server/dist ./internal/server/dist
-# 版本注入（与 Makefile 的 VERSION_LDFLAGS / ANODE_LDFLAGS 同源）：
-#   · server/devseed：internal/version.{Version,Commit,BuiltAt}
-#   · anode：main.version / main.commit（**不同源**的包级变量）
-# 中枢拿 internal/version.String()（= Version+Commit）当升级目标版本，节点在 hello 里
-# 上报 main.version；两者必须**同一个串**，否则「已是最新」永远判不出来。
+# 版本注入（#960）：拼 -X 的实现只有 scripts/build-version.sh 一份，本文件只把
+# build-arg 透传给它 —— 三条构建路径各自拼一份时，GHCR 镜像那条漏传 build-arg，
+# 镜像里的 anotify 与自带 anode 便恒报 dev（`isUniqueVersion` 拒绝 dev 当升级目标，
+# 「已是最新」永不命中）。
+# 三个 arg 都可以不传：脚本回落到 git / 当前时间，无 git 的构建上下文回落 dev，
+# 所以本地 `docker build` 不传 arg 仍然能构建，只是版本不是某个正式版本。
 ARG VERSION=dev
 ARG GIT_SHA=
 ARG BUILT_AT=
-RUN SERVER_LDFLAGS="-X github.com/zzjcool/anotify/internal/version.Version=${VERSION} \
-      -X github.com/zzjcool/anotify/internal/version.Commit=${GIT_SHA} \
-      -X github.com/zzjcool/anotify/internal/version.BuiltAt=${BUILT_AT}" \
-    && ANODE_LABEL="${VERSION}" \
-    && if [ -n "${GIT_SHA}" ]; then ANODE_LABEL="${VERSION}+${GIT_SHA}"; fi \
-    && ANODE_LDFLAGS="-X main.version=${ANODE_LABEL} -X main.commit=${GIT_SHA:-unknown}" \
-    && go build -trimpath -ldflags="-s -w $SERVER_LDFLAGS" -tags embeddist -o /anotify ./cmd/server \
-    && go build -trimpath -ldflags="-s -w $ANODE_LDFLAGS" -o /anode ./cmd/anode \
-    && go build -trimpath -ldflags="-s -w $SERVER_LDFLAGS" -o /devseed ./cmd/devseed
+RUN SERVER_LDFLAGS="$(sh scripts/build-version.sh --ldflags server)" \
+    && ANODE_LDFLAGS="$(sh scripts/build-version.sh --ldflags anode)" \
+    && go build -trimpath -ldflags="-s -w ${SERVER_LDFLAGS}" -tags embeddist -o /anotify ./cmd/server \
+    && go build -trimpath -ldflags="-s -w ${ANODE_LDFLAGS}" -o /anode ./cmd/anode \
+    && go build -trimpath -ldflags="-s -w ${SERVER_LDFLAGS}" -o /devseed ./cmd/devseed
 
 # ---- 运行 ----
 FROM alpine:3.20

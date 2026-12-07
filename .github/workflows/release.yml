@@ -53,15 +53,11 @@ jobs:
         run: |
           set -euo pipefail
           out="anode_${{ matrix.os }}_${{ matrix.arch }}"
-          # 版本注入（与 Makefile 的 ANODE_LDFLAGS 同源）：
-          #   main.version = <release>+<commit>（与中枢 internal/version.String() 同一个串，
-          #   中枢拿它当升级目标版本，节点在 hello 里上报同一个值）；
-          #   main.commit  = git short sha。
-          version="$(git describe --tags --always --dirty)"
-          commit="$(git rev-parse --short HEAD)"
-          go build -trimpath \
-            -ldflags="-s -w -X main.version=${version}+${commit} -X main.commit=${commit}" \
-            -o "$out" ./cmd/anode
+          # 版本注入只有 scripts/build-version.sh 一份（#960）：main.version =
+          # <release>+<commit>，与中枢 internal/version.String() 同一个串。
+          version="$(./scripts/build-version.sh --field version)"
+          ldflags="$(./scripts/build-version.sh --ldflags anode)"
+          go build -trimpath -ldflags="-s -w ${ldflags}" -o "$out" ./cmd/anode
 
           # 冒烟：--version 必须是单行 JSON 且带版本字段（install-anode.sh 靠它核对）；
           # -h 必须能列出三个子命令。只对本机架构跑：交叉编译出来的二进制跑不了。

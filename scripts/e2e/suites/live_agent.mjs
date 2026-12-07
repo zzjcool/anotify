@@ -40,6 +40,11 @@ const SUITE = "live_agent";
 const NS = V.DEFAULT_NS;
 const ANODE_BIN = H.ANODE_BIN;
 
+// 构建标签（run_all.sh 导出；单独跑套件时回落到同一个脚本，判据仍是「二进制 == 构建事实」）。
+const BUILD_VERSION =
+	process.env.E2E_BUILD_VERSION ||
+	spawnSync("sh", [path.join(H.ROOT_DIR, "scripts/build-version.sh"), "--field", "label"], { encoding: "utf8" }).stdout.trim();
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function pollUntil(what, fn, { timeoutMs = 15000, intervalMs = 100 } = {}) {
@@ -140,7 +145,8 @@ function partCLI() {
 		H.eq("anode --version → 退出码 0", r.status, 0);
 		const doc = jsonLine(r.stdout);
 		H.check("--version 输出 JSON 回执（version/commit 两个键）", !!doc && typeof doc.version === "string" && typeof doc.commit === "string", r.stdout.slice(0, 200));
-		H.eq("版本来自构建期注入（本次构建是 dev）", doc?.version, "dev");
+		H.eq("版本来自构建期注入（#960：非 dev，且等于构建标签）", doc?.version, BUILD_VERSION);
+		H.check("--version 的版本不是 dev（升级目标不能用 dev）", typeof doc?.version === "string" && doc.version !== "dev", r.stdout.slice(0, 200));
 	}
 	{
 		const r = runCLI([]);
