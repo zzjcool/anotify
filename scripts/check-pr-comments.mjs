@@ -1,0 +1,238 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { countLines, langOf, ROOT, SOURCE_EXCLUDE, SOURCE_EXTS } from "./check-comment-density.mjs";
+import { runsAsMain } from "./lib/direct-run.mjs";
+
+const CODES = { PR_COMMENTS_ADDED: "PR_COMMENTS_ADDED" };
+const ANCHOR_LINE = /(^|[\s*/])@(guard|decision|count)\b/;
+const GUARD_SCRIPT = /^scripts\/check-[^/]+\.mjs$/;
+const MAX_HINTS = 6;
+
+const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+
+function stripAnchors(text) {
+	return text
+		.split("\n")
+		.filter((line) => !ANCHOR_LINE.test(line))
+		.join("\n");
+}
+
+function counts(text, file) {
+	const lang = langOf(file);
+	if (!lang) return null;
+	const c = countLines(stripAnchors(text), lang);
+	return { doc: c.doc, impl: c.impl };
+}
+
+function baseText(cwd, ref, file) {
+	try {
+		return git(["show", `${ref}:${file}`], cwd);
+	} catch {
+		return null;
+	}
+}
+
+function changedFiles(cwd, ref) {
+	const raw = git(["diff", "--name-status", "-z", "-M", ref], cwd).split("\0");
+	const out = [];
+	for (let i = 0; i < raw.length; ) {
+		const status = raw[i++];
+		if (!status) break;
+		if (status.startsWith("R") || status.startsWith("C")) {
+			out.push({ status: status[0], from: raw[i++], to: raw[i++] });
+			continue;
+		}
+		out.push({ status: status[0], from: raw[i], to: raw[i] });
+		i++;
+	}
+	for (const f of git(["ls-files", "-z", "--others", "--exclude-standard"], cwd).split("\0").filter(Boolean)) {
+		out.push({ status: "A", from: f, to: f });
+	}
+	return out;
+}
+
+function isCounted(file) {
+	return SOURCE_EXTS.includes(path.extname(file)) && !SOURCE_EXCLUDE.some((p) => file.startsWith(p));
+}
+
+function ciBase(cwd) {
+	const evPath = process.env.GITHUB_EVENT_PATH;
+	if (!evPath) return null;
+	const ev = JSON.parse(readFileSync(evPath, "utf8"));
+	const sha = ev?.pull_request?.base?.sha;
+	if (!sha) return null;
+	try {
+		git(["cat-file", "-e", `${sha}^{commit}`], cwd);
+	} catch {
+		git(["fetch", "--no-tags", "--depth=1", "origin", sha], cwd);
+	}
+	return sha;
+}
+
+function resolveBase(cwd, ref) {
+	for (const cand of [ref, "HEAD~1"]) {
+		try {
+			return git(["merge-base", cand, "HEAD"], cwd).trim();
+		} catch {}
+	}
+	throw new Error(`算不出基准（试过 ${ref} / HEAD~1）：浅克隆时给 checkout 加 fetch-depth: 0，或用 --base 显式给`);
+}
+
+export function checkRun(cwd, baseRef) {
+	const base = resolveBase(cwd, baseRef);
+	const violations = [];
+	for (const entry of changedFiles(cwd, base)) {
+		const { status, from, to } = entry;
+		if (status === "D") continue;
+		if (!isCounted(to)) continue;
+		if (status === "A" && GUARD_SCRIPT.test(to)) continue;
+		const headText = (() => {
+			try {
+				return readFileSync(path.join(cwd, to), "utf8");
+			} catch {
+				return null;
+			}
+		})();
+		if (headText === null) continue;
+		const head = counts(headText, to);
+		if (!head) continue;
+		let delta = head;
+		if (status !== "A") {
+			const before = baseText(cwd, base, from);
+			const prev = before === null ? null : counts(before, from);
+			if (prev) delta = { doc: head.doc - prev.doc, impl: head.impl - prev.impl };
+		}
+		if (delta.doc > 0 || delta.impl > 0) violations.push({ file: to, status, ...delta });
+	}
+	return { base, violations };
+}
+
+function hints(cwd, base, file) {
+	try {
+		return git(["diff", "-U0", base, "--", file], cwd)
+			.split("\n")
+			.filter((l) => /^\+\s*(\/\/|\/\*|\*|#)/.test(l) && !l.startsWith("+++"))
+			.slice(0, MAX_HINTS);
+	} catch {
+		return [];
+	}
+}
+
+export function selfTest() {
+	let failed = 0;
+	const check = (name, cond, detail = "") => {
+		if (cond) console.log(`  ✅ ${name}`);
+		else {
+			failed++;
+			console.error(`  ❌ ${name}${detail ? ` — ${detail}` : ""}`);
+		}
+	};
+	const repo = mkdtempSync(path.join(tmpdir(), "pr-comments-"));
+	const commit = (msg) => {
+		git(["add", "-A"], repo);
+		git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg], repo);
+	};
+	try {
+		git(["init", "-q", "-b", "base"], repo);
+		writeFileSync(path.join(repo, "a.go"), "package a\n\n// 旧注释\nvar A = 1\n");
+		commit("base");
+		git(["checkout", "-q", "-b", "feat"], repo);
+
+		writeFileSync(path.join(repo, "a.go"), "package a\n\n// 旧注释\n// 新注释\nvar A = 1\n");
+		commit("add comment");
+		check("① 新增一行注释 → 判红", checkRun(repo, "base").violations.length === 1);
+
+		writeFileSync(path.join(repo, "a.go"), "package a\n\nvar A = 1\n");
+		commit("delete comments");
+		check("② 净减注释 → 放行", checkRun(repo, "base").violations.length === 0);
+
+		writeFileSync(path.join(repo, "b.go"), "package a\n\n// 新文件里的注释\nvar B = 2\n");
+		commit("new file with comment");
+		check("③ 新文件带注释 → 判红（不是「新文件免费」）", checkRun(repo, "base").violations.length === 1);
+
+		writeFileSync(path.join(repo, "b.go"), "package a\n\n/** doc 也拦 */\nvar B = 2\n");
+		commit("doc comment");
+		check("④ doc 注释同样拦", checkRun(repo, "base").violations.length === 1);
+
+		writeFileSync(path.join(repo, "b.go"), "package a\n\n// @guard scripts/x.mjs#CODE\nvar B = 2\n");
+		commit("anchor line");
+		check("⑤ 锚点行（@guard/@decision/@count）不算新增注释", checkRun(repo, "base").violations.length === 0);
+
+		writeFileSync(path.join(repo, "c.go"), "package a\n\n// 未跟踪的新文件\nvar C = 3\n");
+		check("⑥ 未提交（untracked）的新文件也数得见", checkRun(repo, "base").violations.length === 1);
+		rmSync(path.join(repo, "c.go"), { force: true });
+
+		writeFileSync(path.join(repo, "a.go"), "package a\n\n// 又一行\nvar A = 1\n");
+		commit("add one more");
+		check("⑦ 没有 origin/main（CI 浅克隆）时退回 HEAD~1，仍然判红", checkRun(repo, "origin/main").violations.length === 1);
+	} finally {
+		rmSync(repo, { recursive: true, force: true });
+	}
+	if (failed) {
+		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
+		return 1;
+	}
+	console.log("\n✅ 自测通过（新增/净减/新文件/doc/锚点/未跟踪/浅克隆 七态）");
+	return 0;
+}
+
+function usage() {
+	console.error(
+		[
+			"用法：",
+			"  node scripts/check-pr-comments.mjs              对 merge-base(origin/main)..HEAD 判「净新增注释 = 0」",
+			"  node scripts/check-pr-comments.mjs --base <ref> 换基线（默认 origin/main，也可用 PR_BASE）",
+			"  node scripts/check-pr-comments.mjs --root <dir> 换仓库根（默认本仓库）",
+			"  node scripts/check-pr-comments.mjs --self-test  判据红/绿双侧自证",
+			"退出码：0 没有净新增注释 / 1 有 / 2 用法错误",
+		].join("\n"),
+	);
+}
+
+function main() {
+	const argv = process.argv.slice(2);
+	let base = process.env.PR_BASE || "origin/main";
+	let root = ROOT;
+	for (let i = 0; i < argv.length; i++) {
+		const a = argv[i];
+		if (a === "--self-test") return selfTest();
+		if (a === "--help" || a === "-h") return usage(), 0;
+		if (a === "--base") base = argv[++i];
+		else if (a === "--root") root = path.resolve(argv[++i]);
+		else {
+			console.error(`未知参数：${a}`);
+			usage();
+			return 2;
+		}
+	}
+	if (process.env.GITHUB_EVENT_NAME === "push") {
+		console.log("ℹ️  push 事件（提交已在 main 上）：差量门禁不适用，跳过");
+		return 0;
+	}
+	let mergeBase;
+	let violations;
+	try {
+		({ base: mergeBase, violations } = checkRun(root, ciBase(root) ?? base));
+	} catch (e) {
+		console.error(`❌ 无法判定：${e.message}`);
+		return 2;
+	}
+	if (!violations.length) {
+		console.log(`✅ 净新增注释 0 行（基线 ${mergeBase.slice(0, 8)}）：AGENTS.md §3`);
+		return 0;
+	}
+	console.error(`❌ [${CODES.PR_COMMENTS_ADDED}] 有 ${violations.length} 个文件净新增了注释（基线 ${mergeBase.slice(0, 8)}）—— 删掉它们：`);
+	for (const v of violations) {
+		console.error(`  · ${v.file}  doc +${v.doc} / impl +${v.impl}`);
+		for (const h of hints(root, mergeBase, v.file)) console.error(`      ${h}`);
+	}
+	console.error("\n解释写进 commit message / PR body / docs；只有 @guard/@decision/@count 锚点行例外。");
+	return 1;
+}
+
+if (runsAsMain(import.meta.url)) process.exit(main());
