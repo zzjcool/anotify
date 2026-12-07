@@ -84,7 +84,10 @@ function resolveBase(cwd, ref) {
 }
 
 export function checkRun(cwd, baseRef) {
-	const base = resolveBase(cwd, baseRef);
+	return runAgainst(cwd, resolveBase(cwd, baseRef));
+}
+
+export function runAgainst(cwd, base) {
 	const violations = [];
 	for (const entry of changedFiles(cwd, base)) {
 		const { status, from, to } = entry;
@@ -214,10 +217,12 @@ function main() {
 		console.log("ℹ️  push 事件（提交已在 main 上）：差量门禁不适用，跳过");
 		return 0;
 	}
-	let mergeBase;
+	let mergeBase = null;
 	let violations;
 	try {
-		({ base: mergeBase, violations } = checkRun(root, ciBase(root) ?? base));
+		mergeBase = ciBase(root);
+		if (mergeBase) violations = runAgainst(root, mergeBase).violations;
+		else ({ base: mergeBase, violations } = checkRun(root, base));
 	} catch (e) {
 		console.error(`❌ 无法判定：${e.message}`);
 		return 2;
