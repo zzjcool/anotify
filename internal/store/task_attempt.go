@@ -505,7 +505,7 @@ type ReapedInputs struct {
 	TaskID        string
 	Attempt       int
 	NodeID        string
-	NodeTokenHash string
+	NodeTokenHash string `json:"-"`
 	// LeaseID 与 Slot 是**必须**的历史绑定额定项（A3：node+taskId+attempt+leaseId+slot
 	// 四项都得对上）。它们可以属于一个已经过期/已撤销的 attempt，但必须是那一次的真实值。
 	LeaseID string
