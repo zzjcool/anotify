@@ -41,22 +41,13 @@ func (d *DB) ListEventsBeforeInNamespaces(ctx context.Context, namespaceIDs []st
 	if len(namespaceIDs) == 0 {
 		return []*Event{}, nil
 	}
-	q, args := eventPageQuery(namespaceIDs, traceID, source, origin, beforeCreatedAt, beforeID, limit)
-
-	rows, err := d.cachedQueryContext(ctx, q, args...)
+	out, err := d.mergeEventChunks(ctx, namespaceIDs, limit, func(chunk []string) (string, []any) {
+		return eventPageQuery(chunk, traceID, source, origin, beforeCreatedAt, beforeID, limit)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list events before: %w", err)
 	}
-	defer rows.Close()
-	out := []*Event{}
-	for rows.Next() {
-		e, err := scanEventRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // eventPageQuery 拼出 ListEventsBefore 真正执行的 SQL 与参数。
@@ -65,14 +56,7 @@ func (d *DB) ListEventsBeforeInNamespaces(ctx context.Context, namespaceIDs []st
 // 测试里写着更省事，但那是在断言测试自己的副本——真实查询换了谓词测试照样绿。
 func eventPageQuery(namespaceIDs []string, traceID, source, origin string,
 	beforeCreatedAt int64, beforeID string, limit int) (string, []any) {
-	q := `SELECT ` + eventColumns + ` FROM events WHERE namespace_id IN (` + placeholdersFor(len(namespaceIDs)) + `)`
-	args := anyArgs(namespaceIDs)
-	q, args = eventFilterClause(q, args, traceID, source, origin)
-	// 游标：严格「更旧」。同一 created_at 可能有多行（同秒批量落库是常态），
-	// 所以破平局必须带 id——只按 created_at 比较会在页边界丢行或重复行。
-	q += ` AND (created_at < ? OR (created_at = ? AND id < ?))`
-	args = append(args, beforeCreatedAt, beforeCreatedAt, beforeID)
-	q += ` ORDER BY created_at DESC, id DESC LIMIT ?`
-	args = append(args, limit)
-	return q, args
+	return eventMergeQuery(namespaceIDs, traceID, source, origin,
+		` AND (created_at < ? OR (created_at = ? AND id < ?))`,
+		[]any{beforeCreatedAt, beforeCreatedAt, beforeID}, limit)
 }

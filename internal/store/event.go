@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -329,7 +330,6 @@ func (d *DB) insertEventRow(ctx context.Context, e *Event, payload string) error
 	return insertEventRowOn(ctx, d, e, payload)
 }
 
-// insertEventRowOn 插一行事件（ex 可以是 *DB 或 txExec）。
 func insertEventRowOn(ctx context.Context, ex queryExec, e *Event, payload string) error {
 	var deliveryID any
 	if e.DeliveryID != nil && *e.DeliveryID != "" {
@@ -376,8 +376,6 @@ func insertIngestEventOn(ctx context.Context, ex queryExec, e *Event, payload st
 	return nil
 }
 
-// readEventReceiptOn 读一条事件行上持久化的接收回执（事务内）。
-//
 // 空列 / `{}` = 这行不是接收事务写的（没有 receipt 事实）→ ErrSourceEventReceiptMissing：
 // 宁可明确报错也不凭空造一份「看起来像第一次」的回执。
 func readEventReceiptOn(ctx context.Context, ex queryExec, namespaceID, eventID string) (json.RawMessage, error) {
@@ -414,7 +412,6 @@ func getEventByIDOn(ctx context.Context, ex queryExec, namespaceID, id string) (
 	return scanEventRow(rows)
 }
 
-// scanEventRow 从一行结果解析 Event。
 func scanEventRow(rows *sql.Rows) (*Event, error) {
 	var (
 		e          Event
@@ -512,21 +509,52 @@ func (d *DB) ListEventsInNamespaces(ctx context.Context, namespaceIDs []string, 
 	if len(namespaceIDs) == 0 {
 		return []*Event{}, nil
 	}
-	q, args := eventListQuery(namespaceIDs, traceID, source, origin, limit)
-	rows, err := d.cachedQueryContext(ctx, q, args...)
+	out, err := d.mergeEventChunks(ctx, namespaceIDs, limit, func(chunk []string) (string, []any) {
+		return eventListQuery(chunk, traceID, source, origin, limit)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list events: %w", err)
 	}
-	defer rows.Close()
+	return out, nil
+}
+
+func (d *DB) mergeEventChunks(ctx context.Context, namespaceIDs []string, limit int,
+	build func([]string) (string, []any)) ([]*Event, error) {
 	out := []*Event{}
-	for rows.Next() {
-		e, err := scanEventRow(rows)
+	for start := 0; start < len(namespaceIDs); start += eventMergeArmsCap {
+		end := start + eventMergeArmsCap
+		if end > len(namespaceIDs) {
+			end = len(namespaceIDs)
+		}
+		q, args := build(namespaceIDs[start:end])
+		rows, err := d.cachedQueryContext(ctx, q, args...)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, e)
+		for rows.Next() {
+			e, serr := scanEventRow(rows)
+			if serr != nil {
+				rows.Close()
+				return nil, serr
+			}
+			out = append(out, e)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
 	}
-	return out, rows.Err()
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt > out[j].CreatedAt
+		}
+		return out[i].ID > out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 // eventFilterClause 追加 trace / source / origin 三个过滤谓词（列表与游标分页共用唯一一份）。
@@ -559,9 +587,36 @@ func eventFilterClause(q string, args []any, traceID, source, origin string) (st
 
 // eventListQuery 拼事件列表的 SQL（与 event_page.go 的游标版只差游标谓词）。
 func eventListQuery(namespaceIDs []string, traceID, source, origin string, limit int) (string, []any) {
-	q := `SELECT ` + eventColumns + ` FROM events WHERE namespace_id IN (` + placeholdersFor(len(namespaceIDs)) + `)`
-	args := anyArgs(namespaceIDs)
+	return eventMergeQuery(namespaceIDs, traceID, source, origin, "", nil, limit)
+}
+
+// eventMergeArmsCap 限制单条 UNION ALL 的段数：复合 SELECT 项数有上限，段数上百后规划代价陡增
+// （#963 review：200 段 47ms）。超过就分块，块间按同一序归并（每块只带 limit 行进来）。
+const eventMergeArmsCap = 64
+
+// eventMergeQuery 让每个 ns 各出一条**有界**子查询（走 idx_events_retention，凑够 limit 行即停），
+// 外层不再排序：把 `namespace_id IN (…)` 的全部匹配行收进排序器是 #963 review 的退化点，
+// 而跨 ns 的归并只需要把每段的 limit 行按同一序合一次（mergeEventChunks）。
+func eventMergeQuery(namespaceIDs []string, traceID, source, origin, cursor string, cursorArgs []any, limit int) (string, []any) {
+	if len(namespaceIDs) == 1 {
+		return eventSegmentQuery(namespaceIDs[0], traceID, source, origin, cursor, cursorArgs, limit)
+	}
+	arms := make([]string, 0, len(namespaceIDs))
+	args := make([]any, 0, len(namespaceIDs)*(4+len(cursorArgs)))
+	for _, nsID := range namespaceIDs {
+		q, a := eventSegmentQuery(nsID, traceID, source, origin, cursor, cursorArgs, limit)
+		arms = append(arms, `SELECT * FROM (`+q+`)`)
+		args = append(args, a...)
+	}
+	return strings.Join(arms, ` UNION ALL `), args
+}
+
+func eventSegmentQuery(namespaceID, traceID, source, origin, cursor string, cursorArgs []any, limit int) (string, []any) {
+	q := `SELECT ` + eventColumns + ` FROM events WHERE namespace_id = ?`
+	args := []any{namespaceID}
 	q, args = eventFilterClause(q, args, traceID, source, origin)
+	q += cursor
+	args = append(args, cursorArgs...)
 	q += ` ORDER BY created_at DESC, id DESC LIMIT ?`
 	args = append(args, limit)
 	return q, args

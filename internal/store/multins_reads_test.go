@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -152,6 +154,14 @@ func TestSummarizeTracesInNamespacesMatchesPerNamespace(t *testing.T) {
 		t.Fatalf("跨 ns 摘要回 %d 个命名空间，want %d", len(got), len(nsIDs))
 	}
 
+	sums, err := db.SummarizeTraces(ctx, nsIDs[0], []string{"tr_missing"})
+	if err != nil {
+		t.Fatalf("summarize missing trace: %v", err)
+	}
+	if sums == nil {
+		t.Fatal("SummarizeTraces 无命中时返回了 nil map（旧实现恒为空 map，调用方会以为查询失败）")
+	}
+
 	empty, err := db.SummarizeTracesInNamespaces(ctx, nsIDs, nil)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("空 traceId 列表 = %v / %v, want 空 map", empty, err)
@@ -215,5 +225,63 @@ func TestCountTasksByPhaseByNamespaceMatchesSingleEntry(t *testing.T) {
 	}
 	if _, err := db.CountTasksByPhaseByNamespace(ctx, []string{AllNamespaces}); !errors.Is(err, ErrNamespaceRequired) {
 		t.Fatalf("AllNamespaces 元素应报 ErrNamespaceRequired, got %v", err)
+	}
+}
+
+func TestEventCrossNamespaceQueriesStayBoundedPerNamespace(t *testing.T) {
+	db, nsIDs := seedMultiNSEnv(t, 10)
+	if _, err := db.ExecContext(context.Background(), "ANALYZE"); err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	spread := []string{nsIDs[0], nsIDs[3], nsIDs[9]}
+
+	for _, tc := range []struct {
+		name string
+		ids  []string
+	}{
+		{"单 ns", spread[:1]},
+		{"2 ns", spread[:2]},
+		{"10 ns", nsIDs},
+	} {
+		for _, form := range []struct {
+			name  string
+			query func() (string, []any)
+		}{
+			{"list", func() (string, []any) { return eventListQuery(tc.ids, "", "", "", 51) }},
+			{"page", func() (string, []any) {
+				return eventPageQuery(tc.ids, "", "", "", math.MaxInt64, "", 51)
+			}},
+		} {
+			t.Run(tc.name+"/"+form.name, func(t *testing.T) {
+				q, args := form.query()
+				if got := strings.Count(q, "FROM events"); got != len(tc.ids) {
+					t.Fatalf("语句里 %d 段 events 查询，want %d（每 ns 一段有界子查询）:\n%s", got, len(tc.ids), q)
+				}
+				if got := strings.Count(q, "LIMIT ?"); got != len(tc.ids) {
+					t.Fatalf("语句里 %d 个 LIMIT，want %d（每段各一个 = 读入量有界）:\n%s", got, len(tc.ids), q)
+				}
+				plan := strings.Join(explainQueryPlan(t, db, q, args...), "\n")
+				t.Logf("%s 的计划（sqlite_stat1 已刷新，计划不许翻成 SCAN events）：\n%s", tc.name, plan)
+				if got := strings.Count(plan, "SEARCH events USING INDEX idx_events_retention"); got != len(tc.ids) {
+					t.Fatalf("计划里 %d 次 idx_events_retention 点查，want %d（每 ns 一次 = 不扫全表）:\n%s",
+						got, len(tc.ids), plan)
+				}
+				if strings.Contains(plan, "SCAN events") {
+					t.Fatalf("计划里有 events 全扫（会随事件量线性变慢）:\n%s", plan)
+				}
+				if strings.Contains(plan, "USE TEMP B-TREE FOR ORDER BY") {
+					t.Fatalf("计划里有全局排序（= 把所有匹配行收进排序器）:\n%s", plan)
+				}
+			})
+		}
+	}
+
+	ctx := context.Background()
+	got, err := db.ListEventsInNamespaces(ctx, nsIDs, "", "", "", 3)
+	if err != nil {
+		t.Fatalf("list events: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("limit=3 回 %d 行（10 ns × 6 行数据），want 3：归并后必须截到 limit", len(got))
 	}
 }

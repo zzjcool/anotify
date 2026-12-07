@@ -20,7 +20,11 @@ func (d *DB) SummarizeTraces(ctx context.Context, namespaceID string, traceIDs [
 	if err != nil {
 		return nil, err
 	}
-	return byNamespace[namespaceID], nil
+	sums := byNamespace[namespaceID]
+	if sums == nil {
+		sums = map[string]TraceSummary{}
+	}
+	return sums, nil
 }
 
 func (d *DB) SummarizeTracesInNamespaces(ctx context.Context, namespaceIDs, traceIDs []string) (map[string]map[string]TraceSummary, error) {
