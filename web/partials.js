@@ -4282,6 +4282,160 @@
 		return box;
 	}
 
+	function pagedList(spec) {
+		const o = spec && typeof spec === "object" ? spec : {};
+		if (typeof o.fetch !== "function")
+			throw new Error("pagedList: fetch(cursor) 必需");
+		const items = [];
+		const seen = new Set();
+		const inline = o.onFail !== "toast";
+		const state = o.state && typeof o.state.set === "function" ? o.state : null;
+		const keyOf = (row) => {
+			const raw =
+				typeof o.keyOf === "function"
+					? o.keyOf(row)
+					: row && row.metadata
+						? row.metadata.name
+						: row;
+			return String(raw == null ? "" : raw);
+		};
+		let cursor = "";
+		let more = false;
+		let pages = 1;
+		let generation = 0;
+		let busy = false;
+
+		const errorBox = () => {
+			const node = typeof o.errorBox === "function" ? o.errorBox() : o.errorBox;
+			return node && node.nodeType === 1 ? node : null;
+		};
+		const notify = () => {
+			if (typeof o.onChange === "function") o.onChange();
+		};
+		const setBusy = (flag) => {
+			busy = flag;
+			if (typeof o.onBusy === "function") o.onBusy(flag);
+		};
+		const remember = () => {
+			if (state) state.set("pages", String(pages));
+		};
+		const clearError = () => {
+			const target = inline ? errorBox() : null;
+			if (target) target.replaceChildren();
+		};
+		const report = (err, retry) => {
+			const target = inline ? errorBox() : null;
+			if (target) {
+				target.replaceChildren(loadErrorNode(err, retry));
+				return;
+			}
+			toast(err && err.message ? String(err.message) : String(err), "error");
+		};
+
+		function absorb(page, mode) {
+			if (mode === "replace") {
+				items.length = 0;
+				seen.clear();
+				pages = 1;
+			}
+			for (const row of page.items) {
+				const key = keyOf(row);
+				if (seen.has(key)) continue;
+				seen.add(key);
+				items.push(row);
+			}
+			if (mode === "keep" && more) return;
+			cursor = typeof page.cursor === "string" ? page.cursor : "";
+			more = !!cursor;
+		}
+
+		async function fetchPage(value, mode) {
+			const gen = generation;
+			clearError();
+			setBusy(true);
+			try {
+				const page = await o.fetch(value);
+				if (gen !== generation) return false;
+				absorb(page, mode);
+				if (mode === "append") {
+					pages++;
+					remember();
+				}
+				notify();
+				return true;
+			} finally {
+				if (gen === generation) setBusy(false);
+			}
+		}
+
+		async function restore() {
+			if (!state) return pages;
+			pages = await replayPages(state.get("pages"), () => loadMore());
+			remember();
+			return pages;
+		}
+
+		async function load(opts) {
+			const mode = opts && opts.keep ? "keep" : "replace";
+			const ok = await fetchPage("", mode);
+			if (ok && mode === "replace" && state) await restore();
+			return items;
+		}
+
+		async function loadMore() {
+			if (busy || !more) return false;
+			try {
+				return await fetchPage(cursor, "append");
+			} catch (err) {
+				report(err, () => loadMore());
+				return false;
+			}
+		}
+
+		async function reset() {
+			generation++;
+			items.length = 0;
+			seen.clear();
+			cursor = "";
+			more = false;
+			pages = 1;
+			if (state) state.set("pages", "1");
+			await load();
+			return items;
+		}
+
+		function remove(key) {
+			const wanted = String(key == null ? "" : key);
+			const at = items.findIndex((row) => keyOf(row) === wanted);
+			if (at < 0) return false;
+			items.splice(at, 1);
+			seen.delete(wanted);
+			notify();
+			return true;
+		}
+
+		return {
+			items,
+			load,
+			loadMore,
+			reset,
+			restore,
+			remove,
+			get pages() {
+				return pages;
+			},
+			get more() {
+				return more;
+			},
+			get cursor() {
+				return cursor;
+			},
+			get busy() {
+				return busy;
+			},
+		};
+	}
+
 	async function replayPages(want, nextPage) {
 		const target = Math.max(1, Math.min(20, Number(want) || 1)); // pages 只记翻到第几页：游标是服务端不透明串
 		let done = 1;
@@ -6611,6 +6765,7 @@
 		closeActionMenus,
 		reflowActionMenus,
 		noMatchNode,
+		pagedList,
 		replayPages,
 		icon,
 		capLabel,

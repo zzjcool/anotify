@@ -462,6 +462,7 @@
             </thead>
             <tbody id="keys-body"></tbody>
           </table>
+          <div id="keys-more-error" role="status"></div>
           <div class="table-foot">
             <span id="keys-summary"></span>
             <button id="keys-load-more" class="btn btn-ghost btn-sm hidden" type="button">{{t "paging.load_more"}}</button>
@@ -671,15 +672,10 @@
         "notify:send": { labelKey: "keys.scope.send", cls: "kx-chip kx-chip-send" },
       };
 
-      let KEYS = [];
-      let LOAD_ERROR = null; // 载入失败原因（有值就渲染错误态，绝不伪造数据）
+      let LOAD_ERROR = null;
       let NEW_KEY_PLAIN = "";
       let CREATED_IN_MODAL = false;
       let LAST_FOCUS = null; // 弹层关闭后焦点归还到这个元素
-      let FETCH_ERROR = null; // 最近一次请求失败的原因（渲染错误态用，不伪造数据）
-      /* #377：首屏只拉一页（≤20 条），DOM 不随总条数线性增长；
-         搜索只在已加载的页上本地过滤，加载更多翻下一页。
-         #585：`q` / `pages` 写进 URL —— 返回、后退、刷新、分享链接都看到同一份筛选与已加载深度。 */
       const KEYS_PAGE = 20;
       const listState = window.Anotify.listState({
         page: "keys.html",
@@ -687,10 +683,7 @@
         defaults: { pages: "1" },
         bind: { q: "keys-search" },
       });
-      let KEYS_CURSOR = "";
-      let KEYS_MORE = false;
       let KEYS_QUERY = listState.get("q");
-      let KEYS_PAGES = 1;
 
       function clearKeySearch() {
         KEYS_QUERY = "";
@@ -700,43 +693,27 @@
 
       const fmt = window.Anotify.fmt; // 展示层唯一时间实现；模型里存原始时间（不存显示串）
 
-      // 401 委托给 Anotify.api（内置路由守卫会跳登录页）；
-      // 其他失败记下原因，由 renderKeys 渲染「载入失败 + 重试」——不伪造数据（#273）。
-      async function fetchApi(path, options) {
-        FETCH_ERROR = null;
-        try {
-          const res = await fetch(
-            path,
-            Object.assign({ credentials: "include" }, options),
-          );
-          if (res.status === 401)
-            return Anotify.api(path, options).catch((e) => {
-              FETCH_ERROR = e;
-              return null;
-            });
-          if (!res.ok) {
-            const e = new Error("HTTP " + res.status);
-            e.status = res.status;
-            FETCH_ERROR = e;
-            return null;
-          }
-          return await res.json();
-        } catch (e) {
-          FETCH_ERROR = e;
-          return null;
-        }
-      }
-
-      async function fetchKeyPage(cursor) {
-        const qs = new URLSearchParams({ limit: String(KEYS_PAGE) });
-        if (cursor) qs.set("continue", cursor);
-        const data = await fetchApi(API + "/keys?" + qs.toString(), {
-          credentials: "same-origin",
-        });
-        if (!data) return null;
-        const cont = typeof data.continue === "string" ? data.continue : "";
-        return { data, cursor: cont };
-      }
+      const keyList = window.Anotify.pagedList({
+        fetch: async (cursor) => {
+          const qs = new URLSearchParams({ limit: String(KEYS_PAGE) });
+          if (cursor) qs.set("continue", cursor);
+          const data = await Anotify.api(API + "/keys?" + qs.toString());
+          if (!data || !Array.isArray(data.keys))
+            throw new Error(t("common.request_failed", "请求失败"));
+          return {
+            items: data.keys.map(normalizeKey),
+            cursor: typeof data.continue === "string" ? data.continue : "",
+          };
+        },
+        keyOf: (k) => k.id,
+        errorBox: () => document.getElementById("keys-more-error"),
+        state: listState,
+        onChange: renderKeys,
+        onBusy: (flag) => {
+          const btn = document.getElementById("keys-load-more");
+          if (btn) btn.disabled = flag;
+        },
+      });
 
       function normalizeKey(k) {
         return {
@@ -751,51 +728,19 @@
       }
 
       async function loadKeys() {
-        const page = await fetchKeyPage("");
-        if (page) {
-          KEYS = (page.data.keys || []).map(normalizeKey);
-          KEYS_CURSOR = page.cursor;
-          KEYS_MORE = !!page.cursor;
+        try {
+          await keyList.load();
           LOAD_ERROR = null;
-          KEYS_PAGES = await window.Anotify.replayPages(listState.get("pages"), loadMoreKeys);
-          listState.set("pages", String(KEYS_PAGES));
-        } else {
-          // 失败就是失败：不伪造数据（演示数据只在 make mock 的 /mock.js 里，见 #273）
-          KEYS = [];
-          KEYS_CURSOR = "";
-          KEYS_MORE = false;
-          LOAD_ERROR = FETCH_ERROR || new Error(t("common.request_failed", "请求失败"));
+        } catch (e) {
+          LOAD_ERROR = e;
         }
         renderKeys();
-      }
-
-      async function loadMoreKeys() {
-        if (!KEYS_MORE) return false;
-        const btn = document.getElementById("keys-load-more");
-        if (btn) btn.disabled = true;
-        const page = await fetchKeyPage(KEYS_CURSOR);
-        if (!page) {
-          if (btn) btn.disabled = false;
-          return false;
-        }
-        const seen = new Set(KEYS.map((k) => k.id));
-        for (const k of (page.data.keys || []).map(normalizeKey)) {
-          if (seen.has(k.id)) continue;
-          KEYS.push(k);
-          seen.add(k.id);
-        }
-        KEYS_CURSOR = page.cursor;
-        KEYS_MORE = !!page.cursor;
-        KEYS_PAGES++;
-        listState.set("pages", String(KEYS_PAGES));
-        renderKeys();
-        return true;
       }
 
       function visibleKeys() {
         const q = KEYS_QUERY.trim().toLowerCase();
-        if (!q) return KEYS;
-        return KEYS.filter((k) =>
+        if (!q) return keyList.items;
+        return keyList.items.filter((k) =>
           [k.name, k.prefix, ...k.scopes].filter(Boolean).join(" ").toLowerCase().includes(q),
         );
       }
@@ -913,8 +858,8 @@
         const rows = visibleKeys();
         if (summary) summary.textContent = summaryLine();
         if (more) {
-          more.classList.toggle("hidden", !KEYS_MORE);
-          more.disabled = false;
+          more.classList.toggle("hidden", !keyList.more);
+          more.disabled = keyList.busy;
         }
         // 骨架是独立容器：数据到后整块 remove（留在 DOM 里会让「骨架 = 就绪」误判）
         const skel = document.getElementById("keys-skel");
@@ -929,7 +874,7 @@
           setView("error");
           return;
         }
-        if (KEYS.length === 0) {
+        if (keyList.items.length === 0) {
           body.replaceChildren();
           setView("empty");
           return;
@@ -1240,7 +1185,7 @@
         listState.set("q", KEYS_QUERY);
         renderKeys();
       });
-      document.getElementById("keys-load-more").addEventListener("click", loadMoreKeys);
+      document.getElementById("keys-load-more").addEventListener("click", () => keyList.loadMore());
       loadKeys();
       /* 下拉刷新：重新拉取 Key 列表 */
       mountPullRefresh(loadKeys);

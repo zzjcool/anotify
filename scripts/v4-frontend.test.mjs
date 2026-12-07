@@ -1910,6 +1910,113 @@ test("#585 replayPages：页深夹在 1..20，到底或某页失败即停", asyn
 	assert.equal(await A.replayPages("junk", async () => { throw new Error("must not run"); }), 1, "畸形页深当第 1 页");
 });
 
+test("#931 pagedList：首屏 + loadMore 按 key 去重 + 页深写回，?pages=N 由 helper 自己重放", async () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: "/nodes.html", search: "?pages=2" });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const writes = [];
+	sandbox.history = {
+		replaceState: (_state, _title, url) => {
+			writes.push(String(url));
+			const next = new URL(String(url), "https://app.example");
+			location.pathname = next.pathname;
+			location.search = next.search;
+		},
+	};
+	const state = A.listState({ page: "nodes.html", keys: ["q", "pages"], defaults: { pages: "1" } });
+	const pages = [
+		{ items: [{ metadata: { name: "a" } }, { metadata: { name: "b" } }], cursor: "c1" },
+		{ items: [{ metadata: { name: "b" } }, { metadata: { name: "c" } }], cursor: "c2" },
+		{ items: [{ metadata: { name: "d" } }], cursor: "" },
+	];
+	const cursors = [];
+	let renders = 0;
+	const list = A.pagedList({
+		fetch: async (cursor) => {
+			cursors.push(cursor);
+			return pages[cursors.length - 1];
+		},
+		keyOf: (row) => row.metadata.name,
+		state,
+		onChange: () => {
+			renders++;
+		},
+	});
+	await list.load();
+	assert.deepEqual(plain(cursors), ["", "c1"], "?pages=2 的重放只有 helper 一份实现");
+	assert.deepEqual(plain(list.items.map((row) => row.metadata.name)), ["a", "b", "c"], "重放第二页并按 key 去重");
+	assert.equal(list.pages, 2);
+	assert.equal(writes.length, 0, "URL 已经是 pages=2：重放不重复写");
+	await list.loadMore();
+	assert.deepEqual(plain(list.items.map((row) => row.metadata.name)), ["a", "b", "c", "d"]);
+	assert.equal(list.more, false, "cursor 为空 = 没有下一页");
+	assert.equal(await list.loadMore(), false, "到底后再点不发请求");
+	assert.equal(cursors.length, 3);
+	assert.equal(writes.at(-1), "/nodes.html?pages=3", "最后一页的页深也写回");
+	assert.equal(renders, 3, "每次数据变化都通知渲染（首屏 + 重放 + 翻页）");
+});
+
+test("#931 pagedList：翻页失败一律是可重试的内联错误卡（keys 页不再静默）", async () => {
+	const { A, sandbox } = loadAnotify({ pathname: "/keys.html" });
+	const box = sandbox.document.createElement("div");
+	let fail = true;
+	let calls = 0;
+	const list = A.pagedList({
+		fetch: async (cursor) => {
+			calls++;
+			if (cursor && fail) {
+				const error = new Error("HTTP 500");
+				error.status = 500;
+				throw error;
+			}
+			return { items: [{ metadata: { name: "k" + calls } }], cursor: "next" };
+		},
+		keyOf: (row) => row.metadata.name,
+		errorBox: () => box,
+	});
+	await list.load();
+	assert.equal(box.children.length, 0, "成功时不留错误卡");
+	assert.equal(await list.loadMore(), false, "失败返回 false，replayPages 的停表语义不变");
+	assert.ok(box.children.length > 0, "失败必须渲染内联错误卡，不能静默");
+	assert.match(b2Text(box), /载入失败/);
+	assert.deepEqual(plain(list.items.map((row) => row.metadata.name)), ["k1"], "失败不改已有行");
+	fail = false;
+	assert.equal(await list.loadMore(), true, "重试的仍是失败的那个游标");
+	assert.equal(box.children.length, 0, "成功后错误卡自己消失");
+});
+
+test("#931 pagedList：reset 的 generation 丢掉晚到的旧页（竞态不再是第五份实现）", async () => {
+	const { A } = loadAnotify({ pathname: "/events.html" });
+	let hold = null;
+	let first = true;
+	const list = A.pagedList({
+		fetch: (cursor) => {
+			if (cursor === "c1") return new Promise((resolve) => { hold = resolve; });
+			const page = first
+				? { items: [{ metadata: { uid: "u1" } }], cursor: "c1" }
+				: { items: [{ metadata: { uid: "u2" } }], cursor: "" };
+			first = false;
+			return Promise.resolve(page);
+		},
+		keyOf: (row) => row.metadata.uid,
+	});
+	await list.load();
+	const stale = list.loadMore();
+	await list.reset();
+	hold({ items: [{ metadata: { uid: "u3" } }], cursor: "" });
+	assert.equal(await stale, false, "generation 变了的页不落地");
+	assert.deepEqual(plain(list.items.map((row) => row.metadata.uid)), ["u2"], "旧页不得串进新列表");
+});
+
+test("#931：5 个列表页只调 A.pagedList，不再各写 loadMore / fetch*Page / replayPages", () => {
+	for (const page of ["nodes", "sources", "playbooks", "keys", "events"]) {
+		const src = readFileSync(path.join(ROOT, "web-src/pages/" + page + ".html"), "utf8");
+		assert.match(src, /\b(?:A|Anotify)\.pagedList\(/, page + "：游标列表必须走共享 helper");
+		assert.doesNotMatch(src, /function\s+(?:loadMore\w*|fetch\w*Page)\s*\(/, page + "：翻页实现不得留在页面里");
+		assert.doesNotMatch(src, /(?:A|Anotify)\.replayPages\(/, page + "：?pages=N 的重放只留 pagedList 一份");
+	}
+});
+
 /* ================================================================== *
  * F1b · web/mock.js 的 v4 端点
  *
