@@ -1317,15 +1317,24 @@
 			// 长出来，节点在线的末端亮起。反过来的排法（先亮节点再画它的
 			// 出边）会让"进入这个节点的线"早好几拍就画完了，看节点亮的
 			// 那一刻没有任何线在动 —— 正是 issue #157 描述的观感。
-			beats.forEach((b, i) => {
+			const groups = [];
+			for (const b of beats) {
+				const last = groups[groups.length - 1];
+				if (last && last.from === b.from) last.beats.push(b);
+				else groups.push({ from: b.from, beats: [b] });
+			}
+			groups.forEach((grp, i) => {
 				const at = stepMs * (i + 1);
 				const lead = at - stepMs * 0.6;
-				if (ROOT_ID && !b.from) {
-					push(lead, () => drawFromRoot(b.cap));
-				} else if (b.from) {
-					push(lead, () => drawIncoming(b));
-				}
-				push(at, () => lightNode(b.cap));
+				push(lead, () => {
+					for (const b of grp.beats) {
+						if (ROOT_ID && !b.from) drawFromRoot(b.cap);
+						else if (b.from) drawIncoming(b);
+					}
+				});
+				push(at, () => {
+					for (const b of grp.beats) lightNode(b.cap);
+				});
 			});
 
 			// 只把**参与这次执行**的元素压暗。
@@ -1347,7 +1356,7 @@
 			container.classList.add("is-playing");
 			animated = true;
 
-			const total = stepMs * (beats.length + 1) + 520;
+			const total = stepMs * (groups.length + 1) + 520;
 			const startedAt = Date.now();
 			let cursor = 0;
 			enterTimer = setInterval(() => {
@@ -4002,8 +4011,15 @@
 			// 让"看清一步"优先于"快点放完"。
 			// 预览不同：它的节拍是**边的数量**（大图可能几十条），按 900ms/拍
 			// 会变成一分钟的等待。所以把总时长压在 ~7s 内（小图仍然从容）；
+			/* fanout：同一 from 的出边共用一拍（1:N 一次画完）。BFS 保证同 from 连续。 */
+			const groups = [];
+			for (const b of beats) {
+				const last = groups[groups.length - 1];
+				if (last && last.from === b.from) last.beats.push(b);
+				else groups.push({ from: b.from, beats: [b] });
+			}
 			const stepMs = preview
-				? Math.max(160, Math.min(900 / speed, 7000 / Math.max(1, beats.length + 1)))
+				? Math.max(160, Math.min(900 / speed, 7000 / Math.max(1, groups.length + 1)))
 				: Math.max(180, 900 / speed);
 			lastStepMs = stepMs;
 
@@ -4020,26 +4036,26 @@
 					hudActive.textContent = tt("graph.silk_source", "\u6e90") + " \u00b7 " + (trigger.label || ROOT_ID);
 				});
 			}
-			beats.forEach((b, i) => {
+			groups.forEach((grp, i) => {
 				const at = stepMs * (i + 1);
 				const lead = at - stepMs * 0.6;
 				push(lead, () => {
-					drawIncoming(b);
-					const rec = nodeEls.get(b.cap);
+					for (const b of grp.beats) drawIncoming(b);
+					const rec = nodeEls.get(grp.beats[grp.beats.length - 1].cap);
 					if (rec) followTo(rec.node);
 				});
 				push(at, () => {
-					lightNode(b.cap);
-					const rec = nodeEls.get(b.cap);
-					const no = stepNoOf(b.cap);
+					for (const b of grp.beats) lightNode(b.cap);
+					const rec = nodeEls.get(grp.beats[grp.beats.length - 1].cap);
+					const no = stepNoOf(grp.beats[grp.beats.length - 1].cap);
 					hudActive.textContent =
 						(no ? String(no).padStart(2, "0") : "--") +
 						" \u00b7 " +
-						((rec && rec.node.label) || b.cap);
+						((rec && rec.node.label) || grp.beats[grp.beats.length - 1].cap);
 				});
 			});
 
-			const totalMs = stepMs * (beats.length + 1) + 520;
+			const totalMs = stepMs * (groups.length + 1) + 520;
 			const startedAt = Date.now();
 			let cursor = 0;
 			ticker = setInterval(() => {
