@@ -196,12 +196,12 @@ func normalizeFieldSource(raw json.RawMessage, name string, allowJoin bool) (*Fi
 	}
 	if out.Pointer != "" {
 		if out.Pointer, err = ParsePointer(out.Pointer); err != nil {
-			return nil, errf("config.envelope.%s：%v", name, err)
+			return nil, errf("config.envelope.%s：%v", name, reasonText(err))
 		}
 	}
 	if out.JoinFrom != "" {
 		if out.JoinFrom, err = ParsePointer(out.JoinFrom); err != nil {
-			return nil, errf("config.envelope.%s.joinFrom：%v", name, err)
+			return nil, errf("config.envelope.%s.joinFrom：%v", name, reasonText(err))
 		}
 	}
 	return out, nil
@@ -240,7 +240,7 @@ func normalizePayloadSource(raw json.RawMessage) (*PayloadSource, error) {
 	}
 	if out.Pointer != "" {
 		if out.Pointer, err = ParsePointer(out.Pointer); err != nil {
-			return nil, errf("config.envelope.payload：%v", err)
+			return nil, errf("config.envelope.payload：%v", reasonText(err))
 		}
 	}
 	return out, nil

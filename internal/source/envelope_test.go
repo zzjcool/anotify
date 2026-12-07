@@ -15,8 +15,12 @@ func hookSourceWithConfig(t *testing.T, cfg string) *store.Source {
 	return &store.Source{Kind: sourcespec.KindWebhook, Config: json.RawMessage(cfg)}
 }
 
+func parsedConfigOf(src *store.Source) sourcespec.Config {
+	return NewWithClock(nil, nil, nil).ConfigOf(src)
+}
+
 func hookInputFor(src *store.Source, body HookBody) (Input, error) {
-	return hookInput(src, parseConfig(src, nil), body)
+	return hookInput(src, parsedConfigOf(src), body)
 }
 
 // githubHeaders 模拟 handler 注入的头读取。
@@ -105,11 +109,11 @@ func TestHookInputEnvelopeMapping(t *testing.T) {
 // TestHookScheme 钉住「头名由 config.signature.scheme 选，缺省不变」。
 func TestHookScheme(t *testing.T) {
 	plain := hookSourceWithConfig(t, `{"token":"src_x","secret":"s"}`)
-	if got := parseConfig(plain, nil).Scheme(); got != sourcespec.SchemeAnotifySHA256 {
+	if got := parsedConfigOf(plain).Scheme(); got != sourcespec.SchemeAnotifySHA256 {
 		t.Fatalf("缺省 scheme 应是 anotify-sha256, got %q", got)
 	}
 	gh := hookSourceWithConfig(t, `{"token":"src_x","secret":"s","signature":{"scheme":"github-sha256"}}`)
-	if got := parseConfig(gh, nil).Scheme(); got != sourcespec.SchemeGitHubSHA256 {
+	if got := parsedConfigOf(gh).Scheme(); got != sourcespec.SchemeGitHubSHA256 {
 		t.Fatalf("scheme 应为 github-sha256, got %q", got)
 	}
 	if got := new(Service).ConfigOf(nil).Scheme(); got != sourcespec.SchemeAnotifySHA256 {

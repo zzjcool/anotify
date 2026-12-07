@@ -758,11 +758,12 @@ type srcStatusView struct {
 // nsDisplay 是命名空间的对外名字（slug）；传空串时回落到 store id（只可能出现在
 // 测试直接构造 deps 的场景，正常请求路径由 authorizePathNamespace 填好缓存）。
 func srcEnvelopeOf(s *store.Source, nsDisplay string) apiEnvelope {
-	cfg, hookURL := srcReadConfig(s.Kind, s.Config)
+	parsed, warnings := sourcespec.ParseConfigChecked(s.Kind, s.Config)
+	readConfig, hookURL := srcReadConfigFrom(s.Kind, s.Config, parsed)
 	spec := srcSpecView{
 		Kind:    s.Kind,
 		Enabled: s.Enabled,
-		Config:  cfg,
+		Config:  readConfig,
 		Targets: append([]sourcespec.Target{}, s.Targets...),
 	}
 	status := srcStatusView{
@@ -801,7 +802,7 @@ func srcEnvelopeOf(s *store.Source, nsDisplay string) apiEnvelope {
 		DisplayName:       s.DisplayName,
 	}
 	env := newEnvelope(kindSourceDoc, meta, spec, status)
-	_, env.Warnings = sourcespec.ParseConfigChecked(s.Kind, s.Config)
+	env.Warnings = warnings
 	return env
 }
 
@@ -830,6 +831,14 @@ func srcTimestamp(sec int64) string {
 // 其余字段原样保留（payload / sample / payloadSchema / expr / tz），不做二次归一化：
 // 归一化是 store 写路径的唯一职责，读路径再解释一遍迟早与写路径分叉。
 func srcReadConfig(kind string, raw json.RawMessage) (json.RawMessage, string) {
+	cfg := sourcespec.Config{}
+	if kind == sourcespec.KindWebhook {
+		cfg = sourcespec.ParseConfig(kind, raw)
+	}
+	return srcReadConfigFrom(kind, raw, cfg)
+}
+
+func srcReadConfigFrom(kind string, raw json.RawMessage, parsed sourcespec.Config) (json.RawMessage, string) {
 	fields := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
@@ -842,12 +851,11 @@ func srcReadConfig(kind string, raw json.RawMessage) (json.RawMessage, string) {
 	hookURL := ""
 	if kind == sourcespec.KindWebhook {
 		// 只用**真实** token 拼 URL：token 空（异常行）= 空 hookUrl，不编一个假地址。
-		cfg := sourcespec.ParseConfig(kind, raw)
-		if cfg.Token != "" {
-			hookURL = srcHookPathPrefix + cfg.Token
+		if parsed.Token != "" {
+			hookURL = srcHookPathPrefix + parsed.Token
 		}
 		fields["hookUrl"] = srcJSONString(hookURL)
-		fields["secretSet"] = json.RawMessage(strconv.FormatBool(cfg.Secret != ""))
+		fields["secretSet"] = json.RawMessage(strconv.FormatBool(parsed.Secret != ""))
 	}
 	out, err := json.Marshal(fields)
 	if err != nil {

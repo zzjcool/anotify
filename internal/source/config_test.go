@@ -64,6 +64,18 @@ func TestConfigOfMatchesParseConfig(t *testing.T) {
 	}
 }
 
+func TestConfigFallbackLogPerInstance(t *testing.T) {
+	var first, second bytes.Buffer
+	a := NewWithClock(nil, nil, nil).WithLogger(slog.New(slog.NewTextHandler(&first, nil)))
+	b := NewWithClock(nil, nil, nil).WithLogger(slog.New(slog.NewTextHandler(&second, nil)))
+	src := dirtyWebhook("src_shared_id")
+	a.ConfigOf(src)
+	b.ConfigOf(src)
+	if !strings.Contains(first.String(), "src_shared_id") || !strings.Contains(second.String(), "src_shared_id") {
+		t.Fatalf("各实例各自收得到回落告警，得到 %q / %q", first.String(), second.String())
+	}
+}
+
 func TestConfigFallbackUsesInjectedLogger(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))

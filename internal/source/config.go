@@ -16,20 +16,18 @@ type configFallbackLog struct {
 	seen map[string]string
 }
 
-var configFallbacks configFallbackLog
-
-func parseConfig(src *store.Source, log *slog.Logger) sourcespec.Config {
+func (c *configFallbackLog) parse(src *store.Source, log *slog.Logger) sourcespec.Config {
 	cfg, warnings := sourcespec.ParseConfigChecked(src.Kind, src.Config)
-	configFallbacks.report(log, src, warnings)
+	c.report(log, src, warnings)
 	return cfg
 }
 
 func (s *Service) configOf(src *store.Source) sourcespec.Config {
-	return parseConfig(src, s.log)
+	return s.configFallbacks.parse(src, s.log)
 }
 
 func (r *Poller) configOf(src *store.Source) sourcespec.Config {
-	return parseConfig(src, r.log)
+	return r.configFallbacks.parse(src, r.log)
 }
 
 func (c *configFallbackLog) report(log *slog.Logger, src *store.Source, warnings []string) {

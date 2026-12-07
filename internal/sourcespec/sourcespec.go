@@ -245,18 +245,22 @@ func ParseConfigChecked(kind string, raw json.RawMessage) (Config, []string) {
 }
 
 func configFallbackWarning(kind string, cfg Config, raw json.RawMessage, err error) string {
-	reason := strings.TrimPrefix(err.Error(), ErrInvalidConfig.Error()+": ")
-	if note := verifiedFallback(kind, cfg, raw); note != "" {
+	reason := reasonText(err)
+	if note := verifiedFallback(kind, cfg, raw, reason); note != "" {
 		return "config 未通过写入期校验（写侧 400）：" + reason + "；" + note
 	}
 	return "config 未通过写入期校验（写侧 400）：" + reason + "；运行期按宽松读路径解释，生效值可能与回显值不同"
 }
 
-func verifiedFallback(kind string, cfg Config, raw json.RawMessage) string {
-	if kind != KindWebhook || cfg.MaxBodyBytes != 0 || !hasConfigField(raw, "maxBodyBytes") {
+func verifiedFallback(kind string, cfg Config, raw json.RawMessage, reason string) string {
+	if kind != KindWebhook || cfg.MaxBodyBytes != 0 || !strings.Contains(reason, "config.maxBodyBytes") || !hasConfigField(raw, "maxBodyBytes") {
 		return ""
 	}
 	return "运行期已按缺省回落：maxBodyBytes 生效 " + strconv.Itoa(int(cfg.HookBodyLimit()))
+}
+
+func reasonText(err error) string {
+	return strings.TrimPrefix(err.Error(), ErrInvalidConfig.Error()+": ")
 }
 
 func hasConfigField(raw json.RawMessage, key string) bool {

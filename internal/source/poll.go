@@ -46,6 +46,8 @@ type Poller struct {
 	inflight map[string]struct{}
 	warned   map[string]struct{}
 
+	configFallbacks configFallbackLog
+
 	roundsMu sync.Mutex
 	draining bool
 	rounds   sync.WaitGroup

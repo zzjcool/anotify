@@ -524,6 +524,7 @@ func TestParseConfigCheckedFallbackOnlyWhereVerified(t *testing.T) {
 		name, kind, raw string
 	}{
 		{"webhook 未知字段", KindWebhook, `{"token":"src_x","maxBodySize":1024}`},
+		{"webhook 无关错误带 null maxBodyBytes", KindWebhook, `{"token":"src_x","maxBodyBytes":null,"bogus":1}`},
 		{"manual 坏 payload", KindManual, `{"payload":[]}`},
 		{"poll 坏 headers", KindPoll, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"},"headers":{"a":1}}`},
 	} {
@@ -533,6 +534,34 @@ func TestParseConfigCheckedFallbackOnlyWhereVerified(t *testing.T) {
 		}
 		if strings.Contains(warnings[0], "已按缺省回落") {
 			t.Fatalf("%s：这些字段读路径并不回落缺省，不能这么声明：%q", tc.name, warnings[0])
+		}
+	}
+}
+
+func TestParseConfigCheckedFallbackNeedsWriteSideReason(t *testing.T) {
+	cfg, warnings := ParseConfigChecked(KindWebhook, json.RawMessage(`{"token":"src_x","maxBodyBytes":null,"bogus":1}`))
+	if len(warnings) != 1 {
+		t.Fatalf("写侧拒绝必须有 warning，得到 %v", warnings)
+	}
+	if strings.Contains(warnings[0], "已按缺省回落") {
+		t.Fatalf("写侧 400 的理由没点名 maxBodyBytes，不能声称回落：%q", warnings[0])
+	}
+	if got := cfg.HookBodyLimit(); got != DefaultWebhookMaxBodyBytes {
+		t.Fatalf("maxBodyBytes=null 读路径按缺省，得到 %d", got)
+	}
+}
+
+func TestParseConfigCheckedReasonHasNoNestedDomainPrefix(t *testing.T) {
+	for _, tc := range []struct{ name, kind, raw string }{
+		{"webhook envelope 指针", KindWebhook, `{"token":"src_x","envelope":{"type":{"pointer":"$."}}}`},
+		{"poll envelope 指针", KindPoll, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"},"envelope":{"type":{"pointer":"$."}}}`},
+	} {
+		_, warnings := ParseConfigChecked(tc.kind, json.RawMessage(tc.raw))
+		if len(warnings) != 1 {
+			t.Fatalf("%s：写侧拒绝必须有 warning，得到 %v", tc.name, warnings)
+		}
+		if strings.Contains(warnings[0], "invalid source config") {
+			t.Fatalf("%s：reason 只该带一次错误域前缀，得到 %q", tc.name, warnings[0])
 		}
 	}
 }

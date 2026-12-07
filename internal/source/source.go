@@ -34,6 +34,8 @@ type Service struct {
 	router *route.Router
 	now    Clock
 	log    *slog.Logger
+
+	configFallbacks configFallbackLog
 }
 
 // New 用真实时钟构造源服务。

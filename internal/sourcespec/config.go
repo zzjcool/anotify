@@ -258,7 +258,7 @@ func ValidateTargets(targets []Target) error {
 			}
 		}
 		if err := ValidateParamsTemplate(t.Params); err != nil {
-			return errf("targets[%d]（%s）：%v", i, t.Capability, err)
+			return errf("targets[%d]（%s）：%v", i, t.Capability, reasonText(err))
 		}
 		causes = append(causes, validateTargetConcurrency(t.Concurrency, fmt.Sprintf("targets[%d].concurrency", i))...)
 		causes = append(causes, ValidateOutcomes(t.Outcomes, fmt.Sprintf("targets[%d]", i))...)
