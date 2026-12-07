@@ -839,6 +839,62 @@ test("api 204/205 无响应体：成功删除返回 null，不把成功当解析
 	assert.equal(err304.message, "HTTP 304");
 });
 
+test("api raw 模式（#938）回传 { res, status }：不消费正文，成功/失败都由页面判", async () => {
+	const { A, calls } = loadAnotify({
+		fetch: async () => jsonResponse({ kind: "Status", reason: "no_snapshot", message: "没有快照" }, 409),
+	});
+	A.saveScope({ namespace: "default" });
+	const out = await A.api("/v1/namespaces/default/releases/3/yaml", { raw: true, headers: { Accept: "application/yaml" } });
+	assert.equal(out.status, 409, "raw 模式不把 409 变成 reject：状态码分支归页面");
+	assert.equal(out.res.status, 409);
+	assert.deepEqual(plain(await out.res.json()), { kind: "Status", reason: "no_snapshot", message: "没有快照" }, "正文留给页面自己读");
+	const call = calls.find((c) => c.path.includes("/yaml"));
+	assert.equal(call.init.headers.Accept, "application/yaml", "调用方给的头照旧透传");
+	assert.equal("raw" in call.init, false, "raw 是 A.api 的选项，不得漏进 fetch init");
+});
+
+test("api raw 模式仍共用 401 去抖：并发 401 只跳一次登录页，且不 reject", async () => {
+	const { A, hrefWrites, location } = loadAnotify({
+		fetch: async () => jsonResponse({ error: "未登录" }, 401),
+		pathname: "/login.html",
+	});
+	const results = await Promise.all([
+		A.api("/v1/auth/me", { raw: true }),
+		A.api("/v1/auth/login", { raw: true, method: "POST", body: "{}" }),
+	]);
+	assert.deepEqual(results.map((r) => r.status), [401, 401], "公开页从 401 正文里读具体原因，不由 api 抛掉");
+	assert.equal(hrefWrites(), 0, "公开页（login）不写 location.href");
+	assert.equal(location.href, "");
+});
+
+test("errorFrom 把 raw 的 Response 折回 api() 同形状错误（message/reason/status/requestId）", async () => {
+	const { A } = loadAnotify({
+		fetch: async () => ({
+			ok: false,
+			status: 409,
+			headers: { get: (h) => (h === "X-Request-Id" ? "rid-938" : null) },
+			json: async () => ({ kind: "Status", reason: "resource_version_conflict", message: "版本旧了，先重载", details: { current: { resourceVersion: "9" } } }),
+		}),
+	});
+	A.saveScope({ namespace: "default" });
+	const { res } = await A.api("/v1/namespaces/default/capabilities/a", { raw: true, method: "PUT", body: "{}" });
+	const err = await A.errorFrom(res);
+	assert.equal(err.message, "版本旧了，先重载");
+	assert.equal(err.status, 409);
+	assert.equal(err.reason, "resource_version_conflict");
+	assert.equal(err.requestId, "rid-938");
+	assert.equal(err.currentResourceVersion, "9");
+});
+
+test("公开页（login/passkey-enroll）不做 scope 引导：api 不白打 /v1/namespaces", async () => {
+	for (const pathname of ["/login.html", "/passkey-enroll.html"]) {
+		const { A, calls } = loadAnotify({ pathname, fetch: async () => jsonResponse({ ok: true }) });
+		assert.equal(A.readScope().namespace, undefined, "前置：scope 为空");
+		await A.api("/v1/auth/login", { method: "POST", body: "{}" });
+		assert.deepEqual(calls.map((c) => c.path), ["/v1/auth/login"], `${pathname} 没有会话可引导，不该多打一条 401`);
+	}
+});
+
 /* ------------------------------------------------------------------ *
  * 列表严格性：itemsOf / apiList / warningsOf
  * ------------------------------------------------------------------ */
@@ -4938,9 +4994,11 @@ test("F2c2: confirmed Node actions expose actual offline/unavailable/failed upgr
 
 test("F2c2: retained login AUTH1 identity.error rejection and admin delivery facts", async () => {
  const page = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
- const fn = page.slice(page.indexOf("async function postJSON"), page.indexOf("return res.json();", page.indexOf("async function postJSON")) + "return res.json();".length) + "\n}";
- const run = vm.runInNewContext("(" + fn + ")", { fetch: async () => ({ ok: false, status: 400, json: async () => ({ error: "Actual retained rejection sentinel" }) }) });
- await rejectsWith(run("/v1/auth/password/login", {}), { message: "Actual retained rejection sentinel", status: 400 });
+ const start = page.indexOf("async function postJSON");
+ const fn = page.slice(start, page.indexOf("return res.json();", start) + "return res.json();".length) + "\n}";
+ const { ctx } = loadAnotify({ pathname: "/login.html", fetch: async () => jsonResponse({ error: "Actual retained rejection sentinel" }, 400) });
+ vm.runInContext(fn, ctx);
+ await rejectsWith(vm.runInContext("postJSON('/v1/auth/password/login', {})", ctx), { message: "Actual retained rejection sentinel", status: 400 });
  const { req, Mock } = loadMock();
  const stats = (await req("/v1/admin/stats")).body;
  assert.equal('deviceCount' in stats, false, 'V4-D7：admin/stats 不再有 deviceCount');
@@ -7176,14 +7234,14 @@ async function l1Boot(response, search = '') {
     if (!nodes.has(id)) nodes.set(id, Object.assign(fakeNode(), { value: '' }));
     return nodes.get(id);
   };
-  base.sandbox.Anotify = { t: (_key, fallback) => fallback || '', b64urlToBuf: x => x, bufToB64url: x => x };
   base.sandbox.URLSearchParams = URLSearchParams;
   base.sandbox.performance = { now: () => 0 };
   base.sandbox.addEventListener = () => {};
   const source = readFileSync(path.join(ROOT, 'web-src/pages/login.html'), 'utf8');
   const script = source.slice(source.indexOf('{{define "script"}}')).match(/<script>([\s\S]*?)<\/script>/)[1];
   const ctx = vm.createContext(base.sandbox);
-  vm.runInContext('globalThis.window = globalThis;', ctx);
+  vm.runInContext('globalThis.window = globalThis; globalThis.self = globalThis;', ctx);
+  vm.runInContext(PARTIALS_SRC, ctx, { filename: 'web/partials.js' });
   vm.runInContext(script, ctx, { filename: 'web-src/pages/login.html' });
   await new Promise(resolve => setTimeout(resolve, 0));
   return base;
@@ -7313,9 +7371,11 @@ test('L1D AUTH1 startup only enabled canonical six fields and visible honest unh
 });
 test('L1D AUTH1 postJSON keeps exact identity error and status without resource message fallback', async () => {
   const source=readFileSync(path.join(ROOT,'web-src/pages/login.html'),'utf8');
-  const fn=source.slice(source.indexOf('async function postJSON('),source.indexOf('// 登录成功后跳回'));
+  const start=source.indexOf('async function postJSON(');
+  const fn=source.slice(start,source.indexOf('// 登录成功后跳回'));
   for(const [status,body,message] of [[401,{error:'raw identity error'},'raw identity error'],[429,{error:'retry identity'},'retry identity'],[400,{kind:'Status',message:'wrong-domain'},'HTTP 400']]) {
-    const ctx=vm.createContext({fetch:async()=>jsonResponse(body,status)}); vm.runInContext(fn,ctx);
+    const {ctx}=loadAnotify({pathname:'/login.html',fetch:async()=>jsonResponse(body,status)});
+    vm.runInContext(fn,ctx);
     await assert.rejects(vm.runInContext("postJSON('/v1/auth/password/login',{})",ctx),e=>e.message===message&&e.status===status);
   }
 });

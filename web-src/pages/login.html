@@ -1289,10 +1289,9 @@
 
         /* ---------- 后端可用性：失败时如实报错（不伪造数据）---------- */
         async function postJSON(url, body) {
-          const res = await fetch(url, {
+          const { res } = await Anotify.api(url, {
+            raw: true,
             method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body || {}),
           });
           if (!res.ok) {
@@ -1368,9 +1367,9 @@
         // 只有「确实匿名」才可能去切注册 tab —— 探测失败时保持登录 tab，绝不猜。
         async function checkExistingSession() {
           try {
-            const res = await fetch("/v1/auth/me", { credentials: "include" });
+            const { res } = await Anotify.api("/v1/auth/me", { raw: true });
             if (res.status === 401) return "anonymous";
-            if (res.status !== 200) throw new Error("HTTP " + res.status);
+            if (res.status !== 200) throw await Anotify.errorFrom(res);
             const me = await res.json();
             const fields = ["id", "username", "displayName", "role", "disabled", "createdAt"];
             if (

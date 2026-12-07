@@ -226,9 +226,6 @@
 					icon: "keys",
 				},
 				{
-					// 集成原本是「接入 Agent / API 文档 / 技术方案」三个 tab 的一个分组。
-					// 现在只留 API 文档（docs.html），并且并进主导航——单独一个 item 的
-					// 分组标签只是噪音（还要多占一行 12px 小标题）。
 					id: "api",
 					labelKey: "common.nav.api",
 					fallback: "API 文档",
@@ -821,7 +818,6 @@
 	 * 页面把主内容放在 <div id="page-main"></div> 里，本函数把它包进布局。
 	 */
 	// 侧栏顶部的「命名空间」切换器。
-	//
 	// 一个触发器 + 一个分节菜单。**刻意不用原生 <select>**：原生下拉在暗色界面里就是系统控件的样子（白底、方角、系统字体、没有悬浮反馈），
 	// 放在侧栏顶部，跟整套设计像两个时代的拼贴。
 	//
@@ -2840,9 +2836,16 @@
 
 	let meGate = null;
 
+	/**
+	 * api 是页面访问后端的唯一入口：会话门闩、首个 401 跳转去抖、Status 拆解、requestId、204/空体都在这里。
+	 * `raw: true` 时不解析也不按状态码抛错，回传 `{ res, status }` —— 给要读 text()/blob()/响应头
+	 * 或要按状态码分支的调用点（#938）。这类调用点判失败时用 errorFrom(res)，别再自己拼 "HTTP "+status。
+	 */
 	async function api(path, opts) {
 		// 写入口按 Content-Type 判 415（#919）：带 body 的调用默认按 JSON 发，显式给了头的不动。
 		const o = Object.assign({}, opts);
+		const raw = !!o.raw;
+		delete o.raw;
 		if (o.body != null && !(o.headers && (o.headers["Content-Type"] || o.headers["content-type"]))) {
 			o.headers = Object.assign({ "Content-Type": "application/json" }, o.headers || {});
 		}
@@ -2854,35 +2857,28 @@
 		}
 		// scope 引导顺手做一次（cluster 路径、保留域页面也受益；ensureScope 内部
 		// 已 catch，不会 reject）。但它**改不了已经求值过的 path** —— ns 私有资源
-		// 必须走 `nsApi`/`nsList`，先引导再拼路径。
-		await ensureScope();
+		// 必须走 `nsApi`/`nsList`，先引导再拼路径。公开页没有会话，引不出 scope。
+		if (isAuthedPage) await ensureScope();
 		const res = await fetch(path, Object.assign({ credentials: "include" }, o));
 		// 401 = 未登录/会话过期：**首个** 401 负责跳登录页（见 loginRedirecting），
-		// 不是“后端未连接”：如实跳转，不伪造数据。
+		// 不是“后端未连接”：如实跳转，不伪造数据。raw 模式由调用方判（登录页要读 401 的正文）。
 		if (res.status === 401) {
 			if (isAuthedPage && !loginRedirecting) {
 				loginRedirecting = true;
 				redirectToLogin();
 			}
-			// 401 也是一个**可分类的错误**（#378）：带上 status / requestId，
-			// 页面把它交给 loadErrorNode 时能落到「登录已过期」而不是「请求失败」。
-			const unauthorized = new Error("HTTP 401");
-			unauthorized.status = 401;
-			const rid = responseRequestID(res);
-			if (rid) unauthorized.requestId = rid;
-			throw unauthorized;
-		}
-		if (!res.ok) {
-			// 服务端的校验信息（"cron 表达式需要 5 段"、"metadata.resourceVersion
-			// 缺失"）比 "HTTP 400" 有用得多；v4 统一是 Status 信封。
-			let body = null;
-			try {
-				body = await res.json();
-			} catch (e) {
-				/* 响应不是 JSON（网关错误页等）：保持 body=null */
+			if (!raw) {
+				// 401 也是一个**可分类的错误**（#378）：带上 status / requestId，
+				// 页面把它交给 loadErrorNode 时能落到「登录已过期」而不是「请求失败」。
+				const unauthorized = new Error("HTTP 401");
+				unauthorized.status = 401;
+				const rid = responseRequestID(res);
+				if (rid) unauthorized.requestId = rid;
+				throw unauthorized;
 			}
-			throw apiError(res.status, body, responseRequestID(res));
 		}
+		if (raw) return { res, status: res.status };
+		if (!res.ok) throw await errorFrom(res);
 		// 204 No Content / 205 Reset Content 没有响应体（v4 的 DELETE 一律 204，见
 		// internal/server/resource_*.go 的 `WriteHeader(http.StatusNoContent)`）。
 		// 无条件 `res.json()` 会抛 SyntaxError，把一次**成功**的删除变成页面报错、
@@ -2901,6 +2897,17 @@
 			err.cause = e;
 			throw err;
 		}
+	}
+
+	/** errorFrom 把 raw 模式拿到的 Response 折成 api() 同形状的错误（status / reason / message / details / requestId）。 */
+	async function errorFrom(res) {
+		let body = null;
+		try {
+			body = await res.json();
+		} catch (e) {
+			/* 非 JSON（网关错误页、二进制体）：不伪造 reason，只留状态码 */
+		}
+		return apiError(res && res.status, body, responseRequestID(res));
 	}
 
 	/* ---------- 当前用户 / 登出 ---------- */
@@ -6622,6 +6629,7 @@
 		closeModal,
 		theme: themeApi,
 		api,
+		errorFrom,
 		copyText,
 		applyCauses,
 		clearCauses,

@@ -923,35 +923,23 @@
       const ok = await showConfirm(m.title, m.body);
       if (!ok) return;
       try {
-        let res;
         if (action === "promote" || action === "demote") {
-          res = await fetch(`/v1/admin/users/${encodeURIComponent(id)}/role`, {
+          await A.api(`/v1/admin/users/${encodeURIComponent(id)}/role`, {
             method: "PATCH",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               role: action === "promote" ? "admin" : "member",
             }),
           });
         } else {
-          res = await fetch(
-            `/v1/admin/users/${encodeURIComponent(id)}/${action}`,
-            { method: "POST", credentials: "include" },
-          );
+          await A.api(`/v1/admin/users/${encodeURIComponent(id)}/${action}`, {
+            method: "POST",
+          });
         }
-        if (res.ok) {
-          Anotify.toast(t("admin.success", "操作成功"));
-          loadUsers();
-          loadStats();
-        } else {
-          const data = await res.json().catch(() => ({}));
-          Anotify.toast(
-            data.error || t("admin.error.action", "操作失败"),
-            "error",
-          );
-        }
+        Anotify.toast(t("admin.success", "操作成功"));
+        loadUsers();
+        loadStats();
       } catch (e) {
-        Anotify.toast(t("admin.error.network", "网络错误"), "error");
+        Anotify.toast(e.status ? e : t("admin.error.network", "网络错误"), "error");
       }
     }
 
