@@ -34,72 +34,72 @@ func (d *DB) registerUser(ctx context.Context, u *User, passwordHash string, pas
 	if u == nil {
 		return nil, fmt.Errorf("register user: nil user")
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("begin register user: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	// 自助注册闸门（#574）：与 INSERT 同事务（理由同 RoleAuto）；计数同时服务两者。
-	policy := d.RegistrationPolicy()
-	needCount := policy == RegistrationFirstUserOnly || u.Role == RoleAuto
-	var userCount int64
-	if needCount {
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&userCount); err != nil {
-			return nil, fmt.Errorf("count users for registration policy: %w", err)
+	var retv0 *Namespace
+	if err := d.writeTx(ctx, "register user", func(ex txExec) error {
+		policy := d.RegistrationPolicy()
+		needCount := policy == RegistrationFirstUserOnly || u.Role == RoleAuto
+		var userCount int64
+		if needCount {
+			if err := ex.queryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&userCount); err != nil {
+				return fmt.Errorf("count users for registration policy: %w", err)
+			}
 		}
-	}
-	if policy == RegistrationFirstUserOnly && userCount > 0 {
-		// 提交前返回（defer 的 Rollback 收尾）：拒绝路径不写任何行。
-		return nil, ErrRegistrationClosed
-	}
+		if policy == RegistrationFirstUserOnly && userCount > 0 {
+			// 提交前返回（defer 的 Rollback 收尾）：拒绝路径不写任何行。
+			return ErrRegistrationClosed
+		}
 
-	role := u.Role
-	switch role {
-	case "":
-		role = RoleMember
-	case RoleAuto:
-		// 首用户判定与 INSERT 同事务：userCount 就是上面那次 tx 查询的结果。
-		if userCount == 0 {
-			role = RoleAdmin
-		} else {
+		role := u.Role
+		switch role {
+		case "":
 			role = RoleMember
+		case RoleAuto:
+			// 首用户判定与 INSERT 同事务：userCount 就是上面那次 ex 查询的结果。
+			if userCount == 0 {
+				role = RoleAdmin
+			} else {
+				role = RoleMember
+			}
 		}
-	}
-	disabled := 0
-	if u.Disabled {
-		disabled = 1
-	}
-	// INSERT 的列集分两档：
-	//   - 密码路径：password_hash / password_updated_at 与用户行同一个 INSERT 写入；
-	//   - Passkey 路径：**不点名**这两列，让它们取列默认值（v4 baseline：'' / 0）。
-	//
-	// 两种写法语义等价：省略列 == 列默认值。
-	var ierr error
-	if passwordHash == "" && passwordUpdatedAt == 0 {
-		_, ierr = tx.ExecContext(ctx,
-			`INSERT INTO users (id, username, display_name, role, disabled, created_at) VALUES (?,?,?,?,?,?)`,
-			u.ID, u.Username, u.DisplayName, role, disabled, u.CreatedAt)
-	} else {
-		_, ierr = tx.ExecContext(ctx,
-			`INSERT INTO users (id, username, display_name, role, disabled, created_at, password_hash, password_updated_at)
+		disabled := 0
+		if u.Disabled {
+			disabled = 1
+		}
+		// INSERT 的列集分两档：
+		//   - 密码路径：password_hash / password_updated_at 与用户行同一个 INSERT 写入；
+		//   - Passkey 路径：**不点名**这两列，让它们取列默认值（v4 baseline：'' / 0）。
+		//
+		// 两种写法语义等价：省略列 == 列默认值。
+		var ierr error
+		if passwordHash == "" && passwordUpdatedAt == 0 {
+			_, ierr = ex.execContext(ctx,
+				`INSERT INTO users (id, username, display_name, role, disabled, created_at) VALUES (?,?,?,?,?,?)`,
+				u.ID, u.Username, u.DisplayName, role, disabled, u.CreatedAt)
+		} else {
+			_, ierr = ex.execContext(ctx,
+				`INSERT INTO users (id, username, display_name, role, disabled, created_at, password_hash, password_updated_at)
 			 VALUES (?,?,?,?,?,?,?,?)`,
-			u.ID, u.Username, u.DisplayName, role, disabled, u.CreatedAt, passwordHash, passwordUpdatedAt)
-	}
-	if ierr != nil {
-		return nil, fmt.Errorf("insert user: %w", ierr)
-	}
+				u.ID, u.Username, u.DisplayName, role, disabled, u.CreatedAt, passwordHash, passwordUpdatedAt)
+		}
+		if ierr != nil {
+			return fmt.Errorf("insert user: %w", ierr)
+		}
 
-	// #621：首个注册才建 default（判据是同事务内的 COUNT(namespaces)，BEGIN IMMEDIATE 已串行化并发首注册）。
-	ns, err := createDefaultNamespaceOnceTx(ctx, tx)
-	if err != nil {
+		// #621：首个注册才建 default（判据是同事务内的 COUNT(namespaces)，BEGIN IMMEDIATE 已串行化并发首注册）。
+		ns, err := createDefaultNamespaceOnceTx(ctx, ex.tx)
+		if err != nil {
+			return err
+		}
+		if err := ex.commit(); err != nil {
+			return err
+		}
+
+		u.Role = role
+		u.Disabled = disabled != 0
+		retv0 = ns
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit register user: %w", err)
-	}
-
-	u.Role = role
-	u.Disabled = disabled != 0
-	return ns, nil
+	return retv0, nil
 }

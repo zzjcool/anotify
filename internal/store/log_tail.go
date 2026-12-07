@@ -48,24 +48,20 @@ func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 	if storedAt <= 0 {
 		storedAt = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil) // DSN `_txlock=immediate`：读旧快照与写新快照在同一个写锁下
-	if err != nil {
-		return fmt.Errorf("save task log tail %s: begin: %w", tail.TaskID, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	var oldBytes int
-	switch err := tx.QueryRowContext(ctx,
-		`SELECT byte_size FROM task_log_tails WHERE task_id = ? AND attempt = ?`,
-		tail.TaskID, tail.Attempt).Scan(&oldBytes); {
-	case err == nil:
-		if tail.ByteSize < oldBytes {
-			return nil // 更窄的读不是「更新的快照」：留着更完整的那份
+	return d.writeTx(ctx, "save task log tail "+tail.TaskID, func(ex txExec) error {
+		var oldBytes int
+		switch err := ex.queryRowContext(ctx,
+			`SELECT byte_size FROM task_log_tails WHERE task_id = ? AND attempt = ?`,
+			tail.TaskID, tail.Attempt).Scan(&oldBytes); {
+		case err == nil:
+			if tail.ByteSize < oldBytes {
+				return nil // 更窄的读不是「更新的快照」：留着更完整的那份
+			}
+		case !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("save task log tail %s/%d: read existing: %w", tail.TaskID, tail.Attempt, err)
 		}
-	case !errors.Is(err, sql.ErrNoRows):
-		return fmt.Errorf("save task log tail %s/%d: read existing: %w", tail.TaskID, tail.Attempt, err)
-	}
-	_, err = tx.ExecContext(ctx,
-		`INSERT INTO task_log_tails (task_id, attempt, node_id, lines, truncated, byte_size, stored_at)
+		_, err = ex.execContext(ctx,
+			`INSERT INTO task_log_tails (task_id, attempt, node_id, lines, truncated, byte_size, stored_at)
 		      VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(task_id, attempt) DO UPDATE SET
 		      node_id = excluded.node_id,
@@ -80,14 +76,12 @@ func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 		            THEN task_log_tails.stored_at
 		            ELSE excluded.stored_at
 		      END`,
-		tail.TaskID, tail.Attempt, tail.NodeID, string(raw), boolToInt(tail.Truncated), tail.ByteSize, storedAt)
-	if err != nil {
-		return fmt.Errorf("save task log tail %s/%d: %w", tail.TaskID, tail.Attempt, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("save task log tail %s/%d: commit: %w", tail.TaskID, tail.Attempt, err)
-	}
-	return nil
+			tail.TaskID, tail.Attempt, tail.NodeID, string(raw), boolToInt(tail.Truncated), tail.ByteSize, storedAt)
+		if err != nil {
+			return fmt.Errorf("save task log tail %s/%d: %w", tail.TaskID, tail.Attempt, err)
+		}
+		return nil
+	})
 }
 
 // GetTaskLogTail 读一个 (task, attempt) 的尾段快照；没有快照 → ErrNotFound。

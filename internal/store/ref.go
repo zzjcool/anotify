@@ -112,8 +112,8 @@ func (d *DB) ResolveRef(ctx context.Context, namespaceID, ref string) (*Capabili
 
 func (d *DB) ResolveRefs(ctx context.Context, namespaceID string, refs []string) (map[string]*CapabilityVersion, error) {
 	out := make(map[string]*CapabilityVersion, len(refs))
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	args := make([]any, 0, len(refs)+1)
 	args = append(args, namespaceID)

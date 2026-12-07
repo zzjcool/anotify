@@ -45,92 +45,92 @@ func (d *DB) ReclaimSlotManually(ctx context.Context, nodeID string, slot int, n
 	if now == 0 {
 		now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return out, fmt.Errorf("manual reclaim: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-
-	err = ex.queryRowContext(ctx, `SELECT name FROM nodes WHERE id = ?`, nodeID).Scan(&out.NodeName)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, ErrNotFound
-	}
-	if err != nil {
-		return out, fmt.Errorf("manual reclaim: read node: %w", err)
-	}
-	out.NodeID = nodeID
-	out.Slot = slot
-
-	var (
-		instanceID string
-		busyTask   string
-		busyAtt    int
-		busyLease  string
-	)
-	err = ex.queryRowContext(ctx,
-		`SELECT id, COALESCE(busy_task,''), busy_attempt, busy_lease_id
-		   FROM node_instances WHERE node_id = ? AND slot = ?`, nodeID, slot).
-		Scan(&instanceID, &busyTask, &busyAtt, &busyLease)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, ErrNotFound
-	}
-	if err != nil {
-		return out, fmt.Errorf("manual reclaim: read instance: %w", err)
-	}
-	if busyTask == "" {
-		if err := tx.Commit(); err != nil {
-			return out, fmt.Errorf("manual reclaim: commit: %w", err)
+	var retv0 ManualSlotReclaim
+	if err := d.writeTx(ctx, "manual reclaim", func(ex txExec) error {
+		var err error
+		err = ex.queryRowContext(ctx, `SELECT name FROM nodes WHERE id = ?`, nodeID).Scan(&out.NodeName)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
 		}
-		return out, nil
-	}
-	out.TaskID = busyTask
-	out.Attempt = busyAtt
-	out.LeaseID = busyLease
+		if err != nil {
+			return fmt.Errorf("manual reclaim: read node: %w", err)
+		}
+		out.NodeID = nodeID
+		out.Slot = slot
 
-	if busyLease == "" {
-		res, uerr := ex.execContext(ctx,
-			`UPDATE node_instances
+		var (
+			instanceID string
+			busyTask   string
+			busyAtt    int
+			busyLease  string
+		)
+		err = ex.queryRowContext(ctx,
+			`SELECT id, COALESCE(busy_task,''), busy_attempt, busy_lease_id
+		   FROM node_instances WHERE node_id = ? AND slot = ?`, nodeID, slot).
+			Scan(&instanceID, &busyTask, &busyAtt, &busyLease)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("manual reclaim: read instance: %w", err)
+		}
+		if busyTask == "" {
+			if err := ex.commit(); err != nil {
+				return err
+			}
+			retv0 = out
+			return nil
+		}
+		out.TaskID = busyTask
+		out.Attempt = busyAtt
+		out.LeaseID = busyLease
+
+		if busyLease == "" {
+			res, uerr := ex.execContext(ctx,
+				`UPDATE node_instances
 			    SET busy_task = NULL, busy_attempt = 0, busy_lease_id = '',
 			        busy_assignment_id = '', busy_expires_at = 0, updated_at = ?
 			  WHERE id = ? AND busy_task = ? AND busy_attempt = ? AND busy_lease_id = ''`,
-			now, instanceID, busyTask, busyAtt)
-		if uerr != nil {
-			return out, fmt.Errorf("manual reclaim: clear reservation: %w", uerr)
+				now, instanceID, busyTask, busyAtt)
+			if uerr != nil {
+				return fmt.Errorf("manual reclaim: clear reservation: %w", uerr)
+			}
+			if n, rerr := res.RowsAffected(); rerr != nil {
+				return fmt.Errorf("manual reclaim: reservation rows: %w", rerr)
+			} else if n > 0 {
+				out.Released = true
+			}
+			if err := ex.commit(); err != nil {
+				return err
+			}
+			retv0 = out
+			return nil
 		}
-		if n, rerr := res.RowsAffected(); rerr != nil {
-			return out, fmt.Errorf("manual reclaim: reservation rows: %w", rerr)
-		} else if n > 0 {
-			out.Released = true
-		}
-		if err := tx.Commit(); err != nil {
-			return out, fmt.Errorf("manual reclaim: commit: %w", err)
-		}
-		return out, nil
-	}
 
-	att, aerr := getTaskAttemptOn(ctx, ex, busyTask, busyAtt)
-	switch {
-	case errors.Is(aerr, ErrNotFound):
-		out.AttemptMissing = true
-		if _, lerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, busyTask, busyAtt, now); lerr != nil {
-			return out, lerr
+		att, aerr := getTaskAttemptOn(ctx, ex, busyTask, busyAtt)
+		switch {
+		case errors.Is(aerr, ErrNotFound):
+			out.AttemptMissing = true
+			if _, lerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, busyTask, busyAtt, now); lerr != nil {
+				return lerr
+			}
+		case aerr != nil:
+			return aerr
+		default:
+			reaped, rerr := reapAttemptOn(ctx, ex, busyTask, busyAtt, att.NodeID, att.LeaseID, att.InstanceID, now, ReclaimReasonManual)
+			if rerr != nil && !errors.Is(rerr, ErrNotFound) {
+				return rerr
+			}
+			out.Reaped = reaped
+			if _, lerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, busyTask, busyAtt, now); lerr != nil {
+				return lerr
+			}
 		}
-	case aerr != nil:
-		return out, aerr
-	default:
-		reaped, rerr := reapAttemptOn(ctx, ex, busyTask, busyAtt, att.NodeID, att.LeaseID, att.InstanceID, now, ReclaimReasonManual)
-		if rerr != nil && !errors.Is(rerr, ErrNotFound) {
-			return out, rerr
-		}
-		out.Reaped = reaped
-		if _, lerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, busyTask, busyAtt, now); lerr != nil {
-			return out, lerr
-		}
+		out.Released = true
+		retv0 = out
+		return nil
+	}); err != nil {
+		return out, err
 	}
-	out.Released = true
-	if err := tx.Commit(); err != nil {
-		return out, fmt.Errorf("manual reclaim: commit: %w", err)
-	}
-	return out, nil
+	return retv0, nil
 }
