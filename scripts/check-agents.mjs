@@ -11,6 +11,9 @@
  *   ① 根 `AGENTS.md` 的 §0 索引表：标「已写」的模块约定必须存在；标「待写」的必须**不**存在
  *      （后者防「文件写了但索引没更新」→ 没有子 agent 会去读它）。
  *   ② 根 `AGENTS.md` 里的本地 markdown 链接必须能解析（防悬空指路）。
+ *   ②b 入口必读文档：`<file>.go:<行号>` 出现即红 —— 只许 `path#Symbol`，符号必须真在该文件里
+ *      有 `func`/`type`/`const`/`var` 定义（含 `const (` / `var (` / `type (` 分组内的成员）；
+ *      `path#Symbol` 解析数归零判据空转。
  *   ③ 每个模块 `AGENTS.md`（非根）：≤ 80 行、前 5 行内有 `as_of:`、所有 `path:line`
  *      引用必须落在真实文件的行范围内。
  *
@@ -62,12 +65,31 @@ function symbolName(ref) {
 function symbolDefined(src, name) {
 	if (!name) return false;
 	const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return [
-		new RegExp(`\\bfunc\\s+(?:\\([^)\\n]*\\)\\s*)?${n}\\s*[\\[(]`),
-		new RegExp(`\\btype\\s+${n}\\b`),
-		new RegExp(`\\b(?:const|var)\\s+${n}\\b`),
-		new RegExp(`^\\s*${n}\\s*=`, "m"),
-	].some((re) => re.test(src));
+	const topLevel = [
+		new RegExp(`^\\s*func\\s+(?:\\([^)\\n]*\\)\\s*)?${n}\\s*[\\[(]`, "m"),
+		new RegExp(`^\\s*(?:type|const|var)\\s+${n}\\b`, "m"),
+	];
+	if (topLevel.some((re) => re.test(src))) return true;
+	let inGroup = false;
+	for (const line of src.split("\n")) {
+		const text = line.trim();
+		if (!inGroup) {
+			inGroup = /^(?:type|const|var)\s*\(/.test(text);
+			continue;
+		}
+		if (text.startsWith(")")) {
+			inGroup = false;
+			continue;
+		}
+		if (!text || text.startsWith("//")) continue;
+		const names = text
+			.replace(/\/\/.*$/, "")
+			.split("=")[0]
+			.split(",")
+			.map((s) => s.trim().split(/\s+/)[0]);
+		if (names.includes(name)) return true;
+	}
+	return false;
 }
 
 function stripUrls(line) {
@@ -111,11 +133,12 @@ function parseIndex(rootAgents) {
 	return rows;
 }
 
-function check(root, { report }) {
+function check(root, { report, codes = [] }) {
 	let failed = 0;
-	const fail = (msg) => {
+	const fail = (msg, code = "") => {
 		failed++;
-		report.push(`❌ ${msg}`);
+		codes.push(code);
+		report.push(`❌ ${msg}${code ? `（${code}）` : ""}`);
 	};
 	const ok = (msg) => report.push(`✅ ${msg}`);
 
@@ -203,6 +226,7 @@ function check(root, { report }) {
 
 	// ②b 入口必读文档：只许 `path#Symbol`，且符号必须真在该文件里有定义
 	const entryDocs = ENTRY_DOCS.map((rel) => join(root, rel)).filter((p) => existsSync(p));
+	const beforeDocs = failed;
 	let docSymbolRefs = 0;
 	let docLineAnchors = 0;
 	for (const file of entryDocs) {
@@ -215,30 +239,39 @@ function check(root, { report }) {
 				for (const m of clean.matchAll(GO_LINE_ANCHOR_RE)) {
 					docLineAnchors++;
 					fail(
-						`${rel}:${i + 1} 行号锚点 ${m[1]}:${m[2]} —— 行号会随改代码腐烂，改成 ${m[1]}#<Symbol>（${DOC_ANCHOR_CODES.LINE_ANCHOR}）`,
+						`${rel}:${i + 1} 行号锚点 ${m[1]}:${m[2]} —— 行号会随改代码腐烂，改成 ${m[1]}#<Symbol>`,
+						DOC_ANCHOR_CODES.LINE_ANCHOR,
 					);
 				}
 				for (const m of clean.matchAll(GO_SYMBOL_REF_RE)) {
 					docSymbolRefs++;
 					const hit = [resolve(dirname(file), m[1]), resolve(root, m[1])].find((c) => existsSync(c));
 					if (!hit) {
-						fail(`${rel}:${i + 1} 引用 ${m[1]}#${m[2]} —— 文件不存在（${DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED}）`);
+						fail(
+							`${rel}:${i + 1} 引用 ${m[1]}#${m[2]} —— 文件不存在`,
+							DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED,
+						);
 						continue;
 					}
 					if (!symbolDefined(readFileSync(hit, "utf8"), symbolName(m[2])))
 						fail(
-							`${rel}:${i + 1} 引用 ${m[1]}#${m[2]} —— 该文件里没有这个符号的定义（${DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED}）`,
+							`${rel}:${i + 1} 引用 ${m[1]}#${m[2]} —— 该文件里没有这个符号的定义`,
+							DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED,
 						);
 				}
 			});
 	}
 	if (entryDocs.length === 0) {
-		fail(`入口必读文档一份都没找到（${ENTRY_DOCS.join(" / ")}）—— 判据空转（${DOC_ANCHOR_CODES.ANCHOR_FLOOR}）`);
+		fail(
+			`入口必读文档一份都没找到（${ENTRY_DOCS.join(" / ")}）—— 判据空转`,
+			DOC_ANCHOR_CODES.ANCHOR_FLOOR,
+		);
 	} else if (docSymbolRefs < ENTRY_SYMBOL_MIN) {
 		fail(
-			`入口必读文档只解析到 ${docSymbolRefs} 处 path#Symbol 引用（下限 ${ENTRY_SYMBOL_MIN}）—— 判据空转（${DOC_ANCHOR_CODES.ANCHOR_FLOOR}）`,
+			`入口必读文档只解析到 ${docSymbolRefs} 处 path#Symbol 引用（下限 ${ENTRY_SYMBOL_MIN}）—— 判据空转`,
+			DOC_ANCHOR_CODES.ANCHOR_FLOOR,
 		);
-	} else if (docLineAnchors === 0) {
+	} else if (docLineAnchors === 0 && failed === beforeDocs) {
 		ok(`入口必读文档 ${entryDocs.length} 份：${docSymbolRefs} 处 path#Symbol 全部可解析，无行号锚点`);
 	}
 
@@ -282,114 +315,107 @@ function check(root, { report }) {
 }
 
 function selfTest() {
-	const tmp = join(process.cwd(), ".tmp", "check-agents-selftest");
-	rmSync(tmp, { recursive: true, force: true });
-	const w = (p, s) => {
-		const full = join(tmp, p);
-		mkdirSync(dirname(full), { recursive: true });
-		writeFileSync(full, s);
-	};
+	const base = join(process.cwd(), ".tmp", "check-agents-selftest");
+	rmSync(base, { recursive: true, force: true });
 	const indexRow = (status) =>
 		`| \`m\` | \`internal/m/\` | [\`internal/m/AGENTS.md\`](internal/m/AGENTS.md) | ${status} |\n`;
 	const rootDoc = (status) =>
 		`# root\n\n指路 \`internal/m/a.go#Foo\`。\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow(status)}`;
+	const moduleDoc = "as_of: 2026-01-01\n\n参考 `a.go:3`。\n";
+	const goDoc = [
+		"package m",
+		"",
+		"type Phase string",
+		"",
+		"const (",
+		'\tPhaseFailed Phase = "failed"',
+		"\tA, B = 1, 2",
+		")",
+		"",
+		"type (",
+		"\tBar struct{}",
+		")",
+		"",
+		"func Foo() {}",
+		"",
+	].join("\n");
+	const green = (w, doc = rootDoc("✅ 已写")) => {
+		w("AGENTS.md", doc);
+		w("internal/m/AGENTS.md", moduleDoc);
+		w("internal/m/a.go", goDoc);
+	};
+	const modules = (cfg) => (w) => w(".anotify/modules.json", JSON.stringify(cfg));
+	const oneModule = [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }];
+	const ref = (symbol) => rootDoc("✅ 已写").replace("#Foo", `#${symbol}`);
 
-	// 绿：索引已写 + 文件存在 + 引用可解析
-	w("AGENTS.md", rootDoc("✅ 已写"));
-	w("internal/m/a.go", "1\n2\nfunc Foo() {}\n");
-	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`。\n");
-
-	// 红 1：引用越界
-	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:99`。\n");
-	// 红 2：悬空文件
-	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `nope.go:1`。\n");
-	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n");
-	w("AGENTS.md", rootDoc("待写"));
-
-	const quiet = { write: () => {} };
-	void quiet;
 	const cases = [
-		["绿", () => {
-			w("AGENTS.md", rootDoc("✅ 已写"));
-			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`。\n");
-			return 0;
-		}, 0],
-		["引用越界", () => {
+		["绿｜索引已写 + 引用可解析", (w) => green(w), 0, []],
+		["引用越界", (w) => {
+			green(w);
 			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:99`。\n");
-			return 0;
-		}, 1],
-		["引用文件不存在", () => {
+		}, 1, []],
+		["引用文件不存在", (w) => {
+			green(w);
 			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `nope.go:1`。\n");
-			return 0;
-		}, 1],
-		["待写却已存在", () => {
-			w("AGENTS.md", rootDoc("待写"));
-			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n");
-			return 0;
-		}, 1],
-		["超行数预算", () => {
-			w("AGENTS.md", rootDoc("✅ 已写"));
+		}, 1, []],
+		["待写却已存在", (w) => green(w, rootDoc("待写")), 1, []],
+		["超行数预算", (w) => {
+			green(w);
 			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n" + "x\n".repeat(90));
-			return 0;
-		}, 1],
-		["缺 as_of", () => {
+		}, 1, []],
+		["缺 as_of", (w) => {
+			green(w);
 			w("internal/m/AGENTS.md", "# no as_of\n");
-			return 0;
-		}, 1],
-		["modules.json 漏登记 area", () => {
-			w("AGENTS.md", rootDoc("✅ 已写"));
-			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`。\n");
-			w(".anotify/modules.json", JSON.stringify({ modules: [] }));
-			return 0;
-		}, 1],
-		["modules.json 与 §0 一致", () => {
-			w(".anotify/modules.json", JSON.stringify({
-				defaultArea: "m",
-				modules: [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }],
-			}));
-			return 0;
-		}, 0],
-		["defaultArea 指向不存在的模块", () => {
-			w(".anotify/modules.json", JSON.stringify({
-				defaultArea: "nope",
-				modules: [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }],
-			}));
-			return 0;
-		}, 1],
-		["入口文档行号锚点", () => {
-			w("AGENTS.md", rootDoc("✅ 已写").replace("internal/m/a.go#Foo", "internal/m/a.go:2"));
-			return 0;
-		}, 1],
-		["入口文档符号不存在", () => {
-			w("AGENTS.md", rootDoc("✅ 已写").replace("#Foo", "#Nope"));
-			return 0;
-		}, 1],
-		["入口文档锚点空转", () => {
-			w("AGENTS.md", rootDoc("✅ 已写").replace("指路 `internal/m/a.go#Foo`。\n", ""));
-			return 0;
-		}, 1],
-		["入口文档指路符号可解析", () => {
-			rmSync(join(tmp, ".anotify"), { recursive: true, force: true });
-			w("AGENTS.md", rootDoc("✅ 已写"));
-			return 0;
-		}, 0],
+		}, 1, []],
+		["modules.json 漏登记 area", (w) => {
+			green(w);
+			modules({ modules: [] })(w);
+		}, 2, []],
+		["modules.json 与 §0 一致", (w) => {
+			green(w);
+			modules({ defaultArea: "m", modules: oneModule })(w);
+		}, 0, []],
+		["defaultArea 指向不存在的模块", (w) => {
+			green(w);
+			modules({ defaultArea: "nope", modules: oneModule })(w);
+		}, 1, []],
+		["入口文档行号锚点", (w) => green(w, `${rootDoc("✅ 已写")}\n还看 \`internal/m/a.go:5\`。\n`), 1, [
+			DOC_ANCHOR_CODES.LINE_ANCHOR,
+		]],
+		["入口文档符号不存在", (w) => green(w, ref("Nope")), 1, [DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED]],
+		["入口文档锚点空转", (w) => green(w, rootDoc("✅ 已写").replace("指路 `internal/m/a.go#Foo`。\n", "")), 1, [
+			DOC_ANCHOR_CODES.ANCHOR_FLOOR,
+		]],
+		["const 分组成员（显式类型）可解析", (w) => green(w, ref("PhaseFailed")), 0, []],
+		["const 分组多名字赋值可解析", (w) => green(w, ref("B")), 0, []],
+		["type 分组成员可解析", (w) => green(w, ref("Bar")), 0, []],
+		["const 分组成员名字写错", (w) => green(w, ref("PhaseFaild")), 1, [DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED]],
 	];
 
 	let bad = 0;
-	for (const [name, setup, wantFail] of cases) {
-		setup();
+	cases.forEach(([name, setup, wantFail, wantCodes], i) => {
+		const dir = join(base, `case-${i}`);
+		const w = (p, s) => {
+			const full = join(dir, p);
+			mkdirSync(dirname(full), { recursive: true });
+			writeFileSync(full, s);
+		};
+		setup(w);
 		const report = [];
-		const failed = check(tmp, { report });
-		const gotFail = failed > 0 ? 1 : 0;
-		if (gotFail !== wantFail) {
-			bad++;
-			console.error(`❌ self-test「${name}」：期望 fail=${wantFail}，实际 ${gotFail}`);
-			console.error(report.join("\n"));
-		} else {
+		const codes = [];
+		const failed = check(dir, { report, codes });
+		const missing = wantCodes.filter((c) => !codes.includes(c));
+		const unexpected = codes.filter((c) => c && !wantCodes.includes(c));
+		const got = `${failed} 处失败 / 规则码 ${codes.filter(Boolean).join(",") || "无"}`;
+		if (failed === wantFail && missing.length === 0 && unexpected.length === 0) {
 			console.log(`✅ self-test「${name}」`);
+			return;
 		}
-	}
-	rmSync(tmp, { recursive: true, force: true });
+		bad++;
+		console.error(`❌ self-test「${name}」：期望 ${wantFail} 处失败 / 规则码 ${wantCodes.join(",") || "无"}，实际 ${got}`);
+		console.error(report.join("\n"));
+	});
+	rmSync(base, { recursive: true, force: true });
 	if (bad > 0) {
 		console.error(`self-test 失败 ${bad} 项`);
 		process.exit(1);

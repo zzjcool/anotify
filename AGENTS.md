@@ -132,7 +132,7 @@ DONE <任务ID>
   不得 import `server`/`ws`/`lease`/`auth`/`api`（分层倒挂 + import 循环）
 - **空列表返回 `[]`**：别返回 `null`，否则前端误判"未连接"
 - **schema 变更按 `internal/store/AGENTS.md` §3.2 走**：baseline 冻结，加列 = 追加 `-- +migration N` 块
-  并把 `headVersion`（`internal/store/migrate.go`）一起 +1；漏 +1 则新块永远不被应用（`schemaLayoutAt` 也拿不到参照结构）。
+  并把 `headVersion`（`internal/store/migrate.go#headVersion`）一起 +1；漏 +1 则新块永远不被应用（`schemaLayoutAt` 也拿不到参照结构）。
   原地改 baseline 会让「已记账到旧版本」的库缺列/多列 → `Open` 报 `ErrSchemaInvalid` 具名拒绝（不迁移、不删数据）；
   `CREATE TABLE IF NOT EXISTS` 不改已存在的表，这也是必须追加块的原因。
 
