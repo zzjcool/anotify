@@ -46,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-retired check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -152,6 +152,7 @@ check-guard-selftest: ## 守卫自测：拦"守卫自己静默不查了"（恒�
 	node scripts/check-yaml-doc.mjs --self-test
 	node scripts/check-doc-fields.mjs --self-test
 	node scripts/check-makefile.mjs --self-test
+	node scripts/check-retired.mjs --self-test
 	node --test scripts/lib/direct-run.test.mjs
 
 check-annotations: ## 注解即外键：文档/注释里的 scripts、make、npm 引用与 @guard/@decision 锚点必须解析（docs/lint-guards.md §3）
@@ -169,6 +170,11 @@ check-doc-links: ## 工作区引用：`.pi-orchestrator/` 已不入库，仓库�
 check-doc-endpoints: ## 文档端点检查：文档里的 /v1/<path> 必须存在于 api/*.yaml（#457：接入文档教已删除端点）
 	node scripts/check-doc-endpoints.mjs --self-test
 	node scripts/check-doc-endpoints.mjs
+
+check-retired: ## 退役登记表：已退役的端点/字段/scope/页面/表/env 不许再出现（负例须带理由与证人）
+	@# #961：退役面登记成数据（.anotify/retired.json）—— 漏删一处即判红，负例白名单过期也判红。
+	node scripts/check-retired.mjs --self-test
+	node scripts/check-retired.mjs
 
 # @guard scripts/check-doc-fields.mjs#doc-field-extra
 check-doc-fields: ## 文档字段表守卫：docs 的 #events 字段与必填标记取自 api/ingress.yaml 的 EventIngestRequest，Key 前缀取自 scopeLabel 的产出
@@ -453,6 +459,7 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	@# 文档端点检查（#457）：文档里的 URL 没有执行者复算，接入文档曾教过已删除的
 	@# /v1/notify（真打必 404）。把「文档提到的端点」变成对 api/*.yaml 的外键。
 	$(MAKE) check-doc-endpoints
+	$(MAKE) check-retired
 	$(MAKE) check-doc-fields
 	@# 能力样例（#472）：删掉 workDir / requires.values / 被引用的 params.project 都必须失败，
 	@# 否则用户抄到的是写入期会被 400 拒绝的 YAML。

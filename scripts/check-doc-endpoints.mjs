@@ -1,27 +1,20 @@
 #!/usr/bin/env node
 /* Anotify · 文档端点检查（#457）
  *
- * 拦的事故
- *   接入文档教**已被删除的端点**：`web-src/pages/docs.html` 的「接入 Agent」步骤与
- *   `events.empty` 文案都写 `POST /v1/notify` / `POST /v1/events`，而 v4 的入口是
- *   `POST /v1/namespaces/{namespace}/events`（`api/ingress.yaml` 里 0 命中，真打必 404；
- *   旧扁平路由的下线由 `internal/server/api_integration_test.go` 钉住）。
- *   文档里的 URL 没有执行者复算，所以只能随时间变错 —— 本脚本把它变成构建期事实：
- *   **文档里出现的每个 `/v1/<path>` 必须在 `api/*.yaml` 的 `paths:` 里真的存在**。
- *
  * 判据（纯函数，可 --self-test 自证红/绿两侧）
  *   a. 事实源：`api/*.yaml` 的 `paths:` 块里缩进两格的 `/…:` 键（五份 v4 spec 合并去重）。
- *   b. 扫面：`web-src/`（sitegen 的输入面 = 用户最终看到的文档）与两份 README。
- *      `docs/**`、`DEVELOPMENT.md` 等历史/内部文档**不在**扫面内：它们存在的
- *      意义就是记录旧端点（v3 快照、设计稿、复盘报告），把它们也管起来只会逼人到处贴豁免。
+ *   b. 扫面：`web-src/`（sitegen 的输入面 = 用户最终看到的文档）、两份 README，以及
+ *      `docs/contracts`、`docs/reports`（#961：契约与报告里的错端点同样会让下一个读者照抄）。
+ *      `docs/history` 是原件档案、`DEVELOPMENT.md` 是内部手册，二者**不在**扫面内。
  *   c. 归一化：去 `?query` / `#fragment` / 行尾标点；`/v1/<path>` 按 `/` 切段逐段比对，
  *      spec 里的 `{param}`（或 `:param`）段可被文档里的任何非空段命中，因此
  *      `…/namespaces/team-a/events`、`/v1/hooks/src_xxx` 这类**带具体值**的写法合法；
  *      文档里的 `{ns}` / `...` / `:id` 也都能命中对应的 spec 段。
- *   d. 历史提及（沿用 `scripts/check-annotations.mjs` 的「历史提及」口子，父会话裁决）：
- *      同一行写了「已废弃 / 已删除 / 已下线 / 已退役」或 `deprecated` / `retired` /
- *      `removed` ⇒ 引用不存在算**历史提及**，不判红、单独计数；或整段用
- *      `<!-- docs-endpoints:historical -->` … `<!-- /docs-endpoints:historical -->` 包住。
+ *   d. 历史提及（#961 收紧：措辞本身不再是免死金牌）：
+ *      ① 同一行既写了「已废弃 / 已删除 / 已下线 / 已退役」等措辞，**又**带决策号 `V4-D<n>`；
+ *      ② 整段包进 `<!-- docs-endpoints:historical V4-D<n> … -->` … `<!-- /docs-endpoints:historical -->`；
+ *      ③ 整份文档是冻结件：前 40 行有 `snapshot-doc:` / `frozen-doc:`（`scripts/check-annotations.mjs` 的既有标记）。
+ *      三条都要求「这份文档自己说明了为什么不是当前事实」，所以一行措辞换不来豁免。
  *      **只对「引用不存在」生效**：端点存在时照常算解析成功。
  *   e. 反假绿：`html` 里的 `<script>` 与 HTML 注释先遮罩（那是客户端代码/给人看的注释，
  *      不是教学文案）；扫面解析出空集（spec 路径 / 文件 / 引用任一为 0）一律**退出码 2** ——
@@ -40,12 +33,17 @@ import { fileURLToPath } from "node:url";
 import { runsAsMain } from "./lib/direct-run.mjs";
 
 /** 文档扫面：由浅到深显式声明，缺一个就少一块覆盖，所以列成常量而不是 glob 猜。 */
-export const TARGET_DIRS = ["web-src/pages", "web-src/layouts", "web-src/locales"];
+export const TARGET_DIRS = ["web-src/pages", "web-src/layouts", "web-src/locales", "docs/contracts", "docs/reports"];
 export const TARGET_FILES = ["README.md", "README.en.md"];
-const EXTS = new Set([".html", ".yaml"]);
+const EXTS = new Set([".html", ".yaml", ".md"]);
 
-/** 下限（反假绿）：解析面坏了会归零或只剩个位数。README 不再复述端点表之后，/v1/ 引用在几十处。 */
-export const FLOORS = { specPaths: 50, files: 10, tokens: 30 };
+/** 下限（反假绿）：解析面坏了会归零或只剩个位数。#961 把契约与报告纳入后引用在近百处。 */
+export const FLOORS = { specPaths: 50, files: 20, tokens: 60 };
+
+export const DECISION_RE = /\bV4-D\d+\b/;
+
+export const FROZEN_RE = /(snapshot-doc|frozen-doc)\s*[:：]/;
+export const FROZEN_LINE_LIMIT = 40;
 
 export const HIST_START = "docs-endpoints:historical";
 export const HIST_END = "/docs-endpoints:historical";
@@ -233,6 +231,10 @@ export function lineMarksDeprecated(line) {
 	return false;
 }
 
+export function lineExemptsHistory(line) {
+	return lineMarksDeprecated(line) && DECISION_RE.test(line);
+}
+
 /**
  * 扫一份文档。纯函数（无 fs / 无全局状态），self-test 直接喂 fixture。
  * 返回 { findings, tokens, historical, markerErrors }。
@@ -240,6 +242,7 @@ export function lineMarksDeprecated(line) {
 export function scanDoc(name, text, specPaths) {
 	const isHtml = name.endsWith(".html");
 	const rawLines = text.split("\n");
+	const frozen = rawLines.slice(0, FROZEN_LINE_LIMIT).some((line) => FROZEN_RE.test(line));
 	const maskedLines = maskNonCopy(text, isHtml).split("\n");
 
 	// 历史区：`<!-- docs-endpoints:historical -->` … `<!-- /docs-endpoints:historical -->`
@@ -252,6 +255,7 @@ export function scanDoc(name, text, specPaths) {
 		const ends = line.includes(HIST_END);
 		if (!inHist && starts) {
 			inHist = true;
+			if (!DECISION_RE.test(line)) markerErrors.push(`${name}:${i + 1} 历史区标记必须带决策号（V4-D<n>），否则等于换个措辞的免死金牌`);
 			if (ends && line.indexOf(HIST_END) > line.indexOf(HIST_START)) inHist = false;
 			continue;
 		}
@@ -262,6 +266,7 @@ export function scanDoc(name, text, specPaths) {
 		if (inHist) historicalLines.add(i);
 	}
 	if (inHist) markerErrors.push(`${name}: 历史区标记没闭合（缺 ${HIST_END}）`);
+	if (frozen) markerErrors.length = 0;
 
 	const findings = [];
 	let tokens = 0;
@@ -270,7 +275,11 @@ export function scanDoc(name, text, specPaths) {
 		for (const t of tokensIn(maskedLines[i])) {
 			tokens += 1;
 			if (docPathExists(t.token, specPaths)) continue;
-			if (lineMarksDeprecated(rawLines[i]) || lineMarksDeprecated(rawLines[i - 1] ?? "")) {
+			if (frozen) {
+				historical += 1;
+				continue;
+			}
+			if (lineExemptsHistory(rawLines[i]) || lineExemptsHistory(rawLines[i - 1] ?? "")) {
 				historical += 1;
 				continue;
 			}
@@ -402,9 +411,10 @@ async function main() {
 			console.error(`   ${f.file}:${f.line}  ${f.token}`);
 		}
 		console.error("");
-		console.error("   改法只有两种（#457）：① 换成本仓真实存在的端点；");
-		console.error(`   ② 若确实是历史对照，就在同一行标注「已废弃 → <新端点>」，或把整段包进`);
-		console.error(`      <!-- ${HIST_START} --> … <!-- ${HIST_END} -->（含理由）。`);
+		console.error("   改法只有三种（#961）：① 换成本仓真实存在的端点；");
+		console.error(`   ② 历史对照：同一行同时写「已废弃」与决策号（V4-D<n>），或用`);
+		console.error(`      <!-- ${HIST_START} V4-D<n> --> … <!-- ${HIST_END} --> 包住；`);
+		console.error("   ③ 整份文档是冻结件 ⇒ 文件头加 snapshot-doc: / frozen-doc: 理由。");
 		console.error(`   本轮检查面：${head}；历史提及（已废弃/整段豁免）：${historical} 处`);
 		if (!reportOnly) process.exit(1);
 		return;
@@ -468,23 +478,23 @@ export function selfTestCases() {
 			want: ["doc-endpoint-missing"],
 		},
 		{
-			name: "green: 同一行标注「已废弃」⇒ 历史提及",
-			src: "（已废弃）POST /v1/notify → 改用 POST /v1/namespaces/{namespace}/events",
+			name: "green: 同一行「已废弃」+ 决策号 ⇒ 历史提及",
+			src: "（已废弃，V4-D7）POST /v1/notify → 改用 POST /v1/namespaces/{namespace}/events",
 			want: [],
 		},
 		{
-			name: "green: 整段 historical 标记包住",
-			src: `<!-- ${HIST_START} · v3 快照 -->\n| POST /v1/notify | 旧入口 |\n<!-- ${HIST_END} -->`,
+			name: "green: 整段 historical 标记带决策号",
+			src: `<!-- ${HIST_START} V4-D7 · v3 快照 -->\n| POST /v1/notify | 旧入口 |\n<!-- ${HIST_END} -->`,
 			want: [],
 		},
 		{
 			name: "red: 历史区结束后立刻恢复判红",
-			src: `<!-- ${HIST_START} -->\nPOST /v1/notify\n<!-- ${HIST_END} -->\nPOST /v1/notify`,
+			src: `<!-- ${HIST_START} V4-D7 -->\nPOST /v1/notify\n<!-- ${HIST_END} -->\nPOST /v1/notify`,
 			want: ["doc-endpoint-missing"],
 		},
 		{
 			name: "red: 历史区标记没闭合（fail-loud）",
-			src: `<!-- ${HIST_START} -->\nPOST /v1/notify`,
+			src: `<!-- ${HIST_START} V4-D7 -->\nPOST /v1/notify`,
 			want: [],
 			wantMarkers: 1,
 		},

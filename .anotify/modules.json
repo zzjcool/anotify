@@ -11,6 +11,7 @@
     "scripts/check-comment-density.mjs",
     "AGENTS.md",
     ".anotify/modules.json",
+    ".anotify/retired.json",
     "go.mod",
     "go.sum"
   ],
@@ -20,7 +21,8 @@
     "node scripts/check-pr-comments.mjs",
     "node scripts/check-annotations.mjs",
     "node scripts/check-test-discipline.mjs",
-    "node scripts/check-makefile.mjs"
+    "node scripts/check-makefile.mjs",
+    "node scripts/check-retired.mjs"
   ],
   "modules": [
     {
