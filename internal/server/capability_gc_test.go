@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -17,8 +18,8 @@ import (
 // 本文件是 issue 003 的**真实驱动器**测试：验证「已删能力（tombstone）的后台物理回收」
 // 在真 sqlite 上真的按判据删/不删，而不是只测「函数被调用过」。
 //
-// 判据本身（tasks / task_attempts / task_artifact_manifests / deployments /
-// playbook_installs 任一引用即不删）由 store 侧的 v4test/reference_* 覆盖；
+// 判据本身（tasks / task_attempts / task_artifact_manifests 任一引用即不删；未卸载的
+// 安装回执按主键 seek 保护）由 store 侧的 v4test/reference_* 覆盖；
 // 这里验的是驱动器这一层的三件事，因为它们**只能**在这里被观测到：
 //   - 多批直到清零、以及单轮预算用尽时剩余留给下一轮（否则一次补扫会攥着写锁不放）；
 //   - 「有引用不删」在驱动路径上同样成立（0 不是因为驱动坏了，而是判据挡住了）；
@@ -154,13 +155,9 @@ func TestCapabilityGCPurgesUnreferencedTombstone(t *testing.T) {
 	}
 }
 
-// TestCapabilityGCKeepsReferencedTombstone：被 deployments 钉住的 tombstone 一个字节都不许动。
-//
-// 为什么用 deployment 而不是 task 作代表：两者的失效模式不对称——`tasks` 是
-// ON DELETE RESTRICT（漏判会硬报错），`deployments` 是 ON DELETE CASCADE（漏判会**静默**
-// 删掉部署期望行，节点侧表现为「内容突然不推了」）。静默的那一类才需要驱动层显式钉住。
-// 释放引用后再跑一轮必须删掉：证明前面那个 0 来自判据，而不是驱动器根本没跑。
-func TestCapabilityGCKeepsReferencedTombstone(t *testing.T) {
+// TestCapabilityGCDeploymentDoesNotPinTombstone：#954——部署行不是活引用（读侧全带
+// deleted_at IS NULL），tombstone 照常回收，行随能力行的 ON DELETE CASCADE 一起走。
+func TestCapabilityGCDeploymentDoesNotPinTombstone(t *testing.T) {
 	ctx := context.Background()
 	db, nsID := newCapabilityGCTestDB(t)
 	c := createGCAbility(t, db, nsID, "deployed-once")
@@ -175,23 +172,50 @@ func TestCapabilityGCKeepsReferencedTombstone(t *testing.T) {
 	softDeleteGCAbility(t, db, c)
 
 	gc := newQuietCapabilityGC(db)
-	if n, err := gc.RunOnce(ctx); err != nil || n != 0 {
-		t.Fatalf("RunOnce with a deployment reference = (%d, %v), want (0, nil)", n, err)
-	}
-	if !capabilityRowExists(t, db, c.ID) {
-		t.Fatal("被部署钉住的 tombstone 被删了（deployments 是 CASCADE：漏判会静默少推内容）")
-	}
-
-	// 可信控制面故障夹具（与 store/v4test/reference_force_test.go 同口径）：
-	// 直接退掉这条引用，用来证明「驱动器本身是通的」，而不是永远返回 0。
-	if _, err := db.ExecContext(ctx, `DELETE FROM deployments WHERE capability_id=?`, c.ID); err != nil {
-		t.Fatalf("drop deployment reference: %v", err)
-	}
 	if n, err := gc.RunOnce(ctx); err != nil || n != 1 {
-		t.Fatalf("RunOnce after releasing the reference = (%d, %v), want (1, nil)", n, err)
+		t.Fatalf("RunOnce with only a deployment reference = (%d, %v), want (1, nil)", n, err)
 	}
 	if capabilityRowExists(t, db, c.ID) {
-		t.Fatal("引用释放后 tombstone 仍未被回收")
+		t.Fatal("只有部署行的 tombstone 没被回收（部署行不是活引用）")
+	}
+	var depRows int
+	if err := db.QueryRow(`SELECT count(*) FROM deployments WHERE capability_id = ?`, c.ID).Scan(&depRows); err != nil {
+		t.Fatalf("count deployments: %v", err)
+	}
+	if depRows != 0 {
+		t.Fatalf("能力行回收后残留 %d 行部署行（应随 ON DELETE CASCADE 一起走）", depRows)
+	}
+}
+
+// TestCapabilityGCKeepsTaskPinnedTombstone：被任务钉住的 tombstone 一轮都不动，
+// 删掉那条任务后才回收——驱动层的 0 来自判据，不是驱动器没跑。
+func TestCapabilityGCKeepsTaskPinnedTombstone(t *testing.T) {
+	ctx := context.Background()
+	db, nsID := newCapabilityGCTestDB(t)
+	c := createGCAbility(t, db, nsID, "task-pinned")
+	task := &store.Task{
+		NamespaceID: nsID, TraceID: "trace-gc-task-pin",
+		CapabilityID: c.ID, Capability: c.Name,
+		Version: c.Version, Digest: c.Digest,
+		Params: json.RawMessage(`{}`),
+	}
+	if err := db.CreateTasks(ctx, []*store.Task{task}); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	softDeleteGCAbility(t, db, c)
+
+	gc := newQuietCapabilityGC(db)
+	if n, err := gc.RunOnce(ctx); err != nil || n != 0 {
+		t.Fatalf("RunOnce with a task reference = (%d, %v), want (0, nil)", n, err)
+	}
+	if !capabilityRowExists(t, db, c.ID) {
+		t.Fatal("被任务钉住的 tombstone 被删了")
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, task.ID); err != nil {
+		t.Fatalf("drop task reference: %v", err)
+	}
+	if n, err := gc.RunOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("RunOnce after releasing the task = (%d, %v), want (1, nil)", n, err)
 	}
 }
 

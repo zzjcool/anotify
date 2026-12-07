@@ -188,17 +188,11 @@ func TestC3bCapabilityPhysicalGCRealReferencesAndRecreation(t *testing.T) {
 	if n, err := db.DeleteExpiredTasks(ctx, auth.Now+1, 20); err != nil || n != 1 {
 		t.Fatalf("task TTL: %d %v", n, err)
 	}
-	if n, err := db.PurgeDeletedCapabilities(ctx, 20); err != nil || n != 0 {
-		t.Fatalf("actual deployment alone must protect: %d %v", n, err)
-	}
-	// C2 deliberately filters ordinary deployment reads for deleted targets.
-	// This GC test retires the exact persisted reference as a trusted control-plane
-	// fault fixture, not via the live-resource HTTP/ordinary DeleteDeployment API.
-	if _, err := db.Exec(`DELETE FROM deployments WHERE id=? AND capability_id=?`, dep[0].ID, cap.ID); err != nil {
-		t.Fatal(err)
-	}
 	if n, err := db.PurgeDeletedCapabilities(ctx, 20); err != nil || n != 1 {
-		t.Fatalf("unreferenced tombstone not purged: %d %v", n, err)
+		t.Fatalf("deployment ref alone must not pin a tombstone (#954): %d %v", n, err)
+	}
+	if rowExists(t, db, "deployments", dep[0].ID) {
+		t.Fatal("deployment row must cascade with the purged capability (#954)")
 	}
 	live, err := db.ResolveRef(ctx, ns, cap.Name)
 	if err != nil || live.ID != fresh.ID {

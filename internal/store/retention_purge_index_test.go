@@ -41,6 +41,23 @@ func purgeSeedPinnedTombstones(t *testing.T, db *DB, nsID string, n int, now int
 	return ids
 }
 
+func purgeSeedReceipts(t *testing.T, db *DB, nsID string, n int, now int64) []string {
+	t.Helper()
+	ids := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		id := newID("ins")
+		mustExec(t, db, `INSERT INTO playbook_installs
+		   (id, namespace_id, namespace_slug, playbook_id, playbook_slug, "values",
+		    values_digest, receipt, source, created_at, release)
+		   VALUES (?, ?, 'default', 'pb-purge-954', 'purge-954', '{}', ?, ?, 'purge-954', ?, 'r1')`,
+			id, nsID, "sha256:"+strings.Repeat("f", 64),
+			`{"created":{"capabilities":["purge-628-000@1"],"sources":[],"pinned":[]}}`,
+			now-int64(i))
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // 判据必须对三张表的 capability_id 走索引（migration 13）。
 func TestPurgeDeletedCapabilitiesUsesIndexes(t *testing.T) {
 	db, _ := newTestDBFile(t)
@@ -65,7 +82,11 @@ func TestPurgeDeletedCapabilitiesUsesIndexes(t *testing.T) {
 			id, nsID, live.ID, "sha256:"+strings.Repeat("e", 64), now, now+86400)
 	}
 	// 候选集非空（tombstone 仍被任务钉住），否则这条判据在空集上怎么写都「很快」。
-	purgeSeedPinnedTombstones(t, db, nsID, 3, now)
+	tombs := purgeSeedPinnedTombstones(t, db, nsID, 3, now)
+	receipts := purgeSeedReceipts(t, db, nsID, 200, now)
+	for i, id := range tombs {
+		mustExec(t, db, `UPDATE capability_versions SET installed_from = ? WHERE id = ?`, receipts[i], id)
+	}
 
 	if _, err := db.Exec(`ANALYZE`); err != nil {
 		t.Fatalf("analyze: %v", err)
@@ -74,12 +95,14 @@ func TestPurgeDeletedCapabilitiesUsesIndexes(t *testing.T) {
 	plan := strings.Join(explainQueryPlan(t, db, purgeDeletedCapabilitiesCandidateSQL(), DefaultRetentionBatch), "\n")
 	t.Logf("EXPLAIN QUERY PLAN（能力 tombstone 回收候选集）:\n%s", plan)
 
-	// 剩下的 SCAN p / SCAN j 是安装回执分支（按安装数扫，与任务行数无关）：结构化到
-	// playbook_install_pinned 是 #551 的后续，在那之前它不能被当成「已修」。
-	for _, scan := range []string{"SCAN t", "SCAN a", "SCAN m"} {
+	// 回执保护必须按主键 seek（#954）：SCAN p 就是「每条回执的 json_tree 展开一遍」的入口。
+	for _, scan := range []string{"SCAN t", "SCAN a", "SCAN m", "SCAN p"} {
 		if strings.Contains(plan, scan) {
-			t.Errorf("候选集出现 `%s`（引用列全表扫）：代价 = 任务行数 × tombstone 数，与删了几行无关\n%s", scan, plan)
+			t.Errorf("候选集出现 `%s`（引用列全表扫）：代价 = 引用行数 × tombstone 数，与删了几行无关\n%s", scan, plan)
 		}
+	}
+	if !strings.Contains(plan, "SEARCH p") {
+		t.Errorf("回执保护没有走索引 seek：tombstone 被活着的回执永久钉死（#954）:\n%s", plan)
 	}
 	for _, idx := range []string{
 		"idx_tasks_capability_id",
@@ -123,6 +146,7 @@ func TestPurgeDeletedCapabilitiesSteadyStateCost(t *testing.T) {
 	seedRetentionTasks(t, db, nsID, live, taskRows, now-2*86400) // 最近 2 天内完成：一条都不过期
 	const tombs = 100
 	purgeSeedPinnedTombstones(t, db, nsID, tombs, now)
+	purgeSeedReceipts(t, db, nsID, 200, now)
 	if _, err := db.Exec(`ANALYZE`); err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
@@ -143,5 +167,75 @@ func TestPurgeDeletedCapabilitiesSteadyStateCost(t *testing.T) {
 	}
 	if got := countRows(t, db, "capability_versions"); got != tombs+1 {
 		t.Fatalf("capability_versions 行数 = %d, want %d（tombstone 都该留着）", got, tombs+1)
+	}
+}
+
+func TestPurgeDeletedCapabilitiesEndsUninstallPins(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	nsGone, _ := newTestNS(t, db)
+	pbCreate(t, db, nsGone, "purge-954-gone", pbPinnedBundle("purge-954-gone"))
+	if _, err := db.InstallPlaybook(ctx, nsGone, "purge-954-gone", "blue", pbValues("gone"), false); err != nil {
+		t.Fatalf("install gone: %v", err)
+	}
+	rows, err := db.Query(`SELECT id FROM capability_versions WHERE namespace_id = ? AND deleted_at IS NULL`, nsGone)
+	if err != nil {
+		t.Fatalf("list installed capabilities: %v", err)
+	}
+	capIDs := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			t.Fatalf("scan installed capability: %v", err)
+		}
+		capIDs = append(capIDs, id)
+	}
+	rows.Close()
+	if len(capIDs) == 0 {
+		t.Fatal("包里没有装出能力行")
+	}
+	node := v4Node(t, db, "purge-954-node", 0)
+	for _, id := range capIDs {
+		if _, err := db.CreateDeployments(ctx, nsGone, id, "", []string{node.ID}); err != nil {
+			t.Fatalf("deploy %s: %v", id, err)
+		}
+	}
+	if _, err := db.UninstallPlaybookRelease(ctx, nsGone, "purge-954-gone", "blue", ""); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+
+	nsLive, _ := newTestNS(t, db)
+	pbCreate(t, db, nsLive, "purge-954-live", pbPinnedBundle("purge-954-live"))
+	if _, err := db.InstallPlaybook(ctx, nsLive, "purge-954-live", "blue", pbValues("live"), false); err != nil {
+		t.Fatalf("install live: %v", err)
+	}
+	var liveID string
+	var liveRV int64
+	if err := db.QueryRow(`SELECT id, resource_version FROM capability_versions
+	   WHERE namespace_id = ? AND name = 'live-gate' AND deleted_at IS NULL`, nsLive).Scan(&liveID, &liveRV); err != nil {
+		t.Fatalf("read live capability: %v", err)
+	}
+	if err := db.DeleteCapability(ctx, nsLive, "live-gate", ResourceVersion(liveID, liveRV)); err != nil {
+		t.Fatalf("delete live-installed capability: %v", err)
+	}
+
+	n, err := db.PurgeDeletedCapabilities(ctx, DefaultRetentionBatch)
+	if err != nil {
+		t.Fatalf("purge deleted capability: %v", err)
+	}
+	if n != int64(len(capIDs)) {
+		t.Fatalf("回收 %d 行，want %d（已卸载 release 的墓碑；未卸载安装钉住的那一行不算）", n, len(capIDs))
+	}
+	if got := countRows(t, db, "deployments"); got != 0 {
+		t.Fatalf("deployments 残留 %d 行：能力行被回收后应随 ON DELETE CASCADE 一起走", got)
+	}
+	var liveRows int
+	if err := db.QueryRow(`SELECT count(*) FROM capability_versions WHERE id = ? AND deleted_at IS NOT NULL`, liveID).Scan(&liveRows); err != nil {
+		t.Fatalf("count live tombstone: %v", err)
+	}
+	if liveRows != 1 {
+		t.Fatalf("未卸载的安装应继续钉住它装出的墓碑 %s", liveID)
 	}
 }

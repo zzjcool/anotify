@@ -113,8 +113,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		}
 	}
 
-	// playbook 回执**不在这里删**：它的保留期是产品决策，不走 TTL；事件清理顺手删回执
-	// = 删掉安装审计并让 installed_from 悬空（删除动作见 DeleteExpiredPlaybookInstalls）。
+	// playbook 回执**不在这里删**：保留期是产品决策，删除动作见 DeleteExpiredPlaybookInstalls。
 	return stats, nil
 }
 
@@ -286,7 +285,6 @@ func (d *DB) DeleteExpiredPlaybookInstalls(ctx context.Context, cutoff int64, li
 	return retv0, nil
 }
 
-// drainRetention 按批调用 one，直到某批删不满或预算用尽。
 func drainRetention(ctx context.Context, one func(limit int) (int64, error)) (deleted int64, saturated bool, err error) {
 	for i := 0; i < DefaultRetentionBatches; i++ {
 		if err := ctx.Err(); err != nil {
@@ -319,13 +317,14 @@ func terminalPhaseIn() (string, []any) {
 
 // 生产语句的唯一来源：DELETE 与 EXPLAIN 断言（retention_purge_index_test.go）跑同一条候选集；
 // 三个 capability_id 引用列走 migration 13 的索引（#628）。
+// #954：部署行不是活引用（读侧全带 deleted_at IS NULL），随本行的 ON DELETE CASCADE 走；
+// 回执只在**未卸载**时保护它装出的行（json_tree 分支匹配不到能力 id，只换来一次全表扫）。
 func purgeDeletedCapabilitiesCandidateSQL() string {
 	return `SELECT c.id FROM capability_versions c WHERE c.deleted_at IS NOT NULL
  AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.capability_id=c.id)
  AND NOT EXISTS(SELECT 1 FROM task_attempts a WHERE a.capability_id=c.id)
  AND NOT EXISTS(SELECT 1 FROM task_artifact_manifests m WHERE m.capability_id=c.id)
- AND NOT EXISTS(SELECT 1 FROM deployments d WHERE d.capability_id=c.id)
- AND NOT EXISTS(SELECT 1 FROM playbook_installs p WHERE p.id=c.installed_from OR EXISTS(SELECT 1 FROM json_tree(p.receipt) j WHERE j.type='text' AND j.value=c.id))
+ AND NOT EXISTS(SELECT 1 FROM playbook_installs p WHERE p.id=c.installed_from AND p.uninstalled_at=0)
  ORDER BY c.deleted_at,c.id LIMIT ?`
 }
 
