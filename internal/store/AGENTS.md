@@ -43,7 +43,7 @@ as_of: 2026-11-16 · area: store · 门禁: `go test ./internal/store/... -count
 8. **命名空间作用域只有一个判据**（#924）：带 `namespace_id` 的入口必须让调用链走到
    `requireNamespace`（`namespace.go:51`），空串与 `*` 一律 `ErrNamespaceRequired`（HTTP 400），
    且不能把不可用的作用域当有效作用域静默返回（空列表 / `false` / `nil`）。
-   `namespace_guard_test.go:60` 按签名枚举全部入口、真调用 `""` 与 `"*"`——新入口不用登记，
+   `namespace_guard_test.go:57` 按签名枚举全部入口、真调用 `""` 与 `"*"`——新入口不用登记，
    漏判据才会红；确实不承担拒绝职责的写进 `nsScopedExempt` 并给理由。
 
 ## 4. 门禁
