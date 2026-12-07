@@ -53,7 +53,6 @@ func (d *DB) execContext(ctx context.Context, query string, args ...any) (sql.Re
 //
 // **绝不能**在事务内用 per-DB 的语句缓存：那些语句绑定的是池里某条连接，
 // 与本事务不是同一个快照——用它们读，就是「事务里看不到自己刚写的行」。
-type txExec struct{ tx *sql.Tx }
 
 func (t txExec) queryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	return t.tx.QueryRowContext(ctx, query, args...)

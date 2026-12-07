@@ -652,41 +652,41 @@ func (d *DB) RecordNodeSupervisor(ctx context.Context, nodeID, supervisor string
 // mutateAgentUpgrade 在一个事务里读改写 nodes.agent_upgrade（回带 agent_version）：阶段帧、
 // 失败帧、重连确认是三条独立路径，整体覆盖会把时间线抹掉（#863）。
 func (d *DB) mutateAgentUpgrade(ctx context.Context, nodeID string, mutate func(*AgentUpgrade, string) bool) (bool, error) {
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("agent upgrade begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var raw, version string
-	err = tx.QueryRowContext(ctx,
-		`SELECT agent_upgrade, agent_version FROM nodes WHERE id = ?`, nodeID).Scan(&raw, &version)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, ErrNotFound
-	}
-	if err != nil {
-		return false, fmt.Errorf("agent upgrade read: %w", err)
-	}
-	var up AgentUpgrade
-	if raw != "" && raw != "{}" {
-		_ = json.Unmarshal([]byte(raw), &up)
-	}
-	if !mutate(&up, version) {
-		return false, nil
-	}
-	out, err := json.Marshal(up)
-	if err != nil {
-		return false, fmt.Errorf("encode agent upgrade: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE nodes SET agent_upgrade = ?, resource_version = resource_version + 1
+	var retv0 bool
+	if err := d.writeTx(ctx, "agent upgrade", func(ex txExec) error {
+		var err error
+		var raw, version string
+		err = ex.queryRowContext(ctx,
+			`SELECT agent_upgrade, agent_version FROM nodes WHERE id = ?`, nodeID).Scan(&raw, &version)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("agent upgrade read: %w", err)
+		}
+		var up AgentUpgrade
+		if raw != "" && raw != "{}" {
+			_ = json.Unmarshal([]byte(raw), &up)
+		}
+		if !mutate(&up, version) {
+			retv0 = false
+			return nil
+		}
+		out, err := json.Marshal(up)
+		if err != nil {
+			return fmt.Errorf("encode agent upgrade: %w", err)
+		}
+		if _, err := ex.execContext(ctx,
+			`UPDATE nodes SET agent_upgrade = ?, resource_version = resource_version + 1
 		  WHERE id = ?`, string(out), nodeID); err != nil {
-		return false, fmt.Errorf("agent upgrade write: %w", err)
+			return fmt.Errorf("agent upgrade write: %w", err)
+		}
+		retv0 = true
+		return nil
+	}); err != nil {
+		return false, err
 	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("agent upgrade commit: %w", err)
-	}
-	return true, nil
+	return retv0, nil
 }
 
 // appendUpgradePhase 追加阶段（只前进不重复）：乱序帧不能让控制台显示倒序历史（#863）。
@@ -921,23 +921,19 @@ func (d *DB) DeleteNode(ctx context.Context, nodeID string, expectedRV int64) er
 	if expectedRV <= 0 {
 		return ErrResourceVersionRequired
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("delete node: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	n, err := getNodeOn(ctx, ex, "id", nodeID)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceRevision(expectedRV, n.ID, n.ResourceVersion); err != nil {
-		return err
-	}
-	if err := deleteNodeOn(ctx, ex, n); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return d.writeTx(ctx, "delete node", func(ex txExec) error {
+		n, err := getNodeOn(ctx, ex, "id", nodeID)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceRevision(expectedRV, n.ID, n.ResourceVersion); err != nil {
+			return err
+		}
+		if err := deleteNodeOn(ctx, ex, n); err != nil {
+			return err
+		}
+		return ex.commit()
+	})
 }
 
 // UpsertInstances 落库节点申报的实例槽位；超过 nodes.max_instances 返回 ErrTooManyInstances。
@@ -978,40 +974,36 @@ func (d *DB) UpsertInstancesAt(ctx context.Context, nodeID string, specs []Insta
 		seen[s.Slot] = true
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("begin upsert instances: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if len(specs) > 0 {
-		placeholders := make([]string, len(specs))
-		args := make([]any, 0, len(specs)+1)
-		args = append(args, nodeID)
-		for i, s := range specs {
-			placeholders[i] = "?"
-			args = append(args, s.Slot)
+	if err := d.writeTx(ctx, "upsert instances", func(ex txExec) error {
+		if len(specs) > 0 {
+			placeholders := make([]string, len(specs))
+			args := make([]any, 0, len(specs)+1)
+			args = append(args, nodeID)
+			for i, s := range specs {
+				placeholders[i] = "?"
+				args = append(args, s.Slot)
+			}
+			if _, err := ex.execContext(ctx,
+				`DELETE FROM node_instances WHERE node_id = ? AND (busy_task IS NULL OR busy_task = '') AND slot NOT IN (`+
+					strings.Join(placeholders, ",")+`)`, args...); err != nil {
+				return fmt.Errorf("remove stale instances: %w", err)
+			}
 		}
-		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM node_instances WHERE node_id = ? AND (busy_task IS NULL OR busy_task = '') AND slot NOT IN (`+
-				strings.Join(placeholders, ",")+`)`, args...); err != nil {
-			return nil, fmt.Errorf("remove stale instances: %w", err)
-		}
-	}
 
-	for _, s := range specs {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO node_instances (id, node_id, slot, busy_task, busy_attempt, busy_lease_id, alive, updated_at)
+		for _, s := range specs {
+			if _, err := ex.execContext(ctx,
+				`INSERT INTO node_instances (id, node_id, slot, busy_task, busy_attempt, busy_lease_id, alive, updated_at)
 			 VALUES (?,?,?,NULL,0,'',1,?)
 			 ON CONFLICT(node_id, slot) DO UPDATE SET
 			   alive = 1,
 			   updated_at = excluded.updated_at`,
-			NewInstanceID(), nodeID, s.Slot, now); err != nil {
-			return nil, fmt.Errorf("upsert instance slot %d: %w", s.Slot, err)
+				NewInstanceID(), nodeID, s.Slot, now); err != nil {
+				return fmt.Errorf("upsert instance slot %d: %w", s.Slot, err)
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit upsert instances: %w", err)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	return d.ListInstances(ctx, nodeID)
 }
@@ -1146,28 +1138,22 @@ func (d *DB) MarkNodeOffline(ctx context.Context, nodeID string, now int64) erro
 	if now == 0 {
 		now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("mark node offline: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx,
-		`UPDATE nodes SET status = ?, last_seen_at = ?, resource_version = resource_version + 1
+	return d.writeTx(ctx, "mark node offline", func(ex txExec) error {
+		res, err := ex.execContext(ctx,
+			`UPDATE nodes SET status = ?, last_seen_at = ?, resource_version = resource_version + 1
 		  WHERE id = ?`, NodeStatusOffline, now, nodeID)
-	if err != nil {
-		return fmt.Errorf("mark node offline: %w", err)
-	}
-	if err := nodeRowsAffected(res, "mark node offline"); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE node_instances SET alive = 0, updated_at = ? WHERE node_id = ?`, now, nodeID); err != nil {
-		return fmt.Errorf("mark node offline: instances: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("mark node offline: commit: %w", err)
-	}
-	return nil
+		if err != nil {
+			return fmt.Errorf("mark node offline: %w", err)
+		}
+		if err := nodeRowsAffected(res, "mark node offline"); err != nil {
+			return err
+		}
+		if _, err := ex.execContext(ctx,
+			`UPDATE node_instances SET alive = 0, updated_at = ? WHERE node_id = ?`, now, nodeID); err != nil {
+			return fmt.Errorf("mark node offline: instances: %w", err)
+		}
+		return nil
+	})
 }
 
 // recordReservationOn 把节点「Busy=true 的 reservation」事实落进真实槽账本。
@@ -1236,110 +1222,104 @@ func (d *DB) ReclaimStaleSlots(ctx context.Context, nodeID string, observations 
 		// 没申报任何实例事实：什么都不知道（不是「全部空闲」）。
 		return 0, nil
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("reclaim stale slots: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var one int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM nodes WHERE id = ?`, nodeID).Scan(&one); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, ErrNotFound
-		}
-		return 0, fmt.Errorf("reclaim stale slots: read node: %w", err)
-	}
-
-	ex := txExec{tx: tx}
-	released := 0
-	for _, obs := range observations {
-		if obs.Busy == nil || obs.Slot < 0 {
-			// 未知（未断言）或坏 slot：什么都不能做。
-			continue
-		}
-		if *obs.Busy {
-			// 明确的「仍在跑」：执行绑定不重绑；reservation 在能对上中枢当前候选时
-			// 落进真实槽账本（现有字段，不伪造 lease），供三层预算统计。
-			if rerr := recordReservationOn(ctx, ex, nodeID, obs, now); rerr != nil {
-				return released, fmt.Errorf("reclaim stale slots: %w", rerr)
+	var released int
+	if err := d.writeTx(ctx, "reclaim stale slots", func(ex txExec) error {
+		var one int
+		if err := ex.queryRowContext(ctx, `SELECT 1 FROM nodes WHERE id = ?`, nodeID).Scan(&one); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
 			}
-			continue
+			return fmt.Errorf("reclaim stale slots: read node: %w", err)
 		}
-		if obs.TaskID == "" {
-			continue
-		}
-		var (
-			instanceID     string
-			busyTask       string
-			busyAttempt    int
-			busyLease      string
-			busyAssignment string
-			updatedAt      int64
-		)
-		err := ex.queryRowContext(ctx,
-			`SELECT id, COALESCE(busy_task,''), busy_attempt, busy_lease_id, busy_assignment_id, updated_at
+		for _, obs := range observations {
+			if obs.Busy == nil || obs.Slot < 0 {
+				// 未知（未断言）或坏 slot：什么都不能做。
+				continue
+			}
+			if *obs.Busy {
+				// 明确的「仍在跑」：执行绑定不重绑；reservation 在能对上中枢当前候选时
+				// 落进真实槽账本（现有字段，不伪造 lease），供三层预算统计。
+				if rerr := recordReservationOn(ctx, ex, nodeID, obs, now); rerr != nil {
+					return fmt.Errorf("reclaim stale slots: %w", rerr)
+				}
+				continue
+			}
+			if obs.TaskID == "" {
+				continue
+			}
+			var (
+				instanceID     string
+				busyTask       string
+				busyAttempt    int
+				busyLease      string
+				busyAssignment string
+				updatedAt      int64
+			)
+			err := ex.queryRowContext(ctx,
+				`SELECT id, COALESCE(busy_task,''), busy_attempt, busy_lease_id, busy_assignment_id, updated_at
 			   FROM node_instances WHERE node_id = ? AND slot = ?`, nodeID, obs.Slot).
-			Scan(&instanceID, &busyTask, &busyAttempt, &busyLease, &busyAssignment, &updatedAt)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue // 节点报的是它已不申报的 slot：没有可回收的绑定
-		}
-		if err != nil {
-			return released, fmt.Errorf("reclaim stale slots: read instance: %w", err)
-		}
-		if busyTask == "" {
-			continue
-		}
-		if obs.Attempt > 0 && obs.LeaseID != "" {
-			// 执行类 idle：引用必须与中枢旧绑定完全相符（task + attempt + lease）。
-			if busyTask != obs.TaskID || busyAttempt != obs.Attempt || busyLease != obs.LeaseID {
+				Scan(&instanceID, &busyTask, &busyAttempt, &busyLease, &busyAssignment, &updatedAt)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue // 节点报的是它已不申报的 slot：没有可回收的绑定
+			}
+			if err != nil {
+				return fmt.Errorf("reclaim stale slots: read instance: %w", err)
+			}
+			if busyTask == "" {
+				continue
+			}
+			if obs.Attempt > 0 && obs.LeaseID != "" {
+				// 执行类 idle：引用必须与中枢旧绑定完全相符（task + attempt + lease）。
+				if busyTask != obs.TaskID || busyAttempt != obs.Attempt || busyLease != obs.LeaseID {
+					continue
+				}
+				if obs.ObservedAt > 0 && updatedAt > obs.ObservedAt {
+					// 绑定的生成晚于事实采集：旧快照不能释放一条它没看见的占用。
+					continue
+				}
+				if _, rerr := reapAttemptOn(ctx, ex, busyTask, busyAttempt, nodeID, busyLease, instanceID,
+					now, ReclaimReasonNodeIdle); rerr != nil && !errors.Is(rerr, ErrNotFound) {
+					return fmt.Errorf("reclaim stale slots: %w", rerr)
+				}
+				if _, rerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, busyTask, busyAttempt, now); rerr != nil {
+					return rerr
+				}
+				released++
+				continue
+			}
+			// reservation 类 idle（busy_lease_id=''）：必须带相符 assignment/proposed，
+			// 只清 reservation 本身（没有 attempt 事实可写、也绝不伪造 reaped）。
+			// assignment 必须精确相等：旧 assignment 的 idle 观测（哪怕同 proposed）不能
+			// 清掉新候选的预约——那是两条不同的事实。
+			if obs.AssignmentID == "" || obs.ProposedAttempt <= 0 {
+				continue
+			}
+			if busyTask != obs.TaskID || busyAttempt != obs.ProposedAttempt || busyLease != "" ||
+				busyAssignment != obs.AssignmentID {
 				continue
 			}
 			if obs.ObservedAt > 0 && updatedAt > obs.ObservedAt {
-				// 绑定的生成晚于事实采集：旧快照不能释放一条它没看见的占用。
 				continue
 			}
-			if _, rerr := reapAttemptOn(ctx, ex, busyTask, busyAttempt, nodeID, busyLease, instanceID,
-				now, ReclaimReasonNodeIdle); rerr != nil && !errors.Is(rerr, ErrNotFound) {
-				return released, fmt.Errorf("reclaim stale slots: %w", rerr)
-			}
-			if _, rerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, busyTask, busyAttempt, now); rerr != nil {
-				return released, rerr
-			}
-			released++
-			continue
-		}
-		// reservation 类 idle（busy_lease_id=''）：必须带相符 assignment/proposed，
-		// 只清 reservation 本身（没有 attempt 事实可写、也绝不伪造 reaped）。
-		// assignment 必须精确相等：旧 assignment 的 idle 观测（哪怕同 proposed）不能
-		// 清掉新候选的预约——那是两条不同的事实。
-		if obs.AssignmentID == "" || obs.ProposedAttempt <= 0 {
-			continue
-		}
-		if busyTask != obs.TaskID || busyAttempt != obs.ProposedAttempt || busyLease != "" ||
-			busyAssignment != obs.AssignmentID {
-			continue
-		}
-		if obs.ObservedAt > 0 && updatedAt > obs.ObservedAt {
-			continue
-		}
-		res, uerr := ex.execContext(ctx,
-			`UPDATE node_instances
+			res, uerr := ex.execContext(ctx,
+				`UPDATE node_instances
 			    SET busy_task = NULL, busy_attempt = 0, busy_lease_id = '',
 			        busy_assignment_id = '', busy_expires_at = 0, updated_at = ?
 			  WHERE id = ? AND busy_task = ? AND busy_attempt = ? AND busy_lease_id = ''
 			    AND busy_assignment_id = ?`,
-			now, instanceID, obs.TaskID, obs.ProposedAttempt, obs.AssignmentID)
-		if uerr != nil {
-			return released, fmt.Errorf("reclaim stale slots: clear reservation: %w", uerr)
+				now, instanceID, obs.TaskID, obs.ProposedAttempt, obs.AssignmentID)
+			if uerr != nil {
+				return fmt.Errorf("reclaim stale slots: clear reservation: %w", uerr)
+			}
+			if n, rerr := res.RowsAffected(); rerr != nil {
+				return fmt.Errorf("reclaim stale slots: reservation rows: %w", rerr)
+			} else if n > 0 {
+				released++
+			}
 		}
-		if n, rerr := res.RowsAffected(); rerr != nil {
-			return released, fmt.Errorf("reclaim stale slots: reservation rows: %w", rerr)
-		} else if n > 0 {
-			released++
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("reclaim stale slots: commit: %w", err)
+		return nil
+	}); err != nil {
+		return released, err
 	}
 	return released, nil
 }
@@ -1368,102 +1348,99 @@ func (d *DB) ReclaimLostExecutions(ctx context.Context, nodeID string, reconnect
 	if now == 0 {
 		now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return LostExecutionReclaim{}, fmt.Errorf("reclaim lost executions: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var one int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM nodes WHERE id = ?`, nodeID).Scan(&one); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return LostExecutionReclaim{}, ErrNotFound
+	var retv0 LostExecutionReclaim
+	if err := d.writeTx(ctx, "reclaim lost executions", func(ex txExec) error {
+		var one int
+		if err := ex.queryRowContext(ctx, `SELECT 1 FROM nodes WHERE id = ?`, nodeID).Scan(&one); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return fmt.Errorf("reclaim lost executions: read node: %w", err)
 		}
-		return LostExecutionReclaim{}, fmt.Errorf("reclaim lost executions: read node: %w", err)
-	}
 
-	ex := txExec{tx: tx}
-	type binding struct {
-		instanceID string
-		taskID     string
-		attempt    int
-		leaseID    string
-	}
-	var lost []binding
-	for _, obs := range observations {
-		if obs.Busy == nil || *obs.Busy || obs.Slot < 0 || obs.TaskID != "" ||
-			obs.AssignmentID != "" || obs.Attempt > 0 || obs.LeaseID != "" {
-			continue
-		}
-		var (
+		type binding struct {
 			instanceID string
-			busyTask   string
-			busyAtt    int
-			busyLease  string
-			busyAssign string
-			updatedAt  int64
-		)
-		err := ex.queryRowContext(ctx,
-			`SELECT id, COALESCE(busy_task,''), busy_attempt, busy_lease_id, busy_assignment_id, updated_at
+			taskID     string
+			attempt    int
+			leaseID    string
+		}
+		var lost []binding
+		for _, obs := range observations {
+			if obs.Busy == nil || *obs.Busy || obs.Slot < 0 || obs.TaskID != "" ||
+				obs.AssignmentID != "" || obs.Attempt > 0 || obs.LeaseID != "" {
+				continue
+			}
+			var (
+				instanceID string
+				busyTask   string
+				busyAtt    int
+				busyLease  string
+				busyAssign string
+				updatedAt  int64
+			)
+			err := ex.queryRowContext(ctx,
+				`SELECT id, COALESCE(busy_task,''), busy_attempt, busy_lease_id, busy_assignment_id, updated_at
 			   FROM node_instances WHERE node_id = ? AND slot = ?`, nodeID, obs.Slot).
-			Scan(&instanceID, &busyTask, &busyAtt, &busyLease, &busyAssign, &updatedAt)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return LostExecutionReclaim{}, fmt.Errorf("reclaim lost executions: read instance: %w", err)
-		}
-		if busyTask == "" {
-			continue
-		}
-		// 与 ReclaimStaleSlots 同口径：绑定建立晚于事实采样时，这条 idle 没看见它。
-		if obs.ObservedAt > 0 && updatedAt > obs.ObservedAt {
-			continue
-		}
-		if busyLease == "" {
-			res, uerr := ex.execContext(ctx,
-				`UPDATE node_instances
+				Scan(&instanceID, &busyTask, &busyAtt, &busyLease, &busyAssign, &updatedAt)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("reclaim lost executions: read instance: %w", err)
+			}
+			if busyTask == "" {
+				continue
+			}
+			// 与 ReclaimStaleSlots 同口径：绑定建立晚于事实采样时，这条 idle 没看见它。
+			if obs.ObservedAt > 0 && updatedAt > obs.ObservedAt {
+				continue
+			}
+			if busyLease == "" {
+				res, uerr := ex.execContext(ctx,
+					`UPDATE node_instances
 				    SET busy_task = NULL, busy_attempt = 0, busy_lease_id = '',
 				        busy_assignment_id = '', busy_expires_at = 0, updated_at = ?
 				  WHERE id = ? AND busy_task = ? AND busy_attempt = ? AND busy_lease_id = ''
 				    AND busy_assignment_id = ?`,
-				now, instanceID, busyTask, busyAtt, busyAssign)
-			if uerr != nil {
-				return LostExecutionReclaim{}, fmt.Errorf("reclaim lost executions: clear reservation: %w", uerr)
+					now, instanceID, busyTask, busyAtt, busyAssign)
+				if uerr != nil {
+					return fmt.Errorf("reclaim lost executions: clear reservation: %w", uerr)
+				}
+				if n, rerr := res.RowsAffected(); rerr != nil {
+					return fmt.Errorf("reclaim lost executions: reservation rows: %w", rerr)
+				} else if n > 0 {
+					out.Reservations++
+				}
+				continue
 			}
-			if n, rerr := res.RowsAffected(); rerr != nil {
-				return LostExecutionReclaim{}, fmt.Errorf("reclaim lost executions: reservation rows: %w", rerr)
-			} else if n > 0 {
-				out.Reservations++
+			lost = append(lost, binding{instanceID: instanceID, taskID: busyTask, attempt: busyAtt, leaseID: busyLease})
+		}
+
+		for _, b := range lost {
+			r, berr := d.reclaimLostBinding(ctx, ex.tx, nodeID, b.instanceID, b.taskID, b.attempt, b.leaseID, now)
+			if berr != nil {
+				return berr
 			}
-			continue
+			out.Executions += r.executions
+			out.Released += r.released
+			if r.conflict {
+				out.Conflicts = append(out.Conflicts, b.taskID)
+			}
+			if r.abandoned {
+				out.Abandoned = append(out.Abandoned, b.taskID)
+			} else if r.cancelled {
+				out.Cancelled = append(out.Cancelled, b.taskID)
+			} else if r.requeued {
+				out.Requeued = append(out.Requeued, b.taskID)
+			}
 		}
-		lost = append(lost, binding{instanceID: instanceID, taskID: busyTask, attempt: busyAtt, leaseID: busyLease})
-	}
 
-	for _, b := range lost {
-		r, berr := d.reclaimLostBinding(ctx, tx, nodeID, b.instanceID, b.taskID, b.attempt, b.leaseID, now)
-		if berr != nil {
-			return LostExecutionReclaim{}, berr
-		}
-		out.Executions += r.executions
-		out.Released += r.released
-		if r.conflict {
-			out.Conflicts = append(out.Conflicts, b.taskID)
-		}
-		if r.abandoned {
-			out.Abandoned = append(out.Abandoned, b.taskID)
-		} else if r.cancelled {
-			out.Cancelled = append(out.Cancelled, b.taskID)
-		} else if r.requeued {
-			out.Requeued = append(out.Requeued, b.taskID)
-		}
+		retv0 = out
+		return nil
+	}); err != nil {
+		return LostExecutionReclaim{}, err
 	}
-
-	if err := tx.Commit(); err != nil {
-		return LostExecutionReclaim{}, fmt.Errorf("reclaim lost executions: commit: %w", err)
-	}
-	return out, nil
+	return retv0, nil
 }
 
 // lostBindingResult 是一条丢失绑定的对账结果：相位决策与物理回收分开记账。
