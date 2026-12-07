@@ -39,7 +39,7 @@ export const NO_E2E_IMPACT = [
 	{ glob: "scripts/check_*.py", why: "静态检查脚本本身（python 版）" },
 	{ glob: "scripts/*.test.mjs", why: "node 单测；不被任何 e2e 套件执行" },
 	{ glob: "scripts/ws_test.mjs", why: "独立的 WS 手工验证脚本，不在 e2e 注册表里" },
-	{ glob: "scripts/ui-audit-mobile.mjs", why: "手机端取数脚本，产物不进 e2e 断言" },
+	{ glob: "scripts/ui-audit-mobile.mjs", why: "手机端取数脚本（入口：make audit-mobile），产物不进 e2e 断言" },
 	{ glob: "scripts/integration.sh", why: "对着已启动服务的集成脚本，与 e2e 编排无关" },
 	{ glob: "scripts/mock.sh", why: "本地 mock 服务启动脚本，e2e 不用它" },
 	{ glob: "scripts/dev.sh", why: "开发环境脚本，e2e 不用它" },
