@@ -890,7 +890,6 @@ func (a *nodeAPI) nodeByName(ctx context.Context, raw string) (*store.Node, erro
 	return a.d.DB.GetNodeByName(ctx, name)
 }
 
-// nodeReadFacts 是节点列表一页共享的三份事实（#962：nil = 逐台现读）。
 type nodeReadFacts struct {
 	configs    map[string]*store.NodeConfig
 	instances  map[string][]*store.NodeInstance

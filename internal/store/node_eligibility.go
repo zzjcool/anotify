@@ -1,7 +1,5 @@
 package store
 
-// 可用性判定的批量读面（#962）：一次读齐节点事实 + 按 digest 一次取部署，判定核心仍是 nodeIneligibilityReason。
-
 import (
 	"context"
 	"fmt"
@@ -10,14 +8,11 @@ import (
 	"github.com/zzjcool/anotify/internal/artifact"
 )
 
-// nodeFacts 是可用性判定的集群级输入：全部节点行 + 逐节点配置快照，可跨多个能力复用。
 type nodeFacts struct {
 	nodes   []*Node
 	configs map[string]nodeConfigSnapshot
 }
 
-// EligibilityQuery 是批量判定里的一项：能力身份 + 正文 + digest（digest 必须非空，
-// 没有产物的能力由调用方自行投影，与 EligibleNodes 对空 digest 报错同一条判据）。
 type EligibilityQuery struct {
 	Name    string
 	Version int
@@ -25,16 +20,12 @@ type EligibilityQuery struct {
 	Digest  string
 }
 
-// NodeEligibility 是一个能力的可用性判定结果，与 EligibleNodes 的两个返回值同形。
 type NodeEligibility struct {
 	Eligible []*Node
 	Reasons  map[string]string
 }
 
-// loadNodeFacts 用两条语句读齐集群级节点事实。
 func (d *DB) loadNodeFacts(ctx context.Context) (*nodeFacts, error) {
-	// 只读路径**不**开事务：DSN 是 `_txlock=immediate`，读事务会先拿写锁，把并发派发
-	// 串行化。每条查询各读最新快照，最坏情况只是某个 reason 用到另一秒的配置。
 
 	nodes := []*Node{}
 	rows, err := d.queryContext(ctx, `SELECT `+nodeColumns+` FROM nodes ORDER BY name, id`)
@@ -96,10 +87,6 @@ func (d *DB) loadNodeFacts(ctx context.Context) (*nodeFacts, error) {
 	return &nodeFacts{nodes: nodes, configs: configs}, nil
 }
 
-// deployedNodeIDs 一次查出「哪些节点持有这些 digest」（state=applied 才算持有）。
-//
-// digest 取能力行（deploymentDigestSQL）：deployments.digest 是建行时的副本（审计用），
-// 对账、重推、回执校验都按能力行走——派发这里读副本就会与它们分叉（#797 review）。
 func (d *DB) deployedNodeIDs(ctx context.Context, namespaceID string, digests []string) (map[string]map[string]bool, error) {
 	out := make(map[string]map[string]bool, len(digests))
 	args := make([]any, 0, len(digests)+2)
@@ -140,7 +127,6 @@ func (d *DB) deployedNodeIDs(ctx context.Context, namespaceID string, digests []
 	return out, nil
 }
 
-// evaluate 在给定节点事实下逐节点算可用性（判定只有 nodeIneligibilityReason 一份）。
 func (f *nodeFacts) evaluate(namespaceName string, nsVars map[string]string, deployed map[string]bool,
 	capName string, capVersion int, spec artifact.Spec) ([]*Node, map[string]string) {
 	eligible := []*Node{}
@@ -163,8 +149,6 @@ func (f *nodeFacts) evaluate(namespaceName string, nsVars map[string]string, dep
 	return eligible, reasons
 }
 
-// EligibleNodesBatch 是 EligibleNodes 的批量版：一页能力共用同一次节点/配置/部署读，
-// 语句数与能力条数无关（EligibleNodes 是每能力 N 条）。返回切片与 queries 一一对应。
 func (d *DB) EligibleNodesBatch(ctx context.Context, namespaceID string, queries []EligibilityQuery) ([]NodeEligibility, error) {
 	if len(queries) == 0 {
 		return []NodeEligibility{}, nil

@@ -110,10 +110,6 @@ func (d *DB) ResolveRef(ctx context.Context, namespaceID, ref string) (*Capabili
 	return resolveRefOn(ctx, d, namespaceID, ref)
 }
 
-// ResolveRefs 一次解析多个引用（#962：能力列表的 `status.resolved.next[]` 逐条解析是 N 条查）。
-//
-// 解析语义与 ResolveRef 逐条一致：`name` 取该名字的 latest，`name@ver` 取钉死版本；
-// 解析不到的引用不出现在返回的 map 里（= ErrNotFound）。
 func (d *DB) ResolveRefs(ctx context.Context, namespaceID string, refs []string) (map[string]*CapabilityVersion, error) {
 	out := make(map[string]*CapabilityVersion, len(refs))
 	if namespaceID == "" || namespaceID == AllNamespaces {
@@ -121,11 +117,13 @@ func (d *DB) ResolveRefs(ctx context.Context, namespaceID string, refs []string)
 	}
 	args := make([]any, 0, len(refs)+1)
 	args = append(args, namespaceID)
+	seen := make(map[string]bool, len(refs))
 	for _, ref := range refs {
 		name, _, _ := SplitRef(ref)
-		if name == "" {
+		if name == "" || seen[name] {
 			continue
 		}
+		seen[name] = true
 		args = append(args, name)
 	}
 	if len(args) == 1 {

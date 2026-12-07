@@ -8,7 +8,6 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// capabilityFacts：nil 字段 = 逐项现读（单对象路径），非 nil = 该页只读一次的批量结果（#962）。
 type capabilityFacts struct {
 	d    *serverDeps
 	nsID string
@@ -38,7 +37,6 @@ func capabilityVersionKey(name string, version int) string {
 }
 
 func (a *capabilityAPI) pageFacts(ctx context.Context, nsID string, rows []*store.CapabilityVersion) (*capabilityFacts, error) {
-	f := &capabilityFacts{d: a.d, nsID: nsID, nsDisplay: a.d.namespaceDisplay(ctx, nsID)}
 	names := make([]string, 0, len(rows))
 	refs := make([]string, 0, len(rows))
 	queries := make([]store.EligibilityQuery, 0, len(rows))
@@ -55,6 +53,20 @@ func (a *capabilityAPI) pageFacts(ctx context.Context, nsID string, rows []*stor
 			Name: row.Name, Version: row.Version, Spec: row.Spec, Digest: row.Digest,
 		})
 	}
+	if len(names) == 0 {
+		return &capabilityFacts{
+			d: a.d, nsID: nsID,
+			switches:   map[string]*store.CapabilitySwitch{},
+			eligible:   map[string]store.NodeEligibility{},
+			deployed:   map[string][]*store.Deployment{},
+			candidates: []capabilityDeployCandidate{},
+			resolved:   map[string]*store.CapabilityVersion{},
+			observed:   map[string]store.CapabilityObserved{},
+			nodeNames:  map[string]string{},
+		}, nil
+	}
+
+	f := &capabilityFacts{d: a.d, nsID: nsID, nsDisplay: a.d.namespaceDisplay(ctx, nsID)}
 
 	f.switches, f.switchesErr = a.d.DB.CapabilitySwitches(ctx, nsID)
 	f.observed, f.observedErr = a.d.DB.ObservedForCapabilities(ctx, nsID, names)
@@ -81,7 +93,10 @@ func (a *capabilityAPI) pageFacts(ctx context.Context, nsID string, rows []*stor
 	}
 
 	if f.nodeNames, err = a.d.DB.NodeNames(ctx); err != nil {
-		return nil, err
+		a.d.logger().Warn("capability status: node names degraded to ids",
+			"event", "api.capabilities.status.node_names_failed",
+			"namespace_id", nsID, "error", err.Error())
+		f.nodeNames = map[string]string{}
 	}
 	return f, nil
 }

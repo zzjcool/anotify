@@ -690,7 +690,7 @@ func (a *capabilityAPI) resolveDeployTargets(ctx context.Context, entries []stri
 // 1. **停用是路由期的闸门**：不建新任务，进行中的任务不取消/不暂停；部署、建版本、
 // 删除都不受影响。所以这里只写开关行（`capability_switches`），不碰任务表。
 // 2. **开关不是 status 落库**：`status.enabled` 仍是读时派生（V4-D1），本文件只写「开关
-// 这个事实」，投影在 `statusFor`。
+// 这个事实」，投影在 `statusForFacts`。
 // 3. **动作 POST 不套 CAS**（与 deploy 一致）：enable/disable 都不带 resourceVersion，
 // 也不改能力行的 resource_version —— 返回整个信封是为了让页面省一次往返。
 
@@ -1133,11 +1133,6 @@ func capabilitySpecView(spec artifact.Spec, includeBody bool) artifact.Spec {
 	return spec
 }
 
-// statusFor 从事实派生 status（capability.md §5：全部现算，不落库）。
-func (a *capabilityAPI) statusFor(ctx context.Context, row *store.CapabilityVersion) (capabilityStatus, error) {
-	return a.statusForFacts(ctx, a.singleRowFacts(row.NamespaceID), row)
-}
-
 // statusForFacts 是 status 派生的唯一实现：事实由 facts 提供（预读或逐项现读）。
 func (a *capabilityAPI) statusForFacts(ctx context.Context, facts *capabilityFacts, row *store.CapabilityVersion) (capabilityStatus, error) {
 	status := capabilityStatus{
@@ -1156,7 +1151,7 @@ func (a *capabilityAPI) statusForFacts(ctx context.Context, facts *capabilityFac
 	// ⓪ Enabled：开关行的**派生投影**（不是把 status 落库，V4-D1）。
 	//
 	// 按**能力名**读（不是版本行）：换版本（PATCH）不重置开关，开关跟着 name 走。
-	// 降级而不是报错：statusFor 是列表/详情共用的，一次读失败把整页变 500 的代价
+	// 降级而不是报错：statusForFacts 是列表/详情共用的，一次读失败把整页变 500 的代价
 	// 远大于「这一格暂时空着」——空着就是契约默认值（启用），并留一条 warn。
 	switch enabled, serr := facts.enabledFor(ctx, row); {
 	case serr != nil:

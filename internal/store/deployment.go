@@ -347,10 +347,6 @@ func scanDeploymentRow(rows *sql.Rows) (*Deployment, error) {
 	return dp, nil
 }
 
-// ListDeploymentsByCapabilityNames 是一次读多个能力部署事实的批量版（按能力名分组）。
-//
-// 判据与 ListDeploymentsByCapabilityName 逐字一致（同一段 WHERE，只把 `=` 换成 `IN`）；
-// 没有部署事实的能力不出现在返回的 map 里。
 func (d *DB) ListDeploymentsByCapabilityNames(ctx context.Context, namespaceID string, names []string) (map[string][]*Deployment, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return nil, ErrNamespaceRequired

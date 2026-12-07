@@ -368,7 +368,6 @@ func (d *DB) GetNode(ctx context.Context, nodeID string) (*Node, error) {
 	return scanNodeRow(rows)
 }
 
-// NodeNames 一次读出全部节点的 id → 展示名（派生 status 的逐节点投影用一次读换 N 次 GetNode）。
 func (d *DB) NodeNames(ctx context.Context) (map[string]string, error) {
 	rows, err := d.queryContext(ctx, `SELECT id, name FROM nodes`)
 	if err != nil {
@@ -1037,8 +1036,6 @@ func (d *DB) ListInstances(ctx context.Context, nodeID string) ([]*NodeInstance,
 	return out, rows.Err()
 }
 
-// ListInstancesByNodes 是一次读多台节点槽位的批量版（#962：节点列表每行三条读的第 2 条）。
-// 没有槽位行的节点给 []（不是缺键）：调用方对「无实例」与「读不到」要能分开。
 func (d *DB) ListInstancesByNodes(ctx context.Context, nodeIDs []string) (map[string][]*NodeInstance, error) {
 	out := make(map[string][]*NodeInstance, len(nodeIDs))
 	args := make([]any, 0, len(nodeIDs))

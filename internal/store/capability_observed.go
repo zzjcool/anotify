@@ -140,12 +140,6 @@ func (d *DB) ObservedForCapability(ctx context.Context, namespaceID, capability 
 	return out, nil
 }
 
-// ObservedForCapabilities 是一次读多个能力 observed 事实的批量版（#962）。
-//
-// 形状与 ObservedForCapability 逐字段一致（同样的上限、同样的零值语义），只是把
-// 「每能力四段查询」压成四段：最近任务（窗口函数取每能力第一条）、窗口计数
-// （GROUP BY capability）、emits / pruned（按任务/轨迹分区后再截 LIMIT）。
-// 没有最近任务的能力返回零值，与逐行版「没跑过就是 {}」一致。
 func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, capabilities []string) (map[string]CapabilityObserved, error) {
 	out := make(map[string]CapabilityObserved, len(capabilities))
 	args := make([]any, 0, len(capabilities)+1)
@@ -165,7 +159,7 @@ func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, ca
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
 
-	traceOf := make(map[string]string, len(out))
+	traceOfTask := make(map[string]string, len(out))
 	tasks := make([]any, 0, len(out))
 	rows, err := d.queryContext(ctx,
 		`SELECT t.capability, t.id, t.trace_id FROM tasks t
@@ -187,7 +181,7 @@ func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, ca
 		item := out[capability]
 		item.TaskID = taskID
 		out[capability] = item
-		traceOf[traceID] = capability
+		traceOfTask[taskID] = traceID
 		tasks = append(tasks, taskID)
 	}
 	if err := rows.Err(); err != nil {
@@ -228,8 +222,6 @@ func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, ca
 	}
 	crows.Close()
 
-	// 每任务/每轨迹的上限在 Go 里截：SQL 侧的分区 `LIMIT` 要窗口函数，而窗口内的 ORDER BY
-	// 拿不到驱动表（docs/lint-guards.md L4），改为按 (created_at, id) 全序排好后逐条计数。
 	erows, err := d.queryContext(ctx,
 		`SELECT task_id, to_ref, data, result, created_at, id
 		   FROM emits WHERE task_id IN (`+taskPlaceholders+`)`, tasks...)
@@ -284,15 +276,23 @@ func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, ca
 		out[capability] = item
 	}
 
-	pruneArgs := make([]any, 0, len(traceOf)*2+5)
+	type observedPair struct{ traceID, taskID string }
+	pruneArgs := make([]any, 0, len(out)*2+5)
 	pruneArgs = append(pruneArgs, namespaceID, EventPruneSource, protocol.ReasonAutoResumed)
-	pairs := make([]string, 0, len(traceOf))
-	for traceID, capability := range traceOf {
+	pairs := make([]string, 0, len(out))
+	capOfPair := make(map[observedPair]string, len(out))
+	for capability, item := range out {
+		if item.TaskID == "" {
+			continue
+		}
 		pairs = append(pairs, "(?,?)")
-		pruneArgs = append(pruneArgs, traceID, out[capability].TaskID)
+		pruneArgs = append(pruneArgs, traceOfTask[item.TaskID], item.TaskID)
+		capOfPair[observedPair{traceID: traceOfTask[item.TaskID], taskID: item.TaskID}] = capability
 	}
 	prows, err := d.queryContext(ctx,
-		`SELECT trace_id, type, payload, created_at, id FROM events
+		`SELECT trace_id, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.taskId') END,
+		        type, payload, created_at, id
+		   FROM events
 		  WHERE namespace_id = ? AND source = ? AND type <> ?
 		    AND (trace_id, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.taskId') END)
 		        IN (VALUES `+strings.Join(pairs, ",")+`)`, pruneArgs...)
@@ -301,16 +301,24 @@ func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, ca
 	}
 	defer prows.Close()
 	type pruneRow struct {
-		traceID, eventType, payload string
-		createdAt                   int64
-		id                          string
+		pair               observedPair
+		eventType, payload string
+		createdAt          int64
+		id                 string
 	}
 	prunes := []pruneRow{}
 	for prows.Next() {
-		var row pruneRow
-		if err := prows.Scan(&row.traceID, &row.eventType, &row.payload, &row.createdAt, &row.id); err != nil {
+		var (
+			row    pruneRow
+			taskID sql.NullString
+		)
+		if err := prows.Scan(&row.pair.traceID, &taskID, &row.eventType, &row.payload, &row.createdAt, &row.id); err != nil {
 			return nil, fmt.Errorf("observed batch: 扫描剪枝事件: %w", err)
 		}
+		if !taskID.Valid {
+			continue
+		}
+		row.pair.taskID = taskID.String
 		prunes = append(prunes, row)
 	}
 	if err := prows.Err(); err != nil {
@@ -323,7 +331,7 @@ func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, ca
 		return prunes[i].id < prunes[j].id
 	})
 	for _, row := range prunes {
-		capability, ok := traceOf[row.traceID]
+		capability, ok := capOfPair[row.pair]
 		if !ok {
 			continue
 		}
@@ -334,8 +342,6 @@ func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, ca
 			Capability string `json:"capability"`
 			Detail     string `json:"detail"`
 		}
-		// 坏 payload 只丢 detail/capability，不丢这条事实：reason 来自 events.type，
-		// 那才是判断依据；payload 只是展示补充。
 		_ = json.Unmarshal([]byte(row.payload), &body)
 		item := out[capability]
 		item.Pruned = append(item.Pruned, CapabilityObservedPrune{

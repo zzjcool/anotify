@@ -88,10 +88,6 @@ func (d *DB) GetCapabilitySwitch(ctx context.Context, namespaceID, name string) 
 	return getCapabilitySwitchOn(ctx, d, namespaceID, name)
 }
 
-// CapabilitySwitches 一次读出命名空间内所有开关行（#962：能力列表每行一条的开关读）。
-//
-// 返回的 map 只含**有行**的能力：没有行 = enabled 的默认值由调用方补，
-// 与 GetCapabilitySwitch 的「无行 = enabled」同一条判据。
 func (d *DB) CapabilitySwitches(ctx context.Context, namespaceID string) (map[string]*CapabilitySwitch, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return nil, ErrNamespaceRequired

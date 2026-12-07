@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	sqlite "modernc.org/sqlite"
 
+	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -36,7 +38,8 @@ func (c *listStmtCounters) statements() int64 {
 }
 
 type listCountingDriver struct {
-	c *listStmtCounters
+	c      *listStmtCounters
+	failOn string
 }
 
 func (d *listCountingDriver) Open(name string) (driver.Conn, error) {
@@ -44,15 +47,26 @@ func (d *listCountingDriver) Open(name string) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &listCountingConn{Conn: conn, c: d.c}, nil
+	return &listCountingConn{Conn: conn, c: d.c, failOn: d.failOn}, nil
 }
 
 type listCountingConn struct {
 	driver.Conn
-	c *listStmtCounters
+	c      *listStmtCounters
+	failOn string
+}
+
+func (c *listCountingConn) failOnQuery(query string) error {
+	if c.failOn != "" && strings.Contains(query, c.failOn) {
+		return fmt.Errorf("语句数夹具：按需失败 %q", c.failOn)
+	}
+	return nil
 }
 
 func (c *listCountingConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	if err := c.failOnQuery(query); err != nil {
+		return nil, err
+	}
 	pc, ok := c.Conn.(driver.ConnPrepareContext)
 	if !ok {
 		return nil, fmt.Errorf("语句数夹具失效：底层驱动没有实现 driver.ConnPrepareContext")
@@ -66,6 +80,9 @@ func (c *listCountingConn) PrepareContext(ctx context.Context, query string) (dr
 
 func (c *listCountingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.c.connQueries.Add(1)
+	if err := c.failOnQuery(query); err != nil {
+		return nil, err
+	}
 	qc, ok := c.Conn.(driver.QueryerContext)
 	if !ok {
 		return nil, fmt.Errorf("语句数夹具失效：底层驱动没有实现 driver.QueryerContext")
@@ -108,10 +125,14 @@ func (s *listCountingStmt) ExecContext(ctx context.Context, args []driver.NamedV
 var listCountingDriverSeq atomic.Int64
 
 func newCountingCapEnv(tb testing.TB) (*capTestEnv, *listStmtCounters) {
+	return newCountingCapEnvFailing(tb, "")
+}
+
+func newCountingCapEnvFailing(tb testing.TB, failOn string) (*capTestEnv, *listStmtCounters) {
 	tb.Helper()
 	counters := &listStmtCounters{}
 	name := fmt.Sprintf("sqlite-list-counting-%d", listCountingDriverSeq.Add(1))
-	sql.Register(name, &listCountingDriver{c: counters})
+	sql.Register(name, &listCountingDriver{c: counters, failOn: failOn})
 	db, err := store.OpenWithDriver(filepath.Join(tb.TempDir(), "test.db"), name)
 	if err != nil {
 		tb.Fatalf("open db: %v", err)
@@ -133,6 +154,21 @@ func newCountingPlaybookEnv(tb testing.TB) (*playbookTestEnv, *listStmtCounters)
 	}
 	tb.Cleanup(func() { _ = db.Close() })
 	env := newPlaybookTestEnvOnDB(tb, db)
+	counters.reset()
+	return env, counters
+}
+
+func newCountingNodeEnv(t *testing.T) (*nodeTestEnv, *listStmtCounters) {
+	t.Helper()
+	counters := &listStmtCounters{}
+	name := fmt.Sprintf("sqlite-list-counting-%d", listCountingDriverSeq.Add(1))
+	sql.Register(name, &listCountingDriver{c: counters})
+	db, err := store.OpenWithDriver(filepath.Join(t.TempDir(), "test.db"), name)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	env := newNodeTestEnvOnDB(t, db)
 	counters.reset()
 	return env, counters
 }
@@ -240,9 +276,47 @@ func TestCapabilityListStatementBudget(t *testing.T) {
 	}
 }
 
+func TestCapabilityEmptyPageSkipsBatchFacts(t *testing.T) {
+	env, counters := newCountingCapEnv(t)
+	seedScaleNodes(t, env.db, 40)
+	counters.reset()
+	if items := fetchCapabilityList(t, env, 10); len(items) != 0 {
+		t.Fatalf("空命名空间应回 0 行，实际 %d", len(items))
+	}
+	if got := counters.statements(); got > emptyCapabilityListStmtBudget {
+		t.Fatalf("空页用了 %d 条语句，超过预算 %d（批量事实不该在零行时跑）", got, emptyCapabilityListStmtBudget)
+	}
+}
+
+const emptyCapabilityListStmtBudget = 7
+
+func TestCapabilityStatusNodeNamesDegrades(t *testing.T) {
+	env, _ := newCountingCapEnvFailing(t, "SELECT id, name FROM nodes")
+	nodes := seedScaleNodes(t, env.db, 1)
+	env.createCapability(t, env.nsA, "names-degrade", "#!/bin/sh\necho names\n")
+	env.deployVersion(t, env.nsA, "names-degrade", 1, nodes[0].Name)
+	env.markDeploymentApplied(t, env.nsA, "names-degrade", 1, nodes[0].Name)
+
+	rec := env.do(t, http.MethodGet, env.capPath(env.nsA, "", "")+"?limit=10", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("NodeNames 失败不该把能力列表变 500：status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	items := capArray(t, decodeCapJSON(t, rec)["items"], "items")
+	if len(items) != 1 {
+		t.Fatalf("列表应回 1 行，实际 %d", len(items))
+	}
+	status := capObject(t, capObject(t, items[0], "items[0]")["status"], "status")
+	nodesArr := capArray(t, status["nodes"], "status.nodes")
+	if len(nodesArr) != 1 {
+		t.Fatalf("status.nodes 应有 1 条，实际 %d", len(nodesArr))
+	}
+	if got := capString(t, capObject(t, nodesArr[0], "nodes[0]"), "name"); got != nodes[0].ID {
+		t.Fatalf("NodeNames 读失败应降级成 nodeID：got %q want %q", got, nodes[0].ID)
+	}
+}
+
 const capabilityListStmtBudget = 40
 
-// 同一行的 status 走「整页预读」与「逐项现读」必须逐字节相同（#962）。
 func TestCapabilityListBatchedStatusMatchesPerRow(t *testing.T) {
 	env := newCapTestEnv(t)
 	ctx := context.Background()
@@ -258,6 +332,47 @@ func TestCapabilityListBatchedStatusMatchesPerRow(t *testing.T) {
 	env.deployVersion(t, env.nsA, "eq-a", 1, nodes[0].Name)
 	env.markDeploymentApplied(t, env.nsA, "eq-a", 1, nodes[0].Name)
 	env.deployVersion(t, env.nsA, "eq-b", 1, nodes[1].Name)
+
+	now := store.Now()
+	trace := "trc_eq_shared"
+	tasks := map[string]string{}
+	for _, name := range []string{"eq-a", "eq-b"} {
+		var id, digest string
+		if err := env.db.QueryRow(
+			`SELECT id, digest FROM capability_versions WHERE namespace_id = ? AND name = ? AND version = 1`,
+			env.nsA, name).Scan(&id, &digest); err != nil {
+			t.Fatalf("read capability row %s: %v", name, err)
+		}
+		taskID := store.NewTaskID()
+		tasks[name] = taskID
+		observedEnvExec(t, env, `INSERT INTO tasks
+			(id, namespace_id, trace_id, capability_id, capability, version, digest, params, phase, created_at)
+			VALUES (?, ?, ?, ?, ?, 1, ?, '{}', ?, ?)`,
+			taskID, env.nsA, trace, id, name, digest, store.TaskSucceeded, now-int64(len(tasks)))
+	}
+	observedEnvExec(t, env, `INSERT INTO emits (id, task_id, to_ref, data, result, created_at)
+		VALUES (?, ?, 'eq-c', '{"k":1}', '', ?)`, store.NewEventID(), tasks["eq-a"], now+1)
+	observedEnvExec(t, env, `INSERT INTO emits (id, task_id, to_ref, data, result, created_at)
+		VALUES (?, ?, 'eq-c', '{}', '{"taskId":null,"pruned":{"reason":"no_target"}}', ?)`,
+		store.NewEventID(), tasks["eq-a"], now+2)
+	observedEnvExec(t, env, `INSERT INTO events
+		(id, namespace_id, trace_id, source, type, payload, reason, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		store.NewEventID(), env.nsA, trace, store.EventPruneSource, protocol.ReasonNoTarget,
+		`{"capability":"downstream-x","reason":"no_target","detail":"d","taskId":"`+tasks["eq-a"]+`"}`,
+		store.EventReasonPruned, now+3)
+	observedEnvExec(t, env, `INSERT INTO events
+		(id, namespace_id, trace_id, source, type, payload, reason, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		store.NewEventID(), env.nsA, trace, store.EventPruneSource, protocol.ReasonParamMissing,
+		`{"capability":"downstream-z","reason":"param_missing","detail":"d","taskId":"`+tasks["eq-a"]+`"}`,
+		store.EventReasonPruned, now+4)
+	observedEnvExec(t, env, `INSERT INTO events
+		(id, namespace_id, trace_id, source, type, payload, reason, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		store.NewEventID(), env.nsA, trace, store.EventPruneSource, protocol.ReasonParamMissing,
+		`{"capability":"downstream-y","reason":"param_missing","detail":"d","taskId":"`+tasks["eq-b"]+`"}`,
+		store.EventReasonPruned, now+5)
 
 	rows, err := env.db.ListCapabilities(ctx, env.nsA)
 	if err != nil {
@@ -282,6 +397,20 @@ func TestCapabilityListBatchedStatusMatchesPerRow(t *testing.T) {
 		if !reflect.DeepEqual(want, got) {
 			t.Fatalf("%s@%d 的批量 status 与逐行不一致：\nwant %s\ngot  %s", row.Name, row.Version, want, got)
 		}
+		st, ok := batched.Status.(capabilityStatus)
+		if !ok {
+			t.Fatalf("%s@%d 的 status 类型不对: %T", row.Name, row.Version, batched.Status)
+		}
+		switch row.Name {
+		case "eq-a":
+			if len(st.Observed.Emits) != 2 || len(st.Observed.Pruned) != 2 {
+				t.Fatalf("eq-a 的 observed 事实不完整（夹具里 2 条 emit / 2 条剪枝）：%+v", st.Observed)
+			}
+		case "eq-b":
+			if len(st.Observed.Pruned) != 1 {
+				t.Fatalf("eq-b 与 eq-a 共用 trace 时，自己的剪枝事实必须读得到：%+v", st.Observed)
+			}
+		}
 	}
 }
 
@@ -301,7 +430,76 @@ func BenchmarkCapabilityList500(b *testing.B) {
 		}
 	}
 	b.StopTimer()
-	b.ReportMetric(float64(counters.statements()), "stmts/op")
+	b.ReportMetric(float64(counters.statements())/float64(b.N), "stmts/op")
+}
+
+func TestNodeListStatementBudget(t *testing.T) {
+	env, counters := newCountingNodeEnv(t)
+	seedScaleNodes(t, env.db, 50)
+	counters.reset()
+
+	rr := env.do(http.MethodGet, "/v1/nodes?limit=50", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /v1/nodes: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	items := nodeSlice(t, decodeNodeDoc(t, rr), "items")
+	if len(items) != 50 {
+		t.Fatalf("列表应回 50 行，实际 %d", len(items))
+	}
+	if got := counters.statements(); got > nodeListStmtBudget {
+		t.Fatalf("50 行节点列表用了 %d 条语句，超过预算 %d（逐台补是 3 条/台）", got, nodeListStmtBudget)
+	}
+
+	empty, emptyCounters := newCountingNodeEnv(t)
+	emptyCounters.reset()
+	if rr := empty.do(http.MethodGet, "/v1/nodes", nil); rr.Code != http.StatusOK {
+		t.Fatalf("GET 空列表: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if got := emptyCounters.statements(); got > nodeListStmtBudget {
+		t.Fatalf("空节点列表用了 %d 条语句，超过预算 %d", got, nodeListStmtBudget)
+	}
+}
+
+const nodeListStmtBudget = 8
+
+func TestNodeListBatchedStatusMatchesDetail(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	nodes := seedScaleNodes(t, env.db, 3)
+	for i, node := range nodes {
+		grantNodeNamespaces(t, env.db, node.ID, "default")
+		if _, err := env.db.UpsertInstances(ctx, node.ID, []store.InstanceSpec{{Slot: 0}, {Slot: i + 1}}); err != nil {
+			t.Fatalf("upsert instances %s: %v", node.Name, err)
+		}
+	}
+
+	list := decodeNodeDoc(t, env.do(http.MethodGet, "/v1/nodes", nil))
+	items := nodeSlice(t, list, "items")
+	if len(items) != len(nodes) {
+		t.Fatalf("列表应回 %d 行，实际 %d", len(nodes), len(items))
+	}
+	for _, item := range items {
+		row, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("items[] 不是对象: %T", item)
+		}
+		name := nodeString(t, row, "metadata", "name")
+		detail := decodeNodeDoc(t, env.do(http.MethodGet, "/v1/nodes/"+name, nil))
+		want, err := json.Marshal(detail)
+		if err != nil {
+			t.Fatalf("marshal detail %s: %v", name, err)
+		}
+		got, err := json.Marshal(row)
+		if err != nil {
+			t.Fatalf("marshal list item %s: %v", name, err)
+		}
+		if string(want) != string(got) {
+			t.Fatalf("%s 的列表信封与详情不一致：\nwant %s\ngot  %s", name, want, got)
+		}
+		if len(nodeSlice(t, row, "status", "instances")) == 0 {
+			t.Fatalf("%s 的实例槽位不该为空（夹具里写了两条）", name)
+		}
+	}
 }
 
 func pbScaleBundle(slug string, members int) map[string]string {
@@ -343,7 +541,7 @@ func TestPlaybookListStatementBudget(t *testing.T) {
 	}
 }
 
-const playbookListStmtBudget = 1300
+const playbookListStmtBudget = 360
 
 func BenchmarkPlaybookList50(b *testing.B) {
 	env, counters := newCountingPlaybookEnv(b)
@@ -360,5 +558,5 @@ func BenchmarkPlaybookList50(b *testing.B) {
 		}
 	}
 	b.StopTimer()
-	b.ReportMetric(float64(counters.statements()), "stmts/op")
+	b.ReportMetric(float64(counters.statements())/float64(b.N), "stmts/op")
 }

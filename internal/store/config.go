@@ -723,14 +723,9 @@ func emptyNodeConfig(nodeID string) *NodeConfig {
 	}
 }
 
-// nodeConfigSelect 是 node_configs 的读列表（batch 读与单行读共用一份列序）。
 const nodeConfigSelect = `node_id, namespaces, vars, limits, local_vars, local_limits,
 	        revision, resource_version, applied_revision, applied_hash, applied_at`
 
-// GetNodeConfigs 是一次读多台节点配置的批量版（#962：节点列表每行三条读的其中一条）。
-//
-// 没有配置行的节点按 emptyNodeConfig 的形状给出：调用方拿到的键集合恒等于入参
-// （与逐行 GetNodeConfig 的「无行 = 默认值」一致，不需要再判存在性——节点行已在手上）。
 func (d *DB) GetNodeConfigs(ctx context.Context, nodeIDs []string) (map[string]*NodeConfig, error) {
 	out := make(map[string]*NodeConfig, len(nodeIDs))
 	args := make([]any, 0, len(nodeIDs))
@@ -1437,10 +1432,6 @@ func (d *DB) AuthorizedNamespaces(ctx context.Context, nodeID string) ([]string,
 	return intersectNamespaces(authorized, declared), nil
 }
 
-// AuthorizedNamespacesBatch 是一次读多台节点的「申报 ∩ 授权」（#962：节点列表每行三条读的第 3 条）。
-//
-// 判定与 AuthorizedNamespaces 同源（intersectNamespaces）：节点不存在时报 ErrNotFound，
-// 否则缺配置行 = 谁都不授权。
 func (d *DB) AuthorizedNamespacesBatch(ctx context.Context, nodeIDs []string) (map[string][]string, error) {
 	out := make(map[string][]string, len(nodeIDs))
 	args := make([]any, 0, len(nodeIDs))

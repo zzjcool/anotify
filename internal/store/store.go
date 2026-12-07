@@ -65,7 +65,6 @@ func openWith(path string, modify func(*migrationSet)) (*DB, error) {
 	return openWithOptions(path, modify, maxConnsFromEnv())
 }
 
-// OpenWithDriver 与 Open 相同，但用指定驱动名打开库（测试注入计数驱动用，驱动必须已 sql.Register）。
 func OpenWithDriver(path, driver string) (*DB, error) {
 	return openDB(path, driver, nil, maxConnsFromEnv())
 }
