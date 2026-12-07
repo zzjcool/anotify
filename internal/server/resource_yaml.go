@@ -81,20 +81,21 @@ func writeYAMLError(w http.ResponseWriter, err error) {
 	writeStatus(w, http.StatusBadRequest, ye.Reason(), ye.Problems[0].String(), &statusDetails{Causes: out})
 }
 
-type yamlWritePlan struct {
-	Kind     string
-	Spec     any
-	MetaKeys []string
-	Apply    func(r *http.Request, meta objectMeta) ([]byte, error)
+type yamlWritePlan[S any] struct {
+	Kind  string
+	Meta  map[string]bool
+	Apply func(r *http.Request, meta objectMeta, spec S) ([]byte, error)
 }
 
-func applyYAMLDoc(w http.ResponseWriter, r *http.Request, plan yamlWritePlan) {
+var yamlPutMetaKeys = map[string]bool{"name": true, "resourceVersion": true}
+
+func applyYAMLDoc[S any](w http.ResponseWriter, r *http.Request, plan yamlWritePlan[S]) {
 	text, err := decodeYAMLRequestBody(r)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
-	res, err := yamldoc.Decode(text, writeDocShape(r, reflect.TypeOf(plan.Spec).Elem(), plan.MetaKeys...))
+	res, err := yamldoc.Decode(text, writeDocShape(reflect.TypeOf((*S)(nil)).Elem(), plan.Meta))
 	if err != nil {
 		writeYAMLError(w, err)
 		return
@@ -103,12 +104,13 @@ func applyYAMLDoc(w http.ResponseWriter, r *http.Request, plan yamlWritePlan) {
 		writeAPIError(w, errStatus(http.StatusBadRequest, reasonStatusNotWritable, "status is read-only"))
 		return
 	}
-	meta, err := decodeWriteEnvelopeBytes(r, res.JSON, plan.Kind, plan.Spec, plan.MetaKeys...)
+	var in S
+	meta, err := decodeWriteEnvelopeBytes(res.JSON, plan.Kind, &in, plan.Meta)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
-	out, err := plan.Apply(r, meta)
+	out, err := plan.Apply(r, meta, in)
 	if err != nil {
 		writeAPIError(w, err)
 		return

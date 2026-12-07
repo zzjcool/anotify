@@ -406,13 +406,14 @@ func (a *capabilityAPI) createYAML(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	res, err := yamldoc.Decode(text, writeDocShape(r, reflect.TypeOf(artifact.Spec{}), "version", "namespace"))
+	allowed := writeMetaAllowList(r, "version", "namespace")
+	res, err := yamldoc.Decode(text, writeDocShape(reflect.TypeOf(artifact.Spec{}), allowed))
 	if err != nil {
 		writeYAMLError(w, err)
 		return
 	}
 	var specDst artifact.Spec
-	meta, err := decodeWriteEnvelopeBytes(r, res.JSON, kindCapability, &specDst, "version", "namespace")
+	meta, err := decodeWriteEnvelopeBytes(res.JSON, kindCapability, &specDst, allowed)
 	if err != nil {
 		writeAPIError(w, err)
 		return

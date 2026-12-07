@@ -112,12 +112,10 @@ func (a *nodeAPI) yamlGet(w http.ResponseWriter, r *http.Request) {
 // 管道在 applyYAMLDoc（#968）：文档层 / status 门 / 身份与白名单判据与 Namespace 写入口
 // 是同一份，这里只剩 CAS + store.UpdateNode + 回读。
 func (a *nodeAPI) yamlPut(w http.ResponseWriter, r *http.Request) {
-	var in nodeYAMLSpecPatch
-	applyYAMLDoc(w, r, yamlWritePlan{
-		Kind:     kindNode,
-		Spec:     &in,
-		MetaKeys: []string{"name", "resourceVersion"},
-		Apply: func(r *http.Request, meta objectMeta) ([]byte, error) {
+	applyYAMLDoc(w, r, yamlWritePlan[nodeYAMLSpecPatch]{
+		Kind: kindNode,
+		Meta: yamlPutMetaKeys,
+		Apply: func(r *http.Request, meta objectMeta, in nodeYAMLSpecPatch) ([]byte, error) {
 			return a.nodeApplyYAML(r, meta, in)
 		},
 	})

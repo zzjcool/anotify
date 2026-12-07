@@ -201,12 +201,10 @@ func (a *namespaceAPI) putNamespaceYAML(w http.ResponseWriter, r *http.Request) 
 		writeAPIError(w, err)
 		return
 	}
-	var in namespaceYAMLSpecPatch
-	applyYAMLDoc(w, r, yamlWritePlan{
-		Kind:     kindNamespace,
-		Spec:     &in,
-		MetaKeys: []string{"name", "resourceVersion"},
-		Apply: func(r *http.Request, meta objectMeta) ([]byte, error) {
+	applyYAMLDoc(w, r, yamlWritePlan[namespaceYAMLSpecPatch]{
+		Kind: kindNamespace,
+		Meta: yamlPutMetaKeys,
+		Apply: func(r *http.Request, meta objectMeta, in namespaceYAMLSpecPatch) ([]byte, error) {
 			return a.namespaceApplyYAML(r, ns, meta, in)
 		},
 	})
