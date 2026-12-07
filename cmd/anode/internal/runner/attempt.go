@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/cmd/anode/internal/execenv"
 	"github.com/zzjcool/anotify/cmd/anode/internal/resultstore"
 	"github.com/zzjcool/anotify/cmd/anode/internal/upload"
@@ -455,23 +456,11 @@ func (a *Attempt) resolveWorkDir() error {
 	return nil
 }
 
-// 为什么需要：execve 在目标 inode 仍有写句柄时返回 ETXTBSY。入口脚本在 prepare 阶段写进
-// workDir 后立刻 exec，而**另一个并发任务**的 fork 会复制这份写句柄：CLOEXEC 只在 execve
-// 那刻才关，fork→execve 窗口里 i_writecount 仍 > 0，健康任务偶发被判 script_failed
-// （实测带负载 -count=100 约 1%：anotify#490 的 CI 红）。
-//
-// 窗口是微秒级、与脚本无关，所以正确答案是退避重试到窗口关闭，重试仍失败才如实上报 script_failed。
-var spawnRetries = []time.Duration{
-	200 * time.Microsecond,
-	time.Millisecond,
-	5 * time.Millisecond,
-	20 * time.Millisecond,
-}
-
-// start 建立进程组并 exec 入口脚本；ETXTBSY 按 spawnRetries 退避重试。
+// start 建立进程组并 exec 入口脚本；ETXTBSY 按 backoff.Spawn 的固定微秒表退避重试。
 // 每次重试用新的 exec.Cmd（Start 失败的 Cmd 不可复用），管道/日志文件复用：
 // 重试发生在写下任何字节之前，读端仍会干净地等到写端关闭。
 func (a *Attempt) start(entry string, stdout, stderr *os.File) (*exec.Cmd, error) {
+	schedule := backoff.Spawn()
 	for retry := 0; ; retry++ {
 		cmd := exec.Command(entry)
 		cmd.Dir = a.workDir
@@ -483,12 +472,13 @@ func (a *Attempt) start(entry string, stdout, stderr *os.File) (*exec.Cmd, error
 		if err == nil {
 			return cmd, nil
 		}
-		if !errors.Is(err, syscall.ETXTBSY) || retry >= len(spawnRetries) {
+		if !errors.Is(err, syscall.ETXTBSY) || retry >= len(schedule.Table) {
 			return nil, err
 		}
+		delay := schedule.Delay(retry)
 		a.r.logf("runner: task=%s attempt=%d 启动遇到 ETXTBSY（并发 fork 继承了脚本写句柄），%s 后重试：%v",
-			a.taskID, a.attempt, spawnRetries[retry], err)
-		time.Sleep(spawnRetries[retry])
+			a.taskID, a.attempt, delay, err)
+		time.Sleep(delay)
 	}
 }
 

@@ -20,8 +20,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -31,9 +31,6 @@ const ArtifactPathPrefix = "/v1/node/capabilities/"
 
 // maxArtifactBodyBytes 是响应体上限：产物本身 1 MiB 上限，留出 YAML 包装余量。
 const maxArtifactBodyBytes = 8 << 20
-
-// defaultFetchTimeout 是单次拉取的总超时（context 之外的第二道保护）。
-const defaultFetchTimeout = 30 * time.Second
 
 // Fetch 的封闭错误码（回执里给人看，不参与任何判断）。
 const (
@@ -77,6 +74,9 @@ type Fetcher struct {
 	token   string
 	http    *http.Client
 
+	// Policy 是出站口径（零值不生效：NewFetcher 已填入 httpclient.Read()）。
+	Policy httpclient.Policy
+
 	// AllowNamespace 是客户端的 ns 授权预检（生效 = 本机申报 ∩ 中枢授权）。
 	// nil = 不做本地预检（测试/显式信任调用方）。
 	AllowNamespace func(namespace string) bool
@@ -88,10 +88,12 @@ func NewFetcher(serverURL, token string) (*Fetcher, error) {
 	if err != nil {
 		return nil, err
 	}
+	policy := httpclient.Read()
 	return &Fetcher{
 		baseURL: base,
 		token:   token,
-		http:    &http.Client{Timeout: defaultFetchTimeout},
+		http:    httpclient.New(policy),
+		Policy:  policy,
 	}, nil
 }
 
@@ -118,7 +120,7 @@ func HTTPBaseURL(serverURL string) (string, error) {
 // SetHTTPClient 允许测试注入（超时/Transport）。nil 恢复默认。
 func (f *Fetcher) SetHTTPClient(client *http.Client) {
 	if client == nil {
-		f.http = &http.Client{Timeout: defaultFetchTimeout}
+		f.http = httpclient.New(f.Policy)
 		return
 	}
 	f.http = client
@@ -147,13 +149,7 @@ func (f *Fetcher) Fetch(ctx context.Context, ref protocol.DeployRefs) (*artifact
 	}
 	req.Header.Set(protocol.EmitAuthHeader, protocol.EmitAuthScheme+" "+f.token)
 	req.Header.Set("Accept", "application/json, application/yaml")
-	// Never forward node credentials, even to a same-origin Location. Keep
-	// caller transport/timeout/jar settings without mutating its redirect hook.
-	requestClient := *f.http
-	requestClient.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-	resp, err := requestClient.Do(req)
+	resp, err := httpclient.Do(f.http, f.Policy, req)
 	if err != nil {
 		// Do can echo a malformed Location before our redirect hook runs.
 		return nil, "", &Error{Code: CodeNetwork, Message: fetchTransportMessage(err)}

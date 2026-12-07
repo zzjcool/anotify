@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -132,8 +133,10 @@ func emitWithTimeout(args []string, out, errOut io.Writer, timeout time.Duration
 	}
 	req.Header.Set(protocol.EmitAuthHeader, protocol.EmitAuthScheme+" "+token)
 	req.Header.Set("Content-Type", protocol.EmitContentType)
-	client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	policy := httpclient.Write()
+	policy.Timeout = timeout
+	policy.Transport = transport
+	resp, err := httpclient.Do(nil, policy, req)
 	if err != nil {
 		return emitFailure(out, errOut, protocol.ReasonEmitUnreachable, "emit network failure; result unknown (do not replay whole task)", 5)
 	}

@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
+	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -372,6 +374,22 @@ func TestUploadCreatedAndIdempotentOK(t *testing.T) {
 	}
 }
 
+func TestUploadBackoffMatchesUnifiedSchedule(t *testing.T) {
+	client := &Client{}
+	schedule := backoff.Upload()
+	for attempt := 0; attempt < 8; attempt++ {
+		plain := schedule.Delay(attempt)
+		width := time.Duration(float64(plain) * 2 * schedule.Jitter)
+		got := client.backoff(attempt)
+		if got < plain-width/2 || got > plain+width/2 {
+			t.Fatalf("第 %d 次重试等待 = %s，不在 %s ± %s 内", attempt, got, plain, width/2)
+		}
+	}
+	if custom := (&Client{Backoff: func(int) time.Duration { return 7 * time.Millisecond }}).backoff(3); custom != 7*time.Millisecond {
+		t.Fatalf("注入的 Backoff 必须覆盖共享曲线，实际 %s", custom)
+	}
+}
+
 func TestUploadConflictIsTerminal(t *testing.T) {
 	srv, records := newServer(t, func(n int, c captured, w http.ResponseWriter) {
 		w.WriteHeader(http.StatusConflict)
@@ -615,10 +633,10 @@ func TestOnceUsesDefaultClientWhenInjectedClientAbsent(t *testing.T) {
 	})
 	var used atomic.Int32
 	original := defaultHTTP
-	defaultHTTP = &http.Client{Transport: guardNoRequestDeadline(t, func(r *http.Request) (*http.Response, error) {
+	defaultHTTP = httpclient.New(httpclient.Policy{Redirect: httpclient.RejectRedirects, Transport: guardNoRequestDeadline(t, func(r *http.Request) (*http.Response, error) {
 		used.Add(1)
 		return http.DefaultTransport.RoundTrip(r)
-	})}
+	})})
 	t.Cleanup(func() { defaultHTTP = original })
 	local, sha, size := writeCopy(t, "payload")
 	client := &Client{BaseURL: srv.URL, NodeToken: "t", Retries: 0}
@@ -676,7 +694,7 @@ func TestStallWatchTracksBodyReadsOnSlowPeer(t *testing.T) {
 
 	local, sha, size := writeCopy(t, strings.Repeat("a", 512<<10))
 	client := &Client{BaseURL: "http://upload.invalid", NodeToken: "t", Retries: 0,
-		HTTP: &http.Client{Transport: transport}, StallTimeout: stall}
+		HTTP: httpclient.New(httpclient.Policy{Redirect: httpclient.RejectRedirects, Transport: transport}), StallTimeout: stall}
 	start := time.Now()
 	resp, err := client.Upload(context.Background(), Request{TaskID: "t1", Attempt: 1, LeaseID: "l",
 		AttemptToken: "tok", Path: "a", SHA256: sha, Size: size, LocalPath: local})
@@ -859,7 +877,7 @@ func TestUploadAttemptStopsAtAbsoluteCap(t *testing.T) {
 	})
 	local, sha, size := writeCopy(t, strings.Repeat("a", 1<<20))
 	client := &Client{BaseURL: "http://upload.invalid", NodeToken: "t", Retries: 0,
-		HTTP: &http.Client{Transport: transport}, StallTimeout: time.Second,
+		HTTP: httpclient.New(httpclient.Policy{Redirect: httpclient.RejectRedirects, Transport: transport}), StallTimeout: time.Second,
 		TransferTimeout: limit}
 	start := time.Now()
 	_, err := client.Upload(context.Background(), Request{TaskID: "t1", Attempt: 1, LeaseID: "l",
