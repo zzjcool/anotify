@@ -55,6 +55,22 @@ export const ARCHIVE_DOCS = new Map([
 	["docs/reports/vars-visibility.md", { reason: "#476 实施报告原件：行号、命令与端点引用是当次运行的快照", witness: "#476 的实测证据" }],
 	["docs/reports/ui-audit-remediation.md", { reason: "#453–#458 批量处置报告原件：数量与行号取自那次收尾实测", witness: "一次批量处置的**当时快照**" }],
 ]);
+export const ACTIVE_CONTRACT_PREFIX = "docs/contracts/v4/";
+
+// @guard scripts/check-doc-endpoints.mjs#ACTIVE_CONTRACT
+export function archiveProblems(archive = ARCHIVE_DOCS) {
+	const problems = [];
+	for (const [file, entry] of archive) {
+		if (file.startsWith(ACTIVE_CONTRACT_PREFIX)) {
+			problems.push(`[ACTIVE_CONTRACT] ${file}: 活契约不许登记进 ARCHIVE_DOCS（登记即整篇豁免，等于自己给自己发免死金牌）—— 端点写错了就改契约`);
+		}
+		if (typeof entry?.reason !== "string" || entry.reason.trim() === "" || typeof entry?.witness !== "string" || entry.witness.trim() === "") {
+			problems.push(`${file}: ARCHIVE_DOCS 每条都要写 reason 与 witness（两者都是「这条豁免凭什么」的锚点）`);
+		}
+	}
+	return problems;
+}
+
 export const NEGATED_RE = /(不新增|不提供|不存在|禁止|不得|不是端点|非端点)/;
 export const NEGATED_MAX = 10;
 
@@ -410,6 +426,7 @@ async function main() {
 	for (const rel of ARCHIVE_DOCS.keys()) {
 		if (!targets.includes(rel)) markerErrors.push(`${rel}: ARCHIVE_DOCS 登记了它，但它不在扫描面内 —— 删掉这条登记（否则豁免是假的）`);
 	}
+	markerErrors.push(...archiveProblems());
 	if (negated > NEGATED_MAX) {
 		markerErrors.push(`明确否定的引用 ${negated} 处 > 上限 ${NEGATED_MAX}：这已经不像「个别几条不该存在的路径」，先逐条核对再用`);
 	}
@@ -611,6 +628,12 @@ async function selfTest() {
 		const ok = JSON.stringify(got) === JSON.stringify(c.want) && (r.markerErrors.length === (c.wantMarkers ?? 0));
 		check(ok, c.name, `want ${JSON.stringify(c.want)} markers=${c.wantMarkers ?? 0}, got ${JSON.stringify(got)} markers=${r.markerErrors.length}`);
 	}
+
+	const contractInTable = archiveProblems(new Map([[`${ACTIVE_CONTRACT_PREFIX}CONTRACT.md`, { reason: "交付报告原件", witness: "历史快照" }]]));
+	check(contractInTable.length === 1 && contractInTable[0].includes("活契约"), "red: 活契约 docs/contracts/v4/ 登记进 ARCHIVE_DOCS ⇒ 判红", JSON.stringify(contractInTable));
+	const noWitness = archiveProblems(new Map([["docs/reports/x.md", { reason: "交付报告原件" }]]));
+	check(noWitness.length === 1, "red: ARCHIVE_DOCS 条目缺 reason/witness ⇒ 判红", JSON.stringify(noWitness));
+	check(archiveProblems().length === 0, "green: 真实 ARCHIVE_DOCS 不含活契约、每条都有 reason 与 witness", JSON.stringify(archiveProblems()));
 
 	const arc = scanDoc("fixture.yaml", "POST /v1/notify", SPEC_FIXTURE, { reason: "交付报告原件", witness: "历史快照" });
 	check(arc.archived === 1 && arc.markerErrors.length === 1, "ARCHIVE_DOCS 的证人不在文件里 ⇒ 登记过期", JSON.stringify(arc));

@@ -702,15 +702,26 @@ async function measureRepo(srcRoot, staticRoot, display) {
 	return res;
 }
 
-async function updateCap() {
-	const srcRoot = path.resolve(argOf("src", "web-src"));
-	const staticRoot = path.resolve(argOf("static", STATIC_JSDIR));
+function rootsFromArgv() {
 	const repoRoot = process.cwd();
-	const display = (p) => {
-		const rel = path.relative(repoRoot, p);
-		return rel === "" || rel.startsWith("..") ? p : rel;
+	return {
+		srcRoot: path.resolve(argOf("src", "web-src")),
+		staticRoot: path.resolve(argOf("static", STATIC_JSDIR)),
+		display: (p) => {
+			const rel = path.relative(repoRoot, p);
+			return rel === "" || rel.startsWith("..") ? p : rel;
+		},
 	};
+}
+
+async function updateCap() {
+	const { srcRoot, staticRoot, display } = rootsFromArgv();
 	const res = await measureRepo(srcRoot, staticRoot, display);
+	if (!res.ok) {
+		console.error(`❌ 当前就有 ${res.failures.length} 处 i18n 违规，先修完再 --update（坏掉的实测不值得写进常量行）`);
+		for (const f of res.failures.slice(0, 10)) console.error(`   ${f.at}  [${f.rule}] ${f.message}`);
+		return 1;
+	}
 	const actual = res.counts.unreferenced;
 	if (actual > UNREFERENCED_MAX) {
 		console.error(`❌ 死词条 ${actual} 个 > 上限 ${UNREFERENCED_MAX}：先删词条，别抬上限`);
@@ -733,13 +744,7 @@ async function updateCap() {
 }
 
 async function main() {
-	const srcRoot = path.resolve(argOf("src", "web-src"));
-	const staticRoot = path.resolve(argOf("static", STATIC_JSDIR));
-	const repoRoot = process.cwd();
-	const display = (p) => {
-		const rel = path.relative(repoRoot, p);
-		return rel === "" || rel.startsWith("..") ? p : rel;
-	};
+	const { srcRoot, staticRoot, display } = rootsFromArgv();
 	const res = await measureRepo(srcRoot, staticRoot, display);
 	const c = res.counts;
 	console.log(

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* 已退役功能登记表（#961 / docs/lint-guards.md L15）
+/* 已退役功能登记表（#961 / docs/lint-guards.md L16）
  * @guard scripts/check-retired.mjs#RETIRED_LIVE
  * @guard scripts/check-retired.mjs#RETIRED_ALLOW_STALE
  * @guard scripts/check-retired.mjs#RETIRED_ALLOW_DRIFT
@@ -29,6 +29,7 @@ export const CODES = {
 	RETIRED_ALLOW_BAD: "RETIRED_ALLOW_BAD",
 	RETIRED_ALLOW_DRIFT: "RETIRED_ALLOW_DRIFT",
 	RETIRED_REGISTRY: "RETIRED_REGISTRY",
+	RETIRED_LOCALE_UNPARSABLE: "RETIRED_LOCALE_UNPARSABLE",
 	RETIRED_SCAN_TOO_SMALL: "RETIRED_SCAN_TOO_SMALL",
 };
 export const KINDS = new Set(["endpoint", "field", "scope", "page", "localePrefix", "table", "env", "file"]);
@@ -89,13 +90,13 @@ export function scanLocaleText(rel, text, entries) {
 	const hits = [];
 	const prefixes = entries.filter((e) => e.kind === "localePrefix");
 	if (prefixes.length === 0) return hits;
+	let parsed;
+	try {
+		parsed = parseLocale(text, rel).entries;
+	} catch (e) {
+		return [{ file: rel, line: 1, kind: "localePrefix", unparsable: true, message: e.message }];
+	}
 	for (const entry of prefixes) {
-		let parsed;
-		try {
-			parsed = parseLocale(text, rel).entries;
-		} catch {
-			return [{ file: rel, line: 1, id: entry.id, kind: entry.kind, unparsable: true }];
-		}
 		for (const [key, slot] of parsed) {
 			if (key.startsWith(entry.id)) hits.push({ file: rel, line: slot.line, id: entry.id, kind: entry.kind });
 		}
@@ -139,6 +140,14 @@ export function evaluate({ registry, hits, texts, filesScanned, localeFiles, flo
 	for (const h of hits) {
 		if (!hitsByFile.has(h.file)) hitsByFile.set(h.file, []);
 		hitsByFile.get(h.file).push(h);
+	}
+
+	for (const h of hits) {
+		if (!h.unparsable) continue;
+		failures.push({
+			kind: CODES.RETIRED_LOCALE_UNPARSABLE,
+			message: `${h.file}:${h.line} 的 locale 解析失败（${h.message}）—— localePrefix 判据对整份文件失效，不许当成「没有命中」`,
+		});
 	}
 
 	for (const entry of entries) {
@@ -240,11 +249,21 @@ function collect(root) {
 	return { registry, texts, hits, files, localeFiles };
 }
 
+/**
+ * @guard scripts/check-retired.mjs#RETIRED_REGISTRY
+ */
+export function exitCodeFor(res, { reportOnly = false } = {}) {
+	if (res.ok) return 0;
+	if (res.failures.some((f) => f.kind === CODES.RETIRED_REGISTRY)) return 2;
+	return reportOnly ? 0 : 1;
+}
+
 function main() {
 	const root = path.resolve(process.argv.find((a) => a.startsWith("--root="))?.slice(7) ?? ROOT);
 	const reportOnly = process.argv.includes("--report");
 	const { registry, texts, hits, files, localeFiles } = collect(root);
 	const res = evaluate({ registry, hits, texts, filesScanned: files.length, localeFiles });
+	const code = exitCodeFor(res, { reportOnly });
 	const c = res.counts;
 	console.log(`🔍 退役登记表：${c.entries} 条退役项 · ${c.allows} 条负例白名单 · 扫 ${c.files} 个文件 / ${c.localeFiles} 份 locale · 命中 ${c.hits} 处`);
 	const idle = (registry.entries ?? []).filter(
@@ -255,7 +274,7 @@ function main() {
 	}
 	if (res.ok) {
 		console.log("✅ 退役登记表：所有命中都落在带理由与证人的负例白名单里，且白名单没有过期");
-		return 0;
+		return code;
 	}
 	const byKind = new Map();
 	for (const f of res.failures) {
@@ -271,7 +290,8 @@ function main() {
 	console.error("");
 	console.error(`  改法：删掉残留；确属负例就在 ${REGISTRY_FILE} 的该条目 allow 里登记 {file, reason, witness}。`);
 	console.error("  白名单过期（负例消失 / 证人不见 / 文件不在扫描面）同样是红 —— 删掉那条 allow。");
-	return reportOnly ? 0 : 1;
+	if (code === 2) console.error(`  ${CODES.RETIRED_REGISTRY} 是登记表自身坏了（不是扫描命中）—— 先把它改回合法形态再跑。`);
+	return code;
 }
 
 export function selfTest() {
@@ -349,6 +369,26 @@ export function selfTest() {
 	{
 		const res = evaluate({ registry: { entries: [] }, hits: [], texts, filesScanned: 3, localeFiles: 1 });
 		check("red: 扫描面/登记表塌了 ⇒ RETIRED_SCAN_TOO_SMALL", res.failures.filter((f) => f.kind === CODES.RETIRED_SCAN_TOO_SMALL).length === 3, JSON.stringify(res.failures));
+	}
+	{
+		const bad = { entries: [{ kind: "localePrefix", id: "gone.", decision: "V4-D7", at: "2026-11-25" }] };
+		const hits = scanLocaleText("web-src/locales/zh-CN.yaml", "fallen:\n\tgone.other: y\n", bad.entries);
+		const res = evaluate({ registry: bad, hits, texts: new Map(), filesScanned: 400, localeFiles: 4, floors: FIXTURE_FLOORS });
+		check(
+			"red: locale 解析失败 ⇒ 报在文件上、不栽给某个 localePrefix 条目",
+			!res.ok && hits.length === 1 && hits[0].id === undefined && res.failures.some((f) => f.kind === CODES.RETIRED_LOCALE_UNPARSABLE && f.message.includes("zh-CN.yaml:1") && !f.message.includes("gone.")),
+			JSON.stringify([hits, res.failures]),
+		);
+	}
+	{
+		const broken = evaluate({ registry: { entries: [{ kind: "nope", id: "x" }] }, hits: [], texts, filesScanned: 400, localeFiles: 4, floors: FIXTURE_FLOORS });
+		const violating = evaluate({ registry: base, hits: [...live, ...negative], texts, filesScanned: 400, localeFiles: 4, floors: FIXTURE_FLOORS });
+		const ok = evaluate({ registry: base, hits: negative, texts, filesScanned: 400, localeFiles: 4, floors: FIXTURE_FLOORS });
+		check(
+			"退出码：登记表自身坏了退 2（报告模式也退 2）；普通命中退 1；绿退 0",
+			exitCodeFor(broken, { reportOnly: true }) === 2 && exitCodeFor(violating, { reportOnly: true }) === 0 && exitCodeFor(violating) === 1 && exitCodeFor(ok) === 0,
+			JSON.stringify([exitCodeFor(broken, { reportOnly: true }), exitCodeFor(violating), exitCodeFor(ok)]),
+		);
 	}
 	{
 		const e = [{ kind: "table", id: "gone_tbl", decision: "V4-D7", at: "2026-11-25" }];

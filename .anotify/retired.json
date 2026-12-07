@@ -170,7 +170,7 @@
 				{
 					"file": "internal/server/retained_reads_test.go",
 					"reason": "负例：说明 stats 里 deviceCount 是用户维度、不是命名空间维度",
-					"witness": "deviceCount",
+					"witness": "TestRetainedStatsAllNamespacesAggregates",
 					"hits": 1
 				},
 				{
@@ -211,13 +211,13 @@
 				{
 					"file": ".gitignore",
 					"reason": "旧部署盘上仍可能留 vapid.json（VAPID 私钥文件），忽略规则防私钥入库；删这条前先确认没有私有部署还会生成它",
-					"witness": "vapid.json",
+					"witness": "# === 敏感数据（含私钥，绝勿提交）===",
 					"hits": 1
 				},
 				{
 					"file": ".dockerignore",
 					"reason": "同上：镜像构建上下文里不该带旧私钥文件",
-					"witness": "vapid.json",
+					"witness": ".env.local\nvapid.json\nsubscriptions.json",
 					"hits": 1
 				}
 			]
