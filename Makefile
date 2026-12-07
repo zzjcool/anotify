@@ -15,29 +15,30 @@ LANG_DIRS := $(filter-out zh-CN,$(subst $(comma), ,$(LANGS)))
 # 构建版本元数据（契约 §1）：注入 server/devseed 的 internal/version，以及节点
 # 二进制 anode 的 main.version / main.commit（两处变量不同源，必须由同一份构建事实注入）。
 #
-#   VERSION   语义化版本（缺省 git describe --tags --always --dirty；可 make VERSION=1.5.0 覆盖）
+#   VERSION   语义化版本（缺省由 scripts/build-version.sh 从 git 推导；可 make VERSION=1.5.0 覆盖）
 #   GIT_SHA   git short sha
 #   BUILT_AT  构建时间（RFC3339，UTC）
 #
-# 三个值都会被塞进 -ldflags，而 linker 按**空格**拆参数：所以它们一律不许带空格。
-# 空仓 / 非 git 目录下 git describe 与 git rev-parse 都失败 → 空，VERSION 回落 dev
-# （internal/version 的缺省也是 dev），构建照跑。
-GIT_SHA := $(shell git rev-parse --short HEAD 2>/dev/null)
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null)
-BUILT_AT := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
-VERSION_PKG := github.com/zzjcool/anotify/internal/version
+# 这三个值与 `-X` 的拼法只有一份实现（`scripts/build-version.sh`，#960）：
+# Makefile / Dockerfile / Dockerfile.anode / .github/workflows 全部消费它的输出。
+# 各构建路径各自拼一份 -X 时，GHCR 官方镜像那条一个 build-arg 都没传 —— 镜像里
+# anotify 与自带 anode 恒报 dev，isUniqueVersion 拒绝 dev 当升级目标，于是
+# 「已是最新」永不命中、每次点升级都真的重启节点。
+# linker 按**空格**拆参数，所以三个值一律不许带空白（脚本当场拒绝）。
+VERSION ?= $(shell ./scripts/build-version.sh --field version)
+GIT_SHA ?= $(shell ./scripts/build-version.sh --field git-sha)
+# 必须 `:=`（一次求值）：`?=` 是递归展开，manifest 再展开一次拿到的就是几秒后的新时间，
+# 与 -ldflags 注入的 BuiltAt 漂移，而 manifest 是发布对账的输入（#334 / #960 review）。
+BUILT_AT := $(shell ./scripts/build-version.sh --field built-at)
 BUILD_VERSION := $(or $(VERSION),dev)
 
 # **节点与中枢必须报同一个版本串**：中枢拿 internal/version.String()（= Version+Commit）
 # 当升级目标版本（internal/server/version_seam.go），节点用 main.version 在 hello 里上报
 # 自己（cmd/anode/internal/app）；两者不等 → 「已是最新」永远判不出来，节点会被反复
 # 升级。所以 anode 的 main.version 注入的是内部同一份 String() 形状的标签。
-VERSION_LABEL := $(BUILD_VERSION)$(if $(GIT_SHA),+$(GIT_SHA))
-VERSION_LDFLAGS := -X $(VERSION_PKG).Version=$(BUILD_VERSION)
-VERSION_LDFLAGS += -X $(VERSION_PKG).Commit=$(GIT_SHA)
-VERSION_LDFLAGS += -X $(VERSION_PKG).BuiltAt=$(BUILT_AT)
-ANODE_LDFLAGS := -X main.version=$(VERSION_LABEL)
-ANODE_LDFLAGS += -X main.commit=$(or $(GIT_SHA),unknown)
+VERSION_LABEL := $(shell VERSION='$(VERSION)' GIT_SHA='$(GIT_SHA)' ./scripts/build-version.sh --field label)
+VERSION_LDFLAGS := $(shell VERSION='$(VERSION)' GIT_SHA='$(GIT_SHA)' BUILT_AT='$(BUILT_AT)' ./scripts/build-version.sh --ldflags server)
+ANODE_LDFLAGS := $(shell VERSION='$(VERSION)' GIT_SHA='$(GIT_SHA)' ./scripts/build-version.sh --ldflags anode)
 
 # 节点二进制的输出名（与 scripts/install-anode.sh 下载的发布资产同名：anode）。
 ANODE_OUT ?= anode
@@ -45,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build anode manifest fe check-wire-fields check-agents sitegen test bench bench-dispatch run dev docker docker-anode docker-run up down push integration tunnel keys dev-env dev-up dev-down dev-reset dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port test-repeat check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-comment-density check-pr-comments check-guard-selftest check-annotations check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-affected e2e-affected plan-affected test-frontend fe-clean
+.PHONY: help build anode manifest fe check-wire-fields check-agents sitegen test bench bench-dispatch run dev docker docker-anode docker-run up down push integration tunnel keys dev-env dev-up dev-down dev-reset dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port test-repeat check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-comment-density check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-affected e2e-affected plan-affected test-frontend fe-clean check-pr-comments
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -149,6 +150,10 @@ check-guard-selftest: ## 守卫自测：拦"守卫自己静默不查了"（恒�
 check-annotations: ## 注解即外键：文档/注释里的 scripts、make、npm 引用与 @guard/@decision 锚点必须解析（docs/lint-guards.md §3）
 	node scripts/check-annotations.mjs --self-test
 	node scripts/check-annotations.mjs
+
+check-release-injection: ## 发布通道（#960）：docker.yml 的 build-args 三件齐，版本注入只有一处定义
+	node scripts/check-release-injection.mjs --self-test
+	node scripts/check-release-injection.mjs
 
 check-doc-links: ## 工作区引用：`.pi-orchestrator/` 已不入库，仓库里不许再有指向它的悬空文件引用
 	node scripts/check-doc-links.mjs --self-test
@@ -408,6 +413,9 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	$(MAKE) check-comment-density
 	$(MAKE) check-pr-comments
 	$(MAKE) check-annotations
+	@# 发布通道（#960）：GHCR 镜像漏传 build-arg 时版本恒为 dev，而 isUniqueVersion 拒绝 dev
+	@# 当升级目标 ⇒「已是最新」永不命中。镜像只在 tag / main push 上构建，这里是最便宜的回滚点。
+	$(MAKE) check-release-injection
 	@# 协调者工作区引用：`.pi-orchestrator/` 自 2026-11-19 起不入库，所以 docs/ 里指向它的
 	@# 「唯一事实源」链接会在 fresh clone 里直接扑空。检查面是 git ls-files（不是工作区），
 	@# 本地那 300 多份文件照旧在盘上，拿文件系统判会得到全员绿的假绿。
@@ -567,11 +575,17 @@ e2e-affected: ## 按改动选择只跑 e2e 套件（PI_E2E_FULL=1 强制全量�
 e2e-quick: ## 合并前快检（~25s）：live_agent + ws_protocol + deploy + contract
 	./scripts/e2e/run_all.sh live_agent ws_protocol deploy contract
 
+# 三条 docker 构建路径只引用这一份参数表（#960）：三个 arg 缺一，镜像里就得自己拼
+# `-X` 猜版本，那正是 GHCR 官方镜像恒报 dev 的来路。docker.yml 的 build-args 由
+# scripts/check-release-injection.mjs 守着同样这三件。
+DOCKER_BUILD_ARGS := --build-arg VERSION=$(BUILD_VERSION) --build-arg GIT_SHA=$(GIT_SHA) --build-arg BUILT_AT=$(BUILT_AT)
+
+# Dockerfile.anode 只声明 VERSION / GIT_SHA（anode --version 不回 built_at），所以这里
+# 不用 DOCKER_BUILD_ARGS：多传的 build-arg 不会被任何 ARG 消费（#960 review）。
+DOCKER_ANODE_BUILD_ARGS := --build-arg VERSION=$(BUILD_VERSION) --build-arg GIT_SHA=$(GIT_SHA)
+
 docker: ## 构建中枢镜像（server + 内置 anode 升级源）
-	docker build -t anotify \
-	  --build-arg VERSION=$(BUILD_VERSION) \
-	  --build-arg GIT_SHA=$(GIT_SHA) \
-	  --build-arg BUILT_AT=$(BUILT_AT) .
+	docker build -t anotify $(DOCKER_BUILD_ARGS) .
 
 # docker-anode 构建节点侧镜像。用法（容器即节点，配置挂 /etc/anode/anode.yaml）：
 #   docker run -d --restart=always -v $PWD/anode.yaml:/etc/anode/anode.yaml:ro \
@@ -580,9 +594,7 @@ docker: ## 构建中枢镜像（server + 内置 anode 升级源）
 # 与中枢镜像分开是刻意的：anode 不需要 web/dist（少一个量级的体积），
 # 而且它跑在**用户的**机器上，不该把中枢的前端产物运过去。
 docker-anode: ## 构建节点侧 Docker 镜像（anode 单二进制）
-	docker build -f Dockerfile.anode -t anotify-anode \
-	  --build-arg VERSION=$(VERSION_LABEL) \
-	  --build-arg GIT_SHA=$(GIT_SHA) .
+	docker build -f Dockerfile.anode -t anotify-anode $(DOCKER_ANODE_BUILD_ARGS) .
 
 docker-run: ## 运行 Docker 容器
 	docker run --rm -p $(PORT):8080 \
@@ -597,10 +609,7 @@ down: ## compose 停止并移除容器（数据卷保留）
 	docker compose down
 
 push: ## 构建并推送镜像到 GHCR（ghcr.io/zzjcool/anotify）
-	docker buildx build --platform linux/amd64,linux/arm64 \
-	  --build-arg VERSION=$(BUILD_VERSION) \
-	  --build-arg GIT_SHA=$(GIT_SHA) \
-	  --build-arg BUILT_AT=$(BUILT_AT) \
+	docker buildx build --platform linux/amd64,linux/arm64 $(DOCKER_BUILD_ARGS) \
 	  -t ghcr.io/zzjcool/anotify:latest \
 	  --push .
 
@@ -617,8 +626,6 @@ DEV_COMPOSE := docker compose --env-file .env.dev -f docker-compose.dev.yml
 export ANOTIFY_VERSION := $(or $(VERSION),dev)
 export ANOTIFY_GIT_SHA := $(GIT_SHA)
 export ANOTIFY_BUILT_AT := $(BUILT_AT)
-# 节点镜像的版本标签（= 中枢 internal/version.String() 同一个串，见 ANODE_LDFLAGS）。
-export ANOTIFY_ANODE_VERSION := $(VERSION_LABEL)
 DEV_PROFILE := $(if $(TUNNEL),--profile tunnel,)
 # 重建（KEEP_DATA=1）时：显式 TUNNEL=1，或者隧道容器本来就在（说明这台机器配过隧道）
 # 都要把它一起拉起来。不这么做的话「重建完公网 1033」这个坑会反复踩。
