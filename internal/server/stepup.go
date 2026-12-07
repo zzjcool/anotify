@@ -14,8 +14,9 @@ type StepUpProof struct {
 	StepUpToken     string
 }
 
-// verifyStepUpOrReject 是所有高危操作的唯一闸门（#957）：先限速，再复核，最后统一映射成
-// 403 / 500。proven=false 且 err=nil 表示零因子自举（#890）：调用方必须先 MarkBootstrapOnly。
+// verifyStepUpOrReject 是所有高危操作的唯一闸门（#957）：先限速，再复核，失败一律 403。
+// 本函数不产生 500：proven=false 且 ok=true 是零因子自举（#890），调用方 MarkBootstrapOnly
+// 写库失败才由调用方回 500。
 func verifyStepUpOrReject(w http.ResponseWriter, r *http.Request, svc *auth.Service, rl *rateLimiters, uid, scope string, proof StepUpProof) (proven, ok bool) {
 	if !guardStepUpRate(w, r, rl, uid) {
 		return false, false

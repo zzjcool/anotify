@@ -668,10 +668,19 @@ paths:
         作废当前用户全部未使用恢复码并签发新一批（8 个），明文仅在本响应返回**一次**。
         签发失败 `400`。无码时 `recoveryCodes` 是 `[]`（不是 `null`）。
 
-        **需要重新验证身份**（#598）—— 与补建 Passkey、批准新设备、改密码走同一套判据（#957）：
-        已设置密码时给 `currentPassword`，没有密码时给 `stepUpToken`（由 `POST /v1/auth/stepup/passkey` 换得）。
-        只凭会话 Cookie 拒绝 `403` —— 否则一个被盗的 Cookie 就能作废机主全部恢复码。
+        **需要重新验证身份**（#598）：只凭会话 Cookie 拒绝 `403` —— 否则一个被盗的 Cookie
+        就能作废机主全部恢复码。复核判据与补建 Passkey、批准新设备、首次设置密码共用同一份
+        （#957），可接受的证明材料有两种：
+
+        - `currentPassword`：当前密码，任何设置了密码的账户都能用；
+        - `stepUpToken`：`POST /v1/auth/stepup/passkey` 换得的一次性凭证。没有密码的账户
+          **必须**用它；**有密码的账户也受理**（有 Passkey 但不想喂密码时走这条）。
+
+        两种材料同时给时以 `currentPassword` 为准：密码错即 `403`，不会因为 `stepUpToken`
+        合法而放行，也不会因此消耗掉那张 token（#957）。
         零因子账户自举出来的凭据同样 `403`：退出后换个新会话也不行（`#890`）。
+        `POST /v1/auth/password` 的「改密码」分支不在这份判据里：那里的证明就是当前密码本身，
+        只与本接口共用同一档限速（见该接口）。
 
         复核材料必须**严格早于当前会话**：本次登录后新设置的密码、本次登录后新登记的 Passkey
         都会被拒（`403`，文案提示重新登录）—— 它们只能证明发请求的人握着这个会话，
@@ -709,8 +718,9 @@ paths:
       tags: [auth]
       summary: 身份复核（step-up）的 Passkey assertion options
       description: |
-        当前登录用户的 assertion options，交给 `navigator.credentials.get()`。用于「未设置密码」
-        的账户在危险操作前重新验证身份（#598⑤）；有密码的账户直接用密码，不走这里。
+        当前登录用户的 assertion options，交给 `navigator.credentials.get()`。没有密码的账户
+        在危险操作前必须走这里重新验证身份（#598⑤）；有密码的账户通常直接用当前密码，
+        但重签恢复码时也可以用这里换得的 `stepUpToken`（#957）。
         断言必须来自**本次登录之前**登记过的 Passkey（本会话里新加的凭证不算复核材料）。
       operationId: beginStepUpPasskey
       security: [{ session: [] }]
@@ -2067,15 +2077,16 @@ components:
     RecoveryRegenerateRequest:
       type: object
       description: |
-        重新生成恢复码的身份复核材料（#598）：已设置密码时给 `currentPassword`，
-        未设置密码时给 `stepUpToken`。两者都缺 → `403`。
+        重新生成恢复码的身份复核材料（#598）：`currentPassword` 与 `stepUpToken` 任给其一即可，
+        两者都缺 → `403`。有密码的账户两种都受理；没有密码的账户只能用 `stepUpToken`。
+        两者同时给出时只认 `currentPassword`（#957）。
       properties:
         currentPassword:
           type: string
-          description: 当前密码（已设置密码的账户必带）
+          description: 当前密码；与 `stepUpToken` 同时给出时以它为准
         stepUpToken:
           type: string
-          description: 由 `POST /v1/auth/stepup/passkey` 换得的一次性凭证（未设置密码的账户必带）
+          description: 由 `POST /v1/auth/stepup/passkey` 换得的一次性凭证（无密码账户必带；有密码的账户也可以给）
 
     StepUpResult:
       type: object

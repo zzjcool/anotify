@@ -237,17 +237,13 @@ type gzipResponseWriter struct {
 	// canCompress 是请求侧结论（客户端接受 gzip）；false 时只补 Vary，不缓冲。
 	canCompress bool
 	// status 是 handler 声明的状态码；0 表示还没写过（net/http 会补 200）。
-	status int
-	// wroteHeader 表示最终状态头已经透传下去了。
+	status      int
 	wroteHeader bool
-	// decided 表示"压 or 不压"已经定了，且不会再变。
-	decided bool
+	decided     bool
 	// hijacked 表示连接已被 handler 接管：此后一律透明转发，不压不缓冲。
 	hijacked bool
-	// buf 是阈值以下的暂存体。
-	buf []byte
-	// gz 非 nil 表示正在压缩。
-	gz *gzip.Writer
+	buf      []byte
+	gz       *gzip.Writer
 }
 
 // WriteHeader 只记状态码，不立刻透传（理由见 gzipResponseWriter 的类型注释）。

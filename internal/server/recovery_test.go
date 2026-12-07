@@ -433,6 +433,45 @@ func TestStepUpPasskey_HTTP_RejectsCredentialRegisteredInThisSession(t *testing.
 	}
 }
 
+// TestRecoveryRegenerate_PasswordAccountAcceptsStepUpToken 钉住 #957 放宽的那一侧：已设置密码的
+// 账户也可以只凭 Passkey 断言换来的 stepUpToken 重签；两种材料同时给出时以密码为准。
+func TestRecoveryRegenerate_PasswordAccountAcceptsStepUpToken(t *testing.T) {
+	env := newRecoveryTestEnv(t)
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(env.userID, "owner-passkey", env.sessionStart-60)
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := env.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+
+	token, code := passkeyStepUpToken(t, env, authn)
+	if code != 200 || token == "" {
+		t.Fatalf("Passkey 复核应换到一次性凭证: code=%d token=%q", code, token)
+	}
+	if rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"stepUpToken": token}, true); rr.Code != 200 {
+		t.Fatalf("有密码的账户只带 stepUpToken 应 200, got %d %s", rr.Code, rr.Body.String())
+	}
+
+	token, code = passkeyStepUpToken(t, env, authn)
+	if code != 200 || token == "" {
+		t.Fatalf("Passkey 复核应换到一次性凭证: code=%d token=%q", code, token)
+	}
+	rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{
+		"currentPassword": "wrong-" + env.password, "stepUpToken": token,
+	}, true)
+	if rr.Code != 403 {
+		t.Fatalf("密码错时不能退到 stepUpToken 放行, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := recReq(t, env, "POST", "/v1/auth/recovery/regenerate", map[string]string{"stepUpToken": token}, true); rr.Code != 200 {
+		t.Fatalf("密码优先的失败不得消耗 token, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
 // TestRecoveryRegenerate_RejectsPasswordSetInThisSession 复现 review 第 1 条：
 // Cookie → 设密码 → 拿它过复核 → 重签，必须 403 且不作废任何恢复码。
 func TestRecoveryRegenerate_RejectsPasswordSetInThisSession(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -113,6 +114,11 @@ func (env *stepUpGateEnv) addUser(t *testing.T, username string, withPassword bo
 
 func (env *stepUpGateEnv) do(t *testing.T, method, path string, cookie *http.Cookie, body any) *httptest.ResponseRecorder {
 	t.Helper()
+	return env.doFrom(t, "192.0.2.1:1234", method, path, cookie, body)
+}
+
+func (env *stepUpGateEnv) doFrom(t *testing.T, remoteAddr, method, path string, cookie *http.Cookie, body any) *httptest.ResponseRecorder {
+	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
 		_ = json.NewEncoder(&buf).Encode(body)
@@ -121,6 +127,7 @@ func (env *stepUpGateEnv) do(t *testing.T, method, path string, cookie *http.Coo
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	req.RemoteAddr = remoteAddr
 	req.Header.Set("User-Agent", "Anotify-Test/1.0")
 	if cookie != nil {
 		req.AddCookie(cookie)
@@ -191,28 +198,56 @@ func TestStepUpGate_RateLimitedAndRejectsWithoutProof(t *testing.T) {
 	for _, row := range stepUpGateRows {
 		t.Run(row.name, func(t *testing.T) {
 			env := newStepUpGateEnv(t)
-			do := func() *httptest.ResponseRecorder {
+			assertStepUpQuotaTrips(t, func() *httptest.ResponseRecorder {
 				return env.do(t, row.method, row.path(env), row.cookie(env), row.body(env))
-			}
-			for i := 1; i <= rlStepUpPasswordUserPerMin; i++ {
-				rr := do()
-				if rr.Code == http.StatusTooManyRequests {
-					t.Fatalf("第 %d 次就 429 了（额度 %d/min）", i, rlStepUpPasswordUserPerMin)
-				}
-				if rr.Code != row.reject {
-					t.Fatalf("第 %d 次 = %d, want %d（body=%s）", i, rr.Code, row.reject, rr.Body.String())
-				}
-			}
-			rr := do()
-			if rr.Code != http.StatusTooManyRequests {
-				t.Fatalf("第 %d 次 = %d, want 429（body=%s）",
-					rlStepUpPasswordUserPerMin+1, rr.Code, rr.Body.String())
-			}
-			if rr.Header().Get("Retry-After") == "" {
-				t.Error("429 必须带 Retry-After")
-			}
+			}, row.reject)
 		})
 	}
+}
+
+// assertStepUpQuotaTrips 断言前 N 次都是 reject、第 N+1 次是 429（带 Retry-After），N 取 user 维额度。
+func assertStepUpQuotaTrips(t *testing.T, do func() *httptest.ResponseRecorder, reject int) {
+	t.Helper()
+	for i := 1; i <= rlStepUpPasswordUserPerMin; i++ {
+		rr := do()
+		if rr.Code == http.StatusTooManyRequests {
+			t.Fatalf("第 %d 次就 429 了（额度 %d/min）", i, rlStepUpPasswordUserPerMin)
+		}
+		if rr.Code != reject {
+			t.Fatalf("第 %d 次 = %d, want %d（body=%s）", i, rr.Code, reject, rr.Body.String())
+		}
+	}
+	rr := do()
+	if rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("第 %d 次 = %d, want 429（body=%s）",
+			rlStepUpPasswordUserPerMin+1, rr.Code, rr.Body.String())
+	}
+	if rr.Header().Get("Retry-After") == "" {
+		t.Error("429 必须带 Retry-After")
+	}
+}
+
+// TestStepUpGate_QuotaIsPerDimension 分别钉住两维额度：同 IP 换用户只剩 IP 维，同用户换 IP
+// 只剩 user 维。两维额度相同时，只删掉任一维也不会让上面的表驱动用例变红（#957 review）。
+func TestStepUpGate_QuotaIsPerDimension(t *testing.T) {
+	t.Run("同 IP 换用户 → IP 维到顶", func(t *testing.T) {
+		env := newStepUpGateEnv(t)
+		i := 0
+		assertStepUpQuotaTrips(t, func() *httptest.ResponseRecorder {
+			i++
+			cookie, _ := env.addUser(t, fmt.Sprintf("gate-ip-%d", i), false)
+			return env.do(t, http.MethodPost, "/v1/auth/recovery/regenerate", cookie, nil)
+		}, http.StatusForbidden)
+	})
+	t.Run("同用户换 IP → user 维到顶", func(t *testing.T) {
+		env := newStepUpGateEnv(t)
+		i := 0
+		assertStepUpQuotaTrips(t, func() *httptest.ResponseRecorder {
+			i++
+			return env.doFrom(t, fmt.Sprintf("198.51.100.%d:%d", i, 1000+i),
+				http.MethodPost, "/v1/auth/recovery/regenerate", env.owner, nil)
+		}, http.StatusForbidden)
+	})
 }
 
 // TestStepUpGate_AllCallSitesRegistered 把「新增高危端点必须登记进表」变成机检：源码里每一个
