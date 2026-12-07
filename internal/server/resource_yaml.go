@@ -20,9 +20,7 @@ package server
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 
@@ -32,7 +30,8 @@ import (
 // yamlDocTextLimit 是 `yaml` 文本的上限（2 MiB，与 playbook 单文件上界一致）。
 //
 // 请求体本身的上限是 writeBodyLimit（8 MiB，与其它写端点一致）：JSON 转义会
-// 把正文撑大，所以两个上限是两件事，不是同一个数字写两遍。
+// 把正文撑大，所以两个上限是两件事，不是同一个数字写两遍。超请求体上限回 413
+// （与 webhook 入口同口径，#919），超文本上限回 400。
 const yamlDocTextLimit = 2 << 20
 
 // decodeYAMLRequestBody 严格解出 `{"yaml": "…"}` 里的 YAML 正文。
@@ -40,26 +39,16 @@ const yamlDocTextLimit = 2 << 20
 // 复用 resource_capability.go 的 yamlDoc（只读端点的响应体）：**同一个 struct 既当
 // 读形状又当写形状**，字段名与 schema 就不可能分叉。
 func decodeYAMLRequestBody(r *http.Request) ([]byte, error) {
-	if r.Body == nil {
+	raw, err := readJSONBody(r, writeBodyLimit)
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, "yaml 文档为空")
 	}
-	// 显式传 nil 而不是 w：MaxBytesReader 在超限时会自己给 w 写 413 头，之后我们的
-	// 400 Status 体就会变成「413 头 + 400 体」——本仓的 statusWriter 只认第一次
-	// WriteHeader（middleware.go），访问日志和响应体会不一致。这里要自己掌握唯一的响应。
-	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, writeBodyLimit))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return nil, errStatus(http.StatusBadRequest, reasonBadRequest, "请求体超过 8 MiB 上限")
-		}
-		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
-	}
-	_ = r.Body.Close()
 	var doc yamlDoc
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&doc); err != nil {
-		return nil, strictJSONError(err, raw, &doc, "")
+	if err := decodeJSONBody(raw, &doc, bodyJSONPreset{}); err != nil {
+		return nil, err
 	}
 	text := doc.YAML
 	if strings.TrimSpace(text) == "" {

@@ -147,6 +147,7 @@ func (f *upgradeFixture) do(t *testing.T, method, path string, body any) *httpte
 		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(f.cookie)
 	rr := httptest.NewRecorder()
 	f.mux.ServeHTTP(rr, req)

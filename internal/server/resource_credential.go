@@ -1,10 +1,7 @@
 package server
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -96,16 +93,13 @@ func secretNameFromPath(r *http.Request) (string, error) {
 }
 
 func decodeSecretWrite(r *http.Request) (string, []string, error) {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := readJSONBody(r, jsonBodyLimit)
 	if err != nil {
-		return "", nil, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return "", nil, err
 	}
-	_ = r.Body.Close()
-	dec := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(raw)))
-	dec.DisallowUnknownFields()
 	var body namespaceSecretWrite
-	if err := dec.Decode(&body); err != nil {
-		return "", nil, strictJSONError(err, bytes.TrimSpace(raw), &body, "")
+	if err := decodeJSONBody(raw, &body, bodyJSONPreset{}); err != nil {
+		return "", nil, err
 	}
 	invalid := func(field, msg string) error {
 		return &apiError{

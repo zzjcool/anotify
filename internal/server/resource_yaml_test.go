@@ -568,31 +568,29 @@ func TestYAMLCreateTextLimit(t *testing.T) {
 	}
 }
 
-// TestYAMLCreateBodyLimit 验的是**另一个分支**：`http.MaxBytesReader` 的 8 MiB 请求体
-// 上限（`http.MaxBytesError`），不是上面那条 2 MiB 文本上限。
+// TestYAMLCreateBodyLimit 验的是**另一个分支**：8 MiB 请求体上限，不是上面那条 2 MiB
+// 文本上限。两者的分界线很关键：文本上限在 decode 之后看长度，请求体上限在读 body 时判。
 //
-// 两者的分界线很关键：文本上限在 decode 之后看长度，请求体上限在读 body 时就截断。
-// 用一份 > 8 MiB 的 JSON（`{"yaml":"aaa…"}`）才能落到 MaxBytesError 分支上 ——
-// 如果这里拿到的是「2 MiB」的消息，说明 MaxBytesReader 没生效：一个 8 MiB 的请求会先
-// 把整份正文读进内存，再被文本上限拒掉。
+// #919 把「超限」收敛成一条口径：读 body 时按 limit+1 判，超了就是 413（与 webhook
+// 入口同一个 reason / 文案），不再截断后当坏 JSON 报 400。
 func TestYAMLCreateBodyLimit(t *testing.T) {
 	env := newCapTestEnv(t)
 	// JSON 外壳本身还有十来个字节，所以正文取 writeBodyLimit 就已经越过 8 MiB。
 	// 一次性分配 ~8 MiB 可接受（只需几百微秒，远低于 go test 默认内存上限）。
 	rec := env.do(t, http.MethodPost, env.capPath(env.nsA, "", "yaml"), yamlBody(strings.Repeat("a", writeBodyLimit)))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("请求体超 8 MiB 期望 400，得到 %d：%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("请求体超 8 MiB 期望 413，得到 %d：%s", rec.Code, rec.Body.String())
 	}
 	doc := decodeCapJSON(t, rec)
 	if got := capString(t, doc, "reason"); got != "BadRequest" {
-		t.Fatalf("reason = %q，want BadRequest", got)
+		t.Fatalf("reason = %q，want BadRequest（与 webhook / 其它写入口同一口径）", got)
 	}
 	msg := capString(t, doc, "message")
-	if !strings.Contains(msg, "8 MiB") {
-		t.Fatalf("message = %q，应含 8 MiB 上限说明（这是 MaxBytesError 分支）", msg)
+	if !strings.Contains(msg, "too large") {
+		t.Fatalf("message = %q，应说明请求体超限", msg)
 	}
 	if strings.Contains(msg, "2 MiB") {
-		t.Fatalf("message = %q 落到了 2 MiB 文本分支（说明请求体没被 MaxBytesReader 截断）", msg)
+		t.Fatalf("message = %q 落到了 2 MiB 文本上限分支（说明请求体上限没在读 body 时生效）", msg)
 	}
 }
 

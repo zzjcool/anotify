@@ -6,6 +6,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/source"
+	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -130,11 +132,20 @@ func (h *EventHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	raw, err := ReadJSONBody(r, sourcespec.DefaultWebhookMaxBodyBytes)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrUnsupportedMediaType):
+			writeAPIStatus(w, http.StatusUnsupportedMediaType, reasonBadRequest, err.Error())
+		case errors.Is(err, ErrBodyTooLarge):
+			writeAPIStatus(w, http.StatusRequestEntityTooLarge, reasonBadRequest, err.Error())
+		default:
+			writeAPIStatus(w, http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		}
+		return
+	}
 	var req eventIngestRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
-		// 4 MiB 是 source.md §5 的投递上限（hooks 入口同一条），超出时 body 读取
-		// 会失败：这里统一 400 —— 413 的细分留给 hooks 的限流/大小测试，ingress
-		// 不额外造一套上限语义。
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&req); err != nil {
 		writeAPIStatus(w, http.StatusBadRequest, reasonBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}

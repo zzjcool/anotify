@@ -134,8 +134,10 @@ func (e *sourceResEnv) request(method, target string, body any) *httptest.Respon
 		}
 		reader = bytes.NewReader(raw)
 	}
+	req := httptest.NewRequest(method, target, reader)
+	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
-	e.mux.ServeHTTP(rr, httptest.NewRequest(method, target, reader))
+	e.mux.ServeHTTP(rr, req)
 	return rr
 }
 

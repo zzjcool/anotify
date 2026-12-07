@@ -3,10 +3,7 @@ package server
 // 按快照重装（#561）：语义在 store.RestorePlaybookRelease（单事务、整包 0 写），这里收参数 + 翻错误码。
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -54,21 +51,12 @@ type playbookRestoreBody struct {
 
 func decodePlaybookRestore(r *http.Request) (playbookRestoreBody, error) {
 	var body playbookRestoreBody
-	if r == nil || r.Body == nil {
-		return body, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := readJSONBody(r, jsonBodyLimit)
 	if err != nil {
-		return body, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return body, err
 	}
-	_ = r.Body.Close()
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return body, nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		return body, strictJSONError(err, raw, &body, "")
+	if err := decodeJSONBody(raw, &body, bodyJSONPreset{optional: true}); err != nil {
+		return body, err
 	}
 	return body, nil
 }

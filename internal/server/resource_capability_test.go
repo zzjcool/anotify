@@ -121,6 +121,7 @@ func (e *capTestEnv) do(t testing.TB, method, path string, body any) *httptest.R
 		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(e.cookie)
 	rec := httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, req)

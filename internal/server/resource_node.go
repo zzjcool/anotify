@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -1091,19 +1090,14 @@ func nodeValidateConfigInput(namespaces *[]string, vars map[string]string, limit
 //
 // 判据同时覆盖两种承载：顶层 `status`（单台）与 `updates[].status`（批量）。
 func nodeDecodeConfigStrictJSON(r *http.Request, dst any) error {
-	raw, err := nodeReadJSONBody(r, 8<<20)
+	raw, err := readJSONBody(r, writeBodyLimit)
 	if err != nil {
 		return err
 	}
 	if nodeHasStatusKey(raw) {
 		return errStatus(http.StatusBadRequest, reasonStatusNotWritable, "status is read-only")
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return strictJSONError(err, raw, dst, "")
-	}
-	return nil
+	return decodeJSONBody(raw, dst, bodyJSONPreset{})
 }
 
 // nodeHasStatusKey 在请求体里找 `status`：顶层键或 `updates[]` 每一项的顶层键。
@@ -1133,42 +1127,13 @@ func nodeHasStatusKey(raw []byte) bool {
 	return false
 }
 
-// nodeReadJSONBody 读一次有界的 JSON body（空 body → 400 BadRequest）。
-func nodeReadJSONBody(r *http.Request, limit int64) ([]byte, error) {
-	if r == nil || r.Body == nil {
-		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, errEmptyBody.Error())
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, limit))
-	if err != nil {
-		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
-	}
-	_ = r.Body.Close()
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, errEmptyBody.Error())
-	}
-	return raw, nil
-}
-
 // nodeDecodeOptionalJSON 解码**可选** body（空 body / `null` / `{}` 都当"没给"）。
 func nodeDecodeOptionalJSON(r *http.Request, dst any) error {
-	if r == nil || r.Body == nil {
-		return nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := readJSONBody(r, jsonBodyLimit)
 	if err != nil {
-		return errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return err
 	}
-	_ = r.Body.Close()
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return strictJSONError(err, trimmed, dst, "")
-	}
-	return nil
+	return decodeJSONBody(raw, dst, bodyJSONPreset{optional: true})
 }
 
 // nodeRejectNonEmptyBody 拒绝带内容的动作 body（tokens / drain 没有可写字段）。
@@ -1176,14 +1141,10 @@ func nodeDecodeOptionalJSON(r *http.Request, dst any) error {
 // 允许 `{}`（W4：tokens 动作可接受空 body）与完全空 body；其它内容一律 400——
 // 一个字段都不认的端点上"看起来收下了但没生效"是最难查的静默失败。
 func nodeRejectNonEmptyBody(r *http.Request, action string) error {
-	if r == nil || r.Body == nil {
-		return nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+	raw, err := readJSONBody(r, 1<<16)
 	if err != nil {
-		return errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return err
 	}
-	_ = r.Body.Close()
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("{}")) || bytes.Equal(trimmed, []byte("null")) {
 		return nil

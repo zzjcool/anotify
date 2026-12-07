@@ -1920,8 +1920,6 @@ type deletedCapabilityDoc struct {
 	DisplayName string `json:"displayName,omitempty"`
 }
 
-// ---------- 小工具 ----------
-
 func taskPathID(r *http.Request) (string, error) {
 	id := strings.TrimSpace(r.PathValue("taskId"))
 	if id == "" {
@@ -1930,16 +1928,14 @@ func taskPathID(r *http.Request) (string, error) {
 	return id, nil
 }
 
+const taskActionBodyLimit = 8 << 10
+
 // taskActionReason 解析 cancel / abandon 的可选 body `{reason?}`（空 body = 用默认原因）。
 func taskActionReason(r *http.Request, def string) (string, error) {
-	if r.Body == nil {
-		return def, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<10))
+	raw, err := readJSONBody(r, taskActionBodyLimit)
 	if err != nil {
-		return "", errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return "", err
 	}
-	_ = r.Body.Close()
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return def, nil
 	}

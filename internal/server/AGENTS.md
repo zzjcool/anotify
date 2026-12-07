@@ -30,10 +30,12 @@ as_of: 2026-11-16 · area: server · 门禁: `go test ./internal/server/... -cou
 6. 静态资源三分级（`static.go` 的 `cacheClass`）：指纹资源 `immutable` 1 年 / 入口 HTML 短缓存 + ETag /
    API `no-store`。改前端产物后必须 `make fe`，否则 embed 里还是旧指纹。
 7. 产物字节只走 `resultspool`：spool 为 nil 时回 503，**绝不 fallback** 到节点/用户目录（A1 禁止）。
-8. **JSON 请求体只走 `readJSON`（`handlers.go`）**：它按 `Content-Type` 拒非 `application/json`（415，
-   空 body 豁免），调用方用 `writeReadJSONErr` 翻译错误。禁止在 handler 里手写
-   `json.NewDecoder(r.Body)`（会绕过 415 判据）；非 JSON 的入口（YAML / octet-stream / WebAuthn 库）
-   各自已经有带上限的解码器，不要把它们改成 readJSON。
+8. **`internal/server` 的 JSON 写入口只走 `readJSON` / `readJSONBody`（`handlers.go` / `request_body.go`）**：
+   读字节、上限、`Content-Type` 判据（415，空 body 豁免，chunked 空体也算空）在 `internal/api/body.go`
+   （`internal/api` 的 events 入口共用同一份），严格解码在 `request_body.go`；超限一律 413（不是「截断后报 400」）。
+   handler 里不许再手写 `json.NewDecoder(r.Body)` / `io.ReadAll(io.LimitReader(r.Body…))`。
+   例外：`readJSON`（`handlers.go:46`）非严格、`srcDecodeJSON`（`resource_source.go:1174`）、
+   `decodeWriteEnvelopeBytes`（`api_envelope.go:146`）、`decision.go:36` 自带解码；YAML 不再例外（走 `readJSONBody`）。
 9. **安全层是 `security.go` 的三件**，不要在各 handler 里重复实现：`securityHeaders`（所有响应带
    CSP/XFO/nosniff/Referrer-Policy/Permissions-Policy，https 部署多 HSTS）、`crossOriginGuard`
    （非安全方法的跨站写 → 403；无浏览器头的机器调用方放行）、`readJSON`。装配点只有

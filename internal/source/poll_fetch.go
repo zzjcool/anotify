@@ -21,7 +21,7 @@ import (
 )
 
 // PollMaxBodyBytes 与 webhook 入站同口径：超限 = 本轮失败，不截断（#532 语义 6）。
-const PollMaxBodyBytes = 4 << 20
+const PollMaxBodyBytes = sourcespec.DefaultWebhookMaxBodyBytes
 
 type resolverFunc func(ctx context.Context, host string) ([]net.IP, error)
 

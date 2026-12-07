@@ -6,12 +6,10 @@ package server
 // 3. **安装不部署，冲突 0 写**：有冲突时整包一行不写并回 400 `playbook_conflict`（details 带矩阵明细）。
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -557,21 +555,12 @@ func (b playbookActionBody) pinnedVersion() (int, error) {
 // 非法 JSON / 未知字段仍按写请求的严格口径回 400（静默忽略会让人以为字段生效了）。
 func decodePlaybookAction(r *http.Request) (playbookActionBody, error) {
 	var body playbookActionBody
-	if r == nil || r.Body == nil {
-		return body, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	raw, err := readJSONBody(r, writeBodyLimit)
 	if err != nil {
-		return body, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return body, err
 	}
-	_ = r.Body.Close()
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return body, nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		return body, strictJSONError(err, raw, &body, "")
+	if err := decodeJSONBody(raw, &body, bodyJSONPreset{optional: true}); err != nil {
+		return body, err
 	}
 	return body, nil
 }
