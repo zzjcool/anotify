@@ -6,7 +6,7 @@ import { inlineScriptBlocks, lineOf, tokenize } from "./check-config-writes.mjs"
 import { runsAsMain } from "./lib/direct-run.mjs";
 
 /**
- * spec-doc: 本文件是「web-src/pages 的内联脚本不得自己调 fetch」这条检查自己的规格说明 —— 判据、例外面与 --self-test 夹具都写在本文件里，它描述的是本文件实现的检查。
+ * spec-doc: 本文件是「页面不得自己调 fetch，且短别名 `A` 必须在本块绑定」这条检查自己的规格说明 —— 判据、例外面与 --self-test 夹具都写在本文件里，它描述的是本文件实现的检查。
  * Anotify · 页面裸 fetch 守卫（#938）
  * 拦的事故
  *   `web/partials.js` 的 `A.api` 已经收口了全套传输语义：会话门闩（#592）、**首个** 401
@@ -18,9 +18,10 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *   在两页给两种文案（一个有 requestId 可复制、一个没有），release 页的 401 绕过去抖。
  *   这类漂移没有运行期报错 —— 两条路各自 200/400，只有用户看到的文案不同，只能在静态面上锁死。
  * 判据（复用 check-config-writes 的扫描器，不另造一份）
- *   ① 扫描面：`web-src/pages/*.html` 的内联 `<script>` 块（`<script src>` 天然跳过），
- *      注释与字符串内容在代码视图里已被抹空 —— `// fetch(url)`、`"fetch(url)"` 不算调用，
- *      模板字符串 `${…}` 里的表达式仍参与判据（那里是真代码）。
+ *   ① 扫描面：`web-src/pages/*.html` 的内联 `<script>` 块，加上这些页面用 `<script src>`
+ *      引的本地脚本（`/x.js` → `web/x.js`；`/vendor/` 与 `partials.js` 不在面内 —— 前者是
+ *      第三方，后者就是传输实现本身，单独查）。注释与字符串内容在代码视图里已被抹空 ——
+ *      `// fetch(url)`、`"fetch(url)"` 不算调用，模板字符串 `${…}` 里的表达式仍参与判据。
  *   ② 违规形态：代码视图里任何 `fetch(` 调用点，含 `window.fetch(` / `self.fetch(` /
  *      `x.fetch(` —— 成员形态同样是绕过 `A.api` 的直接传输，一口子都不留。
  *      `prefetch(` / `myFetch(` / `fetchApi(` 是别的标识符（`fetch` 后面不是 `(`），不判。
@@ -31,32 +32,84 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *      失败时用 `A.errorFrom(res)` 折回同形状错误 —— 页面里不该再有第二种传输实现。
  *   ④ 解析失败（字符串/块注释没闭合）⇒ 退出码 2，不静默跳过；判据解析出错时「绿」
  *      与「没检查」同形。
- *   ⑤ 反假绿下限：页面数 / 内联 script 块数 / `.api(` 调用点数各带下限（归零即红），
- *      目录读不到也退 2；另外 `web/partials.js` 里的传输实现（`fetch(`）必须仍然存在，
+ *   ⑤ 短别名 `A` 必须在**同一块**里有绑定（`const A = Anotify` / `A =` / `window.A =`）。
+ *      页面第一段 script 只解构了 `const { api, t, el } = Anotify;`，在里面写 `A.api(`
+ *      是 ReferenceError —— 它被动作自己的 `catch` 吞掉，用户看到的是「网络错误」、
+ *      请求根本没发出去，没有日志线索（#1011 review 实测）。这是 `fetch(` 判据看不见的一类。
+ *   ⑥ 反假绿下限：页面数 / 内联 script 块数 / `.api(` 调用点数 / `<script src>` 本地文件数
+ *      各带下限，钉的是这一次的实测值（某一页整块脚本消失、或某页的调用点全丢都必须红）；
+ *      目录读不到也退 2。另外 `web/partials.js` 里的传输实现（`fetch(`）必须仍然存在，
  *      否则「页面里没有裸 fetch」可能只是因为连实现都被删了。
  * 变异口径（--self-test 里每条都自证过）
  *   红：`await fetch(url)` / `fetch(url, init)` / `window.fetch(url)` / `self.fetch(url)` /
- *       模板表达式里的 `fetch(url)` / 同一页面另一个 script 块里的 `fetch(url)`。
- *   绿：`await A.api(url)` / `A.api(url, { raw: true })` / 注释里的 `// fetch(url)` /
- *       块注释与字符串里的 `fetch(url)` / `prefetch(url)` `myFetch(url)` `fetchApi(url)` /
- *       `<script src>` 块；每条绿用例断言 `.api(` 或 script 块计数非空（证明扫描面非空）。
+ *       模板表达式里的 `fetch(url)` / 同一页面另一个 script 块里的 `fetch(url)` /
+ *       `<script src>` 引的本地脚本里的 `fetch(url)` / 块内 `A.api(` 而没有 `A` 绑定。
+ *   绿：`await A.api(url)`（块内有 `const A = window.Anotify`）/ `A.api(url, { raw: true })` /
+ *       注释里的 `// fetch(url)` / 块注释与字符串里的 `fetch(url)` /
+ *       `prefetch(url)` `myFetch(url)` `fetchApi(url)` / `<script src>` 块本身；
+ *       每条绿用例断言 `.api(` 或 script 块计数非空（证明扫描面非空）。
  * 用法
  *   node scripts/check-raw-fetch.mjs [--src=web-src] [--self-test]
  * @guard scripts/check-raw-fetch.mjs#page-bare-fetch
  */
 export const RULE = {
 	BARE_FETCH: "page-bare-fetch",
+	UNBOUND_ALIAS: "page-transport-alias-unbound",
 	UNTERMINATED: "parse-unterminated-literal",
 	NO_PAGES: "no-pages-scanned",
 	NO_SCRIPTS: "no-script-blocks",
 	NO_API_CALLS: "no-api-call-sites",
+	NO_SCRIPT_SRC: "no-script-src-files",
 	NO_TRANSPORT: "no-transport-implementation",
 };
 
-export const FLOORS = { pages: 10, scripts: 10, apiCalls: 10 };
+export const FLOORS = { pages: 24, scripts: 26, apiCalls: 60, scriptSrc: 6 };
 
 const FETCH_CALL = /(?<![\w$])fetch\s*\(/g;
 const API_CALL = /\.api\s*\(/g;
+const ALIAS_MEMBER = /(?<![\w$.])A\s*\./g;
+const ALIAS_BOUND = /(?:(?:const|let|var)\s+A\s*=|(?<![\w$.])A\s*=|(?:window|globalThis|self)\.A\s*=)(?![=>])/;
+
+const SCRIPT_SRC_URL = /<script\b([^>]*)>/gi;
+const SRC_ATTR = /\bsrc\s*=\s*["']([^"']+)["']/i;
+const SCRIPT_SRC_SKIP = /^\/(?:vendor\/|partials\.js$)/;
+
+/** 页面用 `<script src>` 引的本地脚本（站内绝对路径，第三方与 partials.js 除外）。 */
+export function localScriptSrcs(html) {
+	const out = [];
+	for (const m of html.matchAll(SCRIPT_SRC_URL)) {
+		const src = SRC_ATTR.exec(m[1] ?? "");
+		if (!src) continue;
+		const url = src[1];
+		if (!url.startsWith("/") || url.startsWith("//")) continue;
+		const clean = url.split(/[?#]/)[0];
+		if (SCRIPT_SRC_SKIP.test(clean)) continue;
+		out.push(clean);
+	}
+	return out;
+}
+
+/** 扫一个页面外的本地脚本（`web/x.js`）：判据与内联块相同。 */
+export function scanScriptText(name, text) {
+	const view = tokenize(text);
+	const errors = view.errors.map((e) => ({
+		file: name,
+		rule: RULE.UNTERMINATED,
+		line: lineOf(text, e.offset),
+		message: e.message,
+	}));
+	const violations = [];
+	for (const m of view.code.matchAll(FETCH_CALL)) {
+		const call = view.raw.slice(m.index, m.index + 120).replace(/\s+/g, " ");
+		violations.push({
+			file: name,
+			line: lineOf(text, m.index),
+			rule: RULE.BARE_FETCH,
+			call: call.length > 100 ? `${call.slice(0, 97)}…` : call,
+		});
+	}
+	return { violations, errors };
+}
 
 export function scanPageHtml(name, html) {
 	const violations = [];
@@ -82,9 +135,25 @@ export function scanPageHtml(name, html) {
 				call: call.length > 100 ? `${call.slice(0, 97)}…` : call,
 			});
 		}
+		const aliasUses = [...view.code.matchAll(ALIAS_MEMBER)];
+		if (aliasUses.length && !ALIAS_BOUND.test(view.code)) {
+			for (const m of aliasUses) {
+				const call = view.raw.slice(m.index, m.index + 60).replace(/\s+/g, " ");
+				violations.push({
+					file: name,
+					line: lineOf(html, block.at + m.index),
+					rule: RULE.UNBOUND_ALIAS,
+					call: call.length > 100 ? `${call.slice(0, 97)}…` : call,
+				});
+			}
+		}
 		apiCalls += [...view.code.matchAll(API_CALL)].length;
 	}
-	return { violations, errors, stats: { scripts: blocks.length, skipped, apiCalls } };
+	return {
+		violations,
+		errors,
+		stats: { scripts: blocks.length, skipped, apiCalls, srcs: localScriptSrcs(html) },
+	};
 }
 
 export function judgeFloors(counts, floors = FLOORS) {
@@ -94,6 +163,9 @@ export function judgeFloors(counts, floors = FLOORS) {
 	if (counts.pages < floors.pages) push(RULE.NO_PAGES, "页面文件数", counts.pages, floors.pages);
 	if (counts.scripts < floors.scripts) push(RULE.NO_SCRIPTS, "内联 script 块数", counts.scripts, floors.scripts);
 	if (counts.apiCalls < floors.apiCalls) push(RULE.NO_API_CALLS, "A.api 调用点数", counts.apiCalls, floors.apiCalls);
+	if ((counts.scriptSrc ?? 0) < floors.scriptSrc) {
+		push(RULE.NO_SCRIPT_SRC, "<script src> 本地文件数", counts.scriptSrc ?? 0, floors.scriptSrc);
+	}
 	return out;
 }
 
@@ -116,9 +188,10 @@ async function main() {
 		process.exit(2);
 	}
 	const files = names.filter((n) => n.endsWith(".html")).sort();
-	const counts = { pages: files.length, scripts: 0, skipped: 0, apiCalls: 0 };
+	const counts = { pages: files.length, scripts: 0, skipped: 0, apiCalls: 0, scriptSrc: 0 };
 	const violations = [];
 	const errors = [];
+	const srcs = new Set();
 	for (const n of files) {
 		const full = path.join(pageDir, n);
 		const r = scanPageHtml(labelOf(src, full), await fs.readFile(full, "utf8"));
@@ -127,9 +200,27 @@ async function main() {
 		counts.scripts += r.stats.scripts;
 		counts.skipped += r.stats.skipped;
 		counts.apiCalls += r.stats.apiCalls;
+		for (const s of r.stats.srcs) srcs.add(s);
 	}
 
-	const partials = path.join(src, "..", "web", "partials.js");
+	counts.scriptSrc = srcs.size;
+	const webDir = path.join(src, "..", "web");
+	for (const s of [...srcs].sort()) {
+		const full = path.join(webDir, s);
+		let text;
+		try {
+			text = await fs.readFile(full, "utf8");
+		} catch (e) {
+			console.error(`✗ 页面用 <script src> 引了 ${s}，但读不到 ${full}：${e.message}`);
+			console.error("  —— 扫描面缺失时不许报绿（退出码 2）");
+			process.exit(2);
+		}
+		const r = scanScriptText(labelOf(webDir, full), text);
+		violations.push(...r.violations);
+		errors.push(...r.errors);
+	}
+
+	const partials = path.join(webDir, "partials.js");
 	let transport = 0;
 	try {
 		const text = await fs.readFile(partials, "utf8");
@@ -143,10 +234,12 @@ async function main() {
 		console.log(
 			`   扫描面：页面 ${counts.pages} · 内联 script 块 ${counts.scripts}` +
 				`（跳过 <script src> ${counts.skipped}）· A.api 调用点 ${counts.apiCalls}` +
+				` · <script src> 本地文件 ${counts.scriptSrc}` +
 				` · web/partials.js 传输实现 ${transport} 处`,
 		);
 		console.log(
-			`   下限：页面 ${FLOORS.pages} · script 块 ${FLOORS.scripts} · A.api 调用点 ${FLOORS.apiCalls}`,
+			`   下限：页面 ${FLOORS.pages} · script 块 ${FLOORS.scripts} · A.api 调用点 ${FLOORS.apiCalls}` +
+				` · <script src> 本地文件 ${FLOORS.scriptSrc}`,
 		);
 	};
 
@@ -158,13 +251,21 @@ async function main() {
 	}
 
 	if (violations.length) {
-		console.error(
-			`✗ 裸 fetch 守卫：${violations.length} 处页面自己的 fetch（走 A.api，要裸 Response 就用 raw: true #938）`,
-		);
-		for (const v of violations) console.error(`   ${v.file}:${v.line} → ${v.call} → ${v.rule}`);
+		const bare = violations.filter((v) => v.rule === RULE.BARE_FETCH);
+		const unbound = violations.filter((v) => v.rule === RULE.UNBOUND_ALIAS);
+		console.error(`✗ 裸 fetch 守卫：${violations.length} 处违规（走 A.api，要裸 Response 就用 raw: true #938）`);
+		for (const v of [...bare, ...unbound]) {
+			console.error(`   ${v.file}:${v.line} → ${v.call} → ${v.rule}`);
+		}
 		console.error("");
-		console.error("   处置：A.api(url) 拿解析后的 JSON；A.api(url, { raw: true }) 拿 { res, status }；");
-		console.error("   失败文案用 A.errorFrom(res)，别自己拼 \"HTTP \" + status（Status.message/requestId 会丢）。");
+		if (bare.length) {
+			console.error("   裸 fetch 处置：A.api(url) 拿解析后的 JSON；A.api(url, { raw: true }) 拿 { res, status }；");
+			console.error("   失败文案用 A.errorFrom(res)，别自己拼 \"HTTP \" + status（Status.message/requestId 会丢）。");
+		}
+		if (unbound.length) {
+			console.error("   未绑定 A 的处置：这块只解构了 `const { api } = Anotify` 时用 `api(`，");
+			console.error("   要用短别名就先在同一块里 `const A = Anotify`（跨块的全局不顶用，ReferenceError 会被 catch 吞成「网络错误」）。");
+		}
 		printCounts();
 		process.exit(1);
 	}
@@ -188,7 +289,7 @@ async function main() {
 }
 
 const page = (js) => `<script>\n${js}\n</script>`;
-const CONTROL = "await A.api('/v1/keys');";
+const CONTROL = "const A = window.Anotify;\nawait A.api('/v1/keys');";
 
 export function selfTestCases() {
 	return [
@@ -228,6 +329,24 @@ export function selfTestCases() {
 			wantApiCalls: 1,
 		},
 		{ name: "绿⑥ <script src> 块跳过（不算扫描面、也不算违规）", html: '<script src="/partials.js"></script><script defer src="/graphs.js"></script>', wantRules: [], wantScripts: 0, wantSkipped: 2 },
+		{
+			name: "红⑦ 块内用 A. 而块内没有 A 绑定（ReferenceError 会被 catch 吞成网络错误）",
+			html: page("const { api, t } = Anotify;\nawait A.api('/v1/admin/users/u2/role', { method: 'PATCH' });"),
+			wantRules: [RULE.UNBOUND_ALIAS],
+			wantApiCalls: 1,
+		},
+		{
+			name: "红⑧ 前一块的 A 不顶用：绑定必须在本块",
+			html: `${page("const A = window.Anotify;\nawait A.api('/v1/keys');")}\n${page("await A.api('/v1/admin/stats');")}`,
+			wantRules: [RULE.UNBOUND_ALIAS],
+			wantApiCalls: 2,
+		},
+		{
+			name: "绿⑦ A 的两种块内绑定写法都算（window.A = / const A = Anotify, $ = …）",
+			html: `${page("window.A = window.Anotify;\nawait A.api('/v1/keys');")}\n${page("const A = Anotify, $ = (id) => id;\nawait A.api('/v1/admin/stats');")}`,
+			wantRules: [],
+			wantApiCalls: 2,
+		},
 		{
 			name: "解析错误：块注释没闭合 ⇒ 点名而不是静默跳过",
 			html: page("/* await fetch('/v1/keys');"),
@@ -283,16 +402,45 @@ async function selfTest() {
 		}
 	}
 
-	const lineCase = scanPageHtml("fixture.html", `<script>\n${CONTROL}\nawait fetch('/v1/keys');\n</script>`);
-	test("行号指向真实行（第 3 行）", lineCase.violations[0]?.line === 3, JSON.stringify(lineCase.violations.map((v) => v.line)));
+	const lineCase = scanPageHtml("fixture.html", "<script>\nawait fetch('/v1/keys');\n</script>");
+	test("行号指向真实行（第 2 行）", lineCase.violations[0]?.line === 2, JSON.stringify(lineCase.violations.map((v) => v.line)));
 
-	const zero = judgeFloors({ pages: 0, scripts: 0, apiCalls: 0 });
+	const zero = judgeFloors({ pages: 0, scripts: 0, apiCalls: 0, scriptSrc: 0 });
 	test(
-		"三项计数全 0 ⇒ 下限判红并逐项点名",
-		zero.length === 3 && [RULE.NO_PAGES, RULE.NO_SCRIPTS, RULE.NO_API_CALLS].every((r) => zero.some((f) => f.rule === r)),
+		"四项计数全 0 ⇒ 下限判红并逐项点名",
+		zero.length === 4 &&
+			[RULE.NO_PAGES, RULE.NO_SCRIPTS, RULE.NO_API_CALLS, RULE.NO_SCRIPT_SRC].every((r) => zero.some((f) => f.rule === r)),
 		JSON.stringify(zero.map((f) => f.rule)),
 	);
-	test("计数达标 ⇒ 下限不判红", judgeFloors({ pages: 10, scripts: 10, apiCalls: 10 }).length === 0);
+	test("计数达标 ⇒ 下限不判红", judgeFloors({ ...FLOORS }).length === 0);
+	test(
+		"少一个页面 / 少一块脚本 / 少一处调用点 / 少一门 <script src> 都单独判红（钉的是实测值，不是 10 这种远低值）",
+		[
+			["pages", RULE.NO_PAGES],
+			["scripts", RULE.NO_SCRIPTS],
+			["apiCalls", RULE.NO_API_CALLS],
+			["scriptSrc", RULE.NO_SCRIPT_SRC],
+		].every(([k, rule]) => judgeFloors({ ...FLOORS, [k]: FLOORS[k] - 1 }).some((f) => f.rule === rule)),
+		JSON.stringify(FLOORS),
+	);
+
+	const external = scanScriptText("web/x.js", "const A = Anotify;\nfetch('/v1/keys');");
+	test(
+		"<script src> 引的本地脚本里裸 fetch 也判红（扫描面不只内联块）",
+		external.violations.length === 1 && external.violations[0].rule === RULE.BARE_FETCH && external.violations[0].line === 2,
+		JSON.stringify(external.violations),
+	);
+	const externalClean = scanScriptText("web/x.js", "// fetch(url)\nconst hint = 'fetch(url)';\nprefetch(url);");
+	test("外部脚本的注释 / 字符串 / prefetch 不算", externalClean.violations.length === 0, JSON.stringify(externalClean.violations));
+	const srcs = localScriptSrcs(
+		'<script src="/graphs.js"></script><script src="/vendor/marked.min.js"></script>' +
+			'<script src="/partials.js"></script><script src="https://cdn.example/x.js"></script><script src="/vars-view.js?v=2"></script>',
+	);
+	test(
+		"<script src> 只收站内本地脚本：vendor / partials.js / 跨站跳过",
+		JSON.stringify(srcs) === JSON.stringify(["/graphs.js", "/vars-view.js"]),
+		JSON.stringify(srcs),
+	);
 
 	const mutated = scanPageHtml("fixture.html", page(`const res = await Anotify.api(url, { raw: true });\nfetch(url);`));
 	test(

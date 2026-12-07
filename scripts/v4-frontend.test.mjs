@@ -905,6 +905,43 @@ test("errorFrom 把 raw 的 Response 折回 api() 同形状错误（message/reas
 	assert.equal(err.currentResourceVersion, "9");
 });
 
+test("api 错误文案（#587/#611）：Status.message 优先、扁平 error 原样、嵌套对象不印 [object Object]、非 JSON 退回 HTTP <status>", async () => {
+	const cases = [
+		[{ kind: "Status", status: "Failure", code: 400, reason: "bad_request", message: "当前密码不正确" }, 400, "当前密码不正确"],
+		[{ message: "Status 的话", error: "扁平的话" }, 400, "Status 的话"],
+		[{ error: "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。" }, 409, "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。"],
+		[{ error: { code: "upstream", message: "bad gateway from proxy" } }, 502, "bad gateway from proxy"],
+		[{ message: "", error: "" }, 400, "HTTP 400"],
+	];
+	for (const [body, status, message] of cases) {
+		const { A } = loadAnotify({ fetch: async () => jsonResponse(body, status) });
+		A.saveScope({ namespace: "default" });
+		await rejectsWith(A.api("/v1/keys"), { message, status });
+	}
+	const nested = loadAnotify({ fetch: async () => jsonResponse({ error: { code: "upstream" } }, 502) });
+	nested.A.saveScope({ namespace: "default" });
+	const odd = await rejectsWith(nested.A.api("/v1/keys"), { status: 502 });
+	assert.equal(odd.message, '{"code":"upstream"}', "没有 message 的对象就截断 JSON，而不是 String(obj)");
+	assert.doesNotMatch(odd.message, /\[object Object\]/);
+	for (const status of [502, 500]) {
+		const { A } = loadAnotify({
+			fetch: async () => ({
+				ok: false,
+				status,
+				headers: { get: () => null },
+				json: async () => {
+					throw new SyntaxError("Unexpected token < in JSON");
+				},
+			}),
+		});
+		A.saveScope({ namespace: "default" });
+		await rejectsWith(A.api("/v1/keys"), { message: "HTTP " + status, status });
+	}
+	const empty = loadAnotify({ fetch: async () => jsonResponse(null, 500) });
+	empty.A.saveScope({ namespace: "default" });
+	await rejectsWith(empty.A.api("/v1/keys"), { message: "HTTP 500", status: 500 });
+});
+
 test("公开页（login/passkey-enroll）不做 scope 引导：api 不白打 /v1/namespaces", async () => {
 	for (const pathname of ["/login.html", "/passkey-enroll.html"]) {
 		const { A, calls } = loadAnotify({ pathname, fetch: async () => jsonResponse({ ok: true }) });
@@ -4081,6 +4118,12 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
       set(key, value);
       if (key === 'id') nodes.set(String(value), node);
       if (key === 'value') node.value = String(value);
+      if (key.startsWith('data-')) node.dataset[key.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(value);
+    };
+    node.querySelectorAll = selector => {
+      const m = /^\[([\w-]+)\]$/.exec(String(selector));
+      if (!m) return [];
+      return b2Find(node, n => n !== node && n.getAttribute && n.getAttribute(m[1]) != null);
     };
     node.addEventListener = (type, callback) => {
       if (!listeners.has(type)) listeners.set(type, []);
@@ -4310,6 +4353,41 @@ test("#931 keys controller: 翻页失败落在 #keys-more-error 内联卡，刷�
   assert.equal(keysUrls.at(-1).includes('continue='), true, '重试的仍是失败的那个游标');
   assert.equal(body.children.length, 21, '重试成功后接上第二页');
   assert.equal(box.children.length, 0, '成功后错误卡自己消失');
+});
+
+test("#938 admin controller: 提权/禁用两条分支真的发出请求（四个动作共用同一处理器，第一段 script 只解构了 api）", async () => {
+  const toasts = [];
+  const run = await b2Page('admin', '', page => {
+    page.A.toast = text => toasts.push(text);
+  });
+  const actionButton = action => b2Find(run.get('users-tbody'), n => n.dataset && n.dataset.action === action)[0];
+  const clickAndConfirm = async button => {
+    const pending = button.fire('click');
+    await run.settle();
+    assert.ok(run.get('confirm-ok').onclick, '确认弹层必须接上「确定」处理器');
+    run.get('confirm-ok').onclick();
+    await pending;
+    await run.settle();
+  };
+
+  const promote = actionButton('promote');
+  assert.ok(promote, 'mock 用户列表里应有非管理员的「提为管理员」按钮');
+  await clickAndConfirm(promote);
+  const roleCall = run.calls.find(c => /^\/v1\/admin\/users\/[^/]+\/role$/.test(c.url));
+  assert.ok(roleCall, '提权必须真的发出 PATCH（A 未定义时请求一条都发不出去）');
+  assert.equal(roleCall.opts.method, 'PATCH');
+  assert.deepEqual(JSON.parse(roleCall.opts.body), { role: 'admin' });
+  assert.equal(toasts.at(-1), '操作成功', '四个动作成功后都要落到同一个 toast');
+
+  const disable = actionButton('disable');
+  assert.ok(disable, 'mock 用户列表里应有「禁用」按钮');
+  await clickAndConfirm(disable);
+  const disableCall = run.calls.find(c => /\/v1\/admin\/users\/[^/]+\/disable$/.test(c.url));
+  assert.ok(disableCall, '禁用必须真的发出 POST');
+  assert.equal(disableCall.opts.method, 'POST');
+  assert.equal(toasts.at(-1), '操作成功');
+
+  assert.deepEqual(toasts.filter(t => /网络错误/.test(t)), [], '不允许把「没发出去」显示成网络错误');
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {

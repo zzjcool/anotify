@@ -5488,6 +5488,14 @@
 			],
 		}),
 	);
+	on("PATCH", /^\/v1\/admin\/users\/([^/]+)\/role$/, (ctx) => {
+		const role = ctx.body && ctx.body.role;
+		if (role !== "admin" && role !== "member") return badRequest("role_invalid", "role must be admin or member");
+		return json({ id: decodeURIComponent(ctx.m[1]), role: role });
+	});
+	on("POST", /^\/v1\/admin\/users\/([^/]+)\/(enable|disable)$/, (ctx) =>
+		json({ id: decodeURIComponent(ctx.m[1]), disabled: ctx.m[2] === "disable" }),
+	);
 	on("GET", /^\/v1\/admin\/sessions$/, () =>
 		json({
 			sessions: [

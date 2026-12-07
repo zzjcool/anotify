@@ -924,14 +924,14 @@
       if (!ok) return;
       try {
         if (action === "promote" || action === "demote") {
-          await A.api(`/v1/admin/users/${encodeURIComponent(id)}/role`, {
+          await api(`/v1/admin/users/${encodeURIComponent(id)}/role`, {
             method: "PATCH",
             body: JSON.stringify({
               role: action === "promote" ? "admin" : "member",
             }),
           });
         } else {
-          await A.api(`/v1/admin/users/${encodeURIComponent(id)}/${action}`, {
+          await api(`/v1/admin/users/${encodeURIComponent(id)}/${action}`, {
             method: "POST",
           });
         }
