@@ -21,18 +21,20 @@ WORKDIR /src
 ENV GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org GOTOOLCHAIN=auto CGO_ENABLED=0
 COPY go.mod go.sum ./
 # 只拷 anode 真正依赖的包（make check-anode-skill 会守住这条边界：
-# cmd/anode 只允许依赖 internal/protocol + internal/artifact）。
+# cmd/anode 只允许依赖 internal/protocol + internal/artifact + internal/schema）。
+# 漏拷一个包 = 本地 go build 绿、镜像构建必红（#960 顺手修：internal/schema 就是漏的那个）。
 COPY internal/protocol ./internal/protocol
 COPY internal/artifact ./internal/artifact
+COPY internal/schema ./internal/schema
 COPY cmd/anode ./cmd/anode
-# 版本注入（与 Makefile 的 ANODE_LDFLAGS 同源）：VERSION 传的是**构建标签**
-# （`<release>+<commit>`，与中枢 internal/version.String() 同一个串），
-# GIT_SHA 单独进 main.commit。
+COPY scripts/build-version.sh ./scripts/build-version.sh
+# 版本注入（#960）：拼 -X 只有 scripts/build-version.sh 一份，本文件只透传 build-arg。
+# VERSION 是**版本本身**（不是中枢那种 `<version>+<commit>` 标签）——标签由脚本拼，
+# 传已带 `+<commit>` 的串会把 commit 记两次。GIT_SHA 单独进 main.commit。
 ARG VERSION=dev
 ARG GIT_SHA=
-RUN go build -trimpath \
-      -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${GIT_SHA:-unknown}" \
-      -o /anode ./cmd/anode
+RUN ANODE_LDFLAGS="$(sh scripts/build-version.sh --ldflags anode)" \
+    && go build -trimpath -ldflags="-s -w ${ANODE_LDFLAGS}" -o /anode ./cmd/anode
 
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates bash

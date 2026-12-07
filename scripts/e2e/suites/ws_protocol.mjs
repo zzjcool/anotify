@@ -50,7 +50,6 @@ function machineConfigHash(vars = {}, total = 1, perCapability = {}) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// pollUntil：等一个异步结论，到点抛错（带最后一次观察值）。
 async function pollUntil(what, fn, { timeoutMs = 8000, intervalMs = 50 } = {}) {
 	const deadline = Date.now() + timeoutMs;
 	let last = null;
@@ -864,6 +863,27 @@ async function partUpgrade(base, session, nsId) {
 		!bouncedUp?.phases?.some((p) => p.phase === "reconnected"), JSON.stringify(bouncedUp?.phases));
 	bounced.close();
 
+	const upName = "ws-upgrade-uptodate-node";
+	const upNode = await mkNode(base, session, upName);
+	const upMock = await mkMock(base, upName, upNode.token);
+	upMock.conn.send(N.nodeHello({
+		name: upName, token: upNode.token, namespaces: [NS], slots: 1,
+		agentVersion: frame.targetVersion,
+	}));
+	await upMock.waitFrame("welcome", () => true, 5000);
+	const upToDate = await H.req(base, `/v1/nodes/${encodeURIComponent(upName)}/upgrade`, { session, body: {} });
+	V.expectStatus("节点自报版本 == 中枢目标版本 + 未 force（#960）", upToDate, 200);
+	H.check("同版本 + 未 force → up_to_date（不重启节点）",
+		upToDate.json?.status === "up_to_date" && upToDate.json?.targetVersion === frame.targetVersion,
+		JSON.stringify(upToDate.json));
+	const upRead = await H.req(base, `/v1/nodes/${encodeURIComponent(upName)}`, { session });
+	V.expectStatus("读节点（up_to_date）", upRead, 200);
+	H.check("up_to_date 不写 sent（status.upgrade 仍是省略）",
+		upRead.json?.status?.upgrade === undefined, JSON.stringify(upRead.json?.status?.upgrade));
+	const upQuiet = await upMock.waitFrame("upgrade", () => true, 800).then(() => false, () => true);
+	H.check("up_to_date 不推 upgrade 帧（读超时 = 没收到）", upQuiet, "收到 upgrade 帧");
+	upMock.close();
+
 	// 同版本目标也要判得出 stuck：节点换成同版本二进制后没重启，版本列不会变（#863 review）。
 	// 用独立节点，okName 上的 force 尝试还没到 replaced（那正是上面那条断言的前提）。
 	const sameName = "ws-upgrade-same-stuck-node";
@@ -874,8 +894,11 @@ async function partUpgrade(base, session, nsId) {
 		agentVersion: okFrame.targetVersion,
 	}));
 	await sameMock.waitFrame("welcome", () => true, 5000);
-	const sameSent = await H.req(base, `/v1/nodes/${encodeURIComponent(sameName)}/upgrade`, { session, body: {} });
-	V.expectStatus("同版本目标下发升级", sameSent, 200);
+	// 同版本 + 未 force 按契约回 up_to_date 且不推帧（CONTRACT.md:1185），所以必须显式 force。
+	const sameSent = await H.req(base, `/v1/nodes/${encodeURIComponent(sameName)}/upgrade`, {
+		session, body: { force: true },
+	});
+	V.expectStatus("同版本目标下发升级（force）", sameSent, 200);
 	const sameFrame = await sameMock.waitFrame("upgrade");
 	sameMock.conn.send({
 		type: "upgrade_status", phase: "replaced",
