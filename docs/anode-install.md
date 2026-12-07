@@ -394,7 +394,7 @@ hello 会带 `supervisor`（`systemd` / `none`）：容器或裸进程（`none`�
 
 ```sh
 docker build -f Dockerfile.anode --build-arg VERSION=v4.0.0 \
-  --build-arg COMMIT=RELEASE_COMMIT -t anode:v4.0.0 .
+  --build-arg GIT_SHA=RELEASE_COMMIT -t anode:v4.0.0 .
 docker run --name anode --restart unless-stopped \
   -v /secure/anode-config:/etc/anode:ro \
   -v anode-data:/var/lib/anode \

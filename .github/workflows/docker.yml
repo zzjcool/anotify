@@ -55,12 +55,18 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            # git tag v1.2.3 → 1.2.3 和 latest
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            # main 分支 → sha-<短hash> 和 latest
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Compute version metadata
+        id: ver
+        run: |
+          set -euo pipefail
+          ./scripts/build-version.sh --github-output > "$RUNNER_TEMP/version.env"
+          cat "$RUNNER_TEMP/version.env"
+          cat "$RUNNER_TEMP/version.env" >> "$GITHUB_OUTPUT"
 
       - name: Build and push
         uses: docker/build-push-action@v6
@@ -72,3 +78,7 @@ jobs:
           # GitHub Actions 内置缓存后端
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          build-args: |
+            VERSION=${{ steps.ver.outputs.version }}
+            GIT_SHA=${{ steps.ver.outputs.git_sha }}
+            BUILT_AT=${{ steps.ver.outputs.built_at }}
