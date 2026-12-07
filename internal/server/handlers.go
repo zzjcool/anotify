@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"mime"
 	"net/http"
 	"strings"
 
@@ -53,16 +52,6 @@ func readJSON(r *http.Request, v any) error {
 		return io.EOF
 	}
 	return json.NewDecoder(bytes.NewReader(raw)).Decode(v)
-}
-
-// isJSONMediaType 解 Content-Type 参数后比 media type（大小写不敏感）。
-//
-// 用 mime.ParseMediaType 而不是 strings.HasPrefix：`application/json; charset=utf-8`
-// 是浏览器与常见 SDK 的默认写法，前缀匹配会把它们一起拒掉；反过来手写切分又容易把
-// `application/jsonx` 当 JSON。ParseMediaType 同时做了下划线与参数格式校验。
-func isJSONMediaType(ct string) bool {
-	mt, _, err := mime.ParseMediaType(ct)
-	return err == nil && strings.EqualFold(mt, "application/json")
 }
 
 // writeReadJSONErr 把 readJSON 的错误翻译成响应：非 JSON → 415、超限 → 413，其余 → 400。

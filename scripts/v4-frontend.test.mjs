@@ -487,6 +487,29 @@ test("v3 的 namespaceId 补参逻辑已删除：api 原样请求，不加 query
 	assert.equal(A.NS_PATHS, undefined, "NS_PATHS 兼容层必须已删除");
 });
 
+test("api() 的写请求默认 application/json，显式 Content-Type 不被覆盖", async () => {
+	const { A, calls } = loadAnotify({
+		fetch: async () => jsonResponse({ apiVersion: "anotify/v1", kind: "Source", metadata: {}, spec: {}, status: {} }),
+	});
+	A.saveScope({ namespace: "default" });
+
+	await A.api("/v1/namespaces/default/sources", { method: "POST", body: JSON.stringify({ metadata: { name: "x" } }) });
+	const write = calls.find((c) => c.path === "/v1/namespaces/default/sources");
+	assert.equal(write.init.headers["Content-Type"], "application/json", "带 body 的写请求必须显式声明 JSON（#919 的 415 判据）");
+
+	await A.api("/v1/namespaces/default/sources/x", {
+		method: "PATCH",
+		body: "{}",
+		headers: { "Content-Type": "application/merge-patch+json" },
+	});
+	const custom = calls.find((c) => c.path === "/v1/namespaces/default/sources/x");
+	assert.equal(custom.init.headers["Content-Type"], "application/merge-patch+json", "显式给的 Content-Type 不能被默认值覆盖");
+
+	await A.api("/v1/stats");
+	const read = calls.find((c) => c.path === "/v1/stats");
+	assert.equal(read.init.headers?.["Content-Type"], undefined, "没有 body 的读请求不凭空加 Content-Type");
+});
+
 test("ensureScope 读 envelope items[].metadata.name，优先 default", async () => {
 	const { A, store } = loadAnotify({
 		fetch: async () =>

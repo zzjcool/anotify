@@ -5350,11 +5350,6 @@ var undeclaredHeaderReadWhitelist = map[string]schemaWitness{
 		Reason:  "反代识别：构造授权链接时判定 http/https（后台在 TLS 终结后面），部署约定而不是 API 契约",
 		Witness: "internal/server/passkey_enroll_handlers.go:enrollAuthURL",
 	},
-	"content-type": {
-		Reason: "HTTP 传输层：JSON 解码入口（#615）按它拒非 application/json（415），" +
-			"对所有带 body 的写端点一视同仁 —— 逐个 operation 声明等于把同一份判据复制 15 份",
-		Witness: "internal/server/handlers.go:readJSON",
-	},
 	"origin": {
 		Reason: "HTTP 传输层：CSRF 中间件（#615）用它做跨站判定（Sec-Fetch-Site 缺失时的回退），" +
 			"作用于**所有**非安全方法，不是任何单个 operation 的参数",

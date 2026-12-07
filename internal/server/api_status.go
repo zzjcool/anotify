@@ -155,7 +155,6 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		return
 	}
 
-	// 非 JSON 请求体（#615）：写入口统一 415，不落到下面的 500 兜底。
 	if errors.Is(err, errUnsupportedMediaType) {
 		writeStatus(w, http.StatusUnsupportedMediaType, reasonBadRequest,
 			"请求体必须是 application/json", nil)

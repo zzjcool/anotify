@@ -21,8 +21,6 @@ import (
 )
 
 // PollMaxBodyBytes 与 webhook 入站同口径：超限 = 本轮失败，不截断（#532 语义 6）。
-//
-// 赋给 webhook 的常量而不是再写一个 4<<20：两份同值字面量会让「调大接口上限」只生效一半（#919）。
 const PollMaxBodyBytes = sourcespec.DefaultWebhookMaxBodyBytes
 
 type resolverFunc func(ctx context.Context, host string) ([]net.IP, error)

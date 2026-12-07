@@ -2761,7 +2761,7 @@ components:
           description: "HTTP 状态码（与响应行一致）"
         reason:
           type: string
-          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）。写入口的请求体解码：不是合法 JSON → `invalid_json`、未知字段 → `unknown_field`、类型不符 → `value_invalid`；自带严格解码的结构化字段保持自己的码（如 `env_invalid`）。三类都带 `details.causes[]`（`field` 是完整字段路径），解码错误不出现 Go 原文与类型名。传输层两条判据对所有 JSON 写入口一致：请求体超上限 → 413 `BadRequest`（不截断后再报 400，`message` = `request body is too large`；资源信封 / 动作体 / YAML 三条路径同口径，webhook 入口同码但按源自己的 `maxBodyBytes`），非 JSON `Content-Type` → 415 `BadRequest`"
+          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）。写入口的请求体解码：不是合法 JSON → `invalid_json`、未知字段 → `unknown_field`、类型不符 → `value_invalid`；自带严格解码的结构化字段保持自己的码（如 `env_invalid`）。三类都带 `details.causes[]`（`field` 是完整字段路径），解码错误不出现 Go 原文与类型名。传输层两条判据对控制台资源面与 ingress 的 JSON 写入口一致：请求体超上限 → 413 `BadRequest`（不截断后再报 400，`message` = `request body is too large`；资源信封 / 动作体 / YAML / ingress 四条路径同口径，webhook 入口同码但按源自己的 `maxBodyBytes`），非 JSON `Content-Type` → 415 `BadRequest`（空 body 豁免：判据是读到的字节，`Transfer-Encoding: chunked` 的空体不算有 body；webhook 与节点决策体是原始字节入口，只判 413、不看 `Content-Type`）"
         message: {type: string}
         details: {$ref: '#/components/schemas/StatusDetails'}
     AuthError:
@@ -5783,6 +5783,11 @@ components:
           schema: {$ref: '#/components/schemas/Status'}
     Status413:
       description: "请求体过大"
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Status'}
+    Status415:
+      description: "请求体的 `Content-Type` 不是 `application/json`（空 body 豁免）"
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}
