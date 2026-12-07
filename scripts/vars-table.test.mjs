@@ -25,6 +25,8 @@ import assert from 'node:assert/strict';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MODULE_PATH = 'web/vars-table.js';
 const MODULE_SRC = readFileSync(path.join(ROOT, MODULE_PATH), 'utf8');
+const VIEW_MODULE_PATH = 'web/vars-view.js';
+const VIEW_SRC = readFileSync(path.join(ROOT, VIEW_MODULE_PATH), 'utf8');
 
 /** 把 vm 里造出来的对象/数组折回本 realm（跨 realm 的 deepStrictEqual 会因原型不同报错）。 */
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -267,4 +269,137 @@ test('变异自证：missing 判据改成恒 false → 「缺但被要求」断�
 	const java = rows.find((r) => r.name === 'JAVA_HOME');
 	assert.equal(java.missing, false, '变异后红标消失');
 	assert.throws(() => assert.equal(java.missing, true), /Expected values to be strictly equal/);
+});
+
+function element(tag) {
+	const node = {
+		tagName: String(tag).toUpperCase(),
+		children: [],
+		className: '',
+		textContent: '',
+		dataset: {},
+		attrs: {},
+		hidden: false,
+		disabled: false,
+		colSpan: 0,
+		classList: { toggle() {}, add() {}, remove() {} },
+		appendChild(child) {
+			node.children.push(child);
+			return child;
+		},
+		append(...items) {
+			for (const item of items) if (item != null) node.children.push(item);
+		},
+		replaceChildren(...items) {
+			node.children.length = 0;
+			for (const item of items) if (item != null) node.children.push(item);
+		},
+		setAttribute(key, value) {
+			node.attrs[key] = String(value);
+		},
+		getAttribute(key) {
+			return Object.prototype.hasOwnProperty.call(node.attrs, key) ? node.attrs[key] : null;
+		},
+	};
+	return node;
+}
+
+function loadView() {
+	const ctx = vm.createContext({ console, JSON, Object, Array, String, Number, RegExp, document: { createElement: element } });
+	vm.runInContext('globalThis.window = globalThis;', ctx);
+	vm.runInContext(MODULE_SRC, ctx, { filename: MODULE_PATH });
+	vm.runInContext(VIEW_SRC, ctx, { filename: VIEW_MODULE_PATH });
+	assert.ok(ctx.window.AnotifyVarsView && typeof ctx.window.AnotifyVarsView.render === 'function', 'vars-view.js 必须挂载 window.AnotifyVarsView.render');
+	return { V: ctx.window.AnotifyVars, View: ctx.window.AnotifyVarsView };
+}
+
+function viewOf(V, rows, opts = {}) {
+	const state = { rows, editing: opts.editing || null, dirty: !!opts.dirty, states: [] };
+	const t = (key) => key;
+	return {
+		host: element('div'),
+		suggest: element('datalist'),
+		suggestId: opts.suggestId,
+		missingHost: element('p'),
+		save: element('button'),
+		t,
+		VT: V,
+		required: () => opts.required || {},
+		get rows() { return state.rows; },
+		set rows(list) { state.rows = list; },
+		get editing() { return state.editing; },
+		set editing(row) { state.editing = row; },
+		isDirty: () => state.dirty,
+		markDirty: () => { state.dirty = true; },
+		setState: (text, error) => { state.states.push([text, !!error]); },
+	};
+}
+
+function outline(node, normalize = (v) => v) {
+	const attrs = Object.keys(node.attrs).sort().map((k) => ` ${k}="${normalize(node.attrs[k])}"`).join('');
+	const data = Object.keys(node.dataset).sort().map((k) => ` data-${k}="${node.dataset[k]}"`).join('');
+	const kids = node.children.map((child) => outline(child, normalize)).join('');
+	return `<${node.tagName} class="${node.className}"${data}${attrs}>${node.textContent}${kids}</>`;
+}
+
+function renderedRows(fixture) {
+	const { V, View } = loadView();
+	const rows = V.buildRows({ ...NODE_STATUS, required: V.requiredNames(CAPABILITIES), layer: 'namespace' });
+	rows.push({ name: 'PENDING_932', value: 'draft', source: '', usedBy: [], missing: false, locked: false, shadowed: false, owned: true, isNew: true });
+	rows.find((row) => row.name === 'NS_ONLY').deleted = true;
+	const view = viewOf(V, rows, { ...fixture, required: V.requiredNames(CAPABILITIES) });
+	View.render(view);
+	return { V, View, rows, view };
+}
+
+test('表格渲染：两页给同一份 rows 得到同一份 DOM（差异只有 datalist id 前缀）', () => {
+	const nodeSide = renderedRows({ suggestId: 'node-vars-suggest' });
+	const namespaceSide = renderedRows({ suggestId: 'namespace-vars-suggest' });
+	const prefix = (value) => String(value).replace(/^(node|namespace)-vars-suggest$/, 'vars-suggest');
+	assert.equal(outline(nodeSide.view.host, prefix), outline(namespaceSide.view.host, prefix));
+	assert.equal(
+		nodeSide.view.host.children[0].children.length,
+		namespaceSide.view.host.children[0].children.length,
+	);
+	assert.match(outline(nodeSide.view.host), /class="vars-table"/);
+	assert.match(outline(nodeSide.view.host), /data-key="JAVA_HOME"/);
+	assert.match(outline(nodeSide.view.host), /data-deleted="true"/);
+	assert.match(outline(nodeSide.view.host), /vars-col-ops/);
+});
+
+test('表格渲染：锁定 / 非本层 / 缺但被要求 三个分支两页共用一份实现', () => {
+	const { V, View } = loadView();
+	const required = V.requiredNames(CAPABILITIES);
+	const rowsOf = (layer) => V.buildRows({ ...NODE_STATUS, required, layer });
+	const tableOf = (view) => view.host.children[0].children[2].children;
+	const trOf = (view, key) => outline(tableOf(view).find((tr) => tr.dataset.key === key));
+	const opsOf = (view, key) => trOf(view, key).split('<TD class="vars-ops"')[1];
+
+	const nsView = viewOf(V, rowsOf('namespace'), { suggestId: 'namespace-vars-suggest', required });
+	View.render(nsView);
+	assert.match(opsOf(nsView, 'NODE_ONLY'), /vars_shadowed/, '被上层压住的行说清「写它不会生效」');
+	assert.match(opsOf(nsView, 'JAVA_HOME'), /data-act="vars-fill"/, '缺但被要求 → 填值入口');
+	assert.match(trOf(nsView, 'JAVA_HOME'), /vars_required_badge/);
+	assert.match(outline(nsView.missingHost), /vars_missing_summary/);
+	assert.equal(nsView.save.disabled, true, '无脏标记时保存按钮 disabled');
+
+	const nodeRows = rowsOf('node');
+	nodeRows.find((row) => row.name === 'SOURCE_ROOT').locked = true;
+	const nodeView = viewOf(V, nodeRows, { suggestId: 'node-vars-suggest', required });
+	View.render(nodeView);
+	assert.match(opsOf(nodeView, 'SOURCE_ROOT'), /vars_locked_local/);
+	assert.equal(opsOf(nodeView, 'SOURCE_ROOT').includes('data-act="vars-edit"'), false, '锁定行不给编辑入口');
+	assert.match(opsOf(nodeView, 'NS_ONLY'), /vars_other_layer/, '未被压住的外层行说明编辑会新增本层默认值');
+	assert.match(opsOf(nodeView, 'NODE_ONLY'), /data-act="vars-delete"/, '本层拥有的行可以删');
+});
+
+test('静态守卫：两页只调用共享渲染，行构建器不许长回页面里', () => {
+	for (const file of ['web-src/pages/node.html', 'web-src/pages/namespace.html']) {
+		const page = readFileSync(path.join(ROOT, file), 'utf8');
+		assert.match(page, /AnotifyVarsView\.render\(varsView\)/, file + ' 必须调用共享渲染');
+		assert.match(page, /<script src="\/vars-view\.js"><\/script>/, file + ' 必须加载 vars-view.js');
+		for (const fn of ['varsCell', 'varsButton', 'varsValueCell', 'varsPlainRow', 'varsEditorRow', 'varsApplyEdit']) {
+			assert.equal(new RegExp('function\\s+' + fn + '\\b').test(page), false, file + ' 不许再定义 ' + fn);
+		}
+	}
 });

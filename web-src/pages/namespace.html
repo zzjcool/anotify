@@ -104,6 +104,7 @@
 {{end}}
 {{define "script"}}
 <script src="/vars-table.js"></script>
+<script src="/vars-view.js"></script>
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('namespace.v4.' + key);
@@ -200,6 +201,7 @@
   const varsTextDraft = () => $('namespace-vars').value !== nsOriginal;
   const varsTableDraft = () => varsDirty || !!varsEditing;
   const confirmDiscardDrafts = async () => (!varsTextDraft() && !varsTableDraft()) || A.confirmDanger({ body: n('reload_confirm') });
+  const confirmTableDraft = async () => !varsTableDraft() || A.confirmDanger({ body: n('reload_confirm') });
   A.guardUnload(() => varsTextDraft() || varsTableDraft());
   async function loadNamespace(scope = selectedNamespace, { force = false } = {}) {
     // 最后一道闸：没被问过的调用（今后新加的入口）自己问，已问过的入口与保存后回读传 force。
@@ -241,7 +243,7 @@
       const refresh = loadNamespace(saveScope, { force: true }); saveSeq = nsLoadSeq;
       const refreshed = await refresh;
       if (!current()) return;
-      if (refreshed.ok) { msg('namespace-state', n('saved')); await loadNamespaceYAML(saveScope); await loadEffective(); }
+      if (refreshed.ok) { msg('namespace-state', n('saved')); await loadNamespaceYAML(saveScope); await loadEffective({ force: true }); }
       else if (!refreshed.stale) msg('namespace-state', n('saved') + ' · ' + errorText(refreshed.error), true);
     }
     catch (e) { if (current()) msg('namespace-state', errorText(e), true); }
@@ -253,127 +255,25 @@
    * `spec.requires.values`。写的是**命名空间默认层**（Namespace.spec.vars），保存序列化成 YAML
    * 走 `PUT /v1/namespaces/{name}/yaml`（唯一写入口）；别的层（local/node）的值不会被抄进来
    * （row.owned 判据在 web/vars-table.js 里，单测钉住）。 */
-  const varsSourceLabel = src => src === 'local' ? n('vars_source_local') : src === 'node' ? n('vars_source_node') : src === 'namespace' ? n('vars_source_namespace') : '—';
-  const varsErrText = code => n('vars_err_' + code);
   const varsSetState = (text, error = false) => msg('namespace-vars-state', text, error);
   const varsMarkDirty = () => { varsDirty = true; $('namespace-vars-save').disabled = false; };
-  function varsCell(cls, label, text) {
-    const cell = make('td', cls, text); cell.dataset.label = label; return cell;
-  }
-  function varsButton(label, act, onclick) {
-    const button = make('button', 'btn btn-ghost btn-sm', label);
-    button.type = 'button'; button.dataset.act = act; button.onclick = onclick; return button;
-  }
-  function varsValueCell(row) {
-    const cell = make('td', 'vars-value'); cell.dataset.label = n('vars_col_value');
-    cell.dataset.value = row.value == null ? '' : row.value; // 机器可读的生效值：被压住的低层值另列在 .vars-overridden 里
-    cell.textContent = row.value == null ? n('vars_missing_value') : row.value;
-    for (const over of row.overridden || []) {
-      const box = make('div', 'vars-overridden');
-      box.appendChild(make('s', null, over.value));
-      const key = over.source === 'namespace' ? 'vars_overridden_namespace' : 'vars_overridden_node';
-      box.appendChild(make('span', 'vars-hint is-warn', n(key).replace('{source}', varsSourceLabel(row.source))));
-      cell.appendChild(box);
-    }
-    return cell;
-  }
-  function varsPlainRow(row) {
-    const tr = make('tr');
-    tr.dataset.key = row.name; tr.dataset.source = row.source || ''; tr.dataset.missing = String(!!row.missing);
-    if (row.deleted) tr.dataset.deleted = 'true';
-    tr.appendChild(varsCell('vars-name', n('vars_col_name'), row.name));
-    tr.appendChild(varsValueCell(row));
-    const sourceCell = make('td', 'vars-source'); sourceCell.dataset.label = n('vars_col_source');
-    sourceCell.appendChild(make('span', 'badge ' + (row.source ? 'badge-neutral' : 'badge-error'), row.source ? varsSourceLabel(row.source) : '—'));
-    tr.appendChild(sourceCell);
-    const usedCell = make('td', 'vars-used'); usedCell.dataset.label = n('vars_col_used');
-    if (row.missing) usedCell.appendChild(make('span', 'badge badge-error', '⚠ ' + n('vars_required_badge')));
-    if (row.usedBy.length) {
-      usedCell.appendChild(make('span', null, n('vars_used_by_n').replace('{n}', String(row.usedBy.length))));
-      usedCell.appendChild(make('span', 'vars-hint', row.usedBy.join(' · ')));
-    } else if (!row.missing) usedCell.appendChild(make('span', 'vars-hint', '—'));
-    tr.appendChild(usedCell);
-    const ops = make('td', 'vars-ops'); ops.dataset.label = n('vars_col_ops');
-    if (row.deleted) {
-      ops.appendChild(varsButton(n('vars_undo'), 'vars-undo', () => { row.deleted = false; varsMarkDirty(); renderVarsTable(); }));
-    } else {
-      ops.appendChild(varsButton(row.missing ? n('vars_fill') : n('vars_edit'), row.missing ? 'vars-fill' : 'vars-edit', () => { varsEditing = row; renderVarsTable(); }));
-      if (row.owned) {
-        ops.appendChild(varsButton(n('vars_delete'), 'vars-delete', () => {
-          if (row.isNew) varsRows = varsRows.filter(item => item !== row);
-          else row.deleted = true;
-          varsMarkDirty(); renderVarsTable();
-        }));
-      } else if (!row.missing) {
-        ops.appendChild(make('span', 'vars-hint', n('vars_shadowed').replace('{source}', varsSourceLabel(row.source))));
-      }
-    }
-    tr.appendChild(ops);
-    return tr;
-  }
-  function varsEditorRow(row) {
-    const tr = make('tr'); tr.dataset.editing = 'true'; tr.dataset.key = row.name || '';
-    const nameCell = make('td', 'vars-name'), nameInput = make('input', 'input'); nameCell.dataset.label = n('vars_col_name');
-    nameInput.value = row.name || ''; nameInput.dataset.field = 'name';
-    nameInput.setAttribute('list', 'namespace-vars-suggest'); nameInput.setAttribute('aria-label', n('vars_col_name'));
-    nameCell.appendChild(nameInput);
-    const valueCell = make('td', 'vars-value'), valueInput = make('input', 'input'); valueCell.dataset.label = n('vars_col_value');
-    valueInput.value = row.value == null ? '' : row.value; valueInput.dataset.field = 'value';
-    valueInput.setAttribute('aria-label', n('vars_col_value'));
-    valueCell.appendChild(valueInput);
-    const hint = make('span', 'vars-hint');
-    const hintCell = make('td', 'vars-used'); hintCell.colSpan = 2; hintCell.appendChild(hint);
-    const apply = varsButton(n('vars_apply'), 'vars-apply', () => varsApplyEdit(row, nameInput.value.trim(), valueInput.value));
-    const cancel = varsButton(n('vars_cancel'), 'vars-cancel', () => { varsEditing = null; renderVarsTable(); });
-    const acts = make('div', 'vars-editor-acts'); acts.append(apply, cancel);
-    const ops = make('td', 'vars-ops'); ops.appendChild(acts);
-    const update = () => {
-      const name = nameInput.value.trim(), reason = VT.checkVarName(name);
-      const impact = name !== row.name ? VT.renameImpact(varsRows, row.name) : 0;
-      let text = '', warn = false;
-      if (reason) { text = varsErrText(reason); warn = true; }
-      else if (impact) { text = n('vars_rename_impact').replace('{n}', String(impact)).replace('{name}', row.name); warn = true; }
-      else if (row.shadowed) { text = n('vars_shadowed').replace('{source}', varsSourceLabel(row.source)); warn = true; }
-      hint.textContent = text; hint.classList.toggle('is-warn', warn);
-      apply.disabled = !!reason || valueInput.value === '' || (!!name && name !== row.name && varsRows.some(item => item !== row && !item.deleted && item.name === name));
-    };
-    nameInput.oninput = update; valueInput.oninput = update; update();
-    tr.append(nameCell, valueCell, hintCell, ops);
-    return tr;
-  }
-  function renderVarsTable() {
-    const host = $('namespace-effective-vars');
-    const suggestions = VT.suggestNames(varsRows, nsRequired);
-    $('namespace-vars-suggest').replaceChildren(...suggestions.map(name => { const option = make('option'); option.value = name; return option; }));
-    host.replaceChildren();
-    if (!varsRows.length) { host.appendChild(make('div', 'c2-note', n('none'))); return; }
-    const table = make('table', 'vars-table'), cols = make('colgroup');
-    for (const cls of ['vars-col-name', 'vars-col-value', 'vars-col-source', 'vars-col-used', 'vars-col-ops']) cols.appendChild(make('col', cls));
-    table.appendChild(cols);
-    const thead = make('thead'), head = make('tr');
-    for (const key of ['vars_col_name', 'vars_col_value', 'vars_col_source', 'vars_col_used', 'vars_col_ops']) head.appendChild(make('th', null, n(key)));
-    thead.appendChild(head); table.appendChild(thead);
-    const body = make('tbody');
-    for (const row of varsRows) body.appendChild(row === varsEditing ? varsEditorRow(row) : varsPlainRow(row));
-    table.appendChild(body); host.appendChild(table);
-  }
-  function renderVarsMissing() {
-    const missing = varsRows.filter(row => row.missing).length;
-    $('namespace-vars-missing').hidden = missing === 0;
-    $('namespace-vars-missing').textContent = missing ? n('vars_missing_summary').replace('{n}', String(missing)) : '';
-    $('namespace-vars-save').disabled = !varsDirty;
-  }
-  function varsApplyEdit(row, name, value) {
-    const reason = VT.checkVarName(name);
-    if (reason) return varsSetState(varsErrText(reason), true);
-    if (value === '') return varsSetState(n('vars_err_value'), true);
-    if (name !== row.name && varsRows.some(item => item !== row && !item.deleted && item.name === name)) return varsSetState(n('vars_err_dup'), true);
-    const from = row.name, renamed = name !== row.name;
-    row.name = name; row.value = value; row.missing = false; row.owned = true;
-    row.usedBy = nsRequired[name] || (renamed ? [] : row.usedBy);
-    varsEditing = null; varsMarkDirty(); renderVarsTable(); renderVarsMissing();
-    varsSetState(renamed ? n('vars_renamed').replace('{from}', from || '—').replace('{to}', name) : n('vars_updated').replace('{name}', name));
-  }
+  const varsView = {
+    host: $('namespace-effective-vars'),
+    suggest: $('namespace-vars-suggest'),
+    suggestId: 'namespace-vars-suggest',
+    missingHost: $('namespace-vars-missing'),
+    save: $('namespace-vars-save'),
+    t: n,
+    get rows() { return varsRows; },
+    set rows(list) { varsRows = list; },
+    get editing() { return varsEditing; },
+    set editing(row) { varsEditing = row; },
+    required: () => nsRequired,
+    isDirty: () => varsDirty,
+    markDirty: varsMarkDirty,
+    setState: varsSetState,
+  };
+  function renderVarsTable() { window.AnotifyVarsView.render(varsView); }
   $('namespace-vars-add').onclick = () => {
     if (varsEditing) return varsSetState(n('vars_finish_edit'), true);
     const row = { name: '', value: '', source: '', usedBy: [], missing: false, locked: false, shadowed: false, owned: true, isNew: true };
@@ -381,7 +281,7 @@
   };
   $('namespace-vars-reset').onclick = async () => {
     if (varsDirty && !(await A.confirmDanger({ body: n('vars_reset_confirm') }))) return;
-    varsSetState(''); await loadEffective();
+    varsSetState(''); await loadEffective({ force: true });
   };
   $('namespace-vars-save').onclick = async () => {
     if (varsEditing) return varsSetState(n('vars_finish_edit'), true);
@@ -398,7 +298,7 @@
       if (saveScope !== selectedNamespace || saveEpoch !== nsEditEpoch) return;
       await loadNamespace(saveScope, { force: true });
       await loadNamespaceYAML(saveScope);
-      await loadEffective();
+      await loadEffective({ force: true });
       varsSetState(n('vars_saved'));
     } catch (e) { varsSetState(errorText(e), true); }
     finally { $('namespace-vars-save').disabled = !varsDirty; }
@@ -460,7 +360,7 @@
       const tr = make('tr', 'nst-row'); tr.dataset.node = name;
       tr.setAttribute('aria-selected', String(name === $('namespace-node').value));
       tr.append(make('td', null, name), make('td', null, nodeStatusText(row)));
-      tr.onclick = () => { if ($('namespace-node').value === name) return; $('namespace-node').value = name; syncSelectedRow(); loadEffective(); };
+      tr.onclick = () => pickNode(name);
       body.appendChild(tr);
     }
     tbl.appendChild(body); $('namespace-nodes').appendChild(tbl);
@@ -478,12 +378,23 @@
     $('namespace-node-status').textContent = nodeStatusText(row) + (state ? ' · ' + state : '');
     $('namespace-node-status').title = !cfgRev ? '' : pending ? t('revisions_pending').replace('{config}', cfgRev) : appliedRev ? t('revisions').replace('{config}', cfgRev).replace('{effect}', appliedRev) : '';
   };
-  async function loadEffective() {
+  let effectiveNode = '';
+  async function pickNode(name) {
+    if (name === effectiveNode) return;
+    $('namespace-node').value = name;
+    syncSelectedRow();
+    if (!(await confirmTableDraft())) { $('namespace-node').value = effectiveNode; syncSelectedRow(); return; }
+    await loadEffective({ force: true });
+  }
+  async function loadEffective(options) {
+    const force = !!(options && options.force === true);
+    if (!force && varsTableDraft() && !(await confirmTableDraft())) return;
     const nodeName = $('namespace-node').value;
+    effectiveNode = nodeName;
     $('namespace-context-revision').replaceChildren();
     syncSelectedRow();
     if (!selectedNamespace) return;
-    if (!nodeName) { await refreshNamespaceVars(); return; }
+    if (!nodeName) { await refreshNamespaceVars({ force: true }); return; }
     try {
       const [resource, capDoc] = await Promise.all([
         A.api('/v1/nodes/' + encodeURIComponent(nodeName) + '?namespace=' + encodeURIComponent(selectedNamespace)),
@@ -497,14 +408,16 @@
       const st = resource.status || {};
       varsRows = VT.buildRows({ effectiveVars: st.effectiveVars, machineVars: st.machineVars, localVars: st.localVars, nodeVars: st.nodeVars, namespaceVars: st.namespaceVars, required: nsRequired, layer: 'namespace' });
       varsEditing = null; varsDirty = false;
-      renderVarsTable(); renderVarsMissing();
+      renderVarsTable();
     } catch (e) {
-      $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, loadEffective));
+      $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadEffective()));
     }
   }
   /* 没有节点可选时，这张表退回「命名空间默认值」视图：仍能增删改（写的就是 ns 文档），
      但「缺但被要求」需要节点上下文才能判定，所以这里不标红、不编造缺口。 */
-  async function refreshNamespaceVars() {
+  async function refreshNamespaceVars(options) {
+    const force = !!(options && options.force === true);
+    if (!force && varsTableDraft() && !(await confirmTableDraft())) return;
     const seq = ++varsSeq, scope = selectedNamespace;
     try {
       const capDoc = await A.api('/v1/namespaces/' + encodeURIComponent(scope) + '/capabilities?limit=500');
@@ -513,10 +426,10 @@
       varsRows = VT.buildRows({ namespaceVars: nsConfig ? nsConfig.vars : {}, required: nsRequired, layer: 'namespace' });
       varsRows.forEach(row => { row.missing = false; });
       varsEditing = null; varsDirty = false;
-      renderVarsTable(); renderVarsMissing();
-    } catch (e) { $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, refreshNamespaceVars)); }
+      renderVarsTable();
+    } catch (e) { $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => refreshNamespaceVars())); }
   }
-  $('namespace-node').onchange = loadEffective;
+  $('namespace-node').onchange = () => pickNode($('namespace-node').value);
 
   /* ---------- 加载 / 切换 ---------- */
   function paintPickers(namespaces) {
@@ -524,7 +437,7 @@
     $('config-namespace').replaceChildren(...options);
     $('config-namespace').value = selectedNamespace;
   }
-  async function loadNodes() {
+  async function loadNodes(force = false) {
     try {
       const doc = await A.api('/v1/nodes?limit=500');
       nodes = Array.isArray(doc.items) ? doc.items : [];
@@ -533,14 +446,14 @@
       if (!nodes.length) {
         $('namespace-node').disabled = true; $('namespace-node-status').textContent = '';
         renderNodeTable();
-        await refreshNamespaceVars();
+        await refreshNamespaceVars({ force });
         return;
       }
       $('namespace-node').disabled = false;
       $('namespace-node').value = keep && nodeOf(keep) ? keep : nodes[0].metadata.name;
       renderNodeTable();
-      await loadEffective();
-    } catch (e) { $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, loadNodes)); }
+      await loadEffective({ force });
+    } catch (e) { $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadNodes())); }
   }
   /* 只读 Namespace YAML：服务端重建的规范化文档（GET /v1/namespaces/{name}/yaml）。
      文本同时是本页的**文档模型来源**（`adoptNamespaceYAML`）：两个编辑器都从它出发。 */
@@ -582,7 +495,7 @@
       renderCounts(namespaces.find(row => row.metadata.name === selectedNamespace));
       $('ns-body').hidden = false; $('ns-load-state').textContent = '';
       await loadNamespace(selectedNamespace, { force });
-      await loadNodes();
+      await loadNodes(force);
       await loadNamespaceYAML();
     } catch (e) {
       $('ns-body').hidden = true;
@@ -604,6 +517,7 @@
     nsConfig = null; nsLoaded = ''; paintHead();
     // nsOriginal 一起清空：否则空框相对上一个 ns 的原始值会被判成脏，新 ns 首次加载会卡在自己的守卫上。
     $('namespace-vars').value = ''; $('namespace-vars').disabled = true; nsOriginal = '';
+    varsRows = []; varsEditing = null; varsDirty = false;
     await loadAll(true);
   };
   /* #639：页头「刷新」原来直连 `loadAll`，静默覆盖未保存的草稿（同页另两个入口都先确认）—— 先问再刷。 */

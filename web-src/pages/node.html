@@ -178,6 +178,7 @@
 {{end}}
 {{define "script"}}
 <script src="/vars-table.js"></script>
+<script src="/vars-view.js"></script>
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('nodes.v4.' + key);
@@ -209,8 +210,6 @@
    * 数据全来自既有读面：节点读面的 status.effectiveVars（来源由服务端逐键解析）+ 能力读面的
    * `spec.requires.values`（不自己猜来源层，也不新造后端端点）。写的是**节点默认层**：
    * 保存把整份文档序列化进 `PUT /v1/nodes/{name}/yaml` —— 唯一编辑面（`/config` 只剩读投影）。 */
-  const varsSourceLabel = src => src === 'local' ? t('vars_source_local') : src === 'node' ? t('vars_source_node') : src === 'namespace' ? t('vars_source_namespace') : '—';
-  const varsErrText = code => t('vars_err_' + code);
   const varsNs = () => (A.readScope() || {}).namespace || '';
   const varsSetState = (text, error = false) => msg('node-vars-state', text, error);
   const varsMarkDirty = () => { varsDirty = true; $('node-vars-save').disabled = false; };
@@ -221,13 +220,23 @@
   const varsDraft = () => varsDirty || !!varsEditing;
   const varsPaused = on => { $('node-vars-paused').hidden = !on; };
   A.guardUnload(varsDraft);
-  function varsCell(cls, label, text) {
-    const cell = make('td', cls, text); cell.dataset.label = label; return cell;
-  }
-  function varsButton(label, act, onclick) {
-    const button = make('button', 'btn btn-ghost btn-sm', label);
-    button.type = 'button'; button.dataset.act = act; button.onclick = onclick; return button;
-  }
+  const varsView = {
+    host: $('node-vars-table'),
+    suggest: $('node-vars-suggest'),
+    suggestId: 'node-vars-suggest',
+    missingHost: $('node-vars-missing'),
+    save: $('node-vars-save'),
+    t,
+    get rows() { return varsRows; },
+    set rows(list) { varsRows = list; },
+    get editing() { return varsEditing; },
+    set editing(row) { varsEditing = row; },
+    required: () => varsRequired,
+    isDirty: () => varsDirty,
+    markDirty: varsMarkDirty,
+    setState: varsSetState,
+  };
+  function renderVarsTable() { window.AnotifyVarsView.render(varsView); }
   async function refreshVars(force = false) {
     if (!force && varsDraft()) return varsPaused(true);
     varsPaused(false);
@@ -244,121 +253,11 @@
       varsRows = VT.buildRows({ effectiveVars: st.effectiveVars, machineVars: st.machineVars, localVars: st.localVars, nodeVars: st.nodeVars, namespaceVars: st.namespaceVars, required: varsRequired, layer: 'node' });
       varsEditing = null; varsDirty = false;
       renderVarsTable();
-      const missing = varsRows.filter(row => row.missing).length;
-      $('node-vars-missing').hidden = missing === 0;
-      $('node-vars-missing').textContent = missing ? t('vars_missing_summary').replace('{n}', String(missing)) : '';
       if (!ns) varsSetState(t('vars_no_context'));
-      $('node-vars-save').disabled = !varsDirty;
     } catch (e) {
       if (seq !== varsSeq) return;
       $('node-vars-table').replaceChildren(A.loadErrorNode(e, () => refreshVars(true)));
     }
-  }
-  function varsValueCell(row) {
-    const cell = make('td', 'vars-value'); cell.dataset.label = t('vars_col_value');
-    cell.dataset.value = row.value == null ? '' : row.value; // 机器可读的生效值：被压住的低层值另列在 .vars-overridden 里
-    cell.textContent = row.value == null ? t('vars_missing_value') : row.value;
-    for (const over of row.overridden || []) {
-      const box = make('div', 'vars-overridden');
-      box.appendChild(make('s', null, over.value));
-      const key = over.source === 'namespace' ? 'vars_overridden_namespace' : 'vars_overridden_node';
-      box.appendChild(make('span', 'vars-hint is-warn', t(key).replace('{source}', varsSourceLabel(row.source))));
-      cell.appendChild(box);
-    }
-    return cell;
-  }
-  function varsPlainRow(row) {
-    const tr = make('tr');
-    tr.dataset.key = row.name; tr.dataset.source = row.source || ''; tr.dataset.missing = String(!!row.missing);
-    if (row.deleted) tr.dataset.deleted = 'true';
-    tr.appendChild(varsCell('vars-name', t('vars_col_name'), row.name));
-    tr.appendChild(varsValueCell(row));
-    const sourceCell = make('td', 'vars-source'); sourceCell.dataset.label = t('vars_col_source');
-    sourceCell.appendChild(make('span', 'badge ' + (row.source ? 'badge-neutral' : 'badge-error'), row.source ? varsSourceLabel(row.source) : '—'));
-    tr.appendChild(sourceCell);
-    const usedCell = make('td', 'vars-used'); usedCell.dataset.label = t('vars_col_used');
-    if (row.missing) usedCell.appendChild(make('span', 'badge badge-error', '⚠ ' + t('vars_required_badge')));
-    if (row.usedBy.length) {
-      usedCell.appendChild(make('span', null, t('vars_used_by_n').replace('{n}', String(row.usedBy.length))));
-      usedCell.appendChild(make('span', 'vars-hint', row.usedBy.join(' · ')));
-    } else if (!row.missing) usedCell.appendChild(make('span', 'vars-hint', '—'));
-    tr.appendChild(usedCell);
-    const ops = make('td', 'vars-ops'); ops.dataset.label = t('vars_col_ops');
-    if (row.deleted) {
-      ops.appendChild(varsButton(t('vars_undo'), 'vars-undo', () => { row.deleted = false; varsMarkDirty(); renderVarsTable(); }));
-    } else if (row.locked) {
-      ops.appendChild(make('span', 'vars-hint', t('vars_locked_local')));
-    } else {
-      ops.appendChild(varsButton(row.missing ? t('vars_fill') : t('vars_edit'), row.missing ? 'vars-fill' : 'vars-edit', () => { varsEditing = row; renderVarsTable(); }));
-      if (row.owned) {
-        ops.appendChild(varsButton(t('vars_delete'), 'vars-delete', () => {
-          if (row.isNew) varsRows = varsRows.filter(item => item !== row);
-          else row.deleted = true;
-          varsMarkDirty(); renderVarsTable();
-        }));
-      } else if (!row.missing) {
-        ops.appendChild(make('span', 'vars-hint', t('vars_other_layer').replace('{source}', varsSourceLabel(row.source))));
-      }
-    }
-    tr.appendChild(ops);
-    return tr;
-  }
-  function varsEditorRow(row) {
-    const tr = make('tr'); tr.dataset.editing = 'true'; tr.dataset.key = row.name || '';
-    const nameCell = make('td', 'vars-name'), nameInput = make('input', 'input'); nameCell.dataset.label = t('vars_col_name');
-    nameInput.value = row.name || ''; nameInput.dataset.field = 'name';
-    nameInput.setAttribute('list', 'node-vars-suggest'); nameInput.setAttribute('aria-label', t('vars_col_name'));
-    nameCell.appendChild(nameInput);
-    const valueCell = make('td', 'vars-value'), valueInput = make('input', 'input'); valueCell.dataset.label = t('vars_col_value');
-    valueInput.value = row.value == null ? '' : row.value; valueInput.dataset.field = 'value';
-    valueInput.setAttribute('aria-label', t('vars_col_value'));
-    valueCell.appendChild(valueInput);
-    const hint = make('span', 'vars-hint');
-    const hintCell = make('td', 'vars-used'); hintCell.colSpan = 2; hintCell.appendChild(hint);
-    const apply = varsButton(t('vars_apply'), 'vars-apply', () => varsApplyEdit(row, nameInput.value.trim(), valueInput.value));
-    const cancel = varsButton(t('vars_cancel'), 'vars-cancel', () => { varsEditing = null; renderVarsTable(); });
-    const acts = make('div', 'vars-editor-acts'); acts.append(apply, cancel);
-    const ops = make('td', 'vars-ops'); ops.appendChild(acts);
-    const update = () => {
-      const name = nameInput.value.trim(), reason = VT.checkVarName(name);
-      const impact = name !== row.name ? VT.renameImpact(varsRows, row.name) : 0;
-      let text = '', warn = false;
-      if (reason) { text = varsErrText(reason); warn = true; }
-      else if (impact) { text = t('vars_rename_impact').replace('{n}', String(impact)).replace('{name}', row.name); warn = true; }
-      else if (row.shadowed) { text = t('vars_shadowed').replace('{source}', varsSourceLabel(row.source)); warn = true; }
-      hint.textContent = text; hint.classList.toggle('is-warn', warn);
-      apply.disabled = !!reason || valueInput.value === '' || (!!name && name !== row.name && varsRows.some(item => item !== row && !item.deleted && item.name === name));
-    };
-    nameInput.oninput = update; valueInput.oninput = update; update();
-    tr.append(nameCell, valueCell, hintCell, ops);
-    return tr;
-  }
-  function renderVarsTable() {
-    const host = $('node-vars-table');
-    const suggestions = VT.suggestNames(varsRows, varsRequired);
-    $('node-vars-suggest').replaceChildren(...suggestions.map(name => { const option = make('option'); option.value = name; return option; }));
-    host.replaceChildren();
-    if (!varsRows.length) { host.appendChild(make('div', 'c2-note', t('none'))); return; }
-    const table = make('table', 'vars-table'), cols = make('colgroup');
-    for (const cls of ['vars-col-name', 'vars-col-value', 'vars-col-source', 'vars-col-used', 'vars-col-ops']) cols.appendChild(make('col', cls));
-    table.appendChild(cols);
-    const thead = make('thead'), head = make('tr');
-    for (const key of ['vars_col_name', 'vars_col_value', 'vars_col_source', 'vars_col_used', 'vars_col_ops']) head.appendChild(make('th', null, t(key)));
-    thead.appendChild(head); table.appendChild(thead);
-    const body = make('tbody');
-    for (const row of varsRows) body.appendChild(row === varsEditing ? varsEditorRow(row) : varsPlainRow(row));
-    table.appendChild(body); host.appendChild(table);
-  }
-  function varsApplyEdit(row, name, value) {
-    const reason = VT.checkVarName(name);
-    if (reason) return varsSetState(varsErrText(reason), true);
-    if (value === '') return varsSetState(t('vars_err_value'), true);
-    if (name !== row.name && varsRows.some(item => item !== row && !item.deleted && item.name === name)) return varsSetState(t('vars_err_dup'), true);
-    const from = row.name, renamed = name !== row.name;
-    row.name = name; row.value = value; row.missing = false; row.locked = false; row.owned = true;
-    row.usedBy = varsRequired[name] || (renamed ? [] : row.usedBy);
-    varsEditing = null; varsMarkDirty(); renderVarsTable();
-    varsSetState(renamed ? t('vars_renamed').replace('{from}', from || '—').replace('{to}', name) : t('vars_updated').replace('{name}', name));
   }
   $('node-vars-add').onclick = () => {
     if (varsEditing) return varsSetState(t('vars_finish_edit'), true);
