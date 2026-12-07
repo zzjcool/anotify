@@ -4287,8 +4287,7 @@
 		if (typeof o.fetch !== "function")
 			throw new Error("pagedList: fetch(cursor) 必需");
 		const items = [];
-		const seen = new Set();
-		const inline = o.onFail !== "toast";
+		const index = new Map();
 		const state = o.state && typeof o.state.set === "function" ? o.state : null;
 		const keyOf = (row) => {
 			const raw =
@@ -4320,11 +4319,11 @@
 			if (state) state.set("pages", String(pages));
 		};
 		const clearError = () => {
-			const target = inline ? errorBox() : null;
+			const target = errorBox();
 			if (target) target.replaceChildren();
 		};
 		const report = (err, retry) => {
-			const target = inline ? errorBox() : null;
+			const target = errorBox();
 			if (target) {
 				target.replaceChildren(loadErrorNode(err, retry));
 				return;
@@ -4335,14 +4334,18 @@
 		function absorb(page, mode) {
 			if (mode === "replace") {
 				items.length = 0;
-				seen.clear();
+				index.clear();
 				pages = 1;
 			}
 			for (const row of page.items) {
 				const key = keyOf(row);
-				if (seen.has(key)) continue;
-				seen.add(key);
-				items.push(row);
+				const at = index.get(key);
+				if (at === undefined) {
+					index.set(key, items.length);
+					items.push(row);
+				} else if (mode === "keep") {
+					items[at] = row;
+				}
 			}
 			if (mode === "keep" && more) return;
 			cursor = typeof page.cursor === "string" ? page.cursor : "";
@@ -4395,7 +4398,7 @@
 		async function reset() {
 			generation++;
 			items.length = 0;
-			seen.clear();
+			index.clear();
 			cursor = "";
 			more = false;
 			pages = 1;
@@ -4406,10 +4409,11 @@
 
 		function remove(key) {
 			const wanted = String(key == null ? "" : key);
-			const at = items.findIndex((row) => keyOf(row) === wanted);
-			if (at < 0) return false;
+			const at = index.get(wanted);
+			if (at === undefined) return false;
 			items.splice(at, 1);
-			seen.delete(wanted);
+			index.delete(wanted);
+			for (let i = at; i < items.length; i++) index.set(keyOf(items[i]), i);
 			notify();
 			return true;
 		}
@@ -4419,16 +4423,12 @@
 			load,
 			loadMore,
 			reset,
-			restore,
 			remove,
 			get pages() {
 				return pages;
 			},
 			get more() {
 				return more;
-			},
-			get cursor() {
-				return cursor;
 			},
 			get busy() {
 				return busy;

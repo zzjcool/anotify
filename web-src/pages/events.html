@@ -675,6 +675,7 @@
       try {
         await ready();
         paintScopeLine();
+        paintFilterCount();
         await paging.load();
       } catch (error) {
         list.removeAttribute("aria-busy");

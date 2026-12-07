@@ -666,6 +666,7 @@
       // ==================== 数据层 ====================
       const { el, t, mountPullRefresh, icon } = window.Anotify;
       const API = "/v1";
+      const $ = (id) => document.getElementById(id);
 
       // 权限 → 表格 chip 的类（颜色全在页内样式里走 token）
       const SCOPE_META = {
@@ -706,11 +707,11 @@
           };
         },
         keyOf: (k) => k.id,
-        errorBox: () => document.getElementById("keys-more-error"),
+        errorBox: () => $("keys-more-error"),
         state: listState,
         onChange: renderKeys,
         onBusy: (flag) => {
-          const btn = document.getElementById("keys-load-more");
+          const btn = $("keys-load-more");
           if (btn) btn.disabled = flag;
         },
       });
@@ -759,9 +760,9 @@
 
       // 四种视图互斥：loading / error / empty / ready
       function setView(state) {
-        const table = document.getElementById("keys-table");
-        const empty = document.getElementById("keys-empty");
-        const error = document.getElementById("keys-error");
+        const table = $("keys-table");
+        const empty = $("keys-empty");
+        const error = $("keys-error");
         if (table) table.classList.toggle("hidden", state !== "ready");
         if (empty) empty.classList.toggle("hidden", state !== "empty");
         if (error) error.classList.toggle("hidden", state !== "error");
@@ -852,9 +853,9 @@
       }
 
       function renderKeys() {
-        const body = document.getElementById("keys-body");
-        const summary = document.getElementById("keys-summary");
-        const more = document.getElementById("keys-load-more");
+        const body = $("keys-body");
+        const summary = $("keys-summary");
+        const more = $("keys-load-more");
         const rows = visibleKeys();
         if (summary) summary.textContent = summaryLine();
         if (more) {
@@ -862,11 +863,11 @@
           more.disabled = keyList.busy;
         }
         // 骨架是独立容器：数据到后整块 remove（留在 DOM 里会让「骨架 = 就绪」误判）
-        const skel = document.getElementById("keys-skel");
+        const skel = $("keys-skel");
         if (skel) skel.remove();
 
         if (LOAD_ERROR) {
-          const box = document.getElementById("keys-error");
+          const box = $("keys-error");
           box.replaceChildren(
             window.Anotify.loadErrorNode(LOAD_ERROR, () => loadKeys()),
           );
@@ -932,7 +933,7 @@
 
       // ==================== 新建 Key 弹层 ====================
       function modalEl() {
-        return document.getElementById("create-modal");
+        return $("create-modal");
       }
 
       // 步骤切换：标题与按钮各有一套，同一时刻只亮一套
@@ -966,11 +967,11 @@
           trigger && typeof trigger.focus === "function"
             ? trigger
             : document.activeElement;
-        const errEl = document.getElementById("create-error");
+        const errEl = $("create-error");
         errEl.textContent = "";
         errEl.classList.add("hidden");
-        document.getElementById("new-key-name").value = "";
-        document.getElementById("new-key-value").textContent = "";
+        $("new-key-name").value = "";
+        $("new-key-value").textContent = "";
         document
           .querySelectorAll('input[name="key-scope"]')
           .forEach((c, i) => (c.checked = i === 0));
@@ -979,14 +980,14 @@
         setStep(1);
         Anotify.openModal(modal);
         document.body.style.overflow = "hidden";
-        const first = document.getElementById("new-key-name");
+        const first = $("new-key-name");
         if (first) first.focus({ preventScroll: true });
       }
 
       let CLOSE_PENDING = false;
       async function requestClose() {
         if (CLOSE_PENDING) return;
-        const step2 = document.getElementById("create-step-2");
+        const step2 = $("create-step-2");
         if (step2 && !step2.classList.contains("hidden")) {
           CLOSE_PENDING = true;
           let ok = false;
@@ -1018,7 +1019,7 @@
         const modal = modalEl();
         Anotify.closeModal(modal);
         document.body.style.overflow = "";
-        document.getElementById("new-key-value").textContent = "";
+        $("new-key-value").textContent = "";
         NEW_KEY_PLAIN = "";
         CREATED_IN_MODAL = false;
         setStep(1);
@@ -1036,14 +1037,14 @@
       }
 
       async function generateKey() {
-        const btn = document.getElementById("create-submit");
+        const btn = $("create-submit");
         // #616：disabled 必须在第一个 await 之前置上（双击的第二下就不再派发 click）；
         // POST /v1/keys 不幂等 —— 多建的那把只展示后到的明文，先到的那把用户永远拿不到。
         if (btn && btn.disabled) return;
-        const nameEl = document.getElementById("new-key-name");
+        const nameEl = $("new-key-name");
         const name = nameEl ? nameEl.value.trim() : "";
         const scopes = selectedScopes();
-        const errEl = document.getElementById("create-error");
+        const errEl = $("create-error");
         if (!name) {
           errEl.textContent = t(
             "keys.error.name_required",
@@ -1091,9 +1092,9 @@
           if (!NEW_KEY_PLAIN)
             throw new Error(t("keys.error.no_plaintext", "服务端未返回 Key 明文"));
           CREATED_IN_MODAL = true;
-          document.getElementById("new-key-value").textContent = NEW_KEY_PLAIN;
+          $("new-key-value").textContent = NEW_KEY_PLAIN;
           setStep(2);
-          const done = document.getElementById("create-done");
+          const done = $("create-done");
           if (done) done.focus({ preventScroll: true });
         } catch (e) {
           errEl.textContent = t("keys.error.create_failed", "创建失败：{msg}").replace(
@@ -1141,7 +1142,7 @@
         document.body.appendChild(MODAL_EL);
 
       const bind = (id, ev, fn) => {
-        const node = document.getElementById(id);
+        const node = $(id);
         if (node) node.addEventListener(ev, fn);
       };
       bind("btn-create", "click", (e) => openCreate(e.currentTarget));
@@ -1168,7 +1169,7 @@
         });
 
       bind("new-key-name", "input", () => {
-        const errEl = document.getElementById("create-error");
+        const errEl = $("create-error");
         if (errEl) errEl.classList.add("hidden");
       });
 
@@ -1180,12 +1181,12 @@
         subtitle: t("keys.subtitle", "Agent 用它上报通知"),
       });
       /* #377：搜索只在已加载的页上本地过滤；加载更多翻下一页。 */
-      document.getElementById("keys-search").addEventListener("input", (event) => {
+      $("keys-search").addEventListener("input", (event) => {
         KEYS_QUERY = event.target.value;
         listState.set("q", KEYS_QUERY);
         renderKeys();
       });
-      document.getElementById("keys-load-more").addEventListener("click", () => keyList.loadMore());
+      $("keys-load-more").addEventListener("click", () => keyList.loadMore());
       loadKeys();
       /* 下拉刷新：重新拉取 Key 列表 */
       mountPullRefresh(loadKeys);
