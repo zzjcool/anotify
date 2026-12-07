@@ -296,7 +296,6 @@ CREATE TABLE IF NOT EXISTS capability_audit (
     created_at   INTEGER NOT NULL
 );
 
--- 倒序读最近操作（limit 生效）；与 ORDER BY created_at DESC, id DESC 同序。
 CREATE INDEX IF NOT EXISTS idx_cap_audit_ns_name
     ON capability_audit(namespace_id, name, created_at DESC, id DESC);
 
@@ -1047,3 +1046,6 @@ WHEN NEW.waiting_reason IS NULL OR NEW.waiting_reason NOT IN ('', 'waiting_for_s
 BEGIN
     SELECT RAISE(ABORT, 'tasks.waiting_reason 不在封闭值域内');
 END;
+
+-- +migration 37 sessions_expires_index
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);

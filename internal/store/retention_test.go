@@ -12,6 +12,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -293,6 +294,206 @@ func TestRetentionPrimitiveLimits(t *testing.T) {
 	}
 	if n, err := db.DeleteExpiredEventDeliveries(ctx, 10_000_000, -1); err != nil || n != 0 {
 		t.Fatalf("DeleteExpiredEventDeliveries(limit=-1) = %d, %v", n, err)
+	}
+	if n, err := db.DeleteExpiredSessions(ctx, 10_000_000, 0); err != nil || n != 0 {
+		t.Fatalf("DeleteExpiredSessions(limit=0) = %d, %v", n, err)
+	}
+	if n, err := db.DeleteExpiredCliAuthSessions(ctx, 10_000_000, 0); err != nil || n != 0 {
+		t.Fatalf("DeleteExpiredCliAuthSessions(limit=0) = %d, %v", n, err)
+	}
+	if n, err := db.DeleteExpiredArtifactUploads(ctx, 10_000_000, 0); err != nil || n != 0 {
+		t.Fatalf("DeleteExpiredArtifactUploads(limit=0) = %d, %v", n, err)
+	}
+}
+
+func TestRetentionSweepsDeliveriesWhenEventTTLZero(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	v4SetRetention(t, db, 0, 0, 0)
+
+	windowed := "dlv-windowed"
+	e := v4Event(nsID, "webhook", "in")
+	e.DeliveryID = &windowed
+	v4InsertEvent(t, db, e, 1_000, 10)
+
+	permanent := "dlv-permanent"
+	pe := v4Event(nsID, "webhook", "in")
+	pe.DeliveryID = &permanent
+	v4InsertEvent(t, db, pe, 1_000, 0)
+
+	stats, err := db.RunRetention(ctx, 5_000)
+	if err != nil {
+		t.Fatalf("run retention: %v", err)
+	}
+	if !stats.EventsSkipped {
+		t.Fatalf("eventTtlSec=0 应跳过事件实体阶段: %+v", stats)
+	}
+	if stats.DeliveriesDeleted != 1 {
+		t.Fatalf("eventTtlSec=0 时过期去重窗仍该清: DeliveriesDeleted = %d, want 1", stats.DeliveriesDeleted)
+	}
+	if got := countRows(t, db, "event_deliveries"); got != 1 {
+		t.Fatalf("event_deliveries 剩 %d 行, want 1（只剩 expires_at=0 的永久窗口）", got)
+	}
+	var permanentRows int64
+	if err := db.QueryRow(`SELECT count(*) FROM event_deliveries WHERE expires_at = 0`).Scan(&permanentRows); err != nil {
+		t.Fatalf("count permanent windows: %v", err)
+	}
+	if permanentRows != 1 {
+		t.Fatalf("expires_at=0 的永久窗口被清掉 %d 行", permanentRows)
+	}
+	if _, err := db.GetEvent(ctx, nsID, e.ID); err != nil {
+		t.Fatalf("事件实体被删（TTL=0 应永久保留）: %v", err)
+	}
+}
+
+func TestRetentionDeletesExpiredSessions(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	_, userID := newTestNS(t, db)
+	v4SetRetention(t, db, 0, 0, 0)
+
+	expired := &Session{ID: NewSessionID(), UserID: userID, TokenHash: "h-expired", DeviceName: "dev",
+		CreatedAt: 100, ExpiresAt: 200, LastSeen: 100}
+	fresh := &Session{ID: NewSessionID(), UserID: userID, TokenHash: "h-fresh", DeviceName: "dev",
+		CreatedAt: 900, ExpiresAt: 5_000, LastSeen: 900}
+	for _, s := range []*Session{expired, fresh} {
+		if err := db.CreateSession(s); err != nil {
+			t.Fatalf("create session: %v", err)
+		}
+	}
+
+	stats, err := db.RunRetention(ctx, 1_000)
+	if err != nil {
+		t.Fatalf("run retention: %v", err)
+	}
+	if stats.SessionsDeleted != 1 {
+		t.Fatalf("SessionsDeleted = %d, want 1", stats.SessionsDeleted)
+	}
+	if _, err := db.GetSession(expired.ID); err == nil {
+		t.Fatal("过期会话没删")
+	}
+	if _, err := db.GetSession(fresh.ID); err != nil {
+		t.Fatalf("未过期会话被删: %v", err)
+	}
+}
+
+func TestDeleteExpiredSessionsHonorsLimit(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	_, userID := newTestNS(t, db)
+	for i := 0; i < 3; i++ {
+		if err := db.CreateSession(&Session{ID: NewSessionID(), UserID: userID,
+			TokenHash: "h-" + string(rune('a'+i)), CreatedAt: 100, ExpiresAt: 200 + int64(i), LastSeen: 100}); err != nil {
+			t.Fatalf("create session %d: %v", i, err)
+		}
+	}
+	if n, err := db.DeleteExpiredSessions(ctx, 10_000, 1); err != nil || n != 1 {
+		t.Fatalf("DeleteExpiredSessions(limit=1) = %d, %v; want 1", n, err)
+	}
+	if got := countRows(t, db, "sessions"); got != 2 {
+		t.Fatalf("sessions 剩 %d 行, want 2（LIMIT 只删一批）", got)
+	}
+	if n, err := db.DeleteExpiredSessions(ctx, 10_000, DefaultRetentionBatch); err != nil || n != 2 {
+		t.Fatalf("DeleteExpiredSessions(默认批) = %d, %v; want 2", n, err)
+	}
+	if got := countRows(t, db, "sessions"); got != 0 {
+		t.Fatalf("sessions 剩 %d 行, want 0", got)
+	}
+}
+
+func TestRetentionDeletesExpiredCliAuthSessions(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	v4SetRetention(t, db, 0, 0, 0)
+
+	now := int64(100_000)
+	seed := func(id, code string, expiresAt int64) {
+		s := &CliAuthSession{ID: id, SecretHash: "h", UserCode: code, DeviceName: "dev",
+			ScopesRequested: []string{"notify:send"}, Status: CliAuthExpired,
+			CreatedAt: expiresAt - 600, ExpiresAt: expiresAt}
+		if err := db.CreateCliAuthSession(s); err != nil {
+			t.Fatalf("create cli auth session %s: %v", id, err)
+		}
+	}
+	seed("cas_gone", "GONE0001", now-CliAuthExpiryGraceSec-1)
+	seed("cas_grace", "GRACE001", now-60)
+
+	stats, err := db.RunRetention(ctx, now)
+	if err != nil {
+		t.Fatalf("run retention: %v", err)
+	}
+	if stats.CliAuthSessionsDeleted != 1 {
+		t.Fatalf("CliAuthSessionsDeleted = %d, want 1", stats.CliAuthSessionsDeleted)
+	}
+	if _, err := db.GetCliAuthSession("cas_gone"); err == nil {
+		t.Fatal("宽限期外的过期授权会话没删")
+	}
+	if _, err := db.GetCliAuthSession("cas_grace"); err != nil {
+		t.Fatalf("宽限期内的过期会话被提前删掉: %v", err)
+	}
+}
+
+func TestDeleteExpiredCliAuthSessionsHonorsLimit(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		s := &CliAuthSession{ID: fmt.Sprintf("cas_lim%d", i), SecretHash: "h", UserCode: "LIM" + string(rune('A'+i)) + "0001",
+			DeviceName: "dev", ScopesRequested: []string{"notify:send"}, Status: CliAuthExpired,
+			CreatedAt: 100, ExpiresAt: 200 + int64(i)}
+		if err := db.CreateCliAuthSession(s); err != nil {
+			t.Fatalf("create cli auth session %d: %v", i, err)
+		}
+	}
+	if n, err := db.DeleteExpiredCliAuthSessions(ctx, 10_000, 1); err != nil || n != 1 {
+		t.Fatalf("DeleteExpiredCliAuthSessions(limit=1) = %d, %v; want 1", n, err)
+	}
+	if got := countRows(t, db, "cli_auth_sessions"); got != 2 {
+		t.Fatalf("cli_auth_sessions 剩 %d 行, want 2（LIMIT 只删一批）", got)
+	}
+}
+
+func TestRetentionDeletesExpiredUploadTickets(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "ret-ticket", 1)
+	v4SetRetention(t, db, 0, 0, 0)
+
+	now := int64(50_000)
+	taskID := NewTaskID()
+	mustExec(t, db, `INSERT INTO tasks
+	   (id, namespace_id, trace_id, capability_id, capability, version, digest, phase, created_at)
+	   VALUES (?,?,?,?,?,?,?,?,?)`,
+		taskID, nsID, "tr_ret_ticket", c.ID, c.Name, 1, c.Digest, TaskRunning, now)
+	mustExec(t, db, `INSERT INTO task_attempts(task_id, attempt, node_id) VALUES (?,?,?)`,
+		taskID, 1, "node-ret-ticket")
+	mustExec(t, db, `INSERT INTO task_artifact_objects(id, created_at) VALUES (?,?)`,
+		"obj_ret_ticket", now)
+	mustExec(t, db, `INSERT INTO task_artifact_uploads
+	   (id, task_id, attempt, path, sha256, size, object_id, expires_at)
+	   VALUES (?,?,?,?,?,?,?,?)`,
+		"upl_expired", taskID, 1, "reports/old.md", strings.Repeat("a", 64), 1, "obj_ret_ticket", now-1)
+	mustExec(t, db, `INSERT INTO task_artifact_uploads
+	   (id, task_id, attempt, path, sha256, size, object_id, expires_at)
+	   VALUES (?,?,?,?,?,?,?,?)`,
+		"upl_live", taskID, 1, "reports/live.md", strings.Repeat("b", 64), 1, "obj_ret_ticket", now+30)
+
+	stats, err := db.RunRetention(ctx, now)
+	if err != nil {
+		t.Fatalf("run retention: %v", err)
+	}
+	if stats.UploadTicketsDeleted != 1 {
+		t.Fatalf("UploadTicketsDeleted = %d, want 1", stats.UploadTicketsDeleted)
+	}
+	if got := countRows(t, db, "task_artifact_uploads"); got != 1 {
+		t.Fatalf("上传票据剩 %d 行, want 1（未过期的票据要留）", got)
+	}
+	if got := countRows(t, db, "task_artifact_objects"); got != 1 {
+		t.Fatalf("对象行 %d 行, want 1（字节回收仍归 artifact GC）", got)
+	}
+	if got := countRows(t, db, "tasks"); got != 1 {
+		t.Fatalf("taskTtlSec=0 时任务行不该被删: %d 行", got)
 	}
 }
 
