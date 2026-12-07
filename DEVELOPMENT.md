@@ -682,27 +682,20 @@ Go nil slice 序列化成 `null`，前端 `Array.isArray(null)` 为 false → �
 
 `store/messages.go` 引用 `broker.Message`，而 `broker/sqlite.go` 引用 `store.DB` → 循环。修复：store 定义本地 `MessageRow`，broker 做适配。**教训**：store 是底层，不应依赖上层包的类型（v4 里 `internal/broker` 已删除，但「store 不反向依赖上层」仍是硬边界）。
 
-### schema 变更：baseline 往后追加块（不再有增量迁移链）
+### schema 变更：baseline 冻结，只追加迁移块
 
-> **本轮 v4 开发期例外（用户已批准）**：全量转向 v4（契约见 `docs/contracts/v4/CONTRACT.md`），不背旧版本数据/API/协议兼容包袱。允许直接重建 v4 baseline 并移除旧迁移链与 hooks，不追加 v3→v4 兼容迁移。旧库必须明确拒绝，程序不得自动删除数据。新库结构、字段往返、重新打开幂等和错误处理测试仍为硬门禁。具体分工见 `docs/contracts/v4/CONTRACT.md`；以下规则继续适用于已发布结构的后续变更。
+规则正文在 `internal/store/AGENTS.md` §3.2；块号/块数的唯一真源是 `schema.sql` 的
+`-- +migration N` 块与 `migrate.go` 的 `headVersion`，块格式与参照结构在 `internal/store/migrate.go`，
+结构验收在 `internal/store/schema_baseline_test.go`。**散文里不复述块数/块号** —— 那类数字没有执行者，
+只会腐坏：#941 撞的就是这个（两份文档分别写着「只有一块 baseline」与「增量块当前到某个数」，
+真值早已是另一回事，照任一份做都会造出编号冲突或改坏 baseline）。
+`scripts/check-agents.mjs` 把这三条钉成判据：三份规范性文档不得出现字面量块号（只写占位符 `N`）；
+带迁移上下文的「当前/现在/目前 + 是/到 + 数字」在全仓 markdown 里都红；其余 markdown 的块号引用
+只查「这一块存在」、不比对 head —— 历史报告要引用当时的块号，这是刻意留的边界，不是漏网。
+行内 `agents-ref-ignore` 对这三条一律生效。
 
-`internal/store/schema.sql` 现在只有一块 `-- +migration 1 baseline`：squash 之后的**终态 DDL**。
-迁移链上的「建表 → 加列 → 删列 → 重建表 → 删表」已经合并进这一块，所以这里描述的就是
-**今天库里长什么样**，不再有「迁移 4 建表、迁移 28 再删列」这种历史包袱
-（`tasks.out` / `source_targets` / `orgs` / `org_members` / `node_capabilities.run_spec` 都不在）。
-
-规则：
-
-- **baseline（版本 1）视为已发布，不再改**。加列 / 加表 / 加索引一律在 schema.sql 末尾追加
-  `-- +migration 2 <name>` 块（`parseMigrations` 校验编号从 1 连续、不跳号、不重复）。
-- SQLite 没有 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`，重复执行会报 duplicate column。
-  这种变更把 SQL 块留空，逻辑写进 `migrate.go` 传给 `migrateWith` 的 hooks（按版本号索引）；
-  hook 必须**幂等**（同一事务可能因重试跑多次），返回 error 时整个迁移回滚且不记账。
-- **squash 之前建的库不支持升级**：`Open` 直接返回
-  「这个库是 squash 之前的版本（vN）；本版本不再支持增量升级，请删除数据目录后重启（数据可先用 cmd/devseed 重建）」。
-  判据是 `schema_version` 里出现过比 baseline 更高的版本。程序**不会**替你删数据。
-- 新增列仍然必须有「往返一致性」单测（存什么读什么）。迁移机制本身（版本记账、一版本一事务、
-  失败不吞错）见 `internal/store/migrate.go`；结构门禁见 `internal/store/schema_baseline_test.go`。
+旧库的处置边界同样只有一处口径：v3/未知布局 → `ErrUnsupportedFormat`（不改写、不删数据），
+v4 库按已记账版本就地追平到 head。
 
 ### 改了 web/ 源码后跑 make e2e 用的是旧产物（run_all.sh 脏检测）
 
