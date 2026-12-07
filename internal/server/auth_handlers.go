@@ -372,7 +372,7 @@ func (h *authHandler) sessionsItem(w http.ResponseWriter, r *http.Request) { // 
 		writeErr(w, 401, "未登录")
 		return
 	}
-	pub := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/auth/sessions/"), "/")
+	pub := strings.Trim(strings.TrimPrefix(r.URL.Path, sessionsPathPrefix), "/")
 	if pub == "" || strings.Contains(pub, "/") {
 		writeErr(w, 404, "会话不存在")
 		return
@@ -425,7 +425,7 @@ func (h *authHandler) passkeysItem(w http.ResponseWriter, r *http.Request) {
 	case sub == "register" && r.Method == http.MethodPost:
 		h.addPasskeyFinish(w, r)
 	case strings.Contains(sub, "/"):
-		writeErr(w, 404, "unknown passkey endpoint: "+sub)
+		writeErr(w, 404, "unknown passkey endpoint")
 	case r.Method == http.MethodPatch:
 		h.renamePasskey(w, r, sub)
 	case r.Method == http.MethodDelete:

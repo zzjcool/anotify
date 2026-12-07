@@ -102,8 +102,9 @@
   `GET /v1/passkey-enroll/sessions/by-code?code=……`，任何记录 `$request_uri` 的反代/网关
   日志都会同时留下 `sessionId`（path）与一枚仍有效的敲门凭证（短码）。读得到该日志的人
   可以抢在真新设备前敲门，等发起者批准后用自己的 `secret` 轮询拿到 `registrationToken`。
-  服务端自身访问日志只记 `r.URL.Path`（`internal/server/middleware.go:127`），不记 query；
-  但要彻底消除这条路径，需要把 `code` 从 query 挪到请求头/body，目前未做。
+  服务端自身的访问日志记的是**打码后**的 query（`?code=……` → `code=***`，见
+  `internal/server/credential_coords.go`），这一份不再留下短码；但要彻底消除反代日志这条路径，
+  需要把 `code` 从 query 挪到请求头/body，目前未做。
 
 ## 相关
 

@@ -26,7 +26,7 @@ import (
 // sha256（明文只在发放时存在一次，永不进 store）；禁止从请求体里取 caller 自报的 nodeId 拼一个。
 type NodeAuthorization struct {
 	NodeID        string
-	NodeTokenHash string
+	NodeTokenHash string `json:"-"`
 }
 
 // validate 校验认证身份形状（空身份一律 fail closed）。

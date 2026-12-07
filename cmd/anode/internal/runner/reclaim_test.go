@@ -82,7 +82,7 @@ func TestRecoveredReclaimKillsGroupAfterLeaderExits(t *testing.T) {
 		t.Fatalf("Begin: %v", err)
 	}
 	ready := filepath.Join(t.TempDir(), "ready")
-	leader := exec.Command("sh", "-c", `trap "" TERM; sleep 60 & echo ok > "$1"; wait`, "sh", ready)
+	leader := exec.Command("sh", "-c", `trap "" TERM; sleep 600 & echo ok > "$1"; wait`, "sh", ready)
 	leader.Env = []string{"PATH=/usr/bin:/bin"}
 	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := leader.Start(); err != nil {
