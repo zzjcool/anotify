@@ -188,8 +188,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	db.SetLeaseTTL(cfg.LeaseGrantTTL())
 	slog.Info("lease ttl configured",
 		"event", "server.lease.ttl.configured",
-		"lease_ttl_sec", int(db.LeaseTTL()/time.Second),
-		"renew_interval_sec", int(protocol.LeaseRenewInterval/time.Second),
+		"lease_ttl_sec", int(protocol.Seconds(db.LeaseTTL())),
+		"renew_interval_sec", int(protocol.Seconds(protocol.LeaseRenewInterval)),
 		"note", "节点按每帧 lease.ack 的 expiresAt 自算本地 deadline，两侧用同一个数",
 	)
 
@@ -311,7 +311,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	}()
 	slog.Info("dispatch backpressure configured",
 		"event", "server.backpressure.configured",
-		"pending_max_age_sec", int(cfg.PendingMaxAge()/time.Second),
+		"pending_max_age_sec", int(protocol.Seconds(cfg.PendingMaxAge())),
 		"enabled", cfg.PendingMaxAge() > 0,
 		"note", "0 = 不启用；超阈时 POST /v1/namespaces/{ns}/events · POST /v1/hooks/{token} · POST …/sources/{name}/fire 返回 503+Retry-After，读端点不受影响",
 	)
@@ -379,7 +379,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		slog.Info("artifact spool configured",
 			"event", "server.artifact.spool.configured",
 			"path", spool.Root(),
-			"gc_interval_sec", int(cfg.ArtifactGCInterval()/time.Second),
+			"gc_interval_sec", int(protocol.Seconds(cfg.ArtifactGCInterval())),
 			"note", "副本 0700/0600；保留期 7 天由 store 的 retention_result_ttl_sec 决定（0 = 永久）",
 		)
 	}

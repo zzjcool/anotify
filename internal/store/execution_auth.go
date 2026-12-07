@@ -803,7 +803,7 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 			    SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
 			        node_id = NULL, node_name = '', waiting_reason = ?, next_attempt_at = ?
 			  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL`,
-				WaitingForSlot, now+LockUnavailableBackoff, taskID, TaskPending); uerr != nil {
+				WaitingForSlot, now+LockUnavailableBackoffSec, taskID, TaskPending); uerr != nil {
 				return fmt.Errorf("grant lease %s: write waiting slot: %w", taskID, uerr)
 			}
 			if err := ex.commit(); err != nil {

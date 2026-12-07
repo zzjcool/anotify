@@ -25,10 +25,9 @@ func (d *DB) LeaseTTL() time.Duration {
 	return protocol.LeaseTTL
 }
 
-// leaseUntil 返回 now + 生效租约时长（秒口径）。**向上取整**：向下截断会让实际租约比配置
-// 短最多 1s——180s 只是白扔一截余量，TTL 越短越致命（1s 时会短一半）。
+// leaseUntil 返回 now + 生效租约时长（秒口径；向上取整见 protocol.Seconds）。
 func (d *DB) leaseUntil(now int64) int64 {
 	ttl := d.LeaseTTL()
-	secs := int64((ttl + time.Second - 1) / time.Second)
+	secs := protocol.Seconds(ttl)
 	return now + secs
 }

@@ -727,7 +727,7 @@ func (h *Hub) SweepStuckUpgrades(ctx context.Context) (int, error) {
 	}
 	for _, nodeID := range stuck {
 		h.log.Warn("node upgrade stuck: binary replaced but process not restarted",
-			"node_id", nodeID, "grace_sec", int(grace/time.Second))
+			"node_id", nodeID, "grace_sec", int(protocol.Seconds(grace)))
 	}
 	return len(stuck), nil
 }
@@ -764,7 +764,7 @@ func (h *Hub) CancelTask(ctx context.Context, namespaceID, taskID, reason string
 		reason = string(protocol.CancelReasonUser)
 	}
 	if graceSec <= 0 {
-		graceSec = int(protocol.LeaseTermGrace / time.Second)
+		graceSec = int(protocol.Seconds(protocol.LeaseTermGrace))
 	}
 	if err := h.db.RequestCancel(ctx, taskID, reason, h.Now()); err != nil {
 		return err
