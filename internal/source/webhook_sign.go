@@ -50,7 +50,7 @@ func HookScheme(src *store.Source) string {
 	if src == nil || src.Kind != sourcespec.KindWebhook {
 		return sourcespec.SchemeAnotifySHA256
 	}
-	return sourcespec.ParseConfig(src.Kind, src.Config).Scheme()
+	return configOf(src).Scheme()
 }
 
 // VerifyHookSignature 校验一次投递的签名头。secret 为空 → 放行且**不看**头（契约：空 =

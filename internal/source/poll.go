@@ -189,7 +189,7 @@ func (r *Poller) claim(ctx context.Context, src *store.Source) (*pollLease, bool
 	if r.db == nil {
 		return nil, true
 	}
-	cfg := sourcespec.ParseConfig(sourcespec.KindPoll, src.Config)
+	cfg := configOf(src)
 	ttl := time.Duration(cfg.TimeoutMs)*time.Millisecond + pollLeaseMargin
 	now := r.now()
 	until := now.Add(ttl).Unix()
@@ -323,7 +323,7 @@ func (r *Poller) round(ctx context.Context, src *store.Source, lease *pollLease)
 // 一件事：不写 next_fire_at（排期不被手动触发重置，成功与失败都是）。
 func (r *Poller) roundOnce(ctx context.Context, src *store.Source, manual bool, lease *pollLease) (PollResult, error) {
 	started := r.now()
-	cfg := sourcespec.ParseConfig(sourcespec.KindPoll, src.Config)
+	cfg := configOf(src)
 	out := store.PollOutcome{PolledAt: started.Unix(), Cursor: src.PollCursor, KeepNextFire: manual}
 	res := PollResult{}
 	fetched, err := r.fetch(ctx, src, cfg)

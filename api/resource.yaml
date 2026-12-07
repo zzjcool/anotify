@@ -3983,8 +3983,9 @@ components:
           type: array
           items: {type: string}
           description: |
-            信封的可选顶层键（§3.1；元素是 string）：Source 没有写入期提示面，此处**预留**，
-            中枢当前恒不发（声明是为了与其余 kind 的信封同形，见 #669）。
+            信封的可选顶层键（§3.1；元素是 string）：省略 = 没有提示。中枢只在这份 config
+            **过不了写入期校验**时发（迁移遗留 / 手改库），每条一句「写侧 400 的那条理由 +
+            运行期已回落缺省」——读路径不能因此 500，但回显值与生效值不一致这件事必须看得见（#964）。
     SourceList:
       type: object
       required: [apiVersion, kind, metadata, items]

@@ -1547,3 +1547,61 @@ func TestSourceLastFiredAtTracksAcceptedTriggers(t *testing.T) {
 		t.Fatalf("503 不得推进 lastFiredAt，得到 %q，want %q", got, srcTimestamp(old))
 	}
 }
+
+func TestSourceResourceFlagsFallenBackConfig(t *testing.T) {
+	env := newSourceResEnv(t)
+	newHook := func(name, token string) {
+		env.createSource(
+			map[string]any{
+				"kind":    "webhook",
+				"config":  map[string]any{"token": token},
+				"targets": []any{map[string]any{"capability": "notify", "params": map[string]any{"text": "hi"}}},
+			},
+			map[string]any{"name": name},
+		)
+	}
+	newHook("dirty-hook", "src_dirty")
+	newHook("clean-hook", "src_clean")
+
+	dirty := `{"token":"src_dirty","maxBodyBytes":8388608}`
+	if _, err := env.db.ExecContext(context.Background(),
+		`UPDATE sources SET config = ? WHERE namespace_id = ? AND name = ?`, dirty, env.nsID, "dirty-hook"); err != nil {
+		t.Fatalf("写脏 config：%v", err)
+	}
+
+	rr := env.request(http.MethodGet, env.sourcePath("dirty-hook"), nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("脏 config 的行必须照样能读（读路径 fail-open），得到 %d：%s", rr.Code, rr.Body.String())
+	}
+	doc := env.doc(rr)
+	if got := sourceResObj(t, sourceResObj(t, doc["spec"])["config"])["maxBodyBytes"]; got != float64(8<<20) {
+		t.Fatalf("回显必须还是库里那个值（读投影不偷偷改写），得到 %v", got)
+	}
+	warnings := sourceResArr(t, doc["warnings"])
+	if len(warnings) != 1 {
+		t.Fatalf("脏 config 必须带一条 warnings，得到 %v", warnings)
+	}
+	text := sourceResString(t, warnings[0])
+	if !strings.Contains(text, "maxBodyBytes") || !strings.Contains(text, "回落") {
+		t.Fatalf("warning 要点名字段并标注已回落，得到 %q", text)
+	}
+	if got := source.HookBodyLimit(&store.Source{Kind: "webhook", Config: json.RawMessage(dirty)}); got != sourcespec.DefaultWebhookMaxBodyBytes {
+		t.Fatalf("运行期生效值仍是缺省 4 MiB，得到 %d", got)
+	}
+
+	clean := env.doc(env.request(http.MethodGet, env.sourcePath("clean-hook"), nil))
+	if got, ok := clean["warnings"]; ok {
+		t.Fatalf("读得懂的 config 不该有 warnings 键，得到 %v", got)
+	}
+	if _, ok := env.doc(env.request(http.MethodGet, env.sourcesPath(), nil))["warnings"]; ok {
+		t.Fatalf("列表信封不带 warnings（清单项各自带）")
+	}
+	items := sourceResArr(t, env.doc(env.request(http.MethodGet, env.sourcesPath(), nil))["items"])
+	for _, item := range items {
+		obj := sourceResObj(t, item)
+		name := sourceResString(t, sourceResObj(t, obj["metadata"])["name"])
+		if _, ok := obj["warnings"]; ok != (name == "dirty-hook") {
+			t.Fatalf("%s 的 warnings 与 config 好坏不一致：%v", name, obj["warnings"])
+		}
+	}
+}

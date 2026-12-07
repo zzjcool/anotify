@@ -23,7 +23,7 @@ func hookInput(src *store.Source, body HookBody) (Input, error) {
 		DeliveryID: strings.TrimSpace(body.ID),
 		Payload:    body.Payload,
 	}
-	cfg := sourcespec.ParseConfig(src.Kind, src.Config)
+	cfg := configOf(src)
 	env := cfg.Envelope
 	if env != nil {
 		// envelope 配了就必须能看成对象（指针/whole 都以它为根；不是对象 → 400）。

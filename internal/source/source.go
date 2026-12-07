@@ -250,7 +250,7 @@ func HookSecret(src *store.Source) string {
 	if src == nil || src.Kind != sourcespec.KindWebhook {
 		return ""
 	}
-	return sourcespec.ParseConfig(src.Kind, src.Config).Secret
+	return configOf(src).Secret
 }
 
 // HookBodyLimit 返回该源的投递体上限：config.maxBodyBytes（缺省 4 MiB，只能调小，#622）。
@@ -258,7 +258,7 @@ func HookBodyLimit(src *store.Source) int64 {
 	if src == nil || src.Kind != sourcespec.KindWebhook {
 		return sourcespec.DefaultWebhookMaxBodyBytes
 	}
-	return sourcespec.ParseConfig(src.Kind, src.Config).HookBodyLimit()
+	return configOf(src).HookBodyLimit()
 }
 
 // PreviewTarget 是试运行预览里的一条目标（source.md §5.3）。
@@ -328,7 +328,7 @@ func (s *Service) planPreview(ctx context.Context, src *store.Source, eventType 
 // **入站覆盖静态**，source.md §5）；投递体不是 JSON 对象 → ErrBadPayload。
 func (s *Service) assemblePayload(src *store.Source, incoming json.RawMessage) (map[string]any, error) {
 	base := map[string]any{}
-	for name, value := range sourcespec.ParseConfig(src.Kind, src.Config).Payload {
+	for name, value := range configOf(src).Payload {
 		base[name] = value
 	}
 	overlay, ok := route.DecodePayload(incoming)
@@ -343,7 +343,7 @@ func (s *Service) assemblePayload(src *store.Source, incoming json.RawMessage) (
 
 // payloadSchema 读出源配置里的载荷契约（webhook/cron/manual 通用字段）。
 func (s *Service) payloadSchema(src *store.Source) json.RawMessage {
-	return sourcespec.ParseConfig(src.Kind, src.Config).PayloadSchema
+	return configOf(src).PayloadSchema
 }
 
 // eventWindow 是投递去重窗口（= events 保留期；0 = 永久）。

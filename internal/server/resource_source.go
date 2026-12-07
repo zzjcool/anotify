@@ -799,7 +799,9 @@ func srcEnvelopeOf(s *store.Source, nsDisplay string) apiEnvelope {
 		CreationTimestamp: srcTimestamp(s.CreatedAt),
 		DisplayName:       s.DisplayName,
 	}
-	return newEnvelope(kindSourceDoc, meta, spec, status)
+	env := newEnvelope(kindSourceDoc, meta, spec, status)
+	_, env.Warnings = sourcespec.ParseConfigChecked(s.Kind, s.Config)
+	return env
 }
 
 // srcHealth 从行事实派生体检词（ok / blocked / disabled；unapplied 不在行内可判，见常量注释）。

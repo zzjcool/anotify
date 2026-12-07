@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -426,6 +427,22 @@ func TestNextCronTime(t *testing.T) {
 }
 
 func TestNormalizeWebhookMaxBodyBytes(t *testing.T) {
+	for _, tc := range webhookBodyLimitTable {
+		cfg, err := NormalizeConfig(KindWebhook, json.RawMessage(tc.raw))
+		if !tc.ok {
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("%s（%s）应被拒（ErrInvalidConfig），得到 %v", tc.name, tc.raw, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s（%s）应被接受：%v", tc.name, tc.raw, err)
+		}
+		if got := ParseConfig(KindWebhook, cfg).HookBodyLimit(); got != tc.limit {
+			t.Fatalf("%s：maxBodyBytes 往返不一致，得到 %d（config=%s）", tc.name, got, cfg)
+		}
+	}
+
 	cfg, err := NormalizeConfig(KindWebhook, json.RawMessage(`{"token":"src_x"}`))
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
@@ -433,27 +450,58 @@ func TestNormalizeWebhookMaxBodyBytes(t *testing.T) {
 	if strings.Contains(string(cfg), "maxBodyBytes") {
 		t.Fatalf("未配置时不该落 maxBodyBytes：%s", cfg)
 	}
-	if got := ParseConfig(KindWebhook, cfg).HookBodyLimit(); got != int64(DefaultWebhookMaxBodyBytes) {
-		t.Fatalf("缺省上限应是 %d，得到 %d", DefaultWebhookMaxBodyBytes, got)
-	}
+}
 
-	cfg, err = NormalizeConfig(KindWebhook, json.RawMessage(`{"token":"src_x","maxBodyBytes":65536}`))
-	if err != nil {
-		t.Fatalf("64 KiB 应被接受：%v", err)
-	}
-	if got := ParseConfig(KindWebhook, cfg).HookBodyLimit(); got != 65536 {
-		t.Fatalf("maxBodyBytes 往返不一致：得到 %d（config=%s）", got, cfg)
-	}
+var webhookBodyLimitTable = []struct {
+	name  string
+	raw   string
+	ok    bool
+	limit int64
+}{
+	{"缺省", `{"token":"src_x"}`, true, DefaultWebhookMaxBodyBytes},
+	{"显式 null", `{"token":"src_x","maxBodyBytes":null}`, true, DefaultWebhookMaxBodyBytes},
+	{"64 KiB", `{"token":"src_x","maxBodyBytes":65536}`, true, 65536},
+	{"低于下限", `{"token":"src_x","maxBodyBytes":512}`, false, DefaultWebhookMaxBodyBytes},
+	{"零值", `{"token":"src_x","maxBodyBytes":0}`, false, DefaultWebhookMaxBodyBytes},
+	{"负数", `{"token":"src_x","maxBodyBytes":-1}`, false, DefaultWebhookMaxBodyBytes},
+	{"超上限", `{"token":"src_x","maxBodyBytes":` + fmt.Sprint(DefaultWebhookMaxBodyBytes+1) + `}`, false, DefaultWebhookMaxBodyBytes},
+	{"不是整数", `{"token":"src_x","maxBodyBytes":"64k"}`, false, DefaultWebhookMaxBodyBytes},
+}
 
-	for _, raw := range []string{
-		`{"token":"src_x","maxBodyBytes":512}`,
-		`{"token":"src_x","maxBodyBytes":0}`,
-		`{"token":"src_x","maxBodyBytes":-1}`,
-		`{"token":"src_x","maxBodyBytes":` + fmt.Sprint(DefaultWebhookMaxBodyBytes+1) + `}`,
-		`{"token":"src_x","maxBodyBytes":"64k"}`,
-	} {
-		if _, err := NormalizeConfig(KindWebhook, json.RawMessage(raw)); !errors.Is(err, ErrInvalidConfig) {
-			t.Fatalf("%s 应被拒（ErrInvalidConfig），得到 %v", raw, err)
+func TestParseConfigSameRejections(t *testing.T) {
+	for _, tc := range webhookBodyLimitTable {
+		raw := json.RawMessage(tc.raw)
+		plain := ParseConfig(KindWebhook, raw)
+		checked, warnings := ParseConfigChecked(KindWebhook, raw)
+		if !reflect.DeepEqual(plain, checked) {
+			t.Fatalf("%s：ParseConfigChecked 必须与 ParseConfig 逐字段一致，得到 %#v / %#v", tc.name, plain, checked)
 		}
+		if got := checked.HookBodyLimit(); got != tc.limit {
+			t.Fatalf("%s：生效上限应是 %d，得到 %d", tc.name, tc.limit, got)
+		}
+		if tc.ok {
+			if len(warnings) != 0 {
+				t.Fatalf("%s：写侧接受的值不该有 warning，得到 %v", tc.name, warnings)
+			}
+			continue
+		}
+		if len(warnings) == 0 {
+			t.Fatalf("%s：写侧拒绝（400）的值，读侧必须报 warning（%s）", tc.name, tc.raw)
+		}
+		if !strings.Contains(warnings[0], "maxBodyBytes") {
+			t.Fatalf("%s：warning 要点名那个字段，得到 %q", tc.name, warnings[0])
+		}
+	}
+
+	for _, raw := range []string{`{"token":"src_x","payloadScheme":{}}`, `{`, `[]`} {
+		if _, warnings := ParseConfigChecked(KindWebhook, json.RawMessage(raw)); len(warnings) == 0 {
+			t.Fatalf("%s：写侧拒绝的字节，读侧必须有 warning", raw)
+		}
+	}
+	if _, warnings := ParseConfigChecked(KindWebhook, nil); len(warnings) != 0 {
+		t.Fatalf("空 config = 缺省，不该有 warning：%v", warnings)
+	}
+	if _, warnings := ParseConfigChecked("v3-source", json.RawMessage(`{}`)); len(warnings) == 0 {
+		t.Fatalf("不认识的 kind 读侧也要有 warning")
 	}
 }
