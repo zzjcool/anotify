@@ -496,7 +496,11 @@ func (d *DB) ListEvents(ctx context.Context, namespaceID, traceID, source string
 //   - 自动（空）：事件流（无 traceId、无 source）**不含**试跑——人工动作不该冒充外部输入；
 //     按 trace / 按 source 查时保留（试跑是真实运行，trace 全景必须完整）。
 func (d *DB) ListEventsWithOrigin(ctx context.Context, namespaceID, traceID, source, origin string, limit int) ([]*Event, error) {
-	if err := requireNamespace(namespaceID); err != nil {
+	return d.ListEventsInNamespaces(ctx, []string{namespaceID}, traceID, source, origin, limit)
+}
+
+func (d *DB) ListEventsInNamespaces(ctx context.Context, namespaceIDs []string, traceID, source, origin string, limit int) ([]*Event, error) {
+	if err := requireNamespaces(namespaceIDs); err != nil {
 		return nil, err
 	}
 	if origin != "" && !IsEventOrigin(origin) {
@@ -505,7 +509,10 @@ func (d *DB) ListEventsWithOrigin(ctx context.Context, namespaceID, traceID, sou
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	q, args := eventListQuery(namespaceID, traceID, source, origin, limit)
+	if len(namespaceIDs) == 0 {
+		return []*Event{}, nil
+	}
+	q, args := eventListQuery(namespaceIDs, traceID, source, origin, limit)
 	rows, err := d.cachedQueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list events: %w", err)
@@ -550,11 +557,10 @@ func eventFilterClause(q string, args []any, traceID, source, origin string) (st
 	return q, args
 }
 
-// eventListQuery 拼 ListEvents 的 SQL（分页版 event_page.go 必须与它逐字等价，
-// 差异只允许是游标谓词）。
-func eventListQuery(namespaceID, traceID, source, origin string, limit int) (string, []any) {
-	q := `SELECT ` + eventColumns + ` FROM events WHERE namespace_id = ?`
-	args := []any{namespaceID}
+// eventListQuery 拼事件列表的 SQL（与 event_page.go 的游标版只差游标谓词）。
+func eventListQuery(namespaceIDs []string, traceID, source, origin string, limit int) (string, []any) {
+	q := `SELECT ` + eventColumns + ` FROM events WHERE namespace_id IN (` + placeholdersFor(len(namespaceIDs)) + `)`
+	args := anyArgs(namespaceIDs)
 	q, args = eventFilterClause(q, args, traceID, source, origin)
 	q += ` ORDER BY created_at DESC, id DESC LIMIT ?`
 	args = append(args, limit)

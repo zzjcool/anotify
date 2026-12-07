@@ -78,10 +78,10 @@ func (d *serverDeps) authorizedNamespaceIDs(ctx context.Context, raw string) ([]
 	}
 	ids := make([]string, 0, len(all))
 	for _, ns := range all {
-		if aerr := d.DB.AuthorizeNamespace(ctx, userID, ns.ID); aerr != nil {
-			return nil, true, aerr
-		}
 		ids = append(ids, ns.ID)
+	}
+	if aerr := d.DB.AuthorizeNamespaces(ctx, userID, ids); aerr != nil {
+		return nil, true, aerr
 	}
 	return ids, true, nil
 }

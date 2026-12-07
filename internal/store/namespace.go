@@ -55,6 +55,15 @@ func requireNamespace(namespaceID string) error {
 	return nil
 }
 
+func requireNamespaces(namespaceIDs []string) error {
+	for _, id := range namespaceIDs {
+		if err := requireNamespace(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CrossNamespaceError 是 I11（跨命名空间不引用）的违反。
 //
 // 为什么要有独立错误类型而不是拼字符串：HTTP 层要把这四处违反一律翻成 400
