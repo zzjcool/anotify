@@ -235,8 +235,7 @@
 			}
 		}
 
-		// 必须用 slab 法：四条边分别求交会落在边的延长线上。实测射线与顶边直线的
-		// 交点是 x=361.6，而框右边界只到 340 —— 那个点在框外 25px，箭头就悬在那儿。
+		// 必须用 slab 法：四条边分别求交会落在延长线上（实测交点 x=361.6 在框外 25px）。
 		const firstHit = (from) => {
 			let dx = box.x - from.x;
 			let dy = box.y - from.y;
@@ -3277,7 +3276,7 @@
 				return;
 			}
 			const max = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
-			// 预览只要能看见当前节点：在屏内不动，出屏才跟过去。trace 居中跟随。
+			// 预览在屏内不动、出屏才跟过去；trace 居中跟随。
 			if (preview) {
 				const pad = 18;
 				const left = node.x - pad;
@@ -3834,6 +3833,8 @@
 					shim.style.strokeDashoffset = "";
 				}
 			}
+			/* 重播必须停 canvas 流光：上面只清 shimAnim，flowEdges 与 rAF 还留着。 */
+			stopFlowAll();
 			setProgress(0);
 			hudActive.textContent = tt("graph.silk_ready", "\u51c6\u5907\u56de\u653e");
 		}
