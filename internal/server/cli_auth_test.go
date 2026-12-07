@@ -286,8 +286,6 @@ func TestCliAuthPollOnceKey(t *testing.T) {
 		t.Fatalf("approve status=%d", rr.Code)
 	}
 
-	// 等 pollInterval 过去
-
 	// 首次 poll → 领证
 	rr2 := doReq(t, env, "GET", "/v1/cli-auth/sessions/"+created.sessionID+"/poll?secret="+created.secret, nil, false)
 	if rr2.Code != 200 {

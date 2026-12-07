@@ -213,6 +213,10 @@ func (h *passkeyEnrollHandler) watch(w http.ResponseWriter, r *http.Request, id 
 }
 
 func (h *passkeyEnrollHandler) poll(w http.ResponseWriter, r *http.Request, id string) {
+	if h.throttle == nil {
+		writeInternal(w, errors.New("passkey-enroll poll throttle not wired"))
+		return
+	}
 	if ok, retryAfter := h.throttle.allow(pollFlowPasskey, id); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(retryAfter, h.throttle.interval)))
 		writeErr(w, 429, "轮询过于频繁，请稍后再试")

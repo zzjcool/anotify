@@ -33,7 +33,7 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *   那种形态由 `scripts/check-test-discipline.mjs` 的 time.Sleep 项间接兜。
  *   边界：包级 knob + 测试还原（`static.go:52` 的 `staticInlineMax` 加
  *   `TestStaticInlineMaxStreamsLargeFiles` 的 `t.Cleanup`）①/② 都放行；「除 NewApp 与 const 外
- *   禁止包级 var」若按字面执行，本守卫只覆盖 ①/② 两种形态。
+ *   禁止包级 var」若按字面执行，本脚本只覆盖 ①/② 两种形态。
  *
  * 用法：
  *   node scripts/check-globals.mjs              检查本仓

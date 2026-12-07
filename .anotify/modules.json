@@ -20,7 +20,8 @@
     "node scripts/check-pr-comments.mjs",
     "node scripts/check-annotations.mjs",
     "node scripts/check-test-discipline.mjs",
-    "node scripts/check-makefile.mjs"
+    "node scripts/check-makefile.mjs",
+    "node scripts/check-globals.mjs"
   ],
   "modules": [
     {

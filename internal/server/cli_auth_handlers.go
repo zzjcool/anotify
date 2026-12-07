@@ -212,6 +212,10 @@ func (h *cliAuthHandler) deny(w http.ResponseWriter, r *http.Request, id string)
 
 // poll 轮询（匿名，secret 门控，按会话最小间隔限速）。
 func (h *cliAuthHandler) poll(w http.ResponseWriter, r *http.Request, id string) {
+	if h.throttle == nil {
+		writeInternal(w, errors.New("cli-auth poll throttle not wired"))
+		return
+	}
 	if ok, retryAfter := h.throttle.allow(pollFlowCLI, id); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(retryAfter, h.throttle.interval)))
 		writeErr(w, 429, "轮询过于频繁，请稍后再试")
