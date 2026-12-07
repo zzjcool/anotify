@@ -141,6 +141,129 @@ func TestDeleteExpiredTasksSteadyStateCost(t *testing.T) {
 	}
 }
 
+func seedRetentionEvents(t *testing.T, db *DB, nsID, tag string, n int, at func(i int) int64) {
+	t.Helper()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatalf("begin seed events: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.Prepare(
+		`INSERT INTO events (id, namespace_id, trace_id, source, type, created_at)
+		 VALUES (?,?,?,?,?,?)`)
+	if err != nil {
+		t.Fatalf("prepare seed events: %v", err)
+	}
+	defer stmt.Close()
+	for i := 0; i < n; i++ {
+		if _, err := stmt.Exec(fmt.Sprintf("evt_%s_%06d", tag, i), nsID,
+			fmt.Sprintf("tr_%s_%06d", tag, i), "github", "push", at(i)); err != nil {
+			t.Fatalf("seed event %d: %v", i, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit seed events: %v", err)
+	}
+}
+
+// TestDeleteExpiredRetentionUsesIndex 保留期的两条删除语句都必须按索引取批：
+// 出现 `SCAN e` 或 `USE TEMP B-TREE FOR ORDER BY` 就是代价 ∝ 表总行数（#953）。
+func TestDeleteExpiredRetentionUsesIndex(t *testing.T) {
+	db, _ := newTestDBFile(t)
+	nsID, _ := newTestNS(t, db)
+	now := Now()
+
+	seedRetentionEvents(t, db, nsID, "plan", 600, func(i int) int64 { return now - 3600 + int64(i) })
+	mustExec(t, db, `INSERT INTO event_deliveries
+	   (namespace_id, source, delivery_id, event_id, accepted_at, expires_at)
+	   SELECT ?, 'github', 'dl_' || id, id, ?, ? FROM events`, nsID, now-7200, now-3600)
+	if _, err := db.Exec(`ANALYZE`); err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+
+	cutoff := now - 30*86400
+	plan := strings.Join(explainQueryPlan(t, db, deleteExpiredEventsCandidateSQL(), cutoff, DefaultRetentionBatch), "\n")
+	t.Logf("EXPLAIN QUERY PLAN（事件保留期候选集）:\n%s", plan)
+	if !strings.Contains(plan, "idx_events_created_at") {
+		t.Errorf("候选集没有走 idx_events_created_at（保留期删除会退化成全表扫 + 临时排序）:\n%s", plan)
+	}
+	if strings.Contains(plan, "SCAN e") {
+		t.Errorf("候选集出现 `SCAN e`（全表扫）:\n%s", plan)
+	}
+	if strings.Contains(plan, "USE TEMP B-TREE FOR ORDER BY") {
+		t.Errorf("候选集要先排序才能取前 %d 行（LIMIT 没有落在 seek 上）:\n%s", DefaultRetentionBatch, plan)
+	}
+
+	deliveryPlan := strings.Join(explainQueryPlan(t, db,
+		deleteExpiredEventDeliveriesCandidateSQL(), now, DefaultRetentionBatch), "\n")
+	t.Logf("EXPLAIN QUERY PLAN（投递去重记录清理候选集）:\n%s", deliveryPlan)
+	if !strings.Contains(deliveryPlan, "idx_event_deliveries_expiry") {
+		t.Errorf("去重记录清理没有走 idx_event_deliveries_expiry:\n%s", deliveryPlan)
+	}
+	if strings.Contains(deliveryPlan, "SCAN event_deliveries") {
+		t.Errorf("去重记录清理出现 `SCAN event_deliveries`（全表扫）:\n%s", deliveryPlan)
+	}
+	if strings.Contains(deliveryPlan, "USE TEMP B-TREE FOR ORDER BY") {
+		t.Errorf("去重记录清理要先排序才能取前 %d 行（LIMIT 没有落在 seek 上）:\n%s", DefaultRetentionBatch, deliveryPlan)
+	}
+
+	if n := countIndexRows(t, db, "events", "idx_events_created_at"); n != 1 {
+		t.Fatalf("idx_events_created_at 有 %d 条, want 1", n)
+	}
+
+	src, err := os.ReadFile("retention.go")
+	if err != nil {
+		t.Fatalf("read retention.go: %v", err)
+	}
+	for _, want := range []string{
+		"DELETE FROM events WHERE id IN (`+deleteExpiredEventsCandidateSQL()+`)`",
+		"DELETE FROM event_deliveries WHERE rowid IN (`+deleteExpiredEventDeliveriesCandidateSQL()+`)`",
+	} {
+		if !strings.Contains(string(src), want) {
+			t.Fatalf("DeleteExpired* 没有用候选集函数拼语句——这里在测一条没人跑的 SQL: %s", want)
+		}
+	}
+}
+
+func TestDeleteExpiredEventsSteadyStateCost(t *testing.T) {
+	db, _ := newTestDBFile(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	now := Now()
+	cutoff := now - 30*86400
+	expired := func(i int) int64 { return now - 100*86400 + int64(i) }
+
+	measure := func() time.Duration {
+		t.Helper()
+		if _, err := db.Exec(`ANALYZE`); err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		start := time.Now()
+		n, err := db.DeleteExpiredEvents(ctx, cutoff, DefaultRetentionBatch)
+		took := time.Since(start)
+		if err != nil {
+			t.Fatalf("delete expired events: %v", err)
+		}
+		if n != DefaultRetentionBatch {
+			t.Fatalf("单批删了 %d 行, want %d（limit 没落在 seek 上？）", n, DefaultRetentionBatch)
+		}
+		return took
+	}
+
+	seedRetentionEvents(t, db, nsID, "steady-small", 80_000, expired)
+	small := measure()
+	seedRetentionEvents(t, db, nsID, "steady-large", 240_000, expired)
+	large := measure()
+	t.Logf("8 万 → 32 万行：同批删除 %v → %v", small, large)
+
+	if large > 25*time.Millisecond {
+		t.Fatalf("32 万行同批删除耗时 %v（>25ms）：保留期删除又和表总行数成正比了（#953：30 ev/s 稳态 155M 行 → 单批 >busy_timeout=5000ms，ingest 写者会拿到 database is locked）", large)
+	}
+	if large > 2*small+8*time.Millisecond {
+		t.Fatalf("表行数涨 4 倍后同批删除从 %v 变成 %v：代价没有与表总行数脱钩（#953）", small, large)
+	}
+}
+
 func mustTaskID(t *testing.T, db *DB) string {
 	t.Helper()
 	var id string

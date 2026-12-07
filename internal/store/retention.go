@@ -76,8 +76,6 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 	stats.TaskTTLSec = cfg.RetentionTaskTTLSec
 	stats.ResultTTLSec = cfg.RetentionResultTTLSec
 
-	// ① 事件（含剪枝留痕）先于任务：保护判据读的是任务行，反过来先删任务会让同 trace 的过期事件
-	// 在同一轮失去保护、一起被抹掉（#800）。
 	if stats.EventTTLSec <= 0 {
 		stats.EventsSkipped = true
 	} else {
@@ -90,8 +88,6 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		if derr != nil {
 			return stats, fmt.Errorf("run retention: events: %w", derr)
 		}
-		// 过期的**去重记录**可以清（它只是一条不再起作用的窗口）；事件实体不受影响。
-		// 回执不在这条路径上——父裁决：自动 sweeper 不删回执。
 		dn, dtrunc, derr2 := drainRetention(ctx, func(limit int) (int64, error) {
 			return d.DeleteExpiredEventDeliveries(ctx, now, limit)
 		})
@@ -102,7 +98,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		}
 	}
 
-	// ② 终态任务（执行数据）：emits 由外键 ON DELETE CASCADE 一起回收（事件已在 ① 处理完）。
+	// 终态任务（执行数据）：emits 由外键 ON DELETE CASCADE 一起回收。
 	if stats.TaskTTLSec <= 0 {
 		stats.TasksSkipped = true
 	} else {
@@ -117,7 +113,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		}
 	}
 
-	// ③ playbook 回执**不在这里删**：它的保留期是产品决策，不走 TTL；事件清理顺手删回执
+	// playbook 回执**不在这里删**：它的保留期是产品决策，不走 TTL；事件清理顺手删回执
 	// = 删掉安装审计并让 installed_from 悬空（删除动作见 DeleteExpiredPlaybookInstalls）。
 	return stats, nil
 }
@@ -194,14 +190,7 @@ func (d *DB) DeleteExpiredEvents(ctx context.Context, cutoff int64, limit int) (
 		return 0, nil
 	}
 	res, err := d.ExecContext(ctx,
-		`DELETE FROM events WHERE id IN (
-		   SELECT e.id FROM events e
-		    WHERE e.created_at < ?
-		      AND NOT EXISTS (
-		            SELECT 1 FROM tasks t
-		             WHERE t.namespace_id = e.namespace_id AND t.trace_id = e.trace_id)
-		    ORDER BY e.created_at
-		    LIMIT ?)`, cutoff, limit)
+		`DELETE FROM events WHERE id IN (`+deleteExpiredEventsCandidateSQL()+`)`, cutoff, limit)
 	if err != nil {
 		return 0, fmt.Errorf("delete expired events: %w", err)
 	}
@@ -210,6 +199,17 @@ func (d *DB) DeleteExpiredEvents(ctx context.Context, cutoff int64, limit int) (
 		return 0, fmt.Errorf("delete expired events rows affected: %w", err)
 	}
 	return n, nil
+}
+
+// 生产语句的唯一来源：DELETE 与 EXPLAIN 用例（TestDeleteExpiredRetentionUsesIndex）跑同一条候选集。
+func deleteExpiredEventsCandidateSQL() string {
+	return `SELECT e.id FROM events e
+	    WHERE e.created_at < ?
+	      AND NOT EXISTS (
+	            SELECT 1 FROM tasks t
+	             WHERE t.namespace_id = e.namespace_id AND t.trace_id = e.trace_id)
+	    ORDER BY e.created_at
+	    LIMIT ?`
 }
 
 // DeleteExpiredEventDeliveries 清理**已过期**的投递去重记录（只清窗口，不删事件实体）。
@@ -223,11 +223,7 @@ func (d *DB) DeleteExpiredEventDeliveries(ctx context.Context, now int64, limit 
 		return 0, nil
 	}
 	res, err := d.ExecContext(ctx,
-		`DELETE FROM event_deliveries WHERE rowid IN (
-		   SELECT rowid FROM event_deliveries
-		    WHERE expires_at > 0 AND expires_at <= ?
-		    ORDER BY expires_at
-		    LIMIT ?)`, now, limit)
+		`DELETE FROM event_deliveries WHERE rowid IN (`+deleteExpiredEventDeliveriesCandidateSQL()+`)`, now, limit)
 	if err != nil {
 		return 0, fmt.Errorf("delete expired event deliveries: %w", err)
 	}
@@ -236,6 +232,14 @@ func (d *DB) DeleteExpiredEventDeliveries(ctx context.Context, now int64, limit 
 		return 0, fmt.Errorf("delete expired event deliveries rows affected: %w", err)
 	}
 	return n, nil
+}
+
+// 生产语句的唯一来源（同上）：过期窗口按 idx_event_deliveries_expiry 排序取值。
+func deleteExpiredEventDeliveriesCandidateSQL() string {
+	return `SELECT rowid FROM event_deliveries
+	    WHERE expires_at > 0 AND expires_at <= ?
+	    ORDER BY expires_at
+	    LIMIT ?`
 }
 
 // DeleteExpiredPlaybookInstalls 删除**未被引用**且 created_at 早于 cutoff 的安装回执。
@@ -284,8 +288,7 @@ func (d *DB) DeleteExpiredPlaybookInstalls(ctx context.Context, cutoff int64, li
 	return n, nil
 }
 
-// drainRetention 按批调用 one，返回删掉的总行数与「预算是否用尽」：每批都删满
-// （limit 行）即可能还有积压（置 Truncated），某批没删满（含 0）即视为清干净。
+// drainRetention 按批调用 one，直到某批删不满或预算用尽。
 func drainRetention(ctx context.Context, one func(limit int) (int64, error)) (deleted int64, saturated bool, err error) {
 	for i := 0; i < DefaultRetentionBatches; i++ {
 		if err := ctx.Err(); err != nil {
