@@ -5,11 +5,11 @@
  * 与状态机非法迁移的细粒度单测引用 internal/auth/cliauth_test.go 的结论，
  * 本套件只做 HTTP 层可达的验证）。
  *
- * 注意限速器是进程级全局（rlCreate 10/min/IP、rlByCode 20/min/user、pollG
- * 0.8×2s 最小间隔）。本套件通过：
+ * 注意限速器按 app 实例持有（rlCreate 10/min/IP、rlByCode 20/min/user），poll 节流
+ * 0.8×2s 最小间隔。本套件通过：
  *   - 建会话控制在 10 次以内（用不同 X-Forwarded-For IP 规避只在测限速那条用）
  *   - 限速验证用独立 IP / 独立会话，与正常流程隔离
- *   - poll 正常流程每次 sleep(pollInterval+0.3) 避开 pollG 429
+ *   - poll 正常流程每次 sleep(pollInterval+0.3) 避开节流 429
  *   - poll 过快 429 用同一个会话连发两次（第二次必触发）
  */
 import { spawn } from "node:child_process";

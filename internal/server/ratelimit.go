@@ -73,6 +73,9 @@ type rateLimiters struct {
 	hookIP    *fixedWindow
 	hookToken *fixedWindow
 
+	// trustProxy 决定 clientIP 是否读 X-Forwarded-For；随实例走（#947）。
+	trustProxy bool
+
 	create     *fixedWindow
 	byCode     *fixedWindow
 	byCodeIP   *fixedWindow
@@ -109,6 +112,8 @@ func newRateLimiters(cfg Config) *rateLimiters {
 		byCodeIP:   newFixedWindow(rlByCodeIPPerMin, time.Minute),
 		denyByUser: newFixedWindow(rlDenyPerUserPerMin, time.Minute),
 		qr:         newFixedWindow(rlQRPerMin, time.Minute),
+
+		trustProxy: cfg.TrustProxy,
 	}
 	rl.configureHook(perToken, perIP)
 	return rl
@@ -159,7 +164,14 @@ const (
 	rlByCodeIPPerMin    = 20 // by-code lookup：20/min/IP
 	rlDenyPerUserPerMin = 10
 	rlQRPerMin          = 30 // qr.txt：30/min/IP
-	pollInterval        = 2  // 轮询最小间隔（秒）
+)
+
+// poll 的流程维度：CLI 授权与 Passkey 注册各一张节流表（#947）。
+const (
+	pollFlowCLI     = "cli"
+	pollFlowPasskey = "passkey"
+
+	defaultPollInterval = 2 * time.Second
 )
 
 // fixedWindow 是一个内存固定窗口限速器。
@@ -221,27 +233,32 @@ func (rl *fixedWindow) pruneLocked(now time.Time) {
 	}
 }
 
-// pollGuard 按 sessionId 记录上次 poll 时间，保证最小间隔。
+// pollGuard 按「流程 + sessionId」记录上次 poll 时间，保证最小间隔；随 app 实例走（#947）。
 type pollGuard struct {
-	mu   sync.Mutex
-	last map[string]time.Time
+	mu       sync.Mutex
+	interval time.Duration
+	last     map[string]time.Time
+	// now 可替换：节流用例注入假时钟，不用 sleep 赌（生产 = time.Now）。
+	now func() time.Time
 }
 
-var pollG = &pollGuard{last: make(map[string]time.Time)}
+func newPollGuard(interval time.Duration) *pollGuard {
+	return &pollGuard{interval: interval, last: make(map[string]time.Time), now: time.Now}
+}
 
-// allow 返回是否允许 poll（距上次 < pollInterval*0.8 → false）。
-func (g *pollGuard) allow(sessionID string) bool {
+// allow 返回是否允许本次 poll；被拒时同时给出还要等多久。
+func (g *pollGuard) allow(flow, sessionID string) (bool, time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	now := time.Now()
-	if t, ok := g.last[sessionID]; ok {
-		minInterval := time.Duration(float64(pollInterval)*0.8*float64(time.Second.Nanoseconds())) * time.Nanosecond
-		if now.Sub(t) < minInterval {
-			return false
+	key := flow + ":" + sessionID
+	now := g.now()
+	if t, ok := g.last[key]; ok {
+		minInterval := time.Duration(float64(g.interval) * 0.8)
+		if gap := now.Sub(t); gap < minInterval {
+			return false, minInterval - gap
 		}
 	}
-	g.last[sessionID] = now
-	// 惰性清理
+	g.last[key] = now
 	if len(g.last) > 4096 {
 		for k, t := range g.last {
 			if now.Sub(t) > time.Minute {
@@ -249,21 +266,17 @@ func (g *pollGuard) allow(sessionID string) bool {
 			}
 		}
 	}
-	return true
+	return true, 0
 }
 
-// trustProxyHeaders 控制是否信任 X-Forwarded-For。默认 false（直连源站不可信），
-// 由 NewApp 根据 Config.TrustProxy 设置。仅在反代（cloudflared/nginx）后开启。
-//
-// **这个开关直接决定「按 IP 限流」的强度**，见 clientIP 的注释。
-var trustProxyHeaders bool
-
-// clientIP 从请求提取客户端 IP：默认 RemoteAddr（去端口），仅当 trustProxyHeaders=true 时取
+// clientIP 从请求提取客户端 IP：默认 RemoteAddr（去端口），仅当 trustProxy=true 时取
 // X-Forwarded-For 的最右一段：nginx 的 `$proxy_add_x_forwarded_for` 把客户端自带的 XFF 留在
 // 左端、在右端追加它实际看到的对端；左端可伪造，右端才是最近一层代理能背书的那一跳（#625）。
 // 多级可信代理仍只认最后一跳；做不到让代理覆写该头就别开，接受「反代后共用额度」的限制。
-func clientIP(r *http.Request) string {
-	if trustProxyHeaders {
+//
+// 这个开关直接决定「按 IP 限流」的强度，所以随实例走（rateLimiters.trustProxy）而不是包级。
+func clientIP(r *http.Request, trustProxy bool) string {
+	if trustProxy {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			parts := strings.Split(xff, ",")
 			for i := len(parts) - 1; i >= 0; i-- {
@@ -278,6 +291,10 @@ func clientIP(r *http.Request) string {
 		host = host[:i]
 	}
 	return host
+}
+
+func (rl *rateLimiters) clientIP(r *http.Request) string {
+	return clientIP(r, rl.trustProxy)
 }
 
 // rateLimited 检查限速，超限则写 429 并返回 true（签名对 6 个调用点保持不变）。
@@ -318,16 +335,16 @@ var anonAuthRouteLimits = []anonAuthRouteLimit{
 // rateLimitedWebAuthnRegister 是匿名 Passkey 注册两跳共用的闸门：IP 维（分钟 + 小时）。
 // 两跳都得闸：只闸 options 能反复打 finish 撞 argon2/恢复码，只闸 finish 则 challenge 表照样能被灌。
 func (h *authHandler) rateLimitedWebAuthnRegister(w http.ResponseWriter, r *http.Request) bool {
-	if rateLimited(w, h.rl.webAuthnRegisterIP, clientIP(r)) {
+	if rateLimited(w, h.rl.webAuthnRegisterIP, h.rl.clientIP(r)) {
 		return true
 	}
-	return rateLimited(w, h.rl.webAuthnRegisterIPHour, clientIP(r))
+	return rateLimited(w, h.rl.webAuthnRegisterIPHour, h.rl.clientIP(r))
 }
 
 // rateLimitedWebAuthnLogin 是匿名 Passkey 登录两跳共用的闸门：IP 维 + username 维。
 // username 为空（discoverable）时只走 IP 维；key 统一小写，大小写变体不能换额度。
 func (h *authHandler) rateLimitedWebAuthnLogin(w http.ResponseWriter, r *http.Request, username string) bool {
-	if rateLimited(w, h.rl.webAuthnLoginIP, clientIP(r)) {
+	if rateLimited(w, h.rl.webAuthnLoginIP, h.rl.clientIP(r)) {
 		return true
 	}
 	if username == "" {
@@ -343,7 +360,7 @@ func rateLimitedHook(w http.ResponseWriter, r *http.Request, rl *rateLimiters) b
 	// IP 维：强度取决于 trustProxyHeaders（见 clientIP）；开了 ANOTIFY_TRUST_PROXY 而没有
 	// 会覆写该头的反代时假 IP 能绕过，此时真正的防线是下面的 token 维 —— 两维并存正是为此。
 	if rl.hookIP != nil {
-		if ok, retryAfter := rl.hookIP.allowWithRetry(clientIP(r)); !ok {
+		if ok, retryAfter := rl.hookIP.allowWithRetry(rl.clientIP(r)); !ok {
 			writeRateLimited(w, "hook:ip", retryAfter, rl.hookIP.window)
 			return true
 		}

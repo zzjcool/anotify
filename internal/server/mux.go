@@ -322,8 +322,6 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		adminH.ServeHTTP(w, r)
 	})))
 
-	trustProxyHeaders = cfg.TrustProxy
-
 	{
 		perToken, perIP := cfg.hookRateLimits()
 		slog.Info("hook rate limit configured",
@@ -391,6 +389,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		rl:      lims,
 		display: &nsDisplay{},
 	}
+	cliAuthH.throttle = deps.polls()
+	enrollH.throttle = deps.polls()
 	// 尾段日志快照的后台写者（#810 review）：读路径只入队，库写与关停收尾都在 app 上。
 	deps.LogTails = newLogTailWriter(db, slog.Default())
 	app.runBackgroundLoop(ctx, "log-tail", func(loopCtx context.Context) error {
@@ -658,7 +658,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	// 生产请求链的唯一装配点在 security.go 的 wrapHandler：安全头 → gzip → accessLog
 	// → 跨站校验（CSRF）→ mux。上面那段「gzip 必须在 accessLog 外侧」的约束在那里
 	// 仍然成立，安全头在最外层（否则 404/429/下载拿不到头）。#615
-	app.Handler = wrapHandler(mux, secureOrigin(cfg.RPOrigin))
+	app.Handler = wrapHandler(mux, secureOrigin(cfg.RPOrigin), cfg.TrustProxy)
 	return app
 }
 

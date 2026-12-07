@@ -17,18 +17,18 @@ import (
 
 // cliAuthTestEnv 装配一个最小的 CLI 授权测试环境。
 type cliAuthTestEnv struct {
-	mux    http.Handler
-	mgr    *auth.CliAuthManager
-	keys   *auth.KeyManager
-	db     *store.DB
-	userID string
-	cookie *http.Cookie // 登录会话 cookie
+	mux      http.Handler
+	mgr      *auth.CliAuthManager
+	keys     *auth.KeyManager
+	db       *store.DB
+	userID   string
+	cookie   *http.Cookie // 登录会话 cookie
+	throttle *pollGuard
 }
 
 func newCliAuthTestEnv(t *testing.T) *cliAuthTestEnv {
 	t.Helper()
-	// 限速器随 handler 走（每个 env 一套），只需把 poll 的节流表清干净。
-	pollG = &pollGuard{last: make(map[string]time.Time)}
+	throttle := newPollGuard(0)
 
 	db, err := store.Open(":memory:")
 	if err != nil {
@@ -56,6 +56,7 @@ func newCliAuthTestEnv(t *testing.T) *cliAuthTestEnv {
 		db:       db,
 		staticFS: http.Dir("testdata"), // /agent-login.sh fixture
 		rl:       newRateLimiters(Config{}),
+		throttle: throttle,
 	}
 	// 创建一个带 agent-login.sh 的临时 testdata 目录
 	t.Cleanup(setupAgentLoginFixture(t))
@@ -82,7 +83,7 @@ func newCliAuthTestEnv(t *testing.T) *cliAuthTestEnv {
 	mux.Handle("GET /v1/keys/self", noStore(http.HandlerFunc(cliH.keysSelf)))
 	mux.Handle("GET /agent-login.sh", http.HandlerFunc(cliH.agentLoginScript))
 
-	return &cliAuthTestEnv{mux: mux, mgr: mgr, keys: km, db: db, userID: uid, cookie: cookie}
+	return &cliAuthTestEnv{mux: mux, mgr: mgr, keys: km, db: db, userID: uid, cookie: cookie, throttle: throttle}
 }
 
 // setupAgentLoginFixture 创建 testdata/agent-login.sh 供 /agent-login.sh 测试。
@@ -286,7 +287,6 @@ func TestCliAuthPollOnceKey(t *testing.T) {
 	}
 
 	// 等 pollInterval 过去
-	time.Sleep(2200 * time.Millisecond)
 
 	// 首次 poll → 领证
 	rr2 := doReq(t, env, "GET", "/v1/cli-auth/sessions/"+created.sessionID+"/poll?secret="+created.secret, nil, false)
@@ -308,7 +308,6 @@ func TestCliAuthPollOnceKey(t *testing.T) {
 	}
 
 	// 二次 poll → consumed，无明文
-	time.Sleep(2200 * time.Millisecond)
 	rr3 := doReq(t, env, "GET", "/v1/cli-auth/sessions/"+created.sessionID+"/poll?secret="+created.secret, nil, false)
 	if rr3.Code != 200 {
 		t.Fatalf("二次 poll status=%d", rr3.Code)
@@ -330,16 +329,11 @@ func TestCliAuthPollWrongSecret(t *testing.T) {
 	_ = doReq(t, env, "POST", "/v1/cli-auth/sessions/"+created.sessionID+"/approve",
 		map[string]any{"scopes": []string{"notify:send"}}, true)
 
-	time.Sleep(2200 * time.Millisecond)
-
 	// 错 secret → 401
 	rr := doReq(t, env, "GET", "/v1/cli-auth/sessions/"+created.sessionID+"/poll?secret=wrongsecret", nil, false)
 	if rr.Code != 401 {
 		t.Errorf("错 secret 应 401, got %d", rr.Code)
 	}
-
-	// 等 pollInterval 过去（错 secret 也占用了 pollGuard 间隔）
-	time.Sleep(2200 * time.Millisecond)
 
 	// 正确 secret 仍可领证（未消费）
 	rr2 := doReq(t, env, "GET", "/v1/cli-auth/sessions/"+created.sessionID+"/poll?secret="+created.secret, nil, false)
@@ -367,7 +361,6 @@ func TestCliAuthDenyFlow(t *testing.T) {
 	}
 
 	// poll → denied
-	time.Sleep(2200 * time.Millisecond)
 	rr2 := doReq(t, env, "GET", "/v1/cli-auth/sessions/"+created.sessionID+"/poll?secret="+created.secret, nil, false)
 	if rr2.Code != 200 {
 		t.Fatalf("poll status=%d", rr2.Code)
@@ -524,17 +517,31 @@ func TestAgentLoginScript(t *testing.T) {
 	}
 }
 
-// TestPollRateLimit poll 过快 → 429。
+// TestPollRateLimit poll 过快 → 429；同一会话的不同流程互不影响（#947）。
 func TestPollRateLimit(t *testing.T) {
 	env := newCliAuthTestEnv(t)
 	created := createSessionHelper(t, env)
 
-	// 立即连续 poll → 第二次应 429
+	now := time.Unix(1_700_000_000, 0)
+	env.throttle.interval = defaultPollInterval
+	env.throttle.now = func() time.Time { return now }
+
 	rr1 := doReq(t, env, "GET", "/v1/cli-auth/sessions/"+created.sessionID+"/poll?secret="+created.secret, nil, false)
-	// 第一次允许（pending）
+	if rr1.Code != 200 {
+		t.Fatalf("首次 poll status=%d body=%s", rr1.Code, rr1.Body.String())
+	}
 	rr2 := doReq(t, env, "GET", "/v1/cli-auth/sessions/"+created.sessionID+"/poll?secret="+created.secret, nil, false)
 	if rr2.Code != 429 {
-		t.Errorf("过快 poll 应 429, got %d (第一次=%d)", rr2.Code, rr1.Code)
+		t.Fatalf("过快 poll 应 429, got %d (第一次=%d)", rr2.Code, rr1.Code)
+	}
+	if got := rr2.Header().Get("Retry-After"); got != "2" {
+		t.Errorf("Retry-After=%q want 2", got)
+	}
+
+	now = now.Add(defaultPollInterval)
+	rr3 := doReq(t, env, "GET", "/v1/cli-auth/sessions/"+created.sessionID+"/poll?secret="+created.secret, nil, false)
+	if rr3.Code != 200 {
+		t.Fatalf("间隔过后 poll status=%d body=%s", rr3.Code, rr3.Body.String())
 	}
 }
 
@@ -547,11 +554,9 @@ func TestCliAuthApprove409RealStatus(t *testing.T) {
 	// 批准 → poll 领证（会话变 consumed）
 	_ = doReq(t, env, "POST", "/v1/cli-auth/sessions/"+created.sessionID+"/approve",
 		map[string]any{"scopes": []string{"notify:send"}}, true)
-	time.Sleep(2200 * time.Millisecond)
 	_ = doReq(t, env, "GET", "/v1/cli-auth/sessions/"+created.sessionID+"/poll?secret="+created.secret, nil, false)
 
 	// consumed 后 deny → 409 body.status == "consumed"
-	time.Sleep(2200 * time.Millisecond)
 	rr := doReq(t, env, "POST", "/v1/cli-auth/sessions/"+created.sessionID+"/deny", nil, true)
 	if rr.Code != 409 {
 		t.Fatalf("consumed 后 deny 应 409, got %d", rr.Code)
@@ -567,45 +572,39 @@ func TestCliAuthApprove409RealStatus(t *testing.T) {
 
 // TestClientIPTrustProxy 验证 XFF 信任开关：默认关闭用 RemoteAddr，开启后用 XFF。
 func TestClientIPTrustProxy(t *testing.T) {
-	// 保存并恢复全局状态
-	old := trustProxyHeaders
-	t.Cleanup(func() { trustProxyHeaders = old })
-
 	// 默认关闭：伪造 XFF 不生效，用 RemoteAddr
-	trustProxyHeaders = false
 	r := httptest.NewRequest("POST", "/", nil)
 	r.RemoteAddr = "203.0.113.1:54321"
 	r.Header.Set("X-Forwarded-For", "198.51.100.99")
-	if got := clientIP(r); got != "203.0.113.1" {
+	if got := clientIP(r, false); got != "203.0.113.1" {
 		t.Errorf("trustProxy=false 时应用 RemoteAddr, got %q want 203.0.113.1", got)
 	}
 
 	// 开启：取最右一跳（紧邻代理追加的那一段，客户端自带的左端不参与）
-	trustProxyHeaders = true
 	r2 := httptest.NewRequest("POST", "/", nil)
 	r2.RemoteAddr = "203.0.113.1:54321"
 	r2.Header.Set("X-Forwarded-For", "198.51.100.99, 10.0.0.1")
-	if got := clientIP(r2); got != "10.0.0.1" {
+	if got := clientIP(r2, true); got != "10.0.0.1" {
 		t.Errorf("trustProxy=true 时应用 XFF 最右一段, got %q want 10.0.0.1", got)
 	}
 
 	r2b := httptest.NewRequest("POST", "/", nil)
 	r2b.RemoteAddr = "203.0.113.1:54321"
 	r2b.Header.Set("X-Forwarded-For", "198.51.100.99, 10.0.0.1,  ")
-	if got := clientIP(r2b); got != "10.0.0.1" {
+	if got := clientIP(r2b, true); got != "10.0.0.1" {
 		t.Errorf("尾部空段应跳过, got %q want 10.0.0.1", got)
 	}
 	r2c := httptest.NewRequest("POST", "/", nil)
 	r2c.RemoteAddr = "203.0.113.1:54321"
 	r2c.Header.Set("X-Forwarded-For", "203.0.113.66, 10.0.0.9")
-	if got := clientIP(r2c); got != "10.0.0.9" {
+	if got := clientIP(r2c, true); got != "10.0.0.9" {
 		t.Errorf("客户端自带的左端不得作为来源, got %q want 10.0.0.9", got)
 	}
 
 	// 开启但无 XFF → 回退 RemoteAddr
 	r3 := httptest.NewRequest("POST", "/", nil)
 	r3.RemoteAddr = "203.0.113.2:9999"
-	if got := clientIP(r3); got != "203.0.113.2" {
+	if got := clientIP(r3, true); got != "203.0.113.2" {
 		t.Errorf("trustProxy=true 但无 XFF 应回退 RemoteAddr, got %q want 203.0.113.2", got)
 	}
 }

@@ -97,7 +97,7 @@ func redactLogPath(path string) string {
 	return path
 }
 
-func accessLog(next http.Handler) http.Handler {
+func accessLog(next http.Handler, trustProxy bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rid := logging.NewRequestID()
 		r = r.WithContext(logging.WithRequestID(r.Context(), rid))
@@ -132,7 +132,7 @@ func accessLog(next http.Handler) http.Handler {
 			"path", path,
 			"status", sw.status,
 			"latency_ms", latencyMs,
-			"ip", clientIP(r),
+			"ip", clientIP(r, trustProxy),
 		}
 		if uid := auth.UserIDFromContext(r.Context()); uid != "" {
 			args = append(args, "user_id", uid)

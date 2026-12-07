@@ -117,9 +117,7 @@ func TestHookRateLimitedNotByToken(t *testing.T) {
 func TestHookRateLimitPerIP(t *testing.T) {
 	env := newHookRateLimitEnv(t, 1)
 
-	old := trustProxyHeaders
-	trustProxyHeaders = true
-	t.Cleanup(func() { trustProxyHeaders = old })
+	env.deps.limits().trustProxy = true
 
 	hit := func(ip string) int {
 		req := httptest.NewRequest(http.MethodPost, "/v1/hooks/tok-rl", strings.NewReader(`{"type":"ping"}`))
@@ -207,8 +205,8 @@ func TestRateLimit429LogsOnce(t *testing.T) {
 	slog.SetDefault(slog.New(rec))
 	t.Cleanup(func() { slog.SetDefault(old) })
 
-	// 生产链路的最外层就是 accessLog（mux.go: accessLog(mux)），这里原样包一层。
-	h := accessLog(env.mux)
+	// 生产链路的最外层就是 accessLog（mux.go: accessLog(mux, trustProxy)），这里原样包一层。
+	h := accessLog(env.mux, false)
 	hit := func() int {
 		req := httptest.NewRequest(http.MethodPost, "/v1/hooks/tok-rl", strings.NewReader(`{"type":"ping"}`))
 		rr := httptest.NewRecorder()

@@ -26,9 +26,6 @@ type enrollE2EEnv struct {
 
 func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
 	t.Helper()
-	// 限速器随 handler 走（每个 env 一套），只需清 poll 的节流表。
-	pollG = &pollGuard{last: make(map[string]time.Time)}
-
 	db, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -57,7 +54,7 @@ func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
 	}
 	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
-	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{}), svc: svc}
+	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{}), svc: svc, throttle: newPollGuard(0)}
 	authH := &authHandler{svc: svc, db: db, rl: newRateLimiters(Config{})}
 	sessMW := svc.Sessions().Middleware
 
@@ -97,7 +94,7 @@ func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
 
 	// cli-auth poll 端点（用于 D-C-6 跨 kind guard 测试：passkey 会话不应被 apikey poll 消费）
 	cliAuthMgr := auth.NewCliAuthManager(db, 0)
-	cliAuthH := &cliAuthHandler{mgr: cliAuthMgr, db: db, rl: newRateLimiters(Config{})}
+	cliAuthH := &cliAuthHandler{mgr: cliAuthMgr, db: db, rl: newRateLimiters(Config{}), throttle: newPollGuard(0)}
 	mux.Handle("GET /v1/cli-auth/sessions/{id}/poll", noStore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cliAuthH.poll(w, r, r.PathValue("id"))
 	})))
@@ -210,7 +207,6 @@ func e2eCreateAndApprove(t *testing.T, env *enrollE2EEnv) (sessionID, knockSecre
 		t.Fatalf("approve status=%d body=%s", rr5.Code, rr5.Body.String())
 	}
 
-	time.Sleep(2200 * time.Millisecond) // 避开 pollGuard
 	rr6 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sessionID+"/poll?secret="+knockSecret, nil, false)
 	if rr6.Code != 200 {
 		t.Fatalf("poll status=%d body=%s", rr6.Code, rr6.Body.String())
@@ -407,7 +403,6 @@ func TestEnrollE2E_PollDoesNotConsumeSession(t *testing.T) {
 	sid, knockSecret, firstToken, _ := e2eCreateAndApprove(t, env)
 
 	// 再次 poll（approved 态）：会话仍 approved，且**重新生成** registrationToken。
-	time.Sleep(2200 * time.Millisecond) // 避开 pollGuard
 	rr2 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/poll?secret="+knockSecret, nil, false)
 	if rr2.Code != 200 {
 		t.Fatalf("再次 poll status=%d body=%s", rr2.Code, rr2.Body.String())
@@ -501,8 +496,6 @@ func TestEnrollE2E_PasskeyKindRejectedByApiKeyPoll(t *testing.T) {
 	env := newEnrollE2EEnv(t)
 	sid, knockSecret, _, _ := e2eCreateAndApprove(t, env)
 
-	time.Sleep(2200 * time.Millisecond) // 避开 pollGuard（e2eCreateAndApprove 里已 poll 过）
-
 	// passkind-kind 会话调 apikey poll 端点 → 403（kind guard）
 	rr := e2eDoReq(t, env, "GET", "/v1/cli-auth/sessions/"+sid+"/poll?secret="+knockSecret, nil, false)
 	if rr.Code != 403 {
@@ -528,7 +521,6 @@ func TestEnrollE2E_PasskeyNeverReturnsApiKey(t *testing.T) {
 	env := newEnrollE2EEnv(t)
 	sid, knockSecret, _, _ := e2eCreateAndApprove(t, env)
 
-	time.Sleep(100 * time.Millisecond)
 	// 此时会话已 consumed（poll 在 e2eCreateAndApprove 里已消费）
 	rr := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/poll?secret="+knockSecret, nil, false)
 	m := e2eDecodeBody(t, rr)
@@ -945,7 +937,6 @@ func TestEnrollE2E_PollAfterConsumed(t *testing.T) {
 	sid, knockSecret, _, _ := e2eCreateAndApprove(t, env)
 
 	// 修复后：e2eCreateAndApprove 中的 poll 不 consume，会话仍 approved
-	time.Sleep(2200 * time.Millisecond) // 避开 pollGuard
 	rr := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/poll?secret="+knockSecret, nil, false)
 	if rr.Code != 200 {
 		t.Fatalf("poll status=%d body=%s", rr.Code, rr.Body.String())

@@ -29,7 +29,7 @@ func securityHeaders(next http.Handler, hsts bool) http.Handler {
 	})
 }
 
-func crossOriginGuard(next http.Handler) http.Handler {
+func crossOriginGuard(next http.Handler, trustProxy bool) http.Handler {
 	cp := http.NewCrossOriginProtection()
 	cp.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("cross-origin write rejected",
@@ -38,7 +38,7 @@ func crossOriginGuard(next http.Handler) http.Handler {
 			"path", r.URL.Path,
 			"sec_fetch_site", r.Header.Get("Sec-Fetch-Site"),
 			"origin", r.Header.Get("Origin"),
-			"ip", clientIP(r),
+			"ip", clientIP(r, trustProxy),
 		)
 		writeErr(w, http.StatusForbidden, "跨站请求被拒绝")
 	}))
@@ -46,8 +46,8 @@ func crossOriginGuard(next http.Handler) http.Handler {
 }
 
 // wrapHandler 是唯一请求包装链；顺序见 internal/server/AGENTS.md §3.9（#245 / #615）。
-func wrapHandler(mux http.Handler, hsts bool) http.Handler {
-	return securityHeaders(gzipJSON(accessLog(crossOriginGuard(mux))), hsts)
+func wrapHandler(mux http.Handler, hsts, trustProxy bool) http.Handler {
+	return securityHeaders(gzipJSON(accessLog(crossOriginGuard(mux, trustProxy), trustProxy)), hsts)
 }
 
 func secureOrigin(origin string) bool {

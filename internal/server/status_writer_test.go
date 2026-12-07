@@ -41,7 +41,7 @@ func TestAccessLogRecordsFirstWriteHeader(t *testing.T) {
 		// 收尾代码又写了一次头：net/http 会忽略它（记一行 superfluous），
 		// 客户端看到的仍然是 201 —— 日志必须与之一致。
 		w.WriteHeader(http.StatusInternalServerError)
-	})))
+	}), false))
 
 	// 客户端声明接受 gzip，走的是生产同款链路（gzipJSON 在外、accessLog 在内）。
 	req := httptest.NewRequest(http.MethodGet, "/v1/events", nil)
@@ -84,7 +84,7 @@ func TestResponseControllerReachesConn(t *testing.T) {
 		_, _ = io.WriteString(w, `{"ok":true}`)
 		p.flushErr = rc.Flush()
 		got <- p
-	})))
+	}), false))
 
 	srv := httptest.NewServer(h)
 	defer srv.Close()
