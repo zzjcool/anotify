@@ -2,6 +2,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -136,7 +138,10 @@ func (m *CliAuthManager) CreateSession(deviceName string, scopes []string) (*Cre
 	}
 
 	// 惰性清理过期会话（删除 1 小时前过期的记录）。
-	_ = m.db.DeleteExpiredCliAuthSessions(nowUnix - 3600)
+	if n, err := m.db.DeleteExpiredCliAuthSessions(context.Background(), nowUnix-store.CliAuthExpiryGraceSec, store.DefaultRetentionBatch); err != nil {
+		slog.Warn("cli auth: 惰性清理过期会话失败",
+			"event", "auth.cliauth.sweep_failed", "deleted", n, "error", err.Error())
+	}
 
 	return &CreatedCliAuthSession{
 		SessionID:    sessionID,

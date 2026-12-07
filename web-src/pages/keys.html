@@ -907,14 +907,10 @@
         )
           return;
         try {
-          const res = await fetch(
+          await Anotify.api(
             API + "/keys/" + encodeURIComponent(k.id) + "/revoke",
-            { method: "POST", credentials: "same-origin" },
+            { method: "POST" },
           );
-          if (!res.ok) {
-            // 服务端文案优先；认证/Key 域回 `{error}`（#587）
-            throw new Error(await window.Anotify.errorMessage(res));
-          }
           k.enabled = false;
           renderKeys();
           window.Anotify.toast(
@@ -924,7 +920,7 @@
           window.Anotify.toast(
             t("keys.toast.revoke_failed", "停用失败：{msg}").replace(
               "{msg}",
-              e.message,
+              Anotify.errorFacts(e).copy,
             ),
             "error",
           );
@@ -1078,16 +1074,10 @@
           btn.textContent = t("keys.create.generating", "生成中…");
         }
         try {
-          const res = await fetch(API + "/keys", {
+          const data = await Anotify.api(API + "/keys", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            credentials: "same-origin",
             body: JSON.stringify({ name: name, scopes: scopes }),
           });
-          if (!res.ok) {
-            throw new Error(await window.Anotify.errorMessage(res));
-          }
-          const data = await res.json();
           NEW_KEY_PLAIN = data.key || data.plaintext || "";
           if (!NEW_KEY_PLAIN)
             throw new Error(t("keys.error.no_plaintext", "服务端未返回 Key 明文"));
@@ -1099,7 +1089,7 @@
         } catch (e) {
           errEl.textContent = t("keys.error.create_failed", "创建失败：{msg}").replace(
             "{msg}",
-            e.message,
+            Anotify.errorFacts(e).copy,
           );
           errEl.classList.remove("hidden");
         } finally {

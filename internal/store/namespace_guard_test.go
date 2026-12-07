@@ -43,6 +43,11 @@ var nsScopedExtras = []nsScopedCase{
 	{"GetNamespaceBySlug", 1},
 	{"MessageStatsAll", 1},
 	{"CreateTasks", 1},
+	{"ListEventsInNamespaces", 1},
+	{"ListEventsBeforeInNamespaces", 1},
+	{"SummarizeTracesInNamespaces", 1},
+	{"CountTasksByPhaseByNamespace", 1},
+	{"AuthorizeNamespaces", 2},
 }
 
 // nsScopedExempt 登记「签名看着带 ns、但不承担拒绝职责」的方法；空理由就是漏判的藏身处（#924）。

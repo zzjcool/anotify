@@ -4,7 +4,7 @@ package store
 //
 // 契约（.reports/overview-allns-contract.md D3/D4）：`/v1/stats?namespace=*`
 // 的 store 侧只接受**显式**的 nsID 列表（不接 AllNamespaces），口径与单 ns 共用
-// accumulateMessageStats 里的同一份 SQL。本文件钉住五件事：
+// messageStatsAll 里的同一份 SQL。本文件钉住五件事：
 //
 //  1. 逐字段求和 == 两个单 ns 结果之和（total/today/succeededTasks/finishedTasks）；
 //  2. Daily 跨 ns 同日**合并成一行**（不重复计同一天）且升序；
@@ -59,7 +59,7 @@ func seedStatsAllTasks(t *testing.T, db *DB, nsID string, cap *CapabilityVersion
 	}
 }
 
-// mergeDayCountsTest 是**测试侧独立**实现的按 day 求和（不调用生产 mergeDaily）：
+// mergeDayCountsTest 是**测试侧独立**实现的按 day 求和（不调用生产实现）：
 // 用生产实现去验证生产实现等于自己证明自己。
 func mergeDayCountsTest(groups ...[]DayCount) []DayCount {
 	sum := map[string]int{}
@@ -259,7 +259,7 @@ func TestMessageStatsAllRejectsAllNamespacesElement(t *testing.T) {
 //
 // 为什么必须钉住：stats 是首页每次加载都要打到的读路径，events 是最大的表；退化成
 // 全表扫没有任何功能测试能发现（结果一样，只是慢）。断言跑在**生产常量**上
-// （statsTodaySQL / statsTasksSQL / statsDailySQL 是 accumulateMessageStats 实际
+// （statsTodaySQL / statsTasksSQL / statsDailySQL 是 messageStatsAll 实际
 // 执行的语句），所以换谓词/换索引名当场会在这里红。
 //
 // 退化判据用「SEARCH … USING INDEX」而不是简单子串：`SCAN events`（全表扫）与
@@ -267,31 +267,44 @@ func TestMessageStatsAllRejectsAllNamespacesElement(t *testing.T) {
 func TestMessageStatsAggregateQueryPlans(t *testing.T) {
 	db := newTestDB(t)
 	nsID, _ := newTestNS(t, db)
+	nsB, _ := statsAllExtraNS(t, db, "stats-plan-b")
 	insertEventAt(t, db, nsID, localDay(tzFixtureLocations()[0], 9, 0, 0))
 
 	now := localDay(tzFixtureLocations()[0], 12, 0, 0)
-	plans := map[string][]string{
-		"total": explainQueryPlan(t, db, statsTotalSQL, nsID),
-		"today": explainQueryPlan(t, db, statsTodaySQL, nsID, startOfLocalDayUnix(now)),
-		"tasks": explainQueryPlan(t, db, statsTasksSQL, TaskSucceeded, nsID, TaskSucceeded, TaskFailed, TaskCancelled, TaskAbandoned),
-		"daily": explainQueryPlan(t, db, statsDailySQL, 0, nsID, 0),
+	plansByWidth := map[string]map[string][]string{
+		"单 ns": {
+			"total": explainQueryPlan(t, db, statsSQL(statsTotalSQL, 1), nsID),
+			"today": explainQueryPlan(t, db, statsSQL(statsTodaySQL, 1), nsID, startOfLocalDayUnix(now)),
+			"tasks": explainQueryPlan(t, db, statsSQL(statsTasksSQL, 1), TaskSucceeded, nsID, TaskSucceeded, TaskFailed, TaskCancelled, TaskAbandoned),
+			"daily": explainQueryPlan(t, db, statsSQL(statsDailySQL, 1), 0, nsID, 0),
+		},
+		"跨 ns": {
+			"total": explainQueryPlan(t, db, statsSQL(statsTotalSQL, 2), nsID, nsB),
+			"today": explainQueryPlan(t, db, statsSQL(statsTodaySQL, 2), nsID, nsB, startOfLocalDayUnix(now)),
+			"tasks": explainQueryPlan(t, db, statsSQL(statsTasksSQL, 2), TaskSucceeded, nsID, nsB, TaskSucceeded, TaskFailed, TaskCancelled, TaskAbandoned),
+			"daily": explainQueryPlan(t, db, statsSQL(statsDailySQL, 2), 0, nsID, nsB, 0),
+		},
 	}
-	for _, name := range []string{"total", "today", "tasks", "daily"} {
-		t.Logf("%s 计划：%s", name, strings.Join(plans[name], " / "))
+	for width, plans := range plansByWidth {
+		for _, name := range []string{"total", "today", "tasks", "daily"} {
+			t.Logf("%s %s 计划：%s", width, name, strings.Join(plans[name], " / "))
+		}
 	}
 
-	for _, tc := range []struct{ stmt, index string }{
-		{"today", "idx_events_retention"},
-		{"daily", "idx_events_retention"},
-		{"tasks", "idx_tasks_retention"},
-	} {
-		plan := strings.Join(plans[tc.stmt], "\n")
-		if !strings.Contains(plan, tc.index) {
-			t.Fatalf("%s 查询没有走 %s（会退化成全表/索引全扫）:\n%s", tc.stmt, tc.index, plan)
-		}
-		for _, line := range plans[tc.stmt] {
-			if strings.Contains(line, "SCAN events") || strings.Contains(line, "SCAN tasks") {
-				t.Fatalf("%s 查询计划里有全表/索引全扫，会随事件量线性变慢:\n%s", tc.stmt, plan)
+	for width, plans := range plansByWidth {
+		for _, tc := range []struct{ stmt, index string }{
+			{"today", "idx_events_retention"},
+			{"daily", "idx_events_retention"},
+			{"tasks", "idx_tasks_retention"},
+		} {
+			plan := strings.Join(plans[tc.stmt], "\n")
+			if !strings.Contains(plan, tc.index) {
+				t.Fatalf("%s/%s 查询没有走 %s（会退化成全表/索引全扫）:\n%s", width, tc.stmt, tc.index, plan)
+			}
+			for _, line := range plans[tc.stmt] {
+				if strings.Contains(line, "SCAN events") || strings.Contains(line, "SCAN tasks") {
+					t.Fatalf("%s/%s 查询计划里有全表/索引全扫，会随事件量线性变慢:\n%s", width, tc.stmt, plan)
+				}
 			}
 		}
 	}
