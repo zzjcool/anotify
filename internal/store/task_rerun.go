@@ -22,8 +22,8 @@ type RerunInputs struct {
 // CreateRerunTask 以原任务钉住的输入建一条新任务（原行一个字段都不动）；新任务的 trace
 // 继承原任务（#880）：重跑是同一件事的下一次人工尝试，不是一件新事。
 func (d *DB) CreateRerunTask(ctx context.Context, in RerunInputs) (*Task, error) {
-	if in.NamespaceID == "" || in.NamespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(in.NamespaceID); err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(in.TaskID) == "" {
 		return nil, fmt.Errorf("create rerun task: empty task id")
@@ -45,7 +45,7 @@ func (d *DB) CreateRerunTask(ctx context.Context, in RerunInputs) (*Task, error)
 	defer func() { _ = tx.Rollback() }()
 	ex := txExec{tx: tx}
 
-	if err := requireNamespaceOn(ctx, ex, in.NamespaceID); err != nil {
+	if err := requireNamespaceExistsOn(ctx, ex, in.NamespaceID); err != nil {
 		return nil, err
 	}
 	orig, err := getTaskOn(ctx, ex, in.NamespaceID, in.TaskID)
@@ -108,8 +108,8 @@ func (d *DB) CreateRerunTask(ctx context.Context, in RerunInputs) (*Task, error)
 }
 
 func getTaskOn(ctx context.Context, ex queryExec, namespaceID, id string) (*Task, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := ex.queryContext(ctx,
 		`SELECT `+taskColumns+` FROM tasks WHERE namespace_id = ? AND id = ?`, namespaceID, id)

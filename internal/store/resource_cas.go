@@ -41,8 +41,8 @@ type JoinPatch struct {
 
 // UpdateCapability checks live namespace/name/UID/revision and changes the row and projection atomically.
 func (d *DB) UpdateCapability(ctx context.Context, namespaceID, name string, version int, patch CapabilityPatch, expectedVersion string) (*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return nil, err
@@ -145,8 +145,8 @@ func joinTargetInNext(to string, next []string) bool {
 
 // DeleteCapability hides all visible versions, retaining pinned bodies and incoming references; 被已生效安装的 requires 依赖时返回 *CapabilityLockedError（409），整事务 0 写。
 func (d *DB) DeleteCapability(ctx context.Context, namespaceID, name, expectedVersion string) error {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
 	}
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return err
@@ -201,8 +201,8 @@ type SourcePatch struct {
 }
 
 func (d *DB) UpdateSourceByName(ctx context.Context, namespaceID, name string, patch SourcePatch, expectedVersion string) (*Source, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return nil, err
@@ -241,8 +241,8 @@ func (d *DB) UpdateSourceByName(ctx context.Context, namespaceID, name string, p
 }
 
 func (d *DB) DeleteSourceByName(ctx context.Context, namespaceID, name, expectedVersion string) error {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
 	}
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return err

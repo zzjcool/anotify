@@ -122,8 +122,8 @@ func (d *DB) InsertEvent(ctx context.Context, e *Event, now int64, windowSec int
 	if e == nil {
 		return false, fmt.Errorf("insert event: nil")
 	}
-	if e.NamespaceID == "" || e.NamespaceID == AllNamespaces {
-		return false, ErrNamespaceRequired
+	if err := requireNamespace(e.NamespaceID); err != nil {
+		return false, err
 	}
 	if e.Source == "" || e.Type == "" {
 		return false, fmt.Errorf("insert event: source and type required")
@@ -298,8 +298,8 @@ func insertPruneFactEventOn(ctx context.Context, ex queryExec, e *Event) error {
 	if e == nil {
 		return fmt.Errorf("insert prune event: nil")
 	}
-	if e.NamespaceID == "" || e.NamespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(e.NamespaceID); err != nil {
+		return err
 	}
 	if e.TraceID == "" {
 		return fmt.Errorf("insert prune event: empty trace_id")
@@ -442,8 +442,8 @@ func scanEventRow(rows *sql.Rows) (*Event, error) {
 
 // GetEvent 按 (namespaceID, id) 取事件；未命中返回 ErrNotFound。
 func (d *DB) GetEvent(ctx context.Context, namespaceID, id string) (*Event, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+eventColumns+` FROM events WHERE namespace_id = ? AND id = ?`, namespaceID, id)
@@ -462,8 +462,8 @@ func (d *DB) GetEvent(ctx context.Context, namespaceID, id string) (*Event, erro
 
 // GetEventByTrace 取某 trace 的第一条事件（真实事件优先于剪枝留痕）；未命中 ErrNotFound。
 func (d *DB) GetEventByTrace(ctx context.Context, namespaceID, traceID string) (*Event, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+eventColumns+` FROM events
@@ -500,8 +500,8 @@ func (d *DB) ListEvents(ctx context.Context, namespaceID, traceID, source string
 //   - 自动（空）：事件流（无 traceId、无 source）**不含**试跑——人工动作不该冒充外部输入；
 //     按 trace / 按 source 查时保留（试跑是真实运行，trace 全景必须完整）。
 func (d *DB) ListEventsWithOrigin(ctx context.Context, namespaceID, traceID, source, origin string, limit int) ([]*Event, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if origin != "" && !IsEventOrigin(origin) {
 		return nil, fmt.Errorf("list events: origin %q 不在封闭集合内（source/test）", origin)

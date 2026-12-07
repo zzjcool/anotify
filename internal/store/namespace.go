@@ -46,6 +46,15 @@ var (
 	ErrLastNamespace = errors.New("store: cannot delete the last namespace of the deployment")
 )
 
+// requireNamespace 是本包**唯一**的「这个值能不能当作用域」判据（#924）：隔离是租户边界，
+// 靠 100 多处手写字面量维持时漏一处就是跨 ns 读。`*` 是 wire 写法，server 展开后才进 store。
+func requireNamespace(namespaceID string) error {
+	if namespaceID == "" || namespaceID == AllNamespaces {
+		return ErrNamespaceRequired
+	}
+	return nil
+}
+
 // CrossNamespaceError 是 I11（跨命名空间不引用）的违反。
 //
 // 为什么要有独立错误类型而不是拼字符串：HTTP 层要把这四处违反一律翻成 400
@@ -116,8 +125,8 @@ func (d *DB) DefaultNamespaceID(ctx context.Context) (string, error) {
 
 // GetNamespace 按 id 取命名空间；不存在返回 ErrNamespaceNotFound（HTTP 404）。
 func (d *DB) GetNamespace(ctx context.Context, id string) (*Namespace, error) {
-	if id == "" || id == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(id); err != nil {
+		return nil, err
 	}
 	var ns Namespace
 	err := d.cachedQueryRowContext(ctx,
@@ -137,8 +146,8 @@ func (d *DB) GetNamespace(ctx context.Context, id string) (*Namespace, error) {
 // 和 GetNamespace 一样只读身份列（四个计数字段恒 0）：请求路径上的 slug/id 解析
 // 只能用它，列表页的计数只能来自 ListNamespaces（#806）。
 func (d *DB) GetNamespaceBySlug(ctx context.Context, slug string) (*Namespace, error) {
-	if slug == "" || slug == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(slug); err != nil {
+		return nil, err
 	}
 	var ns Namespace
 	err := d.cachedQueryRowContext(ctx,

@@ -43,8 +43,8 @@ type EdgeTarget struct {
 // `name` / `name@version` 两种写法都由调用方用 ResolveRef 解析）。
 // 入口边：fromRef 是源名，返回该源的 targets 投影。
 func (d *DB) EdgesFrom(ctx context.Context, namespaceID string, fromIsSource bool, fromRef string) ([]EdgeTarget, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	fromRef = strings.TrimSpace(fromRef)
 	if fromRef == "" {
@@ -76,8 +76,8 @@ func (d *DB) ListEdges(ctx context.Context, namespaceID string) ([]Edge, error) 
 
 // listEdgesOn 是 ListEdges 的 ex 版（事务内的读必须看到本事务刚写的行）。
 func listEdgesOn(ctx context.Context, ex queryExec, namespaceID string) ([]Edge, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := ex.queryContext(ctx,
 		`SELECT namespace_id, from_is_source, from_ref, to_ref, created_at
@@ -109,8 +109,8 @@ func (d *DB) ReplaceCapabilityEdges(ctx context.Context, c *CapabilityVersion) e
 	if c == nil {
 		return fmt.Errorf("replace capability edges: nil capability")
 	}
-	if c.NamespaceID == "" || c.NamespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(c.NamespaceID); err != nil {
+		return err
 	}
 	if strings.TrimSpace(c.Name) == "" {
 		return fmt.Errorf("%w: empty capability name", ErrRefUnresolved)
@@ -137,8 +137,8 @@ func (d *DB) ReplaceSourceEdges(ctx context.Context, s *Source) error {
 	if s == nil {
 		return fmt.Errorf("replace source edges: nil source")
 	}
-	if s.NamespaceID == "" || s.NamespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(s.NamespaceID); err != nil {
+		return err
 	}
 	if strings.TrimSpace(s.Name) == "" {
 		return fmt.Errorf("replace source edges: empty source name")

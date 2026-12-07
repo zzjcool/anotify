@@ -319,8 +319,8 @@ func validateResultManifestOn(ctx context.Context, ex queryExec, taskID string, 
 
 // ListArtifactManifest reads exact retained attempt metadata including expired copies. Empty lists are real [], not a fabricated success from missing bytes.
 func (d *DB) ListArtifactManifest(ctx context.Context, namespaceID, taskID string, attempt int) ([]ArtifactManifestEntry, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.QueryContext(ctx, `SELECT task_id,attempt,namespace_id,capability_id,path,sha256,size,object_id,published_at,expires_at,expired_at,result_ref FROM task_artifact_manifests WHERE namespace_id=? AND task_id=? AND attempt=? ORDER BY path`, namespaceID, taskID, attempt)
 	if err != nil {
@@ -349,8 +349,8 @@ func (d *DB) ListArtifactManifest(ctx context.Context, namespaceID, taskID strin
 // download hands out a deterministic safe basename and a leading expired row never masks a later live one.
 // Borrowed bytes are impossible: the scan is restricted to this taskId + its current reported attempt.
 func (d *DB) GetTaskArtifactDownload(ctx context.Context, namespaceID, taskID, sha256 string, now int64) (*ArtifactManifestEntry, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if !protocol.ValidArtifactSHA256(sha256) {
 		return nil, ErrNotFound

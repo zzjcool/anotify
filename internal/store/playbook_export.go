@@ -37,8 +37,8 @@ func (d *DB) GetPlaybookReleaseExportGroup(ctx context.Context, namespaceID, slu
 
 // playbookReleaseExport 是全量 / 按组导出的共读路径（valuesDigest 为空 = 不筛）。
 func (d *DB) playbookReleaseExport(ctx context.Context, namespaceID, slug, release, valuesDigest string) (*PlaybookReleaseExport, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	row, err := d.GetPlaybook(ctx, namespaceID, slug)
 	if err != nil {
@@ -95,12 +95,12 @@ func (d *DB) playbookReleaseExport(ctx context.Context, namespaceID, slug, relea
 
 // PlaybookInstallPinned 按 (install_id, seq) 读出安装时快照（#551），返回每个 install 的有序切片（顺序就是回执 created.pinned 的顺序，不重排）；老回执没有行 → 该 install 不在 map 里（调用方按 ErrPlaybookSnapshotMissing 处理）。
 func (d *DB) PlaybookInstallPinned(ctx context.Context, namespaceID string, installIDs []string) (map[string][]playbook.PinnedRef, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
 	out := map[string][]playbook.PinnedRef{}
 	if len(installIDs) == 0 {
 		return out, nil // 不拼 `IN ()`
-	}
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT install_id, ref_kind, name, obj_kind, version, digest

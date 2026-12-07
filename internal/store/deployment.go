@@ -139,8 +139,8 @@ func artifactOf(c *CapabilityVersion) (*Artifact, error) {
 // 内容寻址：同一个 digest 在同一命名空间里最多命中一行能力（UNIQUE(namespace_id, digest)）。
 // 没有 run 的行命中时返回 ErrArtifactNotFound ——它没有可推的产物。
 func (d *DB) GetArtifactByDigest(ctx context.Context, namespaceID, digest string) (*Artifact, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	digest = strings.TrimSpace(digest)
 	if digest == "" {
@@ -186,8 +186,8 @@ func (d *DB) ListArtifacts(ctx context.Context, namespaceID, capabilityID string
 // nodeIDs 为空是 no-op（不是错误）：控制台要部署的机器集合可能被筛空了。
 // 已存在的 (node, capability, digest) 视为幂等 no-op：重复点部署不该把绿标打回灰。
 func (d *DB) CreateDeployments(ctx context.Context, namespaceID, capabilityID, digest string, nodeIDs []string) ([]*Deployment, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if capabilityID == "" {
 		return nil, fmt.Errorf("create deployments: empty capability_id")
@@ -288,6 +288,9 @@ func (d *DB) CreateDeployments(ctx context.Context, namespaceID, capabilityID, d
 
 // GetDeploymentByNodeCapability 取一条部署（同一 (node, capability) 至多一行）。
 func (d *DB) GetDeploymentByNodeCapability(ctx context.Context, namespaceID, nodeID, capabilityID string) (*Deployment, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
 	return d.scanDeployment(ctx,
 		deploymentSelect+` WHERE c.deleted_at IS NULL AND d.namespace_id = ? AND d.node_id = ? AND d.capability_id = ?`,
 		namespaceID, nodeID, capabilityID)
@@ -295,6 +298,9 @@ func (d *DB) GetDeploymentByNodeCapability(ctx context.Context, namespaceID, nod
 
 // GetDeployment 按 id 取一条部署。
 func (d *DB) GetDeployment(ctx context.Context, namespaceID, id string) (*Deployment, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
 	return d.scanDeployment(ctx, deploymentSelect+` WHERE c.deleted_at IS NULL AND d.namespace_id = ? AND d.id = ?`, namespaceID, id)
 }
 
@@ -398,8 +404,8 @@ type DeploymentFilter struct {
 
 // ListDeployments 列出部署。
 func (d *DB) ListDeployments(ctx context.Context, namespaceID string, f DeploymentFilter) ([]*Deployment, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	var where []string
 	args := []any{namespaceID}
@@ -448,8 +454,8 @@ func (d *DB) ListDeployments(ctx context.Context, namespaceID string, f Deployme
 //
 // 只看活行：能力版本行被软删（deleted_at）后，指向它的部署不该再出现在状态里。
 func (d *DB) ListDeploymentsByCapabilityName(ctx context.Context, namespaceID, name string) ([]*Deployment, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -491,6 +497,9 @@ func (d *DB) DeleteDeployment(ctx context.Context, namespaceID, id string) (*Dep
 
 // MarkDeployResult 落一条来自节点 apply 帧的结果（只碰 observed 三列）。
 func (d *DB) MarkDeployResult(ctx context.Context, namespaceID, deployID, state, reason string) error {
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
+	}
 	// pending 也是合法目标：中枢重连时把“要重新下发”的行标回 pending（中枢覆盖语义）。
 	if state != DeploymentApplied && state != DeploymentFailed &&
 		state != DeploymentLocal && state != DeploymentPending {
@@ -550,6 +559,9 @@ type DeploymentResultInputs struct {
 // 旧内部 MarkDeployResult 保留给现存调用方，但新 wire 消费者只能走这里；
 // 不允许 Get/precheck 后裸 Mark。
 func (d *DB) MarkDeployResultAuthorized(ctx context.Context, auth NodeAuthorization, in DeploymentResultInputs) error {
+	if err := requireNamespace(in.NamespaceID); err != nil {
+		return err
+	}
 	if in.State != DeploymentApplied && in.State != DeploymentFailed {
 		return fmt.Errorf("%w: deployment result state 只允许 applied | failed，得到 %q", ErrInvalidTransition, in.State)
 	}
@@ -755,8 +767,8 @@ type DeploymentDelivery struct {
 // 就把期望的那份推下去——部署是中枢下发的，这里不做“本地变体”协商，直接覆盖。
 // 同时补上了「部署时节点离线」那条路径（原来只有注释说会补推，代码里没有）。
 func (d *DB) DeploymentsForNode(ctx context.Context, namespaceID, nodeID string) ([]*DeploymentDelivery, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.QueryContext(ctx,
 		`SELECT d.id, c.id, c.name, c.version, `+deploymentDigestSQL+`, c.spec

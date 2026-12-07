@@ -174,8 +174,8 @@ func (d *DB) CreateSource(ctx context.Context, s *Source) error {
 	if s == nil {
 		return fmt.Errorf(SourceWritePrefixCreate + "nil")
 	}
-	if s.NamespaceID == "" || s.NamespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(s.NamespaceID); err != nil {
+		return err
 	}
 	if err := sourcespec.ValidateName(s.Name); err != nil {
 		return fmt.Errorf(SourceWritePrefixCreate+"%w", err)
@@ -391,8 +391,8 @@ func nullableUnix(v *int64) any {
 
 // ListSources 列出命名空间内的全部源（按创建时间倒序）；空列表返回 []。
 func (d *DB) ListSources(ctx context.Context, namespaceID string) ([]*Source, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+sourceColumns+` FROM sources WHERE namespace_id = ? ORDER BY created_at DESC, id DESC`,
@@ -419,8 +419,8 @@ func (d *DB) ListSources(ctx context.Context, namespaceID string) ([]*Source, er
 // 只比较排序键，不做 OFFSET：跨页插入/删除不会让同一行出现两次或被跳过；
 // 同秒批量创建的源靠 id 破平局（created_at 相同的行不会在页边界抖动）。
 func (d *DB) ListSourcesPage(ctx context.Context, namespaceID string, afterAt int64, afterID string, limit int) ([]*Source, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	query := `SELECT ` + sourceColumns + ` FROM sources WHERE namespace_id = ?`
 	args := []any{namespaceID}
@@ -447,8 +447,8 @@ func (d *DB) ListSourcesPage(ctx context.Context, namespaceID string, afterAt in
 }
 
 func (d *DB) GetSource(ctx context.Context, namespaceID, id string) (*Source, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+sourceColumns+` FROM sources WHERE namespace_id = ? AND id = ?`, namespaceID, id)
@@ -467,8 +467,8 @@ func (d *DB) GetSource(ctx context.Context, namespaceID, id string) (*Source, er
 
 // 入口边的左端是**源名**（没有 source_id 可 join），所以按名字取是触发路径的常态。
 func (d *DB) GetSourceByName(ctx context.Context, namespaceID, name string) (*Source, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+sourceColumns+` FROM sources WHERE namespace_id = ? AND name = ?`, namespaceID, name)
@@ -523,8 +523,8 @@ func (d *DB) UpdateSource(ctx context.Context, s *Source) error {
 	if s == nil || s.ID == "" {
 		return fmt.Errorf(SourceWritePrefixUpdate + "missing id")
 	}
-	if s.NamespaceID == "" || s.NamespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(s.NamespaceID); err != nil {
+		return err
 	}
 	if s.ResourceVersion <= 0 {
 		return ErrResourceVersionRequired
@@ -643,8 +643,8 @@ func (d *DB) updateSourceOn(ctx context.Context, ex queryExec, cur, s *Source, t
 
 // DeleteSource is the immutable-ID CAS entry; HTTP name paths use DeleteSourceByName.
 func (d *DB) DeleteSource(ctx context.Context, namespaceID, id string, expectedRV int64) error {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
 	}
 	if expectedRV <= 0 {
 		return ErrResourceVersionRequired

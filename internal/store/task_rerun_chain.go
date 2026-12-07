@@ -31,8 +31,8 @@ const rerunAttemptIndexesSQL = `
 // 序号**不保证唯一**：同一任务被重跑两次就是分叉，两条都是 2（见
 // TestRerunAttemptIndexesFork）。它回答的是「第几轮」，不是「第几条」。
 func (d *DB) RerunAttemptIndexes(ctx context.Context, namespaceID string, taskIDs []string) (map[string]int, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	out := make(map[string]int, len(taskIDs))
 	if len(taskIDs) == 0 {
@@ -70,8 +70,8 @@ const relatedRerunEdgesSQL = `SELECT id, rerun_of FROM tasks WHERE namespace_id 
 // 代价（#880 review 实测，100k 任务行 / 1 条边）：加迁移块 28 的部分索引前 38–67ms（`SCAN
 // tasks`，跟任务行数走），加后 0.3–0.7ms。sqlite_stat1 清空时退回 ~37ms，30s 后自愈。
 func (d *DB) RelatedRerunTraces(ctx context.Context, namespaceID, traceID string) ([]string, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if traceID == "" {
 		return nil, fmt.Errorf("related rerun traces: empty trace id")

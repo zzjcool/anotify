@@ -92,8 +92,8 @@ func (d *DB) GetCapabilityLatest(ctx context.Context, namespaceID, name string) 
 
 // getCapabilityLatestOn 是 GetCapabilityLatest 的 ex 版（事务内外共用一份 SQL）。
 func getCapabilityLatestOn(ctx context.Context, ex queryExec, namespaceID, name string) (*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	return scanCapabilityOn(ctx, ex,
 		`SELECT `+capabilityColumns+` FROM capability_versions
@@ -177,8 +177,8 @@ func (d *DB) ResolveRefs(ctx context.Context, namespaceID string, refs []string)
 // resolveRefOn 是 ResolveRef 的 ex 版：事务内的引用解析必须走它，
 // 否则「同一次提交里刚建的那个能力」在边校验阶段是看不见的。
 func resolveRefOn(ctx context.Context, ex queryExec, namespaceID, ref string) (*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	name, version, pinned := SplitRef(ref)
 	if name == "" {

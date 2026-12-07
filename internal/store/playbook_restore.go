@@ -104,8 +104,8 @@ type restorePendingSource struct {
 // 顺序固定（判据先于写）：读包 → 取该参数组的回执 → already? → 取快照 → 逐对象判定 → 有问题就在
 // 第一条 INSERT 之前返回 → 建能力 → 写回执 + 快照 → 写审计 → COMMIT。
 func (d *DB) RestorePlaybookRelease(ctx context.Context, namespaceID, slug, release, valuesDigest, actorID string) (*playbook.Receipt, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	slug = strings.TrimSpace(slug)
 	if slug == "" {
@@ -549,8 +549,8 @@ func insertPlaybookRestoreAuditOn(ctx context.Context, ex queryExec, namespaceID
 
 // ListPlaybookInstallAudit 读一个实例的审计行（按时间正序：复原次数是十位量级）。
 func (d *DB) ListPlaybookInstallAudit(ctx context.Context, namespaceID, slug, release string) ([]*PlaybookInstallAuditEntry, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.queryContext(ctx,
 		`SELECT id, namespace_id, playbook_id, playbook_slug, release, install_id, action, actor_id, detail, created_at
