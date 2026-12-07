@@ -237,32 +237,32 @@ func (d *DB) SettleJoin(ctx context.Context, in JoinSettlement) (bool, error) {
 	if len(in.Dispatch.Tasks) > 0 && in.Dispatch.Tasks[0] != nil {
 		joinTaskID = sql.NullString{String: in.Dispatch.Tasks[0].ID, Valid: true}
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("join settle: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx,
-		`UPDATE task_joins SET settled_at = ?, join_task_id = ?
+	var retv0 bool
+	if err := d.writeTx(ctx, "join settle", func(ex txExec) error {
+		res, err := ex.execContext(ctx,
+			`UPDATE task_joins SET settled_at = ?, join_task_id = ?
 		  WHERE parent_task_id = ? AND settled_at IS NULL`,
-		in.Now, joinTaskID, in.ParentTaskID)
-	if err != nil {
-		return false, fmt.Errorf("join settle %s: cas: %w", in.ParentTaskID, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("join settle %s: rows: %w", in.ParentTaskID, err)
-	}
-	if n == 0 {
-		return false, nil
-	}
-	if err := d.createOutcomeDispatchTx(ctx, tx, in.Dispatch); err != nil {
+			in.Now, joinTaskID, in.ParentTaskID)
+		if err != nil {
+			return fmt.Errorf("join settle %s: cas: %w", in.ParentTaskID, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("join settle %s: rows: %w", in.ParentTaskID, err)
+		}
+		if n == 0 {
+			retv0 = false
+			return nil
+		}
+		if err := d.createOutcomeDispatchTx(ctx, ex.tx, in.Dispatch); err != nil {
+			return err
+		}
+		retv0 = true
+		return nil
+	}); err != nil {
 		return false, err
 	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("join settle %s: commit: %w", in.ParentTaskID, err)
-	}
-	return true, nil
+	return retv0, nil
 }
 
 func (d *DB) recordJoinIntentTx(ctx context.Context, ex txExec, rec *EmitRecord, tasks []*Task, now int64) error {

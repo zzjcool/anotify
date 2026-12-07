@@ -12,17 +12,6 @@ import (
 	"github.com/zzjcool/anotify/internal/sourcespec"
 )
 
-func requireCASRow(result sql.Result, uid string, revision int64) error {
-	n, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("resource CAS rows: %w", err)
-	}
-	if n != 1 {
-		return resourceVersionConflict(uid, revision)
-	}
-	return nil
-}
-
 // CapabilityPatch covers the non-content exceptions. Nil means omitted; empty clears.
 type CapabilityPatch struct {
 	DisplayName *string
@@ -47,32 +36,31 @@ func (d *DB) UpdateCapability(ctx context.Context, namespaceID, name string, ver
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return nil, err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("update capability: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	var cur *CapabilityVersion
-	if version > 0 {
-		cur, err = getCapabilityOn(ctx, ex, namespaceID, name, version)
-	} else {
-		cur, err = getCapabilityLatestOn(ctx, ex, namespaceID, name)
-	}
-	if err != nil {
+	var retv0 *CapabilityVersion
+	if err := d.writeTx(ctx, "update capability", func(ex txExec) error {
+		var err error
+		var cur *CapabilityVersion
+		if version > 0 {
+			cur, err = getCapabilityOn(ctx, ex, namespaceID, name, version)
+		} else {
+			cur, err = getCapabilityLatestOn(ctx, ex, namespaceID, name)
+		}
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, cur.ID, cur.ResourceVersion); err != nil {
+			return err
+		}
+		updated, err := updateCapabilityOn(ctx, ex, cur, patch)
+		if err != nil {
+			return err
+		}
+		retv0 = updated
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if err := checkResourceVersion(expectedVersion, cur.ID, cur.ResourceVersion); err != nil {
-		return nil, err
-	}
-	updated, err := updateCapabilityOn(ctx, ex, cur, patch)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("update capability: commit: %w", err)
-	}
-	return updated, nil
+	return retv0, nil
 }
 
 func updateCapabilityOn(ctx context.Context, ex queryExec, cur *CapabilityVersion, patch CapabilityPatch) (*CapabilityVersion, error) {
@@ -151,45 +139,38 @@ func (d *DB) DeleteCapability(ctx context.Context, namespaceID, name, expectedVe
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("delete capability: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	cur, err := getCapabilityLatestOn(ctx, ex, namespaceID, name)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceVersion(expectedVersion, cur.ID, cur.ResourceVersion); err != nil {
-		return err
-	}
-	consumers, err := capabilityConsumersOn(ctx, ex, namespaceID, name)
-	if err != nil {
-		return fmt.Errorf("delete capability: %w", err)
-	}
-	if len(consumers) > 0 {
-		return &CapabilityLockedError{Capability: name, Consumers: consumers}
-	}
-	res, err := ex.execContext(ctx, `UPDATE capability_versions SET deleted_at = ?, resource_version = resource_version + 1
+	return d.writeTx(ctx, "delete capability", func(ex txExec) error {
+		cur, err := getCapabilityLatestOn(ctx, ex, namespaceID, name)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, cur.ID, cur.ResourceVersion); err != nil {
+			return err
+		}
+		consumers, err := capabilityConsumersOn(ctx, ex, namespaceID, name)
+		if err != nil {
+			return fmt.Errorf("delete capability: %w", err)
+		}
+		if len(consumers) > 0 {
+			return &CapabilityLockedError{Capability: name, Consumers: consumers}
+		}
+		res, err := ex.execContext(ctx, `UPDATE capability_versions SET deleted_at = ?, resource_version = resource_version + 1
 		WHERE namespace_id = ? AND name = ? AND id = ? AND resource_version = ? AND deleted_at IS NULL`, Now(), namespaceID, name, cur.ID, cur.ResourceVersion)
-	if err != nil {
-		return fmt.Errorf("delete capability: %w", err)
-	}
-	if err := requireCASRow(res, cur.ID, cur.ResourceVersion); err != nil {
-		return err
-	}
-	if _, err := ex.execContext(ctx, `UPDATE capability_versions SET deleted_at = ?, resource_version = resource_version + 1
+		if err != nil {
+			return fmt.Errorf("delete capability: %w", err)
+		}
+		if err := requireCASRow(res, cur.ID, cur.ResourceVersion); err != nil {
+			return err
+		}
+		if _, err := ex.execContext(ctx, `UPDATE capability_versions SET deleted_at = ?, resource_version = resource_version + 1
 		WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL`, Now(), namespaceID, name); err != nil {
-		return fmt.Errorf("delete capability versions: %w", err)
-	}
-	if _, err := ex.execContext(ctx, `DELETE FROM edges WHERE namespace_id = ? AND from_is_source = 0 AND from_ref = ?`, namespaceID, name); err != nil {
-		return fmt.Errorf("delete capability projection: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("delete capability: commit: %w", err)
-	}
-	return nil
+			return fmt.Errorf("delete capability versions: %w", err)
+		}
+		if _, err := ex.execContext(ctx, `DELETE FROM edges WHERE namespace_id = ? AND from_is_source = 0 AND from_ref = ?`, namespaceID, name); err != nil {
+			return fmt.Errorf("delete capability projection: %w", err)
+		}
+		return nil
+	})
 }
 
 // SourcePatch distinguishes omitted fields from explicit empty values; identity/kind are not writable.
@@ -207,37 +188,35 @@ func (d *DB) UpdateSourceByName(ctx context.Context, namespaceID, name string, p
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return nil, err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("update source by name: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	cur, err := getSourceByNameOn(ctx, ex, namespaceID, name)
-	if err != nil {
+	var retv0 *Source
+	if err := d.writeTx(ctx, "update source by name", func(ex txExec) error {
+		cur, err := getSourceByNameOn(ctx, ex, namespaceID, name)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, cur.ID, cur.ResourceVersion); err != nil {
+			return err
+		}
+		updated := *cur
+		updated.Config = patch.Config
+		if patch.DisplayName != nil {
+			updated.DisplayName = *patch.DisplayName
+		}
+		if patch.Targets != nil {
+			updated.Targets = *patch.Targets
+		}
+		if patch.Enabled != nil {
+			updated.Enabled = *patch.Enabled
+		}
+		if err := d.updateSourceOn(ctx, ex, cur, &updated, patch.Targets != nil); err != nil {
+			return err
+		}
+		retv0 = &updated
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if err := checkResourceVersion(expectedVersion, cur.ID, cur.ResourceVersion); err != nil {
-		return nil, err
-	}
-	updated := *cur
-	updated.Config = patch.Config
-	if patch.DisplayName != nil {
-		updated.DisplayName = *patch.DisplayName
-	}
-	if patch.Targets != nil {
-		updated.Targets = *patch.Targets
-	}
-	if patch.Enabled != nil {
-		updated.Enabled = *patch.Enabled
-	}
-	if err := d.updateSourceOn(ctx, ex, cur, &updated, patch.Targets != nil); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("update source by name: commit: %w", err)
-	}
-	return &updated, nil
+	return retv0, nil
 }
 
 func (d *DB) DeleteSourceByName(ctx context.Context, namespaceID, name, expectedVersion string) error {
@@ -247,26 +226,19 @@ func (d *DB) DeleteSourceByName(ctx context.Context, namespaceID, name, expected
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("delete source by name: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	cur, err := getSourceByNameOn(ctx, ex, namespaceID, name)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceVersion(expectedVersion, cur.ID, cur.ResourceVersion); err != nil {
-		return err
-	}
-	if err := deleteSourceOn(ctx, ex, cur); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("delete source by name: commit: %w", err)
-	}
-	return nil
+	return d.writeTx(ctx, "delete source by name", func(ex txExec) error {
+		cur, err := getSourceByNameOn(ctx, ex, namespaceID, name)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, cur.ID, cur.ResourceVersion); err != nil {
+			return err
+		}
+		if err := deleteSourceOn(ctx, ex, cur); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // NodePatch contains only writable spec; name and machine/authorization facts stay untouched.
@@ -305,55 +277,56 @@ func (d *DB) UpdateNode(ctx context.Context, name string, patch NodePatch, expec
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return nil, err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("update node: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	n, err := getNodeOn(ctx, ex, "name", name)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResourceVersion(expectedVersion, n.ID, n.ResourceVersion); err != nil {
-		return nil, err
-	}
-	cfg, err := nodeConfigOn(ctx, ex, n)
-	if err != nil {
-		return nil, err
-	}
-	if patch.Namespaces != nil {
-		cfg.Namespaces = *patch.Namespaces
-	}
-	if patch.Vars != nil {
-		cfg.Vars = patch.Vars
-	}
-	if patch.Limits != nil {
-		cfg.Limits = patch.Limits
-	}
-	if err := putNodeConfigOn(ctx, ex, cfg, patch.Namespaces != nil || patch.Vars != nil || patch.Limits != nil); err != nil {
-		return nil, err
-	}
-	if patch.Tags != nil {
-		tags := append([]string{}, (*patch.Tags)...)
-		raw, err := json.Marshal(tags)
+	var retv0 *Node
+	if err := d.writeTx(ctx, "update node", func(ex txExec) error {
+		n, err := getNodeOn(ctx, ex, "name", name)
 		if err != nil {
-			return nil, fmt.Errorf("update node tags: %w", err)
+			return err
 		}
-		res, err := ex.execContext(ctx, "UPDATE nodes SET tags = ? WHERE id = ? AND name = ?", string(raw), n.ID, n.Name)
+		if err := checkResourceVersion(expectedVersion, n.ID, n.ResourceVersion); err != nil {
+			return err
+		}
+		cfg, err := nodeConfigOn(ctx, ex, n)
 		if err != nil {
-			return nil, fmt.Errorf("update node tags: %w", err)
+			return err
 		}
-		if err := requireCASRow(res, n.ID, n.ResourceVersion); err != nil {
-			return nil, err
+		if patch.Namespaces != nil {
+			cfg.Namespaces = *patch.Namespaces
 		}
-		n.Tags = tags
+		if patch.Vars != nil {
+			cfg.Vars = patch.Vars
+		}
+		if patch.Limits != nil {
+			cfg.Limits = patch.Limits
+		}
+		if err := putNodeConfigOn(ctx, ex, cfg, patch.Namespaces != nil || patch.Vars != nil || patch.Limits != nil); err != nil {
+			return err
+		}
+		if patch.Tags != nil {
+			tags := append([]string{}, (*patch.Tags)...)
+			raw, err := json.Marshal(tags)
+			if err != nil {
+				return fmt.Errorf("update node tags: %w", err)
+			}
+			res, err := ex.execContext(ctx, "UPDATE nodes SET tags = ? WHERE id = ? AND name = ?", string(raw), n.ID, n.Name)
+			if err != nil {
+				return fmt.Errorf("update node tags: %w", err)
+			}
+			if err := requireCASRow(res, n.ID, n.ResourceVersion); err != nil {
+				return err
+			}
+			n.Tags = tags
+		}
+		if err := ex.commit(); err != nil {
+			return err
+		}
+		n.ResourceVersion = cfg.ResourceVersion
+		retv0 = n
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("update node: commit: %w", err)
-	}
-	n.ResourceVersion = cfg.ResourceVersion
-	return n, nil
+	return retv0, nil
 }
 
 func (d *DB) PutNodeConfigByName(ctx context.Context, name string, cfg *NodeConfig, expectedVersion string) error {
@@ -363,29 +336,25 @@ func (d *DB) PutNodeConfigByName(ctx context.Context, name string, cfg *NodeConf
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("put node config by name: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	n, err := getNodeOn(ctx, ex, "name", name)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceVersion(expectedVersion, n.ID, n.ResourceVersion); err != nil {
-		return err
-	}
-	updated := *cfg
-	updated.NodeID, updated.ResourceVersion = n.ID, n.ResourceVersion
-	if err := putNodeConfigOn(ctx, ex, &updated, true); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("put node config by name: commit: %w", err)
-	}
-	*cfg = updated
-	return nil
+	return d.writeTx(ctx, "put node config by name", func(ex txExec) error {
+		n, err := getNodeOn(ctx, ex, "name", name)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, n.ID, n.ResourceVersion); err != nil {
+			return err
+		}
+		updated := *cfg
+		updated.NodeID, updated.ResourceVersion = n.ID, n.ResourceVersion
+		if err := putNodeConfigOn(ctx, ex, &updated, true); err != nil {
+			return err
+		}
+		if err := ex.commit(); err != nil {
+			return err
+		}
+		*cfg = updated
+		return nil
+	})
 }
 
 func deleteNodeOn(ctx context.Context, ex queryExec, n *Node) error {
@@ -401,23 +370,19 @@ func (d *DB) DeleteNodeByName(ctx context.Context, name, expectedVersion string)
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("delete node by name: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	n, err := getNodeOn(ctx, ex, "name", name)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceVersion(expectedVersion, n.ID, n.ResourceVersion); err != nil {
-		return err
-	}
-	if err := deleteNodeOn(ctx, ex, n); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return d.writeTx(ctx, "delete node by name", func(ex txExec) error {
+		n, err := getNodeOn(ctx, ex, "name", name)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, n.ID, n.ResourceVersion); err != nil {
+			return err
+		}
+		if err := deleteNodeOn(ctx, ex, n); err != nil {
+			return err
+		}
+		return ex.commit()
+	})
 }
 
 func getNamespaceOn(ctx context.Context, ex queryExec, key, value string) (*Namespace, error) {
@@ -456,74 +421,66 @@ func (d *DB) UpdateNamespace(ctx context.Context, slug, displayName, expectedVer
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return nil, err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("update namespace: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	ns, err := getNamespaceOn(ctx, ex, "slug", slug)
-	if err != nil {
+	var retv0 *Namespace
+	if err := d.writeTx(ctx, "update namespace", func(ex txExec) error {
+		ns, err := getNamespaceOn(ctx, ex, "slug", slug)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, ns.ID, ns.ResourceVersion); err != nil {
+			return err
+		}
+		if err := renameNamespaceOn(ctx, ex, ns, displayName); err != nil {
+			return err
+		}
+		retv0 = ns
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if err := checkResourceVersion(expectedVersion, ns.ID, ns.ResourceVersion); err != nil {
-		return nil, err
-	}
-	if err := renameNamespaceOn(ctx, ex, ns, displayName); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("update namespace: commit: %w", err)
-	}
-	return ns, nil
+	return retv0, nil
 }
 
 func (d *DB) DeleteNamespaceByName(ctx context.Context, slug string, force bool, expectedVersion string) error {
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("delete namespace by name: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	ns, err := getNamespaceOn(ctx, ex, "slug", slug)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceVersion(expectedVersion, ns.ID, ns.ResourceVersion); err != nil {
-		return err
-	}
-	if err := deleteNamespaceOn(ctx, ex, ns.ID, force); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return d.writeTx(ctx, "delete namespace by name", func(ex txExec) error {
+		ns, err := getNamespaceOn(ctx, ex, "slug", slug)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, ns.ID, ns.ResourceVersion); err != nil {
+			return err
+		}
+		if err := deleteNamespaceOn(ctx, ex, ns.ID, force); err != nil {
+			return err
+		}
+		return ex.commit()
+	})
 }
 
 func (d *DB) PutNamespaceConfigByName(ctx context.Context, slug string, vars map[string]string, expectedVersion string) (*NamespaceConfig, error) {
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return nil, err
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("put namespace config by name: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	ns, err := getNamespaceOn(ctx, ex, "slug", slug)
-	if err != nil {
+	var retv0 *NamespaceConfig
+	if err := d.writeTx(ctx, "put namespace config by name", func(ex txExec) error {
+		ns, err := getNamespaceOn(ctx, ex, "slug", slug)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceVersion(expectedVersion, ns.ID, ns.ResourceVersion); err != nil {
+			return err
+		}
+		cfg, err := putNamespaceConfigOn(ctx, ex, ns.ID, vars, ns.ResourceVersion)
+		if err != nil {
+			return err
+		}
+		retv0 = cfg
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if err := checkResourceVersion(expectedVersion, ns.ID, ns.ResourceVersion); err != nil {
-		return nil, err
-	}
-	cfg, err := putNamespaceConfigOn(ctx, ex, ns.ID, vars, ns.ResourceVersion)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("put namespace config by name: commit: %w", err)
-	}
-	return cfg, nil
+	return retv0, nil
 }

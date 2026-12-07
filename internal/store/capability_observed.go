@@ -144,6 +144,9 @@ func (d *DB) ObservedForCapability(ctx context.Context, namespaceID, capability 
 }
 
 func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, capabilities []string) (map[string]CapabilityObserved, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
 	out := make(map[string]CapabilityObserved, len(capabilities))
 	args := make([]any, 0, len(capabilities)+1)
 	args = append(args, namespaceID)
