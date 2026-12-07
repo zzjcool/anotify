@@ -71,6 +71,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1001,6 +1002,7 @@ func fakeGreenGuardProblems(src []byte) []string {
 		"TestOpenAPIParitySpecToMux",
 		"TestOpenAPIParityBareMounts",
 		"TestOpenAPIParitySecurity",
+		"TestOpenAPIParityAdminSession",
 		"TestOpenAPIParityDTOFields",
 		"TestOpenAPIParityResponsesAndParams",
 		"TestOpenAPIParityMutations",
@@ -2903,7 +2905,7 @@ var consoleKeyRegistration = map[string]struct {
 // securitySchemeWitness 是「方案 → 真实符号」的固定证人（符号改名即红）。
 var securitySchemeWitness = map[string][]string{
 	"session":      {"internal/auth/session.go:Middleware"},
-	"adminSession": {"internal/auth/admin.go:AdminMiddleware", "internal/auth/session.go:Middleware"},
+	"adminSession": {"internal/auth/admin.go:RequireAdmin", "internal/auth/admin.go:AdminMiddleware", "internal/auth/session.go:Middleware"},
 	"consoleKey":   {"internal/auth/apikey.go:ValidateKey", "internal/api/events.go:EventHandler"},
 	"nodeToken":    {"internal/protocol/emit.go:BearerToken"},
 	"taskToken":    {"internal/protocol/emit.go:BearerToken"},
@@ -2939,6 +2941,8 @@ func securityRegistrationProblems(patterns []routePattern, ops []specOp) []strin
 	if adminErr != nil {
 		problems = append(problems, fmt.Sprintf("admin 中间件证人失效：%v", adminErr))
 	}
+	roleGates, roleGateErrs := serverRoleGates()
+	problems = append(problems, roleGateErrs...)
 
 	// 固定证人：符号改名/删除即红。
 	for _, scheme := range sortedKeys(securitySchemeWitness) {
@@ -2969,13 +2973,17 @@ func securityRegistrationProblems(patterns []routePattern, ops []specOp) []strin
 						op.Method, op.Path, firstLine(reg.Reg), reg.Pos))
 				}
 			case "adminSession":
-				if !strings.Contains(reg.Reg, "adminMW") {
+				switch {
+				case strings.Contains(reg.Reg, "adminMW"):
+					if adminErr == nil {
+						problems = append(problems, adminMiddlewareProblems(adminDef)...)
+					}
+				case reg.Method == "":
 					problems = append(problems, fmt.Sprintf(
 						"security 注册语句：%s %s 声明 adminSession，但注册语句里没有 adminMW（admin 中间件）：%s（%s）",
 						op.Method, op.Path, firstLine(reg.Reg), reg.Pos))
-				}
-				if adminErr == nil {
-					problems = append(problems, adminMiddlewareProblems(adminDef)...)
+				default:
+					problems = append(problems, adminHandlerGateProblems(reg, op, roleGates)...)
 				}
 			case "consoleKey":
 				spec, ok := consoleKeyRegistration[op.Key()]
@@ -3090,6 +3098,258 @@ func firstLine(s string) string {
 		line = line[:160] + "…"
 	}
 	return line
+}
+
+const adminRoleGateCall = "requireAdminRole("
+
+var adminRegHandlerPattern = regexp.MustCompile(`\.([A-Za-z_][A-Za-z0-9_]*)\)`)
+
+type roleGateMethod struct {
+	file      string
+	recv      string
+	name      string
+	firstLine int
+	lastLine  int
+	gate      bool
+	body      string
+}
+
+var (
+	roleGateScanOnce sync.Once
+	roleGateCache    []roleGateMethod
+	roleGateProblems []string
+)
+
+func serverRoleGates() ([]roleGateMethod, []string) {
+	roleGateScanOnce.Do(func() { roleGateCache, roleGateProblems = scanRoleGateMethods() })
+	return roleGateCache, roleGateProblems
+}
+
+func scanRoleGateMethods() ([]roleGateMethod, []string) {
+	entries, err := os.ReadDir(serverPkgDir)
+	if err != nil {
+		return nil, []string{fmt.Sprintf("读不了 %s：%v", serverPkgDir, err)}
+	}
+	var problems []string
+	var out []roleGateMethod
+	fset := token.NewFileSet()
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		path := filepath.Join(serverPkgDir, name)
+		src, err := os.ReadFile(path)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("读不了 %s：%v", path, err))
+			continue
+		}
+		f, err := parser.ParseFile(fset, path, src, 0)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("解析 %s 失败：%v", path, err))
+			continue
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			start, end := fset.Position(fn.Pos()), fset.Position(fn.End())
+			if start.Offset < 0 || end.Offset > len(src) || end.Offset <= start.Offset {
+				problems = append(problems, fmt.Sprintf("%s:%d 的 %s 取不到源码区间", name, start.Line, fn.Name.Name))
+				continue
+			}
+			body := string(src[start.Offset:end.Offset])
+			out = append(out, roleGateMethod{
+				file:      name,
+				recv:      roleGateReceiver(fn),
+				name:      fn.Name.Name,
+				firstLine: start.Line,
+				lastLine:  end.Line,
+				gate:      strings.Contains(body, adminRoleGateCall) || strings.Contains(body, "auth.RequireAdmin("),
+				body:      body,
+			})
+		}
+	}
+	if len(out) == 0 {
+		problems = append(problems, fmt.Sprintf("%s 里没有扫到任何函数 —— 角色闸门扫描器本身坏了", serverPkgDir))
+	}
+	return out, problems
+}
+
+func roleGateReceiver(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return ""
+	}
+	t := fn.Recv.List[0].Type
+	for {
+		switch x := t.(type) {
+		case *ast.StarExpr:
+			t = x.X
+		case *ast.ParenExpr:
+			t = x.X
+		case *ast.Ident:
+			return x.Name
+		default:
+			return ""
+		}
+	}
+}
+
+func adminSessionProblems(patterns []routePattern, ops []specOp) []string {
+	problems := adminRoleGateSourceProblems()
+	facts, scanProblems := serverRoleGates()
+	problems = append(problems, scanProblems...)
+	mux, muxProblems := newProbeMux(patterns)
+	problems = append(problems, muxProblems...)
+	byRaw := map[string]routePattern{}
+	for _, p := range patterns {
+		byRaw[p.Raw] = p
+	}
+	for _, op := range ops {
+		reg, ok := byRaw[probeMatch(mux, op.Method, samplePath(op.Path))]
+		if !ok || reg.Method == "" || strings.Contains(reg.Reg, "adminMW") {
+			continue
+		}
+		problems = append(problems, adminHandlerGateProblems(reg, op, facts)...)
+	}
+	return problems
+}
+
+func adminHandlerGateProblems(reg routePattern, op specOp, facts []roleGateMethod) []string {
+	var problems []string
+	declared := slices.Contains(op.Security, "adminSession")
+	if declared && !strings.Contains(reg.Reg, "sessMW") && !strings.Contains(reg.Reg, ".session(") {
+		problems = append(problems, fmt.Sprintf(
+			"security 注册语句：%s %s 声明 adminSession，但注册语句里没有会话中间件（sessMW / .session(）：%s（%s）",
+			op.Method, op.Path, firstLine(reg.Reg), reg.Pos))
+	}
+	handler := adminRegHandlerName(reg.Reg)
+	owner, ownerOK := roleGateEnclosing(reg.Pos, facts)
+	gate := ownerOK && roleGatePresent(facts, owner.recv, handler)
+	switch {
+	case declared && !gate:
+		problems = append(problems, fmt.Sprintf(
+			"security 注册语句：%s %s 声明 adminSession，但 handler %q 里没有超管角色检查（requireAdminRole / auth.RequireAdmin）：%s（%s）",
+			op.Method, op.Path, handler, firstLine(reg.Reg), reg.Pos))
+	case !declared && gate:
+		problems = append(problems, fmt.Sprintf(
+			"security 注册语句：%s %s 的 handler %q 做了超管角色检查，但 operation 没声明 adminSession（%s）",
+			op.Method, op.Path, handler, reg.Pos))
+	}
+	return problems
+}
+
+func adminRegHandlerName(reg string) string {
+	matches := adminRegHandlerPattern.FindAllStringSubmatch(reg, -1)
+	if len(matches) == 0 {
+		return ""
+	}
+	return matches[len(matches)-1][1]
+}
+
+func roleGateEnclosing(pos string, facts []roleGateMethod) (roleGateMethod, bool) {
+	file, lineText, ok := strings.Cut(pos, ":")
+	if !ok {
+		return roleGateMethod{}, false
+	}
+	line, err := strconv.Atoi(lineText)
+	if err != nil {
+		return roleGateMethod{}, false
+	}
+	for _, fact := range facts {
+		if fact.file == file && fact.recv != "" && fact.firstLine <= line && line <= fact.lastLine {
+			return fact, true
+		}
+	}
+	return roleGateMethod{}, false
+}
+
+func roleGatePresent(facts []roleGateMethod, recv, name string) bool {
+	if recv == "" || name == "" {
+		return false
+	}
+	for _, fact := range facts {
+		if fact.recv == recv && fact.name == name {
+			return fact.gate
+		}
+	}
+	return false
+}
+
+func adminRoleGateSourceProblems() []string {
+	var problems []string
+	facts, scanProblems := serverRoleGates()
+	problems = append(problems, scanProblems...)
+	var adapter roleGateMethod
+	found := false
+	for _, fact := range facts {
+		if fact.recv == "" && fact.name == "requireAdminRole" {
+			adapter, found = fact, true
+		}
+	}
+	if !found {
+		problems = append(problems, "internal/server 里没有 requireAdminRole —— admin-only operation 的 handler 级闸门不见了")
+	} else {
+		if !strings.Contains(adapter.body, "auth.RequireAdmin(") {
+			problems = append(problems, "requireAdminRole 没有走 auth.RequireAdmin —— 超管判据又变成两份实现了")
+		}
+		for _, dup := range []string{"GetUserByID", "RoleAdmin", ".Disabled"} {
+			if strings.Contains(adapter.body, dup) {
+				problems = append(problems, fmt.Sprintf(
+					"requireAdminRole 里又出现了 %q —— 超管判据必须只有 auth.RequireAdmin 一份", dup))
+			}
+		}
+	}
+	for _, token := range []string{"func RequireAdmin(", "store.RoleAdmin", "GetUserByID", "u.Disabled"} {
+		if ok, err := fileMustContain("internal/auth/admin.go", token); err != nil || !ok {
+			problems = append(problems, fmt.Sprintf(
+				"internal/auth/admin.go 里没有 %q（超管判据的唯一实现）：err=%v", token, err))
+		}
+	}
+	return problems
+}
+
+func TestOpenAPIParityAdminSession(t *testing.T) {
+	patterns, problems := collectMuxPatterns(serverPkgDir)
+	fatalIfProblems(t, "静态收集 mux pattern", problems)
+	docs, loadProblems := loadSpecDocs()
+	fatalIfProblems(t, "载入五份 spec", loadProblems)
+	ops, specProblems := collectSpecOps(docs)
+	fatalIfProblems(t, "解析 operation", specProblems)
+
+	fatalIfProblems(t, "adminSession 的双向对账", adminSessionProblems(patterns, ops))
+
+	for _, c := range []struct {
+		name    string
+		raw     string
+		handler string
+		want    string
+	}{
+		{"handler 里的超管检查被删", "PUT /v1/namespaces/{ns}/secrets/{name}", "a.list", "没有超管角色检查"},
+		{"handler 有超管检查但 spec 只声明 session", "GET /v1/namespaces/{ns}/secrets", "a.put", "没声明 adminSession"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			mutated, hits := mutateAdminHandler(patterns, c.raw, c.handler)
+			if hits != 1 {
+				t.Fatalf("变异失败：pattern %q 命中 %d 次", c.raw, hits)
+			}
+			requireProblem(t, c.name, adminSessionProblems(mutated, ops), c.want)
+		})
+	}
+}
+
+func mutateAdminHandler(patterns []routePattern, raw, handler string) ([]routePattern, int) {
+	out := make([]routePattern, 0, len(patterns))
+	hits := 0
+	for _, p := range patterns {
+		if p.Raw == raw {
+			p.Reg = "mux.Handle(" + strconv.Quote(raw) + ", noStore(a.d.session(http.HandlerFunc(" + handler + "))))"
+			hits++
+		}
+		out = append(out, p)
+	}
+	return out, hits
 }
 
 // ============================================================================

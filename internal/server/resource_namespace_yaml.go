@@ -35,6 +35,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
 	"github.com/zzjcool/anotify/internal/yamldoc"
 	"gopkg.in/yaml.v3"
@@ -309,7 +310,7 @@ func namespaceYAMLHasStatusKey(raw []byte) bool {
 
 // getSystemYAML 处理 GET /v1/system/yaml（管理员面）。
 func (a *namespaceAPI) getSystemYAML(w http.ResponseWriter, r *http.Request) {
-	if err := requireAdminUser(r.Context(), a.d.DB); err != nil {
+	if err := requireAdminRole(r.Context(), a.d.DB, reasonForbidden, "administrator required"); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -326,34 +327,16 @@ func (a *namespaceAPI) getSystemYAML(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, yamlDoc{YAML: string(text)})
 }
 
-// requireAdminUser 是 `/v1/system/*` 的角色闸门：登录（401）→ 存在（401）→ 未禁用（401）
-// → role=admin（403）。
-//
-// 为什么不直接复用 `auth.AdminMiddleware`：那个中间件挂在 mux 的 `/v1/admin/*` 上，
-// 而这里返回的错误要走 v4 的 Status 体（reason=forbidden），前端才能把「无权限」与
-// 「网络坏了」区分开（AdminMiddleware 回的是明文 `{"error":…}`）。判据与中间件逐条一致：
-// 未登录/用户不存在/已禁用都是 401（视同未认证），只有角色不足是 403。
-func requireAdminUser(ctx context.Context, db *store.DB) error {
-	return requireAdminRole(ctx, db, reasonForbidden, "administrator required")
-}
-
-// requireAdminRole 与 requireAdminUser 同一套判据，reason/文案由调用方给（凭据面有具名 reason）。
 func requireAdminRole(ctx context.Context, db *store.DB, reason, message string) error {
-	uid, err := requireUser(ctx)
-	if err != nil {
-		return err
-	}
-	u, err := db.GetUserByID(uid)
-	if err != nil || u == nil {
-		return store.ErrAuthRequired
-	}
-	if u.Disabled {
-		return store.ErrAuthRequired
-	}
-	if u.Role != store.RoleAdmin {
+	code, _ := auth.RequireAdmin(ctx, db)
+	switch code {
+	case 0:
+		return nil
+	case http.StatusForbidden:
 		return errStatus(http.StatusForbidden, reason, message)
+	default:
+		return store.ErrAuthRequired
 	}
-	return nil
 }
 
 // namespaceYAMLText 把命名空间行 + 配置行序列化成规范化 Namespace 文档。
