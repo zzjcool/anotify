@@ -24,17 +24,17 @@ func TestWaitGroupGoneConfirmsRealKernelReap(t *testing.T) {
 	}
 	pgid := cmd.Process.Pid
 	t.Cleanup(func() {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		signalGroup(pgid, syscall.SIGKILL)
 		_ = cmd.Wait()
 	})
 	if !groupAlive(pgid) {
 		t.Fatal("刚启动的进程组必须是活的")
 	}
 
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	signalGroup(pgid, syscall.SIGKILL)
 	// 已 SIGKILL、尚未被 wait 回收：僵尸仍在组里，内核仍判定该组存在。
 	// 即便给足真实窗口也必须诚实返回 false，而不是按注入时钟「认为」回收了。
-	if waitGroupGone(pgid, 200*time.Millisecond, 5*time.Millisecond, nil) {
+	if waitGroupGone(pgid, 200*time.Millisecond, 5*time.Millisecond, nil, nil) {
 		t.Fatal("尚未被内核回收的进程组不能报告为已回收")
 	}
 
@@ -45,7 +45,7 @@ func TestWaitGroupGoneConfirmsRealKernelReap(t *testing.T) {
 		}
 	}
 	start := time.Now()
-	if !waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, nil) {
+	if !waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, nil, nil) {
 		t.Fatal("内核回收后必须在真实时间内确认进程组消失")
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
@@ -165,7 +165,7 @@ func TestUnconfirmedReapIsRecheckedAndAckedLater(t *testing.T) {
 	}
 	pgid := holder.Process.Pid
 	t.Cleanup(func() {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		signalGroup(pgid, syscall.SIGKILL)
 		_ = holder.Wait()
 	})
 
@@ -193,7 +193,7 @@ func TestUnconfirmedReapIsRecheckedAndAckedLater(t *testing.T) {
 	}
 
 	// 内核真正回收进程组：后台复核必须自行发现并补发 reaped=true 的回执。
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	signalGroup(pgid, syscall.SIGKILL)
 	if err := holder.Wait(); err != nil {
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {

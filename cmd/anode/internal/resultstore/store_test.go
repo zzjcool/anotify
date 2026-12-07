@@ -273,8 +273,26 @@ func TestSetPGIDAndRunningRecords(t *testing.T) {
 	if got.LeaderStart != start {
 		t.Fatalf("leaderStart 没有往返：got %d want %d", got.LeaderStart, start)
 	}
-	if !got.OwnsProcessGroup() {
-		t.Fatalf("往返后的记录必须还能认领自己启动的进程组：%+v", got)
+	if id := got.GroupIdentity(); id != GroupOwned {
+		t.Fatalf("往返后的记录必须还能认领自己启动的进程组：%v %+v", id, got)
+	}
+	if err := rec.SetPreCheckPGID(pgid); err != nil {
+		t.Fatalf("SetPreCheckPGID: %v", err)
+	}
+	records, err = s.UnreapedRecords()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("precheck 记录：%+v err=%v", records, err)
+	}
+	if pre := records[0]; pre.PreCheckPGID != pgid || pre.PreCheckBootID != BootID() ||
+		!pre.PreCheckIdentity().Owned() || pre.PreCheckStart != start {
+		t.Fatalf("预检组身份没有往返（崩溃窗口里认不出它）：%+v", pre)
+	}
+	if err := rec.ClearPreCheckPGID(); err != nil {
+		t.Fatalf("ClearPreCheckPGID: %v", err)
+	}
+	records, _ = s.UnreapedRecords()
+	if len(records) != 1 || records[0].PreCheckPGID != 0 || records[0].PreCheckIdentity() != GroupNotOurs {
+		t.Fatalf("预检结束后必须清掉预检组身份：%+v", records)
 	}
 	if err := rec.Finish("succeeded", nil, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -583,7 +601,10 @@ func TestCollectPrunesEmptiedParentsAndReadsUnknownMetaFields(t *testing.T) {
 	}
 }
 
-func TestOwnsProcessGroupRequiresSameBootAndLeaderStart(t *testing.T) {
+// TestGroupIdentityIsSingleSourceOfTruth 钉住 #927 的验收 4：同一批 fixture 上，
+// 三个旧谓词合并成的 GroupIdentity 必须自洽 —— Owned ⇒ Reclaimable、Reused ⇒ !Reclaimable，
+// 且任何一个解析器改动（字段偏移、boot_id 来源）都会让某一行红。
+func TestGroupIdentityIsSingleSourceOfTruth(t *testing.T) {
 	cmd := exec.Command("sleep", "30")
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -596,38 +617,45 @@ func TestOwnsProcessGroupRequiresSameBootAndLeaderStart(t *testing.T) {
 	if !ok {
 		t.Fatalf("ProcStartTime(%d) 读不到：%v", pgid, ok)
 	}
+
 	own := Record{PGID: pgid, BootID: BootID(), LeaderStart: start}
-	if !own.OwnsProcessGroup() {
-		t.Fatal("同一开机、同一 leader 启动时刻的进程组必须认领")
-	}
-	otherStart := own
-	otherStart.LeaderStart = start + 1
-	if otherStart.OwnsProcessGroup() {
-		t.Fatal("starttime 不符 = pgid 已被回绕复用，绝不能认领")
-	}
-	otherBoot := own
-	otherBoot.BootID = "00000000-0000-0000-0000-000000000000"
-	if otherBoot.OwnsProcessGroup() {
-		t.Fatal("boot_id 不符 = 历史进程组必然已消亡，绝不能认领")
-	}
+	otherStart := Record{PGID: pgid, BootID: BootID(), LeaderStart: start + 1}
+	otherBoot := Record{PGID: pgid, BootID: "00000000-0000-0000-0000-000000000000", LeaderStart: start}
+	leaderGone := Record{PGID: 999999, BootID: BootID(), LeaderStart: 1}
 	legacy := Record{PGID: pgid}
-	if !legacy.OwnsProcessGroup() {
-		t.Fatal("没有身份字段的老记录退回「只看存活」的旧判据")
+	none := Record{PGID: 0}
+
+	for _, tc := range []struct {
+		name string
+		rec  Record
+		want GroupIdentity
+	}{
+		{"同一开机同一 leader 启动时刻", own, GroupOwned},
+		{"starttime 变了 = 号被回绕复用", otherStart, GroupReused},
+		{"boot_id 变了 = 重启过", otherBoot, GroupReused},
+		{"leader 已退出但组不空", leaderGone, GroupReclaimable},
+		{"缺身份字段的老记录退回只看 pgid 存活", legacy, GroupOwned},
+		{"pgid=0", none, GroupNotOurs},
+	} {
+		got := tc.rec.GroupIdentity()
+		if got != tc.want {
+			t.Fatalf("%s：GroupIdentity = %v, want %v（%+v）", tc.name, got, tc.want, tc.rec)
+		}
+		if got.Owned() && !got.Reclaimable() {
+			t.Fatalf("%s：Owned ⇒ Reclaimable 被破坏（%v）", tc.name, got)
+		}
+		if got.Reused() && got.Reclaimable() {
+			t.Fatalf("%s：Reused ⇒ !Reclaimable 被破坏（%v）", tc.name, got)
+		}
+		if got == GroupNotOurs && (got.Reclaimable() || got.Owned()) {
+			t.Fatalf("%s：没有组就既不可回收也不可认领（%v）", tc.name, got)
+		}
+		if got.Reclaimable() != (got == GroupOwned || got == GroupReclaimable) {
+			t.Fatalf("%s：Reclaimable 只认 Owned/Reclaimable 两档（%v）", tc.name, got)
+		}
 	}
-	if (Record{PGID: 999999, LeaderStart: 1}).OwnsProcessGroup() {
-		t.Fatal("进程不存在时不能认领")
-	}
-	if (Record{PGID: 0}).OwnsProcessGroup() {
-		t.Fatal("pgid=0 不能认领")
-	}
-	if !legacy.ReclaimableGroup() {
-		t.Fatal("老记录没有复用证据，仍应可回收（缺身份字段不能变成槽位永久泄漏）")
-	}
-	if otherStart.ReclaimableGroup() || otherBoot.ReclaimableGroup() {
-		t.Fatal("号已被别人占用（boot_id/starttime 不符）时绝不能回收")
-	}
-	if (Record{PGID: 0}).ReclaimableGroup() {
-		t.Fatal("pgid=0 不可回收")
+	if leaderGone.GroupIdentity().Owned() {
+		t.Fatal("leader 已退出时证明不了身份，不能报 Owned（#797 review：按期收割仍可回收）")
 	}
 }
 

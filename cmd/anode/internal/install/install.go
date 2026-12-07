@@ -226,6 +226,7 @@ func EnsureDirectory(path string, mode os.FileMode) error {
 	if err := safePath(path); err != nil {
 		return err
 	}
+	_, before := os.Lstat(path)
 	if err := os.MkdirAll(path, mode); err != nil {
 		return fmt.Errorf("create %s (administrator permissions may be required): %w", path, err)
 	}
@@ -235,6 +236,12 @@ func EnsureDirectory(path string, mode os.FileMode) error {
 	}
 	if !st.IsDir() {
 		return fmt.Errorf("not a directory: %s", path)
+	}
+	// MkdirAll 的 mode 会再过一遍 umask（0077 下 0755 建成 0700）= 非 root 服务连配置目录都进不去（TestInstallConfigDirectoryIsTraversableByServiceUser）。
+	if errors.Is(before, os.ErrNotExist) && st.Mode().Perm() != mode.Perm() {
+		if err := os.Chmod(path, mode.Perm()); err != nil {
+			return fmt.Errorf("chmod %s: %w", path, err)
+		}
 	}
 	return nil
 }
@@ -415,9 +422,8 @@ func Apply(o Options, out io.Writer) (retErr error) {
 	// 目录模式分两档（R3）：配置/unit/二进制的父目录必须让**非 root 的服务用户**能穿越
 	// （配置文件的 0600 才是秘密边界）；数据目录是节点私有的，保持 0700。
 	//
-	// 历史上这里一律用 0700：/etc/anode 被 root 建成 0700，而安装器只 chown 了配置文件本身
-	// → 以安装者身份跑的 systemd 服务连目录都进不去，读配置即 perm denied、exit 2，
-	// 于是进入 Restart=always 的崩溃循环。
+	// 历史上这里一律用 0700：/etc/anode 被 root 建成 0700，而安装器只 chown 了配置文件本身 → 以安装者身份跑的
+	// systemd 服务连目录都进不去（perm denied、exit 2、Restart=always 崩溃循环）。
 	for _, d := range []struct {
 		path string
 		mode os.FileMode
