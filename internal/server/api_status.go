@@ -114,7 +114,7 @@ func (f *apiFallback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, http.StatusMethodNotAllowed, reasonMethodNotAllowed, "method not allowed", nil)
 		return
 	}
-	writeStatus(w, http.StatusNotFound, reasonNotFound, "no route for "+r.Method+" "+r.URL.Path, nil)
+	writeStatus(w, http.StatusNotFound, reasonNotFound, "no route for "+r.Method+" "+redactLogPath(r.URL.Path), nil)
 }
 
 // allowedMethods 返回该路径在别的方法下真实注册过的方法（空 = 路径不存在）。
