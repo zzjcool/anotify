@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -19,7 +18,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
+	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -247,14 +248,7 @@ func (c *Client) once(ctx context.Context, url string, req Request) (*protocol.A
 	if client == nil {
 		client = defaultHTTP
 	}
-	// Node and attempt credentials belong only to the configured endpoint.
-	// Copy the injected client: preserve transport/timeout/jar without mutating
-	// its redirect policy, and reject even caller-permitted same-origin hops.
-	requestClient := *client
-	requestClient.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-	resp, err := requestClient.Do(httpReq)
+	resp, err := httpclient.Do(client, httpclient.Policy{Redirect: httpclient.RejectRedirects}, httpReq)
 	if err != nil {
 		// Do may echo an invalid Location before CheckRedirect runs. Never
 		// attach that untrusted URL/error to a task failure.
@@ -299,15 +293,7 @@ func (c *Client) backoff(attempt int) time.Duration {
 	if c.Backoff != nil {
 		return c.Backoff(attempt)
 	}
-	step := time.Second << min(max(attempt, 0), 5)
-	if step > 30*time.Second {
-		step = 30 * time.Second
-	}
-	spread := int64(step / 5)
-	if spread == 0 {
-		return step
-	}
-	return step - time.Duration(spread/2) + time.Duration(rand.Int64N(spread))
+	return backoff.Upload().Wait(attempt)
 }
 
 func (c *Client) stallTimeout() time.Duration {
@@ -376,13 +362,17 @@ func onceFailureMessage(parent, request context.Context, err error) string {
 var defaultHTTP = newDefaultHTTP()
 
 func newDefaultHTTP() *http.Client {
+	policy := httpclient.Write()
 	transport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
-		return &http.Client{Timeout: RequestTimeout}
+		policy.Timeout = RequestTimeout
+		return httpclient.New(policy)
 	}
+	policy.Timeout = 0
 	clone := transport.Clone()
 	clone.ResponseHeaderTimeout = RequestTimeout
-	return &http.Client{Transport: clone}
+	policy.Transport = clone
+	return httpclient.New(policy)
 }
 
 // transportMessage preserves timeout/cancellation diagnostics without echoing

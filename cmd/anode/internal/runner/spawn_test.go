@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/cmd/anode/internal/execenv"
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -174,8 +175,9 @@ func TestSpawnDoesNotRetryOtherStartErrors(t *testing.T) {
 }
 
 func spawnRetryBudget() time.Duration {
+	schedule := backoff.Spawn()
 	var budget time.Duration
-	for _, d := range spawnRetries {
+	for _, d := range schedule.Table {
 		budget += d
 	}
 	return budget

@@ -201,3 +201,48 @@ func TestUpgradeWithoutRestartHookResumesServing(t *testing.T) {
 		t.Fatal("缺少重启钩子时也必须恢复接单，否则永久 draining（#795 review）")
 	}
 }
+
+func TestUpgradeRedirectRefusalDiagnostics(t *testing.T) {
+	cases := []struct {
+		name string
+		next string
+		want string
+	}{
+		{"cross-origin", "http://foreign.invalid/anode", "拒绝跨源重定向"},
+		{"same-origin-hops", "/loop", "拒绝同源重定向"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var home *httptest.Server
+			home = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				target := tc.next
+				if target == "/loop" {
+					target = home.URL + "/loop"
+				}
+				http.Redirect(w, r, target, http.StatusFound)
+			}))
+			t.Cleanup(home.Close)
+			target := filepath.Join(t.TempDir(), "anode")
+			if err := os.WriteFile(target, []byte("old"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			agent, _, statuses, restarted := upgradeAgent(t, target, home)
+			upgradeSend(t, agent, statuses, &protocol.UpgradeFrame{
+				Type: protocol.FrameUpgrade, URLPath: "/v1/node/binary", SHA256: shaOf(upgradableBinary),
+			})
+			last := statuses.last()
+			if last == nil || last.Phase != protocol.UpgradePhaseDownloaded || last.Error != protocol.UpgradeErrDownloadFailed {
+				t.Fatalf("重定向被拒应停在 downloaded + download_failed：%+v", statuses)
+			}
+			if !strings.Contains(last.Message, tc.want) {
+				t.Fatalf("重定向被拒的诊断丢了（期望含 %q）：%q", tc.want, last.Message)
+			}
+			if *restarted {
+				t.Fatal("重定向被拒后不应重启")
+			}
+			if got, err := os.ReadFile(target); err != nil || string(got) != "old" {
+				t.Fatalf("旧二进制被改动：%q err=%v", got, err)
+			}
+		})
+	}
+}

@@ -18,11 +18,13 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/applied"
+	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
 	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
 	"github.com/zzjcool/anotify/cmd/anode/internal/config"
 	"github.com/zzjcool/anotify/cmd/anode/internal/execenv"
 	"github.com/zzjcool/anotify/cmd/anode/internal/hostenv"
+	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
 	"github.com/zzjcool/anotify/cmd/anode/internal/node"
 	"github.com/zzjcool/anotify/cmd/anode/internal/resultstore"
 	"github.com/zzjcool/anotify/cmd/anode/internal/runner"
@@ -839,7 +841,7 @@ func TestReconnectResendsHelloWithAppliedState(t *testing.T) {
 
 	n := testNode(t, wsURL(srv.URL), "")
 	client, _ := New(wsURL(srv.URL), "node-secret-token", n)
-	client.Backoff = Backoff{Base: time.Millisecond, Max: 4 * time.Millisecond}
+	client.Backoff = backoff.Backoff{Opts: backoff.Options{Base: time.Millisecond, Max: 4 * time.Millisecond}}
 	var sleeps int32
 	client.Sleep = func(ctx context.Context, d time.Duration) error {
 		atomic.AddInt32(&sleeps, 1)
@@ -885,7 +887,7 @@ func TestReconnectBackoffBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.Backoff = Backoff{Base: time.Millisecond, Max: 4 * time.Millisecond, Factor: 2}
+	client.Backoff = backoff.Backoff{Opts: backoff.Options{Base: time.Millisecond, Max: 4 * time.Millisecond, Factor: 2}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var mu sync.Mutex
@@ -912,6 +914,24 @@ func TestReconnectBackoffBounded(t *testing.T) {
 		if delays[i] != want[i] {
 			t.Fatalf("delays[%d] = %s, want %s (all: %v)", i, delays[i], want[i], delays)
 		}
+	}
+}
+
+func TestReconnectBackoffUsesUnifiedCurve(t *testing.T) {
+	n := testNode(t, "ws://127.0.0.1:1", "")
+	client, err := New("ws://127.0.0.1:1", "node-secret-token", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := backoff.Reconnect()
+	for i := 0; i < 8; i++ {
+		if got, expected := client.Backoff.Next(), want.Delay(i); got != expected {
+			t.Fatalf("第 %d 次重连等待 = %s，期望 %s（无抖动的共享曲线）", i+1, got, expected)
+		}
+	}
+	client.Backoff.Reset()
+	if got := client.Backoff.Next(); got != time.Second {
+		t.Fatalf("welcome 后 Reset 应回到 1s，实际 %s", got)
 	}
 }
 
@@ -1611,7 +1631,7 @@ func TestGuardedAdmittedWriteRetainsDeadlineCapAndConnectionClose(t *testing.T) 
 				wire = &lifecycleWriteConn{Conn: conn, entered: make(chan struct{}), closed: make(chan struct{})}
 				return wire, nil
 			}
-			conn, _, err := websocket.Dial(ctx, wsURL(srv.URL), &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}})
+			conn, _, err := websocket.Dial(ctx, wsURL(srv.URL), &websocket.DialOptions{HTTPClient: httpclient.New(httpclient.Policy{Transport: transport})})
 			if err != nil {
 				t.Fatal(err)
 			}

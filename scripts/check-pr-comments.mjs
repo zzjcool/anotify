@@ -10,6 +10,7 @@ import { runsAsMain } from "./lib/direct-run.mjs";
 
 const CODES = { PR_COMMENTS_ADDED: "PR_COMMENTS_ADDED" };
 const ANCHOR_LINE = /(^|[\s*/])@(guard|decision|count)\b/;
+const PACKAGE_DOC_LINE = /^\/\/ Package (\w+)(?:$| )/;
 const GUARD_SCRIPT = /^scripts\/check-[^/]+\.mjs$/;
 const MAX_HINTS = 6;
 
@@ -20,6 +21,15 @@ function stripAnchors(text) {
 		.split("\n")
 		.filter((line) => !ANCHOR_LINE.test(line) && !line.startsWith("#!"))
 		.join("\n");
+}
+
+function stripNewFilePackageDoc(text) {
+	const lines = text.split("\n");
+	const doc = (lines[0] ?? "").match(PACKAGE_DOC_LINE);
+	const pkg = (lines[1] ?? "").match(/^package (\w+)\s*$/);
+	const name = doc?.[1];
+	if (!name || !pkg || name !== pkg[1]) return text;
+	return lines.slice(1).join("\n");
 }
 
 function counts(text, file) {
@@ -102,7 +112,7 @@ export function runAgainst(cwd, base) {
 			}
 		})();
 		if (headText === null) continue;
-		const head = counts(headText, to);
+		const head = counts(status === "A" && path.extname(to) === ".go" ? stripNewFilePackageDoc(headText) : headText, to);
 		if (!head) continue;
 		let delta = head;
 		if (status !== "A") {
@@ -166,6 +176,31 @@ export function selfTest() {
 		commit("anchor line");
 		check("⑤ 锚点行（@guard/@decision/@count）不算新增注释", checkRun(repo, "base").violations.length === 0);
 
+		writeFileSync(path.join(repo, "b.go"), "// Package a 是自测用的包。\npackage a\n\nvar B = 2\n");
+		commit("single package doc line");
+		check("⑨ 新文件第 1 行单行包注释 → 放行（新包绕不开 go list 的包注释要求）", checkRun(repo, "base").violations.length === 0);
+
+		writeFileSync(path.join(repo, "b.go"), "// Package a 是自测用的包。\n// 第二行描述。\npackage a\n\nvar B = 2\n");
+		commit("two-line package doc");
+		check("⑩ 新文件包注释第二行 → 判红（只免那 1 行）", checkRun(repo, "base").violations.length === 1);
+
+		writeFileSync(path.join(repo, "b.go"), "// Package other 是自测用的包。\npackage a\n\nvar B = 2\n");
+		commit("mismatched package doc");
+		check("⑪ 包注释名与 package 子句不一致 → 判红", checkRun(repo, "base").violations.length === 1);
+
+		writeFileSync(path.join(repo, "b.go"), "// Package a 是自测用的包。\n\npackage a\n\nvar B = 2\n");
+		commit("detached package doc");
+		check("⑫ 包注释与 package 子句隔空行（go doc 看不见）→ 判红", checkRun(repo, "base").violations.length === 1);
+
+		writeFileSync(path.join(repo, "b.go"), "// Package a 是自测用的包。\npackage a\n\nvar B = 2\n");
+		commit("back to single package doc line");
+
+		writeFileSync(path.join(repo, "a.go"), "// Package a 是自测用的包。\npackage a\n// 旧注释\nvar A = 1\n");
+		commit("package doc in existing file");
+		check("⑬ 已存在文件补包注释 → 判红（豁免只给新增文件）", checkRun(repo, "base").violations.length === 1);
+		writeFileSync(path.join(repo, "a.go"), "package a\n\nvar A = 1\n");
+		commit("restore");
+
 		writeFileSync(path.join(repo, "c.go"), "package a\n\n// 未跟踪的新文件\nvar C = 3\n");
 		check("⑥ 未提交（untracked）的新文件也数得见", checkRun(repo, "base").violations.length === 1);
 		rmSync(path.join(repo, "c.go"), { force: true });
@@ -195,7 +230,7 @@ export function selfTest() {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（新增/净减/新文件/doc/锚点/未跟踪/浅克隆/shebang 八态）");
+	console.log("\n✅ 自测通过（新增/净减/新文件/doc/锚点/未跟踪/浅克隆/shebang + 新文件包注释 放行/多行/名不符/隔空行/已存在文件五态）");
 	return 0;
 }
 
