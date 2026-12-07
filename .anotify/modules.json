@@ -17,6 +17,7 @@
   "commonGuards": [
     "node scripts/check-agents.mjs",
     "node scripts/check-comment-density.mjs",
+    "node scripts/check-pr-comments.mjs",
     "node scripts/check-annotations.mjs",
     "node scripts/check-test-discipline.mjs"
   ],
