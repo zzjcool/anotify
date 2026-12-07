@@ -36,7 +36,6 @@ CREATE TABLE IF NOT EXISTS users (
     created_at           INTEGER NOT NULL
 );
 
--- 按角色取用户（管理员列表 / 权限检查）。
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
 
 -- Passkey 凭证（一个用户可有多个）。
@@ -1022,3 +1021,6 @@ ALTER TABLE users ADD COLUMN bootstrap_only INTEGER NOT NULL DEFAULT 0;
 -- #953：events 的保留期删除取的是**全局**最老的 N 行，idx_events_retention 的前导列帮不到这个排序
 -- （实测 SCAN e + USE TEMP B-TREE FOR ORDER BY），每批代价 ∝ 表总行数且全程持写锁。
 CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at);
+
+-- +migration 36 sessions_expires_index
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);

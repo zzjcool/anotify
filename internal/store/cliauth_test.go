@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"testing"
@@ -238,8 +239,12 @@ func TestCliAuthSession_DeleteExpired(t *testing.T) {
 	db.CreateCliAuthSession(s2)
 
 	// 删除 expiresAt < 1000 的（即 s1）
-	if err := db.DeleteExpiredCliAuthSessions(1000); err != nil {
+	deleted, err := db.DeleteExpiredCliAuthSessions(context.Background(), 1000, DefaultRetentionBatch)
+	if err != nil {
 		t.Fatalf("delete expired: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("delete expired 删了 %d 行, want 1", deleted)
 	}
 
 	if _, err := db.GetCliAuthSession("cas_old1"); err == nil {

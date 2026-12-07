@@ -506,6 +506,26 @@ func (d *DB) DeleteSessionByTokenHash(tokenHash string) error {
 	return nil
 }
 
+func (d *DB) DeleteExpiredSessions(ctx context.Context, now int64, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	res, err := d.ExecContext(ctx,
+		`DELETE FROM sessions WHERE id IN (`+deleteExpiredSessionsCandidateSQL()+`)`, now, limit)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired sessions: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete expired sessions rows affected: %w", err)
+	}
+	return n, nil
+}
+
+func deleteExpiredSessionsCandidateSQL() string {
+	return `SELECT id FROM sessions WHERE expires_at <= ? ORDER BY expires_at, rowid LIMIT ?`
+}
+
 // ListSessionsByUser 列出某用户的所有会话。
 func (d *DB) ListSessionsByUser(userID string) ([]*Session, error) {
 	rows, err := d.cachedQueryContext(context.Background(),

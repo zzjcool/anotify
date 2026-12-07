@@ -423,7 +423,7 @@ func (d *DB) ExpireArtifactObjects(ctx context.Context, now int64, limit int) ([
 	var retv0 []ArtifactObjectID
 	if err := d.writeTx(ctx, "expire artifact objects", func(ex txExec) error {
 		var err error
-		if _, err := ex.execContext(ctx, `DELETE FROM task_artifact_uploads WHERE id IN (SELECT id FROM task_artifact_uploads WHERE expires_at<=? ORDER BY expires_at,id LIMIT ?)`, now, limit); err != nil {
+		if _, err := ex.execContext(ctx, `DELETE FROM task_artifact_uploads WHERE id IN (`+deleteExpiredArtifactUploadsCandidateSQL()+`)`, now, limit); err != nil {
 			return err
 		}
 		// 回收放在清 ticket 之后：「最后一份引用刚过期」的对象行同一轮就能删掉（见 artifactObjectsReclaimSQL）。
@@ -461,6 +461,26 @@ func (d *DB) ExpireArtifactObjects(ctx context.Context, now int64, limit int) ([
 		return nil, err
 	}
 	return retv0, nil
+}
+
+func (d *DB) DeleteExpiredArtifactUploads(ctx context.Context, now int64, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	res, err := d.ExecContext(ctx,
+		`DELETE FROM task_artifact_uploads WHERE id IN (`+deleteExpiredArtifactUploadsCandidateSQL()+`)`, now, limit)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired artifact uploads: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete expired artifact uploads rows affected: %w", err)
+	}
+	return n, nil
+}
+
+func deleteExpiredArtifactUploadsCandidateSQL() string {
+	return `SELECT id FROM task_artifact_uploads WHERE expires_at <= ? ORDER BY expires_at, id LIMIT ?`
 }
 
 // AckArtifactObjectPurged records completion only for already-revoked IDs. purged_at is not the end of the row's life: artifactObjectsReclaimSQL deletes it once nothing references it; while the row exists a retried ack is an idempotent no-op (COALESCE keeps the first purged_at), and ErrInvalidTransition appears only after reclaim removed it.
