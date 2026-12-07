@@ -207,14 +207,18 @@ func (d *DB) AbandonPendingTask(ctx context.Context, namespaceID, taskID, reason
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.ExecContext(ctx,
-		`UPDATE tasks SET phase = ?, finished_at = ?, error = ?, waiting_reason = '', next_attempt_at = NULL
-		  WHERE namespace_id = ? AND id = ? AND phase = ?`,
-		TaskAbandoned, now, reason, namespaceID, taskID, TaskPending)
+	ok, err := finishTxGuarded(ctx, txExec{tx: tx}, FinishInput{
+		TaskID:      taskID,
+		NamespaceID: namespaceID,
+		FromPhase:   TaskPending,
+		Phase:       TaskAbandoned,
+		Reason:      reason,
+		Now:         now,
+	})
 	if err != nil {
 		return fmt.Errorf("abandon pending task: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if !ok {
 		// 区分「不存在」与「已不在 pending」：调用方要翻 404 还是 409。
 		var phase string
 		qerr := tx.QueryRowContext(ctx,

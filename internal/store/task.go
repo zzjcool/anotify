@@ -1025,19 +1025,20 @@ func (d *DB) requestStop(ctx context.Context, taskID, reason, finalPhase, stopIn
 func applyStopOn(ctx context.Context, ex queryExec, taskID, phase string, cancelRequested bool, reason, finalPhase, stopIntent string, now int64) error {
 	switch phase {
 	case TaskPending:
-		res, uerr := ex.execContext(ctx,
-			`UPDATE tasks SET phase = ?, finished_at = ?, summary = '', artifacts = '[]',
-			        lease_until = NULL, lease_id = '', waiting_reason = '', next_attempt_at = NULL,
-			        assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
-			        cancel_reason = ?, cancel_requested_at = ?, stop_intent = ?, error = ?
-			  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL`,
-			finalPhase, now, reason, now, stopIntent, reason, taskID, TaskPending)
+		ok, uerr := finishTxGuarded(ctx, ex, FinishInput{
+			TaskID:          taskID,
+			FromPhase:       TaskPending,
+			Phase:           finalPhase,
+			Reason:          reason,
+			Artifacts:       []protocol.TaskArtifact{},
+			StopIntent:      stopIntent,
+			RequireNoCancel: true,
+			Now:             now,
+		})
 		if uerr != nil {
 			return fmt.Errorf("request cancel %s: write: %w", taskID, uerr)
 		}
-		if n, rerr := res.RowsAffected(); rerr != nil {
-			return fmt.Errorf("request cancel %s: rows: %w", taskID, rerr)
-		} else if n == 0 {
+		if !ok {
 			return fmt.Errorf("%w: task %s 已不在可取消状态", ErrInvalidTransition, taskID)
 		}
 	case TaskRunning:
@@ -1196,12 +1197,10 @@ func (d *DB) recoverOneTx(ctx context.Context, tx *sql.Tx, t *Task, now int64) (
 		cancelReq    sql.NullInt64
 		cancelReason sql.NullString
 		stopIntent   string
-		instanceID   string
-		nodeID       sql.NullString
 	)
 	err = tx.QueryRowContext(ctx,
-		`SELECT phase, attempt, cancel_requested_at, cancel_reason, stop_intent, lease_instance_id, node_id FROM tasks WHERE id = ?`, t.ID).
-		Scan(&phase, &attempt, &cancelReq, &cancelReason, &stopIntent, &instanceID, &nodeID)
+		`SELECT phase, attempt, cancel_requested_at, cancel_reason, stop_intent FROM tasks WHERE id = ?`, t.ID).
+		Scan(&phase, &attempt, &cancelReq, &cancelReason, &stopIntent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1223,16 +1222,20 @@ func (d *DB) recoverOneTx(ctx context.Context, tx *sql.Tx, t *Task, now int64) (
 			reason = protocol.ReasonAbandonedByUser
 		}
 		finalPhase := cancelPhase(stopIntent, reason)
-		ok, ferr := d.finishTxGuarded(ctx, tx, t.ID, TaskRunning, finalPhase, "", nil, now)
+		ok, ferr := finishTxGuarded(ctx, txExec{tx: tx}, FinishInput{
+			TaskID:      t.ID,
+			FromPhase:   TaskRunning,
+			FromAttempt: attempt,
+			Phase:       finalPhase,
+			Reason:      reason,
+			RetainSlot:  true,
+			Now:         now,
+		})
 		if ferr != nil {
 			return false, ferr
 		}
 		if !ok {
 			return false, nil
-		}
-		if _, werr := tx.ExecContext(ctx,
-			`UPDATE tasks SET error = ? WHERE id = ?`, reason, t.ID); werr != nil {
-			return false, fmt.Errorf("recover lease %s: write reason: %w", t.ID, werr)
 		}
 		if _, aerr := finishAttemptOn(ctx, txExec{tx: tx}, t.ID, attempt, finalPhase, reason,
 			now, "", false); aerr != nil {
@@ -1242,16 +1245,8 @@ func (d *DB) recoverOneTx(ctx context.Context, tx *sql.Tx, t *Task, now int64) (
 	case t.Attempt < t.MaxAttempts:
 		// 退避里额外加 LeaseTermGrace：旧进程组收到 TERM 后还有宽限期才被 KILL，
 		// 早于它派新 attempt 就是「同一次副作用跑两遍」的现实窗口。
-		if _, uerr := tx.ExecContext(ctx,
-			`UPDATE tasks SET phase = ?, waiting_reason = ?, next_attempt_at = ?,
-			        node_id = NULL, node_name = '', lease_id = '', lease_until = NULL,
-			        lease_instance_id = '', attempt_token_hash = '',
-			        decision = '', decision_at = NULL, decision_token_hash = '', decision_expires_at = NULL,
-			        assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL
-			  WHERE id = ? AND phase = ? AND attempt = ? AND cancel_requested_at IS NULL`,
-			TaskPending, WaitingRetryBackoff,
-			now+RetryBackoff(t.Attempt)+int64(protocol.LeaseTermGrace/time.Second),
-			t.ID, TaskRunning, t.Attempt); uerr != nil {
+		if uerr := requeueTaskOn(ctx, txExec{tx: tx}, t.ID, attempt,
+			now+RetryBackoff(t.Attempt)+int64(protocol.LeaseTermGrace/time.Second)); uerr != nil {
 			return false, fmt.Errorf("recover lease %s: requeue: %w", t.ID, uerr)
 		}
 		// attempt 事实保留（旧进程可能还在跑）：只标 requeued，reaped 仍为 NULL。
@@ -1267,26 +1262,24 @@ func (d *DB) recoverOneTx(ctx context.Context, tx *sql.Tx, t *Task, now int64) (
 		if t.MaxAttempts > 0 && t.Attempt >= t.MaxAttempts {
 			reason = protocol.ReasonMaxAttemptsExceeded
 		}
-		ok, ferr := d.finishTxGuarded(ctx, tx, t.ID, TaskRunning, TaskAbandoned, "", nil, now)
+		ok, ferr := finishTxGuarded(ctx, txExec{tx: tx}, FinishInput{
+			TaskID:      t.ID,
+			FromPhase:   TaskRunning,
+			FromAttempt: attempt,
+			Phase:       TaskAbandoned,
+			Reason:      reason,
+			Now:         now,
+		})
 		if ferr != nil {
 			return false, ferr
 		}
 		if !ok {
 			return false, nil
 		}
-		if _, uerr := tx.ExecContext(ctx,
-			`UPDATE tasks SET error = ? WHERE id = ?`, reason, t.ID); uerr != nil {
-			return false, fmt.Errorf("recover lease %s: write reason: %w", t.ID, uerr)
-		}
-		// 终局：不会再有可信 reaped 事实，同事务把两本账都收敛掉——执行账写 reaped，
-		// 槽账按 (busy_task, busy_attempt) 精确释放自己那一格（#660：留任一处即永久满负荷）。
+		// 终局：不会再有可信 reaped 事实，同事务把两本账都收敛掉（#660）。
 		if _, aerr := finishAttemptOn(ctx, txExec{tx: tx}, t.ID, attempt, TaskAbandoned, reason,
 			now, ReclaimReasonLeaseAbandon, true); aerr != nil && !errors.Is(aerr, ErrNotFound) {
 			return false, fmt.Errorf("recover lease %s: %w", t.ID, aerr)
-		}
-		// attempt 行缺失时上面不释槽：用任务行钉住的实例再精确清一次（幂等）。
-		if _, rerr := releaseSlotBindingOn(ctx, txExec{tx: tx}, nodeID.String, instanceID, t.ID, attempt, now); rerr != nil {
-			return false, fmt.Errorf("recover lease %s: %w", t.ID, rerr)
 		}
 	}
 	return requeued, nil
@@ -1369,56 +1362,6 @@ func reapAttemptForTaskTx(ctx context.Context, tx *sql.Tx, taskID string, attemp
 		return err
 	}
 	return nil
-}
-
-// finishTxGuarded 是「进入终态」的唯一 SQL 点：相位 + finished_at + summary/artifacts，
-// 清掉执行授权事实（终态行不该再持有租约证据），并以 fromPhase 为 CAS 守卫
-// （fromPhase 空 = 不守）。
-//
-// 传 tx 而不是直接用连接池：所有调用点都已经在事务里，走池既看不到本事务的写，
-// 又平白多占一条连接（SQLite 单写，会直接把自己锁死）。
-//
-// 返回 false 表示该行已不在 fromPhase（并发下被别人推进过），调用方必须放弃本次写。
-func (d *DB) finishTxGuarded(ctx context.Context, tx *sql.Tx, taskID, fromPhase, phase, summary string,
-	artifacts []protocol.TaskArtifact, now int64) (bool, error) {
-	if !IsTerminalPhase(phase) {
-		return false, fmt.Errorf("%w: finish requires terminal phase, got %q", ErrInvalidTransition, phase)
-	}
-	if artifacts == nil {
-		var err error
-		artifacts, err = uploadedManifestOn(ctx, txExec{tx: tx}, taskID, 0)
-		if err != nil {
-			return false, err
-		}
-	}
-	artifactsJSON, err := json.Marshal(artifacts)
-	if err != nil {
-		return false, fmt.Errorf("finish task %s: marshal artifacts: %w", taskID, err)
-	}
-	q := `UPDATE tasks SET phase = ?, finished_at = ?, summary = ?, artifacts = ?,
-		        lease_until = NULL, lease_id = '', waiting_reason = '', next_attempt_at = NULL
-		  WHERE id = ?`
-	args := []any{phase, now, summary, string(artifactsJSON), taskID}
-	if fromPhase != "" {
-		q += ` AND phase = ?`
-		args = append(args, fromPhase)
-	}
-	res, err := tx.ExecContext(ctx, q, args...)
-	if err != nil {
-		return false, fmt.Errorf("finish task %s: %w", taskID, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("finish task %s: rows: %w", taskID, err)
-	}
-	if n > 0 {
-		if werr := releaseQueuedSuccessorOn(ctx, txExec{tx: tx}, taskID); werr != nil {
-			return false, werr
-		}
-	}
-	// reason 的落点是 error 列（由调用方按语义写）：相位已经表达了终态类别，
-	// 具体原因（script_failed / cancelled_by_user / …）必须留在 error 里才可判别。
-	return n > 0, nil
 }
 
 // GetTaskByID 是不带命名空间的读（决策端点与结局执行只有 taskId）；上层的作用域读

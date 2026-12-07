@@ -710,20 +710,23 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		// 预算用尽：不再授租约，直接终态。错误码是调度层的 max_attempts_exceeded，
 		// 所以相位取 abandoned（不是能力自己的失败）。这条路径还没占过槽。
 		if _, uerr := tx.ExecContext(ctx,
-			`UPDATE tasks SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
-			        node_id = NULL, node_name = '',
-			        max_attempts = CASE WHEN max_attempts <= 0 THEN ? ELSE max_attempts END
+			`UPDATE tasks SET max_attempts = CASE WHEN max_attempts <= 0 THEN ? ELSE max_attempts END
 			  WHERE id = ?`, maxAttempts, taskID); uerr != nil {
-			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: clear assignment: %w", taskID, uerr)
+			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: write max attempts: %w", taskID, uerr)
 		}
-		if ok, ferr := d.finishTxGuarded(ctx, tx, taskID, TaskPending, TaskAbandoned, "", nil, now); ferr != nil {
+		ok, ferr := finishTxGuarded(ctx, txExec{tx: tx}, FinishInput{
+			TaskID:    taskID,
+			FromPhase: TaskPending,
+			Phase:     TaskAbandoned,
+			Reason:    protocol.ReasonMaxAttemptsExceeded,
+			ClearNode: true,
+			Now:       now,
+		})
+		if ferr != nil {
 			return "", "", "", 0, 0, ferr
-		} else if !ok {
-			return "", "", "", 0, 0, fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, taskID)
 		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE tasks SET error = ? WHERE id = ?`, protocol.ReasonMaxAttemptsExceeded, taskID); err != nil {
-			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: write reason: %w", taskID, err)
+		if !ok {
+			return "", "", "", 0, 0, fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, taskID)
 		}
 		if err := tx.Commit(); err != nil {
 			return "", "", "", 0, 0, fmt.Errorf("grant lease %s: commit terminal: %w", taskID, err)
@@ -1212,7 +1215,15 @@ func (d *DB) completeTaskAuthorized(ctx context.Context, auth NodeAuthorization,
 			return fmt.Errorf("record result ref: %w", err)
 		}
 	}
-	ok, err := d.finishTxGuarded(ctx, tx, taskID, TaskRunning, result.Phase, result.Summary, result.Artifacts, now)
+	ok, err := finishTxGuarded(ctx, txExec{tx: tx}, FinishInput{
+		TaskID:    taskID,
+		FromPhase: TaskRunning,
+		Phase:     result.Phase,
+		Reason:    normalizeTaskError(result),
+		Summary:   result.Summary,
+		Artifacts: result.Artifacts,
+		Now:       now,
+	})
 	if err != nil {
 		return err
 	}
@@ -1220,18 +1231,15 @@ func (d *DB) completeTaskAuthorized(ctx context.Context, auth NodeAuthorization,
 		return fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, taskID)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE tasks SET reported = 1, error = ?, result_json = ?, started_at = COALESCE(?,started_at), finished_at = ?, result_accepted_at = COALESCE(result_accepted_at, ?) WHERE id = ?`, normalizeTaskError(result), string(resultJSON), startedAt, finishedAt, now, taskID); err != nil {
+		`UPDATE tasks SET reported = 1, result_json = ?, started_at = COALESCE(?,started_at), finished_at = ?, result_accepted_at = COALESCE(result_accepted_at, ?) WHERE id = ?`, string(resultJSON), startedAt, finishedAt, now, taskID); err != nil {
 		return fmt.Errorf("complete task %s: write result: %w", taskID, err)
 	}
 
-	// 正常 result 到达 = 子进程已退出：给**当前** attempt 落 reaped 事实，并只释放它
-	// 自己绑定的那个槽。旧 attempt 的槽属于另一条绑定（另一个槽/另一个进程），不动。
+	// 正常 result 到达 = 子进程已退出：给**当前** attempt 落 reaped 事实。旧 attempt 的槽
+	// 属于另一条绑定（另一个槽/另一个进程），不动。
 	if _, aerr := finishAttemptOn(ctx, ex, taskID, attempt, result.Phase,
 		normalizeTaskError(result), now, ReclaimReasonResult, true); aerr != nil && !errors.Is(aerr, ErrNotFound) {
 		return fmt.Errorf("complete task %s: %w", taskID, aerr)
-	}
-	if _, rerr := releaseSlotBindingOn(ctx, ex, auth.NodeID, instanceID, taskID, attempt, now); rerr != nil {
-		return fmt.Errorf("complete task %s: %w", taskID, rerr)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("complete task %s: commit: %w", taskID, err)
@@ -1336,16 +1344,18 @@ func (d *DB) AckCancelAuthorized(ctx context.Context, auth NodeAuthorization,
 			reason = protocol.ReasonAbandonedByUser
 		}
 		finalPhase := cancelPhase(stopIntent, reason)
-		ok, ferr := d.finishTxGuarded(ctx, tx, in.TaskID, TaskRunning, finalPhase, "", nil, now)
+		ok, ferr := finishTxGuarded(ctx, txExec{tx: tx}, FinishInput{
+			TaskID:    in.TaskID,
+			FromPhase: TaskRunning,
+			Phase:     finalPhase,
+			Reason:    reason,
+			Now:       now,
+		})
 		if ferr != nil {
 			return ferr
 		}
 		if !ok {
 			return fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, in.TaskID)
-		}
-		if _, werr := tx.ExecContext(ctx,
-			`UPDATE tasks SET error = ? WHERE id = ?`, reason, in.TaskID); werr != nil {
-			return fmt.Errorf("ack cancel %s: write reason: %w", in.TaskID, werr)
 		}
 		if rerr := reapAttemptForTaskTx(ctx, tx, in.TaskID, in.Attempt, finalPhase, reason,
 			row.NodeID, row.InstanceID, now, ReclaimReasonCancelAck); rerr != nil {

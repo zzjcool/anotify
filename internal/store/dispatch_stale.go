@@ -66,22 +66,19 @@ func (d *DB) RecordStaleAssignmentReject(ctx context.Context, taskID string, now
 		return streak, false, nil
 	}
 	// 上界：不再重排；终态原因落在 error 列（封闭码，可查询）。
-	if _, err := ex.execContext(ctx,
-		`UPDATE tasks SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
-		        node_id = NULL, node_name = ''
-		  WHERE id = ?`, taskID); err != nil {
-		return streak, false, fmt.Errorf("record stale reject %s: clear candidate: %w", taskID, err)
-	}
-	ok, ferr := d.finishTxGuarded(ctx, tx, taskID, TaskPending, TaskFailed, "", nil, now)
+	ok, ferr := finishTxGuarded(ctx, ex, FinishInput{
+		TaskID:    taskID,
+		FromPhase: TaskPending,
+		Phase:     TaskFailed,
+		Reason:    protocol.ReasonDispatchUnreachable,
+		ClearNode: true,
+		Now:       now,
+	})
 	if ferr != nil {
 		return streak, false, ferr
 	}
 	if !ok {
 		return streak, false, fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, taskID)
-	}
-	if _, err := ex.execContext(ctx,
-		`UPDATE tasks SET error = ? WHERE id = ?`, protocol.ReasonDispatchUnreachable, taskID); err != nil {
-		return streak, false, fmt.Errorf("record stale reject %s: write reason: %w", taskID, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return streak, true, fmt.Errorf("record stale reject %s: commit terminal: %w", taskID, err)
