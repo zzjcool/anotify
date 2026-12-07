@@ -288,8 +288,7 @@ def check_manual(text: str, sub_flags: dict[str, set[str]]) -> list[str]:
                 if raw in IMPLICIT_GLOBAL_FLAGS:
                     continue
                 flag = normalise_flag(raw)
-                global_pool = {normalise_flag(g) for g in IMPLICIT_GLOBAL_FLAGS}
-                pool = global_pool | (sub_flags.get(sub, set()) if sub else set())
+                pool = set(IMPLICIT_GLOBAL_FLAGS) | (sub_flags.get(sub, set()) if sub else set())
                 if flag not in pool:
                     where = "全局 flag" if sub is None else f"`{sub}` 的 -h"
                     errors.append(
@@ -393,7 +392,79 @@ def check_boundary() -> list[str]:
     return errors
 
 
-def main() -> int:
+def self_test() -> list[str]:
+    failures: list[str] = []
+    sub_flags = {
+        "serve": {"-config", "-data", "-check"},
+        "install": {"-prefix", "-token"},
+        "path": {"-config"},
+        "emit": {"-to", "-id"},
+    }
+    full_manual = """手册
+
+```bash
+anode serve -config /etc/anotify/anode.yaml -check
+anode install -prefix /usr/local/bin \\
+  -token t0ken
+anode path -config /etc/anotify/anode.yaml
+anode emit -to /tmp/out -id abc
+```
+
+anode --version
+"""
+
+    def case(name: str, got: list[str], needle: str | None) -> None:
+        if needle is None:
+            if got:
+                failures.append(f"{name}：应为绿，实际 {got}")
+        elif not any(needle in e for e in got):
+            failures.append(f"{name}：没抓到 {needle!r}（实际 {got}）")
+
+    def flags_only(errs: list[str]) -> list[str]:
+        return [e for e in errs if "没有覆盖" not in e and "代码块" not in e]
+
+    case("① 手册与 -h 一致 → 绿", check_manual(full_manual, sub_flags), None)
+    case("② 续行里的 flag 归属同一个子命令 → 绿",
+         flags_only(check_manual("```\nanode install -prefix /x \\\n  -token y\n```\n", sub_flags)), None)
+    case("③ 行尾注释里的 flag 不算用了它 → 绿",
+         flags_only(check_manual("```\nanode serve -config x # -nope\n```\n", sub_flags)), None)
+    case("④ 全局 --version 不被当成未知 flag → 绿",
+         [e for e in check_manual("```\nanode --version\n```\n", sub_flags) if "--version" in e], None)
+    case("⑤ 手册用了 -h 里没有的 flag → 红",
+         check_manual("```\nanode serve -nope 1\n```\n", sub_flags), "-nope")
+    case("⑥ 单横线 -version（只认 --version）→ 红",
+         check_manual("```\nanode -version\n```\n", sub_flags), "-version")
+    case("⑦ flag 不属于这个子命令 → 红",
+         check_manual("```\nanode emit -prefix /x\n```\n", sub_flags), "-prefix")
+    case("⑧ 手册出现 v3 子命令 → 红",
+         check_manual("```\nanode run x\n```\n", sub_flags), "v3")
+    case("⑨ 手册没覆盖全部子命令 → 红",
+         check_manual("```\nanode serve -config x\n```\n", sub_flags), "没有覆盖")
+    case("⑩ 没有 fenced 代码块 → 红（手册操作面不可机检）",
+         check_manual("只有散文。\n", sub_flags), "代码块")
+
+    parsed = parse_flags("  -config string\n    \t路径\n  -check\n")
+    if parsed != {"-config", "-check"}:
+        failures.append(f"⑪ PrintDefaults 形状解析错：{sorted(parsed)}")
+    if normalise_flag("--version") != "-version":
+        failures.append(f"⑫ normalise_flag 没把 --version 归一成 -version：{normalise_flag('--version')}")
+    if len(join_continuations("anode install -prefix /x \\\n  -token y")) != 1:
+        failures.append("⑬ join_continuations 没把续行拼成一条逻辑行")
+    if strip_comment("anode serve # -nope") != "anode serve":
+        failures.append(f"⑭ strip_comment 没切掉行尾注释：{strip_comment('anode serve # -nope')!r}")
+    if len(iter_code_blocks(full_manual)) != 1:
+        failures.append(f"⑮ iter_code_blocks 数错围栏块：{len(iter_code_blocks(full_manual))}")
+    return failures
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if "--self-test" in args:
+        failures = self_test()
+        if failures:
+            return fail(failures, "anode CLI 守卫自测失败（守卫本身坏了，绿了也不可信）")
+        print("  ✅ anode CLI 守卫自测通过（15 组：手册对账红/绿双侧 + 四个纯解析函数）")
+        return 0
     if not MANUAL.exists():
         print(f"❌ 找不到 {MANUAL}", file=sys.stderr)
         return 1
@@ -416,7 +487,7 @@ def main() -> int:
     copy_errors = check_installer_copy()
 
     errors = (dynamic_errors + installer_errors + manual_errors
-              + boundary_errors + copy_errors)
+              + boundary_errors + copy_errors + self_test())
     if errors:
         return fail(errors, "anode CLI 可发现性校验失败（手册/安装脚本 ↔ 真二进制）")
 

@@ -66,7 +66,7 @@ type APIKey struct {
 	ID         string
 	UserID     string
 	Name       string
-	KeyHash    string
+	KeyHash    string `json:"-"`
 	Prefix     string
 	Scopes     []string
 	Enabled    bool
@@ -159,7 +159,7 @@ func (d *DB) SetUserBootstrapOnly(userID string, on bool) error {
 // UserPassword 是 users 表的密码列（迁移 8：第二套登录模型，与 Passkey 并存）。
 // 哈希挂上去就是一次真实泄露。空串 Hash = 未设置密码；UpdatedAt = 最近一次设置/修改的 unix 秒。
 type UserPassword struct {
-	Hash      string
+	Hash      string `json:"-"`
 	UpdatedAt int64
 }
 
@@ -746,7 +746,7 @@ func nullableInt64(v sql.NullInt64) any {
 type RecoveryCode struct {
 	ID        string
 	UserID    string
-	CodeHash  string
+	CodeHash  string `json:"-"`
 	Prefix    string
 	CreatedAt int64
 	UsedAt    sql.NullInt64

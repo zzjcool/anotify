@@ -11,9 +11,9 @@
  *   ② `.catch(() => {})` 吞掉等待失败后继续断言半渲染 DOM：等待超时 → 异常被吞 →
  *      后面的断言跑在一个**没渲染完**的页面上，红的绿的都是假的。全仓 33 处这种
  *      「无理由标注」的空 catch，就是这么攒起来的。
- *   ③ `t.Skip` 静默跳过：`internal/server/static_test.go:120/166/1292` 三个产物级
- *      守卫在 dist 不存在时直接 skip，`go test` 输出仍然是 `ok`。「跳过」和「通过」
- *      在 CI 里长得一模一样 —— 这是最贵的一种假绿。
+ *   ③ `t.Skip` 静默跳过：`internal/server/static_test.go` 三个产物级守卫曾在 dist
+ *      不存在时直接 skip，`go test` 输出仍然是 `ok`（#965 改成默认 `t.Fatalf`，只剩
+ *      显式 `SKIP_DIST=1`）。「跳过」和「通过」在 CI 里长得一模一样 —— 最贵的一种假绿。
  *   ④ 裸标签定位器 + `.first()`：`d910474b` / `588f075a` 用
  *      `locator("button").first()` 把「真的命中了两个按钮」（结构回归）静默降级成
  *      「点了第一个」。选择器越宽测试越安全，回归越看不见。
@@ -68,7 +68,7 @@
  *
  * 基线实测：2026-11-16，main @ `e6fcc8fe`，命令 `node scripts/check-test-discipline.mjs`
  *   （55 个 e2e mjs / 201 个 internal 测试文件）。
- *   五项实测值：waitForTimeout 21 / swallowCatch 38 / testSkip 1 / timeSleep 37 / bareTagFirstNth 3
+ *   五项实测值：waitForTimeout 19 / swallowCatch 33 / testSkip 1 / timeSleep 37 / bareTagFirstNth 3
  *   复现命令（与脚本口径一致，剥注释后的值）见每项注释里的 grep 基线命令。
  */
 import fs from "node:fs";

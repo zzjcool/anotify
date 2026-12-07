@@ -111,7 +111,7 @@ type EmitAuth struct {
 	// NodeID 是提交这次 emit 的节点。
 	NodeID string
 	// NodeTokenHash 是节点身份令牌的 sha256（与 nodes.token_hash 比对）。
-	NodeTokenHash string
+	NodeTokenHash string `json:"-"`
 	// Attempt / LeaseID / AttemptToken 是本次执行的三件套（过期或错一个就拒）。
 	Attempt      int
 	LeaseID      string
