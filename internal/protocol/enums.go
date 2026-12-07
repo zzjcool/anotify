@@ -385,16 +385,11 @@ const (
 	CancelReasonSuperseded CancelReason = "superseded"
 )
 
+// cancelReasons 比 taskCancelReasons 多 superseded：它只落库、从不进 task.cancel 帧（#807）。
 var cancelReasons = []string{
 	string(CancelReasonUser), string(CancelReasonAbandonedByUser),
 	string(CancelReasonInfra), string(CancelReasonSuperseded),
 }
-
-// CancelReasons 返回全部取消原因（拷贝，调用方可安全修改）。
-//
-// 含 CancelReasonSuperseded：它只落库（同业务并发键顶替在飞执行时由 store 直接终结），
-// 从不进 task.cancel 帧 —— 帧上的集合是 TaskCancelReasons。
-func CancelReasons() []string { return append([]string(nil), cancelReasons...) }
 
 var taskCancelReasons = []string{
 	string(CancelReasonUser), string(CancelReasonAbandonedByUser), string(CancelReasonInfra),

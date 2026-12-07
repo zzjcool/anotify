@@ -5441,6 +5441,7 @@ components:
       properties:
         phase:
           type: string
+          enum: [pending, running, succeeded, failed, cancelled, abandoned]
           description: "pending / running / succeeded / failed / cancelled / abandoned"
         waitingReason:
           type: [string, 'null']
@@ -5503,7 +5504,7 @@ components:
             （节点离线时最长等到租约到期），不是「取消没生效」——控制台据此禁用重复取消按钮。
         cancelReason:
           type: [string, 'null']
-          description: "停止的人话原因（或默认封闭码）：`cancelled_by_user` / `abandoned_by_user` / `infra` / `superseded`（同业务并发键被新一轮顶替，#807）。意图看 `stopIntent`，不看这里。"
+          description: "停止的人话原因（或默认封闭码）：`cancelled_by_user` / `abandoned_by_user` / `abandoned` / `superseded`（同业务并发键被新一轮顶替，#807）。意图看 `stopIntent`，不看这里。"
         stopIntent:
           type: [string, 'null']
           enum: [cancel, abandon, null]
