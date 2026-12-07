@@ -7,7 +7,7 @@ import { runsAsMain } from "./direct-run.mjs";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const AGGREGATE_TARGET = "check-guard-selftest";
 export const RUNNER = "scripts/lib/guards.mjs";
-export const MIN_GUARD_SCRIPTS = 28;
+export const MIN_GUARD_SCRIPTS = 29;
 
 export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-agents.mjs", mode: "self-test", target: "check-agents" },
@@ -24,6 +24,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-graph-access.mjs", mode: "self-test", target: AGGREGATE_TARGET },
 	{ script: "scripts/check-guards-manifest.mjs", mode: "self-test", target: "check-guard-manifest" },
 	{ script: "scripts/check-i18n-keys.mjs", mode: "self-test", target: "check-i18n-keys" },
+	{ script: "scripts/check-makefile.mjs", mode: "self-test", target: "check-makefile" },
 	{ script: "scripts/check-no-raw-errors.mjs", mode: "self-test", target: "check-no-raw-errors" },
 	{ script: "scripts/check-pr-comments.mjs", mode: "self-test", target: "check-pr-comments" },
 	{ script: "scripts/check-release-injection.mjs", mode: "self-test", target: "check-release-injection" },

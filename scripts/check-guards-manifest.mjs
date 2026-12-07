@@ -20,6 +20,8 @@ const CODES = {
 const MJS_GUARD = /^scripts\/check[^/]*\.mjs$/;
 const PY_GUARD = /^scripts\/check_[^/]*\.py$/;
 const SELFTEST_ARGV = /(?:includes\(\s*["'`]--self-test["'`]\s*\)|===\s*["'`]--self-test["'`])/;
+const ASSIGN_LINE = /^[A-Za-z_][A-Za-z0-9_]*\s*[:?+]?=/;
+const TARGET_DECL_LINE = /^[A-Za-z0-9_.-]+:/;
 
 function endOfQuoted(src, start, sep) {
 	let i = start + sep.length;
@@ -124,6 +126,7 @@ function expandVars(line, vars) {
 export function parseMakefile(text) {
 	const vars = new Map();
 	const targets = new Map();
+	let declarations = 0;
 	let cur = null;
 	for (const raw of text.split("\n")) {
 		const line = raw.replace(/\r$/, "");
@@ -136,19 +139,21 @@ export function parseMakefile(text) {
 			cur = null;
 			continue;
 		}
-		const assign = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*(?::=|\?=|=)\s*(.*)$/);
-		if (assign && !assign[2].includes("$(")) {
-			vars.set(assign[1], assign[2].trim());
+		if (ASSIGN_LINE.test(line)) {
+			const assign = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*[:?+]?=\s*(.*)$/);
+			if (assign && !assign[2].includes("$(")) {
+				vars.set(assign[1], assign[2].trim());
+			}
 			cur = null;
 			continue;
 		}
-		const target = line.match(/^([A-Za-z0-9_.-]+)\s*:([^=]*)$/);
+		const decl = line.replace(/#.*$/, "");
+		const target = decl.match(/^([A-Za-z0-9_.-]+)\s*:\s*([^=]*)$/);
 		if (target) {
+			declarations++;
 			cur = {
 				name: target[1],
 				prereqs: target[2]
-					.replace(/#.*$/, "")
-					.trim()
 					.split(/\s+/)
 					.filter(Boolean),
 				lines: [],
@@ -158,7 +163,7 @@ export function parseMakefile(text) {
 		}
 		cur = null;
 	}
-	return { vars, targets };
+	return { vars, targets, declarations };
 }
 
 function builtByMake(targets, root) {
@@ -200,6 +205,13 @@ function selftestHit(line, entry) {
 	return true;
 }
 
+function declaredTargetLines(text) {
+	return text
+		.split("\n")
+		.map((l) => l.replace(/\r$/, ""))
+		.filter((l) => TARGET_DECL_LINE.test(l) && !ASSIGN_LINE.test(l)).length;
+}
+
 export function checkGuardManifest({
 	mjsFiles,
 	pyFiles,
@@ -211,10 +223,16 @@ export function checkGuardManifest({
 }) {
 	const findings = [];
 	const add = (code, detail) => findings.push({ code, detail });
-	const { targets } = parseMakefile(makefileText);
+	const { targets, declarations } = parseMakefile(makefileText);
 	const runs = targetExecutions(targets, root);
 	const reachable = new Set(runs.keys());
 	if (!targets.has(root)) add(CODES.MAKEFILE_UNPARSED, `Makefile 里找不到 target ${root}：清单无法对账`);
+	const declared = declaredTargetLines(makefileText);
+	if (declared !== declarations)
+		add(
+			CODES.MAKEFILE_UNPARSED,
+			`Makefile 里有 ${declared} 行形如 <target>: 的声明，解析器只认出 ${declarations} 个 —— 被丢掉的 target 连同它的 recipe 一起不参与计数（那里的自测永远不会被发现重复或缺失）`,
+		);
 
 	for (const file of mjsFiles) {
 		if (!SELFTEST_ARGV.test(stripJsComments(readText(file) ?? "")))
@@ -440,12 +458,24 @@ function selfTest() {
 		),
 	}, CODES.GUARD_SELFTEST_UNWIRED);
 
+	run("㉒ 帮助文本里有等号的 target 仍参与计数 → 绿", {
+		makefileText: MAKEFILE.replace("check-a:\n", "check-a: ## 复跑一次（PI_E2E_FULL=1 时）\n"),
+	}, null);
+	run("㉓ 帮助文本带等号的 target 里自测跑第二遍 → 红", {
+		makefileText:
+			MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) check-a\n\t$(MAKE) check-extra\n") +
+			"\ncheck-extra: ## 复跑一次（PI_E2E_FULL=1 时）\n\tnode scripts/check-a.mjs --self-test\n",
+	}, CODES.GUARD_SELFTEST_DUPLICATE);
+	run("㉔ 形如 <target>: 的声明被解析器丢掉 → 红", {
+		makefileText: `${MAKEFILE}\ncheck-zzz: A=1\n`,
+	}, CODES.MAKEFILE_UNPARSED);
+
 	if (failed) {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
 	console.log(
-		"\n✅ 自测通过（缺自测/漏登记/过期登记/重复登记/跑两遍/没接线/不可达/下限/python/变量展开/空跑/代跑/注释 recipe/重复 $(MAKE)/双 sub-make 可达/注释里的 --self-test/用法字符串/注释里的 self_test()/@echo 二十一态）",
+		"\n✅ 自测通过（缺自测/漏登记/过期登记/重复登记/跑两遍/没接线/不可达/下限/python/变量展开/空跑/代跑/注释 recipe/重复 $(MAKE)/双 sub-make 可达/注释里的 --self-test/用法字符串/注释里的 self_test()/@echo/帮助文本带等号/解析器丢 target 二十四态）",
 	);
 	return 0;
 }

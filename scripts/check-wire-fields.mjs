@@ -47,7 +47,9 @@ const MODEL_SCHEMA = {
 
 const WORTH_SCANNING = ["web/partials.js", "web/traceview.js", "web/graphs.js", "web/source-editor.js"];
 
+/* 白名单：这些名字属于「模块自己的选项对象」或「DOM 变量」，不是资源字段。 */
 const WHITELIST = new Set([
+	// graphs.js 的 options（布局参数），不是资源 spec
 	"animate",
 	"beats",
 	"idle",
@@ -74,6 +76,9 @@ const WHITELIST = new Set([
 
 const KNOWN_DEAD_UNTIL = "2027-06-30";
 
+/* 已知遗留：服务端不发、契约里也没有，但当前**不产生用户可见的错误显示**。
+ * @guard scripts/check-wire-fields.mjs#UNKNOWN_FIELD
+ * 写在这里是为了让守卫只对「新出现」的字段报错；每条都注明为什么不修。 */
 const KNOWN_DEAD = new Map([
 	["warnings@web/partials.js", "API 错误信封（Status）的可选 warnings：Status 契约里没有这个字段、服务端恒不发；前端是「有就用」，无展示位。资源写入回执的顶层 warnings[]（string[]，见 CONTRACT.md §3.1）是另一条面，不在本条目范围内——本条目带文件后缀，只豁免这一个读取点"],
 	["machineLimits", "node：服务端不发，页面已回退到 localLimits（显示正确）"],
