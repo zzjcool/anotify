@@ -402,7 +402,7 @@ GOTOOLCHAIN_PIN := go1.25.0
 # （2026-11-16 实测过一次 `https fetch: EOF`，把一个与代码无关的失败伪装成代码失败）。
 STATICCHECK_BIN := $(CURDIR)/.bin/staticcheck
 
-lint-go: ## Go 静态检查：gofmt + 包注释 + vet + staticcheck SA*,U1000（正确性类 + 未使用符号）
+lint-go: ## Go 静态检查：gofmt + 包注释 + vet + staticcheck SA*,U1000 + 零引用导出/死依赖（正确性类 + 未使用符号）
 	@unformatted=$$(git ls-files '*.go' | xargs -r gofmt -l 2>/dev/null); \
 	if [ -n "$$unformatted" ]; then \
 		printf '%s\n' "未通过 gofmt，请执行 gofmt -w：" "$$unformatted"; \
@@ -419,6 +419,8 @@ lint-go: ## Go 静态检查：gofmt + 包注释 + vet + staticcheck SA*,U1000（
 		$(MAKE) tools; \
 	fi
 	GOTOOLCHAIN=$(GOTOOLCHAIN_PIN) "$(STATICCHECK_BIN)" -checks=SA*,U1000 ./...
+	@node scripts/check-dead-exports.mjs --self-test
+	node scripts/check-dead-exports.mjs
 
 tools: ## 安装 Go 静态检查工具到 .bin/（版本钉在 Makefile；装一次后 lint-go 不再走网络）
 	@mkdir -p .bin

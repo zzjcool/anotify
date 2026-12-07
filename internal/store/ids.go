@@ -55,7 +55,6 @@ func base62Encode(data []byte) string {
 
 // 实体 ID 生成器。前缀语义见 docs/contracts/CONTRACT.md。
 func NewUserID() string         { return newID("usr") }
-func NewDeviceID() string       { return newID("dev") }
 func NewSessionID() string      { return newID("sess") }
 func NewEventID() string        { return newID("evt") }
 func NewCliAuthID() string      { return newID("cas") }

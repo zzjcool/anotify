@@ -15,10 +15,6 @@ import (
 // 命名空间凭据（#532/#554）：值只写不读（不进 config/回显/日志/审计），写入口 = poll 的 config.secret 与 PUT …/secrets/{name}。
 var ErrNamespaceSecretNotFound = errors.New("store: 命名空间凭据不存在")
 
-func (d *DB) UpsertNamespaceSecret(ctx context.Context, namespaceID, name, value string) error {
-	return upsertNamespaceSecretOn(ctx, d, namespaceID, name, value)
-}
-
 func upsertNamespaceSecretOn(ctx context.Context, ex queryExec, namespaceID, name, value string) error {
 	if err := requireNamespace(namespaceID); err != nil {
 		return err

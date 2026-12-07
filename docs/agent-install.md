@@ -1,5 +1,7 @@
 # 接入 Agent：原生安装
 
+> frozen-doc: v3 安装面快照（#970）：install-agent.sh 已是 tombstone，v3 的 `cmd/agent` 与 `anotify-agent` 资产都不再产出，正文只作历史判断依据
+
 > **v3 历史文档**（#338）：v4 的节点产品叫 **anode**（`cmd/anode`，CLI 见 [`anode-cli.md`](anode-cli.md)），
 > 安装面是 `scripts/install-anode.sh` + `anode install`。下文里的 `agent` / `anotify-agent` /
 > `install-agent.sh` / `/app/agent` 都是 v3 名词，v4 的等价物是 `anode` / `/app/anode`。

@@ -65,10 +65,6 @@ func WithClock(now func() time.Time) Option {
 	return func(r *Poller) { r.now = now }
 }
 
-func WithResolver(fn func(ctx context.Context, host string) ([]net.IP, error)) Option {
-	return func(r *Poller) { r.resolve = fn }
-}
-
 func NewPoller(db *store.DB, services *Service, log *slog.Logger, opts ...Option) *Poller {
 	if log == nil {
 		log = slog.Default()
