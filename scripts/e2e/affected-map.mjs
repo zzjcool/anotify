@@ -68,6 +68,8 @@ export const FULL_SURFACES = [
 	{ glob: "cmd/devseed/**", why: "每个套件都用 devseed 播种身份/Key" },
 	{ glob: "go.mod", why: "依赖图变了，无法局部判定" },
 	{ glob: "go.sum", why: "依赖图变了，无法局部判定" },
+	// 版本注入的唯一实现（#960）：逐套件的 paths 只对页面生效，所以放这里而不是 live_agent。
+	{ glob: "scripts/build-version.sh", why: "e2e 三个二进制的版本注入面（#960）：无法局部判定" },
 ];
 
 /** 逐套件映射面。`why` 写的是「为什么是这些面」，不是复述页面名。 */
@@ -127,7 +129,7 @@ export const SUITE_SURFACES = {
 	},
 	live_agent: {
 		why: "真 anode 的 CLI 面 + 安装/启动/退出生命周期",
-		paths: ["cmd/anode/**", "scripts/install-anode.sh", "web/install-anode.sh", "scripts/build-version.sh"],
+		paths: ["cmd/anode/**", "scripts/install-anode.sh", "web/install-anode.sh"],
 	},
 	node_v4: {
 		why: "真 anode 核心链：hello → 部署 → 真执行 → result → 日志/产物/取消",

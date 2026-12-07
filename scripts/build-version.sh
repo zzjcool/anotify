@@ -81,12 +81,21 @@ version_label() {
 }
 
 server_ldflags() {
-	printf '%s' "-X $VERSION_PKG.Version=$(detect_version) -X $VERSION_PKG.Commit=$(detect_sha) -X $VERSION_PKG.BuiltAt=$(detect_built_at)"
+	v=$(detect_version)
+	s=$(detect_sha)
+	t=$(detect_built_at)
+	no_space "$v" version
+	no_space "$s" git-sha
+	no_space "$t" built-at
+	printf '%s' "-X $VERSION_PKG.Version=$v -X $VERSION_PKG.Commit=$s -X $VERSION_PKG.BuiltAt=$t"
 }
 
 anode_ldflags() {
 	s=$(detect_sha)
-	printf '%s' "-X main.version=$(version_label) -X main.commit=${s:-unknown}"
+	label=$(version_label)
+	no_space "$label" label
+	no_space "$s" git-sha
+	printf '%s' "-X main.version=$label -X main.commit=${s:-unknown}"
 }
 
 field() {

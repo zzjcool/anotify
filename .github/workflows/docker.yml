@@ -1,4 +1,5 @@
 # 构建 Docker 镜像并推送 GHCR
+# 触发：推 main（latest + sha tag）、打 v* tag（版本 tag）、手动 dispatch
 # 密钥：无需额外配置，使用内置 GITHUB_TOKEN（需仓库 Settings → Actions →
 #   General → Workflow permissions 勾选 "Read and write permissions"，
 #   或在 job 里加 permissions: packages: write，本文件已显式声明）。
@@ -66,9 +67,9 @@ jobs:
         id: ver
         run: |
           set -euo pipefail
-          ./scripts/build-version.sh --github-output > version.env
-          cat version.env
-          cat version.env >> "$GITHUB_OUTPUT"
+          ./scripts/build-version.sh --github-output > "$RUNNER_TEMP/version.env"
+          cat "$RUNNER_TEMP/version.env"
+          cat "$RUNNER_TEMP/version.env" >> "$GITHUB_OUTPUT"
 
       - name: Build and push
         uses: docker/build-push-action@v6

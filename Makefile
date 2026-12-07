@@ -27,7 +27,9 @@ LANG_DIRS := $(filter-out zh-CN,$(subst $(comma), ,$(LANGS)))
 # linker 按**空格**拆参数，所以三个值一律不许带空白（脚本当场拒绝）。
 VERSION ?= $(shell ./scripts/build-version.sh --field version)
 GIT_SHA ?= $(shell ./scripts/build-version.sh --field git-sha)
-BUILT_AT ?= $(shell ./scripts/build-version.sh --field built-at)
+# 必须 `:=`（一次求值）：`?=` 是递归展开，manifest 再展开一次拿到的就是几秒后的新时间，
+# 与 -ldflags 注入的 BuiltAt 漂移，而 manifest 是发布对账的输入（#334 / #960 review）。
+BUILT_AT := $(shell ./scripts/build-version.sh --field built-at)
 BUILD_VERSION := $(or $(VERSION),dev)
 
 # **节点与中枢必须报同一个版本串**：中枢拿 internal/version.String()（= Version+Commit）
@@ -573,6 +575,10 @@ e2e-quick: ## 合并前快检（~25s）：live_agent + ws_protocol + deploy + co
 # scripts/check-release-injection.mjs 守着同样这三件。
 DOCKER_BUILD_ARGS := --build-arg VERSION=$(BUILD_VERSION) --build-arg GIT_SHA=$(GIT_SHA) --build-arg BUILT_AT=$(BUILT_AT)
 
+# Dockerfile.anode 只声明 VERSION / GIT_SHA（anode --version 不回 built_at），所以这里
+# 不用 DOCKER_BUILD_ARGS：多传的 build-arg 不会被任何 ARG 消费（#960 review）。
+DOCKER_ANODE_BUILD_ARGS := --build-arg VERSION=$(BUILD_VERSION) --build-arg GIT_SHA=$(GIT_SHA)
+
 docker: ## 构建中枢镜像（server + 内置 anode 升级源）
 	docker build -t anotify $(DOCKER_BUILD_ARGS) .
 
@@ -583,7 +589,7 @@ docker: ## 构建中枢镜像（server + 内置 anode 升级源）
 # 与中枢镜像分开是刻意的：anode 不需要 web/dist（少一个量级的体积），
 # 而且它跑在**用户的**机器上，不该把中枢的前端产物运过去。
 docker-anode: ## 构建节点侧 Docker 镜像（anode 单二进制）
-	docker build -f Dockerfile.anode -t anotify-anode $(DOCKER_BUILD_ARGS) .
+	docker build -f Dockerfile.anode -t anotify-anode $(DOCKER_ANODE_BUILD_ARGS) .
 
 docker-run: ## 运行 Docker 容器
 	docker run --rm -p $(PORT):8080 \
