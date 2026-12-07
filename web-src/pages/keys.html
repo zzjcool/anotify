@@ -1101,19 +1101,7 @@
       }
 
       function copyNewKey(btn) {
-        navigator.clipboard
-          .writeText(NEW_KEY_PLAIN)
-          .then(() => {
-            const orig = btn.textContent;
-            btn.textContent = t("keys.toast.copied", "已复制 ✓");
-            setTimeout(() => (btn.textContent = orig), 1500);
-          })
-          .catch(() =>
-            window.Anotify.toast(
-              t("keys.toast.copy_failed", "复制失败，请手动选择复制"),
-              "error",
-            ),
-          );
+        window.Anotify.copyText(btn, () => NEW_KEY_PLAIN);
       }
 
       async function finishCreate() {
