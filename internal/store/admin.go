@@ -135,6 +135,7 @@ type SystemStats struct {
 	FinishedTasks  int64        `json:"finishedTasks"`  // 终态任务数（succeeded|failed|cancelled|abandoned）
 	Daily          []DayCount   `json:"daily"`          // 近 N 天每天全站消息数
 	TopUsers       []UserMetric `json:"topUsers"`       // 最近活跃 Top N 用户（见 ListTopUsers）
+	DB             DBFileStats  `json:"db"`             // 库文件与页/freelist 占用（FileStats）
 }
 
 // UserMetric 是 TopN 用户指标（仪表盘 Top 活跃用户）。
@@ -240,6 +241,10 @@ func (d *DB) SystemStats(ctx context.Context, sinceSec int64) (*SystemStats, err
 	}
 	if err := trows.Err(); err != nil {
 		return nil, fmt.Errorf("system stats top users rows: %w", err)
+	}
+
+	if s.DB, err = d.FileStats(ctx); err != nil {
+		return nil, err
 	}
 
 	return s, nil

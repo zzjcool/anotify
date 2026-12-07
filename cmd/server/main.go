@@ -32,6 +32,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  anotify            起服务（配置全部来自环境变量，见 README「环境变量」）")
 	fmt.Fprintln(w, "  anotify --version  打印版本：anotify <version>+<commit> (<builtAt>)")
 	fmt.Fprintln(w, "  anotify -h         本帮助")
+	fmt.Fprintln(w, "  anotify db|spool <sub>  离线运维：备份自检、缩容、孤儿字节（见 docs/backup-restore.md）")
 }
 
 func versionLine() string {
@@ -87,6 +88,8 @@ func main() {
 		case "-h", "--help", "help":
 			usage(os.Stdout)
 			return
+		case "db", "spool":
+			os.Exit(runMaintenance(os.Stdout, os.Stderr, os.Args[1:]))
 		}
 	}
 

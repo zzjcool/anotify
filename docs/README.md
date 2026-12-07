@@ -44,6 +44,7 @@ git show <sha>:<path>                                          # 具体某一份
 | [`../README.md`](../README.md) | 使用者 | 产品定位、3 分钟跑起来（`docker run` 一条命令） |
 | [`agent-install.md`](agent-install.md) · [`anode-install.md`](anode-install.md) | 运维 | 节点/agent 的安装、自升级、退出码与排查 |
 | [`dev-docker.md`](dev-docker.md) | 开发者 | 用容器起一套本地服务 |
+| [`backup-restore.md`](backup-restore.md) | 运维 | 备份/恢复/缩容与孤儿字节：停服拷贝、快照、自检、`db compact` |
 | [`lint-guards.md`](lint-guards.md) | 贡献者 | 静态检查总账：哪条纪律由哪个检查负责 |
 | [`passkey-enroll.md`](passkey-enroll.md) | 贡献者 · 排障者 | 新设备补建 Passkey 的时序：属主校验、敲门 nonce 与批准页上下文 |
 | [`contracts/`](contracts/) | 贡献者 | 冻结契约与不变量（**规范性**） |
