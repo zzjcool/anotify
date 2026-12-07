@@ -866,6 +866,81 @@ async function main() {
 		await ctx.close();
 	}
 
+	console.log("--- #932：命名空间页切节点遇未保存的表格草稿 ---");
+	const ALT = "anode-vars-alt";
+	V.expectStatus("造数：登记第二台节点（切节点用人）", await H.req(server.base, V.P.nodes(), {
+		session: s.session,
+		body: { apiVersion: V.API_VERSION, kind: "Node", metadata: { name: ALT }, spec: { namespaces: [NS] } },
+	}), 201);
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		await primeScope(ctx);
+		await injectSession(ctx, s.session, server.base);
+		const page = await ctx.newPage();
+		const errs = [];
+		page.on("pageerror", (e) => errs.push(String(e)));
+		const altReads = [];
+		page.on("request", (req) => {
+			if (req.method() === "GET" && new URL(req.url()).pathname === V.P.node(ALT)) altReads.push(req.url());
+		});
+		await page.goto(server.base + "/namespace.html?name=" + NS, { waitUntil: "load", timeout: 15000 });
+		await H.waitForAppReady(page, "workspace");
+		await page.selectOption("#namespace-node", NODE);
+		await page.locator('#namespace-effective-vars tr[data-key="NODE_ONLY"] [data-act="vars-edit"]').waitFor({ timeout: 10000 });
+		await page.locator('#namespace-nodes tr[data-node="' + ALT + '"]').waitFor({ timeout: 10000 });
+		const draftNow = () => page.evaluate(() => {
+			const cell = document.querySelector('#namespace-effective-vars tr[data-key="NODE_ONLY"] td.vars-value');
+			return {
+				value: cell ? cell.textContent.trim() : null,
+				saveDisabled: document.getElementById("namespace-vars-save").disabled === true,
+				node: document.getElementById("namespace-node").value,
+			};
+		});
+		const dialogBody = () => page.evaluate(() => (document.getElementById("anotify-dialog-body")?.textContent || "").trim());
+		const waitDialogClosed = async (why) => {
+			try {
+				await page.waitForFunction(() => {
+					const dlg = document.getElementById("anotify-dialog");
+					return !dlg || dlg.classList.contains("hidden");
+				}, null, { timeout: 5000 });
+			} catch {
+				throw new Error(why + "：确认框没收掉（下一个用例的断言会把这件事误报成「守卫有问题」）");
+			}
+		};
+		const expects = await page.evaluate(() => window.Anotify.t("nodes.v4.reload_confirm"));
+
+		console.log("--- ① 改一行不保存 → 点另一台节点先确认；取消 → 草稿与选中节点都留在原处 ---");
+		await openVarsEditor(page, "#namespace-effective-vars", '#namespace-effective-vars tr[data-key="NODE_ONLY"] [data-act="vars-edit"]');
+		await page.locator('#namespace-effective-vars tr[data-editing="true"] input[data-field="value"]').fill("draft-932");
+		await page.locator('#namespace-effective-vars [data-act="vars-apply"]').click();
+		H.eq("① 切节点前：草稿已落到行里、保存按钮可用", await draftNow(), { value: "draft-932", saveDisabled: false, node: NODE });
+		await page.locator('#namespace-nodes tr[data-node="' + ALT + '"]').click();
+		await page.locator("#anotify-dialog [data-dialog-ok]").waitFor({ state: "visible", timeout: 5000 });
+		H.eq("① 切节点遇未保存的表格草稿 → 先确认（与页头刷新同一条文案）", await dialogBody(), expects);
+		await page.locator("#anotify-dialog [data-dialog-cancel]").click();
+		await waitDialogClosed("① 取消切节点后的收尾");
+		H.eq("① 取消后草稿还在、保存按钮仍可用、选中节点退回原处", await draftNow(), { value: "draft-932", saveDisabled: false, node: NODE });
+		H.eq("① 取消整次切节点：没有发出新节点的读请求", altReads.length, 0);
+
+		console.log("--- ② 同一份草稿改成确认 → 真的切过去（草稿是被问过才丢的）---");
+		await page.locator('#namespace-nodes tr[data-node="' + ALT + '"]').click();
+		await page.locator("#anotify-dialog [data-dialog-ok]").waitFor({ state: "visible", timeout: 5000 });
+		await page.locator("#anotify-dialog [data-dialog-ok]").click();
+		await page.waitForFunction((alt) => {
+			const cell = document.querySelector('#namespace-effective-vars tr[data-key="NODE_ONLY"] td.vars-value');
+			return document.getElementById("namespace-node").value === alt && (!cell || cell.textContent.trim() !== "draft-932");
+		}, ALT, { timeout: STATE_WAIT });
+		await waitDialogClosed("② 确认切节点后的收尾");
+		const afterSwitch = await draftNow();
+		H.eq("② 确认后选中节点就是新节点", afterSwitch.node, ALT);
+		H.check("② 确认后表格按服务器当前值重建（草稿没有留下来）", afterSwitch.value !== "draft-932", JSON.stringify(afterSwitch));
+		H.check("② 真的重读了新节点的读面", altReads.length > 0, String(altReads.length));
+		H.check("命名空间页无 JS pageerror（#932 阶段）", errs.length === 0, errs[0]?.slice(0, 160));
+		await page.close();
+		await ctx.close();
+	}
+
 	console.log("--- #631：命名空间列表的创建与删除 ---");
 	{
 		const ctx = await browser.newContext();

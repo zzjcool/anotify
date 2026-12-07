@@ -283,6 +283,7 @@
       </div>
     </div>
     <div id="pb-empty" class="card hidden"></div>
+    <div id="pb-more-error" role="status"></div>
     <div id="pb-more-wrap" class="pb-more-wrap" hidden>
       <button id="pb-load-more" type="button" class="btn btn-ghost">{{t "paging.load_more"}}</button>
     </div>
@@ -515,11 +516,7 @@
       try {
         await ready();
         $("pb-scope").textContent = t("pb.v4.namespace") + ": " + getScope().namespace;
-        const first = await fetchPlaybookPage("");
-        PB_ROWS = first.items; PB_CURSOR = first.cursor; PB_MORE = !!first.cursor; PB_PAGES = 1;
-        renderGrid();
-        PB_PAGES = await Anotify.replayPages(state.get("pages"), loadMore);
-        state.set("pages", String(PB_PAGES));
+        await paged.load();
         $("pb-state").replaceChildren();
       } catch (error) {
         $("pb-state").replaceChildren(loadErrorNode(error, load));
@@ -528,24 +525,28 @@
       }
     }
 
-    /* #377：首屏只拉一页（≤20 条），DOM 不随总条数线性增长。
-       #585：`q` / `pages` 写进 URL —— 返回、后退、刷新、分享链接都看到同一份筛选与已加载深度。 */
     const PB_PAGE = 20;
     const state = Anotify.listState({ page: "playbooks.html", keys: ["q", "pages"], defaults: { pages: "1" }, bind: { q: "pb-search" } });
-    let PB_ROWS = [], PB_CURSOR = "", PB_MORE = false, PB_QUERY = state.get("q"), PB_PAGES = 1;
-    async function fetchPlaybookPage(cursor) {
-      await ready();
-      const qs = new URLSearchParams({ limit: String(PB_PAGE) });
-      if (cursor) qs.set("continue", cursor);
-      const res = await api(nsPath("playbooks") + "?" + qs.toString());
-      if (!res || !Array.isArray(res.items)) throw new Error(t("common.request_failed"));
-      const cont = res.metadata && typeof res.metadata.continue === "string" ? res.metadata.continue : "";
-      return { items: res.items, cursor: cont };
-    }
+    let PB_QUERY = state.get("q");
+    const paged = Anotify.pagedList({
+      fetch: async (cursor) => {
+        await ready();
+        const qs = new URLSearchParams({ limit: String(PB_PAGE) });
+        if (cursor) qs.set("continue", cursor);
+        const res = await api(nsPath("playbooks") + "?" + qs.toString());
+        if (!res || !Array.isArray(res.items)) throw new Error(t("common.request_failed"));
+        return { items: res.items, cursor: res.metadata && typeof res.metadata.continue === "string" ? res.metadata.continue : "" };
+      },
+      keyOf: (row) => row.metadata.name,
+      errorBox: () => $("pb-more-error"),
+      state,
+      onChange: renderGrid,
+      onBusy: (flag) => { $("pb-load-more").disabled = flag; },
+    });
     function visibleRows() {
       const q = PB_QUERY.trim().toLowerCase();
-      if (!q) return PB_ROWS;
-      return PB_ROWS.filter((row) => {
+      if (!q) return paged.items;
+      return paged.items.filter((row) => {
         const pb = model.playbook(row);
         const hay = [pb.slug, pb.displayName, row.spec && row.spec.description].filter(Boolean).join(" ").toLowerCase();
         return hay.includes(q);
@@ -554,7 +555,7 @@
     function renderGrid() {
       const rows = visibleRows();
       $("pb-grid").replaceChildren(...rows.map(card));
-      if (!PB_ROWS.length) {
+      if (!paged.items.length) {
         $("pb-empty").replaceChildren(emptyState());
         $("pb-empty").classList.remove("hidden");
       } else if (!rows.length) {
@@ -562,32 +563,11 @@
       }
       /* 用 hidden 属性而不是 .hidden class：.pb-more-wrap 自带 display:flex，
          Tailwind 的 .hidden 与它同特异性，顺序一变就会「按钮明明该藏却显示」。 */
-      $("pb-more-wrap").hidden = !PB_MORE;
+      $("pb-more-wrap").hidden = !paged.more;
       $("pb-count").textContent = t("paging.showing").replace("{n}", String(rows.length));
     }
-    async function loadMore() {
-      if (!PB_MORE) return false;
-      $("pb-load-more").disabled = true;
-      try {
-        const next = await fetchPlaybookPage(PB_CURSOR);
-        const seen = new Set(PB_ROWS.map((row) => row.metadata.name));
-        for (const item of next.items) {
-          if (seen.has(item.metadata.name)) continue;
-          PB_ROWS.push(item); seen.add(item.metadata.name);
-        }
-        PB_CURSOR = next.cursor; PB_MORE = !!next.cursor;
-        PB_PAGES++;
-        state.set("pages", String(PB_PAGES));
-        renderGrid();
-        return true;
-      } catch (error) {
-        $("pb-load-more").disabled = false;
-        $("pb-state").replaceChildren(loadErrorNode(error, () => loadMore()));
-        return false;
-      }
-    }
     $("pb-search").addEventListener("input", (event) => { PB_QUERY = event.target.value; state.set("q", PB_QUERY); renderGrid(); });
-    $("pb-load-more").addEventListener("click", loadMore);
+    $("pb-load-more").addEventListener("click", () => paged.loadMore());
     async function upload(input, directory) {
       reflectFiles(input);
       try {

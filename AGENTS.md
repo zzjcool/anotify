@@ -73,6 +73,8 @@
     （merge-base..HEAD 的净增量，含未跟踪文件），已接进 `make ci` 与 `.anotify/modules.json` 的
     `commonGuards`；例外只有锚点行（`@guard`/`@decision`/`@count`）与新增的守卫脚本本身。
     <!-- @guard scripts/check-pr-comments.mjs#PR_COMMENTS_ADDED -->
+    **唯一窄口**：新增 `.go` 文件的首行单行包注释（`// Package <name>` 紧贴同名 `package`）——
+    `make lint-go` 强制每个包有包注释，新包绕不开它；边界与红/绿自测见 `docs/lint-guards.md` §3.3。
   - 存量注释的判断标准：**删掉它，读者会不会做出错误决定？** 不会 → 删；会 → 留下并带锚点
     （`#issue` / `docs/` 路径 / `TestXxx` 用例名），见 `docs/lint-guards.md`。
   - 注释密度棘轮（`scripts/check-comment-density.mjs`）管**存量**：doc 注释只计量、不判红；实现注释为单向天花板（只拦增长，减少放行，定期 `--update` 锁定更低上限）。

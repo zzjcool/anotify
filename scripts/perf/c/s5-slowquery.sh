@@ -154,7 +154,7 @@ U_CEV100="$PC_BASE/v1/console/events?namespaceId=$PC_NS&limit=100"
 U_CEV1000="$PC_BASE/v1/console/events?namespaceId=$PC_NS&limit=1000"
 U_TASKS200="$PC_BASE/v1/tasks?namespaceId=$PC_NS&limit=200"
 U_TRACE="$PC_BASE/v1/traces/trace_bulk_0001?namespaceId=$PC_NS"
-# GET /v1/events（机器入口）要求的是 **ScopeNotifySend**（internal/api/events.go:77），
+# GET /v1/events（机器入口）要求的是 **ScopeNotifySend**（internal/api/events.go:88-100），
 # 所以这里必须用 SEND_KEY（v3 时代的 notify:receive 第二个 scope 已随推送域退役）。
 AUTH_BEARER="Authorization: Bearer $PC_SEND_KEY"
 AUTH_COOKIE="Cookie: anotify_session=$PC_SESSION"
@@ -195,7 +195,7 @@ bench_all() {
 PC_TEE=1
 {
 	log ""
-	log "--- 附：GET /v1/events 的鉴权口径（internal/api/events.go:77 要求 ScopeNotifySend）---"
+	log "--- 附：GET /v1/events 的鉴权口径（internal/api/events.go:88-100 要求 ScopeNotifySend）---"
 	log "  $(${CURL[@]} -s -o /dev/null -w 'SEND_KEY(notify:send)    → code=%{http_code} bytes=%{size_download}' \
 		-H "$AUTH_BEARER" "$U_MEV500")"
 } 2>&1 | tee -a "$LOG"
@@ -1038,7 +1038,7 @@ tasks 侧两态都是 `SCAN tasks` + `TEMP B-TREE`——缺的是**索引**，�
 {{PROBE_SCOPE}}
 ```
 
-- 出处：`internal/api/events.go:77` —— `authn.Authenticate(r, h.Keys, authn.ScopeNotifySend)`。
+- 出处：`internal/api/events.go:88-100` —— `authn.BearerToken` 取 token、`h.Keys.ValidateKey` 校验、`auth.HasScope(…, auth.ScopeNotifySend)` 判 scope（`authn.Authenticate` 已在 #935 删除）。
   这个 handler 同时挂着 `POST /v1/events`（写入）与 `GET /v1/events`（读取）（`internal/server/mux.go:262`），
   而鉴权在方法分支之前统一按 **send** 校验，于是「只该读事件」的 `notify:receive` key 读不了事件流。
 - 语义方向是反的：`cmd/devseed/main.go` 给 recv key 的注释就是 `notify:receive`，

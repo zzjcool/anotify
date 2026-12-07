@@ -68,7 +68,8 @@ gh run list --limit 8   # main 上 ci 连续 failure，docker 才是 success
 | L11 | `scripts/check-config-writes.mjs` | #476：`/config` 降级成**读投影**（YAML 是唯一编辑面）之后，节点页与命名空间页仍各留着一条 `PUT …/config` 的第二写路径（清理前实测：`node.html:550` 的 `write(path + '/config', body)`、`namespace.html:156` 的 `write(nsPath(saveScope), …)`）——YAML 那一面看不到表单改的值，两个入口各自 200，只有用户看到的值对不上（§0 第 ⑤ 类缝隙） | 扫 `web-src/pages/*.html` 的内联 `<script>`（`<script src>` 跳过），用状态机剥注释（字符串 / 模板 / 正则里的 `//` 不是注释，否则 `'https://…/config'` 被吞成假绿）；「config 路径源」= 静态尾部以 `/config` 结尾的字面量，或 `const\|let\|var NAME =` 初始化器里含它的名字（含 `NAME = ns => …/config` 这种 helper 形态）；写调用点 = 页面自定义 `write(...)`（显式第 3 参 `'GET'` 除外）/ `….api(` 且 `method:` 字面量是写方法 / `fetch(` 同判；第一个实参括号配平切出后，**含 `/config` 字面量**或**等于 / 以 `NAME(` / `NAME +` 引用路径源**即红。输出 `文件:行 → 调用原文 → 命中原因`，退出码 0 绿 / 1 违规 / 2 解析或用法错误。**唯一例外面**：明写 `…/system/config` 的系统保留期单例不判红（system YAML 只读 ⇒ 它是保留期唯一写入口，不在 #476 范围），且例外只认后缀精确匹配，其余 `/config` 一律 fail-closed | `make fe` + `make check-guard-selftest` |
 | L12 | `scripts/check-comment-density.mjs` | #495：注释被当成第二份真相 —— `check-annotations`（L5）只保证「留下的注释不说谎」，没有任何东西保证「这些注释不该存在」；Go 注释行 24,947 而代码行 145,191，`docs/v4/` 的清单快照早已指向被删的套件。判据：注释只在「代码无法自述」处（非显然取舍、外部约束、危险操作）；文档只留操作手册，设计与契约定居代码与测试。#767 起注释**分两本账**：紧贴导出声明（Go 的 `func`/`type`/`const`/`var`/分组声明成员，ESM 的 `export`）上方的连续注释块 = **doc 注释**（`go doc` / IDE 悬浮能看见的 API 契约，随 API 面增长属正常）；其余（函数体内、未导出符号上方、行尾、非声明位置）= **实现注释**（会过时的那一类） | **单向天花板棘轮（只拦增长，减少放行；`--strict` 才做等值核对）**：①每个目录的**实现注释**行不超基线；②仓库**实现注释**总量不超基线；③单文件**实现注释** ≤ max(12, 代码行 × 0.5)，当前已超限文件登记预算且不许再长；④`docs/` 面：`design`/`specs`/`plans`/`v4`/`research`/`perf` 禁止重建，待收缩目录（`contracts`）只许下调。**⑤doc 注释单列、只计量不判红**（2026-12-04 取消 `DOC_COMMENT_UNDER` 下限：下限会逼着「为了数字保住注释」，与「过时注释比没有更有害」冲突）。实现注释减少时不阻断 PR（避免并发 PR 互撞全局基线），定期跑 `--update` 锁定更低上限（只降不升）。`--init` 仅首次可建。逐目录判据与 B 阶段计划见 [reports/comment-and-doc-ratchet.md](reports/comment-and-doc-ratchet.md) @count node scripts/check-comment-density.mjs --report | `make ci` |
 | L13 | `scripts/check-release-injection.mjs` | #960：GHCR 官方镜像（`.github/workflows/docker.yml`）一个 build-arg 都没传，于是镜像里 `anotify --version` 与自带 anode 恒为 `dev`；`isUniqueVersion` 明确拒绝 `dev` 当升级目标 ⇒「已是最新」永不命中，用 compose 部署的用户每次点升级都真的重启节点。同族：版本串此前有 `Makefile` / `release.yml` / `Dockerfile` / `Dockerfile.anode` 各自拼一份 `-X`，且 `make docker` 传 `BUILD_VERSION`、`make docker-anode` 传 `VERSION_LABEL` 已经分叉 | ①`docker.yml` 的 `build-args` 必须含 `VERSION` / `GIT_SHA` / `BUILT_AT`，值只能是 `steps.<id>.outputs.<key>` —— 那个步骤必须调用 `scripts/build-version.sh` 且带 `--github-output`（写死常量同样判红）②版本注入（`internal/version.{Version,Commit,BuiltAt}` 与 `main.{version,commit}`）只允许出现在 `scripts/build-version.sh`，其余构建面逐文件扫，白名单每条带理由且过期即红 ③`--self-test` 拿真 `docker.yml` 与真 `Makefile` 做变异（删 `build-args` 整块 / 漏 `GIT_SHA` / 常量 / 步骤 id 不存在 / 步骤不再调脚本 / 自己拼 `-X` / 扫描面为空），扫描面为空时退出 2 | `make ci`（`make check-release-injection`） |
-| L14 | `scripts/check-raw-fetch.mjs` | #938：`A.api` 已经收口了会话门闩、**首个** 401 才跳登录页的去抖、`Status{message,reason,code,details}` 拆解与 `requestId`，可页面仍各自 `fetch(`—— keys / security / admin 还各造了一套 `fetchApi` 包装，服务端「名字只能包含小写字母」被压成 `HTTP 400`；同一份 500 在两页给两种说法（一个有 requestId 可复制、一个没有），release 页的 401 也绕过去抖（并发写 `location.href` → `net::ERR_ABORTED`）| 扫 `web-src/pages/*.html` 的内联 `<script>`（复用 check-config-writes 的剥注释扫描器）：代码视图里任何 `fetch(` 调用点即红（含 `window.fetch(` / `self.fetch(` / `x.fetch(` 这类成员形态）；例外只有**能力**不是文件名单 —— `A.api(url, { raw: true })` 回传 `{ res, status }`（要读 `text()` / `blob()` / 响应头，或要按状态码分支），失败用 `A.errorFrom(res)` 折回同形状错误；反假绿下限 = 页面数 / script 块数 / `.api(` 调用点数，另加「`web/partials.js` 里传输实现必须仍在」；字符串 / 注释 / 块注释里的 `fetch(` 不算，解析失败退出 2 | `make fe` + `make check-guard-selftest` |
+| L14 | `scripts/check-makefile.mjs` | #936：Makefile 是唯一入口（CI / e2e / 前端构建 / 发布都挂在上面），而它的结构没有任何执行者。实测形态：15 个目标不在 `.PHONY` 里（产物落到同名目录，`make dist` / `make e2e` 就「已是最新」静默不跑，而 CI 全绿）；`.PHONY` 里的 `keys` 没有定义（全仓零引用）；`make help` 的字符类不含数字与下划线，四个 e2e 变体与 `check-e2e-lock` / `test-frontend-v4` 在新人第一入口里根本不存在；同一条 `go build … ./cmd/server` 抄了三份，其中 e2e 那份漏了 ldflags ⇒ e2e 跑的二进制版本恒为 dev | ①每个定义的目标都在 `.PHONY`；②`.PHONY` 每一项都有定义（幽灵项即红）；③每个目标都带帮助行；④递归 make 引用的目标必须存在（注释行不算引用）；⑤**用 `make help` 自己那条 grep 正则**跑一遍：带帮助行的目标必须全部可见 —— 正则从 Makefile 里读，不在检查里复制一份（复制就会重新分叉）；⑥产出二进制的 `go build -o … ./cmd/<x>` 在 Makefile 与 `scripts/**/*.sh` 里各只允许一份（`-o /dev/null` 是编译冒烟，不算；`scripts/perf/` 的例外条目带理由且过期即红）。扫描面就是这两处：`.github/workflows/*.yml` 不在面内 —— `release.yml` 的矩阵交叉编译是发布资产的构建，版本注入那半已由 L13 逐文件扫，不是「同一份命令的第二份拷贝」。`--self-test` 十八条 fixture 两侧自证（含 `.PHONY` 的逻辑行：tab 续行上的幽灵项必须红、续行上声明的真实目标与行尾注释不许假红），扫描面为空退出 2 | `make ci` + `make check-guard-selftest` |
+| L15 | `scripts/check-raw-fetch.mjs` | #938：`A.api` 已经收口了会话门闩、**首个** 401 才跳登录页的去抖、`Status{message,reason,code,details}` 拆解与 `requestId`，可页面仍各自 `fetch(`—— keys / security / admin 还各造了一套 `fetchApi` 包装，服务端「名字只能包含小写字母」被压成 `HTTP 400`；同一份 500 在两页给两种说法（一个有 requestId 可复制、一个没有），release 页的 401 也绕过去抖（并发写 `location.href` → `net::ERR_ABORTED`）| 扫 `web-src/pages/*.html` 的内联 `<script>`（复用 check-config-writes 的剥注释扫描器）：代码视图里任何 `fetch(` 调用点即红（含 `window.fetch(` / `self.fetch(` / `x.fetch(` 这类成员形态）；例外只有**能力**不是文件名单 —— `A.api(url, { raw: true })` 回传 `{ res, status }`（要读 `text()` / `blob()` / 响应头，或要按状态码分支），失败用 `A.errorFrom(res)` 折回同形状错误；反假绿下限 = 页面数 / script 块数 / `.api(` 调用点数，另加「`web/partials.js` 里传输实现必须仍在」；字符串 / 注释 / 块注释里的 `fetch(` 不算，解析失败退出 2 | `make fe` + `make check-guard-selftest` |
 
 ### 1.1 本批顺带发现（真 bug，已修/待裁）
 
@@ -229,6 +230,23 @@ spec-doc:  本文件是这条检查自己的规格说明         ← 仅代码�
 这样「注解」就从自由文本降级为**外键**：外键的引用完整性由 lint 检查，
 被引用的脚本改规则名/被删时，锚点立刻红——**而不是安静地变成谎**。
 对应的守卫见 §1 的 `scripts/check-annotations.mjs`。
+
+### 3.3 新包的包注释：`PR_COMMENTS_ADDED` 的唯一形态窄口（#929）
+
+`make lint-go`（L7）用 `go list -f '{{if not .Doc}}'` 要求**每个包**都有包注释；而包注释本身就是一行注释。
+两条守卫都是现行的（2026-12-07 的「doc 也算」把它们钉在一起，`c1e3e8e3`），所以**任何新包**都必然
+让「净新增注释 = 0」红——`#929` 把节点出站 HTTP/退避收敛成 `cmd/anode/internal/{httpclient,backoff}`
+两个新包时撞上的就是这个结构性互斥。
+
+维护者口径（PR #1002 第 2 轮 review 的选项 (a)）是**只对这一种形状开口**，边界写进判据而不是写在文档里：
+
+| 放行（自测 ⑨） | 判红（自测逐条钉住） |
+|---|---|
+| 新增（`A`，含未跟踪）`.go` 文件的**首行** `// Package <name>` 单行注释，且**紧贴**下一行 `package <name>`（同名） | 包注释写第二行（⑩）、名字与 `package` 子句不符（⑪）、与 `package` 之间隔空行（⑫，`go doc` 也看不见它）、出现在**已存在文件**里（⑬）、以及任何其他注释（③④） |
+
+不动基线、不改「doc 也算」的口径：`stripNewFilePackageDoc` 只作用于新增文件的首行，
+已存在文件补包注释照旧 +1（⑬ 就是钉这一点的反例）。红/绿两侧由
+`node scripts/check-pr-comments.mjs --self-test` 的 ⑨–⑬ 自证；判据本身坏了会先红，而不是静默放行。
 
 ## 4. 明确不做（不能机械化的）
 

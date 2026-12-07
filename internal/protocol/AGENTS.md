@@ -4,7 +4,7 @@ as_of: 2026-11-30 · area: edge · 门禁: `go test ./internal/protocol/... ./in
 
 ## 1. 边界
 
-- **负责**：`internal/protocol/`（中枢与节点共享的 wire 帧、封闭状态/原因码词表）与 `internal/ws/`（节点 WS 会话管理、派发循环、执行帧转发、emit 通道、日志与部署推送）。
+- **负责**：`internal/protocol/`（中枢与节点共享的 wire 帧、封闭状态/原因码词表、凭据头解析 `BearerToken`）与 `internal/ws/`（节点 WS 会话管理、派发循环、执行帧转发、emit 通道、日志与部署推送）。
 - **不负责**：SQL 持久化（`internal/store`）、子进程执行（`cmd/anode`）。
 
 ## 2. 改之前必读
