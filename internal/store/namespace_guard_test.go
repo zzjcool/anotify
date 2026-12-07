@@ -32,15 +32,12 @@ func TestRequireNamespace(t *testing.T) {
 	}
 }
 
-// nsScopedCase 是一条「作用域由命名空间承载的 *DB 入口」登记项；arg 是位置参数
-// （不含接收者）里承载作用域的那个索引。
 type nsScopedCase struct {
 	method string
 	arg    int
 }
 
 // nsScopedExtras 是签名推导判不出来、但作用域确实由命名空间承载的入口（#924）。
-// 前两条的参数叫 id/slug；后两条收的是 ns 列表 / 任务切片。
 var nsScopedExtras = []nsScopedCase{
 	{"GetNamespace", 1},
 	{"GetNamespaceBySlug", 1},
@@ -177,7 +174,6 @@ func zeroArg(pt reflect.Type) reflect.Value {
 	return reflect.Zero(pt)
 }
 
-// deriveNSScopedMethods 从声明签名推导「*DB 上带命名空间参数」的导出方法 → 该参数的索引。
 func deriveNSScopedMethods(t *testing.T) map[string]int {
 	t.Helper()
 	files, nsStructs := parsePackage(t)
@@ -196,7 +192,6 @@ func deriveNSScopedMethods(t *testing.T) map[string]int {
 	return scoped
 }
 
-// callClosureReachesRequireNamespace 取传递闭包：多数入口只是转交给同包的 guarded 实现。
 func callClosureReachesRequireNamespace(t *testing.T) map[string]bool {
 	t.Helper()
 	files, _ := parsePackage(t)

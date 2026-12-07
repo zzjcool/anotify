@@ -298,8 +298,6 @@ func (d *DB) CreateTasks(ctx context.Context, ts []*Task) error {
 }
 
 // createTasksTx 是 CreateTasks 的事务内版本（emit/终态写入与建行共用一个 tx）。
-//
-// **同一批里一条不合格就一条都不建**。
 func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 	if len(ts) == 0 {
 		return nil

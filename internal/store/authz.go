@@ -22,7 +22,6 @@ func (d *DB) AuthorizeNamespace(ctx context.Context, userID, namespaceID string)
 	if userID == "" {
 		return ErrAuthRequired
 	}
-	// 用 EXISTS 而不是 count(*)：只关心有没有，且两者都是主键查找；一次往返判两件事。
 	// 语句缓存（#242）：这是每个带命名空间的请求都要打的鉴权收口，SQL 文本恒定。
 	var nsExists, userExists int
 	err := d.cachedQueryRowContext(ctx,
