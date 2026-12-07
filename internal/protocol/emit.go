@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -22,6 +23,15 @@ const (
 	// EmitContentType 是请求体的 media type。
 	EmitContentType = "application/json"
 )
+
+// BearerToken 从 Authorization 头取 Bearer 令牌（唯一实现：中枢与节点共用；不接受 ?access_token=，#935）。
+func BearerToken(header string) string {
+	parts := strings.Fields(header)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], EmitAuthScheme) {
+		return ""
+	}
+	return parts[1]
+}
 
 // EmitRequest 是 `anode emit <name> --data <json>` 的线上请求形状。
 //
@@ -64,7 +74,6 @@ type EmitPruned struct {
 }
 
 // EmitResponse 是 emit 的成功回执（含剪枝）。
-//
 // TaskID 用指针：剪枝回执要真的写 `"taskId":null`（不是省略、不是空串）——前端与
 // 脚本据此区分「已建任务」和「接收了但没派发」。非 null 时它是**本次 emit 真实创建**
 // 的任务 id：正常派发是子任务；下游缺失（downstream_missing）是 phase=failed 的

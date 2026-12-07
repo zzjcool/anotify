@@ -1,16 +1,11 @@
-// Package authn 只做一件事：从 Authorization 头取出 Bearer 令牌（#935）。
-// scope、错误哨兵与 Key 校验一律在 internal/auth，别在这里造第二份。
+// Package authn 是服务端取 Bearer 令牌的入口：实现只有一份，在 internal/protocol
+// （节点侧也要用同一份，A5 不许节点 import 中枢包）。scope、错误哨兵与 Key 校验
+// 一律在 internal/auth，别在这里造第二份。
 package authn
 
-import "strings"
+import "github.com/zzjcool/anotify/internal/protocol"
 
-// BearerToken 从 Authorization 头取 Bearer 令牌：scheme 大小写不敏感，
-// 非「Bearer <token>」形态一律返回空串。**不**接受 ?access_token=：
-// 令牌进 URL 会被访问日志与 Referer 带走。
+// BearerToken 从 Authorization 头取 Bearer 令牌。
 func BearerToken(header string) string {
-	parts := strings.Fields(header)
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		return ""
-	}
-	return parts[1]
+	return protocol.BearerToken(header)
 }

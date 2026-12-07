@@ -33,20 +33,26 @@ func TestBearerToken(t *testing.T) {
 
 func TestAuthPrimitivesHaveSingleImplementation(t *testing.T) {
 	patterns := map[string]string{
-		"func BearerToken(":     "authn/authn.go",
-		"func bearerToken(":     "",
-		"var ErrUnauthorized =": "auth/apikey.go",
-		"var ErrForbidden =":    "auth/apikey.go",
-		"ScopeNotifySend =":     "auth/apikey.go",
+		"strings.EqualFold(parts[0], EmitAuthScheme)": "internal/protocol/emit.go",
+		`"Bearer"`:                            "internal/protocol/emit.go",
+		"strings.ToLower(parts[0])":           "",
+		"func bearerToken(":                   "",
+		`URL.Query().Get("access_token")`:     "",
+		"return protocol.BearerToken(header)": "internal/authn/authn.go",
+		"var ErrUnauthorized =":               "internal/auth/apikey.go",
+		"var ErrForbidden =":                  "internal/auth/apikey.go",
+		"ScopeNotifySend =":                   "internal/auth/apikey.go",
 	}
+	root := filepath.Join("..", "..")
 	files := map[string]string{}
-	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if path != ".." && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" || name == "node_modules") {
+			if path != root && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") ||
+				name == "testdata" || name == "node_modules" || name == "web") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -58,11 +64,15 @@ func TestAuthPrimitivesHaveSingleImplementation(t *testing.T) {
 		if rerr != nil {
 			return rerr
 		}
-		files[filepath.ToSlash(strings.TrimPrefix(path, "../"))] = string(data)
+		rel, rerr := filepath.Rel(root, path)
+		if rerr != nil {
+			return rerr
+		}
+		files[filepath.ToSlash(rel)] = string(data)
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("walk internal/: %v", err)
+		t.Fatalf("walk repo root: %v", err)
 	}
 	for pattern, wantFile := range patterns {
 		var hits []string

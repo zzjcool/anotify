@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/runner"
-	"github.com/zzjcool/anotify/internal/authn"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -154,7 +153,7 @@ func (g *Gateway) handleEmit(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// 1) 令牌本地预检：token → 当前运行 attempt（任务结束即失效 = I8）。
-	token := authn.BearerToken(req.Header.Get(protocol.EmitAuthHeader))
+	token := protocol.BearerToken(req.Header.Get(protocol.EmitAuthHeader))
 	if token == "" {
 		writeError(w, http.StatusUnauthorized, protocol.ReasonTokenInvalid, "缺少 Bearer 令牌")
 		return
