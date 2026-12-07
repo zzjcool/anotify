@@ -9,7 +9,8 @@
  * @guard scripts/check-comment-density.mjs#DOC_DIR_FORBIDDEN
  * @count node scripts/check-comment-density.mjs --report
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -470,13 +471,17 @@ export function countLines(text, langName) {
 	return { comment: c.comment, code: c.code, blank: c.blank, doc, impl: c.comment - doc };
 }
 
-export function listTracked(patterns = ["."]) {
-	const out = execFileSync("git", ["ls-files", "-z", "--", ...patterns], { cwd: ROOT, encoding: "utf8" });
+/** 扫描面是索引 ∪ 未跟踪（`--exclude-standard`）：只数索引会让 `git add` 之前的自测假绿（自测 ⑰，#924 / #926）。 */
+export function listCounted(patterns = ["."], root = ROOT) {
+	const out = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...patterns], {
+		cwd: root,
+		encoding: "utf8",
+	});
 	return out.split("\0").filter(Boolean);
 }
 
 export function collectSources() {
-	return listTracked()
+	return listCounted()
 		.filter((f) => SOURCE_EXTS.includes(path.extname(f)) && !SOURCE_EXCLUDE.some((p) => f.startsWith(p)))
 		.map((file) => ({
 			path: file,
@@ -512,7 +517,7 @@ function mdLines(file) {
 
 export function docSurface() {
 	const out = { total: 0, lines: 0, dirs: {}, rootPlans: { files: 0, lines: 0 } };
-	for (const f of listTracked(["docs/"])) {
+	for (const f of listCounted(["docs/"])) {
 		if (path.extname(f) !== ".md") continue;
 		const rel = path.relative("docs", f).split(path.sep);
 		const dir = rel.length === 1 ? "" : rel[0];
@@ -523,7 +528,7 @@ export function docSurface() {
 		out.total++;
 		out.lines += n;
 	}
-	for (const f of listTracked()) {
+	for (const f of listCounted()) {
 		if (f.includes("/") || path.extname(f) !== ".md" || ROOT_DOC_ALLOW.includes(f)) continue;
 		out.rootPlans.files++;
 		out.rootPlans.lines += mdLines(f);
@@ -1231,6 +1236,21 @@ export function selfTest() {
 		check("⑯''' 旧格式（只有 commentLines）→ 首次单列 doc 取实测", oldFormat.baseline.doc === 7 && oldFormat.baseline.impl === 10, JSON.stringify(oldFormat.baseline));
 		const implUp = nextBaseline(mk(5, 12), docs, base, "2026-11-20");
 		check("⑯'''' impl 增长仍被拒（12 > 10）", implUp.refusals.some((r) => r.includes("实现注释")) && implUp.baseline.impl === 10, JSON.stringify(implUp.refusals));
+	}
+
+	{
+		const repo = mkdtempSync(path.join(tmpdir(), "comment-density-"));
+		execFileSync("git", ["init", "-q"], { cwd: repo });
+		writeFileSync(path.join(repo, "tracked.go"), "package a\n");
+		writeFileSync(path.join(repo, "fresh.go"), "package b\n");
+		execFileSync("git", ["add", "tracked.go"], { cwd: repo });
+		const listed = listCounted(["."], repo);
+		check(
+			"⑰ 扫描面含未跟踪文件（`git add` 之前自测也数得见新文件，不会假绿）",
+			listed.includes("tracked.go") && listed.includes("fresh.go"),
+			JSON.stringify(listed),
+		);
+		rmSync(repo, { recursive: true, force: true });
 	}
 
 	if (failed) {
