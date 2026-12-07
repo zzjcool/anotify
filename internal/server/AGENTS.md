@@ -34,7 +34,7 @@ as_of: 2026-11-16 · area: server · 门禁: `go test ./internal/server/... -cou
    读字节、上限、`Content-Type` 判据（415，空 body 豁免，chunked 空体也算空）在 `internal/api/body.go`
    （`internal/api` 的 events 入口共用同一份），严格解码在 `request_body.go`；超限一律 413（不是「截断后报 400」）。
    handler 里不许再手写 `json.NewDecoder(r.Body)` / `io.ReadAll(io.LimitReader(r.Body…))`。
-   例外：`readJSON`（`handlers.go:46`）非严格、`srcDecodeJSON`（`resource_source.go:1174`）、
+   例外：`readJSON`（`handlers.go:46`）非严格、`srcDecodeJSON`（`resource_source.go:1173`）、
    `decodeWriteEnvelopeBytes`（`api_envelope.go:146`）、`decision.go:36` 自带解码；YAML 不再例外（走 `readJSONBody`）。
 9. **安全层是 `security.go` 的三件**，不要在各 handler 里重复实现：`securityHeaders`（所有响应带
    CSP/XFO/nosniff/Referrer-Policy/Permissions-Policy，https 部署多 HSTS）、`crossOriginGuard`

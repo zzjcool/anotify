@@ -830,8 +830,7 @@ func srcReadConfig(kind string, raw json.RawMessage) (json.RawMessage, string) {
 	fields := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-			// 库里一条手改坏的行也不该把原文字节漏出去：整份打码（与
-			// sourcespec.MaskConfig 同一条兜底纪律），响应里至少是合法 JSON。
+			// 库里手改坏的行也不该把原文字节漏出去：整份打码成 {}。
 			fields = map[string]json.RawMessage{}
 		}
 	}

@@ -46,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -57,7 +57,7 @@ sitegen: check-classes check-tailwind check-graph-access ## 构建期静态站�
 check-classes: ## 前端死类守卫：校验 web-src 里每个 class 都落在设计系统 / Tailwind 工具类内（防自造未定义类）
 	node scripts/check-classes.mjs
 
-check-agents: ## 模块约定检查：AGENTS.md 的 path:line 引用 / 索引表 / 行数预算（防文档漂移）
+check-agents: ## 模块约定检查：AGENTS.md 的 path:line 引用 / 索引表 / 行数预算 / 迁移块号（防文档漂移）
 	@node scripts/check-agents.mjs --self-test
 	@node scripts/check-agents.mjs
 
@@ -71,6 +71,7 @@ check-module-capabilities: ## 模块能力：每模块一个 implement-<area>，
 	@node scripts/gen-module-capabilities.mjs --check
 
 check-wire-fields: ## 契约字段守卫：前端 model 读的 spec./status. 字段必须是服务端真的会发的
+	@node scripts/check-wire-fields.mjs --self-test
 	node scripts/check-wire-fields.mjs
 
 # #476：`/config` 降级成**读投影**（YAML 是唯一编辑面）。页面再出现 `PUT …/config`
@@ -81,6 +82,13 @@ check-wire-fields: ## 契约字段守卫：前端 model 读的 spec./status. 字
 check-config-writes: ## 配置写路径守卫：web-src/pages 里对资源级 …/config 的写调用必须为 0（#476）
 	@node scripts/check-config-writes.mjs --self-test
 	@node scripts/check-config-writes.mjs
+
+# #938：页面的传输语义只有一份（A.api）。裸 fetch( 把 Status.message 压成 "HTTP 400"、
+# 并绕开首个 401 的跳转去抖（并发 401 重复写 location.href → net::ERR_ABORTED）。
+# @guard scripts/check-raw-fetch.mjs#page-bare-fetch
+check-raw-fetch: ## 裸 fetch 守卫：web-src/pages 只能走 A.api（要裸 Response 用 raw: true）
+	@node scripts/check-raw-fetch.mjs --self-test
+	@node scripts/check-raw-fetch.mjs
 
 # #473：文档层只有一份实现。三条判据（脚本自测里每条都红/绿双侧自证过）：
 #   ① 页面与页面级脚本不得声明 YAML 序列化器（转义/拼行/整份渲染都算）；
@@ -96,6 +104,7 @@ check-graph-access: ## 图库访问守卫：画图页只能走 Anotify.graphLib(
 	node scripts/check-graph-access.mjs
 
 check-tailwind: ## 核对已提交的 web/tailwind.css 覆盖源码工具类（stdlib，不跑 Tailwind CLI）
+	@node scripts/check-tailwind-css.mjs --self-test
 	node scripts/check-tailwind-css.mjs
 
 # ---- 从返工事故反推的四条守卫（docs/lint-guards.md）----
@@ -147,16 +156,14 @@ check-pr-comments: ## PR 净新增注释判据（AGENTS.md §3）
 	node scripts/check-pr-comments.mjs --self-test
 	node scripts/check-pr-comments.mjs
 
+# @guard scripts/check-guards-manifest.mjs#GUARD_SELFTEST_DUPLICATE
+# 自测清单只有一份（scripts/lib/guards.mjs）：每个自测只挂一个 target，写两遍会被元守卫判红。
 check-guard-selftest: ## 守卫自测：拦"守卫自己静默不查了"（恒绿的门禁等于没有门禁）
-	node scripts/check-classes.mjs --self-test
-	node scripts/check-contrast.mjs --self-test
-	node scripts/check-graph-access.mjs --self-test
-	node scripts/check-ui-copy.mjs --self-test
-	node scripts/check-config-writes.mjs --self-test
-	node scripts/check-yaml-doc.mjs --self-test
-	node scripts/check-doc-fields.mjs --self-test
-	node scripts/check-makefile.mjs --self-test
-	node --test scripts/lib/direct-run.test.mjs
+	node scripts/lib/guards.mjs --run=check-guard-selftest
+
+check-guard-manifest: ## 元守卫：每个守卫都有自测、都登记在同一份清单里，且自测在 make ci 里恰好跑一次（#937）
+	@node scripts/check-guards-manifest.mjs --self-test
+	@node scripts/check-guards-manifest.mjs
 
 check-annotations: ## 注解即外键：文档/注释里的 scripts、make、npm 引用与 @guard/@decision 锚点必须解析（docs/lint-guards.md §3）
 	node scripts/check-annotations.mjs --self-test
@@ -215,9 +222,6 @@ test-frontend: ## 前端单测（node:test）：消息流字段映射（#456）+
 	node --test scripts/hash.test.mjs
 	node --test scripts/v4-causes.test.mjs
 	node --test scripts/source-preset.test.mjs
-	@# #587：错误文案统一走 Anotify.errorMessage（Status 的 message / 认证域扁平的 error）；
-	@# 只读 `.message` 曾把每一条 auth 业务原因吞成「HTTP 400」。
-	node --test scripts/error-message.test.mjs
 
 # 页面控制器的回归面（2026-11-25 清零基线红后接进 ci）。
 # 跑真实页面内联脚本（vm + 记录型 DOM + 真 mock）：命名空间 CAS/ABA、链路图底图语义、
@@ -249,7 +253,7 @@ hooks: ## 安装本地 git 钩子：pre-commit 跑 check-secrets --staged（不�
 tailwind: ## 重新生成 web/tailwind.css（改了工具类后执行；需要 npm install）
 	node scripts/build-tailwind.mjs
 
-fe: check-classes check-wire-fields check-config-writes check-css check-i18n-keys check-ui-copy check-contrast sitegen ## 前端指纹：sitegen 生成 web/ 后 → internal/server/dist/（content-hash + 引用改写，供 embed）
+fe: check-classes check-wire-fields check-config-writes check-raw-fetch check-css check-i18n-keys check-ui-copy check-contrast sitegen ## 前端指纹：sitegen 生成 web/ 后 → internal/server/dist/（content-hash + 引用改写，供 embed）
 	node scripts/hash.mjs web internal/server/dist
 	@# 产物指纹落好之后记下输入面指纹（dist/.source-stamp）：e2e 前置据此判定 dist 是否陈旧。
 	node scripts/dist-stamp.mjs --write
@@ -438,6 +442,7 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	@# 守卫自测 + 测试纪律棘轮（docs/lint-guards.md）：毫秒级，放在最便宜的位置，
 	@# 让"检查本身坏了"和"测试纪律倒退"在 PR 里第一批就红。
 	$(MAKE) check-guard-selftest
+	$(MAKE) check-guard-manifest
 	@# 文档层（#473）：前端只有一份 YAML 序列化，且它的字段顺序与服务端文档结构体对齐。
 	$(MAKE) check-yaml-doc
 	$(MAKE) check-test-discipline

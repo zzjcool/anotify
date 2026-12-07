@@ -13,7 +13,7 @@
  *      只出现 1 次（声明本身），stale 永不可达 —— 缺口被注释合法化了（e16c2536 / #362）。
  *   ③ `#372` 文件头写「9 个宽度值 / 33 条内联」，实为 13/38，残留 `767` 注释 ——
  *      过期计数注释把人往旧值上拽（30856f69）。
- *   ④ `DEVELOPMENT.md:720` 把零调用点、带 11 条基线红的 `scripts/v4-frontend.test.mjs`
+ *   ④ `DEVELOPMENT.md` 把零调用点、带 11 条基线红的 `scripts/v4-frontend.test.mjs`
  *      称作「回归测试」—— 任何依赖它的保护都是软的。
  *
  * 共同点不是「不小心」，而是**注解是自由文本**：它可以声称任何事，且不指向任何
@@ -266,7 +266,7 @@ export const ANCHOR_MIN = ANNOTATION_MIN.anchors;
 // 也压掉了两段历史校准流水账，所以 C 299→298、D 312→311（均为本树实测；不是判据放宽）。
 // B1（删 docs/v4 五份清单）后 D 311→248、B2（删 docs/research + docs/perf）后 210：它们整篇落在规则 D 的扫描面里，删掉即降（C 不动）。
 // V4-D7 删掉 f3 夹具里的推送页用例块（连带其注释），实测 C 296→295 —— 同批下调。
-export const CLAIM_UNBACKED_BASELINE = 289; // 本批收窄扫描面注释，按实测下调（只降不升）；#639 重写本页脏检查注释后再按实测 293
+export const CLAIM_UNBACKED_BASELINE = 288; // 本批收窄扫描面注释，按实测下调（只降不升）；#639 重写本页脏检查注释后再按实测 293
 export const COUNT_UNMARKED_BASELINE = 208;
 
 /* ---------- 判据 ---------- */

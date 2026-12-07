@@ -35,7 +35,7 @@ func crossOriginGuard(next http.Handler, trustProxy bool) http.Handler {
 		slog.Warn("cross-origin write rejected",
 			"event", "security.cross_origin.rejected",
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", redactLogPath(r.URL.Path),
 			"sec_fetch_site", r.Header.Get("Sec-Fetch-Site"),
 			"origin", r.Header.Get("Origin"),
 			"ip", clientIP(r, trustProxy),

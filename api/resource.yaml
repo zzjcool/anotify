@@ -706,7 +706,7 @@ paths:
     put:
       operationId: putNamespaceSecret
       tags: [sources]
-      security: [{session: []}]
+      security: [{adminSession: []}]
       summary: "新建或轮换凭据 + 声明 allowedHosts（只给 admin）"
       description: |
         **只给 admin**（#620）：非 admin → 403 `credential_write_requires_admin`。凭据的
@@ -740,7 +740,7 @@ paths:
     delete:
       operationId: deleteNamespaceSecret
       tags: [sources]
-      security: [{session: []}]
+      security: [{adminSession: []}]
       summary: "删除凭据（只给 admin；被源引用 → 409 secret_in_use）"
       description: |
         **只给 admin**（#620）：非 admin → 403 `credential_delete_requires_admin`。
@@ -1709,7 +1709,7 @@ paths:
     get:
       operationId: getSystemConfig
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{adminSession: []}]
       summary: "读取系统保留期配置（管理员）"
       responses:
         '200':
@@ -1723,7 +1723,7 @@ paths:
     put:
       operationId: putSystemConfig
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{adminSession: []}]
       summary: "写入保留期（三个字段都必填；0 = 永久保留）"
       description: |
         `metadata.resourceVersion` 这一项用的是**纯十进制整数**（不是 `rv1:<uid>:<rev>`），
@@ -1749,7 +1749,7 @@ paths:
     get:
       operationId: getSystemYAML
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{adminSession: []}]
       summary: "读取系统配置（保留期）的规范化 YAML（只读，管理员）"
       description: |
         `yaml` 是 `SystemConfig` 文档（`apiVersion` / `kind` / `metadata.resourceVersion` /
@@ -2604,7 +2604,7 @@ components:
       type: apiKey
       in: cookie
       name: anotify_session
-      description: "登录会话 + 超管权限（两层中间件：先 401 再 403）"
+      description: "登录会话 + 超管权限（未登录 401，非超管 403；`/v1/admin/*` 走两层中间件，资源域的 admin-only operation 照同一判据在 handler 里再判一次）"
     taskToken:
       type: http
       scheme: bearer

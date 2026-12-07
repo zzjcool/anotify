@@ -38,12 +38,12 @@ const (
 // CliAuthSession 是 cli_auth_sessions 表的一行。
 type CliAuthSession struct {
 	ID              string
-	SecretHash      string
+	SecretHash      string `json:"-"`
 	UserCode        string
 	DeviceName      string
 	Kind            string // apikey 或 passkey（默认 apikey）
 	DeviceHint      string // Passkey 授权：新设备敲门时自报的设备信息
-	KnockNonceHash  string
+	KnockNonceHash  string `json:"-"`
 	RequesterIP     string
 	RequesterUA     string
 	ScopesRequested []string
@@ -260,14 +260,28 @@ func (d *DB) ConsumeCliAuthSessionAndCreateKey(sessionID string, key *APIKey, co
 	return retv0, nil
 }
 
-// DeleteExpiredCliAuthSessions 惰性清理过期会话（删除 expiresAt < before 的记录）。
-func (d *DB) DeleteExpiredCliAuthSessions(before int64) error {
-	_, err := d.Exec(`DELETE FROM cli_auth_sessions WHERE expires_at < ?`, before)
-	if err != nil {
-		return fmt.Errorf("delete expired cli_auth_sessions: %w", err)
+// DeleteExpiredCliAuthSessions 惰性清理过期会话（删除 expiresAt < before 的记录，单次最多 limit 行）。
+func (d *DB) DeleteExpiredCliAuthSessions(ctx context.Context, before int64, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
 	}
-	return nil
+	res, err := d.ExecContext(ctx,
+		`DELETE FROM cli_auth_sessions WHERE id IN (`+deleteExpiredCliAuthSessionsCandidateSQL()+`)`, before, limit)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired cli_auth_sessions: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete expired cli_auth_sessions rows affected: %w", err)
+	}
+	return n, nil
 }
+
+func deleteExpiredCliAuthSessionsCandidateSQL() string {
+	return `SELECT id FROM cli_auth_sessions WHERE expires_at < ? ORDER BY expires_at, rowid LIMIT ?`
+}
+
+const CliAuthExpiryGraceSec int64 = 3600
 
 // decodeScopes 解析 JSON scope 数组，失败返回空切片（而非 nil）。
 func decodeScopes(s string) []string {

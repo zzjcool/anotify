@@ -842,6 +842,115 @@ test("api 204/205 无响应体：成功删除返回 null，不把成功当解析
 	assert.equal(err304.message, "HTTP 304");
 });
 
+test("api raw 模式（#938）回传 { res, status }：不消费正文，成功/失败都由页面判", async () => {
+	const { A, calls } = loadAnotify({
+		fetch: async () => jsonResponse({ kind: "Status", reason: "no_snapshot", message: "没有快照" }, 409),
+	});
+	A.saveScope({ namespace: "default" });
+	const out = await A.api("/v1/namespaces/default/releases/3/yaml", { raw: true, headers: { Accept: "application/yaml" } });
+	assert.equal(out.status, 409, "raw 模式不把 409 变成 reject：状态码分支归页面");
+	assert.equal(out.res.status, 409);
+	assert.deepEqual(plain(await out.res.json()), { kind: "Status", reason: "no_snapshot", message: "没有快照" }, "正文留给页面自己读");
+	const call = calls.find((c) => c.path.includes("/yaml"));
+	assert.equal(call.init.headers.Accept, "application/yaml", "调用方给的头照旧透传");
+	assert.equal("raw" in call.init, false, "raw 是 A.api 的选项，不得漏进 fetch init");
+});
+
+test("公开页（login）raw 401 不跳转、只回状态码", async () => {
+	const { A, hrefWrites, location } = loadAnotify({
+		fetch: async () => jsonResponse({ error: "未登录" }, 401),
+		pathname: "/login.html",
+	});
+	const results = await Promise.all([
+		A.api("/v1/auth/me", { raw: true }),
+		A.api("/v1/auth/login", { raw: true, method: "POST", body: "{}" }),
+	]);
+	assert.deepEqual(results.map((r) => r.status), [401, 401], "公开页从 401 正文里读具体原因，不由 api 抛掉");
+	assert.equal(hrefWrites(), 0, "公开页（login）不写 location.href");
+	assert.equal(location.href, "");
+});
+
+test("authed 页 raw 模式不绕开会话门闩：并发 401 只跳一次登录页，且都以 HTTP 401 失败", async () => {
+	const { A, hrefWrites, location } = loadAnotify({
+		fetch: async () => jsonResponse({ message: "unauthorized" }, 401),
+		pathname: "/keys.html",
+	});
+	A.saveScope({ namespace: "default" });
+	const results = await Promise.allSettled([
+		A.api("/v1/keys?limit=20", { raw: true }),
+		A.api("/v1/auth/me", { raw: true }),
+	]);
+	assert.deepEqual(results.map((r) => r.status), ["rejected", "rejected"], "会话门闩在 raw 之前，不把未登录当成功");
+	for (const r of results) assert.equal(r.reason.status, 401);
+	assert.equal(hrefWrites(), 1, "两个并发 raw 401 只允许写一次 location.href");
+	assert.equal(location.href, "login.html?next=keys.html");
+});
+
+test("errorFrom 把 raw 的 Response 折回 api() 同形状错误（message/reason/status/requestId）", async () => {
+	const { A } = loadAnotify({
+		fetch: async () => ({
+			ok: false,
+			status: 409,
+			headers: { get: (h) => (h === "X-Request-Id" ? "rid-938" : null) },
+			json: async () => ({ kind: "Status", reason: "resource_version_conflict", message: "版本旧了，先重载", details: { current: { resourceVersion: "9" } } }),
+		}),
+	});
+	A.saveScope({ namespace: "default" });
+	const { res } = await A.api("/v1/namespaces/default/capabilities/a", { raw: true, method: "PUT", body: "{}" });
+	const err = await A.errorFrom(res);
+	assert.equal(err.message, "版本旧了，先重载");
+	assert.equal(err.status, 409);
+	assert.equal(err.reason, "resource_version_conflict");
+	assert.equal(err.requestId, "rid-938");
+	assert.equal(err.currentResourceVersion, "9");
+});
+
+test("api 错误文案（#587/#611）：Status.message 优先、扁平 error 原样、嵌套对象不印 [object Object]、非 JSON 退回 HTTP <status>", async () => {
+	const cases = [
+		[{ kind: "Status", status: "Failure", code: 400, reason: "bad_request", message: "当前密码不正确" }, 400, "当前密码不正确"],
+		[{ message: "Status 的话", error: "扁平的话" }, 400, "Status 的话"],
+		[{ error: "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。" }, 409, "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。"],
+		[{ error: { code: "upstream", message: "bad gateway from proxy" } }, 502, "bad gateway from proxy"],
+		[{ message: "", error: "" }, 400, "HTTP 400"],
+	];
+	for (const [body, status, message] of cases) {
+		const { A } = loadAnotify({ fetch: async () => jsonResponse(body, status) });
+		A.saveScope({ namespace: "default" });
+		await rejectsWith(A.api("/v1/keys"), { message, status });
+	}
+	const nested = loadAnotify({ fetch: async () => jsonResponse({ error: { code: "upstream" } }, 502) });
+	nested.A.saveScope({ namespace: "default" });
+	const odd = await rejectsWith(nested.A.api("/v1/keys"), { status: 502 });
+	assert.equal(odd.message, '{"code":"upstream"}', "没有 message 的对象就截断 JSON，而不是 String(obj)");
+	assert.doesNotMatch(odd.message, /\[object Object\]/);
+	for (const status of [502, 500]) {
+		const { A } = loadAnotify({
+			fetch: async () => ({
+				ok: false,
+				status,
+				headers: { get: () => null },
+				json: async () => {
+					throw new SyntaxError("Unexpected token < in JSON");
+				},
+			}),
+		});
+		A.saveScope({ namespace: "default" });
+		await rejectsWith(A.api("/v1/keys"), { message: "HTTP " + status, status });
+	}
+	const empty = loadAnotify({ fetch: async () => jsonResponse(null, 500) });
+	empty.A.saveScope({ namespace: "default" });
+	await rejectsWith(empty.A.api("/v1/keys"), { message: "HTTP 500", status: 500 });
+});
+
+test("公开页（login/passkey-enroll）不做 scope 引导：api 不白打 /v1/namespaces", async () => {
+	for (const pathname of ["/login.html", "/passkey-enroll.html"]) {
+		const { A, calls } = loadAnotify({ pathname, fetch: async () => jsonResponse({ ok: true }) });
+		assert.equal(A.readScope().namespace, undefined, "前置：scope 为空");
+		await A.api("/v1/auth/login", { method: "POST", body: "{}" });
+		assert.deepEqual(calls.map((c) => c.path), ["/v1/auth/login"], `${pathname} 没有会话可引导，不该多打一条 401`);
+	}
+});
+
 /* ------------------------------------------------------------------ *
  * 列表严格性：itemsOf / apiList / warningsOf
  * ------------------------------------------------------------------ */
@@ -4009,6 +4118,12 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
       set(key, value);
       if (key === 'id') nodes.set(String(value), node);
       if (key === 'value') node.value = String(value);
+      if (key.startsWith('data-')) node.dataset[key.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(value);
+    };
+    node.querySelectorAll = selector => {
+      const m = /^\[([\w-]+)\]$/.exec(String(selector));
+      if (!m) return [];
+      return b2Find(node, n => n !== node && n.getAttribute && n.getAttribute(m[1]) != null);
     };
     node.addEventListener = (type, callback) => {
       if (!listeners.has(type)) listeners.set(type, []);
@@ -4238,6 +4353,41 @@ test("#931 keys controller: 翻页失败落在 #keys-more-error 内联卡，刷�
   assert.equal(keysUrls.at(-1).includes('continue='), true, '重试的仍是失败的那个游标');
   assert.equal(body.children.length, 21, '重试成功后接上第二页');
   assert.equal(box.children.length, 0, '成功后错误卡自己消失');
+});
+
+test("#938 admin controller: 提权/禁用两条分支真的发出请求（四个动作共用同一处理器，第一段 script 只解构了 api）", async () => {
+  const toasts = [];
+  const run = await b2Page('admin', '', page => {
+    page.A.toast = text => toasts.push(text);
+  });
+  const actionButton = action => b2Find(run.get('users-tbody'), n => n.dataset && n.dataset.action === action)[0];
+  const clickAndConfirm = async button => {
+    const pending = button.fire('click');
+    await run.settle();
+    assert.ok(run.get('confirm-ok').onclick, '确认弹层必须接上「确定」处理器');
+    run.get('confirm-ok').onclick();
+    await pending;
+    await run.settle();
+  };
+
+  const promote = actionButton('promote');
+  assert.ok(promote, 'mock 用户列表里应有非管理员的「提为管理员」按钮');
+  await clickAndConfirm(promote);
+  const roleCall = run.calls.find(c => /^\/v1\/admin\/users\/[^/]+\/role$/.test(c.url));
+  assert.ok(roleCall, '提权必须真的发出 PATCH（A 未定义时请求一条都发不出去）');
+  assert.equal(roleCall.opts.method, 'PATCH');
+  assert.deepEqual(JSON.parse(roleCall.opts.body), { role: 'admin' });
+  assert.equal(toasts.at(-1), '操作成功', '四个动作成功后都要落到同一个 toast');
+
+  const disable = actionButton('disable');
+  assert.ok(disable, 'mock 用户列表里应有「禁用」按钮');
+  await clickAndConfirm(disable);
+  const disableCall = run.calls.find(c => /\/v1\/admin\/users\/[^/]+\/disable$/.test(c.url));
+  assert.ok(disableCall, '禁用必须真的发出 POST');
+  assert.equal(disableCall.opts.method, 'POST');
+  assert.equal(toasts.at(-1), '操作成功');
+
+  assert.deepEqual(toasts.filter(t => /网络错误/.test(t)), [], '不允许把「没发出去」显示成网络错误');
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {
@@ -5195,9 +5345,11 @@ test("F2c2: confirmed Node actions expose actual offline/unavailable/failed upgr
 
 test("F2c2: retained login AUTH1 identity.error rejection and admin delivery facts", async () => {
  const page = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
- const fn = page.slice(page.indexOf("async function postJSON"), page.indexOf("return res.json();", page.indexOf("async function postJSON")) + "return res.json();".length) + "\n}";
- const run = vm.runInNewContext("(" + fn + ")", { fetch: async () => ({ ok: false, status: 400, json: async () => ({ error: "Actual retained rejection sentinel" }) }) });
- await rejectsWith(run("/v1/auth/password/login", {}), { message: "Actual retained rejection sentinel", status: 400 });
+ const start = page.indexOf("async function postJSON");
+ const fn = page.slice(start, page.indexOf("return res.json();", start) + "return res.json();".length) + "\n}";
+ const { ctx } = loadAnotify({ pathname: "/login.html", fetch: async () => jsonResponse({ error: "Actual retained rejection sentinel" }, 400) });
+ vm.runInContext(fn, ctx);
+ await rejectsWith(vm.runInContext("postJSON('/v1/auth/password/login', {})", ctx), { message: "Actual retained rejection sentinel", status: 400 });
  const { req, Mock } = loadMock();
  const stats = (await req("/v1/admin/stats")).body;
  assert.equal('deviceCount' in stats, false, 'V4-D7：admin/stats 不再有 deviceCount');
@@ -7473,14 +7625,14 @@ async function l1Boot(response, search = '') {
     if (!nodes.has(id)) nodes.set(id, Object.assign(fakeNode(), { value: '' }));
     return nodes.get(id);
   };
-  base.sandbox.Anotify = { t: (_key, fallback) => fallback || '', b64urlToBuf: x => x, bufToB64url: x => x };
   base.sandbox.URLSearchParams = URLSearchParams;
   base.sandbox.performance = { now: () => 0 };
   base.sandbox.addEventListener = () => {};
   const source = readFileSync(path.join(ROOT, 'web-src/pages/login.html'), 'utf8');
   const script = source.slice(source.indexOf('{{define "script"}}')).match(/<script>([\s\S]*?)<\/script>/)[1];
   const ctx = vm.createContext(base.sandbox);
-  vm.runInContext('globalThis.window = globalThis;', ctx);
+  vm.runInContext('globalThis.window = globalThis; globalThis.self = globalThis;', ctx);
+  vm.runInContext(PARTIALS_SRC, ctx, { filename: 'web/partials.js' });
   vm.runInContext(script, ctx, { filename: 'web-src/pages/login.html' });
   await new Promise(resolve => setTimeout(resolve, 0));
   return base;
@@ -7610,9 +7762,11 @@ test('L1D AUTH1 startup only enabled canonical six fields and visible honest unh
 });
 test('L1D AUTH1 postJSON keeps exact identity error and status without resource message fallback', async () => {
   const source=readFileSync(path.join(ROOT,'web-src/pages/login.html'),'utf8');
-  const fn=source.slice(source.indexOf('async function postJSON('),source.indexOf('// 登录成功后跳回'));
+  const start=source.indexOf('async function postJSON(');
+  const fn=source.slice(start,source.indexOf('// 登录成功后跳回'));
   for(const [status,body,message] of [[401,{error:'raw identity error'},'raw identity error'],[429,{error:'retry identity'},'retry identity'],[400,{kind:'Status',message:'wrong-domain'},'HTTP 400']]) {
-    const ctx=vm.createContext({fetch:async()=>jsonResponse(body,status)}); vm.runInContext(fn,ctx);
+    const {ctx}=loadAnotify({pathname:'/login.html',fetch:async()=>jsonResponse(body,status)});
+    vm.runInContext(fn,ctx);
     await assert.rejects(vm.runInContext("postJSON('/v1/auth/password/login',{})",ctx),e=>e.message===message&&e.status===status);
   }
 });

@@ -832,7 +832,7 @@ func reportEventRetention(ctx context.Context, db *store.DB, cfg Config) {
 		"events_retention_sec", effSec,
 		"source", source,
 		"est_bytes_per_event", 679.9,
-		"note", "events 永久保留：磁盘会随写入量线性增长，必须自行做容量监控与告警（auto_vacuum=0，删了也不会还盘）",
+		"note", "events 永久保留：磁盘会随写入量线性增长，必须自行做容量监控与告警（auto_vacuum=0，删了也不会还盘）；本轮开关只影响 events 实体，event_deliveries（expires_at 窗口）、sessions、cli_auth_sessions、上传票据仍按各自的 expires_at 清理，不受它控制；tasks 是否永久由 retention.taskTtlSec 单独决定（0 = 永久）",
 		"hint", "0 = 永久保留。这个 0 来自 system_config（`source` 说明是运维 PUT 的还是本次 env 播的）；ANOTIFY_EVENT_RETENTION_DAYS 只在空库首次启动时播种，解析层把负数也归一到 0，所以「显式 0」与「配错成负数」在库里长得一样——请确认部署配置",
 		"est_30d_bytes_at_38ev_per_sec_gib", 62.4,
 	)

@@ -615,7 +615,7 @@
         event.preventDefault();
         status.textContent = t("events.v4.loading");
         try {
-          const response = await fetch(url, { credentials: "include" });
+          const { res: response } = await A.api(url, { raw: true });
           if (!response.ok) {
             if (response.status === 410) {
               const failure = await response.json();
@@ -628,9 +628,7 @@
               status.textContent = t("message.v4.artifact_missing");
               return;
             }
-            const error = new Error("HTTP " + response.status);
-            error.status = response.status;
-            throw error;
+            throw await A.errorFrom(response);
           }
           const blob = await response.blob();
           const objectURL = URL.createObjectURL(blob);
