@@ -807,15 +807,8 @@ go run ./cmd/devseed -db ./anotify.db -username demo -demo -demo-url http://loca
 
 ## 10. 环境变量
 
-见 `README.md` 的环境变量表。关键：`ANOTIFY_RP_ID`/`ANOTIFY_RP_ORIGIN`（Passkey，必须=访问域名）、`ANOTIFY_STATIC`（空=embed，`./web`=开发）。
+唯一清单是 [`README.md` 的环境变量表](README.md)：变量名、默认值、取值语义（`0` = 永久保留 / 不启用 / 禁用 这类方向都写在「说明」列里）。表格由 `scripts/check-env-docs.mjs` 的数据渲染（`make env-docs` 重写它），`make check-env-docs` 双向核对「代码读得到的变量」与「表里有的变量」——代码新读一个变量而表里没有，PR 过不去。
 
-容量相关（#229 / #228，详见 `docs/reports/capacity-and-backpressure.md`）：
+必须记住的三个：`ANOTIFY_RP_ID`/`ANOTIFY_RP_ORIGIN`（Passkey，必须 = 访问域名）、`ANOTIFY_STATIC`（空 = embed，`./web` = 开发）。
 
-| 变量 | 默认 | 语义 |
-| --- | --- | --- |
-| `ANOTIFY_EVENT_RETENTION_DAYS` | `30` | events 保留天数；**`0` = 永久保留**（启动日志 `server.retention.permanent` 会 WARN：磁盘随写入线性增长）。**只在首次启动且 `system_config` 无行时播种**；之后运行期改保留期用 `PUT /v1/system/config`（已有行时 env 被忽略，启动日志 `server.retention.env_ignored` 会 WARN）。生效值以启动日志的 `server.retention.configured` / `.permanent` 为准，`source` 字段说明它来自 `system_config` / `env_seed` / `default` |
-| `ANOTIFY_PENDING_MAX_AGE_SEC` | `120` | 最老 pending 任务等待秒数**超过**它 → 三个新事件入口（`POST /v1/events`、`POST /v1/hooks/{token}`、`POST /v1/sources/{id}/fire`）返回 `503` + `Retry-After`。**`0` = 不启用**（小部署别被自己的保护坑到）。超阈持续 30 分钟会 fail-open（孤儿 pending，见 §8） |
-| `ANOTIFY_RUNS_RETENTION_DAYS`（**节点**） | `7` | 节点本地执行档案（`<data-dir>/runs/`）的保留天数；`0` = 不按时间删（只按条数） |
-| `ANOTIFY_RUNS_MAX_COUNT`（**节点**） | `2000` | 执行档案最多保留多少个 run 目录；超过就按最旧的删（`0` = 不限） |
-| `ANOTIFY_STATS_INTERVAL_SEC` | 未设 = `6h` | SQLite 统计维护周期（#265）：到点先问 `PRAGMA optimize` 需不需要刷新，需要才执行它给出的 `ANALYZE`。**`0` = 禁用周期维护**（启动时仍会问一次）。不设就走默认 6h——统计随行数漂移会让规划器选错索引，症状是「索引建好了但慢查询」，且没有任何报错。 |
-| `ANOTIFY_CAPABILITY_GC_INTERVAL_SEC` | `3600` | 已删能力（capability tombstone）的**物理回收**周期（issue 003）。**`0` / 负数 = 禁用**（tombstone 只增不减，禁用后重启也不补扫）。判据在 `store.PurgeDeletedCapabilities`：被任务 / attempt / 产物清单 / 部署 / 安装回执**任一**引用即不删，所以「已删能力」并不保证会被回收（尤其部署过或被 Playbook 安装回执钉住的那类）。单轮上限 `1000 × 20` 行，避免长写锁；非零删除会打 `server.capability.gc.deleted`（含 `deleted` 行数）。 |
+容量与背压的来龙去脉（#229 / #228 / issue 003，含钳位、fail-open 安全阀、单轮回收上限）见 `docs/reports/capacity-and-backpressure.md`。注意：v4 起节点不再按环境变量配执行档案保留期 —— 旧文档里的 `ANOTIFY_RUNS_RETENTION_DAYS` / `ANOTIFY_RUNS_MAX_COUNT` 在代码里已经不存在（#943 逐条核实过），照着配不会生效。
