@@ -1017,6 +1017,7 @@
         document.body.style.overflow = "";
         $("new-key-value").textContent = "";
         NEW_KEY_PLAIN = "";
+        Anotify.clearCopyFallback();
         CREATED_IN_MODAL = false;
         setStep(1);
         // 焦点归还：否则键盘用户关掉弹层后焦点掉回 <body>，得从头 Tab 一遍

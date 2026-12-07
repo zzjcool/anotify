@@ -2128,6 +2128,7 @@
             if (!ack.checked) return; // 唯一的出口：勾了才走
             Anotify.ackRecoveryCodes(codeOwner);
             Anotify.closeModal(codesModal);
+            window.Anotify.clearCopyFallback();
             if (typeof onContinue === "function") onContinue();
           };
           Anotify.openModal(codesModal);

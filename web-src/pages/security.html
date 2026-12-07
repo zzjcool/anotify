@@ -1760,6 +1760,20 @@
   // —— #453：旧实现在这份状态下本地造了一组 DEMO 假码并提示「请立即保存」。
   let recoveryStatus = null;
 
+  function recoveryManualCopy(text) {
+    Anotify.promptInput({
+      title: t("security.recovery.copy_all", "复制全部"),
+      body: t(
+        "security.recovery.copy_manual",
+        "浏览器不让直接写剪贴板。下面的文本已全选，按 Ctrl/Cmd+C 复制。",
+      ),
+      value: text,
+      multiline: true,
+      confirmLabel: t("common.action.close", "关闭"),
+      cancelLabel: t("common.dialog.cancel", "取消"),
+    });
+  }
+
   function renderRecovery() {
     const grid = document.getElementById("recovery-codes");
     const hint = document.getElementById("recovery-hint");
@@ -1780,7 +1794,8 @@
               {
                 type: "button",
                 class: "btn btn-ghost btn-sm",
-                onclick: (ev) => copyText(ev.currentTarget, c),
+                onclick: (ev) =>
+                  copyText(ev.currentTarget, c, recoveryManualCopy),
               },
               t("security.recovery.copy", "复制"),
             ),
@@ -1789,7 +1804,7 @@
       );
       copyAll.classList.remove("hidden");
       copyAll.onclick = () =>
-        copyText(copyAll, recoveryPlaintext.join("\n"));
+        copyText(copyAll, recoveryPlaintext.join("\n"), recoveryManualCopy);
       hint.textContent = t(
         "security.recovery.hint_plaintext",
         "请立即复制保存 · 离开或刷新后将只显示剩余数量",
@@ -1799,6 +1814,7 @@
 
     copyAll.classList.add("hidden");
     grid.replaceChildren();
+    Anotify.clearCopyFallback();
     if (!recoveryStatus) {
       hint.textContent = t(
         "security.recovery.toast_status_failed",
@@ -2533,6 +2549,7 @@
     stopEnrollWatch();
     stopEnrollCountdown();
     enrollSession = null;
+    Anotify.clearCopyFallback();
     Anotify.closeModal(document.getElementById("enroll-modal"));
   }
 

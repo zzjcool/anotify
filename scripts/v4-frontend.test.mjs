@@ -15,6 +15,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { RULE, scanPageHtml } from "./check-raw-fetch.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PARTIALS_SRC = readFileSync(path.join(ROOT, "web/partials.js"), "utf8");
@@ -2207,10 +2208,10 @@ test("#969：页面不自带剪贴板 / toast 副本（剪贴板只有 A.copyTex
 	assert.ok(pages.length >= 20, "扫描面非空：" + pages.length);
 	for (const name of pages) {
 		const src = readFileSync(path.join(dir, name), "utf8");
-		assert.doesNotMatch(src, /navigator\.clipboard/, name + "：剪贴板只能走 A.copyText（#611 的非安全上下文兜底在里面）");
-		assert.doesNotMatch(src, /function\s+toast\s*\(/, name + "：提示只能走 A.toast（错误进常驻 errorBar，#378）");
-		assert.doesNotMatch(src, /function\s+copyText\s*\(/, name + "：复制实现不得留在页面里");
-		assert.doesNotMatch(src, /id="toast"/, name + "：页内 toast 节点已下线（共享 host 由 partials.js 建）");
+		const shared = scanPageHtml(name, src).violations.filter(
+			(v) => v.rule === RULE.PAGE_CLIPBOARD || v.rule === RULE.PAGE_LOCAL_TOAST,
+		);
+		assert.deepEqual(shared, [], name + "：剪贴板只能走 A.copyText（#611 的非安全上下文兜底在里面），提示只能走 A.toast（错误进常驻 errorBar，#378）");
 	}
 	const partials = readFileSync(path.join(ROOT, "web/partials.js"), "utf8");
 	assert.match(partials, /function clipWrite\(text\) \{[\s\S]{0,200}?navigator\.clipboard/, "partials.js 是唯一的剪贴板实现");
@@ -2221,8 +2222,13 @@ test("#969：页面不自带剪贴板 / toast 副本（剪贴板只有 A.copyTex
 		assert.match(src, /\bcopyText\(|Anotify\.copyText\(/, page + "：四个复制入口都走共享实现");
 	}
 	const security = readFileSync(path.join(dir, "security.html"), "utf8");
-	assert.doesNotMatch(security, /Anotify\.promptInput\(\{\s*title: t\(\s*"security\.recovery\.copy_all"/, "恢复码复制不再弹 promptInput 手抄");
-	assert.match(security, /toast\([\s\S]{0,400}?"error",\s*\)/, "安全页的失败提示按 error kind 走共享 errorBar");
+	assert.match(security, /function recoveryManualCopy\(text\) \{[\s\S]{0,300}?multiline: true/, "恢复码复制失败仍回到 #598④ 的全选弹层");
+	assert.equal((security.match(/copyText\([^\n]*recoveryManualCopy/g) || []).length, 2, "两处恢复码复制都把 #598④ 弹层交给共享 copyText");
+	assert.doesNotMatch(security, /,\s*true\s*\)/, "提示用 kind 字符串（\"error\"），不再走布尔第二参");
+	for (const page of ["keys", "login", "security"]) {
+		const src = readFileSync(path.join(dir, page + ".html"), "utf8");
+		assert.match(src, /clearCopyFallback\(\)/, page + "：一次性明文/授权链接的 1px 兜底节点必须随弹层关闭一起删掉");
+	}
 });
 
 /* ================================================================== *
