@@ -1529,6 +1529,38 @@ func (d *DB) CountTasksByPhase(ctx context.Context, namespaceID, traceID string)
 	return out, rows.Err()
 }
 
+func (d *DB) CountTasksByPhaseByNamespace(ctx context.Context, namespaceIDs []string) (map[string]map[string]int, error) {
+	if err := requireNamespaces(namespaceIDs); err != nil {
+		return nil, err
+	}
+	out := make(map[string]map[string]int, len(namespaceIDs))
+	if len(namespaceIDs) == 0 {
+		return out, nil
+	}
+	rows, err := d.cachedQueryContext(ctx,
+		`SELECT namespace_id, phase, COUNT(*) FROM tasks
+		  WHERE namespace_id IN (`+placeholdersFor(len(namespaceIDs))+`)
+		  GROUP BY namespace_id, phase`, anyArgs(namespaceIDs)...)
+	if err != nil {
+		return nil, fmt.Errorf("count tasks by phase by namespace: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var nsID, phase string
+		var n int
+		if err := rows.Scan(&nsID, &phase, &n); err != nil {
+			return nil, fmt.Errorf("count tasks by phase by namespace: %w", err)
+		}
+		perNS := out[nsID]
+		if perNS == nil {
+			perNS = map[string]int{}
+			out[nsID] = perNS
+		}
+		perNS[phase] = n
+	}
+	return out, rows.Err()
+}
+
 // CountOpenTasks 数「还没结束」的任务（pending + running），按命名空间。
 func (d *DB) CountOpenTasks(ctx context.Context, namespaceID string) (int, error) {
 	return d.CountOpenTasksSince(ctx, namespaceID, 0)
