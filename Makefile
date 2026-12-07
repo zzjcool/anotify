@@ -46,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build anode manifest fe check-wire-fields check-agents sitegen test bench bench-dispatch run dev docker docker-anode docker-run up down push integration tunnel keys dev-env dev-up dev-down dev-reset dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port test-repeat check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-comment-density check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-affected e2e-affected plan-affected test-frontend fe-clean
+.PHONY: help build anode manifest fe check-wire-fields check-agents sitegen test bench bench-dispatch run dev docker docker-anode docker-run up down push integration tunnel keys dev-env dev-up dev-down dev-reset dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port test-repeat check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-comment-density check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-affected e2e-affected plan-affected test-frontend fe-clean check-pr-comments
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -132,6 +132,10 @@ check-no-raw-errors: ## 错误响应脱敏：500/401 与信封 500 不回 err.Er
 check-comment-density: ## 注释/文档棘轮：目录与总量注释行冻结、单文件密度阈值、docs 面只许收缩（docs/lint-guards.md L12）
 	node scripts/check-comment-density.mjs --self-test
 	node scripts/check-comment-density.mjs
+
+check-pr-comments: ## PR 净新增注释判据（AGENTS.md §3）
+	node scripts/check-pr-comments.mjs --self-test
+	node scripts/check-pr-comments.mjs
 
 check-guard-selftest: ## 守卫自测：拦"守卫自己静默不查了"（恒绿的门禁等于没有门禁）
 	node scripts/check-classes.mjs --self-test
@@ -407,6 +411,7 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	@# 注释密度棘轮（#495）：`check-annotations` 只管「注释不许说谎」，这里管「注释不该存在」——
 	@# 两者不打架：前者管极少数留下者的可追溯性，后者管总量只许降。
 	$(MAKE) check-comment-density
+	$(MAKE) check-pr-comments
 	$(MAKE) check-annotations
 	@# 发布通道（#960）：GHCR 镜像漏传 build-arg 时版本恒为 dev，而 isUniqueVersion 拒绝 dev
 	@# 当升级目标 ⇒「已是最新」永不命中。镜像只在 tag / main push 上构建，这里是最便宜的回滚点。
