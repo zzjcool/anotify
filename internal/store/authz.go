@@ -40,6 +40,50 @@ func (d *DB) AuthorizeNamespace(ctx context.Context, userID, namespaceID string)
 	return nil
 }
 
+func (d *DB) AuthorizeNamespaces(ctx context.Context, userID string, namespaceIDs []string) error {
+	if err := requireNamespaces(namespaceIDs); err != nil {
+		return err
+	}
+	if userID == "" {
+		return ErrAuthRequired
+	}
+	var userExists int
+	if err := d.cachedQueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM users WHERE id = ?)`, userID).Scan(&userExists); err != nil {
+		return fmt.Errorf("authorize namespaces for user %s: %w", userID, err)
+	}
+	if userExists == 0 {
+		return ErrAuthRequired
+	}
+	if len(namespaceIDs) == 0 {
+		return nil
+	}
+	present := make(map[string]bool, len(namespaceIDs))
+	rows, err := d.cachedQueryContext(ctx,
+		`SELECT id FROM namespaces WHERE id IN (`+placeholdersFor(len(namespaceIDs))+`)`,
+		anyArgs(namespaceIDs)...)
+	if err != nil {
+		return fmt.Errorf("authorize namespaces for user %s: %w", userID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("authorize namespaces for user %s: %w", userID, err)
+		}
+		present[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("authorize namespaces for user %s: %w", userID, err)
+	}
+	for _, id := range namespaceIDs {
+		if !present[id] {
+			return ErrNamespaceNotFound
+		}
+	}
+	return nil
+}
+
 // AuthorizeNamespaceForNode 是 AuthorizeNamespace 的**机器主体**版本（#207 阶段 2）。
 //
 // 为什么需要单独一个入口：WS 节点握手的主体不是登录用户，而是 opaque 节点令牌。
