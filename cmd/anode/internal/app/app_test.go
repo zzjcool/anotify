@@ -24,6 +24,7 @@ import (
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
 	"github.com/zzjcool/anotify/cmd/anode/internal/config"
+	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
 	"github.com/zzjcool/anotify/cmd/anode/internal/hub"
 	"github.com/zzjcool/anotify/cmd/anode/internal/upload"
 	"github.com/zzjcool/anotify/internal/artifact"
@@ -290,7 +291,7 @@ func testNodeFullChain(t *testing.T, gate *nodeChainResultWriteGate) {
 		Logf: trace.record,
 		Dial: func(ctx context.Context, url string, opts *websocket.DialOptions) (*websocket.Conn, *http.Response, error) {
 			copyOpts := *opts
-			copyOpts.HTTPClient = &http.Client{Transport: transport}
+			copyOpts.HTTPClient = httpclient.New(httpclient.Policy{Redirect: httpclient.RejectRedirects, Transport: transport})
 			return websocket.Dial(ctx, url, &copyOpts)
 		},
 	})

@@ -30,6 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
+	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
 	"github.com/zzjcool/anotify/cmd/anode/internal/resultstore"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -428,23 +429,30 @@ func (a *Agent) download(ctx context.Context, endpoint string, dst *os.File) (st
 	if a.Upgrade.NodeToken != "" {
 		req.Header.Set(protocol.EmitAuthHeader, protocol.EmitAuthScheme+" "+a.Upgrade.NodeToken)
 	}
-	client := http.Client{Timeout: budget}
+	policy := httpclient.Read()
+	policy.Timeout = budget
+	policy.Redirect = httpclient.SameOriginRedirects
+	client := httpclient.New(policy)
 	if a.Upgrade.HTTP != nil {
-		client = *a.Upgrade.HTTP
+		client = a.Upgrade.HTTP
 	}
-	origin, _ := url.Parse(endpoint)
-	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if next.URL.Scheme != origin.Scheme || next.URL.Host != origin.Host || len(via) >= 10 {
-			return errors.New("拒绝跨源/过多升级重定向")
-		}
-		return nil
+	origin, err := url.Parse(endpoint)
+	if err != nil {
+		return "", err
 	}
-	resp, err := client.Do(req)
+	resp, err := httpclient.Do(client, policy, req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if loc := resp.Header.Get("Location"); resp.StatusCode >= 300 && resp.StatusCode < 400 && loc != "" {
+			next, perr := url.Parse(loc)
+			if perr != nil || next.Scheme != origin.Scheme || next.Host != origin.Host || next.User != nil {
+				return "", fmt.Errorf("GET %s 拒绝跨源重定向（期望 200）", endpoint)
+			}
+			return "", fmt.Errorf("GET %s 拒绝同源重定向（超过跳数上限，期望 200）", endpoint)
+		}
 		return "", fmt.Errorf("GET %s 返回 %d（期望 200）", endpoint, resp.StatusCode)
 	}
 	h := sha256.New()
