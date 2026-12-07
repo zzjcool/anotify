@@ -544,6 +544,52 @@ func TestCapabilityResourceVersionsDescending(t *testing.T) {
 	}
 }
 
+func TestCapabilityResourceReadsLatestOfThreeVersions(t *testing.T) {
+	env := newCapTestEnv(t)
+
+	for _, script := range []string{"#!/bin/sh\necho v1\n", "#!/bin/sh\necho v2\n", "#!/bin/sh\necho v3\n"} {
+		env.createCapability(t, env.nsA, "triple", script)
+	}
+	env.createCapability(t, env.nsA, "neighbour", "#!/bin/sh\necho neighbour\n")
+
+	rec := env.do(t, http.MethodGet, env.capPath(env.nsA, "triple", ""), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET 单对象: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	meta := assertCapabilityEnvelope(t, decodeCapJSON(t, rec), "triple")
+	if got := capNumber(t, meta, "version"); got != 3 {
+		t.Fatalf("GET 单对象应回最高版本 3，实际 %d", got)
+	}
+
+	rec = env.do(t, http.MethodGet, env.capPath(env.nsA, "triple", "yaml"), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET yaml: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	text := capString(t, decodeCapJSON(t, rec), "yaml")
+	if !strings.Contains(text, "echo v3") {
+		t.Fatalf("yaml 应是 v3 正文，实际 %q", text)
+	}
+	if strings.Contains(text, "echo v1") || strings.Contains(text, "echo v2") {
+		t.Fatalf("yaml 混进了旧版本正文: %q", text)
+	}
+
+	rec = env.do(t, http.MethodGet, env.capPath(env.nsA, "triple", "versions"), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET versions: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	items := capArray(t, decodeCapJSON(t, rec)["items"], "items")
+	if len(items) != 3 {
+		t.Fatalf("versions 应只含 triple 的 3 个版本，实际 %d", len(items))
+	}
+	for i, want := range []int{3, 2, 1} {
+		item := capObject(t, items[i], "item")
+		itemMeta := assertCapabilityEnvelope(t, item, "triple")
+		if got := capNumber(t, itemMeta, "version"); got != want {
+			t.Fatalf("versions[%d].version = %d, want %d", i, got, want)
+		}
+	}
+}
+
 // ---------- 3) PATCH 的 CAS 与不可变面 ----------
 
 func TestCapabilityResourcePatchCAS(t *testing.T) {

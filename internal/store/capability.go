@@ -55,7 +55,6 @@ func (e *VersionConflictError) Error() string {
 		ErrVersionConflict.Error(), e.Name, e.Version)
 }
 
-// Unwrap 让 errors.Is(err, ErrVersionConflict) 成立。
 func (e *VersionConflictError) Unwrap() error { return ErrVersionConflict }
 
 func (e *VersionConflictError) Code() string { return CodeVersionContentImmutable }
@@ -553,7 +552,6 @@ func scanCapabilityOn(ctx context.Context, ex queryExec, query string, args ...a
 	return &c, nil
 }
 
-// scanCapabilityRow 把一行 capability_versions 解进 c（列顺序 = capabilityColumns）。
 func scanCapabilityRow(row scanner, c *CapabilityVersion) error {
 	var spec string
 	if err := row.Scan(
@@ -666,7 +664,6 @@ func (d *DB) ListDeletedCapabilitiesByIDs(ctx context.Context, namespaceID strin
 	return out, nil
 }
 
-// getCapabilityByIDOn 是 GetCapabilityByID 的 ex 版。
 func getCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string) (*CapabilityVersion, error) {
 	if namespaceID == "" || namespaceID == AllNamespaces {
 		return nil, ErrNamespaceRequired
@@ -724,6 +721,29 @@ func (d *DB) ListCapabilities(ctx context.Context, namespaceID string) ([]*Capab
 		 WHERE namespace_id = ? AND deleted_at IS NULL ORDER BY name, version`, namespaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list capabilities: %w", err)
+	}
+	defer rows.Close()
+	out := []*CapabilityVersion{}
+	for rows.Next() {
+		var c CapabilityVersion
+		if err := scanCapabilityRow(rows, &c); err != nil {
+			return nil, fmt.Errorf("scan capability row: %w", err)
+		}
+		out = append(out, &c)
+	}
+	return out, rows.Err()
+}
+
+// ListCapabilityVersionsByName 列出一个名字的全部可见版本（version 降序；空列表返回 []）。
+func (d *DB) ListCapabilityVersionsByName(ctx context.Context, namespaceID, name string) ([]*CapabilityVersion, error) {
+	if namespaceID == "" || namespaceID == AllNamespaces {
+		return nil, ErrNamespaceRequired
+	}
+	rows, err := d.cachedQueryContext(ctx,
+		`SELECT `+capabilityColumns+` FROM capability_versions
+		 WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL ORDER BY version DESC`, namespaceID, name)
+	if err != nil {
+		return nil, fmt.Errorf("list capability versions by name: %w", err)
 	}
 	defer rows.Close()
 	out := []*CapabilityVersion{}
