@@ -222,29 +222,9 @@ func namespaceSlugFromPath(r *http.Request) (string, error) {
 }
 
 // resolve 解析并授权路径指向的命名空间，返回带派生计数的行。
-//
-// 判据顺序（未登录 401 → 不存在 404）与 namespace_scope.go 的收口一致：
-// 先要登录（cluster 资源也不能匿名读），再判存在，最后把**行 id** 交给
-// store.AuthorizeNamespace —— 授权收口吃的是 id，不是 slug（把 slug 传进去会
-// 让每个真实命名空间都变成 404，因为幂等键是 `ns_…` 那一列）。
-//
-// 解析用 namespaceBySlugOrIDOn（slug 优先、兼容 id）：资源路径（`/v1/namespaces/{ns}/…`）
-// 已经接受两种写法，Namespace 自身的 CRUD 如果只认 slug，就会出现「同一个 ns：
-// `/ns_xxx/capabilities` 200、`/ns_xxx` 404」的不对称。读写路径必须同一份判据。
 func (a *namespaceAPI) resolve(r *http.Request) (*store.Namespace, error) {
-	raw, err := namespaceSlugFromPath(r)
+	ns, err := a.d.scopeFor(r.Context(), r.PathValue("name"))
 	if err != nil {
-		return nil, err
-	}
-	userID, err := requireUser(r.Context())
-	if err != nil {
-		return nil, err
-	}
-	ns, err := namespaceBySlugOrIDOn(r.Context(), a.d.DB, raw)
-	if err != nil {
-		return nil, err
-	}
-	if err := a.d.DB.AuthorizeNamespace(r.Context(), userID, ns.ID); err != nil {
 		return nil, err
 	}
 	return a.counted(r.Context(), ns)

@@ -365,11 +365,11 @@ func (a *nodeAPI) get(w http.ResponseWriter, r *http.Request) {
 	}
 	// `?namespace=` **出现即校验**（哪怕值是空串）：显式问「这个 ns 的有效值」却给了
 	// 空值，必须报 400 而不是静默退回「只有机器级事实」——后者会让前端以为拿到了
-	// 某个 ns 的解析结果。跨 ns 汇总("*")在单对象路径上没有定义 → allowAll=false；
+	// 某个 ns 的解析结果。跨 ns 汇总("*")在单对象路径上没有定义；
 	// 未登录 401 / ns 不存在 404 都由同一份收口给出（namespace_scope.go）。
 	nsID := ""
 	if r.URL.Query().Has("namespace") {
-		if nsID, err = a.d.authorizeQueryNamespace(r, false); err != nil {
+		if nsID, err = a.d.authorizeQueryNamespace(r); err != nil {
 			writeAPIError(w, err)
 			return
 		}

@@ -50,27 +50,40 @@ func (d *serverDeps) authorizePathNamespace(r *http.Request) (string, error) {
 	return ns.ID, nil
 }
 
-// authorizeQueryNamespace 解析 `?namespace=`（cluster 级读模型专用），返回 store id。
-//
-// allowAll=true 时接受 `*`（跨 ns 汇总读）：汇总视图必须先过登录这一关，否则
-// `*` 就是绕过收口的后门。`*` 只允许出现在读端点。
-func (d *serverDeps) authorizeQueryNamespace(r *http.Request, allowAll bool) (string, error) {
-	raw := r.URL.Query().Get("namespace")
-	if strings.TrimSpace(raw) == store.AllNamespaces {
-		if auth.UserIDFromContext(r.Context()) == "" {
-			return "", store.ErrAuthRequired
-		}
-		if !allowAll {
-			return "", errStatus(http.StatusBadRequest, reasonBadRequest,
-				"namespace * is only allowed for cross-namespace reads")
-		}
-		return store.AllNamespaces, nil
-	}
-	ns, err := d.scopeFor(r.Context(), raw)
+// authorizeQueryNamespace 解析 `?namespace=` 的单个命名空间（cluster 级读模型用），返回 store id。
+func (d *serverDeps) authorizeQueryNamespace(r *http.Request) (string, error) {
+	ns, err := d.scopeFor(r.Context(), r.URL.Query().Get("namespace"))
 	if err != nil {
 		return "", err
 	}
 	return ns.ID, nil
+}
+
+// #921：跨 ns 汇总的逐 ns 授权只有这一份，收紧命名空间权限只改 store.AuthorizeNamespace。
+func (d *serverDeps) authorizedNamespaceIDs(ctx context.Context, raw string) ([]string, bool, error) {
+	userID, err := requireUser(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if strings.TrimSpace(raw) != store.AllNamespaces {
+		ns, serr := d.scopeFor(ctx, raw)
+		if serr != nil {
+			return nil, false, serr
+		}
+		return []string{ns.ID}, false, nil
+	}
+	all, lerr := d.DB.ListNamespaces(ctx)
+	if lerr != nil {
+		return nil, true, lerr
+	}
+	ids := make([]string, 0, len(all))
+	for _, ns := range all {
+		if aerr := d.DB.AuthorizeNamespace(ctx, userID, ns.ID); aerr != nil {
+			return nil, true, aerr
+		}
+		ids = append(ids, ns.ID)
+	}
+	return ids, true, nil
 }
 
 // resolveNamespaceForUser 是 ingress 入口用的「显式 userID」版本。
