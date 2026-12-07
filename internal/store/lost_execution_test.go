@@ -64,9 +64,12 @@ func TestReclaimLostExecutionsRequeuesAndFreesSlot(t *testing.T) {
 	if back.WaitingReason != WaitingRetryBackoff {
 		t.Fatalf("重排必须落 retry_backoff，得到 %q", back.WaitingReason)
 	}
-	if want := now + RetryBackoff(attempt) + protocol.Seconds(protocol.LeaseTermGrace); back.NextAttemptAt == nil || *back.NextAttemptAt != want {
-		t.Fatalf("重排退避必须精确等于 now+RetryBackoff(%d)+LeaseTermGrace = %d（#966：少了宽限就是同一副作用跑两遍），得到 %v",
-			attempt, want, back.NextAttemptAt)
+	if back.NextAttemptAt == nil {
+		t.Fatalf("重排必须带 nextAttemptAt（#966）")
+	}
+	if want := now + RetryBackoff(attempt) + protocol.Seconds(protocol.LeaseTermGrace); *back.NextAttemptAt != want {
+		t.Fatalf("重排退避必须精确等于 now+RetryBackoff(%d)+LeaseTermGrace = %d（#966：少了宽限就是同一副作用跑两遍），得到 %d",
+			attempt, want, *back.NextAttemptAt)
 	}
 	if back.LeaseID != "" || back.LeaseUntil != nil || back.AttemptTokenHash != "" {
 		t.Fatalf("旧租约必须吊销（否则旧结果的栅栏不成立）：lease=%q until=%v token=%q",

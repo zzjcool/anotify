@@ -285,7 +285,10 @@ func (g *backpressureGuard) sample(ctx context.Context) error {
 			age = 0
 		}
 	}
-	ageSec := protocol.Seconds(age)
+	// @decision 观测值向下截断（"已经等了多少整秒"），只有配置/窗口才走 protocol.Seconds 向上取整：
+	// 混用会让 docs/reports/capacity-and-backpressure.md 里「pending_age_sec == max_pending_age_sec
+	// 却仍被拒（120.5s）」这条排障结论失效（#966）。
+	ageSec := int64(age / time.Second)
 	g.lastAgeSec.Store(ageSec)
 
 	// 自适应降采样（契约 §1.2 第 8 条）：本次年龄不到阈值一半 → 下一轮 5s，
