@@ -11,9 +11,9 @@
  *   ② `.catch(() => {})` 吞掉等待失败后继续断言半渲染 DOM：等待超时 → 异常被吞 →
  *      后面的断言跑在一个**没渲染完**的页面上，红的绿的都是假的。全仓 33 处这种
  *      「无理由标注」的空 catch，就是这么攒起来的。
- *   ③ `t.Skip` 静默跳过：`internal/server/static_test.go:120/166/1292` 三个产物级
- *      守卫在 dist 不存在时直接 skip，`go test` 输出仍然是 `ok`。「跳过」和「通过」
- *      在 CI 里长得一模一样 —— 这是最贵的一种假绿。
+ *   ③ `t.Skip` 静默跳过：`internal/server/static_test.go` 三个产物级守卫曾在 dist
+ *      不存在时直接 skip，`go test` 输出仍然是 `ok`（#965 改成默认 `t.Fatalf`，只剩
+ *      显式 `SKIP_DIST=1`）。「跳过」和「通过」在 CI 里长得一模一样 —— 最贵的一种假绿。
  *   ④ 裸标签定位器 + `.first()`：`d910474b` / `588f075a` 用
  *      `locator("button").first()` 把「真的命中了两个按钮」（结构回归）静默降级成
  *      「点了第一个」。选择器越宽测试越安全，回归越看不见。
@@ -66,8 +66,9 @@
  *     不是「一定错」。要放行就把计数降到基线以下并**同步下调 BASELINE**（守卫会提醒）。
  *   · 不联网、不依赖仓库外状态、不读写任何被测文件。
  *
- * 基线：2026-11-16 main @ `e6fcc8fe` 的五项旧值（55 e2e mjs / 201 internal 测试文件），命令
- *   `node scripts/check-test-discipline.mjs`；#947 在本分支重测后同步下调：waitForTimeout 19（V4-D7 实况）/ timeSleep 37→21（删 2200ms sleep）。
+ * 基线实测：2026-11-16，main @ `e6fcc8fe`，命令 `node scripts/check-test-discipline.mjs`
+ *   （55 个 e2e mjs / 201 个 internal 测试文件）。
+ *   五项实测值：waitForTimeout 19 / swallowCatch 33 / testSkip 1 / timeSleep 37 / bareTagFirstNth 3
  *   复现命令（与脚本口径一致，剥注释后的值）见每项注释里的 grep 基线命令。
  */
 import fs from "node:fs";
@@ -93,10 +94,10 @@ export const BASELINE = {
 	// 注释里（harness.mjs:285 的 `.catch(() => {})`，f3-ui-cases.mjs:854/859 的
 	// `.catch(()=>{})`）都在解释反例 —— 剥注释后 32 + 7 = 39；V4-D7 后 34，#591 后 33
 	swallowCatch: 33,
-	// grep -rnE 't\.Skipf?\(' internal --include='*_test.go' | wc -l → 3
-	testSkip: 3,
+	// grep -rnE 't\.Skipf?\(' internal --include='*_test.go' | wc -l → 1（#965 把 dist 缺失从静默跳过改成默认失败，只剩 SKIP_DIST=1）
+	testSkip: 1,
 	// grep -rn 'time.Sleep(' internal --include='*_test.go' | wc -l → 23，剥掉
-	// backpressure_test.go:663 / capability_gc_test.go:334 的注释后 21（本守卫口径）
+	// backpressure_test.go:663 / capability_gc_test.go:334 的注释后 21（本守卫口径；#947 删掉轮询的 2200ms sleep）
 	timeSleep: 21,
 	// 裸标签 + .first()/.nth(；实测点：f3-source.mjs:145/147、f3-i18n-cases.mjs:139
 	bareTagFirstNth: 3,
@@ -120,19 +121,9 @@ export const ITEMS = [
 export const SKIP_ALLOWLIST = [
 	{
 		file: "internal/server/static_test.go",
-		match: "dist 不存在（先 make fe 生成 embed 产物），跳过 dist 侧守卫: %v",
+		match: "SKIP_DIST=1：显式跳过 dist 侧守卫",
 		reason:
-			"embed 产物由 make fe 生成，干净 checkout 上不存在；本体是产物级守卫，resolved by CI 里先 make fe 再 make test（见 L3 判据③指出的问题：这里 skip 后 go test 仍报 ok，运行期缺口由 backlog 5「-json 断言 skip 集合为空」兜）",
-	},
-	{
-		file: "internal/server/static_test.go",
-		match: "dist 不存在（先 make fe 生成 embed 产物），跳过: %v",
-		reason: "同上：dist 缺失时无法读产物清单",
-	},
-	{
-		file: "internal/server/static_test.go",
-		match: "dist 不存在（先 make fe 生成 embed 产物），跳过产物级 HTTP 护栏: %v",
-		reason: "同上：真 dist 的 HTTP 护栏需要真实 embed 产物",
+			"#965：dist 缺失默认 t.Fatalf（先 make fe），只有显式 SKIP_DIST=1 才走到这里；skip 文案点名了本次没验的东西（入口产物名单 / ETag / 304 / 416 / gzip），不再有「静默绿」",
 	},
 ];
 
