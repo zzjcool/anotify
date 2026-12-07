@@ -18,9 +18,6 @@ import (
 
 // newHookRateLimitEnv 建一个带 webhook 源的环境，并把入口限流器调成小窗口。
 //
-// 为什么必须换掉包级限流器：它按分钟计数，同一个进程里跑两次测试就会互相污染
-// （第一次用完额度，第二次一上来就 429）。用 t.Cleanup 还原是硬要求。
-//
 // 两个维度都要摆：token 维给一个足够大的额度，否则它会先于 IP 维把既有断言打乱
 // （perMin 在这些老用例里只代表 IP 维的额度）。
 func newHookRateLimitEnv(t *testing.T, perMin int) *hookTestEnv {

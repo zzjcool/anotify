@@ -16,12 +16,13 @@ import (
 
 // enrollE2EEnv 是完整用户旅程测试环境，比 enrollTestEnv 多带 passkeys 列表端点。
 type enrollE2EEnv struct {
-	mux    http.Handler
-	mgr    *auth.PasskeyEnrollManager
-	db     *store.DB
-	svc    *auth.Service
-	userID string
-	cookie *http.Cookie
+	mux      http.Handler
+	mgr      *auth.PasskeyEnrollManager
+	db       *store.DB
+	svc      *auth.Service
+	userID   string
+	cookie   *http.Cookie
+	throttle *pollGuard
 }
 
 func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
@@ -54,7 +55,8 @@ func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
 	}
 	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
-	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{}), svc: svc, throttle: newPollGuard(0)}
+	throttle := newPollGuard(0)
+	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{}), svc: svc, throttle: throttle}
 	authH := &authHandler{svc: svc, db: db, rl: newRateLimiters(Config{})}
 	sessMW := svc.Sessions().Middleware
 
@@ -94,12 +96,12 @@ func newEnrollE2EEnv(t *testing.T) *enrollE2EEnv {
 
 	// cli-auth poll 端点（用于 D-C-6 跨 kind guard 测试：passkey 会话不应被 apikey poll 消费）
 	cliAuthMgr := auth.NewCliAuthManager(db, 0)
-	cliAuthH := &cliAuthHandler{mgr: cliAuthMgr, db: db, rl: newRateLimiters(Config{}), throttle: newPollGuard(0)}
+	cliAuthH := &cliAuthHandler{mgr: cliAuthMgr, db: db, rl: newRateLimiters(Config{}), throttle: throttle}
 	mux.Handle("GET /v1/cli-auth/sessions/{id}/poll", noStore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cliAuthH.poll(w, r, r.PathValue("id"))
 	})))
 
-	return &enrollE2EEnv{mux: mux, mgr: mgr, db: db, svc: svc, userID: uid, cookie: cookie}
+	return &enrollE2EEnv{mux: mux, mgr: mgr, db: db, svc: svc, userID: uid, cookie: cookie, throttle: throttle}
 }
 
 func e2eDoReq(t *testing.T, env *enrollE2EEnv, method, path string, body any, withCookie bool) *httptest.ResponseRecorder {
@@ -514,6 +516,36 @@ func TestEnrollE2E_PasskeyKindRejectedByApiKeyPoll(t *testing.T) {
 
 	// 确认未签发 API Key：查 api_keys 表该用户无新增（e2eCreateAndApprove 的用户原本无 Key）
 	// （间接验证：apikey poll 未调用 consumeAndMintKey）
+}
+
+func TestEnrollE2E_PollThrottlePerFlow(t *testing.T) {
+	env := newEnrollE2EEnv(t)
+	now := time.Now().Add(time.Hour).Truncate(time.Second)
+	env.throttle.interval = defaultPollInterval
+	env.throttle.now = func() time.Time { return now }
+
+	sid, secret, _, _ := e2eCreateAndApprove(t, env)
+	now = now.Add(defaultPollInterval)
+
+	rr1 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/poll?secret="+secret, nil, false)
+	if rr1.Code != 200 {
+		t.Fatalf("窗口外 passkey poll status=%d body=%s", rr1.Code, rr1.Body.String())
+	}
+	rr2 := e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/poll?secret="+secret, nil, false)
+	if rr2.Code != 429 {
+		t.Fatalf("窗口内第二次 passkey poll 应 429, got %d body=%s", rr2.Code, rr2.Body.String())
+	}
+	if got := rr2.Header().Get("Retry-After"); got != "2" {
+		t.Errorf("Retry-After=%q want 2", got)
+	}
+
+	rr3 := e2eDoReq(t, env, "GET", "/v1/cli-auth/sessions/"+sid+"/poll?secret="+secret, nil, false)
+	if rr3.Code == 429 {
+		t.Fatalf("同一 session 的另一流程不应共享节流窗口: body=%s", rr3.Body.String())
+	}
+	if rr3.Code != 403 {
+		t.Errorf("passkey-kind 会话调 apikey poll 应 403（kind guard）, got %d body=%s", rr3.Code, rr3.Body.String())
+	}
 }
 
 // TestEnrollE2E_PasskeyNeverReturnsApiKey D-C-6: passkey-kind 会话 poll 永不返 apiKey 字段。

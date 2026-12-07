@@ -357,7 +357,7 @@ func (h *authHandler) rateLimitedWebAuthnLogin(w http.ResponseWriter, r *http.Re
 // 先判 IP 是因为 token 可轮换（「换 token 即绕过」是老实现的洞），且 IP 额度比 token 宽
 // 一倍，正常多源同 IP 不会被误伤；反过来先判 token 没有额外收益。
 func rateLimitedHook(w http.ResponseWriter, r *http.Request, rl *rateLimiters) bool {
-	// IP 维：强度取决于 trustProxyHeaders（见 clientIP）；开了 ANOTIFY_TRUST_PROXY 而没有
+	// IP 维：强度取决于 rateLimiters.trustProxy（见 clientIP）；开了 ANOTIFY_TRUST_PROXY 而没有
 	// 会覆写该头的反代时假 IP 能绕过，此时真正的防线是下面的 token 维 —— 两维并存正是为此。
 	if rl.hookIP != nil {
 		if ok, retryAfter := rl.hookIP.allowWithRetry(rl.clientIP(r)); !ok {

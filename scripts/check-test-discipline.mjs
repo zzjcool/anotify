@@ -66,9 +66,8 @@
  *     不是「一定错」。要放行就把计数降到基线以下并**同步下调 BASELINE**（守卫会提醒）。
  *   · 不联网、不依赖仓库外状态、不读写任何被测文件。
  *
- * 基线实测：2026-11-16，main @ `e6fcc8fe`，命令 `node scripts/check-test-discipline.mjs`
- *   （55 个 e2e mjs / 201 个 internal 测试文件）。
- *   五项实测值：waitForTimeout 19 / swallowCatch 33 / testSkip 3 / timeSleep 21 / bareTagFirstNth 3
+ * 基线：2026-11-16 main @ `e6fcc8fe` 的五项旧值（55 e2e mjs / 201 internal 测试文件），命令
+ *   `node scripts/check-test-discipline.mjs`；#947 在本分支重测后同步下调：waitForTimeout 19（V4-D7 实况）/ timeSleep 37→21（删 2200ms sleep）。
  *   复现命令（与脚本口径一致，剥注释后的值）见每项注释里的 grep 基线命令。
  */
 import fs from "node:fs";

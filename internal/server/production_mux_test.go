@@ -318,3 +318,19 @@ func TestProductionMuxRetiredWritesAre405(t *testing.T) {
 		}
 	}
 }
+
+func TestProductionMuxPollThrottleWired(t *testing.T) {
+	app := newProductionAppForTest(t)
+	for _, flow := range []string{"/v1/passkey-enroll/sessions/nope/poll", "/v1/cli-auth/sessions/nope/poll"} {
+		if rr := appDo(t, app, http.MethodGet, flow, nil); rr.Code != http.StatusNotFound {
+			t.Fatalf("首次 GET %s = %d, want 404（body=%s）", flow, rr.Code, rr.Body.String())
+		}
+		rr := appDo(t, app, http.MethodGet, flow, nil)
+		if rr.Code != http.StatusTooManyRequests {
+			t.Fatalf("窗口内第二次 GET %s = %d, want 429（节流未接线或不是实例级）", flow, rr.Code)
+		}
+		if got := rr.Header().Get("Retry-After"); got == "" {
+			t.Fatalf("GET %s 的 429 缺 Retry-After", flow)
+		}
+	}
+}

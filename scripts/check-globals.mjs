@@ -22,7 +22,8 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *   `GLOBAL_MUTABLE`（判红）包级 `var` 满足任一条件：
  *     ① 初始化式以 `&` / `new(` / `make(` 开头 —— 共享可变单例（`pollG` 就是这种）；
  *     ② 非测试文件里被赋值（`x = …` 出现在函数体中）—— 运行期改写包级状态
- *        （`trustProxyHeaders = cfg.TrustProxy` 就是这种）。
+ *        （`trustProxyHeaders = cfg.TrustProxy` 就是这种）。按包（同目录全部文件）建
+ *        「var 名 → 声明」索引再扫写回，所以 a.go 声明、b.go 写回同样命中。
  *   合法形态是**只读值**：`errors.New` / `regexp.MustCompile` / 字面量表 / `embed.FS` /
  *   `sync.Pool`（进程级缓存，无实例语义）。
  *   显式例外写在声明行或上一行：`//nolint:global <理由正文明说>`（空理由 = 判红）。
@@ -30,6 +31,9 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  * 扫描面：`internal/server`（`*.go`，含 `_test.go`）。②只扫非测试文件：
  *   测试里 `old := knob; knob = 小值; t.Cleanup(还原)` 是有意的局部覆盖，
  *   那种形态由 `scripts/check-test-discipline.mjs` 的 time.Sleep 项间接兜。
+ *   边界：包级 knob + 测试还原（`static.go:52` 的 `staticInlineMax` 加
+ *   `TestStaticInlineMaxStreamsLargeFiles` 的 `t.Cleanup`）①/② 都放行；「除 NewApp 与 const 外
+ *   禁止包级 var」若按字面执行，本守卫只覆盖 ①/② 两种形态。
  *
  * 用法：
  *   node scripts/check-globals.mjs              检查本仓
@@ -85,28 +89,28 @@ function reasonAt(lines, declLine) {
 	return null;
 }
 
-function checkText(file, text) {
-	const lines = text.split("\n");
-	const isTest = file.endsWith("_test.go");
+function assignRe(name) {
+	return new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*=[^=]`);
+}
+
+function checkPackage(parsed) {
 	const violations = [];
-	const decls = declsIn(lines);
+	const decls = [];
+	for (const f of parsed) for (const d of declsIn(f.lines)) decls.push({ ...d, owner: f });
 	for (const d of decls) {
-		const escaped = reasonAt(lines, d.declLine) !== null;
-		if (MUTABLE_INIT.test(d.init) && !escaped) {
-			violations.push({ file, line: d.line, code: CODES.GLOBAL_MUTABLE, name: d.name, why: `包级可变单例（初始化式 \`${d.init.slice(0, 24)}\`）` });
-		}
+		if (!MUTABLE_INIT.test(d.init)) continue;
+		if (reasonAt(d.owner.lines, d.declLine) !== null) continue;
+		violations.push({ file: d.owner.rel, line: d.line, code: CODES.GLOBAL_MUTABLE, name: d.name, why: `包级可变单例（初始化式 \`${d.init.slice(0, 24)}\`）` });
 	}
-	if (!isTest) {
-		for (const d of decls) {
-			if (reasonAt(lines, d.declLine) !== null) continue;
-			const assign = new RegExp(`^\\s*${d.name.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")}\\s*=[^=]`);
-			for (let i = 0; i < lines.length; i++) {
-				if (i === d.declLine) continue;
-				if (assign.test(lines[i]) && !MUTABLE_INIT.test(d.init)) {
-					violations.push({ file, line: i + 1, code: CODES.GLOBAL_MUTABLE, name: d.name, why: "运行期改写包级状态" });
-					break;
-				}
-			}
+	for (const d of decls) {
+		if (d.owner.isTest || MUTABLE_INIT.test(d.init)) continue;
+		if (reasonAt(d.owner.lines, d.declLine) !== null) continue;
+		const assign = assignRe(d.name);
+		for (const f of parsed) {
+			if (f.isTest) continue;
+			const hit = f.lines.findIndex((line, i) => !(f === d.owner && i === d.declLine) && assign.test(line));
+			if (hit < 0) continue;
+			violations.push({ file: f.rel, line: hit + 1, code: CODES.GLOBAL_MUTABLE, name: d.name, why: "运行期改写包级状态" });
 		}
 	}
 	return violations;
@@ -115,11 +119,14 @@ function checkText(file, text) {
 export function runCheck(root = ROOT) {
 	const dir = path.join(root, TARGET);
 	if (!fs.existsSync(dir)) return [];
-	const violations = [];
+	const byPkg = new Map();
 	for (const file of goFiles(dir)) {
-		const rel = path.relative(root, file);
-		violations.push(...checkText(rel, fs.readFileSync(file, "utf8")));
+		const pkg = path.dirname(file);
+		if (!byPkg.has(pkg)) byPkg.set(pkg, []);
+		byPkg.get(pkg).push({ rel: path.relative(root, file), isTest: file.endsWith("_test.go"), lines: fs.readFileSync(file, "utf8").split("\n") });
 	}
+	const violations = [];
+	for (const parsed of byPkg.values()) violations.push(...checkPackage(parsed));
 	return violations;
 }
 
@@ -193,6 +200,18 @@ function selfTest() {
 
 		write("knob_test.go", ["package server", "", "var seed = &counter{}", ""].join("\n"));
 		check("⑨ 测试文件里的包级单例同样红", runCheck(repo).some((v) => v.file.endsWith("knob_test.go")));
+
+		write("split_decl.go", ["package server", "", "var trustProxyHeaders bool", ""].join("\n"));
+		write("split_writer.go", [
+			"package server",
+			"",
+			"func NewApp(trustProxy bool) {",
+			"\ttrustProxyHeaders = trustProxy",
+			"}",
+			"",
+		].join("\n"));
+		const split = runCheck(repo).filter((v) => v.file.endsWith("split_writer.go"));
+		check("⑩ 声明与写回分两个文件 → 红（按包建索引）", split.length === 1 && split[0].line === 4 && split[0].why === "运行期改写包级状态", JSON.stringify(split));
 	} finally {
 		rmSync(repo, { recursive: true, force: true });
 	}
@@ -200,7 +219,7 @@ function selfTest() {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（只读值/单例/make/写回/测试覆盖/空理由 七态）");
+	console.log("\n✅ 自测通过（只读值/单例/make/写回/测试覆盖/空理由/跨文件写回 十态）");
 	return 0;
 }
 

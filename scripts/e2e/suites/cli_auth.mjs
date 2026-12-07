@@ -49,7 +49,7 @@ async function poll(server, sid, secret) {
 	return H.req(server.base, `/v1/cli-auth/sessions/${sid}/poll?secret=${encodeURIComponent(secret)}`);
 }
 
-// 辅助：带最小间隔的 poll（避开 pollG） 注意：setTimeout 保留——后端 pollGuard 强制最小间隔（防暴力轮询），
+// 辅助：带最小间隔的 poll（避开 pollGuard） 注意：setTimeout 保留——后端 pollGuard 强制最小间隔（防暴力轮询），
 // 不是前端页面挂载等待，无法用事件替代。
 async function pollSafe(server, sid, secret, extraMs = 300) {
 	const r = await poll(server, sid, secret);
@@ -262,12 +262,12 @@ async function main() {
 	{
 		const s19 = await createSession(server, { deviceName: "wrong-sec", scopes: ["notify:send"] });
 		await approve(server, session, s19.json.sessionId, ["notify:send"]);
-		// setTimeout 保留：等 pollG 窗口（后端限速，非前端等待）
+		// setTimeout 保留：等 pollGuard 窗口（后端限速，非前端等待）
 		await new Promise((r) => setTimeout(r, 1700));
 		const wrong = await poll(server, s19.json.sessionId, "totally-wrong-secret-xxx");
 		H.eq("AC-19 错 secret → 401", wrong.status, 401);
 		H.check("AC-19 错 secret 不发 Key", !wrong.json.apiKey, "发了 key");
-		// setTimeout 保留：等 pollG 窗口（后端限速，非前端等待）
+		// setTimeout 保留：等 pollGuard 窗口（后端限速，非前端等待）
 		await new Promise((r) => setTimeout(r, 2000));
 		const ok = await poll(server, s19.json.sessionId, s19.json.secret);
 		H.eq("AC-19 正确 secret 仍可领 → 200", ok.status, 200);
@@ -299,7 +299,7 @@ async function main() {
 		await approve(server, session, s31.json.sessionId, ["notify:send"]);
 		await new Promise((r) => setTimeout(r, 100));
 		const p1 = await poll(server, s31.json.sessionId, s31.json.secret); // 可能领证成功或 429
-		// 紧接着立即第二次（必触发 pollG 429，除非第一次就领证了——第一次刚 allow 过，第二次 <1.6s）
+		// 紧接着立即第二次（必触发 pollGuard 429，除非第一次就领证了——第一次刚 allow 过，第二次 <1.6s）
 		if (p1.status === 200 && p1.json.status === "approved") {
 			// 已领证，再 poll 会是 consumed；为测 429 用另一个会话连发
 			H.ok("AC-31 首次 poll 领证成功（节奏合规）");
