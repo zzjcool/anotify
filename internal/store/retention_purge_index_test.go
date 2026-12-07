@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zzjcool/anotify/internal/protocol"
 )
 
 // 本文件钉住 #628：回收判据的每个引用列都只 seek，稳态代价与任务行数脱钩。
@@ -112,6 +114,19 @@ func TestPurgeDeletedCapabilitiesUsesIndexes(t *testing.T) {
 		if !strings.Contains(plan, idx) {
 			t.Errorf("候选集没有走 %s（migration 13 的索引没被用上）:\n%s", idx, plan)
 		}
+	}
+
+	handOver := strings.Join(explainQueryPlan(t, db,
+		purgeHandOverDeploymentsSQL+purgeDeletedCapabilitiesCandidateSQL()+`)`,
+		DeploymentApplied, DefaultRetentionBatch), "\n")
+	t.Logf("EXPLAIN QUERY PLAN（回收前的部署行移交）:\n%s", handOver)
+	for _, want := range []string{"SEARCH deployments USING INDEX idx_deploy_capability", "idx_cap_live_digest"} {
+		if !strings.Contains(handOver, want) {
+			t.Errorf("部署行移交没有走 %s（回收轮次会全表扫 deployments）:\n%s", want, handOver)
+		}
+	}
+	if strings.Contains(handOver, "SCAN deployments") {
+		t.Errorf("部署行移交全表扫 deployments:\n%s", handOver)
 	}
 
 	// ON DELETE RESTRICT 的父行检查同样要 seek（真删时才有的第二份代价）。
@@ -237,5 +252,166 @@ func TestPurgeDeletedCapabilitiesEndsUninstallPins(t *testing.T) {
 	}
 	if liveRows != 1 {
 		t.Fatalf("未卸载的安装应继续钉住它装出的墓碑 %s", liveID)
+	}
+}
+
+func purgeInstallLive(t *testing.T, db *DB, nsID, slug, project string) []*CapabilityVersion {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := db.InstallPlaybook(ctx, nsID, slug, "blue", pbValues(project), false); err != nil {
+		t.Fatalf("install %s: %v", slug, err)
+	}
+	caps, err := db.ListCapabilities(ctx, nsID)
+	if err != nil {
+		t.Fatalf("list live capabilities: %v", err)
+	}
+	if len(caps) == 0 {
+		t.Fatalf("包 %s 没有装出能力行", slug)
+	}
+	return caps
+}
+
+func purgeDeployApplied(t *testing.T, db *DB, nsID, nodeID string, caps []*CapabilityVersion) {
+	t.Helper()
+	ctx := context.Background()
+	for _, c := range caps {
+		if _, err := db.CreateDeployments(ctx, nsID, c.ID, "", []string{nodeID}); err != nil {
+			t.Fatalf("deploy %s: %v", c.Name, err)
+		}
+		mustExec(t, db, `UPDATE deployments SET state = ? WHERE node_id = ? AND capability_id = ?`,
+			DeploymentApplied, nodeID, c.ID)
+	}
+}
+
+func TestPurgeDeletedCapabilitiesKeepsEligibilityAfterReinstall(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	node := v4Node(t, db, "purge-954-reinstall-node", 1)
+	const slug = "purge-954-reinstall"
+	pbCreate(t, db, nsID, slug, pbPinnedBundle(slug))
+
+	old := purgeInstallLive(t, db, nsID, slug, "demo")
+	purgeDeployApplied(t, db, nsID, node.ID, old)
+	for _, c := range old {
+		eligible, reasons, err := db.EligibleNodes(ctx, nsID, c.Spec, c.Digest)
+		if err != nil || len(eligible) != 1 {
+			t.Fatalf("部署后 %s 应可派发：eligible=%d reasons=%v err=%v", c.Name, len(eligible), reasons, err)
+		}
+	}
+	if _, err := db.UninstallPlaybookRelease(ctx, nsID, slug, "blue", ""); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+
+	live := purgeInstallLive(t, db, nsID, slug, "demo")
+	if len(live) != len(old) {
+		t.Fatalf("重装后 live 能力 %d 行，want %d", len(live), len(old))
+	}
+	digests := map[string]string{}
+	for i, c := range live {
+		if c.ID == old[i].ID {
+			t.Fatalf("重装复用了墓碑行 %s（用例前提是重铸新行）", c.ID)
+		}
+		if c.Digest != old[i].Digest {
+			t.Fatalf("重装 %s 的 digest %s != 原 %s（用例前提是同内容重装）", c.Name, c.Digest, old[i].Digest)
+		}
+		digests[c.ID] = c.Digest
+	}
+
+	n, err := db.PurgeDeletedCapabilities(ctx, DefaultRetentionBatch)
+	if err != nil {
+		t.Fatalf("purge deleted capability: %v", err)
+	}
+	if n != int64(len(old)) {
+		t.Fatalf("回收 %d 行，want %d（已卸载 + 已重装的墓碑）", n, len(old))
+	}
+
+	for _, c := range live {
+		eligible, reasons, err := db.EligibleNodes(ctx, nsID, c.Spec, c.Digest)
+		if err != nil {
+			t.Fatalf("重装 + 回收后读 %s 的派发资格: %v", c.Name, err)
+		}
+		if len(eligible) != 1 {
+			t.Fatalf("重装 + 回收后 %s 掉了派发资格：eligible=%d reasons=%v（同 digest 的 applied 行应转给 live 行，#954）",
+				c.Name, len(eligible), reasons)
+		}
+	}
+	rows, err := db.Query(`SELECT node_id, capability_id, state FROM deployments`)
+	if err != nil {
+		t.Fatalf("read deployments: %v", err)
+	}
+	moved := map[string]string{}
+	for rows.Next() {
+		var nodeID, capID, state string
+		if err := rows.Scan(&nodeID, &capID, &state); err != nil {
+			rows.Close()
+			t.Fatalf("scan deployment: %v", err)
+		}
+		if nodeID != node.ID || state != DeploymentApplied {
+			rows.Close()
+			t.Fatalf("deployments 残留行 (%s,%s,%s)：applied 行应转给 live 行、节点与状态不变", nodeID, capID, state)
+		}
+		if _, ok := digests[capID]; !ok {
+			rows.Close()
+			t.Fatalf("deployments 指向 %s：既不是 live 行也不该在回收后存在", capID)
+		}
+		moved[capID] = state
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		t.Fatalf("iterate deployments: %v", err)
+	}
+	rows.Close()
+	if len(moved) != len(live) {
+		t.Fatalf("转给 live 行的部署行 %d 条，want %d（每台节点 × 每个 live 能力）", len(moved), len(live))
+	}
+}
+
+func TestPurgeDeletedCapabilitiesDropsEligibilityWhenDigestChanged(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	node := v4Node(t, db, "purge-954-changed-node", 1)
+	const slug = "purge-954-changed"
+	pbCreate(t, db, nsID, slug, pbPinnedBundle(slug))
+
+	old := purgeInstallLive(t, db, nsID, slug, "demo")
+	purgeDeployApplied(t, db, nsID, node.ID, old)
+	if _, err := db.UninstallPlaybookRelease(ctx, nsID, slug, "blue", ""); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	live := purgeInstallLive(t, db, nsID, slug, "prod")
+	for i, c := range live {
+		if c.Digest == old[i].Digest {
+			t.Fatalf("用例前提不成立：换 values 后 %s 的 digest 没变", c.Name)
+		}
+	}
+
+	n, err := db.PurgeDeletedCapabilities(ctx, DefaultRetentionBatch)
+	if err != nil {
+		t.Fatalf("purge deleted capability: %v", err)
+	}
+	if n != int64(len(old)) {
+		t.Fatalf("回收 %d 行，want %d", n, len(old))
+	}
+	if got := countRows(t, db, "deployments"); got != 0 {
+		t.Fatalf("deployments 残留 %d 行：digest 变了就没有可转的 live 行，行随墓碑走", got)
+	}
+	for _, c := range live {
+		eligible, reasons, err := db.EligibleNodes(ctx, nsID, c.Spec, c.Digest)
+		if err != nil {
+			t.Fatalf("read eligibility for %s: %v", c.Name, err)
+		}
+		if len(eligible) != 0 || reasons[node.ID] != protocol.ConditionReasonNotDeployed {
+			t.Fatalf("%s 换了 digest 仍是 eligible=%d reasons=%v，want NotDeployed（必须人工再 deploy）",
+				c.Name, len(eligible), reasons)
+		}
+	}
+	purgeDeployApplied(t, db, nsID, node.ID, live)
+	for _, c := range live {
+		eligible, reasons, err := db.EligibleNodes(ctx, nsID, c.Spec, c.Digest)
+		if err != nil || len(eligible) != 1 {
+			t.Fatalf("人工 deploy 后 %s 未恢复派发：eligible=%d reasons=%v err=%v", c.Name, len(eligible), reasons, err)
+		}
 	}
 }

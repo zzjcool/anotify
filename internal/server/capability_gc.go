@@ -13,7 +13,7 @@ import (
 //
 // 它只是**驱动器**：删哪些行、什么算「还有引用」全部在 store 的
 // PurgeDeletedCapabilities 里（tasks / task_attempts / task_artifact_manifests 任一引用
-// 即不删；未卸载的安装回执按主键 seek 保护，#954）。这里负责三件事：
+// 即不删；未卸载的安装回执按主键 seek 保护、applied 部署行在回收前转给同 digest 的 live 行，#954）。这里负责三件事：
 //
 //  1. **限速**：单条 DELETE 最多 batch 行、单轮最多 maxBatches 批（约 20000 行），
 //     因为 purge 仍在 `BEGIN IMMEDIATE` 里扫 `capability_versions` 的全部 tombstone、

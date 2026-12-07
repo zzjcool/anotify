@@ -192,7 +192,7 @@ func TestC3bCapabilityPhysicalGCRealReferencesAndRecreation(t *testing.T) {
 		t.Fatalf("deployment ref alone must not pin a tombstone (#954): %d %v", n, err)
 	}
 	if rowExists(t, db, "deployments", dep[0].ID) {
-		t.Fatal("deployment row must cascade with the purged capability (#954)")
+		t.Fatal("pending deployment row must cascade with the purged tombstone (#954: only applied rows are handed over)")
 	}
 	live, err := db.ResolveRef(ctx, ns, cap.Name)
 	if err != nil || live.ID != fresh.ID {

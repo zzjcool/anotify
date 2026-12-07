@@ -170,7 +170,7 @@ AFFECTED_EXIT=0        （总耗时 642.6s）
 
 ## 8. 遗留风险 / 已知边界
 
-1. **能力版本行被物理回收后，快照只能报缺失**：`PurgeDeletedCapabilities` 会删掉不再被引用的软删行；被安装钉住的版本行靠 `installed_from` 保护（回执行还在就不回收），若真被回收，`as=installed` 会把它计入「快照缺失」而不是编造一个新版本。这是刻意的降级方向。
+1. **能力版本行被物理回收后，快照只能报缺失**：`PurgeDeletedCapabilities` 会删掉不再被引用的软删行；只有**未卸载**的安装保护它装出的版本行（`installed_from` 指向的回执里 `uninstalled_at = 0`）。卸载后的行会被物理回收（#954 起回执只打标记、部署行也不再钉住墓碑），`as=installed` 因此把它计入「快照缺失」而不是编造一个新版本。这是刻意的降级方向。
 2. **D5「后一条回执覆盖前一条」没有专门的 HTTP 单测**：同一 `(kind,name)` 在两条回执里被钉成不同版本，需要构造「卸载后重装并升级同一能力」的时序，而 store 复用版本行让第二回执仍是同一版本（重装的对象进 `skipped`，`pinned` 只由 `created` 生成）。覆盖循环本身是确定的，`valuesDigest` 选组与并集行为已被 `TestPlaybookReleaseYAMLAsParam` 覆盖。
 3. **`as` 大小写敏感**：`as=Installed` → 400 `value_invalid`（不走模糊匹配）。
 4. **注释密度买预算**：新增注释把 `internal/server` / `internal/store` / `scripts/e2e/fixtures/f3` 顶到基线上方，同批压缩了 `api_status.go` / `openapi_parity_test.go` / `internal/playbook` / 新增测试文件里的若干既有冗长注释（纯注释文本，语义未变），总量回到 43297 = 基线、75 个目录 0 不一致。

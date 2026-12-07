@@ -19,7 +19,8 @@ import (
 // 在真 sqlite 上真的按判据删/不删，而不是只测「函数被调用过」。
 //
 // 判据本身（tasks / task_attempts / task_artifact_manifests 任一引用即不删；未卸载的
-// 安装回执按主键 seek 保护）由 store 侧的 v4test/reference_* 覆盖；
+// 安装回执按主键 seek 保护；同 digest 有 live 行时 applied 部署行先转给它，不阻止回收）
+// 由 store 侧的 v4test/reference_* 与 retention_purge_index_test.go 覆盖；
 // 这里验的是驱动器这一层的三件事，因为它们**只能**在这里被观测到：
 //   - 多批直到清零、以及单轮预算用尽时剩余留给下一轮（否则一次补扫会攥着写锁不放）；
 //   - 「有引用不删」在驱动路径上同样成立（0 不是因为驱动坏了，而是判据挡住了）；
@@ -155,8 +156,9 @@ func TestCapabilityGCPurgesUnreferencedTombstone(t *testing.T) {
 	}
 }
 
-// TestCapabilityGCDeploymentDoesNotPinTombstone：#954——部署行不是活引用（读侧全带
-// deleted_at IS NULL），tombstone 照常回收，行随能力行的 ON DELETE CASCADE 一起走。
+// TestCapabilityGCDeploymentDoesNotPinTombstone：#954——部署行不是活引用：tombstone 照常回收，
+// 没有同 digest 的 live 行时行随 ON DELETE CASCADE 走（有 live 行时回收前先转给它，
+// store 侧 TestPurgeDeletedCapabilitiesKeepsEligibilityAfterReinstall 钉住）。
 func TestCapabilityGCDeploymentDoesNotPinTombstone(t *testing.T) {
 	ctx := context.Background()
 	db, nsID := newCapabilityGCTestDB(t)

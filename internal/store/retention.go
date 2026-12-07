@@ -317,8 +317,8 @@ func terminalPhaseIn() (string, []any) {
 
 // 生产语句的唯一来源：DELETE 与 EXPLAIN 断言（retention_purge_index_test.go）跑同一条候选集；
 // 三个 capability_id 引用列走 migration 13 的索引（#628）。
-// #954：部署行不是活引用（读侧全带 deleted_at IS NULL），随本行的 ON DELETE CASCADE 走；
-// 回执只在**未卸载**时保护它装出的行（json_tree 分支匹配不到能力 id，只换来一次全表扫）。
+// #954：部署行不是活引用 —— applied 行在回收前按 digest 转给同命名空间的 live 行，卸载后重装/复原
+// 不必重新 deploy 就保住派发资格；回执只在**未卸载**时保护它装出的行（决策与边界见 `docs/reports/issue-954-tombstone-gc.md`）。
 func purgeDeletedCapabilitiesCandidateSQL() string {
 	return `SELECT c.id FROM capability_versions c WHERE c.deleted_at IS NOT NULL
  AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.capability_id=c.id)
@@ -328,6 +328,14 @@ func purgeDeletedCapabilitiesCandidateSQL() string {
  ORDER BY c.deleted_at,c.id LIMIT ?`
 }
 
+const purgeHandOverDeploymentsSQL = `UPDATE OR IGNORE deployments
+   SET capability_id = (
+       SELECT live.id FROM capability_versions live
+        WHERE live.namespace_id = deployments.namespace_id
+          AND live.digest = deployments.digest
+          AND live.deleted_at IS NULL)
+ WHERE state = ? AND capability_id IN (`
+
 // PurgeDeletedCapabilities deletes immutable tombstone IDs whose candidate set
 // (purgeDeletedCapabilitiesCandidateSQL) has no live reference. It never touches files.
 func (d *DB) PurgeDeletedCapabilities(ctx context.Context, limit int) (int64, error) {
@@ -336,6 +344,11 @@ func (d *DB) PurgeDeletedCapabilities(ctx context.Context, limit int) (int64, er
 	}
 	var retv0 int64
 	if err := d.writeTx(ctx, "purge deleted capabilities", func(ex txExec) error {
+		if _, err := ex.execContext(ctx,
+			purgeHandOverDeploymentsSQL+purgeDeletedCapabilitiesCandidateSQL()+`)`,
+			DeploymentApplied, limit); err != nil {
+			return fmt.Errorf("purge capability references: hand over deployments: %w", err)
+		}
 		res, err := ex.execContext(ctx,
 			`DELETE FROM capability_versions WHERE id IN (`+purgeDeletedCapabilitiesCandidateSQL()+`)`, limit)
 		if err != nil {
