@@ -294,6 +294,13 @@ func TestNodeCapabilityContentAuth(t *testing.T) {
 		}
 	})
 
+	t.Run("令牌走 ?access_token= → 401", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, contentURL(digest)+"?access_token="+env.tokenAll, nil)
+		rr := httptest.NewRecorder()
+		env.app.Handler.ServeHTTP(rr, req)
+		assertReject(t, rr, env.tokenAll, http.StatusUnauthorized, reasonUnauthorized)
+	})
+
 	t.Run("会话 Cookie 不是节点令牌 → 401", func(t *testing.T) {
 		// 控制台会话 id 拿来当 Bearer 必须被拒：两套鉴权不能互相顶替。
 		rr := env.get(digest, "sess_not_a_node_token")

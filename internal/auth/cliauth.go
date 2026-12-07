@@ -29,9 +29,6 @@ const (
 // ErrInvalidParam 参数校验错误（建会话/批准时输入不合法）。
 var ErrInvalidParam = errors.New("auth: 参数无效")
 
-// ErrUnauthorized secret 校验失败。
-var ErrUnauthorized = errors.New("auth: 未授权")
-
 // ErrAlreadyTerminal 会话已处于终态（无法迁移）。
 var ErrAlreadyTerminal = errors.New("auth: 会话已处于终态")
 

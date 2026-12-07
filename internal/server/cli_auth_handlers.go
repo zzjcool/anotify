@@ -17,7 +17,6 @@ import (
 type cliAuthHandler struct {
 	mgr      *auth.CliAuthManager
 	keys     *auth.KeyManager
-	keysV    authn.KeyValidator
 	db       *store.DB
 	staticFS http.FileSystem // 用于 /agent-login.sh 分发
 	rl       *rateLimiters
@@ -284,12 +283,12 @@ func (h *cliAuthHandler) qr(w http.ResponseWriter, r *http.Request, id string) {
 
 // keysSelf 自检 Key（Bearer）。
 func (h *cliAuthHandler) keysSelf(w http.ResponseWriter, r *http.Request) {
-	tok := authn.BearerToken(r)
+	tok := authn.BearerToken(r.Header.Get("Authorization"))
 	if tok == "" {
 		writeErr(w, 401, "缺少 API Key")
 		return
 	}
-	uid, scopes, err := h.keysV.ValidateKey(r.Context(), tok)
+	uid, scopes, err := h.keys.ValidateKey(tok)
 	if err != nil {
 		writeErr(w, 401, "API Key 无效")
 		return
