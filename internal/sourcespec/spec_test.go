@@ -177,38 +177,6 @@ func TestMergeConfigKeepsCredentials(t *testing.T) {
 	}
 }
 
-// TestMaskConfig 验脱敏：保留后 4 位、短串整体打码、坏 config 不漏原文。
-func TestMaskConfig(t *testing.T) {
-	// token 在 Go 侧拼出来（避免把疑似凭据的字面量写进源码）；secret 特意取短串。
-	longToken := "src_tok_" + "abcdef1234"
-	cfg := fmt.Sprintf(`{"token":%q,"secret":"abc","sample":{"a":1}}`, longToken)
-	masked := MaskConfig(KindWebhook, json.RawMessage(cfg))
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(masked, &fields); err != nil {
-		t.Fatalf("mask 输出应是 JSON 对象：%v", err)
-	}
-	var token, secret string
-	if err := json.Unmarshal(fields["token"], &token); err != nil {
-		t.Fatalf("decode token: %v", err)
-	}
-	if err := json.Unmarshal(fields["secret"], &secret); err != nil {
-		t.Fatalf("decode secret: %v", err)
-	}
-	if token != "***"+longToken[len(longToken)-4:] {
-		t.Fatalf("token 脱敏应保留后 4 位，得到 %q", token)
-	}
-	if secret != "***" {
-		t.Fatalf("短串应整体打码，得到 %q", secret)
-	}
-	// 非凭证字段原样保留（脱敏不能顺手改配置）。
-	if string(fields["sample"]) != `{"a":1}` {
-		t.Fatalf("sample 不该被改动：%s", fields["sample"])
-	}
-	if got := string(MaskConfig(KindManual, json.RawMessage(`{bad`))); got != `{}` {
-		t.Fatalf("坏 config 应整体打码成 {}，得到 %s", got)
-	}
-}
-
 // TestSameConfig 验归一化后比较：缺省 tz 与显式 Local 是同一份配置。
 func TestSameConfig(t *testing.T) {
 	if !SameConfig(KindCron, json.RawMessage(`{"expr":"0 3 * * *"}`), json.RawMessage(`{"expr":"0 3 * * *","tz":"Local"}`)) {

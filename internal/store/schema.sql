@@ -296,7 +296,6 @@ CREATE TABLE IF NOT EXISTS capability_audit (
     created_at   INTEGER NOT NULL
 );
 
--- 倒序读最近操作（limit 生效）；与 ORDER BY created_at DESC, id DESC 同序。
 CREATE INDEX IF NOT EXISTS idx_cap_audit_ns_name
     ON capability_audit(namespace_id, name, created_at DESC, id DESC);
 
@@ -374,7 +373,7 @@ CREATE INDEX IF NOT EXISTS idx_event_deliveries_expiry
 
 -- 任务：一个**逻辑 task 一行**。attempt 只是计数器（lease.grant 生效时 +1）。
 -- phase ∈ pending | running | succeeded | failed | cancelled | abandoned。
--- waiting_reason ∈ waiting_for_slot | retry_backoff | waiting_for_config | not_deployed | no_eligible_node（只有 pending 有意义，#722）。
+-- waiting_reason ∈ waiting_for_slot | retry_backoff | waiting_for_config | not_deployed | no_eligible_node | waiting_for_predecessor；空串 = 没有等待事实，只有 pending 有意义（#722/#807）。
 -- lease_id / lease_until / attempt_token_hash 是执行授权事实（token 只存 sha256）。
 -- lease_instance_id 是**这一次 attempt 绑定的物理槽位**（node_instances.id）：换 attempt
 -- 重试时可能同时占着旧 attempt 的槽，释放只能按「node + 这个 attempt 绑的槽」精确释放，
@@ -1022,5 +1021,31 @@ ALTER TABLE users ADD COLUMN bootstrap_only INTEGER NOT NULL DEFAULT 0;
 -- （实测 SCAN e + USE TEMP B-TREE FOR ORDER BY），每批代价 ∝ 表总行数且全程持写锁。
 CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at);
 
--- +migration 36 sessions_expires_index
+-- +migration 36 task_domain
+CREATE TRIGGER IF NOT EXISTS trg_tasks_domain_phase_insert
+BEFORE INSERT ON tasks
+WHEN NEW.phase IS NULL OR NEW.phase NOT IN ('pending', 'running', 'succeeded', 'failed', 'cancelled', 'abandoned')
+BEGIN
+    SELECT RAISE(ABORT, 'tasks.phase 不在封闭值域内');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_tasks_domain_phase_update
+BEFORE UPDATE OF phase ON tasks
+WHEN NEW.phase IS NULL OR NEW.phase NOT IN ('pending', 'running', 'succeeded', 'failed', 'cancelled', 'abandoned')
+BEGIN
+    SELECT RAISE(ABORT, 'tasks.phase 不在封闭值域内');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_tasks_domain_waiting_reason_insert
+BEFORE INSERT ON tasks
+WHEN NEW.waiting_reason IS NULL OR NEW.waiting_reason NOT IN ('', 'waiting_for_slot', 'retry_backoff', 'waiting_for_config', 'not_deployed', 'no_eligible_node', 'waiting_for_predecessor')
+BEGIN
+    SELECT RAISE(ABORT, 'tasks.waiting_reason 不在封闭值域内');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_tasks_domain_waiting_reason_update
+BEFORE UPDATE OF waiting_reason ON tasks
+WHEN NEW.waiting_reason IS NULL OR NEW.waiting_reason NOT IN ('', 'waiting_for_slot', 'retry_backoff', 'waiting_for_config', 'not_deployed', 'no_eligible_node', 'waiting_for_predecessor')
+BEGIN
+    SELECT RAISE(ABORT, 'tasks.waiting_reason 不在封闭值域内');
+END;
+
+-- +migration 37 sessions_expires_index
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);

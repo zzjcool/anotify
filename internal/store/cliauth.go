@@ -38,12 +38,12 @@ const (
 // CliAuthSession 是 cli_auth_sessions 表的一行。
 type CliAuthSession struct {
 	ID              string
-	SecretHash      string
+	SecretHash      string `json:"-"`
 	UserCode        string
 	DeviceName      string
 	Kind            string // apikey 或 passkey（默认 apikey）
 	DeviceHint      string // Passkey 授权：新设备敲门时自报的设备信息
-	KnockNonceHash  string
+	KnockNonceHash  string `json:"-"`
 	RequesterIP     string
 	RequesterUA     string
 	ScopesRequested []string
