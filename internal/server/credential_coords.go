@@ -17,7 +17,6 @@ const (
 type credentialCoord struct {
 	kind coordKind
 	name string
-	echo bool
 }
 
 var credentialCoords = []credentialCoord{
@@ -41,7 +40,7 @@ func credentialCoordOf(kind coordKind, name string) *credentialCoord {
 
 func redactLogPath(path string) string {
 	for _, coord := range credentialCoords {
-		if coord.kind != coordPathPrefix || coord.echo {
+		if coord.kind != coordPathPrefix {
 			continue
 		}
 		if strings.HasPrefix(path, coord.name) && len(path) > len(coord.name) {
@@ -63,7 +62,7 @@ func redactLogQuery(rawQuery string) string {
 			decoded = name
 		}
 		coord := credentialCoordOf(coordQueryParam, decoded)
-		if coord == nil || coord.echo {
+		if coord == nil {
 			continue
 		}
 		if hasValue {

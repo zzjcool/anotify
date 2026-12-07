@@ -42,14 +42,14 @@ func structTagJSONDash(tag *ast.BasicLit) bool {
 	return ok && value == "-"
 }
 
-func secretTagViolations(t *testing.T) (violations []string, seen map[string]bool) {
+func secretTagViolations(t *testing.T) (violations []string, untagged map[string]bool) {
 	t.Helper()
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("读目录: %v", err)
 	}
 	fset := token.NewFileSet()
-	seen = map[string]bool{}
+	untagged = map[string]bool{}
 	scanned := 0
 	for _, e := range entries {
 		name := e.Name()
@@ -81,10 +81,10 @@ func secretTagViolations(t *testing.T) (violations []string, seen map[string]boo
 							continue
 						}
 						qual := ts.Name.Name + "." + fname.Name
-						seen[qual] = true
 						if structTagJSONDash(field.Tag) {
 							continue
 						}
+						untagged[qual] = true
 						if _, ok := secretFieldExempt[qual]; ok {
 							continue
 						}
@@ -98,16 +98,16 @@ func secretTagViolations(t *testing.T) (violations []string, seen map[string]boo
 	if scanned < 20 {
 		t.Fatalf("只扫到 %d 个源文件 —— 扫描面坏了，绿是假的", scanned)
 	}
-	return violations, seen
+	return violations, untagged
 }
 
 func TestSensitiveStructFieldsAreTaggedJSONDash(t *testing.T) {
-	violations, seen := secretTagViolations(t)
+	violations, untagged := secretTagViolations(t)
 	if len(violations) > 0 {
 		t.Fatalf("含 Hash/Secret/Token 的导出字段必须带 json:\"-\"（否则任何新 handler 直接 marshal 就泄密）: %v", violations)
 	}
 	for qual, why := range secretFieldExempt {
-		if !seen[qual] {
+		if !untagged[qual] {
 			t.Fatalf("豁免表里的 %s 已不存在或已加 tag（%s），删掉这条豁免", qual, why)
 		}
 		if strings.TrimSpace(why) == "" {
@@ -121,19 +121,67 @@ func TestStoreRowsNeverMarshalCredentialMaterial(t *testing.T) {
 	const codeHash = "argon2id$CODEHASH-material"
 	const secretHash = "argon2id$SECRETHASH-material"
 	const nonceHash = "argon2id$NONCEHASH-material"
-	rows := []any{
-		APIKey{ID: "k1", UserID: "u1", Name: "ci", KeyHash: keyHash, Prefix: "ak_1", Scopes: []string{}, CreatedAt: 1},
-		RecoveryCode{ID: "c1", UserID: "u1", CodeHash: codeHash, Prefix: "rc_1", CreatedAt: 1},
-		CliAuthSession{ID: "s1", SecretHash: secretHash, KnockNonceHash: nonceHash, UserCode: "UC", Status: CliAuthPending},
+	const nodeTokenHash = "argon2id$NODETOKENHASH-material"
+	cases := []struct {
+		table string
+		row   any
+		keeps []string
+	}{
+		{
+			"APIKey",
+			APIKey{ID: "k1", UserID: "u1", Name: "ci", KeyHash: keyHash, Prefix: "ak_1", Scopes: []string{}, CreatedAt: 1},
+			[]string{`"ID":"k1"`, `"Prefix":"ak_1"`},
+		},
+		{
+			"RecoveryCode",
+			RecoveryCode{ID: "c1", UserID: "u1", CodeHash: codeHash, Prefix: "rc_1", CreatedAt: 1},
+			[]string{`"ID":"c1"`, `"Prefix":"rc_1"`},
+		},
+		{
+			"CliAuthSession",
+			CliAuthSession{ID: "s1", SecretHash: secretHash, KnockNonceHash: nonceHash, UserCode: "UC1", Status: CliAuthPending},
+			[]string{`"ID":"s1"`, `"UserCode":"UC1"`},
+		},
+		{
+			"UserPassword",
+			UserPassword{Hash: keyHash, UpdatedAt: 1},
+			[]string{`"UpdatedAt":1`},
+		},
+		{
+			"EmitAuth",
+			EmitAuth{TaskID: "t1", NodeID: "n1", NodeTokenHash: nodeTokenHash, Attempt: 1, LeaseID: "l1"},
+			[]string{`"TaskID":"t1"`, `"NodeID":"n1"`},
+		},
+		{
+			"NodeAuthorization",
+			NodeAuthorization{NodeID: "n1", NodeTokenHash: nodeTokenHash},
+			[]string{`"NodeID":"n1"`},
+		},
+		{
+			"ReapedInputs",
+			ReapedInputs{TaskID: "t1", Attempt: 1, NodeID: "n1", NodeTokenHash: nodeTokenHash, LeaseID: "l1", Slot: 0},
+			[]string{`"TaskID":"t1"`, `"NodeID":"n1"`},
+		},
 	}
-	for _, row := range rows {
-		raw, err := json.Marshal(row)
+	if len(cases) != 7 {
+		t.Fatalf("只覆盖了 %d 个结构体 —— 加了 json:\"-\" 的 7 个都要有 marshal 断言", len(cases))
+	}
+	for _, c := range cases {
+		raw, err := json.Marshal(c.row)
 		if err != nil {
-			t.Fatalf("marshal %T: %v", row, err)
+			t.Fatalf("marshal %s: %v", c.table, err)
 		}
-		for _, leaked := range []string{"HASH-material"} {
+		for _, leaked := range []string{"HASH-material", "NODETOKENHASH-material", keyHash, codeHash, secretHash, nonceHash, nodeTokenHash} {
 			if strings.Contains(string(raw), leaked) {
-				t.Fatalf("%T 把哈希材料序列化出去了: %s", row, raw)
+				t.Fatalf("%s 把哈希材料序列化出去了: %s", c.table, raw)
+			}
+		}
+		if strings.Contains(string(raw), "Hash") {
+			t.Fatalf("%s 的 JSON 里不该出现任何 Hash 字段: %s", c.table, raw)
+		}
+		for _, keep := range c.keeps {
+			if !strings.Contains(string(raw), keep) {
+				t.Fatalf("%s 的非敏感字段 %s 也不见了 —— 这不是「打码」而是全字段被吞: %s", c.table, keep, raw)
 			}
 		}
 	}

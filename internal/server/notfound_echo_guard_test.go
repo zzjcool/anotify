@@ -35,32 +35,43 @@ func redactCallName(expr ast.Expr) (string, bool) {
 
 func messageEchoesPath(expr ast.Expr) bool {
 	switch m := expr.(type) {
+	case *ast.BasicLit:
+		return m.Kind != token.STRING
+	case *ast.ParenExpr:
+		return messageEchoesPath(m.X)
 	case *ast.BinaryExpr:
 		if m.Op != token.ADD {
-			return false
+			return true
 		}
-		if _, ok := m.X.(*ast.BasicLit); !ok {
-			name, isCall := redactCallName(m.X)
-			if !isCall || !strings.HasPrefix(name, "redact") {
-				return true
-			}
-		}
-		if _, ok := m.Y.(*ast.BasicLit); !ok {
-			name, isCall := redactCallName(m.Y)
-			if !isCall || !strings.HasPrefix(name, "redact") {
-				return true
-			}
-		}
-		return false
+		return messageEchoesPath(m.X) || messageEchoesPath(m.Y)
 	case *ast.CallExpr:
-		sel, ok := m.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return false
-		}
-		pkg, ok := sel.X.(*ast.Ident)
-		return ok && pkg.Name == "fmt" && (sel.Sel.Name == "Sprintf" || sel.Sel.Name == "Sprint")
+		name, ok := redactCallName(m)
+		return !ok || !strings.HasPrefix(name, "redact")
 	}
-	return false
+	return true
+}
+
+func notFoundMessageArg(call *ast.CallExpr) (msg ast.Expr, strict bool, ok bool) {
+	if len(call.Args) < 3 {
+		return nil, false, false
+	}
+	fun, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return nil, false, false
+	}
+	switch fun.Name {
+	case "writeErr":
+		if len(call.Args) != 3 {
+			return nil, false, false
+		}
+		return call.Args[2], true, true
+	case "writeStatus":
+		if len(call.Args) != 5 {
+			return nil, false, false
+		}
+		return call.Args[3], false, true
+	}
+	return nil, false, false
 }
 
 func TestNotFoundMessagesDoNotEchoPath(t *testing.T) {
@@ -69,14 +80,14 @@ func TestNotFoundMessagesDoNotEchoPath(t *testing.T) {
 		fset := src.fset
 		ast.Inspect(src.file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) != 3 {
+			if !ok || len(call.Args) < 3 || !notFoundStatusArg(call.Args[1]) {
 				return true
 			}
-			fun, ok := call.Fun.(*ast.Ident)
-			if !ok || fun.Name != "writeErr" || !notFoundStatusArg(call.Args[1]) {
+			msg, strict, ok := notFoundMessageArg(call)
+			if !ok {
 				return true
 			}
-			if !messageEchoesPath(call.Args[2]) {
+			if !(strict && messageEchoesPath(msg)) && !coordMentionsRawURL(msg) {
 				return true
 			}
 			pos := fset.Position(call.Pos())

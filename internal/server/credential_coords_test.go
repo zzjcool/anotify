@@ -21,25 +21,49 @@ var retiredCredentialQueryCoords = map[string]string{
 	"access_token": "曾作为 Bearer 回退（#935 退役）；坐标仍须脱敏 —— 反向代理/CDN 会原样记 URI",
 }
 
-func coordIsURLQuery(expr ast.Expr) bool {
-	call, ok := expr.(*ast.CallExpr)
+func coordIsRawURLSelector(sel *ast.SelectorExpr) bool {
+	switch sel.Sel.Name {
+	case "URL", "RequestURI":
+		return true
+	case "Path", "RawPath", "RawQuery", "Opaque", "String", "EscapedPath":
+		inner, ok := sel.X.(*ast.SelectorExpr)
+		return ok && inner.Sel.Name == "URL"
+	}
+	return false
+}
+
+func coordMentionsRawURL(expr ast.Expr) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.CallExpr:
+			if name, ok := redactCallName(node); ok && strings.HasPrefix(name, "redact") {
+				return false
+			}
+		case *ast.SelectorExpr:
+			if coordIsRawURLSelector(node) {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func coordIsLogCall(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Query" {
-		return false
+	switch sel.Sel.Name {
+	case "Debug", "DebugContext", "Info", "InfoContext", "Warn", "WarnContext", "Error", "ErrorContext", "Log", "LogAttrs", "With":
+		return true
 	}
-	recv, ok := sel.X.(*ast.SelectorExpr)
-	return ok && recv.Sel.Name == "URL"
-}
-
-func coordQueryName(arg ast.Expr) (string, bool) {
-	lit, ok := arg.(*ast.BasicLit)
-	if !ok || lit.Kind != token.STRING {
-		return "", false
-	}
-	return strings.Trim(lit.Value, `"`), true
+	return false
 }
 
 type coordSourceFile struct {
@@ -73,51 +97,11 @@ func coordSourceFiles(t *testing.T) []coordSourceFile {
 	return out
 }
 
-func coordQueryReads(t *testing.T) map[string][]string {
-	t.Helper()
-	out := map[string][]string{}
-	for _, src := range coordSourceFiles(t) {
-		f := src.file
-		name := src.name
-		holders := map[string]bool{}
-		ast.Inspect(f, func(n ast.Node) bool {
-			assign, ok := n.(*ast.AssignStmt)
-			if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
-				return true
-			}
-			id, ok := assign.Lhs[0].(*ast.Ident)
-			if ok && coordIsURLQuery(assign.Rhs[0]) {
-				holders[id.Name] = true
-			}
-			return true
-		})
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) != 1 {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || (sel.Sel.Name != "Get" && sel.Sel.Name != "Has") {
-				return true
-			}
-			fromQuery := coordIsURLQuery(sel.X)
-			if id, ok := sel.X.(*ast.Ident); ok && holders[id.Name] {
-				fromQuery = true
-			}
-			if !fromQuery {
-				return true
-			}
-			if param, ok := coordQueryName(call.Args[0]); ok {
-				out[param] = append(out[param], name)
-			}
-			return true
-		})
-	}
-	return out
-}
-
 func TestCredentialQueryReadsAreDeclared(t *testing.T) {
-	reads := coordQueryReads(t)
+	reads, problems := queryParamUsage(serverPkgDir)
+	if len(problems) > 0 {
+		t.Fatalf("query 参数扫描失败：%v", problems)
+	}
 	names := make([]string, 0, len(reads))
 	for name := range reads {
 		names = append(names, name)
@@ -156,6 +140,27 @@ func TestCredentialQueryReadsAreDeclared(t *testing.T) {
 	}
 }
 
+func TestLogCallsNeverTakeRawURL(t *testing.T) {
+	violations := []string{}
+	for _, src := range coordSourceFiles(t) {
+		ast.Inspect(src.file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || !coordIsLogCall(call) {
+				return true
+			}
+			for _, arg := range call.Args {
+				if coordMentionsRawURL(arg) {
+					violations = append(violations, src.fset.Position(arg.Pos()).String())
+				}
+			}
+			return true
+		})
+	}
+	if len(violations) > 0 {
+		t.Fatalf("日志参数不许出现未打码的 r.URL / RequestURI（凭据在 path 或 query 里，#589/#958）: %v", violations)
+	}
+}
+
 func TestCredentialCoordsRedactPathAndQuery(t *testing.T) {
 	const secret = "hook-token-plain"
 	cases := []struct {
@@ -182,11 +187,6 @@ func TestCredentialCoordsRedactPathAndQuery(t *testing.T) {
 	for _, c := range cases {
 		if got := c.run(c.in); got != c.want {
 			t.Fatalf("%s: %q → %q, want %q", c.name, c.in, got, c.want)
-		}
-	}
-	for _, coord := range credentialCoords {
-		if coord.echo {
-			t.Fatalf("%s 被标成「允许回显」：凭据坐标没有回显理由", coord.name)
 		}
 	}
 }
