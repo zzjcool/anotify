@@ -2,9 +2,12 @@ package httpclient_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -153,34 +156,50 @@ func TestDoRedirectPolicy(t *testing.T) {
 }
 
 func TestDoSameOriginRedirectLimit(t *testing.T) {
-	var farHits atomic.Int32
+	var deepest atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/start":
-			http.Redirect(w, r, "/hop", http.StatusFound)
-		case "/hop":
-			http.Redirect(w, r, "/far", http.StatusFound)
-		default:
-			farHits.Add(1)
-			_, _ = w.Write([]byte("ok"))
+		i, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/hop"))
+		if err != nil {
+			t.Errorf("意外的路径 %q", r.URL.Path)
+			http.NotFound(w, r)
+			return
 		}
+		deepest.Store(int32(i))
+		if i >= 21 {
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		http.Redirect(w, r, "/hop"+strconv.Itoa(i+1), http.StatusFound)
 	}))
 	defer srv.Close()
 
-	policy := fastRead()
-	policy.Redirect = httpclient.SameOriginRedirects
-	policy.MaxRedirects = 1
-	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/start", nil)
-	resp, err := httpclient.Do(nil, policy, req)
-	if err != nil {
-		t.Fatalf("超出预算的那一跳应作为原响应返回：%v", err)
+	cases := []struct {
+		name  string
+		limit int
+		hops  int32
+	}{
+		{"MaxRedirects=1", 1, 1},
+		{"default-limit", 0, int32(httpclient.MaxSameOriginRedirects)},
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("status = %d，期望 %d", resp.StatusCode, http.StatusFound)
-	}
-	if farHits.Load() != 0 {
-		t.Fatalf("MaxRedirects=1 之后仍请求了第 2 跳：%d 次", farHits.Load())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deepest.Store(-1)
+			policy := fastRead()
+			policy.Redirect = httpclient.SameOriginRedirects
+			policy.MaxRedirects = tc.limit
+			req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/hop0", nil)
+			resp, err := httpclient.Do(nil, policy, req)
+			if err != nil {
+				t.Fatalf("超出预算的那一跳应作为原响应返回：%v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusFound {
+				t.Fatalf("status = %d，期望 %d", resp.StatusCode, http.StatusFound)
+			}
+			if got := deepest.Load(); got != tc.hops {
+				t.Fatalf("最深请求到 /hop%d，期望 /hop%d（limit=%d）", got, tc.hops, tc.limit)
+			}
+		})
 	}
 }
 
@@ -216,6 +235,7 @@ func TestDoKeepsInjectedClientSettings(t *testing.T) {
 	injected := srv.Client()
 	injected.Timeout = 2 * time.Second
 	hook := func(*http.Request, []*http.Request) error { return nil }
+	hookPtr := reflect.ValueOf(hook).Pointer()
 	injected.CheckRedirect = hook
 	before := *injected
 
@@ -227,5 +247,81 @@ func TestDoKeepsInjectedClientSettings(t *testing.T) {
 	resp.Body.Close()
 	if injected.Timeout != before.Timeout || injected.Transport != before.Transport || injected.CheckRedirect == nil {
 		t.Fatalf("注入的 client 被改写：%+v", injected)
+	}
+	if reflect.ValueOf(injected.CheckRedirect).Pointer() != hookPtr {
+		t.Fatalf("注入 client 的 CheckRedirect 被换成别的钩子：%p", injected.CheckRedirect)
+	}
+}
+
+type closingBody struct {
+	io.Reader
+	closed *atomic.Bool
+}
+
+func (b closingBody) Close() error {
+	b.closed.Store(true)
+	return nil
+}
+
+type cancelAfterFirstRoundTrip struct {
+	cancel context.CancelFunc
+	calls  atomic.Int32
+}
+
+func (c *cancelAfterFirstRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) {
+	if c.calls.Add(1) == 1 {
+		defer c.cancel()
+	}
+	return &http.Response{
+		StatusCode: http.StatusServiceUnavailable,
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader("")),
+		Request:    req,
+	}, nil
+}
+
+func TestDoClosesRebuiltBodyWhenSleepAborted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var closed atomic.Bool
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPut, "http://anode.invalid/upload", io.NopCloser(strings.NewReader("payload")))
+	req.GetBody = func() (io.ReadCloser, error) {
+		return closingBody{Reader: strings.NewReader("payload"), closed: &closed}, nil
+	}
+	policy := fastRead()
+	policy.Backoff = backoff.Options{Base: 50 * time.Millisecond}
+	client := &http.Client{Transport: &cancelAfterFirstRoundTrip{cancel: cancel}}
+	resp, err := httpclient.Do(client, policy, req)
+	if resp != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("ctx 取消后应停止重投并回传原因：resp=%v err=%v", resp, err)
+	}
+	if !closed.Load() {
+		t.Fatal("已重建但没发出去的请求体没有关闭")
+	}
+}
+
+func TestDoReportsRebuildCause(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Error(w, "boom", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	rebuildErr := errors.New("body 已被消费，无法重建")
+	var bodies atomic.Int32
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPut, srv.URL, io.NopCloser(strings.NewReader("payload")))
+	req.GetBody = func() (io.ReadCloser, error) {
+		if bodies.Add(1) > 1 {
+			return nil, rebuildErr
+		}
+		return io.NopCloser(strings.NewReader("payload")), nil
+	}
+	resp, err := httpclient.Do(nil, fastRead(), req)
+	if resp != nil || !errors.Is(err, rebuildErr) {
+		t.Fatalf("重投失败应回传重建原因：resp=%v err=%v", resp, err)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("请求次数 = %d，期望 2（第 3 次在重建请求体时就失败）", hits.Load())
 	}
 }

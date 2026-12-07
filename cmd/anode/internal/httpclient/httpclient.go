@@ -59,22 +59,23 @@ func Do(client *http.Client, p Policy, req *http.Request) (*http.Response, error
 	base.CheckRedirect = p.redirectHook(req.URL)
 
 	retries := max(p.Retries, 0)
-	var lastErr error
 	for attempt := 0; ; attempt++ {
 		current := req
 		if attempt > 0 {
 			next, err := rebuild(req)
 			if err != nil {
-				return nil, lastErr
+				return nil, err
 			}
 			if err := sleep(req.Context(), p.Backoff.Wait(attempt-1)); err != nil {
+				if next.Body != nil {
+					_ = next.Body.Close()
+				}
 				return nil, err
 			}
 			current = next
 		}
 		resp, err := base.Do(current)
 		if err != nil {
-			lastErr = err
 			if attempt == retries || req.Context().Err() != nil {
 				return nil, err
 			}
@@ -83,7 +84,6 @@ func Do(client *http.Client, p Policy, req *http.Request) (*http.Response, error
 		if resp.StatusCode < 500 || attempt == retries {
 			return resp, nil
 		}
-		lastErr = fmt.Errorf("httpclient: HTTP %d", resp.StatusCode)
 		drain(resp)
 	}
 }
