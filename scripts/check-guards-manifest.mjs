@@ -19,6 +19,95 @@ const CODES = {
 
 const MJS_GUARD = /^scripts\/check[^/]*\.mjs$/;
 const PY_GUARD = /^scripts\/check_[^/]*\.py$/;
+const SELFTEST_ARGV = /(?:includes\(\s*["'`]--self-test["'`]\s*\)|===\s*["'`]--self-test["'`])/;
+
+function endOfQuoted(src, start, sep) {
+	let i = start + sep.length;
+	while (i < src.length) {
+		if (src[i] === "\\") {
+			i += 2;
+			continue;
+		}
+		if (src.startsWith(sep, i)) return i + sep.length;
+		i++;
+	}
+	return src.length;
+}
+
+function stripJsComments(src) {
+	let out = "";
+	let i = 0;
+	while (i < src.length) {
+		const ch = src[i];
+		if (ch === '"' || ch === "'" || ch === "`") {
+			const end = endOfQuoted(src, i, ch);
+			out += src.slice(i, end);
+			i = end;
+			continue;
+		}
+		if (ch === "/" && src[i + 1] === "/") {
+			const nl = src.indexOf("\n", i);
+			i = nl === -1 ? src.length : nl;
+			continue;
+		}
+		if (ch === "/" && src[i + 1] === "*") {
+			const close = src.indexOf("*/", i + 2);
+			i = close === -1 ? src.length : close + 2;
+			continue;
+		}
+		out += ch;
+		i++;
+	}
+	return out;
+}
+
+function stripPyComments(src) {
+	let out = "";
+	let i = 0;
+	while (i < src.length) {
+		const ch = src[i];
+		if (ch === '"' || ch === "'") {
+			const triple = src.slice(i, i + 3) === ch.repeat(3);
+			const end = endOfQuoted(src, i, triple ? ch.repeat(3) : ch);
+			out += src.slice(i, end);
+			i = end;
+			continue;
+		}
+		if (ch === "#") {
+			const nl = src.indexOf("\n", i);
+			i = nl === -1 ? src.length : nl;
+			continue;
+		}
+		out += ch;
+		i++;
+	}
+	return out;
+}
+
+function stripShellComment(line) {
+	let out = "";
+	let quote = null;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i];
+		if (quote) {
+			out += ch;
+			if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			quote = ch;
+			out += ch;
+			continue;
+		}
+		if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]))) break;
+		out += ch;
+	}
+	return out;
+}
+
+function recipeBody(raw) {
+	return stripShellComment(raw.slice(1).replace(/^[@+-]+/, "")).trim();
+}
 
 function expandVars(line, vars) {
 	let out = line;
@@ -39,7 +128,8 @@ export function parseMakefile(text) {
 	for (const raw of text.split("\n")) {
 		const line = raw.replace(/\r$/, "");
 		if (line.startsWith("\t")) {
-			if (cur) cur.lines.push(expandVars(line, vars));
+			const body = recipeBody(line);
+			if (cur && body) cur.lines.push(expandVars(body, vars));
 			continue;
 		}
 		if (!line.trim() || line.trimStart().startsWith("#")) {
@@ -71,24 +161,39 @@ export function parseMakefile(text) {
 	return { vars, targets };
 }
 
-export function reachableTargets(targets, root = "ci") {
-	const seen = new Set();
+function builtByMake(targets, root) {
+	const built = new Set();
 	const stack = [root];
 	while (stack.length) {
 		const name = stack.pop();
-		if (seen.has(name)) continue;
-		const node = targets.get(name);
-		if (!node) continue;
-		seen.add(name);
-		for (const p of node.prereqs) stack.push(p);
-		for (const line of node.lines) {
-			for (const m of line.matchAll(/\$\(MAKE\)\s+([A-Za-z0-9_.-]+)/g)) stack.push(m[1]);
-		}
+		if (built.has(name) || !targets.has(name)) continue;
+		built.add(name);
+		for (const p of targets.get(name).prereqs) stack.push(p);
 	}
-	return seen;
+	return built;
+}
+
+export function targetExecutions(targets, root = "ci") {
+	const counts = new Map();
+	const walk = (name, chain) => {
+		if (chain.includes(name)) return;
+		const next = [...chain, name];
+		for (const t of builtByMake(targets, name)) {
+			counts.set(t, (counts.get(t) ?? 0) + 1);
+			for (const line of targets.get(t).lines)
+				for (const m of line.matchAll(/\$\(MAKE\)\s+([A-Za-z0-9_.-]+)/g)) walk(m[1], next);
+		}
+	};
+	walk(root, []);
+	return counts;
+}
+
+export function reachableTargets(targets, root = "ci") {
+	return new Set(targetExecutions(targets, root).keys());
 }
 
 function selftestHit(line, entry) {
+	if (/^(?:echo|printf)\b/.test(line) && !/[;&|]/.test(line)) return false;
 	if (!line.includes(entry.via ?? entry.script)) return false;
 	if (entry.mode === "self-test") return line.includes("--self-test");
 	if (entry.mode === "node-test") return line.includes("--test");
@@ -107,15 +212,19 @@ export function checkGuardManifest({
 	const findings = [];
 	const add = (code, detail) => findings.push({ code, detail });
 	const { targets } = parseMakefile(makefileText);
-	const reachable = reachableTargets(targets, root);
+	const runs = targetExecutions(targets, root);
+	const reachable = new Set(runs.keys());
 	if (!targets.has(root)) add(CODES.MAKEFILE_UNPARSED, `Makefile 里找不到 target ${root}：清单无法对账`);
 
 	for (const file of mjsFiles) {
-		if (!readText(file).includes("--self-test"))
-			add(CODES.GUARD_SELFTEST_MISSING, `${file} 没有 --self-test —— 它坏了也只能是绿的`);
+		if (!SELFTEST_ARGV.test(stripJsComments(readText(file) ?? "")))
+			add(
+				CODES.GUARD_SELFTEST_MISSING,
+				`${file} 没有可执行的 --self-test 分发（注释或用法字符串不算；认 argv.includes("--self-test") 这类判据）—— 它坏了也只能是绿的`,
+			);
 	}
 	for (const file of pyFiles) {
-		const src = readText(file);
+		const src = stripPyComments(readText(file) ?? "");
 		if (!/^def self_test\(/m.test(src)) {
 			add(CODES.GUARD_SELFTEST_MISSING, `${file} 没有 def self_test —— 它坏了也只能是绿的`);
 			continue;
@@ -141,9 +250,10 @@ export function checkGuardManifest({
 	}
 
 	const linesOf = (t) => targets.get(t)?.lines || [];
-	const runnerInvocations = [...reachable].filter((t) =>
-		linesOf(t).some((l) => l.includes(RUNNER) && l.includes(`--run=${AGGREGATE_TARGET}`)),
-	).length;
+	let aggregateRuns = 0;
+	for (const [t, execs] of runs)
+		for (const line of linesOf(t))
+			if (line.includes(RUNNER) && line.includes(`--run=${AGGREGATE_TARGET}`)) aggregateRuns += execs;
 
 	for (const entry of manifest) {
 		if (readText(entry.script) === null) continue;
@@ -153,9 +263,10 @@ export function checkGuardManifest({
 				`${entry.script} 挂在 ${entry.target}，但 ${root} 走不到那个 target —— 它的自测在门禁里不存在`,
 			);
 		let hits = 0;
-		for (const t of reachable) for (const line of linesOf(t)) if (selftestHit(line, entry)) hits++;
+		for (const [t, execs] of runs)
+			for (const line of linesOf(t)) if (selftestHit(line, entry)) hits += execs;
 		const ownTargetRuns = linesOf(entry.target).some((l) => selftestHit(l, entry));
-		if (entry.target === AGGREGATE_TARGET) hits += runnerInvocations;
+		if (entry.target === AGGREGATE_TARGET) hits += aggregateRuns;
 		else if (!ownTargetRuns)
 			add(
 				CODES.GUARD_SELFTEST_UNWIRED,
@@ -194,8 +305,10 @@ function selfTest() {
 		"",
 	].join("\n");
 	const TEXTS = {
-		"scripts/check-a.mjs": "#!/usr/bin/env node\n// node scripts/check-a.mjs --self-test\n",
-		"scripts/check-b.mjs": "#!/usr/bin/env node\n// node scripts/check-b.mjs --self-test\n",
+		"scripts/check-a.mjs":
+			"#!/usr/bin/env node\nconst argv = process.argv.slice(2);\nif (argv.includes(\"--self-test\")) process.exit(selfTest());\n",
+		"scripts/check-b.mjs":
+			"#!/usr/bin/env node\nconst argv = process.argv.slice(2);\nif (argv.includes(\"--self-test\")) process.exit(selfTest());\n",
 		"scripts/check_p.py": "def self_test():\n    return []\n\n\ndef main():\n    for f in self_test():\n        print(f)\n",
 		"scripts/lib/direct-run.test.mjs": "import test from \"node:test\";\n",
 	};
@@ -233,7 +346,7 @@ function selfTest() {
 	}, CODES.GUARD_SELFTEST_MISSING);
 	run("③ 新守卫没登记进清单 → 红", {
 		mjsFiles: [...base.mjsFiles, "scripts/check-c.mjs"],
-		texts: { "scripts/check-c.mjs": "// --self-test\n" },
+		texts: { "scripts/check-c.mjs": "#!/usr/bin/env node\nif (process.argv.includes(\"--self-test\")) process.exit(0);\n" },
 	}, CODES.GUARD_MANIFEST_UNLISTED);
 	run("④ 清单登记了已删的脚本 → 红", {
 		manifest: [...MANIFEST, { script: "scripts/check-gone.mjs", mode: "self-test", target: "check-a" }],
@@ -293,12 +406,47 @@ function selfTest() {
 		},
 		floor: 4,
 	}, CODES.GUARD_SELFTEST_UNWIRED);
+	run("⑮ 自测 recipe 被注释掉（# node … --self-test）→ 红", {
+		makefileText: MAKEFILE.replace(
+			"\tnode scripts/check-a.mjs --self-test\n",
+			"\t# node scripts/check-a.mjs --self-test\n",
+		),
+	}, CODES.GUARD_SELFTEST_UNWIRED);
+	run("⑯ ci 里 $(MAKE) check-a 写两遍（同一个 target 真跑两遍）→ 红", {
+		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) check-a\n\t$(MAKE) check-a\n"),
+	}, CODES.GUARD_SELFTEST_DUPLICATE);
+	run("⑰ 同一 target 从两条独立 sub-make 可达（各跑一遍）→ 红", {
+		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) check-a\n\t$(MAKE) wrapper\n").replace(
+			"check-a:\n",
+			"wrapper: check-a\n\ncheck-a:\n",
+		),
+	}, CODES.GUARD_SELFTEST_DUPLICATE);
+	run("⑱ --self-test 只写在注释里 → 红", {
+		texts: { "scripts/check-a.mjs": "#!/usr/bin/env node\n// node scripts/check-a.mjs --self-test\n" },
+	}, CODES.GUARD_SELFTEST_MISSING);
+	run("⑲ --self-test 只出现在用法字符串里 → 红", {
+		texts: {
+			"scripts/check-a.mjs":
+				"#!/usr/bin/env node\nconsole.log(\"用法：node scripts/check-a.mjs [--self-test]\");\n",
+		},
+	}, CODES.GUARD_SELFTEST_MISSING);
+	run("⑳ python 的 self_test() 调用只在注释里 → 红", {
+		texts: { "scripts/check_p.py": "def self_test():\n    return []\n\n\n# self_test()\n" },
+	}, CODES.GUARD_SELFTEST_MISSING);
+	run("㉑ 自测被 @echo 掉（打印不等于执行）→ 红", {
+		makefileText: MAKEFILE.replace(
+			"\tnode scripts/check-a.mjs --self-test\n",
+			"\t@echo node scripts/check-a.mjs --self-test\n",
+		),
+	}, CODES.GUARD_SELFTEST_UNWIRED);
 
 	if (failed) {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（缺自测/漏登记/过期登记/重复登记/跑两遍/没接线/不可达/下限/python/变量展开/空跑/代跑 十四态）");
+	console.log(
+		"\n✅ 自测通过（缺自测/漏登记/过期登记/重复登记/跑两遍/没接线/不可达/下限/python/变量展开/空跑/代跑/注释 recipe/重复 $(MAKE)/双 sub-make 可达/注释里的 --self-test/用法字符串/注释里的 self_test()/@echo 二十一态）",
+	);
 	return 0;
 }
 
@@ -316,8 +464,8 @@ function main(argv) {
 		console.error(
 			[
 				"用法：node scripts/check-guards-manifest.mjs [--self-test]",
-				"判据：每个 scripts/check*.mjs 有 --self-test、每个 scripts/check_*.py 有 def self_test；",
-				"两者都登记在 scripts/lib/guards.mjs，且自测在 make ci 里恰好跑一次；脚本数不得低于下限。",
+				"判据：每个 scripts/check*.mjs 真的分发 --self-test（注释/用法字符串不算）、每个 scripts/check_*.py 有 def self_test 且有调用点；",
+				"两者都登记在 scripts/lib/guards.mjs，且自测在 make ci 的实际执行图里按次数计恰好跑一次；脚本数不得低于下限。",
 				"退出码：0 通过 / 1 违规 / 2 用法或 Makefile 解析失败",
 			].join("\n"),
 		);
