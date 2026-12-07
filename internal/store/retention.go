@@ -317,8 +317,8 @@ func terminalPhaseIn() (string, []any) {
 
 // 生产语句的唯一来源：DELETE 与 EXPLAIN 断言（retention_purge_index_test.go）跑同一条候选集；
 // 三个 capability_id 引用列走 migration 13 的索引（#628）。
-// #954：部署行不是活引用 —— applied 行在回收前按 digest 转给同命名空间的 live 行，卸载后重装/复原
-// 不必重新 deploy 就保住派发资格；回执只在**未卸载**时保护它装出的行（决策与边界见 `docs/reports/issue-954-tombstone-gc.md`）。
+// #954：部署行不是活引用 —— applied 行在回收前按 digest 转给同命名空间的 live 行，回收**之前**重装/复原
+// 不必重新 deploy 就保住派发资格（回收轮次先跑过就要重新 deploy，见 `docs/reports/issue-954-tombstone-gc.md` §4）；回执只在**未卸载**时保护它装出的行。
 func purgeDeletedCapabilitiesCandidateSQL() string {
 	return `SELECT c.id FROM capability_versions c WHERE c.deleted_at IS NOT NULL
  AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.capability_id=c.id)
