@@ -235,9 +235,8 @@
 			}
 		}
 
-		// 必须用 slab 法：四条边分别求交会落在边的延长线上。
-		// 根本不在框上。实测：射线与顶边直线的交点是 x=361.6，而框的右边界
-		// 只到 340，那个点其实在框外右侧 25px —— 箭头就悬在那儿。
+		// 必须用 slab 法：四条边分别求交会落在边的延长线上。实测射线与顶边直线的
+		// 交点是 x=361.6，而框右边界只到 340 —— 那个点在框外 25px，箭头就悬在那儿。
 		const firstHit = (from) => {
 			let dx = box.x - from.x;
 			let dy = box.y - from.y;
@@ -4059,7 +4058,11 @@
 					}
 				}, stepMs * 0.6);
 			};
+			/* 每节点只到达一次：review ⇄ fix 双向回边会无限循环（实测 10s 内 7432 次 class 变化）。 */
+			const arrivedCaps = new Set();
 			const arrive = (cap) => {
+				if (arrivedCaps.has(cap)) return;
+				arrivedCaps.add(cap);
 				lightNode(cap);
 				const rec = nodeEls.get(cap);
 				const no = stepNoOf(cap);
