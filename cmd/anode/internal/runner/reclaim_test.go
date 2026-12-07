@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -71,6 +72,7 @@ func TestRecoveredReclaimDeadlineSeparatesRunningFromResidue(t *testing.T) {
 // TestRecoveredReclaimKillsGroupAfterLeaderExits 覆盖 #797 review 的分支：期限到了、leader
 // 已退出、组里还有忽略 TERM 的子进程。组不空时 pgid 不复用，按 OwnsProcessGroup 判会永久漏槽。
 func TestRecoveredReclaimKillsGroupAfterLeaderExits(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	h := newHarness(t)
 	h.r.opts.TermGrace = 300 * time.Millisecond
 	rec, err := h.results.Begin(resultstore.Record{
