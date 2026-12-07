@@ -123,8 +123,8 @@ services:
       dockerfile: Dockerfile.anode
       args:
         # 版本标签与中枢同形（<release>+<commit>）：中枢拿自己的 version.String()
-        # 当升级目标版本，节点 hello 上报 main.version；两处不等会反复提示升级。
-        VERSION: ${ANOTIFY_ANODE_VERSION:-dev}
+        # 当升级目标版本，节点 hello 上报 main.version；两处不等会反复提示升级（#960）。
+        VERSION: ${ANOTIFY_VERSION:-dev}
         GIT_SHA: ${ANOTIFY_GIT_SHA:-}
     image: anotify-dev-anode:local
     container_name: anotify-dev-node
