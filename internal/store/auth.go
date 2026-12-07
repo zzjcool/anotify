@@ -225,36 +225,30 @@ func hasPasswordTx(ctx context.Context, ex queryExec, userID string) (bool, erro
 // 用户不存在 → 幂等成功；没有 Passkey → ErrLastAuthMethod，且一行都不改。
 func (d *DB) ClearUserPasswordGuarded(userID string) error {
 	ctx := context.Background()
-	tx, err := d.BeginTx(ctx, nil) // DSN `_txlock=immediate`：写锁在事务起点就拿到
-	if err != nil {
-		return fmt.Errorf("clear user password: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var exists int
-	err = tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = ?`, userID).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil // 幂等：用户都没了，没什么可清（也不该报「最后一种登录方式」）
-	}
-	if err != nil {
-		return fmt.Errorf("clear user password: %w", err)
-	}
-	var passkeys int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM passkeys WHERE user_id = ?`, userID).Scan(&passkeys); err != nil {
-		return fmt.Errorf("clear user password: %w", err)
-	}
-	if passkeys == 0 {
-		return ErrLastCredential
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE users SET password_hash = '', password_updated_at = 0 WHERE id = ?`, userID); err != nil {
-		return fmt.Errorf("clear user password: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("clear user password: %w", err)
-	}
-	return nil
+	return d.writeTx(ctx, "clear user password", func(ex txExec) error {
+		var err error
+		var exists int
+		err = ex.queryRowContext(ctx, `SELECT 1 FROM users WHERE id = ?`, userID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // 幂等：用户都没了，没什么可清（也不该报「最后一种登录方式」）
+		}
+		if err != nil {
+			return fmt.Errorf("clear user password: %w", err)
+		}
+		var passkeys int
+		if err := ex.queryRowContext(ctx,
+			`SELECT COUNT(*) FROM passkeys WHERE user_id = ?`, userID).Scan(&passkeys); err != nil {
+			return fmt.Errorf("clear user password: %w", err)
+		}
+		if passkeys == 0 {
+			return ErrLastCredential
+		}
+		if _, err := ex.execContext(ctx,
+			`UPDATE users SET password_hash = '', password_updated_at = 0 WHERE id = ?`, userID); err != nil {
+			return fmt.Errorf("clear user password: %w", err)
+		}
+		return nil
+	})
 }
 
 // ---------- Passkey ----------
@@ -370,44 +364,38 @@ func (d *DB) DeletePasskey(id string) error {
 // 不属于该用户的凭证 → ErrNotFound；最后一个凭证且未设password（或读不出来）→ ErrLastAuthMethod，一行不删。
 func (d *DB) DeletePasskeyGuarded(passkeyID, userID string) error {
 	ctx := context.Background()
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("delete passkey: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var owner string
-	err = tx.QueryRowContext(ctx, `SELECT user_id FROM passkeys WHERE id = ?`, passkeyID).Scan(&owner)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("delete passkey: %w", err)
-	}
-	if owner != userID {
-		return ErrNotFound
-	}
-	var others int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM passkeys WHERE user_id = ? AND id <> ?`, userID, passkeyID).Scan(&others); err != nil {
-		return fmt.Errorf("delete passkey: %w", err)
-	}
-	if others == 0 {
-		hasPw, err := hasPasswordTx(ctx, txExec{tx}, userID)
+	return d.writeTx(ctx, "delete passkey", func(ex txExec) error {
+		var err error
+		var owner string
+		err = ex.queryRowContext(ctx, `SELECT user_id FROM passkeys WHERE id = ?`, passkeyID).Scan(&owner)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
 		if err != nil {
-			return err
+			return fmt.Errorf("delete passkey: %w", err)
 		}
-		if !hasPw {
-			return ErrLastCredential
+		if owner != userID {
+			return ErrNotFound
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM passkeys WHERE id = ?`, passkeyID); err != nil {
-		return fmt.Errorf("delete passkey: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("delete passkey: %w", err)
-	}
-	return nil
+		var others int
+		if err := ex.queryRowContext(ctx,
+			`SELECT COUNT(*) FROM passkeys WHERE user_id = ? AND id <> ?`, userID, passkeyID).Scan(&others); err != nil {
+			return fmt.Errorf("delete passkey: %w", err)
+		}
+		if others == 0 {
+			hasPw, err := hasPasswordTx(ctx, ex, userID)
+			if err != nil {
+				return err
+			}
+			if !hasPw {
+				return ErrLastCredential
+			}
+		}
+		if _, err := ex.execContext(ctx, `DELETE FROM passkeys WHERE id = ?`, passkeyID); err != nil {
+			return fmt.Errorf("delete passkey: %w", err)
+		}
+		return nil
+	})
 }
 
 // UpdatePasskeySignCount 更新签名计数与最近使用时间（防重放）。
@@ -780,24 +768,18 @@ func (d *DB) CreateRecoveryCode(c *RecoveryCode) error {
 // CreateRecoveryCodes 一次事务插入整批恢复码：要么全部进库，要么一个都没有（不留「明文已下发、库里没行」的半批）。
 func (d *DB) CreateRecoveryCodes(codes []*RecoveryCode) error {
 	ctx := context.Background()
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("create recovery codes: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, c := range codes {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO recovery_codes (id, user_id, code_hash, prefix, created_at, used_at)
+	return d.writeTx(ctx, "create recovery codes", func(ex txExec) error {
+		for _, c := range codes {
+			if _, err := ex.execContext(ctx,
+				`INSERT INTO recovery_codes (id, user_id, code_hash, prefix, created_at, used_at)
 			 VALUES (?,?,?,?,?,?)`,
-			c.ID, c.UserID, c.CodeHash, c.Prefix, c.CreatedAt, nullableInt64(c.UsedAt),
-		); err != nil {
-			return fmt.Errorf("create recovery code: %w", err)
+				c.ID, c.UserID, c.CodeHash, c.Prefix, c.CreatedAt, nullableInt64(c.UsedAt),
+			); err != nil {
+				return fmt.Errorf("create recovery code: %w", err)
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("create recovery codes: %w", err)
-	}
-	return nil
+		return nil
+	})
 }
 
 // ReplaceUnusedRecoveryCodes 在**一个**写事务里「作废该用户全部未用旧码 + 插入新一批」（#609 B）。
@@ -805,39 +787,38 @@ func (d *DB) CreateRecoveryCodes(codes []*RecoveryCode) error {
 // 返回作废的旧码数量。用户不存在 → ErrNotFound（且不插入任何行）。
 func (d *DB) ReplaceUnusedRecoveryCodes(userID string, codes []*RecoveryCode) (int64, error) {
 	ctx := context.Background()
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("replace recovery codes: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var exists int
-	err = tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = ?`, userID).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
-	}
-	if err != nil {
-		return 0, fmt.Errorf("replace recovery codes: %w", err)
-	}
-	res, err := tx.ExecContext(ctx,
-		`DELETE FROM recovery_codes WHERE user_id = ? AND used_at IS NULL`, userID)
-	if err != nil {
-		return 0, fmt.Errorf("replace recovery codes: %w", err)
-	}
-	deleted, _ := res.RowsAffected()
-	for _, c := range codes {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO recovery_codes (id, user_id, code_hash, prefix, created_at, used_at)
-			 VALUES (?,?,?,?,?,?)`,
-			c.ID, c.UserID, c.CodeHash, c.Prefix, c.CreatedAt, nullableInt64(c.UsedAt),
-		); err != nil {
-			return 0, fmt.Errorf("replace recovery codes: %w", err)
+	var retv0 int64
+	if err := d.writeTx(ctx, "replace recovery codes", func(ex txExec) error {
+		var err error
+		var exists int
+		err = ex.queryRowContext(ctx, `SELECT 1 FROM users WHERE id = ?`, userID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
 		}
+		if err != nil {
+			return fmt.Errorf("replace recovery codes: %w", err)
+		}
+		res, err := ex.execContext(ctx,
+			`DELETE FROM recovery_codes WHERE user_id = ? AND used_at IS NULL`, userID)
+		if err != nil {
+			return fmt.Errorf("replace recovery codes: %w", err)
+		}
+		deleted, _ := res.RowsAffected()
+		for _, c := range codes {
+			if _, err := ex.execContext(ctx,
+				`INSERT INTO recovery_codes (id, user_id, code_hash, prefix, created_at, used_at)
+			 VALUES (?,?,?,?,?,?)`,
+				c.ID, c.UserID, c.CodeHash, c.Prefix, c.CreatedAt, nullableInt64(c.UsedAt),
+			); err != nil {
+				return fmt.Errorf("replace recovery codes: %w", err)
+			}
+		}
+		retv0 = deleted
+		return nil
+	}); err != nil {
+		return 0, err
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("replace recovery codes: %w", err)
-	}
-	return deleted, nil
+	return retv0, nil
 }
 
 // ListUnusedRecoveryCodesByUser 列出某用户未使用的恢复码。

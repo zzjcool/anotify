@@ -193,78 +193,81 @@ func (d *DB) EmitAuthorized(ctx context.Context, auth EmitAuth, rec *EmitRecord,
 		data = json.RawMessage("{}")
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, false, fmt.Errorf("emit: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-
-	if err := authorizeEmitOn(ctx, ex, auth); err != nil {
-		return nil, false, err
-	}
-
-	// 授权已过，才谈幂等。
-	if rec.EmitID != nil && *rec.EmitID != "" {
-		existing, lerr := lookupEmitOn(ctx, ex, rec.TaskID, *rec.EmitID)
-		switch {
-		case lerr == nil:
-			if existing.ToRef != rec.ToRef || !sameJSON(existing.Data, data) {
-				return nil, false, fmt.Errorf("%w: task %s emit id %s was used for to=%q",
-					ErrEmitIDConflict, rec.TaskID, *rec.EmitID, existing.ToRef)
-			}
-			return existing.Result, false, nil // 回滚空事务（只读命中）
-		case !errors.Is(lerr, ErrNotFound):
-			return nil, false, lerr
+	var retv0 json.RawMessage
+	var retv1 bool
+	if err := d.writeTx(ctx, "emit", func(ex txExec) error {
+		if err := authorizeEmitOn(ctx, ex, auth); err != nil {
+			return err
 		}
-	}
 
-	// 计划事实的闭集校验先于**任何写**：非法剪枝码一旦落库，就是一条
-	// 「把失败伪装成剪枝」的假事实（事件 type 就是那个 reason）。
-	if err := validateEmitPlannedPrunes(rec); err != nil {
-		return nil, false, err
-	}
-	if err := validateEmitPlannedRejection(rec); err != nil {
-		return nil, false, err
-	}
-
-	if err := d.createTasksTx(ctx, tx, tasks); err != nil {
-		return nil, false, err
-	}
-	if err := d.recordJoinIntentTx(ctx, ex, rec, tasks, auth.Now); err != nil {
-		return nil, false, err
-	}
-	failureTaskIDs, err := d.writeEmitPlannedFactsOn(ctx, ex, rec, auth.Now)
-	if err != nil {
-		return nil, false, err
-	}
-	result, err := emitResult(rec, tasks, failureTaskIDs)
-	if err != nil {
-		return nil, false, err
-	}
-	if err := insertEmitTx(ctx, ex, rec, data, result); err != nil {
-		// 并发下另一条请求先插了同一个 (task_id, emit_id)：唯一索引会在这里报冲突。
-		// 那种情况按幂等命中处理（回读对方那份结果），而不是把错误抛给调用方。
-		if rec.EmitID != nil && *rec.EmitID != "" && isUniqueViolation(err) {
-			if rerr := tx.Rollback(); rerr != nil {
-				return nil, false, fmt.Errorf("emit: rollback after conflict: %w", rerr)
+		// 授权已过，才谈幂等。
+		if rec.EmitID != nil && *rec.EmitID != "" {
+			existing, lerr := lookupEmitOn(ctx, ex, rec.TaskID, *rec.EmitID)
+			switch {
+			case lerr == nil:
+				if existing.ToRef != rec.ToRef || !sameJSON(existing.Data, data) {
+					return fmt.Errorf("%w: task %s emit id %s was used for to=%q",
+						ErrEmitIDConflict, rec.TaskID, *rec.EmitID, existing.ToRef)
+				}
+				retv0 = existing.Result
+				retv1 = false
+				return nil
+			case !errors.Is(lerr, ErrNotFound):
+				return lerr
 			}
-			existing, lerr := d.LookupEmit(ctx, rec.TaskID, *rec.EmitID)
-			if lerr != nil {
-				return nil, false, fmt.Errorf("emit: reread after conflict: %w", lerr)
-			}
-			if existing.ToRef != rec.ToRef || !sameJSON(existing.Data, data) {
-				return nil, false, fmt.Errorf("%w: task %s emit id %s was used for to=%q",
-					ErrEmitIDConflict, rec.TaskID, *rec.EmitID, existing.ToRef)
-			}
-			return existing.Result, false, nil
 		}
+
+		// 计划事实的闭集校验先于**任何写**：非法剪枝码一旦落库，就是一条
+		// 「把失败伪装成剪枝」的假事实（事件 type 就是那个 reason）。
+		if err := validateEmitPlannedPrunes(rec); err != nil {
+			return err
+		}
+		if err := validateEmitPlannedRejection(rec); err != nil {
+			return err
+		}
+
+		if err := d.createTasksTx(ctx, ex.tx, tasks); err != nil {
+			return err
+		}
+		if err := d.recordJoinIntentTx(ctx, ex, rec, tasks, auth.Now); err != nil {
+			return err
+		}
+		failureTaskIDs, err := d.writeEmitPlannedFactsOn(ctx, ex, rec, auth.Now)
+		if err != nil {
+			return err
+		}
+		result, err := emitResult(rec, tasks, failureTaskIDs)
+		if err != nil {
+			return err
+		}
+		if err := insertEmitTx(ctx, ex, rec, data, result); err != nil {
+			// 并发下另一条请求先插了同一个 (task_id, emit_id)：唯一索引会在这里报冲突。
+			// 那种情况按幂等命中处理（回读对方那份结果），而不是把错误抛给调用方。
+			if rec.EmitID != nil && *rec.EmitID != "" && isUniqueViolation(err) {
+				if rerr := ex.rollback(); rerr != nil {
+					return rerr
+				}
+				existing, lerr := d.LookupEmit(ctx, rec.TaskID, *rec.EmitID)
+				if lerr != nil {
+					return fmt.Errorf("emit: reread after conflict: %w", lerr)
+				}
+				if existing.ToRef != rec.ToRef || !sameJSON(existing.Data, data) {
+					return fmt.Errorf("%w: task %s emit id %s was used for to=%q",
+						ErrEmitIDConflict, rec.TaskID, *rec.EmitID, existing.ToRef)
+				}
+				retv0 = existing.Result
+				retv1 = false
+				return nil
+			}
+			return err
+		}
+		retv0 = result
+		retv1 = true
+		return nil
+	}); err != nil {
 		return nil, false, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, false, fmt.Errorf("emit: commit: %w", err)
-	}
-	return result, true, nil
+	return retv0, retv1, nil
 }
 
 // validateEmitPlannedPrunes 把 Emit 侧的计划剪枝收紧到与 Source 接收同一个闭集：

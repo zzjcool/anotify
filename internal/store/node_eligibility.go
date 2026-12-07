@@ -150,11 +150,11 @@ func (f *nodeFacts) evaluate(namespaceName string, nsVars map[string]string, dep
 }
 
 func (d *DB) EligibleNodesBatch(ctx context.Context, namespaceID string, queries []EligibilityQuery) ([]NodeEligibility, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
 	if len(queries) == 0 {
 		return []NodeEligibility{}, nil
-	}
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
 	}
 	digests := make([]string, 0, len(queries))
 	for _, q := range queries {
