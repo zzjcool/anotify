@@ -345,17 +345,27 @@ func (a *Attempt) runResumePreCheck(run string) (string, error) {
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
+	if err := a.record.SetPreCheckPGID(cmd.Process.Pid); err != nil {
+		a.r.logf("runner: task=%s attempt=%d 落盘预检进程组失败（崩溃窗口里无法认领）：%v", a.taskID, a.attempt, err)
+	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	var runErr error
 	select {
-	case err := <-done:
-		return out.String(), err
+	case runErr = <-done:
 	case <-time.After(resumePreCheckTimeout):
-		// 与入口脚本同口径：超时杀整个进程组（#862）。
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		// 与入口脚本同口径：超时杀整个进程组（#862），并确认它真的消失（#927）。
+		terminateGroup(cmd.Process.Pid, terminatePlan{OnUnreaped: func() {
+			a.r.logf("runner: task=%s attempt=%d 预检进程组 %d SIGKILL 后仍未确认消失",
+				a.taskID, a.attempt, cmd.Process.Pid)
+		}})
 		<-done
-		return out.String(), fmt.Errorf("超时（%s）", resumePreCheckTimeout)
+		runErr = fmt.Errorf("超时（%s）", resumePreCheckTimeout)
 	}
+	if !groupAlive(cmd.Process.Pid) {
+		a.record.ClearPreCheckPGID()
+	}
+	return out.String(), runErr
 }
 
 type lockedBuffer struct {
@@ -543,20 +553,12 @@ func (a *Attempt) spawn() error {
 	terminating := a.terminating
 	termGrace := a.grace
 	if termGrace <= 0 {
-		termGrace = a.r.opts.TermGrace
+		termGrace = a.r.termGrace()
 	}
 	a.mu.Unlock()
 	if terminating {
 		// grant 与 spawn 之间已经到了 cancel/timeout/lease 失效：立刻终止刚起来的进程组。
-		pgid := a.pgid
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-		go func() {
-			if !a.waitGone(pgid, termGrace) {
-				_ = syscall.Kill(-pgid, syscall.SIGKILL)
-				// SIGKILL 之后只等内核事实（真实时间有界），不再吃注入时钟。
-				waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, nil)
-			}
-		}()
+		go a.terminate(a.pgid, termGrace)
 	}
 	// 持久化 pgid：重启后靠它核查进程组是否真的回收（A3）。
 	if err := a.record.SetPGID(cmd.Process.Pid); err != nil {
@@ -776,13 +778,13 @@ func (a *Attempt) cpuActivity() int64 {
 		if cerr != nil {
 			continue
 		}
-		pgrp, start, ticks, ok := statSample(pid)
-		if !ok || pgrp != pgid {
+		sample, ok := resultstore.ProcStat(pid)
+		if !ok || sample.PGRP != pgid {
 			continue
 		}
-		key := strconv.Itoa(pid) + ":" + strconv.FormatInt(start, 10)
-		if ticks > a.cpuSeen[key] {
-			a.cpuSeen[key] = ticks
+		key := strconv.Itoa(pid) + ":" + strconv.FormatInt(sample.StartTime, 10)
+		if sample.CPUTicks > a.cpuSeen[key] {
+			a.cpuSeen[key] = sample.CPUTicks
 		}
 	}
 	var cpu int64
@@ -816,32 +818,6 @@ func (a *Attempt) workActivity() string {
 		return nil
 	})
 	return b.String()
-}
-
-// statSample 读 /proc/<pid>/stat 的进程组号、启动时刻与累计 CPU 时间（jiffies）。
-func statSample(pid int) (pgrp int, startTime int64, cpuTicks int64, ok bool) {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return 0, 0, 0, false
-	}
-	// 按最后一个 ')' 切：comm 里可能有空格和括号；切完 fields[0] 是 state，故 pgrp=[2]、
-	// starttime=[19]、utime/stime=[11]/[12]。
-	i := bytes.LastIndexByte(raw, ')')
-	if i < 0 {
-		return 0, 0, 0, false
-	}
-	fields := strings.Fields(string(raw[i+1:]))
-	if len(fields) < 20 {
-		return 0, 0, 0, false
-	}
-	pgrp, e1 := strconv.Atoi(fields[2])
-	start, e2 := strconv.ParseInt(fields[19], 10, 64)
-	utime, e3 := strconv.ParseInt(fields[11], 10, 64)
-	stime, e4 := strconv.ParseInt(fields[12], 10, 64)
-	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-		return 0, 0, 0, false
-	}
-	return pgrp, start, utime + stime, true
 }
 
 func (a *Attempt) artifactActivity() string { // 路径 + 大小 + mtime 指纹（不读内容）。
@@ -909,14 +885,7 @@ func (a *Attempt) stop(reason string, grace time.Duration) {
 		return
 	}
 	if pgid > 0 && !a.groupReapedNow() {
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-		go func() {
-			if !a.waitGone(pgid, grace) {
-				_ = syscall.Kill(-pgid, syscall.SIGKILL)
-				// SIGKILL 之后只等内核事实（真实时间有界），不再吃注入时钟。
-				waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, nil)
-			}
-		}()
+		go a.terminate(pgid, grace)
 	}
 }
 
@@ -947,7 +916,7 @@ func (a *Attempt) waitProcess() {
 		pgid := a.pgid
 		a.mu.Unlock()
 		if pgid > 0 {
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			_ = signalGroup(pgid, syscall.SIGKILL)
 		}
 		a.closePipes()
 		<-a.copiesDone
@@ -959,17 +928,7 @@ func (a *Attempt) waitProcess() {
 	pgid := a.pgid
 	a.mu.Unlock()
 	if pgid > 0 && groupAlive(pgid) {
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-		if !a.waitGone(pgid, a.r.opts.TermGrace) {
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-			// SIGKILL 不可捕获：组内进程必然死亡，剩下等的是内核/init 回收
-			// 僵尸的时间。这个事实只能用真实时间确认（注入时钟推进不代表
-			// 内核事实，V4-10 的假时钟 2ms 推进 5s 就是在这里撒谎的）。
-			if !waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, nil) {
-				a.r.logf("runner: task=%s attempt=%d 进程组 %d 在 %s 内仍未确认回收，保留物理槽位",
-					a.taskID, a.attempt, pgid, reapConfirmWindow)
-			}
-		}
+		a.terminate(pgid, a.r.termGrace())
 	}
 	a.setGroupReaped(pgid <= 0 || !groupAlive(pgid))
 }
@@ -1241,18 +1200,6 @@ func exitCodeOf(err error) *int {
 	return nil
 }
 
-// groupAlive 报告进程组里是否还有进程（kill(-pgid, 0)）。
-func groupAlive(pgid int) bool {
-	if pgid <= 0 {
-		return false
-	}
-	err := syscall.Kill(-pgid, 0)
-	if err == nil {
-		return true
-	}
-	return !errors.Is(err, syscall.ESRCH)
-}
-
 // reapConfirmWindow / reapConfirmInterval 是 SIGKILL 之后确认「进程组真的消失」
 // 的**真实时间**有界窗口。SIGKILL 不可捕获，组内进程必然死亡；剩下的只是内核
 // 回收僵尸的时间，所以这个确认不能吃注入时钟（V4-10）。
@@ -1260,56 +1207,6 @@ const (
 	reapConfirmWindow   = 2 * time.Second
 	reapConfirmInterval = 5 * time.Millisecond
 )
-
-// waitGroupGone 用真实时间有界轮询进程组是否真的消失（kill(2) == ESRCH）。
-// stop 关闭时提前放弃（返回 false）；nil 表示不提前退出。
-func waitGroupGone(pgid int, window, interval time.Duration, stop <-chan struct{}) bool {
-	if !groupAlive(pgid) {
-		return true
-	}
-	if window <= 0 || interval <= 0 {
-		return false
-	}
-	deadline := time.Now().Add(window)
-	for {
-		select {
-		case <-stop:
-			return false
-		case <-time.After(interval):
-		}
-		if !groupAlive(pgid) {
-			return true
-		}
-		if !time.Now().Before(deadline) {
-			return false
-		}
-	}
-}
-
-// waitGone 用**注入时钟**等进程组消失：进程组的存活只能真实轮询观察，但
-// 「TERM 到 KILL 的 5s 宽限」由 clock 决定，测试推进假时钟即可（生产仍是 5s）。
-func (a *Attempt) waitGone(pgid int, grace time.Duration) bool {
-	if pgid <= 0 || !groupAlive(pgid) {
-		return true
-	}
-	if grace <= 0 {
-		return false
-	}
-	timer := a.r.clk.NewTimer(grace)
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-timer.C():
-			return !groupAlive(pgid)
-		case <-ticker.C:
-			if !groupAlive(pgid) {
-				timer.Stop()
-				return true
-			}
-		}
-	}
-}
 
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {

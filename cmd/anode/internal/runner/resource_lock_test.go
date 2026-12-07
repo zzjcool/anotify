@@ -159,7 +159,7 @@ func TestRecoverRestoresSlotResourceLocks(t *testing.T) {
 		t.Fatalf("start sleep: %v", err)
 	}
 	pgid := cmd.Process.Pid
-	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
+	t.Cleanup(func() { signalGroup(pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
 	if err := rec.SetPGID(pgid); err != nil {
 		t.Fatalf("SetPGID: %v", err)
 	}

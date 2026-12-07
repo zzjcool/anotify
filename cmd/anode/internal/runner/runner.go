@@ -21,7 +21,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
@@ -397,7 +396,9 @@ func (r *Runner) Recover() error {
 		if rec.Slot == nil || *rec.Slot < 0 {
 			continue
 		}
-		if rec.PGID <= 0 || !groupAlive(rec.PGID) || rec.ProcessGroupReused() {
+		r.reclaimPreCheckResidue(rec)
+		id := rec.GroupIdentity()
+		if !groupAlive(rec.PGID) || id.Reused() {
 			if groupAlive(rec.PGID) {
 				r.logf("runner: 重启恢复：task=%s attempt=%d 的进程组 %d 已被别人占用（boot_id/starttime 不符，#797），按已回收处理，不 kill",
 					rec.TaskID, rec.Attempt, rec.PGID)
@@ -501,7 +502,8 @@ func (r *Runner) watchRecovered(rec resultstore.Record) {
 			if !live {
 				return
 			}
-			if !groupAlive(rec.PGID) || rec.ProcessGroupReused() {
+			id := rec.GroupIdentity()
+			if !groupAlive(rec.PGID) || id.Reused() {
 				r.reapRecovered(rec)
 				return
 			}
@@ -509,21 +511,34 @@ func (r *Runner) watchRecovered(rec resultstore.Record) {
 				continue
 			}
 			reclaimed = true
-			if !rec.ReclaimableGroup() {
-				r.logf("runner: 历史进程组 %d（task=%s attempt=%d）的号已被别人占用（boot_id/starttime 不符），放弃强制回收，等它自己消失（#797）",
-					rec.PGID, rec.TaskID, rec.Attempt)
-				continue
-			}
-			if !rec.OwnsProcessGroup() {
+			if !id.Owned() {
 				r.logf("runner: 历史进程组 %d（task=%s attempt=%d slot=%d phase=%s）的 leader 已退出但组里还有成员，pgid 仍被该组占用，照 #750 强制回收",
 					rec.PGID, rec.TaskID, rec.Attempt, slotOf(rec), rec.Phase)
 			} else {
 				r.logf("runner: 历史进程组 %d（task=%s attempt=%d slot=%d phase=%s）超过期限仍在，强制回收（#750）",
 					rec.PGID, rec.TaskID, rec.Attempt, slotOf(rec), rec.Phase)
 			}
-			r.reclaimGroup(rec)
+			r.reclaimGroup(rec.PGID, id)
 		}
 	}
+}
+
+// reclaimPreCheckResidue 回收崩溃在 resume 预检窗口的进程组（#927）：它不在 rec.PGID 那条账上
+// （task 进程还没 spawn），只能靠独立落盘的 preCheckPgid 认领；不认它这个组就永久占 CPU（#797）。
+func (r *Runner) reclaimPreCheckResidue(rec resultstore.Record) {
+	pgid := rec.PreCheckPGID
+	if pgid <= 0 || !groupAlive(pgid) {
+		return
+	}
+	id := rec.PreCheckIdentity()
+	if !id.Reclaimable() {
+		r.logf("runner: 重启恢复：task=%s attempt=%d 的预检进程组 %d 已被别人占用（boot_id/starttime 不符，#797），不 kill",
+			rec.TaskID, rec.Attempt, pgid)
+		return
+	}
+	r.logf("runner: 重启恢复：task=%s attempt=%d 的 resume 预检进程组 %d 仍在，强制回收（#927）",
+		rec.TaskID, rec.Attempt, pgid)
+	r.reclaimGroup(pgid, id)
 }
 
 // recoveredReclaimDeadline 按「工作是否可能还有价值」选期限。
@@ -542,30 +557,25 @@ func slotOf(rec resultstore.Record) int {
 }
 
 // reclaimGroup 是 #750 对「重启后无从跟踪的孤儿」唯一的收割路径：恢复记录没有内存 Attempt。
-func (r *Runner) reclaimGroup(rec resultstore.Record) {
-	pgid := rec.PGID
-	if pgid <= 0 || !groupAlive(pgid) || !rec.ReclaimableGroup() {
+// id 由调用方按同一批事实显式选出（reclaimPreCheckResidue / watchRecovered），这里只按它守门。
+func (r *Runner) reclaimGroup(pgid int, id resultstore.GroupIdentity) {
+	if pgid <= 0 || !id.Reclaimable() || !groupAlive(pgid) {
 		return
 	}
-	grace := r.opts.TermGrace
-	if grace <= 0 {
-		grace = 5 * time.Second
-	}
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		if waitGroupGone(pgid, grace, reapConfirmInterval, r.recoveryStop) {
-			return
-		}
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		if !waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, r.recoveryStop) {
-			select {
-			case <-r.recoveryStop:
-			default:
-				r.logf("runner: 历史进程组 %d SIGKILL 后仍未确认消失（#750），下次启动再查", pgid)
-			}
-		}
+		terminateGroup(pgid, terminatePlan{
+			Grace: r.termGrace(),
+			Stop:  r.recoveryStop,
+			OnUnreaped: func() {
+				select {
+				case <-r.recoveryStop:
+				default:
+					r.logf("runner: 历史进程组 %d SIGKILL 后仍未确认消失（#750），下次启动再查", pgid)
+				}
+			},
+		})
 	}()
 }
 
@@ -1086,22 +1096,19 @@ func (r *Runner) Drain(ctx context.Context) {
 	if len(recovered) > 0 {
 		stop, release := drainStopFromCtx(ctx)
 		defer release()
-		grace := r.opts.TermGrace
-		if grace <= 0 {
-			grace = 5 * time.Second
-		}
 		for _, rec := range recovered {
-			if rec.PGID <= 0 || !groupAlive(rec.PGID) {
+			id := rec.GroupIdentity()
+			if !groupAlive(rec.PGID) || id.Reused() {
+				if id.Reused() && groupAlive(rec.PGID) {
+					r.logf("runner: drain：历史进程组 %d（task=%s attempt=%d）的号已被别人占用（boot_id/starttime 不符，#797），不 kill",
+						rec.PGID, rec.TaskID, rec.Attempt)
+				}
 				r.reapRecovered(rec)
 				continue
 			}
-			_ = syscall.Kill(-rec.PGID, syscall.SIGTERM)
-			if !waitGroupGone(rec.PGID, grace, reapConfirmInterval, stop) {
-				_ = syscall.Kill(-rec.PGID, syscall.SIGKILL)
-				if !waitGroupGone(rec.PGID, reapConfirmWindow, reapConfirmInterval, stop) {
-					unreaped = append(unreaped, fmt.Sprintf("%s#%d pgid=%d", rec.TaskID, rec.Attempt, rec.PGID))
-					continue
-				}
+			if !terminateGroup(rec.PGID, terminatePlan{Grace: r.termGrace(), Stop: stop}) {
+				unreaped = append(unreaped, fmt.Sprintf("%s#%d pgid=%d", rec.TaskID, rec.Attempt, rec.PGID))
+				continue
 			}
 			r.reapRecovered(rec)
 		}
@@ -1357,7 +1364,7 @@ func (r *Runner) watchReapLocked(att *Attempt) {
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
-			if !waitGroupGone(pgid, reapWatchWindow, reapWatchInterval, r.recoveryStop) {
+			if !waitGroupGone(pgid, reapWatchWindow, reapWatchInterval, r.recoveryStop, nil) {
 				select {
 				case <-r.recoveryStop:
 					// 关闭/退出：持久记录（reaped=false + pgid）在重启核查时继续保护占用。

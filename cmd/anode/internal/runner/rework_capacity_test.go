@@ -18,7 +18,7 @@ func TestReworkRecoveredOccupancyCountsPerCapabilityAndMax(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait() })
+			t.Cleanup(func() { signalGroup(cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait() })
 			rec, err := h.results.Begin(resultstore.Record{TaskID: "old-capacity", Attempt: 1, Capability: "echo", Slot: intPtr(1), LeaseID: "old-lease", TTL: 0})
 			if err != nil {
 				t.Fatal(err)
@@ -49,7 +49,7 @@ func TestReworkRecoveredOccupancyCountsPerCapabilityAndMax(t *testing.T) {
 			if !hasAccept(h.sender.snapshot(), "unrelated") {
 				t.Fatal("per-capability restriction incorrectly blocked unrelated capability")
 			}
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			signalGroup(cmd.Process.Pid, syscall.SIGKILL)
 			_ = cmd.Wait()
 			h.waitUntil(t, "old physical capacity reaped", func() bool { return !h.r.ActiveTasks()["old-capacity"] }, time.Second)
 			h.dispatch("cap-after-reap", 1, a, digest)

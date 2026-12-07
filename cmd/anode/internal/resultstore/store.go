@@ -96,7 +96,11 @@ type Record struct {
 	PGID        int    `json:"pgid,omitempty"`
 	BootID      string `json:"bootId,omitempty"`      // /proc/sys/kernel/random/boot_id（#797）
 	LeaderStart int64  `json:"leaderStart,omitempty"` // leader 的 /proc/<pid>/stat 第 22 字段（#797）
-	Reaped      bool   `json:"reaped,omitempty"`
+	// PreCheckPGID 一系是 resume 预检进程组的身份（#927）：它与 task 进程组（PGID…）不是同一个，崩溃在预检窗口时只能靠它认领（#797）。
+	PreCheckPGID   int    `json:"preCheckPgid,omitempty"`
+	PreCheckBootID string `json:"preCheckBootId,omitempty"`
+	PreCheckStart  int64  `json:"preCheckStart,omitempty"`
+	Reaped         bool   `json:"reaped,omitempty"`
 	// AckOwed/AckSent = 欠一条 reaped 回执 / 它是否已送达（cancel 路径才欠）；只许经 Store.MarkAckOwed/MarkAckSent 写：Attempt.writeMeta 整体覆盖会把它冲掉。
 	AckOwed bool `json:"ackOwed,omitempty"`
 	AckSent bool `json:"ackSent,omitempty"`
@@ -118,9 +122,7 @@ type Store struct {
 	// WorkRoot 是系统创建的任务目录根（status.workRoot）。
 	WorkRoot string
 
-	// 同进程活跃日志索引写入者的私有登记（R9-A）：key = logs 目录绝对路径。
-	// 只用于读侧区分「正常活跃的零记录」与「崩溃留下的 header-only」，不是
-	// wire 协议、不跨进程、不落盘。
+	// live 是同进程活跃日志索引写入者的私有登记（R9-A）：key = logs 目录绝对路径，只用于读侧区分「正常活跃的零记录」与「崩溃留下的 header-only」。
 	liveMu sync.Mutex
 	live   map[string]*LogRecorder
 
@@ -140,8 +142,7 @@ const maxLogIndexCursors = 1024
 type logIndexCursor struct {
 	sequence int
 	offset   int64
-	// tail 是 offset 之前 logIndexCursorTailBytes 字节的 sha256：追加不改这些字节，
-	// 截断重建（O_TRUNC）会改，所以它是「索引仍从同一个 offset 续下去」的判据（#810 review 3）。
+	// tail 是 offset 之前 logIndexCursorTailBytes 字节的 sha256：追加不改、截断重建（O_TRUNC）会改，所以它是「索引仍从同一个 offset 续下去」的判据（#810 review 3）。
 	tail [sha256.Size]byte
 }
 
@@ -237,11 +238,8 @@ type Attempt struct {
 	store  *Store
 	dir    string
 	record Record
-	// openIndexPublished 是索引打开器的**私有测试 seam**（生产恒为 nil）：
-	// openLogIndexFS 在把 recorder 登记进 Store 私有 live 表、即对读侧发布
-	// 的那个边界调用它一次。回归测试借此确定性地钉住「已登记、初始化尚未
-	// 完成」的窗口，证明发布发生在 writer 初始化锁内，不靠并发碰撞碰运气。
-	// 它不是 wire 协议、不是公开构造参数、不参与生产行为。
+	// openIndexPublished 是索引打开器的私有测试 seam（生产恒为 nil）：openLogIndexFS 在把 recorder
+	// 登记进 live 表（即对读侧发布）的边界调用一次，用来确定性钉住「已登记、初始化尚未完成」的窗口。
 	openIndexPublished func(*LogRecorder)
 }
 
@@ -435,69 +433,89 @@ func (a *Attempt) SetPGID(pgid int) error {
 	return a.writeMeta()
 }
 
-// OwnsProcessGroup 报告 rec 记下的进程组是否仍是本节点当初启动的那一个。
-//
-// 判据：开机标识相同、leader 的 starttime 相同。leader 自己已退出（/proc/<pgid>
-// 读不到 starttime）或两条对不上都返回 false。**缺身份字段的老记录**（升级前写的
-// meta，BootID 与 LeaderStart 都是空）退回「只看 pgid 存活」的旧判据：pgid>0 且没被
-// 判成复用就返回 true。
-//
-// 它回答的是「能不能证明它就是我的」，不是「还要不要回收」：leader 退出但组里还有
-// 成员时也返回 false，而那种组仍然可以（也应该）被回收，见 ReclaimableGroup。
-func (rec Record) OwnsProcessGroup() bool {
-	if rec.PGID <= 0 {
-		return false
+// SetPreCheckPGID 在 resume 预检 spawn 后落盘该进程组的身份（#927）：它不进 rec.PGID
+// 那条账（task 进程还没 spawn），不落盘则崩溃在预检窗口后孤儿组凭据全无（#797）。
+func (a *Attempt) SetPreCheckPGID(pgid int) error {
+	a.record.PreCheckPGID = pgid
+	a.record.PreCheckBootID = BootID()
+	if start, ok := ProcStartTime(pgid); ok {
+		a.record.PreCheckStart = start
+	} else {
+		a.record.PreCheckStart = 0
 	}
-	if rec.ProcessGroupReused() {
-		return false
-	}
-	if rec.LeaderStart > 0 {
-		start, ok := ProcStartTime(rec.PGID)
-		if !ok || start != rec.LeaderStart {
-			return false
-		}
-	}
-	return true
+	return a.writeMeta()
 }
 
-// ProcessGroupReused 报告 rec 的进程组号**已经被别人占用了**（#797）：开机标识
-// 换了，或同一次开机内 leader 的 starttime 换了。
-//
-// 这两种情况本节点那条执行都已确定不在（boot_id 变了 = 重启过；starttime 变了 =
-// leader 死了、号被回绕复用），记录只能按「已回收」处理，绝不能 kill(-pgid)。
-func (rec Record) ProcessGroupReused() bool {
-	if rec.PGID <= 0 {
-		return false
+// ClearPreCheckPGID 在预检结束后清掉预检组身份（组已被回收或已确认消失）。
+func (a *Attempt) ClearPreCheckPGID() error {
+	if a.record.PreCheckPGID == 0 {
+		return nil
 	}
-	if rec.BootID != "" {
-		if boot := BootID(); boot != "" && boot != rec.BootID {
-			return true
-		}
-	}
-	if rec.LeaderStart > 0 {
-		if start, ok := ProcStartTime(rec.PGID); ok && start != rec.LeaderStart {
-			return true
-		}
-	}
-	return false
+	a.record.PreCheckPGID = 0
+	a.record.PreCheckBootID = ""
+	a.record.PreCheckStart = 0
+	return a.writeMeta()
 }
 
-// ReclaimableGroup 报告 rec 的进程组能否被 kill(-pgid) **安全回收**（#750 的期限收割
-// 用它，而不是 OwnsProcessGroup）。
-//
-// 比 OwnsProcessGroup 宽一档的根据：进程组里还有成员时，内核不会回收这个 pgid
-// （leader 已退出也一样），所以「同一次开机 + 没有 starttime 冲突」已经足够证明
-// 这个组是本节点当初创建的那个。按 OwnsProcessGroup 卡会出事：leader 先死、子进程
-// 忽略 SIGTERM 是保留残渣的典型形态，那种组会被判「认不出身份」而永远不收，槽位
-// 无声泄漏（#797 review）。
-//
-// 仍有防护：boot_id 变了（重启过）或 leader 的 starttime 不同（号被回绕复用）时返回
-// false——那两种情况组已经不是我们的，绝不能 kill。调用方还需确认组真的还活着。
-func (rec Record) ReclaimableGroup() bool {
-	if rec.PGID <= 0 {
-		return false
+// GroupIdentity 是「记录里那个 pgid 现在还是不是本节点的进程组」的判定结果（#927）。
+// 它取代此前的三个谓词（OwnsProcessGroup / ProcessGroupReused / ReclaimableGroup）：
+// 同一批 /proc 事实只算一次，调用方必须显式选一个分支，不许再挑最宽松的谓词蒙过去。
+type GroupIdentity int
+
+const (
+	// GroupNotOurs 是「没有可认领的组」（PGID<=0）。
+	GroupNotOurs GroupIdentity = iota
+	// GroupReused 是「号已经被别人占用了」：开机标识变了，或 leader 的 starttime 变了。
+	// 这两种情况本节点那条执行都已确定不在，绝不能 kill(-pgid)（#797）。
+	GroupReused
+	// GroupReclaimable 是「同一次开机、没有复用证据，但证明不了 leader 还是原来那个」：leader 已退出而组里还有成员（内核不回收非空组的 pgid），可以回收，但别指望 leader 还在（#750 / #797 review）。
+	GroupReclaimable
+	// GroupOwned 是「开机标识与 leader starttime 都对上」：就是本节点当初启动的那个组。
+	// 缺身份字段的老记录（#797 升级前写的 meta）也归这一档：退回「只看 pgid 存活」的旧判据。
+	GroupOwned
+)
+
+// Owned 报告能否证明这个组仍是本节点当初启动的那一个。
+func (id GroupIdentity) Owned() bool { return id == GroupOwned }
+
+// Reused 报告号是否已被别人占用。
+func (id GroupIdentity) Reused() bool { return id == GroupReused }
+
+// Reclaimable 报告这个组能否被 kill(-pgid) 安全回收：期限收割必须用它而不是 Owned，
+// 按 Owned 卡会让「leader 先死、子进程忽略 SIGTERM」的组永久不收、槽位无声泄漏（#797 review）。
+func (id GroupIdentity) Reclaimable() bool { return id == GroupOwned || id == GroupReclaimable }
+
+// GroupIdentity 算 rec 记的进程组现在的身份。
+func (rec Record) GroupIdentity() GroupIdentity {
+	return groupIdentity(rec.PGID, rec.BootID, rec.LeaderStart)
+}
+
+// PreCheckIdentity 算 rec 记的 resume 预检进程组现在的身份（#927）：它不是 task 进程组。
+func (rec Record) PreCheckIdentity() GroupIdentity {
+	return groupIdentity(rec.PreCheckPGID, rec.PreCheckBootID, rec.PreCheckStart)
+}
+
+func groupIdentity(pgid int, bootID string, leaderStart int64) GroupIdentity {
+	if pgid <= 0 {
+		return GroupNotOurs
 	}
-	return !rec.ProcessGroupReused()
+	if bootID != "" {
+		if boot := BootID(); boot != "" && boot != bootID {
+			return GroupReused
+		}
+	}
+	if leaderStart > 0 {
+		start, ok := ProcStartTime(pgid)
+		switch {
+		case !ok:
+			return GroupReclaimable
+		case start != leaderStart:
+			return GroupReused
+		default:
+			return GroupOwned
+		}
+	}
+	return GroupOwned
 }
 
 // SetReaped 在 Finish 前记录回收事实（Finish 会一起落盘）。

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/execenv"
+	"github.com/zzjcool/anotify/cmd/anode/internal/resultstore"
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -192,5 +193,59 @@ func TestResumePreCheckBothStreamsNoRace(t *testing.T) {
 		if !strings.Contains(res.Result.Error.Message, want) {
 			t.Fatalf("两个流的输出都要进失败消息（%q 缺失）：%q", want, res.Result.Error.Message)
 		}
+	}
+}
+
+// TestResumePreCheckGroupIsPersistedWhileRunning 钉住 #927 验收 3：预检进程组必须进 meta
+// （它不在 rec.PGID 那条账上），否则崩溃在这个窗口后没有任何记录能认领孤儿组（#797）。
+func TestResumePreCheckGroupIsPersistedWhileRunning(t *testing.T) {
+	h := newHarness(t)
+	a, digest := resumeArtifact(t, h, "sleep 0.5; exit 3")
+
+	h.dispatchResume("t1", 1, a, digest, true)
+	h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+	h.grant("t1", 1, "lease-1", "token-1")
+
+	var seen resultstore.Record
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		recs, err := h.results.UnreapedRecords()
+		if err != nil {
+			t.Fatalf("UnreapedRecords: %v", err)
+		}
+		for _, rec := range recs {
+			if rec.TaskID == "t1" && rec.PreCheckPGID > 0 {
+				seen = rec
+			}
+		}
+		if seen.PreCheckPGID > 0 {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatal("预检进程组没进 meta：崩溃后无凭据认领（#927）")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if id := seen.PreCheckIdentity(); !id.Reclaimable() {
+		t.Fatalf("落盘的预检组身份必须可回收：%v %+v", id, seen)
+	}
+
+	h.result(t, "t1")
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		recs, _ := h.results.UnreapedRecords()
+		pending := false
+		for _, rec := range recs {
+			if rec.TaskID == "t1" && rec.PreCheckPGID != 0 {
+				pending = true
+			}
+		}
+		if !pending {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatal("预检结束后必须清掉预检组身份（否则回收会去追一个已经消失的号）")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
