@@ -39,7 +39,7 @@ export const NO_E2E_IMPACT = [
 	{ glob: "scripts/check_*.py", why: "静态检查脚本本身（python 版）" },
 	{ glob: "scripts/*.test.mjs", why: "node 单测；不被任何 e2e 套件执行" },
 	{ glob: "scripts/ws_test.mjs", why: "独立的 WS 手工验证脚本，不在 e2e 注册表里" },
-	{ glob: "scripts/ui-audit-mobile.mjs", why: "手机端取数脚本，产物不进 e2e 断言" },
+	{ glob: "scripts/ui-audit-mobile.mjs", why: "手机端取数脚本（入口：make audit-mobile），产物不进 e2e 断言" },
 	{ glob: "scripts/integration.sh", why: "对着已启动服务的集成脚本，与 e2e 编排无关" },
 	{ glob: "scripts/mock.sh", why: "本地 mock 服务启动脚本，e2e 不用它" },
 	{ glob: "scripts/dev.sh", why: "开发环境脚本，e2e 不用它" },
@@ -161,7 +161,7 @@ export const SUITE_SURFACES = {
 		why: "#476 节点页/命名空间页的可视化 vars：表格数据 = effectiveVars + requires.values，保存只走 PUT …/yaml（真 server + 真 Chrome，零 /config 写）；文档文本的序列化器是 web/yamldoc.js（#473），改它就会改变这两个页面的写面。" +
 			"#631 命名空间列表：创建弹层的 slug 校验/重名 409、非空删除的阻塞清单 → 输入名字级联、删掉当前范围后的 localStorage 自愈",
 		pages: ["node", "namespace", "namespaces"],
-		paths: ["web/vars-table.js", "web/namespace-list.js", "web/yamldoc.js", "internal/server/resource_namespace_yaml.go"],
+		paths: ["web/vars-table.js", "web/vars-view.js", "web/namespace-list.js", "web/yamldoc.js", "internal/server/resource_namespace_yaml.go"],
 	},
 	i18n: {
 		why: "全部页面 × 4 语言的本地化 AC（批次遍历 PAGES）",

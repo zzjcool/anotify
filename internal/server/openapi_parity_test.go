@@ -2849,18 +2849,18 @@ var nodeTokenRegistration = map[string]struct {
 	},
 	"GET /v1/node/binary": {
 		Handler:  "agentBinaryHandler",
-		AuthFile: "internal/server/agent_binary.go",
-		Witness:  "internal/server/agent_binary.go:GetNodeByTokenHash",
+		AuthFile: "internal/server/node_auth.go",
+		Witness:  "internal/server/node_auth.go:GetNodeByTokenHash",
 	},
 	"PUT /v1/node/tasks/{taskId}/artifacts/{sha256}": {
 		Handler:  "newArtifactUploadHandler",
-		AuthFile: "internal/server/artifact_upload.go",
-		Witness:  "internal/server/artifact_upload.go:GetNodeByTokenHash",
+		AuthFile: "internal/server/node_auth.go",
+		Witness:  "internal/server/node_auth.go:GetNodeByTokenHash",
 	},
 	"GET /v1/node/capabilities/{digest}": {
 		Handler:  "newNodeCapabilityContentHandler",
-		AuthFile: "internal/server/node_capability.go",
-		Witness:  "internal/server/node_capability.go:GetNodeByTokenHash",
+		AuthFile: "internal/server/node_auth.go",
+		Witness:  "internal/server/node_auth.go:GetNodeByTokenHash",
 	},
 }
 
@@ -2896,7 +2896,7 @@ var consoleKeyRegistration = map[string]struct {
 	"POST /v1/namespaces/{namespace}/events": {
 		Handler:  "eventH",
 		AuthFile: "internal/api/events.go",
-		Tokens:   []string{"Authenticate", "ScopeNotifySend"},
+		Tokens:   []string{"BearerToken", "ValidateKey", "ScopeNotifySend"},
 	},
 }
 
@@ -2905,8 +2905,8 @@ var securitySchemeWitness = map[string][]string{
 	"session":      {"internal/auth/session.go:Middleware"},
 	"adminSession": {"internal/auth/admin.go:AdminMiddleware", "internal/auth/session.go:Middleware"},
 	"consoleKey":   {"internal/auth/apikey.go:ValidateKey", "internal/api/events.go:EventHandler"},
-	"nodeToken":    {"internal/authn/authn.go:BearerToken"},
-	"taskToken":    {"internal/authn/authn.go:BearerToken"},
+	"nodeToken":    {"internal/protocol/emit.go:BearerToken"},
+	"taskToken":    {"internal/protocol/emit.go:BearerToken"},
 }
 
 // securityRegistrationProblems 对账「spec 的 security 方案」与「注册语句里出现的鉴权标识」。
@@ -5022,8 +5022,8 @@ var headerReadMethods = map[string]bool{"Get": true, "Values": true}
 // headerParamDirs 是 header 读取点的扫描根（相对仓库根；本测试的工作目录是 internal/server）。
 //
 // 扫 `internal/` 而不是只扫 `internal/server`：handler 常常把读取包在共享 helper 里 ——
-// `Authorization` 的读取点在 internal/authn/authn.go 与 internal/auth/apikey.go（handler
-// 里只写 `authn.BearerToken(r)`）。只扫 server 包会把这类真实现误判成「没人读」。
+// `Authorization` 的读取点分布在 internal/server 的节点端点与 internal/api 的 events 入口
+// （`r.Header.Get("Authorization")` → `authn.BearerToken`）。只扫 server 包会把这类真实现误判成「没人读」。
 //
 // 刻意**不**扫 `cmd/`：那里是节点侧客户端 / CLI（`cmd/anode` 的 emit 网关读/写的是**自己
 // 出站请求**的头）。把客户端读取当成「服务端实现了这个请求头」就是假绿 —— 服务端可能根本

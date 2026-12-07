@@ -27,7 +27,7 @@ func newTaskDecisionHandler(db *store.DB, log *slog.Logger) *taskDecisionHandler
 func (h *taskDecisionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	taskID := r.PathValue("taskId")
-	token := authn.BearerToken(r)
+	token := authn.BearerToken(r.Header.Get("Authorization"))
 	if token == "" {
 		writeStatus(w, http.StatusUnauthorized, protocol.ReasonTokenInvalid,
 			"缺少 Authorization: Bearer <decision token>", nil)

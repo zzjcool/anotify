@@ -541,11 +541,8 @@ function showActionError(src,err){
     await load();box.replaceChildren(el("p","field-hint",t("confirm_again")));
   }));
 }
-let SOURCES=[], CAPS=[];
-let loaded=false, editHandled=false;
-/* #377：首屏只拉一页（≤20 条），DOM 不随总条数线性增长；
-   「加载更多」翻下一页，搜索只在已加载的页上本地过滤。
-   #585：`q` / `pages` 写进 URL —— 返回、后退、刷新、分享链接都看到同一份筛选与已加载深度。 */
+let CAPS=[];
+let editHandled=false;
 const SOURCES_PAGE=20;
 const state=A.listState({
   page:"sources.html",
@@ -553,36 +550,35 @@ const state=A.listState({
   defaults:{pages:"1"},
   bind:{q:"src-search"}
 });
-let SOURCES_CURSOR="", SOURCES_MORE=false, SOURCE_QUERY=state.get("q"), SOURCES_PAGES=1;
+let SOURCE_QUERY=state.get("q");
+const sources=A.pagedList({
+  fetch:async(cursor)=>{
+    await A.ensureScope();
+    const qs=new URLSearchParams({limit:String(SOURCES_PAGE)});
+    if(cursor)qs.set("continue",cursor);
+    const res=await A.api(A.nsPath("sources")+"?"+qs.toString());
+    if(!res || !Array.isArray(res.items))throw new Error(A.t("common.request_failed"));
+    return {items:res.items,cursor:res.metadata && typeof res.metadata.continue==="string" ? res.metadata.continue : ""};
+  },
+  keyOf:(src)=>src.metadata.name,
+  errorBox:()=>$("action-error"),
+  state,
+  onChange:render,
+  onBusy:(flag)=>{const btn=$("src-load-more");if(btn)btn.disabled=flag;},
+});
 A.mountLayout({
   active:"sources",title:A.t("sources.title")
 });
-async function fetchSourcePage(cursor){
-  await A.ensureScope();
-  const qs=new URLSearchParams({limit:String(SOURCES_PAGE)});
-  if(cursor)qs.set("continue",cursor);
-  const res=await A.api(A.nsPath("sources")+"?"+qs.toString());
-  if(!res || !Array.isArray(res.items))throw new Error(A.t("common.request_failed"));
-  const cont=res.metadata && typeof res.metadata.continue==="string" ? res.metadata.continue : "";
-  return {items:res.items,cursor:cont};
-}
 async function load(){
   try{
     await initScope();
-    const [first,caps]=await Promise.all([fetchSourcePage(""),A.nsList("capabilities")]);
-    SOURCES=first.items;
-    SOURCES_CURSOR=first.cursor;
-    SOURCES_MORE=!!first.cursor;
+    const [caps]=await Promise.all([A.nsList("capabilities"),sources.load()]);
     CAPS=caps.items;
-    loaded=true;
-    render();
-    SOURCES_PAGES=await A.replayPages(state.get("pages"),loadMoreSources);
-    state.set("pages",String(SOURCES_PAGES));
     const edit=new URLSearchParams(location.search).get("edit");
     if(edit && !editHandled){
       editHandled=true;
-      let src=SOURCES.find(s=>s.metadata.name===edit);
-      if(!src && SOURCES_MORE){
+      let src=sources.items.find(s=>s.metadata.name===edit);
+      if(!src && sources.more){
         /* 深链目标不在第一页：单对象读，?edit= 的行为与分页无关（e2e 锚点不变）。 */
         try{ src=await A.nsApi("sources",edit); }catch(err){ src=null; }
       }
@@ -596,34 +592,10 @@ async function load(){
     $("src-list-skel").classList.add("hidden");
   }
 }
-async function loadMoreSources(){
-  if(!SOURCES_MORE)return false;
-  const btn=$("src-load-more");
-  if(btn)btn.disabled=true;
-  try{
-    const next=await fetchSourcePage(SOURCES_CURSOR);
-    const seen=new Set(SOURCES.map(s=>s.metadata.name));
-    for(const item of next.items){
-      if(seen.has(item.metadata.name))continue;
-      SOURCES.push(item);
-      seen.add(item.metadata.name);
-    }
-    SOURCES_CURSOR=next.cursor;
-    SOURCES_MORE=!!next.cursor;
-    SOURCES_PAGES++;
-    state.set("pages",String(SOURCES_PAGES));
-    render();
-    return true;
-  }catch(err){
-    if(btn)btn.disabled=false;
-    $("action-error").replaceChildren(A.loadErrorNode(err,()=>loadMoreSources()));
-    return false;
-  }
-}
 function visibleSources(){
   const q=SOURCE_QUERY.trim().toLowerCase();
-  if(!q)return SOURCES;
-  return SOURCES.filter(src=>{
+  if(!q)return sources.items;
+  return sources.items.filter(src=>{
     const m=A.model.source(src);
     return [m.name,m.displayName,m.kind,A.sourceKindLabel(m.kind),...m.targets.map(x=>x.capability)].filter(Boolean).join(" ").toLowerCase().includes(q);
   });
@@ -631,7 +603,7 @@ function visibleSources(){
 function render(){
   $("src-list").replaceChildren();
   const rows=visibleSources();
-  if(!SOURCES.length){
+  if(!sources.items.length){
     const box=el("div","empty");
     box.append(
       el("div","src-empty-title",A.t("sources.empty_title")),
@@ -704,12 +676,12 @@ function render(){
     row.append(head,kv,more);
     $("src-list").append(row);
   }
-  if(SOURCES_MORE){
+  if(sources.more){
     const wrap=el("div","src-more-wrap");
     const more=el("button","btn btn-ghost",A.t("paging.load_more"));
     more.id="src-load-more";
     more.type="button";
-    more.onclick=loadMoreSources;
+    more.onclick=()=>sources.loadMore();
     wrap.append(more);
     $("src-list").append(wrap);
   }

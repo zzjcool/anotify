@@ -5382,7 +5382,11 @@
 	on("GET", /^\/v1\/capability-templates$/, () => json({ templates: mockTemplates() }));
 
 	// ===== API Keys（保留域）=====
-	on("GET", /^\/v1\/keys$/, () => json({ keys: clone(state.keys) }));
+	on("GET", /^\/v1\/keys$/, (ctx) => {
+		const page = pageFacts(state.keys, ctx.query, JSON.stringify(["keys"]));
+		if (page.err) return page.err;
+		return json({ keys: clone(page.items), count: page.items.length, continue: page.metadata.continue });
+	});
 
 	on("POST", /^\/v1\/keys$/, (ctx) => {
 		const b = ctx.body || {};

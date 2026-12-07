@@ -46,10 +46,10 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build anode manifest fe check-wire-fields check-agents sitegen test bench bench-dispatch run dev docker docker-anode docker-run up down push integration tunnel keys dev-env dev-up dev-down dev-reset dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port test-repeat check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-comment-density check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-affected e2e-affected plan-affected test-frontend fe-clean check-pr-comments check-guard-manifest
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest
 
 help: ## 显示帮助
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
 sitegen: check-classes check-tailwind check-graph-access ## 构建期静态站点生成：web-src/（layouts+pages+locales）→ web/*.html + i18n js
 	go run ./cmd/sitegen -src web-src -out web -langs $(LANGS) $(if $(VERSION),-version '$(VERSION)',)
@@ -60,6 +60,12 @@ check-classes: ## 前端死类守卫：校验 web-src 里每个 class 都落在�
 check-agents: ## 模块约定检查：AGENTS.md 的 path:line 引用 / 索引表 / 行数预算（防文档漂移）
 	@node scripts/check-agents.mjs --self-test
 	@node scripts/check-agents.mjs
+
+# @guard scripts/check-makefile.mjs#PHONY_MISSING
+# @guard scripts/check-makefile.mjs#HELP_HIDDEN
+check-makefile: ## Makefile 结构：.PHONY 全覆盖 / 幽灵项 / make help 可见性 / 递归 make 引用 / 构建命令只一份
+	@node scripts/check-makefile.mjs --self-test
+	@node scripts/check-makefile.mjs
 
 check-module-capabilities: ## 模块能力：每模块一个 implement-<area>，由 .anotify/modules.json 生成
 	@node scripts/gen-module-capabilities.mjs --check
@@ -258,16 +264,39 @@ fe-clean: ## 清掉前端生成物（web/*.html + 语言目录 + i18n js + dist�
 # 生产单二进制加 -tags embeddist，且依赖本目标先跑的 fe。
 # v4 只有两个产品二进制：中枢 anotify（server，内嵌前端）与节点 anode。
 # VERSION_LDFLAGS / ANODE_LDFLAGS 让两者报同一份构建事实（版本 + commit）。
+# 构建命令行只有这一份（#936）：`make build` / `make ci` / e2e 都走这里的 define，
+# 输出目录由参数给。各抄一份时会分叉 —— e2e 那份就曾不带 ldflags，版本恒为 dev（#960）。
+E2E_BIN_DIR ?= .e2e-bin
+# @guard scripts/check-makefile.mjs#BUILD_DUP
+define build_server
+	go build -trimpath -ldflags="-s -w $(VERSION_LDFLAGS)" -tags embeddist -o $(1)/anotify ./cmd/server
+endef
+define build_devseed
+	go build -trimpath -ldflags="-s -w $(VERSION_LDFLAGS)" -o $(1)/devseed ./cmd/devseed
+endef
+define build_anode
+	go build -trimpath -ldflags="-s -w $(ANODE_LDFLAGS)" -o $(1)/$(ANODE_OUT) ./cmd/anode
+endef
+
+# 顺序 recipe 而不是同级前置（#936）：并行构建时同级前置会在 fe 产出 dist 之前起 build-server。
 build: fe ## 构建生产二进制：anotify（server，内嵌指纹前端）+ anode（节点）
-	go build -trimpath -ldflags="-s -w $(VERSION_LDFLAGS)" -tags embeddist -o anotify ./cmd/server
-	$(MAKE) --no-print-directory anode
+	$(MAKE) --no-print-directory build-server anode
 	@echo "✅ anotify + $(ANODE_OUT) 已构建（$(VERSION_LABEL)）"
+
+build-server: ## 只构建中枢二进制 anotify（不跑 fe —— ci 自己会跑 fe）
+	$(call build_server,.)
 
 # anode 单独一个目标：它跑在**用户机器**上，不该为了它去构建前端产物（make build 会跑 fe）。
 # 中枢镜像把它当作升级源（GET /v1/node/binary，契约 agent.yaml）发给节点，所以必须带
 # 同一份版本信息——否则节点升级上来以后 hello 里报的还是 dev，控制台永远显示「过期」。
 anode: ## 构建节点二进制 anode（带版本信息；输出名 ANODE_OUT，缺省 ./anode）
-	go build -trimpath -ldflags="-s -w $(ANODE_LDFLAGS)" -o $(ANODE_OUT) ./cmd/anode
+	$(call build_anode,.)
+
+e2e-bins: ## 把 e2e 要的三个二进制建到 .e2e-bin（供 scripts/e2e/run_all.sh 调用；命令仍只有上面一份）
+	@test -d internal/server/dist || { echo "✗ e2e-bins 需要前端产物 internal/server/dist（-tags embeddist 的 //go:embed all:dist）—— 先跑 make fe"; exit 1; }
+	$(call build_server,$(E2E_BIN_DIR))
+	$(call build_devseed,$(E2E_BIN_DIR))
+	$(call build_anode,$(E2E_BIN_DIR))
 
 # 产物对账：issue #334 要求「make build 产物 manifest 可对账」——二进制 sha256、
 # git sha、五份 spec 的合并 hash、前端指纹（dist/manifest.json）各一行，便于和
@@ -437,11 +466,12 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	$(MAKE) test-frontend-v4
 	$(MAKE) check-secrets
 	go build ./...
+	$(MAKE) check-makefile
 	@# 节点 CLI 的可发现面（#334）：手册/安装脚本里的子命令与 flag 必须能在真 anode 里找到，
 	@# 且 --version 的 JSON 与注入值一致。写错一个 flag，这里就红。
 	$(MAKE) check-anode-skill
-	go build -trimpath -ldflags="-s -w $(VERSION_LDFLAGS)" -tags embeddist -o anotify ./cmd/server
-	go build -trimpath -ldflags="-s -w $(ANODE_LDFLAGS)" -o $(ANODE_OUT) ./cmd/anode
+	$(MAKE) build-server
+	$(MAKE) anode
 	@# 单测外面套一层临时目录守卫（#326）：给被包命令一个私有 TMPDIR，跑完
 	@# 断言这个私有目录里没有 anotify-* 残留。用归因隔离而不是直接比对 /tmp ——
 	@# 本机可能同时有别的 e2e / 测试在跑（并行子 agent、另一个 worktree 的
@@ -465,12 +495,28 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	@# v4 的安装面是 scripts/install-anode.sh（只下载/校验，安装逻辑在 cmd/anode install），由
 	@# `go test ./cmd/anode/...` 与 `make check-anode-skill` 覆盖。
 
+# doctor：把「机器不做的事」打印出来（#936）。它不是又一份文档：清单本体就在下面两条
+# 标记之间，`make doctor` 用 sed 取这两行之间的正文打印，marker 被改坏就报错（不静默清空）。
+# 每条都带真命令与判据，所以看到清单的人能当场补上自己跳过的那一步。
+# doctor: 本仓机器不做的清单（ci 与 pr-ready 都不跑）：
+#   · 真基准数字：ci 只跑 1x 冒烟（编译得过 + 夹具还能派出任务）；要数字就 `make bench` / `make bench-dispatch`
+#   · 手机端布局：触控热区 / iOS 聚焦缩放 / 横滚是几何事实，没有任何必跑路径在跑它；跑 `make audit-mobile`（先 `make mock`）
+#   · 全量 e2e：PR 只跑 `make e2e-affected`，全量在 nightly / full-ci；合并前想全量就 `make e2e`
+#   · pre-commit 钩子：只能人手装一次 `make hooks`（已存在别人的钩子时它要求手工合并一行）
+#   · 视觉观感（dark/light 截图）：只有人眼；自动化只量对比度与几何（`make check-contrast` 与 e2e）
+# /doctor
+doctor: ## 打印「机器不做」清单（每条带命令与判据；接在 pr-ready 的输出里，不阻断）
+	@out=$$(sed -n '/^# doctor:/,/^# \/doctor/p' $(MAKEFILE_LIST) | sed -n 's/^#   //p'); \
+	if [ -z "$$out" ]; then echo "❌ doctor 清单为空（Makefile 里的 doctor 注释标记被改坏）"; exit 1; fi; \
+	printf '本仓有 %s 件事机器不做：\n%s\n' "$$(printf '%s\n' "$$out" | wc -l | tr -d ' ')" "$$out"
+
 # 推送 / 开 PR 前的唯一放行口。内环可以只跑相关包的 go test，但那不是放行条件：
 # GitHub 的 PR 跑的是合并后整棵树上的 make ci + affected e2e，缺任一条都会在 CI 才红
 #（注释棘轮、check-affected-map、test-frontend-v4 都在 make ci 里，不在包测试里）。
 # 退出码必须是 make 的：`make pr-ready 2>&1 | tail` 的 $? 是 tail 的，会把 Error 2 记成 0。
 # 调用前工作区必须已经包含 origin/main（git merge-base --is-ancestor），否则本地绿的是另一棵树。
 pr-ready: ## 推送前放行：make ci + 按改动选择的 e2e（与 GitHub PR 的两条检查相同；不含 nightly 全量）
+	-@$(MAKE) --no-print-directory doctor
 	$(MAKE) ci
 	$(MAKE) e2e-affected
 
@@ -524,6 +570,9 @@ mock-local: check-classes sitegen ## 同上，但不起隧道（只本机访问�
 fe-preview: mock ## mock 的同义词（兼容旧写法）
 fe-preview-port: ## 同 mock，指定端口（用法：make mock MOCK_PORT=7789）
 	@MOCK_PORT=$(MOCK_PORT) MOCK_BIND=$(MOCK_BIND) ./scripts/mock.sh
+
+audit-mobile: ## 手机端布局审计：输入框字号 / 触控热区 / 横滚 / 丢失元素（先 make mock；AUDIT_ARGS 透传）
+	@BASE=$(or $(AUDIT_BASE),$(BASE),http://127.0.0.1:$(MOCK_PORT)) node scripts/ui-audit-mobile.mjs $(AUDIT_ARGS)
 
 integration: ## 集成测试（需服务已在 PORT 运行）
 	BASE=http://localhost:$(PORT) ./scripts/integration.sh

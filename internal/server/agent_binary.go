@@ -10,7 +10,6 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/zzjcool/anotify/internal/authn"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -120,28 +119,26 @@ type agentBinaryHandler struct {
 // `HEAD`，其余方法由 `/v1/` 兜底回 405 + `GET, HEAD`；handler 内再判一次会只把 `GET`
 // 写进 Allow 却按 405 拒 HEAD，与兜底自相矛盾（#600 review）。
 func (h *agentBinaryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	token := authn.BearerToken(r)
-	if token == "" {
+	node, err := requireNode(r.Context(), h.db, r.Header.Get("Authorization"))
+	switch {
+	case errors.Is(err, errNodeTokenMissing):
 		// token 本身绝不进日志（它是节点的全部凭据）；只记来源地址。
 		slog.Warn("agent binary download rejected: missing node token",
 			"event", "agent.binary.auth_failed",
-			"reason", "missing_node_token",
+			"reason", nodeTokenMissing,
 			"ip", r.RemoteAddr,
 		)
-		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, "missing_node_token", nil)
+		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, nodeTokenMissing, nil)
 		return
-	}
-	node, err := h.db.GetNodeByTokenHash(r.Context(), store.HashNodeToken(token))
-	if err != nil {
-		// 查询失败（含 token 不匹配）一律 401：不区分「令牌不存在」与「库出错」，
-		// 细节进服务端日志，响应体只说「这个令牌不能用」。
+	case err != nil:
+		// 查询失败（含 token 不匹配）一律 401，细节进服务端日志。
 		slog.Warn("agent binary download rejected: unknown node token",
 			"event", "agent.binary.auth_failed",
-			"reason", "invalid_node_token",
+			"reason", nodeTokenInvalid,
 			"error", err.Error(),
 			"ip", r.RemoteAddr,
 		)
-		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, "invalid_node_token", nil)
+		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, nodeTokenInvalid, nil)
 		return
 	}
 
