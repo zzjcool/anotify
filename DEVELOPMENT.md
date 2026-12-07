@@ -506,7 +506,7 @@ make test-repeat      # 合并前/夜间：go test ./... -shuffle=on -count=2（
 
 ### Go 单测：`-shuffle`、重复跑与 flaky 处置
 
-`-shuffle=on` 是**默认**：`make test` = `go test ./... -count=1 -shuffle=on`，
+`-shuffle=on` 是**默认**：`make test` 里的 `go test` 部分 = `go test ./... -count=1 -shuffle=on`（前面还有一步 `make check-dist-fresh`），
 `make test-repeat` = `go test ./... -shuffle=on -count=2`（合并前 / 夜间）。理由：
 
 - Go **默认固定**测试顺序，于是「用例 A 留下的全局状态只有 B 看得见」这类顺序耦合在
@@ -784,7 +784,7 @@ make build           # 构建两个产品二进制（anotify 指纹+embed；anod
 make manifest        # 构建 + 打印对账信息（二进制 sha256 / git sha / spec hash / 前端指纹）
 make anode           # 只编节点二进制（./anode）
 make dev             # 开发模式：server + devseed +（有 .dev-anode/anode.yaml 时的）本机节点
-make test            # Go 单测（go test ./... -shuffle=on -count=1；默认不嵌入 dist）
+make test            # Go 单测（go test ./... -shuffle=on -count=1）；先 make check-dist-fresh：缺 dist 先 make fe，SKIP_DIST=1 才跳过
 make test-repeat     # 合并前/夜间：-shuffle=on -count=2，专治顺序相关 flake
 make ci              # PR 快门禁：契约 + 棘轮 + lint + fe + 单测 + 基准冒烟（不含 e2e）
 make pr-ready        # 推送前放行：make ci + make e2e-affected（先合入 origin/main）

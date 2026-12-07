@@ -42,8 +42,8 @@ gh run list --limit 8   # main 上 ci 连续 failure，docker 才是 success
 | 缝隙 | 事故次数 | 代表证据 | 为什么人肉 review 拦不住 |
 |---|---|---|---|
 | ① 门禁测错了对象（假绿） | ≥6 | 陈旧 dist 假绿 `22d14d47`/`1256350f`；扫骨架屏 `84dee2d5`；空转扫登录页 `18f32d82`；单次读数当几何事实 `44184536` | 「绿」与「没检查」同形 |
-| ② 门禁自己有口子 | ≥5 | `-run` 匹配不到即 exit 0（`check_contract.py:384` 事后补）；`check-wire-fields.mjs:62` YAML 解析失败 `continue`；`openapi_parity_test.go:4329` 只对账 `in: query`；`pageerror` 不进退出码 `37bbef09`；`make ci 2>&1 | tail` 的退出码来自 `tail`（实测把 `Error 2` 记成 exit 0） | 口子本身不会报错 |
-| ③ 静默跳过 / 静默豁免 | ≥5 | `t.Skip` on dist（`static_test.go:120/166/1292`）；`waitForAppReady` 超时只 warn（`harness.mjs:335`）；`KNOWN_DEAD` 9 条无期限（`check-wire-fields.mjs:93`） | skip 永远是绿的 |
+| ② 门禁自己有口子 | ≥5 | `-run` 匹配不到即 exit 0（`check_contract.py:384` 事后补）；`check-wire-fields.mjs` YAML 解析失败 `continue`（#965 已改成 fail-closed）；`openapi_parity_test.go:4329` 只对账 `in: query`；`pageerror` 不进退出码 `37bbef09`；`make ci 2>&1 | tail` 的退出码来自 `tail`（实测把 `Error 2` 记成 exit 0） | 口子本身不会报错 |
+| ③ 静默跳过 / 静默豁免 | ≥5 | `t.Skip` on dist（`static_test.go`，#965 改成默认 `t.Fatalf`，只剩显式 `SKIP_DIST=1`）；`waitForAppReady` 超时只 warn（`harness.mjs:335`）；`KNOWN_DEAD` 8 条无期限（`check-wire-fields.mjs`） | skip 永远是绿的 |
 | ④ 结构件被「写了等于没写」 | ≥8 | CSS 丢两个 `}` 整段被吞（`fdba2013`）；safe-area 被后置规则覆盖 + 选择器从未命中（`11120c23`）；默认态只写在 `@media` 里（`13addbdf`） | 静态看不出来，只能靠真机几何 |
 | ⑤ 同一事实两处各自演化 | ≥12 | 打码 3 个 walker 分叉（9 个 fix，#356）；前端读服务端不发字段（`ef0a773b` 一次 6 个）；契约文本把修好的 bug 诱导回来（`189a57f3`） | 单点看都对，缝在中间 |
 
@@ -62,7 +62,7 @@ gh run list --limit 8   # main 上 ci 连续 failure，docker 才是 success
 
 | L6 | `scripts/check-secrets.mjs` | GitHub 上的 `GitGuardian Security Checks` 是**服务端 App**：推上去之后才扫 PR diff，本地 `git commit` 时无感。本仓的秘密面又很具体（`install.json`/`anode.yaml` 里的令牌、VAPID 私钥、`docs/` 里的示例命令） | PEM 私钥块 / 供应商形状（`ghp_`、`AKIA`、`sk-`…）/ 本仓令牌形状（`token:` + ≥32 字符字面量、`Bearer`）/ 被跟踪的 `.env`、`*.pem`、`id_*`。**不做熵检测**（夹具里全是假令牌）；`ALLOWLIST` 每条带理由且过期即红；`--staged` 供 pre-commit。**首次提交就自证了一次**：默认模式只扫**被跟踪**文件，于是它把自己的 self-test 夹具当成泄漏——已把夹具改成运行时拼接（源码里不留秘密形状）。这与 L5 那个「未跟踪文档漏扫」是同一类不对称 | `make ci` + `make hooks` |
 | L7 | `Makefile` 的 `lint-go` | Go 侧原先只有 `gofmt` + `go vet`；AGENTS.md §3 写的「包注释」「`%w` 包装」两条纪律**无机检**（实测 `%v` 包 err 为 0 处、3 个包缺包注释、staticcheck SA 类 5 条） | gofmt + 包注释（`go list -f '{{if not .Doc}}'`）+ vet + `staticcheck -checks=SA*,U1000`（正确性类 + 未使用符号；`U1000` 已清零后再开，见 backlog #14；`S*`/`ST*` 噪声大仍另立项） | `make ci` |
-| L8 | `scripts/dist-stamp.mjs` | 陈旧 dist 假绿 `22d14d47` / `1256350f` / 一次波末假绿（`run_all.sh:31-43` 只在 dist 缺失或为空时才重建 ⇒ 改了 `web-src/` 却忘了 `make fe` 时，e2e 验的是上一轮的前端产物） | 对输入面（`web-src/**` + `api/*.yaml` + `web/` 的 git 源文件，**不含** `internal/server/dist` 自己）逐个 sha256 → `dist/.source-stamp`；`--check` 重算并逐条列出变动/新增/删除（路径 + 旧前 8 位 → 新前 8 位）；stamp 缺失、输入面解析为空、stamp 字段与 digests 不自洽一律判红；二进制照算（字体/图标变 dist 就变），超上限的大文件跳过但打印计数（不静默） | `make fe`（写）+ `make check-dist-fresh` / `scripts/e2e/run_all.sh` 前置（验） |
+| L8 | `scripts/dist-stamp.mjs` | 陈旧 dist 假绿 `22d14d47` / `1256350f` / 一次波末假绿（`run_all.sh:31-43` 只在 dist 缺失或为空时才重建 ⇒ 改了 `web-src/` 却忘了 `make fe` 时，e2e 验的是上一轮的前端产物） | 对输入面（`web-src/**` + `api/*.yaml` + `web/` 的 git 源文件，**不含** `internal/server/dist` 自己）逐个 sha256 → `dist/.source-stamp`；`--check` 重算并逐条列出变动/新增/删除（路径 + 旧前 8 位 → 新前 8 位）；stamp 缺失、输入面解析为空、stamp 字段与 digests 不自洽一律判红；二进制照算（字体/图标变 dist 就变），超上限的大文件跳过但打印计数（不静默） | `make fe`（写）+ `make check-dist-fresh` / `make test` / `scripts/e2e/run_all.sh` 前置（验） |
 | L9 | `scripts/check-ui-copy.mjs` | `9ec8afff`（PR #447）节点页挂着「命名空间与系统配置不在这页…已迁到…」，用户看到直接问「搞笑吧？你没有审核出来吗？」——但这类文案不只一处，而且**旧门禁完全没有抓它的面**：`check-i18n-keys` 只验 key 在不在、e2e 只验页面 200，于是任何旁白都能绿到生产。`#458` 补的第二个面：散文也会直接写在页面模板里（「写给维护者与排障者」当时就在 docs 页的 `<p>` 里），只扫 locale = 漏一半 | ①扫 `web-src/locales/*.yaml` 的**值**；②扫 `web-src/pages/*.html` 的**文本节点**——排除 HTML 注释、`<script>`/`<style>` 内容、标签（属性名/属性值/类名）、`{{…}}` 表达式，以及没被 layout `{{block}}` 接进渲染树的 define 体（sitegen 只执行 `__layout__`）。5 类高危特征 = 迁移叙述 / 对照内部实现（工单号、`v4`、`docs/`、构建命令）/ 对开发者喊话 / 历史形态对照 / TODO。词表**窄而准**：宽带扫定稿前在现有 locale 上实测命中 0 条；被故意排除的误报词（`make test`、`移行`、`旧 `、`XXX`）逐条记在脚本头注释里。行内豁免 `# ui-copy-ok: <理由>`（locale 值）/ `<!-- ui-copy-ok: <理由> -->`（页面），理由必填。反假绿：locale 文件/值、页面/文本节点四个下限（页面扫到 0 条不许算绿）；`--self-test` 红 / 绿 / 豁免样例（条数看它自己的输出：写死在文档里会过期；绿样例钉住抽到的节点数）+ 反向证明 **#470 扩面（同一条线上的下一段）**：`#479` 清掉 CAS/resourceVersion 那批之后，同一句式仍以「端点路径 / wire 字段名」的形态活着（`metadata.name`、`config.payloadSchema`、`deliveryId`、`形如 /v1/hooks/src_xxx`）。三条**散文**规则补上：R1 方法名+端点、R2 `CAS`/`resourceVersion`、R3 端点路径与 wire 字段名；每条带 `minHits` 常量并在 `--self-test` 里断言（正则写坏成永不命中 → 自测红；真实语料修完后命中必为 0，所以下限钉在红样例上，每次打印实测值）。「散文」判据窄到只认句子：中文/日文有汉字即算，拉丁要 ≥3 词且先剔除端点路径与 `{占位}` ——纯端点值（表格一格 `POST /v1/…`）与纯字段名标签放行，`409：版本旧了先重载` 这类用户真会看到的状态码照留。豁免按**文件级白名单**（`web-src/pages/docs.html`；locale 值只在「key 的全部静态引用点都落在白名单文件」时豁免，多一个引用点就不豁免）+ 「原始 YAML（高级）」面板的**精确 key 表**（禁止通配，过期即红）+ `pre/code` 结构判据；「开发者信息」折叠（`uxaudit.dev.*`）**不在**豁免面。变异自证四段见 `docs/reports/ui-copy-470.md` §5。**#594 一概念一名**：「禁用词表」（`BANNED_TERMS`，`docs/glossary.md` 是词表本体）按 locale 文件名分语言查旧写法（`实例` / `超管` / `集群列表` / `安装包` / `Super admin` / `Fire now` / `Trace UID`），页面文本节点只查不分语言的写法；豁免只能按**精确 key** 登记理由，每条禁用词都必须在 `--self-test` 里有红样例（正则写坏成永不命中 → 自测红）| `make fe` + `make check-guard-selftest` |
 | L10 | `scripts/check-doc-endpoints.mjs` | #457：接入文档教**已删除的端点** —— `docs` 页「接入 Agent」步骤与 `events.empty` 文案都写 `POST /v1/notify` / `POST /v1/events`（v4 入口是 `POST /v1/namespaces/{namespace}/events`，旧扁平路由的下线由 `internal/server/api_integration_test.go` 钉住），照文档打过去必 404。文档里的 URL 没有执行者复算，所以只能随时间变错 | 事实源是 `api/*.yaml` 的 `paths:` 键；扫面 = sitegen 的输入面（`web-src/`）+ 两份 README；文档里的每个 `/v1/<path>` 必须命中一条 spec 路径（去 query / 行尾标点，`{param}` 与 `:param` 按段比对，以斜杠结尾的基路径另有前缀规则）。历史对照走「同一行标注已废弃」或 `<!-- docs-endpoints:historical -->` 整段标记，**只对引用不存在生效**；`<script>` 与 HTML 注释先遮罩（那是客户端代码，不是教学文案）。反假绿：spec 路径 / 扫描文件 / 引用数三条下限，任一归零 ⇒ 退出码 2；`paths:` 块内出现无法识别的行 ⇒ 退出码 2（不静默跳过）。`--self-test` 含变异用例：写一个不存在的端点必须判红 | `make ci` |
 | L11 | `scripts/check-config-writes.mjs` | #476：`/config` 降级成**读投影**（YAML 是唯一编辑面）之后，节点页与命名空间页仍各留着一条 `PUT …/config` 的第二写路径（清理前实测：`node.html:550` 的 `write(path + '/config', body)`、`namespace.html:156` 的 `write(nsPath(saveScope), …)`）——YAML 那一面看不到表单改的值，两个入口各自 200，只有用户看到的值对不上（§0 第 ⑤ 类缝隙） | 扫 `web-src/pages/*.html` 的内联 `<script>`（`<script src>` 跳过），用状态机剥注释（字符串 / 模板 / 正则里的 `//` 不是注释，否则 `'https://…/config'` 被吞成假绿）；「config 路径源」= 静态尾部以 `/config` 结尾的字面量，或 `const\|let\|var NAME =` 初始化器里含它的名字（含 `NAME = ns => …/config` 这种 helper 形态）；写调用点 = 页面自定义 `write(...)`（显式第 3 参 `'GET'` 除外）/ `….api(` 且 `method:` 字面量是写方法 / `fetch(` 同判；第一个实参括号配平切出后，**含 `/config` 字面量**或**等于 / 以 `NAME(` / `NAME +` 引用路径源**即红。输出 `文件:行 → 调用原文 → 命中原因`，退出码 0 绿 / 1 违规 / 2 解析或用法错误。**唯一例外面**：明写 `…/system/config` 的系统保留期单例不判红（system YAML 只读 ⇒ 它是保留期唯一写入口，不在 #476 范围），且例外只认后缀精确匹配，其余 `/config` 一律 fail-closed | `make fe` + `make check-guard-selftest` |
@@ -79,10 +79,11 @@ gh run list --limit 8   # main 上 ci 连续 failure，docker 才是 success
 - **两处「测试退化」被 staticcheck 抓出来**（`SA4010`）：`api_page_test.go` 的 `liveIDs` 与
   `page_test.go` 的 `created` 都是「只 append、从未被读」——测试里建了 ground truth 却没有断言用它，
   于是「条数对」掩盖了「条不对」。已补回断言（不删变量），判据见 commit body。
-- **11 条 `ORDER BY` 无唯一末键**（已登记进 `orderByKnownGapBudget = 11`，只许降）：
-  `admin.go:220/290/328`、`auth.go:208/355/531/600`、`deployment.go:279`、`playbook.go:608`（**WHERE 缺 `deleted_at IS NULL`**，软删行可与活行撞 `(name,version)`，疑似功能 bug）。
-  其中 `admin.go ListUsersWithStats`（**与 1461f7e4 完全同形**：分页版早修、非分页版漏着）已于
-  2026-11-18 补上 `, u.rowid` 并下调预算 12 → 11 —— 守卫当场报「登记项过期」，按纪律一起擦账。
+- **8 条 `ORDER BY` 无唯一末键**（已登记进 `orderByKnownGapBudget = 8`，只许降）@count go test ./internal/store -run TestStoreOrderByTiebreak -v：
+  按文件是 `admin.go` 三条、`auth.go` 两条（各覆盖一句 `created_at` 升/降）、`deployment.go` 一条；逐条原文、风险与修法只写在 `orderByKnownGaps`（行号随源码变，文档不抄）。
+  `TestStoreOrderByGapBudgetDocMatches` 复算本文的数字：只改常量不改这里 → 红（#965）。
+  历史：`admin.go ListUsersWithStats`（**与 1461f7e4 完全同形**：分页版早修、非分页版漏着）于 2026-11-18 补上 `, u.rowid`；
+  #907 又给 `playbook.go` 补了 `deleted_at IS NULL`（软删行可与活行撞 `(name,version)`），再把实测缺口之外的历史松量收掉。
 
 ### 1.2 L5「注解即外键」首次体检结果（已修）
 
@@ -146,9 +147,9 @@ lead 删掉这两条写路径后全扫转绿（23 页 / 32 个写调用点 / 1 �
    带文件名与新旧指纹的显式报错，代价只有一次 `make fe`。
    原始构想：`make e2e` 前断言 `internal/server/dist` 含本次 `web-src` 指纹（`run_all.sh:31-43` 至今只在缺失时重建，已三次假绿）。
 4. **白名单到期机制**：`KNOWN_DEAD`/`vocabWhitelist`/`bareMount405Exceptions` 等所有例外表必须带 `issue#`，缺即红（`vocabulary_test.go:303` 已有「白名单不许过期」的范本，缺的是统一执行）。
-5. **`go test -json` 断言 skip 集合为空**（CI 里 dist 必存在 ⇒ `t.Skip` 集合必须为空）。把「静默跳过」从 review 变成运行期事实。
+5. ~~**`go test -json` 断言 skip 集合为空**~~ —— **已由 #965 用默认 `t.Fatalf` 达成**：dist 缺失直接失败（`make test` 还先跑 `check-dist-fresh`），CI 里不设 `SKIP_DIST` ⇒ `t.Skip` 集合恒空，不必再解析 `-json`。
 6. **`-shuffle=on`（每次跑）+ `-count=2`（nightly）**：全仓现在 `-shuffle` 0 处、`-count≥2` 0 处，所有 flake 都是人肉 `-count=40` 事后发现的。
-7. **`check-wire-fields.mjs` 扩到 `web-src/pages/*.html`**：现只扫 3 个 js 文件（`:83`），页面内联 179 处 `spec./st./status.` 无覆盖。**前置**：先把页面里的 `st`（局部 state）与 `st`（status）改名区分，否则误报爆炸。
+7. **`check-wire-fields.mjs` 扩到 `web-src/pages/*.html`**：现只扫 4 个 js 文件，页面内联 179 处 `spec./st./status.` 无覆盖。**前置**：先把页面里的 `st`（局部 state）与 `st`（status）改名区分，否则误报爆炸。
 8. **契约文本 ↔ SQL 一致性**（`189a57f3`：`api/auth.yaml` 写「id 破平局」而实现已改 rowid）。近似做法：文档里 backtick 包住的列名必须能在那份资源的 `ORDER BY` 里找到。
 9. **CSS 覆盖/命中率的窄规则**：`env(safe-area-inset-*)` 所在属性禁止被无 `env` 的简写覆盖（`11120c23` 形态）；`@media` 档内的规则若声明了元素显示必须同时有档外默认态（`13addbdf` 形态）。全量级联分析误报高，只做这两条窄规则。
 10. ~~**`check-wire-fields` 的 npm 依赖**~~ —— 已修（见 §0.1）：`ci.yml` 加 `npm install --no-save yaml@2`。

@@ -151,6 +151,7 @@ check-guard-selftest: ## 守卫自测：拦"守卫自己静默不查了"（恒�
 	node scripts/check-config-writes.mjs --self-test
 	node scripts/check-yaml-doc.mjs --self-test
 	node scripts/check-doc-fields.mjs --self-test
+	node scripts/check-wire-fields.mjs --self-test
 	node scripts/check-makefile.mjs --self-test
 	node --test scripts/lib/direct-run.test.mjs
 
@@ -309,7 +310,8 @@ manifest: build ## 打印构建产物对账信息（二进制 sha256 / 版本 / 
 	@printf 'spec:     %s  (api/*.yaml)\n' "$$(cat api/*.yaml | sha256sum | cut -d' ' -f1)"
 	@printf 'fe:       %s  (internal/server/dist/manifest.json)\n' "$$(sha256sum internal/server/dist/manifest.json | cut -d' ' -f1)"
 
-test: ## 运行全部单元测试（不含 make e2e / make integration；带 shuffle，顺序耦合会暴露）
+test: ## 运行全部单元测试（前置 dist 新鲜度；缺产物/陈旧即红，SKIP_DIST=1 显式跳过）
+	@if [ "$$SKIP_DIST" = "1" ]; then echo "⚠️  SKIP_DIST=1：跳过 dist 新鲜度前置（产物级守卫会跳过并打印缺了什么）"; else $(MAKE) --no-print-directory check-dist-fresh; fi
 	go test ./... -count=1 -shuffle=on
 
 # 为什么 `make test` 也带 shuffle：Go 默认**固定**测试顺序，于是「用例 A 污染的全局
