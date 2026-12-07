@@ -3848,6 +3848,7 @@
 			if (!path) return;
 			if (path.dataset.animated === "1") {
 				if (e.label) e.label.classList.remove("is-pre");
+				if (e.onDrawn) e.onDrawn();
 				return;
 			}
 			path.classList.remove("is-pre");
@@ -3898,10 +3899,12 @@
 					for (const a of ribbonAnims) a.cancel();
 					finish();
 					startFlow(e, len, drawMs);
+					if (e.onDrawn) e.onDrawn();
 				};
 				return;
 			}
 			finish();
+			if (e.onDrawn) e.onDrawn();
 		}
 
 		/** 点亮一个能力：第一次去 is-pre（+ is-in + is-hot）；再来一次就脉冲 480ms。 */
@@ -4011,73 +4014,82 @@
 			// 让"看清一步"优先于"快点放完"。
 			// 预览不同：它的节拍是**边的数量**（大图可能几十条），按 900ms/拍
 			// 会变成一分钟的等待。所以把总时长压在 ~7s 内（小图仍然从容）；
-			/* fanout：同一 from 的出边共用一拍（1:N 一次画完）。BFS 保证同 from 连续。 */
-			const groups = [];
-			for (const b of beats) {
-				const last = groups[groups.length - 1];
-				if (last && last.from === b.from) last.beats.push(b);
-				else groups.push({ from: b.from, beats: [b] });
-			}
+			/* 事件驱动：节点被点亮后自己过一段时间再出边，画完再点亮下游。
+			 * 不再是全局节拍表 —— 同一 depth 的兄弟各自计时、并发进行。 */
 			const stepMs = preview
-				? Math.max(160, Math.min(900 / speed, 7000 / Math.max(1, groups.length + 1)))
+				? Math.max(160, Math.min(900 / speed, 7000 / Math.max(1, beats.length + 1)))
 				: Math.max(180, 900 / speed);
 			lastStepMs = stepMs;
 
 			container.classList.add("is-playing");
 			animated = true;
 
-			// 绝对时刻表 + 40ms ticker：重播时一个 clearInterval 就收干净，
-			// 不会留孤儿子回调（层层 setTimeout 的经典漏法）。
-			const actions = [];
-			const push = (at, run) => actions.push({ at: at, run: run });
-			if (trigger) {
-				push(0, () => {
-					lightNode(ROOT_ID);
-					hudActive.textContent = tt("graph.silk_source", "\u6e90") + " \u00b7 " + (trigger.label || ROOT_ID);
-				});
+			/* 出边按 from 归并：节点点亮时把它的所有出边一起发出去（1:N 同步画）。 */
+			const outsOf = new Map();
+			for (const b of beats) {
+				const k = b.from || ROOT_ID;
+				if (!outsOf.has(k)) outsOf.set(k, []);
+				outsOf.get(k).push(b);
 			}
-			groups.forEach((grp, i) => {
-				const at = stepMs * (i + 1);
-				const lead = at - stepMs * 0.6;
-				push(lead, () => {
-					for (const b of grp.beats) drawIncoming(b);
-					const rec = nodeEls.get(grp.beats[grp.beats.length - 1].cap);
-					if (rec) followTo(rec.node);
-				});
-				push(at, () => {
-					for (const b of grp.beats) lightNode(b.cap);
-					const rec = nodeEls.get(grp.beats[grp.beats.length - 1].cap);
-					const no = stepNoOf(grp.beats[grp.beats.length - 1].cap);
-					hudActive.textContent =
-						(no ? String(no).padStart(2, "0") : "--") +
-						" \u00b7 " +
-						((rec && rec.node.label) || grp.beats[grp.beats.length - 1].cap);
-				});
-			});
-
-			const totalMs = stepMs * (groups.length + 1) + 520;
+			let pending = 0;
 			const startedAt = Date.now();
-			let cursor = 0;
+			const fire = (cap) => {
+				const outs = outsOf.get(cap) || [];
+				if (!outs.length) return;
+				pending++;
+				later(() => {
+					let left = outs.length;
+					const arrived = () => {
+						if (--left > 0) return;
+						pending--;
+						for (const b of outs) arrive(b.cap);
+						if (pending === 0 && !fired) settle();
+					};
+					for (const b of outs) {
+						const from = b.from || "";
+						let matched = 0;
+						for (const e of edgeItems) {
+							if (!e.walked || e.from !== from || e.to !== b.cap) continue;
+							if (b.port && e.port && e.port !== b.port) continue;
+							matched++;
+							e.onDrawn = arrived;
+							drawEdge(e);
+						}
+						if (!matched) arrived();
+					}
+				}, stepMs * 0.6);
+			};
+			const arrive = (cap) => {
+				lightNode(cap);
+				const rec = nodeEls.get(cap);
+				const no = stepNoOf(cap);
+				hudActive.textContent =
+					(no ? String(no).padStart(2, "0") : "--") + " \u00b7 " + ((rec && rec.node.label) || cap);
+				fire(cap);
+			};
+			let fired = false;
+			const settle = () => {
+				fired = true;
+				clearTimers();
+				container.classList.remove("is-playing");
+				setProgress(totalSec);
+				hudActive.textContent = doneLabel();
+				settleBar();
+				if (preview) backToStart();
+			};
 			ticker = setInterval(() => {
 				if (!container.isConnected) {
 					clearTimers();
 					return;
 				}
-				const elapsed = Date.now() - startedAt;
-				while (cursor < actions.length && actions[cursor].at <= elapsed) {
-					const a = actions[cursor++];
-					a.run();
-				}
-				setProgress(Math.min(totalSec, (elapsed / stepMs) * 0.5));
-				if (elapsed >= totalMs) {
-					clearTimers();
-					container.classList.remove("is-playing");
-					setProgress(totalSec);
-					hudActive.textContent = doneLabel();
-					settleBar();
-					if (preview) backToStart();
-				}
+				setProgress(Math.min(totalSec, ((Date.now() - startedAt) / stepMs) * 0.5));
 			}, 40);
+
+			if (trigger) {
+				lightNode(ROOT_ID);
+				hudActive.textContent = tt("graph.silk_source", "\u6e90") + " \u00b7 " + (trigger.label || ROOT_ID);
+			}
+			fire(trigger ? ROOT_ID : (beats[0] && beats[0].from) || ROOT_ID);
 		}
 
 		if (!carryZoom && !prevSnap) {
