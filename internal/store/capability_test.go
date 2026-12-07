@@ -272,6 +272,81 @@ func TestCapabilityEmptyListIsArray(t *testing.T) {
 	}
 }
 
+func TestListCapabilityVersionsByName(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	otherNS := newTestExtraNS(t, db, "by-name-other")
+
+	mkVersion := func(ns string, version int, marker string) *CapabilityVersion {
+		t.Helper()
+		c := mkCap(ns, "review", version, nil)
+		c.Spec.Run.Files["run.sh"] = "#!/bin/sh\necho " + marker + "\n"
+		if err := db.CreateCapability(ctx, c); err != nil {
+			t.Fatalf("create review v%d: %v", version, err)
+		}
+		return c
+	}
+	mkVersion(nsID, 1, "v1")
+	mkVersion(nsID, 2, "v2")
+	latest := mkVersion(nsID, 3, "v3")
+	neighbour := mkCap(nsID, "fix", 1, nil)
+	neighbour.Spec.Run.Files["run.sh"] = "#!/bin/sh\necho fix\n"
+	if err := db.CreateCapability(ctx, neighbour); err != nil {
+		t.Fatalf("create fix: %v", err)
+	}
+	foreign := mkCap(otherNS, "review", 1, nil)
+	foreign.Spec.Run.Files["run.sh"] = "#!/bin/sh\necho foreign\n"
+	if err := db.CreateCapability(ctx, foreign); err != nil {
+		t.Fatalf("create review in other ns: %v", err)
+	}
+
+	rows, err := db.ListCapabilityVersionsByName(ctx, nsID, "review")
+	if err != nil {
+		t.Fatalf("list versions by name: %v", err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("review 应有 3 个版本，实际 %d", len(rows))
+	}
+	for i, want := range []int{3, 2, 1} {
+		if rows[i].Name != "review" || rows[i].NamespaceID != nsID || rows[i].Version != want {
+			t.Fatalf("rows[%d] = %s@%d in %s, want review@%d in %s",
+				i, rows[i].Name, rows[i].Version, rows[i].NamespaceID, want, nsID)
+		}
+	}
+	if rows[0].ID != latest.ID {
+		t.Fatalf("首个版本应是 v3 行 %s，实际 %s", latest.ID, rows[0].ID)
+	}
+
+	if _, err := db.ListCapabilityVersionsByName(ctx, "", "review"); !errors.Is(err, ErrNamespaceRequired) {
+		t.Fatalf("空命名空间应 ErrNamespaceRequired, got %v", err)
+	}
+	if _, err := db.ListCapabilityVersionsByName(ctx, AllNamespaces, "review"); !errors.Is(err, ErrNamespaceRequired) {
+		t.Fatalf("AllNamespaces 应 ErrNamespaceRequired, got %v", err)
+	}
+	empty, err := db.ListCapabilityVersionsByName(ctx, nsID, "nope")
+	if err != nil {
+		t.Fatalf("未命中的 name: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("未命中的 name 应返回非 nil 空切片，实际 %#v", empty)
+	}
+
+	if err := db.DeleteCapability(ctx, nsID, "review", ResourceVersion(latest.ID, latest.ResourceVersion)); err != nil {
+		t.Fatalf("delete review: %v", err)
+	}
+	gone, err := db.ListCapabilityVersionsByName(ctx, nsID, "review")
+	if err != nil {
+		t.Fatalf("软删后按名读版本: %v", err)
+	}
+	if len(gone) != 0 {
+		t.Fatalf("软删的版本不应出现在按名读里，实际 %d 条", len(gone))
+	}
+	if _, err := db.GetCapabilityLatest(ctx, nsID, "review"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("软删后 GetCapabilityLatest 应 ErrNotFound, got %v", err)
+	}
+}
+
 // TestCapabilityValidation 正文非法（entrypoint 不在 files / 缺 shebang）必须拒。
 func TestCapabilityValidation(t *testing.T) {
 	db := newTestDB(t)

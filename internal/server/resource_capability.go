@@ -181,15 +181,9 @@ func (a *capabilityAPI) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := capabilityNameFromPath(r)
-	rows, err := a.d.DB.ListCapabilities(r.Context(), ns)
+	row, err := a.d.DB.GetCapabilityLatest(r.Context(), ns, name)
 	if err != nil {
 		writeAPIError(w, err)
-		return
-	}
-	row := newestVersionOf(rows, name)
-	if row == nil {
-		// 不存在与「不属于本命名空间」是同一个回答（隔离不泄露存在性）。
-		writeAPIError(w, store.ErrNotFound)
 		return
 	}
 	env, err := a.envelope(r.Context(), row, includeBodyQuery(r))
@@ -209,15 +203,9 @@ func (a *capabilityAPI) yaml(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	rows, err := a.d.DB.ListCapabilities(r.Context(), ns)
+	row, err := a.d.DB.GetCapabilityLatest(r.Context(), ns, capabilityNameFromPath(r))
 	if err != nil {
 		writeAPIError(w, err)
-		return
-	}
-	row := newestVersionOf(rows, capabilityNameFromPath(r))
-	if row == nil {
-		// 不存在与「不属于本命名空间」是同一个回答（隔离不泄露存在性），与 get 同一条边。
-		writeAPIError(w, store.ErrNotFound)
 		return
 	}
 	text, err := artifact.MarshalYAML(capabilityArtifact(row))
@@ -250,12 +238,11 @@ func (a *capabilityAPI) listVersions(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	rows, err := a.d.DB.ListCapabilities(r.Context(), ns)
+	versions, err := a.d.DB.ListCapabilityVersionsByName(r.Context(), ns, name)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
-	versions := versionsOf(rows, name) // 降序
 	if len(versions) == 0 {
 		writeAPIError(w, store.ErrNotFound)
 		return
@@ -1864,30 +1851,4 @@ func latestCapabilityVersions(rows []*store.CapabilityVersion) []*store.Capabili
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
-}
-
-// versionsOf 返回某 name 的全部版本，**版本整数降序**（新 → 旧，api-conventions §5.3）。
-func versionsOf(rows []*store.CapabilityVersion, name string) []*store.CapabilityVersion {
-	out := make([]*store.CapabilityVersion, 0, len(rows))
-	for _, row := range rows {
-		if row == nil || row.Name != name {
-			continue
-		}
-		out = append(out, row)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Version > out[j].Version })
-	return out
-}
-
-func newestVersionOf(rows []*store.CapabilityVersion, name string) *store.CapabilityVersion {
-	var newest *store.CapabilityVersion
-	for _, row := range rows {
-		if row == nil || row.Name != name {
-			continue
-		}
-		if newest == nil || row.Version > newest.Version {
-			newest = row
-		}
-	}
-	return newest
 }
