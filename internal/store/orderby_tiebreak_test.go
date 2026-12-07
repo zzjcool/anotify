@@ -2271,3 +2271,33 @@ func orderByHasProblem(problems []string, want string) bool {
 	}
 	return false
 }
+
+func TestStoreOrderByGapBudgetDocMatches(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/lint-guards.md")
+	if err != nil {
+		t.Fatalf("读 docs/lint-guards.md 失败: %v", err)
+	}
+	counted := regexp.MustCompile(`(\d+) 条 ` + "`ORDER BY`" + ` 无唯一末键`)
+	declared := regexp.MustCompile(`orderByKnownGapBudget = (\d+)`)
+	want := strconv.Itoa(orderByKnownGapBudget)
+	hits := 0
+	for i, line := range strings.Split(string(raw), "\n") {
+		c, d := counted.FindStringSubmatch(line), declared.FindStringSubmatch(line)
+		if c == nil && d == nil {
+			continue
+		}
+		hits++
+		if c == nil || d == nil {
+			t.Fatalf("docs/lint-guards.md:%d 的预算声明不完整（条数与常量必须在同一行）: %q", i+1, line)
+		}
+		if c[1] != want {
+			t.Errorf("docs/lint-guards.md:%d 写「%s 条」，orderByKnownGapBudget = %s（只许降，两边同步）", i+1, c[1], want)
+		}
+		if d[1] != want {
+			t.Errorf("docs/lint-guards.md:%d 写 orderByKnownGapBudget = %s，代码是 %s", i+1, d[1], want)
+		}
+	}
+	if hits != 1 {
+		t.Fatalf("docs/lint-guards.md 的预算声明应恰好一处，实际 %d 处（被删/改写后这条复算就没有对象了）", hits)
+	}
+}
