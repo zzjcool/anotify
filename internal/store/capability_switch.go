@@ -88,6 +88,33 @@ func (d *DB) GetCapabilitySwitch(ctx context.Context, namespaceID, name string) 
 	return getCapabilitySwitchOn(ctx, d, namespaceID, name)
 }
 
+func (d *DB) CapabilitySwitches(ctx context.Context, namespaceID string) (map[string]*CapabilitySwitch, error) {
+	if namespaceID == "" || namespaceID == AllNamespaces {
+		return nil, ErrNamespaceRequired
+	}
+	rows, err := d.queryContext(ctx,
+		`SELECT name, enabled, reason, updated_at, updated_by
+		   FROM capability_switches WHERE namespace_id = ?`, namespaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list capability switches: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]*CapabilitySwitch{}
+	for rows.Next() {
+		sw := &CapabilitySwitch{NamespaceID: namespaceID, Enabled: true}
+		var enabled int
+		if err := rows.Scan(&sw.Name, &enabled, &sw.Reason, &sw.UpdatedAt, &sw.UpdatedBy); err != nil {
+			return nil, fmt.Errorf("list capability switches: %w", err)
+		}
+		sw.Enabled = enabled != 0
+		out[sw.Name] = sw
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list capability switches: %w", err)
+	}
+	return out, nil
+}
+
 // IsCapabilityEnabled 是闸门用的便捷读：无行 → (true, nil)。
 func (d *DB) IsCapabilityEnabled(ctx context.Context, namespaceID, name string) (bool, error) {
 	sw, err := d.GetCapabilitySwitch(ctx, namespaceID, name)

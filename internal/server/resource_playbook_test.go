@@ -43,6 +43,11 @@ func newPlaybookTestEnv(t *testing.T) *playbookTestEnv {
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	return newPlaybookTestEnvOnDB(t, db)
+}
+
+func newPlaybookTestEnvOnDB(t testing.TB, db *store.DB) *playbookTestEnv {
+	t.Helper()
 
 	// RegisterUser 一步建出「用户 + 默认命名空间」（无组织层），ns.ID 就是 URL 里的 ns。
 	u := &store.User{
@@ -76,7 +81,7 @@ func (e *playbookTestEnv) path(suffix string) string {
 }
 
 // do 发一个带会话的请求；body 为 map 时按 JSON 编码，为 string 时原样发出（造坏 body 用）。
-func (e *playbookTestEnv) do(t *testing.T, method, path string, body any) *httptest.ResponseRecorder {
+func (e *playbookTestEnv) do(t testing.TB, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
 	switch v := body.(type) {
@@ -280,7 +285,7 @@ func pbTestBundleWithSecret(slug string) map[string]string {
 func pbTestValues(project string) map[string]any { return map[string]any{"project": project} }
 
 // pbTestWriteBody 组装写请求信封（W3：spec 只搬包体）。
-func pbTestWriteBody(t *testing.T, slug string, files map[string]string, source string) map[string]any {
+func pbTestWriteBody(t testing.TB, slug string, files map[string]string, source string) map[string]any {
 	t.Helper()
 	spec := map[string]any{}
 	if files != nil {
@@ -300,7 +305,7 @@ func pbTestWriteBody(t *testing.T, slug string, files map[string]string, source 
 }
 
 // pbTestPutBody 在写信封上挂 CAS 令牌。
-func pbTestPutBody(t *testing.T, slug string, files map[string]string, rv string) map[string]any {
+func pbTestPutBody(t testing.TB, slug string, files map[string]string, rv string) map[string]any {
 	t.Helper()
 	body := pbTestWriteBody(t, slug, files, "")
 	body["metadata"].(map[string]any)["resourceVersion"] = rv
@@ -308,7 +313,7 @@ func pbTestPutBody(t *testing.T, slug string, files map[string]string, rv string
 }
 
 // create 建包并断言 201，返回信封。
-func (e *playbookTestEnv) create(t *testing.T, slug string, files map[string]string) pbTestEnvelope {
+func (e *playbookTestEnv) create(t testing.TB, slug string, files map[string]string) pbTestEnvelope {
 	t.Helper()
 	rec := e.do(t, "POST", e.path(""), pbTestWriteBody(t, slug, files, ""))
 	if rec.Code != http.StatusCreated {

@@ -8,6 +8,7 @@ package server
 // 不是写路径；走 router + 节点租约只会把同一批 SELECT 埋进几百行准备代码里。
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
@@ -175,6 +176,59 @@ func TestCapabilityStatusObservedDegrades(t *testing.T) {
 		"status.observed")
 	if len(obj) != 0 {
 		t.Fatalf("降级后 status.observed 必须是 {}，实际 %#v", obj)
+	}
+}
+
+func TestCapabilityListObservedMatchesDetail(t *testing.T) {
+	env := newCapTestEnv(t)
+	for _, name := range []string{"obs-list-a", "obs-list-b"} {
+		env.createCapability(t, env.nsA, name, "#!/bin/sh\necho list\n")
+	}
+	now := store.Now()
+	trace := "trc_obs_list_shared"
+	tasks := map[string]string{}
+	for i, name := range []string{"obs-list-a", "obs-list-b"} {
+		var capID, digest string
+		if err := env.db.QueryRow(
+			`SELECT id, digest FROM capability_versions WHERE namespace_id = ? AND name = ?`,
+			env.nsA, name).Scan(&capID, &digest); err != nil {
+			t.Fatalf("read capability row %s: %v", name, err)
+		}
+		taskID := store.NewTaskID()
+		tasks[name] = taskID
+		observedEnvExec(t, env, `INSERT INTO tasks
+			(id, namespace_id, trace_id, capability_id, capability, version, digest, params, phase, created_at)
+			VALUES (?, ?, ?, ?, ?, 1, ?, '{}', ?, ?)`,
+			taskID, env.nsA, trace, capID, name, digest, store.TaskSucceeded, now-int64(i))
+	}
+	for i, name := range []string{"obs-list-a", "obs-list-b"} {
+		observedEnvExec(t, env, `INSERT INTO events
+			(id, namespace_id, trace_id, source, type, payload, reason, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			store.NewEventID(), env.nsA, trace, store.EventPruneSource, protocol.ReasonNoTarget,
+			`{"capability":"down-`+name+`","reason":"no_target","detail":"d","taskId":"`+tasks[name]+`"}`,
+			store.EventReasonPruned, now+int64(i))
+	}
+
+	list := decodeCapJSON(t, env.do(t, http.MethodGet, env.capPath(env.nsA, "", "")+"?limit=50", nil))
+	items := capArray(t, list["items"], "items")
+	if len(items) != 2 {
+		t.Fatalf("列表应回 2 行，实际 %d", len(items))
+	}
+	for _, item := range items {
+		row := capObject(t, item, "items[]")
+		name := capString(t, capObject(t, row["metadata"], "metadata"), "name")
+		detail := decodeCapJSON(t, env.do(t, http.MethodGet, env.capPath(env.nsA, name, ""), nil))
+		want := capObject(t, capObject(t, detail, "detail")["status"], "status")["observed"]
+		got := capObject(t, row["status"], "status")["observed"]
+		wantJSON, _ := json.Marshal(want)
+		gotJSON, _ := json.Marshal(got)
+		if string(wantJSON) != string(gotJSON) {
+			t.Fatalf("%s 的列表 observed 与详情不一致：\nwant %s\ngot  %s", name, wantJSON, gotJSON)
+		}
+		if pruned := capArray(t, capObject(t, got, "observed")["pruned"], "observed.pruned"); len(pruned) != 1 {
+			t.Fatalf("%s 的 observed.pruned 应为 1 条（同 trace 下不能丢）：%#v", name, pruned)
+		}
 	}
 }
 

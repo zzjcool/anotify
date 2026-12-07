@@ -339,12 +339,17 @@ func (a *nodeAPI) list(w http.ResponseWriter, r *http.Request) {
 	nodes, cont := pageCut(nodes, limit, binding, func(n *store.Node) []string {
 		return []string{n.Name, n.ID}
 	})
+	facts, err := a.pageNodeFacts(r.Context(), nodes)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	items := make([]nodeReadEnvelope, 0, len(nodes))
 	for _, n := range nodes {
 		if n == nil {
 			continue
 		}
-		env, err := a.readEnvelope(r.Context(), n, "")
+		env, err := a.envelopeFromFacts(r.Context(), n, "", facts.configs[n.ID], facts.instances[n.ID], facts.namespaces[n.ID])
 		if err != nil {
 			writeAPIError(w, err)
 			return
@@ -885,6 +890,34 @@ func (a *nodeAPI) nodeByName(ctx context.Context, raw string) (*store.Node, erro
 	return a.d.DB.GetNodeByName(ctx, name)
 }
 
+type nodeReadFacts struct {
+	configs    map[string]*store.NodeConfig
+	instances  map[string][]*store.NodeInstance
+	namespaces map[string][]string
+}
+
+func (a *nodeAPI) pageNodeFacts(ctx context.Context, nodes []*store.Node) (*nodeReadFacts, error) {
+	ids := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		if n != nil {
+			ids = append(ids, n.ID)
+		}
+	}
+	configs, err := a.d.DB.GetNodeConfigs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	instances, err := a.d.DB.ListInstancesByNodes(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	namespaces, err := a.d.DB.AuthorizedNamespacesBatch(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return &nodeReadFacts{configs: configs, instances: instances, namespaces: namespaces}, nil
+}
+
 // readEnvelope 组装一台节点的完整信封（metadata + spec + status）。
 //
 // nsID 非空时额外给 ns 上下文（status.namespaceVars / status.effectiveVars +
@@ -902,6 +935,11 @@ func (a *nodeAPI) readEnvelope(ctx context.Context, n *store.Node, nsID string) 
 	if err != nil {
 		return nodeReadEnvelope{}, err
 	}
+	return a.envelopeFromFacts(ctx, n, nsID, cfg, insts, effective)
+}
+
+func (a *nodeAPI) envelopeFromFacts(ctx context.Context, n *store.Node, nsID string,
+	cfg *store.NodeConfig, insts []*store.NodeInstance, effective []string) (nodeReadEnvelope, error) {
 
 	status := nodeStatus{
 		Online:              a.d.Hub != nil && a.d.Hub.Online(n.ID),

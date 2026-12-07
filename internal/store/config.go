@@ -723,19 +723,58 @@ func emptyNodeConfig(nodeID string) *NodeConfig {
 	}
 }
 
+const nodeConfigSelect = `node_id, namespaces, vars, limits, local_vars, local_limits,
+	        revision, resource_version, applied_revision, applied_hash, applied_at`
+
+func (d *DB) GetNodeConfigs(ctx context.Context, nodeIDs []string) (map[string]*NodeConfig, error) {
+	out := make(map[string]*NodeConfig, len(nodeIDs))
+	args := make([]any, 0, len(nodeIDs))
+	for _, id := range nodeIDs {
+		if _, seen := out[id]; seen {
+			continue
+		}
+		out[id] = emptyNodeConfig(id)
+		args = append(args, id)
+	}
+	if len(args) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+	rows, err := d.queryContext(ctx,
+		`SELECT `+nodeConfigSelect+` FROM node_configs WHERE node_id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list node configs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		cfg, serr := scanNodeConfigRow(rows)
+		if serr != nil {
+			return nil, serr
+		}
+		if cfg != nil {
+			out[cfg.NodeID] = cfg
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list node configs: %w", err)
+	}
+	return out, nil
+}
+
 // scanNodeConfigOn 读一行 node_configs；没有行返回 (nil, nil)。
 func scanNodeConfigOn(ctx context.Context, ex queryExec, nodeID string) (*NodeConfig, error) {
+	return scanNodeConfigRow(ex.queryRowContext(ctx,
+		`SELECT `+nodeConfigSelect+` FROM node_configs WHERE node_id = ?`, nodeID))
+}
+
+func scanNodeConfigRow(row scanner) (*NodeConfig, error) {
 	var (
 		rawNamespaces, rawVars, rawLimits, rawLocalVars, rawLocalLimits string
 		appliedAt                                                       sql.NullInt64
 	)
-	cfg := &NodeConfig{NodeID: nodeID}
-	err := ex.queryRowContext(ctx,
-		`SELECT namespaces, vars, limits, local_vars, local_limits,
-		        revision, resource_version, applied_revision, applied_hash, applied_at
-		   FROM node_configs WHERE node_id = ?`, nodeID).
-		Scan(&rawNamespaces, &rawVars, &rawLimits, &rawLocalVars, &rawLocalLimits,
-			&cfg.Revision, &cfg.ResourceVersion, &cfg.AppliedRevision, &cfg.AppliedHash, &appliedAt)
+	cfg := &NodeConfig{}
+	err := row.Scan(&cfg.NodeID, &rawNamespaces, &rawVars, &rawLimits, &rawLocalVars, &rawLocalLimits,
+		&cfg.Revision, &cfg.ResourceVersion, &cfg.AppliedRevision, &cfg.AppliedHash, &appliedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1391,6 +1430,54 @@ func (d *DB) AuthorizedNamespaces(ctx context.Context, nodeID string) ([]string,
 		}
 	}
 	return intersectNamespaces(authorized, declared), nil
+}
+
+func (d *DB) AuthorizedNamespacesBatch(ctx context.Context, nodeIDs []string) (map[string][]string, error) {
+	out := make(map[string][]string, len(nodeIDs))
+	args := make([]any, 0, len(nodeIDs))
+	for _, id := range nodeIDs {
+		if _, seen := out[id]; seen {
+			continue
+		}
+		out[id] = nil
+		args = append(args, id)
+	}
+	if len(args) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+	rows, err := d.queryContext(ctx,
+		`SELECT n.id, n.declared_namespaces, COALESCE(c.namespaces, '')
+		   FROM nodes n LEFT JOIN node_configs c ON c.node_id = n.id
+		  WHERE n.id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("authorized namespaces: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var nodeID, rawDeclared, rawAuthorized string
+		if err := rows.Scan(&nodeID, &rawDeclared, &rawAuthorized); err != nil {
+			return nil, fmt.Errorf("authorized namespaces: %w", err)
+		}
+		declared, derr := decodeStringList(rawDeclared)
+		if derr != nil {
+			return nil, fmt.Errorf("authorized namespaces: %w", derr)
+		}
+		authorized, aerr := decodeStringList(rawAuthorized)
+		if aerr != nil {
+			return nil, fmt.Errorf("authorized namespaces: %w", aerr)
+		}
+		out[nodeID] = intersectNamespaces(authorized, declared)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("authorized namespaces: %w", err)
+	}
+	for _, v := range out {
+		if v == nil {
+			return nil, ErrNotFound
+		}
+	}
+	return out, nil
 }
 
 // intersectNamespaces 计算「申报 ∩ 授权」，两边都支持 "*"。

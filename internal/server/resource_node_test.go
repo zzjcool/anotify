@@ -58,7 +58,11 @@ func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	return newNodeTestEnvOnDB(t, db)
+}
 
+func newNodeTestEnvOnDB(t *testing.T, db *store.DB) *nodeTestEnv {
+	t.Helper()
 	if err := db.CreateUser(&store.User{ID: nodeTestUserID, Username: "node-tester", CreatedAt: store.Now()}); err != nil {
 		t.Fatalf("create user: %v", err)
 	}
