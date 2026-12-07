@@ -347,6 +347,53 @@ func scanDeploymentRow(rows *sql.Rows) (*Deployment, error) {
 	return dp, nil
 }
 
+// ListDeploymentsByCapabilityNames 是一次读多个能力部署事实的批量版（按能力名分组）。
+//
+// 判据与 ListDeploymentsByCapabilityName 逐字一致（同一段 WHERE，只把 `=` 换成 `IN`）；
+// 没有部署事实的能力不出现在返回的 map 里。
+func (d *DB) ListDeploymentsByCapabilityNames(ctx context.Context, namespaceID string, names []string) (map[string][]*Deployment, error) {
+	if namespaceID == "" || namespaceID == AllNamespaces {
+		return nil, ErrNamespaceRequired
+	}
+	out := make(map[string][]*Deployment, len(names))
+	args := make([]any, 0, len(names)+2)
+	args = append(args, namespaceID, namespaceID)
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if _, seen := out[name]; seen {
+			continue
+		}
+		out[name] = []*Deployment{}
+		args = append(args, name)
+	}
+	if len(args) == 2 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-2), ",")
+	rows, err := d.QueryContext(ctx,
+		deploymentSelect+` WHERE d.namespace_id = ? AND c.namespace_id = ? AND c.name IN (`+placeholders+`)
+	      AND c.deleted_at IS NULL
+	    ORDER BY d.node_id, c.version, d.id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list deployments by capability names: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		dp, serr := scanDeploymentRow(rows)
+		if serr != nil {
+			return nil, serr
+		}
+		out[dp.Capability] = append(out[dp.Capability], dp)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list deployments by capability names: %w", err)
+	}
+	return out, nil
+}
+
 // DeploymentFilter 是部署列表的过滤条件（零值 = 不过滤）。
 type DeploymentFilter struct {
 	NodeID       string

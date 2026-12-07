@@ -58,8 +58,7 @@ type capabilityAPI struct{ d *serverDeps }
 
 func newCapabilityAPI(d *serverDeps) *capabilityAPI { return &capabilityAPI{d: d} }
 
-// register 注册全部 Capability 路由（session + noStore 包裹；未登录直 401，
-// 动态 API 一律不许缓存）。
+// register 注册全部 Capability 路由（session + noStore 包裹；未登录直 401）。
 //
 // 方法不匹配（例如 `PUT …/capabilities/{name}`）本函数**不**兜底：这张表只挂带方法的 pattern，
 // 「路径存在、方法不允许」的答案取决于本 register 被挂到哪里——
@@ -72,9 +71,8 @@ func newCapabilityAPI(d *serverDeps) *capabilityAPI { return &capabilityAPI{d: d
 // 客户端看到的是「文件不存在」而不是「方法不允许」。
 //
 // 能力域接受后者、不为逐条写端点补方法兜底：v4 里能力没有 PUT（内容变化 = 新版本，走 POST），
-// 方法分派只由下面这张表表达。唯一的例外是**完全只读**的 edges（没有任何写端点，写请求的
-// 正确语义是 405 而不是 404）：它另挂一条不带方法的 pattern 显式回 405（见下表 edges 两行，
-// 与 deployments 共用同一个 methodNotAllowedAllowGet）。
+// 方法分派只由下面这张表表达。唯一的例外是完全只读的 edges（写请求的正确语义是 405 而不是 404），
+// 它另挂一条不带方法的 pattern 显式回 405（见下表与 deployments 共用 methodNotAllowedAllowGet）。
 func (a *capabilityAPI) register(mux *http.ServeMux) {
 	const base = "/v1/namespaces/{ns}/capabilities"
 	routes := []struct {
@@ -160,16 +158,20 @@ func (a *capabilityAPI) list(w http.ResponseWriter, r *http.Request) {
 	})
 	includeBody := includeBodyQuery(r)
 	ordered := orderedCapabilityVersions(rows)
+	facts, err := a.pageFacts(r.Context(), ns, ordered)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	items := make([]apiEnvelope, 0, len(ordered))
 	for _, row := range ordered {
-		env, err := a.envelope(r.Context(), row, includeBody)
+		env, err := a.envelopeFor(r.Context(), facts, row, includeBody)
 		if err != nil {
 			writeAPIError(w, err)
 			return
 		}
 		items = append(items, env)
 	}
-	// 空列表是 []（writeList 收口 nil → []）。
 	writeList(w, http.StatusOK, kindCapabilityList, listMeta{Continue: cont}, items)
 }
 
@@ -261,9 +263,14 @@ func (a *capabilityAPI) listVersions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	includeBody := includeBodyQuery(r)
+	facts, err := a.pageFacts(r.Context(), ns, versions)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	items := make([]apiEnvelope, 0, len(versions))
 	for _, row := range versions {
-		env, err := a.envelope(r.Context(), row, includeBody)
+		env, err := a.envelopeFor(r.Context(), facts, row, includeBody)
 		if err != nil {
 			writeAPIError(w, err)
 			return
@@ -1083,16 +1090,24 @@ func decodeActionBody(r *http.Request, dst any) error {
 
 // envelope 组装一个 Capability 信封（四键齐全；status 恒非 null）。
 func (a *capabilityAPI) envelope(ctx context.Context, row *store.CapabilityVersion, includeBody bool) (apiEnvelope, error) {
+	nsID := ""
+	if row != nil {
+		nsID = row.NamespaceID
+	}
+	return a.envelopeFor(ctx, a.singleRowFacts(nsID), row, includeBody)
+}
+
+func (a *capabilityAPI) envelopeFor(ctx context.Context, facts *capabilityFacts, row *store.CapabilityVersion, includeBody bool) (apiEnvelope, error) {
 	if row == nil {
 		return apiEnvelope{}, errStatus(http.StatusInternalServerError, reasonInternal, "capability row is nil")
 	}
-	status, err := a.statusFor(ctx, row)
+	status, err := a.statusForFacts(ctx, facts, row)
 	if err != nil {
 		return apiEnvelope{}, err
 	}
 	meta := objectMeta{
 		Name:            row.Name,
-		Namespace:       a.d.namespaceDisplay(ctx, row.NamespaceID),
+		Namespace:       facts.namespaceName(ctx, row.NamespaceID),
 		UID:             row.ID,
 		Version:         metaVersion(row.Version),
 		ResourceVersion: store.ResourceVersion(row.ID, row.ResourceVersion),
@@ -1120,6 +1135,11 @@ func capabilitySpecView(spec artifact.Spec, includeBody bool) artifact.Spec {
 
 // statusFor 从事实派生 status（capability.md §5：全部现算，不落库）。
 func (a *capabilityAPI) statusFor(ctx context.Context, row *store.CapabilityVersion) (capabilityStatus, error) {
+	return a.statusForFacts(ctx, a.singleRowFacts(row.NamespaceID), row)
+}
+
+// statusForFacts 是 status 派生的唯一实现：事实由 facts 提供（预读或逐项现读）。
+func (a *capabilityAPI) statusForFacts(ctx context.Context, facts *capabilityFacts, row *store.CapabilityVersion) (capabilityStatus, error) {
 	status := capabilityStatus{
 		Version:          row.Version,
 		Digest:           row.Digest,
@@ -1138,13 +1158,13 @@ func (a *capabilityAPI) statusFor(ctx context.Context, row *store.CapabilityVers
 	// 按**能力名**读（不是版本行）：换版本（PATCH）不重置开关，开关跟着 name 走。
 	// 降级而不是报错：statusFor 是列表/详情共用的，一次读失败把整页变 500 的代价
 	// 远大于「这一格暂时空着」——空着就是契约默认值（启用），并留一条 warn。
-	switch sw, serr := a.d.DB.GetCapabilitySwitch(ctx, row.NamespaceID, row.Name); {
+	switch enabled, serr := facts.enabledFor(ctx, row); {
 	case serr != nil:
 		a.d.logger().Warn("capability status: enabled degraded to default",
 			"event", "api.capabilities.status.enabled_failed",
 			"namespace_id", row.NamespaceID, "capability", row.Name, "error", serr.Error())
-	case sw != nil:
-		status.Enabled = sw.Enabled
+	default:
+		status.Enabled = enabled
 	}
 
 	// ① Implemented：正文能不能过静态校验（正常写入路径写不进 Invalid 的行）。
@@ -1161,15 +1181,15 @@ func (a *capabilityAPI) statusFor(ctx context.Context, row *store.CapabilityVers
 	status.Conditions = append(status.Conditions, implemented)
 
 	// ② NodesAvailable：在线 × 授权 × 配置 applied × requires 命中（store 的统一判据）。
-	status.Conditions = append(status.Conditions, a.nodesAvailableCondition(ctx, row))
+	status.Conditions = append(status.Conditions, a.nodesAvailableCondition(ctx, facts, row))
 
 	// ③ DownstreamResolved：`next` 每个引用能不能解析（裸名 = 该 name 的 latest）。
-	downstream, next := a.downstreamResolved(ctx, row)
+	downstream, next := a.downstreamResolved(ctx, facts, row)
 	status.Conditions = append(status.Conditions, downstream)
 	status.Resolved.Next = next
 
 	// ④ Deployed 与 nodes[]：同一份 deployments 事实的两个投影。
-	deployed, nodes, err := a.deployedState(ctx, row)
+	deployed, nodes, err := a.deployedState(ctx, facts, row)
 	if err != nil {
 		return status, err
 	}
@@ -1180,7 +1200,7 @@ func (a *capabilityAPI) statusFor(ctx context.Context, row *store.CapabilityVers
 	// nodes 是「现在已经持有这份能力（或持有旧 digest）的机器」，candidates 是
 	// 「可以把这份能力推过去的机器」（授权覆盖本 ns、不在排空中；online 取自活连接）。
 	// 第一次部署时后者非空、前者必然为空 —— 把两者混用就是「没有候选节点」那股死结。
-	candidates, err := a.deployCandidateStates(ctx, row.NamespaceID)
+	candidates, err := facts.candidatesFor(ctx)
 	if err != nil {
 		return status, err
 	}
@@ -1192,7 +1212,7 @@ func (a *capabilityAPI) statusFor(ctx context.Context, row *store.CapabilityVers
 	// 共用的——这里返回 error 会把整个 GET 变成 500，代价远大于「这一块暂时空着」。
 	// 空对象本身就是文档允许的形状（`{}`），所以降级不破坏契约；但必须留一条 warn，
 	// 否则一个永久坏的库会安静地让 observed 永远为空。
-	observed, oerr := a.d.DB.ObservedForCapability(ctx, row.NamespaceID, row.Name)
+	observed, oerr := facts.observedFor(ctx, row)
 	if oerr != nil {
 		a.d.logger().Warn("capability status: observed degraded to empty object",
 			"event", "api.capabilities.status.observed_failed",
@@ -1243,7 +1263,7 @@ func capabilityObservedStatus(o store.CapabilityObserved) capabilityObserved {
 //
 // 派生失败时**不伪造**「有节点」：标 False + NoMatchingNode，并把真实错误写进 message
 // （reason 是封闭集合，不能为「读不出来」新造一个码）。
-func (a *capabilityAPI) nodesAvailableCondition(ctx context.Context, row *store.CapabilityVersion) capabilityCondition {
+func (a *capabilityAPI) nodesAvailableCondition(ctx context.Context, facts *capabilityFacts, row *store.CapabilityVersion) capabilityCondition {
 	condition := capabilityCondition{Type: protocol.ConditionNodesAvailable}
 	if strings.TrimSpace(row.Digest) == "" {
 		condition.Status = protocol.ConditionStatusFalse
@@ -1251,7 +1271,7 @@ func (a *capabilityAPI) nodesAvailableCondition(ctx context.Context, row *store.
 		condition.Message = "capability has no digest yet"
 		return condition
 	}
-	nodes, reasons, err := a.d.DB.EligibleNodes(ctx, row.NamespaceID, row.Spec, row.Digest)
+	eligibility, err := facts.eligibilityFor(ctx, row)
 	if err != nil {
 		a.d.logger().Warn("capability status: derive nodes availability failed",
 			"event", "api.capabilities.status.nodes_failed",
@@ -1262,11 +1282,12 @@ func (a *capabilityAPI) nodesAvailableCondition(ctx context.Context, row *store.
 		condition.Message = "cannot derive node availability: " + err.Error()
 		return condition
 	}
+	nodes, reasons := eligibility.Eligible, eligibility.Reasons
 	if reason := store.NodeAvailabilityReason(reasons); reason != "" {
 		condition.Status = protocol.ConditionStatusFalse
 		condition.Reason = reason
 		condition.Message = capabilityNodeAvailabilityMessage(reason, len(nodes), reasons, func(nodeID string) string {
-			return a.nodeName(ctx, nodeID)
+			return facts.nodeNameFor(ctx, nodeID)
 		})
 		return condition
 	}
@@ -1360,7 +1381,7 @@ func capabilityNodeReasonText(reason string) string {
 }
 
 // downstreamResolved 派生 DownstreamResolved 与 `resolved.next[]`（逐个 `next` 各算各的）。
-func (a *capabilityAPI) downstreamResolved(ctx context.Context, row *store.CapabilityVersion) (capabilityCondition, []capabilityResolvedNext) {
+func (a *capabilityAPI) downstreamResolved(ctx context.Context, facts *capabilityFacts, row *store.CapabilityVersion) (capabilityCondition, []capabilityResolvedNext) {
 	condition := capabilityCondition{
 		Type:   protocol.ConditionDownstreamResolved,
 		Status: protocol.ConditionStatusTrue,
@@ -1373,7 +1394,7 @@ func (a *capabilityAPI) downstreamResolved(ctx context.Context, row *store.Capab
 			continue
 		}
 		item := capabilityResolvedNext{Name: store.RefName(ref)}
-		resolved, err := a.d.DB.ResolveRef(ctx, row.NamespaceID, ref)
+		resolved, err := facts.resolveFor(ctx, row, ref)
 		if err != nil || resolved == nil {
 			item.Missing = true
 			item.Reason = protocol.ConditionReasonNotFound
@@ -1425,9 +1446,9 @@ func (a *capabilityAPI) deployCandidateStates(ctx context.Context, namespaceID s
 }
 
 // deployedState 派生 Deployed 条件与 `status.nodes`（已持有该能力的机器）。
-func (a *capabilityAPI) deployedState(ctx context.Context, row *store.CapabilityVersion) (capabilityCondition, []capabilityNodeState, error) {
+func (a *capabilityAPI) deployedState(ctx context.Context, facts *capabilityFacts, row *store.CapabilityVersion) (capabilityCondition, []capabilityNodeState, error) {
 	condition := capabilityCondition{Type: protocol.ConditionDeployed}
-	rows, err := a.d.DB.ListDeploymentsByCapabilityName(ctx, row.NamespaceID, row.Name)
+	rows, err := facts.deploymentsFor(ctx, row)
 	if err != nil {
 		return condition, nil, err
 	}
@@ -1462,7 +1483,7 @@ func (a *capabilityAPI) deployedState(ctx context.Context, row *store.Capability
 		}
 		nodeRank[deployment.NodeID] = rank
 		nodeState[deployment.NodeID] = capabilityNodeState{
-			Name: a.nodeName(ctx, deployment.NodeID), State: state,
+			Name: facts.nodeNameFor(ctx, deployment.NodeID), State: state,
 		}
 	}
 	for nodeID, text := range failedReason {
@@ -1498,18 +1519,6 @@ func (a *capabilityAPI) deployedState(ctx context.Context, row *store.Capability
 		condition.Message = "没有节点持有当前 digest（人工点部署才会下发）"
 	}
 	return condition, nodes, nil
-}
-
-// nodeName 把节点 id 换成展示名；查不到时回 id（id 也是真实事实，不是编造）。
-func (a *capabilityAPI) nodeName(ctx context.Context, nodeID string) string {
-	if nodeID == "" {
-		return ""
-	}
-	node, err := a.d.DB.GetNode(ctx, nodeID)
-	if err != nil || node == nil {
-		return nodeID
-	}
-	return node.Name
 }
 
 // capabilityArtifact 把行拼成产物（只用于静态校验：apiVersion/kind/metadata 来自行）。

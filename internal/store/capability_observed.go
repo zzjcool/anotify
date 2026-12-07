@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -135,6 +136,214 @@ func (d *DB) ObservedForCapability(ctx context.Context, namespaceID, capability 
 	}
 	if err := d.observedPrunes(ctx, namespaceID, traceID, out.TaskID, &out); err != nil {
 		return out, err
+	}
+	return out, nil
+}
+
+// ObservedForCapabilities 是一次读多个能力 observed 事实的批量版（#962）。
+//
+// 形状与 ObservedForCapability 逐字段一致（同样的上限、同样的零值语义），只是把
+// 「每能力四段查询」压成四段：最近任务（窗口函数取每能力第一条）、窗口计数
+// （GROUP BY capability）、emits / pruned（按任务/轨迹分区后再截 LIMIT）。
+// 没有最近任务的能力返回零值，与逐行版「没跑过就是 {}」一致。
+func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, capabilities []string) (map[string]CapabilityObserved, error) {
+	out := make(map[string]CapabilityObserved, len(capabilities))
+	args := make([]any, 0, len(capabilities)+1)
+	args = append(args, namespaceID)
+	for _, capability := range capabilities {
+		if capability == "" {
+			continue
+		}
+		if _, seen := out[capability]; seen {
+			continue
+		}
+		out[capability] = CapabilityObserved{Emits: []CapabilityObservedEmit{}, Pruned: []CapabilityObservedPrune{}}
+		args = append(args, capability)
+	}
+	if len(args) == 1 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
+
+	traceOf := make(map[string]string, len(out))
+	tasks := make([]any, 0, len(out))
+	rows, err := d.queryContext(ctx,
+		`SELECT t.capability, t.id, t.trace_id FROM tasks t
+		  WHERE t.namespace_id = ? AND t.capability IN (`+placeholders+`)
+		    AND NOT EXISTS (
+		      SELECT 1 FROM tasks o
+		       WHERE o.namespace_id = t.namespace_id AND o.capability = t.capability
+		         AND (o.created_at > t.created_at
+		              OR (o.created_at = t.created_at AND o.id > t.id)))`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("observed batch: 读最近任务: %w", err)
+	}
+	for rows.Next() {
+		var capability, taskID, traceID string
+		if err := rows.Scan(&capability, &taskID, &traceID); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("observed batch: 扫描最近任务: %w", err)
+		}
+		item := out[capability]
+		item.TaskID = taskID
+		out[capability] = item
+		traceOf[traceID] = capability
+		tasks = append(tasks, taskID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("observed batch: 迭代最近任务: %w", err)
+	}
+	rows.Close()
+	if len(tasks) == 0 {
+		return out, nil
+	}
+	taskPlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(tasks)), ",")
+
+	windowStart := Now() - int64(ObservedWindow/time.Second)
+	countArgs := append(append([]any{}, args...), windowStart)
+	crows, err := d.queryContext(ctx,
+		`SELECT capability, count(*), count(CASE WHEN phase = 'failed' THEN 1 END)
+		   FROM tasks
+		  WHERE namespace_id = ? AND capability IN (`+placeholders+`) AND created_at >= ?
+		  GROUP BY capability`, countArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("observed batch: 窗口计数: %w", err)
+	}
+	for crows.Next() {
+		var capability string
+		var total, failed int
+		if err := crows.Scan(&capability, &total, &failed); err != nil {
+			crows.Close()
+			return nil, fmt.Errorf("observed batch: 扫描窗口计数: %w", err)
+		}
+		if item, ok := out[capability]; ok && item.TaskID != "" {
+			item.Total, item.Failed = total, failed
+			out[capability] = item
+		}
+	}
+	if err := crows.Err(); err != nil {
+		crows.Close()
+		return nil, fmt.Errorf("observed batch: 迭代窗口计数: %w", err)
+	}
+	crows.Close()
+
+	// 每任务/每轨迹的上限在 Go 里截：SQL 侧的分区 `LIMIT` 要窗口函数，而窗口内的 ORDER BY
+	// 拿不到驱动表（docs/lint-guards.md L4），改为按 (created_at, id) 全序排好后逐条计数。
+	erows, err := d.queryContext(ctx,
+		`SELECT task_id, to_ref, data, result, created_at, id
+		   FROM emits WHERE task_id IN (`+taskPlaceholders+`)`, tasks...)
+	if err != nil {
+		return nil, fmt.Errorf("observed batch: 读 emits: %w", err)
+	}
+	capOfTask := make(map[string]string, len(out))
+	for capability, item := range out {
+		if item.TaskID != "" {
+			capOfTask[item.TaskID] = capability
+		}
+	}
+	type emitRow struct {
+		taskID, toRef, data, result string
+		createdAt                   int64
+		id                          string
+	}
+	emits := []emitRow{}
+	for erows.Next() {
+		var row emitRow
+		if err := erows.Scan(&row.taskID, &row.toRef, &row.data, &row.result, &row.createdAt, &row.id); err != nil {
+			erows.Close()
+			return nil, fmt.Errorf("observed batch: 扫描 emit: %w", err)
+		}
+		emits = append(emits, row)
+	}
+	if err := erows.Err(); err != nil {
+		erows.Close()
+		return nil, fmt.Errorf("observed batch: 迭代 emits: %w", err)
+	}
+	erows.Close()
+	sort.Slice(emits, func(i, j int) bool {
+		if emits[i].createdAt != emits[j].createdAt {
+			return emits[i].createdAt < emits[j].createdAt
+		}
+		return emits[i].id < emits[j].id
+	})
+	for _, row := range emits {
+		capability, ok := capOfTask[row.taskID]
+		if !ok {
+			continue
+		}
+		item := out[capability]
+		if len(item.Emits) >= ObservedEmitLimit {
+			continue
+		}
+		item.Emits = append(item.Emits, CapabilityObservedEmit{
+			To:     row.toRef,
+			Fields: observedEmitFields(json.RawMessage(row.data)),
+			OK:     observedEmitOK(json.RawMessage(row.result)),
+		})
+		out[capability] = item
+	}
+
+	pruneArgs := make([]any, 0, len(traceOf)*2+5)
+	pruneArgs = append(pruneArgs, namespaceID, EventPruneSource, protocol.ReasonAutoResumed)
+	pairs := make([]string, 0, len(traceOf))
+	for traceID, capability := range traceOf {
+		pairs = append(pairs, "(?,?)")
+		pruneArgs = append(pruneArgs, traceID, out[capability].TaskID)
+	}
+	prows, err := d.queryContext(ctx,
+		`SELECT trace_id, type, payload, created_at, id FROM events
+		  WHERE namespace_id = ? AND source = ? AND type <> ?
+		    AND (trace_id, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.taskId') END)
+		        IN (VALUES `+strings.Join(pairs, ",")+`)`, pruneArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("observed batch: 读剪枝事件: %w", err)
+	}
+	defer prows.Close()
+	type pruneRow struct {
+		traceID, eventType, payload string
+		createdAt                   int64
+		id                          string
+	}
+	prunes := []pruneRow{}
+	for prows.Next() {
+		var row pruneRow
+		if err := prows.Scan(&row.traceID, &row.eventType, &row.payload, &row.createdAt, &row.id); err != nil {
+			return nil, fmt.Errorf("observed batch: 扫描剪枝事件: %w", err)
+		}
+		prunes = append(prunes, row)
+	}
+	if err := prows.Err(); err != nil {
+		return nil, fmt.Errorf("observed batch: 迭代剪枝事件: %w", err)
+	}
+	sort.Slice(prunes, func(i, j int) bool {
+		if prunes[i].createdAt != prunes[j].createdAt {
+			return prunes[i].createdAt < prunes[j].createdAt
+		}
+		return prunes[i].id < prunes[j].id
+	})
+	for _, row := range prunes {
+		capability, ok := traceOf[row.traceID]
+		if !ok {
+			continue
+		}
+		if len(out[capability].Pruned) >= ObservedPruneLimit {
+			continue
+		}
+		var body struct {
+			Capability string `json:"capability"`
+			Detail     string `json:"detail"`
+		}
+		// 坏 payload 只丢 detail/capability，不丢这条事实：reason 来自 events.type，
+		// 那才是判断依据；payload 只是展示补充。
+		_ = json.Unmarshal([]byte(row.payload), &body)
+		item := out[capability]
+		item.Pruned = append(item.Pruned, CapabilityObservedPrune{
+			To:     body.Capability,
+			Reason: row.eventType,
+			Detail: body.Detail,
+		})
+		out[capability] = item
 	}
 	return out, nil
 }

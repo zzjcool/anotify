@@ -733,12 +733,27 @@ func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	// 成员行与派生事实都只读一次（#962：原来是包数 × 成员数 × 15 条）。
+	refs := make([]string, 0, len(names))
 	for _, name := range names {
-		row, err := a.d.DB.GetCapability(ctx, ns, name, latest[name])
-		if err != nil {
-			continue
+		refs = append(refs, store.FormatRef(name, latest[name]))
+	}
+	members, err := a.d.DB.ResolveRefs(ctx, ns, refs)
+	if err != nil {
+		return []playbookCondition{}, capStates
+	}
+	rows := make([]*store.CapabilityVersion, 0, len(names))
+	for _, name := range names {
+		if row := members[store.FormatRef(name, latest[name])]; row != nil {
+			rows = append(rows, row)
 		}
-		view, err := caps.statusFor(ctx, row)
+	}
+	facts, err := caps.pageFacts(ctx, ns, rows)
+	if err != nil {
+		return []playbookCondition{}, capStates
+	}
+	for _, row := range rows {
+		view, err := caps.statusForFacts(ctx, facts, row)
 		if err != nil {
 			continue
 		}
@@ -750,7 +765,7 @@ func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
 			}
 			slot.total++
 			if c.Type == protocol.ConditionNodesAvailable && c.Status != protocol.ConditionStatusTrue {
-				capStates[name] = playbookItemStateNoNode
+				capStates[row.Name] = playbookItemStateNoNode
 			}
 			if c.Status == protocol.ConditionStatusTrue {
 				continue
@@ -759,7 +774,7 @@ func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
 			if slot.failed == 1 {
 				slot.reason, slot.message = c.Reason, c.Message
 			}
-			slot.members = append(slot.members, name)
+			slot.members = append(slot.members, row.Name)
 		}
 	}
 	out := make([]playbookCondition, 0, len(playbookConditionOrder))
