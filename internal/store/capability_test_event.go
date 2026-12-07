@@ -134,93 +134,90 @@ func (d *DB) AcceptTestEvent(ctx context.Context, in CapabilityTestInputs) (*Cap
 		})
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("accept test event: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
+	var retv0 *CapabilityTestReceipt
+	if err := d.writeTx(ctx, "accept test event", func(ex txExec) error {
+		var err error
+		if err := requireNamespaceExistsOn(ctx, ex, in.NamespaceID); err != nil {
+			return err
+		}
 
-	// ① namespace 存在。
-	if err := requireNamespaceExistsOn(ctx, ex, in.NamespaceID); err != nil {
-		return nil, err
-	}
-
-	// ② 能力行仍然是活的，且与任务钉住的身份一致（删除/换版本与试跑竞态）。
-	var (
-		liveName    string
-		liveVersion int
-		liveDigest  string
-	)
-	err = ex.queryRowContext(ctx,
-		`SELECT name, version, digest FROM capability_versions
+		// ② 能力行仍然是活的，且与任务钉住的身份一致（删除/换版本与试跑竞态）。
+		var (
+			liveName    string
+			liveVersion int
+			liveDigest  string
+		)
+		err = ex.queryRowContext(ctx,
+			`SELECT name, version, digest FROM capability_versions
 		  WHERE namespace_id = ? AND id = ? AND deleted_at IS NULL`,
-		in.NamespaceID, in.Tasks[0].CapabilityID).Scan(&liveName, &liveVersion, &liveDigest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("accept test event: read capability: %w", err)
-	}
-	if liveName != in.Capability || liveVersion != in.Version || liveDigest != in.Tasks[0].Digest {
-		return nil, fmt.Errorf("accept test event: 能力行 %s@%d/%s 与计划 %s@%d/%s 不一致",
-			liveName, liveVersion, liveDigest, in.Capability, in.Version, in.Tasks[0].Digest)
-	}
+			in.NamespaceID, in.Tasks[0].CapabilityID).Scan(&liveName, &liveVersion, &liveDigest)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("accept test event: read capability: %w", err)
+		}
+		if liveName != in.Capability || liveVersion != in.Version || liveDigest != in.Tasks[0].Digest {
+			return fmt.Errorf("accept test event: 能力行 %s@%d/%s 与计划 %s@%d/%s 不一致",
+				liveName, liveVersion, liveDigest, in.Capability, in.Version, in.Tasks[0].Digest)
+		}
 
-	// ③ 事件行（ID 由 store 生成，回执必须含它）。
-	event := &Event{
-		ID:          NewEventID(),
-		NamespaceID: in.NamespaceID,
-		TraceID:     traceID,
-		Source:      EventTestSource,
-		Origin:      EventOriginTest,
-		Type:        in.Capability,
-		Payload:     json.RawMessage(payload),
-		Reason:      EventReasonIngested,
-		CreatedAt:   in.Now,
-	}
-	receipt.EventID = event.ID
-	receiptJSON, err := json.Marshal(receipt)
-	if err != nil {
-		return nil, fmt.Errorf("accept test event: marshal receipt: %w", err)
-	}
+		// ③ 事件行（ID 由 store 生成，回执必须含它）。
+		event := &Event{
+			ID:          NewEventID(),
+			NamespaceID: in.NamespaceID,
+			TraceID:     traceID,
+			Source:      EventTestSource,
+			Origin:      EventOriginTest,
+			Type:        in.Capability,
+			Payload:     json.RawMessage(payload),
+			Reason:      EventReasonIngested,
+			CreatedAt:   in.Now,
+		}
+		receipt.EventID = event.ID
+		receiptJSON, err := json.Marshal(receipt)
+		if err != nil {
+			return fmt.Errorf("accept test event: marshal receipt: %w", err)
+		}
 
-	// ④ 一个事务写全部事实。
-	if err := insertIngestEventOn(ctx, ex, event, payload, receiptJSON); err != nil {
-		return nil, err
-	}
-	if err := d.createTasksTx(ctx, tx, in.Tasks); err != nil {
-		return nil, err
-	}
-	for _, p := range in.Prunes {
-		evPayload, merr := json.Marshal(map[string]any{
-			"capability": p.Capability, "reason": p.Reason, "detail": p.Detail,
-		})
-		if merr != nil {
-			return nil, fmt.Errorf("accept test event: marshal prune: %w", merr)
+		// ④ 一个事务写全部事实。
+		if err := insertIngestEventOn(ctx, ex, event, payload, receiptJSON); err != nil {
+			return err
 		}
-		ev := &Event{
-			NamespaceID: in.NamespaceID, TraceID: traceID, Type: p.Reason,
-			Payload: evPayload, CreatedAt: in.Now,
+		if err := d.createTasksTx(ctx, ex.tx, in.Tasks); err != nil {
+			return err
 		}
-		if err := insertPruneFactEventOn(ctx, ex, ev); err != nil {
-			return nil, err
+		for _, p := range in.Prunes {
+			evPayload, merr := json.Marshal(map[string]any{
+				"capability": p.Capability, "reason": p.Reason, "detail": p.Detail,
+			})
+			if merr != nil {
+				return fmt.Errorf("accept test event: marshal prune: %w", merr)
+			}
+			ev := &Event{
+				NamespaceID: in.NamespaceID, TraceID: traceID, Type: p.Reason,
+				Payload: evPayload, CreatedAt: in.Now,
+			}
+			if err := insertPruneFactEventOn(ctx, ex, ev); err != nil {
+				return err
+			}
 		}
-	}
-	// ⑤ 审计摘要：只记 traceId + version，**不存参数全文**。
-	detail, derr := marshalAuditDetail(map[string]any{"traceId": traceID, "version": in.Version})
-	if derr != nil {
-		return nil, derr
-	}
-	if _, err := appendCapabilityAuditOn(ctx, ex, CapabilityAuditInput{
-		NamespaceID: in.NamespaceID, Name: in.Capability, Action: CapabilityAuditTest,
-		ActorID: in.ActorID, Detail: detail, Now: in.Now,
+		// ⑤ 审计摘要：只记 traceId + version，**不存参数全文**。
+		detail, derr := marshalAuditDetail(map[string]any{"traceId": traceID, "version": in.Version})
+		if derr != nil {
+			return derr
+		}
+		if _, err := appendCapabilityAuditOn(ctx, ex, CapabilityAuditInput{
+			NamespaceID: in.NamespaceID, Name: in.Capability, Action: CapabilityAuditTest,
+			ActorID: in.ActorID, Detail: detail, Now: in.Now,
+		}); err != nil {
+			return err
+		}
+
+		retv0 = &receipt
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("accept test event: commit: %w", err)
-	}
-	return &receipt, nil
+	return retv0, nil
 }

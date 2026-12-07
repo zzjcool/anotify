@@ -271,25 +271,23 @@ func (d *DB) CreateNamespace(ctx context.Context, slug, name string) (*Namespace
 		name = slug
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("begin create namespace: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	ns := &Namespace{ID: NewNamespaceID(), Slug: slug, Name: name, CreatedAt: Now(), ResourceVersion: 1}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO namespaces (id, slug, name, created_at) VALUES (?,?,?,?)`,
-		ns.ID, ns.Slug, ns.Name, ns.CreatedAt); err != nil {
-		if isUniqueConstraintError(err) {
-			return nil, fmt.Errorf("%w: %q", ErrNamespaceExists, slug)
+	var retv0 *Namespace
+	if err := d.writeTx(ctx, "create namespace", func(ex txExec) error {
+		ns := &Namespace{ID: NewNamespaceID(), Slug: slug, Name: name, CreatedAt: Now(), ResourceVersion: 1}
+		if _, err := ex.execContext(ctx,
+			`INSERT INTO namespaces (id, slug, name, created_at) VALUES (?,?,?,?)`,
+			ns.ID, ns.Slug, ns.Name, ns.CreatedAt); err != nil {
+			if isUniqueConstraintError(err) {
+				return fmt.Errorf("%w: %q", ErrNamespaceExists, slug)
+			}
+			return fmt.Errorf("insert namespace: %w", err)
 		}
-		return nil, fmt.Errorf("insert namespace: %w", err)
+		retv0 = ns
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit create namespace: %w", err)
-	}
-	return ns, nil
+	return retv0, nil
 }
 
 // RenameNamespace 只改展示名。slug 是稳定标识（出现在 URL 与令牌作用域里），不可改。
@@ -298,23 +296,19 @@ func (d *DB) RenameNamespace(ctx context.Context, id, name string, expectedRV in
 	if expectedRV <= 0 {
 		return ErrResourceVersionRequired
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("rename namespace: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	ns, err := getNamespaceOn(ctx, ex, "id", id)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceRevision(expectedRV, ns.ID, ns.ResourceVersion); err != nil {
-		return err
-	}
-	if err := renameNamespaceOn(ctx, ex, ns, name); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return d.writeTx(ctx, "rename namespace", func(ex txExec) error {
+		ns, err := getNamespaceOn(ctx, ex, "id", id)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceRevision(expectedRV, ns.ID, ns.ResourceVersion); err != nil {
+			return err
+		}
+		if err := renameNamespaceOn(ctx, ex, ns, name); err != nil {
+			return err
+		}
+		return ex.commit()
+	})
 }
 
 // DeleteNamespace 删命名空间。
@@ -332,23 +326,19 @@ func (d *DB) DeleteNamespace(ctx context.Context, id string, force bool, expecte
 	if expectedRV <= 0 {
 		return ErrResourceVersionRequired
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("delete namespace: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
-	ns, err := getNamespaceOn(ctx, ex, "id", id)
-	if err != nil {
-		return err
-	}
-	if err := checkResourceRevision(expectedRV, ns.ID, ns.ResourceVersion); err != nil {
-		return err
-	}
-	if err := deleteNamespaceOn(ctx, ex, id, force); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return d.writeTx(ctx, "delete namespace", func(ex txExec) error {
+		ns, err := getNamespaceOn(ctx, ex, "id", id)
+		if err != nil {
+			return err
+		}
+		if err := checkResourceRevision(expectedRV, ns.ID, ns.ResourceVersion); err != nil {
+			return err
+		}
+		if err := deleteNamespaceOn(ctx, ex, id, force); err != nil {
+			return err
+		}
+		return ex.commit()
+	})
 }
 
 func deleteNamespaceOn(ctx context.Context, ex queryExec, id string, force bool) error {

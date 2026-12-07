@@ -283,18 +283,12 @@ func (d *DB) CreateTasks(ctx context.Context, ts []*Task) error {
 	if len(ts) == 0 {
 		return nil
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin create tasks: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := d.createTasksTx(ctx, tx, ts); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit create tasks: %w", err)
-	}
-	return nil
+	return d.writeTx(ctx, "create tasks", func(ex txExec) error {
+		if err := d.createTasksTx(ctx, ex.tx, ts); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // createTasksTx 是 CreateTasks 的事务内版本（emit/终态写入与建行共用一个 tx）。
@@ -842,53 +836,48 @@ func (d *DB) RejectAssignment(ctx context.Context, taskID, assignmentID, reason 
 	if now == 0 {
 		now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("reject assignment %s: begin: %w", taskID, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	var (
-		phase     string
-		rowAssign string
-		attempt   int
-	)
-	err = tx.QueryRowContext(ctx,
-		`SELECT phase, assignment_id, attempt FROM tasks WHERE id = ?`, taskID).
-		Scan(&phase, &rowAssign, &attempt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("reject assignment %s: %w", taskID, err)
-	}
-	if phase != TaskPending {
-		return fmt.Errorf("%w: task %s is %s", ErrInvalidTransition, taskID, phase)
-	}
-	if rowAssign != assignmentID {
-		return fmt.Errorf("%w: task %s assignment %s != %s", ErrNoAssignment, taskID, rowAssign, assignmentID)
-	}
-	waiting, delay := WaitingForConfig, StaleConfigBackoff(attempt)
-	if reason == TaskRejectSlotUnavailable {
-		waiting, delay = WaitingForSlot, SlotUnavailableBackoff(attempt)
-	}
-	res, err := tx.ExecContext(ctx,
-		`UPDATE tasks
+	return d.writeTx(ctx, "reject assignment "+taskID, func(ex txExec) error {
+		var err error
+		var (
+			phase     string
+			rowAssign string
+			attempt   int
+		)
+		err = ex.queryRowContext(ctx,
+			`SELECT phase, assignment_id, attempt FROM tasks WHERE id = ?`, taskID).
+			Scan(&phase, &rowAssign, &attempt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("reject assignment %s: %w", taskID, err)
+		}
+		if phase != TaskPending {
+			return fmt.Errorf("%w: task %s is %s", ErrInvalidTransition, taskID, phase)
+		}
+		if rowAssign != assignmentID {
+			return fmt.Errorf("%w: task %s assignment %s != %s", ErrNoAssignment, taskID, rowAssign, assignmentID)
+		}
+		waiting, delay := WaitingForConfig, StaleConfigBackoff(attempt)
+		if reason == TaskRejectSlotUnavailable {
+			waiting, delay = WaitingForSlot, SlotUnavailableBackoff(attempt)
+		}
+		res, err := ex.execContext(ctx,
+			`UPDATE tasks
 		    SET assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL,
 		        node_id = NULL, node_name = '', waiting_reason = ?, next_attempt_at = ?
 		  WHERE id = ? AND phase = ? AND assignment_id = ? AND cancel_requested_at IS NULL`,
-		waiting, now+delay, taskID, TaskPending, assignmentID)
-	if err != nil {
-		return fmt.Errorf("reject assignment %s: %w", taskID, err)
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("reject assignment %s rows: %w", taskID, err)
-	} else if n == 0 {
-		return fmt.Errorf("%w: task %s 不再接受候选拒绝", ErrNoAssignment, taskID)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("reject assignment %s: commit: %w", taskID, err)
-	}
-	return nil
+			waiting, now+delay, taskID, TaskPending, assignmentID)
+		if err != nil {
+			return fmt.Errorf("reject assignment %s: %w", taskID, err)
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return fmt.Errorf("reject assignment %s rows: %w", taskID, err)
+		} else if n == 0 {
+			return fmt.Errorf("%w: task %s 不再接受候选拒绝", ErrNoAssignment, taskID)
+		}
+		return nil
+	})
 }
 
 // TaskResult 是一次执行的结果（task.result 帧的领域形态）。
@@ -987,36 +976,30 @@ func (d *DB) requestStop(ctx context.Context, taskID, reason, finalPhase, stopIn
 	if now == 0 {
 		now = Now()
 	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("request cancel %s: begin: %w", taskID, err)
-	}
-	defer func() { _ = tx.Rollback() }()
+	return d.writeTx(ctx, "request cancel "+taskID, func(ex txExec) error {
+		var err error
+		var (
+			phase     string
+			cancelReq sql.NullInt64
+		)
+		err = ex.queryRowContext(ctx,
+			`SELECT phase, cancel_requested_at FROM tasks WHERE id = ?`, taskID).
+			Scan(&phase, &cancelReq)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("request cancel %s: read: %w", taskID, err)
+		}
+		if IsTerminalPhase(phase) {
+			return fmt.Errorf("%w: task %s already %s", ErrInvalidTransition, taskID, phase)
+		}
 
-	var (
-		phase     string
-		cancelReq sql.NullInt64
-	)
-	err = tx.QueryRowContext(ctx,
-		`SELECT phase, cancel_requested_at FROM tasks WHERE id = ?`, taskID).
-		Scan(&phase, &cancelReq)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("request cancel %s: read: %w", taskID, err)
-	}
-	if IsTerminalPhase(phase) {
-		return fmt.Errorf("%w: task %s already %s", ErrInvalidTransition, taskID, phase)
-	}
-
-	if err := applyStopOn(ctx, txExec{tx: tx}, taskID, phase, cancelReq.Valid, reason, finalPhase, stopIntent, now); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("request cancel %s: commit: %w", taskID, err)
-	}
-	return nil
+		if err := applyStopOn(ctx, ex, taskID, phase, cancelReq.Valid, reason, finalPhase, stopIntent, now); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func applyStopOn(ctx context.Context, ex queryExec, taskID, phase string, cancelRequested bool, reason, finalPhase, stopIntent string, now int64) error {
@@ -1168,20 +1151,18 @@ func (d *DB) RecoverLostLeasesTracking(ctx context.Context, now int64) (int, []*
 // CAS 双守卫 `phase='running' AND attempt=?`：判断与写入之间任务可能刚被续租/取消/
 // 重派，那种情况下这一行都不动。槽位处理见 RecoverLostLeases。
 func (d *DB) recoverOne(ctx context.Context, t *Task, now int64) (requeued bool, err error) {
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("recover lease %s: begin: %w", t.ID, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	requeued, err = d.recoverOneTx(ctx, tx, t, now)
-	if err != nil {
+	var retv0 bool
+	if err := d.writeTx(ctx, "recover lease "+t.ID, func(ex txExec) error {
+		requeued, err = d.recoverOneTx(ctx, ex.tx, t, now)
+		if err != nil {
+			return err
+		}
+		retv0 = requeued
+		return nil
+	}); err != nil {
 		return false, err
 	}
-	if cerr := tx.Commit(); cerr != nil {
-		return false, fmt.Errorf("recover lease %s: commit: %w", t.ID, cerr)
-	}
-	return requeued, nil
+	return retv0, nil
 }
 
 // recoverOneTx 是 recoverOne 的事务内核心：槽位事实与相位决策必须同事务，否则中间
