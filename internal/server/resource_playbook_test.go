@@ -89,6 +89,7 @@ func (e *playbookTestEnv) do(t *testing.T, method, path string, body any) *httpt
 		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(e.cookie)
 	rec := httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, req)

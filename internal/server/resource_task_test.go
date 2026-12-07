@@ -158,6 +158,7 @@ func (e *taskResEnv) waitLogTail(taskID string, attempt int) *store.TaskLogTail 
 func (e *taskResEnv) do(method, path string, body any) *httptest.ResponseRecorder {
 	e.t.Helper()
 	req := httptest.NewRequest(method, path, taskResRequestBody(e.t, body))
+	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	e.mux.ServeHTTP(rr, req)
 	return rr

@@ -558,9 +558,14 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "新设备"
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := readBody(r, jsonBodyLimit)
 	if err != nil {
-		writeErr(w, 400, "请求体读取失败")
+		code := http.StatusBadRequest
+		var ae *apiError
+		if errors.As(err, &ae) {
+			code = ae.Code
+		}
+		writeErr(w, code, "请求体读取失败")
 		return
 	}
 	var proof struct {

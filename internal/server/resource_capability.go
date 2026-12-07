@@ -1056,29 +1056,13 @@ func capabilityNameOrBadRequest(r *http.Request) (string, error) {
 
 // decodeActionBody 严格解码动作 POST 的可选 body（未知字段 → 400，空 body = 全部省略）。
 //
-// 与 `decodeCapabilityDeployBody` 同一套判据（空 / `null` = 省略、未知字段 = 400、上限 1 MiB），
-// 只是目标类型不同：把 deploy 那一份抄成三份迟早「有的动作用空 body 合法、有的不合法」。
 // `UseNumber` 让 `params` 里的数字**原样**透传（试跑参数要逐字进任务行，不能被 float64 改写）。
 func decodeActionBody(r *http.Request, dst any) error {
-	if r.Body == nil {
-		return nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := readJSONBody(r, jsonBodyLimit)
 	if err != nil {
-		return errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return err
 	}
-	_ = r.Body.Close()
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return strictJSONError(err, trimmed, dst, "")
-	}
-	return nil
+	return decodeJSONBody(raw, dst, bodyJSONPreset{optional: true, useNumber: true})
 }
 
 // envelope 组装一个 Capability 信封（四键齐全；status 恒非 null）。
@@ -1753,9 +1737,9 @@ func peekCapabilityWriteBody(r *http.Request) (capabilityWritePeek, error) {
 	if r.Body == nil {
 		return peek, nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	raw, err := readBody(r, writeBodyLimit)
 	if err != nil {
-		return peek, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return peek, err
 	}
 	_ = r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(raw))
@@ -1800,22 +1784,12 @@ func immutableCapabilitySpecPatch(spec map[string]json.RawMessage) error {
 // decodeCapabilityDeployBody 严格解码 deploy 动作 body（未知字段 → 400，空 body = 全部省略）。
 func decodeCapabilityDeployBody(r *http.Request) (capabilityDeployRequest, error) {
 	var body capabilityDeployRequest
-	if r.Body == nil {
-		return body, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := readJSONBody(r, jsonBodyLimit)
 	if err != nil {
-		return body, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return body, err
 	}
-	_ = r.Body.Close()
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return body, nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		return body, strictJSONError(err, trimmed, &body, "")
+	if err := decodeJSONBody(raw, &body, bodyJSONPreset{optional: true}); err != nil {
+		return body, err
 	}
 	if body.Version < 0 {
 		// #644：0 与省略同义（`version <= 0` 走 ResolveRef = live），拒的只是负数；旧文案 `≥ 1` 与试跑的 `≥ 0` 自相矛盾。

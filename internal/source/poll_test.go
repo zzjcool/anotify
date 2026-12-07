@@ -1179,3 +1179,12 @@ func TestPollFetchCredentialLookupFailureIsPollFailed(t *testing.T) {
 		t.Fatalf("取凭据失败是运行时故障，分类 = %s（want %s）：%v", code, PollCodeFailed, err)
 	}
 }
+
+// TestPollAndHookBodyLimitAgree 钉住「poll 上限跟着 webhook 走」（#919）：两个常量同值
+// 时代码看不出耦合，改接口上限会漏掉 poll，而 poll_test 引的是自己那个常量所以仍绿。
+func TestPollAndHookBodyLimitAgree(t *testing.T) {
+	if PollMaxBodyBytes != sourcespec.DefaultWebhookMaxBodyBytes {
+		t.Fatalf("poll 上限 %d 与 webhook 上限 %d 脱钩了（应当是赋值关系，不是两份同值字面量）",
+			PollMaxBodyBytes, sourcespec.DefaultWebhookMaxBodyBytes)
+	}
+}

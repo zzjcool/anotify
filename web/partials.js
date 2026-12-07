@@ -2841,7 +2841,11 @@
 	let meGate = null;
 
 	async function api(path, opts) {
-		const o = opts || {};
+		// 写入口按 Content-Type 判 415（#919）：带 body 的调用默认按 JSON 发，显式给了头的不动。
+		const o = Object.assign({}, opts);
+		if (o.body != null && !(o.headers && (o.headers["Content-Type"] || o.headers["content-type"]))) {
+			o.headers = Object.assign({ "Content-Type": "application/json" }, o.headers || {});
+		}
 		const gate = await bootMe();
 		if (gate.status === 401) {
 			const unauthorized = new Error("HTTP 401");
@@ -4506,7 +4510,6 @@
 
 		const box = document.createElement("div");
 		box.className = "flex flex-col items-center gap-3 px-6 py-10 text-center";
-		// 标题：前缀 + 人话（不拼状态码）。
 		const title = document.createElement("p");
 		title.className = "text-sm tx-meta";
 		title.textContent = t("common.load_failed_prefix", "载入失败：") + kind.title();

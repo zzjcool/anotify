@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -44,11 +45,14 @@ var errUnsupportedMediaType = errors.New("unsupported media type: request body m
 
 // readJSON 校验非空请求体的 Content-Type 为 application/json（#615），是 JSON 解码唯一入口。
 func readJSON(r *http.Request, v any) error {
-	defer r.Body.Close()
-	if r.ContentLength != 0 && !isJSONMediaType(r.Header.Get("Content-Type")) {
-		return errUnsupportedMediaType
+	raw, err := readJSONBody(r, jsonBodyLimit)
+	if err != nil {
+		return err
 	}
-	return json.NewDecoder(r.Body).Decode(v)
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return io.EOF
+	}
+	return json.NewDecoder(bytes.NewReader(raw)).Decode(v)
 }
 
 // isJSONMediaType 解 Content-Type 参数后比 media type（大小写不敏感）。
@@ -61,7 +65,7 @@ func isJSONMediaType(ct string) bool {
 	return err == nil && strings.EqualFold(mt, "application/json")
 }
 
-// writeReadJSONErr 把 readJSON 的错误翻译成响应：非 JSON → 415，其余 → 400。
+// writeReadJSONErr 把 readJSON 的错误翻译成响应：非 JSON → 415、超限 → 413，其余 → 400。
 //
 // 调用纪律：凡是用 readJSON 的 handler 都必须走它（而不是自己 writeErr(w, 400, ...)），
 // 否则「Content-Type 不对」会被报成「请求体解析失败」，客户端永远查不出原因。
@@ -69,6 +73,10 @@ func isJSONMediaType(ct string) bool {
 func writeReadJSONErr(w http.ResponseWriter, err error, msg string) {
 	if errors.Is(err, errUnsupportedMediaType) {
 		writeErr(w, http.StatusUnsupportedMediaType, "请求体必须是 application/json")
+		return
+	}
+	if errors.Is(err, errBodyTooLarge) {
+		writeErr(w, http.StatusRequestEntityTooLarge, errBodyTooLarge.Error())
 		return
 	}
 	writeErr(w, http.StatusBadRequest, msg)

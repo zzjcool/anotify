@@ -100,6 +100,7 @@ func (e *nodeTestEnv) do(method, path string, body any) *httptest.ResponseRecord
 		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	e.mux.ServeHTTP(rr, req)
 	return rr

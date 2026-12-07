@@ -87,6 +87,7 @@ func (e *replayEnv) do(method, path string, body any) *httptest.ResponseRecorder
 			e.t.Fatalf("marshal body: %v", err)
 		}
 		req = httptest.NewRequest(method, path, strings.NewReader(string(raw)))
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.AddCookie(e.cookie)
 	rr := httptest.NewRecorder()

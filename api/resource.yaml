@@ -2761,7 +2761,7 @@ components:
           description: "HTTP 状态码（与响应行一致）"
         reason:
           type: string
-          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）。写入口的请求体解码：不是合法 JSON → `invalid_json`、未知字段 → `unknown_field`、类型不符 → `value_invalid`；自带严格解码的结构化字段保持自己的码（如 `env_invalid`）。三类都带 `details.causes[]`（`field` 是完整字段路径），解码错误不出现 Go 原文与类型名"
+          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）。写入口的请求体解码：不是合法 JSON → `invalid_json`、未知字段 → `unknown_field`、类型不符 → `value_invalid`；自带严格解码的结构化字段保持自己的码（如 `env_invalid`）。三类都带 `details.causes[]`（`field` 是完整字段路径），解码错误不出现 Go 原文与类型名。传输层两条判据对所有 JSON 写入口一致：请求体超上限 → 413 `BadRequest`（不截断后再报 400，`message` = `request body is too large`；资源信封 / 动作体 / YAML 三条路径同口径，webhook 入口同码但按源自己的 `maxBodyBytes`），非 JSON `Content-Type` → 415 `BadRequest`"
         message: {type: string}
         details: {$ref: '#/components/schemas/StatusDetails'}
     AuthError:

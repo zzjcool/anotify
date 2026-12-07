@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"sort"
@@ -637,14 +636,10 @@ func parseSystemResourceVersion(token string) (int64, error) {
 // 载荷是顶层具名对象（vars / retention）。共用一套就得给信封加例外分支，反而更容易漏。
 func decodeConfigWrite(r *http.Request, wantKind, payloadKey string, payloadDst any) (configMeta, error) {
 	var meta configMeta
-	if r.Body == nil {
-		return meta, errStatus(http.StatusBadRequest, reasonBadRequest, errEmptyBody.Error())
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	raw, err := readJSONBody(r, writeBodyLimit)
 	if err != nil {
-		return meta, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return meta, err
 	}
-	_ = r.Body.Close()
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return meta, errStatus(http.StatusBadRequest, reasonBadRequest, errEmptyBody.Error())
 	}

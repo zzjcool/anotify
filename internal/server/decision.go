@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -32,8 +33,12 @@ func (h *taskDecisionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			"缺少 Authorization: Bearer <decision token>", nil)
 		return
 	}
-	body := http.MaxBytesReader(w, r.Body, protocol.DecisionMaxBody)
-	dec := json.NewDecoder(body)
+	body, err := readBody(r, protocol.DecisionMaxBody)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	var req protocol.DecisionRequest
 	if err := dec.Decode(&req); err != nil {
