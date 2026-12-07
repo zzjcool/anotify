@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/yamldoc"
@@ -78,4 +79,39 @@ func writeYAMLError(w http.ResponseWriter, err error) {
 		out = append(out, statusCause{Reason: c.Reason, Field: c.Field, Message: c.Message})
 	}
 	writeStatus(w, http.StatusBadRequest, ye.Reason(), ye.Problems[0].String(), &statusDetails{Causes: out})
+}
+
+type yamlWritePlan struct {
+	Kind     string
+	Spec     any
+	MetaKeys []string
+	Apply    func(r *http.Request, meta objectMeta) ([]byte, error)
+}
+
+func applyYAMLDoc(w http.ResponseWriter, r *http.Request, plan yamlWritePlan) {
+	text, err := decodeYAMLRequestBody(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	res, err := yamldoc.Decode(text, writeDocShape(r, reflect.TypeOf(plan.Spec).Elem(), plan.MetaKeys...))
+	if err != nil {
+		writeYAMLError(w, err)
+		return
+	}
+	if writeStatusKeyPresent(res.JSON) {
+		writeAPIError(w, errStatus(http.StatusBadRequest, reasonStatusNotWritable, "status is read-only"))
+		return
+	}
+	meta, err := decodeWriteEnvelopeBytes(r, res.JSON, plan.Kind, plan.Spec, plan.MetaKeys...)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	out, err := plan.Apply(r, meta)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, yamlDoc{YAML: string(out)})
 }

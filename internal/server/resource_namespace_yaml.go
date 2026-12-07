@@ -29,11 +29,9 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
-	"strings"
 
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
@@ -121,20 +119,9 @@ var namespaceYAMLShape = yamldoc.Shape{
 //
 // 字段类型是 `map[string]string` 而不是指针：YAML 是**整份替换**（不是 merge-patch），
 // 所以「没写 vars」与「写了 {}」必须由调用方分开表达 —— nil 是前者（400，见
-// putNamespaceYAML），空 map 是后者（清空）。这与 JSON 写入口 `PUT …/config` 的判据一致。
+// namespaceApplyYAML），空 map 是后者（清空）。这与 JSON 写入口 `PUT …/config` 的判据一致。
 type namespaceYAMLSpecPatch struct {
 	Vars map[string]string `json:"vars"`
-}
-
-// namespaceYAMLWrite 是严格解码后的写请求（信封层 + spec），与 nodeYAMLWrite 同构。
-//
-// Metadata 用 RawMessage：它要先过 decodeObjectMeta 的白名单（name / resourceVersion），
-// 直接解进 objectMeta 会把 uid / creationTimestamp 这些只读键静默吞掉。
-type namespaceYAMLWrite struct {
-	APIVersion *string                `json:"apiVersion"`
-	Kind       *string                `json:"kind"`
-	Metadata   json.RawMessage        `json:"metadata"`
-	Spec       namespaceYAMLSpecPatch `json:"spec"`
 }
 
 // systemYAMLDoc 是 GET /v1/system/yaml 的序列化形状。
@@ -203,10 +190,9 @@ func (a *namespaceAPI) getNamespaceYAML(w http.ResponseWriter, r *http.Request) 
 
 // putNamespaceYAML 处理 PUT /v1/namespaces/{name}/yaml：严格解析一份 Namespace 文档并整份替换 spec.vars。
 //
-// 顺序与 nodeAPI.yamlPut 一一对应（文档层 → 只读字段 → 严格 JSON → 身份 → 载荷 → CAS →
-// store → 回读），只把最后一步换成 `PutNamespaceConfigByName`（`PUT …/config` 用的就是它）——
-// 所以 YAML 与 JSON 两条写入口对「缺 vars」「旧令牌」「非法 vars」的解释不可能分叉。
-// 任何一步都不静默忽略：静默忽略会让「我改了 YAML」变成一句没有根据的话。
+// 管道在 applyYAMLDoc（#968）：这里只剩「先 resolve」与写库那一段 —— 文档层 / 身份 /
+// 白名单判据与 Node 写入口是同一份；写库仍走 `PUT …/config` 用的 PutNamespaceConfigByName，
+// 所以两条写入口对「缺 vars」「旧令牌」「非法 vars」的解释不可能分叉。
 func (a *namespaceAPI) putNamespaceYAML(w http.ResponseWriter, r *http.Request) {
 	// 先 resolve：401（未登录）/ 404（不存在 / 无权）要在读 body 之前就落定，
 	// 并且后面的身份校验比的是行上的 slug（路径可以写成 id）。
@@ -215,67 +201,36 @@ func (a *namespaceAPI) putNamespaceYAML(w http.ResponseWriter, r *http.Request) 
 		writeAPIError(w, err)
 		return
 	}
-	text, err := decodeYAMLRequestBody(r)
-	if err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	res, err := yamldoc.Decode(text, writeDocShape(r, reflect.TypeOf(namespaceYAMLSpecPatch{}), "name", "resourceVersion"))
-	if err != nil {
-		writeYAMLError(w, err)
-		return
-	}
-	// status 是派生的只读面：文档里出现它就是一次「以为能改」的误解，必须具名拒绝
-	// （与 PUT …/config、Node 写入口同一个 reason，不在这里发明第二个原因码）。
-	if namespaceYAMLHasStatusKey(res.JSON) {
-		writeAPIError(w, errStatus(http.StatusBadRequest, reasonStatusNotWritable, "status is read-only"))
-		return
-	}
-	var in namespaceYAMLWrite
-	dec := json.NewDecoder(bytes.NewReader(res.JSON))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		writeAPIError(w, strictJSONError(err, res.JSON, &in, ""))
-		return
-	}
-	if in.APIVersion != nil && strings.TrimSpace(*in.APIVersion) != namespaceYAMLHeader {
-		writeAPIError(w, errStatus(http.StatusBadRequest, reasonValueInvalid,
-			"apiVersion 必须是 "+namespaceYAMLHeader))
-		return
-	}
-	if in.Kind != nil && strings.TrimSpace(*in.Kind) != kindNamespace {
-		writeAPIError(w, errStatus(http.StatusBadRequest, reasonValueInvalid, "kind 必须是 "+kindNamespace))
-		return
-	}
-	meta := objectMeta{}
-	if !isEmptyJSON(in.Metadata) {
-		if meta, err = decodeObjectMeta(in.Metadata, map[string]bool{"name": true, "resourceVersion": true}); err != nil {
-			writeAPIError(w, err)
-			return
-		}
-	}
+	var in namespaceYAMLSpecPatch
+	applyYAMLDoc(w, r, yamlWritePlan{
+		Kind:     kindNamespace,
+		Spec:     &in,
+		MetaKeys: []string{"name", "resourceVersion"},
+		Apply: func(r *http.Request, meta objectMeta) ([]byte, error) {
+			return a.namespaceApplyYAML(r, ns, meta, in)
+		},
+	})
+}
+
+func (a *namespaceAPI) namespaceApplyYAML(r *http.Request, ns *store.Namespace, meta objectMeta, in namespaceYAMLSpecPatch) ([]byte, error) {
 	// metadata.name 是身份（URL + 令牌作用域）：与路径不符就 400，而不是静默按路径改。
 	// 路径可以写成 id（resolve 两种都认），所以比的是行上的 slug，不是路径原文。
 	if meta.Name != "" && meta.Name != ns.Slug {
-		writeAPIError(w, errStatus(http.StatusBadRequest, reasonValueInvalid,
-			fmt.Sprintf("metadata.name %q does not match path namespace %q", meta.Name, ns.Slug)))
-		return
+		return nil, errStatus(http.StatusBadRequest, reasonValueInvalid,
+			fmt.Sprintf("metadata.name %q does not match path namespace %q", meta.Name, ns.Slug))
 	}
-	if in.Spec.Vars == nil {
+	if in.Vars == nil {
 		// PUT 是**整份替换**（不是 merge）：`spec.vars` 缺席会被读成「清空所有 vars」，
 		// 与「忘了写」无法区分。文案与 PUT …/config 同一口径，只把键名换成本文档的路径。
-		writeAPIError(w, errStatus(http.StatusBadRequest, reasonValueInvalid,
-			"spec.vars is required (PUT replaces the whole namespace vars map; send {} to clear)"))
-		return
+		return nil, errStatus(http.StatusBadRequest, reasonValueInvalid,
+			"spec.vars is required (PUT replaces the whole namespace vars map; send {} to clear)")
 	}
 	token, err := casTokenFromMeta(meta)
 	if err != nil {
-		writeAPIError(w, err)
-		return
+		return nil, err
 	}
-	if _, err := a.d.DB.PutNamespaceConfigByName(r.Context(), ns.Slug, in.Spec.Vars, token); err != nil {
-		writeAPIError(w, err) // 非法 vars 400 value_invalid / 旧令牌 409 + details.current / 不存在 404
-		return
+	if _, err := a.d.DB.PutNamespaceConfigByName(r.Context(), ns.Slug, in.Vars, token); err != nil {
+		return nil, err // 非法 vars 400 value_invalid / 旧令牌 409 + details.current / 不存在 404
 	}
 	// 回读一次：文档的 CAS 令牌与 vars 都来自**写后**的事实。
 	// 令牌就是 `namespace_configs` 的写入口比的那一列（`namespaces.resource_version`，
@@ -283,29 +238,9 @@ func (a *namespaceAPI) putNamespaceYAML(w http.ResponseWriter, r *http.Request) 
 	// 响应等于把一个刚过期的令牌回给客户端，「取 → 贴回」的下一跳立刻 409。
 	cfg, err := a.d.DB.GetNamespaceConfig(r.Context(), ns.ID)
 	if err != nil {
-		writeAPIError(w, err)
-		return
+		return nil, err
 	}
-	out, err := namespaceYAMLText(ns, cfg)
-	if err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, yamlDoc{YAML: string(out)})
-}
-
-// namespaceYAMLHasStatusKey 在写请求里找顶层 `status`（照 nodeHasStatusKey 的写法）。
-//
-// 只看顶层键：spec 深处的同名键不属于写语义（那里会被 yamldoc 按未知字段拒掉），
-// 而顶层 `status` 是派生只读面 —— 报文里出现它就必须报 status_not_writable，
-// 而不是「未知字段」（那会把调用方引向错误的心智模型）。
-func namespaceYAMLHasStatusKey(raw []byte) bool {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return false // 坏 JSON 交给 strict 解码报可理解的 400
-	}
-	_, ok := top["status"]
-	return ok
+	return namespaceYAMLText(ns, cfg)
 }
 
 // getSystemYAML 处理 GET /v1/system/yaml（管理员面）。
