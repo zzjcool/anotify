@@ -51,3 +51,14 @@ func TestConfigStatsIntervalMapping(t *testing.T) {
 		t.Fatalf("禁用应返回 -1，实际 %v", d)
 	}
 }
+
+func TestStatsIntervalWiredIntoLeaseSweeper(t *testing.T) {
+	app := newProductionAppWithConfig(t, func(cfg *Config) { cfg.StatsIntervalSec = 120 })
+	sweeper := app.LeaseSweeper()
+	if sweeper == nil {
+		t.Fatal("装配里没有租约巡检器")
+	}
+	if got := sweeper.StatsInterval; got != 2*time.Minute {
+		t.Fatalf("配置没接到巡检器: StatsInterval=%v want 2m", got)
+	}
+}

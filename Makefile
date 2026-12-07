@@ -178,10 +178,12 @@ check-doc-fields: ## 文档字段表守卫：docs 的 #events 字段与必填标
 
 # #943：ANOTIFY_* 曾有四张成员各不相同的表，好几个真变量在任何一份里都查不到，`.env.compose.example` 还教了
 # 服务端不读的 ANOTIFY_PORT。一个变量名是否被读到、有没有默认值、写没写进唯一清单，
-# 全都是没有执行者的事实 —— 现在两个方向都判（代码↔表、模板→表），白名单带 why、过期即红。
+# 全都是没有执行者的事实 —— 现在两个方向都判（代码↔表、模板→表、dev 脚本/Makefile→表），白名单带 why、过期即红。
 # @guard scripts/check-env-docs.mjs#CODE_UNDOCUMENTED
 # @guard scripts/check-env-docs.mjs#DOC_STALE
-check-env-docs: ## 环境变量清单：代码读的 ANOTIFY_* / README 表 / .env 模板三方一致（#943：4 张表 + 幽灵变量）
+# @guard scripts/check-env-docs.mjs#SCRIPT_UNDOCUMENTED
+# @guard scripts/check-env-docs.mjs#RETIRED_LIVE
+check-env-docs: ## 环境变量清单：代码读的 ANOTIFY_* / dev 脚本 / README 表 / .env 模板四方一致（#943）
 	node scripts/check-env-docs.mjs --self-test
 	node scripts/check-env-docs.mjs
 

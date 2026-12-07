@@ -172,9 +172,21 @@ The two Passkey values in `.env.local` must match the address you open. `ANOTIFY
 
 Every variable, its default and what it does live in **one** table: [README.md 环境变量](README.md). This page deliberately keeps no copy — a new knob has exactly one place to land, and the table is rendered from `scripts/check-env-docs.mjs` (`make env-docs`).
 
+The ones you are most likely to touch, with their defaults:
+
+| Variable | Default | What it decides |
+| --- | --- | --- |
+| `ANOTIFY_ADDR` | `:8080` | Where the hub listens inside the container. This is **not** the host port. |
+| `ANOTIFY_HOST_PORT` | `8080` | Host-side port mapping in `docker-compose.yml` only; the server never reads it. |
+| `ANOTIFY_RP_ID` | `localhost` | WebAuthn RP domain (no scheme, no port). Must equal the domain people open. |
+| `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn origin (with scheme). Passkey registration fails when it does not match the real address. |
+| `ANOTIFY_REGISTRATION` | `first-user-only` | Who may sign up: first user on an empty database, `open` (public hosts: don't), or `invite` (rejected at startup, not implemented). |
+
 The two that bite on a public host are `ANOTIFY_RP_ID` / `ANOTIFY_RP_ORIGIN`: they must equal the address people actually open.
 
 On upgrade, the default changed from open registration to `first-user-only`. An instance that already has users closes registration as soon as it comes up on this default. Set `ANOTIFY_REGISTRATION=open` to keep the old behavior.
+
+On upgrade, an `.env` that set `ANOTIFY_PORT` must be renamed to `ANOTIFY_HOST_PORT` (same value). The old name only fed the compose host-port mapping; leaving it in place falls back to 8080, so the instance moves port — which can collide, or stop matching `ANOTIFY_RP_ORIGIN`.
 
 ## Security
 

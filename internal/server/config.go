@@ -527,10 +527,7 @@ func FromEnv() Config {
 
 		UpgradeStuckSec: upgradeStuckFromEnv("ANOTIFY_UPGRADE_STUCK_SEC", defaultUpgradeStuckSec),
 
-		// 派发预算（v3 契约 §2）：非法值由 Validate 拦在启动那一刻。
-		//
-		// v4 的 route.Router 不消费这两个值（中枢不再有跳数预算），默认值因此落在
-		// 本包的 defaultMaxHops / defaultTraceTaskBudget（理由见那两条常量）。
+		// 派发预算（CONTRACT.md A7）：非法值由 Validate 拦在启动那一刻。
 		MaxHops:         positiveIntFromEnv("ANOTIFY_MAX_HOPS", defaultMaxHops),
 		TraceTaskBudget: positiveIntFromEnv("ANOTIFY_TRACE_TASK_BUDGET", defaultTraceTaskBudget),
 	}

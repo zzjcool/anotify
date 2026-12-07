@@ -303,7 +303,10 @@ NO_DEMO_DATA=1 make dev      # 只有账号和内置起点能力，0 事件 0 �
 | 变量 | 作用 |
 |---|---|
 | `NO_DEMO_DATA=1` | 不造示例数据（要自己从零配图时用） |
-| `ANOTIFY_DEMO_SEC=60` | 示例节点保持在线的秒数上限（默认 30；跑完会提前退出） |
+
+示例节点在线的秒数上限是 `ANOTIFY_DEMO_SEC`（默认 30，链跑完会提前退出）。
+所有 `ANOTIFY_*` 的默认值与语义只在 README 的环境变量表里写一份（`make env-docs` 重新生成）；
+这里只记行为。
 
 > 实现细节：`-demo` 必须**在 server 起来之后**跑（它要 POST 事件、还要 WS
 > 上线节点）。`dev.sh` 第 5 步只造账号和登录页，示例数据在第 8 步。
@@ -321,9 +324,10 @@ NO_DEMO_DATA=1 make dev      # 只有账号和内置起点能力，0 事件 0 �
 
 | 变量 | 行为 |
 |---|---|
-| （默认） | quick tunnel，随机域名每次变；域名从 cloudflared 日志解析 |
-| `ANOTIFY_TUNNEL=named` | 用命名 tunnel（固定域名）；需事先 `cloudflared login` + `tunnel create` + 配 DNS。名字由 `ANOTIFY_TUNNEL_NAME`（默认 `anotify`）指定 |
 | `NO_TUNNEL=1` | 只起本地，不起 tunnel |
+
+隧道模式与命名 tunnel 的名字是 `ANOTIFY_TUNNEL` / `ANOTIFY_TUNNEL_NAME`（默认值与语义见 README 的环境变量表）。
+命名 tunnel 需事先 `cloudflared login` + `tunnel create` + 配 DNS；quick tunnel 的域名从 cloudflared 日志解析。
 
 quick tunnel 的域名**要等 Cloudflare 边缘传播**（实测几秒到几十秒），
 所以 `make dev` 会在 server 起来之后才探测可达性，并打印**已验证可用**的地址：

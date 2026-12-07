@@ -26,9 +26,9 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *      `INJECTED`（节点执行期由中枢注入、不是部署配置，每条带 why）里。
  *      名字末尾是 `_` 的字面量（`"ANOTIFY_"`、`"ANOTIFY_PARAM_"`）是拼接前缀，不是变量名，跳过。
  *   ② DOC_STALE：`ENV_DOCS` / `INJECTED` 的每一条都必须在它声明的出处真的被读：
- *      `hub` → 上面的 Go 面；`compose` → `docker-compose*.yml`；`dev` → `scripts/dev.sh`。
- *      白名单与表格条目过期（读的代码删了、变量改名了）就红 —— 否则表里会继续长
- *      「文档上能配、实际没人读」的幽灵变量，那正是 `ANOTIFY_PORT` 的形态。
+ *      `hub` → 上面的 Go 面；`compose` → `docker-compose*.yml`；`dev` → `scripts/dev.sh`
+ *      与 `scripts/mock.sh`。白名单与表格条目过期（读的代码删了、变量改名了）就红 ——
+ *      否则表里会继续长「文档上能配、实际没人读」的幽灵变量。
  *   ③ TEMPLATE_UNDOCUMENTED：三份 `.env*.example` 里**未注释的赋值**必须是 README 表的
  *      一行。模板是用户 `cp` 之后直接信的东西，少一行就等于教人配一个查不到的名字。
  *   ④ README_DRIFT：README 的 `<!-- env-docs:start -->` … `<!-- env-docs:end -->` 块
@@ -40,6 +40,11 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *      宁可少判一类，也要让判据每次都真的执行。
  *   ⑥ 反假绿：Go 扫面少于 `FLOORS.hub` 个名字、表格少于 `FLOORS.rows` 行、模板少于
  *      `FLOORS.templates` 份、README 找不到标记块 —— 一律 exit 2（「绿」与「没检查」不能同形）。
+ *   ⑦ SCRIPT_UNDOCUMENTED（反方向）：`scripts/dev.sh` / `scripts/mock.sh` / `Makefile` 里
+ *      出现的 `ANOTIFY_<名字>` 必须落在 `ENV_DOCS`、`INJECTED` 或 `TOOLING`（打包管道，每
+ *      条带 why）里。只做「表 → 出处有人读」会漏掉新增的 dev 旋钮：它确实被人读，但没进表。
+ *   ⑧ RETIRED_LIVE：`RETIRED` 登记的是已退役的旧名字（改名/删除，每条带 why）。它们
+ *      **不许**再被代码读、也不许回到表里 —— 否则退役台账就变成了第二份配置说明。
  *
  * 用法
  *   node scripts/check-env-docs.mjs               # 体检（make ci 用）；有 findings ⇒ exit 1
@@ -50,9 +55,8 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *
  * 边界（明确不做）
  *   · `ENV_DOCS` 的「说明」列是散文：本脚本保证**名字集合**与出处，不保它说得对。
- *   · compose / dev 面只做「表格里登记的名字真有人读」这一向；`docker-compose*.yml` 与
- *     `Makefile` 里的构建期变量（`ANOTIFY_VERSION` / `ANOTIFY_GIT_SHA` / `ANOTIFY_BUILT_AT`
- *     / `ANOTIFY_BIN`）是打包管道，不是自托管配置，不逼它们进 README。
+ *   · `Makefile` 里的构建期变量（`ANOTIFY_VERSION` / `ANOTIFY_GIT_SHA` / `ANOTIFY_BUILT_AT`
+ *     / `ANOTIFY_BIN`）是打包管道，不是自托管配置：它们落在 `TOOLING` 白名单里，不进 README。
  *   · 节点（`cmd/anode`）目前没有任何 `ANOTIFY_*` 部署变量（v4 的 resultstore 不按 env 配
  *     保留期）；扫面里留着这条路径，是为了它将来加变量时同一份判据就生效。
  */
@@ -66,14 +70,17 @@ export const CODES = {
 	TEMPLATE_UNDOCUMENTED: "TEMPLATE_UNDOCUMENTED",
 	README_DRIFT: "README_DRIFT",
 	DEFAULT_DRIFT: "DEFAULT_DRIFT",
+	SCRIPT_UNDOCUMENTED: "SCRIPT_UNDOCUMENTED",
+	RETIRED_LIVE: "RETIRED_LIVE",
 	SURFACE_EMPTY: "SURFACE_EMPTY",
 };
 
 export const GO_SURFACES = { hub: ["internal", "cmd/server"], node: ["cmd/anode"] };
 export const TEMPLATES = [".env.example", ".env.compose.example", ".env.dev.example"];
 export const COMPOSE_FILES = ["docker-compose.yml", "docker-compose.dev.yml"];
-export const DEV_SCRIPT = "scripts/dev.sh";
-export const FLOORS = { hub: 20, rows: 20, templates: 2 };
+export const DEV_SCRIPTS = ["scripts/dev.sh", "scripts/mock.sh"];
+export const MAKEFILE = "Makefile";
+export const FLOORS = { hub: 20, rows: 20, templates: 2, dev: 3, makefile: 3 };
 
 export const ENV_DOCS = [
 	{
@@ -157,7 +164,7 @@ export const ENV_DOCS = [
 	{
 		name: "ANOTIFY_PPROF",
 		def: "空（关）",
-		desc: "非空 = 开 pprof 端点（#624：只认 `1`/`true`/`on`/`yes`，拼错启动即拒，不静默当关）",
+		desc: "pprof 端点（#624）：`1`/`true`/`on`/`yes` = 开；`0`/`false`/`no`/`off`/空 = 关；其它取值启动即拒（拼错不静默当关）",
 		origin: "hub",
 	},
 	{
@@ -193,13 +200,13 @@ export const ENV_DOCS = [
 	{
 		name: "ANOTIFY_MAX_HOPS",
 		def: "16",
-		desc: "派发跳数上限。v4 中枢不再消费（保留为配置兼容），非正整数启动即拒",
+		desc: "派发跳数上限（CONTRACT.md A7）：本次要建的任务深度（`tasks.parent_task_id` 祖先链长，根 = 1）≥ 它就剪成 `pruned/max_hops`；非正整数启动即拒",
 		origin: "hub",
 	},
 	{
 		name: "ANOTIFY_TRACE_TASK_BUDGET",
 		def: "512",
-		desc: "单任务 trace 预算。v4 中枢不再消费（同上），非正整数启动即拒",
+		desc: "单 trace 任务总数上限（A7）：同 trace **已存在**任务数 ≥ 它就剪成 `pruned/budget`（与 hop 同时命中只记 hop）；非正整数启动即拒",
 		origin: "hub",
 	},
 	{
@@ -217,7 +224,7 @@ export const ENV_DOCS = [
 	{
 		name: "ANOTIFY_STATS_INTERVAL_SEC",
 		def: "空（6h）",
-		desc: "SQLite 统计维护周期（#265）：`0` = 禁用周期维护（启动仍问一次），非法值回落 6h",
+		desc: "SQLite 统计维护周期（#265）：`0` = 禁用周期维护（启动时仍会补一次缺失统计），不设/非法值 = 6h；上限 7 天",
 		origin: "hub",
 	},
 	{
@@ -286,6 +293,38 @@ export const ENV_DOCS = [
 		desc: "`make dev-seed` / `make dev-demo` 播种的开发账号用户名",
 		origin: "dev",
 	},
+	{
+		name: "ANOTIFY_DEMO_SEC",
+		def: "30",
+		desc: "`make dev` 示例节点保持在线的秒数上限（链跑完会提前退出）",
+		origin: "dev",
+	},
+	{
+		name: "ANOTIFY_TUNNEL",
+		def: "quick",
+		desc: "`make dev` / `make mock` 的隧道模式：`quick`（默认）= trycloudflare 随机域名；`named` = 命名 tunnel（需 `ANOTIFY_TUNNEL_NAME`，事先 `cloudflared login` + `tunnel create` + DNS）；`NO_TUNNEL=1` 覆盖成不起隧道，其它取值按 `quick` 处理",
+		origin: "dev",
+	},
+	{
+		name: "ANOTIFY_TUNNEL_NAME",
+		def: "anotify",
+		desc: "`ANOTIFY_TUNNEL=named` 时跑的命名 tunnel（`cloudflared tunnel run <name>`）",
+		origin: "dev",
+	},
+];
+
+export const RETIRED = [
+	{
+		name: "ANOTIFY_PORT",
+		why: "改名成 ANOTIFY_HOST_PORT（#943）：旧名只有 docker-compose 的宿主端口映射读、服务端从来不读，叫 PORT 被当成服务端口改在容器内不生效",
+	},
+];
+
+export const TOOLING = [
+	{ name: "ANOTIFY_BIN", why: "`make harness-selftest` 喂给 e2e 脚本的二进制路径，不是部署配置" },
+	{ name: "ANOTIFY_VERSION", why: "打包管道注入的版本串（Makefile 的 export），不是部署配置" },
+	{ name: "ANOTIFY_GIT_SHA", why: "打包管道注入的提交号（同上）" },
+	{ name: "ANOTIFY_BUILT_AT", why: "打包管道注入的构建时间（同上）" },
 ];
 
 export const INJECTED = [
@@ -365,14 +404,20 @@ export function checkRun(input) {
 	const { hub, node, compose, dev, templates, readme, configGo } = input;
 	const docs = input.docs ?? ENV_DOCS;
 	const injectedList = input.injected ?? INJECTED;
+	const retiredList = input.retired ?? RETIRED;
+	const toolingList = input.tooling ?? TOOLING;
 	const floors = input.floors ?? FLOORS;
 	const rows = new Map(docs.map((r) => [r.name, r]));
 	const injected = new Map(injectedList.map((r) => [r.name, r]));
+	const retired = new Map(retiredList.map((r) => [r.name, r]));
+	const tooling = new Map(toolingList.map((r) => [r.name, r]));
 	const surfaces = { hub, node, compose, dev };
 
 	if (hub.size < floors.hub) add(CODES.SURFACE_EMPTY, `Go 只扫到 ${hub.size} 个 ANOTIFY_* 名字（下限 ${floors.hub}）：扫面坏了，不是通过`);
 	if (docs.length < floors.rows) add(CODES.SURFACE_EMPTY, `表格只有 ${docs.length} 行（下限 ${floors.rows}）：表格被裁了`);
 	if (templates.length < floors.templates) add(CODES.SURFACE_EMPTY, `只扫到 ${templates.length} 份 .env*.example（下限 ${floors.templates}）`);
+	if (dev.size < floors.dev) add(CODES.SURFACE_EMPTY, `dev 脚本只扫到 ${dev.size} 个 ANOTIFY_* 名字（下限 ${floors.dev}）：扫面坏了`);
+	if ((input.makefile ?? new Map()).size < floors.makefile) add(CODES.SURFACE_EMPTY, `Makefile 只扫到 ${(input.makefile ?? new Map()).size} 个 ANOTIFY_* 名字（下限 ${floors.makefile}）：扫面坏了`);
 	if (!readme) add(CODES.SURFACE_EMPTY, "README 读不到");
 
 	for (const [name, files] of hub) {
@@ -394,6 +439,21 @@ export function checkRun(input) {
 	for (const item of injectedList) {
 		if (!hub.has(item.name)) add(CODES.DOC_STALE, `INJECTED 白名单里的 ${item.name} 已经没有代码读它 —— 删掉这条登记：${item.why}`);
 	}
+	for (const [label, surface] of [
+		["dev 脚本", dev],
+		[MAKEFILE, input.makefile ?? new Map()],
+	]) {
+		for (const name of surface.keys()) {
+			if (name.endsWith("_")) continue;
+			if (rows.has(name) || injected.has(name) || retired.has(name) || tooling.has(name)) continue;
+			add(CODES.SCRIPT_UNDOCUMENTED, `${label} 里出现 ${name}，但表里没有它 —— 表格不是唯一清单`);
+		}
+	}
+	for (const item of retiredList) {
+		if (rows.has(item.name)) add(CODES.RETIRED_LIVE, `${item.name} 已登记为退役，却又回到了 README 表里`);
+		if (hub.has(item.name) || node.has(item.name)) add(CODES.RETIRED_LIVE, `${item.name} 已登记为退役，但代码还在读它`);
+		if (!item.why) add(CODES.RETIRED_LIVE, `${item.name} 的退役登记缺 why`);
+	}
 	for (const t of templates) {
 		for (const name of t.vars) {
 			if (!name.startsWith("ANOTIFY_")) continue;
@@ -409,6 +469,7 @@ export function checkRun(input) {
 	for (const src of input.mentions ?? (readme ? [{ path: "README.md", text: readme }] : [])) {
 		for (const name of scanMentions(src.text)) {
 			if (rows.has(name) || injected.has(name)) continue;
+			if (retired.has(name)) continue;
 			add(CODES.CODE_UNDOCUMENTED, `${src.path} 提到 ${name}，但表里没有它 —— 要么补一行，要么删掉这句引用`);
 		}
 	}
@@ -432,8 +493,12 @@ export function selfTestCases() {
 		{ name: "ANOTIFY_DB", def: "./anotify.db", desc: "d", origin: "hub" },
 		{ name: "ANOTIFY_HOST_PORT", def: "8080", desc: "d", origin: "compose" },
 		{ name: "ANOTIFY_DEV_USER", def: "demo", desc: "d", origin: "dev" },
+		{ name: "ANOTIFY_DEMO_SEC", def: "30", desc: "d", origin: "dev" },
+		{ name: "ANOTIFY_TUNNEL", def: "quick", desc: "d", origin: "dev" },
 	];
 	const injected = [{ name: "ANOTIFY_TASK_ID", why: "fixture" }];
+	const retired = [{ name: "ANOTIFY_PORT", why: "fixture" }];
+	const tooling = [{ name: "ANOTIFY_VERSION", why: "fixture" }];
 	const base = () => ({
 		hub: new Map([
 			["ANOTIFY_ADDR", ["a.go"]],
@@ -442,12 +507,23 @@ export function selfTestCases() {
 		]),
 		node: new Map(),
 		compose: new Set(["ANOTIFY_HOST_PORT"]),
-		dev: new Set(["ANOTIFY_DEV_USER"]),
+		dev: new Map([
+			["ANOTIFY_DEV_USER", ["scripts/dev.sh"]],
+			["ANOTIFY_DEMO_SEC", ["scripts/dev.sh"]],
+			["ANOTIFY_TUNNEL", ["scripts/dev.sh"]],
+		]),
+		makefile: new Map([
+			["ANOTIFY_ADDR", ["Makefile"]],
+			["ANOTIFY_HOST_PORT", ["Makefile"]],
+			["ANOTIFY_DEV_USER", ["Makefile"]],
+		]),
 		templates: [{ path: ".env.example", vars: new Set(["ANOTIFY_ADDR"]) }],
 		configGo: 'get("ANOTIFY_ADDR", ":8080")',
 		docs: rows,
 		injected,
-		floors: { hub: 2, rows: 2, templates: 1 },
+		retired,
+		tooling,
+		floors: { hub: 2, rows: 2, templates: 1, dev: 3, makefile: 3 },
 	});
 	const withReadme = (input) => ({ ...input, readme: `头\n${renderBlock(input.docs)}\n尾` });
 	return [
@@ -462,13 +538,50 @@ export function selfTestCases() {
 			want: [CODES.CODE_UNDOCUMENTED],
 		},
 		{
-			name: "red（变异）：表格登记了没人读的 ANOTIFY_PORT（幽灵变量）",
+			name: "red（变异）：表格登记了没人读的 ANOTIFY_GHOST（幽灵变量）",
 			input: (() => {
 				const i = base();
-				i.docs = [...rows, { name: "ANOTIFY_PORT", def: "8080", desc: "d", origin: "compose" }];
+				i.docs = [...rows, { name: "ANOTIFY_GHOST", def: "8080", desc: "d", origin: "compose" }];
 				return withReadme(i);
 			})(),
 			want: [CODES.DOC_STALE],
+		},
+		{
+			name: "red（变异）：dev 脚本新增一个表里没有的旋钮",
+			input: (() => {
+				const i = base();
+				i.dev.set("ANOTIFY_DEMO_FOLLOW_SEC", ["scripts/dev.sh"]);
+				return withReadme(i);
+			})(),
+			want: [CODES.SCRIPT_UNDOCUMENTED],
+		},
+		{
+			name: "red（变异）：Makefile 出现一个表里没有、也不是打包管道的名字",
+			input: (() => {
+				const i = base();
+				i.makefile.set("ANOTIFY_TYPO", ["Makefile"]);
+				return withReadme(i);
+			})(),
+			want: [CODES.SCRIPT_UNDOCUMENTED],
+		},
+		{
+			name: "green：已退役的旧名出现在 README 与 Makefile（只作历史对照），代码不读它",
+			input: (() => {
+				const i = withReadme(base());
+				i.readme = `${i.readme}\n升级注意：ANOTIFY_PORT 改名 ANOTIFY_HOST_PORT。`;
+				i.makefile.set("ANOTIFY_PORT", ["Makefile"]);
+				return i;
+			})(),
+			want: [],
+		},
+		{
+			name: "red（变异）：已退役的旧名又被代码读回来了",
+			input: (() => {
+				const i = base();
+				i.hub.set("ANOTIFY_PORT", ["a.go"]);
+				return withReadme(i);
+			})(),
+			want: [CODES.RETIRED_LIVE, CODES.CODE_UNDOCUMENTED],
 		},
 		{
 			name: "red（变异）：.env 模板教一个表里没有的变量",
@@ -548,9 +661,18 @@ async function loadSurfaces(root) {
 			for (const n of scanMentions(await fs.readFile(path.join(root, f), "utf8"))) compose.add(n);
 		} catch {}
 	}
-	const dev = new Set();
+	const dev = new Map();
+	for (const f of DEV_SCRIPTS) {
+		try {
+			for (const n of scanMentions(await fs.readFile(path.join(root, f), "utf8"))) {
+				if (!dev.has(n)) dev.set(n, []);
+				dev.get(n).push(f);
+			}
+		} catch {}
+	}
+	const makefile = new Map();
 	try {
-		for (const n of scanMentions(await fs.readFile(path.join(root, DEV_SCRIPT), "utf8"))) dev.add(n);
+		for (const n of scanMentions(await fs.readFile(path.join(root, MAKEFILE), "utf8"))) makefile.set(n, [MAKEFILE]);
 	} catch {}
 	const templates = [];
 	for (const t of TEMPLATES) {
@@ -569,7 +691,7 @@ async function loadSurfaces(root) {
 	try {
 		configGo = await fs.readFile(path.join(root, "internal/server/config.go"), "utf8");
 	} catch {}
-	return { hub: names.hub, node: names.node, compose, dev, templates, readme, mentions, configGo };
+	return { hub: names.hub, node: names.node, compose, dev, makefile, templates, readme, mentions, configGo };
 }
 
 async function main() {
@@ -636,6 +758,7 @@ async function selfTest() {
 	const real = await loadSurfaces(ROOT);
 	check("真实代码扫面能解析出变量（防 fixture 绿、真文件解析为空）", real.hub.size >= FLOORS.hub, `${real.hub.size} 个`);
 	check("真实 .env*.example 全部读到", real.templates.length >= FLOORS.templates, `${real.templates.length} 份`);
+	check("真实 dev 脚本 / Makefile 扫面都读到变量", real.dev.size >= FLOORS.dev && real.makefile.size >= FLOORS.makefile, `dev ${real.dev.size} 个 / Makefile ${real.makefile.size} 个`);
 	check("真实 README 有表格标记块", splitReadme(real.readme) !== null);
 	const live = checkRun(real);
 	check("真实仓库当前通过", live.length === 0, live.map((f) => `${f.code}: ${f.message}`).join(" | "));
@@ -644,7 +767,7 @@ async function selfTest() {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（双向集合 / 幽灵变量 / 模板 / INJECTED 过期 / README 手改 / 默认值 / 扫面归零 / 渲染与解析边界 / 真实仓库）");
+	console.log("\n✅ 自测通过（双向集合 / 幽灵变量 / dev 旋钮反方向 / 退役台账 / 模板 / INJECTED 过期 / README 手改 / 默认值 / 扫面归零 / 渲染与解析边界 / 真实仓库）");
 	return 0;
 }
 
