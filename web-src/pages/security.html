@@ -1386,64 +1386,30 @@
     return guess || t("uxaudit.security.default_new_name", "新设备");
   }
 
-  // 401 委托给 Anotify.api（其内置路由守卫会跳登录页）；
-  // 其他失败记入 loadFailed，渲染「载入失败 + 重试」——**不伪造数据**（#273）。
-  async function fetchApi(path, options) {
+  // 失败与空列表必须分得开（失败要错误卡 + 重试，空才是空态）——失败时把 api() 抛的错误带回来。
+  async function loadJson(path) {
     try {
-      const res = await fetch(
-        path,
-        Object.assign({ credentials: "include" }, options),
-      );
-      if (res.status === 401)
-        return Anotify.api(path, options).catch(() => null);
-      if (!res.ok) return null;
-      return await res.json();
+      return { data: await Anotify.api(path), error: null };
     } catch (e) {
-      return null;
+      return { data: null, error: e };
     }
   }
 
-  // fetchApiResult：同 fetchApi，但把 HTTP 状态一起带回来。
-  //
-  // 为什么需要：失败原本一律折成 null，页面只能知道「没数据」——于是
-  // 「后端挂了」和「一个 Passkey 都没有」画成了同一个空态，计数还写死 0。
-  // 带上 status 才分得开：错误要 error 卡 + 重试，空才是空态。
-  async function fetchApiResult(path, options) {
-    try {
-      const res = await fetch(
-        path,
-        Object.assign({ credentials: "include" }, options),
-      );
-      if (res.status === 401) {
-        // 401 交给 Anotify.api（内置跳登录守卫）
-        const data = await Anotify.api(path, options).catch(() => null);
-        return { data, status: data ? 200 : 401 };
-      }
-      if (!res.ok) return { data: null, status: res.status };
-      return { data: await res.json(), status: 200 };
-    } catch (e) {
-      return { data: null, status: 0 }; // 0 = 网络不可达
-    }
-  }
-
-  // 失败状态码：只在 render 时用来拼错误卡文案（0 = 连不上服务端）
-  let loadError = { passkeys: 0, sessions: 0, password: 0 };
+  let loadError = { passkeys: null, sessions: null, password: null };
 
   // 两张列表共用的错误卡：Anotify.loadErrorNode 自己翻译、自己带重试。
-  function errorCard(status, onRetry) {
+  function errorCard(error, onRetry) {
     return Anotify.loadErrorNode(
-      status
-        ? { status }
+      error && error.status
+        ? error
         : { message: t("common.backend_offline", "连不上服务端") },
       onRetry,
     );
   }
 
   async function loadPasskeys() {
-    const { data, status } = await fetchApiResult(API + "/auth/passkeys?limit=500", {
-      credentials: "same-origin",
-    });
-    loadError.passkeys = status;
+    const { data, error } = await loadJson(API + "/auth/passkeys?limit=500");
+    loadError.passkeys = error;
     if (data) {
       PASSKEYS = (data.passkeys || data || []).map((p, i) => ({
         id: p.id || String(i),
@@ -1466,10 +1432,8 @@
   }
 
   async function loadSessions() {
-    const { data, status } = await fetchApiResult(API + "/auth/sessions?limit=500", {
-      credentials: "same-origin",
-    });
-    loadError.sessions = status;
+    const { data, error } = await loadJson(API + "/auth/sessions?limit=500");
+    loadError.sessions = error;
     if (data) {
       SESSIONS = (data.sessions || data || []).map((s, i) => {
         const deviceName =
@@ -1620,19 +1584,13 @@
     const newName = raw.trim();
     if (!newName || newName === p.name) return;
     try {
-      const res = await fetch(
+      await Anotify.api(
         API + "/auth/passkeys/" + encodeURIComponent(p.id),
         {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
           body: JSON.stringify({ name: newName }),
         },
       );
-      if (!res.ok) {
-        // 服务端文案优先（auth 域回 `{error}`，见 Anotify.errorMessage）
-        throw new Error(await Anotify.errorMessage(res));
-      }
       p.name = newName;
       renderPasskeys();
       toast(t("security.toast.renamed", "已重命名"));
@@ -1640,7 +1598,7 @@
       toast(
         t("security.toast.rename_failed", "重命名失败：{msg}").replace(
           "{msg}",
-          e.message,
+          Anotify.errorFacts(e).copy,
         ),
         true,
       );
@@ -1659,18 +1617,10 @@
     )
       return;
     try {
-      const res = await fetch(
+      await Anotify.api(
         API + "/auth/passkeys/" + encodeURIComponent(p.id),
-        {
-          method: "DELETE",
-          credentials: "same-origin",
-        },
+        { method: "DELETE" },
       );
-      if (!res.ok) {
-        // 后端可能返回 409（至少保留一种登录方式）等业务错误：原文照显示，
-        // 用户要的就是「先设置密码」这句。
-        throw new Error(await Anotify.errorMessage(res));
-      }
       PASSKEYS = PASSKEYS.filter((x) => x.id !== p.id);
       renderPasskeys();
       toast(
@@ -1683,7 +1633,7 @@
       toast(
         t("security.toast.delete_failed", "删除失败：{msg}").replace(
           "{msg}",
-          e.message,
+          Anotify.errorFacts(e).copy,
         ),
         true,
       );
@@ -1738,14 +1688,10 @@
     if (!proof) return;
     try {
       // 已登录用户补建凭证（走 /auth/passkeys/register*，区别于注册新用户）
-      const optRes = await fetch(API + "/auth/passkeys/register/options", {
+      const options = await Anotify.api(API + "/auth/passkeys/register/options", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
         body: JSON.stringify({}),
       });
-      if (!optRes.ok) throw new Error("HTTP " + optRes.status);
-      const options = await optRes.json();
       // WebAuthn 要求 challenge/user.id/excludeCredentials[].id 为 ArrayBuffer，
       // 后端返回的是 base64url 字符串，需解码（与 login.html 注册流程一致）。
       const publicKey = options.publicKey || options;
@@ -1768,18 +1714,13 @@
           attestationObject: bufToB64url(cred.response.attestationObject),
         },
       };
-      const regRes = await fetch(
+      await Anotify.api(
         API + "/auth/passkeys/register?name=" + encodeURIComponent(name || ""),
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
           body: JSON.stringify({ ...credential, ...proof }),
         },
       );
-      if (!regRes.ok) {
-        throw new Error(await Anotify.errorMessage(regRes));
-      }
       toast(t("security.toast.add_success", "Passkey 添加成功"));
       loadPasskeys();
     } catch (e) {
@@ -1787,7 +1728,7 @@
       toast(
         t("security.toast.add_failed", "添加失败：{msg}").replace(
           "{msg}",
-          e.message,
+          Anotify.errorFacts(e).copy,
         ),
         true,
       );
@@ -1902,18 +1843,10 @@
     )
       return;
     try {
-      const res = await fetch(
+      await Anotify.api(
         API + "/auth/sessions/" + encodeURIComponent(s.id),
-        {
-          method: "DELETE",
-          credentials: "same-origin",
-        },
+        { method: "DELETE" },
       );
-      if (!res.ok) {
-        // #587：服务端回 `{error}`（新增的单会话吊销也是这个形状）——
-        // 只读 `.message` 会令每次失败都变成「吊销失败：HTTP 4xx」。
-        throw new Error(await Anotify.errorMessage(res));
-      }
       SESSIONS = SESSIONS.filter((x) => x.id !== s.id);
       renderSessions();
       toast(
@@ -1926,7 +1859,7 @@
       toast(
         t("security.toast.revoke_failed", "吊销失败：{msg}").replace(
           "{msg}",
-          e.message,
+          Anotify.errorFacts(e).copy,
         ),
         true,
       );
@@ -2030,9 +1963,9 @@
   }
 
   async function loadRecoveryStatus() {
-    const data = await fetchApi(API + "/auth/recovery/status", {
-      credentials: "same-origin",
-    });
+    const data = await Anotify.api(API + "/auth/recovery/status").catch(
+      () => null,
+    );
     if (data && typeof data.unusedCount === "number") {
       recoveryStatus = {
         unusedCount: data.unusedCount,
@@ -2082,9 +2015,9 @@
     let hasPassword =
       PWD && typeof PWD.hasPassword === "boolean" ? PWD.hasPassword : null;
     if (hasPassword === null) {
-      const data = await fetchApi(API + "/auth/password", {
-        credentials: "same-origin",
-      });
+      const data = await Anotify.api(API + "/auth/password").catch(
+        () => null,
+      );
       hasPassword = !!(data && data.hasPassword);
     }
     if (hasPassword && !o.passkeyOnly) {
@@ -2113,20 +2046,19 @@
       return null;
     }
     try {
-      const optRes = await fetch(API + "/auth/stepup/passkey/options", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: "{}",
-      });
-      if (!optRes.ok) {
-        if (optRes.status === 400) {
+      let opts;
+      try {
+        opts = await Anotify.api(API + "/auth/stepup/passkey/options", {
+          method: "POST",
+          body: "{}",
+        });
+      } catch (e) {
+        if (e.status === 400) {
           toast(t("security.recovery.stepup_no_credential", ""), true);
           return null;
         }
-        throw new Error(await Anotify.errorMessage(optRes));
+        throw e;
       }
-      const opts = await optRes.json();
       const publicKey = opts.publicKey || opts;
       publicKey.challenge = b64urlToBuf(publicKey.challenge);
       if (publicKey.allowCredentials) {
@@ -2149,14 +2081,10 @@
             : null,
         },
       };
-      const res = await fetch(API + "/auth/stepup/passkey", {
+      const data = await Anotify.api(API + "/auth/stepup/passkey", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
         body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error(await Anotify.errorMessage(res));
-      const data = await res.json();
       if (!data || !data.stepUpToken) throw new Error("no stepUpToken");
       return { stepUpToken: data.stepUpToken };
     } catch (e) {
@@ -2198,29 +2126,27 @@
       btn.textContent = t("security.recovery.regenerating", "生成中…");
     }
     try {
-      const res = await fetch(API + "/auth/recovery/regenerate", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(stepUp),
-      });
-      if (!res.ok) {
-        const msg = await Anotify.errorMessage(res);
+      let data;
+      try {
+        data = await Anotify.api(API + "/auth/recovery/regenerate", {
+          method: "POST",
+          body: JSON.stringify(stepUp),
+        });
+      } catch (e) {
         // 403 是可操作的（密码错 / 凭据是本次登录后新设的）：照原样给服务端说明，否则
         // 「请退出后重新登录」会被折成「生成失败，请重试」反复撞墙（#598⑤ review）。
-        if (res.status === 403) {
+        if (e.status === 403) {
           toast(
             t("security.recovery.stepup_failed", "身份校验失败：{msg}").replace(
               "{msg}",
-              msg,
+              e.message,
             ),
             true,
           );
           return;
         }
-        throw new Error(msg);
+        throw e;
       }
-      const data = await res.json();
       const codes = Array.isArray(data.recoveryCodes)
         ? data.recoveryCodes.filter(Boolean)
         : [];
@@ -2341,11 +2267,8 @@
   }
 
   async function loadPasswordStatus() {
-    const { data, status } = await fetchApiResult(
-      API + "/auth/password",
-      { credentials: "same-origin" },
-    );
-    loadError.password = status;
+    const { data, error } = await loadJson(API + "/auth/password");
+    loadError.password = error;
     PWD =
       data && typeof data === "object"
         ? {
@@ -2514,17 +2437,23 @@
           : pwdMode === "change"
             ? { currentPassword, newPassword }
             : { newPassword, stepUpToken };
-      const res = await fetch(API + "/auth/password", {
-        method: pwdMode === "remove" ? "DELETE" : "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        // 后端文案优先（例：400 的「当前密码不正确」、409 的「至少保留一种登录方式：…」）
-        const err = new Error(await Anotify.errorMessage(res));
-        err.status = res.status;
-        throw err;
+      try {
+        await Anotify.api(API + "/auth/password", {
+          method: pwdMode === "remove" ? "DELETE" : "POST",
+          body: JSON.stringify(body),
+        });
+      } catch (e) {
+        // 400 的「当前密码不正确」、409 的「至少保留一种登录方式」都是服务端原话。
+        const status = (e && e.status) || 0;
+        showPasswordModalError(
+          status === 409
+            ? e.message
+            : t("security.password.toast.failed", "操作失败：{msg}").replace(
+                "{msg}",
+                Anotify.errorFacts(e).copy,
+              ),
+        );
+        return;
       }
       toast(
         pwdMode === "remove"
@@ -2533,19 +2462,6 @@
       );
       closePasswordModal();
       await loadPasswordStatus();
-    } catch (e) {
-      const status = (e && e.status) || 0;
-      const msg = String((e && e.message) || e);
-      // 409 = 「没有 Passkey 时不允许移除密码」的护栏：原样展示服务端文案，
-      // 不包一层自己编的规则说明。
-      showPasswordModalError(
-        status === 409
-          ? msg
-          : t("security.password.toast.failed", "操作失败：{msg}").replace(
-              "{msg}",
-              msg,
-            ),
-      );
     } finally {
       pwdBusy = false;
       if (submit) submit.disabled = false;
@@ -2657,14 +2573,11 @@
       stopEnrollWatch();
       stopEnrollCountdown();
       try {
-        await fetch(
+        await Anotify.api(
           API +
             "/passkey-enroll/sessions/" +
             encodeURIComponent(enrollSession.sessionId),
-          {
-            method: "DELETE",
-            credentials: "same-origin",
-          },
+          { method: "DELETE" },
         );
       } catch (_) {}
     }
@@ -2676,16 +2589,10 @@
     // 发起会话
     try {
       const deviceName = await getDeviceName();
-      const res = await fetch(API + "/passkey-enroll/sessions", {
+      const data = await Anotify.api(API + "/passkey-enroll/sessions", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
         body: JSON.stringify({ deviceName: deviceName }),
       });
-      if (!res.ok) {
-        throw new Error(await Anotify.errorMessage(res));
-      }
-      const data = await res.json();
       enrollSession = {
         sessionId: data.sessionId,
         secret: data.secret,
@@ -2758,14 +2665,11 @@
         // DELETE 会话
         stopEnrollWatch();
         stopEnrollCountdown();
-        fetch(
+        Anotify.api(
           API +
             "/passkey-enroll/sessions/" +
             encodeURIComponent(enrollSession.sessionId),
-          {
-            method: "DELETE",
-            credentials: "same-origin",
-          },
+          { method: "DELETE" },
         ).catch(() => {});
       }
     }
@@ -2809,12 +2713,12 @@
 
   async function loadEnrollQR(sessionId, knockNonce) {
     try {
-      const res = await fetch(
+      const { res } = await Anotify.api(
         API +
           "/passkey-enroll/sessions/" +
           encodeURIComponent(sessionId) +
           "/qr.txt",
-        { headers: { "X-Enroll-Nonce": knockNonce || "" } },
+        { raw: true, headers: { "X-Enroll-Nonce": knockNonce || "" } },
       );
       if (!res.ok) return;
       const ascii = await res.text();
@@ -2921,17 +2825,12 @@
   async function doEnrollWatch() {
     if (!enrollSession) return;
     try {
-      const res = await fetch(
+      const data = await Anotify.api(
         API +
           "/passkey-enroll/sessions/" +
           encodeURIComponent(enrollSession.sessionId) +
           "/watch",
-        { credentials: "same-origin" },
       );
-      if (!res.ok) {
-        throw new Error(await Anotify.errorMessage(res));
-      }
-      const data = await res.json();
       enrollErrorCount = 0;
       handleEnrollWatch(data);
     } catch (e) {
@@ -3051,32 +2950,28 @@
     document.getElementById("enroll-deny-btn").disabled = true;
 
     try {
-      const res = await fetch(
-        API +
-          "/passkey-enroll/sessions/" +
-          encodeURIComponent(enrollSession.sessionId) +
-          "/approve",
-        {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(stepUp),
-        },
-      );
-      if (res.status === 409) {
-        doEnrollWatch();
-        return;
-      }
-      if (res.status === 403) {
-        toast(await Anotify.errorMessage(res), true);
-        btn.disabled = false;
-        label.classList.remove("hidden");
-        busy.classList.add("hidden");
-        document.getElementById("enroll-deny-btn").disabled = false;
-        return;
-      }
-      if (!res.ok) {
-        throw new Error(await Anotify.errorMessage(res));
+      try {
+        await Anotify.api(
+          API +
+            "/passkey-enroll/sessions/" +
+            encodeURIComponent(enrollSession.sessionId) +
+            "/approve",
+          { method: "POST", body: JSON.stringify(stepUp) },
+        );
+      } catch (e) {
+        if (e.status === 409) {
+          doEnrollWatch();
+          return;
+        }
+        if (e.status === 403) {
+          toast(Anotify.errorFacts(e).copy, true);
+          btn.disabled = false;
+          label.classList.remove("hidden");
+          busy.classList.add("hidden");
+          document.getElementById("enroll-deny-btn").disabled = false;
+          return;
+        }
+        throw e;
       }
       // approved → 切 approved_waiting 变体
       const btnArea = document.getElementById("enroll-confirm-buttons");
@@ -3101,19 +2996,20 @@
     document.getElementById("enroll-approve-btn").disabled = true;
     document.getElementById("enroll-deny-btn").disabled = true;
     try {
-      const res = await fetch(
-        API +
-          "/passkey-enroll/sessions/" +
-          encodeURIComponent(enrollSession.sessionId) +
-          "/deny",
-        { method: "POST", credentials: "same-origin" },
-      );
-      if (res.status === 409) {
-        doEnrollWatch();
-        return;
-      }
-      if (!res.ok) {
-        throw new Error(await Anotify.errorMessage(res));
+      try {
+        await Anotify.api(
+          API +
+            "/passkey-enroll/sessions/" +
+            encodeURIComponent(enrollSession.sessionId) +
+            "/deny",
+          { method: "POST" },
+        );
+      } catch (e) {
+        if (e.status === 409) {
+          doEnrollWatch();
+          return;
+        }
+        throw e;
       }
       stopEnrollWatch();
       stopEnrollCountdown();

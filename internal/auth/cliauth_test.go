@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -539,5 +540,37 @@ func TestGenerateUserCode_Statistical(t *testing.T) {
 		if n := counts[c]; n < 1700 || n > 2300 {
 			t.Errorf("字符 %q 出现 %d 次，超出 [1700,2300]（期望 %d）", c, n, draws/len(userCodeCharset))
 		}
+	}
+}
+
+func TestCliAuth_CreateSession_LogsExpirySweepFailure(t *testing.T) {
+	db, _ := newCliAuthTestDB(t)
+	clock := &fakeClock{t: time.Unix(1000000, 0)}
+	m := newCliAuthManagerWithClock(db, clock)
+
+	stale := &store.CliAuthSession{ID: store.NewCliAuthID(), SecretHash: "h", UserCode: "STALE001",
+		DeviceName: "dev", ScopesRequested: []string{ScopeNotifySend}, Status: store.CliAuthExpired,
+		CreatedAt: clock.t.Unix() - 7200, ExpiresAt: clock.t.Unix() - 7200}
+	if err := db.CreateCliAuthSession(stale); err != nil {
+		t.Fatalf("create stale session: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER fail_cli_auth_delete BEFORE DELETE ON cli_auth_sessions
+	   BEGIN SELECT RAISE(ABORT, 'sweep boom'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	if _, err := m.CreateSession("host-logs", []string{ScopeNotifySend}); err != nil {
+		t.Fatalf("清理失败不该影响建会话: %v", err)
+	}
+	if !strings.Contains(buf.String(), "auth.cliauth.sweep_failed") {
+		t.Fatalf("清理失败被吞了（必须留日志）: %q", buf.String())
+	}
+	if !strings.Contains(buf.String(), "sweep boom") {
+		t.Fatalf("日志里没有库原文，排不动: %q", buf.String())
 	}
 }
