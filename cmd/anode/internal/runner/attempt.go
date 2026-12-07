@@ -894,7 +894,6 @@ func (a *Attempt) stopForCancel(reason protocol.CancelReason, grace time.Duratio
 	a.stop(string(reason), grace)
 }
 
-// waitProcess 等 leader 退出，收取日志，并回收整个进程组。
 func (a *Attempt) waitProcess() {
 	err := a.proc.Wait()
 	a.r.logf("runner: task=%s attempt=%d 进程退出: err=%v", a.taskID, a.attempt, err)

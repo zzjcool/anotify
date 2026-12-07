@@ -56,7 +56,6 @@ func TestTerminateGroupUnconfirmedIsNotReaped(t *testing.T) {
 	if unreaped != 1 {
 		t.Fatalf("未确认回收必须回调一次（实际 %d 次）", unreaped)
 	}
-	// Stop 只截断等待，不截断信号：SIGKILL 照发，组随后消失。
 	if !waitGroupGone(pgid, 10*time.Second, 20*time.Millisecond, nil, nil) {
 		t.Fatal("Stop 关闭也必须把 SIGKILL 发出去（否则组永久残留）")
 	}
