@@ -259,43 +259,6 @@ func ValidateTargets(targets []Target) error {
 	return nil
 }
 
-// MaskConfig 是 config 回显的**兜底**脱敏（真读投影在 handler）：保留后 4 位便于分辨
-// 「正在轮换的是哪一把」，长度 ≤ 4 整体打码。
-func MaskConfig(kind string, raw json.RawMessage) json.RawMessage {
-	fields, err := decodeFields(raw)
-	if err != nil {
-		// 坏 config 也不该把原文字节漏出去：整个打码（调用方拿到的至少是合法 JSON）。
-		return json.RawMessage(`{}`)
-	}
-	for _, key := range []string{"token", "secret"} {
-		v, ok := fields[key]
-		if !ok {
-			continue
-		}
-		var s string
-		if err := json.Unmarshal(v, &s); err != nil {
-			continue
-		}
-		masked, _ := marshal(maskSecret(s))
-		fields[key] = masked
-	}
-	out, err := marshal(fields)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return out
-}
-
-func maskSecret(s string) string {
-	if s == "" {
-		return ""
-	}
-	if len(s) <= 4 {
-		return "***"
-	}
-	return "***" + s[len(s)-4:]
-}
-
 // SameConfig 比较两份 config 是否**语义相同**（归一化后逐字节比）：`{expr: X}` 与
 // `{expr: X, tz: "Local"}` 是同一份配置，不归一会让安装包误判成「内容不同」。
 func SameConfig(kind string, a, b json.RawMessage) bool {

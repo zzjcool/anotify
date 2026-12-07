@@ -542,7 +542,7 @@ shuffle 失败时 `go test` 会把种子打在 `-test.shuffle <seed>` 那一行�
 ### 竞态检测：`make test-race`（#946）
 
 `-race` 在本仓曾经**没有任何执行入口**（`grep -rn '\-race' Makefile .github/workflows`
-0 处），而 `internal/ws` / `cmd/anode/internal/runner` / `internal/resultspool` /
+无输出），而 `internal/ws` / `cmd/anode/internal/runner` / `internal/resultspool` /
 `internal/source` 全是 goroutine 代码。现在：
 
 ```bash
@@ -559,7 +559,7 @@ make test-race   # go test -race -count=1 上面四个包；接在 nightly（不
 * 判据自证：临时把 4 个包的某处共享状态改成无锁读写，`make test-race` 必须红——红过一次
   才知道这条入口还在承重（`docs/lint-guards.md` L3 的同一纪律）。
 
-**`t.Parallel()` 的放开口径**：全仓 430 个测试文件串行是现状，老文件一律不动。新增文件
+**`t.Parallel()` 的放开口径**：全仓测试文件串行是现状，老文件一律不动。新增文件
 要在 `scripts/check-test-discipline.mjs` 的 `PARALLEL_ALLOWLIST` 登记理由（未登记即红，
 登记表过期也红）。
 
