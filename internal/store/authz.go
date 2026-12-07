@@ -12,19 +12,17 @@ import (
 // 表、**只改这一个函数**，其余调用点形状不变 —— 这就是收口的目的，别在 handler 里散着写归属判断。
 //
 // 返回：
-//   - namespaceID 空 / `*`（AllNamespaces）→ ErrNamespaceRequired（HTTP 400）
 //   - userID 空或用户不存在 → ErrAuthRequired（HTTP 401）
 //   - 命名空间不存在 → ErrNamespaceNotFound（HTTP 404）
 //   - 否则 nil
 func (d *DB) AuthorizeNamespace(ctx context.Context, userID, namespaceID string) error {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
 	}
 	if userID == "" {
 		return ErrAuthRequired
 	}
-	// 一次往返判两件事：用户存在吗、命名空间存在吗。
-	// 用 EXISTS 而不是 count(*)：只关心有没有，且两者都是主键查找。
+	// 用 EXISTS 而不是 count(*)：只关心有没有，且两者都是主键查找；一次往返判两件事。
 	// 语句缓存（#242）：这是每个带命名空间的请求都要打的鉴权收口，SQL 文本恒定。
 	var nsExists, userExists int
 	err := d.cachedQueryRowContext(ctx,
@@ -72,8 +70,8 @@ func (d *DB) AuthorizeNamespaceForNode(ctx context.Context, namespaceID string) 
 // namespaceExists 是「这个命名空间存在吗」的**唯一**实现，两条主体路径共用。
 // 用 EXISTS 而不是 count(*)：只关心有没有，且 id 是主键查找。
 func (d *DB) namespaceExists(ctx context.Context, namespaceID string) (bool, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return false, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return false, err
 	}
 	var exists int
 	if err := d.cachedQueryRowContext(ctx,
@@ -86,8 +84,8 @@ func (d *DB) namespaceExists(ctx context.Context, namespaceID string) (bool, err
 
 // AuthorizeNamespaceTx 是 AuthorizeNamespace 的事务版（写路径在事务内收口用）。
 func AuthorizeNamespaceTx(ctx context.Context, tx *sql.Tx, userID, namespaceID string) error {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
 	}
 	if userID == "" {
 		return ErrAuthRequired

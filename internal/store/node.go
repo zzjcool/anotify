@@ -1703,8 +1703,8 @@ type nodeConfigSnapshot struct {
 // ConfigPending / NotDeployed / CommandMissing / ValueMissing）。没有节点时 map 为空，
 // 调用方按 NoMatchingNode 处理。**无候选不是 error**：它是正常的派发结果。
 func (d *DB) EligibleNodes(ctx context.Context, namespaceID string, spec artifact.Spec, digest string) ([]*Node, map[string]string, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, nil, err
 	}
 	if strings.TrimSpace(digest) == "" {
 		return nil, nil, fmt.Errorf("eligible nodes: empty digest")
@@ -1746,8 +1746,8 @@ func (d *DB) EligibleNodesForTask(ctx context.Context, t *Task) ([]*Node, map[st
 	if t == nil {
 		return nil, nil, fmt.Errorf("eligible nodes for task: nil task")
 	}
-	if t.NamespaceID == "" || t.NamespaceID == AllNamespaces {
-		return nil, nil, ErrNamespaceRequired
+	if err := requireNamespace(t.NamespaceID); err != nil {
+		return nil, nil, err
 	}
 	namespaceName, err := d.namespaceSlug(ctx, t.NamespaceID)
 	if err != nil {
@@ -1782,8 +1782,8 @@ func (d *DB) EligibleNodesForTask(ctx context.Context, t *Task) ([]*Node, map[st
 // 现场症状：控制台「没有候选节点；不选也能提交（由服务端决定）」，提交回 200 但
 // deployed: []，能力永远停在 NotDeployed。
 func (d *DB) DeployCandidateNodes(ctx context.Context, namespaceID string) ([]*Node, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	namespaceName, err := d.namespaceSlug(ctx, namespaceID)
 	if err != nil {

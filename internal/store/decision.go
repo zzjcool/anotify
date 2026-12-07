@@ -241,8 +241,8 @@ func (in OutcomeDispatchInputs) hasActions() bool {
 }
 
 func prepareOutcomeDispatch(in *OutcomeDispatchInputs) error {
-	if in.NamespaceID == "" || in.NamespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(in.NamespaceID); err != nil {
+		return err
 	}
 	if in.Now == 0 {
 		in.Now = Now()
@@ -405,7 +405,10 @@ func (d *DB) RecordFailureFact(ctx context.Context, in FailureFact) (bool, error
 
 // FallbackDispatched 报告任务是否由一次 onFailure 兜底派发创建（#801 收尾配额判据）。
 func (d *DB) FallbackDispatched(ctx context.Context, namespaceID, traceID, taskID string) (bool, error) {
-	if namespaceID == "" || traceID == "" || taskID == "" {
+	if err := requireNamespace(namespaceID); err != nil {
+		return false, err
+	}
+	if traceID == "" || taskID == "" {
 		return false, nil
 	}
 	var found int
@@ -424,8 +427,8 @@ func (d *DB) FallbackDispatched(ctx context.Context, namespaceID, traceID, taskI
 // 只在本 trace 内追：人工重跑会开新 trace（CreateRerunTask），那是一次新的、由人发起的
 // 决策，不该继续吃上一轮自动续跑的预算。断链按「自己就是根」处理——宁可少续，也不无限续。
 func (d *DB) ResumeChainRoot(ctx context.Context, namespaceID, traceID, taskID string) (string, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return "", ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return "", err
 	}
 	if traceID == "" || taskID == "" {
 		return taskID, nil
@@ -455,8 +458,8 @@ func (d *DB) ResumeChainRoot(ctx context.Context, namespaceID, traceID, taskID s
 // 每续一轮落一条 `auto_resumed` 观察行（与新建任务同一事务），payload.resumeRoot 指向
 // 谱系根任务；数它而不是数同 trace 的全部 `auto_resumed`，才不会让第一圈吃掉第二圈的预算。
 func (d *DB) CountResumeRounds(ctx context.Context, namespaceID, traceID, rootTaskID string) (int, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return 0, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return 0, err
 	}
 	if traceID == "" || rootTaskID == "" {
 		return 0, nil

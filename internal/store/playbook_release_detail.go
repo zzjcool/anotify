@@ -37,8 +37,8 @@ type PlaybookReleaseGroups struct {
 // GetPlaybookReleaseGroups 按 (ns, slug, release) 读回执并折叠成参数组。
 // 没有回执 → ErrPlaybookReleaseNotFound；全部已卸载 → Uninstalled。排序键取 (created_at, rowid)。
 func (d *DB) GetPlaybookReleaseGroups(ctx context.Context, namespaceID, slug, release string) (*PlaybookReleaseGroups, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	row, err := d.GetPlaybook(ctx, namespaceID, slug)
 	if err != nil {

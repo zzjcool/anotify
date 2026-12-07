@@ -536,8 +536,8 @@ func (d *DB) SeedSystemConfigIfEmpty(ctx context.Context, cfg *SystemConfig) (bo
 // → ErrNamespaceInputsChanged，api 侧 409，调用方重新计划）；namespaces.resource_version
 // 同样只是写侧 CAS 的前置条件，写事务内会重读再比。最坏是「略旧快照 → 写事务判 409」。
 func (d *DB) GetNamespaceConfig(ctx context.Context, namespaceID string) (*NamespaceConfig, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	// 下面三条读必须走**同一个** ex：一半走池、一半走事务就成了两个快照的
 	// 撕裂形态（存在性看见的行与配置看不见的行不是同一个时刻）。
@@ -574,8 +574,8 @@ func (d *DB) GetNamespaceConfig(ctx context.Context, namespaceID string) (*Names
 //
 // 每次成功写入：revision +1（namespaceVarsRevision）、resource_version +1；违反 ValidateVars → ErrConfigInvalid。
 func (d *DB) PutNamespaceConfig(ctx context.Context, namespaceID string, vars map[string]string, rv int64) (*NamespaceConfig, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if rv <= 0 {
 		return nil, ErrResourceVersionRequired
@@ -596,8 +596,8 @@ func (d *DB) PutNamespaceConfig(ctx context.Context, namespaceID string, vars ma
 }
 
 func putNamespaceConfigOn(ctx context.Context, ex queryExec, namespaceID string, vars map[string]string, rv int64) (*NamespaceConfig, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if rv <= 0 {
 		return nil, fmt.Errorf("%w: 命名空间配置写入必须带 resourceVersion", ErrResourceVersionRequired)
@@ -1130,8 +1130,8 @@ func (d *DB) EffectiveVars(ctx context.Context, nodeID, namespaceID string, name
 	if nodeID == "" {
 		return nil, fmt.Errorf("effective vars: empty node_id")
 	}
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	localVars, nodeVars, nsVars, err := d.loadVarsLayers(ctx, nodeID, namespaceID)
 	if err != nil {

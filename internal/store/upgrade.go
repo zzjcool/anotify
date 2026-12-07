@@ -128,8 +128,8 @@ func checkUpgradeOn(ctx context.Context, ex queryExec, namespaceID string, c *Ca
 	if c == nil {
 		return nil, fmt.Errorf("check upgrade: nil capability")
 	}
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	impact := &UpgradeImpact{
 		Capability: c.Name,

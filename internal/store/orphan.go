@@ -60,8 +60,8 @@ type OrphanPendingTask struct {
 //
 // limit <=0 用 200，上限 1000：这是给人看的诊断视图，不是数据导出接口。
 func (d *DB) ListOrphanPendingTasks(ctx context.Context, namespaceID string, olderThanSec, limit int) ([]OrphanPendingTask, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if olderThanSec <= 0 {
 		olderThanSec = 3600
@@ -194,8 +194,11 @@ func idleSec(now, createdAt int64) int64 {
 // 返回 ErrNotFound / ErrInvalidTransition 由调用方翻译成 404 / 409：
 // 「它已经不在 pending 了」是使用者需要知道的事实，不能假装成功。
 func (d *DB) AbandonPendingTask(ctx context.Context, namespaceID, taskID, reason string) error {
-	if namespaceID == "" || taskID == "" {
-		return fmt.Errorf("store: namespaceID and taskID required")
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
+	}
+	if taskID == "" {
+		return fmt.Errorf("store: taskID required")
 	}
 	if reason == "" {
 		reason = protocol.ReasonAbandonedByUser

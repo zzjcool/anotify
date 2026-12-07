@@ -20,8 +20,8 @@ func (d *DB) UpsertNamespaceSecret(ctx context.Context, namespaceID, name, value
 }
 
 func upsertNamespaceSecretOn(ctx context.Context, ex queryExec, namespaceID, name, value string) error {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
 	}
 	if name == "" || value == "" {
 		return fmt.Errorf("upsert namespace secret: name/value 不能为空")
@@ -62,6 +62,9 @@ func (d *DB) GetNamespaceCredential(ctx context.Context, namespaceID, name strin
 }
 
 func getNamespaceCredentialOn(ctx context.Context, ex queryExec, namespaceID, name string) (*NamespaceCredential, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
 	cred := &NamespaceCredential{Name: name}
 	var hosts string
 	err := ex.queryRowContext(ctx,
@@ -198,8 +201,8 @@ func (e *NamespaceSecretInUseError) Error() string {
 }
 
 func (d *DB) ListNamespaceSecrets(ctx context.Context, namespaceID string) ([]NamespaceSecretFact, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	usage, err := secretUsageOn(ctx, d, namespaceID)
 	if err != nil {
@@ -234,8 +237,8 @@ func (d *DB) GetNamespaceSecretMeta(ctx context.Context, namespaceID, name strin
 }
 
 func getNamespaceSecretMetaOn(ctx context.Context, ex queryExec, namespaceID, name string) (*NamespaceSecretFact, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	f := &NamespaceSecretFact{NamespaceID: namespaceID, Name: name}
 	var hosts string
@@ -295,8 +298,8 @@ func usedByOf(usage map[string][]string, name string) []string {
 // （nil = 本次不声明，保留原集合；新建时为空 = fail closed）。allowedHosts 是判据，
 // 只有这个入口能声明（#620）：源里的 config.secretAllowedHosts 只能收窄。
 func (d *DB) PutNamespaceSecret(ctx context.Context, namespaceID, name, value string, allowedHosts []string, actorID string) (bool, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return false, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return false, err
 	}
 	if err := sourcespec.ValidateSecretName(name); err != nil {
 		return false, fmt.Errorf("put namespace secret: %w", err)
@@ -354,8 +357,8 @@ func (d *DB) PutNamespaceSecret(ctx context.Context, namespaceID, name, value st
 }
 
 func (d *DB) DeleteNamespaceSecret(ctx context.Context, namespaceID, name, actorID string) error {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
 	}
 	if err := sourcespec.ValidateSecretName(name); err != nil {
 		return fmt.Errorf("delete namespace secret: %w", err)
@@ -412,8 +415,8 @@ func appendNamespaceSecretAuditOn(ctx context.Context, ex queryExec, namespaceID
 }
 
 func (d *DB) ListNamespaceSecretAudit(ctx context.Context, namespaceID, name string, beforeAt int64, limit int) ([]NamespaceSecretAuditEntry, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if limit <= 0 {
 		limit = AuditDefaultLimit

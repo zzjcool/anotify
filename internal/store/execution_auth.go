@@ -457,6 +457,9 @@ func (d *DB) DispatchBudgetsMemoized(ctx context.Context, t *Task, nodeIDs []str
 	if t == nil || len(nodeIDs) == 0 {
 		return out, nil
 	}
+	if err := requireNamespace(t.NamespaceID); err != nil {
+		return nil, fmt.Errorf("dispatch budgets: %w", err)
+	}
 	if now == 0 {
 		now = Now()
 	}

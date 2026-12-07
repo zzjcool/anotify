@@ -299,8 +299,7 @@ func (d *DB) CreateTasks(ctx context.Context, ts []*Task) error {
 
 // createTasksTx 是 CreateTasks 的事务内版本（emit/终态写入与建行共用一个 tx）。
 //
-// 校验顺序：nil → 必填字段 → 父任务命名空间继承（I11④）→ 命名空间必填 →
-// 「只能落 pending」→ params 体积。**同一批里一条不合格就一条都不建**。
+// **同一批里一条不合格就一条都不建**。
 func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 	if len(ts) == 0 {
 		return nil
@@ -320,8 +319,8 @@ func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 				return fmt.Errorf("create tasks: task %d: %w", i, err)
 			}
 		}
-		if t.NamespaceID == "" || t.NamespaceID == AllNamespaces {
-			return fmt.Errorf("create tasks: task %d: %w", i, ErrNamespaceRequired)
+		if err := requireNamespace(t.NamespaceID); err != nil {
+			return fmt.Errorf("create tasks: task %d: %w", i, err)
 		}
 		if t.ID == "" {
 			t.ID = NewTaskID()
@@ -527,8 +526,8 @@ func inheritParentNamespaceTx(ctx context.Context, tx *sql.Tx, t *Task) error {
 }
 
 func (d *DB) GetTask(ctx context.Context, namespaceID, id string) (*Task, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+taskColumns+` FROM tasks WHERE namespace_id = ? AND id = ?`, namespaceID, id)
@@ -559,8 +558,8 @@ type TaskFilter struct {
 
 // ListTasks 列出命名空间内的任务（最新在前）；空列表返回 []。
 func (d *DB) ListTasks(ctx context.Context, namespaceID string, f TaskFilter) ([]*Task, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	limit := f.Limit
 	if limit <= 0 || limit > 500 {
@@ -608,8 +607,8 @@ func (d *DB) ListTasks(ctx context.Context, namespaceID string, f TaskFilter) ([
 
 // ListTasksByTrace 按 trace 列出全部任务（**建行顺序**，供 trace 视图按时间线展示）。
 func (d *DB) ListTasksByTrace(ctx context.Context, namespaceID, traceID string) ([]*Task, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if traceID == "" {
 		return nil, fmt.Errorf("list tasks by trace: empty trace_id")
@@ -635,8 +634,8 @@ func (d *DB) ListTasksByTrace(ctx context.Context, namespaceID, traceID string) 
 
 // CountTasksByTrace 数某 trace 的任务行（trace 列表的「多少步」）。
 func (d *DB) CountTasksByTrace(ctx context.Context, namespaceID, traceID string) (int, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return 0, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return 0, err
 	}
 	var n int
 	if err := d.QueryRowContext(ctx,
@@ -651,8 +650,8 @@ const maxAncestorDepth = 64 // 递归上限：parent_task_id / rerun_of 被写�
 
 // AncestorDepth 返回任务深度（含自身：根 = 1；查不到 = 0）：派发预算用它算 hop。
 func (d *DB) AncestorDepth(ctx context.Context, namespaceID, taskID string) (int, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return 0, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return 0, err
 	}
 	if taskID == "" {
 		return 0, nil
@@ -1524,8 +1523,8 @@ func backoffSeconds(n int, base, max float64, factor int) int64 {
 
 // CountTasksByPhase 返回命名空间内各相位的任务数（缺失的相位不出现在结果里）。
 func (d *DB) CountTasksByPhase(ctx context.Context, namespaceID, traceID string) (map[string]int, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	q := `SELECT phase, COUNT(*) FROM tasks WHERE namespace_id = ?`
 	args := []any{namespaceID}
@@ -1558,8 +1557,8 @@ func (d *DB) CountOpenTasks(ctx context.Context, namespaceID string) (int, error
 
 // CountOpenTasksSince 数 since 之后创建的未结束任务（背压判定）。
 func (d *DB) CountOpenTasksSince(ctx context.Context, namespaceID string, since int64) (int, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return 0, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return 0, err
 	}
 	var n int
 	if err := d.QueryRowContext(ctx,

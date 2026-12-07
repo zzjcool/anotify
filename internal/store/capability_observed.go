@@ -107,8 +107,11 @@ func (d *DB) ObservedForCapability(ctx context.Context, namespaceID, capability 
 		Emits:  []CapabilityObservedEmit{},
 		Pruned: []CapabilityObservedPrune{},
 	}
-	if namespaceID == "" || capability == "" {
-		return out, fmt.Errorf("observed: namespace_id 与 capability 都必填")
+	if err := requireNamespace(namespaceID); err != nil {
+		return out, err
+	}
+	if capability == "" {
+		return out, fmt.Errorf("observed: capability 必填")
 	}
 
 	var traceID string
