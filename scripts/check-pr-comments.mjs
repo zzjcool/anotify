@@ -18,7 +18,7 @@ const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8", ma
 function stripAnchors(text) {
 	return text
 		.split("\n")
-		.filter((line) => !ANCHOR_LINE.test(line))
+		.filter((line) => !ANCHOR_LINE.test(line) && !line.startsWith("#!"))
 		.join("\n");
 }
 
@@ -140,7 +140,7 @@ export function selfTest() {
 		git(["add", "-A"], repo);
 		git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg], repo);
 	};
-	try {
+	{
 		git(["init", "-q", "-b", "base"], repo);
 		writeFileSync(path.join(repo, "a.go"), "package a\n\n// 旧注释\nvar A = 1\n");
 		commit("base");
@@ -173,14 +173,29 @@ export function selfTest() {
 		writeFileSync(path.join(repo, "a.go"), "package a\n\n// 又一行\nvar A = 1\n");
 		commit("add one more");
 		check("⑦ 没有 origin/main（CI 浅克隆）时退回 HEAD~1，仍然判红", checkRun(repo, "origin/main").violations.length === 1);
-	} finally {
 		rmSync(repo, { recursive: true, force: true });
+	}
+	{
+		const sh = mkdtempSync(path.join(tmpdir(), "pr-comments-sh-"));
+		try {
+			git(["init", "-q", "-b", "base"], sh);
+			writeFileSync(path.join(sh, "keep.txt"), "keep\n");
+			git(["add", "-A"], sh);
+			git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"], sh);
+			git(["checkout", "-q", "-b", "feat"], sh);
+			writeFileSync(path.join(sh, "s.sh"), "#!/bin/sh\nset -eu\n");
+			git(["add", "-A"], sh);
+			git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "script"], sh);
+			check("⑧ shebang 不是注释（新脚本的第一行不算新增注释）", checkRun(sh, "base").violations.length === 0);
+		} finally {
+			rmSync(sh, { recursive: true, force: true });
+		}
 	}
 	if (failed) {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（新增/净减/新文件/doc/锚点/未跟踪/浅克隆 七态）");
+	console.log("\n✅ 自测通过（新增/净减/新文件/doc/锚点/未跟踪/浅克隆/shebang 八态）");
 	return 0;
 }
 
