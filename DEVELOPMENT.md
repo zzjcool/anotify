@@ -684,11 +684,15 @@ Go nil slice 序列化成 `null`，前端 `Array.isArray(null)` 为 false → �
 
 ### schema 变更：baseline 冻结，只追加迁移块
 
-规则的唯一副本是 `internal/store/AGENTS.md` §3.2；块格式与参照结构在 `internal/store/migrate.go`，
+规则正文在 `internal/store/AGENTS.md` §3.2；块号/块数的唯一真源是 `schema.sql` 的
+`-- +migration N` 块与 `migrate.go` 的 `headVersion`，块格式与参照结构在 `internal/store/migrate.go`，
 结构验收在 `internal/store/schema_baseline_test.go`。**散文里不复述块数/块号** —— 那类数字没有执行者，
 只会腐坏：#941 撞的就是这个（两份文档分别写着「只有一块 baseline」与「增量块当前到某个数」，
 真值早已是另一回事，照任一份做都会造出编号冲突或改坏 baseline）。
-`scripts/check-agents.mjs` 现在把「三份规范性文档不得出现字面量块号」钉成判据。
+`scripts/check-agents.mjs` 把这三条钉成判据：三份规范性文档不得出现字面量块号（只写占位符 `N`）；
+带迁移上下文的「当前/现在/目前 + 是/到 + 数字」在全仓 markdown 里都红；其余 markdown 的块号引用
+只查「这一块存在」、不比对 head —— 历史报告要引用当时的块号，这是刻意留的边界，不是漏网。
+行内 `agents-ref-ignore` 对这三条一律生效。
 
 旧库的处置边界同样只有一处口径：v3/未知布局 → `ErrUnsupportedFormat`（不改写、不删数据），
 v4 库按已记账版本就地追平到 head。
