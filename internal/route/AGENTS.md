@@ -19,6 +19,8 @@ as_of: 2026-11-30 · area: routing · 门禁: `go test ./internal/route/... ./in
 2. **剪枝永远留痕**：参数不符、match 未命中、能力停用、预算超限、并发键冲突都不是 4xx 错误——事件照常接收，并落明确的封闭剪枝码。
 3. **终态后置动作唯一入口**：成功走 `DispatchOutcome`、失败/放弃/取消走 `DispatchFailure`，统一经 `DispatchTerminal` 落幂等账并受 `lease.Sweeper` 补偿。
 4. **预算兜底不破环**：普通派发严守 `MaxHops` / `TraceTaskBudget`；`onFailure` 收尾配额只给一跳（`FallbackDispatched` 判定，判据是失败事实 `payload.fallbackTasks`）。自动续跑是常规派发：不吃收尾配额，任务 id 只进 `payload.resumeTasks`。
+5. **轮次有主（#948）**：poll 的每轮 goroutine 由 `Poller.Run` 收尾（`drainRounds` 等在飞轮次），
+   panic 统一走 `logging.RunGuarded`。新增 `go` 语句必须能指出归属者（`Run` / `trackBackground`）。
 
 ## 4. 门禁
 

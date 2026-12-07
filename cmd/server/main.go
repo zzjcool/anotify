@@ -150,7 +150,7 @@ func main() {
 	}
 }
 
-// serve 按契约收尾（#259 / #340）：Shutdown → cancel → WaitBackground → db.Close。
+// serve 按契约收尾（#259 / #340 / #948）：Shutdown → WaitSessions → cancel → WaitBackground → db.Close。
 func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener) error {
 	srv := server.NewHTTPServer(ln.Addr().String(), app.Handler)
 	serveErr := make(chan error, 1)
@@ -179,6 +179,18 @@ func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, l
 			"error", shutdownErr.Error(),
 		)
 	}
+
+	// Shutdown 关的是入口，被 hijack 的节点 WS 会话它不等（httptest/生产都一样），
+	// 而 detach 的 MarkNodeOffline / MarkInstancesDead 是写在会话 goroutine 里的（#948）。
+	sessionsCtx, sessionsCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	if waitErr := app.WaitSessions(sessionsCtx); waitErr != nil {
+		slog.Warn("node sessions still running after shutdown timeout; closing anyway",
+			"event", "server.shutdown.sessions_pending",
+			"addr", srv.Addr,
+			"error", waitErr.Error(),
+		)
+	}
+	sessionsCancel()
 
 	cancel()
 	app.WaitBackground()

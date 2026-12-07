@@ -58,8 +58,10 @@ make fe           # 改了静态资源/embed 必跑（重新指纹）
 - `statusWriter.WriteHeader` 只认**第一次**（`middleware.go`）：handler 里先写 201 再写 500，
   访问日志记的是 201、响应体却是 500 —— 这类不一致比报错更难查。
 - `serverDeps` 加字段 = 改冻结契约：同步 `api_deps.go` 注释 + 所有 `newXxxAPI(` 调用点。
-- 关停顺序必须是 `http.Server.Shutdown`（先关入口）→ cancel ctx → `App.WaitBackground()` → `db.Close()`
-  （生产入口 `cmd/server/main.go` 的 `serve`）。app ctx 必须从 `context.Background()` 派生：挂在信号 ctx 下
+- 关停顺序必须是 `http.Server.Shutdown`（先关入口）→ `App.WaitSessions` → cancel ctx →
+  `App.WaitBackground()` → `db.Close()`（生产入口 `cmd/server/main.go` 的 `serve`）。
+  Shutdown **不等**被 hijack 的节点 WS 连接，而会话的 detach 是同步写在那条 handler 里的：
+  少了 WaitSessions，两笔写会与 db.Close 竞争（#948）。app ctx 必须从 `context.Background()` 派生：挂在信号 ctx 下
   会让 SIGTERM 在 Shutdown 之前就取消后台循环，写下来的顺序与真实顺序相反（#806 review），
   否则后台循环撞 `sql: database is closed`（#259/#340）。
 - 保留域读模型（`/v1/stats`、`/v1/orphans`、`/v1/namespaces/{ns}/deployments`）**不套信封**，别顺手「统一」。

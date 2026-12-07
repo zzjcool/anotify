@@ -20,6 +20,9 @@ as_of: 2026-11-30 · area: edge · 门禁: `go test ./internal/protocol/... ./in
 3. **新增协议语义必须向后兼容协商**：涉及老节点语义变化时走 `hello.protocolFeatures` 特性门（如 `lease.ack.reject`），不靠猜版本号。
 4. **同步 OpenAPI**：增改帧字段或枚举码必须同步 `api/agent.yaml`（及 `api/events.yaml`），并过 `make contract`。
 5. **不持锁发送 WS 帧**：调用 `sess.Send` 前先释放 `Hub` 锁，避免写阻塞导致死锁。
+6. **会话收尾只走 `Hub.WaitSessions`**：封盘后升级一律 503，现存连接（含还在握手的）被切断，
+   返回即“每条会话的 detach 库写已落”。`go` 语句只许出现在 `logging.RunGuarded` 与
+   `sessionGate` 内（#948）。
 
 ## 4. 门禁
 
