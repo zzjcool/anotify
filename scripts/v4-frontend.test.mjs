@@ -20,6 +20,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PARTIALS_SRC = readFileSync(path.join(ROOT, "web/partials.js"), "utf8");
 const YAMLDOC_SRC = readFileSync(path.join(ROOT, "web/yamldoc.js"), "utf8");
 const VARS_SRC = readFileSync(path.join(ROOT, "web/vars-table.js"), "utf8");
+const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
 const TRACEVIEW_SRC = readFileSync(path.join(ROOT, "web/traceview.js"), "utf8");
@@ -269,6 +270,7 @@ function loadAnotify(opts = {}) {
 	vm.runInContext(PARTIALS_SRC, ctx, { filename: "web/partials.js" });
 	vm.runInContext(YAMLDOC_SRC, ctx, { filename: "web/yamldoc.js" });
 	vm.runInContext(VARS_SRC, ctx, { filename: "web/vars-table.js" });
+	vm.runInContext(VARS_VIEW_SRC, ctx, { filename: "web/vars-view.js" });
 
 	return {
 		A: base.sandbox.Anotify,
@@ -292,6 +294,7 @@ function loadMock(opts = {}) {
 	vm.runInContext(PARTIALS_SRC, ctx, { filename: "web/partials.js" });
 	vm.runInContext(YAMLDOC_SRC, ctx, { filename: "web/yamldoc.js" });
 	vm.runInContext(VARS_SRC, ctx, { filename: "web/vars-table.js" });
+	vm.runInContext(VARS_VIEW_SRC, ctx, { filename: "web/vars-view.js" });
 	vm.runInContext(opts.mockSrc || MOCK_SRC, ctx, { filename: "web/mock.js" });
 	// 图库（可选）：sourceTopology / taskOf 是纯函数，能在没有布局的情况下断言
 	if (opts.graphs) {
@@ -6613,6 +6616,46 @@ test('R1b persisted default before partials: URLprod read/render/install/save/de
   assert.deepEqual(replacements, ['/playbook.html?namespace=default&id=project-chain#history']);
   assert.equal(page.sandbox.location.reloaded, true);
   assert.equal(page.A.readScope().namespace, 'default');
+});
+test('#932 命名空间页切节点：表格草稿先确认，取消后草稿与选中节点都留在原处', async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const table = () => run.get('namespace-effective-vars');
+  const rows = () => b2Find(table(), n => n && n.dataset && n.dataset.key);
+  const rowOf = key => rows().find(n => n.dataset.key === key);
+  const ready = async key => {
+    for (let i = 0; i < 200 && !rowOf(key); i++) await new Promise(setImmediate);
+    const row = rowOf(key);
+    assert.ok(row, 'vars 表格必须有 ' + key + ' 行，实际：' + rows().map(n => n.dataset.key).join(','));
+    return row;
+  };
+  const nodeRow = name => b2Find(run.get('namespace-nodes'), n => n && n.dataset && n.dataset.node === name)[0];
+  assert.equal(run.get('namespace-node').value, 'anode-1', '首轮加载选中第一台节点');
+  const row = await ready('TOOLCHAIN');
+  b2Find(row, n => n && n.dataset && n.dataset.act === 'vars-edit')[0].onclick();
+  const editor = rows().find(n => n.dataset.editing === 'true');
+  assert.ok(editor, '点编辑要出现编辑行');
+  b2Find(editor, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'draft-932';
+  b2Find(editor, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  assert.match(b2Text(rowOf('TOOLCHAIN')), /draft-932/, '未保存的编辑落在行里');
+
+  let answer = false;
+  const asked = [];
+  run.A.confirmDanger = async opts => { asked.push(opts || {}); return answer; };
+  await nodeRow('anode-2').onclick();
+  await run.settle();
+  assert.equal(asked.length, 1, '点另一台节点必须先确认（#932：以前直接重画、静默吃掉草稿）');
+  assert.match(asked[0].body, /reload_confirm/, '确认文案与页头刷新同一套');
+  assert.equal(run.get('namespace-node').value, 'anode-1', '取消后选中节点退回原处');
+  assert.match(b2Text(rowOf('TOOLCHAIN')), /draft-932/, '取消后草稿原样保留');
+  assert.equal(run.calls.some(c => c.opts && c.opts.method && c.opts.method !== 'GET'), false, '整个过程没有发出写请求');
+
+  answer = true;
+  await nodeRow('anode-2').onclick();
+  await run.settle();
+  assert.equal(run.get('namespace-node').value, 'anode-2', '确认后真的切到那台节点');
+  assert.match(b2Text(run.get('namespace-node-status')), /node_online/, '节点状态跟着所选节点重画');
+  assert.equal(b2Text(rowOf('TOOLCHAIN')).includes('draft-932'), false, '确认后按服务器当前值重建');
+  assert.equal(run.get('namespace-vars-save').disabled, true, '重建后脏标记收掉');
 });
 test('R1b prod graph click opens message controller with exact Task GET and displayed identity; baseGraph exact mapping', async () => {
   const run = await b2Page('trace', '?namespace=prod&traceUID=trace_mock_t1', ({ Mock }) => {
