@@ -689,7 +689,7 @@ func (d *DB) listPlaybookInstalls(ctx context.Context, namespaceID, currentPlayb
 
 	// 能力：组内 install id 并集反查（每个 create 行只记首次）；#907 起排除软删行（否则体检 items / total 多算）。
 	capQuery := `SELECT installed_from, name, version FROM capability_versions
-	              WHERE namespace_id = ? AND deleted_at IS NULL
+	              WHERE namespace_id = ? AND ` + capabilityLivePredicate + `
 	                AND installed_from IN (` + placeholdersFor(len(pageIDs)) + `)
 	              ORDER BY name, version`
 	capRows, err := d.cachedQueryContext(ctx, capQuery, append([]any{namespaceID}, anyArgs(pageIDs)...)...)

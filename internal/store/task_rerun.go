@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,29 +56,19 @@ func (d *DB) CreateRerunTask(ctx context.Context, in RerunInputs) (*Task, error)
 		return nil, fmt.Errorf("%w: 任务 %s 没有能力名，无法确定要重跑什么", ErrTaskNotRerunnable, orig.ID)
 	}
 
-	var (
-		capID   string
-		version int
-		digest  string
-	)
+	var cap *CapabilityVersion
 	if in.Version > 0 {
-		err = ex.queryRowContext(ctx,
-			`SELECT id, version, digest FROM capability_versions
-			  WHERE namespace_id = ? AND name = ? AND version = ? AND deleted_at IS NULL`,
-			in.NamespaceID, name, in.Version).Scan(&capID, &version, &digest)
+		cap, err = getCapabilityOn(ctx, ex, in.NamespaceID, name, in.Version, CapabilityLive)
 	} else {
-		err = ex.queryRowContext(ctx,
-			`SELECT id, version, digest FROM capability_versions
-			  WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL
-			  ORDER BY version DESC LIMIT 1`,
-			in.NamespaceID, name).Scan(&capID, &version, &digest)
+		cap, err = getCapabilityLatestOn(ctx, ex, in.NamespaceID, name)
 	}
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, ErrNotFound) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create rerun task: resolve capability %s: %w", name, err)
 	}
+	capID, version, digest := cap.ID, cap.Version, cap.Digest
 	if capID == "" || digest == "" || version <= 0 {
 		return nil, fmt.Errorf("create rerun task: capability %s@%d 没有真实 version/digest", name, version)
 	}

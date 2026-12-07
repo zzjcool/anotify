@@ -319,7 +319,7 @@ func terminalPhaseIn() (string, []any) {
 // 生产语句的唯一来源：DELETE 与 EXPLAIN 断言（retention_purge_index_test.go）跑同一条候选集；
 // 三个 capability_id 引用列走 migration 13 的索引（#628）。
 func purgeDeletedCapabilitiesCandidateSQL() string {
-	return `SELECT c.id FROM capability_versions c WHERE c.deleted_at IS NOT NULL
+	return `SELECT c.id FROM capability_versions c WHERE c.` + capabilityDeletedPredicate + `
  AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.capability_id=c.id)
  AND NOT EXISTS(SELECT 1 FROM task_attempts a WHERE a.capability_id=c.id)
  AND NOT EXISTS(SELECT 1 FROM task_artifact_manifests m WHERE m.capability_id=c.id)

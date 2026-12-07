@@ -97,7 +97,7 @@ func getCapabilityLatestOn(ctx context.Context, ex queryExec, namespaceID, name 
 	}
 	return scanCapabilityOn(ctx, ex,
 		`SELECT `+capabilityColumns+` FROM capability_versions
-		 WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL ORDER BY version DESC LIMIT 1`, namespaceID, name)
+		 WHERE namespace_id = ? AND name = ? AND `+capabilityLivePredicate+` ORDER BY version DESC LIMIT 1`, namespaceID, name)
 }
 
 // ResolveRef 把引用解析成能力定义。
@@ -123,5 +123,5 @@ func resolveRefOn(ctx context.Context, ex queryExec, namespaceID, ref string) (*
 	if !pinned {
 		return getCapabilityLatestOn(ctx, ex, namespaceID, name)
 	}
-	return getCapabilityOn(ctx, ex, namespaceID, name, version)
+	return getCapabilityOn(ctx, ex, namespaceID, name, version, CapabilityLive)
 }

@@ -160,7 +160,7 @@ func (d *DB) ListNamespaces(ctx context.Context) ([]*Namespace, error) {
 		// v4 的 nodes 是集群级对象（不绑 ns），NodeCount 由「在线 ∧ 未排空 × 申报 ∩ 授权」
 		// 在 Go 侧推导（见下面 nodeCountsByNamespace）：它是展示计数，不是所有权。
 		`SELECT n.id, n.slug, n.name, n.created_at, n.resource_version,
-		        (SELECT count(*) FROM capability_versions c WHERE c.namespace_id = n.id AND c.deleted_at IS NULL),
+		        (SELECT count(*) FROM capability_versions c WHERE c.namespace_id = n.id AND c.`+capabilityLivePredicate+`),
 		        0,
 		        (SELECT count(*) FROM sources s WHERE s.namespace_id = n.id),
 		        (SELECT count(*) FROM edges e WHERE e.namespace_id = n.id)

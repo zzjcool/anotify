@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -147,21 +146,14 @@ func (d *DB) AcceptTestEvent(ctx context.Context, in CapabilityTestInputs) (*Cap
 	}
 
 	// ② 能力行仍然是活的，且与任务钉住的身份一致（删除/换版本与试跑竞态）。
-	var (
-		liveName    string
-		liveVersion int
-		liveDigest  string
-	)
-	err = ex.queryRowContext(ctx,
-		`SELECT name, version, digest FROM capability_versions
-		  WHERE namespace_id = ? AND id = ? AND deleted_at IS NULL`,
-		in.NamespaceID, in.Tasks[0].CapabilityID).Scan(&liveName, &liveVersion, &liveDigest)
-	if errors.Is(err, sql.ErrNoRows) {
+	live, err := getCapabilityByIDOn(ctx, ex, in.NamespaceID, in.Tasks[0].CapabilityID, CapabilityLive)
+	if errors.Is(err, ErrNotFound) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("accept test event: read capability: %w", err)
 	}
+	liveName, liveVersion, liveDigest := live.Name, live.Version, live.Digest
 	if liveName != in.Capability || liveVersion != in.Version || liveDigest != in.Tasks[0].Digest {
 		return nil, fmt.Errorf("accept test event: 能力行 %s@%d/%s 与计划 %s@%d/%s 不一致",
 			liveName, liveVersion, liveDigest, in.Capability, in.Version, in.Tasks[0].Digest)
