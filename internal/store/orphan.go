@@ -204,34 +204,27 @@ func (d *DB) AbandonPendingTask(ctx context.Context, namespaceID, taskID, reason
 		reason = protocol.ReasonAbandonedByUser
 	}
 	now := Now()
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("abandon pending task: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	res, err := tx.ExecContext(ctx,
-		`UPDATE tasks SET phase = ?, finished_at = ?, error = ?, waiting_reason = '', next_attempt_at = NULL
+	return d.writeTx(ctx, "abandon pending task", func(ex txExec) error {
+		res, err := ex.execContext(ctx,
+			`UPDATE tasks SET phase = ?, finished_at = ?, error = ?, waiting_reason = '', next_attempt_at = NULL
 		  WHERE namespace_id = ? AND id = ? AND phase = ?`,
-		TaskAbandoned, now, reason, namespaceID, taskID, TaskPending)
-	if err != nil {
-		return fmt.Errorf("abandon pending task: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		// 区分「不存在」与「已不在 pending」：调用方要翻 404 还是 409。
-		var phase string
-		qerr := tx.QueryRowContext(ctx,
-			`SELECT phase FROM tasks WHERE namespace_id = ? AND id = ?`, namespaceID, taskID).Scan(&phase)
-		if errors.Is(qerr, sql.ErrNoRows) {
-			return ErrNotFound
+			TaskAbandoned, now, reason, namespaceID, taskID, TaskPending)
+		if err != nil {
+			return fmt.Errorf("abandon pending task: %w", err)
 		}
-		if qerr != nil {
-			return fmt.Errorf("abandon pending task: read phase: %w", qerr)
+		if n, _ := res.RowsAffected(); n == 0 {
+			// 区分「不存在」与「已不在 pending」：调用方要翻 404 还是 409。
+			var phase string
+			qerr := ex.queryRowContext(ctx,
+				`SELECT phase FROM tasks WHERE namespace_id = ? AND id = ?`, namespaceID, taskID).Scan(&phase)
+			if errors.Is(qerr, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			if qerr != nil {
+				return fmt.Errorf("abandon pending task: read phase: %w", qerr)
+			}
+			return fmt.Errorf("%w: task %s is %s", ErrInvalidTransition, taskID, phase)
 		}
-		return fmt.Errorf("%w: task %s is %s", ErrInvalidTransition, taskID, phase)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("abandon pending task: commit: %w", err)
-	}
-	return nil
+		return nil
+	})
 }

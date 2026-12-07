@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -215,50 +216,48 @@ func (d *DB) MarkCliAuthSessionExpired(id string) error {
 // 0 行受影响表示会话已被消费（返回 alreadyConsumed=true）。
 // 明文 Key 任何表都不落。
 func (d *DB) ConsumeCliAuthSessionAndCreateKey(sessionID string, key *APIKey, consumedAt int64) (alreadyConsumed bool, err error) {
-	tx, err := d.Begin()
-	if err != nil {
-		return false, fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback()
-
-	res, err := tx.Exec(
-		`UPDATE cli_auth_sessions
+	ctx := context.Background()
+	var retv0 bool
+	if err := d.writeTx(ctx, "consume cli auth session", func(ex txExec) error {
+		res, err := ex.execContext(ctx,
+			`UPDATE cli_auth_sessions
 		   SET status = ?, consumed_at = ?, key_id = ?
 		 WHERE id = ? AND status = ?`,
-		CliAuthConsumed, consumedAt, key.ID, sessionID, CliAuthApproved,
-	)
-	if err != nil {
-		return false, fmt.Errorf("update consumed: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("rows affected: %w", err)
-	}
-	if n == 0 {
-		return true, nil // 已被消费
-	}
-
-	sc, err := json.Marshal(key.Scopes)
-	if err != nil {
-		return false, fmt.Errorf("marshal scopes: %w", err)
-	}
-	enabled := 0
-	if key.Enabled {
-		enabled = 1
-	}
-	_, err = tx.Exec(
-		`INSERT INTO api_keys (id, user_id, name, key_hash, prefix, scopes, enabled, created_at, last_used_at)
+			CliAuthConsumed, consumedAt, key.ID, sessionID, CliAuthApproved,
+		)
+		if err != nil {
+			return fmt.Errorf("update consumed: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("rows affected: %w", err)
+		}
+		if n == 0 {
+			retv0 = true
+			return nil
+		}
+		sc, err := json.Marshal(key.Scopes)
+		if err != nil {
+			return fmt.Errorf("marshal scopes: %w", err)
+		}
+		enabled := 0
+		if key.Enabled {
+			enabled = 1
+		}
+		_, err = ex.execContext(ctx,
+			`INSERT INTO api_keys (id, user_id, name, key_hash, prefix, scopes, enabled, created_at, last_used_at)
 		 VALUES (?,?,?,?,?,?,?,?,?)`,
-		key.ID, key.UserID, key.Name, key.KeyHash, key.Prefix, string(sc), enabled, key.CreatedAt, nullableInt64(key.LastUsedAt),
-	)
-	if err != nil {
-		return false, fmt.Errorf("create api key in tx: %w", err)
+			key.ID, key.UserID, key.Name, key.KeyHash, key.Prefix, string(sc), enabled, key.CreatedAt, nullableInt64(key.LastUsedAt),
+		)
+		if err != nil {
+			return fmt.Errorf("create api key in tx: %w", err)
+		}
+		retv0 = false
+		return nil
+	}); err != nil {
+		return false, err
 	}
-
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit: %w", err)
-	}
-	return false, nil
+	return retv0, nil
 }
 
 // DeleteExpiredCliAuthSessions 惰性清理过期会话（删除 expiresAt < before 的记录）。

@@ -269,231 +269,232 @@ func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.
 		payload = "{}"
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, false, fmt.Errorf("accept source event: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	ex := txExec{tx: tx}
+	var retv0 json.RawMessage
+	var retv1 bool
+	if err := d.writeTx(ctx, "accept source event", func(ex txExec) error {
+		var err error
+		var (
+			sourceName string
+			sourceKind string
+			sourceRV   int64
+		)
+		err = ex.queryRowContext(ctx,
+			`SELECT name, kind, resource_version FROM sources WHERE namespace_id = ? AND id = ?`,
+			in.NamespaceID, in.SourceID).Scan(&sourceName, &sourceKind, &sourceRV)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: source %s@%s", ErrSourceNotFound, in.NamespaceID, in.SourceID)
+		}
+		if err != nil {
+			return fmt.Errorf("accept source event: read source: %w", err)
+		}
+		if err := checkResourceRevision(in.ExpectedSourceResourceVersion, in.SourceID, sourceRV); err != nil {
+			return err
+		}
+		if sourceName == EventPruneSource {
+			return ErrReservedEventSource
+		}
 
-	// ① 当前源身份 + namespace 命中 + spec 版本 CAS。
-	var (
-		sourceName string
-		sourceKind string
-		sourceRV   int64
-	)
-	err = ex.queryRowContext(ctx,
-		`SELECT name, kind, resource_version FROM sources WHERE namespace_id = ? AND id = ?`,
-		in.NamespaceID, in.SourceID).Scan(&sourceName, &sourceKind, &sourceRV)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, fmt.Errorf("%w: source %s@%s", ErrSourceNotFound, in.NamespaceID, in.SourceID)
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("accept source event: read source: %w", err)
-	}
-	if err := checkResourceRevision(in.ExpectedSourceResourceVersion, in.SourceID, sourceRV); err != nil {
-		return nil, false, err
-	}
-	if sourceName == EventPruneSource {
-		return nil, false, ErrReservedEventSource
-	}
+		// ② namespace 存在 + 输入 revision pin（同事务读，不能从池上读）。
+		var namespaceSlug string
+		err = ex.queryRowContext(ctx, `SELECT slug FROM namespaces WHERE id = ?`, in.NamespaceID).Scan(&namespaceSlug)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNamespaceNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("accept source event: read namespace: %w", err)
+		}
+		pin, err := loadNamespaceInputsOn(ctx, ex, in.NamespaceID)
+		if err != nil {
+			return err
+		}
+		if pin.revision != in.ExpectedNamespaceVarsRevision {
+			return fmt.Errorf("%w: namespace %s inputs revision %d != planned %d",
+				ErrNamespaceInputsChanged, namespaceSlug, pin.revision, in.ExpectedNamespaceVarsRevision)
+		}
 
-	// ② namespace 存在 + 输入 revision pin（同一 tx 读，不能从池上读）。
-	var namespaceSlug string
-	err = ex.queryRowContext(ctx, `SELECT slug FROM namespaces WHERE id = ?`, in.NamespaceID).Scan(&namespaceSlug)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, ErrNamespaceNotFound
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("accept source event: read namespace: %w", err)
-	}
-	pin, err := loadNamespaceInputsOn(ctx, ex, in.NamespaceID)
-	if err != nil {
-		return nil, false, err
-	}
-	if pin.revision != in.ExpectedNamespaceVarsRevision {
-		return nil, false, fmt.Errorf("%w: namespace %s inputs revision %d != planned %d",
-			ErrNamespaceInputsChanged, namespaceSlug, pin.revision, in.ExpectedNamespaceVarsRevision)
-	}
-
-	// ③ 事件行事实（ID 由 store 生成，receipt 必须含它）。
-	traceID := strings.TrimSpace(in.TraceID)
-	if traceID == "" {
-		traceID = NewEventID()
-	}
-	eventType := strings.TrimSpace(in.Type)
-	if eventType == "" {
-		eventType = sourceName
-	}
-	event := &Event{
-		ID:          NewEventID(),
-		NamespaceID: in.NamespaceID,
-		TraceID:     traceID,
-		Source:      sourceName,
-		Type:        eventType,
-		Origin:      in.Origin,
-		Payload:     json.RawMessage(payload),
-		Reason:      EventReasonIngested,
-		CreatedAt:   in.Now,
-	}
-	if in.DeliveryID != "" {
-		deliveryID := in.DeliveryID
-		event.DeliveryID = &deliveryID
-	}
-
-	// ④ 投递窗：窗口内重复 → 回第一次的持久 receipt（只读命中，回滚空事务）。
-	if event.DeliveryID != nil {
-		hit, cerr := claimDeliveryOn(ctx, ex, event, in.SourceID, in.Now, in.WindowSec)
-		if cerr != nil {
-			return nil, false, cerr
+		// ③ 事件行事实（ID 由 store 生成，receipt 必须含它）。
+		traceID := strings.TrimSpace(in.TraceID)
+		if traceID == "" {
+			traceID = NewEventID()
 		}
-		if hit != nil {
-			receipt, rerr := readEventReceiptOn(ctx, ex, in.NamespaceID, hit.ID)
-			if rerr != nil {
-				return nil, false, rerr
-			}
-			return receipt, false, nil
+		eventType := strings.TrimSpace(in.Type)
+		if eventType == "" {
+			eventType = sourceName
 		}
-	}
-
-	// ⑤ 归一本次计划里的任务 / 失败 / 剪枝（全部先校验再写，失败也是 0 写）。
-	for i, t := range in.Tasks {
-		if t == nil {
-			return nil, false, fmt.Errorf("accept source event: nil task at index %d", i)
-		}
-		if t.ID == "" {
-			t.ID = NewTaskID()
-		}
-		if t.TraceID == "" {
-			t.TraceID = traceID
-		} else if t.TraceID != traceID {
-			return nil, false, fmt.Errorf("accept source event: task %d trace %q != event trace %q", i, t.TraceID, traceID)
-		}
-		if t.NamespaceID == "" {
-			t.NamespaceID = in.NamespaceID
-		} else if t.NamespaceID != in.NamespaceID {
-			return nil, false, fmt.Errorf("accept source event: task %d namespace %q != event namespace %q", i, t.NamespaceID, in.NamespaceID)
-		}
-	}
-	failureRows := make([]*Task, 0, len(in.Failures))
-	for _, f := range in.Failures {
-		row, ferr := newDispatchFailureTask(in.NamespaceID, traceID, nil, f, in.Now)
-		if ferr != nil {
-			return nil, false, ferr
-		}
-		failureRows = append(failureRows, row)
-	}
-	for i, p := range in.Prunes {
-		if !protocol.IsPruneReason(p.Reason) {
-			return nil, false, fmt.Errorf("accept source event: prune %d reason %q 不是剪枝码（downstream_missing 走失败 Task）", i, p.Reason)
-		}
-	}
-
-	kept := make([]*Task, 0, len(in.Tasks))
-	for _, t := range in.Tasks {
-		if t.ConcurrencyKey == "" {
-			kept = append(kept, t)
-			continue
-		}
-		action, aerr := concurrencyActionOn(ctx, ex, in.NamespaceID, t.ConcurrencyKey, t.ConcurrencyPolicy)
-		if aerr != nil {
-			return nil, false, aerr
-		}
-		switch action.kind {
-		case concurrencySkip:
-			in.Prunes = append(in.Prunes, PruneInputs{
-				Capability: t.Capability, Reason: protocol.ReasonConcurrencyActive,
-				Detail: "同键 " + t.ConcurrencyKey + " 已有在飞执行（" + action.activeTrace + "）",
-			})
-		case concurrencyQueue:
-			t.WaitingReason = WaitingForPredecessor
-			t.NextAttemptAt = &in.Now
-			kept = append(kept, t)
-		case concurrencyCancel:
-			for _, id := range action.activeTaskIDs {
-				if serr := stopTaskOn(ctx, ex, id, string(protocol.CancelReasonSuperseded), in.Now); serr != nil {
-					return nil, false, serr
-				}
-			}
-			kept = append(kept, t)
-		default:
-			kept = append(kept, t)
-		}
-	}
-	in.Tasks = kept
-
-	receipt := SourceEventReceipt{
-		EventID:      event.ID,
-		TraceID:      traceID,
-		ReplayedFrom: strings.TrimSpace(in.ReplayedFromEventID),
-		Tasks:        make([]SourceEventReceiptTask, 0, len(in.Tasks)),
-		FailedTasks:  make([]SourceEventReceiptFailure, 0, len(in.Failures)),
-		Pruned:       make([]SourceEventReceiptPrune, 0, len(in.Prunes)),
-	}
-	for _, t := range in.Tasks {
-		receipt.Tasks = append(receipt.Tasks, SourceEventReceiptTask{
-			TaskID: t.ID, Capability: t.Capability, Version: t.Version,
-		})
-	}
-	for i, f := range in.Failures {
-		norm, _ := normalizeDispatchFailure(f)
-		receipt.FailedTasks = append(receipt.FailedTasks, SourceEventReceiptFailure{
-			TaskID: failureRows[i].ID, Capability: norm.Capability, Version: norm.Version,
-			Reason: norm.Reason, Message: norm.Detail,
-		})
-	}
-	for _, p := range in.Prunes {
-		receipt.Pruned = append(receipt.Pruned, SourceEventReceiptPrune{
-			Capability: p.Capability, Reason: p.Reason, Detail: p.Detail,
-		})
-	}
-	receiptJSON, err := json.Marshal(receipt)
-	if err != nil {
-		return nil, false, fmt.Errorf("accept source event: marshal receipt: %w", err)
-	}
-
-	// ⑥ 一个事务写全部事实：任一点真实失败（ctx/约束/触发）→ 全回滚（含 window 与 last_fired_at）。
-	if err := insertIngestEventOn(ctx, ex, event, payload, receiptJSON); err != nil {
-		return nil, false, err
-	}
-	if err := d.createTasksTx(ctx, tx, in.Tasks); err != nil {
-		return nil, false, err
-	}
-	for i := range in.Failures {
-		if err := insertDispatchFailureTaskOn(ctx, ex, failureRows[i], in.Failures[i], in.Now); err != nil {
-			return nil, false, err
-		}
-	}
-	for _, p := range in.Prunes {
-		evPayload, merr := json.Marshal(map[string]any{
-			"capability": p.Capability,
-			"reason":     p.Reason,
-			"detail":     p.Detail,
-		})
-		if merr != nil {
-			return nil, false, fmt.Errorf("accept source event: marshal prune: %w", merr)
-		}
-		ev := &Event{
+		event := &Event{
+			ID:          NewEventID(),
 			NamespaceID: in.NamespaceID,
 			TraceID:     traceID,
-			Type:        p.Reason,
-			Payload:     evPayload,
+			Source:      sourceName,
+			Type:        eventType,
+			Origin:      in.Origin,
+			Payload:     json.RawMessage(payload),
+			Reason:      EventReasonIngested,
 			CreatedAt:   in.Now,
 		}
-		if err := insertPruneFactEventOn(ctx, ex, ev); err != nil {
-			return nil, false, err
+		if in.DeliveryID != "" {
+			deliveryID := in.DeliveryID
+			event.DeliveryID = &deliveryID
 		}
-	}
-	// ⑦ 被接受的投递 = 这个源的「最近触发时间」（#606）；重复投递在上面 ④ 就返回了，只覆盖 first=true。
-	if sourceKind != SourceKindPoll { // poll 例外：口径是「最近一次成功轮」，由 MarkSourcePolled 独占
-		if _, err := ex.execContext(ctx,
-			`UPDATE sources SET last_fired_at = ? WHERE namespace_id = ? AND id = ?`,
-			in.Now, in.NamespaceID, in.SourceID); err != nil {
-			return nil, false, fmt.Errorf("accept source event: mark source fired: %w", err)
+
+		// ④ 投递窗：窗口内重复 → 回第一次的持久 receipt（只读命中，回滚空事务）。
+		if event.DeliveryID != nil {
+			hit, cerr := claimDeliveryOn(ctx, ex, event, in.SourceID, in.Now, in.WindowSec)
+			if cerr != nil {
+				return cerr
+			}
+			if hit != nil {
+				receipt, rerr := readEventReceiptOn(ctx, ex, in.NamespaceID, hit.ID)
+				if rerr != nil {
+					return rerr
+				}
+				retv0 = receipt
+				retv1 = false
+				return nil
+			}
 		}
+
+		// ⑤ 归一本次计划里的任务 / 失败 / 剪枝（全部先校验再写，失败也是 0 写）。
+		for i, t := range in.Tasks {
+			if t == nil {
+				return fmt.Errorf("accept source event: nil task at index %d", i)
+			}
+			if t.ID == "" {
+				t.ID = NewTaskID()
+			}
+			if t.TraceID == "" {
+				t.TraceID = traceID
+			} else if t.TraceID != traceID {
+				return fmt.Errorf("accept source event: task %d trace %q != event trace %q", i, t.TraceID, traceID)
+			}
+			if t.NamespaceID == "" {
+				t.NamespaceID = in.NamespaceID
+			} else if t.NamespaceID != in.NamespaceID {
+				return fmt.Errorf("accept source event: task %d namespace %q != event namespace %q", i, t.NamespaceID, in.NamespaceID)
+			}
+		}
+		failureRows := make([]*Task, 0, len(in.Failures))
+		for _, f := range in.Failures {
+			row, ferr := newDispatchFailureTask(in.NamespaceID, traceID, nil, f, in.Now)
+			if ferr != nil {
+				return ferr
+			}
+			failureRows = append(failureRows, row)
+		}
+		for i, p := range in.Prunes {
+			if !protocol.IsPruneReason(p.Reason) {
+				return fmt.Errorf("accept source event: prune %d reason %q 不是剪枝码（downstream_missing 走失败 Task）", i, p.Reason)
+			}
+		}
+
+		kept := make([]*Task, 0, len(in.Tasks))
+		for _, t := range in.Tasks {
+			if t.ConcurrencyKey == "" {
+				kept = append(kept, t)
+				continue
+			}
+			action, aerr := concurrencyActionOn(ctx, ex, in.NamespaceID, t.ConcurrencyKey, t.ConcurrencyPolicy)
+			if aerr != nil {
+				return aerr
+			}
+			switch action.kind {
+			case concurrencySkip:
+				in.Prunes = append(in.Prunes, PruneInputs{
+					Capability: t.Capability, Reason: protocol.ReasonConcurrencyActive,
+					Detail: "同键 " + t.ConcurrencyKey + " 已有在飞执行（" + action.activeTrace + "）",
+				})
+			case concurrencyQueue:
+				t.WaitingReason = WaitingForPredecessor
+				t.NextAttemptAt = &in.Now
+				kept = append(kept, t)
+			case concurrencyCancel:
+				for _, id := range action.activeTaskIDs {
+					if serr := stopTaskOn(ctx, ex, id, string(protocol.CancelReasonSuperseded), in.Now); serr != nil {
+						return serr
+					}
+				}
+				kept = append(kept, t)
+			default:
+				kept = append(kept, t)
+			}
+		}
+		in.Tasks = kept
+
+		receipt := SourceEventReceipt{
+			EventID:      event.ID,
+			TraceID:      traceID,
+			ReplayedFrom: strings.TrimSpace(in.ReplayedFromEventID),
+			Tasks:        make([]SourceEventReceiptTask, 0, len(in.Tasks)),
+			FailedTasks:  make([]SourceEventReceiptFailure, 0, len(in.Failures)),
+			Pruned:       make([]SourceEventReceiptPrune, 0, len(in.Prunes)),
+		}
+		for _, t := range in.Tasks {
+			receipt.Tasks = append(receipt.Tasks, SourceEventReceiptTask{
+				TaskID: t.ID, Capability: t.Capability, Version: t.Version,
+			})
+		}
+		for i, f := range in.Failures {
+			norm, _ := normalizeDispatchFailure(f)
+			receipt.FailedTasks = append(receipt.FailedTasks, SourceEventReceiptFailure{
+				TaskID: failureRows[i].ID, Capability: norm.Capability, Version: norm.Version,
+				Reason: norm.Reason, Message: norm.Detail,
+			})
+		}
+		for _, p := range in.Prunes {
+			receipt.Pruned = append(receipt.Pruned, SourceEventReceiptPrune{
+				Capability: p.Capability, Reason: p.Reason, Detail: p.Detail,
+			})
+		}
+		receiptJSON, err := json.Marshal(receipt)
+		if err != nil {
+			return fmt.Errorf("accept source event: marshal receipt: %w", err)
+		}
+
+		// ⑥ 一个事务写全部事实：任一点真实失败（ctx/约束/触发）→ 全回滚（含 window 与 last_fired_at）。
+		if err := insertIngestEventOn(ctx, ex, event, payload, receiptJSON); err != nil {
+			return err
+		}
+		if err := d.createTasksTx(ctx, ex.tx, in.Tasks); err != nil {
+			return err
+		}
+		for i := range in.Failures {
+			if err := insertDispatchFailureTaskOn(ctx, ex, failureRows[i], in.Failures[i], in.Now); err != nil {
+				return err
+			}
+		}
+		for _, p := range in.Prunes {
+			evPayload, merr := json.Marshal(map[string]any{
+				"capability": p.Capability,
+				"reason":     p.Reason,
+				"detail":     p.Detail,
+			})
+			if merr != nil {
+				return fmt.Errorf("accept source event: marshal prune: %w", merr)
+			}
+			ev := &Event{
+				NamespaceID: in.NamespaceID,
+				TraceID:     traceID,
+				Type:        p.Reason,
+				Payload:     evPayload,
+				CreatedAt:   in.Now,
+			}
+			if err := insertPruneFactEventOn(ctx, ex, ev); err != nil {
+				return err
+			}
+		}
+		// ⑦ 被接受的投递 = 这个源的「最近触发时间」（#606）；重复投递在上面 ④ 就返回了，只覆盖 first=true。
+		if sourceKind != SourceKindPoll { // poll 例外：口径是「最近一次成功轮」，由 MarkSourcePolled 独占
+			if _, err := ex.execContext(ctx,
+				`UPDATE sources SET last_fired_at = ? WHERE namespace_id = ? AND id = ?`,
+				in.Now, in.NamespaceID, in.SourceID); err != nil {
+				return fmt.Errorf("accept source event: mark source fired: %w", err)
+			}
+		}
+		retv0 = receiptJSON
+		retv1 = true
+		return nil
+	}); err != nil {
+		return nil, false, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, false, fmt.Errorf("accept source event: commit: %w", err)
-	}
-	return receiptJSON, true, nil
+	return retv0, retv1, nil
 }
