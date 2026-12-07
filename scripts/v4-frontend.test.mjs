@@ -1910,6 +1910,185 @@ test("#585 replayPages：页深夹在 1..20，到底或某页失败即停", asyn
 	assert.equal(await A.replayPages("junk", async () => { throw new Error("must not run"); }), 1, "畸形页深当第 1 页");
 });
 
+test("#931 pagedList：首屏 + loadMore 按 key 去重 + 页深写回，?pages=N 由 helper 自己重放", async () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: "/nodes.html", search: "?pages=2" });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const writes = [];
+	sandbox.history = {
+		replaceState: (_state, _title, url) => {
+			writes.push(String(url));
+			const next = new URL(String(url), "https://app.example");
+			location.pathname = next.pathname;
+			location.search = next.search;
+		},
+	};
+	const state = A.listState({ page: "nodes.html", keys: ["q", "pages"], defaults: { pages: "1" } });
+	const pages = [
+		{ items: [{ metadata: { name: "a" } }, { metadata: { name: "b" } }], cursor: "c1" },
+		{ items: [{ metadata: { name: "b" } }, { metadata: { name: "c" } }], cursor: "c2" },
+		{ items: [{ metadata: { name: "d" } }], cursor: "" },
+	];
+	const cursors = [];
+	let renders = 0;
+	const list = A.pagedList({
+		fetch: async (cursor) => {
+			cursors.push(cursor);
+			return pages[cursors.length - 1];
+		},
+		keyOf: (row) => row.metadata.name,
+		state,
+		onChange: () => {
+			renders++;
+		},
+	});
+	await list.load();
+	assert.deepEqual(plain(cursors), ["", "c1"], "?pages=2 的重放只有 helper 一份实现");
+	assert.deepEqual(plain(list.items.map((row) => row.metadata.name)), ["a", "b", "c"], "重放第二页并按 key 去重");
+	assert.equal(list.pages, 2);
+	assert.equal(writes.length, 0, "URL 已经是 pages=2：重放不重复写");
+	await list.loadMore();
+	assert.deepEqual(plain(list.items.map((row) => row.metadata.name)), ["a", "b", "c", "d"]);
+	assert.equal(list.more, false, "cursor 为空 = 没有下一页");
+	assert.equal(await list.loadMore(), false, "到底后再点不发请求");
+	assert.equal(cursors.length, 3);
+	assert.equal(writes.at(-1), "/nodes.html?pages=3", "最后一页的页深也写回");
+	assert.equal(renders, 3, "每次数据变化都通知渲染（首屏 + 重放 + 翻页）");
+});
+
+test("#931 pagedList：keep 刷新用同 key 的新数据替换旧行，且不动已翻深度", async () => {
+	const { A, sandbox } = loadAnotify({ pathname: "/events.html" });
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.URL = URL;
+	const state = A.listState({ page: "events.html", keys: ["pages"], defaults: { pages: "1" } });
+	const home = [
+		{ uid: "u1", dispatched: 0 },
+		{ uid: "u2", dispatched: 0 },
+	];
+	const cursors = [];
+	const list = A.pagedList({
+		fetch: async (cursor) => {
+			cursors.push(cursor);
+			if (!cursor) return { items: home.map((row) => ({ ...row })), cursor: "c1" };
+			if (cursor === "c1") return { items: [{ uid: "u3", dispatched: 0 }], cursor: "c2" };
+			return { items: [{ uid: "u4", dispatched: 0 }], cursor: "" };
+		},
+		keyOf: (row) => row.uid,
+		state,
+	});
+	await list.load();
+	await list.loadMore();
+	assert.equal(list.pages, 2);
+	home.forEach((row) => {
+		row.dispatched = 1;
+	});
+	await list.load({ keep: true });
+	assert.deepEqual(
+		plain(list.items.map((row) => [row.uid, row.dispatched])),
+		[["u1", 1], ["u2", 1], ["u3", 0]],
+		"同 key 必须换成新对象（keep 不是「去重跳过」的刷新空操作）",
+	);
+	assert.equal(list.pages, 2, "keep 刷新不改已翻深度");
+	assert.equal(state.get("pages"), "2", "页深仍写回同一个值");
+	assert.deepEqual(plain(cursors), ["", "c1", ""], "keep 刷新只重取第 1 页");
+	await list.loadMore();
+	assert.deepEqual(plain(list.items.map((row) => row.uid)), ["u1", "u2", "u3", "u4"], "keep 之后仍从上次的游标继续翻");
+});
+
+test("#931 pagedList：翻页失败一律是可重试的内联错误卡（keys 页不再静默）", async () => {
+	const { A, sandbox } = loadAnotify({ pathname: "/keys.html" });
+	const box = sandbox.document.createElement("div");
+	let fail = true;
+	let calls = 0;
+	const list = A.pagedList({
+		fetch: async (cursor) => {
+			calls++;
+			if (cursor && fail) {
+				const error = new Error("HTTP 500");
+				error.status = 500;
+				throw error;
+			}
+			return { items: [{ metadata: { name: "k" + calls } }], cursor: "next" };
+		},
+		keyOf: (row) => row.metadata.name,
+		errorBox: () => box,
+	});
+	await list.load();
+	assert.equal(box.children.length, 0, "成功时不留错误卡");
+	assert.equal(await list.loadMore(), false, "失败返回 false，replayPages 的停表语义不变");
+	assert.ok(box.children.length > 0, "失败必须渲染内联错误卡，不能静默");
+	assert.match(b2Text(box), /载入失败/);
+	assert.deepEqual(plain(list.items.map((row) => row.metadata.name)), ["k1"], "失败不改已有行");
+	fail = false;
+	assert.equal(await list.loadMore(), true, "重试的仍是失败的那个游标");
+	assert.equal(box.children.length, 0, "成功后错误卡自己消失");
+});
+
+test("#931 pagedList：没有错误盒时退回持久错误条，而不是静默失败", async () => {
+	const { A, sandbox } = loadAnotify({ pathname: "/keys.html" });
+	const list = A.pagedList({
+		fetch: async (cursor) => {
+			if (!cursor) return { items: [{ metadata: { name: "k1" } }], cursor: "next" };
+			const error = new Error("HTTP 500");
+			error.status = 500;
+			throw error;
+		},
+		keyOf: (row) => row.metadata.name,
+		errorBox: () => null,
+	});
+	await list.load();
+	assert.equal(await list.loadMore(), false);
+	const bars = b2Find(sandbox.document.body, (n) => n && typeof n.getAttribute === "function" && n.getAttribute("data-error-bar") === "");
+	assert.equal(bars.length, 1, "errorBox 缺失也要让失败可见（退回持久错误条）");
+});
+
+test("#931 pagedList：reset 的 generation 丢掉晚到的旧页（竞态不再是第五份实现）", async () => {
+	const { A } = loadAnotify({ pathname: "/events.html" });
+	let hold = null;
+	let first = true;
+	const list = A.pagedList({
+		fetch: (cursor) => {
+			if (cursor === "c1") return new Promise((resolve) => { hold = resolve; });
+			const page = first
+				? { items: [{ metadata: { uid: "u1" } }], cursor: "c1" }
+				: { items: [{ metadata: { uid: "u2" } }], cursor: "" };
+			first = false;
+			return Promise.resolve(page);
+		},
+		keyOf: (row) => row.metadata.uid,
+	});
+	await list.load();
+	const stale = list.loadMore();
+	await list.reset();
+	hold({ items: [{ metadata: { uid: "u3" } }], cursor: "" });
+	assert.equal(await stale, false, "generation 变了的页不落地");
+	assert.deepEqual(plain(list.items.map((row) => row.metadata.uid)), ["u2"], "旧页不得串进新列表");
+});
+
+test("#931：5 个列表页只调 A.pagedList，不再各写 loadMore / fetch*Page / replayPages", () => {
+	for (const page of ["nodes", "sources", "playbooks", "keys", "events"]) {
+		const src = readFileSync(path.join(ROOT, "web-src/pages/" + page + ".html"), "utf8");
+		assert.match(src, /\b(?:A|Anotify)\.pagedList\(/, page + "：游标列表必须走共享 helper");
+		assert.doesNotMatch(src, /function\s+(?:loadMore\w*|fetch\w*Page)\s*\(/, page + "：翻页实现不得留在页面里");
+		assert.doesNotMatch(src, /(?:A|Anotify)\.replayPages\(/, page + "：?pages=N 的重放只留 pagedList 一份");
+	}
+});
+
+test("#931：5 个列表页的 errorBox 都指向真实存在的盒子（缺失会静默退回 toast）", () => {
+	const boxes = {
+		nodes: "nodes-error",
+		sources: "action-error",
+		playbooks: "pb-more-error",
+		keys: "keys-more-error",
+		events: "ev-error",
+	};
+	for (const [page, id] of Object.entries(boxes)) {
+		const src = readFileSync(path.join(ROOT, "web-src/pages/" + page + ".html"), "utf8");
+		assert.match(src, new RegExp("errorBox:\\s*\\(\\)\\s*=>\\s*[^\\n]*[\"']" + id + "[\"']"), page + "：errorBox 必须指向本页的翻页错误盒");
+		assert.match(src, new RegExp('id="' + id + '"'), page + "：" + id + " 必须在 HTML 里真实存在，否则翻页失败又变回静默/飘 toast");
+	}
+});
+
 /* ================================================================== *
  * F1b · web/mock.js 的 v4 端点
  *
@@ -3981,6 +4160,81 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   assert.equal(run.calls.at(-1).url.includes('source='), false, '清除筛选后请求不再带 source');
   assert.equal(run.calls.at(-1).url.includes('traceId='), false, '清除筛选后请求不再带 traceId');
   assert.equal(urls.at(-1).includes('source='), false, '清除筛选同时退出 URL');
+});
+
+test("F2b2 events controller: 刷新用同 uid 的新事实替换已列出的行（不是只去重跳过）", async () => {
+  const run = await b2Page('events', '?namespace=default');
+  const rows = () => b2Find(run.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
+  const uidOf = row => row.getAttribute('data-uid');
+  const jsonOf = row => JSON.parse(b2Text(b2Find(row, n => n.tagName === 'PRE')[0]));
+  const count = rows().length;
+  const target = rows()
+    .map(row => ({ row, uid: uidOf(row) }))
+    .find(x => {
+      const evt = run.Mock.state.events.find(e => 'evt_mock_uid_' + e.name === x.uid);
+      return evt && evt.traceUID;
+    });
+  assert.ok(target, '至少一行事件带 traceUID');
+  const before = jsonOf(target.row).dispatched;
+  const evt = run.Mock.state.events.find(e => 'evt_mock_uid_' + e.name === target.uid);
+  run.Mock.state.tasks.push({ ns: evt.ns, name: 'tsk_mock_refresh_probe', traceUID: evt.traceUID });
+  await run.get('ev-refresh').fire('click');
+  await run.settle();
+  const after = rows();
+  assert.equal(after.length, count, '刷新不改行数（已加载的事件还在）');
+  const updated = after.find(row => uidOf(row) === target.uid);
+  assert.ok(updated, '刷新后同 uid 的行还在');
+  assert.equal(
+    jsonOf(updated).dispatched,
+    before + 1,
+    '刷新必须把同 uid 的行换成服务端最新事实（老实现 rows.set(uid, event)）',
+  );
+});
+
+test("F2b2 events controller: 带筛选深链进场时首屏就画「N 个生效」药丸（#385）", async () => {
+  const filtered = await b2Page('events', '?namespace=default&source=deploy-hook');
+  const badge = filtered.get('ev-filters-active');
+  assert.equal(badge.getAttribute('hidden'), null, '带筛选进场必须显示药丸（首屏不能漏 paint）');
+  assert.match(b2Text(badge), /1 个生效/);
+  const bare = await b2Page('events', '?namespace=default');
+  assert.equal(bare.get('ev-filters-active').getAttribute('hidden'), '', '无筛选时药丸保持隐藏');
+});
+
+test("#931 keys controller: 翻页失败落在 #keys-more-error 内联卡，刷新重试后消失", async () => {
+  const keysUrls = [];
+  let failContinue = true;
+  const run = await b2Page('keys', '', ({ sandbox, Mock }) => {
+    while (Mock.state.keys.length < 21) {
+      const n = Mock.state.keys.length + 1;
+      Mock.state.keys.push({ ...Mock.state.keys[0], id: 'key_mock_page_' + n, name: 'key page ' + n, prefix: 'ant_page_' + n });
+    }
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      const href = String(url);
+      if (href.indexOf('/v1/keys?') !== 0) return inner(url, init);
+      keysUrls.push(href);
+      const continued = href.indexOf('continue=') > 0;
+      return inner(continued && failContinue ? href + '&mockFail=1' : href, init);
+    };
+  });
+  const body = run.get('keys-body');
+  assert.equal(body.children.length, 20, '首屏只画第一页');
+  assert.equal(keysUrls.length, 1);
+  assert.equal(keysUrls[0].includes('continue='), false, '首屏不带游标');
+  await run.get('keys-load-more').fire('click');
+  await run.settle();
+  assert.equal(keysUrls.length, 2, '点「加载更多」真的发了第二页请求');
+  assert.match(keysUrls[1], /continue=/);
+  const box = run.get('keys-more-error');
+  assert.ok(box.children.length > 0, '翻页失败必须落内联卡（issue #931：原来点了什么都不发生）');
+  assert.match(b2Text(box), /载入失败/);
+  assert.equal(body.children.length, 20, '失败不改已有行');
+  failContinue = false;
+  await run.get('keys-load-more').fire('click');
+  await run.settle();
+  assert.equal(keysUrls.at(-1).includes('continue='), true, '重试的仍是失败的那个游标');
+  assert.equal(body.children.length, 21, '重试成功后接上第二页');
+  assert.equal(box.children.length, 0, '成功后错误卡自己消失');
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {

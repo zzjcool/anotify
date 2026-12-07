@@ -141,7 +141,7 @@
     <p id="reg-wait-note" class="c2-note" role="status" hidden></p>
     <div class="c2-actions"><button id="reg-close" class="btn btn-ghost" type="button">{{t "nodes.v4.wizard_later"}}</button><a id="reg-open-node" class="btn btn-primary" href="nodes.html" hidden>{{t "nodes.v4.wizard_open"}}</a></div>
   </section>
-  <section class="card"><div id="nodes-skel" class="card-pad c2-note">{{t "nodes.v4.loading"}}</div><!-- #377：搜索只过滤已加载的页（不重新请求） --><div class="nd-toolbar"><input id="nodes-search" class="input" type="search" autocomplete="off" placeholder="{{t "paging.search_ph"}}" aria-label="{{t "paging.search_ph"}}" /><span id="nodes-count" class="nd-toolbar-count" aria-live="polite"></span></div><div id="nodes-list" aria-live="polite"></div><div id="nodes-more-wrap" class="nd-more-wrap" hidden><button id="nodes-load-more" class="btn btn-ghost" type="button">{{t "paging.load_more"}}</button></div></section>
+  <section class="card"><div id="nodes-skel" class="card-pad c2-note">{{t "nodes.v4.loading"}}</div><!-- #377：搜索只过滤已加载的页（不重新请求） --><div class="nd-toolbar"><input id="nodes-search" class="input" type="search" autocomplete="off" placeholder="{{t "paging.search_ph"}}" aria-label="{{t "paging.search_ph"}}" /><span id="nodes-count" class="nd-toolbar-count" aria-live="polite"></span></div><div id="nodes-list" aria-live="polite"></div><div id="nodes-error" role="status"></div><div id="nodes-more-wrap" class="nd-more-wrap" hidden><button id="nodes-load-more" class="btn btn-ghost" type="button">{{t "paging.load_more"}}</button></div></section>
 </div></div>
 {{end}}
 {{define "script"}}
@@ -345,7 +345,7 @@
     if (!ok) return;
     try {
       await A.api(A.deletePath('/v1/nodes/' + encodeURIComponent(name), resourceVersion), { method: 'DELETE' });
-      NODES = NODES.filter(row => row.metadata.name !== name);
+      nodes.remove(name);
       renderNodes();
       A.toast(t('deleted_toast').replace('{name}', name));
     } catch (e) { A.toast(errorText(e), 'error'); }
@@ -413,33 +413,32 @@
   }
   async function loadNodes() {
     $('nodes-skel').hidden = false; $('nodes-list').setAttribute('aria-busy', 'true');
-    try {
-      const first = await fetchNodePage('');
-      NODES = first.items; NODES_CURSOR = first.cursor; NODES_MORE = !!first.cursor; NODES_PAGES = 1;
-      renderNodes();
-      NODES_PAGES = await A.replayPages(state.get('pages'), loadMoreNodes);
-      state.set('pages', String(NODES_PAGES));
-    } catch (e) { $('nodes-list').replaceChildren(A.loadErrorNode(e, loadNodes)); }
+    try { await nodes.load(); }
+    catch (e) { $('nodes-list').replaceChildren(A.loadErrorNode(e, loadNodes)); }
     finally { $('nodes-skel').hidden = true; $('nodes-list').removeAttribute('aria-busy'); }
   }
-  /* #377：首屏只拉一页（≤20 条），DOM 不随总条数线性增长。
-     #585：`q` / `pages` 写进 URL —— 返回、后退、刷新、分享链接都看到同一份筛选与已加载深度。 */
   const NODES_PAGE = 20;
   const state = A.listState({ page: 'nodes.html', keys: ['q', 'pages'], defaults: { pages: '1' }, bind: { q: 'nodes-search' } });
-  let NODES = [], NODES_CURSOR = '', NODES_MORE = false, NODES_QUERY = state.get('q'), NODES_PAGES = 1;
-  async function fetchNodePage(cursor) {
-    const qs = new URLSearchParams({ limit: String(NODES_PAGE) });
-    if (cursor) qs.set('continue', cursor);
-    const res = await A.api('/v1/nodes?' + qs.toString());
-    if (!res || !Array.isArray(res.items)) throw new Error(A.t("common.request_failed"));
-    const cont = res.metadata && typeof res.metadata.continue === 'string' ? res.metadata.continue : '';
-    return { items: res.items, cursor: cont };
-  }
+  let NODES_QUERY = state.get('q');
+  const nodes = A.pagedList({
+    fetch: async (cursor) => {
+      const qs = new URLSearchParams({ limit: String(NODES_PAGE) });
+      if (cursor) qs.set('continue', cursor);
+      const res = await A.api('/v1/nodes?' + qs.toString());
+      if (!res || !Array.isArray(res.items)) throw new Error(A.t("common.request_failed"));
+      return { items: res.items, cursor: res.metadata && typeof res.metadata.continue === 'string' ? res.metadata.continue : '' };
+    },
+    keyOf: (row) => row.metadata.name,
+    errorBox: () => $('nodes-error'),
+    state,
+    onChange: renderNodes,
+    onBusy: (flag) => { const btn = $('nodes-load-more'); if (btn) btn.disabled = flag; },
+  });
   /* #614：在线优先排序（示例/离线节点不该占第一屏）；同组保持服务端顺序（sort 是稳定的）。 */
   const stateRank = n => (n.connectState === 'online' || n.connectState === 'applying' || n.connectState === 'draining') ? 0 : n.connectState === 'offline' ? 1 : 2;
   function visibleNodes() {
     const q = NODES_QUERY.trim().toLowerCase();
-    const models = NODES.map(resource => A.model.node(resource));
+    const models = nodes.items.map(resource => A.model.node(resource));
     const matched = q ? models.filter(n => [n.name, ...(n.effectiveNamespaces || []), ...(n.spec.tags || [])].filter(Boolean).join(' ').toLowerCase().includes(q)) : models;
     return matched.sort((a, b) => stateRank(a) - stateRank(b));
   }
@@ -465,31 +464,14 @@
       ]));
       $('nodes-list').appendChild(row);
     }
-    if (!NODES.length) $('nodes-list').appendChild(make('div', 'empty', t('empty')));
+    if (!nodes.items.length) $('nodes-list').appendChild(make('div', 'empty', t('empty')));
     else if (!rows.length) $('nodes-list').appendChild(A.noMatchNode(() => { NODES_QUERY = ''; state.set('q', ''); renderNodes(); }));
     /* 用 hidden 属性：.nd-more-wrap 自带 display:flex，.hidden class 会被它盖掉。 */
-    $('nodes-more-wrap').hidden = !NODES_MORE;
+    $('nodes-more-wrap').hidden = !nodes.more;
     $('nodes-count').textContent = A.t("paging.showing").replace('{n}', String(rows.length));
   }
-  async function loadMoreNodes() {
-    if (!NODES_MORE) return false;
-    $('nodes-load-more').disabled = true;
-    try {
-      const next = await fetchNodePage(NODES_CURSOR);
-      const seen = new Set(NODES.map((row) => row.metadata.name));
-      for (const item of next.items) {
-        if (seen.has(item.metadata.name)) continue;
-        NODES.push(item); seen.add(item.metadata.name);
-      }
-      NODES_CURSOR = next.cursor; NODES_MORE = !!next.cursor;
-      NODES_PAGES++;
-      state.set('pages', String(NODES_PAGES));
-      renderNodes();
-      return true;
-    } catch (e) { $('nodes-load-more').disabled = false; A.toast(errorText(e), 'error'); return false; }
-  }
   $('nodes-search').addEventListener('input', (event) => { NODES_QUERY = event.target.value; state.set('q', NODES_QUERY); renderNodes(); });
-  $('nodes-load-more').addEventListener('click', loadMoreNodes);
+  $('nodes-load-more').addEventListener('click', () => nodes.loadMore());
   $('nodes-refresh').onclick = loadNodes;
   /* IA（#436）：节点页只负责节点列表。命名空间 vars 在 namespaces.html，
      系统保留期在 admin.html —— 本页不再请求那两份配置，也不再是它们的宿主。 */
