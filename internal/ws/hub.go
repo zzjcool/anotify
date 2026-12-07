@@ -192,7 +192,9 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.Warn("node stream upgrade failed", "err", err)
 		return
 	}
-	h.trackConn(conn)
+	if !h.trackConn(conn) {
+		return
+	}
 	defer h.untrackConn(conn)
 	sess := &Session{hub: h, conn: conn}
 	// 库默认 32 KiB 在 18 个已部署能力时就超了（#600），与正式会话同口径。

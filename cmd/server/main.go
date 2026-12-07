@@ -169,7 +169,8 @@ func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, l
 		"event", "server.shutdown.begin",
 		"addr", srv.Addr,
 	)
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	deadline := time.Now().Add(shutdownTimeout)
+	shutdownCtx, shutdownCancel := context.WithDeadline(context.Background(), deadline)
 	shutdownErr := srv.Shutdown(shutdownCtx)
 	shutdownCancel()
 	if shutdownErr != nil {
@@ -182,7 +183,9 @@ func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, l
 
 	// Shutdown 关的是入口，被 hijack 的节点 WS 会话它不等（httptest/生产都一样），
 	// 而 detach 的 MarkNodeOffline / MarkInstancesDead 是写在会话 goroutine 里的（#948）。
-	sessionsCtx, sessionsCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	// 与 Shutdown 共用一个 deadline：两段各给满 shutdownTimeout 会把停机预算翻倍，
+	// k8s 的 terminationGracePeriodSeconds 会先 SIGKILL（#948 review）。
+	sessionsCtx, sessionsCancel := context.WithDeadline(context.Background(), deadline)
 	if waitErr := app.WaitSessions(sessionsCtx); waitErr != nil {
 		slog.Warn("node sessions still running after shutdown timeout; closing anyway",
 			"event", "server.shutdown.sessions_pending",

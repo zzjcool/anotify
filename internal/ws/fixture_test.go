@@ -79,7 +79,9 @@ func authorizeTestNode(t *testing.T, db *store.DB, nodeID string, namespaces ...
 	}
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvWith(t) }
+
+func newEnvWith(t *testing.T, opts ...Option) *env {
 	t.Helper()
 	ctx := context.Background()
 	db, dbPath := testDB(t)
@@ -102,12 +104,12 @@ func newEnv(t *testing.T) *env {
 		tokenHash: store.HashNodeToken(token),
 		now:       time.Now().Unix(),
 	}
-	e.hub = NewHub(db, route.New(db),
+	e.hub = NewHub(db, route.New(db), append([]Option{
 		WithLogger(slog.New(slog.NewTextHandler(&e.logs, nil))),
 		WithClock(func() int64 { return e.now }),
-		WithHelloTimeout(2*time.Second),
-		WithWriteTimeout(2*time.Second),
-	)
+		WithHelloTimeout(2 * time.Second),
+		WithWriteTimeout(2 * time.Second),
+	}, opts...)...)
 	e.settle = newSessionSettle()
 	e.server = httptest.NewServer(http.HandlerFunc(e.handle))
 	// 收尾顺序（LIFO）：各 dial 的 conn.Close → server.Close → **等会话真的退完** →

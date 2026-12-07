@@ -21,8 +21,10 @@ as_of: 2026-11-30 · area: edge · 门禁: `go test ./internal/protocol/... ./in
 4. **同步 OpenAPI**：增改帧字段或枚举码必须同步 `api/agent.yaml`（及 `api/events.yaml`），并过 `make contract`。
 5. **不持锁发送 WS 帧**：调用 `sess.Send` 前先释放 `Hub` 锁，避免写阻塞导致死锁。
 6. **会话收尾只走 `Hub.WaitSessions`**：封盘后升级一律 503，现存连接（含还在握手的）被切断，
-   返回即“每条会话的 detach 库写已落”。`go` 语句只许出现在 `logging.RunGuarded` 与
-   `sessionGate` 内（#948）。
+   返回即“每条会话的 detach 库写已落”（#948）。
+7. **panic 隔离与收尾归属分开判**：`go` 必须经 `logging.RunGuarded` 起 —— 那只是不崩进程，
+   不等于有主；另外要能指出谁在 `WaitSessions` / `WaitBackground` 里等它。已知未收尾：
+   `ws.config_nudge`（`internal/ws/config_notify.go:60`，只读库 + 发帧，后果可接受）；`sessionGate` 是计数闸门，不起 goroutine。
 
 ## 4. 门禁
 

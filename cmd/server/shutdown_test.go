@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -319,7 +320,11 @@ func TestShutdownWaitsForHijackedSessions(t *testing.T) {
 		}
 	}
 
-	if _, _, err := conn.Read(context.Background()); err == nil {
+	cutCtx, cutCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cutCancel()
+	if _, _, err := conn.Read(cutCtx); err == nil {
 		t.Fatal("serve 返回后节点连接仍可读：WaitSessions 没有切断它")
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("读回的是超时而不是被切断：WaitSessions 没有关这条连接")
 	}
 }

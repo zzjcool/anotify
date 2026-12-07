@@ -92,22 +92,51 @@ func TestPollerRunWaitsForInFlightRounds(t *testing.T) {
 	}
 }
 
-// TestPollRoundPanicIsRecovered 钉住 #948 的 panic 隔离：轮次里的一次 nil 解引用被吸收成一条
-// 结构化 ERROR（带 goroutine 名与栈），进程存活，且轮次计数照常归零 —— 少了这条 deferred
-// Done，Run 会永久卡在 drainRounds 上，停机直接挂死。
+// TestPollRoundPanicIsRecovered 钉住 #948 的 panic 隔离：轮次**里面**的一次 panic 被吸收成一条
+// 结构化 ERROR（带 goroutine 名与栈），进程存活；而且轮次登记、inflight 与租约还都收干净了 ——
+// 少了这条 deferred Done，Run 会永久卡在 drainRounds 上，停机直接挂死；少了 release，租约留在
+// 未来，重启后该源在 TimeoutMs+60s 内静默停更。
+//
+// panic 必须落在 r.round 内（这里是注入的 RoundTrip）而不是 defer 的参数求值处（src=nil）：
+// 后者只能证明「包裹层能 recover 一次」，done/release 根本没登记（#948 review）。
 func TestPollRoundPanicIsRecovered(t *testing.T) {
 	var buf bytes.Buffer
-	f := newFixture(t, fmt.Sprintf(pollEnvelopeCfg, "https://example.invalid/"))
+	f := newFixture(t, fmt.Sprintf(pollEnvelopeCfg, "http://127.0.0.1:9/"))
 	f.runs.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelError}))
+	f.runs.loopback = &http.Client{Transport: panickingTransport{}}
+	src := f.source(t)
 
+	lease, ok := f.runs.claim(context.Background(), src)
+	if !ok {
+		t.Fatal("抢 poll 租约失败：本用例需要一个真实租约来证明 panic 之后它会释放")
+	}
+	if !f.runs.begin(src.ID) {
+		t.Fatal("收尾开始前 begin 应成功")
+	}
 	if !f.runs.enterRound() {
 		t.Fatal("收尾开始前 enterRound 应成功")
 	}
-	f.runs.runRound(context.Background(), nil, nil)
+	f.runs.runRound(context.Background(), src, lease)
 
 	out := buf.String()
 	if !strings.Contains(out, `event=runtime.goroutine.panic`) || !strings.Contains(out, "goroutine=poll.round") {
 		t.Fatalf("轮次的 panic 没有被记成一条可指认的 ERROR：%s", out)
+	}
+	if !strings.Contains(out, "panic in poll round") {
+		t.Fatalf("记的不是轮次里那次 panic：%s", out)
+	}
+
+	if !f.runs.begin(src.ID) {
+		t.Fatal("panic 之后 inflight 没清：该源下一轮会被当成「已有在飞」永远 skip")
+	}
+	f.runs.done(src.ID)
+
+	var until int64
+	if err := f.db.QueryRow(`SELECT COALESCE(poll_lease_until, 0) FROM sources WHERE id = ?`, src.ID).Scan(&until); err != nil {
+		t.Fatalf("读租约列: %v", err)
+	}
+	if until != 0 {
+		t.Fatalf("poll_lease_until = %d：panic 之后租约没释放（重启后该源会静默停更）", until)
 	}
 
 	drained := make(chan struct{})
@@ -123,4 +152,10 @@ func TestPollRoundPanicIsRecovered(t *testing.T) {
 	if f.runs.enterRound() {
 		t.Fatal("drainRounds 之后 enterRound 仍返回 true：收尾期间还会起新轮")
 	}
+}
+
+type panickingTransport struct{}
+
+func (panickingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	panic("panic in poll round")
 }
