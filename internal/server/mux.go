@@ -263,7 +263,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 			"hint", "反代终止 TLS 时请把 ANOTIFY_RP_ORIGIN 写成 https://…",
 		)
 	}
-	keyValidator := asKeyValidator(authSvc.Keys())
+	keys := authSvc.Keys()
 
 	// App 从这一刻就存在（WaitGroup 挂在它上面）；Handler 在装配结束时才赋值。
 	app := &App{DB: db, AuthSvc: authSvc}
@@ -286,8 +286,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	cliAuthStaticFS := resolveStaticFS(cfg)
 	cliAuthH := &cliAuthHandler{
 		mgr:      cliAuthMgr,
-		keys:     authSvc.Keys(),
-		keysV:    keyValidator,
+		keys:     keys,
 		db:       db,
 		staticFS: cliAuthStaticFS,
 		rl:       lims,
@@ -424,7 +423,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		})
 	}
 
-	eventH := api.NewEventHandler(sources, keyValidator)
+	eventH := api.NewEventHandler(sources, keys)
 	eventH.ResolveNamespace = func(ctx context.Context, userID, raw string) (string, error) {
 		ns, err := resolveNamespaceForUser(ctx, db, userID, raw)
 		if err != nil {

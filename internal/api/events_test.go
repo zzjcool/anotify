@@ -31,7 +31,7 @@ import (
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/artifact"
-	"github.com/zzjcool/anotify/internal/authn"
+	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/source"
 	"github.com/zzjcool/anotify/internal/sourcespec"
@@ -48,6 +48,7 @@ type eventIngressFixture struct {
 	otherSlug string
 	userID    string
 	apiKey    string
+	readOnly  string
 	handler   *EventHandler
 	server    *httptest.Server
 }
@@ -96,19 +97,21 @@ func newEventIngressFixture(t *testing.T) *eventIngressFixture {
 	createIngressSource(t, db, ns.ID, "manual-1")
 	createIngressSource(t, db, other.ID, "manual-1")
 
-	apiKey := "ant_ingress_" + store.NewSessionID()
-	keys := authn.KeyValidatorFunc(func(_ context.Context, k string) (string, []string, error) {
-		switch k {
-		case apiKey:
-			return userID, []string{authn.ScopeNotifySend}, nil
-		case "ant_read_only":
-			// 有 key 但没有 notify:send：403 而不是 401（换 key 与加 scope 是两件事）。
-			return userID, []string{}, nil
-		}
-		return "", nil, authn.ErrForbidden
-	})
+	km := auth.NewKeyManager(db)
+	apiKey, _, err := km.CreateKey(userID, "ingress", []string{auth.ScopeNotifySend})
+	if err != nil {
+		t.Fatalf("create api key: %v", err)
+	}
+	readOnlyKey, readOnlyRec, err := km.CreateKey(userID, "ingress-read-only", []string{auth.ScopeNotifySend})
+	if err != nil {
+		t.Fatalf("create read-only api key: %v", err)
+	}
+	// 有 key 但没有 notify:send：403 而不是 401（公开 API 只能建 notify:send 的 key）。
+	if _, err := db.Exec("UPDATE api_keys SET scopes = '[]' WHERE id = ?", readOnlyRec.ID); err != nil {
+		t.Fatalf("strip scopes: %v", err)
+	}
 
-	handler := NewEventHandler(source.New(db, route.New(db)), keys)
+	handler := NewEventHandler(source.New(db, route.New(db)), km)
 	// 生产装配里这个解析器由 server 包注入（namespace_scope.go 的唯一判据）：
 	// 路径段可能是 slug（canonical）或 store id（CLI/手写）。
 	handler.ResolveNamespace = func(ctx context.Context, uid, raw string) (string, error) {
@@ -138,7 +141,7 @@ func newEventIngressFixture(t *testing.T) *eventIngressFixture {
 
 	return &eventIngressFixture{
 		db: db, nsID: ns.ID, nsSlug: ns.Slug, otherNS: other.ID, otherSlug: other.Slug, userID: userID,
-		apiKey: apiKey, handler: handler, server: server,
+		apiKey: apiKey, readOnly: readOnlyKey, handler: handler, server: server,
 	}
 }
 
@@ -161,6 +164,25 @@ func createIngressSource(t *testing.T, db *store.DB, namespaceID, name string) {
 // key 传空串 = 不带 Authorization（未授权用例）。
 func (f *eventIngressFixture) post(t *testing.T, namespace, key string, body any) (int, []byte) {
 	t.Helper()
+	header := ""
+	if key != "" {
+		header = "Bearer " + key
+	}
+	return f.postWith(t, namespace+"/events", header, body)
+}
+
+func (f *eventIngressFixture) postQuery(t *testing.T, namespace, query string) (int, []byte) {
+	t.Helper()
+	return f.postWith(t, namespace+"/events"+query, "", nil)
+}
+
+func (f *eventIngressFixture) postHeader(t *testing.T, namespace, authorization string) (int, []byte) {
+	t.Helper()
+	return f.postWith(t, namespace+"/events", authorization, nil)
+}
+
+func (f *eventIngressFixture) postWith(t *testing.T, path, authorization string, body any) (int, []byte) {
+	t.Helper()
 	var data []byte
 	if body != nil {
 		var err error
@@ -168,14 +190,13 @@ func (f *eventIngressFixture) post(t *testing.T, namespace, key string, body any
 			t.Fatalf("marshal body: %v", err)
 		}
 	}
-	req, err := http.NewRequest(http.MethodPost,
-		f.server.URL+"/v1/namespaces/"+namespace+"/events", bytes.NewReader(data))
+	req, err := http.NewRequest(http.MethodPost, f.server.URL+"/v1/namespaces/"+path, bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -449,12 +470,26 @@ func TestEventIngressUnauthorized(t *testing.T) {
 	})
 
 	t.Run("有 key 但缺 notify:send → 403", func(t *testing.T) {
-		code, raw := f.post(t, f.nsID, "ant_read_only", body)
+		code, raw := f.post(t, f.nsID, f.readOnly, body)
 		if code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403（body=%s）", code, raw)
 		}
 		if got := decodeStatus(t, raw).Reason; got != reasonForbidden {
 			t.Fatalf("reason = %q, want %q", got, reasonForbidden)
+		}
+	})
+
+	t.Run("令牌走 ?access_token= → 401", func(t *testing.T) {
+		code, raw := f.postQuery(t, f.nsID, "?access_token="+f.apiKey)
+		if code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401（body=%s）", code, raw)
+		}
+	})
+
+	t.Run("Authorization 不是 Bearer 形态 → 401", func(t *testing.T) {
+		code, raw := f.postHeader(t, f.nsID, "Basic "+f.apiKey)
+		if code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401（body=%s）", code, raw)
 		}
 	})
 }

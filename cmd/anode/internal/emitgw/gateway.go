@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/runner"
+	"github.com/zzjcool/anotify/internal/authn"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -153,7 +154,7 @@ func (g *Gateway) handleEmit(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// 1) 令牌本地预检：token → 当前运行 attempt（任务结束即失效 = I8）。
-	token := bearerToken(req.Header.Get(protocol.EmitAuthHeader))
+	token := authn.BearerToken(req.Header.Get(protocol.EmitAuthHeader))
 	if token == "" {
 		writeError(w, http.StatusUnauthorized, protocol.ReasonTokenInvalid, "缺少 Bearer 令牌")
 		return
@@ -337,15 +338,6 @@ func targetDeclared(next []string, to string) bool {
 		}
 	}
 	return false
-}
-
-// bearerToken 从 Authorization 头取 Bearer 令牌。
-func bearerToken(header string) string {
-	parts := strings.Fields(header)
-	if len(parts) != 2 || !strings.EqualFold(parts[0], protocol.EmitAuthScheme) {
-		return ""
-	}
-	return parts[1]
 }
 
 // newRequestID 生成 RPC 关联 id（crypto/rand；不是业务幂等键）。

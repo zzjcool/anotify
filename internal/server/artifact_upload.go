@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/zzjcool/anotify/internal/authn"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/resultspool"
 	"github.com/zzjcool/anotify/internal/store"
@@ -103,18 +102,17 @@ func (h *artifactUploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	log := h.logger()
 
 	// ① 节点身份：Bearer → token_hash → 节点。查询失败（含 token 不匹配）一律 401，
-	//    不区分「令牌不存在」与「库出错」——细节留在服务端日志，响应只说「这个令牌不能用」。
-	token := authn.BearerToken(r)
-	if token == "" {
+	//    不区分「令牌不存在」与「库出错」——细节留在服务端日志。
+	node, nerr := requireNode(ctx, h.db, r.Header.Get("Authorization"))
+	switch {
+	case errors.Is(nerr, errNodeTokenMissing):
 		log.Warn("artifact upload rejected: missing node token",
-			"event", "artifact.upload.rejected", "reason", "missing_node_token")
+			"event", "artifact.upload.rejected", "reason", nodeTokenMissing)
 		writeArtifactActionError(w, http.StatusUnauthorized, artifactUploadErrUnauthorized)
 		return
-	}
-	node, err := h.db.GetNodeByTokenHash(ctx, store.HashNodeToken(token))
-	if err != nil {
+	case nerr != nil:
 		log.Warn("artifact upload rejected: unknown node token",
-			"event", "artifact.upload.rejected", "reason", "invalid_node_token")
+			"event", "artifact.upload.rejected", "reason", nodeTokenInvalid, "error", nerr.Error())
 		writeArtifactActionError(w, http.StatusUnauthorized, artifactUploadErrUnauthorized)
 		return
 	}
@@ -188,6 +186,7 @@ func (h *artifactUploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	declared := r.ContentLength >= 0
 	var tickets []*store.ArtifactUpload
 	var u *store.ArtifactUpload
+	var err error
 	if declared {
 		auth.Now = h.nowUnix()
 		u, err = h.db.BeginArtifactUpload(ctx, auth, in)

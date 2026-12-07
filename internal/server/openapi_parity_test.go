@@ -2849,18 +2849,18 @@ var nodeTokenRegistration = map[string]struct {
 	},
 	"GET /v1/node/binary": {
 		Handler:  "agentBinaryHandler",
-		AuthFile: "internal/server/agent_binary.go",
-		Witness:  "internal/server/agent_binary.go:GetNodeByTokenHash",
+		AuthFile: "internal/server/node_auth.go",
+		Witness:  "internal/server/node_auth.go:GetNodeByTokenHash",
 	},
 	"PUT /v1/node/tasks/{taskId}/artifacts/{sha256}": {
 		Handler:  "newArtifactUploadHandler",
-		AuthFile: "internal/server/artifact_upload.go",
-		Witness:  "internal/server/artifact_upload.go:GetNodeByTokenHash",
+		AuthFile: "internal/server/node_auth.go",
+		Witness:  "internal/server/node_auth.go:GetNodeByTokenHash",
 	},
 	"GET /v1/node/capabilities/{digest}": {
 		Handler:  "newNodeCapabilityContentHandler",
-		AuthFile: "internal/server/node_capability.go",
-		Witness:  "internal/server/node_capability.go:GetNodeByTokenHash",
+		AuthFile: "internal/server/node_auth.go",
+		Witness:  "internal/server/node_auth.go:GetNodeByTokenHash",
 	},
 }
 
@@ -2896,7 +2896,7 @@ var consoleKeyRegistration = map[string]struct {
 	"POST /v1/namespaces/{namespace}/events": {
 		Handler:  "eventH",
 		AuthFile: "internal/api/events.go",
-		Tokens:   []string{"Authenticate", "ScopeNotifySend"},
+		Tokens:   []string{"BearerToken", "ValidateKey", "ScopeNotifySend"},
 	},
 }
 
