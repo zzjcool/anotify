@@ -37,7 +37,7 @@ func loggedHub(t *testing.T, e *env) (*Hub, *logBuffer) {
 	buf := &logBuffer{}
 	hub := NewHub(e.db, route.New(e.db),
 		WithLogger(slog.New(slog.NewTextHandler(buf, nil))),
-		WithClock(func() int64 { return e.now }),
+		WithClock(e.clockNow),
 	)
 	return hub, buf
 }

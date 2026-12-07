@@ -46,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat test-race bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-examples check-secrets check-config-writes check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -324,6 +324,13 @@ test: ## 运行全部单元测试（不含 make e2e / make integration；带 shu
 # shuffle 失败时 go test 会把种子打在 `-test.shuffle <seed>` 那行，用它可原样复现。
 test-repeat: ## 合并前/夜间用：go test ./... -shuffle=on -count=2，专治与执行顺序相关的 flake
 	go test ./... -shuffle=on -count=2
+
+# 竞态检测（#946）：`-race` 从来没有任何入口跑过，而下面四个包全是 goroutine 代码
+# （会话 / 派发 / 执行器 / 产物池 / 摄入）。只接夜间：-race 让单测慢 5–10 倍，
+# PR 时延不值得。`check-test-discipline.mjs` 会静态断言本目标存在、真的带 -race、
+# 且夜间 CI 引用了它 —— 删掉任何一个都当场红。
+test-race: ## 夜间：-race 只跑 goroutine 密集的四个包（ws / anode runner / resultspool / source）
+	go test -race -count=1 ./internal/ws/... ./cmd/anode/internal/runner/... ./internal/resultspool/... ./internal/source/...
 
 # contract: 契约 §9 的静态断言。这几条不依赖运行期，放在 CI 里最快。
 #

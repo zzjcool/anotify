@@ -39,11 +39,15 @@ func (h *harness) waitExportFile(t *testing.T, taskID, rel string) {
 	h.waitUntil(t, "导出目录出现 "+rel, func() bool {
 		h.r.mu.Lock()
 		att := h.r.running[taskID]
+		dir := ""
+		if att != nil {
+			dir = att.exportDir
+		}
 		h.r.mu.Unlock()
-		if att == nil || att.exportDir == "" {
+		if dir == "" {
 			return false
 		}
-		_, err := os.Stat(filepath.Join(att.exportDir, rel))
+		_, err := os.Stat(filepath.Join(dir, rel))
 		return err == nil
 	}, 5*time.Second)
 }

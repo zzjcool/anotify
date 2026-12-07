@@ -201,7 +201,7 @@ func TestDispatchMovesToAnotherNodeAfterSlotUnavailable(t *testing.T) {
 		t.Fatalf("slot_unavailable 应回 waiting_for_slot：%+v", rejected)
 	}
 
-	e.now += store.SlotUnavailableBackoff(0) + 1
+	e.advance(store.SlotUnavailableBackoff(0) + 1)
 	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
 		t.Fatalf("第二轮 DispatchOnce = %d, %v", n, err)
 	}

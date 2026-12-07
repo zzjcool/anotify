@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,7 +37,27 @@ type env struct {
 	hub       *Hub
 	server    *httptest.Server
 	settle    *sessionSettle
+	nowMu     sync.Mutex
 	now       int64
+}
+
+func (e *env) clockNow() int64 {
+	e.nowMu.Lock()
+	defer e.nowMu.Unlock()
+	return e.now
+}
+
+func (e *env) advance(d int64) int64 {
+	e.nowMu.Lock()
+	defer e.nowMu.Unlock()
+	e.now += d
+	return e.now
+}
+
+func (e *env) setNow(now int64) {
+	e.nowMu.Lock()
+	defer e.nowMu.Unlock()
+	e.now = now
 }
 
 // handle 是挂到 httptest server 上的入口：把「这条连接还在被处理」记成事件，夹具才能
@@ -106,7 +127,7 @@ func newEnvWith(t *testing.T, opts ...Option) *env {
 	}
 	e.hub = NewHub(db, route.New(db), append([]Option{
 		WithLogger(slog.New(slog.NewTextHandler(&e.logs, nil))),
-		WithClock(func() int64 { return e.now }),
+		WithClock(e.clockNow),
 		WithHelloTimeout(2 * time.Second),
 		WithWriteTimeout(2 * time.Second),
 	}, opts...)...)

@@ -502,6 +502,7 @@ make e2e-one S=auth_flow  # 只跑某个套件
 make ci               # PR 快门禁（契约、棘轮、lint、fe、单测、基准冒烟；不含 e2e / integration）
 make pr-ready         # 推送前放行：上面那条再加按改动选择的 e2e（与 GitHub PR 相同）
 make test-repeat      # 合并前/夜间：go test ./... -shuffle=on -count=2（专治顺序相关 flake）
+make test-race        # 夜间：-race 只跑 goroutine 密集的四个包（ws / anode runner / resultpool / source）
 ```
 
 ### Go 单测：`-shuffle`、重复跑与 flaky 处置
@@ -537,6 +538,41 @@ shuffle 失败时 `go test` 会把种子打在 `-test.shuffle <seed>` 那一行�
    `e.handled`）。**产品缺陷** → 修产品并补能复现的用例。
 4. **反假绿**：把期望帧类型临时改成永不出现的类型，用例必须红（超时 + 帧序）；还原必须
    绿。两次输出都要贴进交付报告——看不到红，就不知道检查还在不在承重。
+
+### 竞态检测：`make test-race`（#946）
+
+`-race` 在本仓曾经**没有任何执行入口**（`grep -rn '\-race' Makefile .github/workflows`
+0 处），而 `internal/ws` / `cmd/anode/internal/runner` / `internal/resultspool` /
+`internal/source` 全是 goroutine 代码。现在：
+
+```bash
+make test-race   # go test -race -count=1 上面四个包；接在 nightly（不进 PR：-race 让单测慢 5–10 倍）
+```
+
+* `scripts/check-test-discipline.mjs` 对它做三条**静态**断言（删掉目标 / recipe 里漏 `-race` /
+  没有 workflow 跑它，三种形态分别判红），所以「竞态检测被摘掉」不会静默成功；
+* 首次运行实测抓出 3 个真实数据竞争，**全部在本轮修掉**（不是登记成已知失败）：
+  `internal/ws` 的夹具时钟 `e.now` 是裸 `int64`，用例在会话 goroutine 还在读它时写
+  （`dispatch_stale_test.go` / `upgrade_status_test.go`）→ 改成 `env.nowMu` 保护的
+  `clockNow/advance/setNow`；`cmd/anode/internal/runner` 的 `Attempt.exportDir` 在
+  `prepare()` 里无锁发布、夹具按 `r.mu` 读 → 发布改到 `r.mu` 下（与 `leaseOK` 同一口径）；
+* 判据自证：临时把 4 个包的某处共享状态改成无锁读写，`make test-race` 必须红——红过一次
+  才知道这条入口还在承重（`docs/lint-guards.md` L3 的同一纪律）。
+
+**`t.Parallel()` 的放开口径**：全仓 430 个测试文件串行是现状，老文件一律不动。新增文件
+要在 `scripts/check-test-discipline.mjs` 的 `PARALLEL_ALLOWLIST` 登记理由（未登记即红，
+登记表过期也红）。
+
+**表内顺序耦合清单**（#946 要求记录）：按「表驱动循环里直接写包级 `var`」扫全仓
+（`internal` + `cmd` 的 446 个 `_test.go`），实测 **0 处**——包级可变状态在用例之间已经
+没被表循环直接改写。真正的耦合候选是另一类：**表循环里调 `t.Setenv` 而没抽成 `t.Run`**
+（用例不自己设置时继承上一个用例留下的环境值），实测 10 处：
+`internal/store/pool_test.go`、`internal/server/security_test.go`、
+`internal/server/retention_seed_test.go`、`internal/server/registration_policy_test.go`、
+`internal/server/hook_ratelimit_test.go`、`internal/server/dispatch_budget_test.go`、
+`internal/server/config_test.go`、`internal/server/config_stats_test.go`、
+`cmd/anode/main_test.go`、`cmd/anode/internal/hostenv/baseline_test.go`。把它们改成分
+`t.Run` 子测试（环境作用域随子测试结束）是本条 issue 的下一段，与本轮的竞态入口正交。
 
 ### 某个套件变慢了怎么查
 
@@ -786,6 +822,7 @@ make anode           # 只编节点二进制（./anode）
 make dev             # 开发模式：server + devseed +（有 .dev-anode/anode.yaml 时的）本机节点
 make test            # Go 单测（go test ./... -shuffle=on -count=1；默认不嵌入 dist）
 make test-repeat     # 合并前/夜间：-shuffle=on -count=2，专治顺序相关 flake
+make test-race       # 夜间：-race 只跑 goroutine 密集的四个包（ws / anode runner / resultspool / source）
 make ci              # PR 快门禁：契约 + 棘轮 + lint + fe + 单测 + 基准冒烟（不含 e2e）
 make pr-ready        # 推送前放行：make ci + make e2e-affected（先合入 origin/main）
 make contract        # 契约静态断言 + 五 spec 一致性 + anode 可编译

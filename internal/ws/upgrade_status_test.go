@@ -166,7 +166,7 @@ func TestUpgradeStuckThenLateHelloConfirms(t *testing.T) {
 	sendUpgradePhases(t, e, conn, "v2.0.0", "replaced", "restarting")
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 
-	e.now += int64((2 * time.Minute).Seconds())
+	e.advance(int64((2 * time.Minute).Seconds()))
 	if n, err := e.hub.SweepStuckUpgrades(context.Background()); err != nil || n != 1 {
 		t.Fatalf("sweep = %d err=%v, want 1", n, err)
 	}

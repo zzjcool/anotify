@@ -27,7 +27,7 @@ import (
 func TestRehelloReclaimUsesOneClockSample(t *testing.T) {
 	e := newEnv(t)
 	// hub 的采样点：比真实墙钟早 5s，与 store 内部 Now() 必然不同一个时刻。
-	e.now = time.Now().Unix() - 5
+	e.setNow(time.Now().Unix() - 5)
 	capability := e.capability(t, "analyze", "", false, nil)
 	conn := e.dial(t)
 	task, dispatch := e.dispatchOne(t, conn, capability)

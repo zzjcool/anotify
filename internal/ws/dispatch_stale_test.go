@@ -43,7 +43,7 @@ func TestStaleRejectLoopIsBoundedByDispatchLimit(t *testing.T) {
 	task := e.pendingTask(t, capability)
 	for round := 1; round <= store.StaleRejectLimit; round++ {
 		if round > 1 {
-			e.now += store.SlotUnavailableBackoff(0) + 1
+			e.advance(store.SlotUnavailableBackoff(0) + 1)
 		}
 		if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
 			t.Fatalf("第 %d 轮 DispatchOnce = %d, %v", round, n, err)
@@ -95,7 +95,7 @@ func TestValidSlotRejectsKeepTaskQueued(t *testing.T) {
 	task := e.pendingTask(t, capability)
 	for round := 1; round <= store.StaleRejectLimit+2; round++ {
 		if round > 1 {
-			e.now += store.SlotUnavailableBackoff(0) + 1
+			e.advance(store.SlotUnavailableBackoff(0) + 1)
 		}
 		if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
 			t.Fatalf("第 %d 轮 DispatchOnce = %d, %v", round, n, err)
@@ -173,7 +173,7 @@ func TestStaleRejectStillCountedAfterNextDispatchOverwroteMark(t *testing.T) {
 	e.handled(t, conn)
 
 	// 第二次派发：归因标记被新 assignment 覆盖（这就是现场的顺序）。
-	e.now += store.SlotUnavailableBackoff(0) + 1
+	e.advance(store.SlotUnavailableBackoff(0) + 1)
 	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
 		t.Fatalf("第 2 次 DispatchOnce = %d, %v", n, err)
 	}

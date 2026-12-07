@@ -173,7 +173,7 @@ func TestDispatchProposalStableUntilExpiry(t *testing.T) {
 	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 0 {
 		t.Fatalf("窗口内重复 sweep 不得重发：DispatchOnce = %d, %v（#792 ①）", n, err)
 	}
-	e.now += dispatchResendIntervalSec + 1
+	e.advance(dispatchResendIntervalSec + 1)
 	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
 		t.Fatalf("超过重发间隔仍未收到 accept，应补发一次：DispatchOnce = %d, %v", n, err)
 	}
@@ -195,7 +195,7 @@ func TestDispatchProposalStableUntilExpiry(t *testing.T) {
 	}
 
 	// 到期（expiry <= now 视到期）后允许新绑定。
-	e.now += store.AssignmentWindowSec + 1
+	e.advance(store.AssignmentWindowSec + 1)
 	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
 		t.Fatalf("到期后 DispatchOnce = %d, %v", n, err)
 	}
@@ -251,7 +251,7 @@ func TestRejectAssignmentRejectsForeignAndStaleRequests(t *testing.T) {
 	e.handled(t, conn2)
 	unchanged("另一节点")
 	// 过期旧 id：同一 assignment 在窗口过期后也不能再改（expiry <= now 视过期）。
-	e.now += store.AssignmentWindowSec + 1
+	e.advance(store.AssignmentWindowSec + 1)
 	reject(conn, "node-1", dispatch.AssignmentID, dispatch.ProposedAttempt)
 	// 同上：sleep → 有序屏障。
 	e.handled(t, conn)

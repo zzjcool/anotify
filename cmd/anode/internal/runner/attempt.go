@@ -301,7 +301,9 @@ func (a *Attempt) prepare() error {
 	if err != nil {
 		return &execenv.Error{Reason: protocol.ReasonArtifactExportInvalid, Message: err.Error()}
 	}
+	a.r.mu.Lock()
 	a.exportDir = exportDir
+	a.r.mu.Unlock()
 	a.resolved.SetBuiltin(protocol.EnvArtifactDir, exportDir)
 
 	if err := execenv.Materialize(a.workDir, a.art.Spec.Run.Files, a.art.Spec.Run.Entrypoint); err != nil {
