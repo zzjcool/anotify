@@ -16,6 +16,7 @@ const (
 	ScopeConditionStatus     ReasonScope = "CapabilityCondition.status"
 	ScopeConditionReason     ReasonScope = "CapabilityCondition.reason"
 	ScopeUpgradePhase        ReasonScope = "UpgradeStatusFrame.phase"
+	ScopeUpgradeTimeline     ReasonScope = "NodeUpgradeStatus.phase"
 	ScopeArtifactUploadError ReasonScope = "ArtifactUploadErrorBody.error"
 )
 
@@ -23,6 +24,11 @@ const (
 //
 // File 是 api/ 下的文件名，Schema 是 components.schemas 的键，Field 是 schema
 // properties 下的字段名；Codes 是 Go 侧词表（顺序固定，与 api/ 里的枚举顺序无关）。
+//
+// 单元的身份是 File/Schema/Field 三元组，**不是** Scope：同一张词表在 api/ 里若有多个
+// 字段承载（协议 DTO 的镜像 + 真正被 `$ref` 的那份），每个字段各登记一条，否则只守镜像
+// 等于没守（#939 的上传错误体：400/401/403/409/413/503 响应 `$ref` 的是 resource.yaml
+// 的 NodeUploadError，agent.yaml 的 ArtifactUploadErrorBody 只是它的自包含副本）。
 type SpecEnum struct {
 	Scope  ReasonScope
 	File   string
@@ -47,12 +53,14 @@ var specEnumSources = []struct {
 	{ScopeConditionReason, "resource.yaml", "CapabilityCondition", "reason"},
 	{ScopeUpgradePhase, "agent.yaml", "UpgradeStatusFrame", "phase"},
 	{ScopeArtifactUploadError, "agent.yaml", "ArtifactUploadErrorBody", "error"},
+	{ScopeArtifactUploadError, "resource.yaml", "NodeUploadError", "error"},
+	{ScopeUpgradeTimeline, "resource.yaml", "NodeUpgradeStatus", "phase"},
+	{ScopeUpgradeTimeline, "resource.yaml", "NodeUpgradePhase", "phase"},
 }
 
 // SpecEnums 返回全部对账单元（码表已填好，调用方可安全修改）。
 //
-// 这是「api 的 enum」与「Go 词表」之间唯一的映射表：TestSpecEnumsMatchGo 逐组比对，
-// 生成器也以它为真源（#939）。
+// 这是「api 的 enum」与「Go 词表」之间唯一的映射表：TestSpecEnumsMatchGo 逐条比对。
 func SpecEnums() []SpecEnum {
 	out := make([]SpecEnum, 0, len(specEnumSources))
 	for _, src := range specEnumSources {
@@ -88,6 +96,8 @@ func ReasonCodes(scope ReasonScope) []string {
 		return ConditionReasonsAll()
 	case ScopeUpgradePhase:
 		return UpgradeStatusPhases()
+	case ScopeUpgradeTimeline:
+		return UpgradeTimelinePhases()
 	case ScopeArtifactUploadError:
 		return ArtifactUploadErrorCodes()
 	}

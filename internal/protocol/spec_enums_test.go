@@ -1,3 +1,4 @@
+// spec-doc: 本文件是「api 的 enum ↔ Go 词表」对账自己的规格说明（#939），不是外部声称。
 package protocol
 
 import (
@@ -15,22 +16,27 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// TestSpecEnumsMatchGo 把 api/ 里真的声明了 enum 的字段与 Go 词表逐组对账（#939）。
+// TestSpecEnumsMatchGo 逐条对账 specEnumSources 登记的 api enum 字段与 Go 词表（#939）。
 //
-// 只比字段名的对账看不见「spec 声称一个可达值非法」与「实现返回一个 spec 没声明的值」，
-// 所以这里比**值集合**，双向：api 少的、api 多的都红。
+// 只比字段名的守卫看不见「spec 声称一个可达值非法」与「实现返回 spec 没声明的值」：这里比**值集合**，双向都红。
 func TestSpecEnumsMatchGo(t *testing.T) {
 	units := SpecEnums()
-	if len(units) < 8 {
-		t.Fatalf("对账单元只剩 %d 组（#939 要求至少 8 组：emit/cancel/reject/phase/waitingReason/condition/upgrade/upload）", len(units))
+	if len(units) < 13 {
+		t.Fatalf("对账单元只剩 %d 组（#939 要求至少 13 组：emit/cancel/reject/phase/waitingReason/condition×3/upgradeFrame/upload×2/upgradeTimeline×2）", len(units))
 	}
 	docs := map[string]map[string]any{}
-	seen := map[ReasonScope]bool{}
+	seen := map[string]bool{}
+	byScope := map[ReasonScope]int{}
 	for _, unit := range units {
-		if unit.Scope == "" || seen[unit.Scope] {
-			t.Fatalf("scope %q 缺失或重复", unit.Scope)
+		if unit.Scope == "" || unit.File == "" || unit.Schema == "" || unit.Field == "" {
+			t.Fatalf("单元 scope/file/schema/field 不完整：%+v", unit)
 		}
-		seen[unit.Scope] = true
+		key := unit.File + "#" + unit.Schema + "." + unit.Field
+		if seen[key] {
+			t.Fatalf("单元 %s 登记了两次", key)
+		}
+		seen[key] = true
+		byScope[unit.Scope]++
 		if len(unit.Codes) == 0 {
 			t.Fatalf("scope %q 没有词表", unit.Scope)
 		}
@@ -54,6 +60,9 @@ func TestSpecEnumsMatchGo(t *testing.T) {
 		if diff := enumSetDiff(spec, append(append([]string(nil), unit.Codes...), "ghost_code")); diff == "" {
 			t.Fatal("变异自测失败：Go 词表多一个码时守卫仍然绿")
 		}
+	}
+	if byScope[ScopeArtifactUploadError] < 2 {
+		t.Fatalf("上传错误体只登记了 %d 份 schema：agent.yaml 的镜像与 resource.yaml 里真正被 400/401/403/409/413/503 $ref 的 NodeUploadError 都必须对账（#939）", byScope[ScopeArtifactUploadError])
 	}
 	if ValidReason("ghost_scope", ConditionReasonValid) {
 		t.Fatal("未知 scope 不该接受任何码")

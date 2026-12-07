@@ -69,8 +69,6 @@ var waitingReasons = []string{
 }
 
 // WaitingReasons 返回全部等待原因（拷贝，调用方可安全修改）。
-//
-// waitingReasons 按 capability.md §8.3 的列举顺序。
 func WaitingReasons() []string { return append([]string(nil), waitingReasons...) }
 
 // Valid 报告等待原因是否在封闭集合里。
@@ -104,7 +102,6 @@ const (
 	ConditionStatusFalse = "False"
 )
 
-// condition reason 封闭集合（capability.md §2.4 / api-conventions.md §4.3）。
 const (
 	ConditionReasonValid                 = "Valid"
 	ConditionReasonInvalid               = "Invalid"
@@ -399,9 +396,16 @@ var cancelReasons = []string{
 // 从不进 task.cancel 帧 —— 帧上的集合是 TaskCancelReasons。
 func CancelReasons() []string { return append([]string(nil), cancelReasons...) }
 
+var taskCancelReasons = []string{
+	string(CancelReasonUser), string(CancelReasonAbandonedByUser), string(CancelReasonInfra),
+}
+
 // TaskCancelReasons 返回 task.cancel 帧允许的取消原因（拷贝，调用方可安全修改）。
-func TaskCancelReasons() []string {
-	return []string{string(CancelReasonUser), string(CancelReasonAbandonedByUser), string(CancelReasonInfra)}
+func TaskCancelReasons() []string { return append([]string(nil), taskCancelReasons...) }
+
+// IsTaskCancelReason 报告 reason 是否属于 task.cancel 帧的封闭集合。
+func IsTaskCancelReason(reason string) bool {
+	return containsString(taskCancelReasons, reason)
 }
 
 // Valid 报告取消原因是否在封闭集合里。
