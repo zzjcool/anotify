@@ -2761,7 +2761,7 @@ components:
           description: "HTTP 状态码（与响应行一致）"
         reason:
           type: string
-          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）。写入口的请求体解码：不是合法 JSON → `invalid_json`、未知字段 → `unknown_field`、类型不符 → `value_invalid`；自带严格解码的结构化字段保持自己的码（如 `env_invalid`）。三类都带 `details.causes[]`（`field` 是完整字段路径），解码错误不出现 Go 原文与类型名"
+          description: "封闭机器码（`BadRequest` / `resource_version_conflict` / …）。写入口的请求体解码：不是合法 JSON → `invalid_json`、未知字段 → `unknown_field`、类型不符 → `value_invalid`；自带严格解码的结构化字段保持自己的码（如 `env_invalid`）。三类都带 `details.causes[]`（`field` 是完整字段路径），解码错误不出现 Go 原文与类型名。传输层两条判据对控制台资源面与 ingress 的 JSON 写入口一致：请求体超上限 → 413 `BadRequest`（不截断后再报 400，`message` = `request body is too large`；资源信封 / 动作体 / YAML / ingress 四条路径同口径，webhook 入口同码但按源自己的 `maxBodyBytes`），非 JSON `Content-Type` → 415 `BadRequest`（空 body 豁免：判据是读到的字节，`Transfer-Encoding: chunked` 的空体不算有 body；webhook 与节点决策体是原始字节入口，只判 413、不看 `Content-Type`）"
         message: {type: string}
         details: {$ref: '#/components/schemas/StatusDetails'}
     AuthError:
@@ -3180,11 +3180,21 @@ components:
           description: "汇聚目标引用（`name` / `name@version`），必须 ∈ spec.next"
     CapabilityCondition:
       type: object
+      description: |
+        四类派生条件（`internal/protocol/enums.go` 的 `Condition*`）。`reason` 是**按 type 分组**的
+        封闭集合：下面列的是并集，每个 type 只接受自己那一组（`IsConditionReason` / `ConditionReasons`）。
+        新增一个码必须同时改 Go 词表与这里（`TestSpecEnumsMatchGo`）。
       required: [type, status, reason]
       properties:
-        type: {type: string}
-        status: {type: string}
-        reason: {type: string}
+        type:
+          type: string
+          enum: [Implemented, NodesAvailable, DownstreamResolved, Deployed]
+        status:
+          type: string
+          enum: ['True', 'False']
+        reason:
+          type: string
+          enum: [Valid, Invalid, NoMatchingNode, CommandMissing, ValueMissing, ConfigPending, NodeOffline, NamespaceUnauthorized, NotFound, NotDeployed, Stale]
         message: {type: string}
     CapabilityNodeState:
       type: object
@@ -5431,9 +5441,11 @@ components:
       properties:
         phase:
           type: string
+          enum: [pending, running, succeeded, failed, cancelled, abandoned]
           description: "pending / running / succeeded / failed / cancelled / abandoned"
         waitingReason:
           type: [string, 'null']
+          enum: [waiting_for_slot, retry_backoff, waiting_for_config, not_deployed, no_eligible_node, waiting_for_predecessor, null]
           description: |
             "pending 的原因（封闭集合）：waiting_for_slot / retry_backoff / waiting_for_config /
             not_deployed（任务钉住的 digest 没有任何节点持有 applied 副本，含节点拒收包体）/
@@ -5492,7 +5504,7 @@ components:
             （节点离线时最长等到租约到期），不是「取消没生效」——控制台据此禁用重复取消按钮。
         cancelReason:
           type: [string, 'null']
-          description: "停止的人话原因（或默认封闭码）：`cancelled_by_user` / `abandoned_by_user` / `infra` / `superseded`（同业务并发键被新一轮顶替，#807）。意图看 `stopIntent`，不看这里。"
+          description: "停止的人话原因（或默认封闭码）：`cancelled_by_user` / `abandoned_by_user` / `abandoned` / `superseded`（同业务并发键被新一轮顶替，#807）。意图看 `stopIntent`，不看这里。"
         stopIntent:
           type: [string, 'null']
           enum: [cancel, abandon, null]
@@ -5783,6 +5795,11 @@ components:
           schema: {$ref: '#/components/schemas/Status'}
     Status413:
       description: "请求体过大"
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Status'}
+    Status415:
+      description: "请求体的 `Content-Type` 不是 `application/json`（空 body 豁免）"
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}

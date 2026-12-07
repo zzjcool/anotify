@@ -54,10 +54,10 @@ func newArtifactUploadHandler(db *store.DB, spool *resultspool.Store, log *slog.
 	return &artifactUploadHandler{db: db, spool: spool, log: log}
 }
 
-// 授权失败的错误体（A1 动作文档的封闭取值；节点侧只认这两个之外的四个业务码）。
+// 授权失败的错误体（A1 动作文档的封闭取值；节点侧只认这两个之外的四个业务码；字符串在 protocol 定义一次，#939）。
 const (
-	artifactUploadErrUnauthorized = "unauthorized"
-	artifactUploadErrForbidden    = "forbidden"
+	artifactUploadErrUnauthorized = protocol.ArtifactErrUnauthorized
+	artifactUploadErrForbidden    = protocol.ArtifactErrForbidden
 )
 
 func (h *artifactUploadHandler) logger() *slog.Logger {

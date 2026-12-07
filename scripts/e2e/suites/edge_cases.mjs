@@ -7,7 +7,7 @@
  *
  *   1. 并发：10 条事件同时投递 → 全 200、eventId 唯一（事务/去重不是串行的假象）
  *   2. 编码：Unicode/Emoji/换行/引号/尖括号 → 原样存回（按文本存，不转义、不截断）
- *   3. 尺寸：超长字段 200；> 4 MiB 请求体 400（**不是 500**：调用方的错不是服务器坏了）
+ *   3. 尺寸：超长字段 200；> 4 MiB 请求体 413（**不是 500**：调用方的错不是服务器坏了）
  *   4. 幂等：同一投递 id 并发 5 次 → 只产生一条事件（重复回 duplicate=true）
  *   5. 源不存在 → 404（绝不静默收下一个「不知道谁发的」事件）
  *   6. 空列表 → `items: []`（不是 null：前端把 null 当「未连接」）
@@ -112,14 +112,22 @@ async function partSizeLimits(base, seeded) {
 	});
 	V.expectStatus("超长 payload 字段（50 KB）→ 200", long, 200);
 
-	// 4 MiB 是 ingress 的投递上限（source.md §5）：超限必须是**调用方的错**（400），
+	// 4 MiB 是 ingress 的投递上限（source.md §5）：超限必须是**调用方的错**（413），
 	// 不能落成 500 —— 5xx 会让运维去查服务器，而真相是「body 太大了」。
 	const huge = await emit(base, seeded.sendKey, {
 		source: "edge-src",
 		payload: { body: "z".repeat(5 << 20) },
 	});
-	H.eq("超 4 MiB 请求体 → 400（不是 500）", huge.status, 400);
+	H.eq("超 4 MiB 请求体 → 413（不是 500）", huge.status, 413);
 	H.eq("超限错误体带 Status.reason", huge.json?.reason, "BadRequest");
+
+	const wrongType = await H.req(base, V.P.events(NS), {
+		key: seeded.sendKey,
+		body: JSON.stringify({ source: "edge-src", payload: {} }),
+		headers: { "Content-Type": "text/plain" },
+	});
+	H.eq("非 JSON Content-Type → 415（与资源写同一判据）", wrongType.status, 415);
+	H.eq("415 错误体带 Status.reason", wrongType.json?.reason, "BadRequest");
 
 	// 边界正例：payload 里有 3 MiB 字符串仍然收下（上限判断是 4 MiB 而不是 1 MB）。
 	const below = await emit(base, seeded.sendKey, {

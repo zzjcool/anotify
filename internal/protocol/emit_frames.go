@@ -162,20 +162,23 @@ func (f *TaskEmitAckFrame) Validate() error {
 }
 
 // emitErrorCodes 是 EmitError.Error 的封闭集合（说明见 emit.go）。
-var emitErrorCodes = map[string]bool{
-	ReasonTargetNotDeclared: true,
-	ReasonParamType:         true,
-	ReasonMissingTarget:     true,
-	ReasonTokenInvalid:      true,
-	ReasonTaskNotRunning:    true,
-	ReasonEmitIDConflict:    true,
-	ReasonParamsTooLarge:    true,
-	ReasonEmitUnreachable:   true,
+var emitErrorCodes = []string{
+	ReasonTargetNotDeclared,
+	ReasonParamType,
+	ReasonMissingTarget,
+	ReasonTokenInvalid,
+	ReasonTaskNotRunning,
+	ReasonEmitIDConflict,
+	ReasonParamsTooLarge,
+	ReasonEmitUnreachable,
 }
+
+// EmitErrorCodes 返回 emit 错误码的封闭集合（拷贝，调用方可安全修改）。
+func EmitErrorCodes() []string { return append([]string(nil), emitErrorCodes...) }
 
 // IsEmitErrorCode 报告 code 是否是 EmitError 的封闭错误码。
 func IsEmitErrorCode(code string) bool {
-	return emitErrorCodes[code]
+	return containsString(emitErrorCodes, code)
 }
 
 // strictFrame 标记「Decode 必须严格解码并在返回前 Validate」的帧。

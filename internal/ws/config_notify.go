@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 )
@@ -56,14 +57,14 @@ func (h *Hub) nudgeStaleConfigs(ctx context.Context) {
 		return
 	}
 	due := h.dueConfigNudges()
-	go func() {
+	go logging.RunGuarded(h.log, "ws.config_nudge", func() {
 		defer h.cfgNudgeBusy.Unlock()
 		for _, nodeID := range due {
 			if err := h.pushConfigChanged(ctx, nodeID); err != nil {
 				h.log.Warn("config.changed nudge failed", "node_id", nodeID, "err", err)
 			}
 		}
-	}()
+	})
 }
 
 func (h *Hub) dueConfigNudges() []string {

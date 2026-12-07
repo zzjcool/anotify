@@ -50,8 +50,8 @@ func NewSourceAuditID() string { return newID("sau") }
 //
 // 失败**不**回滚已发生的拉取：审计是「记账」，不是「执行的一部分」——调用方记日志即可。
 func (d *DB) AppendSourceAudit(ctx context.Context, in SourceAuditInput) (*SourceAuditEntry, error) {
-	if in.NamespaceID == "" || in.NamespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(in.NamespaceID); err != nil {
+		return nil, err
 	}
 	if in.Action != SourceAuditPolledManually {
 		return nil, fmt.Errorf("source audit: action %q 不在封闭集合内（source.polled_manually）", in.Action)
@@ -89,8 +89,8 @@ func (d *DB) AppendSourceAudit(ctx context.Context, in SourceAuditInput) (*Sourc
 }
 
 func (d *DB) ListSourceAudit(ctx context.Context, namespaceID, sourceID string, beforeAt int64, limit int) ([]*SourceAuditEntry, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if limit <= 0 {
 		limit = AuditDefaultLimit

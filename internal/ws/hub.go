@@ -135,6 +135,10 @@ type Hub struct {
 	cursorMu sync.Mutex
 	cursor   dispatchCursor
 	sent     dispatchSends
+
+	gate      sessionGate
+	connsMu   sync.Mutex
+	liveConns map[*websocket.Conn]struct{}
 }
 
 // NewHub 构造 Hub（不启动后台循环；调度由调用方驱动 DispatchOnce 或 RunDispatchLoop）。
@@ -147,6 +151,8 @@ func NewHub(db *store.DB, router *route.Router, opts ...Option) *Hub {
 		upgradeStuckAfter: 60 * time.Second,
 		sessions:          map[string]*Session{},
 		logs:              map[string]*logRequest{},
+		gate:              sessionGate{done: make(chan struct{})},
+		liveConns:         map[*websocket.Conn]struct{}{},
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -169,7 +175,15 @@ func (h *Hub) Now() int64 {
 //
 // 认证在**首帧 hello** 完成（协议规定的握手）：token 换成 nodes.token_hash 后，
 // 会话身份固定；失败即断开（没有「匿名连接」这种状态）。
+//
+// 整条 handler 都在 sessionGate 里：WaitSessions 返回即「这条会话的 detach 库写已完成」（#948）。
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !h.gate.enter() {
+		h.log.Warn("node stream rejected: hub is shutting down", "event", "ws.session.rejected")
+		http.Error(w, "hub is shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	defer h.gate.exit()
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		// 节点不是浏览器：不依赖 Origin。Node 身份由 hello token 决定。
 		InsecureSkipVerify: true,
@@ -178,6 +192,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.Warn("node stream upgrade failed", "err", err)
 		return
 	}
+	if !h.trackConn(conn) {
+		return
+	}
+	defer h.untrackConn(conn)
 	sess := &Session{hub: h, conn: conn}
 	// 库默认 32 KiB 在 18 个已部署能力时就超了（#600），与正式会话同口径。
 	conn.SetReadLimit(protocol.FrameSoftLimit)
@@ -742,7 +760,7 @@ func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 // 执行它的节点（taskId+attempt+leaseId+slot）。pending 的取消由 store 直接终结；
 // running 的终态由 cancel.ack 裁定——这里不假装释放槽位。
 func (h *Hub) CancelTask(ctx context.Context, namespaceID, taskID, reason string, graceSec int) error {
-	if !protocol.CancelReason(reason).Valid() {
+	if !protocol.IsTaskCancelReason(reason) {
 		reason = string(protocol.CancelReasonUser)
 	}
 	if graceSec <= 0 {

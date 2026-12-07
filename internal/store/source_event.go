@@ -252,8 +252,8 @@ type SourceEventReceiptPrune struct {
 //  3. 投递窗判定；
 //  4. 事件 + 正常任务 + 失败 Task/错误事件 + 剪枝事件 + receipt。
 func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.RawMessage, bool, error) {
-	if in.NamespaceID == "" || in.NamespaceID == AllNamespaces {
-		return nil, false, ErrNamespaceRequired
+	if err := requireNamespace(in.NamespaceID); err != nil {
+		return nil, false, err
 	}
 	if strings.TrimSpace(in.SourceID) == "" {
 		return nil, false, fmt.Errorf("accept source event: empty source_id")

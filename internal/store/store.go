@@ -65,6 +65,10 @@ func openWith(path string, modify func(*migrationSet)) (*DB, error) {
 	return openWithOptions(path, modify, maxConnsFromEnv())
 }
 
+func OpenWithDriver(path, driver string) (*DB, error) {
+	return openDB(path, driver, nil, maxConnsFromEnv())
+}
+
 // openWithOptions 建连接池、开库、跑迁移。
 //
 // 两点与 #240 之前的版本不同（都与「单写」有关，与「单读」无关）：
@@ -75,6 +79,10 @@ func openWith(path string, modify func(*migrationSet)) (*DB, error) {
 //     deferred 事务先做读、再升级成写时会立刻拿到 SQLITE_BUSY（busy_timeout 不生效，
 //     因为等待会破坏它已读到的快照），表现为用户可见的 `database is locked`。
 func openWithOptions(path string, modify func(*migrationSet), maxConns int) (*DB, error) {
+	return openDB(path, "sqlite", modify, maxConns)
+}
+
+func openDB(path, driver string, modify func(*migrationSet), maxConns int) (*DB, error) {
 	if maxConns <= 0 {
 		maxConns = defaultMaxOpenConns
 	}
@@ -102,7 +110,7 @@ func openWithOptions(path string, modify func(*migrationSet), maxConns int) (*DB
 	// 所以单个写事务必须远短于 5s（现有写路径都是小事务/批次分片）；真出现长写事务要
 	// 显式调大 busy_timeout，否则后来者会拿到 database is locked。
 
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

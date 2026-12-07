@@ -21,8 +21,8 @@ func (d *DB) ListEventsBefore(ctx context.Context, namespaceID, traceID, source 
 // ListEventsBeforeWithOrigin 是 ListEventsBefore 的**来源类别**版（口径见 ListEventsWithOrigin）。
 func (d *DB) ListEventsBeforeWithOrigin(ctx context.Context, namespaceID, traceID, source, origin string,
 	beforeCreatedAt int64, beforeID string, limit int) ([]*Event, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if origin != "" && !IsEventOrigin(origin) {
 		return nil, fmt.Errorf("list events before: origin %q 不在封闭集合内（source/test）", origin)

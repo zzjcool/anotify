@@ -1179,3 +1179,10 @@ func TestPollFetchCredentialLookupFailureIsPollFailed(t *testing.T) {
 		t.Fatalf("取凭据失败是运行时故障，分类 = %s（want %s）：%v", code, PollCodeFailed, err)
 	}
 }
+
+func TestPollAndHookBodyLimitAgree(t *testing.T) {
+	if PollMaxBodyBytes != sourcespec.DefaultWebhookMaxBodyBytes {
+		t.Fatalf("poll 上限 %d 与 webhook 上限 %d 脱钩了（应当是赋值关系，不是两份同值字面量）",
+			PollMaxBodyBytes, sourcespec.DefaultWebhookMaxBodyBytes)
+	}
+}

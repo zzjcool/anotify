@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"reflect"
 	"sort"
@@ -109,14 +108,7 @@ func nonNilSlice(v any) any {
 	return v
 }
 
-// writeEnvelopeStrict 用于写请求的解码结果便于统一报错；见 decodeWriteEnvelope。
 var errEmptyBody = errors.New("request body is required")
-
-// writeBodyLimit 是资源写请求的请求体上限（8 MiB）。
-//
-// 两个入口共用这一个数字：JSON 信封（decodeWriteEnvelope）与「JSON 里装一份 YAML」
-// （decodeYAMLRequestBody）。分成两个数字迟早一个改了另一个没改。
-const writeBodyLimit = 8 << 20
 
 // writeMeta 顶层允许的键（写请求）。
 type writeRequestMeta struct {
@@ -138,15 +130,10 @@ type writeRequestMeta struct {
 // metaKeys 是「该 kind 额外允许的 metadata 键」（例如 capability/playbook 允许 version）。
 // name / displayName 恒允许；uid / creationTimestamp 等服务端字段一律拒。
 func decodeWriteEnvelope(r *http.Request, wantKind string, specDst any, metaKeys ...string) (objectMeta, error) {
-	var meta objectMeta
-	if r.Body == nil {
-		return meta, errStatus(http.StatusBadRequest, reasonBadRequest, errEmptyBody.Error())
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, writeBodyLimit))
+	raw, err := readJSONBody(r, writeBodyLimit)
 	if err != nil {
-		return meta, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return objectMeta{}, err
 	}
-	_ = r.Body.Close()
 	return decodeWriteEnvelopeBytes(r, raw, wantKind, specDst, metaKeys...)
 }
 
@@ -163,10 +150,8 @@ func decodeWriteEnvelopeBytes(r *http.Request, raw []byte, wantKind string, spec
 	}
 
 	var top writeRequestMeta
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&top); err != nil {
-		return meta, strictJSONError(err, raw, &top, "")
+	if err := decodeJSONBody(raw, &top, bodyJSONPreset{}); err != nil {
+		return meta, err
 	}
 
 	if top.Status != nil && !isEmptyJSON(top.Status) {

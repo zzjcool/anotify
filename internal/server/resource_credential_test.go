@@ -123,6 +123,7 @@ func (e *secretResEnv) requestAs(userID, method, target string, body any) *httpt
 	}
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(method, target, reader)
+	req.Header.Set("Content-Type", "application/json")
 	if userID != e.userID {
 		req.Header.Set("X-Test-User", userID)
 	}

@@ -92,8 +92,8 @@ func (d *DB) GetCapabilityLatest(ctx context.Context, namespaceID, name string) 
 
 // getCapabilityLatestOn 是 GetCapabilityLatest 的 ex 版（事务内外共用一份 SQL）。
 func getCapabilityLatestOn(ctx context.Context, ex queryExec, namespaceID, name string) (*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	return scanCapabilityOn(ctx, ex,
 		`SELECT `+capabilityColumns+` FROM capability_versions
@@ -110,11 +110,75 @@ func (d *DB) ResolveRef(ctx context.Context, namespaceID, ref string) (*Capabili
 	return resolveRefOn(ctx, d, namespaceID, ref)
 }
 
+func (d *DB) ResolveRefs(ctx context.Context, namespaceID string, refs []string) (map[string]*CapabilityVersion, error) {
+	out := make(map[string]*CapabilityVersion, len(refs))
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
+	args := make([]any, 0, len(refs)+1)
+	args = append(args, namespaceID)
+	seen := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		name, _, _ := SplitRef(ref)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		args = append(args, name)
+	}
+	if len(args) == 1 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
+	rows, err := d.queryContext(ctx,
+		`SELECT `+capabilityColumns+` FROM capability_versions
+		  WHERE namespace_id = ? AND name IN (`+placeholders+`) AND deleted_at IS NULL`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("resolve refs: %w", err)
+	}
+	defer rows.Close()
+	latest := map[string]*CapabilityVersion{}
+	byNameVersion := map[string]map[int]*CapabilityVersion{}
+	for rows.Next() {
+		var c CapabilityVersion
+		if err := scanCapabilityRow(rows, &c); err != nil {
+			return nil, fmt.Errorf("resolve refs: %w", err)
+		}
+		row := c
+		if cur := latest[row.Name]; cur == nil || row.Version > cur.Version {
+			latest[row.Name] = &row
+		}
+		if byNameVersion[row.Name] == nil {
+			byNameVersion[row.Name] = map[int]*CapabilityVersion{}
+		}
+		byNameVersion[row.Name][row.Version] = &row
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("resolve refs: %w", err)
+	}
+	for _, ref := range refs {
+		name, version, pinned := SplitRef(ref)
+		if name == "" {
+			continue
+		}
+		var hit *CapabilityVersion
+		if pinned {
+			hit = byNameVersion[name][version]
+		} else {
+			hit = latest[name]
+		}
+		if hit != nil {
+			out[ref] = hit
+		}
+	}
+	return out, nil
+}
+
 // resolveRefOn 是 ResolveRef 的 ex 版：事务内的引用解析必须走它，
 // 否则「同一次提交里刚建的那个能力」在边校验阶段是看不见的。
 func resolveRefOn(ctx context.Context, ex queryExec, namespaceID, ref string) (*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	name, version, pinned := SplitRef(ref)
 	if name == "" {

@@ -408,7 +408,6 @@ func (h *authHandler) sessionsItem(w http.ResponseWriter, r *http.Request) { // 
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// passkeysRoot 路由 /v1/auth/passkeys（无尾斜杠）；补建凭证的 options/finish 走 passkeysItem。
 func (h *authHandler) passkeysRoot(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -418,7 +417,6 @@ func (h *authHandler) passkeysRoot(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// passkeysItem 路由 /v1/auth/passkeys/*：补建凭证 options/finish、重命名、删除。
 func (h *authHandler) passkeysItem(w http.ResponseWriter, r *http.Request) {
 	sub := strings.TrimPrefix(r.URL.Path, "/v1/auth/passkeys/")
 	switch {
@@ -436,8 +434,6 @@ func (h *authHandler) passkeysItem(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 	}
 }
-
-// ---------- Passkey 管理（已登录用户） ----------
 
 // passkeyOut 是返回给前端的 Passkey 表示（不泄露 publicKey 原始字节）。
 type passkeyOut struct {
@@ -522,8 +518,6 @@ func (h *authHandler) listPasskeys(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"passkeys": out, "count": len(out), "continue": cont})
 }
 
-// addPasskeyOptions POST /v1/auth/passkeys/register/options —— 已登录用户补建凭证。
-// 与注册新用户的 /register/options 区分：不传 username，从会话取 userID。
 func (h *authHandler) addPasskeyOptions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, 405, "method not allowed")
@@ -558,9 +552,14 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "新设备"
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := readBody(r, jsonBodyLimit)
 	if err != nil {
-		writeErr(w, 400, "请求体读取失败")
+		code := http.StatusBadRequest
+		var ae *apiError
+		if errors.As(err, &ae) {
+			code = ae.Code
+		}
+		writeErr(w, code, "请求体读取失败")
 		return
 	}
 	var proof struct {
@@ -568,22 +567,11 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 		StepUpToken     string `json:"stepUpToken"`
 	}
 	_ = json.Unmarshal(raw, &proof)
-	if proof.CurrentPassword != "" {
-		if rateLimited(w, h.rl.stepUpPasswordIP, clientIP(r)) {
-			return
-		}
-		if rateLimited(w, h.rl.stepUpPasswordUser, uid) {
-			return
-		}
-	}
-	proven, err := h.svc.VerifyCredentialChangeProof(uid, proof.CurrentPassword, proof.StepUpToken, auth.SessionStartFromContext(r.Context()))
-	if err != nil {
-		slog.Warn("passkey add step-up rejected",
-			"event", "auth.passkey.add_stepup_rejected",
-			"user_id", uid,
-			"ip", clientIP(r),
-		)
-		writeErr(w, 403, auth.UserMessage(err))
+	proven, ok := verifyStepUpOrReject(w, r, h.svc, h.rl, uid, "passkey.add", StepUpProof{
+		CurrentPassword: proof.CurrentPassword,
+		StepUpToken:     proof.StepUpToken,
+	})
+	if !ok {
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
@@ -607,7 +595,6 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// renamePasskey PATCH /v1/auth/passkeys/{id} —— 重命名。
 // 越权（改别人的凭证）应返回 404，不泄露存在性。
 func (h *authHandler) renamePasskey(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodPatch {
@@ -807,7 +794,6 @@ func (h *authHandler) password(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// passwordStatus GET /v1/auth/password —— {hasPassword, updatedAt, bootstrapOnly}。
 // 不返回哈希（也不返回前缀）：密码的存在性对前端已足够。
 func (h *authHandler) passwordStatus(w http.ResponseWriter, uid string) {
 	st, err := h.svc.PasswordStatus(uid)
@@ -823,8 +809,6 @@ func (h *authHandler) passwordStatus(w http.ResponseWriter, uid string) {
 	})
 }
 
-// passwordSet POST /v1/auth/password —— 设置/修改密码。
-// body: {currentPassword, newPassword}；已设置密码时必须带对的 currentPassword。
 func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid string) {
 	var req struct {
 		CurrentPassword string `json:"currentPassword"`
@@ -851,14 +835,8 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 			writeErr(w, 400, verr.Error())
 			return
 		}
-		proven, err := h.svc.VerifyCredentialChangeProof(uid, "", req.StepUpToken, auth.SessionStartFromContext(r.Context()))
-		if err != nil {
-			slog.Warn("password set step-up rejected",
-				"event", "auth.password.set_stepup_rejected",
-				"user_id", uid,
-				"ip", clientIP(r),
-			)
-			writeErr(w, 403, auth.UserMessage(err))
+		proven, ok := verifyStepUpOrReject(w, r, h.svc, h.rl, uid, "password.set", StepUpProof{StepUpToken: req.StepUpToken})
+		if !ok {
 			return
 		}
 		if !proven {
@@ -867,6 +845,9 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 				return
 			}
 		}
+	} else if !guardStepUpRate(w, r, h.rl, uid) {
+		// 改密码的证明就是「知道当前密码」，套上复核判据会让带自举标记的账户被自己的密码永久锁死（#957）。
+		return
 	}
 	st, err = h.svc.SetPassword(uid, req.CurrentPassword, req.NewPassword)
 	if err != nil {
@@ -885,6 +866,9 @@ func (h *authHandler) passwordSet(w http.ResponseWriter, r *http.Request, uid st
 func (h *authHandler) passwordRemove(w http.ResponseWriter, r *http.Request, uid string) {
 	var req struct {
 		CurrentPassword string `json:"currentPassword"`
+	}
+	if !guardStepUpRate(w, r, h.rl, uid) {
+		return
 	}
 	// body 可缺：未设置密码时移除是幂等的，前端可能根本不带 body。
 	// 但「有 body 却不是 JSON」要报错（不再 `_ =` 静默丢弃，#615）。
@@ -970,37 +954,15 @@ func (h *authHandler) recoveryRegenerate(w http.ResponseWriter, r *http.Request)
 		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
-	st, err := h.svc.PasswordStatus(uid)
-	if err != nil {
-		writeInternal(w, err)
+	proven, ok := verifyStepUpOrReject(w, r, h.svc, h.rl, uid, "recovery.regenerate", StepUpProof{
+		CurrentPassword: req.CurrentPassword,
+		StepUpToken:     req.StepUpToken,
+	})
+	if !ok {
 		return
 	}
-	// 复核材料必须是本会话之前已存在的因子：本会话里新设的密码 / 新登记的 Passkey 只能证明握着会话（#598⑤ review）。
-	sessionStart := auth.SessionStartFromContext(r.Context())
-	if st.HasPassword {
-		if rateLimited(w, h.rl.stepUpPasswordIP, clientIP(r)) {
-			return
-		}
-		if rateLimited(w, h.rl.stepUpPasswordUser, uid) {
-			return
-		}
-		if err := h.svc.VerifyPasswordForStepUp(uid, req.CurrentPassword, sessionStart); err != nil {
-			slog.Warn("recovery regenerate step-up rejected",
-				"event", "auth.recovery.regenerate.stepup_rejected",
-				"method", "password",
-				"user_id", uid,
-				"ip", clientIP(r),
-			)
-			writeErr(w, 403, auth.UserMessage(err))
-			return
-		}
-	} else if err := h.svc.ConsumeStepUp(uid, req.StepUpToken); err != nil {
-		slog.Warn("recovery regenerate step-up rejected",
-			"event", "auth.recovery.regenerate.stepup_rejected",
-			"method", "passkey",
-			"user_id", uid,
-			"ip", clientIP(r),
-		)
+	if !proven {
+		// 重签不是「改登录因子」：没有可复核因子的账户没有可换的凭据，一律拒绝（fail-closed，#890）。
 		writeErr(w, 403, auth.UserMessage(auth.ErrStepUpRequired))
 		return
 	}

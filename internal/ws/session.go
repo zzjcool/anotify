@@ -8,6 +8,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 )
@@ -112,7 +113,7 @@ func (s *Session) revoke(code websocket.StatusCode, reason string) { // 立刻�
 	}
 	s.isClosed = true
 	s.stateMu.Unlock()
-	go func() { _ = s.conn.Close(code, reason) }() // 回执晚到不要紧：原因已随 close 帧写出，对方读到；会话已从注册表摘除，不再收任何下行帧
+	go logging.RunGuarded(s.hub.log, "ws.session.revoke_close", func() { _ = s.conn.Close(code, reason) }) // 回执晚到不要紧：原因已随 close 帧写出，对方读到；会话已从注册表摘除，不再收任何下行帧
 }
 
 // closedFlag 把会话标记成关闭（不重复 Close：读循环退出时连接已经不可用）。

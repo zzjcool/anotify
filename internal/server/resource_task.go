@@ -37,8 +37,8 @@ import (
 //     节点离线 → 503；超时 → 504；其它 → 502。
 //   - emissions 是**任务子资源**：一次 emit 调用一条事实（不是端口 / 自动业务 seq）。
 //     默认最新在前，`limit` + 不透明 `continue`（绑 ns + taskId）。
-//   - console events 是唯一的跨命名空间汇总读：`namespace=*` 先过登录，再逐 ns 查，
-//     合并后仍按 (created_at desc, id desc) 排；cursor 绑 "*" + 筛选条件。
+//   - console events 是唯一的跨命名空间汇总读：`namespace=*` 的 id 列表来自
+//     authorizedNamespaceIDs；合并后仍按 (created_at desc, id desc) 排；cursor 绑 "*" + 筛选条件。
 
 // ---------- 路由 ----------
 
@@ -1244,7 +1244,7 @@ func (a *taskAPI) traceDeletedCapabilities(ctx context.Context, namespaceID stri
 // cursor 绑 ns + 筛选条件（source / traceId）：拿另一个 ns 的 cursor 读越权记录必须 400，
 // 而不是被当成「第一页」静默回退（那会让翻页莫名跳回最新）。
 func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
-	ns, err := a.d.authorizeQueryNamespace(r, true)
+	nsIDs, allScopes, err := a.d.authorizedNamespaceIDs(r.Context(), r.URL.Query().Get("namespace"))
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -1272,6 +1272,10 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	ns := store.AllNamespaces
+	if !allScopes {
+		ns = nsIDs[0]
+	}
 	// 游标绑 ns + 筛选条件：**origin 也是条件**（只看试跑与看全部是两种窗口，
 	// 拿另一组筛选的游标来翻页会直接跳过一半行且无从发现）。
 	binding := eventCursorBinding(ns, source, traceID)
@@ -1284,29 +1288,6 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nsIDs := []string{ns}
-	if ns == store.AllNamespaces {
-		userID, uerr := requireUser(r.Context())
-		if uerr != nil {
-			writeAPIError(w, uerr)
-			return
-		}
-		all, lerr := a.d.DB.ListNamespaces(r.Context())
-		if lerr != nil {
-			writeAPIError(w, lerr)
-			return
-		}
-		nsIDs = make([]string, 0, len(all))
-		for _, item := range all {
-			// 逐 ns 授权（api-conventions §8.3 / §8.4）：`*` 是跨 ns 汇总**读**，不是绕过
-			// 收口的后门——收紧成员表时，console events 不能成为唯一的「全员可读」。
-			if aerr := a.d.DB.AuthorizeNamespace(r.Context(), userID, item.ID); aerr != nil {
-				writeAPIError(w, aerr)
-				return
-			}
-			nsIDs = append(nsIDs, item.ID)
-		}
-	}
 	// 「多看一行」：多取一行只用于**判定**还有没有更旧的行，不发给客户端。
 	// 但它必须 <= 500（store 对 > 500 是折回 50，取不到多出来的那行），因此 500 时退化。
 	fetch := limit
@@ -1360,7 +1341,7 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 		// 客户端就无法把事件归属回命名空间——而这正是跨 ns 视图唯一多出来的信息。
 		// 单 ns 视图下 namespaceDisplay(e.NamespaceID) == nsDisplay（已被 display 缓存）。
 		display := nsDisplay
-		if ns == store.AllNamespaces {
+		if allScopes {
 			display = a.d.namespaceDisplay(r.Context(), e.NamespaceID)
 		}
 		items = append(items, eventEnvelope(e, display,
@@ -1939,8 +1920,6 @@ type deletedCapabilityDoc struct {
 	DisplayName string `json:"displayName,omitempty"`
 }
 
-// ---------- 小工具 ----------
-
 func taskPathID(r *http.Request) (string, error) {
 	id := strings.TrimSpace(r.PathValue("taskId"))
 	if id == "" {
@@ -1949,16 +1928,14 @@ func taskPathID(r *http.Request) (string, error) {
 	return id, nil
 }
 
+const taskActionBodyLimit = 8 << 10
+
 // taskActionReason 解析 cancel / abandon 的可选 body `{reason?}`（空 body = 用默认原因）。
 func taskActionReason(r *http.Request, def string) (string, error) {
-	if r.Body == nil {
-		return def, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<10))
+	raw, err := readJSONBody(r, taskActionBodyLimit)
 	if err != nil {
-		return "", errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return "", err
 	}
-	_ = r.Body.Close()
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return def, nil
 	}

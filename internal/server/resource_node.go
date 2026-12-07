@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -339,12 +338,17 @@ func (a *nodeAPI) list(w http.ResponseWriter, r *http.Request) {
 	nodes, cont := pageCut(nodes, limit, binding, func(n *store.Node) []string {
 		return []string{n.Name, n.ID}
 	})
+	facts, err := a.pageNodeFacts(r.Context(), nodes)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	items := make([]nodeReadEnvelope, 0, len(nodes))
 	for _, n := range nodes {
 		if n == nil {
 			continue
 		}
-		env, err := a.readEnvelope(r.Context(), n, "")
+		env, err := a.envelopeFromFacts(r.Context(), n, "", facts.configs[n.ID], facts.instances[n.ID], facts.namespaces[n.ID])
 		if err != nil {
 			writeAPIError(w, err)
 			return
@@ -365,11 +369,11 @@ func (a *nodeAPI) get(w http.ResponseWriter, r *http.Request) {
 	}
 	// `?namespace=` **出现即校验**（哪怕值是空串）：显式问「这个 ns 的有效值」却给了
 	// 空值，必须报 400 而不是静默退回「只有机器级事实」——后者会让前端以为拿到了
-	// 某个 ns 的解析结果。跨 ns 汇总("*")在单对象路径上没有定义 → allowAll=false；
+	// 某个 ns 的解析结果。跨 ns 汇总("*")在单对象路径上没有定义；
 	// 未登录 401 / ns 不存在 404 都由同一份收口给出（namespace_scope.go）。
 	nsID := ""
 	if r.URL.Query().Has("namespace") {
-		if nsID, err = a.d.authorizeQueryNamespace(r, false); err != nil {
+		if nsID, err = a.d.authorizeQueryNamespace(r); err != nil {
 			writeAPIError(w, err)
 			return
 		}
@@ -885,6 +889,34 @@ func (a *nodeAPI) nodeByName(ctx context.Context, raw string) (*store.Node, erro
 	return a.d.DB.GetNodeByName(ctx, name)
 }
 
+type nodeReadFacts struct {
+	configs    map[string]*store.NodeConfig
+	instances  map[string][]*store.NodeInstance
+	namespaces map[string][]string
+}
+
+func (a *nodeAPI) pageNodeFacts(ctx context.Context, nodes []*store.Node) (*nodeReadFacts, error) {
+	ids := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		if n != nil {
+			ids = append(ids, n.ID)
+		}
+	}
+	configs, err := a.d.DB.GetNodeConfigs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	instances, err := a.d.DB.ListInstancesByNodes(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	namespaces, err := a.d.DB.AuthorizedNamespacesBatch(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return &nodeReadFacts{configs: configs, instances: instances, namespaces: namespaces}, nil
+}
+
 // readEnvelope 组装一台节点的完整信封（metadata + spec + status）。
 //
 // nsID 非空时额外给 ns 上下文（status.namespaceVars / status.effectiveVars +
@@ -902,6 +934,11 @@ func (a *nodeAPI) readEnvelope(ctx context.Context, n *store.Node, nsID string) 
 	if err != nil {
 		return nodeReadEnvelope{}, err
 	}
+	return a.envelopeFromFacts(ctx, n, nsID, cfg, insts, effective)
+}
+
+func (a *nodeAPI) envelopeFromFacts(ctx context.Context, n *store.Node, nsID string,
+	cfg *store.NodeConfig, insts []*store.NodeInstance, effective []string) (nodeReadEnvelope, error) {
 
 	status := nodeStatus{
 		Online:              a.d.Hub != nil && a.d.Hub.Online(n.ID),
@@ -1053,19 +1090,14 @@ func nodeValidateConfigInput(namespaces *[]string, vars map[string]string, limit
 //
 // 判据同时覆盖两种承载：顶层 `status`（单台）与 `updates[].status`（批量）。
 func nodeDecodeConfigStrictJSON(r *http.Request, dst any) error {
-	raw, err := nodeReadJSONBody(r, 8<<20)
+	raw, err := readJSONBody(r, writeBodyLimit)
 	if err != nil {
 		return err
 	}
 	if nodeHasStatusKey(raw) {
 		return errStatus(http.StatusBadRequest, reasonStatusNotWritable, "status is read-only")
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return strictJSONError(err, raw, dst, "")
-	}
-	return nil
+	return decodeJSONBody(raw, dst, bodyJSONPreset{})
 }
 
 // nodeHasStatusKey 在请求体里找 `status`：顶层键或 `updates[]` 每一项的顶层键。
@@ -1095,42 +1127,13 @@ func nodeHasStatusKey(raw []byte) bool {
 	return false
 }
 
-// nodeReadJSONBody 读一次有界的 JSON body（空 body → 400 BadRequest）。
-func nodeReadJSONBody(r *http.Request, limit int64) ([]byte, error) {
-	if r == nil || r.Body == nil {
-		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, errEmptyBody.Error())
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, limit))
-	if err != nil {
-		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
-	}
-	_ = r.Body.Close()
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, errEmptyBody.Error())
-	}
-	return raw, nil
-}
-
 // nodeDecodeOptionalJSON 解码**可选** body（空 body / `null` / `{}` 都当"没给"）。
 func nodeDecodeOptionalJSON(r *http.Request, dst any) error {
-	if r == nil || r.Body == nil {
-		return nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := readJSONBody(r, jsonBodyLimit)
 	if err != nil {
-		return errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return err
 	}
-	_ = r.Body.Close()
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return strictJSONError(err, trimmed, dst, "")
-	}
-	return nil
+	return decodeJSONBody(raw, dst, bodyJSONPreset{optional: true})
 }
 
 // nodeRejectNonEmptyBody 拒绝带内容的动作 body（tokens / drain 没有可写字段）。
@@ -1138,14 +1141,10 @@ func nodeDecodeOptionalJSON(r *http.Request, dst any) error {
 // 允许 `{}`（W4：tokens 动作可接受空 body）与完全空 body；其它内容一律 400——
 // 一个字段都不认的端点上"看起来收下了但没生效"是最难查的静默失败。
 func nodeRejectNonEmptyBody(r *http.Request, action string) error {
-	if r == nil || r.Body == nil {
-		return nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+	raw, err := readJSONBody(r, 1<<16)
 	if err != nil {
-		return errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return err
 	}
-	_ = r.Body.Close()
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("{}")) || bytes.Equal(trimmed, []byte("null")) {
 		return nil

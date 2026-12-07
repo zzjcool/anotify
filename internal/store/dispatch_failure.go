@@ -99,8 +99,8 @@ func newDispatchFailureTask(namespaceID, traceID string, parentTaskID *string,
 	if err != nil {
 		return nil, err
 	}
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if traceID == "" {
 		return nil, fmt.Errorf("dispatch failure: empty trace_id")

@@ -67,127 +67,127 @@ func (d *DB) ProposeTaskAssignment(ctx context.Context, in AssignmentProposalInp
 		return p, nil
 	}
 	var retv0 AssignmentProposal
-	if err := d.writeTx(ctx, "propose assignment " + in.TaskID, func(ex txExec) error {
+	if err := d.writeTx(ctx, "propose assignment "+in.TaskID, func(ex txExec) error {
 		var err error
-	var (
-		namespaceID  string
-		phase        string
-		cancelReq    sql.NullInt64
-		rowAssign    string
-		rowExpires   sql.NullInt64
-		rowNode      sql.NullString
-		rowNodeName  string
-		rowProposed  int
-		capabilityID sql.NullString
-	)
-	err = ex.queryRowContext(ctx,
-		`SELECT namespace_id, phase, cancel_requested_at, assignment_id, assignment_expires_at,
+		var (
+			namespaceID  string
+			phase        string
+			cancelReq    sql.NullInt64
+			rowAssign    string
+			rowExpires   sql.NullInt64
+			rowNode      sql.NullString
+			rowNodeName  string
+			rowProposed  int
+			capabilityID sql.NullString
+		)
+		err = ex.queryRowContext(ctx,
+			`SELECT namespace_id, phase, cancel_requested_at, assignment_id, assignment_expires_at,
 		        node_id, node_name, proposed_attempt, capability_id
 		   FROM tasks WHERE id = ?`, in.TaskID).
-		Scan(&namespaceID, &phase, &cancelReq, &rowAssign, &rowExpires, &rowNode, &rowNodeName,
-			&rowProposed, &capabilityID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("propose assignment %s: read: %w", in.TaskID, err)
-	}
-	if phase != TaskPending || cancelReq.Valid {
-		return fmt.Errorf("%w: task %s is %s（pending 且未取消才可派）", ErrInvalidTransition, in.TaskID, phase)
-	}
-	// 未解析失败行永远不是派发候选（它的形状 CHECK 也不允许被改回 pending）。
-	if !capabilityID.Valid || capabilityID.String == "" {
-		return fmt.Errorf("%w: task %s 没有解析出的能力行，不能派发", ErrInvalidTransition, in.TaskID)
-	}
-
-	// 未到期的同 Task 提案：完整返回原绑定，不覆写（多 sweep 不 churn）。
-	if rowAssign != "" && rowExpires.Valid && rowExpires.Int64 > in.Now && rowNode.Valid {
-		retv0 = AssignmentProposal{
-			TaskID:          in.TaskID,
-			AssignmentID:    rowAssign,
-			NodeID:          rowNode.String,
-			NodeName:        rowNodeName,
-			ProposedAttempt: rowProposed,
-			ExpiresAt:       rowExpires.Int64,
-			Reused:          true,
+			Scan(&namespaceID, &phase, &cancelReq, &rowAssign, &rowExpires, &rowNode, &rowNodeName,
+				&rowProposed, &capabilityID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
 		}
-		return nil
-	}
+		if err != nil {
+			return fmt.Errorf("propose assignment %s: read: %w", in.TaskID, err)
+		}
+		if phase != TaskPending || cancelReq.Valid {
+			return fmt.Errorf("%w: task %s is %s（pending 且未取消才可派）", ErrInvalidTransition, in.TaskID, phase)
+		}
+		// 未解析失败行永远不是派发候选（它的形状 CHECK 也不允许被改回 pending）。
+		if !capabilityID.Valid || capabilityID.String == "" {
+			return fmt.Errorf("%w: task %s 没有解析出的能力行，不能派发", ErrInvalidTransition, in.TaskID)
+		}
 
-	// 目标节点候选事实同事务检查：存在、online 且未排空、当前 ns 授权覆盖。
-	var (
-		nodeName      string
-		nodeStatus    string
-		nodeDraining  bool
-		rawDeclaredNS string
-	)
-	err = ex.queryRowContext(ctx,
-		`SELECT name, status, draining, declared_namespaces FROM nodes WHERE id = ?`, in.NodeID).
-		Scan(&nodeName, &nodeStatus, &nodeDraining, &rawDeclaredNS)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: node %s", ErrNotFound, in.NodeID)
-	}
-	if err != nil {
-		return fmt.Errorf("propose assignment %s: read node: %w", in.TaskID, err)
-	}
-	if nodeStatus != NodeStatusOnline || nodeDraining {
-		return fmt.Errorf("%w: node %s 不接新任务（online=%t draining=%t）",
-			ErrInvalidTransition, in.NodeID, nodeStatus == NodeStatusOnline, nodeDraining)
-	}
-	if err := namespaceAllowedOn(ctx, ex, in.NodeID, rawDeclaredNS, namespaceID); err != nil {
-		return err
-	}
+		// 未到期的同 Task 提案：完整返回原绑定，不覆写（多 sweep 不 churn）。
+		if rowAssign != "" && rowExpires.Valid && rowExpires.Int64 > in.Now && rowNode.Valid {
+			retv0 = AssignmentProposal{
+				TaskID:          in.TaskID,
+				AssignmentID:    rowAssign,
+				NodeID:          rowNode.String,
+				NodeName:        rowNodeName,
+				ProposedAttempt: rowProposed,
+				ExpiresAt:       rowExpires.Int64,
+				Reused:          true,
+			}
+			return nil
+		}
 
-	assignmentID := in.AssignmentID
-	if assignmentID == "" {
-		assignmentID = newID("asg")
-	}
-	expiresAt := in.Now + AssignmentWindowSec
-	res, err := ex.execContext(ctx,
-		`UPDATE tasks SET assignment_id = ?, node_id = ?, node_name = ?, proposed_attempt = ?,
+		// 目标节点候选事实同事务检查：存在、online 且未排空、当前 ns 授权覆盖。
+		var (
+			nodeName      string
+			nodeStatus    string
+			nodeDraining  bool
+			rawDeclaredNS string
+		)
+		err = ex.queryRowContext(ctx,
+			`SELECT name, status, draining, declared_namespaces FROM nodes WHERE id = ?`, in.NodeID).
+			Scan(&nodeName, &nodeStatus, &nodeDraining, &rawDeclaredNS)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: node %s", ErrNotFound, in.NodeID)
+		}
+		if err != nil {
+			return fmt.Errorf("propose assignment %s: read node: %w", in.TaskID, err)
+		}
+		if nodeStatus != NodeStatusOnline || nodeDraining {
+			return fmt.Errorf("%w: node %s 不接新任务（online=%t draining=%t）",
+				ErrInvalidTransition, in.NodeID, nodeStatus == NodeStatusOnline, nodeDraining)
+		}
+		if err := namespaceAllowedOn(ctx, ex, in.NodeID, rawDeclaredNS, namespaceID); err != nil {
+			return err
+		}
+
+		assignmentID := in.AssignmentID
+		if assignmentID == "" {
+			assignmentID = newID("asg")
+		}
+		expiresAt := in.Now + AssignmentWindowSec
+		res, err := ex.execContext(ctx,
+			`UPDATE tasks SET assignment_id = ?, node_id = ?, node_name = ?, proposed_attempt = ?,
 		        assignment_expires_at = ?
 		  WHERE id = ? AND phase = ? AND cancel_requested_at IS NULL
 		    AND (assignment_expires_at IS NULL OR assignment_expires_at <= ?)`,
-		assignmentID, in.NodeID, nodeName, in.ProposedAttempt, expiresAt,
-		in.TaskID, TaskPending, in.Now)
-	if err != nil {
-		return fmt.Errorf("propose assignment %s: write: %w", in.TaskID, err)
-	}
-	if n, rerr := res.RowsAffected(); rerr != nil {
-		return fmt.Errorf("propose assignment %s: rows: %w", in.TaskID, rerr)
-	} else if n == 0 {
-		// 并发下另一个 sweep 先写了新提案：回读当前绑定按「未到期原提案」返回。
-		var (
-			curAssign  string
-			curExpires sql.NullInt64
-			curNode    sql.NullString
-			curName    string
-			curProp    int
-		)
-		if qerr := ex.queryRowContext(ctx,
-			`SELECT assignment_id, assignment_expires_at, node_id, node_name, proposed_attempt
-			   FROM tasks WHERE id = ?`, in.TaskID).
-			Scan(&curAssign, &curExpires, &curNode, &curName, &curProp); qerr != nil {
-			return fmt.Errorf("propose assignment %s: reread: %w", in.TaskID, qerr)
+			assignmentID, in.NodeID, nodeName, in.ProposedAttempt, expiresAt,
+			in.TaskID, TaskPending, in.Now)
+		if err != nil {
+			return fmt.Errorf("propose assignment %s: write: %w", in.TaskID, err)
 		}
-		if curAssign == "" || !curExpires.Valid || curExpires.Int64 <= in.Now || !curNode.Valid {
-			return fmt.Errorf("%w: task %s 的候选已被并发改动", ErrNoAssignment, in.TaskID)
+		if n, rerr := res.RowsAffected(); rerr != nil {
+			return fmt.Errorf("propose assignment %s: rows: %w", in.TaskID, rerr)
+		} else if n == 0 {
+			// 并发下另一个 sweep 先写了新提案：回读当前绑定按「未到期原提案」返回。
+			var (
+				curAssign  string
+				curExpires sql.NullInt64
+				curNode    sql.NullString
+				curName    string
+				curProp    int
+			)
+			if qerr := ex.queryRowContext(ctx,
+				`SELECT assignment_id, assignment_expires_at, node_id, node_name, proposed_attempt
+			   FROM tasks WHERE id = ?`, in.TaskID).
+				Scan(&curAssign, &curExpires, &curNode, &curName, &curProp); qerr != nil {
+				return fmt.Errorf("propose assignment %s: reread: %w", in.TaskID, qerr)
+			}
+			if curAssign == "" || !curExpires.Valid || curExpires.Int64 <= in.Now || !curNode.Valid {
+				return fmt.Errorf("%w: task %s 的候选已被并发改动", ErrNoAssignment, in.TaskID)
+			}
+			retv0 = AssignmentProposal{
+				TaskID: in.TaskID, AssignmentID: curAssign, NodeID: curNode.String, NodeName: curName,
+				ProposedAttempt: curProp, ExpiresAt: curExpires.Int64, Reused: true,
+			}
+			return nil
 		}
 		retv0 = AssignmentProposal{
-			TaskID: in.TaskID, AssignmentID: curAssign, NodeID: curNode.String, NodeName: curName,
-			ProposedAttempt: curProp, ExpiresAt: curExpires.Int64, Reused: true,
+			TaskID:          in.TaskID,
+			AssignmentID:    assignmentID,
+			NodeID:          in.NodeID,
+			NodeName:        nodeName,
+			ProposedAttempt: in.ProposedAttempt,
+			ExpiresAt:       expiresAt,
 		}
 		return nil
-	}
-	retv0 = AssignmentProposal{
-		TaskID:          in.TaskID,
-		AssignmentID:    assignmentID,
-		NodeID:          in.NodeID,
-		NodeName:        nodeName,
-		ProposedAttempt: in.ProposedAttempt,
-		ExpiresAt:       expiresAt,
-	}
-	return nil
 	}); err != nil {
 		return AssignmentProposal{}, err
 	}

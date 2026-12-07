@@ -13,8 +13,8 @@ type TraceSummary struct {
 }
 
 func (d *DB) SummarizeTraces(ctx context.Context, namespaceID string, traceIDs []string) (map[string]TraceSummary, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	out := make(map[string]TraceSummary, len(traceIDs))
 	ids := uniqueTraceIDs(traceIDs)

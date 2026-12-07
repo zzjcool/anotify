@@ -284,7 +284,7 @@ func (c *Client) once(ctx context.Context, url string, req Request) (*protocol.A
 		}
 		return parsed, false, nil
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, false, &Error{Code: "unauthorized", Status: resp.StatusCode,
+		return nil, false, &Error{Code: protocol.ArtifactErrUnauthorized, Status: resp.StatusCode,
 			Message: "上传授权失败"}
 	case http.StatusBadRequest, http.StatusConflict, http.StatusRequestEntityTooLarge:
 		return nil, false, &Error{Code: errorCode(body), Status: resp.StatusCode, Message: "上传请求被拒绝"}
@@ -422,7 +422,7 @@ func validate(req Request) error {
 		return &Error{Code: protocol.ArtifactErrPathInvalid, Message: "attempt 必须 ≥1"}
 	}
 	if strings.TrimSpace(req.LeaseID) == "" || strings.TrimSpace(req.AttemptToken) == "" {
-		return &Error{Code: "unauthorized", Message: "缺少 leaseId / attemptToken"}
+		return &Error{Code: protocol.ArtifactErrUnauthorized, Message: "缺少 leaseId / attemptToken"}
 	}
 	if !protocol.ValidArtifactLogicalPath(req.Path) {
 		return &Error{Code: protocol.ArtifactErrPathInvalid, Message: fmt.Sprintf("逻辑路径不合法: %q", req.Path)}

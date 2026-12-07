@@ -48,12 +48,17 @@ type capTestEnv struct {
 
 func newCapTestEnv(t *testing.T) *capTestEnv {
 	t.Helper()
-	ctx := context.Background()
 	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	return newCapTestEnvOnDB(t, db)
+}
+
+func newCapTestEnvOnDB(t testing.TB, db *store.DB) *capTestEnv {
+	t.Helper()
+	ctx := context.Background()
 
 	user := &store.User{
 		ID:          store.NewUserID(),
@@ -103,7 +108,7 @@ func newCapTestEnv(t *testing.T) *capTestEnv {
 }
 
 // do 发一个带会话 cookie 的请求（body 非 nil 时按 JSON 编码）。
-func (e *capTestEnv) do(t *testing.T, method, path string, body any) *httptest.ResponseRecorder {
+func (e *capTestEnv) do(t testing.TB, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
 	switch v := body.(type) {
@@ -116,6 +121,7 @@ func (e *capTestEnv) do(t *testing.T, method, path string, body any) *httptest.R
 		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(e.cookie)
 	rec := httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, req)
@@ -160,7 +166,7 @@ func capabilityBody(name string, version int, script string) map[string]any {
 
 // ---------- 通用断言工具 ----------
 
-func decodeCapJSON(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
+func decodeCapJSON(t testing.TB, rec *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
 	var out map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
@@ -169,7 +175,7 @@ func decodeCapJSON(t *testing.T, rec *httptest.ResponseRecorder) map[string]any 
 	return out
 }
 
-func capObject(t *testing.T, v any, what string) map[string]any {
+func capObject(t testing.TB, v any, what string) map[string]any {
 	t.Helper()
 	obj, ok := v.(map[string]any)
 	if !ok {
@@ -178,7 +184,7 @@ func capObject(t *testing.T, v any, what string) map[string]any {
 	return obj
 }
 
-func capArray(t *testing.T, v any, what string) []any {
+func capArray(t testing.TB, v any, what string) []any {
 	t.Helper()
 	arr, ok := v.([]any)
 	if !ok {
@@ -187,7 +193,7 @@ func capArray(t *testing.T, v any, what string) []any {
 	return arr
 }
 
-func capString(t *testing.T, m map[string]any, key string) string {
+func capString(t testing.TB, m map[string]any, key string) string {
 	t.Helper()
 	s, ok := m[key].(string)
 	if !ok {
@@ -196,7 +202,7 @@ func capString(t *testing.T, m map[string]any, key string) string {
 	return s
 }
 
-func capNumber(t *testing.T, m map[string]any, key string) int {
+func capNumber(t testing.TB, m map[string]any, key string) int {
 	t.Helper()
 	f, ok := m[key].(float64)
 	if !ok {
@@ -284,7 +290,7 @@ func bumpResourceVersion(t *testing.T, token string) string {
 	return fmt.Sprintf("rv1:%s:%d", parts[1], rev+7)
 }
 
-func (e *capTestEnv) createCapability(t *testing.T, ns, name, script string) map[string]any {
+func (e *capTestEnv) createCapability(t testing.TB, ns, name, script string) map[string]any {
 	t.Helper()
 	rec := e.do(t, http.MethodPost, e.capPath(ns, "", ""), capabilityBody(name, 0, script))
 	if rec.Code != http.StatusCreated {
@@ -536,6 +542,52 @@ func TestCapabilityResourceVersionsDescending(t *testing.T) {
 	}
 	if versions[0] != 2 || versions[1] != 1 {
 		t.Fatalf("List 同名内应 version 降序，实际 %v", versions)
+	}
+}
+
+func TestCapabilityResourceReadsLatestOfThreeVersions(t *testing.T) {
+	env := newCapTestEnv(t)
+
+	for _, script := range []string{"#!/bin/sh\necho v1\n", "#!/bin/sh\necho v2\n", "#!/bin/sh\necho v3\n"} {
+		env.createCapability(t, env.nsA, "triple", script)
+	}
+	env.createCapability(t, env.nsA, "neighbour", "#!/bin/sh\necho neighbour\n")
+
+	rec := env.do(t, http.MethodGet, env.capPath(env.nsA, "triple", ""), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET 单对象: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	meta := assertCapabilityEnvelope(t, decodeCapJSON(t, rec), "triple")
+	if got := capNumber(t, meta, "version"); got != 3 {
+		t.Fatalf("GET 单对象应回最高版本 3，实际 %d", got)
+	}
+
+	rec = env.do(t, http.MethodGet, env.capPath(env.nsA, "triple", "yaml"), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET yaml: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	text := capString(t, decodeCapJSON(t, rec), "yaml")
+	if !strings.Contains(text, "echo v3") {
+		t.Fatalf("yaml 应是 v3 正文，实际 %q", text)
+	}
+	if strings.Contains(text, "echo v1") || strings.Contains(text, "echo v2") {
+		t.Fatalf("yaml 混进了旧版本正文: %q", text)
+	}
+
+	rec = env.do(t, http.MethodGet, env.capPath(env.nsA, "triple", "versions"), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET versions: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	items := capArray(t, decodeCapJSON(t, rec)["items"], "items")
+	if len(items) != 3 {
+		t.Fatalf("versions 应只含 triple 的 3 个版本，实际 %d", len(items))
+	}
+	for i, want := range []int{3, 2, 1} {
+		item := capObject(t, items[i], "item")
+		itemMeta := assertCapabilityEnvelope(t, item, "triple")
+		if got := capNumber(t, itemMeta, "version"); got != want {
+			t.Fatalf("versions[%d].version = %d, want %d", i, got, want)
+		}
 	}
 }
 

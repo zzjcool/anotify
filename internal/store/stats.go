@@ -49,8 +49,8 @@ type TaskStats struct {
 
 // TaskStats 计算某命名空间的任务计数（按相位、能力名、节点名）。
 func (d *DB) TaskStats(ctx context.Context, namespaceID string) (*TaskStats, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	out := &TaskStats{
 		ByPhase:      phaseCountsZeroed(),
@@ -229,8 +229,8 @@ func (d *DB) messageStatsAll(ctx context.Context, namespaceIDs []string, sinceSe
 // 都对每个 ns 调一次。任何口径改动都只发生在这里，不存在「第二份 SQL 漂了」的可能。
 func (d *DB) accumulateMessageStats(ctx context.Context, s *Stats, namespaceID string,
 	sinceSec int64, now time.Time) error {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
 	}
 
 	var total, today, succeeded, finished int

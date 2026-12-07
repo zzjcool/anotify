@@ -6,12 +6,10 @@ package server
 // 3. **安装不部署，冲突 0 写**：有冲突时整包一行不写并回 400 `playbook_conflict`（details 带矩阵明细）。
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -95,14 +93,28 @@ func (a *playbookAPI) list(w http.ResponseWriter, r *http.Request) {
 		return []string{pageKeyInt64(row.CreatedAt), row.ID}
 	})
 	includeBody := includeBodyQuery(r)
-	items := make([]apiEnvelope, 0, len(rows))
-	for _, row := range rows {
-		env, err := a.envelope(r.Context(), ns, row, includeBody)
+	installs := make([]*store.PlaybookInstallList, len(rows))
+	groups := make([][]store.PlaybookInstallGroup, len(rows))
+	for i, row := range rows {
+		list, err := a.d.DB.ListPlaybookInstalls(r.Context(), ns, row.ID)
 		if err != nil {
 			writePlaybookAPIError(w, err)
 			return
 		}
-		items = append(items, env)
+		installs[i] = list
+		if list != nil {
+			groups[i] = list.Installs
+		}
+	}
+	members := a.memberFactsDegraded(r.Context(), ns, groups)
+	items := make([]apiEnvelope, 0, len(rows))
+	for i, row := range rows {
+		st, err := a.statusForWith(r.Context(), ns, row, installs[i], members.caps, members.rows[i])
+		if err != nil {
+			writePlaybookAPIError(w, err)
+			return
+		}
+		items = append(items, a.envelopeWithStatus(r.Context(), ns, row, includeBody, st))
 	}
 	// 空列表是 []（writeList 收口 nil → []）；列表 kind 沿 api-conventions §3.3 的 `<Kind>List` 约定（同 `CapabilityList` / `EventList`）。
 	writeList(w, http.StatusOK, kindPlaybook+"List", listMeta{Continue: cont}, items)
@@ -543,21 +555,12 @@ func (b playbookActionBody) pinnedVersion() (int, error) {
 // 非法 JSON / 未知字段仍按写请求的严格口径回 400（静默忽略会让人以为字段生效了）。
 func decodePlaybookAction(r *http.Request) (playbookActionBody, error) {
 	var body playbookActionBody
-	if r == nil || r.Body == nil {
-		return body, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	raw, err := readJSONBody(r, writeBodyLimit)
 	if err != nil {
-		return body, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+		return body, err
 	}
-	_ = r.Body.Close()
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return body, nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		return body, strictJSONError(err, raw, &body, "")
+	if err := decodeJSONBody(raw, &body, bodyJSONPreset{optional: true}); err != nil {
+		return body, err
 	}
 	return body, nil
 }
@@ -617,7 +620,6 @@ type playbookSpec struct {
 	Files map[string]string `json:"files"`
 }
 
-// envelope 组装一个 Playbook 信封（默认摘要 / includeBody 全文）。
 func (a *playbookAPI) envelope(ctx context.Context, ns string, row *store.PlaybookRow, includeBody bool) (apiEnvelope, error) {
 	if row == nil {
 		return apiEnvelope{}, errStatus(http.StatusInternalServerError, reasonInternal, "playbook row is nil")
@@ -626,6 +628,10 @@ func (a *playbookAPI) envelope(ctx context.Context, ns string, row *store.Playbo
 	if err != nil {
 		return apiEnvelope{}, err
 	}
+	return a.envelopeWithStatus(ctx, ns, row, includeBody, st), nil
+}
+
+func (a *playbookAPI) envelopeWithStatus(ctx context.Context, ns string, row *store.PlaybookRow, includeBody bool, st playbookStatus) apiEnvelope {
 	meta := objectMeta{
 		Name:      row.Slug,
 		Namespace: a.d.namespaceDisplay(ctx, ns),
@@ -644,11 +650,21 @@ func (a *playbookAPI) envelope(ctx context.Context, ns string, row *store.Playbo
 		}
 		spec = playbookSpec{Files: files}
 	}
-	return newEnvelope(kindPlaybook, meta, spec, st), nil
+	return newEnvelope(kindPlaybook, meta, spec, st)
 }
 
-// statusFor 从「真实行 + 回执历史」派生 status。
 func (a *playbookAPI) statusFor(ctx context.Context, ns string, row *store.PlaybookRow) (playbookStatus, error) {
+	list, err := a.d.DB.ListPlaybookInstalls(ctx, ns, row.ID)
+	if err != nil {
+		return playbookStatus{}, err
+	}
+	members := a.memberFactsDegraded(ctx, ns, [][]store.PlaybookInstallGroup{list.Installs})
+	return a.statusForWith(ctx, ns, row, list, members.caps, members.rows[0])
+}
+
+// statusForWith 是 status 派生的唯一实现：list / 成员事实由调用方给定（nil = 逐项现读）。
+func (a *playbookAPI) statusForWith(ctx context.Context, ns string, row *store.PlaybookRow,
+	list *store.PlaybookInstallList, memberFacts *capabilityFacts, memberRows []*store.CapabilityVersion) (playbookStatus, error) {
 	var capStates map[string]string
 	st := playbookStatus{
 		Unapplied:  []playbook.UnappliedEntry{},
@@ -659,15 +675,17 @@ func (a *playbookAPI) statusFor(ctx context.Context, ns string, row *store.Playb
 		source := row.Source
 		st.Source = &source
 	}
-	list, err := a.d.DB.ListPlaybookInstalls(ctx, ns, row.ID)
-	if err != nil {
-		return st, err
+	if list == nil {
+		var err error
+		if list, err = a.d.DB.ListPlaybookInstalls(ctx, ns, row.ID); err != nil {
+			return st, err
+		}
 	}
 	if list != nil && len(list.Installs) > 0 {
 		// 组按 lastAt 降序（store 保证）：第一组的最新回执 = 全包最近一次安装。
 		st.LastInstall = list.Installs[0].LastInstallID
 		st.Items = playbookItemsFromInstalls(list.Installs)
-		st.Conditions, capStates = a.memberConditions(ctx, ns, list.Installs)
+		st.Conditions, capStates = a.memberConditions(ctx, memberFacts, memberRows)
 		for i := range st.Items {
 			if st.Items[i].Kind != playbookItemKindCapability {
 				continue
@@ -711,13 +729,76 @@ var playbookConditionOrder = []string{
 	protocol.ConditionDeployed,
 }
 
+// playbookMemberFacts 是一页共用的成员能力事实（#962）：整页 refs 只解析一次、派生事实只读一次。
+type playbookMemberFacts struct {
+	caps *capabilityFacts
+	rows [][]*store.CapabilityVersion
+}
+
+// memberFactsDegraded 读一页成员能力事实；读失败降级成空条件（与逐包版一致，不让一页 500）。
+func (a *playbookAPI) memberFactsDegraded(ctx context.Context, ns string, groups [][]store.PlaybookInstallGroup) *playbookMemberFacts {
+	members, err := a.memberFacts(ctx, ns, groups)
+	if err != nil {
+		a.d.logger().Warn("playbook status: member facts degraded to empty conditions",
+			"event", "api.playbooks.status.members_failed",
+			"namespace_id", ns, "error", err.Error())
+		return &playbookMemberFacts{rows: make([][]*store.CapabilityVersion, len(groups))}
+	}
+	return members
+}
+
+func (a *playbookAPI) memberFacts(ctx context.Context, ns string, groups [][]store.PlaybookInstallGroup) (*playbookMemberFacts, error) {
+	latest := make([]map[string]int, len(groups))
+	refs := make([]string, 0, len(groups))
+	seen := make(map[string]bool, len(groups))
+	for i, group := range groups {
+		latest[i] = capabilityLatestVersionByName(group)
+		for name, version := range latest[i] {
+			ref := store.FormatRef(name, version)
+			if seen[ref] {
+				continue
+			}
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
+	}
+	resolved, err := a.d.DB.ResolveRefs(ctx, ns, refs)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]*store.CapabilityVersion, 0, len(resolved))
+	for _, ref := range refs {
+		if row := resolved[ref]; row != nil {
+			rows = append(rows, row)
+		}
+	}
+	caps, err := newCapabilityAPI(a.d).pageFacts(ctx, ns, rows)
+	if err != nil {
+		return nil, err
+	}
+	out := &playbookMemberFacts{caps: caps, rows: make([][]*store.CapabilityVersion, len(groups))}
+	for i := range latest {
+		names := make([]string, 0, len(latest[i]))
+		for name := range latest[i] {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if row := resolved[store.FormatRef(name, latest[i][name])]; row != nil {
+				out.rows[i] = append(out.rows[i], row)
+			}
+		}
+	}
+	return out, nil
+}
+
 // memberConditions 把成员能力的四条 condition 聚合成包级的四条（playbook.md §6.1）。
 //
 // 输入是反查出来的成员行（groups[].capabilities = "name@version"）；同名能力取最高版本那一行（更早的行是安装历史，不是当前成员）。逐行调用能力自己的 status 派生（与 GET capability 同源，不另写一套判定），再按 type 归并：
 // 任一成员 False ⇒ 该 type False；reason/message 取第一个失败成员；members = 失败成员名；同时给出
 // items[].state 需要的 "no_node"（该能力的 NodesAvailable 不为 True）—— 词表沿用 playbook.md §6.1（ok / no_node），不新造第三套。
-func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
-	groups []store.PlaybookInstallGroup) ([]playbookCondition, map[string]string) {
+func (a *playbookAPI) memberConditions(ctx context.Context, facts *capabilityFacts,
+	rows []*store.CapabilityVersion) ([]playbookCondition, map[string]string) {
 	type tally struct {
 		total, failed   int
 		reason, message string
@@ -726,19 +807,8 @@ func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
 	tallies := map[string]*tally{}
 	capStates := map[string]string{}
 	caps := newCapabilityAPI(a.d)
-	// 同名能力有多行（升级只加不删旧行）：只聚合最高版本，否则老版本行的 next 指着已删能力时整个包永远 NotFound（#907）。
-	latest := capabilityLatestVersionByName(groups)
-	names := make([]string, 0, len(latest))
-	for name := range latest {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		row, err := a.d.DB.GetCapability(ctx, ns, name, latest[name])
-		if err != nil {
-			continue
-		}
-		view, err := caps.statusFor(ctx, row)
+	for _, row := range rows {
+		view, err := caps.statusForFacts(ctx, facts, row)
 		if err != nil {
 			continue
 		}
@@ -750,7 +820,7 @@ func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
 			}
 			slot.total++
 			if c.Type == protocol.ConditionNodesAvailable && c.Status != protocol.ConditionStatusTrue {
-				capStates[name] = playbookItemStateNoNode
+				capStates[row.Name] = playbookItemStateNoNode
 			}
 			if c.Status == protocol.ConditionStatusTrue {
 				continue
@@ -759,7 +829,7 @@ func (a *playbookAPI) memberConditions(ctx context.Context, ns string,
 			if slot.failed == 1 {
 				slot.reason, slot.message = c.Reason, c.Message
 			}
-			slot.members = append(slot.members, name)
+			slot.members = append(slot.members, row.Name)
 		}
 	}
 	out := make([]playbookCondition, 0, len(playbookConditionOrder))

@@ -68,6 +68,7 @@ export const FULL_SURFACES = [
 	{ glob: "cmd/devseed/**", why: "每个套件都用 devseed 播种身份/Key" },
 	{ glob: "go.mod", why: "依赖图变了，无法局部判定" },
 	{ glob: "go.sum", why: "依赖图变了，无法局部判定" },
+	{ glob: "scripts/build-version.sh", why: "e2e 三个二进制的版本注入面（#960）：无法局部判定" },
 ];
 
 /** 逐套件映射面。`why` 写的是「为什么是这些面」，不是复述页面名。 */

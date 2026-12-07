@@ -1017,3 +1017,8 @@ CREATE INDEX idx_namespace_secret_audit_ns
 -- +migration 34 user_bootstrap_only
 -- #890：零因子账户的首个凭据只能仅凭会话自举；不记住它，退出重登后「凭据早于会话」就过得了复核。
 ALTER TABLE users ADD COLUMN bootstrap_only INTEGER NOT NULL DEFAULT 0;
+
+-- +migration 35 event_created_index
+-- #953：events 的保留期删除取的是**全局**最老的 N 行，idx_events_retention 的前导列帮不到这个排序
+-- （实测 SCAN e + USE TEMP B-TREE FOR ORDER BY），每批代价 ∝ 表总行数且全程持写锁。
+CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at);

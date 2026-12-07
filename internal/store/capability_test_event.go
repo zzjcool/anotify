@@ -58,8 +58,8 @@ type CapabilityTestReceipt struct {
 //  3. 任务的 capability/version/digest 必须等于入参（防止调用方拼错一行造成
 //     「回执说 A、任务跑 B」）。
 func (d *DB) AcceptTestEvent(ctx context.Context, in CapabilityTestInputs) (*CapabilityTestReceipt, error) {
-	if in.NamespaceID == "" || in.NamespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(in.NamespaceID); err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(in.Capability) == "" {
 		return nil, fmt.Errorf("accept test event: empty capability")
@@ -137,7 +137,7 @@ func (d *DB) AcceptTestEvent(ctx context.Context, in CapabilityTestInputs) (*Cap
 	var retv0 *CapabilityTestReceipt
 	if err := d.writeTx(ctx, "accept test event", func(ex txExec) error {
 		var err error
-		if err := requireNamespaceOn(ctx, ex, in.NamespaceID); err != nil {
+		if err := requireNamespaceExistsOn(ctx, ex, in.NamespaceID); err != nil {
 			return err
 		}
 

@@ -368,6 +368,26 @@ func (d *DB) GetNode(ctx context.Context, nodeID string) (*Node, error) {
 	return scanNodeRow(rows)
 }
 
+func (d *DB) NodeNames(ctx context.Context) (map[string]string, error) {
+	rows, err := d.queryContext(ctx, `SELECT id, name FROM nodes`)
+	if err != nil {
+		return nil, fmt.Errorf("node names: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("node names: %w", err)
+		}
+		out[id] = name
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("node names: %w", err)
+	}
+	return out, nil
+}
+
 // GetNodeByName 按集群内唯一名取节点；未命中返回 ErrNotFound。
 func (d *DB) GetNodeByName(ctx context.Context, name string) (*Node, error) {
 	if strings.TrimSpace(name) == "" {
@@ -999,16 +1019,58 @@ func (d *DB) ListInstances(ctx context.Context, nodeID string) ([]*NodeInstance,
 	defer rows.Close()
 	out := []*NodeInstance{}
 	for rows.Next() {
-		var in NodeInstance
-		var alive int
-		if err := rows.Scan(&in.ID, &in.NodeID, &in.Slot,
-			&in.BusyTask, &in.BusyAttempt, &in.BusyLeaseID, &alive, &in.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan instance: %w", err)
+		in, serr := scanInstanceRow(rows)
+		if serr != nil {
+			return nil, serr
 		}
-		in.Alive = alive != 0
-		out = append(out, &in)
+		out = append(out, in)
 	}
 	return out, rows.Err()
+}
+
+func (d *DB) ListInstancesByNodes(ctx context.Context, nodeIDs []string) (map[string][]*NodeInstance, error) {
+	out := make(map[string][]*NodeInstance, len(nodeIDs))
+	args := make([]any, 0, len(nodeIDs))
+	for _, id := range nodeIDs {
+		if _, seen := out[id]; seen {
+			continue
+		}
+		out[id] = []*NodeInstance{}
+		args = append(args, id)
+	}
+	if len(args) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+	rows, err := d.queryContext(ctx,
+		`SELECT id, node_id, slot, busy_task, busy_attempt, busy_lease_id, alive, updated_at
+		 FROM node_instances WHERE node_id IN (`+placeholders+`) ORDER BY node_id, slot`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list instances: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		in, serr := scanInstanceRow(rows)
+		if serr != nil {
+			return nil, serr
+		}
+		out[in.NodeID] = append(out[in.NodeID], in)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list instances: %w", err)
+	}
+	return out, nil
+}
+
+func scanInstanceRow(row scanner) (*NodeInstance, error) {
+	var in NodeInstance
+	var alive int
+	if err := row.Scan(&in.ID, &in.NodeID, &in.Slot,
+		&in.BusyTask, &in.BusyAttempt, &in.BusyLeaseID, &alive, &in.UpdatedAt); err != nil {
+		return nil, fmt.Errorf("scan instance: %w", err)
+	}
+	in.Alive = alive != 0
+	return &in, nil
 }
 
 // FreeSlotsByNode 一次查出多个节点的空闲槽位数（LEFT JOIN：没申报槽位的节点给 0）。
@@ -1680,8 +1742,8 @@ type nodeConfigSnapshot struct {
 // ConfigPending / NotDeployed / CommandMissing / ValueMissing）。没有节点时 map 为空，
 // 调用方按 NoMatchingNode 处理。**无候选不是 error**：它是正常的派发结果。
 func (d *DB) EligibleNodes(ctx context.Context, namespaceID string, spec artifact.Spec, digest string) ([]*Node, map[string]string, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, nil, err
 	}
 	if strings.TrimSpace(digest) == "" {
 		return nil, nil, fmt.Errorf("eligible nodes: empty digest")
@@ -1723,8 +1785,8 @@ func (d *DB) EligibleNodesForTask(ctx context.Context, t *Task) ([]*Node, map[st
 	if t == nil {
 		return nil, nil, fmt.Errorf("eligible nodes for task: nil task")
 	}
-	if t.NamespaceID == "" || t.NamespaceID == AllNamespaces {
-		return nil, nil, ErrNamespaceRequired
+	if err := requireNamespace(t.NamespaceID); err != nil {
+		return nil, nil, err
 	}
 	namespaceName, err := d.namespaceSlug(ctx, t.NamespaceID)
 	if err != nil {
@@ -1759,8 +1821,8 @@ func (d *DB) EligibleNodesForTask(ctx context.Context, t *Task) ([]*Node, map[st
 // 现场症状：控制台「没有候选节点；不选也能提交（由服务端决定）」，提交回 200 但
 // deployed: []，能力永远停在 NotDeployed。
 func (d *DB) DeployCandidateNodes(ctx context.Context, namespaceID string) ([]*Node, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	namespaceName, err := d.namespaceSlug(ctx, namespaceID)
 	if err != nil {
@@ -1867,119 +1929,15 @@ func (d *DB) namespaceVarsQueried(ctx context.Context, namespaceID string) (map[
 // 判定本身只有这一份实现——否则「能派发」与「孤儿」会给出两个互相矛盾的答案。
 func (d *DB) nodeEligibility(ctx context.Context, namespaceID, namespaceName string, nsVars map[string]string,
 	capName string, capVersion int, spec artifact.Spec, digest string) ([]*Node, map[string]string, error) {
-	// 只读路径**不**开事务：DSN 是 `_txlock=immediate`，读事务会先拿写锁，
-	// 把并发派发串行化。这里每条查询各自读最新快照——最坏情况只是某个 reason
-	// 用到了另一秒的配置，不会伪造出「可派发」（保守方向的偏差）。
-
-	// ④ 全部节点（集群级：没有「本 ns 的节点」这种过滤，判定交给逐节点 reason）。
-	nodes := []*Node{}
-	rows, err := d.queryContext(ctx, `SELECT `+nodeColumns+` FROM nodes ORDER BY name, id`)
+	facts, err := d.loadNodeFacts(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("eligible nodes: list nodes: %w", err)
+		return nil, nil, err
 	}
-	for rows.Next() {
-		n, serr := scanNodeRow(rows)
-		if serr != nil {
-			rows.Close()
-			return nil, nil, serr
-		}
-		nodes = append(nodes, n)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, nil, fmt.Errorf("eligible nodes: iterate nodes: %w", err)
-	}
-	rows.Close()
-
-	// ⑤ 逐节点配置快照（一次读完，避免 N+1）。
-	configs := map[string]nodeConfigSnapshot{}
-	crows, err := d.queryContext(ctx,
-		`SELECT node_id, namespaces, vars, local_vars, revision, applied_revision
-		   FROM node_configs`)
+	deployed, err := d.deployedNodeIDs(ctx, namespaceID, []string{digest})
 	if err != nil {
-		return nil, nil, fmt.Errorf("eligible nodes: read node configs: %w", err)
+		return nil, nil, err
 	}
-	for crows.Next() {
-		var (
-			nodeID, rawNamespaces, rawVars, rawLocalVars string
-			revision, appliedRevision                    int64
-		)
-		if err := crows.Scan(&nodeID, &rawNamespaces, &rawVars, &rawLocalVars,
-			&revision, &appliedRevision); err != nil {
-			crows.Close()
-			return nil, nil, fmt.Errorf("eligible nodes: scan node config: %w", err)
-		}
-		snap := nodeConfigSnapshot{revision: revision, appliedRevision: appliedRevision}
-		if snap.namespaces, err = decodeStringList(rawNamespaces); err != nil {
-			crows.Close()
-			return nil, nil, fmt.Errorf("eligible nodes: %w", err)
-		}
-		if snap.vars, err = decodeStringMap(rawVars); err != nil {
-			crows.Close()
-			return nil, nil, fmt.Errorf("eligible nodes: %w", err)
-		}
-		if snap.localVars, err = decodeStringMap(rawLocalVars); err != nil {
-			crows.Close()
-			return nil, nil, fmt.Errorf("eligible nodes: %w", err)
-		}
-		configs[nodeID] = snap
-	}
-	if err := crows.Err(); err != nil {
-		crows.Close()
-		return nil, nil, fmt.Errorf("eligible nodes: iterate node configs: %w", err)
-	}
-	crows.Close()
-
-	// ⑥ 部署事实：哪些节点持有这个 digest（state=applied 才算「持有」）。
-	//
-	// **pending 不算候选**（G1-4 实现裁决）：pending 的含义是「中枢希望这台机器持有，
-	// 但还没收到确认」——此时节点上多半还没有这份字节，派过去只会换来一次注定失败的
-	// 执行（消耗的是有限的 attempt 预算，且对非幂等能力是永久损失）。
-	// 正确顺序是：deploy 收敛成 applied → 下一轮 EligibleNodes 自然把该节点纳入候选。
-	// `state=local` 是 v3 的历史态，v4 不再产生；旧行按 pending 处理（下一次对账会收敛）。
-	//
-	// digest 取**能力行**（deploymentDigestSQL）：deployments.digest 是建行时的副本（审计用），
-	// 对账、重推、回执校验都按能力行走——派发这里读副本就会与它们分叉（#797 review）。
-	deployed := map[string]bool{}
-	drows, err := d.queryContext(ctx,
-		`SELECT d.node_id FROM deployments d
-		   JOIN capability_versions c ON c.id = d.capability_id
-		  WHERE d.namespace_id = ? AND `+deploymentDigestSQL+` = ? AND d.state = ?`,
-		namespaceID, digest, DeploymentApplied)
-	if err != nil {
-		return nil, nil, fmt.Errorf("eligible nodes: read deployments: %w", err)
-	}
-	for drows.Next() {
-		var nodeID string
-		if err := drows.Scan(&nodeID); err != nil {
-			drows.Close()
-			return nil, nil, fmt.Errorf("eligible nodes: scan deployment: %w", err)
-		}
-		deployed[nodeID] = true
-	}
-	if err := drows.Err(); err != nil {
-		drows.Close()
-		return nil, nil, fmt.Errorf("eligible nodes: iterate deployments: %w", err)
-	}
-	drows.Close()
-
-	eligible := []*Node{}
-	reasons := make(map[string]string, len(nodes))
-	for _, n := range nodes {
-		cfg, hasCfg := configs[n.ID]
-		if !hasCfg {
-			cfg = nodeConfigSnapshot{
-				namespaces: []string{},
-				vars:       map[string]string{},
-				localVars:  map[string]string{},
-			}
-		}
-		reason := nodeIneligibilityReason(n, cfg, nsVars, namespaceName, deployed[n.ID], capName, capVersion, spec)
-		reasons[n.ID] = reason
-		if reason == "" {
-			eligible = append(eligible, n)
-		}
-	}
+	eligible, reasons := facts.evaluate(namespaceName, nsVars, deployed[digest], capName, capVersion, spec)
 	return eligible, reasons, nil
 }
 

@@ -25,8 +25,8 @@ var ErrOffline = errors.New("hub: 与中枢的连接不可用")
 // 预检不新增超时 flag：`anode serve --check` 用固定的 10s ctx deadline，到期即此错误。
 var ErrCheckTimeout = errors.New("hub: 预检未在期限内收到 welcome")
 
-// defaultReadLimit 是下行帧读上限（与协议 1 MiB 软上限留余量）。
-const defaultReadLimit = 4 << 20
+// nodeDownlinkReadLimit 是下行帧读上限（4 × 协议软上限，与投递上限无关；调小会让合法帧读越界，#919）。
+const nodeDownlinkReadLimit = 4 * protocol.FrameSoftLimit
 
 // writeTimeout 是单帧写超时（慢网络不阻塞其它发送方无限期）。
 const writeTimeout = 10 * time.Second
@@ -163,7 +163,7 @@ func Check(ctx context.Context, serverURL, token string, hello protocol.HelloFra
 	}
 	// 一次性预检：不做优雅关闭（Close 会等对端回 close 帧，最多 5s；预检拿到答案就退出）。
 	defer conn.CloseNow()
-	conn.SetReadLimit(defaultReadLimit)
+	conn.SetReadLimit(nodeDownlinkReadLimit)
 	if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
 		return checkContextErr(ctx, fmt.Errorf("hub: 预检写 hello: %w", err))
 	}
@@ -319,7 +319,7 @@ func (c *Client) runSession(ctx context.Context) error {
 	defer conn.Close(websocket.StatusNormalClosure, "anode session end")
 	limit := c.ReadLimit
 	if limit <= 0 {
-		limit = defaultReadLimit
+		limit = nodeDownlinkReadLimit
 	}
 	conn.SetReadLimit(limit)
 	c.setConn(conn)

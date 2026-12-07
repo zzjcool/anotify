@@ -12,6 +12,7 @@ import (
 
 	"log/slog"
 
+	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 )
@@ -44,6 +45,10 @@ type Poller struct {
 	mu       sync.Mutex
 	inflight map[string]struct{}
 	warned   map[string]struct{}
+
+	roundsMu sync.Mutex
+	draining bool
+	rounds   sync.WaitGroup
 }
 
 type pollLease struct {
@@ -97,6 +102,9 @@ func defaultResolver(ctx context.Context, host string) ([]net.IP, error) {
 	return out, nil
 }
 
+// Run 是轮次的所有者：ctx 取消后先 drainRounds 再返回（#948）。轮次尾部的租约释放走
+// context.WithoutCancel，Run 一提前返回，WaitBackground 就放行 db.Close()，那笔写会撞上
+// `sql: database is closed`，租约留在未来 ⇒ 重启后该源在 TimeoutMs+60s 内静默停更。
 func (r *Poller) Run(ctx context.Context, tick time.Duration) error {
 	if tick <= 0 {
 		tick = PollDefaultTick
@@ -106,6 +114,7 @@ func (r *Poller) Run(ctx context.Context, tick time.Duration) error {
 	for {
 		select {
 		case <-ctx.Done():
+			r.drainRounds()
 			return nil
 		case <-timer.C:
 			if _, err := r.Sweep(ctx); err != nil {
@@ -113,6 +122,23 @@ func (r *Poller) Run(ctx context.Context, tick time.Duration) error {
 			}
 		}
 	}
+}
+
+func (r *Poller) drainRounds() {
+	r.roundsMu.Lock()
+	r.draining = true
+	r.roundsMu.Unlock()
+	r.rounds.Wait()
+}
+
+func (r *Poller) enterRound() bool {
+	r.roundsMu.Lock()
+	defer r.roundsMu.Unlock()
+	if r.draining {
+		return false
+	}
+	r.rounds.Add(1)
+	return true
 }
 
 // Sweep 取到点的 poll 源逐个起 goroutine：tick 不被慢源卡住，卡住的下个 tick 记 skippedOverlaps。
@@ -133,14 +159,24 @@ func (r *Poller) Sweep(ctx context.Context) (int, error) {
 			r.skip(ctx, src)
 			continue
 		}
+		if !r.enterRound() {
+			r.done(src.ID)
+			r.release(ctx, src, lease)
+			continue
+		}
 		started++
-		go func(src *store.Source, lease *pollLease) {
-			defer r.done(src.ID)
-			defer r.release(ctx, src, lease)
-			r.round(ctx, src, lease)
-		}(src, lease)
+		go r.runRound(ctx, src, lease)
 	}
 	return started, nil
+}
+
+func (r *Poller) runRound(ctx context.Context, src *store.Source, lease *pollLease) {
+	defer r.rounds.Done()
+	logging.RunGuarded(r.log, "poll.round", func() {
+		defer r.done(src.ID)
+		defer r.release(ctx, src, lease)
+		r.round(ctx, src, lease)
+	})
 }
 
 func (r *Poller) skip(ctx context.Context, src *store.Source) {

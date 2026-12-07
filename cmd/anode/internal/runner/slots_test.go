@@ -338,7 +338,7 @@ func TestRecoverKeepsBusyWhenPGIDAlive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start sleep: %v", err)
 	}
-	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _, _ = cmd.Process.Wait() }()
+	defer func() { signalGroup(cmd.Process.Pid, syscall.SIGKILL); _, _ = cmd.Process.Wait() }()
 	if err := rec.SetPGID(cmd.Process.Pid); err != nil {
 		t.Fatalf("SetPGID: %v", err)
 	}

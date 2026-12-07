@@ -83,6 +83,28 @@ const (
 	ReasonArtifactUploadFailed = "artifact_upload_failed"
 )
 
+const (
+	// ArtifactErrUnauthorized 是节点身份或 attempt 授权不成立（401，终止不重试）。
+	ArtifactErrUnauthorized = "unauthorized"
+	// ArtifactErrForbidden 是本次上传被授权判定拒绝（403，终止不重试）。
+	ArtifactErrForbidden = "forbidden"
+	// ArtifactErrUploadUnavailable 是中枢没配置托管目录（503，可重试的运维事实）。
+	ArtifactErrUploadUnavailable = "artifact_upload_unavailable"
+	// ArtifactErrInternal 是未被 A1 封闭集合覆盖的内部错误（500）。
+	ArtifactErrInternal = "internal"
+)
+
+// ArtifactUploadErrorCodes 返回上传错误体的全部码（拷贝，调用方可安全修改）。
+//
+// A1 四码之外的四个（身份 / 运维 / 内部）由中枢侧产生同一张表，字符串只在这里定义一次：
+// 两侧各写一份就会漂（节点只认 A1 四码，中枢多出 403/503/500）。
+func ArtifactUploadErrorCodes() []string {
+	return []string{
+		ArtifactErrPathInvalid, ArtifactErrHashMismatch, ArtifactErrTooLarge, ArtifactErrConflict,
+		ArtifactErrUnauthorized, ArtifactErrForbidden, ArtifactErrUploadUnavailable, ArtifactErrInternal,
+	}
+}
+
 // ArtifactUploadResponse 是上传成功（200/201）的响应文档。
 //
 // 没有新资源 kind、没有 wrapper：它只是这次上传动作的确认，字段必须与请求对齐。

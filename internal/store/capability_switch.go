@@ -82,10 +82,37 @@ type CapabilityAuditInput struct {
 //
 // **没有行 = enabled**：返回 Enabled=true 且不写行（读路径不写库）。
 func (d *DB) GetCapabilitySwitch(ctx context.Context, namespaceID, name string) (*CapabilitySwitch, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	return getCapabilitySwitchOn(ctx, d, namespaceID, name)
+}
+
+func (d *DB) CapabilitySwitches(ctx context.Context, namespaceID string) (map[string]*CapabilitySwitch, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
+	rows, err := d.queryContext(ctx,
+		`SELECT name, enabled, reason, updated_at, updated_by
+		   FROM capability_switches WHERE namespace_id = ?`, namespaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list capability switches: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]*CapabilitySwitch{}
+	for rows.Next() {
+		sw := &CapabilitySwitch{NamespaceID: namespaceID, Enabled: true}
+		var enabled int
+		if err := rows.Scan(&sw.Name, &enabled, &sw.Reason, &sw.UpdatedAt, &sw.UpdatedBy); err != nil {
+			return nil, fmt.Errorf("list capability switches: %w", err)
+		}
+		sw.Enabled = enabled != 0
+		out[sw.Name] = sw
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list capability switches: %w", err)
+	}
+	return out, nil
 }
 
 // IsCapabilityEnabled 是闸门用的便捷读：无行 → (true, nil)。
@@ -121,8 +148,8 @@ func getCapabilitySwitchOn(ctx context.Context, ex queryExec, namespaceID, name 
 // 而 reason/updated_at/updated_by 每次覆盖（= 最近一次操作是谁、为什么）。
 // 不套 CAS（动作 POST，与 deploy 一致）：两个管理员同时按 = 最后写赢，两条审计都留。
 func (d *DB) SetCapabilitySwitch(ctx context.Context, in CapabilitySwitchInput) (*CapabilitySwitch, error) {
-	if in.NamespaceID == "" || in.NamespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(in.NamespaceID); err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(in.Name) == "" {
 		return nil, fmt.Errorf("set capability switch: empty name")
@@ -141,7 +168,7 @@ func (d *DB) SetCapabilitySwitch(ctx context.Context, in CapabilitySwitchInput) 
 
 	var retv0 *CapabilitySwitch
 	if err := d.writeTx(ctx, "set capability switch", func(ex txExec) error {
-		if err := requireNamespaceOn(ctx, ex, in.NamespaceID); err != nil {
+		if err := requireNamespaceExistsOn(ctx, ex, in.NamespaceID); err != nil {
 			return err
 		}
 
@@ -181,8 +208,8 @@ func (d *DB) SetCapabilitySwitch(ctx context.Context, in CapabilitySwitchInput) 
 
 // AppendCapabilityAudit 追加一条审计（独立事务；试跑路径在事件事务内直接调 on 版本）。
 func (d *DB) AppendCapabilityAudit(ctx context.Context, in CapabilityAuditInput) (*CapabilityAuditEntry, error) {
-	if in.NamespaceID == "" || in.NamespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(in.NamespaceID); err != nil {
+		return nil, err
 	}
 	if in.Now == 0 {
 		in.Now = Now()
@@ -230,8 +257,8 @@ func appendCapabilityAuditOn(ctx context.Context, ex queryExec, in CapabilityAud
 
 // ListCapabilityAudit 读某能力的最近操作（created_at DESC, id DESC；空列表 []）。
 func (d *DB) ListCapabilityAudit(ctx context.Context, namespaceID, name string, limit int) ([]*CapabilityAuditEntry, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	if limit <= 0 {
 		limit = CapabilityAuditDefaultLimit
@@ -288,7 +315,7 @@ func marshalAuditDetail(v map[string]any) (json.RawMessage, error) {
 }
 
 // requireNamespaceOn 在事务内确认 namespace 存在（不存在 → ErrNamespaceNotFound）。
-func requireNamespaceOn(ctx context.Context, ex queryExec, namespaceID string) error {
+func requireNamespaceExistsOn(ctx context.Context, ex queryExec, namespaceID string) error {
 	var slug string
 	err := ex.queryRowContext(ctx, `SELECT slug FROM namespaces WHERE id = ?`, namespaceID).Scan(&slug)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -79,6 +79,7 @@ func (e *nsTestEnv) do(method, path string, body any, cookie *http.Cookie) *http
 func (e *nsTestEnv) doRaw(method, path string, body io.Reader, cookie *http.Cookie) *httptest.ResponseRecorder {
 	e.t.Helper()
 	req := httptest.NewRequest(method, path, body)
+	req.Header.Set("Content-Type", "application/json")
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -10,10 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
+	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/server"
+	"github.com/zzjcool/anotify/internal/store"
 )
 
-func newServeTestApp(t *testing.T) (context.Context, context.CancelFunc, *server.App) {
+func newServeTestApp(t *testing.T) (context.Context, context.CancelFunc, *server.App, string) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := server.FromEnv()
@@ -36,7 +41,7 @@ func newServeTestApp(t *testing.T) (context.Context, context.CancelFunc, *server
 		app.WaitBackground()
 		app.DB.Close()
 	})
-	return ctx, cancel, app
+	return ctx, cancel, app, cfg.DBPath
 }
 
 // TestServeShutsDownInContractOrder 钉住生产入口的优雅停机（#806）：ctx 取消后 serve 先关
@@ -48,7 +53,7 @@ func newServeTestApp(t *testing.T) (context.Context, context.CancelFunc, *server
 // listener 由测试自己创建，内核先接住连接：那次 /health 请求同时证明 serve 真的在服务，
 // 所以不需要任何「等就绪」的 sleep。sigCtx 就是信号源：取消它等于收到 SIGTERM（与 app ctx 分开，#806 review）。
 func TestServeShutsDownInContractOrder(t *testing.T) {
-	ctx, cancel, app := newServeTestApp(t)
+	ctx, cancel, app, _ := newServeTestApp(t)
 	sigCtx, sigStop := context.WithCancel(context.Background())
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -108,7 +113,7 @@ func TestServeShutsDownInContractOrder(t *testing.T) {
 // TestServeStopsBackgroundWhenServeFails 覆盖入口自己出错的那条路：ctx 还没取消时 serve
 // 也必须 cancel → WaitBackground → 关库，否则它就在「等一个永远不会结束的后台循环」上挂死。
 func TestServeStopsBackgroundWhenServeFails(t *testing.T) {
-	ctx, cancel, app := newServeTestApp(t)
+	ctx, cancel, app, _ := newServeTestApp(t)
 	sigCtx, sigCancel := context.WithCancel(context.Background())
 	defer sigCancel()
 
@@ -143,7 +148,7 @@ func TestServeStopsBackgroundWhenServeFails(t *testing.T) {
 // 在途请求还挂着、Shutdown 尚未返回时，后台 ctx 必须仍然活着；只有入口收尾完成才 cancel。
 // 变异取证：把 cancel() 提到 srv.Shutdown 之前，本用例会在「Shutdown 期间后台 ctx 已取消」处红。
 func TestServeKeepsAppContextAliveUntilShutdown(t *testing.T) {
-	appCtx, cancel, app := newServeTestApp(t)
+	appCtx, cancel, app, _ := newServeTestApp(t)
 	sigCtx, sigStop := context.WithCancel(context.Background())
 
 	entered := make(chan struct{})
@@ -211,5 +216,115 @@ func TestServeKeepsAppContextAliveUntilShutdown(t *testing.T) {
 
 	if appCtx.Err() == nil {
 		t.Fatal("serve 返回后后台 ctx 仍未取消：后台循环不会被收尾")
+	}
+}
+
+// TestShutdownWaitsForHijackedSessions 钉住 #948 的收尾缺口：http.Server.Shutdown 不等被
+// hijack 的节点 WS 连接，而会话的 detach（MarkNodeOffline / MarkInstancesDead）写在那些
+// 连接自己的 handler goroutine 里。serve 必须在下一条之前等它们退完：
+// Shutdown → WaitSessions → cancel → WaitBackground → db.Close。
+//
+// 判据是「库已关之后重开同一文件」：节点行必须已经 offline、槽位必须已经不是 alive。
+// 变异取证：把 WaitSessions 从 serve 拿掉，节点行会停在 online（甚至只剩一半写），
+// 而进程侧看起来一切正常 —— 重启后该节点再也派不出任务。
+func TestShutdownWaitsForHijackedSessions(t *testing.T) {
+	_, cancel, app, dbPath := newServeTestApp(t)
+	sigCtx, sigStop := context.WithCancel(context.Background())
+	defer sigStop()
+
+	slot := 0
+	node := &store.Node{
+		Name: "shutdown-node", MaxInstances: 4, MaxConcurrency: 2,
+		DeclaredNamespaces: []string{"*"},
+	}
+	token, err := app.DB.CreateNode(context.Background(), node)
+	if err != nil {
+		t.Fatalf("建节点: %v", err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+
+	done := make(chan error, 1)
+	go func() { done <- serve(sigCtx, cancel, app, ln) }()
+
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dialCancel()
+	conn, _, err := websocket.Dial(dialCtx, "ws://"+addr+"/v1/node/stream", nil)
+	if err != nil {
+		t.Fatalf("拨号节点通道: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+
+	data, err := protocol.Encode(&protocol.HelloFrame{
+		Type: protocol.FrameHello, Name: node.Name, Token: token,
+		Namespaces: []string{"*"},
+		Instances:  []protocol.HelloInstance{{Slot: &slot}},
+	})
+	if err != nil {
+		t.Fatalf("编码 hello: %v", err)
+	}
+	if err := conn.Write(dialCtx, websocket.MessageText, data); err != nil {
+		t.Fatalf("写 hello: %v", err)
+	}
+	readCtx, readCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_, raw, err := conn.Read(readCtx)
+	readCancel()
+	if err != nil {
+		t.Fatalf("没有收到 welcome: %v", err)
+	}
+	if frame, derr := protocol.Decode(raw); derr != nil {
+		t.Fatalf("解码首帧: %v", derr)
+	} else if _, ok := frame.(*protocol.WelcomeFrame); !ok {
+		t.Fatalf("hello 之后应收到 welcome，得到 %T", frame)
+	}
+
+	sigStop()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve 返回 %v，want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("收到信号后 serve 没有返回：WaitSessions 没把会话收干净")
+	}
+
+	reopenCtx, reopenCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer reopenCancel()
+	reopened, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("重开库: %v", err)
+	}
+	defer reopened.Close()
+
+	got, err := reopened.GetNodeByName(reopenCtx, node.Name)
+	if err != nil {
+		t.Fatalf("回读节点: %v", err)
+	}
+	if got.Status != store.NodeStatusOffline {
+		t.Fatalf("serve 返回（库已关）后节点状态 = %q，want offline：detach 的写没有落在 db.Close() 之前", got.Status)
+	}
+	instances, err := reopened.ListInstances(reopenCtx, got.ID)
+	if err != nil {
+		t.Fatalf("回读槽位: %v", err)
+	}
+	if len(instances) == 0 {
+		t.Fatal("hello 申报的槽位没有落库：本用例没有测到 MarkInstancesDead")
+	}
+	for _, inst := range instances {
+		if inst.Alive {
+			t.Fatalf("serve 返回（库已关）后槽位 %d 仍 alive：MarkInstancesDead 没落库", inst.Slot)
+		}
+	}
+
+	cutCtx, cutCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cutCancel()
+	if _, _, err := conn.Read(cutCtx); err == nil {
+		t.Fatal("serve 返回后节点连接仍可读：WaitSessions 没有切断它")
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("读回的是超时而不是被切断：WaitSessions 没有关这条连接")
 	}
 }

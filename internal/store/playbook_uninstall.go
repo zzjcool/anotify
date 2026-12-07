@@ -79,8 +79,8 @@ func (d *DB) UninstallPlaybookRelease(ctx context.Context, namespaceID, slug, re
 
 // UninstallPlaybookReleaseWithOptions 与 UninstallPlaybookRelease 同语义，opts 可跳过在途任务保护（#803）。
 func (d *DB) UninstallPlaybookReleaseWithOptions(ctx context.Context, namespaceID, slug, release, pinInstallID string, opts PlaybookUninstallOptions) (*PlaybookUninstallResult, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	slug = strings.TrimSpace(slug)
 	if slug == "" {

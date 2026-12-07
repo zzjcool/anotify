@@ -211,6 +211,56 @@ func decodeStatus(t *testing.T, raw []byte) statusDoc {
 
 // ---------- ① 回执形状 ----------
 
+func TestEventIngressBodyTransportContract(t *testing.T) {
+	f := newEventIngressFixture(t)
+	postRaw := func(t *testing.T, body io.Reader, contentType string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, f.server.URL+"/v1/namespaces/"+f.nsID+"/events", body)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+f.apiKey)
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("do request: %v", err)
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		return resp.StatusCode, raw
+	}
+
+	over := `{"source":"manual-1","payload":{"x":"` + strings.Repeat("z", sourcespec.DefaultWebhookMaxBodyBytes) + `"}}`
+	code, raw := postRaw(t, strings.NewReader(over), "application/json")
+	if code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("超 %d 字节期望 413，得到 %d：%s", sourcespec.DefaultWebhookMaxBodyBytes, code, raw)
+	}
+	if st := decodeStatus(t, raw); st.Reason != reasonBadRequest || st.Message != "request body is too large" {
+		t.Fatalf("超限 Status = %+v，want reason=BadRequest message=request body is too large", st)
+	}
+
+	code, raw = postRaw(t, strings.NewReader(`{"source":"manual-1"}`), "text/plain")
+	if code != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain 期望 415，得到 %d：%s", code, raw)
+	}
+	if st := decodeStatus(t, raw); st.Reason != reasonBadRequest {
+		t.Fatalf("415 reason = %q，want %q", st.Reason, reasonBadRequest)
+	}
+
+	code, raw = postRaw(t, io.NopCloser(bytes.NewReader(nil)), "")
+	if code != http.StatusBadRequest {
+		t.Fatalf("chunked 空 body 期望 400（不是 415），得到 %d：%s", code, raw)
+	}
+	if st := decodeStatus(t, raw); st.Reason != reasonBadRequest {
+		t.Fatalf("空体 reason = %q，want %q", st.Reason, reasonBadRequest)
+	}
+}
+
 // TestEventIngressReceipt 成功回执：W6 五个字段齐全、tasks 一条、空列表是 [] 不是 null。
 func TestEventIngressReceipt(t *testing.T) {
 	f := newEventIngressFixture(t)

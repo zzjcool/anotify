@@ -637,7 +637,7 @@ func (a *sourceAPI) hook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 定位到源之后才读原始字节：签名就是它；上限按该源配置（缺省 4 MiB，只能调小）。
-	raw, err := srcReadBody(r, source.HookBodyLimit(src))
+	raw, err := readBody(r, source.HookBodyLimit(src))
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -1142,8 +1142,6 @@ func srcPreviewDocOf(preview *source.Preview) srcPreviewDoc {
 	return doc
 }
 
-// ---------- 请求体解码小工具 ----------
-
 // srcPayloadBody 是 fire / 已保存源 dry-run 的请求体（`payload` 可省）。`type` 只对 dry-run
 // 有意义（match 求值用；缺省 = 源名）；fire 忽略它——手动触发的事件类型恒为源名（§5）。
 type srcPayloadBody struct {
@@ -1162,7 +1160,7 @@ type srcInlinePreviewBody struct {
 // 空 body 合法（payload 可省 → 用源配置的打底值）。strict=true 时未知字段 →
 // 400 unknown_field（我们自己的写请求）；strict=false 只要求是合法 JSON（外部投递）。
 func srcDecodeAction(r *http.Request, dst any, limit int64, strict bool) error {
-	raw, err := srcReadBody(r, limit)
+	raw, err := readJSONBody(r, limit)
 	if err != nil {
 		return err
 	}
@@ -1188,23 +1186,6 @@ func srcDecodeJSON(raw []byte, dst any, strict bool) error {
 		return errStatus(http.StatusBadRequest, reasonBadRequest, "unexpected trailing JSON value")
 	}
 	return nil
-}
-
-// srcReadBody 读请求体并夹上限：用 io.LimitReader 而不是 http.MaxBytesReader —— 这里要的是
-// 一个**确定的** 413，而不是让读错误在解码层变成一句不分尺寸的 400。
-func srcReadBody(r *http.Request, limit int64) ([]byte, error) {
-	if r == nil || r.Body == nil {
-		return nil, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
-	_ = r.Body.Close()
-	if err != nil {
-		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
-	}
-	if int64(len(raw)) > limit {
-		return nil, errStatus(http.StatusRequestEntityTooLarge, reasonBadRequest, "request body is too large")
-	}
-	return raw, nil
 }
 
 // srcPathName 取路径里的 {name}（去空白；空值在 store 侧一律 404）。

@@ -59,7 +59,7 @@ func TestRecoverLeavesForeignProcessGroupAlone(t *testing.T) {
 		t.Fatalf("start sleep: %v", err)
 	}
 	pgid := cmd.Process.Pid
-	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
+	t.Cleanup(func() { signalGroup(pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
 	if err := rec.SetPGID(pgid); err != nil {
 		t.Fatalf("SetPGID: %v", err)
 	}
@@ -141,17 +141,18 @@ func TestStatSampleReadsRealProcStatFields(t *testing.T) {
 		t.Fatalf("start sleep: %v", err)
 	}
 	pid := cmd.Process.Pid
-	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
+	t.Cleanup(func() { signalGroup(pid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
 
-	pgrp, start, _, ok := statSample(pid)
+	sample, ok := resultstore.ProcStat(pid)
 	if !ok {
-		t.Fatalf("statSample(%d) 读不到 /proc/<pid>/stat", pid)
+		t.Fatalf("ProcStat(%d) 读不到 /proc/<pid>/stat", pid)
 	}
-	if pgrp != pid {
-		t.Fatalf("进程组号 = %d, want %d（Setpgid 后 leader 自己就是组长）", pgrp, pid)
+	start := sample.StartTime
+	if sample.PGRP != pid {
+		t.Fatalf("进程组号 = %d, want %d（Setpgid 后 leader 自己就是组长）", sample.PGRP, pid)
 	}
 	if want, ok := resultstore.ProcStartTime(pid); !ok || want != start {
-		t.Fatalf("statSample 的 starttime = %d，resultstore.ProcStartTime = %d/%v：两份实现必须同源", start, want, ok)
+		t.Fatalf("ProcStat 的 starttime = %d，ProcStartTime = %d/%v：同一事实必须同源", start, want, ok)
 	}
 	uptime := readUptimeSeconds(t)
 	if diff := math.Abs(float64(start)/100 - uptime); diff > 10 {
@@ -173,7 +174,7 @@ func TestCPUActivityKeepsCPUOfExitedChildren(t *testing.T) {
 		t.Fatalf("start busy loop: %v", err)
 	}
 	pgid := cmd.Process.Pid
-	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
+	t.Cleanup(func() { signalGroup(pgid, syscall.SIGKILL); _, _ = cmd.Process.Wait() })
 	att := &Attempt{}
 	att.mu.Lock()
 	att.pgid = pgid
@@ -221,7 +222,7 @@ func TestReclaimGroupKillsAfterTermTakesDownLeader(t *testing.T) {
 	}
 	pgid := cmd.Process.Pid
 	go func() { _, _ = cmd.Process.Wait() }()
-	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
+	t.Cleanup(func() { signalGroup(pgid, syscall.SIGKILL) })
 	deadline := time.Now().Add(5 * time.Second)
 	for !groupHasTermIgnoredMember(pgid) {
 		if time.Now().After(deadline) {
@@ -234,11 +235,11 @@ func TestReclaimGroupKillsAfterTermTakesDownLeader(t *testing.T) {
 		t.Fatalf("ProcStartTime(%d) 读不到", pgid)
 	}
 	rec := resultstore.Record{PGID: pgid, BootID: resultstore.BootID(), LeaderStart: start, Slot: intPtr(0)}
-	if !rec.OwnsProcessGroup() {
+	if !rec.GroupIdentity().Owned() {
 		t.Fatal("TERM 前必须能认领自己启动的进程组（否则这条用例测不到收割路径）")
 	}
-	h.r.reclaimGroup(rec)
-	if !waitGroupGone(pgid, 10*time.Second, 20*time.Millisecond, nil) {
+	h.r.reclaimGroup(rec.PGID, rec.GroupIdentity())
+	if !waitGroupGone(pgid, 10*time.Second, 20*time.Millisecond, nil, nil) {
 		t.Fatal("leader 被 SIGTERM 打死、子进程忽略 TERM 时，回收必须接着 SIGKILL（否则进程组永久残留、槽位永久占用）")
 	}
 }

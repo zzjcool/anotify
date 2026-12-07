@@ -30,10 +30,12 @@ as_of: 2026-11-16 · area: server · 门禁: `go test ./internal/server/... -cou
 6. 静态资源三分级（`static.go` 的 `cacheClass`）：指纹资源 `immutable` 1 年 / 入口 HTML 短缓存 + ETag /
    API `no-store`。改前端产物后必须 `make fe`，否则 embed 里还是旧指纹。
 7. 产物字节只走 `resultspool`：spool 为 nil 时回 503，**绝不 fallback** 到节点/用户目录（A1 禁止）。
-8. **JSON 请求体只走 `readJSON`（`handlers.go`）**：它按 `Content-Type` 拒非 `application/json`（415，
-   空 body 豁免），调用方用 `writeReadJSONErr` 翻译错误。禁止在 handler 里手写
-   `json.NewDecoder(r.Body)`（会绕过 415 判据）；非 JSON 的入口（YAML / octet-stream / WebAuthn 库）
-   各自已经有带上限的解码器，不要把它们改成 readJSON。
+8. **`internal/server` 的 JSON 写入口只走 `readJSON` / `readJSONBody`（`handlers.go` / `request_body.go`）**：
+   读字节、上限、`Content-Type` 判据（415，空 body 豁免，chunked 空体也算空）在 `internal/api/body.go`
+   （`internal/api` 的 events 入口共用同一份），严格解码在 `request_body.go`；超限一律 413（不是「截断后报 400」）。
+   handler 里不许再手写 `json.NewDecoder(r.Body)` / `io.ReadAll(io.LimitReader(r.Body…))`。
+   例外：`readJSON`（`handlers.go:46`）非严格、`srcDecodeJSON`（`resource_source.go:1174`）、
+   `decodeWriteEnvelopeBytes`（`api_envelope.go:146`）、`decision.go:36` 自带解码；YAML 不再例外（走 `readJSONBody`）。
 9. **安全层是 `security.go` 的三件**，不要在各 handler 里重复实现：`securityHeaders`（所有响应带
    CSP/XFO/nosniff/Referrer-Policy/Permissions-Policy，https 部署多 HSTS）、`crossOriginGuard`
    （非安全方法的跨站写 → 403；无浏览器头的机器调用方放行）、`readJSON`。装配点只有
@@ -58,8 +60,10 @@ make fe           # 改了静态资源/embed 必跑（重新指纹）
 - `statusWriter.WriteHeader` 只认**第一次**（`middleware.go`）：handler 里先写 201 再写 500，
   访问日志记的是 201、响应体却是 500 —— 这类不一致比报错更难查。
 - `serverDeps` 加字段 = 改冻结契约：同步 `api_deps.go` 注释 + 所有 `newXxxAPI(` 调用点。
-- 关停顺序必须是 `http.Server.Shutdown`（先关入口）→ cancel ctx → `App.WaitBackground()` → `db.Close()`
-  （生产入口 `cmd/server/main.go` 的 `serve`）。app ctx 必须从 `context.Background()` 派生：挂在信号 ctx 下
+- 关停顺序必须是 `http.Server.Shutdown`（先关入口）→ `App.WaitSessions` → cancel ctx →
+  `App.WaitBackground()` → `db.Close()`（生产入口 `cmd/server/main.go` 的 `serve`）。
+  Shutdown **不等**被 hijack 的节点 WS 连接，而会话的 detach 是同步写在那条 handler 里的：
+  少了 WaitSessions，两笔写会与 db.Close 竞争（#948）。app ctx 必须从 `context.Background()` 派生：挂在信号 ctx 下
   会让 SIGTERM 在 Shutdown 之前就取消后台循环，写下来的顺序与真实顺序相反（#806 review），
   否则后台循环撞 `sql: database is closed`（#259/#340）。
 - 保留域读模型（`/v1/stats`、`/v1/orphans`、`/v1/namespaces/{ns}/deployments`）**不套信封**，别顺手「统一」。

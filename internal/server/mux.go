@@ -39,6 +39,7 @@ type App struct {
 	ArtifactGC *resultspool.GC
 
 	sweeper *lease.Sweeper
+	hub     *ws.Hub
 
 	// background 追踪 NewApp 起的后台循环（背压采样 + 派发 / cron / 租约三条 + 产物 GC）。
 	//
@@ -51,13 +52,22 @@ type App struct {
 
 // WaitBackground 阻塞到 NewApp 启动的所有后台循环返回（前提：先取消传给 NewApp 的 ctx）。
 //
-// 生产入口 cmd/server 的收尾顺序是 http.Server.Shutdown（先关入口）→ cancel → WaitBackground →
-// db.Close；任何要「关库」的调用方都得走同一顺序，否则后台写者撞 sql: database is closed（#259 / #340）。
+// 生产入口 cmd/server 的收尾顺序是 http.Server.Shutdown → WaitSessions → cancel → WaitBackground
+// → db.Close；任何要「关库」的调用方都得走同一顺序，否则后台写者撞 sql: database is closed
+// （#259 / #340）。
 func (a *App) WaitBackground() {
 	if a == nil {
 		return
 	}
 	a.background.Wait()
+}
+
+// WaitSessions 封盘节点 WS 会话并等它们退完（detach 的库写已落）；见 ws.Hub.WaitSessions（#948）。
+func (a *App) WaitSessions(ctx context.Context) error {
+	if a == nil || a.hub == nil {
+		return nil
+	}
+	return a.hub.WaitSessions(ctx)
 }
 
 // LeaseSweeper 是租约巡检器（终态后置动作的补偿也在这里，#802）：测试直接调 RunOnce，
@@ -334,6 +344,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	poller := source.NewPoller(db, sources, slog.Default())
 	sweeper := lease.NewSweeper(db, slog.Default())
 	app.sweeper = sweeper
+	app.hub = hub
 	sweeper.OnAbandoned(func(ctx context.Context, taskID string) {
 		task, err := db.GetTaskByID(ctx, taskID)
 		if err != nil {

@@ -29,9 +29,8 @@ import (
 //
 // 三者的错误体统一成 Status（§4），作用域规则与资源域**同一份收口**：
 //   - `/stats`、`/orphans` 是 cluster 路径，**必须**显式给 `?namespace=`；
-//     缺参数 400（不回退默认 ns），且逐个 ns 过 store.AuthorizeNamespace；
-//     `*` 是跨 ns **读**汇总（「全部命名空间」是一等视图，不是派生视图）：
-//     stats 把逐 ns 授权过的 id 列表交给 store.MessageStatsAll 求和，orphans 逐 ns 列出。
+//     缺参数 400（不回退默认 ns）；`*` 是跨 ns **读**汇总（「全部命名空间」是一等视图，
+//     不是派生视图）：统计与授权同走 authorizedNamespaceIDs。
 //   - deployments 走 ns 路径，slug/id 解析与授权沿用 namespace_scope.go。
 
 const (
@@ -88,19 +87,11 @@ func methodNotAllowedAllowGet(w http.ResponseWriter, r *http.Request) {
 //   - 缺 `?namespace=` → 400（**绝不**隐式全量：隐式全量会让「忘记传参」在不知不觉中
 //     从一个 ns 的读数变成全集群读数，而客户端分不出两者）；
 //   - `?namespace=NAME` → 单 ns，行为与 v3 一致；
-//   - `?namespace=*` → 「全部命名空间」聚合：先 ListNamespaces + **逐 ns** 授权
-//     （store.AuthorizeNamespace，与 orphans 同一条收口），再把确定的 id 列表交给
-//     store.MessageStatsAll 求和。求和是有意义的：Total/Today/SucceededTasks/FinishedTasks
-//     是「事实的条数」，跨 ns 相加不造出不存在的数字。
-//     逐 ns 授权不是形式：今天是「任何登录用户可读任何 ns」，将来按成员表收紧时，
-//     这一行就是权限生效的地方（不许因为「今天全员可读」把收口拿掉）。
+//   - `?namespace=*` → 「全部命名空间」聚合：已授权的 id 列表交给 store.MessageStatsAll
+//     求和。求和是有意义的：Total/Today/SucceededTasks/FinishedTasks 是「事实的条数」，
+//     跨 ns 相加不造出不存在的数字。
 func (a *retainedReadAPI) stats(w http.ResponseWriter, r *http.Request) {
-	userID, err := requireUser(r.Context())
-	if err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	nsID, err := a.d.authorizeQueryNamespace(r, true)
+	nsIDs, allScopes, err := a.d.authorizedNamespaceIDs(r.Context(), r.URL.Query().Get("namespace"))
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -111,24 +102,10 @@ func (a *retainedReadAPI) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	sinceSec := taskNowSeconds(a.d) - legacyStatsWindowSec
 	var stats *store.Stats
-	if nsID == store.AllNamespaces {
-		all, lerr := a.d.DB.ListNamespaces(r.Context())
-		if lerr != nil {
-			writeAPIError(w, lerr)
-			return
-		}
-		nsIDs := make([]string, 0, len(all))
-		for _, ns := range all {
-			// 逐 ns 授权：跨 ns 汇总不是绕过收口的后门（与 orphans 同一写法）。
-			if aerr := a.d.DB.AuthorizeNamespace(r.Context(), userID, ns.ID); aerr != nil {
-				writeAPIError(w, aerr)
-				return
-			}
-			nsIDs = append(nsIDs, ns.ID)
-		}
+	if allScopes {
 		stats, err = a.d.DB.MessageStatsAll(r.Context(), nsIDs, sinceSec)
 	} else {
-		stats, err = a.d.DB.MessageStats(r.Context(), nsID, sinceSec)
+		stats, err = a.d.DB.MessageStats(r.Context(), nsIDs[0], sinceSec)
 	}
 	if err != nil {
 		writeAPIError(w, err)
@@ -139,15 +116,9 @@ func (a *retainedReadAPI) stats(w http.ResponseWriter, r *http.Request) {
 
 // orphans 处理 GET /v1/orphans?namespace=NAME[&olderThan=1h][&limit=200]。
 //
-// `?namespace=*` 允许（诊断恰恰需要一次看全），但**逐 ns 过授权收口**：先按登录身份
-// 逐 ns 调 store.AuthorizeNamespace，再查。缺 namespace → 400（绝不跨 ns 默认全量）。
+// `?namespace=*` 允许（诊断恰恰需要一次看全）。缺 namespace → 400（绝不跨 ns 默认全量）。
 func (a *retainedReadAPI) orphans(w http.ResponseWriter, r *http.Request) {
-	userID, err := requireUser(r.Context())
-	if err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	nsID, err := a.d.authorizeQueryNamespace(r, true)
+	nsIDs, allScopes, err := a.d.authorizedNamespaceIDs(r.Context(), r.URL.Query().Get("namespace"))
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -172,24 +143,9 @@ func (a *retainedReadAPI) orphans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nsIDs := []string{nsID}
-	allScopes := nsID == store.AllNamespaces
-	if allScopes {
-		all, lerr := a.d.DB.ListNamespaces(r.Context())
-		if lerr != nil {
-			writeAPIError(w, lerr)
-			return
-		}
-		nsIDs = make([]string, 0, len(all))
-		for _, ns := range all {
-			// 逐 ns 授权：跨 ns 汇总不是绕过收口的后门（今天任何登录用户都能访问任何
-			// 存在的 ns；将来按成员表收紧时，这一行就是权限生效的地方）。
-			if aerr := a.d.DB.AuthorizeNamespace(r.Context(), userID, ns.ID); aerr != nil {
-				writeAPIError(w, aerr)
-				return
-			}
-			nsIDs = append(nsIDs, ns.ID)
-		}
+	nsID := store.AllNamespaces
+	if !allScopes {
+		nsID = nsIDs[0]
 	}
 
 	items := make([]store.OrphanPendingTask, 0, 16)

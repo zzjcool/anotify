@@ -405,8 +405,9 @@ components:
               调用方的拼写错误变成另一条流水线上的真实事件。
             - 源不存在 / 已停用都是 404（同码不同文案：调用方已过 ns 授权，区分文案不泄露
               任何东西）。
-            - body 上限 **4 MiB**（source.md §5 的投递上限）：超出时解码失败 → **400**
-              （413 的细分只留给 hooks 入口，这里不额外造一套上限语义）。
+            - body 上限 **4 MiB**（`internal/sourcespec` 的 `DefaultWebhookMaxBodyBytes`，与 hooks 入口
+              同一常量）：超出 → **413**（不截断后再报 400）；非 JSON `Content-Type` → **415**；
+              空 body（含 `Transfer-Encoding: chunked` 的空体）豁免 415。
             - 背压（`503 Backpressure503`）：中枢派发积压超阈时**只拒新事件入口**，
               已入库任务不动；带 `Retry-After` 头与 snake_case 的机器可读 body。
         requestBody:
@@ -430,6 +431,10 @@ components:
             $ref: './resource.yaml#/components/responses/AuthError403'
           '404':
             $ref: './resource.yaml#/components/responses/Status404'
+          '413':
+            $ref: './resource.yaml#/components/responses/Status413'
+          '415':
+            $ref: './resource.yaml#/components/responses/Status415'
           '500':
             $ref: './resource.yaml#/components/responses/Status500'
           '503':
@@ -586,15 +591,12 @@ components:
 # ---------------------------------------------------------------------------------------
 # 已知分歧（契约 vs 代码，本文件**如实描述代码**，不改产品代码）
 #
-# 1. 投递上限：`POST …/events` 用 `http.MaxBytesReader` 让解码失败 → **400**；
-#    `POST /v1/hooks/{token}` 按**每源** `config.maxBodyBytes`（缺省 4 MiB）用
-#    `io.LimitReader` 显式判尺寸 → **413**；fire/dry-run 的 body 上限是 1 MiB → **413**。
-# 2. `fireSource` / `fireHook` / `ingestEvent` 都被背压中间件包住（503 `Backpressure503`），
+# 1. `fireSource` / `fireHook` / `ingestEvent` 都被背压中间件包住（503 `Backpressure503`），
 #    但 handler 还有另一条 503：source 服务未装配时 `sourcesReady` 回 `Status503`
 #    （`reason=InternalError`）。同一个状态码有两种 body 形状，spec 里只能列一个
 #    `503` 键——这里取**生产可达**的那条（背压）；dry-run 不是背压路径，因此它写
 #    `Status503`。
-# 3. 回执里"未解析派发失败"的任务也出现在 `tasks[]`（真实 taskId + 声明的 version），
+# 2. 回执里"未解析派发失败"的任务也出现在 `tasks[]`（真实 taskId + 声明的 version），
 #    不是 `pruned[]`：`pruned[]` 只含纯剪枝（`capability.md` §6.2，E1）。
-# 4. hook 入口的 429 是 `{"error": "…"}`（`AuthError429`）而不是 `Status`：
+# 3. hook 入口的 429 是 `{"error": "…"}`（`AuthError429`）而不是 `Status`：
 #    限流器在 handler 之前、在一个不认识 Status 的中间层里写响应。

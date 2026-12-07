@@ -55,7 +55,6 @@ func (e *VersionConflictError) Error() string {
 		ErrVersionConflict.Error(), e.Name, e.Version)
 }
 
-// Unwrap 让 errors.Is(err, ErrVersionConflict) 成立。
 func (e *VersionConflictError) Unwrap() error { return ErrVersionConflict }
 
 func (e *VersionConflictError) Code() string { return CodeVersionContentImmutable }
@@ -206,8 +205,8 @@ func createCapabilityTx(ctx context.Context, ex queryExec, c *CapabilityVersion)
 	if c == nil {
 		return fmt.Errorf("create capability: nil")
 	}
-	if c.NamespaceID == "" || c.NamespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(c.NamespaceID); err != nil {
+		return err
 	}
 	if strings.TrimSpace(c.Name) == "" {
 		return fmt.Errorf("create capability: empty name")
@@ -546,7 +545,6 @@ func scanCapabilityOn(ctx context.Context, ex queryExec, query string, args ...a
 	return &c, nil
 }
 
-// scanCapabilityRow 把一行 capability_versions 解进 c（列顺序 = capabilityColumns）。
 func scanCapabilityRow(row scanner, c *CapabilityVersion) error {
 	var spec string
 	if err := row.Scan(
@@ -583,8 +581,8 @@ func (d *DB) GetCapability(ctx context.Context, namespaceID, name string, versio
 
 // GetCapabilityForSnapshot 按 name + version 取能力定义，**不过滤 deleted_at**（#551）：卸载/删除只是 SET deleted_at、正文还在，所以「已卸成的实例仍能导出它的安装时快照」；与 GetCapability 的差别只有这一个谓词。
 func (d *DB) GetCapabilityForSnapshot(ctx context.Context, namespaceID, name string, version int) (*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	return scanCapabilityOn(ctx, d,
 		`SELECT `+capabilityColumns+` FROM capability_versions
@@ -593,8 +591,8 @@ func (d *DB) GetCapabilityForSnapshot(ctx context.Context, namespaceID, name str
 
 // getCapabilityOn 是 GetCapability 的 ex 版（事务内读必须走它）。
 func getCapabilityOn(ctx context.Context, ex queryExec, namespaceID, name string, version int) (*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	return scanCapabilityOn(ctx, ex,
 		`SELECT `+capabilityColumns+` FROM capability_versions
@@ -602,7 +600,6 @@ func getCapabilityOn(ctx context.Context, ex queryExec, namespaceID, name string
 }
 
 // GetCapabilityByID 按 ID 取能力定义；未命中返回 ErrNotFound。
-// 必须同时校验 namespace_id（命名空间隔离）。
 func (d *DB) GetCapabilityByID(ctx context.Context, namespaceID, id string) (*CapabilityVersion, error) {
 	return getCapabilityByIDOn(ctx, d, namespaceID, id)
 }
@@ -625,8 +622,8 @@ func (d *DB) GetCapabilityByIDIncludingDeleted(ctx context.Context, namespaceID,
 // `deleted_at IS NULL` 过滤，删除语义不变。物理回收（PurgeDeletedCapabilities）之后这里
 // 读不到任何行，调用方据此退回「能力已删除」。
 func (d *DB) ListDeletedCapabilitiesByIDs(ctx context.Context, namespaceID string, ids []string) ([]*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	out := []*CapabilityVersion{}
 	for start := 0; start < len(ids); start += traceSummaryChunk {
@@ -659,10 +656,9 @@ func (d *DB) ListDeletedCapabilitiesByIDs(ctx context.Context, namespaceID strin
 	return out, nil
 }
 
-// getCapabilityByIDOn 是 GetCapabilityByID 的 ex 版。
 func getCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string) (*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	return scanCapabilityOn(ctx, ex,
 		`SELECT `+capabilityColumns+` FROM capability_versions WHERE namespace_id = ? AND id = ? AND deleted_at IS NULL`, namespaceID, id)
@@ -673,8 +669,8 @@ func getCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id stri
 // **不碰 digest / foldKey**：displayName 不参与内容身份，改它不产生新版本。
 // This immutable-ID CAS delegates to the same mutable-exception transaction as UpdateCapability.
 func (d *DB) SetCapabilityDisplayName(ctx context.Context, namespaceID, id, displayName string, expectedRV int64) error {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return err
 	}
 	if expectedRV <= 0 {
 		return ErrResourceVersionRequired
@@ -697,22 +693,45 @@ func (d *DB) SetCapabilityDisplayName(ctx context.Context, namespaceID, id, disp
 // getPinnedCapabilityByIDOn retains execution facts, even after logical deletion.
 // Callers must already own a real Task/attempt/deployment reference to this UID.
 func getPinnedCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string) (*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	return scanCapabilityOn(ctx, ex, "SELECT "+capabilityColumns+" FROM capability_versions WHERE namespace_id = ? AND id = ?", namespaceID, id)
 }
 
 // ListCapabilities 列出命名空间内全部能力定义（按 name、version 升序；空列表返回 []）。
 func (d *DB) ListCapabilities(ctx context.Context, namespaceID string) ([]*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+capabilityColumns+` FROM capability_versions
 		 WHERE namespace_id = ? AND deleted_at IS NULL ORDER BY name, version`, namespaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list capabilities: %w", err)
+	}
+	defer rows.Close()
+	out := []*CapabilityVersion{}
+	for rows.Next() {
+		var c CapabilityVersion
+		if err := scanCapabilityRow(rows, &c); err != nil {
+			return nil, fmt.Errorf("scan capability row: %w", err)
+		}
+		out = append(out, &c)
+	}
+	return out, rows.Err()
+}
+
+// ListCapabilityVersionsByName 列出一个名字的全部可见版本（version 降序；空列表返回 []）。
+func (d *DB) ListCapabilityVersionsByName(ctx context.Context, namespaceID, name string) ([]*CapabilityVersion, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
+	rows, err := d.cachedQueryContext(ctx,
+		`SELECT `+capabilityColumns+` FROM capability_versions
+		 WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL ORDER BY version DESC`, namespaceID, name)
+	if err != nil {
+		return nil, fmt.Errorf("list capability versions by name: %w", err)
 	}
 	defer rows.Close()
 	out := []*CapabilityVersion{}
@@ -733,8 +752,8 @@ func (d *DB) ListCapabilities(ctx context.Context, namespaceID string) ([]*Capab
 // 那样每页窗口和最终顺序对不上，页边界会同时丢行和重复行。`afterName == ""`
 // 表示第一页；(namespace_id, name, version) 唯一，所以不需要额外的 id 破平局。
 func (d *DB) ListCapabilitiesPage(ctx context.Context, namespaceID, afterName string, afterVersion, limit int) ([]*CapabilityVersion, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	query := `SELECT ` + capabilityColumns + ` FROM capability_versions
 	 WHERE namespace_id = ? AND deleted_at IS NULL`
@@ -766,8 +785,8 @@ func (d *DB) ListCapabilitiesPage(ctx context.Context, namespaceID, afterName st
 // 写入路径不要用它来定版本（中间有窗口）；store 内部走 nextCapabilityVersionOn。
 // 它保留给「只想看看下一个号是多少」的调用方与测试。
 func (d *DB) NextCapabilityVersion(ctx context.Context, namespaceID, name string) (int, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return 0, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return 0, err
 	}
 	return nextCapabilityVersionOn(ctx, d, namespaceID, name)
 }

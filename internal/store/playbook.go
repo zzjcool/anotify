@@ -148,8 +148,8 @@ func (d *DB) CreatePlaybook(ctx context.Context, namespaceID, slug string, files
 
 // CreatePlaybookAs 是带**创建者**的 CreatePlaybook（`created_by` 落进版本历史）。 包的第一次落库同时是历史的第 1 行：不清两份写，否则「历史为空 + 当前版本有内容」 这种状态只能靠读侧猜（而猜错的代价是「按当前版本装」被回 404）。
 func (d *DB) CreatePlaybookAs(ctx context.Context, namespaceID, slug string, files map[string]string, source, createdBy string) (*PlaybookRow, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	pkg, err := playbook.Parse(files)
 	if err != nil {
@@ -209,8 +209,8 @@ func (d *DB) CreatePlaybookAs(ctx context.Context, namespaceID, slug string, fil
 
 // ListPlaybooksPage 是 ListPlaybooks 的 keyset 分页版（#377）：同一排序 (created_at ASC, id ASC)。`afterID == ""` 表示第一页。
 func (d *DB) ListPlaybooksPage(ctx context.Context, namespaceID string, afterAt int64, afterID string, limit int) ([]*PlaybookRow, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	query := `SELECT ` + playbookColumns + ` FROM playbooks WHERE namespace_id = ?`
 	args := []any{namespaceID}
@@ -238,8 +238,8 @@ func (d *DB) ListPlaybooksPage(ctx context.Context, namespaceID string, afterAt 
 
 // GetPlaybook 按 (namespace, slug) 取一份包（含原始 files；是否存在当前清单由它回答）。未命中返回 ErrNotFound。名字里带 playbook 是为了与命名空间/能力的 Get* 区分。
 func (d *DB) GetPlaybook(ctx context.Context, namespaceID, slug string) (*PlaybookRow, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	row := d.cachedQueryRowContext(ctx,
 		`SELECT `+playbookColumns+` FROM playbooks WHERE namespace_id = ? AND slug = ?`,
@@ -256,8 +256,8 @@ func (d *DB) GetPlaybook(ctx context.Context, namespaceID, slug string) (*Playbo
 
 // ListPlaybooks 列出命名空间内的全部包（按 created_at、id 升序；空列表返回 []）。
 func (d *DB) ListPlaybooks(ctx context.Context, namespaceID string) ([]*PlaybookRow, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+playbookColumns+` FROM playbooks WHERE namespace_id = ?
@@ -288,8 +288,8 @@ func (d *DB) ReplacePlaybookAs(ctx context.Context, namespaceID, slug string, ex
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return nil, err
 	}
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	pkg, err := playbook.Parse(files)
 	if err != nil {
@@ -388,8 +388,8 @@ func (d *DB) InstallPlaybook(ctx context.Context, namespaceID, slug, release str
 // 回执里的 `playbook.version` / `playbook.filesDigest` 记的是**这次真的用的那一份**，
 // 所以 v1/v2 各装一份后，两份回执能各自指回自己的版本，不靠人眼比文件。
 func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, release string, version int, values map[string]any, dryRun bool) (*playbook.Receipt, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	slug = strings.TrimSpace(slug)
 	if slug == "" {
@@ -492,8 +492,8 @@ func (d *DB) DeletePlaybook(ctx context.Context, namespaceID, slug string, expec
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return nil, err
 	}
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	slug = strings.TrimSpace(slug)
 	var retv0 *PlaybookDeleteResult
@@ -544,8 +544,8 @@ func (d *DB) ListPlaybookInstallsWithUninstalled(ctx context.Context, namespaceI
 }
 
 func (d *DB) listPlaybookInstalls(ctx context.Context, namespaceID, currentPlaybookID string, includeUninstalled bool) (*PlaybookInstallList, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	out := &PlaybookInstallList{Installs: []PlaybookInstallGroup{}}
 	if strings.TrimSpace(currentPlaybookID) == "" {
@@ -734,8 +734,8 @@ func (d *DB) listPlaybookInstalls(ctx context.Context, namespaceID, currentPlayb
 // 版本号，历史里那一行只做标记（current=true）；老包可能一行历史都没有（Total=0 是对的）。
 // 过滤带 namespace：历史表没有 ns 列，但读取仍必须被作用域约束。
 func (d *DB) ListPlaybookVersions(ctx context.Context, namespaceID, playbookID string, currentVersion int) (*PlaybookVersionList, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	out := &PlaybookVersionList{CurrentVersion: currentVersion, Versions: []PlaybookVersionEntry{}}
 	if strings.TrimSpace(playbookID) == "" {
@@ -797,8 +797,8 @@ func normalizePinned(receipt *playbook.Receipt) {
 // GetPlaybookInstall 按「历史 ns + 原 slug + installId」读取一次 install 的完整回执。
 // **不要求当前清单存在**：回执行的 playbook_id / playbook_slug 是快照，删包之后单条回执仍可按旧 slug 直达（§4.10 / D21）；未命中返回 ErrNotFound。
 func (d *DB) GetPlaybookInstall(ctx context.Context, namespaceID, slug, installID string) (*playbook.Receipt, error) {
-	if namespaceID == "" || namespaceID == AllNamespaces {
-		return nil, ErrNamespaceRequired
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
 	}
 	var raw, release string
 	err := d.cachedQueryRowContext(ctx,

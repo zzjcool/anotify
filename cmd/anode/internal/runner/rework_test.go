@@ -263,7 +263,7 @@ func TestReworkTerminalUnreapedRestartProtectsUntilPhysicalDeath(t *testing.T) {
 			reaped := false
 			t.Cleanup(func() {
 				if !reaped {
-					_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+					signalGroup(cmd.Process.Pid, syscall.SIGKILL)
 					_ = cmd.Wait()
 				}
 			})
@@ -303,7 +303,7 @@ func TestReworkTerminalUnreapedRestartProtectsUntilPhysicalDeath(t *testing.T) {
 			if len(removed) != 0 || len(errs) != 0 {
 				t.Fatalf("GC touched live historical attempt: removed=%v errs=%v", removed, errs)
 			}
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			signalGroup(cmd.Process.Pid, syscall.SIGKILL)
 			_ = cmd.Wait()
 			reaped = true
 			h.waitUntil(t, "restarted runner physically observes reap", func() bool { return !r.ActiveTasks()["historical"] }, testWaitLimit)
@@ -360,7 +360,7 @@ func TestReworkShrinkCountsOutOfRangeRunningAndReservations(t *testing.T) {
 				}
 				childPID = cmd.Process.Pid
 				child = cmd
-				t.Cleanup(func() { _ = syscall.Kill(-childPID, syscall.SIGKILL); _ = cmd.Wait() })
+				t.Cleanup(func() { signalGroup(childPID, syscall.SIGKILL); _ = cmd.Wait() })
 				rec, err := h.results.Begin(resultstore.Record{TaskID: "outside", Attempt: 1, Capability: "echo", Phase: "failed", Slot: intPtr(1), LeaseID: "outside-lease", TTL: 0})
 				if err != nil {
 					t.Fatal(err)
@@ -396,7 +396,7 @@ func TestReworkShrinkCountsOutOfRangeRunningAndReservations(t *testing.T) {
 			} else if occupied == "reservation" {
 				h.clk.Advance(31 * time.Second)
 			} else {
-				_ = syscall.Kill(-childPID, syscall.SIGKILL)
+				signalGroup(childPID, syscall.SIGKILL)
 				_ = child.Wait()
 			}
 			if occupied != "reservation" {
