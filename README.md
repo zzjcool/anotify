@@ -170,7 +170,7 @@ make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e
 
 ## 环境变量
 
-中枢的全部配置变量都在下面这张表里（`ANOTIFY_*` 在 README 只出现这一次）。表格由 `scripts/check-env-docs.mjs` 的数据表渲染，改完跑 `make env-docs` 重新生成；代码新读一个变量而表里没有，`make ci` 会打回。
+中枢的全部配置变量都在下面这张表里 —— 表是唯一清单：代码 / `.env*.example` / dev 脚本 / `docker-compose*.yml` / README 正文里出现一个表里没有的 `ANOTIFY_*`，`make ci` 都会打回（退役的旧名另记在 `RETIRED` 台账里，只能出现在「升级注意」这类叙述里）。表格由 `scripts/check-env-docs.mjs` 的数据表渲染，改完跑 `make env-docs` 重新生成。
 
 <!-- env-docs:start -->
 | 变量 | 默认 | 说明 |
@@ -198,7 +198,7 @@ make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e
 | `ANOTIFY_TRACE_TASK_BUDGET` | `512` | 单 trace 任务总数上限（A7）：同 trace **已存在**任务数 ≥ 它就剪成 `pruned/budget`（与 hop 同时命中只记 hop）；非正整数启动即拒 |
 | `ANOTIFY_EVENT_RETENTION_DAYS` | `30` | events 保留天数（#229）：`0` = 永久保留（磁盘随写入线性增长，启动打 WARN）；只在空库首次启动播种，之后改保留期走 `PUT /v1/system/config`，env 已被忽略时启动打 WARN |
 | `ANOTIFY_PENDING_MAX_AGE_SEC` | `120` | 派发背压（#228）：最老的 pending 任务等待超过它就对新事件入口回 `503` + `Retry-After`；`0` = 不启用 |
-| `ANOTIFY_STATS_INTERVAL_SEC` | 空（6h） | SQLite 统计维护周期（#265）：`0` = 禁用周期维护（启动时仍会补一次缺失统计），不设/非法值 = 6h；上限 7 天 |
+| `ANOTIFY_STATS_INTERVAL_SEC` | 空（6h） | SQLite 统计维护周期（#265）：`0`/负数 = 禁用周期维护（启动时仍会补一次缺失统计），不设/非数字 = 6h；上限 7 天 |
 | `ANOTIFY_ARTIFACT_SPOOL_DIR` | 空（DB 同目录 artifacts/） | 产物字节托管根；指到一个会被清理的目录等于丢运行产物 |
 | `ANOTIFY_ARTIFACT_GC_INTERVAL_SEC` | `300` | 产物字节 GC 周期：`0`/负数 = 禁用 |
 | `ANOTIFY_CAPABILITY_GC_INTERVAL_SEC` | `3600` | 已删能力（tombstone）的物理回收周期（issue 003）：`0`/负数 = 禁用（只增不减，禁用后重启也不补扫） |
@@ -209,6 +209,7 @@ make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e
 | `ANOTIFY_HOST_PORT` | `8080` | 只影响 `docker-compose.yml` 的宿主端口映射；容器内固定 8080，服务端不读它 |
 | `ANOTIFY_DEV_PORT` | `8080` | 只影响 `docker-compose.dev.yml` 的开发容器端口映射，服务端不读它 |
 | `ANOTIFY_DEV_BIND` | `127.0.0.1` | 开发容器的绑定地址（`0.0.0.0` 可局域网直连），服务端不读它 |
+| `ANOTIFY_DEV_PPROF_PORT` | `6060` | 只影响 `docker-compose.dev.yml` 里 pprof 的**宿主**端口映射（容器内固定 6060）；服务端不读它，改服务端监听地址用 `ANOTIFY_PPROF_ADDR` |
 | `ANOTIFY_DEV_USER` | `demo` | `make dev-seed` / `make dev-demo` 播种的开发账号用户名 |
 | `ANOTIFY_DEMO_SEC` | `30` | `make dev` 示例节点保持在线的秒数上限（链跑完会提前退出） |
 | `ANOTIFY_TUNNEL` | `quick` | `make dev` / `make mock` 的隧道模式：`quick`（默认）= trycloudflare 随机域名；`named` = 命名 tunnel（需 `ANOTIFY_TUNNEL_NAME`，事先 `cloudflared login` + `tunnel create` + DNS）；`NO_TUNNEL=1` 覆盖成不起隧道，其它取值按 `quick` 处理 |

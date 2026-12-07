@@ -183,7 +183,7 @@ check-doc-fields: ## 文档字段表守卫：docs 的 #events 字段与必填标
 # @guard scripts/check-env-docs.mjs#DOC_STALE
 # @guard scripts/check-env-docs.mjs#SCRIPT_UNDOCUMENTED
 # @guard scripts/check-env-docs.mjs#RETIRED_LIVE
-check-env-docs: ## 环境变量清单：代码读的 ANOTIFY_* / dev 脚本 / README 表 / .env 模板四方一致（#943）
+check-env-docs: ## 环境变量清单：代码读的 ANOTIFY_* / dev 脚本 / compose / README 表 / .env 模板一致（#943）
 	node scripts/check-env-docs.mjs --self-test
 	node scripts/check-env-docs.mjs
 

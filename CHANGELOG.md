@@ -7,8 +7,9 @@
 ### 中枢（anotify）
 
 - **环境变量收成一张生成表**（#943）。README 的「环境变量」表是自托管配置的唯一清单，由
-  `scripts/check-env-docs.mjs` 的数据渲染（`make env-docs`），双向核对：代码读到的、`scripts/dev.sh`
-  与 `Makefile` 用到的、三份 `.env*.example` 教用户配的，都要在表里；表里每行登记的出处也得真有人读。
+  `scripts/check-env-docs.mjs` 的数据渲染（`make env-docs`），双向核对：代码读到的、`scripts/dev.sh` /
+  `Makefile` / `docker-compose*.yml` 用到的、三份 `.env*.example` 教用户配的，都要在表里；表里每行
+  登记的出处也得真有人读（含 `docker-compose.dev.yml` 的 `ANOTIFY_DEV_PPROF_PORT`）。
   同时结了三个「文档与代码相反」的旧账：
   - **升级注意（示例）**：`.env` 里的 `ANOTIFY_PORT` 改名为 `ANOTIFY_HOST_PORT`（只影响
     `docker-compose.yml` 的宿主端口映射，服务端从来不读）。继续用旧名会回落到 8080：原来对外
@@ -16,7 +17,7 @@
   - README 曾把 `ANOTIFY_MAX_HOPS` / `ANOTIFY_TRACE_TASK_BUDGET` 写成「v4 不再消费」，实际它们
     是 A7 的生效刹车（默认 16 / 512，非正整数启动即拒）—— 误信会把「能调」当成「调了没用」。
   - `ANOTIFY_STATS_INTERVAL_SEC` 重新接线：v4 装配丢掉了周期判断，统计维护退化成每次 30s 巡检
-    都跑；现在恢复 `0` = 禁用周期维护、不设 = 6h。
+    都跑；现在恢复 `0`/负数 = 禁用周期维护、不设/非数字 = 6h。
 
 - **安全：高危操作的身份复核收成一道闸门**（#957）。补建 Passkey、批准新设备、重签恢复码、
   首次设置密码四跳改为调用同一个复核入口（`internal/server/stepup.go`）：限速 → 共享判据 → `403`

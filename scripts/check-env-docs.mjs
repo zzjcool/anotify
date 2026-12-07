@@ -40,9 +40,10 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *      宁可少判一类，也要让判据每次都真的执行。
  *   ⑥ 反假绿：Go 扫面少于 `FLOORS.hub` 个名字、表格少于 `FLOORS.rows` 行、模板少于
  *      `FLOORS.templates` 份、README 找不到标记块 —— 一律 exit 2（「绿」与「没检查」不能同形）。
- *   ⑦ SCRIPT_UNDOCUMENTED（反方向）：`scripts/dev.sh` / `scripts/mock.sh` / `Makefile` 里
- *      出现的 `ANOTIFY_<名字>` 必须落在 `ENV_DOCS`、`INJECTED` 或 `TOOLING`（打包管道，每
- *      条带 why）里。只做「表 → 出处有人读」会漏掉新增的 dev 旋钮：它确实被人读，但没进表。
+ *   ⑦ SCRIPT_UNDOCUMENTED（反方向）：`scripts/dev.sh` / `scripts/mock.sh` / `Makefile` /
+ *      `docker-compose*.yml` 里出现的 `ANOTIFY_<名字>` 必须落在 `ENV_DOCS`、`INJECTED`、
+ *      `RETIRED` 或 `TOOLING`（打包管道，每条带 why）里。只做「表 → 出处有人读」会漏掉
+ *      新增的旋钮：它确实被 dev 脚本 / compose 读，但没进表（`ANOTIFY_DEV_PPROF_PORT` 即此类）。
  *   ⑧ RETIRED_LIVE：`RETIRED` 登记的是已退役的旧名字（改名/删除，每条带 why）。它们
  *      **不许**再被代码读、也不许回到表里 —— 否则退役台账就变成了第二份配置说明。
  *
@@ -80,7 +81,7 @@ export const TEMPLATES = [".env.example", ".env.compose.example", ".env.dev.exam
 export const COMPOSE_FILES = ["docker-compose.yml", "docker-compose.dev.yml"];
 export const DEV_SCRIPTS = ["scripts/dev.sh", "scripts/mock.sh"];
 export const MAKEFILE = "Makefile";
-export const FLOORS = { hub: 20, rows: 20, templates: 2, dev: 3, makefile: 3 };
+export const FLOORS = { hub: 20, rows: 20, templates: 2, dev: 3, makefile: 3, compose: 8 };
 
 export const ENV_DOCS = [
 	{
@@ -224,7 +225,7 @@ export const ENV_DOCS = [
 	{
 		name: "ANOTIFY_STATS_INTERVAL_SEC",
 		def: "空（6h）",
-		desc: "SQLite 统计维护周期（#265）：`0` = 禁用周期维护（启动时仍会补一次缺失统计），不设/非法值 = 6h；上限 7 天",
+		desc: "SQLite 统计维护周期（#265）：`0`/负数 = 禁用周期维护（启动时仍会补一次缺失统计），不设/非数字 = 6h；上限 7 天",
 		origin: "hub",
 	},
 	{
@@ -285,6 +286,12 @@ export const ENV_DOCS = [
 		name: "ANOTIFY_DEV_BIND",
 		def: "127.0.0.1",
 		desc: "开发容器的绑定地址（`0.0.0.0` 可局域网直连），服务端不读它",
+		origin: "compose",
+	},
+	{
+		name: "ANOTIFY_DEV_PPROF_PORT",
+		def: "6060",
+		desc: "只影响 `docker-compose.dev.yml` 里 pprof 的**宿主**端口映射（容器内固定 6060）；服务端不读它，改服务端监听地址用 `ANOTIFY_PPROF_ADDR`",
 		origin: "compose",
 	},
 	{
@@ -417,6 +424,7 @@ export function checkRun(input) {
 	if (docs.length < floors.rows) add(CODES.SURFACE_EMPTY, `表格只有 ${docs.length} 行（下限 ${floors.rows}）：表格被裁了`);
 	if (templates.length < floors.templates) add(CODES.SURFACE_EMPTY, `只扫到 ${templates.length} 份 .env*.example（下限 ${floors.templates}）`);
 	if (dev.size < floors.dev) add(CODES.SURFACE_EMPTY, `dev 脚本只扫到 ${dev.size} 个 ANOTIFY_* 名字（下限 ${floors.dev}）：扫面坏了`);
+	if (compose.size < floors.compose) add(CODES.SURFACE_EMPTY, `docker-compose*.yml 只扫到 ${compose.size} 个 ANOTIFY_* 名字（下限 ${floors.compose}）：扫面坏了`);
 	if ((input.makefile ?? new Map()).size < floors.makefile) add(CODES.SURFACE_EMPTY, `Makefile 只扫到 ${(input.makefile ?? new Map()).size} 个 ANOTIFY_* 名字（下限 ${floors.makefile}）：扫面坏了`);
 	if (!readme) add(CODES.SURFACE_EMPTY, "README 读不到");
 
@@ -441,6 +449,7 @@ export function checkRun(input) {
 	}
 	for (const [label, surface] of [
 		["dev 脚本", dev],
+		[COMPOSE_FILES.join(" / "), compose],
 		[MAKEFILE, input.makefile ?? new Map()],
 	]) {
 		for (const name of surface.keys()) {
@@ -523,7 +532,7 @@ export function selfTestCases() {
 		injected,
 		retired,
 		tooling,
-		floors: { hub: 2, rows: 2, templates: 1, dev: 3, makefile: 3 },
+		floors: { hub: 2, rows: 2, templates: 1, dev: 3, makefile: 3, compose: 1 },
 	});
 	const withReadme = (input) => ({ ...input, readme: `头\n${renderBlock(input.docs)}\n尾` });
 	return [
@@ -545,6 +554,15 @@ export function selfTestCases() {
 				return withReadme(i);
 			})(),
 			want: [CODES.DOC_STALE],
+		},
+		{
+			name: "red（变异）：compose 新增一个表里没有的旋钮",
+			input: (() => {
+				const i = base();
+				i.compose = new Set([...i.compose, "ANOTIFY_DEV_PPROF_PORT"]);
+				return withReadme(i);
+			})(),
+			want: [CODES.SCRIPT_UNDOCUMENTED],
 		},
 		{
 			name: "red（变异）：dev 脚本新增一个表里没有的旋钮",
@@ -712,7 +730,7 @@ async function main() {
 	}
 
 	const findings = checkRun(input);
-	const head = `${ENV_DOCS.length} 行表格 · hub ${input.hub.size} 个变量（${GO_SURFACES.hub.join(" + ")}）· 节点 ${input.node.size} 个 · 模板 ${input.templates.length} 份`;
+	const head = `${ENV_DOCS.length} 行表格 · hub ${input.hub.size} 个变量（${GO_SURFACES.hub.join(" + ")}）· 节点 ${input.node.size} 个 · compose ${input.compose.size} 个 · 模板 ${input.templates.length} 份`;
 	if (!findings.length) {
 		console.log(`✅ 环境变量清单：${head} 三方一致`);
 		return;
@@ -767,7 +785,7 @@ async function selfTest() {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（双向集合 / 幽灵变量 / dev 旋钮反方向 / 退役台账 / 模板 / INJECTED 过期 / README 手改 / 默认值 / 扫面归零 / 渲染与解析边界 / 真实仓库）");
+	console.log("\n✅ 自测通过（双向集合 / 幽灵变量 / dev 与 compose 旋钮反方向 / 退役台账 / 模板 / INJECTED 过期 / README 手改 / 默认值 / 扫面归零 / 渲染与解析边界 / 真实仓库）");
 	return 0;
 }
 
