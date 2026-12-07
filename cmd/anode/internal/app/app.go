@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/applied"
+	"github.com/zzjcool/anotify/cmd/anode/internal/atomicfile"
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
 	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
 	"github.com/zzjcool/anotify/cmd/anode/internal/config"
@@ -229,6 +230,7 @@ func (a *App) Run(ctx context.Context) error {
 	clientCtx, stopClient := context.WithCancel(context.WithoutCancel(runCtx))
 	defer stopClient()
 
+	a.sweepAtomicResidue()
 	// A3：先从持久 attempt 记录恢复物理槽位（未确认 reaped 的旧进程组保持 busy）。
 	if err := a.runner.Recover(); err != nil {
 		a.logf("app: 恢复物理槽位失败（按未知处理，不假释放）：%v", err)
@@ -342,6 +344,16 @@ func (a *App) gcLoop(ctx context.Context) {
 }
 
 func (a *App) now() time.Time { return a.opts.Clock.Now() }
+
+func (a *App) sweepAtomicResidue() {
+	removed, err := atomicfile.Sweep(a.opts.DataDir)
+	if err != nil {
+		a.logf("app: 清理原子写残留失败（不影响启动）：%v", err)
+	}
+	if len(removed) > 0 {
+		a.logf("app: 启动清理原子写残留 %d 个：%v", len(removed), removed)
+	}
+}
 
 // aggregate 把 hub 的四类入口分发给 node / runner / emit 网关 / ops。
 type aggregate struct {

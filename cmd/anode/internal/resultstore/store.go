@@ -31,6 +31,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/atomicfile"
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -52,7 +53,7 @@ const (
 	ExportRootPrefix = "export-"
 )
 
-// MetaFileName 是 attempt 元数据文件名。
+// MetaFileName 是 attempt 元数据文件名（写入路径只有 atomicfile：先 fsync 再 rename）。
 const MetaFileName = "meta.json"
 
 // LogsDirName / StdoutFileName / StderrFileName 是双流日志布局。
@@ -245,10 +246,8 @@ type Attempt struct {
 	openIndexPublished func(*LogRecorder)
 }
 
-// Dir 返回 attempt 结果目录（绝对路径）。
 func (a *Attempt) Dir() string { return a.dir }
 
-// Record 返回当前元数据拷贝。
 func (a *Attempt) Record() Record {
 	out := a.record
 	out.Manifest = append([]Manifest(nil), a.record.Manifest...)
@@ -373,37 +372,7 @@ func (a *Attempt) writeMeta() error {
 	if err != nil {
 		return fmt.Errorf("resultstore: 编码 meta: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(a.dir), ".meta-*")
-	if err != nil {
-		return fmt.Errorf("resultstore: 创建 meta 临时文件: %w", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	target := filepath.Join(a.dir, MetaFileName)
-	if err := os.Rename(tmpName, target); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("resultstore: 落盘 meta: %w", err)
-	}
-	return nil
+	return atomicfile.Write(filepath.Join(a.dir, MetaFileName), data, 0o600, atomicfile.Options{DirSync: true})
 }
 
 // SetSlot 持久记录本次执行的物理槽位（A3）。
@@ -686,26 +655,7 @@ func (s *Store) mutateMeta(taskID string, attempt int, mutate func(*Record) bool
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".meta-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return os.Rename(tmpName, metaPath)
+	return atomicfile.Write(metaPath, data, 0o600, atomicfile.Options{DirSync: true})
 }
 
 // NewExportDir 创建本 attempt 专属的系统导出目录（A2）。
@@ -986,7 +936,7 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 			dir := filepath.Join(taskDir, e.Name())
 			rec, err := readMeta(dir)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("resultstore: 跳过 %s: %w", dir, err))
+				errs = append(errs, &MetaIssue{Dir: dir, Err: err})
 				continue
 			}
 			if active[rec.TaskID] {
@@ -1098,6 +1048,53 @@ func readMeta(dir string) (Record, error) {
 		return Record{}, fmt.Errorf("meta attempt=%d 与目录 %s 不一致", rec.Attempt, got)
 	}
 	return rec, nil
+}
+
+// MetaIssue 是一条读不懂的 meta：GC 不回收它（删了就没进程组身份的唯一记录），Recover 也不敢据此认定进程组，只能交给人。
+type MetaIssue struct {
+	Dir string
+	Err error
+}
+
+func (e *MetaIssue) Error() string {
+	return fmt.Sprintf("resultstore: %s 的 meta 读不懂，需人工处理（GC 不回收、Recover 不敢 kill）: %v", e.Dir, e.Err)
+}
+
+func (e *MetaIssue) Unwrap() error { return e.Err }
+
+// UnreadableMetas 列出所有 meta 读不懂的 attempt 目录（重启恢复把「不敢下结论」变成可见的计数与清单）。
+func (s *Store) UnreadableMetas() ([]*MetaIssue, error) {
+	entries, err := os.ReadDir(s.Root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []*MetaIssue
+	for _, taskEntry := range entries {
+		if !taskEntry.IsDir() || !isHexDirName(taskEntry.Name()) {
+			continue
+		}
+		taskDir := filepath.Join(s.Root, taskEntry.Name())
+		attempts, err := os.ReadDir(taskDir)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		for _, attEntry := range attempts {
+			if !attEntry.IsDir() {
+				continue
+			}
+			dir := filepath.Join(taskDir, attEntry.Name())
+			if _, err := readMeta(dir); err != nil {
+				out = append(out, &MetaIssue{Dir: dir, Err: err})
+			}
+		}
+	}
+	return out, nil
 }
 
 // removeOwned 只删除 root 下、非符号链接、真实路径仍在 root 下的目录。
