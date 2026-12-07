@@ -426,7 +426,7 @@ func (r *Runner) Recover() error {
 		if _, live := r.recovering[key]; !live {
 			r.recovering[key] = rec
 			r.wg.Add(1)
-			go r.watchRecovered(rec)
+			go r.watchRecovered(rec, r.clk.Now().Add(recoveredReclaimDeadline(rec)))
 		}
 		r.mu.Unlock()
 		r.logf("runner: 重启恢复：task=%s attempt=%d slot=%d 的进程组 %d 仍活着，保持 busy", rec.TaskID, rec.Attempt, *rec.Slot, rec.PGID)
@@ -485,11 +485,10 @@ func (r *Runner) recoverPendingAcks() error {
 
 // Recovery never renews an old execution lease. It only observes physical death
 // and reports the historical binding, even if the task was already terminal.
-func (r *Runner) watchRecovered(rec resultstore.Record) {
+func (r *Runner) watchRecovered(rec resultstore.Record, deadline time.Time) {
 	defer r.wg.Done()
 	ticker := time.NewTicker(reapWatchInterval)
 	defer ticker.Stop()
-	deadline := r.clk.Now().Add(recoveredReclaimDeadline(rec))
 	reclaimed := false
 	for {
 		select {
