@@ -117,7 +117,6 @@ func (h *passkeyEnrollHandler) create(w http.ResponseWriter, r *http.Request) {
 	)
 }
 
-// lookup 匿名按 ID 查会话（IP 限速）。
 func (h *passkeyEnrollHandler) lookup(w http.ResponseWriter, r *http.Request, id string) {
 	if rateLimited(w, h.rl.enrollLookup, clientIP(r)) {
 		return
@@ -211,7 +210,6 @@ func (h *passkeyEnrollHandler) watch(w http.ResponseWriter, r *http.Request, id 
 	})
 }
 
-// poll 新设备轮询（匿名，secret 门控，按 session 限速）。
 func (h *passkeyEnrollHandler) poll(w http.ResponseWriter, r *http.Request, id string) {
 	if !pollG.allow(id) {
 		w.Header().Set("Retry-After", "2")
@@ -264,23 +262,11 @@ func (h *passkeyEnrollHandler) approve(w http.ResponseWriter, r *http.Request, i
 		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
-	if req.CurrentPassword != "" {
-		if rateLimited(w, h.rl.stepUpPasswordIP, clientIP(r)) {
-			return
-		}
-		if rateLimited(w, h.rl.stepUpPasswordUser, uid) {
-			return
-		}
-	}
-	proven, err := h.svc.VerifyCredentialChangeProof(uid, req.CurrentPassword, req.StepUpToken, auth.SessionStartFromContext(r.Context()))
-	if err != nil {
-		slog.Warn("enroll approve step-up rejected",
-			"event", "enroll.session.approve_stepup_rejected",
-			"session_id", id,
-			"user_id", uid,
-			"ip", clientIP(r),
-		)
-		writeErr(w, 403, auth.UserMessage(err))
+	proven, ok := verifyStepUpOrReject(w, r, h.svc, h.rl, uid, "enroll.approve", StepUpProof{
+		CurrentPassword: req.CurrentPassword,
+		StepUpToken:     req.StepUpToken,
+	})
+	if !ok {
 		return
 	}
 	if !proven {
@@ -305,7 +291,6 @@ func (h *passkeyEnrollHandler) approve(w http.ResponseWriter, r *http.Request, i
 	writeJSON(w, 200, map[string]string{"status": store.CliAuthApproved})
 }
 
-// deny 旧设备拒绝（需登录 Cookie，只有发起者可拒绝，requested→denied）。
 func (h *passkeyEnrollHandler) deny(w http.ResponseWriter, r *http.Request, id string) {
 	uid := auth.UserIDFromContext(r.Context())
 	err := h.mgr.Deny(id, uid)

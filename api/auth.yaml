@@ -481,6 +481,9 @@ paths:
         两者都没有的账户（无密码、无 Passkey）才允许自举（同时给账号打上自举标记）。
         缺少或无效 → `403`。
 
+        复核与改密码共用同一档限速（10/min/IP + 10/min/user，限速先于复核），
+        任一维超限 `429` + `Retry-After` —— 复核是 argon2 计算，不放闸就是撞库面（#957）。
+
         **自举标记（`users.bootstrap_only`）存在时一律 `403`，这是有意的封死**（`#890`）：
         这类账号没有任何可复核因子，放它继续补建就等于「拿到会话 Cookie 就能永久加一枚自己的
         凭据」。代价是它补不了 Passkey、也删不掉最后一个密码（`DELETE /v1/auth/password` 回 `409`）；
@@ -508,6 +511,7 @@ paths:
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
+        "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
 
   /v1/auth/passkeys/{id}:
     patch:
@@ -607,6 +611,10 @@ paths:
 
         不吊销已有会话（改密码 ≠ 踢其它设备下线）。失败一律 `400`（新密码不合规 / 当前密码错），
         文案为中文，前端可直接展示；缺少复核材料/凭据不新鲜 `403`。
+
+        `POST`（含首次设置与改密码）与 `DELETE` 共用同一档复核限速：10/min/IP + 10/min/user，
+        限速先于复核，任一维超限 `429` + `Retry-After`。它们都要跑 argon2 验证当前密码，
+        不设闸门时偷到会话 Cookie 的人可以无限次喂 `currentPassword` 猜机主密码（#957）。
       operationId: setPassword
       security: [{ session: [] }]
       requestBody:
@@ -624,6 +632,7 @@ paths:
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
+        "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
     delete:
       tags: [auth]
       summary: 移除密码（仅当账号还有 Passkey 时允许）
@@ -649,6 +658,7 @@ paths:
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "409": { $ref: "./resource.yaml#/components/responses/AuthError409" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
+        "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
 
   /v1/auth/recovery/regenerate:
     post:
@@ -658,8 +668,8 @@ paths:
         作废当前用户全部未使用恢复码并签发新一批（8 个），明文仅在本响应返回**一次**。
         签发失败 `400`。无码时 `recoveryCodes` 是 `[]`（不是 `null`）。
 
-        **需要重新验证身份**（#598）：已设置密码时必须在 body 里给 `currentPassword`；
-        未设置密码时给 `stepUpToken`（由 `POST /v1/auth/stepup/passkey` 换得）。
+        **需要重新验证身份**（#598）—— 与补建 Passkey、批准新设备、改密码走同一套判据（#957）：
+        已设置密码时给 `currentPassword`，没有密码时给 `stepUpToken`（由 `POST /v1/auth/stepup/passkey` 换得）。
         只凭会话 Cookie 拒绝 `403` —— 否则一个被盗的 Cookie 就能作废机主全部恢复码。
         零因子账户自举出来的凭据同样 `403`：退出后换个新会话也不行（`#890`）。
 
@@ -673,6 +683,8 @@ paths:
         而自举会把账号标成「没有可信因子」，此后它的凭据一律不能过复核（`403`，`#890`）——
         连同补建 Passkey 与批准新设备也一并拒绝（`403`）。标记不会自行清除（重新登录也不清），
         清标记是运维动作，见 `CHANGELOG.md`「升级注意（零因子账户）」。
+
+        复核两维限速 10/min/IP + 10/min/user，限速先于复核，任一维超限 `429` + `Retry-After`（#957）。
       operationId: regenerateRecoveryCodes
       security: [{ session: [] }]
       requestBody:
@@ -690,6 +702,7 @@ paths:
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
+        "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
 
   /v1/auth/stepup/passkey/options:
     post:
@@ -1429,6 +1442,7 @@ paths:
         属主校验也先于 kind guard：非发起者拿 apikey-kind 会话的 id 来批准回 `404`
         （不是 `400`，少一层存在性泄露）；发起者操作 apikey-kind 会话才是 `400`。
         发起者操作过期会话则回 `409`（body `{"status":"expired"}`）。
+        复核两维限速 10/min/IP + 10/min/user，限速先于复核，任一维超限 `429` + `Retry-After`（#957）。
         错误：参数不合法 `400`；会话不存在或不是发起者 `404`；需要复核/复核失败 `403`；
         状态不对 `409`（body `{"status":"<当前状态>"}`）；其它 `500`。
       operationId: approvePasskeyEnrollment
@@ -1455,6 +1469,7 @@ paths:
         "403": { $ref: "./resource.yaml#/components/responses/AuthError403" }
         "404": { $ref: "./resource.yaml#/components/responses/AuthError404" }
         "409": { $ref: "./resource.yaml#/components/responses/AuthFlow409" }
+        "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
 
   /v1/passkey-enroll/sessions/{id}/deny:
