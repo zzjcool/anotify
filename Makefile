@@ -278,7 +278,9 @@ define build_anode
 	go build -trimpath -ldflags="-s -w $(ANODE_LDFLAGS)" -o $(1)/$(ANODE_OUT) ./cmd/anode
 endef
 
-build: fe build-server anode ## 构建生产二进制：anotify（server，内嵌指纹前端）+ anode（节点）
+# 顺序 recipe 而不是同级前置（#936）：并行构建时同级前置会在 fe 产出 dist 之前起 build-server。
+build: fe ## 构建生产二进制：anotify（server，内嵌指纹前端）+ anode（节点）
+	$(MAKE) --no-print-directory build-server anode
 	@echo "✅ anotify + $(ANODE_OUT) 已构建（$(VERSION_LABEL)）"
 
 build-server: ## 只构建中枢二进制 anotify（不跑 fe —— ci 自己会跑 fe）
@@ -291,6 +293,7 @@ anode: ## 构建节点二进制 anode（带版本信息；输出名 ANODE_OUT，
 	$(call build_anode,.)
 
 e2e-bins: ## 把 e2e 要的三个二进制建到 .e2e-bin（供 scripts/e2e/run_all.sh 调用；命令仍只有上面一份）
+	@test -d internal/server/dist || { echo "✗ e2e-bins 需要前端产物 internal/server/dist（-tags embeddist 的 //go:embed all:dist）—— 先跑 make fe"; exit 1; }
 	$(call build_server,$(E2E_BIN_DIR))
 	$(call build_devseed,$(E2E_BIN_DIR))
 	$(call build_anode,$(E2E_BIN_DIR))

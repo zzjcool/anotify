@@ -24,7 +24,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
  *
  * 判据（全部是文本事实，纯解析，零 npm 依赖）：
  *   ① PHONY_MISSING     每个定义的目标都在 `.PHONY` 里
- *   ② PHONY_GHOST       `.PHONY` 每一项都有定义
+ *   ② PHONY_GHOST       `.PHONY` 每一项都有定义（`.PHONY` 按 make 的逻辑行取：反斜杠续行拼接、行尾注释剥掉）
  *   ③ HELP_MISSING      每个目标都带 `## ` 帮助行
  *   ④ MAKE_REF_UNKNOWN  `$(MAKE) x` 的 x 必须是已定义目标
  *   ⑤ HELP_HIDDEN       用 `make help` 自己那条 grep -E 正则跑一遍：带 `## ` 的目标
@@ -87,21 +87,74 @@ export const NOT_A_TARGET = /[%$\\/(){}]/;
 /** 一行是不是注释（含 recipe 里的 `@#` 与续行注释）。 */
 export const COMMENT_LINE = /^\s*@?#/;
 
+function trailingBackslashes(s) {
+	let n = 0;
+	while (n < s.length && s[s.length - 1 - n] === "\\") n++;
+	return n;
+}
+
+/** 未转义的 `#` 到行尾是注释；`\#` 是字面量（GNU make 的注释规则）。 */
+export function stripComment(line) {
+	for (let i = 0; i < line.length; i++) {
+		if (line[i] !== "#") continue;
+		let esc = 0;
+		while (i - 1 - esc >= 0 && line[i - 1 - esc] === "\\") esc++;
+		if (esc % 2 === 0) return line.slice(0, i);
+	}
+	return line;
+}
+
 /**
- * 纯文本解析：目标定义（跳过 recipe / 注释 / define 块）与 `.PHONY` 登记项。
+ * make 的逻辑行：`\`+换行拼成一行、行尾注释剥掉（#936）。`.PHONY` 必须按这个口径取 ——
+ * GNU make 认续行（tab 续行同样有效），按物理行取会把续行上的目标当「漏登记」、
+ * 把行尾注释里的词当「幽灵项」，两个方向都是假结论。
+ */
+export function logicalLines(text) {
+	const raw = text.split("\n");
+	const out = [];
+	for (let i = 0; i < raw.length; i++) {
+		const line = i + 1;
+		let body = "";
+		while (trailingBackslashes(raw[i]) % 2 === 1 && i + 1 < raw.length) {
+			body += `${raw[i].slice(0, -1)} `;
+			i++;
+		}
+		out.push({ line, end: i + 1, text: stripComment(body + raw[i]) });
+	}
+	return out;
+}
+
+/**
+ * 纯文本解析：目标定义（跳过 recipe / 注释 / define 块）与 `.PHONY` 登记项
+ * （按 make 的逻辑行取：续行拼接、行尾注释剥掉）。
  * 行号从 1 开始，用来把 findings 指回具体位置。
  */
 export function parseMakefile(text) {
 	const lines = text.split("\n");
 	const targets = [];
 	const phony = [];
+	const consumed = new Set();
 	let inDefine = 0;
-	const flushPhony = (buf) => {
-		for (const t of buf) phony.push(t);
-	};
+	for (const entry of logicalLines(text)) {
+		if (/^define\b/.test(entry.text)) {
+			inDefine++;
+			continue;
+		}
+		if (/^endef\b/.test(entry.text)) {
+			inDefine = Math.max(0, inDefine - 1);
+			continue;
+		}
+		if (inDefine > 0) continue;
+		const ph = /^\.PHONY\s*:(.*)$/.exec(entry.text);
+		if (!ph) continue;
+		for (const t of ph[1].split(/\s+/)) if (t) phony.push({ name: t, line: entry.line });
+		for (let l = entry.line; l <= entry.end; l++) consumed.add(l);
+	}
+	inDefine = 0;
 	for (let i = 0; i < lines.length; i++) {
 		const raw = lines[i];
 		const line = i + 1;
+		if (consumed.has(line)) continue;
 		if (/^define\b/.test(raw)) {
 			inDefine++;
 			continue;
@@ -112,14 +165,6 @@ export function parseMakefile(text) {
 		}
 		if (inDefine > 0) continue;
 		if (COMMENT_LINE.test(raw)) continue;
-		const ph = /^\.PHONY\s*:(.*)$/.exec(raw);
-		if (ph) {
-			const buf = [];
-			const body = ph[1].replace(/\\\s*$/, "");
-			for (const t of body.split(/\s+/)) if (t) buf.push({ name: t, line });
-			flushPhony(buf);
-			continue;
-		}
 		if (/^\t/.test(raw)) continue;
 		const m = /^([^#=\t][^:=]*?)\s*:(?!=)/.exec(raw);
 		if (!m) continue;
@@ -328,11 +373,26 @@ function selfTest() {
 		"⑮ 例外表条目不再命中任何构建行 → ALLOW_STALE（白名单不许过期）",
 		codes(green, [], SHELL_BUILD_ALLOW).includes(CODES.ALLOW_STALE),
 	);
+	const folded = green.replace(".PHONY: help build e2e-quick", ".PHONY: help build \\\n\te2e-quick keys");
+	check(
+		"⑯ .PHONY 用反斜杠续行（tab 续行）声明的幽灵项 → PHONY_GHOST",
+		codes(folded).includes(CODES.PHONY_GHOST),
+		codes(folded).join(","),
+	);
+	check(
+		"⑰ 续行上声明的真实目标不算漏登记（同一条折行 fixture 不得有 PHONY_MISSING）",
+		!codes(folded).includes(CODES.PHONY_MISSING),
+		codes(folded).join(","),
+	);
+	check(
+		"⑱ .PHONY 行尾注释是注释 → 不产生 PHONY_GHOST / PHONY_MISSING 假红",
+		codes(green.replace(".PHONY: help build e2e-quick", ".PHONY: help build e2e-quick # 全部目标")).length === 0,
+	);
 	if (failed) {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（六条判据 + 注释/正则/编译冒烟/空扫描面/例外表六类边界）");
+	console.log("\n✅ 自测通过（六条判据 + 注释/正则/编译冒烟/空扫描面/例外表/逻辑行六类边界）");
 	return 0;
 }
 
