@@ -3277,10 +3277,7 @@
 				return;
 			}
 			const max = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
-			// 预览不"把当前节点居中"：源详情页的卡片比 trace 窄，居中会把上一个
-			// 节点一张半剪在边缘（源 → 首层这种两列都装得下的地方也会硬滚）。
-			// 预览只要能看见当前节点就行：在屏内就不动，出屏才平平地跟过去。
-			// trace 的链路图仍然居中跟随（那是"现在跑到哪一步"的叙事）。
+			// 预览只要能看见当前节点：在屏内不动，出屏才跟过去。trace 居中跟随。
 			if (preview) {
 				const pad = 18;
 				const left = node.x - pad;
@@ -3293,13 +3290,14 @@
 				if (target == null) return;
 				scroll.scrollTo({
 					left: Math.max(0, Math.min(max, target)),
+					top: scroll.scrollTop,
 					behavior: reduceNow() ? "auto" : "smooth",
 				});
 				return;
 			}
-			const target = node.x + node.w / 2 - scroll.clientWidth / 2;
 			scroll.scrollTo({
-				left: Math.max(0, Math.min(max, target)),
+				left: Math.max(0, Math.min(max, node.x + node.w / 2 - scroll.clientWidth / 2)),
+				top: scroll.scrollTop,
 				behavior: reduceNow() ? "auto" : "smooth",
 			});
 		}
@@ -3317,8 +3315,8 @@
 		 * 就不抢他的滚动位置。
 		 */
 		function backToStart() {
-			if (followOff) return;
-			scroll.scrollTo({ left: 0, behavior: reduceNow() ? "auto" : "smooth" });
+			if (followOff || scroll.scrollLeft === 0) return;
+			scroll.scrollTo({ left: 0, top: scroll.scrollTop, behavior: reduceNow() ? "auto" : "smooth" });
 		}
 
 		function onScrollKey(ev) {
@@ -3494,8 +3492,16 @@
 			const sl = box ? Math.max(0, box.l * zoom - 48) : 0;
 			/* 纵向滚到内容中间：主链（row 0）在中间，滚到顶部主链全在视口外（实测 4/17 可见）。 */
 			scroll.scrollLeft = sl;
+			/* 滚到内容中间（主链 row 0 在中间）。必须等 sizer 稳定后再写：入场动画
+			 * 刚挂 is-growing 时 sizer 还按未点亮布局算，写进去会被浏览器按新尺寸
+			 * 推走（实测 366 → 732，triage 被推到视口外 -47）。 */
 			const midY = (geo.contentH * zoom - scroll.clientHeight) / 2;
-			scroll.scrollTop = Math.max(0, midY);
+			const wantTop = Math.max(0, midY);
+			scroll.scrollTop = wantTop;
+			requestAnimationFrame(() => {
+				if (!container.isConnected || userZoom) return;
+				scroll.scrollTop = wantTop;
+			});
 			/* 缩放变化本身也走过渡，否则 fit 是一次硬跳变，和 FLIP 不连贯。
 			 * 关键帧终点必须是内联的 scale(zoom)：WAAPI 的动画值会**覆盖**内联
 			 * 样式，写成 scale(1) 会让画面先放大到 k 倍再跳回 zoom（实测起点
