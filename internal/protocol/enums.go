@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -20,15 +21,18 @@ const (
 	TaskPhaseAbandoned TaskPhase = "abandoned"
 )
 
-// Valid 报告相位是否是封闭集合里的值。
-func (p TaskPhase) Valid() bool {
-	switch p {
-	case TaskPhasePending, TaskPhaseRunning, TaskPhaseSucceeded,
-		TaskPhaseFailed, TaskPhaseCancelled, TaskPhaseAbandoned:
-		return true
-	}
-	return false
+var taskPhases = []string{
+	string(TaskPhasePending), string(TaskPhaseRunning), string(TaskPhaseSucceeded),
+	string(TaskPhaseFailed), string(TaskPhaseCancelled), string(TaskPhaseAbandoned),
 }
+
+// TaskPhases 返回全部相位（拷贝，调用方可安全修改）。
+//
+// taskPhases 是该集合的唯一一份（Valid 也走它）。
+func TaskPhases() []string { return append([]string(nil), taskPhases...) }
+
+// Valid 报告相位是否是封闭集合里的值。
+func (p TaskPhase) Valid() bool { return containsString(taskPhases, string(p)) }
 
 // Terminal 报告相位是否是终态（终态才起 taskTtlSec 计时）。
 func (p TaskPhase) Terminal() bool {
@@ -59,15 +63,18 @@ const (
 	WaitingForPredecessor WaitingReason = "waiting_for_predecessor"
 )
 
-// Valid 报告等待原因是否在封闭集合里。
-func (w WaitingReason) Valid() bool {
-	switch w {
-	case WaitingForSlot, WaitingRetryBackoff, WaitingForConfig,
-		WaitingNotDeployed, WaitingNoEligibleNode, WaitingForPredecessor:
-		return true
-	}
-	return false
+var waitingReasons = []string{
+	string(WaitingForSlot), string(WaitingRetryBackoff), string(WaitingForConfig),
+	string(WaitingNotDeployed), string(WaitingNoEligibleNode), string(WaitingForPredecessor),
 }
+
+// WaitingReasons 返回全部等待原因（拷贝，调用方可安全修改）。
+//
+// waitingReasons 按 capability.md §8.3 的列举顺序。
+func WaitingReasons() []string { return append([]string(nil), waitingReasons...) }
+
+// Valid 报告等待原因是否在封闭集合里。
+func (w WaitingReason) Valid() bool { return containsString(waitingReasons, string(w)) }
 
 // WaitingReasonForNodes 把逐节点判据折叠成任务级等待原因（#722）：有一台缺内容就是缺内容
 // （动作是点部署/升级节点），全都持有仍不可用才是 no_eligible_node；空表按没内容报。
@@ -118,9 +125,38 @@ const (
 // 「新增要改表，不能随手造」），前端与 API 也能直接拿它做校验。
 var conditionReasons = map[string][]string{
 	ConditionImplemented:        {ConditionReasonValid, ConditionReasonInvalid},
-	ConditionNodesAvailable:     {ConditionReasonValid, ConditionReasonNoMatchingNode, ConditionReasonCommandMissing, ConditionReasonValueMissing, ConditionReasonConfigPending, ConditionReasonNodeOffline, ConditionReasonNamespaceUnauthorized},
+	ConditionNodesAvailable:     {ConditionReasonValid, ConditionReasonNoMatchingNode, ConditionReasonCommandMissing, ConditionReasonValueMissing, ConditionReasonConfigPending, ConditionReasonNodeOffline, ConditionReasonNamespaceUnauthorized, ConditionReasonNotDeployed},
 	ConditionDownstreamResolved: {ConditionReasonValid, ConditionReasonNotFound},
 	ConditionDeployed:           {ConditionReasonValid, ConditionReasonNotDeployed, ConditionReasonStale},
+}
+
+// ConditionTypes 返回四个 condition type（排序后，调用方可安全修改）。
+func ConditionTypes() []string {
+	out := make([]string, 0, len(conditionReasons))
+	for typ := range conditionReasons {
+		out = append(out, typ)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ConditionStatuses 返回 condition status 的封闭集合。
+func ConditionStatuses() []string { return []string{ConditionStatusTrue, ConditionStatusFalse} }
+
+// ConditionReasonsAll 返回全部 condition type 的 reason 并集（排序，调用方可安全修改）。
+func ConditionReasonsAll() []string {
+	seen := make(map[string]bool, len(conditionReasons))
+	out := make([]string, 0, len(conditionReasons))
+	for _, reasons := range conditionReasons {
+		for _, reason := range reasons {
+			if !seen[reason] {
+				seen[reason] = true
+				out = append(out, reason)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // IsConditionReason 报告 reason 是否是该 condition type 允许的值。
@@ -134,6 +170,9 @@ func IsConditionReason(conditionType, reason string) bool {
 }
 
 // ConditionReasons 返回某个 type 允许的全部 reason（拷贝，调用方可安全修改）。
+//
+// NodesAvailable 含 NotDeployed：store 的逐节点判据第 4 条真的会返回它（没有节点
+// 持有 applied 副本），汇总后直接进这个 condition，不登记就会把线上真实返回值判成非法。
 func ConditionReasons(conditionType string) []string {
 	src := conditionReasons[conditionType]
 	out := make([]string, len(src))
@@ -349,14 +388,24 @@ const (
 	CancelReasonSuperseded CancelReason = "superseded"
 )
 
-// Valid 报告取消原因是否在封闭集合里。
-func (c CancelReason) Valid() bool {
-	switch c {
-	case CancelReasonUser, CancelReasonAbandonedByUser, CancelReasonInfra, CancelReasonSuperseded:
-		return true
-	}
-	return false
+var cancelReasons = []string{
+	string(CancelReasonUser), string(CancelReasonAbandonedByUser),
+	string(CancelReasonInfra), string(CancelReasonSuperseded),
 }
+
+// CancelReasons 返回全部取消原因（拷贝，调用方可安全修改）。
+//
+// 含 CancelReasonSuperseded：它只落库（同业务并发键顶替在飞执行时由 store 直接终结），
+// 从不进 task.cancel 帧 —— 帧上的集合是 TaskCancelReasons。
+func CancelReasons() []string { return append([]string(nil), cancelReasons...) }
+
+// TaskCancelReasons 返回 task.cancel 帧允许的取消原因（拷贝，调用方可安全修改）。
+func TaskCancelReasons() []string {
+	return []string{string(CancelReasonUser), string(CancelReasonAbandonedByUser), string(CancelReasonInfra)}
+}
+
+// Valid 报告取消原因是否在封闭集合里。
+func (c CancelReason) Valid() bool { return containsString(cancelReasons, string(c)) }
 
 // 租约参数（capability.md §2.3「全目录一致」）：60s 下限 / 20s 续租 / 5s TERM 宽限。三个
 // 数必须来自同一处，否则节点与中枢各算各的 deadline，症状是「任务莫名其妙被 KILL」。

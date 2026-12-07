@@ -753,7 +753,7 @@ func TestCancelReasons(t *testing.T) {
 func TestConditionReasons(t *testing.T) {
 	want := map[string][]string{
 		ConditionImplemented:        {"Valid", "Invalid"},
-		ConditionNodesAvailable:     {"Valid", "NoMatchingNode", "CommandMissing", "ValueMissing", "ConfigPending", "NodeOffline", "NamespaceUnauthorized"},
+		ConditionNodesAvailable:     {"Valid", "NoMatchingNode", "CommandMissing", "ValueMissing", "ConfigPending", "NodeOffline", "NamespaceUnauthorized", "NotDeployed"},
 		ConditionDownstreamResolved: {"Valid", "NotFound"},
 		ConditionDeployed:           {"Valid", "NotDeployed", "Stale"},
 	}

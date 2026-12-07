@@ -1359,6 +1359,7 @@ components:
           enum:
             - target_not_declared
             - missing_target
+            - param_type
             - token_invalid
             - task_not_running
             - emit_id_conflict
@@ -1366,6 +1367,9 @@ components:
             - emit_unreachable
           description: |
             封闭码（`internal/protocol/emit_frames.go` 的 `emitErrorCodes`）。
+            `param_type` = `data` 与下游 `spec.params` 的类型不符（HTTP 400）：剪枝形态下
+            `response.pruned[].reason` 就是它（200 + 不建子任务），中枢侧权威判定失败时
+            `error` 为它、CLI 退出码 2。
             `emit_unreachable` = 结果未知（可能已派发）：CLI 退出码 5，不能据此推断 infra 失败
             并整任务重跑（要安全重发就带同一个 `id`）。
             `params_too_large` = `data` 超过中枢 params 硬上限（120 KiB，HTTP 413）：**确定性**
