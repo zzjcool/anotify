@@ -17,7 +17,7 @@ import (
 
 // TestSpecEnumsMatchGo 把 api/ 里真的声明了 enum 的字段与 Go 词表逐组对账（#939）。
 //
-// 只比字段名的守卫看不见「spec 声称一个可达值非法」与「实现返回一个 spec 没声明的值」，
+// 只比字段名的对账看不见「spec 声称一个可达值非法」与「实现返回一个 spec 没声明的值」，
 // 所以这里比**值集合**，双向：api 少的、api 多的都红。
 func TestSpecEnumsMatchGo(t *testing.T) {
 	units := SpecEnums()
