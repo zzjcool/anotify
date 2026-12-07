@@ -3180,11 +3180,21 @@ components:
           description: "汇聚目标引用（`name` / `name@version`），必须 ∈ spec.next"
     CapabilityCondition:
       type: object
+      description: |
+        四类派生条件（`internal/protocol/enums.go` 的 `Condition*`）。`reason` 是**按 type 分组**的
+        封闭集合：下面列的是并集，每个 type 只接受自己那一组（`IsConditionReason` / `ConditionReasons`）。
+        新增一个码必须同时改 Go 词表与这里（`TestSpecEnumsMatchGo`）。
       required: [type, status, reason]
       properties:
-        type: {type: string}
-        status: {type: string}
-        reason: {type: string}
+        type:
+          type: string
+          enum: [Implemented, NodesAvailable, DownstreamResolved, Deployed]
+        status:
+          type: string
+          enum: ['True', 'False']
+        reason:
+          type: string
+          enum: [Valid, Invalid, NoMatchingNode, CommandMissing, ValueMissing, ConfigPending, NodeOffline, NamespaceUnauthorized, NotFound, NotDeployed, Stale]
         message: {type: string}
     CapabilityNodeState:
       type: object
@@ -5431,9 +5441,11 @@ components:
       properties:
         phase:
           type: string
+          enum: [pending, running, succeeded, failed, cancelled, abandoned]
           description: "pending / running / succeeded / failed / cancelled / abandoned"
         waitingReason:
           type: [string, 'null']
+          enum: [waiting_for_slot, retry_backoff, waiting_for_config, not_deployed, no_eligible_node, waiting_for_predecessor, null]
           description: |
             "pending 的原因（封闭集合）：waiting_for_slot / retry_backoff / waiting_for_config /
             not_deployed（任务钉住的 digest 没有任何节点持有 applied 副本，含节点拒收包体）/
@@ -5492,7 +5504,7 @@ components:
             （节点离线时最长等到租约到期），不是「取消没生效」——控制台据此禁用重复取消按钮。
         cancelReason:
           type: [string, 'null']
-          description: "停止的人话原因（或默认封闭码）：`cancelled_by_user` / `abandoned_by_user` / `infra` / `superseded`（同业务并发键被新一轮顶替，#807）。意图看 `stopIntent`，不看这里。"
+          description: "停止的人话原因（或默认封闭码）：`cancelled_by_user` / `abandoned_by_user` / `abandoned` / `superseded`（同业务并发键被新一轮顶替，#807）。意图看 `stopIntent`，不看这里。"
         stopIntent:
           type: [string, 'null']
           enum: [cancel, abandon, null]

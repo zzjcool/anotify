@@ -742,7 +742,7 @@ func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 // 执行它的节点（taskId+attempt+leaseId+slot）。pending 的取消由 store 直接终结；
 // running 的终态由 cancel.ack 裁定——这里不假装释放槽位。
 func (h *Hub) CancelTask(ctx context.Context, namespaceID, taskID, reason string, graceSec int) error {
-	if !protocol.CancelReason(reason).Valid() {
+	if !protocol.IsTaskCancelReason(reason) {
 		reason = string(protocol.CancelReasonUser)
 	}
 	if graceSec <= 0 {

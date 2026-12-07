@@ -31,11 +31,11 @@ const (
 
 	// artifactErrUnavailable 是「中枢没配置托管目录」的 503。刻意**不**用 A1 的
 	// 四个封闭码：这是部署配置错误（可重试的运维事实），不是请求本身不合法；
-	// 节点侧会把它当可重试传输错误，避免把整批产物误判成 artifact_upload_failed。
-	artifactErrUnavailable = "artifact_upload_unavailable"
+	// 节点侧会把它当可重试传输错误，避免把整批产物误判成 artifact_upload_failed（字符串在 protocol，#939）。
+	artifactErrUnavailable = protocol.ArtifactErrUploadUnavailable
 
 	// artifactErrInternal 是上传端点未被 A1 封闭集合覆盖的内部错误码。
-	artifactErrInternal = "internal"
+	artifactErrInternal = protocol.ArtifactErrInternal
 )
 
 // writeArtifactActionError 写 A1 动作文档的错误体：{"error":"<code>"}。

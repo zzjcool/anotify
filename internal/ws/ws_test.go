@@ -269,6 +269,30 @@ func TestRenewAtExpiryIsRejected(t *testing.T) {
 	}
 }
 
+func TestCancelTaskNormalizesFrameReason(t *testing.T) {
+	e := newEnv(t)
+	capability := e.capability(t, "analyze", "", false, nil)
+	conn := e.dial(t)
+	task, dispatch := e.dispatchOne(t, conn, capability)
+	e.send(t, conn, &protocol.TaskAcceptFrame{
+		Type: protocol.FrameTaskAccept, TaskID: task.ID, AssignmentID: dispatch.AssignmentID,
+		ProposedAttempt: dispatch.ProposedAttempt, Node: "node-1", Slot: intPtr(0),
+	})
+	if _, ok := e.read(t, conn).(*protocol.LeaseGrantFrame); !ok {
+		t.Fatal("应收到 lease.grant")
+	}
+	if err := e.hub.CancelTask(context.Background(), e.ns.ID, task.ID, string(protocol.CancelReasonSuperseded), 5); err != nil {
+		t.Fatalf("CancelTask: %v", err)
+	}
+	cancel, ok := e.read(t, conn).(*protocol.TaskCancelFrame)
+	if !ok {
+		t.Fatal("运行中的取消应下发 task.cancel")
+	}
+	if cancel.Reason != protocol.CancelReasonUser {
+		t.Fatalf("帧上的 reason 必须是 TaskCancelReasons 的成员（%q 只落库），得到 %q", protocol.CancelReasonSuperseded, cancel.Reason)
+	}
+}
+
 func TestCancelAckMatrix(t *testing.T) {
 	e := newEnv(t)
 	capability := e.capability(t, "analyze", "", false, nil)

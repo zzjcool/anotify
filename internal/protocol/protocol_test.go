@@ -747,13 +747,21 @@ func TestCancelReasons(t *testing.T) {
 	if CancelReason("abandoned_by_user ").Valid() || CancelReason("").Valid() {
 		t.Fatal("Valid() 放过了非法取消原因")
 	}
+	for _, c := range TaskCancelReasons() {
+		if !IsTaskCancelReason(c) || !CancelReason(c).Valid() {
+			t.Fatalf("%q 在 task.cancel 词表里，但判据或超集不认", c)
+		}
+	}
+	if IsTaskCancelReason(string(CancelReasonSuperseded)) {
+		t.Fatalf("%q 只落库，不得被判成 task.cancel 帧的原因", CancelReasonSuperseded)
+	}
 }
 
 // TestConditionReasons 四个 condition type 与各自的 reason 词表（封闭集合）。
 func TestConditionReasons(t *testing.T) {
 	want := map[string][]string{
 		ConditionImplemented:        {"Valid", "Invalid"},
-		ConditionNodesAvailable:     {"Valid", "NoMatchingNode", "CommandMissing", "ValueMissing", "ConfigPending", "NodeOffline", "NamespaceUnauthorized"},
+		ConditionNodesAvailable:     {"Valid", "NoMatchingNode", "CommandMissing", "ValueMissing", "ConfigPending", "NodeOffline", "NamespaceUnauthorized", "NotDeployed"},
 		ConditionDownstreamResolved: {"Valid", "NotFound"},
 		ConditionDeployed:           {"Valid", "NotDeployed", "Stale"},
 	}

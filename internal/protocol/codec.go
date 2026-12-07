@@ -53,7 +53,6 @@ func Decode(data []byte) (any, error) {
 	}
 	var target any
 	switch frameType {
-	// 配置 5 帧。
 	case FrameHello:
 		target = &HelloFrame{}
 	case FrameWelcome:
@@ -64,7 +63,6 @@ func Decode(data []byte) (any, error) {
 		target = &ConfigGetFrame{}
 	case FrameConfigApplied:
 		target = &ConfigAppliedFrame{}
-	// 执行 10 帧。
 	case FrameTaskDispatch:
 		target = &TaskDispatchFrame{}
 	case FrameTaskAccept:
@@ -85,7 +83,6 @@ func Decode(data []byte) (any, error) {
 		target = &TaskCancelFrame{}
 	case FrameCancelAck:
 		target = &CancelAckFrame{}
-	// 保留运维 5 帧。
 	case FrameUpgrade:
 		target = &UpgradeFrame{}
 	case FrameUpgradeAck:
@@ -96,12 +93,10 @@ func Decode(data []byte) (any, error) {
 		target = &LogsRequestFrame{}
 	case FrameLogsResponse:
 		target = &LogsResponseFrame{}
-	// 部署 2 帧（人工部署接缝）。
 	case FrameCapabilityDeploy:
 		target = &CapabilityDeployFrame{}
 	case FrameCapabilityDeployed:
 		target = &CapabilityDeployedFrame{}
-	// emit 转发 2 帧（父 E1 批准；复用 HTTP EmitRequest 的解释）。
 	case FrameTaskEmit:
 		target = &TaskEmitFrame{}
 	case FrameTaskEmitAck:

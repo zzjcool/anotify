@@ -105,10 +105,23 @@ const (
 	UpgradePhaseReconnected = "reconnected"
 )
 
-var upgradePhaseOrder = []string{
+var upgradeStatusPhases = []string{
 	UpgradePhaseDownloaded, UpgradePhaseVerified, UpgradePhaseDrained,
-	UpgradePhaseReplaced, UpgradePhaseRestarting, UpgradePhaseReconnected,
+	UpgradePhaseReplaced, UpgradePhaseRestarting,
 }
+
+// UpgradeStatusPhases 返回节点侧上报的升级阶段（拷贝，调用方可安全修改）。
+//
+// reconnected 不在内：它只能由中枢从 hello 推导，节点自称它会把「进程没换」伪装成成功（#863）。
+func UpgradeStatusPhases() []string { return append([]string(nil), upgradeStatusPhases...) }
+
+var upgradePhaseOrder = append(append([]string{}, upgradeStatusPhases...), UpgradePhaseReconnected)
+
+// UpgradeTimelinePhases 返回时间线上的全部阶段（拷贝，调用方可安全修改）。
+//
+// 比 UpgradeStatusPhases 多 reconnected：它是中枢从 hello 推导的事实，节点不上报，
+// 但资源侧的 NodeUpgradeStatus.phase 与 NodeUpgradePhase.phase 都记它。
+func UpgradeTimelinePhases() []string { return append([]string(nil), upgradePhaseOrder...) }
 
 // UpgradePhaseRank 返回阶段在时间线上的位置（未知阶段 = -1）。
 func UpgradePhaseRank(phase string) int {
