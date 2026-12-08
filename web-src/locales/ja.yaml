@@ -237,19 +237,27 @@ index:
     today_sub: 今日の受信数
     trend_live: ライブ
     running: 実行中
-    running_sub: "この名前空間の全タスク"
-    running_sub_all: すべてのネームスペースの全タスク
+    running_sub: "待機中 + 実行中（このネームスペース）"
+    running_sub_all: "全ネームスペースの待機中 + 実行中"
     failed: 異常タスク
-    failed_sub: "この名前空間の全タスク"
-    failed_sub_all: すべてのネームスペースの全タスク
+    failed_sub: "実行に失敗（このネームスペース）"
+    failed_sub_all: "全ネームスペースの実行失敗"
     failed_none: 失敗タスクはありません
+    truncated_hint: "先頭 {n} 件のタスクのみ走査（それ以降は未計上）"
   aggregate:
     unsupported: この指標はまだネームスペースをまたいで集計できません
   heatmap:
     title: イベントアクティビティ
     subtitle: 過去1年 · 1日あたりのイベント数
-    less: 少
-    more: 多
+    legend:
+      zero: '0'
+      one: '1-4'
+      two: '5-9'
+      three: '10-17'
+      four: '18+'
+    unit: 件/日
+    cell_label: '{date} · {n} 件のイベント'
+    cell_label_none: '{date} · イベントなし'
     week:
       sun: 日
       mon: 月
@@ -1280,10 +1288,15 @@ caps:
   cond:
     Deployed: '配備済み'
     DownstreamResolved: '下流解決'
-    Implemented: '実装'
+    Implemented: '実装済み'
     NodesAvailable: 'ノード可用'
     none: 'サーバーが条件を返していません'
     title: '実行できるか'
+    hint:
+      Deployed: '少なくとも 1 台のノードがこの版を保持'
+      DownstreamResolved: '送出先の下流能力がすべて解決できる'
+      Implemented: 'スクリプトが登録され、実行入口も定義済み'
+      NodesAvailable: '少なくとも 1 台のノードが実行できると宣言'
   conflict:
     body: 'サーバー側のバージョントークンは {rv} です。入力内容は保持されています。最新を読み込むとローカルの変更は破棄されます。'
     reload: '最新を読み込む（ローカル変更を破棄）'
@@ -1448,10 +1461,23 @@ caps:
     template_hint: "テンプレートを選ぶと、パラメータ契約・下流・スクリプトの雛形が自動で入ります。空白から始めることもできます。"
     template_none: "このテンプレートにパラメータはありません。"
     template_required: "必須"
+  identity:
+    summary: 'バージョンと識別子'
   meta:
     installed_from: '導入元'
     next: '下流'
     nodes: 'ノード {total}（現行 {deployed} · 旧 {stale} · 未配備 {missing}）'
+  next:
+    title: '次の一手'
+    deploy: 'ノードに配備して初めてスクリプトがローカルで動きます'
+    edit: 'スクリプトと実行入口を先に埋めてください'
+    nodes: 'オンラインのノードにこの能力を宣言させてください'
+    capabilities: '受け渡す下流の能力を先に用意してください'
+    test: '試しに一度実行して、このネームスペースで通るか確認'
+    enable: '有効にすると再びタスクが作られます'
+    none: '今はやることがありません（次の確認待ち）'
+    nodes_btn: 'ノードを開く'
+    caps_btn: '能力一覧を開く'
   nodes:
     deployed: '同期済み'
     held_empty: 'この能力を保持するノードはまだありません（「配備」で送信）'
@@ -1495,6 +1521,10 @@ caps:
     on_failure: '失敗時のフォールバック'
     params: 'パラメータ契約（JSON Schema）'
     result_ttl: '結果保持（秒）'
+    summary: 'パラメータ {p} 件 · 下流 {n} · タイムアウト {t}'
+    summary_terminal: 'なし'
+    summary_timeout_node: 'ノードに従う'
+    summary_timeout_sec: '{n} 秒'
     timeout: '実行タイムアウト（秒）'
     title: '定義'
     valuefrom: '取得元'
@@ -1538,6 +1568,12 @@ caps:
     deleted: '能力 {name} を削除しました'
     deployed: 'デプロイしました（{n} 台）'
     saved: '能力 {name} を保存しました'
+  verdict:
+    ready: '実行できます：4 つの条件がすべて満たされています'
+    blocked: 'まだ実行できません：{cond} が未達（{reason}）'
+    disabled: '条件は満たされていますが無効です：タスクは作られません'
+    unknown: 'サーバーが条件を返していないため、まだ判断できません'
+    no_reason: '理由の報告なし'
   versions:
     load: 'バージョン履歴を読み込む'
     body_empty: 'このバージョンには表示できるスクリプトがありません'
@@ -2470,6 +2506,12 @@ pb:
     not_installed: "インストール済みリソースはありません。保存済みテンプレートはインストールではありません。"
     unapplied_count: "未適用の差分 {n} 件"
     last_install: "最新インストール記録"
+    last_install_prefix: "最新のインストール"
+    last_install_open: "このインストール記録を開く"
+    count_total: "全 {n} 件"
+    count_loaded_more: "{n} 件読み込み済み（未読み込みあり）"
+    count_matched: "{k} 件一致"
+    search_scope: "検索は読み込み済みの {n} 件だけが対象です"
     duplicate_files: "パスが重複しています。相対パスを保持するディレクトリを選択してください。"
     detail_hint: 'インストールは追加のみで、既存の能力・ソースを上書きしません。'
     checkup: "点検：conditions / items"
@@ -2482,6 +2524,9 @@ pb:
     render: "レンダー（純粋プレビュー）"
     dry_run: "試行（競合確認、書き込みゼロ）"
     install: "インストール（追加のみ）"
+    install_new: "インストール（追加のみ）"
+    install_upgrade: "v{n} にアップグレード"
+    install_upgrade_hint: "このインスタンス名はインストール済みです：この版の値で置き換わります"
     actions_hint: "レンダーは競合状態を読みません。試行は記録を保存せず、通常インストールは毎回新しい記録を作ります。自動デプロイはありません。"
     open_install: "インストール / アップグレード"
     drawer_title: "このプレイブックをインストール"
@@ -2529,6 +2574,7 @@ pb:
     rendered: "レンダー結果（試行ではありません）"
     rendered_hint: "プレイブックと値のみ。競合判定・書き込み・記録はありません。"
     dry_hint: "試行完了：永続書き込みゼロ、インストール記録は保存していません。"
+    dry_conclusion: "試行結果：{a} 件を新規・{r} 件を再利用、書き込みなし"
     installed_hint: "リソースを追加／再利用し新しい記録を保存しました。自動デプロイはしません。未適用・未解決を確認してください。"
     atomic_conflict: "プレイブック全体の競合：リソース・記録の書き込みゼロ。"
     release_conflict: "インストール名の競合：再利用する名前が別インストールのものです。今回の書き込みはゼロです。"

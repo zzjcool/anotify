@@ -129,6 +129,41 @@
          CAP-1：固定列宽（不是 flex 自适应）—— 文案长短不再决定 chip 宽度，
          四列在每一行都落在同一条竖线上，行与行之间不再搓齿。列宽取「英文最长的
          Downstream resolved 也放得下」，实在放不下就在列内折行（不省略号，保信息）。 */
+      .cap-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        gap: 12px;
+        align-items: center;
+        padding: 6px 14px;
+        border-bottom: 1px solid var(--line);
+        font-size: 10.5px;
+        color: var(--muted);
+      }
+      .cap-head-label {
+        font-size: 11px;
+        color: var(--faint);
+      }
+      .cap-head-col {
+        text-align: center;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+        border-bottom: 1px dotted color-mix(in srgb, var(--text) 30%, transparent);
+        cursor: help;
+      }
+      @media (max-width: 900px) {
+        .cap-head {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 4px;
+        }
+        .cap-head-label {
+          display: none;
+        }
+        .cap-head .cap-cond-mini {
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          width: 100%;
+        }
+      }
+
       .cap-cond-mini {
         display: grid;
         grid-template-columns: repeat(4, 7rem);
@@ -1010,6 +1045,7 @@
           list.append(box);
           return;
         }
+        list.append(condHeader());
         for (const cap of rows) list.append(renderRow(cap));
       }
 
@@ -1027,13 +1063,12 @@
       function condChip(m, type) {
         const c = condOf(m, type);
         const ok = !!c && c.status === "True";
-        // CAP-1：chip 里不再写 ✓ / ✗ —— 一枚彩色 dot 表达同一个语义，且不占字宽。
         const chip = el("span", {
           class: "cap-cond-chip" + (c ? (ok ? " is-ok" : " is-bad") : ""),
         });
         chip.append(
           txt("span", "cap-dot " + (c ? (ok ? "is-ok" : "is-bad") : "is-missing")),
-          txt("span", null, condTypeLabel(type)),
+          txt("span", null, (c && !ok ? "✗ " : "") + condTypeLabel(type)),
         );
         // data-cond 是稳定锚点（type 是封闭集合），文案可以翻译、锚点不变
         chip.setAttribute("data-cond", type);
@@ -1043,6 +1078,21 @@
           ? [condTypeLabel(type), A.codeLabel("condReason", c.reason)].filter(Boolean).join(" · ")
           : label;
         return chip;
+      }
+
+      function condHeader() {
+        const head = el("div", { class: "cap-head" });
+        head.append(txt("span", "cap-head-label", t("caps.cond.title", "能不能跑")));
+        const cols = el("div", { class: "cap-cond-mini" });
+        cols.setAttribute("role", "presentation");
+        for (const type of COND_TYPES) {
+          const col = txt("span", "cap-head-col", condTypeLabel(type));
+          col.title = t("caps.cond.hint." + type, "");
+          col.setAttribute("data-cond", type);
+          cols.append(col);
+        }
+        head.append(cols, el("span"));
+        return head;
       }
 
       function renderRow(cap) {
