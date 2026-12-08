@@ -33,6 +33,8 @@ import (
 
 	"github.com/zzjcool/anotify/internal/store"
 	"github.com/zzjcool/anotify/internal/ws"
+
+	"path/filepath"
 )
 
 // nodeTestUserID 是夹具里那个已登录用户（AuthorizeNamespace 会核它存在）。
