@@ -11,8 +11,8 @@
  *      `…/namespaces/team-a/events`、`/v1/hooks/src_xxx` 这类**带具体值**的写法合法；
  *      文档里的 `{ns}` / `...` / `:id` 也都能命中对应的 spec 段。
  *   d. 历史提及（#961 收紧：措辞本身不再是免死金牌）：
- *      ① 同一行既写了「已废弃 / 已删除 / 已下线 / 已退役」等措辞，**又**带决策号 `V4-D<n>`；
- *      ② 整段包进 `<!-- docs-endpoints:historical V4-D<n> … -->` … `<!-- /docs-endpoints:historical -->`；
+ *      ① 同一行既写了「已废弃 / 已删除 / 已下线 / 已退役」等措辞，**又**带决策号 `V4-D<n>`，且该号必须真的在决策索引里（探测顺序同 `@decision`）；
+ *      ② 整段包进 `<!-- docs-endpoints:historical V4-D<n> … -->` … `<!-- /docs-endpoints:historical -->`，决策号同样要能在索引里找到；
  *      ③ 整份文档是归档件：只认本检查器登记表 ARCHIVE_DOCS（reason + witness；证人不在或没豁免任何引用即红）—— 文档自己写的 snapshot-doc / frozen-doc 在这里都不生效；
  *      ④ 同一行在引用之前写「不新增 / 不提供 / 不存在 / 禁止 / 不得」——它断言的就是「这条路径不该有」。四种都对「引用不存在」生效，端点存在时照常算解析成功。
  *   e. 反假绿：`html` 里的 `<script>` 与 HTML 注释先遮罩（那是客户端代码/给人看的注释，
@@ -25,10 +25,11 @@
  *   node scripts/check-doc-endpoints.mjs --report      # 只列 findings，不判红，exit 0
  *   退出码：0 = 通过 / 1 = 有 findings / 2 = 用法或环境问题（含「一条都没扫到」）
  */
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { DECISION_DOC_CANDIDATES, decisionIdFound } from "./check-annotations.mjs";
 import { runsAsMain } from "./lib/direct-run.mjs";
 
 /** 文档扫面：由浅到深显式声明，缺一个就少一块覆盖，所以列成常量而不是 glob 猜。 */
@@ -39,7 +40,21 @@ const EXTS = new Set([".html", ".yaml", ".md"]);
 /** 下限（反假绿）：解析面坏了会归零或只剩个位数。#961 把契约与报告纳入后引用在近百处。 */
 export const FLOORS = { specPaths: 50, files: 20, tokens: 60 };
 
-export const DECISION_RE = /\bV4-D\d+\b/;
+export const DECISION_ID_RE = /\bV\d+-D\d+\b/g;
+export const DECISION_MIN_IDS = 5;
+
+export function decisionIdsIn(line) {
+	return [...String(line).matchAll(DECISION_ID_RE)].map((m) => m[0]);
+}
+
+export async function loadDecisionText(root) {
+	const parts = [];
+	for (const rel of DECISION_DOC_CANDIDATES) {
+		const file = path.join(root, rel);
+		if (existsSync(file)) parts.push(await fs.readFile(file, "utf8"));
+	}
+	return parts.join("\n");
+}
 
 export const ARCHIVE_DOCS = new Map([
 	["docs/contracts/CONTRACT.md", { reason: "v1 冻结契约原件（v4 全量切换后不再是判据），端点与 DDL 按原样保留", witness: "v1 快照（历史文档）" }],
@@ -255,15 +270,18 @@ export function lineMarksDeprecated(line) {
 	return false;
 }
 
-export function lineExemptsHistory(line) {
-	return lineMarksDeprecated(line) && DECISION_RE.test(line);
+export function lineExemptsHistory(line, decisionText = null) {
+	if (!lineMarksDeprecated(line)) return false;
+	const ids = decisionIdsIn(line);
+	if (ids.length === 0) return false;
+	return decisionText === null || ids.some((id) => decisionIdFound(id, decisionText));
 }
 
 /**
  * 扫一份文档。纯函数（无 fs / 无全局状态），self-test 直接喂 fixture。
  * 返回 { findings, tokens, historical, negated, markerErrors }。
  */
-export function scanDoc(name, text, specPaths, archive = ARCHIVE_DOCS.get(name) ?? null) {
+export function scanDoc(name, text, specPaths, archive = ARCHIVE_DOCS.get(name) ?? null, decisionText = null) {
 	const isHtml = name.endsWith(".html");
 	const rawLines = text.split("\n");
 	const maskedLines = maskNonCopy(text, isHtml).split("\n");
@@ -277,7 +295,11 @@ export function scanDoc(name, text, specPaths, archive = ARCHIVE_DOCS.get(name) 
 		const ends = line.includes(HIST_END);
 		if (!inHist && starts) {
 			inHist = true;
-			if (!DECISION_RE.test(line)) markerErrors.push(`${name}:${i + 1} 历史区标记必须带决策号（V4-D<n>），否则等于换个措辞的免死金牌`);
+			const markerIds = decisionIdsIn(line);
+			if (markerIds.length === 0) markerErrors.push(`${name}:${i + 1} 历史区标记必须带决策号（V4-D<n>），否则等于换个措辞的免死金牌`);
+			else if (decisionText !== null && !markerIds.some((id) => decisionIdFound(id, decisionText))) {
+				markerErrors.push(`${name}:${i + 1} 历史区标记的决策号 ${markerIds.join("/")} 不在决策索引里 —— 编一个号就等于自己给自己发免死金牌`);
+			}
 			if (ends && line.indexOf(HIST_END) > line.indexOf(HIST_START)) inHist = false;
 			continue;
 		}
@@ -307,7 +329,7 @@ export function scanDoc(name, text, specPaths, archive = ARCHIVE_DOCS.get(name) 
 				negated += 1;
 				continue;
 			}
-			if (lineExemptsHistory(rawLines[i]) || lineExemptsHistory(rawLines[i - 1] ?? "")) {
+			if (lineExemptsHistory(rawLines[i], decisionText) || lineExemptsHistory(rawLines[i - 1] ?? "", decisionText)) {
 				historical += 1;
 				continue;
 			}
@@ -403,6 +425,13 @@ async function main() {
 		process.exit(2);
 	}
 
+	const decisionText = await loadDecisionText(root);
+	const decisionIds = new Set(decisionIdsIn(decisionText));
+	if (decisionIds.size < DECISION_MIN_IDS) {
+		console.error(`❌ 文档端点检查：决策索引只解析到 ${decisionIds.size} 个决策号（下限 ${DECISION_MIN_IDS}，探测 ${DECISION_DOC_CANDIDATES.join(" / ")}）—— 豁免判据没法校验，不是通过`);
+		process.exit(2);
+	}
+
 	const targets = await collectTargets(root);
 	if (targets.length === 0) {
 		console.error("❌ 文档端点检查：一个文档文件都没扫到（扫面坏了，不是通过）");
@@ -416,7 +445,7 @@ async function main() {
 	let negated = 0;
 	for (const rel of targets) {
 		const text = await fs.readFile(path.join(root, rel), "utf8");
-		const r = scanDoc(rel, text, specPaths);
+		const r = scanDoc(rel, text, specPaths, ARCHIVE_DOCS.get(rel) ?? null, decisionText);
 		findings.push(...r.findings);
 		markerErrors.push(...r.markerErrors);
 		tokens += r.tokens;
@@ -476,6 +505,9 @@ const SPEC_FIXTURE = [
 	"/v1/console/events",
 ];
 
+const ABSENT_PATH = "/v1/" + "keys-v3-legacy";
+const DECISION_FIXTURE = "| V4-D6 | 有限保留与引用完整性 |\n| V4-D7 | 推送域整体退役 |";
+
 export function selfTestCases() {
 	return [
 		{
@@ -532,6 +564,31 @@ export function selfTestCases() {
 			name: "red: 历史区结束后立刻恢复判红",
 			src: `<!-- ${HIST_START} V4-D7 -->\nPOST /v1/notify\n<!-- ${HIST_END} -->\nPOST /v1/notify`,
 			want: ["doc-endpoint-missing"],
+		},
+		{
+			name: "red: 决策号写法合法但索引里没有（V4-D99）",
+			src: `（已废弃，V4-D99）POST ${ABSENT_PATH}`,
+			want: ["doc-endpoint-missing"],
+			decisions: DECISION_FIXTURE,
+		},
+		{
+			name: "green: 决策号在索引里 ⇒ 历史提及成立",
+			src: `（已废弃，V4-D7）POST ${ABSENT_PATH}`,
+			want: [],
+			decisions: DECISION_FIXTURE,
+		},
+		{
+			name: "red: 历史区标记的决策号不在索引里",
+			src: `<!-- ${HIST_START} V4-D99 -->\nPOST ${ABSENT_PATH}\n<!-- ${HIST_END} -->`,
+			want: [],
+			wantMarkers: 1,
+			decisions: DECISION_FIXTURE,
+		},
+		{
+			name: "green: 历史区标记的决策号在索引里",
+			src: `<!-- ${HIST_START} V4-D7 -->\nPOST ${ABSENT_PATH}\n<!-- ${HIST_END} -->`,
+			want: [],
+			decisions: DECISION_FIXTURE,
 		},
 		{
 			name: "red: 历史区标记没闭合（fail-loud）",
@@ -623,7 +680,7 @@ async function selfTest() {
 	};
 
 	for (const c of selfTestCases()) {
-		const r = scanDoc(c.html ? "fixture.html" : "fixture.yaml", c.src, SPEC_FIXTURE, c.archive ?? null);
+		const r = scanDoc(c.html ? "fixture.html" : "fixture.yaml", c.src, SPEC_FIXTURE, c.archive ?? null, c.decisions ?? null);
 		const got = r.findings.map(() => "doc-endpoint-missing");
 		const ok = JSON.stringify(got) === JSON.stringify(c.want) && (r.markerErrors.length === (c.wantMarkers ?? 0));
 		check(ok, c.name, `want ${JSON.stringify(c.want)} markers=${c.wantMarkers ?? 0}, got ${JSON.stringify(got)} markers=${r.markerErrors.length}`);
@@ -662,8 +719,13 @@ async function selfTest() {
 	const good = parseSpecPaths("paths:\n  /v1/a:\n    get: {}\n  # 注释\n\n  /v1/b:\n    post: {}\ncomponents: {}\n");
 	check(good.paths.length === 2 && good.errs.length === 0, "spec: 正常解析两条路径", JSON.stringify(good));
 
+	const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+	const realDecisionText = await loadDecisionText(root);
+	const realDecisionIds = new Set(decisionIdsIn(realDecisionText));
+	check(realDecisionIds.size >= DECISION_MIN_IDS && decisionIdFound("V4-D7", realDecisionText), "真实决策索引能解析出 V4-D7 且条数够下限", `${realDecisionIds.size} 个 / ${[...realDecisionIds].join(",")}`);
+
 	// 本仓库真实事实源能被解析（防「fixture 绿、真文件解析为空」）
-	const real = await loadSpecPaths(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
+	const real = await loadSpecPaths(root);
 	check(real.paths.length >= FLOORS.specPaths && real.errs.length === 0, "真实 api/*.yaml 解析通过", `${real.paths.length} 条 / errs=${JSON.stringify(real.errs)}`);
 
 	return failed === 0;
