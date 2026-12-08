@@ -48,7 +48,7 @@ git show <sha>:<path>                                          # 具体某一份
 | [`dev-docker.md`](dev-docker.md) | 开发者 | 用容器起一套本地服务 |
 | [`lint-guards.md`](lint-guards.md) | 贡献者 | 静态检查总账：哪条纪律由哪个检查负责 |
 | [`glossary.md`](glossary.md) | 所有人 | 界面命名的词表本体：一概念一名、禁用旧写法（人读版词表；`check-ui-copy` 的 `BANNED_TERMS` 是脚本里的手写表，与本表人工同步） |
-| [`passkey-enroll.md`](passkey-enroll.md) | 贡献者 · 排障者 | 新设备补建 Passkey 的时序：属主校验、敲门 nonce 与批准页上下文 |
+| [`passkey-enroll.md`](passkey-enroll.md) | 贡献者 · 排障者 | 新设备补建 Passkey 的时序：属主校验、敲门 nonce、批准页上下文与零因子自举标记（`bootstrap_only`）的运维口径 |
 | [`contracts/`](contracts/) | 贡献者 | 冻结契约与不变量（**规范性**） |
 | [`reports/`](reports/) | 排障者 | 事故与交付的历史取证记录，**只读快照** |
 | [`history/`](history/) | 排障者 | 更早的档案与已迁移的协调者台账 |

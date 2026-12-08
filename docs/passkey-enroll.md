@@ -93,6 +93,20 @@
 - **短码**：8 → 10 字符（含熵 39.6 → 49.5 bit），展示为 `XXXXX-XXXXX`，字符集仍是
   拒绝采样的无偏 31 字符。
 
+## 零因子自举标记（`bootstrap_only`）的运维口径
+
+`users.bootstrap_only` 的语义、三跳 `403` 的判据与 `PasswordStatus.bootstrapOnly` 字段见
+`api/auth.yaml`（#890）。标记不会自行清除，产品内也没有自助清标记的入口，清与置都由运维执行，
+对 `ANOTIFY_DB` 指向的 SQLite 库（缺省 `./anotify.db`）：
+
+- **清标记**（恢复重签恢复码 / 补建 Passkey / 批准新设备的能力）：
+  `UPDATE users SET bootstrap_only = 0 WHERE id = '<user id>';` —— 执行前先走带外渠道确认是机主本人；
+- **置标记**（升级前就已经自举过的存量账号）：`UPDATE users SET bootstrap_only = 1 WHERE id = '<user id>';`
+  —— 迁移 34 只给新列默认 `0`，升级前的那批账号不会被自动置位。
+
+升级当时写下的记录（含「存量账号不自动补标记」的来龙去脉）是
+`docs/reports/upgrade-notes-unreleased.md` 的「升级注意（零因子账户）」；那是快照，不是现行判据。
+
 ## 仍未覆盖
 
 - 批准页展示的 IP 在反代后是否可信取决于 `ANOTIFY_TRUST_PROXY`（与既有 `clientIP` 同口径）；
@@ -109,5 +123,6 @@
 ## 相关
 
 - 契约：`api/auth.yaml` 的 passkey-enroll 端点族；`api/` 是 HTTP 形状的正本。
+- 零因子自举标记的现行运维步骤：本文的「零因子自举标记（`bootstrap_only`）的运维口径」。
 - 测试：`internal/auth/enroll_test.go`、`internal/server/passkey_enroll_test.go`、
   `scripts/e2e/suites/passkey_enroll.mjs`。

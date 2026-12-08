@@ -18,7 +18,7 @@
   —— 它只影响 `docker-compose.yml` 的宿主端口映射，改名不改值即可。
 - **认证与复核**：`api/auth.yaml` 是形状正本。重签恢复码、补建 Passkey、批准新设备三跳都要
   一个已有因子换来的复核材料；零因子账户的 `users.bootstrap_only` 与清标记 SQL 见
-  [`docs/reports/upgrade-notes-unreleased.md`](docs/reports/upgrade-notes-unreleased.md)。
+  [`docs/passkey-enroll.md`](docs/passkey-enroll.md) 的「零因子自举标记（`bootstrap_only`）的运维口径」。
 - **poll 源**：凭据能否出网由 `api/resource.yaml` 的 `allowedHosts` 决定（源的
   `config.secretAllowedHosts` 只能收窄）。迁移把存量凭据回填成空集合（fail closed），升级后要 admin
   显式声明才恢复外发。

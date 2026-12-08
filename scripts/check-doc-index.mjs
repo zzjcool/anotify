@@ -45,7 +45,10 @@ function escapeRe(text) {
 }
 
 export function matchGlob(glob, file) {
-	if (glob.endsWith("/**")) return file.startsWith(glob.slice(0, -3)) && file.length > glob.length - 3;
+	if (glob.endsWith("/**")) {
+		const prefix = glob.slice(0, -2);
+		return file.startsWith(prefix) && file.length > prefix.length;
+	}
 	if (!glob.includes("*")) return file === glob;
 	const parts = glob.split("*").map(escapeRe);
 	return new RegExp(`^${parts.join("[^/]*")}$`).test(file);
@@ -80,6 +83,11 @@ export function resolveLink(target) {
 	const resolved = path.posix.normalize(path.posix.join("docs", clean));
 	if (resolved === ".." || resolved.startsWith("../")) return null;
 	return resolved;
+}
+
+export function exitCode(findings) {
+	if (findings.some((f) => f.code === CODES.SCAN_EMPTY)) return 2;
+	return findings.length ? 1 : 0;
 }
 
 export function classifyFile(file, { links, unlisted }) {
@@ -177,9 +185,9 @@ function report(result) {
 		return 0;
 	}
 	for (const f of findings) console.log(`  ✗ ${f.code}  ${f.detail}`);
-	const scan = findings.some((f) => f.code === CODES.SCAN_EMPTY);
-	console.log(scan ? "  ❌ 扫面/解析不足（exit 2）" : "  ❌ 入口表过期（exit 1）");
-	return scan ? 2 : 1;
+	const code = exitCode(findings);
+	console.log(code === 2 ? "  ❌ 扫面/解析不足（exit 2）" : "  ❌ 入口表过期（exit 1）");
+	return code;
 }
 
 function selfTest() {
@@ -207,24 +215,36 @@ function selfTest() {
 			readme: readme("| [`glossary.md`](glossary.md) | 新人 | 词表 |", "| [`reports/`](reports/) | 排障 | 快照 |", "| [`../CHANGELOG.md`](../CHANGELOG.md) | 所有人 | 版本 |"),
 			tracked: new Set([...base.tracked, "docs/reports/a.md"]),
 			want: 0,
+			wantExit: 0,
 		},
 		{
 			name: "红：新增 docs/*.md 没进表",
 			readme: readme("| [`glossary.md`](glossary.md) | 新人 | 词表 |", "| [`reports/`](reports/) | 排障 | 快照 |", "| [`../CHANGELOG.md`](../CHANGELOG.md) | 所有人 | 版本 |"),
 			tracked: new Set([...base.tracked, "docs/newdoc.md", "docs/reports/a.md"]),
 			want: 1,
+			wantExit: 1,
+			code: CODES.UNLISTED,
+		},
+		{
+			name: "红：兄弟目录撞前缀（docs/reports-old/ 不在 docs/reports/** 里）",
+			readme: readme("| [`glossary.md`](glossary.md) | 新人 | 词表 |", "| [`reports/`](reports/) | 排障 | 快照 |", "| [`../CHANGELOG.md`](../CHANGELOG.md) | 所有人 | 版本 |"),
+			tracked: new Set([...base.tracked, "docs/reports/a.md", "docs/reports-old/x.md"]),
+			want: 1,
+			wantExit: 1,
 			code: CODES.UNLISTED,
 		},
 		{
 			name: "红：CHANGELOG 没有入口",
 			readme: readme("| [`glossary.md`](glossary.md) | 新人 | 词表 |", "| [`reports/`](reports/) | 排障 | 快照 |"),
 			want: 1,
+			wantExit: 1,
 			code: CODES.UNLISTED,
 		},
 		{
 			name: "红：入口表链接指向不存在的文件",
 			readme: readme("| [`glossary.md`](glossary.md) | 新人 | 词表 |", "| [`gone.md`](gone.md) | 谁 | 无 |", "| [`reports/`](reports/) | 排障 | 快照 |", "| [`../CHANGELOG.md`](../CHANGELOG.md) | 所有人 | 版本 |"),
 			want: 1,
+			wantExit: 1,
 			code: CODES.DEAD_LINK,
 		},
 		{
@@ -232,6 +252,7 @@ function selfTest() {
 			readme: readme("| [`glossary.md`](glossary.md) | 新人 | 词表 |", "| [`reports/`](reports/) | 排障 | 快照 |", "| [`../CHANGELOG.md`](../CHANGELOG.md) | 所有人 | 版本 |"),
 			unlisted: [{ match: "docs/nowhere/**", reason: "空目录" }],
 			want: 1,
+			wantExit: 1,
 			code: CODES.UNLISTED_STALE,
 		},
 		{
@@ -239,6 +260,7 @@ function selfTest() {
 			readme: readme("| [`glossary.md`](glossary.md) | 新人 | 词表 |", "| [`reports/`](reports/) | 排障 | 快照 |", "| [`../CHANGELOG.md`](../CHANGELOG.md) | 所有人 | 版本 |"),
 			unlisted: [{ match: "docs/reports/**", reason: " " }],
 			want: 1,
+			wantExit: 1,
 			code: CODES.UNLISTED_NO_REASON,
 		},
 		{
@@ -246,6 +268,7 @@ function selfTest() {
 			readme: readme("| [`glossary.md`](glossary.md) | 新人 | 词表 |"),
 			floors: { files: 99, links: 1 },
 			want: 1,
+			wantExit: 2,
 			code: CODES.SCAN_EMPTY,
 		},
 	];
@@ -266,11 +289,17 @@ function selfTest() {
 			floors: c.floors ?? base.floors,
 		});
 		const hit = c.code ? result.findings.filter((f) => f.code === c.code).length : result.findings.length;
-		check(c.name, hit === c.want, `findings=${JSON.stringify(result.findings.map((f) => f.code))}`);
+		const code = exitCode(result.findings);
+		check(c.name, hit === c.want && code === c.wantExit, `findings=${JSON.stringify(result.findings.map((f) => f.code))} exit=${code}`);
 	}
 	check("外部链接与锚点不进扫描面", resolveLink("https://example.com/x.md") === null && resolveLink("#4-改行为") === null);
 	check("相对链接按 docs/ 解析", resolveLink("../CHANGELOG.md") === "CHANGELOG.md" && resolveLink("reports/") === "docs/reports/");
-	check("glob 前缀匹配", matchGlob("docs/reports/**", "docs/reports/x.md") && !matchGlob("docs/reports/**", "docs/history/x.md"));
+	check(
+		"glob 前缀匹配（末尾斜杠保住，兄弟目录不算）",
+		matchGlob("docs/reports/**", "docs/reports/x.md") &&
+			!matchGlob("docs/reports/**", "docs/history/x.md") &&
+			!matchGlob("docs/reports/**", "docs/reports-old/x.md"),
+	);
 	check("目录行必须真的存在", evaluate({ tracked: new Set(["docs/glossary.md"]), readmeText: readme("| [`glossary.md`](glossary.md) | 新人 | 词表 |", "| [`gone/`](gone/) | 谁 | 无 |"), unlisted: [], floors: { files: 1, links: 1 } }).findings.some((f) => f.code === CODES.DEAD_LINK));
 	console.log(failed ? `❌ self-test 失败 ${failed} 条` : "✅ self-test 全绿");
 	return failed ? 1 : 0;
