@@ -1,6 +1,6 @@
 package store
 
-// node_agent_version_test.go 覆盖节点版本与升级状态（anode.md §升级）：hello 自报版本、
+// node_upgrade_test.go 覆盖节点版本与升级状态（anode.md §升级）：hello 自报版本、
 // sent / failed / ok / stuck 与阶段时间线（#863）、以及写入口对未知 id 的 ErrNotFound。
 
 import (

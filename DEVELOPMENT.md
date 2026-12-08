@@ -92,6 +92,20 @@ Anotify 是「Agent 完成即通知」平台：Agent 任务结束后通过事件
 - **真实空闲槽**：`node_instances` 里 `alive = 1 AND busy_task IS NULL` 的实例数 > 0（`FreeSlotsByNode`，`internal/store/node_slots.go:136`）；
 - **单一候选窗口**：同一任务同一时刻只有一个 30s 的 assignment（`AssignmentWindowSec`，`ProposeTaskAssignment`），未到期不换节点。
 
+`#950` 把 `internal/store/node.go` 按子域拆成 `node_*.go`（零 API 变化）。被移动段原来的 doc 注释大多由具名
+用例接管（见 §5），但下面这三条**没有测试会替你重算**，只剩这一处记载 —— 在 store 里做「合并重复判据」的
+重构前先读它们：
+
+- `EligibleNodesForTask`（`internal/store/node_eligibility.go:236`）用**任务钉住的 ns 输入快照**（`t.NamespaceVars`），
+  不能用 `EligibleNodes` 的当前 ns 配置：排队期间 ns 默认值若被改过，会得出与任务实际输入**相反**的结论
+  （典型症状：能力要求 `vars.SOURCE_ROOT`，任务快照里没有它却判可用）。行为由 `internal/store/v4test/task_inputs_test.go` 钉着。
+- `DeployCandidateNodes`（`internal/store/node_eligibility.go:259`）**不能**改写成复用 `EligibleNodes`：后者的判据里有一条
+  「deployments 已有该 digest 且 applied」，于是首次部署的候选恒为空 ⇒ 不选目标就不部署 ⇒ 永远没有候选（真实死结）；
+  同一结论的另一份存证在 `internal/ws/hub.go:840`。
+- `releaseSlotBindingOn`（`internal/store/node_slots.go:623`）是**精确释槽的唯一 SQL 点**：tx 内与池上共用同一条 UPDATE，
+  attempt 一律精确匹配（#798）—— 同一任务换 attempt 重试时可能同时占着旧 attempt 的槽，只按 `(instance, task)` 释放
+  会把旧进程还在用的槽放给下一个任务。
+
 派不出去**不会自动放弃**：pending 留在库里当事故证据，用 `GET /v1/orphans` 看病因
 （`no_capability` / `no_online_node`），要清场就 `POST /v1/namespaces/{ns}/tasks/{id}/abandon` 显式处置。
 
@@ -602,6 +616,19 @@ make pr-ready                                    # = make ci && make e2e-affecte
 | 前端 | `scripts/e2e/suites/frontend.mjs` | 6 页渲染 + 路由守卫 + 真实数据 |
 | 边界 | `scripts/e2e/suites/edge_cases.mjs` | 并发 seq/Unicode/超大体/畸形输入 |
 | 容量与背压 | `scripts/e2e/suites/capacity.mjs` | #229 保留期（默认 30 天 / 0=永久）与 #228 背压：超阈 503 + `Retry-After` + 机器可读 body、任务不丢、读端点不受影响、积压清掉后自愈；过期事件被清、窗口内保留 |
+
+### 删注释前先找 `TestXxx` / 事故号（#950）
+
+`internal/store/node.go` 拆成 `node_*.go` 时删掉了被移动段的 doc 注释。可删的只有两类：行为已被具名用例钉住，
+或同一结论在别处（`docs/contracts/`、调用方）有存证。已经这样钉住的现场：
+
+- 升级状态机（只接受仍在飞的尝试 / 时间线只前进 / 迟到的重连翻 ok）→ #863，
+  `TestNodeAgentUpgradeFailureNeedsInFlight` / `TestNodeAgentUpgradeTimelineAndStuck` /
+  `TestNodeAgentUpgradeReconnectFromStuck`（`internal/store/node_upgrade_test.go`）。
+- 旧一代占槽与迟到结果（attempt 精确匹配、一格只算一次占用）→ #798，`internal/store/slot_ledger_liveness_test.go`。
+- 节点重启后的执行回收（hello 申报空闲就得当场重排）→ #675，`internal/store/lost_execution_test.go`。
+
+反面是 §2 的那三条：判据只活在注释里、删掉不会有测试变红，所以它们必须留在文档里，不能只挂在代码旁边。
 
 ### 测试底座
 
