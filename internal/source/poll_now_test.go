@@ -1,9 +1,11 @@
 package source
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zzjcool/anotify/internal/inflight"
 )
 
 // pollNowCfg 的 envelope.items 指向响应对象的 `items` 键（本文件要能同时造「对」与「写错指针」的响应）。
@@ -205,5 +209,34 @@ func TestPollOnceRefusesPrivateHostAtRuntime(t *testing.T) {
 	}
 	if events, _ := f.counts(t); events != 0 {
 		t.Fatalf("被拒的一轮不该产生事件: %d", events)
+	}
+}
+
+func TestPollInflightCapIsOverloadNotOverlap(t *testing.T) {
+	var buf bytes.Buffer
+	f := newFixture(t, fmt.Sprintf(pollEnvelopeCfg, "http://127.0.0.1:9/"))
+	f.runs = NewPoller(f.db, f.svc, slog.New(slog.NewTextHandler(&buf, nil)), WithClock(func() time.Time { return f.now }))
+	for i := 0; i < pollInflightMax; i++ {
+		if err := f.runs.inflight.Acquire(fmt.Sprintf("other-%d", i), struct{}{}); err != nil {
+			t.Fatalf("填满在飞表时第 %d 条失败: %v", i, err)
+		}
+	}
+	ctx := context.Background()
+
+	if started, err := f.runs.Sweep(ctx); err != nil || started != 0 {
+		t.Fatalf("在飞表满时的 Sweep = (%d, %v)，want (0, nil)", started, err)
+	}
+	if got := f.source(t).SkippedOverlaps; got != 0 {
+		t.Fatalf("表满不是「上一轮没跑完」：不该记 skippedOverlaps，实际 %d", got)
+	}
+	if _, err := f.runs.PollOnce(ctx, f.source(t)); !errors.Is(err, ErrPollOverloaded) {
+		t.Fatalf("表满时的手动拉取 = %v，want ErrPollOverloaded", err)
+	}
+	if err := f.runs.begin(f.source(t).ID); !errors.Is(err, inflight.ErrFull) || errors.Is(err, ErrPollInFlight) {
+		t.Fatalf("表满时 begin = %v，必须与 ErrPollInFlight 区分开", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "event=inflight.rejected") || !strings.Contains(out, "max=1024") {
+		t.Fatalf("表满必须留下可指认的 WARN（不是静默跳过）：%s", out)
 	}
 }

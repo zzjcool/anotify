@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1494,7 +1495,7 @@ type logsNodeEnv struct {
 }
 
 // newNodeLogsEnv 起一条真节点会话（hello → welcome），并把 env 的 taskAPI 指向同一个 Hub。
-func newNodeLogsEnv(t *testing.T) *logsNodeEnv {
+func newNodeLogsEnv(t *testing.T, hubOpts ...ws.Option) *logsNodeEnv {
 	t.Helper()
 	env := newTaskResEnv(t)
 	ctx := context.Background()
@@ -1512,11 +1513,11 @@ func newNodeLogsEnv(t *testing.T) *logsNodeEnv {
 		t.Fatalf("read node: %v", err)
 	}
 
-	hub := ws.NewHub(env.db, route.New(env.db),
+	hub := ws.NewHub(env.db, route.New(env.db), append([]ws.Option{
 		ws.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		ws.WithHelloTimeout(2*time.Second),
-		ws.WithWriteTimeout(2*time.Second),
-	)
+		ws.WithHelloTimeout(2 * time.Second),
+		ws.WithWriteTimeout(2 * time.Second),
+	}, hubOpts...)...)
 	// handler 在请求期读 a.d.Hub：换成「这条真会话所在」的 Hub。
 	env.deps.Hub = hub
 
@@ -1844,6 +1845,38 @@ func TestTaskResourceLogsNoLocalArchiveIs410(t *testing.T) {
 	}
 	if strings.Contains(rr.Body.String(), `"lines"`) {
 		t.Fatalf("410 不该伪造 lines：%s", rr.Body.String())
+	}
+}
+
+func TestTaskResourceLogsBusyIs503(t *testing.T) {
+	env := newNodeLogsEnv(t)
+	taskID := env.insertTask(seededTask{phase: store.TaskRunning, attempt: 1, nodeName: env.node.Name})
+	env.insertAttempt(taskID, 1, env.node.ID, env.node.Name)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	for i := 0; i < ws.MaxPendingLogRequests; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = env.hub.RequestLogs(ctx, env.ns, taskID, 0, false, 0, 0, 0, 5*time.Second)
+		}()
+		if _, ok := taskResReadFrame(t, env.conn).(*protocol.LogsRequestFrame); !ok {
+			t.Fatalf("第 %d 条占位请求应真的发到节点", i)
+		}
+	}
+
+	rr := env.do(http.MethodGet, env.taskPath(env.ns, taskID, "/logs"), nil)
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("在飞日志请求满时期望 503，得到 %d：%s", rr.Code, rr.Body.String())
+	}
+	body := trBody(t, rr)
+	if reason := trString(t, body, "reason"); reason != "logs_busy" {
+		t.Fatalf("503 的 reason 期望 logs_busy，得到 %q", reason)
 	}
 }
 

@@ -64,6 +64,9 @@ type Gateway struct {
 
 	closed   atomic.Bool
 	inflight *inflight.Table[string, *waiter]
+
+	// afterRegister 是私有测试 seam（生产恒为 nil）：登记 waiter 之后、复查 closed 之前调一次。
+	afterRegister func()
 }
 
 type waiter struct {
@@ -240,7 +243,6 @@ func (g *Gateway) handleEmit(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// 6) 有界在途表。
 	wait := make(chan *protocol.TaskEmitAckFrame, 1)
 	if !g.inflight.TryAcquire(requestID, &waiter{taskID: binding.TaskID, attempt: binding.Attempt, ch: wait}) {
 		writeError(w, http.StatusServiceUnavailable, protocol.ReasonEmitUnreachable,
@@ -252,13 +254,16 @@ func (g *Gateway) handleEmit(w http.ResponseWriter, req *http.Request) {
 		g.inflight.Release(requestID)
 	}
 
+	if g.afterRegister != nil {
+		g.afterRegister()
+	}
 	if g.closed.Load() {
 		removeWaiter()
 		writeError(w, http.StatusServiceUnavailable, protocol.ReasonEmitUnreachable, "节点正在退出")
 		return
 	}
 
-	// 7) 转发中枢；发送失败 = 结果未知（可能已派发），不能报成功/确定失败。
+	// 6) 转发中枢；发送失败 = 结果未知（可能已派发），不能报成功/确定失败。
 	if err := g.Sender.Send(frame); err != nil {
 		removeWaiter()
 		writeError(w, http.StatusBadGateway, protocol.ReasonEmitUnreachable,

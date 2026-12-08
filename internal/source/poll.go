@@ -154,7 +154,10 @@ func (r *Poller) Sweep(ctx context.Context) (int, error) {
 	}
 	started := 0
 	for _, src := range sources {
-		if !r.begin(src.ID) {
+		if err := r.begin(src.ID); err != nil {
+			if errors.Is(err, inflight.ErrFull) {
+				continue
+			}
 			r.skip(ctx, src)
 			continue
 		}
@@ -272,8 +275,8 @@ func (r *Poller) warnDelivery(src *store.Source, cfg sourcespec.Config, hashed, 
 	r.log.Warn(msg, "source", src.Name, "namespace", src.NamespaceID)
 }
 
-func (r *Poller) begin(id string) bool {
-	return r.inflight.TryAcquire(id, struct{}{})
+func (r *Poller) begin(id string) error {
+	return r.inflight.Acquire(id, struct{}{})
 }
 
 func (r *Poller) done(id string) {
@@ -282,6 +285,8 @@ func (r *Poller) done(id string) {
 
 // ErrPollInFlight 表示该源已有一轮在飞（调度器或另一次手动触发）：本轮未执行，也不排队。
 var ErrPollInFlight = errors.New("source: 该源已有一轮在飞")
+
+var ErrPollOverloaded = errors.New("source: 在飞表已满，本轮未启动")
 
 // PollResult 是一轮拉取的可观测事实（「立即拉取一次」的 200 回执就投影它）。
 type PollResult struct {
@@ -300,7 +305,10 @@ func (r *Poller) PollOnce(ctx context.Context, src *store.Source) (PollResult, e
 	if src == nil {
 		return PollResult{}, fmt.Errorf("source: 缺少源行")
 	}
-	if !r.begin(src.ID) {
+	if err := r.begin(src.ID); err != nil {
+		if errors.Is(err, inflight.ErrFull) {
+			return PollResult{}, ErrPollOverloaded
+		}
 		return PollResult{}, ErrPollInFlight
 	}
 	defer r.done(src.ID)

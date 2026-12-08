@@ -2,9 +2,15 @@
 package inflight
 
 import (
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
+)
+
+var (
+	ErrExists = errors.New("inflight: 同一 key 已在飞")
+	ErrFull   = errors.New("inflight: 在飞表已满")
 )
 
 const (
@@ -64,17 +70,21 @@ func New[K comparable, V any](opts ...Option) *Table[K, V] {
 }
 
 func (t *Table[K, V]) TryAcquire(key K, value V) bool {
+	return t.Acquire(key, value) == nil
+}
+
+func (t *Table[K, V]) Acquire(key K, value V) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.expireLocked(key)
 	if _, exists := t.items[key]; exists {
-		return false
+		return ErrExists
 	}
 	if !t.reserveLocked(key) {
-		return false
+		return ErrFull
 	}
 	t.insertLocked(key, value)
-	return true
+	return nil
 }
 
 func (t *Table[K, V]) Put(key K, value V) bool {
@@ -163,6 +173,10 @@ func (t *Table[K, V]) reserveLocked(key K) bool {
 	if t.cfg.max <= 0 || len(t.items) < t.cfg.max {
 		return true
 	}
+	t.sweepExpiredLocked()
+	if len(t.items) < t.cfg.max {
+		return true
+	}
 	if !t.cfg.evictOldest {
 		t.dropped++
 		t.warnLocked(eventRejected, "在飞表已满，拒绝新条目", key, "max", t.cfg.max, "rejected_total", t.dropped)
@@ -191,6 +205,27 @@ func (t *Table[K, V]) insertLocked(key K, value V) {
 		t.order = append(t.order, key)
 	}
 	t.items[key] = &entry[V]{value: value, at: t.cfg.now()}
+}
+
+func (t *Table[K, V]) sweepExpiredLocked() {
+	if t.cfg.ttl <= 0 {
+		return
+	}
+	now := t.cfg.now()
+	removed := 0
+	for key, e := range t.items {
+		if now.Sub(e.at) < t.cfg.ttl {
+			continue
+		}
+		delete(t.items, key)
+		t.expired++
+		removed++
+	}
+	if removed > 0 {
+		t.cfg.log.Warn("在飞表按 TTL 回收过期条目",
+			"event", eventExpired, "table", t.cfg.name, "removed", removed,
+			"ttl", t.cfg.ttl.String(), "expired_total", t.expired)
+	}
 }
 
 func (t *Table[K, V]) expireLocked(key K) {

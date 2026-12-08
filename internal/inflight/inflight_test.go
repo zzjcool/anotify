@@ -2,6 +2,7 @@ package inflight
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -177,5 +178,66 @@ func TestTableConcurrentAcquireKeepsSingleFlight(t *testing.T) {
 	}
 	if tbl.Len() != 0 {
 		t.Fatalf("全部释放后 Len = %d", tbl.Len())
+	}
+}
+
+func TestAcquireDistinguishesExistsFromFull(t *testing.T) {
+	tbl := New[string, int](WithName("test.table"), WithMax(1))
+	if err := tbl.Acquire("a", 1); err != nil {
+		t.Fatalf("上限内的第一条必须抢得到: %v", err)
+	}
+	if err := tbl.Acquire("a", 2); !errors.Is(err, ErrExists) {
+		t.Fatalf("同 key 重复 Acquire = %v，want ErrExists（单飞，不是过载）", err)
+	}
+	if err := tbl.Acquire("b", 2); !errors.Is(err, ErrFull) {
+		t.Fatalf("表满时 Acquire = %v，want ErrFull（过载，不是该 key 已在飞）", err)
+	}
+	if tbl.TryAcquire("b", 2) {
+		t.Fatal("TryAcquire 仍只在真抢到时返回 true")
+	}
+}
+
+func TestTableTTLSweepReclaimsSlotsForUniqueKeys(t *testing.T) {
+	var buf bytes.Buffer
+	tbl := newLoggedTable[struct{}](t, &buf, WithMax(2), WithTTL(30*time.Second))
+	now := time.Unix(1_700_000_000, 0)
+	tbl.cfg.now = func() time.Time { return now }
+
+	if !tbl.TryAcquire("req-1", struct{}{}) || !tbl.TryAcquire("req-2", struct{}{}) {
+		t.Fatal("上限内的两条必须成功")
+	}
+	now = now.Add(31 * time.Second)
+	if !tbl.TryAcquire("req-3", struct{}{}) {
+		t.Fatal("唯一 key 的过期条目必须在上限判定前被回收，否则槽位永久占用")
+	}
+	if tbl.Len() != 1 {
+		t.Fatalf("过期条目必须被扫掉：Len = %d，want 1", tbl.Len())
+	}
+	out := buf.String()
+	if !strings.Contains(out, "event=inflight.expired") || !strings.Contains(out, "removed=2") {
+		t.Fatalf("按 TTL 回收必须打一条带数量的 WARN：%s", out)
+	}
+	if !strings.Contains(out, "expired_total=2") {
+		t.Fatalf("回收 WARN 必须带累计计数：%s", out)
+	}
+}
+
+func TestTableTakeOldestExpiresBeyondTTL(t *testing.T) {
+	var buf bytes.Buffer
+	tbl := newLoggedTable[string](t, &buf, WithMax(2), WithTTL(30*time.Second), WithEvictOldest())
+	now := time.Unix(1_700_000_000, 0)
+	tbl.cfg.now = func() time.Time { return now }
+
+	tbl.Put("a", "v1")
+	now = now.Add(31 * time.Second)
+	if key, value, ok := tbl.TakeOldest(); ok {
+		t.Fatalf("过期条目不得被 TakeOldest 交付：got %s=%s", key, value)
+	}
+	if tbl.Len() != 0 {
+		t.Fatalf("TakeOldest 遇到过期条目必须丢掉它：Len = %d", tbl.Len())
+	}
+	out := buf.String()
+	if !strings.Contains(out, "event=inflight.expired") || !strings.Contains(out, "expired_total=1") {
+		t.Fatalf("TakeOldest 的过期分支必须打带计数的 WARN：%s", out)
 	}
 }

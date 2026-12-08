@@ -110,8 +110,9 @@ type logRequest struct {
 }
 
 const (
-	maxPendingLogRequests = 128
+	MaxPendingLogRequests = 128
 	logRequestTTL         = 2 * time.Minute
+	configNudgeTTL        = 2 * time.Minute
 )
 
 type Hub struct {
@@ -130,7 +131,7 @@ type Hub struct {
 	sessions map[string]*Session // nodeID → session（同一节点只保留最新连接）
 	logs     *inflight.Table[string, *logRequest]
 
-	// config.changed 兜底补推的 per-node 节流时刻 / 单轮闸门（config_notify.go）。
+	// config.changed 兜底补推：per-node 节流时刻（cfgNudgeAt）+ per-node 在飞闸门（cfgNudges）。
 	cfgNudgeMu sync.Mutex
 	cfgNudgeAt map[string]time.Time
 	cfgNudges  *inflight.Table[string, struct{}]
@@ -165,13 +166,13 @@ func NewHub(db *store.DB, router *route.Router, opts ...Option) *Hub {
 	}
 	h.logs = inflight.New[string, *logRequest](
 		inflight.WithName("ws.logs"),
-		inflight.WithMax(maxPendingLogRequests),
+		inflight.WithMax(MaxPendingLogRequests),
 		inflight.WithTTL(logRequestTTL),
 		inflight.WithLogger(h.log),
 	)
 	h.cfgNudges = inflight.New[string, struct{}](
 		inflight.WithName("ws.config_nudge"),
-		inflight.WithTTL(logRequestTTL),
+		inflight.WithTTL(configNudgeTTL),
 		inflight.WithLogger(h.log),
 	)
 	return h

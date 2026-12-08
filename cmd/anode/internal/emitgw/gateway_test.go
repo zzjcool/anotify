@@ -271,3 +271,19 @@ func TestEmitInFlightCapRejectsWithUnreachable(t *testing.T) {
 		t.Fatalf("Close 后等待表必须清空：%d", gw.Inflight())
 	}
 }
+
+func TestEmitCloseBetweenRegisterAndClosedCheckIs503(t *testing.T) {
+	gw, _, srv := newTestGateway(t)
+	gw.afterRegister = func() { gw.Close() }
+
+	resp, body := postEmit(t, srv, "tok-1", `{"to":"fixer"}`)
+	if resp.StatusCode != http.StatusServiceUnavailable || body["error"] != protocol.ReasonEmitUnreachable {
+		t.Fatalf("登记后撞上 Close 必须 503 emit_unreachable：%d %v", resp.StatusCode, body)
+	}
+	if msg, _ := body["message"].(string); !strings.Contains(msg, "节点正在退出") {
+		t.Fatalf("503 的 message 应说明节点正在退出：%v", body)
+	}
+	if gw.Inflight() != 0 {
+		t.Fatalf("Close 已把它从等待表摘走：Inflight = %d", gw.Inflight())
+	}
+}
