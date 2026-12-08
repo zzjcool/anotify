@@ -29,19 +29,16 @@ import (
 // 逐字共用（表达式索引按语法树匹配），故不加 `t.` 别名——漂移即退回全表扫（#630）。
 const taskRetainFromSQL = `COALESCE(result_accepted_at, CASE WHEN reported=0 THEN finished_at END)`
 
-// 批式清理的默认预算：单条 DELETE 的行数上限（先度量后删除）与每轮最多跑几批（避免长时间持写锁）。
 const (
 	DefaultRetentionBatch   = 1000
 	DefaultRetentionBatches = 20
 )
 
-// RetentionBudget 是一轮批式清理的预算：单批行数与每轮批数。
 type RetentionBudget struct {
 	Batch   int
 	Batches int
 }
 
-// DefaultRetentionBudget 是默认预算，保留期清理与能力 tombstone 回收共用这一份口径（#973）。
 func DefaultRetentionBudget() RetentionBudget {
 	return RetentionBudget{Batch: DefaultRetentionBatch, Batches: DefaultRetentionBatches}
 }
@@ -326,7 +323,6 @@ func (d *DB) DeleteExpiredPlaybookInstalls(ctx context.Context, cutoff int64, li
 	return retv0, nil
 }
 
-// drainRetention 按批调用 one，直到某批删不满或预算用尽。
 func drainRetention(ctx context.Context, budget RetentionBudget, one func(limit int) (int64, error)) (deleted int64, saturated bool, err error) {
 	for i := 0; i < budget.Batches; i++ {
 		if err := ctx.Err(); err != nil {

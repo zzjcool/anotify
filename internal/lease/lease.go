@@ -18,7 +18,6 @@ import (
 // DefaultInterval 是巡检循环的默认间隔。
 const DefaultInterval = 30 * time.Second
 
-// CatchUpInterval 是保留期积压时下一轮巡检等待的下限：上一轮被批数预算截断就减半，排空后回到 interval（#973）。
 const CatchUpInterval = 5 * time.Second
 
 // DefaultStatsInterval 是统计维护的默认周期（#265）。
@@ -167,7 +166,6 @@ func (s *Sweeper) RunOnce(ctx context.Context, now int64) (Report, error) {
 	return report, runErr
 }
 
-// sweepDelay 按上一轮是否被批数预算截断决定下次等待：截断则减半至 CatchUpInterval，不慢于配置的 interval。
 func sweepDelay(current, interval time.Duration, truncated bool) time.Duration {
 	if !truncated {
 		return interval
@@ -227,7 +225,6 @@ func (s *Sweeper) Run(ctx context.Context, interval time.Duration) error {
 
 // Occupancy 是单节点的真实占用投影。
 type Occupancy struct {
-	// Total 是申报的槽位数（不看 alive：账本行存在就算一格）；Busy 是仍压着未回收绑定的槽位数。
 	Total int `json:"total"`
 	Busy  int `json:"busy"`
 	// Free 是「alive 且没有 busy」的槽位数（派发容量提示）。
