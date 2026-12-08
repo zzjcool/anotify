@@ -438,7 +438,10 @@
     }
     function closeAttempts() {
       if (!attemptsModal) return;
-      A.closeModal(attemptsModal.backdrop);
+      const { backdrop } = attemptsModal;
+      A.closeModal(backdrop);
+      backdrop.remove();
+      attemptsModal = null;
       scheduleAutoRefresh();
     }
     function attemptRow(r) {

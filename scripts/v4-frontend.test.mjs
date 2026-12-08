@@ -9743,7 +9743,15 @@ test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动
 	assert.ok(close, "弹层有关闭按钮");
 	await close.fire("click");
 	assert.equal(backdrop.classList.contains("is-closing"), true, "关闭走 openModal 的退场态");
+	assert.equal(run.A.topOpenModal(), null, "关掉后共享弹层栈里不再留着它（自动刷新不会被一条已关的弹层挡住）");
 	assert.equal(run.get("trace-auto").hidden, false, "关掉后自动刷新恢复");
+	host._mountSpec.onToggleAttempts("deploy@2");
+	assert.notEqual(
+		run.nodes.get("trace-attempts"),
+		backdrop,
+		"关闭时清掉单例引用：下次打开重新懒建（body 上不留隐藏残骸）",
+	);
+	assert.equal(run.nodes.get("trace-attempts-sub").textContent, "2 次尝试", "新弹层用的是新一次的数据");
 
 	for (const task of run.Mock.state.tasks) task.phase = "succeeded";
 	await run.get("trace-refresh").fire("click");
@@ -9751,7 +9759,9 @@ test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动
 
 	const trace = readFileSync(path.join(ROOT, "web-src/pages/trace.html"), "utf8");
 	assert.match(trace, /A\.openModal\(modal\.backdrop\)/, "打开走 A.openModal");
-	assert.match(trace, /A\.closeModal\(attemptsModal\.backdrop\)/, "关闭走 A.closeModal");
+	assert.match(trace, /backdrop\.remove\(\)/, "关闭后真的从 DOM 摘掉（e2e 等 .modal-panel detached，不能只加 .hidden）");
+	assert.match(trace, /attemptsModal = null/, "摘掉后清掉单例引用，下次重新懒建");
+	assert.match(trace, /A\.closeModal\(backdrop\)/, "关闭走 A.closeModal");
 	assert.match(trace, /if \(attemptsModal\) return attemptsModal/, "弹层只建一次（懒建单例：body 上不会堆一排隐藏弹层）");
 	assert.doesNotMatch(trace, /removeEventListener\("keydown", onKey\)/, "不再自挂 document keydown（Esc 归共享弹层栈）");
 	assert.match(trace, /A\.topOpenModal\(\)/, "自动刷新前先问共享弹层栈");
