@@ -65,6 +65,8 @@ docker run -d --name anotify -p 8080:8080 -v anotify-data:/data anotify
 
 停掉容器：`docker stop anotify && docker rm anotify`。数据在卷 `anotify-data` 里，`docker volume rm anotify-data` 才是清库。
 
+备份/恢复/缩容有完整剧本：[`docs/backup-restore.md`](docs/backup-restore.md)——**停服整目录拷贝**是基线（只拷 `anotify.db` 会丢 `-wal` 里已提交的事务），恢复后用 `anotify db verify` 自检，盘满不变小则用 `anotify db compact`（需要 2× 空间 + 停机）。
+
 ## 部署到公网
 
 Passkey 绑在域名上。`ANOTIFY_RP_ID` 必须等于你访问中枢用的域名（不含协议和端口），`ANOTIFY_RP_ORIGIN` 含协议。两个要一起改，否则注册和登录都会失败。

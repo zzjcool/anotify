@@ -138,6 +138,12 @@ func TestAdmin_Stats(t *testing.T) {
 	if s.AdminCount != 1 {
 		t.Errorf("AdminCount 应 1, got %d", s.AdminCount)
 	}
+	if s.DB.PageSize <= 0 || s.DB.PageCount <= 0 || s.DB.DataBytes != s.DB.PageCount*s.DB.PageSize {
+		t.Errorf("admin stats 必须带库文件与页/freelist 指标，得到 %+v", s.DB)
+	}
+	if !strings.Contains(rec.Body.String(), `"db":{`) {
+		t.Errorf("响应体必须带 db 对象：%s", rec.Body.String())
+	}
 }
 
 // TestAdmin_ListUsers 验证用户列表返回全部用户（按注册时间排序，admin 在前）。

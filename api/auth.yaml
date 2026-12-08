@@ -2449,7 +2449,7 @@ components:
     AdminSystemStats:
       type: object
       description: 管理后台系统总览统计（`messageCount` / `daily` 的口径都是**事件**数）。
-      required: [userCount, adminCount, messageCount, todayMessages, keyCount, sessionCount, succeededTasks, finishedTasks, daily, topUsers]
+      required: [userCount, adminCount, messageCount, todayMessages, keyCount, sessionCount, succeededTasks, finishedTasks, daily, topUsers, db]
       properties:
         userCount: { type: integer }
         adminCount: { type: integer, description: 角色为 `admin` 的用户数 }
@@ -2467,6 +2467,23 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AdminUserMetric" }
           description: 最近活跃 Top N 用户；空为 `[]`
+        db: { $ref: "#/components/schemas/AdminDBFileStats" }
+
+    AdminDBFileStats:
+      type: object
+      description: |
+        库文件与页占用（几条只读 PRAGMA，无写锁）：`auto_vacuum=0` 下删行只进 freelist，
+        所以 `dataBytes` 是容量水位、`freeBytes` 是 `anotify db compact` 能还回去的上限。
+        进程内 `:memory:` 库或 stat 拿不到路径时 `fileBytes`/`walBytes` 为 `0`。
+      required: [pageSize, pageCount, freelistCount, dataBytes, freeBytes, fileBytes, walBytes]
+      properties:
+        pageSize: { type: integer, format: int64, description: 'PRAGMA page_size' }
+        pageCount: { type: integer, format: int64, description: 'PRAGMA page_count' }
+        freelistCount: { type: integer, format: int64, description: 'PRAGMA freelist_count（DELETEd 但没还盘的页）' }
+        dataBytes: { type: integer, format: int64, description: 'page_count × page_size' }
+        freeBytes: { type: integer, format: int64, description: 'freelist_count × page_size' }
+        fileBytes: { type: integer, format: int64, description: 主库文件字节（不含 `-wal`） }
+        walBytes: { type: integer, format: int64, description: '-wal 文件字节；0 = 已 checkpoint 或没有 WAL 文件' }
 
     AdminDayCount:
       type: object
