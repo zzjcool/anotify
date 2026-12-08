@@ -65,7 +65,7 @@ func walkTemplate(v any, path string, roots []string) error {
 			if path == "" {
 				return err
 			}
-			return errf("参数 %s：%v", path, err)
+			return errf("参数 %s：%v", path, reasonText(err))
 		}
 		return rejectUnownedRoot(val, path, roots)
 	default:

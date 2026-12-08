@@ -572,7 +572,6 @@ login:
     subtitle: 各コードは1回限り。この画面を離れると平文は再表示されません。コピーしてパスワードマネージャーへ。
     copy_all: すべてコピー
     copy: コピー
-    copied: コピー済み
     continue: 保存した · ワークスペースへ
     warn: 表示は今回限りです。コードがなく、すべての Passkey 端末を失うとログインできません。
     ack: リカバリーコードを保存しました
@@ -675,8 +674,6 @@ keys:
   toast:
     revoked: 「{name}」を失効しました
     revoke_failed: 失効に失敗：{msg}
-    copied: コピーしました ✓
-    copy_failed: コピーに失敗しました。手動で選択してコピーしてください
     created: Key を作成しました
   error:
     no_scope: 少なくとも1つのスコープを選択してください
@@ -1175,7 +1172,6 @@ admin:
     load_users: ユーザーの読み込みに失敗
     load_messages: メッセージの読み込みに失敗
     load_sessions: セッションの読み込みに失敗
-    action: 操作に失敗
     network: ネットワークエラー
   scopeChip: 'デプロイ全体'
   usersEmptySub: 'ユーザーが登録されるとここに表示されます'

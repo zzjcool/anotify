@@ -15,7 +15,7 @@ services:
     container_name: anotify
     restart: unless-stopped
     ports:
-      - "${ANOTIFY_PORT:-8080}:8080"
+      - "${ANOTIFY_HOST_PORT:-8080}:8080"
     environment:
       # --- WebAuthn RP（必须与访问域名一致，否则 Passkey 注册/登录失败）---
       ANOTIFY_RP_ID: ${ANOTIFY_RP_ID:?请在 .env 中设置}

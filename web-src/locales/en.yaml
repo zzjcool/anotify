@@ -572,7 +572,6 @@ login:
     subtitle: Each code works once. You will not see the plaintext again after leaving this screen. Copy and store them in a password manager.
     copy_all: Copy all
     copy: Copy
-    copied: Copied
     continue: Saved — enter workspace
     warn: This is the only time these codes are shown. Without them, losing every Passkey device means you cannot sign in.
     ack: I've saved these recovery codes
@@ -675,8 +674,6 @@ keys:
   toast:
     revoked: Revoked "{name}"
     revoke_failed: 'Revoke failed: {msg}'
-    copied: Copied ✓
-    copy_failed: Copy failed, please select and copy manually
     created: Key created
   error:
     no_scope: Please select at least one scope
@@ -1175,7 +1172,6 @@ admin:
     load_users: Failed to load users
     load_messages: Failed to load messages
     load_sessions: Failed to load sessions
-    action: Action failed
     network: Network error
   scopeChip: 'Deployment'
   usersEmptySub: 'Users show up here once they sign up'

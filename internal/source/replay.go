@@ -59,8 +59,9 @@ func (s *Service) Replay(ctx context.Context, namespaceID, eventID string, dryRu
 	}
 	out := &ReplayResult{DryRun: dryRun, ReplayedFromEventID: orig.ID}
 
+	cfg := s.ConfigOf(src)
 	if dryRun {
-		preview, perr := s.planPreview(ctx, src, eventType, payload)
+		preview, perr := s.planPreview(ctx, src, eventType, payload, cfg.PayloadSchema)
 		if perr != nil {
 			return nil, perr
 		}
@@ -74,7 +75,7 @@ func (s *Service) Replay(ctx context.Context, namespaceID, eventID string, dryRu
 		failures []store.DispatchFailureInputs
 		prunes   []store.PruneInputs
 	)
-	if prune := route.ValidatePayload(s.payloadSchema(src), payload); prune != nil {
+	if prune := route.ValidatePayload(cfg.PayloadSchema, payload); prune != nil {
 		prunes = append(prunes, store.PruneInputs{
 			Capability: prune.Capability, Reason: prune.Reason, Detail: prune.Detail,
 		})

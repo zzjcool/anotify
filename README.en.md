@@ -170,18 +170,23 @@ The two Passkey values in `.env.local` must match the address you open. `ANOTIFY
 
 ## Environment
 
-| Variable | Default | Meaning |
+Every variable, its default and what it does live in **one** table: [README.md 环境变量](README.md). This page deliberately keeps no copy — a new knob has exactly one place to land, and the table is rendered from `scripts/check-env-docs.mjs` (`make env-docs`).
+
+The ones you are most likely to touch, with their defaults:
+
+| Variable | Default | What it decides |
 | --- | --- | --- |
-| `ANOTIFY_ADDR` | `:8080` | Listen address |
-| `ANOTIFY_DB` | `./anotify.db` | SQLite file |
-| `ANOTIFY_STATIC` | empty (embedded UI) | Set to `./web` in development so page edits skip a rebuild |
-| `ANOTIFY_RP_ID` | `localhost` | WebAuthn RP domain; the domain you use to open the hub |
-| `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn origin, including the scheme |
-| `ANOTIFY_CDN_PREFIX` | empty | CDN prefix for static assets |
-| `ANOTIFY_REGISTRATION` | `first-user-only` | Self-service registration. `first-user-only`: only the first user on an empty database can register; later attempts get 403 `registration_closed`. `open`: anyone can register, and startup logs a warning — do not use this on a public host. `invite` is not implemented; setting it refuses to start. The live policy is `GET /v1/auth/registration`. |
-| `ANOTIFY_POLL_ALLOW_PRIVATE` | empty (closed) | Loopback escape hatch for poll sources (#620). `1` / `true` / `on` / `yes` = on; `0` / `false` / `no` / `off` / empty = off; any other value refuses to start (a typo never turns it on). When on, a `kind: poll` source may fetch **http** targets on loopback (`127.0.0.0/8`, `::1`), and startup logs a warning. Private `https://` targets and every other internal range stay blocked; do not enable this in production. |
+| `ANOTIFY_ADDR` | `:8080` | Where the hub listens inside the container. This is **not** the host port. |
+| `ANOTIFY_HOST_PORT` | `8080` | Host-side port mapping in `docker-compose.yml` only; the server never reads it. |
+| `ANOTIFY_RP_ID` | `localhost` | WebAuthn RP domain (no scheme, no port). Must equal the domain people open. |
+| `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn origin (with scheme). Passkey registration fails when it does not match the real address. |
+| `ANOTIFY_REGISTRATION` | `first-user-only` | Who may sign up: first user on an empty database, `open` (public hosts: don't), or `invite` (rejected at startup, not implemented). |
+
+The two that bite on a public host are `ANOTIFY_RP_ID` / `ANOTIFY_RP_ORIGIN`: they must equal the address people actually open.
 
 On upgrade, the default changed from open registration to `first-user-only`. An instance that already has users closes registration as soon as it comes up on this default. Set `ANOTIFY_REGISTRATION=open` to keep the old behavior.
+
+On upgrade, an `.env` that set `ANOTIFY_PORT` must be renamed to `ANOTIFY_HOST_PORT` (same value). The old name only fed the compose host-port mapping; leaving it in place falls back to 8080, so the instance moves port — which can collide, or stop matching `ANOTIFY_RP_ORIGIN`.
 
 ## Security
 

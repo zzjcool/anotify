@@ -573,7 +573,6 @@ login:
     subtitle: 每个码只能用一次，关闭后无法再查看明文。请复制并保存到密码管理器。
     copy_all: 复制全部
     copy: 复制
-    copied: 已复制
     continue: 已保存，进入工作台
     warn: 这是唯一一次展示机会。没有恢复码且丢失全部 Passkey 设备时，将无法登录。
     ack: 我已保存这些恢复码
@@ -676,8 +675,6 @@ keys:
   toast:
     revoked: 已吊销「{name}」
     revoke_failed: 吊销失败：{msg}
-    copied: 已复制 ✓
-    copy_failed: 复制失败，请手动选择复制
     created: Key 已创建
   error:
     no_scope: 请至少选择一个权限范围
@@ -1176,7 +1173,6 @@ admin:
     load_users: 加载用户失败
     load_messages: 加载消息失败
     load_sessions: 加载会话失败
-    action: 操作失败
     network: 网络错误
   scopeChip: '全部署'
   usersEmptySub: '被邀请的用户会出现在这里'
