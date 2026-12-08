@@ -212,10 +212,9 @@ func Serve(ctx context.Context, opts Options) error {
 	return a.Run(ctx)
 }
 
-// Node / Runner / Gateway / UploadClient 暴露装配结果（测试与 N3 诊断用）。
+// Node / Runner / UploadClient 暴露装配结果（测试与 N3 诊断用）。
 func (a *App) Node() *node.Node             { return a.node }
 func (a *App) Runner() *runner.Runner       { return a.runner }
-func (a *App) Gateway() *emitgw.Gateway     { return a.gateway }
 func (a *App) UploadClient() *upload.Client { return a.upload }
 func (a *App) Results() *resultstore.Store  { return a.results }
 func (a *App) EmitEndpoint() string         { return a.listener.Endpoint() }

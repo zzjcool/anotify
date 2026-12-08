@@ -156,24 +156,6 @@ func (d *DB) GetArtifactByDigest(ctx context.Context, namespaceID, digest string
 	return artifactOf(c)
 }
 
-// ListArtifacts 返回某个能力的产物列表。
-//
-// **最多一条**（P2 起的语义，契约 §11.2）：产物不再是可累加的历史行，一个能力行
-// = 一份内容 = 一个 digest。保留列表形状只为不动 `GET /v1/artifacts` 的响应契约
-// （{artifacts:[…]}，e2e 与外部调用方都钉着它）。
-//
-// 能力不存在 / handler 形式 → 空列表（不是错误）：列表端点回答的是「有哪些」。
-func (d *DB) ListArtifacts(ctx context.Context, namespaceID, capabilityID string) ([]*Artifact, error) {
-	got, err := d.CurrentArtifact(ctx, namespaceID, capabilityID)
-	if errors.Is(err, ErrArtifactNotFound) {
-		return []*Artifact{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return []*Artifact{got}, nil
-}
-
 // CreateDeployments 人工部署：为每个节点写一行 pending（「中枢希望这台机器持有这份内容」）。
 //
 // 语义（capability.md §2.4 Deployed condition / 契约 §11.2）：

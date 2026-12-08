@@ -522,11 +522,6 @@ func (s *Service) FinishEnrollCredential(sessionID, userID, name string, r *http
 
 // ---------- Passkey 管理（已登录用户） ----------
 
-// ListPasskeys 列出某用户的所有凭证。
-func (s *Service) ListPasskeys(userID string) ([]*store.Passkey, error) {
-	return s.db.ListPasskeysByUser(userID)
-}
-
 // GetPasskey 按 credential id 查凭证。
 func (s *Service) GetPasskey(id string) (*store.Passkey, error) {
 	return s.db.GetPasskeyByID(id)

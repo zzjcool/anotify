@@ -29,8 +29,6 @@ const (
 // SourceKinds 返回全部合法种类（拷贝；供校验与前端下拉复用）。
 func SourceKinds() []string { return sourcespec.Kinds() }
 
-func IsValidSourceKind(k string) bool { return sourcespec.IsKind(k) }
-
 // 源相关的哨兵错误。前两个别名到 sourcespec 的同名错误：校验只有一份实现，
 // `errors.Is` 在两侧都能命中（handler 不必为了判错误而 import 两个包）。
 var (

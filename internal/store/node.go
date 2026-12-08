@@ -577,21 +577,6 @@ func (d *DB) UpdateNodeAgentVersion(ctx context.Context, nodeID, version string)
 	return nodeRowsAffected(res, "update node agent version")
 }
 
-// RecordNodeFacts 记录节点上报的内置事实（hello.facts，D-I13）。
-func (d *DB) RecordNodeFacts(ctx context.Context, nodeID string, facts NodeFacts) error {
-	raw, err := json.Marshal(facts)
-	if err != nil {
-		return fmt.Errorf("encode node facts: %w", err)
-	}
-	res, err := d.ExecContext(ctx,
-		`UPDATE nodes SET facts = ?, resource_version = resource_version + 1
-		  WHERE id = ?`, string(raw), nodeID)
-	if err != nil {
-		return fmt.Errorf("record node facts: %w", err)
-	}
-	return nodeRowsAffected(res, "record node facts")
-}
-
 // MarkAgentUpgradeSent 记录一次已下发的升级尝试（agent_upgrade.status=sent）。
 //
 // 只写 agent_upgrade，不碰版本列 —— 帧刚推出去，节点还没换二进制；
