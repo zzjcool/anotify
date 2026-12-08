@@ -134,7 +134,7 @@ func decodeWriteEnvelope(r *http.Request, wantKind string, specDst any, metaKeys
 	if err != nil {
 		return objectMeta{}, err
 	}
-	return decodeWriteEnvelopeBytes(r, raw, wantKind, specDst, metaKeys...)
+	return decodeWriteEnvelopeBytes(raw, wantKind, specDst, writeMetaAllowList(r, metaKeys...))
 }
 
 // decodeWriteEnvelopeBytes 是 decodeWriteEnvelope 的「body 已经读过」版本。
@@ -142,8 +142,8 @@ func decodeWriteEnvelope(r *http.Request, wantKind string, specDst any, metaKeys
 // 存在的理由只有一条：`POST …/capabilities/yaml` 的正文要先过 `yamldoc.Decode`
 // 变成 canonical JSON 才能走同一条严格解码，而那条路径没有「原始 HTTP body」可读。
 // 语义与 decodeWriteEnvelope 完全一致（后者只是读完 body 再调这里），所以未知顶层
-// 字段 / status 只读 / kind 不一致 / metadata 白名单的判据不会分叉成两份。
-func decodeWriteEnvelopeBytes(r *http.Request, raw []byte, wantKind string, specDst any, metaKeys ...string) (objectMeta, error) {
+// 字段 / status / kind / metadata 白名单的判据不分叉（白名单由调用方给同一份）。
+func decodeWriteEnvelopeBytes(raw []byte, wantKind string, specDst any, allowed map[string]bool) (objectMeta, error) {
 	var meta objectMeta
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return meta, errStatus(http.StatusBadRequest, reasonBadRequest, errEmptyBody.Error())
@@ -157,16 +157,19 @@ func decodeWriteEnvelopeBytes(r *http.Request, raw []byte, wantKind string, spec
 	if top.Status != nil && !isEmptyJSON(top.Status) {
 		return meta, errStatus(http.StatusBadRequest, reasonStatusNotWritable, "status is read-only")
 	}
-	if top.Kind != nil && *top.Kind != "" && *top.Kind != wantKind {
-		return meta, errStatus(http.StatusBadRequest, reasonKindMismatch,
-			fmt.Sprintf("kind %q does not match %q", *top.Kind, wantKind))
+	if top.Kind != nil {
+		if k := strings.TrimSpace(*top.Kind); k != "" && k != wantKind {
+			return meta, errStatus(http.StatusBadRequest, reasonKindMismatch,
+				fmt.Sprintf("kind %q does not match %q", k, wantKind))
+		}
 	}
-	if top.APIVersion != nil && *top.APIVersion != "" && *top.APIVersion != apiVersionV1 {
-		return meta, errStatus(http.StatusBadRequest, reasonBadRequest,
-			fmt.Sprintf("apiVersion %q is not supported", *top.APIVersion))
+	if top.APIVersion != nil {
+		if v := strings.TrimSpace(*top.APIVersion); v != "" && v != apiVersionV1 {
+			return meta, errStatus(http.StatusBadRequest, reasonBadRequest,
+				fmt.Sprintf("apiVersion %q is not supported", v))
+		}
 	}
 
-	allowed := writeMetaAllowList(r, metaKeys...)
 	if len(top.Metadata) > 0 && !isEmptyJSON(top.Metadata) {
 		decoded, err := decodeObjectMeta(top.Metadata, allowed)
 		if err != nil {
@@ -191,9 +194,9 @@ func decodeWriteEnvelopeBytes(r *http.Request, raw []byte, wantKind string, spec
 
 // writeMetaAllowList 是写请求允许的 metadata 键白名单（唯一一份）。
 //
-// 两个消费点共用它：JSON 信封解码（decodeWriteEnvelopeBytes 交给 decodeObjectMeta）
-// 与 YAML 文档形状（writeDocShape 的 Meta）。抄两份的症状是「YAML 里能写、JSON 里
-// 不能写」这种只在一条路径上出现的 400。
+// JSON 信封解码（decodeWriteEnvelopeBytes 交给 decodeObjectMeta）与 YAML CREATE 的
+// 文档形状（writeDocShape 的 Meta）共用它；两条 YAML PUT 传自己的精确集合。抄两份的
+// 症状是「YAML 里能写、JSON 里不能写」这种只在一条路径上出现的 400。
 //
 // 两个「按位置生效」的键（§3.4 / §3.2）：
 //   - metadata.resourceVersion：只在 PUT/PATCH 是合法令牌；POST 创建时带了它是
@@ -214,24 +217,23 @@ func writeMetaAllowList(r *http.Request, metaKeys ...string) map[string]bool {
 	return allowed
 }
 
-// writeDocShape 描述一份写请求 YAML 文档允许的形状（`POST …/yaml` 用）。
+// writeDocShape 描述一份写请求 YAML 文档允许的形状（`…/yaml` 写入口用）。
 //
 // 三条纪律决定了它必须从现有类型推导、而不是另写一张表：
 //   - 顶层键只认 writeRequestMeta 的 json tag（多一个少一个都是双写规则）；
-//   - metadata 键只认 writeMetaAllowList（安全边界，与 JSON 路径同一份）；
+//   - metadata 键只认调用方给的白名单（安全边界，与同一入口的信封解码同一份）；
 //   - spec 的类型由调用方给（能力 artifact.Spec / 源 srcSpecDoc），这里不猜。
 //
 // status 的类型是 nil：它**允许出现**（由后续的严格 JSON 解码按 status_not_writable
 // 拒掉），形状校验本身不对它做类型检查 —— 报「status 类型不对」而不是「status 只读」
 // 会把调用方引向错误的心智模型。
-func writeDocShape(r *http.Request, specType reflect.Type, metaKeys ...string) yamldoc.Shape {
+func writeDocShape(specType reflect.Type, allowed map[string]bool) yamldoc.Shape {
 	metaType := reflect.TypeOf(objectMeta{})
-	allow := writeMetaAllowList(r, metaKeys...)
-	meta := make(map[string]reflect.Type, len(allow))
+	meta := make(map[string]reflect.Type, len(allowed))
 	for i := 0; i < metaType.NumField(); i++ {
 		f := metaType.Field(i)
 		name := jsonFieldName(f)
-		if name == "" || !allow[name] {
+		if name == "" || !allowed[name] {
 			continue
 		}
 		meta[name] = f.Type

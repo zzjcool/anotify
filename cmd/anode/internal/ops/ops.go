@@ -30,6 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
+	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
 	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
 	"github.com/zzjcool/anotify/cmd/anode/internal/resultstore"
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -74,7 +75,10 @@ type Agent struct {
 	// Restart 是替换成功并上报 restarting 之后的重启钩子（N3 main 注入；测试里是 fake）。
 	Restart func()
 	Logf    func(format string, args ...any)
+	Clock   clock.Clock
 }
+
+func (a *Agent) now() time.Time { return clock.OrReal(a.Clock).Now() }
 
 func (a *Agent) logf(format string, args ...any) {
 	if a.Logf != nil {
@@ -112,7 +116,7 @@ func (a *Agent) HandleLogsRequest(ctx context.Context, f *protocol.LogsRequestFr
 	}
 	arch, found, err := a.Results.ReadLogs(f.TaskID, f.Attempt, resultstore.LogQuery{
 		SinceSeconds:  f.SinceSeconds,
-		Now:           time.Now().UTC(),
+		Now:           a.now().UTC(),
 		TailLines:     f.TailLines,
 		AfterSequence: f.AfterSequence,
 	})

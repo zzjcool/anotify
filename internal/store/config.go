@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -34,9 +35,9 @@ const (
 
 // 系统保留期默认值（config.md §3.6）。
 const (
-	DefaultRetentionEventTTLSec  int64 = 2592000 // 30 天
-	DefaultRetentionTaskTTLSec   int64 = 2592000 // 30 天
-	DefaultRetentionResultTTLSec int64 = 604800  // 7 天
+	DefaultRetentionEventTTLSec  int64 = 2592000                      // 30 天
+	DefaultRetentionTaskTTLSec   int64 = 2592000                      // 30 天
+	DefaultRetentionResultTTLSec int64 = artifact.DefaultResultTTLSec // 7 天
 )
 
 // 配置 API 的稳定错误码（server 按 sentinel 翻 400/409，Code 只用于响应体）。

@@ -127,8 +127,10 @@ DONE <任务ID>
 - **BackupEligible**：注册时必须持久化 `cred.Flags.BackupEligible`，否则登录校验不一致报错
 - **推送域已退役（V4-D7）**：`internal/push`、`devices` 表、`/v1/devices*`、VAPID、
   `notify:receive`/`devices:read` 都已删除，别再按旧记忆去改这些文件（它们不存在了）
-- **store 只依赖叶子包**：`protocol`/`artifact`/`sourcespec`/`playbook`/`route`/`source`；
-  不得 import `server`/`ws`/`lease`/`auth`/`api`（分层倒挂 + import 循环）
+- **store 只依赖叶子包**：允许 `internal/artifact`/`internal/playbook`/`internal/protocol`/`internal/sourcespec`，
+  真源是 `.anotify/modules.json` 的 store `importAllow`/`importDeny`（`internal/store/imports_test.go` 与之对账，
+  覆盖非测试 import）。`server`/`ws`/`lease`/`auth`/`api` 是分层倒挂；`route`/`source` 反过来 import store，
+  写进白名单就是环 —— 别再照旧记忆把它们当「可依赖的叶子包」
 - **空列表返回 `[]`**：别返回 `null`，否则前端误判"未连接"
 - **schema 变更按 `internal/store/AGENTS.md` §3.2 走**：baseline 冻结，加列 = 追加 `-- +migration N` 块
   并把 `headVersion`（`migrate.go:35`）一起 +1；漏 +1 则新块永远不被应用（`schemaLayoutAt` 也拿不到参照结构）。

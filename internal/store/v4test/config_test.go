@@ -432,7 +432,7 @@ func TestConfigSystemCAS(t *testing.T) {
 		t.Fatalf("get system config: %v", err)
 	}
 	if cfg.RetentionEventTTLSec != 2592000 || cfg.RetentionTaskTTLSec != 2592000 ||
-		cfg.RetentionResultTTLSec != 604800 || cfg.ResourceVersion != 1 {
+		cfg.RetentionResultTTLSec != store.DefaultRetentionResultTTLSec || cfg.ResourceVersion != 1 {
 		t.Fatalf("默认系统配置 = %+v", cfg)
 	}
 	if err := db.PutSystemConfig(ctx, &store.SystemConfig{RetentionEventTTLSec: 1}, 0); !errors.Is(err, store.ErrResourceVersionRequired) {

@@ -38,6 +38,33 @@
       ],
       "contractPaths": [
         "internal/store/schema.sql"
+      ],
+      "importAllow": [
+        "internal/artifact",
+        "internal/playbook",
+        "internal/protocol",
+        "internal/sourcespec"
+      ],
+      "importDeny": [
+        "internal/api",
+        "internal/auth",
+        "internal/auth/authtest",
+        "internal/authn",
+        "internal/decisions",
+        "internal/lease",
+        "internal/logging",
+        "internal/resultspool",
+        "internal/route",
+        "internal/schema",
+        "internal/server",
+        "internal/sitegen",
+        "internal/source",
+        "internal/store/storetest",
+        "internal/store/v4test",
+        "internal/trigger",
+        "internal/version",
+        "internal/ws",
+        "internal/yamldoc"
       ]
     },
     {

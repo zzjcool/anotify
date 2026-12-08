@@ -59,12 +59,6 @@ export const ALLOWLIST = [
 		key: "internal/store/store.go#OpenWithDriver",
 		reason: "只服务测试：用自定义 driver 打开库（生产只走 Open）",
 	},
-	{
-		key: "internal/source/source.go#NewWithClock",
-		reason:
-			"只服务测试：internal/server 的资源测试要固定 now 才能断言时间字段，生产一律走 New（真实时钟）；" +
-			"同名的 route/trigger NewWithClock 已删，别拿它们当「还在用」的凭据",
-	},
 ];
 
 const IFACE_DISPATCH_METHODS = new Set(["Unwrap", "MarshalJSON", "UnmarshalJSON"]);
@@ -100,9 +94,6 @@ export const TEST_ONLY_BASELINE = [
 	"internal/artifact/templates.go#Render",
 	"internal/auth/apikey.go#CacheStats",
 	"internal/auth/apikey.go#InvalidateAll",
-	"internal/auth/authtest/authenticator.go#Assertion",
-	"internal/auth/authtest/authenticator.go#New",
-	"internal/auth/authtest/authenticator.go#Passkey",
 	"internal/auth/cliauth.go#SetClock",
 	"internal/auth/cliauth.go#SetCodeGenerator",
 	"internal/auth/enroll.go#SetClock",
@@ -138,7 +129,6 @@ export const TEST_ONLY_BASELINE = [
 	"internal/protocol/ops_frames.go#UpgradeTimelinePhases",
 	"internal/route/join.go#OnTaskTerminal",
 	"internal/schema/schema.go#FromRaw",
-	"internal/server/config.go#StatsInterval",
 	"internal/server/mux.go#LeaseSweeper",
 	"internal/sitegen/openapi.go#LoadOpenAPIGroups",
 	"internal/source/poll.go#WithClock",
@@ -470,7 +460,11 @@ export function staleBaseline({ exports, allowlist, baseline }) {
 export function inspect(root = ROOT) {
 	const files = goFiles(root);
 	const modulePath = /^module\s+(\S+)/m.exec(read(root, "go.mod"))?.[1];
-	const prodSources = files.filter((f) => !f.endsWith("_test.go")).map((f) => ({ file: f, text: read(root, f) }));
+	const pkgName = (text) => /^package\s+(\w+)/m.exec(text)?.[1] ?? "";
+	const prodSources = files
+		.filter((f) => !f.endsWith("_test.go"))
+		.map((f) => ({ file: f, text: read(root, f) }))
+		.filter((s) => !pkgName(s.text).endsWith("test"));
 	const testSources = files.filter((f) => f.endsWith("_test.go")).map((f) => ({ file: f, text: read(root, f) }));
 	const definitions = prodSources.filter((s) => SCAN_PREFIXES.some((p) => s.file.startsWith(p))).flatMap((s) => definitionsOf(s.file, s.text));
 	const exports = zeroRefExports({

@@ -31,6 +31,13 @@ type Clock interface {
 	NewTimerAt(target time.Time) Timer
 }
 
+func OrReal(c Clock) Clock {
+	if c == nil {
+		return Real{}
+	}
+	return c
+}
+
 // Real 是生产时钟（time.Now + time.Timer）。
 type Real struct{}
 
