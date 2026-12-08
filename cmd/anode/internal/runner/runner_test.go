@@ -124,6 +124,20 @@ type harness struct {
 	limits    protocol.Limits
 	localVars map[string]string
 	ns        map[string]bool
+	logs      []string
+}
+
+func (h *harness) logf(format string, args ...any) {
+	h.mu.Lock()
+	h.logs = append(h.logs, fmt.Sprintf(format, args...))
+	h.mu.Unlock()
+	h.t.Logf(format, args...)
+}
+
+func (h *harness) logText() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return strings.Join(h.logs, "\n")
 }
 
 func newHarness(t *testing.T) *harness {
@@ -188,7 +202,7 @@ func newHarness(t *testing.T) *harness {
 		DecisionBase: "https://hub.example",
 		WorkRoot:     workRoot,
 		Clock:        h.clk,
-		Logf:         t.Logf,
+		Logf:         h.logf,
 		// 生产默认：TTL60 / renew20 / grace5（不缩到测试速度；测试推进假时钟）。
 	})
 	if err != nil {

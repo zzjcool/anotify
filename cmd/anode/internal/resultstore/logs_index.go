@@ -42,6 +42,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/atomicfile"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -122,7 +123,7 @@ type logIndexFile interface {
 type logIndexFS interface {
 	OpenIndex(name string) (logIndexFile, error)
 	WriteFile(name string, data []byte, perm os.FileMode) error
-	Rename(oldName, newName string) error
+	WriteAtomic(name string, data []byte, perm os.FileMode) error
 	Remove(name string) error
 }
 
@@ -141,10 +142,12 @@ func (osLogIndexFS) OpenIndex(name string) (logIndexFile, error) {
 }
 
 func (osLogIndexFS) WriteFile(name string, data []byte, perm os.FileMode) error {
-	return os.WriteFile(name, data, perm)
+	return atomicfile.Write(name, data, perm, atomicfile.Options{})
 }
 
-func (osLogIndexFS) Rename(oldName, newName string) error { return os.Rename(oldName, newName) }
+func (osLogIndexFS) WriteAtomic(name string, data []byte, perm os.FileMode) error {
+	return atomicfile.Write(name, data, perm, atomicfile.Options{DirSync: true})
+}
 
 func (osLogIndexFS) Remove(name string) error { return os.Remove(name) }
 
@@ -396,14 +399,7 @@ func (r *LogRecorder) writeCompletionLocked() {
 		return
 	}
 	data = append(data, '\n')
-	tmp := filepath.Join(r.dir, LogIndexDoneFileName+".tmp")
-	if err := r.fs.WriteFile(tmp, data, 0o600); err != nil {
-		_ = r.fs.Remove(tmp)
-		r.latchErrorOnlyLocked(fmt.Errorf("写索引完成记录: %w", err))
-		return
-	}
-	if err := r.fs.Rename(tmp, filepath.Join(r.dir, LogIndexDoneFileName)); err != nil {
-		_ = r.fs.Remove(tmp)
+	if err := r.fs.WriteAtomic(filepath.Join(r.dir, LogIndexDoneFileName), data, 0o600); err != nil {
 		r.latchErrorOnlyLocked(fmt.Errorf("落盘索引完成记录: %w", err))
 	}
 }

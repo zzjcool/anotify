@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/atomicfile"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -121,39 +122,8 @@ func (s *Store) Save(revision string, vars map[string]string, limits protocol.Li
 	if info, statErr := os.Lstat(s.path); statErr == nil && info.IsDir() {
 		return protocol.AppliedConfig{}, fmt.Errorf("applied: %s 是目录，拒绝覆盖", s.path)
 	}
-	tmp, err := os.CreateTemp(dir, "."+protocol.AppliedFileName+".tmp-*")
-	if err != nil {
-		return protocol.AppliedConfig{}, fmt.Errorf("applied: 创建临时文件: %w", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		cleanup()
-		return protocol.AppliedConfig{}, fmt.Errorf("applied: 设置权限: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return protocol.AppliedConfig{}, fmt.Errorf("applied: 写入: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return protocol.AppliedConfig{}, fmt.Errorf("applied: fsync: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return protocol.AppliedConfig{}, fmt.Errorf("applied: 关闭临时文件: %w", err)
-	}
-	if err := os.Rename(tmpName, s.path); err != nil {
-		_ = os.Remove(tmpName)
-		return protocol.AppliedConfig{}, fmt.Errorf("applied: rename: %w", err)
-	}
-	// 目录 fsync 是尽力而为：失败不影响 rename 已生效的原子性。
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
+	if err := atomicfile.Write(s.path, data, 0o600, atomicfile.Options{DirSync: true}); err != nil {
+		return protocol.AppliedConfig{}, fmt.Errorf("applied: 落盘: %w", err)
 	}
 	return cfg, nil
 }
