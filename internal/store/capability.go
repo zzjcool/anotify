@@ -763,15 +763,6 @@ func (d *DB) SetCapabilityDisplayName(ctx context.Context, namespaceID, id, disp
 	})
 }
 
-// getPinnedCapabilityByIDOn retains execution facts, even after logical deletion.
-// Callers must already own a real Task/attempt/deployment reference to this UID.
-func getPinnedCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string) (*CapabilityVersion, error) {
-	if err := requireNamespace(namespaceID); err != nil {
-		return nil, err
-	}
-	return scanCapabilityOn(ctx, ex, "SELECT "+capabilityColumns+" FROM capability_versions WHERE namespace_id = ? AND id = ?", namespaceID, id)
-}
-
 // ListCapabilities 列出命名空间内全部能力定义（与 ListCapabilitiesPage 同序：name 升序、同名内 version 降序；空列表返回 []）。
 func (d *DB) ListCapabilities(ctx context.Context, namespaceID string) ([]*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {
