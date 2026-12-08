@@ -84,7 +84,7 @@ func getCapabilityLatestOn(ctx context.Context, ex queryExec, namespaceID, name 
 	}
 	return scanCapabilityOn(ctx, ex,
 		`SELECT `+capabilityColumns+` FROM capability_versions
-		 WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL ORDER BY version DESC LIMIT 1`, namespaceID, name)
+		 WHERE namespace_id = ? AND name = ? AND `+capabilityLivePredicate+` ORDER BY version DESC LIMIT 1`, namespaceID, name)
 }
 
 // ResolveRef 把引用解析成能力定义。
@@ -119,7 +119,7 @@ func (d *DB) ResolveRefs(ctx context.Context, namespaceID string, refs []string)
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
 	rows, err := d.queryContext(ctx,
 		`SELECT `+capabilityColumns+` FROM capability_versions
-		  WHERE namespace_id = ? AND name IN (`+placeholders+`) AND deleted_at IS NULL`, args...)
+		  WHERE namespace_id = ? AND name IN (`+placeholders+`) AND `+capabilityLivePredicate, args...)
 	if err != nil {
 		return nil, fmt.Errorf("resolve refs: %w", err)
 	}
@@ -174,5 +174,5 @@ func resolveRefOn(ctx context.Context, ex queryExec, namespaceID, ref string) (*
 	if !pinned {
 		return getCapabilityLatestOn(ctx, ex, namespaceID, name)
 	}
-	return getCapabilityOn(ctx, ex, namespaceID, name, version)
+	return getCapabilityOn(ctx, ex, namespaceID, name, version, CapabilityLive)
 }
