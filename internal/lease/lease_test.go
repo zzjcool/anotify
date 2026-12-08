@@ -723,3 +723,19 @@ func TestKilledNodeIsAbandonedAfterTTL(t *testing.T) {
 		}
 	}
 }
+
+func TestSweepDelayShortensWhileRetentionTruncated(t *testing.T) {
+	if got := sweepDelay(DefaultInterval, DefaultInterval, false); got != DefaultInterval {
+		t.Fatalf("没截断时下一轮 = %v, want %v", got, DefaultInterval)
+	}
+	delay := DefaultInterval
+	for _, want := range []time.Duration{15 * time.Second, 7500 * time.Millisecond, CatchUpInterval, CatchUpInterval} {
+		delay = sweepDelay(delay, DefaultInterval, true)
+		if delay != want {
+			t.Fatalf("连续截断的退避 = %v, want %v", delay, want)
+		}
+	}
+	if got := sweepDelay(3*time.Second, time.Second, true); got != time.Second {
+		t.Fatalf("退避不慢于配置的 interval: %v", got)
+	}
+}

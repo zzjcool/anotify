@@ -15,7 +15,8 @@ import (
 // PurgeDeletedCapabilities 里（tasks / task_attempts / task_artifact_manifests /
 // deployments / playbook_installs 任一引用即不删）。这里负责三件事：
 //
-//  1. **限速**：单条 DELETE 最多 batch 行、单轮最多 maxBatches 批（约 20000 行），
+//  1. **限速**：单条 DELETE 最多 batch 行、单轮最多 maxBatches 批（默认预算取
+//     store.DefaultRetentionBudget，与保留期清理同一份口径），
 //     因为 purge 仍在 `BEGIN IMMEDIATE` 里扫 `capability_versions` 的全部 tombstone、
 //     按安装数扫回执的 `json_tree` 并临时 B 树排序（三个 capability_id 引用列已走索引，
 //     #628；剩下的扫描归 #551）——不设上限就是让一次启动补扫把写锁攥到事件入口开始 503。
@@ -28,29 +29,21 @@ import (
 type capabilityGC struct {
 	db         *store.DB
 	log        *slog.Logger
-	batch      int // 单条 DELETE 的行数上限（1000，与 store.DefaultRetentionBatch 同口径）
-	maxBatches int // 单轮的批数上限（20 ≈ 20000 行/轮，避免长写锁）
+	batch      int // 单条 DELETE 的行数上限
+	maxBatches int // 单轮的批数上限
 }
 
-// capabilityGCBatch / capabilityGCMaxBatches 是默认预算，只在 newCapabilityGC 里出现一次。
-//
-// 数字与 store.DefaultRetentionBatch / DefaultRetentionBatches 逐字相同：同一场库里
-// 两个「每批多少、每轮几批」不该是两套口径，否则调了一处、另一处还在按旧值抢锁。
-const (
-	capabilityGCBatch      = 1000
-	capabilityGCMaxBatches = 20
-)
-
-// newCapabilityGC 造一个回收驱动；log 为 nil 时用 slog.Default()。
+// newCapabilityGC 造一个回收驱动；log 为 nil 时用 slog.Default()；预算与 store 的批式清理同一份（#973）。
 func newCapabilityGC(db *store.DB, log *slog.Logger) *capabilityGC {
 	if log == nil {
 		log = slog.Default()
 	}
+	budget := store.DefaultRetentionBudget()
 	return &capabilityGC{
 		db:         db,
 		log:        log,
-		batch:      capabilityGCBatch,
-		maxBatches: capabilityGCMaxBatches,
+		batch:      budget.Batch,
+		maxBatches: budget.Batches,
 	}
 }
 
@@ -76,7 +69,7 @@ func (g *capabilityGC) RunOnce(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	for i := 0; i < g.maxBatches; i++ {
-		// 批间检查：一轮要跑 20 批，取消要能立刻生效（不能等整轮跑完）。
+		// 批间检查：一轮要跑 maxBatches 批，取消要能立刻生效（不能等整轮跑完）。
 		if err := ctx.Err(); err != nil {
 			return deleted, err
 		}

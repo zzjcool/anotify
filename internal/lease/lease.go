@@ -17,6 +17,9 @@ import (
 // DefaultInterval 是巡检循环的默认间隔。
 const DefaultInterval = 30 * time.Second
 
+// CatchUpInterval 是保留期积压时下一轮巡检等待的下限：上一轮被批数预算截断就减半，排空后回到 interval（#973）。
+const CatchUpInterval = 5 * time.Second
+
 const terminalDispatchBatch = 50
 
 // Report 是一轮巡检的结果（部分成功也如实返回：删了就要有人知道）。
@@ -37,7 +40,6 @@ type Report struct {
 	TerminalGaveUp      int      `json:"terminalGaveUp"`
 }
 
-// Sweeper 是巡检器。
 type Sweeper struct {
 	db                *store.DB
 	log               *slog.Logger
@@ -156,20 +158,43 @@ func (s *Sweeper) RunOnce(ctx context.Context, now int64) (Report, error) {
 	return report, runErr
 }
 
+// sweepDelay 按上一轮是否被批数预算截断决定下次等待：截断则减半至 CatchUpInterval，不慢于配置的 interval。
+func sweepDelay(current, interval time.Duration, truncated bool) time.Duration {
+	if !truncated {
+		return interval
+	}
+	next := current / 2
+	if next < CatchUpInterval {
+		next = CatchUpInterval
+	}
+	if next > interval {
+		return interval
+	}
+	return next
+}
+
 func (s *Sweeper) Run(ctx context.Context, interval time.Duration) error {
 	if interval <= 0 {
 		interval = DefaultInterval
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	delay := interval
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
-			if _, err := s.RunOnce(ctx, store.Now()); err != nil {
+		case <-timer.C:
+			report, err := s.RunOnce(ctx, store.Now())
+			if err != nil {
 				s.log.Warn("lease sweep failed", "err", err)
 			}
+			delay = sweepDelay(delay, interval, report.Retention.Truncated)
+			if report.Retention.Truncated {
+				s.log.Info("retention backlog: shortening next sweep",
+					"event", "lease.retention.truncated", "delay", delay.String())
+			}
+			timer.Reset(delay)
 		}
 	}
 }
@@ -187,10 +212,9 @@ func (s *Sweeper) MarkDisconnected(ctx context.Context, nodeID string, now int64
 
 // Occupancy 是单节点的真实占用投影。
 type Occupancy struct {
-	// Total 是申报的槽位数（不看 alive：账本行存在就算一格）。
+	// Total 是申报的槽位数（不看 alive：账本行存在就算一格）；Busy 是仍压着未回收绑定的槽位数。
 	Total int `json:"total"`
-	// Busy 是仍压着未回收绑定的槽位数。
-	Busy int `json:"busy"`
+	Busy  int `json:"busy"`
 	// Free 是「alive 且没有 busy」的槽位数（派发容量提示）。
 	Free int `json:"free"`
 }

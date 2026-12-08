@@ -241,6 +241,16 @@ func TestCapabilityGCBatchesUntilNothingLeft(t *testing.T) {
 	}
 }
 
+func TestCapabilityGCBudgetComesFromStore(t *testing.T) {
+	db, _ := newCapabilityGCTestDB(t)
+	gc := newQuietCapabilityGC(db)
+	budget := store.DefaultRetentionBudget()
+	if gc.batch != budget.Batch || gc.maxBatches != budget.Batches {
+		t.Fatalf("驱动预算 = (%d, %d), want (%d, %d)（与 store 的批式清理同一份口径）",
+			gc.batch, gc.maxBatches, budget.Batch, budget.Batches)
+	}
+}
+
 // TestCapabilityGCStopsAtBatchBudget：单轮预算用尽就收手，剩下的留给下一轮。
 //
 // 这条钉住的是**写锁上限**：purge 是全表扫 + 写锁，「宁可少删」是刻意的设计取舍。
