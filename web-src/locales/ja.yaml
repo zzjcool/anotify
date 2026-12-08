@@ -3036,3 +3036,25 @@ orphans:
     NodeOffline: ノードがオフライン
     NoMatchingNode: 一致するノードがない
     NamespaceUnauthorized: このノードに名前空間の権限がない
+palette:
+  title: コマンドパレット
+  search_ph: コマンドを検索…
+  empty: 一致するコマンドがありません
+  group_nav: 移動
+  group_page: このページの操作
+  group_help: ヘルプ
+  refresh: このページを再読み込み
+  new_source: ソースを新規作成
+  register_node: ノードを登録
+  copy_id: 現在の識別子をコピー
+  shortcuts: キーボードショートカット
+  footer: ↑↓ 選択 · Enter 実行 · Esc 閉じる
+  help:
+    title: キーボードショートカット
+  shortcut:
+    palette: コマンドパレットを開く
+    search: このページの検索欄を選択
+    refresh: このページを再読み込み
+    new: 新規作成（対応ページのみ）
+    help: キーボードショートカット
+    esc: 閉じる · 検索をクリア

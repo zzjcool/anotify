@@ -3036,3 +3036,25 @@ orphans:
     NodeOffline: Node is offline
     NoMatchingNode: No matching node
     NamespaceUnauthorized: This node is not authorized for the namespace
+palette:
+  title: Command palette
+  search_ph: Search commands…
+  empty: No matching commands
+  group_nav: Go to
+  group_page: This page
+  group_help: Help
+  refresh: Refresh this page
+  new_source: New source
+  register_node: Register node
+  copy_id: Copy current identifier
+  shortcuts: Keyboard shortcuts
+  footer: ↑↓ select · Enter run · Esc close
+  help:
+    title: Keyboard shortcuts
+  shortcut:
+    palette: Open the command palette
+    search: Focus the search on this page
+    refresh: Refresh this page
+    new: Create (on pages that have it)
+    help: Keyboard shortcuts
+    esc: Close overlays · clear search

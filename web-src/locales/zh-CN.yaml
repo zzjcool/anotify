@@ -3037,3 +3037,25 @@ orphans:
     NodeOffline: 节点离线
     NoMatchingNode: 没有匹配的节点
     NamespaceUnauthorized: 该节点没有这个命名空间的授权
+palette:
+  title: 命令面板
+  search_ph: 搜索命令…
+  empty: 没有匹配的命令
+  group_nav: 跳转
+  group_page: 本页动作
+  group_help: 帮助
+  refresh: 刷新本页
+  new_source: 新建源
+  register_node: 登记节点
+  copy_id: 复制当前标识
+  shortcuts: 键盘快捷键
+  footer: ↑↓ 选择 · Enter 执行 · Esc 关闭
+  help:
+    title: 键盘快捷键
+  shortcut:
+    palette: 打开命令面板
+    search: 聚焦本页搜索
+    refresh: 刷新本页
+    new: 新建（有这个动作的页面）
+    help: 键盘快捷键
+    esc: 关闭弹层 · 清空搜索
