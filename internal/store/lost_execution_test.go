@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/artifact"
+	"github.com/zzjcool/anotify/internal/protocol"
 )
 
 // idleOnly 是重启后的节点唯一能给出的槽位事实：明确空闲、不带任何引用（#675）。
@@ -44,7 +45,8 @@ func TestReclaimLostExecutionsRequeuesAndFreesSlot(t *testing.T) {
 	running := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
 	slot := busySlot(t, db, node.ID)
 
-	out, err := db.ReclaimLostExecutions(ctx, node.ID, true, []SlotObservation{idleOnly(slot, Now())}, Now())
+	now := Now()
+	out, err := db.ReclaimLostExecutions(ctx, node.ID, true, []SlotObservation{idleOnly(slot, now)}, now)
 	if err != nil {
 		t.Fatalf("对账丢失执行: %v", err)
 	}
@@ -62,8 +64,12 @@ func TestReclaimLostExecutionsRequeuesAndFreesSlot(t *testing.T) {
 	if back.WaitingReason != WaitingRetryBackoff {
 		t.Fatalf("重排必须落 retry_backoff，得到 %q", back.WaitingReason)
 	}
-	if back.NextAttemptAt == nil || *back.NextAttemptAt <= Now() {
-		t.Fatalf("重排必须带退避（旧进程组收 TERM 的宽限），得到 nextAttemptAt=%v", back.NextAttemptAt)
+	if back.NextAttemptAt == nil {
+		t.Fatalf("重排必须带 nextAttemptAt（#966）")
+	}
+	if want := now + RetryBackoff(attempt) + protocol.Seconds(protocol.LeaseTermGrace); *back.NextAttemptAt != want {
+		t.Fatalf("重排退避必须精确等于 now+RetryBackoff(%d)+LeaseTermGrace = %d（#966：少了宽限就是同一副作用跑两遍），得到 %d",
+			attempt, want, *back.NextAttemptAt)
 	}
 	if back.LeaseID != "" || back.LeaseUntil != nil || back.AttemptTokenHash != "" {
 		t.Fatalf("旧租约必须吊销（否则旧结果的栅栏不成立）：lease=%q until=%v token=%q",

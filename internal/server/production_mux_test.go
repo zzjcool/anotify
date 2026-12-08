@@ -16,6 +16,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -316,5 +317,97 @@ func TestProductionMuxRetiredWritesAre405(t *testing.T) {
 				t.Fatalf("匿名 %s %s = %d, want 401（方法兜底必须仍在 session 内侧）", method, path, rr.Code)
 			}
 		}
+	}
+}
+
+func TestProductionMuxPollThrottleWired(t *testing.T) {
+	app := newProductionAppForTest(t)
+	for _, flow := range []string{"/v1/passkey-enroll/sessions/nope/poll", "/v1/cli-auth/sessions/nope/poll"} {
+		if rr := appDo(t, app, http.MethodGet, flow, nil); rr.Code != http.StatusNotFound {
+			t.Fatalf("首次 GET %s = %d, want 404（body=%s）", flow, rr.Code, rr.Body.String())
+		}
+		rr := appDo(t, app, http.MethodGet, flow, nil)
+		if rr.Code != http.StatusTooManyRequests {
+			t.Fatalf("窗口内第二次 GET %s = %d, want 429（节流未接线或不是实例级）", flow, rr.Code)
+		}
+		if got := rr.Header().Get("Retry-After"); got == "" {
+			t.Fatalf("GET %s 的 429 缺 Retry-After", flow)
+		}
+	}
+}
+
+func TestProductionMuxTrustProxyWired(t *testing.T) {
+	old := slog.Default()
+	rec := &recordingHandler{}
+	slog.SetDefault(slog.New(rec))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	const forwarded = "198.51.100.9, 10.0.0.7"
+	for _, tc := range []struct {
+		name  string
+		trust bool
+		want  string
+	}{
+		{"trustProxy=true", true, "10.0.0.7"},
+		{"trustProxy=false", false, "192.0.2.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newProductionAppWithConfig(t, func(cfg *Config) {
+				cfg.Registration = registrationOpen
+				cfg.TrustProxy = tc.trust
+			})
+
+			req := httptest.NewRequest(http.MethodPost, "/v1/namespaces/default/events", nil)
+			req.RemoteAddr = "192.0.2.1:4321"
+			req.Header.Set("X-Forwarded-For", forwarded)
+			req.Header.Set("Sec-Fetch-Site", "cross-site")
+			req.Header.Set("Origin", "https://evil.example")
+			rr := httptest.NewRecorder()
+			app.Handler.ServeHTTP(rr, req)
+			if rr.Code != http.StatusForbidden {
+				t.Fatalf("POST 跨站写 = %d, want 403（body=%s）", rr.Code, rr.Body.String())
+			}
+
+			var accessIP, rejectedIP string
+			for _, l := range rec.snapshot() {
+				switch l.msg {
+				case "request":
+					if p, _ := l.attrs["path"].(string); p == "/v1/namespaces/default/events" {
+						accessIP, _ = l.attrs["ip"].(string)
+					}
+				case "cross-origin write rejected":
+					rejectedIP, _ = l.attrs["ip"].(string)
+				}
+			}
+			if accessIP != tc.want {
+				t.Fatalf("access log 的 ip = %q, want %q（TrustProxy=%v 未传到 accessLog）", accessIP, tc.want, tc.trust)
+			}
+			if rejectedIP != tc.want {
+				t.Fatalf("跨站拒绝日志的 ip = %q, want %q（TrustProxy=%v 未传到 crossOriginGuard）", rejectedIP, tc.want, tc.trust)
+			}
+		})
+	}
+}
+
+func TestPollHandlersReportUnwiredThrottle(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		h    interface {
+			poll(http.ResponseWriter, *http.Request, string)
+		}
+	}{
+		{"cli-auth", &cliAuthHandler{}},
+		{"passkey-enroll", &passkeyEnrollHandler{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			tc.h.poll(rr, httptest.NewRequest(http.MethodGet, "/poll?secret=s", nil), "sess-1")
+			if rr.Code != http.StatusInternalServerError {
+				t.Fatalf("throttle 未接线时 poll = %d, want 500（body=%s）", rr.Code, rr.Body.String())
+			}
+			if !strings.Contains(rr.Body.String(), internalErrMsg) {
+				t.Fatalf("500 信封缺统一错误文案：%s", rr.Body.String())
+			}
+		})
 	}
 }

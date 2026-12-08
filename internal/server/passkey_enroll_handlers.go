@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/auth"
@@ -14,10 +15,11 @@ const enrollNonceHeader = "X-Enroll-Nonce"
 
 // passkeyEnrollHandler 处理 /v1/passkey-enroll/sessions/* 端点族。
 type passkeyEnrollHandler struct {
-	mgr *auth.PasskeyEnrollManager
-	db  *store.DB
-	rl  *rateLimiters
-	svc *auth.Service
+	mgr      *auth.PasskeyEnrollManager
+	db       *store.DB
+	rl       *rateLimiters
+	svc      *auth.Service
+	throttle *pollGuard
 }
 
 type enrollCreateReq struct {
@@ -118,7 +120,7 @@ func (h *passkeyEnrollHandler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *passkeyEnrollHandler) lookup(w http.ResponseWriter, r *http.Request, id string) {
-	if rateLimited(w, h.rl.enrollLookup, clientIP(r)) {
+	if rateLimited(w, h.rl.enrollLookup, h.rl.clientIP(r)) {
 		return
 	}
 	s, err := h.mgr.GetByID(id)
@@ -136,7 +138,7 @@ func (h *passkeyEnrollHandler) lookup(w http.ResponseWriter, r *http.Request, id
 
 // byCode 匿名按短码查会话（IP 限速 10/min）。
 func (h *passkeyEnrollHandler) byCode(w http.ResponseWriter, r *http.Request) {
-	if rateLimited(w, h.rl.enrollLookup, clientIP(r)) {
+	if rateLimited(w, h.rl.enrollLookup, h.rl.clientIP(r)) {
 		return
 	}
 	code := r.URL.Query().Get("code")
@@ -159,7 +161,7 @@ func (h *passkeyEnrollHandler) byCode(w http.ResponseWriter, r *http.Request) {
 
 // knock 新设备敲门（匿名，IP 限速）：pending→requested，返回 secret。
 func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id string) {
-	if rateLimited(w, h.rl.enrollKnock, clientIP(r)) {
+	if rateLimited(w, h.rl.enrollKnock, h.rl.clientIP(r)) {
 		return
 	}
 	var req enrollRequestReq
@@ -167,7 +169,7 @@ func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id 
 		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
-	secret, err := h.mgr.RequestKnock(id, req.DeviceHint, req.KnockNonce, clientIP(r), r.UserAgent())
+	secret, err := h.mgr.RequestKnock(id, req.DeviceHint, req.KnockNonce, h.rl.clientIP(r), r.UserAgent())
 	if err != nil {
 		h.writeEnrollErr(w, r, id, err)
 		return
@@ -176,7 +178,7 @@ func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id 
 	slog.Info("enroll session requested",
 		"event", "enroll.session.requested",
 		"session_id", id,
-		"ip", clientIP(r),
+		"ip", h.rl.clientIP(r),
 		"device_hint", auth.SanitizeDeviceHint(req.DeviceHint),
 	)
 	resp := enrollRequestResp{Secret: secret}
@@ -211,8 +213,12 @@ func (h *passkeyEnrollHandler) watch(w http.ResponseWriter, r *http.Request, id 
 }
 
 func (h *passkeyEnrollHandler) poll(w http.ResponseWriter, r *http.Request, id string) {
-	if !pollG.allow(id) {
-		w.Header().Set("Retry-After", "2")
+	if h.throttle == nil {
+		writeInternal(w, errors.New("passkey-enroll poll throttle not wired"))
+		return
+	}
+	if ok, retryAfter := h.throttle.allow(pollFlowPasskey, id); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(retryAfter, h.throttle.interval)))
 		writeErr(w, 429, "轮询过于频繁，请稍后再试")
 		return
 	}
@@ -223,7 +229,7 @@ func (h *passkeyEnrollHandler) poll(w http.ResponseWriter, r *http.Request, id s
 			slog.Warn("enroll poll secret invalid",
 				"event", "enroll.poll.unauthorized",
 				"session_id", id,
-				"ip", clientIP(r),
+				"ip", h.rl.clientIP(r),
 			)
 			writeErr(w, 401, "secret 无效")
 			return
@@ -311,7 +317,7 @@ func (h *passkeyEnrollHandler) deny(w http.ResponseWriter, r *http.Request, id s
 // 因此先从 query/单独 body 取 registrationToken 和 name，然后让 FinishRegistration 读 body。
 // 实际上 complete 的 body 就是裸 attestation JSON，registrationToken 和 name 从 query 取。
 func (h *passkeyEnrollHandler) complete(w http.ResponseWriter, r *http.Request, id string) {
-	if rateLimited(w, h.rl.enrollComplete, clientIP(r)) {
+	if rateLimited(w, h.rl.enrollComplete, h.rl.clientIP(r)) {
 		return
 	}
 	regToken := r.URL.Query().Get("registrationToken")
@@ -329,7 +335,7 @@ func (h *passkeyEnrollHandler) complete(w http.ResponseWriter, r *http.Request, 
 			slog.Warn("enroll complete token invalid",
 				"event", "enroll.complete.fail",
 				"session_id", id,
-				"ip", clientIP(r),
+				"ip", h.rl.clientIP(r),
 				"reason", "registrationToken invalid",
 			)
 			writeErr(w, 401, "registrationToken 无效")
@@ -348,7 +354,7 @@ func (h *passkeyEnrollHandler) complete(w http.ResponseWriter, r *http.Request, 
 		slog.Warn("enroll complete failed",
 			"event", "enroll.complete.fail",
 			"session_id", id,
-			"ip", clientIP(r),
+			"ip", h.rl.clientIP(r),
 			"error", err.Error(),
 		)
 		writeErr(w, 400, "凭证创建失败："+err.Error())
@@ -388,7 +394,7 @@ func (h *passkeyEnrollHandler) cancel(w http.ResponseWriter, r *http.Request, id
 
 // qr 渲染 ASCII 二维码（匿名，IP 限速 + 敲门 nonce 门控）。
 func (h *passkeyEnrollHandler) qr(w http.ResponseWriter, r *http.Request, id string) {
-	if rateLimited(w, h.rl.qr, clientIP(r)) {
+	if rateLimited(w, h.rl.qr, h.rl.clientIP(r)) {
 		return
 	}
 	s, err := h.mgr.GetByID(id)

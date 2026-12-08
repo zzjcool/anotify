@@ -38,7 +38,6 @@ func TaskPhases() []string {
 	return []string{TaskPending, TaskRunning, TaskSucceeded, TaskFailed, TaskCancelled, TaskAbandoned}
 }
 
-// IsTaskPhase 报告 phase 是否在封闭集合里。
 func IsTaskPhase(phase string) bool {
 	for _, p := range TaskPhases() {
 		if p == phase {
@@ -1218,8 +1217,6 @@ func (d *DB) recoverOneTx(ctx context.Context, tx *sql.Tx, t *Task, now int64) (
 		}
 		// 槽位不释放：reaped 还没被确认，物理槽必须保持占用（等节点事实）。
 	case t.Attempt < t.MaxAttempts:
-		// 退避里额外加 LeaseTermGrace：旧进程组收到 TERM 后还有宽限期才被 KILL，
-		// 早于它派新 attempt 就是「同一次副作用跑两遍」的现实窗口。
 		if _, uerr := tx.ExecContext(ctx,
 			`UPDATE tasks SET phase = ?, waiting_reason = ?, next_attempt_at = ?,
 			        node_id = NULL, node_name = '', lease_id = '', lease_until = NULL,
@@ -1227,8 +1224,7 @@ func (d *DB) recoverOneTx(ctx context.Context, tx *sql.Tx, t *Task, now int64) (
 			        decision = '', decision_at = NULL, decision_token_hash = '', decision_expires_at = NULL,
 			        assignment_id = '', proposed_attempt = 0, assignment_expires_at = NULL
 			  WHERE id = ? AND phase = ? AND attempt = ? AND cancel_requested_at IS NULL`,
-			TaskPending, WaitingRetryBackoff,
-			now+RetryBackoff(t.Attempt)+int64(protocol.LeaseTermGrace/time.Second),
+			TaskPending, WaitingRetryBackoff, now+LostLeaseRequeueBackoff(t.Attempt),
 			t.ID, TaskRunning, t.Attempt); uerr != nil {
 			return false, fmt.Errorf("recover lease %s: requeue: %w", t.ID, uerr)
 		}
@@ -1453,6 +1449,11 @@ func RetryBackoff(attempt int) int64 {
 		protocol.RetryBackoffMax.Seconds(), protocol.RetryBackoffFactor)
 }
 
+// LostLeaseRequeueBackoff 是失联重排到 pending 的退避秒数（RetryBackoff + LeaseTermGrace）：少加宽限就是「同一次副作用跑两遍」——旧进程组还在宽限期里，新 attempt 已经开跑（#661 / #966）。
+func LostLeaseRequeueBackoff(attempt int) int64 {
+	return RetryBackoff(attempt) + protocol.Seconds(protocol.LeaseTermGrace)
+}
+
 // StaleConfigBackoff 返回 stale_config 回 pending 的退避秒数（5s 起、上限 60s）。
 func StaleConfigBackoff(attempt int) int64 {
 	return backoffSeconds(attempt, protocol.StaleConfigBackoffBase.Seconds(),
@@ -1467,12 +1468,12 @@ func SlotUnavailableBackoff(attempt int) int64 {
 		protocol.StaleConfigBackoffMax.Seconds(), protocol.RetryBackoffFactor)
 }
 
-// LockUnavailableBackoff 是「同名资源锁被同节点在飞执行占着」回 pending 的退避秒数。
+// LockUnavailableBackoffSec 是「同名资源锁被同节点在飞执行占着」回 pending 的退避**秒数**。
 //
 // 固定一档、不跟 attempt 涨：锁冲突不消耗 attempt（值恒为 0），而持有期由另一次执行的
 // 时长决定。用 SlotUnavailableBackoff 的话永远是 5s 一档，单机单仓库上就是每 5s 一轮
 // accept→grant 拒绝（#808 review r2-2）。
-const LockUnavailableBackoff int64 = 15
+const LockUnavailableBackoffSec int64 = 15
 
 // AssignmentWindowSec 是派发候选（assignment）的统一有界窗口（初值 30s）。
 //
@@ -1525,6 +1526,38 @@ func (d *DB) CountTasksByPhase(ctx context.Context, namespaceID, traceID string)
 			return nil, fmt.Errorf("scan phase count: %w", err)
 		}
 		out[phase] = n
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) CountTasksByPhaseByNamespace(ctx context.Context, namespaceIDs []string) (map[string]map[string]int, error) {
+	if err := requireNamespaces(namespaceIDs); err != nil {
+		return nil, err
+	}
+	out := make(map[string]map[string]int, len(namespaceIDs))
+	if len(namespaceIDs) == 0 {
+		return out, nil
+	}
+	rows, err := d.cachedQueryContext(ctx,
+		`SELECT namespace_id, phase, COUNT(*) FROM tasks
+		  WHERE namespace_id IN (`+placeholdersFor(len(namespaceIDs))+`)
+		  GROUP BY namespace_id, phase`, anyArgs(namespaceIDs)...)
+	if err != nil {
+		return nil, fmt.Errorf("count tasks by phase by namespace: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var nsID, phase string
+		var n int
+		if err := rows.Scan(&nsID, &phase, &n); err != nil {
+			return nil, fmt.Errorf("count tasks by phase by namespace: %w", err)
+		}
+		perNS := out[nsID]
+		if perNS == nil {
+			perNS = map[string]int{}
+			out[nsID] = perNS
+		}
+		perNS[phase] = n
 	}
 	return out, rows.Err()
 }

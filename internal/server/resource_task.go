@@ -1295,22 +1295,17 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 		fetch++
 	}
 
-	groups := make([][]*store.Event, 0, len(nsIDs))
-	for _, nsID := range nsIDs {
-		var got []*store.Event
-		var gerr error
-		if beforeID != "" {
-			got, gerr = a.d.DB.ListEventsBeforeWithOrigin(r.Context(), nsID, traceID, source, origin, beforeAt, beforeID, fetch)
-		} else {
-			got, gerr = a.d.DB.ListEventsWithOrigin(r.Context(), nsID, traceID, source, origin, fetch)
-		}
-		if gerr != nil {
-			writeAPIError(w, gerr)
-			return
-		}
-		groups = append(groups, got)
+	var rows []*store.Event
+	if beforeID != "" {
+		rows, err = a.d.DB.ListEventsBeforeInNamespaces(r.Context(), nsIDs, traceID, source, origin, beforeAt, beforeID, fetch)
+	} else {
+		rows, err = a.d.DB.ListEventsInNamespaces(r.Context(), nsIDs, traceID, source, origin, fetch)
 	}
-	merged := mergeTaskEvents(groups...)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	merged := rows
 	more := len(merged) > limit
 	if !more && limit >= taskListLimitCap {
 		more = len(merged) >= limit
@@ -1324,14 +1319,14 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 		meta.Continue = encodeCursor(binding, last.ID, last.CreatedAt)
 	}
 	nsDisplay := a.d.namespaceDisplay(r.Context(), ns)
+	summaries, err := a.d.DB.SummarizeTracesInNamespaces(r.Context(), nsIDs, taskEventTraceIDs(merged))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	sums := make(map[eventTraceKey]store.TraceSummary, len(merged))
-	for i, nsID := range nsIDs {
-		got, serr := a.d.DB.SummarizeTraces(r.Context(), nsID, taskEventTraceIDs(groups[i]))
-		if serr != nil {
-			writeAPIError(w, serr)
-			return
-		}
-		for traceID, sum := range got {
+	for nsID, perTraces := range summaries {
+		for traceID, sum := range perTraces {
 			sums[eventTraceKey{namespaceID: nsID, traceID: traceID}] = sum
 		}
 	}
@@ -1374,28 +1369,6 @@ func taskEventTraceIDs(rows []*store.Event) []string {
 		}
 	}
 	return ids
-}
-
-// mergeTaskEvents 把多组事件按 store 的序（created_at desc, id desc）合并。
-//
-// 跨命名空间汇总必须用**同一份**排序判据：分组各自的顺序在合并后不再成立，
-// 而 cursor 是从合并结果的最旧一行算出来的。
-func mergeTaskEvents(groups ...[]*store.Event) []*store.Event {
-	total := 0
-	for _, g := range groups {
-		total += len(g)
-	}
-	out := make([]*store.Event, 0, total)
-	for _, g := range groups {
-		out = append(out, g...)
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].CreatedAt != out[j].CreatedAt {
-			return out[i].CreatedAt > out[j].CreatedAt
-		}
-		return out[i].ID > out[j].ID
-	})
-	return out
 }
 
 // ---------- wire 形状：Task（§7.6）----------

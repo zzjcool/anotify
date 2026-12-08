@@ -199,7 +199,7 @@ func TestAccessLogNeverLogsCredentialQueryValues(t *testing.T) {
 
 	h := accessLog(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-	}))
+	}), false)
 	target := "/v1/auth/cli/login?limit=7&code=CLI-CODE&secret=CLI-SECRET&registrationToken=CLI-REG&access_token=CLI-ACCESS&token=CLI-TOKEN"
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
 
@@ -227,7 +227,7 @@ func TestAccessLogRedactsCredentialPathSegments(t *testing.T) {
 
 	h := accessLog(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
-	}))
+	}), false)
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, srcHookPathPrefix+"HOOK-TOKEN", nil))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, sessionsPathPrefix+"SESSION-TOKEN", nil))
 

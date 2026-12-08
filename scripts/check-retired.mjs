@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* 已退役功能登记表（#961 / docs/lint-guards.md L16）
+/* 已退役功能登记表（#961 / docs/lint-guards.md L20）
  * @guard scripts/check-retired.mjs#RETIRED_LIVE
  * @guard scripts/check-retired.mjs#RETIRED_ALLOW_STALE
  * @guard scripts/check-retired.mjs#RETIRED_ALLOW_DRIFT

@@ -48,6 +48,9 @@ type serverDeps struct {
 	rl     *rateLimiters
 	rlOnce sync.Once
 
+	poll     *pollGuard
+	pollOnce sync.Once
+
 	// display 是 namespace id → slug 的缓存。
 	//
 	// 为什么可以缓存而不失效：store.RenameNamespace 只改展示名，slug 是稳定标识
@@ -64,6 +67,15 @@ func (d *serverDeps) limits() *rateLimiters {
 		}
 	})
 	return d.rl
+}
+
+func (d *serverDeps) polls() *pollGuard {
+	d.pollOnce.Do(func() {
+		if d.poll == nil {
+			d.poll = newPollGuard(defaultPollInterval)
+		}
+	})
+	return d.poll
 }
 
 func (d *serverDeps) submitLogTail(tail store.TaskLogTail) {

@@ -13,6 +13,9 @@
  *   ② 根 `AGENTS.md` 里的本地 markdown 链接必须能解析（防悬空指路）。
  *   ③ 每个模块 `AGENTS.md`（非根）：≤ 80 行、前 5 行内有 `as_of:`、所有 `path:line`
  *      引用必须落在真实文件的行范围内。
+ *   ④ 迁移块号的散文副本（#941）：`schema.sql` 的最大块号必须等于 `migrate.go` 的 `headVersion`；
+ *      三份规范性文档不得写死块号；带迁移上下文的「当前/现在/目前 是/到 N」全仓 markdown 都禁；
+ *      其余 markdown 的块号引用必须真在 `schema.sql` 里。行内 `agents-ref-ignore` 照样豁免。
  *
  * 引用解析顺序：先按「该 AGENTS.md 所在目录」解析（模块约定惯例：写 `mux.go:69`），
  * 再按仓库根解析（写全路径的）。两处都不存在才算悬空。
@@ -36,6 +39,11 @@ const SKIP_DIRS = new Set([
 // 只认「有扩展名的文件:行号」，避免把 `http://x:8080` 之类当引用。
 const REF_RE = /([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:go|sql|md|mjs|js|py|yaml|yml|sh|html|css|json)):(\d+)/g;
 const LINK_RE = /\[[^\]]*\]\(([^)\s]+)\)/g;
+const MIGRATION_BLOCK_RE = /^-- \+migration (\d+)/gm;
+const MIGRATION_MENTION_RE = /\+migration\s+(\d+)/g;
+const MIGRATION_CLAIM_RE =
+	/(?:迁移|migration|baseline|schema\.sql|增量块|块数)[^。，\n]{0,12}(?:当前|目前|现在)(?:到|是)\s*\d+/i;
+const NORMATIVE_DOCS = ["AGENTS.md", "DEVELOPMENT.md", "internal/store/AGENTS.md"];
 
 function stripUrls(line) {
 	return line.replace(/https?:\/\/\S+/g, "");
@@ -48,6 +56,18 @@ function walkAgents(dir, out = []) {
 			walkAgents(join(dir, name.name), out);
 		} else if (name.name === "AGENTS.md") {
 			out.push(join(dir, name.name));
+		}
+	}
+	return out;
+}
+
+function walkMarkdown(dir, out = []) {
+	for (const ent of readdirSync(dir, { withFileTypes: true })) {
+		if (ent.isDirectory()) {
+			if (SKIP_DIRS.has(ent.name)) continue;
+			walkMarkdown(join(dir, ent.name), out);
+		} else if (ent.name.endsWith(".md")) {
+			out.push(join(dir, ent.name));
 		}
 	}
 	return out;
@@ -204,6 +224,49 @@ function check(root, { report }) {
 	}
 	if (files.length === 0) ok("没有模块级 AGENTS.md（不算失败）");
 
+	const schemaFile = join(root, "internal/store/schema.sql");
+	const migrateFile = join(root, "internal/store/migrate.go");
+	if (!existsSync(schemaFile) || !existsSync(migrateFile)) {
+		ok("没有 internal/store 迁移块（夹具根），跳过块号对账");
+		return failed;
+	}
+	const beforeMigration = failed;
+	const blocks = [...readFileSync(schemaFile, "utf8").matchAll(MIGRATION_BLOCK_RE)].map((m) => Number(m[1]));
+	const head = Number(readFileSync(migrateFile, "utf8").match(/const headVersion = (\d+)/)?.[1]);
+	if (blocks.length === 0 || !Number.isInteger(head)) {
+		fail("迁移块号：解析不到 schema.sql 的 `-- +migration` 块或 migrate.go 的 `headVersion`（看不见事实不算通过）");
+		return failed;
+	}
+	if (Math.max(...blocks) !== head)
+		fail(`迁移块号：schema.sql 最大块号 ${Math.max(...blocks)} ≠ migrate.go 的 headVersion ${head}`);
+	const normative = new Set(NORMATIVE_DOCS.map((p) => resolve(root, p)));
+	const docs = new Set(walkMarkdown(root));
+	for (const rel of NORMATIVE_DOCS) docs.add(resolve(root, rel));
+	let mentions = 0;
+	for (const file of [...docs].sort()) {
+		if (!existsSync(file)) continue;
+		const rel = relative(root, file).split(sep).join("/");
+		const frozen = normative.has(resolve(file));
+		readFileSync(file, "utf8")
+			.split("\n")
+			.forEach((line, i) => {
+				if (line.includes("agents-ref-ignore")) return;
+				for (const m of line.matchAll(MIGRATION_MENTION_RE)) {
+					mentions++;
+					if (frozen)
+						fail(`${rel}:${i + 1} 写死了迁移块号 ${m[1]} —— 只写占位符 N，块号以 schema.sql 为准（#941）`);
+					else if (!blocks.includes(Number(m[1])))
+						fail(`${rel}:${i + 1} 引用不存在的迁移块 ${m[1]}（schema.sql 里没有这一块）`);
+				}
+				if (MIGRATION_CLAIM_RE.test(line))
+					fail(
+						`${rel}:${i + 1} 把迁移块数写成散文：${line.trim().slice(0, 60)} —— 块数只有 schema.sql 的块 + migrate.go 的 headVersion（#941）`,
+					);
+			});
+	}
+	if (failed === beforeMigration)
+		ok(`迁移块号：headVersion=${head} 与 schema.sql 一致，文档里 ${mentions} 处块号引用都落在真实块内`);
+
 	return failed;
 }
 
@@ -217,17 +280,27 @@ function selfTest() {
 	};
 	const indexRow = (status) =>
 		`| \`m\` | \`internal/m/\` | [\`internal/m/AGENTS.md\`](internal/m/AGENTS.md) | ${status} |\n`;
+	const storeRepo = (blocks, head) => {
+		w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("✅ 已写")}`);
+		w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`。\n");
+		w("DEVELOPMENT.md", "规则见 `internal/store/AGENTS.md`。\n");
+		w(
+			".anotify/modules.json",
+			JSON.stringify({
+				defaultArea: "m",
+				modules: [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }],
+			}),
+		);
+		w("internal/store/schema.sql", blocks.map((n) => `-- +migration ${n} b\n`).join(""));
+		w("internal/store/migrate.go", `const headVersion = ${head}\n`);
+	};
 
-	// 绿：索引已写 + 文件存在 + 引用可解析
 	w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("✅ 已写")}`);
 	w("internal/m/a.go", "1\n2\n3\n");
 	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`。\n");
 
-	// 红 1：引用越界
 	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:99`。\n");
-	// 红 2：悬空文件
 	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `nope.go:1`。\n");
-	// 红 3：索引说待写但文件存在
 	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n");
 	w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("待写")}`);
 
@@ -281,17 +354,73 @@ function selfTest() {
 			}));
 			return 0;
 		}, 1],
+		["迁移块号与 headVersion 不一致", () => {
+			storeRepo([1, 2], 3);
+			return 0;
+		}, 1],
+		["规范性文档写死迁移块号", () => {
+			storeRepo([1, 2], 2);
+			w("DEVELOPMENT.md", "追加 `-- +migration 2 <name>` 块。\n");
+			return 0;
+		}, 1],
+		["规范性文档写「当前到 N」", () => {
+			storeRepo([1, 2], 2);
+			w("DEVELOPMENT.md", "增量块当前是 9。\n");
+			return 0;
+		}, 1],
+		["文档引用不存在的迁移块号", () => {
+			storeRepo([1, 2], 2);
+			w("docs/r.md", "追加 `-- +migration 9 x`。\n");
+			return 0;
+		}, 1],
+		["块号只写占位符 + 引用真实块", () => {
+			storeRepo([1, 2], 2);
+			w("docs/r.md", "追加 `-- +migration 2 x`。\n");
+			return 0;
+		}, 0],
+		["规范性文档写 `+migration N` 占位符", () => {
+			storeRepo([1, 2], 2);
+			w("DEVELOPMENT.md", "追加 `-- +migration N <name>` 块。\n");
+			w(
+				"AGENTS.md",
+				`# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("✅ 已写")}\n新增列 = 追加 \`-- +migration N\` 块。\n`,
+			);
+			return 0;
+		}, 0],
+		["无迁移上下文的「当前是 N」", () => {
+			storeRepo([1, 2], 2);
+			w("DEVELOPMENT.md", "本模块当前是 3 个测试入口，改动后逐一跑。\n");
+			return 0;
+		}, 0],
+		["agents-ref-ignore 豁免写死块号", () => {
+			storeRepo([1, 2], 2);
+			w("DEVELOPMENT.md", "举例：`-- +migration 2 <name>`（agents-ref-ignore）\n");
+			return 0;
+		}, 0],
+		["非规范文档把块数写成散文", () => {
+			storeRepo([1, 2], 2);
+			w("docs/r.md", "迁移块现在到 9，追加 `-- +migration 1` 即可。\n");
+			return 0;
+		}, 1, 1],
+		["同一处违规只报一条", () => {
+			storeRepo([1, 2], 2);
+			w("DEVELOPMENT.md", "追加 `-- +migration 9 x`。\n");
+			return 0;
+		}, 1, 1],
 	];
 
 	let bad = 0;
-	for (const [name, setup, wantFail] of cases) {
+	for (const [name, setup, wantFail, wantCount] of cases) {
+		rmSync(join(tmp, "docs"), { recursive: true, force: true });
 		setup();
 		const report = [];
 		const failed = check(tmp, { report });
 		const gotFail = failed > 0 ? 1 : 0;
-		if (gotFail !== wantFail) {
+		if (gotFail !== wantFail || (wantCount !== undefined && failed !== wantCount)) {
 			bad++;
-			console.error(`❌ self-test「${name}」：期望 fail=${wantFail}，实际 ${gotFail}`);
+			console.error(
+				`❌ self-test「${name}」：期望 fail=${wantFail}${wantCount === undefined ? "" : ` 且 ${wantCount} 条`}，实际 ${gotFail}（${failed} 条）`,
+			);
 			console.error(report.join("\n"));
 		} else {
 			console.log(`✅ self-test「${name}」`);

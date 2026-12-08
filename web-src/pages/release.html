@@ -110,7 +110,7 @@
 <script>
   (() => {
     const { api, ready, nsPath, readScope: getScope, el: dom, loadErrorNode, copyText,
-      confirmDanger, requestUninstall, openModal, closeModal, loginHref } = Anotify;
+      confirmDanger, requestUninstall, openModal, closeModal } = Anotify;
     const t = (key, vars = {}) => {
       let value = window.AnotifyI18n[key] || key;
       for (const [name, text] of Object.entries(vars)) value = value.replaceAll("{" + name + "}", text);
@@ -467,9 +467,9 @@
       const query = "?valuesDigest=" + encodeURIComponent(group.valuesDigest) +
         (as === "installed" ? "&as=installed" : "");
       try {
-        const res = await fetch(path("/releases/" + encodeURIComponent(release) + "/yaml" + query),
-          { credentials: "same-origin", headers: { Accept: "application/yaml" } });
-        if (res.status === 401) { location.href = loginHref(); return; }
+        const { res } = await api(path("/releases/" + encodeURIComponent(release) + "/yaml" + query),
+          { raw: true, headers: { Accept: "application/yaml" } });
+        if (res.status === 401) return;
         if (res.status === 409 && as === "installed") {
           const body = await res.json().catch(() => null);
           if (body && body.reason === "no_snapshot") { snapshotMissing(); return; }

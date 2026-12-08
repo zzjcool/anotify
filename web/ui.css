@@ -3694,18 +3694,6 @@ button.cause-report-item:focus-visible .cause-report-field {
 	background: var(--panel-modal);
 	box-shadow: 0 -1px 0 var(--line), 0 -14px 24px -20px var(--scrim);
 }
-.toast {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 10px 14px;
-	border-radius: var(--r-md);
-	background: var(--panel-overlay);
-	border: 1px solid var(--line);
-	box-shadow: var(--shadow-2);
-	color: var(--text);
-	font-size: 13px;
-}
 .menu {
 	position: absolute;
 	top: calc(100% + 8px);

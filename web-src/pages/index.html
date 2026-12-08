@@ -1210,9 +1210,7 @@
       if (ALL) return;
       try {
         if (!(await window.Anotify.loadMe())) return;
-        const r = await fetch("/v1/namespaces", { credentials: "include" });
-        if (!r.ok) return;
-        const j = await r.json().catch(() => null);
+        const j = await window.Anotify.api("/v1/namespaces").catch(() => null);
         if (!j || !Array.isArray(j.items)) return;
         const known = j.items.some(
           (it) => it && it.metadata && it.metadata.name === NS,

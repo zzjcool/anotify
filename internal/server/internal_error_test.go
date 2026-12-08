@@ -84,8 +84,8 @@ func TestInternalErrorsAreSanitized(t *testing.T) {
 	// 建会话限流放宽：本用例断言的是 500 的脱敏，不是限流。
 	tuned := newRateLimiters(Config{})
 	tuned.create = newFixedWindow(1000, time.Minute)
-	mux.HandleFunc("POST /v1/cli-auth/sessions", (&cliAuthHandler{mgr: auth.NewCliAuthManager(db, 0), db: db, rl: tuned}).create)
-	h := accessLog(mux)
+	mux.HandleFunc("POST /v1/cli-auth/sessions", (&cliAuthHandler{mgr: auth.NewCliAuthManager(db, 0), db: db, rl: tuned, throttle: newPollGuard(0)}).create)
+	h := accessLog(mux, false)
 
 	if err := db.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
@@ -136,7 +136,7 @@ func TestRequestIDHeaderOnProductionChain(t *testing.T) {
 		rr := appDo(t, app, http.MethodGet, path, nil)
 		rid := rr.Header().Get(requestIDHeader)
 		if rid == "" {
-			t.Fatalf("GET %s 的响应缺 %s 头（装配链是 gzipJSON(accessLog(mux))）", path, requestIDHeader)
+			t.Fatalf("GET %s 的响应缺 %s 头（装配链是 gzipJSON(accessLog(mux, false))）", path, requestIDHeader)
 		}
 		seen[path] = rid
 	}

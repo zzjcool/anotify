@@ -1033,7 +1033,7 @@
     <script>
       (function () {
         "use strict";
-        const { b64urlToBuf, bufToB64url, t } = window.Anotify;
+        const { b64urlToBuf, bufToB64url, t, copyText } = window.Anotify;
 
         /* ---------- Tab 切换：注册 tab 上「欢迎回到」与「用恢复码登录」都是噪音（#592）---------- */
         const tabLogin = document.getElementById("tab-login");
@@ -1289,10 +1289,9 @@
 
         /* ---------- 后端可用性：失败时如实报错（不伪造数据）---------- */
         async function postJSON(url, body) {
-          const res = await fetch(url, {
+          const { res } = await Anotify.api(url, {
+            raw: true,
             method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body || {}),
           });
           if (!res.ok) {
@@ -1368,9 +1367,9 @@
         // 只有「确实匿名」才可能去切注册 tab —— 探测失败时保持登录 tab，绝不猜。
         async function checkExistingSession() {
           try {
-            const res = await fetch("/v1/auth/me", { credentials: "include" });
+            const { res } = await Anotify.api("/v1/auth/me", { raw: true });
             if (res.status === 401) return "anonymous";
-            if (res.status !== 200) throw new Error("HTTP " + res.status);
+            if (res.status !== 200) throw await Anotify.errorFrom(res);
             const me = await res.json();
             const fields = ["id", "username", "displayName", "role", "disabled", "createdAt"];
             if (
@@ -2034,24 +2033,6 @@
         }
         recoveryBtn.addEventListener("click", doRecoveryLogin);
 
-        /* ---------- 注册成功：一次性展示恢复码 ---------- */
-        function copyText(text, btn) {
-          const done = () => {
-            if (!btn) return;
-            const prev = btn.textContent;
-            btn.textContent = t("login.codes.copied", "已复制");
-            setTimeout(() => (btn.textContent = prev), 1500);
-          };
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(done, () => {
-              window.prompt(t("login.codes.copy_all", "复制全部"), text);
-            });
-          } else {
-            window.prompt(t("login.codes.copy_all", "复制全部"), text);
-            done();
-          }
-        }
-
         /* #581：恢复码明文只出现这一次 —— Esc / 点遮罩被 modal:dismiss 拦下后 preventDefault()，唯一出口是勾选后点「继续」。 */
         const codesModal = document.getElementById("codes-modal");
         const codesBody = codesModal && codesModal.querySelector(".modal-body");
@@ -2124,13 +2105,13 @@
             btn.type = "button";
             btn.className = "code-copy";
             btn.textContent = t("login.codes.copy", "复制");
-            btn.addEventListener("click", () => copyText(c, btn));
+            btn.addEventListener("click", () => copyText(btn, c));
             row.appendChild(codeEl);
             row.appendChild(btn);
             grid.appendChild(row);
           });
           const copyAll = document.getElementById("codes-copy-all");
-          copyAll.onclick = () => copyText(codes.join("\n"), copyAll);
+          copyAll.onclick = () => copyText(copyAll, codes.join("\n"));
           const ack = codesAck;
           const cont = document.getElementById("codes-continue");
           // 每次打开都重新问一遍：上一轮的勾选不能代替这一轮（这一组码不同）。
@@ -2147,6 +2128,7 @@
             if (!ack.checked) return; // 唯一的出口：勾了才走
             Anotify.ackRecoveryCodes(codeOwner);
             Anotify.closeModal(codesModal);
+            window.Anotify.clearCopyFallback();
             if (typeof onContinue === "function") onContinue();
           };
           Anotify.openModal(codesModal);
