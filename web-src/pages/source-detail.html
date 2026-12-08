@@ -276,6 +276,15 @@ function linkNs(res) {
   const own = isObj(res) && typeof res.namespace === "string" ? res.namespace.trim() : "";
   return own || fallbackNs();
 }
+function srcName(res) {
+  const own = isObj(res) && typeof res.name === "string" ? res.name.trim() : "";
+  if (own) return own;
+  try {
+    return (new URLSearchParams(location.search).get("name") || "").trim();
+  } catch (e) {
+    return "";
+  }
+}
 function withNs(ns, page, params) {
   const qs = new URLSearchParams();
   if (ns) qs.set("namespace", ns);
@@ -290,7 +299,12 @@ let RAW_RES = null;
 const listHref = (res = CUR_RES) =>
   // 列表带了筛选就回那份筛选；没有来源时回资源自己的 ns（不带筛选的干净链接）
   A.listBackHref("sources.html", { fallback: withNs(linkNs(res), "sources.html"), namespace: linkNs(res) });
-const traceHref = (res, uid) => withNs(linkNs(res), "trace.html", { traceUID: uid });
+const traceHref = (res, uid) => {
+  const params = { traceUID: uid, from: "source" };
+  const name = srcName(res);
+  if (name) params.name = name;
+  return withNs(linkNs(res), "trace.html", params);
+};
 
 /* ============================ 区块构件 ============================ */
 function section(titleText, wire) {

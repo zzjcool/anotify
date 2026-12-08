@@ -23,6 +23,10 @@
   .ev-row + .ev-row {
     border-top: 1px solid var(--line);
   }
+  .ev-row.ev-just-seen {
+    background: var(--accent-soft);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
   /* 头部是两列网格而不是 flex-wrap：不管 chips 多长，「查看链路」永远在同一条
      头部的右上角（flex + margin-left:auto 时它会按剩余空间时左时右，逐行不齐）。 */
   .ev-row-head {
@@ -520,7 +524,7 @@
 
     function eventRow(resource) {
       const event = model.event(resource);
-      const row = el("article", { class: "card ev-row", "data-uid": event.uid });
+      const row = el("article", { class: "card ev-row", "data-uid": event.uid, id: "ev-" + event.uid });
       const chips = el("div", { class: "ev-chips" },
         el("span", { class: "ev-chip ev-mono", text: event.eventType || "—" }),
         /* #432：人工试跑的行**不隐藏**（「我明明跑过」比"纯净"更重要），但必须看得出
@@ -538,7 +542,8 @@
       if (event.traceUID) {
         const actions = el("div", { class: "ev-row-actions" });
         actions.append(el("a", { class: "btn btn-ghost btn-sm",
-          href: "trace.html?namespace=" + encodeURIComponent(event.namespace) + "&traceUID=" + encodeURIComponent(event.traceUID),
+          href: "trace.html?namespace=" + encodeURIComponent(event.namespace) + "&traceUID=" + encodeURIComponent(event.traceUID) +
+            "&from=events&ev=" + encodeURIComponent(event.uid),
           text: t("events.v4.trace") }));
         head.append(actions);
       }
@@ -575,6 +580,35 @@
       const more = node("ev-more");
       more.hidden = !paging.more;
       more.disabled = paging.busy || !paging.more;
+    }
+
+    let hashRowDone = false;
+    function rowHashUid() {
+      const hash = String(location.hash || "");
+      if (!hash.startsWith("#ev-")) return "";
+      const raw = hash.slice(4);
+      try {
+        return decodeURIComponent(raw);
+      } catch (error) {
+        return raw;
+      }
+    }
+    function markHashRow() {
+      if (hashRowDone) return;
+      const uid = rowHashUid();
+      if (!uid) return;
+      hashRowDone = true;
+      requestAnimationFrame(() => {
+        for (const row of list.querySelectorAll("[data-uid]")) {
+          if (row.getAttribute("data-uid") !== uid) continue;
+          row.setAttribute("tabindex", "-1");
+          row.classList.add("ev-just-seen");
+          if (typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
+          if (typeof row.focus === "function") row.focus({ preventScroll: true });
+          setTimeout(() => row.classList.remove("ev-just-seen"), 2400);
+          return;
+        }
+      });
     }
 
     async function refresh() {
@@ -677,6 +711,7 @@
         paintScopeLine();
         paintFilterCount();
         await paging.load();
+        markHashRow();
       } catch (error) {
         list.removeAttribute("aria-busy");
         list.replaceChildren();

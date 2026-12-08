@@ -2290,6 +2290,7 @@ trace:
   title: 链路
   subtitle: '一条 trace 的全貌：谁触发的、走了哪条路、每个任务多久'
   back: 返回事件流
+  back_source: 返回源详情
   refresh: 刷新
   loading: 正在加载链路…
   no_id: 从事件流点「查看链路」打开，或在地址后加上 ?traceUID=evt_…（事件流每行的 Trace UID）。

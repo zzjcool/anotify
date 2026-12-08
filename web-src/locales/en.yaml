@@ -2289,6 +2289,7 @@ trace:
   title: Trace
   subtitle: 'One trace end to end — what triggered it, which path it took, how long each task ran'
   back: Back to events
+  back_source: Back to source
   refresh: Refresh
   loading: Loading trace…
   no_id: 'Open it from "Open trace" in the event stream, or add ?traceUID=evt_… (the trace ID shown on each event).'
