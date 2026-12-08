@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 // #378：危险操作不再是原生 confirm()，而是文档里的 #anotify-dialog；驱动真实按钮。
-import { acceptDialog, waitUndoBar } from './f3-dialogs.mjs';
+import { acceptDialog } from './f3-dialogs.mjs';
 const files = {
   'playbook.yaml': `apiVersion: anotify/v1\nkind: Playbook\nmetadata:\n  name: project-chain\n  displayName: Project chain\n  version: 1\nspec:\n  values:\n    type: object\n    additionalProperties: false\n    required: [project]\n    properties:\n      project: { type: string, pattern: '^[a-z][a-z0-9-]*$' }\n      env: { type: string, enum: [dev, prod], default: prod }\n      credential: { type: string, writeOnly: true }\n  capabilities:\n    - capabilities/review.yaml\n    - capabilities/fixer.yaml\n  sources:\n    - sources/on-push.yaml\n`,
   'capabilities/review.yaml': `apiVersion: anotify/v1
@@ -443,8 +443,7 @@ export async function playbook(d,mode){
     await page.locator('#rd-yaml-close').click();
     await page.locator('#rd-yaml-drawer').waitFor({ state: 'hidden' });
     /* #553：卸载后不再是「已卸载或不存在」面板，而是已卸载视图：顶部说明 + 对象空态 + 卸载按钮 hidden。 */
-    await page.locator('#rd-uninstall').click();
-    assert.match(await waitUndoBar(page), /Uninstalled/i, '#1060 卸载先执行 + 撤销条调 POST …/restore，不再先问一遍');
+    await acceptDialog(page, () => page.locator('#rd-uninstall').click());
     await page.locator('[data-uninstalled-notice]').waitFor();
     assert.match(await page.locator('#rd-objects').innerText(), /uninstalled/i,
       '#553 卸载后对象区给「对象已卸载」空态（不再是 gone 面板）：' + await page.locator('#rd-objects').innerText());

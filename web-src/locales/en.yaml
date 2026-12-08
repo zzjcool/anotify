@@ -2965,7 +2965,7 @@ release:
   as_current_gone: "The installation is uninstalled, so there is no version in effect to show."
   uninstall: Uninstall this installation
   uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; receipts are kept.'
-  uninstalled_undo: 'Uninstalled “{release}”'
+  uninstalled_done: 'Uninstalled “{release}”'
   undo_restored: 'Restored “{release}” from its snapshot'
   undo_restore_failed: 'Restore failed: {msg}'
   uninstalled: Uninstalled

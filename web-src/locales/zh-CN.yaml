@@ -2966,7 +2966,7 @@ release:
   as_current_gone: "安装已卸载，没有「当前生效」的版本可看。"
   uninstall: 卸载这次安装
   uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，回执保留。'
-  uninstalled_undo: '已卸载「{release}」'
+  uninstalled_done: '已卸载「{release}」'
   undo_restored: '已按快照恢复「{release}」'
   undo_restore_failed: '恢复失败：{msg}'
   uninstalled: 已卸载

@@ -387,8 +387,8 @@
       const group = current();
       if (!group) return;
       const digest = group.valuesDigest;
-      const pins = pinnedRefs();
-      if (pins.length && !(await confirmDanger({ body: t("release.uninstall_confirm", { release }) }))) return;
+      const restorable = pinnedRefs().length > 0;
+      if (!restorable && !(await confirmDanger({ body: t("release.uninstall_confirm", { release }) }))) return;
       $("rd-uninstall").disabled = true;
       try {
         const done = await requestUninstall(force => api(
@@ -396,8 +396,9 @@
           { method: "DELETE" }));
         if (!done) { $("rd-uninstall").disabled = false; return; }
         await load();
+        if (!restorable) { toast(t("release.uninstalled_done", { release })); return; }
         undoBar({
-          message: t("release.uninstalled_undo", { release }),
+          message: t("release.uninstalled_done", { release }),
           onUndo: () => undoUninstall(digest),
         });
       } catch (error) {

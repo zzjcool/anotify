@@ -2965,7 +2965,7 @@ release:
   as_current_gone: "La instalación está desinstalada, así que no hay una versión vigente que mostrar."
   uninstall: Desinstalar esta instalación
   uninstall_confirm: 'Desinstalar «{release}»: elimina las capacidades y fuentes que instaló; los recibos se conservan.'
-  uninstalled_undo: 'Desinstalado «{release}»'
+  uninstalled_done: 'Desinstalado «{release}»'
   undo_restored: '«{release}» restaurado desde su instantánea'
   undo_restore_failed: 'No se pudo restaurar: {msg}'
   uninstalled: Desinstalada

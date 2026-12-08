@@ -2965,7 +2965,7 @@ release:
   as_current_gone: "インストールはアンインストール済みのため、表示できる現在有効なバージョンはありません。"
   uninstall: このインストールを削除
   uninstall_confirm: 'インストール「{release}」を削除します：作成したケイパビリティとソースを削除し、結果は保持します。'
-  uninstalled_undo: '「{release}」をアンインストールしました'
+  uninstalled_done: '「{release}」をアンインストールしました'
   undo_restored: 'スナップショットから「{release}」を復元しました'
   undo_restore_failed: '復元できませんでした：{msg}'
   uninstalled: 削除済み
