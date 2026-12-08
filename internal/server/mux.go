@@ -340,6 +340,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	sched := trigger.New(db, sources, slog.Default())
 	poller := source.NewPoller(db, sources, slog.Default())
 	sweeper := lease.NewSweeper(db, slog.Default())
+	sweeper.StatsInterval = cfg.StatsInterval()
 	app.sweeper = sweeper
 	app.hub = hub
 	sweeper.OnAbandoned(func(ctx context.Context, taskID string) {

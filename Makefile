@@ -46,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -190,6 +190,20 @@ check-retired: ## 退役登记表：已退役的端点/字段/scope/页面/表/e
 check-doc-fields: ## 文档字段表守卫：docs 的 #events 字段与必填标记取自 api/ingress.yaml 的 EventIngestRequest，Key 前缀取自 scopeLabel 的产出
 	node scripts/check-doc-fields.mjs --self-test
 	node scripts/check-doc-fields.mjs
+
+# #943：ANOTIFY_* 曾有四张成员各不相同的表，好几个真变量在任何一份里都查不到，`.env.compose.example` 还教了
+# 服务端不读的 ANOTIFY_PORT。一个变量名是否被读到、有没有默认值、写没写进唯一清单，
+# 全都是没有执行者的事实 —— 现在两个方向都判（代码↔表、模板→表、dev 脚本/Makefile→表），白名单带 why、过期即红。
+# @guard scripts/check-env-docs.mjs#CODE_UNDOCUMENTED
+# @guard scripts/check-env-docs.mjs#DOC_STALE
+# @guard scripts/check-env-docs.mjs#SCRIPT_UNDOCUMENTED
+# @guard scripts/check-env-docs.mjs#RETIRED_LIVE
+check-env-docs: ## 环境变量清单：代码读的 ANOTIFY_* / dev 脚本 / compose / README 表 / .env 模板一致（#943）
+	node scripts/check-env-docs.mjs --self-test
+	node scripts/check-env-docs.mjs
+
+env-docs: ## 环境变量表重新生成：把 scripts/check-env-docs.mjs 的数据渲染进 README（改完运行）
+	node scripts/check-env-docs.mjs --update
 
 # 能力样例（#472）：examples/capabilities/*.yaml 是给用户抄的 run.workDir 实物，没有执行者复算
 # 就只能随时间变错。这里复用 internal/artifact 的 Parse（经 go test），并在临时副本上做三处
@@ -471,6 +485,8 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	$(MAKE) check-doc-endpoints
 	$(MAKE) check-retired
 	$(MAKE) check-doc-fields
+	@# 环境变量清单（#943）：四份文档成员各不相同、真变量查不到、模板里还有没人读的幽灵变量。
+	$(MAKE) check-env-docs
 	@# 能力样例（#472）：删掉 workDir / requires.values / 被引用的 params.project 都必须失败，
 	@# 否则用户抄到的是写入期会被 400 拒绝的 YAML。
 	$(MAKE) check-examples

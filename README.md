@@ -170,18 +170,55 @@ make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e
 
 ## 环境变量
 
+中枢的全部配置变量都在下面这张表里 —— 表是唯一清单：代码 / `.env*.example` / dev 脚本 / `docker-compose*.yml` / README 正文里出现一个表里没有的 `ANOTIFY_*`，`make ci` 都会打回（退役的旧名另记在 `RETIRED` 台账里，只能出现在「升级注意」这类叙述里）。表格由 `scripts/check-env-docs.mjs` 的数据表渲染，改完跑 `make env-docs` 重新生成。
+
+<!-- env-docs:start -->
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `ANOTIFY_ADDR` | `:8080` | 监听地址 |
-| `ANOTIFY_DB` | `./anotify.db` | SQLite 文件 |
+| `ANOTIFY_ADDR` | `:8080` | 中枢监听地址。容器内固定 8080，改它不会改宿主端口映射（那是 `ANOTIFY_HOST_PORT`） |
+| `ANOTIFY_DB` | `./anotify.db` | SQLite 文件路径；同目录下的 artifacts/ 是产物托管根（见 `ANOTIFY_ARTIFACT_SPOOL_DIR`） |
+| `ANOTIFY_DB_MAX_CONNS` | `8` | SQLite 连接池上限；`:memory:` 恒为 1，非法值回落到 8（不静默改成「不限」） |
 | `ANOTIFY_STATIC` | 空（用内嵌前端） | 开发时设为 `./web`，改页面不用重新打包 |
-| `ANOTIFY_RP_ID` | `localhost` | WebAuthn 的 RP 域名，等于访问用的域名 |
-| `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn 的 Origin，含协议 |
 | `ANOTIFY_CDN_PREFIX` | 空 | 静态资源的 CDN 前缀 |
-| `ANOTIFY_REGISTRATION` | `first-user-only` | 自助注册。`first-user-only`：只有空库的第一个用户能注册，之后注册入口返回 403 `registration_closed`。`open`：任何人可注册，启动时打警告，公网不要用。`invite` 还没实现，配了会拒绝启动。当前策略看 `GET /v1/auth/registration`。 |
-| `ANOTIFY_POLL_ALLOW_PRIVATE` | 空（不放开） | poll 源的回环逃生口（#620）。`1` / `true` / `on` / `yes` = 开；`0` / `false` / `no` / `off` / 空 = 关；其它取值启动即拒（拼错不会被当成开）；开了才允许 `kind: poll` 去请求回环地址（`127.0.0.0/8`、`::1`）上的 http 目标，启动时打 WARN。`https://` 的私网目标与其它内网段永远拒；生产不要开。 |
+| `ANOTIFY_RP_ID` | `localhost` | WebAuthn 的 RP 域名（不含协议/端口），必须等于访问用的域名 |
+| `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn 的 Origin（含协议）；与真实访问地址不一致时 Passkey 注册直接失败 |
+| `ANOTIFY_RP_DISPLAY` | `Anotify` | 登录对话框显示的服务名 |
+| `ANOTIFY_REGISTRATION` | `first-user-only` | 自助注册。`first-user-only`：只有空库的首个用户能注册（之后入口 403 `registration_closed`）；`open`：任何人可注册，启动打 WARN，公网不要用；`invite` 尚未实现，配了拒绝启动。当前策略看 `GET /v1/auth/registration` |
+| `ANOTIFY_TRUST_PROXY` | 空（不信任） | 非空即信任 `X-Forwarded-For` / `X-Forwarded-Proto`；只有部署在反向代理之后才该开 |
+| `ANOTIFY_POLL_ALLOW_PRIVATE` | 空（不放开） | poll 源的回环逃生口（#620）：只认 `1`/`true`/`on`/`yes`，其它取值启动即拒；开了才允许 `kind: poll` 请求 `127.0.0.0/8` 与 `::1`（启动打 WARN）。`https://` 的私网目标与其它内网段永远拒 |
+| `ANOTIFY_LOG_LEVEL` | `info` | 日志级别（`debug`/`info`/`warn`/`error`）；非法值回退 `info` 并打 WARN |
+| `ANOTIFY_LOG_FORMAT` | `json` | 日志格式（`json`/`text`）；非法值回退 `json` 并打 WARN |
+| `ANOTIFY_PPROF` | 空（关） | pprof 端点（#624）：`1`/`true`/`on`/`yes` = 开；`0`/`false`/`no`/`off`/空 = 关；其它取值启动即拒（拼错不静默当关） |
+| `ANOTIFY_PPROF_ADDR` | `127.0.0.1:6060` | pprof 监听地址；不要挂公网 |
+| `ANOTIFY_BOOT_ID` | 空（启动时随机 16 位十六进制） | 本次启动的身份标识（内部用）；只有需要跨重启保持同一身份时才固定它 |
+| `ANOTIFY_SESSION_CACHE_TTL` | 空（10s） | 会话校验结果的进程内缓存（#241）：`off`/`false`/`disable`/`-1` = 关缓存，纯数字按秒，非法值回落默认 |
+| `ANOTIFY_APIKEY_CACHE_TTL` | 空（60s） | API Key 校验缓存（#227）：取值语义同 `ANOTIFY_SESSION_CACHE_TTL`；关掉之后每个请求都走完整校验并写 last_used_at |
+| `ANOTIFY_LEASE_TTL` | `180s` | 租约时长（#661）：接受 `180s`/`3m`/`180`（纯数字按秒）；低于协议下限或与续租间隔（20s）不成比例启动即拒。调小会让抽一下的隧道直接判失联 |
+| `ANOTIFY_MAX_HOPS` | `16` | 派发跳数上限（CONTRACT.md A7）：本次要建的任务深度（`tasks.parent_task_id` 祖先链长，根 = 1）≥ 它就剪成 `pruned/max_hops`；非正整数启动即拒 |
+| `ANOTIFY_TRACE_TASK_BUDGET` | `512` | 单 trace 任务总数上限（A7）：同 trace **已存在**任务数 ≥ 它就剪成 `pruned/budget`（与 hop 同时命中只记 hop）；非正整数启动即拒 |
+| `ANOTIFY_EVENT_RETENTION_DAYS` | `30` | events 保留天数（#229）：`0` = 永久保留（磁盘随写入线性增长，启动打 WARN）；只在空库首次启动播种，之后改保留期走 `PUT /v1/system/config`，env 已被忽略时启动打 WARN |
+| `ANOTIFY_PENDING_MAX_AGE_SEC` | `120` | 派发背压（#228）：最老的 pending 任务等待超过它就对新事件入口回 `503` + `Retry-After`；`0` = 不启用 |
+| `ANOTIFY_STATS_INTERVAL_SEC` | 空（6h） | SQLite 统计维护周期（#265）：`0`/负数 = 禁用周期维护（启动时仍会补一次缺失统计），不设/非数字 = 6h；上限 7 天 |
+| `ANOTIFY_ARTIFACT_SPOOL_DIR` | 空（DB 同目录 artifacts/） | 产物字节托管根；指到一个会被清理的目录等于丢运行产物 |
+| `ANOTIFY_ARTIFACT_GC_INTERVAL_SEC` | `300` | 产物字节 GC 周期：`0`/负数 = 禁用 |
+| `ANOTIFY_CAPABILITY_GC_INTERVAL_SEC` | `3600` | 已删能力（tombstone）的物理回收周期（issue 003）：`0`/负数 = 禁用（只增不减，禁用后重启也不补扫） |
+| `ANOTIFY_UPGRADE_STUCK_SEC` | `60` | 节点升级宽限期（#863）：`1..3600` 秒，超时判「替换完没重启」，非法值启动即拒 |
+| `ANOTIFY_HOOK_RATE_PER_MIN` | `600` | hooks 入口每 token 每分钟限额（#245）：负数或 `off`/`false`/`disable` = 关闭该维度，非法值回落默认 |
+| `ANOTIFY_HOOK_RATE_PER_IP_PER_MIN` | `1200` | hooks 入口每 IP 每分钟限额：取值语义同 `ANOTIFY_HOOK_RATE_PER_MIN` |
+| `ANOTIFY_AGENT_BIN` | `/app/anode` | 镜像内自带的 anode 二进制路径（节点升级源就分发它）；指向不存在/不可读的文件时下载端点回 501 |
+| `ANOTIFY_HOST_PORT` | `8080` | 只影响 `docker-compose.yml` 的宿主端口映射；容器内固定 8080，服务端不读它 |
+| `ANOTIFY_DEV_PORT` | `8080` | 只影响 `docker-compose.dev.yml` 的开发容器端口映射，服务端不读它 |
+| `ANOTIFY_DEV_BIND` | `127.0.0.1` | 开发容器的绑定地址（`0.0.0.0` 可局域网直连），服务端不读它 |
+| `ANOTIFY_DEV_PPROF_PORT` | `6060` | 只影响 `docker-compose.dev.yml` 里 pprof 的**宿主**端口映射（容器内固定 6060）；服务端不读它，改服务端监听地址用 `ANOTIFY_PPROF_ADDR` |
+| `ANOTIFY_DEV_USER` | `demo` | `make dev-seed` / `make dev-demo` 播种的开发账号用户名 |
+| `ANOTIFY_DEMO_SEC` | `30` | `make dev` 示例节点保持在线的秒数上限（链跑完会提前退出） |
+| `ANOTIFY_TUNNEL` | `quick` | `make dev` / `make mock` 的隧道模式：`quick`（默认）= trycloudflare 随机域名；`named` = 命名 tunnel（需 `ANOTIFY_TUNNEL_NAME`，事先 `cloudflared login` + `tunnel create` + DNS）；`NO_TUNNEL=1` 覆盖成不起隧道，其它取值按 `quick` 处理 |
+| `ANOTIFY_TUNNEL_NAME` | `anotify` | `ANOTIFY_TUNNEL=named` 时跑的命名 tunnel（`cloudflared tunnel run <name>`） |
+<!-- env-docs:end -->
 
 升级注意：默认从「谁都能注册」收成 `first-user-only`。已经有用户的实例升级之后，注册会立刻关闭。要保持旧行为，设 `ANOTIFY_REGISTRATION=open`。
+
+升级注意（端口）：`.env` 里的 `ANOTIFY_PORT` 改名为 `ANOTIFY_HOST_PORT`（#943）。旧名只有 `docker-compose.yml` 的宿主端口映射读、服务端从来不读；如果 `.env` 里继续留着旧名，映射会回落到 8080 —— 原来对外 9090 的实例会换端口（可能撞端口，也可能与 `ANOTIFY_RP_ORIGIN` 对不上）。升级时把旧名改成 `ANOTIFY_HOST_PORT`，值不用变。
 
 ## 安全
 

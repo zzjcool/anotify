@@ -723,3 +723,50 @@ func TestKilledNodeIsAbandonedAfterTTL(t *testing.T) {
 		}
 	}
 }
+
+func TestRunOnceStatsMaintenanceHonorsInterval(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	now := store.Now()
+
+	s := NewSweeper(db, nil)
+	s.StatsInterval = time.Hour
+	if _, err := s.RunOnce(ctx, now); err != nil {
+		t.Fatalf("首轮 RunOnce: %v", err)
+	}
+	if s.lastStatsAt != now {
+		t.Fatalf("首轮应做一次统计维护: lastStatsAt=%d want %d", s.lastStatsAt, now)
+	}
+	if _, err := s.RunOnce(ctx, now+1800); err != nil {
+		t.Fatalf("周期内 RunOnce: %v", err)
+	}
+	if s.lastStatsAt != now {
+		t.Fatalf("周期内不该重复维护: lastStatsAt=%d want %d", s.lastStatsAt, now)
+	}
+	if _, err := s.RunOnce(ctx, now+3601); err != nil {
+		t.Fatalf("过周期 RunOnce: %v", err)
+	}
+	if s.lastStatsAt != now+3601 {
+		t.Fatalf("过周期后应再维护一次: lastStatsAt=%d want %d", s.lastStatsAt, now+3601)
+	}
+
+	off := NewSweeper(db, nil)
+	off.StatsInterval = -1
+	if _, err := off.RunOnce(ctx, now); err != nil {
+		t.Fatalf("禁用态 RunOnce: %v", err)
+	}
+	if off.lastStatsAt != 0 {
+		t.Fatalf("负数 = 禁用周期维护，lastStatsAt 应为 0，实际 %d", off.lastStatsAt)
+	}
+
+	def := NewSweeper(db, nil)
+	if _, err := def.RunOnce(ctx, now); err != nil {
+		t.Fatalf("默认态首轮: %v", err)
+	}
+	if _, err := def.RunOnce(ctx, now+int64(DefaultStatsInterval/time.Second)-1); err != nil {
+		t.Fatalf("默认态周期内: %v", err)
+	}
+	if def.lastStatsAt != now {
+		t.Fatalf("默认周期应为 6h（周期内不重复维护）: lastStatsAt=%d want %d", def.lastStatsAt, now)
+	}
+}
