@@ -30,8 +30,9 @@ git log --diff-filter=D --name-only -- docs/ | grep -i design   # 被删掉的�
 git show <sha>:<path>                                          # 具体某一份当时的内容
 ```
 
-决策号（`V4-D1`～`V4-D6`）没有随之消失：索引的**代码侧落点**是 `internal/decisions/decisions.go`
-（编号 → 执行者，由该包的测试核对），[`contracts/v4/CONTRACT.md`](contracts/v4/CONTRACT.md) 的 §0 是同一份索引的契约副本。
+决策号（`V4-D1`～`V4-D7`）没有随之消失：索引的**代码侧落点**是 `internal/decisions/decisions.go`
+（编号 → 执行者；确实没有代码落点的决策登记在 `NoCodeLanding` 并写明理由，两侧与 §0 双向对账由该包的测试判红），
+[`contracts/v4/CONTRACT.md`](contracts/v4/CONTRACT.md) 的 §0 是同一份索引的契约副本。
 
 **历史别名**：代码与 `api/` 的描述里仍有 `api-conventions §4.1`、`capability.md §2` 这类
 **按章节号的短名引用**——它们指的是已移除设计文档里的章节。章节号是历史坐标，不是可点的链接；

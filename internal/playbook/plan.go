@@ -177,7 +177,7 @@ func Plan(pkg *Package, values map[string]any, existing Existing) (*PlanResult, 
 //
 // 它把三件事分开：渲染后的文档（Render）、库快照（Existing）、以及由此决定的动作矩阵。
 // 顺序照 §4.4：① render（values 错就地 400）→ ② 读快照（调用方做）→ ③ 算矩阵
-// （有 conflict 就 400，一行不写）。④⑤（单事务写入 + 回执）是 store 的事（G1-5b）。
+// （有 conflict 就 400，一行不写；@decision V4-D3）。④⑤（单事务写入 + 回执）是 store 的事（G1-5b）。
 //
 // release 不是标签：凡是「复用库里已有行」的判定（行 2/5 的能力、行 9 的源）都多一道认领
 // 检查——命中的行属于另一个 release 就整包 0 写（409 release_conflict）；同一个 release 内

@@ -9,7 +9,7 @@ import (
 	"github.com/zzjcool/anotify/internal/store"
 )
 
-// 已删能力（capability tombstone）的物理回收驱动（issue 003）。
+// 已删能力（capability tombstone）的物理回收驱动（issue 003 / @decision V4-D6）。
 //
 // 它只是**驱动器**：删哪些行、什么算「还有引用」全部在 store 的
 // PurgeDeletedCapabilities 里（tasks / task_attempts / task_artifact_manifests 任一引用
