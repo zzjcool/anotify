@@ -97,3 +97,10 @@ func TestConfigFallbackUsesInjectedLogger(t *testing.T) {
 		t.Fatalf("读得懂的 config 不该告警，得到 %q", buf.String())
 	}
 }
+
+func (s *Service) WithLogger(log *slog.Logger) *Service {
+	if log != nil {
+		s.log = log
+	}
+	return s
+}
