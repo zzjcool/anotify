@@ -1756,7 +1756,7 @@ func (d *DB) EligibleNodes(ctx context.Context, namespaceID string, spec artifac
 	}
 
 	// ② 能力身份（name@version）由 digest 反查：digest 是部署身份，每 ns 唯一。
-	capRow, err := getCapabilityByDigestOn(ctx, d, namespaceID, digest)
+	capRow, err := getCapabilityIdentityByDigestOn(ctx, d, namespaceID, digest, CapabilityLive)
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil, ErrNotFound
 	}

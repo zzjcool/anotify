@@ -609,7 +609,7 @@ func (d *DB) GetCapabilityForSnapshot(ctx context.Context, namespaceID, name str
 	return getCapabilityOn(ctx, d, namespaceID, name, version, CapabilityIncludingDeleted)
 }
 
-// getCapabilityOn 是 (namespace, name, version) 这一行读法的唯一实现，可见性由 vis 声明。
+// getCapabilityOn 是 (namespace, name, version) 的单行读法；多行软删历史见 capabilitySnapshotByVersionOn（playbook_restore.go）。
 func getCapabilityOn(ctx context.Context, ex queryExec, namespaceID, name string, version int, vis CapabilityVisibility) (*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
@@ -676,7 +676,6 @@ func (d *DB) ListDeletedCapabilitiesByIDs(ctx context.Context, namespaceID strin
 	return out, nil
 }
 
-// getCapabilityByIDOn 是 GetCapabilityByID 的 ex 版（可见性由 vis 声明）。
 func getCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string, vis CapabilityVisibility) (*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
@@ -684,6 +683,62 @@ func getCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id stri
 	return scanCapabilityOn(ctx, ex,
 		`SELECT `+capabilityColumns+` FROM capability_versions WHERE namespace_id = ? AND id = ?`+capabilityVisibilitySQL(vis),
 		namespaceID, id)
+}
+
+// capabilityIdentity 是派发与身份核对只需要的那三列（不解码 spec 正文）。
+type capabilityIdentity struct {
+	Name    string
+	Version int
+	Digest  string
+}
+
+func getCapabilityIdentityByDigestOn(ctx context.Context, ex queryExec, namespaceID, digest string, vis CapabilityVisibility) (*capabilityIdentity, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
+	return scanCapabilityIdentityOn(ctx, ex,
+		`SELECT name, version, digest FROM capability_versions WHERE namespace_id = ? AND digest = ?`+capabilityVisibilitySQL(vis),
+		namespaceID, digest)
+}
+
+func getCapabilityIdentityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string, vis CapabilityVisibility) (*capabilityIdentity, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
+	return scanCapabilityIdentityOn(ctx, ex,
+		`SELECT name, version, digest FROM capability_versions WHERE namespace_id = ? AND id = ?`+capabilityVisibilitySQL(vis),
+		namespaceID, id)
+}
+
+func scanCapabilityIdentityOn(ctx context.Context, ex queryExec, query string, args ...any) (*capabilityIdentity, error) {
+	var id capabilityIdentity
+	err := ex.queryRowContext(ctx, query, args...).Scan(&id.Name, &id.Version, &id.Digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read capability identity: %w", err)
+	}
+	return &id, nil
+}
+
+func capabilitySpecOn(ctx context.Context, ex queryExec, capabilityID string, vis CapabilityVisibility) (*artifact.Spec, error) {
+	var specJSON string
+	err := ex.queryRowContext(ctx,
+		`SELECT spec FROM capability_versions WHERE id = ?`+capabilityVisibilitySQL(vis), capabilityID).Scan(&specJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read capability spec: %w", err)
+	}
+	var spec artifact.Spec
+	if trimmed := strings.TrimSpace(specJSON); trimmed != "" {
+		if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
+			return nil, fmt.Errorf("decode capability spec: %w", err)
+		}
+	}
+	return &spec, nil
 }
 
 // SetCapabilityDisplayName 只更新 display_name（与 resource_version 令牌）。

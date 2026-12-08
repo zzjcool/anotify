@@ -141,7 +141,7 @@ func (d *DB) AcceptTestEvent(ctx context.Context, in CapabilityTestInputs) (*Cap
 		}
 
 		// ② 能力行仍然是活的，且与任务钉住的身份一致（删除/换版本与试跑竞态）。
-		live, err := getCapabilityByIDOn(ctx, ex, in.NamespaceID, in.Tasks[0].CapabilityID, CapabilityLive)
+		live, err := getCapabilityIdentityByIDOn(ctx, ex, in.NamespaceID, in.Tasks[0].CapabilityID, CapabilityLive)
 		if errors.Is(err, ErrNotFound) {
 			return ErrNotFound
 		}

@@ -118,6 +118,30 @@ func TestCapabilityVisibilityMatrix(t *testing.T) {
 			}
 			return false, nil
 		}, false, false},
+		{"ListDeploymentsByCapabilityNames", func() (bool, error) {
+			byName, err := db.ListDeploymentsByCapabilityNames(ctx, nsID, []string{"matrix-demo"})
+			if err != nil {
+				return false, err
+			}
+			for _, got := range byName["matrix-demo"] {
+				if got.ID == dep.ID {
+					return true, nil
+				}
+			}
+			return false, nil
+		}, false, false},
+		{"ListNamespaces.CapabilityCount", func() (bool, error) {
+			all, err := db.ListNamespaces(ctx)
+			if err != nil {
+				return false, err
+			}
+			for _, ns := range all {
+				if ns.ID == nsID {
+					return ns.CapabilityCount == 1, nil
+				}
+			}
+			return false, nil
+		}, false, false},
 		{"GetCapabilityForSnapshot", func() (bool, error) {
 			got, err := db.GetCapabilityForSnapshot(ctx, nsID, "matrix-demo", 1)
 			if err != nil {
