@@ -65,9 +65,7 @@ go test ./internal/store/ -run 'Baseline|Migrate|Schema' -count=1    # 改了迁
   `PRAGMA user_version=4` 单独标记（`migrate.go` 的 `layoutFormatV4`）。**绝不补 marker 把老库当新库用**。
 - 老库会**明确报错**（`ErrUnsupportedFormat`），`Open` 不会自动删用户数据 ——
   `TestLegacyDatabaseRejected` 守着这条（连「数据还在」都断言了）。
-- 迁移块不幂等 → 重开库直接失败：`TestBaselineReopenIsIdempotent` 逐块比对 `schema_version` 行数。
-- SQLite 没有 `ADD COLUMN IF NOT EXISTS`：一个块只跑一次靠 `schema_version` 记账，重开幂等由
-  `TestBaselineReopenIsIdempotent` / `v4test.TestMigrationIdempotent` 守着。
+- 迁移块不幂等 → 重开库直接失败：`TestBaselineReopenIsIdempotent` 逐块比对 `schema_version` 行数；SQLite 没有 `ADD COLUMN IF NOT EXISTS`，一个块只跑一次靠同一张记账表，重开幂等另由 `v4test.TestMigrationIdempotent` 守着。
 - 改 baseline 的表/列/索引清单要同步 `schema_baseline_test.go`（`foreign_key_check` + `integrity_check` + 重开比对）。
 - 池放到 8 之后，历史注释里「单连接使 A 与 B 串行化」这类断言**已失效**（真实事故：并发首注册双 admin，
   见 `docs/history/issue-n1-body.md`）。看到这类注释不要信，按事务重新论证。
