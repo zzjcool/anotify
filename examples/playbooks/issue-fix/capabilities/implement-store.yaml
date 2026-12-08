@@ -88,31 +88,99 @@ spec:
             _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
           done
         }
+
+        pattern_hit() {
+          local out
+          case "$1" in
+            ./*) ;;
+            *) return 0 ;;
+          esac
+          out=$(go list -e -f '{{.ImportPath}}' "$1" 2>/dev/null) || return 0
+          [ -n "$out" ] && [ "$out" != "$1" ]
+        }
+
+        verify_applicable() {
+          local cmd="$1" w pkgs="" hits=0
+          case "$cmd" in
+            "go test "*|"go vet "*) ;;
+            *) return 0 ;;
+          esac
+          for w in $cmd; do
+            case "$w" in
+              -*) continue ;;
+              go|test|vet) continue ;;
+            esac
+            pkgs="$pkgs $w"
+          done
+          [ -n "$pkgs" ] || return 0
+          for w in $pkgs; do
+            if pattern_hit "$w"; then hits=1; fi
+          done
+          [ "$hits" = 1 ]
+        }
+
+        gate_list() {
+          if [ -n "$module_agents" ]; then
+            jq -e --arg a "$area" 'any(.modules[]; .area == $a)' "$modules" > /dev/null || return 1
+            jq -r --arg a "$area" '.modules[] | select(.area == $a) | .verify[]?' "$modules" || return 1
+          else
+            for a in $(printf '%s' "$areas" | tr ',' ' '); do
+              jq -r --arg a "$a" '.modules[] | select(.area == $a) | .verify[]?' "$modules" || return 1
+            done
+          fi
+          jq -r '.commonGuards[]?' "$modules"
+        }
+
+        rerun_gates() {
+          local cmd
+          stuck_reason=""
+          if ! gate_now=$(gate_list); then
+            stuck_reason="worktree 里的 $modules 没有 area=$area 的门禁清单（无从复算）"
+            return 1
+          fi
+          printf '%s\n' "$gate_now" > "$verify_file"
+          while IFS= read -r cmd; do
+            [ -n "$cmd" ] || continue
+            if ! verify_applicable "$cmd"; then
+              printf 'verify_skipped %s\n' "$cmd" >> "$verify_file"
+              echo "门禁跳过（匹配不到任何包）：$cmd"
+              continue
+            fi
+            echo "模块门禁：$cmd"
+            if ! sh -c "$cmd" >> "$log_file" 2>&1; then
+              stuck_reason="模块门禁失败：$cmd（输出见 artifacts/agent.log）"
+              return 1
+            fi
+          done <<EOF
+        $gate_now
+        EOF
+          return 0
+        }
         fetch_origin "$BASE_BRANCH"
         git -C "$repo_dir" fetch --prune origin 2>/dev/null || true
         git -C "$repo_dir" worktree add --detach "$wt" "origin/$BASE_BRANCH"
         cd "$wt"
         git switch -C "pi-subagent/issue-$issue-$area-r$round"
 
-        : > "$verify_file"
+        modules=.anotify/modules.json
         module_agents='internal/store/AGENTS.md'
         if [ -n "$module_agents" ]; then
           area_agents="$module_agents"
-          printf '%s\n' 'go test ./internal/store/... -count=1' 'node scripts/check-agents.mjs' 'node scripts/check-comment-density.mjs' 'node scripts/check-pr-comments.mjs' 'node scripts/check-annotations.mjs' 'node scripts/check-test-discipline.mjs' 'node scripts/check-makefile.mjs' 'node scripts/check-globals.mjs' 'node scripts/check-retired.mjs' 'node scripts/check-env-docs.mjs' >> "$verify_file"
           scope_note="这次改动归在模块 **$area**（全部涉及：$areas；共享热点：$touches_shared）。只改这个模块 paths 里的文件；要动别的模块或 .anotify/modules.json 里的 sharedHotspots，先在裁决里说明理由。"
         else
-          modules=.anotify/modules.json
           area_agents="AGENTS.md（仓库级红线）"
           for a in $(printf '%s' "$areas" | tr ',' ' '); do
             doc=$(jq -r --arg a "$a" '.modules[] | select(.area==$a) | .agents' "$modules")
             if [ -n "$doc" ] && [ "$doc" != "null" ]; then area_agents="$area_agents $doc"; fi
-            jq -r --arg a "$a" '.modules[] | select(.area==$a) | .verify[]?' "$modules" >> "$verify_file"
           done
-          jq -r '.commonGuards[]?' "$modules" >> "$verify_file"
           scope_note="这次改动**跨模块**（$areas）：你是全局执行者，可以同时改多个模块与 sharedHotspots，但每个涉及模块的约定都要读、都要守。"
         fi
-        area_verify=$(cat "$verify_file")
         if [ -z "$area_agents" ]; then echo "没有可用的模块约定（area=$area）" >&2; exit 1; fi
+        if ! gate_list > "$verify_file"; then
+          echo "读不到 $modules 里 area=$area 的门禁清单" >&2
+          exit 1
+        fi
+        area_verify=$(cat "$verify_file")
 
         prompt="你要修复仓库 $repo 的 issue #$issue（第 $round 轮）。
 
@@ -125,11 +193,11 @@ spec:
            基线是 origin/$BASE_BRANCH。不许 git checkout、不许 reset、不许动别的 worktree。
            **收工前必须把最新 main 合进来**：git fetch origin $BASE_BRANCH &&
            git merge origin/$BASE_BRANCH（冲突在本分支当场解，不许 force push）。
-           这条也进了门禁清单的第一条，脚本会在你退出后原样重跑：分支里不含最新 main 就不算完成。
+           这条也进了门禁清单的第一条，脚本会在你退出后重跑：分支里不含最新 main 就不算完成。
            冲突要在**你这跳**解掉 —— 拖到合并我的时候再撞，就只能由别人手工收拾。
         3. 改完只跑**相关包**的门禁，把真实输出写进提交说明或日志。**不要跑 make ci / go test ./... 全量，
            也不要跑 make pr-ready**——那两步由 CI 做（pr-ready 一次 20–40 分钟），在你这跳跑会把预算烧光。
-           模块门禁（脚本会在你退出后原样重跑一遍，失败就不进 review，所以先把它们跑绿）：
+           模块门禁（脚本会在你退出后按 worktree 里的 .anotify/modules.json 重算一遍再跑，失败就不进 review，所以先把它们跑绿）：
         $area_verify
         3.5 **不写解释性注释**。只允许两类：导出符号的 doc 注释、记录非显然原因且带锚点（#issue / docs/ 路径 / 测试名）。
            「解释这段在干什么」的注释一律不写。你加了 N 行实现注释，就在**同一目录**删掉 N 行能自述的旧注释——
@@ -214,16 +282,7 @@ spec:
           elif [ -z "$pr" ] || ! gh pr view "$pr" --repo "$repo" --json state > /dev/null 2>&1; then
             stuck_reason="PR 不存在或不可见：${pr:-（裁决里没给）}"
           else
-            while IFS= read -r cmd; do
-              [ -n "$cmd" ] || continue
-              echo "模块门禁：$cmd"
-              if ! sh -c "$cmd" >> "$log_file" 2>&1; then
-                stuck_reason="模块门禁失败：$cmd（输出见 artifacts/agent.log）"
-                break
-              fi
-            done <<EOF
-        $area_verify
-        EOF
+            rerun_gates || true
           fi
         else
           stuck_reason=$(jq -r '.reason // ""' "$verdict")
