@@ -104,6 +104,7 @@
     }
     const aside = make('div', 'nsl-aside');
     aside.append(A.actionMenu([{ label: t('delete'), danger: true, act: 'ns-delete', run: () => removeNamespace(resource) }]));
+    row.setAttribute('data-ns-name', meta.name || '');
     row.append(link, aside);
     return row;
   }
@@ -112,14 +113,32 @@
     if (text != null) box.append(make('p', 'c2-note', text)); else box.append(node);
     return box;
   };
+  function paint(items) {
+    NAMES = items;
+    const rows = items.map(row);
+    $('ns-list').replaceChildren(...(rows.length ? rows : [message(null, t('empty'))]));
+  }
+  function rowOf(name) {
+    return Array.from($('ns-list').children).find(node => node.dataset && node.dataset.nsName === name) || null;
+  }
+  async function reconcile() {
+    let doc = null;
+    try {
+      doc = await A.api('/v1/namespaces');
+    } catch (e) {
+      return;
+    }
+    if (!doc || !Array.isArray(doc.items)) return;
+    const shown = Array.from($('ns-list').children).filter(node => node.dataset && node.dataset.nsName).length;
+    if (shown === doc.items.length && JSON.stringify(doc.items) === JSON.stringify(NAMES)) return;
+    paint(doc.items);
+  }
   async function load() {
     $('ns-list').replaceChildren(message(null, t('loading')));
     try {
       const doc = await A.api('/v1/namespaces');
       if (!doc || !Array.isArray(doc.items)) throw new Error(A.t('common.request_failed'));
-      NAMES = doc.items;
-      const rows = NAMES.map(row);
-      $('ns-list').replaceChildren(...(rows.length ? rows : [message(null, t('empty'))]));
+      paint(doc.items);
     } catch (e) {
       $('ns-list').replaceChildren(message(A.loadErrorNode(e, load), null));
     }
@@ -170,6 +189,10 @@
     A.openModal($('ns-delete'));
   }
   async function afterDelete(name) {
+    const node = rowOf(name);
+    if (node) node.remove();
+    NAMES = NAMES.filter(item => (item.metadata || {}).name !== name);
+    if (!$('ns-list').children.length) paint(NAMES);
     const gone = scopeName() === name;
     let switched = '';
     if (gone) {
@@ -179,7 +202,7 @@
       if (next) { A.saveScope({ namespace: next }); switched = next; }
     }
     A.toast(switched ? A.t('scope.healed').replace('{ns}', switched) : t('deleted').replace('{name}', name));
-    await load();
+    await reconcile();
   }
   async function removeNamespace(resource) {
     const name = resource.metadata.name;

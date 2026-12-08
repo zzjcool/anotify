@@ -4385,39 +4385,81 @@ test("#931 keys controller: 翻页失败落在 #keys-more-error 内联卡，刷�
   assert.equal(box.children.length, 0, '成功后错误卡自己消失');
 });
 
-test("#938 admin controller: 提权/禁用两条分支真的发出请求（四个动作共用同一处理器，第一段 script 只解构了 api）", async () => {
+test("#938 admin controller: 提权走危险确认，禁用/启用直接执行 + 撤销条（同一处理器四分支）", async () => {
   const toasts = [];
   const run = await b2Page('admin', '', page => {
     page.A.toast = text => toasts.push(text);
   });
   const actionButton = action => b2Find(run.get('users-tbody'), n => n.dataset && n.dataset.action === action)[0];
-  const clickAndConfirm = async button => {
-    const pending = button.fire('click');
-    await run.settle();
-    assert.ok(run.get('confirm-ok').onclick, '确认弹层必须接上「确定」处理器');
-    run.get('confirm-ok').onclick();
-    await pending;
-    await run.settle();
-  };
+  const userRow = () => b2Find(run.get('users-tbody'), n => n.tagName === 'TR' && n.getAttribute('data-user-id') === 'usr_mock_b')[0];
+  const listCalls = () => run.calls.filter(c => /^\/v1\/admin\/users(\?|$)/.test(c.url)).length;
 
   const promote = actionButton('promote');
   assert.ok(promote, 'mock 用户列表里应有非管理员的「提为管理员」按钮');
-  await clickAndConfirm(promote);
+  const listCallsBefore = listCalls();
+  await promote.fire('click');
+  await run.settle();
+  assert.equal(run.confirmCalls.length, 1, '提权会改变权限，必须先过共享危险确认（#1060：自建弹层已下线）');
+  assert.match(run.confirmCalls[0].body, /Alice/, '确认正文点名被改的用户');
   const roleCall = run.calls.find(c => /^\/v1\/admin\/users\/[^/]+\/role$/.test(c.url));
   assert.ok(roleCall, '提权必须真的发出 PATCH（A 未定义时请求一条都发不出去）');
   assert.equal(roleCall.opts.method, 'PATCH');
   assert.deepEqual(JSON.parse(roleCall.opts.body), { role: 'admin' });
-  assert.equal(toasts.at(-1), '操作成功', '四个动作成功后都要落到同一个 toast');
+  assert.equal(toasts.at(-1), '操作成功', '角色动作成功后落到同一个 toast');
+  assert.match(b2Text(userRow()), /管理员/, '原地改那一行：角色徽章已变（不是整表重拉）');
+  assert.equal(listCalls(), listCallsBefore, '成功后不再整表重拉用户列表（#1060：只改那一行 + 静默刷 stats）');
 
   const disable = actionButton('disable');
   assert.ok(disable, 'mock 用户列表里应有「禁用」按钮');
-  await clickAndConfirm(disable);
+  const confirmsBefore = run.confirmCalls.length;
+  await disable.fire('click');
+  await run.settle();
+  assert.equal(run.confirmCalls.length, confirmsBefore, '禁用可逆（有撤销条），不该再弹确认');
   const disableCall = run.calls.find(c => /\/v1\/admin\/users\/[^/]+\/disable$/.test(c.url));
   assert.ok(disableCall, '禁用必须真的发出 POST');
   assert.equal(disableCall.opts.method, 'POST');
-  assert.equal(toasts.at(-1), '操作成功');
+  assert.match(b2Text(userRow()), /已禁用/, '原地改那一行：状态徽章变「已禁用」');
+  assert.ok(b2Find(userRow(), n => n.dataset && n.dataset.action === 'enable')[0], '同一行原地换成「启用」按钮');
+  const bar = run.get('anotify-undo-host').children[0];
+  assert.ok(bar && bar.getAttribute('data-undo-bar') != null, '禁用成功后给 5 秒撤销条');
+  assert.match(b2Text(bar), /已禁用「Alice」/, '撤销条说清刚做了什么');
+  const undo = b2Find(bar, n => n.dataset && n.dataset.undoAction !== undefined)[0];
+  assert.ok(undo, '撤销条上有「撤销」按钮');
+  await undo.fire('click');
+  await run.settle();
+  const enableCall = run.calls.find(c => /\/v1\/admin\/users\/[^/]+\/enable$/.test(c.url));
+  assert.ok(enableCall, '撤销禁用 = 调 /enable（不是把禁用再发一遍）');
+  assert.match(b2Text(userRow()), /正常/, '撤销后按钮态与表格行同步回「正常」');
+  assert.equal(toasts.filter(t => /网络错误/.test(String(t))).length, 0, '不允许把「没发出去」显示成网络错误');
+});
 
-  assert.deepEqual(toasts.filter(t => /网络错误/.test(t)), [], '不允许把「没发出去」显示成网络错误');
+test("#1060 namespaces controller: 删除成功后只拿掉那一行，不整表回「加载中」", async () => {
+  const toasts = [];
+  const run = await b2Page('namespaces', '', ({ Mock }) => {
+    Mock.state.namespaces.push({ name: 'zz-gone', displayName: 'zz-gone', uid: 'ns_mock_zz', rv: '99', createdAt: new Date().toISOString() });
+  });
+  run.A.toast = text => toasts.push(String(text));
+  const list = run.get('ns-list');
+  const rows = () => b2Find(list, n => n.className && String(n.className).includes('nsl-row'));
+  const before = rows();
+  const target = before.find(r => r.getAttribute('data-ns-name') === 'zz-gone');
+  assert.ok(target, '空命名空间出现在列表里（行带 data-ns-name）');
+  const del = b2Find(target, n => n.tagName === 'BUTTON' && /delete/.test(n.textContent))[0];
+  assert.ok(del && typeof del.onclick === 'function', '行尾菜单里有可点的删除动作（actionMenu 用 onclick 属性派发）');
+  del.onclick();
+  await run.settle();
+  await run.settle();
+  const after = rows();
+  assert.equal(after.length, before.length - 1, '删除成功后那一行消失');
+  assert.equal(after.some(r => r.getAttribute('data-ns-name') === 'zz-gone'), false, '被删的那一行不在列表里了');
+  assert.deepEqual(
+    after.map(r => r.getAttribute('data-ns-name')),
+    before.map(r => r.getAttribute('data-ns-name')).filter(name => name !== 'zz-gone'),
+    '其余命名空间一个不少、顺序不变（对账不会打乱列表）',
+  );
+  assert.equal(b2Text(list).includes('namespaces.v4.loading'), false, '整个过程中列表没回到「加载中」');
+  assert.equal(toasts.length, 1, '删除成功只给一条提示');
+  assert.match(toasts[0], /namespaces\.v4\.deleted/, '提示说的是「已删除」');
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {

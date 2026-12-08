@@ -162,19 +162,6 @@
         font-size: 12px;
         color: var(--muted);
       }
-      .ad-confirm-body {
-        font-size: 13px;
-        line-height: 1.6;
-        color: var(--muted);
-        word-break: break-word;
-      }
-      /* h3 自带 UA 的 1.17em/bold，跟 .modal-head 的 15px/600 会打架 */
-      .ad-modal-title {
-        margin: 0;
-        font-size: 15px;
-        font-weight: 600;
-        color: var(--text);
-      }
       .ad-tabs {
         justify-self: start;
       }
@@ -538,36 +525,6 @@
   </div>
 </div>
 
-<!-- 操作确认弹层
-     .modal-backdrop / .modal-panel 不声明 display（ui.css 注释：写死 display:flex
-     会让 .hidden 失效），hidden ↔ flex 由脚本切换。
-     脚本挂载时把它挪到 document.body：外层 .reveal 上的 transform 会裁掉
-     position:fixed 的子元素（契约 §6）。 -->
-<div id="confirm-modal" class="modal-backdrop hidden">
-  <div
-    class="modal-panel"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="confirm-title"
-  >
-    <div class="modal-head">
-      <h3 class="ad-modal-title" id="confirm-title">
-        {{t "admin.confirm.title"}}
-      </h3>
-    </div>
-    <div class="modal-body">
-      <p class="ad-confirm-body" id="confirm-body"></p>
-    </div>
-    <div class="modal-foot">
-      <button type="button" class="btn btn-ghost" id="confirm-cancel">
-        {{t "admin.confirm.cancel"}}
-      </button>
-      <button type="button" class="btn btn-danger" id="confirm-ok">
-        {{t "admin.confirm.ok"}}
-      </button>
-    </div>
-  </div>
-</div>
 {{end}}
 
 {{define "script"}}
@@ -764,6 +721,15 @@
 
     /* ================= 用户管理 ================= */
     let currentUserId = "";
+    let USERS = [];
+
+    function mountUserRow(user) {
+      const tr = buildUserRow(user);
+      tr.querySelectorAll("[data-action]").forEach((btn) => {
+        btn.addEventListener("click", () => handleUserAction(btn));
+      });
+      return tr;
+    }
 
     async function loadUsers() {
       const st = panelState("users");
@@ -771,20 +737,28 @@
       try {
         const data = await api("/v1/admin/users?limit=500"); /* #377 分页缺省 50：这里要整份列表去计数 */
         const users = data.users || [];
+        USERS = users;
         if (!users.length) {
           showEmpty(st);
           return;
         }
-        showData(
-          st,
-          users.map((u) => buildUserRow(u)),
-        );
-        st.tbody.querySelectorAll("[data-action]").forEach((btn) => {
-          btn.addEventListener("click", () => handleUserAction(btn));
-        });
+        showData(st, users.map(mountUserRow));
       } catch (e) {
         showError(st, e, loadUsers);
       }
+    }
+
+    function replaceUserRow(user) {
+      const tbody = document.getElementById("users-tbody");
+      if (!tbody) return false;
+      const rows = Array.from(tbody.children);
+      const at = rows.findIndex(
+        (tr) => tr.dataset && tr.dataset.userId === user.id,
+      );
+      if (at < 0) return false;
+      rows[at] = mountUserRow(user);
+      tbody.replaceChildren(...rows);
+      return true;
     }
 
     function buildUserRow(u) {
@@ -862,7 +836,7 @@
 
       return el(
         "tr",
-        {},
+        { "data-user-id": u.id || "" },
         nameCell,
         roleCell,
         statusCell,
@@ -888,108 +862,93 @@
       const action = btn.dataset.action;
       const id = btn.dataset.id;
       const name = btn.dataset.name;
-      const messages = {
-        promote: {
-          title: t("admin.confirm.promote_title", "提为管理员"),
-          body: t(
-            "admin.confirm.promote_body",
-            "确认将 {name} 提升为超级管理员？",
-          ).replace("{name}", name),
-        },
-        demote: {
-          title: t("admin.confirm.demote_title", "降为成员"),
-          body: t(
-            "admin.confirm.demote_body",
-            "确认将 {name} 降为普通成员？",
-          ).replace("{name}", name),
-        },
-        disable: {
-          title: t("admin.confirm.disable_title", "禁用用户"),
-          body: t(
-            "admin.confirm.disable_body",
-            "确认禁用 {name}？该用户将立即无法登录。",
-          ).replace("{name}", name),
-        },
-        enable: {
-          title: t("admin.confirm.enable_title", "启用用户"),
-          body: t("admin.confirm.enable_body", "确认启用 {name}？").replace(
-            "{name}",
-            name,
+      const role = action === "promote" || action === "demote";
+      if (!role && action !== "enable" && action !== "disable") return;
+      if (role) {
+        const promote = action === "promote";
+        const ok = await Anotify.confirmDanger({
+          title: t(
+            promote ? "admin.confirm.promote_title" : "admin.confirm.demote_title",
+            promote ? "提为管理员" : "降为成员",
           ),
-        },
-      };
-      const m = messages[action];
-      if (!m) return;
-      const ok = await showConfirm(m.title, m.body);
-      if (!ok) return;
+          body: t(
+            promote ? "admin.confirm.promote_body" : "admin.confirm.demote_body",
+            promote
+              ? "确认将 {name} 提升为超级管理员？"
+              : "确认将 {name} 降为普通成员？",
+          ).replace("{name}", name),
+          note: t("admin.confirm.role_note", "改完立即生效；可以再改回来。"),
+        });
+        if (!ok) return;
+      }
+      btn.disabled = true;
       try {
-        if (action === "promote" || action === "demote") {
+        if (role) {
           await api(`/v1/admin/users/${encodeURIComponent(id)}/role`, {
             method: "PATCH",
-            body: JSON.stringify({
-              role: action === "promote" ? "admin" : "member",
-            }),
+            body: JSON.stringify({ role: action === "promote" ? "admin" : "member" }),
           });
         } else {
           await api(`/v1/admin/users/${encodeURIComponent(id)}/${action}`, {
             method: "POST",
           });
         }
-        Anotify.toast(t("admin.success", "操作成功"));
-        loadUsers();
+        applyUserChange(
+          id,
+          role ? { role: action === "promote" ? "admin" : "member" } : { disabled: action === "disable" },
+        );
         loadStats();
+        if (role) {
+          Anotify.toast(t("admin.success", "操作成功"));
+          return;
+        }
+        const off = action === "disable";
+        Anotify.undoBar({
+          message: t(
+            off ? "admin.undo.disabled" : "admin.undo.enabled",
+            off ? "已禁用「{name}」" : "已启用「{name}」",
+          ).replace("{name}", name),
+          onUndo: () => flipUser(id, off ? "enable" : "disable", name),
+        });
       } catch (e) {
+        btn.disabled = false;
         Anotify.toast(e.status ? e : t("admin.error.network", "网络错误"), "error");
       }
     }
 
-    /* ================= 确认弹层 =================
-       挂到 body 上（.reveal 的 transform 会裁 fixed 子元素），Esc / 点遮罩取消，
-       关闭后把焦点还给触发它的按钮。 */
-    const confirmModal = document.getElementById("confirm-modal");
-    if (confirmModal && confirmModal.parentElement !== document.body) {
-      document.body.append(confirmModal);
+    function applyUserChange(id, patch) {
+      const user = USERS.find((u) => u.id === id);
+      if (!user) {
+        loadUsers();
+        return;
+      }
+      Object.assign(user, patch);
+      if (!replaceUserRow(user)) loadUsers();
     }
 
-    function showConfirm(title, body) {
-      return new Promise((resolve) => {
-        const modal = confirmModal;
-        if (!modal) {
-          resolve(false);
-          return;
-        }
-        const okBtn = document.getElementById("confirm-ok");
-        const cancelBtn = document.getElementById("confirm-cancel");
-        const opener = document.activeElement;
-
-        setText("confirm-title", title);
-        setText("confirm-body", body || "");
-        Anotify.openModal(modal);
-        if (okBtn) okBtn.focus();
-
-        const cleanup = () => {
-          Anotify.closeModal(modal);
-          if (okBtn) okBtn.onclick = null;
-          if (cancelBtn) cancelBtn.onclick = null;
-          modal.removeEventListener("click", onBackdrop);
-          document.removeEventListener("keydown", onKey);
-          if (opener && typeof opener.focus === "function") opener.focus();
-        };
-        const done = (value) => {
-          cleanup();
-          resolve(value);
-        };
-        const onBackdrop = (e) => {
-          if (e.target === modal) done(false);
-        };
-        const onKey = (e) => {
-          if (e.key === "Escape") done(false);
-        };
-        modal.addEventListener("click", onBackdrop);
-        document.addEventListener("keydown", onKey);
-        if (okBtn) okBtn.onclick = () => done(true);
-        if (cancelBtn) cancelBtn.onclick = () => done(false);
-      });
+    async function flipUser(id, action, name) {
+      try {
+        await api(`/v1/admin/users/${encodeURIComponent(id)}/${action}`, {
+          method: "POST",
+        });
+        applyUserChange(id, { disabled: action === "disable" });
+        loadStats();
+        Anotify.toast(
+          t(
+            action === "disable" ? "admin.undo.disabled" : "admin.undo.enabled",
+            action === "disable" ? "已禁用「{name}」" : "已启用「{name}」",
+          ).replace("{name}", name),
+        );
+      } catch (e) {
+        Anotify.toast(
+          t("admin.undo.failed", "撤销失败：{msg}").replace(
+            "{msg}",
+            Anotify.errorFacts(e).copy,
+          ),
+          "error",
+        );
+        loadUsers();
+      }
     }
 
     /* ================= 全局消息流 ================= */

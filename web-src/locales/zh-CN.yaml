@@ -1157,17 +1157,15 @@ admin:
   top:
     messages: 消息
   confirm:
-    title: 确认操作
-    cancel: 取消
-    ok: 确认
     promote_title: 提为管理员
     promote_body: 确认将 {name} 提升为管理员？
     demote_title: 降为成员
     demote_body: 确认将 {name} 降为普通成员？
-    disable_title: 禁用用户
-    disable_body: 确认禁用 {name}？该用户将立即无法登录。
-    enable_title: 启用用户
-    enable_body: 确认启用 {name}？
+    role_note: '改完立即生效；可以再改回来。'
+  undo:
+    disabled: '已禁用「{name}」'
+    enabled: '已启用「{name}」'
+    failed: '撤销失败：{msg}'
   error:
     load_stats: 加载统计失败
     load_users: 加载用户失败
@@ -2968,6 +2966,9 @@ release:
   as_current_gone: "安装已卸载，没有「当前生效」的版本可看。"
   uninstall: 卸载这次安装
   uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，回执保留。'
+  uninstalled_done: '已卸载「{release}」'
+  undo_restored: '已按快照恢复「{release}」'
+  undo_restore_failed: '恢复失败：{msg}'
   uninstalled: 已卸载
   uninstalled_notice: "这份安装已于 {at} 卸载，对象已删除；下面是安装时的快照。"
   objects_gone: "对象已删除（安装已于 {at} 卸载）。YAML 的「安装时」可以导出当时的快照。"
