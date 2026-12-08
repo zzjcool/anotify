@@ -388,6 +388,7 @@ func (r *Runner) Instances() []protocol.HelloInstance {
 // 未确认 reaped 的旧执行保持 busy/unknown：不能因为新进程内存为空就报 idle。pgid 还活着 → 占用该槽；pgid 已消失 → 记录为已回收（安全可释放）。
 // 活着的孤儿执行同时恢复它持有的节点资源锁（Record.Locks）：重启不是「节点侧第二道闸失明」的窗口。
 func (r *Runner) Recover() error {
+	r.reportUnreadableMetas()
 	records, err := r.opts.Results.UnreapedRecords()
 	if err != nil {
 		return err
@@ -438,6 +439,21 @@ func (r *Runner) Recover() error {
 		r.logf("runner: 恢复待补发 task.result 失败（下次启动再试）：%v", err)
 	}
 	return nil
+}
+
+func (r *Runner) reportUnreadableMetas() {
+	issues, err := r.opts.Results.UnreadableMetas()
+	if err != nil {
+		r.logf("runner: 重启恢复：扫描 meta 失败（按未知处理）：%v", err)
+		return
+	}
+	if len(issues) == 0 {
+		return
+	}
+	r.logf("runner: 重启恢复：%d 个 attempt 的 meta 读不懂，进程组不敢 kill、GC 也不会回收（需人工处理）", len(issues))
+	for _, issue := range issues {
+		r.logf("runner: 重启恢复：需人工处理 %v", issue)
+	}
 }
 
 func (r *Runner) recoverPendingResults() error {

@@ -29,6 +29,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/atomicfile"
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
 	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
 	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
@@ -321,23 +322,22 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame, report func
 
 	// 1) 先下载+校验+自检：任何一步失败都不能把节点留在 draining（#795）。
 	dir := filepath.Dir(target)
-	tmp, err := os.CreateTemp(dir, ".anode-upgrade-*")
+	w, err := atomicfile.Create(target, 0o600, atomicfile.Options{})
 	if err != nil {
 		if isPermission(err) {
 			return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrNeedRoot, fmt.Sprintf("目标目录不可写 %s: %v", dir, err))
 		}
 		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrDownloadFailed, err.Error())
 	}
-	tmpName := tmp.Name()
+	tmpName := w.Name()
 	keep := false
 	defer func() {
 		if !keep {
-			_ = tmp.Close()
-			_ = os.Remove(tmpName)
+			w.Abort()
 		}
 	}()
 
-	got, err := a.download(ctx, endpoint, tmp)
+	got, err := a.download(ctx, endpoint, w.File())
 	if err != nil {
 		if isPermission(err) {
 			return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrNeedRoot, err.Error())
@@ -348,10 +348,10 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame, report func
 		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrBadSHA,
 			fmt.Sprintf("sha256 不符：下载 %s，声明 %s（已丢弃，%s 未改动）", got, sha, target))
 	}
-	if err := tmp.Sync(); err != nil {
+	if err := w.Sync(); err != nil {
 		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrDownloadFailed, fmt.Sprintf("fsync 下载文件: %v", err))
 	}
-	if err := tmp.Close(); err != nil {
+	if err := w.Close(); err != nil {
 		return fail(protocol.UpgradePhaseDownloaded, protocol.UpgradeErrDownloadFailed, fmt.Sprintf("关闭下载文件: %v", err))
 	}
 	if err := os.Chmod(tmpName, 0o755); err != nil {
@@ -386,7 +386,7 @@ func (a *Agent) apply(ctx context.Context, f *protocol.UpgradeFrame, report func
 	report(protocol.UpgradePhaseDrained, "", "")
 
 	// 3) 原子替换：失败同样恢复接单，旧二进制原样（临时文件随后删除）。
-	if err := os.Rename(tmpName, target); err != nil {
+	if err := w.Commit(); err != nil {
 		a.cancelDrain("替换失败")
 		if isPermission(err) {
 			return fail(protocol.UpgradePhaseReplaced, protocol.UpgradeErrNeedRoot, fmt.Sprintf("替换 %s 需要权限: %v", target, err))

@@ -4195,6 +4195,7 @@
 		trigger.setAttribute("aria-label", t("nodes.v4.more", "更多操作"));
 		const menu = el("div", { class: "menu hidden" });
 		menu.setAttribute("role", "menu");
+		const focusables = [];
 		let open = false;
 		const close = () => {
 			open = false;
@@ -4232,13 +4233,55 @@
 				menu.style.top = top + (top - rect.top) + "px";
 			}
 		};
-		trigger.onclick = () => {
+		const focusItem = (at) => {
+			if (!focusables.length) return;
+			focusQuietly(focusables[(at + focusables.length) % focusables.length]);
+		};
+		trigger.onclick = (ev) => {
 			open = !open;
 			menu.classList.toggle("hidden", !open);
 			trigger.setAttribute("aria-expanded", open ? "true" : "false");
-			if (open) place();
+			if (!open) return;
+			place();
+			if (ev && ev.detail === 0) focusItem(0);
+		};
+		menu.onkeydown = (ev) => {
+			const key = ev.key;
+			if (key === "Escape") {
+				ev.preventDefault();
+				ev.stopPropagation();
+				close();
+				focusQuietly(trigger);
+				return;
+			}
+			if (key === "Tab") {
+				close();
+				return;
+			}
+			const at = focusables.indexOf(ev.target);
+			if (at < 0) return;
+			if (key === "ArrowDown") focusItem(at + 1);
+			else if (key === "ArrowUp") focusItem(at - 1);
+			else if (key === "Home") focusItem(0);
+			else if (key === "End") focusItem(focusables.length - 1);
+			else return;
+			ev.preventDefault();
+			ev.stopPropagation();
 		};
 		for (const item of items || []) {
+			if (item.info) {
+				const info = el("button", { type: "button" });
+				info.className = "menu-item act-item";
+				info.disabled = true;
+				info.setAttribute("role", "menuitem");
+				info.setAttribute("aria-disabled", "true");
+				info.append(
+					el("span", { text: item.label }),
+					el("span", { class: "act-item-hint mono", text: item.value }),
+				);
+				menu.append(info);
+				continue;
+			}
 			const button = el("button", { type: "button" });
 			button.className = "menu-item act-item" + (item.danger ? " act-danger" : "");
 			button.setAttribute("role", "menuitem");
@@ -4254,6 +4297,7 @@
 				close();
 				if (typeof item.run === "function") item.run(button);
 			};
+			focusables.push(button);
 			menu.append(button);
 		}
 		wrap.append(trigger, menu);
@@ -4918,6 +4962,88 @@
 		} catch (e) {
 			/* 焦点归还失败不影响关闭 */
 		}
+	}
+
+	const ROW_KEY_ATTRS = ["data-name", "data-uid", "data-node", "data-task"];
+
+	function focusablesIn(root) {
+		if (!root || typeof root.querySelectorAll !== "function") return [];
+		return Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR));
+	}
+
+	function rowOfFocus(node, root) {
+		let cur = node;
+		while (cur && cur.nodeType === 1) {
+			for (const attr of ROW_KEY_ATTRS) {
+				if (cur.hasAttribute && cur.hasAttribute(attr))
+					return { el: cur, attr: attr, key: cur.getAttribute(attr) };
+			}
+			if (cur === root) break;
+			cur = cur.parentElement || cur.parentNode || null;
+		}
+		return null;
+	}
+
+	function rowElements(root) {
+		if (!root || typeof root.querySelectorAll !== "function") return [];
+		const rows = [];
+		for (const attr of ROW_KEY_ATTRS) {
+			for (const row of Array.from(root.querySelectorAll("[" + attr + "]")))
+				if (rows.indexOf(row) < 0) rows.push(row);
+		}
+		return rows;
+	}
+
+	function visibleInTree(node, root) {
+		let cur = node;
+		while (cur && cur !== root) {
+			if (cur.classList && cur.classList.contains("hidden")) return false;
+			if (cur.hasAttribute && (cur.hasAttribute("hidden") || cur.hasAttribute("inert")))
+				return false;
+			cur = cur.parentElement || cur.parentNode || null;
+		}
+		return true;
+	}
+
+	function focusAfterRender(selector, origin) {
+		const host =
+			typeof selector === "string" ? document.querySelector(selector) : selector;
+		const active =
+			origin && origin.nodeType === 1 ? origin : safeActiveElement();
+		const row =
+			host && active && typeof host.contains === "function" && host.contains(active)
+				? rowOfFocus(active, host)
+				: null;
+		const act = row && active.getAttribute ? active.getAttribute("data-act") || "" : "";
+		const index = row ? rowElements(host).indexOf(row.el) : -1;
+		const firstIn = (rowEl) => {
+			for (const candidate of focusablesIn(rowEl))
+				if (visibleInTree(candidate, rowEl)) return candidate;
+			return null;
+		};
+		return function restore() {
+			if (!row) return false;
+			const root =
+				typeof selector === "string" ? document.querySelector(selector) : selector;
+			if (!root) return false;
+			const rows = rowElements(root);
+			const same = rows.find((el) => el.getAttribute(row.attr) === row.key) || null;
+			let target = null;
+			if (same) {
+				if (act) target = same.querySelector('[data-act="' + act + '"]');
+				if (target && !visibleInTree(target, root)) target = null;
+				if (!target) target = firstIn(same);
+			} else {
+				const next = rows[index] || rows[rows.length - 1] || null;
+				if (next) target = firstIn(next);
+			}
+			if (!target) {
+				if (!root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
+				target = root;
+			}
+			focusQuietly(target);
+			return true;
+		};
 	}
 
 	/* ---------- #588 · 弹层焦点管理（D2）：初始焦点 / 外壳 inert / Tab 环都以 topOpenModal() 为准 ---------- */
@@ -6817,6 +6943,8 @@
 		closeSidebar,
 		openModal,
 		closeModal,
+		topOpenModal,
+		focusAfterRender,
 		theme: themeApi,
 		api,
 		errorFrom,
