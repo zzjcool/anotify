@@ -544,3 +544,98 @@ func TestPurgeDeletedCapabilitiesKeepsLiveRowOnDigestConflict(t *testing.T) {
 		}
 	}
 }
+
+func TestPurgeDeletedCapabilitiesHandOverStaysInNamespace(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsGone, _ := newTestNS(t, db)
+	nsKeep, _ := newTestNS(t, db)
+	node := v4Node(t, db, "purge-954-xns-node", 1)
+	const slug = "purge-954-xns"
+	pbCreate(t, db, nsGone, slug, pbPinnedBundle(slug))
+	pbCreate(t, db, nsKeep, slug, pbPinnedBundle(slug))
+
+	gone := purgeInstallLive(t, db, nsGone, slug, "demo")
+	purgeDeployApplied(t, db, nsGone, node.ID, gone)
+	if _, err := db.UninstallPlaybookRelease(ctx, nsGone, slug, "blue", ""); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	keep := purgeInstallLive(t, db, nsKeep, slug, "demo")
+	if len(keep) != len(gone) {
+		t.Fatalf("两个命名空间装出的能力 %d != %d", len(keep), len(gone))
+	}
+	for i := range keep {
+		if keep[i].Digest != gone[i].Digest {
+			t.Fatalf("%s 跨命名空间的 digest 不同（%s != %s）：用例前提是同一份内容", keep[i].Name, keep[i].Digest, gone[i].Digest)
+		}
+	}
+
+	if _, err := db.PurgeDeletedCapabilities(ctx, DefaultRetentionBatch); err != nil {
+		t.Fatalf("purge: %v", err)
+	}
+	if got := countRows(t, db, "deployments"); got != 0 {
+		t.Fatalf("deployments 残留 %d 行：%s 的部署行不得转给 %s 的同 digest 行（命名空间是授权维度）", got, nsGone, nsKeep)
+	}
+}
+
+func TestPurgeDeletedCapabilitiesHandsOverAcrossTwoTombstones(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	node := v4Node(t, db, "purge-954-twice-node", 1)
+	const slug = "purge-954-twice"
+	pbCreate(t, db, nsID, slug, pbPinnedBundle(slug))
+
+	gen1 := purgeInstallLive(t, db, nsID, slug, "demo")
+	purgeDeployApplied(t, db, nsID, node.ID, gen1)
+	if _, err := db.UninstallPlaybookRelease(ctx, nsID, slug, "blue", ""); err != nil {
+		t.Fatalf("uninstall 1: %v", err)
+	}
+	gen2 := purgeInstallLive(t, db, nsID, slug, "demo")
+	purgeDeployApplied(t, db, nsID, node.ID, gen2)
+	if _, err := db.UninstallPlaybookRelease(ctx, nsID, slug, "blue", ""); err != nil {
+		t.Fatalf("uninstall 2: %v", err)
+	}
+	live := purgeInstallLive(t, db, nsID, slug, "demo")
+	liveIDs := map[string]bool{}
+	for _, c := range live {
+		liveIDs[c.ID] = true
+	}
+
+	n, err := db.PurgeDeletedCapabilities(ctx, DefaultRetentionBatch)
+	if err != nil {
+		t.Fatalf("同一 digest 的两个墓碑共用一条 live 行时必须由 OR IGNORE 吃掉唯一键冲突，得 %v", err)
+	}
+	if want := int64(len(gen1) + len(gen2)); n != want {
+		t.Fatalf("回收 %d 行，want %d", n, want)
+	}
+	if got, want := countRows(t, db, "deployments"), int64(len(live)); got != want {
+		t.Fatalf("deployments 行数 = %d，want %d（每个 live 能力一行 applied，重复的那条随墓碑走）", got, want)
+	}
+	rows, err := db.Query(`SELECT capability_id, node_id, state FROM deployments`)
+	if err != nil {
+		t.Fatalf("read deployments: %v", err)
+	}
+	for rows.Next() {
+		var capID, nodeID, state string
+		if err := rows.Scan(&capID, &nodeID, &state); err != nil {
+			rows.Close()
+			t.Fatalf("scan deployment: %v", err)
+		}
+		if !liveIDs[capID] || nodeID != node.ID || state != DeploymentApplied {
+			rows.Close()
+			t.Fatalf("残留部署行 (%s,%s,%s)：应只剩 live 行上的 applied 行", capID, nodeID, state)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		t.Fatalf("iterate deployments: %v", err)
+	}
+	rows.Close()
+	for _, c := range live {
+		eligible, reasons, err := db.EligibleNodes(ctx, nsID, c.Spec, c.Digest)
+		if err != nil || len(eligible) != 1 {
+			t.Fatalf("两轮安装卸载后重装 + 回收，%s 掉了派发资格：eligible=%d reasons=%v err=%v", c.Name, len(eligible), reasons, err)
+		}
+	}
+}
