@@ -1,11 +1,11 @@
-package api
+package server
 
 // 本文件是 v4 **事件投递入口**的验收（api-conventions §8.1 / source.md §5.1）：
 //
 //	POST /v1/namespaces/{namespace}/events
 //
 // v3 的 /v1/events 套件（namespaceId 走 query/body、GET 列表、跨 ns 归并、limit 夹取）
-// 随端点一起退役：列表是**资源**（GET 同一路径由任务/事件资源域注册），不在本包。
+// 随端点一起退役：列表是**资源**（GET 同一路径由任务资源域注册）。
 // 留下的五组断言只钉投递入口自己的契约：
 //
 //	① 回执形状（W6：eventId / traceId / duplicate / tasks[] / pruned[]，空列表是 []）
@@ -49,7 +49,7 @@ type eventIngressFixture struct {
 	userID    string
 	apiKey    string
 	readOnly  string
-	handler   *EventHandler
+	handler   *eventIngestAPI
 	server    *httptest.Server
 }
 
@@ -58,7 +58,7 @@ func newEventIngressFixture(t *testing.T) *eventIngressFixture {
 	t.Helper()
 	ctx := context.Background()
 
-	db, err := store.Open(":memory:")
+	db, err := store.Open(t.TempDir() + "/event-ingress.db")
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -111,31 +111,10 @@ func newEventIngressFixture(t *testing.T) *eventIngressFixture {
 		t.Fatalf("strip scopes: %v", err)
 	}
 
-	handler := NewEventHandler(source.New(db, route.New(db)), km)
-	// 生产装配里这个解析器由 server 包注入（namespace_scope.go 的唯一判据）：
-	// 路径段可能是 slug（canonical）或 store id（CLI/手写）。
-	handler.ResolveNamespace = func(ctx context.Context, uid, raw string) (string, error) {
-		// 与生产实现逐条对齐：`*` 只允许出现在跨 ns 读端点，投递入口一律 400。
-		if strings.TrimSpace(raw) == store.AllNamespaces {
-			return "", store.ErrNamespaceRequired
-		}
-		all, lerr := db.ListNamespaces(ctx)
-		if lerr != nil {
-			return "", lerr
-		}
-		for _, cand := range all {
-			if cand.Slug == raw || cand.ID == raw {
-				if aerr := db.AuthorizeNamespace(ctx, uid, cand.ID); aerr != nil {
-					return "", aerr
-				}
-				return cand.ID, nil
-			}
-		}
-		return "", store.ErrNamespaceNotFound
-	}
+	deps := &serverDeps{DB: db, Sources: source.New(db, route.New(db))}
+	handler := newEventIngestAPI(deps, km)
 	mux := http.NewServeMux()
-	// 路径参数名与 mux.go 的注册逐字一致（{namespace}）。
-	mux.Handle("POST /v1/namespaces/{namespace}/events", handler)
+	handler.register(mux)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 

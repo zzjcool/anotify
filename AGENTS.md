@@ -18,7 +18,7 @@
 | area | 目录 | 模块约定 | 状态 |
 | --- | --- | --- | --- |
 | `store` | `internal/store/` | [`internal/store/AGENTS.md`](internal/store/AGENTS.md) | ✅ 已写 |
-| `server` | `internal/server/`、`cmd/server/`、`internal/api/`、`internal/resultspool/` | [`internal/server/AGENTS.md`](internal/server/AGENTS.md) | ✅ 已写 |
+| `server` | `internal/server/`、`cmd/server/`、`internal/resultspool/` | [`internal/server/AGENTS.md`](internal/server/AGENTS.md) | ✅ 已写 |
 | `routing` | `internal/route/`、`internal/source/`、`internal/sourcespec/`、`internal/trigger/`、`internal/schema/`、`internal/lease/` | [`internal/route/AGENTS.md`](internal/route/AGENTS.md) | ✅ 已写 |
 | `playbook` | `internal/playbook/`、`internal/artifact/`、`examples/playbooks/` | [`internal/playbook/AGENTS.md`](internal/playbook/AGENTS.md) | ✅ 已写 |
 | `node` | `cmd/anode/` | [`cmd/anode/AGENTS.md`](cmd/anode/AGENTS.md) | ✅ 已写 |
@@ -65,6 +65,10 @@
 - **前端**：纯静态 HTML + Tailwind CDN + `tokens.css`（颜色只用 tokens 变量，不硬编码色值）；无构建框架
   - **class 纪律（硬红线）**：HTML 里的类只允许三种来源——① `ui.css`/`tokens.css` 组件类、② `ui.css`/页面内联 `<style>` 里定义的类、③ Tailwind 工具类。**禁止自造无定义的类**（如 `input-field` 这种不在任何 CSS 里的类，Tailwind CDN 会静默不生效，导致风格脱节）。`make fe`/`make sitegen`/`make dev` 已接入 `scripts/check-classes.mjs` 死类守卫，会拦住这种类；手写新类前先确认它落在上述三个来源内（若想要新组件类，就加进 `ui.css`）。
 - **API 契约**：JSON 字段统一 camelCase（给结构体加 `json` tag）；空列表返回 `[]` 而非 `null`
+
+- **在飞去重表只有一份**：`internal/inflight.Table`（`TryAcquire`/`Release`，可选 `Max`/`TTL`；
+  超限、过期与「满了挤掉最旧」各打一条带计数的 WARN）。手写 `map[...]` + `TryLock` 的形态由
+  `internal/inflight` 的 `TestNoHandRolledInFlightTables` 判红（#952）；它只用标准库，节点侧也放行。
 - **注释纪律（硬红线，2026-11-29 业主明确要求）**：
   - **禁止写「代码里的那种注释」**——解释这段代码在做什么、步骤说明、把函数名换个说法重写一遍。
     这类注释在代码改动后必然过时，而过时的注释比没有注释更有害（它会被当成事实）。

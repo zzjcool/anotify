@@ -62,7 +62,6 @@ export const BASELINE = {
 		"examples/playbooks/pr-triage-notify": 5,
 		"examples/playbooks/pr-triage-notify/capabilities": 21,
 		"examples/playbooks/pr-triage-notify/sources": 8,
-		"internal/api": 124,
 		"internal/artifact": 244,
 		"internal/auth": 840,
 		"internal/authn": 6,

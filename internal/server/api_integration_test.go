@@ -205,10 +205,10 @@ func TestAPIIntegrationRouteTableIsV4Only(t *testing.T) {
 
 // TestNamespaceResolveForUser 钉住 ingress 与资源域共用的那**一份**命名空间判据。
 //
-// 为什么要单独测这个内部函数：`internal/api` 的投递入口只能映射 store 的 sentinel
-// （它不 import server 包），所以判据返回的错误类型就是 HTTP 状态码的一部分。
-// review 抓到过一个真实回归：判据返回 server 私有的 *apiError 时，ingress 把它当
-// 未知错误 → **500**（而资源域是 400）。这里把三条映射钉死，避免再次分叉。
+// 为什么要单独测这个内部函数：判据同时决定资源域与投递入口的状态码（投递入口是
+// Bearer key，不经过会话中间件）。review 抓到过一个真实回归：判据返回 server 私有的
+// *apiError 时，ingress 把它当未知错误 → **500**（而资源域是 400）。这里把三条映射
+// 钉死，避免资源域与投递入口再次分叉。
 func TestNamespaceResolveForUser(t *testing.T) {
 	e := newITEnv(t)
 	ctx := context.Background()
@@ -225,7 +225,7 @@ func TestNamespaceResolveForUser(t *testing.T) {
 		{"slug", e.slugA, e.nsA, nil},
 		{"store id", e.nsA, e.nsA, nil},
 		// `*` 在投递入口是 400（跨 ns 只允许读端点）——必须是 store sentinel，
-		// 否则 internal/api 映射不到 400（回归：曾返回 500）。
+		// 否则投递入口映射不到 400（回归：曾返回 500）。
 		{"all namespaces", "*", "", store.ErrNamespaceRequired},
 		{"empty", "", "", store.ErrNamespaceRequired},
 		{"unknown", "nope-331", "", store.ErrNamespaceNotFound},

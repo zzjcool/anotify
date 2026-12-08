@@ -51,7 +51,7 @@ spec:
       reasons: [timeout, no_progress, max_attempts_exceeded]
       params:
         outcome: interrupted
-        findings: '现场见 artifacts/agent.log 与 trace'
+        findings: 'triage 失败：现场见 artifacts/agent.log 与 trace'
   run:
     entrypoint: run.sh
     files:
@@ -124,6 +124,16 @@ spec:
           return "$_rc"
         }
 
+        fail_record() {
+          _why="$1"
+          echo "triage 失败：$_why" >&2
+          emit_event triage-failed '{{values.project}}-record' \
+            --arg repo "$repo" --argjson issue "$issue" --arg outcome failure \
+            --arg findings "triage 失败（$_why）：现场见 artifacts/agent.log 与 trace" \
+            '{repo: $repo, issue: $issue, outcome: $outcome, findings: $findings}' || true
+          exit 1
+        }
+
         # gh 失败时 state 为空，不能当成「已关闭」吞掉活儿（#829）。
         state=$(gh issue view "$issue" --repo "$repo" --json state -q .state 2>/dev/null || echo "")
         if [ "$state" = "CLOSED" ]; then
@@ -133,8 +143,7 @@ spec:
           exit 0
         fi
         if [ -z "$state" ]; then
-          echo "读不到 issue #$issue 的状态（gh 失败），不猜结论" >&2
-          exit 1
+          fail_record "读不到 issue #$issue 的状态（gh 失败），不猜结论"
         fi
 
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-triage-$issue.XXXXXX")
@@ -164,8 +173,7 @@ spec:
         fi
 
         if [ ! -f "$verdict" ]; then
-          echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
-          exit 1
+          fail_record "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）"
         fi
         cat "$verdict"
 
@@ -173,8 +181,7 @@ spec:
         covered_pr=$(jq -r '.pr // ""' "$verdict")
         if [ "$covered" = true ]; then
           if [ -z "$covered_pr" ]; then
-            echo "裁决说 covered=true 却没给 PR 号：不猜结果" >&2
-            exit 1
+            fail_record "裁决说 covered=true 却没给 PR 号：不猜结果"
           fi
           jq -n --arg repo "$repo" --argjson issue "$issue" --arg outcome covered --arg pr "$covered_pr" \
             '{repo: $repo, issue: $issue, outcome: $outcome, pr: $pr}' > "$art_dir/emit.json"
@@ -186,8 +193,7 @@ spec:
         elif jq -e '.valid == false' "$verdict" > /dev/null; then
           outcome=invalid
         else
-          echo "裁决文件里没有 valid 字段：不猜结果" >&2
-          exit 1
+          fail_record "裁决文件里没有 valid 字段：不猜结果"
         fi
         echo "triage: $outcome"
 
@@ -208,7 +214,7 @@ spec:
         area_count=$(printf '%s' "$areas" | tr ',' '\n' | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')
         if [ "$touches_shared" = "true" ] || [ "$area_count" -gt 1 ]; then area=cross; fi
         case "$area" in
-          ''|*[!a-z0-9-]*) echo "triage 没给可用的 area（得到 \"$area\"）：下游无法注入模块约定" >&2; exit 1 ;;
+          ''|*[!a-z0-9-]*) fail_record "triage 没给可用的 area（得到 \"$area\"）：下游无法注入模块约定" ;;
         esac
         jq -n --arg repo "$repo" --argjson issue "$issue" --argjson round 1 \
           --arg areas "$areas" --argjson touchesShared "${touches_shared:-false}" \

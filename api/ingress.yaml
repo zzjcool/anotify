@@ -25,7 +25,7 @@
 #        其余错误（handler 内产生）是 `Status<code>`。
 #
 # 代码是权威（基线 issue/333-five-openapi @ 289896f）：
-#   - internal/api/events.go（events 投递：scope、回执、4 MiB 上限）
+#   - internal/server/resource_event_ingest.go（events 投递：scope、回执、4 MiB 上限）
 #   - internal/server/resource_source.go（fire / hook / dry-run + srcReceiptDoc / srcPreviewDoc）
 #   - internal/server/backpressure.go（503 body）、internal/server/ratelimit.go（429 + Retry-After）
 openapi: 3.1.0
@@ -317,7 +317,8 @@ paths:
         四条语义：
 
         - **同一把锁**：该源已有一轮在飞（后台排期或另一次手动触发）→ 409 `poll_in_progress`，
-          不排队、不并发。
+          不排队、不并发；进程内在飞表已满（系统过载）→ 503 `poll_overloaded`（本轮同样没启动，
+          但口径是「稍后重试」，不是「这个源已在跑」）。
         - **失败不前进游标**（与定时轮询同一条不变量）→ 502，`reason` 是分类码（见
           `resource.yaml` 的 Status502：`poll_dns_blocked` / `poll_connect_failed` / `poll_tls_failed` /
           `poll_http_status` / `poll_body_too_large` / `poll_not_json` / `poll_bad_response` /
@@ -444,7 +445,7 @@ components:
     EventIngestRequest:
       type: object
       description: |
-        `POST /v1/namespaces/{namespace}/events` 的投递体（`internal/api/events.go` 的
+        `POST /v1/namespaces/{namespace}/events` 的投递体（`resource_event_ingest.go` 的
         `eventIngestRequest`）。**非严格**解码：多余字段被忽略（对外入口，不因调用方
         包装体旁边的自有字段而 400）。
       required: [source]

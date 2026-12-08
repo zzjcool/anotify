@@ -5,8 +5,9 @@ as_of: 2026-11-16 · area: server · 门禁: `go test ./internal/server/... -cou
 ## 1. 边界
 
 - **负责**：HTTP 路由装配（`mux.go`）、中间件（会话/限流/背压/访问日志）、静态资源与 CDN 缓存分级、
-  embed 产物、资源域 handler（`resource_*.go`）、产物上传下载端点。
+  embed 产物、资源域 handler（`resource_*.go`）、事件投递三入口（events / hooks / fire）、产物上传下载端点。
 - **不负责**：业务规则（`store` / `route` / `source`）、执行（`cmd/anode`）。
+- 判据：**投递入口只归 server**（回执构造与错误映射各一份）；`internal/api` 不重建（#951）。
 - 判据：**server 只做投影** —— 从 store 拿事实，按 `api/` 五份 spec 投影成信封，
   不自己发明状态、不在读路径上写库（GC 等后台写者是例外，且必须能被 `WaitBackground` 收尾）。
 
@@ -19,22 +20,21 @@ as_of: 2026-11-16 · area: server · 门禁: `go test ./internal/server/... -cou
 ## 3. 硬红线
 
 1. **`mux.go` 是唯一 mux 写入者**：新增资源路由 = 在 `resource_<域>.go` 实现 `register(mux)`，
-   再在 `mux.go` 资源域段落加**一行** caller（`mux.go:421-427`）。不手写扁平资源路径，不加旧路径重定向。
+   再在 `mux.go` 资源域段落加**一行** caller（`mux.go:482-488`）。不手写扁平资源路径，不加旧路径重定向。
 2. **装配顺序有语义，不得重排**：store → auth → 保留域 → 背压 → 会话中间件 → 限流 →
    router/hub/source/trigger/lease → 资源域 → 节点协议 → 健康检查/pprof/静态兜底（`mux.go:69-92`）。
    背压**只包写入口**，不包读端点。
 3. **鉴权只有一份**：`serverDeps.Session`。各域不许自己再包一层 —— 两份实现迟早对「未登录」给不同状态码。
 4. 中枢侧不得 import `os/exec`（`make contract` 的 A5 机检）。执行只发生在节点。
 5. 信封纪律：四顶层键 + 可选 `warnings`；`status` 恒存在（无事实 `{}`）；空列表 `[]`；
-   错误体统一走 `writeErr`（`handlers.go:19`）/ `writeStatus`（`api_status.go:82`），不要手拼 JSON。
+   错误体统一走 `writeErr`（`handlers.go:23`）/ `writeStatus`（`api_status.go:87`），不要手拼 JSON。
 6. 静态资源三分级（`static.go` 的 `cacheClass`）：指纹资源 `immutable` 1 年 / 入口 HTML 短缓存 + ETag /
    API `no-store`。改前端产物后必须 `make fe`，否则 embed 里还是旧指纹。
 7. 产物字节只走 `resultspool`：spool 为 nil 时回 503，**绝不 fallback** 到节点/用户目录（A1 禁止）。
 8. **`internal/server` 的 JSON 写入口只走 `readJSON` / `readJSONBody`（`handlers.go` / `request_body.go`）**：
-   读字节、上限、`Content-Type` 判据（415，空 body 豁免，chunked 空体也算空）在 `internal/api/body.go`
-   （`internal/api` 的 events 入口共用同一份），严格解码在 `request_body.go`；超限一律 413（不是「截断后报 400」）。
+   读字节、上限、`Content-Type` 判据（415，空 body 豁免，chunked 空体也算空）与严格解码都在 `request_body.go`；超限一律 413（不是「截断后报 400」）。
    handler 里不许再手写 `json.NewDecoder(r.Body)` / `io.ReadAll(io.LimitReader(r.Body…))`。
-   例外：`readJSON`（`handlers.go:46`）非严格、`srcDecodeJSON`（`resource_source.go:1173`）、
+   例外：`readJSON`（`handlers.go:45`）非严格、`srcDecodeJSON`（`resource_source.go:1184`）、
    `decodeWriteEnvelopeBytes`（`api_envelope.go:146`）、`decision.go:36` 自带解码；YAML 不再例外（走 `readJSONBody`）。
 9. **安全层是 `security.go` 的三件**，不要在各 handler 里重复实现：`securityHeaders`（所有响应带
    CSP/XFO/nosniff/Referrer-Policy/Permissions-Policy，https 部署多 HSTS）、`crossOriginGuard`
