@@ -35,8 +35,9 @@
 2. 模块约定与本文件冲突时**模块约定优先**（它更具体）；两者都不能覆盖 `docs/contracts/` 下的契约与 `api/` 五份 OpenAPI（语义/接口判据）。
 3. 派发卡的第一行固定写：`0. 第一步读 <area>/AGENTS.md`。
 
-> **防漂移守卫**：`make check-agents`（已接进 `make ci`）校验三件——本表「已写/待写」与真实文件是否一致、
-> 模块约定里的 `path:line` 引用是否还落在真实行范围内、模块文件是否超 80 行。
+> **防漂移守卫**：`make check-agents`（已接进 `make ci`）校验四件——本表「已写/待写」与真实文件是否一致、
+> 模块约定里的 `path:line` 引用是否还落在真实行范围内、模块文件是否超 80 行、
+> 入口必读文档（`DEVELOPMENT.md` 等）里的代码指路只能是 `path#Symbol` —— 行号会腐烂，符号名可被 `git grep` 复算。
 > 它红了就是文档过期了：**改文档，不要改守卫**（确属举例的行加 `agents-ref-ignore` 标记）。
 
 > **依据（2026-11-16 实测几个子 agent）**：探索型任务（出方案）全部把「读模块 AGENTS.md」作为第一个动作；
@@ -89,10 +90,10 @@
 - **v4 开发期全量切换（用户已批准）**：以 `docs/contracts/v4/CONTRACT.md`（含 V4-D1～D6 决策索引）为本轮契约；不保留 v3 API/协议/旧数据库迁移兼容层。允许把 `schema.sql` 直接重建为 v4 baseline、移除旧迁移 hooks/专属测试；仍须保留新库结构、重开幂等、错误拒绝和字段往返测试。旧库不可用时明确报错，禁止自动删除用户数据。此例外**只属于 v4 开发期，已随 v4 发布（tag）结束**；现状是 baseline 冻结、只追加迁移块（见下一条）。
 - **store 层**：新增字段必加"往返一致性"单测（存什么读什么）。schema 变更的当前规则见
   [`internal/store/AGENTS.md §3.2`](internal/store/AGENTS.md)：**baseline 冻结，只追加迁移块**——
-  `schema.sql` 是 baseline 块 + 增量块（每块首行 `-- +migration N`），`migrate.go:35` 的
-  `headVersion` 必须等于最后一块；加表/加列 = 追加 `-- +migration N` 块（`ALTER TABLE … ADD COLUMN`
+  `schema.sql` 是 baseline 块 + 增量块（每块首行 `-- +migration N`），`internal/store/migrate.go#headVersion`
+  必须等于最后一块；加表/加列 = 追加 `-- +migration N` 块（`ALTER TABLE … ADD COLUMN`
   + 回填 + 索引）并把 `headVersion` +1，**禁止原地改 baseline**（已记账到旧版本的库会缺列）。
-  参照结构按「已记账到的版本」重放（`schemaLayoutAt`，`migrate.go:494`），所以记着 1..k 的 v4 库
+  参照结构按「已记账到的版本」重放（`internal/store/migrate.go#schemaLayoutAt`），所以记着 1..k 的 v4 库
   在 `Open` 时会被**就地迁移**到 head，不需要删库；只有 v3/更旧、未知布局、或记账超过
   `headVersion` 的库报 `ErrUnsupportedFormat`（不改写、不删数据）。
 - 提交信息：`type(scope): 中文描述`，`scope` 用 §0 的 area 名，如 `feat(store): 事件分页改 keyset`
@@ -137,7 +138,7 @@ DONE <任务ID>
   写进白名单就是环 —— 别再照旧记忆把它们当「可依赖的叶子包」
 - **空列表返回 `[]`**：别返回 `null`，否则前端误判"未连接"
 - **schema 变更按 `internal/store/AGENTS.md` §3.2 走**：baseline 冻结，加列 = 追加 `-- +migration N` 块
-  并把 `headVersion`（`migrate.go:35`）一起 +1；漏 +1 则新块永远不被应用（`schemaLayoutAt` 也拿不到参照结构）。
+  并把 `headVersion`（`internal/store/migrate.go#headVersion`）一起 +1；漏 +1 则新块永远不被应用（`schemaLayoutAt` 也拿不到参照结构）。
   原地改 baseline 会让「已记账到旧版本」的库缺列/多列 → `Open` 报 `ErrSchemaInvalid` 具名拒绝（不迁移、不删数据）；
   `CREATE TABLE IF NOT EXISTS` 不改已存在的表，这也是必须追加块的原因。
 

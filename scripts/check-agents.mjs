@@ -11,6 +11,8 @@
  *   ① 根 `AGENTS.md` 的 §0 索引表：标「已写」的模块约定必须存在；标「待写」的必须**不**存在
  *      （后者防「文件写了但索引没更新」→ 没有子 agent 会去读它）。
  *   ② 根 `AGENTS.md` 里的本地 markdown 链接必须能解析（防悬空指路）。
+ *   ②b 入口必读文档（根 `AGENTS.md` / `DEVELOPMENT.md` / `E2E_TESTING.md` / `docs/README.md` / README*）：
+ *      `<file>.go:<行号>` 即红，只许 `path#Symbol`（符号须真在该文件里有 func/type/const/var 定义）；解析数归零判空转（#942）。
  *   ③ 每个模块 `AGENTS.md`（非根）：≤ 80 行、前 5 行内有 `as_of:`、所有 `path:line`
  *      引用必须落在真实文件的行范围内。
  *   ④ 迁移块号的散文副本（#941）：`schema.sql` 的最大块号必须等于 `migrate.go` 的 `headVersion`；
@@ -39,6 +41,58 @@ const SKIP_DIRS = new Set([
 // 只认「有扩展名的文件:行号」，避免把 `http://x:8080` 之类当引用。
 const REF_RE = /([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:go|sql|md|mjs|js|py|yaml|yml|sh|html|css|json)):(\d+)/g;
 const LINK_RE = /\[[^\]]*\]\(([^)\s]+)\)/g;
+
+const ENTRY_DOCS = [
+	"AGENTS.md",
+	"DEVELOPMENT.md",
+	"E2E_TESTING.md",
+	"docs/README.md",
+	"README.md",
+	"README.en.md",
+];
+const ENTRY_SYMBOL_MIN = 1;
+const DOC_ANCHOR_CODES = {
+	LINE_ANCHOR: "doc-line-anchor",
+	SYMBOL_UNRESOLVED: "doc-symbol-unresolved",
+	ANCHOR_FLOOR: "doc-anchor-floor",
+};
+const GO_LINE_ANCHOR_RE = /([A-Za-z0-9_][A-Za-z0-9_./-]*\.go):(\d+)/g;
+const GO_SYMBOL_REF_RE = /([A-Za-z0-9_][A-Za-z0-9_./-]*\.go)#([A-Za-z0-9_.()*]+)/g;
+
+function symbolName(ref) {
+	const parts = ref.split(/[^A-Za-z0-9_]+/).filter(Boolean);
+	return parts[parts.length - 1] ?? "";
+}
+
+function symbolDefined(src, name) {
+	if (!name) return false;
+	const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const topLevel = [
+		new RegExp(`^\\s*func\\s+(?:\\([^)\\n]*\\)\\s*)?${n}\\s*[\\[(]`, "m"),
+		new RegExp(`^\\s*(?:type|const|var)\\s+${n}\\b`, "m"),
+	];
+	if (topLevel.some((re) => re.test(src))) return true;
+	let inGroup = false;
+	for (const line of src.split("\n")) {
+		const text = line.trim();
+		if (!inGroup) {
+			inGroup = /^(?:type|const|var)\s*\(/.test(text);
+			continue;
+		}
+		if (text.startsWith(")")) {
+			inGroup = false;
+			continue;
+		}
+		if (!text || text.startsWith("//")) continue;
+		const names = text
+			.replace(/\/\/.*$/, "")
+			.split("=")[0]
+			.split(",")
+			.map((s) => s.trim().split(/\s+/)[0]);
+		if (names.includes(name)) return true;
+	}
+	return false;
+}
 const MIGRATION_BLOCK_RE = /^-- \+migration (\d+)/gm;
 const MIGRATION_MENTION_RE = /\+migration\s+(\d+)/g;
 const MIGRATION_CLAIM_RE =
@@ -98,11 +152,12 @@ function parseIndex(rootAgents) {
 	return rows;
 }
 
-function check(root, { report }) {
+function check(root, { report, codes = [] }) {
 	let failed = 0;
-	const fail = (msg) => {
+	const fail = (msg, code = "") => {
 		failed++;
-		report.push(`❌ ${msg}`);
+		codes.push(code);
+		report.push(`❌ ${msg}${code ? `（${code}）` : ""}`);
 	};
 	const ok = (msg) => report.push(`✅ ${msg}`);
 
@@ -112,7 +167,6 @@ function check(root, { report }) {
 		return failed;
 	}
 
-	// ① §0 索引表与真实文件的一致性
 	const rows = parseIndex(rootAgents);
 	if (rows.length === 0) {
 		fail("根 AGENTS.md 的 §0 索引表为空或格式变了（找不到「| area | 目录 | 文档 | 状态 |」行）");
@@ -188,7 +242,50 @@ function check(root, { report }) {
 	const rootLinks = checkLinks(rootAgents, "AGENTS.md", rootText);
 	if (rootLinks.links > 0) ok(`根文档本地链接：${rootLinks.links} 条全部可解析`);
 
-	// ③ 每个模块约定：行数 / as_of / path:line 引用 / 本地链接
+	const entryDocs = ENTRY_DOCS.map((rel) => join(root, rel)).filter((p) => existsSync(p));
+	const beforeDocs = failed;
+	let docSymbolRefs = 0;
+	let docLineAnchors = 0;
+	for (const file of entryDocs) {
+		const rel = relative(root, file).split(sep).join("/");
+		readFileSync(file, "utf8")
+			.split("\n")
+			.forEach((line, i) => {
+				if (line.includes("agents-ref-ignore")) return;
+				const clean = stripUrls(line);
+				for (const m of clean.matchAll(GO_LINE_ANCHOR_RE)) {
+					docLineAnchors++;
+					fail(
+						`${rel}:${i + 1} 行号锚点 ${m[1]}:${m[2]} —— 行号会随改代码腐烂，改成 ${m[1]}#<Symbol>`,
+						DOC_ANCHOR_CODES.LINE_ANCHOR,
+					);
+				}
+				for (const m of clean.matchAll(GO_SYMBOL_REF_RE)) {
+					docSymbolRefs++;
+					const hit = [resolve(dirname(file), m[1]), resolve(root, m[1])].find((c) => existsSync(c));
+					if (!hit) {
+						fail(`${rel}:${i + 1} 引用 ${m[1]}#${m[2]} —— 文件不存在`, DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED);
+						continue;
+					}
+					if (!symbolDefined(readFileSync(hit, "utf8"), symbolName(m[2])))
+						fail(
+							`${rel}:${i + 1} 引用 ${m[1]}#${m[2]} —— 该文件里没有这个符号的定义`,
+							DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED,
+						);
+				}
+			});
+	}
+	if (entryDocs.length === 0) {
+		fail(`入口必读文档一份都没找到（${ENTRY_DOCS.join(" / ")}）—— 判据空转`, DOC_ANCHOR_CODES.ANCHOR_FLOOR);
+	} else if (docSymbolRefs < ENTRY_SYMBOL_MIN) {
+		fail(
+			`入口必读文档只解析到 ${docSymbolRefs} 处 path#Symbol 引用（下限 ${ENTRY_SYMBOL_MIN}）—— 判据空转`,
+			DOC_ANCHOR_CODES.ANCHOR_FLOOR,
+		);
+	} else if (docLineAnchors === 0 && failed === beforeDocs) {
+		ok(`入口必读文档 ${entryDocs.length} 份：${docSymbolRefs} 处 path#Symbol 全部可解析，无行号锚点`);
+	}
+
 	const files = walkAgents(root).filter((f) => f !== rootAgents);
 	for (const file of files) {
 		const rel = relative(root, file).split(sep).join("/");
@@ -271,162 +368,161 @@ function check(root, { report }) {
 }
 
 function selfTest() {
-	const tmp = join(process.cwd(), ".tmp", "check-agents-selftest");
-	rmSync(tmp, { recursive: true, force: true });
-	const w = (p, s) => {
-		const full = join(tmp, p);
-		mkdirSync(dirname(full), { recursive: true });
-		writeFileSync(full, s);
-	};
+	const base = join(process.cwd(), ".tmp", "check-agents-selftest");
+	rmSync(base, { recursive: true, force: true });
 	const indexRow = (status) =>
 		`| \`m\` | \`internal/m/\` | [\`internal/m/AGENTS.md\`](internal/m/AGENTS.md) | ${status} |\n`;
-	const storeRepo = (blocks, head) => {
-		w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("✅ 已写")}`);
-		w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`。\n");
+	const rootDoc = (status) =>
+		`# root\n\n指路 \`internal/m/a.go#Foo\`。\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow(status)}`;
+	const moduleDoc = "as_of: 2026-01-01\n\n参考 `a.go:3`。\n";
+	const goDoc = [
+		"package m",
+		"",
+		"type Phase string",
+		"",
+		"const (",
+		'\tPhaseFailed Phase = "failed"',
+		"\tA, B = 1, 2",
+		")",
+		"",
+		"type (",
+		"\tBar struct{}",
+		")",
+		"",
+		"type T struct{}",
+		"",
+		"func (t *T) Meth() {}",
+		"",
+		"func Foo() {}",
+		"",
+	].join("\n");
+	const green = (w, doc = rootDoc("✅ 已写")) => {
+		w("AGENTS.md", doc);
+		w("internal/m/AGENTS.md", moduleDoc);
+		w("internal/m/a.go", goDoc);
+	};
+	const modules = (cfg) => (w) => w(".anotify/modules.json", JSON.stringify(cfg));
+	const oneModule = [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }];
+	const ref = (symbol) => rootDoc("✅ 已写").replace("#Foo", `#${symbol}`);
+	const storeRepo = (w, blocks, head) => {
+		green(w);
 		w("DEVELOPMENT.md", "规则见 `internal/store/AGENTS.md`。\n");
-		w(
-			".anotify/modules.json",
-			JSON.stringify({
-				defaultArea: "m",
-				modules: [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }],
-			}),
-		);
+		modules({ defaultArea: "m", modules: oneModule })(w);
 		w("internal/store/schema.sql", blocks.map((n) => `-- +migration ${n} b\n`).join(""));
 		w("internal/store/migrate.go", `const headVersion = ${head}\n`);
 	};
 
-	w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("✅ 已写")}`);
-	w("internal/m/a.go", "1\n2\n3\n");
-	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`。\n");
-
-	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:99`。\n");
-	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `nope.go:1`。\n");
-	w("internal/m/AGENTS.md", "as_of: 2026-01-01\n");
-	w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("待写")}`);
-
-	const quiet = { write: () => {} };
-	void quiet;
 	const cases = [
-		["绿", () => {
-			w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("✅ 已写")}`);
-			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`。\n");
-			return 0;
-		}, 0],
-		["引用越界", () => {
+		["绿｜索引已写 + 引用可解析", (w) => green(w), 0, []],
+		["引用越界", (w) => {
+			green(w);
 			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:99`。\n");
-			return 0;
-		}, 1],
-		["引用文件不存在", () => {
+		}, 1, []],
+		["引用文件不存在", (w) => {
+			green(w);
 			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `nope.go:1`。\n");
-			return 0;
-		}, 1],
-		["待写却已存在", () => {
-			w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("待写")}`);
-			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n");
-			return 0;
-		}, 1],
-		["超行数预算", () => {
-			w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("✅ 已写")}`);
+		}, 1, []],
+		["待写却已存在", (w) => green(w, rootDoc("待写")), 1, []],
+		["超行数预算", (w) => {
+			green(w);
 			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n" + "x\n".repeat(90));
-			return 0;
-		}, 1],
-		["缺 as_of", () => {
+		}, 1, []],
+		["缺 as_of", (w) => {
+			green(w);
 			w("internal/m/AGENTS.md", "# no as_of\n");
-			return 0;
-		}, 1],
-		["modules.json 漏登记 area", () => {
-			w("AGENTS.md", `# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("✅ 已写")}`);
-			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`。\n");
-			w(".anotify/modules.json", JSON.stringify({ modules: [] }));
-			return 0;
-		}, 1],
-		["modules.json 与 §0 一致", () => {
-			w(".anotify/modules.json", JSON.stringify({
-				defaultArea: "m",
-				modules: [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }],
-			}));
-			return 0;
-		}, 0],
-		["defaultArea 指向不存在的模块", () => {
-			w(".anotify/modules.json", JSON.stringify({
-				defaultArea: "nope",
-				modules: [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }],
-			}));
-			return 0;
-		}, 1],
-		["迁移块号与 headVersion 不一致", () => {
-			storeRepo([1, 2], 3);
-			return 0;
-		}, 1],
-		["规范性文档写死迁移块号", () => {
-			storeRepo([1, 2], 2);
+		}, 1, []],
+		["modules.json 漏登记 area", (w) => {
+			green(w);
+			modules({ modules: [] })(w);
+		}, 2, []],
+		["modules.json 与 §0 一致", (w) => {
+			green(w);
+			modules({ defaultArea: "m", modules: oneModule })(w);
+		}, 0, []],
+		["defaultArea 指向不存在的模块", (w) => {
+			green(w);
+			modules({ defaultArea: "nope", modules: oneModule })(w);
+		}, 1, []],
+		["迁移块号与 headVersion 不一致", (w) => storeRepo(w, [1, 2], 3), 1, []],
+		["规范性文档写死迁移块号", (w) => {
+			storeRepo(w, [1, 2], 2);
 			w("DEVELOPMENT.md", "追加 `-- +migration 2 <name>` 块。\n");
-			return 0;
-		}, 1],
-		["规范性文档写「当前到 N」", () => {
-			storeRepo([1, 2], 2);
+		}, 1, []],
+		["规范性文档写「当前到 N」", (w) => {
+			storeRepo(w, [1, 2], 2);
 			w("DEVELOPMENT.md", "增量块当前是 9。\n");
-			return 0;
-		}, 1],
-		["文档引用不存在的迁移块号", () => {
-			storeRepo([1, 2], 2);
+		}, 1, []],
+		["文档引用不存在的迁移块号", (w) => {
+			storeRepo(w, [1, 2], 2);
 			w("docs/r.md", "追加 `-- +migration 9 x`。\n");
-			return 0;
-		}, 1],
-		["块号只写占位符 + 引用真实块", () => {
-			storeRepo([1, 2], 2);
+		}, 1, []],
+		["块号只写占位符 + 引用真实块", (w) => {
+			storeRepo(w, [1, 2], 2);
 			w("docs/r.md", "追加 `-- +migration 2 x`。\n");
-			return 0;
-		}, 0],
-		["规范性文档写 `+migration N` 占位符", () => {
-			storeRepo([1, 2], 2);
+		}, 0, []],
+		["规范性文档写 `+migration N` 占位符", (w) => {
+			storeRepo(w, [1, 2], 2);
 			w("DEVELOPMENT.md", "追加 `-- +migration N <name>` 块。\n");
-			w(
-				"AGENTS.md",
-				`# root\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow("✅ 已写")}\n新增列 = 追加 \`-- +migration N\` 块。\n`,
-			);
-			return 0;
-		}, 0],
-		["无迁移上下文的「当前是 N」", () => {
-			storeRepo([1, 2], 2);
+			w("AGENTS.md", `${rootDoc("✅ 已写")}\n新增列 = 追加 \`-- +migration N\` 块。\n`);
+		}, 0, []],
+		["无迁移上下文的「当前是 N」", (w) => {
+			storeRepo(w, [1, 2], 2);
 			w("DEVELOPMENT.md", "本模块当前是 3 个测试入口，改动后逐一跑。\n");
-			return 0;
-		}, 0],
-		["agents-ref-ignore 豁免写死块号", () => {
-			storeRepo([1, 2], 2);
+		}, 0, []],
+		["agents-ref-ignore 豁免写死块号", (w) => {
+			storeRepo(w, [1, 2], 2);
 			w("DEVELOPMENT.md", "举例：`-- +migration 2 <name>`（agents-ref-ignore）\n");
-			return 0;
-		}, 0],
-		["非规范文档把块数写成散文", () => {
-			storeRepo([1, 2], 2);
+		}, 0, []],
+		["非规范文档把块数写成散文", (w) => {
+			storeRepo(w, [1, 2], 2);
 			w("docs/r.md", "迁移块现在到 9，追加 `-- +migration 1` 即可。\n");
-			return 0;
-		}, 1, 1],
-		["同一处违规只报一条", () => {
-			storeRepo([1, 2], 2);
+		}, 1, []],
+		["同一处违规只报一条", (w) => {
+			storeRepo(w, [1, 2], 2);
 			w("DEVELOPMENT.md", "追加 `-- +migration 9 x`。\n");
-			return 0;
-		}, 1, 1],
+		}, 1, []],
+		["入口文档行号锚点", (w) => green(w, `${rootDoc("✅ 已写")}\n还看 \`internal/m/a.go:5\`。\n`), 1, [
+			DOC_ANCHOR_CODES.LINE_ANCHOR,
+		]],
+		["入口文档符号不存在", (w) => green(w, ref("Nope")), 1, [DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED]],
+		["入口文档符号所在的文件不存在", (w) => green(w, rootDoc("✅ 已写").replace("internal/m/a.go#Foo", "internal/nope/a.go#Foo")), 1, [
+			DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED,
+		]],
+		["入口文档锚点空转", (w) => green(w, rootDoc("✅ 已写").replace("指路 `internal/m/a.go#Foo`。\n", "")), 1, [
+			DOC_ANCHOR_CODES.ANCHOR_FLOOR,
+		]],
+		["const 分组成员（显式类型）可解析", (w) => green(w, ref("PhaseFailed")), 0, []],
+		["const 分组多名字赋值可解析", (w) => green(w, ref("B")), 0, []],
+		["type 分组成员可解析", (w) => green(w, ref("Bar")), 0, []],
+		["方法接收者可解析", (w) => green(w, ref("(*T).Meth")), 0, []],
+		["const 分组成员名字写错", (w) => green(w, ref("PhaseFaild")), 1, [DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED]],
 	];
 
 	let bad = 0;
-	for (const [name, setup, wantFail, wantCount] of cases) {
-		rmSync(join(tmp, "docs"), { recursive: true, force: true });
-		setup();
+	cases.forEach(([name, setup, wantFail, wantCodes = []], i) => {
+		const dir = join(base, `case-${i}`);
+		const w = (p, s) => {
+			const full = join(dir, p);
+			mkdirSync(dirname(full), { recursive: true });
+			writeFileSync(full, s);
+		};
+		setup(w);
 		const report = [];
-		const failed = check(tmp, { report });
-		const gotFail = failed > 0 ? 1 : 0;
-		if (gotFail !== wantFail || (wantCount !== undefined && failed !== wantCount)) {
-			bad++;
-			console.error(
-				`❌ self-test「${name}」：期望 fail=${wantFail}${wantCount === undefined ? "" : ` 且 ${wantCount} 条`}，实际 ${gotFail}（${failed} 条）`,
-			);
-			console.error(report.join("\n"));
-		} else {
+		const codes = [];
+		const failed = check(dir, { report, codes });
+		const missing = wantCodes.filter((c) => !codes.includes(c));
+		const unexpected = codes.filter((c) => c && !wantCodes.includes(c));
+		if (failed === wantFail && missing.length === 0 && unexpected.length === 0) {
 			console.log(`✅ self-test「${name}」`);
+			return;
 		}
-	}
-	rmSync(tmp, { recursive: true, force: true });
+		bad++;
+		console.error(
+			`❌ self-test「${name}」：期望 ${wantFail} 处失败 / 规则码 ${wantCodes.join(",") || "无"}，实际 ${failed} 处 / 规则码 ${codes.filter(Boolean).join(",") || "无"}`,
+		);
+		console.error(report.join("\n"));
+	});
+	rmSync(base, { recursive: true, force: true });
 	if (bad > 0) {
 		console.error(`self-test 失败 ${bad} 项`);
 		process.exit(1);
