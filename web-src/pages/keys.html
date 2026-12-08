@@ -1017,6 +1017,7 @@
         document.body.style.overflow = "";
         $("new-key-value").textContent = "";
         NEW_KEY_PLAIN = "";
+        Anotify.clearCopyFallback();
         CREATED_IN_MODAL = false;
         setStep(1);
         // 焦点归还：否则键盘用户关掉弹层后焦点掉回 <body>，得从头 Tab 一遍
@@ -1101,19 +1102,7 @@
       }
 
       function copyNewKey(btn) {
-        navigator.clipboard
-          .writeText(NEW_KEY_PLAIN)
-          .then(() => {
-            const orig = btn.textContent;
-            btn.textContent = t("keys.toast.copied", "已复制 ✓");
-            setTimeout(() => (btn.textContent = orig), 1500);
-          })
-          .catch(() =>
-            window.Anotify.toast(
-              t("keys.toast.copy_failed", "复制失败，请手动选择复制"),
-              "error",
-            ),
-          );
+        window.Anotify.copyText(btn, () => NEW_KEY_PLAIN);
       }
 
       async function finishCreate() {

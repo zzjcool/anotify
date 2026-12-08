@@ -116,6 +116,63 @@ async function main() {
 		await ctx.close();
 	}
 
+	console.log("--- #969 复制失败：按钮报失败 + 1px 兜底节点全选，关弹层清明文 ---");
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		await ctx.addCookies([cookie]);
+		const page = await openKeysPage(ctx, server.base);
+		const name = "c4-copy-" + Date.now();
+		await page.locator("#btn-create").click();
+		await page.locator("#new-key-name").fill(name);
+		await page.locator("#create-submit").click();
+		await page.waitForSelector("#create-step-2:not(.hidden)", {
+			timeout: 15000,
+		});
+		await page.waitForLoadState("networkidle", { timeout: 15000 });
+		const plaintext = await page.locator("#new-key-value").innerText();
+		await page.evaluate(() => {
+			Object.defineProperty(navigator, "clipboard", {
+				configurable: true,
+				value: { writeText: () => Promise.reject(new Error("denied")) },
+			});
+		});
+		await page.locator("#new-key-copy").click();
+		await page.waitForFunction(
+			() => !!document.getElementById("copy-fallback-text"),
+			null,
+			{ timeout: 5000 },
+		);
+		const failed = await page.evaluate(() => {
+			const box = document.getElementById("copy-fallback-text");
+			const btn = document.getElementById("new-key-copy");
+			return {
+				label: btn ? btn.textContent : null,
+				text: box ? box.textContent : null,
+				selected: window.getSelection().toString(),
+			};
+		});
+		H.check(
+			"#969 写剪贴板被拒 → 按钮文案报失败（可见反馈）",
+			/复制失败/.test(failed.label || ""),
+			JSON.stringify(failed.label),
+		);
+		H.eq("#969 失败兜底把 Key 明文交给 #copy-fallback-text", failed.text, plaintext);
+		H.eq("#969 兜底节点已全选（直接 Ctrl/Cmd+C）", failed.selected, plaintext);
+		await page.locator("#create-done").click();
+		const swept = await page.evaluate(() => ({
+			box: !!document.getElementById("copy-fallback-text"),
+			plain: document.getElementById("new-key-value")?.textContent || "",
+		}));
+		H.check(
+			"#969 关弹层后一次性明文不留 DOM（含兜底节点）",
+			swept.box === false && swept.plain === "",
+			JSON.stringify(swept),
+		);
+		await page.close();
+		await ctx.close();
+	}
+
 	console.log("--- #616 请求进行中：按钮 disabled + 生成中… ---");
 	{
 		const ctx = await browser.newContext();
