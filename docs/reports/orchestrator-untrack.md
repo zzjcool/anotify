@@ -65,8 +65,8 @@ grep -rn "\.pi-orchestrator" --include="*.md" --include="*.go" --include="*.mjs"
 | `docs/v4/e2e-inventory.md:94,162` | `v4/issues/dispatch/TRACKER.md`（:58） | 迁移 → `docs/history/v4-dispatch/TRACKER.md`（:58 → :61） |
 | `e2e-perf-requirements.md:4` | `worktrees/wt-e2e-perf` | 改写：本地 worktree 名 + 分支 + base，不给路径 |
 | `passkey-errmsg-{plan,requirements}.md:4` | `worktrees/wt-passkey-errmsg` | 同上 |
-| `g2-resume-evidence/E1-EMIT-RECEIPT.md:3` | `v4/EMIT-FAILED-TASK-RECEIPT-HANDOFF.md` | 迁移 → `docs/contracts/v4/…` |
-| `g2-resume-evidence/G2-WRITER-VERDICT.md:79` | `v4/teams/core-runtime/TEST-MAPPING.md` | 迁移 → `docs/history/v4-core-runtime/…` |
+| `docs/history/g2-resume-evidence/E1-EMIT-RECEIPT.md:3` | `v4/EMIT-FAILED-TASK-RECEIPT-HANDOFF.md` | 父卡未随仓库迁移，本文按历史原件保留（#975 归档到 `docs/history/`） |
+| `docs/history/g2-resume-evidence/G2-WRITER-VERDICT.md:79` | `v4/teams/core-runtime/TEST-MAPPING.md` | 迁移 → `docs/history/v4-core-runtime/…` |
 | `internal/server/version_seam.go:6` | `CONTRACT-agent-upgrade.md §1` | 改指迁移后路径 |
 | `internal/store/AGENTS.md:60` | `issue-n1-body.md` | 迁移 → `docs/history/issue-n1-body.md` |
 | `scripts/e2e/suites/api_contract.mjs:39` | `v4/AUTH-HANDOFF.md` | 迁移 → `docs/contracts/v4/AUTH-HANDOFF.md` |

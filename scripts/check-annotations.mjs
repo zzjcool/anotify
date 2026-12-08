@@ -198,7 +198,6 @@ export const EXCLUDE_SEGMENTS = new Set([".git", "node_modules", ".pi", ".pi-sub
 export const EXCLUDE_PREFIXES = [
 	"stale/",
 	"missing/",
-	"g2-resume-evidence/",
 	"internal/server/dist/",
 ];
 

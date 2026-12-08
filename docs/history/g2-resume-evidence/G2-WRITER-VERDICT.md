@@ -1,5 +1,9 @@
 # G2 · Writer 交付事实与裁决证据
 
+> **历史快照**：本文件是 v4 迁移期 G2 的交付台账，不随代码演进；分支名/commit/SHA 都是当时的坐标，
+> 行为以代码、测试与 `docs/contracts/` 为准。
+<!-- snapshot-doc: 2026-12 从仓库根 g2-resume-evidence/ 归档到 docs/history/（#975），本文数字是当时的定格 -->
+
 - 分支：`pi-subagent/core-g2-resume-52fc54d4`
 - 基线：`5441426`（父冻结卡 `G2-RESUME-FROZEN.md`）
 - **runtime code commit**：`e552bd3`（136 files changed, +4897/−52940；含旧包/旧产品删除）
@@ -136,14 +140,14 @@ EXIT:0
 Gate 2（vet）— log `/tmp/anotify-core-recovery-g2-final2-gate2-vet.log`：
 
 ```text
-CMD: go vet route/ws/lease/source/trigger/logging
+CMD: go vet route/ws/lease/source/trigger/logging   # 已删除：v4 迁移前是仓库根下的相对包路径，现居 internal/
 EXIT:0
 ```
 
 Gate 3（六个运行期包测试）— log `/tmp/anotify-core-recovery-g2-final2-gate3-runtime-test.log`：
 
 ```text
-CMD: go test route/ws/lease/source/trigger/logging -count=1
+CMD: go test route/ws/lease/source/trigger/logging -count=1   # 已删除：同上，当时的相对包路径
 ok  	github.com/zzjcool/anotify/internal/route	1.038s
 ok  	github.com/zzjcool/anotify/internal/ws	3.041s
 ok  	github.com/zzjcool/anotify/internal/lease	0.587s
