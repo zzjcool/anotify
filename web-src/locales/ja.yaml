@@ -2289,6 +2289,7 @@ trace:
   title: トレース
   subtitle: '1 本のトレースの全体像 — 何が起点で、どの経路を通り、各タスクがどれだけかかったか'
   back: イベント一覧へ戻る
+  back_source: ソース詳細へ戻る
   refresh: 更新
   loading: トレースを読み込み中…
   no_id: 'イベント一覧の「トレースを開く」から開くか、アドレスに ?traceUID=evt_…（各イベントの Trace UID）を追加してください。'

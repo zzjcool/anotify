@@ -2203,6 +2203,136 @@ test("#931：5 个列表页的 errorBox 都指向真实存在的盒子（缺失�
 	}
 });
 
+test("#1058 listState：记忆存 {url, scrollY}，restoreScroll 一次即清，离页时记下位置", async () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: "/events.html", search: "?source=github&pages=2" });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.history = { replaceState: () => {} };
+	const memory = { "events.html": { url: "/events.html?source=github&pages=2", scrollY: 640 } };
+	let written = "";
+	sandbox.sessionStorage = {
+		getItem: (k) => (k === "anotify.list.from" ? JSON.stringify(memory) : null),
+		setItem: (k, v) => {
+			written = String(v);
+		},
+		removeItem() {},
+	};
+	const moves = [];
+	sandbox.scrollTo = (x, y) => moves.push([x, y]);
+	sandbox.scrollY = 0;
+	const listeners = {};
+	sandbox.addEventListener = (type, fn) => {
+		listeners[type] = fn;
+	};
+	const state = A.listState({ page: "events.html", keys: ["source", "pages"], defaults: { pages: "1" } });
+	assert.deepEqual(
+		plain(JSON.parse(written)["events.html"]),
+		{ url: "/events.html?source=github&pages=2", scrollY: 0 },
+		"记忆条目是 {url, scrollY}（不再是裸 URL 字符串）",
+	);
+	assert.equal(state.restoreScroll(), true, "进页读到的是构造前存下的旧位置（不被构造期的写回冲掉）");
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(plain(moves), [[0, 640]], "渲染后按存下的位置回滚");
+	assert.equal(state.restoreScroll(), false, "一次即清：第二次不回滚");
+	sandbox.scrollY = 900;
+	assert.equal(typeof listeners.pagehide, "function", "离页要先把当前滚动位置记下来，否则记的是进页时的 0");
+	listeners.pagehide();
+	assert.deepEqual(
+		plain(JSON.parse(written)["events.html"]),
+		{ url: "/events.html?source=github&pages=2", scrollY: 900 },
+		"离页时把真实位置写回记忆",
+	);
+});
+
+test("#1058 pagedList：首屏（含 ?pages=N 重放）后回滚一次，改筛选 reset 不再回滚", async () => {
+	const { A, sandbox } = loadAnotify({ pathname: "/nodes.html", search: "?q=build&pages=2" });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.history = { replaceState: () => {} };
+	sandbox.sessionStorage = {
+		getItem: () => JSON.stringify({ "nodes.html": { url: "/nodes.html?q=build&pages=2", scrollY: 1200 } }),
+		setItem() {},
+		removeItem() {},
+	};
+	const moves = [];
+	sandbox.scrollTo = (x, y) => moves.push([x, y]);
+	sandbox.scrollY = 0;
+	const state = A.listState({ page: "nodes.html", keys: ["q", "pages"], defaults: { pages: "1" } });
+	const cursors = [];
+	const list = A.pagedList({
+		fetch: async (cursor) => {
+			cursors.push(cursor);
+			return cursors.length === 1
+				? { items: [{ metadata: { name: "a" } }], cursor: "c1" }
+				: { items: [{ metadata: { name: "b" } }], cursor: "" };
+		},
+		keyOf: (row) => row.metadata.name,
+		state,
+	});
+	await list.load();
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(plain(cursors), ["", "c1"], "?pages=2 的重放仍在首屏完成");
+	assert.deepEqual(plain(moves), [[0, 1200]], "重放完成后才回滚（不是翻到一半就跳）");
+	await list.reset();
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(plain(moves), [[0, 1200]], "改筛选是用户主动缩小范围：停在原处只会让人以为列表坏了");
+});
+
+test("#1058 listBackHref：记忆条目带 scrollY 也照旧取 url（hash 由调用侧拼）", () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: "/source-detail.html", search: "?name=gh" });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const memory = { "sources.html": { url: "/sources.html?q=nightly", scrollY: 480 } };
+	sandbox.sessionStorage = {
+		getItem: (k) => (k === "anotify.list.from" ? JSON.stringify(memory) : null),
+		setItem() {},
+		removeItem() {},
+	};
+	location.origin = "https://app.example";
+	location.href = "https://app.example/source-detail.html?name=gh";
+	assert.equal(
+		A.listBackHref("sources.html", { fallback: "sources.html", namespace: "prod" }),
+		"/sources.html?q=nightly&namespace=prod",
+		"对象条目里的 url 仍被采纳（构造成字符串，不能让 [object Object] 混进链接）",
+	);
+	memory["sources.html"] = "/sources.html?q=nightly";
+	assert.equal(A.listBackHref("sources.html", "sources.html"), "/sources.html?q=nightly", "旧格式（裸 URL 字符串）仍然认");
+});
+
+test("#1058 事件行有 id 锚点、链路链接带来源，trace 返回按来源回跳", () => {
+	const events = readFileSync(path.join(ROOT, "web-src/pages/events.html"), "utf8");
+	assert.match(
+		events,
+		/el\("article", \{ class: "card ev-row", "data-uid": event\.uid, id: "ev-" \+ event\.uid \}\)/,
+		"行仍是 article.card.ev-row（e2e 按 #ev-list article / .card[data-uid] 数行），只多一个 id 锚点",
+	);
+	assert.match(events, /&from=events&ev=/, "链路链接带来源与行锚点（trace 才知道要回哪一行）");
+	assert.match(events, /scrollIntoView\(\{ block: "center" \}\)/, "命中行滚到视口中间");
+	assert.match(events, /preventScroll: true/, "聚焦命中行但不再改滚动位置");
+	assert.match(events, /ev-just-seen/, "临时高亮有类名落地");
+	const trace = readFileSync(path.join(ROOT, "web-src/pages/trace.html"), "utf8");
+	assert.match(trace, /A\.listBackHref\("source-detail\.html"/, "来源是源详情时回到源详情，不是一律回事件流");
+	assert.match(trace, /back_source/, "返回按钮的文案随来源切换");
+	assert.match(trace, /flograph-fullscreen-open/, "全屏时 Esc 归退全屏，返回不得抢");
+	const detail = readFileSync(path.join(ROOT, "web-src/pages/source-detail.html"), "utf8");
+	assert.match(detail, /from: "source"/, "源详情的「查看链路」带来源");
+});
+
+test("#1058 trace 页的返回目标按来源解析：events 带回行锚点，source 回源详情", async () => {
+	const fromEvents = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1&from=events&ev=evt_9');
+	assert.equal(fromEvents.get('trace-back').href, 'events.html#ev-evt_9', '从事件流进来就回事件流，并把刚看的那行拼成 hash');
+	assert.equal(fromEvents.get('trace-back').textContent, '返回事件流');
+	const fromSource = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1&from=source&name=deploy-hook');
+	assert.equal(
+		fromSource.get('trace-back').href,
+		'source-detail.html?namespace=default&name=deploy-hook',
+		'从源详情进来就回源详情（不是一律回事件流）',
+	);
+	assert.equal(fromSource.get('trace-back').textContent, '返回源详情');
+	const plain = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1');
+	assert.equal(plain.get('trace-back').href, 'events.html', '深链（没有来源）仍回事件流');
+});
+
 test("#969：页面不自带剪贴板 / toast 副本（剪贴板只有 A.copyText，提示只有 A.toast）", () => {
 	const dir = path.join(ROOT, "web-src/pages");
 	const pages = readdirSync(dir).filter((n) => n.endsWith(".html"));
@@ -6020,7 +6150,7 @@ test('#626 r1: listState/listBackHref 把 ?deleted= / ?reinstall= 当作一次�
 	};
 	sandbox.history = { replaceState() {} };
 	A.listState({ page: 'nodes.html', keys: ['q'] });
-	assert.equal(memory['nodes.html'], '/nodes.html?q=build', 'deleted 不能跟着真实筛选一起写进记忆');
+	assert.deepEqual(memory['nodes.html'], { url: '/nodes.html?q=build', scrollY: 0 }, 'deleted 不能跟着真实筛选一起写进记忆（位置另存一栏）');
 
 	location.pathname = '/node.html';
 	location.search = '?id=anode-1';
@@ -6062,7 +6192,7 @@ test('#626 r1: 落地时 ?deleted= / ?reinstall= 生效一次就从地址栏捣�
 	assert.equal(list.sandbox.location.search, '?q=build');
 	list.get('nodes-search').value = 'builder';
 	await list.get('nodes-search').fire('input', { target: list.get('nodes-search') }); await list.settle();
-	assert.equal(memory['nodes.html'], '/nodes.html?q=builder', '记忆 URL 里不得再出现已处理的 deleted');
+	assert.deepEqual(memory['nodes.html'], { url: '/nodes.html?q=builder', scrollY: 0 }, '记忆 URL 里不得再出现已处理的 deleted（滚动位置另存一栏）');
 
 	const reinstalled = await b2Page('nodes', '?reinstall=anode-1', land());
 	await reinstalled.settle();

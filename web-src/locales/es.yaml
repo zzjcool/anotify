@@ -2289,6 +2289,7 @@ trace:
   title: Traza
   subtitle: 'Una traza completa — qué la activó, qué ruta siguió y cuánto tardó cada tarea'
   back: Volver a eventos
+  back_source: Volver al origen
   refresh: Actualizar
   loading: Cargando traza…
   no_id: 'Ábrela desde «Abrir traza» en el flujo de eventos, o añade ?traceUID=evt_… (el Trace UID que aparece en cada evento).'

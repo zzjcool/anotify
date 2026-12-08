@@ -226,6 +226,7 @@
         <p id="trace-sub" class="page-sub b2-wrap"></p>
       </div>
       <div class="flex flex-wrap items-center gap-4">
+        <a id="trace-back" class="btn btn-ghost" href="events.html">{{t "trace.back"}}</a>
         <span id="trace-auto" class="card-sub" hidden></span>
         <button id="trace-refresh" class="btn btn-ghost" type="button">{{t "events.v4.refresh"}}</button>
       </div>
@@ -271,9 +272,33 @@
       history.replaceState(null, "", location.pathname + (canonical ? "?" + canonical : "") + location.hash);
     }
     const NO_ID = "从事件流点「查看链路」打开，或在地址后加上 ?traceUID=evt_…（事件流每行的 Trace UID）。"; // 与 locale 的 trace.no_id 同一句；参数名与前缀按页面真读的写（#582）
-    const backToList = () => A.listBackHref("events.html", "events.html"); // #585：列表带着筛选就回那份筛选
+    const from = query.get("from") || "";
+    const fromSource = from === "source" ? (query.get("name") || "").trim() : "";
+    function rowHash() {
+      const ev = from === "events" ? (query.get("ev") || "").trim() : "";
+      return ev ? "#ev-" + encodeURIComponent(ev) : "";
+    }
+    function backToList() {
+      const hash = rowHash();
+      if (!fromSource) {
+        const href = String(A.listBackHref("events.html", "events.html") || "");
+        return hash ? href.split("#")[0] + hash : href;
+      }
+      const backNs = readScope().namespace || "";
+      const params = new URLSearchParams();
+      if (backNs) params.set("namespace", backNs);
+      params.set("name", fromSource);
+      const fallback = "source-detail.html?" + params.toString();
+      return A.listBackHref("source-detail.html", { fallback, namespace: backNs });
+    }
+    const backLabel = () => (fromSource ? t("trace.back_source", "返回源详情") : t("trace.back", "返回事件流"));
     if (query.get("namespace")) saveScope({ namespace: query.get("namespace") });
     A.mountLayout({ active: "events", title: t("trace.title") });
+    const backLink = document.getElementById("trace-back");
+    if (backLink) {
+      backLink.href = backToList();
+      backLink.textContent = backLabel();
+    }
     const content = document.getElementById("trace-content");
     const errorBox = document.getElementById("trace-error");
     let graph = null;
@@ -329,7 +354,7 @@
         title: t("common.load_failed_prefix", "载入失败：") + facts.title,
         desc: facts.hint + (detail ? "\n" + detail : ""),
         retry: facts.retry ? retry : undefined,
-        back: { href: backToList(), text: t("trace.back", "返回事件流") },
+        back: { href: backToList(), text: backLabel() },
       });
     }
     /* 事件事实 / 剪枝诊断里的 JSON：一律走 .code-block 外壳（头 + 复制按钮），
@@ -475,7 +500,7 @@
           icon: ICON_SEARCH,
           title: t("trace.empty_title", "没有任务"),
           desc: t("trace.v4.empty"),
-          back: { href: backToList(), text: t("trace.back", "返回事件流") },
+          back: { href: backToList(), text: backLabel() },
         }));
         tasks.body.append(el("p", { class: "tr-meta", text: t("trace.v4.empty") }));
         autoWanted = false;
@@ -580,7 +605,7 @@
                 icon: ICON_UNLINK,
                 title: t("trace.no_id_title", "链接里缺少链路 ID"),
                 desc: t("trace.no_id", NO_ID),
-                back: { href: backToList(), text: t("trace.back", "返回事件流") },
+                back: { href: backToList(), text: backLabel() },
               })
             : failureState(error, load),
         );
@@ -630,6 +655,27 @@
     }
     document.getElementById("trace-refresh").addEventListener("click", load);
     A.mountPullRefresh(load);
+    function editableTarget(target) {
+      const tag = target && target.tagName ? String(target.tagName).toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+      return !!(target && target.isContentEditable);
+    }
+    function overlayOwnsKeys() {
+      const root = document.documentElement;
+      if (root && root.classList && root.classList.contains("flograph-fullscreen-open")) return true;
+      try {
+        return !!document.querySelector(".modal-backdrop");
+      } catch (error) {
+        return false;
+      }
+    }
+    document.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = String(event.key || "");
+      if (key !== "Escape" && !(key.toLowerCase() === "b" && !event.shiftKey)) return;
+      if (editableTarget(event.target) || overlayOwnsKeys()) return;
+      location.href = backToList();
+    });
     load();
   })();
 </script>

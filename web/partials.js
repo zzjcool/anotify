@@ -3986,6 +3986,25 @@
 		}
 	}
 
+	function memoryHref(entry) {
+		if (typeof entry === "string") return entry;
+		if (entry && typeof entry === "object" && entry.url != null) return String(entry.url);
+		return "";
+	}
+
+	function memoryScroll(entry) {
+		const y = entry && typeof entry === "object" ? Number(entry.scrollY) : 0;
+		return Number.isFinite(y) && y > 0 ? Math.round(y) : 0;
+	}
+
+	function scrollTopNow() {
+		const y =
+			typeof window === "undefined"
+				? 0
+				: Number(window.scrollY || window.pageYOffset || 0);
+		return Number.isFinite(y) && y > 0 ? Math.round(y) : 0;
+	}
+
 	function listState(spec) {
 		const o = spec && typeof spec === "object" ? spec : {};
 		const keys = Array.isArray(o.keys)
@@ -4004,6 +4023,7 @@
 			Object.hasOwn(defaults, key) ? String(defaults[key]) : "";
 		const control = (key) =>
 			bindIds[key] ? document.getElementById(bindIds[key]) : null;
+		let pendingScroll = memoryScroll(listMemory()[page]);
 
 		function accepted(key, raw) {
 			const value = raw == null ? "" : String(raw);
@@ -4037,7 +4057,7 @@
 		function remember() {
 			try {
 				const map = listMemory();
-				map[page] = memoryUrl();
+				map[page] = { url: memoryUrl(), scrollY: scrollTopNow() };
 				sessionStorage.setItem(LIST_MEMORY_KEY, JSON.stringify(map));
 			} catch (e) {
 				return; // 写不进去只是少了「返回列表」的精确落点
@@ -4109,11 +4129,25 @@
 					return value !== "" && value !== dflt(key);
 				}).length;
 			},
+			restoreScroll() {
+				const y = pendingScroll;
+				pendingScroll = 0;
+				if (!(y > 0) || typeof window === "undefined") return false;
+				const apply = () => {
+					if (typeof window.scrollTo === "function") window.scrollTo(0, y);
+				};
+				if (typeof window.requestAnimationFrame === "function")
+					window.requestAnimationFrame(apply);
+				else apply();
+				return true;
+			},
 		};
 
 		read();
 		for (const key of keys) applyKey(key);
 		write();
+		if (typeof window !== "undefined" && typeof window.addEventListener === "function")
+			window.addEventListener("pagehide", remember);
 		return api;
 	}
 
@@ -4127,7 +4161,7 @@
 		const want = String(page || "").split("/").pop() || "index.html";
 		const base = location.href || location.pathname || "/";
 		const candidates = [];
-		const remembered = listMemory()[want];
+		const remembered = memoryHref(listMemory()[want]);
 		if (remembered) candidates.push(remembered);
 		for (const candidate of candidates) {
 			let url;
@@ -4306,6 +4340,7 @@
 		let pages = 1;
 		let generation = 0;
 		let busy = false;
+		let settled = false;
 
 		const errorBox = () => {
 			const node = typeof o.errorBox === "function" ? o.errorBox() : o.errorBox;
@@ -4385,6 +4420,10 @@
 			const mode = opts && opts.keep ? "keep" : "replace";
 			const ok = await fetchPage("", mode);
 			if (ok && mode === "replace" && state) await restore();
+			if (ok && mode === "replace" && !settled) {
+				settled = true;
+				if (state && typeof state.restoreScroll === "function") state.restoreScroll();
+			}
 			return items;
 		}
 
@@ -4400,6 +4439,7 @@
 
 		async function reset() {
 			generation++;
+			settled = true;
 			items.length = 0;
 			index.clear();
 			cursor = "";
