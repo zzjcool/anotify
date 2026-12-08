@@ -66,8 +66,9 @@ const dbClosedMarker = "database is closed"
 const maxGuardSamples = 2
 
 // postCloseGuard 收集「cleanup 跑在 db.Close() 之后」的证据。
-//
 // 计数用 atomic（Handle 会被多个连接 goroutine 并发调用）；样例用 mutex 保护。
+//
+//nolint:global TestMain 收尾要跨用例汇总，按用例隔离就读不到
 var postCloseGuard = &dbClosedGuard{}
 
 // dbClosedGuard 是护栏的累加器。
@@ -78,7 +79,6 @@ type dbClosedGuard struct {
 	samples []string
 }
 
-// hit 记一次命中（附一条可打印的样例）。
 func (g *dbClosedGuard) hit(sample string) {
 	g.count.Add(1)
 	g.mu.Lock()

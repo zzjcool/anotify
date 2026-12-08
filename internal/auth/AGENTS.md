@@ -4,7 +4,7 @@ as_of: 2026-12-08 · area: auth · 门禁: `go test ./internal/auth/... ./intern
 
 ## 1. 边界
 
-- **负责**：WebAuthn / Passkey、密码认证、恢复码、会话与缓存、API Key 校验与 scope 判据（均在 `internal/auth`）、Bearer 令牌抽取（`internal/authn` 只做这一件事，唯一实现在 `internal/protocol`）、CLI/新设备授权会话。
+- **负责**：WebAuthn / Passkey、密码认证、恢复码、会话与缓存、API Key 校验与 scope 判据（均在 `internal/auth`）、超管判据（`RequireAdmin`：`AdminMiddleware` 与 server 的 admin-only handler 都只调它）、Bearer 令牌抽取（`internal/authn` 只做这一件事，唯一实现在 `internal/protocol`）、CLI/新设备授权会话。
 - **不负责**：HTTP 路由注册与中间件装配（`internal/server`）、底层 SQL 表结构（`internal/store`）。
 
 ## 2. 改之前必读

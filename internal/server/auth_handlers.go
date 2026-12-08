@@ -114,12 +114,12 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 	sessID, codes, err := h.svc.FinishRegister(username, r)
 	if err != nil {
 		if errors.Is(err, store.ErrRegistrationClosed) {
-			writeRegistrationClosed(w, r)
+			writeRegistrationClosed(w, r, h.rl)
 			return
 		}
 		slog.Warn("register failed",
 			"event", "auth.register.fail",
-			"ip", clientIP(r),
+			"ip", h.rl.clientIP(r),
 			"error", err.Error(),
 		)
 		writeErr(w, 400, auth.UserMessage(err))
@@ -128,7 +128,7 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 	h.svc.Sessions().SetCookie(w, sessID)
 	slog.Info("register success",
 		"event", "auth.register.success",
-		"ip", clientIP(r),
+		"ip", h.rl.clientIP(r),
 	)
 	// recoveryCodes 为可选兼容字段：明文仅此一次；前端未接时忽略即可。
 	if codes == nil {
@@ -143,7 +143,7 @@ func (h *authHandler) loginOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 匿名端点：IP 维限流先于读 body（#618：这一跳曾是零限流的用户名枚举面）。
-	if rateLimited(w, h.rl.webAuthnLoginIP, clientIP(r)) {
+	if rateLimited(w, h.rl.webAuthnLoginIP, h.rl.clientIP(r)) {
 		return
 	}
 	var req usernameReq
@@ -207,7 +207,7 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Warn("login failed",
 			"event", "auth.login.fail",
-			"ip", clientIP(r),
+			"ip", h.rl.clientIP(r),
 			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
@@ -217,7 +217,7 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 	h.svc.Sessions().SetCookie(w, sessID)
 	slog.Info("login success",
 		"event", "auth.login.success",
-		"ip", clientIP(r),
+		"ip", h.rl.clientIP(r),
 	)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -372,7 +372,7 @@ func (h *authHandler) sessionsItem(w http.ResponseWriter, r *http.Request) { // 
 		writeErr(w, 401, "未登录")
 		return
 	}
-	pub := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/auth/sessions/"), "/")
+	pub := strings.Trim(strings.TrimPrefix(r.URL.Path, sessionsPathPrefix), "/")
 	if pub == "" || strings.Contains(pub, "/") {
 		writeErr(w, 404, "会话不存在")
 		return
@@ -425,7 +425,7 @@ func (h *authHandler) passkeysItem(w http.ResponseWriter, r *http.Request) {
 	case sub == "register" && r.Method == http.MethodPost:
 		h.addPasskeyFinish(w, r)
 	case strings.Contains(sub, "/"):
-		writeErr(w, 404, "unknown passkey endpoint: "+sub)
+		writeErr(w, 404, "unknown passkey endpoint")
 	case r.Method == http.MethodPatch:
 		h.renamePasskey(w, r, sub)
 	case r.Method == http.MethodDelete:
@@ -677,7 +677,7 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// IP 限速先于读 body：挡住空请求洪泛（不解析 JSON、不打 argon2）。
-	if rateLimited(w, h.rl.passwordLoginIP, clientIP(r)) {
+	if rateLimited(w, h.rl.passwordLoginIP, h.rl.clientIP(r)) {
 		return
 	}
 	var req struct {
@@ -702,7 +702,7 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		// （未设置密码从 #618 起也走同一句 ErrInvalidCredentials，旧文案是个枚举信号。）
 		slog.Warn("password login failed",
 			"event", "auth.password.login_fail",
-			"ip", clientIP(r),
+			"ip", h.rl.clientIP(r),
 			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
@@ -712,7 +712,7 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	h.svc.Sessions().SetCookie(w, sessID)
 	slog.Info("password login success",
 		"event", "auth.password.login_success",
-		"ip", clientIP(r),
+		"ip", h.rl.clientIP(r),
 	)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -726,7 +726,7 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	if rateLimited(w, h.rl.passwordRegister, clientIP(r)) {
+	if rateLimited(w, h.rl.passwordRegister, h.rl.clientIP(r)) {
 		return
 	}
 	if !h.registrationGate(w, r) {
@@ -749,14 +749,14 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 		r.Context(), req.Username, req.DisplayName, req.Password, auth.DeviceNameFromUA(r.UserAgent()))
 	if err != nil {
 		if errors.Is(err, store.ErrRegistrationClosed) {
-			writeRegistrationClosed(w, r)
+			writeRegistrationClosed(w, r, h.rl)
 			return
 		}
 		// 文案原样回给前端（用户名已存在 / 密码太短 / 用户名不合法都由 auth 层给定）；
 		// 不记 username、不记明文、不记哈希。
 		slog.Warn("password register failed",
 			"event", "auth.register.fail",
-			"ip", clientIP(r),
+			"ip", h.rl.clientIP(r),
 			"error", err.Error(),
 		)
 		writeErr(w, 400, auth.UserMessage(err))
@@ -765,7 +765,7 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 	h.svc.Sessions().SetCookie(w, sessID)
 	slog.Info("password register success",
 		"event", "auth.register.success",
-		"ip", clientIP(r),
+		"ip", h.rl.clientIP(r),
 	)
 	// recoveryCodes 明文仅此一次；空时回 [] 而不是 null（AGENTS.md 第 3 节）。
 	if codes == nil {
@@ -896,7 +896,7 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// IP 限速先于读 body，挡住空请求洪泛。
-	if rateLimited(w, h.rl.recoveryLoginIP, clientIP(r)) {
+	if rateLimited(w, h.rl.recoveryLoginIP, h.rl.clientIP(r)) {
 		return
 	}
 	var req struct {
@@ -919,7 +919,7 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Warn("recovery login failed",
 			"event", "auth.recovery.login_fail",
-			"ip", clientIP(r),
+			"ip", h.rl.clientIP(r),
 			"request_id", logging.RequestID(r.Context()),
 			"error", err.Error(),
 		)
@@ -930,7 +930,7 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 	h.svc.Sessions().SetCookie(w, sessID)
 	slog.Info("recovery login success",
 		"event", "auth.recovery.login_success",
-		"ip", clientIP(r),
+		"ip", h.rl.clientIP(r),
 	)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -1020,7 +1020,7 @@ func (h *authHandler) stepUpAssertion(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("stepup assertion rejected",
 			"event", "auth.stepup.assertion_rejected",
 			"user_id", uid,
-			"ip", clientIP(r),
+			"ip", h.rl.clientIP(r),
 		)
 		writeErr(w, 403, auth.UserMessage(err))
 		return

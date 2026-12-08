@@ -357,7 +357,7 @@ func TestGzipJSONHijackPassthrough(t *testing.T) {
 			strconv.Itoa(len(payload)) + "\r\n\r\n")
 		_, _ = brw.Write(payload)
 		_ = brw.Flush()
-	})))
+	}), false))
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
@@ -451,7 +451,7 @@ func TestGzipJSONKeepsStatusWriter(t *testing.T) {
 		}
 		// 直接走生产限流器的写出口，连带验证它塞进 statusWriter 的两个字段。
 		writeRateLimited(w, "key", retryAfterSecs*time.Second, time.Minute)
-	})))
+	}), false))
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/cli-auth/sessions/by-code", nil)
 	req.Header.Set("Accept-Encoding", "gzip")

@@ -1285,14 +1285,9 @@ GET /v1/system/config</pre>
 {{end}} {{define "script"}}
 
 <script>
-  /* Copy code block content to clipboard, show brief feedback. */
   function copyBlock(btn) {
     const body = btn.closest(".code-block").querySelector(".code-body");
-    navigator.clipboard.writeText(body.innerText).then(() => {
-      const orig = btn.textContent;
-      btn.textContent = Anotify.t("common.copy.copied", "已复制 ✓");
-      setTimeout(() => (btn.textContent = orig), 1500);
-    });
+    Anotify.copyText(btn, () => body.innerText);
   }
 
   /* Mount the workspace layout; content is already in the template (no innerHTML). */

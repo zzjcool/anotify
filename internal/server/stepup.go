@@ -27,7 +27,7 @@ func verifyStepUpOrReject(w http.ResponseWriter, r *http.Request, svc *auth.Serv
 			"event", "auth.stepup.rejected",
 			"scope", scope,
 			"user_id", uid,
-			"ip", clientIP(r),
+			"ip", rl.clientIP(r),
 			"error", err.Error(),
 		)
 		writeErr(w, 403, auth.UserMessage(err))
@@ -39,7 +39,7 @@ func verifyStepUpOrReject(w http.ResponseWriter, r *http.Request, svc *auth.Serv
 // guardStepUpRate 是复核类入口共用的两维额度（10/min/IP + 10/min/user）：它同时限住
 // 「偷到会话 Cookie 的人拿 argon2 猜机主密码」与这类入口的 CPU 放大（#957）。
 func guardStepUpRate(w http.ResponseWriter, r *http.Request, rl *rateLimiters, uid string) bool {
-	if rateLimited(w, rl.stepUpPasswordIP, clientIP(r)) {
+	if rateLimited(w, rl.stepUpPasswordIP, rl.clientIP(r)) {
 		return false
 	}
 	return !rateLimited(w, rl.stepUpPasswordUser, uid)

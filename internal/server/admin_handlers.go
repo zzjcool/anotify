@@ -49,7 +49,7 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		parts := strings.SplitN(sub, "/", 2)
 		id := parts[0]
 		if id == "" {
-			writeErr(w, 404, "unknown admin endpoint: "+rest)
+			writeErr(w, 404, "unknown admin endpoint")
 			return
 		}
 		if len(parts) == 1 || parts[1] == "" {
@@ -73,7 +73,7 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case action == "enable" && r.Method == http.MethodPost:
 			h.setDisabled(w, r, id, false)
 		default:
-			writeErr(w, 404, "unknown admin endpoint: "+rest)
+			writeErr(w, 404, "unknown admin endpoint")
 		}
 		return
 	}
@@ -107,7 +107,7 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"endpoints": []string{"/v1/admin/stats", "/v1/admin/users", "/v1/admin/messages", "/v1/admin/sessions"},
 		})
 	default:
-		writeErr(w, 404, "unknown admin endpoint: "+rest)
+		writeErr(w, 404, "unknown admin endpoint")
 	}
 }
 

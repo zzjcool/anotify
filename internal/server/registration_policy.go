@@ -30,7 +30,7 @@ func (h *authHandler) registrationGate(w http.ResponseWriter, r *http.Request) b
 		// 读不出计数就不放行：失败方向必须与闸门一致（宁可 500 也不开门）。
 		slog.Error("registration policy check failed",
 			"event", "auth.register.policy_error",
-			"ip", clientIP(r),
+			"ip", h.rl.clientIP(r),
 			"error", err.Error(),
 		)
 		writeErr(w, 500, "registration policy check failed")
@@ -39,7 +39,7 @@ func (h *authHandler) registrationGate(w http.ResponseWriter, r *http.Request) b
 	if mode != registrationOpen {
 		slog.Info("register rejected",
 			"event", "auth.register.closed",
-			"ip", clientIP(r),
+			"ip", h.rl.clientIP(r),
 			"reason", "registration_closed",
 		)
 		writeErr(w, 403, "registration_closed")
@@ -49,10 +49,10 @@ func (h *authHandler) registrationGate(w http.ResponseWriter, r *http.Request) b
 }
 
 // writeRegistrationClosed 把事务层的拒绝翻成 403（否则会被包装成 400）。
-func writeRegistrationClosed(w http.ResponseWriter, r *http.Request) {
+func writeRegistrationClosed(w http.ResponseWriter, r *http.Request, rl *rateLimiters) {
 	slog.Info("register rejected",
 		"event", "auth.register.closed",
-		"ip", clientIP(r),
+		"ip", rl.clientIP(r),
 		"reason", "registration_closed",
 	)
 	writeErr(w, 403, "registration_closed")
@@ -68,7 +68,7 @@ func (h *authHandler) registrationStatus(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	if rateLimited(w, h.rl.registrationStatusIP, clientIP(r)) {
+	if rateLimited(w, h.rl.registrationStatusIP, h.rl.clientIP(r)) {
 		return
 	}
 	mode, err := h.registrationMode(r.Context())

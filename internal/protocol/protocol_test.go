@@ -860,6 +860,26 @@ func TestLeaseConstants(t *testing.T) {
 	}
 }
 
+func TestSecondsSubSecond(t *testing.T) {
+	cases := []struct {
+		in   time.Duration
+		want int64
+	}{
+		{500 * time.Millisecond, 1},
+		{0, 0},
+		{-500 * time.Millisecond, 0},
+		{time.Second, 1},
+		{1500 * time.Millisecond, 2},
+		{LeaseTermGrace, 5},
+		{RetryBackoffMax, 300},
+	}
+	for _, c := range cases {
+		if got := Seconds(c.in); got != c.want {
+			t.Fatalf("Seconds(%v) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}
+
 // TestValidateLeaseTTL 是配置校验的两条硬线：低于协议下限、与续租间隔不成比例。
 func TestValidateLeaseTTL(t *testing.T) {
 	bad := []struct {

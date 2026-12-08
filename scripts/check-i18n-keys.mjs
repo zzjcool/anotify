@@ -16,7 +16,7 @@
  *   d. 反假绿：打印 解析文件数 / key 总数 / 引用点总数，且三者都有下限（见 FLOORS）；
  *      解析出 0 个 key 或 0 个引用点一律红 —— 「绿」与「没检查」不能同形。
  *   e. 解析必须 fail-loud：locale YAML 里出现本脚本不认识的语法 → 退出码 2，
- *      绝不静默跳过（`check-wire-fields.mjs:62` 那种 `catch { continue }` 是本仓反复教训）。
+ *      绝不静默跳过（`check-wire-fields.mjs` 曾把 `api/*.yaml` 解析失败 `catch { continue }` 吞掉，#937 起同形态改判退出码 2）。
  *
  * 支持的引用形态（2026-11 全仓 grep 实测，不是猜的）
  *   Go 模板函数（`internal/sitegen/template.go:51-53,103-108` 注册 t / tHTML）：

@@ -23,7 +23,7 @@ import (
 // 的路径上没有 `{namespace}` 段，只要**登录**（cluster 写入口不能被匿名调用）。
 //
 // 例外是系统配置面（`/v1/system/config`、`/v1/system/yaml`）：它们是**管理员**面，
-// 判据见 requireAdminUser（401 未登录 / 403 非 admin）。
+// 判据见 requireAdminRole（401 未登录 / 403 非 admin）。
 //
 // 身份口径（§7.5）：`metadata.name` = 原 `slug`，路径 `{name}` 也是 slug；
 // 库里 `namespaces.id` 是另一个不透明值（`ns_…`），只出现在 `metadata.uid` 与
@@ -174,9 +174,16 @@ func rfc3339(sec int64) string {
 // ns 必须来自 ListNamespaces（它带 CapabilityCount / NodeCount / SourceCount / EdgeCount）；
 // GetNamespace 只读身份列，计数恒 0 —— 直接拿它填 status 会把「有 12 个能力」报成 0。
 func (a *namespaceAPI) statusOf(ctx context.Context, ns *store.Namespace) (namespaceStatus, error) {
-	phases, err := a.d.DB.CountTasksByPhase(ctx, ns.ID, "")
+	byNamespace, err := a.d.DB.CountTasksByPhaseByNamespace(ctx, []string{ns.ID})
 	if err != nil {
 		return namespaceStatus{}, err
+	}
+	return namespaceStatusOf(ns, byNamespace[ns.ID]), nil
+}
+
+func namespaceStatusOf(ns *store.Namespace, phases map[string]int) namespaceStatus {
+	if phases == nil {
+		phases = map[string]int{}
 	}
 	tasks := 0
 	for _, n := range phases {
@@ -190,7 +197,23 @@ func (a *namespaceAPI) statusOf(ctx context.Context, ns *store.Namespace) (names
 			Tasks:        tasks,
 		},
 		Stats: namespaceAggregate{TasksByPhase: phases, Edges: ns.EdgeCount},
-	}, nil
+	}
+}
+
+func (a *namespaceAPI) statuses(ctx context.Context, list []*store.Namespace) ([]namespaceStatus, error) {
+	ids := make([]string, 0, len(list))
+	for _, ns := range list {
+		ids = append(ids, ns.ID)
+	}
+	byNamespace, err := a.d.DB.CountTasksByPhaseByNamespace(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]namespaceStatus, 0, len(list))
+	for _, ns := range list {
+		out = append(out, namespaceStatusOf(ns, byNamespace[ns.ID]))
+	}
+	return out, nil
 }
 
 // counted 取「带派生计数」的命名空间行（传进来的行可以只带身份列）。
@@ -247,13 +270,13 @@ func (a *namespaceAPI) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]apiEnvelope, 0, len(list))
-	for _, ns := range list {
-		status, serr := a.statusOf(r.Context(), ns)
-		if serr != nil {
-			writeAPIError(w, serr)
-			return
-		}
-		items = append(items, newEnvelope(kindNamespace, namespaceMeta(ns), namespaceSpec{}, status))
+	statuses, err := a.statuses(r.Context(), list)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	for i, ns := range list {
+		items = append(items, newEnvelope(kindNamespace, namespaceMeta(ns), namespaceSpec{}, statuses[i]))
 	}
 	writeList(w, http.StatusOK, kindNamespaceList, listMeta{}, items)
 }
@@ -498,9 +521,9 @@ func (a *namespaceAPI) getStats(w http.ResponseWriter, r *http.Request) {
 // getSystemConfig 处理 GET /v1/system/config（config.md §3.6）。
 //
 // 管理员面：保留期是**全站**生效值（GC 会按它删数据），普通成员既不能改也不该读到
-// 运维窗口。判据与 GET /v1/system/yaml 同一份（requireAdminUser）。
+// 运维窗口。判据与 GET /v1/system/yaml 同一份（requireAdminRole）。
 func (a *namespaceAPI) getSystemConfig(w http.ResponseWriter, r *http.Request) {
-	if err := requireAdminUser(r.Context(), a.d.DB); err != nil {
+	if err := requireAdminRole(r.Context(), a.d.DB, reasonForbidden, "administrator required"); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -516,7 +539,7 @@ func (a *namespaceAPI) getSystemConfig(w http.ResponseWriter, r *http.Request) {
 //
 // 管理员面（与 GET 同判据）：改保留期等于决定「多久之后删数据」，不能是登录即可写。
 func (a *namespaceAPI) putSystemConfig(w http.ResponseWriter, r *http.Request) {
-	if err := requireAdminUser(r.Context(), a.d.DB); err != nil {
+	if err := requireAdminRole(r.Context(), a.d.DB, reasonForbidden, "administrator required"); err != nil {
 		writeAPIError(w, err)
 		return
 	}

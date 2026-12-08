@@ -77,27 +77,8 @@ func (w *statusWriter) Flush() {
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // accessLog 是请求级日志中间件，包在最外层覆盖所有路由。
-// 记录 method/path(剥离 query)/status/latency_ms/ip/request_id/user_id。
-// redactLogPath 抹掉路径里的凭据段（webhook token、会话令牌）。
-//
-// 只做「按前缀替换」，不解析路由：访问日志在热路径上，任何正则/路由匹配都会变成
-// 每个请求的固定开销，而需要脱敏的前缀是可以穷举的少数几个。
-func redactLogPath(path string) string {
-	const hooksPrefix = "/v1/hooks/"
-	if strings.HasPrefix(path, hooksPrefix) && len(path) > len(hooksPrefix) {
-		return hooksPrefix + "***"
-	}
-	// 会话吊销路径（DELETE /v1/auth/sessions/{id}）现在只该带公开 id，但旧客户端/脚本在轮换期
-	// 仍可能把令牌拼进路径（#589 实测：hub.log 明文记下了整条 Cookie）。日志是长期留存的，
-	// 所以不赌客户端行为：整个尾段一律隐去。
-	const sessionsPrefix = "/v1/auth/sessions/"
-	if strings.HasPrefix(path, sessionsPrefix) && len(path) > len(sessionsPrefix) {
-		return sessionsPrefix + "***"
-	}
-	return path
-}
-
-func accessLog(next http.Handler) http.Handler {
+// 记录 method/path/query/status/latency_ms/ip/request_id/user_id（path 与 query 的凭据段先打码）。
+func accessLog(next http.Handler, trustProxy bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rid := logging.NewRequestID()
 		r = r.WithContext(logging.WithRequestID(r.Context(), rid))
@@ -121,10 +102,9 @@ func accessLog(next http.Handler) http.Handler {
 		// 按秒设阈值的告警永远误报，按"12 看起来正常"调阈值又会掩盖真慢请求（#249）。
 		// 保留小数（µs 精度），避免亚毫秒请求全被记成 0。
 		latencyMs := float64(time.Since(start).Microseconds()) / 1000.0
-		// r.URL.Path 天然不含 query（AC-3: secret/registrationToken 走 query 传输，不会泄露）
-		// 但 webhook 的凭据就在 path 里（POST /v1/hooks/{token}），必须脱敏后再落日志：
-		// 日志是长期留存的，token 一旦写进去等于凭据泄露（且无法追回）。
+		// 凭据可能在 path（#589）或 query（?code= / ?secret=）里，两处都由 credentialCoords 一张表脱敏。
 		path := redactLogPath(r.URL.Path)
+		query := redactLogQuery(r.URL.RawQuery)
 
 		args := []any{
 			"request_id", rid,
@@ -132,7 +112,10 @@ func accessLog(next http.Handler) http.Handler {
 			"path", path,
 			"status", sw.status,
 			"latency_ms", latencyMs,
-			"ip", clientIP(r),
+			"ip", clientIP(r, trustProxy),
+		}
+		if query != "" {
+			args = append(args, "query", query)
 		}
 		if uid := auth.UserIDFromContext(r.Context()); uid != "" {
 			args = append(args, "user_id", uid)

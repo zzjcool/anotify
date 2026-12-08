@@ -89,8 +89,8 @@ func TestGrantRefusesConflictingResourceLock(t *testing.T) {
 	if got.WaitingReason != WaitingForSlot || got.Attempt != 0 {
 		t.Fatalf("被锁挡回的任务必须回 waiting_for_slot 且不消耗 attempt：%+v", got)
 	}
-	if got.NextAttemptAt == nil || *got.NextAttemptAt < Now()+LockUnavailableBackoff {
-		t.Fatalf("锁冲突必须走锁那一档退避（%ds），实际 nextAttemptAt=%v", LockUnavailableBackoff, got.NextAttemptAt)
+	if got.NextAttemptAt == nil || *got.NextAttemptAt < Now()+LockUnavailableBackoffSec {
+		t.Fatalf("锁冲突必须走锁那一档退避（%ds），实际 nextAttemptAt=%v", LockUnavailableBackoffSec, got.NextAttemptAt)
 	}
 }
 

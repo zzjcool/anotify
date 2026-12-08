@@ -18,7 +18,7 @@ import (
 //   - **0 = 永久**（不删）。三种 TTL 各自独立，谁也不代谁兜底。
 //   - 活动任务（pending/running）永不删：它们没有 finished_at，也没有「过期」可言。
 //
-// 范围是 events / tasks 与**过期的投递去重记录**（event_deliveries）。
+// 范围是 events / tasks 与四张带 expires_at 的表（投递去重记录、会话、CLI 授权会话、上传票据）。
 //
 // 两条已裁决的边界（父 D3/D6）：引用组安全（一条事件只要其 (namespace, trace_id) 还有任务行就不删，
 // 任务行清掉后下一轮自然不再保护）；回执不进自动 sweeper（`playbook_installs` 是安装审计与
@@ -41,9 +41,12 @@ type RetentionStats struct {
 	EventTTLSec  int64 `json:"eventTtlSec"`
 	TaskTTLSec   int64 `json:"taskTtlSec"`
 	ResultTTLSec int64 `json:"resultTtlSec"`
-	// EventsDeleted / TasksDeleted 是本轮删掉的行数。
-	EventsDeleted int64 `json:"eventsDeleted"`
-	TasksDeleted  int64 `json:"tasksDeleted"`
+	// EventsDeleted / TasksDeleted / SessionsDeleted / CliAuthSessionsDeleted / UploadTicketsDeleted 是本轮删掉的行数。
+	EventsDeleted          int64 `json:"eventsDeleted"`
+	TasksDeleted           int64 `json:"tasksDeleted"`
+	SessionsDeleted        int64 `json:"sessionsDeleted"`
+	CliAuthSessionsDeleted int64 `json:"cliAuthSessionsDeleted"`
+	UploadTicketsDeleted   int64 `json:"uploadTicketsDeleted"`
 	// DeliveriesDeleted 是本轮清掉的**过期投递去重记录**数（只清窗口，不删事件实体）。
 	DeliveriesDeleted int64 `json:"deliveriesDeleted"`
 	// EventsSkipped / TasksSkipped 表示对应阶段因 TTL=0 被跳过（「没扫」≠「扫了没删」）。
@@ -53,10 +56,13 @@ type RetentionStats struct {
 	Truncated bool `json:"truncated"`
 }
 
-// RunRetention 跑一轮保留期清理（events + tasks）。
+// RunRetention 跑一轮保留期清理（events + tasks + 四张带 expires_at 的表）。
 //
 // now 由调用方给（测试可注入）；0 → Now()。配置从 system_config 读（GetSystemConfig），
 // 所以「运维改了保留期」下一轮就生效，不需要重启。
+//
+// 去重窗（event_deliveries）与上传票据只跟 expires_at 走，不跟 eventTtlSec 走（#955）：
+// TTL=0 停的是事件实体，这两张表照旧按自己的窗口清；上传票据的对象行/盘上字节仍归 artifact GC。
 //
 // 顺序固定为「先事件 → 再任务」：事件的引用组保护读的是任务行，必须在任务行还在时判定；
 // 反过来（先删任务）会让同 trace 的过期事件在同一轮立刻失去保护、与任务行一起被抹掉（#800）。
@@ -88,14 +94,15 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		if derr != nil {
 			return stats, fmt.Errorf("run retention: events: %w", derr)
 		}
-		dn, dtrunc, derr2 := drainRetention(ctx, func(limit int) (int64, error) {
-			return d.DeleteExpiredEventDeliveries(ctx, now, limit)
-		})
-		stats.DeliveriesDeleted = dn
-		stats.Truncated = stats.Truncated || dtrunc
-		if derr2 != nil {
-			return stats, fmt.Errorf("run retention: event deliveries: %w", derr2)
-		}
+	}
+
+	dn, dtrunc, derr := drainRetention(ctx, func(limit int) (int64, error) {
+		return d.DeleteExpiredEventDeliveries(ctx, now, limit)
+	})
+	stats.DeliveriesDeleted = dn
+	stats.Truncated = stats.Truncated || dtrunc
+	if derr != nil {
+		return stats, fmt.Errorf("run retention: event deliveries: %w", derr)
 	}
 
 	// 终态任务（执行数据）：emits 由外键 ON DELETE CASCADE 一起回收。
@@ -111,6 +118,33 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		if derr != nil {
 			return stats, fmt.Errorf("run retention: tasks: %w", derr)
 		}
+	}
+
+	sn, strunc, serr := drainRetention(ctx, func(limit int) (int64, error) {
+		return d.DeleteExpiredSessions(ctx, now, limit)
+	})
+	stats.SessionsDeleted = sn
+	stats.Truncated = stats.Truncated || strunc
+	if serr != nil {
+		return stats, fmt.Errorf("run retention: sessions: %w", serr)
+	}
+
+	cn, ctrunc, cerr := drainRetention(ctx, func(limit int) (int64, error) {
+		return d.DeleteExpiredCliAuthSessions(ctx, now-CliAuthExpiryGraceSec, limit)
+	})
+	stats.CliAuthSessionsDeleted = cn
+	stats.Truncated = stats.Truncated || ctrunc
+	if cerr != nil {
+		return stats, fmt.Errorf("run retention: cli auth sessions: %w", cerr)
+	}
+
+	un, utrunc, uerr := drainRetention(ctx, func(limit int) (int64, error) {
+		return d.DeleteExpiredArtifactUploads(ctx, now, limit)
+	})
+	stats.UploadTicketsDeleted = un
+	stats.Truncated = stats.Truncated || utrunc
+	if uerr != nil {
+		return stats, fmt.Errorf("run retention: artifact upload tickets: %w", uerr)
 	}
 
 	// playbook 回执**不在这里删**：保留期是产品决策，删除动作见 DeleteExpiredPlaybookInstalls。
@@ -182,8 +216,6 @@ func deleteExpiredTasksCandidateSQL() string {
 //
 // 注意本函数**不动去重记录**：去重窗的过期判定在接收路径按 expires_at 现算（见 InsertEvent），
 // 与事件实体是否被删无关；清窗口记录是 DeleteExpiredEventDeliveries 的事。
-//
-// limit <= 0 直接返回 0 而不删：调用方传错时「少删」远好于「删全表」。
 func (d *DB) DeleteExpiredEvents(ctx context.Context, cutoff int64, limit int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
@@ -215,8 +247,6 @@ func deleteExpiredEventsCandidateSQL() string {
 //
 // 它删的是一条「不再起作用的窗口」：删掉之后同 id 的投递会被当成新事件接收
 // （与过期语义完全一致），而旧事件实体该留多久仍由 DeleteExpiredEvents 决定。
-//
-// limit <= 0 → 0（同其它清理 primitive）。
 func (d *DB) DeleteExpiredEventDeliveries(ctx context.Context, now int64, limit int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
