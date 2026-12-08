@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// 相位写入只许出现在终态实现里；唯一的例外是派发授予（pending→running 与租约/槽绑定同一条语句）。
 var taskPhaseWriteAllow = map[string]int{
 	"execution_auth.go": 1,
+	"terminal.go":       2,
 }
 
 func storeSourceFiles(t *testing.T) map[string]string {
@@ -38,19 +38,19 @@ func storeSourceFiles(t *testing.T) map[string]string {
 
 func taskPhaseWritesPerFile(src string) int {
 	n := 0
-	rest := src
+	rest := strings.ToLower(src)
 	for {
-		i := strings.Index(rest, "UPDATE tasks")
+		i := strings.Index(rest, "update tasks")
 		if i < 0 {
 			return n
 		}
-		rest = rest[i+len("UPDATE tasks"):]
+		rest = rest[i+len("update tasks"):]
 		end := strings.Index(rest, "`")
 		if end < 0 {
 			end = len(rest)
 		}
 		stmt := rest[:end]
-		if w := strings.Index(stmt, "WHERE"); w >= 0 {
+		if w := strings.Index(stmt, "where"); w >= 0 {
 			stmt = stmt[:w]
 		}
 		if strings.Contains(stmt, "phase = ") || strings.Contains(stmt, "phase=") {
@@ -65,9 +65,6 @@ func TestTaskPhaseWritesLiveInTerminal(t *testing.T) {
 		got := taskPhaseWritesPerFile(src)
 		total += got
 		allow := taskPhaseWriteAllow[name]
-		if name == "terminal.go" {
-			allow = got
-		}
 		if got != allow {
 			t.Errorf("%s 有 %d 条 UPDATE tasks 写 phase，允许 %d 条：终态/重排相位只能在 terminal.go 里写（新终态入口走 finishTxGuarded，不要手写列集合）", name, got, allow)
 		}
