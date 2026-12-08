@@ -2341,7 +2341,7 @@ type bareMountEntry struct {
 
 // bareMountSpec 是裸挂载的**唯一**事实来源。
 //
-// 为什么需要这张表：mux 上的 `/v1/auth/`、`/v1/devices` 这类注册不带方法——method 由
+// 为什么需要这张表：mux 上的 `/v1/auth/`、`/v1/keys/` 这类注册不带方法——method 由
 // handler 内部的 switch 决定，静态 AST 里根本看不到。spec 却必须写具体 method。于是
 // 「mux 的裸 pattern」与「spec 的 (method, path)」之间必须有一份人工维护的映射，而这份
 // 映射必须**可被机械验证**（每条都带 handler 源码里的字面量判据 + 反向不漏）。

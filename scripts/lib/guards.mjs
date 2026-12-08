@@ -31,6 +31,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-pr-comments.mjs", mode: "self-test", target: "check-pr-comments" },
 	{ script: "scripts/check-raw-fetch.mjs", mode: "self-test", target: "check-raw-fetch" },
 	{ script: "scripts/check-release-injection.mjs", mode: "self-test", target: "check-release-injection" },
+	{ script: "scripts/check-retired.mjs", mode: "self-test", target: "check-retired" },
 	{ script: "scripts/check-secrets.mjs", mode: "self-test", target: "check-secrets" },
 	{ script: "scripts/check-tailwind-css.mjs", mode: "self-test", target: "check-tailwind" },
 	{ script: "scripts/check-test-discipline.mjs", mode: "self-test", target: "check-test-discipline" },

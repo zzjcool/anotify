@@ -12,7 +12,7 @@
  * 判据（全部纯函数，可 --self-test 自证红/绿两侧）
  *   a. 源码里引用的每个 key，必须在 4 份 locale 里都存在（逐语言报缺，带 文件:行）。
  *   b. 4 份 locale 的 key 集合必须两两相等（报每个语言的差集；未被引用的 key 也算）。
- *   c. 没有被任何源码引用的 key **只 warn 不失败**，并打印数量（多半是死词条，可清理）。
+ *   c. 死词条（无引用）是单向天花板棘轮（#961）：超 UNREFERENCED_MAX 即红，收缩后用 --update 下调；动态拼接前缀覆盖的键算已引用。
  *   d. 反假绿：打印 解析文件数 / key 总数 / 引用点总数，且三者都有下限（见 FLOORS）；
  *      解析出 0 个 key 或 0 个引用点一律红 —— 「绿」与「没检查」不能同形。
  *   e. 解析必须 fail-loud：locale YAML 里出现本脚本不认识的语法 → 退出码 2，
@@ -63,6 +63,7 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { runsAsMain } from "./lib/direct-run.mjs";
 
@@ -86,6 +87,8 @@ const FLOORS = {
 	keys: 2142,
 	refs: 1861,
 };
+
+export const UNREFERENCED_MAX = 634;
 
 /** 扁平 key 的字面量形状：至少一个点（locale 顶层全是映射，扁平后必带点）。 */
 const KEY_LIKE = /^[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$/;
@@ -497,6 +500,7 @@ export function analyze({
 	loose = [],
 	files = 0,
 	floors = FLOORS,
+	unreferencedMax = UNREFERENCED_MAX,
 	localeDir = "web-src/locales",
 }) {
 	const langs = Object.keys(locales);
@@ -549,14 +553,20 @@ export function analyze({
 		});
 	}
 
-	// ③ 未被引用的 key：只 warn。
-	const unreferenced = sortedUnion.filter((k) => !refsByKey.has(k));
-	if (unreferenced.length) {
+	const dynamicPrefixes = [...new Set(dynamic.map((d) => d.prefix).filter(Boolean))];
+	const unreferenced = sortedUnion.filter((k) => !refsByKey.has(k) && !dynamicPrefixes.some((p) => k.startsWith(p)));
+	const dynamicKeys = sortedUnion.filter((k) => !refsByKey.has(k) && dynamicPrefixes.some((p) => k.startsWith(p)));
+	const deadList = `${unreferenced.slice(0, 12).join(", ")}${unreferenced.length > 12 ? " …" : ""}`;
+	if (unreferenced.length > unreferencedMax) {
+		failures.push({
+			rule: "unreferenced-grew",
+			at: "scripts/check-i18n-keys.mjs",
+			message: `死词条 ${unreferenced.length} 个 > 上限 ${unreferencedMax}（合法出路：删掉词条、补上字面量引用点，或让它落在某个动态拼接前缀下 —— 已按 ${dynamicPrefixes.length} 个动态前缀算过 ${dynamicKeys.length} 个键）：${deadList}`,
+		});
+	} else if (unreferenced.length < unreferencedMax) {
 		warns.push({
 			rule: "unreferenced",
-			message: `${unreferenced.length} 个 key 没有被任何模板/源码引用（可清理，不阻塞构建）：${unreferenced
-				.slice(0, 12)
-				.join(", ")}${unreferenced.length > 12 ? " …" : ""}`,
+			message: `死词条 ${unreferenced.length} 个 < 上限 ${unreferencedMax}（没有模板/源码引用）：可跑 --update 把上限压到 ${unreferenced.length}；${deadList}`,
 		});
 	}
 
@@ -600,6 +610,9 @@ export function analyze({
 		dynamic: dynamic.length,
 		loose: loose.length,
 		unreferenced: unreferenced.length,
+		unreferencedMax,
+		dynamicPrefixes: dynamicPrefixes.length,
+		dynamicCoveredKeys: dynamicKeys.length,
 	};
 	for (const [name, floor] of Object.entries(floors)) {
 		const got = counts[name] ?? 0;
@@ -641,14 +654,7 @@ async function collectSources(srcRoot, staticRoot) {
 	return files;
 }
 
-async function main() {
-	const srcRoot = path.resolve(argOf("src", "web-src"));
-	const staticRoot = path.resolve(argOf("static", STATIC_JSDIR));
-	const repoRoot = process.cwd();
-	const display = (p) => {
-		const rel = path.relative(repoRoot, p);
-		return rel === "" || rel.startsWith("..") ? p : rel;
-	};
+async function measureRepo(srcRoot, staticRoot, display) {
 
 	const locales = {};
 	for (const lang of LANGS) {
@@ -693,6 +699,53 @@ async function main() {
 		files: files.length,
 		localeDir: display(path.join(srcRoot, "locales")),
 	});
+	return res;
+}
+
+function rootsFromArgv() {
+	const repoRoot = process.cwd();
+	return {
+		srcRoot: path.resolve(argOf("src", "web-src")),
+		staticRoot: path.resolve(argOf("static", STATIC_JSDIR)),
+		display: (p) => {
+			const rel = path.relative(repoRoot, p);
+			return rel === "" || rel.startsWith("..") ? p : rel;
+		},
+	};
+}
+
+async function updateCap() {
+	const { srcRoot, staticRoot, display } = rootsFromArgv();
+	const res = await measureRepo(srcRoot, staticRoot, display);
+	if (!res.ok) {
+		console.error(`❌ 当前就有 ${res.failures.length} 处 i18n 违规，先修完再 --update（坏掉的实测不值得写进常量行）`);
+		for (const f of res.failures.slice(0, 10)) console.error(`   ${f.at}  [${f.rule}] ${f.message}`);
+		return 1;
+	}
+	const actual = res.counts.unreferenced;
+	if (actual > UNREFERENCED_MAX) {
+		console.error(`❌ 死词条 ${actual} 个 > 上限 ${UNREFERENCED_MAX}：先删词条，别抬上限`);
+		return 1;
+	}
+	if (actual === UNREFERENCED_MAX) {
+		console.log(`✅ 死词条上限已等于实测 ${UNREFERENCED_MAX}，无需收紧`);
+		return 0;
+	}
+	const self = fileURLToPath(import.meta.url);
+	const text = await fs.readFile(self, "utf8");
+	const re = /^export const UNREFERENCED_MAX = \d+;$/m;
+	if (!re.test(text)) {
+		console.error("✗ 找不到 UNREFERENCED_MAX 常量行，拒绝改写");
+		return 2;
+	}
+	await fs.writeFile(self, text.replace(re, `export const UNREFERENCED_MAX = ${actual};`));
+	console.log(`✅ 死词条上限 ${UNREFERENCED_MAX} → ${actual}`);
+	return 0;
+}
+
+async function main() {
+	const { srcRoot, staticRoot, display } = rootsFromArgv();
+	const res = await measureRepo(srcRoot, staticRoot, display);
 	const c = res.counts;
 	console.log(
 		`解析 ${c.files} 个源文件 / ${c.langs} 份 locale / ${c.keys} 个 key / ${c.refs} 个 key 引用点` +
@@ -714,7 +767,7 @@ async function main() {
 	}
 	console.log(
 		`✅ i18n 键守卫：${c.langs} 份 locale 键集合一致，${c.refs} 个引用点全部有词条` +
-			`（${c.unreferenced} 个未被引用的 key 仅告警）`,
+			`（死词条 ${c.unreferenced} ≤ 上限 ${c.unreferencedMax}）`,
 	);
 }
 
@@ -725,6 +778,7 @@ function fixtureLocale(text) {
 
 const YAML_ABC = "a:\n  b: 乙\n  c: 丙\n";
 const YAML_AB = "a:\n  b: 乙\n";
+const YAML_ABCD = "a:\n  b: 乙\n  c: 丙\n  d: 丁\n";
 
 export async function selfTest() {
 	let failed = 0;
@@ -791,12 +845,60 @@ export async function selfTest() {
 			},
 		},
 		{
-			name: "green: 未引用的 key 只 warn 不失败",
+			name: "green: 死词条低于上限 ⇒ 只提示收紧，不失败",
 			run: () => {
 				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_ABC)]));
 				const refs = [{ file: "f.html", line: 1, key: "a.b", form: 't("...")' }];
-				const res = analyze({ locales, refs, files: 1, floors: { files: 1, keys: 1, refs: 1 } });
+				const res = analyze({ locales, refs, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 2 });
 				return res.ok && res.counts.unreferenced === 1 && res.warns.some((w) => w.rule === "unreferenced");
+			},
+		},
+		{
+			name: "red: 死词条超上限（新增死词条即红）",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_ABCD)]));
+				const refs = [{ file: "f.html", line: 1, key: "a.b", form: 't("...")' }];
+				const res = analyze({ locales, refs, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 1 });
+				return !res.ok && res.failures.some((f) => f.rule === "unreferenced-grew" && f.message.includes("a.c"));
+			},
+		},
+		{
+			name: "green: 死词条恰好等于上限 ⇒ 不红也不提示",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_ABC)]));
+				const refs = [{ file: "f.html", line: 1, key: "a.b", form: 't("...")' }];
+				const res = analyze({ locales, refs, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 1 });
+				return res.ok && !res.warns.some((w) => w.rule === "unreferenced");
+			},
+		},
+		{
+			name: "green: 动态前缀覆盖的键算已引用（往活前缀家族加键不判红）",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_ABCD)]));
+				const refs = [{ file: "f.html", line: 1, key: "a.b", form: 't("...")' }];
+				const dynamic = [{ file: "f.html", line: 1, raw: '"a." + x', prefix: "a.", form: "t(...)" }];
+				const res = analyze({ locales, refs, dynamic, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 0 });
+				return res.ok && res.counts.unreferenced === 0 && res.counts.dynamicCoveredKeys === 2;
+			},
+		},
+		{
+			name: "red: 动态前缀覆盖不到的死词条仍然计入棘轮",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale("a:\n  b: 乙\nz:\n  q: 未用\n")]));
+				const refs = [{ file: "f.html", line: 1, key: "a.b", form: 't("...")' }];
+				const dynamic = [{ file: "f.html", line: 1, raw: '"a." + x', prefix: "a.", form: "t(...)" }];
+				const res = analyze({ locales, refs, dynamic, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 0 });
+				return !res.ok && res.failures.some((f) => f.rule === "unreferenced-grew" && f.message.includes("z.q"));
+			},
+		},
+		{
+			name: "red: 无前缀的动态引用（t(k)）覆盖不到任何键 ⇒ 死词条照旧计入",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_ABCD)]));
+				const refs = [{ file: "f.html", line: 1, key: "a.b", form: 't("...")' }];
+				const dynamic = [{ file: "f.html", line: 1, raw: "k", prefix: null, form: "t(...)" }];
+				const res = analyze({ locales, refs, dynamic, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 1 });
+				return !res.ok && res.counts.unreferenced === 2;
 			},
 		},
 		{
@@ -946,15 +1048,22 @@ function throwsParseError(fn) {
 
 const isDirectRun = runsAsMain(import.meta.url);
 if (isDirectRun) {
-	const USAGE = "用法：node scripts/check-i18n-keys.mjs [--src=web-src] [--static=web] [--self-test]";
-	const known = (a) => a === "--self-test" || a.startsWith("--src=") || a.startsWith("--static=");
+	const USAGE = "用法：node scripts/check-i18n-keys.mjs [--src=web-src] [--static=web] [--self-test] [--update]";
+	const known = (a) => a === "--self-test" || a === "--update" || a.startsWith("--src=") || a.startsWith("--static=");
 	const unknown = process.argv.slice(2).filter((a) => !known(a));
 	if (unknown.length) {
 		console.error(`✗ check-i18n-keys：不认识的参数 ${unknown.join(" ")}`);
 		console.error(USAGE);
 		process.exit(2);
 	}
-	if (process.argv.includes("--self-test")) {
+	if (process.argv.includes("--update")) {
+		updateCap()
+			.then((code) => process.exit(code))
+			.catch((e) => {
+				console.error(e);
+				process.exit(2);
+			});
+	} else if (process.argv.includes("--self-test")) {
 		selfTest()
 			.then((passed) => process.exit(passed ? 0 : 1))
 			.catch((e) => {
