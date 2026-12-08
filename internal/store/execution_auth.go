@@ -718,14 +718,11 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 			  WHERE id = ?`, maxAttempts, taskID); uerr != nil {
 				return fmt.Errorf("grant lease %s: clear assignment: %w", taskID, uerr)
 			}
-			if ok, ferr := d.finishTxGuarded(ctx, ex.tx, taskID, TaskPending, TaskAbandoned, "", nil, now); ferr != nil {
+			if ok, ferr := finishTxGuarded(ctx, ex, FinishInput{TaskID: taskID, FromPhase: TaskPending,
+				Phase: TaskAbandoned, Reason: protocol.ReasonMaxAttemptsExceeded, Now: now}); ferr != nil {
 				return ferr
 			} else if !ok {
 				return fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, taskID)
-			}
-			if _, err := ex.execContext(ctx,
-				`UPDATE tasks SET error = ? WHERE id = ?`, protocol.ReasonMaxAttemptsExceeded, taskID); err != nil {
-				return fmt.Errorf("grant lease %s: write reason: %w", taskID, err)
 			}
 			if err := ex.commit(); err != nil {
 				return err
@@ -1213,7 +1210,13 @@ func (d *DB) completeTaskAuthorized(ctx context.Context, auth NodeAuthorization,
 				return fmt.Errorf("record result ref: %w", err)
 			}
 		}
-		ok, err := d.finishTxGuarded(ctx, ex.tx, taskID, TaskRunning, result.Phase, result.Summary, result.Artifacts, now)
+		ok, err := finishTxGuarded(ctx, ex, FinishInput{
+			TaskID: taskID, FromPhase: TaskRunning, Phase: result.Phase, Summary: result.Summary,
+			Artifacts: result.Artifacts, Reason: normalizeTaskError(result), Now: now,
+			// 结果到达 = 子进程已退出：这是**当前** attempt 的物理回收事实，只还它自己那一格。
+			Reap: &FinishReap{Attempt: attempt, NodeID: auth.NodeID, InstanceID: instanceID, LeaseID: leaseID,
+				AttemptPhase: result.Phase, ErrMsg: normalizeTaskError(result), Reason: ReclaimReasonResult},
+		})
 		if err != nil {
 			return err
 		}
@@ -1221,18 +1224,8 @@ func (d *DB) completeTaskAuthorized(ctx context.Context, auth NodeAuthorization,
 			return fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, taskID)
 		}
 		if _, err := ex.execContext(ctx,
-			`UPDATE tasks SET reported = 1, error = ?, result_json = ?, started_at = COALESCE(?,started_at), finished_at = ?, result_accepted_at = COALESCE(result_accepted_at, ?) WHERE id = ?`, normalizeTaskError(result), string(resultJSON), startedAt, finishedAt, now, taskID); err != nil {
+			`UPDATE tasks SET reported = 1, result_json = ?, started_at = COALESCE(?,started_at), finished_at = ?, result_accepted_at = COALESCE(result_accepted_at, ?) WHERE id = ?`, string(resultJSON), startedAt, finishedAt, now, taskID); err != nil {
 			return fmt.Errorf("complete task %s: write result: %w", taskID, err)
-		}
-
-		// 正常 result 到达 = 子进程已退出：给**当前** attempt 落 reaped 事实，并只释放它
-		// 自己绑定的那个槽。旧 attempt 的槽属于另一条绑定（另一个槽/另一个进程），不动。
-		if _, aerr := finishAttemptOn(ctx, ex, taskID, attempt, result.Phase,
-			normalizeTaskError(result), now, ReclaimReasonResult, true); aerr != nil && !errors.Is(aerr, ErrNotFound) {
-			return fmt.Errorf("complete task %s: %w", taskID, aerr)
-		}
-		if _, rerr := releaseSlotBindingOn(ctx, ex, auth.NodeID, instanceID, taskID, attempt, now); rerr != nil {
-			return fmt.Errorf("complete task %s: %w", taskID, rerr)
 		}
 		return nil
 	})
@@ -1330,20 +1323,17 @@ func (d *DB) AckCancelAuthorized(ctx context.Context, auth NodeAuthorization,
 				reason = protocol.ReasonAbandonedByUser
 			}
 			finalPhase := cancelPhase(stopIntent, reason)
-			ok, ferr := d.finishTxGuarded(ctx, ex.tx, in.TaskID, TaskRunning, finalPhase, "", nil, now)
+			ok, ferr := finishTxGuarded(ctx, ex, FinishInput{
+				TaskID: in.TaskID, FromPhase: TaskRunning, Phase: finalPhase, Reason: reason, Now: now,
+				// processGroupReaped 就是「这一格可以还了」的物理证据（D-I8）。
+				Reap: &FinishReap{Attempt: in.Attempt, NodeID: row.NodeID, InstanceID: row.InstanceID,
+					LeaseID: row.LeaseID, AttemptPhase: finalPhase, ErrMsg: reason, Reason: ReclaimReasonCancelAck},
+			})
 			if ferr != nil {
 				return ferr
 			}
 			if !ok {
 				return fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, in.TaskID)
-			}
-			if _, werr := ex.execContext(ctx,
-				`UPDATE tasks SET error = ? WHERE id = ?`, reason, in.TaskID); werr != nil {
-				return fmt.Errorf("ack cancel %s: write reason: %w", in.TaskID, werr)
-			}
-			if rerr := reapAttemptForTaskTx(ctx, ex.tx, in.TaskID, in.Attempt, finalPhase, reason,
-				row.NodeID, row.InstanceID, now, ReclaimReasonCancelAck); rerr != nil {
-				return fmt.Errorf("ack cancel %s: %w", in.TaskID, rerr)
 			}
 			if err := ex.commit(); err != nil {
 				return err
@@ -1359,8 +1349,8 @@ func (d *DB) AckCancelAuthorized(ctx context.Context, auth NodeAuthorization,
 		// 历史/已重排/已终结/节点主动停掉：只按**精确历史绑定**写 reaped 事实并释放它自己的槽。
 		// 不能用 finishAttemptOn：它会把历史行的失败事实（phase/error/finished_at）重写成空 error；
 		// reapAttemptOn 的 `reaped_at IS NULL` CAS 保证重复 ACK 一行都不改。
-		if _, rerr := reapAttemptOn(ctx, ex, in.TaskID, in.Attempt, row.NodeID, row.LeaseID,
-			row.InstanceID, now, ReclaimReasonCancelAck); rerr != nil {
+		if _, rerr := reapAndReleaseSlotOn(ctx, ex, slotBinding{NodeID: row.NodeID, InstanceID: row.InstanceID,
+			TaskID: in.TaskID, Attempt: in.Attempt, LeaseID: row.LeaseID}, now, ReclaimReasonCancelAck); rerr != nil {
 			return fmt.Errorf("ack cancel %s: %w", in.TaskID, rerr)
 		}
 		return nil

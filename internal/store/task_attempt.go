@@ -393,10 +393,7 @@ func insertTaskAttemptOn(ctx context.Context, ex queryExec, a *TaskAttempt) erro
 	return nil
 }
 
-// finishAttemptOn 写 attempt 级诊断（phase/error/finished_at），可选同时落 reaped 事实。
-//
-// reaped=true 时按该 attempt 自己绑定的 (node, instance, task, attempt) 精确释放槽位：
-// 旧 attempt 的回收只清它自己那一个槽，绝不碰同一任务的另一个 attempt 的占用。
+// finishAttemptOn 写 attempt 级诊断（phase/error/finished_at）；reaped=true 时同事务写回收事实并还槽。
 func finishAttemptOn(ctx context.Context, ex queryExec, taskID string, attempt int,
 	phase, errMsg string, now int64, reason string, reaped bool) (bool, error) {
 	row, err := getTaskAttemptOn(ctx, ex, taskID, attempt)
@@ -419,15 +416,9 @@ func finishAttemptOn(ctx context.Context, ex queryExec, taskID string, attempt i
 		return false, err
 	}
 	q := `UPDATE task_attempts
-          SET phase = ?, error = ?, finished_at = CASE WHEN result_json = '' THEN COALESCE(finished_at, ?) ELSE finished_at END, artifacts = ?`
-	args := []any{phase, errMsg, now, string(manifestJSON)}
-	if reaped {
-		q += `, reaped_at = ?, reclaim_reason = ?`
-		args = append(args, now, reason)
-	}
-	q += ` WHERE task_id = ? AND attempt = ?`
-	args = append(args, taskID, attempt)
-	res, err := ex.execContext(ctx, q, args...)
+          SET phase = ?, error = ?, finished_at = CASE WHEN result_json = '' THEN COALESCE(finished_at, ?) ELSE finished_at END, artifacts = ?
+          WHERE task_id = ? AND attempt = ?`
+	res, err := ex.execContext(ctx, q, phase, errMsg, now, string(manifestJSON), taskID, attempt)
 	if err != nil {
 		return false, fmt.Errorf("finish task attempt %s/%d: %w", taskID, attempt, err)
 	}
@@ -436,20 +427,18 @@ func finishAttemptOn(ctx context.Context, ex queryExec, taskID string, attempt i
 		return false, fmt.Errorf("finish task attempt %s/%d rows: %w", taskID, attempt, err)
 	}
 	if reaped {
-		if _, rerr := releaseSlotBindingOn(ctx, ex, row.NodeID, row.InstanceID, taskID, attempt, now); rerr != nil {
+		b := slotBinding{NodeID: row.NodeID, InstanceID: row.InstanceID, TaskID: taskID, Attempt: attempt, LeaseID: row.LeaseID}
+		if _, rerr := reapAndReleaseSlotOn(ctx, ex, b, now, reason); rerr != nil {
 			return false, rerr
 		}
 	}
 	return n > 0, nil
 }
 
-// reapAttemptOn 是「记录 reaped 事实 + 精确释放该 attempt 的槽」的唯一核心。
-//
-// nodeID/leaseID/instanceID 非空时逐一核对历史绑定（对不上 = ErrLeaseMismatch）：
-// 旧 attempt 的授权可以已过期/已撤销，但「是哪一个绑定」必须证明。
-// 已 reaped 的 attempt 是幂等的（返回 false, nil）。
-func reapAttemptOn(ctx context.Context, ex queryExec, taskID string, attempt int,
-	nodeID, leaseID, instanceID string, now int64, reason string) (bool, error) {
+// reapAttemptOn 只写 reaped 事实：绑定核对失败 → ErrLeaseMismatch，已 reaped → 幂等 (false, nil)。
+// 还槽是它的调用方 reapAndReleaseSlotOn 的一部分（同一个判断点，不允许只有一半）。
+func reapAttemptOn(ctx context.Context, ex queryExec, b slotBinding, now int64, reason string) (bool, error) {
+	taskID, attempt := b.TaskID, b.Attempt
 	row, err := getTaskAttemptOn(ctx, ex, taskID, attempt)
 	if errors.Is(err, ErrNotFound) {
 		return false, ErrNotFound
@@ -457,20 +446,19 @@ func reapAttemptOn(ctx context.Context, ex queryExec, taskID string, attempt int
 	if err != nil {
 		return false, err
 	}
-	if nodeID != "" && row.NodeID != nodeID {
+	if b.NodeID != "" && row.NodeID != b.NodeID {
 		return false, fmt.Errorf("%w: attempt %s/%d 归节点 %s，不是 %s",
-			ErrLeaseMismatch, taskID, attempt, row.NodeID, nodeID)
+			ErrLeaseMismatch, taskID, attempt, row.NodeID, b.NodeID)
 	}
-	if leaseID != "" && row.LeaseID != leaseID {
+	if b.LeaseID != "" && row.LeaseID != b.LeaseID {
 		return false, fmt.Errorf("%w: attempt %s/%d 的 lease %s != %s",
-			ErrLeaseMismatch, taskID, attempt, row.LeaseID, leaseID)
+			ErrLeaseMismatch, taskID, attempt, row.LeaseID, b.LeaseID)
 	}
-	if instanceID != "" && row.InstanceID != instanceID {
+	if b.InstanceID != "" && row.InstanceID != b.InstanceID {
 		return false, fmt.Errorf("%w: attempt %s/%d 的实例 %s != %s",
-			ErrLeaseMismatch, taskID, attempt, row.InstanceID, instanceID)
+			ErrLeaseMismatch, taskID, attempt, row.InstanceID, b.InstanceID)
 	}
 	if row.ReapedAt != nil {
-		// 重复 ACK 幂等：不重复写事实，也不报错（槽已经在第一次回收里清过）。
 		return false, nil
 	}
 	res, err := ex.execContext(ctx,
@@ -485,9 +473,6 @@ func reapAttemptOn(ctx context.Context, ex queryExec, taskID string, attempt int
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("reap task attempt %s/%d rows: %w", taskID, attempt, err)
-	}
-	if _, rerr := releaseSlotBindingOn(ctx, ex, row.NodeID, row.InstanceID, taskID, attempt, now); rerr != nil {
-		return false, rerr
 	}
 	return n > 0, nil
 }
@@ -559,8 +544,8 @@ func (d *DB) ReapSupersededResultAuthorized(ctx context.Context, auth NodeAuthor
 			retv0 = false
 			return nil
 		}
-		reaped, err := reapAttemptOn(ctx, ex, taskID, attempt, row.NodeID, row.LeaseID, row.InstanceID,
-			now, ReclaimReasonSupersededResult)
+		reaped, err := reapAndReleaseSlotOn(ctx, ex, slotBinding{NodeID: row.NodeID, InstanceID: row.InstanceID,
+			TaskID: taskID, Attempt: attempt, LeaseID: row.LeaseID}, now, ReclaimReasonSupersededResult)
 		if err != nil {
 			return err
 		}
@@ -644,7 +629,8 @@ func (d *DB) ReapTaskAttempt(ctx context.Context, in ReapedInputs) (bool, error)
 				ErrLeaseMismatch, in.TaskID, in.Attempt, row.InstanceID, in.InstanceID)
 		}
 
-		reaped, err := reapAttemptOn(ctx, ex, in.TaskID, in.Attempt, in.NodeID, in.LeaseID, in.InstanceID, now, reason)
+		reaped, err := reapAndReleaseSlotOn(ctx, ex, slotBinding{NodeID: in.NodeID, InstanceID: in.InstanceID,
+			TaskID: in.TaskID, Attempt: in.Attempt, LeaseID: in.LeaseID}, now, reason)
 		if err != nil {
 			return err
 		}
