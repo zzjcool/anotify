@@ -206,13 +206,14 @@ func (a *sourceAPI) createYAML(w http.ResponseWriter, r *http.Request) {
 	}
 	// 源的 metadata 没有额外可写键（不像能力有 version）：白名单就是 name/displayName
 	// + 位置生效的 namespace（POST 不带 resourceVersion）。
-	res, err := yamldoc.Decode(text, writeDocShape(r, reflect.TypeOf(srcSpecDoc{})))
+	allowed := writeMetaAllowList(r)
+	res, err := yamldoc.Decode(text, writeDocShape(reflect.TypeOf(srcSpecDoc{}), allowed))
 	if err != nil {
 		writeYAMLError(w, err)
 		return
 	}
 	var spec srcSpecDoc
-	meta, err := decodeWriteEnvelopeBytes(r, res.JSON, kindSourceDoc, &spec)
+	meta, err := decodeWriteEnvelopeBytes(res.JSON, kindSourceDoc, &spec, allowed)
 	if err != nil {
 		writeAPIError(w, err)
 		return
