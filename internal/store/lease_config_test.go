@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -27,12 +26,12 @@ func TestLeaseTTLAppliesToGrantAndRenew(t *testing.T) {
 	task := v4Task(t, db, nsID, c, "tr_lease_ttl", "")
 	leaseID, _, attempt := v4Grant(t, db, task.ID, node.ID, "asg-ttl")
 	running := v4MustPhase(t, db, nsID, task.ID, TaskRunning)
-	want := now + int64(protocol.DefaultLeaseTTL/time.Second)
+	want := now + protocol.Seconds(protocol.DefaultLeaseTTL)
 	if running.LeaseUntil == nil || *running.LeaseUntil < want-2 || *running.LeaseUntil > want+2 {
 		t.Fatalf("grant 的 lease_until = %v，want ≈%d（now+180s）", running.LeaseUntil, want)
 	}
 
-	ttl := int64(protocol.DefaultLeaseTTL / time.Second)
+	ttl := protocol.Seconds(protocol.DefaultLeaseTTL)
 	renewAt := now + ttl - 60
 	renewed, err := db.RenewLeaseAuthorized(ctx, v4Auth(t, db, node.ID), task.ID, attempt, leaseID, renewAt)
 	if err != nil {
