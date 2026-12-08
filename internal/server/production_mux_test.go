@@ -70,12 +70,12 @@ func newProductionAppWithConfig(t *testing.T, mutate func(*Config)) *App {
 	//  ② app.WaitBackground()：等它们真的返回。cancel 只是信号 —— 采样可能正好在
 	//     `OldestPendingCreatedAt` 的查询里，此时立刻 db.Close() 就会拿到
 	//     `oldest pending: sql: database is closed`（postclose 护栏捕获的就是这一条）；
-	//  ③ closeDBForTempDir：关库 + 三条确定性判据（InUse==0 / OpenConnections==0 /
+	//  ③ postCloseGuard.CloseForTempDir：关库 + 三条确定性判据（InUse==0 / OpenConnections==0 /
 	//     无 -wal|-shm 残留），命中即把「收尾竞态」上报成确定性失败。
 	t.Cleanup(func() {
 		cancel()
 		app.WaitBackground()
-		closeDBForTempDir(t, app.DB, dir)
+		postCloseGuard.CloseForTempDir(t, app.DB, dir)
 	})
 	return app
 }
@@ -85,7 +85,7 @@ func newProductionAppWithConfig(t *testing.T, mutate func(*Config)) *App {
 //
 // 为什么是确定性单测而不是整机用例：整机里「后台写者是否还在跑」只能在竞态窗口里
 // 观测（偶发红）；而 App 的 seam 本身可以被确定性地钉住 —— 夹具 newProductionAppForTest
-// 的关停顺序（cancel → WaitBackground → closeDBForTempDir）就是靠它把 db.Close()
+// 的关停顺序（cancel → WaitBackground → postCloseGuard.CloseForTempDir）就是靠它把 db.Close()
 // 排在背压采样之后（#259 / #340 r3）。
 func TestAppWaitBackgroundWaitsForTrackedGoroutines(t *testing.T) {
 	app := &App{}

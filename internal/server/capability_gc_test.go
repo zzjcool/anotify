@@ -267,6 +267,16 @@ func TestCapabilityGCBatchesUntilNothingLeft(t *testing.T) {
 	}
 }
 
+func TestCapabilityGCBudgetComesFromStore(t *testing.T) {
+	db, _ := newCapabilityGCTestDB(t)
+	gc := newQuietCapabilityGC(db)
+	budget := store.DefaultRetentionBudget()
+	if gc.batch != budget.Batch || gc.maxBatches != budget.Batches {
+		t.Fatalf("驱动预算 = (%d, %d), want (%d, %d)（与 store 的批式清理同一份口径）",
+			gc.batch, gc.maxBatches, budget.Batch, budget.Batches)
+	}
+}
+
 // TestCapabilityGCStopsAtBatchBudget：单轮预算用尽就收手，剩下的留给下一轮。
 //
 // 这条钉住的是**写锁上限**：purge 是全表扫 + 写锁，「宁可少删」是刻意的设计取舍。
@@ -321,7 +331,7 @@ func TestCapabilityGCRunOnceWrapsStoreError(t *testing.T) {
 //  2. NewApp 把周期设成 1s（默认 3600s，测试里不能等）；
 //  3. 轮询到那行**真的消失** —— 这证明 mux 里的 `if cfg.CapabilityGCInterval() > 0`
 //     分支不是死代码（没接线的话这里会等到超时）；
-//  4. 再按硬要求的关停顺序 cancel → WaitBackground → closeDBForTempDir：
+//  4. 再按硬要求的关停顺序 cancel → WaitBackground → postCloseGuard.CloseForTempDir：
 //     若循环没走 runBackgroundLoop，WaitBackground 会提前放行，关库就会与一轮回收
 //     并发（postclose 护栏会把 `sql: database is closed` 变成确定性红）。
 func TestCapabilityGCWiredByNewApp(t *testing.T) {
@@ -350,10 +360,10 @@ func TestCapabilityGCWiredByNewApp(t *testing.T) {
 		cancel()
 		app.WaitBackground()
 		// 回收事务提交后，连接归还到池可能比 `WaitBackground` 晚一拍（曾以 1/5 概率
-		// 撞到 closeDBForTempDir 的「关库前无在用连接」断言）。这里用**条件等待**而不是
+		// 撞到 postCloseGuard.CloseForTempDir 的「关库前无在用连接」断言）。这里用**条件等待**而不是
 		// 固定 sleep：真泄漏时 5s 后仍然失败，断言强度不变；只是不再赌时序。
 		waitUntil(t, "后台回收归还 DB 连接", func() bool { return app.DB.Stats().InUse == 0 }, 5*time.Second)
-		closeDBForTempDir(t, app.DB, dir)
+		postCloseGuard.CloseForTempDir(t, app.DB, dir)
 	}()
 
 	// 等后台 GC 真的把 tombstone 回收掉：用同包的 `waitUntil` 轮询（条件等待 +

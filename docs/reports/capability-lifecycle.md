@@ -1,6 +1,7 @@
 > **历史快照**：本文件是当时的交付记录，不随代码演进；行为以代码、测试与 `docs/contracts/` 为准。
 
 <!-- snapshot-doc: 2026-11-18 #432 交付时的定格数字（make ci / e2e 的真实输出），复算命令见 §8 -->
+<!-- frozen-doc: #970 把 scripts/migrations/capability-lifecycle.sql 删掉了，下面 §1.5 / §2.2 / §6 对它的引用是当时的记录 -->
 # 能力启停 + 手动测试（#432）交付报告
 
 > 分支 `feat/cap-lifecycle` · 基线 `origin/main` `2c115020` · 设计真源

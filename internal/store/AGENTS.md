@@ -1,14 +1,16 @@
 # store · 模块约定
 
-as_of: 2026-11-16 · area: store · 门禁: `go test ./internal/store/... -count=1`
+as_of: 2026-12-08 · area: store · 门禁: `go test ./internal/store/... -count=1`
 
 ## 1. 边界
 
 - **负责**：SQLite 访问（事实的唯一落地）、`schema.sql` + 迁移、ID 铸造、keyset 分页、统计/保留期查询。
 - **不负责**：HTTP/WS/装配（`internal/server`、`internal/ws`）、执行（`cmd/anode`）。
-- **依赖白名单**：只允许 import 叶子纯逻辑包 —— `protocol` / `artifact` / `sourcespec` / `playbook` /
-  `route` / `source`。**不得** import `server` / `ws` / `lease` / `auth` / `api`
-  （分层倒挂 + import 循环）。
+- **依赖白名单**：只允许 import 叶子纯逻辑包 —— `artifact` / `playbook` / `protocol` / `sourcespec`。
+  真源是 `.anotify/modules.json` 的 store `importAllow` / `importDeny`（`imports_test.go` 与之对账，
+  覆盖非测试 import）：白名单外的一切本项目包都在 `importDeny` 里。`server` / `ws` / `lease` /
+  `auth` / `api` 是分层倒挂；`route` / `source` 反过来 import store，进白名单必然成环（#949 删了它们）。
+  `store_test` 外部测试包同时引 route/source 合法（`bench_test.go` 文件头）。
 
 ## 2. 改之前必读
 
@@ -63,12 +65,12 @@ go test ./internal/store/ -run 'Baseline|Migrate|Schema' -count=1    # 改了迁
   `PRAGMA user_version=4` 单独标记（`migrate.go` 的 `layoutFormatV4`）。**绝不补 marker 把老库当新库用**。
 - 老库会**明确报错**（`ErrUnsupportedFormat`），`Open` 不会自动删用户数据 ——
   `TestLegacyDatabaseRejected` 守着这条（连「数据还在」都断言了）。
-- 迁移块不幂等 → 重开库直接失败：`TestBaselineReopenIsIdempotent` 逐块比对 `schema_version` 行数。
-- SQLite 没有 `ADD COLUMN IF NOT EXISTS`：一个块只跑一次靠 `schema_version` 记账，重开幂等由
-  `TestBaselineReopenIsIdempotent` / `v4test.TestMigrationIdempotent` 守着。
+- 迁移块不幂等 → 重开库直接失败：`TestBaselineReopenIsIdempotent` 逐块比对 `schema_version` 行数；SQLite 没有 `ADD COLUMN IF NOT EXISTS`，一个块只跑一次靠同一张记账表，重开幂等另由 `v4test.TestMigrationIdempotent` 守着。
 - 改 baseline 的表/列/索引清单要同步 `schema_baseline_test.go`（`foreign_key_check` + `integrity_check` + 重开比对）。
 - 池放到 8 之后，历史注释里「单连接使 A 与 B 串行化」这类断言**已失效**（真实事故：并发首注册双 admin，
   见 `docs/history/issue-n1-body.md`）。看到这类注释不要信，按事务重新论证。
+- **`storetest.Guard.Wrap` 的 inner 必须是叶子 handler**（`slog.NewTextHandler(os.Stderr, …)`）：回指 `slog.Default()`/`prev.Handler()` 会经 `log` 包的 log→slog 桥绕回包装、抢同一把不可重入的 `log.Logger.mu` ⇒ 任何一条日志永久死锁
+  （#258，`internal/ws` 实测整包 15s 收尾超时；`Wrap` 遇到默认 handler 会换成叶子并记一条命中；`logger.With` 预绑的 attrs 是已知盲区）。
 
 ## 6. 上下游契约
 

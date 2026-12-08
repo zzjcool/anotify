@@ -133,7 +133,6 @@ func (c *CapabilityVersion) Artifact() artifact.Artifact {
 const capabilityColumns = `id, namespace_id, name, display_name, version, spec, digest,
 	fold_key, installed_from, resource_version, created_at`
 
-// CapabilityVisibility 声明一条 capability_versions 读法对软删行的可见性（#925；零值 = Live）。
 type CapabilityVisibility int
 
 const (
@@ -147,7 +146,6 @@ const (
 	capabilityDeletedPredicate = "deleted_at IS NOT NULL"
 )
 
-// capabilityVisibilitySQL 返回 vis 对应的 WHERE 片段（含前导 AND；IncludingDeleted 返回空串）。
 func capabilityVisibilitySQL(vis CapabilityVisibility) string {
 	switch vis {
 	case CapabilityIncludingDeleted:
@@ -604,12 +602,10 @@ func (d *DB) GetCapability(ctx context.Context, namespaceID, name string, versio
 	return getCapabilityOn(ctx, d, namespaceID, name, version, CapabilityLive)
 }
 
-// GetCapabilityForSnapshot 按 name + version 取安装时快照（#551：已卸成的实例仍要能导出它）。
 func (d *DB) GetCapabilityForSnapshot(ctx context.Context, namespaceID, name string, version int) (*CapabilityVersion, error) {
 	return getCapabilityOn(ctx, d, namespaceID, name, version, CapabilityIncludingDeleted)
 }
 
-// getCapabilityOn 是 (namespace, name, version) 的单行读法；多行软删历史见 capabilitySnapshotByVersionOn（playbook_restore.go）。
 func getCapabilityOn(ctx context.Context, ex queryExec, namespaceID, name string, version int, vis CapabilityVisibility) (*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
@@ -767,14 +763,23 @@ func (d *DB) SetCapabilityDisplayName(ctx context.Context, namespaceID, id, disp
 	})
 }
 
-// ListCapabilities 列出命名空间内全部能力定义（按 name、version 升序；空列表返回 []）。
+// getPinnedCapabilityByIDOn retains execution facts, even after logical deletion.
+// Callers must already own a real Task/attempt/deployment reference to this UID.
+func getPinnedCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string) (*CapabilityVersion, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
+	return scanCapabilityOn(ctx, ex, "SELECT "+capabilityColumns+" FROM capability_versions WHERE namespace_id = ? AND id = ?", namespaceID, id)
+}
+
+// ListCapabilities 列出命名空间内全部能力定义（与 ListCapabilitiesPage 同序：name 升序、同名内 version 降序；空列表返回 []）。
 func (d *DB) ListCapabilities(ctx context.Context, namespaceID string) ([]*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+capabilityColumns+` FROM capability_versions
-		 WHERE namespace_id = ? AND `+capabilityLivePredicate+` ORDER BY name, version`, namespaceID)
+		 WHERE namespace_id = ? AND `+capabilityLivePredicate+` ORDER BY name, version DESC`, namespaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list capabilities: %w", err)
 	}
@@ -814,10 +819,10 @@ func (d *DB) ListCapabilityVersionsByName(ctx context.Context, namespaceID, name
 }
 
 // ListCapabilitiesPage 是列表读取的 keyset 分页版（#377）：排序是**对外顺序**
-// name ASC、同名内 version DESC（与 handler 的 orderedCapabilityVersions 一致）。
+// name ASC、同名内 version DESC，与 ListCapabilities 同一口径（#977 之前两条路径相反）。
 //
-// 不能用 ListCapabilities 的 (name ASC, version ASC) 翻页再在 handler 里倒序：
-// 那样每页窗口和最终顺序对不上，页边界会同时丢行和重复行。`afterName == ""`
+// 翻页仍然必须在 SQL 里做：拿 ListCapabilities 的行在 Go 里切窗口再重排，
+// 每页窗口和最终顺序对不上，页边界会同时丢行和重复行。`afterName == ""`
 // 表示第一页；(namespace_id, name, version) 唯一，所以不需要额外的 id 破平局。
 func (d *DB) ListCapabilitiesPage(ctx context.Context, namespaceID, afterName string, afterVersion, limit int) ([]*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {

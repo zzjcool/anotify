@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 	"gopkg.in/yaml.v3"
 
+	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/route"
@@ -1515,8 +1516,8 @@ func TestCapabilityResourceYAMLFullSpec(t *testing.T) {
 	if n, ok := capObject(t, spec["lifecycle"], "lifecycle")["maxAttempts"].(int); !ok || n != 3 {
 		t.Fatalf("lifecycle.maxAttempts 应被 Normalize 补成 3，实际 %v", spec["lifecycle"])
 	}
-	if n, ok := capObject(t, spec["lifecycle"], "lifecycle")["resultTtlSec"].(int); !ok || n != 604800 {
-		t.Fatalf("lifecycle.resultTtlSec 应被 Normalize 补成 604800，实际 %v", spec["lifecycle"])
+	if n, ok := capObject(t, spec["lifecycle"], "lifecycle")["resultTtlSec"].(int); !ok || n != artifact.DefaultResultTTLSec {
+		t.Fatalf("lifecycle.resultTtlSec 应被 Normalize 补成 %d，实际 %v", artifact.DefaultResultTTLSec, spec["lifecycle"])
 	}
 	if n, ok := capObject(t, spec["concurrency"], "concurrency")["maxPerNode"].(int); !ok || n != 1 {
 		t.Fatalf("concurrency.maxPerNode 应被 Normalize 补成 1，实际 %v", spec["concurrency"])

@@ -52,13 +52,6 @@ func NewWithClock(db *store.DB, router *route.Router, now Clock) *Service {
 }
 
 // WithLogger 覆写源服务的日志出口（缺省 slog.Default）：回落告警只走这一个 slog。
-func (s *Service) WithLogger(log *slog.Logger) *Service {
-	if log != nil {
-		s.log = log
-	}
-	return s
-}
-
 // ConfigOf 是一次投递要用的配置视图：上限 / 签名口径 / secret 一次解析，调用方不再逐字段重解。
 func (s *Service) ConfigOf(src *store.Source) sourcespec.Config {
 	if src == nil {

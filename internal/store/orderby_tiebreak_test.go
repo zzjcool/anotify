@@ -2034,7 +2034,7 @@ func TestStoreOrderByTiebreak(t *testing.T) {
 	t.Run("变异：去掉 deleted_at IS NULL → 部分唯一索引失效，必须红", func(t *testing.T) {
 		// capability.go:557 靠部分唯一索引 idx_cap_live_name_ver 证明 (name, version) 在全表唯一；
 		// 一旦 WHERE 不再带谓词，已删能力的同 name/version 行会让 version 重新可重复。
-		cl := orderByRequireClause(t, clauses, "capability.go", "order by name, version")
+		cl := orderByRequireClause(t, clauses, "capability.go", "order by name, version desc")
 		if proof, _ := orderByJudge(cl, sch); proof.class == "" {
 			t.Fatalf("绿侧不成立：原始子句应当已由部分唯一索引证明（%s）", cl.clause)
 		}
