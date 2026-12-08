@@ -1,6 +1,6 @@
 # store · 模块约定
 
-as_of: 2026-11-16 · area: store · 门禁: `go test ./internal/store/... -count=1`
+as_of: 2026-12-08 · area: store · 门禁: `go test ./internal/store/... -count=1`
 
 ## 1. 边界
 
@@ -69,6 +69,8 @@ go test ./internal/store/ -run 'Baseline|Migrate|Schema' -count=1    # 改了迁
 - 改 baseline 的表/列/索引清单要同步 `schema_baseline_test.go`（`foreign_key_check` + `integrity_check` + 重开比对）。
 - 池放到 8 之后，历史注释里「单连接使 A 与 B 串行化」这类断言**已失效**（真实事故：并发首注册双 admin，
   见 `docs/history/issue-n1-body.md`）。看到这类注释不要信，按事务重新论证。
+- **`storetest.Guard.Wrap` 的 inner 必须是叶子 handler**（`slog.NewTextHandler(os.Stderr, …)`）：回指 `slog.Default()`/`prev.Handler()` 会经 `log` 包的 log→slog 桥绕回包装、抢同一把不可重入的 `log.Logger.mu` ⇒ 任何一条日志永久死锁
+  （#258，`internal/ws` 实测整包 15s 收尾超时；`Wrap` 遇到默认 handler 会换成叶子并记一条命中；`logger.With` 预绑的 attrs 是已知盲区）。
 
 ## 6. 上下游契约
 

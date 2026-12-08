@@ -37,14 +37,6 @@ func New(db *store.DB) *Router {
 	return &Router{db: db, now: func() int64 { return store.Now() }}
 }
 
-// NewWithClock 是显式时钟版（测试/回放用）。
-func NewWithClock(db *store.DB, now Clock) *Router {
-	if now == nil {
-		now = func() int64 { return store.Now() }
-	}
-	return &Router{db: db, now: now}
-}
-
 // DB 返回底层 store（编排层需要同一份连接）。
 func (r *Router) DB() *store.DB { return r.db }
 

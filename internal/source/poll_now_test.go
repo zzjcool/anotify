@@ -188,7 +188,7 @@ func TestPollOnceRefusesPrivateHostAtRuntime(t *testing.T) {
 	f := newFixture(t, fmt.Sprintf(strict, "https://rebind.example.test/feed"))
 	f.runs = NewPoller(f.db, f.svc, nil,
 		WithClock(func() time.Time { return f.now }),
-		WithResolver(func(context.Context, string) ([]net.IP, error) {
+		withResolver(func(context.Context, string) ([]net.IP, error) {
 			return []net.IP{net.ParseIP("127.0.0.1")}, nil
 		}))
 	ctx := context.Background()

@@ -772,19 +772,6 @@ type RecoveryCode struct {
 	UsedAt    sql.NullInt64
 }
 
-// CreateRecoveryCode 插入一条恢复码（仅存哈希）。
-func (d *DB) CreateRecoveryCode(c *RecoveryCode) error {
-	_, err := d.Exec(
-		`INSERT INTO recovery_codes (id, user_id, code_hash, prefix, created_at, used_at)
-		 VALUES (?,?,?,?,?,?)`,
-		c.ID, c.UserID, c.CodeHash, c.Prefix, c.CreatedAt, nullableInt64(c.UsedAt),
-	)
-	if err != nil {
-		return fmt.Errorf("create recovery code: %w", err)
-	}
-	return nil
-}
-
 // CreateRecoveryCodes 一次事务插入整批恢复码：要么全部进库，要么一个都没有（不留「明文已下发、库里没行」的半批）。
 func (d *DB) CreateRecoveryCodes(codes []*RecoveryCode) error {
 	ctx := context.Background()
@@ -900,16 +887,6 @@ func (d *DB) MarkRecoveryCodeUsed(id string, usedAt int64) (bool, error) {
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
-}
-
-// DeleteUnusedRecoveryCodesByUser 删除某用户全部未使用的恢复码（重新生成前作废旧集合）。
-func (d *DB) DeleteUnusedRecoveryCodesByUser(userID string) (int64, error) {
-	res, err := d.Exec(`DELETE FROM recovery_codes WHERE user_id = ? AND used_at IS NULL`, userID)
-	if err != nil {
-		return 0, fmt.Errorf("delete unused recovery codes: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	return n, nil
 }
 
 // CountUnusedRecoveryCodes 返回某用户未使用恢复码数量。

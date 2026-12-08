@@ -135,16 +135,6 @@ func (r *Resolved) SetBuiltin(name, value string) {
 	sort.Slice(r.Diags, func(i, j int) bool { return r.Diags[i].Name < r.Diags[j].Name })
 }
 
-// SourceOf 返回某个环境变量名的来源（诊断用；未注入返回空串）。
-func (r *Resolved) SourceOf(name string) string {
-	for _, d := range r.Diags {
-		if d.Name == name {
-			return d.Source
-		}
-	}
-	return ""
-}
-
 // Resolve 求出本次 attempt 的进程环境。
 //
 // 顺序是刻意固定的：HOME 先定（run.env 可能覆盖它），再落 run.env 的其它键，
@@ -333,21 +323,6 @@ func resolveFieldPathWithSource(fieldPath string, in Input) (string, string, err
 type missingField struct{ fieldPath string }
 
 func (m *missingField) Error() string { return m.fieldPath + ": 三层配置都没有这个值" }
-
-// IsMissingField 报告错误是否是「字段解析不出值」。
-func IsMissingField(err error) bool {
-	var m *missingField
-	return errors.As(err, &m)
-}
-
-// MissingFieldPath 返回缺失的 fieldPath（非缺失错误返回空串）。
-func MissingFieldPath(err error) string {
-	var m *missingField
-	if errors.As(err, &m) {
-		return m.fieldPath
-	}
-	return ""
-}
 
 // paramsForEnv 把 dispatch 参数转成 ANOTIFY_PARAM_* 的值。
 //
