@@ -224,8 +224,8 @@ const link = (page, params={
 },params));
 /* 源的编辑表单是共享组件（web/source-editor.js）：列表页与详情页共用同一份 DOM/逻辑。
    这里只做适配 —— 打开时把整份资源与已加载的能力列表交给它，保存成功后刷新本页列表。 */
-const openEditor = (src) => {
-  const restore = A.focusAfterRender($("src-list"));
+const openEditor = (src, origin) => {
+  const restore = A.focusAfterRender($("src-list"), origin);
   return A.sourceEditor.open({
     resource: src,
     namespace: (src && src.metadata && src.metadata.namespace) || A.readScope().namespace,
@@ -332,7 +332,7 @@ $("fire-close").onclick=()=>{
   FIRING=null;
 };
 async function toggle(src,btn){
-  const restore=A.focusAfterRender($("src-list"));
+  const restore=A.focusAfterRender($("src-list"),btn);
   btn.disabled=true;
   try{
     await request(src.metadata.name,A.withResourceVersion({
@@ -351,6 +351,7 @@ async function toggle(src,btn){
   }
 }
 async function removeSource(src,btn){
+  const restore=A.focusAfterRender($("src-list"),btn);
   if(!(await A.confirmDanger({
     body:t("delete_confirm").replace("{name}",src.metadata.name),
     undo:true
@@ -358,7 +359,6 @@ async function removeSource(src,btn){
   /* 撤销条：快照在删除前拿；删除是真删，撤销 = 用快照 POST 重建（不做延迟提交） */
   const snapshot=src;
   const ns=A.readScope().namespace;
-  const restore=A.focusAfterRender($("src-list"));
   btn.disabled=true;
   try{
     await A.api(A.deletePath(path(src.metadata.name),src.metadata.resourceVersion),{
@@ -502,7 +502,7 @@ function render(){
     const editBtn=el("button","btn btn-sm",t("edit"));
     editBtn.type="button";
     editBtn.dataset.act="edit";
-    editBtn.onclick=()=>openEditor(src);
+    editBtn.onclick=ev=>openEditor(src,ev&&ev.currentTarget);
     acts.append(editBtn);
     if(m.enabled)acts.append(action("fire",()=>openFire(src)));
     const menuItems=[{label:t("saved_dry"),hint:t("saved_dry_hint"),run:()=>openFire(src)},{

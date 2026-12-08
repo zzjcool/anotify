@@ -5005,10 +5005,11 @@
 		return true;
 	}
 
-	function focusAfterRender(selector) {
+	function focusAfterRender(selector, origin) {
 		const host =
 			typeof selector === "string" ? document.querySelector(selector) : selector;
-		const active = safeActiveElement();
+		const active =
+			origin && origin.nodeType === 1 ? origin : safeActiveElement();
 		const row =
 			host && active && typeof host.contains === "function" && host.contains(active)
 				? rowOfFocus(active, host)

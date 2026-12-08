@@ -9700,8 +9700,17 @@ test("#1059 A.focusAfterRender：重渲染后按 行键 + 动作名 找回焦点
 	assert.equal(dom.list.getAttribute("tabindex"), "-1", "没有行了：列表容器自己接住焦点");
 	assert.equal(dom.doc.activeElement, dom.list);
 
+	const again = dom.addRow("src-a");
 	dom.doc.activeElement = dom.doc.body;
 	assert.equal(A.focusAfterRender(dom.list)(), false, "焦点本来就不在列表里：不插手");
+	const menuItem = dom.addRow("src-a").del;
+	dom.doc.activeElement = dom.doc.body;
+	const fromOrigin = A.focusAfterRender(dom.list, menuItem);
+	dom.clear();
+	const rebuilt = dom.addRow("src-a");
+	assert.equal(fromOrigin(), true, "显式给 origin（菜单项在收起后已经失焦）也能找回它所在的行");
+	assert.equal(dom.doc.activeElement, rebuilt.del, "按 origin 的 data-act 落回同一行的同一动作");
+	assert.ok(again);
 });
 
 test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动刷新、关闭恢复、刷新不留旧数据", async () => {
