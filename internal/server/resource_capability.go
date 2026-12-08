@@ -25,6 +25,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zzjcool/anotify/internal/artifact"
@@ -52,11 +54,61 @@ const (
 
 // capabilityAPI 是 Capability 资源域的 handler 集合。
 //
-// 只持有 serverDeps：作用域 / 授权走 namespace_scope.go，错误映射走 api_status.go，
-// CAS 令牌走 api_cas.go —— 三件共享判据都不在这里再抄一份。
-type capabilityAPI struct{ d *serverDeps }
+// 持有 serverDeps 与按 digest 记账的 Implemented 结论缓存：作用域 / 授权走 namespace_scope.go，
+// 错误映射走 api_status.go，CAS 令牌走 api_cas.go —— 三件共享判据都不在这里再抄一份。
+type capabilityAPI struct {
+	d        *serverDeps
+	verdicts *capabilityVerdicts
+}
 
-func newCapabilityAPI(d *serverDeps) *capabilityAPI { return &capabilityAPI{d: d} }
+func newCapabilityAPI(d *serverDeps) *capabilityAPI {
+	return &capabilityAPI{d: d, verdicts: newCapabilityVerdicts()}
+}
+
+const capabilityVerdictEntries = 4096
+
+type capabilityVerdicts struct {
+	mu     sync.Mutex
+	filled map[string]error
+	order  []string
+	head   int
+	misses atomic.Int64
+}
+
+func newCapabilityVerdicts() *capabilityVerdicts {
+	return &capabilityVerdicts{
+		filled: make(map[string]error, capabilityVerdictEntries),
+		order:  make([]string, 0, capabilityVerdictEntries),
+	}
+}
+
+func (v *capabilityVerdicts) verifyDigest(digest string, a *artifact.Artifact) error {
+	if v == nil || digest == "" {
+		return artifact.Validate(a)
+	}
+	v.mu.Lock()
+	err, ok := v.filled[digest]
+	v.mu.Unlock()
+	if ok {
+		return err
+	}
+	v.misses.Add(1)
+	err = artifact.Validate(a)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if _, ok := v.filled[digest]; ok {
+		return err
+	}
+	if len(v.order) < capabilityVerdictEntries {
+		v.order = append(v.order, digest)
+	} else {
+		delete(v.filled, v.order[v.head])
+		v.order[v.head] = digest
+		v.head = (v.head + 1) % capabilityVerdictEntries
+	}
+	v.filled[digest] = err
+	return err
+}
 
 // register 注册全部 Capability 路由（session + noStore 包裹；未登录直 401）。
 //
@@ -1139,7 +1191,7 @@ func (a *capabilityAPI) statusForFacts(ctx context.Context, facts *capabilityFac
 		Status: protocol.ConditionStatusTrue,
 		Reason: protocol.ConditionReasonValid,
 	}
-	if err := artifact.Validate(capabilityArtifact(row)); err != nil {
+	if err := a.verdicts.verifyDigest(row.Digest, capabilityArtifact(row)); err != nil {
 		implemented.Status = protocol.ConditionStatusFalse
 		implemented.Reason = protocol.ConditionReasonInvalid
 		implemented.Message = err.Error()

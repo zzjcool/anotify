@@ -1182,13 +1182,8 @@ func validateParamSchemaUsable(params json.RawMessage, reported map[string]struc
 	return out
 }
 
-const maxParamPatternLen = 1024
-
 func compileParamPattern(pattern string) (*regexp.Regexp, error) {
-	if len(pattern) > maxParamPatternLen {
-		return nil, fmt.Errorf("pattern 长度 %d 字节，超过上限 %d", len(pattern), maxParamPatternLen)
-	}
-	return regexp.Compile(pattern)
+	return schema.CompilePattern(pattern)
 }
 
 func sortedMapKeys(m map[string]any) []string {
