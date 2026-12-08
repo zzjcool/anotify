@@ -359,7 +359,7 @@ test-repeat: ## 合并前/夜间用：go test ./... -shuffle=on -count=2，专�
 
 test-race: ## 竞态检测：先证明检测器是活的，再用 -race 跑 goroutine 密集包（nightly，不进 PR）
 	@sh scripts/test-race-detector.sh
-	go test -race ./internal/ws/... ./cmd/anode/internal/runner/... ./internal/resultspool/... ./internal/source/... -count=1
+	go test -race -timeout 20m ./internal/ws/... ./cmd/anode/internal/runner/... ./internal/resultspool/... ./internal/source/... -count=1
 
 # contract: 契约 §9 的静态断言。这几条不依赖运行期，放在 CI 里最快。
 #

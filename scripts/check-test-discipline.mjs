@@ -141,6 +141,7 @@ export const MIN_SCANNED_FILES = {
 
 export const RACE_TARGET = "test-race";
 export const RACE_WORKFLOW = ".github/workflows/ci.yml";
+export const RACE_DETECTOR = "scripts/test-race-detector.sh";
 export const RACE_PACKAGES = [
 	"./internal/ws/...",
 	"./cmd/anode/internal/runner/...",
@@ -154,7 +155,7 @@ function recipeAfter(makefile, head) {
 	return m ? m[0] : "";
 }
 
-export function checkRaceTarget({ makefile = "", ci = "" } = {}) {
+export function checkRaceTarget({ makefile = "", ci = "", detectorPresent = null } = {}) {
 	const issues = [];
 	const head = new RegExp(`^${RACE_TARGET}:[^\\n]*\\n`, "m").exec(makefile);
 	if (!head) {
@@ -165,6 +166,16 @@ export function checkRaceTarget({ makefile = "", ci = "" } = {}) {
 		});
 	} else {
 		const recipe = recipeAfter(makefile, head);
+		const runsDetector = recipe
+			.split("\n")
+			.some((l) => !l.trim().startsWith("#") && l.includes(RACE_DETECTOR));
+		if (!runsDetector || detectorPresent === false) {
+			issues.push({
+				kind: "race-detector-missing",
+				subject: RACE_DETECTOR,
+				message: `${RACE_TARGET} 的 recipe 不再真的执行 ${RACE_DETECTOR}：检测器活性没人证明，-race 空转也只报 ok`,
+			});
+		}
 		if (!/go test[^\n]*\s-race\b/.test(recipe)) {
 			issues.push({
 				kind: "race-target-no-flag",
@@ -185,7 +196,7 @@ export function checkRaceTarget({ makefile = "", ci = "" } = {}) {
 	const ranInCi = ci
 		.split("\n")
 		.map((l) => l.trim())
-		.some((l) => l && !l.startsWith("#") && /(?:^|\s)make\s+test-race$/.test(l));
+		.some((l) => l && !l.startsWith("#") && /(?:^|\s)make\s+test-race(?=\s*(?:#|&&|$))/.test(l));
 	if (!ranInCi) {
 		issues.push({
 			kind: "race-ci-missing",
@@ -423,7 +434,7 @@ export function scanTimeSleep(sources) {
 }
 
 export const PARALLEL_ALLOWLIST = [];
-export const MIN_PARALLEL_SCAN_FILES = 400;
+export const MIN_PARALLEL_SCAN_FILES = { internal: 400, cmd: 55 };
 
 export function scanParallelCalls(sources) {
 	return scanPattern(sources, [/\bt\.Parallel\s*\(\)/g]);
@@ -436,12 +447,24 @@ export function judgeParallel({
 	minFiles = MIN_PARALLEL_SCAN_FILES,
 } = {}) {
 	const issues = [];
-	if (sources.length < minFiles) {
-		issues.push({
-			kind: "parallel-scan-too-few",
-			subject: "internal+cmd",
-			message: `只扫到 ${sources.length} 个测试文件（下限 ${minFiles}）—— 扫描面失明时「没人用 t.Parallel()」不是结论`,
-		});
+	if (typeof minFiles === "number") {
+		if (sources.length < minFiles) {
+			issues.push({
+				kind: "parallel-scan-too-few",
+				subject: "internal+cmd",
+				message: `只扫到 ${sources.length} 个测试文件（下限 ${minFiles}）—— 扫描面失明时「没人用 t.Parallel()」不是结论`,
+			});
+		}
+	} else {
+		for (const [root, floor] of Object.entries(minFiles)) {
+			const n = sources.filter((s) => s.path === root || s.path.startsWith(`${root}/`)).length;
+			if (n >= floor) continue;
+			issues.push({
+				kind: "parallel-scan-too-few",
+				subject: root,
+				message: `${root} 下只扫到 ${n} 个测试文件（下限 ${floor}）—— 少一整棵树时「没人用 t.Parallel()」不是结论`,
+			});
+		}
 	}
 	const byPath = new Map(sources.map((s) => [s.path, s]));
 	const used = new Set();
@@ -961,7 +984,17 @@ function selfTest() {
 				raceKinds({ makefile: mk.replace("-race ", "-count=1 "), ci }).includes("race-target-no-flag") &&
 				raceKinds({ makefile: mk.replace(" ./internal/source/...", ""), ci }).includes("race-target-package-missing") &&
 				raceKinds({ makefile: mk, ci: "      - run: make ci\n" }).includes("race-ci-missing") &&
-				raceKinds({ makefile: mk, ci: "# run: make test-race\n" }).includes("race-ci-missing"),
+				raceKinds({ makefile: mk, ci: "# run: make test-race\n" }).includes("race-ci-missing") &&
+				raceKinds({ makefile: mk, ci: "      - run: make test-race-gone\n" }).includes("race-ci-missing") &&
+				raceKinds({ makefile: mk, ci: "      - run: make test-race  # nightly\n" }).length === 0 &&
+				raceKinds({ makefile: mk, ci: "      - run: make test-race && make e2e\n" }).length === 0 &&
+				raceKinds({ makefile: mk.replace("\t@sh scripts/test-race-detector.sh\n", ""), ci }).includes(
+					"race-detector-missing",
+				) &&
+				raceKinds({ makefile: mk.replace("\t@sh scripts/test-race-detector.sh", "\t#@sh scripts/test-race-detector.sh"), ci }).includes(
+					"race-detector-missing",
+				) &&
+				raceKinds({ makefile: mk, ci, detectorPresent: false }).includes("race-detector-missing"),
 			JSON.stringify({
 				ok: raceKinds({ makefile: mk, ci }),
 				missing: raceKinds({ makefile: "test: ## x\n\tgo test ./...\n", ci }),
@@ -976,15 +1009,23 @@ function selfTest() {
 		const sources = [withPar, plain];
 		const hits = scanParallelCalls(sources);
 		const kindsOf = (o) => judgeParallel({ sources, hits, minFiles: 2, ...o }).map((i) => i.kind);
+		const treeText = "package x\n";
+		const trees = (n) => Array.from({ length: n }, (_, i) => src(`internal/gen/f${i}_test.go`, treeText));
+		const cmdTree = (n) => Array.from({ length: n }, (_, i) => src(`cmd/gen/g${i}_test.go`, treeText));
+		const perTree = { internal: 400, cmd: 55 };
+		const treeKinds = (s) => judgeParallel({ sources: s, hits: [], minFiles: perTree }).map((i) => i.kind);
 		check(
-			"⑭ t.Parallel allowlist：未登记红 / 已登记绿 / 登记过期红 / 扫描面失明红",
+			"⑭ t.Parallel allowlist：未登记红 / 已登记绿 / 登记过期红 / 扫描面失明红 / 只丢一棵树也红",
 			hits.length === 1 &&
 				kindsOf({}).includes("parallel-unregistered") &&
 				kindsOf({ allowlist: [{ file: "internal/x_test.go", match: "t.Parallel()", reason: "fixture" }] }).length === 0 &&
 				kindsOf({ hits: [], allowlist: [{ file: "internal/x_test.go", match: "t.Parallel()", reason: "fixture" }] }).includes(
 					"parallel-allowlist-stale",
 				) &&
-				kindsOf({ hits: [], minFiles: 3 }).includes("parallel-scan-too-few"),
+				kindsOf({ hits: [], minFiles: 3 }).includes("parallel-scan-too-few") &&
+				treeKinds([...trees(400), ...cmdTree(55)]).length === 0 &&
+				treeKinds(trees(415)).includes("parallel-scan-too-few") &&
+				treeKinds(cmdTree(63)).includes("parallel-scan-too-few"),
 			JSON.stringify({ hits: hits.length, unregistered: kindsOf({}) }),
 		);
 	}
@@ -1021,6 +1062,7 @@ function runCheck() {
 		race = checkRaceTarget({
 			makefile: fs.readFileSync(path.join(ROOT, "Makefile"), "utf8"),
 			ci: fs.readFileSync(path.join(ROOT, RACE_WORKFLOW), "utf8"),
+			detectorPresent: fs.existsSync(path.join(ROOT, RACE_DETECTOR)),
 		});
 	} catch (e) {
 		console.error(`❌ 读不到 Makefile / ${RACE_WORKFLOW}（${e?.message ?? e}）—— 竞态元断言无法判定`);
@@ -1055,10 +1097,13 @@ function runCheck() {
 	console.log("");
 
 	console.log(
-		`   竞态检测 ${RACE_TARGET}: ${race.length === 0 ? "✅ 目标 / -race / 包 / CI 引用都在" : `❌ ${race.length} 处缺失`}`,
+		`   竞态检测 ${RACE_TARGET}: ${race.length === 0 ? "✅ 目标 / 检测器 / -race / 包 / CI 引用都在" : `❌ ${race.length} 处缺失`}`,
 	);
+	const parallelFloor = Object.entries(MIN_PARALLEL_SCAN_FILES)
+		.map(([root, n]) => `${root}≥${n}`)
+		.join(" · ");
 	console.log(
-		`   t.Parallel() ：${parallelHits.length} 处 / 登记 ${PARALLEL_ALLOWLIST.length}（扫描 ${testSources.length} 个测试文件，下限 ${MIN_PARALLEL_SCAN_FILES}）`,
+		`   t.Parallel() ：${parallelHits.length} 处 / 登记 ${PARALLEL_ALLOWLIST.length}（扫描 ${testSources.length} 个测试文件，下限 ${parallelFloor}）`,
 	);
 
 	const detail = {
@@ -1069,6 +1114,7 @@ function runCheck() {
 		"allowlist-stale": "登记表不许过期：清掉已经没有对应跳过点的条目。",
 		"files-too-few": "守卫自己的扫描范围出问题了（过滤/路径/解析），先修守卫 —— 它现在什么都看不见。",
 		"race-target-missing": "补回 Makefile 的 test-race 目标：没有它，竞态检测又变成「某个人某天手跑一次」。",
+		"race-detector-missing": "recipe 必须真的执行 scripts/test-race-detector.sh：检测器活性不被证明时，-race 的绿是假绿。",
 		"race-target-no-flag": "recipe 必须有一条 go test … -race …（-race 被摘掉等于目标空转）。",
 		"race-target-package-missing": "覆盖包变少就是检测面变窄：确属删包/改名，就同批改 RACE_PACKAGES 并说明。",
 		"race-ci-missing": "在 nightly 那一段加一条 run: make test-race —— 不接进 CI 的目标没人跑。",
@@ -1105,7 +1151,7 @@ function usage() {
 	console.error(
 		[
 			"用法：",
-			"  node scripts/check-test-discipline.mjs              跑棘轮守卫（五项，超/低于基线都红）",
+			"  node scripts/check-test-discipline.mjs              跑守卫（五项基线棘轮 + 竞态元断言 + t.Parallel 登记，共七项，超/低于基线都红）",
 			"  node scripts/check-test-discipline.mjs --self-test  守卫自身的红/绿双侧自证（内存 fixture）",
 			"  node scripts/check-test-discipline.mjs --help",
 			"退出码：0 全绿 / 1 判据不成立 / 2 用法错误",
