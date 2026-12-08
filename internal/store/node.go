@@ -1756,17 +1756,14 @@ func (d *DB) EligibleNodes(ctx context.Context, namespaceID string, spec artifac
 	}
 
 	// ② 能力身份（name@version）由 digest 反查：digest 是部署身份，每 ns 唯一。
-	var capName string
-	var capVersion int
-	err = d.QueryRowContext(ctx,
-		`SELECT name, version FROM capability_versions WHERE namespace_id = ? AND digest = ? AND deleted_at IS NULL`,
-		namespaceID, digest).Scan(&capName, &capVersion)
-	if errors.Is(err, sql.ErrNoRows) {
+	capRow, err := getCapabilityByDigestOn(ctx, d, namespaceID, digest)
+	if errors.Is(err, ErrNotFound) {
 		return nil, nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("eligible nodes: read capability: %w", err)
 	}
+	capName, capVersion := capRow.Name, capRow.Version
 
 	// ③ 任务 ns 的默认值（第三层）：配置诊断/普通派发用**当前**值；
 	// 已经接受的任务按钉住的快照走 EligibleNodesForTask。
@@ -1795,7 +1792,7 @@ func (d *DB) EligibleNodesForTask(ctx context.Context, t *Task) ([]*Node, map[st
 	// 能力身份按**任务钉住的 capability_id** 取（不是按 digest 猜）：同一 ns 里
 	// 不同名字的能力可以共享同一份 spec 内容，digest 反查会有多义。
 	// This internal scheduling entry uses the Task's pinned UID, never live name resolution.
-	capRow, err := getPinnedCapabilityByIDOn(ctx, d, t.NamespaceID, t.CapabilityID)
+	capRow, err := getCapabilityByIDOn(ctx, d, t.NamespaceID, t.CapabilityID, CapabilityIncludingDeleted)
 	if err != nil {
 		return nil, nil, fmt.Errorf("eligible nodes for task %s: read capability: %w", t.ID, err)
 	}

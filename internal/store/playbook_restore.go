@@ -300,7 +300,7 @@ func (c *restoreCandidates) capabilityOn(ctx context.Context, ex queryExec, name
 	if err != nil {
 		return err
 	}
-	live, err := getCapabilityOn(ctx, ex, namespaceID, pin.Name, pin.Version)
+	live, err := getCapabilityOn(ctx, ex, namespaceID, pin.Name, pin.Version, CapabilityLive)
 	switch {
 	case errors.Is(err, ErrNotFound): // 只剩软删行（卸载过的正常情形）：正文逐字节相同
 		c.createCaps = append(c.createCaps, body)

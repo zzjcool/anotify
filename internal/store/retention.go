@@ -350,7 +350,7 @@ func terminalPhaseIn() (string, []any) {
 // #954：部署行不是活引用 —— applied 行在回收前按 digest 转给同命名空间的 live 行，回收**之前**重装/复原
 // 不必重新 deploy 就保住派发资格（回收轮次先跑过就要重新 deploy，见 `docs/reports/issue-954-tombstone-gc.md` §4）；回执只在**未卸载**时保护它装出的行。
 func purgeDeletedCapabilitiesCandidateSQL() string {
-	return `SELECT c.id FROM capability_versions c WHERE c.deleted_at IS NOT NULL
+	return `SELECT c.id FROM capability_versions c WHERE c.` + capabilityDeletedPredicate + `
  AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.capability_id=c.id)
  AND NOT EXISTS(SELECT 1 FROM task_attempts a WHERE a.capability_id=c.id)
  AND NOT EXISTS(SELECT 1 FROM task_artifact_manifests m WHERE m.capability_id=c.id)
@@ -363,7 +363,7 @@ const purgeHandOverDeploymentsSQL = `UPDATE OR IGNORE deployments
        SELECT live.id FROM capability_versions live
         WHERE live.namespace_id = deployments.namespace_id
           AND live.digest = deployments.digest
-          AND live.deleted_at IS NULL)
+          AND live.` + capabilityLivePredicate + `)
  WHERE state = ? AND capability_id IN (`
 
 // PurgeDeletedCapabilities deletes immutable tombstone IDs whose candidate set
