@@ -59,6 +59,7 @@
         "internal/server",
         "internal/sitegen",
         "internal/source",
+        "internal/store/storetest",
         "internal/store/v4test",
         "internal/trigger",
         "internal/version",
