@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -197,11 +198,8 @@ func ParseConfig(kind string, raw json.RawMessage) Config {
 		if sig, err := normalizeSignature(fields); err == nil {
 			cfg.Signature = sig
 		}
-		if v, ok := fields["maxBodyBytes"]; ok {
-			var limit int
-			if json.Unmarshal(v, &limit) == nil && limit >= MinWebhookMaxBodyBytes && limit <= DefaultWebhookMaxBodyBytes {
-				cfg.MaxBodyBytes = limit
-			}
+		if limit, err := webhookMaxBodyBytes(fields); err == nil {
+			cfg.MaxBodyBytes = limit
 		}
 	}
 	if kind == KindPoll {
@@ -237,6 +235,43 @@ func ParseConfig(kind string, raw json.RawMessage) Config {
 	return cfg
 }
 
+// ParseConfigChecked 是读侧入口的带诊断版本：Config 与 ParseConfig 一致，warnings 来自写侧同一份 NormalizeConfig 判据（#964）。
+func ParseConfigChecked(kind string, raw json.RawMessage) (Config, []string) {
+	cfg := ParseConfig(kind, raw)
+	if _, err := NormalizeConfig(kind, raw); err != nil {
+		return cfg, []string{configFallbackWarning(kind, cfg, raw, err)}
+	}
+	return cfg, nil
+}
+
+func configFallbackWarning(kind string, cfg Config, raw json.RawMessage, err error) string {
+	reason := reasonText(err)
+	if note := verifiedFallback(kind, cfg, raw, reason); note != "" {
+		return "config 未通过写入期校验（写侧 400）：" + reason + "；" + note
+	}
+	return "config 未通过写入期校验（写侧 400）：" + reason + "；运行期按宽松读路径解释，生效值可能与回显值不同"
+}
+
+func verifiedFallback(kind string, cfg Config, raw json.RawMessage, reason string) string {
+	if kind != KindWebhook || cfg.MaxBodyBytes != 0 || !strings.Contains(reason, "config.maxBodyBytes") || !hasConfigField(raw, "maxBodyBytes") {
+		return ""
+	}
+	return "运行期已按缺省回落：maxBodyBytes 生效 " + strconv.Itoa(int(cfg.HookBodyLimit()))
+}
+
+func reasonText(err error) string {
+	return strings.TrimPrefix(err.Error(), ErrInvalidConfig.Error()+": ")
+}
+
+func hasConfigField(raw json.RawMessage, key string) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	_, ok := fields[key]
+	return ok
+}
+
 // Scheme 返回该源的签名口径（缺省 = anotify-sha256）。调用方不自己解 config：「用哪种口径」只有一处解释，否则「验签看 A、文档写 B」这种分叉没法查。
 func (c Config) Scheme() string {
 	if c.Signature == nil || c.Signature.Scheme == "" {
@@ -252,7 +287,6 @@ func (c Config) HookBodyLimit() int64 {
 	return DefaultWebhookMaxBodyBytes
 }
 
-// isNull 判断 raw 是否就是 JSON 的 null（显式 null 与「没写」在配置期同义）。
 func isNull(raw json.RawMessage) bool {
 	return string(bytes.TrimSpace(raw)) == "null"
 }
@@ -285,7 +319,6 @@ func SortedKeys(m map[string]any) []string {
 	return out
 }
 
-// errf 造一个带 ErrInvalidConfig 的、指向具体字段的错误。
 func errf(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidConfig, fmt.Sprintf(format, args...))
 }
@@ -320,5 +353,4 @@ func (e *CausesError) Error() string {
 	return ErrInvalidConfig.Error() + ": " + strings.Join(parts, "；")
 }
 
-// Unwrap 让 errors.Is(err, ErrInvalidConfig) 成立（与 errf 同一错误域）。
 func (e *CausesError) Unwrap() error { return ErrInvalidConfig }

@@ -572,7 +572,6 @@ login:
     subtitle: Cada código sirve una sola vez. No volverás a ver el texto en claro al salir. Cópialos a un gestor de contraseñas.
     copy_all: Copiar todos
     copy: Copiar
-    copied: Copiado
     continue: Guardados — entrar al espacio de trabajo
     warn: Es la única vez que se muestran. Sin ellos, si pierdes todos los dispositivos con Passkey no podrás entrar.
     ack: He guardado estos códigos de recuperación
@@ -675,8 +674,6 @@ keys:
   toast:
     revoked: Revocado "{name}"
     revoke_failed: 'Error al revocar: {msg}'
-    copied: Copiado ✓
-    copy_failed: Error al copiar, selecciona y copia manualmente
     created: Key creado
   error:
     no_scope: Selecciona al menos un ámbito
@@ -1175,7 +1172,6 @@ admin:
     load_users: Error al cargar usuarios
     load_messages: Error al cargar mensajes
     load_sessions: Error al cargar sesiones
-    action: Acción fallida
     network: Error de red
   scopeChip: 'Todo el despliegue'
   usersEmptySub: 'Los usuarios aparecerán aquí cuando se registren'

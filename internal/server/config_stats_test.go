@@ -9,8 +9,8 @@ import (
 //
 // 三态必须可区分，否则「关掉周期 ANALYZE」在运维侧不可达：
 //
-//	未设置 / 非法 → 0  （用 lease 默认 6h）
-//	"0"           → -1 （禁用）
+//	未设置 / 非数字 → 0  （用 lease 默认 6h）
+//	"0" / 负数    → -1 （禁用周期维护）
 //	正数           → 该秒数（上限 7 天）
 func TestStatsIntervalFromEnv(t *testing.T) {
 	cases := []struct {
@@ -49,5 +49,16 @@ func TestConfigStatsIntervalMapping(t *testing.T) {
 	}
 	if d := (Config{StatsIntervalSec: -1}).StatsInterval(); d != -1 {
 		t.Fatalf("禁用应返回 -1，实际 %v", d)
+	}
+}
+
+func TestStatsIntervalWiredIntoLeaseSweeper(t *testing.T) {
+	app := newProductionAppWithConfig(t, func(cfg *Config) { cfg.StatsIntervalSec = 120 })
+	sweeper := app.LeaseSweeper()
+	if sweeper == nil {
+		t.Fatal("装配里没有租约巡检器")
+	}
+	if got := sweeper.StatsInterval; got != 2*time.Minute {
+		t.Fatalf("配置没接到巡检器: StatsInterval=%v want 2m", got)
 	}
 }
