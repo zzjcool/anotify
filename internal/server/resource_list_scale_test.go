@@ -418,19 +418,57 @@ func BenchmarkCapabilityList500(b *testing.B) {
 	env, counters := newCountingCapEnv(b)
 	seedScaleNodes(b, env.db, 40)
 	seedCapabilityPage(b, env, 500)
+	api := newCapabilityAPI(env.deps)
+	mux := http.NewServeMux()
+	api.register(mux)
 	counters.reset()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		req := httptest.NewRequest(http.MethodGet, env.capPath(env.nsA, "", "")+"?limit=500", nil)
 		req.AddCookie(env.cookie)
 		rec := httptest.NewRecorder()
-		env.mux.ServeHTTP(rec, req)
+		mux.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			b.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
 	}
 	b.StopTimer()
 	b.ReportMetric(float64(counters.statements())/float64(b.N), "stmts/op")
+	b.ReportMetric(float64(api.verdicts.misses.Load())/float64(b.N), "validates/op")
+}
+
+func TestCapabilityListValidateBudget(t *testing.T) {
+	env := newCapTestEnv(t)
+	seedCapabilityPage(t, env, 500)
+	api := newCapabilityAPI(env.deps)
+	mux := http.NewServeMux()
+	api.register(mux)
+	get := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(env.cookie)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+		return rec
+	}
+
+	get(env.capPath(env.nsA, "", "") + "?limit=500")
+	cold := api.verdicts.misses.Load()
+	if cold != 500 {
+		t.Fatalf("首屏 500 行应对每个 digest 各校验一次，实际 %d 次", cold)
+	}
+
+	get(env.capPath(env.nsA, "", "") + "?limit=500")
+	if warm := api.verdicts.misses.Load(); warm != cold {
+		t.Fatalf("同一页第二次投影不该重跑校验：首屏 %d 次，复算后 %d 次", cold, warm)
+	}
+
+	get(env.capPath(env.nsA, "scale-cap-000", ""))
+	if warm := api.verdicts.misses.Load(); warm != cold {
+		t.Fatalf("详情与列表共用同一份结论：首屏 %d 次，详情后 %d 次", cold, warm)
+	}
 }
 
 func TestNodeListStatementBudget(t *testing.T) {

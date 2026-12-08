@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/zzjcool/anotify/internal/artifact"
 )
 
 func TestCapabilityWriteRejectsUnusableParamSchema(t *testing.T) {
@@ -113,10 +115,11 @@ func TestCapabilityWriteRejectsUnusableParamSchema(t *testing.T) {
 // seedLegacyParams 绕过产品校验写坏 params：造「升级前接受、升级后被 #612 拒」的存量行。
 func seedLegacyParams(t *testing.T, env *capTestEnv, ns, name string, params map[string]any) {
 	t.Helper()
+	var version int
 	var raw string
-	if err := env.db.QueryRow(`SELECT spec FROM capability_versions
+	if err := env.db.QueryRow(`SELECT version, spec FROM capability_versions
 		WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL
-		ORDER BY version DESC LIMIT 1`, ns, name).Scan(&raw); err != nil {
+		ORDER BY version DESC LIMIT 1`, ns, name).Scan(&version, &raw); err != nil {
 		t.Fatalf("读 %s 的 spec: %v", name, err)
 	}
 	spec := map[string]any{}
@@ -128,9 +131,48 @@ func seedLegacyParams(t *testing.T, env *capTestEnv, ns, name string, params map
 	if err != nil {
 		t.Fatalf("重新序列化 %s 的 spec: %v", name, err)
 	}
-	if _, err := env.db.Exec(`UPDATE capability_versions SET spec = ?
-		WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL`, string(bad), ns, name); err != nil {
+	var parsed artifact.Spec
+	if err := json.Unmarshal(bad, &parsed); err != nil {
+		t.Fatalf("解 %s 的新正文: %v", name, err)
+	}
+	digest, err := artifact.Digest(&artifact.Artifact{
+		APIVersion: artifact.APIVersion,
+		Kind:       artifact.KindCapability,
+		Metadata:   artifact.Metadata{Name: name, Version: version},
+		Spec:       parsed,
+	})
+	if err != nil {
+		t.Fatalf("重算 %s 的 digest: %v", name, err)
+	}
+	if _, err := env.db.Exec(`UPDATE capability_versions SET spec = ?, digest = ?
+		WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL`, string(bad), digest, ns, name); err != nil {
 		t.Fatalf("写回 %s 的 spec: %v", name, err)
+	}
+}
+
+func TestCapabilityStatusImplementedOnLegacyInvalidRow(t *testing.T) {
+	env := newCapTestEnv(t)
+	env.createCapability(t, env.nsA, "legacy-status", "#!/bin/sh\necho hi\n")
+	seedLegacyParams(t, env, env.nsA, "legacy-status", map[string]any{"type": "array", "items": map[string]any{"type": "string"}})
+
+	list := decodeCapJSON(t, env.do(t, http.MethodGet, env.capPath(env.nsA, "", ""), nil))
+	items := capArray(t, list["items"], "items")
+	if len(items) != 1 {
+		t.Fatalf("列表应回 1 行，实际 %d", len(items))
+	}
+	detail := decodeCapJSON(t, env.do(t, http.MethodGet, env.capPath(env.nsA, "legacy-status", ""), nil))
+	for _, doc := range []map[string]any{capObject(t, items[0], "items[0]"), detail} {
+		status := capObject(t, doc["status"], "status")
+		implemented := capObject(t, capArray(t, status["conditions"], "status.conditions")[0], "conditions[0]")
+		if got := capString(t, implemented, "type"); got != "Implemented" {
+			t.Fatalf("conditions[0].type = %q，want Implemented", got)
+		}
+		if got := capString(t, implemented, "status"); got != "False" {
+			t.Fatalf("存量坏行的 Implemented.status = %q，want False", got)
+		}
+		if got := capString(t, implemented, "reason"); got != "Invalid" {
+			t.Fatalf("存量坏行的 Implemented.reason = %q，want Invalid", got)
+		}
 	}
 }
 
