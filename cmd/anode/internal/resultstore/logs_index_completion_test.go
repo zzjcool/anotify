@@ -52,24 +52,22 @@ func (f *faultFS) OpenIndex(name string) (logIndexFile, error) {
 }
 
 func (f *faultFS) WriteFile(name string, data []byte, perm os.FileMode) error {
-	switch {
-	case strings.HasSuffix(name, string(filepath.Separator)+LogIndexErrorFileName):
-		if f.markerFails {
-			return errors.New("injected: index.error write failed")
-		}
-	case strings.HasSuffix(name, LogIndexDoneFileName+".tmp"):
-		if f.doneWriteFails {
-			return errors.New("injected: completion write failed")
-		}
+	if strings.HasSuffix(name, string(filepath.Separator)+LogIndexErrorFileName) && f.markerFails {
+		return errors.New("injected: index.error write failed")
 	}
 	return f.real.WriteFile(name, data, perm)
 }
 
-func (f *faultFS) Rename(oldName, newName string) error {
-	if f.renameFails {
-		return errors.New("injected: completion rename failed")
+func (f *faultFS) WriteAtomic(name string, data []byte, perm os.FileMode) error {
+	if strings.HasSuffix(name, string(filepath.Separator)+LogIndexDoneFileName) {
+		if f.doneWriteFails {
+			return errors.New("injected: completion write failed")
+		}
+		if f.renameFails {
+			return errors.New("injected: completion rename failed")
+		}
 	}
-	return f.real.Rename(oldName, newName)
+	return f.real.WriteAtomic(name, data, perm)
 }
 
 func (f *faultFS) Remove(name string) error { return f.real.Remove(name) }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/atomicfile"
 	"github.com/zzjcool/anotify/cmd/anode/internal/config"
 	"gopkg.in/yaml.v3"
 )
@@ -613,25 +614,15 @@ func atomicFile(path string, data []byte, mode os.FileMode) error {
 	if err := safePath(path); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".anode-install-*")
+	w, err := atomicfile.Create(path, mode, atomicfile.Options{Chmod: chmodTemporary})
 	if err != nil {
 		return fmt.Errorf("create temporary file for %s: %w", path, err)
 	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	if err = chmodTemporary(f, mode); err == nil {
-		_, err = f.Write(data)
+	if _, err := w.Write(data); err != nil {
+		w.Abort()
+		return fmt.Errorf("atomic write %s (administrator permissions may be required): %w", path, err)
 	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if err == nil {
-		err = f.Close()
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), path)
-	}
-	if err != nil {
+	if err := w.Commit(); err != nil {
 		return fmt.Errorf("atomic write %s (administrator permissions may be required): %w", path, err)
 	}
 	return nil

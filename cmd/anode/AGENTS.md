@@ -12,6 +12,7 @@ as_of: 2026-11-30 · area: node · 门禁: `go test ./cmd/anode/... -count=1`
 1. `cmd/anode/main.go:1`（CLI 子命令面与版本标签注入）
 2. `cmd/anode/internal/runner/runner.go:1`（dispatch → accept/reject → grant → exec → result 状态机与硬不变量）
 3. `cmd/anode/internal/execenv/execenv.go:1`（环境变量注入、契约前缀保护与 workDir 校验）
+4. `cmd/anode/internal/atomicfile/atomicfile.go:1`（节点内唯一的原子写实现）
 
 ## 3. 硬红线
 
@@ -23,6 +24,7 @@ as_of: 2026-11-30 · area: node · 门禁: `go test ./cmd/anode/... -count=1`
 6. **出站 HTTP 与退避各只有一份实现**：出站请求只走 `cmd/anode/internal/httpclient`（`Read`/`Write` + `Do`），
    等待只走 `cmd/anode/internal/backoff`（`Reconnect`/`Retry`/`Upload`/`Spawn`）；不另写 `http.Client{` 字面量
    （`rg -F 'http.Client{' cmd/anode -g '*.go'` 只许命中工厂）或第二套曲线。
+7. **原子写只有一条路**：写盘一律走 `cmd/anode/internal/atomicfile`（同目录 tmp → chmod → 写入 → fsync → rename，`Options{DirSync: true}` 额外落目录）；`os.CreateTemp`/`os.WriteFile` 在生产代码里只允许出现在该包，判据是 `TestNodeTempFileWriteOnlyInAtomicfile`（`go test ./cmd/anode/internal/atomicfile`）。
 
 ## 4. 门禁
 

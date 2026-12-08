@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/atomicfile"
 	"github.com/zzjcool/anotify/internal/artifact"
 )
 
@@ -81,33 +82,8 @@ func (c *Cache) Store(a *artifact.Artifact, digest string) (Entry, error) {
 		return Entry{}, fmt.Errorf("capability: 编码产物: %w", err)
 	}
 	target := filepath.Join(entryDir, artifactFileName)
-	tmp, err := os.CreateTemp(entryDir, "."+artifactFileName+".tmp-*")
-	if err != nil {
-		return Entry{}, fmt.Errorf("capability: 创建临时文件: %w", err)
-	}
-	tmpName := tmp.Name()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return Entry{}, fmt.Errorf("capability: 设置权限: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return Entry{}, fmt.Errorf("capability: 写入缓存: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return Entry{}, fmt.Errorf("capability: fsync: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return Entry{}, fmt.Errorf("capability: 关闭临时文件: %w", err)
-	}
-	if err := os.Rename(tmpName, target); err != nil {
-		_ = os.Remove(tmpName)
-		return Entry{}, fmt.Errorf("capability: rename: %w", err)
+	if err := atomicfile.Write(target, data, 0o600, atomicfile.Options{DirSync: true}); err != nil {
+		return Entry{}, fmt.Errorf("capability: 写缓存条目: %w", err)
 	}
 	// 「部署后存在验证」：落盘内容必须能按同一个 digest 读回来。
 	if _, err := c.Load(digest); err != nil {
