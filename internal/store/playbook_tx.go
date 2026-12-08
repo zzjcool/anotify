@@ -168,7 +168,7 @@ func (s *installSnapshot) fail(err error) {
 func getCapabilityByFoldKeyLatestOn(ctx context.Context, ex queryExec, namespaceID, name, foldKey string) (*CapabilityVersion, error) {
 	return scanCapabilityOn(ctx, ex,
 		`SELECT `+capabilityColumns+` FROM capability_versions
-		  WHERE namespace_id = ? AND name = ? AND fold_key = ? AND deleted_at IS NULL
+		  WHERE namespace_id = ? AND name = ? AND fold_key = ? AND `+capabilityLivePredicate+`
 		  ORDER BY version DESC LIMIT 1`,
 		namespaceID, name, foldKey)
 }
@@ -207,7 +207,7 @@ func (s *installSnapshot) CapabilityByNameVersion(name string, version int) (*pl
 	if s.err != nil {
 		return nil, false
 	}
-	c, err := getCapabilityOn(s.ctx, s.ex, s.namespaceID, name, version)
+	c, err := getCapabilityOn(s.ctx, s.ex, s.namespaceID, name, version, CapabilityLive)
 	if errors.Is(err, ErrNotFound) {
 		return nil, false
 	}
@@ -446,7 +446,7 @@ func pinnedRefsOn(ctx context.Context, ex queryExec, namespaceID string, created
 		if !ok {
 			return nil, fmt.Errorf("安装快照：created.capabilities 的 %q 缺少版本", ref)
 		}
-		cv, err := getCapabilityOn(ctx, ex, namespaceID, name, version)
+		cv, err := getCapabilityOn(ctx, ex, namespaceID, name, version, CapabilityLive)
 		if err != nil {
 			return nil, fmt.Errorf("安装快照：读能力 %s: %w", ref, err)
 		}
@@ -578,7 +578,7 @@ func keptPlaybookObjectsOn(ctx context.Context, ex queryExec, namespaceID, playb
 	kept := PlaybookKept{Capabilities: []string{}, Sources: []string{}}
 	capRows, err := ex.queryContext(ctx,
 		`SELECT name, version FROM capability_versions
-		  WHERE namespace_id = ? AND deleted_at IS NULL
+		  WHERE namespace_id = ? AND `+capabilityLivePredicate+`
 		    AND installed_from IN (SELECT id FROM playbook_installs
 		                            WHERE namespace_id = ? AND playbook_id = ?)
 		  ORDER BY name, version`, namespaceID, namespaceID, playbookID)

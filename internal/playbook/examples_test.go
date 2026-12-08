@@ -3,6 +3,7 @@ package playbook
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -551,8 +552,15 @@ func TestIssueFixTriageClosedCheckDistinguishesQueryFailure(t *testing.T) {
 			t.Fatalf("%s 必须先判 CLOSED（noop），再对空状态报错退出", c.Metadata.Name)
 		}
 		after := body[empty:]
-		if !strings.Contains(after[:min(len(after), 200)], "exit 1") {
-			t.Fatalf("%s 读不到 issue 状态时必须 exit 1（不猜结论）", c.Metadata.Name)
+		if !strings.Contains(after[:min(len(after), 200)], `fail_record "`) {
+			t.Fatalf("%s 读不到 issue 状态时必须走 fail_record（不猜结论，并留一条 record；#1040）", c.Metadata.Name)
+		}
+		help := body[strings.Index(body, "fail_record() {"):]
+		if end := strings.Index(help, "\n}"); end >= 0 {
+			help = help[:end]
+		}
+		if !strings.Contains(help, "exit 1") {
+			t.Fatalf("%s 的 fail_record 没有 exit 1：判失败那一步不再是非零退出", c.Metadata.Name)
 		}
 	}
 }
@@ -765,6 +773,102 @@ func TestIssueFixReadsIssueCommentsWithRetry(t *testing.T) {
 		if !strings.Contains(body, "连续 4 次") {
 			t.Fatalf("%s 的重试没有「连续多次失败才退出」的判据", c.Metadata.Name)
 		}
+	}
+}
+
+func TestIssueFixTriageFailureReachesRecord(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	var triage, record *artifact.Artifact
+	for _, c := range res.Capabilities {
+		switch {
+		case strings.HasSuffix(c.Metadata.Name, "-triage"):
+			triage = c
+		case strings.HasSuffix(c.Metadata.Name, "-record"):
+			record = c
+		}
+	}
+	if triage == nil || record == nil {
+		t.Fatalf("示例链缺 triage/record 能力：triage=%v record=%v", triage != nil, record != nil)
+	}
+	fb := triage.Spec.Lifecycle.OnFailure
+	if fb == nil {
+		t.Fatalf("%s 没有 lifecycle.onFailure：平台超时/掉线终结这一跳时链停在 failed，账本上一条记录都没有（#1040）",
+			triage.Metadata.Name)
+	}
+	if fb.To != record.Metadata.Name {
+		t.Fatalf("%s.onFailure.to = %q，失败时落不到 %q", triage.Metadata.Name, fb.To, record.Metadata.Name)
+	}
+	reachable := false
+	for _, next := range triage.Spec.Next {
+		if next == record.Metadata.Name {
+			reachable = true
+		}
+	}
+	if !reachable {
+		t.Fatalf("%s.next 里没有 %q：兜底目标不可达，装包期就会被判成 unreachable",
+			triage.Metadata.Name, record.Metadata.Name)
+	}
+	for _, want := range []string{protocol.ReasonTimeout, protocol.ReasonNoProgress, protocol.ReasonMaxAttemptsExceeded} {
+		covered := false
+		for _, reason := range fb.Reasons {
+			if reason == want {
+				covered = true
+			}
+		}
+		if !covered {
+			t.Fatalf("%s.onFailure.reasons = %v 缺 %s：这个码失败时不会派 record", triage.Metadata.Name, fb.Reasons, want)
+		}
+	}
+	if outcome, _ := fb.Params["outcome"].(string); outcome == "" {
+		t.Fatalf("%s.onFailure.params 没有 outcome：兜底落账时 record 只能记成 unknown", triage.Metadata.Name)
+	}
+	findings, _ := fb.Params["findings"].(string)
+	for _, want := range []string{"triage 失败", "artifacts/agent.log", "trace"} {
+		if !strings.Contains(findings, want) {
+			t.Fatalf("%s.onFailure.params.findings = %q 缺 %q：拿到结论也指不到现场", triage.Metadata.Name, findings, want)
+		}
+	}
+
+	var recordSchema struct {
+		Properties map[string]any `json:"properties"`
+	}
+	if err := json.Unmarshal(record.Spec.Params, &recordSchema); err != nil {
+		t.Fatalf("%s.params 不是对象: %v", record.Metadata.Name, err)
+	}
+	body := triage.Spec.Run.Files[triage.Spec.Run.Entrypoint]
+	emit := "emit_event triage-failed '" + record.Metadata.Name + "'"
+	at := strings.Index(body, emit)
+	if at < 0 {
+		t.Fatalf("%s 的脚本没有在判失败时 emit 一条 %s（幂等 id triage-failed）：脚本自己 exit 1 的路径仍然绕开出口（#1040）\n%s",
+			triage.Metadata.Name, record.Metadata.Name, body)
+	}
+	call := body[at:]
+	if end := strings.Index(call, "\n}"); end >= 0 {
+		call = call[:end]
+	}
+	for _, key := range []string{"repo", "issue", "outcome", "findings"} {
+		if _, ok := recordSchema.Properties[key]; !ok {
+			t.Fatalf("%s.params 没声明 %q：triage 的兜底 emit 会被当成未声明键剪掉", record.Metadata.Name, key)
+		}
+		if !strings.Contains(call, "--arg "+key+" ") && !strings.Contains(call, "--argjson "+key+" ") {
+			t.Fatalf("%s 的兜底 emit 没带 %q（载荷形状与 record 的 params 不一致）：\n%s", triage.Metadata.Name, key, call)
+		}
+	}
+	if n := strings.Count(body, "exit 1"); n != 1 {
+		t.Fatalf("%s 的脚本里有 %d 处 exit 1，只允许 fail_record 内那一处：其余路径判失败时不会留记录（#1040）",
+			triage.Metadata.Name, n)
+	}
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatalf("没有 sh，无法校验脚本语法：%v", err)
+	}
+	path := filepath.Join(t.TempDir(), "run.sh")
+	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if out, err := exec.Command(sh, "-n", path).CombinedOutput(); err != nil {
+		t.Fatalf("sh -n 失败：%v\n%s", err, out)
 	}
 }
 

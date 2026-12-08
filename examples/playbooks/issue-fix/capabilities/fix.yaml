@@ -68,6 +68,9 @@ spec:
         fi
         if [ "$area" = "cross" ]; then
           area_agents="AGENTS.md（仓库级红线）"
+          if [ -f Makefile ]; then
+            make fe >> "$log_file" 2>&1 || echo "make fe 失败：依赖 dist 的门禁用例会红" >&2
+          fi
           for a in $(printf '%s' "$areas" | tr ',' ' '); do
             doc=$(jq -r --arg a "$a" '.modules[] | select(.area==$a) | .agents' "$modules")
             if [ -n "$doc" ] && [ "$doc" != "null" ]; then area_agents="$area_agents $doc"; fi
