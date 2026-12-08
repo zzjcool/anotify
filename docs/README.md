@@ -44,15 +44,23 @@ git show <sha>:<path>                                          # 具体某一份
 | --- | --- | --- |
 | [`../README.md`](../README.md) | 使用者 | 产品定位、3 分钟跑起来（`docker run` 一条命令） |
 | [`agent-install.md`](agent-install.md) · [`anode-install.md`](anode-install.md) | 运维 | 节点/agent 的安装、自升级、退出码与排查 |
+| [`anode-cli.md`](anode-cli.md) | 运维 · 排障者 | `anode` 子命令与 flag 的手册（`make check-anode-skill` 机检它与真二进制的差） |
 | [`dev-docker.md`](dev-docker.md) | 开发者 | 用容器起一套本地服务 |
 | [`lint-guards.md`](lint-guards.md) | 贡献者 | 静态检查总账：哪条纪律由哪个检查负责 |
+| [`glossary.md`](glossary.md) | 所有人 | 界面命名的词表本体：一概念一名、禁用旧写法（`check-ui-copy` 的 `BANNED_TERMS` 从这里取） |
 | [`passkey-enroll.md`](passkey-enroll.md) | 贡献者 · 排障者 | 新设备补建 Passkey 的时序：属主校验、敲门 nonce 与批准页上下文 |
 | [`contracts/`](contracts/) | 贡献者 | 冻结契约与不变量（**规范性**） |
 | [`reports/`](reports/) | 排障者 | 事故与交付的历史取证记录，**只读快照** |
 | [`history/`](history/) | 排障者 | 更早的档案与已迁移的协调者台账 |
+| [`../CHANGELOG.md`](../CHANGELOG.md) | 所有人 | 版本 → 一句话 → 取证报告链接。它是**索引**，不是契约：行为与升级判据以代码、`api/`、`contracts/` 为准 |
 
 `reports/` 与 `history/` 里出现的数字、路径、行号都是**当时的定格**，不要当现行契约读。
 它们的价值是回答「当时为什么会这么做」，不是回答「现在是什么」。
+
+表的完整性有执行者：`scripts/check-doc-index.mjs`（`make check-doc-index`，接在 `make ci` 里）。
+顶层 `docs/*.md` 与 `CHANGELOG.md` 的每一份都必须在上面这张表里；归档目录（`reports/`、`history/`、
+`contracts/`）按脚本里的 `unlisted: <理由>` 登记，条目过期（一份都没豁免）同样判红。
+@count node scripts/check-doc-index.mjs
 
 ## 4. 改行为的规矩
 
@@ -63,7 +71,7 @@ git show <sha>:<path>                                          # 具体某一份
 3. **不要写「愿景文档」**：没有执行者的计划不入库。要做的事进 issue/PR；已经定的事进契约并挂锚点 —— 落笔前先问「这段话有没有执行者？」，没有就不要写。
 4. **文档里的路径 / 命令 / 端点都必须是可解析的外键**：`make ci` 会跑
    `check-annotations`（引用与锚点）、`check-doc-endpoints`（端点）、`check-doc-links`
-   （协调者工作区引用），写错的路径当场红。
+   （协调者工作区引用）、`check-doc-index`（§3 入口表必须是 docs 目录的机器投影），写错的路径当场红。
 
 ## 5. 注释与文档只留「代码无法自述」的部分（#495）
 

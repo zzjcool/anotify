@@ -1,5 +1,8 @@
 # E1 · 已创建失败 Task 的 emit 回执身份（E1-only 接口卡）
 
+> **历史快照**：本文件是 v4 迁移期 E1 的接口卡，不随代码演进；引用的父卡 `EMIT-FAILED-TASK-RECEIPT-HANDOFF.md`
+> 未随仓库入库，按历史原件保留。行为以代码、测试与 `docs/contracts/` 为准。
+
 > 父契约：`docs/contracts/v4/EMIT-FAILED-TASK-RECEIPT-HANDOFF.md`（D1-D3 冻结）。
 > 本卡只记 E1 的**新接缝**与当前 code 的事实（actual ids / 权威顺序 / result 字节来源），
 > 不改父契约、不新增 wire 字段/数组、不重做 G1/S1/Node。

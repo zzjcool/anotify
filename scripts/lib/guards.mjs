@@ -20,6 +20,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-dead-exports.mjs", mode: "self-test", target: "lint-go" },
 	{ script: "scripts/check-doc-endpoints.mjs", mode: "self-test", target: "check-doc-endpoints" },
 	{ script: "scripts/check-doc-fields.mjs", mode: "self-test", target: "check-doc-fields" },
+	{ script: "scripts/check-doc-index.mjs", mode: "self-test", target: "check-doc-index" },
 	{ script: "scripts/check-doc-links.mjs", mode: "self-test", target: "check-doc-links" },
 	{ script: "scripts/check-env-docs.mjs", mode: "self-test", target: "check-env-docs" },
 	{ script: "scripts/check-examples.mjs", mode: "self-test", target: "check-examples" },

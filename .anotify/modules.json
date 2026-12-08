@@ -10,6 +10,8 @@
     "scripts/e2e/affected-map.mjs",
     "scripts/check-comment-density.mjs",
     "AGENTS.md",
+    "CHANGELOG.md",
+    "docs/README.md",
     ".anotify/modules.json",
     ".anotify/retired.json",
     "go.mod",
@@ -24,7 +26,8 @@
     "node scripts/check-makefile.mjs",
     "node scripts/check-globals.mjs",
     "node scripts/check-retired.mjs",
-    "node scripts/check-env-docs.mjs"
+    "node scripts/check-env-docs.mjs",
+    "node scripts/check-doc-index.mjs"
   ],
   "modules": [
     {

@@ -1,5 +1,9 @@
 # G2 · Writer 公开运行期接口（供 G3 / 父集成）
 
+> **历史快照**：本文件是 v4 迁移期 G2 交付证据，不随代码演进；分支名/commit/SHA 都是当时的坐标，
+> 行为以代码、测试与 `docs/contracts/` 为准。
+<!-- snapshot-doc: 2026-12 从仓库根 g2-resume-evidence/ 归档到 docs/history/（#975），本文数字是当时的定格 -->
+
 - 分支：`pi-subagent/core-g2-resume-52fc54d4`
 - 基线：`5441426`（父冻结卡）；source code commit：`e552bd3`（本文与 TEST-MAPPING G2 行在其后单独 commit）
 - 所有权：本文件由 G2 source writer 写；**G3 只能消费，不要复制结构体/wire 镜像**。
@@ -321,7 +325,7 @@ G2 **不**落 `task_logs`、不补 `at`/`sequence`、不按 server 时钟二次�
 
 ## 7. 明确不可用/未提供
 
-- 没有 `internal/executor`（v4 无中枢内置执行器）与 `cmd/agent`（旧 Node 产品）。
+- 没有 `internal/executor`（v4 无中枢内置执行器）与 `cmd/agent`（旧 Node 产品，已删除）。
 - 没有 v3 的 `LinkTarget/NodePin/GraphVersion/Emission/ports/literals/priority/cursor`。
 - 没有 `route` 的 HTTP handler、没有状态派生（`status.resolved/observed` 属 G3 读投影）。
 - 没有日志结构化记录、没有事件+任务跨表原子入口（见 VERDICT pending，含精确签名）。
