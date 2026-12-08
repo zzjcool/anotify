@@ -46,13 +46,13 @@ const (
 )
 
 type statusDoc struct {
-	APIVersion string         `json:"apiVersion"`
-	Kind       string         `json:"kind"`
-	Status     string         `json:"status"`
-	Code       int            `json:"code"`
-	Reason     string         `json:"reason"`
-	Message    string         `json:"message,omitempty"`
-	Details    *statusDetails `json:"details,omitempty"`
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Status     string `json:"status"`
+	Code       int    `json:"code"`
+	Reason     string `json:"reason"`
+	Message    string `json:"message,omitempty"`
+	Details    any    `json:"details,omitempty"`
 }
 
 type statusDetails struct {
@@ -84,8 +84,8 @@ func errStatus(code int, reason, message string) error {
 	return &apiError{Code: code, Reason: reason, Message: message}
 }
 
-func writeStatus(w http.ResponseWriter, code int, reason, message string, details *statusDetails) {
-	writeJSON(w, code, statusDoc{
+func newStatusDoc(code int, reason, message string, details any) *statusDoc {
+	return &statusDoc{
 		APIVersion: apiVersionV1,
 		Kind:       kindStatus,
 		Status:     "Failure",
@@ -93,7 +93,19 @@ func writeStatus(w http.ResponseWriter, code int, reason, message string, detail
 		Reason:     reason,
 		Message:    message,
 		Details:    details,
-	})
+	}
+}
+
+func writeStatusDoc(w http.ResponseWriter, doc *statusDoc) {
+	writeJSON(w, doc.Code, doc)
+}
+
+func writeStatus(w http.ResponseWriter, code int, reason, message string, details *statusDetails) {
+	var anyDetails any
+	if details != nil {
+		anyDetails = details
+	}
+	writeStatusDoc(w, newStatusDoc(code, reason, message, anyDetails))
 }
 
 // apiFallbackPattern 是 /v1 前缀兜底自身的 pattern（mux.go 注册，也是 probing 的排除项）。
@@ -143,51 +155,46 @@ func (f *apiFallback) allowedMethods(r *http.Request) []string {
 	return allow
 }
 
-// writeAPIError 把任意 error 翻成 Status 响应：apiError（handler 显式语义）优先，其次 store
+// errorToStatusDoc 把任意 error 翻成 Status 文档：apiError（handler 显式语义）优先，其次 store
 // 的封闭 sentinel，最后 500——把「我们没预料到」报成 400 会掩盖产品 bug。
-func writeAPIError(w http.ResponseWriter, err error) {
-	if err == nil {
-		return
-	}
+func errorToStatusDoc(err error) *statusDoc {
 	var ae *apiError
 	if errors.As(err, &ae) {
-		writeStatus(w, ae.Code, ae.Reason, ae.Message, ae.Details)
-		return
+		var details any
+		if ae.Details != nil {
+			details = ae.Details
+		}
+		return newStatusDoc(ae.Code, ae.Reason, ae.Message, details)
 	}
 
 	if errors.Is(err, errUnsupportedMediaType) {
-		writeStatus(w, http.StatusUnsupportedMediaType, reasonBadRequest,
+		return newStatusDoc(http.StatusUnsupportedMediaType, reasonBadRequest,
 			"请求体必须是 application/json", nil)
-		return
 	}
 
 	// CAS 冲突要带 details.current.resourceVersion（W1：客户端据此重建令牌）。
 	var conflict *store.ResourceVersionConflictError
 	if errors.As(err, &conflict) {
-		writeStatus(w, http.StatusConflict, reasonResourceVersionConflict, "resourceVersion is stale", &statusDetails{
+		return newStatusDoc(http.StatusConflict, reasonResourceVersionConflict, "resourceVersion is stale", &statusDetails{
 			Current: map[string]any{"resourceVersion": conflict.CurrentResourceVersion},
 		})
-		return
 	}
 
 	var cross *store.CrossNamespaceError
 	if errors.As(err, &cross) {
-		writeStatus(w, http.StatusBadRequest, reasonNamespaceMismatch, cross.Error(), nil)
-		return
+		return newStatusDoc(http.StatusBadRequest, reasonNamespaceMismatch, cross.Error(), nil)
 	}
 
 	var vc *store.VersionConflictError
 	if errors.As(err, &vc) {
-		writeStatus(w, http.StatusBadRequest, "version_content_immutable", vc.Error(), nil)
-		return
+		return newStatusDoc(http.StatusBadRequest, "version_content_immutable", vc.Error(), nil)
 	}
 
 	var routing *store.RoutingDiffersError
 	if errors.As(err, &routing) {
-		writeStatus(w, http.StatusBadRequest, reasonRoutingDiffers, routing.Error(), &statusDetails{
+		return newStatusDoc(http.StatusBadRequest, reasonRoutingDiffers, routing.Error(), &statusDetails{
 			Causes: []statusCause{{Reason: reasonRoutingDiffers, Field: "spec.join", Message: routing.Error()}},
 		})
-		return
 	}
 
 	var blocked *store.NamespaceBlockedError
@@ -196,14 +203,12 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		for _, item := range blocked.Blocking {
 			causes = append(causes, statusCause{Reason: reasonConflict, Field: "blocking", Message: item})
 		}
-		writeStatus(w, http.StatusConflict, reasonConflict, "namespace is not empty", &statusDetails{Causes: causes})
-		return
+		return newStatusDoc(http.StatusConflict, reasonConflict, "namespace is not empty", &statusDetails{Causes: causes})
 	}
 
 	var locked *store.CapabilityLockedError
 	if errors.As(err, &locked) {
-		writeStatus(w, http.StatusConflict, playbook.CodeDependencyLocked, locked.Error(), capabilityLockDetails(locked))
-		return
+		return newStatusDoc(http.StatusConflict, playbook.CodeDependencyLocked, locked.Error(), capabilityLockDetails(locked))
 	}
 
 	// #554：被源引用的凭据不删；causes 逐条列引用者（源名），客户端据此改 secretRef。
@@ -217,75 +222,74 @@ func writeAPIError(w http.ResponseWriter, err error) {
 				Message: fmt.Sprintf("源 %q 引用它（先改该源的 secretRef 再删）", src),
 			})
 		}
-		writeStatus(w, http.StatusConflict, reasonSecretInUse, secretInUse.Error(), &statusDetails{Causes: causes})
-		return
+		return newStatusDoc(http.StatusConflict, reasonSecretInUse, secretInUse.Error(), &statusDetails{Causes: causes})
 	}
 
 	switch {
 	case errors.Is(err, store.ErrAuthRequired):
-		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, "authentication required", nil)
+		return newStatusDoc(http.StatusUnauthorized, reasonUnauthorized, "authentication required", nil)
 	case errors.Is(err, store.ErrNamespaceRequired):
-		writeStatus(w, http.StatusBadRequest, reasonBadRequest, "namespace is required", nil)
+		return newStatusDoc(http.StatusBadRequest, reasonBadRequest, "namespace is required", nil)
 	case errors.Is(err, store.ErrNamespaceNotFound):
-		writeStatus(w, http.StatusNotFound, reasonNotFound, "namespace not found", nil)
+		return newStatusDoc(http.StatusNotFound, reasonNotFound, "namespace not found", nil)
 	case errors.Is(err, store.ErrNamespaceExists):
-		writeStatus(w, http.StatusConflict, reasonAlreadyExists, "namespace already exists", nil)
+		return newStatusDoc(http.StatusConflict, reasonAlreadyExists, "namespace already exists", nil)
 	case errors.Is(err, store.ErrLastNamespace):
-		writeStatus(w, http.StatusBadRequest, reasonBadRequest, "不允许删除最后一个命名空间", nil)
+		return newStatusDoc(http.StatusBadRequest, reasonBadRequest, "不允许删除最后一个命名空间", nil)
 	case errors.Is(err, store.ErrResourceVersionRequired):
-		writeStatus(w, http.StatusBadRequest, reasonResourceVersionRequired,
+		return newStatusDoc(http.StatusBadRequest, reasonResourceVersionRequired,
 			"resourceVersion is required (PATCH/PUT via metadata.resourceVersion, DELETE via ?resourceVersion=)", nil)
 	case errors.Is(err, store.ErrResourceVersionInvalid):
-		writeStatus(w, http.StatusBadRequest, reasonResourceVersionInvalid, "resourceVersion is malformed", nil)
+		return newStatusDoc(http.StatusBadRequest, reasonResourceVersionInvalid, "resourceVersion is malformed", nil)
 	case errors.Is(err, store.ErrResourceVersionConflict):
 		// 没有具体 current 的兜底：仍是 409，客户端可重新 GET 取令牌。
-		writeStatus(w, http.StatusConflict, reasonResourceVersionConflict, "resourceVersion is stale", nil)
+		return newStatusDoc(http.StatusConflict, reasonResourceVersionConflict, "resourceVersion is stale", nil)
 	case errors.Is(err, store.ErrConfigInvalid):
-		writeStatus(w, http.StatusBadRequest, reasonValueInvalid, err.Error(), nil)
+		return newStatusDoc(http.StatusBadRequest, reasonValueInvalid, err.Error(), nil)
 	case errors.Is(err, store.ErrNotFound):
-		writeStatus(w, http.StatusNotFound, reasonNotFound, "not found", nil)
+		return newStatusDoc(http.StatusNotFound, reasonNotFound, "not found", nil)
 	case errors.Is(err, store.ErrSourceNotFound):
-		writeStatus(w, http.StatusNotFound, reasonNotFound, "source not found", nil)
+		return newStatusDoc(http.StatusNotFound, reasonNotFound, "source not found", nil)
 	case errors.Is(err, store.ErrNamespaceSecretNotFound):
-		writeStatus(w, http.StatusNotFound, reasonSecretAbsent, "namespace secret not found", nil)
+		return newStatusDoc(http.StatusNotFound, reasonSecretAbsent, "namespace secret not found", nil)
 	case errors.Is(err, store.ErrSourceNameTaken):
-		writeStatus(w, http.StatusConflict, "source_name_used", "source name already used", nil)
+		return newStatusDoc(http.StatusConflict, "source_name_used", "source name already used", nil)
 	case errors.Is(err, store.ErrSourceKindImmutable):
-		writeStatus(w, http.StatusBadRequest, "source_kind_immutable", "spec.kind is immutable", nil)
+		return newStatusDoc(http.StatusBadRequest, "source_kind_immutable", "spec.kind is immutable", nil)
 	case errors.Is(err, store.ErrInvalidSourceKind):
 		// #644：以前直接 `err.Error()`，把 store 的 `create source: ` 一起吐给用户。只剪写操作前缀，
 		// **保留** `invalid source kind: "pollz"（可选：…）`：可选值清单是用户改对的唯一线索。
-		writeStatus(w, http.StatusBadRequest, "invalid_source_kind", sourceConfigMessage(err), nil)
+		return newStatusDoc(http.StatusBadRequest, "invalid_source_kind", sourceConfigMessage(err), nil)
 	case errors.Is(err, store.ErrInvalidSourceConfig):
 		// #519：带路径校验失败逐条落进 details.causes[]（红点点到具体那行配置）。
 		// #644：message 只留最后一段原因（前缀进 error chain / 日志，不进 message）。
-		writeStatus(w, http.StatusBadRequest, sourceConfigReason(err), sourceConfigMessage(err), sourceConfigCauses(err))
+		return newStatusDoc(http.StatusBadRequest, sourceConfigReason(err), sourceConfigMessage(err), sourceConfigCauses(err))
 	case errors.Is(err, store.ErrSourceTargetInvalid):
 		// 指向不存在的出口能力是**调用方输入错误**（改引用就好）：不加这条会落 500，被当成瞬时故障重试。
-		writeStatus(w, http.StatusBadRequest, "invalid_source_config", sourceConfigMessage(err), nil)
+		return newStatusDoc(http.StatusBadRequest, "invalid_source_config", sourceConfigMessage(err), nil)
 	case errors.Is(err, store.ErrReservedEventSource):
 		// 保留来源名（`route`）是**调用方输入错误**：v3 钉死它必须 400，不加这条会落 500。
-		writeStatus(w, http.StatusBadRequest, "invalid_source_config", sourceConfigMessage(err), nil)
+		return newStatusDoc(http.StatusBadRequest, "invalid_source_config", sourceConfigMessage(err), nil)
 	case errors.Is(err, store.ErrCapabilityInvalid):
 		// store 只包一层「400」；把 artifact 的短码与 causes[].field 透出来（见 capabilitySpecError）。
-		writeAPIError(w, capabilitySpecError(err))
+		return errorToStatusDoc(capabilitySpecError(err))
 	case errors.Is(err, store.ErrVersionConflict):
-		writeStatus(w, http.StatusBadRequest, "version_content_immutable", err.Error(), nil)
+		return newStatusDoc(http.StatusBadRequest, "version_content_immutable", err.Error(), nil)
 	case errors.Is(err, store.ErrSlugTaken):
-		writeStatus(w, http.StatusConflict, "slug_taken", "playbook slug already exists", nil)
+		return newStatusDoc(http.StatusConflict, "slug_taken", "playbook slug already exists", nil)
 	// release 不在这个包名下（含已卸载）→ 404；installId 对不上 ⇒ 视图过期（409，不删不猜）。
 	case errors.Is(err, store.ErrPlaybookReleaseNotFound):
-		writeStatus(w, http.StatusNotFound, "release_not_found", err.Error(), nil)
+		return newStatusDoc(http.StatusNotFound, "release_not_found", err.Error(), nil)
 	// 钉住的包版本不在历史里也不是当前版本 → 404（不回退成「装当前版」= 静默装错）。
 	case errors.Is(err, store.ErrPlaybookVersionNotFound):
-		writeStatus(w, http.StatusNotFound, "version_not_found", err.Error(), nil)
+		return newStatusDoc(http.StatusNotFound, "version_not_found", err.Error(), nil)
 	case errors.Is(err, store.ErrPlaybookInstallMismatch):
-		writeStatus(w, http.StatusConflict, "install_conflict", err.Error(), nil)
+		return newStatusDoc(http.StatusConflict, "install_conflict", err.Error(), nil)
 	case errors.Is(err, store.ErrPlaybookTasksInFlight):
-		writeStatus(w, http.StatusConflict, "in_flight_tasks", err.Error(), nil)
+		return newStatusDoc(http.StatusConflict, "in_flight_tasks", err.Error(), nil)
 	// #551：回执早于「安装时快照」（没有 pinned 行）→ 409 而不是 404：release 存在，只是装得更早。
 	case errors.Is(err, store.ErrPlaybookSnapshotMissing):
-		writeStatus(w, http.StatusConflict, "no_snapshot",
+		return newStatusDoc(http.StatusConflict, "no_snapshot",
 			"该实例安装于未记录快照的版本，没有安装时快照可导出（可改用 as=current 导出当前生效版本）",
 			&statusDetails{Causes: []statusCause{{
 				Reason:  "no_snapshot",
@@ -293,43 +297,52 @@ func writeAPIError(w http.ResponseWriter, err error) {
 				Field:   "release",
 			}}})
 	case errors.Is(err, store.ErrEmitIDConflict):
-		writeStatus(w, http.StatusConflict, "emit_id_conflict", err.Error(), nil)
+		return newStatusDoc(http.StatusConflict, "emit_id_conflict", err.Error(), nil)
 	case errors.Is(err, store.ErrEmitNamespaceDenied):
-		writeStatus(w, http.StatusForbidden, reasonForbidden, err.Error(), nil)
+		return newStatusDoc(http.StatusForbidden, reasonForbidden, err.Error(), nil)
 	case errors.Is(err, store.ErrNodeIdentityMismatch):
-		writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, "node identity mismatch", nil)
+		return newStatusDoc(http.StatusUnauthorized, reasonUnauthorized, "node identity mismatch", nil)
 	case errors.Is(err, store.ErrNodeExists):
-		writeStatus(w, http.StatusConflict, reasonAlreadyExists, "node already exists", nil)
+		return newStatusDoc(http.StatusConflict, reasonAlreadyExists, "node already exists", nil)
 	case errors.Is(err, store.ErrNodeDraining):
-		writeStatus(w, http.StatusConflict, reasonConflict, "node is draining", nil)
+		return newStatusDoc(http.StatusConflict, reasonConflict, "node is draining", nil)
 	// A1/#332 产物域的封闭错误码：落 default 500 会把「副本已过期」报成「服务器坏了」。
 	case errors.Is(err, store.ErrArtifactExpired):
-		writeStatus(w, http.StatusGone, reasonArtifactExpired, "artifact copy expired", nil)
+		return newStatusDoc(http.StatusGone, reasonArtifactExpired, "artifact copy expired", nil)
 	case errors.Is(err, store.ErrArtifactConflict):
-		writeStatus(w, http.StatusConflict, protocol.ArtifactErrConflict, err.Error(), nil)
+		return newStatusDoc(http.StatusConflict, protocol.ArtifactErrConflict, err.Error(), nil)
 	case errors.Is(err, store.ErrArtifactTooLarge):
-		writeStatus(w, http.StatusRequestEntityTooLarge, protocol.ArtifactErrTooLarge, err.Error(), nil)
+		return newStatusDoc(http.StatusRequestEntityTooLarge, protocol.ArtifactErrTooLarge, err.Error(), nil)
 	case errors.Is(err, store.ErrArtifactPathInvalid):
-		writeStatus(w, http.StatusBadRequest, protocol.ArtifactErrPathInvalid, err.Error(), nil)
+		return newStatusDoc(http.StatusBadRequest, protocol.ArtifactErrPathInvalid, err.Error(), nil)
 	case errors.Is(err, store.ErrArtifactHashMismatch):
-		writeStatus(w, http.StatusBadRequest, protocol.ArtifactErrHashMismatch, err.Error(), nil)
+		return newStatusDoc(http.StatusBadRequest, protocol.ArtifactErrHashMismatch, err.Error(), nil)
 	case errors.Is(err, store.ErrArtifactUploadExpired):
-		writeStatus(w, http.StatusConflict, reasonConflict, "artifact upload ticket expired", nil)
+		return newStatusDoc(http.StatusConflict, reasonConflict, "artifact upload ticket expired", nil)
 	case errors.Is(err, store.ErrArtifactReference):
-		writeStatus(w, http.StatusBadRequest, reasonBadRequest, err.Error(), nil)
+		return newStatusDoc(http.StatusBadRequest, reasonBadRequest, err.Error(), nil)
 	case errors.Is(err, store.ErrNoCapacity), errors.Is(err, store.ErrSlotUnavailable):
-		writeStatus(w, http.StatusConflict, reasonConflict, err.Error(), nil)
+		return newStatusDoc(http.StatusConflict, reasonConflict, err.Error(), nil)
 	case errors.Is(err, store.ErrTooManyInstances):
-		writeStatus(w, http.StatusBadRequest, reasonBadRequest, err.Error(), nil)
+		return newStatusDoc(http.StatusBadRequest, reasonBadRequest, err.Error(), nil)
 	case errors.Is(err, store.ErrNamespaceInputsChanged):
-		writeStatus(w, http.StatusConflict, reasonConflict, err.Error(), nil)
+		return newStatusDoc(http.StatusConflict, reasonConflict, err.Error(), nil)
 	case errors.Is(err, store.ErrSourceEventReceiptMissing):
-		logInternal(w, err)
-		writeStatus(w, http.StatusInternalServerError, reasonInternal, internalErrMsg, nil)
+		return newStatusDoc(http.StatusInternalServerError, reasonInternal, internalErrMsg, nil)
 	default:
-		logInternal(w, err)
-		writeStatus(w, http.StatusInternalServerError, reasonInternal, internalErrMsg, nil)
+		return newStatusDoc(http.StatusInternalServerError, reasonInternal, internalErrMsg, nil)
 	}
+}
+
+func writeAPIError(w http.ResponseWriter, err error) {
+	if err == nil {
+		return
+	}
+	doc := errorToStatusDoc(err)
+	if doc.Code >= http.StatusInternalServerError {
+		logInternal(w, err)
+	}
+	writeStatusDoc(w, doc)
 }
 
 func capabilityLockDetails(e *store.CapabilityLockedError) *statusDetails {
