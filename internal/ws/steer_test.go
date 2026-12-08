@@ -34,12 +34,12 @@ func TestSlotSteerClearedByGrant(t *testing.T) {
 	ctx := context.Background()
 	task := e.pendingTask(t, e.pinnedCapability(t, "triage-clear", 1))
 
-	e.hub.noteSlotFull(ctx, e.node.ID, task.ID, e.now)
-	if !e.hub.slotFullRecently(e.node.ID, e.ns.ID, "triage-clear", e.now) {
+	e.hub.noteSlotFull(ctx, e.node.ID, task.ID, e.clock())
+	if !e.hub.slotFullRecently(e.node.ID, e.ns.ID, "triage-clear", e.clock()) {
 		t.Fatalf("noteSlotFull 应记下 (node, ns, 能力) 建议")
 	}
 	e.hub.clearSlotFullSteer(ctx, e.node.ID, task.ID)
-	if e.hub.slotFullRecently(e.node.ID, e.ns.ID, "triage-clear", e.now) {
+	if e.hub.slotFullRecently(e.node.ID, e.ns.ID, "triage-clear", e.clock()) {
 		t.Fatalf("授出一次租约后建议必须清除")
 	}
 	e.hub.clearSlotFullSteer(ctx, e.node.ID, task.ID) // 没有建议时走内存快筛，不读库也不报错
@@ -77,7 +77,7 @@ func TestLockBusyGrantDoesNotSteerSlotFull(t *testing.T) {
 	if got.Phase != store.TaskPending || got.WaitingReason != store.WaitingForSlot {
 		t.Fatalf("被锁挡住必须回 pending + waiting_for_slot：%+v", got)
 	}
-	if e.hub.slotFullRecently(e.node.ID, e.ns.ID, "impl-lock-ws", e.now) {
+	if e.hub.slotFullRecently(e.node.ID, e.ns.ID, "impl-lock-ws", e.clock()) {
 		t.Fatal("锁被占不是槽满：不许把一次空槽上的锁冲突记成槽满转向")
 	}
 }

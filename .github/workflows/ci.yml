@@ -465,6 +465,10 @@ jobs:
         if: github.event_name == 'schedule'
         run: make test-repeat
 
+      - name: 竞态检测（-race）
+        if: github.event_name == 'schedule'
+        run: make test-race
+
       # 全量 e2e：**不经过 affected 选择器**。这条是「选择器漏了」的兜底网，
       # 也是「没有全量跑的地方就不许上线」的那条纪律。
       - name: 全量 e2e

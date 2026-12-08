@@ -152,7 +152,7 @@ func TestHelloCancelledLostExecutionRunsFailureBackstop(t *testing.T) {
 	conn := e.dial(t)
 	task, _, _ := e.grantOnSlot0(t, conn, capability)
 
-	if err := e.db.RequestCancel(context.Background(), task.ID, "", e.now); err != nil {
+	if err := e.db.RequestCancel(context.Background(), task.ID, "", e.clock()); err != nil {
 		t.Fatalf("请求取消: %v", err)
 	}
 	_ = conn.Close(websocket.StatusNormalClosure, "")

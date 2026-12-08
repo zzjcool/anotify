@@ -40,10 +40,14 @@ func (h *harness) waitExportFile(t *testing.T, taskID, rel string) {
 		h.r.mu.Lock()
 		att := h.r.running[taskID]
 		h.r.mu.Unlock()
-		if att == nil || att.exportDir == "" {
+		if att == nil {
 			return false
 		}
-		_, err := os.Stat(filepath.Join(att.exportDir, rel))
+		dir := att.exportDirPath()
+		if dir == "" {
+			return false
+		}
+		_, err := os.Stat(filepath.Join(dir, rel))
 		return err == nil
 	}, 5*time.Second)
 }

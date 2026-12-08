@@ -17,10 +17,10 @@ func TestStaleResultReapsItsOwnSupersededAttempt(t *testing.T) {
 
 	task := e.pendingTask(t, capability)
 	leaseID, _ := e.directGrant(t, task)
-	if _, err := e.db.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`, e.now-1, task.ID); err != nil {
+	if _, err := e.db.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`, e.clock()-1, task.ID); err != nil {
 		t.Fatalf("让租约过期: %v", err)
 	}
-	if _, _, err := e.db.RecoverLostLeases(ctx, e.now); err != nil {
+	if _, _, err := e.db.RecoverLostLeases(ctx, e.clock()); err != nil {
 		t.Fatalf("recover 租约: %v", err)
 	}
 	if got := e.task(t, task.ID); got.Phase != store.TaskPending {

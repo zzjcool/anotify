@@ -166,7 +166,7 @@ func TestUpgradeStuckThenLateHelloConfirms(t *testing.T) {
 	sendUpgradePhases(t, e, conn, "v2.0.0", "replaced", "restarting")
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 
-	e.now += int64((2 * time.Minute).Seconds())
+	e.advanceClock(int64((2 * time.Minute).Seconds()))
 	if n, err := e.hub.SweepStuckUpgrades(context.Background()); err != nil || n != 1 {
 		t.Fatalf("sweep = %d err=%v, want 1", n, err)
 	}
@@ -204,19 +204,19 @@ func resetUpgradeSweep(h *Hub) {
 
 func TestUpgradeStuckSweepThrottled(t *testing.T) {
 	e := newEnv(t)
-	if err := e.db.MarkAgentUpgradeSent(context.Background(), e.node.ID, "v2.0.0", e.now-120); err != nil {
+	if err := e.db.MarkAgentUpgradeSent(context.Background(), e.node.ID, "v2.0.0", e.clock()-120); err != nil {
 		t.Fatalf("mark sent: %v", err)
 	}
-	if ok, err := e.db.RecordAgentUpgradePhase(context.Background(), e.node.ID, "restarting", "v2.0.0", "", e.now-120); err != nil || !ok {
+	if ok, err := e.db.RecordAgentUpgradePhase(context.Background(), e.node.ID, "restarting", "v2.0.0", "", e.clock()-120); err != nil || !ok {
 		t.Fatalf("record restarting: ok=%v err=%v", ok, err)
 	}
 	if n, err := e.hub.SweepStuckUpgrades(context.Background()); err != nil || n != 1 {
 		t.Fatalf("首次 sweep = %d err=%v, want 1", n, err)
 	}
-	if err := e.db.MarkAgentUpgradeSent(context.Background(), e.node.ID, "v3.0.0", e.now-120); err != nil {
+	if err := e.db.MarkAgentUpgradeSent(context.Background(), e.node.ID, "v3.0.0", e.clock()-120); err != nil {
 		t.Fatalf("mark sent again: %v", err)
 	}
-	if ok, err := e.db.RecordAgentUpgradePhase(context.Background(), e.node.ID, "restarting", "v3.0.0", "", e.now-120); err != nil || !ok {
+	if ok, err := e.db.RecordAgentUpgradePhase(context.Background(), e.node.ID, "restarting", "v3.0.0", "", e.clock()-120); err != nil || !ok {
 		t.Fatalf("record restarting again: ok=%v err=%v", ok, err)
 	}
 	if n, err := e.hub.SweepStuckUpgrades(context.Background()); err != nil || n != 0 {

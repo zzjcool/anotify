@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,8 +37,23 @@ type env struct {
 	hub       *Hub
 	server    *httptest.Server
 	settle    *sessionSettle
+	clockMu   sync.Mutex
 	now       int64
 }
+
+func (e *env) clock() int64 {
+	e.clockMu.Lock()
+	defer e.clockMu.Unlock()
+	return e.now
+}
+
+func (e *env) setNow(v int64) {
+	e.clockMu.Lock()
+	e.now = v
+	e.clockMu.Unlock()
+}
+
+func (e *env) advanceClock(d int64) { e.setNow(e.clock() + d) }
 
 // handle 是挂到 httptest server 上的入口：把「这条连接还在被处理」记成事件，夹具才能
 // 在关连接之后确定性等会话退出（#525）。换 server 的用例（newCountingServer）也必须走它。
@@ -106,7 +122,7 @@ func newEnvWith(t *testing.T, opts ...Option) *env {
 	}
 	e.hub = NewHub(db, route.New(db), append([]Option{
 		WithLogger(slog.New(slog.NewTextHandler(&e.logs, nil))),
-		WithClock(func() int64 { return e.now }),
+		WithClock(e.clock),
 		WithHelloTimeout(2 * time.Second),
 		WithWriteTimeout(2 * time.Second),
 	}, opts...)...)
@@ -195,15 +211,15 @@ func (e *env) directGrant(t *testing.T, task *store.Task) (leaseID, attemptToken
 	ctx := context.Background()
 	// 夹具全部写假时钟（e.now）：与 hub 的 Now() 同域，避免测试自身的 updated_at
 	// 落在另一个时钟上（回收判据就是拿它比大小的）。
-	if _, err := e.db.UpsertInstancesAt(ctx, e.node.ID, []store.InstanceSpec{{Slot: 0}}, e.now); err != nil {
+	if _, err := e.db.UpsertInstancesAt(ctx, e.node.ID, []store.InstanceSpec{{Slot: 0}}, e.clock()); err != nil {
 		t.Fatalf("申报槽位: %v", err)
 	}
-	if err := e.db.AssignTaskAt(ctx, task.ID, e.node.ID, "asg_direct", 1, e.now); err != nil {
+	if err := e.db.AssignTaskAt(ctx, task.ID, e.node.ID, "asg_direct", 1, e.clock()); err != nil {
 		t.Fatalf("派发候选: %v", err)
 	}
 	leaseID, attemptToken, _, _, _, err := e.db.GrantLeaseAuthorized(ctx,
 		store.NodeAuthorization{NodeID: e.node.ID, NodeTokenHash: e.tokenHash},
-		task.ID, "asg_direct", 1, 0, e.now)
+		task.ID, "asg_direct", 1, 0, e.clock())
 	if err != nil {
 		t.Fatalf("授予租约: %v", err)
 	}
