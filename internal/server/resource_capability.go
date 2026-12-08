@@ -209,14 +209,13 @@ func (a *capabilityAPI) list(w http.ResponseWriter, r *http.Request) {
 		return []string{row.Name, pageKeyInt64(int64(row.Version))}
 	})
 	includeBody := includeBodyQuery(r)
-	ordered := orderedCapabilityVersions(rows)
-	facts, err := a.pageFacts(r.Context(), ns, ordered)
+	facts, err := a.pageFacts(r.Context(), ns, rows)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
-	items := make([]apiEnvelope, 0, len(ordered))
-	for _, row := range ordered {
+	items := make([]apiEnvelope, 0, len(rows))
+	for _, row := range rows {
 		env, err := a.envelopeFor(r.Context(), facts, row, includeBody)
 		if err != nil {
 			writeAPIError(w, err)
@@ -1841,25 +1840,7 @@ func decodeCapabilityDeployBody(r *http.Request) (capabilityDeployRequest, error
 	return body, nil
 }
 
-// orderedCapabilityVersions 把 store 的 (name, version) 升序结果重排成
-// 「name 升序、同名内 version 降序」（契约：每个 name 的版本族，新 → 旧）。
-func orderedCapabilityVersions(rows []*store.CapabilityVersion) []*store.CapabilityVersion {
-	out := make([]*store.CapabilityVersion, 0, len(rows))
-	for _, row := range rows {
-		if row != nil {
-			out = append(out, row)
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Name != out[j].Name {
-			return out[i].Name < out[j].Name
-		}
-		return out[i].Version > out[j].Version
-	})
-	return out
-}
-
-// latestCapabilityVersions 把 store 的 (name, version) 升序结果收成
+// latestCapabilityVersions 把 store 的列表行（name 升序、同名内 version 降序）收成
 // 「每个 name 一条、按 name 升序、取最大 version」（edges 投影只看 live latest）。
 //
 // 不假设输入顺序：显式比较 version，store 将来改排序也不会悄悄取错版本。
