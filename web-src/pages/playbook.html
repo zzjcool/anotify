@@ -242,6 +242,7 @@
       <button id="pb-drawer-close" type="button" class="btn btn-ghost btn-icon" aria-label="{{t "common.close"}}">×</button>
     </div>
     <div class="modal-body">
+      <p id="pb-dry-summary" class="field-hint" hidden></p>
       <div id="pb-values-section">
         <p class="field-label">{{t "pb.v4.values"}}</p>
         <div id="pb-schema-state" aria-live="polite"></div>
@@ -301,9 +302,23 @@
     const params = new URLSearchParams(location.search);
     const name = params.get("id") || "";
     const restoredRelease = params.get("restored") || "";
+    const receiptParam = params.get("receipt") || "";
     Anotify.mountLayout({ active: "playbooks", title: t("pb.detail_title"), subtitle: t("pb.v4.detail_hint") });
     let resource, schema, draft, filePath, templateRV;
     let fields = [], jsonValues = null, loading = false, currentVersion = 0;
+    const installedReleases = new Set();
+    function paintInstallButton() {
+      const button = $("btn-install");
+      if (!button) return;
+      const release = ($("pb-release").value || "").trim() || name;
+      const picked = Number($("pb-version-select").value) || currentVersion;
+      const upgrade = installedReleases.has(release);
+      button.textContent = upgrade
+        ? t("pb.v4.install_upgrade", { n: String(picked || "?") })
+        : t("pb.v4.install_new");
+      button.title = upgrade ? t("pb.v4.install_upgrade_hint") : t("pb.v4.install");
+      button.setAttribute("aria-label", button.title);
+    }
     const path = suffix => nsPath("playbooks", name) + (suffix || "");
     /* PB-5：JSON / 原始文本一律走 .code-block（头部 + 复制）；copyText 用闭包取文本，不塞进 DOM 属性。 */
     function code(data, label) {
@@ -454,6 +469,21 @@
     function receiptView(receipt) {
       revealResult();
       const r = model.receipt(receipt); const host = $("pb-receipt");
+      const dry = $("pb-dry-summary");
+      if (dry) {
+        if (r.install.dryRun) {
+          const added = r.created.capabilities.length + r.created.sources.length;
+          const reused = r.skipped.capabilities.length + r.skipped.sources.length;
+          dry.textContent = t("pb.v4.dry_conclusion", {
+            a: String(added),
+            r: String(reused),
+          });
+          dry.hidden = false;
+        } else {
+          dry.hidden = true;
+          dry.textContent = "";
+        }
+      }
       host.replaceChildren(el("h4", "card-title", t(r.install.dryRun ? "pb.v4.dry_receipt" : "pb.v4.receipt")), code({ playbook: r.playbook, source: r.source, namespace: r.namespace, install: r.install, values: r.values, valuesDigest: r.valuesDigest }, t("uxaudit.work.code_receipt")));
       showUnapplied($("pb-preview"), r.unapplied);
       const grid = el("div", "pb-receipt-grid");
@@ -561,6 +591,7 @@
           picker.append(new Option(label, String(entry.version)));
         }
         if (data.versions.some(entry => entry.current)) picker.value = String(data.currentVersion);
+        paintInstallButton();
         host.replaceChildren();
         for (const entry of data.versions) host.append(versionRow(entry));
         if (!data.versions.length) host.append(el("p", "field-hint", t("pb.v4.version_empty")));
@@ -692,10 +723,15 @@
         const data = await api(path("/installs?include=uninstalled"));
         if (!Array.isArray(data.installs) || typeof data.total !== "number") throw new Error(t("pb.v4.invalid_installs"));
         const rows = releaseRows(data.installs);
+        installedReleases.clear();
+        for (const group of data.installs) {
+          if (group && typeof group.release === "string" && group.release) installedReleases.add(group.release);
+        }
         const active = rows.filter(row => !row.uninstalled);
         const history = rows.filter(row => row.uninstalled);
         status.instances = t("pb.v4.status_instances", { n: String(active.length) });
         renderStatus();
+        paintInstallButton();
         const host = $("pb-installs");
         host.replaceChildren();
         if (!active.length) host.append(el("p", "field-hint", t(history.length ? "pb.v4.no_active_installs" : "pb.v4.no_installs")));
@@ -730,6 +766,12 @@
     }
     /* 抽屉：开关走共享的 openModal/closeModal（Esc / 焦点归还 / 退场动画都在那边）。 */
     function openDrawer() {
+      const dry = $("pb-dry-summary");
+      if (dry) {
+        dry.hidden = true;
+        dry.textContent = "";
+      }
+      paintInstallButton();
       openModal($("pb-install-drawer"));
       const first = $("pb-values").querySelector("input, select, textarea") || $("pb-release");
       if (first) first.focus({ preventScroll: true });
@@ -789,6 +831,7 @@
         // Re-check never destroys a user's unsaved whole-map draft.
         if (!draft) await rawTemplate(true);
         $("pb-content").hidden = false; $("pb-load-state").replaceChildren(); await Promise.all([installs(), versions()]);
+        if (receiptParam) await singleReceipt(receiptParam);
       } catch (error) {
         failedBadge();
         /* 404 就是「这个预案不在了」（#576）：不给「重试 / 复制详情」，也不印服务端英文原文。 */
@@ -895,6 +938,8 @@
     $("btn-install").addEventListener("click", () => action("install"));
     $("btn-rescan").addEventListener("click", load);
     $("pb-install-open").addEventListener("click", openDrawer);
+    $("pb-release").addEventListener("input", paintInstallButton);
+    $("pb-version-select").addEventListener("change", paintInstallButton);
     $("pb-drawer-close").addEventListener("click", closeDrawer);
     $("pb-install-drawer").addEventListener("click", event => { if (event.target === $("pb-install-drawer")) closeDrawer(); });
     document.addEventListener("DOMContentLoaded", load);
