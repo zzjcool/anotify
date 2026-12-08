@@ -153,7 +153,7 @@ func normalizePollConfig(fields map[string]json.RawMessage) (json.RawMessage, er
 		}
 	}
 	if env, err := normalizeEnvelope(fields, true); err != nil {
-		add("envelope", strings.TrimPrefix(err.Error(), ErrInvalidConfig.Error()+": "))
+		add("envelope", reasonText(err))
 	} else if env != nil {
 		if env.Items == "" {
 			env.Items = "."

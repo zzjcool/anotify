@@ -21,7 +21,8 @@
     "node scripts/check-annotations.mjs",
     "node scripts/check-test-discipline.mjs",
     "node scripts/check-makefile.mjs",
-    "node scripts/check-globals.mjs"
+    "node scripts/check-globals.mjs",
+    "node scripts/check-env-docs.mjs"
   ],
   "modules": [
     {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/zzjcool/anotify/internal/store"
@@ -16,6 +17,9 @@ import (
 
 // DefaultInterval 是巡检循环的默认间隔。
 const DefaultInterval = 30 * time.Second
+
+// DefaultStatsInterval 是统计维护的默认周期（#265）。
+const DefaultStatsInterval = 6 * time.Hour
 
 const terminalDispatchBatch = 50
 
@@ -37,15 +41,17 @@ type Report struct {
 	TerminalGaveUp      int      `json:"terminalGaveUp"`
 }
 
-// Sweeper 是巡检器。
 type Sweeper struct {
 	db                *store.DB
 	log               *slog.Logger
 	onAbandoned       func(ctx context.Context, taskID string) // 终态回调；可空（#700）。
 	onTerminalPending func(ctx context.Context, task *store.Task) error
+
+	StatsInterval time.Duration
+	statsMu       sync.Mutex
+	lastStatsAt   int64
 }
 
-// NewSweeper 构造巡检器。
 func NewSweeper(db *store.DB, logger *slog.Logger) *Sweeper {
 	if logger == nil {
 		logger = slog.Default()
@@ -148,12 +154,31 @@ func (s *Sweeper) RunOnce(ctx context.Context, now int64) (Report, error) {
 			"deliveries", retention.DeliveriesDeleted)
 	}
 
-	refreshed, err := s.db.MaintainStats(ctx)
-	report.StatsRefreshed = refreshed
-	if err != nil {
-		runErr = errors.Join(runErr, fmt.Errorf("lease: 统计维护: %w", err))
+	if s.statsDue(now) {
+		refreshed, err := s.db.MaintainStats(ctx)
+		report.StatsRefreshed = refreshed
+		if err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("lease: 统计维护: %w", err))
+		}
 	}
 	return report, runErr
+}
+
+func (s *Sweeper) statsDue(now int64) bool {
+	d := s.StatsInterval
+	if d == 0 {
+		d = DefaultStatsInterval
+	}
+	if d < 0 {
+		return false
+	}
+	s.statsMu.Lock()
+	defer s.statsMu.Unlock()
+	if s.lastStatsAt != 0 && now-s.lastStatsAt < int64(d/time.Second) {
+		return false
+	}
+	s.lastStatsAt = now
+	return true
 }
 
 func (s *Sweeper) Run(ctx context.Context, interval time.Duration) error {

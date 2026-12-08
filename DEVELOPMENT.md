@@ -303,7 +303,10 @@ NO_DEMO_DATA=1 make dev      # 只有账号和内置起点能力，0 事件 0 �
 | 变量 | 作用 |
 |---|---|
 | `NO_DEMO_DATA=1` | 不造示例数据（要自己从零配图时用） |
-| `ANOTIFY_DEMO_SEC=60` | 示例节点保持在线的秒数上限（默认 30；跑完会提前退出） |
+
+示例节点在线的秒数上限是 `ANOTIFY_DEMO_SEC`（默认 30，链跑完会提前退出）。
+所有 `ANOTIFY_*` 的默认值与语义只在 README 的环境变量表里写一份（`make env-docs` 重新生成）；
+这里只记行为。
 
 > 实现细节：`-demo` 必须**在 server 起来之后**跑（它要 POST 事件、还要 WS
 > 上线节点）。`dev.sh` 第 5 步只造账号和登录页，示例数据在第 8 步。
@@ -321,9 +324,10 @@ NO_DEMO_DATA=1 make dev      # 只有账号和内置起点能力，0 事件 0 �
 
 | 变量 | 行为 |
 |---|---|
-| （默认） | quick tunnel，随机域名每次变；域名从 cloudflared 日志解析 |
-| `ANOTIFY_TUNNEL=named` | 用命名 tunnel（固定域名）；需事先 `cloudflared login` + `tunnel create` + 配 DNS。名字由 `ANOTIFY_TUNNEL_NAME`（默认 `anotify`）指定 |
 | `NO_TUNNEL=1` | 只起本地，不起 tunnel |
+
+隧道模式与命名 tunnel 的名字是 `ANOTIFY_TUNNEL` / `ANOTIFY_TUNNEL_NAME`（默认值与语义见 README 的环境变量表）。
+命名 tunnel 需事先 `cloudflared login` + `tunnel create` + 配 DNS；quick tunnel 的域名从 cloudflared 日志解析。
 
 quick tunnel 的域名**要等 Cloudflare 边缘传播**（实测几秒到几十秒），
 所以 `make dev` 会在 server 起来之后才探测可达性，并打印**已验证可用**的地址：
@@ -800,15 +804,8 @@ go run ./cmd/devseed -db ./anotify.db -username demo -demo -demo-url http://loca
 
 ## 10. 环境变量
 
-见 `README.md` 的环境变量表。关键：`ANOTIFY_RP_ID`/`ANOTIFY_RP_ORIGIN`（Passkey，必须=访问域名）、`ANOTIFY_STATIC`（空=embed，`./web`=开发）。
+唯一清单是 [`README.md` 的环境变量表](README.md)：变量名、默认值、取值语义（`0` = 永久保留 / 不启用 / 禁用 这类方向都写在「说明」列里）。表格由 `scripts/check-env-docs.mjs` 的数据渲染（`make env-docs` 重写它），`make check-env-docs` 双向核对「代码读得到的变量」与「表里有的变量」——代码新读一个变量而表里没有，PR 过不去。
 
-容量相关（#229 / #228，详见 `docs/reports/capacity-and-backpressure.md`）：
+必须记住的三个：`ANOTIFY_RP_ID`/`ANOTIFY_RP_ORIGIN`（Passkey，必须 = 访问域名）、`ANOTIFY_STATIC`（空 = embed，`./web` = 开发）。
 
-| 变量 | 默认 | 语义 |
-| --- | --- | --- |
-| `ANOTIFY_EVENT_RETENTION_DAYS` | `30` | events 保留天数；**`0` = 永久保留**（启动日志 `server.retention.permanent` 会 WARN：磁盘随写入线性增长）。**只在首次启动且 `system_config` 无行时播种**；之后运行期改保留期用 `PUT /v1/system/config`（已有行时 env 被忽略，启动日志 `server.retention.env_ignored` 会 WARN）。生效值以启动日志的 `server.retention.configured` / `.permanent` 为准，`source` 字段说明它来自 `system_config` / `env_seed` / `default` |
-| `ANOTIFY_PENDING_MAX_AGE_SEC` | `120` | 最老 pending 任务等待秒数**超过**它 → 三个新事件入口（`POST /v1/events`、`POST /v1/hooks/{token}`、`POST /v1/sources/{id}/fire`）返回 `503` + `Retry-After`。**`0` = 不启用**（小部署别被自己的保护坑到）。超阈持续 30 分钟会 fail-open（孤儿 pending，见 §8） |
-| `ANOTIFY_RUNS_RETENTION_DAYS`（**节点**） | `7` | 节点本地执行档案（`<data-dir>/runs/`）的保留天数；`0` = 不按时间删（只按条数） |
-| `ANOTIFY_RUNS_MAX_COUNT`（**节点**） | `2000` | 执行档案最多保留多少个 run 目录；超过就按最旧的删（`0` = 不限） |
-| `ANOTIFY_STATS_INTERVAL_SEC` | 未设 = `6h` | SQLite 统计维护周期（#265）：到点先问 `PRAGMA optimize` 需不需要刷新，需要才执行它给出的 `ANALYZE`。**`0` = 禁用周期维护**（启动时仍会问一次）。不设就走默认 6h——统计随行数漂移会让规划器选错索引，症状是「索引建好了但慢查询」，且没有任何报错。 |
-| `ANOTIFY_CAPABILITY_GC_INTERVAL_SEC` | `3600` | 已删能力（capability tombstone）的**物理回收**周期（issue 003）。**`0` / 负数 = 禁用**（tombstone 只增不减，禁用后重启也不补扫）。判据在 `store.PurgeDeletedCapabilities`：被任务 / attempt / 产物清单任一引用即不删；**未卸载**的安装回执钉住它装出的行，部署行不阻止回收（applied 行在回收前转给同 digest 的 live 行：重装/复原若发生在那轮回收**之前**就保住派发资格；回收轮次先跑过则部署行已随墓碑走，重装后要重新 deploy——顺序边界见 `docs/reports/issue-954-tombstone-gc.md` §4）。所以「已删能力」并不保证会被回收（尤其是刚装过、还没卸载的那类）。单轮上限 `1000 × 20` 行，避免长写锁；非零删除会打 `server.capability.gc.deleted`（含 `deleted` 行数）。 |
+容量与背压的来龙去脉（#229 / #228 / issue 003，含钳位、fail-open 安全阀、单轮回收上限）见 `docs/reports/capacity-and-backpressure.md`。注意：v4 起节点不再按环境变量配执行档案保留期 —— 旧文档里的 `ANOTIFY_RUNS_RETENTION_DAYS` / `ANOTIFY_RUNS_MAX_COUNT` 在代码里已经不存在（#943 逐条核实过），照着配不会生效。

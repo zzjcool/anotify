@@ -229,7 +229,7 @@ func pendingMaxAgeFromEnv(key string, def int) int {
 //
 //	0（未设置） → 0   = lease 用默认值 6h
 //	> 0         → 秒数
-//	-1          → **禁用**（ANOTIFY_STATS_INTERVAL_SEC=0 的显式选择）
+//	-1          → **禁用**（ANOTIFY_STATS_INTERVAL_SEC 为 0 或负数时的显式选择）
 func (c Config) StatsInterval() time.Duration {
 	switch {
 	case c.StatsIntervalSec > 0:
@@ -243,7 +243,7 @@ func (c Config) StatsInterval() time.Duration {
 
 // statsIntervalFromEnv 读取 ANOTIFY_STATS_INTERVAL_SEC（#265）。
 //
-// 未设置/非法 → 0（用默认）；"0" → -1（禁用）；正数 → 原值（上限 7 天）。
+// 未设置/非数字 → 0（用默认）；0 或负数 → -1（禁用）；正数 → 原值（上限 7 天）。
 func statsIntervalFromEnv(key string) int {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
@@ -527,10 +527,7 @@ func FromEnv() Config {
 
 		UpgradeStuckSec: upgradeStuckFromEnv("ANOTIFY_UPGRADE_STUCK_SEC", defaultUpgradeStuckSec),
 
-		// 派发预算（v3 契约 §2）：非法值由 Validate 拦在启动那一刻。
-		//
-		// v4 的 route.Router 不消费这两个值（中枢不再有跳数预算），默认值因此落在
-		// 本包的 defaultMaxHops / defaultTraceTaskBudget（理由见那两条常量）。
+		// 派发预算（CONTRACT.md A7）：非法值由 Validate 拦在启动那一刻。
 		MaxHops:         positiveIntFromEnv("ANOTIFY_MAX_HOPS", defaultMaxHops),
 		TraceTaskBudget: positiveIntFromEnv("ANOTIFY_TRACE_TASK_BUDGET", defaultTraceTaskBudget),
 	}
