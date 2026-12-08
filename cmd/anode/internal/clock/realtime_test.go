@@ -28,6 +28,8 @@ var realtimeSites = []realtimeSite{
 		"同上：progressReader 的进展时刻只被实时看门狗读取"},
 	{"internal/install/install.go", "Source: source, Path: strings.Join(entries, \":\"), CapturedAt: time.Now().UTC(),",
 		"PATH 抓取记录的是宿主安装事实的发生时刻，安装 CLI 没有任务/GC 时钟"},
+	{"internal/resultstore/logs_index.go", "now = time.Now",
+		"只兜 a.store 为零值的 Attempt（生产 Attempt 唯一构造点是 Store.Begin，store.go:284）；store 非 nil 时行的 At 走 Store 时钟，与查询的 Now 同源"},
 }
 
 var realtimeWaits = []realtimeSite{
@@ -43,11 +45,7 @@ func realtimeKeys(fset *token.FileSet, name string, src []byte, method string) (
 	lines := strings.Split(string(src), "\n")
 	var out []string
 	ast.Inspect(file, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
+		sel, ok := n.(*ast.SelectorExpr)
 		if !ok || sel.Sel.Name != method {
 			return true
 		}
@@ -55,7 +53,7 @@ func realtimeKeys(fset *token.FileSet, name string, src []byte, method string) (
 		if !ok || pkg.Name != "time" {
 			return true
 		}
-		line := fset.Position(call.Pos()).Line
+		line := fset.Position(sel.Pos()).Line
 		if line < 1 || line > len(lines) {
 			return true
 		}
@@ -153,7 +151,7 @@ func TestTimeNowIsConfinedToDeclaredSites(t *testing.T) {
 		t.Errorf("白名单缺理由：%s", key)
 	}
 	for _, key := range unregistered {
-		t.Errorf("非测试代码里的 time.Now() 没有登记理由：%s —— 改用注入的 clock.Clock", key)
+		t.Errorf("非测试代码里的 time.Now / time.Now() 没有登记理由：%s —— 改用注入的 clock.Clock", key)
 	}
 	for _, key := range stale {
 		t.Errorf("白名单已过期：%s —— 删掉这条", key)
@@ -203,6 +201,12 @@ func TestRealtimeGuardSelfCheck(t *testing.T) {
 		{
 			name:       "带 // 的 URL 字面量同一行的 time.Now 判红",
 			src:        pkg + "\nfunc f() string { u := \"http://x\"; _ = time.Now(); return u }\n",
+			method:     "Now",
+			unregister: 1,
+		},
+		{
+			name:       "time.Now 当值用（不是调用）也判红",
+			src:        pkg + "\nfunc f() func() time.Time { g := time.Now; return g }\n",
 			method:     "Now",
 			unregister: 1,
 		},

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
 	"github.com/zzjcool/anotify/cmd/anode/internal/resultstore"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -422,6 +423,25 @@ func TestLogsResponseSinceAndTailWindow(t *testing.T) {
 	}
 	if lines := resp.LogLines(); lines == nil || len(lines) != 0 {
 		t.Fatalf("成功空必须是 []. 实际 %#v", lines)
+	}
+}
+
+func TestLogsSinceWindowSharesOneClockWithRunnerWriter(t *testing.T) {
+	store := testStore(t)
+	fake := clock.NewFake(time.Now().UTC().Add(24 * time.Hour))
+	store.Clock = fake
+	agent := &Agent{Results: store, Clock: fake}
+	writeIndexed(t, store, "clocked", 1, nil, logFeed{protocol.LogStreamStdout, []byte("hello\n")})
+
+	resp := requestLogs(t, agent, &protocol.LogsRequestFrame{
+		Type: protocol.FrameLogsRequest, TaskID: "clocked", RequestID: "r", Attempt: 1, SinceSeconds: 60,
+	})
+	if resp.Error != "" || resp.Stdout != "hello\n" {
+		t.Fatalf("raw 必须看到这次打印：%+v", resp)
+	}
+	lines := resp.LogLines()
+	if len(lines) != 1 || lines[0].Text != "hello" || lines[0].Stream != protocol.LogStreamStdout {
+		t.Fatalf("同一个 clock 下成功响应不能自相矛盾：stdout=%q lines=%+v", resp.Stdout, lines)
 	}
 }
 
