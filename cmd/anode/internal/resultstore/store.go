@@ -31,6 +31,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -121,6 +122,7 @@ type Store struct {
 	Root string
 	// WorkRoot 是系统创建的任务目录根（status.workRoot）。
 	WorkRoot string
+	Clock    clock.Clock
 
 	// live 是同进程活跃日志索引写入者的私有登记（R9-A）：key = logs 目录绝对路径，只用于读侧区分「正常活跃的零记录」与「崩溃留下的 header-only」。
 	liveMu sync.Mutex
@@ -233,6 +235,8 @@ func (s *Store) liveLogRecorder(key string) *LogRecorder {
 // New 构造（目录可尚不存在）。
 func New(root, workRoot string) *Store { return &Store{Root: root, WorkRoot: workRoot} }
 
+func (s *Store) now() time.Time { return clock.OrReal(s.Clock).Now() }
+
 // Attempt 是一次 attempt 的结果目录句柄。
 type Attempt struct {
 	store  *Store
@@ -262,7 +266,7 @@ func (s *Store) Begin(rec Record) (*Attempt, error) {
 		return nil, errors.New("resultstore: attempt 必须 ≥1")
 	}
 	if rec.CreatedAt.IsZero() {
-		rec.CreatedAt = time.Now()
+		rec.CreatedAt = s.now()
 	}
 	if rec.Phase == "" {
 		rec.Phase = "running"
@@ -604,7 +608,7 @@ func (s *Store) MarkReaped(taskID string, attempt int, reaped bool) error {
 		rec.Reaped = reaped
 		if reaped && rec.Phase == "running" {
 			rec.Phase = "failed"
-			rec.FinishedAt = time.Now().UTC()
+			rec.FinishedAt = s.now().UTC()
 		}
 		return true
 	})

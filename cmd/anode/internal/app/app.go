@@ -112,6 +112,7 @@ func Assemble(opts Options) (*App, error) {
 		return nil, err
 	}
 	results := resultstore.New(dirs.results, workRoot)
+	results.Clock = opts.Clock
 
 	uploadClient, err := upload.NewClient(opts.Config.Server, opts.Config.Token)
 	if err != nil {
@@ -167,6 +168,7 @@ func Assemble(opts Options) (*App, error) {
 		},
 		Restart: opts.Restart,
 		Logf:    logf,
+		Clock:   opts.Clock,
 	}
 	handler := &aggregate{node: n, runner: r, gateway: gw, ops: opsAgent}
 	client, err := hub.New(opts.Config.Server, opts.Config.Token, handler)
@@ -175,6 +177,7 @@ func Assemble(opts Options) (*App, error) {
 		return nil, err
 	}
 	client.Dial = opts.Dial
+	client.Clock = opts.Clock
 	client.Logf = logf
 	client.Handler = handler
 

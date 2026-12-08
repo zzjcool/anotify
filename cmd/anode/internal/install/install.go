@@ -383,9 +383,10 @@ func Apply(o Options, out io.Writer) (retErr error) {
 		if source == "" {
 			source = "flags"
 		}
+		capturedAt := time.Now().UTC()
 		rec := PathRecord{
 			Version: PathRecordVersion, User: o.UnitUser, Home: o.UnitHome, Shell: o.PathShell,
-			Source: source, Path: strings.Join(entries, ":"), CapturedAt: time.Now().UTC(),
+			Source: source, Path: strings.Join(entries, ":"), CapturedAt: capturedAt,
 		}
 		recordBytes, err = marshalPathRecord(rec)
 		if err != nil {

@@ -696,7 +696,7 @@ func (s *Store) readLogIndex(dir string, q LogQuery) ([]protocol.LogLine, bool, 
 	if q.SinceSeconds > 0 {
 		now := q.Now
 		if now.IsZero() {
-			now = time.Now()
+			now = s.now()
 		}
 		if sec := int64(q.SinceSeconds); sec <= logIndexMaxSinceSeconds {
 			cutoff = now.Add(-time.Duration(sec) * time.Second)
