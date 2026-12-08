@@ -343,10 +343,12 @@
       expect: { value: name, label: t('delete_type_prompt').replace('{name}', name) },
     });
     if (!ok) return;
+    const restore = A.focusAfterRender($('nodes-list'));
     try {
       await A.api(A.deletePath('/v1/nodes/' + encodeURIComponent(name), resourceVersion), { method: 'DELETE' });
       nodes.remove(name);
       renderNodes();
+      restore();
       A.toast(t('deleted_toast').replace('{name}', name));
     } catch (e) { A.toast(errorText(e), 'error'); }
   }

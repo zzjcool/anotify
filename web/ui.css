@@ -1358,6 +1358,10 @@ html.flograph-fullscreen-open body {
 		var(--shadow-2),
 		0 0 0 1px var(--accent-soft);
 }
+.wf-node:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
 /* 节点左上的图标块：n8n 那种"彩色方块 + 图标"的观感 */
 .wf-node-icon {
 	display: flex;
