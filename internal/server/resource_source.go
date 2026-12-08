@@ -435,13 +435,18 @@ func (a *sourceAPI) poll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, srcPollResultDocOf(res))
 }
 
-// writePollError：在飞是 409（重试有意义），本轮失败是 502 且**只回分类码**（#620）——
+// writePollError：在飞是 409（重试有意义），在飞表满是 503（系统过载，稍后重试），本轮失败是 502 且**只回分类码**（#620）——
 // err.Error() 里有目标地址与连接层细节，原样回给调用方等于一个内网端口/协议探针；
 // 原文只进 slog 与该源的 status.lastError。
 func (a *sourceAPI) writePollError(w http.ResponseWriter, err error) {
 	if errors.Is(err, source.ErrPollInFlight) {
 		writeStatus(w, http.StatusConflict, reasonPollInProgress,
 			"this source already has a poll round in flight", nil)
+		return
+	}
+	if errors.Is(err, source.ErrPollOverloaded) {
+		writeStatus(w, http.StatusServiceUnavailable, reasonPollOverloaded,
+			"the poll in-flight table is full; retry later", nil)
 		return
 	}
 	code := string(source.PollErrorCodeOf(err))
@@ -1027,11 +1032,12 @@ type srcReceiptDoc struct {
 	Pruned    []route.Prune    `json:"pruned"`
 }
 
-// source 域的动作语义词（#555）：与 api 里 Status409 的 description 逐字对应；502 的 reason 是分类码（#620）。
+// source 域的动作语义词（#555）：与 api 里 Status409 / Status503 的 description 逐字对应；502 的 reason 是分类码（#620）。
 const (
 	reasonNotPollSource  = "not_poll_source"
 	reasonPollInProgress = "poll_in_progress"
 	reasonSourceDisabled = "source_disabled"
+	reasonPollOverloaded = "poll_overloaded"
 )
 
 // srcPollResultDoc 是「立即拉取一次」的回执：只述这一轮发生了什么，不是资源信封。

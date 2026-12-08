@@ -50,6 +50,7 @@
         "internal/auth/authtest",
         "internal/authn",
         "internal/decisions",
+        "internal/inflight",
         "internal/lease",
         "internal/logging",
         "internal/resultspool",

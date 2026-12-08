@@ -525,6 +525,9 @@ func (a *taskAPI) logs(w http.ResponseWriter, r *http.Request) {
 			}
 			writeAPIError(w, errStatus(http.StatusServiceUnavailable, "node_offline",
 				"the node that ran this attempt is offline"))
+		case errors.Is(rerr, ws.ErrLogsBusy):
+			writeAPIError(w, errStatus(http.StatusServiceUnavailable, "logs_busy",
+				"too many logs requests in flight; retry later"))
 		case errors.Is(rerr, ws.ErrNoAttempt):
 			// 任务还没 grant / 历史 attempt 行不存在：**没有档案**。
 			// G3-D3 只允许「previous 指定了一次不存在的上一次」回 200 空；这里不是，
@@ -833,6 +836,8 @@ func logStreamReason(err error) string {
 		return protocol.LogsErrNoLocalArchive
 	case errors.Is(err, ws.ErrLogsTimeout), errors.Is(err, context.DeadlineExceeded):
 		return protocol.ReasonTimeout
+	case errors.Is(err, ws.ErrLogsBusy):
+		return "logs_busy"
 	}
 	return logStreamReasonInternal
 }

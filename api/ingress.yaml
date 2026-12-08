@@ -317,7 +317,8 @@ paths:
         四条语义：
 
         - **同一把锁**：该源已有一轮在飞（后台排期或另一次手动触发）→ 409 `poll_in_progress`，
-          不排队、不并发。
+          不排队、不并发；进程内在飞表已满（系统过载）→ 503 `poll_overloaded`（本轮同样没启动，
+          但口径是「稍后重试」，不是「这个源已在跑」）。
         - **失败不前进游标**（与定时轮询同一条不变量）→ 502，`reason` 是分类码（见
           `resource.yaml` 的 Status502：`poll_dns_blocked` / `poll_connect_failed` / `poll_tls_failed` /
           `poll_http_status` / `poll_body_too_large` / `poll_not_json` / `poll_bad_response` /

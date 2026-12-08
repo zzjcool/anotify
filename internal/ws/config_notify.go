@@ -53,18 +53,17 @@ func (h *Hub) pushConfigChanged(ctx context.Context, nodeID string) error {
 
 // nudgeStaleConfigs 起一轮兜底补推：异步 + per-node 节流，一条黑洞会话不占住派发 tick。
 func (h *Hub) nudgeStaleConfigs(ctx context.Context) {
-	if !h.cfgNudgeBusy.TryLock() {
-		return
-	}
-	due := h.dueConfigNudges()
-	go logging.RunGuarded(h.log, "ws.config_nudge", func() {
-		defer h.cfgNudgeBusy.Unlock()
-		for _, nodeID := range due {
+	for _, nodeID := range h.dueConfigNudges() {
+		if !h.cfgNudges.TryAcquire(nodeID, struct{}{}) {
+			continue
+		}
+		go logging.RunGuarded(h.log, "ws.config_nudge", func() {
+			defer h.cfgNudges.Release(nodeID)
 			if err := h.pushConfigChanged(ctx, nodeID); err != nil {
 				h.log.Warn("config.changed nudge failed", "node_id", nodeID, "err", err)
 			}
-		}
-	})
+		})
+	}
 }
 
 func (h *Hub) dueConfigNudges() []string {
