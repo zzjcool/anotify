@@ -78,7 +78,7 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // accessLog 是请求级日志中间件，包在最外层覆盖所有路由。
 // 记录 method/path/query/status/latency_ms/ip/request_id/user_id（path 与 query 的凭据段先打码）。
-func accessLog(next http.Handler) http.Handler {
+func accessLog(next http.Handler, trustProxy bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rid := logging.NewRequestID()
 		r = r.WithContext(logging.WithRequestID(r.Context(), rid))
@@ -112,7 +112,7 @@ func accessLog(next http.Handler) http.Handler {
 			"path", path,
 			"status", sw.status,
 			"latency_ms", latencyMs,
-			"ip", clientIP(r),
+			"ip", clientIP(r, trustProxy),
 		}
 		if query != "" {
 			args = append(args, "query", query)

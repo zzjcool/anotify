@@ -33,8 +33,8 @@
  * 口径（这是判据的一部分，别按印象读）：
  *   · 「计数」= **剥掉注释与字符串之后的**命中数。注释里的 `time.Sleep(`、
  *     字符串里的 `waitForTimeout(` 不算（见 --self-test ⑤⑥）。所以 `grep -c time.Sleep(`
- *     目前是 38，本守卫是 37 —— 差的那一条是 `internal/server/backpressure_test.go:663`
- *     的注释，它只是在解释「裸 sleep 会超时」；`grep -c 'catch(() => {})'` 是 33，
+ *     目前是 23，本守卫是 21 —— 差的那些是 `internal/server/backpressure_test.go:663` /
+ *     `capability_gc_test.go:334` 的注释，它们在解释反例；`grep -c 'catch(() => {})'` 是 33，
  *     本守卫是 32 —— 差的那一条是 `scripts/e2e/lib/harness.mjs:285` 的注释，它在解释
  *     「调方一旦写 .catch(() => {}) 会拿到旧地址」。这两处「grep 多出来的」正是遮罩存在的理由。
  *   · 第 2 项只数「空 body」与「返回 null」两种形态；`.catch(() => false)` /
@@ -96,9 +96,9 @@ export const BASELINE = {
 	swallowCatch: 33,
 	// grep -rnE 't\.Skipf?\(' internal --include='*_test.go' | wc -l → 1（#965 把 dist 缺失从静默跳过改成默认失败，只剩 SKIP_DIST=1）
 	testSkip: 1,
-	// grep -rn 'time.Sleep(' internal --include='*_test.go' | wc -l → 38，剥掉
-	// backpressure_test.go:663 的注释后 37（本守卫口径）
-	timeSleep: 37,
+	// grep -rn 'time.Sleep(' internal --include='*_test.go' | wc -l → 23，剥掉
+	// backpressure_test.go:663 / capability_gc_test.go:334 的注释后 21（本守卫口径；#947 删掉轮询的 2200ms sleep）
+	timeSleep: 21,
 	// 裸标签 + .first()/.nth(；实测点：f3-source.mjs:145/147、f3-i18n-cases.mjs:139
 	bareTagFirstNth: 3,
 };

@@ -21,6 +21,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-doc-fields.mjs", mode: "self-test", target: "check-doc-fields" },
 	{ script: "scripts/check-doc-links.mjs", mode: "self-test", target: "check-doc-links" },
 	{ script: "scripts/check-examples.mjs", mode: "self-test", target: "check-examples" },
+	{ script: "scripts/check-globals.mjs", mode: "self-test", target: "check-globals" },
 	{ script: "scripts/check-graph-access.mjs", mode: "self-test", target: AGGREGATE_TARGET },
 	{ script: "scripts/check-guards-manifest.mjs", mode: "self-test", target: "check-guard-manifest" },
 	{ script: "scripts/check-i18n-keys.mjs", mode: "self-test", target: "check-i18n-keys" },

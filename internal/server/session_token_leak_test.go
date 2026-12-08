@@ -90,7 +90,7 @@ func newSessionLeakEnv(t *testing.T) *sessionLeakEnv {
 	mux.Handle("/v1/admin/", noStore(sessMW(svc.AdminMiddleware(http.HandlerFunc(adminH.ServeHTTP)))))
 
 	return &sessionLeakEnv{
-		mux:          accessLog(mux),
+		mux:          accessLog(mux, false),
 		db:           db,
 		adminUserID:  admin.ID,
 		memberUserID: member.ID,

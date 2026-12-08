@@ -20,6 +20,7 @@ type cliAuthHandler struct {
 	db       *store.DB
 	staticFS http.FileSystem // 用于 /agent-login.sh 分发
 	rl       *rateLimiters
+	throttle *pollGuard
 }
 
 // ---------- DTO ----------
@@ -74,7 +75,7 @@ func (h *cliAuthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // create 建会话（匿名，IP 限速）。
 func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
-	if rateLimited(w, h.rl.create, clientIP(r)) {
+	if rateLimited(w, h.rl.create, h.rl.clientIP(r)) {
 		return
 	}
 	var req createSessionReq
@@ -99,7 +100,7 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 	if scopes == nil {
 		scopes = []string{}
 	}
-	if err := h.db.UpdateCliAuthSessionRequester(created.SessionID, auth.SanitizeRequesterIP(clientIP(r)), auth.SanitizeUserAgent(r.UserAgent())); err != nil {
+	if err := h.db.UpdateCliAuthSessionRequester(created.SessionID, auth.SanitizeRequesterIP(h.rl.clientIP(r)), auth.SanitizeUserAgent(r.UserAgent())); err != nil {
 		slog.Warn("cli auth requester context not stored",
 			"event", "cliauth.session.requester_failed",
 			"session_id", created.SessionID,
@@ -118,7 +119,7 @@ func (h *cliAuthHandler) create(w http.ResponseWriter, r *http.Request) {
 	slog.Info("cli auth session created",
 		"event", "cliauth.session.created",
 		"session_id", created.SessionID,
-		"ip", clientIP(r),
+		"ip", h.rl.clientIP(r),
 		"device_name", req.DeviceName,
 	)
 }
@@ -136,7 +137,7 @@ func (h *cliAuthHandler) get(w http.ResponseWriter, r *http.Request, id string) 
 // byCode 按短码查会话（需登录，双维限速：uid + IP）。
 func (h *cliAuthHandler) byCode(w http.ResponseWriter, r *http.Request) {
 	uid := auth.UserIDFromContext(r.Context())
-	if rateLimited(w, h.rl.byCode, uid) || rateLimited(w, h.rl.byCodeIP, clientIP(r)) {
+	if rateLimited(w, h.rl.byCode, uid) || rateLimited(w, h.rl.byCodeIP, h.rl.clientIP(r)) {
 		return
 	}
 	code := r.URL.Query().Get("code")
@@ -211,8 +212,12 @@ func (h *cliAuthHandler) deny(w http.ResponseWriter, r *http.Request, id string)
 
 // poll 轮询（匿名，secret 门控，按会话最小间隔限速）。
 func (h *cliAuthHandler) poll(w http.ResponseWriter, r *http.Request, id string) {
-	if !pollG.allow(id) {
-		w.Header().Set("Retry-After", "2")
+	if h.throttle == nil {
+		writeInternal(w, errors.New("cli-auth poll throttle not wired"))
+		return
+	}
+	if ok, retryAfter := h.throttle.allow(pollFlowCLI, id); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(retryAfter, h.throttle.interval)))
 		writeErr(w, 429, "轮询过于频繁，请稍后再试")
 		return
 	}
@@ -223,7 +228,7 @@ func (h *cliAuthHandler) poll(w http.ResponseWriter, r *http.Request, id string)
 			slog.Warn("cli auth poll secret invalid",
 				"event", "cliauth.poll.unauthorized",
 				"session_id", id,
-				"ip", clientIP(r),
+				"ip", h.rl.clientIP(r),
 			)
 			writeErr(w, 401, "secret 无效")
 			return
@@ -261,7 +266,7 @@ func (h *cliAuthHandler) poll(w http.ResponseWriter, r *http.Request, id string)
 
 // qr 渲染 ASCII 二维码（匿名，IP 限速）。
 func (h *cliAuthHandler) qr(w http.ResponseWriter, r *http.Request, id string) {
-	if rateLimited(w, h.rl.qr, clientIP(r)) {
+	if rateLimited(w, h.rl.qr, h.rl.clientIP(r)) {
 		return
 	}
 	s, err := h.mgr.GetByID(id)
