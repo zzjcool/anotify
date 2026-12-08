@@ -68,7 +68,8 @@ func (d *DB) RecordStaleAssignmentReject(ctx context.Context, taskID string, now
 			retv0 = streak
 			return fmt.Errorf("record stale reject %s: clear candidate: %w", taskID, err)
 		}
-		ok, ferr := d.finishTxGuarded(ctx, ex.tx, taskID, TaskPending, TaskFailed, "", nil, now)
+		ok, ferr := finishTxGuarded(ctx, ex, FinishInput{TaskID: taskID, FromPhase: TaskPending,
+			Phase: TaskFailed, Reason: protocol.ReasonDispatchUnreachable, Now: now})
 		if ferr != nil {
 			retv0 = streak
 			return ferr
@@ -76,11 +77,6 @@ func (d *DB) RecordStaleAssignmentReject(ctx context.Context, taskID string, now
 		if !ok {
 			retv0 = streak
 			return fmt.Errorf("%w: task %s changed phase concurrently", ErrInvalidTransition, taskID)
-		}
-		if _, err := ex.execContext(ctx,
-			`UPDATE tasks SET error = ? WHERE id = ?`, protocol.ReasonDispatchUnreachable, taskID); err != nil {
-			retv0 = streak
-			return fmt.Errorf("record stale reject %s: write reason: %w", taskID, err)
 		}
 		retv0, retv1 = streak, true
 		return nil

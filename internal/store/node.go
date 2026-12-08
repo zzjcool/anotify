@@ -1277,12 +1277,9 @@ func (d *DB) ReclaimStaleSlots(ctx context.Context, nodeID string, observations 
 					// 绑定的生成晚于事实采集：旧快照不能释放一条它没看见的占用。
 					continue
 				}
-				if _, rerr := reapAttemptOn(ctx, ex, busyTask, busyAttempt, nodeID, busyLease, instanceID,
-					now, ReclaimReasonNodeIdle); rerr != nil && !errors.Is(rerr, ErrNotFound) {
+				if _, rerr := reapAndReleaseSlotOn(ctx, ex, slotBinding{NodeID: nodeID, InstanceID: instanceID,
+					TaskID: busyTask, Attempt: busyAttempt, LeaseID: busyLease}, now, ReclaimReasonNodeIdle); rerr != nil && !errors.Is(rerr, ErrNotFound) {
 					return fmt.Errorf("reclaim stale slots: %w", rerr)
-				}
-				if _, rerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, busyTask, busyAttempt, now); rerr != nil {
-					return rerr
 				}
 				released++
 				continue
@@ -1463,8 +1460,8 @@ func (d *DB) reclaimLostBinding(ctx context.Context, tx *sql.Tx, nodeID, instanc
 	att, aerr := getTaskAttemptOn(ctx, ex, taskID, attempt)
 	switch {
 	case errors.Is(aerr, ErrNotFound):
-		// 没有 attempt 事实可写：只释放槽（ReclaimStaleSlots 同口径），不谎报已回收。
-		if _, rerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, taskID, attempt, now); rerr != nil {
+		if _, rerr := reapAndReleaseSlotOn(ctx, ex, slotBinding{NodeID: nodeID, InstanceID: instanceID,
+			TaskID: taskID, Attempt: attempt}, now, ReclaimReasonLostExecution); rerr != nil {
 			return res, rerr
 		}
 		res.released = 1
@@ -1498,11 +1495,8 @@ func (d *DB) reclaimLostBinding(ctx context.Context, tx *sql.Tx, nodeID, instanc
 	} else if !errors.Is(terr, ErrNotFound) {
 		return res, terr
 	}
-	if _, rerr := reapAttemptOn(ctx, ex, taskID, attempt, nodeID, leaseID, instanceID,
-		now, ReclaimReasonLostExecution); rerr != nil {
-		return res, rerr
-	}
-	if _, rerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, taskID, attempt, now); rerr != nil {
+	if _, rerr := reapAndReleaseSlotOn(ctx, ex, slotBinding{NodeID: nodeID, InstanceID: instanceID,
+		TaskID: taskID, Attempt: attempt, LeaseID: leaseID}, now, ReclaimReasonLostExecution); rerr != nil {
 		return res, rerr
 	}
 	res.executions = 1
@@ -1600,7 +1594,8 @@ func replaceSupersededSlotOn(ctx context.Context, ex queryExec, nodeID string, s
 		return nil
 	}
 	if att.ReapedAt != nil {
-		if _, rerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, taskID, busyAttempt, now); rerr != nil {
+		if _, rerr := reapAndReleaseSlotOn(ctx, ex, slotBinding{NodeID: nodeID, InstanceID: instanceID,
+			TaskID: taskID, Attempt: busyAttempt}, now, ReclaimReasonSlotAccept); rerr != nil {
 			return fmt.Errorf("replace superseded slot: %w", rerr)
 		}
 		return nil
@@ -1608,48 +1603,11 @@ func replaceSupersededSlotOn(ctx context.Context, ex queryExec, nodeID string, s
 	if att.Phase != AttemptPhaseRequeued {
 		return nil
 	}
-	if _, rerr := reapAttemptOn(ctx, ex, taskID, busyAttempt, nodeID, busyLease, instanceID,
-		now, ReclaimReasonSlotAccept); rerr != nil {
+	if _, rerr := reapAndReleaseSlotOn(ctx, ex, slotBinding{NodeID: nodeID, InstanceID: instanceID,
+		TaskID: taskID, Attempt: busyAttempt, LeaseID: busyLease}, now, ReclaimReasonSlotAccept); rerr != nil {
 		return fmt.Errorf("replace superseded slot: %w", rerr)
 	}
 	return nil
-}
-
-// ReleaseSlot 精确释放一次占槽：instance + task + attempt 三者都对上才清。必须带
-// attempt：同一任务换 attempt 重试时可能同时占着旧 attempt 的槽，只按 (instance, task)
-// 释放会把旧进程还在用的槽放给下一个任务。
-func (d *DB) ReleaseSlot(ctx context.Context, nodeID, instanceID, taskID string, attempt int) error {
-	_, err := releaseSlotBindingOn(ctx, d, nodeID, instanceID, taskID, attempt, Now())
-	return err
-}
-
-// releaseSlotBindingOn 是精确释槽的唯一 SQL 点（tx 内 / 池上共用）；attempt 一律精确匹配（#798）。
-func releaseSlotBindingOn(ctx context.Context, ex queryExec, nodeID, instanceID, taskID string, attempt int, now int64) (int64, error) {
-	if instanceID == "" || taskID == "" {
-		return 0, nil
-	}
-	q := `UPDATE node_instances
-	        SET busy_task = NULL, busy_attempt = 0, busy_lease_id = '',
-	            busy_assignment_id = '', busy_expires_at = 0, updated_at = ?
-	       WHERE id = ? AND busy_task = ?`
-	args := []any{now, instanceID, taskID}
-	if nodeID != "" {
-		q += ` AND node_id = ?`
-		args = append(args, nodeID)
-	}
-	if attempt > 0 {
-		q += ` AND busy_attempt = ?`
-		args = append(args, attempt)
-	}
-	res, err := ex.execContext(ctx, q, args...)
-	if err != nil {
-		return 0, fmt.Errorf("release lease slot %s/%s: %w", nodeID, instanceID, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("release lease slot rows: %w", err)
-	}
-	return n, nil
 }
 
 // InstanceStat 是一台节点的槽位汇总（只读投影，供批量视图用）。

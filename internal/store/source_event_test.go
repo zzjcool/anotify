@@ -724,7 +724,8 @@ func TestSourceConcurrencyKeyPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	ok, ferr := e.db.finishTxGuarded(ctx, tx, predecessor.ID, TaskPending, TaskSucceeded, "done", nil, 1500)
+	ok, ferr := finishTxGuarded(ctx, txExec{tx: tx}, FinishInput{TaskID: predecessor.ID, FromPhase: TaskPending,
+		Phase: TaskSucceeded, Summary: "done", Now: 1500})
 	if ferr != nil || !ok {
 		t.Fatalf("finish predecessor: ok=%v err=%v", ok, ferr)
 	}

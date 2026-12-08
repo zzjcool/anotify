@@ -111,20 +111,19 @@ func (d *DB) ReclaimSlotManually(ctx context.Context, nodeID string, slot int, n
 		switch {
 		case errors.Is(aerr, ErrNotFound):
 			out.AttemptMissing = true
-			if _, lerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, busyTask, busyAtt, now); lerr != nil {
+			if _, lerr := reapAndReleaseSlotOn(ctx, ex, slotBinding{NodeID: nodeID, InstanceID: instanceID,
+				TaskID: busyTask, Attempt: busyAtt}, now, ReclaimReasonManual); lerr != nil {
 				return lerr
 			}
 		case aerr != nil:
 			return aerr
 		default:
-			reaped, rerr := reapAttemptOn(ctx, ex, busyTask, busyAtt, att.NodeID, att.LeaseID, att.InstanceID, now, ReclaimReasonManual)
+			reaped, rerr := reapAndReleaseSlotOn(ctx, ex, slotBinding{NodeID: att.NodeID, InstanceID: att.InstanceID,
+				TaskID: busyTask, Attempt: busyAtt, LeaseID: att.LeaseID}, now, ReclaimReasonManual)
 			if rerr != nil && !errors.Is(rerr, ErrNotFound) {
 				return rerr
 			}
 			out.Reaped = reaped
-			if _, lerr := releaseSlotBindingOn(ctx, ex, nodeID, instanceID, busyTask, busyAtt, now); lerr != nil {
-				return lerr
-			}
 		}
 		out.Released = true
 		retv0 = out
