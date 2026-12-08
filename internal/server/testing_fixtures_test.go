@@ -6,13 +6,14 @@ package server
 // （console_test.go / source_handlers_test.go 等；逐名台账已删，归属以本包各测试文件为准），
 // 但仍有几份**与 v3 产品语义无关**的通用夹具被保留测试引用着：
 //
-//   - closeDBForTempDir：收尾竞态断言（#259），auth_cache_wiring_test.go 在用；
+//   - storetest.Guard.CloseForTempDir：收尾竞态断言（#259 / #945，实现已收口到 internal/store/storetest），
+//     auth_cache_wiring_test.go 在用；
 //   - decode：响应体解码，任务读模型用例在用；
 //   - hook 入口环境：POST /v1/hooks/{token} 的限流用例（#245）需要一个真 store +
 //     真能力 + 真 Source 路由表；
 //   - 任务读模型环境：Task / Trace 的「响应里没有 out」用例（A8）需要真会话 cookie。
 //
-// 搬迁纪律：能逐字照抄的（closeDBForTempDir / decode）就逐字照抄，不改断言；
+// 搬迁纪律：能逐字照抄的（decode）就逐字照抄，不改断言；
 // 必须适配 v4 的（builtin notify.phone 已随中央执行域退役 → 用例自建真能力）
 // 只在**装配**层适配，被测断言一行不动。
 
@@ -20,12 +21,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"strings"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/artifact"
@@ -34,60 +32,6 @@ import (
 	"github.com/zzjcool/anotify/internal/source"
 	"github.com/zzjcool/anotify/internal/store"
 )
-
-// ---------- 关库收尾 ----------
-
-// closeDBForTempDir 是测试环境的确定性收口（只本包用，不跨包抽象；#259）。
-//
-// 逐字搬迁自 b30e998:internal/server/console_test.go（随 console_test.go 退役，
-// 但断言的是**收尾竞态**这件与 v3 产品语义无关的事，auth_cache_wiring_test.go 依赖它）。
-//
-// 三条断言都是「收尾竞态」的机器判据，不是新的产品行为：
-//  1. 关库之前仍有 goroutine 持有连接 ⇒ 它随时可能发起一次写库，与 db.Close() 打架；
-//  2. db.Close() 之后连接数仍不为零 ⇒ 有连接是在 Close 期间被借出的（Close 只关空闲连接）；
-//  3. 目录里残留 -wal/-shm ⇒ 正是 #259 的失败签名（TempDir 里只剩 console.db-shm），
-//     接着的 RemoveAll 就会撞上「directory not empty」。
-//
-// 换句话说：db.Close 之后的并发写者只会看到 `database is closed`（postclose_guard_test.go
-// 的护栏会把它判红），这里把同一个竞态在收尾点上提前逮住。
-func closeDBForTempDir(t *testing.T, db *store.DB, dir string) {
-	t.Helper()
-	// 任何一条断言失败都会走 t.Fatalf（跳过本函数余下语句）：用 defer 兜底关库，
-	// 免得失败路径上把库留开着、又在 t.TempDir 的 RemoveAll 里制造第二层噪声。
-	defer func() { _ = db.Close() }()
-
-	// ① 先问「还有谁在用」：in-use 连接意味着某条 goroutine 正在一次查询/事务里。
-	if inUse := db.Stats().InUse; inUse != 0 {
-		reportPostCloseRace(fmt.Sprintf("closeDBForTempDir: InUse=%d dir=%s（后台写者会在关库后看到 `%s`）",
-			inUse, dir, dbClosedMarker))
-		t.Fatalf("收尾竞态：%d 条 DB 连接仍被 goroutine 持有（cleanup 必须等所有会话退出后再关库）", inUse)
-	}
-
-	if err := db.Close(); err != nil {
-		t.Fatalf("收尾竞态：db.Close 失败（有 goroutine 在关库窗口里用库？）: %v", err)
-	}
-
-	// ② Close 之后仍有连接 → 说明它是 Close 期间被借出的（归还时才真正关闭）。
-	if open := db.Stats().OpenConnections; open != 0 {
-		reportPostCloseRace(fmt.Sprintf("closeDBForTempDir: OpenConnections=%d dir=%s（Close 只关空闲连接）",
-			open, dir))
-		t.Fatalf("收尾竞态：db.Close 后仍有 %d 条连接未关（并发写者只会看到 `%s`）", open, dbClosedMarker)
-	}
-
-	// ③ 干净关闭会删掉 -wal/-shm；留下就说明有连接在关库之后又碰了库（或没能关掉）。
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("读临时目录 %s: %v", dir, err)
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if strings.HasSuffix(name, ".db-wal") || strings.HasSuffix(name, ".db-shm") {
-			reportPostCloseRace(fmt.Sprintf("closeDBForTempDir: 残留 WAL=%s dir=%s（有连接在 RemoveAll 期间重建文件，写者只会看到 `%s`）",
-				name, dir, dbClosedMarker))
-			t.Fatalf("收尾竞态：db.Close 后仍残留 WAL 文件 %s（并发写者只会看到 `%s`）", name, dbClosedMarker)
-		}
-	}
-}
 
 // ---------- 响应体解码 ----------
 
