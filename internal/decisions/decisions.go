@@ -8,14 +8,19 @@ const (
 	SafeExecution          = "V4-D4"
 	RuntimeEnvAndCreds     = "V4-D5"
 	BoundedRetention       = "V4-D6"
+	PushDomainRetired      = "V4-D7"
 )
 
-// Implementations 把决策号映射到执行它的文件（相对仓库根），由 decisions_test.go 核对存在。
+// Implementations 把决策号映射到执行它的文件（相对仓库根）；刻意没有代码落点的决策登记在 NoCodeLanding 并写明理由，两侧与 CONTRACT §0 的双向对账、以及目标文件里的 `@decision <id>` 反向外键都在 decisions_test.go 里判红。
 var Implementations = map[string]string{
 	LightweightResourceAPI: "internal/server/api_envelope.go",
 	NamespaceVarsScopes:    "internal/store/config.go",
 	InstallAdditiveOnly:    "internal/playbook/plan.go",
-	SafeExecution:          "internal/lease/lease.go",
+	SafeExecution:          "cmd/anode/internal/runner/runner.go",
 	RuntimeEnvAndCreds:     "cmd/anode/internal/execenv/execenv.go",
 	BoundedRetention:       "internal/server/capability_gc.go",
+}
+
+var NoCodeLanding = map[string]string{
+	PushDomainRetired: "推送域整体退役取决于「代码不存在」而不是某个执行者：删除清单与验证方式在 docs/reports/retire-push.md",
 }

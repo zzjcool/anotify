@@ -158,6 +158,31 @@ func TestNudgeStaleConfigsPushesMissedNotification(t *testing.T) {
 	}
 }
 
+func TestNudgeGateSkipsSameNodeWhileInFlight(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	conn, _ := e.dialCaptureWelcome(t)
+	bumpNodeConfig(t, e, map[string]string{"FOO": "bar"})
+
+	e.hub.nudgeStaleConfigs(ctx)
+	if frame, _, err := e.readRaw(t, conn, time.Second); err != nil {
+		t.Fatalf("闸门空闲时兜底补推应发出 config.changed: %v", err)
+	} else if _, ok := frame.(*protocol.ConfigChangedFrame); !ok {
+		t.Fatalf("兜底补推的第一帧应是 config.changed，得到 %T", frame)
+	}
+
+	if !e.hub.cfgNudges.TryAcquire(e.node.ID, struct{}{}) {
+		t.Fatal("夹具：占住本节点的在飞闸门")
+	}
+	e.hub.cfgNudgeMu.Lock()
+	e.hub.cfgNudgeAt[e.node.ID] = time.Now().Add(-time.Minute)
+	e.hub.cfgNudgeMu.Unlock()
+	e.hub.nudgeStaleConfigs(ctx)
+	if frame, _, err := e.readRaw(t, conn, 300*time.Millisecond); err == nil {
+		t.Fatalf("同一节点在飞时不该再补推（节流窗口已过期，挡它的只能是闸门），得到 %T", frame)
+	}
+}
+
 // TestDispatchLoopNudgesStaleConfig 钉住兜底补推的**调用点**（#569 review r1）。
 func TestDispatchLoopNudgesStaleConfig(t *testing.T) {
 	e := newEnv(t)

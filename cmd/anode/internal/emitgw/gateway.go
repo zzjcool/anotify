@@ -19,10 +19,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/runner"
+	"github.com/zzjcool/anotify/internal/inflight"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -61,9 +62,11 @@ type Gateway struct {
 	Timeout time.Duration
 	Logf    func(format string, args ...any)
 
-	mu       sync.Mutex
-	inflight map[string]*waiter
-	closed   bool
+	closed   atomic.Bool
+	inflight *inflight.Table[string, *waiter]
+
+	// afterRegister 是私有测试 seam（生产恒为 nil）：登记 waiter 之后、复查 closed 之前调一次。
+	afterRegister func()
 }
 
 type waiter struct {
@@ -74,7 +77,14 @@ type waiter struct {
 
 // New 构造网关。
 func New(sender Sender, lookup Lookup) *Gateway {
-	return &Gateway{Sender: sender, Lookup: lookup, inflight: map[string]*waiter{}}
+	return &Gateway{
+		Sender: sender, Lookup: lookup,
+		inflight: inflight.New[string, *waiter](
+			inflight.WithName("node.emit"),
+			inflight.WithMax(MaxInflight),
+			inflight.WithTTL(2*DefaultTimeout),
+		),
+	}
 }
 
 // Handler 返回 HTTP handler（只有 POST /emit）。
@@ -86,12 +96,8 @@ func (g *Gateway) Handler() http.Handler {
 
 // Close 取消所有在途等待（断开连接 / 退出）。
 func (g *Gateway) Close() {
-	g.mu.Lock()
-	g.closed = true
-	waiters := g.inflight
-	g.inflight = map[string]*waiter{}
-	g.mu.Unlock()
-	for _, w := range waiters {
+	g.closed.Store(true)
+	for _, w := range g.inflight.TakeWhere(nil) {
 		select {
 		case w.ch <- nil:
 		default:
@@ -107,12 +113,7 @@ func (g *Gateway) HandleEmitAck(frame *protocol.TaskEmitAckFrame) {
 	if frame == nil || frame.Type != protocol.FrameTaskEmitAck {
 		return
 	}
-	g.mu.Lock()
-	w, ok := g.inflight[frame.RequestID]
-	if ok {
-		delete(g.inflight, frame.RequestID)
-	}
-	g.mu.Unlock()
+	w, ok := g.inflight.Take(frame.RequestID)
 	if !ok {
 		g.logf("emitgw: 丢弃未在等待中的 ACK（requestId=%s）", frame.RequestID)
 		return
@@ -136,9 +137,7 @@ func (g *Gateway) logf(format string, args ...any) {
 
 // Inflight 返回当前在途数量（诊断/测试）。
 func (g *Gateway) Inflight() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return len(g.inflight)
+	return g.inflight.Len()
 }
 
 func (g *Gateway) handleEmit(w http.ResponseWriter, req *http.Request) {
@@ -244,30 +243,27 @@ func (g *Gateway) handleEmit(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// 6) 有界在途表。
 	wait := make(chan *protocol.TaskEmitAckFrame, 1)
-	g.mu.Lock()
-	if g.closed {
-		g.mu.Unlock()
-		writeError(w, http.StatusServiceUnavailable, protocol.ReasonEmitUnreachable, "节点正在退出")
-		return
-	}
-	if len(g.inflight) >= MaxInflight {
-		g.mu.Unlock()
+	if !g.inflight.TryAcquire(requestID, &waiter{taskID: binding.TaskID, attempt: binding.Attempt, ch: wait}) {
 		writeError(w, http.StatusServiceUnavailable, protocol.ReasonEmitUnreachable,
 			fmt.Sprintf("在途 emit 已达上限 %d", MaxInflight))
 		return
 	}
-	g.inflight[requestID] = &waiter{taskID: binding.TaskID, attempt: binding.Attempt, ch: wait}
-	g.mu.Unlock()
 
 	removeWaiter := func() {
-		g.mu.Lock()
-		delete(g.inflight, requestID)
-		g.mu.Unlock()
+		g.inflight.Release(requestID)
 	}
 
-	// 7) 转发中枢；发送失败 = 结果未知（可能已派发），不能报成功/确定失败。
+	if g.afterRegister != nil {
+		g.afterRegister()
+	}
+	if g.closed.Load() {
+		removeWaiter()
+		writeError(w, http.StatusServiceUnavailable, protocol.ReasonEmitUnreachable, "节点正在退出")
+		return
+	}
+
+	// 6) 转发中枢；发送失败 = 结果未知（可能已派发），不能报成功/确定失败。
 	if err := g.Sender.Send(frame); err != nil {
 		removeWaiter()
 		writeError(w, http.StatusBadGateway, protocol.ReasonEmitUnreachable,

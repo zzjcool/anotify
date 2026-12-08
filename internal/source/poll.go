@@ -12,6 +12,7 @@ import (
 
 	"log/slog"
 
+	"github.com/zzjcool/anotify/internal/inflight"
 	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
@@ -24,6 +25,8 @@ const (
 	pollNeverFire    = 366 * 24 * time.Hour
 	pollLeaseMargin  = 60 * time.Second
 	pollWarnedCap    = 1024
+
+	pollInflightMax = 1024
 )
 
 // Poller 是唯一的轮询执行器（单实例、无 leader 选举），靠进程内 in-flight 集合保证不重叠。
@@ -43,7 +46,7 @@ type Poller struct {
 	loopback *http.Client
 
 	mu       sync.Mutex
-	inflight map[string]struct{}
+	inflight *inflight.Table[string, struct{}]
 	warned   map[string]struct{}
 
 	configFallbacks configFallbackLog
@@ -79,8 +82,12 @@ func NewPoller(db *store.DB, services *Service, log *slog.Logger, opts ...Option
 		resolve:  defaultResolver,
 		strict:   &http.Client{Transport: strictTransport(), CheckRedirect: sameHostRedirect},
 		loopback: &http.Client{Transport: loopbackTransport(), CheckRedirect: sameHostRedirect},
-		inflight: map[string]struct{}{},
-		warned:   map[string]struct{}{},
+		inflight: inflight.New[string, struct{}](
+			inflight.WithName("source.poll"),
+			inflight.WithMax(pollInflightMax),
+			inflight.WithLogger(log),
+		),
+		warned: map[string]struct{}{},
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -147,7 +154,10 @@ func (r *Poller) Sweep(ctx context.Context) (int, error) {
 	}
 	started := 0
 	for _, src := range sources {
-		if !r.begin(src.ID) {
+		if err := r.begin(src.ID); err != nil {
+			if errors.Is(err, inflight.ErrFull) {
+				continue
+			}
 			r.skip(ctx, src)
 			continue
 		}
@@ -265,24 +275,18 @@ func (r *Poller) warnDelivery(src *store.Source, cfg sourcespec.Config, hashed, 
 	r.log.Warn(msg, "source", src.Name, "namespace", src.NamespaceID)
 }
 
-func (r *Poller) begin(id string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, busy := r.inflight[id]; busy {
-		return false
-	}
-	r.inflight[id] = struct{}{}
-	return true
+func (r *Poller) begin(id string) error {
+	return r.inflight.Acquire(id, struct{}{})
 }
 
 func (r *Poller) done(id string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.inflight, id)
+	r.inflight.Release(id)
 }
 
 // ErrPollInFlight 表示该源已有一轮在飞（调度器或另一次手动触发）：本轮未执行，也不排队。
 var ErrPollInFlight = errors.New("source: 该源已有一轮在飞")
+
+var ErrPollOverloaded = errors.New("source: 在飞表已满，本轮未启动")
 
 // PollResult 是一轮拉取的可观测事实（「立即拉取一次」的 200 回执就投影它）。
 type PollResult struct {
@@ -301,7 +305,10 @@ func (r *Poller) PollOnce(ctx context.Context, src *store.Source) (PollResult, e
 	if src == nil {
 		return PollResult{}, fmt.Errorf("source: 缺少源行")
 	}
-	if !r.begin(src.ID) {
+	if err := r.begin(src.ID); err != nil {
+		if errors.Is(err, inflight.ErrFull) {
+			return PollResult{}, ErrPollOverloaded
+		}
 		return PollResult{}, ErrPollInFlight
 	}
 	defer r.done(src.ID)

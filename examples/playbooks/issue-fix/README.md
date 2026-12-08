@@ -181,11 +181,13 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 ## 失败语义（重要）
 
 ```
-agent 没写裁决文件          → 任务失败（不猜结果）
+agent 没写裁决文件          → 任务失败（不猜结果），同时 emit 一条 record（outcome=failure）
 gh issue close 失败         → triage 仍是成功、但错误写进任务日志（不吞）
 emit 到不存在的下游         → 包校验期就会红（渲染后查 unreachable）
 同一 issue 重复投递         → 会真的再跑一遍：这是"重投"不是"重试"，由人决定要不要投
 平台在脚本之外终结这一步    → 派 record（outcome=interrupted，带 failure_reason 真实失败码）
+脚本自己判失败（状态读不到 / 没裁决 / 缺 valid / area 不可用）
+                            → emit record（outcome=failure，幂等 id triage-failed）后 exit 1（#1040）
 ```
 
 兜底的作用域是 `[timeout, no_progress, max_attempts_exceeded, script_failed, resume_precheck_failed]`：
