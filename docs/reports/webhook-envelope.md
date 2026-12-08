@@ -108,7 +108,7 @@ targets:
 | `internal/sourcespec/sourcespec.go` | `Target.Match`；`Config.Envelope/Signature`；`keepsPayload` 删除（webhook 也保留 payload）；`Config.Scheme()`（口径的唯一解释点） |
 | `internal/source/envelope.go`（新） | `hookInput`：头 + 原始 body → `{type, deliveryId, payload}` 的运行期映射与三条回落 |
 | `internal/source/source.go` | `HookBody` 加 `Raw`/`Header`（`json:"-"`，handler 注入的原始事实）；`assemblePayload` 三个 kind 同语义；`Ingest` 把事件 type 传给路由；`Preview`/`PreviewSource` 加 `eventType` |
-| `internal/source/webhook_sign.go` | `HookSignatureGitHub = "X-Hub-Signature-256"`；`HookScheme(src)`；验签实现不变（算法没分叉） |
+| `internal/source/webhook_sign.go` | `HookSignatureGitHub = "X-Hub-Signature-256"`；口径由 `sourcespec.Config.Scheme()` 选（handler 用同一次解析的 config，`HookScheme(src)` 已随之去掉）；验签实现不变（算法没分叉） |
 | `internal/route/route.go` | `PlanFromSource` 加 `eventType`；match 闸门 + `pruneNoMatch`（resolve **之前**） |
 | `internal/protocol/enums.go` | `ReasonNoMatch = "no_match"` 进 `pruneReasons` |
 | `internal/server/resource_source.go` | hook handler 按 scheme 选签名头（两个分支都写**常量**，供 parity 的 `in: header` 对账）；把原始字节与头读取带下去；dry-run 的 `type` 透传 |
