@@ -512,6 +512,7 @@ make e2e-one S=auth_flow  # 只跑某个套件
 make ci               # PR 快门禁（契约、棘轮、lint、fe、单测、基准冒烟；不含 e2e / integration）
 make pr-ready         # 推送前放行：上面那条再加按改动选择的 e2e（与 GitHub PR 相同）
 make test-repeat      # 合并前/夜间：go test ./... -shuffle=on -count=2（专治顺序相关 flake）
+make test-race        # 夜间：先证明 -race 检测器是活的，再对 goroutine 密集包跑竞态检测
 ```
 
 ### Go 单测：`-shuffle`、重复跑与 flaky 处置
@@ -792,6 +793,7 @@ make anode           # 只编节点二进制（./anode）
 make dev             # 开发模式：server + devseed +（有 .dev-anode/anode.yaml 时的）本机节点
 make test            # Go 单测（go test ./... -shuffle=on -count=1）；先 make check-dist-fresh：缺 dist 先 make fe，SKIP_DIST=1 才跳过
 make test-repeat     # 合并前/夜间：-shuffle=on -count=2，专治顺序相关 flake
+make test-race       # 夜间：-race 跑 goroutine 密集包（ws / runner / resultspool / source）
 make ci              # PR 快门禁：契约 + 棘轮 + lint + fe + 单测 + 基准冒烟（不含 e2e）
 make pr-ready        # 推送前放行：make ci + make e2e-affected（先合入 origin/main）
 make contract        # 契约静态断言 + 五 spec 一致性 + anode 可编译

@@ -20,14 +20,10 @@ import (
 // 正确实现只会产生一个时刻：
 //   - upsert 写下的 updated_at 必须就是 hub 这次采样的 now（不是 store 内部另采的墙钟）；
 //   - 带相符历史引用的 idle 必须真的回收。
-//
-// 时钟只在**会话建立前**改一次（此刻没有任何 hub goroutine 在读 e.now）；不搞「跑到
-// 一半把假时钟拨到真实时间」那套——那是数据竞争（-race 会在 fixture/hub 的时钟读取上
-// 报竞态），也不是这条缺陷的真实形态。
 func TestRehelloReclaimUsesOneClockSample(t *testing.T) {
 	e := newEnv(t)
 	// hub 的采样点：比真实墙钟早 5s，与 store 内部 Now() 必然不同一个时刻。
-	e.now = time.Now().Unix() - 5
+	e.setNow(time.Now().Unix() - 5)
 	capability := e.capability(t, "analyze", "", false, nil)
 	conn := e.dial(t)
 	task, dispatch := e.dispatchOne(t, conn, capability)
@@ -52,9 +48,9 @@ func TestRehelloReclaimUsesOneClockSample(t *testing.T) {
 	// ① 只重报 slot（不给 busy 三态）：这条路径**只有** upsert 会写 updated_at。
 	//    写下的时刻必须是 hub 的采样点，不能是 store 内部另采的那一次。
 	rehello([]protocol.HelloInstance{{Slot: intPtr(0)}})
-	if inst := e.instances(t); len(inst) != 1 || inst[0].UpdatedAt != e.now {
+	if inst := e.instances(t); len(inst) != 1 || inst[0].UpdatedAt != e.clock() {
 		t.Fatalf("node_instances.updated_at 必须是本次 hello 的采样点 %d（两处各采一次时钟就漂移）: %s",
-			e.now, instFacts(inst))
+			e.clock(), instFacts(inst))
 	}
 
 	// ② 匹配引用的 idle：回收判据必须落在**同一个**采样点上，否则

@@ -18,7 +18,7 @@
  *      `locator("button").first()` 把「真的命中了两个按钮」（结构回归）静默降级成
  *      「点了第一个」。选择器越宽测试越安全，回归越看不见。
  *
- * 判据（棘轮 ratchet，全部纯静态、零 npm 依赖）：
+ * 判据（棘轮 ratchet，全部纯静态、零 npm 依赖）：另加两条判据 —— `test-race` 目标必须存在且被 CI 引用，`t.Parallel()` 只许出现在 `PARALLEL_ALLOWLIST` 登记过的文件里（#946）
  *
  *   1. `scripts/e2e/**\/*.mjs` 的 `waitForTimeout(`                      ≤ BASELINE.waitForTimeout
  *   2. 同目录 `.catch(() => {})` / `.catch(()=>{})` / `.catch(() => null)` ≤ BASELINE.swallowCatch
@@ -53,8 +53,8 @@
  *   node scripts/check-test-discipline.mjs --self-test   # 守卫自身的红/绿双侧自证（内存 fixture）
  *   node scripts/check-test-discipline.mjs --help
  *
- * 退出码：0 = 五项全部吻合基线；1 = 有一项判据不成立（超基线/低于基线/未登记 skip/文件数过少）；
- *         2 = 用法错误（未知参数）。
+ * 退出码：0 = 五项全部吻合基线且竞态元断言成立；1 = 有一项判据不成立（超基线/低于基线/未登记 skip/文件数过少/test-race 目标或 CI 引用缺失）；
+ *         2 = 用法错误（未知参数）或读不到 Makefile / 工作流。
  *
  * 接线：计划挂在 `make ci`（docs/lint-guards.md 的 L3 行）。本任务冻结契约只允许新建
  *   本文件，所以 Makefile / ci.yml 的接线由协调者落地；单独跑就是上面的命令。两个模式
@@ -138,6 +138,74 @@ export const MIN_SCANNED_FILES = {
 	// find internal -name '*_test.go' | wc -l → 201（2026-11-16 实测；随后兄弟任务又加 1 个）
 	go: 201,
 };
+
+export const RACE_TARGET = "test-race";
+export const RACE_WORKFLOW = ".github/workflows/ci.yml";
+export const RACE_DETECTOR = "scripts/test-race-detector.sh";
+export const RACE_PACKAGES = [
+	"./internal/ws/...",
+	"./cmd/anode/internal/runner/...",
+	"./internal/resultspool/...",
+	"./internal/source/...",
+];
+
+function recipeAfter(makefile, head) {
+	const rest = makefile.slice(head.index + head[0].length);
+	const m = /^(?:\t[^\n]*\n?)+/.exec(rest);
+	return m ? m[0] : "";
+}
+
+export function checkRaceTarget({ makefile = "", ci = "", detectorPresent = null } = {}) {
+	const issues = [];
+	const head = new RegExp(`^${RACE_TARGET}:[^\\n]*\\n`, "m").exec(makefile);
+	if (!head) {
+		issues.push({
+			kind: "race-target-missing",
+			subject: RACE_TARGET,
+			message: `Makefile 里没有 ${RACE_TARGET} 目标 —— nightly 的竞态检测面整个消失`,
+		});
+	} else {
+		const recipe = recipeAfter(makefile, head);
+		const runsDetector = recipe
+			.split("\n")
+			.some((l) => !l.trim().startsWith("#") && l.includes(RACE_DETECTOR));
+		if (!runsDetector || detectorPresent === false) {
+			issues.push({
+				kind: "race-detector-missing",
+				subject: RACE_DETECTOR,
+				message: `${RACE_TARGET} 的 recipe 不再真的执行 ${RACE_DETECTOR}：检测器活性没人证明，-race 空转也只报 ok`,
+			});
+		}
+		if (!/go test[^\n]*\s-race\b/.test(recipe)) {
+			issues.push({
+				kind: "race-target-no-flag",
+				subject: RACE_TARGET,
+				message: `${RACE_TARGET} 的 recipe 里没有 -race：目标还在，检测器没开`,
+			});
+		} else {
+			for (const pkg of RACE_PACKAGES) {
+				if (recipe.includes(pkg)) continue;
+				issues.push({
+					kind: "race-target-package-missing",
+					subject: pkg,
+					message: `${RACE_TARGET} 不再覆盖 ${pkg}（包删了/改名了就同步改 RACE_PACKAGES，别静默缩小检测面）`,
+				});
+			}
+		}
+	}
+	const ranInCi = ci
+		.split("\n")
+		.map((l) => l.trim())
+		.some((l) => l && !l.startsWith("#") && /(?:^|\s)make\s+test-race(?=\s*(?:#|&&|$))/.test(l));
+	if (!ranInCi) {
+		issues.push({
+			kind: "race-ci-missing",
+			subject: RACE_WORKFLOW,
+			message: `没有一处 CI 步骤跑 make ${RACE_TARGET} —— 目标存在但没人执行它（nightly 是唯一出口）`,
+		});
+	}
+	return issues;
+}
 
 /** 剔除的目录段（非目标目录，避免误报与拖慢）。 */
 export const EXCLUDED_SEGMENTS = [
@@ -363,6 +431,79 @@ export function scanTestSkips(sources) {
 /** ④ go 测试里的 `time.Sleep(` */
 export function scanTimeSleep(sources) {
 	return scanPattern(sources, [/\btime\.Sleep\s*\(/g]);
+}
+
+export const PARALLEL_ALLOWLIST = [];
+export const MIN_PARALLEL_SCAN_FILES = { internal: 400, cmd: 55 };
+
+export function scanParallelCalls(sources) {
+	return scanPattern(sources, [/\bt\.Parallel\s*\(\)/g]);
+}
+
+export function judgeParallel({
+	sources = [],
+	hits = [],
+	allowlist = PARALLEL_ALLOWLIST,
+	minFiles = MIN_PARALLEL_SCAN_FILES,
+} = {}) {
+	const issues = [];
+	if (typeof minFiles === "number") {
+		if (sources.length < minFiles) {
+			issues.push({
+				kind: "parallel-scan-too-few",
+				subject: "internal+cmd",
+				message: `只扫到 ${sources.length} 个测试文件（下限 ${minFiles}）—— 扫描面失明时「没人用 t.Parallel()」不是结论`,
+			});
+		}
+	} else {
+		for (const [root, floor] of Object.entries(minFiles)) {
+			const n = sources.filter((s) => s.path === root || s.path.startsWith(`${root}/`)).length;
+			if (n >= floor) continue;
+			issues.push({
+				kind: "parallel-scan-too-few",
+				subject: root,
+				message: `${root} 下只扫到 ${n} 个测试文件（下限 ${floor}）—— 少一整棵树时「没人用 t.Parallel()」不是结论`,
+			});
+		}
+	}
+	const byPath = new Map(sources.map((s) => [s.path, s]));
+	const used = new Set();
+	for (const hit of hits) {
+		const src = byPath.get(hit.path);
+		const lineText = src ? normalizeWs(lineTextOf(src, hit.line)) : "";
+		let matched = -1;
+		allowlist.forEach((entry, idx) => {
+			if (entry.file !== hit.path) return;
+			if (!lineText.includes(normalizeWs(entry.match))) return;
+			if (matched < 0) matched = idx;
+		});
+		if (matched < 0) {
+			issues.push({
+				kind: "parallel-unregistered",
+				subject: hit.path,
+				message: `${hit.path}:${hit.line} 用了 t.Parallel()，但没在 PARALLEL_ALLOWLIST 登记（#946：老文件一律不动，新文件登记后才放开）`,
+			});
+			continue;
+		}
+		used.add(matched);
+	}
+	allowlist.forEach((entry, idx) => {
+		if (!normalizeWs(entry.reason)) {
+			issues.push({
+				kind: "parallel-allowlist-no-reason",
+				subject: entry.file,
+				message: `PARALLEL_ALLOWLIST 第 ${idx + 1} 条（${entry.file}）没写理由 —— 并发化的代价要写清才能豁免`,
+			});
+		}
+		if (!used.has(idx)) {
+			issues.push({
+				kind: "parallel-allowlist-stale",
+				subject: entry.file,
+				message: `PARALLEL_ALLOWLIST 第 ${idx + 1} 条（${entry.file}：${entry.match}）已无对应 t.Parallel()，删掉这条过期豁免`,
+			});
+		}
+	});
+	return issues;
 }
 
 /* ---- ⑤ 裸标签选择器 + 紧跟 .first()/.nth( ---- */
@@ -618,6 +759,11 @@ export function collectSources() {
 	return { e2e, go, files: { e2e: e2eFiles, go: goFiles } };
 }
 
+export function collectTestSources() {
+	const files = [...walk("internal", (p) => p.endsWith("_test.go")), ...walk("cmd", (p) => p.endsWith("_test.go"))];
+	return files.map((p) => buildSource(p, fs.readFileSync(path.join(ROOT, p), "utf8"), "go"));
+}
+
 /* ============================ --self-test ============================ */
 
 const E2E = "scripts/e2e/selftest-fixture.mjs";
@@ -810,7 +956,7 @@ function selfTest() {
 		check("⑪ 变量选择器不误报（只数字符串字面量那 1 处）", res.counts.bareTagFirstNth === 1, JSON.stringify(res.counts));
 	}
 
-	// ⑫ 注释里的 `.catch(() => {})` 不算（harness.mjs:285 就是这种：它在解释反例）
+	// ⑫ 注释里的 `.catch(() => {})` 不算（harness.mjs:285 就是这种：它在解释反例）；⑬ 竞态检测元断言；⑭ t.Parallel allowlist（有/无两侧）
 	{
 		const res = runFixture({
 			e2eText: [
@@ -822,11 +968,73 @@ function selfTest() {
 		check("⑫ 注释里的吞异常不误报", res.counts.swallowCatch === 1, JSON.stringify(res.counts));
 	}
 
+	{
+		const mk = [
+			"test-race: ## 竞态",
+			"\t@sh scripts/test-race-detector.sh",
+			"\tgo test -race ./internal/ws/... ./cmd/anode/internal/runner/... ./internal/resultspool/... ./internal/source/... -count=1",
+			"",
+		].join("\n");
+		const ci = "      - name: x\n        if: github.event_name == 'schedule'\n        run: make test-race\n";
+		const raceKinds = (o) => checkRaceTarget(o).map((i) => i.kind);
+		check(
+			"⑬ 竞态元断言：目标/-race/包/CI 引用齐了绿；缺任一项（含只在注释里提）都红",
+			raceKinds({ makefile: mk, ci }).length === 0 &&
+				raceKinds({ makefile: "test: ## x\n\tgo test ./...\n", ci }).includes("race-target-missing") &&
+				raceKinds({ makefile: mk.replace("-race ", "-count=1 "), ci }).includes("race-target-no-flag") &&
+				raceKinds({ makefile: mk.replace(" ./internal/source/...", ""), ci }).includes("race-target-package-missing") &&
+				raceKinds({ makefile: mk, ci: "      - run: make ci\n" }).includes("race-ci-missing") &&
+				raceKinds({ makefile: mk, ci: "# run: make test-race\n" }).includes("race-ci-missing") &&
+				raceKinds({ makefile: mk, ci: "      - run: make test-race-gone\n" }).includes("race-ci-missing") &&
+				raceKinds({ makefile: mk, ci: "      - run: make test-race  # nightly\n" }).length === 0 &&
+				raceKinds({ makefile: mk, ci: "      - run: make test-race && make e2e\n" }).length === 0 &&
+				raceKinds({ makefile: mk.replace("\t@sh scripts/test-race-detector.sh\n", ""), ci }).includes(
+					"race-detector-missing",
+				) &&
+				raceKinds({ makefile: mk.replace("\t@sh scripts/test-race-detector.sh", "\t#@sh scripts/test-race-detector.sh"), ci }).includes(
+					"race-detector-missing",
+				) &&
+				raceKinds({ makefile: mk, ci, detectorPresent: false }).includes("race-detector-missing"),
+			JSON.stringify({
+				ok: raceKinds({ makefile: mk, ci }),
+				missing: raceKinds({ makefile: "test: ## x\n\tgo test ./...\n", ci }),
+			}),
+		);
+	}
+
+	{
+		const src = (p, text) => buildSource(p, text, "go");
+		const withPar = src("internal/x_test.go", "func TestA(t *testing.T) {\n\tt.Parallel()\n}\n");
+		const plain = src("cmd/y/y_test.go", "func TestB(t *testing.T) {}\n");
+		const sources = [withPar, plain];
+		const hits = scanParallelCalls(sources);
+		const kindsOf = (o) => judgeParallel({ sources, hits, minFiles: 2, ...o }).map((i) => i.kind);
+		const treeText = "package x\n";
+		const trees = (n) => Array.from({ length: n }, (_, i) => src(`internal/gen/f${i}_test.go`, treeText));
+		const cmdTree = (n) => Array.from({ length: n }, (_, i) => src(`cmd/gen/g${i}_test.go`, treeText));
+		const perTree = { internal: 400, cmd: 55 };
+		const treeKinds = (s) => judgeParallel({ sources: s, hits: [], minFiles: perTree }).map((i) => i.kind);
+		check(
+			"⑭ t.Parallel allowlist：未登记红 / 已登记绿 / 登记过期红 / 扫描面失明红 / 只丢一棵树也红",
+			hits.length === 1 &&
+				kindsOf({}).includes("parallel-unregistered") &&
+				kindsOf({ allowlist: [{ file: "internal/x_test.go", match: "t.Parallel()", reason: "fixture" }] }).length === 0 &&
+				kindsOf({ hits: [], allowlist: [{ file: "internal/x_test.go", match: "t.Parallel()", reason: "fixture" }] }).includes(
+					"parallel-allowlist-stale",
+				) &&
+				kindsOf({ hits: [], minFiles: 3 }).includes("parallel-scan-too-few") &&
+				treeKinds([...trees(400), ...cmdTree(55)]).length === 0 &&
+				treeKinds(trees(415)).includes("parallel-scan-too-few") &&
+				treeKinds(cmdTree(63)).includes("parallel-scan-too-few"),
+			JSON.stringify({ hits: hits.length, unregistered: kindsOf({}) }),
+		);
+	}
+
 	if (failed > 0) {
 		console.error(`❌ 守卫自测失败（${failed} 项）—— 先修守卫，别让它假绿`);
 		return 1;
 	}
-	console.log("  ✅ 守卫自测通过（超/低/等/登记/过期/注释/字符串/裸标签/文件数/吞异常/两类假阳性 十二条路都钉住了）");
+	console.log("  ✅ 守卫自测通过（超/低/等/登记/过期/注释/字符串/裸标签/文件数/吞异常/两类假阳性/竞态元断言/t.Parallel allowlist 十四组都钉住了）");
 	return 0;
 }
 
@@ -848,6 +1056,22 @@ function runCheck() {
 		bareTagFirstNth: scanBareTagFirstNth(e2e).length,
 	};
 	const skipHits = scanTestSkips(go);
+
+	let race;
+	try {
+		race = checkRaceTarget({
+			makefile: fs.readFileSync(path.join(ROOT, "Makefile"), "utf8"),
+			ci: fs.readFileSync(path.join(ROOT, RACE_WORKFLOW), "utf8"),
+			detectorPresent: fs.existsSync(path.join(ROOT, RACE_DETECTOR)),
+		});
+	} catch (e) {
+		console.error(`❌ 读不到 Makefile / ${RACE_WORKFLOW}（${e?.message ?? e}）—— 竞态元断言无法判定`);
+		return 2;
+	}
+
+	const testSources = collectTestSources();
+	const parallelHits = scanParallelCalls(testSources);
+	const parallel = judgeParallel({ sources: testSources, hits: parallelHits });
 
 	const { rows, issues, stats } = evaluate({
 		sources,
@@ -872,6 +1096,16 @@ function runCheck() {
 	}
 	console.log("");
 
+	console.log(
+		`   竞态检测 ${RACE_TARGET}: ${race.length === 0 ? "✅ 目标 / 检测器 / -race / 包 / CI 引用都在" : `❌ ${race.length} 处缺失`}`,
+	);
+	const parallelFloor = Object.entries(MIN_PARALLEL_SCAN_FILES)
+		.map(([root, n]) => `${root}≥${n}`)
+		.join(" · ");
+	console.log(
+		`   t.Parallel() ：${parallelHits.length} 处 / 登记 ${PARALLEL_ALLOWLIST.length}（扫描 ${testSources.length} 个测试文件，下限 ${parallelFloor}）`,
+	);
+
 	const detail = {
 		over: "新增的这类写法回到了历史事故的形态：请改代码（有条件的等待、显式断言、收窄选择器），别上调基线。",
 		under: "已改善：把 BASELINE 下调到实测值再提交（基线过期会变成下一次回归的挡箭牌）。",
@@ -879,8 +1113,18 @@ function runCheck() {
 		"allowlist-no-reason": "豁免必须写清「为什么跳过的代价可以接受」。",
 		"allowlist-stale": "登记表不许过期：清掉已经没有对应跳过点的条目。",
 		"files-too-few": "守卫自己的扫描范围出问题了（过滤/路径/解析），先修守卫 —— 它现在什么都看不见。",
+		"race-target-missing": "补回 Makefile 的 test-race 目标：没有它，竞态检测又变成「某个人某天手跑一次」。",
+		"race-detector-missing": "recipe 必须真的执行 scripts/test-race-detector.sh：检测器活性不被证明时，-race 的绿是假绿。",
+		"race-target-no-flag": "recipe 必须有一条 go test … -race …（-race 被摘掉等于目标空转）。",
+		"race-target-package-missing": "覆盖包变少就是检测面变窄：确属删包/改名，就同批改 RACE_PACKAGES 并说明。",
+		"race-ci-missing": "在 nightly 那一段加一条 run: make test-race —— 不接进 CI 的目标没人跑。",
+		"parallel-unregistered": "并发化一个测试等于把它与其他用例的共享状态当成无争用：先在 PARALLEL_ALLOWLIST 登记理由再写 t.Parallel()。",
+		"parallel-allowlist-no-reason": "豁免必须写清「为什么这个文件开并发是安全的」。",
+		"parallel-allowlist-stale": "登记表不许过期：清掉已经没有 t.Parallel() 的条目。",
+		"parallel-scan-too-few": "扫描面比下限还小 —— 先修扫描范围，别让「一条都没找到」冒充绿。",
 	};
 
+	issues.push(...race, ...parallel);
 	if (issues.length === 0) {
 		console.log(
 			`✅ 五项全部与基线一致（t.Skip 登记 ${stats.skipRegistered}/${stats.skipHits} 命中）—— ` +
@@ -907,7 +1151,7 @@ function usage() {
 	console.error(
 		[
 			"用法：",
-			"  node scripts/check-test-discipline.mjs              跑棘轮守卫（五项，超/低于基线都红）",
+			"  node scripts/check-test-discipline.mjs              跑守卫（五项基线棘轮 + 竞态元断言 + t.Parallel 登记，共七项，超/低于基线都红）",
 			"  node scripts/check-test-discipline.mjs --self-test  守卫自身的红/绿双侧自证（内存 fixture）",
 			"  node scripts/check-test-discipline.mjs --help",
 			"退出码：0 全绿 / 1 判据不成立 / 2 用法错误",

@@ -1727,7 +1727,7 @@ func (r *Runner) envInput(att *Attempt) execenv.Input {
 		TaskToken:     att.token,
 		TaskID:        att.taskID,
 		// 导出目录在 results.Begin 之后才创建（A2），prepare 里再补注入。
-		ArtifactDir: att.exportDir,
+		ArtifactDir: att.exportDirPath(),
 		// #522：只有 router 任务拿到凭据；execenv 以「两个都非空」为注入条件。
 		DecisionToken: att.decisionToken,
 		DecisionURL:   decisionURL(r.opts.DecisionBase, att.taskID, att.decisionToken),

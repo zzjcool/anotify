@@ -102,12 +102,12 @@ func (e *env) pinnedCapability(t *testing.T, name string, maxPerNode int) *store
 func (e *env) grantOn(t *testing.T, node *store.Node, token string, task *store.Task, assignmentID string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := e.db.AssignTaskAt(ctx, task.ID, node.ID, assignmentID, 1, e.now); err != nil {
+	if err := e.db.AssignTaskAt(ctx, task.ID, node.ID, assignmentID, 1, e.clock()); err != nil {
 		t.Fatalf("派发候选 %s: %v", task.ID, err)
 	}
 	if _, _, _, attempt, _, err := e.db.GrantLeaseAuthorized(ctx,
 		store.NodeAuthorization{NodeID: node.ID, NodeTokenHash: store.HashNodeToken(token)},
-		task.ID, assignmentID, 1, 0, e.now); err != nil || attempt != 1 {
+		task.ID, assignmentID, 1, 0, e.clock()); err != nil || attempt != 1 {
 		t.Fatalf("在 %s 上授权 %s: attempt=%d err=%v", node.Name, task.ID, attempt, err)
 	}
 }
@@ -201,7 +201,7 @@ func TestDispatchMovesToAnotherNodeAfterSlotUnavailable(t *testing.T) {
 		t.Fatalf("slot_unavailable 应回 waiting_for_slot：%+v", rejected)
 	}
 
-	e.now += store.SlotUnavailableBackoff(0) + 1
+	e.advanceClock(store.SlotUnavailableBackoff(0) + 1)
 	if n, err := e.hub.DispatchOnce(context.Background(), 10); err != nil || n != 1 {
 		t.Fatalf("第二轮 DispatchOnce = %d, %v", n, err)
 	}
@@ -302,7 +302,7 @@ func TestDispatchSweepRereadsRealUsageAfterItsOwnDispatch(t *testing.T) {
 	memo := &store.DispatchBudgetMemo{}
 	revisions := map[string]string{}
 
-	if n := e.hub.dispatchTasks(ctx, []*store.Task{first}, memo, e.now, revisions); n != 1 {
+	if n := e.hub.dispatchTasks(ctx, []*store.Task{first}, memo, e.clock(), revisions); n != 1 {
 		t.Fatalf("第一单必须被派出，实际 %d", n)
 	}
 	held := e.task(t, first.ID)
@@ -315,12 +315,12 @@ func TestDispatchSweepRereadsRealUsageAfterItsOwnDispatch(t *testing.T) {
 	}
 	if _, _, _, _, _, err := e.db.GrantLeaseAuthorized(ctx,
 		store.NodeAuthorization{NodeID: *held.NodeID, NodeTokenHash: store.HashNodeToken(token)},
-		first.ID, held.AssignmentID, held.ProposedAttempt, 0, e.now); err != nil {
+		first.ID, held.AssignmentID, held.ProposedAttempt, 0, e.clock()); err != nil {
 		t.Fatalf("第一单授权（它占满该节点唯一一格）: %v", err)
 	}
-	e.hub.markSlotFull(other.ID, e.ns.ID, capability.Name, e.now)
+	e.hub.markSlotFull(other.ID, e.ns.ID, capability.Name, e.clock())
 
-	if n := e.hub.dispatchTasks(ctx, []*store.Task{second}, memo, e.now, revisions); n != 1 {
+	if n := e.hub.dispatchTasks(ctx, []*store.Task{second}, memo, e.clock(), revisions); n != 1 {
 		t.Fatalf("第二单必须被派出，实际 %d", n)
 	}
 	got := e.task(t, second.ID)

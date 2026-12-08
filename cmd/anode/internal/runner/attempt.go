@@ -301,7 +301,7 @@ func (a *Attempt) prepare() error {
 	if err != nil {
 		return &execenv.Error{Reason: protocol.ReasonArtifactExportInvalid, Message: err.Error()}
 	}
-	a.exportDir = exportDir
+	a.setExportDir(exportDir)
 	a.resolved.SetBuiltin(protocol.EnvArtifactDir, exportDir)
 
 	if err := execenv.Materialize(a.workDir, a.art.Spec.Run.Files, a.art.Spec.Run.Entrypoint); err != nil {
@@ -811,11 +811,12 @@ func (a *Attempt) workActivity() string {
 }
 
 func (a *Attempt) artifactActivity() string { // 路径 + 大小 + mtime 指纹（不读内容）。
-	if a.exportDir == "" {
+	dir := a.exportDirPath()
+	if dir == "" {
 		return ""
 	}
 	var b strings.Builder
-	_ = filepath.WalkDir(a.exportDir, func(path string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -977,7 +978,7 @@ func (a *Attempt) finalizeResult() {
 	// still-live lease; cancel/expiry/preparation failure cannot authorize it.
 	priorOutcome := reasonCode
 	if preCode == "" && a.record != nil && leaseOK && a.authorized() {
-		manifest, err := a.record.ExportDir(a.exportDir)
+		manifest, err := a.record.ExportDir(a.exportDirPath())
 		if err != nil {
 			// 枚举/复制失败（symlink、非普通文件、越界、超限）是可判定的确定性
 			// 失败：明确 failed/artifact_export_invalid，不伪造成功空列表。
@@ -1155,6 +1156,18 @@ func (a *Attempt) pgidValue() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.pgid
+}
+
+func (a *Attempt) setExportDir(dir string) {
+	a.mu.Lock()
+	a.exportDir = dir
+	a.mu.Unlock()
+}
+
+func (a *Attempt) exportDirPath() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.exportDir
 }
 
 func isCancelReason(reason string) bool {

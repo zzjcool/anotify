@@ -42,7 +42,7 @@ func TestFailedResultLeavesTraceFactAndRunsFallback(t *testing.T) {
 			Artifacts: []protocol.TaskArtifact{},
 			Error:     &protocol.TaskResultError{Reason: protocol.ReasonTimeout, Message: "lifecycle.timeoutSec 到点"},
 		},
-		StartedAt: time.Unix(e.now-60, 0).UTC(), FinishedAt: time.Unix(e.now, 0).UTC(),
+		StartedAt: time.Unix(e.clock()-60, 0).UTC(), FinishedAt: time.Unix(e.clock(), 0).UTC(),
 	})
 	if ack, ok := e.read(t, conn).(*protocol.ResultAckFrame); !ok || !ack.Accepted {
 		t.Fatalf("失败结果也必须被 ACK（否则节点会一直重发），得到 %+v", ack)
@@ -122,7 +122,7 @@ func TestDuplicateFailedResultDoesNotDispatchTwice(t *testing.T) {
 			Artifacts: []protocol.TaskArtifact{},
 			Error:     &protocol.TaskResultError{Reason: protocol.ReasonTimeout, Message: "超时"},
 		},
-		StartedAt: time.Unix(e.now-60, 0).UTC(), FinishedAt: time.Unix(e.now, 0).UTC(),
+		StartedAt: time.Unix(e.clock()-60, 0).UTC(), FinishedAt: time.Unix(e.clock(), 0).UTC(),
 	}
 	for i := 0; i < 2; i++ {
 		e.send(t, conn, frame)
@@ -174,7 +174,7 @@ func TestDuplicateCancelAckDoesNotDispatchTwice(t *testing.T) {
 	}
 	conn := e.dial(t)
 	leaseID, _ := e.directGrant(t, task)
-	if err := e.db.RequestAbandon(context.Background(), task.ID, "", e.now); err != nil {
+	if err := e.db.RequestAbandon(context.Background(), task.ID, "", e.clock()); err != nil {
 		t.Fatalf("请求放弃: %v", err)
 	}
 	ack := &protocol.CancelAckFrame{
@@ -219,7 +219,7 @@ func TestCancelledCancelAckLeavesTraceFact(t *testing.T) {
 	}
 	conn := e.dial(t)
 	leaseID, _ := e.directGrant(t, task)
-	if err := e.db.RequestCancel(context.Background(), task.ID, "", e.now); err != nil {
+	if err := e.db.RequestCancel(context.Background(), task.ID, "", e.clock()); err != nil {
 		t.Fatalf("请求取消: %v", err)
 	}
 	e.send(t, conn, &protocol.CancelAckFrame{

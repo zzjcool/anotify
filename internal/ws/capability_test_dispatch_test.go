@@ -47,7 +47,7 @@ func TestCapabilityTestEventIsDispatched(t *testing.T) {
 		Payload:     params,
 		Tasks:       []*store.Task{task},
 		ActorID:     "usr_fixture",
-		Now:         e.now,
+		Now:         e.clock(),
 	})
 	if err != nil {
 		t.Fatalf("接收试跑: %v", err)

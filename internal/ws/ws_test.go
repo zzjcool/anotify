@@ -30,7 +30,7 @@ func TestDispatchFrameCarriesNoExecutionAuthority(t *testing.T) {
 	if dispatch.ConfigRevision == "" || dispatch.NamespaceVarsRevision == "" {
 		t.Fatalf("dispatch 必须带两个 revision 字段: %+v", dispatch)
 	}
-	if !dispatch.AssignmentExpiresAt.After(time.Unix(e.now, 0).Add(25 * time.Second)) {
+	if !dispatch.AssignmentExpiresAt.After(time.Unix(e.clock(), 0).Add(25 * time.Second)) {
 		t.Fatalf("派发窗口应为统一 30s 量级: %v", dispatch.AssignmentExpiresAt)
 	}
 	// 帧里不能出现任何执行授权字段（lease/token 只由 grant 生成）。
@@ -102,7 +102,7 @@ func TestAcceptGrantsSameSlotAndResultAcks(t *testing.T) {
 		Type: protocol.FrameTaskResult, TaskID: task.ID, Attempt: 1, Node: "node-1",
 		LeaseID: grant.LeaseID, Phase: phase, ExitCode: intPtr(0),
 		Result:    protocol.TaskResult{Summary: "ok", Artifacts: []protocol.TaskArtifact{}},
-		StartedAt: time.Unix(e.now-1, 0).UTC(), FinishedAt: time.Unix(e.now, 0).UTC(),
+		StartedAt: time.Unix(e.clock()-1, 0).UTC(), FinishedAt: time.Unix(e.clock(), 0).UTC(),
 	}
 	e.send(t, conn, result)
 	ack, ok := e.read(t, conn).(*protocol.ResultAckFrame)
@@ -245,7 +245,7 @@ func TestRenewAtExpiryIsRejected(t *testing.T) {
 		t.Fatal("应收到 lease.grant")
 	}
 	// 把租约到期时刻压到 renew 的 now（expiry == now 必须拒绝，不许被续租复活）。
-	if _, err := e.db.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`, e.now, task.ID); err != nil {
+	if _, err := e.db.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`, e.clock(), task.ID); err != nil {
 		t.Fatalf("设置到期时刻: %v", err)
 	}
 	e.send(t, conn, &protocol.LeaseRenewFrame{
@@ -261,7 +261,7 @@ func TestRenewAtExpiryIsRejected(t *testing.T) {
 	}
 	e.handled(t, conn) // 屏障：只回了一条帧，且会话仍然可用（业务拒绝 ≠ 协议违例）
 	stored := e.task(t, task.ID)
-	if stored.LeaseUntil == nil || *stored.LeaseUntil != e.now {
+	if stored.LeaseUntil == nil || *stored.LeaseUntil != e.clock() {
 		t.Fatalf("续租不得延长过期授权: %+v", stored.LeaseUntil)
 	}
 	if stored.Phase != store.TaskRunning {
