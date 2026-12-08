@@ -39,6 +39,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
+source "$ROOT/scripts/lib/localstack.sh"
 
 ENV_FILE="$ROOT/.env.local"
 ENV_EXAMPLE="$ROOT/.env.example"
@@ -79,9 +80,11 @@ fi
 # 从 ANOTIFY_ADDR（如 :8080 或 127.0.0.1:8080）提取端口号
 PORT_NUM="${ANOTIFY_ADDR##*:}"
 if [ -z "${PORT_NUM}" ]; then PORT_NUM=8080; fi
-if lsof -nP -iTCP:"${PORT_NUM}" -sTCP:LISTEN >/dev/null 2>&1; then
+if port_busy "$PORT_NUM"; then
 	echo "❌ 端口 ${PORT_NUM} 已被占用，请先停掉占用进程："
-	lsof -nP -iTCP:"${PORT_NUM}" -sTCP:LISTEN
+	for pid in $(port_pids "$PORT_NUM"); do
+		ps -o pid=,cmd= -p "$pid" 2>/dev/null | sed 's/^/     /'
+	done
 	exit 1
 fi
 
@@ -156,33 +159,10 @@ cleanup() {
 	echo "▶ 停止服务…"
 	[ -n "$TUNNEL_PID" ] && kill "$TUNNEL_PID" 2>/dev/null
 	[ -n "$TAIL_PID" ] && kill "$TAIL_PID" 2>/dev/null
+	kill_tree "$ANODE_PID"
+	kill_tree "$SERVER_PID"
+	kill_port "$PORT_NUM"
 
-	# anode 和 server 一样用 setsid 自成进程组：它还会 fork 能力进程，
-	# 只杀 parent 会把正在跑的任务子进程留成孤儿。
-	if [ -n "$ANODE_PID" ]; then
-		kill -TERM -- "-$ANODE_PID" 2>/dev/null || kill "$ANODE_PID" 2>/dev/null
-		sleep 1
-		kill -KILL -- "-$ANODE_PID" 2>/dev/null
-		pkill -P "$ANODE_PID" 2>/dev/null
-		kill "$ANODE_PID" 2>/dev/null
-	fi
-
-	# 为什么不能只 kill $SERVER_PID：
-	# `go run ./cmd/server` 自己是个编译器进程，真正的 server 是它 fork 出来的
-	# 子进程。杀掉 go run 后子进程会变孤儿，**继续活着占着端口**，
-	# 下次 make dev 就报「端口已被占用」。
-	#
-	# 所以要杀整个进程组：起 server 时用 setsid 让它自成一组，
-	# 退出时对组发 TERM（负 PID），组内所有进程一并收掉。
-	if [ -n "$SERVER_PID" ]; then
-		kill -TERM -- "-$SERVER_PID" 2>/dev/null || kill "$SERVER_PID" 2>/dev/null
-		sleep 1
-		kill -KILL -- "-$SERVER_PID" 2>/dev/null
-		pkill -P "$SERVER_PID" 2>/dev/null
-		kill "$SERVER_PID" 2>/dev/null
-	fi
-
-	# 页面里内嵌着有效会话，退出时必须删掉，否则它一直能被本地静态服务读到
 	rm -f "$AUTOLOGIN_PAGE"
 	wait 2>/dev/null
 	echo "✅ 已停止"
@@ -193,7 +173,7 @@ trap cleanup EXIT
 
 # tunnel 模式（默认 quick = trycloudflare 随机域名）
 #
-#   quick（默认）  cloudflared tunnel --url …  → https://<随机>.trycloudflare.com
+#   quick（默认）  cloudflared 临时隧道（`--url`）→ https://<随机>.trycloudflare.com
 #                  零配置、不碰任何已登录的命名 tunnel。域名每次启动都会变，
 #                  所以靠日志解析（没有别的 API 能拿到它）。
 #   named          走你自己的命名 tunnel（固定域名，来自 .env.local 的
@@ -210,10 +190,10 @@ elif ! command -v cloudflared >/dev/null 2>&1; then
 	echo "⚠️  cloudflared 未安装，跳过 tunnel（brew install cloudflared）"
 else
 	TUNNEL_LOG=/tmp/anotify-tunnel.log
-	: >"$TUNNEL_LOG"
 	if [ "$TUNNEL_MODE" = "named" ]; then
 		TUNNEL_NAME="${ANOTIFY_TUNNEL_NAME:-anotify}"
 		echo "▶ 启动命名 tunnel（$TUNNEL_NAME → localhost:${PORT_NUM}）…"
+		: >"$TUNNEL_LOG"
 		cloudflared tunnel run "$TUNNEL_NAME" >"$TUNNEL_LOG" 2>&1 &
 		TUNNEL_PID=$!
 		for _ in $(seq 1 20); do
@@ -226,21 +206,15 @@ else
 		done
 	else
 		echo "▶ 启动 quick tunnel（trycloudflare 随机域名 → localhost:${PORT_NUM}）…"
-		cloudflared tunnel --url "http://localhost:${PORT_NUM}" --no-autoupdate >"$TUNNEL_LOG" 2>&1 &
-		TUNNEL_PID=$!
-		# 域名只能从日志里解析：cloudflared 会打一行
-		#   INF |  https://<随机>.trycloudflare.com   |
-		for _ in $(seq 1 30); do
-			TUNNEL_URL=$(grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" "$TUNNEL_LOG" 2>/dev/null | head -1)
-			[ -n "$TUNNEL_URL" ] && break
-			sleep 1
-		done
-		if [ -n "$TUNNEL_URL" ]; then
+		TUNNEL_READY_SEC=30
+		if cloudflared_quick_up "$PORT_NUM" "$TUNNEL_LOG" "$TUNNEL_READY_SEC"; then
+			TUNNEL_URL="$CLOUDFLARED_QUICK_URL"
 			echo "  ✅ tunnel 就绪（$TUNNEL_URL）"
 		else
-			echo "  ⚠️  30s 内没拿到 trycloudflare 域名，日志：$TUNNEL_LOG"
+			echo "  ⚠️  ${TUNNEL_READY_SEC}s 内没拿到 trycloudflare 域名，日志：$TUNNEL_LOG"
 			tail -5 "$TUNNEL_LOG" 2>/dev/null | sed 's/^/     /'
 		fi
+		TUNNEL_PID="$CLOUDFLARED_QUICK_PID"
 	fi
 	echo "  tunnel 日志：tail -f $TUNNEL_LOG"
 fi
@@ -300,7 +274,7 @@ fi
 echo "  日志：/tmp/anotify-dev.log"
 echo "  Ctrl-C 停止 server + tunnel"
 echo ""
-# 用 setsid 让 server 自成进程组，退出时能整组收掉（见 cleanup 的说明）。
+# 用 setsid 让 server 自成进程组，退出时 kill_tree 才能整组收掉。
 # 不用 `| tee`：管道下 $! 拿到的是 tee 的 PID，杀它不会停 server。
 setsid go run ./cmd/server >/tmp/anotify-dev.log 2>&1 &
 SERVER_PID=$!
@@ -350,32 +324,20 @@ fi
 #   - 本机 DNS 可能把外网域名全解析到 198.18.0.0/15（clash fake-ip 的正常
 #     表现，不是劫持），域名照样能通 → **不能靠解析结果判死**，只认真实请求
 if [ -n "$TUNNEL_URL" ]; then
-	# 先等本地 server 应答，再探公网
-	for _ in $(seq 1 20); do
-		curl -fsS -o /dev/null --max-time 3 "http://localhost:${PORT_NUM}/" 2>/dev/null && break
-		sleep 1
-	done
+	wait_http "http://localhost:${PORT_NUM}/" 20 1 0 "" 1
 	echo "▶ 检查公网可达性…"
-	reachable=0
-	for i in $(seq 1 12); do
-		if curl -fsS -o /dev/null --max-time 10 "$TUNNEL_URL/" 2>/dev/null; then
-			reachable=1
-			break
-		fi
-		[ "$i" -lt 12 ] && echo "  等待边缘传播…($i/12)"
-		sleep 4
-	done
-	if [ "$reachable" = "1" ]; then
-		echo "  ✅ 公网可达：$TUNNEL_URL"
+	TUNNEL_PROBE_SEC=120
+	TUNNEL_PROBE_INTERVAL=6
+	TUNNEL_PROBE_DELAY=15
+	if wait_http "${TUNNEL_URL}/" "$TUNNEL_PROBE_SEC" "$TUNNEL_PROBE_INTERVAL" "$TUNNEL_PROBE_DELAY" "公网"; then
 		if [ -f "$AUTOLOGIN_PAGE" ]; then
 			echo "     免 passkey 登录：$TUNNEL_URL/$(basename "$AUTOLOGIN_PAGE")"
 		fi
 		echo "     （此地址随进程退出失效，下次启动会变）"
 	else
-		echo "  ⚠️  公网域名 48s 内仍不可达（tunnel 进程本身注册成功）。"
+		echo "     地址仍然给你，用手机或换网络试：$TUNNEL_URL"
 		echo "     常见原因：本地代理/防火墙拦了 *.trycloudflare.com。"
 		echo "     本地地址照常可用：http://localhost:${PORT_NUM}"
-		TUNNEL_URL=""
 	fi
 fi
 
@@ -393,10 +355,7 @@ if [ "${NO_DEMO_DATA:-0}" != "1" ]; then
 	DEV_USER="${ANOTIFY_DEV_USER:-demo}"
 	echo "▶ 造示例数据（能力图 + 节点 + 事件链）…"
 	# 等 server 真能应答，别抢跑
-	for _ in $(seq 1 25); do
-		curl -fsS -o /dev/null --max-time 2 "http://localhost:${PORT_NUM}/health" 2>/dev/null && break
-		sleep 1
-	done
+	wait_http "http://localhost:${PORT_NUM}/health" 25 1 0 "" 1
 	if go run ./cmd/devseed \
 		-db "${ANOTIFY_DB:-./anotify.db}" \
 		-username "$DEV_USER" \
