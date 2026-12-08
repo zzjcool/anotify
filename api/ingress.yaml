@@ -25,7 +25,7 @@
 #        其余错误（handler 内产生）是 `Status<code>`。
 #
 # 代码是权威（基线 issue/333-five-openapi @ 289896f）：
-#   - internal/api/events.go（events 投递：scope、回执、4 MiB 上限）
+#   - internal/server/resource_event_ingest.go（events 投递：scope、回执、4 MiB 上限）
 #   - internal/server/resource_source.go（fire / hook / dry-run + srcReceiptDoc / srcPreviewDoc）
 #   - internal/server/backpressure.go（503 body）、internal/server/ratelimit.go（429 + Retry-After）
 openapi: 3.1.0
@@ -444,7 +444,7 @@ components:
     EventIngestRequest:
       type: object
       description: |
-        `POST /v1/namespaces/{namespace}/events` 的投递体（`internal/api/events.go` 的
+        `POST /v1/namespaces/{namespace}/events` 的投递体（`resource_event_ingest.go` 的
         `eventIngestRequest`）。**非严格**解码：多余字段被忽略（对外入口，不因调用方
         包装体旁边的自有字段而 400）。
       required: [source]

@@ -46,7 +46,6 @@
         "internal/sourcespec"
       ],
       "importDeny": [
-        "internal/api",
         "internal/auth",
         "internal/auth/authtest",
         "internal/authn",
@@ -73,13 +72,12 @@
       "paths": [
         "internal/server/**",
         "cmd/server/**",
-        "internal/api/**",
         "internal/resultspool/**",
         "internal/logging/**",
         "internal/version/**"
       ],
       "verify": [
-        "go test ./internal/server/... ./cmd/server/... ./internal/api/... ./internal/resultspool/... -count=1"
+        "go test ./internal/server/... ./cmd/server/... ./internal/resultspool/... -count=1"
       ],
       "contractPaths": [
         "internal/server/mux.go"

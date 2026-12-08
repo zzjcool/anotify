@@ -18,7 +18,7 @@
 | area | 目录 | 模块约定 | 状态 |
 | --- | --- | --- | --- |
 | `store` | `internal/store/` | [`internal/store/AGENTS.md`](internal/store/AGENTS.md) | ✅ 已写 |
-| `server` | `internal/server/`、`cmd/server/`、`internal/api/`、`internal/resultspool/` | [`internal/server/AGENTS.md`](internal/server/AGENTS.md) | ✅ 已写 |
+| `server` | `internal/server/`、`cmd/server/`、`internal/resultspool/` | [`internal/server/AGENTS.md`](internal/server/AGENTS.md) | ✅ 已写 |
 | `routing` | `internal/route/`、`internal/source/`、`internal/sourcespec/`、`internal/trigger/`、`internal/schema/`、`internal/lease/` | [`internal/route/AGENTS.md`](internal/route/AGENTS.md) | ✅ 已写 |
 | `playbook` | `internal/playbook/`、`internal/artifact/`、`examples/playbooks/` | [`internal/playbook/AGENTS.md`](internal/playbook/AGENTS.md) | ✅ 已写 |
 | `node` | `cmd/anode/` | [`cmd/anode/AGENTS.md`](cmd/anode/AGENTS.md) | ✅ 已写 |

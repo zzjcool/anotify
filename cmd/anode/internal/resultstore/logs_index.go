@@ -175,7 +175,7 @@ type LogRecorder struct {
 // OpenLogIndex 打开（截断重建）本 attempt 的结构化记录索引并写入格式头。
 //
 // 打开失败不会让调用失败：返回的 recorder 会锁存错误，Writer 是安全空写，
-// 读取侧看到 index.error（或缺失索引）报 logs_unreadable。now=nil 用真实时钟。
+// 读取侧看到 index.error（或缺失索引）报 logs_unreadable。now=nil 取 Store 的时钟。
 func (a *Attempt) OpenLogIndex(now func() time.Time) *LogRecorder {
 	return openLogIndexFS(a, now, osLogIndexFS{})
 }
@@ -184,6 +184,9 @@ func (a *Attempt) OpenLogIndex(now func() time.Time) *LogRecorder {
 func openLogIndexFS(a *Attempt, now func() time.Time, fs logIndexFS) *LogRecorder {
 	if now == nil {
 		now = time.Now
+		if a.store != nil {
+			now = a.store.now
+		}
 	}
 	dir := filepath.Join(a.dir, LogsDirName)
 	r := &LogRecorder{
@@ -485,7 +488,7 @@ func (r *LogRecorder) unregister() {
 
 // LogQuery 是一次结构化日志查询的节点侧参数。
 type LogQuery struct {
-	// SinceSeconds 是时间窗（0 = 不限）；Now 是节点当前时间（零值取 time.Now）。
+	// SinceSeconds 是时间窗（0 = 不限）；Now 是节点当前时间（零值取 Store 的时钟）。
 	SinceSeconds int
 	Now          time.Time
 	// TailLines 是条数上限（0 = 不限，上限 protocol.LogsTailLinesMax）。
@@ -696,7 +699,7 @@ func (s *Store) readLogIndex(dir string, q LogQuery) ([]protocol.LogLine, bool, 
 	if q.SinceSeconds > 0 {
 		now := q.Now
 		if now.IsZero() {
-			now = time.Now()
+			now = s.now()
 		}
 		if sec := int64(q.SinceSeconds); sec <= logIndexMaxSinceSeconds {
 			cutoff = now.Add(-time.Duration(sec) * time.Second)
