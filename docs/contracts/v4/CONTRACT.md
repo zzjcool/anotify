@@ -8,20 +8,20 @@ A2（父会话正式执行细则补齐）：新增 `ANOTIFY_ARTIFACT_DIR` 作为
 rev2（父会话实施编排修订）：在 T1 的纯协议/产物已稳定后拆出 T3 anode 并行，消除串行关键链，不减少功能或测试。T3 接收只读产物快照并成为 `internal/protocol` 唯一作者，T1 消费其冻结更新；新增传输接缝见 §7。
 
 状态：用户已授权实施；父会话冻结分工与技术边界。设计基线 `368b489`。
-语义权威：本文 §0 的 V4-D1～D6 决策索引 + `api/` 五份 OpenAPI + 代码与测试。原设计文档（含 `decisions.md`）已于
+语义权威：本文 §0 的 V4-D1～D7 决策索引 + `api/` 五份 OpenAPI + 代码与测试。原设计文档（含 `decisions.md`）已于
 2026-11-19 整套移除（见 `docs/README.md`）；决策号只能锚定到本文。实现不得自行修改已冻结决策迁就旧代码/测试。
 
 ## 0. V4 已批准决策索引（唯一落点）
 
 `@decision` 锚点解析到本表（`scripts/check-annotations.mjs` 的 `DECISION_DOC_CANDIDATES`）。
-原设计文档里的长文推导已移除，所以这里只留「决定了什么 + 实现在哪」。
+原设计文档里的长文推导已移除，所以这里只留「决定了什么 + 实现在哪」；代码侧索引 `internal/decisions` 必须与本表双向一致 —— `Implementations` 的每个键都要在执行者文件里出现 `@decision <编号>`，确实没有代码落点的登记进 `NoCodeLanding` 并写明理由，两侧由该包的测试对账。
 
 | 决策 | 内容 | 实现位置 |
 |---|---|---|
 | V4-D1 | 轻量资源 API：保留 spec/status 信封，`status` 只读、读时派生；不引完整 Kubernetes 框架 | `internal/store` 的 spec 结构体 + `internal/server/resource_capability.go`；`api/resource.yaml` |
 | V4-D2 | 三层 `vars` 作用域（本机 / 中枢节点 / 中枢命名空间），逐键合并 + `configRevision` / `namespaceVarsRevision` | `internal/store/config.go`；`internal/protocol/hash.go` |
 | V4-D3 | 安装只加不改：真冲突原子拒绝，整包零写 | `internal/playbook/plan.go`（动作矩阵）+ store 单事务写入 |
-| V4-D4 | 安全执行：重试 / 租约 / 尝试 / emit 幂等 | `internal/lease/lease.go`、`internal/route`、`internal/protocol/emit.go` |
+| V4-D4 | 安全执行：重试 / 租约 / 尝试 / emit 幂等 | `cmd/anode/internal/runner/runner.go`（`@decision V4-D4` 锚点）、`internal/lease/lease.go`、`internal/route`、`internal/protocol/emit.go` |
 | V4-D5 | 运行环境与凭证：中枢只下发变量名，值留本机 | `cmd/anode/internal/execenv/execenv.go`；`internal/protocol/env.go` |
 | V4-D6 | 有限保留与引用完整性：tombstone 物理回收 + 保留窗口 | `internal/server/capability_gc.go`；`internal/store` 的 prune 路径 |
 | V4-D7 | **推送域整体退役**（用户决定，2026-11-25）：不再做「中枢把结果推送到手机」这件事。删除 `internal/push` 包、`devices` 表、`/v1/devices*`、`/v1/vapid-public-key`、`ANOTIFY_VAPID_*`、`notify:receive` / `devices:read` 两个 scope、`web-src/pages/receivers.html` 与其文案，以及所有把「推送到所有设备」当作产品承诺的文档与测试。**不保留 dormant 形态**：没有 `PUSH_UI_ENABLED` 开关、没有死代码 Sender、没有「以后翻成 true 即可」的注释 | 见 `docs/reports/retire-push.md`（删除清单 + 验证方式）；唯一残留 scope 是 `notify:send`（它护的是事件入口 `POST /v1/namespaces/{ns}/events`，与推送无关） |

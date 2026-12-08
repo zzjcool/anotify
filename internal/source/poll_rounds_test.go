@@ -110,8 +110,8 @@ func TestPollRoundPanicIsRecovered(t *testing.T) {
 	if !ok {
 		t.Fatal("抢 poll 租约失败：本用例需要一个真实租约来证明 panic 之后它会释放")
 	}
-	if !f.runs.begin(src.ID) {
-		t.Fatal("收尾开始前 begin 应成功")
+	if err := f.runs.begin(src.ID); err != nil {
+		t.Fatalf("收尾开始前 begin 应成功: %v", err)
 	}
 	if !f.runs.enterRound() {
 		t.Fatal("收尾开始前 enterRound 应成功")
@@ -126,8 +126,8 @@ func TestPollRoundPanicIsRecovered(t *testing.T) {
 		t.Fatalf("记的不是轮次里那次 panic：%s", out)
 	}
 
-	if !f.runs.begin(src.ID) {
-		t.Fatal("panic 之后 inflight 没清：该源下一轮会被当成「已有在飞」永远 skip")
+	if err := f.runs.begin(src.ID); err != nil {
+		t.Fatalf("panic 之后 inflight 没清：该源下一轮会被当成「已有在飞」永远 skip: %v", err)
 	}
 	f.runs.done(src.ID)
 

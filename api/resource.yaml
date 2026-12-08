@@ -2362,7 +2362,8 @@ paths:
       summary: "向节点要一次日志（有界等待，非流式）"
       description: |
         错误语义是**闭集**：`404` 任务不存在；`410 no_local_archive` 节点上没有该
-        attempt 的档案；`503 node_offline` 节点离线；`504 timeout` 节点超时未回；
+        attempt 的档案；`503 node_offline` 节点离线；`503 logs_busy` 本进程在飞日志请求已满
+        （过载，稍后重试）；`504 timeout` 节点超时未回；
         `502` 其它节点侧错误（透传节点错误码）。唯一的空成功是 `previous=true` 且
         确实没有上一次 attempt → `200` + `attempt:0` + `lines:[]`。
 
@@ -5847,8 +5848,9 @@ components:
           schema: {$ref: '#/components/schemas/Status'}
     Status503:
       description: |
-        依赖不可用：`node_offline`（节点离线）、`artifact_download_unavailable`
-        （中枢没配置托管目录）等
+        依赖不可用或本进程过载：`node_offline`（节点离线）、`artifact_download_unavailable`
+        （中枢没配置托管目录）、`logs_busy`（在飞日志请求已满，稍后重试）、
+        `poll_overloaded`（在飞轮询表已满，稍后重试）等
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Status'}
