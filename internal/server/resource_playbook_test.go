@@ -22,7 +22,7 @@ import (
 
 // ---------- 测试环境 ----------
 
-// playbookTestEnv 装配「内存库 + 一个已登录用户 + 只含 Playbook 路由的 mux」。
+// playbookTestEnv 装配「一个已登录用户 + 只含 Playbook 路由的 mux」。
 //
 // 用独立的 ServeMux 而不是整机 NewApp：本域只对自己的路由与投影负责，
 // 整机装配是 W-asm 的 mux.go（并行开发期它可能还在迁移中）。

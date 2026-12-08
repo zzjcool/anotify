@@ -7,7 +7,7 @@ import (
 )
 
 func TestResourceWriteRoutesRequireLogin(t *testing.T) {
-	env := newResourceEnv(t, resourceEnvOpts{SecondNS: "session-probe"})
+	env := newResourceEnv(t, resourceEnvOpts{})
 	newNamespaceAPI(env.Deps).register(env.Mux)
 	newNodeAPI(env.Deps).register(env.Mux)
 	newCapabilityAPI(env.Deps).register(env.Mux)
