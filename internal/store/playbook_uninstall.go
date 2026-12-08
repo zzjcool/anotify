@@ -254,7 +254,7 @@ func (d *DB) UninstallPlaybookReleaseWithOptions(ctx context.Context, namespaceI
 			}
 			res, err := ex.execContext(ctx,
 				`UPDATE capability_versions SET deleted_at = ?, resource_version = resource_version + 1
-			  WHERE namespace_id = ? AND name = ? AND id = ? AND resource_version = ? AND deleted_at IS NULL`,
+			  WHERE namespace_id = ? AND name = ? AND id = ? AND resource_version = ? AND `+capabilityLivePredicate,
 				now, namespaceID, c.name, c.id, c.rv)
 			if err != nil {
 				return fmt.Errorf("uninstall playbook: delete capability %s@%d: %w", c.name, c.version, err)
@@ -376,7 +376,7 @@ type uninstallCapabilityRow struct {
 func uninstallCandidateCapabilitiesOn(ctx context.Context, ex queryExec, namespaceID string, installIDs []string) ([]uninstallCapabilityRow, error) {
 	rows, err := ex.queryContext(ctx,
 		`SELECT id, name, version, installed_from, resource_version FROM capability_versions
-		  WHERE namespace_id = ? AND deleted_at IS NULL
+		  WHERE namespace_id = ? AND `+capabilityLivePredicate+`
 		    AND installed_from IN (`+placeholdersFor(len(installIDs))+`)
 		  ORDER BY name, version`, append([]any{namespaceID}, anyArgs(installIDs)...)...)
 	if err != nil {
@@ -388,7 +388,7 @@ func uninstallCandidateCapabilitiesOn(ctx context.Context, ex queryExec, namespa
 func foreignCapabilityRowsOn(ctx context.Context, ex queryExec, namespaceID, name string, installIDs []string) ([]uninstallCapabilityRow, error) {
 	rows, err := ex.queryContext(ctx,
 		`SELECT id, name, version, installed_from, resource_version FROM capability_versions
-		  WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL
+		  WHERE namespace_id = ? AND name = ? AND `+capabilityLivePredicate+`
 		    AND installed_from NOT IN (`+placeholdersFor(len(installIDs))+`)
 		  ORDER BY version`, append([]any{namespaceID, name}, anyArgs(installIDs)...)...)
 	if err != nil {
@@ -493,7 +493,7 @@ func maxVisibleCapabilityVersionOn(ctx context.Context, ex queryExec, namespaceI
 	var v sql.NullInt64
 	if err := ex.queryRowContext(ctx,
 		`SELECT MAX(version) FROM capability_versions
-		  WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL`, namespaceID, name).Scan(&v); err != nil {
+		  WHERE namespace_id = ? AND name = ? AND `+capabilityLivePredicate, namespaceID, name).Scan(&v); err != nil {
 		return 0, fmt.Errorf("uninstall playbook: max version of %q: %w", name, err)
 	}
 	if !v.Valid {

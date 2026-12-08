@@ -133,6 +133,29 @@ func (c *CapabilityVersion) Artifact() artifact.Artifact {
 const capabilityColumns = `id, namespace_id, name, display_name, version, spec, digest,
 	fold_key, installed_from, resource_version, created_at`
 
+type CapabilityVisibility int
+
+const (
+	CapabilityLive CapabilityVisibility = iota
+	CapabilityIncludingDeleted
+	CapabilityOnlyDeleted
+)
+
+const (
+	capabilityLivePredicate    = "deleted_at IS NULL"
+	capabilityDeletedPredicate = "deleted_at IS NOT NULL"
+)
+
+func capabilityVisibilitySQL(vis CapabilityVisibility) string {
+	switch vis {
+	case CapabilityIncludingDeleted:
+		return ""
+	case CapabilityOnlyDeleted:
+		return " AND " + capabilityDeletedPredicate
+	}
+	return " AND " + capabilityLivePredicate
+}
+
 // normalizeCapability 校验并归一正文，返回归一后的产物（默认值已补齐）。
 // 归一化是「省略 ≡ 显式默认」的实现：Normalize 补齐 maxAttempts / resultTtlSec /
 // maxPerNode / params / next / requires 的空缺，所以同一份语义只有一份规范字节。
@@ -220,7 +243,7 @@ func createCapabilityTx(ctx context.Context, ex queryExec, c *CapabilityVersion)
 			return err
 		}
 		c.Spec = norm.Spec
-		existing, gerr := getCapabilityOn(ctx, ex, c.NamespaceID, c.Name, c.Version)
+		existing, gerr := getCapabilityOn(ctx, ex, c.NamespaceID, c.Name, c.Version, CapabilityLive)
 		switch {
 		case gerr == nil:
 			return reuseCapabilityOn(ctx, ex, c, existing)
@@ -343,7 +366,7 @@ func insertCapabilityOn(ctx context.Context, ex queryExec, c *CapabilityVersion,
 	}
 
 	// 并发冲突：先按 (name, version) 回查，再按 digest 回查。
-	existing, gerr := getCapabilityOn(ctx, ex, c.NamespaceID, c.Name, c.Version)
+	existing, gerr := getCapabilityOn(ctx, ex, c.NamespaceID, c.Name, c.Version, CapabilityLive)
 	if gerr == nil {
 		return reuseCapabilityOn(ctx, ex, c, existing)
 	}
@@ -504,7 +527,7 @@ func insertRoutingChangedEventOn(ctx context.Context, ex queryExec, c *Capabilit
 func getCapabilityByFoldKeyOn(ctx context.Context, ex queryExec, namespaceID, name, foldKey string) (*CapabilityVersion, error) {
 	return scanCapabilityOn(ctx, ex,
 		`SELECT `+capabilityColumns+` FROM capability_versions
-		 WHERE namespace_id = ? AND name = ? AND fold_key = ? AND deleted_at IS NULL ORDER BY version DESC LIMIT 1`,
+		 WHERE namespace_id = ? AND name = ? AND fold_key = ? AND `+capabilityLivePredicate+` ORDER BY version DESC LIMIT 1`,
 		namespaceID, name, foldKey)
 }
 
@@ -514,7 +537,7 @@ func getCapabilityByFoldKeyOn(ctx context.Context, ex queryExec, namespaceID, na
 func nextCapabilityVersionOn(ctx context.Context, ex queryExec, namespaceID, name string) (int, error) {
 	var maxV sql.NullInt64
 	if err := ex.queryRowContext(ctx,
-		`SELECT MAX(version) FROM capability_versions WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL`,
+		`SELECT MAX(version) FROM capability_versions WHERE namespace_id = ? AND name = ? AND `+capabilityLivePredicate,
 		namespaceID, name).Scan(&maxV); err != nil {
 		return 0, fmt.Errorf("next capability version: %w", err)
 	}
@@ -527,7 +550,7 @@ func nextCapabilityVersionOn(ctx context.Context, ex queryExec, namespaceID, nam
 // getCapabilityByDigestOn 按 (namespace_id, digest) 取已有版本（事务内外共用）。
 func getCapabilityByDigestOn(ctx context.Context, ex queryExec, namespaceID, digest string) (*CapabilityVersion, error) {
 	return scanCapabilityOn(ctx, ex,
-		`SELECT `+capabilityColumns+` FROM capability_versions WHERE namespace_id = ? AND digest = ? AND deleted_at IS NULL`,
+		`SELECT `+capabilityColumns+` FROM capability_versions WHERE namespace_id = ? AND digest = ? AND `+capabilityLivePredicate,
 		namespaceID, digest)
 }
 
@@ -576,42 +599,35 @@ func scanCapabilityRow(row scanner, c *CapabilityVersion) error {
 
 // GetCapability 按 name + version 取能力定义；未命中返回 ErrNotFound。
 func (d *DB) GetCapability(ctx context.Context, namespaceID, name string, version int) (*CapabilityVersion, error) {
-	return getCapabilityOn(ctx, d, namespaceID, name, version)
+	return getCapabilityOn(ctx, d, namespaceID, name, version, CapabilityLive)
 }
 
-// GetCapabilityForSnapshot 按 name + version 取能力定义，**不过滤 deleted_at**（#551）：卸载/删除只是 SET deleted_at、正文还在，所以「已卸成的实例仍能导出它的安装时快照」；与 GetCapability 的差别只有这一个谓词。
 func (d *DB) GetCapabilityForSnapshot(ctx context.Context, namespaceID, name string, version int) (*CapabilityVersion, error) {
-	if err := requireNamespace(namespaceID); err != nil {
-		return nil, err
-	}
-	return scanCapabilityOn(ctx, d,
-		`SELECT `+capabilityColumns+` FROM capability_versions
-		 WHERE namespace_id = ? AND name = ? AND version = ?`, namespaceID, name, version)
+	return getCapabilityOn(ctx, d, namespaceID, name, version, CapabilityIncludingDeleted)
 }
 
-// getCapabilityOn 是 GetCapability 的 ex 版（事务内读必须走它）。
-func getCapabilityOn(ctx context.Context, ex queryExec, namespaceID, name string, version int) (*CapabilityVersion, error) {
+func getCapabilityOn(ctx context.Context, ex queryExec, namespaceID, name string, version int, vis CapabilityVisibility) (*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
 	return scanCapabilityOn(ctx, ex,
 		`SELECT `+capabilityColumns+` FROM capability_versions
-		 WHERE namespace_id = ? AND name = ? AND version = ? AND deleted_at IS NULL`, namespaceID, name, version)
+		 WHERE namespace_id = ? AND name = ? AND version = ?`+capabilityVisibilitySQL(vis),
+		namespaceID, name, version)
 }
 
 // GetCapabilityByID 按 ID 取能力定义；未命中返回 ErrNotFound。
 func (d *DB) GetCapabilityByID(ctx context.Context, namespaceID, id string) (*CapabilityVersion, error) {
-	return getCapabilityByIDOn(ctx, d, namespaceID, id)
+	return getCapabilityByIDOn(ctx, d, namespaceID, id, CapabilityLive)
 }
 
-// GetCapabilityByIDIncludingDeleted 按 ID 取能力定义，不过滤 deleted_at：与 GetCapabilityByID 的差别只有那一个谓词。
+// GetCapabilityByIDIncludingDeleted 按 ID 取能力定义（CapabilityIncludingDeleted）。
 //
 // #803：任务行钉住的是一份历史事实（capability_id + digest），软删只该拦住**新的触发解析**，
-// 不该斩断已启动任务的 next 与 onFailure 契约。前置条件与 getPinnedCapabilityByIDOn 相同：
-// 调用方必须已经持有一条真实任务 / attempt / 部署引用，否则就是在用这条读法绕过软删的可见性语义。
-// 未命中（含命名空间不符）返回 ErrNotFound。
+// 不该斩断已启动任务的 next 与 onFailure 契约。调用方必须已经持有一条真实任务 / attempt / 部署引用，
+// 否则就是在用这条读法绕过软删的可见性语义。未命中（含命名空间不符）返回 ErrNotFound。
 func (d *DB) GetCapabilityByIDIncludingDeleted(ctx context.Context, namespaceID, id string) (*CapabilityVersion, error) {
-	return getPinnedCapabilityByIDOn(ctx, d, namespaceID, id)
+	return getCapabilityByIDOn(ctx, d, namespaceID, id, CapabilityIncludingDeleted)
 }
 
 // ListDeletedCapabilitiesByIDs 按 id 点名取**只剩软删行**的能力定义（#845）：历史 trace 仍要
@@ -635,7 +651,7 @@ func (d *DB) ListDeletedCapabilitiesByIDs(ctx context.Context, namespaceID strin
 		args := append([]any{namespaceID}, anyArgs(chunk)...)
 		rows, err := d.cachedQueryContext(ctx,
 			`SELECT `+capabilityColumns+` FROM capability_versions
-			  WHERE namespace_id = ? AND deleted_at IS NOT NULL AND id IN (`+placeholdersFor(len(chunk))+`)`, args...)
+			  WHERE namespace_id = ?`+capabilityVisibilitySQL(CapabilityOnlyDeleted)+` AND id IN (`+placeholdersFor(len(chunk))+`)`, args...)
 		if err != nil {
 			return nil, fmt.Errorf("list deleted capabilities: %w", err)
 		}
@@ -656,12 +672,69 @@ func (d *DB) ListDeletedCapabilitiesByIDs(ctx context.Context, namespaceID strin
 	return out, nil
 }
 
-func getCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string) (*CapabilityVersion, error) {
+func getCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string, vis CapabilityVisibility) (*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
 	return scanCapabilityOn(ctx, ex,
-		`SELECT `+capabilityColumns+` FROM capability_versions WHERE namespace_id = ? AND id = ? AND deleted_at IS NULL`, namespaceID, id)
+		`SELECT `+capabilityColumns+` FROM capability_versions WHERE namespace_id = ? AND id = ?`+capabilityVisibilitySQL(vis),
+		namespaceID, id)
+}
+
+// capabilityIdentity 是派发与身份核对只需要的那三列（不解码 spec 正文）。
+type capabilityIdentity struct {
+	Name    string
+	Version int
+	Digest  string
+}
+
+func getCapabilityIdentityByDigestOn(ctx context.Context, ex queryExec, namespaceID, digest string, vis CapabilityVisibility) (*capabilityIdentity, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
+	return scanCapabilityIdentityOn(ctx, ex,
+		`SELECT name, version, digest FROM capability_versions WHERE namespace_id = ? AND digest = ?`+capabilityVisibilitySQL(vis),
+		namespaceID, digest)
+}
+
+func getCapabilityIdentityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string, vis CapabilityVisibility) (*capabilityIdentity, error) {
+	if err := requireNamespace(namespaceID); err != nil {
+		return nil, err
+	}
+	return scanCapabilityIdentityOn(ctx, ex,
+		`SELECT name, version, digest FROM capability_versions WHERE namespace_id = ? AND id = ?`+capabilityVisibilitySQL(vis),
+		namespaceID, id)
+}
+
+func scanCapabilityIdentityOn(ctx context.Context, ex queryExec, query string, args ...any) (*capabilityIdentity, error) {
+	var id capabilityIdentity
+	err := ex.queryRowContext(ctx, query, args...).Scan(&id.Name, &id.Version, &id.Digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read capability identity: %w", err)
+	}
+	return &id, nil
+}
+
+func capabilitySpecOn(ctx context.Context, ex queryExec, capabilityID string, vis CapabilityVisibility) (*artifact.Spec, error) {
+	var specJSON string
+	err := ex.queryRowContext(ctx,
+		`SELECT spec FROM capability_versions WHERE id = ?`+capabilityVisibilitySQL(vis), capabilityID).Scan(&specJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read capability spec: %w", err)
+	}
+	var spec artifact.Spec
+	if trimmed := strings.TrimSpace(specJSON); trimmed != "" {
+		if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
+			return nil, fmt.Errorf("decode capability spec: %w", err)
+		}
+	}
+	return &spec, nil
 }
 
 // SetCapabilityDisplayName 只更新 display_name（与 resource_version 令牌）。
@@ -676,7 +749,7 @@ func (d *DB) SetCapabilityDisplayName(ctx context.Context, namespaceID, id, disp
 		return ErrResourceVersionRequired
 	}
 	return d.writeTx(ctx, "set capability display name", func(ex txExec) error {
-		cur, err := getCapabilityByIDOn(ctx, ex, namespaceID, id)
+		cur, err := getCapabilityByIDOn(ctx, ex, namespaceID, id, CapabilityLive)
 		if err != nil {
 			return err
 		}
@@ -690,15 +763,6 @@ func (d *DB) SetCapabilityDisplayName(ctx context.Context, namespaceID, id, disp
 	})
 }
 
-// getPinnedCapabilityByIDOn retains execution facts, even after logical deletion.
-// Callers must already own a real Task/attempt/deployment reference to this UID.
-func getPinnedCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, id string) (*CapabilityVersion, error) {
-	if err := requireNamespace(namespaceID); err != nil {
-		return nil, err
-	}
-	return scanCapabilityOn(ctx, ex, "SELECT "+capabilityColumns+" FROM capability_versions WHERE namespace_id = ? AND id = ?", namespaceID, id)
-}
-
 // ListCapabilities 列出命名空间内全部能力定义（与 ListCapabilitiesPage 同序：name 升序、同名内 version 降序；空列表返回 []）。
 func (d *DB) ListCapabilities(ctx context.Context, namespaceID string) ([]*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {
@@ -706,7 +770,7 @@ func (d *DB) ListCapabilities(ctx context.Context, namespaceID string) ([]*Capab
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+capabilityColumns+` FROM capability_versions
-		 WHERE namespace_id = ? AND deleted_at IS NULL ORDER BY name, version DESC`, namespaceID)
+		 WHERE namespace_id = ? AND `+capabilityLivePredicate+` ORDER BY name, version DESC`, namespaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list capabilities: %w", err)
 	}
@@ -729,7 +793,7 @@ func (d *DB) ListCapabilityVersionsByName(ctx context.Context, namespaceID, name
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+capabilityColumns+` FROM capability_versions
-		 WHERE namespace_id = ? AND name = ? AND deleted_at IS NULL ORDER BY version DESC`, namespaceID, name)
+		 WHERE namespace_id = ? AND name = ? AND `+capabilityLivePredicate+` ORDER BY version DESC`, namespaceID, name)
 	if err != nil {
 		return nil, fmt.Errorf("list capability versions by name: %w", err)
 	}
@@ -756,7 +820,7 @@ func (d *DB) ListCapabilitiesPage(ctx context.Context, namespaceID, afterName st
 		return nil, err
 	}
 	query := `SELECT ` + capabilityColumns + ` FROM capability_versions
-	 WHERE namespace_id = ? AND deleted_at IS NULL`
+	 WHERE namespace_id = ? AND ` + capabilityLivePredicate
 	args := []any{namespaceID}
 	if afterName != "" {
 		query += ` AND (name > ? OR (name = ? AND version < ?))`
@@ -798,7 +862,7 @@ func (d *DB) CapabilityNamespace(ctx context.Context, capabilityID string) (stri
 	}
 	var ns string
 	err := d.QueryRowContext(ctx,
-		`SELECT namespace_id FROM capability_versions WHERE id = ? AND deleted_at IS NULL`, capabilityID).Scan(&ns)
+		`SELECT namespace_id FROM capability_versions WHERE id = ? AND `+capabilityLivePredicate, capabilityID).Scan(&ns)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
