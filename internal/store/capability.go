@@ -699,14 +699,14 @@ func getPinnedCapabilityByIDOn(ctx context.Context, ex queryExec, namespaceID, i
 	return scanCapabilityOn(ctx, ex, "SELECT "+capabilityColumns+" FROM capability_versions WHERE namespace_id = ? AND id = ?", namespaceID, id)
 }
 
-// ListCapabilities 列出命名空间内全部能力定义（按 name、version 升序；空列表返回 []）。
+// ListCapabilities 列出命名空间内全部能力定义（与 ListCapabilitiesPage 同序：name 升序、同名内 version 降序；空列表返回 []）。
 func (d *DB) ListCapabilities(ctx context.Context, namespaceID string) ([]*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
 	rows, err := d.cachedQueryContext(ctx,
 		`SELECT `+capabilityColumns+` FROM capability_versions
-		 WHERE namespace_id = ? AND deleted_at IS NULL ORDER BY name, version`, namespaceID)
+		 WHERE namespace_id = ? AND deleted_at IS NULL ORDER BY name, version DESC`, namespaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list capabilities: %w", err)
 	}
@@ -746,10 +746,10 @@ func (d *DB) ListCapabilityVersionsByName(ctx context.Context, namespaceID, name
 }
 
 // ListCapabilitiesPage 是列表读取的 keyset 分页版（#377）：排序是**对外顺序**
-// name ASC、同名内 version DESC（与 handler 的 orderedCapabilityVersions 一致）。
+// name ASC、同名内 version DESC，与 ListCapabilities 同一口径（#977 之前两条路径相反）。
 //
-// 不能用 ListCapabilities 的 (name ASC, version ASC) 翻页再在 handler 里倒序：
-// 那样每页窗口和最终顺序对不上，页边界会同时丢行和重复行。`afterName == ""`
+// 翻页仍然必须在 SQL 里做：拿 ListCapabilities 的行在 Go 里切窗口再重排，
+// 每页窗口和最终顺序对不上，页边界会同时丢行和重复行。`afterName == ""`
 // 表示第一页；(namespace_id, name, version) 唯一，所以不需要额外的 id 破平局。
 func (d *DB) ListCapabilitiesPage(ctx context.Context, namespaceID, afterName string, afterVersion, limit int) ([]*CapabilityVersion, error) {
 	if err := requireNamespace(namespaceID); err != nil {
