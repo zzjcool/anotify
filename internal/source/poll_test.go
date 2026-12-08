@@ -31,6 +31,10 @@ type fixture struct {
 	runs *Poller
 }
 
+func withResolver(fn func(ctx context.Context, host string) ([]net.IP, error)) Option {
+	return func(r *Poller) { r.resolve = fn }
+}
+
 func newFixture(t *testing.T, cfg string) *fixture {
 	t.Helper()
 	return newFixtureBefore(t, cfg, nil)
@@ -279,7 +283,7 @@ func TestPollRuntimeBlocksResolvedPrivateIP(t *testing.T) {
 	f := newFixture(t, fmt.Sprintf(strict, "https://rebind.example.test/feed"))
 	f.runs = NewPoller(f.db, f.svc, nil,
 		WithClock(func() time.Time { return f.now }),
-		WithResolver(func(context.Context, string) ([]net.IP, error) {
+		withResolver(func(context.Context, string) ([]net.IP, error) {
 			return []net.IP{net.ParseIP("127.0.0.1")}, nil
 		}))
 	f.round(t)
@@ -411,7 +415,7 @@ func TestPollFetch_HTTPLoopbackBlockedWhenHatchClosed(t *testing.T) {
 
 	f := newFixture(t, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"}}`)
 	f.runs = NewPoller(f.db, f.svc, nil,
-		WithResolver(func(context.Context, string) ([]net.IP, error) {
+		withResolver(func(context.Context, string) ([]net.IP, error) {
 			return []net.IP{net.ParseIP("127.0.0.1")}, nil
 		}))
 	sourcespec.SetPollAllowPrivateTargets(false)
@@ -566,7 +570,7 @@ func TestPollFetch_SecretHostsAreIntersected(t *testing.T) {
 				t.Fatalf("建凭据: %v", err)
 			}
 		})
-	f.runs = NewPoller(f.db, f.svc, nil, WithResolver(func(context.Context, string) ([]net.IP, error) {
+	f.runs = NewPoller(f.db, f.svc, nil, withResolver(func(context.Context, string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("127.0.0.1")}, nil
 	}))
 	cfg := func(host string) string {
@@ -612,7 +616,7 @@ func TestPollFetch_SecretWithoutCredentialHostsNeverLeaves(t *testing.T) {
 				t.Fatalf("建凭据: %v", err)
 			}
 		})
-	f.runs = NewPoller(f.db, f.svc, nil, WithResolver(func(context.Context, string) ([]net.IP, error) {
+	f.runs = NewPoller(f.db, f.svc, nil, withResolver(func(context.Context, string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("127.0.0.1")}, nil
 	}))
 	cfg := fmt.Sprintf(`{"url":"http://a.test%s/items","schedule":{"expr":"*/5 * * * *"},"allowInsecure":true,

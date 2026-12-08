@@ -55,17 +55,10 @@ func base62Encode(data []byte) string {
 
 // 实体 ID 生成器。前缀语义见 docs/contracts/CONTRACT.md。
 func NewUserID() string         { return newID("usr") }
-func NewDeviceID() string       { return newID("dev") }
 func NewSessionID() string      { return newID("sess") }
 func NewEventID() string        { return newID("evt") }
 func NewCliAuthID() string      { return newID("cas") }
 func NewRecoveryCodeID() string { return newID("rc") }
-
-// NewMessageID 生成旧通知模型（messages 表）的 ID。
-//
-// Deprecated: messages 表属于被 events/tasks 取代的旧模型，
-// 等 #7 把 /v1/notify、/v1/notifications、浏览器 WS 一起下线后删除。
-func NewMessageID() string { return newID("ntf") }
 
 // 重构新增（契约 §0 的实体）。
 // 组织层已删除（#205），不再有 org 前缀的 ID。
@@ -94,9 +87,6 @@ func NewTaskToken() string {
 	}
 	return "tok_" + base62Encode(b[:])
 }
-
-// NewArtifactID 生成能力产物 ID：af_<base62>（console-declares epic）。
-func NewArtifactID() string { return newID("af") }
 
 // NewDeploymentID 生成部署 ID：dp_<base62>（console-declares epic）。
 func NewDeploymentID() string { return newID("dp") }

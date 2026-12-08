@@ -527,11 +527,15 @@ func TestPlanDoesNotMutateInputs(t *testing.T) {
 
 // TestNoteCodesClosed 验 notes 的 code 是**封闭六码**（§4.5：新增一个码要改文档）。
 func TestNoteCodesClosed(t *testing.T) {
+	got := []string{
+		NoteRoutingUnapplied, NoteTargetsUnapplied, NoteUnreachable,
+		NotePendingRef, NoteSourceDisabled, NoteNoNode,
+	}
 	want := []string{
 		"pending_ref", "no_node", "routing_unapplied",
 		"source_disabled", "targets_unapplied", "unreachable",
 	}
-	if got := NoteCodes(); !sameStrings(got, want) {
+	if !sameStrings(got, want) {
 		t.Fatalf("notes code 封闭集合 = %v，期望 %v", got, want)
 	}
 }

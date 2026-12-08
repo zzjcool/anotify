@@ -122,21 +122,6 @@ func New(srcDir, outDir string, langs []string) (*Generator, error) {
 	return g, nil
 }
 
-// LoadOpenAPI 读入 API spec 目录，把端点按 tag 分组后的清单交给模板（{{range .OpenAPI}}）。
-//
-// path 是**五文件目录**（默认 api/，含 resource/events/agent/ingress/auth.yaml），
-// 不是旧版单文件 api/openapi.yaml——spec 已在 v4 拆成五份，**没有**单文件 fallback。
-// 缺文件只具名告警（由 LoadSpecDir 返回 Missing），全部缺失走 docs 真实空态。
-//
-// 在**构建期**做这件事有三个好处：运行时零成本（页面里就是静态 HTML）、
-// 页面与 spec 不可能漂移（spec 改了重跑 sitegen 就同步）、不需要额外的 JS 库。
-func (g *Generator) LoadOpenAPI(path string) error {
-	if _, err := g.LoadSpecDir(path); err != nil {
-		return err
-	}
-	return nil
-}
-
 // LoadSpecDir 读入 v4 的五份 canonical spec（resource/events/agent/ingress/auth），
 // 把合并后的端点清单交给模板（{{range .OpenAPI}}）。
 //

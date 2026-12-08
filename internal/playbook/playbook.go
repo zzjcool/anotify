@@ -114,13 +114,6 @@ const (
 	NoteNoNode = "no_node"
 )
 
-func NoteCodes() []string {
-	return []string{
-		NoteRoutingUnapplied, NoteTargetsUnapplied, NoteUnreachable,
-		NotePendingRef, NoteSourceDisabled, NoteNoNode,
-	}
-}
-
 // Conflict 的原因码（400 的 conflicts[].reason，§9.2 的 playbook_conflict 响应形状）。
 const (
 	// ConflictVersionConflict 是显式 name@v 已存在且执行正文不同（§4.2 第 6 行）。
