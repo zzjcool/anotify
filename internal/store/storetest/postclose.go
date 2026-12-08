@@ -1,4 +1,4 @@
-// Package storetest 是跨包复用的 store 测试底座：关库收尾断言与 postclose 护栏（#259 / #945）。
+// Package storetest 是跨包复用的 store 测试底座：关库收尾断言与 postclose 护栏（#259 / #945）；Wrap 的 inner 必须是叶子 handler —— 回指 slog.Default()/prev.Handler() 会经 log 包的 log→slog 桥绕回本包装、抢同一把不可重入的 log.Logger.mu 而永久死锁（#258），logger.With(...) 预绑的 attrs 进不了本包装（已知盲区）。
 package storetest
 
 import (
@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,7 +32,7 @@ type Guard struct {
 
 func NewGuard() *Guard { return &Guard{out: os.Stderr} }
 
-func (g *Guard) Hit(sample string) {
+func (g *Guard) hit(sample string) {
 	g.count.Add(1)
 	g.mu.Lock()
 	if len(g.samples) < maxSamples {
@@ -40,7 +41,7 @@ func (g *Guard) Hit(sample string) {
 	g.mu.Unlock()
 }
 
-func (g *Guard) Snapshot() (int64, []string) {
+func (g *Guard) snapshot() (int64, []string) {
 	g.mu.Lock()
 	samples := append([]string(nil), g.samples...)
 	g.mu.Unlock()
@@ -48,11 +49,20 @@ func (g *Guard) Snapshot() (int64, []string) {
 }
 
 func (g *Guard) Wrap(inner slog.Handler) slog.Handler {
+	if isDefaultHandler(inner) {
+		g.hit("Wrap: inner 是当前 slog 默认 handler（#258）—— 它经 log→slog 桥绕回本包装并抢同一把不可重入的 log.Logger.mu ⇒ 任何一条日志永久死锁；改用叶子 handler：slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})")
+		inner = slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})
+	}
 	return guardHandler{g: g, inner: inner}
 }
 
+func isDefaultHandler(h slog.Handler) bool {
+	a, b := reflect.ValueOf(h), reflect.ValueOf(slog.Default().Handler())
+	return a.Kind() == reflect.Pointer && b.Kind() == reflect.Pointer && a.Type() == b.Type() && a.Pointer() == b.Pointer()
+}
+
 func (g *Guard) Report(code int, hint string) int {
-	n, samples := g.Snapshot()
+	n, samples := g.snapshot()
 	if n == 0 {
 		return code
 	}
@@ -64,7 +74,7 @@ func (g *Guard) Report(code int, hint string) int {
 	for i, s := range samples {
 		fmt.Fprintf(out, "[postclose-guard] 样例 %d: %s\n", i+1, s)
 	}
-	fmt.Fprintf(out, "[postclose-guard] 收尾判据：关库前 InUse==0 · 关库后 OpenConnections==0 · 目录里无 *.db-wal|*.db-shm\n")
+	fmt.Fprintf(out, "[postclose-guard] 收尾判据（只有调用了 CloseForTempDir 的包才被断言）：关库前 InUse==0 · 关库后 OpenConnections==0 · 目录里无 *.db-wal|*.db-shm\n")
 	fmt.Fprintf(out, "[postclose-guard] 本包期望：%s\n\n", hint)
 	return 1
 }
@@ -74,7 +84,7 @@ func (g *Guard) CloseForTempDir(t *testing.T, db *store.DB, dir string) {
 	defer func() { _ = db.Close() }()
 
 	if inUse := db.Stats().InUse; inUse != 0 {
-		g.Hit(fmt.Sprintf("CloseForTempDir: InUse=%d dir=%s（后台写者会在关库后看到 `%s`）", inUse, dir, marker))
+		g.hit(fmt.Sprintf("CloseForTempDir: InUse=%d dir=%s（后台写者会在关库后看到 `%s`）", inUse, dir, marker))
 		t.Fatalf("收尾竞态：%d 条 DB 连接仍被 goroutine 持有（cleanup 必须等所有会话退出后再关库）", inUse)
 	}
 
@@ -83,7 +93,7 @@ func (g *Guard) CloseForTempDir(t *testing.T, db *store.DB, dir string) {
 	}
 
 	if open := db.Stats().OpenConnections; open != 0 {
-		g.Hit(fmt.Sprintf("CloseForTempDir: OpenConnections=%d dir=%s（Close 只关空闲连接）", open, dir))
+		g.hit(fmt.Sprintf("CloseForTempDir: OpenConnections=%d dir=%s（Close 只关空闲连接）", open, dir))
 		t.Fatalf("收尾竞态：db.Close 后仍有 %d 条连接未关（并发写者只会看到 `%s`）", open, marker)
 	}
 
@@ -94,7 +104,7 @@ func (g *Guard) CloseForTempDir(t *testing.T, db *store.DB, dir string) {
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasSuffix(name, ".db-wal") || strings.HasSuffix(name, ".db-shm") {
-			g.Hit(fmt.Sprintf("CloseForTempDir: 残留 WAL=%s dir=%s（有连接在 RemoveAll 期间重建文件，写者只会看到 `%s`）", name, dir, marker))
+			g.hit(fmt.Sprintf("CloseForTempDir: 残留 WAL=%s dir=%s（有连接在 RemoveAll 期间重建文件，写者只会看到 `%s`）", name, dir, marker))
 			t.Fatalf("收尾竞态：db.Close 后仍残留 WAL 文件 %s（并发写者只会看到 `%s`）", name, marker)
 		}
 	}
@@ -109,7 +119,7 @@ func (h guardHandler) Enabled(ctx context.Context, l slog.Level) bool { return h
 
 func (h guardHandler) Handle(ctx context.Context, r slog.Record) error {
 	if recordHasDBClosed(r) {
-		h.g.Hit(formatRecord(r))
+		h.g.hit(formatRecord(r))
 	}
 	return h.inner.Handle(ctx, r)
 }
