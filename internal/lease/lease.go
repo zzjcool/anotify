@@ -18,6 +18,8 @@ import (
 // DefaultInterval 是巡检循环的默认间隔。
 const DefaultInterval = 30 * time.Second
 
+const CatchUpInterval = 5 * time.Second
+
 // DefaultStatsInterval 是统计维护的默认周期（#265）。
 const DefaultStatsInterval = 6 * time.Hour
 
@@ -164,6 +166,20 @@ func (s *Sweeper) RunOnce(ctx context.Context, now int64) (Report, error) {
 	return report, runErr
 }
 
+func sweepDelay(current, interval time.Duration, truncated bool) time.Duration {
+	if !truncated {
+		return interval
+	}
+	next := current / 2
+	if next < CatchUpInterval {
+		next = CatchUpInterval
+	}
+	if next > interval {
+		return interval
+	}
+	return next
+}
+
 func (s *Sweeper) statsDue(now int64) bool {
 	d := s.StatsInterval
 	if d == 0 {
@@ -185,26 +201,32 @@ func (s *Sweeper) Run(ctx context.Context, interval time.Duration) error {
 	if interval <= 0 {
 		interval = DefaultInterval
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	delay := interval
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
-			if _, err := s.RunOnce(ctx, store.Now()); err != nil {
+		case <-timer.C:
+			report, err := s.RunOnce(ctx, store.Now())
+			if err != nil {
 				s.log.Warn("lease sweep failed", "err", err)
 			}
+			delay = sweepDelay(delay, interval, report.Retention.Truncated)
+			if report.Retention.Truncated {
+				s.log.Info("retention backlog: shortening next sweep",
+					"event", "lease.retention.truncated", "delay", delay.String())
+			}
+			timer.Reset(delay)
 		}
 	}
 }
 
 // Occupancy 是单节点的真实占用投影。
 type Occupancy struct {
-	// Total 是申报的槽位数（不看 alive：账本行存在就算一格）。
 	Total int `json:"total"`
-	// Busy 是仍压着未回收绑定的槽位数。
-	Busy int `json:"busy"`
+	Busy  int `json:"busy"`
 	// Free 是「alive 且没有 busy」的槽位数（派发容量提示）。
 	Free int `json:"free"`
 }

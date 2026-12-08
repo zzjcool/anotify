@@ -29,19 +29,26 @@ import (
 // 逐字共用（表达式索引按语法树匹配），故不加 `t.` 别名——漂移即退回全表扫（#630）。
 const taskRetainFromSQL = `COALESCE(result_accepted_at, CASE WHEN reported=0 THEN finished_at END)`
 
-// DefaultRetentionBatch 是单条 DELETE 的行数上限（先度量后删除）。
-const DefaultRetentionBatch = 1000
+const (
+	DefaultRetentionBatch   = 1000
+	DefaultRetentionBatches = 20
+)
 
-// DefaultRetentionBatches 是每轮最多跑几批（单轮预算，避免长时间持写锁）。
-const DefaultRetentionBatches = 20
+type RetentionBudget struct {
+	Batch   int
+	Batches int
+}
+
+func DefaultRetentionBudget() RetentionBudget {
+	return RetentionBudget{Batch: DefaultRetentionBatch, Batches: DefaultRetentionBatches}
+}
 
 // RetentionStats 汇总一轮清理（日志与运维视图用）。
 type RetentionStats struct {
 	// EventTTLSec / TaskTTLSec / ResultTTLSec 是本轮生效的配置（0 = 永久）。
-	EventTTLSec  int64 `json:"eventTtlSec"`
-	TaskTTLSec   int64 `json:"taskTtlSec"`
-	ResultTTLSec int64 `json:"resultTtlSec"`
-	// EventsDeleted / TasksDeleted / SessionsDeleted / CliAuthSessionsDeleted / UploadTicketsDeleted 是本轮删掉的行数。
+	EventTTLSec            int64 `json:"eventTtlSec"`
+	TaskTTLSec             int64 `json:"taskTtlSec"`
+	ResultTTLSec           int64 `json:"resultTtlSec"`
 	EventsDeleted          int64 `json:"eventsDeleted"`
 	TasksDeleted           int64 `json:"tasksDeleted"`
 	SessionsDeleted        int64 `json:"sessionsDeleted"`
@@ -71,6 +78,7 @@ type RetentionStats struct {
 // 等于「删了但没人知道」。调用方（lease 巡检）把 stats 打进日志即可，不要中断服务。
 func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error) {
 	var stats RetentionStats
+	budget := DefaultRetentionBudget()
 	if now == 0 {
 		now = Now()
 	}
@@ -86,7 +94,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		stats.EventsSkipped = true
 	} else {
 		cutoff := now - stats.EventTTLSec
-		n, truncated, derr := drainRetention(ctx, func(limit int) (int64, error) {
+		n, truncated, derr := drainRetention(ctx, budget, func(limit int) (int64, error) {
 			return d.DeleteExpiredEvents(ctx, cutoff, limit)
 		})
 		stats.EventsDeleted = n
@@ -96,7 +104,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		}
 	}
 
-	dn, dtrunc, derr := drainRetention(ctx, func(limit int) (int64, error) {
+	dn, dtrunc, derr := drainRetention(ctx, budget, func(limit int) (int64, error) {
 		return d.DeleteExpiredEventDeliveries(ctx, now, limit)
 	})
 	stats.DeliveriesDeleted = dn
@@ -110,7 +118,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		stats.TasksSkipped = true
 	} else {
 		cutoff := now - stats.TaskTTLSec
-		n, truncated, derr := drainRetention(ctx, func(limit int) (int64, error) {
+		n, truncated, derr := drainRetention(ctx, budget, func(limit int) (int64, error) {
 			return d.deleteExpiredTasksAt(ctx, cutoff, now, limit)
 		})
 		stats.TasksDeleted = n
@@ -120,7 +128,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		}
 	}
 
-	sn, strunc, serr := drainRetention(ctx, func(limit int) (int64, error) {
+	sn, strunc, serr := drainRetention(ctx, budget, func(limit int) (int64, error) {
 		return d.DeleteExpiredSessions(ctx, now, limit)
 	})
 	stats.SessionsDeleted = sn
@@ -129,7 +137,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		return stats, fmt.Errorf("run retention: sessions: %w", serr)
 	}
 
-	cn, ctrunc, cerr := drainRetention(ctx, func(limit int) (int64, error) {
+	cn, ctrunc, cerr := drainRetention(ctx, budget, func(limit int) (int64, error) {
 		return d.DeleteExpiredCliAuthSessions(ctx, now-CliAuthExpiryGraceSec, limit)
 	})
 	stats.CliAuthSessionsDeleted = cn
@@ -138,7 +146,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		return stats, fmt.Errorf("run retention: cli auth sessions: %w", cerr)
 	}
 
-	un, utrunc, uerr := drainRetention(ctx, func(limit int) (int64, error) {
+	un, utrunc, uerr := drainRetention(ctx, budget, func(limit int) (int64, error) {
 		return d.DeleteExpiredArtifactUploads(ctx, now, limit)
 	})
 	stats.UploadTicketsDeleted = un
@@ -315,17 +323,17 @@ func (d *DB) DeleteExpiredPlaybookInstalls(ctx context.Context, cutoff int64, li
 	return retv0, nil
 }
 
-func drainRetention(ctx context.Context, one func(limit int) (int64, error)) (deleted int64, saturated bool, err error) {
-	for i := 0; i < DefaultRetentionBatches; i++ {
+func drainRetention(ctx context.Context, budget RetentionBudget, one func(limit int) (int64, error)) (deleted int64, saturated bool, err error) {
+	for i := 0; i < budget.Batches; i++ {
 		if err := ctx.Err(); err != nil {
 			return deleted, saturated, err
 		}
-		n, err := one(DefaultRetentionBatch)
+		n, err := one(budget.Batch)
 		if err != nil {
 			return deleted, saturated, err
 		}
 		deleted += n
-		if n < int64(DefaultRetentionBatch) {
+		if n < int64(budget.Batch) {
 			return deleted, false, nil
 		}
 		saturated = true
