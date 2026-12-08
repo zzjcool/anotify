@@ -6,7 +6,28 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
+	"github.com/zzjcool/anotify/internal/protocol"
 )
+
+func TestReadLogsSinceSecondsUsesStoreClockWhenQueryNowIsZero(t *testing.T) {
+	start := time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC)
+	b := newArchive(t, "since-clock", 1, steppingClock(start, time.Second))
+	for _, text := range []string{"a\n", "b\n", "c\n"} {
+		if _, err := b.rec2.Writer(protocol.LogStreamStdout).Write([]byte(text)); err != nil {
+			t.Fatalf("写索引: %v", err)
+		}
+	}
+	b.close()
+
+	b.rec.store.Clock = clock.NewFake(start.Add(1500 * time.Millisecond))
+	arch := readArchive(t, b.rec, LogQuery{SinceSeconds: 1})
+	if arch.Partial || arch.Omitted {
+		t.Fatalf("正常时间窗不应截断：%+v", arch)
+	}
+	if len(arch.Lines) != 2 || arch.Lines[0].Text != "b" || arch.Lines[1].Text != "c" {
+		t.Fatalf("LogQuery.Now 为零时必须用 Store 的注入时钟算阈值（只留 start+0.5s 之后的 b/c），实得 %+v", arch.Lines)
+	}
+}
 
 func TestStoreClockStampsMetaAndTTLBoundary(t *testing.T) {
 	s := newStore(t)
