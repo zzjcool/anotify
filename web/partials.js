@@ -2998,15 +2998,23 @@
 		}
 	}
 
-	// copyText 的第二个参数：函数 = 取文本的闭包，字符串 = 文本本身。
+	function clearCopyFallback() {
+		const box = document.getElementById("copy-fallback-text");
+		if (box) box.remove();
+	}
+
+	// copyText 的第二个参数：函数 = 取文本的闭包，字符串 = 文本本身；第三个参数（可选）是写剪贴板失败时的手工兜底（默认 #611 的 1px 选区，#598④ 的恢复码弹层由页面传入）。
 	// #584 之前字符串被当成 CSS 选择器（document.querySelector(getText).innerText），
 	// 命令文本不是合法选择器 → SyntaxError、剪贴板没内容。别把选择器分支加回来。
-	function copyText(btn, getText) {
+	function copyText(btn, getText, onFail) {
 		const text = typeof getText === "function" ? getText() : getText;
 		const idle = btn.dataset.copyIdle || btn.textContent;
 		btn.dataset.copyIdle = idle;
 		clipWrite(text).then((ok) => {
-			if (!ok) selectCopyFallback(text);
+			if (!ok) {
+				if (typeof onFail === "function") onFail(text);
+				else selectCopyFallback(text);
+			}
 			btn.textContent = ok
 				? t("common.copy.copied", "已复制 ✓")
 				: t("common.copy.failed", "复制失败，请手动选择复制");
@@ -6773,6 +6781,7 @@
 		api,
 		errorFrom,
 		copyText,
+		clearCopyFallback,
 		applyCauses,
 		clearCauses,
 		causeReport,

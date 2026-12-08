@@ -57,7 +57,6 @@ func TestNewIDPrefixAndUniqueness(t *testing.T) {
 		gen    func() string
 	}{
 		{"usr_", NewUserID},
-		{"dev_", NewDeviceID},
 		{"sess_", NewSessionID},
 		{"evt_", NewEventID},
 		{"cas_", NewCliAuthID},

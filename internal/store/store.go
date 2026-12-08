@@ -127,8 +127,8 @@ func openDB(path, driver string, modify func(*migrationSet), maxConns int) (*DB,
 		return nil, err
 	}
 	// 统计信息维护（reviewer 3A · MAJOR-1）：本句只覆盖「缺失」（表上有索引、sqlite_stat1 里没有该表
-	// 条目），**不覆盖过期**（mask 0x2 没有 0x10000 位，实测刷不动漂移）——过期由 `DB.MaintainStats` +
-	// `lease/stats.go` 的 6h 任务判定。为什么是 `=0x2` 而不是裸 `PRAGMA optimize`：裸写等价 mask 0x0fffe，
+	// 条目），**不覆盖过期**（mask 0x2 没有 0x10000 位，实测刷不动漂移）——过期由 `DB.MaintainStats`
+	// 的周期维护（`internal/lease`，默认 6h）刷新。为什么是 `=0x2` 而不是裸 `PRAGMA optimize`：裸写等价 mask 0x0fffe，
 	// 其中 0x10 位会把 ANALYZE 降级成采样分析（2 万行被低估 10 倍：13~15ms vs 全量 0.17ms）。
 	// 走裸 `*sql.DB` 而不是 `d.stmts`：此刻语句缓存还没建；且 optimize 是「读回建议 + 逐条 Exec」。
 	// 失败**不致命**（曾因 `database is locked (5)` 让 Open 整体失败）：它是可选优化，只记 warning。
@@ -276,7 +276,7 @@ const (
 // 代价说明：`ANALYZE "tasks"` 是**全量**分析（不用 analysis_limit 采样，见 Open 里
 // `=0x2` 那段注释里的 10× 低估），在百万行表上是一次秒级写事务，期间写者要排队
 // （busy_timeout 5000）。所以它不能常态跑：入口条件是「差 ≥10 倍」（漂移慢、不常发生），
-// 刷新完 stat1 与真实行数一致，下一轮自己就静默了；频率上限是 6h 一次（lease/stats.go）。
+// 刷新完 stat1 与真实行数一致，下一轮自己就静默了；频率上限是 6h 一次（internal/lease 的周期维护）。
 func refreshDriftedStats(ctx context.Context, q statsQueryer, trigger string) (string, error) {
 	est, ok, err := stat1RowEstimate(ctx, q, statsDriftTable)
 	if err != nil {

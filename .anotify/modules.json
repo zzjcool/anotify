@@ -11,6 +11,7 @@
     "scripts/check-comment-density.mjs",
     "AGENTS.md",
     ".anotify/modules.json",
+    ".anotify/retired.json",
     "go.mod",
     "go.sum"
   ],
@@ -20,7 +21,10 @@
     "node scripts/check-pr-comments.mjs",
     "node scripts/check-annotations.mjs",
     "node scripts/check-test-discipline.mjs",
-    "node scripts/check-makefile.mjs"
+    "node scripts/check-makefile.mjs",
+    "node scripts/check-globals.mjs",
+    "node scripts/check-retired.mjs",
+    "node scripts/check-env-docs.mjs"
   ],
   "modules": [
     {
@@ -34,6 +38,32 @@
       ],
       "contractPaths": [
         "internal/store/schema.sql"
+      ],
+      "importAllow": [
+        "internal/artifact",
+        "internal/playbook",
+        "internal/protocol",
+        "internal/sourcespec"
+      ],
+      "importDeny": [
+        "internal/api",
+        "internal/auth",
+        "internal/auth/authtest",
+        "internal/authn",
+        "internal/decisions",
+        "internal/lease",
+        "internal/logging",
+        "internal/resultspool",
+        "internal/route",
+        "internal/schema",
+        "internal/server",
+        "internal/sitegen",
+        "internal/source",
+        "internal/store/v4test",
+        "internal/trigger",
+        "internal/version",
+        "internal/ws",
+        "internal/yamldoc"
       ]
     },
     {

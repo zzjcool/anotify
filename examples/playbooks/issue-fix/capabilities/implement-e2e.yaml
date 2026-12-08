@@ -98,7 +98,7 @@ spec:
         module_agents='scripts/e2e/AGENTS.md'
         if [ -n "$module_agents" ]; then
           area_agents="$module_agents"
-          printf '%s\n' 'make check-affected-map' 'make check-e2e-lock' 'node scripts/check-agents.mjs' 'node scripts/check-comment-density.mjs' 'node scripts/check-pr-comments.mjs' 'node scripts/check-annotations.mjs' 'node scripts/check-test-discipline.mjs' 'node scripts/check-makefile.mjs' >> "$verify_file"
+          printf '%s\n' 'make check-affected-map' 'make check-e2e-lock' 'node scripts/check-agents.mjs' 'node scripts/check-comment-density.mjs' 'node scripts/check-pr-comments.mjs' 'node scripts/check-annotations.mjs' 'node scripts/check-test-discipline.mjs' 'node scripts/check-makefile.mjs' 'node scripts/check-globals.mjs' 'node scripts/check-retired.mjs' 'node scripts/check-env-docs.mjs' >> "$verify_file"
           scope_note="这次改动归在模块 **$area**（全部涉及：$areas；共享热点：$touches_shared）。只改这个模块 paths 里的文件；要动别的模块或 .anotify/modules.json 里的 sharedHotspots，先在裁决里说明理由。"
         else
           modules=.anotify/modules.json
@@ -123,8 +123,10 @@ spec:
         1. 先 gh issue view $issue --repo $repo 读全文，再读相关代码。
         2. 你已经在一个独立的 git worktree 里，当前分支就是 pi-subagent/issue-$issue-$area-r$round，
            基线是 origin/$BASE_BRANCH。不许 git checkout、不许 reset、不许动别的 worktree。
-           **跑门禁之前先 git merge origin/$BASE_BRANCH**（冲突在本分支解，不许 force push）：
-           门禁判的是「你的分支 + 最新 main」，不 merge 你跑的是一棵旧树，本地绿、合入后红。
+           **收工前必须把最新 main 合进来**：git fetch origin $BASE_BRANCH &&
+           git merge origin/$BASE_BRANCH（冲突在本分支当场解，不许 force push）。
+           这条也进了门禁清单的第一条，脚本会在你退出后原样重跑：分支里不含最新 main 就不算完成。
+           冲突要在**你这跳**解掉 —— 拖到合并我的时候再撞，就只能由别人手工收拾。
         3. 改完只跑**相关包**的门禁，把真实输出写进提交说明或日志。**不要跑 make ci / go test ./... 全量，
            也不要跑 make pr-ready**——那两步由 CI 做（pr-ready 一次 20–40 分钟），在你这跳跑会把预算烧光。
            模块门禁（脚本会在你退出后原样重跑一遍，失败就不进 review，所以先把它们跑绿）：
@@ -192,8 +194,20 @@ spec:
           pr=$(jq -r '.pr // ""' "$verdict")
           branch=$(jq -r '.branch // ""' "$verdict")
           [ -n "$branch" ] || branch=$(git rev-parse --abbrev-ref HEAD)
+          if ! git merge-base --is-ancestor "origin/$BASE_BRANCH" HEAD 2>/dev/null; then
+            if git merge --no-edit "origin/$BASE_BRANCH" >> "$log_file" 2>&1; then
+              git push origin "HEAD:$branch" >> "$log_file" 2>&1 ||
+                echo "合并 main 后推送失败：远端分支不含这次合并（见 artifacts/agent.log）" >&2
+            else
+              unmerged=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+              git merge --abort 2>/dev/null || true
+              stuck_reason="分支没包含最新 origin/$BASE_BRANCH（合并冲突：${unmerged:-未知}）"
+            fi
+          fi
           ahead=$(git rev-list --count "origin/$BASE_BRANCH..HEAD" 2>/dev/null || echo 0)
-          if [ "$ahead" = 0 ]; then
+          if [ -n "$stuck_reason" ]; then
+            :
+          elif [ "$ahead" = 0 ]; then
             stuck_reason="分支没有超前 origin/$BASE_BRANCH（没提交）"
           elif ! branch_on_remote "$branch"; then
             stuck_reason="分支 $branch 没有推送到 origin"

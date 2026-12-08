@@ -3,6 +3,7 @@ package artifact
 import (
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -1039,5 +1040,44 @@ func TestNormalizeDoesNotMutate(t *testing.T) {
 	}
 	if out.Spec.Lifecycle.MaxAttempts == nil || out.Spec.Concurrency.MaxPerNode == nil {
 		t.Fatal("Normalize 没补默认值")
+	}
+}
+
+func validateAllocBytes(tb testing.TB, a *Artifact, runs int) uint64 {
+	tb.Helper()
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for i := 0; i < runs; i++ {
+		if err := Validate(a); err != nil {
+			tb.Fatalf("样例正文应校验通过: %v", err)
+		}
+	}
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+func TestValidateAllocationsIndependentOfFileBodySize(t *testing.T) {
+	build := func(body string) *Artifact {
+		return &Artifact{
+			APIVersion: APIVersion,
+			Kind:       KindCapability,
+			Metadata:   Metadata{Name: "body-size", Version: 1},
+			Spec: Spec{
+				Params: json.RawMessage(`{"type":"object","properties":{"diff":{"type":"string","pattern":"^[a-z]+$"}}}`),
+				Run: Run{
+					Entrypoint: "run.sh",
+					Files:      map[string]string{"run.sh": body},
+				},
+			},
+		}
+	}
+	small := build("#!/bin/sh\n" + strings.Repeat("a", 1024))
+	large := build("#!/bin/sh\n" + strings.Repeat("a", 36*1024))
+	const runs = 50
+	smallBytes := validateAllocBytes(t, small, runs)
+	largeBytes := validateAllocBytes(t, large, runs)
+	if largeBytes > smallBytes*2 {
+		t.Fatalf("读路径校验分配随正文变大：1 KiB 正文 %d 字节 / 36 KiB 正文 %d 字节（%d 轮）", smallBytes, largeBytes, runs)
 	}
 }

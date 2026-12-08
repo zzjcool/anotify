@@ -8,13 +8,14 @@
 //
 // 跑法：`node --test scripts/v4-frontend.test.mjs`
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { RULE, scanPageHtml } from "./check-raw-fetch.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PARTIALS_SRC = readFileSync(path.join(ROOT, "web/partials.js"), "utf8");
@@ -2198,6 +2199,35 @@ test("#931：5 个列表页的 errorBox 都指向真实存在的盒子（缺失�
 		const src = readFileSync(path.join(ROOT, "web-src/pages/" + page + ".html"), "utf8");
 		assert.match(src, new RegExp("errorBox:\\s*\\(\\)\\s*=>\\s*[^\\n]*[\"']" + id + "[\"']"), page + "：errorBox 必须指向本页的翻页错误盒");
 		assert.match(src, new RegExp('id="' + id + '"'), page + "：" + id + " 必须在 HTML 里真实存在，否则翻页失败又变回静默/飘 toast");
+	}
+});
+
+test("#969：页面不自带剪贴板 / toast 副本（剪贴板只有 A.copyText，提示只有 A.toast）", () => {
+	const dir = path.join(ROOT, "web-src/pages");
+	const pages = readdirSync(dir).filter((n) => n.endsWith(".html"));
+	assert.ok(pages.length >= 20, "扫描面非空：" + pages.length);
+	for (const name of pages) {
+		const src = readFileSync(path.join(dir, name), "utf8");
+		const shared = scanPageHtml(name, src).violations.filter(
+			(v) => v.rule === RULE.PAGE_CLIPBOARD || v.rule === RULE.PAGE_LOCAL_TOAST,
+		);
+		assert.deepEqual(shared, [], name + "：剪贴板只能走 A.copyText（#611 的非安全上下文兜底在里面），提示只能走 A.toast（错误进常驻 errorBar，#378）");
+	}
+	const partials = readFileSync(path.join(ROOT, "web/partials.js"), "utf8");
+	assert.match(partials, /function clipWrite\(text\) \{[\s\S]{0,200}?navigator\.clipboard/, "partials.js 是唯一的剪贴板实现");
+	assert.equal((partials.match(/function toast\(/g) || []).length, 1, "共享 toast 只有一份");
+	assert.doesNotMatch(readFileSync(path.join(ROOT, "web/ui.css"), "utf8"), /^\.toast\s*\{/m, "ui.css 的 .toast 段随页内副本一起下线");
+	for (const page of ["keys", "docs", "login", "security"]) {
+		const src = readFileSync(path.join(dir, page + ".html"), "utf8");
+		assert.match(src, /\bcopyText\(|Anotify\.copyText\(/, page + "：四个复制入口都走共享实现");
+	}
+	const security = readFileSync(path.join(dir, "security.html"), "utf8");
+	assert.match(security, /function recoveryManualCopy\(text\) \{[\s\S]{0,300}?multiline: true/, "恢复码复制失败仍回到 #598④ 的全选弹层");
+	assert.equal((security.match(/copyText\([^\n]*recoveryManualCopy/g) || []).length, 2, "两处恢复码复制都把 #598④ 弹层交给共享 copyText");
+	assert.doesNotMatch(security, /,\s*true\s*\)/, "提示用 kind 字符串（\"error\"），不再走布尔第二参");
+	for (const page of ["keys", "login", "security"]) {
+		const src = readFileSync(path.join(dir, page + ".html"), "utf8");
+		assert.match(src, /clearCopyFallback\(\)/, page + "：一次性明文/授权链接的 1px 兜底节点必须随弹层关闭一起删掉");
 	}
 });
 

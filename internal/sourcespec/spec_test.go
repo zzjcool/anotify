@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -394,6 +395,22 @@ func TestNextCronTime(t *testing.T) {
 }
 
 func TestNormalizeWebhookMaxBodyBytes(t *testing.T) {
+	for _, tc := range webhookBodyLimitTable {
+		cfg, err := NormalizeConfig(KindWebhook, json.RawMessage(tc.raw))
+		if !tc.ok {
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("%s（%s）应被拒（ErrInvalidConfig），得到 %v", tc.name, tc.raw, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s（%s）应被接受：%v", tc.name, tc.raw, err)
+		}
+		if got := ParseConfig(KindWebhook, cfg).HookBodyLimit(); got != tc.limit {
+			t.Fatalf("%s：maxBodyBytes 往返不一致，得到 %d（config=%s）", tc.name, got, cfg)
+		}
+	}
+
 	cfg, err := NormalizeConfig(KindWebhook, json.RawMessage(`{"token":"src_x"}`))
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
@@ -401,27 +418,150 @@ func TestNormalizeWebhookMaxBodyBytes(t *testing.T) {
 	if strings.Contains(string(cfg), "maxBodyBytes") {
 		t.Fatalf("未配置时不该落 maxBodyBytes：%s", cfg)
 	}
-	if got := ParseConfig(KindWebhook, cfg).HookBodyLimit(); got != int64(DefaultWebhookMaxBodyBytes) {
-		t.Fatalf("缺省上限应是 %d，得到 %d", DefaultWebhookMaxBodyBytes, got)
+}
+
+var webhookBodyLimitTable = []struct {
+	name  string
+	raw   string
+	ok    bool
+	limit int64
+}{
+	{"缺省", `{"token":"src_x"}`, true, DefaultWebhookMaxBodyBytes},
+	{"显式 null", `{"token":"src_x","maxBodyBytes":null}`, true, DefaultWebhookMaxBodyBytes},
+	{"64 KiB", `{"token":"src_x","maxBodyBytes":65536}`, true, 65536},
+	{"低于下限", `{"token":"src_x","maxBodyBytes":512}`, false, DefaultWebhookMaxBodyBytes},
+	{"零值", `{"token":"src_x","maxBodyBytes":0}`, false, DefaultWebhookMaxBodyBytes},
+	{"负数", `{"token":"src_x","maxBodyBytes":-1}`, false, DefaultWebhookMaxBodyBytes},
+	{"超上限", `{"token":"src_x","maxBodyBytes":` + fmt.Sprint(DefaultWebhookMaxBodyBytes+1) + `}`, false, DefaultWebhookMaxBodyBytes},
+	{"不是整数", `{"token":"src_x","maxBodyBytes":"64k"}`, false, DefaultWebhookMaxBodyBytes},
+}
+
+func TestParseConfigSameRejections(t *testing.T) {
+	for _, tc := range webhookBodyLimitTable {
+		raw := json.RawMessage(tc.raw)
+		plain := ParseConfig(KindWebhook, raw)
+		checked, warnings := ParseConfigChecked(KindWebhook, raw)
+		if !reflect.DeepEqual(plain, checked) {
+			t.Fatalf("%s：ParseConfigChecked 必须与 ParseConfig 逐字段一致，得到 %#v / %#v", tc.name, plain, checked)
+		}
+		if got := checked.HookBodyLimit(); got != tc.limit {
+			t.Fatalf("%s：生效上限应是 %d，得到 %d", tc.name, tc.limit, got)
+		}
+		if tc.ok {
+			if len(warnings) != 0 {
+				t.Fatalf("%s：写侧接受的值不该有 warning，得到 %v", tc.name, warnings)
+			}
+			continue
+		}
+		if len(warnings) == 0 {
+			t.Fatalf("%s：写侧拒绝（400）的值，读侧必须报 warning（%s）", tc.name, tc.raw)
+		}
+		if !strings.Contains(warnings[0], "maxBodyBytes") {
+			t.Fatalf("%s：warning 要点名那个字段，得到 %q", tc.name, warnings[0])
+		}
 	}
 
-	cfg, err = NormalizeConfig(KindWebhook, json.RawMessage(`{"token":"src_x","maxBodyBytes":65536}`))
-	if err != nil {
-		t.Fatalf("64 KiB 应被接受：%v", err)
+	for _, raw := range []string{`{"token":"src_x","payloadScheme":{}}`, `{`, `[]`} {
+		if _, warnings := ParseConfigChecked(KindWebhook, json.RawMessage(raw)); len(warnings) == 0 {
+			t.Fatalf("%s：写侧拒绝的字节，读侧必须有 warning", raw)
+		}
 	}
-	if got := ParseConfig(KindWebhook, cfg).HookBodyLimit(); got != 65536 {
-		t.Fatalf("maxBodyBytes 往返不一致：得到 %d（config=%s）", got, cfg)
+	if _, warnings := ParseConfigChecked(KindWebhook, nil); len(warnings) != 0 {
+		t.Fatalf("空 config = 缺省，不该有 warning：%v", warnings)
 	}
+	if _, warnings := ParseConfigChecked("v3-source", json.RawMessage(`{}`)); len(warnings) == 0 {
+		t.Fatalf("不认识的 kind 读侧也要有 warning")
+	}
+}
 
-	for _, raw := range []string{
-		`{"token":"src_x","maxBodyBytes":512}`,
-		`{"token":"src_x","maxBodyBytes":0}`,
-		`{"token":"src_x","maxBodyBytes":-1}`,
-		`{"token":"src_x","maxBodyBytes":` + fmt.Sprint(DefaultWebhookMaxBodyBytes+1) + `}`,
-		`{"token":"src_x","maxBodyBytes":"64k"}`,
+var readPathCases = []struct {
+	name      string
+	kind      string
+	raw       string
+	field     string
+	echoed    string
+	effective string
+	read      func(Config) string
+}{
+	{"webhook 越界 maxBodyBytes", KindWebhook, `{"token":"src_x","maxBodyBytes":8388608}`, "maxBodyBytes",
+		"8388608", fmt.Sprint(DefaultWebhookMaxBodyBytes), func(c Config) string { return fmt.Sprint(c.HookBodyLimit()) }},
+	{"poll 超长 timeoutMs", KindPoll, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *","tz":"UTC"},"timeoutMs":999999999}`, "timeoutMs",
+		"999999999", "999999999", func(c Config) string { return fmt.Sprint(c.TimeoutMs) }},
+	{"poll 超大 maxItems", KindPoll, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *","tz":"UTC"},"maxItems":999999}`, "maxItems",
+		"999999", "999999", func(c Config) string { return fmt.Sprint(c.MaxItems) }},
+	{"cron 坏表达式", KindCron, `{"expr":"61 * * * *"}`, "expr",
+		"61 * * * *", "61 * * * *", func(c Config) string { return c.Expr }},
+}
+
+func TestParseConfigCheckedClaimsMatchReadPath(t *testing.T) {
+	for _, tc := range readPathCases {
+		cfg, warnings := ParseConfigChecked(tc.kind, json.RawMessage(tc.raw))
+		if len(warnings) != 1 {
+			t.Fatalf("%s：写侧拒绝的 config 读侧必须恰好一条 warning，得到 %v", tc.name, warnings)
+		}
+		text := warnings[0]
+		if !strings.Contains(text, tc.field) {
+			t.Fatalf("%s：warning 要点名写侧 400 的那个字段，得到 %q", tc.name, text)
+		}
+		if got := tc.read(cfg); got != tc.effective {
+			t.Fatalf("%s：读路径生效值应是 %s，得到 %s", tc.name, tc.effective, got)
+		}
+		claim := strings.Contains(text, "已按缺省回落")
+		if claim && tc.effective == tc.echoed {
+			t.Fatalf("%s：读路径原样保留 %s，warning 不能声称已回落：%q", tc.name, tc.echoed, text)
+		}
+		if claim && !strings.Contains(text, tc.effective) {
+			t.Fatalf("%s：声明回落时要点明生效值 %s，得到 %q", tc.name, tc.effective, text)
+		}
+		if !reflect.DeepEqual(cfg, ParseConfig(tc.kind, json.RawMessage(tc.raw))) {
+			t.Fatalf("%s：ParseConfigChecked 必须与 ParseConfig 逐字段一致", tc.name)
+		}
+	}
+}
+
+func TestParseConfigCheckedFallbackOnlyWhereVerified(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, raw string
+	}{
+		{"webhook 未知字段", KindWebhook, `{"token":"src_x","maxBodySize":1024}`},
+		{"webhook 无关错误带 null maxBodyBytes", KindWebhook, `{"token":"src_x","maxBodyBytes":null,"bogus":1}`},
+		{"manual 坏 payload", KindManual, `{"payload":[]}`},
+		{"poll 坏 headers", KindPoll, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"},"headers":{"a":1}}`},
 	} {
-		if _, err := NormalizeConfig(KindWebhook, json.RawMessage(raw)); !errors.Is(err, ErrInvalidConfig) {
-			t.Fatalf("%s 应被拒（ErrInvalidConfig），得到 %v", raw, err)
+		_, warnings := ParseConfigChecked(tc.kind, json.RawMessage(tc.raw))
+		if len(warnings) != 1 {
+			t.Fatalf("%s：写侧拒绝必须有 warning，得到 %v", tc.name, warnings)
+		}
+		if strings.Contains(warnings[0], "已按缺省回落") {
+			t.Fatalf("%s：这些字段读路径并不回落缺省，不能这么声明：%q", tc.name, warnings[0])
+		}
+	}
+}
+
+func TestParseConfigCheckedFallbackNeedsWriteSideReason(t *testing.T) {
+	cfg, warnings := ParseConfigChecked(KindWebhook, json.RawMessage(`{"token":"src_x","maxBodyBytes":null,"bogus":1}`))
+	if len(warnings) != 1 {
+		t.Fatalf("写侧拒绝必须有 warning，得到 %v", warnings)
+	}
+	if strings.Contains(warnings[0], "已按缺省回落") {
+		t.Fatalf("写侧 400 的理由没点名 maxBodyBytes，不能声称回落：%q", warnings[0])
+	}
+	if got := cfg.HookBodyLimit(); got != DefaultWebhookMaxBodyBytes {
+		t.Fatalf("maxBodyBytes=null 读路径按缺省，得到 %d", got)
+	}
+}
+
+func TestParseConfigCheckedReasonHasNoNestedDomainPrefix(t *testing.T) {
+	for _, tc := range []struct{ name, kind, raw string }{
+		{"webhook envelope 指针", KindWebhook, `{"token":"src_x","envelope":{"type":{"pointer":"$."}}}`},
+		{"poll envelope 指针", KindPoll, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"},"envelope":{"type":{"pointer":"$."}}}`},
+	} {
+		_, warnings := ParseConfigChecked(tc.kind, json.RawMessage(tc.raw))
+		if len(warnings) != 1 {
+			t.Fatalf("%s：写侧拒绝必须有 warning，得到 %v", tc.name, warnings)
+		}
+		if strings.Contains(warnings[0], "invalid source config") {
+			t.Fatalf("%s：reason 只该带一次错误域前缀，得到 %q", tc.name, warnings[0])
 		}
 	}
 }

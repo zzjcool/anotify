@@ -568,57 +568,6 @@
     line-height: 6px;
   }
 
-  /* toast：本轮保留页内副本（统一到 Anotify.toast 属跨页收尾，不在本轮范围），
-     只把 old 的兜底 hex/alpha 删干净 —— 颜色一律纯 token。 */
-  .toast {
-    position: fixed;
-    bottom: 1.5rem;
-    left: 50%;
-    transform: translateX(-50%) translateY(20px);
-    background: var(--panel-overlay);
-    border: 1px solid var(--line-strong);
-    color: var(--text);
-    font-size: 0.82rem;
-    padding: 0.6rem 0.75rem 0.6rem 1rem;
-    border-radius: 10px;
-    opacity: 0;
-    /* 允许选中复制：不再 pointer-events:none。hover 时暂停自动隐藏由 JS 处理。 */
-    user-select: text;
-    -webkit-user-select: text;
-    max-width: 90vw;
-    word-break: break-word;
-    transition: all 0.3s ease;
-    z-index: 100;
-    display: flex;
-    align-items: flex-start;
-    gap: 0.5rem;
-  }
-  .toast.show {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
-  }
-  .toast.error {
-    border-color: var(--error);
-    background: color-mix(in srgb, var(--error) 18%, var(--panel-overlay));
-  }
-  .toast-msg {
-    flex: 1;
-    min-width: 0;
-  }
-  .toast-copy {
-    flex-shrink: 0;
-    background: transparent;
-    border: 1px solid var(--line-strong);
-    color: var(--text);
-    font-size: 0.72rem;
-    padding: 0.2rem 0.5rem;
-    border-radius: 6px;
-    cursor: pointer;
-    line-height: 1.4;
-  }
-  .toast-copy:hover {
-    background: var(--surface-2);
-  }
 </style>
 {{end}} {{define "content"}}
 <div id="page-main">
@@ -1250,78 +1199,17 @@
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
-<script>
-  // toast hover 暂停自动隐藏（方便选中复制错误信息）
-  document.addEventListener("DOMContentLoaded", () => {
-    const el = document.getElementById("toast");
-    if (!el) return;
-    el.addEventListener("mouseenter", () => clearTimeout(el._timer));
-    el.addEventListener("mouseleave", () => {
-      const err = el.classList.contains("error");
-      el._timer = setTimeout(
-        () => el.classList.remove("show"),
-        err ? 4000 : 1500,
-      );
-    });
-    el.addEventListener("click", () => el.classList.remove("show"));
-  });
-</script>
 
 {{end}} {{define "script"}}
 
 <script>
-  const { el, t, mountPullRefresh, b64urlToBuf, bufToB64url } = window.Anotify;
+  const { el, t, toast, copyText, mountPullRefresh, b64urlToBuf, bufToB64url } = window.Anotify;
   const API = "/v1";
 
 
   let PASSKEYS = [];
   let SESSIONS = [];
   let loadFailed = { passkeys: false, sessions: false };
-
-  // toast 显示消息。err=true 时按错误处理：同时打 console.error、停留更久、显示复制按钮。
-  function toast(msg, err = false) {
-    if (err) console.error("[toast]", msg);
-    const el = document.getElementById("toast");
-    // 消息区 + 复制按钮（仅错误时显示复制按钮）。用 replaceChildren 清空，避免 innerHTML。
-    el.replaceChildren();
-    const msgEl = document.createElement("span");
-    msgEl.className = "toast-msg";
-    msgEl.textContent = msg;
-    el.appendChild(msgEl);
-    if (err) {
-      const btn = document.createElement("button");
-      btn.className = "toast-copy";
-      btn.type = "button";
-      btn.textContent = t("docs.copy", "复制");
-      btn.onclick = (ev) => {
-        ev.stopPropagation();
-        const text = msg;
-        if (navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(text).then(
-            () => {
-              btn.textContent = t("common.copy.copied", "已复制");
-              setTimeout(
-                () => (btn.textContent = t("docs.copy", "复制")),
-                1500,
-              );
-            },
-            // #378：剪贴板失败时把原文交给持久错误条（可复制、不自动消失），
-            // 用户仍能手工复制出去 —— 与 alert 的「显示原文」语义一致。
-            () => Anotify.errorBar(text),
-          );
-        } else {
-          Anotify.errorBar(text); // 兜底：老浏览器
-        }
-      };
-      el.appendChild(btn);
-    }
-    el.classList.toggle("error", err);
-    el.classList.add("show");
-    clearTimeout(el._timer);
-    const ttl = err ? 12000 : 2400;
-    el._timer = setTimeout(() => el.classList.remove("show"), ttl);
-  }
 
   const fmt = window.Anotify.fmt; // 展示层唯一时间实现；模型里存原始时间
 
@@ -1600,7 +1488,7 @@
           "{msg}",
           Anotify.errorFacts(e).copy,
         ),
-        true,
+        "error",
       );
     }
   }
@@ -1635,7 +1523,7 @@
           "{msg}",
           Anotify.errorFacts(e).copy,
         ),
-        true,
+        "error",
       );
     }
   }
@@ -1648,7 +1536,7 @@
           "security.recovery.stepup_requirement_bootstrapped",
           "这个账号的登录凭据是仅凭会话自举出来的（此前既没有密码也没有 Passkey）：重签恢复码不可用，补建 Passkey 与批准新设备同样被拒，重新登录也不会恢复。请保管好现有恢复码；要恢复这些能力，需由运维清除该账号的自举标记（users.bootstrap_only）。",
         ),
-        true,
+        "error",
       );
       return;
     }
@@ -1730,7 +1618,7 @@
           "{msg}",
           Anotify.errorFacts(e).copy,
         ),
-        true,
+        "error",
       );
     }
   }
@@ -1861,7 +1749,7 @@
           "{msg}",
           Anotify.errorFacts(e).copy,
         ),
-        true,
+        "error",
       );
     }
   }
@@ -1872,35 +1760,18 @@
   // —— #453：旧实现在这份状态下本地造了一组 DEMO 假码并提示「请立即保存」。
   let recoveryStatus = null;
 
-  function copyRecoveryText(text, btn) {
-    const labelKey = "security.recovery.copy";
-    const doneKey = "security.recovery.copied";
-    const done = () => {
-      if (!btn) return;
-      const prev = btn.textContent;
-      btn.textContent = t(doneKey, "已复制");
-      setTimeout(() => {
-        btn.textContent = prev || t(labelKey, "复制");
-      }, 1500);
-    };
-    const manual = () =>
-      Anotify.promptInput({
-        title: t("security.recovery.copy_all", "复制全部"),
-        body: t(
-          "security.recovery.copy_manual",
-          "浏览器不让直接写剪贴板。下面的文本已全选，按 Ctrl/Cmd+C 复制。",
-        ),
-        value: text,
-        multiline: true,
-        confirmLabel: t("common.action.close", "关闭"),
-        cancelLabel: t("common.dialog.cancel", "取消"),
-      });
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, manual);
-    } else {
-      manual();
-      done();
-    }
+  function recoveryManualCopy(text) {
+    Anotify.promptInput({
+      title: t("security.recovery.copy_all", "复制全部"),
+      body: t(
+        "security.recovery.copy_manual",
+        "浏览器不让直接写剪贴板。下面的文本已全选，按 Ctrl/Cmd+C 复制。",
+      ),
+      value: text,
+      multiline: true,
+      confirmLabel: t("common.action.close", "关闭"),
+      cancelLabel: t("common.dialog.cancel", "取消"),
+    });
   }
 
   function renderRecovery() {
@@ -1923,7 +1794,8 @@
               {
                 type: "button",
                 class: "btn btn-ghost btn-sm",
-                onclick: (ev) => copyRecoveryText(c, ev.currentTarget),
+                onclick: (ev) =>
+                  copyText(ev.currentTarget, c, recoveryManualCopy),
               },
               t("security.recovery.copy", "复制"),
             ),
@@ -1932,7 +1804,7 @@
       );
       copyAll.classList.remove("hidden");
       copyAll.onclick = () =>
-        copyRecoveryText(recoveryPlaintext.join("\n"), copyAll);
+        copyText(copyAll, recoveryPlaintext.join("\n"), recoveryManualCopy);
       hint.textContent = t(
         "security.recovery.hint_plaintext",
         "请立即复制保存 · 离开或刷新后将只显示剩余数量",
@@ -1942,6 +1814,7 @@
 
     copyAll.classList.add("hidden");
     grid.replaceChildren();
+    Anotify.clearCopyFallback();
     if (!recoveryStatus) {
       hint.textContent = t(
         "security.recovery.toast_status_failed",
@@ -2041,7 +1914,7 @@
             "security.recovery.stepup_no_passkey",
             "当前浏览器不支持 Passkey，无法重新验证身份。请先设置密码。",
           ),
-        true,
+        "error",
       );
       return null;
     }
@@ -2054,7 +1927,7 @@
         });
       } catch (e) {
         if (e.status === 400) {
-          toast(t("security.recovery.stepup_no_credential", ""), true);
+          toast(t("security.recovery.stepup_no_credential", ""), "error");
           return null;
         }
         throw e;
@@ -2094,7 +1967,7 @@
           "{msg}",
           (e && e.message) || String(e),
         ),
-        true,
+        "error",
       );
       return null;
     }
@@ -2141,7 +2014,7 @@
               "{msg}",
               e.message,
             ),
-            true,
+            "error",
           );
           return;
         }
@@ -2166,7 +2039,7 @@
       console.error("[recovery] regenerate failed:", e);
       toast(
         t("security.recovery.toast_regen_failed", "生成失败，请重试"),
-        true,
+        "error",
       );
     } finally {
       if (btn) {
@@ -2676,6 +2549,7 @@
     stopEnrollWatch();
     stopEnrollCountdown();
     enrollSession = null;
+    Anotify.clearCopyFallback();
     Anotify.closeModal(document.getElementById("enroll-modal"));
   }
 
@@ -2728,29 +2602,10 @@
 
   function copyEnrollUrl() {
     if (!enrollSession) return;
-    const url = enrollSession.authUrl || "";
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(url).then(() => {
-        const label = document.getElementById("enroll-copy-label");
-        label.textContent = t("common.copy.copied", "已复制");
-        setTimeout(() => {
-          label.textContent = t("keys.save.copy", "复制");
-        }, 1500);
-      });
-    } else {
-      // 降级
-      const ta = document.createElement("textarea");
-      ta.value = url;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-      const label = document.getElementById("enroll-copy-label");
-      label.textContent = t("common.copy.copied", "已复制");
-      setTimeout(() => {
-        label.textContent = t("keys.save.copy", "复制");
-      }, 1500);
-    }
+    copyText(
+      document.getElementById("enroll-copy-label"),
+      enrollSession.authUrl || "",
+    );
   }
 
   // ---------- 倒计时 ----------
@@ -2885,7 +2740,6 @@
       // 平台图标（SEC-3：SVG，不再用 emoji）
       const iconBox = document.getElementById("enroll-device-icon");
       if (iconBox) iconBox.innerHTML = PLATFORM_SVG[platformKind(hint)];
-      // toast 提示
       toast(t("passkeyenroll.panel.confirm_title", "批准这台新设备？"));
       scheduleEnrollWatch(2000);
       return;
@@ -2964,7 +2818,7 @@
           return;
         }
         if (e.status === 403) {
-          toast(Anotify.errorFacts(e).copy, true);
+          toast(Anotify.errorFacts(e).copy, "error");
           btn.disabled = false;
           label.classList.remove("hidden");
           busy.classList.add("hidden");
@@ -2982,7 +2836,7 @@
     } catch (e) {
       toast(
         t("passkeyenroll.panel.error_desc", "请检查网络连接后重试。"),
-        true,
+        "error",
       );
       btn.disabled = false;
       label.classList.remove("hidden");
@@ -3017,7 +2871,7 @@
     } catch (e) {
       toast(
         t("passkeyenroll.panel.error_desc", "请检查网络连接后重试。"),
-        true,
+        "error",
       );
       document.getElementById("enroll-approve-btn").disabled = false;
       document.getElementById("enroll-deny-btn").disabled = false;

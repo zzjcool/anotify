@@ -299,27 +299,6 @@ func (d *DB) CreateNamespace(ctx context.Context, slug, name string) (*Namespace
 	return retv0, nil
 }
 
-// RenameNamespace 只改展示名。slug 是稳定标识（出现在 URL 与令牌作用域里），不可改。
-// RenameNamespace only changes display metadata; slug remains immutable.
-func (d *DB) RenameNamespace(ctx context.Context, id, name string, expectedRV int64) error {
-	if expectedRV <= 0 {
-		return ErrResourceVersionRequired
-	}
-	return d.writeTx(ctx, "rename namespace", func(ex txExec) error {
-		ns, err := getNamespaceOn(ctx, ex, "id", id)
-		if err != nil {
-			return err
-		}
-		if err := checkResourceRevision(expectedRV, ns.ID, ns.ResourceVersion); err != nil {
-			return err
-		}
-		if err := renameNamespaceOn(ctx, ex, ns, name); err != nil {
-			return err
-		}
-		return ex.commit()
-	})
-}
-
 // DeleteNamespace 删命名空间。
 //
 // 两档（api-conventions §7.5：沿用现有删除语义，不做新的级联协议）：

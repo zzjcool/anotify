@@ -1168,7 +1168,7 @@ async function ux22(c) {
     const add = d.page.locator('.page-head button, #passkey-list button').filter({ hasText: /本机添加|Add on this device|この端末|este dispositivo/i });
     assert.equal(await add.count(), 1, "#22 the canonical add-on-this-device control is unique on the whole page: " + JSON.stringify(copy.buttons));
     const before = d.page.url();
-    const beforeFeedback = await d.page.evaluate(() => ({ toast: (document.getElementById("toast")?.textContent || "").trim(), list: (document.getElementById("passkey-list")?.innerText || "").slice(0, 160) }));
+    const beforeFeedback = await d.page.evaluate(() => ({ toast: (document.getElementById("anotify-toast-host")?.textContent || "").trim(), list: (document.getElementById("passkey-list")?.innerText || "").slice(0, 160) }));
     const beforeCalls = (await d.calls()).length;
     const dialogs = [];
     const answer = async dialog => { dialogs.push({ type: dialog.type(), message: dialog.message() }); await dialog.dismiss(); };
@@ -1176,7 +1176,7 @@ async function ux22(c) {
     try { await add.click(); await d.page.waitForTimeout(900); }
     finally { d.page.off("dialog", answer); }
     assert.equal(d.page.url(), before, "#22 the add click stays on the live security page");
-    const feedback = await d.page.evaluate(() => ({ toast: (document.getElementById("toast")?.textContent || "").trim(), list: (document.getElementById("passkey-list")?.innerText || "").slice(0, 160), inputOpen: !!document.querySelector("#anotify-input-dialog:not(.hidden)") }));
+    const feedback = await d.page.evaluate(() => ({ toast: (document.getElementById("anotify-toast-host")?.textContent || "").trim(), list: (document.getElementById("passkey-list")?.innerText || "").slice(0, 160), inputOpen: !!document.querySelector("#anotify-input-dialog:not(.hidden)") }));
     const actionCalls = (await d.calls()).slice(beforeCalls).filter(c => c.method === "POST" && /\/v1\/auth\/passkeys\//.test(c.url));
     assert.ok(actionCalls.length > 0 || dialogs.some(x => ["prompt", "alert"].includes(x.type) && x.message.trim().length > 0) || feedback.inputOpen || (feedback.toast.length > 0 && feedback.toast !== beforeFeedback.toast) || feedback.list !== beforeFeedback.list, "#22 the add click is answered, never silent: " + JSON.stringify({ ...feedback, dialogs }));
     if (feedback.inputOpen) await d.page.locator("#anotify-input-dialog [data-dialog-cancel]").click();

@@ -232,14 +232,16 @@ async function main() {
 		await confirmOk.waitFor({ state: "visible", timeout: 5000 });
 		await confirmOk.click();
 		await passPasswordStepUp(page, REAUTH_PASSWORD);
-		// 等这次重新生成真的落定：按钮在 finally 里恢复可点，toast 已经出现。
+		// 等这次重新生成真的落定：按钮在 finally 里恢复可点，常驻错误条已经出现。
 		// 不直接等「生成失败」文案 —— 那样一旦回归成假码成功路径，就只能看到超时，
 		// 看不到「页面出现了码」这条真正的红。
 		await page.waitForFunction(
 			() => {
 				const btn = document.getElementById("recovery-regen-btn");
-				const el = document.getElementById("toast");
-				return (!!btn && !btn.disabled && !!el && el.classList.contains("show"));
+				const bar = document.querySelector(
+					"#anotify-toast-host [data-error-bar]",
+				);
+				return !!btn && !btn.disabled && !!bar;
 			},
 			null,
 			{ timeout: 10000 },
@@ -249,7 +251,8 @@ async function main() {
 			gridText: (
 				document.getElementById("recovery-codes")?.textContent || ""
 			).trim(),
-			toast: (document.getElementById("toast")?.textContent || "").trim(),
+			toast: (document.getElementById("anotify-toast-host")?.textContent || "")
+					.trim(),
 			body: document.body.innerText,
 		}));
 		H.check(
@@ -326,7 +329,8 @@ async function main() {
 			hint: (
 				document.getElementById("recovery-hint")?.textContent || ""
 			).trim(),
-			toast: (document.getElementById("toast")?.textContent || "").trim(),
+			toast: (document.getElementById("anotify-toast-host")?.textContent || "")
+					.trim(),
 		}));
 		H.check(
 			"#453 成功路径：渲染 8 枚恢复码",

@@ -542,10 +542,12 @@ func TestBackpressureThresholdIsStrictlyGreater(t *testing.T) {
 		skew     time.Duration // 采样时刻相对整秒基准的偏移
 		age      time.Duration
 		wantOver bool
+		wantSec  int64
 	}{
-		{name: "恰好等于阈值（120s）→ 放行", age: bpMaxAge, wantOver: false},
-		{name: "超过阈值 0.5s（120.5s）→ 拒绝", skew: 500 * time.Millisecond, age: bpMaxAge, wantOver: true},
-		{name: "超过阈值 1s（121s）→ 拒绝", age: bpMaxAge + time.Second, wantOver: true},
+		{name: "恰好等于阈值（120s）→ 放行", age: bpMaxAge, wantOver: false, wantSec: 120},
+		{name: "超过阈值 0.5s（120.5s）→ 拒绝，但观测值仍是 120", skew: 500 * time.Millisecond, age: bpMaxAge, wantOver: true, wantSec: 120},
+		{name: "超过阈值 1s（121s）→ 拒绝", age: bpMaxAge + time.Second, wantOver: true, wantSec: 121},
+		{name: "亚秒年龄（0.5s）→ 观测值 0 而不是 1", skew: 500 * time.Millisecond, age: 0, wantOver: false, wantSec: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -560,6 +562,9 @@ func TestBackpressureThresholdIsStrictlyGreater(t *testing.T) {
 			if got := g.over.Load(); got != tc.wantOver {
 				t.Fatalf("over = %v, want %v（阈值判定必须是严格大于）", got, tc.wantOver)
 			}
+			if got := g.lastAgeSec.Load(); got != tc.wantSec {
+				t.Fatalf("pending_age_sec = %d, want %d（观测值向下截断 = 已经等了多少整秒；只有配置/窗口向上取整）", got, tc.wantSec)
+			}
 			calls := 0
 			rec := serveNewEvent(g.Wrap(okHandler(&calls)))
 			wantCode := http.StatusOK
@@ -568,6 +573,16 @@ func TestBackpressureThresholdIsStrictlyGreater(t *testing.T) {
 			}
 			if rec.Code != wantCode {
 				t.Fatalf("status = %d, want %d", rec.Code, wantCode)
+			}
+			if !tc.wantOver {
+				return
+			}
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("503 body 不是合法 JSON（%v）：%s", err, rec.Body.String())
+			}
+			if got := body["pending_age_sec"]; got != float64(tc.wantSec) {
+				t.Fatalf("503 body pending_age_sec = %v, want %d（docs/reports/capacity-and-backpressure.md 的排障结论依赖这条）", got, tc.wantSec)
 			}
 		})
 	}

@@ -22,14 +22,12 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *      引的本地脚本（`/x.js` → `web/x.js`；`/vendor/` 与 `partials.js` 不在面内 —— 前者是
  *      第三方，后者就是传输实现本身，单独查）。注释与字符串内容在代码视图里已被抹空 ——
  *      `// fetch(url)`、`"fetch(url)"` 不算调用，模板字符串 `${…}` 里的表达式仍参与判据。
- *   ② 违规形态：代码视图里任何 `fetch(` 调用点，含 `window.fetch(` / `self.fetch(` /
- *      `x.fetch(` —— 成员形态同样是绕过 `A.api` 的直接传输，一口子都不留。
- *      `prefetch(` / `myFetch(` / `fetchApi(` 是别的标识符（`fetch` 后面不是 `(`），不判。
- *   ③ 例外只有一个且是**能力**不是文件名单：`A.api(url, { raw: true })` 回传
- *      `{ res, status }`（要读 `text()` / `blob()` / 响应头，或要按状态码分支的调用点，
- *      分别是 release 的 YAML、message 的附件、security 的 QR 文本/WebAuthn 与
- *      enroll 的 409/403）。所以本守卫**没有**白名单：需要裸 Response 就用 raw 模式，
- *      失败时用 `A.errorFrom(res)` 折回同形状错误 —— 页面里不该再有第二种传输实现。
+ *   ② 违规形态：代码视图里任何 `fetch(` 调用点，含 `window.fetch(` / `self.fetch(` / `x.fetch(`
+ *      —— 成员形态同样是绕过 `A.api` 的直接传输；`prefetch(` / `myFetch(` / `fetchApi(` 不判。
+ *   ③ 例外只有一个且是**能力**不是文件名单：要裸 Response 就用 `A.api(url, { raw: true })`
+ *      （读 `text()`/`blob()`/响应头，或按状态码分支：release 的 YAML、message 的附件、
+ *      security 的 WebAuthn / enroll 的 409/403），失败时 `A.errorFrom(res)` 折回同形状
+ *      错误 —— 页面里不该再有第二种传输实现。
  *   ④ 解析失败（字符串/块注释没闭合）⇒ 退出码 2，不静默跳过；判据解析出错时「绿」
  *      与「没检查」同形。
  *   ⑤ 短别名 `A` 必须在**同一块**里有绑定（`const A = Anotify` / `A =` / `window.A =`）。
@@ -37,13 +35,15 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *      是 ReferenceError —— 它被动作自己的 `catch` 吞掉，用户看到的是「网络错误」、
  *      请求根本没发出去，没有日志线索（#1011 review 实测）。这是 `fetch(` 判据看不见的一类。
  *   ⑥ 反假绿下限：页面数 / 内联 script 块数 / `.api(` 调用点数 / `<script src>` 本地文件数
- *      各带下限，钉的是这一次的实测值（某一页整块脚本消失、或某页的调用点全丢都必须红）；
- *      目录读不到也退 2。另外 `web/partials.js` 里的传输实现（`fetch(`）必须仍然存在，
- *      否则「页面里没有裸 fetch」可能只是因为连实现都被删了。
+ *      各带下限（少一个都红）；目录读不到也退 2。`web/partials.js` 里的 `fetch(` 必须仍在，
+ *      否则「页面里没有裸 fetch」也可能只是连实现都被删了。
+ *   ⑦ 共享实现只有一份（#969）：页面的代码视图里出现 `navigator.clipboard` 或
+ *      `function toast(` ⇒ 判红 —— 剪贴板走 `A.copyText`（#611 的非安全上下文兜底），
+ *      提示走 `A.toast`（错误落常驻 errorBar，#378）。
  * 变异口径（--self-test 里每条都自证过）
  *   红：`await fetch(url)` / `fetch(url, init)` / `window.fetch(url)` / `self.fetch(url)` /
- *       模板表达式里的 `fetch(url)` / 同一页面另一个 script 块里的 `fetch(url)` /
- *       `<script src>` 引的本地脚本里的 `fetch(url)` / 块内 `A.api(` 而没有 `A` 绑定。
+ *       模板表达式与另一个 script 块里的 `fetch(url)` / `<script src>` 脚本里的 `fetch(url)` /
+ *       `navigator.clipboard` / `function toast(` / 块内 `A.api(` 而没有 `A` 绑定。
  *   绿：`await A.api(url)`（块内有 `const A = window.Anotify`）/ `A.api(url, { raw: true })` /
  *       注释里的 `// fetch(url)` / 块注释与字符串里的 `fetch(url)` /
  *       `prefetch(url)` `myFetch(url)` `fetchApi(url)` / `<script src>` 块本身；
@@ -61,14 +61,18 @@ export const RULE = {
 	NO_API_CALLS: "no-api-call-sites",
 	NO_SCRIPT_SRC: "no-script-src-files",
 	NO_TRANSPORT: "no-transport-implementation",
+	PAGE_CLIPBOARD: "page-bare-clipboard",
+	PAGE_LOCAL_TOAST: "page-local-toast",
 };
 
-export const FLOORS = { pages: 24, scripts: 26, apiCalls: 60, scriptSrc: 6 };
+export const FLOORS = { pages: 24, scripts: 25, apiCalls: 60, scriptSrc: 6 };
 
 const FETCH_CALL = /(?<![\w$])fetch\s*\(/g;
 const API_CALL = /\.api\s*\(/g;
 const ALIAS_MEMBER = /(?<![\w$.])A\s*\./g;
 const ALIAS_BOUND = /(?:(?:const|let|var)\s+A\s*=|(?<![\w$.])A\s*=|(?:window|globalThis|self)\.A\s*=)(?![=>])/;
+const BARE_CLIPBOARD = /(?<![\w$.])navigator\s*\.\s*clipboard\b/g;
+const LOCAL_TOAST = /(?<![\w$.])function\s+toast\s*\(/g;
 
 const SCRIPT_SRC_URL = /<script\b([^>]*)>/gi;
 const SRC_ATTR = /\bsrc\s*=\s*["']([^"']+)["']/i;
@@ -89,6 +93,27 @@ export function localScriptSrcs(html) {
 	return out;
 }
 
+function scanSharedImpl(name, text, view, at) {
+	const out = [];
+	for (const m of view.code.matchAll(BARE_CLIPBOARD)) {
+		out.push({
+			file: name,
+			line: lineOf(text, at + m.index),
+			rule: RULE.PAGE_CLIPBOARD,
+			call: view.raw.slice(m.index, m.index + 60).replace(/\s+/g, " "),
+		});
+	}
+	for (const m of view.code.matchAll(LOCAL_TOAST)) {
+		out.push({
+			file: name,
+			line: lineOf(text, at + m.index),
+			rule: RULE.PAGE_LOCAL_TOAST,
+			call: view.raw.slice(m.index, m.index + 60).replace(/\s+/g, " "),
+		});
+	}
+	return out;
+}
+
 /** 扫一个页面外的本地脚本（`web/x.js`）：判据与内联块相同。 */
 export function scanScriptText(name, text) {
 	const view = tokenize(text);
@@ -98,7 +123,7 @@ export function scanScriptText(name, text) {
 		line: lineOf(text, e.offset),
 		message: e.message,
 	}));
-	const violations = [];
+	const violations = scanSharedImpl(name, text, view, 0);
 	for (const m of view.code.matchAll(FETCH_CALL)) {
 		const call = view.raw.slice(m.index, m.index + 120).replace(/\s+/g, " ");
 		violations.push({
@@ -147,6 +172,7 @@ export function scanPageHtml(name, html) {
 				});
 			}
 		}
+		violations.push(...scanSharedImpl(name, html, view, block.at));
 		apiCalls += [...view.code.matchAll(API_CALL)].length;
 	}
 	return {
@@ -253,8 +279,9 @@ async function main() {
 	if (violations.length) {
 		const bare = violations.filter((v) => v.rule === RULE.BARE_FETCH);
 		const unbound = violations.filter((v) => v.rule === RULE.UNBOUND_ALIAS);
+		const shared = violations.filter((v) => v.rule === RULE.PAGE_CLIPBOARD || v.rule === RULE.PAGE_LOCAL_TOAST);
 		console.error(`✗ 裸 fetch 守卫：${violations.length} 处违规（走 A.api，要裸 Response 就用 raw: true #938）`);
-		for (const v of [...bare, ...unbound]) {
+		for (const v of [...bare, ...unbound, ...shared]) {
 			console.error(`   ${v.file}:${v.line} → ${v.call} → ${v.rule}`);
 		}
 		console.error("");
@@ -265,6 +292,10 @@ async function main() {
 		if (unbound.length) {
 			console.error("   未绑定 A 的处置：这块只解构了 `const { api } = Anotify` 时用 `api(`，");
 			console.error("   要用短别名就先在同一块里 `const A = Anotify`（跨块的全局不顶用，ReferenceError 会被 catch 吞成「网络错误」）。");
+		}
+		if (shared.length) {
+			console.error("   共享实现处置：剪贴板走 A.copyText(btn, text)（含 #611 非安全上下文兜底），");
+			console.error("   提示走 A.toast(msg, \"error\")（错误落常驻可复制的 errorBar，#378），页面里不留副本。");
 		}
 		printCounts();
 		process.exit(1);
@@ -284,7 +315,7 @@ async function main() {
 		process.exit(1);
 	}
 
-	console.log("✅ 裸 fetch 守卫：页面只走 A.api（裸传输实现只有 partials.js 一处）");
+	console.log("✅ 裸 fetch 守卫：页面只走 A.api / A.copyText / A.toast（裸实现只有 partials.js 一处）");
 	printCounts();
 }
 
@@ -347,6 +378,9 @@ export function selfTestCases() {
 			wantRules: [],
 			wantApiCalls: 2,
 		},
+		{ name: "红⑨ 页面裸写 navigator.clipboard（#969：剪贴板只有 A.copyText 一份）", html: page(`${CONTROL}\nawait navigator.clipboard.writeText(text);`), wantRules: [RULE.PAGE_CLIPBOARD], wantApiCalls: 1 },
+		{ name: "红⑩ 页面自定义 function toast（#969：错误提示必须落常驻 errorBar）", html: page(`${CONTROL}\nfunction toast(msg, err) { console.log(msg, err); }`), wantRules: [RULE.PAGE_LOCAL_TOAST], wantApiCalls: 1 },
+		{ name: "绿⑧ 共享实现的调用点（A.copyText / A.toast）不算违规", html: page(`${CONTROL}\nA.copyText(btn, () => text);\nA.toast('已保存', 'error');`), wantRules: [], wantApiCalls: 1 },
 		{
 			name: "解析错误：块注释没闭合 ⇒ 点名而不是静默跳过",
 			html: page("/* await fetch('/v1/keys');"),

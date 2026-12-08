@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/zzjcool/anotify/internal/store"
@@ -19,6 +20,9 @@ const DefaultInterval = 30 * time.Second
 
 // CatchUpInterval 是保留期积压时下一轮巡检等待的下限：上一轮被批数预算截断就减半，排空后回到 interval（#973）。
 const CatchUpInterval = 5 * time.Second
+
+// DefaultStatsInterval 是统计维护的默认周期（#265）。
+const DefaultStatsInterval = 6 * time.Hour
 
 const terminalDispatchBatch = 50
 
@@ -45,9 +49,12 @@ type Sweeper struct {
 	log               *slog.Logger
 	onAbandoned       func(ctx context.Context, taskID string) // 终态回调；可空（#700）。
 	onTerminalPending func(ctx context.Context, task *store.Task) error
+
+	StatsInterval time.Duration
+	statsMu       sync.Mutex
+	lastStatsAt   int64
 }
 
-// NewSweeper 构造巡检器。
 func NewSweeper(db *store.DB, logger *slog.Logger) *Sweeper {
 	if logger == nil {
 		logger = slog.Default()
@@ -150,10 +157,12 @@ func (s *Sweeper) RunOnce(ctx context.Context, now int64) (Report, error) {
 			"deliveries", retention.DeliveriesDeleted)
 	}
 
-	refreshed, err := s.db.MaintainStats(ctx)
-	report.StatsRefreshed = refreshed
-	if err != nil {
-		runErr = errors.Join(runErr, fmt.Errorf("lease: 统计维护: %w", err))
+	if s.statsDue(now) {
+		refreshed, err := s.db.MaintainStats(ctx)
+		report.StatsRefreshed = refreshed
+		if err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("lease: 统计维护: %w", err))
+		}
 	}
 	return report, runErr
 }
@@ -171,6 +180,23 @@ func sweepDelay(current, interval time.Duration, truncated bool) time.Duration {
 		return interval
 	}
 	return next
+}
+
+func (s *Sweeper) statsDue(now int64) bool {
+	d := s.StatsInterval
+	if d == 0 {
+		d = DefaultStatsInterval
+	}
+	if d < 0 {
+		return false
+	}
+	s.statsMu.Lock()
+	defer s.statsMu.Unlock()
+	if s.lastStatsAt != 0 && now-s.lastStatsAt < int64(d/time.Second) {
+		return false
+	}
+	s.lastStatsAt = now
+	return true
 }
 
 func (s *Sweeper) Run(ctx context.Context, interval time.Duration) error {
@@ -197,17 +223,6 @@ func (s *Sweeper) Run(ctx context.Context, interval time.Duration) error {
 			timer.Reset(delay)
 		}
 	}
-}
-
-// MarkDisconnected 是「会话死亡」的入口：节点转 offline 并把槽位标成不可派发。
-//
-// 它**不释放 busy 账本**（断连 != 进程组已回收）：容量在节点回来给出明确实例事实
-// 之前保持占用，避免同一槽被派第二条任务。
-func (s *Sweeper) MarkDisconnected(ctx context.Context, nodeID string, now int64) error {
-	if now == 0 {
-		now = store.Now()
-	}
-	return s.db.MarkNodeOffline(ctx, nodeID, now)
 }
 
 // Occupancy 是单节点的真实占用投影。
@@ -238,14 +253,4 @@ func (s *Sweeper) OccupancyByNode(ctx context.Context, nodeIDs []string) (map[st
 		out[nodeID] = Occupancy{Total: stat.Total, Busy: stat.Busy, Free: free[nodeID]}
 	}
 	return out, nil
-}
-
-// TaskPhaseStats 是一个命名空间的相位/能力/节点计数（读时派生，不落库）。
-func (s *Sweeper) TaskPhaseStats(ctx context.Context, namespaceID string) (*store.TaskStats, error) {
-	return s.db.TaskStats(ctx, namespaceID)
-}
-
-// RetentionConfig 返回当前生效的保留期配置（TTL=0 = 永久）。
-func (s *Sweeper) RetentionConfig(ctx context.Context) (*store.SystemConfig, error) {
-	return s.db.GetSystemConfig(ctx)
 }

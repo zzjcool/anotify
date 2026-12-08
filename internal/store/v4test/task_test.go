@@ -338,6 +338,10 @@ func TestTaskRecoverIdempotentRequeues(t *testing.T) {
 	if back.WaitingReason != store.WaitingRetryBackoff || back.NextAttemptAt == nil {
 		t.Fatalf("重排应带 retry_backoff + next_attempt_at：%+v", back)
 	}
+	if want := now + store.RetryBackoff(back.Attempt) + protocol.Seconds(protocol.LeaseTermGrace); *back.NextAttemptAt != want {
+		t.Fatalf("重排退避必须精确等于 now+RetryBackoff(%d)+LeaseTermGrace = %d（#966），得到 %d",
+			back.Attempt, want, *back.NextAttemptAt)
+	}
 	if back.Attempt != 1 {
 		t.Fatalf("重排不该重置 attempt，得到 %d", back.Attempt)
 	}

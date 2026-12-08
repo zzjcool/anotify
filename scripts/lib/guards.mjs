@@ -7,7 +7,7 @@ import { runsAsMain } from "./direct-run.mjs";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const AGGREGATE_TARGET = "check-guard-selftest";
 export const RUNNER = "scripts/lib/guards.mjs";
-export const MIN_GUARD_SCRIPTS = 29;
+export const MIN_GUARD_SCRIPTS = 30;
 
 export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-agents.mjs", mode: "self-test", target: "check-agents" },
@@ -17,10 +17,13 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-config-writes.mjs", mode: "self-test", target: "check-config-writes" },
 	{ script: "scripts/check-contrast.mjs", mode: "self-test", target: AGGREGATE_TARGET },
 	{ script: "scripts/check-css.mjs", mode: "self-test", target: "check-css" },
+	{ script: "scripts/check-dead-exports.mjs", mode: "self-test", target: "lint-go" },
 	{ script: "scripts/check-doc-endpoints.mjs", mode: "self-test", target: "check-doc-endpoints" },
 	{ script: "scripts/check-doc-fields.mjs", mode: "self-test", target: "check-doc-fields" },
 	{ script: "scripts/check-doc-links.mjs", mode: "self-test", target: "check-doc-links" },
+	{ script: "scripts/check-env-docs.mjs", mode: "self-test", target: "check-env-docs" },
 	{ script: "scripts/check-examples.mjs", mode: "self-test", target: "check-examples" },
+	{ script: "scripts/check-globals.mjs", mode: "self-test", target: "check-globals" },
 	{ script: "scripts/check-graph-access.mjs", mode: "self-test", target: AGGREGATE_TARGET },
 	{ script: "scripts/check-guards-manifest.mjs", mode: "self-test", target: "check-guard-manifest" },
 	{ script: "scripts/check-i18n-keys.mjs", mode: "self-test", target: "check-i18n-keys" },
@@ -29,6 +32,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-pr-comments.mjs", mode: "self-test", target: "check-pr-comments" },
 	{ script: "scripts/check-raw-fetch.mjs", mode: "self-test", target: "check-raw-fetch" },
 	{ script: "scripts/check-release-injection.mjs", mode: "self-test", target: "check-release-injection" },
+	{ script: "scripts/check-retired.mjs", mode: "self-test", target: "check-retired" },
 	{ script: "scripts/check-secrets.mjs", mode: "self-test", target: "check-secrets" },
 	{ script: "scripts/check-tailwind-css.mjs", mode: "self-test", target: "check-tailwind" },
 	{ script: "scripts/check-test-discipline.mjs", mode: "self-test", target: "check-test-discipline" },

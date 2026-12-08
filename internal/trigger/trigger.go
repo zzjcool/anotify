@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/source"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
@@ -36,14 +37,6 @@ func New(db *store.DB, sources *source.Service, logger *slog.Logger) *Scheduler 
 		logger = slog.Default()
 	}
 	return &Scheduler{db: db, sources: sources, log: logger, now: func() int64 { return store.Now() }}
-}
-
-func NewWithClock(db *store.DB, sources *source.Service, logger *slog.Logger, now func() int64) *Scheduler {
-	s := New(db, sources, logger)
-	if now != nil {
-		s.now = now
-	}
-	return s
 }
 
 // FireResult 是单条源的触发结果（Err 非空表示这条失败，其它源照常）。
@@ -114,11 +107,11 @@ func (s *Scheduler) plan(src *store.Source, now int64) (scheduledAt int64, misse
 	next, err := sourcespec.NextCronTime(src.Config, time.Unix(now, 0))
 	if err != nil {
 		s.log.Error("cron expression unusable", "source_id", src.ID, "source", src.Name, "err", err)
-		return scheduledAt, missed, now + int64(neverFireHorizon/time.Second)
+		return scheduledAt, missed, now + protocol.Seconds(neverFireHorizon)
 	}
 	if next.IsZero() {
 		s.log.Error("cron expression never fires", "source_id", src.ID, "source", src.Name)
-		return scheduledAt, missed, now + int64(neverFireHorizon/time.Second)
+		return scheduledAt, missed, now + protocol.Seconds(neverFireHorizon)
 	}
 	return scheduledAt, missed, next.Unix()
 }

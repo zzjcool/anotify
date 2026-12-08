@@ -211,7 +211,7 @@ export const SUITE_SURFACES = {
 		pages: ["index", "keys", "login", "security"],
 	},
 	keys_create: {
-		why: "#616 Key 页「新建 Key」的重复提交：双击「生成」只许 1 个 POST /v1/keys、进行中 disabled、失败恢复可点、完成时按服务端重拉列表",
+		why: "#616 Key 页「新建 Key」的重复提交：双击「生成」只许 1 个 POST /v1/keys、进行中 disabled、失败恢复可点、完成时按服务端重拉列表；#969 复制失败的可见反馈（按钮文案 + 1px 全选节点）与关弹层后一次性明文不入 DOM",
 		pages: ["keys"],
 		paths: ["web-src/locales/zh-CN.yaml"],
 	},
@@ -224,7 +224,7 @@ export const SUITE_SURFACES = {
 		pages: ["events", "index", "keys", "login"],
 	},
 	p2_guards: {
-		why: "字体自托管 / 抽屉 a11y / reduce 语义 / View Transitions / #489 ⋯ 菜单 reduce 下不自激重排",
+		why: "字体自托管 / 抽屉 a11y / reduce 语义 / View Transitions / #489 ⋯ 菜单 reduce 下不自激重排；#969 docs 代码块复制失败的可见反馈",
 		// 源页只剩下 sources（行内 ⋯）；旧的 source 重复页已删除（#479 黑盒审计 B-4），
 		// 所以第 5 段现在只有一处 placeMenu 拷贝可验。
 		pages: ["docs", "events", "login", "sources"],

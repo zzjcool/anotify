@@ -82,11 +82,6 @@ func (a *App) trackBackground() func() {
 	return a.background.Done
 }
 
-// NewMux 装配完整应用：/v1/* 动态 API（no-store），其余静态资源（CDN 缓存分级）。
-func NewMux(cfg Config) http.Handler {
-	return NewApp(context.Background(), cfg).Handler
-}
-
 // NewPprofMux 构造 pprof 的**独立**监听 handler（#624）。
 //
 // 为什么与业务 mux 分离：旧实现把 5 条 /debug/pprof/* 挂在业务 mux 上，而 ANOTIFY_ADDR
@@ -188,8 +183,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	db.SetLeaseTTL(cfg.LeaseGrantTTL())
 	slog.Info("lease ttl configured",
 		"event", "server.lease.ttl.configured",
-		"lease_ttl_sec", int(db.LeaseTTL()/time.Second),
-		"renew_interval_sec", int(protocol.LeaseRenewInterval/time.Second),
+		"lease_ttl_sec", int(protocol.Seconds(db.LeaseTTL())),
+		"renew_interval_sec", int(protocol.Seconds(protocol.LeaseRenewInterval)),
 		"note", "节点按每帧 lease.ack 的 expiresAt 自算本地 deadline，两侧用同一个数",
 	)
 
@@ -311,7 +306,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	}()
 	slog.Info("dispatch backpressure configured",
 		"event", "server.backpressure.configured",
-		"pending_max_age_sec", int(cfg.PendingMaxAge()/time.Second),
+		"pending_max_age_sec", int(protocol.Seconds(cfg.PendingMaxAge())),
 		"enabled", cfg.PendingMaxAge() > 0,
 		"note", "0 = 不启用；超阈时 POST /v1/namespaces/{ns}/events · POST /v1/hooks/{token} · POST …/sources/{name}/fire 返回 503+Retry-After，读端点不受影响",
 	)
@@ -321,8 +316,6 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		adminH := &adminHandler{db: db, svc: authSvc}
 		adminH.ServeHTTP(w, r)
 	})))
-
-	trustProxyHeaders = cfg.TrustProxy
 
 	{
 		perToken, perIP := cfg.hookRateLimits()
@@ -342,6 +335,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	sched := trigger.New(db, sources, slog.Default())
 	poller := source.NewPoller(db, sources, slog.Default())
 	sweeper := lease.NewSweeper(db, slog.Default())
+	sweeper.StatsInterval = cfg.StatsInterval()
 	app.sweeper = sweeper
 	app.hub = hub
 	sweeper.OnAbandoned(func(ctx context.Context, taskID string) {
@@ -379,7 +373,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		slog.Info("artifact spool configured",
 			"event", "server.artifact.spool.configured",
 			"path", spool.Root(),
-			"gc_interval_sec", int(cfg.ArtifactGCInterval()/time.Second),
+			"gc_interval_sec", int(protocol.Seconds(cfg.ArtifactGCInterval())),
 			"note", "副本 0700/0600；保留期 7 天由 store 的 retention_result_ttl_sec 决定（0 = 永久）",
 		)
 	}
@@ -391,6 +385,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		rl:      lims,
 		display: &nsDisplay{},
 	}
+	cliAuthH.throttle = deps.polls()
+	enrollH.throttle = deps.polls()
 	// 尾段日志快照的后台写者（#810 review）：读路径只入队，库写与关停收尾都在 app 上。
 	deps.LogTails = newLogTailWriter(db, slog.Default())
 	app.runBackgroundLoop(ctx, "log-tail", func(loopCtx context.Context) error {
@@ -658,7 +654,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	// 生产请求链的唯一装配点在 security.go 的 wrapHandler：安全头 → gzip → accessLog
 	// → 跨站校验（CSRF）→ mux。上面那段「gzip 必须在 accessLog 外侧」的约束在那里
 	// 仍然成立，安全头在最外层（否则 404/429/下载拿不到头）。#615
-	app.Handler = wrapHandler(mux, secureOrigin(cfg.RPOrigin))
+	app.Handler = wrapHandler(mux, secureOrigin(cfg.RPOrigin), cfg.TrustProxy)
 	return app
 }
 

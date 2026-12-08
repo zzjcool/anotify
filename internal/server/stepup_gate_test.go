@@ -67,7 +67,7 @@ func newStepUpGateEnv(t *testing.T) *stepUpGateEnv {
 
 	lims := newRateLimiters(Config{})
 	authH := &authHandler{svc: svc, db: db, rl: lims}
-	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: lims, svc: svc}
+	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: lims, svc: svc, throttle: newPollGuard(0)}
 	sessMW := svc.Sessions().Middleware
 	mux := http.NewServeMux()
 	mux.Handle("/v1/auth/passkeys/register", noStore(sessMW(http.HandlerFunc(authH.addPasskeyFinish))))

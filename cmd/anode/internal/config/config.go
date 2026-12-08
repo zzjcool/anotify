@@ -16,7 +16,6 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -301,12 +300,5 @@ func (c *Config) LocalLimits() protocol.Limits {
 			out.PerCapability[name] = v
 		}
 	}
-	return out
-}
-
-// SortedPassthrough 返回排好序的白名单拷贝（仅用于本机进程内诊断，不上报）。
-func (c *Config) SortedPassthrough() []string {
-	out := append([]string(nil), c.EnvPassthrough...)
-	sort.Strings(out)
 	return out
 }

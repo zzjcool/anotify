@@ -158,8 +158,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 		return stats, fmt.Errorf("run retention: artifact upload tickets: %w", uerr)
 	}
 
-	// playbook 回执**不在这里删**：它的保留期是产品决策，不走 TTL；事件清理顺手删回执
-	// = 删掉安装审计并让 installed_from 悬空（删除动作见 DeleteExpiredPlaybookInstalls）。
+	// playbook 回执**不在这里删**：保留期是产品决策，删除动作见 DeleteExpiredPlaybookInstalls。
 	return stats, nil
 }
 
@@ -360,23 +359,38 @@ func terminalPhaseIn() (string, []any) {
 
 // 生产语句的唯一来源：DELETE 与 EXPLAIN 断言（retention_purge_index_test.go）跑同一条候选集；
 // 三个 capability_id 引用列走 migration 13 的索引（#628）。
+// #954：部署行不是活引用 —— applied 行在回收前按 digest 转给同命名空间的 live 行，回收**之前**重装/复原
+// 不必重新 deploy 就保住派发资格（回收轮次先跑过就要重新 deploy，见 `docs/reports/issue-954-tombstone-gc.md` §4）；回执只在**未卸载**时保护它装出的行。
 func purgeDeletedCapabilitiesCandidateSQL() string {
 	return `SELECT c.id FROM capability_versions c WHERE c.deleted_at IS NOT NULL
  AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.capability_id=c.id)
  AND NOT EXISTS(SELECT 1 FROM task_attempts a WHERE a.capability_id=c.id)
  AND NOT EXISTS(SELECT 1 FROM task_artifact_manifests m WHERE m.capability_id=c.id)
- AND NOT EXISTS(SELECT 1 FROM deployments d WHERE d.capability_id=c.id)
- AND NOT EXISTS(SELECT 1 FROM playbook_installs p WHERE p.id=c.installed_from OR EXISTS(SELECT 1 FROM json_tree(p.receipt) j WHERE j.type='text' AND j.value=c.id))
+ AND NOT EXISTS(SELECT 1 FROM playbook_installs p WHERE p.id=c.installed_from AND p.uninstalled_at=0)
  ORDER BY c.deleted_at,c.id LIMIT ?`
 }
 
-// PurgeDeletedCapabilities 删除候选集（purgeDeletedCapabilitiesCandidateSQL）里已无活引用的不可变 tombstone id，不碰文件。
+const purgeHandOverDeploymentsSQL = `UPDATE OR IGNORE deployments
+   SET capability_id = (
+       SELECT live.id FROM capability_versions live
+        WHERE live.namespace_id = deployments.namespace_id
+          AND live.digest = deployments.digest
+          AND live.deleted_at IS NULL)
+ WHERE state = ? AND capability_id IN (`
+
+// PurgeDeletedCapabilities deletes immutable tombstone IDs whose candidate set
+// (purgeDeletedCapabilitiesCandidateSQL) has no live reference. It never touches files.
 func (d *DB) PurgeDeletedCapabilities(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
 	var retv0 int64
 	if err := d.writeTx(ctx, "purge deleted capabilities", func(ex txExec) error {
+		if _, err := ex.execContext(ctx,
+			purgeHandOverDeploymentsSQL+purgeDeletedCapabilitiesCandidateSQL()+`)`,
+			DeploymentApplied, limit); err != nil {
+			return fmt.Errorf("purge capability references: hand over deployments: %w", err)
+		}
 		res, err := ex.execContext(ctx,
 			`DELETE FROM capability_versions WHERE id IN (`+purgeDeletedCapabilitiesCandidateSQL()+`)`, limit)
 		if err != nil {

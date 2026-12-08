@@ -46,6 +46,8 @@ type Poller struct {
 	inflight map[string]struct{}
 	warned   map[string]struct{}
 
+	configFallbacks configFallbackLog
+
 	roundsMu sync.Mutex
 	draining bool
 	rounds   sync.WaitGroup
@@ -63,10 +65,6 @@ type Option func(*Poller)
 
 func WithClock(now func() time.Time) Option {
 	return func(r *Poller) { r.now = now }
-}
-
-func WithResolver(fn func(ctx context.Context, host string) ([]net.IP, error)) Option {
-	return func(r *Poller) { r.resolve = fn }
 }
 
 func NewPoller(db *store.DB, services *Service, log *slog.Logger, opts ...Option) *Poller {
@@ -189,7 +187,7 @@ func (r *Poller) claim(ctx context.Context, src *store.Source) (*pollLease, bool
 	if r.db == nil {
 		return nil, true
 	}
-	cfg := sourcespec.ParseConfig(sourcespec.KindPoll, src.Config)
+	cfg := r.configOf(src)
 	ttl := time.Duration(cfg.TimeoutMs)*time.Millisecond + pollLeaseMargin
 	now := r.now()
 	until := now.Add(ttl).Unix()
@@ -323,7 +321,7 @@ func (r *Poller) round(ctx context.Context, src *store.Source, lease *pollLease)
 // 一件事：不写 next_fire_at（排期不被手动触发重置，成功与失败都是）。
 func (r *Poller) roundOnce(ctx context.Context, src *store.Source, manual bool, lease *pollLease) (PollResult, error) {
 	started := r.now()
-	cfg := sourcespec.ParseConfig(sourcespec.KindPoll, src.Config)
+	cfg := r.configOf(src)
 	out := store.PollOutcome{PolledAt: started.Unix(), Cursor: src.PollCursor, KeepNextFire: manual}
 	res := PollResult{}
 	fetched, err := r.fetch(ctx, src, cfg)

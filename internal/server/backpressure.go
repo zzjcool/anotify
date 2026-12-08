@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"math"
 	"net/http"
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"github.com/zzjcool/anotify/internal/protocol"
 )
 
 // 本文件实现派发背压中间件（#228 / 契约 §1.2）。
@@ -169,8 +170,8 @@ func newBackpressureGuard(src pendingAgeSource, opts backpressureOptions) *backp
 	if opts.RetryAfter <= 0 {
 		opts.RetryAfter = defaultBackpressureRetryAfter
 	}
-	// 下限 1s：`int64(StuckAfter/time.Second)` 在 <1s 时会截断成 0，
-	// 于是「第二次超阈采样」就立刻满足 `engagedSecs >= 0` → 保护刚生效就 fail-open。
+	// 下限 1s：`protocol.Seconds(StuckAfter)` 在 StuckAfter<1s 时只剩 1s，
+	// 于是第二轮超阈采样就满足 `engagedSecs >= 1` → 保护刚生效就 fail-open。
 	// 生产上这个旋钮只能由代码设置（env 不暴露它），但别留一个「填错就静默失效」的口子。
 	if opts.StuckAfter < time.Second {
 		opts.StuckAfter = defaultBackpressureStuckAfter
@@ -218,8 +219,8 @@ func (g *backpressureGuard) Wrap(next http.Handler) http.Handler {
 	if g == nil || g.opts.MaxAge <= 0 {
 		return next
 	}
-	maxAgeSec := ceilSec(g.opts.MaxAge)
-	retryAfterSec := ceilSec(g.opts.RetryAfter)
+	maxAgeSec := protocol.Seconds(g.opts.MaxAge)
+	retryAfterSec := protocol.Seconds(g.opts.RetryAfter)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 一次 atomic 读：over && !stuck 的合成结果已经提前算好放在 rejecting 里。
 		if !g.rejecting.Load() {
@@ -257,7 +258,7 @@ func (g *backpressureGuard) sample(ctx context.Context) error {
 		if !errors.Is(err, context.Canceled) {
 			// 节流：超阈时采样档是 1s，DB 一直坏就是 1 条 WARN/秒。
 			nowUnix := g.now().Unix()
-			if nowUnix-g.lastSampleFailLogUnix.Load() >= int64(sampleFailedEvery/time.Second) {
+			if nowUnix-g.lastSampleFailLogUnix.Load() >= protocol.Seconds(sampleFailedEvery) {
 				g.lastSampleFailLogUnix.Store(nowUnix)
 				slog.Warn("backpressure sample failed",
 					"event", "server.backpressure.sample_failed",
@@ -284,6 +285,9 @@ func (g *backpressureGuard) sample(ctx context.Context) error {
 			age = 0
 		}
 	}
+	// @decision 观测值向下截断（"已经等了多少整秒"），只有配置/窗口才走 protocol.Seconds 向上取整：
+	// 混用会让 docs/reports/capacity-and-backpressure.md 里「pending_age_sec == max_pending_age_sec
+	// 却仍被拒（120.5s）」这条排障结论失效（#966）。
 	ageSec := int64(age / time.Second)
 	g.lastAgeSec.Store(ageSec)
 
@@ -319,33 +323,33 @@ func (g *backpressureGuard) sample(ctx context.Context) error {
 		slog.Warn("backpressure engaged",
 			"event", "server.backpressure.engaged",
 			"pending_age_sec", ageSec,
-			"max_pending_age_sec", ceilSec(g.opts.MaxAge),
+			"max_pending_age_sec", protocol.Seconds(g.opts.MaxAge),
 			"stuck_after", g.opts.StuckAfter.String(),
 			"hint", "新事件入口开始返回 503；已在库里的 pending 任务照常派发，读端点不受影响",
 		)
 	case isOver:
 		// 状态跃迁才打日志，但 engaged_secs 每轮都要推进（它会被 still/released 读）。
 		g.engagedSecs.Store(now.Unix() - g.engagedSinceUnix.Load())
-		stuck = g.engagedSecs.Load() >= int64(g.opts.StuckAfter/time.Second)
+		stuck = g.engagedSecs.Load() >= protocol.Seconds(g.opts.StuckAfter)
 		if stuck && !wasStuck {
 			// 走到这里 = 结构性坏掉，不是过载：孤儿 pending 任务让信号永不恢复。
 			// fail-open 是刻意的（「整站写不进来」比「队列继续涨」更糟），必须留痕。
 			slog.Error("backpressure stuck: fail-open, stop rejecting new events",
 				"event", "server.backpressure.stuck",
 				"pending_age_sec", ageSec,
-				"max_pending_age_sec", ceilSec(g.opts.MaxAge),
+				"max_pending_age_sec", protocol.Seconds(g.opts.MaxAge),
 				"stuck_after", g.opts.StuckAfter.String(),
 				"engaged_secs", g.engagedSecs.Load(),
 				"rejected_total", g.rejectedTotal.Load(),
 				"hint", "连续超阈超过安全阀窗口 → 已停止拒绝新事件。最可能的原因：库里存在永远派不出去的 pending 任务（能力升级后无人声明 / 节点下线后无人声明该能力 / 积压来源已消失但任务未收敛）。请先清理积压来源；继续拒绝会把整站写入钉死。",
 			)
 		}
-		if now.Unix()-g.lastStillLogUnix.Load() >= int64(stillEngagedEvery/time.Second) {
+		if now.Unix()-g.lastStillLogUnix.Load() >= protocol.Seconds(stillEngagedEvery) {
 			g.lastStillLogUnix.Store(now.Unix())
 			slog.Warn("backpressure still engaged",
 				"event", "server.backpressure.still_engaged",
 				"pending_age_sec", ageSec,
-				"max_pending_age_sec", ceilSec(g.opts.MaxAge),
+				"max_pending_age_sec", protocol.Seconds(g.opts.MaxAge),
 				"engaged_secs", g.engagedSecs.Load(),
 				"rejected_total", g.rejectedTotal.Load(),
 				"rejecting", g.rejecting.Load(),
@@ -381,16 +385,4 @@ func (g *backpressureGuard) nextInterval() time.Duration {
 		return d
 	}
 	return g.opts.FastEvery
-}
-
-// ceilSec 把时长换成整数秒，向上取整。
-//
-// 只用于**配置类**数值（阈值 / Retry-After）：配成 1500ms 时报 2 而不是 1，
-// 免得 body 里的 max_pending_age_sec 比真实阈值还小。
-// 观测类数值（pending_age_sec）走截断，语义是"已经等了多少整秒"。
-func ceilSec(d time.Duration) int64 {
-	if d <= 0 {
-		return 0
-	}
-	return int64(math.Ceil(d.Seconds()))
 }

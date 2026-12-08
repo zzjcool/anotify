@@ -22,7 +22,7 @@ func TestAccessLogSetsRequestIDResponseHeader(t *testing.T) {
 
 	h := accessLog(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-	}))
+	}), false)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/namespaces/alpha/capabilities", nil))
@@ -50,7 +50,7 @@ func TestAccessLogSetsRequestIDResponseHeader(t *testing.T) {
 	}
 
 	okRec := httptest.NewRecorder()
-	ok := accessLog(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	ok := accessLog(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), false)
 	ok.ServeHTTP(okRec, httptest.NewRequest(http.MethodGet, "/v1/namespaces/alpha/capabilities", nil))
 	if okRec.Header().Get("X-Request-Id") == "" {
 		t.Fatal("200 响应也必须带 X-Request-Id")
@@ -73,7 +73,7 @@ func TestMissingCookie401LogsDebugNotWarn(t *testing.T) {
 	t.Cleanup(func() { db.Close() })
 
 	h := accessLog(auth.NewSessionManager(db, time.Hour, false).Middleware(
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), false,
 	)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/namespaces/alpha/capabilities", nil))
