@@ -3,10 +3,10 @@ package server
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
+	"io"
+	"mime"
 	"net/http"
-
-	"github.com/zzjcool/anotify/internal/api"
+	"strings"
 )
 
 const (
@@ -17,30 +17,40 @@ const (
 var errBodyTooLarge = errStatus(http.StatusRequestEntityTooLarge, reasonBadRequest, "request body is too large")
 
 func readBody(r *http.Request, limit int64) ([]byte, error) {
-	raw, err := api.ReadBody(r, limit)
+	if r == nil || r.Body == nil {
+		return nil, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	_ = r.Body.Close()
 	if err != nil {
-		return nil, bodyReadError(err)
+		return nil, errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
+	}
+	if int64(len(raw)) > limit {
+		return nil, errBodyTooLarge
 	}
 	return raw, nil
 }
 
 func readJSONBody(r *http.Request, limit int64) ([]byte, error) {
-	raw, err := api.ReadJSONBody(r, limit)
-	if err != nil {
-		return nil, bodyReadError(err)
+	if r != nil && r.ContentLength < 0 {
+		raw, err := readBody(r, limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(bytes.TrimSpace(raw)) > 0 && !isJSONMediaType(r.Header.Get("Content-Type")) {
+			return nil, errUnsupportedMediaType
+		}
+		return raw, nil
 	}
-	return raw, nil
+	if r == nil || r.ContentLength == 0 || isJSONMediaType(r.Header.Get("Content-Type")) {
+		return readBody(r, limit)
+	}
+	return nil, errUnsupportedMediaType
 }
 
-func bodyReadError(err error) error {
-	switch {
-	case errors.Is(err, api.ErrBodyTooLarge):
-		return errBodyTooLarge
-	case errors.Is(err, api.ErrUnsupportedMediaType):
-		return errUnsupportedMediaType
-	default:
-		return errStatus(http.StatusBadRequest, reasonBadRequest, "cannot read request body")
-	}
+func isJSONMediaType(ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	return err == nil && strings.EqualFold(mt, "application/json")
 }
 
 type bodyJSONPreset struct {

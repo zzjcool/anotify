@@ -24,7 +24,7 @@ as_of: 2026-11-30 · area: edge · 门禁: `go test ./internal/protocol/... ./in
    返回即“每条会话的 detach 库写已落”（#948）。
 7. **panic 隔离与收尾归属分开判**：`go` 必须经 `logging.RunGuarded` 起 —— 那只是不崩进程，
    不等于有主；另外要能指出谁在 `WaitSessions` / `WaitBackground` 里等它。已知未收尾：
-   `ws.config_nudge`（`internal/ws/config_notify.go:60`，只读库 + 发帧，后果可接受）；`sessionGate` 是计数闸门，不起 goroutine。
+   `ws.config_nudge`（`internal/ws/config_notify.go:55`，per-node 在飞闸门 + 只读库 + 发帧，后果可接受；#952 起一个节点一条，互不阻塞）；`sessionGate` 是计数闸门，不起 goroutine。
 
 ## 4. 门禁
 

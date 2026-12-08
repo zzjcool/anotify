@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zzjcool/anotify/internal/api"
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/lease"
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -419,15 +418,6 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		})
 	}
 
-	eventH := api.NewEventHandler(sources, keys)
-	eventH.ResolveNamespace = func(ctx context.Context, userID, raw string) (string, error) {
-		ns, err := resolveNamespaceForUser(ctx, db, userID, raw)
-		if err != nil {
-			return "", err
-		}
-		return ns.ID, nil
-	}
-
 	app.runBackgroundLoop(ctx, "dispatch", func(loopCtx context.Context) error {
 		hub.RunDispatchLoop(loopCtx, 250*time.Millisecond)
 		return nil
@@ -495,6 +485,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	newNamespaceAPI(deps).register(mux)
 	newTaskAPI(deps).register(mux)
 	newSecretAPI(deps).register(mux)
+	newEventIngestAPI(deps, keys).register(mux)
 	// 保留域读模型（§8.4）：stats / orphans / deployments。不是资源，也不套信封。
 	newRetainedReadAPI(deps).register(mux)
 	// Node 域多一步注入：它是升级源（agent 二进制）的消费方。
@@ -533,13 +524,6 @@ func NewApp(ctx context.Context, cfg Config) *App {
 
 	// 任务决策端点（#522）：能力没有会话、只有 lease.grant 的一次性凭据，故挂在资源域之外。
 	mux.Handle("POST "+protocol.DecisionPatternPath, noStore(newTaskDecisionHandler(db, slog.Default())))
-
-	// --- 事件投递入口（Bearer key + 背压）---
-	//
-	// doc：api-conventions §8.1。事件**列表**（GET 同一路径）与 traces / console events
-	// 由任务资源域注册（resource_task.go 的 newTaskAPI）：那是读模型，走会话，与本入口
-	// 的两套鉴权互不干扰。
-	mux.Handle("POST /v1/namespaces/{namespace}/events", noStore(bp.Wrap(eventH)))
 
 	// --- 管理后台（/v1/admin/*，需登录会话 + 超管权限） ---
 	mux.Handle("/v1/admin/", noStore(adminMW))

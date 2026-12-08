@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/zzjcool/anotify/internal/api"
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/store"
@@ -25,7 +24,7 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
-const internalErrMsg = api.InternalErrorMessage
+const internalErrMsg = "服务内部错误，请带上 requestId 联系管理员" // #624：库层原文只进日志
 const requestIDHeader = logging.RequestIDHeader
 
 func logInternal(w http.ResponseWriter, err error) {

@@ -398,7 +398,7 @@ func (a *sourceAPI) fire(w http.ResponseWriter, r *http.Request) {
 	}
 	receipt, err := a.d.Sources.Fire(r.Context(), ns, srcPathName(r), srcPayloadBytes(body.Payload))
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, srcReceiptDocOf(receipt))
@@ -415,7 +415,7 @@ func (a *sourceAPI) poll(w http.ResponseWriter, r *http.Request) {
 	}
 	src, err := a.d.DB.GetSourceByName(r.Context(), ns, srcPathName(r))
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	if src.Kind != sourcespec.KindPoll {
@@ -435,13 +435,18 @@ func (a *sourceAPI) poll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, srcPollResultDocOf(res))
 }
 
-// writePollError：在飞是 409（重试有意义），本轮失败是 502 且**只回分类码**（#620）——
+// writePollError：在飞是 409（重试有意义），在飞表满是 503（系统过载，稍后重试），本轮失败是 502 且**只回分类码**（#620）——
 // err.Error() 里有目标地址与连接层细节，原样回给调用方等于一个内网端口/协议探针；
 // 原文只进 slog 与该源的 status.lastError。
 func (a *sourceAPI) writePollError(w http.ResponseWriter, err error) {
 	if errors.Is(err, source.ErrPollInFlight) {
 		writeStatus(w, http.StatusConflict, reasonPollInProgress,
 			"this source already has a poll round in flight", nil)
+		return
+	}
+	if errors.Is(err, source.ErrPollOverloaded) {
+		writeStatus(w, http.StatusServiceUnavailable, reasonPollOverloaded,
+			"the poll in-flight table is full; retry later", nil)
 		return
 	}
 	code := string(source.PollErrorCodeOf(err))
@@ -535,7 +540,7 @@ func (a *sourceAPI) previewSaved(w http.ResponseWriter, r *http.Request) {
 	}
 	preview, err := a.d.Sources.Preview(r.Context(), ns, srcPathName(r), body.Type, srcPayloadBytes(body.Payload))
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, srcPreviewDocOf(preview))
@@ -596,7 +601,7 @@ func (a *sourceAPI) previewInline(w http.ResponseWriter, r *http.Request) {
 	}
 	preview, err := a.d.Sources.PreviewSource(r.Context(), draft, body.Type, srcPayloadBytes(body.Payload))
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, srcPreviewDocOf(preview))
@@ -634,7 +639,7 @@ func (a *sourceAPI) hook(w http.ResponseWriter, r *http.Request) {
 	// token 先定源：不存在 / 已停用 → 404，且**不读** body（#622：伪造 token 不该换来 4 MiB 缓冲）。
 	src, err := a.d.Sources.LookupHook(r.Context(), token)
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	// 定位到源之后才读原始字节：签名就是它；上限按该源配置（缺省 4 MiB，只能调小）。
@@ -673,7 +678,7 @@ func (a *sourceAPI) hook(w http.ResponseWriter, r *http.Request) {
 	// 避免「验的是 A 的 secret、写的是 B 的源」这类缝。
 	receipt, err := a.d.Sources.HookSourceConfig(r.Context(), src, cfg, body)
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, srcReceiptDocOf(receipt))
@@ -705,7 +710,7 @@ func (a *sourceAPI) pollerReady(w http.ResponseWriter) bool {
 //
 // 不在这里写日志：accessLog 已经记了状态码与路径；把 err.Error() 再写一遍只会让
 // 「某个错误文本里恰好带了请求内容」变成一条难以追回的凭据泄漏路径。
-func (a *sourceAPI) writeSourceError(w http.ResponseWriter, err error) {
+func writeSourceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, source.ErrSourceDisabled):
 		writeStatus(w, http.StatusNotFound, reasonNotFound, "source not found", nil)
@@ -1027,11 +1032,12 @@ type srcReceiptDoc struct {
 	Pruned    []route.Prune    `json:"pruned"`
 }
 
-// source 域的动作语义词（#555）：与 api 里 Status409 的 description 逐字对应；502 的 reason 是分类码（#620）。
+// source 域的动作语义词（#555）：与 api 里 Status409 / Status503 的 description 逐字对应；502 的 reason 是分类码（#620）。
 const (
 	reasonNotPollSource  = "not_poll_source"
 	reasonPollInProgress = "poll_in_progress"
 	reasonSourceDisabled = "source_disabled"
+	reasonPollOverloaded = "poll_overloaded"
 )
 
 // srcPollResultDoc 是「立即拉取一次」的回执：只述这一轮发生了什么，不是资源信封。
