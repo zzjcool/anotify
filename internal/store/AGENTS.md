@@ -6,9 +6,11 @@ as_of: 2026-11-16 · area: store · 门禁: `go test ./internal/store/... -count
 
 - **负责**：SQLite 访问（事实的唯一落地）、`schema.sql` + 迁移、ID 铸造、keyset 分页、统计/保留期查询。
 - **不负责**：HTTP/WS/装配（`internal/server`、`internal/ws`）、执行（`cmd/anode`）。
-- **依赖白名单**：只允许 import 叶子纯逻辑包 —— `protocol` / `artifact` / `sourcespec` / `playbook` /
-  `route` / `source`。**不得** import `server` / `ws` / `lease` / `auth` / `api`
-  （分层倒挂 + import 循环）。
+- **依赖白名单**：只允许 import 叶子纯逻辑包 —— `artifact` / `playbook` / `protocol` / `sourcespec`。
+  真源是 `.anotify/modules.json` 的 store `importAllow` / `importDeny`（`imports_test.go` 与之对账，
+  覆盖非测试 import）：白名单外的一切本项目包都在 `importDeny` 里。`server` / `ws` / `lease` /
+  `auth` / `api` 是分层倒挂；`route` / `source` 反过来 import store，进白名单必然成环（#949 删了它们）。
+  `store_test` 外部测试包同时引 route/source 合法（`bench_test.go` 文件头）。
 
 ## 2. 改之前必读
 
