@@ -2,6 +2,7 @@ package emitgw
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -251,5 +252,22 @@ func TestEmitRejectsNonPost(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("非 POST 必须 405：%d", resp.StatusCode)
+	}
+}
+
+func TestEmitInFlightCapRejectsWithUnreachable(t *testing.T) {
+	gw, _, srv := newTestGateway(t)
+	for i := 0; i < MaxInflight; i++ {
+		if !gw.inflight.TryAcquire(fmt.Sprintf("req-fill-%d", i), &waiter{taskID: "t1", attempt: 1, ch: make(chan *protocol.TaskEmitAckFrame, 1)}) {
+			t.Fatalf("第 %d 条在 %d 上限内必须抢得到", i, MaxInflight)
+		}
+	}
+	resp, body := postEmit(t, srv, "tok-1", `{"to":"fixer"}`)
+	if resp.StatusCode != http.StatusServiceUnavailable || body["error"] != protocol.ReasonEmitUnreachable {
+		t.Fatalf("超限必须 emit_unreachable 503（结果未知，不是确定失败）：%d %v", resp.StatusCode, body)
+	}
+	gw.Close()
+	if gw.Inflight() != 0 {
+		t.Fatalf("Close 后等待表必须清空：%d", gw.Inflight())
 	}
 }

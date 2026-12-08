@@ -58,7 +58,7 @@ func newEventIngressFixture(t *testing.T) *eventIngressFixture {
 	t.Helper()
 	ctx := context.Background()
 
-	db, err := store.Open(":memory:")
+	db, err := store.Open(t.TempDir() + "/event-ingress.db")
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}

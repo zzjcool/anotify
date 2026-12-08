@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/zzjcool/anotify/internal/inflight"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/store"
@@ -34,6 +35,7 @@ var (
 	ErrLogsTimeout = errors.New("ws: 等待日志回包超时")
 	// ErrLogsCorrelation 表示回包的 requestId/taskId/attempt 与请求不匹配。
 	ErrLogsCorrelation = errors.New("ws: 日志回包与请求不匹配")
+	ErrLogsBusy        = errors.New("ws: 在飞日志请求已达上限")
 	// ErrSessionClosed 表示连接已经关闭（写失败的直接原因）。
 	ErrSessionClosed = errors.New("ws: 会话已关闭")
 	// ErrSendCanceled 表示调用方在写帧**之前**就已取消/超时：帧没写出去，会话本身
@@ -107,6 +109,11 @@ type logRequest struct {
 	ch      chan logResponse
 }
 
+const (
+	maxPendingLogRequests = 128
+	logRequestTTL         = 2 * time.Minute
+)
+
 type Hub struct {
 	db     *store.DB
 	router *route.Router
@@ -121,12 +128,12 @@ type Hub struct {
 
 	mu       sync.Mutex
 	sessions map[string]*Session // nodeID → session（同一节点只保留最新连接）
-	logs     map[string]*logRequest
+	logs     *inflight.Table[string, *logRequest]
 
 	// config.changed 兜底补推的 per-node 节流时刻 / 单轮闸门（config_notify.go）。
-	cfgNudgeMu   sync.Mutex
-	cfgNudgeAt   map[string]time.Time
-	cfgNudgeBusy sync.Mutex
+	cfgNudgeMu sync.Mutex
+	cfgNudgeAt map[string]time.Time
+	cfgNudges  *inflight.Table[string, struct{}]
 
 	steer      slotSteer       // 「这台节点刚说过这个能力没槽」的调度建议（#681，见 steer.go）
 	dispatched staleDispatches // 刚派出去的候选（#739，见 stale_dispatch.go）
@@ -150,13 +157,23 @@ func NewHub(db *store.DB, router *route.Router, opts ...Option) *Hub {
 		writeTimeout:      10 * time.Second,
 		upgradeStuckAfter: 60 * time.Second,
 		sessions:          map[string]*Session{},
-		logs:              map[string]*logRequest{},
 		gate:              sessionGate{done: make(chan struct{})},
 		liveConns:         map[*websocket.Conn]struct{}{},
 	}
 	for _, opt := range opts {
 		opt(h)
 	}
+	h.logs = inflight.New[string, *logRequest](
+		inflight.WithName("ws.logs"),
+		inflight.WithMax(maxPendingLogRequests),
+		inflight.WithTTL(logRequestTTL),
+		inflight.WithLogger(h.log),
+	)
+	h.cfgNudges = inflight.New[string, struct{}](
+		inflight.WithName("ws.config_nudge"),
+		inflight.WithTTL(logRequestTTL),
+		inflight.WithLogger(h.log),
+	)
 	return h
 }
 
@@ -985,16 +1002,10 @@ func (h *Hub) RequestLogs(ctx context.Context, namespaceID, taskID string, attem
 		taskID: taskID, attempt: attempt, nodeID: historical.NodeID,
 		ch: make(chan logResponse, 1),
 	}
-	h.mu.Lock()
-	h.logs[requestID] = waiter
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		if h.logs[requestID] == waiter {
-			delete(h.logs, requestID)
-		}
-		h.mu.Unlock()
-	}()
+	if !h.logs.TryAcquire(requestID, waiter) {
+		return nil, ErrLogsBusy
+	}
+	defer h.logs.Release(requestID)
 	if err := sess.Send(ctx, &protocol.LogsRequestFrame{
 		Type: protocol.FrameLogsRequest, TaskID: taskID, RequestID: requestID, Attempt: attempt,
 		TailLines: tailLines, SinceSeconds: sinceSeconds, AfterSequence: afterSequence,
@@ -1033,13 +1044,8 @@ func (h *Hub) RequestLogs(ctx context.Context, namespaceID, taskID string, attem
 // 读循环上阻塞一个 send。配对失败（requestId/taskId/attempt）交付一个明确错误，
 // 不把 A 的日志安到 B 头上。
 func (h *Hub) deliverLogs(sess *Session, frame *protocol.LogsResponseFrame) {
-	h.mu.Lock()
-	waiter := h.logs[frame.RequestID]
-	if waiter != nil {
-		delete(h.logs, frame.RequestID)
-	}
-	h.mu.Unlock()
-	if waiter == nil {
+	waiter, ok := h.logs.Take(frame.RequestID)
+	if !ok {
 		h.log.Warn("logs response without request", "request_id", frame.RequestID, "task_id", frame.TaskID)
 		return
 	}
@@ -1071,17 +1077,10 @@ func (h *Hub) deliverLogsOnce(waiter *logRequest, res logResponse) {
 
 // wakeLogsForNode 在会话断开时唤醒该节点所有在飞的日志请求（真实错误，不是等超时）。
 func (h *Hub) wakeLogsForNode(nodeID string, err error) {
-	h.mu.Lock()
-	waiters := make([]*logRequest, 0)
-	for requestID, waiter := range h.logs {
-		if waiter.nodeID != nodeID {
-			continue
-		}
-		delete(h.logs, requestID)
-		waiters = append(waiters, waiter)
-	}
-	h.mu.Unlock()
-	for _, waiter := range waiters {
+	pending := h.logs.TakeWhere(func(_ string, waiter *logRequest) bool {
+		return waiter.nodeID == nodeID
+	})
+	for _, waiter := range pending {
 		h.deliverLogsOnce(waiter, logResponse{err: err})
 	}
 }
