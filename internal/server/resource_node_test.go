@@ -25,14 +25,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
 	"github.com/zzjcool/anotify/internal/ws"
 )
@@ -53,41 +51,21 @@ type nodeTestEnv struct {
 // newNodeTestEnv 建库 / 用户 / 命名空间 + 挂好路由。
 func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "anotify.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return newNodeTestEnvOnDB(t, db)
+	return newNodeTestEnvOnDB(t, nil)
 }
 
 func newNodeTestEnvOnDB(t *testing.T, db *store.DB) *nodeTestEnv {
 	t.Helper()
-	if err := db.CreateUser(&store.User{ID: nodeTestUserID, Username: "node-tester", CreatedAt: store.Now()}); err != nil {
-		t.Fatalf("create user: %v", err)
-	}
-	ns, err := db.CreateNamespace(context.Background(), "default", "默认")
-	if err != nil {
-		t.Fatalf("create namespace: %v", err)
-	}
-
-	deps := &serverDeps{
-		DB:  db,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Now: func() int64 { return store.Now() * 1000 },
-		// 会话中间件在真实部署里是「Cookie → userID」。这里直接注入已登录身份：
-		// 本文件的验收点是资源语义，「路由确实被 session 包裹」由
-		// TestNodeResourceRoutesAreSessionWrapped 单独证明。
-		Session: func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				next.ServeHTTP(w, r.WithContext(auth.WithUserID(r.Context(), nodeTestUserID)))
-			})
+	env := newResourceEnv(t, resourceEnvOpts{
+		DB: db,
+		User: &store.User{
+			ID: nodeTestUserID, Username: "node-tester", CreatedAt: store.Now(),
 		},
-	}
-	api := newNodeAPI(deps)
-	mux := http.NewServeMux()
-	api.register(mux)
-	return &nodeTestEnv{t: t, db: db, mux: mux, api: api, deps: deps, ns: ns}
+		Session: stubUserSession(nodeTestUserID),
+	})
+	api := newNodeAPI(env.Deps)
+	api.register(env.Mux)
+	return &nodeTestEnv{t: t, db: env.DB, mux: env.Mux, api: api, deps: env.Deps, ns: env.NS}
 }
 
 // do 发一个请求（body 为 string 时按原样发送，便于构造坏 JSON）。
