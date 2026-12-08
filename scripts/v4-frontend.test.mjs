@@ -9507,3 +9507,267 @@ test("#1057 palette: 命令集来自侧栏 NAV + 本页动作，过滤与标识�
 	all.find((cmd) => cmd.id === "page:create").run();
 	assert.equal(createdClicks, 1, "执行「新建源」点的是页面自己的新建按钮");
 });
+
+function focusRowsDom() {
+	const doc = {
+		documentElement: fakeNode("html"),
+		body: fakeNode("body"),
+		activeElement: null,
+		createElement: (tag) => hook(fakeNode(tag)),
+		createElementNS: (_ns, tag) => hook(fakeNode(tag)),
+		createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
+		getElementById: () => null,
+		querySelector: () => null,
+		querySelectorAll: () => [],
+		addEventListener() {},
+		removeEventListener() {},
+		dispatchEvent: () => true,
+	};
+	const hook = (node) => {
+		node.focus = () => {
+			doc.activeElement = node;
+		};
+		return node;
+	};
+	const matches = (node, selector) => {
+		const one = (raw) => {
+			const sel = String(raw).trim();
+			if (!sel) return false;
+			const attr = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(sel);
+			if (attr) {
+				const value = node.getAttribute(attr[1]);
+				if (value == null) return false;
+				return attr[2] === undefined || value === attr[2];
+			}
+			const typed = /^([a-z0-9]+)(.*)$/.exec(sel);
+			if (!typed) return false;
+			if (String(node.tagName).toLowerCase() !== typed[1]) return false;
+			const rest = typed[2];
+			if (!rest) return true;
+			if (rest === ":not([disabled])") return !node.disabled;
+			if (rest === "[href]") return node.getAttribute("href") != null;
+			if (rest === ':not([contenteditable="false"])') return true;
+			if (rest === ':not([tabindex="-1"])') return node.getAttribute("tabindex") !== "-1";
+			return false;
+		};
+		return String(selector).split(",").some(one);
+	};
+	const descendants = (root) => {
+		const out = [];
+		const walk = (node) => {
+			for (const child of node.children) {
+				out.push(child);
+				walk(child);
+			}
+		};
+		walk(root);
+		return out;
+	};
+	const wire = (node) => {
+		node.parentElement = node.parentElement || null;
+		node.querySelectorAll = (sel) => descendants(node).filter((child) => matches(child, sel));
+		node.querySelector = (sel) => descendants(node).find((child) => matches(child, sel)) || null;
+		node.contains = (other) => {
+			let cur = other;
+			while (cur) {
+				if (cur === node) return true;
+				cur = cur.parentElement || null;
+			}
+			return false;
+		};
+		return node;
+	};
+	const make = (tag, attrs = {}) => {
+		const node = doc.createElement(tag);
+		for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+		return wire(node);
+	};
+	const adopt = (parent) => {
+		for (const child of parent.children) child.parentElement = parent;
+	};
+	const list = make("div", { id: "list" });
+	const rows = [];
+	const addRow = (name) => {
+		const row = make("div", { "data-name": name });
+		const title = make("a", { href: "#row-" + name });
+		const edit = make("button", { "data-act": "edit" });
+		const del = make("button", { "data-act": "delete" });
+		row.append(title, edit, del);
+		adopt(row);
+		list.append(row);
+		adopt(list);
+		rows.push(row);
+		return { row, title, edit, del };
+	};
+	const clear = () => {
+		list.replaceChildren();
+		rows.length = 0;
+	};
+	return { doc, list, rows, addRow, clear };
+}
+
+test("#1059 ⋯ 菜单：键盘打开聚焦首项、方向键/Home/End 循环、Esc 回到触发器，只读项不进环", () => {
+	const dom = focusRowsDom();
+	const { A } = loadAnotify({ document: dom.doc });
+	let ran = 0;
+	const wrap = A.actionMenu([
+		{ label: "版本", value: "rv-7", info: true },
+		{ label: "试运行", act: "dry", run() {} },
+		{ label: "删除", act: "delete", danger: true, run() { ran += 1; } },
+	]);
+	const trigger = wrap.children[0];
+	const menu = wrap.children[1];
+	const info = menu.children[0];
+	const dry = menu.children[1];
+	const del = menu.children[2];
+	const key = (target, k) => {
+		let prevented = false;
+		let stopped = false;
+		menu.onkeydown({
+			key: k,
+			target,
+			preventDefault() { prevented = true; },
+			stopPropagation() { stopped = true; },
+		});
+		return { prevented, stopped };
+	};
+
+	assert.equal(info.getAttribute("role"), "menuitem", "只读信息项仍是菜单项");
+	assert.equal(info.getAttribute("aria-disabled"), "true", "只读信息项标成 disabled");
+	assert.equal(info.disabled, true, "只读信息项不可聚焦、不可点");
+	assert.equal(info.children[1].getAttribute("class"), "act-item-hint mono", "版本令牌用 mono 提示样式，与 sources 的本地副本同形");
+
+	dom.doc.activeElement = trigger;
+	trigger.onclick({ detail: 0 });
+	assert.equal(trigger.getAttribute("aria-expanded"), "true");
+	assert.equal(dom.doc.activeElement, dry, "键盘打开（detail 0）焦点落在第一个可执行项，跳过只读项");
+
+	assert.deepEqual(key(dry, "ArrowDown"), { prevented: true, stopped: true }, "ArrowDown 被菜单吃掉，不冒泡到页面");
+	assert.equal(dom.doc.activeElement, del, "ArrowDown 走到下一项");
+	assert.equal(key(del, "ArrowDown").prevented, true);
+	assert.equal(dom.doc.activeElement, dry, "末项再按 ArrowDown 回到首项（循环）");
+	assert.equal(key(dry, "ArrowUp").prevented, true);
+	assert.equal(dom.doc.activeElement, del, "首项 ArrowUp 循环到末项");
+	assert.equal(key(del, "Home").prevented, true);
+	assert.equal(dom.doc.activeElement, dry, "Home 回到首项");
+	assert.equal(key(dry, "End").prevented, true);
+	assert.equal(dom.doc.activeElement, del, "End 到末项");
+	assert.equal(key(del, "a").prevented, false, "无关按键不拦");
+	assert.equal(dom.doc.activeElement, del);
+
+	assert.equal(key(del, "Escape").prevented, true);
+	assert.equal(menu.classList.contains("hidden"), true, "Esc 收起菜单");
+	assert.equal(trigger.getAttribute("aria-expanded"), "false");
+	assert.equal(dom.doc.activeElement, trigger, "Esc 把焦点还给触发器");
+
+	const other = dom.addRow("src-x");
+	dom.doc.activeElement = other.edit;
+	trigger.onclick({ detail: 1 });
+	assert.equal(dom.doc.activeElement, other.edit, "鼠标打开（detail 1）不抢焦点（点了就点，别把人拽走）");
+	del.onclick();
+	assert.equal(ran, 1, "点条目执行动作");
+	assert.equal(menu.classList.contains("hidden"), true, "点完收菜单");
+});
+
+test("#1059 A.focusAfterRender：重渲染后按 行键 + 动作名 找回焦点，删行给下一行，空列表给容器", () => {
+	const dom = focusRowsDom();
+	const { A } = loadAnotify({ document: dom.doc });
+	assert.equal(typeof A.focusAfterRender, "function", "focusAfterRender 是共享 helper（页面不再各写一份）");
+
+	const a = dom.addRow("src-a");
+	const b = dom.addRow("src-b");
+	dom.doc.activeElement = b.edit;
+	const restore = A.focusAfterRender(dom.list);
+
+	dom.clear();
+	const a2 = dom.addRow("src-a");
+	const b2 = dom.addRow("src-b");
+	assert.equal(restore(), true, "同一行还在：真的回收了焦点");
+	assert.equal(dom.doc.activeElement, b2.edit, "回到同一行的同一个动作（data-name + data-act）");
+
+	dom.doc.activeElement = b2.edit;
+	const drop = A.focusAfterRender(dom.list);
+	dom.clear();
+	const only = dom.addRow("src-a");
+	assert.equal(drop(), true);
+	assert.equal(dom.doc.activeElement, only.title, "同一行消失：焦点给下一行（这里是剩下的最后一行）的首个可聚焦元素");
+	assert.equal(only.title.getAttribute("data-act"), null);
+
+	dom.doc.activeElement = only.edit;
+	const empty = A.focusAfterRender(dom.list);
+	dom.clear();
+	assert.equal(empty(), true);
+	assert.equal(dom.list.getAttribute("tabindex"), "-1", "没有行了：列表容器自己接住焦点");
+	assert.equal(dom.doc.activeElement, dom.list);
+
+	const again = dom.addRow("src-a");
+	dom.doc.activeElement = dom.doc.body;
+	assert.equal(A.focusAfterRender(dom.list)(), false, "焦点本来就不在列表里：不插手");
+	const menuItem = dom.addRow("src-a").del;
+	dom.doc.activeElement = dom.doc.body;
+	const fromOrigin = A.focusAfterRender(dom.list, menuItem);
+	dom.clear();
+	const rebuilt = dom.addRow("src-a");
+	assert.equal(fromOrigin(), true, "显式给 origin（菜单项在收起后已经失焦）也能找回它所在的行");
+	assert.equal(dom.doc.activeElement, rebuilt.del, "按 origin 的 data-act 落回同一行的同一动作");
+	assert.ok(again);
+});
+
+test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动刷新、关闭恢复、刷新不留旧数据", async () => {
+	const run = traceStartup({ graphs: true, readyState: "loading" });
+	await run.settle();
+	run.sandbox.document.visibilityState = "visible";
+	await run.fireDomReady();
+	await run.settle();
+	assert.equal(run.get("trace-auto").hidden, false, "有活跃任务时自动刷新是开着的");
+
+	const host = run.get("trace-graph");
+	host._graph._debug.attemptRows = () => [
+		{ index: 1, taskId: "tsk_mock_1", phase: "failed", node: "anode-1", dur: "1.2s" },
+		{ index: 2, taskId: "tsk_mock_2", phase: "succeeded", node: "anode-1", dur: "0.8s" },
+	];
+	host._mountSpec.onToggleAttempts("deploy@1");
+
+	const backdrop = run.sandbox.document.body.children.find((n) => n && n.getAttribute("id") === "trace-attempts");
+	assert.ok(backdrop, "弹层真的挂进 body（不在 #page-main 里，避免 .reveal 的 transform 造包含块）");
+	assert.equal(backdrop.classList.contains("modal-backdrop"), true, "用的是共享 .modal-backdrop，不是自建壳");
+	assert.equal(backdrop.classList.contains("hidden"), false, "打开后不再是 hidden");
+	assert.equal(run.A.topOpenModal(), backdrop, "共享弹层栈认得它（Esc / Tab 环 / inert 都生效）");
+	assert.equal(backdrop.getAttribute("aria-modal"), "true");
+	assert.equal(run.nodes.get("trace-attempts-title").textContent, "deploy@1", "标题是能力名");
+	assert.equal(run.nodes.get("trace-attempts-sub").textContent, "2 次尝试");
+	assert.equal(run.nodes.get("trace-attempts-list").children.length, 2, "两次尝试各一行");
+	assert.equal(run.get("trace-auto").hidden, true, "弹层打开时自动刷新停下（不会把旧数据重新画一遍）");
+
+	const close = b2Find(backdrop, (n) => n.className === "modal-close")[0];
+	assert.ok(close, "弹层有关闭按钮");
+	await close.fire("click");
+	assert.equal(backdrop.classList.contains("is-closing"), true, "关闭走 openModal 的退场态");
+	assert.equal(run.A.topOpenModal(), null, "关掉后共享弹层栈里不再留着它（自动刷新不会被一条已关的弹层挡住）");
+	assert.equal(run.get("trace-auto").hidden, false, "关掉后自动刷新恢复");
+	host._mountSpec.onToggleAttempts("deploy@2");
+	assert.notEqual(
+		run.nodes.get("trace-attempts"),
+		backdrop,
+		"关闭时清掉单例引用：下次打开重新懒建（body 上不留隐藏残骸）",
+	);
+	assert.equal(run.nodes.get("trace-attempts-sub").textContent, "2 次尝试", "新弹层用的是新一次的数据");
+
+	for (const task of run.Mock.state.tasks) task.phase = "succeeded";
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+
+	const trace = readFileSync(path.join(ROOT, "web-src/pages/trace.html"), "utf8");
+	assert.match(trace, /A\.openModal\(modal\.backdrop\)/, "打开走 A.openModal");
+	assert.match(trace, /backdrop\.remove\(\)/, "关闭后真的从 DOM 摘掉（e2e 等 .modal-panel detached，不能只加 .hidden）");
+	assert.match(trace, /attemptsModal = null/, "摘掉后清掉单例引用，下次重新懒建");
+	assert.match(trace, /A\.closeModal\(backdrop\)/, "关闭走 A.closeModal");
+	assert.match(trace, /if \(attemptsModal\) return attemptsModal/, "弹层只建一次（懒建单例：body 上不会堆一排隐藏弹层）");
+	assert.doesNotMatch(trace, /removeEventListener\("keydown", onKey\)/, "不再自挂 document keydown（Esc 归共享弹层栈）");
+	assert.match(trace, /A\.topOpenModal\(\)/, "自动刷新前先问共享弹层栈");
+	assert.match(
+		trace,
+		/document\.querySelector\("\.modal-backdrop:not\(\.hidden\)"\)/,
+		"#1058 的 Esc 返回只在真打开弹层时让路（隐藏的弹层不算）",
+	);
+});

@@ -417,6 +417,49 @@
       if (note) row.append(el("p", { class: "tr-meta" }, el("span", { "data-raw-content": "", text: note })));
       return row;
     }
+    let attemptsModal = null;
+    function attemptsShell() {
+      if (attemptsModal) return attemptsModal;
+      const title = el("h2", { class: "modal-title", id: "trace-attempts-title" });
+      const sub = el("p", { class: "modal-sub", id: "trace-attempts-sub" });
+      const list = el("div", { class: "grid gap-2", id: "trace-attempts-list" });
+      const closeBtn = el("button", { type: "button", class: "modal-close", "aria-label": t("common.close", "关闭") }, "×");
+      const panel = el("div", { class: "modal-panel" },
+        el("div", { class: "modal-head" }, el("div", { class: "modal-title-wrap" }, title, sub), closeBtn),
+        el("div", { class: "modal-body" }, list),
+      );
+      const backdrop = el("div", { id: "trace-attempts", class: "modal-backdrop hidden", role: "dialog", "aria-modal": "true", "aria-labelledby": "trace-attempts-title", "aria-describedby": "trace-attempts-sub" }, panel);
+      closeBtn.addEventListener("click", () => closeAttempts());
+      backdrop.addEventListener("click", (event) => { if (event.target === backdrop) closeAttempts(); });
+      backdrop.addEventListener("modal:dismiss", (event) => { event.preventDefault(); closeAttempts(); });
+      document.body.append(backdrop);
+      attemptsModal = { backdrop, title, sub, list };
+      return attemptsModal;
+    }
+    function closeAttempts() {
+      if (!attemptsModal) return;
+      const { backdrop } = attemptsModal;
+      A.closeModal(backdrop);
+      backdrop.remove();
+      attemptsModal = null;
+      scheduleAutoRefresh();
+    }
+    function attemptRow(r) {
+      const ok = r.phase === "succeeded";
+      return el("a", { class: "tr-fact-row", href: taskLink(r.taskId), "data-attempt": r.taskId },
+        el("span", { class: "tr-id", text: t("trace.attempt_n", "第 {n} 次尝试").replace("{n}", String(r.index)) }),
+        el("span", { class: "tr-meta", text: [r.dur, r.node].filter(Boolean).join(" · ") }),
+        el("span", { class: "badge " + (ok ? "badge-success" : "badge-error"), text: t("message.v4.phase." + r.phase, r.phase) }),
+      );
+    }
+    function showAttempts(cap, rows) {
+      const modal = attemptsShell();
+      modal.title.textContent = cap;
+      modal.sub.textContent = t("trace.attempts_n", "{n} 次尝试").replace("{n}", String(rows.length));
+      modal.list.replaceChildren(...rows.map(attemptRow));
+      stopAutoRefresh();
+      A.openModal(modal.backdrop);
+    }
     function render(doc, graphs, baseGraph) {
       if (graph?.destroy) graph.destroy();
       graph = null;
@@ -441,32 +484,6 @@
       // #375：剪枝/失败原因上移到事件事实之前（它回答的是「哪一步没走 / 为什么」），
       // 事件原始的 JSON 事实放后面并默认收起。
       content.append(flow, ...(relatedCard ? [relatedCard] : []), tasks.card, pruned.card, events.card);
-      function showAttempts(cap, rows) {
-        const list = el("div", { class: "grid gap-2" });
-        for (const r of rows) {
-          const ok = r.phase === "succeeded";
-          list.append(el("a", { class: "tr-fact-row", href: taskLink(r.taskId), "data-attempt": r.taskId },
-            el("span", { class: "tr-id", text: t("trace.attempt_n", "第 {n} 次尝试").replace("{n}", String(r.index)) }),
-            el("span", { class: "tr-meta", text: [r.dur, r.node].filter(Boolean).join(" · ") }),
-            el("span", { class: "badge " + (ok ? "badge-success" : "badge-error"), text: t("message.v4.phase." + r.phase, r.phase) }),
-          ));
-        }
-        const panel = el("div", { class: "modal-panel" },
-          el("div", { class: "modal-head" },
-            el("div", { class: "modal-title-wrap" },
-              el("h2", { class: "modal-title", text: cap }),
-              el("p", { class: "modal-sub", text: t("trace.attempts_n", "{n} 次尝试").replace("{n}", String(rows.length)) }),
-            ),
-            el("button", { class: "modal-close", "aria-label": t("common.close", "关闭"), onclick: close }, "×"),
-          ),
-          el("div", { class: "modal-body" }, list),
-        );
-        const backdrop = el("div", { class: "modal-backdrop", onclick: (e) => { if (e.target === backdrop) close(); } }, panel);
-        function close() { backdrop.remove(); document.removeEventListener("keydown", onKey); }
-        function onKey(e) { if (e.key === "Escape") close(); }
-        document.addEventListener("keydown", onKey);
-        document.body.append(backdrop);
-      }
 
       if (doc.tasks.length) {
         const triggeredBy = sourceEventOf(doc);
@@ -577,6 +594,7 @@
     async function load() {
       const button = document.getElementById("trace-refresh");
       button.disabled = true;
+      if (attemptsModal && A.topOpenModal() === attemptsModal.backdrop) closeAttempts();
       errorBox.replaceChildren();
       content.setAttribute("aria-busy", "true");
       try {
@@ -640,7 +658,11 @@
         stopAutoRefresh();
         return;
       }
-      autoTimer = setTimeout(() => { autoTimer = null; load(); }, AUTO_REFRESH_MS);
+      autoTimer = setTimeout(() => {
+        autoTimer = null;
+        if (A.topOpenModal()) { stopAutoRefresh(); return; }
+        load();
+      }, AUTO_REFRESH_MS);
       const label = autoLabel();
       if (label) {
         label.textContent = t("trace.v4.autorefresh", "自动刷新中（每 {n} 秒）").replace("{n}", String(AUTO_REFRESH_MS / 1000));
@@ -664,7 +686,7 @@
       const root = document.documentElement;
       if (root && root.classList && root.classList.contains("flograph-fullscreen-open")) return true;
       try {
-        return !!document.querySelector(".modal-backdrop");
+        return !!document.querySelector(".modal-backdrop:not(.hidden)");
       } catch (error) {
         return false;
       }

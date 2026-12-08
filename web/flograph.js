@@ -411,6 +411,50 @@
 	 */
 	const EDGE_GAP = 4;
 
+	function rovingFocus(container, items) {
+		if (!container || !items || !items.length) return;
+		let active = 0;
+		const setActive = (at) => {
+			active = (at + items.length) % items.length;
+			for (let i = 0; i < items.length; i++) items[i].tabIndex = i === active ? 0 : -1;
+		};
+		const move = (at) => {
+			setActive(at);
+			const el = items[active];
+			if (el && typeof el.focus === "function") el.focus();
+		};
+		setActive(0);
+		for (let i = 0; i < items.length; i++)
+			items[i].addEventListener("focus", () => setActive(i));
+		container.addEventListener("keydown", (ev) => {
+			const at = items.indexOf(ev.target);
+			if (at < 0) return;
+			const key = ev.key;
+			let next = at;
+			if (key === "ArrowRight" || key === "ArrowDown" || key === "l" || key === "j") next = at + 1;
+			else if (key === "ArrowLeft" || key === "ArrowUp" || key === "h" || key === "k") next = at - 1;
+			else if (key === "Home") next = 0;
+			else if (key === "End") next = items.length - 1;
+			else return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			move(next);
+		});
+	}
+
+	function wireNodeLink(el, node, onActivate, blocked) {
+		el.setAttribute("role", "link");
+		el.setAttribute("aria-label", String(node.label || node.id));
+		el.addEventListener("keydown", (ev) => {
+			if (ev.target !== el) return;
+			if (ev.key !== "Enter" && ev.key !== " " && ev.key !== "Spacebar") return;
+			ev.preventDefault();
+			if (typeof blocked === "function" && blocked()) return;
+			ev.stopPropagation();
+			onActivate(ev);
+		});
+	}
+
 	function mount(container, opts) {
 		const options = opts || {};
 		if (options.silk) return mountSilk(container, options);
@@ -464,6 +508,7 @@
 		// 高度随内容变化，所以必须先挂到 DOM 实测，不能瞎猜。
 		// 先放到 viewport 里（还没定位），量完再排。
 		const nodeEls = new Map();
+		const clickable = [];
 		for (const n of nodes) {
 			const el = div("wf-node");
 			el.dataset.nodeId = n.id;
@@ -510,18 +555,21 @@
 
 			if (options.onNodeClick) {
 				el.style.cursor = "pointer";
+				wireNodeLink(el, n, (ev) => options.onNodeClick(n, ev), () => moved);
 				el.addEventListener("click", (ev) => {
 					// 拖拽平移时不要误触发点击
 					if (moved) return;
 					ev.stopPropagation();
 					options.onNodeClick(n, ev);
 				});
+				clickable.push(el);
 			}
 			if (options.renderNode) options.renderNode(el, n);
 
 			viewport.appendChild(el);
 			nodeEls.set(n.id, el);
 		}
+		rovingFocus(viewport, clickable);
 
 		// 测量节点尺寸给 dagre 用。
 		// **必须用 offsetWidth/offsetHeight，不能用 getBoundingClientRect()**：
@@ -2254,6 +2302,7 @@
 
 		// ---- 卡片（契约 §6） ----------------------------------------------
 		const nodeEls = new Map();
+		const clickable = [];
 		let dragMoved = false;
 		for (const n of nodes) {
 			const kind = n.kind || "pipe";
@@ -2327,6 +2376,14 @@
 				chip.title = isOpen
 					? "\u70b9\u51fb\u6536\u8d77\uff0c\u56de\u5230\u5355\u4e2a\u8282\u70b9"
 					: "\u70b9\u51fb\u67e5\u770b\u8fd9\u4e2a\u80fd\u529b\u7684\u6bcf\u6b21\u5c1d\u8bd5";
+				chip.setAttribute("role", "button");
+				chip.tabIndex = 0;
+				chip.addEventListener("keydown", (ev) => {
+					if (ev.key !== "Enter" && ev.key !== " " && ev.key !== "Spacebar") return;
+					ev.preventDefault();
+					ev.stopPropagation();
+					if (options.onToggleAttempts) options.onToggleAttempts(n.cap, ev);
+				});
 				chip.addEventListener("click", (ev) => {
 					ev.stopPropagation();
 					if (options.onToggleAttempts) options.onToggleAttempts(n.cap, ev);
@@ -2343,16 +2400,19 @@
 			// 两者不叠加 —— 否则点卡片既跳转又弹层，弹层会盖住跳转。
 			if (options.onNodeClick) {
 				el.style.cursor = "pointer";
+				wireNodeLink(el, n, (ev) => options.onNodeClick(n, ev), () => dragMoved);
 				el.addEventListener("click", (ev) => {
 					if (dragMoved) return;
 					ev.stopPropagation();
 					options.onNodeClick(n, ev);
 				});
+				clickable.push(el);
 			}
 
 			canvas.appendChild(el);
 			nodeEls.set(n.id, { node: n, el: el, participates: participates });
 		}
+		rovingFocus(canvas, clickable);
 
 		// ---- 边（契约 §5：4 层丝带 + 主 path） -----------------------------
 		for (const e of edgeItems) {

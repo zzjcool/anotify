@@ -335,7 +335,8 @@
     try { const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST'); showToken(name, response.token); await loadNodes(); }
     catch (e) { A.toast(errorText(e), 'error'); }
   }
-  async function removeNode(name, resourceVersion) {
+  async function removeNode(name, resourceVersion, origin) {
+    const restore = A.focusAfterRender($('nodes-list'), origin);
     const ok = await A.confirmDanger({
       title: t('delete_title').replace('{name}', name),
       body: t('delete_confirm'),
@@ -347,6 +348,7 @@
       await A.api(A.deletePath('/v1/nodes/' + encodeURIComponent(name), resourceVersion), { method: 'DELETE' });
       nodes.remove(name);
       renderNodes();
+      restore();
       A.toast(t('deleted_toast').replace('{name}', name));
     } catch (e) { A.toast(errorText(e), 'error'); }
   }
@@ -460,7 +462,7 @@
       row.append(main, make('div', 'nd-acts'));
       row.lastChild.append(actionMenu([
         { label: t('rotate'), act: 'rotate', danger: true, run: () => rotate(n.name) },
-        { label: t('delete'), act: 'delete', danger: true, run: () => removeNode(n.name, n.resourceVersion) },
+        { label: t('delete'), act: 'delete', danger: true, run: b => removeNode(n.name, n.resourceVersion, b) },
       ]));
       $('nodes-list').appendChild(row);
     }
