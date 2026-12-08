@@ -647,10 +647,14 @@ func (a *nodeAPI) configBatch(w http.ResponseWriter, r *http.Request) {
 	for _, upd := range in.Updates {
 		item, err := a.putOneConfig(r.Context(), upd)
 		if err != nil {
+			doc := errorToStatusDoc(err)
+			if doc.Code >= http.StatusInternalServerError {
+				logInternal(w, err)
+			}
 			items = append(items, nodeConfigBatchItem{
 				Name:  strings.TrimSpace(upd.Name),
 				OK:    false,
-				Error: nodeStatusDocFor(err),
+				Error: doc,
 			})
 			continue
 		}
@@ -1151,41 +1155,6 @@ func nodeRejectNonEmptyBody(r *http.Request, action string) error {
 	}
 	return errStatus(http.StatusBadRequest, reasonUnknownField,
 		"POST "+action+" takes no writable field (empty body or {})")
-}
-
-// nodeStatusDocFor 把 error 翻成 **Status 文档值**（批量响应里的逐项错误）。
-//
-// 为什么不复用 writeAPIError：那个函数只能往 ResponseWriter 写；批量响应需要把同一份
-// 映射塞进 items[].error。映射表刻意与 writeAPIError 保持一致（本域会遇到的几种错误），
-// 不是在造第二套语义。
-func nodeStatusDocFor(err error) *statusDoc {
-	doc := &statusDoc{APIVersion: apiVersionV1, Kind: kindStatus, Status: "Failure"}
-	var ae *apiError
-	var conflict *store.ResourceVersionConflictError
-	switch {
-	case errors.As(err, &ae):
-		doc.Code, doc.Reason, doc.Message = ae.Code, ae.Reason, ae.Message
-	case errors.As(err, &conflict):
-		doc.Code, doc.Reason = http.StatusConflict, reasonResourceVersionConflict
-		doc.Message = "resourceVersion is stale"
-		doc.Details = &statusDetails{Current: map[string]any{"resourceVersion": conflict.CurrentResourceVersion}}
-	case errors.Is(err, store.ErrResourceVersionRequired):
-		doc.Code, doc.Reason = http.StatusBadRequest, reasonResourceVersionRequired
-		doc.Message = "metadata.resourceVersion is required"
-	case errors.Is(err, store.ErrResourceVersionInvalid):
-		doc.Code, doc.Reason = http.StatusBadRequest, reasonResourceVersionInvalid
-		doc.Message = "resourceVersion is malformed"
-	case errors.Is(err, store.ErrConfigInvalid):
-		doc.Code, doc.Reason = http.StatusBadRequest, reasonValueInvalid
-		doc.Message = err.Error()
-	case errors.Is(err, store.ErrNotFound):
-		doc.Code, doc.Reason = http.StatusNotFound, reasonNotFound
-		doc.Message = "not found"
-	default:
-		doc.Code, doc.Reason = http.StatusInternalServerError, reasonInternal
-		doc.Message = err.Error()
-	}
-	return doc
 }
 
 // nodeInstanceRefs 把槽位行投影成 status.instances（恒 `[]`）。

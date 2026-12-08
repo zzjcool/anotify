@@ -938,17 +938,6 @@ type playbookConflictDetails struct {
 	Hint         string              `json:"hint,omitempty"`
 }
 
-// playbookStatusDoc 是带自定义 details 的 Status 响应体（结构与 statusDoc 相同）。
-type playbookStatusDoc struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-	Status     string `json:"status"`
-	Code       int    `json:"code"`
-	Reason     string `json:"reason"`
-	Message    string `json:"message,omitempty"`
-	Details    any    `json:"details,omitempty"`
-}
-
 func statusCausesOf(e *playbook.Error) []statusCause {
 	if e == nil || len(e.Causes) == 0 {
 		return nil
@@ -984,27 +973,11 @@ func writePlaybookAPIError(w http.ResponseWriter, err error) {
 		if pbErr.Code == playbook.CodeReleaseConflict {
 			// 409（不是 400）：这不是「你输入的内容有问题」，而是「这个对象已经有主人」。
 			// details 指认到 owner（release + 回执 id），两条出路在 hint 里。
-			writeJSON(w, http.StatusConflict, playbookStatusDoc{
-				APIVersion: apiVersionV1,
-				Kind:       kindStatus,
-				Status:     "Failure",
-				Code:       http.StatusConflict,
-				Reason:     pbErr.Code,
-				Message:    pbErr.Message,
-				Details:    playbookReleaseConflictDetailsOf(pbErr),
-			})
+			writeStatusDoc(w, newStatusDocWithDetails(http.StatusConflict, pbErr.Code, pbErr.Message, playbookReleaseConflictDetailsOf(pbErr)))
 			return
 		}
 		if pbErr.Code == playbook.CodePlaybookConflict || pbErr.Code == playbook.CodeVersionContentImmutable {
-			writeJSON(w, http.StatusBadRequest, playbookStatusDoc{
-				APIVersion: apiVersionV1,
-				Kind:       kindStatus,
-				Status:     "Failure",
-				Code:       http.StatusBadRequest,
-				Reason:     pbErr.Code,
-				Message:    pbErr.Message,
-				Details:    playbookConflictDetailsOf(pbErr),
-			})
+			writeStatusDoc(w, newStatusDocWithDetails(http.StatusBadRequest, pbErr.Code, pbErr.Message, playbookConflictDetailsOf(pbErr)))
 			return
 		}
 		code := http.StatusBadRequest
