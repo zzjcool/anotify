@@ -20,19 +20,18 @@
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$(pwd)
+source "$ROOT/scripts/lib/localstack.sh"
 
 MOCK_PORT="${MOCK_PORT:-7788}"
 TUNNEL_MODE="${ANOTIFY_TUNNEL:-quick}"
 [ "${NO_TUNNEL:-0}" = "1" ] && TUNNEL_MODE="none"
 
-# ---------- 端口占用检查 ----------
-#
-# 先查再起：go run 编译要几秒，等它报 "address already in use" 时
-# 用户已经以为快好了，比较挫。
-if command -v ss >/dev/null 2>&1 && ss -tln 2>/dev/null | grep -q ":${MOCK_PORT} "; then
+if port_busy "$MOCK_PORT"; then
 	echo "⚠️  端口 ${MOCK_PORT} 已被占用。"
-	holder=$(ss -tlnp 2>/dev/null | grep ":${MOCK_PORT} " | grep -oP 'pid=\K[0-9]+' | head -1)
-	[ -n "$holder" ] && ps -o pid=,cmd= -p "$holder" 2>/dev/null | sed 's/^/     /'
+	for pid in $(port_pids "$MOCK_PORT"); do
+		ps -o pid=,cmd= -p "$pid" 2>/dev/null | sed 's/^/     /'
+	done
 	echo "     换端口：MOCK_PORT=7789 make mock"
 	exit 1
 fi
@@ -46,34 +45,8 @@ cleanup() {
 	echo ""
 	echo "▶ 停止…"
 	[ -n "$TUNNEL_PID" ] && kill "$TUNNEL_PID" 2>/dev/null
-
-	# 和 dev.sh 同样的问题：`go run ./cmd/fe-preview` 是个编译器进程，
-	# 真正的静态服务器是它 fork 的子进程。只 kill go run 会留下孤儿占着端口，
-	# 下次 make mock 就报端口被占用。所以要杀整个进程组。
-	if [ -n "$PREVIEW_PID" ]; then
-		kill -TERM -- "-$PREVIEW_PID" 2>/dev/null || kill "$PREVIEW_PID" 2>/dev/null
-		sleep 1
-		kill -KILL -- "-$PREVIEW_PID" 2>/dev/null
-		pkill -P "$PREVIEW_PID" 2>/dev/null
-		kill "$PREVIEW_PID" 2>/dev/null
-	fi
-
-	# 按端口兜底再收一次。
-	#
-	# 为什么需要：`go run` 编译完会 exec 真正的二进制，而这个二进制
-	# **可能已经不在原进程组里**（go run 的部分行为如此）。上面按
-	# PREVIEW_PID 收整组就会漏掉它 —— 孤儿进程继续占着端口和内存。
-	# 曾经因此累积 138 个残留 fe-preview、1.9GB 内存，把后续 e2e
-	# 逼到随机失败（看着像代码问题，其实是资源被自己人吃光）。
-	if command -v ss >/dev/null 2>&1; then
-		for pid in $(ss -tlnp 2>/dev/null \
-			| grep -E ":${MOCK_PORT} " \
-			| grep -oP 'pid=\K[0-9]+' | sort -u); do
-			kill -TERM "$pid" 2>/dev/null
-			sleep 0.3
-			kill -KILL "$pid" 2>/dev/null
-		done
-	fi
+	kill_tree "$PREVIEW_PID"
+	kill_port "$MOCK_PORT"
 	wait 2>/dev/null
 	echo "✅ 已停止"
 }
@@ -88,22 +61,15 @@ trap cleanup EXIT
 # ufw 怎么放行都没用。所以要暴露到局域网，必须改的是 addr 的 host。
 MOCK_BIND="${MOCK_BIND:-127.0.0.1}"
 echo "▶ 启动前端预览（mock 数据，不连后端）…"
-# setsid 让它自成进程组，退出时能整组收掉（见 cleanup）
+# setsid 让它自成进程组，退出时才能整组收掉
 setsid go run ./cmd/fe-preview -dir web -addr "${MOCK_BIND}:${MOCK_PORT}" >/tmp/anotify-mock.log 2>&1 &
 PREVIEW_PID=$!
 
 # 等端口真的能应答再继续：tunnel 是反代到本端口的，
 # 本地还没起来就起 tunnel，打开公网地址只会看到 502。
-ready=0
-for _ in $(seq 1 60); do
-	if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${MOCK_PORT}/index.html" 2>/dev/null; then
-		ready=1
-		break
-	fi
-	sleep 0.5
-done
-if [ "$ready" != "1" ]; then
-	echo "  ⚠️  预览服务器 30s 内没起来，日志："
+PREVIEW_READY_SEC=30
+if ! wait_http "http://127.0.0.1:${MOCK_PORT}/index.html" "$PREVIEW_READY_SEC" 1 0 "" 1; then
+	echo "  ⚠️  预览服务器 ${PREVIEW_READY_SEC}s 内没起来，日志："
 	tail -10 /tmp/anotify-mock.log 2>/dev/null | sed 's/^/     /'
 	exit 1
 fi
@@ -162,58 +128,24 @@ elif ! command -v cloudflared >/dev/null 2>&1; then
 	echo "⚠️  cloudflared 未安装，跳过 tunnel"
 	echo "    安装：https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
 else
-	: >"$TUNNEL_LOG"
 	echo "▶ 启动 quick tunnel（trycloudflare 随机域名 → localhost:${MOCK_PORT}）…"
-	cloudflared tunnel --url "http://localhost:${MOCK_PORT}" --no-autoupdate >"$TUNNEL_LOG" 2>&1 &
-	TUNNEL_PID=$!
-
-	# 域名只能从日志里解析：cloudflared 会打一行
-	#   INF |  https://<随机>.trycloudflare.com   |
-	for _ in $(seq 1 30); do
-		TUNNEL_URL=$(grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" "$TUNNEL_LOG" 2>/dev/null | head -1)
-		[ -n "$TUNNEL_URL" ] && break
-		sleep 1
-	done
-
-	if [ -n "$TUNNEL_URL" ]; then
+	TUNNEL_READY_SEC=30
+	if cloudflared_quick_up "$MOCK_PORT" "$TUNNEL_LOG" "$TUNNEL_READY_SEC"; then
+		TUNNEL_URL="$CLOUDFLARED_QUICK_URL"
 		echo "  ✅ tunnel 就绪（$TUNNEL_URL）"
-		# 域名出来了不等于边缘已经能访问：quick tunnel 要几秒到几十秒传播。
-		# 真探测一次再宣布可用，否则用户点开看到 502 会以为是页面坏了。
 		echo "▶ 检查公网可达性…"
-		#
-		# 域名出现在日志里 ≠ 边缘已经能访问：quick tunnel 新域名要下发到
-		# 边缘节点，实测 60~90s 才稳定（dev.sh 的 48s 窗口对它是偏紧的，
-		# 曾出现过"探测说不可达、其实再等十几秒就 200"）。
-		#
-		# 所以：总窗口给到 ~120s，并且前 20s 先安静等待——刚注册就猛探
-		# 只会拿到一串 502，白白消耗重试次数。
-		reachable=0
-		sleep 15
-		for i in $(seq 1 18); do
-			code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 12 "$TUNNEL_URL/" 2>/dev/null)
-			if [ "$code" = "200" ]; then
-				reachable=1
-				break
-			fi
-			if [ $((i % 3)) -eq 0 ]; then
-				echo "  等待边缘传播…(${i}/18, 最近 HTTP ${code:-超时})"
-			fi
-			sleep 6
-		done
-		if [ "$reachable" = "1" ]; then
-			echo "  ✅ 公网可达"
-		else
-			# 不把 TUNNEL_URL 清空：它多半是好的，只是本机到该域名的
-			# 路由/代理有问题。保留地址让用户自己用手机或换网络试，
-			# 比直接说"不可达"然后藏起地址有用。
-			echo "  ⚠️  本机 120s 内没探通（隧道本身已注册成功）。"
+		TUNNEL_PROBE_SEC=120
+		TUNNEL_PROBE_INTERVAL=6
+		TUNNEL_PROBE_DELAY=15
+		if ! wait_http "${TUNNEL_URL}/" "$TUNNEL_PROBE_SEC" "$TUNNEL_PROBE_INTERVAL" "$TUNNEL_PROBE_DELAY" "公网"; then
 			echo "     地址仍然给你，用手机或换网络试：$TUNNEL_URL"
 			echo "     常见原因：本机代理把 *.trycloudflare.com 拦了。"
 		fi
 	else
-		echo "  ⚠️  30s 内没拿到 trycloudflare 域名，日志：$TUNNEL_LOG"
+		echo "  ⚠️  ${TUNNEL_READY_SEC}s 内没拿到 trycloudflare 域名，日志：$TUNNEL_LOG"
 		tail -5 "$TUNNEL_LOG" 2>/dev/null | sed 's/^/     /'
 	fi
+	TUNNEL_PID="$CLOUDFLARED_QUICK_PID"
 	echo "  tunnel 日志：tail -f $TUNNEL_LOG"
 fi
 
