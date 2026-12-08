@@ -1134,7 +1134,7 @@ func (d *DB) MergeDeclaredCapability(ctx context.Context, nodeID string, cap Dec
 	})
 }
 
-// EffectiveVars 解析一批名字在 (node, ns) 上下文里的逐键生效值。
+// EffectiveVars 解析一批名字在 (node, ns) 上下文里的逐键生效值（@decision V4-D2）。
 //
 // 优先级 local > node > namespace（config.md §2.1）：每个名字独立判定，
 // 不是整份覆盖；三层都没有 = 该名字**不出现**（缺失不注入空串）。

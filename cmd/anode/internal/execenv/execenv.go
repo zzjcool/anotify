@@ -37,7 +37,7 @@ const (
 	SourceBuiltin     = "builtin"
 )
 
-// Diag 是环境诊断的一行：只有名字 + 来源，**没有值**。
+// Diag 是环境诊断的一行：只有名字 + 来源，**没有值**（@decision V4-D5）。
 type Diag struct {
 	Name   string `json:"name"`
 	Source string `json:"source"`
