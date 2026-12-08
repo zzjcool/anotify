@@ -47,7 +47,7 @@ git show <sha>:<path>                                          # 具体某一份
 | [`anode-cli.md`](anode-cli.md) | 运维 · 排障者 | `anode` 子命令与 flag 的手册（`make check-anode-skill` 机检它与真二进制的差） |
 | [`dev-docker.md`](dev-docker.md) | 开发者 | 用容器起一套本地服务 |
 | [`lint-guards.md`](lint-guards.md) | 贡献者 | 静态检查总账：哪条纪律由哪个检查负责 |
-| [`glossary.md`](glossary.md) | 所有人 | 界面命名的词表本体：一概念一名、禁用旧写法（`check-ui-copy` 的 `BANNED_TERMS` 从这里取） |
+| [`glossary.md`](glossary.md) | 所有人 | 界面命名的词表本体：一概念一名、禁用旧写法（人读版词表；`check-ui-copy` 的 `BANNED_TERMS` 是脚本里的手写表，与本表人工同步） |
 | [`passkey-enroll.md`](passkey-enroll.md) | 贡献者 · 排障者 | 新设备补建 Passkey 的时序：属主校验、敲门 nonce 与批准页上下文 |
 | [`contracts/`](contracts/) | 贡献者 | 冻结契约与不变量（**规范性**） |
 | [`reports/`](reports/) | 排障者 | 事故与交付的历史取证记录，**只读快照** |
@@ -58,9 +58,9 @@ git show <sha>:<path>                                          # 具体某一份
 它们的价值是回答「当时为什么会这么做」，不是回答「现在是什么」。
 
 表的完整性有执行者：`scripts/check-doc-index.mjs`（`make check-doc-index`，接在 `make ci` 里）。
-顶层 `docs/*.md` 与 `CHANGELOG.md` 的每一份都必须在上面这张表里；归档目录（`reports/`、`history/`、
-`contracts/`）按脚本里的 `unlisted: <理由>` 登记，条目过期（一份都没豁免）同样判红。
-@count node scripts/check-doc-index.mjs
+扫描面是 `git ls-files` 里的 `CHANGELOG.md` 与 `docs/**/*.md`（`docs/README.md` 自身就是这张表，除外）：
+每一份都必须在上面这张表里。只有三个归档目录（`reports/`、`history/`、`contracts/`）按脚本里的
+`unlisted: <理由>` 做目录级登记（入口是本表的目录行），条目一份都没豁免或理由为空同样判红。
 
 ## 4. 改行为的规矩
 

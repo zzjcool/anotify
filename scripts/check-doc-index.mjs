@@ -24,7 +24,7 @@ export const UNLISTED = [
 	},
 	{
 		match: "docs/contracts/**",
-		reason: "冻结契约，文件集合另有棘轮（scripts/check-comment-density.mjs 的 DOC_DIR_HOTSPOT）；入口是 README §3 的 `contracts/` 行",
+		reason: "冻结契约，文件数与行数另有棘轮（scripts/check-comment-density.mjs 基线里的 docs.contracts，超出报 DOC_DIR_OVER）；入口是 README §3 的 `contracts/` 行",
 	},
 ];
 

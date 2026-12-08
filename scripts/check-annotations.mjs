@@ -115,8 +115,8 @@
  *   代码：web/**\/*.js、web-src/**\/*.html、internal/**\/*.go、scripts/**\/*.mjs、
  *         scripts/**\/*.py、cmd/**\/*.go、Makefile（见 CODE_SOURCES / EXTRA_CODE_FILES）
  *   文档：`git ls-files '*.md'` 并上工作区里**未被 .gitignore 忽略**的 `.md`（`--others --exclude-standard`）
- *   排除：node_modules/ .git/ .pi/ .pi-subagents/ .pi-orchestrator/ 以及仓库根下的
- *         stale/ missing/ _tmp_\* 系列 g2-resume-evidence/，还有 internal/server/dist/。
+ *   排除：任何层级的 node_modules/ .git/ .pi/ .pi-subagents/ .pi-orchestrator/（EXCLUDE_SEGMENTS）；
+ *         仓库根下的 stale/ missing/ 与 _tmp_* 系列目录、internal/server/dist/（EXCLUDE_PREFIXES / EXCLUDE_ROOT_PREFIX）。
  *         2026-11-19：设计文档的两棵目录（`docs/` 下的设计子目录与仓库根的设计稿目录）都已移除，对应的排除项也随之删掉
  *         —— 比现存目录还多的排除清单会让人以为还有东西没扫到。
  *

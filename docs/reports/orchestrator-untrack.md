@@ -97,13 +97,15 @@ grep -rn "\.pi-orchestrator" --include="*.md" --include="*.go" --include="*.mjs"
 
 ### 3.1 `docs/contracts/`（契约，15 份）
 
+本节是当时那份迁移清单：新路径不在 `git ls-files` 里的行就是未随仓库入库（按历史原件保留），不是现行可点的路径。
+
 | 原路径 | 新路径 |
 | --- | --- |
 | `v4/CONTRACT.md` | `docs/contracts/v4/CONTRACT.md` |
 | `v4/SLOT-HANDOFF.md` | `docs/contracts/v4/SLOT-HANDOFF.md` |
 | `v4/AUTH-HANDOFF.md` | `docs/contracts/v4/AUTH-HANDOFF.md` |
 | `v4/API-SPEC-HANDOFF.md` | `docs/contracts/v4/API-SPEC-HANDOFF.md` |
-| `v4/EMIT-FAILED-TASK-RECEIPT-HANDOFF.md` | `docs/contracts/v4/EMIT-FAILED-TASK-RECEIPT-HANDOFF.md` |
+| `v4/EMIT-FAILED-TASK-RECEIPT-HANDOFF.md` | 未迁移：父卡未随仓库入库，按历史原件保留 |
 | `v4/RESULT-ERROR-PROJECTION.md` | `docs/contracts/v4/RESULT-ERROR-PROJECTION.md` |
 | `v4/SOURCE-NAME-CLOSURE.md` | `docs/contracts/v4/SOURCE-NAME-CLOSURE.md` |
 | `CONTRACT-agent-upgrade.md` | `docs/contracts/CONTRACT-agent-upgrade.md` |
