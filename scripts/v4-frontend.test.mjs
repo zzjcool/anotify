@@ -19,6 +19,7 @@ import { RULE, scanPageHtml } from "./check-raw-fetch.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PARTIALS_SRC = readFileSync(path.join(ROOT, "web/partials.js"), "utf8");
+const PALETTE_SRC = readFileSync(path.join(ROOT, "web/palette.js"), "utf8");
 const YAMLDOC_SRC = readFileSync(path.join(ROOT, "web/yamldoc.js"), "utf8");
 const VARS_SRC = readFileSync(path.join(ROOT, "web/vars-table.js"), "utf8");
 const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
@@ -242,7 +243,7 @@ function makeSandbox(opts = {}) {
 			addListener() {},
 			removeListener() {},
 		}),
-		document: fakeDocument(),
+		document: opts.document || fakeDocument(),
 		// 页面控制器与 partials.js 都会挂 window 级监听（如 resize → reflowActionMenus）；
 		// vm 里 globalThis 就是 window，但**没有** DOM 的 addEventListener —— 缺了它整页脚本第一行就抛。
 		addEventListener() {},
@@ -9199,4 +9200,180 @@ test('#810 review: trace auto-refresh label disappears once every task is termin
 	await run.get('trace-refresh').fire('click');
 	await run.settle();
 	assert.equal(label.hidden, true, 'all-terminal: the timer AND the label must stop (no stale "auto-refreshing")');
+});
+
+function paletteDom() {
+	const links = [];
+	const handlers = new Map();
+	const byId = new Map();
+	const doc = {
+		documentElement: fakeNode("html"),
+		head: fakeNode("head"),
+		body: fakeNode("body"),
+		activeElement: null,
+		cookie: "",
+		fonts: { ready: Promise.resolve() },
+		createElement(tag) {
+			const node = fakeNode(tag);
+			node.offsetWidth = 10;
+			node.offsetHeight = 10;
+			node.focus = () => {
+				doc.activeElement = node;
+			};
+			node.blur = () => {
+				if (doc.activeElement === node) doc.activeElement = doc.body;
+			};
+			return node;
+		},
+		createElementNS: (_ns, tag) => fakeNode(tag),
+		createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
+		getElementById: (id) => byId.get(id) || null,
+		querySelector: () => null,
+		querySelectorAll(sel) {
+			if (sel === "#app-shell a.side-link") return links;
+			if (sel === ".modal-backdrop") {
+				return doc.body.children.filter(
+					(n) => n && n.nodeType === 1 && String(n.className).split(/\s+/).includes("modal-backdrop"),
+				);
+			}
+			return [];
+		},
+		addEventListener(type, fn) {
+			if (!handlers.has(type)) handlers.set(type, []);
+			handlers.get(type).push(fn);
+		},
+		removeEventListener() {},
+		dispatchEvent: () => true,
+	};
+	const el = (tag, id) => {
+		const node = doc.createElement(tag);
+		if (id) {
+			node.setAttribute("id", id);
+			node.id = id;
+			byId.set(id, node);
+		}
+		return node;
+	};
+	return { doc, el, links, byId, handlers };
+}
+
+function loadPalette(opts = {}) {
+	const dom = paletteDom();
+	const base = makeSandbox({ ...opts, document: dom.doc });
+	const ctx = vm.createContext(base.sandbox);
+	vm.runInContext("globalThis.window = globalThis; globalThis.self = globalThis;", ctx);
+	vm.runInContext(PARTIALS_SRC, ctx, { filename: "web/partials.js" });
+	vm.runInContext(PALETTE_SRC, ctx, { filename: "web/palette.js" });
+	const fire = (type, event) => {
+		let prevented = false;
+		const payload = Object.assign(
+			{
+				defaultPrevented: false,
+				preventDefault() {
+					prevented = true;
+				},
+			},
+			event,
+		);
+		for (const fn of dom.handlers.get(type) || []) fn(payload);
+		return prevented;
+	};
+	return { ...base, dom, fire, A: base.sandbox.Anotify, P: base.sandbox.AnotifyPalette };
+}
+
+test("#1057 palette: ⌘K 打开面板、Esc/关闭归还焦点，输入框内单键不触发页面动作", () => {
+	const run = loadPalette({ pathname: "/events.html", search: "?namespace=prod" });
+	const { doc } = run.dom;
+	const backdrop = () => doc.body.children.find((n) => n && n.getAttribute("id") === "anotify-palette");
+	const trigger = run.dom.el("button", "ev-refresh");
+	let clicks = 0;
+	trigger.click = () => {
+		clicks += 1;
+	};
+	doc.activeElement = trigger;
+	assert.equal(backdrop(), undefined, "面板是懒建的：未按键前不进 DOM");
+
+	assert.equal(run.fire("keydown", { key: "k", metaKey: true, target: doc.body }), true, "⌘K 必须吃掉默认动作");
+	const panel = backdrop();
+	assert.ok(panel, "⌘K 之后面板真的挂进文档");
+	assert.equal(panel.classList.contains("hidden"), false, "打开后不再是 hidden");
+
+	run.P.close();
+	assert.ok(panel.classList.contains("is-closing"), "关闭走 openModal 的退场态");
+	assert.equal(doc.activeElement, trigger, "关闭后焦点回到打开它的元素（modal 焦点体系）");
+
+	run.fire("keydown", { key: "r", target: doc.body });
+	assert.equal(clicks, 1, "页面内 r 刷新走当前页的刷新按钮");
+	run.fire("keydown", { key: "r", target: { tagName: "INPUT", id: "some-field" } });
+	assert.equal(clicks, 1, "输入框聚焦时 r 不吞按键，也不触发刷新");
+	run.fire("keydown", { key: "n", target: { tagName: "DIV", isContentEditable: true } });
+	assert.equal(clicks, 1, "contenteditable 同样短路");
+
+	const help = () => doc.body.children.find((n) => n && n.getAttribute("id") === "anotify-shortcuts");
+	run.fire("keydown", { key: "?", target: doc.body });
+	assert.ok(help(), "? 唤出快捷键帮助（复用同一个 modal 体系）");
+	assert.equal(help().classList.contains("hidden"), false);
+	run.P.closeHelp();
+});
+
+test("#1057 palette: / 聚焦当前页搜索，Esc 先清空再把焦点还回去", () => {
+	const run = loadPalette({ pathname: "/sources.html" });
+	const { doc } = run.dom;
+	const field = run.dom.el("input", "src-search");
+	field.value = "";
+	const origin = run.dom.el("button", "btn-new");
+	doc.activeElement = origin;
+
+	run.fire("keydown", { key: "/", target: doc.body });
+	assert.equal(doc.activeElement, field, "/ 把焦点搬进当前页搜索框");
+
+	field.value = "src";
+	run.fire("keydown", { key: "Escape", target: field });
+	assert.equal(field.value, "", "Esc 第一次清空搜索");
+	assert.equal(doc.activeElement, field, "清空后仍留在搜索框里");
+
+	run.fire("keydown", { key: "Escape", target: field });
+	assert.equal(doc.activeElement, origin, "搜索已空时 Esc 把焦点还给原来的位置");
+});
+
+test("#1057 palette: 命令集来自侧栏 NAV + 本页动作，过滤与标识提取是纯函数", () => {
+	const run = loadPalette({ pathname: "/node.html", search: "?id=node-a" });
+	const { doc, links } = run.dom;
+	const navLink = (href, label) => {
+		const link = doc.createElement("a");
+		link.setAttribute("href", href);
+		link.dataset.label = label;
+		return link;
+	};
+	links.push(navLink("events.html", "事件流"), navLink("nodes.html", "节点"));
+	const field = run.dom.el("input", "ev-source");
+	const refresh = run.dom.el("button", "ev-refresh");
+	const created = run.dom.el("button", "btn-new");
+	let createdClicks = 0;
+	created.click = () => {
+		createdClicks += 1;
+	};
+
+	const all = run.P.commands();
+	const nav = Array.from(all.filter((cmd) => cmd.group === "nav"), (cmd) => cmd.label);
+	assert.deepEqual(nav, ["事件流", "节点"], "跳页命令 = 侧栏真实链接的文案与 href（高亮与 URL 同源）");
+	const labels = Array.from(all.filter((cmd) => cmd.group === "page"), (cmd) => cmd.label);
+	assert.ok(labels.some((x) => "新建源" === x), "当前页有 #btn-new 时出现「新建源」");
+	const copy = all.find((cmd) => cmd.value);
+	assert.equal(copy.value, "node-a", "复制当前标识取 URL 上的标识（id 优先）");
+	assert.equal(run.P.identityOf("?namespace=prod&name=src-a"), "src-a", "name 先于 namespace");
+	assert.equal(run.P.identityOf(""), "", "没有参数就没有可复制的标识");
+	assert.deepEqual({ ...run.P.paramsOf("?a=1&b=x%20y&a=9") }, { a: "1", b: "x y" }, "参数解析不进原型、首个值生效");
+
+	const filtered = run.P.filterCommands(all, "节");
+	assert.deepEqual(Array.from(filtered, (cmd) => cmd.label), ["节点"], "过滤按标签做子串匹配");
+	assert.equal(run.P.filterCommands(all, "   ").length, all.length, "空白查询等于不过滤");
+	assert.equal(run.P.isEditableTarget({ tagName: "textarea" }), true);
+	assert.equal(run.P.isEditableTarget({ tagName: "div" }), false);
+	assert.ok(field && refresh, "页面控件都在文档里");
+
+	all.find((cmd) => cmd.group === "nav" && cmd.label === "节点").run();
+	assert.equal(run.location.href, "nodes.html", "执行跳页 = 侧栏链接的 href（URL 与高亮一致）");
+	all.find((cmd) => cmd.id === "page:create").run();
+	assert.equal(createdClicks, 1, "执行「新建源」点的是页面自己的新建按钮");
 });

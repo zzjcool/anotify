@@ -3737,6 +3737,83 @@ button.cause-report-item:focus-visible .cause-report-field {
 	background: var(--line);
 }
 
+.kbd {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 22px;
+	padding: 2px 6px;
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+	color: var(--muted);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	line-height: 1.5;
+	white-space: nowrap;
+}
+
+.palette-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin-top: 10px;
+}
+.palette-group {
+	padding: 8px 10px 4px;
+	color: var(--faint);
+	font-size: 11px;
+	line-height: 1.4;
+	text-transform: uppercase;
+}
+.palette-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	width: 100%;
+	padding: 8px 10px;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text);
+	font-family: inherit;
+	font-size: 13px;
+	line-height: 1.4;
+	text-align: left;
+}
+button.palette-item {
+	cursor: pointer;
+}
+.palette-item.is-active,
+button.palette-item:hover {
+	background: var(--accent-soft);
+}
+.palette-item-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.palette-item-hint {
+	flex: 0 0 auto;
+	max-width: 45%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--faint);
+	font-family: var(--font-mono);
+	font-size: 12px;
+}
+.palette-foot-hint,
+.palette-empty {
+	color: var(--faint);
+	font-size: 12px;
+}
+.palette-empty {
+	margin-top: 10px;
+}
+
 /* ---------- 空态 / 骨架 ----------
  * D16 / CP-4：空态不是一句裸灰字，而是「图标底 + 标题 + 说明 + 下一步动作」。
  * 页面可以用结构化子元素（.empty-icon / .empty-title / .empty-desc / .empty-actions），

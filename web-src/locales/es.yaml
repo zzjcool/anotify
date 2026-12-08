@@ -3082,3 +3082,25 @@ orphans:
     NodeOffline: El nodo está desconectado
     NoMatchingNode: Ningún nodo coincide
     NamespaceUnauthorized: Este nodo no está autorizado para el espacio de nombres
+palette:
+  title: Paleta de comandos
+  search_ph: Buscar comandos…
+  empty: Ningún comando coincide
+  group_nav: Ir a
+  group_page: Esta página
+  group_help: Ayuda
+  refresh: Actualizar esta página
+  new_source: Nueva fuente
+  register_node: Registrar nodo
+  copy_id: Copiar el identificador actual
+  shortcuts: Atajos de teclado
+  footer: ↑↓ elegir · Enter ejecutar · Esc cerrar
+  help:
+    title: Atajos de teclado
+  shortcut:
+    palette: Abrir la paleta de comandos
+    search: Ir a la búsqueda de esta página
+    refresh: Actualizar esta página
+    new: Crear (en páginas que lo tengan)
+    help: Atajos de teclado
+    esc: Cerrar capas · limpiar la búsqueda
