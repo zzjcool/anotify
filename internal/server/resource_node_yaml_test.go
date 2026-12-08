@@ -424,7 +424,7 @@ func TestNodeYAMLPutRejectsKindAndNameMismatch(t *testing.T) {
 
 	wrongKind := strings.Replace(base, "kind: Node", "kind: Namespace", 1)
 	wantStatus(t, env.do(http.MethodPut, "/v1/nodes/hw/yaml", map[string]any{"yaml": wrongKind}),
-		http.StatusBadRequest, reasonValueInvalid)
+		http.StatusBadRequest, reasonKindMismatch)
 
 	wrongName := strings.Replace(base, "  name: hw", "  name: other", 1)
 	wantStatus(t, env.do(http.MethodPut, "/v1/nodes/hw/yaml", map[string]any{"yaml": wrongName}),

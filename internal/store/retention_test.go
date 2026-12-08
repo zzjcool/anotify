@@ -583,3 +583,25 @@ func TestTerminalPhaseInMatchesIsTerminalPhase(t *testing.T) {
 		}
 	}
 }
+
+func TestDrainRetentionReportsTruncatedAtBudgetExhaustion(t *testing.T) {
+	ctx := context.Background()
+	budget := RetentionBudget{Batch: 3, Batches: 2}
+	calls := 0
+	deleted, truncated, err := drainRetention(ctx, budget, func(limit int) (int64, error) {
+		calls++
+		if limit != budget.Batch {
+			t.Fatalf("每批上限 = %d, want %d", limit, budget.Batch)
+		}
+		return int64(budget.Batch), nil
+	})
+	if err != nil {
+		t.Fatalf("drain retention: %v", err)
+	}
+	if !truncated || deleted != int64(budget.Batch*budget.Batches) || calls != budget.Batches {
+		t.Fatalf("预算用尽应报截断: deleted=%d truncated=%v calls=%d", deleted, truncated, calls)
+	}
+	if _, truncated, err := drainRetention(ctx, budget, func(int) (int64, error) { return 1, nil }); err != nil || truncated {
+		t.Fatalf("某批删不满就不该报截断: truncated=%v err=%v", truncated, err)
+	}
+}

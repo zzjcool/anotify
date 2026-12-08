@@ -256,10 +256,10 @@ func TestNamespaceYAMLPutRoundTrip(t *testing.T) {
 	nsrReason(t, env.authed(http.MethodPut, path, map[string]any{"yaml": withStatus}),
 		http.StatusBadRequest, reasonStatusNotWritable)
 
-	// kind 必须与路径上的资源一致（文档身份不是注释）。
+	// kind 必须与路径上的资源一致（文档身份不是注释），reason 与 JSON 信封同码（#968）。
 	nsrReason(t, env.authed(http.MethodPut, path, map[string]any{
 		"yaml": strings.Replace(putText, "kind: Namespace", "kind: Node", 1),
-	}), http.StatusBadRequest, reasonValueInvalid)
+	}), http.StatusBadRequest, reasonKindMismatch)
 }
 
 // TestNamespaceYAMLEmptyVars 空 vars 必须显式写成 `{}`（不是 null、也不是省略字段）。

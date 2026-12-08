@@ -27,12 +27,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"reflect"
 	"sort"
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/store"
-	"github.com/zzjcool/anotify/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
 
@@ -88,14 +86,6 @@ type nodeYAMLSpecPatch struct {
 	Tags       *[]string         `json:"tags" yaml:"tags"`
 }
 
-// nodeYAMLWrite 是严格解码后的写请求（信封层 + spec）。
-type nodeYAMLWrite struct {
-	APIVersion *string           `json:"apiVersion"`
-	Kind       *string           `json:"kind"`
-	Metadata   json.RawMessage   `json:"metadata"`
-	Spec       nodeYAMLSpecPatch `json:"spec"`
-}
-
 func (a *nodeAPI) yamlGet(w http.ResponseWriter, r *http.Request) {
 	n, err := a.nodeByName(r.Context(), r.PathValue("name"))
 	if err != nil {
@@ -119,83 +109,44 @@ func (a *nodeAPI) yamlGet(w http.ResponseWriter, r *http.Request) {
 
 // yamlPut 处理 PUT /v1/nodes/{name}/yaml：严格解析一份 Node 文档并整份应用。
 //
-// 顺序固定：文档层（yamldoc，400 + causes）→ 只读字段（status）→ 严格 JSON 信封解码 →
-// 身份校验（kind / apiVersion / name）→ CAS → store.UpdateNode → 回读新文档。
-// 任何一步都不静默忽略：静默忽略会让「我改了 YAML」变成一句没有根据的话。
+// 管道在 applyYAMLDoc（#968）：文档层 / status 门 / 身份与白名单判据与 Namespace 写入口
+// 是同一份，这里只剩 CAS + store.UpdateNode + 回读。
 func (a *nodeAPI) yamlPut(w http.ResponseWriter, r *http.Request) {
+	applyYAMLDoc(w, r, yamlWritePlan[nodeYAMLSpecPatch]{
+		Kind: kindNode,
+		Meta: yamlPutMetaKeys,
+		Apply: func(r *http.Request, meta objectMeta, in nodeYAMLSpecPatch) ([]byte, error) {
+			return a.nodeApplyYAML(r, meta, in)
+		},
+	})
+}
+
+func (a *nodeAPI) nodeApplyYAML(r *http.Request, meta objectMeta, in nodeYAMLSpecPatch) ([]byte, error) {
 	name := strings.TrimSpace(r.PathValue("name"))
-	text, err := decodeYAMLRequestBody(r)
-	if err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	res, err := yamldoc.Decode(text, writeDocShape(r, reflect.TypeOf(nodeYAMLSpecPatch{}), "name", "resourceVersion"))
-	if err != nil {
-		writeYAMLError(w, err)
-		return
-	}
-	// status 是派生的只读面：文档里出现它就是一次「以为能改」的误解，必须具名拒绝
-	// （与 config 写入口的 reason 一致，不在这里发明第二个原因码）。
-	if nodeHasStatusKey(res.JSON) {
-		writeAPIError(w, errStatus(http.StatusBadRequest, reasonStatusNotWritable, "status is read-only"))
-		return
-	}
-	var in nodeYAMLWrite
-	dec := json.NewDecoder(bytes.NewReader(res.JSON))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		writeAPIError(w, strictJSONError(err, res.JSON, &in, ""))
-		return
-	}
-	if in.APIVersion != nil && strings.TrimSpace(*in.APIVersion) != nodeYAMLHeader {
-		writeAPIError(w, errStatus(http.StatusBadRequest, reasonValueInvalid,
-			"apiVersion 必须是 "+nodeYAMLHeader))
-		return
-	}
-	if in.Kind != nil && strings.TrimSpace(*in.Kind) != kindNode {
-		writeAPIError(w, errStatus(http.StatusBadRequest, reasonValueInvalid, "kind 必须是 "+kindNode))
-		return
-	}
-	meta := objectMeta{}
-	if !isEmptyJSON(in.Metadata) {
-		if meta, err = decodeObjectMeta(in.Metadata, map[string]bool{"name": true, "resourceVersion": true}); err != nil {
-			writeAPIError(w, err)
-			return
-		}
-	}
 	if err := nodeCheckPathName(meta, name); err != nil {
-		writeAPIError(w, err)
-		return
+		return nil, err
 	}
 	rv, err := casTokenFromMeta(meta)
 	if err != nil {
-		writeAPIError(w, err)
-		return
+		return nil, err
 	}
 	n, err := a.d.DB.UpdateNode(r.Context(), name, store.NodePatch{
-		Namespaces: in.Spec.Namespaces,
-		Vars:       in.Spec.Vars,
-		Limits:     in.Spec.Limits,
-		Tags:       in.Spec.Tags,
+		Namespaces: in.Namespaces,
+		Vars:       in.Vars,
+		Limits:     in.Limits,
+		Tags:       in.Tags,
 	}, rv)
 	if err != nil {
-		writeAPIError(w, err)
-		return
+		return nil, err
 	}
 	a.notifyConfigChanged(r.Context(), n.ID)
 	// 回读一次：UpdateNode 只回节点行，文档要的是配置行（revision / 归一化后的
 	// namespaces 缺省值）。用入参拼响应会把「省略 = 不动」读成「写成了空」。
 	fresh, err := a.d.DB.GetNodeConfig(r.Context(), n.ID)
 	if err != nil {
-		writeAPIError(w, err)
-		return
+		return nil, err
 	}
-	out, err := nodeYAMLText(n, fresh)
-	if err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, yamlDoc{YAML: string(out)})
+	return nodeYAMLText(n, fresh)
 }
 
 // nodeYAMLText 把节点行 + 配置行序列化成规范化 Node 文档。

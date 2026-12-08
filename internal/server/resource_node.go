@@ -1098,16 +1098,16 @@ func nodeDecodeConfigStrictJSON(r *http.Request, dst any) error {
 	if err != nil {
 		return err
 	}
-	if nodeHasStatusKey(raw) {
+	if writeStatusKeyPresent(raw) {
 		return errStatus(http.StatusBadRequest, reasonStatusNotWritable, "status is read-only")
 	}
 	return decodeJSONBody(raw, dst, bodyJSONPreset{})
 }
 
-// nodeHasStatusKey 在请求体里找 `status`：顶层键或 `updates[]` 每一项的顶层键。
+// writeStatusKeyPresent 在写请求体里找 `status`：顶层键或 `updates[]` 每一项的顶层键。
 //
-// 只看对象顶层的键：spec 深处的同名键不属于写语义（这里也没有 spec 层）。
-func nodeHasStatusKey(raw []byte) bool {
+// 只看对象顶层的键：spec 深处的同名键不属于写语义（那里由文档层 / 严格解码判）。
+func writeStatusKeyPresent(raw []byte) bool {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return false // 坏 JSON 交给 strict 解码报可理解的 400

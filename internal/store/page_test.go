@@ -210,10 +210,11 @@ func TestListCapabilitiesPageCompositeKey(t *testing.T) {
 		v4Cap(t, db, nsID, "beta", v)
 	}
 
-	var want []string
-	for _, row := range orderedCapsForPageTest(t, db, nsID) {
-		want = append(want, row.ID)
+	full, err := db.ListCapabilities(ctx, nsID)
+	if err != nil {
+		t.Fatalf("list capabilities: %v", err)
 	}
+	want := pageTestIDs(full, func(row *CapabilityVersion) string { return row.ID })
 
 	var got []string
 	afterName, afterVersion := "", 0
@@ -253,28 +254,40 @@ func TestListCapabilitiesPageCompositeKey(t *testing.T) {
 	}
 }
 
-// orderedCapsForPageTest 返回对外顺序（name ASC、version DESC），不走 SQL。
-func orderedCapsForPageTest(t *testing.T, db *DB, nsID string) []*CapabilityVersion {
-	t.Helper()
-	rows, err := db.ListCapabilities(context.Background(), nsID)
+func TestListCapabilitiesMatchesPage(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+
+	for _, name := range []string{"alpha", "beta"} {
+		for _, v := range []int{1, 2, 3} {
+			v4Cap(t, db, nsID, name, v)
+		}
+	}
+
+	seq := func(rows []*CapabilityVersion) []string {
+		out := make([]string, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, fmt.Sprintf("%s@%d", row.Name, row.Version))
+		}
+		return out
+	}
+
+	full, err := db.ListCapabilities(ctx, nsID)
 	if err != nil {
 		t.Fatalf("list capabilities: %v", err)
 	}
-	out := make([]*CapabilityVersion, 0, len(rows))
-	for i := len(rows) - 1; i >= 0; i-- { // store 是 (name asc, version asc) → 反着收一遍
-		out = append(out, rows[i])
+	paged, err := db.ListCapabilitiesPage(ctx, nsID, "", 0, len(full)+10)
+	if err != nil {
+		t.Fatalf("list capabilities page: %v", err)
 	}
-	// 重新按 (name asc, version desc) 排（上面的反序只对同 name 有效）。
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0; j-- {
-			a, b := out[j-1], out[j]
-			if a.Name < b.Name || (a.Name == b.Name && a.Version > b.Version) {
-				break
-			}
-			out[j-1], out[j] = out[j], out[j-1]
-		}
+	if got, want := seq(paged), seq(full); !pageTestEqualStrings(got, want) {
+		t.Fatalf("列表与分页序列不一致\n page=%v\n list=%v", got, want)
 	}
-	return out
+	want := []string{"alpha@3", "alpha@2", "alpha@1", "beta@3", "beta@2", "beta@1"}
+	if !pageTestEqualStrings(seq(full), want) {
+		t.Fatalf("ListCapabilities 序列 = %v, want %v", seq(full), want)
+	}
 }
 
 // TestListPlaybooksPageAscendingWithTies 覆盖 ASC 排序 + 同 created_at 并列。

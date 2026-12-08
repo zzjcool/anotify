@@ -597,14 +597,14 @@ func TestYAMLCreateBodyLimit(t *testing.T) {
 // TestWriteDocShapeDerivesFromExistingTypes 是「YAML 侧不得手写第二份键清单」的硬探针。
 //
 // 契约 §3.1 要求 writeDocShape 的顶层键只从 writeRequestMeta 的 json tag 来、metadata
-// 键只从 writeMetaAllowList 来。这条测试直接比两张表：只要有人给 YAML 侧加了/减了
+// 键只从调用方给的白名单来。这条测试直接比两张表：只要有人给 YAML 侧加了/减了
 // 一个键，或者白名单里出现 objectMeta 里没有的键（会被静默跳过 → YAML 报 unknown_field
 // 而 JSON 放行），这里就红。
 func TestWriteDocShapeDerivesFromExistingTypes(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/namespaces/default/capabilities/yaml", nil)
 	req.SetPathValue("ns", "default")
 	metaKeys := []string{"version", "namespace"}
-	shape := writeDocShape(req, reflect.TypeOf(artifact.Spec{}), metaKeys...)
+	shape := writeDocShape(reflect.TypeOf(artifact.Spec{}), writeMetaAllowList(req, metaKeys...))
 
 	// 1) 顶层键集 == writeRequestMeta 的 json tag 集。
 	wantRoot := map[string]bool{}
@@ -632,7 +632,7 @@ func TestWriteDocShapeDerivesFromExistingTypes(t *testing.T) {
 		t.Fatalf("Root[metadata] = %v，want objectMeta", shape.Root["metadata"])
 	}
 
-	// 3) Meta 键集 == JSON 白名单（同一个 writeMetaAllowList）。
+	// 3) Meta 键集 == 传入的 JSON 白名单。
 	allow := writeMetaAllowList(req, metaKeys...)
 	if len(shape.Meta) != len(allow) {
 		t.Fatalf("Meta 键数 = %d，want %d（白名单 %v / Meta %v）", len(shape.Meta), len(allow), allow, shape.Meta)
@@ -657,7 +657,7 @@ func TestWriteDocShapeDerivesFromExistingTypes(t *testing.T) {
 	// 5) PATCH 才允许 resourceVersion（与 JSON 路径同一条位置规则）。
 	patchReq := httptest.NewRequest(http.MethodPatch, "/v1/namespaces/default/capabilities/x", nil)
 	patchReq.SetPathValue("ns", "default")
-	if _, ok := writeDocShape(patchReq, reflect.TypeOf(artifact.Spec{}), metaKeys...).Meta["resourceVersion"]; !ok {
+	if _, ok := writeDocShape(reflect.TypeOf(artifact.Spec{}), writeMetaAllowList(patchReq, metaKeys...)).Meta["resourceVersion"]; !ok {
 		t.Fatalf("PATCH 的 Meta 应允许 resourceVersion")
 	}
 }

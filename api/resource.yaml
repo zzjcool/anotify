@@ -1681,6 +1681,8 @@ paths:
 
         - 文档先过严格 YAML 解析器（语法 / 未知字段 / 类型 / `metadata.name` 必填，带行号与字段路径），
           文档层问题一律 400，`details.causes[].reason` ∈ `invalid_yaml` / `unknown_field` / `value_invalid`；
+        - `apiVersion` / `kind` 写错 → 400（`kind` 不符 `kind_mismatch`、`apiVersion` 不符 `BadRequest`，
+          与命名空间的 JSON 写入口逐字相同）；省略或空串 = 未声明，两侧空格不计；
         - `spec.vars` **整份替换**（不是 merge-patch）：省略 `spec.vars` → 400 `value_invalid`
           （要清空请显式写 `vars: {}`）；
         - `metadata.resourceVersion` 必填（CAS = 命名空间 vars 的令牌；`GET …/config` 与
@@ -2005,7 +2007,9 @@ paths:
           （`details.current.resourceVersion` 给当前令牌）；
         - `status` / `metadata.uid` 等只读面 → 400 `status_not_writable` / `unknown_field`；
         - 文档层问题一律 400，`details.causes[].reason` ∈
-          `invalid_yaml` / `unknown_field` / `value_invalid`。
+          `invalid_yaml` / `unknown_field` / `value_invalid`；
+        - `apiVersion` / `kind` 写错 → 400（`kind` 不符 `kind_mismatch`、`apiVersion` 不符 `BadRequest`，
+          与 `PATCH /v1/nodes/{name}` 逐字相同）；省略或空串 = 未声明，两侧空格不计。
       requestBody:
         required: true
         content:
