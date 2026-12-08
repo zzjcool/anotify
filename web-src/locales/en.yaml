@@ -1156,17 +1156,15 @@ admin:
   top:
     messages: messages
   confirm:
-    title: Confirm
-    cancel: Cancel
-    ok: Confirm
     promote_title: Make admin
     promote_body: Promote {name} to admin?
     demote_title: Make member
     demote_body: Demote {name} to member?
-    disable_title: Disable user
-    disable_body: Disable {name}? They will be signed out immediately.
-    enable_title: Enable user
-    enable_body: Enable {name}?
+    role_note: 'Takes effect immediately; you can switch it back.'
+  undo:
+    disabled: 'Disabled “{name}”'
+    enabled: 'Enabled “{name}”'
+    failed: 'Undo failed: {msg}'
   error:
     load_stats: Failed to load stats
     load_users: Failed to load users
@@ -2967,6 +2965,9 @@ release:
   as_current_gone: "The installation is uninstalled, so there is no version in effect to show."
   uninstall: Uninstall this installation
   uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; receipts are kept.'
+  uninstalled_undo: 'Uninstalled “{release}”'
+  undo_restored: 'Restored “{release}” from its snapshot'
+  undo_restore_failed: 'Restore failed: {msg}'
   uninstalled: Uninstalled
   uninstalled_notice: "This installation was uninstalled at {at}; its objects are gone, and what follows is the snapshot taken at install time."
   objects_gone: 'Objects are gone (this installation was uninstalled at {at}). The “At install” view of YAML exports the snapshot from that time.'

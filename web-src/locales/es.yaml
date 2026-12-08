@@ -1156,17 +1156,15 @@ admin:
   top:
     messages: mensajes
   confirm:
-    title: Confirmar
-    cancel: Cancelar
-    ok: Confirmar
     promote_title: Hacer admin
     promote_body: ¿Promover a {name} como administrador?
     demote_title: Hacer miembro
     demote_body: ¿Degradar a {name} a miembro?
-    disable_title: Deshabilitar usuario
-    disable_body: ¿Deshabilitar a {name}? Se cerrará su sesión al instante.
-    enable_title: Habilitar usuario
-    enable_body: ¿Habilitar a {name}?
+    role_note: 'Se aplica al instante y puedes deshacerlo.'
+  undo:
+    disabled: 'Deshabilitado «{name}»'
+    enabled: 'Habilitado «{name}»'
+    failed: 'No se pudo deshacer: {msg}'
   error:
     load_stats: Error al cargar estadísticas
     load_users: Error al cargar usuarios
@@ -2967,6 +2965,9 @@ release:
   as_current_gone: "La instalación está desinstalada, así que no hay una versión vigente que mostrar."
   uninstall: Desinstalar esta instalación
   uninstall_confirm: 'Desinstalar «{release}»: elimina las capacidades y fuentes que instaló; los recibos se conservan.'
+  uninstalled_undo: 'Desinstalado «{release}»'
+  undo_restored: '«{release}» restaurado desde su instantánea'
+  undo_restore_failed: 'No se pudo restaurar: {msg}'
   uninstalled: Desinstalada
   uninstalled_notice: "Esta instalación se desinstaló el {at}; sus objetos ya no están y lo que sigue es la instantánea tomada al instalar."
   objects_gone: "Los objetos ya no están (la instalación se desinstaló el {at}). La vista «Al instalar» de YAML exporta la instantánea de entonces."

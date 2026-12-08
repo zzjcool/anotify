@@ -1156,17 +1156,15 @@ admin:
   top:
     messages: メッセージ
   confirm:
-    title: 確認
-    cancel: キャンセル
-    ok: 確認
     promote_title: 管理者に昇格
     promote_body: '{name} を管理者に昇格しますか？'
     demote_title: メンバーに降格
     demote_body: '{name} をメンバーに降格しますか？'
-    disable_title: ユーザーを無効化
-    disable_body: '{name} を無効化しますか？直ちにログアウトされます。'
-    enable_title: ユーザーを有効化
-    enable_body: '{name} を有効化しますか？'
+    role_note: 'すぐに反映されます。あとから戻せます。'
+  undo:
+    disabled: '「{name}」を無効化しました'
+    enabled: '「{name}」を有効化しました'
+    failed: '元に戻せませんでした：{msg}'
   error:
     load_stats: 統計の読み込みに失敗
     load_users: ユーザーの読み込みに失敗
@@ -2967,6 +2965,9 @@ release:
   as_current_gone: "インストールはアンインストール済みのため、表示できる現在有効なバージョンはありません。"
   uninstall: このインストールを削除
   uninstall_confirm: 'インストール「{release}」を削除します：作成したケイパビリティとソースを削除し、結果は保持します。'
+  uninstalled_undo: '「{release}」をアンインストールしました'
+  undo_restored: 'スナップショットから「{release}」を復元しました'
+  undo_restore_failed: '復元できませんでした：{msg}'
   uninstalled: 削除済み
   uninstalled_notice: "このインストールは {at} にアンインストールされ、オブジェクトは削除されました。以下はインストール時点のスナップショットです。"
   objects_gone: "オブジェクトは削除されました（インストールは {at} にアンインストール済み）。YAML の「インストール時」で当時のスナップショットを書き出せます。"

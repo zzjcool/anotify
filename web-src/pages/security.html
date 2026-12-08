@@ -1209,6 +1209,8 @@
 
   let PASSKEYS = [];
   let SESSIONS = [];
+  const PASSKEY_BUSY = new Set();
+  const SESSION_BUSY = new Set();
   let loadFailed = { passkeys: false, sessions: false };
 
   const fmt = window.Anotify.fmt; // 展示层唯一时间实现；模型里存原始时间
@@ -1451,6 +1453,8 @@
               {
                 type: "button",
                 class: "btn btn-danger btn-sm",
+                disabled: PASSKEY_BUSY.has(p.id) ? "" : null,
+                "aria-busy": PASSKEY_BUSY.has(p.id) ? "true" : null,
                 onclick: () => deletePasskey(p),
               },
               t("security.delete", "删除"),
@@ -1461,16 +1465,21 @@
     );
   }
 
-  async function renamePasskey(p) {
+  async function renamePasskey(p, attempted) {
+    if (PASSKEY_BUSY.has(p.id)) return;
     const raw = await Anotify.promptInput({
       title: t("security.prompt.rename_title", "重命名 Passkey"),
       label: t("security.prompt.rename_label", "新名字"),
-      value: p.name,
+      value: attempted == null ? p.name : attempted,
       confirmLabel: t("security.prompt.rename_save", "保存"),
     });
     if (raw === null) return;
     const newName = raw.trim();
     if (!newName || newName === p.name) return;
+    const before = p.name;
+    PASSKEY_BUSY.add(p.id);
+    p.name = newName;
+    renderPasskeys();
     try {
       await Anotify.api(
         API + "/auth/passkeys/" + encodeURIComponent(p.id),
@@ -1479,10 +1488,9 @@
           body: JSON.stringify({ name: newName }),
         },
       );
-      p.name = newName;
-      renderPasskeys();
       toast(t("security.toast.renamed", "已重命名"));
     } catch (e) {
+      p.name = before;
       toast(
         t("security.toast.rename_failed", "重命名失败：{msg}").replace(
           "{msg}",
@@ -1490,10 +1498,17 @@
         ),
         "error",
       );
+      PASSKEY_BUSY.delete(p.id);
+      renderPasskeys();
+      await renamePasskey(p, newName);
+      return;
     }
+    PASSKEY_BUSY.delete(p.id);
+    renderPasskeys();
   }
 
   async function deletePasskey(p) {
+    if (PASSKEY_BUSY.has(p.id)) return;
     if (
       !(await Anotify.confirmDanger({
         body: t(
@@ -1504,13 +1519,14 @@
       }))
     )
       return;
+    PASSKEY_BUSY.add(p.id);
+    renderPasskeys();
     try {
       await Anotify.api(
         API + "/auth/passkeys/" + encodeURIComponent(p.id),
         { method: "DELETE" },
       );
       PASSKEYS = PASSKEYS.filter((x) => x.id !== p.id);
-      renderPasskeys();
       toast(
         t("security.toast.deleted", "已删除「{name}」").replace(
           "{name}",
@@ -1525,6 +1541,9 @@
         ),
         "error",
       );
+    } finally {
+      PASSKEY_BUSY.delete(p.id);
+      renderPasskeys();
     }
   }
 
@@ -1709,6 +1728,8 @@
                   {
                     type: "button",
                     class: "btn btn-danger btn-sm",
+                    disabled: SESSION_BUSY.has(s.id) ? "" : null,
+                    "aria-busy": SESSION_BUSY.has(s.id) ? "true" : null,
                     onclick: () => revokeSession(s),
                   },
                   t("security.revoke", "吊销"),
@@ -1720,6 +1741,7 @@
   }
 
   async function revokeSession(s) {
+    if (SESSION_BUSY.has(s.id)) return;
     if (
       !(await Anotify.confirmDanger({
         body: t(
@@ -1730,13 +1752,14 @@
       }))
     )
       return;
+    SESSION_BUSY.add(s.id);
+    renderSessions();
     try {
       await Anotify.api(
         API + "/auth/sessions/" + encodeURIComponent(s.id),
         { method: "DELETE" },
       );
       SESSIONS = SESSIONS.filter((x) => x.id !== s.id);
-      renderSessions();
       toast(
         t("security.toast.revoked", "已吊销「{name}」的会话").replace(
           "{name}",
@@ -1751,6 +1774,9 @@
         ),
         "error",
       );
+    } finally {
+      SESSION_BUSY.delete(s.id);
+      renderSessions();
     }
   }
 
