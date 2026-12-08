@@ -464,6 +464,40 @@ async function main() {
 			mono.preload === 0,
 			`匹配 ${mono.preload} 条`,
 		);
+		await page.evaluate(() => {
+			Object.defineProperty(navigator, "clipboard", {
+				configurable: true,
+				value: { writeText: () => Promise.reject(new Error("denied")) },
+			});
+		});
+		const docsText = await page.evaluate(() => {
+			const btn = document.querySelector(".code-block .copy-btn");
+			const body = btn.closest(".code-block").querySelector(".code-body");
+			const text = body.innerText;
+			btn.click();
+			return text;
+		});
+		await page.waitForFunction(
+			() => !!document.getElementById("copy-fallback-text"),
+			null,
+			{ timeout: 5000 },
+		);
+		const docsCopy = await page.evaluate(() => {
+			const box = document.getElementById("copy-fallback-text");
+			const btn = document.querySelector(".code-block .copy-btn");
+			return {
+				label: btn ? btn.textContent : null,
+				text: box ? box.textContent : null,
+				selected: window.getSelection().toString(),
+			};
+		});
+		H.check(
+			"#969 docs：写剪贴板被拒 → 复制按钮文案报失败（可见反馈）",
+			/复制失败/.test(docsCopy.label || ""),
+			JSON.stringify(docsCopy.label),
+		);
+		H.eq("#969 docs：失败兜底拿到代码块原文", docsCopy.text, docsText);
+		H.eq("#969 docs：兜底节点已全选（直接 Ctrl/Cmd+C）", docsCopy.selected, docsText);
 		await ctx.close();
 	}
 

@@ -30,7 +30,7 @@ func TestAccessLogLatencyIsMilliseconds(t *testing.T) {
 	h := accessLog(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(want)
 		w.WriteHeader(http.StatusOK)
-	}))
+	}), false)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/whatever", nil))

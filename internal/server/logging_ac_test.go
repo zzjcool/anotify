@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
@@ -66,7 +65,6 @@ func TestAC3_SecretNotInLogs(t *testing.T) {
 		t.Fatalf("wrong secret poll: expected 401, got %d", rr.Code)
 	}
 
-	time.Sleep(2200 * time.Millisecond) // 避开 pollGuard
 	rr = e2eDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+sid+"/poll?secret="+knockSecret, nil, false)
 	if rr.Code != 200 {
 		t.Fatalf("poll: %d %s", rr.Code, rr.Body.String())

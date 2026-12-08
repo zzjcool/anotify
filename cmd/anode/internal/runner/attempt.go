@@ -707,7 +707,7 @@ func (a *Attempt) timeoutLoop(d time.Duration) {
 }
 
 func (a *Attempt) idleTimeout() time.Duration {
-	sec := a.art.Spec.Lifecycle.EffectiveIdleTimeoutSec(int(a.r.opts.IdleTimeout / time.Second))
+	sec := a.art.Spec.Lifecycle.EffectiveIdleTimeoutSec(int(protocol.Seconds(a.r.opts.IdleTimeout)))
 	if sec <= 0 {
 		return 0
 	}

@@ -25,12 +25,11 @@ type enrollTestEnv struct {
 	userID       string
 	cookie       *http.Cookie
 	sessionStart int64
+	rl           *rateLimiters
 }
 
 func newEnrollTestEnv(t *testing.T) *enrollTestEnv {
 	t.Helper()
-	// 限速器随 handler 走（每个 env 一套），只需清 poll 的节流表。
-	pollG = &pollGuard{last: make(map[string]time.Time)}
 
 	db, err := store.Open(":memory:")
 	if err != nil {
@@ -60,7 +59,8 @@ func newEnrollTestEnv(t *testing.T) *enrollTestEnv {
 	}
 	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token}
 
-	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: newRateLimiters(Config{}), svc: svc}
+	lims := newRateLimiters(Config{})
+	enrollH := &passkeyEnrollHandler{mgr: mgr, db: db, rl: lims, svc: svc, throttle: newPollGuard(0)}
 	sessMW := svc.Sessions().Middleware
 
 	mux := http.NewServeMux()
@@ -94,7 +94,7 @@ func newEnrollTestEnv(t *testing.T) *enrollTestEnv {
 		enrollH.cancel(w, r, r.PathValue("id"))
 	}))))
 
-	return &enrollTestEnv{mux: mux, mgr: mgr, db: db, svc: svc, userID: uid, cookie: cookie, sessionStart: sess.CreatedAt}
+	return &enrollTestEnv{mux: mux, mgr: mgr, db: db, svc: svc, userID: uid, cookie: cookie, sessionStart: sess.CreatedAt, rl: lims}
 }
 
 func enrollDoReq(t *testing.T, env *enrollTestEnv, method, path string, body any, withCookie bool) *httptest.ResponseRecorder {
@@ -401,7 +401,6 @@ func TestEnroll_Poll_StatusPoll(t *testing.T) {
 	created := enrollCreateHelper(t, env)
 
 	// 敲门前 poll（用建会话 secret）
-	time.Sleep(100 * time.Millisecond) // 避免 pollGuard
 	rr := enrollDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+created.sessionID+"/poll?secret="+created.secret, nil, false)
 	if rr.Code != 200 {
 		t.Fatalf("poll pending status=%d body=%s", rr.Code, rr.Body.String())
@@ -412,13 +411,11 @@ func TestEnroll_Poll_StatusPoll(t *testing.T) {
 	}
 
 	// 敲门
-	time.Sleep(100 * time.Millisecond)
 	rr2 := enrollDoReq(t, env, "POST", "/v1/passkey-enroll/sessions/"+created.sessionID+"/request",
 		map[string]any{"deviceHint": "Chrome", "knockNonce": created.knockNonce}, false)
 	knockSecret := enrollDecodeBody(t, rr2)["secret"].(string)
 
 	// 敲门后 poll → requested
-	time.Sleep(2200 * time.Millisecond)
 	rr3 := enrollDoReq(t, env, "GET", "/v1/passkey-enroll/sessions/"+created.sessionID+"/poll?secret="+knockSecret, nil, false)
 	if rr3.Code != 200 {
 		t.Fatalf("poll requested status=%d body=%s", rr3.Code, rr3.Body.String())
@@ -863,11 +860,8 @@ func TestPasskeyEnrollWatch_RequesterContext(t *testing.T) {
 
 // TestPasskeyEnrollWatch_RequesterIPIgnoresSpoofedXFF 批准页只认紧邻代理追加的 XFF 最右一跳（#625）。
 func TestPasskeyEnrollWatch_RequesterIPIgnoresSpoofedXFF(t *testing.T) {
-	old := trustProxyHeaders
-	trustProxyHeaders = true
-	t.Cleanup(func() { trustProxyHeaders = old })
-
 	env := newEnrollTestEnv(t)
+	env.rl.trustProxy = true
 	created := enrollCreateHelper(t, env)
 	base := "/v1/passkey-enroll/sessions/" + created.sessionID
 

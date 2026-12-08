@@ -104,6 +104,18 @@ const (
 	unitStaticWebDir  = "../../web"
 )
 
+func requireDist(t *testing.T) {
+	t.Helper()
+	_, err := os.Stat(unitStaticDistDir)
+	if err == nil {
+		return
+	}
+	if os.Getenv("SKIP_DIST") == "1" {
+		t.Skipf("SKIP_DIST=1：显式跳过 dist 侧守卫（%v）—— 本次没有验证入口产物名单、ETag/304/416/gzip", err)
+	}
+	t.Fatalf("dist 不存在（%v）：先 make fe 生成 embed 产物；确有原因不能构建时用 SKIP_DIST=1 显式跳过（会打印缺了什么）", err)
+}
+
 // TestClassifyEntryProductNamesExistInDist 是"缺失/改名守卫"：
 // entryProductNames 里的每个名字都必须真的在产物树里存在 ——
 // 构建把 manifest.webmanifest 改名、或不再产出 manifest.json，这条立刻红。
@@ -114,9 +126,7 @@ func TestClassifyEntryProductNamesExistInDist(t *testing.T) {
 	}
 	sort.Strings(names)
 
-	if _, err := os.Stat(unitStaticDistDir); err != nil {
-		t.Skipf("dist 不存在（先 make fe 生成 embed 产物），跳过 dist 侧守卫: %v", err)
-	}
+	requireDist(t)
 	for _, name := range names {
 		st, err := os.Stat(filepath.Join(unitStaticDistDir, name))
 		if err != nil {
@@ -159,9 +169,10 @@ func TestClassifyWebEntryProducts(t *testing.T) {
 // 不许靠 fallback。将来 hash.mjs 多产一个固定名文件（如 site.webmanifest）而忘了
 // 加进 entryProductNames，这条会立刻红。
 func TestClassifyDistTopLevelFixedNames(t *testing.T) {
+	requireDist(t)
 	entries, err := os.ReadDir(unitStaticDistDir)
 	if err != nil {
-		t.Skipf("dist 不存在（先 make fe 生成 embed 产物），跳过: %v", err)
+		t.Fatalf("读 dist 顶层失败: %v", err)
 	}
 	checked := 0
 	for _, ent := range entries {
@@ -1356,12 +1367,10 @@ func TestStaticRangeNotSatisfiable(t *testing.T) {
 // 断言「每个产物都有 ETag / 分级正确 / 条件请求 304 空体 / 可压类型的 gzip 能解回原文」。
 //
 // 这条补的是「单测用的 MapFS fixture 与真实产物脱节」的风险：dist 里新增一种扩展名
-// 或某个产物变大过阈值时，这里会先红。dist 是 gitignore 产物，不存在时跳过（make ci
-// 里 fe 在 test 之前，所以 CI 恒有效）。
+// 或某个产物变大过阈值时，这里会先红。dist 是 gitignore 产物：不存在时 requireDist 判红
+// （#965），只有显式 SKIP_DIST=1 才跳过。
 func TestStaticRealDistHTTP(t *testing.T) {
-	if _, err := os.Stat(unitStaticDistDir); err != nil {
-		t.Skipf("dist 不存在（先 make fe 生成 embed 产物），跳过产物级 HTTP 护栏: %v", err)
-	}
+	requireDist(t)
 	h := staticFS(http.Dir(unitStaticDistDir))
 
 	var files []string

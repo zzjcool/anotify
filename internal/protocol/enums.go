@@ -27,8 +27,6 @@ var taskPhases = []string{
 }
 
 // TaskPhases 返回全部相位（拷贝，调用方可安全修改）。
-//
-// taskPhases 是该集合的唯一一份（Valid 也走它）。
 func TaskPhases() []string { return append([]string(nil), taskPhases...) }
 
 // Valid 报告相位是否是封闭集合里的值。
@@ -458,6 +456,14 @@ const (
 	// StaleConfigBackoffMax 是 stale_config 退避上限（不能热循环）。
 	StaleConfigBackoffMax = 60 * time.Second
 )
+
+// Seconds 把时长换成整数秒（向上取整）：截断会把 <1s 的窗口算成 0，退避与租约都变成「立刻到期」（#966）。
+func Seconds(d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	return int64((d + time.Second - 1) / time.Second)
+}
 
 // containsString 是小的封闭集合查找（列表都很短，线性扫比建 map 更直白）。
 func containsString(list []string, v string) bool {

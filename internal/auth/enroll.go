@@ -3,8 +3,10 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -177,7 +179,10 @@ func (m *PasskeyEnrollManager) CreateSession(userID, deviceName string) (*Create
 	}
 
 	// 惰性清理过期会话
-	_ = m.db.DeleteExpiredCliAuthSessions(nowUnix - 3600)
+	if n, err := m.db.DeleteExpiredCliAuthSessions(context.Background(), nowUnix-store.CliAuthExpiryGraceSec, store.DefaultRetentionBatch); err != nil {
+		slog.Warn("passkey enroll: 惰性清理过期会话失败",
+			"event", "auth.enroll.sweep_failed", "deleted", n, "error", err.Error())
+	}
 
 	return &CreatedEnrollSession{
 		SessionID:    sessionID,

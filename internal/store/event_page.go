@@ -21,7 +21,13 @@ func (d *DB) ListEventsBefore(ctx context.Context, namespaceID, traceID, source 
 // ListEventsBeforeWithOrigin 是 ListEventsBefore 的**来源类别**版（口径见 ListEventsWithOrigin）。
 func (d *DB) ListEventsBeforeWithOrigin(ctx context.Context, namespaceID, traceID, source, origin string,
 	beforeCreatedAt int64, beforeID string, limit int) ([]*Event, error) {
-	if err := requireNamespace(namespaceID); err != nil {
+	return d.ListEventsBeforeInNamespaces(ctx, []string{namespaceID}, traceID, source, origin,
+		beforeCreatedAt, beforeID, limit)
+}
+
+func (d *DB) ListEventsBeforeInNamespaces(ctx context.Context, namespaceIDs []string, traceID, source, origin string,
+	beforeCreatedAt int64, beforeID string, limit int) ([]*Event, error) {
+	if err := requireNamespaces(namespaceIDs); err != nil {
 		return nil, err
 	}
 	if origin != "" && !IsEventOrigin(origin) {
@@ -32,38 +38,25 @@ func (d *DB) ListEventsBeforeWithOrigin(ctx context.Context, namespaceID, traceI
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	q, args := eventPageQuery(namespaceID, traceID, source, origin, beforeCreatedAt, beforeID, limit)
-
-	rows, err := d.cachedQueryContext(ctx, q, args...)
+	if len(namespaceIDs) == 0 {
+		return []*Event{}, nil
+	}
+	out, err := d.mergeEventChunks(ctx, namespaceIDs, limit, func(chunk []string) (string, []any) {
+		return eventPageQuery(chunk, traceID, source, origin, beforeCreatedAt, beforeID, limit)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list events before: %w", err)
 	}
-	defer rows.Close()
-	out := []*Event{}
-	for rows.Next() {
-		e, err := scanEventRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // eventPageQuery 拼出 ListEventsBefore 真正执行的 SQL 与参数。
 //
 // 单独抽出来是为了让 EXPLAIN QUERY PLAN 断言跑在**真实**语句上：把 SQL 复制一份到
 // 测试里写着更省事，但那是在断言测试自己的副本——真实查询换了谓词测试照样绿。
-func eventPageQuery(namespaceID, traceID, source, origin string,
+func eventPageQuery(namespaceIDs []string, traceID, source, origin string,
 	beforeCreatedAt int64, beforeID string, limit int) (string, []any) {
-	q := `SELECT ` + eventColumns + ` FROM events WHERE namespace_id = ?`
-	args := []any{namespaceID}
-	q, args = eventFilterClause(q, args, traceID, source, origin)
-	// 游标：严格「更旧」。同一 created_at 可能有多行（同秒批量落库是常态），
-	// 所以破平局必须带 id——只按 created_at 比较会在页边界丢行或重复行。
-	q += ` AND (created_at < ? OR (created_at = ? AND id < ?))`
-	args = append(args, beforeCreatedAt, beforeCreatedAt, beforeID)
-	q += ` ORDER BY created_at DESC, id DESC LIMIT ?`
-	args = append(args, limit)
-	return q, args
+	return eventMergeQuery(namespaceIDs, traceID, source, origin,
+		` AND (created_at < ? OR (created_at = ? AND id < ?))`,
+		[]any{beforeCreatedAt, beforeCreatedAt, beforeID}, limit)
 }

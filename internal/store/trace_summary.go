@@ -5,7 +5,10 @@ import (
 	"fmt"
 )
 
-const traceSummaryChunk = 200
+const (
+	traceSummaryChunk     = 200
+	traceSummaryMaxParams = 900
+)
 
 type TraceSummary struct {
 	Tasks       int
@@ -13,44 +16,73 @@ type TraceSummary struct {
 }
 
 func (d *DB) SummarizeTraces(ctx context.Context, namespaceID string, traceIDs []string) (map[string]TraceSummary, error) {
-	if err := requireNamespace(namespaceID); err != nil {
+	byNamespace, err := d.SummarizeTracesInNamespaces(ctx, []string{namespaceID}, traceIDs)
+	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]TraceSummary, len(traceIDs))
+	sums := byNamespace[namespaceID]
+	if sums == nil {
+		sums = map[string]TraceSummary{}
+	}
+	return sums, nil
+}
+
+func (d *DB) SummarizeTracesInNamespaces(ctx context.Context, namespaceIDs, traceIDs []string) (map[string]map[string]TraceSummary, error) {
+	if err := requireNamespaces(namespaceIDs); err != nil {
+		return nil, err
+	}
+	out := make(map[string]map[string]TraceSummary, len(namespaceIDs))
 	ids := uniqueTraceIDs(traceIDs)
-	for start := 0; start < len(ids); start += traceSummaryChunk {
-		end := start + traceSummaryChunk
+	if len(namespaceIDs) == 0 || len(ids) == 0 {
+		return out, nil
+	}
+	size := traceSummaryMaxParams - len(namespaceIDs)
+	if size > traceSummaryChunk {
+		size = traceSummaryChunk
+	}
+	if size < 1 {
+		size = 1
+	}
+	for start := 0; start < len(ids); start += size {
+		end := start + size
 		if end > len(ids) {
 			end = len(ids)
 		}
-		if err := d.summarizeTraceChunk(ctx, namespaceID, ids[start:end], out); err != nil {
+		if err := d.summarizeTraceChunk(ctx, namespaceIDs, ids[start:end], out); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func (d *DB) summarizeTraceChunk(ctx context.Context, namespaceID string, ids []string, out map[string]TraceSummary) error {
-	ph := placeholdersFor(len(ids))
-	args := append([]any{namespaceID}, anyArgs(ids)...)
+func (d *DB) summarizeTraceChunk(ctx context.Context, namespaceIDs, ids []string, out map[string]map[string]TraceSummary) error {
+	idPlaceholders := placeholdersFor(len(ids))
+	nsPlaceholders := placeholdersFor(len(namespaceIDs))
+	nsArgs := anyArgs(namespaceIDs)
 
+	args := append(append([]any{}, nsArgs...), anyArgs(ids)...)
 	rows, err := d.cachedQueryContext(ctx,
-		`SELECT trace_id, COUNT(*) FROM tasks
-		  WHERE namespace_id = ? AND trace_id IN (`+ph+`)
-		  GROUP BY trace_id`, args...)
+		`SELECT namespace_id, trace_id, COUNT(*) FROM tasks
+		  WHERE namespace_id IN (`+nsPlaceholders+`) AND trace_id IN (`+idPlaceholders+`)
+		  GROUP BY namespace_id, trace_id`, args...)
 	if err != nil {
 		return fmt.Errorf("summarize traces: count tasks: %w", err)
 	}
 	for rows.Next() {
-		var id string
+		var nsID, id string
 		var n int
-		if err := rows.Scan(&id, &n); err != nil {
+		if err := rows.Scan(&nsID, &id, &n); err != nil {
 			rows.Close()
 			return fmt.Errorf("summarize traces: scan task count: %w", err)
 		}
-		sum := out[id]
+		perNS := out[nsID]
+		if perNS == nil {
+			perNS = make(map[string]TraceSummary)
+			out[nsID] = perNS
+		}
+		sum := perNS[id]
 		sum.Tasks = n
-		out[id] = sum
+		perNS[id] = sum
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -58,10 +90,11 @@ func (d *DB) summarizeTraceChunk(ctx context.Context, namespaceID string, ids []
 	}
 	rows.Close()
 
-	pruneArgs := append([]any{namespaceID, EventPruneSource}, anyArgs(ids)...)
+	pruneArgs := append(append([]any{}, nsArgs...), EventPruneSource)
+	pruneArgs = append(pruneArgs, anyArgs(ids)...)
 	prRows, err := d.cachedQueryContext(ctx,
 		`SELECT `+eventColumns+` FROM events
-		  WHERE namespace_id = ? AND source = ? AND trace_id IN (`+ph+`)
+		  WHERE namespace_id IN (`+nsPlaceholders+`) AND source = ? AND trace_id IN (`+idPlaceholders+`)
 		  ORDER BY created_at, id`, pruneArgs...)
 	if err != nil {
 		return fmt.Errorf("summarize traces: list route events: %w", err)
@@ -72,9 +105,14 @@ func (d *DB) summarizeTraceChunk(ctx context.Context, namespaceID string, ids []
 		if err != nil {
 			return err
 		}
-		sum := out[e.TraceID]
+		perNS := out[e.NamespaceID]
+		if perNS == nil {
+			perNS = make(map[string]TraceSummary)
+			out[e.NamespaceID] = perNS
+		}
+		sum := perNS[e.TraceID]
 		sum.RouteEvents = append(sum.RouteEvents, e)
-		out[e.TraceID] = sum
+		perNS[e.TraceID] = sum
 	}
 	if err := prRows.Err(); err != nil {
 		return fmt.Errorf("summarize traces: list route events: %w", err)

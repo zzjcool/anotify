@@ -225,6 +225,60 @@ func TestDeleteExpiredRetentionUsesIndex(t *testing.T) {
 	}
 }
 
+func TestDeleteExpiredSessionsUsesIndex(t *testing.T) {
+	db, _ := newTestDBFile(t)
+	_, userID := newTestNS(t, db)
+	now := Now()
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatalf("begin seed sessions: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.Prepare(
+		`INSERT INTO sessions (id, user_id, token_hash, device_name, created_at, expires_at, last_seen)
+		 VALUES (?,?,?,?,?,?,?)`)
+	if err != nil {
+		t.Fatalf("prepare seed sessions: %v", err)
+	}
+	defer stmt.Close()
+	for i := 0; i < 600; i++ {
+		if _, err := stmt.Exec(fmt.Sprintf("sess_plan_%06d", i), userID, fmt.Sprintf("h_plan_%06d", i),
+			"dev", now-3600, now-1800+int64(i), now-3600); err != nil {
+			t.Fatalf("seed session %d: %v", i, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit seed sessions: %v", err)
+	}
+	if _, err := db.Exec(`ANALYZE`); err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+
+	plan := strings.Join(explainQueryPlan(t, db, deleteExpiredSessionsCandidateSQL(), now, DefaultRetentionBatch), "\n")
+	t.Logf("EXPLAIN QUERY PLAN（过期会话候选集）:\n%s", plan)
+	if !strings.Contains(plan, "idx_sessions_expires") {
+		t.Errorf("候选集没有走 idx_sessions_expires（每轮巡检会退化成全表扫 + 临时排序）:\n%s", plan)
+	}
+	if strings.Contains(plan, "SCAN sessions") {
+		t.Errorf("候选集出现 `SCAN sessions`（全表扫）:\n%s", plan)
+	}
+	if strings.Contains(plan, "USE TEMP B-TREE FOR ORDER BY") {
+		t.Errorf("候选集要先排序才能取前 %d 行（LIMIT 没有落在 seek 上）:\n%s", DefaultRetentionBatch, plan)
+	}
+	if n := countIndexRows(t, db, "sessions", "idx_sessions_expires"); n != 1 {
+		t.Fatalf("idx_sessions_expires 有 %d 条, want 1", n)
+	}
+
+	src, err := os.ReadFile("auth.go")
+	if err != nil {
+		t.Fatalf("read auth.go: %v", err)
+	}
+	if !strings.Contains(string(src), "DELETE FROM sessions WHERE id IN (`+deleteExpiredSessionsCandidateSQL()+`)`") {
+		t.Fatalf("DeleteExpiredSessions 没有用 deleteExpiredSessionsCandidateSQL() 拼语句——这里在测一条没人跑的 SQL")
+	}
+}
+
 func TestDeleteExpiredEventsSteadyStateCost(t *testing.T) {
 	db, _ := newTestDBFile(t)
 	ctx := context.Background()

@@ -34,7 +34,7 @@ as_of: 2026-11-16 · area: server · 门禁: `go test ./internal/server/... -cou
    读字节、上限、`Content-Type` 判据（415，空 body 豁免，chunked 空体也算空）在 `internal/api/body.go`
    （`internal/api` 的 events 入口共用同一份），严格解码在 `request_body.go`；超限一律 413（不是「截断后报 400」）。
    handler 里不许再手写 `json.NewDecoder(r.Body)` / `io.ReadAll(io.LimitReader(r.Body…))`。
-   例外：`readJSON`（`handlers.go:46`）非严格、`srcDecodeJSON`（`resource_source.go:1174`）、
+   例外：`readJSON`（`handlers.go:46`）非严格、`srcDecodeJSON`（`resource_source.go:1173`）、
    `decodeWriteEnvelopeBytes`（`api_envelope.go:146`）、`decision.go:36` 自带解码；YAML 不再例外（走 `readJSONBody`）。
 9. **安全层是 `security.go` 的三件**，不要在各 handler 里重复实现：`securityHeaders`（所有响应带
    CSP/XFO/nosniff/Referrer-Policy/Permissions-Policy，https 部署多 HSTS）、`crossOriginGuard`
@@ -53,8 +53,8 @@ make fe           # 改了静态资源/embed 必跑（重新指纹）
 ## 5. 陷阱
 
 - **新增匿名端点必须带限流**：`ratelimit.go` 顶部常量是既有口径（10/min/IP 一档）。无鉴权的入口就是撞库面。
-  限速器是 **实例级**（`serverDeps.rl`，`newRateLimiters(cfg)`）：测试里每个 app 一套，
-  不要写成包级变量，也不要靠「改完记得重置」——那正是 `-shuffle` 下随机红的老来源。
+  限速器与 poll 节流是 **实例级**（`serverDeps.rl` / `serverDeps.polls()`）：测试里每个 app 一套，
+  不要写成包级变量，也不要靠「改完记得重置」——那正是 `-shuffle` 下随机红的老来源（包级 `var` 见 `node scripts/check-globals.mjs`）。
   匿名 `/v1/auth/*` 子路由还必须登记进 `anonAuthRouteLimits` —— `TestAnonAuthRoutes_AllDeclared`
   会扫 `auth_handlers.go` 的 case 标签，没登记也没写豁免理由就红。
 - `statusWriter.WriteHeader` 只认**第一次**（`middleware.go`）：handler 里先写 201 再写 500，

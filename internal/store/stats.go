@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -137,7 +138,7 @@ func (d *DB) taskRefCounts(ctx context.Context, query string, args ...any) ([]Re
 }
 
 // 工作台统计的聚合 SQL —— 单 ns（MessageStats）与跨 ns 汇总（MessageStatsAll）
-// 共用**同一份**语句。
+// 共用**同一份**语句；`{namespaces}` 由 statsSQL 展开成 IN (…) 的占位符列表（#963）。
 //
 // 为什么抽成常量而不是各写一份：两条路径的口径必须逐字一致（今日日界、终态集合、
 // 日桶表达式）。出现第二份副本的症状是「全部命名空间」的卡片和单 ns 卡片对同一个 ns
@@ -146,14 +147,14 @@ func (d *DB) taskRefCounts(ctx context.Context, query string, args ...any) ([]Re
 const (
 	// 事件数口径**排除人工试跑**（origin='test'）：试跑是真实执行，但它不是
 	// 「外部世界发生了什么」——把它计进工作台卡片等于人工动作放大业务量（L-D6）。
-	statsTotalSQL = `SELECT COUNT(*) FROM events WHERE namespace_id=? AND origin <> 'test'`
-	statsTodaySQL = `SELECT COUNT(*) FROM events WHERE namespace_id=? AND origin <> 'test' AND created_at >= ?`
+	statsTotalSQL = `SELECT COUNT(*) FROM events WHERE namespace_id IN ({namespaces}) AND origin <> 'test'`
+	statsTodaySQL = `SELECT COUNT(*) FROM events WHERE namespace_id IN ({namespaces}) AND origin <> 'test' AND created_at >= ?`
 	// 终态集合：succeeded 计入分子，四个终态计入分母（pending/running 不计）。
 	statsTasksSQL = `SELECT
 		   COALESCE(SUM(CASE WHEN phase = ? THEN 1 ELSE 0 END),0),
 		   COUNT(*)
 		 FROM tasks
-		 WHERE namespace_id=? AND phase IN (?,?,?,?)`
+		 WHERE namespace_id IN ({namespaces}) AND phase IN (?,?,?,?)`
 	// 近 N 天每天数量：日界与 Today 用同一个本地时区。
 	//
 	// SQLite 的 'localtime' 修饰符读进程 TZ，结果不确定（同一次请求里 Today 与 Daily
@@ -163,9 +164,13 @@ const (
 	// 这个极小边界偏差，也不要依赖 SQLite 读进程 TZ 这种不可测的全局状态。
 	statsDailySQL = `SELECT strftime('%Y-%m-%d', created_at + ?, 'unixepoch') AS day, COUNT(*)
 		 FROM events
-		 WHERE namespace_id=? AND origin <> 'test' AND created_at >= ?
+		 WHERE namespace_id IN ({namespaces}) AND origin <> 'test' AND created_at >= ?
 		 GROUP BY day ORDER BY day`
 )
+
+func statsSQL(tmpl string, namespaces int) string {
+	return strings.Replace(tmpl, "{namespaces}", placeholdersFor(namespaces), 1)
+}
 
 // MessageStats 计算某命名空间的工作台统计（sinceSec 为热力图起点，unixepoch 秒）。
 //
@@ -185,8 +190,8 @@ func (d *DB) MessageStats(ctx context.Context, namespaceID string, sinceSec int6
 // 作用域。调用方（server）必须先把 `*` 展开成「逐 ns 授权过的真实 id 列表」，store 只
 // 接受确定的命名空间；收到空串或 `*` 一律 ErrNamespaceRequired（防御，不是可选项）。
 //
-// 口径与单 ns **完全一致**（共用 accumulateMessageStats 里那一份 SQL）：
-//   - Total/Today/SucceededTasks/FinishedTasks 逐 ns 相加；
+// 口径与单 ns **完全一致**（共用 messageStatsAll 里那一份 SQL）：
+//   - Total/Today/SucceededTasks/FinishedTasks 跨 ns 求和；
 //   - Daily 按 day 合并（不同 ns 的同一天合成一行，不重复计同一天），升序；
 //   - 空列表 = 全零 + `daily: []`（**不报错**：没有命名空间是合法的空集合，不是调用错误）。
 func (d *DB) MessageStatsAll(ctx context.Context, namespaceIDs []string, sinceSec int64) (*Stats, error) {
@@ -205,45 +210,37 @@ func startOfLocalDayUnix(now time.Time) int64 {
 // messageStats 是 MessageStats 的可注入时间版本（now 由调用方给，测试才能不依赖
 // 机器时区/真实时钟地验证「今日」与日桶口径）。
 func (d *DB) messageStats(ctx context.Context, namespaceID string, sinceSec int64, now time.Time) (*Stats, error) {
-	s := &Stats{Daily: []DayCount{}}
-	if err := d.accumulateMessageStats(ctx, s, namespaceID, sinceSec, now); err != nil {
-		return nil, err
-	}
-	return s, nil
+	return d.messageStatsAll(ctx, []string{namespaceID}, sinceSec, now)
 }
 
 // messageStatsAll 是 MessageStatsAll 的可注入时间版本（理由同 messageStats）。
+//
+// 四条语句一次跑完整组命名空间（namespace_id IN (…)），语句数是 O(1) 而不是 O(ns)；
+// 日桶由 SQL 的 GROUP BY 跨 ns 合并成一行（同一 day 不重复计）。
 func (d *DB) messageStatsAll(ctx context.Context, namespaceIDs []string, sinceSec int64, now time.Time) (*Stats, error) {
 	s := &Stats{Daily: []DayCount{}}
-	for _, namespaceID := range namespaceIDs {
-		if err := d.accumulateMessageStats(ctx, s, namespaceID, sinceSec, now); err != nil {
-			return nil, err
-		}
+	if err := requireNamespaces(namespaceIDs); err != nil {
+		return nil, err
 	}
-	return s, nil
-}
-
-// accumulateMessageStats 把**一个**命名空间的聚合叠加进 s。
-//
-// 这是两条读路径唯一的事实来源：单 ns（MessageStats）与跨 ns 汇总（MessageStatsAll）
-// 都对每个 ns 调一次。任何口径改动都只发生在这里，不存在「第二份 SQL 漂了」的可能。
-func (d *DB) accumulateMessageStats(ctx context.Context, s *Stats, namespaceID string,
-	sinceSec int64, now time.Time) error {
-	if err := requireNamespace(namespaceID); err != nil {
-		return err
+	if len(namespaceIDs) == 0 {
+		return s, nil
 	}
+	nsArgs := anyArgs(namespaceIDs)
 
 	var total, today, succeeded, finished int
-	if err := d.QueryRowContext(ctx, statsTotalSQL, namespaceID).Scan(&total); err != nil {
-		return fmt.Errorf("stats total: %w", err)
+	if err := d.QueryRowContext(ctx, statsSQL(statsTotalSQL, len(nsArgs)), nsArgs...).Scan(&total); err != nil {
+		return nil, fmt.Errorf("stats total: %w", err)
 	}
-	if err := d.QueryRowContext(ctx, statsTodaySQL, namespaceID, startOfLocalDayUnix(now)).Scan(&today); err != nil {
-		return fmt.Errorf("stats today: %w", err)
+	todayArgs := append([]any{}, nsArgs...)
+	todayArgs = append(todayArgs, startOfLocalDayUnix(now))
+	if err := d.QueryRowContext(ctx, statsSQL(statsTodaySQL, len(nsArgs)), todayArgs...).Scan(&today); err != nil {
+		return nil, fmt.Errorf("stats today: %w", err)
 	}
-	if err := d.QueryRowContext(ctx, statsTasksSQL,
-		TaskSucceeded, namespaceID, TaskSucceeded, TaskFailed, TaskCancelled, TaskAbandoned).
+	tasksArgs := append([]any{TaskSucceeded}, nsArgs...)
+	tasksArgs = append(tasksArgs, TaskSucceeded, TaskFailed, TaskCancelled, TaskAbandoned)
+	if err := d.QueryRowContext(ctx, statsSQL(statsTasksSQL, len(nsArgs)), tasksArgs...).
 		Scan(&succeeded, &finished); err != nil {
-		return fmt.Errorf("stats tasks: %w", err)
+		return nil, fmt.Errorf("stats tasks: %w", err)
 	}
 	s.Total += total
 	s.Today += today
@@ -251,51 +248,22 @@ func (d *DB) accumulateMessageStats(ctx context.Context, s *Stats, namespaceID s
 	s.FinishedTasks += finished
 
 	_, offset := now.Zone()
-	rows, err := d.QueryContext(ctx, statsDailySQL, offset, namespaceID, sinceSec)
+	dailyArgs := append([]any{offset}, nsArgs...)
+	dailyArgs = append(dailyArgs, sinceSec)
+	rows, err := d.QueryContext(ctx, statsSQL(statsDailySQL, len(nsArgs)), dailyArgs...)
 	if err != nil {
-		return fmt.Errorf("stats daily: %w", err)
+		return nil, fmt.Errorf("stats daily: %w", err)
 	}
 	defer rows.Close()
-	add := []DayCount{}
 	for rows.Next() {
 		var dc DayCount
 		if err := rows.Scan(&dc.Day, &dc.Count); err != nil {
-			return fmt.Errorf("stats daily scan: %w", err)
+			return nil, fmt.Errorf("stats daily scan: %w", err)
 		}
-		add = append(add, dc)
+		s.Daily = append(s.Daily, dc)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	mergeDaily(&s.Daily, add)
-	return nil
-}
-
-// mergeDaily 把 add 里的日桶按 day 叠加进 dst，并保持 day 升序。
-//
-// 单 ns 只有一次叠加（结果与 SQL 的 `ORDER BY day` 逐字节一致）；跨 ns 汇总时同一
-// day 的多行必须**合并成一行**——热力图的口径是「每天一个格子」，不是「每 ns 每天
-// 一个格子」，否则 371 天的窗口会被 ns 数量拉长成 371×N 个点。
-//
-// 日期键是 `YYYY-MM-DD`，字典序 == 时间序，所以升序就是字符串升序。
-func mergeDaily(dst *[]DayCount, add []DayCount) {
-	if len(add) == 0 {
-		return
-	}
-	if *dst == nil {
-		*dst = []DayCount{}
-	}
-	idx := make(map[string]int, len(*dst)+len(add))
-	for i := range *dst {
-		idx[(*dst)[i].Day] = i
-	}
-	for _, dc := range add {
-		if i, ok := idx[dc.Day]; ok {
-			(*dst)[i].Count += dc.Count
-			continue
-		}
-		idx[dc.Day] = len(*dst)
-		*dst = append(*dst, dc)
-	}
-	sort.Slice(*dst, func(i, j int) bool { return (*dst)[i].Day < (*dst)[j].Day })
+	return s, nil
 }

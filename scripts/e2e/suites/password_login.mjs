@@ -374,7 +374,7 @@ async function main() {
 	H.check("设置密码表单字段值已就位（未被密码管理器改写）", filledSet);
 	await page.click("#password-modal-submit");
 
-	const toastText = await waitForText("#toast", "密码已保存", 12000);
+	const toastText = await waitForText("#anotify-toast-host", "密码已保存", 12000);
 	const setErr =
 		(await page.textContent("#password-modal-error").catch(() => "")) || "";
 	H.check(
@@ -574,7 +574,7 @@ async function main() {
 	// 只要状态码：response.text() 在「body 已被页面 fetch 消费」时会等不到 EOF
 	// （实测会把套件挂死），错误文案由 #password-modal-error 提供。
 	const respInfo = changeResp ? `status=${changeResp.status()}` : "status=NO_RESPONSE";
-	const changeToast = await waitForText("#toast", "密码已保存", 12000);
+	const changeToast = await waitForText("#anotify-toast-host", "密码已保存", 12000);
 	// 失败时把弹层里的错误一起带进 detail：否则「toast 没出现」这条断言
 	// 只剩一个空 detail，看不出是 400（当前密码错）/ 500 / 请求没发出去。
 	const changeErr =

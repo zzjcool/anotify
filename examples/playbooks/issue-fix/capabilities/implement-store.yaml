@@ -98,7 +98,7 @@ spec:
         module_agents='internal/store/AGENTS.md'
         if [ -n "$module_agents" ]; then
           area_agents="$module_agents"
-          printf '%s\n' 'go test ./internal/store/... -count=1' 'node scripts/check-agents.mjs' 'node scripts/check-comment-density.mjs' 'node scripts/check-pr-comments.mjs' 'node scripts/check-annotations.mjs' 'node scripts/check-test-discipline.mjs' 'node scripts/check-makefile.mjs' 'node scripts/check-env-docs.mjs' >> "$verify_file"
+          printf '%s\n' 'go test ./internal/store/... -count=1' 'node scripts/check-agents.mjs' 'node scripts/check-comment-density.mjs' 'node scripts/check-pr-comments.mjs' 'node scripts/check-annotations.mjs' 'node scripts/check-test-discipline.mjs' 'node scripts/check-makefile.mjs' 'node scripts/check-globals.mjs' 'node scripts/check-env-docs.mjs' >> "$verify_file"
           scope_note="这次改动归在模块 **$area**（全部涉及：$areas；共享热点：$touches_shared）。只改这个模块 paths 里的文件；要动别的模块或 .anotify/modules.json 里的 sharedHotspots，先在裁决里说明理由。"
         else
           modules=.anotify/modules.json

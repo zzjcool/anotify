@@ -865,7 +865,7 @@ func (d *DB) SweepStuckAgentUpgrades(ctx context.Context, now int64, grace time.
 	}
 	_ = rows.Close()
 
-	deadline := now - int64(grace/time.Second)
+	deadline := now - protocol.Seconds(grace)
 	stuck := []string{}
 	for _, c := range candidates {
 		var up AgentUpgrade
