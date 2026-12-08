@@ -80,6 +80,7 @@ gh run list --limit 8   # main 上 ci 连续 failure，docker 才是 success
 @guard scripts/check-doc-index.mjs#DOC_INDEX_UNLISTED
 @guard scripts/check-doc-index.mjs#DOC_INDEX_UNLISTED_STALE
 @guard scripts/check-doc-index.mjs#DOC_INDEX_DEAD_LINK
+| L23 | `scripts/check-agents.mjs` 的入口文档面 | #942：`DEVELOPMENT.md` 是「新 Agent 上手必读」，它用 `path:line` 精确指路，而这份文件不在任何守卫的扫描面内 —— 三条代码锚点（`internal/store/node.go:1533` / `:1602` / `:757`）全部指错（真实定义在 `nodeIneligibilityReason` / `NodeAvailabilityReason` / `FreeSlotsByNode`），且偏差都还落在文件的真实行范围内，所以「行范围校验」即便扩过来也会 100% 绿；错的锚点把人（和子 agent）带到看起来合理的错位置 | 扫面 = 入口必读文档（根 `AGENTS.md`、`DEVELOPMENT.md`、`E2E_TESTING.md`、`docs/README.md`、两份 README）；①`<file>.go:<行号>` 出现即红（行号不可复算），只许 `path#Symbol`；②`path#Symbol` 的文件必须存在，且该符号在文件里真有 `func`/`type`/`const`/`var` 定义（含 `const (` / `var (` / `type (` 分组内的成员：`Name Type = v`、`A, B = v`、`Name struct{}`）—— 写错符号名即红；③反假绿：`path#Symbol` 解析数归零即判据空转（红）。`--self-test` 每条 case 独立临时目录（共享 fixture 会让上一条的坏数据替下一条兜红）+ 断言规则码（`doc-line-anchor` / `doc-symbol-unresolved` / `doc-anchor-floor`）：把对应规则整块删掉，该条 case 必须自己变红。`docs/reports/`、`docs/history/`、`docs/contracts/` 与 `docs/lint-guards.md` 本身是定格记录，按文件粒度不在此面内 @guard scripts/check-agents.mjs#doc-line-anchor @count node scripts/check-agents.mjs | `make ci`（`make check-agents`） |
 
 ### 1.1 本批顺带发现（真 bug，已修/待裁）
 

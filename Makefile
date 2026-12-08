@@ -57,7 +57,7 @@ sitegen: check-classes check-tailwind check-graph-access ## 构建期静态站�
 check-classes: ## 前端死类守卫：校验 web-src 里每个 class 都落在设计系统 / Tailwind 工具类内（防自造未定义类）
 	node scripts/check-classes.mjs
 
-check-agents: ## 模块约定检查：AGENTS.md 的 path:line 引用 / 索引表 / 行数预算 / 迁移块号（防文档漂移）
+check-agents: ## 模块约定检查：AGENTS.md 的 path:line 引用 / 索引表 / 行数预算 / 迁移块号 / 入口文档 path#Symbol（防文档漂移）
 	@node scripts/check-agents.mjs --self-test
 	@node scripts/check-agents.mjs
 
