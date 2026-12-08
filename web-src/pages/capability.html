@@ -440,6 +440,22 @@
         background: var(--warn-soft);
         color: var(--pill-warn-fg);
       }
+      .cap-banner.is-ok {
+        border-color: color-mix(in srgb, var(--success) 35%, transparent);
+        background: var(--success-soft);
+        color: var(--pill-success-fg);
+      }
+      .cap-next {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .cap-next-hint {
+        color: inherit;
+        opacity: 0.85;
+      }
       .cap-banner-title {
         font-weight: 600;
       }
@@ -1017,6 +1033,67 @@
         s.append(txt("div", "cap-sec-title", t(titleKey)));
         return s;
       }
+      const FAILED_STEP = {
+        Implemented: "edit",
+        NodesAvailable: "nodes",
+        DownstreamResolved: "capabilities",
+        Deployed: "deploy",
+      };
+      function verdictOf(m) {
+        const conds = Array.isArray(m.conditions) ? m.conditions : [];
+        if (!conds.length) {
+          return { tone: "is-warn", text: t("caps.verdict.unknown", "服务端没返回条件，暂时判断不了能不能跑"), action: "" };
+        }
+        const failing = conds.filter((c) => c && c.status !== "True");
+        if (!failing.length) {
+          return m.enabled
+            ? { tone: "is-ok", text: t("caps.verdict.ready", "可以跑：四项条件都满足"), action: "test" }
+            : { tone: "is-warn", text: t("caps.verdict.disabled", "条件都满足，但它已停用：不会再为它建任务"), action: "enable" };
+        }
+        const first = failing[0];
+        return {
+          tone: "is-warn",
+          text: sub(t("caps.verdict.blocked", "还不能跑：{cond} 未满足（{reason}）"), {
+            cond: t("caps.cond." + first.type, String(first.type || "")),
+            reason: A.codeLabel("condReason", first.reason) || t("caps.verdict.no_reason", "服务端没给原因"),
+          }),
+          action: FAILED_STEP[first.type] || "",
+        };
+      }
+      function nextStepNode(action) {
+        const wrap = el("span", { class: "cap-next" });
+        let btn = null;
+        if (action === "deploy") {
+          btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.detail.deploy", "部署") });
+          btn.addEventListener("click", () => openDeploy());
+        } else if (action === "edit") {
+          btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.detail.edit", "编辑") });
+          btn.addEventListener("click", () => openEditor());
+        } else if (action === "test") {
+          btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.act.test", "试跑") });
+          btn.addEventListener("click", () => openTest());
+        } else if (action === "enable") {
+          btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.act.enable", "启用") });
+          btn.addEventListener("click", () => submitSwitch(true, btn));
+        } else if (action === "nodes") {
+          btn = el("a", { class: "btn btn-ghost btn-sm", href: "nodes.html", text: t("caps.next.nodes_btn", "打开节点") });
+        } else if (action === "capabilities") {
+          btn = el("a", { class: "btn btn-ghost btn-sm", href: "capabilities.html", text: t("caps.next.caps_btn", "打开能力列表") });
+        }
+        if (btn) wrap.append(btn);
+        wrap.append(txt("span", "cap-next-hint", t("caps.next." + (action || "none"), "")));
+        return wrap;
+      }
+      function verdictBlock(m) {
+        const v = verdictOf(m);
+        const box = el("div", { class: "cap-banner" + (v.tone ? " " + v.tone : "") });
+        box.setAttribute("data-sec", "verdict");
+        box.append(txt("span", "cap-banner-title", v.text));
+        const row = el("div", { class: "cap-banner-actions" });
+        row.append(txt("span", null, t("caps.next.title", "下一步") + "："), nextStepNode(v.action));
+        box.append(row);
+        return box;
+      }
       function kvLine(label, value, mono) {
         const line = el("span", { class: "cap-kv" });
         line.append(
@@ -1530,24 +1607,7 @@
         state.replaceChildren();
         state.classList.add("hidden");
 
-        // 身份：版本 / 内容指纹 / 版本令牌；安装来源对日常操作无影响 → 收进「开发者信息」
-        const idsec = el("div", { class: "cap-sec" });
-        const idrow = el("div", { class: "cap-kv" });
-        idrow.append(
-          kvLine(t("caps.spec.version", "版本"), "v" + (m.version == null ? "—" : m.version)),
-          kvLine(t("caps.spec.digest", "内容指纹"), shortDigest(m.status.digest), true),
-          kvLine(t("caps.detail.rv", "版本令牌"), m.resourceVersion || "—", true),
-        );
-        idsec.append(idrow);
-        if (m.installedFrom) {
-          const dev = el("details", { class: "devf" });
-          dev.append(el("summary", null, t("uxaudit.dev.summary", "开发者信息")));
-          const devBody = el("div", { class: "devf-body" });
-          devBody.append(kvLine(t("caps.spec.installed_from", "安装来源"), m.installedFrom, true));
-          dev.append(devBody);
-          idsec.append(dev);
-        }
-        body.append(idsec);
+        body.append(verdictBlock(m));
 
         // 四条 condition：type / status / reason 显示人话，服务端 message 收进开发者信息
         const csec = section("caps.cond.title", "conditions");
@@ -1664,20 +1724,52 @@
         }
         body.append(osec);
 
-        // 定义（spec）：params / next / run / requires / lifecycle / concurrency
+        const idsec = el("div", { class: "cap-sec" });
+        const idf = el("details", { class: "devf" });
+        idf.append(el("summary", null, t("caps.identity.summary", "版本与标识")));
+        const idBody = el("div", { class: "devf-body" });
+        const idrow = el("div", { class: "cap-kv" });
+        idrow.append(
+          kvLine(t("caps.spec.version", "版本"), "v" + (m.version == null ? "—" : m.version)),
+          kvLine(t("caps.spec.digest", "内容指纹"), shortDigest(m.status.digest), true),
+          kvLine(t("caps.detail.rv", "版本令牌"), m.resourceVersion || "—", true),
+        );
+        idBody.append(idrow);
+        if (m.installedFrom) {
+          idBody.append(kvLine(t("caps.spec.installed_from", "安装来源"), m.installedFrom, true));
+        }
+        idf.append(idBody);
+        idsec.append(idf);
+        body.append(idsec);
+
         const spec = isObj(m.spec) ? m.spec : {};
         const run = isObj(spec.run) ? spec.run : {};
-        const ssec = section("caps.spec.title", "spec");
-        ssec.append(txt("div", "cap-kv-key", t("caps.spec.params", "参数契约（JSON Schema）")));
-        ssec.append(preBlock(JSON.stringify(isObj(spec.params) ? spec.params : {}, null, 2)));
+        const lc = isObj(spec.lifecycle) ? spec.lifecycle : {};
+        const conc = isObj(spec.concurrency) ? spec.concurrency : {};
         const nextRefs = Array.isArray(spec.next) ? spec.next : [];
+        const paramsObj = isObj(spec.params) ? spec.params : {};
+        const paramNames = isObj(paramsObj.properties) ? Object.keys(paramsObj.properties) : [];
+        const specSummary = sub(t("caps.spec.summary", "参数 {p} 个 · 下游 {n} · 超时 {t}"), {
+          p: paramNames.length,
+          n: nextRefs.length ? nextRefs.join(" → ") : t("caps.spec.summary_terminal", "终端能力"),
+          t:
+            lc.timeoutSec == null
+              ? t("caps.spec.summary_timeout_node", "跟随节点")
+              : sub(t("caps.spec.summary_timeout_sec", "{n} 秒"), { n: lc.timeoutSec }),
+        });
+        const ssec = section("caps.spec.title", "spec");
+        const sfold = el("details", { class: "devf" });
+        sfold.append(el("summary", null, specSummary));
+        const sbody = el("div", { class: "devf-body" });
+        sbody.append(txt("div", "cap-kv-key", t("caps.spec.params", "参数契约（JSON Schema）")));
+        sbody.append(preBlock(JSON.stringify(paramsObj, null, 2)));
         const nextRow = el("div", { class: "cap-kv" });
         nextRow.append(
           txt("span", "cap-kv-key", t("caps.spec.next", "下游（next）") + "："),
           txt("span", "cap-kv-val mono", nextRefs.length ? nextRefs.join(" → ") : t("caps.terminal_short", "终端能力（跑完就结束）")),
         );
-        ssec.append(nextRow);
-        ssec.append(
+        sbody.append(nextRow);
+        sbody.append(
           kvLine(t("caps.spec.entrypoint", "入口"), run.entrypoint || "—", true),
           kvLine(t("caps.spec.workdir", "工作目录"), run.workDir || t("caps.spec.workdir_default", "未设置（每次任务独立目录）"), Boolean(run.workDir)),
         );
@@ -1695,7 +1787,7 @@
               ),
             );
           }
-          ssec.append(envRows);
+          sbody.append(envRows);
         }
         const reqSpec = isObj(spec.requires) ? spec.requires : {};
         const cmds = Array.isArray(reqSpec.commands) ? reqSpec.commands : [];
@@ -1705,9 +1797,7 @@
           kvLine(t("caps.spec.commands", "命令"), cmds.length ? cmds.join(", ") : "—", Boolean(cmds.length)),
           kvLine(t("caps.spec.values", "值"), vals.length ? vals.join(", ") : "—", Boolean(vals.length)),
         );
-        ssec.append(reqRow);
-        const lc = isObj(spec.lifecycle) ? spec.lifecycle : {};
-        const conc = isObj(spec.concurrency) ? spec.concurrency : {};
+        sbody.append(reqRow);
         const lcRow = el("div", { class: "cap-kv" });
         lcRow.append(
           kvLine(t("caps.spec.idempotent", "幂等"), lc.idempotent === true ? "true" : "false", true),
@@ -1719,7 +1809,9 @@
           kvLine(t("caps.spec.on_failure", "失败兜底"), isObj(lc.onFailure) && lc.onFailure.to ? String(lc.onFailure.to) : "—"),
           kvLine(t("caps.spec.concurrency", "单节点并发上限"), conc.maxPerNode == null ? "—" : conc.maxPerNode),
         );
-        ssec.append(lcRow);
+        sbody.append(lcRow);
+        sfold.append(sbody);
+        ssec.append(sfold);
         body.append(ssec);
 
         // 脚本正文（懒加载 ?includeBody=true）：只重绘这一块

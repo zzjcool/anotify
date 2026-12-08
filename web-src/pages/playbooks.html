@@ -241,6 +241,10 @@
   .pb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
   .pb-toolbar .input { max-width: 320px; min-width: 180px; }
   .pb-toolbar-count { color: var(--muted); font-size: 12px; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .pb-scope-hint { margin: -4px 0 12px; }
+  .pb-last-install { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 0; }
+  .pb-last-install a { color: var(--accent); }
+  .pb-last-install a:hover { text-decoration: underline; }
   .pb-more-wrap { display: flex; justify-content: center; padding: 12px 0 2px; }
   [hidden] { display: none !important; }
 </style>
@@ -267,6 +271,7 @@
       <input id="pb-search" class="input" type="search" autocomplete="off" placeholder="{{t "paging.search_ph"}}" aria-label="{{t "paging.search_ph"}}" />
       <span id="pb-count" class="pb-toolbar-count" aria-live="polite"></span>
     </div>
+    <p id="pb-scope-hint" class="field-hint pb-scope-hint" hidden></p>
     <div id="pb-grid" class="pb-grid anim-stagger">
       <!-- 首屏骨架（AN-3）：数据到达前先画出卡片形状，不再是一张空白页 -->
       <div class="pb-skel" aria-hidden="true">
@@ -427,6 +432,11 @@
       return box;
     }
 
+    function shortId(id) {
+      const raw = String(id == null ? "" : id);
+      return raw.length <= 16 ? raw : raw.slice(0, 8) + "…" + raw.slice(-4);
+    }
+
     function items(pb) {
       const box = el("div", "pb-items");
       for (const item of pb.status.items) {
@@ -463,7 +473,13 @@
        * ready/unapplied/total/conditions/items/sources/lastInstallId/source），
        * 服务端从不发它 —— 「优先处理」这块 UI 永远不显示，已按用户裁决下线。 */
       if (pb.status.lastInstallId) {
-        section.append(el("p", "mono field-hint", t("pb.v4.last_install") + ": " + pb.status.lastInstallId));
+        const row = el("p", "field-hint pb-last-install");
+        row.append(el("span", null, t("pb.v4.last_install_prefix")));
+        const receipt = el("a", "mono", shortId(pb.status.lastInstallId));
+        receipt.href = link(pb.slug) + "&receipt=" + encodeURIComponent(pb.status.lastInstallId);
+        receipt.title = t("pb.v4.last_install_open") + ": " + pb.status.lastInstallId;
+        row.append(receipt);
+        section.append(row);
       }
       return section;
     }
@@ -552,6 +568,16 @@
         return hay.includes(q);
       });
     }
+    function countLine(rows) {
+      const loaded = paged.items.length;
+      const parts = [
+        paged.more
+          ? t("pb.v4.count_loaded_more", { n: String(loaded) })
+          : t("pb.v4.count_total", { n: String(loaded) }),
+      ];
+      if (PB_QUERY.trim()) parts.push(t("pb.v4.count_matched", { k: String(rows.length) }));
+      return parts.join(" · ");
+    }
     function renderGrid() {
       const rows = visibleRows();
       $("pb-grid").replaceChildren(...rows.map(card));
@@ -564,7 +590,15 @@
       /* 用 hidden 属性而不是 .hidden class：.pb-more-wrap 自带 display:flex，
          Tailwind 的 .hidden 与它同特异性，顺序一变就会「按钮明明该藏却显示」。 */
       $("pb-more-wrap").hidden = !paged.more;
-      $("pb-count").textContent = t("paging.showing").replace("{n}", String(rows.length));
+      $("pb-count").textContent = countLine(rows);
+      const scope = $("pb-scope-hint");
+      if (scope) {
+        const shows = !!(PB_QUERY.trim() && paged.more);
+        scope.hidden = !shows;
+        scope.textContent = shows
+          ? t("pb.v4.search_scope", { n: String(paged.items.length) })
+          : "";
+      }
     }
     $("pb-search").addEventListener("input", (event) => { PB_QUERY = event.target.value; state.set("q", PB_QUERY); renderGrid(); });
     $("pb-load-more").addEventListener("click", () => paged.loadMore());

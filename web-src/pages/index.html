@@ -336,6 +336,22 @@
     margin: 0 20px;
     padding: 10px 0 14px;
   }
+  .hm-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .hm-legend-tick {
+    font-size: 10px;
+    line-height: 1.4;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .hm-card .hm-cell:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
   /* ---- #369：手机档热力图**不折叠**，只把格与缝缩小 ----
      用户裁决：「这里不能为了手机牺牲视觉效果……原来的 flow 图不能去掉」——
      同一个原则适用于热力图：390 下也要看到完整 53 周，而不是一行摘要。
@@ -389,6 +405,9 @@
     height: 30px;
     position: relative;
     margin-top: 2px;
+  }
+  .stat-hint {
+    margin: 0;
   }
   .stat-spark::after {
     content: "";
@@ -795,6 +814,7 @@
           <div class="stat-foot">
             <span id="kpi-running-sub">{{t "index.kpi.running_sub"}}</span>
           </div>
+          <p id="kpi-running-hint" class="field-hint stat-hint" hidden></p>
           <div
             class="stat-spark"
             role="img"
@@ -832,6 +852,7 @@
           <div class="stat-foot">
             <span id="kpi-failed-sub">{{t "index.kpi.failed_sub"}}</span>
           </div>
+          <p id="kpi-failed-hint" class="field-hint stat-hint" hidden></p>
           <div
             class="stat-spark"
             role="img"
@@ -1015,28 +1036,42 @@
         </div>
         <div class="card-actions">
           <div class="flex items-center gap-1.5">
-            <span class="card-sub">{{t "index.heatmap.less"}}</span>
-            <span
-              class="hm-legend-cell"
-              style="background: var(--hm-empty)"
-            ></span>
-            <span
-              class="hm-legend-cell"
-              style="background: var(--hm-cell-1)"
-            ></span>
-            <span
-              class="hm-legend-cell"
-              style="background: var(--hm-cell-2)"
-            ></span>
-            <span
-              class="hm-legend-cell"
-              style="background: var(--hm-cell-3)"
-            ></span>
-            <span
-              class="hm-legend-cell"
-              style="background: var(--hm-cell-4)"
-            ></span>
-            <span class="card-sub">{{t "index.heatmap.more"}}</span>
+            <span class="hm-legend-item">
+              <span
+                class="hm-legend-cell"
+                style="background: var(--hm-empty)"
+              ></span>
+              <span class="hm-legend-tick">{{t "index.heatmap.legend.zero"}}</span>
+            </span>
+            <span class="hm-legend-item">
+              <span
+                class="hm-legend-cell"
+                style="background: var(--hm-cell-1)"
+              ></span>
+              <span class="hm-legend-tick">{{t "index.heatmap.legend.one"}}</span>
+            </span>
+            <span class="hm-legend-item">
+              <span
+                class="hm-legend-cell"
+                style="background: var(--hm-cell-2)"
+              ></span>
+              <span class="hm-legend-tick">{{t "index.heatmap.legend.two"}}</span>
+            </span>
+            <span class="hm-legend-item">
+              <span
+                class="hm-legend-cell"
+                style="background: var(--hm-cell-3)"
+              ></span>
+              <span class="hm-legend-tick">{{t "index.heatmap.legend.three"}}</span>
+            </span>
+            <span class="hm-legend-item">
+              <span
+                class="hm-legend-cell"
+                style="background: var(--hm-cell-4)"
+              ></span>
+              <span class="hm-legend-tick">{{t "index.heatmap.legend.four"}}</span>
+            </span>
+            <span class="card-sub">{{t "index.heatmap.unit"}}</span>
           </div>
         </div>
       </div>
@@ -1722,6 +1757,18 @@
               ? t("index.kpi.failed_sub_all")
               : t("index.kpi.failed_sub");
       }
+      const truncated = !!TASK_COUNTS && TASK_COUNTS.truncated === true;
+      for (const id of ["kpi-running-hint", "kpi-failed-hint"]) {
+        const node = document.getElementById(id);
+        if (!node) continue;
+        node.hidden = !truncated;
+        node.textContent = truncated
+          ? t("index.kpi.truncated_hint", "已扫描前 {n} 条任务，更多未计入").replace(
+              "{n}",
+              Number(TASK_PAGE_LIMIT).toLocaleString(),
+            )
+          : "";
+      }
     }
 
     function paintFailedLink() {
@@ -2057,6 +2104,33 @@
       }
       const tip = el("div", { class: "hm-tip" });
       document.body.append(tip);
+      function dateLabelOf(date) {
+        return t("index.heatmap.tip.date", "{m}月{d}日 周{w}")
+          .replace("{m}", date.getMonth() + 1)
+          .replace("{d}", date.getDate())
+          .replace("{w}", WEEK_LABELS[date.getDay()]);
+      }
+      function showTip(cell, date, count) {
+        // 两行文案不写死灰度色：.hm-tip 已按主题给底色 + 主文字色，
+        // 第二行用 .card-sub 拿 --muted，亮/暗两边都读得清。
+        const t1 = document.createElement("div");
+        t1.className = "font-medium";
+        t1.textContent =
+          count > 0
+            ? t("index.heatmap.tip.count", "{n} 条事件").replace("{n}", count)
+            : t("index.heatmap.tip.none", "无事件");
+        const t2 = document.createElement("div");
+        t2.className = "card-sub";
+        t2.textContent = dateLabelOf(date);
+        tip.replaceChildren(t1, t2);
+        const rect = cell.getBoundingClientRect();
+        tip.style.left = rect.left + rect.width / 2 + "px";
+        tip.style.top = rect.top + "px";
+        tip.style.opacity = "1";
+      }
+      function hideTip() {
+        tip.style.opacity = "0";
+      }
       const { today, startMonday } = hmCalendar();
       // 轴与数据无关：加载期已经画过，这里清空重画一遍，保证「有数据」和
       // 「加载中」两个状态的轴是同一份代码产出的（逐像素对齐）。
@@ -2082,34 +2156,21 @@
             cell.style.background = LEVELS[level];
             if (date.getTime() === today.getTime())
               cell.classList.add("hm-today");
-            cell.addEventListener("mouseenter", () => {
-              // 两行文案不写死灰度色：.hm-tip 已按主题给底色 + 主文字色，
-              // 第二行用 .card-sub 拿 --muted，亮/暗两边都读得清。
-              const t1 = document.createElement("div");
-              t1.className = "font-medium";
-              t1.textContent =
-                count > 0
-                  ? t("index.heatmap.tip.count", "{n} 条事件").replace(
-                      "{n}",
-                      count,
-                    )
-                  : t("index.heatmap.tip.none", "无事件");
-              const t2 = document.createElement("div");
-              t2.className = "card-sub";
-              t2.textContent = t("index.heatmap.tip.date", "{m}月{d}日 周{w}")
-                .replace("{m}", date.getMonth() + 1)
-                .replace("{d}", date.getDate())
-                .replace("{w}", WEEK_LABELS[date.getDay()]);
-              tip.replaceChildren(t1, t2);
-              const rect = cell.getBoundingClientRect();
-              tip.style.left = rect.left + rect.width / 2 + "px";
-              tip.style.top = rect.top + "px";
-              tip.style.opacity = "1";
-            });
-            cell.addEventListener(
-              "mouseleave",
-              () => (tip.style.opacity = "0"),
+            cell.tabIndex = 0;
+            cell.setAttribute("role", "img");
+            cell.setAttribute(
+              "aria-label",
+              (count > 0
+                ? t("index.heatmap.cell_label", "{date} · {n} 条事件")
+                : t("index.heatmap.cell_label_none", "{date} · 无事件")
+              )
+                .replace("{date}", dateLabelOf(date))
+                .replace("{n}", count),
             );
+            cell.addEventListener("mouseenter", () => showTip(cell, date, count));
+            cell.addEventListener("mouseleave", hideTip);
+            cell.addEventListener("focus", () => showTip(cell, date, count));
+            cell.addEventListener("blur", hideTip);
           }
           frag.append(cell);
         }

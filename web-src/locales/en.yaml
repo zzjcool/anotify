@@ -237,19 +237,27 @@ index:
     today_sub: Received today
     trend_live: Live
     running: In progress
-    running_sub: "All tasks in this namespace"
-    running_sub_all: All tasks across every namespace
+    running_sub: "Queued + running in this namespace"
+    running_sub_all: "Queued + running across all namespaces"
     failed: Failed tasks
-    failed_sub: "All tasks in this namespace"
-    failed_sub_all: All tasks across every namespace
+    failed_sub: "Failed runs in this namespace"
+    failed_sub_all: "Failed runs across all namespaces"
     failed_none: No failed tasks
+    truncated_hint: "Scanned the first {n} tasks; more were not counted"
   aggregate:
     unsupported: This figure can't be summed across namespaces yet
   heatmap:
     title: Event activity
     subtitle: Past year · daily volume
-    less: Less
-    more: More
+    legend:
+      zero: '0'
+      one: '1-4'
+      two: '5-9'
+      three: '10-17'
+      four: '18+'
+    unit: per day
+    cell_label: '{date} · {n} events'
+    cell_label_none: '{date} · no events'
     week:
       sun: S
       mon: M
@@ -1286,6 +1294,11 @@ caps:
     NodesAvailable: 'Nodes available'
     none: 'The server returned no conditions'
     title: 'Can it run'
+    hint:
+      Deployed: 'At least one node holds this version'
+      DownstreamResolved: 'Every downstream capability it sends to resolves'
+      Implemented: 'Script uploaded and an entrypoint is declared'
+      NodesAvailable: 'At least one node declares it'
   conflict:
     body: 'The server''s current version token is {rv}; your local input is still here. Reloading the latest discards local changes.'
     reload: 'Reload latest (discard local changes)'
@@ -1450,10 +1463,23 @@ caps:
     template_hint: "Pick a template to prefill the params contract, downstream and script skeleton — or start from scratch."
     template_none: "This template takes no params."
     template_required: "required"
+  identity:
+    summary: 'Version and identity'
   meta:
     installed_from: 'Installed from'
     next: 'Downstream'
     nodes: 'Nodes {total} (current {deployed} · old {stale} · not deployed {missing})'
+  next:
+    title: 'Next step'
+    deploy: 'Deploy to a node so the script actually runs locally'
+    edit: 'Fill in the script and its entrypoint'
+    nodes: 'Have an online node declare this capability'
+    capabilities: 'Create the downstream capabilities it hands work to'
+    test: 'Run a test to confirm it works in your namespace'
+    enable: 'Enable it so tasks are created again'
+    none: 'Nothing to do right now; check again after the next run'
+    nodes_btn: 'Open nodes'
+    caps_btn: 'Open capabilities'
   nodes:
     deployed: 'Synced'
     held_empty: 'No node holds this capability yet (click Deploy)'
@@ -1497,6 +1523,10 @@ caps:
     on_failure: 'Fallback on failure'
     params: 'Params contract (JSON Schema)'
     result_ttl: 'Result retention (s)'
+    summary: '{p} parameters · {n} downstream · timeout {t}'
+    summary_terminal: 'none'
+    summary_timeout_node: 'follows the node'
+    summary_timeout_sec: '{n} s'
     timeout: 'Run timeout (s)'
     title: 'Definition'
     valuefrom: 'from'
@@ -1540,6 +1570,12 @@ caps:
     deleted: 'Deleted capability {name}'
     deployed: 'Deployed ({n} nodes)'
     saved: 'Saved capability {name}'
+  verdict:
+    ready: 'Can run: all four conditions are met'
+    blocked: "Can't run yet: {cond} is not met ({reason})"
+    disabled: 'Conditions are met, but it is disabled: no tasks will be created'
+    unknown: 'The server returned no conditions, so it cannot be judged yet'
+    no_reason: 'no reason reported'
   versions:
     load: 'Load version history'
     body_empty: 'This version has no script to show'
@@ -2472,6 +2508,12 @@ pb:
     not_installed: "No installed resources yet. A stored template is not an install."
     unapplied_count: "{n} unapplied differences"
     last_install: "Last install receipt"
+    last_install_prefix: "Last install"
+    last_install_open: "Open this install receipt"
+    count_total: "{n} total"
+    count_loaded_more: "{n} loaded (+ more)"
+    count_matched: "{k} matching"
+    search_scope: "Search only matches the {n} loaded items"
     duplicate_files: "Duplicate paths; choose a directory that preserves relative paths."
     detail_hint: 'Install only adds; it never overwrites existing capabilities or sources.'
     checkup: "Checkup: conditions / items"
@@ -2484,6 +2526,9 @@ pb:
     render: "Render (pure preview)"
     dry_run: "Dry-run (conflict check, zero writes)"
     install: "Install (add only)"
+    install_new: "Install (add only)"
+    install_upgrade: "Upgrade to v{n}"
+    install_upgrade_hint: "This release name is already installed: installing again replaces its values with this version"
     actions_hint: "Render does not read conflict state. Dry-run stores no receipt. Every normal install creates a new receipt. None auto-deploys."
     open_install: "Install / upgrade"
     drawer_title: "Install this playbook"
@@ -2531,6 +2576,7 @@ pb:
     rendered: "Rendered playbook (not dry-run)"
     rendered_hint: "Playbook + values only; no conflict checks, resource writes or receipt."
     dry_hint: "Dry-run complete: zero persistent writes, no stored install record."
+    dry_conclusion: "Dry run: {a} objects added, {r} reused, nothing written"
     installed_hint: "Resources added/reused and a new receipt stored; not auto-deployed. Review unapplied and pending details."
     atomic_conflict: "Atomic playbook conflict: zero resource or receipt writes."
     release_conflict: "Installation name conflict: the names to reuse belong to another installation. Nothing was written."

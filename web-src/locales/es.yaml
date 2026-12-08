@@ -237,19 +237,27 @@ index:
     today_sub: Recibidos hoy
     trend_live: En vivo
     running: En curso
-    running_sub: "Todas las tareas del espacio"
-    running_sub_all: Todas las tareas de todos los espacios
+    running_sub: "En cola + en curso en este espacio"
+    running_sub_all: "En cola + en curso en todos los espacios"
     failed: Tareas con error
-    failed_sub: "Todas las tareas del espacio"
-    failed_sub_all: Todas las tareas de todos los espacios
+    failed_sub: "Ejecuciones fallidas en este espacio"
+    failed_sub_all: "Ejecuciones fallidas en todos los espacios"
     failed_none: No hay tareas fallidas
+    truncated_hint: "Solo se revisaron las primeras {n} tareas; el resto no se cuenta"
   aggregate:
     unsupported: Esta métrica aún no se puede agregar entre espacios de nombres
   heatmap:
     title: Actividad de eventos
     subtitle: Último año · volumen diario
-    less: Menos
-    more: Más
+    legend:
+      zero: '0'
+      one: '1-4'
+      two: '5-9'
+      three: '10-17'
+      four: '18+'
+    unit: eventos/día
+    cell_label: '{date} · {n} eventos'
+    cell_label_none: '{date} · sin eventos'
     week:
       sun: D
       mon: L
@@ -1282,10 +1290,15 @@ caps:
   cond:
     Deployed: 'Desplegado'
     DownstreamResolved: 'Destinos resueltos'
-    Implemented: 'Implementación'
+    Implemented: 'Implementado'
     NodesAvailable: 'Nodos disponibles'
     none: 'El servidor no devolvió condiciones'
     title: '¿Puede ejecutarse?'
+    hint:
+      Deployed: 'Al menos un nodo tiene esta versión'
+      DownstreamResolved: 'Todas las capacidades destino a las que emite se resuelven'
+      Implemented: 'Script subido y punto de entrada declarado'
+      NodesAvailable: 'Al menos un nodo declara poder ejecutarla'
   conflict:
     body: 'El token de versión actual del servidor es {rv}; tus datos locales siguen aquí. Recargar lo último descarta los cambios locales.'
     reload: 'Recargar lo último (descartar cambios locales)'
@@ -1450,10 +1463,23 @@ caps:
     template_hint: "Elige una plantilla para rellenar el contrato de parámetros, los destinos y el esqueleto del script; también puedes empezar en blanco."
     template_none: "Esta plantilla no lleva parámetros."
     template_required: "obligatorio"
+  identity:
+    summary: 'Versión e identidad'
   meta:
     installed_from: 'Origen de instalación'
     next: 'Destinos'
     nodes: 'Nodos {total} (actual {deployed} · antiguo {stale} · sin desplegar {missing})'
+  next:
+    title: 'Siguiente paso'
+    deploy: 'Despliégalo en un nodo para que el script se ejecute allí'
+    edit: 'Completa el script y su punto de entrada'
+    nodes: 'Haz que un nodo en línea declare esta capacidad'
+    capabilities: 'Crea antes las capacidades destino a las que entrega trabajo'
+    test: 'Ejecútalo una vez para confirmar que funciona en este espacio'
+    enable: 'Actívalo para que vuelva a crear tareas'
+    none: 'Nada que hacer ahora; revisa tras la próxima comprobación'
+    nodes_btn: 'Abrir nodos'
+    caps_btn: 'Abrir capacidades'
   nodes:
     deployed: 'Sincronizado'
     held_empty: 'Ningún nodo tiene esta capacidad todavía (pulsa Desplegar)'
@@ -1497,6 +1523,10 @@ caps:
     on_failure: 'Respaldo en fallo'
     params: 'Contrato de parámetros (JSON Schema)'
     result_ttl: 'Retención del resultado (s)'
+    summary: '{p} parámetros · {n} destino(s) · tiempo límite {t}'
+    summary_terminal: 'ninguno'
+    summary_timeout_node: 'según el nodo'
+    summary_timeout_sec: '{n} s'
     timeout: 'Tiempo de ejecución (s)'
     title: 'Definición'
     valuefrom: 'Tomado de'
@@ -1540,6 +1570,12 @@ caps:
     deleted: 'Capacidad {name} eliminada'
     deployed: 'Desplegado ({n} nodos)'
     saved: 'Capacidad {name} guardada'
+  verdict:
+    ready: 'Puede ejecutarse: se cumplen las cuatro condiciones'
+    blocked: 'Aún no puede ejecutarse: {cond} sin cumplir ({reason})'
+    disabled: 'Las condiciones se cumplen, pero está desactivada: no se crearán tareas'
+    unknown: 'El servidor no devolvió condiciones, así que aún no se puede decidir'
+    no_reason: 'sin motivo informado'
   versions:
     load: 'Cargar historial de versiones'
     body_empty: 'Esta versión no tiene scripts que mostrar'
@@ -2472,6 +2508,12 @@ pb:
     not_installed: "Aún no hay recursos instalados. Una plantilla guardada no es una instalación."
     unapplied_count: "{n} diferencias sin aplicar"
     last_install: "Último recibo de instalación"
+    last_install_prefix: "Última instalación"
+    last_install_open: "Abrir este recibo de instalación"
+    count_total: "{n} en total"
+    count_loaded_more: "{n} cargados (quedan más sin cargar)"
+    count_matched: "{k} coincidencias"
+    search_scope: "La búsqueda solo recorre los {n} elementos cargados"
     duplicate_files: "Rutas duplicadas; elija un directorio que conserve las rutas relativas."
     detail_hint: 'Instalar solo añade: no sobrescribe capacidades ni orígenes existentes.'
     checkup: "Chequeo: conditions / items"
@@ -2484,6 +2526,9 @@ pb:
     render: "Renderizar (vista pura)"
     dry_run: "Simular (comprobar conflictos, cero escrituras)"
     install: "Instalar (solo añadir)"
+    install_new: "Instalar (solo añadir)"
+    install_upgrade: "Actualizar a v{n}"
+    install_upgrade_hint: "Este nombre de instalación ya existe: se reemplaza con los valores de esta versión"
     actions_hint: "El renderizado no lee conflictos. La simulación no guarda recibo. Cada instalación normal crea uno nuevo. Ninguna despliega automáticamente."
     open_install: "Instalar / actualizar"
     drawer_title: "Instalar este playbook"
@@ -2531,6 +2576,7 @@ pb:
     rendered: "Playbook renderizado (no simulación)"
     rendered_hint: "Solo playbook y values; sin comprobaciones de conflictos, escrituras ni recibo."
     dry_hint: "Simulación terminada: cero escrituras persistentes, sin registro guardado."
+    dry_conclusion: "Simulación: {a} objetos nuevos, {r} reutilizados, sin escrituras"
     installed_hint: "Recursos añadidos/reutilizados y nuevo recibo guardado; sin despliegue automático. Revise diferencias y pendientes."
     atomic_conflict: "Conflicto atómico: cero escrituras de recursos o recibos."
     release_conflict: "Conflicto de nombre de instalación: los nombres a reutilizar pertenecen a otra instalación. Sin ninguna escritura."
