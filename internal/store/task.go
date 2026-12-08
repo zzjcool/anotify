@@ -1422,21 +1422,13 @@ func getTaskByIDOn(ctx context.Context, ex queryExec, taskID string) (*Task, err
 	return scanTask(rows)
 }
 
-// lifecycleOn 在事务内读能力 spec 的 lifecycle（建行时钉住幂等/预算用）。
 func lifecycleOn(ctx context.Context, ex queryExec, capabilityID string) (artifact.Lifecycle, error) {
-	var specJSON string
-	err := ex.queryRowContext(ctx, `SELECT spec FROM capability_versions WHERE id = ?`, capabilityID).Scan(&specJSON)
-	if errors.Is(err, sql.ErrNoRows) {
+	spec, err := capabilitySpecOn(ctx, ex, capabilityID, CapabilityIncludingDeleted)
+	if errors.Is(err, ErrNotFound) {
 		return artifact.Lifecycle{}, nil
 	}
 	if err != nil {
 		return artifact.Lifecycle{}, fmt.Errorf("read capability lifecycle: %w", err)
-	}
-	var spec artifact.Spec
-	if trimmed := strings.TrimSpace(specJSON); trimmed != "" {
-		if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
-			return artifact.Lifecycle{}, fmt.Errorf("decode capability spec: %w", err)
-		}
 	}
 	return spec.Lifecycle, nil
 }

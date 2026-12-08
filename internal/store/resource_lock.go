@@ -2,32 +2,22 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/zzjcool/anotify/internal/artifact"
 )
 
 func pinnedSpecOn(ctx context.Context, ex queryExec, capabilityID string) (*artifact.Spec, error) {
-	var specJSON string
-	err := ex.queryRowContext(ctx,
-		`SELECT spec FROM capability_versions WHERE id = ?`, capabilityID).Scan(&specJSON)
-	if errors.Is(err, sql.ErrNoRows) {
+	spec, err := capabilitySpecOn(ctx, ex, capabilityID, CapabilityIncludingDeleted)
+	if errors.Is(err, ErrNotFound) {
 		return &artifact.Spec{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("执行预算: 读能力正文: %w", err)
+		return nil, fmt.Errorf("执行预算: %w", err)
 	}
-	var spec artifact.Spec
-	if trimmed := strings.TrimSpace(specJSON); trimmed != "" {
-		if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
-			return nil, fmt.Errorf("执行预算: 解码能力 spec: %w", err)
-		}
-	}
-	return &spec, nil
+	return spec, nil
 }
 
 func declaredLocks(pinned *artifact.Spec, machineVars, namespaceVars map[string]string, params json.RawMessage) []artifact.Lock {

@@ -89,7 +89,7 @@ func (d *DB) CurrentArtifact(ctx context.Context, namespaceID, capabilityID stri
 
 // CurrentArtifact 的 ex 版（事务内读必须走它，否则看不到本事务刚写的行）。
 func currentArtifactOn(ctx context.Context, ex queryExec, namespaceID, capabilityID string) (*Artifact, error) {
-	c, err := getCapabilityByIDOn(ctx, ex, namespaceID, capabilityID)
+	c, err := getCapabilityByIDOn(ctx, ex, namespaceID, capabilityID, CapabilityLive)
 	if errors.Is(err, ErrNotFound) {
 		return nil, ErrArtifactNotFound
 	}
@@ -189,7 +189,7 @@ func (d *DB) CreateDeployments(ctx context.Context, namespaceID, capabilityID, d
 		targets = append(targets, nodeID)
 	}
 	if err := d.writeTx(ctx, "create deployments", func(ex txExec) error {
-		capRow, err := getCapabilityByIDOn(ctx, ex, namespaceID, capabilityID)
+		capRow, err := getCapabilityByIDOn(ctx, ex, namespaceID, capabilityID, CapabilityLive)
 		if errors.Is(err, ErrNotFound) {
 			return ErrArtifactNotFound
 		}
@@ -268,7 +268,7 @@ func (d *DB) GetDeploymentByNodeCapability(ctx context.Context, namespaceID, nod
 		return nil, err
 	}
 	return d.scanDeployment(ctx,
-		deploymentSelect+` WHERE c.deleted_at IS NULL AND d.namespace_id = ? AND d.node_id = ? AND d.capability_id = ?`,
+		deploymentSelect+` WHERE c.`+capabilityLivePredicate+` AND d.namespace_id = ? AND d.node_id = ? AND d.capability_id = ?`,
 		namespaceID, nodeID, capabilityID)
 }
 
@@ -277,7 +277,7 @@ func (d *DB) GetDeployment(ctx context.Context, namespaceID, id string) (*Deploy
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
-	return d.scanDeployment(ctx, deploymentSelect+` WHERE c.deleted_at IS NULL AND d.namespace_id = ? AND d.id = ?`, namespaceID, id)
+	return d.scanDeployment(ctx, deploymentSelect+` WHERE c.`+capabilityLivePredicate+` AND d.namespace_id = ? AND d.id = ?`, namespaceID, id)
 }
 
 // deploymentDigestSQL 是「中枢期望的 digest」的**唯一**口径：能力行的 digest 列
@@ -353,7 +353,7 @@ func (d *DB) ListDeploymentsByCapabilityNames(ctx context.Context, namespaceID s
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-2), ",")
 	rows, err := d.QueryContext(ctx,
 		deploymentSelect+` WHERE d.namespace_id = ? AND c.namespace_id = ? AND c.name IN (`+placeholders+`)
-	      AND c.deleted_at IS NULL
+	      AND c.`+capabilityLivePredicate+`
 	    ORDER BY d.node_id, c.version, d.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list deployments by capability names: %w", err)
@@ -385,7 +385,7 @@ func (d *DB) ListDeployments(ctx context.Context, namespaceID string, f Deployme
 	}
 	var where []string
 	args := []any{namespaceID}
-	where = append(where, "d.namespace_id = ?", "c.deleted_at IS NULL")
+	where = append(where, "d.namespace_id = ?", "c."+capabilityLivePredicate)
 	if f.NodeID != "" {
 		where = append(where, "d.node_id = ?")
 		args = append(args, f.NodeID)
@@ -439,7 +439,7 @@ func (d *DB) ListDeploymentsByCapabilityName(ctx context.Context, namespaceID, n
 	}
 	rows, err := d.QueryContext(ctx,
 		deploymentSelect+` WHERE d.namespace_id = ? AND c.namespace_id = ? AND c.name = ?
-		      AND c.deleted_at IS NULL
+		      AND c.`+capabilityLivePredicate+`
 		    ORDER BY d.node_id, c.version, d.id`,
 		namespaceID, namespaceID, name)
 	if err != nil {
