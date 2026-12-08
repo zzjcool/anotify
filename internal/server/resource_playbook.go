@@ -973,11 +973,11 @@ func writePlaybookAPIError(w http.ResponseWriter, err error) {
 		if pbErr.Code == playbook.CodeReleaseConflict {
 			// 409（不是 400）：这不是「你输入的内容有问题」，而是「这个对象已经有主人」。
 			// details 指认到 owner（release + 回执 id），两条出路在 hint 里。
-			writeStatusDoc(w, newStatusDoc(http.StatusConflict, pbErr.Code, pbErr.Message, playbookReleaseConflictDetailsOf(pbErr)))
+			writeStatusDoc(w, newStatusDocWithDetails(http.StatusConflict, pbErr.Code, pbErr.Message, playbookReleaseConflictDetailsOf(pbErr)))
 			return
 		}
 		if pbErr.Code == playbook.CodePlaybookConflict || pbErr.Code == playbook.CodeVersionContentImmutable {
-			writeStatusDoc(w, newStatusDoc(http.StatusBadRequest, pbErr.Code, pbErr.Message, playbookConflictDetailsOf(pbErr)))
+			writeStatusDoc(w, newStatusDocWithDetails(http.StatusBadRequest, pbErr.Code, pbErr.Message, playbookConflictDetailsOf(pbErr)))
 			return
 		}
 		code := http.StatusBadRequest

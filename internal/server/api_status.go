@@ -84,16 +84,25 @@ func errStatus(code int, reason, message string) error {
 	return &apiError{Code: code, Reason: reason, Message: message}
 }
 
-func newStatusDoc(code int, reason, message string, details any) *statusDoc {
-	return &statusDoc{
+func newStatusDoc(code int, reason, message string, details *statusDetails) *statusDoc {
+	doc := &statusDoc{
 		APIVersion: apiVersionV1,
 		Kind:       kindStatus,
 		Status:     "Failure",
 		Code:       code,
 		Reason:     reason,
 		Message:    message,
-		Details:    details,
 	}
+	if details != nil {
+		doc.Details = details
+	}
+	return doc
+}
+
+func newStatusDocWithDetails(code int, reason, message string, details any) *statusDoc {
+	doc := newStatusDoc(code, reason, message, nil)
+	doc.Details = details
+	return doc
 }
 
 func writeStatusDoc(w http.ResponseWriter, doc *statusDoc) {
@@ -101,11 +110,7 @@ func writeStatusDoc(w http.ResponseWriter, doc *statusDoc) {
 }
 
 func writeStatus(w http.ResponseWriter, code int, reason, message string, details *statusDetails) {
-	var anyDetails any
-	if details != nil {
-		anyDetails = details
-	}
-	writeStatusDoc(w, newStatusDoc(code, reason, message, anyDetails))
+	writeStatusDoc(w, newStatusDoc(code, reason, message, details))
 }
 
 // apiFallbackPattern 是 /v1 前缀兜底自身的 pattern（mux.go 注册，也是 probing 的排除项）。
@@ -160,11 +165,7 @@ func (f *apiFallback) allowedMethods(r *http.Request) []string {
 func errorToStatusDoc(err error) *statusDoc {
 	var ae *apiError
 	if errors.As(err, &ae) {
-		var details any
-		if ae.Details != nil {
-			details = ae.Details
-		}
-		return newStatusDoc(ae.Code, ae.Reason, ae.Message, details)
+		return newStatusDoc(ae.Code, ae.Reason, ae.Message, ae.Details)
 	}
 
 	if errors.Is(err, errUnsupportedMediaType) {

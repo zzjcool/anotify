@@ -969,16 +969,17 @@ func TestNodeConfigBatchItemErrorMatchesSinglePath(t *testing.T) {
 	current := env.configRV("node-eq")
 
 	cases := []struct {
-		name      string
-		node      string
-		body      map[string]any
-		wantCode  int
-		wantCause string
+		name        string
+		node        string
+		body        map[string]any
+		wantCode    int
+		wantCause   string
+		wantDetails bool
 	}{
-		{"unknown metadata field", "node-eq", map[string]any{"metadata": map[string]any{"unknownKey": "x"}}, http.StatusBadRequest, "metadata.unknownKey"},
-		{"stale resourceVersion", "node-eq", map[string]any{"metadata": map[string]any{"resourceVersion": stale}, "vars": map[string]string{"A": "1"}}, http.StatusConflict, ""},
-		{"missing resourceVersion", "node-eq", map[string]any{"vars": map[string]string{"A": "1"}}, http.StatusBadRequest, ""},
-		{"unknown node", "node-ghost", map[string]any{"metadata": map[string]any{"resourceVersion": current}, "vars": map[string]string{"A": "1"}}, http.StatusNotFound, ""},
+		{"unknown metadata field", "node-eq", map[string]any{"metadata": map[string]any{"unknownKey": "x"}}, http.StatusBadRequest, "metadata.unknownKey", true},
+		{"stale resourceVersion", "node-eq", map[string]any{"metadata": map[string]any{"resourceVersion": stale}, "vars": map[string]string{"A": "1"}}, http.StatusConflict, "", true},
+		{"missing resourceVersion", "node-eq", map[string]any{"vars": map[string]string{"A": "1"}}, http.StatusBadRequest, "", false},
+		{"unknown node", "node-ghost", map[string]any{"metadata": map[string]any{"resourceVersion": current}, "vars": map[string]string{"A": "1"}}, http.StatusNotFound, "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1018,6 +1019,12 @@ func TestNodeConfigBatchItemErrorMatchesSinglePath(t *testing.T) {
 			if !bytes.Equal(gotJSON, wantJSON) {
 				t.Fatalf("批量项 error 与单台不等价：\n批量 %s\n单台 %s", gotJSON, wantJSON)
 			}
+			if _, ok := got["details"]; ok != c.wantDetails {
+				t.Fatalf("批量项 details 键存在=%v, want %v（body=%s）", ok, c.wantDetails, batch.Body.String())
+			}
+			if _, ok := want["details"]; ok != c.wantDetails {
+				t.Fatalf("单台 details 键存在=%v, want %v（body=%s）", ok, c.wantDetails, single.Body.String())
+			}
 			if c.wantCause != "" {
 				causes := nodeSlice(t, got, "details", "causes")
 				if len(causes) != 1 {
@@ -1038,6 +1045,7 @@ func TestNodeConfigBatchInternalErrorIsSanitized(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
 	env := newNodeTestEnvOnDB(t, db)
 	env.createNode("node-boom", nil)
 	rv := env.configRV("node-boom")
