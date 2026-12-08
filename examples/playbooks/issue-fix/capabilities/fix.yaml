@@ -82,6 +82,8 @@ spec:
           area_verify=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .verify[]?' "$modules")
         fi
         if [ -n "$area" ] && [ -z "$area_agents" ]; then echo "modules.json 里没有 area=$area" >&2; exit 1; fi
+        area_verify="git fetch -q origin \"+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH\" && git merge --no-edit \"origin/$BASE_BRANCH\"
+        $area_verify"
 
         notes_file="$art_dir/issue-comments.json"
         gh_issue_comments() {
@@ -114,7 +116,8 @@ spec:
         2. 逐条处理意见；不认同的要在裁决里写清理由（不许静默跳过）。
         3. 改完真跑相关测试，把输出留在日志里。**不要跑 make pr-ready / make ci**（各 20–40 分钟，CI 会做；
            实测有一跳把 90 分钟预算烧在 pr-ready 上被砍，见 issue 880）。
-           跑门禁前先 git merge origin/$BASE_BRANCH：门禁判的是「你的分支 + 最新 main」。
+           **收工前必须把最新 main 合进来**：git fetch origin $BASE_BRANCH &&
+           git merge origin/$BASE_BRANCH（冲突在本分支当场解，不许 force push）。这条也是门禁第一条。
         3.5 **不写解释性注释**：只留导出符号的 doc 注释与带锚点的「为什么」。加了 N 行实现注释就在同一目录删 N 行
            能自述的旧注释——棘轮是新注释自己付账，红了只许删，不许改基线。
         4. 提交并推送（追加提交，不 force push）。
@@ -209,7 +212,19 @@ spec:
         if jq -e '.ok == true' "$verdict" > /dev/null; then
           # 比「远端比检出时多了什么」：worktree 从 agent 跑之前的 origin/<branch> 检出，agent 推送后远端领先（#600）。
           fetch_origin "$branch"
-          if [ "$(git rev-list --count "$base_sha..origin/$branch" 2>/dev/null || echo 0)" = 0 ]; then
+          if ! git merge-base --is-ancestor "origin/$BASE_BRANCH" HEAD 2>/dev/null; then
+            if git merge --no-edit "origin/$BASE_BRANCH" >> "$log_file" 2>&1; then
+              git push origin "HEAD:$branch" >> "$log_file" 2>&1 ||
+                echo "合并 main 后推送失败：远端分支不含这次合并（见 artifacts/agent.log）" >&2
+            else
+              unmerged=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+              git merge --abort 2>/dev/null || true
+              stuck_reason="分支没包含最新 origin/$BASE_BRANCH（合并冲突：${unmerged:-未知}）"
+            fi
+          fi
+          if [ -n "$stuck_reason" ]; then
+            :
+          elif [ "$(git rev-list --count "$base_sha..origin/$branch" 2>/dev/null || echo 0)" = 0 ]; then
             stuck_reason="分支 $branch 上没有新提交（review 的意见还没有被处理）"
           elif ! branch_on_remote "$branch"; then
             stuck_reason="分支 $branch 没有推送到 origin"
