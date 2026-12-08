@@ -46,7 +46,7 @@ cleanup() {
 	echo "▶ 停止…"
 	[ -n "$TUNNEL_PID" ] && kill "$TUNNEL_PID" 2>/dev/null
 	kill_tree "$PREVIEW_PID"
-	kill_port "$MOCK_PORT"
+	kill_port "$MOCK_PORT" fe-preview
 	wait 2>/dev/null
 	echo "✅ 已停止"
 }
@@ -129,20 +129,17 @@ elif ! command -v cloudflared >/dev/null 2>&1; then
 	echo "    安装：https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
 else
 	echo "▶ 启动 quick tunnel（trycloudflare 随机域名 → localhost:${MOCK_PORT}）…"
-	TUNNEL_READY_SEC=30
-	if cloudflared_quick_up "$MOCK_PORT" "$TUNNEL_LOG" "$TUNNEL_READY_SEC"; then
+	if cloudflared_quick_up "$MOCK_PORT" "$TUNNEL_LOG" "$LOCALSTACK_TUNNEL_READY_SEC"; then
 		TUNNEL_URL="$CLOUDFLARED_QUICK_URL"
 		echo "  ✅ tunnel 就绪（$TUNNEL_URL）"
 		echo "▶ 检查公网可达性…"
-		TUNNEL_PROBE_SEC=120
-		TUNNEL_PROBE_INTERVAL=6
-		TUNNEL_PROBE_DELAY=15
-		if ! wait_http "${TUNNEL_URL}/" "$TUNNEL_PROBE_SEC" "$TUNNEL_PROBE_INTERVAL" "$TUNNEL_PROBE_DELAY" "公网"; then
+		if ! wait_http "${TUNNEL_URL}/" "$LOCALSTACK_TUNNEL_PROBE_SEC" \
+			"$LOCALSTACK_TUNNEL_PROBE_INTERVAL" "$LOCALSTACK_TUNNEL_PROBE_DELAY" "公网"; then
 			echo "     地址仍然给你，用手机或换网络试：$TUNNEL_URL"
 			echo "     常见原因：本机代理把 *.trycloudflare.com 拦了。"
 		fi
 	else
-		echo "  ⚠️  ${TUNNEL_READY_SEC}s 内没拿到 trycloudflare 域名，日志：$TUNNEL_LOG"
+		echo "  ⚠️  ${LOCALSTACK_TUNNEL_READY_SEC}s 内没拿到 trycloudflare 域名，日志：$TUNNEL_LOG"
 		tail -5 "$TUNNEL_LOG" 2>/dev/null | sed 's/^/     /'
 	fi
 	TUNNEL_PID="$CLOUDFLARED_QUICK_PID"

@@ -1,3 +1,8 @@
+LOCALSTACK_TUNNEL_READY_SEC=30
+LOCALSTACK_TUNNEL_PROBE_SEC=120
+LOCALSTACK_TUNNEL_PROBE_INTERVAL=6
+LOCALSTACK_TUNNEL_PROBE_DELAY=15
+
 port_busy() {
 	local port=$1
 	if command -v ss >/dev/null 2>&1; then
@@ -40,12 +45,20 @@ kill_tree() {
 }
 
 kill_port() {
-	local port=$1 pid
+	local port=$1 expect=${2:-} pid cmd targets=""
 	for pid in $(port_pids "$port"); do
+		if [ -n "$expect" ]; then
+			cmd=$(ps -o cmd= -p "$pid" 2>/dev/null)
+			case "$cmd" in
+			*"$expect"*) ;;
+			*) continue ;;
+			esac
+		fi
+		targets="$targets $pid"
 		kill -TERM "$pid" 2>/dev/null
 	done
 	sleep 0.3
-	for pid in $(port_pids "$port"); do
+	for pid in $targets; do
 		kill -KILL "$pid" 2>/dev/null
 	done
 	return 0
@@ -69,7 +82,7 @@ wait_http() {
 		esac
 		left=$((deadline - $(date +%s)))
 		if [ "$left" -le 0 ]; then
-			echo "  ⚠️  ${label} ${budget}s 内仍不可达（最近一次：HTTP ${code:-无响应}）"
+			[ "$quiet" = "1" ] || echo "  ⚠️  ${label} ${budget}s 内仍不可达（最近一次：HTTP ${code:-无响应}）"
 			return 1
 		fi
 		attempt=$((attempt + 1))

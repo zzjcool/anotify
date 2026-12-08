@@ -46,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock check-localstack hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -221,6 +221,10 @@ check-e2e-lock: ## 机器级 e2e 锁自测（#529）：无争用 / 争用等待 
 	@# 锁的失败模式是「静默降级成并发」——那正是随机假红的来源，所以八个方向都要有秒级用例钉住。
 	@# 它用私有 TMPDIR，不碰本机真实 e2e 锁：`make ci` 与正在跑的 e2e 可以同时存在。
 	bash scripts/e2e/lock_selftest.sh
+
+check-localstack: ## dev/mock 公共 shell 库自测（#972）：端口判定（ss/lsof 双路）/ 预算等待 / 进程树 / quick tunnel
+	@# 库里的判据都是「本机装了什么」的分支：没装 ss 时全走 lsof，只靠手测永远盖不到另一半。
+	bash scripts/lib/localstack_selftest.sh
 
 test-frontend: ## 前端单测（node:test）：消息流字段映射（#456）+ YAML 文档层（#473）+ vars 表格行逻辑（#476）
 	@# 为什么必须接进 ci：这页的事故是「页面读的字段名服务端从不发」，静态检查
@@ -523,6 +527,8 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	ANOTIFY_BIN=$(CURDIR)/anotify node scripts/e2e/harness_selftest.mjs
 	@# e2e 机器级锁自测（#529）：等锁/超时/崩溃恢复/逃生口八个方向，秒级；锁坏掉 = 随机假红回来。
 	$(MAKE) check-e2e-lock
+	@# dev.sh / mock.sh 公共 shell 库自测（#972）：端口判定与等待窗口直接决定「本地起没起来」的判断。
+	$(MAKE) check-localstack
 	@# 安装自测（#338）：v3 的 scripts/install_agent_selftest.sh（install-agent.sh + cmd/agent）
 	@# **已删除** —— 它的被测对象 cmd/agent 随 v3 节点产品退役，脚本第一步就要编
 	@# 那个已不存在的二进制（必红），留着只是让 `grep cmd/agent` 多一条假线索。

@@ -43,6 +43,8 @@ export const NO_E2E_IMPACT = [
 	{ glob: "scripts/integration.sh", why: "对着已启动服务的集成脚本，与 e2e 编排无关" },
 	{ glob: "scripts/mock.sh", why: "本地 mock 服务启动脚本，e2e 不用它" },
 	{ glob: "scripts/dev.sh", why: "开发环境脚本，e2e 不用它" },
+	{ glob: "scripts/lib/localstack.sh", why: "dev.sh/mock.sh 的公共 shell 库，e2e 不用它" },
+	{ glob: "scripts/lib/localstack_selftest.sh", why: "该库的 shell 自测（make check-localstack），e2e 不跑它" },
 	{ glob: "scripts/cli_auth_smoke.sh", why: "手工冒烟脚本，e2e 用 cli_auth 套件" },
 	{ glob: "examples/**", why: "示例 playbook/能力包；e2e 用的是内联 fixture，不读 examples/" },
 	{ glob: "E2E_TESTING.md", why: "文档" },

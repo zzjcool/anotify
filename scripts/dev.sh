@@ -161,7 +161,6 @@ cleanup() {
 	[ -n "$TAIL_PID" ] && kill "$TAIL_PID" 2>/dev/null
 	kill_tree "$ANODE_PID"
 	kill_tree "$SERVER_PID"
-	kill_port "$PORT_NUM"
 
 	rm -f "$AUTOLOGIN_PAGE"
 	wait 2>/dev/null
@@ -206,12 +205,11 @@ else
 		done
 	else
 		echo "▶ 启动 quick tunnel（trycloudflare 随机域名 → localhost:${PORT_NUM}）…"
-		TUNNEL_READY_SEC=30
-		if cloudflared_quick_up "$PORT_NUM" "$TUNNEL_LOG" "$TUNNEL_READY_SEC"; then
+		if cloudflared_quick_up "$PORT_NUM" "$TUNNEL_LOG" "$LOCALSTACK_TUNNEL_READY_SEC"; then
 			TUNNEL_URL="$CLOUDFLARED_QUICK_URL"
 			echo "  ✅ tunnel 就绪（$TUNNEL_URL）"
 		else
-			echo "  ⚠️  ${TUNNEL_READY_SEC}s 内没拿到 trycloudflare 域名，日志：$TUNNEL_LOG"
+			echo "  ⚠️  ${LOCALSTACK_TUNNEL_READY_SEC}s 内没拿到 trycloudflare 域名，日志：$TUNNEL_LOG"
 			tail -5 "$TUNNEL_LOG" 2>/dev/null | sed 's/^/     /'
 		fi
 		TUNNEL_PID="$CLOUDFLARED_QUICK_PID"
@@ -326,10 +324,8 @@ fi
 if [ -n "$TUNNEL_URL" ]; then
 	wait_http "http://localhost:${PORT_NUM}/" 20 1 0 "" 1
 	echo "▶ 检查公网可达性…"
-	TUNNEL_PROBE_SEC=120
-	TUNNEL_PROBE_INTERVAL=6
-	TUNNEL_PROBE_DELAY=15
-	if wait_http "${TUNNEL_URL}/" "$TUNNEL_PROBE_SEC" "$TUNNEL_PROBE_INTERVAL" "$TUNNEL_PROBE_DELAY" "公网"; then
+	if wait_http "${TUNNEL_URL}/" "$LOCALSTACK_TUNNEL_PROBE_SEC" \
+		"$LOCALSTACK_TUNNEL_PROBE_INTERVAL" "$LOCALSTACK_TUNNEL_PROBE_DELAY" "公网"; then
 		if [ -f "$AUTOLOGIN_PAGE" ]; then
 			echo "     免 passkey 登录：$TUNNEL_URL/$(basename "$AUTOLOGIN_PAGE")"
 		fi

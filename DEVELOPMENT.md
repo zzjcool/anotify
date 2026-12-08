@@ -234,9 +234,11 @@ quick tunnel 的新域名要下发到边缘节点，实测 60~90 秒才稳定，
 
 `dev.sh` 与 `mock.sh` 的三段公共逻辑（端口预检、进程树清理、quick tunnel 与公网探测）
 收在 `scripts/lib/localstack.sh` 里：`port_busy` / `port_pids`、`kill_tree` / `kill_port`、
-`wait_http <url> <预算秒>`、`cloudflared_quick_up <端口> <日志>`。等待窗口由调用方传参，
-两个脚本用同一组值（120 秒预算 / 6 秒间隔 / 先静等 15 秒），改一处两处都变；
-文案里的秒数也从参数来，不再各写一遍循环。
+`wait_http <url> <预算秒>`、`cloudflared_quick_up <端口> <日志>`。等待窗口的默认值本身也是
+该库里的常量——`LOCALSTACK_TUNNEL_READY_SEC`（quick tunnel 30 秒）、
+`LOCALSTACK_TUNNEL_PROBE_SEC` / `_INTERVAL` / `_DELAY`（公网 120 秒预算 / 6 秒间隔 /
+先静等 15 秒）——两个脚本都读同一份，改一处两处都变；文案里的秒数也从参数来，
+不再各写一遍循环。这个库自带自测：`make check-localstack`（已进 `make ci`）。
 
 它只做一件事：起一个静态服务器托管 `web/`，并给每个 HTML 注入 `web/mock.js`。
 于是**所有 `/v1/*` 请求都在浏览器里被拦下**，由 mock 直接应答，一个请求都不会
