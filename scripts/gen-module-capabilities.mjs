@@ -11,7 +11,6 @@ const tmplPath = join(playbookDir, "templates/implement.yaml.tmpl");
 const check = process.argv.includes("--check");
 const cfg = JSON.parse(readFileSync(join(root, ".anotify/modules.json"), "utf8"));
 const tmpl = readFileSync(tmplPath, "utf8");
-const commonGuards = cfg.commonGuards || [];
 
 const blockBetween = (text, startKey, endKey, lines) => {
   const i = text.indexOf(startKey);
@@ -25,11 +24,9 @@ const blockBetween = (text, startKey, endKey, lines) => {
 const render = (m) => {
   const cross = m.area === "cross";
   const agents = cross ? "''" : `'${m.agents}'`;
-  const verify = cross ? "''" : [...(m.verify || []), ...commonGuards].map((c) => `'${c}'`).join(" ");
   return tmpl
     .replaceAll("__AREA__", m.area)
-    .replaceAll("@@AGENTS@@", agents)
-    .replaceAll("@@VERIFY_ARGS@@", verify);
+    .replaceAll("@@AGENTS@@", agents);
 };
 
 const nameOf = (m) => `implement-${m.area}.yaml`;

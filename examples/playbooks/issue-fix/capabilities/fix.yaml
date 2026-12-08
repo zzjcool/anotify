@@ -68,25 +68,95 @@ spec:
         fi
         if [ "$area" = "cross" ]; then
           area_agents="AGENTS.md（仓库级红线）"
-          area_verify=""
-          verify_file="$art_dir/module-verify.txt"
-          : > "$verify_file"
           if [ -f Makefile ]; then
             make fe >> "$log_file" 2>&1 || echo "make fe 失败：依赖 dist 的门禁用例会红" >&2
           fi
           for a in $(printf '%s' "$areas" | tr ',' ' '); do
             doc=$(jq -r --arg a "$a" '.modules[] | select(.area==$a) | .agents' "$modules")
             if [ -n "$doc" ] && [ "$doc" != "null" ]; then area_agents="$area_agents $doc"; fi
-            jq -r --arg a "$a" '.modules[] | select(.area==$a) | .verify[]?' "$modules" >> "$verify_file"
           done
-          area_verify=$(cat "$verify_file")
         else
           area_agents=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .agents' "$modules")
-          area_verify=$(jq -r --arg a "$area" '.modules[] | select(.area==$a) | .verify[]?' "$modules")
         fi
+        verify_file="$art_dir/module-verify.txt"
         if [ -n "$area" ] && [ -z "$area_agents" ]; then echo "modules.json 里没有 area=$area" >&2; exit 1; fi
-        area_verify="git fetch -q origin \"+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH\" && git merge --no-edit \"origin/$BASE_BRANCH\"
-        $area_verify"
+
+        pattern_hit() {
+          local out
+          case "$1" in
+            ./*) ;;
+            *) return 0 ;;
+          esac
+          out=$(go list -e -f '{{.ImportPath}}' "$1" 2>/dev/null) || return 0
+          [ -n "$out" ] && [ "$out" != "$1" ]
+        }
+
+        verify_applicable() {
+          local cmd="$1" w pkgs="" hits=0
+          case "$cmd" in
+            "go test "*|"go vet "*) ;;
+            *) return 0 ;;
+          esac
+          for w in $cmd; do
+            case "$w" in
+              -*) continue ;;
+              go|test|vet) continue ;;
+            esac
+            pkgs="$pkgs $w"
+          done
+          [ -n "$pkgs" ] || return 0
+          for w in $pkgs; do
+            if pattern_hit "$w"; then hits=1; fi
+          done
+          [ "$hits" = 1 ]
+        }
+
+        gate_list() {
+          printf '%s\n' "git fetch -q origin \"+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH\" && git merge --no-edit \"origin/$BASE_BRANCH\""
+          if [ -z "$area" ]; then
+            return 0
+          elif [ "$area" = "cross" ]; then
+            for a in $(printf '%s' "$areas" | tr ',' ' '); do
+              jq -r --arg a "$a" '.modules[] | select(.area == $a) | .verify[]?' "$modules" || return 1
+            done
+          else
+            jq -e --arg a "$area" 'any(.modules[]; .area == $a)' "$modules" > /dev/null || return 1
+            jq -r --arg a "$area" '.modules[] | select(.area == $a) | .verify[]?' "$modules" || return 1
+          fi
+        }
+
+        rerun_gates() {
+          local cmd
+          stuck_reason=""
+          if [ "${modules_rel#/}" = "$modules_rel" ]; then modules="$modules_rel"; fi
+          if ! gate_now=$(gate_list); then
+            stuck_reason="worktree 里的 $modules 没有 area=$area 的门禁清单（无从复算）"
+            return 1
+          fi
+          printf '%s\n' "$gate_now" > "$verify_file"
+          while IFS= read -r cmd; do
+            [ -n "$cmd" ] || continue
+            if ! verify_applicable "$cmd"; then
+              printf 'verify_skipped %s\n' "$cmd" >> "$verify_file"
+              echo "门禁跳过（匹配不到任何包）：$cmd"
+              continue
+            fi
+            echo "模块门禁：$cmd"
+            if ! sh -c "$cmd" >> "$log_file" 2>&1; then
+              stuck_reason="模块门禁失败：$cmd（输出见 artifacts/agent.log）"
+              return 1
+            fi
+          done <<EOF
+        $gate_now
+        EOF
+          return 0
+        }
+
+        if ! gate_list > "$verify_file"; then
+          echo "读不到 $modules 里 area=$area 的门禁清单" >&2
+          exit 1
+        fi
+        area_verify=$(cat "$verify_file")
 
         notes_file="$art_dir/issue-comments.json"
         gh_issue_comments() {
@@ -107,7 +177,7 @@ spec:
 
         改动归在模块 **${area:-未标}**（全部：${areas:-未标}；共享热点：$touches_shared）。
         ${area_agents:+动手前先读这个模块的约定：$area_agents。}
-        模块门禁（脚本会在你退出后重跑）：
+        模块门禁（脚本会在你退出后按 worktree 的 .anotify/modules.json 重算再跑）：
         ${area_verify:-（未绑定模块，沿用上一轮）}
 
         review 意见（本 issue 的评论，新→旧，旧到超出 4000 字符的部分被截掉）：
@@ -232,16 +302,7 @@ spec:
           elif ! branch_on_remote "$branch"; then
             stuck_reason="分支 $branch 没有推送到 origin"
           else
-            while IFS= read -r cmd; do
-              [ -n "$cmd" ] || continue
-              echo "模块门禁：$cmd"
-              if ! sh -c "$cmd" >> "$log_file" 2>&1; then
-                stuck_reason="模块门禁失败：$cmd（输出见 artifacts/agent.log）"
-                break
-              fi
-            done <<EOF
-        ${area_verify:-}
-        EOF
+            rerun_gates || true
           fi
         else
           stuck_reason=$(jq -r '.reason // ""' "$verdict")
