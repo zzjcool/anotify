@@ -12,13 +12,12 @@ import (
 // 已删能力（capability tombstone）的物理回收驱动（issue 003）。
 //
 // 它只是**驱动器**：删哪些行、什么算「还有引用」全部在 store 的
-// PurgeDeletedCapabilities 里（tasks / task_attempts / task_artifact_manifests /
-// deployments / playbook_installs 任一引用即不删）。这里负责三件事：
+// PurgeDeletedCapabilities 里（tasks / task_attempts / task_artifact_manifests 任一引用
+// 即不删；未卸载的安装回执按主键 seek 保护、applied 部署行在回收前转给同 digest 的 live 行，#954）。这里负责三件事：
 //
 //  1. **限速**：单条 DELETE 最多 batch 行、单轮最多 maxBatches 批（约 20000 行），
 //     因为 purge 仍在 `BEGIN IMMEDIATE` 里扫 `capability_versions` 的全部 tombstone、
-//     按安装数扫回执的 `json_tree` 并临时 B 树排序（三个 capability_id 引用列已走索引，
-//     #628；剩下的扫描归 #551）——不设上限就是让一次启动补扫把写锁攥到事件入口开始 503。
+//     临时 B 树排序（三个 capability_id 引用列已走索引，#628）——不设上限就是让一次启动补扫把写锁攥到事件入口开始 503。
 //  2. **不丢账**：单批失败返回「已删数量 + 包装错误」。吞掉已删数会让运维在
 //     「这轮到底删了没有」上只能猜（同 lease.RunOnce / retention.drainRetention 的约定）。
 //  3. **干净收尾**：Run 挂在 App.runBackgroundLoop 上，ctx 取消即返回 nil，
