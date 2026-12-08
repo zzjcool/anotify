@@ -5,17 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/auth"
-	"github.com/zzjcool/anotify/internal/route"
-	"github.com/zzjcool/anotify/internal/source"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 	"github.com/zzjcool/anotify/internal/ws"
@@ -33,8 +28,6 @@ import (
 //   - v3 扁平路由**确实没了**（不是「新路由也能用」，而是旧路径必须 404）；
 //   - 跨域一致的信封/空列表纪律（每个域的实现是各自写的，这里横向比对）；
 //   - cross-namespace 隔离与 cursor 绑定（要两个真命名空间 + 两个域的真实数据）。
-const itUserName = "it-331-user"
-
 type itEnv struct {
 	db     *store.DB
 	mux    *http.ServeMux
@@ -49,65 +42,25 @@ type itEnv struct {
 
 func newITEnv(t *testing.T) *itEnv {
 	t.Helper()
-	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "it.db"))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-
-	user := &store.User{
-		ID:          store.NewUserID(),
-		Username:    itUserName,
-		DisplayName: "集成测试用户",
-		Role:        store.RoleAdmin,
-		CreatedAt:   store.Now(),
-	}
-	defaultNS, err := db.RegisterUser(ctx, user)
-	if err != nil {
-		t.Fatalf("register user: %v", err)
-	}
-	second, err := db.CreateNamespace(ctx, "it-second", "集成第二命名空间")
-	if err != nil {
-		t.Fatalf("create namespace: %v", err)
-	}
-	sm := auth.NewSessionManager(db, 0, false)
-	sess, err := sm.Create(user.ID, "it · 331")
-	if err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-
-	router := route.New(db)
-	hub := ws.NewHub(db, router)
-	deps := &serverDeps{
-		DB:      db,
-		Router:  router,
-		Sources: source.New(db, router),
-		Hub:     hub,
-		Log:     slog.Default(),
-		Now:     nowMilli,
-		Session: sm.Middleware,
-	}
-	mux := http.NewServeMux()
-	// 顺序与 mux.go 生产装配一致；任何一个 register 写出冲突 pattern 都会在这里 panic。
-	newCapabilityAPI(deps).register(mux)
-	newSourceAPI(deps).register(mux)
-	newPlaybookAPI(deps).register(mux)
-	newNodeAPI(deps).register(mux)
-	newNamespaceAPI(deps).register(mux)
-	newTaskAPI(deps).register(mux)
-	newRetainedReadAPI(deps).register(mux)
+	env := newResourceEnv(t, resourceEnvOpts{SecondNS: "it-second"})
+	newCapabilityAPI(env.Deps).register(env.Mux)
+	newSourceAPI(env.Deps).register(env.Mux)
+	newPlaybookAPI(env.Deps).register(env.Mux)
+	newNodeAPI(env.Deps).register(env.Mux)
+	newNamespaceAPI(env.Deps).register(env.Mux)
+	newTaskAPI(env.Deps).register(env.Mux)
+	newRetainedReadAPI(env.Deps).register(env.Mux)
 
 	return &itEnv{
-		db:     db,
-		mux:    mux,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
-		nsA:    defaultNS.ID,
-		nsB:    second.ID,
-		slugA:  defaultNS.Slug,
-		slugB:  second.Slug,
-		userID: user.ID,
-		hub:    hub,
+		db:     env.DB,
+		mux:    env.Mux,
+		cookie: env.Cookie,
+		nsA:    env.NS.ID,
+		nsB:    env.Second.ID,
+		slugA:  env.NS.Slug,
+		slugB:  env.Second.Slug,
+		userID: env.User.ID,
+		hub:    env.Hub,
 	}
 }
 

@@ -16,14 +16,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
 // ---------- 测试环境 ----------
 
-// playbookTestEnv 装配「内存库 + 一个已登录用户 + 只含 Playbook 路由的 mux」。
+// playbookTestEnv 装配「一个已登录用户 + 只含 Playbook 路由的 mux」。
 //
 // 用独立的 ServeMux 而不是整机 NewApp：本域只对自己的路由与投影负责，
 // 整机装配是 W-asm 的 mux.go（并行开发期它可能还在迁移中）。
@@ -38,40 +37,19 @@ type playbookTestEnv struct {
 
 func newPlaybookTestEnv(t *testing.T) *playbookTestEnv {
 	t.Helper()
-	db, err := store.Open(":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return newPlaybookTestEnvOnDB(t, db)
+	return newPlaybookTestEnvOnDB(t, nil)
 }
 
 func newPlaybookTestEnvOnDB(t testing.TB, db *store.DB) *playbookTestEnv {
 	t.Helper()
-
-	// RegisterUser 一步建出「用户 + 默认命名空间」（无组织层），ns.ID 就是 URL 里的 ns。
-	u := &store.User{
-		ID: store.NewUserID(), Username: "playbook-owner", DisplayName: "包主",
-		Role: store.RoleAdmin, CreatedAt: store.Now(),
-	}
-	ns, err := db.RegisterUser(context.Background(), u)
-	if err != nil {
-		t.Fatalf("register user: %v", err)
-	}
-	sm := auth.NewSessionManager(db, 0, false)
-	sess, err := sm.Create(u.ID, "playbook test")
-	if err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-
-	mux := http.NewServeMux()
-	newPlaybookAPI(&serverDeps{DB: db, Now: nowMilli, Session: sm.Middleware}).register(mux)
+	env := newResourceEnv(t, resourceEnvOpts{DB: db})
+	newPlaybookAPI(env.Deps).register(env.Mux)
 	return &playbookTestEnv{
-		mux:    mux,
-		db:     db,
-		nsID:   ns.ID,
-		nsSlug: ns.Slug,
-		cookie: &http.Cookie{Name: auth.SessionCookieName, Value: sess.Token},
+		mux:    env.Mux,
+		db:     env.DB,
+		nsID:   env.NS.ID,
+		nsSlug: env.NS.Slug,
+		cookie: env.Cookie,
 	}
 }
 
