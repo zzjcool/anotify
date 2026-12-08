@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
+	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -109,6 +110,7 @@ type Client struct {
 	Sleep     SleepFunc
 	Backoff   backoff.Backoff
 	ReadLimit int64
+	Clock     clock.Clock
 	Logf      func(format string, args ...any)
 
 	// HeartbeatTimeout 是「等回执的帧最多等多久」（0 = 2×LeaseRenewInterval）。
@@ -395,16 +397,18 @@ func (c *Client) keepalive(ctx context.Context, conn *websocket.Conn) {
 
 // noteInbound 记录「收到一帧」，并只清掉这条帧对应的等待槽（按帧类型配对）。
 func (c *Client) noteInbound(frame any) {
-	c.lastFrame.Store(time.Now().UnixNano())
+	c.lastFrame.Store(c.now().UnixNano())
 	if slot := c.replySlot(frame); slot != nil {
 		slot.Store(0)
 	}
 }
 
+func (c *Client) now() time.Time { return clock.OrReal(c.Clock).Now() }
+
 // noteAwaitAck 登记等待起点（不覆盖已有值：判据是「最早那个没回执的请求等了多久」）。
 func (c *Client) noteAwaitAck(frame any) {
 	if slot := c.awaitSlot(frame); slot != nil {
-		slot.CompareAndSwap(0, time.Now().UnixNano())
+		slot.CompareAndSwap(0, c.now().UnixNano())
 	}
 }
 
@@ -469,7 +473,7 @@ func (c *Client) watchHeartbeat(ctx context.Context, conn *websocket.Conn) {
 			if waiting == 0 {
 				continue
 			}
-			waited := time.Since(time.Unix(0, waiting))
+			waited := c.now().Sub(time.Unix(0, waiting))
 			if waited < timeout {
 				continue
 			}
@@ -477,7 +481,7 @@ func (c *Client) watchHeartbeat(ctx context.Context, conn *websocket.Conn) {
 			lastText := "本会话还没收到任何帧"
 			if last > 0 {
 				lastText = fmt.Sprintf("最后收到帧于 %s 前",
-					time.Since(time.Unix(0, last)).Truncate(time.Millisecond))
+					c.now().Sub(time.Unix(0, last)).Truncate(time.Millisecond))
 			}
 			c.logf("hub: 超过 %s 没收到配对回执（等回执已 %s，%s），主动断开重连",
 				timeout, waited.Truncate(time.Millisecond), lastText)
