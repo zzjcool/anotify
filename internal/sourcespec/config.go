@@ -57,6 +57,24 @@ const (
 	MinWebhookMaxBodyBytes     = 1 << 10
 )
 
+// webhookMaxBodyBytes 是 config.maxBodyBytes 的**唯一**判据：写路径报 400、读路径按缺省回落，
+// 两边同一段文字同一张边界（#964：两份实现迟早给出两个答案）。
+func webhookMaxBodyBytes(fields map[string]json.RawMessage) (int, error) {
+	raw, ok := fields["maxBodyBytes"]
+	if !ok || isNull(raw) {
+		return 0, nil
+	}
+	var limit int
+	if err := json.Unmarshal(raw, &limit); err != nil {
+		return 0, errf("config.maxBodyBytes 必须是整数（字节数）")
+	}
+	if limit < MinWebhookMaxBodyBytes || limit > DefaultWebhookMaxBodyBytes {
+		return 0, errf("config.maxBodyBytes 必须在 %d..%d 之间（缺省 %d）",
+			MinWebhookMaxBodyBytes, DefaultWebhookMaxBodyBytes, DefaultWebhookMaxBodyBytes)
+	}
+	return limit, nil
+}
+
 // manualConfig 是归一化后的 kind=manual 配置形状。
 type manualConfig struct {
 	Payload       map[string]any  `json:"payload,omitempty"`
@@ -94,7 +112,7 @@ func NormalizeConfig(kind string, raw json.RawMessage) (json.RawMessage, error) 
 		}
 		// 创建时**真的解析一遍**：只查非空会放过 `61 * * * *` 这种永不触发的配置。
 		if _, err := ParseCron(out.Expr); err != nil {
-			return nil, errf("%v", err)
+			return nil, errf("config.expr 不合法：%v", err)
 		}
 		if err := json.Unmarshal(nonNull(fields["tz"], `""`), &out.TZ); err != nil {
 			return nil, errf("config.tz 必须是字符串")
@@ -142,16 +160,8 @@ func NormalizeConfig(kind string, raw json.RawMessage) (json.RawMessage, error) 
 		if out.Signature, err = normalizeSignature(fields); err != nil {
 			return nil, err
 		}
-		if rawLimit, ok := fields["maxBodyBytes"]; ok && !isNull(rawLimit) {
-			var limit int
-			if err := json.Unmarshal(rawLimit, &limit); err != nil {
-				return nil, errf("config.maxBodyBytes 必须是整数（字节数）")
-			}
-			if limit < MinWebhookMaxBodyBytes || limit > DefaultWebhookMaxBodyBytes {
-				return nil, errf("config.maxBodyBytes 必须在 %d..%d 之间（缺省 %d）",
-					MinWebhookMaxBodyBytes, DefaultWebhookMaxBodyBytes, DefaultWebhookMaxBodyBytes)
-			}
-			out.MaxBodyBytes = limit
+		if out.MaxBodyBytes, err = webhookMaxBodyBytes(fields); err != nil {
+			return nil, err
 		}
 		return marshal(out)
 
@@ -248,7 +258,7 @@ func ValidateTargets(targets []Target) error {
 			}
 		}
 		if err := ValidateParamsTemplate(t.Params); err != nil {
-			return errf("targets[%d]（%s）：%v", i, t.Capability, err)
+			return errf("targets[%d]（%s）：%v", i, t.Capability, reasonText(err))
 		}
 		causes = append(causes, validateTargetConcurrency(t.Concurrency, fmt.Sprintf("targets[%d].concurrency", i))...)
 		causes = append(causes, ValidateOutcomes(t.Outcomes, fmt.Sprintf("targets[%d]", i))...)
@@ -295,7 +305,6 @@ func SameTargets(a, b []Target) bool {
 	return true
 }
 
-// targetKeySet 把 targets 归一成**有序**的规范化键列表（用于集合比较）。
 func targetKeySet(targets []Target) ([]string, bool) {
 	keys := make([]string, 0, len(targets))
 	for _, t := range targets {
@@ -343,7 +352,6 @@ func (e *kindError) Error() string {
 // Unwrap 让 errors.Is(err, ErrInvalidKind) 成立。
 func (e *kindError) Unwrap() error { return ErrInvalidKind }
 
-// sortedFieldKeys 返回 config 键表的键（升序）——错误消息与遍历的确定性来源。
 func sortedFieldKeys(fields map[string]json.RawMessage) []string {
 	out := make([]string, 0, len(fields))
 	for k := range fields {

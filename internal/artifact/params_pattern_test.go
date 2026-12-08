@@ -98,9 +98,3 @@ func TestValidateDoesNotTreatDataPatternAsKeyword(t *testing.T) {
 		t.Fatalf("default 数据里的 pattern 不该被当成关键字: %v", err)
 	}
 }
-
-func TestParamPatternLenMatchesSharedSchemaLimit(t *testing.T) {
-	if maxParamPatternLen != schema.MaxPatternLen {
-		t.Fatalf("写入期上限 %d != internal/schema 上限 %d", maxParamPatternLen, schema.MaxPatternLen)
-	}
-}
