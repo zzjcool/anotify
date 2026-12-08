@@ -97,7 +97,7 @@ func resolveNamespaceForUser(ctx context.Context, db *store.DB, userID, raw stri
 		return nil, store.ErrAuthRequired
 	}
 	// 这里必须用 store 的 sentinel 而不是 server 私有的 *apiError：调用方
-	// （internal/api 的投递入口）只能映射 store 错误，否则一个「跨 ns 读 URL 被
+	// （事件投递入口）只能映射 store 错误，否则一个「跨 ns 读 URL 被
 	// 复用到投递」的调用会拿到 500 并污染服务端错误率（review N1 的回归）。
 	if raw == "" {
 		return nil, store.ErrNamespaceRequired

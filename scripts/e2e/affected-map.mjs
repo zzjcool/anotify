@@ -79,7 +79,7 @@ export const SUITE_SURFACES = {
 		// index 页：本套件断言 `/index.html` 的 Cache-Control（静态产物形状的一部分）。
 		pages: ["index"],
 		paths: [
-			"internal/api/**",
+			"internal/server/resource_event_ingest.go",
 			"internal/protocol/**",
 			"internal/version/**",
 			"internal/yamldoc/**",
@@ -108,7 +108,7 @@ export const SUITE_SURFACES = {
 	},
 	edge_cases: {
 		why: "边界/并发/编码/尺寸/CAS/分页",
-		paths: ["internal/api/**"],
+		paths: ["internal/server/resource_event_ingest.go"],
 	},
 	passkeys: {
 		why: "Passkey 管理端点（GET/POST/DELETE /v1/auth/passkeys）",

@@ -2896,8 +2896,8 @@ var consoleKeyRegistration = map[string]struct {
 		Tokens:   []string{"ValidateKey", "BearerToken"},
 	},
 	"POST /v1/namespaces/{namespace}/events": {
-		Handler:  "eventH",
-		AuthFile: "internal/api/events.go",
+		Handler:  "a.ingest",
+		AuthFile: "internal/server/resource_event_ingest.go",
 		Tokens:   []string{"BearerToken", "ValidateKey", "ScopeNotifySend"},
 	},
 }
@@ -2906,7 +2906,7 @@ var consoleKeyRegistration = map[string]struct {
 var securitySchemeWitness = map[string][]string{
 	"session":      {"internal/auth/session.go:Middleware"},
 	"adminSession": {"internal/auth/admin.go:RequireAdmin", "internal/auth/admin.go:AdminMiddleware", "internal/auth/session.go:Middleware"},
-	"consoleKey":   {"internal/auth/apikey.go:ValidateKey", "internal/api/events.go:EventHandler"},
+	"consoleKey":   {"internal/auth/apikey.go:ValidateKey", "internal/server/resource_event_ingest.go:eventIngestAPI"},
 	"nodeToken":    {"internal/protocol/emit.go:BearerToken"},
 	"taskToken":    {"internal/protocol/emit.go:BearerToken"},
 }
@@ -4863,8 +4863,8 @@ var unpairedSchemas = map[string]schemaWitness{
 
 	// ---- ingress.yaml ----
 	"ingress.yaml:EventIngestRequest": {
-		Witness: "internal/api/events.go:eventIngestRequest",
-		Reason:  "投递体是 internal/api 里的未导出类型（跨包无法反射），字段集由 api 包的严格解码保证",
+		Witness: "internal/server/resource_event_ingest.go:eventIngestRequest",
+		Reason:  "投递体是 internal/server 里的未导出类型（reflect 读不到未导出字段的 json tag），字段集由 resource_event_ingest_test.go 的投递用例保证",
 	},
 
 	// ---- auth.yaml：go-webauthn 库的结构体 ----
@@ -5282,7 +5282,7 @@ var headerReadMethods = map[string]bool{"Get": true, "Values": true}
 // headerParamDirs 是 header 读取点的扫描根（相对仓库根；本测试的工作目录是 internal/server）。
 //
 // 扫 `internal/` 而不是只扫 `internal/server`：handler 常常把读取包在共享 helper 里 ——
-// `Authorization` 的读取点分布在 internal/server 的节点端点与 internal/api 的 events 入口
+// `Authorization` 的读取点分布在 internal/server 的节点端点与事件投递入口
 // （`r.Header.Get("Authorization")` → `authn.BearerToken`）。只扫 server 包会把这类真实现误判成「没人读」。
 //
 // 刻意**不**扫 `cmd/`：那里是节点侧客户端 / CLI（`cmd/anode` 的 emit 网关读/写的是**自己
@@ -5597,6 +5597,11 @@ var undeclaredHeaderReadWhitelist = map[string]schemaWitness{
 	"accept-encoding": {
 		Reason:  "HTTP 传输层：gzip 协商（`Accept-Encoding` 决定要不要压），不是 API 契约的一部分",
 		Witness: "internal/server/middleware.go:gzipJSON",
+	},
+	"content-type": {
+		Reason: "HTTP 传输层：media type 判定（415）与 chunked 空体豁免，所有 JSON 写入口共用一份；" +
+			"OpenAPI 用 requestBody.content 表达，不在每个 operation 里重复声明 `in: header`",
+		Witness: "internal/server/request_body.go:isJSONMediaType",
 	},
 	"range": {
 		Reason:  "HTTP 传输层：断点续传（有 Range 时 Content-Length 留给 ServeContent 算），不是 API 契约的一部分",

@@ -8,7 +8,7 @@ package store
 //	的行为（计数驱动：没有 per-request 的 prepare）。但它对「12 个生产调用点有没有
 //	真的用上缓存」一无所知——把任意一处（甚至全部 12 处）`d.cachedQuery*` 改回
 //	`d.QueryContext` / `d.QueryRowContext`，stmt_test.go 全绿，
-//	`go test ./internal/store/ ./internal/api/ ./internal/server/` 三包也全绿：
+//	`go test ./internal/store/ ./internal/server/` 两包也全绿：
 //	缓存被静默旁路、#242 的收益归零，而 CI 毫无反应。
 //
 // 本文件补的就是那一环：**逐调用点**跑真实读路径，要求每一处都让 `db.stmts.len()`

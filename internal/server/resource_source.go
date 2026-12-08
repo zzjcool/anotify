@@ -398,7 +398,7 @@ func (a *sourceAPI) fire(w http.ResponseWriter, r *http.Request) {
 	}
 	receipt, err := a.d.Sources.Fire(r.Context(), ns, srcPathName(r), srcPayloadBytes(body.Payload))
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, srcReceiptDocOf(receipt))
@@ -415,7 +415,7 @@ func (a *sourceAPI) poll(w http.ResponseWriter, r *http.Request) {
 	}
 	src, err := a.d.DB.GetSourceByName(r.Context(), ns, srcPathName(r))
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	if src.Kind != sourcespec.KindPoll {
@@ -535,7 +535,7 @@ func (a *sourceAPI) previewSaved(w http.ResponseWriter, r *http.Request) {
 	}
 	preview, err := a.d.Sources.Preview(r.Context(), ns, srcPathName(r), body.Type, srcPayloadBytes(body.Payload))
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, srcPreviewDocOf(preview))
@@ -596,7 +596,7 @@ func (a *sourceAPI) previewInline(w http.ResponseWriter, r *http.Request) {
 	}
 	preview, err := a.d.Sources.PreviewSource(r.Context(), draft, body.Type, srcPayloadBytes(body.Payload))
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, srcPreviewDocOf(preview))
@@ -634,7 +634,7 @@ func (a *sourceAPI) hook(w http.ResponseWriter, r *http.Request) {
 	// token 先定源：不存在 / 已停用 → 404，且**不读** body（#622：伪造 token 不该换来 4 MiB 缓冲）。
 	src, err := a.d.Sources.LookupHook(r.Context(), token)
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	// 定位到源之后才读原始字节：签名就是它；上限按该源配置（缺省 4 MiB，只能调小）。
@@ -673,7 +673,7 @@ func (a *sourceAPI) hook(w http.ResponseWriter, r *http.Request) {
 	// 避免「验的是 A 的 secret、写的是 B 的源」这类缝。
 	receipt, err := a.d.Sources.HookSourceConfig(r.Context(), src, cfg, body)
 	if err != nil {
-		a.writeSourceError(w, err)
+		writeSourceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, srcReceiptDocOf(receipt))
@@ -705,7 +705,7 @@ func (a *sourceAPI) pollerReady(w http.ResponseWriter) bool {
 //
 // 不在这里写日志：accessLog 已经记了状态码与路径；把 err.Error() 再写一遍只会让
 // 「某个错误文本里恰好带了请求内容」变成一条难以追回的凭据泄漏路径。
-func (a *sourceAPI) writeSourceError(w http.ResponseWriter, err error) {
+func writeSourceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, source.ErrSourceDisabled):
 		writeStatus(w, http.StatusNotFound, reasonNotFound, "source not found", nil)
