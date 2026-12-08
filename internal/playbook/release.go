@@ -45,6 +45,3 @@ type ReleaseConflict struct {
 // releaseConflictHint 是 409 的处置提示（两条出路，缺一条就是死路）。
 const releaseConflictHint = "把 release 写进名字模板（{{release.name}}），让每份实例有自己的名字；" +
 	"或者换一个 release——不同 release 的实例互不认领，同一个 release 才是升级"
-
-// IsReleaseConflict 报告 err 是否是 release 认领冲突（409）。
-func IsReleaseConflict(err error) bool { return IsCode(err, CodeReleaseConflict) }

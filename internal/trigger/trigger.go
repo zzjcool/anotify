@@ -38,14 +38,6 @@ func New(db *store.DB, sources *source.Service, logger *slog.Logger) *Scheduler 
 	return &Scheduler{db: db, sources: sources, log: logger, now: func() int64 { return store.Now() }}
 }
 
-func NewWithClock(db *store.DB, sources *source.Service, logger *slog.Logger, now func() int64) *Scheduler {
-	s := New(db, sources, logger)
-	if now != nil {
-		s.now = now
-	}
-	return s
-}
-
 // FireResult 是单条源的触发结果（Err 非空表示这条失败，其它源照常）。
 type FireResult struct {
 	SourceID    string

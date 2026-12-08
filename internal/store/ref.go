@@ -61,19 +61,6 @@ func RefName(ref string) string {
 	return name
 }
 
-// RefMatches 判定引用是否指向 (name, version)：名字必须相同，
-// 钉死引用还要求版本相同（跟随 latest 的引用对任何版本都算「同一个能力」）。
-//
-// 用途：预案体检（「这条边装了吗」）与图快照比对——判断的是**意图**是否一致，
-// 不是「此刻解析到同一版」。
-func RefMatches(ref, name string, version int) bool {
-	gotName, gotVer, pinned := SplitRef(ref)
-	if gotName != name {
-		return false
-	}
-	return !pinned || gotVer == version
-}
-
 // ErrRefUnresolved 表示**引用本身就不成立**（空串 / 空名字）：这是调用方的形状错误，
 // 不是「查不到」。
 //

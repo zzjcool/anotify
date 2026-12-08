@@ -82,11 +82,6 @@ func (a *App) trackBackground() func() {
 	return a.background.Done
 }
 
-// NewMux 装配完整应用：/v1/* 动态 API（no-store），其余静态资源（CDN 缓存分级）。
-func NewMux(cfg Config) http.Handler {
-	return NewApp(context.Background(), cfg).Handler
-}
-
 // NewPprofMux 构造 pprof 的**独立**监听 handler（#624）。
 //
 // 为什么与业务 mux 分离：旧实现把 5 条 /debug/pprof/* 挂在业务 mux 上，而 ANOTIFY_ADDR

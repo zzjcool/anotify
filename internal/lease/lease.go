@@ -174,17 +174,6 @@ func (s *Sweeper) Run(ctx context.Context, interval time.Duration) error {
 	}
 }
 
-// MarkDisconnected 是「会话死亡」的入口：节点转 offline 并把槽位标成不可派发。
-//
-// 它**不释放 busy 账本**（断连 != 进程组已回收）：容量在节点回来给出明确实例事实
-// 之前保持占用，避免同一槽被派第二条任务。
-func (s *Sweeper) MarkDisconnected(ctx context.Context, nodeID string, now int64) error {
-	if now == 0 {
-		now = store.Now()
-	}
-	return s.db.MarkNodeOffline(ctx, nodeID, now)
-}
-
 // Occupancy 是单节点的真实占用投影。
 type Occupancy struct {
 	// Total 是申报的槽位数（不看 alive：账本行存在就算一格）。
@@ -214,14 +203,4 @@ func (s *Sweeper) OccupancyByNode(ctx context.Context, nodeIDs []string) (map[st
 		out[nodeID] = Occupancy{Total: stat.Total, Busy: stat.Busy, Free: free[nodeID]}
 	}
 	return out, nil
-}
-
-// TaskPhaseStats 是一个命名空间的相位/能力/节点计数（读时派生，不落库）。
-func (s *Sweeper) TaskPhaseStats(ctx context.Context, namespaceID string) (*store.TaskStats, error) {
-	return s.db.TaskStats(ctx, namespaceID)
-}
-
-// RetentionConfig 返回当前生效的保留期配置（TTL=0 = 永久）。
-func (s *Sweeper) RetentionConfig(ctx context.Context) (*store.SystemConfig, error) {
-	return s.db.GetSystemConfig(ctx)
 }
