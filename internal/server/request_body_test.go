@@ -49,7 +49,7 @@ func TestRequestBodyReadHasSingleImplementation(t *testing.T) {
 		t.Fatalf(".anotify/modules.json 的 server area 没有 /** 形式的 paths")
 	}
 
-	allowed := map[string]bool{"internal/api/body.go": true}
+	allowed := map[string]bool{"internal/server/request_body.go": true}
 	banned := []string{
 		"io.ReadAll(io.LimitReader(r.Body",
 		"http.MaxBytesReader(",
@@ -83,7 +83,7 @@ func TestRequestBodyReadHasSingleImplementation(t *testing.T) {
 			scanned++
 			for _, marker := range banned {
 				if bytes.Contains(body, []byte(marker)) {
-					t.Errorf("%s 里出现了 `%s`：请求体读取与上限的唯一实现是 internal/api/body.go 的 ReadBody / ReadJSONBody（#919），"+
+					t.Errorf("%s 里出现了 `%s`：请求体读取与上限的唯一实现是 internal/server/request_body.go 的 readBody / readJSONBody（#919），"+
 						"第二份实现就是下一个「太大」口径分叉点", slash, marker)
 				}
 			}

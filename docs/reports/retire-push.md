@@ -85,7 +85,7 @@
 ```bash
 go build ./...                                    # 全仓编译
 go vet ./...                                      # 含测试文件
-go test ./internal/store/ ./internal/server/ ./internal/auth/ ./internal/api/ -count=1
+go test ./internal/store/ ./internal/server/ ./internal/auth/ -count=1
 make fe                                           # 死类守卫 + i18n 键守卫 + sitegen
 node --test scripts/v4-frontend.test.mjs          # 前端 canonical 层单测
 make contract                                     # 契约静态断言（含 OpenAPI parity 冻结点）
