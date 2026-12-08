@@ -328,7 +328,7 @@ export const RETIRED = [
 ];
 
 export const TOOLING = [
-	{ name: "ANOTIFY_BIN", why: "`make harness-selftest` 喂给 e2e 脚本的二进制路径，不是部署配置" },
+	{ name: "ANOTIFY_BIN", why: "`make ci` 里的 harness 自测（scripts/e2e/harness_selftest.mjs）与 e2e `run_all.sh` 用的中枢二进制路径，不是部署配置" },
 	{ name: "ANOTIFY_VERSION", why: "打包管道注入的版本串（Makefile 的 export），不是部署配置" },
 	{ name: "ANOTIFY_GIT_SHA", why: "打包管道注入的提交号（同上）" },
 	{ name: "ANOTIFY_BUILT_AT", why: "打包管道注入的构建时间（同上）" },
@@ -447,10 +447,17 @@ export function checkRun(input) {
 	for (const item of injectedList) {
 		if (!hub.has(item.name)) add(CODES.DOC_STALE, `INJECTED 白名单里的 ${item.name} 已经没有代码读它 —— 删掉这条登记：${item.why}`);
 	}
+	const makefile = input.makefile ?? new Map();
+	for (const item of toolingList) {
+		if (!item.why) add(CODES.DOC_STALE, `TOOLING 白名单里的 ${item.name} 缺 why`);
+		if (!makefile.has(item.name) && !dev.has(item.name) && !compose.has(item.name)) {
+			add(CODES.DOC_STALE, `TOOLING 白名单里的 ${item.name} 已经没有任何脚本读它 —— 删掉这条登记：${item.why}`);
+		}
+	}
 	for (const [label, surface] of [
 		["dev 脚本", dev],
 		[COMPOSE_FILES.join(" / "), compose],
-		[MAKEFILE, input.makefile ?? new Map()],
+		[MAKEFILE, makefile],
 	]) {
 		for (const name of surface.keys()) {
 			if (name.endsWith("_")) continue;
@@ -525,6 +532,7 @@ export function selfTestCases() {
 			["ANOTIFY_ADDR", ["Makefile"]],
 			["ANOTIFY_HOST_PORT", ["Makefile"]],
 			["ANOTIFY_DEV_USER", ["Makefile"]],
+			["ANOTIFY_VERSION", ["Makefile"]],
 		]),
 		templates: [{ path: ".env.example", vars: new Set(["ANOTIFY_ADDR"]) }],
 		configGo: 'get("ANOTIFY_ADDR", ":8080")',
@@ -615,6 +623,15 @@ export function selfTestCases() {
 			input: (() => {
 				const i = base();
 				i.hub.delete("ANOTIFY_TASK_ID");
+				return withReadme(i);
+			})(),
+			want: [CODES.DOC_STALE],
+		},
+		{
+			name: "red（变异）：TOOLING 条目已无脚本读（打包管道白名单过期）",
+			input: (() => {
+				const i = base();
+				i.makefile.delete("ANOTIFY_VERSION");
 				return withReadme(i);
 			})(),
 			want: [CODES.DOC_STALE],
@@ -785,7 +802,7 @@ async function selfTest() {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（双向集合 / 幽灵变量 / dev 与 compose 旋钮反方向 / 退役台账 / 模板 / INJECTED 过期 / README 手改 / 默认值 / 扫面归零 / 渲染与解析边界 / 真实仓库）");
+	console.log("\n✅ 自测通过（双向集合 / 幽灵变量 / dev 与 compose 旋钮反方向 / 退役台账 / 模板 / INJECTED 与 TOOLING 过期 / README 手改 / 默认值 / 扫面归零 / 渲染与解析边界 / 真实仓库）");
 	return 0;
 }
 
