@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestListObjectsEnumeratesOnlyValidObjectNames(t *testing.T) {
@@ -18,7 +19,7 @@ func TestListObjectsEnumeratesOnlyValidObjectNames(t *testing.T) {
 		t.Fatalf("mkdir in objects: %v", err)
 	}
 
-	scan, err := s.ListObjects()
+	scan, err := ListObjectsAt(s.Root())
 	if err != nil {
 		t.Fatalf("ListObjects: %v", err)
 	}
@@ -41,7 +42,7 @@ func TestListObjectsEnumeratesOnlyValidObjectNames(t *testing.T) {
 
 func TestListObjectsEmptyPool(t *testing.T) {
 	s := newSpool(t)
-	scan, err := s.ListObjects()
+	scan, err := ListObjectsAt(s.Root())
 	if err != nil {
 		t.Fatalf("ListObjects: %v", err)
 	}
@@ -50,5 +51,66 @@ func TestListObjectsEmptyPool(t *testing.T) {
 	}
 	if scan.Ignored == nil || len(scan.Ignored) != 0 {
 		t.Fatalf("空池的 Ignored 也必须是空切片，得到 %+v", scan.Ignored)
+	}
+}
+
+func TestListObjectsIgnoresSymlinks(t *testing.T) {
+	s := newSpool(t)
+	writeObject(t, s, "obj_real01", []byte("aa"))
+
+	target := filepath.Join(t.TempDir(), "outside.bin")
+	if err := os.WriteFile(target, []byte("outside"), 0o600); err != nil {
+		t.Fatalf("write symlink target: %v", err)
+	}
+	link := filepath.Join(objectsDir(s), "obj_link01")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	scan, err := ListObjectsAt(s.Root())
+	if err != nil {
+		t.Fatalf("ListObjects: %v", err)
+	}
+	if len(scan.Objects) != 1 || scan.Objects[0].ID != "obj_real01" {
+		t.Fatalf("符号链接不得算作托管对象，得到 %+v", scan.Objects)
+	}
+	if len(scan.Ignored) != 1 || scan.Ignored[0] != "obj_link01" {
+		t.Fatalf("符号链接必须进 Ignored，得到 %+v", scan.Ignored)
+	}
+
+	if err := s.Remove("obj_link01"); err != nil {
+		t.Fatalf("Remove(符号链接): %v", err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("删链接不得动目标文件：%v", err)
+	}
+}
+
+func TestListObjectsAtIsReadOnly(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "tmp"), 0o700); err != nil {
+		t.Fatalf("mkdir tmp: %v", err)
+	}
+	draft := filepath.Join(root, "tmp", "draft-0123456789abcdef0123456789abcdef")
+	if err := os.WriteFile(draft, []byte("stale"), 0o600); err != nil {
+		t.Fatalf("write draft: %v", err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(draft, old, old); err != nil {
+		t.Fatalf("chtimes draft: %v", err)
+	}
+
+	scan, err := ListObjectsAt(root)
+	if err != nil {
+		t.Fatalf("ListObjectsAt: %v", err)
+	}
+	if len(scan.Objects) != 0 || len(scan.Ignored) != 0 {
+		t.Fatalf("没有 objects/ 时必须是空扫描，得到 %+v", scan)
+	}
+	if _, err := os.Stat(filepath.Join(root, "objects")); !os.IsNotExist(err) {
+		t.Fatalf("只读扫描不得创建 objects/：err=%v", err)
+	}
+	if _, err := os.Stat(draft); err != nil {
+		t.Fatalf("只读扫描不得清理 tmp/ 草稿：%v", err)
 	}
 }

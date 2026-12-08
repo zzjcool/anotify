@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -150,25 +153,164 @@ func TestKnownArtifactObjectIDs(t *testing.T) {
 	}
 }
 
-func TestLiveArtifactObjectIDsExcludesRevoked(t *testing.T) {
+func TestLiveManifestObjectIDsCountsOnlyLiveManifests(t *testing.T) {
 	ctx := context.Background()
 	db, _ := newTestDBFile(t)
-	ids := insertArtifactObjects(t, db, "obj", 3)
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "artifact-live", 1)
+	now := Now()
+	ids := insertArtifactObjects(t, db, "obj", 4)
 
-	if _, err := db.ExecContext(ctx,
-		`UPDATE task_artifact_objects SET expired_at = ? WHERE id = ?`, Now(), ids[1]); err != nil {
-		t.Fatalf("expire object: %v", err)
-	}
-	if _, err := db.ExecContext(ctx,
-		`UPDATE task_artifact_objects SET expired_at = ?, purged_at = ? WHERE id = ?`, Now(), Now(), ids[2]); err != nil {
-		t.Fatalf("purge object: %v", err)
-	}
+	taskID := NewTaskID()
+	mustExec(t, db, `INSERT INTO tasks
+	   (id, namespace_id, trace_id, capability_id, capability, version, digest, phase, created_at)
+	   VALUES (?,?,?,?,?,?,?,?,?)`,
+		taskID, nsID, "tr-live-manifest", c.ID, c.Name, 1, c.Digest, TaskSucceeded, now)
+	mustExec(t, db, `INSERT INTO task_attempts(task_id,attempt,node_id) VALUES (?,?,?)`, taskID, 1, "node-live")
 
-	live, err := db.LiveArtifactObjectIDs(ctx)
+	insertManifest := func(objectID, path string, expiresAt int64, expiredAt *int64) {
+		mustExec(t, db, `INSERT INTO task_artifact_manifests
+		   (task_id,attempt,namespace_id,capability_id,path,sha256,size,object_id,published_at,expires_at,expired_at)
+		   VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+			taskID, 1, nsID, c.ID, path, strings.Repeat("a", 64), 12, objectID, now, expiresAt, expiredAt)
+	}
+	insertManifest(ids[0], "reports/live.md", now+600, nil)
+	insertManifest(ids[1], "reports/expired.md", now+600, ptrInt64(now))
+	insertManifest(ids[2], "reports/timedout.md", now-600, nil)
+
+	got, err := db.LiveManifestObjectIDs(ctx, now)
 	if err != nil {
-		t.Fatalf("LiveArtifactObjectIDs: %v", err)
+		t.Fatalf("LiveManifestObjectIDs: %v", err)
 	}
-	if len(live) != 1 || live[0] != ids[0] {
-		t.Fatalf("只有未撤销的对象算 live，得到 %v（want [%s]）", live, ids[0])
+	if len(got) != 1 || got[0] != ids[0] {
+		t.Fatalf("只有活动 manifest 指向的对象才算 live（无 manifest 的 %s 不得计入），得到 %v（want [%s]）", ids[3], got, ids[0])
+	}
+}
+
+func ptrInt64(v int64) *int64 { return &v }
+
+func TestIntegrityCheckReportsForeignKeyViolation(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "fk.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+
+	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(OFF)")
+	if err != nil {
+		t.Fatalf("open raw: %v", err)
+	}
+	if _, err := raw.Exec(`INSERT INTO task_artifact_uploads
+	   (id,task_id,attempt,path,sha256,size,object_id,expires_at)
+	   VALUES (?,?,?,?,?,?,?,?)`,
+		"upl_orphan", "tsk_missing", 1, "reports/a.md", strings.Repeat("b", 64), 3, "obj_missing", Now()); err != nil {
+		t.Fatalf("insert violating row: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close raw: %v", err)
+	}
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen db: %v", err)
+	}
+	defer reopened.Close()
+	rep, err := reopened.IntegrityCheck(ctx)
+	if err != nil {
+		t.Fatalf("IntegrityCheck: %v", err)
+	}
+	if rep.OK {
+		t.Fatalf("外键违规的库不得报 OK：%+v", rep)
+	}
+	if len(rep.IntegrityIssues) != 0 {
+		t.Fatalf("外键违规不是 btree 损坏，integrity 维度必须干净：%+v", rep.IntegrityIssues)
+	}
+	if rep.ForeignKeyIssues == 0 || len(rep.ForeignKeyDetails) != rep.ForeignKeyIssues {
+		t.Fatalf("外键违规必须逐条计数并给出来源行：%+v", rep)
+	}
+	if !strings.Contains(rep.ForeignKeyDetails[0], "table=task_artifact_uploads") {
+		t.Fatalf("外键违规必须点名表：%v", rep.ForeignKeyDetails)
+	}
+}
+
+func TestIntegrityCheckReportsCorruption(t *testing.T) {
+	ctx := context.Background()
+	db, path := newTestDBFile(t)
+	insertArtifactObjects(t, db, "obj", 600)
+
+	var pageSize, root int64
+	if err := db.QueryRow(`PRAGMA page_size`).Scan(&pageSize); err != nil {
+		t.Fatalf("page_size: %v", err)
+	}
+	if err := db.QueryRow(`SELECT rootpage FROM sqlite_master WHERE name='task_artifact_objects'`).Scan(&root); err != nil {
+		t.Fatalf("rootpage: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+
+	f, err := os.OpenFile(path, os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("open db file: %v", err)
+	}
+	junk := make([]byte, pageSize)
+	for i := range junk {
+		junk[i] = 0xff
+	}
+	if _, err := f.WriteAt(junk, (root-1)*pageSize); err != nil {
+		t.Fatalf("corrupt page: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close db file: %v", err)
+	}
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("坏页不得让 Open 失败（Open 只校验布局）：%v", err)
+	}
+	defer reopened.Close()
+	rep, err := reopened.IntegrityCheck(ctx)
+	if rep.OK {
+		t.Fatalf("坏页的库不得报 OK（err=%v）", err)
+	}
+	if err == nil && len(rep.IntegrityIssues) == 0 {
+		t.Fatalf("损坏必须留下原文行或错误：%+v", rep)
+	}
+	if len(rep.IntegrityIssues) != 0 && !strings.Contains(strings.Join(rep.IntegrityIssues, "\n"), "btreeInitPage") {
+		t.Fatalf("integrity 原文行必须来自 PRAGMA，得到 %v", rep.IntegrityIssues)
+	}
+}
+
+func TestCompactReportsBusyCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	db, path := newTestDBFile(t)
+	insertArtifactObjects(t, db, "obj", 100)
+
+	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open raw: %v", err)
+	}
+	defer raw.Close()
+	tx, err := raw.Begin()
+	if err != nil {
+		t.Fatalf("begin reader: %v", err)
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRow(`SELECT count(*) FROM task_artifact_objects`).Scan(&n); err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+
+	insertArtifactObjects(t, db, "obj2", 100)
+	rep, err := db.Compact(ctx)
+	if err == nil {
+		t.Fatalf("有读者持快照时 wal_checkpoint(TRUNCATE) 必须报 busy，得到 %+v", rep)
+	}
+	if !strings.Contains(err.Error(), "busy=1") {
+		t.Fatalf("busy 必须点名 WAL 被占用，得到 %v", err)
 	}
 }

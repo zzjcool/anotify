@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -25,9 +26,10 @@ type CompactReport struct {
 }
 
 type IntegrityReport struct {
-	OK               bool     `json:"ok"`
-	IntegrityIssues  []string `json:"integrityIssues"`
-	ForeignKeyIssues int      `json:"foreignKeyIssues"`
+	OK                bool     `json:"ok"`
+	IntegrityIssues   []string `json:"integrityIssues"`
+	ForeignKeyIssues  int      `json:"foreignKeyIssues"`
+	ForeignKeyDetails []string `json:"foreignKeyDetails"`
 }
 
 func (d *DB) FileStats(ctx context.Context) (DBFileStats, error) {
@@ -128,7 +130,16 @@ func (d *DB) IntegrityCheck(ctx context.Context) (IntegrityReport, error) {
 		return rep, fmt.Errorf("foreign key check: %w", err)
 	}
 	for fk.Next() {
+		var table string
+		var rowid sql.NullInt64
+		var parent sql.NullString
+		var fkid int
+		if err := fk.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			fk.Close()
+			return rep, fmt.Errorf("scan foreign key check: %w", err)
+		}
 		rep.ForeignKeyIssues++
+		rep.ForeignKeyDetails = append(rep.ForeignKeyDetails, fmt.Sprintf("table=%s rowid=%d parent=%s constraint=%d", table, rowid.Int64, parent.String, fkid))
 	}
 	if err := fk.Err(); err != nil {
 		fk.Close()
@@ -176,8 +187,14 @@ func (d *DB) KnownArtifactObjectIDs(ctx context.Context, ids []string) (map[stri
 	return known, nil
 }
 
-func (d *DB) LiveArtifactObjectIDs(ctx context.Context) ([]string, error) {
-	rows, err := d.QueryContext(ctx, `SELECT id FROM task_artifact_objects WHERE purged_at IS NULL AND expired_at IS NULL`)
+func (d *DB) LiveManifestObjectIDs(ctx context.Context, now int64) ([]string, error) {
+	if now == 0 {
+		now = Now()
+	}
+	rows, err := d.QueryContext(ctx, `SELECT o.id FROM task_artifact_objects o
+	WHERE o.purged_at IS NULL AND EXISTS(SELECT 1 FROM task_artifact_manifests m
+	  WHERE m.object_id=o.id AND m.expired_at IS NULL AND (m.expires_at=0 OR m.expires_at>?))
+	ORDER BY o.id`, now)
 	if err != nil {
 		return nil, fmt.Errorf("live artifact object ids: %w", err)
 	}

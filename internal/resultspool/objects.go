@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"time"
 )
@@ -19,10 +20,21 @@ type ObjectScan struct {
 	Ignored []string
 }
 
-func (s *Store) ListObjects() (ObjectScan, error) {
-	entries, err := os.ReadDir(s.objects)
+func ListObjectsAt(root string) (ObjectScan, error) {
+	abs, err := filepath.Abs(root)
 	if err != nil {
-		return ObjectScan{}, fmt.Errorf("resultspool: 扫描对象目录 %s: %w", s.objects, err)
+		return ObjectScan{}, fmt.Errorf("resultspool: 解析 root %q: %w", root, err)
+	}
+	return listObjectsIn(filepath.Join(filepath.Clean(abs), objectsDirName))
+}
+
+func listObjectsIn(dir string) (ObjectScan, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return ObjectScan{Objects: []ObjectMeta{}, Ignored: []string{}}, nil
+	}
+	if err != nil {
+		return ObjectScan{}, fmt.Errorf("resultspool: 扫描对象目录 %s: %w", dir, err)
 	}
 	out := ObjectScan{Objects: []ObjectMeta{}, Ignored: []string{}}
 	for _, e := range entries {
