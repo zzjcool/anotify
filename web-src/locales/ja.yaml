@@ -11,6 +11,7 @@ common:
   server_error: 'サーバーエラー HTTP {code}'
   request_rejected: 'リクエスト拒否 HTTP {code}'
   request_failed: 'リクエスト失敗'
+  truncated: 先頭 {n} 件のみ表示しています（実際の件数はもっと多い）
   save_failed_fields: '保存できませんでした：{n} か所の修正が必要です'
   preview_failed_fields: '試行に失敗しました：{n} か所の修正が必要です'
   save_failed_raw: 'JSON 原文'
@@ -319,7 +320,9 @@ index:
     subtitle_of: '最新: {src} · {type}'
     open: チェーン全体 →
     empty: イベントはまだありません。ソースが動くと、ここに最新のチェーンが描かれます。
-    pruned: このイベントはタスクを 1 つも派発しませんでした（最初の段階で剪枝）。理由はチェーン全体で確認できます。
+    empty_title: チェーンはまだありません
+    pruned: 最初の段階で剪枝されたため、描くタスクがありません。理由はチェーン全体で確認できます。
+    pruned_title: このイベントはタスクを派発していません
     nolib: グラフ描画スクリプトを読み込めませんでした。チェーン全体を開いてください。
     failed: このチェーンを描画できませんでした。チェーン全体を開いてください。
   events:
@@ -329,7 +332,8 @@ index:
     refresh: '更新'
     count: '最新 {n} 件'
     loading: イベントを読み込み中…
-    empty: 'イベントはまだありません。webhook や cron ソースを繋ぐと、ここに流れが表示されます。'
+    empty: 'webhook や cron ソースを繋ぐと、イベントがここにリアルタイムで表示されます。'
+    empty_title: イベントはまだありません
 scope:
   switcher_label: "ネームスペースを切り替え"
   section_ns: "ネームスペース"
@@ -666,7 +670,7 @@ keys:
   unnamed: 名前なし
   unnamed_key: 名前なし Key
   summary: '{total} 個の Key · {active} 有効'
-  empty: まだ Key がありません。右上の「+ 新規 Key」をクリックして作成し、Agent の報告を始めましょう。
+  empty: キーを作成して、Agent の報告を始めましょう。
   created_at: 作成日 {date}
   status:
     enabled: 有効
@@ -1249,6 +1253,8 @@ events:
     status_unsupported: "イベントストリームはイベントを並べるもので、タスクの状態では絞り込めません。このリンクの status パラメータは効きません。失敗したタスクは各トレースの詳細で赤く表示されます。"
     details: "送出 / 枝刈り / ペイロード詳細"
     empty: "この名前空間と条件に一致するイベントはありません。"
+    empty_title: この範囲にイベントはありません
+    empty_hint: Agent やスクリプトが取り込み手順に沿って報告すると、イベントがここにリアルタイムで表示されます。
     count: "{n} 件の一意なイベント"
 
 caps:
@@ -2132,7 +2138,7 @@ sources:
   subtitle: ソースはイベントの入口です：タイマーが発火する、webhook が呼ばれる、または手動で実行します。自らイベントを生成し、選択した能力に配信します。
   new: ソースを作成
   refresh: 更新
-  empty: ソースがまだありません。「ソースを作成」から始めてください。
+  empty: ソースを作成して、外部の変化を受け取りましょう。
   explain:
     title: ソースと能力の役割分担：
     body: '能力は「何ができるか」に答えます（ノードが宣言し、中枢がタスクを配信）。ソースは「いつ始めるか」に答えます（設定を持ち、イベントを生成し、自分では作業しません）。そのためソースは下流を作りません。ここで選んだ能力がそのままターゲットです。'
@@ -2917,6 +2923,7 @@ namespaces:
     refresh: "更新"
     loading: "読み込み中…"
     empty: "ネームスペースがまだありません。"
+    empty_hint: 作成すると、ケイパビリティ・ソース・イベント・タスクがそこで分離されます。
     col_capabilities: "能力"
     col_nodes: "ノード"
     col_sources: "ソース"
@@ -2990,6 +2997,7 @@ release:
   release_word: インストール
   params_full: パラメータ
   copy_digest: パラメータ全文をコピー
+  copy_install_id: インストール ID をコピー
   installed_at: 最終インストール
   objects: 作成したオブジェクト
   objects_hint: '名前とバージョンは現在有効なオブジェクトのものです。このインストールが作成した分だけを表示します。'
@@ -3058,7 +3066,9 @@ orphans:
   loading: 読み込み中…
   footnote: 読み取り専用のビューです。ここでは何も修復しません。修正リンクから該当ページで対応してください。
   count: 期間内に {n} 件滞留
-  empty: 期間内に滞留しているタスクはありません。
+  empty_title: この時間枠に滞留中のタスクはありません
+  truncated: 先頭 {n} 件のみ表示しています。時間枠を狭めると全体を確認できます
+  copy_id: タスク ID をコピー
   empty_hint: タスクが pending のまま進まないとき、ノード側の正確な理由がここに出ます。
   idle_label: 待機
   idle_min: "{n} 分前"

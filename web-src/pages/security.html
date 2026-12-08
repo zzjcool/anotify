@@ -614,6 +614,7 @@
           "security.passkey.count"}}</span
         >
       </div>
+      <p id="pk-truncated" class="field-hint" hidden></p>
       <!-- 骨架单独一层（不带任何文字）：e2e 用「#passkey-list 有文字」判数据就绪，
            骨架若含文案会让就绪信号提前成立。数据一到就整块移除。 -->
       <div id="passkey-skel" class="card list mt-3" aria-hidden="true">
@@ -705,6 +706,7 @@
           "security.session.count"}}</span
         >
       </div>
+      <p id="session-truncated" class="field-hint" hidden></p>
       <div id="session-skel" class="card list mt-3" aria-hidden="true">
         <div class="list-row" aria-hidden="true">
           <div class="skeleton sk-row-dot"></div>
@@ -1286,6 +1288,23 @@
   }
 
   let loadError = { passkeys: null, sessions: null, password: null };
+  const LIST_LIMIT = 500;
+
+  function paintTruncated(id, truncated) {
+    const node = document.getElementById(id);
+    if (!node) return;
+    node.hidden = !truncated;
+    node.textContent = truncated
+      ? t("common.truncated", "仅显示前 {n} 条，完整数量更大").replace(
+          "{n}",
+          String(LIST_LIMIT),
+        )
+      : "";
+  }
+
+  function countText(rows) {
+    return String(rows.length) + (rows.length >= LIST_LIMIT ? "+" : "");
+  }
 
   // 两张列表共用的错误卡：Anotify.loadErrorNode 自己翻译、自己带重试。
   function errorCard(error, onRetry) {
@@ -1298,7 +1317,7 @@
   }
 
   async function loadPasskeys() {
-    const { data, error } = await loadJson(API + "/auth/passkeys?limit=500");
+    const { data, error } = await loadJson(API + "/auth/passkeys?limit=" + LIST_LIMIT);
     loadError.passkeys = error;
     if (data) {
       PASSKEYS = (data.passkeys || data || []).map((p, i) => ({
@@ -1322,7 +1341,7 @@
   }
 
   async function loadSessions() {
-    const { data, error } = await loadJson(API + "/auth/sessions?limit=500");
+    const { data, error } = await loadJson(API + "/auth/sessions?limit=" + LIST_LIMIT);
     loadError.sessions = error;
     if (data) {
       SESSIONS = (data.sessions || data || []).map((s, i) => {
@@ -1372,12 +1391,14 @@
     //    （那会把人骗去新建一个本来已经存在的凭证）。
     if (loadFailed.passkeys) {
       count.textContent = "—";
+      paintTruncated("pk-truncated", false);
       list.replaceChildren(
         errorCard(loadError.passkeys, () => loadPasskeys()),
       );
       return;
     }
-    count.textContent = PASSKEYS.length;
+    count.textContent = countText(PASSKEYS);
+    paintTruncated("pk-truncated", PASSKEYS.length >= LIST_LIMIT);
 
     if (PASSKEYS.length === 0) {
       // 空态落在 #passkey-list **内部**（ux_regression #22 读它的 innerText）。
@@ -1653,12 +1674,14 @@
     // 失败 ≠ 没有活跃会话：错误卡 + 重试，计数保持「—」
     if (loadFailed.sessions) {
       count.textContent = "—";
+      paintTruncated("session-truncated", false);
       list.replaceChildren(
         errorCard(loadError.sessions, () => loadSessions()),
       );
       return;
     }
-    count.textContent = SESSIONS.length;
+    count.textContent = countText(SESSIONS);
+    paintTruncated("session-truncated", SESSIONS.length >= LIST_LIMIT);
 
     if (SESSIONS.length === 0) {
       // 与 Passkey 空态同一套语言（图标 + 标题 + 说明）；这条没有任何可执行动作，

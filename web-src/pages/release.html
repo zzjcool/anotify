@@ -161,7 +161,15 @@
       paramRow.append(digest, copy);
       add("params", paramRow);
       add("installed", stampHint("span", null, "release.installed_at", group.installedAt));
-      add("install", el("span", "mono field-hint", group.lastInstallId || "—"));
+      const installId = el("span", "mono field-hint", group.lastInstallId || "—");
+      if (group.lastInstallId) installId.title = group.lastInstallId;
+      const copyInstall = el("button", "copy-btn", t("release.copy_install_id"));
+      copyInstall.type = "button";
+      copyInstall.id = "rd-copy-install";
+      copyInstall.addEventListener("click", () => copyText(copyInstall, () => group.lastInstallId || ""));
+      const installRow = el("span", "rd-object");
+      installRow.append(installId, copyInstall);
+      add("install", installRow);
     }
     function objectRow(kind, object) {
       const row = el("div", "rd-object");

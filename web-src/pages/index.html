@@ -1206,6 +1206,10 @@
 
     const { el, api, mountLayout, mountPullRefresh, copyText, fmt, t } =
       window.Anotify;
+    const IX_EMPTY_EVENTS_ICON =
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5 6 5-14 2.5 8h4"/></svg>';
+    const IX_EMPTY_FLOW_ICON =
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 0 8h-4a4 4 0 0 0 0 8h5.5"/></svg>';
     // 解析期声明本页会画图：挂上 defer 图库的就绪门闩（实现只有 partials.js 一份）
     window.Anotify.expectGraphics();
     const qs = new URLSearchParams(location.search);
@@ -1558,7 +1562,11 @@
         LATEST_EVENTS = [...new Map(itemsOf(doc).map(e => [e.metadata.uid, e])).values()];
         box.replaceChildren(...LATEST_EVENTS.map(eventRow));
         count.textContent = t("index.events.count").replace("{n}", LATEST_EVENTS.length);
-        if (!LATEST_EVENTS.length) box.append(el("div", { class: "empty", text: t("index.events.empty") }));
+        if (!LATEST_EVENTS.length) box.append(window.Anotify.emptyNode({
+          icon: IX_EMPTY_EVENTS_ICON,
+          title: t("index.events.empty_title"),
+          desc: t("index.events.empty"),
+        }));
       } catch (error) {
         EVENT_ERROR = error;
         box.replaceChildren(window.Anotify.loadErrorNode(error, load));
@@ -1601,6 +1609,14 @@
       return row;
     }
 
+    function flowEmptyNode() {
+      return window.Anotify.emptyNode({
+        icon: IX_EMPTY_FLOW_ICON,
+        title: t("index.flow.empty_title"),
+        desc: t("index.flow.empty"),
+      });
+    }
+
     async function loadLatestFlow() {
       const host = document.getElementById("flow-host");
       const card = document.getElementById("latest-flow");
@@ -1614,7 +1630,7 @@
       }
       if (!latest) {
         if (card) card.removeAttribute("data-scope-ns");
-        host.append(el("div", { class: "empty", text: t("index.flow.empty") }));
+        host.append(flowEmptyNode());
         return;
       }
       /* 一条 trace **必属单一 ns**：这张卡不是聚合（D2）。全部模式下画的是
@@ -1627,8 +1643,7 @@
         else card.removeAttribute("data-scope-ns");
       }
       if (!flowNs) {
-        // 全部模式下这条事件没有 ns：画不出（也不能编一张「全量」图），退回空态。
-        host.append(el("div", { class: "empty", text: t("index.flow.empty") }));
+        host.append(flowEmptyNode());
         return;
       }
       document.getElementById("flow-open").href = traceLink(flowNs, event.traceUID);
@@ -1639,7 +1654,11 @@
         const doc = await api(nsPathIn(flowNs, "traces", event.traceUID));
         if (!Array.isArray(doc.tasks) || !Array.isArray(doc.events) || !Array.isArray(doc.pruned)) throw new Error("malformed Trace");
         if (!doc.tasks.length) {
-          host.append(el("div", { class: "empty", text: t("index.flow.pruned") }));
+          host.append(window.Anotify.emptyNode({
+            icon: IX_EMPTY_FLOW_ICON,
+            title: t("index.flow.pruned_title"),
+            desc: t("index.flow.pruned"),
+          }));
           /* pruned[] 的条目是事件信封（events.yaml·TraceView）：原因码在 spec.eventType，
            * 诊断在 status.pruned.detail；读 p.reason/p.detail 只是 mock 时代的形状。 */
           doc.pruned.forEach(p => host.append(el("p", { class: "card-sub",

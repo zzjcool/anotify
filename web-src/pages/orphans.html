@@ -13,6 +13,8 @@
   .orp-chip b { color: var(--text); font-weight: 600; }
   .orp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .orp-message { padding: 16px; }
+  .orp-skel-id { width: 34ch; max-width: 60%; height: 14px; }
+  .orp-skel-chip { width: 48ch; max-width: 80%; height: 12px; }
 </style>
 {{end}}
 {{define "content"}}
@@ -34,8 +36,12 @@
     </div>
   </div>
   <section class="card" aria-live="polite">
-    <div id="orp-summary" class="orp-note orp-message"></div>
-    <div id="orp-list" class="orp-list"><div class="orp-note orp-message">{{t "orphans.loading"}}</div></div>
+    <div id="orp-summary" class="orp-note orp-message">{{t "orphans.loading"}}</div>
+    <div id="orp-list" class="orp-list" aria-busy="true">
+      <div class="orp-row" aria-hidden="true"><span class="skeleton orp-skel-id"></span><span class="skeleton orp-skel-chip"></span></div>
+      <div class="orp-row" aria-hidden="true"><span class="skeleton orp-skel-id"></span><span class="skeleton orp-skel-chip"></span></div>
+      <div class="orp-row" aria-hidden="true"><span class="skeleton orp-skel-id"></span><span class="skeleton orp-skel-chip"></span></div>
+    </div>
   </section>
   <p class="orp-note">{{t "orphans.footnote"}}</p>
 </div></div>
@@ -54,6 +60,8 @@
   };
   const list = $("orp-list"), summary = $("orp-summary");
   let generation = 0;
+  const LIMIT = 100;
+  const EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>';
 
   const reasonLabel = code => (code ? t("reason." + code, code) : "—");
   const nodeReasonLabel = code => (code ? t("node_reason." + code, code) : null);
@@ -89,6 +97,12 @@
     const id = make(scope === "*" ? "span" : "a", "orp-id mono", res.id || "—");
     if (scope !== "*") id.href = "message.html?namespace=" + encodeURIComponent(scope) + "&id=" + encodeURIComponent(res.id || "");
     head.append(id);
+    if (res.id) {
+      const copy = make("button", "btn btn-ghost btn-sm", t("copy_id", "复制任务 ID"));
+      copy.type = "button";
+      copy.addEventListener("click", () => A.copyText(copy, () => String(res.id)));
+      head.append(copy);
+    }
     if (res.capability) head.append(make("span", "card-sub", res.capability + "@" + res.version));
     box.append(head);
     const chips = make("div", "orp-chips");
@@ -113,34 +127,41 @@
     return box;
   }
 
-  function emptyState(closed) {
-    const box = make("div", "orp-note orp-message");
-    box.append(make("p", null, closed ? t("empty", "窗口内没有卡住的任务。") : t("loading", "正在读取…")));
-    box.append(make("p", null, t("empty_hint", "任务卡在待执行时，这里会给出节点级的精确原因。")));
-    return box;
+  function truncatedNote() {
+    return t("truncated", "仅显示前 {n} 条，缩小时间窗可看全").replace("{n}", String(LIMIT));
   }
 
   async function load() {
     const current = ++generation;
+    const refresh = $("orp-refresh");
     try {
       await A.ready();
     } catch (error) {
-      if (current === generation) list.replaceChildren(A.loadErrorNode(error, load));
+      if (current === generation) {
+        list.replaceChildren(A.loadErrorNode(error, load));
+        list.removeAttribute("aria-busy");
+      }
       return;
     }
     const scope = A.readScope().namespace;
     const age = $("orp-age").value;
-    $("orp-refresh").disabled = true;
+    refresh.disabled = true;
+    refresh.setAttribute("aria-busy", "true");
     summary.textContent = t("loading", "正在读取…");
     try {
-      const params = new URLSearchParams({ namespace: scope, olderThan: age, limit: "100" });
+      const params = new URLSearchParams({ namespace: scope, olderThan: age, limit: String(LIMIT) });
       const doc = await A.api("/v1/orphans?" + params);
       if (current !== generation) return;
       const rows = Array.isArray(doc.orphans) ? doc.orphans : [];
-      summary.textContent = t("count", "窗口内卡住 {n} 条").replace("{n}", String(rows.length));
+      const truncated = rows.length >= LIMIT;
+      summary.textContent = t("count", "窗口内卡住 {n} 条").replace("{n}", String(rows.length)) + (truncated ? " · " + truncatedNote() : "");
       list.replaceChildren();
       if (!rows.length) {
-        list.append(emptyState(true));
+        list.append(A.emptyNode({
+          icon: EMPTY_ICON,
+          title: t("empty_title", "窗口内没有卡住的任务"),
+          desc: t("empty_hint", "任务卡在待执行时，这里会给出节点级的精确原因。"),
+        }));
         return;
       }
       for (const res of rows) list.append(row(res, scope));
@@ -149,7 +170,11 @@
       summary.textContent = "";
       list.replaceChildren(A.loadErrorNode(error, load));
     } finally {
-      if (current === generation) $("orp-refresh").disabled = false;
+      if (current === generation) {
+        refresh.disabled = false;
+        refresh.removeAttribute("aria-busy");
+        list.removeAttribute("aria-busy");
+      }
     }
   }
 
