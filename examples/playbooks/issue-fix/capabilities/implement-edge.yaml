@@ -94,6 +94,12 @@ spec:
         cd "$wt"
         git switch -C "pi-subagent/issue-$issue-$area-r$round"
 
+        # dist 是 gitignore 产物：internal/server 的产物级用例在它缺失时按 #965 硬失败，
+        # 而 agent 会 git clean -fdx，于是「它跑绿、脚本重跑必红」。开工就先建好。
+        if [ -f Makefile ]; then
+          make fe >> "$log_file" 2>&1 || echo "make fe 失败：依赖 dist 的门禁用例会红" >&2
+        fi
+
         : > "$verify_file"
         module_agents='internal/protocol/AGENTS.md'
         if [ -n "$module_agents" ]; then

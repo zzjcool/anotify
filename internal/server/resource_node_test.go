@@ -33,6 +33,8 @@ import (
 
 	"github.com/zzjcool/anotify/internal/store"
 	"github.com/zzjcool/anotify/internal/ws"
+
+	"path/filepath"
 )
 
 // nodeTestUserID 是夹具里那个已登录用户（AuthorizeNamespace 会核它存在）。
@@ -930,6 +932,134 @@ func TestNodeResourceConfigBatchMissingTokenIsItemError(t *testing.T) {
 	cfgNow := decodeNodeDoc(t, env.do(http.MethodGet, "/v1/nodes/node-batch/config", nil))
 	if raw := cfgNow["vars"].(map[string]any); raw["NOPE"] != nil {
 		t.Fatalf("缺令牌的更新不得写入，config.vars = %v", raw)
+	}
+}
+
+func TestNodeConfigBatchItemErrorMatchesSinglePath(t *testing.T) {
+	env := newNodeTestEnv(t)
+	env.createNode("node-eq", nil)
+	stale := env.configRV("node-eq")
+	bump := env.do(http.MethodPut, "/v1/nodes/node-eq/config", map[string]any{
+		"metadata": map[string]any{"resourceVersion": stale},
+		"vars":     map[string]string{},
+	})
+	if bump.Code != http.StatusOK {
+		t.Fatalf("bump config = %d, want 200 (body=%s)", bump.Code, bump.Body.String())
+	}
+	current := env.configRV("node-eq")
+
+	cases := []struct {
+		name        string
+		node        string
+		body        map[string]any
+		wantCode    int
+		wantCause   string
+		wantDetails bool
+	}{
+		{"unknown metadata field", "node-eq", map[string]any{"metadata": map[string]any{"unknownKey": "x"}}, http.StatusBadRequest, "metadata.unknownKey", true},
+		{"stale resourceVersion", "node-eq", map[string]any{"metadata": map[string]any{"resourceVersion": stale}, "vars": map[string]string{"A": "1"}}, http.StatusConflict, "", true},
+		{"missing resourceVersion", "node-eq", map[string]any{"vars": map[string]string{"A": "1"}}, http.StatusBadRequest, "", false},
+		{"unknown node", "node-ghost", map[string]any{"metadata": map[string]any{"resourceVersion": current}, "vars": map[string]string{"A": "1"}}, http.StatusNotFound, "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			single := env.do(http.MethodPut, "/v1/nodes/"+c.node+"/config", c.body)
+			if single.Code != c.wantCode {
+				t.Fatalf("单台 status = %d, want %d (body=%s)", single.Code, c.wantCode, single.Body.String())
+			}
+			update := map[string]any{"name": c.node}
+			for k, v := range c.body {
+				update[k] = v
+			}
+			batch := env.do(http.MethodPost, "/v1/nodes/config/batch", map[string]any{"updates": []any{update}})
+			if batch.Code != http.StatusOK {
+				t.Fatalf("批量 status = %d, want 200 (body=%s)", batch.Code, batch.Body.String())
+			}
+			items := nodeSlice(t, decodeNodeDoc(t, batch), "items")
+			if len(items) != 1 {
+				t.Fatalf("items = %v, want 1 项", items)
+			}
+			item, ok := items[0].(map[string]any)
+			if !ok {
+				t.Fatalf("items[0] 不是对象：%T", items[0])
+			}
+			if item["ok"] != false {
+				t.Fatalf("失败项应 ok:false：%v", item)
+			}
+			got := nodeObject(t, item, "error")
+			want := decodeNodeDoc(t, single)
+			gotJSON, err := json.Marshal(got)
+			if err != nil {
+				t.Fatalf("marshal batch error: %v", err)
+			}
+			wantJSON, err := json.Marshal(want)
+			if err != nil {
+				t.Fatalf("marshal single error: %v", err)
+			}
+			if !bytes.Equal(gotJSON, wantJSON) {
+				t.Fatalf("批量项 error 与单台不等价：\n批量 %s\n单台 %s", gotJSON, wantJSON)
+			}
+			if _, ok := got["details"]; ok != c.wantDetails {
+				t.Fatalf("批量项 details 键存在=%v, want %v（body=%s）", ok, c.wantDetails, batch.Body.String())
+			}
+			if _, ok := want["details"]; ok != c.wantDetails {
+				t.Fatalf("单台 details 键存在=%v, want %v（body=%s）", ok, c.wantDetails, single.Body.String())
+			}
+			if c.wantCause != "" {
+				causes := nodeSlice(t, got, "details", "causes")
+				if len(causes) != 1 {
+					t.Fatalf("details.causes = %v, want 1 条 (body=%s)", causes, batch.Body.String())
+				}
+				cause, _ := causes[0].(map[string]any)
+				if field, _ := cause["field"].(string); field != c.wantCause {
+					t.Fatalf("details.causes[0].field = %q, want %q（body=%s）", field, c.wantCause, batch.Body.String())
+				}
+			}
+		})
+	}
+}
+
+func TestNodeConfigBatchInternalErrorIsSanitized(t *testing.T) {
+	logs := captureInternalErrorLogs(t)
+	db, err := store.Open(filepath.Join(t.TempDir(), "anotify.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	env := newNodeTestEnvOnDB(t, db)
+	env.createNode("node-boom", nil)
+	rv := env.configRV("node-boom")
+	if err := db.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	rr := env.do(http.MethodPost, "/v1/nodes/config/batch", map[string]any{"updates": []any{map[string]any{
+		"name":     "node-boom",
+		"metadata": map[string]any{"resourceVersion": rv},
+		"vars":     map[string]string{"A": "1"},
+	}}})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("批量 status = %d, want 200 (body=%s)", rr.Code, rr.Body.String())
+	}
+	items := nodeSlice(t, decodeNodeDoc(t, rr), "items")
+	item, ok := items[0].(map[string]any)
+	if !ok {
+		t.Fatalf("items[0] 不是对象：%T", items[0])
+	}
+	doc := nodeObject(t, item, "error")
+	if code := int(nodeValue(t, doc, "code").(float64)); code != http.StatusInternalServerError {
+		t.Fatalf("code = %d, want 500 (body=%s)", code, rr.Body.String())
+	}
+	if msg := nodeString(t, doc, "message"); msg != internalErrMsg {
+		t.Fatalf("message = %q, want %q", msg, internalErrMsg)
+	}
+	for _, marker := range []string{"sql", "database is closed", "sqlite"} {
+		if strings.Contains(rr.Body.String(), marker) {
+			t.Fatalf("批量项 error 泄露了内部错误原文（含 %q）：%s", marker, rr.Body.String())
+		}
+	}
+	if !strings.Contains(logs.String(), "server.internal_error") {
+		t.Fatalf("未记录 server.internal_error 日志：%s", logs.String())
 	}
 }
 

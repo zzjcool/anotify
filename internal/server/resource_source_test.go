@@ -1218,6 +1218,38 @@ func TestSourceResourceInvalidTargetIs400(t *testing.T) {
 
 // ---------- /yaml：存储定义的重建（脱敏投影，不含 namespace） ----------
 
+func TestSourceResourceInvalidConfigOmitsDetailsKey(t *testing.T) {
+	env := newSourceResEnv(t)
+	cases := []struct {
+		name string
+		spec map[string]any
+	}{
+		{"config 不是对象", map[string]any{"kind": "webhook", "config": []any{1, 2}}},
+		{"未知配置字段", map[string]any{"kind": "webhook", "config": map[string]any{"nope": 1}}},
+		{"非法 cron", map[string]any{"kind": "cron", "config": map[string]any{"expr": "* * *"}}},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rr := env.request(http.MethodPost, env.sourcesPath(), map[string]any{
+				"apiVersion": "anotify/v1",
+				"kind":       "Source",
+				"metadata":   map[string]any{"name": fmt.Sprintf("bad.details.%d", i)},
+				"spec":       c.spec,
+			})
+			if rr.Code != http.StatusBadRequest {
+				t.Fatalf("非法配置期望 400，得到 %d：%s", rr.Code, rr.Body.String())
+			}
+			doc := env.doc(rr)
+			if got := doc["reason"]; got != "invalid_source_config" {
+				t.Fatalf("reason = %v，want invalid_source_config（body=%s）", got, rr.Body.String())
+			}
+			if _, ok := doc["details"]; ok {
+				t.Fatalf("无位置信息的校验失败不应落 details 键：%s", rr.Body.String())
+			}
+		})
+	}
+}
+
 // TestSourceResourceYAMLIsMaskedProjection 钉住 /yaml 的三条硬边界
 // （CONTRACT-capability-yaml §1.1）：
 //
