@@ -56,6 +56,8 @@ spec:
 
         agent=${AGENT_CMD:-pi}
         agent_args=${AGENT_ARGS:--p --no-extensions --mode json}
+        prov_ext=${PI_PROVIDER_EXT:-$HOME/.pi/agent/npm/node_modules/pi-any-endpoint}
+        [ -d "$prov_ext" ] && agent_args="$agent_args -e $prov_ext"
         verdict="$art_dir/agent-verdict.json"
         log_file="$art_dir/agent.log"
         exit_file="$art_dir/agent.exit"
