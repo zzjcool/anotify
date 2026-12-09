@@ -339,6 +339,7 @@ scope:
   switcher_label: "切换命名空间"
   section_ns: "命名空间"
   ns: "命名空间"
+  range_line: "范围：{ns} · 在左侧切换"
   none: "（还没有命名空间）"
   missing: "还没有确定命名空间"
   empty_hint: "还没有命名空间，先建一个再开始。"
@@ -1270,8 +1271,9 @@ caps:
   count: '{n} 个能力'
   load_failed: '能力列表载入失败'
   empty_title: '还没有能力'
-  empty: '这个命名空间里还没有能力。新建一个，节点才能声明它。'
+  empty: '「{ns}」里还没有能力。新建一个，节点才能声明它。'
   no_match: '没有匹配的能力'
+  target_missing: '「{ns}」里没有「{name}」：它可能还没安装，或已经删掉了。'
   ready: '就绪'
   not_ready: '未就绪'
   ready_unknown: '状态未知'
@@ -1352,6 +1354,7 @@ caps:
     hide: '收起'
     loading: '正在读取能力…'
     more: '更多动作'
+    namespace: '命名空间'
     no_name: '缺少能力名（URL 应该有 ?name=…）'
     no_name_hint: '从能力列表点一个能力进来，或在地址里带上 ?namespace=<ns>&name=<name>。'
     outputs: '出口（能发什么）'
@@ -1638,7 +1641,7 @@ nodes:
   subtitle: '节点自己知道怎么跑某个能力，中枢只告诉它"做什么"。'
   refresh: 刷新
   loading: 正在加载节点…
-  empty: "这个命名空间里还没有节点。按下面的步骤注册第一台，它上线后才会接活。"
+  empty: "这个命名空间里还没有节点。注册第一台，它上线后才会接活。"
   count: '{online}/{total} 在线'
   never: 从未
   last_seen: 心跳
@@ -2654,8 +2657,9 @@ node:
 
 ui:
   nav:
-    group_workspace: 工作台
-    group_resources: 资源
+    group_observe: 观察
+    group_resources: 执行资源
+    group_credentials: 凭据与文档
   sidebar:
     collapse: 收起侧栏
     expand: 展开侧栏
@@ -3055,6 +3059,7 @@ site:
     path_label: 你访问的地址
     home: 回到总览
     docs: 打开接入文档
+    entries: 常用入口
 orphans:
   title: 卡住的任务
   subtitle: 窗口内停在待执行的任务，以及它们落不了地的节点级原因。

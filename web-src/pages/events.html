@@ -412,7 +412,14 @@
     "use strict";
     const A = window.Anotify;
     const { el, api, ready, readScope, model, t, copyText, loadErrorNode, pruneReason } = A;
-    A.mountLayout({ active: "events", title: t("events.title") });
+    const ALL_NS = (() => {
+      try {
+        return (new URLSearchParams(location.search).get("namespace") || "").trim() === "*";
+      } catch (e) {
+        return false;
+      }
+    })();
+    A.mountLayout({ active: "events", title: t("events.title"), scopeAll: ALL_NS, scopeAllActive: ALL_NS });
     const node = id => document.getElementById(id);
     const list = node("ev-list");
     const EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5 6 5-14 2.5 8h4"/></svg>';
@@ -428,14 +435,14 @@
     let filters = readFilters();
     const paging = A.pagedList({
       fetch: async (cursor) => {
-        const namespace = readScope().namespace;
+        const namespace = scopeNow();
         const doc = await api(requestPath(cursor));
         // `metadata.continue` 是**可选**的（api/events.yaml：只在还有更旧一页时出现，
         // 末页直接省略）。缺省 = 没有下一页，不是畸形响应。
         if (doc.kind !== "EventList" || !Array.isArray(doc.items) || !doc.metadata) throw new Error("malformed EventList");
         if (doc.metadata.continue != null && typeof doc.metadata.continue !== "string") throw new Error("malformed EventList continue");
         for (const event of doc.items) {
-          if (!event.metadata?.uid || event.metadata.namespace !== namespace) throw new Error("invalid Event identity/scope");
+          if (!event.metadata?.uid || (namespace !== "*" && event.metadata.namespace !== namespace)) throw new Error("invalid Event identity/scope");
         }
         return { items: doc.items, cursor: doc.metadata.continue || "" };
       },
@@ -473,8 +480,12 @@
       return state.activeCount(["source", "traceId"]) > 0;
     }
 
+    function scopeNow() {
+      return ALL_NS ? "*" : (readScope().namespace || "");
+    }
+
     function requestPath(token) {
-      const params = new URLSearchParams({ namespace: readScope().namespace, limit: filters.limit });
+      const params = new URLSearchParams({ namespace: scopeNow(), limit: filters.limit });
       if (filters.source) params.set("source", filters.source);
       if (filters.traceId) params.set("traceId", filters.traceId);
       if (token) params.set("continue", token);
@@ -697,11 +708,11 @@
     function paintScopeLine() { // #573：本页不改范围，只写**实际生效的范围**（与 requestPath 同一读数），范围在别处变 ⇒ 整页重来
       const line = node("ev-scope-line");
       if (!line) return;
-      const ns = readScope().namespace || "";
+      const ns = scopeNow();
       line.textContent = t(
         "events.v4.scope_line",
         "范围：{ns} · 在左侧切换",
-      ).replace("{ns}", ns || "—");
+      ).replace("{ns}", ns === "*" ? t("scope.all_namespaces", "全部命名空间") : ns || "—");
     }
     /* 其余三个控件：change 即生效（select 选完就查，输入框是回车/失焦后查）。 */
     for (const id of ["ev-source", "ev-trace", "ev-limit"]) {

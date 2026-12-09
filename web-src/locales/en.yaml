@@ -338,6 +338,7 @@ scope:
   switcher_label: "Switch namespace"
   section_ns: "Namespace"
   ns: "Namespace"
+  range_line: "Scope: {ns} · switch in the sidebar"
   none: "(no namespace yet)"
   missing: "No namespace selected yet"
   empty_hint: "No namespaces yet. Create one to get started."
@@ -1269,8 +1270,9 @@ caps:
   count: '{n} capabilities'
   load_failed: 'Failed to load the capability list'
   empty_title: 'No capabilities yet'
-  empty: 'This namespace has no capabilities yet. Create one so nodes can declare it.'
+  empty: 'No capabilities in {ns} yet. Create one so nodes can declare it.'
   no_match: 'No capability matches'
+  target_missing: 'No capability {name} in {ns}: it may not be installed yet, or it was deleted.'
   ready: 'Ready'
   not_ready: 'Not ready'
   ready_unknown: 'Status unknown'
@@ -1351,6 +1353,7 @@ caps:
     hide: 'Hide'
     loading: 'Loading the capability…'
     more: 'More actions'
+    namespace: 'Namespace'
     no_name: 'Missing capability name (the URL needs ?name=…)'
     no_name_hint: 'Open a capability from the list, or add ?namespace=<ns>&name=<name> to the URL.'
     outputs: 'Outputs (what it can emit)'
@@ -1637,7 +1640,7 @@ nodes:
   subtitle: 'A node knows how to run a capability; the hub only tells it what to do.'
   refresh: Refresh
   loading: Loading nodes…
-  empty: "No nodes in this namespace yet. Register your first one below — it only takes work once it's online."
+  empty: "No nodes in this namespace yet. Register your first one — it only takes work once it's online."
   count: '{online}/{total} online'
   never: Never
   last_seen: Heartbeat
@@ -2653,8 +2656,9 @@ node:
 
 ui:
   nav:
-    group_workspace: Workspace
-    group_resources: Resources
+    group_observe: Observe
+    group_resources: Execution resources
+    group_credentials: 'Credentials & docs'
   sidebar:
     collapse: Collapse sidebar
     expand: Expand sidebar
@@ -3054,6 +3058,7 @@ site:
     path_label: Address
     home: Back to overview
     docs: Open the integration docs
+    entries: Common pages
 orphans:
   title: Stuck tasks
   subtitle: Tasks that stay pending in the window, with the node-level reason they cannot land.
