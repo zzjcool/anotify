@@ -112,7 +112,7 @@ func (a *sourceAPI) list(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	limit, err := pageLimit(r)
+	limit, err := pageLimit(r, pageLimitClamp)
 	if err != nil {
 		writeAPIError(w, err)
 		return

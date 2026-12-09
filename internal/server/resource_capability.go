@@ -182,23 +182,16 @@ func (a *capabilityAPI) list(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	limit, err := pageLimit(r)
+	limit, err := pageLimit(r, pageLimitClamp)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
 	binding := "capabilities|" + ns
-	afterName, afterVersion := "", 0
-	if keys, cerr := decodePageCursor(r.URL.Query().Get("continue"), binding, 2); cerr != nil {
-		writeAPIError(w, cerr)
+	afterName, afterVersion, err := pageAfterNameVersion(r, binding)
+	if err != nil {
+		writeAPIError(w, err)
 		return
-	} else if len(keys) == 2 {
-		v, verr := pageCursorInt64(keys[1])
-		if verr != nil {
-			writeAPIError(w, verr)
-			return
-		}
-		afterName, afterVersion = keys[0], int(v)
 	}
 	rows, err := a.d.DB.ListCapabilitiesPage(r.Context(), ns, afterName, afterVersion, limit+1)
 	if err != nil {
