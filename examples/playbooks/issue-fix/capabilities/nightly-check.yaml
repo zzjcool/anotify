@@ -1,0 +1,148 @@
+apiVersion: anotify/v1
+kind: Capability
+
+metadata:
+  name: '{{values.project}}-nightly-check'
+  displayName: '{{values.project}} 全量测试并分类失败'
+
+spec:
+  concurrency:
+    maxPerNode: 2
+    locks:
+      - name: 'branch:$(vars.REPO_DIR):$(params.branch)'
+        mode: shared
+  params:
+    type: object
+    required: [repo, branch]
+    properties:
+      repo:   { type: string }
+      branch: { type: string }
+  next:
+    - '{{values.project}}-nightly-fix'
+    - '{{values.project}}-nightly-record'
+  requires:
+    commands: [go, git, gh, jq, node]
+    values: [vars.REPO_DIR]
+  lifecycle:
+    idempotent: true
+    maxAttempts: 1
+    timeoutSec: 5400
+    idleTimeoutSec: 1800
+    onFailure:
+      to: '{{values.project}}-nightly-record'
+      reasons: [timeout, no_progress, max_attempts_exceeded, script_failed]
+      params:
+        outcome: interrupted
+        findings: '现场见 artifacts/agent.log 与 trace'
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        set -eu
+
+        repo=${ANOTIFY_PARAM_REPO:?}
+        branch=${ANOTIFY_PARAM_BRANCH:?}
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "$art_dir"
+
+        repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
+        log_file="$art_dir/agent.log"
+        report="$art_dir/nightly-report.json"
+
+        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-nightly-$$.$branch.XXXXXX")
+        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        trap cleanup EXIT
+        fetch_origin() {
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null; do
+            _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
+          done
+        }
+        fetch_origin "$branch"
+        git -C "$repo_dir" worktree add --detach "$wt" "origin/$branch"
+        cd "$wt"
+        commit=$(git rev-parse HEAD)
+        short=$(git rev-parse --short HEAD)
+
+        run_step() {
+          _name="$1"; shift
+          _out="$art_dir/step-$_name.log"
+          _rc=0
+          "$@" > "$_out" 2>&1 || _rc=$?
+          printf '%s %s %s\n' "$_name" "$_rc" "$_out" >> "$art_dir/steps.txt"
+          return 0
+        }
+
+        : > "$art_dir/steps.txt"
+        run_step ci           make ci
+        run_step e2e          make e2e
+        run_step race         make test-race
+        run_step repeat       make test-repeat
+
+        red_steps=$(awk '$2 != 0 {print $1}' "$art_dir/steps.txt" | tr '\n' ' ')
+
+        agent=${AGENT_CMD:-pi}
+        agent_args=${AGENT_ARGS:--p --mode json}
+        prompt="仓库 $repo 的分支 $branch（$short）刚跑完每晚全量测试，失败的步骤：${red_steps:-（无）}。
+
+        每一步的完整输出在 $art_dir/step-<名字>.log（ci / e2e / race / repeat）。
+
+        你的任务**不是修**，是把失败分类清楚，让下一步知道该不该动手、动哪里。
+
+        判据：
+        1. 先读失败步骤的输出，定位到具体套件/用例/包与真实报错；不要只看最后一行。
+        2. 逐条判断根因属于哪一类：
+           - product_bug：产品代码的问题（逻辑错、回归、边界没处理）
+           - test_bug：测试本身写错了（断言错、夹具失效、测的不是它声称的东西）
+           - flaky：顺序耦合 / 时序 / 并发——同一份代码有时绿有时红
+           - env：节点环境问题（缺依赖、磁盘满、网络、浏览器版本）——**这类不该改代码**
+        3. 拿不准就标 unknown 并写清你看到的证据；不要为了填满字段编结论。
+
+        报告**只**写成 JSON 文件：$report
+        格式（严格）：
+        {\"branch\": \"$branch\", \"commit\": \"$commit\", \"red\": [{\"where\": \"套件/用例/包\", \"kind\": \"product_bug|test_bug|flaky|env|unknown\", \"evidence\": \"关键报错原文（≤500 字）\", \"guess\": \"一句话根因判断\"}], \"greenSteps\": [\"...\"], \"redSteps\": [\"...\"]}
+
+        全绿时 red 给空数组。"
+
+        set +e
+        log_cap=$((4*1024*1024))
+        full_log="${TMPDIR:-/tmp}/anotify-nightly-full-$$.$branch.log"
+        ( $agent $agent_args "$prompt" 2>&1 ) | tee "$full_log" > /dev/null
+        agent_code=$?
+        set -e
+        head -c "$log_cap" "$full_log" > "$log_file"
+        if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
+          printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
+        fi
+        rm -f "$full_log"
+        echo "agent exit=$agent_code"
+
+        if [ ! -f "$report" ]; then
+          echo "agent 没有写出报告 $report —— 不猜结果" >&2
+          exit 1
+        fi
+        jq -e '.red | type == "array"' "$report" > /dev/null || {
+          echo "报告里没有 red 数组：不猜结果" >&2
+          exit 1
+        }
+        red_count=$(jq -r '.red | length' "$report")
+        echo "nightly: branch=$branch commit=$short red=$red_count redSteps=${red_steps:-none}"
+
+        if [ "$red_count" = "0" ]; then
+          jq -n --arg repo "$repo" --arg branch "$branch" --arg commit "$commit" \
+            '{repo: $repo, branch: $branch, commit: $commit, outcome: "clean"}' > "$art_dir/emit.json"
+          anode emit '{{values.project}}-nightly-record' --id nightly-clean --data-file "$art_dir/emit.json"
+          exit 0
+        fi
+
+        jq -n --arg repo "$repo" --arg branch "$branch" --arg commit "$commit" \
+          --argjson round 1 \
+          '{repo: $repo, branch: $branch, commit: $commit, round: $round}' > "$art_dir/emit.json"
+        anode emit '{{values.project}}-nightly-fix' --id nightly-fix --data-file "$art_dir/emit.json"
+    env:
+      REPO_DIR:
+        valueFrom:
+          fieldRef: {fieldPath: vars.REPO_DIR}
+      AGENT_CMD: '{{values.agentCmd}}'
+      AGENT_ARGS: '{{values.agentArgs}}'

@@ -136,7 +136,8 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       needs.triage.outputs.docs_only != 'true' &&
-      !contains(github.event.pull_request.labels.*.name, 'full-ci')
+      !contains(github.event.pull_request.labels.*.name, 'full-ci') &&
+      !startsWith(github.head_ref, 'release/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -340,7 +341,7 @@ jobs:
 
   pr-ready:
     name: pr-ready（合并门禁；口径见 DEVELOPMENT.md「PR CI」）
-    needs: [triage, quick, e2e-affected]
+    needs: [triage, quick, e2e-affected, full-e2e]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -351,13 +352,14 @@ jobs:
           triage="${{ needs.triage.result }}"
           quick="${{ needs.quick.result }}"
           e2e="${{ needs.e2e-affected.result }}"
-          echo "triage=$triage quick=$quick e2e-affected=$e2e"
+          full="${{ needs.full-e2e.result }}"
+          echo "triage=$triage quick=$quick e2e-affected=$e2e full-e2e=$full"
           fail=0
           if [ "$triage" != "success" ]; then
             echo "::error::triage 是 $triage：没有可信的 docs-only 分类 ⇒ 判红"
             fail=1
           fi
-          for pair in "quick:$quick" "e2e-affected:$e2e"; do
+          for pair in "quick:$quick" "e2e-affected:$e2e" "full-e2e:$full"; do
             name="${pair%%:*}"
             result="${pair#*:}"
             case "$result" in
@@ -370,6 +372,10 @@ jobs:
           done
           if [ "$triage" = "success" ] && [ "$quick" = "skipped" ] && [ "$e2e" != "skipped" ]; then
             echo "::error::docs-only 跳过了 quick，但 e2e-affected 是 $e2e（应该同为 skipped）"
+            fail=1
+          fi
+          if [ "$e2e" = "skipped" ] && [ "$full" = "skipped" ] && [ "$quick" != "skipped" ]; then
+            echo "::error::quick 跑了但 e2e-affected 与 full-e2e 都被跳过：发布分支必须跑全量"
             fail=1
           fi
           exit "$fail"
@@ -424,7 +430,8 @@ jobs:
     if: >-
       github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
-      contains(github.event.pull_request.labels.*.name, 'full-ci')
+      contains(github.event.pull_request.labels.*.name, 'full-ci') ||
+      startsWith(github.head_ref, 'release/')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

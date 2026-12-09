@@ -1,0 +1,158 @@
+apiVersion: anotify/v1
+kind: Capability
+
+metadata:
+  name: '{{values.project}}-nightly-review'
+  displayName: '{{values.project}} 核对 nightly 修复是否对症'
+
+spec:
+  concurrency:
+    maxPerNode: 2
+    locks:
+      - name: 'branch:$(vars.REPO_DIR):$(params.branch)'
+        mode: shared
+  params:
+    type: object
+    required: [repo, branch]
+    properties:
+      repo:   { type: string }
+      branch: { type: string }
+      commit: { type: string }
+      round:  { type: integer }
+      pr:     { type: string }
+  next:
+    - '{{values.project}}-nightly-record'
+  requires:
+    commands: [go, git, gh, jq]
+    values: [vars.REPO_DIR]
+  lifecycle:
+    idempotent: false
+    maxAttempts: 1
+    timeoutSec: 1800
+    idleTimeoutSec: 900
+    onFailure:
+      to: '{{values.project}}-nightly-record'
+      reasons: [timeout, no_progress, max_attempts_exceeded, script_failed, resume_precheck_failed]
+      params:
+        outcome: interrupted
+        findings: '现场见 artifacts/agent.log 与 trace'
+    resume:
+      when: [script_failed, no_progress]
+      mode: rerun
+      maxRounds: 1
+      preCheck:
+        - name: pr-still-open
+          run: 'test -z "$ANOTIFY_PARAM_PR" || for i in 1 2 3; do s=$(gh pr view "$ANOTIFY_PARAM_PR" --repo "$ANOTIFY_PARAM_REPO" --json state -q .state 2>/dev/null) && [ "$s" = OPEN ] && exit 0; sleep $((i*5)); done; exit 1'
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        set -eu
+
+        repo=${ANOTIFY_PARAM_REPO:?}
+        branch=${ANOTIFY_PARAM_BRANCH:?}
+        round=${ANOTIFY_PARAM_ROUND:-2}
+        pr=${ANOTIFY_PARAM_PR:-}
+        round_limit=${ROUND_LIMIT:-2}
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "$art_dir"
+
+        repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
+        log_file="$art_dir/agent.log"
+        verdict="$art_dir/agent-verdict.json"
+
+        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-nightly-review-$$.$branch.XXXXXX")
+        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        trap cleanup EXIT
+        fetch_origin() {
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null; do
+            _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
+          done
+        }
+        if [ -n "$pr" ]; then
+          head_ref=$(gh pr view "$pr" --repo "$repo" --json headRefName -q .headRefName 2>/dev/null || true)
+        else
+          head_ref=""
+        fi
+        [ -n "$head_ref" ] || head_ref="$branch"
+        fetch_origin "$head_ref"
+        git -C "$repo_dir" worktree add --detach "$wt" "origin/$head_ref"
+        cd "$wt"
+
+        prompt="仓库 $repo 上有个 nightly 修复 PR${pr:+（$pr）}要合回 $branch，这是第 $round 轮核对（上限 $round_limit 轮）。
+
+        你**只做核对**，不许自己动手改代码、不许合并 PR。
+
+        判据（按顺序看，任何一条不过就 approved=false）：
+        1. **对症**：改的是不是报告里点名的那几个问题？有没有顺手改无关的东西？
+        2. **没有放宽断言**：为了让红变绿而改测试断言 / 删用例 / 加 skip 的，一律不过。
+           真的是测试本身写错而改测试的，必须在 PR 里写清了「原本错在哪」。
+        3. **没有用禁用手段**：waitForTimeout、吞异常、time.Sleep、裸标签 + .first()
+           （测试纪律棘轮会红，见 docs/lint-guards.md）。
+        4. **注释纪律**：新增解释性注释要自己付账（同一目录删等量），棘轮红了只许删不许改基线。
+        5. 没有把调试代码或临时开关留下。
+
+        验证范围：只跑改动直接相关的包级测试（go test ./<改动的包>）与 make fe。
+        **不要跑** make ci / make pr-ready / run_all.sh / 任何 e2e 或 playwright 套件
+        （各 20–40 分钟，CI 会做；要看全量结果就 gh pr checks 读 CI 结论）。
+
+        裁决**只**写成 JSON 文件：$verdict
+        格式（严格）：
+        {\"approved\": true 或 false, \"findings\": \"逐条列出问题；通过则写空串\"}
+        "
+
+        agent=${AGENT_CMD:-pi}
+        agent_args=${AGENT_ARGS:--p --mode json}
+        set +e
+        log_cap=$((4*1024*1024))
+        full_log="${TMPDIR:-/tmp}/anotify-nightly-review-full-$$.$branch.log"
+        ( $agent $agent_args "$prompt" 2>&1 ) | tee "$full_log" > /dev/null
+        agent_code=$?
+        set -e
+        head -c "$log_cap" "$full_log" > "$log_file"
+        if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
+          printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
+        fi
+        rm -f "$full_log"
+        echo "agent exit=$agent_code"
+
+        if [ ! -f "$verdict" ]; then
+          echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
+          exit 1
+        fi
+        cat "$verdict"
+
+        if grep -q '"approved": *true' "$verdict"; then
+          jq -n --arg repo "$repo" --arg branch "$branch" --arg outcome approved --arg pr "$pr" \
+            '{repo: $repo, branch: $branch, outcome: $outcome, pr: $pr}' > "$art_dir/emit.json"
+          anode emit '{{values.project}}-nightly-record' --id nightly-approved --data-file "$art_dir/emit.json"
+          exit 0
+        fi
+        if ! jq -e '.approved == false' "$verdict" > /dev/null; then
+          echo "裁决文件里没有 approved 字段：不猜结果" >&2
+          exit 1
+        fi
+
+        findings=$(jq -r '.findings // ""' "$verdict")
+        if [ "$round" -lt "$round_limit" ]; then
+          jq -n --arg repo "$repo" --arg branch "$branch" --arg commit "" \
+            --argjson round "$round" --arg pr "$pr" --arg findings "$findings" \
+            '{repo: $repo, branch: $branch, commit: $commit, round: $round, pr: $pr, findings: $findings}' \
+            > "$art_dir/emit.json"
+          anode emit '{{values.project}}-nightly-fix' --id nightly-review-fix --data-file "$art_dir/emit.json"
+          exit 0
+        fi
+        jq -n --arg repo "$repo" --arg branch "$branch" --arg outcome escalate --arg pr "$pr" \
+          --arg findings "$findings" \
+          '{repo: $repo, branch: $branch, outcome: $outcome, pr: $pr, findings: $findings}' \
+          > "$art_dir/emit.json"
+        anode emit '{{values.project}}-nightly-record' --id nightly-escalate --data-file "$art_dir/emit.json"
+    env:
+      REPO_DIR:
+        valueFrom:
+          fieldRef: {fieldPath: vars.REPO_DIR}
+      AGENT_CMD: '{{values.agentCmd}}'
+      AGENT_ARGS: '{{values.agentArgs}}'
+      ROUND_LIMIT: '{{values.nightlyRoundLimit}}'

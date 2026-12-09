@@ -1,0 +1,97 @@
+apiVersion: anotify/v1
+kind: Capability
+
+metadata:
+  name: '{{values.project}}-release-record'
+  displayName: '{{values.project}} 发布收尾'
+
+spec:
+  params:
+    type: object
+    required: [repo, version]
+    properties:
+      repo:     { type: string }
+      version:  { type: string }
+      branch:   { type: string }
+      outcome:  { type: string }
+      pr:       { type: string }
+      sha:      { type: string }
+      findings: { type: string }
+      backmerge: { type: string }
+      failure_reason: { type: string }
+      resume_blocked: { type: string }
+  next: []
+  requires:
+    commands: [gh, jq]
+  lifecycle:
+    idempotent: true
+    timeoutSec: 300
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        set -eu
+
+        repo=${ANOTIFY_PARAM_REPO:?}
+        version=${ANOTIFY_PARAM_VERSION:?}
+        branch=${ANOTIFY_PARAM_BRANCH:-}
+        outcome=${ANOTIFY_PARAM_OUTCOME:-unknown}
+        pr=${ANOTIFY_PARAM_PR:-}
+        sha=${ANOTIFY_PARAM_SHA:-}
+        findings=${ANOTIFY_PARAM_FINDINGS:-}
+        failure_reason=${ANOTIFY_PARAM_FAILURE_REASON:-}
+        resume_blocked=${ANOTIFY_PARAM_RESUME_BLOCKED:-}
+        backmerge=${ANOTIFY_PARAM_BACKMERGE:-}
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "$art_dir"
+
+        case "$outcome" in
+          released)
+            line="已发布 $version${sha:+（$main_sha）}"
+            ;;
+          not_green)
+            line="合并前复核发现检查未全绿，未合并：$findings"
+            ;;
+          conflict)
+            line="PR 不可合并，需要人解冲突：$findings"
+            ;;
+          stuck)
+            line="发布分支上的修复没能完成：$findings"
+            ;;
+          escalate)
+            line="已修到轮数上限仍未全绿，需要人接手：$findings"
+            ;;
+          interrupted)
+            line="发布链中途终止（超时/无进展/环境）：$findings"
+            ;;
+          *)
+            line="发布流程结束：$outcome"
+            ;;
+        esac
+
+        marker='anotify:review-approved'
+        case "$outcome" in
+          released) marker='anotify:review-approved' ;;
+          *)        marker='anotify:review-rejected' ;;
+        esac
+        if [ -n "$pr" ]; then
+          num=${pr##*/}
+          gh pr comment "$num" --repo "$repo" --body "<!-- $marker --> $line" \
+            || echo "写回 PR 失败（不改变结论）" >&2
+        fi
+
+        case "$outcome" in
+          released)
+            if [ -n "$backmerge" ] && [ "${backmerge#conflict}" != "$backmerge" ]; then
+              echo "release: 已发布 $version，但回合开发分支有冲突——必须人解，否则下次发布会再踩：$backmerge" >&2
+              exit 1
+            fi
+            echo "release: $version 完成（已合入 main、打 tag、回合开发分支）"
+            ;;
+          *)
+            echo "release: $outcome — $line" >&2
+            exit 1
+            ;;
+        esac
+    env: {}

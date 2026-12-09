@@ -1,0 +1,170 @@
+apiVersion: anotify/v1
+kind: Capability
+
+metadata:
+  name: '{{values.project}}-nightly-fix'
+  displayName: '{{values.project}} 按 nightly 报告修回归'
+
+spec:
+  concurrency:
+    maxPerNode: 2
+    locks:
+      - name: 'branch:$(vars.REPO_DIR):$(params.branch)'
+        mode: exclusive
+  params:
+    type: object
+    required: [repo, branch]
+    properties:
+      repo:   { type: string }
+      branch:   { type: string }
+      commit:   { type: string }
+      round:    { type: integer }
+      pr:       { type: string }
+      findings: { type: string }
+  next:
+    - '{{values.project}}-nightly-review'
+    - '{{values.project}}-nightly-record'
+  requires:
+    commands: [go, git, gh, jq, node]
+    values: [vars.REPO_DIR]
+  lifecycle:
+    idempotent: false
+    maxAttempts: 1
+    timeoutSec: 3600
+    idleTimeoutSec: 1800
+    onFailure:
+      to: '{{values.project}}-nightly-record'
+      reasons: [timeout, no_progress, max_attempts_exceeded, script_failed]
+      params:
+        outcome: interrupted
+        findings: '现场见 artifacts/agent.log 与 trace'
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        set -eu
+
+        repo=${ANOTIFY_PARAM_REPO:?}
+        branch=${ANOTIFY_PARAM_BRANCH:?}
+        commit=${ANOTIFY_PARAM_COMMIT:-}
+        round=${ANOTIFY_PARAM_ROUND:-1}
+        pr=${ANOTIFY_PARAM_PR:-}
+        findings=${ANOTIFY_PARAM_FINDINGS:-}
+        round_limit=${ROUND_LIMIT:-2}
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "$art_dir"
+
+        repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
+        log_file="$art_dir/agent.log"
+        verdict="$art_dir/agent-verdict.json"
+
+        fetch_origin() {
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null; do
+            _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
+          done
+        }
+        fetch_origin "$branch"
+        branch_on_remote "$branch" || { echo "分支 $branch 远端不可见" >&2; exit 1; }
+
+        branch_on_remote() {
+          local out rc i=0
+          while :; do
+            out=$(git ls-remote --heads origin "$branch" 2>/dev/null); rc=$?
+            if [ "$rc" = 0 ]; then [ -n "$out" ]; return; fi
+            i=$((i + 1))
+            if [ "$i" -ge 4 ]; then
+              echo "git ls-remote origin $branch 连续 4 次失败：无法确认分支是否推送（不猜结论）" >&2
+              exit 1
+            fi
+            sleep $((i * 3))
+          done
+        }
+
+        notes_file="$art_dir/nightly-notes.json"
+        if gh issue list --repo "$repo" --label nightly --state open --json number,title,body --limit 20 > "$notes_file" 2>/dev/null; then
+          report_notes=$(jq -r '[.[] | "#\(.number) \(.title)\n\(.body)] | join("\n---\n") | .[0:6000]' "$notes_file")
+        else
+          report_notes="（读不到 nightly issue：gh issue list 失败）"
+        fi
+
+        fix_branch="nightly-fix/$(date -u +%Y%m%d)-r$round"
+        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-nightly-fix-$$.$branch.XXXXXX")
+        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        trap cleanup EXIT
+        git -C "$repo_dir" worktree add -b "$fix_branch" "$wt" "origin/$branch"
+        cd "$wt"
+
+        prompt="仓库 $repo 的分支 $branch 每晚全量测试有红，你要按报告把回归修掉（第 $round 轮，上限 $round_limit 轮）。
+
+        相关的 nightly 记录（新→旧）：
+        $report_notes
+
+        硬性要求：
+        1. 你已经在独立 worktree 的分支 $fix_branch 上，基线是 origin/$branch。
+           在这个分支上提交，不要改别的分支、不要 reset。
+        2. **只修报告里点名的问题**，不要顺手改无关的东西。
+        3. 按根因分类决定怎么修（这一步是防腐的核心，别搞反）：
+           - product_bug → 改产品代码
+           - test_bug   → 可以改测试，但必须写清「测试原本错在哪」；
+                          **不许为了让红变绿而放宽断言**
+           - flaky      → 修根因（顺序耦合 / 时序 / 并发）；**不许加 waitForTimeout 或吞异常**
+                          （测试纪律棘轮会红，见 docs/lint-guards.md）
+           - env        → **不要改代码**；写清环境缺什么，裁决里 ok=false 交回人
+           - unknown    → 先定位；定位不出来就 ok=false 交回人，不要瞎改
+        4. 改完真跑相关测试确认（go test ./<改动的包>、make fe）；
+           **不要跑** make ci / make pr-ready / run_all.sh / 任何 e2e 或 playwright 套件
+           （各 20–40 分钟，CI 会做；实测有跳把 90 分钟预算烧在这上面被砍，见 #880）。
+        5. 提交并推送（不 force push）。
+        6. **推完就收工**：不要等 CI、不要轮询 gh pr checks、不要 sleep 等结果。
+
+        裁决**只**写成 JSON 文件：$verdict
+        格式（严格）：
+        {\"ok\": true 或 false, \"reason\": \"一句话\", \"fixed\": [\"修了什么（逐条）\"], \"pr\": \"开出的 PR（没有就空串）\"}
+        "
+
+        agent=${AGENT_CMD:-pi}
+        agent_args=${AGENT_ARGS:--p --mode json}
+        set +e
+        log_cap=$((4*1024*1024))
+        full_log="${TMPDIR:-/tmp}/anotify-nightly-fix-full-$$.$branch.log"
+        ( $agent $agent_args "$prompt" 2>&1 ) | tee "$full_log" > /dev/null
+        agent_code=$?
+        set -e
+        head -c "$log_cap" "$full_log" > "$log_file"
+        if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
+          printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
+        fi
+        rm -f "$full_log"
+        echo "agent exit=$agent_code"
+
+        if [ ! -f "$verdict" ]; then
+          echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
+          exit 1
+        fi
+        cat "$verdict"
+
+        if ! jq -e '.ok == true' "$verdict" > /dev/null; then
+          reason=$(jq -r '.reason // ""' "$verdict")
+          [ -n "$reason" ] || reason="agent 判 ok=false（见 agent.log）"
+          echo "nightly-fix 未能完成：$reason" >&2
+          jq -n --arg repo "$repo" --arg branch "$branch" --arg outcome stuck \
+            --arg findings "$reason" \
+            '{repo: $repo, branch: $branch, outcome: $outcome, findings: $findings}' > "$art_dir/emit.json"
+          anode emit '{{values.project}}-nightly-record' --id nightly-fix-stuck --data-file "$art_dir/emit.json"
+          exit 0
+        fi
+
+        pr=$(jq -r '.pr // ""' "$verdict")
+        jq -n --arg repo "$repo" --arg branch "$branch" --arg commit "$commit" \
+          --argjson round "$((round + 1))" --arg pr "$pr" \
+          '{repo: $repo, branch: $branch, commit: $commit, round: $round, pr: $pr}' > "$art_dir/emit.json"
+        anode emit '{{values.project}}-nightly-review' --id nightly-fix-review --data-file "$art_dir/emit.json"
+    env:
+      REPO_DIR:
+        valueFrom:
+          fieldRef: {fieldPath: vars.REPO_DIR}
+      AGENT_CMD: '{{values.agentCmd}}'
+      AGENT_ARGS: '{{values.agentArgs}}'
+      ROUND_LIMIT: '{{values.nightlyRoundLimit}}'

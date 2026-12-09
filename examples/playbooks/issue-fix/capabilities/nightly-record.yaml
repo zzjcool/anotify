@@ -1,0 +1,86 @@
+apiVersion: anotify/v1
+kind: Capability
+
+metadata:
+  name: '{{values.project}}-nightly-record'
+  displayName: '{{values.project}} nightly 收尾'
+
+spec:
+  params:
+    type: object
+    required: [repo, branch]
+    properties:
+      repo:     { type: string }
+      branch:   { type: string }
+      commit:   { type: string }
+      outcome:  { type: string }
+      pr:       { type: string }
+      findings: { type: string }
+      failure_reason: { type: string }
+      resume_blocked: { type: string }
+  next: []
+  requires:
+    commands: [gh, jq]
+  lifecycle:
+    idempotent: true
+    timeoutSec: 300
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        set -eu
+
+        repo=${ANOTIFY_PARAM_REPO:?}
+        branch=${ANOTIFY_PARAM_BRANCH:?}
+        commit=${ANOTIFY_PARAM_COMMIT:-}
+        outcome=${ANOTIFY_PARAM_OUTCOME:-unknown}
+        pr=${ANOTIFY_PARAM_PR:-}
+        findings=${ANOTIFY_PARAM_FINDINGS:-}
+        failure_reason=${ANOTIFY_PARAM_FAILURE_REASON:-}
+        resume_blocked=${ANOTIFY_PARAM_RESUME_BLOCKED:-}
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "$art_dir"
+
+        case "$outcome" in
+          clean)
+            echo "nightly: $branch${commit:+@$commit} 全绿，不留任何痕迹"
+            exit 0
+            ;;
+          approved)
+            echo "nightly: 修复已通过 review，PR ${pr:-（未给）} 待人合并；不开 issue"
+            if [ -n "$pr" ]; then
+              num=${pr##*/}
+              gh pr comment "$num" --repo "$repo" \
+                --body "<!-- anotify:review-approved --> nightly 修复通过链上核对，等人合并" \
+                || echo "写回 PR 失败（不改变结论）" >&2
+            fi
+            exit 0
+            ;;
+          escalate|stuck|interrupted)
+            if [ -n "$pr" ]; then
+              num=${pr##*/}
+              gh pr comment "$num" --repo "$repo" \
+                --body "<!-- anotify:review-rejected --> nightly 修复未收敛，需要人接手" \
+                || echo "写回 PR 失败（不改变结论）" >&2
+            fi
+            ;;
+        esac
+
+        title="nightly: $branch 全量测试有红，需人接手"
+        body="分支 $branch${commit:+ @ $commit} 的每晚全量测试有红，自动修复没能收敛。
+
+        ${findings:-（未给 findings：见对应 trace 的 artifacts/agent.log 与 nightly-report.json）}
+
+        ---
+        由 anotify nightly 防腐链自动创建。"
+
+        issue_url=$(gh issue create --repo "$repo" --title "$title" --body "$body" \
+          --label nightly --label bug 2>/dev/null || true)
+        if [ -n "$issue_url" ]; then
+          echo "nightly: 已开 issue $issue_url"
+        else
+          echo "开 issue 失败（可能是仓库没有 nightly/bug label）：$outcome — $findings" >&2
+        fi
+        echo "nightly record: $outcome"
+    env: {}

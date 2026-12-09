@@ -1,0 +1,105 @@
+apiVersion: anotify/v1
+kind: Capability
+
+metadata:
+  name: '{{values.project}}-release-prepare'
+  displayName: '{{values.project}} 从开发分支切发布分支并开 PR'
+
+spec:
+  concurrency:
+    maxPerNode: 1
+    locks:
+      - name: 'release:$(vars.REPO_DIR):$(params.version)'
+        mode: exclusive
+  params:
+    type: object
+    required: [repo, version]
+    properties:
+      repo:    { type: string }
+      version: { type: string }
+      source:  { type: string }
+  next:
+    - '{{values.project}}-release-fix'
+    - '{{values.project}}-release-record'
+  requires:
+    commands: [git, gh, jq]
+    values: [vars.REPO_DIR]
+  lifecycle:
+    idempotent: false
+    maxAttempts: 1
+    timeoutSec: 900
+    onFailure:
+      to: '{{values.project}}-release-record'
+      reasons: [timeout, no_progress, max_attempts_exceeded, script_failed]
+      params:
+        outcome: interrupted
+        findings: '现场见 artifacts/agent.log 与 trace'
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        set -eu
+
+        repo=${ANOTIFY_PARAM_REPO:?}
+        version=${ANOTIFY_PARAM_VERSION:?}
+        source_branch=${ANOTIFY_PARAM_SOURCE:-${RELEASE_SOURCE_BRANCH:-develop}}
+        main_branch=${RELEASE_MAIN_BRANCH:-main}
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "$art_dir"
+
+        case "$version" in
+          v[0-9]*.[0-9]*.[0-9]*) ;;
+          *) echo "version=$version 不是 vX.Y.Z 形式" >&2; exit 1 ;;
+        esac
+        rel_branch="release/${version#v}"
+
+        repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
+        fetch_origin() {
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null; do
+            _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
+          done
+        }
+        fetch_origin "$source_branch"
+        fetch_origin "$main_branch"
+
+        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-release-prep-$$.$version.XXXXXX")
+        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        trap cleanup EXIT
+        git -C "$repo_dir" worktree add --detach "$wt" "origin/$source_branch"
+        if git -C "$wt" ls-remote --exit-code --heads origin "$rel_branch" >/dev/null 2>&1; then
+          echo "远端已有 $rel_branch：这次不重切（幂等），直接复用" >&2
+        else
+          git -C "$wt" push origin "HEAD:refs/heads/$rel_branch"
+          echo "已从 $source_branch 切出 $rel_branch"
+        fi
+
+        existing=$(gh pr list --repo "$repo" --head "$rel_branch" --base "$main_branch" \
+          --state open --json url -q '.[0].url' 2>/dev/null || true)
+        if [ -n "$existing" ]; then
+          pr="$existing"
+          echo "PR 已存在：$pr"
+        else
+          pr=$(gh pr create --repo "$repo" --base "$main_branch" --head "$rel_branch" \
+            --title "release: $version" \
+            --body "从 $source_branch 切出的发布分支。全量门禁由 CI 按分支名自动识别（release/* → 全量 e2e）。
+
+        合并后由链上自动打 tag $version，并把 $main_branch 回合到 $source_branch。" 2>/dev/null || true)
+        fi
+        if [ -z "$pr" ]; then
+          echo "开 PR 失败（gh pr create 非零退出）" >&2
+          exit 1
+        fi
+
+        jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+          --arg source "$source_branch" --arg main "$main_branch" --arg pr "$pr" \
+          '{repo: $repo, version: $version, branch: $branch, source: $source, main: $main, pr: $pr}' \
+          > "$art_dir/emit.json"
+        anode emit '{{values.project}}-release-fix' --id release-prepared --data-file "$art_dir/emit.json"
+    env:
+      REPO_DIR:
+        valueFrom:
+          fieldRef: {fieldPath: vars.REPO_DIR}
+      RELEASE_SOURCE_BRANCH: '{{values.releaseSourceBranch}}'
+      RELEASE_MAIN_BRANCH: '{{values.releaseMainBranch}}'

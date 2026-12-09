@@ -1,0 +1,201 @@
+apiVersion: anotify/v1
+kind: Capability
+
+metadata:
+  name: '{{values.project}}-release-fix'
+  displayName: '{{values.project}} 发布分支全量门禁红了就修'
+
+spec:
+  concurrency:
+    maxPerNode: 2
+    locks:
+      - name: 'release:$(vars.REPO_DIR):$(params.version)'
+        mode: exclusive
+  params:
+    type: object
+    required: [repo, version, branch, pr]
+    properties:
+      repo:    { type: string }
+      version: { type: string }
+      branch:  { type: string }
+      source:  { type: string }
+      main:    { type: string }
+      pr:      { type: string }
+      round:   { type: integer }
+      findings: { type: string }
+  next:
+    - '{{values.project}}-release-review'
+    - '{{values.project}}-release-record'
+  requires:
+    commands: [go, git, gh, jq, node]
+    values: [vars.REPO_DIR]
+  lifecycle:
+    idempotent: false
+    maxAttempts: 1
+    timeoutSec: 3600
+    idleTimeoutSec: 1800
+    onFailure:
+      to: '{{values.project}}-release-record'
+      reasons: [timeout, no_progress, max_attempts_exceeded, script_failed]
+      params:
+        outcome: interrupted
+        findings: '现场见 artifacts/agent.log 与 trace'
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        set -eu
+
+        repo=${ANOTIFY_PARAM_REPO:?}
+        version=${ANOTIFY_PARAM_VERSION:?}
+        rel_branch=${ANOTIFY_PARAM_BRANCH:?}
+        source_branch=${ANOTIFY_PARAM_SOURCE:-develop}
+        main_branch=${ANOTIFY_PARAM_MAIN:-main}
+        pr=${ANOTIFY_PARAM_PR:?}
+        round=${ANOTIFY_PARAM_ROUND:-1}
+        round_limit=${RELEASE_ROUND_LIMIT:-3}
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "$art_dir"
+
+        repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
+        log_file="$art_dir/agent.log"
+        verdict="$art_dir/agent-verdict.json"
+
+        fetch_origin() {
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null; do
+            _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
+          done
+        }
+        fetch_origin "$rel_branch"
+        fetch_origin "$main_branch"
+        branch_on_remote "$rel_branch" || { echo "分支 $rel_branch 远端不可见" >&2; exit 1; }
+
+        branch_on_remote() {
+          local out rc i=0
+          while :; do
+            out=$(git ls-remote --heads origin "$rel_branch" 2>/dev/null); rc=$?
+            if [ "$rc" = 0 ]; then [ -n "$out" ]; return; fi
+            i=$((i + 1))
+            if [ "$i" -ge 4 ]; then
+              echo "git ls-remote origin $rel_branch 连续 4 次失败：无法确认分支是否推送（不猜结论）" >&2
+              exit 1
+            fi
+            sleep $((i * 3))
+          done
+        }
+
+        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-release-fix-$$.$version.XXXXXX")
+        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        trap cleanup EXIT
+        git -C "$repo_dir" worktree add "$wt" "origin/$rel_branch"
+        cd "$wt"
+
+        checks_file="$art_dir/pr-checks.json"
+        gh pr checks "$pr" --repo "$repo" --json name,state,link,workflow 2>/dev/null > "$checks_file" || true
+        checks_text=$(jq -r 'if type=="array" then (.[] | "\(.name) \(.state)") else "（读不到 checks）" end' \
+          "$checks_file" 2>/dev/null || echo "（读不到 checks）")
+        pending=$(jq -r '[.[]? | select(.state == "PENDING" or .state == "IN_PROGRESS" or .state == "QUEUED")] | length' \
+          "$checks_file" 2>/dev/null || echo 0)
+        failed=$(jq -r '[.[]? | select(.state == "FAILURE" or .state == "ERROR" or .state == "CANCELLED")] | length' \
+          "$checks_file" 2>/dev/null || echo 0)
+
+        if [ "$pending" != "0" ]; then
+          echo "release: PR $pr 还有 $pending 项检查在跑，本轮不动作（下一轮再看）"
+          jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+            --arg source "$source_branch" --arg main "$main_branch" --arg pr "$pr" \
+            --argjson round "$round" \
+            '{repo: $repo, version: $version, branch: $branch, source: $source, main: $main, pr: $pr, round: $round}' \
+            > "$art_dir/emit.json"
+          anode emit '{{values.project}}-release-fix' --id release-wait --data-file "$art_dir/emit.json"
+          exit 0
+        fi
+
+        if [ "$failed" = "0" ]; then
+          echo "release: PR $pr 全量门禁全绿"
+          jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+            --arg source "$source_branch" --arg main "$main_branch" --arg pr "$pr" \
+            '{repo: $repo, version: $version, branch: $branch, source: $source, main: $main, pr: $pr}' \
+            > "$art_dir/emit.json"
+          anode emit '{{values.project}}-release-review' --id release-green --data-file "$art_dir/emit.json"
+          exit 0
+        fi
+
+        prompt="仓库 $repo 的发布 PR $pr（$rel_branch → $main_branch，版本 $version）全量门禁有 $failed 项红。
+        这是第 $round 轮修复（上限 $round_limit 轮）。
+
+        PR 检查结果：
+        $checks_text
+
+        硬性要求：
+        1. 你已经在 $rel_branch 的独立 worktree 里。在这个分支上追加提交，不要另开分支、不要 force push。
+        2. **先定位再改**：红在哪个套件/用例/包，是产品问题还是测试问题；
+           只有确实是本次改动引起的红才修，分支落后于 main 的先 git merge origin/$main_branch。
+        3. **不许为了让红变绿而放宽断言**；测试本身写错要改测试的，必须在提交信息里写清原本错在哪。
+        4. 不许用 waitForTimeout / 吞异常 / time.Sleep / 裸标签 + .first()（测试纪律棘轮会红）。
+        5. 改完真跑相关测试确认（go test ./<改动的包>、make fe）；
+           **不要自己跑** make ci / make pr-ready / run_all.sh / 任何 e2e 或 playwright 套件
+           （CI 会按 release/* 分支自动跑全量；自己跑只会把预算烧光）。
+        6. 提交并推送（追加提交，不 force push）。**推完就收工**，不要等 CI。
+
+        裁决**只**写成 JSON 文件：$verdict
+        格式（严格）：
+        {\"ok\": true 或 false, \"reason\": \"一句话\", \"fixed\": [\"修了什么（逐条）\"]}
+        "
+
+        agent=${AGENT_CMD:-pi}
+        agent_args=${AGENT_ARGS:--p --mode json}
+        set +e
+        log_cap=$((4*1024*1024))
+        full_log="${TMPDIR:-/tmp}/anotify-release-fix-full-$$.$version.log"
+        ( $agent $agent_args "$prompt" 2>&1 ) | tee "$full_log" > /dev/null
+        agent_code=$?
+        set -e
+        head -c "$log_cap" "$full_log" > "$log_file"
+        if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
+          printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
+        fi
+        rm -f "$full_log"
+        echo "agent exit=$agent_code"
+
+        if [ ! -f "$verdict" ]; then
+          echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
+          exit 1
+        fi
+        cat "$verdict"
+
+        if ! jq -e '.ok == true' "$verdict" > /dev/null; then
+          reason=$(jq -r '.reason // ""' "$verdict")
+          [ -n "$reason" ] || reason="agent 判 ok=false（见 agent.log）"
+          jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+            --arg outcome stuck --arg pr "$pr" --arg findings "$reason" \
+            '{repo: $repo, version: $version, branch: $branch, outcome: $outcome, pr: $pr, findings: $findings}' \
+            > "$art_dir/emit.json"
+          anode emit '{{values.project}}-release-record' --id release-stuck --data-file "$art_dir/emit.json"
+          exit 0
+        fi
+
+        if [ "$round" -ge "$round_limit" ]; then
+          jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+            --arg outcome escalate --arg pr "$pr" \
+            --arg findings "已修 $round 轮仍未全绿，需要人接手" \
+            '{repo: $repo, version: $version, branch: $branch, outcome: $outcome, pr: $pr, findings: $findings}' \
+            > "$art_dir/emit.json"
+          anode emit '{{values.project}}-release-record' --id release-escalate --data-file "$art_dir/emit.json"
+          exit 0
+        fi
+
+        jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+          --arg source "$source_branch" --arg main "$main_branch" --arg pr "$pr" \
+          --argjson round "$((round + 1))" \
+          '{repo: $repo, version: $version, branch: $branch, source: $source, main: $main, pr: $pr, round: $round}' \
+          > "$art_dir/emit.json"
+        anode emit '{{values.project}}-release-fix' --id release-fixed --data-file "$art_dir/emit.json"
+    env:
+      REPO_DIR:
+        valueFrom:
+          fieldRef: {fieldPath: vars.REPO_DIR}
+      AGENT_CMD: '{{values.agentCmd}}'
+      AGENT_ARGS: '{{values.agentArgs}}'
+      RELEASE_ROUND_LIMIT: '{{values.releaseRoundLimit}}'

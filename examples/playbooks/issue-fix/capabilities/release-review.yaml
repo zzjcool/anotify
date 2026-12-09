@@ -1,0 +1,141 @@
+apiVersion: anotify/v1
+kind: Capability
+
+metadata:
+  name: '{{values.project}}-release-review'
+  displayName: '{{values.project}} 合入 main、打 tag、回合开发分支'
+
+spec:
+  concurrency:
+    maxPerNode: 1
+    locks:
+      - name: 'release:$(vars.REPO_DIR):$(params.version)'
+        mode: exclusive
+  params:
+    type: object
+    required: [repo, version, branch, pr]
+    properties:
+      repo:    { type: string }
+      version: { type: string }
+      branch:  { type: string }
+      source:  { type: string }
+      main:    { type: string }
+      pr:      { type: string }
+  next:
+    - '{{values.project}}-release-record'
+  requires:
+    commands: [git, gh, jq]
+    values: [vars.REPO_DIR]
+  lifecycle:
+    idempotent: false
+    maxAttempts: 1
+    timeoutSec: 1800
+    onFailure:
+      to: '{{values.project}}-release-record'
+      reasons: [timeout, no_progress, max_attempts_exceeded, script_failed, resume_precheck_failed]
+      params:
+        outcome: interrupted
+        findings: '现场见 artifacts/agent.log 与 trace'
+    resume:
+      when: [script_failed, no_progress]
+      mode: rerun
+      maxRounds: 1
+      preCheck:
+        - name: pr-still-open
+          run: 'test -z "$ANOTIFY_PARAM_PR" || for i in 1 2 3; do s=$(gh pr view "$ANOTIFY_PARAM_PR" --repo "$ANOTIFY_PARAM_REPO" --json state -q .state 2>/dev/null) && [ "$s" = OPEN ] && exit 0; sleep $((i*5)); done; exit 1'
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        set -eu
+
+        repo=${ANOTIFY_PARAM_REPO:?}
+        version=${ANOTIFY_PARAM_VERSION:?}
+        rel_branch=${ANOTIFY_PARAM_BRANCH:?}
+        source_branch=${ANOTIFY_PARAM_SOURCE:-develop}
+        main_branch=${ANOTIFY_PARAM_MAIN:-main}
+        pr=${ANOTIFY_PARAM_PR:?}
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "$art_dir"
+
+        repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
+        fetch_origin() {
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null; do
+            _n=$((_n+1)); [ "$_n" -lt 5 ] || break; sleep $((_n*3))
+          done
+        }
+
+        checks_file="$art_dir/pr-checks.json"
+        gh pr checks "$pr" --repo "$repo" --json name,state 2>/dev/null > "$checks_file" || true
+        not_green=$(jq -r '[.[]? | select(.state != "SUCCESS" and .state != "NEUTRAL" and .state != "SKIPPED")] | length' \
+          "$checks_file" 2>/dev/null || echo 1)
+        if [ "$not_green" != "0" ]; then
+          echo "release: PR $pr 还有 $not_green 项检查不是绿的，不合并" >&2
+          jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+            --arg outcome not_green --arg pr "$pr" \
+            --arg findings "合并前复核：$not_green 项检查未绿" \
+            '{repo: $repo, version: $version, branch: $branch, outcome: $outcome, pr: $pr, findings: $findings}' \
+            > "$art_dir/emit.json"
+          anode emit '{{values.project}}-release-record' --id release-not-green --data-file "$art_dir/emit.json"
+          exit 0
+        fi
+
+        mergeable=$(gh pr view "$pr" --repo "$repo" --json mergeable -q .mergeable 2>/dev/null || echo UNKNOWN)
+        if [ "$mergeable" != "MERGEABLE" ]; then
+          echo "release: PR $pr 不可合并（$mergeable），不强行合" >&2
+          jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+            --arg outcome conflict --arg pr "$pr" \
+            --arg findings "PR 不可合并：$mergeable（需要人解冲突）" \
+            '{repo: $repo, version: $version, branch: $branch, outcome: $outcome, pr: $pr, findings: $findings}' \
+            > "$art_dir/emit.json"
+          anode emit '{{values.project}}-release-record' --id release-conflict --data-file "$art_dir/emit.json"
+          exit 0
+        fi
+
+        if git -C "$repo_dir" ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null 2>&1; then
+          echo "release: tag $version 已存在，跳过合并（幂等）"
+        else
+          gh pr merge "$pr" --repo "$repo" --merge --delete-branch=false >/dev/null 2>&1 || {
+            echo "合并 PR 失败" >&2
+            exit 1
+          }
+          echo "release: 已合入 $main_branch"
+        fi
+
+        fetch_origin "$main_branch"
+        main_sha=$(git -C "$repo_dir" rev-parse "origin/$main_branch")
+
+        if git -C "$repo_dir" ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null 2>&1; then
+          echo "release: tag $version 已存在，不重复打"
+        else
+          git -C "$repo_dir" push origin "$main_sha:refs/tags/$version"
+          echo "release: 已打 tag $version → $main_sha（release.yml / docker.yml 会接手构建与发布）"
+        fi
+
+        fetch_origin "$source_branch"
+        wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-release-back-$$.$version.XXXXXX")
+        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        trap cleanup EXIT
+        git -C "$repo_dir" worktree add "$wt" "origin/$source_branch"
+        if git -C "$wt" merge --no-edit "origin/$main_branch" >/dev/null 2>&1; then
+          git -C "$wt" push origin "HEAD:refs/heads/$source_branch"
+          echo "release: 已把 $main_branch 回合到 $source_branch"
+          back="ok"
+        else
+          unmerged=$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ')
+          git -C "$wt" merge --abort 2>/dev/null || true
+          echo "release: 回合 $source_branch 有冲突（${unmerged:-未知}），需要人解" >&2
+          back="conflict:${unmerged:-未知}"
+        fi
+
+        jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+          --arg outcome released --arg pr "$pr" --arg sha "$main_sha" --arg backmerge "$back" \
+          '{repo: $repo, version: $version, branch: $branch, outcome: $outcome, pr: $pr, sha: $sha, backmerge: $backmerge}' \
+          > "$art_dir/emit.json"
+        anode emit '{{values.project}}-release-record' --id release-done --data-file "$art_dir/emit.json"
+    env:
+      REPO_DIR:
+        valueFrom:
+          fieldRef: {fieldPath: vars.REPO_DIR}

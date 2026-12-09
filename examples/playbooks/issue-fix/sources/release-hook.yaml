@@ -1,0 +1,34 @@
+apiVersion: anotify/v1
+kind: Source
+
+metadata:
+  name: '{{values.project}}-release-hook'
+  displayName: '{{values.project}} 发布入口'
+
+spec:
+  kind: webhook
+  enabled: true
+  config:
+    token: ''
+    payloadSchema:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: string
+          pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          description: 要发布的版本号（vX.Y.Z）；发布分支 release/X.Y.Z 从开发分支切出
+        source:
+          type: string
+          description: 从哪个分支切（缺省用装包时的 releaseSourceBranch）
+    sample:
+      version: v0.2.2
+  targets:
+    - capability: '{{values.project}}-release-prepare'
+      params:
+        repo: '{{values.repo}}'
+        version: $(payload.version)
+        source: $(payload.source)
+      concurrency:
+        key: 'release-$(payload.version)'
+        policy: skip

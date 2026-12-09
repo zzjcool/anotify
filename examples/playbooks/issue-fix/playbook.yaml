@@ -53,12 +53,56 @@ spec:
           review 与 record 都从 env ROUND_LIMIT 读它；改动它等于改动环的长度（默认 3 即当前行为）。
           装包时按 pattern 校验：空串、0、负数、非数字一律 400（values_invalid），
           不会等到 review 跑起来才把「三轮环」静默降成「一轮即交回人」。
+      nightlyBranch:
+        type: string
+        default: develop
+        description: |
+          每晚防腐的目标分支。nightly 链只在这个分支上跑全量测试并原地修复，
+          **不产出任何可安装产物**：不打 tag、不推镜像、不建发布分支。
+      nightlyCronExpr:
+        type: string
+        default: '0 2 * * *'
+        description: 每晚几点跑（标准 5 段 cron）；时区看 nightlyCronTz
+      nightlyCronTz:
+        type: string
+        default: Asia/Shanghai
+        description: nightly cron 的时区（空 = 服务器本地时区）
+      nightlyRoundLimit:
+        type: string
+        pattern: '^[1-9][0-9]*$'
+        default: '2'
+        description: |
+          nightly 修不好时最多试几轮；到限就开 issue 交回人。
+          不该整夜打转：修不好说明问题超出自动修复能力。
+      releaseSourceBranch:
+        type: string
+        default: develop
+        description: 发布分支从哪里切（默认开发分支）
+      releaseMainBranch:
+        type: string
+        default: main
+        description: 发布分支合入的主分支；合入后在这里打 tag
+      releaseRoundLimit:
+        type: string
+        pattern: '^[1-9][0-9]*$'
+        default: '3'
+        description: |
+          发布分支全量门禁红了最多修几轮；到限就交回人。
+          比 nightly 宽：发版是低频高风险动作，多给几轮机会。
 
   capabilities:
     - capabilities/triage.yaml
     - capabilities/review.yaml
     - capabilities/fix.yaml
     - capabilities/record.yaml
+    - capabilities/nightly-check.yaml
+    - capabilities/nightly-fix.yaml
+    - capabilities/nightly-review.yaml
+    - capabilities/nightly-record.yaml
+    - capabilities/release-prepare.yaml
+    - capabilities/release-fix.yaml
+    - capabilities/release-review.yaml
+    - capabilities/release-record.yaml
     - capabilities/implement-api.yaml
     - capabilities/implement-auth.yaml
     - capabilities/implement-cross.yaml
@@ -72,3 +116,5 @@ spec:
     - capabilities/implement-web.yaml
   sources:
     - sources/issue-fix-hook.yaml
+    - sources/nightly-cron.yaml
+    - sources/release-hook.yaml

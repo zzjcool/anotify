@@ -1,0 +1,32 @@
+apiVersion: anotify/v1
+kind: Source
+
+metadata:
+  name: '{{values.project}}-nightly-cron'
+  displayName: '{{values.project}} 每晚防腐'
+
+spec:
+  kind: cron
+  enabled: true
+  config:
+    expr: '{{values.nightlyCronExpr}}'
+    tz: '{{values.nightlyCronTz}}'
+    payload:
+      branch: '{{values.nightlyBranch}}'
+    payloadSchema:
+      type: object
+      required: [branch]
+      properties:
+        branch:
+          type: string
+          description: 要跑全量测试的分支
+    sample:
+      branch: develop
+  targets:
+    - capability: '{{values.project}}-nightly-check'
+      params:
+        repo: '{{values.repo}}'
+        branch: $(payload.branch)
+      concurrency:
+        key: 'nightly-$(payload.branch)'
+        policy: skip
