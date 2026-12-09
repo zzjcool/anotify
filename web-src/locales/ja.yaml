@@ -1637,7 +1637,7 @@ nodes:
   subtitle: 'ノードは能力の実行方法を知っており、ハブは「何をするか」だけを伝えます。'
   refresh: 更新
   loading: ノードを読み込み中…
-  empty: "このネームスペースにはまだノードがありません。下の手順で最初の 1 台を登録してください。"
+  empty: "このネームスペースにはまだノードがありません。最初の 1 台を登録してください。"
   count: '{online}/{total} オンライン'
   never: なし
   last_seen: ハートビート
@@ -2653,8 +2653,9 @@ node:
 
 ui:
   nav:
-    group_workspace: ワークスペース
-    group_resources: リソース
+    group_observe: 観察
+    group_resources: 実行リソース
+    group_credentials: 認証情報とドキュメント
   sidebar:
     collapse: サイドバーを折りたたむ
     expand: サイドバーを展開
@@ -3054,6 +3055,7 @@ site:
     path_label: アクセスしたアドレス
     home: 概要に戻る
     docs: 連携ドキュメントを開く
+    entries: よく使うページ
 orphans:
   title: 滞留中のタスク
   subtitle: 期間内に pending のまま滞留しているタスクと、着地できないノード側の理由。
