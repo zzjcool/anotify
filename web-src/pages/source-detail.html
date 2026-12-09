@@ -1,8 +1,5 @@
 {{define "title"}}{{t "source_detail.title"}}{{end}}
-{{define "graph-libs"}}
-<script defer src="/flograph.js"></script>
-<script defer src="/graphs.js"></script>
-{{end}}
+{{define "graph-libs"}}{{template "graph-libs-scripts" .}}{{end}}
 {{define "style"}}
 <style>
 /* 源只读详情页（source-detail.html?namespace=<ns>&name=<source>）专有样式。

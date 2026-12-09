@@ -13,14 +13,14 @@ import { runsAsMain } from "./lib/direct-run.mjs";
  *   才跳登录页的去抖（`loginRedirecting`，并发 401 重复写 `location.href` 会让浏览器反复
  *   取消/重启同一个导航 = `net::ERR_ABORTED`）、`Status{message,reason,code,details}` 拆解、
  *   `X-Request-Id` 落成 `err.requestId`（#378/#806）、204/205 与空体、非 JSON 体。
- *   可页面里仍保留着各自的 `fetch(`，其中 keys / security / admin 还自建了 `fetchApi` /
- *   `fetchApiResult` 包装：服务端的「名字只能包含小写字母」被压成 `HTTP 400`，同一份 500
- *   在两页给两种文案（一个有 requestId 可复制、一个没有），release 页的 401 绕过去抖。
- *   这类漂移没有运行期报错 —— 两条路各自 200/400，只有用户看到的文案不同，只能在静态面上锁死。
+ *   可页面里仍保留着各自的 `fetch(`，keys / security / admin 还自建了 `fetchApi` /
+ *   `fetchApiResult` 包装：同一份 500 在两页给两种文案（一个有 requestId 可复制、一个没有），
+ *   release 页的 401 绕过去抖 —— 没有运行期报错，只能在静态面上锁死。
  * 判据（复用 check-config-writes 的扫描器，不另造一份）
- *   ① 扫描面：`web-src/pages/*.html` 的内联 `<script>` 块，加上这些页面用 `<script src>`
- *      引的本地脚本（`/x.js` → `web/x.js`；`/vendor/` 与 `partials.js` 不在面内 —— 前者是
- *      第三方，后者就是传输实现本身，单独查）。注释与字符串内容在代码视图里已被抹空 ——
+ *   ① 扫描面：`web-src/pages/*.html` + `web-src/layouts/*.html` 的内联 `<script>` 块，加上
+ *      它们用 `<script src>` 引的本地脚本（`/x.js` → `web/x.js`；`/vendor/` 与 `partials.js`
+ *      不在面内 —— 前者第三方，后者就是传输实现本身；布局的 `{{.Lang}}` 占位符跳过）。
+ *      注释与字符串内容在代码视图里已被抹空 ——
  *      `// fetch(url)`、`"fetch(url)"` 不算调用，模板字符串 `${…}` 里的表达式仍参与判据。
  *   ② 违规形态：代码视图里任何 `fetch(` 调用点，含 `window.fetch(` / `self.fetch(` / `x.fetch(`
  *      —— 成员形态同样是绕过 `A.api` 的直接传输；`prefetch(` / `myFetch(` / `fetchApi(` 不判。
@@ -227,6 +227,21 @@ async function main() {
 		counts.skipped += r.stats.skipped;
 		counts.apiCalls += r.stats.apiCalls;
 		for (const s of r.stats.srcs) srcs.add(s);
+	}
+
+	const layoutDir = path.join(src, "layouts");
+	let layoutNames = [];
+	try {
+		layoutNames = await fs.readdir(layoutDir);
+	} catch {
+		layoutNames = [];
+	}
+	for (const n of layoutNames.filter((x) => x.endsWith(".html")).sort()) {
+		const full = path.join(layoutDir, n);
+		const r = scanPageHtml(labelOf(src, full), await fs.readFile(full, "utf8"));
+		violations.push(...r.violations);
+		errors.push(...r.errors);
+		for (const s of r.stats.srcs) if (!s.includes("{{")) srcs.add(s);
 	}
 
 	counts.scriptSrc = srcs.size;

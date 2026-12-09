@@ -92,7 +92,7 @@
 	--info-soft: var(--accent-soft); /* info 的浅底 = 品牌浅底（两族共用） */
 
 	/* ── 执行状态九态（图表 / 瀑布条 / 状态点唯一来源）──
-	 * graphs.js 与 traceview.js 都用这组变量取色，不要出现第三套色板。 */
+	 * graphs.js 与 flograph.js 都用这组变量取色，不要出现第三套色板。 */
 	--st-pending: #71717a;
 	--st-assigned: #3b82f6;
 	--st-acked: #06b6d4;

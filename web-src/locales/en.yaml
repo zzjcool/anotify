@@ -1221,16 +1221,7 @@ events:
     empty: No events match the current filters.
   chain:
     title: Task chain
-    empty: No tasks under this trace (it may have been pruned at the first step).
     no_root: Root task not found (the trace may be incomplete).
-    out_end: End reached
-  wf:
-    waterfall: Waterfall
-    tree: Tree
-    not_started: Not started yet
-    running: running
-    graph: Graph
-    nolib: Graph library failed to load.
   group:
     other: Uncategorized
     count: '{n} events'
