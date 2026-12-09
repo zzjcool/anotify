@@ -930,7 +930,7 @@ func readLog(path string) ([]byte, bool, error) {
 // 子目录会让 work/ 与 results/ 各留下永不消失的空父目录）。返回被删除的系统路径
 // （诊断用，不含这些父目录）。读不懂的 meta、越界路径、符号链接、名字不是 <hex> 的目录
 // （不是本节点建的）一律跳过并计入错误。
-// 结果根的 attempt 目录条数也受 MaxAttempts 封顶（≤0 = 不封顶）：超出的按最旧优先删，TTL=0 的不动。
+// 结果根的 attempt 目录条数也受 MaxAttempts 封顶（≤0 = 不封顶）：配额只数可回收的那些，超出的按最旧优先删。
 func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []error) {
 	var removed []string
 	var errs []error
@@ -966,16 +966,17 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 				errs = append(errs, &MetaIssue{Dir: dir, Err: err})
 				continue
 			}
-			a := attemptDir{dir: dir, rec: rec}
-			expired, paths, oneErrs := s.collectExpired(now, active, a)
+			a := newAttemptDir(dir, rec)
+			attempted, paths, oneErrs := s.collectExpired(now, active, a)
 			removed = append(removed, paths...)
 			errs = append(errs, oneErrs...)
-			if !expired {
-				kept = append(kept, a)
+			if attempted {
+				continue
 			}
+			kept = append(kept, a)
 		}
 	}
-	overCap, capErrs := s.collectOverCap(active, kept)
+	overCap, capErrs := s.collectOverCap(now, active, kept)
 	removed = append(removed, overCap...)
 	errs = append(errs, capErrs...)
 	errs = append(errs, pruneEmptyDirs(s.Root, now)...)
@@ -984,55 +985,73 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 }
 
 type attemptDir struct {
-	dir string
-	rec Record
+	dir             string
+	taskID          string
+	attempt         int
+	systemWorkDir   string
+	ttl             int
+	reference       time.Time
+	ackOwed         bool
+	resultOwedUntil time.Time
 }
 
-func (a attemptDir) reference() time.Time {
-	if !a.rec.FinishedAt.IsZero() {
-		return a.rec.FinishedAt
+func newAttemptDir(dir string, rec Record) attemptDir {
+	a := attemptDir{
+		dir:           dir,
+		taskID:        rec.TaskID,
+		attempt:       rec.Attempt,
+		systemWorkDir: rec.SystemWorkDir,
+		ttl:           rec.TTL,
+		reference:     rec.CreatedAt,
+		ackOwed:       needsAckDelivery(rec),
 	}
-	return a.rec.CreatedAt
+	if !rec.FinishedAt.IsZero() {
+		a.reference = rec.FinishedAt
+	}
+	if needsResultDelivery(rec) {
+		a.resultOwedUntil = a.reference.Add(DefaultResultOwedMaxAge)
+	}
+	return a
 }
 
-func (a attemptDir) pinned(active map[string]bool) bool {
-	return active[a.rec.TaskID] || a.rec.TTL <= 0 || needsAckDelivery(a.rec) || needsResultDelivery(a.rec)
+func (a attemptDir) ttlBounded() bool { return a.ttl > 0 }
+
+func (a attemptDir) expired(now time.Time) bool {
+	return a.ttlBounded() && !now.Before(a.reference.Add(time.Duration(a.ttl)*time.Second))
+}
+
+func (a attemptDir) pinned(now time.Time, active map[string]bool) bool {
+	if active[a.taskID] || a.ackOwed {
+		return true
+	}
+	return !a.resultOwedUntil.IsZero() && now.Before(a.resultOwedUntil)
 }
 
 func (s *Store) collectExpired(now time.Time, active map[string]bool, a attemptDir) (bool, []string, []error) {
-	if active[a.rec.TaskID] {
+	if a.pinned(now, active) {
 		return false, nil, nil
 	}
-	if needsAckDelivery(a.rec) {
-		return false, nil, nil
-	}
-	reference := a.reference()
-	if needsResultDelivery(a.rec) {
-		if now.Before(reference.Add(DefaultResultOwedMaxAge)) {
-			return false, nil, nil
-		}
-		if err := s.DiscardResultOwed(a.rec.TaskID, a.rec.Attempt, ""); err != nil {
-			return false, nil, []error{fmt.Errorf("resultstore: 撤销 %s 的过期结果欠账: %w", a.dir, err)}
+	if !a.resultOwedUntil.IsZero() {
+		if err := s.DiscardResultOwed(a.taskID, a.attempt, ""); err != nil {
+			return true, nil, []error{fmt.Errorf("resultstore: 撤销 %s 的过期结果欠账: %w", a.dir, err)}
 		}
 	}
-	if a.rec.TTL <= 0 {
+	if !a.expired(now) {
 		return false, nil, nil
 	}
-	if now.Before(reference.Add(time.Duration(a.rec.TTL) * time.Second)) {
-		return false, nil, nil
-	}
-	return s.removeAttempt(a)
+	_, paths, errs := s.removeAttempt(a)
+	return true, paths, errs
 }
 
 // removeAttempt 先删系统创建的 work dir（必须在 work root 下），再删结果副本。
 func (s *Store) removeAttempt(a attemptDir) (bool, []string, []error) {
 	var removed []string
 	var errs []error
-	if a.rec.SystemWorkDir != "" {
-		if err := removeOwned(s.WorkRoot, a.rec.SystemWorkDir); err != nil {
+	if a.systemWorkDir != "" {
+		if err := removeOwned(s.WorkRoot, a.systemWorkDir); err != nil {
 			errs = append(errs, err)
 		} else {
-			removed = append(removed, a.rec.SystemWorkDir)
+			removed = append(removed, a.systemWorkDir)
 		}
 	}
 	if err := removeOwned(s.Root, a.dir); err != nil {
@@ -1041,20 +1060,26 @@ func (s *Store) removeAttempt(a attemptDir) (bool, []string, []error) {
 	return true, append(removed, a.dir), errs
 }
 
-func (s *Store) collectOverCap(active map[string]bool, kept []attemptDir) ([]string, []error) {
-	if s.MaxAttempts <= 0 || len(kept) <= s.MaxAttempts {
+func (s *Store) collectOverCap(now time.Time, active map[string]bool, kept []attemptDir) ([]string, []error) {
+	if s.MaxAttempts <= 0 {
 		return nil, nil
 	}
-	sort.SliceStable(kept, func(i, j int) bool { return kept[i].reference().Before(kept[j].reference()) })
-	over := len(kept) - s.MaxAttempts
+	candidates := make([]attemptDir, 0, len(kept))
+	for _, a := range kept {
+		if a.ttlBounded() && !a.pinned(now, active) {
+			candidates = append(candidates, a)
+		}
+	}
+	over := len(candidates) - s.MaxAttempts
+	if over <= 0 {
+		return nil, nil
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].reference.Before(candidates[j].reference) })
 	var removed []string
 	var errs []error
-	for _, a := range kept {
+	for _, a := range candidates {
 		if over <= 0 {
 			break
-		}
-		if a.pinned(active) {
-			continue
 		}
 		deleted, paths, oneErrs := s.removeAttempt(a)
 		removed = append(removed, paths...)

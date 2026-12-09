@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -221,27 +222,15 @@ func TestDefaultMaxAttemptsMatchesDocumentedCap(t *testing.T) {
 func TestCollectCapsAttemptCountOldestFirst(t *testing.T) {
 	s := newStore(t)
 	now := time.Now().UTC()
-	s.MaxAttempts = 4
+	s.MaxAttempts = 2
 	userDir := t.TempDir()
 	keepFile := filepath.Join(userDir, "important.txt")
 	if err := os.WriteFile(keepFile, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	add := func(taskID string, ttl int, finishedAt time.Time) *Attempt {
-		t.Helper()
-		rec, err := s.Begin(Record{
-			TaskID: taskID, Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
-			TTL: ttl, Phase: "succeeded", CreatedAt: finishedAt.Add(-time.Minute),
-			FinishedAt: finishedAt, Manifest: []Manifest{},
-		})
-		if err != nil {
-			t.Fatalf("Begin(%s): %v", taskID, err)
-		}
-		return rec
-	}
-	never := add("never", 0, now.Add(-70*time.Hour))
-	active := add("active", 1000*3600, now.Add(-60*time.Hour))
-	oldest := add("oldest", 1000*3600, now.Add(-50*time.Hour))
+	never := finishedAttempt(t, s, "never", 0, now.Add(-70*time.Hour))
+	active := finishedAttempt(t, s, "active", 1000*3600, now.Add(-60*time.Hour))
+	oldest := finishedAttempt(t, s, "oldest", 1000*3600, now.Add(-50*time.Hour))
 	owner, err := s.Begin(Record{
 		TaskID: "owner", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
 		TTL: 1000 * 3600, Phase: "succeeded", CreatedAt: now.Add(-41 * time.Hour), FinishedAt: now.Add(-40 * time.Hour),
@@ -254,8 +243,8 @@ func TestCollectCapsAttemptCountOldestFirst(t *testing.T) {
 	if err := os.MkdirAll(owner.Record().SystemWorkDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	middle := add("middle", 1000*3600, now.Add(-20*time.Hour))
-	newest := add("newest", 1000*3600, now.Add(-10*time.Hour))
+	middle := finishedAttempt(t, s, "middle", 1000*3600, now.Add(-20*time.Hour))
+	newest := finishedAttempt(t, s, "newest", 1000*3600, now.Add(-10*time.Hour))
 	broken, err := s.Begin(Record{
 		TaskID: "broken", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
 		TTL: 1000 * 3600, Phase: "succeeded", CreatedAt: now.Add(-2 * time.Hour), FinishedAt: now,
@@ -302,6 +291,150 @@ func TestCollectCapsAttemptCountOldestFirst(t *testing.T) {
 		if removed[i] != want[i] {
 			t.Fatalf("removed = %+v，期望 %+v", removed, want)
 		}
+	}
+}
+
+func finishedAttempt(t *testing.T, s *Store, taskID string, ttl int, finishedAt time.Time) *Attempt {
+	t.Helper()
+	att, err := s.Begin(Record{
+		TaskID: taskID, Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+		TTL: ttl, Phase: "succeeded", CreatedAt: finishedAt.Add(-time.Minute),
+		FinishedAt: finishedAt, Manifest: []Manifest{},
+	})
+	if err != nil {
+		t.Fatalf("Begin(%s): %v", taskID, err)
+	}
+	return att
+}
+
+func blockRemoval(t *testing.T, dir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("靠目录权限注入「删不掉」，root 无视 DAC；非特权的 CI 覆盖这条路径")
+	}
+	locked := filepath.Join(dir, "locked")
+	if err := os.MkdirAll(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "keep.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+}
+
+func TestCollectCapDoesNotCountPinnedAttempts(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+	s.MaxAttempts = 3
+	var pinned []*Attempt
+	for i, name := range []string{"never-a", "never-b", "never-c", "never-d", "never-e"} {
+		pinned = append(pinned, finishedAttempt(t, s, name, 0, now.Add(-time.Duration(100-i)*time.Hour)))
+	}
+	fresh := finishedAttempt(t, s, "fresh", 7*24*3600, now.Add(-time.Minute))
+
+	removed, errs := s.Collect(now, nil)
+	if len(errs) != 0 {
+		t.Fatalf("Collect: %+v", errs)
+	}
+	if len(removed) != 0 {
+		t.Fatalf("TTL=0 不占配额，可回收的只有 1 个 < 上限 3，一条都不该删：%+v", removed)
+	}
+	for _, att := range append(pinned, fresh) {
+		if _, err := os.Stat(att.Dir()); err != nil {
+			t.Fatalf("不可删的目录挤不掉正常结果：%s（err=%v）", att.Dir(), err)
+		}
+	}
+}
+
+func TestCollectCapTrimsOnlyReclaimableAttempts(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+	s.MaxAttempts = 2
+	var pinned []*Attempt
+	for i, name := range []string{"never-a", "never-b", "never-c", "never-d", "never-e"} {
+		pinned = append(pinned, finishedAttempt(t, s, name, 0, now.Add(-time.Duration(100-i)*time.Hour)))
+	}
+	var reclaimable []*Attempt
+	for i, name := range []string{"old", "older", "mid", "new"} {
+		reclaimable = append(reclaimable, finishedAttempt(t, s, name, 1000*3600, now.Add(-time.Duration(80-10*i)*time.Hour)))
+	}
+
+	removed, errs := s.Collect(now, nil)
+	if len(errs) != 0 {
+		t.Fatalf("Collect: %+v", errs)
+	}
+	want := []string{reclaimable[0].Dir(), reclaimable[1].Dir()}
+	sort.Strings(want)
+	sort.Strings(removed)
+	if len(removed) != len(want) || removed[0] != want[0] || removed[1] != want[1] {
+		t.Fatalf("只按可回收集合封顶（4 - 2），最旧两条该走：removed = %+v，期望 %+v", removed, want)
+	}
+	for _, att := range pinned {
+		if _, err := os.Stat(att.Dir()); err != nil {
+			t.Fatalf("TTL=0 的目录不占配额也不该被删：%s（err=%v）", att.Dir(), err)
+		}
+	}
+	for _, att := range reclaimable[2:] {
+		if _, err := os.Stat(att.Dir()); err != nil {
+			t.Fatalf("可回收集合回到上限 2 就该停手：%s（err=%v）", att.Dir(), err)
+		}
+	}
+}
+
+func TestCollectCapDeletionFailureDoesNotConsumeQuota(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+	s.MaxAttempts = 2
+	blocked := finishedAttempt(t, s, "blocked", 1000*3600, now.Add(-50*time.Hour))
+	middle := finishedAttempt(t, s, "middle", 1000*3600, now.Add(-30*time.Hour))
+	newest := finishedAttempt(t, s, "newest", 1000*3600, now.Add(-10*time.Hour))
+	blockRemoval(t, blocked.Dir())
+
+	removed, errs := s.Collect(now, nil)
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), blocked.Dir()) {
+		t.Fatalf("只该报一条「%s 删不掉」：%+v", blocked.Dir(), errs)
+	}
+	if _, err := os.Stat(blocked.Dir()); err != nil {
+		t.Fatalf("删不掉的目录这一轮留在原地：%v", err)
+	}
+	if _, err := os.Stat(middle.Dir()); !os.IsNotExist(err) {
+		t.Fatalf("删不掉的那条不扣配额，本轮该继续删下一条（middle）：%v", err)
+	}
+	if _, err := os.Stat(newest.Dir()); err != nil {
+		t.Fatalf("配额 2 用满后最新的必须留着：%v", err)
+	}
+	if len(removed) != 1 || removed[0] != middle.Dir() {
+		t.Fatalf("removed = %+v，期望只有 %s", removed, middle.Dir())
+	}
+}
+
+func TestCollectExpiredDeletionFailureReportedOnce(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+	s.MaxAttempts = 1
+	stuck := finishedAttempt(t, s, "stuck", 1, now.Add(-2*time.Hour))
+	expired := finishedAttempt(t, s, "expired", 1, now.Add(-2*time.Hour))
+	live := finishedAttempt(t, s, "live", 1000*3600, now.Add(-time.Hour))
+	blockRemoval(t, stuck.Dir())
+
+	removed, errs := s.Collect(now, nil)
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), stuck.Dir()) {
+		t.Fatalf("同一个删不掉的目录只该报一条（TTL 删过就不再进封顶候选）：%+v", errs)
+	}
+	if _, err := os.Stat(stuck.Dir()); err != nil {
+		t.Fatalf("删不掉的过期目录仍在：%v", err)
+	}
+	if _, err := os.Stat(expired.Dir()); !os.IsNotExist(err) {
+		t.Fatalf("过期档案照常回收：%v", err)
+	}
+	if _, err := os.Stat(live.Dir()); err != nil {
+		t.Fatalf("删不掉的那条不该挤掉配额内的活档案：%v", err)
+	}
+	if len(removed) != 1 || removed[0] != expired.Dir() {
+		t.Fatalf("removed = %+v，期望只有 %s", removed, expired.Dir())
 	}
 }
 

@@ -460,9 +460,12 @@ v4 的节点把每次执行落在 `<data-dir>/results/<hex(taskId)>/<attempt>/`
   `logs_request` / `logs_response`（`api/agent.yaml`，按 `requestId` 配对、默认 15s 超时），
   不是整份档案同步。
 - 保留：默认 7 天 + 最多 2000 个 attempt 目录（`cmd/anode/internal/resultstore` 的
-  `DefaultMaxAttempts`，超了按最旧优先回收，`resultTtlSec: 0` 的 attempt 不在封顶范围）；
-  只清系统自有的 export/staging 副本，
-  **用户 `workDir` 里的原文件不动**。
+  `DefaultMaxAttempts`，超了按最旧优先回收）。2000 是编译期常量，节点没有对应的 env /
+  `anode.yaml` / CLI 调参面（节点只读 `ANOTIFY_*` 契约变量，见 `cmd/anode/internal/execenv`）。
+  配额只数**可回收的那部分**：`resultTtlSec: 0` 的 attempt、正在执行的任务、还欠
+  `cancel.ack` / 未过送达期限的 `task.result` 都不占配额，也不受这个上限约束 ——
+  `resultTtlSec: 0` 的那类因此会无界增长，容量按它们单独估。
+  只清系统自有的 export/staging 副本，**用户 `workDir` 里的原文件不动**。
 - v3 的 `anotify-agent runs` / `show` 子命令已退役：v4 没有「在节点上用 CLI 翻执行历史」
   这条路径，排障走中枢的日志运维帧 + 节点数据目录。
 
