@@ -8745,6 +8745,45 @@ test('S1 sidebar DOM mount keeps primary nav before the same role-gated admin se
   }
 });
 
+test('S1 nav IA: observe/resources/credentials headers are disclosure buttons and only remembered groups start folded', async () => {
+  for (const remembered of ['', 'observe', 'observe,credentials', 'resources,credentials']) {
+    const run = loadAnotify({ storage: remembered ? { 'anotify-nav-groups': remembered } : {} });
+    const doc = run.sandbox.document, ids = new Map(), timers = [];
+    doc.createElement = tag => {
+      const n = fakeNode(tag), set = n.setAttribute;
+      n.setAttribute = (k, v) => { set(k, v); if (k === 'id') ids.set(String(v), n); if (k === 'class') n.className = String(v); };
+      return n;
+    };
+    doc.createElementNS = (_, tag) => doc.createElement(tag);
+    const main = doc.createElement('main'); main.setAttribute('id', 'page-main'); doc.body.append(main);
+    doc.getElementById = id => ids.get(id) || null;
+    run.sandbox.addEventListener = () => {}; run.sandbox.removeEventListener = () => {};
+    run.sandbox.IntersectionObserver = class { observe() {} disconnect() {} };
+    run.sandbox.setInterval = fn => { const id = setInterval(fn, 100000); timers.push(id); return id; };
+    try {
+      run.A.mountLayout({ active: 'namespaces' });
+      const nav = b2Find(ids.get('sidebar'), n => n.tagName === 'NAV')[0];
+      assert.ok(nav, 'primary nav mounted');
+      const foldedSet = new Set(remembered.split(',').filter(Boolean));
+      const groups = nav.children;
+      const buttons = groups.map(g => g.children[0]);
+      assert.deepEqual(buttons.map(b => b.getAttribute('data-nav-group')), ['observe', 'resources', 'credentials'], 'groups follow the IA order');
+      assert.ok(buttons.every(b => b.tagName === 'BUTTON' && b.className.split(/\s+/).includes('side-label')), 'every group header is a button wearing .side-label');
+      assert.deepEqual(buttons.map(b => b.getAttribute('aria-expanded')), ['observe', 'resources', 'credentials'].map(k => foldedSet.has(k) ? 'false' : 'true'), 'aria-expanded replays the remembered state');
+      const groupLinks = groups.map(g => g.children.filter(n => n.tagName === 'A'));
+      const links = b2Find(nav, n => n.tagName === 'A' && n.className.split(/\s+/).includes('side-link'));
+      assert.equal(links.length, 11, 'all eleven pages keep a sidebar link');
+      const hidden = links.filter(a => a.className.split(/\s+/).includes('hidden'));
+      const rememberedHidden = buttons.reduce((sum, b, i) => sum + (foldedSet.has(b.getAttribute('data-nav-group')) ? groupLinks[i].length : 0), 0);
+      assert.equal(hidden.length, rememberedHidden, 'only remembered folded groups hide their links');
+      assert.deepEqual(groupLinks.map(l => l.length), [3, 5, 3], 'observe 3 / execution resources 5 / credentials and account 3');
+      assert.equal(groupLinks[1].slice(-1)[0].getAttribute('href'), 'namespaces.html', 'namespace management stays in the execution resources group');
+      assert.deepEqual(links.map(a => a.children.length), Array.from({ length: 11 }, () => 2), 'every link stays icon then label, nothing appended after the label');
+      assert.ok(links.every(a => (a.getAttribute('data-label') || '').length > 0), 'collapsed-tip fallback carries a label for every link');
+    } finally { for (const id of timers) clearInterval(id); }
+  }
+});
+
 test('S1 namespace switcher marks only DTO text leaves, not loading or empty UI, in four languages', async () => {
   for (const lang of ['zh-CN', 'en', 'ja', 'es']) for (const populated of [true, false]) {
     let resolveNamespaces;

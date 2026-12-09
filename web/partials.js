@@ -149,10 +149,16 @@
 		],
 	};
 
+	const NAV_CARET = {
+		open: ["M6 9l6 6 6-6"],
+		folded: ["M9 6l6 6-6 6"],
+	};
+
 	const NAV = [
 		{
-			groupLabelKey: "ui.nav.group_workspace",
-			groupFallback: "工作台",
+			key: "observe",
+			groupLabelKey: "ui.nav.group_observe",
+			groupFallback: "观察",
 			items: [
 				{
 					id: "overview",
@@ -175,6 +181,13 @@
 					href: "orphans.html",
 					icon: "orphans",
 				},
+			],
+		},
+		{
+			key: "resources",
+			groupLabelKey: "ui.nav.group_resources",
+			groupFallback: "执行资源",
+			items: [
 				{
 					id: "sources",
 					labelKey: "common.nav.sources",
@@ -215,8 +228,9 @@
 			],
 		},
 		{
-			groupLabelKey: "ui.nav.group_resources",
-			groupFallback: "资源",
+			key: "credentials",
+			groupLabelKey: "ui.nav.group_credentials",
+			groupFallback: "凭据与文档",
 			items: [
 				{
 					id: "keys",
@@ -228,16 +242,10 @@
 				{
 					id: "api",
 					labelKey: "common.nav.api",
-					fallback: "API 文档",
+					fallback: "接入文档",
 					href: "docs.html",
 					icon: "api",
 				},
-			],
-		},
-		{
-			groupLabelKey: "common.nav.account",
-			groupFallback: "账户",
-			items: [
 				{
 					id: "security",
 					labelKey: "common.nav.security",
@@ -433,6 +441,7 @@
 
 	/* ---------- 侧栏：折叠（桌面）/ 抽屉（移动） ---------- */
 	const SIDEBAR_KEY = "anotify-sidebar"; // "collapsed" | "expanded"
+	const NAV_GROUPS_KEY = "anotify-nav-groups";
 
 	function readSidebarCollapsed() {
 		try {
@@ -440,6 +449,22 @@
 		} catch (e) {
 			return false; /* 默认展开 */
 		}
+	}
+
+	function readFoldedNavGroups() {
+		try {
+			return new Set(
+				(localStorage.getItem(NAV_GROUPS_KEY) || "").split(",").filter(Boolean),
+			);
+		} catch (e) {
+			return new Set();
+		}
+	}
+
+	function writeFoldedNavGroups(folded) {
+		try {
+			localStorage.setItem(NAV_GROUPS_KEY, Array.from(folded).join(","));
+		} catch (e) {}
 	}
 
 	/* 移动抽屉的对话语义：只在「抽屉态」挂 dialog 角色（D1/D3）。
@@ -1567,22 +1592,43 @@
 			id: "admin-nav-section",
 			/* 初始 hidden（member 用户保持隐藏，e2e 断言 classList 含 hidden）；
 			   超管由 loadMe 去 hidden 并注入 .side-label + a.side-link[admin.html]。
-			   它在 <nav> 之外：e2e 的 `#sidebar nav .side-label` 只该看到两个分组标签，
+			   它在 <nav> 之外：e2e 的 `#sidebar nav .side-label` 只该看到 nav 自己的分组标签，
 			   但它和 nav 同属 .app-nav-scroll（#578）：分开放时只有 nav 能收缩/滚动。
 			   **不加 px-\***：这一组和 nav 里的 .side-group 必须同基线，多一层 12px
 			   内边距会让「管理」标题和「管理后台」文字整体右移（用户反馈的对齐问题）。 */
 			class: "hidden side-group",
 		});
 		const nav = el("nav", { class: "app-nav" });
+		const foldedGroups = readFoldedNavGroups();
 		for (const group of NAV) {
 			const g = el("div", { class: "side-group" });
-			if (group.groupLabelKey)
-				g.append(
-					el("div", {
-						class: "side-label",
-						text: t(group.groupLabelKey, group.groupFallback),
-					}),
+			const links = [];
+			let folded = foldedGroups.has(group.key);
+			let toggle = null;
+			let caret = null;
+			if (group.groupLabelKey) {
+				const groupLabel = t(group.groupLabelKey, group.groupFallback);
+				caret = icon(
+					folded ? NAV_CARET.folded : NAV_CARET.open,
+					"h-3.5 w-3.5",
 				);
+				toggle = el(
+					"button",
+					{
+						type: "button",
+						class: "side-label",
+						"data-nav-group": group.key,
+						"aria-expanded": folded ? "false" : "true",
+					},
+					el(
+						"span",
+						{ class: "flex w-full items-center justify-between" },
+						el("span", { text: groupLabel }),
+						caret,
+					),
+				);
+				g.append(toggle);
+			}
 			for (const item of group.items) {
 				const isActive = item.id === o.active;
 				const label = t(item.labelKey, item.fallback);
@@ -1599,8 +1645,26 @@
 				/* 顺序不能改：图标 → 标签文本。e2e 取 a.lastChild.nodeType === 3 当 label
 				   （frontend.mjs:1813），后面再 append 任何元素都会把 label 挤掉。 */
 				a.append(icon(ICONS[item.icon]), label);
+				if (folded) a.classList.add("hidden");
 				g.append(a);
+				links.push(a);
 			}
+			if (toggle)
+				toggle.addEventListener("click", () => {
+					folded = !folded;
+					toggle.setAttribute("aria-expanded", folded ? "false" : "true");
+					const next = icon(
+						folded ? NAV_CARET.folded : NAV_CARET.open,
+						"h-3.5 w-3.5",
+					);
+					caret.replaceWith(next);
+					caret = next;
+					for (const a of links) a.classList.toggle("hidden", folded);
+					const saved = readFoldedNavGroups();
+					if (folded) saved.add(group.key);
+					else saved.delete(group.key);
+					writeFoldedNavGroups(saved);
+				});
 			nav.append(g);
 		}
 

@@ -1641,7 +1641,7 @@ nodes:
   subtitle: '节点自己知道怎么跑某个能力，中枢只告诉它"做什么"。'
   refresh: 刷新
   loading: 正在加载节点…
-  empty: "这个命名空间里还没有节点。按下面的步骤注册第一台，它上线后才会接活。"
+  empty: "这个命名空间里还没有节点。注册第一台，它上线后才会接活。"
   count: '{online}/{total} 在线'
   never: 从未
   last_seen: 心跳
@@ -2657,8 +2657,9 @@ node:
 
 ui:
   nav:
-    group_workspace: 工作台
-    group_resources: 资源
+    group_observe: 观察
+    group_resources: 执行资源
+    group_credentials: 凭据与文档
   sidebar:
     collapse: 收起侧栏
     expand: 展开侧栏
@@ -3058,6 +3059,7 @@ site:
     path_label: 你访问的地址
     home: 回到总览
     docs: 打开接入文档
+    entries: 常用入口
 orphans:
   title: 卡住的任务
   subtitle: 窗口内停在待执行的任务，以及它们落不了地的节点级原因。

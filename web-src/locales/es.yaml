@@ -1640,7 +1640,7 @@ nodes:
   subtitle: 'Un nodo sabe cómo ejecutar una capacidad; el hub solo le dice qué hacer.'
   refresh: Actualizar
   loading: Cargando nodos…
-  empty: "Todavía no hay nodos en este espacio de nombres. Registra el primero con los pasos de abajo."
+  empty: "Todavía no hay nodos en este espacio de nombres. Registra el primero."
   count: '{online}/{total} en línea'
   never: Nunca
   last_seen: Latido
@@ -2656,8 +2656,9 @@ node:
 
 ui:
   nav:
-    group_workspace: Espacio de trabajo
-    group_resources: Recursos
+    group_observe: Monitoreo
+    group_resources: Recursos de ejecución
+    group_credentials: Credenciales y documentación
   sidebar:
     collapse: Contraer barra lateral
     expand: Expandir barra lateral
@@ -3057,6 +3058,7 @@ site:
     path_label: Dirección
     home: Volver al resumen
     docs: Abrir la documentación de integración
+    entries: Páginas frecuentes
 orphans:
   title: Tareas atascadas
   subtitle: Tareas que siguen pendientes en la ventana, con el motivo a nivel de nodo que impide ejecutarlas.

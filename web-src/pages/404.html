@@ -12,6 +12,18 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .nf-entries {
+    width: 100%;
+    margin-top: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  .nf-entries-label {
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
 </style>
 {{end}}
 {{define "content"}}
@@ -45,6 +57,28 @@
       <a class="btn btn-ghost" href="{{.LangPrefix}}/docs.html"
         >{{t "site.notfound.docs"}}</a
       >
+    </div>
+    <div class="nf-entries">
+      <p class="nf-entries-label">{{t "site.notfound.entries"}}</p>
+      <div class="empty-actions">
+        <a class="btn btn-ghost btn-sm" href="{{.LangPrefix}}/events.html"
+          >{{t "common.nav.events"}}</a
+        >
+        <a class="btn btn-ghost btn-sm" href="{{.LangPrefix}}/sources.html"
+          >{{t "common.nav.sources"}}</a
+        >
+        <a
+          class="btn btn-ghost btn-sm"
+          href="{{.LangPrefix}}/capabilities.html"
+          >{{t "common.nav.capabilities"}}</a
+        >
+        <a class="btn btn-ghost btn-sm" href="{{.LangPrefix}}/nodes.html"
+          >{{t "common.nav.nodes"}}</a
+        >
+        <a class="btn btn-ghost btn-sm" href="{{.LangPrefix}}/orphans.html"
+          >{{t "common.nav.orphans"}}</a
+        >
+      </div>
     </div>
   </div>
 </div>
