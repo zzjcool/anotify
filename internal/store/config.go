@@ -382,7 +382,7 @@ func decodeStringList(raw string) ([]string, error) {
 // 没有行时 ResourceVersion = 1：单行表（id 恒为 1）语义上已存在，首次 PUT 必须能带一个
 // 合法前置条件（缺失 = 400），所以默认值也给出可用令牌。
 //
-// 只读路径**不**开事务（形状与理由照 `nodeEligibility`，见 node.go）：`_txlock=immediate`
+// 只读路径**不**开事务（形状与理由照 `nodeEligibility`，见 node_eligibility.go）：`_txlock=immediate`
 // （store.go:104）作用于该 DSN 上**每一条**连接 —— 一条 SELECT 包了 `BeginTx` 也会开局抢写
 // 锁、排到写者后面，等满 busy_timeout(5000ms) 报 `database is locked`。而这条读在 **ingest
 // 热路径**上（`source.Service.eventWindow`，internal/source/source.go:363）：一次锁等待就是

@@ -91,7 +91,7 @@ async function defineCap(name, opts = {}) {
 }
 
 // deployToNode 走真实人工部署（POST …/deploy）→ 节点回执 applied → 行收敛。
-// v4 的候选判定要求 `state=applied`，pending 不算候选（store/node.go 的注释）。
+// v4 的候选判定要求 `state=applied`，pending 不算候选（同一结论见 internal/ws/hub.go#Hub.Deploy）。
 async function deployToNode(capName) {
 	const res = await H.req(server.base, V.P.capabilityDeploy(NS, capName), {
 		session,
