@@ -1363,7 +1363,7 @@
 		 */
 		function computeGeo(inset, vertical) {
 			if (vertical) return computeGeoVertical(inset);
-			const nm = isNarrow() ? SILK_CFG.mobile : SILK_CFG;
+			const nm = SILK_CFG;
 			const P = nm.PAD;
 			let W = nm.W;
 			const H = nm.H;
@@ -1371,20 +1371,6 @@
 			const GY = nm.GY;
 			let TRIGW = nm.TRIGW;
 			const TOP = inset;
-			/* 窄档按容器实宽收窄：手机 342px 装 6 个横排节点，固定 148px 宽的卡
-			 * 排出来 874px，fit 只能缩到 0.29 —— 字读不出、下面空一大片、还提示
-			 * 「可横向拖动」。收窄到 MINW 仍装不下才退回横向滚动。 */
-			if (isNarrow()) {
-				const cols = G.maxDepth + 1;
-				const avail = layoutWidth() - P * 2;
-				const trigW = trigger ? nm.TRIGW + GX : 0;
-				const fitW = Math.floor((avail - trigW - (cols - 1) * GX) / cols);
-				if (fitW < W) {
-					const k = Math.max(nm.MINW, fitW) / W;
-					W = Math.max(nm.MINW, fitW);
-					TRIGW = Math.round(nm.TRIGW * k);
-				}
-			}
 			// 触发器列只在**真有触发器节点**时占位。
 			// 无底图的链路（首页只画执行链、或源已被删）里没有 __trigger__ 节点，
 			// 无条件留 198+92px 会让整张图整体右移，左边空出一大片空白 —— 看上去
@@ -1485,9 +1471,7 @@
 				maxBottom = Math.max(maxBottom, n.y + n.h);
 			}
 			if (trigger) maxBottom = Math.max(maxBottom, trigger.y + trigger.h);
-			const contentH =
-				Math.max(maxBottom, TOP + H) +
-				(isNarrow() ? 44 : 14); /* 窄档底部 30px 给「← 可横向拖动 →」，别压在卡片上 */
+			const contentH = Math.max(maxBottom, TOP + H) + 14;
 			return {
 				vertical: false,
 				P: P,
@@ -1710,13 +1694,6 @@
 			 * **页面**滚动，卡内不再套一层纵向滚动（嵌套滚动会吃掉滚轮/手势，
 			 * 也让“这是一张图”变成“一个滚动框”）。全屏态例外：那里本来就该
 			 * 用内部滚动看超大图（没有页面可滚）。 */
-			/* 窄档横向（用户裁决：手机上也要横向）：舞台只包住内容，
-			 * 下面不留一大片空白 —— 一张 58px 高的卡片配 327px 的舞台，
-			 * 看起来像"图没加载完"。 */
-			if (isNarrow() && !container.classList.contains("is-fullscreen")) {
-				if (cur !== need + "px") container.style.setProperty("--silk-h", need + "px");
-				return;
-			}
 			if (geo.vertical && !container.classList.contains("is-fullscreen")) {
 				if (cur !== need + "px") container.style.setProperty("--silk-h", need + "px");
 				return;
@@ -1880,29 +1857,23 @@
 			 *   横向 = 顶部弧要占的 TOP（有回边先给 88，没有 34）；
 			 *   纵向 = 侧弧要占的侧边内距（无回边就是基础内边距）。
 			 * 路由完再按“真的占了几道”收敛，最多迭代 3 次。 */
-			const narrowHz = isNarrow();
 			let inset = vertical
 				? SILK_CFG.mobile.SIDE
 				: edgeItems.some((e) => e.loopback)
-					? (narrowHz ? 62 : 88)
-					: (narrowHz ? 26 : 34);
+					? 88
+					: 34;
 			let routes = null;
 			for (let iter = 0; iter < 3; iter++) {
 				geo = computeGeo(inset, vertical);
 				const res = routeAll(geo);
 				routes = res.routes;
-				/* 窄档（手机横向）把回边跑道的进深压紧：卡片只有 58 高，
-				 * 桌面那套 88 + 20/道 会顶出 190px 的空白，卡片被挤到画面最下沿。
-				 * 62 + 14/道 + 上限 104 —— 弧仍分得开，但不喧宾夺主。 */
 				const next = vertical
 					? res.lanes === 0
 						? SILK_CFG.mobile.SIDE
 						: SILK_CFG.mobile.SIDE + res.lanes * SILK_CFG.mobile.LANE
-					: narrowHz
-						? Math.min(104, res.lanes === 0 ? 26 : 62 + (res.lanes - 1) * 14)
-						: res.lanes === 0
-							? 34
-							: 88 + (res.lanes - 1) * 20;
+					: res.lanes === 0
+						? 34
+						: 88 + (res.lanes - 1) * 20;
 				if (next === inset) break;
 				inset = next;
 			}
@@ -2226,7 +2197,7 @@
 			const target = box || { w: geo.contentW, h: geo.contentH };
 			/* 留白跟布局档位走：硬编码 48 在桌面 1110px 上只是 9%，在手机 348px
 			 * 容器上两侧共 96px（28% 的宽度）—— 图永远铺不满，右边空一截。 */
-			const pad = isNarrow() ? SILK_CFG.mobile.PAD : 34;
+			const pad = 34;
 			const sw = (view.width - pad * 2) / target.w;
 			const sh = (view.height - pad * 2) / target.h;
 			/* 内容远高于视口时只按宽度 fit：按高度算 zoom 会压到 0.41、字读不出。 */
