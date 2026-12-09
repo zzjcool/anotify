@@ -51,7 +51,14 @@
 (() => {
   const A = Anotify, $ = id => document.getElementById(id);
   const t = (key, fallback) => A.t("orphans." + key, fallback);
-  A.mountLayout({ active: "orphans", title: t("title"), subtitle: t("subtitle") });
+  const ALL_NS = (() => {
+    try {
+      return (new URLSearchParams(location.search).get("namespace") || "").trim() === "*";
+    } catch (e) {
+      return false;
+    }
+  })();
+  A.mountLayout({ active: "orphans", title: t("title"), subtitle: t("subtitle"), scopeAll: ALL_NS, scopeAllActive: ALL_NS });
   const make = (tag, cls, text) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -143,7 +150,7 @@
       }
       return;
     }
-    const scope = A.readScope().namespace;
+    const scope = ALL_NS ? "*" : A.readScope().namespace;
     const age = $("orp-age").value;
     refresh.disabled = true;
     refresh.setAttribute("aria-busy", "true");

@@ -1814,7 +1814,7 @@
         card.title = t("index.kpi.failed_none", "没有失败任务");
         return;
       }
-      card.setAttribute("href", "orphans.html");
+      card.setAttribute("href", ALL ? "orphans.html?namespace=*" : "orphans.html");
       card.removeAttribute("aria-disabled");
       card.classList.add("card-hover");
       card.removeAttribute("title");
