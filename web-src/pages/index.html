@@ -1121,14 +1121,7 @@
   </div>
 </div>
 
-{{end}} {{define "graph-libs"}}
-    <!-- 图渲染四件套里的**两个**：首页只画一条已执行的任务链（silk 舞台），
-         不画“源 → 能力”的配置底图，所以不需要 dagre（全局 dagre 只有老渲染路径
-         才用，而链路图钉死走 silk）也不需要 traceview.js 的三视图切换。
-         顺序仍然是 Flograph 在前：graphs.js 挂载时会用 window.FlowGraph。 -->
-    <script defer src="/flograph.js"></script>
-    <script defer src="/graphs.js"></script>
-{{end}} {{define "script"}}
+{{end}} {{define "graph-libs"}}{{template "graph-libs-scripts" .}}{{end}} {{define "script"}}
 <script src="/vendor/marked.min.js" defer></script>
 
 <script>

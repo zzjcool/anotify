@@ -37,7 +37,7 @@
  *     扇出依然合法：一个任务 emit 两次就是两个子任务，它们的 `parentTaskId`
  *     都指向同一个父任务。因此一条 trace 的数据形状是**森林/树**，不是单链。
  *
- * 依赖：vendor/dagre.min.js + web/flograph.js（全局 FlowGraph）
+ * 依赖：web/flograph.js（全局 FlowGraph）
  */
 (function () {
 	"use strict";
@@ -156,28 +156,19 @@
 	/**
 	 * 把节点和边交给 FlowGraph；顺便挂 _graph 引用方便调试与测试。
 	 *
-	 * 宿主**必须已经在文档里**：FlowGraph 靠 offsetWidth/offsetHeight 测量
-	 * 节点尺寸喂给 dagre，脱离文档的元素量出来是 0（或一个极小的默认值），
-	 * 布局会算成一团、节点全叠在一起。这里显式检查，把"看不见的布局错误"
-	 * 变成一眼能看出的异常。
+	 * 宿主**必须已经在文档里**：silk 舞台靠容器实测宽高决定列数与是否纵向，
+	 * 脱离文档的元素量出来是 0，布局会算成一团。这里显式检查，把"看不见的
+	 * 布局错误"变成一眼能看出的异常。
 	 */
-	function render(host, spec, renderOpts) {
+	function render(host, spec) {
 		if (!host || !host.isConnected) {
 			throw new Error(
 				"AnotifyGraphs: 宿主元素必须先插入文档再调 mount()" +
-					"（脱离文档时 offsetWidth 为 0，dagre 会布局出重叠的图）",
+					"（脱离文档时容器宽高为 0，silk 会排出一张看不见的图）",
 			);
 		}
 		refreshStatusColors();
-		// silk 是**纯渲染开关**，不是图的一部分。
-		// 为什么不写进 spec：trace 页与源详情页的 spec 必须逐字段相等
-		// （e2e 的 checkSharedTopology 直接比对两页的 _graphSpec）。把
-		// "这一页用哪种皮肤"塞进 spec，等价于把一个纯视觉选择伪装成
-		// 拓扑事实 —— 两页 spec 立刻不等，而它们描述的数据其实一模一样。
-		// 所以开关只走 mount 的 options，_graphSpec 永远是原始 spec。
-		const opts = renderOpts || {};
-		const mountSpec = opts.silk ? Object.assign({}, spec, { silk: true }) : spec;
-		const graph = window.FlowGraph.mount(host, mountSpec);
+		const graph = window.FlowGraph.mount(host, spec);
 		host._graph = graph;
 		host._graphSpec = spec;
 		graphHosts.add(host);
@@ -555,10 +546,8 @@
 	// 2.4s，对比视图时会一直看到一片灰，反而是干扰。
 	let enterAnimated = false;
 
-	function renderFlow(host, spec, silk) {
+	function renderFlow(host, spec) {
 		const t = spec.t;
-		const nodeCount = (spec.nodes || []).length;
-		const longChain = nodeCount > 7;
 		return render(host, {
 			nodes: spec.nodes,
 			edges: spec.edges,
@@ -579,11 +568,7 @@
 			// preview = 配置预览（源详情页）：没有执行事实，文案与状态色
 			// 不能借用 trace 的「成功/失败」。渲染机器仍是同一套。
 			preview: !!spec.preview,
-			rankdir: spec.rankdir || (longChain ? "TB" : "LR"),
-			rankSep: spec.rankSep != null ? spec.rankSep : longChain ? 40 : 96,
-			nodeSep: spec.nodeSep != null ? spec.nodeSep : longChain ? 22 : 26,
-			// 纵向排布与「未执行分支收起」是渲染选项，不是拓扑事实：spec 不带，
-			// 只走 mount options（与 silk 同一口径，见 render() 的注释）。
+			// 纵向排布与「未执行分支收起」是渲染选项，不是拓扑事实。
 			vertical: spec.vertical,
 			stackSiblings: spec.stackSiblings,
 			hidePruned: spec.hidePruned,
@@ -593,7 +578,7 @@
 			carryZoom: spec.carryZoom,
 			t: t,
 			onNodeClick: spec.onNodeClick,
-		}, { silk: !!silk });
+		});
 	}
 
 	/**
@@ -780,9 +765,6 @@
 					if (opts.onNodeClick) opts.onNodeClick(n);
 				},
 			},
-			// **同一个渲染器**：silk 是 trace 页链路图的那一套（1:1 舞台 +
-			// 丝带 + 回放条）。两页长得一样，用户才不会以为是两个功能。
-			true,
 		);
 
 		if (host) host._graphRebuild = () => capabilityFlow(host, opts);
@@ -886,11 +868,11 @@
 	function taskChain(host, opts) {
 		const t = opts.t || ((k, d) => d || k);
 		// 不是 v4 任务形状（没有任务名）的行直接丢掉：宁可图空着，也不要
-		// 把 null id 塞给 dagre（那会在布局里抛异常、把整页拖白）。
+		// 把 null id 塞进布局（那会在布局里抛异常、把整页拖白）。
 		const rows = (opts.tasks || []).map(taskOf).filter((tk) => tk.name);
 		const limit = opts.limit || 120;
 		if (!rows.length) {
-			// 空 trace：不画图，返回空结果。调用方（traceview / 首页）自己显示空态。
+			// 空 trace：不画图，返回空结果。调用方（trace 页 / 首页）自己显示空态。
 			if (host) host._graphRebuild = () => taskChain(host, opts);
 			return { graph: null, truncated: 0 };
 		}
@@ -1362,10 +1344,6 @@
 					if (task) opts.onNodeClick(task);
 				},
 			},
-			// ✅ 唯一一处 silk：**只有 trace 页的链路图**换成 Silk 皮肤。
-			// 源详情页的 capabilityFlow 走同一个 renderFlow —— 默认必须是原 FlowGraph，
-			// 否则那张图会跟着变样（它有自己的一套 fit/坐标断言）。
-			true,
 		);
 
 		// 真的播过了才置位：图还没数据（切页早于数据到）时不该把机会用掉。
@@ -1512,7 +1490,6 @@
 		STATUS_COLOR,
 		STATUS_ICON,
 		// v4 phase → CSS 类名后缀（`cancelled` → 历史的 `canceled`）。
-		// traceview.js 从这里取，两处不长成两份。
 		STATUS_CLASS,
 		// 主题切换后重绘所有已挂载的图（partials.js 派发 anotify:theme 时自动调用）
 		redraw: redrawAll,

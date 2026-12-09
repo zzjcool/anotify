@@ -1,8 +1,5 @@
 {{define "title"}}{{t "trace.title"}}{{end}}
-{{define "graph-libs"}}
-<script defer src="/flograph.js"></script>
-<script defer src="/graphs.js"></script>
-{{end}}
+{{define "graph-libs"}}{{template "graph-libs-scripts" .}}{{end}}
 {{define "style"}}
 <style>
   /* ===== 链路页（页面内样式；类名 tr- 前缀，共享组件一律用 ui.css）=====

@@ -2650,7 +2650,7 @@
 
 	/* ---------- 图渲染库就绪（唯一事实源）----------
 	 *
-	 * 图库（dagre → flograph → graphs → traceview）由 layout 的 graph-libs 槽位以
+	 * 图库（flograph → graphs）由 layout 的 graph-libs 槽位以
 	 * **defer** 引入：规范上在「文档解析完成之后、DOMContentLoaded 之前」按文档顺序
 	 * 执行。本文件是解析期执行的非 defer 脚本（base.html 里必须如此——页面脚本一被
 	 * 解析就调 t()/mountLayout()），所以**在这里**挂 DCL 监听才是安全的：只有解析期
@@ -6735,7 +6735,7 @@
 	 * v4 的相位叫 `cancelled`（双 l），而 tokens.css / ui.css 里的历史拼写是
 	 * `canceled`（--st-canceled / .st-canceled / .b-canceled）—— 这层归一只允许
 	 * 存在一个地方，否则两处漂移时状态点会静默失去颜色（不是报错，是变成默认灰）。
-	 * graphs.js / traceview.js 都从这里取，不再各拄一份。 */
+	 * graphs.js 从这里取，不再自己拄一份。 */
 	const STATUS_CLASS = {
 		pending: "pending",
 		running: "running",
@@ -7082,7 +7082,7 @@
 		 * valuesForm 是页面内闭包版；这里只放可复用的渲染策略） */
 		schemaForm,
 		model,
-		/* v4 相位 → CSS 类名后缀（唯一一份，graphs.js / traceview.js 共用） */
+		/* v4 相位 → CSS 类名后缀（唯一一份，graphs.js 共用） */
 		STATUS_CLASS,
 		statusClass,
 		/* 入场动画工具类（AN-1）：页面重渲染后想手动重排一次时可以用 */

@@ -11,20 +11,21 @@
 | 文件 | 版本 | 许可证 | 用途 | 来源 |
 |---|---|---|---|---|
 | `marked.min.js` | 4.x | MIT | 渲染 Markdown（index.html 的消息正文） | npm `marked` |
-| `dagre.min.js` | 3.1.3 | MIT | **只算图布局坐标**（分层 + 排序 + 减少交叉） | npm `@dagrejs/dagre` |
 
-配套的自研渲染器在 `web/flograph.js`（不是 vendor：它是我们自己的代码）。
+画图的代码全在 `web/flograph.js` + `web/graphs.js`（自研，不是 vendor）。
 
-## 为什么不用图库（Cytoscape / G6 / vis）
+## 画图为什么零依赖（#934）
 
-一开始用的是 Cytoscape.js，但它的节点本质是「一个背景色 + 一条边框 + 一段
-文本」—— 只能画图论网络图，画不出 n8n 那种卡片节点（图标 / 标题 / 副标题 /
-状态点 / 悬浮操作），也没法给单个能力自定义外观。
+最初用 Cytoscape.js，它的节点本质是「一个背景色 + 一条边框 + 一段文本」——
+只能画图论网络图，画不出卡片节点（图标 / 标题 / 副标题 / 状态点 / 悬浮操作），
+也没法给单个能力自定义外观。
 
-所以改成：**dagre 只算坐标，节点用 HTML 画，连线用 SVG 画**。
-节点是真正的 DOM，样式完全自由（`web/flograph.js` + `ui.css` 的 `.wf-node`）。
+中间版本是「dagre 算坐标 + HTML 画节点 + SVG 画线」，但那条路径要求把整张图
+缩放到容器内（11 节点只能缩到 0.68，字读不了），于是有了 Silk 舞台：
+**绝对像素 1:1、原生滚动 + 相机跟随**，布局由 `mountSilk` 自己的 `computeGeo`
+算（分层 / 分道），不再需要第三方布局库。classic 路径与 dagre 已删除。
 
-代价是连线路由和缩放平移要自己写（约 400 行），换来的是节点可以任意设计。
+代价是连线路由和缩放平移要自己写，换来的是节点可以任意设计、手势只有一种语义。
 
 ## 为什么动画也不引库（anime.js / GSAP / Motion One）
 
@@ -48,9 +49,9 @@ e2e 的离线门禁（`scripts/e2e/lib/harness.mjs` 的 `mockExternalCdn`）会�
 ## 更新方式
 
 ```bash
-cd /tmp && npm pack @dagrejs/dagre@3.1.3
-tar xzf dagrejs-dagre-3.1.3.tgz
-cp package/dist/dagre.min.js /path/to/anotify/web/vendor/
+cd /tmp && npm pack marked@4
+tar xzf marked-4*.tgz
+cp package/marked.min.js /path/to/anotify/web/vendor/
 ```
 
 更新后要同步改本表的版本号，并跑 `make fe` 重新指纹。

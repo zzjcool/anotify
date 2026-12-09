@@ -29,7 +29,7 @@ import { runsAsMain } from "./lib/direct-run.mjs";
 export const ROOT = process.cwd();
 export const TOP = "(top)";
 
-const SCAN = ["web/partials.js", "web/traceview.js", "web/graphs.js", "web/source-editor.js"];
+const SCAN = ["web/partials.js", "web/graphs.js", "web/source-editor.js"];
 
 export const CODES = {
 	UNKNOWN_FIELD: "UNKNOWN_FIELD",
@@ -53,7 +53,6 @@ const WIRE = {
 	"web/partials.js:apiError": { status: ["Status", "AuthError"] },
 	"web/partials.js:observedOf": { status: ["CapabilityStatus"] },
 	"web/partials.js:mountLayout": { status: ["NamespaceStatus"] },
-	"web/traceview.js:normalizeTask": { spec: ["TaskSpec"], status: ["TaskStatus"] },
 	"web/graphs.js:nextOf": { spec: ["CapabilitySpec"] },
 	"web/graphs.js:targetsOf": { spec: ["SourceSpec"] },
 	"web/graphs.js:taskOf": { spec: ["TaskSpec"], status: ["TaskStatus"] },
@@ -64,7 +63,7 @@ const WIRE = {
 const LOCAL = {
 	"web/graphs.js:renderFlow": {
 		kinds: ["spec"],
-		why: "renderFlow(host, spec, silk) 的 spec 是调用方传的布局选项（nodes/edges/rankdir/rankSep/…），不是任何资源的 payload",
+		why: "renderFlow(host, spec) 的 spec 是调用方传的布局选项（nodes/edges/vertical/…），不是任何资源的 payload",
 		witness: "web/graphs.js:capabilityFlow",
 	},
 };

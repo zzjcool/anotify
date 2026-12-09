@@ -788,7 +788,7 @@ server.backpressure.stuck`），信号回落自动复位且**重新具备**拒�
 
 ### defer 图库 vs 页面脚本：别赌「fetch 比脚本慢」（TRACE/SOURCE-STARTUP）
 
-图渲染四件套（dagre → flograph → graphs → traceview）是 layout `graph-libs` 槽位里的
+图渲染库（flograph → graphs）是 layout `graph-libs` 槽位里的
 **defer** 脚本，页面在 fetch 的续体里画图。两者谁也不等谁：
 
 - Trace 真实现场：响应 132ms 解析返回、138ms 读 `taskChain` 抛 TypeError、DCL 152ms 才到；

@@ -1221,16 +1221,7 @@ events:
     empty: 現在のフィルタに一致するイベントはありません。
   chain:
     title: タスクチェーン
-    empty: このトレースにタスクはありません（最初のステップで剪定された可能性があります）。
     no_root: ルートタスクが見つかりません（トレースが不完全な可能性があります）。
-    out_end: 終端に到達
-  wf:
-    waterfall: ウォーターフォール
-    tree: ツリー
-    not_started: まだ実行されていません
-    running: 実行中
-    graph: グラフ
-    nolib: グラフライブラリを読み込めませんでした。
   group:
     other: 未分類
     count: '{n} 件'

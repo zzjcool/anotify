@@ -25,7 +25,6 @@ const VARS_SRC = readFileSync(path.join(ROOT, "web/vars-table.js"), "utf8");
 const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
-const TRACEVIEW_SRC = readFileSync(path.join(ROOT, "web/traceview.js"), "utf8");
 
 /* ------------------------------------------------------------------ *
  * 最小 DOM / 浏览器 stub（够 IIFE 加载与 helper 调用即可）
@@ -37,10 +36,10 @@ function fakeNode(tag = "div") {
 	const node = {
 		nodeType: 1,
 		tagName: String(tag).toUpperCase(),
-		// graphs.js 的 render() 要求宿主已在文档里（否则 dagre 量到 0 尺寸）；
+		// graphs.js 的 render() 要求宿主已在文档里（否则量到 0 尺寸）；
 		// stub 出来的节点一律当作"已挂载"，图库才能在单测里跑通推导+装配。
 		isConnected: true,
-		// 真 DOM 有，traceview 的视图切换会用它（每次重渲染先清空容器）。
+		// 真 DOM 有，视图切换会用它（每次重渲染先清空容器）。
 		// 必须**原地改** children 数组：appendChild 推的是上面闭包里的那个数组，
 		// 换成 this.children = [...] 会让 appendChild 继续推旧数组（stub 特有的坑）。
 		replaceChildren(...c) {
@@ -310,7 +309,6 @@ function loadMock(opts = {}) {
 			ctx,
 		);
 		vm.runInContext(GRAPHS_SRC, ctx, { filename: "web/graphs.js" });
-		vm.runInContext(TRACEVIEW_SRC, ctx, { filename: "web/traceview.js" });
 	}
 	const sandbox = base.sandbox;
 	// 演练时不需要"像真的"的延迟：请求数多，120~300ms 一条会拖慢整个套件。
@@ -3328,10 +3326,9 @@ test("graphs: sourceTopology 只吃 v4 字段（spec.next / spec.targets / edges
 	assert.deepEqual(plain(G.sourceTopology({ capabilities: [], sources: [] }).edges), []);
 });
 
-test("graphs: taskOf / TraceView.buildSpans 用 v4 任务字段（phase 小写、parentTaskId、ISO 时间折算秒）", async () => {
+test("graphs: taskOf 用 v4 任务字段（phase 小写、parentTaskId、ISO 时间折算秒）", async () => {
 	const { req, sandbox } = loadMock({ graphs: true });
 	const G = sandbox.AnotifyGraphs;
-	const TV = sandbox.TraceView;
 	const trace = await req("/v1/namespaces/default/traces/trace_mock_t1");
 
 	const flat = G.taskOf(trace.body.tasks.find((t) => t.metadata.name === "tsk_mock_4"));
@@ -3344,16 +3341,14 @@ test("graphs: taskOf / TraceView.buildSpans 用 v4 任务字段（phase 小写�
 	assert.equal(flat.errorReason, "max_attempts_exceeded");
 	assert.equal(flat.parentTaskId, "tsk_mock_2");
 
-	const spans = TV.buildSpans(trace.body.tasks.map(TV.normalizeTask));
-	assert.equal(spans[0].depth, 0, "根任务在第一层");
-	assert.equal(spans[0].task.name, "tsk_mock_1");
-	const depthOf = (name) => spans.find((s) => s.task.name === name).depth;
-	assert.equal(depthOf("tsk_mock_2"), 1, "扇出的一支");
-	assert.equal(depthOf("tsk_mock_3"), 1, "另一支兄弟");
-	assert.equal(depthOf("tsk_mock_4"), 2, "子任务在下一层");
+	const host = sandbox.document.createElement("div");
+	G.taskChain(host, { tasks: trace.body.tasks, t: (k, d) => d || k });
+	const hasEdge = (from, to) => host._graphSpec.edges.some((e) => e.from === from && e.to === to);
+	assert.ok(hasEdge("tsk_mock_1", "tsk_mock_2"), "扇出的一支：父任务 → 子任务");
+	assert.ok(hasEdge("tsk_mock_1", "tsk_mock_3"), "另一支兄弟");
+	assert.ok(hasEdge("tsk_mock_2", "tsk_mock_4"), "子任务挂在父任务下一层");
 
 	// 取消态的 class 名走 ui.css 现有拼写（canceled，一个 l）
-	assert.equal(TV.STATUS_CLASS.cancelled, "canceled");
 	assert.equal(sandbox.AnotifyGraphs.STATUS_CLASS.cancelled, "canceled");
 	assert.equal(sandbox.AnotifyGraphs.STATUS_COLOR.failed != null, true);
 });
@@ -3361,7 +3356,6 @@ test("graphs: taskOf / TraceView.buildSpans 用 v4 任务字段（phase 小写�
 test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任务链走 parentTaskId、空 trace 不崩）", async () => {
 	const { req, sandbox } = loadMock({ graphs: true });
 	const G = sandbox.AnotifyGraphs;
-	const TV = sandbox.TraceView;
 	const [srcRes, capRes, edgeRes, trace] = await Promise.all([
 		req("/v1/namespaces/default/sources"),
 		req("/v1/namespaces/default/capabilities"),
@@ -3447,33 +3441,7 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 		tasks: [{ capability: "fixer", status: "succeeded" }],
 		t: (k, d) => d || k,
 	});
-	assert.equal(weird.graph, null, "v3 形状的任务不得把 dagre 拖崩");
-
-	// TraceView 三个视图都能挂载（图视图走上面的 taskChain）
-	const box = sandbox.document.createElement("div");
-	const view = TV.mount(box, {
-		tasks: trace.body.tasks,
-		el: (tag, cls, text) => {
-			const n = sandbox.document.createElement(tag || "div");
-			n.className = cls || "";
-			n.textContent = text || "";
-			return n;
-		},
-		code: (text, cls) => {
-			const n = sandbox.document.createElement("code");
-			n.className = cls || "";
-			n.textContent = text;
-			return n;
-		},
-		t: (k, d) => d || k,
-		view: "waterfall",
-	});
-	assert.equal(view.getView(), "waterfall");
-	assert.ok(box.children.length >= 1);
-	for (const v of ["graph", "tree", "waterfall"]) {
-		view.setView(v);
-		assert.equal(view.getView(), v);
-	}
+	assert.equal(weird.graph, null, "v3 形状的任务不得把布局拖崩");
 });
 
 test("graphs: 已软删能力仍写原名 +（已删除）（#845），行被回收后退回「能力已删除」", () => {
