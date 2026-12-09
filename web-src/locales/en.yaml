@@ -11,6 +11,7 @@ common:
   server_error: 'server error HTTP {code}'
   request_rejected: 'request rejected HTTP {code}'
   request_failed: 'request failed'
+  truncated: Showing the first {n} only; the total is larger
   save_failed_fields: 'Couldn''t save: {n} fields need attention'
   preview_failed_fields: 'Dry run failed: {n} fields need attention'
   save_failed_raw: 'Raw JSON'
@@ -319,7 +320,9 @@ index:
     subtitle_of: 'Latest: {src} · {type}'
     open: Full trace →
     empty: No events yet. Once a source fires, its chain shows up here.
-    pruned: This event dispatched no tasks (pruned at the first step). Open the full trace for the reason.
+    empty_title: No trace yet
+    pruned: It was pruned at the first step, so there is no task to draw. Open the full trace for the reason.
+    pruned_title: This event dispatched no tasks
     nolib: The graph renderer did not load — open the full trace instead.
     failed: This chain could not be drawn — open the full trace instead.
   events:
@@ -329,7 +332,8 @@ index:
     refresh: 'Refresh'
     count: 'Latest {n}'
     loading: Loading events…
-    empty: 'No events yet. Once a webhook or cron source is wired up, the stream shows here.'
+    empty: 'Once a webhook or cron source is wired up, events show up here in real time.'
+    empty_title: No events yet
 scope:
   switcher_label: "Switch namespace"
   section_ns: "Namespace"
@@ -666,7 +670,7 @@ keys:
   unnamed: Unnamed
   unnamed_key: Unnamed Key
   summary: '{total} Keys · {active} active'
-  empty: No Keys yet. Click "+ New Key" in the top right to create one and let Agents start reporting.
+  empty: Create a key so Agents can start reporting.
   created_at: Created {date}
   status:
     enabled: Enabled
@@ -1249,6 +1253,8 @@ events:
     status_unsupported: "The event stream lists events, not task status, so the status parameter in this link has no effect; failed tasks are marked red inside each trace."
     details: "Dispatch / pruning / payload details"
     empty: "No events in this namespace and filter."
+    empty_title: No events in this scope
+    empty_hint: Once an Agent or script reports following the ingest docs, events appear here in real time.
     count: "Showing {n} unique events"
 
 caps:
@@ -2132,7 +2138,7 @@ sources:
   subtitle: 'A source is where events enter: a timer fires, a webhook gets called, or you click run. It produces events and dispatches them to the capabilities you pick.'
   new: New source
   refresh: Refresh
-  empty: No sources yet. Click “New source” to start.
+  empty: Create a source to bring changes from the outside world in.
   explain:
     title: 'Sources vs. capabilities: '
     body: 'A capability answers “what can be done” — nodes declare it and the hub dispatches tasks to it. A source answers “when to start” — it has config, produces events, and does no work itself. So a source needs no downstream: the capabilities you pick here are its targets.'
@@ -2917,6 +2923,7 @@ namespaces:
     refresh: "Refresh"
     loading: "Loading…"
     empty: "No namespaces yet."
+    empty_hint: Create one — capabilities, sources, events and tasks are isolated per namespace.
     col_capabilities: "Capabilities"
     col_nodes: "Nodes"
     col_sources: "Sources"
@@ -2990,6 +2997,7 @@ release:
   release_word: installation
   params_full: Params
   copy_digest: Copy full params
+  copy_install_id: Copy install ID
   installed_at: Last installed
   objects: Installed objects
   objects_hint: 'Names and versions come from the currently effective objects; only what this installation installed is listed.'
@@ -3058,7 +3066,9 @@ orphans:
   loading: Loading…
   footnote: Read-only view — nothing is repaired here; use the fix links to act on the owning page.
   count: "{n} stuck in the window"
-  empty: Nothing is stuck in the window.
+  empty_title: No stuck tasks in this window
+  truncated: Showing the first {n} only — narrow the window to see them all
+  copy_id: Copy task ID
   empty_hint: When a task cannot leave pending, its exact node-level reason shows up here.
   idle_label: Waiting
   idle_min: "{n} min ago"

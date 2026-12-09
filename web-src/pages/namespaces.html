@@ -66,6 +66,7 @@
   const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('namespaces.v4.' + key), NL = window.AnotifyNamespaceList;
   A.mountLayout({ active: 'namespaces', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：列表本身是部署级的 ⇒ 侧栏给静态徽标，不再给点了什么都不变的切换器
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
+  const NS_EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h7l2 3h9v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2"/></svg>';
   const unk = () => A.t('common.unknown');
   const count = (status, key) => {
     const n = status && status.counts ? status.counts[key] : undefined;
@@ -116,7 +117,19 @@
   function paint(items) {
     NAMES = items;
     const rows = items.map(row);
-    $('ns-list').replaceChildren(...(rows.length ? rows : [message(null, t('empty'))]));
+    if (rows.length) {
+      $('ns-list').replaceChildren(...rows);
+      return;
+    }
+    const create = make('button', 'btn btn-primary', t('create'));
+    create.type = 'button';
+    create.addEventListener('click', () => $('ns-create').click());
+    $('ns-list').replaceChildren(A.emptyNode({
+      icon: NS_EMPTY_ICON,
+      title: t('empty'),
+      desc: t('empty_hint'),
+      actions: [create],
+    }));
   }
   function rowOf(name) {
     return Array.from($('ns-list').children).find(node => node.dataset && node.dataset.nsName === name) || null;

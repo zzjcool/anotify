@@ -900,7 +900,7 @@
           try {
             data = await api(API + "/cli-auth/sessions/" + encodeURIComponent(id));
           } catch (e) {
-            if (String(e).includes("HTTP 404")) {
+            if (e && e.status === 404) {
               showState("notfound");
               return;
             }
@@ -919,7 +919,7 @@
               API + "/cli-auth/sessions/by-code?code=" + encodeURIComponent(code),
             );
           } catch (e) {
-            if (String(e).includes("HTTP 404")) {
+            if (e && e.status === 404) {
               /* 留在 entry 态，显示行内错误 */
               const err = document.getElementById("entry-error");
               err.classList.remove("hidden");
@@ -1062,12 +1062,12 @@
               resolveConflict(data);
             }
           } catch (e) {
-            if (String(e).includes("HTTP 409")) {
+            if (e && e.status === 409) {
               /* 409 带状态：落对应终态。data 在错误里拿不到，重新 lookup */
               lookupById(currentSessionId);
             } else {
               /* 4xx = 请求被拒（如 scope 不匹配，禁用后正常不再发生）；5xx/网络 = 连接问题 */
-              const isClient = /^HTTP 4\d\d$/.test(String(e));
+              const isClient = !!e && e.status >= 400 && e.status < 500;
               const key = isClient ? "cliauth.done.rejected_desc" : "cliauth.done.error_desc";
               toast(window.Anotify && Anotify.t ? Anotify.t(key) : "", "error");
               /* 留在确认态，恢复按钮 */
@@ -1096,7 +1096,7 @@
               resolveConflict(data);
             }
           } catch (e) {
-            if (String(e).includes("HTTP 409")) {
+            if (e && e.status === 409) {
               lookupById(currentSessionId);
             } else {
               toast(window.Anotify && Anotify.t ? Anotify.t("cliauth.done.error_desc") : "", "error");

@@ -2872,6 +2872,27 @@ a.side-link svg {
 	opacity: 0.55;
 	cursor: not-allowed;
 }
+@keyframes btn-busy-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+.btn[aria-busy="true"] {
+	cursor: progress;
+}
+.btn[aria-busy="true"]::before {
+	content: "";
+	flex: none;
+	width: 12px;
+	height: 12px;
+	border: 2px solid currentColor;
+	border-right-color: transparent;
+	border-radius: var(--r-full);
+	animation: btn-busy-spin 0.7s linear infinite;
+}
+.btn-icon[aria-busy="true"]::before {
+	display: none;
+}
 .btn-sm {
 	height: 30px;
 	padding: 0 10px;
@@ -4140,6 +4161,50 @@ html.theme-switching *::after {
 /* #372：错误态描边取 `.is-error` 声明的 `--state-fg`，不在两处写死色值。 */
 .anotify-toast.is-error {
 	border-color: color-mix(in srgb, var(--state-fg) 45%, transparent);
+}
+
+.notice-bar {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 16px;
+	max-width: 100%;
+	background: var(--bg-raise);
+	pointer-events: none;
+}
+.notice-bar.is-error {
+	align-items: flex-start;
+	border-color: color-mix(in srgb, var(--state-fg) 45%, transparent);
+}
+.notice-bar-text {
+	min-width: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+.notice-bar-hint {
+	flex: none;
+	color: var(--faint);
+}
+.notice-bar-actions {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	pointer-events: auto;
+}
+.undo-host {
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 16px;
+	z-index: var(--z-toast);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 0 16px;
+	pointer-events: none;
 }
 
 

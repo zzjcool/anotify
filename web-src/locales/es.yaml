@@ -11,6 +11,7 @@ common:
   server_error: 'error del servidor HTTP {code}'
   request_rejected: 'solicitud rechazada HTTP {code}'
   request_failed: 'la solicitud falló'
+  truncated: Solo se muestran las primeras {n}; el total es mayor
   save_failed_fields: 'No se pudo guardar: hay que corregir {n} campos'
   preview_failed_fields: 'La prueba falló: hay que corregir {n} campos'
   save_failed_raw: 'JSON original'
@@ -319,7 +320,9 @@ index:
     subtitle_of: 'Último: {src} · {type}'
     open: Traza completa →
     empty: Aún no hay eventos. Cuando un origen se active, su cadena aparecerá aquí.
-    pruned: Este evento no despachó ninguna tarea (purgado en el primer paso). Abre la traza completa para ver el motivo.
+    empty_title: Aún no hay traza
+    pruned: Se purgó en el primer paso, así que no hay tareas que dibujar. Abre la traza completa para ver el motivo.
+    pruned_title: Este evento no despachó tareas
     nolib: El motor de grafos no se cargó — abre la traza completa.
     failed: No se pudo dibujar esta cadena — abre la traza completa.
   events:
@@ -329,7 +332,8 @@ index:
     refresh: 'Actualizar'
     count: 'Últimos {n}'
     loading: Cargando eventos…
-    empty: 'Aún no hay eventos. Cuando conectes un webhook o un origen cron, el flujo aparecerá aquí.'
+    empty: 'Cuando conectes un webhook o un origen cron, los eventos aparecerán aquí en tiempo real.'
+    empty_title: Aún no hay eventos
 scope:
   switcher_label: "Cambiar de espacio de nombres"
   section_ns: "Espacio de nombres"
@@ -666,7 +670,7 @@ keys:
   unnamed: Sin nombre
   unnamed_key: Key sin nombre
   summary: '{total} Keys · {active} activos'
-  empty: Aún no hay Keys. Haz clic en "+ Nuevo Key" arriba a la derecha para crear uno y que los Agents empiecen a reportar.
+  empty: Crea una clave para que los Agents empiecen a reportar.
   created_at: Creado {date}
   status:
     enabled: Activado
@@ -1249,6 +1253,8 @@ events:
     status_unsupported: "El flujo de eventos lista eventos, no estados de tarea, así que el parámetro status de este enlace no se aplica; las tareas fallidas se marcan en rojo dentro de cada traza."
     details: "Detalles de envío / poda / carga"
     empty: "No hay eventos en este espacio con estos filtros."
+    empty_title: No hay eventos en este ámbito
+    empty_hint: Cuando un Agent o script reporte siguiendo la guía de ingesta, los eventos aparecerán aquí en tiempo real.
     count: "Mostrando {n} eventos únicos"
 
 caps:
@@ -2132,7 +2138,7 @@ sources:
   subtitle: 'Un origen es la entrada de eventos: un temporizador se dispara, un webhook es llamado, o haces clic en ejecutar. Produce eventos y los despacha a las capacidades que elijas.'
   new: Nuevo origen
   refresh: Actualizar
-  empty: Aún no hay orígenes. Haz clic en «Nuevo origen» para empezar.
+  empty: Crea un origen para recibir los cambios del exterior.
   explain:
     title: 'Orígenes vs. capacidades: '
     body: 'Una capacidad responde «qué se puede hacer»: los nodos la declaran y el hub le despacha tareas. Un origen responde «cuándo empezar»: tiene configuración, produce eventos y no hace trabajo por sí misma. Por eso un origen no necesita destinos: las capacidades que eliges aquí son sus destinos.'
@@ -2917,6 +2923,7 @@ namespaces:
     refresh: "Actualizar"
     loading: "Cargando…"
     empty: "Todavía no hay espacios de nombres."
+    empty_hint: Crea uno para aislar capacidades, orígenes, eventos y tareas por espacio de nombres.
     col_capabilities: "Capacidades"
     col_nodes: "Nodos"
     col_sources: "Fuentes"
@@ -2990,6 +2997,7 @@ release:
   release_word: instalación
   params_full: Parámetros
   copy_digest: Copiar parámetros completos
+  copy_install_id: Copiar ID de instalación
   installed_at: Última instalación
   objects: Objetos instalados
   objects_hint: 'Los nombres y versiones corresponden a los objetos vigentes; solo se listan los de esta instalación.'
@@ -3058,7 +3066,9 @@ orphans:
   loading: Cargando…
   footnote: Vista de solo lectura, aquí no se repara nada; usa los enlaces de corrección en la página correspondiente.
   count: "{n} atascadas en la ventana"
-  empty: No hay tareas atascadas en la ventana.
+  empty_title: No hay tareas atascadas en esta ventana
+  truncated: Solo se muestran las primeras {n}; reduce la ventana para verlas todas
+  copy_id: Copiar ID de tarea
   empty_hint: Cuando una tarea no sale de pendiente, aquí aparece el motivo exacto del nodo.
   idle_label: Esperando
   idle_min: hace {n} min
