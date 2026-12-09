@@ -338,6 +338,7 @@ scope:
   switcher_label: "Cambiar de espacio de nombres"
   section_ns: "Espacio de nombres"
   ns: "Espacio de nombres"
+  range_line: "Ámbito: {ns} · cambia en la barra lateral"
   none: "(sin espacios de nombres)"
   missing: "Todavía no hay un espacio de nombres definido"
   empty_hint: "Aún no hay espacios de nombres. Crea uno para empezar."
@@ -1269,8 +1270,9 @@ caps:
   count: '{n} capacidades'
   load_failed: 'No se pudo cargar la lista de capacidades'
   empty_title: 'Aún no hay capacidades'
-  empty: 'Este espacio de nombres no tiene capacidades. Crea una para que los nodos puedan declararla.'
+  empty: 'Aún no hay capacidades en {ns}. Crea una para que los nodos puedan declararla.'
   no_match: 'Ninguna capacidad coincide'
+  target_missing: 'No hay ninguna capacidad {name} en {ns}: puede que aún no esté instalada o que se haya eliminado.'
   ready: 'Lista'
   not_ready: 'No lista'
   ready_unknown: 'Estado desconocido'
@@ -1351,6 +1353,7 @@ caps:
     hide: 'Ocultar'
     loading: 'Cargando la capacidad…'
     more: 'Más acciones'
+    namespace: 'Espacio de nombres'
     no_name: 'Falta el nombre de la capacidad (la URL necesita ?name=…)'
     no_name_hint: 'Abre una capacidad desde la lista o añade ?namespace=<ns>&name=<name> a la URL.'
     outputs: 'Salidas (qué puede emitir)'

@@ -154,7 +154,7 @@ export const SUITE_SURFACES = {
 	// pages: ALL 的来源：矩阵/批次遍历 PAGES（f3-i18n-cases / f3-ui-helper）。
 	frontend: {
 		why: "注册 case 逐个起真 server + 真 Chrome（real authority）；web/yamldoc.js 经预览 mock 参与每个页面的文档渲染（它一坏就是页面级 pageerror）",
-		pages: ["admin", "capabilities", "capability", "sources", "source-detail", "events", "trace", "message", "index", "playbooks", "playbook", "release", "nodes", "node", "namespace", "namespaces", "security", "docs", "cli-auth", "login"],
+		pages: ["admin", "capabilities", "capability", "sources", "source-detail", "events", "trace", "message", "index", "playbooks", "playbook", "release", "nodes", "node", "namespace", "namespaces", "orphans", "security", "docs", "cli-auth", "login"],
 		paths: ["internal/sitegen/**", "cmd/sitegen/**", "web-src/layouts/**", "web-src/locales/**", "web/yamldoc.js", "web/source-editor.js"],
 	},
 	vars_ui: {

@@ -1860,7 +1860,7 @@
 			if (bellBtn.dataset.failed != null && Number.isFinite(total)) {
 				writeNotifySeen(notifySeenKey(), total);
 			}
-			location.href = "index.html#recent";
+			location.href = "orphans.html";
 		}
 
 		/* D3：从抽屉态放大到桌面后，侧栏不再是模态框 —— 只剥角色，不碰滚动锁。 */
@@ -1882,8 +1882,8 @@
 			onclick: () => window.Anotify.theme.cycle(),
 		});
 
-		/* #601：红点是数据：没有失败任务就不画，点击落到真实存在的 `index.html#recent`
-		 * （旧实现写死了点、该 id 不存在）；只数失败任务，剪枝事件没有跨 ns 读数。 */
+		/* #601：红点是数据：没有失败任务就不画，点击落到阻塞任务页 `orphans.html`
+		 * （#1063：那里有「怎么修」的下一步，而首页事件流是全量口径、与失败无关）。 */
 		const bellDot = el("span", { class: "notify-count", hidden: "", "aria-hidden": "true" });
 		const bellBtn = el(
 			"button",
