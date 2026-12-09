@@ -304,7 +304,7 @@ func (a *App) collectGarbage(now time.Time, keep map[string]bool) []string {
 		a.logf("app: GC 跳过/失败: %v", err)
 	}
 	for _, p := range removed {
-		a.logf("app: GC 删除已过期系统路径: %s", p)
+		a.logf("app: GC 删除系统自有路径: %s", p)
 	}
 	var dropped []string
 	if a.node != nil {

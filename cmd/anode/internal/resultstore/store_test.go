@@ -210,6 +210,123 @@ func TestCollectRespectsTTLActiveAndUserWorkDir(t *testing.T) {
 	}
 }
 
+func TestDefaultMaxAttemptsMatchesDocumentedCap(t *testing.T) {
+	s := newStore(t)
+	if s.MaxAttempts != 2000 || DefaultMaxAttempts != 2000 {
+		t.Fatalf("DEVELOPMENT.md 写「最多 2000 个 attempt 目录」，实现是 New=%d、DefaultMaxAttempts=%d",
+			s.MaxAttempts, DefaultMaxAttempts)
+	}
+}
+
+func TestCollectCapsAttemptCountOldestFirst(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+	s.MaxAttempts = 4
+	userDir := t.TempDir()
+	keepFile := filepath.Join(userDir, "important.txt")
+	if err := os.WriteFile(keepFile, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	add := func(taskID string, ttl int, finishedAt time.Time) *Attempt {
+		t.Helper()
+		rec, err := s.Begin(Record{
+			TaskID: taskID, Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+			TTL: ttl, Phase: "succeeded", CreatedAt: finishedAt.Add(-time.Minute),
+			FinishedAt: finishedAt, Manifest: []Manifest{},
+		})
+		if err != nil {
+			t.Fatalf("Begin(%s): %v", taskID, err)
+		}
+		return rec
+	}
+	never := add("never", 0, now.Add(-70*time.Hour))
+	active := add("active", 1000*3600, now.Add(-60*time.Hour))
+	oldest := add("oldest", 1000*3600, now.Add(-50*time.Hour))
+	owner, err := s.Begin(Record{
+		TaskID: "owner", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+		TTL: 1000 * 3600, Phase: "succeeded", CreatedAt: now.Add(-41 * time.Hour), FinishedAt: now.Add(-40 * time.Hour),
+		SystemWorkDir: filepath.Join(s.WorkRoot, hexName("owner"), "1"), UserWorkDir: userDir,
+		Manifest: []Manifest{},
+	})
+	if err != nil {
+		t.Fatalf("Begin(owner): %v", err)
+	}
+	if err := os.MkdirAll(owner.Record().SystemWorkDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	middle := add("middle", 1000*3600, now.Add(-20*time.Hour))
+	newest := add("newest", 1000*3600, now.Add(-10*time.Hour))
+	broken, err := s.Begin(Record{
+		TaskID: "broken", Node: "node-a", Attempt: 1, Capability: "echo", Digest: "sha256:aa",
+		TTL: 1000 * 3600, Phase: "succeeded", CreatedAt: now.Add(-2 * time.Hour), FinishedAt: now,
+		Manifest: []Manifest{},
+	})
+	if err != nil {
+		t.Fatalf("Begin(broken): %v", err)
+	}
+	patchMeta(t, broken.Dir(), func(fields map[string]any) { delete(fields, "taskId") })
+
+	removed, errs := s.Collect(now, map[string]bool{"active": true})
+	if len(errs) != 1 {
+		t.Fatalf("只有那条读不懂的 meta 该报错（条数上限不得把它当可删对象）：%+v", errs)
+	}
+	for _, dir := range []string{oldest.Dir(), owner.Dir()} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("超出 MaxAttempts 时最旧的 attempt 该被回收：%s（err=%v）", dir, err)
+		}
+	}
+	if _, err := os.Stat(owner.Record().SystemWorkDir); !os.IsNotExist(err) {
+		t.Fatalf("系统 workDir 应随被封顶回收的 attempt 一起删：%v", err)
+	}
+	if data, err := os.ReadFile(keepFile); err != nil || string(data) != "keep" {
+		t.Fatalf("用户 workDir 原文件不能被条数上限删：%q err=%v", data, err)
+	}
+	for name, dir := range map[string]string{
+		"TTL=0 的永不清理": never.Dir(),
+		"活动任务":        active.Dir(),
+		"未超限的较新档案":    middle.Dir(),
+		"最新档案":        newest.Dir(),
+		"读不懂的 meta":   broken.Dir(),
+	} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("%s必须留着：%s（err=%v）", name, dir, err)
+		}
+	}
+	want := []string{owner.Record().SystemWorkDir, oldest.Dir(), owner.Dir()}
+	sort.Strings(want)
+	sort.Strings(removed)
+	if len(removed) != len(want) {
+		t.Fatalf("只删超上限的那两条（removed 含系统路径）：%+v", removed)
+	}
+	for i := range want {
+		if removed[i] != want[i] {
+			t.Fatalf("removed = %+v，期望 %+v", removed, want)
+		}
+	}
+}
+
+func TestCollectWithoutCapKeepsEveryAttempt(t *testing.T) {
+	s := newStore(t)
+	now := time.Now().UTC()
+	s.MaxAttempts = 0
+	older := beginAttempt(t, s, "older", 1, 1000*3600)
+	if err := older.Finish("succeeded", nil, now.Add(-50*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	younger := beginAttempt(t, s, "younger", 1, 1000*3600)
+	if err := younger.Finish("succeeded", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, errs := s.Collect(now, map[string]bool{}); len(errs) != 0 {
+		t.Fatalf("Collect: %+v", errs)
+	}
+	for _, dir := range []string{older.Dir(), younger.Dir()} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("MaxAttempts=0 是不封顶，未过 TTL 的 attempt 都要留着：%s（err=%v）", dir, err)
+		}
+	}
+}
+
 func TestLogsExactAttemptAndLatest(t *testing.T) {
 	s := newStore(t)
 	for attempt, content := range map[int]string{1: "first", 2: "second"} {
