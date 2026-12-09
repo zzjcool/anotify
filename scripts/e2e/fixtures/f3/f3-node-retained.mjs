@@ -86,9 +86,9 @@ export async function nodeRetained(d,mode){
     assert.equal(await nodeRow.locator('.menu [data-act="rotate"]').count(), 1, '轮换令牌在「⋯」菜单里（唯一入口）');
     const neverBadge = nodeRow.locator('[data-connect-state="never"]');
     assert.equal(await neverBadge.count(), 1, '刚登记的节点连接态必须是 never（不是 offline，更不是已应用）');
-    assert.equal((await neverBadge.innerText()).trim(), (await dict())['uxaudit.res.common.never_connected']);
+    assert.equal((await neverBadge.innerText()).trim(), (await dict())['res.common.never_connected']);
     assert.equal(await nodeRow.locator('[data-connect-state="offline"]').count(), 0, '从未连接不能说成「离线 · 最后在线」');
-    assert.ok((await nodeRow.innerText()).includes((await dict())['uxaudit.res.common.after_connect']), '槽位/命名空间在没连过时写「连上后显示」，不是 0 或「无」');
+    assert.ok((await nodeRow.innerText()).includes((await dict())['res.common.after_connect']), '槽位/命名空间在没连过时写「连上后显示」，不是 0 或「无」');
     assert.equal(await nodeRow.locator('[data-drift="config-vs-applied"]').count(), 0, '从未连接没有「待应用」可言');
     const openRowMenu = async () => {
       const menu = nodeRow.locator('.menu');
@@ -119,9 +119,9 @@ export async function nodeRetained(d,mode){
       await page.waitForFunction(() => document.querySelector('#node-applied [data-apply-state]')?.getAttribute('data-apply-state') === 'never', null, { timeout: 15000 });
       const box = page.locator('#node-applied [data-apply-state]');
       assert.equal(await box.getAttribute('data-apply-state'), 'never');
-      assert.equal((await box.innerText()).trim(), (await dict())['uxaudit.res.node.apply_never']);
+      assert.equal((await box.innerText()).trim(), (await dict())['res.node.apply_never']);
       assert.equal(await page.locator('#node-ns-never').isVisible(), true, '没连过的节点要说明「连上后才有申报」');
-      assert.ok((await page.locator('#node-effective-namespaces').innerText()).includes((await dict())['uxaudit.res.common.after_connect']), '生效命名空间写「连上后显示」，不是「无」');
+      assert.ok((await page.locator('#node-effective-namespaces').innerText()).includes((await dict())['res.common.after_connect']), '生效命名空间写「连上后显示」，不是「无」');
       assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '事实条徽章仍是 never');
     };
     await detailNever();
@@ -153,15 +153,15 @@ export async function nodeRetained(d,mode){
       const applied = probeRow.locator('[data-connect-state="applying"]');
       assert.equal(await applied.count(), 1, 'online + 没回报 applied 必须是「生效中」，不是「从未连接」');
       assert.equal(await probeRow.locator('[data-connect-state="never"]').count(), 0, '它此刻明明在线，不能写「从未连接」');
-      assert.equal((await applied.innerText()).trim(), (await dict())['uxaudit.res.common.applying_config']);
+      assert.equal((await applied.innerText()).trim(), (await dict())['res.common.applying_config']);
       probeConn.close();
       await poll('probe 节点断开后 online=false', async () => (await d.api('/v1/nodes/' + probe)).body.status.online === false, { timeoutMs: 8000 });
       await goto('node', 'en', '?id=' + probe);
       await page.waitForFunction(() => !!document.querySelector('#node-facts [data-connect-state="offline"]'), null, { timeout: 15000 });
-      assert.ok((await page.locator('#node-facts [data-connect-state="offline"]').innerText()).startsWith((await dict())['uxaudit.res.common.offline_since'].split('{')[0]), '断开后是「离线 · 最后在线 …」，不是「从未连接」');
+      assert.ok((await page.locator('#node-facts [data-connect-state="offline"]').innerText()).startsWith((await dict())['res.common.offline_since'].split('{')[0]), '断开后是「离线 · 最后在线 …」，不是「从未连接」');
       assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 0);
       assert.equal(await page.locator('#node-applied [data-apply-state]').getAttribute('data-apply-state'), 'offline');
-      assert.equal((await page.locator('#node-applied [data-apply-state]').innerText()).trim(), (await dict())['uxaudit.res.node.apply_offline_pending'], '离线且配置没追平：文案只能说「有新配置没被应用」');
+      assert.equal((await page.locator('#node-applied [data-apply-state]').innerText()).trim(), (await dict())['res.node.apply_offline_pending'], '离线且配置没追平：文案只能说「有新配置没被应用」');
     }
     await shot('create409-draft-no-token'); await noLeaks(); await clean('create and rotation');
     check('Actual offline envelope POST → {} token action; once-only long identity, masked reads, confirmed rotation invalidates old identity, duplicate409 preserves input; one-liner bootstrap (curl -fsSL … | sh -s -- --name/--server/--token) + copy button + close clears plaintext; exact anode.yaml/install/serve/emit; no auto-registration or GET token; never-connected stays never after drain');

@@ -1275,7 +1275,7 @@
     else if (/Windows/.test(ua)) os = "Windows";
     else if (/Linux/.test(ua)) os = "Linux";
     const guess = [browser, os].filter(Boolean).join(" · ");
-    return guess || t("uxaudit.security.default_new_name", "新设备");
+    return guess || t("security.passkey.default_name", "新设备");
   }
 
   // 失败与空列表必须分得开（失败要错误卡 + 重试，空才是空态）——失败时把 api() 抛的错误带回来。
@@ -1412,7 +1412,7 @@
         ico,
         el("div", {
           class: "sec-empty-title",
-          text: t("uxaudit.security.passkey_empty_title", "还没有 Passkey"),
+          text: t("security.passkey.empty_title", "还没有 Passkey"),
         }),
         el("p", {
           class: "sec-empty-desc",
@@ -1584,7 +1584,7 @@
     if (!window.PublicKeyCredential || !navigator.credentials?.create) {
       Anotify.errorBar(
         t(
-          "uxaudit.security.alert_no_webauthn",
+          "security.passkey.no_webauthn",
           "当前浏览器不支持 WebAuthn，无法添加 Passkey。\n请使用现代浏览器（Chrome/Safari/Firefox 最新版）。",
         ),
       );
@@ -1602,9 +1602,9 @@
       return;
     }
     const name = await Anotify.promptInput({
-      title: t("uxaudit.security.prompt_new_name_title", "给这个 Passkey 起个名字"),
+      title: t("security.passkey.prompt_title", "给这个 Passkey 起个名字"),
       body: t(
-        "uxaudit.security.prompt_new_name_hint",
+        "security.passkey.prompt_hint",
         "名字只用于在你自己的设备列表里辨认它。",
       ),
       label: t("security.passkey.name_label", "名称"),
@@ -1694,7 +1694,7 @@
         ico,
         el("div", {
           class: "sec-empty-title",
-          text: t("uxaudit.security.session_empty_title", "没有活跃会话"),
+          text: t("security.session.empty_title", "没有活跃会话"),
         }),
         el("p", {
           class: "sec-empty-desc",

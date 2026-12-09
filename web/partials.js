@@ -1517,7 +1517,7 @@
 			const ns = scopeNamespace();
 			scopeCrumbEl.textContent = ns ? "#" + ns : "—";
 			scopeCrumbEl.title = ns
-				? t("uxaudit.shell.scope_hint", "当前命名空间，可在左侧切换")
+				? t("shell.scope_hint", "当前命名空间，可在左侧切换")
 				: t("scope.missing", "还没有确定命名空间");
 			scopeCrumbEl.dataset.ns = ns;
 		}
@@ -6610,15 +6610,15 @@
 	}
 	function nodeConnectLabel(n) {
 		const state = n && n.connectState;
-		if (state === "never") return t("uxaudit.res.common.never_connected");
+		if (state === "never") return t("res.common.never_connected");
 		if (state === "offline") {
 			return n.lastSeenAt
-				? t("uxaudit.res.common.offline_since").replace("{ago}", timeAgo(n.lastSeenAt))
-				: t("uxaudit.res.common.offline");
+				? t("res.common.offline_since").replace("{ago}", timeAgo(n.lastSeenAt))
+				: t("res.common.offline");
 		}
-		if (state === "applying") return t("uxaudit.res.common.applying_config");
-		if (state === "draining") return t("uxaudit.res.common.draining_online");
-		if (state === "online") return t("uxaudit.res.common.online");
+		if (state === "applying") return t("res.common.applying_config");
+		if (state === "draining") return t("res.common.draining_online");
+		if (state === "online") return t("res.common.online");
 		return t("nodes.v4.unknown");
 	}
 

@@ -169,7 +169,7 @@
 
       <details id="pb-checkup-section" class="card card-pad pb-section pb-details">
         <summary>
-          <span class="card-title">{{t "uxaudit.work.checkup_title"}}</span>
+          <span class="card-title">{{t "work.checkup_title"}}</span>
           <span id="pb-checkup-brief" class="field-hint"></span>
         </summary>
         <div id="pb-conditions" class="pb-checks"></div>
@@ -206,8 +206,8 @@
                 </svg>
               </span>
               <span class="pb-file-body">
-                <span class="pb-file-title">{{t "uxaudit.work.pb_choose_file"}}</span>
-                <span class="pb-file-name" data-pb-file-name>{{t "uxaudit.work.pb_no_file"}}</span>
+                <span class="pb-file-title">{{t "work.pb_choose_file"}}</span>
+                <span class="pb-file-name" data-pb-file-name>{{t "work.pb_no_file"}}</span>
               </span>
               <input id="pb-import-map" type="file" accept=".json,application/json" class="pb-file-input" aria-labelledby="pb-import-map-label" />
             </div>
@@ -271,16 +271,16 @@
              不是第二个主操作。 */}}
         <div class="page-actions pb-section">
           <button id="btn-render" type="button" class="btn btn-ghost"
-            title="{{t "pb.v4.render"}}" aria-label="{{t "pb.v4.render"}}">{{t "uxaudit.work.render_short"}}</button>
+            title="{{t "pb.v4.render"}}" aria-label="{{t "pb.v4.render"}}">{{t "work.render_short"}}</button>
           <button id="btn-dry-run" type="button" class="btn btn-ghost"
-            title="{{t "pb.v4.dry_run"}}" aria-label="{{t "pb.v4.dry_run"}}">{{t "uxaudit.work.dry_run_short"}}</button>
+            title="{{t "pb.v4.dry_run"}}" aria-label="{{t "pb.v4.dry_run"}}">{{t "work.dry_run_short"}}</button>
         </div>
         <p class="field-hint">{{t "pb.v4.actions_hint"}}</p>
       </details>
     </div>
     <div class="modal-foot">
       <button id="btn-install" type="button" class="btn btn-primary"
-        title="{{t "pb.v4.install"}}" aria-label="{{t "pb.v4.install"}}">{{t "uxaudit.work.install_short"}}</button>
+        title="{{t "pb.v4.install"}}" aria-label="{{t "pb.v4.install"}}">{{t "work.install_short"}}</button>
     </div>
   </div>
 </div>
@@ -325,10 +325,10 @@
       const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
       const wrap = el("div", "code-block");
       const head = el("div", "code-head");
-      const copy = el("button", "copy-btn", t("uxaudit.work.copy"));
+      const copy = el("button", "copy-btn", t("work.copy"));
       copy.type = "button";
       copy.addEventListener("click", () => copyText(copy, () => text));
-      head.append(el("span", null, label || t("uxaudit.work.code_json")), copy);
+      head.append(el("span", null, label || t("work.code_json")), copy);
       const pre = el("pre", "code-body mono pb-code", null);
       pre.textContent = text;
       wrap.append(head, pre);
@@ -484,7 +484,7 @@
           dry.textContent = "";
         }
       }
-      host.replaceChildren(el("h4", "card-title", t(r.install.dryRun ? "pb.v4.dry_receipt" : "pb.v4.receipt")), code({ playbook: r.playbook, source: r.source, namespace: r.namespace, install: r.install, values: r.values, valuesDigest: r.valuesDigest }, t("uxaudit.work.code_receipt")));
+      host.replaceChildren(el("h4", "card-title", t(r.install.dryRun ? "pb.v4.dry_receipt" : "pb.v4.receipt")), code({ playbook: r.playbook, source: r.source, namespace: r.namespace, install: r.install, values: r.values, valuesDigest: r.valuesDigest }, t("work.code_receipt")));
       showUnapplied($("pb-preview"), r.unapplied);
       const grid = el("div", "pb-receipt-grid");
       for (const axis of ["created", "skipped"]) {
@@ -522,7 +522,7 @@
         const result = await api(path(mode === "render" ? "/render" : "/install"), { method: "POST", body: JSON.stringify(body) });
         if (mode === "render") {
           const secrets = valueSecrets(schema, input);
-          $("pb-preview").replaceChildren(el("h4", "card-title", t("pb.v4.rendered")), code(previewMask(result, secrets), t("uxaudit.work.code_rendered")));
+          $("pb-preview").replaceChildren(el("h4", "card-title", t("pb.v4.rendered")), code(previewMask(result, secrets), t("work.code_rendered")));
         } else {
           receiptView(result);
           if (mode === "install") {
@@ -870,8 +870,8 @@
       if (!target) return;
       const files = input.files ? [...input.files] : [];
       target.textContent = files.length
-        ? t("uxaudit.work.pb_files_n").replace("{n}", String(files.length))
-        : t("uxaudit.work.pb_no_file");
+        ? t("work.pb_files_n").replace("{n}", String(files.length))
+        : t("work.pb_no_file");
     }
     $("pb-import-map").addEventListener("change", async event => {
       reflectImport(event.target);

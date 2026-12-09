@@ -204,7 +204,7 @@
         <p class="page-sub" id="admin-subtitle">{{t "admin.subtitle"}}</p>
       </div>
       <div class="page-actions">
-        <span class="badge badge-success" id="admin-role-badge">{{t "uxaudit.res.admin.role_admin"}}</span>
+        <span class="badge badge-success" id="admin-role-badge">{{t "res.admin.role_admin"}}</span>
       </div>
     </div>
 
@@ -498,15 +498,15 @@
       <p class="card-sub">{{t "nodes.v4.retention_hint"}}</p>
       <div id="system-fields" hidden>
         <details class="devf">
-          <summary>{{t "uxaudit.dev.summary"}}</summary>
+          <summary>{{t "dev.summary"}}</summary>
           <div class="devf-body"><div id="system-revisions" class="c2-kv"></div></div>
         </details>
         <div class="sys-group" id="system-group-retention">
           <h3 class="sys-group-title">{{t "admin.system.group_retention"}}</h3>
           <p class="sys-group-note">{{t "admin.system.group_retention_note"}}</p>
-          <div class="field"><label for="result-ttl" class="field-label nd-label" title="retention.resultTtlSec"><span>{{t "uxaudit.res.nodes.ttl_result"}}</span><span class="nd-label-unit">{{t "uxaudit.res.nodes.ttl_unit"}}</span></label><input id="result-ttl" class="input" type="number" min="0" step="1" disabled /><p class="field-hint nd-tip" id="result-ttl-hint"></p></div>
-          <div class="field"><label for="event-ttl" class="field-label nd-label" title="retention.eventTtlSec"><span>{{t "uxaudit.res.nodes.ttl_event"}}</span><span class="nd-label-unit">{{t "uxaudit.res.nodes.ttl_unit"}}</span></label><input id="event-ttl" class="input" type="number" min="0" step="1" disabled /><p class="field-hint nd-tip" id="event-ttl-hint"></p></div>
-          <div class="field"><label for="task-ttl" class="field-label nd-label" title="retention.taskTtlSec"><span>{{t "uxaudit.res.nodes.ttl_task"}}</span><span class="nd-label-unit">{{t "uxaudit.res.nodes.ttl_unit"}}</span></label><input id="task-ttl" class="input" type="number" min="0" step="1" disabled /><p class="field-hint nd-tip" id="task-ttl-hint"></p></div>
+          <div class="field"><label for="result-ttl" class="field-label nd-label" title="retention.resultTtlSec"><span>{{t "res.nodes.ttl_result"}}</span><span class="nd-label-unit">{{t "res.nodes.ttl_unit"}}</span></label><input id="result-ttl" class="input" type="number" min="0" step="1" disabled /><p class="field-hint nd-tip" id="result-ttl-hint"></p></div>
+          <div class="field"><label for="event-ttl" class="field-label nd-label" title="retention.eventTtlSec"><span>{{t "res.nodes.ttl_event"}}</span><span class="nd-label-unit">{{t "res.nodes.ttl_unit"}}</span></label><input id="event-ttl" class="input" type="number" min="0" step="1" disabled /><p class="field-hint nd-tip" id="event-ttl-hint"></p></div>
+          <div class="field"><label for="task-ttl" class="field-label nd-label" title="retention.taskTtlSec"><span>{{t "res.nodes.ttl_task"}}</span><span class="nd-label-unit">{{t "res.nodes.ttl_unit"}}</span></label><input id="task-ttl" class="input" type="number" min="0" step="1" disabled /><p class="field-hint nd-tip" id="task-ttl-hint"></p></div>
         </div>
         <div class="sys-group" id="system-group-yaml">
           <h3 class="sys-group-title">{{t "admin.system.group_yaml"}}</h3>
@@ -553,8 +553,8 @@
 
     /* ADM-4：角色列不再把 `member` 这种接口枚举值直接印给用户 */
     function roleLabel(role) {
-      if (role === "admin") return t("uxaudit.res.admin.role_admin", "管理员");
-      if (role === "member") return t("uxaudit.res.admin.role_member", "成员");
+      if (role === "admin") return t("res.admin.role_admin", "管理员");
+      if (role === "member") return t("res.admin.role_member", "成员");
       return role;
     }
 
@@ -673,7 +673,7 @@
         const userSub = [];
         if (Number.isFinite(s.adminCount)) userSub.push(t("admin.kpi.users_sub", "{n} 管理员").replace("{n}", s.adminCount));
         if (Number.isFinite(s.activeUserCount)) userSub.push(t("admin.kpi.active", "{n} 7天活跃").replace("{n}", s.activeUserCount));
-        else if (Number.isFinite(s.sessionCount)) userSub.push(t("uxaudit.res.admin.active_sessions", "{n} 活跃会话").replace("{n}", s.sessionCount));
+        else if (Number.isFinite(s.sessionCount)) userSub.push(t("res.admin.active_sessions", "{n} 活跃会话").replace("{n}", s.sessionCount));
         setText("kpi-users-sub", userSub.join(" · ") || "—");
         setText("kpi-messages", fmtNum(s.messageCount));
         setText(
@@ -1227,7 +1227,7 @@
   // check-i18n-keys 按「文件级 prefix wrapper」推断 key，遮蔽会把既有引用误判成
   // nodes.v4.admin.*（本文件真实踩过）。
   const nt = key => A.t('nodes.v4.' + key);
-  const nx = key => A.t('uxaudit.res.nodes.' + key);
+  const nx = key => A.t('res.nodes.' + key);
   // member 打开本页时主脚本会把 #page-main 整块换成「无权限」空态，系统保留区随之消失。
   // 控制器跑在并行的异步流程里，任何 DOM 访问都必须先确认元素还在（否则控制台报
   // Cannot set properties of null，e2e 的「零 JS 错误」门禁会红）。

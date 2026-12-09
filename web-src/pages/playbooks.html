@@ -344,8 +344,8 @@
                 </svg>
               </span>
               <span class="pb-file-body">
-                <span class="pb-file-title">{{t "uxaudit.work.pb_choose_file"}}</span>
-                <span class="pb-file-name" data-pb-file-name>{{t "uxaudit.work.pb_no_file"}}</span>
+                <span class="pb-file-title">{{t "work.pb_choose_file"}}</span>
+                <span class="pb-file-name" data-pb-file-name>{{t "work.pb_no_file"}}</span>
               </span>
               <input id="pb-upload-files" type="file" multiple class="pb-file-input" aria-labelledby="pb-upload-files-label" />
             </div>
@@ -357,8 +357,8 @@
                 </svg>
               </span>
               <span class="pb-file-body">
-                <span class="pb-file-title">{{t "uxaudit.work.pb_choose_dir"}}</span>
-                <span class="pb-file-name" data-pb-file-name>{{t "uxaudit.work.pb_no_file"}}</span>
+                <span class="pb-file-title">{{t "work.pb_choose_dir"}}</span>
+                <span class="pb-file-name" data-pb-file-name>{{t "work.pb_no_file"}}</span>
               </span>
               <input id="pb-upload-directory" type="file" multiple webkitdirectory class="pb-file-input" aria-labelledby="pb-upload-directory-label" />
             </div>
@@ -408,7 +408,7 @@
     }
     function kindLabel(kind) {
       return kind === "source" || kind === "capability"
-        ? t("uxaudit.work.pb_kind_" + kind, kind)
+        ? t("work.pb_kind_" + kind, kind)
         : kind;
     }
 
@@ -491,7 +491,7 @@
       const box = el("div", "empty");
       const tpl = $("pb-empty-tpl");
       // 本地 el(tag, cls, text) 的第二个参数是**类名字符串**（不是 attrs 对象）
-      const cta = el("button", "btn", t("uxaudit.work.pb_empty_cta"));
+      const cta = el("button", "btn", t("work.pb_empty_cta"));
       cta.type = "button";
       cta.id = "pb-empty-cta";
       cta.addEventListener("click", () => openImport());
@@ -511,8 +511,8 @@
       if (!target) return;
       const files = input.files ? [...input.files] : [];
       target.textContent = files.length
-        ? t("uxaudit.work.pb_files_n", "{n} 个文件").replace("{n}", String(files.length))
-        : t("uxaudit.work.pb_no_file", "未选择文件");
+        ? t("work.pb_files_n", "{n} 个文件").replace("{n}", String(files.length))
+        : t("work.pb_no_file", "未选择文件");
     }
 
     /* #376：导入弹层开合。页头 #btn-import 与空态 #pb-empty-cta 共用同一个入口；

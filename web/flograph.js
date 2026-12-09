@@ -2107,7 +2107,7 @@
 		 * 全部在 syncOverflow 里按实测 scrollWidth/clientWidth 切换。 */
 		const panHint = div(
 			"flograph-pan-hint",
-			tt("uxaudit.shell.pan_hint", "← 可横向拖动 →"),
+			tt("shell.pan_hint", "← 可横向拖动 →"),
 		);
 		body.appendChild(panHint);
 
@@ -2206,7 +2206,7 @@
 		legendBtn.className = "flograph-legend-btn";
 		legendBtn.setAttribute("aria-haspopup", "true");
 		legendBtn.setAttribute("aria-expanded", "false");
-		legendBtn.textContent = tt("uxaudit.shell.legend_toggle", "图例");
+		legendBtn.textContent = tt("shell.legend_toggle", "图例");
 		hud.appendChild(legendBtn);
 		container.appendChild(hud);
 

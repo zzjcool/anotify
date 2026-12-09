@@ -502,7 +502,7 @@
       else dd.textContent = value == null ? "—" : String(value);
       /* #374 验收 ②：内部标识也能一键取走（与 trace / message 的原始 JSON 复制按钮同一语言）。 */
       if (opts && opts.copyable) {
-        const copy = el("button", { type: "button", class: "copy-btn", text: t("uxaudit.dev.copy") });
+        const copy = el("button", { type: "button", class: "copy-btn", text: t("dev.copy") });
         copy.addEventListener("click", () => copyText(copy, () => (value == null ? "" : String(value))));
         dd.append(" ", copy);
       }
@@ -562,7 +562,7 @@
       /* #374：首屏只留一个对外「事件 ID」（= metadata.uid，页面与链路/任务的链接锚点）；
          deliveryId 是投递层内部标识，进「明细」折叠（与 signature/payload 同一处）。 */
       const facts = el("dl", { class: "ev-facts" },
-        fact(t("uxaudit.dev.event_id"), event.uid),
+        fact(t("dev.event_id"), event.uid),
         fact("Trace UID", event.traceUID), fact(t("events.v4.source"), event.involvedObject?.name),
         fact(t("events.v4.received"), A.fmt.time(event.creationTimestamp, { mode: "absolute" })));
       const details = el("details", { class: "ev-details" },

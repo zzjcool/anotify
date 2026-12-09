@@ -1051,7 +1051,7 @@
         if (summary) {
           // W2-2：搜索/筛选生效时显示「共 N · 匹配 M」，不再永远写总数。
           summary.textContent = filtering
-            ? sub(t("uxaudit.work.cap_count_filtered", "共 {total} 个 · 匹配 {shown} 个"), {
+            ? sub(t("work.cap_count_filtered", "共 {total} 个 · 匹配 {shown} 个"), {
                 total: CAPS.length,
                 shown: rows.length,
               })
@@ -1078,7 +1078,7 @@
           const clear = el("button", {
             type: "button",
             class: "btn btn-ghost btn-sm",
-            text: t("uxaudit.work.cap_clear_search", "清空搜索"),
+            text: t("work.cap_clear_search", "清空搜索"),
           });
           clear.addEventListener("click", () => {
             SEARCH = "";
@@ -1097,7 +1097,7 @@
                     ns: scopeName() || "—",
                     name: TARGET,
                   })
-                : t("uxaudit.work.cap_no_match_hint", "换个关键词，或清空搜索看全部能力。"),
+                : t("work.cap_no_match_hint", "换个关键词，或清空搜索看全部能力。"),
             ),
             clear,
           );

@@ -20,6 +20,10 @@
 		return view.VT || root.AnotifyVars;
 	}
 
+	function errText(reason) {
+		return root.Anotify.t('nodes.v4.vars_err_' + reason);
+	}
+
 	function sourceLabel(t, src) {
 		if (src === 'local') return t('vars_source_local');
 		if (src === 'node') return t('vars_source_node');
@@ -155,7 +159,7 @@
 			var text = '';
 			var warn = false;
 			if (reason) {
-				text = t('vars_err_' + reason);
+				text = errText(reason);
 				warn = true;
 			} else if (impact) {
 				text = t('vars_rename_impact').replace('{n}', String(impact)).replace('{name}', row.name);
@@ -181,10 +185,10 @@
 		var t = view.t;
 		var VT = logic(view);
 		var reason = VT.checkVarName(name);
-		if (reason) return view.setState(t('vars_err_' + reason), true);
-		if (value === '') return view.setState(t('vars_err_value'), true);
+		if (reason) return view.setState(errText(reason), true);
+		if (value === '') return view.setState(errText('value'), true);
 		if (name !== row.name && view.rows.some(function (item) { return item !== row && !item.deleted && item.name === name; })) {
-			return view.setState(t('vars_err_dup'), true);
+			return view.setState(errText('dup'), true);
 		}
 		var from = row.name;
 		var renamed = name !== row.name;

@@ -395,6 +395,8 @@ message:
   error:
     missing_id: 缺少消息 ID（URL 应有 ?id=ntf_…）
     not_found: 消息不存在或已被清理
+    missing_title: "缺少任务 id"
+    not_found_title: "任务不存在"
   task_title: 任务详情
   chain_title: 链路
   back_events: '返回事件流'
@@ -502,6 +504,7 @@ message:
       cancelled: "已取消"
       abandoned: "已放弃"
       requeued: "已重排"
+  unset: "未设置"
 
 login:
   title: 登录
@@ -708,6 +711,11 @@ security:
     count: 个凭证
     name_label: '名称'
     name_confirm: '添加'
+    empty_title: '还没有 Passkey'
+    default_name: '新设备'
+    no_webauthn: '当前浏览器不支持 WebAuthn，无法添加 Passkey。请使用最新版的 Chrome / Safari / Firefox。'
+    prompt_title: '给这个 Passkey 起个名字'
+    prompt_hint: '名字只用于在你自己的设备列表里辨认它。'
   password:
     title: 密码登录
     subtitle: 除 Passkey 之外的第二套登录方式，适合没有平台认证器的设备。每个账号至少保留一种登录方式
@@ -743,6 +751,7 @@ security:
     title: 登录会话
     subtitle: 你的账号当前在哪些设备上处于登录态。会话各自独立、可单独吊销
     count: 个活跃会话
+    empty_title: '没有活跃会话'
   recovery:
     title: 恢复码
     desc_prefix: 当你丢失所有设备、无法用 Passkey 登录时的
@@ -2695,142 +2704,131 @@ ui:
     filters: 筛选
     active: 生效过滤
     toolbar_hint: 选好后按回车或点筛选
-uxaudit:
-  doc:
-    msg_missing_title: "缺少任务 id"
-    msg_notfound_title: "任务不存在"
-    msg_unset: "未设置"
-  res:
-    common:
-      cancel: '取消'
-      never_connected: '从未连接'
-      offline_since: '离线 · 最后在线 {ago}'
-      online: '在线'
-      offline: '离线'
-      applying_config: '在线 · 配置生效中…'
-      draining_online: '在线 · 排空中（人工置）'
-      draining: '排空中（人工置）'
-      pending_apply: '有新配置待应用'
-      demo_badge: '示例'
-      after_connect: '—（连上后显示）'
-      slots_value: '{busy} 忙 / {idle} 空闲'
-      slots_value_unknown: '{busy} 忙 / {idle} 空闲 / {unknown} 未知'
-      version_hint: '节点上报的 agent 版本'
-    nodes:
-      unknown: '—（未知）'
-      ns_label: '命名空间'
-      slots_label: '任务槽'
-      version_label: '版本'
-      ttl_result: '任务结果保留期'
-      ttl_event: '事件保留期'
-      ttl_task: '任务保留期'
-      ttl_unit: '秒 · 0 表示永久'
-      ttl_hint: '{n} 秒 ≈ {days} 天'
-      ttl_zero: '0 秒 = 永久保留，不自动清理'
-      ttl_bad_integer: '请输入不小于 0 的整数秒'
-    node:
-      unknown: '—（未知）'
-      hostname: '主机名'
-      platform: '平台'
-      ns_label: '中枢允许'
-      ns_all: '全部 (*)'
-      version_label: '版本'
-      apply_never: '这台节点还没连上过：在目标节点上装好 anode，第一次连上后这里会显示配置是否生效。'
-      apply_offline: '节点现在离线；中枢的配置已在它上次连接时生效。'
-      apply_offline_pending: '节点现在离线，中枢的新配置还没被应用，等它下次连上就会生效。'
-      apply_applying: '中枢已经发布了新配置，节点正在应用…'
-      apply_draining: '节点正在排空：跑完手上的任务后不再接新任务。'
-      apply_online: '配置已经在这台节点上生效。'
-      apply_unknown: '读不到这台节点的连接状态。'
-      applied_hash: '已应用哈希'
-      override_stale: '本机覆盖仍生效'
-      ctx_namespace: '上下文命名空间'
-      no_param: '链接里没有节点名（缺 ?id=）。请从节点列表打开详情。'
-      no_param_title: '没有指定节点'
-      none: '无'
-      wildcard_warn: '已授权全部命名空间（*）：任何命名空间的任务与日志都可能落到这个节点上。'
-    sources:
-      dedup_summary: '投递去重与窗口'
-      group_basic: '基本'
-      group_basic_hint: '名字与种类创建后不可改'
-      group_credentials: '接收凭据'
-      group_payload: '载荷'
-      group_payload_hint: '静态 payload / 取值契约'
-      group_targets: '目标'
-      group_targets_hint: '空目标也合法'
-      group_other: '其它'
-      group_other_hint: '启用状态、试运行覆盖与字段提示'
-      more: '次要字段与目标能力'
-      resolved_yes: 'targets 已解析'
-      resolved_no: 'targets 未解析'
-      hook_url: 'Hook URL'
-    admin:
-      role_admin: '管理员'
-      role_member: '成员'
-      active_sessions: '{n} 活跃会话'
-  security:
-    passkey_empty_title: '还没有 Passkey'
-    session_empty_title: '没有活跃会话'
-    default_new_name: '新设备'
-    alert_no_webauthn: '当前浏览器不支持 WebAuthn，无法添加 Passkey。请使用最新版的 Chrome / Safari / Firefox。'
-    prompt_new_name_title: '给这个 Passkey 起个名字'
-    prompt_new_name_hint: '名字只用于在你自己的设备列表里辨认它。'
 
-  work:
-    spark_na: 暂无趋势数据
-    loading: 正在载入…
-    events_loading: 正在载入事件…
-    cap_no_match_hint: 换个关键词，或清空搜索看全部能力。
-    cap_clear_search: 清空搜索
-    cap_count_filtered: 共 {total} 个 · 匹配 {shown} 个
-    pb_empty_cta: 立即导入
-    pb_cond_implemented: 实现
-    pb_cond_nodes: 节点可用
-    pb_cond_downstream: 下游可解析
-    pb_cond_deployed: 已部署
-    pb_kind_capability: 能力
-    pb_kind_source: 源
-    pb_choose_file: 选择文件
-    pb_choose_dir: 选择目录
-    pb_no_file: 未选择文件
-    pb_files_n: 已选 {n} 个文件
-    checkup_title: 体检
-    note: 说明
-    copy: 复制
-    render_short: 渲染预览
-    dry_run_short: 试装检查
-    install_short: 安装
-    code_json: JSON 原文
-    code_rendered: 渲染结果
-    code_receipt: 安装回执
-
-  shell:
-    legend_toggle: 图例
-    pan_hint: '← 可横向拖动 →'
-    scope_hint: 当前命名空间，可在左侧切换
-    file_drop_pick: 拖入文件，或点击选择
-    file_drop_hint: 支持 .yaml / .json，单个 ≤ 1MB
-    file_drop_empty: 未选择文件
-
-  dev:
-    summary: '开发者信息'
-    instance: '槽位 {n}'
-    hint: '协议内部字段；日常操作不需要，排查时用。'
-    copy: '复制'
-    raw: '查看原始 JSON'
-    event_id: '事件 ID'
-    field: '字段'
-    type: '类型'
-    required: '必填'
-    description: '说明'
-    yes: '是'
-    no: '否'
+res:
+  common:
+    cancel: '取消'
+    never_connected: '从未连接'
+    offline_since: '离线 · 最后在线 {ago}'
+    online: '在线'
+    offline: '离线'
+    applying_config: '在线 · 配置生效中…'
+    draining_online: '在线 · 排空中（人工置）'
+    draining: '排空中（人工置）'
+    pending_apply: '有新配置待应用'
+    demo_badge: '示例'
+    after_connect: '—（连上后显示）'
+    slots_value: '{busy} 忙 / {idle} 空闲'
+    slots_value_unknown: '{busy} 忙 / {idle} 空闲 / {unknown} 未知'
+    version_hint: '节点上报的 agent 版本'
+  nodes:
+    unknown: '—（未知）'
+    ns_label: '命名空间'
+    slots_label: '任务槽'
+    version_label: '版本'
+    ttl_result: '任务结果保留期'
+    ttl_event: '事件保留期'
+    ttl_task: '任务保留期'
+    ttl_unit: '秒 · 0 表示永久'
+    ttl_hint: '{n} 秒 ≈ {days} 天'
+    ttl_zero: '0 秒 = 永久保留，不自动清理'
+    ttl_bad_integer: '请输入不小于 0 的整数秒'
+  node:
+    unknown: '—（未知）'
+    hostname: '主机名'
+    platform: '平台'
+    ns_label: '中枢允许'
+    ns_all: '全部 (*)'
+    version_label: '版本'
+    apply_never: '这台节点还没连上过：在目标节点上装好 anode，第一次连上后这里会显示配置是否生效。'
+    apply_offline: '节点现在离线；中枢的配置已在它上次连接时生效。'
+    apply_offline_pending: '节点现在离线，中枢的新配置还没被应用，等它下次连上就会生效。'
+    apply_applying: '中枢已经发布了新配置，节点正在应用…'
+    apply_draining: '节点正在排空：跑完手上的任务后不再接新任务。'
+    apply_online: '配置已经在这台节点上生效。'
+    apply_unknown: '读不到这台节点的连接状态。'
+    applied_hash: '已应用哈希'
+    override_stale: '本机覆盖仍生效'
+    ctx_namespace: '上下文命名空间'
+    no_param: '链接里没有节点名（缺 ?id=）。请从节点列表打开详情。'
+    no_param_title: '没有指定节点'
     none: '无'
-    params: '参数'
-    total: '总量'
-    per_cap: '每能力'
-    edit_raw: '编辑原始 JSON'
-    edit_raw_hint: '以当前版本令牌保存'
+    wildcard_warn: '已授权全部命名空间（*）：任何命名空间的任务与日志都可能落到这个节点上。'
+  sources:
+    dedup_summary: '投递去重与窗口'
+    group_basic: '基本'
+    group_basic_hint: '名字与种类创建后不可改'
+    group_credentials: '接收凭据'
+    group_payload: '载荷'
+    group_payload_hint: '静态 payload / 取值契约'
+    group_targets: '目标'
+    group_targets_hint: '空目标也合法'
+    group_other: '其它'
+    group_other_hint: '启用状态、试运行覆盖与字段提示'
+    more: '次要字段与目标能力'
+    resolved_yes: 'targets 已解析'
+    resolved_no: 'targets 未解析'
+    hook_url: 'Hook URL'
+  admin:
+    role_admin: '管理员'
+    role_member: '成员'
+    active_sessions: '{n} 活跃会话'
+
+work:
+  spark_na: 暂无趋势数据
+  loading: 正在载入…
+  events_loading: 正在载入事件…
+  cap_no_match_hint: 换个关键词，或清空搜索看全部能力。
+  cap_clear_search: 清空搜索
+  cap_count_filtered: 共 {total} 个 · 匹配 {shown} 个
+  pb_empty_cta: 立即导入
+  pb_cond_implemented: 实现
+  pb_cond_nodes: 节点可用
+  pb_cond_downstream: 下游可解析
+  pb_cond_deployed: 已部署
+  pb_kind_capability: 能力
+  pb_kind_source: 源
+  pb_choose_file: 选择文件
+  pb_choose_dir: 选择目录
+  pb_no_file: 未选择文件
+  pb_files_n: 已选 {n} 个文件
+  checkup_title: 体检
+  note: 说明
+  copy: 复制
+  render_short: 渲染预览
+  dry_run_short: 试装检查
+  install_short: 安装
+  code_json: JSON 原文
+  code_rendered: 渲染结果
+  code_receipt: 安装回执
+
+shell:
+  legend_toggle: 图例
+  pan_hint: '← 可横向拖动 →'
+  scope_hint: 当前命名空间，可在左侧切换
+  file_drop_pick: 拖入文件，或点击选择
+  file_drop_hint: 支持 .yaml / .json，单个 ≤ 1MB
+  file_drop_empty: 未选择文件
+
+dev:
+  summary: '开发者信息'
+  instance: '槽位 {n}'
+  hint: '协议内部字段；日常操作不需要，排查时用。'
+  copy: '复制'
+  raw: '查看原始 JSON'
+  event_id: '事件 ID'
+  field: '字段'
+  type: '类型'
+  required: '必填'
+  description: '说明'
+  yes: '是'
+  no: '否'
+  none: '无'
+  params: '参数'
+  total: '总量'
+  per_cap: '每能力'
+  edit_raw: '编辑原始 JSON'
+  edit_raw_hint: '以当前版本令牌保存'
 
 paging:
   search_ph: '搜索名称 / 显示名'

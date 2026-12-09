@@ -351,7 +351,7 @@
         return stateNode({
           tone: "is-missing",
           icon: ICON_UNLINK,
-          title: t("uxaudit.doc.msg_missing_title", "缺少任务 id"),
+          title: t("message.error.missing_title", "缺少任务 id"),
           desc: t("message.missing_id_hint", "深链需要带上任务 id。"),
           back: { href: backToList(), text: t("message.back_events", "返回事件流") },
         });
@@ -401,8 +401,8 @@
        （语言中立），值可一键复制。字段一个不少，只是收起来。 */
     function devFold(rows) {
       const box = el("details", { class: "devf", id: "task-dev" });
-      box.append(el("summary", {}, el("span", { text: t("uxaudit.dev.summary") }),
-        el("span", { class: "devf-hint", text: t("uxaudit.dev.hint") })));
+      box.append(el("summary", {}, el("span", { text: t("dev.summary") }),
+        el("span", { class: "devf-hint", text: t("dev.hint") })));
       const body = el("div", { class: "devf-body" }), dl = el("dl", { class: "devf-kv" });
       for (const [key, value] of rows) {
         dl.append(el("div", { class: "devf-pair" },
@@ -410,7 +410,7 @@
           el("dd", { class: "devf-v", text: value == null || value === "" ? "—" : String(value) })));
       }
       body.append(dl);
-      const copy = el("button", { type: "button", class: "copy-btn", text: t("uxaudit.dev.copy") });
+      const copy = el("button", { type: "button", class: "copy-btn", text: t("dev.copy") });
       copy.addEventListener("click", () => copyText(copy, () => rows.map(([k, v]) => k + ": " + (v == null ? "" : String(v))).join("\n")));
       body.append(el("div", { class: "devf-foot" }, copy));
       box.append(body);
@@ -431,7 +431,7 @@
     const ERROR_LABEL = { reason: "message.v4.error_reason", message: "message.v4.error_message" };
     function errorFacts(error) {
       const entries = error && typeof error === "object" && !Array.isArray(error) ? Object.entries(error) : [];
-      if (!entries.length) return el("p", { class: "card-sub", text: t("uxaudit.dev.none") });
+      if (!entries.length) return el("p", { class: "card-sub", text: t("dev.none") });
       const dl = el("dl", { class: "grid b2-facts gap-4" });
       for (const [key, value] of entries) {
         const label = ERROR_LABEL[key] ? t(ERROR_LABEL[key]) : key;
@@ -442,7 +442,7 @@
     /* 原始 JSON 一律进「查看原始」折叠（默认收起） */
     function rawFold(label, value) {
       const box = el("details", { class: "devf" });
-      box.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") }), el("span", { class: "devf-hint", text: label })));
+      box.append(el("summary", {}, el("span", { text: t("dev.raw") }), el("span", { class: "devf-hint", text: label })));
       box.append(el("div", { class: "devf-body" }, json(value, label)));
       return box;
     }
@@ -700,7 +700,7 @@
       const facts = section(t("message.v4.diagnostics"), "task-facts");
       paintFacts(facts);
       const params = section(t("message.v4.params"), "task-params");
-      params.append(kvList(task.params, t("uxaudit.dev.none"), ""), rawFold(t("message.v4.params"), task.params));
+      params.append(kvList(task.params, t("dev.none"), ""), rawFold(t("message.v4.params"), task.params));
       if (task.envDiagnostics.length) {
         const env = section(t("message.v4.env"), "task-env");
         env.append(el("p", { class: "card-sub", text: t("message.v4.env_hint") }), envRows(task.envDiagnostics));
@@ -801,7 +801,7 @@
         el("dl", { class: "grid b2-facts gap-4" }, ...filled.map(([label, value]) => field(label, value))));
       if (unset.length) {
         body.append(el("p", { class: "msg-unset" },
-          el("b", { text: t("uxaudit.doc.msg_unset", "未设置") + " " }),
+          el("b", { text: t("message.unset", "未设置") + " " }),
           el("span", { text: unset.join(" · ") })));
       }
       body.append(devFold(devEntries));
@@ -873,7 +873,7 @@
         box.append(facts);
         if (fact.error) box.append(el("p", { class: "card-sub mono b2-wrap", text: fact.error }));
         const fold = el("details", { class: "devf" });
-        fold.append(el("summary", {}, el("span", { text: t("uxaudit.dev.raw") })),
+        fold.append(el("summary", {}, el("span", { text: t("dev.raw") })),
           el("div", { class: "devf-body" }, json(safeFacts, "JSON")));
         box.append(fold);
         attempts.append(box);

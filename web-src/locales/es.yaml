@@ -394,6 +394,8 @@ message:
   error:
     missing_id: Falta el ID de mensaje (URL debe tener ?id=ntf_…)
     not_found: Mensaje no encontrado o ha sido eliminado
+    missing_title: "Falta el id de tarea"
+    not_found_title: "Tarea no encontrada"
   task_title: Detalle de tarea
   chain_title: Traza
   back_events: 'Volver a eventos'
@@ -501,6 +503,7 @@ message:
       cancelled: "Cancelada"
       abandoned: "Abandonada"
       requeued: "Replanificada"
+  unset: "Sin definir"
 
 login:
   title: Iniciar sesión
@@ -707,6 +710,11 @@ security:
     count: ' credenciales'
     name_label: 'Nombre'
     name_confirm: 'Añadir'
+    empty_title: 'Aún no hay Passkeys'
+    default_name: 'Dispositivo nuevo'
+    no_webauthn: 'Este navegador no admite WebAuthn, así que no se puede añadir un Passkey. Usa la última versión de Chrome, Safari o Firefox.'
+    prompt_title: 'Ponle nombre a este passkey'
+    prompt_hint: 'El nombre solo sirve para distinguirlo en tu propia lista de dispositivos.'
   password:
     title: Acceso con contraseña
     subtitle: Una segunda forma de entrar además del Passkey, útil en dispositivos sin autenticador de plataforma. Cada cuenta conserva siempre al menos una forma de entrar
@@ -742,6 +750,7 @@ security:
     title: Sesiones de acceso
     subtitle: En qué dispositivos está tu cuenta iniciada ahora. Las sesiones son independientes y se pueden revocar individualmente.
     count: ' sesiones activas'
+    empty_title: 'No hay sesiones activas'
   recovery:
     title: Códigos de recuperación
     desc_prefix: 'El respaldo final cuando pierdes todos los dispositivos y '
@@ -2694,142 +2703,131 @@ ui:
     filters: Filtros
     active: Filtros activos
     toolbar_hint: Pulsa Enter o Aplicar
-uxaudit:
-  doc:
-    msg_missing_title: "Falta el id de tarea"
-    msg_notfound_title: "Tarea no encontrada"
-    msg_unset: "Sin definir"
-  res:
-    common:
-      cancel: 'Cancelar'
-      never_connected: 'Nunca conectado'
-      offline_since: 'Sin conexión · visto por última vez {ago}'
-      online: 'En línea'
-      offline: 'Sin conexión'
-      applying_config: 'En línea · aplicando configuración…'
-      draining_online: 'En línea · vaciando (manual)'
-      draining: 'Vaciando (manual)'
-      pending_apply: 'Hay configuración nueva sin aplicar'
-      demo_badge: 'Ejemplo'
-      after_connect: '— (se muestra tras la primera conexión)'
-      slots_value: '{busy} ocupados / {idle} libres'
-      slots_value_unknown: '{busy} ocupados / {idle} libres / {unknown} desconocidos'
-      version_hint: 'Versión del agent que informa el nodo'
-    nodes:
-      unknown: '— (desconocido)'
-      ns_label: 'Espacios de nombres'
-      slots_label: 'Ranuras'
-      version_label: 'Versión'
-      ttl_result: 'Retención de resultados'
-      ttl_event: 'Retención de eventos'
-      ttl_task: 'Retención de tareas'
-      ttl_unit: 'segundos · 0 = permanente'
-      ttl_hint: '{n} s ≈ {days} d'
-      ttl_zero: '0 s = se conserva para siempre, sin limpieza automática'
-      ttl_bad_integer: 'Introduce un número entero de segundos (0 o más)'
-    node:
-      unknown: '— (desconocido)'
-      hostname: 'Nombre de host'
-      platform: 'Plataforma'
-      ns_label: 'Permitido por el hub'
-      ns_all: 'Todos (*)'
-      version_label: 'Versión'
-      apply_never: 'Este nodo nunca se ha conectado. Instala anode en esa máquina: en su primera conexión verás aquí si la configuración está aplicada.'
-      apply_offline: 'El nodo está sin conexión ahora; la configuración del hub se aplicó en su última conexión.'
-      apply_offline_pending: 'El nodo está sin conexión y aún no ha aplicado la última configuración del hub; se aplica la próxima vez que conecte.'
-      apply_applying: 'El hub publicó una configuración nueva y el nodo la está aplicando…'
-      apply_draining: 'El nodo está vaciándose: termina las tareas que tiene y no acepta nuevas.'
-      apply_online: 'La configuración está aplicada en este nodo.'
-      apply_unknown: 'No se puede leer el estado de conexión de este nodo.'
-      applied_hash: 'Hash aplicado'
-      override_stale: 'La anulación local sigue activa'
-      ctx_namespace: 'Espacio de nombres de contexto'
-      no_param: 'El enlace no trae nombre de nodo (falta ?id=). Abre el detalle desde la lista de nodos.'
-      no_param_title: 'No se indicó ningún nodo'
-      none: 'Ninguno'
-      wildcard_warn: 'Autorizado para todos los espacios de nombres (*): las tareas y registros de cualquier espacio de nombres pueden llegar a esta máquina.'
-    sources:
-      dedup_summary: 'Deduplicación de entregas y su ventana'
-      group_basic: 'Básico'
-      group_basic_hint: 'El nombre y el tipo no se pueden cambiar tras crear'
-      group_credentials: 'Credenciales de entrada'
-      group_payload: 'Carga útil'
-      group_payload_hint: 'payload estático / contrato de valores'
-      group_targets: 'Destinos'
-      group_targets_hint: 'Una lista de destinos vacía es válida'
-      group_other: 'Otros'
-      group_other_hint: 'Estado activo, anulación de prueba y ayudas de campos'
-      more: 'Campos secundarios y capacidades destino'
-      resolved_yes: 'targets resueltos'
-      resolved_no: 'targets sin resolver'
-      hook_url: 'URL del hook'
-    admin:
-      role_admin: 'Administrador'
-      role_member: 'Miembro'
-      active_sessions: '{n} sesiones activas'
-  security:
-    passkey_empty_title: 'Aún no hay Passkeys'
-    session_empty_title: 'No hay sesiones activas'
-    default_new_name: 'Dispositivo nuevo'
-    alert_no_webauthn: 'Este navegador no admite WebAuthn, así que no se puede añadir un Passkey. Usa la última versión de Chrome, Safari o Firefox.'
-    prompt_new_name_title: 'Ponle nombre a este passkey'
-    prompt_new_name_hint: 'El nombre solo sirve para distinguirlo en tu propia lista de dispositivos.'
 
-  work:
-    spark_na: Sin datos de tendencia
-    loading: Cargando…
-    events_loading: Cargando eventos…
-    cap_no_match_hint: Prueba otra palabra clave o borra la búsqueda para ver todas las capacidades.
-    cap_clear_search: Limpiar búsqueda
-    cap_count_filtered: "{shown} de {total} capacidades"
-    pb_empty_cta: Importar ahora
-    pb_cond_implemented: Implementado
-    pb_cond_nodes: Nodos disponibles
-    pb_cond_downstream: Descendientes resueltos
-    pb_cond_deployed: Desplegado
-    pb_kind_capability: Capacidad
-    pb_kind_source: Origen
-    pb_choose_file: Elegir archivos
-    pb_choose_dir: Elegir carpeta
-    pb_no_file: Ningún archivo
-    pb_files_n: "{n} archivos seleccionados"
-    checkup_title: Comprobación
-    note: Detalles
-    copy: Copiar
-    render_short: Previsualizar
-    dry_run_short: Simulación
-    install_short: Instalar
-    code_json: JSON original
-    code_rendered: Resultado renderizado
-    code_receipt: Recibo de instalación
-
-  shell:
-    legend_toggle: Leyenda
-    pan_hint: '← arrastra para desplazar →'
-    scope_hint: Espacio de nombres actual — cámbialo en la barra lateral
-    file_drop_pick: Arrastra un archivo aquí o haz clic para elegirlo
-    file_drop_hint: .yaml / .json, hasta 1 MB cada uno
-    file_drop_empty: Ningún archivo seleccionado
-
-  dev:
-    summary: 'Información para desarrolladores'
-    instance: 'Ranura {n}'
-    hint: 'Campos internos del protocolo; solo para diagnóstico, no hacen falta en el uso diario.'
-    copy: 'Copiar'
-    raw: 'Ver JSON original'
-    event_id: 'ID de evento'
-    field: 'Campo'
-    type: 'Tipo'
-    required: 'Obligatorio'
-    description: 'Descripción'
-    yes: 'Sí'
-    no: 'No'
+res:
+  common:
+    cancel: 'Cancelar'
+    never_connected: 'Nunca conectado'
+    offline_since: 'Sin conexión · visto por última vez {ago}'
+    online: 'En línea'
+    offline: 'Sin conexión'
+    applying_config: 'En línea · aplicando configuración…'
+    draining_online: 'En línea · vaciando (manual)'
+    draining: 'Vaciando (manual)'
+    pending_apply: 'Hay configuración nueva sin aplicar'
+    demo_badge: 'Ejemplo'
+    after_connect: '— (se muestra tras la primera conexión)'
+    slots_value: '{busy} ocupados / {idle} libres'
+    slots_value_unknown: '{busy} ocupados / {idle} libres / {unknown} desconocidos'
+    version_hint: 'Versión del agent que informa el nodo'
+  nodes:
+    unknown: '— (desconocido)'
+    ns_label: 'Espacios de nombres'
+    slots_label: 'Ranuras'
+    version_label: 'Versión'
+    ttl_result: 'Retención de resultados'
+    ttl_event: 'Retención de eventos'
+    ttl_task: 'Retención de tareas'
+    ttl_unit: 'segundos · 0 = permanente'
+    ttl_hint: '{n} s ≈ {days} d'
+    ttl_zero: '0 s = se conserva para siempre, sin limpieza automática'
+    ttl_bad_integer: 'Introduce un número entero de segundos (0 o más)'
+  node:
+    unknown: '— (desconocido)'
+    hostname: 'Nombre de host'
+    platform: 'Plataforma'
+    ns_label: 'Permitido por el hub'
+    ns_all: 'Todos (*)'
+    version_label: 'Versión'
+    apply_never: 'Este nodo nunca se ha conectado. Instala anode en esa máquina: en su primera conexión verás aquí si la configuración está aplicada.'
+    apply_offline: 'El nodo está sin conexión ahora; la configuración del hub se aplicó en su última conexión.'
+    apply_offline_pending: 'El nodo está sin conexión y aún no ha aplicado la última configuración del hub; se aplica la próxima vez que conecte.'
+    apply_applying: 'El hub publicó una configuración nueva y el nodo la está aplicando…'
+    apply_draining: 'El nodo está vaciándose: termina las tareas que tiene y no acepta nuevas.'
+    apply_online: 'La configuración está aplicada en este nodo.'
+    apply_unknown: 'No se puede leer el estado de conexión de este nodo.'
+    applied_hash: 'Hash aplicado'
+    override_stale: 'La anulación local sigue activa'
+    ctx_namespace: 'Espacio de nombres de contexto'
+    no_param: 'El enlace no trae nombre de nodo (falta ?id=). Abre el detalle desde la lista de nodos.'
+    no_param_title: 'No se indicó ningún nodo'
     none: 'Ninguno'
-    params: 'Parámetros'
-    total: 'Total'
-    per_cap: 'Por capacidad'
-    edit_raw: 'Editar JSON original'
-    edit_raw_hint: 'se guarda con el token de versión actual'
+    wildcard_warn: 'Autorizado para todos los espacios de nombres (*): las tareas y registros de cualquier espacio de nombres pueden llegar a esta máquina.'
+  sources:
+    dedup_summary: 'Deduplicación de entregas y su ventana'
+    group_basic: 'Básico'
+    group_basic_hint: 'El nombre y el tipo no se pueden cambiar tras crear'
+    group_credentials: 'Credenciales de entrada'
+    group_payload: 'Carga útil'
+    group_payload_hint: 'payload estático / contrato de valores'
+    group_targets: 'Destinos'
+    group_targets_hint: 'Una lista de destinos vacía es válida'
+    group_other: 'Otros'
+    group_other_hint: 'Estado activo, anulación de prueba y ayudas de campos'
+    more: 'Campos secundarios y capacidades destino'
+    resolved_yes: 'targets resueltos'
+    resolved_no: 'targets sin resolver'
+    hook_url: 'URL del hook'
+  admin:
+    role_admin: 'Administrador'
+    role_member: 'Miembro'
+    active_sessions: '{n} sesiones activas'
+
+work:
+  spark_na: Sin datos de tendencia
+  loading: Cargando…
+  events_loading: Cargando eventos…
+  cap_no_match_hint: Prueba otra palabra clave o borra la búsqueda para ver todas las capacidades.
+  cap_clear_search: Limpiar búsqueda
+  cap_count_filtered: "{shown} de {total} capacidades"
+  pb_empty_cta: Importar ahora
+  pb_cond_implemented: Implementado
+  pb_cond_nodes: Nodos disponibles
+  pb_cond_downstream: Descendientes resueltos
+  pb_cond_deployed: Desplegado
+  pb_kind_capability: Capacidad
+  pb_kind_source: Origen
+  pb_choose_file: Elegir archivos
+  pb_choose_dir: Elegir carpeta
+  pb_no_file: Ningún archivo
+  pb_files_n: "{n} archivos seleccionados"
+  checkup_title: Comprobación
+  note: Detalles
+  copy: Copiar
+  render_short: Previsualizar
+  dry_run_short: Simulación
+  install_short: Instalar
+  code_json: JSON original
+  code_rendered: Resultado renderizado
+  code_receipt: Recibo de instalación
+
+shell:
+  legend_toggle: Leyenda
+  pan_hint: '← arrastra para desplazar →'
+  scope_hint: Espacio de nombres actual — cámbialo en la barra lateral
+  file_drop_pick: Arrastra un archivo aquí o haz clic para elegirlo
+  file_drop_hint: .yaml / .json, hasta 1 MB cada uno
+  file_drop_empty: Ningún archivo seleccionado
+
+dev:
+  summary: 'Información para desarrolladores'
+  instance: 'Ranura {n}'
+  hint: 'Campos internos del protocolo; solo para diagnóstico, no hacen falta en el uso diario.'
+  copy: 'Copiar'
+  raw: 'Ver JSON original'
+  event_id: 'ID de evento'
+  field: 'Campo'
+  type: 'Tipo'
+  required: 'Obligatorio'
+  description: 'Descripción'
+  yes: 'Sí'
+  no: 'No'
+  none: 'Ninguno'
+  params: 'Parámetros'
+  total: 'Total'
+  per_cap: 'Por capacidad'
+  edit_raw: 'Editar JSON original'
+  edit_raw_hint: 'se guarda con el token de versión actual'
 
 paging:
   search_ph: 'Buscar nombre / nombre visible'
