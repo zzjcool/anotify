@@ -144,7 +144,7 @@ func main() {
 		"log_format", cfg.LogFormat,
 		"version", version.String(),
 	)
-	if err := serve(sigCtx, cancel, app, ln); err != nil {
+	if err := serve(sigCtx, cancel, app, ln, shutdownTimeout); err != nil {
 		slog.Error("server stopped on error",
 			"event", "server.fatal",
 			"error", err.Error(),
@@ -153,8 +153,8 @@ func main() {
 	}
 }
 
-// serve 按契约收尾（#259 / #340 / #948）：Shutdown → WaitSessions → cancel → WaitBackground → db.Close。
-func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener) error {
+// serve 按契约收尾（#259 / #340 / #948 / #976）：Shutdown → WaitSessions → cancel → WaitInflight → WaitBackground → db.Close。
+func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener, shutdownBudget time.Duration) error {
 	srv := server.NewHTTPServer(ln.Addr().String(), app.Handler)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
@@ -172,7 +172,7 @@ func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, l
 		"event", "server.shutdown.begin",
 		"addr", srv.Addr,
 	)
-	deadline := time.Now().Add(shutdownTimeout)
+	deadline := time.Now().Add(shutdownBudget)
 	shutdownCtx, shutdownCancel := context.WithDeadline(context.Background(), deadline)
 	shutdownErr := srv.Shutdown(shutdownCtx)
 	shutdownCancel()
@@ -199,7 +199,23 @@ func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, l
 	sessionsCancel()
 
 	cancel()
+	if left := app.WaitInflight(server.InflightGrace); len(left) > 0 {
+		slog.Warn("in-flight requests still running after grace; closing anyway",
+			"event", "server.shutdown.inflight_pending",
+			"addr", srv.Addr,
+			"count", len(left),
+			"request_ids", left,
+		)
+	}
 	app.WaitBackground()
+	if inUse := app.DB.Stats().InUse; inUse > 0 {
+		slog.Warn("database connections still in use; closing anyway",
+			"event", "server.shutdown.db_in_use",
+			"addr", srv.Addr,
+			"in_use", inUse,
+			"request_ids", app.InflightRequestIDs(),
+		)
+	}
 	if closeErr := app.DB.Close(); closeErr != nil {
 		slog.Warn("database close failed",
 			"event", "server.shutdown.db_close_failed",

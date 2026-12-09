@@ -176,7 +176,7 @@ func TestPassword_Login(t *testing.T) {
 		t.Fatal("登录成功没有种会话 Cookie")
 	}
 	// 会话里的设备名来自 UA（不是空串）。
-	sess, err := env.svc.Sessions().Validate(sessCookie.Value)
+	sess, err := env.svc.Sessions().Validate(context.Background(), sessCookie.Value)
 	if err != nil {
 		t.Fatalf("validate session: %v", err)
 	}
@@ -504,7 +504,7 @@ func TestPasswordRegister_Success(t *testing.T) {
 	if sessCookie == nil {
 		t.Fatal("注册成功没有种会话 Cookie")
 	}
-	sess, err := env.svc.Sessions().Validate(sessCookie.Value)
+	sess, err := env.svc.Sessions().Validate(context.Background(), sessCookie.Value)
 	if err != nil {
 		t.Fatalf("validate session: %v", err)
 	}

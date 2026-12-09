@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"sync/atomic"
 	"time"
 )
@@ -136,7 +137,7 @@ func (m *SessionManager) CacheStats() (entries int, hits, misses uint64) {
 //
 // 返回的 *sessEntry 交给调用方做 TouchSession 节流；缓存关闭或写满时为 nil。
 // userID 在「账户被禁用」这个错误路径上也会返回（用于日志），其它错误路径返回空串。
-func (m *SessionManager) authSession(token string) (string, int64, *sessEntry, error) {
+func (m *SessionManager) authSession(ctx context.Context, token string) (string, int64, *sessEntry, error) {
 	now := time.Now()
 	// 令牌原文只在这里被哈希一次，之后（缓存 key / DB 条件 / 活跃时间写）用的都是哈希：
 	// 服务端没有任何一处按「明文令牌」去比较或查库（#589）。
@@ -149,7 +150,7 @@ func (m *SessionManager) authSession(token string) (string, int64, *sessEntry, e
 	}
 	m.misses.Add(1)
 
-	s, err := m.db.GetSessionByTokenHash(tokenHash)
+	s, err := m.db.GetSessionByTokenHash(ctx, tokenHash)
 	if err != nil {
 		// 不区分「会话不存在」和「查询失败」，统一按无效会话处理：
 		// 既避免泄露会话是否存在，也保证 DB 故障时 fail-closed。

@@ -76,7 +76,7 @@ func (g *sessionGate) pendingCount() int {
 // 返回：detach 的 MarkNodeOffline / MarkInstancesDead 是同步写在这个返回之前的，所以它
 // 返回即「这批会话的库写已落」——db.Close() 因此不会再撞上它们（#948）。
 //
-// 生产收尾链是 Shutdown → WaitSessions → cancel → WaitBackground → db.Close（cmd/server 的
+// 生产收尾链是 Shutdown → WaitSessions → cancel → WaitInflight → WaitBackground → db.Close（cmd/server 的
 // serve）；测试侧等价物是 internal/server 的 hubServer.settle。
 //
 // 封盘与 liveConns 快照必须在同一把 connsMu 里完成：Shutdown 放行被 hijack 的连接，所以

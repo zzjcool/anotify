@@ -46,8 +46,8 @@ func crossOriginGuard(next http.Handler, trustProxy bool) http.Handler {
 }
 
 // wrapHandler 是唯一请求包装链；顺序见 internal/server/AGENTS.md §3.9（#245 / #615）。
-func wrapHandler(mux http.Handler, hsts, trustProxy bool) http.Handler {
-	return securityHeaders(gzipJSON(accessLog(crossOriginGuard(mux, trustProxy), trustProxy)), hsts)
+func wrapHandler(mux http.Handler, hsts, trustProxy bool, inflight *inflightTracker) http.Handler {
+	return securityHeaders(gzipJSON(accessLog(trackInflight(crossOriginGuard(mux, trustProxy), inflight), trustProxy)), hsts)
 }
 
 func secureOrigin(origin string) bool {

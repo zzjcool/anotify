@@ -68,7 +68,7 @@ func TestSecurityHeaders_OnEveryResponse(t *testing.T) {
 	_, staticH := unitStaticNew(t, map[string]string{
 		"login.html": "<!doctype html><title>login</title><form></form>",
 	})
-	staticChain := wrapHandler(staticH, false, false)
+	staticChain := wrapHandler(staticH, false, false, nil)
 	for _, tc := range []struct {
 		label string
 		path  string
@@ -123,7 +123,7 @@ func TestFramingIsRefused(t *testing.T) {
 	_, staticH := unitStaticNew(t, map[string]string{
 		"cli-auth.html": "<!doctype html><title>cli-auth</title><button>approve</button>",
 	})
-	chain := wrapHandler(staticH, false, false)
+	chain := wrapHandler(staticH, false, false, nil)
 	rr := httptest.NewRecorder()
 	chain.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/cli-auth.html", nil))
 	if rr.Code != http.StatusOK {
@@ -181,7 +181,7 @@ func TestSecurityHeaders_OnArtifactDownload(t *testing.T) {
 	content := []byte("# report\n\n\x00\x01 binary tail \xff\n")
 	art := seedReported(t, env, "reports/report.md", content)
 
-	chain := wrapHandler(downloadMux(env), false, false)
+	chain := wrapHandler(downloadMux(env), false, false, nil)
 	req := httptest.NewRequest(http.MethodGet, env.downloadURL(env.ns.Slug, env.task.ID, art.SHA256), nil)
 	req.AddCookie(env.cookie)
 	rr := httptest.NewRecorder()

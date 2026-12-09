@@ -226,7 +226,7 @@ type wiringStep struct {
 func wiringSteps() []wiringStep {
 	return []wiringStep{
 		{"auth.go:263 GetSession", func(ctx context.Context, e *wiringEnv) error {
-			s, err := e.db.GetSession(e.sessID)
+			s, err := e.db.GetSession(context.Background(), e.sessID)
 			if err != nil {
 				return err
 			}
@@ -236,7 +236,7 @@ func wiringSteps() []wiringStep {
 			return nil
 		}},
 		{"auth.go:295 ListSessionsByUser", func(ctx context.Context, e *wiringEnv) error {
-			ss, err := e.db.ListSessionsByUser(e.userID)
+			ss, err := e.db.ListSessionsByUser(context.Background(), e.userID)
 			if err != nil {
 				return err
 			}

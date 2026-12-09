@@ -150,7 +150,7 @@ func TestAuthSessions_RevokeOthersIs404(t *testing.T) {
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("吊销别人的会话应 404，got %d %s", rr.Code, rr.Body.String())
 	}
-	if _, err := env.svc.Sessions().Validate(other.Token); err != nil {
+	if _, err := env.svc.Sessions().Validate(context.Background(), other.Token); err != nil {
 		t.Fatalf("别人的会话被误删了（404 却真的删了）：%v", err)
 	}
 
@@ -170,7 +170,7 @@ func TestAuthSessions_RevokeAnonymousIs401(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("未登录吊销应 401，got %d %s", rr.Code, rr.Body.String())
 	}
-	if _, err := env.svc.Sessions().Validate(target.Token); err != nil {
+	if _, err := env.svc.Sessions().Validate(context.Background(), target.Token); err != nil {
 		t.Fatalf("匿名请求不该删掉会话：%v", err)
 	}
 }
@@ -190,7 +190,7 @@ func TestAuthSessions_RevokeCurrentIsLogout(t *testing.T) {
 	if !cleared {
 		t.Fatalf("吊销当前会话必须清 anotify_session，got %q code=%d body=%s", rr.Header().Get("Set-Cookie"), rr.Code, rr.Body.String())
 	}
-	if _, err := env.svc.Sessions().Validate(env.cookie.Value); err == nil {
+	if _, err := env.svc.Sessions().Validate(context.Background(), env.cookie.Value); err == nil {
 		t.Fatal("当前会话删了库里还留着")
 	}
 }

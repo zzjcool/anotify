@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -214,10 +215,10 @@ func TestSession_CreateValidateRevoke(t *testing.T) {
 		t.Fatalf("Create 必须同时给出明文令牌（只进 Cookie）与它的哈希（落库），got token=%q hash=%q", sess.Token, sess.TokenHash)
 	}
 	// #589：拿公开 id 当 Cookie 必须无效——它不是凭据。
-	if _, err := svc.Sessions().Validate(sess.ID); err == nil {
+	if _, err := svc.Sessions().Validate(context.Background(), sess.ID); err == nil {
 		t.Errorf("公开 id 不能当会话令牌用")
 	}
-	got, err := svc.Sessions().Validate(sess.Token)
+	got, err := svc.Sessions().Validate(context.Background(), sess.Token)
 	if err != nil {
 		t.Fatalf("validate session: %v", err)
 	}
@@ -228,7 +229,7 @@ func TestSession_CreateValidateRevoke(t *testing.T) {
 	if err := svc.Sessions().RevokeToken(sess.Token); err != nil {
 		t.Fatalf("revoke session: %v", err)
 	}
-	if _, err := svc.Sessions().Validate(sess.Token); err == nil {
+	if _, err := svc.Sessions().Validate(context.Background(), sess.Token); err == nil {
 		t.Errorf("已吊销会话应无效")
 	}
 }
@@ -261,7 +262,7 @@ func TestSession_Expiry(t *testing.T) {
 	if err := db.CreateSession(expired); err != nil {
 		t.Fatalf("create expired session: %v", err)
 	}
-	if _, err := svc.Sessions().Validate(expired.Token); err == nil {
+	if _, err := svc.Sessions().Validate(context.Background(), expired.Token); err == nil {
 		t.Errorf("过期会话应无效")
 	}
 }

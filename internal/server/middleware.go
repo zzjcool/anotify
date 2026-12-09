@@ -17,7 +17,6 @@ import (
 	"github.com/zzjcool/anotify/internal/logging"
 )
 
-// statusWriter 包装 http.ResponseWriter 捕获 status code。
 type statusWriter struct {
 	http.ResponseWriter
 	status int
@@ -43,7 +42,6 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
-// Write 也触发 status（确保 200 默认值正确）。
 func (w *statusWriter) Write(b []byte) (int, error) {
 	if w.status == 0 {
 		w.status = 200
@@ -61,7 +59,6 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return h.Hijack()
 }
 
-// Flush 实现 http.Flusher，委托给底层 ResponseWriter（SSE/WS 需要）。
 func (w *statusWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()

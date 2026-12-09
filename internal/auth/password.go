@@ -171,7 +171,7 @@ func (s *Service) SetPassword(userID, currentPassword, newPassword string) (*Pas
 // **至少还有一个 Passkey**（否则账号就彻底进不去了）→ 清空。
 //
 // 最后一步（判定 + 清空）在同一个写事务里（store.ClearUserPasswordGuarded），拆成两步时两个请求互相看不见（#609 A 的镜像）。
-func (s *Service) RemovePassword(userID, currentPassword string) error {
+func (s *Service) RemovePassword(ctx context.Context, userID, currentPassword string) error {
 	rec, err := s.db.GetUserPassword(userID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -187,7 +187,7 @@ func (s *Service) RemovePassword(userID, currentPassword string) error {
 	if verr != nil || !ok {
 		return errCurrentPasswordWrong
 	}
-	if err := s.db.ClearUserPasswordGuarded(userID); err != nil {
+	if err := s.db.ClearUserPasswordGuarded(ctx, userID); err != nil {
 		if errors.Is(err, store.ErrLastCredential) {
 			// 最后一种登录方式：拒绝。前端按 409 展示 ErrLastCredential 的文案。
 			return ErrLastCredential
@@ -330,7 +330,7 @@ func (s *Service) RegisterWithPassword(
 	}
 	// 6) 恢复码：明文仅此一次返回。失败时用户已经建好（与 Passkey 注册的既有语义一致：
 	//    账号可用，只是拿不到这批码，可稍后 regenerate）。
-	codes, cerr := s.IssueRecoveryCodes(u.ID)
+	codes, cerr := s.IssueRecoveryCodes(ctx, u.ID)
 	if cerr != nil {
 		return "", nil, fmt.Errorf("auth: 签发恢复码失败: %w", cerr)
 	}

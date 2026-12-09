@@ -40,6 +40,10 @@ type App struct {
 	sweeper *lease.Sweeper
 	hub     *ws.Hub
 
+	inflight   *inflightTracker
+	hsts       bool
+	trustProxy bool
+
 	// background 追踪 NewApp 起的后台循环（背压采样 + 派发 / cron / 租约三条 + 产物 GC）。
 	//
 	// 它只为一件事存在：让「关停」有确定的 happens-before。取消 ctx 只是**信号**，
@@ -51,14 +55,35 @@ type App struct {
 
 // WaitBackground 阻塞到 NewApp 启动的所有后台循环返回（前提：先取消传给 NewApp 的 ctx）。
 //
-// 生产入口 cmd/server 的收尾顺序是 http.Server.Shutdown → WaitSessions → cancel → WaitBackground
-// → db.Close；任何要「关库」的调用方都得走同一顺序，否则后台写者撞 sql: database is closed
-// （#259 / #340）。
+// 生产入口 cmd/server 的收尾顺序是 http.Server.Shutdown → WaitSessions → cancel → WaitInflight
+// → WaitBackground → db.Close；任何要「关库」的调用方都得走同一顺序，否则后台写者会撞上
+// sql: database is closed（#259 / #340）。
 func (a *App) WaitBackground() {
 	if a == nil {
 		return
 	}
 	a.background.Wait()
+}
+
+func (a *App) WaitInflight(d time.Duration) []string {
+	if a == nil || a.inflight == nil {
+		return nil
+	}
+	return a.inflight.wait(d)
+}
+
+func (a *App) InflightRequestIDs() []string {
+	if a == nil || a.inflight == nil {
+		return nil
+	}
+	return a.inflight.activeIDs()
+}
+
+func (a *App) WrapHandler(mux http.Handler) http.Handler {
+	if a == nil {
+		return nil
+	}
+	return wrapHandler(mux, a.hsts, a.trustProxy, a.inflight)
 }
 
 // WaitSessions 封盘节点 WS 会话并等它们退完（detach 的库写已落）；见 ws.Hub.WaitSessions（#948）。
@@ -260,7 +285,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	keys := authSvc.Keys()
 
 	// App 从这一刻就存在（WaitGroup 挂在它上面）；Handler 在装配结束时才赋值。
-	app := &App{DB: db, AuthSvc: authSvc}
+	app := &App{DB: db, AuthSvc: authSvc, inflight: newInflightTracker(), hsts: secureOrigin(cfg.RPOrigin), trustProxy: cfg.TrustProxy}
 
 	// 3.5 CLI 设备授权管理器
 	cliAuthMgr := auth.NewCliAuthManager(db, 0)
@@ -636,9 +661,9 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	app.Spool = spool
 	app.ArtifactGC = artifactGC
 	// 生产请求链的唯一装配点在 security.go 的 wrapHandler：安全头 → gzip → accessLog
-	// → 跨站校验（CSRF）→ mux。上面那段「gzip 必须在 accessLog 外侧」的约束在那里
+	// → trackInflight → 跨站校验（CSRF）→ mux。上面那段「gzip 必须在 accessLog 外侧」的约束在那里
 	// 仍然成立，安全头在最外层（否则 404/429/下载拿不到头）。#615
-	app.Handler = wrapHandler(mux, secureOrigin(cfg.RPOrigin), cfg.TrustProxy)
+	app.Handler = app.WrapHandler(mux)
 	return app
 }
 

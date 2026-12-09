@@ -298,7 +298,10 @@ func (h *artifactUploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		// 旧 ticket 已经过期（它永远不可能再登记成功），顺手撤掉：否则一次**成功**的
 		// 上传会留下一条「活跃 ticket」残行，只有 ticket GC 才收得掉，排查时看起来
 		// 像「有个上传还卡在中途」。这里只撤 ticket，不碰已改名过去的字节。
-		if abortErr := h.db.AbortArtifactUpload(context.WithoutCancel(ctx), previous); abortErr != nil {
+		abortCtx, abortStop := compensationContext(ctx)
+		abortErr := h.db.AbortArtifactUpload(abortCtx, previous)
+		abortStop()
+		if abortErr != nil {
 			log.Warn("artifact upload: abort expired ticket failed",
 				append([]any{"event", "artifact.upload.retry_failed", "reason", "abort_expired_ticket",
 					"error", abortErr.Error()}, lc.attrs()...)...)
@@ -400,11 +403,12 @@ func (h *artifactUploadHandler) rejectError(w http.ResponseWriter, log *slog.Log
 //
 // 语义要点：
 //   - 都 best effort（错误只 log）：补偿不能把一个已确定的失败变成 500 之外的另一种失败；
-//   - 用 context.WithoutCancel：客户端中途断开（ctx 已取消）时补偿仍必须落库/落盘，
-//     否则会留下「manifest 没有、objects 有半截字节、ticket 到点才被 GC」的脏状态；
+//   - 用 compensationContext（docs/cancellation.md 的「上传补偿」行）：客户端中途断开（ctx 已取消）时
+//     补偿仍必须落库/落盘且有界，否则会留下「manifest 没有、objects 有半截字节、ticket 到点才被 GC」的脏状态；
 //   - spool.Remove 幂等（不存在算成功），AbortArtifactUpload 只撤 ticket、不动已登记事实。
 func (h *artifactUploadHandler) compensate(ctx context.Context, log *slog.Logger, lc uploadLogContext, tickets []*store.ArtifactUpload, objectID string) {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := compensationContext(ctx)
+	defer cancel()
 	if objectID != "" && h.spool != nil {
 		if err := h.spool.Remove(objectID); err != nil {
 			log.Warn("artifact upload: compensation remove failed",

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ func TestRecovery_IssueStoresHashNotPlaintext(t *testing.T) {
 	svc := newTestService(t)
 	u := createUser(t, svc, "alice")
 
-	codes, err := svc.IssueRecoveryCodes(u.ID)
+	codes, err := svc.IssueRecoveryCodes(context.Background(), u.ID)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
@@ -63,7 +64,7 @@ func TestRecovery_IssueStoresHashNotPlaintext(t *testing.T) {
 func TestRecovery_LoginRedeemsOnce(t *testing.T) {
 	svc := newTestService(t)
 	u := createUser(t, svc, "bob")
-	codes, err := svc.IssueRecoveryCodes(u.ID)
+	codes, err := svc.IssueRecoveryCodes(context.Background(), u.ID)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
@@ -76,7 +77,7 @@ func TestRecovery_LoginRedeemsOnce(t *testing.T) {
 	if sessID == "" {
 		t.Fatal("empty session id")
 	}
-	sess, err := svc.Sessions().Validate(sessID)
+	sess, err := svc.Sessions().Validate(context.Background(), sessID)
 	if err != nil {
 		t.Fatalf("validate session: %v", err)
 	}
@@ -101,7 +102,7 @@ func TestRecovery_LoginRedeemsOnce(t *testing.T) {
 func TestRecovery_LoginAcceptsNormalizedInput(t *testing.T) {
 	svc := newTestService(t)
 	u := createUser(t, svc, "carol")
-	codes, err := svc.IssueRecoveryCodes(u.ID)
+	codes, err := svc.IssueRecoveryCodes(context.Background(), u.ID)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
@@ -116,7 +117,7 @@ func TestRecovery_LoginAcceptsNormalizedInput(t *testing.T) {
 func TestRecovery_WrongCodeAndUnknownUser(t *testing.T) {
 	svc := newTestService(t)
 	u := createUser(t, svc, "dave")
-	if _, err := svc.IssueRecoveryCodes(u.ID); err != nil {
+	if _, err := svc.IssueRecoveryCodes(context.Background(), u.ID); err != nil {
 		t.Fatalf("issue: %v", err)
 	}
 
@@ -136,7 +137,7 @@ func TestRecovery_WrongCodeAndUnknownUser(t *testing.T) {
 func TestRecovery_DisabledUserCannotLogin(t *testing.T) {
 	svc := newTestService(t)
 	u := createUser(t, svc, "erin")
-	codes, err := svc.IssueRecoveryCodes(u.ID)
+	codes, err := svc.IssueRecoveryCodes(context.Background(), u.ID)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
@@ -153,11 +154,11 @@ func TestRecovery_DisabledUserCannotLogin(t *testing.T) {
 func TestRecovery_RegenerateRevokesOld(t *testing.T) {
 	svc := newTestService(t)
 	u := createUser(t, svc, "frank")
-	old, err := svc.IssueRecoveryCodes(u.ID)
+	old, err := svc.IssueRecoveryCodes(context.Background(), u.ID)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
-	neu, err := svc.RegenerateRecoveryCodes(u.ID)
+	neu, err := svc.RegenerateRecoveryCodes(context.Background(), u.ID)
 	if err != nil {
 		t.Fatalf("regenerate: %v", err)
 	}
