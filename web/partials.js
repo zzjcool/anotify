@@ -3338,23 +3338,13 @@
 			detailLines(value).join("\n") || t("common.request_failed", "请求失败");
 		const bar = el("div", {
 			class:
-				"card tx-name flex items-center gap-3 px-4 py-3 text-sm shadow-2xl",
+				"card notice-bar is-error tx-name flex items-center gap-3 px-4 py-3 text-sm shadow-2xl",
 			role: "alert",
-			/* 文字的换行/断字与边框色走同一处内联（不新增 ui.css 类，也不硬编码色值）：
-			 * 错误原文允许换行、长 id 允许断字；边框用 --error 提亮，表明这是错误而非常规提示。
-			 * 点击只有**动作区**接收（见下面的 actions）：错误条是持久的，整条接管点击
-			 * 会把顶部头栏（搜索/主题/菜单）永久挡住 —— 那比错误本身更难用。 */
-			style:
-				"background: var(--bg-raise); border-color: color-mix(in srgb, var(--error) 45%, transparent); pointer-events: none; max-width: 100%; align-items: flex-start",
 		});
 		bar.setAttribute("data-error-bar", "");
 		bar.append(
 			el("span", { class: "dot", style: "background: var(--error)" }),
-			el("span", {
-				class: "flex-1 min-w-0",
-				text: text,
-				style: "white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word",
-			}),
+			el("span", { class: "notice-bar-text flex-1 min-w-0", text: text }),
 		);
 		const close = el("button", {
 			type: "button",
@@ -3363,9 +3353,9 @@
 			text: "×",
 		});
 		close.addEventListener("click", () => bar.remove());
-		const actions = el("span", { class: "flex items-center gap-2" });
-		// 只有按钮是可点的（见上面的 pointer-events 说明）。
-		actions.setAttribute("style", "pointer-events: auto");
+		const actions = el("span", {
+			class: "notice-bar-actions flex items-center gap-2",
+		});
 		actions.append(copyButton(text), close);
 		bar.append(actions);
 		host.append(bar);
@@ -3393,6 +3383,7 @@
 				class:
 					"card anotify-toast tx-name flex items-center gap-2.5 px-4 py-3 text-sm shadow-2xl" +
 					(REDUCE_MOTION.matches ? "" : " is-in"),
+				role: "status",
 				style: "background: var(--bg-raise)",
 			},
 			el("span", { class: "dot", style: `background: ${color}` }),
@@ -4340,17 +4331,34 @@
 	window.addEventListener("resize", reflowActionMenus);
 	document.addEventListener("transitionend", reflowActionMenus, true);
 
-	function noMatchNode(onClear) {
-		const box = el("div", { class: "empty" });
-		box.append(
-			el("div", {
-				class: "empty-title",
-				text: t("paging.filtered_empty", "没有符合筛选条件的条目"),
-			}),
+	function emptyNode(spec) {
+		const o = spec && typeof spec === "object" ? spec : {};
+		const box = el("div", {
+			class: "empty" + (o.compact ? " is-compact" : ""),
+		});
+		box.setAttribute("data-empty-node", "");
+		if (o.icon) {
+			const mark = el("span", { class: "empty-icon", "aria-hidden": "true" });
+			if (o.icon.nodeType === 1) mark.append(o.icon);
+			else mark.innerHTML = String(o.icon);
+			box.append(mark);
+		}
+		if (o.title != null && o.title !== "")
+			box.append(el("p", { class: "empty-title", text: String(o.title) }));
+		if (o.desc != null && o.desc !== "")
+			box.append(el("p", { class: "empty-desc", text: String(o.desc) }));
+		const actions = [].concat(o.actions == null ? [] : o.actions).filter(
+			(node) => node && node.nodeType === 1,
 		);
+		if (actions.length)
+			box.append(el("div", { class: "empty-actions" }, ...actions));
+		return box;
+	}
+
+	function noMatchNode(onClear) {
+		const actions = [];
 		if (typeof onClear === "function") {
-			const actions = el("div", { class: "empty-actions" });
-			actions.append(
+			actions.push(
 				el("button", {
 					type: "button",
 					class: "btn btn-ghost btn-sm",
@@ -4358,9 +4366,11 @@
 					onclick: onClear,
 				}),
 			);
-			box.append(actions);
 		}
-		return box;
+		return emptyNode({
+			title: t("paging.filtered_empty", "没有符合筛选条件的条目"),
+			actions,
+		});
 	}
 
 	function pagedList(spec) {
@@ -5666,41 +5676,30 @@
 		const ms = Number.isFinite(o.ms) && o.ms >= 0 ? o.ms : UNDO_WINDOW_MS;
 		let host = document.getElementById("anotify-undo-host");
 		if (!host) {
-			host = el("div", { id: "anotify-undo-host" });
-			host.setAttribute(
-				"style",
-				"position: fixed; left: 0; right: 0; bottom: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: var(--z-toast); pointer-events: none; padding: 0 16px",
-			);
+			host = el("div", { id: "anotify-undo-host", class: "undo-host" });
 			document.body.append(host);
 		}
 		const bar = el("div", {
-			class: "card flex items-center gap-3 px-4 py-3 text-sm shadow-2xl",
+			class:
+				"card notice-bar tx-name flex items-center gap-3 px-4 py-3 text-sm shadow-2xl",
 			role: "status",
 			"data-undo-bar": "",
 		});
-		/* 与错误条同理：整条条接管点击会在 5 秒里挡住页面底部（包括别的按钮）。
-		 * 只有「撤销」这个真实控件可点。 */
-		bar.setAttribute(
-			"style",
-			"background: var(--bg-raise); pointer-events: none; max-width: 100%",
-		);
 		const text = el("span", {
-			class: "flex-1 min-w-0",
+			class: "notice-bar-text flex-1 min-w-0",
 			text: o.message || "",
 		});
 		const hint = el("span", {
-			class: "text-xs",
+			class: "notice-bar-hint text-xs",
 			text: o.hint || t("common.undo.hint", "5 秒内可撤销"),
 		});
-		hint.setAttribute("style", "color: var(--faint)");
 		const undo = el("button", {
 			type: "button",
 			class: "btn btn-ghost btn-sm",
 			"data-undo-action": "",
 			text: o.actionLabel || t("common.undo.action", "撤销"),
 		});
-		undo.setAttribute("style", "pointer-events: auto");
-		bar.append(text, hint, undo);
+		bar.append(text, hint, el("span", { class: "notice-bar-actions" }, undo));
 		host.append(bar);
 
 		let settled = false;
@@ -6933,6 +6932,7 @@
 		closeActionMenus,
 		reflowActionMenus,
 		noMatchNode,
+		emptyNode,
 		pagedList,
 		replayPages,
 		icon,

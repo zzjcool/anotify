@@ -349,6 +349,7 @@
           <span>{{t "admin.tab.users"}}</span>
           <span id="users-count" class="ad-count">—</span>
         </div>
+        <p id="users-truncated" class="field-hint" hidden></p>
       </div>
       <div id="users-empty" class="hidden">
         <div class="empty">
@@ -587,11 +588,21 @@
         empty: document.getElementById(prefix + "-empty"),
         tbody: document.getElementById(prefix + "-tbody"),
         count: document.getElementById(prefix + "-count"),
+        prefix: prefix,
       };
     }
 
-    function paintCount(st, n) {
-      if (st.count) st.count.textContent = String(n);
+    function paintCount(st, n, truncated) {
+      if (st.count) st.count.textContent = String(n) + (truncated ? "+" : "");
+      const hint = document.getElementById(st.prefix + "-truncated");
+      if (!hint) return;
+      hint.hidden = !truncated;
+      hint.textContent = truncated
+        ? t("common.truncated", "仅显示前 {n} 条，完整数量更大").replace(
+            "{n}",
+            String(USERS_LIMIT),
+          )
+        : "";
     }
 
     /* aria-busy 跟着骨架进出：showLoading 置真，数据 / 空 / 错误落地时置假。
@@ -614,14 +625,14 @@
       paintCount(st, "—");
     }
 
-    function showData(st, rows) {
+    function showData(st, rows, truncated) {
       setPanelBusy(st, false);
       st.skel.classList.add("hidden");
       st.error.classList.add("hidden");
       st.empty.classList.add("hidden");
       st.body.classList.remove("hidden");
       st.tbody.replaceChildren(...rows);
-      paintCount(st, rows.length);
+      paintCount(st, rows.length, truncated);
     }
 
     function showEmpty(st) {
@@ -722,6 +733,7 @@
     /* ================= 用户管理 ================= */
     let currentUserId = "";
     let USERS = [];
+    const USERS_LIMIT = 500;
 
     function mountUserRow(user) {
       const tr = buildUserRow(user);
@@ -735,14 +747,14 @@
       const st = panelState("users");
       showLoading(st);
       try {
-        const data = await api("/v1/admin/users?limit=500"); /* #377 分页缺省 50：这里要整份列表去计数 */
+        const data = await api("/v1/admin/users?limit=" + USERS_LIMIT); /* #377 分页缺省 50：这里要整份列表去计数 */
         const users = data.users || [];
         USERS = users;
         if (!users.length) {
           showEmpty(st);
           return;
         }
-        showData(st, users.map(mountUserRow));
+        showData(st, users.map(mountUserRow), users.length >= USERS_LIMIT);
       } catch (e) {
         showError(st, e, loadUsers);
       }

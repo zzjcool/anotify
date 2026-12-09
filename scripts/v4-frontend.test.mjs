@@ -1904,6 +1904,7 @@ test("保留的 UI helper 仍在（el/t/toast/mountLayout/openModal/theme…）"
 		"listState",
 		"listBackHref",
 		"noMatchNode",
+		"emptyNode",
 		"replayPages",
 	]) {
 		assert.equal(typeof A[name], "function", `${name} 必须仍是函数`);
@@ -8335,8 +8336,11 @@ test('E4a errorBar is persistent/copyable/closable while success toasts still au
   assert.match(textOf(bar), /需要管理员权限/);
   assert.match(textOf(bar), /requestId: rid-9/, 'the copy source carries the machine facts');
   /* 持久错误条在顶部居中：整条可点会把头栏永久挡住，所以只有动作区收回点击。 */
-  assert.match(bar.getAttribute('style') || '', /pointer-events: none/, 'the bar itself never eats page clicks');
-  assert.ok(findNode(bar, n => /pointer-events: auto/.test(n.getAttribute('style') || '')), 'only the action island takes clicks');
+  const noticeCss = readFileSync(path.join(ROOT, 'web/ui.css'), 'utf8');
+  assert.match(String(bar.className), /notice-bar/, 'the bar itself never eats page clicks');
+  assert.match(noticeCss, /\.notice-bar \{[^}]*pointer-events: none/, 'ui.css declares it: the bar itself never eats page clicks');
+  assert.ok(findNode(bar, n => /\bnotice-bar-actions\b/.test(String(n.className))), 'only the action island takes clicks');
+  assert.match(noticeCss, /\.notice-bar-actions \{[^}]*pointer-events: auto/, 'ui.css declares it: only the action island takes clicks');
   assert.ok(findNode(bar, n => n.getAttribute && n.getAttribute('data-copy-details') === ''), 'copy-details button');
   assert.ok(findNode(bar, n => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === '关闭'), 'close button');
   // A.toast(msg,'error') 也必须落到持久条（页面 42 处调用点不改）。
@@ -8368,6 +8372,76 @@ test('E4a undoBar renders the delete + undo affordance and expires without touch
   // 过期的撤销条只是自己消失，不会触发 onUndo（撤销是用户动作，不是超时副作用）。
   handle.close();
   assert.equal(undone, 0);
+});
+
+test('#1061 emptyNode is the single empty-state shape: icon + title + desc + actions', () => {
+  const { A } = loadAnotify();
+  const button = { nodeType: 1, tagName: 'BUTTON', textContent: '新建源' };
+  const box = A.emptyNode({
+    icon: '<svg viewBox="0 0 24 24"></svg>',
+    title: '还没有源',
+    desc: '新建一个源，把外部世界的变化接进来。',
+    actions: [button, null],
+  });
+  assert.equal(box.className, 'empty');
+  assert.equal(box.getAttribute('data-empty-node'), '', '统一组件带机器可判的标记');
+  assert.equal(box.children.length, 4, '图标 / 标题 / 说明 / 动作各一块，无效动作不占位');
+  const mark = box.children[0];
+  assert.equal(mark.className, 'empty-icon');
+  assert.equal(mark.getAttribute('aria-hidden'), 'true');
+  assert.equal(mark.innerHTML, '<svg viewBox="0 0 24 24"></svg>', '图标字符串落进 .empty-icon，尺寸由 ui.css 管');
+  assert.equal(box.children[1].className, 'empty-title');
+  assert.equal(box.children[1].textContent, '还没有源');
+  assert.equal(box.children[2].className, 'empty-desc');
+  const actions = box.children[3];
+  assert.equal(actions.className, 'empty-actions');
+  assert.deepEqual(actions.children.map(n => n.tagName), ['BUTTON']);
+
+  const bare = A.emptyNode({ title: '还没有事件' });
+  assert.equal(bare.className, 'empty', '只有标题的裸文本空态也能用同一构造');
+  assert.equal(bare.children.length, 1, '没有图标/说明/动作就不渲染空壳');
+  assert.equal(A.emptyNode({ title: '空' , compact: true }).className, 'empty is-compact');
+  const nodeIcon = { nodeType: 1, tagName: 'svg' };
+  assert.equal(A.emptyNode({ icon: nodeIcon }).children[0].children[0], nodeIcon, '直接给 DOM 节点就不走 innerHTML');
+});
+
+test('#1061 every list page builds its empty state through the shared component', () => {
+  const pages = ['index', 'events', 'nodes', 'namespaces', 'orphans', 'sources'];
+  for (const page of pages) {
+    const src = readFileSync(path.join(ROOT, 'web-src/pages/' + page + '.html'), 'utf8');
+    assert.match(src, /emptyNode\(/, page + '：空态必须走 A.emptyNode');
+    assert.doesNotMatch(src, /class: "empty", text:/, page + '：不再有裸文本空态');
+  }
+  for (const page of ['keys', 'capabilities']) {
+    const src = readFileSync(path.join(ROOT, 'web-src/pages/' + page + '.html'), 'utf8');
+    assert.match(src, /class="empty-title"/, page + '：静态首屏用共享 .empty-title');
+    assert.match(src, /class="empty-desc"/, page + '：静态首屏用共享 .empty-desc');
+    assert.doesNotMatch(src, /kx-empty-title|kx-empty-desc|kx-empty-icon/, page + '：页内自建的空态类已下线');
+  }
+});
+
+test('#1061 toast is a live region and notice bars use component classes instead of inline style', () => {
+  const { A, sandbox } = loadAnotify();
+  const ok = A.toast('已保存');
+  assert.equal(ok.getAttribute('role'), 'status', '成功 toast 是 role=status（读屏会念出来）');
+  const err = A.toast('保存失败', 'error');
+  assert.equal(err.getAttribute('role'), 'alert', '错误条仍然是 alert');
+  assert.match(String(err.className), /notice-bar/, '错误条的断字/描边/padding 都在 ui.css 的 .notice-bar');
+  assert.equal(err.getAttribute('style'), null, '错误条不再自带内联 style');
+  const actions = findNode(err, n => /\bnotice-bar-actions\b/.test(String(n.className)));
+  assert.ok(actions, '动作区是 .notice-bar-actions（整条不接收点击，只有按钮可点）');
+  assert.match(String(actions.className), /\bflex\b/, '动作区保留既有 flex 工具类（定位钩子不能只剩新类）');
+  const errText = findNode(err, n => /\bnotice-bar-text\b/.test(String(n.className)));
+  assert.match(String(errText.className), /\bflex-1\b/, '错误条正文仍带 flex-1 min-w-0（vars_ui 按 span.flex-1 定位）');
+  assert.match(String(errText.className), /\bmin-w-0\b/);
+  const handle = A.undoBar({ message: '已删除「a」' });
+  const host = sandbox.document.body.children.find(n => n.getAttribute && n.getAttribute('id') === 'anotify-undo-host');
+  assert.equal(host.className, 'undo-host', '撤销条的容器定位也收进 ui.css');
+  const bar = attrNode(host, 'data-undo-bar');
+  assert.match(String(bar.className), /notice-bar/);
+  assert.equal(bar.getAttribute('style'), null, '撤销条不再自带内联 style');
+  assert.match(textOf(bar), /5 秒内可撤销/);
+  handle.close();
 });
 
 // E1b regression: execute the real page controllers; no source-string PASS.

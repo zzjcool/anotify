@@ -168,28 +168,6 @@
       }
 
       /* ---- 空态 ---- */
-      .kx-empty-icon {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 40px;
-        height: 40px;
-        border: 1px solid var(--line);
-        border-radius: var(--r-full);
-        background: var(--surface-2);
-        color: var(--muted);
-      }
-      .kx-empty-title {
-        font-size: 14px;
-        font-weight: 600;
-        color: var(--text);
-      }
-      .kx-empty-desc {
-        max-width: 46ch;
-        font-size: 13px;
-        line-height: 1.6;
-        color: var(--muted);
-      }
       .kx-no-match,
       .kx-keys-table td.kx-no-match {
         padding: 0;
@@ -470,29 +448,29 @@
         </div>
       </div>
 
-      <!-- 空态：图标 + 标题 + 说明 + 动作 -->
+      <!-- 空态：图标 + 标题 + 说明 + 动作（形状与 ui.css 的 .empty-* 组件一致） -->
       <div id="keys-empty" class="card hidden">
         <div class="empty">
-          <span class="kx-empty-icon">
+          <span class="empty-icon" aria-hidden="true">
             <svg
-              class="kx-ico"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
               stroke-width="2"
               stroke-linecap="round"
               stroke-linejoin="round"
-              aria-hidden="true"
             >
               <circle cx="8" cy="15" r="4" />
               <path d="M10.85 12.15 19 4M18 5l2 2M15 8l2 2" />
             </svg>
           </span>
-          <div class="kx-empty-title">{{t "keys.emptyTitle"}}</div>
-          <p class="kx-empty-desc">{{t "keys.empty"}}</p>
-          <button type="button" id="btn-create-empty" class="btn">
-            + {{t "keys.create_button"}}
-          </button>
+          <p class="empty-title">{{t "keys.emptyTitle"}}</p>
+          <p class="empty-desc">{{t "keys.empty"}}</p>
+          <div class="empty-actions">
+            <button type="button" id="btn-create-empty" class="btn">
+              + {{t "keys.create_button"}}
+            </button>
+          </div>
         </div>
       </div>
 
