@@ -3620,6 +3620,7 @@ func parityPairs() []parityPair {
 		{GoLabel: "adminHandler.listMessages", File: "auth.yaml", Schema: "AdminEventList",
 			Wire: &goWire{File: "admin_handlers.go", Func: "adminHandler.listMessages", Kind: "response", Select: -1}},
 		{GoLabel: "store.SystemStats", File: "auth.yaml", Schema: "AdminSystemStats", Sample: store.SystemStats{}},
+		{GoLabel: "store.DBFileStats", File: "auth.yaml", Schema: "AdminDBFileStats", Sample: store.DBFileStats{}},
 		{GoLabel: "store.DayCount(admin)", File: "auth.yaml", Schema: "AdminDayCount", Sample: store.DayCount{}},
 		{GoLabel: "store.UserMetric", File: "auth.yaml", Schema: "AdminUserMetric", Sample: store.UserMetric{}},
 		{GoLabel: "adminHandler.ServeHTTP", File: "auth.yaml", Schema: "AdminIndex",

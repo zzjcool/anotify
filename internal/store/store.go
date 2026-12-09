@@ -43,6 +43,7 @@ type DB struct {
 	stmts        stmtCache
 	leaseTTL     atomic.Int64 // 租约时长（纳秒；0 = 协议下限），见 lease_config.go
 	registration atomic.Int32 // 自助注册闸门（#574；0 = RegistrationOpen），见 registration.go
+	path         string
 }
 
 // Open 打开（并迁移）一个 SQLite 数据库。path 可为 ":memory:"。
@@ -143,7 +144,11 @@ func openDB(path, driver string, modify func(*migrationSet), maxConns int) (*DB,
 			"event", "store.open.stats_refreshed",
 			"statements", suggestions)
 	}
-	return &DB{DB: db, stmts: newStmtCache()}, nil
+	dbPath := ""
+	if path != ":memory:" {
+		dbPath = path
+	}
+	return &DB{DB: db, stmts: newStmtCache(), path: dbPath}, nil
 }
 
 // maxConnsFromEnv 读 ANOTIFY_DB_MAX_CONNS；非法值回落到默认（不静默改成 0，
