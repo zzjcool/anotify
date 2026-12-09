@@ -50,6 +50,7 @@ git show <sha>:<path>                                          # 具体某一份
 | [`lint-guards.md`](lint-guards.md) | 贡献者 | 静态检查总账：哪条纪律由哪个检查负责 |
 | [`glossary.md`](glossary.md) | 所有人 | 界面命名的词表本体：一概念一名、禁用旧写法（`check-ui-copy` 的 `BANNED_TERMS` 从这里取） |
 | [`passkey-enroll.md`](passkey-enroll.md) | 贡献者 · 排障者 | 新设备补建 Passkey 的时序：属主校验、敲门 nonce 与批准页上下文 |
+| [`cancellation.md`](cancellation.md) | 贡献者 · 排障者 | 取消归属判据表：谁能切断请求、切断后补偿写允许多久，以及关停链的等待点（#976） |
 | [`contracts/`](contracts/) | 贡献者 | 冻结契约与不变量（**规范性**） |
 | [`reports/`](reports/) | 排障者 | 事故与交付的历史取证记录，**只读快照** |
 | [`history/`](history/) | 排障者 | 更早的档案与已迁移的协调者台账 |

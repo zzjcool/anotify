@@ -377,7 +377,7 @@ func (h *authHandler) sessionsItem(w http.ResponseWriter, r *http.Request) { // 
 		writeErr(w, 404, "会话不存在")
 		return
 	}
-	list, err := h.svc.Sessions().ListByUser(uid)
+	list, err := h.svc.Sessions().ListByUser(r.Context(), uid)
 	if err != nil {
 		writeInternal(w, err)
 		return
@@ -393,7 +393,7 @@ func (h *authHandler) sessionsItem(w http.ResponseWriter, r *http.Request) { // 
 		writeErr(w, 404, "会话不存在")
 		return
 	}
-	if err := h.svc.Sessions().Revoke(target.ID); err != nil {
+	if err := h.svc.Sessions().Revoke(r.Context(), target.ID); err != nil {
 		writeInternal(w, err)
 		return
 	}
@@ -647,7 +647,7 @@ func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id s
 	}
 	// 归属、最后一种登录方式与删除必须在**同一个**写事务里（#609 A）：拆开时两个并发
 	// DELETE 各自都看到「还剩别人」→ 都 200 → 账号失去全部登录方式。store 里已有该护栏。
-	err := h.svc.DeletePasskeyGuarded(id, uid)
+	err := h.svc.DeletePasskeyGuarded(r.Context(), id, uid)
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotFound):
@@ -876,7 +876,7 @@ func (h *authHandler) passwordRemove(w http.ResponseWriter, r *http.Request, uid
 		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
-	if err := h.svc.RemovePassword(uid, req.CurrentPassword); err != nil {
+	if err := h.svc.RemovePassword(r.Context(), uid, req.CurrentPassword); err != nil {
 		if errors.Is(err, auth.ErrLastCredential) {
 			writeErr(w, 409, err.Error())
 			return
@@ -966,7 +966,7 @@ func (h *authHandler) recoveryRegenerate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 403, auth.UserMessage(auth.ErrStepUpRequired))
 		return
 	}
-	codes, err := h.svc.RegenerateRecoveryCodes(uid)
+	codes, err := h.svc.RegenerateRecoveryCodes(r.Context(), uid)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return

@@ -214,7 +214,7 @@ func (s *Service) FinishRegister(username string, r *http.Request) (sessionID st
 		return "", nil, err
 	}
 	// 签发恢复码（明文仅此一次返回）。
-	codes, err := s.IssueRecoveryCodes(user.ID)
+	codes, err := s.IssueRecoveryCodes(r.Context(), user.ID)
 	if err != nil {
 		return "", nil, fmt.Errorf("auth: 签发恢复码失败: %w", err)
 	}
@@ -538,8 +538,8 @@ func (s *Service) DeletePasskey(id string) error {
 }
 
 // DeletePasskeyGuarded 删除凭证，并在同一个写事务里确认账号还留着别的登录方式：ErrNotFound → 404；ErrLastCredential → 409。
-func (s *Service) DeletePasskeyGuarded(id, userID string) error {
-	return s.db.DeletePasskeyGuarded(id, userID)
+func (s *Service) DeletePasskeyGuarded(ctx context.Context, id, userID string) error {
+	return s.db.DeletePasskeyGuarded(ctx, id, userID)
 }
 
 // saveCredential 持久化一个 webauthn.Credential。

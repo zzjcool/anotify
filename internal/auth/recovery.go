@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -24,12 +25,12 @@ var errRecoveryCodeInvalid = errors.New("auth: 恢复码无效")
 // IssueRecoveryCodes 为用户签发一批恢复码。
 // 返回明文 codes（仅此一次）；库内只存 argon2id 哈希。
 // 不自动作废旧码——调用方（Regenerate）应先 DeleteUnused。
-func (s *Service) IssueRecoveryCodes(userID string) ([]string, error) {
+func (s *Service) IssueRecoveryCodes(ctx context.Context, userID string) ([]string, error) {
 	plaintexts, recs, err := recoveryBatch(userID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.db.CreateRecoveryCodes(recs); err != nil {
+	if err := s.db.CreateRecoveryCodes(ctx, recs); err != nil {
 		return nil, err
 	}
 	return plaintexts, nil
@@ -71,7 +72,7 @@ func recoveryBatch(userID string) ([]string, []*store.RecoveryCode, error) {
 }
 
 // RegenerateRecoveryCodes 作废该用户全部未用旧码再签发新一批：两步在**一个**写事务里（#609 B），否则双击会留下 16 个有效码。
-func (s *Service) RegenerateRecoveryCodes(userID string) ([]string, error) {
+func (s *Service) RegenerateRecoveryCodes(ctx context.Context, userID string) ([]string, error) {
 	if _, err := s.db.GetUserByID(userID); err != nil {
 		return nil, errors.New("auth: 用户不存在")
 	}
@@ -79,7 +80,7 @@ func (s *Service) RegenerateRecoveryCodes(userID string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.db.ReplaceUnusedRecoveryCodes(userID, recs); err != nil {
+	if _, err := s.db.ReplaceUnusedRecoveryCodes(ctx, userID, recs); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, errors.New("auth: 用户不存在")
 		}

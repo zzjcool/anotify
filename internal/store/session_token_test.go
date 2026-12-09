@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -61,7 +62,7 @@ func TestSessionTokenStoredHashed(t *testing.T) {
 	}
 
 	// 按哈希取行：往返一致性（存什么读什么）。
-	got, err := db.GetSessionByTokenHash(sha256Hex(token))
+	got, err := db.GetSessionByTokenHash(context.Background(), sha256Hex(token))
 	if err != nil {
 		t.Fatalf("get session by token hash: %v", err)
 	}
@@ -72,12 +73,12 @@ func TestSessionTokenStoredHashed(t *testing.T) {
 	if got.TokenHash != sha256Hex(token) {
 		t.Errorf("token_hash 往返不一致: got %q", got.TokenHash)
 	}
-	if _, err := db.GetSessionByTokenHash(sha256Hex("tok_wrong")); !errors.Is(err, ErrNotFound) {
+	if _, err := db.GetSessionByTokenHash(context.Background(), sha256Hex("tok_wrong")); !errors.Is(err, ErrNotFound) {
 		t.Errorf("错的令牌应 ErrNotFound, got %v", err)
 	}
 
 	// 公开 id 那条读路径**不带**哈希出库（列表/详情永远拿不到凭据派生值）。
-	byID, err := db.GetSession(s.ID)
+	byID, err := db.GetSession(context.Background(), s.ID)
 	if err != nil {
 		t.Fatalf("get session by id: %v", err)
 	}
@@ -89,7 +90,7 @@ func TestSessionTokenStoredHashed(t *testing.T) {
 	if err := db.TouchSessionByTokenHash(sha256Hex(token), Now()+42); err != nil {
 		t.Fatalf("touch by token hash: %v", err)
 	}
-	touched, err := db.GetSession(s.ID)
+	touched, err := db.GetSession(context.Background(), s.ID)
 	if err != nil {
 		t.Fatalf("reload session: %v", err)
 	}
@@ -101,7 +102,7 @@ func TestSessionTokenStoredHashed(t *testing.T) {
 	if err := db.DeleteSessionByTokenHash(sha256Hex(token)); err != nil {
 		t.Fatalf("delete by token hash: %v", err)
 	}
-	if _, err := db.GetSessionByTokenHash(sha256Hex(token)); !errors.Is(err, ErrNotFound) {
+	if _, err := db.GetSessionByTokenHash(context.Background(), sha256Hex(token)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("删除后按哈希应 ErrNotFound, got %v", err)
 	}
 }

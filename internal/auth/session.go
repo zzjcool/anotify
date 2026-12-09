@@ -173,8 +173,8 @@ func (m *SessionManager) Create(userID, deviceName string) (*store.Session, erro
 	return s, nil
 }
 
-func (m *SessionManager) ListByUser(userID string) ([]*store.Session, error) {
-	return m.db.ListSessionsByUser(userID)
+func (m *SessionManager) ListByUser(ctx context.Context, userID string) ([]*store.Session, error) {
+	return m.db.ListSessionsByUser(ctx, userID)
 }
 
 // Validate 校验会话令牌，返回会话（过期视为无效）。
@@ -183,8 +183,8 @@ func (m *SessionManager) ListByUser(userID string) ([]*store.Session, error) {
 //
 // 注意：Validate 直接查库、不走会话缓存——它要返回完整 Session，而缓存只存 userID/expiresAt。
 // 需要缓存加速的是中间件热路径（见 Middleware/authSession）。
-func (m *SessionManager) Validate(token string) (*store.Session, error) {
-	s, err := m.db.GetSessionByTokenHash(HashSessionToken(token))
+func (m *SessionManager) Validate(ctx context.Context, token string) (*store.Session, error) {
+	s, err := m.db.GetSessionByTokenHash(ctx, HashSessionToken(token))
 	if err != nil {
 		return nil, errSessionInvalid
 	}
@@ -199,8 +199,8 @@ func (m *SessionManager) Validate(token string) (*store.Session, error) {
 // 顺序有讲究：必须 DB 删除成功之后才删缓存。DB 删除失败时会话仍然有效，
 // 此时清缓存只会白丢性能（下一次请求照样能查回这个会话）。
 // Revoke 按公开 id 吊销一条会话（列表里的那条）。
-func (m *SessionManager) Revoke(id string) error {
-	s, err := m.db.GetSession(id)
+func (m *SessionManager) Revoke(ctx context.Context, id string) error {
+	s, err := m.db.GetSession(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 		}
 		// 会话校验走缓存热路径：命中时 0 次 DB 往返，未命中才 GetSession+GetUserByID。
 		// 用户禁用判定在 authSession 里（DB 读错误必须 fail-closed，不再静默放行）。
-		userID, sessionStart, entry, err := m.authSession(c.Value)
+		userID, sessionStart, entry, err := m.authSession(r.Context(), c.Value)
 		if err != nil {
 			if errors.Is(err, errSessionDisabled) {
 				slog.Warn("session user disabled",

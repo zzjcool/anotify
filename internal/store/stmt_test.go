@@ -872,7 +872,7 @@ func BenchmarkGetSession(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		s, err := env.db.GetSession(env.sessionID)
+		s, err := env.db.GetSession(context.Background(), env.sessionID)
 		if err != nil {
 			b.Fatalf("GetSession: %v", err)
 		}

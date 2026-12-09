@@ -935,7 +935,10 @@ func (a *taskAPI) rememberLogTail(ctx context.Context, task *store.Task, attempt
 	}
 	// 快照回答「哪台机器跑过这次执行」：历史 attempt 可能换过机器（#810 review 5）。
 	nodeID := ""
-	if att, err := a.d.DB.GetTaskAttempt(context.WithoutCancel(ctx), task.ID, attempt); err == nil && att != nil {
+	attCtx, attStop := compensationContext(ctx)
+	att, attErr := a.d.DB.GetTaskAttempt(attCtx, task.ID, attempt)
+	attStop()
+	if attErr == nil && att != nil {
 		nodeID = att.NodeID
 	}
 	a.d.submitLogTail(store.TaskLogTail{

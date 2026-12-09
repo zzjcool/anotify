@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -94,7 +95,7 @@ func TestSession_CRUD(t *testing.T) {
 	if err := db.CreateSession(s); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	got, err := db.GetSession(s.ID)
+	got, err := db.GetSession(context.Background(), s.ID)
 	if err != nil {
 		t.Fatalf("get session: %v", err)
 	}
@@ -106,7 +107,7 @@ func TestSession_CRUD(t *testing.T) {
 		t.Fatalf("touch: %v", err)
 	}
 	// list。
-	list, err := db.ListSessionsByUser(u.ID)
+	list, err := db.ListSessionsByUser(context.Background(), u.ID)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -117,7 +118,7 @@ func TestSession_CRUD(t *testing.T) {
 	if err := db.DeleteSession(s.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if _, err := db.GetSession(s.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := db.GetSession(context.Background(), s.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("删除后应 ErrNotFound, got %v", err)
 	}
 }
@@ -258,5 +259,33 @@ func TestUser_BootstrapOnlyRoundTrip(t *testing.T) {
 	}
 	if _, err := db.UserBootstrapOnly("nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("不存在的用户应 ErrNotFound, got %v", err)
+	}
+}
+
+func TestAuthEntrypointsHonorCallerContext(t *testing.T) {
+	db := newTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := db.GetSessionByTokenHash(ctx, "hash"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GetSessionByTokenHash 必须按调用方 ctx 取消, got %v", err)
+	}
+	if _, err := db.GetSession(ctx, "sess_missing"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GetSession 必须按调用方 ctx 取消, got %v", err)
+	}
+	if _, err := db.ListSessionsByUser(ctx, "usr_missing"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListSessionsByUser 必须按调用方 ctx 取消, got %v", err)
+	}
+	if err := db.ClearUserPasswordGuarded(ctx, "usr_missing"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ClearUserPasswordGuarded 必须按调用方 ctx 取消, got %v", err)
+	}
+	if err := db.DeletePasskeyGuarded(ctx, "pk_missing", "usr_missing"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("DeletePasskeyGuarded 必须按调用方 ctx 取消, got %v", err)
+	}
+	if err := db.CreateRecoveryCodes(ctx, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CreateRecoveryCodes 必须按调用方 ctx 取消, got %v", err)
+	}
+	if _, err := db.ReplaceUnusedRecoveryCodes(ctx, "usr_missing", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ReplaceUnusedRecoveryCodes 必须按调用方 ctx 取消, got %v", err)
 	}
 }

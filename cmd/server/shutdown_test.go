@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -326,5 +327,146 @@ func TestShutdownWaitsForHijackedSessions(t *testing.T) {
 		t.Fatal("serve 返回后节点连接仍可读：WaitSessions 没有切断它")
 	} else if errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("读回的是超时而不是被切断：WaitSessions 没有关这条连接")
+	}
+}
+
+type shutdownLogCatcher struct {
+	mu   sync.Mutex
+	seen []map[string]any
+	ch   chan struct{}
+}
+
+func newShutdownLogCatcher() *shutdownLogCatcher {
+	return &shutdownLogCatcher{ch: make(chan struct{}, 64)}
+}
+
+func (c *shutdownLogCatcher) Enabled(context.Context, slog.Level) bool { return true }
+
+func (c *shutdownLogCatcher) Handle(_ context.Context, r slog.Record) error {
+	m := map[string]any{"msg": r.Message}
+	r.Attrs(func(a slog.Attr) bool {
+		m[a.Key] = a.Value.Any()
+		return true
+	})
+	c.mu.Lock()
+	c.seen = append(c.seen, m)
+	c.mu.Unlock()
+	select {
+	case c.ch <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (c *shutdownLogCatcher) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *shutdownLogCatcher) WithGroup(string) slog.Handler      { return c }
+
+func (c *shutdownLogCatcher) waitEvent(t *testing.T, event string, timeout time.Duration) map[string]any {
+	t.Helper()
+	deadline := time.After(timeout)
+	for {
+		c.mu.Lock()
+		for _, m := range c.seen {
+			if m["event"] == event {
+				c.mu.Unlock()
+				return m
+			}
+		}
+		c.mu.Unlock()
+		select {
+		case <-c.ch:
+		case <-deadline:
+			t.Fatalf("没等到 event=%s 的日志", event)
+			return nil
+		}
+	}
+}
+
+func TestServeWaitsForInflightCompensationBeforeClosingDB(t *testing.T) {
+	_, cancel, app, dbPath := newServeTestApp(t)
+	prevTimeout := shutdownTimeout
+	shutdownTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { shutdownTimeout = prevTimeout })
+
+	prevLogger := slog.Default()
+	catcher := newShutdownLogCatcher()
+	slog.SetDefault(slog.New(catcher))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	if _, err := app.DB.Exec(`CREATE TABLE shutdown_probe (note TEXT)`); err != nil {
+		t.Fatalf("建探针表: %v", err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	writeErr := make(chan error, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		ctx, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
+		defer stop()
+		_, err := app.DB.ExecContext(ctx, `INSERT INTO shutdown_probe (note) VALUES ('compensated')`)
+		writeErr <- err
+		w.WriteHeader(http.StatusNoContent)
+	})
+	app.Handler = app.WrapHandler(mux)
+
+	sigCtx, sigStop := context.WithCancel(context.Background())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	done := make(chan error, 1)
+	go func() { done <- serve(sigCtx, cancel, app, ln) }()
+
+	requestDone := make(chan struct{})
+	go func() {
+		defer close(requestDone)
+		resp, reqErr := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + addr + "/slow")
+		if reqErr == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-started
+	sigStop()
+
+	catcher.waitEvent(t, "server.shutdown.timeout", 5*time.Second)
+	close(release)
+
+	select {
+	case err := <-writeErr:
+		if err != nil {
+			t.Fatalf("补偿写失败: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("补偿写没有执行")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve 返回 %v，want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve 没有返回")
+	}
+	<-requestDone
+
+	if ids := app.InflightRequestIDs(); len(ids) != 0 {
+		t.Fatalf("serve 返回后仍有在飞请求: %v", ids)
+	}
+
+	reopened, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("重开库: %v", err)
+	}
+	defer reopened.Close()
+	var n int
+	if err := reopened.QueryRow(`SELECT COUNT(*) FROM shutdown_probe WHERE note = 'compensated'`).Scan(&n); err != nil {
+		t.Fatalf("读探针行: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("补偿写没有在 db.Close() 之前落库: n=%d", n)
 	}
 }

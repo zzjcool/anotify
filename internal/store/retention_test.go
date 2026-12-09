@@ -370,10 +370,10 @@ func TestRetentionDeletesExpiredSessions(t *testing.T) {
 	if stats.SessionsDeleted != 1 {
 		t.Fatalf("SessionsDeleted = %d, want 1", stats.SessionsDeleted)
 	}
-	if _, err := db.GetSession(expired.ID); err == nil {
+	if _, err := db.GetSession(context.Background(), expired.ID); err == nil {
 		t.Fatal("过期会话没删")
 	}
-	if _, err := db.GetSession(fresh.ID); err != nil {
+	if _, err := db.GetSession(context.Background(), fresh.ID); err != nil {
 		t.Fatalf("未过期会话被删: %v", err)
 	}
 }

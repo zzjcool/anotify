@@ -107,7 +107,7 @@ func TestPassword_SetThenStatusAndLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
-	sess, err := svc.Sessions().Validate(sessID)
+	sess, err := svc.Sessions().Validate(context.Background(), sessID)
 	if err != nil {
 		t.Fatalf("validate session: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestPassword_SetForMissingUser(t *testing.T) {
 	if _, err := svc.PasswordStatus("usr_nope"); err == nil {
 		t.Fatal("不存在的用户查询状态应报错")
 	}
-	if err := svc.RemovePassword("usr_nope", "correct horse battery"); err == nil {
+	if err := svc.RemovePassword(context.Background(), "usr_nope", "correct horse battery"); err == nil {
 		t.Fatal("不存在的用户不应能移除密码")
 	}
 }
@@ -254,7 +254,7 @@ func TestPassword_RemoveWithoutPasskeyRejected(t *testing.T) {
 	}
 
 	// 没有 Passkey + 移除密码 = 账号彻底进不去 → ErrLastCredential。
-	if err := svc.RemovePassword(u.ID, "correct horse battery"); !errors.Is(err, ErrLastCredential) {
+	if err := svc.RemovePassword(context.Background(), u.ID, "correct horse battery"); !errors.Is(err, ErrLastCredential) {
 		t.Fatalf("err = %v, 期望 ErrLastCredential", err)
 	}
 	// 密码必须还在（守卫在写入之前）。
@@ -281,13 +281,13 @@ func TestPassword_RemoveWithPasskeySucceeds(t *testing.T) {
 	}
 
 	// 旧密码错 → 拒绝。
-	if err := svc.RemovePassword(u.ID, "wrong-password"); err == nil {
+	if err := svc.RemovePassword(context.Background(), u.ID, "wrong-password"); err == nil {
 		t.Fatal("旧密码错不应允许移除")
 	} else if err.Error() != "当前密码不正确" {
 		t.Errorf("文案 = %q", err.Error())
 	}
 
-	if err := svc.RemovePassword(u.ID, "correct horse battery"); err != nil {
+	if err := svc.RemovePassword(context.Background(), u.ID, "correct horse battery"); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 	st, err := svc.PasswordStatus(u.ID)
@@ -310,7 +310,7 @@ func TestPassword_RemoveWithPasskeySucceeds(t *testing.T) {
 	}
 
 	// 幂等：再移除一次仍然成功。
-	if err := svc.RemovePassword(u.ID, ""); err != nil {
+	if err := svc.RemovePassword(context.Background(), u.ID, ""); err != nil {
 		t.Errorf("重复移除应幂等成功, got %v", err)
 	}
 }
@@ -410,7 +410,7 @@ func TestRegisterWithPassword_Success(t *testing.T) {
 	}
 
 	// 会话可用，设备名来自调用方。
-	sess, err := svc.Sessions().Validate(sessID)
+	sess, err := svc.Sessions().Validate(context.Background(), sessID)
 	if err != nil {
 		t.Fatalf("validate session: %v", err)
 	}

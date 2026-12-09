@@ -68,10 +68,10 @@ func TestDeletePasskeyGuarded_KeepsLastMethod(t *testing.T) {
 	guardTestPasskey(t, db, uid, "pk-a")
 	guardTestPasskey(t, db, uid, "pk-b")
 
-	if err := db.DeletePasskeyGuarded("pk-a", uid); err != nil {
+	if err := db.DeletePasskeyGuarded(context.Background(), "pk-a", uid); err != nil {
 		t.Fatalf("删第一个凭证应成功: %v", err)
 	}
-	if err := db.DeletePasskeyGuarded("pk-b", uid); !errors.Is(err, ErrLastCredential) {
+	if err := db.DeletePasskeyGuarded(context.Background(), "pk-b", uid); !errors.Is(err, ErrLastCredential) {
 		t.Fatalf("删最后一个凭证 err = %v, 期望 ErrLastCredential", err)
 	}
 	left, err := db.ListPasskeysByUser(uid)
@@ -90,7 +90,7 @@ func TestDeletePasskeyGuarded_PasswordAllowsLastDelete(t *testing.T) {
 	if err := db.SetUserPassword(uid, "argon2-hash", Now()); err != nil {
 		t.Fatalf("set password: %v", err)
 	}
-	if err := db.DeletePasskeyGuarded("pk-only", uid); err != nil {
+	if err := db.DeletePasskeyGuarded(context.Background(), "pk-only", uid); err != nil {
 		t.Fatalf("有密码时应允许删最后一个 Passkey: %v", err)
 	}
 	left, _ := db.ListPasskeysByUser(uid)
@@ -105,10 +105,10 @@ func TestDeletePasskeyGuarded_NotFoundAndForeign(t *testing.T) {
 	bob := guardTestUser(t, db, "bob")
 	guardTestPasskey(t, db, alice, "pk-alice")
 
-	if err := db.DeletePasskeyGuarded("pk-nope", alice); !errors.Is(err, ErrNotFound) {
+	if err := db.DeletePasskeyGuarded(context.Background(), "pk-nope", alice); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("未知凭证 err = %v, 期望 ErrNotFound", err)
 	}
-	if err := db.DeletePasskeyGuarded("pk-alice", bob); !errors.Is(err, ErrNotFound) {
+	if err := db.DeletePasskeyGuarded(context.Background(), "pk-alice", bob); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("别人的凭证 err = %v, 期望 ErrNotFound", err)
 	}
 	if _, err := db.GetPasskeyByID("pk-alice"); err != nil {
@@ -136,7 +136,7 @@ func TestDeletePasskeyGuarded_ConcurrentLastTwo(t *testing.T) {
 			go func(i int, id string) {
 				defer wg.Done()
 				<-start
-				errs[i] = db.DeletePasskeyGuarded(id, uid)
+				errs[i] = db.DeletePasskeyGuarded(context.Background(), id, uid)
 			}(i, id)
 		}
 		close(start)
@@ -169,7 +169,7 @@ func TestClearUserPasswordGuarded(t *testing.T) {
 		t.Fatalf("set: %v", err)
 	}
 
-	if err := db.ClearUserPasswordGuarded(uid); !errors.Is(err, ErrLastCredential) {
+	if err := db.ClearUserPasswordGuarded(context.Background(), uid); !errors.Is(err, ErrLastCredential) {
 		t.Fatalf("无 Passkey 清密码 err = %v, 期望 ErrLastCredential", err)
 	}
 	if pw, _ := db.GetUserPassword(uid); pw.Hash != "argon2-hash" {
@@ -177,7 +177,7 @@ func TestClearUserPasswordGuarded(t *testing.T) {
 	}
 
 	guardTestPasskey(t, db, uid, "pk-1")
-	if err := db.ClearUserPasswordGuarded(uid); err != nil {
+	if err := db.ClearUserPasswordGuarded(context.Background(), uid); err != nil {
 		t.Fatalf("有 Passkey 清密码应成功: %v", err)
 	}
 	pw, err := db.GetUserPassword(uid)
@@ -188,7 +188,7 @@ func TestClearUserPasswordGuarded(t *testing.T) {
 		t.Fatalf("清空后 = %+v, 期望 {'' 0}", pw)
 	}
 
-	if err := db.ClearUserPasswordGuarded("user-does-not-exist"); err != nil {
+	if err := db.ClearUserPasswordGuarded(context.Background(), "user-does-not-exist"); err != nil {
 		t.Fatalf("不存在的用户应幂等成功: %v", err)
 	}
 }
@@ -214,12 +214,12 @@ func TestCredentialGuards_ConcurrentRemovePasswordAndDeletePasskey(t *testing.T)
 		go func() {
 			defer wg.Done()
 			<-start
-			errs[0] = db.ClearUserPasswordGuarded(uid)
+			errs[0] = db.ClearUserPasswordGuarded(context.Background(), uid)
 		}()
 		go func() {
 			defer wg.Done()
 			<-start
-			errs[1] = db.DeletePasskeyGuarded("pk-only", uid)
+			errs[1] = db.DeletePasskeyGuarded(context.Background(), "pk-only", uid)
 		}()
 		close(start)
 		waitWritersQueued(t, db, 3)
@@ -264,7 +264,7 @@ func TestReplaceUnusedRecoveryCodes_ReplacesOldBatch(t *testing.T) {
 	db := newTestDB(t)
 	uid := guardTestUser(t, db, "rec-replace")
 	old := recoveryBatchRows(t, db, uid, "old")
-	if err := db.CreateRecoveryCodes(old); err != nil {
+	if err := db.CreateRecoveryCodes(context.Background(), old); err != nil {
 		t.Fatalf("issue old batch: %v", err)
 	}
 	if n, _ := db.CountUnusedRecoveryCodes(uid); n != 8 {
@@ -272,7 +272,7 @@ func TestReplaceUnusedRecoveryCodes_ReplacesOldBatch(t *testing.T) {
 	}
 
 	neu := recoveryBatchRows(t, db, uid, "new")
-	deleted, err := db.ReplaceUnusedRecoveryCodes(uid, neu)
+	deleted, err := db.ReplaceUnusedRecoveryCodes(context.Background(), uid, neu)
 	if err != nil {
 		t.Fatalf("replace: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestReplaceUnusedRecoveryCodes_ReplacesOldBatch(t *testing.T) {
 		}
 	}
 
-	if _, err := db.ReplaceUnusedRecoveryCodes("user-does-not-exist", recoveryBatchRows(t, db, "user-does-not-exist", "x")); !errors.Is(err, ErrNotFound) {
+	if _, err := db.ReplaceUnusedRecoveryCodes(context.Background(), "user-does-not-exist", recoveryBatchRows(t, db, "user-does-not-exist", "x")); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("不存在的用户 err = %v, 期望 ErrNotFound", err)
 	}
 	if n, _ := db.CountUnusedRecoveryCodes("user-does-not-exist"); n != 0 {
@@ -304,17 +304,17 @@ func TestReplaceUnusedRecoveryCodes_ReplacesOldBatch(t *testing.T) {
 func TestReplaceUnusedRecoveryCodes_FailedInsertKeepsOldBatch(t *testing.T) {
 	db := newTestDB(t)
 	uid := guardTestUser(t, db, "rec-half")
-	if err := db.CreateRecoveryCodes(recoveryBatchRows(t, db, uid, "old")); err != nil {
+	if err := db.CreateRecoveryCodes(context.Background(), recoveryBatchRows(t, db, uid, "old")); err != nil {
 		t.Fatalf("旧批次: %v", err)
 	}
 	spent := &RecoveryCode{ID: "spent-0", UserID: uid, CodeHash: "h-spent", Prefix: "PFX", CreatedAt: Now(),
 		UsedAt: sql.NullInt64{Int64: Now(), Valid: true}}
-	if err := db.CreateRecoveryCodes([]*RecoveryCode{spent}); err != nil {
+	if err := db.CreateRecoveryCodes(context.Background(), []*RecoveryCode{spent}); err != nil {
 		t.Fatalf("已兑换的码: %v", err)
 	}
 	bad := recoveryBatchRows(t, db, uid, "bad")
 	bad[3].ID = "spent-0"
-	if _, err := db.ReplaceUnusedRecoveryCodes(uid, bad); err == nil {
+	if _, err := db.ReplaceUnusedRecoveryCodes(context.Background(), uid, bad); err == nil {
 		t.Fatal("撞主键的批次应当失败")
 	}
 	n, err := db.CountUnusedRecoveryCodes(uid)
@@ -355,7 +355,7 @@ func TestReplaceUnusedRecoveryCodes_ConcurrentLeavesOneBatch(t *testing.T) {
 			go func(i int) {
 				defer wg.Done()
 				<-start
-				_, errs[i] = db.ReplaceUnusedRecoveryCodes(uid, batches[i])
+				_, errs[i] = db.ReplaceUnusedRecoveryCodes(context.Background(), uid, batches[i])
 			}(i)
 		}
 		close(start)
@@ -398,7 +398,7 @@ func TestCreateRecoveryCodes_Atomic(t *testing.T) {
 	batch := recoveryBatchRows(t, db, uid, "batch")
 	// 把第 5 条换成已存在的 ID，让最后几条注定失败。
 	batch[4].ID = batch[0].ID
-	if err := db.CreateRecoveryCodes(batch); err == nil {
+	if err := db.CreateRecoveryCodes(context.Background(), batch); err == nil {
 		t.Fatal("重复 ID 的批次应当失败")
 	}
 	if n, _ := db.CountUnusedRecoveryCodes(uid); n != 0 {

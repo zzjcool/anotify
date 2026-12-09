@@ -25,7 +25,9 @@ import (
 	"github.com/zzjcool/anotify/internal/version"
 )
 
-const shutdownTimeout = 20 * time.Second
+var shutdownTimeout = 20 * time.Second
+
+const inflightGrace = 2 * time.Second
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: anotify")
@@ -153,7 +155,7 @@ func main() {
 	}
 }
 
-// serve 按契约收尾（#259 / #340 / #948）：Shutdown → WaitSessions → cancel → WaitBackground → db.Close。
+// serve 按契约收尾（#259 / #340 / #948 / #976）：Shutdown → WaitSessions → cancel → WaitInflight → WaitBackground → db.Close。
 func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener) error {
 	srv := server.NewHTTPServer(ln.Addr().String(), app.Handler)
 	serveErr := make(chan error, 1)
@@ -199,7 +201,23 @@ func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, l
 	sessionsCancel()
 
 	cancel()
+	if left := app.WaitInflight(inflightGrace); len(left) > 0 {
+		slog.Warn("in-flight requests still running after grace; closing anyway",
+			"event", "server.shutdown.inflight_pending",
+			"addr", srv.Addr,
+			"count", len(left),
+			"request_ids", left,
+		)
+	}
 	app.WaitBackground()
+	if inUse := app.DB.Stats().InUse; inUse > 0 {
+		slog.Warn("database connections still in use; closing anyway",
+			"event", "server.shutdown.db_in_use",
+			"addr", srv.Addr,
+			"in_use", inUse,
+			"request_ids", app.InflightRequestIDs(),
+		)
+	}
 	if closeErr := app.DB.Close(); closeErr != nil {
 		slog.Warn("database close failed",
 			"event", "server.shutdown.db_close_failed",

@@ -223,8 +223,7 @@ func hasPasswordTx(ctx context.Context, ex queryExec, userID string) (bool, erro
 
 // ClearUserPasswordGuarded 在**一个**写事务里完成「至少还有一个 Passkey → 清空password」（#609 A 的镜像路径）。
 // 用户不存在 → 幂等成功；没有 Passkey → ErrLastAuthMethod，且一行都不改。
-func (d *DB) ClearUserPasswordGuarded(userID string) error {
-	ctx := context.Background()
+func (d *DB) ClearUserPasswordGuarded(ctx context.Context, userID string) error {
 	return d.writeTx(ctx, "clear user password", func(ex txExec) error {
 		var err error
 		var exists int
@@ -362,8 +361,7 @@ func (d *DB) DeletePasskey(id string) error {
 // DeletePasskeyGuarded 在**一个**写事务里完成「归属校验 → 最后一种登录方式校验 → 删除」（#609 A）。
 // 拆成上位机的读 + DeletePasskey 时，两个并发 DELETE 各自都看到「还剩别的」→ 都放行。
 // 不属于该用户的凭证 → ErrNotFound；最后一个凭证且未设password（或读不出来）→ ErrLastAuthMethod，一行不删。
-func (d *DB) DeletePasskeyGuarded(passkeyID, userID string) error {
-	ctx := context.Background()
+func (d *DB) DeletePasskeyGuarded(ctx context.Context, passkeyID, userID string) error {
 	return d.writeTx(ctx, "delete passkey", func(ex txExec) error {
 		var err error
 		var owner string
@@ -431,9 +429,9 @@ func (d *DB) CreateSession(s *Session) error {
 // 查哈希而不是令牌原文：库里根本没有原文（#589），于是「读库/读备份」拿不到可用凭据，
 // 也不存在「拿 Cookie 值当主键去查」那条会让列表 id 变成凭据的路径。
 // 走语句缓存（#242），理由同 GetSession。
-func (d *DB) GetSessionByTokenHash(tokenHash string) (*Session, error) {
+func (d *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (*Session, error) {
 	var s Session
-	err := d.cachedQueryRowContext(context.Background(),
+	err := d.cachedQueryRowContext(ctx,
 		`SELECT id, user_id, token_hash, device_name, created_at, expires_at, last_seen FROM sessions WHERE token_hash = ?`, tokenHash,
 	).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -452,10 +450,9 @@ func (d *DB) GetSessionByTokenHash(tokenHash string) (*Session, error) {
 //
 // 走语句缓存（#242）：SQL 文本恒定，复用一个 *sql.Stmt 就不必每次重新 `newStmt`
 // （见 stmt.go 的实测结论：v1.34.5 上 parse 本身仍会发生，收益要等驱动升到 ≥v1.45.0）。
-// 本函数没有 ctx 参数（public 签名不动），用 Background。
-func (d *DB) GetSession(id string) (*Session, error) {
+func (d *DB) GetSession(ctx context.Context, id string) (*Session, error) {
 	var s Session
-	err := d.cachedQueryRowContext(context.Background(),
+	err := d.cachedQueryRowContext(ctx,
 		`SELECT id, user_id, device_name, created_at, expires_at, last_seen FROM sessions WHERE id = ?`, id,
 	).Scan(&s.ID, &s.UserID, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -527,8 +524,8 @@ func deleteExpiredSessionsCandidateSQL() string {
 }
 
 // ListSessionsByUser 列出某用户的所有会话。
-func (d *DB) ListSessionsByUser(userID string) ([]*Session, error) {
-	rows, err := d.cachedQueryContext(context.Background(),
+func (d *DB) ListSessionsByUser(ctx context.Context, userID string) ([]*Session, error) {
+	rows, err := d.cachedQueryContext(ctx,
 		`SELECT id, user_id, token_hash, device_name, created_at, expires_at, last_seen FROM sessions WHERE user_id = ? ORDER BY created_at DESC`, userID,
 	)
 	if err != nil {
@@ -773,8 +770,7 @@ type RecoveryCode struct {
 }
 
 // CreateRecoveryCodes 一次事务插入整批恢复码：要么全部进库，要么一个都没有（不留「明文已下发、库里没行」的半批）。
-func (d *DB) CreateRecoveryCodes(codes []*RecoveryCode) error {
-	ctx := context.Background()
+func (d *DB) CreateRecoveryCodes(ctx context.Context, codes []*RecoveryCode) error {
 	return d.writeTx(ctx, "create recovery codes", func(ex txExec) error {
 		for _, c := range codes {
 			if _, err := ex.execContext(ctx,
@@ -792,8 +788,7 @@ func (d *DB) CreateRecoveryCodes(codes []*RecoveryCode) error {
 // ReplaceUnusedRecoveryCodes 在**一个**写事务里「作废该用户全部未用旧码 + 插入新一批」（#609 B）。
 // 拆成 Delete + Create 时，双击的请求各自 DELETE 再各自 INSERT → 两批码同时有效，用户只看得到其中一批。
 // 返回作废的旧码数量。用户不存在 → ErrNotFound（且不插入任何行）。
-func (d *DB) ReplaceUnusedRecoveryCodes(userID string, codes []*RecoveryCode) (int64, error) {
-	ctx := context.Background()
+func (d *DB) ReplaceUnusedRecoveryCodes(ctx context.Context, userID string, codes []*RecoveryCode) (int64, error) {
 	var retv0 int64
 	if err := d.writeTx(ctx, "replace recovery codes", func(ex txExec) error {
 		var err error

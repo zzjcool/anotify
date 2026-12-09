@@ -80,7 +80,9 @@ func (a *nodeAPI) notifyConfigChanged(ctx context.Context, nodeID string) {
 	if a == nil || a.d == nil || a.d.Hub == nil || nodeID == "" {
 		return
 	}
-	if err := a.d.Hub.NotifyConfigChanged(context.WithoutCancel(ctx), nodeID); err != nil {
+	notifyCtx, notifyStop := compensationContext(ctx)
+	defer notifyStop()
+	if err := a.d.Hub.NotifyConfigChanged(notifyCtx, nodeID); err != nil {
 		a.d.logger().Warn("node config changed notify failed",
 			"event", "api.nodes.config_notify_failed", "node_id", nodeID, "err", err)
 	}
