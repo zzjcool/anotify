@@ -25,6 +25,7 @@ const VARS_SRC = readFileSync(path.join(ROOT, "web/vars-table.js"), "utf8");
 const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
+const FLOGRAPH_SRC = readFileSync(path.join(ROOT, "web/flograph.js"), "utf8");
 
 /* ------------------------------------------------------------------ *
  * 最小 DOM / 浏览器 stub（够 IIFE 加载与 helper 调用即可）
@@ -7549,6 +7550,44 @@ test('G1 masked resource identifier is not an actual URL while valid identity an
   assert.equal(ctx.link('capability', 'real-cap@***').href, 'capabilities.html?namespace=prod&name=real-cap');
   assert.equal(ctx.link('capability', 'real-cap@17').href, 'capabilities.html?namespace=prod&name=real-cap');
   assert.equal(ctx.link('source', 'real-source').href, 'source-detail.html?namespace=prod&name=real-source');
+});
+
+function loadFlowGraph() {
+	const base = makeSandbox({});
+	const ctx = vm.createContext(base.sandbox);
+	vm.runInContext("globalThis.window = globalThis; globalThis.self = globalThis;", ctx);
+	vm.runInContext(PARTIALS_SRC, ctx, { filename: "web/partials.js" });
+	vm.runInContext(FLOGRAPH_SRC, ctx, { filename: "web/flograph.js" });
+	return base.sandbox;
+}
+
+test('#934 纵向 silk 舞台能真的挂载并路由回边（EDGE_GAP 回归）', () => {
+	const sandbox = loadFlowGraph();
+	const host = sandbox.document.createElement("div");
+	const nodes = [
+		{ id: "__trigger__", label: "deploy-hook", kind: "trigger", root: true },
+		{ id: "a", label: "analyze", sub: "succeeded", kind: "succeeded" },
+		{ id: "b", label: "test", sub: "succeeded", kind: "succeeded" },
+		{ id: "c", label: "report", sub: "failed", kind: "failed" },
+	];
+	const edges = [
+		{ from: "__trigger__", to: "a" },
+		{ from: "a", to: "b" },
+		{ from: "b", to: "c" },
+		{ from: "c", to: "a" },
+	];
+	const api = sandbox.FlowGraph.mount(host, {
+		nodes,
+		edges,
+		root: "__trigger__",
+		vertical: true,
+		t: (k, d) => d || k,
+	});
+	const size = api._debug.contentSize();
+	assert.ok(size.w > 0 && size.h > 0, `纵向舞台必须有几何：${JSON.stringify(size)}`);
+	assert.equal(host.classList.contains("is-vertical"), true);
+	assert.equal(api._debug.edges().length, edges.length);
+	api.destroy();
 });
 
 test('G1 Silk pan defers capture for native clicks and retains horizontal/vertical drag suppression and cleanup', () => {

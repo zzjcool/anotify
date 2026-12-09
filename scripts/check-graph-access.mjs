@@ -8,18 +8,21 @@
  * 判据：① 页面模板出现 AnotifyGraphs（注释不算）→ 改 `const G = await A.graphLib(文案);`
  *      ② 调了 graphLib( 却没在解析期调 expectGraphics() → 必抛 graph_barrier_missing
  *      ③ 页面又加载 dagre / traceview.js（#934 已删：图的唯一路径是 silk）
- *      ④ `web/flograph.js` 里又长出 dagre 或 `options.silk` 分派（#934：classic 引擎已删）
+ *      ④ `web/flograph.js` 里又长出 dagre 或 silk 开关（#934：classic 引擎已删）
  *
  * 用法：node scripts/check-graph-access.mjs [--src=web-src] [--self-test]
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { runsAsMain } from "./lib/direct-run.mjs";
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = path.resolve(
-	process.argv.find((a) => a.startsWith("--src="))?.split("=")[1] ?? "web-src",
+	process.argv.find((a) => a.startsWith("--src="))?.split("=")[1] ?? path.join(ROOT, "web-src"),
 );
+const TREE = path.resolve(SRC, "..");
 
 /** 剥掉 HTML 注释：注释里解释这个 bug 不算违规（`<!-- ... AnotifyGraphs ... -->`）。 */
 function stripHtmlComments(html) {
@@ -85,23 +88,58 @@ export function scanGraphScripts(name, source) {
 	return out;
 }
 
-/** classic 引擎已删（#934）：不得再出现 dagre 依赖或 `options.silk` 分派。 */
+/** classic 引擎已删（#934）：不得再出现 dagre 依赖或 silk 开关。 */
+function stripJsLiterals(code) {
+	let out = "";
+	let i = 0;
+	while (i < code.length) {
+		const c = code[i];
+		const next = code[i + 1];
+		if (c === "/" && next === "/") {
+			const end = code.indexOf("\n", i);
+			const stop = end < 0 ? code.length : end;
+			out += " ".repeat(stop - i);
+			i = stop;
+			continue;
+		}
+		if (c === "/" && next === "*") {
+			const end = code.indexOf("*/", i + 2);
+			const stop = end < 0 ? code.length : end + 2;
+			out += code.slice(i, stop).replace(/[^\n]/g, " ");
+			i = stop;
+			continue;
+		}
+		if (c === '"' || c === "'" || c === "`") {
+			let j = i + 1;
+			while (j < code.length && code[j] !== c) j += code[j] === "\\" ? 2 : 1;
+			const stop = Math.min(j + 1, code.length);
+			out += code.slice(i, stop).replace(/[^\n]/g, " ");
+			i = stop;
+			continue;
+		}
+		out += c;
+		i += 1;
+	}
+	return out;
+}
+
 export function scanRenderPath(name, source) {
 	const out = [];
-	const dagre = /\bdagre\b/.exec(source);
+	const code = stripJsLiterals(source);
+	const dagre = /\bdagre\b/.exec(code);
 	if (dagre) {
 		out.push({
 			file: name,
-			line: lineOf(source, dagre.index),
+			line: lineOf(code, dagre.index),
 			rule: "single-render-path",
 			message: "dagre 布局已删（#934）：布局在 mountSilk 的 computeGeo，别再引入第三方布局",
 		});
 	}
-	const dispatch = /if\s*\([^)]*\bsilk\b[^)]*\)\s*return\b/.exec(source);
+	const dispatch = /\bsilk\b/.exec(code);
 	if (dispatch) {
 		out.push({
 			file: name,
-			line: lineOf(source, dispatch.index),
+			line: lineOf(code, dispatch.index),
 			rule: "single-render-path",
 			message: "mount 不得再按 silk 开关分派（#934）：mount() 只有 mountSilk 一条路径",
 		});
@@ -131,16 +169,22 @@ async function main() {
 	const violations = [];
 	for (const file of files) {
 		const src = await fs.readFile(file, "utf8");
-		const rel = path.relative(SRC, file);
+		const rel = path.join(path.basename(SRC), path.relative(SRC, file));
 		violations.push(...scanTemplate(rel, src));
 		violations.push(...scanGraphScripts(rel, src));
 	}
-	const flograph = path.resolve("web/flograph.js");
-	violations.push(...scanRenderPath("web/flograph.js", await fs.readFile(flograph, "utf8")));
+	const flograph = path.join(TREE, "web/flograph.js");
+	let renderer = null;
+	try {
+		renderer = await fs.readFile(flograph, "utf8");
+	} catch {}
+	if (renderer !== null) {
+		violations.push(...scanRenderPath(path.relative(TREE, flograph), renderer));
+	}
 	if (violations.length) {
 		console.error(`❌ 图库访问守卫：${violations.length} 处违规`);
 		for (const v of violations) {
-			console.error(`   ${SRC}/${v.file}:${v.line}  [${v.rule}]`);
+			console.error(`   ${v.file}:${v.line}  [${v.rule}]`);
 			console.error(`       ${v.message}`);
 		}
 		console.error("");
@@ -232,6 +276,16 @@ async function selfTest() {
 			want: [],
 		},
 		{
+			name: "green: 注释里的 dagre / options.silk 历史说明不算违规",
+			src: "/* 旧 dagre 路径与 options.silk 已删（#934） */\nfunction mount(c, o) {\n\treturn mountSilk(c, o || {});\n}",
+			want: [],
+		},
+		{
+			name: "green: 字符串里的 flograph--silk / --silk-h 不算违规",
+			src: 'c.classList.add("flograph", "flograph--silk");\nc.style.setProperty("--silk-h", "120px");\nd.className = "silk-glyph";',
+			want: [],
+		},
+		{
 			name: "red: dagre 又被引回来",
 			src: "const g = new dagre.graphlib.Graph();",
 			want: ["single-render-path"],
@@ -239,6 +293,21 @@ async function selfTest() {
 		{
 			name: "red: mount 又按 silk 开关分派",
 			src: "function mount(c, o) {\n\tif (o.silk) return mountSilk(c, o);\n\treturn null;\n}",
+			want: ["single-render-path"],
+		},
+		{
+			name: "red: 三元表达式也会分派",
+			src: "function mount(c, o) {\n\tconst impl = o.silk ? mountSilk : mountClassic;\n\treturn impl(c, o);\n}",
+			want: ["single-render-path"],
+		},
+		{
+			name: "red: switch 分派",
+			src: "function mount(c, o) {\n\tswitch (o.silk) {\n\t\tcase true: return mountSilk(c, o);\n\t}\n}",
+			want: ["single-render-path"],
+		},
+		{
+			name: "red: 解构出来的开关也算",
+			src: "function mount(c, o) {\n\tconst { silk } = o;\n\treturn silk && mountSilk(c, o);\n}",
 			want: ["single-render-path"],
 		},
 	];

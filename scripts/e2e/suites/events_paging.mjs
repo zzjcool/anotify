@@ -692,7 +692,6 @@ async function main() {
 		JSON.stringify({ libOrder, scriptOrder }),
 	);
 	const globals = await page.evaluate(() => ({
-		traceView: typeof window.TraceView,
 		graphs: typeof window.AnotifyGraphs,
 	}));
 	H.check(

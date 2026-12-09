@@ -216,6 +216,7 @@
 		mobile: { W: 148, H: 58, GX: 26, GY: 20, TRIGW: 150, PAD: 14, MINW: 124, SIDE: 14, LANE: 16 },
 		deskV: { W: 286, H: 78, GX: 56, GY: 26, TRIGW: 286, PAD: 28, MINW: 240, SIDE: 22, LANE: 22 },
 	};
+	const EDGE_GAP = 4;
 	// 每个实例一份 defs id 前缀：同一个页面里可能同时挂多张 silk 图
 	// （事件流里展开多条链），固定 id 会让箭头/渐变互相串台。
 	let silkSeq = 0;

@@ -1156,7 +1156,7 @@ body {
  * 状态徽章 + 悬浮操作）。要做成卡片就只能用真正的 DOM。
  *
  * 所以这里的分工是：
- *   dagre   → 只算坐标（分层、排序、减少交叉）
+ *   布局    → mountSilk 的 computeGeo（分层、分道，不跑第三方布局）
  *   HTML    → 画节点（任意结构、任意样式、可换肤）
  *   SVG     → 画连线（贝塞尔曲线 + 箭头）
  *
@@ -1718,9 +1718,8 @@ html.flograph-fullscreen-open body {
 /* ==================== trace / span 渲染 ====================
  *
  * 这些类原先定义在 events.html 的内联 <style> 里，只因为当时唯一用到
- * 瀑布图的就是那一页。现在 events.html 和 trace.html 共用
- * web/traceview.js，样式必须跟着代码一起搬到共享层 ——
- * 否则 trace 页拿到的是一堆没有样式的裸文本（真实踩过）。
+ * 瀑布图的就是那一页；现在它们在共享层，页面模板不再自带这套样式 ——
+ * 否则页面拿到的是一堆没有样式的裸文本（真实踩过）。
  */
 
       /* ---------- trace / span 瀑布图 ----------
@@ -1829,7 +1828,7 @@ html.flograph-fullscreen-open body {
       .wf-bar.b-failed { background: var(--st-failed); }
       .wf-bar.b-canceled { background: var(--st-canceled); }
       .wf-bar.b-abandoned { background: var(--st-abandoned); }
-      /* b-lease 是 traceview 的旧拼法（STATUS_CLASS 里 lease_expired → lease），
+      /* b-lease 是旧拼法（STATUS_CLASS 里 lease_expired → lease），
          两个名字都指向同一个 token，改哪边都不会丢色。 */
       .wf-bar.b-lease_expired,
       .wf-bar.b-lease { background: var(--st-lease_expired); }
@@ -4001,7 +4000,7 @@ button.palette-item:hover {
 	font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 执行状态点（traceview 产出 st-<status>）----------
+/* ---------- 执行状态点（st-<status>，后缀来自 partials.js 的 STATUS_CLASS）----------
  * 九态颜色统一来自 --st-* token；.st-dot 提供尺寸，两者组合使用。 */
 .st-pending {
 	background: var(--st-pending);
@@ -4030,7 +4029,7 @@ button.palette-item:hover {
 .st-lease_expired {
 	background: var(--st-lease_expired);
 }
-/* traceview 的旧拼法（lease_expired → lease）别名 */
+/* 旧拼法（lease_expired → lease）别名 */
 .st-lease {
 	background: var(--st-lease_expired);
 }
@@ -4039,7 +4038,7 @@ button.palette-item:hover {
 	background: var(--st-lease_expired);
 }
 
-/* ---------- trace 视图文字色（centurion 改 traceview.js 用）---------- */
+/* ---------- trace 视图文字色（toast 与状态文字共用）---------- */
 .tx-name {
 	color: var(--text);
 }

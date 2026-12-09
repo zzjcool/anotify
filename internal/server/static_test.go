@@ -80,7 +80,7 @@ func TestClassifyDetailRules(t *testing.T) {
 		{"/en/playbook.html", cacheEntry, "entry-html"},
 		{"/ui.c84903a0.css", cacheImmutable, "hash"},
 		{"/assets/app.e95f1f68.js", cacheImmutable, "hash"},
-		{"/vendor/dagre.min.54a503e3.js", cacheImmutable, "hash"},
+		{"/flograph.54a503e3.js", cacheImmutable, "hash"},
 		{"/fonts/caveat.71b9e49b.woff2", cacheImmutable, "hash"},
 		// 兜底语义显式钉住：无指纹的非入口产物落 fallback → cacheEntry。
 		{"/app.js", cacheEntry, "fallback"},
