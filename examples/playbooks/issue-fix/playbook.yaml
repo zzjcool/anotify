@@ -35,12 +35,15 @@ spec:
         description: 跑 agent 的命令（节点上要能直接执行）
       agentArgs:
         type: string
-        default: '-p --no-extensions --mode json'
+        default: '-p --mode json'
         description: |
-          传给 agentCmd 的参数；默认 -p（非交互）+ --no-extensions（不加载全局扩展）+ --mode json（逐行流式）。
-          扩展是给人的：agent 继承了它们，一次 newSession 就能把整跳拖成 script_failed
-          （#597 的 implement 死在 pi-async 续跑 + anotify 扩展 stale ctx）。
-          要保留某几个扩展就用 -e <path> 显式白名单，别靠全量发现
+          传给 agentCmd 的参数；默认 -p（非交互）+ --mode json（逐行流式）。
+          **默认不加 --no-extensions**：这条链路要跑的是机器上那个 pi 本身（同一套 provider、
+          包、工具与 prompt）。provider 由扩展提供时 --no-extensions 会把模型一起关掉，任务一
+          启动就 "No API key found for the selected model"（2026-12-09 在 hw 上连挂三单）。
+          只有在某台节点确实被某个扩展拖挂（#597 的 pi-async 续跑 / anotify stale ctx）时，
+          才在该次安装里显式传 --no-extensions；此时脚本会自动补 -e <provider 扩展目录>，
+          保证仍然有模型可用
       roundLimit:
         type: string
         pattern: '^[1-9][0-9]*$'
