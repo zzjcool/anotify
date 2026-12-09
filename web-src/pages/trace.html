@@ -398,7 +398,7 @@
           text: A.codeLabel("phase", task.phase) || "—" }),
         attemptIndex > 1
           ? el("span", { class: "tr-ver", "data-attempt-index": attemptIndex,
-              text: t("trace.attempt_n", "第 {n} 次尝试").replace("{n}", String(attemptIndex)) })
+              text: t("trace.attempt_n", { n: String(attemptIndex) }, "第 {n} 次尝试") })
           : null));
       row.append(el("p", { class: "tr-meta", text: t("message.v4.attempt", "尝试 / 上限") + " " +
         task.attempt + "/" + task.maxAttempts + (task.waitingReason ? " · " + task.waitingReason : "") }));
@@ -447,7 +447,7 @@
     function attemptRow(r) {
       const ok = r.phase === "succeeded";
       return el("a", { class: "tr-fact-row", href: taskLink(r.taskId), "data-attempt": r.taskId },
-        el("span", { class: "tr-id", text: t("trace.attempt_n", "第 {n} 次尝试").replace("{n}", String(r.index)) }),
+        el("span", { class: "tr-id", text: t("trace.attempt_n", { n: String(r.index) }, "第 {n} 次尝试") }),
         el("span", { class: "tr-meta", text: [r.dur, r.node].filter(Boolean).join(" · ") }),
         el("span", { class: "badge " + (ok ? "badge-success" : "badge-error"), text: t("message.v4.phase." + r.phase, r.phase) }),
       );
@@ -455,7 +455,7 @@
     function showAttempts(cap, rows) {
       const modal = attemptsShell();
       modal.title.textContent = cap;
-      modal.sub.textContent = t("trace.attempts_n", "{n} 次尝试").replace("{n}", String(rows.length));
+      modal.sub.textContent = t("trace.attempts_n", { n: String(rows.length) }, "{n} 次尝试");
       modal.list.replaceChildren(...rows.map(attemptRow));
       stopAutoRefresh();
       A.openModal(modal.backdrop);
@@ -665,7 +665,7 @@
       }, AUTO_REFRESH_MS);
       const label = autoLabel();
       if (label) {
-        label.textContent = t("trace.v4.autorefresh", "自动刷新中（每 {n} 秒）").replace("{n}", String(AUTO_REFRESH_MS / 1000));
+        label.textContent = t("trace.v4.autorefresh", { n: String(AUTO_REFRESH_MS / 1000) }, "自动刷新中（每 {n} 秒）");
         label.hidden = false;
       }
     }

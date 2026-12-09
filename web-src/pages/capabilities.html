@@ -839,8 +839,8 @@
        *
        * 数据层只用 canonical 层：nsList/nsPath/model.capability/writable、
        * loadErrorNode；失败不伪造数据。 */
-      const t = (k, d) => (window.AnotifyI18n && window.AnotifyI18n[k]) || d || k;
       const A = window.Anotify;
+      const t = A.t;
       const {
         el,
         api,
@@ -915,11 +915,6 @@
         if (!Number.isInteger(n) || n < min) return dflt;
         return n;
       }
-      function sub(template, pairs) {
-        let out = template;
-        for (const k of Object.keys(pairs)) out = out.replace("{" + k + "}", String(pairs[k]));
-        return out;
-      }
       function statusLine(err) {
         if (!err) return "";
         if (err.reason) return err.reason + (err.message ? " · " + err.message : "");
@@ -943,9 +938,7 @@
       function paintScopeLine() {
         const line = $("caps-scope");
         if (!line) return;
-        line.textContent = sub(t("scope.range_line", "范围：{ns} · 在左侧切换"), {
-          ns: scopeName() || "—",
-        });
+        line.textContent = t("scope.range_line", { ns: scopeName() || "—" }, "范围：{ns} · 在左侧切换");
       }
       function writeOpts(method, body) {
         return {
@@ -1051,21 +1044,15 @@
         if (summary) {
           // W2-2：搜索/筛选生效时显示「共 N · 匹配 M」，不再永远写总数。
           summary.textContent = filtering
-            ? sub(t("uxaudit.work.cap_count_filtered", "共 {total} 个 · 匹配 {shown} 个"), {
-                total: CAPS.length,
-                shown: rows.length,
-              })
-            : sub(t("caps.count", "{n} 个能力"), { n: CAPS.length });
+            ? t("uxaudit.work.cap_count_filtered", { total: CAPS.length, shown: rows.length }, "共 {total} 个 · 匹配 {shown} 个")
+            : t("caps.count", { n: CAPS.length }, "{n} 个能力");
         }
 
         if (!CAPS.length) {
           list.classList.add("hidden");
           empty.classList.remove("hidden");
           $("caps-empty-title").textContent = t("caps.empty_title", "还没有能力");
-          $("caps-empty-text").textContent = sub(
-            t("caps.empty", "「{ns}」里还没有能力。新建一个，节点才能声明它。"),
-            { ns: scopeName() || "—" },
-          );
+          $("caps-empty-text").textContent = t("caps.empty", { ns: scopeName() || "—" }, "「{ns}」里还没有能力。新建一个，节点才能声明它。");
           return;
         }
         list.classList.remove("hidden");
@@ -1093,10 +1080,7 @@
               "p",
               "cap-no-match-hint",
               targetMissing
-                ? sub(t("caps.target_missing", "「{ns}」里没有「{name}」：它可能还没安装，或已经删掉了。"), {
-                    ns: scopeName() || "—",
-                    name: TARGET,
-                  })
+                ? t("caps.target_missing", { ns: scopeName() || "—", name: TARGET }, "「{ns}」里没有「{name}」：它可能还没安装，或已经删掉了。")
                 : t("uxaudit.work.cap_no_match_hint", "换个关键词，或清空搜索看全部能力。"),
             ),
             clear,
@@ -1193,12 +1177,11 @@
           txt(
             "span",
             null,
-            sub(t("caps.meta.nodes", "节点 {total}（当前 {deployed} · 旧 {stale} · 未部署 {missing}）"), {
-              total: m.nodes.length,
-              deployed: counts.deployed,
-              stale: counts.stale,
-              missing: counts.missing,
-            }),
+            t(
+              "caps.meta.nodes",
+              { total: m.nodes.length, deployed: counts.deployed, stale: counts.stale, missing: counts.missing },
+              "节点 {total}（当前 {deployed} · 旧 {stale} · 未部署 {missing}）",
+            ),
           ),
         );
         if (m.installedFrom) {
@@ -1376,7 +1359,7 @@
           const line = el("div", { class: "cap-hint-line" });
           line.append(txt("span", "cap-mono", ref), txt("span", null, "→"));
           if (!REF_RE.test(ref)) {
-            line.append(txt("span", "cap-missing", sub(t("caps.form.next_bad", "引用不合法：{ref}"), { ref })));
+            line.append(txt("span", "cap-missing", t("caps.form.next_bad", { ref }, "引用不合法：{ref}")));
             box.append(line);
             continue;
           }
@@ -1391,7 +1374,7 @@
             line.append(txt("span", "cap-kv-val mono", name + " v" + hm.version));
             line.append(txt("span", hm.ready ? null : "cap-unready", hm.ready ? t("caps.ready", "就绪") : t("caps.not_ready", "未就绪")));
             if (pinned != null && pinned !== hm.version) {
-              line.append(txt("span", "cap-mono", sub(t("caps.form.next_pinned", "钉死 v{v}（当前 v{cur}）"), { v: pinned, cur: hm.version })));
+              line.append(txt("span", "cap-mono", t("caps.form.next_pinned", { v: pinned, cur: hm.version }, "钉死 v{v}（当前 v{cur}）")));
             }
           }
           box.append(line);
@@ -1464,7 +1447,7 @@
         } catch (e) {
           TEMPLATES = [];
           const hint = $("cap-template-hint");
-          if (hint) hint.textContent = sub(t("caps.form.template_failed", "模板列表载入失败：{msg}"), { msg: statusLine(e) });
+          if (hint) hint.textContent = t("caps.form.template_failed", { msg: statusLine(e) }, "模板列表载入失败：{msg}");
         }
         const sel = $("cap-template");
         if (!sel) return TEMPLATES;
@@ -1611,7 +1594,7 @@
           try {
             params = parseJSON($("cap-params").value, t("caps.form.params", "参数契约"));
           } catch (e) {
-            return { field: "params", error: sub(t("caps.form.err_json", "参数契约不是合法 JSON：{msg}"), { msg: e.message }) };
+            return { field: "params", error: t("caps.form.err_json", { msg: e.message }, "参数契约不是合法 JSON：{msg}") };
           }
           if (!isObj(params)) {
             return { field: "params", error: t("caps.form.err_json_type", "参数契约必须是 JSON 对象（JSON Schema）") };
@@ -1706,14 +1689,14 @@
         try {
           params = parseJSON($("cap-params").value, t("caps.form.params", "参数契约"));
         } catch (e) {
-          return { error: sub(t("caps.form.err_json", "参数契约不是合法 JSON：{msg}"), { msg: e.message }), field: "params" };
+          return { error: t("caps.form.err_json", { msg: e.message }, "参数契约不是合法 JSON：{msg}"), field: "params" };
         }
         if (!isObj(params)) return { error: t("caps.form.err_json_type", "参数契约必须是 JSON 对象（JSON Schema）"), field: "params" };
 
         const next = linesOf($("cap-next").value);
         if (next.length > 32) return { error: t("caps.form.err_next_many", "下游最多 32 个"), field: "next" };
         for (const ref of next) {
-          if (!REF_RE.test(ref)) return { error: sub(t("caps.form.err_next", "下游引用不合法：{ref}"), { ref }), field: "next" };
+          if (!REF_RE.test(ref)) return { error: t("caps.form.err_next", { ref }, "下游引用不合法：{ref}"), field: "next" };
         }
 
         const files = {};
@@ -1734,12 +1717,12 @@
           const hasAny =
             key || String(row.value == null ? "" : row.value).length || String(row.fieldPath || "").trim();
           if (!hasAny) continue; // 整行空 = 没填，忽略（空串字面量仍然算“填了”，见下）
-          if (!ENV_KEY_RE.test(key)) return { error: sub(t("caps.form.err_env_key", "环境变量名不合法：{k}"), { k: key || "M-bM-^@M-^T" }), field: "env" };
-          if (/^ANOTIFY_/.test(key)) return { error: sub(t("caps.form.err_env_reserved", "{k} 是契约保留前缀（ANOTIFY_）"), { k: key }), field: "env" };
-          if (Object.prototype.hasOwnProperty.call(env, key)) return { error: sub(t("caps.form.err_env_dupe", "环境变量重复：{k}"), { k: key }), field: "env" };
+          if (!ENV_KEY_RE.test(key)) return { error: t("caps.form.err_env_key", { k: key || "M-bM-^@M-^T" }, "环境变量名不合法：{k}"), field: "env" };
+          if (/^ANOTIFY_/.test(key)) return { error: t("caps.form.err_env_reserved", { k: key }, "{k} 是契约保留前缀（ANOTIFY_）"), field: "env" };
+          if (Object.prototype.hasOwnProperty.call(env, key)) return { error: t("caps.form.err_env_dupe", { k: key }, "环境变量重复：{k}"), field: "env" };
           if (row.mode === "valueFrom") {
             const path = String(row.fieldPath || "").trim();
-            if (!path) return { error: sub(t("caps.form.err_env_path", "{k} 需要填 fieldPath"), { k: key }), field: "env" };
+            if (!path) return { error: t("caps.form.err_env_path", { k: key }, "{k} 需要填 fieldPath"), field: "env" };
             env[key] = { valueFrom: { fieldRef: { fieldPath: path } } };
           } else {
             env[key] = String(row.value == null ? "" : row.value);
@@ -1749,7 +1732,7 @@
         const commands = linesOf($("cap-requires-commands").value);
         const values = linesOf($("cap-requires-values").value);
         for (const v of values) {
-          if (!VALUE_REF_RE.test(v)) return { error: sub(t("caps.form.err_requires_value", "requires.values 只接受 vars.NAME 形状：{v}"), { v }), field: "requires" };
+          if (!VALUE_REF_RE.test(v)) return { error: t("caps.form.err_requires_value", { v }, "requires.values 只接受 vars.NAME 形状：{v}"), field: "requires" };
         }
 
         const lcIdem = $("cap-idempotent").checked === true;
@@ -1867,7 +1850,7 @@
           return;
         }
         const reason = e && e.reason ? e.reason : e && e.status ? "HTTP " + e.status : "—";
-        showBanner("error", sub(t("caps.error.title", "保存失败：{reason}"), { reason }), statusLine(e), []);
+        showBanner("error", t("caps.error.title", { reason }, "保存失败：{reason}"), statusLine(e), []);
       }
 
       /* ==================== 从 YAML 创建（契约 §5.1） ====================
@@ -1978,7 +1961,7 @@
           const body = buildEnvelope(form);
           await ready();
           await api(nsPath("capabilities"), writeOpts("POST", writable(body, { create: true })));
-          toast(sub(t("caps.toast.created", "已创建能力 {name}"), { name: form.name }));
+          toast(t("caps.toast.created", { name: form.name }, "已创建能力 {name}"));
           closeEditor();
           await loadCaps();
         } catch (e) {

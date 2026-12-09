@@ -19,12 +19,20 @@
 		return node;
 	}
 
-	function t(key, fallback) {
-		const dict = window.AnotifyI18n;
-		if (dict && Object.hasOwn(dict, key)) {
-			return dict[key];
+	// t(key) / t(key, fallback) / t(key, vars) / t(key, vars, fallback)：第二参字符串是兜底、
+	// 对象是 `{name}` 变量；空译文与缺 key 都退到 fallback 再退到 key，未提供的占位符原样保留（#933）。
+	function t(key, vars, fallback) {
+		if (typeof vars === "string") {
+			fallback = vars;
+			vars = null;
 		}
-		return fallback !== undefined ? fallback : key;
+		const dict = window.AnotifyI18n;
+		const hit = dict && Object.hasOwn(dict, key) ? dict[key] : "";
+		const out = hit || (fallback !== undefined ? fallback : key);
+		if (!vars || typeof vars !== "object") return out;
+		return String(out).replace(/\{(\w+)\}/g, (m, name) =>
+			Object.hasOwn(vars, name) ? String(vars[name]) : m,
+		);
 	}
 
 	const CODE_PREFIX = {
@@ -129,7 +137,6 @@
 		],
 		collapse: ["M11 17l-5-5 5-5", "M18 17l-5-5 5-5"],
 		expand: ["M13 17l5-5-5-5", "M6 17l5-5-5-5"],
-		/* 主题三态：跟随系统（monitor）/ 深色（moon）/ 浅色（sun） */
 		themeAuto: [
 			"M4 3h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z",
 			"M8 21h8",
@@ -298,8 +305,8 @@
 		dark: "themeDark",
 		light: "themeLight",
 	};
-	// {mode} 占位符里用的是「模式本身的名字」，不是解析后的主题名：
-	// 选了 auto 却显示「当前主题：深色」会让人以为手动选了深色。
+	// ui.theme.current 的 {mode} 用的是「模式名」而非解析后的主题名：选了 auto 却显示
+	// 「当前主题：深色」会让人以为手动选了深色。
 	const THEME_MODE_FALLBACK = { auto: "跟随系统", dark: "深色", light: "浅色" };
 
 	function readThemeMode() {
@@ -324,7 +331,7 @@
 
 	function themeToggleLabel(mode) {
 		const name = t("ui.theme." + mode, THEME_MODE_FALLBACK[mode] || mode);
-		return t("ui.theme.current", "当前主题：{mode}").replace("{mode}", name);
+		return t("ui.theme.current", { mode: name }, "当前主题：{mode}");
 	}
 
 	/* 图标+文案反映的是「模式」（auto 显示显示器图标），不是解析后的主题。
@@ -1150,10 +1157,7 @@
 		const healed = takeScopeHeal(); // 刷新前记下的提示：等新文档画完再弹，否则 toast 跟着旧文档一起被丢弃
 		if (healed) {
 			toast(
-				t(
-					"scope.healed",
-					"你之前所在的命名空间已被删除，已切换到 {ns}",
-				).replace("{ns}", healed.to),
+				t("scope.healed", { ns: healed.to }, "你之前所在的命名空间已被删除，已切换到 {ns}"),
 				"warn",
 			);
 		}
@@ -1336,7 +1340,7 @@
 					failText.hidden = false;
 					failText.textContent =
 						e && e.status === 409 && e.reason === "AlreadyExists"
-							? t("scope.new_ns_taken", "已经有叫 {name} 的命名空间了").replace("{name}", slug)
+							? t("scope.new_ns_taken", { name: slug }, "已经有叫 {name} 的命名空间了")
 							: t("scope.new_ns_failed", "创建失败") +
 								(e && e.detail ? "：" + e.detail : "");
 					paint();
@@ -1486,10 +1490,7 @@
 		const justCreated = takeNamespaceCreated();
 		if (justCreated) {
 			toast(
-				t("scope.new_ns_created", "已创建命名空间 {name}").replace(
-					"{name}",
-					justCreated,
-				),
+				t("scope.new_ns_created", { name: justCreated }, "已创建命名空间 {name}"),
 			);
 		}
 
@@ -1912,10 +1913,7 @@
 			}
 			bellDot.hidden = false;
 			bellDot.textContent = fresh > 9 ? "9+" : String(fresh);
-			const label = t("common.nav.notification_count", "通知：{n} 条新异常").replace(
-				"{n}",
-				String(fresh),
-			);
+			const label = t("common.nav.notification_count", { n: String(fresh) }, "通知：{n} 条新异常");
 			bellBtn.setAttribute("aria-label", label);
 			bellBtn.title = label;
 		}
@@ -2236,7 +2234,6 @@
 			if (a) closeSidebar(false);
 		});
 
-		/* 滚动渐入 */
 		const io = new IntersectionObserver(
 			(entries) =>
 				entries.forEach(
@@ -3165,7 +3162,7 @@
 
 	function causeTitle(action, n) {
 		const entry = CAUSE_TITLES[action] || CAUSE_TITLES.save;
-		return t(entry[0], entry[1]).replace("{n}", String(n));
+		return t(entry[0], { n: String(n) }, entry[1]);
 	}
 
 	const causeText = (message) => (message == null ? "" : String(message).trim());
@@ -3560,10 +3557,7 @@
 	}
 
 	function timeTitle(ms) { // 悬停的一句话：本地时间 + 时区 + UTC 原文
-		const hint = t("common.time.tz_hint", "（本地时间 {tz}）").replace(
-			"{tz}",
-			tzLabel(ms),
-		);
+		const hint = t("common.time.tz_hint", { tz: tzLabel(ms) }, "（本地时间 {tz}）");
 		return localAbsolute(ms) + " " + hint + " · " + isoUtc(ms);
 	}
 
@@ -4675,20 +4669,14 @@
 		const title = document.createElement("p");
 		title.className = "empty-title";
 		if (incomplete) {
-			title.textContent = t(
-				"common.notfound.incomplete",
-				"链接不完整：缺少{kind}名",
-			).replace("{kind}", kind);
+			title.textContent = t("common.notfound.incomplete", { kind }, "链接不完整：缺少{kind}名");
 		} else {
-			const tpl = t(
-				name ? "common.notfound.title" : "common.notfound.title_plain",
-				name ? "找不到{kind}「{name}」" : "找不到{kind}",
-			);
+			const key = name ? "common.notfound.title" : "common.notfound.title_plain";
+			const fallback = name ? "找不到{kind}「{name}」" : "找不到{kind}";
+			const tpl = t(key, { kind }, fallback);
 			const at = name ? tpl.indexOf("{name}") : -1;
 			if (at < 0) {
-				title.textContent = tpl
-					.replace("{kind}", kind)
-					.replace("{name}", name);
+				title.textContent = t(key, { kind, name }, fallback);
 			} else {
 				/* 名字是用户数据：单独一个 <code>（等宽 + 超长省略），也是 data-raw-content ——
 				 * 多语言残留扫描不会把用户的名字当成没翻译的界面字。 */
@@ -4697,11 +4685,9 @@
 				code.setAttribute("data-raw-content", "");
 				code.textContent = name;
 				title.append(
-					document.createTextNode(tpl.slice(0, at).replace("{kind}", kind)),
+					document.createTextNode(tpl.slice(0, at)),
 					code,
-					document.createTextNode(
-						tpl.slice(at + "{name}".length).replace("{kind}", kind),
-					),
+					document.createTextNode(tpl.slice(at + "{name}".length)),
 				);
 			}
 		}
@@ -4847,10 +4833,7 @@
 			const rid = document.createElement("p");
 			rid.className = "text-xs tx-meta";
 			rid.setAttribute("data-request-id", String(requestId));
-			rid.textContent = t("common.err.request_id", "请求 ID：{id}").replace(
-				"{id}",
-				String(requestId),
-			);
+			rid.textContent = t("common.err.request_id", { id: String(requestId) }, "请求 ID：{id}");
 			box.appendChild(rid);
 		}
 
@@ -6613,7 +6596,7 @@
 		if (state === "never") return t("uxaudit.res.common.never_connected");
 		if (state === "offline") {
 			return n.lastSeenAt
-				? t("uxaudit.res.common.offline_since").replace("{ago}", timeAgo(n.lastSeenAt))
+				? t("uxaudit.res.common.offline_since", { ago: timeAgo(n.lastSeenAt) })
 				: t("uxaudit.res.common.offline");
 		}
 		if (state === "applying") return t("uxaudit.res.common.applying_config");
@@ -7221,7 +7204,7 @@
 		/* 「保持中文」要叫得出当前语言（原生名，不含菜单的 ✓ 勾选） */
 		const currentCode = lowerToCanon[currentLower] || currentLower;
 		const currentName = langNativeName(currentCode);
-		const keep = t(keepKey).replace("{lang}", currentName);
+		const keep = t(keepKey, { lang: currentName });
 		if (
 			text === textKey ||
 			action === actionKey ||

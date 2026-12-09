@@ -855,7 +855,7 @@
        * withResourceVersion/deletePath/isConflict；失败不伪造数据（错误态交给
        * loadErrorNode），observed 全空（服务端 `{}`）时如实说明这个能力还没跑过。 */
       const A = window.Anotify;
-      const t = (k, d) => (window.AnotifyI18n && window.AnotifyI18n[k]) || d || k;
+      const t = A.t;
       const {
         el,
         api,
@@ -929,11 +929,6 @@
         const parts = s.split(":");
         const hex = parts.length > 1 ? parts[1] : parts[0];
         return parts[0] + ":" + hex.slice(0, 12) + (hex.length > 12 ? "…" : "");
-      }
-      function sub(template, pairs) {
-        let out = template;
-        for (const k of Object.keys(pairs)) out = out.replace("{" + k + "}", String(pairs[k]));
-        return out;
       }
       function statusLine(err) {
         if (!err) return "";
@@ -1053,10 +1048,14 @@
         const first = failing[0];
         return {
           tone: "is-warn",
-          text: sub(t("caps.verdict.blocked", "还不能跑：{cond} 未满足（{reason}）"), {
-            cond: t("caps.cond." + first.type, String(first.type || "")),
-            reason: A.codeLabel("condReason", first.reason) || t("caps.verdict.no_reason", "服务端没给原因"),
-          }),
+          text: t(
+            "caps.verdict.blocked",
+            {
+              cond: t("caps.cond." + first.type, String(first.type || "")),
+              reason: A.codeLabel("condReason", first.reason) || t("caps.verdict.no_reason", "服务端没给原因"),
+            },
+            "还不能跑：{cond} 未满足（{reason}）",
+          ),
           action: FAILED_STEP[first.type] || "",
         };
       }
@@ -1166,7 +1165,7 @@
             "span",
             "cap-kv-key",
             required.length
-              ? sub(t("caps.resolved.params_required", "需要的参数：{p}"), { p: required.join(", ") })
+              ? t("caps.resolved.params_required", { p: required.join(", ") }, "需要的参数：{p}")
               : t("caps.resolved.no_params", "不需要参数"),
           ),
         );
@@ -1682,7 +1681,7 @@
                   "span",
                   null,
                   fields.length
-                    ? sub(t("caps.observed.fields", "字段：{f}"), { f: fields.join(", ") })
+                    ? t("caps.observed.fields", { f: fields.join(", ") }, "字段：{f}")
                     : t("caps.observed.no_fields", "无字段"),
                 ),
               );
@@ -1694,7 +1693,7 @@
                不在文案里写死。 */
             if (obEmits.length >= OBSERVED_LIST_LIMIT) {
               osec.append(
-                txt("p", "cap-detail-empty", sub(t("caps.observed.truncated", "只显示最近 {n} 条，更早的没有列出"), { n: OBSERVED_LIST_LIMIT })),
+                txt("p", "cap-detail-empty", t("caps.observed.truncated", { n: OBSERVED_LIST_LIMIT }, "只显示最近 {n} 条，更早的没有列出")),
               );
             }
           }
@@ -1717,7 +1716,7 @@
             }
             if (obPruned.length >= OBSERVED_LIST_LIMIT) {
               osec.append(
-                txt("p", "cap-detail-empty", sub(t("caps.observed.truncated", "只显示最近 {n} 条，更早的没有列出"), { n: OBSERVED_LIST_LIMIT })),
+                txt("p", "cap-detail-empty", t("caps.observed.truncated", { n: OBSERVED_LIST_LIMIT }, "只显示最近 {n} 条，更早的没有列出")),
               );
             }
           }
@@ -1750,14 +1749,18 @@
         const nextRefs = Array.isArray(spec.next) ? spec.next : [];
         const paramsObj = isObj(spec.params) ? spec.params : {};
         const paramNames = isObj(paramsObj.properties) ? Object.keys(paramsObj.properties) : [];
-        const specSummary = sub(t("caps.spec.summary", "参数 {p} 个 · 下游 {n} · 超时 {t}"), {
-          p: paramNames.length,
-          n: nextRefs.length ? nextRefs.join(" → ") : t("caps.spec.summary_terminal", "终端能力"),
-          t:
-            lc.timeoutSec == null
-              ? t("caps.spec.summary_timeout_node", "跟随节点")
-              : sub(t("caps.spec.summary_timeout_sec", "{n} 秒"), { n: lc.timeoutSec }),
-        });
+        const specSummary = t(
+          "caps.spec.summary",
+          {
+            p: paramNames.length,
+            n: nextRefs.length ? nextRefs.join(" → ") : t("caps.spec.summary_terminal", "终端能力"),
+            t:
+              lc.timeoutSec == null
+                ? t("caps.spec.summary_timeout_node", "跟随节点")
+                : t("caps.spec.summary_timeout_sec", { n: lc.timeoutSec }, "{n} 秒"),
+          },
+          "参数 {p} 个 · 下游 {n} · 超时 {t}",
+        );
         const ssec = section("caps.spec.title", "spec");
         const sfold = el("details", { class: "devf" });
         sfold.append(el("summary", null, specSummary));
@@ -2026,7 +2029,7 @@
         clearFieldErrors();
         $("cap-form-msg").textContent = "";
         const m = model.capability(source);
-        $("cap-modal-title").textContent = sub(t("caps.form.edit_title", "编辑能力 {name}"), { name: name });
+        $("cap-modal-title").textContent = t("caps.form.edit_title", { name: name }, "编辑能力 {name}");
         $("cap-form-name").value = m.name || "";
         $("cap-display-name").value = m.displayName ? m.displayName : "";
         // 编辑时版本留空 = 内容寻址（改正文自动分配新版本）
@@ -2036,7 +2039,7 @@
           "留空 = 内容寻址（改正文自动分配新版本）；显式版本的内容不可变。",
         );
         $("cap-current-version").textContent =
-          m.version != null ? sub(t("caps.form.current_version", "当前版本：v{v}"), { v: m.version }) : "";
+          m.version != null ? t("caps.form.current_version", { v: m.version }, "当前版本：v{v}") : "";
 
         const spec = isObj(m.spec) ? m.spec : {};
         const run = isObj(spec.run) ? spec.run : {};
@@ -2087,14 +2090,14 @@
         try {
           params = parseJSON($("cap-params").value, t("caps.form.params", "参数契约"));
         } catch (e) {
-          return { error: sub(t("caps.form.err_json", "参数契约不是合法 JSON：{msg}"), { msg: e.message }), field: "params" };
+          return { error: t("caps.form.err_json", { msg: e.message }, "参数契约不是合法 JSON：{msg}"), field: "params" };
         }
         if (!isObj(params)) return { error: t("caps.form.err_json_type", "参数契约必须是 JSON 对象（JSON Schema）"), field: "params" };
 
         const next = linesOf($("cap-next").value);
         if (next.length > 32) return { error: t("caps.form.err_next_many", "下游最多 32 个"), field: "next" };
         for (const ref of next) {
-          if (!REF_RE.test(ref)) return { error: sub(t("caps.form.err_next", "下游引用不合法：{ref}"), { ref }), field: "next" };
+          if (!REF_RE.test(ref)) return { error: t("caps.form.err_next", { ref }, "下游引用不合法：{ref}"), field: "next" };
         }
 
         const files = {};
@@ -2115,12 +2118,12 @@
           const hasAny =
             key || String(row.value == null ? "" : row.value).length || String(row.fieldPath || "").trim();
           if (!hasAny) continue; // 整行空 = 没填，忽略（空串字面量仍然算“填了”，见下）
-          if (!ENV_KEY_RE.test(key)) return { error: sub(t("caps.form.err_env_key", "环境变量名不合法：{k}"), { k: key || "M-bM-^@M-^T" }), field: "env" };
-          if (/^ANOTIFY_/.test(key)) return { error: sub(t("caps.form.err_env_reserved", "{k} 是契约保留前缀（ANOTIFY_）"), { k: key }), field: "env" };
-          if (Object.prototype.hasOwnProperty.call(env, key)) return { error: sub(t("caps.form.err_env_dupe", "环境变量重复：{k}"), { k: key }), field: "env" };
+          if (!ENV_KEY_RE.test(key)) return { error: t("caps.form.err_env_key", { k: key || "M-bM-^@M-^T" }, "环境变量名不合法：{k}"), field: "env" };
+          if (/^ANOTIFY_/.test(key)) return { error: t("caps.form.err_env_reserved", { k: key }, "{k} 是契约保留前缀（ANOTIFY_）"), field: "env" };
+          if (Object.prototype.hasOwnProperty.call(env, key)) return { error: t("caps.form.err_env_dupe", { k: key }, "环境变量重复：{k}"), field: "env" };
           if (row.mode === "valueFrom") {
             const path = String(row.fieldPath || "").trim();
-            if (!path) return { error: sub(t("caps.form.err_env_path", "{k} 需要填 fieldPath"), { k: key }), field: "env" };
+            if (!path) return { error: t("caps.form.err_env_path", { k: key }, "{k} 需要填 fieldPath"), field: "env" };
             env[key] = { valueFrom: { fieldRef: { fieldPath: path } } };
           } else {
             env[key] = String(row.value == null ? "" : row.value);
@@ -2130,7 +2133,7 @@
         const commands = linesOf($("cap-requires-commands").value);
         const values = linesOf($("cap-requires-values").value);
         for (const v of values) {
-          if (!VALUE_REF_RE.test(v)) return { error: sub(t("caps.form.err_requires_value", "requires.values 只接受 vars.NAME 形状：{v}"), { v }), field: "requires" };
+          if (!VALUE_REF_RE.test(v)) return { error: t("caps.form.err_requires_value", { v }, "requires.values 只接受 vars.NAME 形状：{v}"), field: "requires" };
         }
 
         const lcIdem = $("cap-idempotent").checked === true;
@@ -2306,7 +2309,7 @@
         const deploy = el("button", {
           type: "button",
           class: "btn btn-sm",
-          text: sub(t("caps.deploy.banner_deploy", "部署 v{v}"), { v: m.version }),
+          text: t("caps.deploy.banner_deploy", { v: m.version }, "部署 v{v}"),
         });
         deploy.addEventListener("click", () => deployCurrent());
         const pick = el("button", {
@@ -2316,7 +2319,7 @@
         });
         pick.addEventListener("click", () => openDeploy());
         showDeployBanner(
-          sub(t("caps.deploy.banner_title", "v{v} 还没有部署到任何节点"), { v: m.version }),
+          t("caps.deploy.banner_title", { v: m.version }, "v{v} 还没有部署到任何节点"),
           t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。"),
           [deploy, pick],
         );
@@ -2330,17 +2333,17 @@
           const count = await deployVersion(META.name, META.version);
           if (count === 0) {
             showDeployBanner(
-              sub(t("caps.deploy.banner_title", "v{v} 还没有部署到任何节点"), { v: META.version }),
+              t("caps.deploy.banner_title", { v: META.version }, "v{v} 还没有部署到任何节点"),
               t("caps.deploy.deploy_none", "没有节点可部署（0 台）：先确认节点已授权到本命名空间并在线。"),
               [],
             );
             return;
           }
-          toast(sub(t("caps.toast.deployed", "已部署（{n} 台）"), { n: count }));
+          toast(t("caps.toast.deployed", { n: count }, "已部署（{n} 台）"));
           await load();
         } catch (e) {
           showDeployBanner(
-            sub(t("caps.save.deploy_failed_title", "部署没有成功：{reason}"), { reason: statusLine(e) }),
+            t("caps.save.deploy_failed_title", { reason: statusLine(e) }, "部署没有成功：{reason}"),
             t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。"),
             [],
           );
@@ -2368,7 +2371,7 @@
           showBanner(
             "error",
             t("caps.conflict.title", "资源已被别人改动（409 resource_version_conflict）"),
-            sub(t("caps.conflict.body", "服务端当前的版本令牌是 {rv}；你本地的输入都还在。重新载入最新会丢弃本地修改。"), { rv }),
+            t("caps.conflict.body", { rv }, "服务端当前的版本令牌是 {rv}；你本地的输入都还在。重新载入最新会丢弃本地修改。"),
             [reload],
           );
           return;
@@ -2376,7 +2379,7 @@
         if (e && e.status === 400 && e.reason === "version_content_immutable") {
           showBanner(
             "warn",
-            sub(t("caps.error.title", "保存失败：{reason}"), { reason: e.reason }),
+            t("caps.error.title", { reason: e.reason }, "保存失败：{reason}"),
             t("caps.error.immutable", "这个显式版本的内容已经存在且不可变：改 run/params/requires/lifecycle/concurrency 必须换一个版本（next/displayName 例外）。") + (e.message ? " " + e.message : ""),
             [],
           );
@@ -2389,7 +2392,7 @@
           return;
         }
         const reason = e && e.reason ? e.reason : e && e.status ? "HTTP " + e.status : "—";
-        showBanner("error", sub(t("caps.error.title", "保存失败：{reason}"), { reason }), statusLine(e), []);
+        showBanner("error", t("caps.error.title", { reason }, "保存失败：{reason}"), statusLine(e), []);
       }
 
       function editorContentChanged(form) {
@@ -2415,12 +2418,10 @@
             "caps.save.warn_title",
             "保存会生成新版本：节点上跑的仍是当前版本",
           );
-          let text = sub(
-            t(
-              "caps.save.warn_text",
-              "{nodes} 上跑的是 v{old}。引用它的源与上游能力总是派发最新版本：它们的新任务会等新版本部署后才执行。",
-            ),
+          let text = t(
+            "caps.save.warn_text",
             { nodes: holders.join("、"), old: m.version },
+            "{nodes} 上跑的是 v{old}。引用它的源与上游能力总是派发最新版本：它们的新任务会等新版本部署后才执行。",
           );
           if (!online.length) {
             text += " " + t("caps.save.warn_no_online", "当前没有在线的部署候选节点：保存后引用方的新任务也会一直等待。");
@@ -2429,7 +2430,7 @@
         }
         if (show && online.length) {
           deployBtn.classList.remove("hidden");
-          deployBtn.textContent = sub(t("caps.save.and_deploy", "保存并部署到 {n} 台节点"), { n: online.length });
+          deployBtn.textContent = t("caps.save.and_deploy", { n: online.length }, "保存并部署到 {n} 台节点");
           submit.className = "btn btn-ghost";
           submit.textContent = t("caps.save.only", "只保存（暂不部署）");
         } else {
@@ -2469,7 +2470,7 @@
                 closeEditor();
                 await load();
                 showDeployBanner(
-                  sub(t("caps.save.deploy_failed_title", "部署没有成功：{reason}"), { reason: statusLine(e) }),
+                  t("caps.save.deploy_failed_title", { reason: statusLine(e) }, "部署没有成功：{reason}"),
                   t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。"),
                   [],
                 );
@@ -2477,9 +2478,9 @@
               }
             }
             if (wantDeploy && deployed > 0) {
-              toast(sub(t("caps.toast.deployed", "已部署（{n} 台）"), { n: deployed }));
+              toast(t("caps.toast.deployed", { n: deployed }, "已部署（{n} 台）"));
             } else {
-              toast(sub(t("caps.toast.saved", "已保存能力 {name}"), { name: form.name }));
+              toast(t("caps.toast.saved", { name: form.name }, "已保存能力 {name}"));
             }
             closeEditor();
             await load();
@@ -2494,7 +2495,7 @@
             };
             const payload = withResourceVersion(patch, EDIT.res.metadata.resourceVersion);
             await api(nsPath("capabilities", form.name), writeOpts("PATCH", payload));
-            toast(sub(t("caps.toast.saved", "已保存能力 {name}"), { name: form.name }));
+            toast(t("caps.toast.saved", { name: form.name }, "已保存能力 {name}"));
             closeEditor();
             await load();
           }
@@ -2511,7 +2512,7 @@
       async function openDeploy() {
         if (!META) return;
         DEPLOY = { res: CAP, versions: [], version: META.version, selected: new Set() };
-        $("deploy-title").textContent = sub(t("caps.deploy.title", "人工部署 {name}"), { name: META.name });
+        $("deploy-title").textContent = t("caps.deploy.title", { name: META.name }, "人工部署 {name}");
         $("deploy-msg").classList.add("hidden");
         const sel = $("deploy-version");
         sel.replaceChildren(el("option", { value: String(META.version), text: "v" + META.version }));
@@ -2593,7 +2594,7 @@
             msg.classList.remove("hidden");
             return;
           }
-          toast(sub(t("caps.toast.deployed", "已部署（{n} 台）"), { n: count }));
+          toast(t("caps.toast.deployed", { n: count }, "已部署（{n} 台）"));
           DEPLOY = null;
           closeModal($("deploy-modal"));
           await load();
@@ -2613,11 +2614,12 @@
         if (!META) return;
         /* 撤销条的快照在 submitDelete 里**删除前一刻**取（要带正文）。 */
         DEL = { res: CAP, snapshot: null };
-        $("del-body").textContent = sub(
-          t("caps.delete.body", "确认删除「{name}」？删除只删这个能力本身，不级联改引用方：其它能力或源引用它会解析不到（由 status 报缺失）。"),
+        $("del-body").textContent = t(
+          "caps.delete.body",
           { name: META.name },
+          "确认删除「{name}」？删除只删这个能力本身，不级联改引用方：其它能力或源引用它会解析不到（由 status 报缺失）。",
         );
-        $("del-rv").textContent = sub(t("caps.delete.rv", "当前版本令牌：{rv}"), { rv: META.resourceVersion || "—" });
+        $("del-rv").textContent = t("caps.delete.rv", { rv: META.resourceVersion || "—" }, "当前版本令牌：{rv}");
         $("del-msg").classList.add("hidden");
         openModal($("del-modal"));
       }
@@ -2643,13 +2645,13 @@
             }
           }
           await api(deletePath(nsPath("capabilities", m.name), m.resourceVersion), { method: "DELETE" });
-          toast(sub(t("caps.toast.deleted", "已删除能力 {name}"), { name: m.name }));
+          toast(t("caps.toast.deleted", { name: m.name }, "已删除能力 {name}"));
           DEL = null;
           closeModal($("del-modal"));
           renderGone();
           // 删除真删了资源，成功后给 5 秒撤销 —— 用快照 POST 重建（不是延迟提交）。
           A.undoBar({
-            message: t("common.undo.deleted", "已删除「{name}」").replace("{name}", m.name),
+            message: t("common.undo.deleted", { name: m.name }, "已删除「{name}」"),
             onUndo: async () => {
               try {
                 await api(nsPath("capabilities"), {
@@ -2682,10 +2684,11 @@
               const fresh = await capApi(m.name);
               DEL.res = fresh;
               const fm = model.capability(fresh);
-              $("del-rv").textContent = sub(t("caps.delete.rv", "当前版本令牌：{rv}"), { rv: fm.resourceVersion || "—" });
-              msg.textContent = sub(
-                t("caps.delete.conflict", "这个能力刚被别人改过（409）。已重新载入最新版本令牌 {rv}；请确认后再点一次删除，不会自动重试。"),
+              $("del-rv").textContent = t("caps.delete.rv", { rv: fm.resourceVersion || "—" }, "当前版本令牌：{rv}");
+              msg.textContent = t(
+                "caps.delete.conflict",
                 { rv: e.currentResourceVersion || fm.resourceVersion || "—" },
+                "这个能力刚被别人改过（409）。已重新载入最新版本令牌 {rv}；请确认后再点一次删除，不会自动重试。",
               );
             } catch (e2) {
               msg.textContent = statusLine(e);
@@ -2711,13 +2714,11 @@
         const name = META.name;
         if (!nextEnabled) {
           const ok = await A.confirmDanger({
-            title: sub(t("caps.act.disable_title", "停用能力 {name}"), { name: name }),
-            body: sub(
-              t(
-                "caps.act.disable_body",
-                "停用「{name}」后，源事件与上游 emit 都不再为它建任务（留一条 capability_disabled 剪枝事实）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。",
-              ),
+            title: t("caps.act.disable_title", { name: name }, "停用能力 {name}"),
+            body: t(
+              "caps.act.disable_body",
               { name: name },
+              "停用「{name}」后，源事件与上游 emit 都不再为它建任务（留一条 capability_disabled 剪枝事实）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。",
             ),
             confirmLabel: t("caps.act.disable", "停用"),
             danger: true,
@@ -2736,13 +2737,7 @@
             ? await api(path, { method: "POST" })
             : await api(path, writeOpts("POST", {}));
           toast(
-            sub(
-              t(
-                nextEnabled ? "caps.toast.enabled" : "caps.toast.disabled",
-                nextEnabled ? "已启用能力 {name}" : "已停用能力 {name}",
-              ),
-              { name: name },
-            ),
+            t(nextEnabled ? "caps.toast.enabled" : "caps.toast.disabled", { name: name }, nextEnabled ? "已启用能力 {name}" : "已停用能力 {name}"),
           );
           if (isObj(out) && isObj(out.metadata)) render(out);
           else await load(); // 回执不是资源信封（代理/旧服务端）：退回一次 GET，不猜
@@ -2833,7 +2828,7 @@
         const schema = isObj(m.spec) && isObj(m.spec.params) ? m.spec.params : {};
         const initial = prefill && isObj(prefill.params) ? prefill.params : {};
         TEST = { schema: schema, form: null, selected: new Set() };
-        $("test-title").textContent = sub(t("caps.test.title_named", "试跑能力 {name}"), { name: m.name });
+        $("test-title").textContent = t("caps.test.title_named", { name: m.name }, "试跑能力 {name}");
         $("test-result").replaceChildren();
         clearTestParamErrors();
         $("test-params-json").value = "";
@@ -2842,8 +2837,7 @@
         const hint = $("test-version-hint");
         if (hint) {
           hint.textContent = prefill
-            ? t("caps.test.rerun_from", "已带入任务 {task} 的参数；版本默认当前版本。")
-              .replace("{task}", String(prefill.fromTask || ""))
+            ? t("caps.test.rerun_from", { task: String(prefill.fromTask || "") }, "已带入任务 {task} 的参数；版本默认当前版本。")
             : t("caps.test.version_hint", "默认当前 live 版本；显式版本必须已存在。");
         }
         const host = $("test-params");
@@ -3074,7 +3068,7 @@
               );
             }
             if (detail.version != null) {
-              row.append(txt("span", "cap-mono", sub(t("caps.audit.version", "版本 v{version}"), { version: detail.version })));
+              row.append(txt("span", "cap-mono", t("caps.audit.version", { version: detail.version }, "版本 v{version}")));
             }
           } else if (detail.reason) {
             row.append(txt("span", "cap-kv-key", t("caps.audit.reason_label", "理由：")), rawSpan(String(detail.reason)));

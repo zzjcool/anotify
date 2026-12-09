@@ -479,8 +479,7 @@
 	/** deletedCapLabel：「<原名>（已删除）」。模板在 locale（`trace.node_deleted`）：括号形式逐语言不同。 */
 	function deletedCapLabel(t, displayName, fallback) {
 		const base = String(displayName || "").trim() || String(fallback || "");
-		const tpl = String(t("trace.node_deleted", "{name}（已删除）"));
-		return tpl.indexOf("{name}") >= 0 ? tpl.split("{name}").join(base) : base + " " + tpl;
+		return String(t("trace.node_deleted", { name: base }, "{name}（已删除）"));
 	}
 
 	function phaseLabel(st, t) {
@@ -683,7 +682,7 @@
 	 * @param {boolean} [opts.showFullscreen]
 	 */
 	function capabilityFlow(host, opts) {
-		const t = opts.t || ((k, d) => d || k);
+		const t = opts.t || ((k, vars, d) => window.Anotify.t(k, vars, d));
 		const src = opts.src || {};
 		const topo = opts.topology || { nodes: [], edges: [] };
 		const limit = opts.limit || 120;
@@ -884,7 +883,7 @@
 	 * 不是信息丢失。父 → 子关系只由 `spec.parentTaskId` 表达。
 	 */
 	function taskChain(host, opts) {
-		const t = opts.t || ((k, d) => d || k);
+		const t = opts.t || ((k, vars, d) => window.Anotify.t(k, vars, d));
 		// 不是 v4 任务形状（没有任务名）的行直接丢掉：宁可图空着，也不要
 		// 把 null id 塞给 dagre（那会在布局里抛异常、把整页拖白）。
 		const rows = (opts.tasks || []).map(taskOf).filter((tk) => tk.name);
@@ -980,10 +979,7 @@
 			return useTaskIds || attemptGroups.has(tk.capability.name) ? tk.name : tk.capability.name;
 		};
 		const attemptLabel = (tk) =>
-			t("trace.attempt_n", "第 {n} 次尝试").replace(
-				"{n}",
-				String(tk.attemptIndex == null ? 1 : tk.attemptIndex),
-			);
+			t("trace.attempt_n", { n: String(tk.attemptIndex == null ? 1 : tk.attemptIndex) }, "第 {n} 次尝试");
 		const attemptBits = (tk) => {
 			const st = tk.phase || "pending";
 			const bits = [attemptLabel(tk), phaseLabel(st, t)];
@@ -1083,7 +1079,7 @@
 				const retries = collapsed ? retryCountOf(n.id) : 0;
 				if (retries > 1) {
 					bits.push(
-						t("trace.retried_n", "重试 {n} 次").replace("{n}", String(retries - 1)),
+						t("trace.retried_n", { n: String(retries - 1) }, "重试 {n} 次"),
 					);
 				}
 				else if (hits.length > 1) bits.push("×" + hits.length);
@@ -1263,7 +1259,7 @@
 					const lbits = [phaseLabel(lst, t)];
 					const ldur = last.startedSec != null && last.finishedSec != null ? (last.finishedSec - last.startedSec) * 1000 : null;
 					if (ldur != null) lbits.push(fmtDur(ldur));
-					lbits.push(t("trace.retried_n", "重试 {n} 次").replace("{n}", String(inst.length - 1)));
+					lbits.push(t("trace.retried_n", { n: String(inst.length - 1) }, "重试 {n} 次"));
 					nodeTask.set(last.name, last);
 					return {
 						id: cap,

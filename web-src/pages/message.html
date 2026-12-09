@@ -500,12 +500,18 @@
       const rounds = Number.isInteger(resume.maxRounds) ? resume.maxRounds : 1;
       const parts = [];
       if (resume.mode !== "rerun") return;
-      parts.push(t("message.v4.rerun_resume_auto", "这个能力声明了自动续跑（rerun）：失败码 {reasons} 时平台自己建一条重跑任务，最多 {rounds} 轮。")
-        .replace("{reasons}", resume.when.join(" / ")).replace("{rounds}", String(rounds)));
+      parts.push(t(
+        "message.v4.rerun_resume_auto",
+        { reasons: resume.when.join(" / "), rounds: String(rounds) },
+        "这个能力声明了自动续跑（rerun）：失败码 {reasons} 时平台自己建一条重跑任务，最多 {rounds} 轮。",
+      ));
       const checks = Array.isArray(resume.preCheck) ? resume.preCheck.map(c => c && c.name).filter(Boolean) : [];
       if (checks.length) {
-        parts.push(t("message.v4.rerun_resume_precheck", "续跑前按顺序检查 {checks}；任一条不满足就不执行（这里的人工重跑也一样），整次 attempt 记 resume_precheck_failed，交给兜底（兜底任务里会注明是哪一条）。")
-          .replace("{checks}", checks.join(" / ")));
+        parts.push(t(
+          "message.v4.rerun_resume_precheck",
+          { checks: checks.join(" / ") },
+          "续跑前按顺序检查 {checks}；任一条不满足就不执行（这里的人工重跑也一样），整次 attempt 记 resume_precheck_failed，交给兜底（兜底任务里会注明是哪一条）。",
+        ));
       }
       box.textContent = parts.join(" ");
       box.classList.remove("hidden");
@@ -522,11 +528,11 @@
       const original = task.capability.version;
       const liveText = rerunLive == null
         ? t("message.v4.rerun_version_live_unknown")
-        : t("message.v4.rerun_version_live", "当前 v{n}（你修改后的版本）").replace("{n}", String(rerunLive));
+        : t("message.v4.rerun_version_live", { n: String(rerunLive) }, "当前 v{n}（你修改后的版本）");
       host.append(rerunChoiceRow(0, liveText, true));
       if (original && original !== rerunLive) {
         host.append(rerunChoiceRow(original,
-          t("message.v4.rerun_version_original", "原版本 v{n}").replace("{n}", String(original))));
+          t("message.v4.rerun_version_original", { n: String(original) }, "原版本 v{n}")));
       }
       node("rerun-submit").disabled = false;
     }
@@ -535,8 +541,7 @@
       rerunChoice = 0;
       rerunLive = null;
       rerunHasOptions = false;
-      node("rerun-title").textContent = t("message.v4.rerun_title", "重跑 {name}")
-        .replace("{name}", task.capability.name);
+      node("rerun-title").textContent = t("message.v4.rerun_title", { name: task.capability.name }, "重跑 {name}");
       node("rerun-error").replaceChildren();
       node("rerun-versions").replaceChildren(el("p", { class: "field-hint", text: t("events.v4.loading") }));
       node("rerun-params").replaceChildren(json(task.params == null ? {} : task.params, "JSON"));
@@ -732,7 +737,7 @@
         ["nextAttemptAt", task.nextAttemptAt],
         [t("message.v4.attempt"), terminal.has(task.phase) && task.idempotent === false
           ? (task.attempt > 0
-            ? t("message.v4.no_retry_attempt", "第 {n} 次执行 · 不会自动重试").replace("{n}", String(task.attempt))
+            ? t("message.v4.no_retry_attempt", { n: String(task.attempt) }, "第 {n} 次执行 · 不会自动重试")
             : t("message.v4.no_retry_none", "不会自动重试"))
           : task.attempt + "/" + task.maxAttempts],
         ["nodeName", task.nodeName],
@@ -756,7 +761,7 @@
         if (key === "finished" && task.startedAt) { // 耗时（wireframe「结束 … · 耗时 0 ms」）
           const spent = Date.parse(value) - Date.parse(task.startedAt);
           if (Number.isFinite(spent) && spent >= 0)
-            box.append(" · ", t("message.v4.elapsed_ms", "耗时 {ms} ms").replace("{ms}", String(Math.round(spent))));
+            box.append(" · ", t("message.v4.elapsed_ms", { ms: String(Math.round(spent)) }, "耗时 {ms} ms"));
         }
         return box;
       };
@@ -953,8 +958,7 @@
     /* 快照不是实时读取：来源与时间写在状态行上，否则看起来像节点还在回话（#810 review）。 */
     function snapshotNote(at) {
       if (!at) return t("message.v4.logs_snapshot", "来自中枢尾部快照（节点档案不可用）");
-      return t("message.v4.logs_snapshot_at", "来自中枢尾部快照（写入于 {at}），不是实时读取")
-        .replace("{at}", A.fmt.absolute(at));
+      return t("message.v4.logs_snapshot_at", { at: A.fmt.absolute(at) }, "来自中枢尾部快照（写入于 {at}），不是实时读取");
     }
     function logsStatusLine(doc) {
       const parts = [t("message.v4.attempt") + " " + doc.attempt,
@@ -1062,7 +1066,7 @@
               compact: true,
               title: t("message.v4.logs_expired", "日志档案已不可用"),
               desc: days
-                ? t("message.v4.logs_expired_ttl", "这个能力的日志保留期是 {n} 天；档案已过保留期清理，或被节点丢弃，不会再恢复。").replace("{n}", days)
+                ? t("message.v4.logs_expired_ttl", { n: days }, "这个能力的日志保留期是 {n} 天；档案已过保留期清理，或被节点丢弃，不会再恢复。")
                 : t("message.v4.logs_expired_gone", "档案已过保留期清理，或被节点丢弃，不会再恢复。"),
             }));
           } else {
@@ -1102,8 +1106,8 @@
       const hit = FOLLOW_REASON_TEXT[reason];
       if (hit) return t(hit[0], hit[1]);
       return reason
-        ? t("message.v4.logs_stream_failed", "日志流中断：{reason}").replace("{reason}", reason)
-        : t("message.v4.logs_stream_failed", "日志流中断：{reason}").replace("{reason}", "—");
+        ? t("message.v4.logs_stream_failed", { reason }, "日志流中断：{reason}")
+        : t("message.v4.logs_stream_failed", { reason: "—" }, "日志流中断：{reason}");
     }
     function followNode() { return node("logs-follow"); }
     function paintFollow() {

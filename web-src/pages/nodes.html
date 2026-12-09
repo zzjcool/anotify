@@ -147,8 +147,8 @@
 {{define "script"}}
 <script>
 (() => {
-  const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('nodes.v4.' + key);
-  const x = key => A.t('uxaudit.res.nodes.' + key);
+  const A = Anotify, $ = id => document.getElementById(id), t = (key, vars) => A.t('nodes.v4.' + key, vars);
+  const x = (key, vars) => A.t('uxaudit.res.nodes.' + key, vars);
   A.mountLayout({ active: 'nodes', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：节点是 cluster 级（路径无 {namespace}）⇒ 静态徽标；按 ns 过滤的两块在 node.html，标题自带范围
   const make = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const NODES_EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></svg>';
@@ -227,7 +227,7 @@
     const name = $('reg-name').value.trim() || createdName;
     const token = $('reg-token').textContent;
     $('reg-bootstrap').textContent = installCommand(name, token);
-    $('reg-cmd-title').textContent = t('wizard_cmd_title').replace('{name}', name);
+    $('reg-cmd-title').textContent = t('wizard_cmd_title', { name });
     const hint = REG_ENV === 'root' ? t('wizard_hint_root') : REG_ENV === 'download' ? t('wizard_hint_download') : '';
     $('reg-env-hint').textContent = hint; $('reg-env-hint').hidden = !hint;
   }
@@ -242,13 +242,13 @@
   async function pollTick(seq) {
     if (seq !== pollSeq || $('reg-result').hidden) return;
     const elapsed = Math.floor((Date.now() - pollStart) / 1000);
-    paintWait(t('wizard_waiting').replace('{name}', pollName).replace('{elapsed}', clock(elapsed)));
+    paintWait(t('wizard_waiting', { name: pollName, elapsed: clock(elapsed) }));
     try {
       const res = await A.api('/v1/nodes/' + encodeURIComponent(pollName));
       if (seq !== pollSeq) return;
       const node = A.model.node(res), online = node.status.online === true;
       if (online) {
-        paintWait(t('wizard_online').replace('{name}', pollName).replace('{host}', node.status.hostname || '—').replace('{os}', node.status.os || '—').replace('{arch}', node.status.arch || '—'), 'is-online');
+        paintWait(t('wizard_online', { name: pollName, host: node.status.hostname || '—', os: node.status.os || '—', arch: node.status.arch || '—' }), 'is-online');
         $('reg-open-node').hidden = false;
         if (!(node.effectiveNamespaces || []).length) {
           $('reg-wait-note').hidden = false;
@@ -260,7 +260,7 @@
     } catch { /* 一次读不到不算失败：网络抖动就继续等，超时由下面的上限兜底 */ }
     if (seq !== pollSeq) return;
     if (Date.now() - pollStart >= 600000) {
-      paintWait(t('wizard_timeout').replace('{hub}', location.origin), 'is-timeout');
+      paintWait(t('wizard_timeout', { hub: location.origin }), 'is-timeout');
       stopPoll();
       return;
     }
@@ -326,12 +326,12 @@
       showToken(name, response.token, epoch); await loadNodes();
     } catch (e) {
       clearToken();
-      if (e.status === 409 && e.reason === 'AlreadyExists') message('reg-error', t('wizard_name_taken').replace('{name}', name), true);
+      if (e.status === 409 && e.reason === 'AlreadyExists') message('reg-error', t('wizard_name_taken', { name }), true);
       else message('reg-error', errorText(e), true);
     } finally { REG_BUSY = false; paintName(); }
   };
   async function rotate(name) {
-    if (!(await A.confirmDanger({ body: t('rotate_confirm').replace('{name}', name) }))) return;
+    if (!(await A.confirmDanger({ body: t('rotate_confirm', { name }) }))) return;
     clearToken();
     try { const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST'); showToken(name, response.token); await loadNodes(); }
     catch (e) { A.toast(errorText(e), 'error'); }
@@ -339,10 +339,10 @@
   async function removeNode(name, resourceVersion, origin) {
     const restore = A.focusAfterRender($('nodes-list'), origin);
     const ok = await A.confirmDanger({
-      title: t('delete_title').replace('{name}', name),
+      title: t('delete_title', { name }),
       body: t('delete_confirm'),
       confirmLabel: t('delete'),
-      expect: { value: name, label: t('delete_type_prompt').replace('{name}', name) },
+      expect: { value: name, label: t('delete_type_prompt', { name }) },
     });
     if (!ok) return;
     try {
@@ -350,14 +350,14 @@
       nodes.remove(name);
       renderNodes();
       restore();
-      A.toast(t('deleted_toast').replace('{name}', name));
+      A.toast(t('deleted_toast', { name }));
     } catch (e) { A.toast(errorText(e), 'error'); }
   }
   /* 详情页「重新安装」入口：先二次确认（换令牌 = 踢掉在线节点）再进第 2 步。 */
   async function reinstall(name) {
     if (!name) return;
     clearToken(); $('register-panel').hidden = true;
-    if (!(await A.confirmDanger({ body: t('wizard_reinstall_confirm').replace('{name}', name) }))) { $('register-panel').hidden = false; paintName(); return; }
+    if (!(await A.confirmDanger({ body: t('wizard_reinstall_confirm', { name }) }))) { $('register-panel').hidden = false; paintName(); return; }
     REG_BUSY = true;
     try {
       const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST');
@@ -369,7 +369,7 @@
   }
   /* #614：状态只有一个徽章，文案与色调统一由 A.nodeConnectTone/Label（model 层的 connectState）给。 */
   const unk = () => x('unknown');
-  const xc = key => A.t('uxaudit.res.common.' + key);
+  const xc = (key, vars) => A.t('uxaudit.res.common.' + key, vars);
   function statusBadge(n) {
     const badge = make('span', 'badge ' + A.nodeConnectTone(n), A.nodeConnectLabel(n));
     badge.dataset.connectState = n.connectState || 'unknown';
@@ -402,8 +402,9 @@
     const unknownSlots = list.length - busy - idle;
     const slots = !list.length
       ? (never ? xc('after_connect') : unk())
-      : (unknownSlots > 0 ? xc('slots_value_unknown') : xc('slots_value'))
-        .replace('{busy}', String(busy)).replace('{idle}', String(idle)).replace('{unknown}', String(unknownSlots));
+      : unknownSlots > 0
+        ? xc('slots_value_unknown', { busy: String(busy), idle: String(idle), unknown: String(unknownSlots) })
+        : xc('slots_value', { busy: String(busy), idle: String(idle) });
     const namespaces = (n.effectiveNamespaces || []).join(', ') || (never ? xc('after_connect') : t('none'));
     const version = n.agentVersion || unk();
     const dl = make('dl', 'nd-kv');
@@ -480,7 +481,7 @@
     } else if (!rows.length) $('nodes-list').appendChild(A.noMatchNode(() => { NODES_QUERY = ''; state.set('q', ''); renderNodes(); }));
     /* 用 hidden 属性：.nd-more-wrap 自带 display:flex，.hidden class 会被它盖掉。 */
     $('nodes-more-wrap').hidden = !nodes.more;
-    $('nodes-count').textContent = A.t("paging.showing").replace('{n}', String(rows.length));
+    $('nodes-count').textContent = A.t("paging.showing", { n: String(rows.length) });
   }
   $('nodes-search').addEventListener('input', (event) => { NODES_QUERY = event.target.value; state.set('q', NODES_QUERY); renderNodes(); });
   $('nodes-load-more').addEventListener('click', () => nodes.loadMore());
@@ -496,7 +497,7 @@
       const qs = params.toString();
       try { history.replaceState(history.state, '', location.pathname + (qs ? '?' + qs : '') + (location.hash || '')); }
       catch (e) {}
-      if (deleted) A.toast(t('deleted_toast').replace('{name}', deleted));
+      if (deleted) A.toast(t('deleted_toast', { name: deleted }));
     }
     if (reinstallName) await reinstall(reinstallName);
   }

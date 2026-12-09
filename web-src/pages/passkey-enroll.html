@@ -1083,10 +1083,7 @@
         function renderOverview(data) {
           const name = data.initiatorName || "—";
           const el = document.getElementById("overview-session-line");
-          el.textContent = t(
-            "passkeyenroll.overview.session_line",
-            '由「{name}」发起的添加请求',
-          ).replace("{name}", name);
+          el.textContent = t("passkeyenroll.overview.session_line", { name }, '由「{name}」发起的添加请求');
         }
 
         function enrollSas() {
@@ -1097,10 +1094,7 @@
         function renderWait(data) {
           const name = data.initiatorName || currentInitiatorName || "—";
           const descEl = document.getElementById("wait-desc");
-          descEl.textContent = t(
-            "passkeyenroll.wait.desc",
-            "「{name}」的批准面板正在等待你确认",
-          ).replace("{name}", name);
+          descEl.textContent = t("passkeyenroll.wait.desc", { name }, "「{name}」的批准面板正在等待你确认");
           const codeEl = document.getElementById("wait-code");
           const codeRow = document.getElementById("wait-code-row");
           if (codeEl && currentUserCode) codeEl.textContent = currentUserCode;

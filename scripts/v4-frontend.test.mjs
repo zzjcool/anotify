@@ -1915,6 +1915,28 @@ test("保留的 UI helper 仍在（el/t/toast/mountLayout/openModal/theme…）"
 	assert.equal(A.t("nope.key", "fallback"), "fallback");
 });
 
+test("#933 A.t：占位符变量 / 兜底重载 / 空译文与缺 key 的回落", () => {
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = {
+		"t.count": "共 {n} 条",
+		"t.two": "{a} / {b}",
+		"t.empty": "",
+		"t.plain": "全部成功",
+	};
+	assert.equal(A.t("t.plain"), "全部成功");
+	assert.equal(A.t("t.count", { n: 3 }), "共 3 条");
+	assert.equal(A.t("t.two", { b: 2, a: 1 }), "1 / 2");
+	assert.equal(A.t("t.count", { n: 0 }), "共 0 条", "0 也要照填，不能被 falsy 判断吞掉");
+	assert.equal(A.t("t.count"), "共 {n} 条", "没提供变量 ⇒ 占位符原样保留");
+	assert.equal(A.t("t.count", { m: 1 }), "共 {n} 条", "提供了别的变量 ⇒ 缺的那个仍然是裸占位符");
+	assert.equal(A.t("t.count", "共 {n} 条"), "共 {n} 条", "第二参字符串仍是兜底文案（旧上传法）");
+	assert.equal(A.t("t.count", { n: 7 }, "共 {n} 条"), "共 7 条", "对象 + 第三参兜底");
+	assert.equal(A.t("t.empty", "兜底"), "兜底", "空译回落兜底");
+	assert.equal(A.t("t.empty", { n: 1 }, "兜底 {n}"), "兜底 1", "回落兜底后仍然插值");
+	assert.equal(A.t("t.empty"), "t.empty", "空译且无兜底 ⇒ 退到 key（与缺 key 同一个语义）");
+	assert.equal(A.t("nope.key"), "nope.key", "缺 key 且无兜底 ⇒ 返回 key 本身");
+});
+
 test("#585 listState：按 URL 填控件，默认值与畸形值不留在 URL", () => {
 	const { A, sandbox, location } = loadAnotify({
 		pathname: "/sources.html",
@@ -3380,7 +3402,7 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 	const flow = G.capabilityFlow(host, {
 		src: { name: "deploy-hook", kind: "webhook" },
 		topology: topology,
-		t: (k, d) => d || k,
+		t: sandbox.Anotify.t,
 	});
 	assert.ok(flow.graph, "capabilityFlow 必须返回图实例");
 	const spec = host._graphSpec;
@@ -3396,7 +3418,7 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 		tasks: trace.body.tasks,
 		baseGraph: topology,
 		sourceLabel: "deploy-hook",
-		t: (k, d) => d || k,
+		t: sandbox.Anotify.t,
 	});
 	assert.ok(res2.graph);
 	const spec2 = host2._graphSpec;
@@ -3424,7 +3446,7 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 		edges: pEdge.body.items,
 	});
 	const host5 = sandbox.document.createElement("div");
-	G.taskChain(host5, { tasks: pTrace.body.tasks, baseGraph: prodTopo, sourceLabel: "prod-hook", t: (k, d) => d || k });
+	G.taskChain(host5, { tasks: pTrace.body.tasks, baseGraph: prodTopo, sourceLabel: "prod-hook", t: sandbox.Anotify.t });
 	const ghost = host5._graphSpec.nodes.find((n) => n.id === "ghost-cap");
 	assert.ok(ghost, "配置里有、这次没走的分支必须留在图上");
 	assert.equal(ghost.kind, "pruned");
@@ -3434,18 +3456,18 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 
 	// 没有底图时退回只画执行链（节点 id = 任务名）
 	const host3 = sandbox.document.createElement("div");
-	G.taskChain(host3, { tasks: trace.body.tasks, t: (k, d) => d || k });
+	G.taskChain(host3, { tasks: trace.body.tasks, t: sandbox.Anotify.t });
 	assert.deepEqual(plain(host3._graphSpec.legend), [], "没有底图时没有图例可讲（scope=none）");
 	assert.equal(host3._graphSpec.nodes[0].id, "tsk_mock_1");
 	assert.ok(host3._graphSpec.edges.every((e) => e.port === "" && e.times > 0));
 
 	// 空 trace / 不认识的数据形状：不画图、不抛（页面显示空态）
 	const host4 = sandbox.document.createElement("div");
-	const empty = G.taskChain(host4, { tasks: [], t: (k, d) => d || k });
+	const empty = G.taskChain(host4, { tasks: [], t: sandbox.Anotify.t });
 	assert.equal(empty.graph, null);
 	const weird = G.taskChain(sandbox.document.createElement("div"), {
 		tasks: [{ capability: "fixer", status: "succeeded" }],
-		t: (k, d) => d || k,
+		t: sandbox.Anotify.t,
 	});
 	assert.equal(weird.graph, null, "v3 形状的任务不得把 dagre 拖崩");
 
@@ -3465,7 +3487,7 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 			n.textContent = text;
 			return n;
 		},
-		t: (k, d) => d || k,
+		t: sandbox.Anotify.t,
 		view: "waterfall",
 	});
 	assert.equal(view.getView(), "waterfall");
@@ -3479,7 +3501,7 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 test("graphs: 已软删能力仍写原名 +（已删除）（#845），行被回收后退回「能力已删除」", () => {
 	const { sandbox } = loadMock({ graphs: true });
 	const G = sandbox.AnotifyGraphs;
-	const t = (k, d) => d || k;
+	const t = sandbox.Anotify.t;
 	const src = { metadata: { name: "deploy-hook" }, spec: { targets: [{ capability: "implement" }] } };
 	const topo = G.sourceTopology({ source: src, sources: [src], capabilities: [] });
 	const task = {
@@ -3521,7 +3543,7 @@ test("graphs: 已软删能力仍写原名 +（已删除）（#845），行被回
 test("graphs: 没有底图时重跑链也要画边和「第 N 次尝试」；有底图时入口标记留在链的第一轮（#880）", async () => {
 	const { sandbox } = loadMock({ graphs: true });
 	const G = sandbox.AnotifyGraphs;
-	const t = (k, d) => d || k;
+	const t = sandbox.Anotify.t;
 	const attemptWord = (n) => t("trace.attempt_n", "第 {n} 次尝试").replace("{n}", String(n));
 	const flat = (name, extra) =>
 		Object.assign(
@@ -6455,7 +6477,7 @@ test("R1 graph clicks: baseGraph 页面的节点 id 是能力名，点击落到�
   const host = fakeNode();
   const clicks = [];
   G.taskChain(host, { tasks: traceRes.body.tasks, baseGraph: topology, sourceLabel: 'deploy-hook',
-    t: (k, d) => d || k, onNodeClick: task => clicks.push(task) });
+    t: sandbox.Anotify.t, onNodeClick: task => clicks.push(task) });
   assert.ok(host._mountSpec.nodes.some(n => n.id === 'analyze-pr'));
   host._mountSpec.onNodeClick({ id: 'analyze-pr' });
   assert.equal(clicks.length, 1);
@@ -6466,7 +6488,7 @@ test("R1 graph clicks: baseGraph 页面的节点 id 是能力名，点击落到�
   const plainHost = fakeNode();
   const plainClicks = [];
   G.taskChain(plainHost, { tasks: traceRes.body.tasks, sourceLabel: 'deploy-hook',
-    t: (k, d) => d || k, onNodeClick: task => plainClicks.push(task) });
+    t: sandbox.Anotify.t, onNodeClick: task => plainClicks.push(task) });
   assert.equal(plainHost._mountSpec.nodes.map(n => n.id).includes('tsk_mock_3'), true, '无底图时节点 id 是任务名');
   plainHost._mountSpec.onNodeClick({ id: 'tsk_mock_3' });
   assert.equal(plainClicks.length, 1);
@@ -7613,7 +7635,9 @@ function silkTextLayer() {
     const m = /^  (silk_meta_(?:run|ok|failed|pending|done_none|done)|silk_preview_done): '?([^']*)'?$/.exec(line);
     if (m) dict['graph.' + m[1]] = m[2];
   }
-  const tt = (k, d) => dict[k] || d;
+  const { A, sandbox } = loadAnotify();
+  sandbox.AnotifyI18n = dict;
+  const tt = A.t;
   const ctx = vm.createContext({});
   vm.runInContext(
     source.slice(start, end) +
@@ -7646,7 +7670,7 @@ test('#579 HUD 完成比与条前缀都按任务卡数、与回放拍同源（tr
   const src = srcRes.body.items.find((s) => s.metadata.name === 'deploy-hook');
   const topology = G.sourceTopology({ sources: [src], source: src, capabilities: capRes.body.items, edges: edgeRes.body.items });
   const host = sandbox.document.createElement('div');
-  G.taskChain(host, { tasks: trace.body.tasks, baseGraph: topology, sourceLabel: 'deploy-hook', t: (k, d) => d || k, animate: false });
+  G.taskChain(host, { tasks: trace.body.tasks, baseGraph: topology, sourceLabel: 'deploy-hook', t: sandbox.Anotify.t, animate: false });
   const spec = host._mountSpec;
   assert.equal(spec.nodes.filter((n) => n.kind !== 'trigger' && n.kind !== 'pruned').length, 5,
     '有底图时节点按能力折叠（run-tests 两张卡 → 一个节点）—— 这正是按节点数会少算的现场');
@@ -7676,7 +7700,7 @@ test('#579 同一能力两拍（一失败一未完成）不折叠：条与 HUD �
     tasks: [task('tsk_dup_1', 'failed'), task('tsk_dup_2', 'pending')],
     baseGraph: { nodes: [{ id: 'r', label: 'r', kind: 'pipe' }], edges: [] },
     sourceLabel: 'hook',
-    t: (k, d) => d || k,
+    t: sandbox.Anotify.t,
     animate: false,
   });
   const spec = host._mountSpec;
@@ -7697,7 +7721,7 @@ test('#579 六态分档走 kindForStatus：waiting_* 算未完成，取消/放�
     status: { phase, attempt: 1, maxAttempts: 1 },
   }));
   const host = sandbox.document.createElement('div');
-  sandbox.AnotifyGraphs.taskChain(host, { tasks, t: (k, d) => d || k, animate: false });
+  sandbox.AnotifyGraphs.taskChain(host, { tasks, t: sandbox.Anotify.t, animate: false });
   const spec = host._mountSpec;
   assert.deepEqual(spec.beats.map((b) => b.kind), ['end', 'failed', 'failed', 'failed', 'running', 'pipe'],
     '六态 → 三档视觉分组（succeeded=end；failed/cancelled/abandoned=failed；其余未结束）');

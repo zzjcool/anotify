@@ -32,7 +32,10 @@ const DICT = {
 	"namespaces.v4.stale": "这个命名空间刚在别处被改过。",
 	"common.request_failed": "请求失败",
 };
-const t = (key) => (key in DICT ? DICT[key] : key);
+const t = (key, vars) =>
+	key in DICT
+		? DICT[key].replace(/\{(\w+)\}/g, (m, name) => (vars && name in vars ? String(vars[name]) : m))
+		: key;
 const cause = (message) => ({ reason: "Conflict", field: "blocking", message });
 
 test("blockersOf：label=count 逐条翻成「本地化列名 + 数量」，顺序不变", () => {

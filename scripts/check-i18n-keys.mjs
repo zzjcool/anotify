@@ -86,6 +86,7 @@ const FLOORS = {
 	files: 28,
 	keys: 2142,
 	refs: 1861,
+	placeholders: 209,
 };
 
 export const UNREFERENCED_MAX = 634;
@@ -342,6 +343,68 @@ function literalsIn(arg) {
 	return out;
 }
 
+function splitTopLevel(text) {
+	const out = [];
+	let depth = 0;
+	let start = 0;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+		if (c === '"' || c === "'" || c === "`") {
+			const got = scanQuoted(text, i, c);
+			if (!got) return [text];
+			i = got.end - 1;
+			continue;
+		}
+		if (c === "(" || c === "[" || c === "{") depth += 1;
+		else if (c === ")" || c === "]" || c === "}") depth -= 1;
+		else if (c === "," && depth === 0) {
+			out.push(text.slice(start, i));
+			start = i + 1;
+		}
+	}
+	out.push(text.slice(start));
+	return out;
+}
+
+function placeholdersInArgs(args) {
+	const out = [];
+	args.slice(1).forEach((arg, idx) => {
+		const raw = arg.trim();
+		if (idx === 0 && raw.startsWith("{")) return; // 变量对象：键是变量名，不是文案
+		for (const l of literalsIn(raw)) out.push(...placeholderNames(l.value));
+	});
+	return out;
+}
+
+function placeholderNames(text) {
+	return [...String(text ?? "").matchAll(/\{([A-Za-z_$][\w$]*)\}/g)].map((m) => m[1]);
+}
+
+// @guard scripts/check-i18n-keys.mjs#placeholder-missing
+function varsOf(args) {
+	const raw = (args[1] ?? "").trim();
+	if (raw === "") return { names: [], dynamic: false };
+	if (raw.startsWith("{")) {
+		const names = [];
+		let dynamic = false;
+		for (const part of splitTopLevel(raw.slice(1, raw.lastIndexOf("}")))) {
+			const p = part.trim();
+			if (p === "") continue;
+			if (p.startsWith("...")) {
+				dynamic = true;
+				continue;
+			}
+			const m = /^(?:(["'])([A-Za-z_$][\w$]*)\1|([A-Za-z_$][\w$]*))\s*:/.exec(p);
+			if (m) names.push(m[2] ?? m[3]);
+			else if (/^[A-Za-z_$][\w$]*$/.test(p)) names.push(p);
+			else dynamic = true;
+		}
+		return { names, dynamic };
+	}
+	if (/^["'`]/.test(raw)) return { names: [], dynamic: false };
+	return { names: [], dynamic: true };
+}
+
 /**
  * 文件级「前缀包装器」：`const t = key => A.t("nodes.v4." + key)`。
  * 实测 11 处（node/nodes/source/sources 四页）：这类页里的 `t("config")` 真实 key 是
@@ -350,7 +413,7 @@ function literalsIn(arg) {
 function wrapperPrefixes(source) {
 	const out = new Map();
 	const re =
-		/([A-Za-z_$][\w$]*)\s*=\s*(?:\(?\s*([A-Za-z_$][\w$]*)\s*\)?\s*=>\s*)?[A-Za-z_$][\w$.]*\.t\(\s*(['"])([^'"%]+)\3\s*\+\s*\2\s*\)/g;
+		/([A-Za-z_$][\w$]*)\s*=\s*(?:\(?\s*([A-Za-z_$][\w$]*)\s*(?:,[^)]*)?\)?\s*=>\s*)?[A-Za-z_$][\w$.]*\.t\(\s*(['"])([^'"%]+)\3\s*\+\s*\2\s*(?:,[^)]*)?\)/g;
 	for (const m of source.matchAll(re)) out.set(m[1], m[4]);
 	return out;
 }
@@ -382,7 +445,7 @@ export function extractRefs(source, file = "<memory>") {
 	const spans = [...source.matchAll(/\{\{[\s\S]*?\}\}/g)].map((m) => [m.index, m.index + m[0].length]);
 	const inTemplate = (idx) => spans.some(([s, e]) => idx >= s && idx < e);
 
-	const classifyArg = (rawArg, line, form, prefix = null) => {
+	const classifyArg = (rawArg, line, form, prefix = null, args = []) => {
 		const arg = rawArg.trim();
 		const asKey = (lit) => (prefix ? prefix + lit : lit);
 		const isKey = (lit) => (prefix ? LEAF_LIKE.test(lit) : KEY_LIKE.test(lit));
@@ -410,7 +473,9 @@ export function extractRefs(source, file = "<memory>") {
 		// ③ 纯字面量 / 三元两支：都算引用。
 		const keys = lits.filter((l) => isKey(l.value));
 		if (keys.length) {
-			for (const l of keys) refs.push({ file, line, key: asKey(l.value), form });
+			const vars = varsOf(args);
+			const fallbackPlaceholders = placeholdersInArgs(args);
+			for (const l of keys) refs.push({ file, line, key: asKey(l.value), form, vars, fallbackPlaceholders });
 			return;
 		}
 		if (lits.length) {
@@ -434,7 +499,7 @@ export function extractRefs(source, file = "<memory>") {
 			dynamic.push({ file, line: at(m.index), raw: "", prefix: null, form: `${id}()` });
 			continue;
 		}
-		classifyArg(args[0] ?? "", at(m.index), `${id}(...)`, wrappers.get(id) ?? (id === "section" ? sectionPrefix : null));
+		classifyArg(args[0] ?? "", at(m.index), `${id}(...)`, wrappers.get(id) ?? (id === "section" ? sectionPrefix : null), args);
 	}
 	const memberRe = /([A-Za-z_$][\w$]*)\.(t|tHTML)\s*\(/g;
 	for (const m of source.matchAll(memberRe)) {
@@ -445,7 +510,7 @@ export function extractRefs(source, file = "<memory>") {
 			dynamic.push({ file, line: at(m.index), raw: "", prefix: null, form: `${m[1]}.${m[2]}()` });
 			continue;
 		}
-		classifyArg(args[0] ?? "", at(m.index), `${m[1]}.${m[2]}(...)`);
+		classifyArg(args[0] ?? "", at(m.index), `${m[1]}.${m[2]}(...)`, null, args);
 	}
 
 	// ── data-i18n="key"（当前 0 处，预防性支持） ──────────────
@@ -544,6 +609,34 @@ export function analyze({
 			message: `引用的 key "${key}" 在全部 ${langs.length} 份 locale 里都不存在（sitegen/i18n.go 的 tFunc 会渲染裸 key；共 ${where.length} 处引用）`,
 		});
 	}
+	// @guard scripts/check-i18n-keys.mjs#placeholder-missing
+	let placeholders = 0;
+	const placeholderUnjudged = [];
+	for (const [key, where] of refsByKey) {
+		const need = new Set();
+		for (const lang of langs) for (const name of placeholderNames(locales[lang].get(key)?.value)) need.add(name);
+		for (const name of where[0].fallbackPlaceholders ?? []) need.add(name);
+		if (!need.size) continue;
+		placeholders += 1;
+		for (const r of where) {
+			if (r.vars === undefined) {
+				placeholderUnjudged.push(r);
+				continue;
+			}
+			if (r.vars.dynamic) {
+				placeholderUnjudged.push(r);
+				continue;
+			}
+			const missing = [...need].filter((name) => !r.vars.names.includes(name));
+			if (!missing.length) continue;
+			failures.push({
+				rule: "placeholder-missing",
+				at: `${r.file}:${r.line}`,
+				message: `"${key}" 的文案含占位符 ${missing.map((n) => `{${n}}`).join(" ")}，但这个调用点没提供（${r.form}）—— 漏传会把裸占位符渲染给用户；改成 t(key, { ${missing[0]}: … }, 兜底文案)`,
+			});
+		}
+	}
+
 	for (const lang of langs) {
 		const miss = driftByLang.get(lang);
 		if (!miss.length) continue;
@@ -609,6 +702,8 @@ export function analyze({
 		refKeys: refsByKey.size,
 		dynamic: dynamic.length,
 		loose: loose.length,
+		placeholders,
+		placeholderUnjudged: placeholderUnjudged.length,
 		unreferenced: unreferenced.length,
 		unreferencedMax,
 		dynamicPrefixes: dynamicPrefixes.length,
@@ -623,6 +718,15 @@ export function analyze({
 				message: `${name} 只有 ${got}，低于下限 ${floor} —— 要么扫描面被改窄（假绿），要么确实缩了（那就同步下调 FLOORS）`,
 			});
 		}
+	}
+	if (placeholderUnjudged.length) {
+		warns.push({
+			rule: "placeholder-unjudged",
+			message: `${placeholderUnjudged.length} 处含占位符的调用点变量来源不可静态判定（{{t}} 静态渲染 / 变量对象 / 展开）—— 模板里那几处由脚本随后覆写，肉眼可见的裸占位符仍要人工确认：${placeholderUnjudged
+				.slice(0, 6)
+				.map((r) => `${r.file}:${r.line}`)
+				.join(", ")}`,
+		});
 	}
 	return { ok: failures.length === 0, failures, warns, counts };
 }
@@ -749,7 +853,7 @@ async function main() {
 	const c = res.counts;
 	console.log(
 		`解析 ${c.files} 个源文件 / ${c.langs} 份 locale / ${c.keys} 个 key / ${c.refs} 个 key 引用点` +
-			`（覆盖 ${c.refKeys} 个不同 key；另有 ${c.dynamic} 处动态引用、${c.loose} 处非扁平字面量）`,
+			`（覆盖 ${c.refKeys} 个不同 key；另有 ${c.dynamic} 处动态引用、${c.loose} 处非扁平字面量；占位符引用点 ${c.placeholders} / 其中 ${c.placeholderUnjudged} 处变量来源不可判）`,
 	);
 	for (const w of res.warns) console.warn(`⚠️  [${w.rule}] ${w.at ? `${w.at}  ` : ""}${w.message}`);
 
@@ -779,6 +883,7 @@ function fixtureLocale(text) {
 const YAML_ABC = "a:\n  b: 乙\n  c: 丙\n";
 const YAML_AB = "a:\n  b: 乙\n";
 const YAML_ABCD = "a:\n  b: 乙\n  c: 丙\n  d: 丁\n";
+const YAML_PH = "a:\n  b: '共 {n} 条'\n  c: '共 {n} 条 · {m} 项'\n";
 
 export async function selfTest() {
 	let failed = 0;
@@ -962,6 +1067,65 @@ export async function selfTest() {
 					JSON.stringify(keys) === JSON.stringify(["a.b", "a.c.d"]) &&
 					dynamic.some((d) => d.prefix === "a.")
 				);
+			},
+		},
+		{
+			name: "green: 前缀包装器带 vars 转发仍能还原 key（const t = (key, vars) => A.t(\"a.\" + key, vars)）",
+			run: () => {
+				const src = ['const t = (key, vars) => A.t("a." + key, vars);', 'const y = t("b", { n: 1 });'].join("\n");
+				const { refs } = extractRefs(src, "f.html");
+				return refs.length === 1 && refs[0].key === "a.b" && refs[0].vars.names.includes("n");
+			},
+		},
+		{
+			name: "red: locale 文案含 {n}，调用点没提供变量（漏替换）",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_PH)]));
+				const { refs } = extractRefs('const x = t("a.b");', "f.html");
+				const res = analyze({ locales, refs, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 2 });
+				return !res.ok && res.failures.some((f) => f.rule === "placeholder-missing" && f.message.includes("{n}"));
+			},
+		},
+		{
+			name: "red: 兜底文案（第二参字符串）里的 {n} 也算漏替换",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_PH)]));
+				const { refs } = extractRefs('const x = t("a.b", "共 {n} 条");', "f.html");
+				const res = analyze({ locales, refs, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 2 });
+				return !res.ok && res.failures.some((f) => f.rule === "placeholder-missing");
+			},
+		},
+		{
+			name: "red: 只提供了部分占位符 ⇒ 报出缺的那个",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_PH)]));
+				const { refs } = extractRefs('const x = t("a.c", { n: 1 });', "f.html");
+				const res = analyze({ locales, refs, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 2 });
+				return !res.ok && res.failures.some((f) => f.rule === "placeholder-missing" && f.message.includes("{m}"));
+			},
+		},
+		{
+			name: "green: t(key, { n }, 兜底) 三种写法都满足占位符",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_PH)]));
+				const src = [
+					'const a = t("a.b", { n: 1 });',
+					'const b = t("a.b", { n: 1 }, "共 {n} 条");',
+					'const c = t("a.c", { n: 1, m: 2 }, "共 {n} 条 · {m} 项");',
+				].join("\n");
+				const { refs } = extractRefs(src, "f.html");
+				const res = analyze({ locales, refs, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 2 });
+				return res.ok && res.counts.placeholders === 2;
+			},
+		},
+		{
+			name: "green: 变量来源不可判（变量对象 / 展开）⇒ 只 warn，不误判为漏替换",
+			run: () => {
+				const locales = Object.fromEntries(LANGS.map((l) => [l, fixtureLocale(YAML_PH)]));
+				const src = ['const a = t("a.b", vars);', 'const b = t("a.b", { ...vars });'].join("\n");
+				const { refs } = extractRefs(src, "f.html");
+				const res = analyze({ locales, refs, files: 1, floors: { files: 1, keys: 1, refs: 1 }, unreferencedMax: 2 });
+				return res.ok && res.warns.some((w) => w.rule === "placeholder-unjudged" && w.message.includes("2 处"));
 			},
 		},
 		{

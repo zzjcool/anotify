@@ -51,7 +51,7 @@
 			var box = el('div', 'vars-overridden');
 			box.appendChild(el('s', null, over.value));
 			var key = over.source === 'namespace' ? 'vars_overridden_namespace' : 'vars_overridden_node';
-			box.appendChild(el('span', 'vars-hint is-warn', t(key).replace('{source}', sourceLabel(t, row.source))));
+			box.appendChild(el('span', 'vars-hint is-warn', t(key, { source: sourceLabel(t, row.source) })));
 			cell.appendChild(box);
 		}
 		return cell;
@@ -77,7 +77,7 @@
 		if (row.missing) used.appendChild(el('span', 'badge badge-error', '⚠ ' + t('vars_required_badge')));
 		var usedBy = row.usedBy || [];
 		if (usedBy.length) {
-			used.appendChild(el('span', null, t('vars_used_by_n').replace('{n}', String(usedBy.length))));
+			used.appendChild(el('span', null, t('vars_used_by_n', { n: String(usedBy.length) })));
 			used.appendChild(el('span', 'vars-hint', usedBy.join(' · ')));
 		} else if (!row.missing) used.appendChild(el('span', 'vars-hint', '—'));
 		tr.appendChild(used);
@@ -105,7 +105,7 @@
 				}));
 			} else if (!row.missing) {
 				var hintKey = row.shadowed ? 'vars_shadowed' : 'vars_other_layer';
-				ops.appendChild(el('span', 'vars-hint', t(hintKey).replace('{source}', sourceLabel(t, row.source))));
+				ops.appendChild(el('span', 'vars-hint', t(hintKey, { source: sourceLabel(t, row.source) })));
 			}
 		}
 		tr.appendChild(ops);
@@ -158,10 +158,10 @@
 				text = t('vars_err_' + reason);
 				warn = true;
 			} else if (impact) {
-				text = t('vars_rename_impact').replace('{n}', String(impact)).replace('{name}', row.name);
+				text = t('vars_rename_impact', { n: String(impact), name: row.name });
 				warn = true;
 			} else if (row.shadowed) {
-				text = t('vars_shadowed').replace('{source}', sourceLabel(t, row.source));
+				text = t('vars_shadowed', { source: sourceLabel(t, row.source) });
 				warn = true;
 			}
 			hint.textContent = text;
@@ -198,8 +198,8 @@
 		markDirty(view);
 		render(view);
 		view.setState(renamed
-			? t('vars_renamed').replace('{from}', from || '—').replace('{to}', name)
-			: t('vars_updated').replace('{name}', name));
+			? t('vars_renamed', { from: from || '—', to: name })
+			: t('vars_updated', { name }));
 	}
 
 	function render(view) {
@@ -237,7 +237,7 @@
 		if (view.missingHost) {
 			var missing = view.rows.filter(function (row) { return row.missing; }).length;
 			view.missingHost.hidden = missing === 0;
-			view.missingHost.textContent = missing ? t('vars_missing_summary').replace('{n}', String(missing)) : '';
+			view.missingHost.textContent = missing ? t('vars_missing_summary', { n: String(missing) }) : '';
 		}
 		if (view.save) view.save.disabled = !view.isDirty();
 	}

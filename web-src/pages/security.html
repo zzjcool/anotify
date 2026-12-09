@@ -1295,10 +1295,7 @@
     if (!node) return;
     node.hidden = !truncated;
     node.textContent = truncated
-      ? t("common.truncated", "仅显示前 {n} 条，完整数量更大").replace(
-          "{n}",
-          String(LIST_LIMIT),
-        )
+      ? t("common.truncated", { n: String(LIST_LIMIT) }, "仅显示前 {n} 条，完整数量更大")
       : "";
   }
 
@@ -1513,10 +1510,7 @@
     } catch (e) {
       p.name = before;
       toast(
-        t("security.toast.rename_failed", "重命名失败：{msg}").replace(
-          "{msg}",
-          Anotify.errorFacts(e).copy,
-        ),
+        t("security.toast.rename_failed", { msg: Anotify.errorFacts(e).copy }, "重命名失败：{msg}"),
         "error",
       );
       PASSKEY_BUSY.delete(p.id);
@@ -1532,10 +1526,7 @@
     if (PASSKEY_BUSY.has(p.id)) return;
     if (
       !(await Anotify.confirmDanger({
-        body: t(
-          "security.confirm.delete",
-          "确定删除 Passkey「{name}」吗？\n用它的设备将无法再登录（可用恢复码兜底）。",
-        ).replace("{name}", p.name),
+        body: t("security.confirm.delete", { name: p.name }, "确定删除 Passkey「{name}」吗？\n用它的设备将无法再登录（可用恢复码兜底）。"),
         undo: false,
       }))
     )
@@ -1549,17 +1540,11 @@
       );
       PASSKEYS = PASSKEYS.filter((x) => x.id !== p.id);
       toast(
-        t("security.toast.deleted", "已删除「{name}」").replace(
-          "{name}",
-          p.name,
-        ),
+        t("security.toast.deleted", { name: p.name }, "已删除「{name}」"),
       );
     } catch (e) {
       toast(
-        t("security.toast.delete_failed", "删除失败：{msg}").replace(
-          "{msg}",
-          Anotify.errorFacts(e).copy,
-        ),
+        t("security.toast.delete_failed", { msg: Anotify.errorFacts(e).copy }, "删除失败：{msg}"),
         "error",
       );
     } finally {
@@ -1654,10 +1639,7 @@
     } catch (e) {
       if (e.name === "NotAllowedError") return; // user cancelled
       toast(
-        t("security.toast.add_failed", "添加失败：{msg}").replace(
-          "{msg}",
-          Anotify.errorFacts(e).copy,
-        ),
+        t("security.toast.add_failed", { msg: Anotify.errorFacts(e).copy }, "添加失败：{msg}"),
         "error",
       );
     }
@@ -1767,10 +1749,7 @@
     if (SESSION_BUSY.has(s.id)) return;
     if (
       !(await Anotify.confirmDanger({
-        body: t(
-          "security.confirm.revoke",
-          "吊销「{name}」的登录会话？该设备将需要重新登录。",
-        ).replace("{name}", s.device),
+        body: t("security.confirm.revoke", { name: s.device }, "吊销「{name}」的登录会话？该设备将需要重新登录。"),
         undo: false,
       }))
     )
@@ -1784,17 +1763,11 @@
       );
       SESSIONS = SESSIONS.filter((x) => x.id !== s.id);
       toast(
-        t("security.toast.revoked", "已吊销「{name}」的会话").replace(
-          "{name}",
-          s.device,
-        ),
+        t("security.toast.revoked", { name: s.device }, "已吊销「{name}」的会话"),
       );
     } catch (e) {
       toast(
-        t("security.toast.revoke_failed", "吊销失败：{msg}").replace(
-          "{msg}",
-          Anotify.errorFacts(e).copy,
-        ),
+        t("security.toast.revoke_failed", { msg: Anotify.errorFacts(e).copy }, "吊销失败：{msg}"),
         "error",
       );
     } finally {
@@ -1872,10 +1845,7 @@
       return;
     }
     if (recoveryStatus.hasCodes) {
-      hint.textContent = t(
-        "security.recovery.hint",
-        "剩余 {n} 个未使用 · 明文仅在生成时显示一次，请保存到密码管理器",
-      ).replace("{n}", String(recoveryStatus.unusedCount));
+      hint.textContent = t("security.recovery.hint", { n: String(recoveryStatus.unusedCount) }, "剩余 {n} 个未使用 · 明文仅在生成时显示一次，请保存到密码管理器");
     } else {
       hint.textContent = t(
         "security.recovery.hint_none",
@@ -2012,10 +1982,7 @@
     } catch (e) {
       if (e && e.name === "NotAllowedError") return null; // 用户取消
       toast(
-        t("security.recovery.stepup_failed", "身份校验失败：{msg}").replace(
-          "{msg}",
-          (e && e.message) || String(e),
-        ),
+        t("security.recovery.stepup_failed", { msg: (e && e.message) || String(e) }, "身份校验失败：{msg}"),
         "error",
       );
       return null;
@@ -2059,10 +2026,7 @@
         // 「请退出后重新登录」会被折成「生成失败，请重试」反复撞墙（#598⑤ review）。
         if (e.status === 403) {
           toast(
-            t("security.recovery.stepup_failed", "身份校验失败：{msg}").replace(
-              "{msg}",
-              e.message,
-            ),
+            t("security.recovery.stepup_failed", { msg: e.message }, "身份校验失败：{msg}"),
             "error",
           );
           return;
@@ -2370,10 +2334,7 @@
         showPasswordModalError(
           status === 409
             ? e.message
-            : t("security.password.toast.failed", "操作失败：{msg}").replace(
-                "{msg}",
-                Anotify.errorFacts(e).copy,
-              ),
+            : t("security.password.toast.failed", { msg: Anotify.errorFacts(e).copy }, "操作失败：{msg}"),
         );
         return;
       }
@@ -2814,10 +2775,7 @@
       showEnrollState("success");
       const deviceHint =
         document.getElementById("enroll-device-hint").textContent || "—";
-      document.getElementById("enroll-success-desc").textContent = t(
-        "passkeyenroll.panel.success_desc",
-        "「{name}」的 Passkey 已创建，下次可用它直接登录。",
-      ).replace("{name}", deviceHint);
+      document.getElementById("enroll-success-desc").textContent = t("passkeyenroll.panel.success_desc", { name: deviceHint }, "「{name}」的 Passkey 已创建，下次可用它直接登录。");
       return;
     }
 

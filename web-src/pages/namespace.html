@@ -107,9 +107,9 @@
 <script src="/vars-view.js"></script>
 <script>
 (() => {
-  const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('namespace.v4.' + key);
+  const A = Anotify, $ = id => document.getElementById(id), t = (key, vars) => A.t('namespace.v4.' + key, vars);
   // 配置编辑器的公共文案与节点页共用同一批 key（同一套 CAS 语义，不抄第二份译文）。
-  const n = key => A.t('nodes.v4.' + key);
+  const n = (key, vars) => A.t('nodes.v4.' + key, vars);
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
   const msg = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
   const errorText = e => e.status === 409 && e.reason === 'resource_version_conflict' ? n('stale') : n('error') + ': ' + (e.reason || '') + ' ' + (e.message || '');
@@ -376,7 +376,7 @@
     const pending = cfgRev !== '' && appliedRev === '0';
     const state = !cfgRev || !appliedRev ? '' : pending ? t('node_status_pending') : appliedRev === cfgRev ? t('node_status_applied') : t('node_status_applying');
     $('namespace-node-status').textContent = nodeStatusText(row) + (state ? ' · ' + state : '');
-    $('namespace-node-status').title = !cfgRev ? '' : pending ? t('revisions_pending').replace('{config}', cfgRev) : appliedRev ? t('revisions').replace('{config}', cfgRev).replace('{effect}', appliedRev) : '';
+    $('namespace-node-status').title = !cfgRev ? '' : pending ? t('revisions_pending', { config: cfgRev }) : appliedRev ? t('revisions', { config: cfgRev, effect: appliedRev }) : '';
   };
   let effectiveNode = '';
   async function pickNode(name) {

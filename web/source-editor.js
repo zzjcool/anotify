@@ -16,7 +16,7 @@
   "use strict";
   const A = window.Anotify;
   /* 前缀包装器：check-i18n-keys 能据此还原出 sources.v4.<key> / uxaudit.res.sources.<key>。 */
-  const t = (key) => A.t("sources.v4." + key);
+  const t = (key, vars, fallback) => A.t("sources.v4." + key, vars, fallback);
   const xt = (key) => A.t("uxaudit.res.sources." + key);
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -544,7 +544,7 @@ function targetRow(target={
   paramLabel.append(params);
   row.append(label,paramLabel,action("remove_target",()=>row.remove()));
   const kept=[...(target.match ? ["match"] : []),...(target.outcomes ? ["outcomes"] : [])]; /* 这一行还有表单不认识的条件：说出来，否则用户以为「表单里没有 = 没配」 */
-  if(kept.length)row.append(el("p","field-hint",t("kept_target").replace("{keys}",kept.join(" · "))));
+  if(kept.length)row.append(el("p","field-hint",t("kept_target", { keys: kept.join(" · ") })));
   ORIG_TARGETS.set(row,target);
   return row;
 }
@@ -832,7 +832,7 @@ function fillPollForm(cfg){
 function pollLoadFailed(err,notify){
   POLLERR=err||new Error(t("poll_load_blocked"));
   const detail=[POLLERR.reason,POLLERR.message].filter(Boolean).join(": ")||String(POLLERR.status||"");
-  const msg=t("poll_load_failed").replace("{reason}",detail||"?");
+  const msg=t("poll_load_failed", { reason: detail||"?" });
   const box=$("form-result");
   box.replaceChildren(el("p","source-error",msg));
   const retry=el("button","btn btn-ghost btn-sm",t("poll_load_retry"));
@@ -945,7 +945,7 @@ function syncKept(){ /* 表单不认识但会被原样保留的 config 键必须
   const keys=Object.keys(stored).filter(k=>!own.includes(k)&&k!=="hookUrl"&&k!=="secretSet").sort();
   const box=$("f-kept");
   if(!box)return;
-  box.textContent=keys.length ? t("kept_config").replace("{keys}",keys.join(" · ")) : "";
+  box.textContent=keys.length ? t("kept_config", { keys: keys.join(" · ") }) : "";
   box.classList.toggle("hidden",!keys.length);
 }
 function writeSource(){
@@ -1243,7 +1243,7 @@ function watchPing(name,watermark){
       if(envelope.spec.kind==="webhook"&&senderNow()==="github")out.type=checkedTypes()[0]||"pull_request.opened";
       const note=[];
       if(useSample)note.push(t("dry_from_sample"));
-      if(out.type)note.push(t("dry_event_type").replace("{type}",out.type));
+      if(out.type)note.push(t("dry_event_type", { type: out.type }));
       preview($("form-result"),await request("dry-run",out),note.join(" · "));
     }catch(err){
       if(POLLERR)pollLoadFailed(POLLERR,false); // 试运行同样过 pollConfig() 闸门：被拦下也要留住重试入口

@@ -291,12 +291,7 @@
 <script>
   (() => {
     const { api, ready, nsPath, readScope: getScope, model, el: dom, loadErrorNode, copyText,
-      confirmDanger, requestUninstall, undoBar, errorBar, openModal, closeModal, loginHref, t: sharedT } = Anotify;
-    const t = (key, vars = {}) => {
-      let value = window.AnotifyI18n[key] || key;
-      for (const [name, text] of Object.entries(vars)) value = value.replaceAll("{" + name + "}", text);
-      return value;
-    };
+      confirmDanger, requestUninstall, undoBar, errorBar, openModal, closeModal, loginHref, t, t: sharedT } = Anotify;
     const $ = id => document.getElementById(id);
     const el = (tag, cls, text) => dom(tag, { class: cls }, text);
     const params = new URLSearchParams(location.search);
@@ -564,7 +559,7 @@
       row.dataset.version = String(entry.version);
       row.dataset.digest = entry.filesDigest;
       const head = el("div", "pb-row");
-      head.append(el("span", "field-label mono", t("pb.v4.version_n").replace("{n}", String(entry.version))));
+      head.append(el("span", "field-label mono", t("pb.v4.version_n", { n: String(entry.version) })));
       if (entry.current) head.append(el("span", "badge badge-neutral", t("pb.v4.version_current_badge")));
       row.append(head);
       row.append(el("p", "field-hint mono", t("pb.v4.version_digest") + ": " + shortDigest(entry.filesDigest)));
@@ -579,7 +574,7 @@
         if (!Array.isArray(data.versions) || typeof data.currentVersion !== "number") throw new Error(t("pb.v4.version_load_failed"));
         currentVersion = data.currentVersion;
         versionsCache = data.versions;
-        $("pb-current-version").textContent = t("pb.v4.current_version").replace("{n}", String(data.currentVersion));
+        $("pb-current-version").textContent = t("pb.v4.current_version", { n: String(data.currentVersion) });
         $("pb-versions-brief").textContent = t("pb.v4.versions_brief", { n: String(data.versions.length) });
         status.version = currentVersion ? t("pb.v4.status_version", { n: String(currentVersion) }) : "";
         renderStatus();
@@ -587,7 +582,7 @@
         const picker = $("pb-version-select");
         picker.replaceChildren();
         for (const entry of data.versions) {
-          const label = t("pb.v4.version_n").replace("{n}", String(entry.version)) + (entry.current ? " · " + t("pb.v4.version_current_badge") : "");
+          const label = t("pb.v4.version_n", { n: String(entry.version) }) + (entry.current ? " · " + t("pb.v4.version_current_badge") : "");
           picker.append(new Option(label, String(entry.version)));
         }
         if (data.versions.some(entry => entry.current)) picker.value = String(data.currentVersion);
@@ -856,7 +851,7 @@
       const removed = draft[removedPath];
       delete draft[removedPath]; filePicker();
       undoBar({
-        message: sharedT("common.undo.deleted", "已删除「{name}」").replace("{name}", removedPath),
+        message: sharedT("common.undo.deleted", { name: removedPath }, "已删除「{name}」"),
         onUndo: () => { draft[removedPath] = removed; filePicker(removedPath); },
       });
     });
@@ -870,7 +865,7 @@
       if (!target) return;
       const files = input.files ? [...input.files] : [];
       target.textContent = files.length
-        ? t("uxaudit.work.pb_files_n").replace("{n}", String(files.length))
+        ? t("uxaudit.work.pb_files_n", { n: String(files.length) })
         : t("uxaudit.work.pb_no_file");
     }
     $("pb-import-map").addEventListener("change", async event => {
@@ -918,7 +913,7 @@
         $("pb-delete-state").replaceChildren(el("h4", "card-title", t("pb.v4.deleted")), code(response));
         for (const id of ["pb-save-template", "btn-render", "btn-dry-run", "btn-install", "btn-rescan", "pb-install-open"]) $(id).disabled = true;
         undoBar({
-          message: sharedT("common.undo.deleted", "已删除「{name}」").replace("{name}", snapshot.name),
+          message: sharedT("common.undo.deleted", { name: snapshot.name }, "已删除「{name}」"),
           onUndo: async () => {
             try {
               // 重建：POST 创建（清单已经没了，PUT 会 404），路径不带 resourceVersion query。

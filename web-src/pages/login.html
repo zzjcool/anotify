@@ -1550,10 +1550,7 @@
               backendUnavailable(e); // 网络不可达或 5xx
             } else {
               showStatus(
-                t("login.status.login_failed", "登录失败：").replace(
-                  "{msg}",
-                  e.message || e,
-                ),
+                t("login.status.login_failed", { msg: e.message || e }, "登录失败："),
                 "error",
               );
             }
@@ -1632,10 +1629,7 @@
             } else {
               // postJSON 的 message 已经是「服务端 error 或 HTTP <status>」。
               showStatus(
-                t("login.password.err_failed", "密码登录失败：{msg}").replace(
-                  "{msg}",
-                  (e && e.message) || String(e),
-                ),
+                t("login.password.err_failed", { msg: (e && e.message) || String(e) }, "密码登录失败：{msg}"),
                 "error",
               );
             }
@@ -1740,10 +1734,7 @@
             } else if (kind === "rejected") {
               // 后端明确拒绝（用户名已存在 / 校验失败 / RP 不匹配…）：如实显示，不伪造数据
               showStatus(
-                t("login.status.signup_failed", "注册失败：").replace(
-                  "{msg}",
-                  String((e && e.message) || e),
-                ),
+                t("login.status.signup_failed", { msg: String((e && e.message) || e) }, "注册失败："),
                 "error",
               );
             } else if (
@@ -1759,10 +1750,7 @@
               /* 已区分：取消 / 超时 / 无认证器。无提示时不说「请允许」。 */
             } else {
               showStatus(
-                t("login.status.signup_failed", "注册失败：").replace(
-                  "{msg}",
-                  e.message || e,
-                ),
+                t("login.status.signup_failed", { msg: e.message || e }, "注册失败："),
                 "error",
               );
             }
@@ -1899,10 +1887,7 @@
               // 与 Passkey 注册共用同一条失败模板
               // （{msg} = 服务端 error 或 postJSON 抛的 HTTP <status>）。
               showStatus(
-                t("login.status.signup_failed", "注册失败：").replace(
-                  "{msg}",
-                  (e && e.message) || String(e),
-                ),
+                t("login.status.signup_failed", { msg: (e && e.message) || String(e) }, "注册失败："),
                 "error",
               );
             }
@@ -2019,10 +2004,7 @@
               backendUnavailable(e);
             } else {
               showStatus(
-                t(
-                  "login.recovery.err_failed",
-                  "恢复码登录失败：{msg}",
-                ).replace("{msg}", e.message || e),
+                t("login.recovery.err_failed", { msg: e.message || e }, "恢复码登录失败：{msg}"),
                 "error",
               );
             }
