@@ -93,7 +93,7 @@ spec:
 
         repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
         agent=${AGENT_CMD:-pi}
-        agent_args=${AGENT_ARGS:--p --no-extensions --mode json}
+        agent_args=${AGENT_ARGS:--p --mode json}
         prov_ext=${PI_PROVIDER_EXT:-$HOME/.pi/agent/npm/node_modules/pi-any-endpoint}
         [ -d "$prov_ext" ] && agent_args="$agent_args -e $prov_ext"
         verdict="$art_dir/agent-verdict.json"

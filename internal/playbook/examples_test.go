@@ -259,20 +259,25 @@ func TestIssueFixAgentArgsDisableExtensionDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	if got, _ := res.Values["agentArgs"].(string); !strings.Contains(got, "--no-extensions") {
-		t.Fatalf("values.agentArgs 默认值是 %q，没关扩展发现：链上 agent 会继承用户装的全局扩展，"+
-			"一次 newSession 就能把整跳拖成 script_failed（#752 / #597）", got)
+	if got, _ := res.Values["agentArgs"].(string); strings.Contains(got, "--no-extensions") {
+		t.Fatalf("values.agentArgs 默认值是 %q，把扩展发现关掉了：链上 agent 要跑的是机器上那个 pi "+
+			"本身（同一套 provider / 包 / 工具），关掉之后 provider 由扩展提供时连模型都没有，"+
+			"任务一启动就 \"No API key found for the selected model\"（2026-12-09 连挂三单）", got)
 	}
 	for _, c := range res.Capabilities {
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
 		if !strings.Contains(body, "${AGENT_ARGS") {
 			continue
 		}
-		if v := c.Spec.Run.Env["AGENT_ARGS"].Value; !strings.Contains(v, "--no-extensions") {
-			t.Fatalf("%s 的 run.env.AGENT_ARGS 是 %q，没关扩展发现（#752）", c.Metadata.Name, v)
+		if v := c.Spec.Run.Env["AGENT_ARGS"].Value; strings.Contains(v, "--no-extensions") {
+			t.Fatalf("%s 的 run.env.AGENT_ARGS 是 %q，把扩展发现关掉了：provider 由扩展提供时"+
+				"连模型都没有（2026-12-09 连挂三单）；要关就得同时显式 -e 回 provider 扩展", c.Metadata.Name, v)
 		}
-		if !strings.Contains(body, "${AGENT_ARGS:--p --no-extensions --mode json}") {
-			t.Fatalf("%s 的脚本兜底值没关扩展发现：AGENT_ARGS 缺省时 agent 仍会加载全局扩展（#752）", c.Metadata.Name)
+		if !strings.Contains(body, "${AGENT_ARGS:--p --mode json}") {
+			t.Fatalf("%s 的脚本兜底值不是 %q：直接跑脚本的人会拿到与 schema 默认不同的参数（#772）", c.Metadata.Name, "-p --mode json")
+		}
+		if strings.Contains(body, "--no-extensions") && !strings.Contains(body, "prov_ext") {
+			t.Fatalf("%s 允许 --no-extensions 却没有补 -e <provider 扩展>：那条路会没有模型可用", c.Metadata.Name)
 		}
 	}
 }
@@ -362,7 +367,7 @@ func TestIssueFixAgentArgsDefaultStreamsJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	const want = "-p --no-extensions --mode json"
+	const want = "-p --mode json"
 	if got, _ := res.Values["agentArgs"].(string); got != want {
 		t.Fatalf("values.agentArgs 的有效默认值 = %q，期望 %q：schema default 会内插进 "+
 			"run.env.AGENT_ARGS，脚本里的 ${AGENT_ARGS:-…} 兜底永远走不到（#772）", got, want)
