@@ -3337,13 +3337,14 @@
 		const text =
 			detailLines(value).join("\n") || t("common.request_failed", "请求失败");
 		const bar = el("div", {
-			class: "card notice-bar is-error",
+			class:
+				"card notice-bar is-error tx-name flex items-center gap-3 px-4 py-3 text-sm shadow-2xl",
 			role: "alert",
 		});
 		bar.setAttribute("data-error-bar", "");
 		bar.append(
 			el("span", { class: "dot", style: "background: var(--error)" }),
-			el("span", { class: "notice-bar-text", text: text }),
+			el("span", { class: "notice-bar-text flex-1 min-w-0", text: text }),
 		);
 		const close = el("button", {
 			type: "button",
@@ -3352,7 +3353,9 @@
 			text: "×",
 		});
 		close.addEventListener("click", () => bar.remove());
-		const actions = el("span", { class: "notice-bar-actions" });
+		const actions = el("span", {
+			class: "notice-bar-actions flex items-center gap-2",
+		});
 		actions.append(copyButton(text), close);
 		bar.append(actions);
 		host.append(bar);
@@ -5677,16 +5680,17 @@
 			document.body.append(host);
 		}
 		const bar = el("div", {
-			class: "card notice-bar",
+			class:
+				"card notice-bar tx-name flex items-center gap-3 px-4 py-3 text-sm shadow-2xl",
 			role: "status",
 			"data-undo-bar": "",
 		});
 		const text = el("span", {
-			class: "notice-bar-text",
+			class: "notice-bar-text flex-1 min-w-0",
 			text: o.message || "",
 		});
 		const hint = el("span", {
-			class: "notice-bar-hint",
+			class: "notice-bar-hint text-xs",
 			text: o.hint || t("common.undo.hint", "5 秒内可撤销"),
 		});
 		const undo = el("button", {

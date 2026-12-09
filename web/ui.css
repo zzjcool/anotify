@@ -4170,8 +4170,6 @@ html.theme-switching *::after {
 	padding: 12px 16px;
 	max-width: 100%;
 	background: var(--bg-raise);
-	font-size: 13px;
-	line-height: 1.5;
 	pointer-events: none;
 }
 .notice-bar.is-error {
@@ -4179,7 +4177,6 @@ html.theme-switching *::after {
 	border-color: color-mix(in srgb, var(--state-fg) 45%, transparent);
 }
 .notice-bar-text {
-	flex: 1 1 auto;
 	min-width: 0;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
@@ -4188,7 +4185,6 @@ html.theme-switching *::after {
 .notice-bar-hint {
 	flex: none;
 	color: var(--faint);
-	font-size: 12px;
 }
 .notice-bar-actions {
 	display: flex;

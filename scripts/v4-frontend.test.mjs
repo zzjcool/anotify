@@ -8339,7 +8339,7 @@ test('E4a errorBar is persistent/copyable/closable while success toasts still au
   const noticeCss = readFileSync(path.join(ROOT, 'web/ui.css'), 'utf8');
   assert.match(String(bar.className), /notice-bar/, 'the bar itself never eats page clicks');
   assert.match(noticeCss, /\.notice-bar \{[^}]*pointer-events: none/, 'ui.css declares it: the bar itself never eats page clicks');
-  assert.ok(findNode(bar, n => n.className === 'notice-bar-actions'), 'only the action island takes clicks');
+  assert.ok(findNode(bar, n => /\bnotice-bar-actions\b/.test(String(n.className))), 'only the action island takes clicks');
   assert.match(noticeCss, /\.notice-bar-actions \{[^}]*pointer-events: auto/, 'ui.css declares it: only the action island takes clicks');
   assert.ok(findNode(bar, n => n.getAttribute && n.getAttribute('data-copy-details') === ''), 'copy-details button');
   assert.ok(findNode(bar, n => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === '关闭'), 'close button');
@@ -8428,8 +8428,12 @@ test('#1061 toast is a live region and notice bars use component classes instead
   assert.equal(err.getAttribute('role'), 'alert', '错误条仍然是 alert');
   assert.match(String(err.className), /notice-bar/, '错误条的断字/描边/padding 都在 ui.css 的 .notice-bar');
   assert.equal(err.getAttribute('style'), null, '错误条不再自带内联 style');
-  const actions = findNode(err, n => n.className === 'notice-bar-actions');
+  const actions = findNode(err, n => /\bnotice-bar-actions\b/.test(String(n.className)));
   assert.ok(actions, '动作区是 .notice-bar-actions（整条不接收点击，只有按钮可点）');
+  assert.match(String(actions.className), /\bflex\b/, '动作区保留既有 flex 工具类（定位钩子不能只剩新类）');
+  const errText = findNode(err, n => /\bnotice-bar-text\b/.test(String(n.className)));
+  assert.match(String(errText.className), /\bflex-1\b/, '错误条正文仍带 flex-1 min-w-0（vars_ui 按 span.flex-1 定位）');
+  assert.match(String(errText.className), /\bmin-w-0\b/);
   const handle = A.undoBar({ message: '已删除「a」' });
   const host = sandbox.document.body.children.find(n => n.getAttribute && n.getAttribute('id') === 'anotify-undo-host');
   assert.equal(host.className, 'undo-host', '撤销条的容器定位也收进 ui.css');
