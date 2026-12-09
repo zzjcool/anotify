@@ -46,13 +46,10 @@ func newServeTestApp(t *testing.T) (context.Context, context.CancelFunc, *server
 }
 
 // TestServeShutsDownInContractOrder 钉住生产入口的优雅停机（#806）：ctx 取消后 serve 先关
-// HTTP 入口（监听地址不再可连），再 cancel → WaitBackground → db.Close，自身正常返回
+// HTTP 入口（监听地址不再可连），再 cancel → WaitInflight → WaitBackground → db.Close，自身正常返回
 // （http.ErrServerClosed 不算错），且返回后库确实已关、后台等待不会挂住。
-//
-// 夹具口径沿用 internal/server 的生产装配：临时 DB / 不存在的 agent 二进制 / 关 pprof，
-// 周期类字段全部置 0，让后台只剩「靠 ctx 退出」的那几条循环 —— 收尾顺序才是被测面。
-// listener 由测试自己创建，内核先接住连接：那次 /health 请求同时证明 serve 真的在服务，
-// 所以不需要任何「等就绪」的 sleep。sigCtx 就是信号源：取消它等于收到 SIGTERM（与 app ctx 分开，#806 review）。
+// 夹具沿用生产装配（周期类字段全 0，后台只剩靠 ctx 退出的循环），listener 由测试自建：
+// /health 通过即证明 serve 在服务，不需要「等就绪」的 sleep。sigCtx 就是信号源（与 app ctx 分开）。
 func TestServeShutsDownInContractOrder(t *testing.T) {
 	ctx, cancel, app, _ := newServeTestApp(t)
 	sigCtx, sigStop := context.WithCancel(context.Background())
@@ -64,7 +61,7 @@ func TestServeShutsDownInContractOrder(t *testing.T) {
 	addr := ln.Addr().String()
 
 	done := make(chan error, 1)
-	go func() { done <- serve(sigCtx, cancel, app, ln) }()
+	go func() { done <- serve(sigCtx, cancel, app, ln, shutdownTimeout) }()
 
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + addr + "/health")
 	if err != nil {
@@ -111,8 +108,7 @@ func TestServeShutsDownInContractOrder(t *testing.T) {
 	}
 }
 
-// TestServeStopsBackgroundWhenServeFails 覆盖入口自己出错的那条路：ctx 还没取消时 serve
-// 也必须 cancel → WaitBackground → 关库，否则它就在「等一个永远不会结束的后台循环」上挂死。
+// TestServeStopsBackgroundWhenServeFails：入口自己出错时也必须 cancel → WaitBackground → 关库。
 func TestServeStopsBackgroundWhenServeFails(t *testing.T) {
 	ctx, cancel, app, _ := newServeTestApp(t)
 	sigCtx, sigCancel := context.WithCancel(context.Background())
@@ -125,7 +121,7 @@ func TestServeStopsBackgroundWhenServeFails(t *testing.T) {
 	ln.Close() // srv.Serve 立刻拿到 use of closed network connection
 
 	done := make(chan error, 1)
-	go func() { done <- serve(sigCtx, cancel, app, ln) }()
+	go func() { done <- serve(sigCtx, cancel, app, ln, shutdownTimeout) }()
 	select {
 	case err := <-done:
 		if err == nil {
@@ -168,7 +164,7 @@ func TestServeKeepsAppContextAliveUntilShutdown(t *testing.T) {
 	addr := ln.Addr().String()
 
 	done := make(chan error, 1)
-	go func() { done <- serve(sigCtx, cancel, app, ln) }()
+	go func() { done <- serve(sigCtx, cancel, app, ln, shutdownTimeout) }()
 
 	reqDone := make(chan struct{})
 	go func() {
@@ -220,14 +216,11 @@ func TestServeKeepsAppContextAliveUntilShutdown(t *testing.T) {
 	}
 }
 
-// TestShutdownWaitsForHijackedSessions 钉住 #948 的收尾缺口：http.Server.Shutdown 不等被
-// hijack 的节点 WS 连接，而会话的 detach（MarkNodeOffline / MarkInstancesDead）写在那些
-// 连接自己的 handler goroutine 里。serve 必须在下一条之前等它们退完：
-// Shutdown → WaitSessions → cancel → WaitBackground → db.Close。
-//
-// 判据是「库已关之后重开同一文件」：节点行必须已经 offline、槽位必须已经不是 alive。
-// 变异取证：把 WaitSessions 从 serve 拿掉，节点行会停在 online（甚至只剩一半写），
-// 而进程侧看起来一切正常 —— 重启后该节点再也派不出任务。
+// TestShutdownWaitsForHijackedSessions 钉住 #948 的收尾缺口：http.Server.Shutdown 不等被 hijack 的
+// 节点 WS 连接，而会话的 detach（MarkNodeOffline / MarkInstancesDead）写在那些连接自己的 handler
+// goroutine 里，所以 serve 的 WaitSessions 必须先于 db.Close（Shutdown → WaitSessions → cancel →
+// WaitInflight → WaitBackground → db.Close）。判据是「库已关之后重开同一文件」。
+// 变异取证：拿掉 WaitSessions，节点行会停在 online（甚至只剩一半写），而进程侧一切正常。
 func TestShutdownWaitsForHijackedSessions(t *testing.T) {
 	_, cancel, app, dbPath := newServeTestApp(t)
 	sigCtx, sigStop := context.WithCancel(context.Background())
@@ -250,7 +243,7 @@ func TestShutdownWaitsForHijackedSessions(t *testing.T) {
 	addr := ln.Addr().String()
 
 	done := make(chan error, 1)
-	go func() { done <- serve(sigCtx, cancel, app, ln) }()
+	go func() { done <- serve(sigCtx, cancel, app, ln, shutdownTimeout) }()
 
 	dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer dialCancel()
@@ -382,11 +375,11 @@ func (c *shutdownLogCatcher) waitEvent(t *testing.T, event string, timeout time.
 	}
 }
 
+// TestServeWaitsForInflightCompensationBeforeClosingDB 钉住 #976 的第二段：Shutdown 超时后仍在跑的
+// handler 还握着一笔补偿写，serve 必须先等它退完再关库。变异取证：删掉 serve 的 WaitInflight，这里
+// 「serve 先返回」立刻命中 —— 别让补偿写去抢：serve 会先过 WaitSessions + WaitBackground 再关库。
 func TestServeWaitsForInflightCompensationBeforeClosingDB(t *testing.T) {
 	_, cancel, app, dbPath := newServeTestApp(t)
-	prevTimeout := shutdownTimeout
-	shutdownTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { shutdownTimeout = prevTimeout })
 
 	prevLogger := slog.Default()
 	catcher := newShutdownLogCatcher()
@@ -419,7 +412,7 @@ func TestServeWaitsForInflightCompensationBeforeClosingDB(t *testing.T) {
 	}
 	addr := ln.Addr().String()
 	done := make(chan error, 1)
-	go func() { done <- serve(sigCtx, cancel, app, ln) }()
+	go func() { done <- serve(sigCtx, cancel, app, ln, 50*time.Millisecond) }()
 
 	requestDone := make(chan struct{})
 	go func() {
@@ -433,6 +426,11 @@ func TestServeWaitsForInflightCompensationBeforeClosingDB(t *testing.T) {
 	sigStop()
 
 	catcher.waitEvent(t, "server.shutdown.timeout", 5*time.Second)
+	select {
+	case err := <-done:
+		t.Fatalf("serve 在在飞请求退完之前就返回了（%v）：补偿写会被 db.Close() 截断", err)
+	case <-time.After(300 * time.Millisecond):
+	}
 	close(release)
 
 	select {
@@ -468,5 +466,103 @@ func TestServeWaitsForInflightCompensationBeforeClosingDB(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("补偿写没有在 db.Close() 之前落库: n=%d", n)
+	}
+}
+
+// TestServeLogsInflightPendingWithRequestIDs 覆盖 server.shutdown.inflight_pending 的 count 与 request id。
+func TestServeLogsInflightPendingWithRequestIDs(t *testing.T) {
+	_, cancel, app, _ := newServeTestApp(t)
+
+	prevLogger := slog.Default()
+	catcher := newShutdownLogCatcher()
+	slog.SetDefault(slog.New(catcher))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/stuck", func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	})
+	app.Handler = app.WrapHandler(mux)
+
+	sigCtx, sigStop := context.WithCancel(context.Background())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	done := make(chan error, 1)
+	go func() { done <- serve(sigCtx, cancel, app, ln, 50*time.Millisecond) }()
+
+	requestDone := make(chan struct{})
+	go func() {
+		defer close(requestDone)
+		resp, reqErr := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + addr + "/stuck")
+		if reqErr == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-started
+	sigStop()
+
+	event := catcher.waitEvent(t, "server.shutdown.inflight_pending", 15*time.Second)
+	if got, _ := event["count"].(int64); got != 1 {
+		t.Fatalf("inflight_pending.count = %v，want 1（日志：%v）", event["count"], event)
+	}
+	ids, _ := event["request_ids"].([]string)
+	if len(ids) != 1 || ids[0] == "" {
+		t.Fatalf("inflight_pending 必须带非空 request id，得到 %v（日志：%v）", event["request_ids"], event)
+	}
+
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve 返回 %v，want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve 没有返回")
+	}
+	<-requestDone
+}
+
+// TestServeLogsDBInUseWithHeldConnection 覆盖 server.shutdown.db_in_use 的 in_use。
+func TestServeLogsDBInUseWithHeldConnection(t *testing.T) {
+	_, cancel, app, _ := newServeTestApp(t)
+
+	prevLogger := slog.Default()
+	catcher := newShutdownLogCatcher()
+	slog.SetDefault(slog.New(catcher))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	held, err := app.DB.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("借一条连接: %v", err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+
+	sigCtx, sigStop := context.WithCancel(context.Background())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- serve(sigCtx, cancel, app, ln, shutdownTimeout) }()
+
+	sigStop()
+	event := catcher.waitEvent(t, "server.shutdown.db_in_use", 10*time.Second)
+	if got, _ := event["in_use"].(int64); got < 1 {
+		t.Fatalf("db_in_use.in_use = %v，want ≥ 1（日志：%v）", event["in_use"], event)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve 返回 %v，want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve 没有返回：关库被借出的连接挂住了")
 	}
 }

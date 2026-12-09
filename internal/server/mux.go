@@ -55,9 +55,9 @@ type App struct {
 
 // WaitBackground 阻塞到 NewApp 启动的所有后台循环返回（前提：先取消传给 NewApp 的 ctx）。
 //
-// 生产入口 cmd/server 的收尾顺序是 http.Server.Shutdown → WaitSessions → cancel → WaitBackground
-// → db.Close；任何要「关库」的调用方都得走同一顺序，否则后台写者撞 sql: database is closed
-// （#259 / #340）。
+// 生产入口 cmd/server 的收尾顺序是 http.Server.Shutdown → WaitSessions → cancel → WaitInflight
+// → WaitBackground → db.Close；任何要「关库」的调用方都得走同一顺序，否则后台写者会撞上
+// sql: database is closed（#259 / #340）。
 func (a *App) WaitBackground() {
 	if a == nil {
 		return
@@ -661,7 +661,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	app.Spool = spool
 	app.ArtifactGC = artifactGC
 	// 生产请求链的唯一装配点在 security.go 的 wrapHandler：安全头 → gzip → accessLog
-	// → 跨站校验（CSRF）→ mux。上面那段「gzip 必须在 accessLog 外侧」的约束在那里
+	// → trackInflight → 跨站校验（CSRF）→ mux。上面那段「gzip 必须在 accessLog 外侧」的约束在那里
 	// 仍然成立，安全头在最外层（否则 404/429/下载拿不到头）。#615
 	app.Handler = app.WrapHandler(mux)
 	return app
