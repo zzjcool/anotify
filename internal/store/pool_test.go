@@ -17,6 +17,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -348,23 +349,36 @@ func TestPoolConcurrentWritesNoLockErrors(t *testing.T) {
 // TestPoolOpenConnsEnvReadByMaxConnsFromEnv 只钉住解析函数本身（不建库）：
 // 空/非法/0/负数回落默认，正整数原样。
 func TestMaxConnsFromEnv(t *testing.T) {
+	t.Run("未设置（env 里没有该键）", func(t *testing.T) {
+		t.Setenv(maxConnsEnv, "placeholder")
+		if err := os.Unsetenv(maxConnsEnv); err != nil {
+			t.Fatalf("os.Unsetenv(%s): %v", maxConnsEnv, err)
+		}
+		if got := maxConnsFromEnv(); got != defaultMaxOpenConns {
+			t.Fatalf("%s 未设置 → %d, want %d", maxConnsEnv, got, defaultMaxOpenConns)
+		}
+	})
+
 	cases := []struct {
+		name string
 		env  string
 		want int
 	}{
-		{"", defaultMaxOpenConns},
-		{"1", 1},
-		{"32", 32},
-		{"0", defaultMaxOpenConns},
-		{"-1", defaultMaxOpenConns},
-		{"8 ", defaultMaxOpenConns}, // 带空格不是合法整数：宁可回落默认，也不要静默变成「无上限」
-		{"x", defaultMaxOpenConns},
+		{"空串回落默认", "", defaultMaxOpenConns},
+		{"正整数原样使用", "1", 1},
+		{"正整数 32 原样使用", "32", 32},
+		{"显式 0 回落默认", "0", defaultMaxOpenConns},
+		{"负数回落默认", "-1", defaultMaxOpenConns},
+		{"带空格不是合法整数，宁可回落默认", "8 ", defaultMaxOpenConns},
+		{"非数字回落默认", "x", defaultMaxOpenConns},
 	}
 	for _, c := range cases {
-		t.Setenv(maxConnsEnv, c.env)
-		if got := maxConnsFromEnv(); got != c.want {
-			t.Errorf("maxConnsFromEnv() with %q = %d, want %d", c.env, got, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(maxConnsEnv, c.env)
+			if got := maxConnsFromEnv(); got != c.want {
+				t.Errorf("maxConnsFromEnv() with %q = %d, want %d", c.env, got, c.want)
+			}
+		})
 	}
 	// 兜底：确保 defaultMaxOpenConns 不会被误改成 0（database/sql 里 0 = 不限制）。
 	if defaultMaxOpenConns < 1 {
