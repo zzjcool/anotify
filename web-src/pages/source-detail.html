@@ -22,6 +22,8 @@
 .sd-sec:not(:first-child){border-top:1px solid var(--line);padding-top:12px}
 .sd-sec-title{font-size:12.5px;font-weight:600;letter-spacing:.01em;color:var(--text)}
 .sd-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.sd-warn{display:grid;gap:6px;padding:8px 10px;border:1px solid color-mix(in srgb, var(--warn) 42%, transparent);border-radius:var(--r-sm);background:var(--warn-soft);color:var(--pill-warn-fg);min-width:0}
+.sd-warn-row{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 /* 事实网格：label/value 严格成对，窄屏自动落成一列 */
 .sd-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px 18px;margin:0}
 .sd-pair{display:grid;gap:2px;min-width:0}
@@ -129,7 +131,7 @@ const A = window.Anotify;
 A.expectGraphics(); // 解析期声明本页会画图：取库只准走 A.graphLib()（它等 defer 图库执行完，直接探库全局会误判）
 const t = (k, d) => A.t(k, d);
 const {
-  el, nsApi, api, apiList, nsPath, model, itemsOf, loadErrorNode, copyText, sourceKindLabel, readScope, saveScope, ready,
+  el, nsApi, api, apiList, nsPath, model, itemsOf, loadErrorNode, copyText, sourceKindLabel, readScope, saveScope, ready, warningsOf,
 } = A;
 const $ = (id) => document.getElementById(id);
 
@@ -333,6 +335,21 @@ function healthTone(health) {
   if (health === "ok") return "badge-success";
   if (health === "disabled" || !health) return "badge-neutral";
   return "badge-warn";
+}
+function warningList(warnings) {
+  const box = el("div", { class: "sd-warn" });
+  for (const item of warnings) {
+    const row = el("div", { class: "sd-warn-row" });
+    row.append(rawText(item == null ? "" : item));
+    box.append(row);
+  }
+  return box;
+}
+function warningsSection(warnings) {
+  const sec = section(t("source_detail.warnings", "读路径告警"), "warnings");
+  sec.append(txt("p", "field-hint", t("source_detail.warnings_hint", "库里这份 config 过不了写入期校验：回显的值仍是库里的原值，运行期按宽松解释。")));
+  sec.append(warningList(warnings));
+  return sec;
 }
 function secretRefName(res) { // 凭据引用只显示名字与引用者（值只写不读）；名字取自原始资源 —— model 的 config 白名单剪掉了 secretRef
   const cfg = isObj(res) && isObj(res.spec) ? res.spec.config : null;
@@ -686,7 +703,7 @@ function schemaTable(schema) {
 }
 
 /* ======================= 原始 YAML（懒加载 /yaml） ======================= */
-function yamlBlock(name) {
+function yamlBlock(name, warnings) {
   const box = el("details", { class: "src-raw" });
   box.setAttribute("id", "src-detail-yaml");
   if (YAML.open) box.open = true;
@@ -700,6 +717,7 @@ function yamlBlock(name) {
 
   const paint = () => {
     holder.replaceChildren();
+    if (warnings.length) holder.append(warningList(warnings));
     if (YAML.status === "ok") {
       /* 标签已在 summary 上：「原始 YAML」只出现一次。 */
       holder.append(codeBlock(null, YAML.text));
@@ -819,6 +837,7 @@ async function drawGraph(name, res, host) {
 /* ============================ 详情渲染 ============================ */
 function render(res) {
   const m = model.source(res);
+  const warnings = warningsOf(res);
   /* 本页所有链接（返回列表 / 编辑 / 链路）都用这条资源自己的 ns。 */
   CUR_RES = m;
   RAW_RES = res;
@@ -866,6 +885,7 @@ function render(res) {
   );
   basic.append(kv);
   body.append(basic);
+  if (warnings.length) body.append(warningsSection(warnings));
 
   /* ---------- 定义与字段：config（脱敏后）+ payloadSchema ---------- */
   const cfgSec = section(t("source_detail.definition", "定义与字段"), "config");
@@ -877,6 +897,11 @@ function render(res) {
     pair(t("sources.v4.payload", "静态载荷"), cfg.payload ? JSON.stringify(cfg.payload) : "—", { muted: !cfg.payload }),
     pair(t("sources.v4.sample", "提示样例"), cfg.sample ? JSON.stringify(cfg.sample) : "—", { muted: !cfg.sample }),
   );
+  if (m.kind === "webhook") {
+    cfgKv.append(
+      pair(t("source_detail.max_body_bytes", "投递体上限"), cfg.maxBodyBytes == null ? null : cfg.maxBodyBytes + " B", { muted: cfg.maxBodyBytes == null }),
+    );
+  }
   cfgSec.append(cfgKv);
   if (m.kind === "webhook") {
     cfgSec.append(codeBlock(t("source_detail.hook_url", "Hook URL"), absoluteUrl(cfg.hookUrl) || "—"));
@@ -941,7 +966,7 @@ function render(res) {
   YAML.open = false;
   YAML.text = null;
   YAML.err = null;
-  body.append(yamlBlock(m.name));
+  body.append(yamlBlock(m.name, warnings));
 
   void loadRecent(m.name);
 }
