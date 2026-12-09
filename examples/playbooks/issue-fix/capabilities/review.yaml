@@ -77,13 +77,24 @@ spec:
 
         要求：
         1. 先 gh pr diff 读全部改动，再读被改函数周围的代码与既有测试；不要只看 diff 表面。
-        2. **真的跑**相关测试（不要只看 CI 状态）：改了什么就跑到什么；失败就贴真实输出。
-        3. 重点看四类问题：正确性/回归（边界、错误处理、状态机）、测试是否真的覆盖了这次改动、
-           有没有改无关文件、有没有把调试代码或临时开关留下。
+        2. **验证范围**：只跑改动直接相关的包级测试（go test ./<改动的包>）与 make fe。
+           **不要跑** make ci / make pr-ready / run_all.sh / 任何 e2e 或 playwright 套件——
+           那是 CI 的活，各 20–40 分钟；实测有跳把 90 分钟预算烧在这上面被砍（#880）。
+           要看全量结果就 gh pr checks 读 CI 结论，不要自己重跑。
+        3. 按下面 6 项**逐项**给结论，每项写「过 / 不过 + 具体位置与现象」；
+           **一次列全，不许分批提**——你只会有这一轮提意见的机会，后面每一轮都是白烧 20 分钟：
+           (a) 正确性/回归：边界、错误处理、状态机、并发；
+           (b) 测试是否真的覆盖了这次改动（不是「有测试」而是「测到了改的那条路径」）；
+           (c) 有没有改无关文件；
+           (d) 有没有把调试代码或临时开关留下；
+           (e) 注释纪律：新增解释性注释要自己付账（同一目录删等量），棘轮红了只许删不许改基线；
+           (f) 契约一致：api/ 五份 OpenAPI、internal/store/schema.sql、internal/protocol/doc.go。
         4. 不许自己动手改代码、不许合并 PR。
         4.5 CI 红时先分清是哪一类：注释棘轮超基线 = 作者加了没付账的注释（让他删，不是调基线）；
            红在「不是本 PR 改的模块」= 分支落后于 main，先让他 git merge origin/main；
            只有确实是本次改动引起的红才算阻塞项。
+        4.6 **第 2 轮起只做核对**：只判断上一轮 findings 是否逐条修好，
+           **不许提新问题**（新发现的问题写进 findings 但标 [非阻塞]，不作为不通过理由）。
 
         裁决**只**写成 JSON 文件：$art_dir/agent-verdict.json
         格式（严格）：
@@ -144,15 +155,17 @@ spec:
         cd "$wt"
 
         set +e
-        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
+        log_cap=$((4*1024*1024))
+        full_log="${TMPDIR:-/tmp}/anotify-agent-full-$$.$issue.log"
+        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$full_log" > /dev/null
         set -e
         agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
         echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
-        log_cap=$((4*1024*1024))
-        if [ "$(wc -c < "$log_file")" -gt "$log_cap" ]; then
-          tail -c "$log_cap" "$log_file" > "$log_file.tmp" && mv "$log_file.tmp" "$log_file"
-          printf '\n[agent.log 超过 4MiB 已截断，只保留尾部；完整 stdout 见任务日志]\n' >> "$log_file"
+        head -c "$log_cap" "$full_log" > "$log_file"
+        if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
+          printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
         fi
+        rm -f "$full_log"
 
         if [ ! -f "$verdict" ]; then
           echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2

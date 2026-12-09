@@ -187,8 +187,10 @@ spec:
         1. 你已经在分支 ${branch:-当前分支} 的独立 worktree 里。在这个分支上追加提交，
            不要另开分支、不要重开 PR、不要 reset。
         2. 逐条处理意见；不认同的要在裁决里写清理由（不许静默跳过）。
-        3. 改完真跑相关测试，把输出留在日志里。**不要跑 make pr-ready / make ci**（各 20–40 分钟，CI 会做；
-           实测有一跳把 90 分钟预算烧在 pr-ready 上被砍，见 issue 880）。
+        3. 改完真跑相关测试，把输出留在日志里：**只跑改动直接相关的包级测试**
+           （go test ./<改动的包>、make fe）。
+           **不要跑** make pr-ready / make ci / run_all.sh / 任何 e2e 或 playwright 套件
+           （各 20–40 分钟，CI 会做；实测有一跳把 90 分钟预算烧在 pr-ready 上被砍，见 issue 880）。
            **收工前必须把最新 main 合进来**：git fetch origin $BASE_BRANCH &&
            git merge origin/$BASE_BRANCH（冲突在本分支当场解，不许 force push）。这条也是门禁第一条。
         3.5 **不写解释性注释**：只留导出符号的 doc 注释与带锚点的「为什么」。加了 N 行实现注释就在同一目录删 N 行
@@ -267,15 +269,17 @@ spec:
         base_sha=$(git rev-parse HEAD)
 
         set +e
-        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
+        log_cap=$((4*1024*1024))
+        full_log="${TMPDIR:-/tmp}/anotify-agent-full-$$.$issue.log"
+        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$full_log" > /dev/null
         set -e
         agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
         echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
-        log_cap=$((4*1024*1024))
-        if [ "$(wc -c < "$log_file")" -gt "$log_cap" ]; then
-          tail -c "$log_cap" "$log_file" > "$log_file.tmp" && mv "$log_file.tmp" "$log_file"
-          printf '\n[agent.log 超过 4MiB 已截断，只保留尾部；完整 stdout 见任务日志]\n' >> "$log_file"
+        head -c "$log_cap" "$full_log" > "$log_file"
+        if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
+          printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
         fi
+        rm -f "$full_log"
 
         if [ ! -f "$verdict" ]; then
           echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
