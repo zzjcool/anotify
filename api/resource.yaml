@@ -1309,15 +1309,19 @@ paths:
         （与导出 / 卸载同一口径）。只读：不写库、不产生回执。
 
         传 `include=uninstalled` 时已卸载的实例仍可读（#553）：`200`，`objects` 如实为空
-        （对象已删；同名对象被别的实例重装也不进这份视图），并多三个键 —— `uninstalledAt`（卸载时刻）、
-        `objectsGone: true`（告诉调用方「不是没装过」）、`pinned`（安装时的对象快照，与
-        `…/yaml?as=installed` 同口径；老回执没有快照时该键不出现）。生效中的实例带不带这个参数
+        （对象已删；同名对象被别的实例重装也不进这份视图），并多两个键 —— `uninstalledAt`（卸载时刻）、
+        `objectsGone: true`（告诉调用方「不是没装过」）。生效中的实例带不带这个参数
         响应完全相同。
+
+        `pinned`（安装时的对象快照，与 `…/yaml?as=installed` 同口径）**与是否已卸载无关**，
+        生效中与已卸载都给（#1071）：它说的是「这次安装钉住了哪些版本」，对象还在不在由
+        `objectsGone` 回答。老回执没有快照时该键不出现。卸载可撤销（#1060 的 5 秒撤销条 =
+        `POST …/restore`）唯一依赖它：`pinned` 为空时前端不出撤销条，只走确认框。
       parameters:
         - name: include
           in: query
           required: false
-          description: "传 `uninstalled` 时已卸载的实例也返回 200（多 uninstalledAt / objectsGone / pinned）；缺省已卸载仍 404。其它值 → 400 value_invalid"
+          description: "传 `uninstalled` 时已卸载的实例也返回 200（多 uninstalledAt / objectsGone）；缺省已卸载仍 404。其它值 → 400 value_invalid"
           schema: {type: string, enum: [uninstalled]}
       responses:
         '200':
@@ -4586,9 +4590,11 @@ components:
         pinned:
           type: array
           description: |
-            已卸载视图（#553）：安装时的对象快照，与 `…/yaml?as=installed` 同口径
+            安装时的对象快照（#551 / #1071），与 `…/yaml?as=installed` 同口径
             （同一 `(kind,name)` 取最后一条回执；能力按 name 升序在前、源按 name 升序在后）。
-            老回执没有记录快照时该键不出现。
+            **生效中与已卸载都给**：它描述「这次安装钉住了哪些版本」，与对象是否已被卸载删除无关
+            （那是 `objectsGone`）。老回执没有记录快照时该键不出现 —— 此时按快照复原会
+            `409 no_snapshot`，前端因此只给卸载确认框、不给可撤销的卸载。
           items: {$ref: '#/components/schemas/PlaybookPinnedRef'}
         restores:
           type: array
