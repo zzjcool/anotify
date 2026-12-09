@@ -197,10 +197,10 @@ func TestIssueFixCapabilitiesLockTheRepo(t *testing.T) {
 		match func(string) bool
 		mode  artifact.LockMode
 	}{
-		{"triage", func(n string) bool { return strings.HasSuffix(n, "-triage") }, artifact.LockShared},
+		{"triage", func(n string) bool { return n == "anotify-triage" }, artifact.LockShared},
 		{"implement-*", func(n string) bool { return strings.Contains(n, "-implement-") }, artifact.LockExclusive},
-		{"review", func(n string) bool { return strings.HasSuffix(n, "-review") }, artifact.LockShared},
-		{"fix", func(n string) bool { return strings.HasSuffix(n, "-fix") }, artifact.LockExclusive},
+		{"review", func(n string) bool { return n == "anotify-review" }, artifact.LockShared},
+		{"fix", func(n string) bool { return n == "anotify-fix" }, artifact.LockExclusive},
 	}
 	vars := map[string]string{"REPO_DIR": "/srv/repo"}
 	matched := make([]int, len(wantMode))
@@ -320,7 +320,7 @@ func TestRecordPinsReviewMarkerOnPullRequest(t *testing.T) {
 	}
 	var script string
 	for _, c := range res.Capabilities {
-		if strings.HasSuffix(c.Metadata.Name, "-record") {
+		if c.Metadata.Name == "anotify-record" {
 			script = c.Spec.Run.Files[c.Spec.Run.Entrypoint]
 		}
 	}
@@ -466,9 +466,9 @@ func TestIssueFixResumePreCheckReachesRecord(t *testing.T) {
 	var review, record *artifact.Artifact
 	for _, c := range res.Capabilities {
 		switch {
-		case strings.HasSuffix(c.Metadata.Name, "-review"):
+		case c.Metadata.Name == "anotify-review":
 			review = c
-		case strings.HasSuffix(c.Metadata.Name, "-record"):
+		case c.Metadata.Name == "anotify-record":
 			record = c
 		}
 	}
@@ -515,7 +515,7 @@ func TestIssueFixResumePreCheckReachesRecord(t *testing.T) {
 func TestIssueFixFixJudgesRemoteAheadOfCheckout(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	for _, c := range res.Capabilities {
-		if !strings.HasSuffix(c.Metadata.Name, "-fix") {
+		if c.Metadata.Name != "anotify-fix" {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
@@ -611,6 +611,9 @@ func TestIssueFixFetchesWithRetry(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	n := 0
 	for _, c := range res.Capabilities {
+		if strings.Contains(c.Metadata.Name, "-nightly-") || strings.Contains(c.Metadata.Name, "-release-") {
+			continue
+		}
 		if c.Metadata.Name == "anotify-record" {
 			continue
 		}
@@ -638,6 +641,9 @@ func TestIssueFixLockIsPerIssue(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	n := 0
 	for _, c := range res.Capabilities {
+		if strings.Contains(c.Metadata.Name, "-nightly-") || strings.Contains(c.Metadata.Name, "-release-") {
+			continue
+		}
 		for _, l := range c.Spec.Concurrency.Locks {
 			if l.Name == "repo:$(vars.REPO_DIR)" {
 				t.Fatalf("%s 的锁是整仓库一把：跨 issue 并行被卡死", c.Metadata.Name)
@@ -659,7 +665,10 @@ func TestIssueFixEveryRepoHopAllowsTwoPerNode(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	n := 0
 	for _, c := range res.Capabilities {
-		if c.Metadata.Name == "anotify-record" {
+		if strings.Contains(c.Metadata.Name, "-nightly-") || strings.Contains(c.Metadata.Name, "-release-") {
+			continue
+		}
+		if strings.HasSuffix(c.Metadata.Name, "-record") {
 			continue
 		}
 		if c.Spec.Concurrency.MaxPerNode == nil || *c.Spec.Concurrency.MaxPerNode < 2 {
@@ -679,7 +688,7 @@ func TestIssueFixFixTimeoutMatchesImplement(t *testing.T) {
 	var fix, impl int
 	for _, c := range res.Capabilities {
 		switch {
-		case strings.HasSuffix(c.Metadata.Name, "-fix"):
+		case c.Metadata.Name == "anotify-fix":
 			fix = c.Spec.Lifecycle.TimeoutSec
 		case strings.Contains(c.Metadata.Name, "-implement-"):
 			if impl == 0 || c.Spec.Lifecycle.TimeoutSec < impl {
@@ -700,7 +709,7 @@ func TestIssueFixFixTimeoutMatchesImplement(t *testing.T) {
 func TestIssueFixFixStopsAfterPush(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	for _, c := range res.Capabilities {
-		if !strings.HasSuffix(c.Metadata.Name, "-fix") {
+		if c.Metadata.Name != "anotify-fix" {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
@@ -718,7 +727,7 @@ func TestIssueFixRemoteBranchCheckDistinguishesQueryFailure(t *testing.T) {
 	checked := 0
 	for _, c := range res.Capabilities {
 		name := c.Metadata.Name
-		if !strings.HasSuffix(name, "-fix") && !strings.Contains(name, "-implement-") {
+		if name != "anotify-fix" && !strings.Contains(name, "-implement-") {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
@@ -747,7 +756,7 @@ func TestIssueFixPromptsMergeMainAndForbidExplanatoryComments(t *testing.T) {
 	checked := 0
 	for _, c := range res.Capabilities {
 		name := c.Metadata.Name
-		if !strings.HasSuffix(name, "-fix") && !strings.Contains(name, "-implement-") {
+		if name != "anotify-fix" && !strings.Contains(name, "-implement-") {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
@@ -768,7 +777,7 @@ func TestIssueFixPromptsMergeMainAndForbidExplanatoryComments(t *testing.T) {
 func TestIssueFixReadsIssueCommentsWithRetry(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	for _, c := range res.Capabilities {
-		if !strings.HasSuffix(c.Metadata.Name, "-fix") {
+		if c.Metadata.Name != "anotify-fix" {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
@@ -786,9 +795,9 @@ func TestIssueFixTriageFailureReachesRecord(t *testing.T) {
 	var triage, record *artifact.Artifact
 	for _, c := range res.Capabilities {
 		switch {
-		case strings.HasSuffix(c.Metadata.Name, "-triage"):
+		case c.Metadata.Name == "anotify-triage":
 			triage = c
-		case strings.HasSuffix(c.Metadata.Name, "-record"):
+		case c.Metadata.Name == "anotify-record":
 			record = c
 		}
 	}
@@ -883,7 +892,7 @@ func TestIssueFixTriageFailureReachesRecord(t *testing.T) {
 func TestIssueFixReviewPreCheckRetriesGh(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	for _, c := range res.Capabilities {
-		if !strings.HasSuffix(c.Metadata.Name, "-review") {
+		if c.Metadata.Name != "anotify-review" {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]

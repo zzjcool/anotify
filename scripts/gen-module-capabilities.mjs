@@ -53,7 +53,20 @@ for (const f of existsSync(capsDir) ? readdirSync(capsDir) : []) {
   }
 }
 
-const handwritten = ["triage", "review", "fix", "record"].map((n) => `capabilities/${n}.yaml`);
+const handwritten = [
+	"triage",
+	"review",
+	"fix",
+	"record",
+	"nightly-check",
+	"nightly-fix",
+	"nightly-review",
+	"nightly-record",
+	"release-prepare",
+	"release-fix",
+	"release-review",
+	"release-record",
+].map((n) => `capabilities/${n}.yaml`);
 const names = [...handwritten, ...cfg.modules.map((m) => `capabilities/${nameOf(m)}`).sort()];
 const targets = [
   "    - '{{values.project}}-record'",
