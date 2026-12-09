@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -286,22 +287,37 @@ func TestHookRateLimitDisabled(t *testing.T) {
 // TestHookRateEnvParsing 环境变量解析语义（契约 §2.2）：
 // 空 / 0 / 非法 → 默认；负数 / off → 关闭（<0）；正数 → 原值。
 func TestHookRateEnvParsing(t *testing.T) {
+	const key = "ANOTIFY_HOOK_RATE_PER_MIN"
+
+	t.Run("未设置（env 里没有该键）", func(t *testing.T) {
+		t.Setenv(key, "placeholder")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatalf("os.Unsetenv(%s): %v", key, err)
+		}
+		if got := FromEnv().HookRatePerMin; got != defaultHookRatePerMin {
+			t.Fatalf("%s 未设置 → %d, want %d", key, got, defaultHookRatePerMin)
+		}
+	})
+
 	cases := []struct {
+		name string
 		raw  string
 		want int
 	}{
-		{"", defaultHookRatePerMin},
-		{"0", defaultHookRatePerMin},
-		{"abc", defaultHookRatePerMin},
-		{"-5", -5},
-		{"off", -1},
-		{"90", 90},
+		{"空串回落默认", "", defaultHookRatePerMin},
+		{"显式 0 回落默认", "0", defaultHookRatePerMin},
+		{"非法值回落默认", "abc", defaultHookRatePerMin},
+		{"负数关闭该维度", "-5", -5},
+		{"off 关闭该维度", "off", -1},
+		{"正数原样使用", "90", 90},
 	}
 	for _, c := range cases {
-		t.Setenv("ANOTIFY_HOOK_RATE_PER_MIN", c.raw)
-		if got := FromEnv().HookRatePerMin; got != c.want {
-			t.Errorf("ANOTIFY_HOOK_RATE_PER_MIN=%q → %d, want %d", c.raw, got, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(key, c.raw)
+			if got := FromEnv().HookRatePerMin; got != c.want {
+				t.Errorf("%s=%q → %d, want %d", key, c.raw, got, c.want)
+			}
+		})
 	}
 
 	// 结构体零值（不经 FromEnv 构造）也必须等于默认，不能等于“关闭”。
