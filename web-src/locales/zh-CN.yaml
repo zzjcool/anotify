@@ -12,6 +12,7 @@ common:
   server_error: '服务端错误 HTTP {code}'
   request_rejected: '请求被拒绝 HTTP {code}'
   request_failed: '请求失败'
+  truncated: 仅显示前 {n} 条，完整数量更大
   save_failed_fields: '保存失败：{n} 处需要修改'
   preview_failed_fields: '试运行失败：{n} 处需要修改'
   save_failed_raw: 'JSON 原文'
@@ -320,7 +321,9 @@ index:
     subtitle_of: '最近一条：{src} · {type}'
     open: 查看完整链路 →
     empty: 还没有事件。接上源之后，这里会画出最新一条事件的链路。
-    pruned: 这条事件没有派发任何任务（在第一步就被剪枝）。点右上角看完整链路的原因。
+    empty_title: 还没有链路
+    pruned: 它在第一步就被剪枝了，所以没有任务可以画。打开完整链路可以看到原因。
+    pruned_title: 这条事件没有派发任务
     nolib: 链路渲染脚本没能加载，点右上角看完整链路。
     failed: 这条链路画不出来，点右上角看完整链路。
   events:
@@ -330,7 +333,8 @@ index:
     refresh: '刷新'
     count: '最近 {n} 条'
     loading: 正在加载事件…
-    empty: '还没有事件。接上 webhook 或定时源后，这里会显示事件流。'
+    empty: '接上 webhook 或定时源后，事件会实时出现在这里。'
+    empty_title: 还没有事件
 scope:
   switcher_label: "切换命名空间"
   section_ns: "命名空间"
@@ -667,7 +671,7 @@ keys:
   unnamed: 未命名
   unnamed_key: 未命名 Key
   summary: '{total} 个 Key · {active} 启用'
-  empty: 还没有 Key。点右上角「+ 新建 Key」创建一个，让 Agent 开始上报。
+  empty: 新建一个 Key，让 Agent 开始上报。
   created_at: 创建于 {date}
   status:
     enabled: 启用
@@ -1250,6 +1254,8 @@ events:
     status_unsupported: "事件流按事件列出，不按任务状态筛选 —— 这次打开带的 status 参数不生效；失败的任务在各条链路的详情里标红。"
     details: "派发 / 剪枝 / 载荷明细"
     empty: "此命名空间与筛选条件下没有事件。"
+    empty_title: 此范围没有事件
+    empty_hint: Agent 或脚本按接入文档上报后，事件会实时出现在这里。
     count: "已显示 {n} 条唯一事件"
 
 caps:
@@ -2133,7 +2139,7 @@ sources:
   subtitle: 源是事件的入口：定时器到点、webhook 被调用、或者你手动点一下。它自己产生事件，再把事件派给你选好的能力。
   new: 新建源
   refresh: 刷新
-  empty: 还没有源。点右上角「新建源」开始。
+  empty: 新建一个源，把外部世界的变化接进来。
   explain:
     title: 源与能力的分工：
     body: '能力回答「能干什么」，由节点声明、中枢派任务给它；源回答「什么时候开始干」，有配置、自己产生事件、自己不干活。所以源不需要建下游——你在这里选的能力就是它的目标。'
@@ -2918,6 +2924,7 @@ namespaces:
     refresh: "刷新"
     loading: "正在读取…"
     empty: "还没有命名空间。"
+    empty_hint: 新建一个命名空间，能力、源、事件与任务都会按它隔离。
     col_capabilities: "能力"
     col_nodes: "节点"
     col_sources: "源"
@@ -2991,6 +2998,7 @@ release:
   release_word: 安装
   params_full: 参数摘要
   copy_digest: 复制完整摘要
+  copy_install_id: 复制安装 ID
   installed_at: 最近安装
   objects: 装出的对象
   objects_hint: '名字与版本取自当前生效的对象；这里只列这一份安装自己装出来的。'
@@ -3059,7 +3067,9 @@ orphans:
   loading: 正在读取…
   footnote: 只读视图：这里不执行任何修复动作，按「怎么修」的入口去对应页面处理。
   count: 窗口内卡住 {n} 条
-  empty: 窗口内没有卡住的任务。
+  empty_title: 窗口内没有卡住的任务
+  truncated: 仅显示前 {n} 条，缩小时间窗可看全
+  copy_id: 复制任务 ID
   empty_hint: 任务卡在待执行时，这里会给出节点级的精确原因。
   idle_label: 已等待
   idle_min: "{n} 分钟前"

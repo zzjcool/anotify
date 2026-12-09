@@ -577,11 +577,26 @@
         </span>
       </template>
       <div id="caps-empty" class="empty hidden">
-        <p id="caps-empty-title" class="card-title">{{t "caps.empty_title"}}</p>
-        <p id="caps-empty-text">{{t "caps.empty"}}</p>
-        <button type="button" id="caps-empty-new" class="btn btn-sm">
-          + {{t "caps.new"}}
-        </button>
+        <span class="empty-icon" aria-hidden="true">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <path d="M12 8v8M8 12h8" />
+          </svg>
+        </span>
+        <p id="caps-empty-title" class="empty-title">{{t "caps.empty_title"}}</p>
+        <p id="caps-empty-text" class="empty-desc">{{t "caps.empty"}}</p>
+        <div class="empty-actions">
+          <button type="button" id="caps-empty-new" class="btn">
+            + {{t "caps.new"}}
+          </button>
+        </div>
       </div>
     </section>
   </div>
