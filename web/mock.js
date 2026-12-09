@@ -1954,12 +1954,22 @@
 		};
 	}
 
+	function sourceWarnings(row) {
+		const limit = row.config ? row.config.maxBodyBytes : undefined;
+		if (row.kind !== "webhook" || limit === undefined) return [];
+		if (Number.isInteger(limit) && limit >= 1024 && limit <= 4 * 1024 * 1024) return [];
+		return [
+			"config 未通过写入期校验（写侧 400）：config.maxBodyBytes 必须在 1024..4194304 之间（缺省 4194304）；运行期已按缺省回落：maxBodyBytes 生效 4194304",
+		];
+	}
+
 	function sourceResource(row) {
 		const c = row.config || {};
 		const cfg = {};
 		if (row.kind === "webhook") {
 			cfg.hookUrl = sourceHookUrl(row);
 			cfg.secretSet = !!(c.secret && String(c.secret).length);
+			if (c.maxBodyBytes !== undefined) cfg.maxBodyBytes = c.maxBodyBytes;
 		}
 		if (row.kind === "cron") {
 			cfg.expr = c.expr || "";
@@ -1970,6 +1980,7 @@
 		if (c.payload != null) cfg.payload = clone(c.payload);
 		if (c.envelope != null) cfg.envelope = clone(c.envelope);
 		if (c.signature != null) cfg.signature = clone(c.signature);
+		const warnings = sourceWarnings(row);
 		return {
 			apiVersion: API_VERSION,
 			kind: "Source",
@@ -1988,6 +1999,7 @@
 				targets: clone(row.targets || []),
 			},
 			status: deriveSourceStatus(row),
+			...(warnings.length ? { warnings } : {}),
 		};
 	}
 

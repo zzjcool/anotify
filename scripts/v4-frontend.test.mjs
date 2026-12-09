@@ -6800,6 +6800,34 @@ test('R1 A2c source detail: 原始 YAML 折叠块默认收起、展开才取，�
   assert.equal(bodyText.includes('hmac_mock_secret_deploy_hook'), false);
 });
 
+test('R1 A2d source detail: 读路径 warnings 有则可见、无则零占位，且回显值仍是库里的原值', async () => {
+  const warnsOf = node => b2Find(node, n => n.getAttribute && n.getAttribute('data-sec') === 'warnings');
+  const clean = await b2Page('source-detail', '?namespace=default&name=deploy-hook');
+  assert.equal(warnsOf(clean.get('src-detail-body')).length, 0, '没有 warnings 时整块不渲染（零占位）');
+  assert.equal(b2Text(clean.get('src-detail-body')).includes('读路径告警'), false);
+  assert.equal(b2Text(clean.get('src-detail-yaml')).includes('读路径告警'), false);
+
+  const dirty = await b2Page('source-detail', '?namespace=default&name=deploy-hook', run => {
+    run.Mock.state.sources.find(s => s.ns === 'default' && s.name === 'deploy-hook').config.maxBodyBytes = 8388608;
+  });
+  const secs = warnsOf(dirty.get('src-detail-body'));
+  assert.equal(secs.length, 1, '有 warnings 时渲染一个「读路径告警」区块');
+  const secText = b2Text(secs[0]);
+  assert.match(secText, /读路径告警/);
+  assert.match(secText, /config\.maxBodyBytes 必须在 1024\.\.4194304 之间/, '服务端的写侧理由原文要显示');
+  assert.match(secText, /maxBodyBytes 生效 4194304/, '回落后实际生效的值要显示');
+  const rawLeaves = b2Find(secs[0], n => n.getAttribute && n.getAttribute('data-raw-content') === '');
+  assert.ok(
+    rawLeaves.some(n => b2Text(n).includes('maxBodyBytes 生效 4194304')),
+    '告警是服务端原文：必须落在 span[data-raw-content]，不得混作界面文案',
+  );
+  assert.match(b2Text(dirty.get('src-detail-body')), /8388608 B/, '回显值仍是库里的原值，不随回落后生效值改写');
+
+  const box = dirty.get('src-detail-yaml');
+  box.open = true; await box.fire('toggle'); await dirty.settle(); await dirty.settle();
+  assert.match(b2Text(box), /maxBodyBytes 生效 4194304/, '原始 YAML 视图同样看得到告警');
+});
+
 
 // R1b: deferred-write regressions（#436/#476：编辑器在 namespace.html，写入口 PUT …/yaml，「ABA」用 reload）。
 const NS_PAGE = ['namespace', '?name=default'];

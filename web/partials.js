@@ -6100,6 +6100,7 @@
 				expr: cfg.expr == null ? null : cfg.expr,
 				tz: cfg.tz == null ? null : cfg.tz,
 				url: textOrNull(cfg.url), // kind: poll 的拉取面：同样是白名单投影（headers/secretRef 不进来，前者可能夹带凭据）
+				maxBodyBytes: typeof cfg.maxBodyBytes === "number" && Number.isFinite(cfg.maxBodyBytes) ? cfg.maxBodyBytes : null,
 				schedule: isObj(cfg.schedule)
 					? { expr: textOrNull(cfg.schedule.expr), tz: textOrNull(cfg.schedule.tz) }
 					: null,
