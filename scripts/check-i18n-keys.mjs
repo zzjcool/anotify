@@ -2,7 +2,7 @@
 /* Anotify · i18n 键完整性守卫（docs/lint-guards.md 的 L2）
  *
  * 拦的事故
- *   ① `8e253d4e`：补 `uxaudit.res.node.none` 的四语言词条 —— 页面上先出现了裸 key。
+ *   ① `8e253d4e`：补 `res.node.none` 的四语言词条 —— 页面上先出现了裸 key。
  *   ② `7dc2c260`：en/es 页面残留中文 —— 某个 key 只在部分语言里有译文。
  *   根因同一个：`internal/sitegen/sitegen.go:356,370`（makeTFunc）遇到缺 key 只
  *   `log.Printf("WARN missing i18n key …")` 然后回退到默认语言 / 裸 key，**构建不失败**。

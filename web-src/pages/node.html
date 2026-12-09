@@ -182,7 +182,7 @@
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('nodes.v4.' + key);
-  const x = key => A.t('uxaudit.res.node.' + key);
+  const x = key => A.t('res.node.' + key);
   const name = new URLSearchParams(location.search).get('id') || '', path = '/v1/nodes/' + encodeURIComponent(name);
   // IA（#436）：节点是**节点维度**。旧的 `?namespace=` 参数被忽略（书签继续可用），
   // 页面不再请求任何带 ns 上下文的读面。
@@ -291,7 +291,7 @@
   };
 
   /* ---------- #374：开发者信息折叠 ---------- */
-  const dev = key => A.t('uxaudit.dev.' + key);
+  const dev = key => A.t('dev.' + key);
   let devFacts = [], devConfig = [], devSlots = [], devDeploy = [];
   function devFields(id, rows) {
     const box = make('details', 'devf'); if (id) box.id = id;
@@ -432,7 +432,7 @@
   };
   /* ---------- ND-5：顶部事实条 chip 化 + 键值成对 ---------- */
   const unk = () => x('unknown');
-  const xc = key => A.t('uxaudit.res.common.' + key);
+  const xc = key => A.t('res.common.' + key);
   const revText = value => (value == null || value === '') ? unk() : String(value);
   const drainAudit = node => [
     node.drainedBy ? t('drained_by').replace('{actor}', node.drainedBy) : '',

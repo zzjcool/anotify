@@ -394,6 +394,8 @@ message:
   error:
     missing_id: メッセージ ID がありません（URL に ?id=ntf_… が必要）
     not_found: メッセージが見つからないか削除されました
+    missing_title: "タスク id がありません"
+    not_found_title: "タスクが見つかりません"
   task_title: タスク詳細
   chain_title: トレース
   back_events: 'イベント一覧に戻る'
@@ -501,6 +503,7 @@ message:
       cancelled: "取消済み"
       abandoned: "放棄済み"
       requeued: "再割り当て"
+  unset: "未設定"
 
 login:
   title: ログイン
@@ -707,6 +710,11 @@ security:
     count: 件の認証情報
     name_label: '名前'
     name_confirm: '追加'
+    empty_title: 'Passkey がまだありません'
+    default_name: '新しいデバイス'
+    no_webauthn: 'このブラウザは WebAuthn に対応していないため、Passkey を追加できません。最新の Chrome / Safari / Firefox をご利用ください。'
+    prompt_title: 'この Passkey の名前'
+    prompt_hint: '名前は自分のデバイス一覧で見分けるためだけに使われます。'
   password:
     title: パスワードログイン
     subtitle: Passkey に並ぶ2つ目のログイン手段。プラットフォーム認証器がない端末でも使えます。各アカウントは常に1つ以上のログイン手段を保持します
@@ -742,6 +750,7 @@ security:
     title: ログインセッション
     subtitle: あなたのアカウントが現在どのデバイスでログイン中か。セッションは独立しており、個別に失効できます
     count: 件のアクティブなセッション
+    empty_title: '有効なセッションがありません'
   recovery:
     title: リカバリーコード
     desc_prefix: すべてのデバイスを紛失し、Passkey で
@@ -2694,142 +2703,131 @@ ui:
     filters: フィルター
     active: 適用中のフィルター
     toolbar_hint: 選択後、Enter または適用を押す
-uxaudit:
-  doc:
-    msg_missing_title: "タスク id がありません"
-    msg_notfound_title: "タスクが見つかりません"
-    msg_unset: "未設定"
-  res:
-    common:
-      cancel: 'キャンセル'
-      never_connected: '未接続'
-      offline_since: 'オフライン · 最終オンライン {ago}'
-      online: 'オンライン'
-      offline: 'オフライン'
-      applying_config: 'オンライン · 設定を適用中…'
-      draining_online: 'オンライン · 排出中（手動）'
-      draining: '排出中（手動）'
-      pending_apply: '未適用の新しい設定があります'
-      demo_badge: 'サンプル'
-      after_connect: '—（接続後に表示）'
-      slots_value: '{busy} 使用中 / {idle} 空き'
-      slots_value_unknown: '{busy} 使用中 / {idle} 空き / {unknown} 不明'
-      version_hint: 'ノードが申告した agent バージョン'
-    nodes:
-      unknown: '—（不明）'
-      ns_label: 'ネームスペース'
-      slots_label: 'スロット'
-      version_label: 'バージョン'
-      ttl_result: 'タスク結果の保持期間'
-      ttl_event: 'イベントの保持期間'
-      ttl_task: 'タスクの保持期間'
-      ttl_unit: '秒 · 0 は永久'
-      ttl_hint: '{n} 秒 ≈ {days} 日'
-      ttl_zero: '0 秒 = 永久保持（自動削除なし）'
-      ttl_bad_integer: '0 以上の整数秒を入力してください'
-    node:
-      unknown: '—（不明）'
-      hostname: 'ホスト名'
-      platform: 'プラットフォーム'
-      ns_label: '中枢が許可'
-      ns_all: 'すべて (*)'
-      version_label: 'バージョン'
-      apply_never: 'このノードはまだ一度も接続していません。対象のマシンに anode を入れて初回接続すると、ここに設定の適用状況が出ます。'
-      apply_offline: 'ノードは現在オフラインです。中枢の設定は前回の接続時に適用されています。'
-      apply_offline_pending: 'ノードは現在オフラインで、中枢の新しい設定はまだ適用されていません。次回接続時に適用されます。'
-      apply_applying: '中枢が新しい設定を公開し、ノードが適用中です…'
-      apply_draining: 'ノードは排出中です。手元のタスクを終えたら新しいタスクは受け取りません。'
-      apply_online: '設定はこのノードで有効になっています。'
-      apply_unknown: 'このノードの接続状態を取得できません。'
-      applied_hash: '適用済みハッシュ'
-      override_stale: 'ローカル上書きが有効'
-      ctx_namespace: 'コンテキスト名前空間'
-      no_param: 'リンクにノード名がありません（?id= が無い）。ノード一覧から詳細を開いてください。'
-      no_param_title: 'ノードが指定されていません'
-      none: 'なし'
-      wildcard_warn: 'すべての名前空間を許可（*）：どの名前空間のタスクとログもこのマシンに届きます。'
-    sources:
-      dedup_summary: '配信の重複排除とその期間'
-      group_basic: '基本'
-      group_basic_hint: '名前と種類は作成後に変更できません'
-      group_credentials: '受信の資格情報'
-      group_payload: 'ペイロード'
-      group_payload_hint: '静的 payload / 値の契約'
-      group_targets: 'ターゲット'
-      group_targets_hint: 'ターゲットが空でも有効です'
-      group_other: 'その他'
-      group_other_hint: '有効状態・試運転の上書き・フィールドヒント'
-      more: '補足フィールドとターゲット能力'
-      resolved_yes: 'targets 解決済み'
-      resolved_no: 'targets 未解決'
-      hook_url: 'フック URL'
-    admin:
-      role_admin: '管理者'
-      role_member: 'メンバー'
-      active_sessions: '{n} 件の有効セッション'
-  security:
-    passkey_empty_title: 'Passkey がまだありません'
-    session_empty_title: '有効なセッションがありません'
-    default_new_name: '新しいデバイス'
-    alert_no_webauthn: 'このブラウザは WebAuthn に対応していないため、Passkey を追加できません。最新の Chrome / Safari / Firefox をご利用ください。'
-    prompt_new_name_title: 'この Passkey の名前'
-    prompt_new_name_hint: '名前は自分のデバイス一覧で見分けるためだけに使われます。'
 
-  work:
-    spark_na: トレンドデータなし
-    loading: 読み込み中…
-    events_loading: イベントを読み込み中…
-    cap_no_match_hint: 別のキーワードを試すか、検索を空にしてすべての能力を表示してください。
-    cap_clear_search: 検索をクリア
-    cap_count_filtered: 全 {total} 件 · 一致 {shown} 件
-    pb_empty_cta: 今すぐインポート
-    pb_cond_implemented: 実装
-    pb_cond_nodes: ノード可用
-    pb_cond_downstream: 下流解決
-    pb_cond_deployed: デプロイ済み
-    pb_kind_capability: ケイパビリティ
-    pb_kind_source: ソース
-    pb_choose_file: ファイルを選択
-    pb_choose_dir: フォルダーを選択
-    pb_no_file: ファイル未選択
-    pb_files_n: "{n} 件選択済み"
-    checkup_title: チェック
-    note: 説明
-    copy: コピー
-    render_short: プレビュー
-    dry_run_short: ドライラン
-    install_short: インストール
-    code_json: JSON 原文
-    code_rendered: レンダー結果
-    code_receipt: インストール受領書
-
-  shell:
-    legend_toggle: 凡例
-    pan_hint: '← 横にドラッグ →'
-    scope_hint: 現在のネームスペース（左のサイドバーで切替）
-    file_drop_pick: ファイルをドロップ、またはクリックして選択
-    file_drop_hint: .yaml / .json、1 ファイル 1MB まで
-    file_drop_empty: ファイル未選択
-
-  dev:
-    summary: '開発者情報'
-    instance: 'スロット {n}'
-    hint: 'プロトコル内部の項目です。通常の操作には不要で、調査時に使います。'
-    copy: 'コピー'
-    raw: '元の JSON を表示'
-    event_id: 'イベント ID'
-    field: 'フィールド'
-    type: '型'
-    required: '必須'
-    description: '説明'
-    yes: 'はい'
-    no: 'いいえ'
+res:
+  common:
+    cancel: 'キャンセル'
+    never_connected: '未接続'
+    offline_since: 'オフライン · 最終オンライン {ago}'
+    online: 'オンライン'
+    offline: 'オフライン'
+    applying_config: 'オンライン · 設定を適用中…'
+    draining_online: 'オンライン · 排出中（手動）'
+    draining: '排出中（手動）'
+    pending_apply: '未適用の新しい設定があります'
+    demo_badge: 'サンプル'
+    after_connect: '—（接続後に表示）'
+    slots_value: '{busy} 使用中 / {idle} 空き'
+    slots_value_unknown: '{busy} 使用中 / {idle} 空き / {unknown} 不明'
+    version_hint: 'ノードが申告した agent バージョン'
+  nodes:
+    unknown: '—（不明）'
+    ns_label: 'ネームスペース'
+    slots_label: 'スロット'
+    version_label: 'バージョン'
+    ttl_result: 'タスク結果の保持期間'
+    ttl_event: 'イベントの保持期間'
+    ttl_task: 'タスクの保持期間'
+    ttl_unit: '秒 · 0 は永久'
+    ttl_hint: '{n} 秒 ≈ {days} 日'
+    ttl_zero: '0 秒 = 永久保持（自動削除なし）'
+    ttl_bad_integer: '0 以上の整数秒を入力してください'
+  node:
+    unknown: '—（不明）'
+    hostname: 'ホスト名'
+    platform: 'プラットフォーム'
+    ns_label: '中枢が許可'
+    ns_all: 'すべて (*)'
+    version_label: 'バージョン'
+    apply_never: 'このノードはまだ一度も接続していません。対象のマシンに anode を入れて初回接続すると、ここに設定の適用状況が出ます。'
+    apply_offline: 'ノードは現在オフラインです。中枢の設定は前回の接続時に適用されています。'
+    apply_offline_pending: 'ノードは現在オフラインで、中枢の新しい設定はまだ適用されていません。次回接続時に適用されます。'
+    apply_applying: '中枢が新しい設定を公開し、ノードが適用中です…'
+    apply_draining: 'ノードは排出中です。手元のタスクを終えたら新しいタスクは受け取りません。'
+    apply_online: '設定はこのノードで有効になっています。'
+    apply_unknown: 'このノードの接続状態を取得できません。'
+    applied_hash: '適用済みハッシュ'
+    override_stale: 'ローカル上書きが有効'
+    ctx_namespace: 'コンテキスト名前空間'
+    no_param: 'リンクにノード名がありません（?id= が無い）。ノード一覧から詳細を開いてください。'
+    no_param_title: 'ノードが指定されていません'
     none: 'なし'
-    params: 'パラメータ'
-    total: '合計'
-    per_cap: '能力ごと'
-    edit_raw: '元の JSON を編集'
-    edit_raw_hint: '現在のバージョントークンで保存'
+    wildcard_warn: 'すべての名前空間を許可（*）：どの名前空間のタスクとログもこのマシンに届きます。'
+  sources:
+    dedup_summary: '配信の重複排除とその期間'
+    group_basic: '基本'
+    group_basic_hint: '名前と種類は作成後に変更できません'
+    group_credentials: '受信の資格情報'
+    group_payload: 'ペイロード'
+    group_payload_hint: '静的 payload / 値の契約'
+    group_targets: 'ターゲット'
+    group_targets_hint: 'ターゲットが空でも有効です'
+    group_other: 'その他'
+    group_other_hint: '有効状態・試運転の上書き・フィールドヒント'
+    more: '補足フィールドとターゲット能力'
+    resolved_yes: 'targets 解決済み'
+    resolved_no: 'targets 未解決'
+    hook_url: 'フック URL'
+  admin:
+    role_admin: '管理者'
+    role_member: 'メンバー'
+    active_sessions: '{n} 件の有効セッション'
+
+work:
+  spark_na: トレンドデータなし
+  loading: 読み込み中…
+  events_loading: イベントを読み込み中…
+  cap_no_match_hint: 別のキーワードを試すか、検索を空にしてすべての能力を表示してください。
+  cap_clear_search: 検索をクリア
+  cap_count_filtered: 全 {total} 件 · 一致 {shown} 件
+  pb_empty_cta: 今すぐインポート
+  pb_cond_implemented: 実装
+  pb_cond_nodes: ノード可用
+  pb_cond_downstream: 下流解決
+  pb_cond_deployed: デプロイ済み
+  pb_kind_capability: ケイパビリティ
+  pb_kind_source: ソース
+  pb_choose_file: ファイルを選択
+  pb_choose_dir: フォルダーを選択
+  pb_no_file: ファイル未選択
+  pb_files_n: "{n} 件選択済み"
+  checkup_title: チェック
+  note: 説明
+  copy: コピー
+  render_short: プレビュー
+  dry_run_short: ドライラン
+  install_short: インストール
+  code_json: JSON 原文
+  code_rendered: レンダー結果
+  code_receipt: インストール受領書
+
+shell:
+  legend_toggle: 凡例
+  pan_hint: '← 横にドラッグ →'
+  scope_hint: 現在のネームスペース（左のサイドバーで切替）
+  file_drop_pick: ファイルをドロップ、またはクリックして選択
+  file_drop_hint: .yaml / .json、1 ファイル 1MB まで
+  file_drop_empty: ファイル未選択
+
+dev:
+  summary: '開発者情報'
+  instance: 'スロット {n}'
+  hint: 'プロトコル内部の項目です。通常の操作には不要で、調査時に使います。'
+  copy: 'コピー'
+  raw: '元の JSON を表示'
+  event_id: 'イベント ID'
+  field: 'フィールド'
+  type: '型'
+  required: '必須'
+  description: '説明'
+  yes: 'はい'
+  no: 'いいえ'
+  none: 'なし'
+  params: 'パラメータ'
+  total: '合計'
+  per_cap: '能力ごと'
+  edit_raw: '元の JSON を編集'
+  edit_raw_hint: '現在のバージョントークンで保存'
 
 paging:
   search_ph: '名前 / 表示名で検索'

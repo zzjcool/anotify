@@ -550,7 +550,7 @@
         }
         row.append(facts, el("details", { class: "devf" },
           el("summary", {},
-            el("span", { text: t("uxaudit.dev.raw") }),
+            el("span", { text: t("dev.raw") }),
             el("span", { class: "devf-hint", text: event.uid || "—" })),
           el("div", { class: "devf-body" },
             codeBlock("JSON", JSON.stringify({ deliveryId: event.deliveryId, pruned: event.pruned }, null, 2)))));

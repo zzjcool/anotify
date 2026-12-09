@@ -1130,7 +1130,7 @@
            不摆在首屏：收进「开发者信息」，用 data-raw-content 纯文本 span 豁免。 */
         if (c.message) {
           const dev = el("details", { class: "devf" });
-          dev.append(el("summary", null, t("uxaudit.dev.summary", "开发者信息")));
+          dev.append(el("summary", null, t("dev.summary", "开发者信息")));
           const devBody = el("div", { class: "devf-body" });
           const message = el("span");
           message.setAttribute("data-raw-content", "");
@@ -1181,7 +1181,7 @@
         const head = el("div", { class: "code-head" });
         const label = title == null ? "" : String(title).trim();
         if (label) head.append(txt("span", null, label));
-        const copy = el("button", { type: "button", class: "copy-btn", text: t("uxaudit.dev.copy", "复制") });
+        const copy = el("button", { type: "button", class: "copy-btn", text: t("dev.copy", "复制") });
         copy.addEventListener("click", () => copyText(copy, () => body));
         head.append(copy);
         const pre = el("pre", { class: "code-body mono" });

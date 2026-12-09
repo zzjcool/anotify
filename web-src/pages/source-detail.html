@@ -211,7 +211,7 @@ function codeBlock(title, body) {
   const head = el("div", { class: "code-head" });
   const label = title == null ? "" : String(title).trim();
   if (label) head.append(txt("span", null, label));
-  const copy = el("button", { type: "button", class: "copy-btn", text: t("uxaudit.dev.copy", "复制") });
+  const copy = el("button", { type: "button", class: "copy-btn", text: t("dev.copy", "复制") });
   copy.addEventListener("click", () => copyText(copy, () => body));
   head.append(copy);
   const pre = el("pre", { class: "code-body mono" });
@@ -453,7 +453,7 @@ function pollSection(m, secretName) { // 拉取区块：只对 kind: poll 出现
   urlText.append(rawText(cfg.url || "—"));
   urlValue.append(urlText);
   if (cfg.url) {
-    const copy = el("button", { type: "button", class: "copy-btn", text: t("uxaudit.dev.copy", "复制") });
+    const copy = el("button", { type: "button", class: "copy-btn", text: t("dev.copy", "复制") });
     copy.addEventListener("click", () => copyText(copy, () => cfg.url));
     urlValue.append(copy);
   }
@@ -658,10 +658,10 @@ function schemaTable(schema) {
   const thead = el("thead");
   const hr = el("tr");
   for (const head of [
-    t("uxaudit.dev.field", "字段"),
-    t("uxaudit.dev.type", "类型"),
-    t("uxaudit.dev.required", "必填"),
-    t("uxaudit.dev.description", "说明"),
+    t("dev.field", "字段"),
+    t("dev.type", "类型"),
+    t("dev.required", "必填"),
+    t("dev.description", "说明"),
   ]) {
     hr.append(txt("th", null, head));
   }
@@ -674,7 +674,7 @@ function schemaTable(schema) {
     const nameCell = el("td");
     nameCell.append(el("code", { text: name }));
     const requiredCell = el("td");
-    requiredCell.textContent = required.has(name) ? t("uxaudit.dev.yes", "是") : t("uxaudit.dev.no", "否");
+    requiredCell.textContent = required.has(name) ? t("dev.yes", "是") : t("dev.no", "否");
     const descCell = el("td");
     descCell.append(rawText(prop.description ? String(prop.description) : "—"));
     tr.append(nameCell, txt("td", null, type), requiredCell, descCell);

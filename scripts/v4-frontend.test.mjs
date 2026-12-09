@@ -1704,8 +1704,8 @@ test("model.node：三层 vars、双 revision、pending、?namespace 上下文",
 test("#614 model.node.connectState：五态 + 「连上过」= 有会话或节点自报的硬事实", () => {
 	const { A, sandbox } = loadAnotify();
 	sandbox.AnotifyI18n = {
-		"uxaudit.res.common.never_connected": "never-connected",
-		"uxaudit.res.common.offline_since": "offline-since {ago}",
+		"res.common.never_connected": "never-connected",
+		"res.common.offline_since": "offline-since {ago}",
 	};
 	const at = patch =>
 		plain(A.model.node(Object.assign({}, NODE_RES, { status: Object.assign({}, NODE_RES.status, patch) })));
@@ -1734,7 +1734,7 @@ test("#614 model.node.connectState：五态 + 「连上过」= 有会话或节�
 
 	const applying = at({ appliedRevision: "6", online: true, draining: false });
 	assert.equal(applying.connectState, "applying");
-	assert.equal(A.nodeConnectLabel(applying), "uxaudit.res.common.applying_config");
+	assert.equal(A.nodeConnectLabel(applying), "res.common.applying_config");
 	assert.equal(A.nodeConnectTone(applying), "badge-warn");
 	const draining = at({ appliedRevision: "7", online: true, draining: true, drainedAt: "2026-12-03T01:32:44Z", drainedBy: "alice" });
 	assert.equal(draining.connectState, "draining");
@@ -1747,7 +1747,7 @@ test("#614 model.node.connectState：五态 + 「连上过」= 有会话或节�
 	assert.equal(staleAudit.drainedBy, "", "契约：drainedBy 只在 draining=true 时出现");
 	const online = at({ appliedRevision: "7", online: true, draining: false });
 	assert.equal(online.connectState, "online");
-	assert.equal(A.nodeConnectLabel(online), "uxaudit.res.common.online");
+	assert.equal(A.nodeConnectLabel(online), "res.common.online");
 	assert.equal(A.nodeConnectTone(online), "badge-success");
 
 	assert.equal(at({ appliedRevision: "", appliedHash: "sha256:x", agentVersion: "", online: false }).connectState, "offline", "appliedHash 是节点自报的硬事实");
@@ -1762,7 +1762,7 @@ test("#614 model.node.connectState：五态 + 「连上过」= 有会话或节�
 	}));
 	assert.equal(liveNoVersion.connectState, "applying", "online + 没回报 applied（revision 1 vs 0）必须是「生效中」，不是「从未连接」");
 	assert.equal(liveNoVersion.pending, true, "#374：configRevision 1 vs appliedRevision 0 的待应用信号不能丢");
-	assert.equal(A.nodeConnectLabel(liveNoVersion), "uxaudit.res.common.applying_config");
+	assert.equal(A.nodeConnectLabel(liveNoVersion), "res.common.applying_config");
 	const liveInSync = at({ configRevision: "3", appliedRevision: "3", appliedHash: "", agentVersion: "", online: true, lastSeenAt: "2024-01-02T00:00:00Z" });
 	assert.equal(liveInSync.connectState, "online", "online 本身就是「连过」的证据（不靠自报版本）");
 	assert.equal(liveInSync.pending, false);
@@ -5753,16 +5753,16 @@ test("#607 node detail: offline node offers reinstall, online node does not, no 
 
 test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排空与待应用各有出口）", async () => {
 	const dict = plain({
-		"uxaudit.res.common.never_connected": "Never connected",
-		"uxaudit.res.common.offline_since": "Offline · last seen {ago}",
-		"uxaudit.res.common.applying_config": "Online · applying config…",
-		"uxaudit.res.common.after_connect": "— (shown after first connect)",
-		"uxaudit.res.common.demo_badge": "Sample",
-		"uxaudit.res.common.pending_apply": "New config waiting for the node",
-		"uxaudit.res.common.draining": "Draining (manual)",
-		"uxaudit.res.common.slots_value_unknown": "{busy} busy / {idle} idle / {unknown} unknown",
-		"uxaudit.res.node.apply_never": "This node has never connected.",
-		"uxaudit.res.node.apply_offline_pending": "Offline, and the latest config is not applied yet.",
+		"res.common.never_connected": "Never connected",
+		"res.common.offline_since": "Offline · last seen {ago}",
+		"res.common.applying_config": "Online · applying config…",
+		"res.common.after_connect": "— (shown after first connect)",
+		"res.common.demo_badge": "Sample",
+		"res.common.pending_apply": "New config waiting for the node",
+		"res.common.draining": "Draining (manual)",
+		"res.common.slots_value_unknown": "{busy} busy / {idle} idle / {unknown} unknown",
+		"res.node.apply_never": "This node has never connected.",
+		"res.node.apply_offline_pending": "Offline, and the latest config is not applied yet.",
 		"nodes.v4.drained_by": "by {actor}",
 		"nodes.v4.drained_at": "drained {time}",
 	});

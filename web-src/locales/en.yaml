@@ -394,6 +394,8 @@ message:
   error:
     missing_id: Missing message ID (URL should have ?id=ntf_…)
     not_found: Message not found or has been cleaned up
+    missing_title: "Missing task id"
+    not_found_title: "Task not found"
   task_title: Task Detail
   chain_title: Trace
   back_events: 'Back to events'
@@ -501,6 +503,7 @@ message:
       cancelled: "Cancelled"
       abandoned: "Abandoned"
       requeued: "Requeued"
+  unset: "Not set"
 
 login:
   title: Sign in
@@ -707,6 +710,11 @@ security:
     count: ' credentials'
     name_label: 'Name'
     name_confirm: 'Add'
+    empty_title: 'No Passkeys yet'
+    default_name: 'New device'
+    no_webauthn: "This browser doesn't support WebAuthn, so a Passkey can't be added. Please use the latest Chrome, Safari or Firefox."
+    prompt_title: 'Name this passkey'
+    prompt_hint: 'The name is only used to tell it apart in your own device list.'
   password:
     title: Password sign-in
     subtitle: A second way in besides Passkey, handy on devices without a platform authenticator. Every account always keeps at least one way to sign in.
@@ -742,6 +750,7 @@ security:
     title: Login sessions
     subtitle: Which devices are currently logged into your account. Sessions are independent and can be revoked individually.
     count: ' active sessions'
+    empty_title: 'No active sessions'
   recovery:
     title: Recovery codes
     desc_prefix: 'The ultimate fallback when you lose all devices and '
@@ -2694,142 +2703,131 @@ ui:
     filters: Filters
     active: Active filters
     toolbar_hint: Press Enter or Apply
-uxaudit:
-  doc:
-    msg_missing_title: "Missing task id"
-    msg_notfound_title: "Task not found"
-    msg_unset: "Not set"
-  res:
-    common:
-      cancel: 'Cancel'
-      never_connected: 'Never connected'
-      offline_since: 'Offline · last seen {ago}'
-      online: 'Online'
-      offline: 'Offline'
-      applying_config: 'Online · applying config…'
-      draining_online: 'Online · draining (manual)'
-      draining: 'Draining (manual)'
-      pending_apply: 'New config waiting for the node'
-      demo_badge: 'Sample'
-      after_connect: '— (shown after first connect)'
-      slots_value: '{busy} busy / {idle} idle'
-      slots_value_unknown: '{busy} busy / {idle} idle / {unknown} unknown'
-      version_hint: 'Agent version reported by the node'
-    nodes:
-      unknown: '— (unknown)'
-      ns_label: 'Namespaces'
-      slots_label: 'Slots'
-      version_label: 'Version'
-      ttl_result: 'Task result retention'
-      ttl_event: 'Event retention'
-      ttl_task: 'Task retention'
-      ttl_unit: 'seconds · 0 = forever'
-      ttl_hint: '{n} s ≈ {days} d'
-      ttl_zero: '0 s = keep forever, never cleaned up'
-      ttl_bad_integer: 'Enter a whole number of seconds (0 or more)'
-    node:
-      unknown: '— (unknown)'
-      hostname: 'Hostname'
-      platform: 'Platform'
-      ns_label: 'Allowed by the hub'
-      ns_all: 'All (*)'
-      version_label: 'Version'
-      apply_never: 'This node has never connected. Install anode on that machine: the first time it connects, this is where you see whether its config is in effect.'
-      apply_offline: 'The node is offline right now; the hub config took effect on its last connection.'
-      apply_offline_pending: 'The node is offline right now, and the hub has a newer config that is not in effect on it yet; it takes effect the next time it connects.'
-      apply_applying: 'The hub published a new config and the node is applying it…'
-      apply_draining: 'The node is draining: it finishes the tasks it has and takes no new ones.'
-      apply_online: 'The config is in effect on this node.'
-      apply_unknown: 'Cannot read this node connection state.'
-      applied_hash: 'Applied hash'
-      override_stale: 'Local override still active'
-      ctx_namespace: 'Context namespace'
-      no_param: 'The link has no node name (missing ?id=). Open the detail from the node list.'
-      no_param_title: 'No node specified'
-      none: 'None'
-      wildcard_warn: 'Authorized for all namespaces (*): tasks and logs from every namespace can land on this machine.'
-    sources:
-      dedup_summary: 'Delivery deduplication and its window'
-      group_basic: 'Basics'
-      group_basic_hint: 'Name and kind cannot change after creation'
-      group_credentials: 'Ingest credentials'
-      group_payload: 'Payload'
-      group_payload_hint: 'Static payload / value contract'
-      group_targets: 'Targets'
-      group_targets_hint: 'An empty target list is valid'
-      group_other: 'Other'
-      group_other_hint: 'Enabled state, dry-run override and field hints'
-      more: 'Secondary fields and target capabilities'
-      resolved_yes: 'targets resolved'
-      resolved_no: 'targets unresolved'
-      hook_url: 'Hook URL'
-    admin:
-      role_admin: 'Admin'
-      role_member: 'Member'
-      active_sessions: '{n} active sessions'
-  security:
-    passkey_empty_title: 'No Passkeys yet'
-    session_empty_title: 'No active sessions'
-    default_new_name: 'New device'
-    alert_no_webauthn: "This browser doesn't support WebAuthn, so a Passkey can't be added. Please use the latest Chrome, Safari or Firefox."
-    prompt_new_name_title: 'Name this passkey'
-    prompt_new_name_hint: 'The name is only used to tell it apart in your own device list.'
 
-  work:
-    spark_na: No trend data
-    loading: Loading…
-    events_loading: Loading events…
-    cap_no_match_hint: Try another keyword, or clear the search to see every capability.
-    cap_clear_search: Clear search
-    cap_count_filtered: "{shown} of {total} capabilities"
-    pb_empty_cta: Import now
-    pb_cond_implemented: Implemented
-    pb_cond_nodes: Nodes available
-    pb_cond_downstream: Downstream resolved
-    pb_cond_deployed: Deployed
-    pb_kind_capability: Capability
-    pb_kind_source: Source
-    pb_choose_file: Choose files
-    pb_choose_dir: Choose folder
-    pb_no_file: No file chosen
-    pb_files_n: "{n} files selected"
-    checkup_title: Checkup
-    note: Details
-    copy: Copy
-    render_short: Render preview
-    dry_run_short: Dry run
-    install_short: Install
-    code_json: Raw JSON
-    code_rendered: Rendered output
-    code_receipt: Install receipt
-
-  shell:
-    legend_toggle: Legend
-    pan_hint: '← drag to pan →'
-    scope_hint: Current namespace — switch it in the sidebar
-    file_drop_pick: Drop a file here, or click to choose
-    file_drop_hint: .yaml / .json, up to 1 MB each
-    file_drop_empty: No file selected
-
-  dev:
-    summary: 'Developer info'
-    instance: 'Slot {n}'
-    hint: 'Protocol internals — not needed for everyday use, only when troubleshooting.'
-    copy: 'Copy'
-    raw: 'View raw JSON'
-    event_id: 'Event ID'
-    field: 'Field'
-    type: 'Type'
-    required: 'Required'
-    description: 'Description'
-    yes: 'Yes'
-    no: 'No'
+res:
+  common:
+    cancel: 'Cancel'
+    never_connected: 'Never connected'
+    offline_since: 'Offline · last seen {ago}'
+    online: 'Online'
+    offline: 'Offline'
+    applying_config: 'Online · applying config…'
+    draining_online: 'Online · draining (manual)'
+    draining: 'Draining (manual)'
+    pending_apply: 'New config waiting for the node'
+    demo_badge: 'Sample'
+    after_connect: '— (shown after first connect)'
+    slots_value: '{busy} busy / {idle} idle'
+    slots_value_unknown: '{busy} busy / {idle} idle / {unknown} unknown'
+    version_hint: 'Agent version reported by the node'
+  nodes:
+    unknown: '— (unknown)'
+    ns_label: 'Namespaces'
+    slots_label: 'Slots'
+    version_label: 'Version'
+    ttl_result: 'Task result retention'
+    ttl_event: 'Event retention'
+    ttl_task: 'Task retention'
+    ttl_unit: 'seconds · 0 = forever'
+    ttl_hint: '{n} s ≈ {days} d'
+    ttl_zero: '0 s = keep forever, never cleaned up'
+    ttl_bad_integer: 'Enter a whole number of seconds (0 or more)'
+  node:
+    unknown: '— (unknown)'
+    hostname: 'Hostname'
+    platform: 'Platform'
+    ns_label: 'Allowed by the hub'
+    ns_all: 'All (*)'
+    version_label: 'Version'
+    apply_never: 'This node has never connected. Install anode on that machine: the first time it connects, this is where you see whether its config is in effect.'
+    apply_offline: 'The node is offline right now; the hub config took effect on its last connection.'
+    apply_offline_pending: 'The node is offline right now, and the hub has a newer config that is not in effect on it yet; it takes effect the next time it connects.'
+    apply_applying: 'The hub published a new config and the node is applying it…'
+    apply_draining: 'The node is draining: it finishes the tasks it has and takes no new ones.'
+    apply_online: 'The config is in effect on this node.'
+    apply_unknown: 'Cannot read this node connection state.'
+    applied_hash: 'Applied hash'
+    override_stale: 'Local override still active'
+    ctx_namespace: 'Context namespace'
+    no_param: 'The link has no node name (missing ?id=). Open the detail from the node list.'
+    no_param_title: 'No node specified'
     none: 'None'
-    params: 'Parameters'
-    total: 'Total'
-    per_cap: 'Per capability'
-    edit_raw: 'Edit raw JSON'
-    edit_raw_hint: 'saved with the current version token'
+    wildcard_warn: 'Authorized for all namespaces (*): tasks and logs from every namespace can land on this machine.'
+  sources:
+    dedup_summary: 'Delivery deduplication and its window'
+    group_basic: 'Basics'
+    group_basic_hint: 'Name and kind cannot change after creation'
+    group_credentials: 'Ingest credentials'
+    group_payload: 'Payload'
+    group_payload_hint: 'Static payload / value contract'
+    group_targets: 'Targets'
+    group_targets_hint: 'An empty target list is valid'
+    group_other: 'Other'
+    group_other_hint: 'Enabled state, dry-run override and field hints'
+    more: 'Secondary fields and target capabilities'
+    resolved_yes: 'targets resolved'
+    resolved_no: 'targets unresolved'
+    hook_url: 'Hook URL'
+  admin:
+    role_admin: 'Admin'
+    role_member: 'Member'
+    active_sessions: '{n} active sessions'
+
+work:
+  spark_na: No trend data
+  loading: Loading…
+  events_loading: Loading events…
+  cap_no_match_hint: Try another keyword, or clear the search to see every capability.
+  cap_clear_search: Clear search
+  cap_count_filtered: "{shown} of {total} capabilities"
+  pb_empty_cta: Import now
+  pb_cond_implemented: Implemented
+  pb_cond_nodes: Nodes available
+  pb_cond_downstream: Downstream resolved
+  pb_cond_deployed: Deployed
+  pb_kind_capability: Capability
+  pb_kind_source: Source
+  pb_choose_file: Choose files
+  pb_choose_dir: Choose folder
+  pb_no_file: No file chosen
+  pb_files_n: "{n} files selected"
+  checkup_title: Checkup
+  note: Details
+  copy: Copy
+  render_short: Render preview
+  dry_run_short: Dry run
+  install_short: Install
+  code_json: Raw JSON
+  code_rendered: Rendered output
+  code_receipt: Install receipt
+
+shell:
+  legend_toggle: Legend
+  pan_hint: '← drag to pan →'
+  scope_hint: Current namespace — switch it in the sidebar
+  file_drop_pick: Drop a file here, or click to choose
+  file_drop_hint: .yaml / .json, up to 1 MB each
+  file_drop_empty: No file selected
+
+dev:
+  summary: 'Developer info'
+  instance: 'Slot {n}'
+  hint: 'Protocol internals — not needed for everyday use, only when troubleshooting.'
+  copy: 'Copy'
+  raw: 'View raw JSON'
+  event_id: 'Event ID'
+  field: 'Field'
+  type: 'Type'
+  required: 'Required'
+  description: 'Description'
+  yes: 'Yes'
+  no: 'No'
+  none: 'None'
+  params: 'Parameters'
+  total: 'Total'
+  per_cap: 'Per capability'
+  edit_raw: 'Edit raw JSON'
+  edit_raw_hint: 'saved with the current version token'
 
 paging:
   search_ph: 'Search name / display name'

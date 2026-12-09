@@ -15,9 +15,9 @@
 (function () {
   "use strict";
   const A = window.Anotify;
-  /* 前缀包装器：check-i18n-keys 能据此还原出 sources.v4.<key> / uxaudit.res.sources.<key>。 */
+  /* 前缀包装器：check-i18n-keys 能据此还原出 sources.v4.<key> / res.sources.<key>。 */
   const t = (key) => A.t("sources.v4." + key);
-  const xt = (key) => A.t("uxaudit.res.sources." + key);
+  const xt = (key) => A.t("res.sources." + key);
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -47,7 +47,7 @@
 <div class="source-form">
 
 <div class="src-group">
-<div class="src-group-head"><span class="src-group-title">${A.t("uxaudit.res.sources.group_basic")}</span><span class="src-group-hint">${A.t("uxaudit.res.sources.group_basic_hint")}</span></div>
+<div class="src-group-head"><span class="src-group-title">${A.t("res.sources.group_basic")}</span><span class="src-group-hint">${A.t("res.sources.group_basic_hint")}</span></div>
 <div class="src-cols">
 <div class="field">
 <label class="field-label" for="f-name">
@@ -249,7 +249,7 @@ ${A.t("sources.v4.sender_custom_hint")}
 </div>
 </div>
 <div class="src-group">
-<div class="src-group-head"><span class="src-group-title">${A.t("uxaudit.res.sources.group_credentials")}</span><span class="src-group-hint">${A.t("sources.v4.blank_credentials")}</span></div>
+<div class="src-group-head"><span class="src-group-title">${A.t("res.sources.group_credentials")}</span><span class="src-group-hint">${A.t("sources.v4.blank_credentials")}</span></div>
 <div class="src-cols">
 <div class="field">
 <label class="field-label" for="f-token">
@@ -281,7 +281,7 @@ ${A.t("sources.v4.hmac")}
 </div>
 
 <div class="src-group">
-<div class="src-group-head"><span class="src-group-title">${A.t("uxaudit.res.sources.group_payload")}</span><span class="src-group-hint">${A.t("uxaudit.res.sources.group_payload_hint")}</span></div>
+<div class="src-group-head"><span class="src-group-title">${A.t("res.sources.group_payload")}</span><span class="src-group-hint">${A.t("res.sources.group_payload_hint")}</span></div>
 <div id="f-payload-wrap">
 <div class="field">
 <label class="field-label" for="f-payload">
@@ -304,7 +304,7 @@ ${A.t("sources.v4.schema_hint")}
 </div>
 
 <div class="src-group">
-<div class="src-group-head"><span class="src-group-title">${A.t("uxaudit.res.sources.group_targets")}</span><span class="src-group-hint">${A.t("uxaudit.res.sources.group_targets_hint")}</span></div>
+<div class="src-group-head"><span class="src-group-title">${A.t("res.sources.group_targets")}</span><span class="src-group-hint">${A.t("res.sources.group_targets_hint")}</span></div>
 <div class="field">
 <div id="f-targets" class="source-form">
 </div>
@@ -320,7 +320,7 @@ ${A.t("sources.v4.params_hint")}
 </div>
 
 <div class="src-group">
-<div class="src-group-head"><span class="src-group-title">${A.t("uxaudit.res.sources.group_other")}</span><span class="src-group-hint">${A.t("uxaudit.res.sources.group_other_hint")}</span></div>
+<div class="src-group-head"><span class="src-group-title">${A.t("res.sources.group_other")}</span><span class="src-group-hint">${A.t("res.sources.group_other_hint")}</span></div>
 <label class="field-label">
 <input id="f-enabled" type="checkbox" /> ${A.t("sources.v4.enabled")}
 </label>
@@ -365,7 +365,7 @@ ${A.t("sources.v4.reload_draft")}
 </div>
 <div class="modal-foot">
 <button id="modal-cancel" class="btn btn-ghost" type="button">
-${A.t("uxaudit.res.common.cancel")}
+${A.t("res.common.cancel")}
 </button>
 <button id="btn-dry" class="btn btn-ghost">
 ${A.t("sources.v4.draft_dry")}

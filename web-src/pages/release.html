@@ -448,7 +448,7 @@
     function yamlFailed(text) { yamlBody(dom("p", { class: "field-hint" }, t("release.yaml_failed") + " · " + text)); }
     function yamlCode(text) {
       const wrap = el("div", "code-block"), head = el("div", "code-head");
-      const copy = el("button", "copy-btn", t("uxaudit.work.copy"));
+      const copy = el("button", "copy-btn", t("work.copy"));
       copy.type = "button";
       copy.addEventListener("click", () => copyText(copy, () => text));
       head.append(el("span", null, t("release.yaml_title")), copy);

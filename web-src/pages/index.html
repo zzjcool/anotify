@@ -1905,7 +1905,7 @@
           // 槽高由同排有曲线的卡撑住（e2e 仍断言这几张卡里 svg 恒为 0）。
           node.classList.remove("is-ready");
           node.classList.add("is-empty");
-          node.setAttribute("aria-label", t("uxaudit.work.spark_na", "暂无趋势数据"));
+          node.setAttribute("aria-label", t("work.spark_na", "暂无趋势数据"));
           return; // No daily execution/device facts: do not imply an invented trend.
         }
         node.classList.remove("is-empty");
@@ -1915,7 +1915,7 @@
           node.replaceChildren();
           node.classList.remove("is-ready");
           node.classList.add("is-empty");
-          node.setAttribute("aria-label", t("uxaudit.work.spark_na", "暂无趋势数据"));
+          node.setAttribute("aria-label", t("work.spark_na", "暂无趋势数据"));
           return;
         }
         node.dataset.spark = values.map(value => value / max).join(",");
