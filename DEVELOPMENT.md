@@ -459,7 +459,9 @@ v4 的节点把每次执行落在 `<data-dir>/results/<hex(taskId)>/<attempt>/`
 - **params 与输出不传中枢**（用户输入只存在节点上）。中枢要历史日志时发 WebSocket 运维帧
   `logs_request` / `logs_response`（`api/agent.yaml`，按 `requestId` 配对、默认 15s 超时），
   不是整份档案同步。
-- 保留：默认 7 天 + 最多 2000 个 attempt 目录；只清系统自有的 export/staging 副本，
+- 保留：默认 7 天 + 最多 2000 个 attempt 目录（`cmd/anode/internal/resultstore` 的
+  `DefaultMaxAttempts`，超了按最旧优先回收，`resultTtlSec: 0` 的 attempt 不在封顶范围）；
+  只清系统自有的 export/staging 副本，
   **用户 `workDir` 里的原文件不动**。
 - v3 的 `anotify-agent runs` / `show` 子命令已退役：v4 没有「在节点上用 CLI 翻执行历史」
   这条路径，排障走中枢的日志运维帧 + 节点数据目录。

@@ -52,6 +52,8 @@ const (
 	// 目录名带唯一随机后缀：两个任务共享同一 workDir、同 task 重试、旧 attempt
 	// 短时重叠都不会写进同一个导出目录，节点只枚举自己 attempt 的那个。
 	ExportRootPrefix = "export-"
+	// DefaultMaxAttempts 是结果根下保留的 attempt 目录条数上限（DEVELOPMENT.md 的「最多 2000 个」）。
+	DefaultMaxAttempts = 2000
 )
 
 // MetaFileName 是 attempt 元数据文件名（写入路径只有 atomicfile：先 fsync 再 rename）。
@@ -122,8 +124,9 @@ type Store struct {
 	// Root 是结果目录根（<dataDir>/results）。
 	Root string
 	// WorkRoot 是系统创建的任务目录根（status.workRoot）。
-	WorkRoot string
-	Clock    clock.Clock
+	WorkRoot    string
+	Clock       clock.Clock
+	MaxAttempts int
 
 	// live 是同进程活跃日志索引写入者的私有登记（R9-A）：key = logs 目录绝对路径，只用于读侧区分「正常活跃的零记录」与「崩溃留下的 header-only」。
 	liveMu sync.Mutex
@@ -234,7 +237,9 @@ func (s *Store) liveLogRecorder(key string) *LogRecorder {
 }
 
 // New 构造（目录可尚不存在）。
-func New(root, workRoot string) *Store { return &Store{Root: root, WorkRoot: workRoot} }
+func New(root, workRoot string) *Store {
+	return &Store{Root: root, WorkRoot: workRoot, MaxAttempts: DefaultMaxAttempts}
+}
 
 func (s *Store) now() time.Time { return clock.OrReal(s.Clock).Now() }
 
@@ -307,7 +312,6 @@ func mkdirOwned(root, dir string) error {
 	return nil
 }
 
-// OpenLogs 打开（或创建）双流日志文件，返回 stdout / stderr 句柄。
 func (a *Attempt) OpenLogs() (stdout, stderr *os.File, err error) {
 	stdout, err = a.OpenLogFile(StdoutFileName)
 	if err != nil {
@@ -338,7 +342,6 @@ func (a *Attempt) OpenLogFile(name string) (*os.File, error) {
 	return f, nil
 }
 
-// Finish 写入终态与（可选的）托管 manifest。
 func (a *Attempt) Finish(phase string, manifest []Manifest, finishedAt time.Time) error {
 	return a.FinishResult(phase, manifest, finishedAt, nil)
 }
@@ -927,6 +930,7 @@ func readLog(path string) ([]byte, bool, error) {
 // 子目录会让 work/ 与 results/ 各留下永不消失的空父目录）。返回被删除的系统路径
 // （诊断用，不含这些父目录）。读不懂的 meta、越界路径、符号链接、名字不是 <hex> 的目录
 // （不是本节点建的）一律跳过并计入错误。
+// 结果根的 attempt 目录条数也受 MaxAttempts 封顶（≤0 = 不封顶）：超出的按最旧优先删，TTL=0 的不动。
 func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []error) {
 	var removed []string
 	var errs []error
@@ -937,6 +941,7 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 	if err != nil {
 		return nil, []error{err}
 	}
+	var kept []attemptDir
 	for _, be := range baseEntries {
 		if !be.IsDir() {
 			continue
@@ -961,48 +966,103 @@ func (s *Store) Collect(now time.Time, active map[string]bool) ([]string, []erro
 				errs = append(errs, &MetaIssue{Dir: dir, Err: err})
 				continue
 			}
-			if active[rec.TaskID] {
-				continue
+			a := attemptDir{dir: dir, rec: rec}
+			expired, paths, oneErrs := s.collectExpired(now, active, a)
+			removed = append(removed, paths...)
+			errs = append(errs, oneErrs...)
+			if !expired {
+				kept = append(kept, a)
 			}
-			if needsAckDelivery(rec) {
-				continue
-			}
-			reference := rec.FinishedAt
-			if reference.IsZero() {
-				reference = rec.CreatedAt
-			}
-			if needsResultDelivery(rec) {
-				if now.Before(reference.Add(DefaultResultOwedMaxAge)) {
-					continue
-				}
-				if err := s.DiscardResultOwed(rec.TaskID, rec.Attempt, ""); err != nil {
-					errs = append(errs, fmt.Errorf("resultstore: 撤销 %s 的过期结果欠账: %w", dir, err))
-					continue
-				}
-			}
-			if rec.TTL <= 0 {
-				continue
-			}
-			if now.Before(reference.Add(time.Duration(rec.TTL) * time.Second)) {
-				continue
-			}
-			// 先删系统创建的 work dir（必须在 work root 下），再删结果副本。
-			if rec.SystemWorkDir != "" {
-				if err := removeOwned(s.WorkRoot, rec.SystemWorkDir); err != nil {
-					errs = append(errs, err)
-				} else {
-					removed = append(removed, rec.SystemWorkDir)
-				}
-			}
-			if err := removeOwned(s.Root, dir); err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			removed = append(removed, dir)
 		}
 	}
+	overCap, capErrs := s.collectOverCap(active, kept)
+	removed = append(removed, overCap...)
+	errs = append(errs, capErrs...)
 	errs = append(errs, pruneEmptyDirs(s.Root, now)...)
 	errs = append(errs, pruneEmptyDirs(s.WorkRoot, now)...)
+	return removed, errs
+}
+
+type attemptDir struct {
+	dir string
+	rec Record
+}
+
+func (a attemptDir) reference() time.Time {
+	if !a.rec.FinishedAt.IsZero() {
+		return a.rec.FinishedAt
+	}
+	return a.rec.CreatedAt
+}
+
+func (a attemptDir) pinned(active map[string]bool) bool {
+	return active[a.rec.TaskID] || a.rec.TTL <= 0 || needsAckDelivery(a.rec) || needsResultDelivery(a.rec)
+}
+
+func (s *Store) collectExpired(now time.Time, active map[string]bool, a attemptDir) (bool, []string, []error) {
+	if active[a.rec.TaskID] {
+		return false, nil, nil
+	}
+	if needsAckDelivery(a.rec) {
+		return false, nil, nil
+	}
+	reference := a.reference()
+	if needsResultDelivery(a.rec) {
+		if now.Before(reference.Add(DefaultResultOwedMaxAge)) {
+			return false, nil, nil
+		}
+		if err := s.DiscardResultOwed(a.rec.TaskID, a.rec.Attempt, ""); err != nil {
+			return false, nil, []error{fmt.Errorf("resultstore: 撤销 %s 的过期结果欠账: %w", a.dir, err)}
+		}
+	}
+	if a.rec.TTL <= 0 {
+		return false, nil, nil
+	}
+	if now.Before(reference.Add(time.Duration(a.rec.TTL) * time.Second)) {
+		return false, nil, nil
+	}
+	return s.removeAttempt(a)
+}
+
+// removeAttempt 先删系统创建的 work dir（必须在 work root 下），再删结果副本。
+func (s *Store) removeAttempt(a attemptDir) (bool, []string, []error) {
+	var removed []string
+	var errs []error
+	if a.rec.SystemWorkDir != "" {
+		if err := removeOwned(s.WorkRoot, a.rec.SystemWorkDir); err != nil {
+			errs = append(errs, err)
+		} else {
+			removed = append(removed, a.rec.SystemWorkDir)
+		}
+	}
+	if err := removeOwned(s.Root, a.dir); err != nil {
+		return false, removed, append(errs, err)
+	}
+	return true, append(removed, a.dir), errs
+}
+
+func (s *Store) collectOverCap(active map[string]bool, kept []attemptDir) ([]string, []error) {
+	if s.MaxAttempts <= 0 || len(kept) <= s.MaxAttempts {
+		return nil, nil
+	}
+	sort.SliceStable(kept, func(i, j int) bool { return kept[i].reference().Before(kept[j].reference()) })
+	over := len(kept) - s.MaxAttempts
+	var removed []string
+	var errs []error
+	for _, a := range kept {
+		if over <= 0 {
+			break
+		}
+		if a.pinned(active) {
+			continue
+		}
+		deleted, paths, oneErrs := s.removeAttempt(a)
+		removed = append(removed, paths...)
+		errs = append(errs, oneErrs...)
+		if deleted {
+			over--
+		}
+	}
 	return removed, errs
 }
 

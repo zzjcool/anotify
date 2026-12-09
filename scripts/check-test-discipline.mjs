@@ -18,14 +18,16 @@
  *      `locator("button").first()` 把「真的命中了两个按钮」（结构回归）静默降级成
  *      「点了第一个」。选择器越宽测试越安全，回归越看不见。
  *
- * 判据（棘轮 ratchet，全部纯静态、零 npm 依赖）：另加两条判据 —— `test-race` 目标必须存在且被 CI 引用，`t.Parallel()` 只许出现在 `PARALLEL_ALLOWLIST` 登记过的文件里（#946）
+ * 判据（棘轮 ratchet，全部纯静态、零 npm 依赖）：另加三条判据 —— `test-race` 目标必须存在且被 CI 引用，`t.Parallel()` 只许出现在 `PARALLEL_ALLOWLIST` 登记过的文件里（#946），`for … range` 循环体里裸 `t.Setenv` 的形态（#1077）
  *
  *   1. `scripts/e2e/**\/*.mjs` 的 `waitForTimeout(`                      ≤ BASELINE.waitForTimeout
  *   2. 同目录 `.catch(() => {})` / `.catch(()=>{})` / `.catch(() => null)` ≤ BASELINE.swallowCatch
  *   3. `internal/**\/*_test.go` 的 `t.Skip(` / `t.Skipf(`                 ≤ BASELINE.testSkip
  *      且**每一处**都必须在 SKIP_ALLOWLIST 里登记理由；未登记的新增点必红
  *   4. 同目录 `time.Sleep(`                                              ≤ BASELINE.timeSleep
- *   5. `scripts/e2e/**\/*.mjs` 里「裸标签选择器 + 紧跟 `.first()`/`.nth(`」 ≤ BASELINE.bareTagFirstNth
+ *   5. `scripts/e2e/**\/*.mjs` 里「裸标签选择器 + 紧跟 `.first()`/`.nth(`」 ≤ BASELINE.bareTagFirstNth；
+ *      `internal/**` + `cmd/**` 的 `for … range` 循环体里裸 `t.Setenv(` / `os.Setenv(` / `t.Chdir(` ≤ BASELINE.loopEnvAssign
+ *      （同循环的 `t.Run(` 闭包内的不算；每个子测试自己 set/restore 才是隔离，#1077）
  *   6. **双向棘轮**：当前值**低于**基线也红（「已改善，请同步下调基线」）。
  *      基线一旦过期就变成下一次回归的挡箭牌；本仓已有这条纪律的范本 ——
  *      `internal/server/vocabulary_test.go:303`「白名单不许过期」。
@@ -53,12 +55,10 @@
  *   node scripts/check-test-discipline.mjs --self-test   # 守卫自身的红/绿双侧自证（内存 fixture）
  *   node scripts/check-test-discipline.mjs --help
  *
- * 退出码：0 = 五项全部吻合基线且竞态元断言成立；1 = 有一项判据不成立（超基线/低于基线/未登记 skip/文件数过少/test-race 目标或 CI 引用缺失）；
+ * 退出码：0 = 六项全部吻合基线且竞态元断言成立；1 = 有一项判据不成立（超基线/低于基线/未登记 skip/文件数过少/test-race 目标或 CI 引用缺失）；
  *         2 = 用法错误（未知参数）或读不到 Makefile / 工作流。
  *
- * 接线：计划挂在 `make ci`（docs/lint-guards.md 的 L3 行）。本任务冻结契约只允许新建
- *   本文件，所以 Makefile / ci.yml 的接线由协调者落地；单独跑就是上面的命令。两个模式
- *   都是毫秒级（纯解析，不起浏览器，不跑 go test），适合放进 PR 门禁的最前一道。
+ * 接线：已挂 `make ci`（docs/lint-guards.md 的 L3 行）；两个模式都是毫秒级纯解析，适合放在 PR 门禁的最前一道。
  *
  * 边界（明确不做）：
  *   · 不做语法树分析：判据是「形态计数」，宁可少抓一种写法，也不做会误报的启发式。
@@ -68,7 +68,7 @@
  *
  * 基线实测：2026-11-16，main @ `e6fcc8fe`，命令 `node scripts/check-test-discipline.mjs`
  *   （55 个 e2e mjs / 201 个 internal 测试文件）。
- *   五项实测值：waitForTimeout 19 / swallowCatch 33 / testSkip 1 / timeSleep 37 / bareTagFirstNth 3
+ *   六项实测值（现值见 BASELINE）：waitForTimeout 19 / swallowCatch 33 / testSkip 1 / timeSleep 21 / bareTagFirstNth 3 / loopEnvAssign 0
  *   复现命令（与脚本口径一致，剥注释后的值）见每项注释里的 grep 基线命令。
  */
 import fs from "node:fs";
@@ -101,15 +101,17 @@ export const BASELINE = {
 	timeSleep: 21,
 	// 裸标签 + .first()/.nth(；实测点：f3-source.mjs:145/147、f3-i18n-cases.mjs:139
 	bareTagFirstNth: 3,
+	loopEnvAssign: 0, // #1077：range 循环体里裸 t.Setenv/os.Setenv/t.Chdir（不在同循环的 t.Run 闭包内）；两处已抽子测试，故 0
 };
 
-/** 五项的门面名字（打印用），顺序即判据顺序。 */
+/** 六项的门面名字（打印用），顺序即判据顺序。 */
 export const ITEMS = [
 	{ key: "waitForTimeout", name: "e2e/waitForTimeout" },
 	{ key: "swallowCatch", name: "e2e/swallow-catch" },
 	{ key: "testSkip", name: "go/t.Skip" },
 	{ key: "timeSleep", name: "go/time.Sleep" },
 	{ key: "bareTagFirstNth", name: "e2e/bare-tag-first-nth" },
+	{ key: "loopEnvAssign", name: "go/loop-env-assign" },
 ];
 
 /**
@@ -433,6 +435,98 @@ export function scanTimeSleep(sources) {
 	return scanPattern(sources, [/\btime\.Sleep\s*\(/g]);
 }
 
+export const LOOP_ENV_CALLS = [/\bt\.Setenv\s*\(/g, /\bos\.Setenv\s*\(/g, /\bt\.Chdir\s*\(/g];
+export const RUN_CALL = /\bt\.Run\s*\(/g;
+
+function maskedSlice(src, from, to) {
+	let out = "";
+	for (let i = from; i < to; i++) out += src.mask[i] === 1 ? src.text[i] : " ";
+	return out;
+}
+
+function matchingBrace(src, open) {
+	let depth = 0;
+	for (let i = open; i < src.text.length; i++) {
+		if (src.mask[i] !== 1) continue;
+		const c = src.text[i];
+		if (c === "{") depth++;
+		else if (c === "}") {
+			depth--;
+			if (depth === 0) return i;
+		}
+	}
+	return -1;
+}
+
+function nextCodeIndex(src, from) {
+	for (let i = from; i < src.text.length; i++) if (src.mask[i] === 1 && !/\s/.test(src.text[i])) return i;
+	return -1;
+}
+
+export function rangeLoopBodies(src) {
+	const bodies = [];
+	const forRe = /\bfor\b/g;
+	let m;
+	while ((m = forRe.exec(src.text)) !== null) {
+		if (src.mask[m.index] !== 1) continue;
+		let from = m.index + 3;
+		for (;;) {
+			const open = nextCodeIndex(src, from);
+			if (open < 0) break;
+			if (src.text[open] === ";" || src.text[open] === "}") break;
+			if (src.text[open] !== "{") {
+				from = open + 1;
+				continue;
+			}
+			const header = maskedSlice(src, m.index, open);
+			if (!/\brange\b/.test(header)) break;
+			const close = matchingBrace(src, open);
+			if (close < 0) break;
+			const after = nextCodeIndex(src, close + 1);
+			if (after >= 0 && src.text[after] === "{") {
+				from = close + 1;
+				continue;
+			}
+			bodies.push({ open, close });
+			break;
+		}
+	}
+	return bodies;
+}
+
+export function scanLoopEnvAssigns(sources) {
+	const hits = [];
+	const seen = new Set();
+	for (const src of sources) {
+		for (const body of rangeLoopBodies(src)) {
+			const runSpans = [];
+			RUN_CALL.lastIndex = body.open;
+			let rm;
+			while ((rm = RUN_CALL.exec(src.text)) !== null) {
+				if (rm.index > body.close) break;
+				if (src.mask[rm.index] !== 1) continue;
+				const close = matchParen(src.text, src.mask, rm.index + rm[0].length - 1);
+				if (close > rm.index) runSpans.push({ open: rm.index, close });
+			}
+			for (const re of LOOP_ENV_CALLS) {
+				re.lastIndex = body.open;
+				let m;
+				while ((m = re.exec(src.text)) !== null) {
+					if (m.index > body.close) break;
+					if (src.mask[m.index] !== 1) continue;
+					if (runSpans.some((s) => m.index > s.open && m.index < s.close)) continue;
+					const hit = hitAt(src, m.index, m[0].trim());
+					const key = `${hit.path}:${hit.line}:${hit.col}`;
+					if (seen.has(key)) continue;
+					seen.add(key);
+					hits.push(hit);
+				}
+			}
+		}
+	}
+	return hits.sort((a, b) => (a.path === b.path ? a.line - b.line : a.path < b.path ? -1 : 1));
+}
+
 export const PARALLEL_ALLOWLIST = [];
 export const MIN_PARALLEL_SCAN_FILES = { internal: 400, cmd: 55 };
 
@@ -618,10 +712,10 @@ function lineTextOf(src, line) {
  *
  * 入参：
  *   sources  = buildSource 的数组（用于把 skip 命中点对到登记表行文本）
- *   counts   = { waitForTimeout, swallowCatch, testSkip, timeSleep, bareTagFirstNth }
+ *   counts   = { waitForTimeout, swallowCatch, testSkip, timeSleep, bareTagFirstNth, loopEnvAssign }
  *   skipHits = scanTestSkips 的命中点（未登记即红）
  *   baseline / allowlist / scanned / minScanned / items
- * 出参：{ rows, issues }；rows 恒为五项（打印 `name: count / baseline`）。
+ * 出参：{ rows, issues }；rows 恒为六项（打印 `name: count / baseline`）。
  */
 export function evaluate({
 	sources = [],
@@ -776,6 +870,7 @@ function zeroBaseline(overrides = {}) {
 		testSkip: 0,
 		timeSleep: 0,
 		bareTagFirstNth: 0,
+		loopEnvAssign: 0,
 		...overrides,
 	};
 }
@@ -791,6 +886,7 @@ function runFixture({ e2eText = "", goText = "", baseline = zeroBaseline(), allo
 		testSkip: scanTestSkips(go).length,
 		timeSleep: scanTimeSleep(go).length,
 		bareTagFirstNth: scanBareTagFirstNth(e2e).length,
+		loopEnvAssign: scanLoopEnvAssigns(go).length,
 	};
 	const res = evaluate({
 		sources,
@@ -1030,11 +1126,40 @@ function selfTest() {
 		);
 	}
 
+	{
+		const goText = [
+			"func TestLoop(t *testing.T) {",
+			'\tfor _, c := range []struct{ raw string }{{ "a" }, { "b" }} {',
+			'\t\tt.Setenv("K", c.raw)',
+			"\t}",
+			'\tfor _, c := range []struct{ raw string }{{ "a" }} {',
+			"\t\tt.Run(c.raw, func(t *testing.T) {",
+			'\t\t\tos.Setenv("K", c.raw)',
+			"\t\t})",
+			"\t}",
+			"\tfor i := 0; i < 3; i++ {",
+			'\t\tt.Setenv("K", "x")',
+			"\t}",
+			'\t// for _, c := range cases { t.Setenv("K", c.raw) }',
+			'\tmsg := "for _, c := range cases { t.Setenv(`K`, c.raw) }"',
+			"\t_ = msg",
+			"}",
+			"",
+		].join("\n");
+		const hits = scanLoopEnvAssigns([buildSource(GO, goText, "go")]);
+		const over = runFixture({ goText });
+		check(
+			"⑮ 循环体裸 t.Setenv/os.Setenv 命中（复合字面量头部不误判）；t.Run 内 / 非 range 循环 / 注释 / 字符串不算",
+			hits.length === 1 && hits[0].line === 3 && kinds(over).includes("over"),
+			JSON.stringify({ hits, counts: over.counts }),
+		);
+	}
+
 	if (failed > 0) {
 		console.error(`❌ 守卫自测失败（${failed} 项）—— 先修守卫，别让它假绿`);
 		return 1;
 	}
-	console.log("  ✅ 守卫自测通过（超/低/等/登记/过期/注释/字符串/裸标签/文件数/吞异常/两类假阳性/竞态元断言/t.Parallel allowlist 十四组都钉住了）");
+	console.log("  ✅ 守卫自测通过（超/低/等/登记/过期/注释/字符串/裸标签/文件数/吞异常/两类假阳性/竞态元断言/t.Parallel allowlist/循环体 env 赋值 十五组都钉住了）");
 	return 0;
 }
 
@@ -1048,12 +1173,14 @@ function runCheck() {
 	const { e2e, go } = collectSources();
 	const sources = [...e2e, ...go];
 
+	const testSources = collectTestSources();
 	const counts = {
 		waitForTimeout: scanWaitForTimeout(e2e).length,
 		swallowCatch: scanSwallowedCatch(e2e).length,
 		testSkip: scanTestSkips(go).length,
 		timeSleep: scanTimeSleep(go).length,
 		bareTagFirstNth: scanBareTagFirstNth(e2e).length,
+		loopEnvAssign: scanLoopEnvAssigns(testSources).length,
 	};
 	const skipHits = scanTestSkips(go);
 
@@ -1069,7 +1196,6 @@ function runCheck() {
 		return 2;
 	}
 
-	const testSources = collectTestSources();
 	const parallelHits = scanParallelCalls(testSources);
 	const parallel = judgeParallel({ sources: testSources, hits: parallelHits });
 
@@ -1127,7 +1253,7 @@ function runCheck() {
 	issues.push(...race, ...parallel);
 	if (issues.length === 0) {
 		console.log(
-			`✅ 五项全部与基线一致（t.Skip 登记 ${stats.skipRegistered}/${stats.skipHits} 命中）—— ` +
+			`✅ 六项全部与基线一致（t.Skip 登记 ${stats.skipRegistered}/${stats.skipHits} 命中）—— ` +
 				"有改善请同步下调基线；新增必须在此刻被拦住",
 		);
 		return 0;
@@ -1151,7 +1277,7 @@ function usage() {
 	console.error(
 		[
 			"用法：",
-			"  node scripts/check-test-discipline.mjs              跑守卫（五项基线棘轮 + 竞态元断言 + t.Parallel 登记，共七项，超/低于基线都红）",
+			"  node scripts/check-test-discipline.mjs              跑守卫（六项基线棘轮 + 竞态元断言 + t.Parallel 登记，共八项，超/低于基线都红）",
 			"  node scripts/check-test-discipline.mjs --self-test  守卫自身的红/绿双侧自证（内存 fixture）",
 			"  node scripts/check-test-discipline.mjs --help",
 			"退出码：0 全绿 / 1 判据不成立 / 2 用法错误",
