@@ -850,7 +850,7 @@
 	// 里的 {namespace}）与 `metadata.displayName`（人读名）。`data-ns-id` 属性
 	// 保留给 e2e 定位，值就是 namespace name。
 	async function mountNamespaceSwitcher(box, slot, opts) {
-		/* 「全部命名空间」只由 mountLayout({scopeAll:true}) 的页面渲染（今天是总览页）。
+		/* 「全部命名空间」只由 mountLayout({scopeAll:true}) 的页面渲染（index / events / orphans）。
 		 * 这里只是**多一项可选**：其他页面不传 = DOM 与行为逐字不变。 */
 		const switcher = opts || {};
 		const showAll = !!switcher.scopeAll;
@@ -1014,8 +1014,12 @@
 
 		/* 切到「全部命名空间」：去掉 URL 的 `?namespace=` 再整页重载（URL 是唯一真源，
 		 * 不 reload 的话页面里的数据还是上一个 ns 的）。**不写 localStorage** ——
-		 * 其他页面永远是单 ns，不该被首页的聚合视图带歪（D1/D5）。 */
+		 * 其他页面永远是单 ns，不该被首页的聚合视图带歪（D1/D5）；已在全部模式则保持原 URL（#1085）。 */
 		function goAllNamespaces() {
+			if (allActive) {
+				close();
+				return;
+			}
 			navigateKeepingQuery((url) => url.searchParams.delete("namespace"));
 		}
 
@@ -1447,9 +1451,9 @@
 				// 三页；能力与节点已随命名空间）。页面必须标出来，否则用户切了
 				// 命名空间发现列表没变，只会以为功能坏了。
 				scopeLevel: "",
-				/* 「全部命名空间」是一等视图，**只有**声明了 scopeAll 的页面（今天只有
-				 * 首页总览）才有：侧栏选择器多第一项，面包屑写「全部命名空间」。
-				 *   scopeAllActive = 当前就在全部模式（URL 里没有具体 namespace）。 */
+				/* 「全部命名空间」是一等视图，**只有**声明了 scopeAll 的页面（index / events /
+				 * orphans）才有：侧栏选择器多第一项，面包屑写「全部命名空间」。
+				 *   scopeAllActive = 当前就在全部模式（URL 是首页裸链接或 `?namespace=*`）。 */
 				scopeAll: false,
 				scopeAllActive: false,
 				/* 本页的范围参数：全站默认 `?namespace=`；页面若用**别的** query 表达
@@ -1924,7 +1928,7 @@
 			if (bellBtn.dataset.failed != null && Number.isFinite(total)) {
 				writeNotifySeen(notifySeenKey(), total);
 			}
-			location.href = "orphans.html";
+			location.href = scopeAllMode ? "orphans.html?namespace=*" : "orphans.html";
 		}
 
 		/* D3：从抽屉态放大到桌面后，侧栏不再是模态框 —— 只剥角色，不碰滚动锁。 */
@@ -2341,7 +2345,7 @@
 	const SCOPE_KEY = "anotify.scope";
 	let scope = readScope();
 
-	/* 全部命名空间模式（只有总览页会置位，见 mountLayout 的 scopeAll/scopeAllActive）：
+	/* 全部命名空间模式（只有声明了 scopeAll 的页面会置位，见 mountLayout 的 scopeAll/scopeAllActive）：
 	 *   · scope 引导不 bootstrap、不落盘（ensureScope 直接短路）
 	 *   · 选择器不回落 list[0]、不写回生效值，面包屑写「全部命名空间」
 	 * 其他页面永远是 false —— 它们的单 ns 行为逐字不变。 */

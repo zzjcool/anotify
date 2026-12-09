@@ -5163,9 +5163,10 @@ test('#1063 events: ?namespace=* 跨 ns 读、范围行写全部命名空间；�
 test('#1063 index: 全部命名空间模式下「全部事件 →」带 ?namespace=*，失败 KPI 落 orphans', async () => {
   const all = await b2Page('index', '?namespace=*');
   assert.equal(all.get('events-open').getAttribute('href'), 'events.html?namespace=*', '全部模式跳事件页必须带上全部范围');
-  assert.equal(all.get('kpi-failed-link').getAttribute('href'), 'orphans.html');
+  assert.equal(all.get('kpi-failed-link').getAttribute('href'), 'orphans.html?namespace=*', '#1085：全部模式的失败 KPI 必须把全部范围带给阻塞任务页');
   const single = await b2Page('index', '?namespace=default');
   assert.equal(single.get('events-open').getAttribute('href'), null, '单 ns 模式不改写事件页链接（沿用静态 href）');
+  assert.equal(single.get('kpi-failed-link').getAttribute('href'), 'orphans.html', '#1085：单 ns 模式的落点逐字不变（范围由 localStorage 跟随）');
   const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
   assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 只在全部模式加范围）');
   assert.match(source, /id="kpi-failed-link"\s*\n\s*href="orphans\.html"/, '静态 KPI 落点也是阻塞任务页');
@@ -5181,15 +5182,16 @@ test('#1063 capability 详情：身份块第一项是命名空间', async () => 
   assert.match(b2Text(kvs[0]), /命名空间：\s*prod/, '身份块第一项必须是命名空间（值是真实 ns）');
 });
 
-test('#1063 通知铃：落点是阻塞任务页，不是全量事件流', async () => {
-  const run = loadAnotify({ fetch: async url => url === '/v1/auth/me'
+async function layoutHarness(opts = {}) {
+  const run = loadAnotify({ search: opts.search || '', storage: opts.storage, fetch: async url => url === '/v1/auth/me'
     ? jsonResponse({ id: 'usr_1', username: 'u', role: 'member' })
     : url === '/v1/namespaces'
       ? jsonResponse({ apiVersion: 'anotify/v1', kind: 'NamespaceList', items: [
         { metadata: { name: 'default' }, status: { stats: { tasksByPhase: { failed: 2 } } } },
+        { metadata: { name: 'prod', displayName: 'Prod' }, status: { stats: { tasksByPhase: { failed: 0 } } } },
       ] })
       : jsonResponse({ apiVersion: 'anotify/v1', kind: 'List', items: [] }) });
-  const doc = run.sandbox.document, ids = new Map(), timers = [];
+  const doc = run.sandbox.document, ids = new Map(), timers = [], assigned = [];
   function element(tag) {
     const n = fakeNode(tag), set = n.setAttribute, listeners = [];
     n.setAttribute = (key, value) => {
@@ -5209,19 +5211,100 @@ test('#1063 通知铃：落点是阻塞任务页，不是全量事件流', async
   const main = element('main'); main.setAttribute('id', 'page-main');
   doc.body.append(main);
   doc.getElementById = id => ids.get(id) || null;
+  run.sandbox.AnotifyI18n = { 'scope.all_namespaces': '全部命名空间', 'scope.all_sub': '聚合全部命名空间' };
+  run.sandbox.URL = URL;
+  run.sandbox.location.assign = url => assigned.push(String(url));
   run.sandbox.addEventListener = () => {};
   run.sandbox.removeEventListener = () => {};
   run.sandbox.IntersectionObserver = class { observe() {} disconnect() {} };
   run.sandbox.setInterval = fn => { const id = setInterval(fn, 100000); timers.push(id); return id; };
+  return { run, ids, doc, assigned, timers };
+}
+
+async function settleBell(harness) {
+  for (let i = 0; i < 40 && (harness.ids.get('notify-bell')?.dataset?.failed == null); i++) await new Promise(setImmediate);
+  const bell = harness.ids.get('notify-bell');
+  assert.ok(bell, '顶栏必须有通知铃');
+  return bell;
+}
+
+test('#1063 通知铃：落点是阻塞任务页，不是全量事件流', async () => {
+  const h = await layoutHarness();
   try {
-    run.A.mountLayout({ active: 'index' });
-    for (let i = 0; i < 40 && (ids.get('notify-bell')?.dataset?.failed == null); i++) await new Promise(setImmediate);
-    const bell = ids.get('notify-bell');
-    assert.ok(bell, '顶栏必须有通知铃');
+    h.run.A.mountLayout({ active: 'index' });
+    const bell = await settleBell(h);
     assert.equal(bell.dataset.failed, '2');
     bell.click();
-    assert.equal(String(run.sandbox.location.href), 'orphans.html', '铃铛落点必须是阻塞任务页');
-  } finally { for (const id of timers) clearInterval(id); }
+    assert.equal(String(h.run.sandbox.location.href), 'orphans.html', '铃铛落点必须是阻塞任务页');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1085 通知铃 / 面包屑：全部模式的落点带 ?namespace=*，范围行写全部命名空间', async () => {
+  const h = await layoutHarness({ search: '?namespace=*' });
+  try {
+    h.run.A.mountLayout({ active: 'orphans', scopeAll: true, scopeAllActive: true });
+    const bell = await settleBell(h);
+    assert.equal(bell.dataset.failed, '2', '全部模式的失败计数是各 ns 求和（`*` 口径）');
+    const crumb = h.ids.get('scope-crumb');
+    assert.ok(crumb, '顶栏必须有范围行 #scope-crumb');
+    assert.equal(String(crumb.textContent), '全部命名空间', '全部模式的范围行必须说「全部命名空间」');
+    assert.equal(crumb.dataset.ns, '*', '范围行的 data-ns 是契约锚点（D5）');
+    bell.click();
+    assert.equal(String(h.run.sandbox.location.href), 'orphans.html?namespace=*', '全部模式的铃铛必须把全部范围带给阻塞任务页');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1085 选择器：已处于全部模式时点「全部命名空间」保持 ?namespace=*，选具体 ns 照旧导航', async () => {
+  const h = await layoutHarness({ search: '?namespace=*', storage: { 'anotify.scope': JSON.stringify({ namespace: 'prod' }) } });
+  try {
+    h.run.sandbox.location.href = 'https://anotify.test/orphans.html?namespace=*';
+    h.run.A.mountLayout({ active: 'orphans', scopeAll: true, scopeAllActive: true });
+    let all = null;
+    for (let i = 0; i < 40 && !all; i++) {
+      await new Promise(setImmediate);
+      all = b2Find(h.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === '*')[0] || null;
+    }
+    assert.ok(all, '全部模式的选择器必须有 [data-ns-id="*"] 这一项');
+    assert.equal(all.getAttribute('aria-checked'), 'true', '全部模式下这一项必须是选中态');
+    all.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(h.assigned, [], '已经处于全部模式时点它必须幂等：不导航、不删 ?namespace=*');
+    assert.equal(JSON.parse(h.run.store.get('anotify.scope')).namespace, 'prod', '全部模式一个字节都不落盘（D1）');
+    const prod = b2Find(h.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === 'prod')[0];
+    assert.ok(prod, '选择器必须列出具体命名空间');
+    prod.click();
+    assert.equal(h.assigned.length, 1, '选具体 ns 必须照旧整页导航（URL 是唯一真源）');
+    assert.match(h.assigned[0], /namespace=prod/);
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空间；单 ns / 裸 URL 行为不变', async () => {
+  const layouts = [];
+  const orphanPage = (search, options) => b2Page('orphans', search, run => {
+    run.A.mountLayout = opts => layouts.push(opts);
+    run.sandbox.document.getElementById('orp-age').value = '120';
+  }, options);
+  const storedProd = { storage: { 'anotify.scope': JSON.stringify({ namespace: 'prod' }) } };
+  const all = await orphanPage('?namespace=*', storedProd);
+  const allCall = all.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
+  assert.match(allCall.url, /namespace=\*/, '?namespace=* 必须原样进请求（URL 胜过 localStorage 里的旧单 ns）');
+  assert.equal(layouts[0].scopeAll, true, '全部模式必须让布局渲染「全部命名空间」这一项');
+  assert.equal(layouts[0].scopeAllActive, true, '全部模式必须选中「全部命名空间」（面包屑/切换器同源）');
+  const allRows = b2Find(all.get('orp-list'), n => String(n.className || '').includes('orp-id'));
+  assert.ok(allRows.length, '全部模式必须真的列出孤儿任务');
+  assert.equal(allRows.some(n => n.tagName === 'A'), false, '跨 ns 汇总没有单 ns 可跳：行不得伪造成单 ns 深链');
+  const single = await orphanPage('?namespace=default', storedProd);
+  const singleCall = single.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
+  assert.match(singleCall.url, /namespace=default/);
+  assert.equal(layouts[1].scopeAll, false, '单 ns 模式的选择器 DOM 与今天逐字不变');
+  assert.equal(layouts[1].scopeAllActive, false);
+  const singleRows = b2Find(single.get('orp-list'), n => String(n.className || '').includes('orp-id'));
+  assert.ok(singleRows.length, '单 ns 模式必须照旧列出孤儿任务');
+  assert.ok(singleRows.every(n => n.tagName === 'A' && /namespace=default/.test(String(n.href || n.getAttribute('href')))), '单 ns 的行必须链到本 ns 的任务详情');
+  const bare = await orphanPage('', storedProd);
+  const bareCall = bare.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
+  assert.match(bareCall.url, /namespace=prod/, '裸 URL 仍按持久化范围取数（既有行为不变）');
+  assert.equal(layouts[2].scopeAll, false);
 });
 
 test("F2b2 final Task action409: concurrent real cancel cannot paint abandon success; refresh shows terminal", async () => {
