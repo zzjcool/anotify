@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 // #378：危险操作不再是原生 confirm()，而是文档里的 #anotify-dialog；驱动真实按钮。
-import { acceptDialog } from './f3-dialogs.mjs';
+import { acceptDialog, clickUndo, waitUndoBar } from './f3-dialogs.mjs';
 const files = {
   'playbook.yaml': `apiVersion: anotify/v1\nkind: Playbook\nmetadata:\n  name: project-chain\n  displayName: Project chain\n  version: 1\nspec:\n  values:\n    type: object\n    additionalProperties: false\n    required: [project]\n    properties:\n      project: { type: string, pattern: '^[a-z][a-z0-9-]*$' }\n      env: { type: string, enum: [dev, prod], default: prod }\n      credential: { type: string, writeOnly: true }\n  capabilities:\n    - capabilities/review.yaml\n    - capabilities/fixer.yaml\n  sources:\n    - sources/on-push.yaml\n`,
   'capabilities/review.yaml': `apiVersion: anotify/v1
@@ -442,8 +442,14 @@ export async function playbook(d,mode){
     await shot('release-yaml');
     await page.locator('#rd-yaml-close').click();
     await page.locator('#rd-yaml-drawer').waitFor({ state: 'hidden' });
-    /* #553：卸载后不再是「已卸载或不存在」面板，而是已卸载视图：顶部说明 + 对象空态 + 卸载按钮 hidden。 */
-    await acceptDialog(page, () => page.locator('#rd-uninstall').click());
+    /* #1071：生效中且 pinned 非空 → 卸载走「撤销优先」（不弹确认框），撤销 = POST …/restore。 */
+    await page.locator('#rd-uninstall').click();
+    const uninstallUndo = await waitUndoBar(page);
+    assert.match(uninstallUndo, /blue/, '#1071 生效中实例的卸载必须给撤销条（之前这条路径永远走不到）：' + uninstallUndo);
+    await clickUndo(page);
+    await page.waitForFunction(() => document.querySelectorAll('#rd-objects [data-object]').length === 3);
+    assert.equal(await page.locator('[data-uninstalled-notice]').count(), 0, '#1071 撤销成功必须回到安装态（不再有已卸载说明）');
+    await page.locator('#rd-uninstall').click();
     await page.locator('[data-uninstalled-notice]').waitFor();
     assert.match(await page.locator('#rd-objects').innerText(), /uninstalled/i,
       '#553 卸载后对象区给「对象已卸载」空态（不再是 gone 面板）：' + await page.locator('#rd-objects').innerText());
@@ -556,7 +562,7 @@ export async function playbook(d,mode){
     assert.equal((await calls()).filter(call => call.url.endsWith('/yaml')).length, yamlCallsBefore, '0 对象空态不发请求');
     await page.locator('#rd-yaml-close').click();
     await page.locator('#rd-yaml-drawer').waitFor({ state: 'hidden' });
-    check('#548 two-level IA: release list without objects, per-release detail objects/receipt, no crossing, direct URL, empty YAML; #553 uninstall → uninstalled view (notice/empty objects/hidden uninstall, YAML drawer on as=installed); #565 uninstalled group visible without any control (no switch, fewer buttons, one installs request), 5 + expand rest, two distinct empty states');
+    check('#548 two-level IA: release list without objects, per-release detail objects/receipt, no crossing, direct URL, empty YAML; #553 uninstall → uninstalled view (notice/empty objects/hidden uninstall, YAML drawer on as=installed); #1071 uninstall of a live release with pinned → undo bar → restore → installed again; #565 uninstalled group visible without any control (no switch, fewer buttons, one installs request), 5 + expand rest, two distinct empty states');
     await clean('release');
   }
   if (mode === 'missing') {

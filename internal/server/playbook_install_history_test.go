@@ -6,6 +6,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +204,9 @@ func TestPlaybookReleaseDetailUninstalledReadable(t *testing.T) {
 	if activeDefault.ObjectsGone || activeDefault.UninstalledAt != "" || strings.Contains(activeRaw, "objectsGone") {
 		t.Fatalf("生效中的详情不得带已卸载视图字段：%s", activeRaw)
 	}
+	if len(activeDefault.Pinned) != 3 {
+		t.Fatalf("生效中的详情必须给安装时快照 pinned（#1071 卸载撤销条的唯一数据源），got %+v：%s", activeDefault.Pinned, activeRaw)
+	}
 	_, activeWithParam := env.releaseDetailWith(t, slug, "gone", "include=uninstalled")
 	if activeWithParam != activeRaw {
 		t.Fatalf("生效中实例带 include=uninstalled 的响应必须与缺省逐字节相同\n缺省: %s\n带参: %s", activeRaw, activeWithParam)
@@ -257,6 +261,9 @@ func TestPlaybookReleaseDetailUninstalledReadable(t *testing.T) {
 	if caps != 2 || srcs != 1 {
 		t.Fatalf("pinned 分布不对：caps=%d srcs=%d", caps, srcs)
 	}
+	if !reflect.DeepEqual(doc.Pinned, activeDefault.Pinned) {
+		t.Fatalf("卸载前后 pinned 必须逐条一致（快照与是否已卸载无关）：卸载前 %+v / 卸载后 %+v", activeDefault.Pinned, doc.Pinned)
+	}
 
 	yamlRec := env.do(t, "GET", env.path("/"+slug+"/releases/gone/yaml?as=installed"), nil)
 	if yamlRec.Code != http.StatusOK {
@@ -280,5 +287,22 @@ func TestPlaybookReleaseDetailUninstalledReadable(t *testing.T) {
 	liveDoc, _ := env.releaseDetailWith(t, slug, "live", "")
 	if len(liveDoc.Objects.Capabilities) != 2 || len(liveDoc.Objects.Sources) != 1 {
 		t.Fatalf("生效中的 live 详情应照旧列出对象：%+v", liveDoc.Objects)
+	}
+}
+
+func TestPlaybookReleaseDetailPinnedNeedsSnapshot(t *testing.T) {
+	env := newPlaybookTestEnv(t)
+	env.pbTestExportMux(t)
+	slug := "pb-pinned-legacy"
+	env.create(t, slug, pbTestExportBundle(slug))
+	installID, _ := pbTestInstallYAML(t, env, slug, "default", pbTestValues("demo"))
+	pbTestLegacyReceipt(t, env, installID)
+
+	doc, raw := env.releaseDetailWith(t, slug, "default", "")
+	if strings.Contains(raw, `"pinned"`) {
+		t.Fatalf("老回执没有快照 → 生效中的详情不得出现 pinned 键（前端据此保留卸载确认框）：%s", raw)
+	}
+	if len(doc.Objects.Capabilities) == 0 || len(doc.Objects.Sources) == 0 {
+		t.Fatalf("没有快照不影响对象列表：%s", raw)
 	}
 }

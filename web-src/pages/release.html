@@ -546,7 +546,7 @@
         badge(uninstalledView ? t("release.uninstalled") : t("pb.v4.release_active"), uninstalledView ? "badge-warn" : "badge-success");
         $("rd-uninstall").hidden = uninstalledView;
         $("rd-restore").hidden = !(uninstalledView && pinnedRefs().length); // 已卸载且有快照才出「按快照重装」
-        if (uninstalledView) uninstalledNotice(); // 只在已卸载视图出现，生效中实例的 DOM 不变
+        if (uninstalledView) uninstalledNotice(); else $("rd-notice")?.remove(); // 只在已卸载视图出现，生效中实例的 DOM 不变；撤销回到生效态要清掉旧说明（#1071）
         $("rd-content").hidden = false;
         $("rd-load-state").replaceChildren();
         select(detail.groups[0].valuesDigest);

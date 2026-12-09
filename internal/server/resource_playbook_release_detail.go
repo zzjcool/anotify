@@ -84,7 +84,7 @@ func (a *playbookAPI) releaseRestores(ctx context.Context, ns, slug, release str
 }
 
 // releaseDetail 把回执折叠组投影成详情文档（对象取当前生效版本，与按 release 导出 YAML 同口径；
-// 已卸载的实例则对象如实为空 + objectsGone，另给卸载时刻与安装时快照）。
+// 已卸载的实例则对象如实为空 + objectsGone 与卸载时刻；安装时快照 pinned 两种视图都给，#1071）。
 func (a *playbookAPI) releaseDetail(ctx context.Context, ns string, groups *store.PlaybookReleaseGroups) (playbookReleaseDetail, error) {
 	doc := playbookReleaseDetail{
 		Playbook:     playbookReleaseRef{Name: groups.PlaybookName, Version: groups.PlaybookVersion},
@@ -98,11 +98,6 @@ func (a *playbookAPI) releaseDetail(ctx context.Context, ns string, groups *stor
 	if groups.Uninstalled {
 		doc.ObjectsGone = true
 		doc.UninstalledAt = time.Unix(groups.UninstalledAt, 0).UTC().Format(time.RFC3339)
-		pinned, err := a.releasePinnedRefs(ctx, ns, groups.Receipts)
-		if err != nil {
-			return doc, err
-		}
-		doc.Pinned = pinned
 	} else {
 		caps, err := a.d.DB.ListCapabilities(ctx, ns)
 		if err != nil {
@@ -121,6 +116,11 @@ func (a *playbookAPI) releaseDetail(ctx context.Context, ns string, groups *stor
 			liveSrc[src.Name] = src
 		}
 	}
+	pinned, err := a.releasePinnedRefs(ctx, ns, groups.Receipts)
+	if err != nil {
+		return doc, err
+	}
+	doc.Pinned = pinned
 	for i := range groups.Groups {
 		group := groups.Groups[i]
 		objects, deps := releaseObjectsOf(group.Receipts, liveCap, liveSrc)
@@ -146,7 +146,7 @@ func (a *playbookAPI) releaseDetail(ctx context.Context, ns string, groups *stor
 	return doc, nil
 }
 
-// releasePinnedRefs 合并全部回执的安装时快照（同 `as=installed` 口径，#551 D5）；老回执 → 空切片，不 409。
+// releasePinnedRefs 合并全部回执的安装时快照（同 `as=installed` 口径，#551 D5）；老回执 → 空切片，不 409（#1071）。
 func (a *playbookAPI) releasePinnedRefs(ctx context.Context, ns string, receipts []playbook.Receipt) ([]playbook.PinnedRef, error) {
 	ids := make([]string, 0, len(receipts))
 	seen := make(map[string]bool, len(receipts))
@@ -242,7 +242,7 @@ type playbookReleaseDetail struct {
 	Objects       playbookReleaseObjects      `json:"objects"`
 	Dependencies  []playbook.Dependency       `json:"dependencies"`
 	Groups        []playbookReleaseParamGroup `json:"groups"`
-	// 这三个键只在已卸载视图（#553）出现：生效中实例的响应因此逐字节不变。
+	// 已卸载才出现的两个键（#553）；pinned 是安装时快照，两种视图都给（#1071）。
 	UninstalledAt string               `json:"uninstalledAt,omitempty"`
 	Pinned        []playbook.PinnedRef `json:"pinned,omitempty"`
 	ObjectsGone   bool                 `json:"objectsGone,omitempty"`
