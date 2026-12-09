@@ -483,8 +483,17 @@ export function collectSources() {
 			path: file,
 			dir: path.dirname(file),
 			lang: langOf(file),
-			text: readFileSync(path.join(ROOT, file), "utf8"),
+			text: stripShebang(readFileSync(path.join(ROOT, file), "utf8")),
 		}));
+}
+
+const SHEBANG_LINE = /^\s*#!/;
+
+export function stripShebang(text) {
+	return text
+		.split("\n")
+		.filter((line) => !SHEBANG_LINE.test(line))
+		.join("\n");
 }
 
 export function measure(sources) {

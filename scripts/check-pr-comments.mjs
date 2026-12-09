@@ -16,10 +16,12 @@ const MAX_HINTS = 6;
 
 const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 
+const SHEBANG_LINE = /^\s*#!/;
+
 function stripAnchors(text) {
 	return text
 		.split("\n")
-		.filter((line) => !ANCHOR_LINE.test(line) && !line.startsWith("#!"))
+		.filter((line) => !ANCHOR_LINE.test(line) && !SHEBANG_LINE.test(line))
 		.join("\n");
 }
 
@@ -224,6 +226,26 @@ export function selfTest() {
 			check("⑧ shebang 不是注释（新脚本的第一行不算新增注释）", checkRun(sh, "base").violations.length === 0);
 		} finally {
 			rmSync(sh, { recursive: true, force: true });
+		}
+	}
+	{
+		const yml = mkdtempSync(path.join(tmpdir(), "pr-comments-yml-"));
+		try {
+			git(["init", "-q", "-b", "base"], yml);
+			writeFileSync(path.join(yml, "keep.txt"), "keep\n");
+			git(["add", "-A"], yml);
+			git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"], yml);
+			git(["checkout", "-q", "-b", "feat"], yml);
+			writeFileSync(path.join(yml, "c.yaml"), "spec:\n  run:\n    files:\n      run.sh: |\n        #!/bin/sh\n        set -eu\n");
+			git(["add", "-A"], yml);
+			git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "cap"], yml);
+			check("⑧b 缩进 shebang 不是注释（yaml 内嵌脚本的解释器指令）", checkRun(yml, "base").violations.length === 0);
+			writeFileSync(path.join(yml, "c.yaml"), "spec:\n  run:\n    files:\n      run.sh: |\n        #!/bin/sh\n        # 真注释\n        set -eu\n");
+			git(["add", "-A"], yml);
+			git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "add comment"], yml);
+			check("⑧c 同一文件里的真注释仍判红（豁免不放水）", checkRun(yml, "base").violations.length === 1);
+		} finally {
+			rmSync(yml, { recursive: true, force: true });
 		}
 	}
 	if (failed) {
