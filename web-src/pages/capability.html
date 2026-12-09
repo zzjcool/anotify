@@ -1730,6 +1730,7 @@
         const idBody = el("div", { class: "devf-body" });
         const idrow = el("div", { class: "cap-kv" });
         idrow.append(
+          kvLine(t("caps.detail.namespace", "命名空间"), m.namespace || "—"),
           kvLine(t("caps.spec.version", "版本"), "v" + (m.version == null ? "—" : m.version)),
           kvLine(t("caps.spec.digest", "内容指纹"), shortDigest(m.status.digest), true),
           kvLine(t("caps.detail.rv", "版本令牌"), m.resourceVersion || "—", true),

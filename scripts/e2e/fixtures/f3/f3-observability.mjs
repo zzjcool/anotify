@@ -218,12 +218,12 @@ export async function observability(d, mode) {
     assert.equal(await page.locator('#quickstart').evaluate(n => n.hidden), true, '有事件时「接入你的 Agent」必须 hidden');
     assert.equal(await page.locator('#first-event').getAttribute('data-ready'), '1', '收起不等于未渲染：data-ready 仍置 1');
     assert.equal(await page.locator('#first-event').getAttribute('data-complete'), '1', '收起不等于未渲染：data-complete 仍置 1');
-    /* D-1（结构性）：失败 KPI 整个包在一个真链接里（数字本身可点）。目标页没有服务端
-       status 过滤，所以它现在会在顶部写明「不按任务状态筛选」（#601），不静默给全部事件。 */
+    /* D-1（结构性）：失败 KPI 整个包在一个真链接里（数字本身可点）。落点是阻塞任务页
+       （事件流没有服务端 status 过滤，#1063 把「自我否认的深链」换成能动手修的地方）。 */
     const failedLink = page.locator('#kpi-failed-link');
     assert.equal(await failedLink.count(), 1, '失败 KPI 必须有入口链接 #kpi-failed-link');
     assert.equal(await failedLink.evaluate(n => n.tagName), 'A', '入口必须是 <a>（不是 div + onclick）');
-    assert.equal(await failedLink.getAttribute('href'), 'events.html?status=failed', '入口指向事件流的失败过滤');
+    assert.equal(await failedLink.getAttribute('href'), 'orphans.html', '入口指向阻塞任务页（那里有「怎么修」下一步）');
     assert.equal(await failedLink.locator('#kpi-failed').count(), 1, '链接必须包住 KPI 数字本身（#kpi-failed）');
     await page.waitForFunction(() => document.getElementById('notify-bell')?.dataset.failed != null, null, { timeout: 10000 });
     assert.equal(await page.locator('#notify-bell .notify-count').isVisible(), true, '#601：有失败任务时铃铛必须显示红点');

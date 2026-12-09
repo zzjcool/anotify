@@ -50,6 +50,10 @@
         background: var(--surface-2);
         box-shadow: inset 2px 0 0 var(--accent);
       }
+      .cap-row.is-target {
+        background: var(--accent-soft);
+        box-shadow: inset 3px 0 0 var(--accent);
+      }
       @media (max-width: 900px) {
         .cap-row {
           grid-template-columns: minmax(0, 1fr);
@@ -513,6 +517,7 @@
       <div>
         <h2 class="page-title">{{t "caps.title"}}</h2>
         <p class="page-sub">{{t "caps.subtitle"}}</p>
+        <p id="caps-scope" class="field-hint"></p>
       </div>
       <div class="page-actions">
         <button type="button" id="caps-refresh" class="btn btn-ghost">{{t "caps.refresh"}}</button>
@@ -830,7 +835,7 @@
        * capability.html?namespace=<ns>&name=<cap>（行标题即深链）。本页只负责
        * 「找得到、建得出」：搜索 / 筛选 / 计数 / 空态 / 刷新 + 新建向导。
        * 列表状态（搜索词、筛选）写在 URL 里（共享 helper Anotify.listState）；
-       * 旧的 sessionStorage 快照与 `?restore=1` 握手已下线。
+       * 预案详情带来的 `?name=` 只做「置顶 + 高亮 + 预填搜索」，不进筛选状态。
        *
        * 数据层只用 canonical 层：nsList/nsPath/model.capability/writable、
        * loadErrorNode；失败不伪造数据。 */
@@ -867,11 +872,22 @@
         bind: { q: "caps-search", filter: "caps-filter" },
         drop: ["restore"],
       });
+      const TARGET = (() => {
+        try {
+          return (new URLSearchParams(location.search).get("name") || "").trim();
+        } catch (e) {
+          return "";
+        }
+      })();
       let CAPS = []; // 当前命名空间的能力全集（每次刷新整体替换）
       let LIST_ERR = null; // 列表请求的错误：错误态与空态是两件不同的事
       let LOADING = true;
       let SEARCH = listState.get("q");
       let FILTER = listState.get("filter");
+      if (!SEARCH && TARGET) {
+        SEARCH = TARGET;
+        listState.set("q", TARGET);
+      }
       let EDIT = null; // 新建向导的上下文（只有 create 一种模式）
       let WIZ_GUARD = null;
       let BUSY = false;
@@ -920,6 +936,16 @@
           "capability.html?" +
           new URLSearchParams({ namespace: readScope().namespace || "", name: name || "" })
         );
+      }
+      function scopeName() {
+        return readScope().namespace || "";
+      }
+      function paintScopeLine() {
+        const line = $("caps-scope");
+        if (!line) return;
+        line.textContent = sub(t("scope.range_line", "范围：{ns} · 在左侧切换"), {
+          ns: scopeName() || "—",
+        });
       }
       function writeOpts(method, body) {
         return {
@@ -1015,6 +1041,12 @@
         }
 
         const rows = visibleCaps();
+        const targetRow = TARGET ? rows.find((cap) => model.capability(cap).name === TARGET) : null;
+        if (targetRow) {
+          rows.splice(rows.indexOf(targetRow), 1);
+          rows.unshift(targetRow);
+        }
+        const targetMissing = !!TARGET && !CAPS.some((cap) => model.capability(cap).name === TARGET);
         const filtering = SEARCH.trim() !== "" || FILTER !== "all";
         if (summary) {
           // W2-2：搜索/筛选生效时显示「共 N · 匹配 M」，不再永远写总数。
@@ -1030,7 +1062,10 @@
           list.classList.add("hidden");
           empty.classList.remove("hidden");
           $("caps-empty-title").textContent = t("caps.empty_title", "还没有能力");
-          $("caps-empty-text").textContent = t("caps.empty", "这个命名空间里还没有能力。新建一个，节点才能声明它。");
+          $("caps-empty-text").textContent = sub(
+            t("caps.empty", "「{ns}」里还没有能力。新建一个，节点才能声明它。"),
+            { ns: scopeName() || "—" },
+          );
           return;
         }
         list.classList.remove("hidden");
@@ -1054,14 +1089,23 @@
           box.append(
             ...(tpl ? [tpl.content.cloneNode(true)] : []),
             txt("p", "cap-no-match-title", t("caps.no_match", "没有匹配的能力")),
-            txt("p", "cap-no-match-hint", t("uxaudit.work.cap_no_match_hint", "换个关键词，或清空搜索看全部能力。")),
+            txt(
+              "p",
+              "cap-no-match-hint",
+              targetMissing
+                ? sub(t("caps.target_missing", "「{ns}」里没有「{name}」：它可能还没安装，或已经删掉了。"), {
+                    ns: scopeName() || "—",
+                    name: TARGET,
+                  })
+                : t("uxaudit.work.cap_no_match_hint", "换个关键词，或清空搜索看全部能力。"),
+            ),
             clear,
           );
           list.append(box);
           return;
         }
         list.append(condHeader());
-        for (const cap of rows) list.append(renderRow(cap));
+        for (const cap of rows) list.append(renderRow(cap, cap === targetRow));
       }
 
       function readyBadge(m) {
@@ -1110,10 +1154,11 @@
         return head;
       }
 
-      function renderRow(cap) {
+      function renderRow(cap, isTarget) {
         const m = model.capability(cap);
-        const row = el("div", { class: "list-row cap-row" });
+        const row = el("div", { class: "list-row cap-row" + (isTarget ? " is-target" : "") });
         row.setAttribute("data-cap", m.name || "");
+        if (isTarget) row.setAttribute("data-target", "1");
 
         const main = el("div", { class: "list-main" });
         const title = el("div", { class: "cap-row-title" });
@@ -2007,6 +2052,8 @@
 
       document.addEventListener("DOMContentLoaded", () => {
         bind();
+        paintScopeLine();
+        ready().then(paintScopeLine, () => {});
         /* 搜索词/筛选来自 URL（listState 构造时已填好控件），这里只拉一次列表：不轮询，
            status 是服务端读时派生的，刷新按钮随时可拿最新。 */
         loadCaps();

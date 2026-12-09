@@ -5111,9 +5111,117 @@ test("F2b2 index failed KPI: zero is not a link, real count keeps the events ent
   assert.equal(emptyCard.getAttribute('aria-disabled'), 'true', '#601：不可点要有可读的语义');
   assert.equal(b2Text(empty.get('kpi-failed-sub')).trim(), '没有失败任务', '#601：副行写结论，不是口径说明');
   const busy = await b2Page('index', '?namespace=default');
-  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'events.html?status=failed', '#601：真有失败时保留入口');
+  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'orphans.html', '#1063：失败 KPI 落到阻塞任务页（events 没有 status 筛选）');
   assert.equal(busy.get('kpi-failed-link').getAttribute('aria-disabled'), null);
   assert.notEqual(b2Text(busy.get('kpi-failed-sub')).trim(), '没有失败任务');
+});
+
+test('#1063 capabilities: 页头写范围行、空态带命名空间名、?name= 置顶高亮并预填搜索', async () => {
+  const caps = await b2Page('capabilities', '?namespace=default&name=fixer');
+  assert.match(b2Text(caps.get('caps-scope')), /范围：default/, '页头必须有只读范围行（写真实 ns）');
+  assert.equal(caps.get('caps-search').value, 'fixer', '?name= 必须预填搜索框');
+  const target = () => b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-cap') === 'fixer')[0];
+  assert.ok(target(), '命中的能力必须在列表里');
+  assert.equal(target().getAttribute('data-target'), '1', '命中行必须被标记（高亮）');
+  assert.match(String(target().className), /is-target/);
+  const shown = b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-cap')).map(n => n.getAttribute('data-cap'));
+  assert.equal(shown[0], 'fixer', '命中行必须置顶（不是只靠搜索过滤）');
+
+  const emptied = await b2Page('capabilities', '?namespace=default', ({ Mock }) => {
+    Mock.state.capabilities = Mock.state.capabilities.filter(c => c.ns !== 'default');
+  });
+  assert.match(b2Text(emptied.get('caps-empty-text')), /default/, '空态必须写出是哪个命名空间');
+  assert.equal(b2Text(emptied.get('caps-empty-text')).includes('这个命名空间'), false, '空态不得只说「这个命名空间」');
+
+  const missing = await b2Page('capabilities', '?namespace=default&name=no-such-cap-zz', run => {
+    const get = run.sandbox.document.getElementById;
+    run.sandbox.document.getElementById = id => {
+      const node = get(id);
+      if (id === 'cap-no-match-tpl' && !node.content) node.content = { cloneNode: () => fakeNode('span') };
+      return node;
+    };
+  });
+  assert.match(b2Text(missing.get('caps-list')), /no-such-cap-zz/, '链到不存在的能力要说出是哪个名字');
+  assert.match(b2Text(missing.get('caps-list')), /default/, '…以及是哪个命名空间');
+});
+
+test('#1063 events: ?namespace=* 跨 ns 读、范围行写全部命名空间；单 ns 行为不变', async () => {
+  const all = await b2Page('events', '?namespace=*');
+  const call = all.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(call.url, /namespace=\*/, '?namespace=* 必须原样进请求（服务端支持跨 ns 汇总）');
+  assert.match(b2Text(all.get('ev-scope-line')), /全部命名空间/, '范围行必须写「全部命名空间」而不是留下单 ns');
+  assert.equal(all.get('ev-error').children.length, 0, '跨 ns 汇总不得被判成畸形响应');
+  const rows = b2Find(all.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
+  assert.ok(rows.length >= 2, '全部命名空间模式必须真的列出多个 ns 的事件');
+
+  const single = await b2Page('events', '?namespace=default');
+  const singleCall = single.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(singleCall.url, /namespace=default/);
+  assert.match(b2Text(single.get('ev-scope-line')), /default/);
+});
+
+test('#1063 index: 全部命名空间模式下「全部事件 →」带 ?namespace=*，失败 KPI 落 orphans', async () => {
+  const all = await b2Page('index', '?namespace=*');
+  assert.equal(all.get('events-open').getAttribute('href'), 'events.html?namespace=*', '全部模式跳事件页必须带上全部范围');
+  assert.equal(all.get('kpi-failed-link').getAttribute('href'), 'orphans.html');
+  const single = await b2Page('index', '?namespace=default');
+  assert.equal(single.get('events-open').getAttribute('href'), null, '单 ns 模式不改写事件页链接（沿用静态 href）');
+  const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
+  assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 只在全部模式加范围）');
+  assert.match(source, /id="kpi-failed-link"\s*\n\s*href="orphans\.html"/, '静态 KPI 落点也是阻塞任务页');
+  assert.equal(/status=failed/.test(source), false, '首页不得再留一个自称不生效的 status 深链');
+});
+
+test('#1063 capability 详情：身份块第一项是命名空间', async () => {
+  const detail = await b2Page('capability', '?namespace=prod&name=report.send');
+  const idBlock = b2Find(detail.get('cap-body'), n => n.tagName === 'DETAILS' && b2Text(n).includes('版本与标识'))[0];
+  assert.ok(idBlock, '详情必须有「版本与标识」块');
+  const kvs = b2Find(idBlock, n => String(n.className || '').split(/\s+/).includes('cap-kv'));
+  assert.ok(kvs.length >= 4, '身份块至少有 命名空间/版本/指纹/版本令牌 四项');
+  assert.match(b2Text(kvs[0]), /命名空间：\s*prod/, '身份块第一项必须是命名空间（值是真实 ns）');
+});
+
+test('#1063 通知铃：落点是阻塞任务页，不是全量事件流', async () => {
+  const run = loadAnotify({ fetch: async url => url === '/v1/auth/me'
+    ? jsonResponse({ id: 'usr_1', username: 'u', role: 'member' })
+    : url === '/v1/namespaces'
+      ? jsonResponse({ apiVersion: 'anotify/v1', kind: 'NamespaceList', items: [
+        { metadata: { name: 'default' }, status: { stats: { tasksByPhase: { failed: 2 } } } },
+      ] })
+      : jsonResponse({ apiVersion: 'anotify/v1', kind: 'List', items: [] }) });
+  const doc = run.sandbox.document, ids = new Map(), timers = [];
+  function element(tag) {
+    const n = fakeNode(tag), set = n.setAttribute, listeners = [];
+    n.setAttribute = (key, value) => {
+      set(key, value);
+      if (key === 'id') { n.id = String(value); ids.set(n.id, n); }
+      if (key === 'class') n.className = String(value);
+      if (key.startsWith('data-')) n.dataset[key.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(value);
+    };
+    n.addEventListener = (type, callback) => { if (type === 'click') listeners.push(callback); };
+    n.click = () => { for (const callback of listeners) callback({}); };
+    n.append = (...children) => { for (const child of children) if (child != null) { n.children.push(child); if (typeof child === 'object') child.parentElement = n; } };
+    n.appendChild = child => { n.append(child); return child; };
+    return n;
+  }
+  doc.createElement = element; doc.createElementNS = (_, tag) => element(tag);
+  doc.createDocumentFragment = () => element('fragment');
+  const main = element('main'); main.setAttribute('id', 'page-main');
+  doc.body.append(main);
+  doc.getElementById = id => ids.get(id) || null;
+  run.sandbox.addEventListener = () => {};
+  run.sandbox.removeEventListener = () => {};
+  run.sandbox.IntersectionObserver = class { observe() {} disconnect() {} };
+  run.sandbox.setInterval = fn => { const id = setInterval(fn, 100000); timers.push(id); return id; };
+  try {
+    run.A.mountLayout({ active: 'index' });
+    for (let i = 0; i < 40 && (ids.get('notify-bell')?.dataset?.failed == null); i++) await new Promise(setImmediate);
+    const bell = ids.get('notify-bell');
+    assert.ok(bell, '顶栏必须有通知铃');
+    assert.equal(bell.dataset.failed, '2');
+    bell.click();
+    assert.equal(String(run.sandbox.location.href), 'orphans.html', '铃铛落点必须是阻塞任务页');
+  } finally { for (const id of timers) clearInterval(id); }
 });
 
 test("F2b2 final Task action409: concurrent real cancel cannot paint abandon success; refresh shows terminal", async () => {

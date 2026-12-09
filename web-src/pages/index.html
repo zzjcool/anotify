@@ -823,11 +823,11 @@
         </div>
       </div>
 
-      <!-- 失败 KPI = 去事件流的入口（`#kpi-failed` 这几个 id 由页内 JS 覆写，别改）。 -->
+      <!-- 失败 KPI = 去阻塞任务页的入口（`#kpi-failed` 这几个 id 由页内 JS 覆写，别改）。 -->
       <div class="min-w-0">
         <a
           id="kpi-failed-link"
-          href="events.html?status=failed"
+          href="orphans.html"
           class="card stat card-pad h-full kpi-link card-hover"
         >
           <div class="flex items-start justify-between gap-2">
@@ -877,7 +877,7 @@
           <div class="card-sub">{{t "index.events.subtitle"}}</div>
         </div>
         <div class="card-actions">
-          <a href="events.html" class="btn btn-ghost btn-sm"
+          <a id="events-open" href="events.html" class="btn btn-ghost btn-sm"
             >{{t "index.events.open"}}</a
           >
         </div>
@@ -1240,6 +1240,14 @@
       scopeAll: true,
       scopeAllActive: ALL,
     });
+
+    if (ALL) {
+      const eventsOpen = document.getElementById("events-open");
+      if (eventsOpen) {
+        eventsOpen.setAttribute("href", "events.html?namespace=*");
+        eventsOpen.title = t("scope.all_namespaces", "全部命名空间");
+      }
+    }
 
     /* 深链 `?namespace=prod` 要写进持久化 scope（其他页面跟随），但**校验过才写**：
      * 值必须是 /v1/namespaces 里真实存在的那一个 —— 手改 URL 打个脏值不该把全站
@@ -1806,7 +1814,7 @@
         card.title = t("index.kpi.failed_none", "没有失败任务");
         return;
       }
-      card.setAttribute("href", "events.html?status=failed");
+      card.setAttribute("href", "orphans.html");
       card.removeAttribute("aria-disabled");
       card.classList.add("card-hover");
       card.removeAttribute("title");
