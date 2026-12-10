@@ -107,11 +107,6 @@ const (
 	// consoleEventsPath 是控制台事件流（cluster 级读模型，`?namespace=` 唯一来源）。
 	consoleEventsPath = "/v1/console/events"
 
-	// taskListDefaultLimit 与 store 的列表口径一致：limit <= 0 用 50。
-	taskListDefaultLimit = 50
-	// taskListLimitCap 是列表的硬上限（store 对 > 500 的处理是折回 50，不是钳到 500，
-	// 所以两个明细集合在 handler 侧显式钳到 500：要多少给多少，不悄悄换一个窗口）。
-	taskListLimitCap = 500
 	// taskLogsTimeout 是等一帧 logs_response 的上限（有界：节点可能永远不回）。
 	taskLogsTimeout = 10 * time.Second
 	// taskCancelGraceSeconds 是 task.cancel 帧里 TERM → KILL 的宽限（与节点侧同一常量口径）。
@@ -175,7 +170,7 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	limit, err := taskQueryInt(r, "limit", 0)
+	limit, err := pageLimit(r, pageLimitFold)
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -184,8 +179,7 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		Phase:   strings.TrimSpace(q.Get("status")),
 		TraceID: strings.TrimSpace(q.Get("traceId")),
 		NodeID:  strings.TrimSpace(q.Get("nodeId")),
-		// store 的夹取是 <=0||>500 → 50；这里先算一次，行为与 store 逐字一致。
-		Limit: taskListLimit(limit),
+		Limit:   limit,
 	})
 	if err != nil {
 		writeAPIError(w, err)
@@ -1004,16 +998,10 @@ func (a *taskAPI) emissions(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	limit, err := taskQueryInt(r, "limit", 0)
+	limit, err := pageLimit(r, pageLimitClamp)
 	if err != nil {
 		writeAPIError(w, err)
 		return
-	}
-	if limit <= 0 {
-		limit = taskListDefaultLimit
-	}
-	if limit > taskListLimitCap {
-		limit = taskListLimitCap
 	}
 	rows, err := a.d.DB.ListEmits(r.Context(), task.ID)
 	if err != nil {
@@ -1079,7 +1067,7 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	limit, err := taskQueryInt(r, "limit", 0)
+	limit, err := pageLimit(r, pageLimitClamp)
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -1089,10 +1077,6 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	// 契约 `api-conventions.md:167`：资源列表沿用现有 limit（默认/上限不变）。
-	// store.ListEvents 对 >500 的处理是**折回 50**（一个静默的不同窗口），所以 handler
-	// 先钳到 500：要 501 条就给你 500 条，不悄悄换成 50（#236 的守卫必须留住）。
-	limit = taskClampListLimit(limit)
 	traceID := strings.TrimSpace(q.Get("traceId"))
 	if traceID == "" {
 		traceID = strings.TrimSpace(q.Get("trace"))
@@ -1157,7 +1141,7 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, errStatus(http.StatusNotFound, reasonNotFound, "trace not found"))
 		return
 	}
-	rows, err := a.d.DB.ListEvents(r.Context(), ns, traceID, "", taskListLimitCap)
+	rows, err := a.d.DB.ListEvents(r.Context(), ns, traceID, "", pageLimitCap)
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -1264,16 +1248,10 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	source := strings.TrimSpace(q.Get("source"))
 	traceID := strings.TrimSpace(q.Get("traceId"))
-	limit, err := taskQueryInt(r, "limit", 0)
+	limit, err := pageLimit(r, pageLimitClamp)
 	if err != nil {
 		writeAPIError(w, err)
 		return
-	}
-	if limit <= 0 {
-		limit = taskListDefaultLimit
-	}
-	if limit > taskListLimitCap {
-		limit = taskListLimitCap
 	}
 	origin, err := eventOriginQuery(r)
 	if err != nil {
@@ -1299,7 +1277,7 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 	// 「多看一行」：多取一行只用于**判定**还有没有更旧的行，不发给客户端。
 	// 但它必须 <= 500（store 对 > 500 是折回 50，取不到多出来的那行），因此 500 时退化。
 	fetch := limit
-	if fetch < taskListLimitCap {
+	if fetch < pageLimitCap {
 		fetch++
 	}
 
@@ -1315,7 +1293,7 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	merged := rows
 	more := len(merged) > limit
-	if !more && limit >= taskListLimitCap {
+	if !more && limit >= pageLimitCap {
 		more = len(merged) >= limit
 	}
 	if len(merged) > limit {
@@ -1971,33 +1949,6 @@ func taskQueryBool(r *http.Request, name string) bool {
 		return true
 	}
 	return false
-}
-
-// taskListLimit 与 store 的列表夹取逐字一致：<=0 或 >500 → 50。
-//
-// 为什么先算一次再传 store：store.ListTasks 的判据就是这一条（<=0||>500 → 50），
-// 这里保持逐字等价，避免 handler 与 store 两个窗口。
-func taskListLimit(n int) int {
-	if n <= 0 || n > taskListLimitCap {
-		return taskListDefaultLimit
-	}
-	return n
-}
-
-// taskClampListLimit 是资源列表（events）的 limit 口径：缺省 50、超过上限**钳到** 500。
-//
-// 与 taskListLimit 的差别是刻意的：tasks 列表沿用 store 的既有夹取（>500 折回 50），
-// 而 events 是资源列表——契约 §3.3 要求默认/上限不变，折回 50 会让 `limit=501`
-// 静默拿到一个**更小**的窗口（#236 的回归）。明细集合（emissions / console events）
-// 用的是同一档钳位。
-func taskClampListLimit(n int) int {
-	if n <= 0 {
-		return taskListDefaultLimit
-	}
-	if n > taskListLimitCap {
-		return taskListLimitCap
-	}
-	return n
 }
 
 // taskNowSeconds 返回 server 的可信「秒」时间。

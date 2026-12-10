@@ -142,24 +142,16 @@ func (h *adminHandler) listUsers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
-	limit, msg := pageLimitPlain(r)
+	limit, msg := pageLimitPlain(r, pageLimitClamp)
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return
 	}
 	binding := "adminUsers|"
-	keys, err := decodePageCursor(r.URL.Query().Get("continue"), binding, 2)
+	afterAt, afterID, err := pageAfterTimeID(r, binding)
 	if err != nil {
 		writeErr(w, 400, pageCursorMessage(err))
 		return
-	}
-	afterAt, afterID := int64(0), ""
-	if len(keys) == 2 {
-		if afterAt, err = pageCursorInt64(keys[0]); err != nil {
-			writeErr(w, 400, pageCursorMessage(err))
-			return
-		}
-		afterID = keys[1]
 	}
 	users, err := h.db.ListUsersWithStatsPage(r.Context(), afterAt, afterID, limit+1)
 	if err != nil {
@@ -386,7 +378,7 @@ func (h *adminHandler) listMessages(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
-	limit, msg := pageLimitPlain(r)
+	limit, msg := pageLimitPlain(r, pageLimitClamp)
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return

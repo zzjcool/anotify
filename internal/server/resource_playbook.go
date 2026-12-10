@@ -73,7 +73,7 @@ func (a *playbookAPI) list(w http.ResponseWriter, r *http.Request) {
 		writePlaybookAPIError(w, err)
 		return
 	}
-	limit, err := pageLimit(r)
+	limit, err := pageLimit(r, pageLimitClamp)
 	if err != nil {
 		writePlaybookAPIError(w, err)
 		return
