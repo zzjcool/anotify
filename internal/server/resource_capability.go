@@ -1034,8 +1034,8 @@ func capabilityTestReceiptOf(receipt *store.CapabilityTestReceipt, warnings []ca
 // audit 处理 GET …/capabilities/{name}/audit?limit=N：最近操作（最新在前）。
 //
 // 非信封（与 `GET /v1/namespaces/{ns}/edges` 同类：这是一份派生观察，不是可寻址资源）。
-// `limit` 只做**格式**校验（非法 = 400），夹取交给 store（1..200，缺省 50）：两个数字
-// 只能有一份，否则「handler 说 20、store 说 200」这种分歧会在翻页处才暴露。
+// `limit` 走 clamp（缺省 50、上限 200）而不是 fold：store.ListCapabilityAudit 把 >200
+// 钳到 200，折回 50 会让 ?limit=201 悄悄拿到更小的窗口——#236 的形态（#920 review）。
 func (a *capabilityAPI) audit(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -1051,7 +1051,7 @@ func (a *capabilityAPI) audit(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	limit, msg := pageLimitValue(r.URL.Query().Get("limit"), store.CapabilityAuditDefaultLimit, store.CapabilityAuditMaxLimit, pageLimitFold)
+	limit, msg := pageLimitValue(r.URL.Query().Get("limit"), store.CapabilityAuditDefaultLimit, store.CapabilityAuditMaxLimit, pageLimitClamp)
 	if msg != "" {
 		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, msg))
 		return

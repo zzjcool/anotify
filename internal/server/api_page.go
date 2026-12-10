@@ -16,8 +16,8 @@ import (
 // auth sessions / auth passkeys）共用同一套语义，与 `console/events`、
 // `tasks/{id}/emissions` 逐字一致：
 //
-//   - `limit`：缺省 50；非整数 → 400（`limit must be an integer`）；数值越界的处理由
-//     端点的 pageLimitMode 决定（`>500` 不悄悄换成更小的窗口——#236 的回归）；
+//   - `limit`：缺省 50；非整数 → 400（`limit must be an integer`）；越界由端点的
+//     pageLimitMode 定：clamp 钳到上限（#236），fold 照 store 的 `>cap→缺省`（tasks 列表）；
 //   - `continue`：不透明游标，绑定查询作用域（namespace / 用户 / 列表身份）。坏令牌、
 //     跨作用域的令牌 → 400；**不**做「尽力解释」——静默回退成第一页会让翻页莫名跳回最新；
 //   - 末页不带 `continue`（资源信封的 `metadata.continue` 省略；非信封列表回 `""`）。
@@ -33,10 +33,10 @@ const (
 type pageLimitMode int
 
 const (
-	pageLimitClamp    pageLimitMode = iota // `<=0` → 缺省；`> 上限` → 钳到上限
-	pageLimitFold                          // `<=0` 或 `> 上限` → 缺省（store 列表的夹取）
-	pageLimitStrict                        // `< 1` 或 `> 上限` → 400（audit 的 1..200）
-	pageLimitPositive                      // 显式 `<=0` → 400；`cap<=0` 时上限由 store 钳
+	pageLimitClamp    pageLimitMode = iota // `<=0` → 缺省；`> 上限` → 钳到上限（列表端点，含 capability audit 的 50/200）
+	pageLimitFold                          // `<=0` 或 `> 上限` → 缺省（tasks 列表；同 store.ListTasks）
+	pageLimitStrict                        // `< 1` 或 `> 上限` → 400（source / secret audit）
+	pageLimitPositive                      // 显式 `<=0` → 400；`cap<=0` 时上限由 store 钳（orphans）
 )
 
 // pageLimit 解析 `?limit=`（错误是 Status 信封）。

@@ -84,6 +84,8 @@ func TestPageLimitModes(t *testing.T) {
 		{"fold 缺省", "", pageDefaultLimit, pageLimitCap, pageLimitFold, pageDefaultLimit, ""},
 		{"fold >cap", "limit=501", pageDefaultLimit, pageLimitCap, pageLimitFold, pageDefaultLimit, ""},
 		{"fold 恰好 cap", "limit=500", pageDefaultLimit, pageLimitCap, pageLimitFold, 500, ""},
+		{"fold 200 越界", "limit=201", 50, 200, pageLimitFold, 50, ""},
+		{"clamp 200 越界", "limit=201", 50, 200, pageLimitClamp, 200, ""},
 		{"clamp >cap", "limit=501", pageDefaultLimit, pageLimitCap, pageLimitClamp, pageLimitCap, ""},
 		{"strict 缺省", "", 50, 200, pageLimitStrict, 50, ""},
 		{"strict 上限内", "limit=200", 50, 200, pageLimitStrict, 200, ""},
@@ -570,20 +572,29 @@ func TestAuthSessionsAndPasskeysPagingHTTP(t *testing.T) {
 }
 
 type listPageEndpoint struct {
-	name  string
-	rows  int
-	field string
-	plain bool
-	get   func(suffix string) *httptest.ResponseRecorder
+	name     string
+	rows     int
+	mode     pageLimitMode
+	field    string
+	plain    bool
+	noCursor bool
+	get      func(suffix string) *httptest.ResponseRecorder
 }
 
 func TestListEndpointsPagingContract(t *testing.T) {
-	// #920 的防回退面：口径只能改 api_page.go 的 mode 表，某个端点掉队必须在这一层红。
+	// #920 的防回退面：口径只能改 api_page.go 的 mode 表；60 行夹具让 fold（tasks→50）与 clamp（→500）在这一层分得开。
 	srcEnv := newSourceResEnv(t)
 	srcEnv.createSource(map[string]any{"kind": "manual"}, map[string]any{"name": "pg-src"})
 
 	capEnv := newCapTestEnv(t)
-	capEnv.createCapability(t, capEnv.nsA, "pg-cap", "#!/bin/sh\ntrue\n")
+	for i := 0; i < 60; i++ {
+		capEnv.createCapability(t, capEnv.nsA, fmt.Sprintf("pg-cap-%02d", i), "#!/bin/sh\ntrue\n")
+	}
+
+	taskEnv := newTaskResEnv(t)
+	for i := 0; i < 60; i++ {
+		taskEnv.insertTask(seededTask{})
+	}
 
 	pbEnv := newPlaybookTestEnv(t)
 	pbEnv.create(t, "pg-pb", pbTestBundle("pg-pb"))
@@ -614,9 +625,15 @@ func TestListEndpointsPagingContract(t *testing.T) {
 			},
 		},
 		{
-			name: "capabilities", rows: 1, field: "items",
+			name: "capabilities", rows: 60, field: "items",
 			get: func(suffix string) *httptest.ResponseRecorder {
 				return capEnv.do(t, http.MethodGet, capEnv.capPath(capEnv.nsA, "", "")+suffix, nil)
+			},
+		},
+		{
+			name: "tasks", rows: 60, mode: pageLimitFold, field: "items", noCursor: true,
+			get: func(suffix string) *httptest.ResponseRecorder {
+				return taskEnv.do(http.MethodGet, taskEnv.tasksPath()+suffix, nil)
 			},
 		},
 		{
@@ -658,14 +675,16 @@ func TestListEndpointsPagingContract(t *testing.T) {
 	}
 
 	groups := []struct {
-		name   string
-		suffix string
-		status int
+		name    string
+		suffix  string
+		status  int
+		window  int
+		overCap bool
 	}{
-		{"limit=0", "?limit=0", http.StatusOK},
-		{"limit=-3", "?limit=-3", http.StatusOK},
-		{"limit=" + strconv.Itoa(pageLimitCap+1), "?limit=" + strconv.Itoa(pageLimitCap+1), http.StatusOK},
-		{"非法 continue", "?continue=" + encodePageCursor("other|list", "1", "x"), http.StatusBadRequest},
+		{"limit=0", "?limit=0", http.StatusOK, pageDefaultLimit, false},
+		{"limit=-3", "?limit=-3", http.StatusOK, pageDefaultLimit, false},
+		{"limit=" + strconv.Itoa(pageLimitCap+1), "?limit=" + strconv.Itoa(pageLimitCap+1), http.StatusOK, pageLimitCap, true},
+		{"非法 continue", "?continue=" + encodePageCursor("other|list", "1", "x"), http.StatusBadRequest, 0, false},
 	}
 
 	for _, ep := range endpoints {
@@ -680,6 +699,10 @@ func TestListEndpointsPagingContract(t *testing.T) {
 					t.Fatalf("%s: 响应不是 JSON 对象: %v (%s)", ep.name, err, rr.Body.String())
 				}
 				if g.status != http.StatusOK {
+					wantReason := reasonBadRequest
+					if ep.noCursor {
+						wantReason = reasonUnknownField
+					}
 					if ep.plain {
 						msg, _ := doc["error"].(string)
 						if !strings.Contains(msg, "continue token does not belong to this query") {
@@ -687,8 +710,8 @@ func TestListEndpointsPagingContract(t *testing.T) {
 						}
 						return
 					}
-					if doc["reason"] != "BadRequest" {
-						t.Fatalf("%s: 400 的 reason 应为 BadRequest，got %v", ep.name, doc["reason"])
+					if doc["reason"] != wantReason {
+						t.Fatalf("%s: 400 的 reason 应为 %s，got %v", ep.name, wantReason, doc["reason"])
 					}
 					return
 				}
@@ -696,12 +719,20 @@ func TestListEndpointsPagingContract(t *testing.T) {
 				if !ok || items == nil {
 					t.Fatalf("%s: %s 必须是数组（空列表是 []），got %T", ep.name, ep.field, doc[ep.field])
 				}
-				if len(items) != ep.rows {
-					t.Fatalf("%s: 返回 %d 条，夹具 %d 条（limit 归一化把窗口改小了）", ep.name, len(items), ep.rows)
+				window := g.window
+				if g.overCap && ep.mode == pageLimitFold {
+					window = pageDefaultLimit
+				}
+				want := ep.rows
+				if want > window {
+					want = window
+				}
+				if len(items) != want {
+					t.Fatalf("%s/%s: 返回 %d 条，want %d（夹具 %d 条、窗口 %d）", ep.name, g.name, len(items), want, ep.rows, window)
 				}
 				if ep.plain {
-					if got, _ := doc["count"].(float64); int(got) != ep.rows {
-						t.Fatalf("%s: count=%v 必须是本页条数 %d", ep.name, doc["count"], ep.rows)
+					if got, _ := doc["count"].(float64); int(got) != want {
+						t.Fatalf("%s: count=%v 必须是本页条数 %d", ep.name, doc["count"], want)
 					}
 				}
 			})
