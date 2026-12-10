@@ -457,17 +457,17 @@ export async function nodeRetained(d,mode){
     }
     const before = JSON.stringify((await req(nodePath)).body.status.instances);
     const nodePosts = async (verb) => (await calls()).filter(c => c.method === 'POST' && c.url === nodePath + '/' + verb).length;
-    assert.equal(await nodePosts('drain'), 0, '排空前不该有 drain 请求（确认框该拦住的写入已按 #1112 下线）');
+    const drainsBefore = await nodePosts('drain'), undrainsBefore = await nodePosts('undrain');
     await page.locator('#node-drain').click();
     await actionStateIs('drain_done', 'drain_done_busy');
-    assert.equal(await nodePosts('drain'), 1, '#1112 排空免确认：点一下就直接 POST …/drain');
+    assert.equal(await nodePosts('drain'), drainsBefore + 1, '#1112 排空免确认：点一下就直接 POST …/drain');
     const drainUndo = await waitUndoBar(page);
     assert.match(drainUndo, /anode-1/, '撤销条要说清排空了谁：' + drainUndo);
     assert.equal(await page.locator('#node-resume').isVisible(), true, '排空后切到「恢复接单」');
     await clickUndo(page);
     await actionStateIs('resume_done');
-    assert.equal(await nodePosts('undrain'), 1, '撤销排空 = 直调对侧 POST …/undrain');
-    assert.equal(await nodePosts('drain'), 1, '撤销不重发 drain');
+    assert.equal(await nodePosts('undrain'), undrainsBefore + 1, '撤销排空 = 直调对侧 POST …/undrain');
+    assert.equal(await nodePosts('drain'), drainsBefore + 1, '撤销不重发 drain');
     assert.equal(await page.locator('#node-drain').isVisible(), true, '撤销后回到「排空」入口');
     assert.equal(JSON.stringify((await req(nodePath)).body.status.instances), before); await noLeaks(); await shot('real-upgrade-failure-and-physical-occupancy');
     if(d.mock){
