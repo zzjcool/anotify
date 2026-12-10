@@ -1,7 +1,7 @@
 (() => {
 	const A = window.Anotify;
 	if (!A || typeof A.openModal !== "function" || window.AnotifyPalette) return;
-	const t = (key, fallback) => A.t(key, fallback);
+	const t = (key, vars, fallback) => A.t(key, vars, fallback);
 
 	const SEARCH_IDS = ["ev-source", "src-search", "nodes-search"];
 	const REFRESH_IDS = [

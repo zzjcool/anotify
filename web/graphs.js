@@ -470,8 +470,10 @@
 	/** deletedCapLabel：「<原名>（已删除）」。模板在 locale（`trace.node_deleted`）：括号形式逐语言不同。 */
 	function deletedCapLabel(t, displayName, fallback) {
 		const base = String(displayName || "").trim() || String(fallback || "");
-		const tpl = String(t("trace.node_deleted", "{name}（已删除）"));
-		return tpl.indexOf("{name}") >= 0 ? tpl.split("{name}").join(base) : base + " " + tpl;
+		const MARK = "\u0000name";
+		const tpl = String(t("trace.node_deleted", { name: MARK }, "{name}（已删除）"));
+		const at = tpl.indexOf(MARK);
+		return at < 0 ? base + " " + tpl : tpl.slice(0, at) + base + tpl.slice(at + MARK.length);
 	}
 
 	function phaseLabel(st, t) {
@@ -962,10 +964,7 @@
 			return useTaskIds || attemptGroups.has(tk.capability.name) ? tk.name : tk.capability.name;
 		};
 		const attemptLabel = (tk) =>
-			t("trace.attempt_n", "第 {n} 次尝试").replace(
-				"{n}",
-				String(tk.attemptIndex == null ? 1 : tk.attemptIndex),
-			);
+			t("trace.attempt_n", { n: String(tk.attemptIndex == null ? 1 : tk.attemptIndex) }, "第 {n} 次尝试");
 		const attemptBits = (tk) => {
 			const st = tk.phase || "pending";
 			const bits = [attemptLabel(tk), phaseLabel(st, t)];
@@ -1065,7 +1064,7 @@
 				const retries = collapsed ? retryCountOf(n.id) : 0;
 				if (retries > 1) {
 					bits.push(
-						t("trace.retried_n", "重试 {n} 次").replace("{n}", String(retries - 1)),
+						t("trace.retried_n", { n: String(retries - 1) }, "重试 {n} 次"),
 					);
 				}
 				else if (hits.length > 1) bits.push("×" + hits.length);
@@ -1245,7 +1244,7 @@
 					const lbits = [phaseLabel(lst, t)];
 					const ldur = last.startedSec != null && last.finishedSec != null ? (last.finishedSec - last.startedSec) * 1000 : null;
 					if (ldur != null) lbits.push(fmtDur(ldur));
-					lbits.push(t("trace.retried_n", "重试 {n} 次").replace("{n}", String(inst.length - 1)));
+					lbits.push(t("trace.retried_n", { n: String(inst.length - 1) }, "重试 {n} 次"));
 					nodeTask.set(last.name, last);
 					return {
 						id: cap,

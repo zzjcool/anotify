@@ -9,9 +9,7 @@
 	function guardText(text, t) {
 		var unreaped = UNREAPED_RE.exec(text);
 		if (unreaped) {
-			return t('namespaces.v4.delete_blocked_unreaped')
-				.replace('{n}', unreaped[1])
-				.replace('{m}', unreaped[2]);
+			return t('namespaces.v4.delete_blocked_unreaped', { n: unreaped[1], m: unreaped[2] });
 		}
 		if (RETAINED_RE.test(text)) return t('namespaces.v4.delete_blocked_retained');
 		return '';

@@ -529,7 +529,7 @@
       }
       if (event.dispatched > 0) {
         return el("span", { class: "ev-chip",
-          text: t("events.v4.outcome_dispatched", "已派发 {n}").replace("{n}", event.dispatched) });
+          text: t("events.v4.outcome_dispatched", { n: event.dispatched }, "已派发 {n}") });
       }
       return null;
     }
@@ -590,7 +590,7 @@
           desc: t("events.v4.empty_hint"),
         }));
       }
-      node("ev-count").textContent = t("events.v4.count").replace("{n}", ordered.length);
+      node("ev-count").textContent = t("events.v4.count", { n: ordered.length });
       /* 没有下一页就把「加载更多」整块藏起来（不是只置灰：一个点不动的按钮
          只会让用户以为还能翻）。 */
       const more = node("ev-more");
@@ -690,7 +690,7 @@
         return;
       }
       badge.removeAttribute("hidden");
-      badge.textContent = t("events.v4.filters_active", "{n} 个生效").replace("{n}", n);
+      badge.textContent = t("events.v4.filters_active", { n: n }, "{n} 个生效");
     }
 
     /* 筛选区只有一个生效方式：控件一改就查（不再有「应用筛选」按钮）。
@@ -710,9 +710,8 @@
       if (!line) return;
       const ns = scopeNow();
       line.textContent = t(
-        "events.v4.scope_line",
-        "范围：{ns} · 在左侧切换",
-      ).replace("{ns}", ns === "*" ? t("scope.all_namespaces", "全部命名空间") : ns || "—");
+        "events.v4.scope_line", { ns: ns === "*" ? t("scope.all_namespaces", "全部命名空间") : ns || "—" },
+        "范围：{ns} · 在左侧切换");
     }
     /* 其余三个控件：change 即生效（select 选完就查，输入框是回车/失焦后查）。 */
     for (const id of ["ev-source", "ev-trace", "ev-limit"]) {
