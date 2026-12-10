@@ -33,6 +33,8 @@ export async function quickstartCopy(d) {
     await goto('index', 'namespace=' + ns, lang);
     await page.waitForFunction(() => { const q = document.getElementById('quickstart'); return !!q && q.hidden === false; }, null, { timeout: 15000 });
     assert.equal((await page.locator('#kpi-total').innerText()).trim(), '0', lang + '：空命名空间的 KPI 必须是 0（否则 #quickstart 的显示条件没被验到）');
+    await page.locator('#quickstart > summary').click();
+    assert.equal(await page.locator('#quickstart').evaluate(n => n.open), true, lang + '：点摘要必须展开「更多接入方式」（否则折叠里的复制按钮点不到）');
     const want = await page.evaluate(() => {
       const base = location.origin;
       const sub = (s) => String(s).replaceAll('{base}', base);

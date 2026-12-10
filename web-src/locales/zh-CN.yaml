@@ -280,7 +280,11 @@ index:
     scroll_hint: 可横向滑动查看全部 53 周
   steps:
     title: "从 0 到第一条事件"
-    subtitle: "三步都齐了，节点上就能发出第一条事件。"
+    subtitle: "一条主路径：登录授权 → 建源 → 建能力 → 登记节点 → 运行上报。"
+    auth:
+      title: "接入一个 Agent（登录授权）"
+      desc: "在本机跑一条命令完成登录授权，它写下的凭证就是后面上报事件用的。"
+      state: "第 1 步 · 命令在下方「更多接入方式」里"
     source:
       title: "建一个源"
       desc: "事件的入口：定时、Webhook 或手动触发。"
@@ -298,6 +302,8 @@ index:
   quickstart:
     cta: 接入新 Agent
     title: 接入你的 Agent
+    more_title: 更多接入方式
+    more_hint: 命令、手动安装与完整指引
     subtitle: Agent 上报 · 事件流 · 任务链
     recommended: 推荐方式
     copy: 复制
