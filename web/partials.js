@@ -1939,10 +1939,12 @@
 			location.href = scopeAllMode ? "orphans.html?namespace=*" : "orphans.html";
 		}
 
-		/* D3：从抽屉态放大到桌面后，侧栏不再是模态框 —— 只剥角色，不碰滚动锁。 */
+		/* D3 / #1113：抽屉态放大到桌面 = 关抽屉，角色与 body 滚动锁必须一并收口。 */
 		const syncDrawerRole = () => {
 			if (mobileMQ.matches) return;
-			setDrawerDialog(document.getElementById("sidebar"), false);
+			const ov = document.getElementById("sidebar-overlay");
+			if (ov && !ov.classList.contains("hidden")) closeSidebar(false);
+			else setDrawerDialog(document.getElementById("sidebar"), false);
 		};
 		syncDrawerRole();
 		if (typeof mobileMQ.addEventListener === "function")
