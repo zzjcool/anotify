@@ -789,7 +789,7 @@ security:
   unknown_device: Unknown device
   credential: Credential
   current_session: Current session
-  empty_passkeys: Use "+ Add on this device" in the page header to create one on this device.
+  empty_passkeys: Add a Passkey to sign in on this device with fingerprint or Face ID instead of typing a password.
   empty_sessions: No active sessions.
   in_use: In use
   last_used: Last used {time}

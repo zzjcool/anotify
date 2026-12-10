@@ -580,9 +580,8 @@
         <p class="page-sub">{{t "security.intro"}}</p>
       </div>
       <div class="page-actions">
-        {{/* #376：同一个「添加 Passkey」原来有三个入口（页头两个 + 空态一个），
-             且文案教用户“点右上角”。页头只留 1 主（本机）+ 1 次（新设备）；
-             空态不再自带按钮，改成指向页头的同一个主按钮。 */}}
+        {{/* #376：页头只留 1 主（本机）+ 1 次（新设备），文案不再教“点右上角”。
+             #1127：空态重新给出自有主按钮（同一个 addPasskey），不靠方位指路。 */}}
         <button
           type="button"
           id="passkey-add-btn"
@@ -1399,8 +1398,7 @@
 
     if (PASSKEYS.length === 0) {
       // 空态落在 #passkey-list **内部**（ux_regression #22 读它的 innerText）。
-      // #376：添加动作全页只留页头那一个主按钮（唯一）。空态只给一句指向它的话，
-      // 而且不再重复标题那句（“还没有 Passkey”只说一次）。
+      // #1127：空态自带主按钮（与页头同一个 addPasskey），文案只说结果不说方位。
       const box = el("div", { class: "empty sec-empty" });
       const ico = el("span", { class: "sec-empty-ico" });
       ico.innerHTML =
@@ -1415,9 +1413,20 @@
           class: "sec-empty-desc",
           text: t(
             "security.empty_passkeys",
-            "用页头的「+ 本机添加」为这台设备创建一个。",
+            "添加 Passkey 后，这台设备可用指纹或 Face ID 直接登录。",
           ),
         }),
+        el(
+          "div",
+          { class: "sec-empty-acts" },
+          el("button", {
+            type: "button",
+            id: "passkey-add-empty",
+            class: "btn btn-primary",
+            text: t("passkeyenroll.local_button", "本机添加"),
+            onclick: () => addPasskey(),
+          }),
+        ),
       );
       list.replaceChildren(box);
       return;
