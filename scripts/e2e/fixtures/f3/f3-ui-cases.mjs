@@ -469,9 +469,11 @@ async function shiftScopeSlot(c) {
     assert.ok(slot.h !== null && slot.h > 0, "#scope-slot reserves layout height: " + slot.h);
     assert.equal(uniq(nonNull(probe.slotH)).length, 1, "#scope-slot height constant from the first frame: " + seq(nonNull(probe.slotH)));
     assert.equal(uniq(nonNull(probe.slotH))[0], slot.h, "sampled slot height equals the measured slot height");
-    const muts = probe.scopeMutations.filter(m => m.navY !== null);
-    assert.ok(muts.length >= 2, "class mutation observed before/after namespace data: " + muts.length);
-    assert.equal(uniq(muts.map(m => m.navY)).length, 1, "nav.y unchanged across namespace data arrival: " + JSON.stringify(muts.slice(0, 4)));
+    const states = probe.scopeStates;
+    const inserted = states.find(m => m.stage === "insert"), revealed = states.find(m => m.stage === "reveal");
+    assert.ok(states.length >= 2 && inserted && inserted.hidden === true, "namespace switcher enters the DOM hidden, before its data arrives: " + JSON.stringify(states));
+    assert.ok(revealed && revealed.hidden === false, "namespace switcher is uncovered once its data arrived: " + JSON.stringify(states));
+    assert.equal(uniq(states.filter(m => m.navY !== null).map(m => m.navY)).length, 1, "nav.y unchanged across namespace data arrival: " + JSON.stringify(states.slice(0, 4)));
     assert.equal(uniq(nonNull(probe.nav)).length, 1, "nav.y single-valued across all frames: " + seq(nonNull(probe.nav)));
     await d.finish(); count.inc();
     return ok(count.n, [{ page: "index", lang: "zh-CN", theme: "light", viewport: "desktop", attempted: true, ok: true, slotWidth: slot.h }]);
@@ -1235,8 +1237,24 @@ async function retainedLoginForm(c) {
 function shiftProbe() {
   const round = v => Math.round(v * 100) / 100;
   const box = sel => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { x: round(r.x), y: round(r.y), h: round(r.height) }; };
-  const s = { frames: 0, stop: false, t: [], nav: [], shell: [], slotH: [], pageMainX: [], pageX: [], switcherVisible: [], scopeMutations: [] };
+  const s = { frames: 0, stop: false, t: [], nav: [], shell: [], slotH: [], pageMainX: [], pageX: [], switcherVisible: [], scopeStates: [] };
   window.__shift = s;
+  const navY = () => { const nav = box(".app-nav"); return nav ? nav.y : null; };
+  let inserted = false;
+  new MutationObserver(records => {
+    for (const rec of records) {
+      if (rec.type === "childList") {
+        if (inserted) continue;
+        const sw = document.getElementById("scope-switcher");
+        if (!sw) continue;
+        inserted = true;
+        s.scopeStates.push({ stage: "insert", hidden: sw.classList.contains("hidden"), navY: navY() });
+        continue;
+      }
+      if (!rec.target || rec.target.id !== "scope-switcher" || !/(^|\s)hidden(\s|$)/.test(String(rec.oldValue || ""))) continue;
+      s.scopeStates.push({ stage: "reveal", hidden: rec.target.classList.contains("hidden"), navY: navY() });
+    }
+  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true });
   const tick = () => {
     s.frames++; s.t.push(Math.round(performance.now()));
     const nav = box(".app-nav"), shell = box("#app-shell"), slot = box("#scope-slot"), main = box("#page-main"), page = box(".page");
@@ -1247,15 +1265,6 @@ function shiftProbe() {
     if (!s.stop) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
-  let tries = 0;
-  const watch = () => {
-    const sw = document.getElementById("scope-switcher");
-    if (!sw) { if (++tries < 1500) requestAnimationFrame(watch); return; }
-    const snap = stage => { const nav = box(".app-nav"); return { stage, hidden: sw.classList.contains("hidden"), navY: nav ? nav.y : null }; };
-    s.scopeMutations.push(snap("before"));
-    new MutationObserver(() => s.scopeMutations.push(snap("mutation"))).observe(sw, { attributes: true, attributeFilter: ["class"] });
-  };
-  requestAnimationFrame(watch);
 }
 const seq = (arr, max = 400) => arr.map(String).join("→").slice(0, max);
 const uniq = arr => { const out = []; for (const v of arr) if (!out.includes(v)) out.push(v); return out; };
