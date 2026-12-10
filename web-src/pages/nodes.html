@@ -454,7 +454,7 @@
     for (const n of rows) {
       const row = make('div', 'c2-row nd-row'); row.dataset.node = n.name;
       const main = make('div', 'c2-main'), head = make('div', 'nd-head'), link = make('a', 'c2-name', n.name);
-      link.href = 'node.html?id=' + encodeURIComponent(n.name) + '&namespace=' + encodeURIComponent(A.readScope()?.namespace || 'default');
+      link.href = 'node.html?id=' + encodeURIComponent(n.name) + '&namespace=' + encodeURIComponent(A.scopeNamespace());
       head.append(link, statusBadge(n));
       for (const badge of [drainBadge(n), pendingBadge(n)]) if (badge) head.append(badge);
       if ((n.spec.tags || []).includes('demo')) {

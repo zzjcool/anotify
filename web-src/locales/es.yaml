@@ -371,6 +371,7 @@ scope:
   no_namespace_here: "Esta página no depende del espacio de nombres"
   healed: "El espacio de nombres en el que estabas se eliminó; se cambió a {ns}"
   shared_note: "Los espacios de nombres de este despliegue son compartidos por todos los miembros"
+  sync_deferred: "Otra pestaña cambió de espacio de nombres. Esta página tiene cambios sin guardar: guárdalos o descártalos y recarga para sincronizar"
   deployment_wide_hint: "Esta página es común a todo el despliegue y no cambia al cambiar de espacio de nombres"
 graph:
   zoom_in: Acercar

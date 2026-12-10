@@ -814,7 +814,6 @@
         toast,
         ready,
         parseJSON,
-        readScope,
       } = A;
 
       A.mountLayout({
@@ -891,11 +890,11 @@
       function detailHref(name) {
         return (
           "capability.html?" +
-          new URLSearchParams({ namespace: readScope().namespace || "", name: name || "" })
+          new URLSearchParams({ namespace: A.scopeNamespace(), name: name || "" })
         );
       }
       function scopeName() {
-        return readScope().namespace || "";
+        return A.scopeNamespace();
       }
       function paintScopeLine() {
         const line = $("caps-scope");
