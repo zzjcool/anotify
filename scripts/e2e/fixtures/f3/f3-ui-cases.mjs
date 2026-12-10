@@ -675,6 +675,9 @@ async function sidebarNavFit(c) {
           count: links.length,
           missing: links.filter(a => !(a.getAttribute("title") || "").trim()).map(a => a.dataset.label || a.getAttribute("href") || "?"),
           adminTitle: admin ? admin.getAttribute("title") || "" : null,
+          visibleHints: links
+            .map(a => a.querySelector(".side-link-hint"))
+            .filter(h => h && (h.getBoundingClientRect().width > 0 || h.getBoundingClientRect().height > 0)).length,
         };
       });
       const label = "collapsed " + vp.width + "×" + vp.height;
@@ -683,6 +686,7 @@ async function sidebarNavFit(c) {
       assert.ok(probe.count >= 11, label + ": every nav link still rendered (" + probe.count + " < 11)");
       assert.deepEqual(probe.missing, [], label + ": every collapsed link falls back to its title");
       assert.equal(probe.adminTitle, "管理后台", label + ": the late-injected admin link gets a title too");
+      assert.equal(probe.visibleHints, 0, label + ": the gloss leaves no visible trace in the icon rail");
       collapsed.push({ width: vp.width, height: vp.height, links: probe.count, adminTitle: probe.adminTitle });
     }
     d.check("collapsed 76px 1440×900 / 1280×700: all 11 links (incl. the late-injected admin link) keep a title fallback");
