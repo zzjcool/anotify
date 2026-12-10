@@ -5898,11 +5898,21 @@ async function layoutHarness(opts = {}) {
   run.sandbox.AnotifyI18n = { 'scope.all_namespaces': '全部命名空间', 'scope.all_sub': '聚合全部命名空间' };
   run.sandbox.URL = URL;
   run.sandbox.location.assign = url => assigned.push(String(url));
-  run.sandbox.addEventListener = () => {};
-  run.sandbox.removeEventListener = () => {};
+  const listeners = new Map();
+  const listenersOf = type => listeners.get(type) || [];
+  run.sandbox.addEventListener = (type, fn) => {
+    if (typeof fn !== 'function') return;
+    listeners.set(type, listenersOf(type).concat([fn]));
+  };
+  run.sandbox.removeEventListener = (type, fn) => {
+    listeners.set(type, listenersOf(type).filter(item => item !== fn));
+  };
+  const fire = (type, event) => {
+    for (const fn of listenersOf(type).slice()) fn(event);
+  };
   run.sandbox.IntersectionObserver = class { observe() {} disconnect() {} };
   run.sandbox.setInterval = fn => { const id = setInterval(fn, 100000); timers.push(id); return id; };
-  return { run, ids, doc, assigned, timers };
+  return { run, ids, doc, assigned, timers, fire, listeners };
 }
 
 async function settleBell(harness) {
@@ -5989,6 +5999,300 @@ test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空�
   const bareCall = bare.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
   assert.match(bareCall.url, /namespace=prod/, '裸 URL 仍按持久化范围取数（既有行为不变）');
   assert.equal(layouts[2].scopeAll, false);
+});
+
+function resumeMemory(harness) {
+  const mem = new Map();
+  harness.run.sandbox.sessionStorage = {
+    getItem: k => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: k => mem.delete(k),
+  };
+  return mem;
+}
+
+function resumeSim(h, { height, viewport = 800 }) {
+  const sim = { viewport, height, y: 0, calls: [] };
+  h.run.sandbox.innerHeight = viewport;
+  sim.grow = tall => {
+    sim.height = tall;
+    h.doc.documentElement.scrollHeight = tall;
+    h.doc.body.scrollHeight = tall;
+  };
+  sim.grow(height);
+  h.run.sandbox.scrollTo = (_x, y) => {
+    const max = Math.max(0, sim.height - sim.viewport);
+    sim.y = Math.min(Math.max(0, Number(y) || 0), max);
+    h.run.sandbox.scrollY = sim.y;
+    sim.calls.push(sim.y);
+  };
+  sim.reset = () => {
+    sim.y = 0;
+    sim.calls.length = 0;
+    h.run.sandbox.scrollY = 0;
+  };
+  return sim;
+}
+
+function resumeLocation(h, pathname, search) {
+  const location = h.run.sandbox.location;
+  location.pathname = pathname;
+  location.search = search || '';
+  location.href = 'https://anotify.test' + pathname + (search || '');
+  h.run.sandbox.URLSearchParams = URLSearchParams;
+  h.run.sandbox.history = {
+    replaceState: (_state, _title, url) => {
+      const parsed = new URL(String(url), 'https://anotify.test');
+      location.pathname = parsed.pathname;
+      location.search = parsed.search;
+      location.href = parsed.href;
+    },
+  };
+  return location;
+}
+
+test('#1111 切范围整页重载：数据撑高文档后滚动位真的落回，焦点回到重载前那个控件', async () => {
+  const h = await layoutHarness();
+  try {
+    const mem = resumeMemory(h);
+    const location = resumeLocation(h, '/trace.html', '?namespace=default&id=tsk_1');
+    const sim = resumeSim(h, { height: 800 });
+    h.run.sandbox.scrollY = 640;
+    const focused = [];
+    const retry = h.doc.createElement('button');
+    retry.setAttribute('id', 'trace-retry');
+    retry.focus = () => focused.push('trace-retry');
+    h.doc.body.append(retry);
+    h.doc.activeElement = retry;
+
+    h.run.A.switchScope('prod');
+    assert.equal(location.reloaded, true, '切范围仍必须整页重载（URL 是唯一真源）');
+    const rec = JSON.parse(mem.get('anotify.reload.resume'));
+    assert.equal(rec.scrollY, 640, '重载前必须记下滚动位');
+    assert.deepEqual(rec.focus, { id: 'trace-retry' }, '重载前必须记下焦点锚点');
+    assert.equal(rec.url, '/trace.html?namespace=prod&id=tsk_1', '续位记录认的是重载后的 URL（换 ns 后仍能对上）');
+    assert.equal(rec.nav, 'reload', 'switchScope 的落点是 reload，取消判据靠它');
+
+    sim.reset();
+    h.run.sandbox.performance = { getEntriesByType: () => [{ type: 'reload' }] };
+    retry.hidden = true;
+    h.doc.activeElement = h.doc.body;
+    h.run.A.mountLayout({ active: 'trace' });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.ok(sim.calls.length, 'mountLayout 后必须尝试滚回原来的位置');
+    assert.ok(sim.calls.every(y => y === 0), '解析期只有一屏高：scrollTo 被浏览器截断到 0，实际：' + JSON.stringify(sim.calls));
+    assert.deepEqual(focused, [], '目标还在 hidden 容器里时焦点不许丢回 body');
+
+    retry.hidden = false;
+    sim.grow(4000);
+    await new Promise(resolve => setTimeout(resolve, 320));
+    assert.equal(sim.y, 640, '数据撑高文档后的重试必须真的滚到 640，而不是只把参数传进去');
+    assert.deepEqual(focused, ['trace-retry'], '焦点回到切换前那个控件，不是回落 body');
+    assert.equal(mem.has('anotify.reload.resume'), false, '续位记录是一次性的：恢复后即删');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 焦点锚点第二级：没有 id 时按行键 + data-act 找回同一个控件（页面渲染完成后可显式再叫一次）', async () => {
+  const h = await layoutHarness();
+  try {
+    const mem = resumeMemory(h);
+    resumeLocation(h, '/tasks.html', '');
+    h.run.sandbox.scrollY = 0;
+    const row = h.doc.createElement('div');
+    row.setAttribute('data-task', 'tsk_9');
+    const act = h.doc.createElement('button');
+    act.setAttribute('data-act', 'retry');
+    act.parentElement = row;
+    h.doc.body.append(row);
+    h.doc.activeElement = act;
+
+    h.run.A.switchScope('prod');
+    const rec = JSON.parse(mem.get('anotify.reload.resume'));
+    assert.deepEqual(rec.focus, { row: { attr: 'data-task', key: 'tsk_9' }, act: 'retry' }, '行里的控件必须记成行键 + data-act，实际：' + JSON.stringify(rec.focus));
+
+    const focused = [];
+    const other = h.doc.createElement('div');
+    other.setAttribute('data-task', 'tsk_1');
+    const rowAgain = h.doc.createElement('div');
+    rowAgain.setAttribute('data-task', 'tsk_9');
+    const actAgain = h.doc.createElement('button');
+    actAgain.setAttribute('data-act', 'retry');
+    actAgain.focus = () => focused.push('row-key');
+    actAgain.parentElement = rowAgain;
+    h.doc.activeElement = h.doc.body;
+    h.run.A.mountLayout({ active: 'tasks' });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.deepEqual(focused, [], '行还没渲染出来时不能乱点焦点');
+
+    h.doc.body.querySelectorAll = sel => (sel === '[data-task]' ? [other, rowAgain] : []);
+    rowAgain.querySelectorAll = sel => (sel === '[data-act]' ? [actAgain] : []);
+    assert.equal(h.run.A.restoreResumeSpot(), true, '渲染完成处可以显式再叫一次恢复');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(focused, ['row-key'], '行键 + data-act 必须找回同一行里的同一个动作');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 焦点锚点第三级：没有 id 也没有行键时按结构路径找回', async () => {
+  const h = await layoutHarness();
+  try {
+    const mem = resumeMemory(h);
+    resumeLocation(h, '/tasks.html', '');
+    h.run.sandbox.scrollY = 0;
+    const filler = h.doc.createElement('div');
+    const holder = h.doc.createElement('div');
+    const deep = h.doc.createElement('button');
+    holder.append(deep);
+    holder.parentElement = h.doc.body;
+    h.doc.body.append(filler, holder);
+    h.doc.activeElement = deep;
+
+    h.run.A.switchScope('prod');
+    const rec = JSON.parse(mem.get('anotify.reload.resume'));
+    const path = String(rec.focus.path || '');
+    assert.match(path, /^div:\d+>button:0$/, '结构路径是 tag:index 链，实际：' + path);
+
+    const focused = [];
+    const main = h.doc.getElementById('page-main');
+    const rebuilt = h.doc.createElement('div');
+    const deepAgain = h.doc.createElement('button');
+    deepAgain.focus = () => focused.push('path');
+    rebuilt.append(deepAgain);
+    h.doc.body.children.length = 0;
+    h.doc.body.append(main, rebuilt);
+    h.doc.activeElement = h.doc.body;
+    h.run.A.mountLayout({ active: 'tasks' });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.deepEqual(focused, ['path'], '结构路径必须还原到同一个位置上的控件');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 跨标签切范围：有未保存改动时不强制重载，保存后才跟随', async () => {
+  const h = await layoutHarness({ storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    const mem = resumeMemory(h);
+    const location = resumeLocation(h, '/events.html', '?namespace=default');
+    resumeSim(h, { height: 4000 });
+    h.run.sandbox.scrollY = 300;
+    h.run.A.mountLayout({ active: 'events' });
+    let dirty = true;
+    const release = h.run.A.guardUnload(() => dirty);
+    assert.equal(typeof h.run.A.hasUnsavedWork, 'function', 'hasUnsavedWork 是共享 helper');
+    assert.equal(h.run.A.hasUnsavedWork(), true, '有未保存改动的页面必须能被外壳查到');
+
+    h.run.store.set('anotify.scope', JSON.stringify({ namespace: 'prod' }));
+    h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'prod' }) });
+    assert.equal(location.reloaded, false, '有未保存改动时不得强制重载');
+    assert.equal(mem.has('anotify.reload.resume'), false, '没重载就不该留下续位记录');
+    const host = h.ids.get('anotify-toast-host');
+    assert.ok(host, 'defer 时必须给用户一条提示');
+    assert.match(String(host.children[0].children[1].textContent), /保存或放弃/, '草稿被取消时没有可保存的东西：文案要允许放弃');
+    assert.equal(host.children[0].children[0].getAttribute('style'), 'background: var(--warn)', 'defer 是 warning 级，不是成功绿点');
+    assert.equal(h.run.A.scopeNamespace(), 'default', 'defer 期间外壳口径仍是旧 ns');
+    assert.equal(h.run.A.readScope().namespace, 'prod', '磁盘上的 scope 已经是新 ns：这页的链接/请求必须读 scopeNamespace');
+
+    release();
+    assert.equal(h.run.A.hasUnsavedWork(), false, 'guard 释放后不再算脏');
+    h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'prod' }) });
+    assert.equal(location.reloaded, true, '没有未保存改动时照旧整页跟随');
+    assert.equal(location.search, '?namespace=prod', '刷新前先把 ?namespace= 改成新 ns，否则 adoptUrlNamespace 会把它顶回旧值');
+    const rec = JSON.parse(mem.get('anotify.reload.resume'));
+    assert.equal(rec.scrollY, 300, '跟随重载同样要续位');
+    assert.equal(rec.url, '/events.html?namespace=prod', '续位记录的落点就是改完的 URL');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 跨标签 storage：同 ns 早退、畸形值不猜、无 sessionStorage 不炸', async () => {
+  const h = await layoutHarness({ storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    const mem = resumeMemory(h);
+    const location = resumeLocation(h, '/events.html', '?namespace=default');
+    h.run.sandbox.scrollY = 200;
+    h.run.A.mountLayout({ active: 'events' });
+
+    h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'default' }) });
+    assert.equal(location.reloaded, false, '同 ns 的 storage 事件必须早退');
+    assert.equal(mem.has('anotify.reload.resume'), false);
+
+    h.fire('storage', { key: 'anotify.scope', newValue: '{' });
+    assert.equal(location.reloaded, false, '畸形 newValue 不猜，本页保持现状');
+
+    h.fire('storage', { key: 'anotify.other', newValue: JSON.stringify({ namespace: 'prod' }) });
+    assert.equal(location.reloaded, false, '不是 scope 键的事件一律忽略');
+
+    delete h.run.sandbox.sessionStorage;
+    assert.doesNotThrow(() => h.run.A.switchScope('prod'), 'sessionStorage 不可用（隐私模式）时照样能重载');
+    assert.equal(location.reloaded, true);
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 选择器导航（navigateKeepingQuery）也存续位，认的是导航目标 URL', async () => {
+  const h = await layoutHarness({ search: '?namespace=*', storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    const mem = resumeMemory(h);
+    resumeLocation(h, '/index.html', '?namespace=*');
+    h.run.sandbox.scrollY = 420;
+    h.run.A.mountLayout({ active: 'index', scopeAll: true, scopeAllActive: true });
+    let prod = null;
+    for (let i = 0; i < 40 && !prod; i++) {
+      await new Promise(setImmediate);
+      prod = b2Find(h.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === 'prod')[0] || null;
+    }
+    assert.ok(prod, '选择器必须列出具体命名空间');
+    prod.click();
+    assert.equal(h.assigned.length, 1, '选具体 ns 必须整页导航');
+    assert.equal(h.assigned[0], 'https://anotify.test/index.html?namespace=prod');
+    const rec = JSON.parse(mem.get('anotify.reload.resume'));
+    assert.equal(rec.url, '/index.html?namespace=prod', '续位记录跟着导航目标走，不是当前 location');
+    assert.equal(rec.nav, 'navigate', 'location.assign 不是 reload，取消判据要能区分');
+    assert.equal(rec.scrollY, 420);
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 被取消的重新加载留下的续位记录不劫持之后的普通导航', async () => {
+  const h = await layoutHarness();
+  try {
+    const mem = resumeMemory(h);
+    resumeLocation(h, '/trace.html', '?namespace=prod');
+    const sim = resumeSim(h, { height: 4000 });
+    const focused = [];
+    const retry = h.doc.createElement('button');
+    retry.setAttribute('id', 'trace-retry');
+    retry.focus = () => focused.push('trace-retry');
+    h.doc.body.append(retry);
+    h.doc.activeElement = h.doc.body;
+    mem.set('anotify.reload.resume', JSON.stringify({
+      url: '/trace.html?namespace=prod',
+      scrollY: 640,
+      focus: { id: 'trace-retry' },
+      nav: 'reload',
+      at: Date.now(),
+    }));
+    h.run.sandbox.performance = { getEntriesByType: () => [{ type: 'navigate' }] };
+    h.run.A.mountLayout({ active: 'trace' });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.deepEqual(sim.calls, [], '不是 reload 的导航不许跳滚');
+    assert.deepEqual(focused, [], '也不许抢焦点');
+    assert.equal(mem.has('anotify.reload.resume'), false, '陈旧记录当场清掉');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 跨标签改了 scope 之后本页重绘：行链接仍落在这个页面数据所属的 ns', async () => {
+  const caps = await b2Page('capabilities', '?namespace=prod');
+  const capHref = () => b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-act') === 'open')[0].getAttribute('href');
+  assert.equal(capHref(), 'capability.html?namespace=prod&name=report.send');
+  caps.sandbox.localStorage.setItem('anotify.scope', JSON.stringify({ namespace: 'staging' }));
+  await caps.get('caps-search').fire('input', { target: { value: 'report' } });
+  await caps.settle();
+  assert.equal(capHref(), 'capability.html?namespace=prod&name=report.send', '磁盘上的 scope 被别的标签页改掉后，行链接还得跟着本页的请求口径');
+
+  const nodes = await b2Page('nodes', '?namespace=prod');
+  nodes.sandbox.localStorage.setItem('anotify.scope', JSON.stringify({ namespace: 'staging' }));
+  nodes.get('nodes-search').value = 'a';
+  await nodes.get('nodes-search').fire('input', { target: nodes.get('nodes-search') });
+  await nodes.settle();
+  const links = b2Find(nodes.get('nodes-list'), n => n.tagName === 'A' && String(n.href || '').includes('node.html?id='));
+  assert.ok(links.length, '节点行必须渲染出来');
+  assert.ok(links.every(n => String(n.href).endsWith('&namespace=prod')), '节点行链接同样按本页的 ns，实际：' + JSON.stringify(links.map(n => n.href)));
 });
 
 test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans；任务详情按 from 分发返回目标', async () => {
@@ -11300,10 +11604,43 @@ test('#810 review: trace auto-refresh label disappears once every task is termin
 	assert.equal(label.hidden, true, 'all-terminal: the timer AND the label must stop (no stale "auto-refreshing")');
 });
 
+function paletteSelectorParts(selector) {
+	const parts = [];
+	for (const raw of String(selector).split(",")) {
+		const text = raw.trim();
+		if (!text) continue;
+		const tag = text.match(/^([a-z][a-z0-9]*)/i);
+		const rest = tag ? text.slice(tag[0].length) : text;
+		const attrs = [...rest.matchAll(/\[([a-zA-Z0-9_:@.-]+)(?:="([^"]*)")?\]/g)];
+		const consumed = (tag ? tag[0] : "") + attrs.map((m) => m[0]).join("");
+		parts.push({ tag: tag ? tag[0].toLowerCase() : "", attrs, exact: consumed === text });
+	}
+	return parts;
+}
+
+function paletteSelectorMatches(selector, probe) {
+	const parts = paletteSelectorParts(selector);
+	return parts.some((part) => {
+		if (!part.exact) return false;
+		if (part.tag && String(probe.tag || "").toLowerCase() !== part.tag) return false;
+		return part.attrs.every((a) => {
+			const got = probe.attr(a[1]);
+			return a[2] === undefined ? got !== null : got === a[2];
+		});
+	});
+}
+
+function paletteSelectorSupported(selector) {
+	return paletteSelectorParts(selector).every((part) => part.exact);
+}
+
 function paletteDom() {
 	const links = [];
 	const handlers = new Map();
 	const byId = new Map();
+	const registry = [];
+	const probeOf = (node) => ({ tag: node.tagName, attr: (name) => node.getAttribute(name) });
+	const findAll = (sel) => registry.filter((node) => paletteSelectorMatches(sel, probeOf(node)));
 	const doc = {
 		documentElement: fakeNode("html"),
 		head: fakeNode("head"),
@@ -11326,7 +11663,10 @@ function paletteDom() {
 		createElementNS: (_ns, tag) => fakeNode(tag),
 		createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
 		getElementById: (id) => byId.get(id) || null,
-		querySelector: () => null,
+		querySelector(sel) {
+			const first = findAll(sel)[0];
+			return first || null;
+		},
 		querySelectorAll(sel) {
 			if (sel === "#app-shell a.side-link") return links;
 			if (sel === ".modal-backdrop") {
@@ -11334,7 +11674,7 @@ function paletteDom() {
 					(n) => n && n.nodeType === 1 && String(n.className).split(/\s+/).includes("modal-backdrop"),
 				);
 			}
-			return [];
+			return findAll(sel);
 		},
 		addEventListener(type, fn) {
 			if (!handlers.has(type)) handlers.set(type, []);
@@ -11345,14 +11685,16 @@ function paletteDom() {
 	};
 	const el = (tag, id) => {
 		const node = doc.createElement(tag);
+		node.matches = (sel) => paletteSelectorMatches(sel, probeOf(node));
 		if (id) {
 			node.setAttribute("id", id);
 			node.id = id;
 			byId.set(id, node);
 		}
+		registry.push(node);
 		return node;
 	};
-	return { doc, el, links, byId, handlers };
+	return { doc, el, links, byId, handlers, registry };
 }
 
 function loadPalette(opts = {}) {
@@ -11384,6 +11726,7 @@ test("#1057 palette: ⌘K 打开面板、Esc/关闭归还焦点，输入框内�
 	const { doc } = run.dom;
 	const backdrop = () => doc.body.children.find((n) => n && n.getAttribute("id") === "anotify-palette");
 	const trigger = run.dom.el("button", "ev-refresh");
+	trigger.setAttribute("data-palette-refresh", "");
 	let clicks = 0;
 	trigger.click = () => {
 		clicks += 1;
@@ -11418,6 +11761,7 @@ test("#1057 palette: / 聚焦当前页搜索，Esc 先清空再把焦点还回�
 	const run = loadPalette({ pathname: "/sources.html" });
 	const { doc } = run.dom;
 	const field = run.dom.el("input", "src-search");
+	field.setAttribute("type", "search");
 	field.value = "";
 	const origin = run.dom.el("button", "btn-new");
 	doc.activeElement = origin;
@@ -11445,8 +11789,12 @@ test("#1057 palette: 命令集来自侧栏 NAV + 本页动作，过滤与标识�
 	};
 	links.push(navLink("events.html", "事件流"), navLink("nodes.html", "节点"));
 	const field = run.dom.el("input", "ev-source");
+	field.setAttribute("data-palette-search", "");
 	const refresh = run.dom.el("button", "ev-refresh");
+	refresh.setAttribute("data-palette-refresh", "");
 	const created = run.dom.el("button", "btn-new");
+	created.setAttribute("data-palette-create", "");
+	created.textContent = "新建源";
 	let createdClicks = 0;
 	created.click = () => {
 		createdClicks += 1;
@@ -11474,6 +11822,178 @@ test("#1057 palette: 命令集来自侧栏 NAV + 本页动作，过滤与标识�
 	assert.equal(run.location.href, "nodes.html", "执行跳页 = 侧栏链接的 href（URL 与高亮一致）");
 	all.find((cmd) => cmd.id === "page:create").run();
 	assert.equal(createdClicks, 1, "执行「新建源」点的是页面自己的新建按钮");
+});
+
+const PALETTE_EXEMPT_PAGES = new Map([
+	["admin.html", "页头只有角色徽章；system-reload 只重载系统配置面板，不当整页刷新"],
+	["docs.html", "参考文档页，无搜索/刷新/新建动作"],
+	["release.html", "卸载/恢复是破坏性操作，只留显式点击，不给单键快捷键"],
+]);
+
+function palettePageLayout(src) {
+	const hint = String(src).slice(0, 200).match(/<!--\s*layout:\s*([a-z0-9_-]+)\s*-->/);
+	return hint ? hint[1] : "base";
+}
+
+function paletteScanTags(html) {
+	const out = [];
+	for (const m of String(html).matchAll(/<(button|a|input|textarea)\b([^>]*)>/gi)) {
+		const attrs = {};
+		for (const a of m[2].matchAll(/([a-zA-Z0-9_:@.-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g)) {
+			attrs[a[1].toLowerCase()] = a[2] ?? a[3] ?? "";
+		}
+		const tag = m[1].toLowerCase();
+		out.push({ tag, attrs, probe: { tag, attr: (name) => (Object.hasOwn(attrs, name) ? attrs[name] : null) } });
+	}
+	return out;
+}
+
+function palettePageActions(html) {
+	const blocks = [];
+	for (const m of String(html).matchAll(/<div\b[^>]*class="[^"]*page-actions[^"]*"[^>]*>/gi)) {
+		const start = m.index + m[0].length;
+		const end = html.indexOf("</div>", start);
+		blocks.push(html.slice(start, end < 0 ? html.length : end));
+	}
+	return blocks;
+}
+
+function palettePageControls(html) {
+	const tags = paletteScanTags(html);
+	const search = tags.filter((t) => paletteSelectorMatches("input[type=search], [data-palette-search]", t.probe));
+	const refresh = tags.filter((t) => paletteSelectorMatches("[data-palette-refresh]", t.probe));
+	const create = tags.filter((t) => paletteSelectorMatches("[data-palette-create]", t.probe));
+	return { tags, search, refresh, create };
+}
+
+test("#1103 palette: 发现规则只看 DOM 特征，守卫能独立复算每个选择器", () => {
+	const run = loadPalette({ pathname: "/docs.html" });
+	const selectors = run.P.selectors;
+	assert.deepEqual(Object.keys(selectors).sort(), ["create", "refresh", "search"]);
+	for (const [name, selector] of Object.entries(selectors)) {
+		assert.ok(paletteSelectorSupported(selector), `守卫读不懂 ${name} 的选择器：${selector}`);
+	}
+	assert.equal(paletteSelectorMatches(selectors.search, { tag: "input", attr: (n) => (n === "type" ? "search" : null) }), true);
+	assert.equal(paletteSelectorMatches(selectors.search, { tag: "input", attr: () => null }), false, "普通输入框不是本页搜索");
+	assert.equal(paletteSelectorMatches(selectors.refresh, { tag: "button", attr: () => null }), false, "没有标注就不算刷新目标");
+});
+
+test("#1103 palette: 能力页的 / r n 打到 DOM 标注的控件，命令标签取自按钮文案", () => {
+	const run = loadPalette({ pathname: "/capabilities.html" });
+	const { doc } = run.dom;
+	const field = run.dom.el("input", "caps-search");
+	field.setAttribute("type", "search");
+	const refresh = run.dom.el("button", "caps-refresh");
+	refresh.setAttribute("data-palette-refresh", "");
+	const create = run.dom.el("button", "caps-new");
+	create.setAttribute("data-palette-create", "");
+	create.textContent = "+ 新建能力";
+	let refreshed = 0;
+	let created = 0;
+	refresh.click = () => {
+		refreshed += 1;
+	};
+	create.click = () => {
+		created += 1;
+	};
+
+	assert.equal(run.fire("keydown", { key: "/", target: doc.body }), true, "/ 必须吃掉默认动作并聚焦本页搜索");
+	assert.equal(doc.activeElement, field, "type=search 的输入框就是本页搜索目标");
+	run.fire("keydown", { key: "r", target: doc.body });
+	assert.equal(refreshed, 1, "r 点的是标注了 data-palette-refresh 的按钮");
+	run.fire("keydown", { key: "n", target: doc.body });
+	assert.equal(created, 1, "n 点的是标注了 data-palette-create 的按钮");
+
+	const page = Array.from(run.P.commands().filter((cmd) => cmd.group === "page"));
+	const refreshCmd = page.find((cmd) => cmd.id === "page:refresh");
+	assert.equal(refreshCmd.key, "r", "命令面板里的刷新与 r 是同一个目标");
+	const createCmd = page.find((cmd) => cmd.id === "page:create");
+	assert.equal(createCmd.label, "新建能力", "命令标签来自页面按钮文案（去掉前导 +）");
+	assert.equal(createCmd.key, "n");
+	createCmd.run();
+	assert.equal(created, 2, "执行命令面板里的新建与 n 同一条路径");
+});
+
+test("#1103 palette: 无目标的页面上 / r n 给出提示，不再静默无反应", () => {
+	const run = loadPalette({ pathname: "/docs.html" });
+	const { doc } = run.dom;
+	const hints = [];
+	run.A.toast = (message) => hints.push(String(message));
+
+	run.fire("keydown", { key: "r", target: doc.body });
+	run.fire("keydown", { key: "n", target: doc.body });
+	run.fire("keydown", { key: "/", target: doc.body });
+
+	assert.equal(hints.length, 3, "三个快捷键各自都给一次反馈");
+	for (const hint of hints) assert.ok(hint && !hint.startsWith("palette."), `提示必须是真文案：${hint}`);
+	assert.equal(
+		run.P.commands().some((cmd) => cmd.group === "page"),
+		false,
+		"没有目标就不该凭空造出本页动作",
+	);
+});
+
+test("#1103 palette: 枚举全部页面，每页的搜索/刷新/新建控件都必须被 DOM 标注覆盖", () => {
+	const selectors = loadPalette({ pathname: "/docs.html" }).P.selectors;
+	const pagesDir = path.join(ROOT, "web-src/pages");
+	const pages = readdirSync(pagesDir).filter((name) => name.endsWith(".html")).sort();
+	assert.ok(pages.length >= 20, `只扫到 ${pages.length} 个页面，枚举本身坏了`);
+
+	const covered = [];
+	for (const name of pages) {
+		const src = readFileSync(path.join(pagesDir, name), "utf8");
+		const controls = palettePageControls(src);
+		for (const tag of controls.search) {
+			assert.ok(
+				paletteSelectorMatches(selectors.search, tag.probe),
+				`${name}: 搜索框 ${tag.attrs.id || "(no-id)"} 不在 palette 的发现规则内`,
+			);
+		}
+		for (const tag of controls.tags) {
+			const id = String(tag.attrs.id || "");
+			if (!/(^|-)(refresh|reload|rescan)$/i.test(id)) continue;
+			assert.ok(
+				Object.hasOwn(tag.attrs, "data-palette-refresh") || String(tag.attrs["data-palette-skip"] || "").trim(),
+				`${name}: 刷新样按钮 #${id} 既没有 data-palette-refresh 也没有带理由的 data-palette-skip`,
+			);
+		}
+		for (const block of palettePageActions(src)) {
+			for (const tag of paletteScanTags(block)) {
+				if (!String(tag.attrs.class || "").split(/\s+/).includes("btn-primary")) continue;
+				assert.ok(
+					Object.hasOwn(tag.attrs, "data-palette-create") || String(tag.attrs["data-palette-skip"] || "").trim(),
+					`${name}: 页头主操作 #${tag.attrs.id || "(no-id)"} 既没有 data-palette-create 也没有带理由的 data-palette-skip`,
+				);
+			}
+		}
+		for (const tag of controls.tags) {
+			const marks = ["data-palette-search", "data-palette-refresh", "data-palette-create"].filter((k) =>
+				Object.hasOwn(tag.attrs, k),
+			);
+			if (!marks.length) continue;
+			assert.ok(tag.attrs.id, `${name}: ${marks.join("/")} 必须挂在带 id 的元素上，否则快捷键目标无法定位`);
+			const allowed = marks.includes("data-palette-search") ? ["input"] : ["button", "a"];
+			assert.ok(allowed.includes(tag.tag), `${name}: ${marks.join("/")} 挂在 <${tag.tag}> 上，语义不对`);
+		}
+
+		if (palettePageLayout(src) === "base") {
+			const any = controls.search.length + controls.refresh.length + controls.create.length;
+			if (!any) {
+				assert.ok(
+					PALETTE_EXEMPT_PAGES.has(name),
+					`${name}: 加载了命令面板却没有任何可发现的搜索/刷新/新建目标（新页面忘了标注？）`,
+				);
+			} else {
+				covered.push(name);
+			}
+		}
+	}
+
+	for (const name of PALETTE_EXEMPT_PAGES.keys()) {
+		assert.ok(pages.includes(name), `豁免清单里的 ${name} 已不存在，删掉这条`);
+		assert.ok(!covered.includes(name), `${name} 已经有目标了，删掉豁免`);
+	}
+	assert.ok(covered.length >= 15, `只有 ${covered.length} 个页面有目标，覆盖面不对`);
 });
 
 function focusRowsDom() {

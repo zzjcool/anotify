@@ -460,7 +460,6 @@
 	/* 与 layout <head> 内联脚本对齐（幂等：同 mode → 同结果，不会闪） */
 	applyTheme(readThemeMode(), false);
 
-	/* ---------- 侧栏：折叠（桌面）/ 抽屉（移动） ---------- */
 	const SIDEBAR_KEY = "anotify-sidebar"; // "collapsed" | "expanded"
 	const NAV_GROUPS_KEY = "anotify-nav-groups";
 
@@ -1051,6 +1050,7 @@
 			try {
 				const url = new URL(location.href);
 				mutate(url);
+				rememberResumeSpot(url, "navigate");
 				location.assign(url.href);
 			} catch (e) {
 				location.assign("index.html");
@@ -2027,8 +2027,6 @@
 				t("ui.menu.logout", "退出登录"),
 			),
 		);
-
-		/* 头像菜单开合：Esc 关、点外部关、关闭后焦点回 #topbar-avatar */
 		let topbarMenuOpen = false;
 		function setTopbarMenu(open, focusAvatar) {
 			topbarMenuOpen = !!open;
@@ -2184,6 +2182,7 @@
 		 * （html:not([data-shell-ready]) #page-main 的左/上内距）。必须同步、同一任务，
 		 * 否则正常加载会先按预排版排一帧、再被真正的 .app-main 排一遍（双倍 padding）。 */
 		document.documentElement.dataset.shellReady = "1";
+		restoreResumeSpot();
 		bootMe()
 			.then((gate) => (gate && gate.me ? paintNotifyBell() : null))
 			.catch(() => {});
@@ -2200,6 +2199,16 @@
 				return; // 畸形值：不猜，本页保持现状
 			}
 			if (!next || next === scopeNamespace()) return;
+			if (hasUnsavedWork()) {
+				toast(
+					t(
+						"scope.sync_deferred",
+						"另一个标签页切换了命名空间：此页有未保存的修改，保存或放弃后再刷新即可同步",
+					),
+					"warn",
+				);
+				return;
+			}
 			try {
 				const url = new URL(location.href);
 				if (url.searchParams.has("namespace")) {
@@ -2208,14 +2217,12 @@
 				}
 			} catch (e) { /* 没有 URL/history 的环境：直接重载，scope 从存储里读新值 */
 			}
-			location.reload();
+			reloadKeepingSpot();
 		});
 
 		/* 首帧把折叠态与主题按钮画好（persist=false：这次只是回放已存的状态） */
 		applyCollapsed(collapsedNow, false);
 		paintThemeToggle(readThemeMode());
-
-		/* 移动端抽屉：Esc 关闭；点导航链接自动关闭（不抢焦点，马上要跳页） */
 		document.addEventListener("keydown", (e) => {
 			if (e.key === "Escape" && !overlay.classList.contains("hidden"))
 				closeSidebar();
@@ -2337,11 +2344,8 @@
 		if (skipLinkTop) document.body.prepend(skipLinkTop);
 	}
 
-	/* ---------- API 封装 ---------- */
-	// 需登录的页面（工作台各页）；login.html 与 passkey-enroll.html 是公开页（#625）。
 	const isAuthedPage = !/(?:login|passkey-enroll)\.html$/.test(location.pathname);
 
-	/* ---------- 命名空间（当前范围） ---------- */
 	//
 	// 命名空间是隔离单位（`internal/store/namespace.go`）：sources / edges / events /
 	// tasks / stats / capabilities / nodes / playbooks 全都属于命名空间。
@@ -2542,7 +2546,7 @@
 		} catch (e) {
 			/* 没有 URL/history 的环境（file://、旧浏览器）退化为仅持久化 */
 		}
-		location.reload();
+		reloadKeepingSpot();
 	}
 
 	// scope 里的命名空间 name（= Namespace.metadata.name，路径里的 {namespace}）。
@@ -4146,6 +4150,316 @@
 		return Number.isFinite(y) && y > 0 ? Math.round(y) : 0;
 	}
 
+	const RESUME_KEY = "anotify.reload.resume";
+	const RESUME_TTL_MS = 60 * 1000;
+	const RESUME_MAX_STEPS = 64;
+	const RESUME_RETRY_MAX = 40;
+	const RESUME_RETRY_MS = 200;
+	const RESUME_CANCEL_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"];
+
+	function resumePath(url) {
+		if (!url) return memoryUrl();
+		let params;
+		try {
+			params = new URLSearchParams(url.search || "");
+		} catch (e) {
+			return memoryUrl();
+		}
+		for (const key of ONCE_PARAMS) params.delete(key);
+		const qs = params.toString();
+		return String(url.pathname || "") + (qs ? "?" + qs : "");
+	}
+
+	function resumeNodePath(node) {
+		const parts = [];
+		let cur = node;
+		for (let guard = 0; cur && cur.nodeType === 1 && guard < RESUME_MAX_STEPS; guard++) {
+			const parent = cur.parentElement || cur.parentNode || null;
+			if (!parent || !parent.children) break;
+			let index = -1;
+			for (let i = 0; i < parent.children.length; i++) {
+				if (parent.children[i] === cur) {
+					index = i;
+					break;
+				}
+			}
+			if (index < 0) break;
+			parts.unshift(String(cur.tagName || "").toLowerCase() + ":" + index);
+			if (parent === document.body) break;
+			cur = parent;
+		}
+		return parts.join(">");
+	}
+
+	function resumeNodeAt(path) {
+		let cur = document.body;
+		if (!cur || !path) return null;
+		for (const step of String(path).split(">")) {
+			const at = step.lastIndexOf(":");
+			if (at <= 0 || !cur.children) return null;
+			const child = cur.children[Number(step.slice(at + 1))];
+			if (!child) return null;
+			if (String(child.tagName || "").toLowerCase() !== step.slice(0, at)) return null;
+			cur = child;
+		}
+		return cur && cur !== document.body ? cur : null;
+	}
+
+	function resumeFocusKey(node) {
+		if (!node || node.nodeType !== 1) return null;
+		if (/^(body|html)$/i.test(String(node.tagName || ""))) return null;
+		const key = {};
+		const id = node.id ? String(node.id) : "";
+		const act = node.getAttribute ? String(node.getAttribute("data-act") || "") : "";
+		if (id) key.id = id;
+		else {
+			const row = rowOfFocus(node, document.body);
+			if (row) key.row = { attr: row.attr, key: String(row.key == null ? "" : row.key) };
+			else key.path = resumeNodePath(node);
+		}
+		if (act) key.act = act;
+		return key.id || key.row || key.path ? key : null;
+	}
+
+	function resumeRowNode(row) {
+		if (!row || !row.attr) return null;
+		try {
+			const host = document.body;
+			if (!host || typeof host.querySelectorAll !== "function") return null;
+			for (const node of host.querySelectorAll("[" + row.attr + "]"))
+				if (String(node.getAttribute(row.attr) || "") === String(row.key)) return node;
+		} catch (e) {
+			return null;
+		}
+		return null;
+	}
+
+	function resumeActIn(row, act) {
+		if (!act || !row || typeof row.querySelectorAll !== "function") return null;
+		try {
+			for (const node of row.querySelectorAll("[data-act]"))
+				if (String(node.getAttribute("data-act") || "") === act) return node;
+		} catch (e) {
+			return null;
+		}
+		return null;
+	}
+
+	function resumeFocusTarget(key) {
+		if (!key || typeof key !== "object") return null;
+		if (key.row) {
+			const row = resumeRowNode(key.row);
+			if (!row) return null;
+			return resumeActIn(row, key.act) || focusablesIn(row)[0] || row;
+		}
+		if (key.id) return document.getElementById(key.id) || null;
+		if (key.path) return resumeNodeAt(key.path);
+		return null;
+	}
+
+	/* #1111 A3：命中的元素可能还在 `[hidden]` 容器里（数据未渲染 / #ns-body 收起），
+	 * 这时 focus() 静默丢回 body —— 先看可见性，不可见就留给重试。 */
+	function resumeVisible(node) {
+		let cur = node;
+		for (let guard = 0; cur && cur.nodeType === 1 && guard < RESUME_MAX_STEPS; guard++) {
+			try {
+				if (cur.hidden) return false;
+				const cs =
+					typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+						? window.getComputedStyle(cur)
+						: null;
+				if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
+			} catch (e) {
+				return true;
+			}
+			cur = cur.parentElement || cur.parentNode || null;
+		}
+		return !!node;
+	}
+
+	/* #1111 A4：重新加载被 beforeunload 取消时记录留在盘上；只认「真的是一次 reload」，
+	 * 否则之后 60s 内任何同 URL 的普通导航都会被这条陈旧记录跳滚 + 抢焦点。 */
+	function resumeNavigationType() {
+		try {
+			if (typeof performance === "undefined" || !performance) return "";
+			if (typeof performance.getEntriesByType !== "function") return "";
+			const entries = performance.getEntriesByType("navigation");
+			const first = entries && entries[0];
+			return first && typeof first.type === "string" ? first.type : "";
+		} catch (e) {
+			return "";
+		}
+	}
+
+	function rememberResumeSpot(url, nav) {
+		try {
+			const focus = resumeFocusKey(document.activeElement);
+			const scrollY = scrollTopNow();
+			if (!focus && !scrollY) return false;
+			sessionStorage.setItem(
+				RESUME_KEY,
+				JSON.stringify({
+					url: resumePath(url),
+					scrollY: scrollY,
+					focus: focus,
+					nav: nav === "navigate" ? "navigate" : "reload",
+					at: Date.now(),
+				}),
+			);
+			return true;
+		} catch (e) {
+			return false;
+		}
+	}
+
+	function reloadKeepingSpot(url) {
+		rememberResumeSpot(url, "reload");
+		location.reload();
+	}
+
+	function takeResumeSpot() {
+		let raw = null;
+		try {
+			raw = sessionStorage.getItem(RESUME_KEY);
+		} catch (e) {
+			return null;
+		}
+		if (!raw) return null;
+		const drop = () => {
+			try {
+				sessionStorage.removeItem(RESUME_KEY);
+			} catch (e) {
+			}
+		};
+		let rec = null;
+		try {
+			rec = JSON.parse(raw);
+		} catch (e) {
+			rec = null;
+		}
+		if (!rec || typeof rec !== "object") {
+			drop();
+			return null;
+		}
+		if (String(rec.url || "") !== resumePath()) return null;
+		const at = Number(rec.at);
+		if (!Number.isFinite(at) || Date.now() - at > RESUME_TTL_MS) {
+			drop();
+			return null;
+		}
+		const nav = resumeNavigationType();
+		if (rec.nav === "reload" && nav && nav !== "reload") {
+			drop();
+			return null;
+		}
+		drop();
+		return rec;
+	}
+
+	/* #1111 A1：恢复不是一次性的 —— mountLayout 跑在解析期，数据是 DCL 之后 fetch 渲染的，
+	 * 此刻文档只有一屏高，scrollTo 会被浏览器截断到 0。按「到没到目标」有界重试，
+	 * 数据把文档撑高后的那一帧才真的落位；用户一动（滚轮/触摸/按键）立即让位。 */
+	let resumePending = null;
+	let resumeTimer = 0;
+
+	function resumeCancel() {
+		if (resumePending) resumePending.stopped = true;
+		resumePending = null;
+		if (resumeTimer) {
+			try {
+				clearTimeout(resumeTimer);
+			} catch (e) {
+			}
+			resumeTimer = 0;
+		}
+	}
+
+	function resumeFocusStep(p) {
+		if (p.focused || !p.key) return;
+		if (safeActiveElement()) {
+			p.focused = true;
+			return;
+		}
+		const target = resumeFocusTarget(p.key);
+		if (!target || !resumeVisible(target)) return;
+		focusQuietly(target);
+		p.focused = true;
+	}
+
+	function resumeStep() {
+		const p = resumePending;
+		if (resumeTimer) {
+			try {
+				clearTimeout(resumeTimer);
+			} catch (e) {
+			}
+			resumeTimer = 0;
+		}
+		if (!p || p.stopped) return;
+		if (!p.scrolled && p.y > 0) {
+			const canScroll = typeof window !== "undefined" && typeof window.scrollTo === "function";
+			if (canScroll) {
+				try {
+					window.scrollTo(0, p.y);
+				} catch (e) {
+					resumeCancel();
+					return;
+				}
+			}
+			if (!canScroll || scrollTopNow() >= p.y - 1) p.scrolled = true;
+		}
+		resumeFocusStep(p);
+		p.tries += 1;
+		if (p.scrolled && p.focused) {
+			resumeCancel();
+			return;
+		}
+		if (p.tries >= RESUME_RETRY_MAX) {
+			resumeCancel();
+			return;
+		}
+		if (typeof setTimeout !== "function") return;
+		resumeTimer = setTimeout(resumeStep, RESUME_RETRY_MS);
+	}
+
+	/** 渲染完成后的显式入口（页面可重复调用）：有界重试之外再给一次立即尝试。 */
+	function restoreResumeSpot() {
+		if (resumePending) {
+			resumeStep();
+			return true;
+		}
+		const rec = takeResumeSpot();
+		if (!rec) return false;
+		const y = Math.round(Number(rec.scrollY) || 0);
+		const key = rec.focus && typeof rec.focus === "object" ? rec.focus : null;
+		if (!(y > 0) && !key) return false;
+		resumePending = {
+			y: y > 0 ? y : 0,
+			key: key,
+			tries: 0,
+			scrolled: !(y > 0),
+			focused: !key,
+			stopped: false,
+		};
+		if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+			for (const name of RESUME_CANCEL_EVENTS) {
+				try {
+					window.addEventListener(name, resumeCancel, { passive: true, once: true });
+				} catch (e) {
+					break;
+				}
+			}
+			try {
+				window.addEventListener("load", resumeStep);
+			} catch (e) {
+			}
+		}
+		resumeStep();
+		if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function")
+			window.requestAnimationFrame(resumeStep);
+		return true;
+	}
+
 	function listState(spec) {
 		const o = spec && typeof spec === "object" ? spec : {};
 		const keys = Array.isArray(o.keys)
@@ -5310,7 +5624,6 @@
 			if (prev.isConnected === false) return; // 触发它的行/按钮已重渲染：不抢焦点
 			prev.focus({ preventScroll: true });
 		} catch (e) {
-			/* 焦点归还失败不影响关闭 */
 		}
 	}
 
@@ -5810,7 +6123,6 @@
 			try {
 				(expected ? dlg.expectInput : dlg.cancel).focus({ preventScroll: true });
 			} catch (e) {
-				/* 无 focus 环境忽略 */
 			}
 		});
 	}
@@ -5972,6 +6284,19 @@
 		return out.join("\u0001");
 	}
 
+	const DIRTY_CHECKS = new Set();
+
+	function hasUnsavedWork() {
+		for (const check of DIRTY_CHECKS) {
+			try {
+				if (check()) return true;
+			} catch (e) {
+				continue;
+			}
+		}
+		return false;
+	}
+
 	function guardUnload(isDirty) {
 		const handler = (event) => {
 			let dirty = false;
@@ -5985,8 +6310,12 @@
 			event.returnValue = "";
 			return "";
 		};
+		if (typeof isDirty === "function") DIRTY_CHECKS.add(isDirty);
 		window.addEventListener("beforeunload", handler);
-		return () => window.removeEventListener("beforeunload", handler);
+		return () => {
+			if (typeof isDirty === "function") DIRTY_CHECKS.delete(isDirty);
+			window.removeEventListener("beforeunload", handler);
+		};
 	}
 
 	function guardDirty(modal, opts) {
@@ -7334,6 +7663,7 @@
 		promptInput,
 		guardDirty,
 		guardUnload,
+		hasUnsavedWork,
 		undoBar,
 		loginHref,
 		listHref,
@@ -7402,6 +7732,7 @@
 		/* v4 canonical scope / API / 模型层（页面与 scripts/v4-frontend.test.mjs 统一用） */
 		SCOPE_KEY,
 		readScope,
+		scopeNamespace,
 		saveScope,
 		adoptUrlNamespace,
 		switchScope,
@@ -7441,6 +7772,7 @@
 		statusClass,
 		/* 入场动画工具类（AN-1）：页面重渲染后想手动重排一次时可以用 */
 		stagger: paintStagger,
+		restoreResumeSpot,
 	};
 
 	/* Auto-mount login page language switcher on load. */

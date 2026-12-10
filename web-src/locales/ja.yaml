@@ -371,6 +371,7 @@ scope:
   no_namespace_here: "このページは名前空間に分かれていません"
   healed: "以前の名前空間は削除されたため、{ns} に切り替えました"
   shared_note: "このデプロイのネームスペースは全メンバーで共有されます"
+  sync_deferred: "別のタブでネームスペースが切り替わりました。このページには未保存の変更があります。保存するか破棄してから再読み込みすると同期されます"
   deployment_wide_hint: "このページはデプロイ全体で共通で、名前空間の切り替えでは変わりません"
 graph:
   zoom_in: 拡大
@@ -3102,6 +3103,10 @@ orphans:
     NoMatchingNode: 一致するノードがない
     NamespaceUnauthorized: このノードに名前空間の権限がない
 palette:
+  create: 新規作成
+  no_search: このページに検索対象はありません
+  no_refresh: このページに再読み込みできるものはありません
+  no_create: このページに新規作成の操作はありません
   title: コマンドパレット
   search_ph: コマンドを検索…
   empty: 一致するコマンドがありません
@@ -3109,8 +3114,6 @@ palette:
   group_page: このページの操作
   group_help: ヘルプ
   refresh: このページを再読み込み
-  new_source: ソースを新規作成
-  register_node: ノードを登録
   copy_id: 現在の識別子をコピー
   shortcuts: キーボードショートカット
   footer: ↑↓ 選択 · Enter 実行 · Esc 閉じる
