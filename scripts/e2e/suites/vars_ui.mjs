@@ -784,6 +784,7 @@ async function main() {
 			const ta = document.getElementById("namespace-vars");
 			return ta && ta.disabled === false && ta.value.trim() !== "";
 		}, null, { timeout: STATE_WAIT });
+		await H.expandDetails(page, "#ns-advanced");
 		const expects = await page.evaluate(() => ({ confirm: window.Anotify.t("nodes.v4.reload_confirm") }));
 		const DRAFT = '{\n  "DRAFT_639": "unsaved"\n}';
 		const textarea = page.locator("#namespace-vars");

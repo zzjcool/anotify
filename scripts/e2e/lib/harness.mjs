@@ -351,6 +351,15 @@ export async function waitForAppReady(page, pageType, opts = {}) {
 	}
 }
 
+export async function expandDetails(page, selector) {
+	const details = page.locator(selector);
+	if (await details.evaluate((el) => el.open === true)) return;
+	await page.locator(selector + " > summary").click();
+	if (!(await details.evaluate((el) => el.open === true))) {
+		throw new Error(selector + " 没有展开（折叠区里的控件不可见，后续 fill/断言会假绿或超时）");
+	}
+}
+
 export async function observeCodesModal(page, windowMs = 450) { // #581 恢复码弹层探针：逐帧看弹层是否被关（任何一帧 is-closing/hidden 都算），并收集提示/勾选/可视区几何
 	return page.evaluate(async (ms) => {
 		const modal = document.getElementById("codes-modal");
