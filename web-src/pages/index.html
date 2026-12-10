@@ -24,10 +24,7 @@
     padding: 10px 0 14px;
     border-top: 1px solid var(--line);
   }
-  /* ---- 接入横幅（一条命令 + 三个动作）----
-     原来它是右栏里的一张卡：和左边的热力图并排时，收起态只剩一个
-     标题 + 一行提示（≈59px），旁边却是 200px+ 的高卡 —— 页面上那条
-     断崖式空白就是它造成的。改成横幅后高度固定，放哪一排都不会打架。 */
+  /* ---- 接入细节（一条命令 + 三个动作）：#1115 起收在首页「更多接入方式」折叠里 ---- */
   .qs-strip {
     display: flex;
     align-items: center;
@@ -551,6 +548,55 @@
   .fe-done a {
     color: var(--accent-strong);
   }
+  /* #1115：只留一条主链，命令与手动接入细节收在折叠里。 */
+  .fe-more {
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+    min-width: 0;
+  }
+  .fe-more-sum {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    padding: 10px 12px;
+    list-style: none;
+    cursor: pointer;
+  }
+  .fe-more-sum::-webkit-details-marker {
+    display: none;
+  }
+  /* #1115：summary 是 flex 容器，Chrome 因此不画 ::marker；展开指示只能自己给。 */
+  .fe-more-sum::before {
+    content: "▸";
+    color: var(--faint);
+    font-size: 11px;
+  }
+  .fe-more[open] > .fe-more-sum::before {
+    content: "▾";
+  }
+  .fe-more-sum:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+  }
+  .fe-more-title {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .fe-more-hint {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .fe-more > .qs-strip {
+    padding: 12px;
+    border-top: 1px solid var(--line);
+  }
+  @media (max-width: 639px) {
+    .fe-more > .qs-strip {
+      padding: 14px 16px;
+    }
+  }
   /* 失败 KPI 整张卡是一个入口：点进去看这段时间失败的是哪些任务。
      链接不吃 .card 的正文色，hover 提亮沿用 .card-hover（在 ui.css 里），
      这里只补链接的默认盒模型与键盘焦点环。 */
@@ -584,7 +630,8 @@
     #first-event[data-complete="1"] #fe-sub {
       display: none;
     }
-    #first-event[data-complete="1"] .fe-steps {
+    #first-event[data-complete="1"] .fe-steps,
+    #first-event[data-complete="1"] .fe-step[data-step="auth"] {
       display: none;
     }
   }
@@ -675,19 +722,29 @@
       </div>
     </div>
 
-    <!-- ===== #381 「第一条事件」三步（源 → 能力 → 节点）=====================
-         状态由**真实数据**判定，不在模板里编：renderFirstEvent() 按三个列表接口
-         的首项存在性给出 data-state；三步都齐时整块收成一行，不占有数据实例的首屏。
-         模板里的初始态是中性的（todo + 空状态文案），避免首帧先谎报「已完成」。 -->
+    <!-- ===== 首页唯一主路径（#1115）=====
+         登录授权 → 建源 → 建能力 → 登记节点 → 运行上报，一条链；命令与手动接入细节收进本卡
+         末尾的「更多接入方式」折叠。三步状态由**真实数据**判定（renderFirstEvent() 按三个
+         列表接口的首项存在性给出 data-state），模板初始态保持中性，避免首帧谎报「已完成」。 -->
     <section id="first-event" class="card card-pad fe-card" aria-labelledby="fe-title">
       <div class="fe-head">
         <div class="card-title" id="fe-title">{{t "index.steps.title"}}</div>
         <div class="card-sub" id="fe-sub">{{t "index.steps.subtitle"}}</div>
       </div>
+      <div class="fe-step" data-step="auth">
+        <a class="fe-link" id="fe-auth-link" href="#quickstart">
+          <span class="fe-num" aria-hidden="true">1</span>
+          <span class="fe-body">
+            <span class="fe-name">{{t "index.steps.auth.title"}}</span>
+            <span class="fe-desc">{{t "index.steps.auth.desc"}}</span>
+            <span class="fe-state">{{t "index.steps.auth.state"}}</span>
+          </span>
+        </a>
+      </div>
       <ol class="fe-steps" id="fe-steps">
         <li class="fe-step" data-step="source" data-state="todo">
           <a class="fe-link" href="sources.html">
-            <span class="fe-num" aria-hidden="true">1</span>
+            <span class="fe-num" aria-hidden="true">2</span>
             <span class="fe-body">
               <span class="fe-name">{{t "index.steps.source.title"}}</span>
               <span class="fe-desc">{{t "index.steps.source.desc"}}</span>
@@ -699,7 +756,7 @@
         </li>
         <li class="fe-step" data-step="capability" data-state="todo">
           <a class="fe-link" href="capabilities.html">
-            <span class="fe-num" aria-hidden="true">2</span>
+            <span class="fe-num" aria-hidden="true">3</span>
             <span class="fe-body">
               <span class="fe-name">{{t "index.steps.capability.title"}}</span>
               <span class="fe-desc">{{t "index.steps.capability.desc"}}</span>
@@ -711,7 +768,7 @@
         </li>
         <li class="fe-step" data-step="node" data-state="todo">
           <a class="fe-link" href="nodes.html">
-            <span class="fe-num" aria-hidden="true">3</span>
+            <span class="fe-num" aria-hidden="true">4</span>
             <span class="fe-body">
               <span class="fe-name">{{t "index.steps.node.title"}}</span>
               <span class="fe-desc">{{t "index.steps.node.desc"}}</span>
@@ -726,6 +783,61 @@
         {{t "index.steps.all_done"}}
         <a href="sources.html">{{t "index.steps.all_done_link"}}</a>
       </p>
+      <!-- 次路径收进折叠：#quickstart 锚点还在，深链由脚本按 hash 展开。 -->
+      <details id="quickstart" class="fe-more">
+        <summary class="fe-more-sum">
+          <span class="fe-more-title">{{t "index.quickstart.more_title"}}</span>
+          <span class="fe-more-hint">{{t "index.quickstart.more_hint"}}</span>
+        </summary>
+        <div class="qs-strip">
+          <div class="qs-strip-lead">
+            <span class="stat-icon stat-icon-neutral" aria-hidden="true">
+              <svg
+                class="h-4 w-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M13 2 4.5 14H11l-1 8 8.5-12H12l1-8Z" />
+              </svg>
+            </span>
+            <div class="qs-strip-text">
+              <div class="card-title">{{t "index.quickstart.title"}}</div>
+              <div class="card-sub">
+                {{t "ui.index.quickstart_hint"}} ·
+                {{t "index.quickstart.steps_short"}}
+              </div>
+            </div>
+          </div>
+          <div class="qs-strip-actions">
+            <div class="qs-cmd">
+              <code class="mono"
+                ><span class="qs-prompt" aria-hidden="true">$ </span
+                ><span id="qs-cmd-text">{{t "index.quickstart.cmd_install"}}</span></code
+              >
+              <button
+                class="copy-btn shrink-0"
+                data-copy-text="{{t "index.quickstart.cmd_install"}}"
+              >
+                {{t "index.quickstart.copy"}}
+              </button>
+            </div>
+            <button
+              type="button"
+              class="copy-btn"
+              data-copy-text="{{t "index.quickstart.cmd_a"}}"
+            >
+              {{t "index.quickstart.copy_prompt"}}
+            </button>
+            <a href="docs.html#agent" class="btn btn-ghost btn-sm"
+              >{{t "index.quickstart.docs"}}</a
+            >
+          </div>
+        </div>
+      </details>
     </section>
 
     <!-- ===== KPI 四卡 =====
@@ -972,57 +1084,6 @@
         <button id="ev-refresh" type="button" class="btn btn-ghost btn-sm">
           {{t "index.events.refresh"}}
         </button>
-      </div>
-    </section>
-
-    <!-- ===== 接入横幅（一条命令把 Agent 接进来）=====
-         横幅而不是右栏卡：高度固定，不必拿邻居的高度凑，也不会把任何一排拉高。
-         命令里的 `{base}` 由页面脚本用 location.origin 填实（可见文字与「复制」一起填）。 -->
-    <section id="quickstart" class="card qs-strip">
-      <div class="qs-strip-lead">
-        <span class="stat-icon stat-icon-neutral" aria-hidden="true">
-          <svg
-            class="h-4 w-4"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M13 2 4.5 14H11l-1 8 8.5-12H12l1-8Z" />
-          </svg>
-        </span>
-        <div class="qs-strip-text">
-          <div class="card-title">{{t "index.quickstart.title"}}</div>
-          <div class="card-sub">
-            {{t "ui.index.quickstart_hint"}} ·
-            {{t "index.quickstart.steps_short"}}
-          </div>
-        </div>
-      </div>      <div class="qs-strip-actions">
-        <div class="qs-cmd">
-          <code class="mono"
-            ><span class="qs-prompt" aria-hidden="true">$ </span
-            ><span id="qs-cmd-text">{{t "index.quickstart.cmd_install"}}</span></code
-          >
-          <button
-            class="copy-btn shrink-0"
-            data-copy-text="{{t "index.quickstart.cmd_install"}}"
-          >
-            {{t "index.quickstart.copy"}}
-          </button>
-        </div>
-        <button
-          type="button"
-          class="copy-btn"
-          data-copy-text="{{t "index.quickstart.cmd_a"}}"
-        >
-          {{t "index.quickstart.copy_prompt"}}
-        </button>
-        <a href="docs.html#agent" class="btn btn-ghost btn-sm"
-          >{{t "index.quickstart.docs"}}</a
-        >
       </div>
     </section>
 
@@ -1983,6 +2044,20 @@
         .querySelectorAll("#quickstart [data-copy-text]")
         .forEach((b) => (b.dataset.copyText = fill(b.dataset.copyText)));
     })();
+
+    /* #1115：#quickstart 现在是折叠块，深链（旧链接与页内「第一步」）落在收起的
+       <details> 上等于开了一个空盒子 —— hash 命中就展开它。 */
+    function openMoreAccess() {
+      const more = document.getElementById("quickstart");
+      if (more && more.tagName === "DETAILS") more.open = true;
+    }
+    function revealMoreAccess() {
+      if (location.hash === "#quickstart") openMoreAccess();
+    }
+    revealMoreAccess();
+    window.addEventListener("hashchange", revealMoreAccess);
+    const feAuthLink = document.getElementById("fe-auth-link");
+    if (feAuthLink) feAuthLink.addEventListener("click", openMoreAccess);
 
     /* ================= 复制 ================= */
     // data-copy-text 的属性名是 copyText（dataset 会把连字符转驼峰），
