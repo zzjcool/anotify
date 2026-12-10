@@ -5089,10 +5089,25 @@
 				: null;
 		const act = row && active.getAttribute ? active.getAttribute("data-act") || "" : "";
 		const index = row ? rowElements(host).indexOf(row.el) : -1;
+		const usable = (node) =>
+			!!node &&
+			node.disabled !== true &&
+			!(node.hasAttribute && node.hasAttribute("disabled")) &&
+			!(node.getAttribute && node.getAttribute("aria-disabled") === "true");
 		const firstIn = (rowEl) => {
 			for (const candidate of focusablesIn(rowEl))
-				if (visibleInTree(candidate, rowEl)) return candidate;
+				if (usable(candidate) && visibleInTree(candidate, rowEl)) return candidate;
 			return null;
+		};
+		const actIn = (rowEl) => {
+			if (!act || typeof rowEl.querySelector !== "function") return null;
+			const node = rowEl.querySelector('[data-act="' + act + '"]');
+			return node && usable(node) && visibleInTree(node, rowEl) ? node : null;
+		};
+		const settleOn = (node) => {
+			if (!node) return null;
+			if (!node.hasAttribute("tabindex")) node.setAttribute("tabindex", "-1");
+			return node;
 		};
 		return function restore() {
 			if (!row) return false;
@@ -5103,17 +5118,12 @@
 			const same = rows.find((el) => el.getAttribute(row.attr) === row.key) || null;
 			let target = null;
 			if (same) {
-				if (act) target = same.querySelector('[data-act="' + act + '"]');
-				if (target && !visibleInTree(target, root)) target = null;
-				if (!target) target = firstIn(same);
+				target = actIn(same) || firstIn(same) || settleOn(same);
 			} else {
 				const next = rows[index] || rows[rows.length - 1] || null;
-				if (next) target = firstIn(next);
+				target = (next && (actIn(next) || firstIn(next))) || settleOn(next);
 			}
-			if (!target) {
-				if (!root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
-				target = root;
-			}
+			if (!target) target = settleOn(root);
 			focusQuietly(target);
 			return true;
 		};

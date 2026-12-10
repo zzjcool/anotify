@@ -10060,7 +10060,7 @@ test("#1059 A.focusAfterRender：重渲染后按 行键 + 动作名 找回焦点
 	dom.clear();
 	const only = dom.addRow("src-a");
 	assert.equal(drop(), true);
-	assert.equal(dom.doc.activeElement, only.title, "同一行消失：焦点给下一行（这里是剩下的最后一行）的首个可聚焦元素");
+	assert.equal(dom.doc.activeElement, only.edit, "同一行消失：焦点给相邻行的同一个动作（data-act 对齐）");
 	assert.equal(only.title.getAttribute("data-act"), null);
 
 	dom.doc.activeElement = only.edit;
@@ -10081,6 +10081,71 @@ test("#1059 A.focusAfterRender：重渲染后按 行键 + 动作名 找回焦点
 	assert.equal(fromOrigin(), true, "显式给 origin（菜单项在收起后已经失焦）也能找回它所在的行");
 	assert.equal(dom.doc.activeElement, rebuilt.del, "按 origin 的 data-act 落回同一行的同一动作");
 	assert.ok(again);
+});
+
+test("#1106 A.focusAfterRender：同一行的动作按钮被停用后，由行自己接住焦点", () => {
+	const dom = focusRowsDom();
+	const { A } = loadAnotify({ document: dom.doc });
+	dom.addRow("src-a");
+	const b = dom.addRow("src-b");
+	dom.doc.activeElement = b.del;
+	const restore = A.focusAfterRender(dom.list);
+
+	dom.clear();
+	dom.addRow("src-a");
+	const b2 = dom.addRow("src-b");
+	b2.del.setAttribute("disabled", "");
+	b2.row.removeChild(b2.edit);
+	b2.row.removeChild(b2.title);
+	assert.equal(restore(), true);
+	assert.equal(dom.doc.activeElement, b2.row, "停用后按钮不再可聚焦：焦点落在同一行，不回 <body>");
+	assert.equal(b2.row.getAttribute("tabindex"), "-1", "行自己补上可编程聚焦的 tabindex");
+});
+
+test("#1106 A.focusAfterRender：行没了优先给相邻行的同一个动作，而不只是首个可聚焦元素", () => {
+	const dom = focusRowsDom();
+	const { A } = loadAnotify({ document: dom.doc });
+	const a = dom.addRow("src-a");
+	dom.addRow("src-b");
+	dom.doc.activeElement = a.del;
+	const restore = A.focusAfterRender(dom.list);
+
+	dom.clear();
+	const next = dom.addRow("src-b");
+	dom.addRow("src-c");
+	assert.equal(restore(), true);
+	assert.equal(dom.doc.activeElement, next.del, "相邻行的同一动作（data-act=delete）优先于行首链接");
+
+	dom.doc.activeElement = next.del;
+	const noSame = A.focusAfterRender(dom.list);
+	dom.clear();
+	const bare = dom.addRow("src-b");
+	bare.row.removeChild(bare.del);
+	bare.row.removeChild(bare.edit);
+	assert.equal(noSame(), true);
+	assert.equal(dom.doc.activeElement, bare.title, "相邻行没有同名动作：退回该行首个可聚焦元素");
+});
+
+test("#1106 security / keys 的有行操作列表都接上了行键与焦点回收", () => {
+	const pages = {
+		security: readFileSync(path.join(ROOT, "web-src/pages/security.html"), "utf8"),
+		keys: readFileSync(path.join(ROOT, "web-src/pages/keys.html"), "utf8"),
+	};
+	for (const pattern of [
+		/"data-uid": p\.id/,
+		/"data-uid": s\.id/,
+		/"data-act": "rename"/,
+		/"data-act": "delete"/,
+		/"data-act": "revoke"/,
+	])
+		assert.match(pages.security, pattern, "security 的行与动作按钮必须带行键 / data-act");
+	for (const pattern of [/"data-uid": k\.id/, /"data-act": "revoke"/])
+		assert.match(pages.keys, pattern, "keys 的行与停用按钮必须带行键 / data-act");
+	assert.match(pages.security, /focusAfterRender\("passkey-list"/, "Passkey 列表删完要回收焦点");
+	assert.match(pages.security, /focusAfterRender\("session-list"/, "会话列表吊销后要回收焦点");
+	assert.match(pages.keys, /focusAfterRender\(\$\("keys-body"\)/, "keys 列表停用后要回收焦点");
+	for (const [name, src] of Object.entries(pages))
+		assert.doesNotMatch(src, /onclick: \(\) => (deletePasskey|revokeSession|revokeKey)\(/, name + "：行操作必须带上触发按钮做焦点快照");
 });
 
 test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动刷新、关闭恢复、刷新不留旧数据", async () => {
