@@ -271,7 +271,7 @@ spec:
         set +e
         log_cap=$((4*1024*1024))
         full_log="${TMPDIR:-/tmp}/anotify-agent-full-$$.$issue.log"
-        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$full_log" > /dev/null
+        $agent $agent_args "$prompt" > "$full_log" 2>&1; echo $? > "$exit_file"
         set -e
         agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
         echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
