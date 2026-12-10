@@ -101,7 +101,9 @@ common:
     orphans: Tareas bloqueadas
     events: Flujo de eventos
     capabilities: Capacidades
+    capabilities_hint: script a ejecutar
     playbooks: "Playbooks"
+    playbooks_hint: pasos empaquetados
     nodes: Nodos
     namespaces: Espacios de nombres
     keys: API Keys
@@ -117,6 +119,7 @@ common:
     admin_section: Admin
     admin: Consola Admin
     sources: Orígenes
+    sources_hint: entrada de eventos
   lang:
     label: Idioma
     switcher_label: Cambiar idioma

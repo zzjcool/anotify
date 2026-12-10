@@ -9134,7 +9134,11 @@ test('S1 nav IA: observe/resources/credentials headers are disclosure buttons an
       assert.equal(hidden.length, rememberedHidden, 'only remembered folded groups hide their links');
       assert.deepEqual(groupLinks.map(l => l.length), [3, 5, 3], 'observe 3 / execution resources 5 / credentials and account 3');
       assert.equal(groupLinks[1].slice(-1)[0].getAttribute('href'), 'namespaces.html', 'namespace management stays in the execution resources group');
-      assert.deepEqual(links.map(a => a.children.length), Array.from({ length: 11 }, () => 2), 'every link stays icon then label, nothing appended after the label');
+      const hinted = links.filter(a => a.children.length === 3 && String(a.children[2].className || '').split(/\s+/).includes('side-link-hint'));
+      assert.equal(hinted.length, 3, 'source / capability / playbook links carry a visible gloss (#1118)');
+      assert.ok(links.every(a => a.children.length === 2 || hinted.includes(a)), 'every link stays icon then label, at most one gloss after it');
+      assert.ok(hinted.every(a => !a.children[2].children.length && String(a.children[2].textContent).trim().length > 0), 'the gloss is a single leaf text span');
+      assert.ok(hinted.every(a => String(a.getAttribute('data-tip')).includes(String(a.children[2].textContent))), 'collapsed title carries the gloss, not just the name again');
       assert.ok(links.every(a => (a.getAttribute('data-label') || '').length > 0), 'collapsed-tip fallback carries a label for every link');
     } finally { for (const id of timers) clearInterval(id); }
   }

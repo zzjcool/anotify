@@ -210,6 +210,7 @@
 					id: "sources",
 					labelKey: "common.nav.sources",
 					fallback: "源",
+					hint: () => t("common.nav.sources_hint", "事件入口"),
 					href: "sources.html",
 					icon: "sources",
 				},
@@ -217,6 +218,7 @@
 					id: "capabilities",
 					labelKey: "common.nav.capabilities",
 					fallback: "能力",
+					hint: () => t("common.nav.capabilities_hint", "要跑的脚本"),
 					href: "capabilities.html",
 					icon: "capabilities",
 				},
@@ -224,6 +226,7 @@
 					id: "playbooks",
 					labelKey: "common.nav.playbooks",
 					fallback: "预案",
+					hint: () => t("common.nav.playbooks_hint", "整套打包"),
 					href: "playbooks.html",
 					icon: "playbooks",
 				},
@@ -1514,8 +1517,7 @@
 		/* ----- 折叠态（桌面：图标轨 ↔ 展开） -----
 		 * 状态只写到 #app-shell 的 data-collapsed 上，宽度收敛全部交给 ui.css 的
 		 * 纯 CSS（#app-shell[data-collapsed="true"] { --shell-sidebar-w: ... }）。
-		 * 这里**不重建 DOM、也不删任何文字节点**：e2e 取 a.side-link 的最后一个
-		 * 文本子节点当 label（frontend.mjs:1813），删掉文案就取不到导航名了。 */
+		 * 这里**不重建 DOM、也不删任何文字节点**：导航名与折叠提示都从这些节点取。 */
 		let collapsedNow = readSidebarCollapsed();
 		/* 顶栏上下文里的命名空间节点（SH-4）：由 header 创建时赋值，
 		 * 命名空间列表回来后再画一次（存本地的选择可能已失效，切换器会回落到第一个）。 */
@@ -1649,19 +1651,20 @@
 			for (const item of group.items) {
 				const isActive = item.id === o.active;
 				const label = t(item.labelKey, item.fallback);
+				const hint = item.hint ? item.hint() : "";
 				const a = el("a", {
 					href: item.href,
 					class: `side-link ${isActive ? "active" : ""}`,
 					/* data-tip：折叠态 title 兜底的取名来源（折叠提示只走 title —— 导航
 					   滚动容器会裁掉绝对定位的 tooltip）。data-label 保留为历史名字
-					   （wave 1 的 CSS 与外部脚本可能引用）。 */
-					"data-tip": label,
+					   （wave 1 的 CSS 与外部脚本可能引用）。 #1118：折叠态看不到释义，
+					   title 必须带上它，否则提示只是把名字再说一遍。 */
+					"data-tip": hint ? `${label} · ${hint}` : label,
 					"data-label": label,
 				});
 				if (isActive) a.setAttribute("aria-current", "page");
-				/* 顺序不能改：图标 → 标签文本。e2e 取 a.lastChild.nodeType === 3 当 label
-				   （frontend.mjs:1813），后面再 append 任何元素都会把 label 挤掉。 */
 				a.append(icon(ICONS[item.icon]), label);
+				if (hint) a.append(el("span", { class: "side-link-hint", text: hint }));
 				if (folded) a.classList.add("hidden");
 				g.append(a);
 				links.push(a);

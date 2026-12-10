@@ -102,7 +102,9 @@ common:
     orphans: 阻塞任务
     events: 事件流
     capabilities: 能力
+    capabilities_hint: 要跑的脚本
     playbooks: "预案"
+    playbooks_hint: 整套打包
     nodes: 节点
     namespaces: 命名空间
     keys: API Keys
@@ -118,6 +120,7 @@ common:
     admin_section: 管理
     admin: 管理后台
     sources: 源
+    sources_hint: 事件入口
   lang:
     label: 语言
     switcher_label: 切换语言

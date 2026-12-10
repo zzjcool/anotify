@@ -124,6 +124,24 @@ body {
 	height: 18px;
 	flex: none;
 }
+/* #1118：字号与分隔间距都用 em —— 折叠态父级的 font-size:0 会一并收掉，不必再写隐藏规则。 */
+.side-link-hint {
+	flex: 0 1 auto;
+	min-width: 0;
+	font-size: 0.85em;
+	font-weight: 400;
+	color: var(--faint);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.side-link-hint::before {
+	content: "·";
+	margin-inline-end: 0.36em;
+}
+.side-link:hover .side-link-hint {
+	color: var(--muted);
+}
 .side-link:hover {
 	color: var(--text);
 	background: var(--surface-2);
@@ -2116,7 +2134,7 @@ html.flograph-fullscreen-open body {
 
 /* ---------- 外壳：侧栏变量 ----------
  * 侧栏宽度只由外壳上的 --shell-sidebar-w 决定：折叠 = 改这一个变量，
- * 不重建 DOM、不删文字节点（e2e 取 a.side-link 的最后一个文本子节点）。 */
+ * 不重建 DOM、不删文字节点（导航名与折叠提示从这些节点取）。 */
 #app-shell {
 	--shell-sidebar-w: var(--sidebar-w);
 }
@@ -2395,7 +2413,6 @@ a.side-link svg {
 	width: 14px;
 	height: 14px;
 }
-/* 文字用 font-size:0 隐起来，文本节点仍在（e2e 依赖） */
 #app-shell[data-collapsed="true"] a.side-link {
 	justify-content: center;
 	gap: 0;
