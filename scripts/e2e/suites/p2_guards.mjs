@@ -637,6 +637,74 @@ async function main() {
 		await ctx.close();
 	}
 
+	console.log("--- 2b) 抽屉态放大到桌面：滚动锁必须一起释放（#1113）---");
+	{
+		const ctx = await browser.newContext({ locale: "zh-CN", viewport: MOBILE });
+		await H.mockExternalCdn(ctx);
+		await injectSession(ctx, s.session, origin);
+		const page = await ctx.newPage();
+		const pageErrors = watchPageErrors(page);
+		await page.goto(origin + "/", { waitUntil: "load", timeout: 20000 });
+		await H.waitForAppReady(page, "workspace");
+		await page.waitForSelector("#menu-btn", { timeout: 10000 });
+		await page.click("#menu-btn");
+		await page.waitForFunction(
+			() => document.getElementById("sidebar")?.getAttribute("role") === "dialog",
+			null,
+			{ timeout: 5000 },
+		);
+		const atMobile = await page.evaluate(() => document.body.style.overflow);
+		H.check(
+			"390 开抽屉：body 滚动锁上锁",
+			atMobile === "hidden",
+			`body.style.overflow="${atMobile}"`,
+		);
+
+		await page.setViewportSize(DESKTOP);
+		await page.waitForFunction(
+			() => document.getElementById("sidebar")?.getAttribute("role") === null,
+			null,
+			{ timeout: 5000 },
+		);
+		const atDesktop = await page.evaluate(() => ({
+			bodyOverflow: document.body.style.overflow,
+			computedOverflowY: getComputedStyle(document.body).overflowY,
+			role: document.getElementById("sidebar").getAttribute("role"),
+			expanded: document.getElementById("menu-btn").getAttribute("aria-expanded"),
+			overlayHidden: document
+				.getElementById("sidebar-overlay")
+				.classList.contains("hidden"),
+			sidebarDisplay: getComputedStyle(document.getElementById("sidebar")).display,
+		}));
+		H.check(
+			"放大到 1440：body 滚动锁释放",
+			atDesktop.bodyOverflow === "" && atDesktop.computedOverflowY !== "hidden",
+			`style="${atDesktop.bodyOverflow}" computed=${atDesktop.computedOverflowY}`,
+		);
+		H.check(
+			"放大到 1440：遮罩回到 hidden（抽屉态完全收口）",
+			atDesktop.overlayHidden === true,
+			`overlay.class="hidden"=${atDesktop.overlayHidden}`,
+		);
+		H.check(
+			"放大到 1440：抽屉角色与 aria-expanded 一并收口",
+			atDesktop.role === null && atDesktop.expanded === "false",
+			`role=${atDesktop.role} aria-expanded=${atDesktop.expanded}`,
+		);
+		H.check(
+			"放大到 1440：侧栏仍作为常驻导航可见",
+			atDesktop.sidebarDisplay !== "none",
+			`display=${atDesktop.sidebarDisplay}`,
+		);
+
+		H.check(
+			"断点流程 0 pageerror",
+			pageErrors.length === 0,
+			pageErrors[0] || "",
+		);
+		await ctx.close();
+	}
+
 	// ---------- 3) reduce 语义 ----------
 	console.log("--- 3) reduce 语义：动效 token 归零 ---");
 	{

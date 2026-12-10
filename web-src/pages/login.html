@@ -1289,18 +1289,20 @@
 
         /* ---------- 后端可用性：失败时如实报错（不伪造数据）---------- */
         async function postJSON(url, body) {
-          const { res } = await Anotify.api(url, {
+          const { res, body: text } = await Anotify.api(url, {
             raw: true,
+            read: r => r.text(),
             method: "POST",
             body: JSON.stringify(body || {}),
           });
           if (!res.ok) {
-            const data = await res.json().catch(() => ({}));
+            let data = {};
+            try { data = JSON.parse(text) || {}; } catch (e) { data = {}; }
             const err = new Error(typeof data.error === "string" ? data.error : "HTTP " + res.status);
             err.status = res.status; // 供 classifyFailure 判断 4xx / 5xx
             throw err;
           }
-          return res.json();
+          return JSON.parse(text);
         }
 
         // 登录成功后跳回来源页（?next=xxx）。白名单硬编码映射，不接受任意 URL，防 open redirect。
@@ -1367,10 +1369,10 @@
         // 只有「确实匿名」才可能去切注册 tab —— 探测失败时保持登录 tab，绝不猜。
         async function checkExistingSession() {
           try {
-            const { res } = await Anotify.api("/v1/auth/me", { raw: true });
+            const { res, body: text } = await Anotify.api("/v1/auth/me", { raw: true, read: r => r.text() });
             if (res.status === 401) return "anonymous";
-            if (res.status !== 200) throw await Anotify.errorFrom(res);
-            const me = await res.json();
+            if (res.status !== 200) throw await Anotify.errorFrom(res, text);
+            const me = JSON.parse(text);
             const fields = ["id", "username", "displayName", "role", "disabled", "createdAt"];
             if (
               !me || Array.isArray(me) || Object.keys(me).length !== fields.length ||
@@ -1449,6 +1451,7 @@
           // postJSON 抛的是 Error(服务端 error 文案)，状态码不总在字符串里；
           // 有 err.status 就用它，没有再退回解析 "HTTP xxx"。
           const status = (e && e.status) || Number(((/HTTP (\d{3})/.exec(msg) || [])[1]) || 0);
+          if ((e && e.reason) === "Timeout") return "offline";
           if (status) return status >= 500 ? "server" : "rejected";
           if (/Failed to fetch|NetworkError|load failed/i.test(msg)) return "offline";
           return "other";

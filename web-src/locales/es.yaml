@@ -47,6 +47,8 @@ common:
     reload: Recargar
     copy: Copiar detalles
     request_id: 'ID de solicitud: {id}'
+    msg:
+      timeout: Sin respuesta tras {seconds} segundos
   uninstall_in_flight:
     title: Hay tareas en ejecución
     body: Desinstalar elimina las capacidades y fuentes que creó esta instalación, y algunas de esas capacidades todavía tienen tareas en ejecución.
@@ -280,7 +282,11 @@ index:
     scroll_hint: Desliza en horizontal para ver las 53 semanas
   steps:
     title: "De cero a tu primer evento"
-    subtitle: "Con los tres en su sitio, un nodo puede emitir el primer evento."
+    subtitle: "Un solo camino: iniciar sesión → crear fuente → crear capacidad → registrar nodo → ejecutar y reportar."
+    auth:
+      title: "Conecta un Agent (iniciar sesión)"
+      desc: "Ejecuta un comando en esta máquina para iniciar sesión; la clave que escribe es la que reporta eventos después."
+      state: "Paso 1 · el comando está en «Más formas de conectar», abajo"
     source:
       title: "Crea una fuente"
       desc: "La entrada de eventos: programación, webhook o disparo manual."
@@ -298,6 +304,8 @@ index:
   quickstart:
     cta: Conectar nuevo Agent
     title: Conecta tu Agent
+    more_title: Más formas de conectar
+    more_hint: Comando, instalación manual y guía completa
     subtitle: Eventos del Agent · flujo de eventos · cadenas de tareas
     recommended: Recomendado
     copy: Copiar

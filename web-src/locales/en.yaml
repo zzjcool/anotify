@@ -47,6 +47,8 @@ common:
     reload: Reload
     copy: Copy details
     request_id: 'Request ID: {id}'
+    msg:
+      timeout: No response after {seconds} seconds
   uninstall_in_flight:
     title: Tasks are still running
     body: Uninstalling removes the capabilities and sources this install created, and some of those capabilities still have running tasks.
@@ -280,7 +282,11 @@ index:
     scroll_hint: Swipe horizontally to see all 53 weeks
   steps:
     title: "From zero to your first event"
-    subtitle: "Get all three in place and a node can emit the first event."
+    subtitle: "One path: sign in → create a source → create a capability → register a node → run and report."
+    auth:
+      title: "Connect an Agent (sign in)"
+      desc: "Run one command on this machine to sign in; the key it writes is what reports events later."
+      state: "Step 1 · the command is under “More ways to connect” below"
     source:
       title: "Create a source"
       desc: "The entry point for events: schedule, webhook or manual trigger."
@@ -298,6 +304,8 @@ index:
   quickstart:
     cta: Connect a new Agent
     title: Connect your Agent
+    more_title: More ways to connect
+    more_hint: Command, manual install and the full guide
     subtitle: Agent events · event stream · task chains
     recommended: Recommended
     copy: Copy

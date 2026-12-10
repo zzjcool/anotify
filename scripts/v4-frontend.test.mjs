@@ -226,6 +226,7 @@ function makeSandbox(opts = {}) {
 		clearInterval,
 		requestAnimationFrame: (fn) => setTimeout(fn, 0),
 		cancelAnimationFrame: (id) => clearTimeout(id),
+		AbortController,
 		fetch: (p, init) => {
 			calls.push({ path: String(p), init: init || {} });
 			return fetchImpl(String(p), init || {});
@@ -872,6 +873,227 @@ test("api raw 模式（#938）回传 { res, status }：不消费正文，成功/
 	assert.equal(call.init.headers.Accept, "application/yaml", "调用方给的头照旧透传");
 	assert.equal("raw" in call.init, false, "raw 是 A.api 的选项，不得漏进 fetch init");
 });
+
+test("#1117 api() 默认 30s 超时：挂起的请求被 AbortController 真取消，并给出可重试的超时错误", async () => {
+	let seen = null;
+	const run = loadAnotify({
+		pathname: "/login.html",
+		fetch: (path, init) => {
+			seen = init;
+			return new Promise((resolve, reject) => {
+				const aborted = () => reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" }));
+				if (init.signal.aborted) aborted();
+				else init.signal.addEventListener("abort", aborted);
+			});
+		},
+	});
+	const clock = fakeClock(run);
+	const pending = run.A.api("/v1/keys");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [30000], "默认超时必须落在建议的 15–30s 区间");
+	assert.ok(seen.signal, "fetch 必须拿到 signal，否则请求只是被忽略、连接仍挂着");
+	clock.next();
+	await rejectsWith(pending, { status: 0, reason: "Timeout" });
+	assert.equal(seen.signal.aborted, true, "超时要真的 abort，不是丢掉结果就行");
+	assert.equal("timeoutMs" in seen, false, "timeoutMs 是 A.api 的选项，不得漏进 fetch init");
+});
+
+test("#1117 timeoutMs 按单次调用放宽：0 = 不限时，其它值照给", async () => {
+	const run = loadAnotify({ pathname: "/login.html", fetch: () => new Promise(() => {}) });
+	const clock = fakeClock(run);
+	run.A.api("/v1/nodes/x", { timeoutMs: 0 }).catch(() => {});
+	run.A.api("/v1/nodes/y", { timeoutMs: 5000 }).catch(() => {});
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [5000], "0 表示这一次不限时（业务轮询自己兜底），其余值照用");
+});
+
+test("#1117 超时归到 offline 处境：文案与重试都走 errorKind，不留裸 HTTP/请求失败", async () => {
+	const { A } = loadAnotify({ pathname: "/login.html" });
+	const timeout = { status: 0, reason: "Timeout", message: "等待 30 秒没有响应" };
+	const facts = A.errorFacts(timeout);
+	assert.equal(facts.kind, "offline", "超时是「连不上服务端」的一种，不是请求失败");
+	assert.equal(facts.retry, true);
+	const node = A.loadErrorNode(timeout, () => {});
+	const actions = b2Find(node, (n) => n && typeof n.getAttribute === "function" && n.getAttribute("data-err-action") === "retry");
+	assert.equal(actions.length, 1, "超时错误必须带重试按钮，否则用户只能刷页");
+});
+
+function hangUntilAbort(init) {
+	return new Promise((_resolve, reject) => {
+		const onAbort = () => reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" }));
+		if (!init || !init.signal) return;
+		if (init.signal.aborted) onAbort();
+		else init.signal.addEventListener("abort", onAbort);
+	});
+}
+
+test("#1117 authed 页首屏：scope 引导挂起也到点落定，挂起的 promise 不被缓存", async () => {
+	let nsCalls = 0;
+	const run = loadAnotify({
+		pathname: "/keys.html",
+		fetch: (path, init) => {
+			if (path === "/v1/namespaces") {
+				nsCalls += 1;
+				return hangUntilAbort(init);
+			}
+			return jsonResponse({ id: "usr_1" });
+		},
+	});
+	const clock = fakeClock(run);
+	const pending = run.A.api("/v1/keys");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [30000], "引导请求也拿到 30s 上限");
+	clock.next();
+	assert.deepEqual(plain(await pending), { id: "usr_1" }, "引导超时不阻塞页面：cluster 路径照常返回");
+	assert.equal(nsCalls, 1);
+	throwsWith(() => run.A.nsPath("capabilities"), { status: 0, reason: "Timeout" });
+	const second = run.A.api("/v1/keys");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(nsCalls, 2, "失败不缓存：下一次请求重新引导，而不是永远 pending");
+	clock.next();
+	await second;
+});
+
+test("#1117 authed 页会话门闩挂起：bootMe 到点自愈，请求照发且不缓存失败的 me", async () => {
+	let meCalls = 0;
+	const run = loadAnotify({
+		pathname: "/keys.html",
+		fetch: (path, init) => {
+			if (path === "/v1/auth/me") {
+				meCalls += 1;
+				return meCalls === 1 ? hangUntilAbort(init) : jsonResponse({ id: "usr_1" });
+			}
+			return jsonResponse({ items: [] });
+		},
+	});
+	run.A.saveScope({ namespace: "default" });
+	const clock = fakeClock(run);
+	const pending = run.A.api("/v1/keys?limit=1");
+	await new Promise((resolve) => setImmediate(resolve));
+	clock.next();
+	assert.deepEqual(plain(await pending), { items: [] }, "门闩超时后请求照发，页面拿到数据");
+	await run.A.api("/v1/keys?limit=2");
+	assert.equal(meCalls, 2, "门闩失败不缓存：下一次请求重探 me");
+});
+
+test("#1117 超时覆盖正文读取：200 头到了、正文不来也不再永久 loading", async () => {
+	const headersThenHang = (init) => {
+		const body = () => hangUntilAbort(init);
+		return { ok: true, status: 200, headers: { get: () => null }, text: body, json: body, blob: body };
+	};
+	const plainRun = loadAnotify({ pathname: "/login.html", fetch: (_p, init) => headersThenHang(init) });
+	const clock = fakeClock(plainRun);
+	const pending = plainRun.A.api("/v1/nodes/x");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [30000], "正文读取共享同一个定时器窗口");
+	clock.next();
+	await rejectsWith(pending, { status: 0, reason: "Timeout" });
+
+	const rawRun = loadAnotify({ pathname: "/login.html", fetch: (_p, init) => headersThenHang(init) });
+	const rawClock = fakeClock(rawRun);
+	const rawPending = rawRun.A.api("/v1/nodes/y", { raw: true, read: (r) => r.text() });
+	await new Promise((resolve) => setImmediate(resolve));
+	rawClock.next();
+	await rejectsWith(rawPending, { status: 0, reason: "Timeout" });
+	assert.deepEqual(rawClock.scheduled(), [], "结算后定时器已清");
+});
+
+test("#1117 raw 的 read 在超时窗口内把正文交给页面：{ res, status, body }", async () => {
+	const run = loadAnotify({
+		pathname: "/login.html",
+		fetch: async () => ({ ok: false, status: 409, headers: { get: () => null }, text: async () => '{"reason":"no_snapshot"}' }),
+	});
+	const out = await run.A.api("/v1/x", { raw: true, read: (r) => r.text() });
+	assert.equal(out.status, 409);
+	assert.equal("read" in run.calls[0].init, false, "read 是 A.api 的选项，不得漏进 fetch init");
+	assert.equal(out.body, '{"reason":"no_snapshot"}', "正文随结果一起回来，页面不再自己 await 一次无上限的 res.text()");
+	const err = await run.A.errorFrom(out.res, out.body);
+	assert.equal(err.status, 409);
+	assert.equal(err.reason, "no_snapshot", "已读完的正文仍能折成 api() 同形状错误");
+});
+
+test("#1117 timeoutMs 笔误不静默关掉上限：null/空串/负数/非数字都回到默认 30s", async () => {
+	for (const bad of [null, "", -1, NaN, "5000"]) {
+		const run = loadAnotify({ pathname: "/login.html", fetch: (_p, init) => hangUntilAbort(init) });
+		const clock = fakeClock(run);
+		run.A.api("/v1/nodes/x", { timeoutMs: bad }).catch(() => {});
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(clock.scheduled(), [30000], `timeoutMs=${String(bad)} 必须回到默认超时`);
+	}
+});
+
+test("#1117 不足 1 秒的超时也说「1 秒」，不说「0 秒」", async () => {
+	const run = loadAnotify({ pathname: "/login.html", fetch: (_p, init) => hangUntilAbort(init) });
+	const clock = fakeClock(run);
+	const pending = run.A.api("/v1/nodes/x", { timeoutMs: 400 });
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [400]);
+	clock.next();
+	const err = await rejectsWith(pending, { status: 0, reason: "Timeout" });
+	assert.equal(err.message, "等待 1 秒没有响应");
+});
+
+test("#1117 调用方 signal 与超时接同一个 controller：外部取消不算超时", async () => {
+	const run = loadAnotify({ pathname: "/login.html", fetch: (_p, init) => hangUntilAbort(init) });
+	const clock = fakeClock(run);
+	const ac = new AbortController();
+	const pending = run.A.api("/v1/nodes/x", { signal: ac.signal });
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [30000]);
+	ac.abort();
+	const err = await rejectsWith(pending);
+	assert.equal(err.reason, undefined, "外部取消不是超时，不得伪装成 offline");
+	assert.equal(err.name, "AbortError");
+	assert.deepEqual(clock.scheduled(), [], "结算后定时器已清");
+});
+
+test("#1117 登出挂起也到点落定：超时仍把用户送回登录页", async () => {
+	const run = loadAnotify({
+		pathname: "/keys.html",
+		fetch: (path, init) => (path === "/v1/auth/logout" ? hangUntilAbort(init) : jsonResponse({ id: "usr_1" })),
+	});
+	run.A.saveScope({ namespace: "default" });
+	const clock = fakeClock(run);
+	run.A.logout();
+	await new Promise((resolve) => setImmediate(resolve));
+	clock.next();
+	for (let i = 0; i < 3; i += 1) await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(run.location.href, "login.html");
+});
+
+test("loadErrorNode 把 reason 交给 errorKind：409 in_flight_tasks 是「还有任务在跑」，不再冒充「内容已被改过」", () => {
+	const { A } = loadAnotify();
+	const busy = A.loadErrorNode({ status: 409, reason: "in_flight_tasks", message: "还有任务在跑，不能卸载" }, () => {});
+	assert.match(errText(busy), /还有任务在跑/, "标题走 in_flight_tasks 分级");
+	assert.doesNotMatch(errText(busy), /内容已被别人改过/);
+	assert.ok(errText(busy).includes("还有任务在跑，不能卸载"), "服务端原文单独成叶子");
+	assert.equal(
+		b2Find(busy, (n) => n && typeof n.getAttribute === "function" && n.getAttribute("data-err-action") === "retry").length,
+		0,
+		"retry:false 的分级不给重试（重新加载永远不会成功）",
+	);
+	const conflict = A.loadErrorNode({ status: 409, message: "版本旧了" }, () => {});
+	assert.match(errText(conflict), /内容已被别人改过/, "不带 reason 的 409 仍是原分级");
+	assert.equal(
+		b2Find(conflict, (n) => n && typeof n.getAttribute === "function" && n.getAttribute("data-err-action") === "retry").length,
+		1,
+	);
+});
+
+test("login classifyFailure 认 reason=Timeout：超时落 offline，不冒充「服务端错误（HTTP 5xx）」", () => {
+	const source = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
+	const start = source.indexOf("function classifyFailure(");
+	const fn = source.slice(start, source.indexOf("// 后端不可用"));
+	assert.ok(start > 0 && fn.includes("classifyFailure"), "从登录页真实源码里取 classifyFailure");
+	const ctx = vm.createContext({});
+	vm.runInContext(fn, ctx);
+	const classify = (arg) => vm.runInContext(`classifyFailure(${arg})`, ctx);
+	assert.equal(classify('({status:0,reason:"Timeout",message:"等待 30 秒没有响应"})'), "offline", "超时与 errorKind 的口径一致");
+	assert.equal(classify("new TypeError('Failed to fetch')"), "offline");
+	assert.equal(classify("({status:500,message:'boom'})"), "server");
+	assert.equal(classify("({status:400,message:'用户名已存在'})"), "rejected", "4xx 仍是后端明确拒绝");
+});
+
 
 test("公开页（login）raw 401 不跳转、只回状态码", async () => {
 	const { A, hrefWrites, location } = loadAnotify({
@@ -5180,6 +5402,42 @@ test("F2b2 final index: event read failure is graph error, actual Source root, n
   assert.match(source, /node.dataset.sparkScope !== "events"/);
 });
 
+test('#1115 index: #quickstart 折叠在主链卡内，深链与第 1 步链接都展开它', async () => {
+  const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
+  const card = /<section id="first-event"[\s\S]*?\n {4}<\/section>/.exec(source);
+  assert.ok(card, '首页必须有 #first-event 主链卡');
+  const more = /<details[^>]*id="quickstart"[^>]*>([\s\S]*?)<\/details>/.exec(card[0]);
+  assert.ok(more, '#quickstart 必须是 #first-event 卡内的 <details>（旧深链仍落在同一锚点）');
+  assert.doesNotMatch(more[0].slice(0, more[0].indexOf('>')), /\bopen\b/, '折叠默认收起：主链在卡里，细节按需展开');
+  assert.match(more[1], /<summary[^>]*class="fe-more-sum"/, '摘要必须存在（点摘要即展开）');
+  const steps = /<ol class="fe-steps" id="fe-steps">([\s\S]*?)<\/ol>/.exec(card[0]);
+  assert.ok(steps, '三步清单仍是 <ol id="fe-steps">');
+  assert.equal(/data-step="auth"/.test(steps[1]), false, '登录授权行不得进 #fe-steps（状态机仍只算源/能力/节点）');
+  assert.match(card[0], /<div class="fe-step" data-step="auth">/, '主链第 1 步是「接入一个 Agent」');
+  assert.match(source, /#first-event\[data-complete="1"\] \.fe-step\[data-step="auth"\]/, '手机档 ≤639：三步齐了连同登录授权行一起收');
+
+  const detailsPage = setup => b2Page('index', '?namespace=default', async run => {
+    const get = run.sandbox.document.getElementById;
+    run.sandbox.document.getElementById = id => {
+      const node = get(id);
+      if (id === 'quickstart') node.tagName = 'DETAILS';
+      return node;
+    };
+    if (setup) await setup(run);
+  });
+  const deep = await detailsPage(run => { run.sandbox.location.hash = '#quickstart'; });
+  assert.equal(deep.get('quickstart').open, true, '#quickstart 深链必须展开折叠（否则落在一个空盒子上）');
+  const click = await detailsPage();
+  assert.notEqual(click.get('quickstart').open, true, '默认收起');
+  await click.get('fe-auth-link').fire('click');
+  assert.equal(click.get('quickstart').open, true, '第 1 步链接自己负责展开');
+  const hash = await detailsPage();
+  assert.notEqual(hash.get('quickstart').open, true, '默认收起');
+  hash.sandbox.location.hash = '#quickstart';
+  for (const listener of hash.windowListeners.get('hashchange') || []) listener({});
+  assert.equal(hash.get('quickstart').open, true, '重复点同一个 hash 不触发导航，hashchange 也得展开');
+});
+
 /* #601：失败 KPI 的入口只能用真实存在的视图：一条失败都没有时它是结论而不是链接；
    有失败时它链到事件流，页面自己会说明「不按任务状态筛选」（events 用例）。 */
 test("F2b2 index failed KPI: zero is not a link, real count keeps the events entry (#601)", async () => {
@@ -5866,7 +6124,7 @@ test("F2c2: confirmed Node actions expose actual offline/unavailable/failed upgr
 test("F2c2: retained login AUTH1 identity.error rejection and admin delivery facts", async () => {
  const page = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
  const start = page.indexOf("async function postJSON");
- const fn = page.slice(start, page.indexOf("return res.json();", start) + "return res.json();".length) + "\n}";
+ const fn = page.slice(start, page.indexOf("// 登录成功后跳回", start));
  const { ctx } = loadAnotify({ pathname: "/login.html", fetch: async () => jsonResponse({ error: "Actual retained rejection sentinel" }, 400) });
  vm.runInContext(fn, ctx);
  await rejectsWith(vm.runInContext("postJSON('/v1/auth/password/login', {})", ctx), { message: "Actual retained rejection sentinel", status: 400 });
@@ -8379,7 +8637,7 @@ test('L1 retained exact password login validates known user/hash, preserves raw 
 async function l1Boot(response, search = '') {
   const base = makeSandbox({ pathname: '/login.html', search, fetch: async () => {
     if (response instanceof Error) throw response;
-    if (response === 'bad-json') return { status: 200, json: async () => { throw new SyntaxError('bad JSON'); } };
+    if (response === 'bad-json') return { status: 200, text: async () => 'not json', json: async () => { throw new SyntaxError('bad JSON'); } };
     return jsonResponse(response.body, response.status);
   } });
   const nodes = new Map();
