@@ -156,7 +156,6 @@
      定位 / 视口夹取 / 滚动重排全在共享的 A.actionMenu 里（#626：详情页不再是第三份抄写）。 */
   const actionMenu = items => A.actionMenu(items);
   const message = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
-  const errorText = e => e.status === 409 && e.reason === 'resource_version_conflict' ? t('stale') : t('error') + ': ' + (e.reason || '') + ' ' + e.message;
   const write = (path, body, method = 'PUT') => A.api(path, { method, body: JSON.stringify(body) });
   /* 登记向导：① 名字 + 环境 → ② **一条**匹配环境的命令 → ③ 等它连上来。
      手工路径（yaml / install / serve）收进折叠：并排摆四条路径等于让新手猜。
@@ -327,14 +326,14 @@
     } catch (e) {
       clearToken();
       if (e.status === 409 && e.reason === 'AlreadyExists') message('reg-error', t('wizard_name_taken', { name: name }), true);
-      else message('reg-error', errorText(e), true);
+      else message('reg-error', A.errorLine(e), true);
     } finally { REG_BUSY = false; paintName(); }
   };
   async function rotate(name) {
     if (!(await A.confirmDanger({ body: t('rotate_confirm', { name: name }) }))) return;
     clearToken();
     try { const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST'); showToken(name, response.token); await loadNodes(); }
-    catch (e) { A.toast(errorText(e), 'error'); }
+    catch (e) { A.toast(A.errorLine(e), 'error'); }
   }
   async function removeNode(name, resourceVersion, origin) {
     const restore = A.focusAfterRender($('nodes-list'), origin);
@@ -352,7 +351,7 @@
       restore();
       A.toast(t('deleted_toast', { name: name }));
       if ($('reg-result').hidden !== false) await openWizard(name);
-    } catch (e) { A.toast(errorText(e), 'error'); }
+    } catch (e) { A.toast(A.errorLine(e), 'error'); }
   }
   /* 详情页「重新安装」入口：先二次确认（换令牌 = 踢掉在线节点）再进第 2 步。 */
   async function reinstall(name) {
@@ -365,7 +364,7 @@
       if (response.kind !== 'NodeToken' || response.node?.name !== name) throw new Error('Invalid NodeToken response');
       $('reg-name').value = name; createdName = name; createdNs = '';
       showToken(name, response.token); await loadNodes();
-    } catch (e) { $('register-panel').hidden = false; message('reg-error', errorText(e), true); }
+    } catch (e) { $('register-panel').hidden = false; message('reg-error', A.errorLine(e), true); }
     finally { REG_BUSY = false; }
   }
   /* #614：状态只有一个徽章，文案与色调统一由 A.nodeConnectTone/Label（model 层的 connectState）给。 */

@@ -18,6 +18,13 @@ async function labelCountIn(page, selector, keys) {
 	}, await page.evaluate((ks) => ks.map((k) => window.AnotifyI18n?.[k]).find(Boolean) || "原始 YAML", keys));
 }
 const location_pathname_is_detail = (page) => new URL(page.url()).pathname.endsWith('/source-detail.html');
+async function casHuman(page, box) {
+	const seen = await page.locator(box + ' .source-error').evaluate((n) => ({ human: (n.textContent || '').trim(), facts: n.title || '' }));
+	assert.ok(seen.human, box + ' 的撞车上屏必须给人话（协议串只进 .source-error 的 title）');
+	assert.doesNotMatch(seen.human, /resource_version_conflict|status:|reason:|resource version conflict/, box + ' 的上屏人话不夹机器事实（协议串 / 状态码 / 原因）');
+	assert.ok(seen.facts.includes('resource_version_conflict'), box + ' 的机器事实留在 title 里，排障有出口');
+	assert.notEqual(seen.human, seen.facts, box + ' 的上屏文本不是机器事实那一坨');
+}
 
 export async function source(d){
  const {page,base,req,check,shot}=d;const state=d.snapshot;
@@ -74,7 +81,8 @@ export async function source(d){
   await page.locator('#f-display').fill('CAS draft retained');
   const fresh = await req('/v1/namespaces/default/sources/ui-webhook', { method: 'PATCH', body: JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Source', metadata: { resourceVersion: saved.metadata.resourceVersion }, spec: { enabled: true } }) });
   await page.locator('#modal-save').click();
-  await page.waitForFunction(() => document.querySelector('#form-result').textContent.includes('resource_version_conflict'));
+  await page.waitForFunction(() => (document.querySelector('#form-result .source-error')?.title || '').includes('resource_version_conflict'));
+  await casHuman(page, '#form-result');
   assert.equal(await page.locator('#f-display').inputValue(), 'CAS draft retained');
   assert.equal(await page.locator('#src-modal').isVisible(), true);
   check('Edit 409 preserves draft and empty write-only credentials; immutable name/kind');
@@ -100,7 +108,8 @@ export async function source(d){
   let confirmations = 0;
   await acceptDialog(page, () => pickMenu('ui-webhook', 'Delete source'));
   confirmations++;
-  await page.waitForFunction(() => document.querySelector('#action-error').textContent.includes('resource_version_conflict'));
+  await page.waitForFunction(() => (document.querySelector('#action-error .source-error')?.title || '').includes('resource_version_conflict'));
+  await casHuman(page, '#action-error');
   assert.equal((await req('/v1/namespaces/default/sources/ui-webhook')).metadata.name, 'ui-webhook');
   /* 「重新载入最新」不按英文标签找（文案已本地化过一轮）：走语言中立的动作钩子。
      sources.html 的冲突态只挂一个按钮（reload），所以这里断言恰好一个再点。 */

@@ -1229,11 +1229,6 @@
   // Cannot set properties of null，e2e 的「零 JS 错误」门禁会红）。
   const has = id => !!document.getElementById(id);
   const msg = (id, text, error = false) => { const box = $(id); if (!box) return; box.textContent = text; box.classList.toggle('is-error', error); };
-  const errorText = e => {
-    if (e.status === 409 && e.reason === 'resource_version_conflict') return nt('stale');
-    const detail = [e.reason, e.message].filter(Boolean).join(' ');
-    return detail ? nt('error') + ': ' + detail : nt('error');
-  };
   const write = (url, body) => A.api(url, { method: 'PUT', body: JSON.stringify(body) });
   const ttlFields = [['result', 'resultTtlSec'], ['event', 'eventTtlSec'], ['task', 'taskTtlSec']];
   const currentTtls = () => JSON.stringify(ttlFields.map(([id]) => $(id + '-ttl').value));
@@ -1285,7 +1280,7 @@
       systemOriginal = currentTtls(); $('system-revisions').textContent = 'resourceVersion=' + value.metadata.resourceVersion;
       $('system-fields').hidden = false; msg('system-state', nt('loaded')); $('system-save').disabled = false;
       await loadSystemYAML();
-    } catch (e) { msg('system-state', errorText(e), true); }
+    } catch (e) { msg('system-state', A.errorLine(e), true); }
   }
   /* ④ 只读 System YAML：与 retention 同一份事实的规范化文档（GET /v1/system/yaml）。
      刻意不提供编辑框：保留期的写入口只有 PUT /v1/system/config（CAS + 危险操作确认）。 */
@@ -1298,7 +1293,7 @@
       if (typeof value?.yaml !== 'string') throw new Error('Invalid ResourceYAML');
       $('system-yaml-text').textContent = value.yaml;
       msg('system-yaml-state', nt('loaded'));
-    } catch (e) { msg('system-yaml-state', errorText(e), true); }
+    } catch (e) { msg('system-yaml-state', A.errorLine(e), true); }
   }
   // 绑定本身先确认元素还在：member 的无权限页会把 #page-main 整块换掉，
   // 而这两个元素可能已经不在了（此时直接读会抛 JS 错误）。
@@ -1313,14 +1308,14 @@
         if (!/^\d+$/.test(raw)) throw new Error(nx('ttl_bad_integer'));
         return [key, Number(raw)];
       }));
-    } catch (e) { msg('system-state', errorText(e), true); return; }
+    } catch (e) { msg('system-state', A.errorLine(e), true); return; }
     if (needsSaveConfirm(retention) && !(await saveConfirmDanger(retention))) return;
     $('system-save').disabled = true;
     try {
       const value = await write('/v1/system/config', { metadata: { resourceVersion: systemConfig.metadata.resourceVersion }, retention });
       systemConfig = value;
       await loadSystem(); msg('system-state', nt('saved'));
-    } catch (e) { msg('system-state', errorText(e), true); } finally { $('system-save').disabled = false; }
+    } catch (e) { msg('system-state', A.errorLine(e), true); } finally { $('system-save').disabled = false; }
   };
   /* 只有管理员能读写系统保留期（GET/PUT /v1/system/config 与 GET /v1/system/yaml
      对其它角色一律 403 forbidden —— 服务端判据，不是前端隐藏）。
@@ -1334,7 +1329,7 @@
         $('system-forbidden').hidden = false;
         $('system-forbidden').textContent = nt('admin_only') + ' · HTTP 403';
       }
-    } catch (e) { msg('system-state', errorText(e), true); }
+    } catch (e) { msg('system-state', A.errorLine(e), true); }
   })();
 })();
 </script>

@@ -110,7 +110,6 @@
   const n = (key, vars, fallback) => A.t('nodes.v4.' + key, vars, fallback);
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
   const msg = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
-  const errorText = e => e.status === 409 && e.reason === 'resource_version_conflict' ? n('stale') : n('error') + ': ' + (e.reason || '') + ' ' + (e.message || '');
   const write = (path, body) => A.api(path, { method: 'PUT', body: JSON.stringify(body) });
   const unk = () => A.t('common.unknown');
 
@@ -217,7 +216,7 @@
     } catch (e) {
       if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
       nsConfig = null; nsLoaded = '';
-      msg('namespace-state', errorText(e), true);
+      msg('namespace-state', A.errorLine(e), true);
       return { ok: false, error: e };
     }
   }
@@ -242,9 +241,9 @@
       const refreshed = await refresh;
       if (!current()) return;
       if (refreshed.ok) { msg('namespace-state', n('saved')); await loadNamespaceYAML(saveScope); await loadEffective({ force: true }); }
-      else if (!refreshed.stale) msg('namespace-state', n('saved') + ' · ' + errorText(refreshed.error), true);
+      else if (!refreshed.stale) msg('namespace-state', n('saved') + ' · ' + A.errorLine(refreshed.error), true);
     }
-    catch (e) { if (current()) msg('namespace-state', errorText(e), true); }
+    catch (e) { if (current()) msg('namespace-state', A.errorLine(e), true); }
     finally { if (current()) $('namespace-save').disabled = false; }
   };
 
@@ -298,7 +297,7 @@
       await loadNamespaceYAML(saveScope);
       await loadEffective({ force: true });
       varsSetState(n('vars_saved'));
-    } catch (e) { varsSetState(errorText(e), true); }
+    } catch (e) { varsSetState(A.errorLine(e), true); }
     finally { $('namespace-vars-save').disabled = !varsDirty; }
   };
 
@@ -501,7 +500,7 @@
       $('namespace-yaml-text').textContent = value.yaml;
       adoptNamespaceYAML(scope, value.yaml);
       msg('namespace-yaml-state', n('loaded'));
-    } catch (e) { if (scope === selectedNamespace) msg('namespace-yaml-state', errorText(e), true); }
+    } catch (e) { if (scope === selectedNamespace) msg('namespace-yaml-state', A.errorLine(e), true); }
   }
   $('namespace-yaml-copy').onclick = () => A.copyText($('namespace-yaml-copy'), () => $('namespace-yaml-text').textContent);
   async function loadAll(force = false) {
