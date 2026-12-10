@@ -32,8 +32,8 @@ export function withDeadline(label, promise, ms = WAIT_DEADLINE_MS) {
   });
 }
 export const LANGS = ['zh-CN', 'en', 'ja', 'es'];
-export const PAGES = ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','message','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace'];
-export const GUARDED = ['index','keys','security','message','events','sources','capabilities','capability','nodes'];
+export const PAGES = ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','task','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace'];
+export const GUARDED = ['index','keys','security','task','events','sources','capabilities','capability','nodes'];
 export const isMock = () => process.env.E2E_MOCK_ONLY === '1';
 export function chromePath() {
   if (process.env.E2E_CHROME_PATH) return process.env.E2E_CHROME_PATH;
@@ -469,7 +469,7 @@ async function chainScenario(server, fixtures) {
 //      节点回答 logs_request（truncated=true）
 //   3. 还未派发的 pending 任务（cancel 的 CAS 对象）
 //   4. 产物与日志档案都被保留期清掉的成功任务（元数据在、副本/档案不在 → 410 artifact_expired 与 410 no_local_archive）
-SCENARIOS.set('observe-message', async (server, fixtures) => messageScenario(server, fixtures));
+SCENARIOS.set('observe-task', async (server, fixtures) => messageScenario(server, fixtures));
 
 const traceChainScenario = async (server, fx) => {
   const extra = await chainScenario(server, fx);

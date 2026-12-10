@@ -137,7 +137,7 @@ func (d *DB) taskRefCounts(ctx context.Context, query string, args ...any) ([]Re
 	return out, nil
 }
 
-// 工作台统计的聚合 SQL —— 单 ns（MessageStats）与跨 ns 汇总（MessageStatsAll）
+// 工作台统计的聚合 SQL —— 单 ns（EventStats）与跨 ns 汇总（EventStatsAll）
 // 共用**同一份**语句；`{namespaces}` 由 statsSQL 展开成 IN (…) 的占位符列表（#963）。
 //
 // 为什么抽成常量而不是各写一份：两条路径的口径必须逐字一致（今日日界、终态集合、
@@ -172,30 +172,28 @@ func statsSQL(tmpl string, namespaces int) string {
 	return strings.Replace(tmpl, "{namespaces}", placeholdersFor(namespaces), 1)
 }
 
-// MessageStats 计算某命名空间的工作台统计（sinceSec 为热力图起点，unixepoch 秒）。
+// EventStats 计算某命名空间的工作台统计（sinceSec 为热力图起点，unixepoch 秒）。
 //
 // 口径：#80 之后「发生了什么」是 events、「做完没有」是 tasks：
 //
 //	Total/Today/Daily = 事件数（今日与日桶用**服务端本地时区**的日界）
 //	SucceededTasks/FinishedTasks = 终态任务里 succeeded 的占比
-//
-// 字段名与 JSON key 沿用旧契约：改名会让前端变成破坏性变更，而收益只是语义更贴切。
-func (d *DB) MessageStats(ctx context.Context, namespaceID string, sinceSec int64) (*Stats, error) {
-	return d.messageStats(ctx, namespaceID, sinceSec, time.Now())
+func (d *DB) EventStats(ctx context.Context, namespaceID string, sinceSec int64) (*Stats, error) {
+	return d.eventStats(ctx, namespaceID, sinceSec, time.Now())
 }
 
-// MessageStatsAll 把**显式给定**的一组命名空间的统计求和（「全部命名空间」视图）。
+// EventStatsAll 把**显式给定**的一组命名空间的统计求和（「全部命名空间」视图）。
 //
 // 为什么签名是 nsID 列表而不是 `AllNamespaces`：`*` 是 wire 上的写法，不是 store 的
 // 作用域。调用方（server）必须先把 `*` 展开成「逐 ns 授权过的真实 id 列表」，store 只
 // 接受确定的命名空间；收到空串或 `*` 一律 ErrNamespaceRequired（防御，不是可选项）。
 //
-// 口径与单 ns **完全一致**（共用 messageStatsAll 里那一份 SQL）：
+// 口径与单 ns **完全一致**（共用 eventStatsAll 里那一份 SQL）：
 //   - Total/Today/SucceededTasks/FinishedTasks 跨 ns 求和；
 //   - Daily 按 day 合并（不同 ns 的同一天合成一行，不重复计同一天），升序；
 //   - 空列表 = 全零 + `daily: []`（**不报错**：没有命名空间是合法的空集合，不是调用错误）。
-func (d *DB) MessageStatsAll(ctx context.Context, namespaceIDs []string, sinceSec int64) (*Stats, error) {
-	return d.messageStatsAll(ctx, namespaceIDs, sinceSec, time.Now())
+func (d *DB) EventStatsAll(ctx context.Context, namespaceIDs []string, sinceSec int64) (*Stats, error) {
+	return d.eventStatsAll(ctx, namespaceIDs, sinceSec, time.Now())
 }
 
 // startOfLocalDayUnix 返回 now 所在时区当天 00:00:00 的 Unix 秒。
@@ -207,17 +205,17 @@ func startOfLocalDayUnix(now time.Time) int64 {
 	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
 }
 
-// messageStats 是 MessageStats 的可注入时间版本（now 由调用方给，测试才能不依赖
+// eventStats 是 EventStats 的可注入时间版本（now 由调用方给，测试才能不依赖
 // 机器时区/真实时钟地验证「今日」与日桶口径）。
-func (d *DB) messageStats(ctx context.Context, namespaceID string, sinceSec int64, now time.Time) (*Stats, error) {
-	return d.messageStatsAll(ctx, []string{namespaceID}, sinceSec, now)
+func (d *DB) eventStats(ctx context.Context, namespaceID string, sinceSec int64, now time.Time) (*Stats, error) {
+	return d.eventStatsAll(ctx, []string{namespaceID}, sinceSec, now)
 }
 
-// messageStatsAll 是 MessageStatsAll 的可注入时间版本（理由同 messageStats）。
+// eventStatsAll 是 EventStatsAll 的可注入时间版本（理由同 eventStats）。
 //
 // 四条语句一次跑完整组命名空间（namespace_id IN (…)），语句数是 O(1) 而不是 O(ns)；
 // 日桶由 SQL 的 GROUP BY 跨 ns 合并成一行（同一 day 不重复计）。
-func (d *DB) messageStatsAll(ctx context.Context, namespaceIDs []string, sinceSec int64, now time.Time) (*Stats, error) {
+func (d *DB) eventStatsAll(ctx context.Context, namespaceIDs []string, sinceSec int64, now time.Time) (*Stats, error) {
 	s := &Stats{Daily: []DayCount{}}
 	if err := requireNamespaces(namespaceIDs); err != nil {
 		return nil, err

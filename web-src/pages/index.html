@@ -1282,7 +1282,7 @@
     (function redirectLegacyMsg() {
       const legacyMsg = qs.get("msg");
       if (!legacyMsg) return;
-      location.replace("message.html?id=" + encodeURIComponent(legacyMsg));
+      location.replace("task.html?id=" + encodeURIComponent(legacyMsg));
     })();
     // 占位；load() 里用 /v1/auth/me 覆盖，避免硬编码名字与侧栏不一致（#21）
     let username = qs.get("u") || "";
@@ -1781,7 +1781,7 @@
           sourceSub: source?.spec.eventType || "", t,
           onNodeClick(task) {
             // 任务也在那条 trace 的 ns 里（全部模式下不能读「当前范围」）。
-            location.href = "message.html?namespace=" + encodeURIComponent(flowNs) +
+            location.href = "task.html?namespace=" + encodeURIComponent(flowNs) +
               "&id=" + encodeURIComponent(task.name);
           },
         });

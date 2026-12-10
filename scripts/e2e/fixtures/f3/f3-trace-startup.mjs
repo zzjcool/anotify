@@ -148,9 +148,9 @@ async function delayedGraphs(d) {
   // 能力节点真实点击 → 规范化任务深链
   const capNode = observed.nodeIds.find(id => id !== '__trigger__');
   await d.page.click('#trace-graph [data-node-id="' + capNode + '"]');
-  await d.page.waitForURL((u) => u.pathname.endsWith('/message.html') && u.searchParams.has('id'), { timeout: 4500 });
+  await d.page.waitForURL((u) => u.pathname.endsWith('/task.html') && u.searchParams.has('id'), { timeout: 4500 });
   const href = new URL(d.page.url());
-  assert.equal(href.pathname, '/message.html');
+  assert.equal(href.pathname, '/task.html');
   assert.match(href.searchParams.get('id'), /^tsk_[A-Za-z0-9_]+$/, 'capability node hands back the canonical task id');
   await d.finish();
   return { delayedMs: DELAYED_GRAPHS_MS, observed, clicked: href.pathname + href.search };

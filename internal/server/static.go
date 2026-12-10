@@ -85,7 +85,6 @@ func classifyDetail(name string) (cacheClass, string) {
 	if strings.HasSuffix(base, ".html") {
 		return cacheEntry, classifyRuleEntryHTML
 	}
-	// 带指纹：stem.<8位hex>.ext
 	stem := strings.TrimSuffix(base, path.Ext(base))
 	if i := strings.LastIndex(stem, "."); i >= 0 {
 		h := stem[i+1:]
@@ -279,6 +278,13 @@ func (h *staticFileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// 重定向同样带着它；不去掉是为了不让重定向链多出一跳"无缓存"的行为变化）。
 		w.Header().Set("Cache-Control", staticCacheControl(classify(upath)))
 		localRedirect(w, r, "./")
+		return
+	}
+
+	// 任务详情页由 message.html 改名为 task.html（#1158）：老书签/外链 301 到新页。
+	if path.Base(upath) == "message.html" {
+		w.Header().Set("Cache-Control", staticCacheControl(classify(upath)))
+		localRedirect(w, r, "task.html")
 		return
 	}
 

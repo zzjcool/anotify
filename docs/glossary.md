@@ -22,11 +22,11 @@
 | 版本（能力 / 源 / 预案内容的一版） | 版本 | Version | versión | バージョン | — |
 | Deploy（digest → 节点） | 部署 | Deploy | despliegue | デプロイ | 下发 · 分发 |
 | Install（预案 → 资源） | 安装 | Install | Instalar | インストール | 部署（指预案时） |
-| Task | 任务 | Task | tarea | タスク | 通知 · 运行 · 执行记录 |
+| Task | 任务 | Task | tarea | タスク | 通知 · 运行 · 执行记录 · 消息 · message |
 | 链路（trace） | 链路 | Trace | traza | トレース | 任务链 · 事件链路 · chain |
 | `traceUID` | 链路 ID | Trace ID | ID de traza | トレース ID | Trace UID · Trace · traceId（作界面标签时） |
 | `involvedObject` | 涉及对象 | Involved object | objeto implicado | 対象オブジェクト | 「涉及对象 / 源」 |
-| Event stream | 事件流 | Event stream | flujo de eventos | イベントストリーム | — |
+| Event stream | 事件流 | Event stream | flujo de eventos | イベントストリーム | 消息 · message · mensaje · メッセージ |
 | Node | 节点 | Node | nodo | ノード | 集群 · cluster |
 | Admin 角色 | 管理员 | Admin | administrador | 管理者 | 超管 · 超级管理员 · Super admin |
 | 管理后台 | 管理后台 | Admin console | consola de administración | 管理コンソール | — |
@@ -58,6 +58,9 @@
 
 - **只改值，不改键名**：键名是模板与脚本的引用坐标，改名要同步 `web-src/**`；
   词表这一批约定是「同一个键换一个更准的值」，所以 e2e 的 DOM 契约不受影响。
+- **键名与页面名也按概念命名**：`message.*` → `task.*`、`message.html` → `task.html`（#1158）
+  这类改名属于**标识符**改动，必须同一批改完模板、脚本、`api/` 与 e2e，并保留旧深链（`?msg=`、
+  `message.html`）的跳转。
 - **旧写法由脚本拦**：`scripts/check-ui-copy.mjs` 的 `BANNED_TERMS` 里登记了
   `实例` / `超管` / `集群列表` / `安装包` / `Super admin` / `Fire now` / `Trace UID`，
   @guard scripts/check-ui-copy.mjs#banned-term

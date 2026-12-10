@@ -2498,7 +2498,7 @@ func bareMountSpec() []bareMountEntry {
 				{"PATCH", "/v1/admin/users/{id}/role", `case http.MethodPatch:`, "", `action == "role"`},
 				{"POST", "/v1/admin/users/{id}/disable", `r.Method == http.MethodPost`, "", `action == "disable"`},
 				{"POST", "/v1/admin/users/{id}/enable", `r.Method == http.MethodPost`, "", `action == "enable"`},
-				{"GET", "/v1/admin/messages", `allowOnly(w, r, http.MethodGet, http.MethodHead)`, "", `case "messages":`},
+				{"GET", "/v1/admin/events", `allowOnly(w, r, http.MethodGet, http.MethodHead)`, "", `case "events":`},
 				{"GET", "/v1/admin/sessions", `allowOnly(w, r, http.MethodGet, http.MethodHead)`, "", `case "sessions":`},
 			},
 		},
@@ -3617,8 +3617,8 @@ func parityPairs() []parityPair {
 		{GoLabel: "adminHandler.listSessions", File: "auth.yaml", Schema: "AdminSessionList",
 			Wire: &goWire{File: "admin_handlers.go", Func: "adminHandler.listSessions", Kind: "response", Select: -1}},
 		{GoLabel: "store.AdminGlobalEvent", File: "auth.yaml", Schema: "AdminEvent", Sample: store.AdminGlobalEvent{}},
-		{GoLabel: "adminHandler.listMessages", File: "auth.yaml", Schema: "AdminEventList",
-			Wire: &goWire{File: "admin_handlers.go", Func: "adminHandler.listMessages", Kind: "response", Select: -1}},
+		{GoLabel: "adminHandler.listEvents", File: "auth.yaml", Schema: "AdminEventList",
+			Wire: &goWire{File: "admin_handlers.go", Func: "adminHandler.listEvents", Kind: "response", Select: -1}},
 		{GoLabel: "store.SystemStats", File: "auth.yaml", Schema: "AdminSystemStats", Sample: store.SystemStats{}},
 		{GoLabel: "store.DBFileStats", File: "auth.yaml", Schema: "AdminDBFileStats", Sample: store.DBFileStats{}},
 		{GoLabel: "store.DayCount(admin)", File: "auth.yaml", Schema: "AdminDayCount", Sample: store.DayCount{}},
@@ -5660,7 +5660,7 @@ var bareMount405Exceptions = map[string]statusException{
 	"admin_handlers.go": {
 		Reason: "`/v1/admin/users/{id}/{role,disable,enable}` 的方法不对会落到 adminHandler 的 " +
 			"`default` 分支回 404（不是 405），而这三个 operation 的 spec 也没声明 405。" +
-			"`/v1/admin`、`/v1/admin/stats`、`users`、`messages`、`sessions` 已回 405 + Allow 并在 spec 声明（#600）；" +
+			"`/v1/admin`、`/v1/admin/stats`、`users`、`events`、`sessions` 已回 405 + Allow 并在 spec 声明（#600）；" +
 			"剩下的缺口是三个动作端点的 404/405 口径 —— 补的时候把 handler 改成 405 并给 spec 加 AuthError405",
 		Witness: "internal/server/admin_handlers.go:adminHandler",
 	},

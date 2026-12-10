@@ -399,22 +399,22 @@ graph:
   silk_meta_done_none: reproducción terminada
   silk_clock: 'reproducción {t}'
 
-message:
+task:
   title: Detalle de tarea
   loading: Cargando…
   body_label: Cuerpo
   open_link: Abrir sesión del Agent
   fields_title: Todos los campos
   error:
-    missing_id: Falta el ID de mensaje (URL debe tener ?id=ntf_…)
-    not_found: Mensaje no encontrado o ha sido eliminado
+    missing_id: Falta el id de tarea (la URL debe tener ?id=tsk_…)
+    not_found: Tarea no encontrada o ha sido eliminada
     missing_title: "Falta el id de tarea"
     not_found_title: "Tarea no encontrada"
   task_title: Detalle de tarea
   chain_title: Traza
   back_events: 'Volver a eventos'
   back_orphans: 'Volver a tareas atascadas'
-  missing_id_hint: Los enlaces directos deben incluir el id de la tarea, por ejemplo message.html?id=tsk_xxx.
+  missing_id_hint: Los enlaces directos deben incluir el id de la tarea, por ejemplo task.html?id=tsk_xxx.
   not_found_hint: Esta tarea no existe; puede que se haya eliminado o que pertenezca a otro espacio de nombres.
   node:
     central: Ejecutada por el hub
@@ -1152,22 +1152,21 @@ admin:
     users: Usuarios totales
     users_sub: '{n} admins'
     active: '{n} activos (7d)'
-    messages: Mensajes totales
+    messages: Eventos totales
     today: Hoy {n}
     task_success_rate: Tasa de éxito de tareas
   tab:
     users: Usuarios
-    messages: Mensajes
+    messages: Eventos
     sessions: Sesiones
   caption:
     users: Usuarios
-    messages: Mensajes
+    messages: Eventos
     sessions: Sesiones activas
   users:
     user: Usuario
     role: Rol
     status: Estado
-    messages: Msgs
     keys: Keys
     created: Creado
     actions: Acciones
@@ -1191,8 +1190,6 @@ admin:
     last_seen: Última actividad
     expires: Expira
     empty: Sin sesiones activas
-  top:
-    messages: mensajes
   confirm:
     promote_title: Hacer admin
     promote_body: ¿Promover a {name} como administrador?
@@ -1206,7 +1203,7 @@ admin:
   error:
     load_stats: Error al cargar estadísticas
     load_users: Error al cargar usuarios
-    load_messages: Error al cargar mensajes
+    load_messages: Error al cargar eventos
     load_sessions: Error al cargar sesiones
     network: Error de red
   scopeChip: 'Todo el despliegue'

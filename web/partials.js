@@ -46,7 +46,7 @@
 	}
 
 	const CODE_PREFIX = {
-		phase: "message.v4.phase.",
+		phase: "task.v4.phase.",
 		eventReason: "code.event_reason.",
 		prune: "prune.",
 		cond: "caps.cond.",
@@ -2845,6 +2845,7 @@
 	function loginHref() {
 		const PAGES = [
 			"index.html",
+			"task.html",
 			"message.html",
 			"keys.html",
 			"events.html",
@@ -4090,7 +4091,7 @@
 		"release.html": "playbooks.html",
 		"node.html": "nodes.html",
 		"trace.html": "events.html",
-		"message.html": "events.html",
+		"task.html": "events.html",
 	};
 
 	function listHref() {
@@ -7347,14 +7348,14 @@
 		};
 	}
 
-	/* 全站事件流的一行 —— `GET /v1/admin/messages`（api/auth.yaml · AdminEvent）。
+	/* 全站事件流的一行 —— `GET /v1/admin/events`（api/auth.yaml · AdminEvent）。
 	 *
-	 * 这个端点的数据源是 **events**（#80：事件中心里没有「通知」这个实体），响应键名沿用
-	 * 历史的 `messages`，行是七个**扁平**字段（internal/store/admin.go · AdminGlobalEvent）：
+	 * 这个端点的数据源是 **events**（#80：事件中心里没有「通知」这个实体），响应键名 `events`，
+	 * 行是七个**扁平**字段（internal/store/admin.go · AdminGlobalEvent）：
 	 * id / namespaceId / source / type / traceId / deliveryId / createdAt。没有信封、
 	 * 也就没有 metadata/spec/status —— 所以这里不用 metaOf/specOf，直接读行。
 	 *
-	 * 管理后台「全局消息」表原来按旧通知实体读 title / username / agentState：三个名字服务端
+	 * 管理后台「全局事件流」表原来按旧通知实体读 title / username / agentState：三个名字服务端
 	 * 一个都不发，于是整表空白、第三列印出 `undefined` 徽章（#456）。字段名只在这一层读一次，
 	 * 页面拿 `model.adminEvent(row)` 渲染；scripts/admin-messages.test.mjs 就盯这一层
 	 * （把名字改回旧名 → 三列断言必红）。

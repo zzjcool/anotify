@@ -8,7 +8,7 @@ import { openDriver } from "./f3-driver.mjs";
 export const LANGS = Object.freeze(["zh-CN", "en", "ja", "es"]);
 // 旧的 source 页已删除（B-4）：它与 source-detail 是同一件事的两页，只留后者；
 // `/source.html` 现在是 404，所以矩阵里不能再有它（否则整格 404 判红）。
-export const PAGES = Object.freeze(["404","admin","capabilities","capability","cli-auth","docs","events","index","keys","login","message","namespace","namespaces","node","nodes","orphans","passkey-enroll","playbook","playbooks","release","security","source-detail","sources","trace"]);
+export const PAGES = Object.freeze(["404","admin","capabilities","capability","cli-auth","docs","events","index","keys","login","task","namespace","namespaces","node","nodes","orphans","passkey-enroll","playbook","playbooks","release","security","source-detail","sources","trace"]);
 export const THEMES = Object.freeze(["light", "dark"]);
 export const VIEWPORTS = Object.freeze({ desktop: Object.freeze({ width: 1440, height: 900 }), mobile: Object.freeze({ width: 390, height: 844 }) });
 // #384：「内容档」768×1024（竖屏平板）。**不进 VIEWPORTS** —— 那份是 PAGES × 4 语言 ×
@@ -30,7 +30,7 @@ export const ANCHORS = Object.freeze({
   "404": ".nf-page",
   admin: "#kpi-messages", capabilities: "[data-cap]", capability: "#cap-name", "cli-auth": "#code-input", docs: "#endpoints",
   events: "#ev-list article", index: "#kpi-total", keys: "#keys-body tr", login: ".auth-tabs",
-  message: "#task-facts", namespace: "#ns-name", namespaces: "#ns-list [data-ns]", node: "#node-slots", nodes: "[data-node]", "passkey-enroll": "#code-input",
+  task: "#task-facts", namespace: "#ns-name", namespaces: "#ns-list [data-ns]", node: "#node-slots", nodes: "[data-node]", "passkey-enroll": "#code-input",
   playbook: "#pb-installs", playbooks: "#pb-grid",
   orphans: "#orp-list",
   release: "#rd-gone-panel",
@@ -97,7 +97,7 @@ export function query(page, f = {}, guest) {
   const p = new URLSearchParams();
   if (page !== "login") p.set("namespace", "default");
   if (!guest) {
-    if (page === "message" && f.task) p.set("id", f.task);
+    if (page === "task" && f.task) p.set("id", f.task);
     if (page === "trace" && f.traceUID) p.set("traceUID", f.traceUID);
     // 源只读详情页的深链形状与列表名称链接一致：?namespace=<ns>&name=<source>。
     if (page === "source-detail" && f.source) p.set("name", f.source);

@@ -1,19 +1,19 @@
 #!/usr/bin/env node
-/* SUITE: deeplink — 点击通知 → message.html?id=<taskId> 展示任务详情
+/* SUITE: deeplink — 点击通知 → task.html?id=<taskId> 展示任务详情
  *
  * #80 之后旧「通知/消息」模型已下线（/v1/notify、/v1/notifications 删除），
  * 深链的目标从「消息详情」变成「任务详情」。v4 迁移后覆盖（锚点随 #335 前端重写换到
  * 新 DOM，断言强度不降反升：改成判精确值 / 精确锚点，而不是全页 textContent 找词）：
  *
- *  A. 提交事件后建出任务 → message.html?id=<taskId> 展示完整事实
+ *  A. 提交事件后建出任务 → task.html?id=<taskId> 展示完整事实
  *     （#msg-title = 能力@版本、#msg-sub = ns · 任务 ID、#task-facts 里的 nodeName/digest）
  *  B. **详情页不再显示 out 字段**（P1.5 退役 + 迁移 28 删列）：路由结果只存在于
  *     emission，任务行上没有这个维度；#msg-content 里残留的 out 文案会被这条钉住
  *  C. 任务链入口：详情页的「查看链路」指向 trace.html?...&traceUID=<该 trace>
  *  D. 任务列表契约（v4：ns 进路径 + 列表信封 items[]）：未登录 401 / traceId 过滤 /
  *     空列表为 []
- *  E. 首页 ?msg=<taskId>（历史推送深链）重定向到 message.html?id=<taskId>
- *  F. 未登录点深链 → 跳登录页时 next 保留 message.html?id=
+ *  E. 首页 ?msg=<taskId>（历史推送深链）重定向到 task.html?id=<taskId>
+ *  F. 未登录点深链 → 跳登录页时 next 保留 task.html?id=
  *  G. 不存在的 id → 页面降级到统一的「找不到」组件（#576）、无 JS pageerror
  *
  * 造数走 v4 的真实产品路径：能力（信封）→ 源 targets（入口边）→ 登记节点 + 签发令牌
@@ -47,7 +47,7 @@ async function injectSession(ctx, sessionValue, base) {
 
 async function main() {
 	H.startTimer();
-	console.log("=== SUITE: deeplink（任务深链 message.html?id=<taskId>）===");
+	console.log("=== SUITE: deeplink（任务深链 task.html?id=<taskId>）===");
 	server = await H.startServer({ suiteName: "deeplink", rpId: "localhost" });
 	const s = H.seed(server.dbPath, "deeplink");
 
@@ -385,7 +385,7 @@ async function main() {
 		const page = await ctx.newPage();
 		const errs = [];
 		page.on("pageerror", (e) => errs.push(String(e)));
-		await page.goto(server.base + "/message.html?id=" + taskId, {
+		await page.goto(server.base + "/task.html?id=" + taskId, {
 			waitUntil: "load",
 			timeout: 15000,
 		});
@@ -402,7 +402,7 @@ async function main() {
 			)
 			.catch(() => {});
 
-		// v4 的 message.html 换了 DOM（#335 前端重写）：
+		// v4 的 task.html 换了 DOM（#335 前端重写）：
 		//   #msg-title = `能力@版本`， #msg-sub = `ns · taskId`， #msg-trace = 链路链接，
 		//   字段卡是 #task-facts（诊断区），不再是 v3 的 #msg-fields。
 		// 断言全部**盯 DOM 锚点与精确值**，不用全页 textContent 判词（侧栏导航会把
@@ -491,7 +491,7 @@ async function main() {
 		const page = await ctx.newPage();
 		const errs = [];
 		page.on("pageerror", (e) => errs.push(String(e)));
-		await page.goto(server.base + "/message.html?id=" + rerunId, {
+		await page.goto(server.base + "/task.html?id=" + rerunId, {
 			waitUntil: "load",
 			timeout: 15000,
 		});
@@ -543,7 +543,7 @@ async function main() {
 	//
 	// 首页的「最近任务」列表与任务弹层已下线（产品对象是事件流），
 	// 但历史推送载荷里还留着 index.html?msg=<taskId> —— 不能点成空页，
-	// 所以首页脚本把它转到 message.html?id=<taskId>（见 index.html 的
+	// 所以首页脚本把它转到 task.html?id=<taskId>（见 index.html 的
 	// redirectLegacyMsg）。这条用例钉住「旧深链仍然到得了那条任务」。
 	console.log("--- 首页 ?msg 深链 → 任务详情页 ---");
 	{
@@ -558,11 +558,11 @@ async function main() {
 			timeout: 15000,
 		});
 		await page
-			.waitForURL(/message\.html\?id=/, { timeout: 10000 })
+			.waitForURL(/task\.html\?id=/, { timeout: 10000 })
 			.catch(() => {});
 		H.check(
-			"首页 ?msg=<taskId> 重定向到 message.html?id=",
-			page.url().includes("message.html") && page.url().includes("id=" + taskId),
+			"首页 ?msg=<taskId> 重定向到 task.html?id=",
+			page.url().includes("task.html") && page.url().includes("id=" + taskId),
 			page.url(),
 		);
 		await H.waitForAppReady(page, "workspace");
@@ -586,6 +586,52 @@ async function main() {
 		await ctx.close();
 	}
 
+	console.log("--- 旧页名 message.html → task.html ---");
+	{
+		const ctx = await browser.newContext();
+		await H.mockExternalCdn(ctx);
+		await injectSession(ctx, s.session, server.base);
+		const page = await ctx.newPage();
+		const errs = [];
+		const redirects = [];
+		page.on("pageerror", (e) => errs.push(String(e)));
+		page.on("response", (res) => {
+			if (res.status() >= 300 && res.status() < 400) redirects.push(res.status() + " " + res.url() + " -> " + (res.headers()["location"] || ""));
+		});
+		await page.goto(server.base + "/message.html?namespace=" + NS + "&id=" + taskId, {
+			waitUntil: "load",
+			timeout: 15000,
+		});
+		await page.waitForURL(/task\.html\?namespace=/, { timeout: 10000 });
+		const url = new URL(page.url());
+		H.check(
+			"旧页名 message.html 301 到 task.html（查询串原样带走）",
+			url.pathname.endsWith("/task.html") &&
+				url.searchParams.get("id") === taskId &&
+				url.searchParams.get("namespace") === NS,
+			page.url(),
+		);
+		H.check(
+			"旧页名跳转是服务端 301，不是 JS 重定向",
+			redirects.some((r) => r.startsWith("301") && r.includes("/message.html") && r.includes("-> task.html")),
+			JSON.stringify(redirects),
+		);
+		await H.waitForAppReady(page, "workspace");
+		await page
+			.waitForFunction(
+				() => {
+					const el = document.getElementById("msg-title");
+					return el && el.textContent && el.textContent.includes("@");
+				},
+				{ timeout: 10000 },
+			);
+		const txt = await page.evaluate(() => document.body.textContent || "");
+		H.check("旧页名跳转后详情页渲染该任务", txt.includes(taskId), txt.slice(0, 120));
+		H.check("旧页名跳转无 JS pageerror", errs.length === 0, errs[0]?.slice(0, 120));
+		await page.close();
+		await ctx.close();
+	}
+
 	// ---------- G. 不存在的 id → 降级 ----------
 	console.log("--- 不存在的 id ---");
 	{
@@ -595,7 +641,7 @@ async function main() {
 		const page = await ctx.newPage();
 		const errs = [];
 		page.on("pageerror", (e) => errs.push(String(e)));
-		await page.goto(server.base + "/message.html?id=tsk_not_exist", {
+		await page.goto(server.base + "/task.html?id=tsk_not_exist", {
 			waitUntil: "load",
 			timeout: 15000,
 		});
@@ -642,7 +688,7 @@ async function main() {
 		const ctx = await browser.newContext();
 		await H.mockExternalCdn(ctx);
 		const page = await ctx.newPage();
-		await page.goto(server.base + "/message.html?id=" + taskId, {
+		await page.goto(server.base + "/task.html?id=" + taskId, {
 			waitUntil: "load",
 			timeout: 15000,
 		});
@@ -656,8 +702,8 @@ async function main() {
 			/* next 为空时下面的断言会失败 */
 		}
 		H.check(
-			"next 保留 message.html?id= 深链",
-			next.includes("message.html") && next.includes("id=" + taskId),
+			"next 保留 task.html?id= 深链",
+			next.includes("task.html") && next.includes("id=" + taskId),
 			`next=${next}`,
 		);
 		await page.close();
@@ -774,7 +820,7 @@ async function main() {
 		const page = await ctx.newPage();
 		const errs = [];
 		page.on("pageerror", (e) => errs.push(String(e)));
-		await page.goto(server.base + "/message.html?namespace=" + NS + "&id=" + rerunId, {
+		await page.goto(server.base + "/task.html?namespace=" + NS + "&id=" + rerunId, {
 			waitUntil: "load",
 			timeout: 15000,
 		});
@@ -931,8 +977,8 @@ async function main() {
 		]) {
 			H.check(`弹层列出${label}尝试`, popText.includes(id) || popText.includes(word("trace.attempt_n", 1)) , popText.slice(0, 200));
 		}
-		H.check("弹层标出最后一次尝试成功", popText.includes(dict["message.v4.phase.succeeded"]), popText.slice(0, 240));
-		H.check("弹层标出早期尝试失败", popText.includes(dict["message.v4.phase.failed"]), popText.slice(0, 240));
+		H.check("弹层标出最后一次尝试成功", popText.includes(dict["task.v4.phase.succeeded"]), popText.slice(0, 240));
+		H.check("弹层标出早期尝试失败", popText.includes(dict["task.v4.phase.failed"]), popText.slice(0, 240));
 		await page.keyboard.press("Escape");
 		await page.locator(".modal-panel").waitFor({ state: "detached", timeout: 5000 });
 		await page.locator("#trace-tasks [data-task]").first().waitFor();
@@ -965,7 +1011,7 @@ async function main() {
 		const nb = await page.locator('#trace-graph [data-node-id="' + foldedId + '"]').boundingBox();
 		await page.mouse.click(nb.x + nb.width / 2, nb.y + nb.height / 2);
 		await page.waitForFunction(
-			() => location.pathname.endsWith("/message.html"),
+			() => location.pathname.endsWith("/task.html"),
 			null,
 			{ timeout: 10000 },
 		);

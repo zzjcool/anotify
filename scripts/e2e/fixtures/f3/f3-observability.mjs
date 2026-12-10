@@ -295,7 +295,7 @@ export async function observability(d, mode) {
       await shot('nonempty-graph-pruned');
       await archiveCalls();
       await page.locator('#trace-tasks [data-task="tsk_mock_5"] a').click();
-      await page.waitForURL('**/message.html?namespace=default&id=tsk_mock_5');
+      await page.waitForURL('**/task.html?namespace=default&id=tsk_mock_5');
       await page.locator('#task-phase').waitFor();
       assert.match(await page.locator('#task-facts').innerText(), /retry_backoff/);
       check('Actual single Trace readmodel, nonempty v4 graph/pruned/attempt facts and Task deep link');
@@ -340,7 +340,7 @@ export async function observability(d, mode) {
     await shot('nonempty-graph-pruned');
     await archiveCalls();
     await page.locator('#trace-tasks [data-task="' + firstTask.metadata.name + '"] a').click();
-    await page.waitForURL('**/message.html?namespace=default&id=' + firstTask.metadata.name);
+    await page.waitForURL('**/task.html?namespace=default&id=' + firstTask.metadata.name);
     await page.locator('#task-phase').waitFor();
     assert.equal(await page.locator('#task-phase').getAttribute('data-phase'), firstTask.status.phase);
     const factsText = await page.locator('#task-facts').innerText();
@@ -353,9 +353,9 @@ export async function observability(d, mode) {
     check('Actual multi-hop Trace readmodel, real task-node graph/pruned codes/attempt facts and Task deep link');
     await clean('trace-to-task');
   }
-  if (mode === 'message') {
+  if (mode === 'task') {
     if (d.mock) {
-      await goto('message', 'namespace=default&id=tsk_mock_5');
+      await goto('task', 'namespace=default&id=tsk_mock_5');
       assert.match(await page.locator('#task-facts').innerText(), /retry_backoff/);
       assert.match(await page.locator('#task-facts #task-dev').textContent(), /namespaceVarsRevision/);
       assert.match(await page.locator('#task-facts').innerText(), /leaseExpiresAt/);
@@ -369,11 +369,11 @@ export async function observability(d, mode) {
       assert.ok(await page.locator('#task-abandon').isDisabled());
       check('Actual waiting facts/previous archive logs/truncation/confirmed cancel terminal state');
       await shot('waiting-previous-cancelled');
-      await goto('message', 'namespace=default&id=tsk_mock_6');
+      await goto('task', 'namespace=default&id=tsk_mock_6');
       await acceptDialog(page, () => page.locator('#task-abandon').click());
       await page.waitForFunction(() => document.querySelector('#task-phase').dataset.phase === 'abandoned');
       check('Actual running-task confirmed abandon terminal state, real unavailable log state');
-      await goto('message', 'namespace=default&id=tsk_mock_2');
+      await goto('task', 'namespace=default&id=tsk_mock_2');
       assert.equal(await count('#emissions-list [data-event-id]'), 2);
       await page.locator('#emissions-more').click();
       await page.waitForFunction(() => document.querySelectorAll('#emissions-list [data-event-id]').length === 3);
@@ -403,14 +403,14 @@ export async function observability(d, mode) {
       assert.equal(createHash('sha256').update(data).digest('hex'), href.split('/').at(-1));
       check('Actual emissions continue pagination and managed artifact download hash, env names only');
       await shot('emissions-env-managed-artifact');
-      await goto('message', 'namespace=default&id=tsk_mock_4');
+      await goto('task', 'namespace=default&id=tsk_mock_4');
       await page.locator('#task-result a').click();
       await page.waitForFunction(() => document.querySelector('#task-result').textContent.includes('410 artifact_expired'));
       check('Actual expired artifact410 shown while retained manifest remains');
       await clean('message diagnostics'); await shot('artifact-expired410');
       return;
     }
-    /* 真实权威：message 页的每一块事实都由最近一次真实执行产生 ——
+    /* 真实权威：任务详情页的每一块事实都由最近一次真实执行产生 ——
      *   · 在跑任务：真实 lease（leaseExpiresAt/attempt 都是产品写的行）；
      *     日志档案由执行它的节点回答 logs_request（truncated=true）；
      *   · pending 任务：真取消 → cancelled 终态（不乐观上屏）；
@@ -421,7 +421,7 @@ export async function observability(d, mode) {
     const running = await d.api('/v1/namespaces/default/tasks/' + runningTask);
     assert.equal(running.status, 200);
     assert.equal(running.body.status.phase, 'running');
-    await goto('message', 'namespace=default&id=' + runningTask);
+    await goto('task', 'namespace=default&id=' + runningTask);
     const factsText = await page.locator('#task-facts').innerText();
     assert.match(factsText, /waitingReason/);
     assert.match(factsText, /leaseExpiresAt/);
@@ -438,7 +438,7 @@ export async function observability(d, mode) {
     assert.match(await page.locator('#logs-status').innerText(), new RegExp('\\b' + running.body.status.attempt + '\\b'));
     // previous=true 且没有上一次执行：契约唯一允许的空结果（attempt 0 / lines []）。
     await page.locator('#logs-previous').selectOption('true');
-    // 空结果的可见文案来自 locale（message.v4.logs_empty）；等它出现，证明页面真的
+    // 空结果的可见文案来自 locale（task.v4.logs_empty）；等它出现，证明页面真的
     // 拿到了「200 + attempt 0 + lines []」而不是把 410/超时画成"什么都没打印"。
     await page.waitForFunction(() => document.querySelector('#logs-status').textContent.includes('0') && document.querySelector('#logs-output').textContent.includes('No lines for this attempt'));
     const previous = await d.api('/v1/namespaces/default/tasks/' + runningTask + '/logs?previous=true&tailLines=100');
@@ -449,7 +449,7 @@ export async function observability(d, mode) {
     await shot('actual-attempt-logs');
     // pending 任务：真取消 → cancelled 终态。#586：没执行过的任务一次都不请求 /logs（真服务只能回 410 把它说成“已过期”）。
     const pendingTask = d.fx('pendingTask');
-    await goto('message', 'namespace=default&id=' + pendingTask);
+    await goto('task', 'namespace=default&id=' + pendingTask);
     assert.ok(!(await calls()).some(c => c.url.includes('/logs')), '未执行的任务不得请求 /logs');
     assert.match(await page.locator('#task-logs').innerText(), /hasn.t started yet/, '未执行的任务要直说还没开始，不是“已过期”');
     await acceptDialog(page, () => page.locator('#task-cancel').click());
@@ -459,14 +459,14 @@ export async function observability(d, mode) {
     check('Actual waiting facts/real node log archive truncation/confirmed cancel terminal state');
     await shot('waiting-logs-cancelled');
     // 在跑任务：真放弃 → abandoned 终态（节点回 cancel.ack{reaped:true}）。
-    await goto('message', 'namespace=default&id=' + runningTask);
+    await goto('task', 'namespace=default&id=' + runningTask);
     await acceptDialog(page, () => page.locator('#task-abandon').click());
     await page.waitForFunction(() => document.querySelector('#task-phase').dataset.phase === 'abandoned');
     assert.equal((await d.api('/v1/namespaces/default/tasks/' + runningTask)).body.status.phase, 'abandoned');
     check('Actual running-task confirmed abandon terminal state, real unavailable log state');
     // 成功任务：emission 分页 + 真实产物下载。
     const messageTask = d.fx('messageTask');
-    await goto('message', 'namespace=default&id=' + messageTask);
+    await goto('task', 'namespace=default&id=' + messageTask);
     assert.equal(await count('#emissions-list [data-event-id]'), 2);
     await page.locator('#emissions-more').click();
     await page.waitForFunction(() => document.querySelectorAll('#emissions-list [data-event-id]').length === 3);
@@ -495,7 +495,7 @@ export async function observability(d, mode) {
     check('Actual emissions continue pagination and managed artifact download hash, env names only');
     await shot('emissions-env-managed-artifact');
     // 产物与日志档案被保留期清掉：元数据在、副本不在 → 410 artifact_expired；跑过的任务档案不在 → 410 no_local_archive。
-    await goto('message', 'namespace=default&id=' + d.fx('expiredTask'));
+    await goto('task', 'namespace=default&id=' + d.fx('expiredTask'));
     await page.waitForFunction(() => document.querySelector('#logs-output').textContent.includes('The log archive is no longer available'), null, { timeout: 15000 });
     await page.locator('#task-result a').click();
     await page.waitForFunction(() => document.querySelector('#task-result').textContent.includes('410 artifact_expired'));
@@ -532,7 +532,7 @@ export async function observability(d, mode) {
     assert.equal(await page.evaluate(() => sessionStorage.getItem('f3-transport-fault')), null, 'Explicit clear does not leave a fault in the next document');
     check('Actual disconnected requests persist across navigation; the unique native Graph retry recovers HTTP200/EventList/SVG');
     const pendingTask = d.fx('pendingTask');
-    await goto('message', 'namespace=default&id=' + pendingTask);
+    await goto('task', 'namespace=default&id=' + pendingTask);
     await req('/v1/namespaces/default/tasks/' + pendingTask + '/cancel', { method: 'POST', body: '{}' });
     await acceptDialog(page, () => page.locator('#task-abandon').click());
     await page.waitForFunction(() => document.querySelector('#task-action-error button'));

@@ -87,7 +87,7 @@
 	}
 
 	// 资源 id / 资源名也要**确定性**：种子顺序在每次加载里固定，深链
-	// （trace.html?traceUID=… / message.html?id=…）刷新后必须还能打开。
+	// （trace.html?traceUID=… / task.html?id=…）刷新后必须还能打开。
 	// 运行期新建的资源用递增序号，不参与随机。
 	const API_VERSION = "anotify/v1";
 	const ME = {
@@ -5481,7 +5481,7 @@
 			events: state.events.length,
 			tasks: state.tasks.length,
 			userCount: 3, adminCount: 1, activeUserCount: 3, disabledUsers: 0,
-			messageCount: 0, todayMessages: 0,
+			eventCount: 0, todayEvents: 0,
 			keyCount: state.keys.length, succeededTasks: 0, finishedTasks: 0, topUsers: [],
 		}),
 	);
@@ -5522,13 +5522,13 @@
 			],
 		}),
 	);
-	/* 「全局消息」面板的数据源是 events（#80），行形 = AdminEvent（api/auth.yaml）：
+	/* 「全局事件流」面板的数据源是 events（#80），行形 = AdminEvent（api/auth.yaml）：
 	 * id / namespaceId / source / type / traceId / deliveryId / createdAt。
 	 * 这里给两条真实形状的行：预览里三列（事件/来源/命名空间）必须有值，
 	 * 空列表看不出渲染对不对（#456 就是这么带着一页空白上的）。 */
-	on("GET", /^\/v1\/admin\/messages$/, () =>
+	on("GET", /^\/v1\/admin\/events$/, () =>
 		json({
-			messages: [
+			events: [
 				{
 					id: "evt_mock_a1",
 					namespaceId: "ns_mock_default",

@@ -368,6 +368,25 @@ func TestStaticPathSemantics(t *testing.T) {
 		}
 	})
 
+	t.Run("旧页名 message.html 301 到 task.html（多语言目录与 query 都保留）", func(t *testing.T) {
+		for _, tc := range []struct{ target, wantLoc string }{
+			{"/message.html?id=tsk_1", "task.html?id=tsk_1"},
+			{"/en/message.html?namespace=prod&id=tsk_2", "task.html?namespace=prod&id=tsk_2"},
+		} {
+			w := unitStaticDo(h, "GET", tc.target)
+			if w.Code != http.StatusMovedPermanently {
+				t.Errorf("GET %s = %d want 301", tc.target, w.Code)
+				continue
+			}
+			if got := w.Header().Get("Location"); got != tc.wantLoc {
+				t.Errorf("GET %s Location=%q want %q", tc.target, got, tc.wantLoc)
+			}
+			if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=60" {
+				t.Errorf("GET %s 的 301 Cache-Control=%q want public, max-age=60", tc.target, cc)
+			}
+		}
+	})
+
 	t.Run("目录缺尾斜杠 301 补齐", func(t *testing.T) {
 		w := unitStaticDo(h, "GET", "/en?from=x")
 		if w.Code != http.StatusMovedPermanently {
