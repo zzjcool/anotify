@@ -48,6 +48,8 @@ common:
     reload: 再読み込み
     copy: 詳細をコピー
     request_id: 'リクエスト ID：{id}'
+    msg:
+      timeout: '{seconds} 秒待っても応答がありません'
   uninstall_in_flight:
     title: 実行中のタスクがあります
     body: アンインストールすると、このインストールが作成した能力とソースが削除されますが、その能力にはまだ実行中のタスクがあります。

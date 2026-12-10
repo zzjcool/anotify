@@ -49,6 +49,8 @@ common:
     reload: 重新加载
     copy: 复制详情
     request_id: '请求 ID：{id}'
+    msg:
+      timeout: 等待 {seconds} 秒没有响应
   uninstall_in_flight:
     title: 还有任务在跑
     body: 卸载会删掉这次安装装出的能力与源，而这些能力上还有在跑的任务。

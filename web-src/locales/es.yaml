@@ -48,6 +48,8 @@ common:
     reload: Recargar
     copy: Copiar detalles
     request_id: 'ID de solicitud: {id}'
+    msg:
+      timeout: Sin respuesta tras {seconds} segundos
   uninstall_in_flight:
     title: Hay tareas en ejecución
     body: Desinstalar elimina las capacidades y fuentes que creó esta instalación, y algunas de esas capacidades todavía tienen tareas en ejecución.

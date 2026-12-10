@@ -618,22 +618,22 @@
         event.preventDefault();
         status.textContent = t("events.v4.loading");
         try {
-          const { res: response } = await A.api(url, { raw: true });
+          const { res: response, body } = await A.api(url, {
+            raw: true,
+            read: r => (r.ok ? r.blob() : r.json().catch(() => null)),
+          });
           if (!response.ok) {
-            if (response.status === 410) {
-              const failure = await response.json();
-              if (failure.reason === "artifact_expired") {
-                status.textContent = t("message.v4.artifact_expired");
-                return;
-              }
+            if (response.status === 410 && body && body.reason === "artifact_expired") {
+              status.textContent = t("message.v4.artifact_expired");
+              return;
             }
             if (response.status === 404) {
               status.textContent = t("message.v4.artifact_missing");
               return;
             }
-            throw await A.errorFrom(response);
+            throw await A.errorFrom(response, body);
           }
-          const blob = await response.blob();
+          const blob = body;
           const objectURL = URL.createObjectURL(blob);
           const download = el("a", { href: objectURL, download: artifact.path.split("/").pop() });
           document.body.append(download);
