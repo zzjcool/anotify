@@ -1369,7 +1369,6 @@ caps:
     gone_hint: '需要的话用底部的撤销条恢复；也可以回列表看看别的能力。'
     hide: '收起'
     loading: '正在读取能力…'
-    more: '更多动作'
     namespace: '命名空间'
     no_name: '缺少能力名（URL 应该有 ?name=…）'
     no_name_hint: '从能力列表点一个能力进来，或在地址里带上 ?namespace=<ns>&name=<name>。'

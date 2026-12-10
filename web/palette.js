@@ -86,10 +86,10 @@
 		return firstVisible(queryAll(REFRESH_SELECTOR));
 	}
 
-	function hint(key, fallback) {
+	function hint(message) {
 		if (typeof A.toast !== "function") return;
 		try {
-			A.toast(t(key, fallback));
+			A.toast(message);
 		} catch (error) {}
 	}
 
@@ -594,7 +594,7 @@
 		if (modalOpen()) return;
 		if (key === "/") {
 			if (focusSearch()) event.preventDefault();
-			else hint("palette.no_search", "本页没有可搜索的内容");
+			else hint(t("palette.no_search", "本页没有可搜索的内容"));
 			return;
 		}
 		if (key === "?") {
@@ -606,7 +606,7 @@
 		if (lower === "r") {
 			const refresh = refreshAction();
 			if (!refresh) {
-				hint("palette.no_refresh", "本页没有可刷新的内容");
+				hint(t("palette.no_refresh", "本页没有可刷新的内容"));
 				return;
 			}
 			event.preventDefault();
@@ -616,7 +616,7 @@
 		if (lower === "n") {
 			const create = createAction();
 			if (!create) {
-				hint("palette.no_create", "本页没有新建动作");
+				hint(t("palette.no_create", "本页没有新建动作"));
 				return;
 			}
 			event.preventDefault();
