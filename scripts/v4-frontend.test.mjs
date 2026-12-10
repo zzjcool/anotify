@@ -2315,6 +2315,44 @@ test("#1058 pagedList：首屏（含 ?pages=N 重放）后回滚一次，改筛�
 	assert.deepEqual(plain(moves), [[0, 1200]], "改筛选是用户主动缩小范围：停在原处只会让人以为列表坏了");
 });
 
+test("#1109 capabilities 列表：首屏载入后回滚一次，?name= 置顶时让位给置顶定位", async () => {
+	const boot = (search, scrollY) =>
+		b2Page("capabilities", search, (run) => {
+			const moves = [];
+			run.moves = moves;
+			const entry = { url: "/capabilities.html?namespace=default&q=fixer", scrollY };
+			run.sandbox.sessionStorage = {
+				getItem: (k) =>
+					k === "anotify.list.from" ? JSON.stringify({ "capabilities.html": entry }) : null,
+				setItem() {},
+				removeItem() {},
+			};
+			run.sandbox.scrollTo = (x, y) => moves.push([x, y]);
+			run.sandbox.scrollY = 0;
+		});
+
+	const back = await boot("?namespace=default&q=fixer", 640);
+	await new Promise((r) => setTimeout(r, 10));
+	assert.ok(
+		b2Find(back.get("caps-list"), (n) => n.getAttribute && n.getAttribute("data-cap")).length,
+		"先确认列表真的渲染了行（回滚不是在一张空页上「成功」）",
+	);
+	assert.deepEqual(plain(back.moves), [[0, 640]], "#1109：从详情返回后按记忆回到原浏览位置");
+	await back.get("caps-refresh").fire("click");
+	await back.settle();
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(plain(back.moves), [[0, 640]], "一次即清：手动刷新不再把用户拽回旧位置");
+
+	const pinned = await boot("?namespace=default&name=fixer", 640);
+	await new Promise((r) => setTimeout(r, 10));
+	assert.equal(
+		b2Find(pinned.get("caps-list"), (n) => n.getAttribute && n.getAttribute("data-target") === "1").length,
+		1,
+		"置顶行仍在（跳过回滚不等于跳过置顶）",
+	);
+	assert.deepEqual(plain(pinned.moves), [], "#1109：带 ?name= 时置顶定位优先，不和恢复滚动冲突");
+});
+
 test("#1058 listBackHref：记忆条目带 scrollY 也照旧取 url（hash 由调用侧拼）", () => {
 	const { A, sandbox, location } = loadAnotify({ pathname: "/source-detail.html", search: "?name=gh" });
 	sandbox.URL = URL;
@@ -5383,6 +5421,51 @@ test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空�
   const bareCall = bare.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
   assert.match(bareCall.url, /namespace=prod/, '裸 URL 仍按持久化范围取数（既有行为不变）');
   assert.equal(layouts[2].scopeAll, false);
+});
+
+test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans；任务详情按 from 分发返回目标', async () => {
+  const urls = [];
+  const orphanPage = search => b2Page('orphans', search, ({ sandbox }) => {
+    sandbox.history = { replaceState: (_state, _title, url) => { urls.push(String(url)); } };
+  });
+  const deep = await orphanPage('?namespace=default&age=3600');
+  assert.equal(deep.get('orp-age').value, '3600', 'URL 里的时间窗必须回填到控件（刷新/后退可恢复）');
+  const deepCall = deep.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
+  assert.match(deepCall.url, /olderThan=3600/, '取数用 URL 里的窗口，不是控件写死的默认值');
+
+  const plain = await orphanPage('?namespace=default');
+  assert.equal(plain.get('orp-age').value, '120', '没带窗口时仍是默认 120 秒');
+  const plainRow = b2Find(plain.get('orp-list'), n => String(n.className || '').includes('orp-id'))[0];
+  assert.match(String(plainRow.href || plainRow.getAttribute('href')), /from=orphans/, '从阻塞任务页进任务必须带来源，详情页才知道回哪');
+  assert.match(String(plainRow.href || plainRow.getAttribute('href')), /[?&]id=/, '任务链接仍带 id');
+  plain.get('orp-age').value = '86400';
+  await plain.get('orp-age').fire('change');
+  await plain.settle();
+  assert.match(String(urls.at(-1)), /[?&]age=86400/, '换窗口必须写进 URL（不是只在闭包里）');
+  assert.match(plain.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1).url, /olderThan=86400/);
+
+  const fromOrphans = await b2Page('message', '?namespace=prod&id=tsk_mock_2&from=orphans');
+  const orphanBack = b2Find(fromOrphans.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
+  assert.ok(orphanBack, '任务 404 仍给返回入口');
+  assert.equal(orphanBack.getAttribute('href'), 'orphans.html', '从阻塞任务页进来就回阻塞任务页，不是一律回事件流');
+  assert.equal(orphanBack.textContent, '返回卡住的任务');
+
+  const fromEvents = await b2Page('message', '?namespace=prod&id=tsk_mock_2');
+  const eventsBack = b2Find(fromEvents.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
+  assert.equal(eventsBack.getAttribute('href'), 'events.html', '深链（没有来源）仍回事件流');
+  assert.equal(eventsBack.textContent, '返回事件流');
+
+  const remembered = await b2Page('message', '?namespace=prod&id=tsk_mock_2&from=orphans', ({ sandbox }) => {
+    sandbox.location.origin = 'https://anotify.test';
+    sandbox.location.href = 'https://anotify.test/message.html?namespace=prod&id=tsk_mock_2&from=orphans';
+    sandbox.sessionStorage = {
+      getItem: k => k === 'anotify.list.from' ? JSON.stringify({ 'orphans.html': '/orphans.html?age=600' }) : null,
+      setItem() {},
+      removeItem() {},
+    };
+  });
+  const rememberedBack = b2Find(remembered.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
+  assert.equal(rememberedBack.getAttribute('href'), '/orphans.html?age=600', '返回时带回阻塞任务页上一次的窗口');
 });
 
 test("F2b2 final Task action409: concurrent real cancel cannot paint abandon success; refresh shows terminal", async () => {
