@@ -368,7 +368,7 @@ scope:
   no_namespace_here: "这一页不分命名空间"
   healed: "你之前所在的命名空间已被删除，已切换到 {ns}"
   shared_note: "这个部署里的命名空间由所有成员共用"
-  sync_deferred: "另一个标签页切换了命名空间：此页有未保存的修改，保存后再刷新即可同步"
+  sync_deferred: "另一个标签页切换了命名空间：此页有未保存的修改，保存或放弃后再刷新即可同步"
 graph:
   zoom_in: 放大
   replay: 重播动画

@@ -5665,27 +5665,57 @@ function resumeMemory(harness) {
   return mem;
 }
 
-test('#1111 切范围整页重载：先存滚动位与焦点键，mountLayout 后原位恢复', async () => {
+function resumeSim(h, { height, viewport = 800 }) {
+  const sim = { viewport, height, y: 0, calls: [] };
+  h.run.sandbox.innerHeight = viewport;
+  sim.grow = tall => {
+    sim.height = tall;
+    h.doc.documentElement.scrollHeight = tall;
+    h.doc.body.scrollHeight = tall;
+  };
+  sim.grow(height);
+  h.run.sandbox.scrollTo = (_x, y) => {
+    const max = Math.max(0, sim.height - sim.viewport);
+    sim.y = Math.min(Math.max(0, Number(y) || 0), max);
+    h.run.sandbox.scrollY = sim.y;
+    sim.calls.push(sim.y);
+  };
+  sim.reset = () => {
+    sim.y = 0;
+    sim.calls.length = 0;
+    h.run.sandbox.scrollY = 0;
+  };
+  return sim;
+}
+
+function resumeLocation(h, pathname, search) {
+  const location = h.run.sandbox.location;
+  location.pathname = pathname;
+  location.search = search || '';
+  location.href = 'https://anotify.test' + pathname + (search || '');
+  h.run.sandbox.URLSearchParams = URLSearchParams;
+  h.run.sandbox.history = {
+    replaceState: (_state, _title, url) => {
+      const parsed = new URL(String(url), 'https://anotify.test');
+      location.pathname = parsed.pathname;
+      location.search = parsed.search;
+      location.href = parsed.href;
+    },
+  };
+  return location;
+}
+
+test('#1111 切范围整页重载：数据撑高文档后滚动位真的落回，焦点回到重载前那个控件', async () => {
   const h = await layoutHarness();
   try {
     const mem = resumeMemory(h);
-    h.run.sandbox.URLSearchParams = URLSearchParams;
-    const location = h.run.sandbox.location;
-    location.pathname = '/trace.html';
-    location.search = '?namespace=default&id=tsk_1';
-    location.href = 'https://anotify.test/trace.html?namespace=default&id=tsk_1';
-    h.run.sandbox.history = {
-      replaceState: (_state, _title, url) => {
-        const parsed = new URL(String(url), 'https://anotify.test');
-        location.pathname = parsed.pathname;
-        location.search = parsed.search;
-      },
-    };
+    const location = resumeLocation(h, '/trace.html', '?namespace=default&id=tsk_1');
+    const sim = resumeSim(h, { height: 800 });
     h.run.sandbox.scrollY = 640;
     const focused = [];
     const retry = h.doc.createElement('button');
     retry.setAttribute('id', 'trace-retry');
-    retry.focus = () => { focused.push('trace-retry'); };
+    retry.focus = () => focused.push('trace-retry');
     h.doc.body.append(retry);
     h.doc.activeElement = retry;
 
@@ -5695,17 +5725,98 @@ test('#1111 切范围整页重载：先存滚动位与焦点键，mountLayout �
     assert.equal(rec.scrollY, 640, '重载前必须记下滚动位');
     assert.deepEqual(rec.focus, { id: 'trace-retry' }, '重载前必须记下焦点锚点');
     assert.equal(rec.url, '/trace.html?namespace=prod&id=tsk_1', '续位记录认的是重载后的 URL（换 ns 后仍能对上）');
+    assert.equal(rec.nav, 'reload', 'switchScope 的落点是 reload，取消判据靠它');
 
-    const painted = [];
-    h.run.sandbox.scrollTo = (_x, y) => painted.push(y);
-    h.run.sandbox.scrollY = 0;
+    sim.reset();
+    h.run.sandbox.performance = { getEntriesByType: () => [{ type: 'reload' }] };
+    retry.hidden = true;
     h.doc.activeElement = h.doc.body;
     h.run.A.mountLayout({ active: 'trace' });
-    for (let i = 0; i < 20 && !painted.length; i++) await new Promise(resolve => setTimeout(resolve, 0));
-    assert.ok(painted.length, 'mountLayout 后必须真的滚回原来的位置');
-    assert.ok(painted.every(y => y === 640), '滚回的是记录的 y，实际：' + JSON.stringify(painted));
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.ok(sim.calls.length, 'mountLayout 后必须尝试滚回原来的位置');
+    assert.ok(sim.calls.every(y => y === 0), '解析期只有一屏高：scrollTo 被浏览器截断到 0，实际：' + JSON.stringify(sim.calls));
+    assert.deepEqual(focused, [], '目标还在 hidden 容器里时焦点不许丢回 body');
+
+    retry.hidden = false;
+    sim.grow(4000);
+    await new Promise(resolve => setTimeout(resolve, 320));
+    assert.equal(sim.y, 640, '数据撑高文档后的重试必须真的滚到 640，而不是只把参数传进去');
     assert.deepEqual(focused, ['trace-retry'], '焦点回到切换前那个控件，不是回落 body');
     assert.equal(mem.has('anotify.reload.resume'), false, '续位记录是一次性的：恢复后即删');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 焦点锚点第二级：没有 id 时按行键 + data-act 找回同一个控件（页面渲染完成后可显式再叫一次）', async () => {
+  const h = await layoutHarness();
+  try {
+    const mem = resumeMemory(h);
+    resumeLocation(h, '/tasks.html', '');
+    h.run.sandbox.scrollY = 0;
+    const row = h.doc.createElement('div');
+    row.setAttribute('data-task', 'tsk_9');
+    const act = h.doc.createElement('button');
+    act.setAttribute('data-act', 'retry');
+    act.parentElement = row;
+    h.doc.body.append(row);
+    h.doc.activeElement = act;
+
+    h.run.A.switchScope('prod');
+    const rec = JSON.parse(mem.get('anotify.reload.resume'));
+    assert.deepEqual(rec.focus, { row: { attr: 'data-task', key: 'tsk_9' }, act: 'retry' }, '行里的控件必须记成行键 + data-act，实际：' + JSON.stringify(rec.focus));
+
+    const focused = [];
+    const other = h.doc.createElement('div');
+    other.setAttribute('data-task', 'tsk_1');
+    const rowAgain = h.doc.createElement('div');
+    rowAgain.setAttribute('data-task', 'tsk_9');
+    const actAgain = h.doc.createElement('button');
+    actAgain.setAttribute('data-act', 'retry');
+    actAgain.focus = () => focused.push('row-key');
+    actAgain.parentElement = rowAgain;
+    h.doc.activeElement = h.doc.body;
+    h.run.A.mountLayout({ active: 'tasks' });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.deepEqual(focused, [], '行还没渲染出来时不能乱点焦点');
+
+    h.doc.body.querySelectorAll = sel => (sel === '[data-task]' ? [other, rowAgain] : []);
+    rowAgain.querySelectorAll = sel => (sel === '[data-act]' ? [actAgain] : []);
+    assert.equal(h.run.A.restoreResumeSpot(), true, '渲染完成处可以显式再叫一次恢复');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(focused, ['row-key'], '行键 + data-act 必须找回同一行里的同一个动作');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 焦点锚点第三级：没有 id 也没有行键时按结构路径找回', async () => {
+  const h = await layoutHarness();
+  try {
+    const mem = resumeMemory(h);
+    resumeLocation(h, '/tasks.html', '');
+    h.run.sandbox.scrollY = 0;
+    const filler = h.doc.createElement('div');
+    const holder = h.doc.createElement('div');
+    const deep = h.doc.createElement('button');
+    holder.append(deep);
+    holder.parentElement = h.doc.body;
+    h.doc.body.append(filler, holder);
+    h.doc.activeElement = deep;
+
+    h.run.A.switchScope('prod');
+    const rec = JSON.parse(mem.get('anotify.reload.resume'));
+    const path = String(rec.focus.path || '');
+    assert.match(path, /^div:\d+>button:0$/, '结构路径是 tag:index 链，实际：' + path);
+
+    const focused = [];
+    const main = h.doc.getElementById('page-main');
+    const rebuilt = h.doc.createElement('div');
+    const deepAgain = h.doc.createElement('button');
+    deepAgain.focus = () => focused.push('path');
+    rebuilt.append(deepAgain);
+    h.doc.body.children.length = 0;
+    h.doc.body.append(main, rebuilt);
+    h.doc.activeElement = h.doc.body;
+    h.run.A.mountLayout({ active: 'tasks' });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.deepEqual(focused, ['path'], '结构路径必须还原到同一个位置上的控件');
   } finally { for (const id of h.timers) clearInterval(id); }
 });
 
@@ -5713,8 +5824,8 @@ test('#1111 跨标签切范围：有未保存改动时不强制重载，保存�
   const h = await layoutHarness({ storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
   try {
     const mem = resumeMemory(h);
-    h.run.sandbox.location.pathname = '/events.html';
-    h.run.sandbox.location.search = '?namespace=default';
+    const location = resumeLocation(h, '/events.html', '?namespace=default');
+    resumeSim(h, { height: 4000 });
     h.run.sandbox.scrollY = 300;
     h.run.A.mountLayout({ active: 'events' });
     let dirty = true;
@@ -5722,16 +5833,120 @@ test('#1111 跨标签切范围：有未保存改动时不强制重载，保存�
     assert.equal(typeof h.run.A.hasUnsavedWork, 'function', 'hasUnsavedWork 是共享 helper');
     assert.equal(h.run.A.hasUnsavedWork(), true, '有未保存改动的页面必须能被外壳查到');
 
+    h.run.store.set('anotify.scope', JSON.stringify({ namespace: 'prod' }));
     h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'prod' }) });
-    assert.equal(h.run.sandbox.location.reloaded, false, '有未保存改动时不得强制重载');
+    assert.equal(location.reloaded, false, '有未保存改动时不得强制重载');
     assert.equal(mem.has('anotify.reload.resume'), false, '没重载就不该留下续位记录');
+    const host = h.ids.get('anotify-toast-host');
+    assert.ok(host, 'defer 时必须给用户一条提示');
+    assert.match(String(host.children[0].children[1].textContent), /保存或放弃/, '草稿被取消时没有可保存的东西：文案要允许放弃');
+    assert.equal(host.children[0].children[0].getAttribute('style'), 'background: var(--warn)', 'defer 是 warning 级，不是成功绿点');
+    assert.equal(h.run.A.scopeNamespace(), 'default', 'defer 期间外壳口径仍是旧 ns');
+    assert.equal(h.run.A.readScope().namespace, 'prod', '磁盘上的 scope 已经是新 ns：这页的链接/请求必须读 scopeNamespace');
 
     release();
     assert.equal(h.run.A.hasUnsavedWork(), false, 'guard 释放后不再算脏');
     h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'prod' }) });
-    assert.equal(h.run.sandbox.location.reloaded, true, '没有未保存改动时照旧整页跟随');
-    assert.equal(JSON.parse(mem.get('anotify.reload.resume')).scrollY, 300, '跟随重载同样要续位');
+    assert.equal(location.reloaded, true, '没有未保存改动时照旧整页跟随');
+    assert.equal(location.search, '?namespace=prod', '刷新前先把 ?namespace= 改成新 ns，否则 adoptUrlNamespace 会把它顶回旧值');
+    const rec = JSON.parse(mem.get('anotify.reload.resume'));
+    assert.equal(rec.scrollY, 300, '跟随重载同样要续位');
+    assert.equal(rec.url, '/events.html?namespace=prod', '续位记录的落点就是改完的 URL');
   } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 跨标签 storage：同 ns 早退、畸形值不猜、无 sessionStorage 不炸', async () => {
+  const h = await layoutHarness({ storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    const mem = resumeMemory(h);
+    const location = resumeLocation(h, '/events.html', '?namespace=default');
+    h.run.sandbox.scrollY = 200;
+    h.run.A.mountLayout({ active: 'events' });
+
+    h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'default' }) });
+    assert.equal(location.reloaded, false, '同 ns 的 storage 事件必须早退');
+    assert.equal(mem.has('anotify.reload.resume'), false);
+
+    h.fire('storage', { key: 'anotify.scope', newValue: '{' });
+    assert.equal(location.reloaded, false, '畸形 newValue 不猜，本页保持现状');
+
+    h.fire('storage', { key: 'anotify.other', newValue: JSON.stringify({ namespace: 'prod' }) });
+    assert.equal(location.reloaded, false, '不是 scope 键的事件一律忽略');
+
+    delete h.run.sandbox.sessionStorage;
+    assert.doesNotThrow(() => h.run.A.switchScope('prod'), 'sessionStorage 不可用（隐私模式）时照样能重载');
+    assert.equal(location.reloaded, true);
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 选择器导航（navigateKeepingQuery）也存续位，认的是导航目标 URL', async () => {
+  const h = await layoutHarness({ search: '?namespace=*', storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    const mem = resumeMemory(h);
+    resumeLocation(h, '/index.html', '?namespace=*');
+    h.run.sandbox.scrollY = 420;
+    h.run.A.mountLayout({ active: 'index', scopeAll: true, scopeAllActive: true });
+    let prod = null;
+    for (let i = 0; i < 40 && !prod; i++) {
+      await new Promise(setImmediate);
+      prod = b2Find(h.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === 'prod')[0] || null;
+    }
+    assert.ok(prod, '选择器必须列出具体命名空间');
+    prod.click();
+    assert.equal(h.assigned.length, 1, '选具体 ns 必须整页导航');
+    assert.equal(h.assigned[0], 'https://anotify.test/index.html?namespace=prod');
+    const rec = JSON.parse(mem.get('anotify.reload.resume'));
+    assert.equal(rec.url, '/index.html?namespace=prod', '续位记录跟着导航目标走，不是当前 location');
+    assert.equal(rec.nav, 'navigate', 'location.assign 不是 reload，取消判据要能区分');
+    assert.equal(rec.scrollY, 420);
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 被取消的重新加载留下的续位记录不劫持之后的普通导航', async () => {
+  const h = await layoutHarness();
+  try {
+    const mem = resumeMemory(h);
+    resumeLocation(h, '/trace.html', '?namespace=prod');
+    const sim = resumeSim(h, { height: 4000 });
+    const focused = [];
+    const retry = h.doc.createElement('button');
+    retry.setAttribute('id', 'trace-retry');
+    retry.focus = () => focused.push('trace-retry');
+    h.doc.body.append(retry);
+    h.doc.activeElement = h.doc.body;
+    mem.set('anotify.reload.resume', JSON.stringify({
+      url: '/trace.html?namespace=prod',
+      scrollY: 640,
+      focus: { id: 'trace-retry' },
+      nav: 'reload',
+      at: Date.now(),
+    }));
+    h.run.sandbox.performance = { getEntriesByType: () => [{ type: 'navigate' }] };
+    h.run.A.mountLayout({ active: 'trace' });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.deepEqual(sim.calls, [], '不是 reload 的导航不许跳滚');
+    assert.deepEqual(focused, [], '也不许抢焦点');
+    assert.equal(mem.has('anotify.reload.resume'), false, '陈旧记录当场清掉');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 跨标签改了 scope 之后本页重绘：行链接仍落在这个页面数据所属的 ns', async () => {
+  const caps = await b2Page('capabilities', '?namespace=prod');
+  const capHref = () => b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-act') === 'open')[0].getAttribute('href');
+  assert.equal(capHref(), 'capability.html?namespace=prod&name=report.send');
+  caps.sandbox.localStorage.setItem('anotify.scope', JSON.stringify({ namespace: 'staging' }));
+  await caps.get('caps-search').fire('input', { target: { value: 'report' } });
+  await caps.settle();
+  assert.equal(capHref(), 'capability.html?namespace=prod&name=report.send', '磁盘上的 scope 被别的标签页改掉后，行链接还得跟着本页的请求口径');
+
+  const nodes = await b2Page('nodes', '?namespace=prod');
+  nodes.sandbox.localStorage.setItem('anotify.scope', JSON.stringify({ namespace: 'staging' }));
+  nodes.get('nodes-search').value = 'a';
+  await nodes.get('nodes-search').fire('input', { target: nodes.get('nodes-search') });
+  await nodes.settle();
+  const links = b2Find(nodes.get('nodes-list'), n => n.tagName === 'A' && String(n.href || '').includes('node.html?id='));
+  assert.ok(links.length, '节点行必须渲染出来');
+  assert.ok(links.every(n => String(n.href).endsWith('&namespace=prod')), '节点行链接同样按本页的 ns，实际：' + JSON.stringify(links.map(n => n.href)));
 });
 
 test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans；任务详情按 from 分发返回目标', async () => {
