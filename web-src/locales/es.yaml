@@ -1979,7 +1979,6 @@ sources:
     reload: 'Actualizar'
     detail: "Detalles de la fuente"
     back: "Volver a fuentes"
-    intro: "Las fuentes producen eventos; las capacidades reciben parámetros."
     loading: "Cargando…"
     empty: "No hay fuentes. Una entrada sin destinos es válida."
     name: 'Nombre del recurso'
@@ -2138,7 +2137,7 @@ sources:
   confirm_delete: "Esto no se puede deshacer. ¿Eliminar «{n}»?"
   delete_failed: "Error al eliminar"
   title: Orígenes
-  subtitle: 'Un origen es la entrada de eventos: un temporizador se dispara, un webhook es llamado, o haces clic en ejecutar. Produce eventos y los despacha a las capacidades que elijas.'
+  subtitle: 'Una capacidad dice qué se puede hacer; un origen, cuándo empezar, y produce los eventos.'
   new: Nuevo origen
   refresh: Actualizar
   empty: Crea un origen para recibir los cambios del exterior.

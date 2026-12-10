@@ -1979,7 +1979,6 @@ sources:
     reload: 'Refresh'
     detail: "Source details"
     back: "Back to sources"
-    intro: "Sources produce events; target capabilities receive params."
     loading: "Loading…"
     empty: "No sources yet. An entry without targets is legal."
     name: 'Resource name'
@@ -2138,7 +2137,7 @@ sources:
   confirm_delete: "This cannot be undone. Delete \"{n}\"?"
   delete_failed: "Delete failed"
   title: Sources
-  subtitle: 'A source is where events enter: a timer fires, a webhook gets called, or you click run. It produces events and dispatches them to the capabilities you pick.'
+  subtitle: 'Capabilities answer what can be done; sources answer when to start and produce the events.'
   new: New source
   refresh: Refresh
   empty: Create a source to bring changes from the outside world in.
