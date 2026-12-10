@@ -789,7 +789,7 @@ security:
   unknown_device: 不明なデバイス
   credential: 資格情報
   current_session: 現在のセッション
-  empty_passkeys: ページ上部の「+ このデバイスで追加」でこのデバイスに作成できます。
+  empty_passkeys: Passkey を追加すると、このデバイスで指紋や Face ID を使ってサインインできます。
   empty_sessions: アクティブなセッションはありません。
   in_use: 使用中
   last_used: 最終使用 {time}
