@@ -4634,6 +4634,8 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
    * 其它选择器仍然返回 null（不为测试扩大假 DOM 的能力）。 */
   if (pageName === 'capability') {
     run.sandbox.document.querySelector = sel => {
+      const byId = /^\[id="([^"]*)"\]$/.exec(String(sel));
+      if (byId) return nodes.get(byId[1]) || null;
       const m = /^#([\w-]+) \[([\w-]+)="([^"]*)"\]$/.exec(String(sel));
       if (!m) return null;
       const root = nodes.get(m[1]);
@@ -4642,6 +4644,22 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
     };
   }
   const source = readFileSync(path.join(ROOT, 'web-src/pages/' + pageName + '.html'), 'utf8');
+  /* 步骤分组/步骤条是静态标记（真浏览器由 HTML 解析器建），页面脚本只对它们 toggle class：
+     按源码里真实的 data-cap-step 值造同构节点挂进 #cap-modal，「非当前步带 hidden」才可断言。 */
+  const stepBodies = [];
+  const stepChips = [];
+  const markup = source.split('<script>')[0];
+  if (markup.includes('id="cap-modal"')) {
+    const modal = run.sandbox.document.getElementById('cap-modal');
+    for (const [attr, sink] of [['data-cap-step', stepBodies], ['data-step-chip', stepChips]]) {
+      for (const m of markup.matchAll(new RegExp(attr + '="(\\d+)"', 'g'))) {
+        const node = element('div');
+        node.setAttribute(attr, m[1]);
+        modal.append(node);
+        sink.push(node);
+      }
+    }
+  }
   for (const script of source.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
     vm.runInContext(script[1], run.ctx, { filename: pageName + '.inline.js' });
   }
@@ -4651,7 +4669,7 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   const fireDoc = async (type, event = {}) => {
     for (const callback of docListeners.get(type) || []) await callback(event);
   };
-  return { ...run, nodes, calls, fetches, settle, fireDoc, windowListeners, get: id => run.sandbox.document.getElementById(id) };
+  return { ...run, nodes, calls, fetches, settle, fireDoc, windowListeners, stepBodies, stepChips, get: id => run.sandbox.document.getElementById(id) };
 }
 function unloadWarns(run) {
   const event = { type: 'beforeunload', preventDefault() { this.defaultPrevented = true; } };
@@ -9943,17 +9961,6 @@ test('TRACE-ARCHIVE: observer preserves original return Promise, this, arguments
  * 保存。把 `|| []` 写回去，这三条断言必红。
  * ------------------------------------------------------------------ */
 
-/**
- * 启动节点 YAML 页面的真实控制器。
- *
- * @param {object} [opts]
- * @param {string[]|null} [opts.specTags] 权威读面（GET /v1/nodes/{name}）给的 spec.tags；
- *        null = 读面**没有**这个字段（「不知道现值」）
- */
-/* #454 的三个「表单→YAML 草稿」用例已删除：唯一写入口改成 YAML 后，表单序列化路径不复存在，
-   这三条测的机制已被设计移除（不是放宽断言）。新路径由 F2c2 的 YAML 保存断言覆盖。 */
-
-
 test('R2 A1 capability editor: 只改 displayName 不走新版本、也不丢 concurrency.locks', async () => {
 	const locks = [{ name: 'repo:$(vars.REPO_DIR)', mode: 'exclusive' }];
 	const seed = ({ Mock }) => {
@@ -9990,33 +9997,85 @@ test('R2 A1 capability editor: 只改 displayName 不走新版本、也不丢 co
 		'新版本必须带着 locks（否则保存一次就撤销了互斥）');
 });
 
-test('R2 A1b capability editor: 三步步进与总可保存并存（下一步/上一步、末步收掉下一步）', async () => {
+test('R2 A1b capability editor: 三步步进与总可保存并存（非当前步隐藏、末步收掉下一步）', async () => {
 	const run = await b2Page('capability', '?namespace=default&name=fixer');
 	const edit = b2Find(run.get('cap-actions'), (n) => n.getAttribute && n.getAttribute('data-act') === 'edit')[0];
 	assert.ok(edit, '详情页必须有编辑按钮');
 	await edit.fire('click');
 	await run.settle();
-	const step = () => plain(vm.runInContext('STEP', run.ctx));
+	const step = () => plain(vm.runInContext('STEPS.step', run.ctx));
+	const body = (n) => run.stepBodies.find((b) => b.getAttribute('data-cap-step') === String(n));
+	const chip = (n) => run.stepChips.find((c) => c.getAttribute('data-step-chip') === String(n));
+	const shown = () => [1, 2, 3].map((n) => !body(n).classList.contains('hidden'));
+	const current = () => [1, 2, 3].filter((n) => chip(n).classList.contains('cap-step-current'));
 	assert.equal(step(), 1, '打开编辑器落在第 1 步（与新建向导一致）');
+	assert.deepEqual(shown(), [true, false, false], '#1122 的原始缺陷：三步同时展开，非当前步必须隐藏');
+	assert.deepEqual(current(), [1], '步骤条当前步只有第 1 枚');
+	assert.equal(chip(1).getAttribute('aria-current'), 'step', '当前步对读屏可见');
 	assert.equal(run.get('cap-step-back').classList.contains('hidden'), true, '第 1 步不显示「上一步」');
 	assert.equal(run.get('cap-submit').className, 'btn btn-ghost', '非末步的「保存」是次要按钮');
 	await run.get('cap-step-next').fire('click');
 	await run.settle();
 	assert.equal(step(), 2, '点「下一步」进第 2 步');
+	assert.deepEqual(shown(), [false, true, false], '换步后只有第 2 步的分组可见');
+	assert.deepEqual(current(), [2]);
+	assert.equal(chip(1).classList.contains('cap-step-done'), true, '走过的步标成 done');
 	assert.equal(run.get('cap-step-back').classList.contains('hidden'), false, '第 2 步显示「上一步」');
 	run.get('cap-params').value = '{';
 	await run.get('cap-step-next').fire('click');
 	await run.settle();
 	assert.equal(step(), 2, '本步的字段错误拦住前进（params 不是合法 JSON）');
 	assert.ok(run.get('cap-form-msg').textContent, '拦住时底栏必须说明原因');
-	run.get('cap-params').value = '{}';
+	run.get('cap-params').value = '{"type":"object","properties":{"probe":{"type":"string"}}}';
+	vm.runInContext('refreshSaveAffordance()', run.ctx);
+	assert.equal(
+		run.get('cap-version-warn').classList.contains('hidden'),
+		false,
+		'内容变了就必须在第 2 步看到「保存会生成新版本」，换步不许把它藏掉',
+	);
+	assert.equal(run.get('cap-save-deploy').classList.contains('hidden'), true, '「保存并部署」仍只在末步出现');
 	await run.get('cap-step-next').fire('click');
 	await run.settle();
 	assert.equal(step(), 3, '修好后进第 3 步');
+	assert.deepEqual(shown(), [false, false, true]);
 	assert.equal(run.get('cap-step-next').classList.contains('hidden'), true, '末步收掉「下一步」');
 	await run.get('cap-step-back').fire('click');
 	await run.settle();
 	assert.equal(step(), 2, '「上一步」回到第 2 步');
+	assert.deepEqual(shown(), [false, true, false]);
+});
+
+test('R2 A1c capability editor: 服务端 causes 落在别的步 → 先跳到那一步再聚焦', async () => {
+	const run = await b2Page('capability', '?namespace=default&name=fixer');
+	const edit = b2Find(run.get('cap-actions'), (n) => n.getAttribute && n.getAttribute('data-act') === 'edit')[0];
+	await edit.fire('click');
+	await run.settle();
+	const step = () => plain(vm.runInContext('STEPS.step', run.ctx));
+	await run.get('cap-step-next').fire('click');
+	await run.get('cap-step-next').fire('click');
+	await run.settle();
+	assert.equal(step(), 3, '先站在第 3 步');
+	const raw = run.sandbox.fetch;
+	run.sandbox.fetch = (url, opts) => {
+		if (opts && opts.method && opts.method !== 'GET') {
+			return Promise.resolve(
+				jsonResponse(
+					{
+						reason: 'BadRequest',
+						message: 'spec.params.probe: unknown key',
+						details: { causes: [{ field: 'spec.params.probe', message: 'unknown key' }] },
+					},
+					400,
+				),
+			);
+		}
+		return raw(url, opts);
+	};
+	await run.get('cap-submit').fire('click');
+	await run.settle();
+	assert.equal(step(), 2, '服务端点名 params（第 2 步）→ 从第 3 步跳回去，而不是让人对着看不见的错误');
+	assert.equal(run.get('cap-params').getAttribute('aria-invalid'), 'true', '命中的控件必须被标出来');
+	assert.match(b2Text(run.get('cap-banner-text')), /unknown key/, '底栏说明只留服务端结论，不吞掉');
 });
 
 // fake EventSource：followSupported 在页面求值期算出，必须在 inline script 之前装（#810 review）。

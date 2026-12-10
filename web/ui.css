@@ -3702,6 +3702,41 @@ button.cause-report-item:focus-visible .cause-report-field {
 .modal-body::-webkit-scrollbar-thumb:hover {
 	background: color-mix(in srgb, var(--text) 32%, transparent);
 }
+.cap-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-bottom: 12px;
+}
+.cap-step {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-height: 26px;
+	padding: 0 9px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-full);
+	color: var(--faint);
+	font-size: 11px;
+	line-height: 1;
+	white-space: nowrap;
+}
+.cap-step b {
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+.cap-step-current {
+	border-color: var(--accent-strong);
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+}
+.cap-step-done {
+	border-color: var(--line-strong);
+	color: var(--muted);
+}
+.cap-step-body {
+	min-width: 0;
+}
 .modal-foot {
 	display: flex;
 	flex-wrap: wrap;

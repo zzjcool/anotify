@@ -346,42 +346,6 @@
         color: var(--faint);
       }
 
-      .cap-steps {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        margin-bottom: 12px;
-      }
-      .cap-step {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        min-height: 26px;
-        padding: 0 9px;
-        border: 1px solid var(--line);
-        border-radius: var(--r-full);
-        color: var(--faint);
-        font-size: 11px;
-        line-height: 1;
-        white-space: nowrap;
-      }
-      .cap-step b {
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-      }
-      .cap-step-current {
-        border-color: var(--accent-strong);
-        background: var(--accent-soft);
-        color: var(--accent-strong);
-      }
-      .cap-step-done {
-        border-color: var(--line-strong);
-        color: var(--muted);
-      }
-      .cap-step-body {
-        min-width: 0;
-      }
-
       /* ---------- 编辑弹层（与列表页同 id / 同 class） ---------- */
       .cap-modal-wide {
         max-width: 62rem;
@@ -630,6 +594,11 @@
         <div id="cap-banner-actions" class="cap-banner-actions"></div>
       </div>
 
+      <div id="cap-version-warn" class="cap-banner hidden" role="note">
+        <span id="cap-version-warn-title" class="cap-banner-title"></span>
+        <span id="cap-version-warn-text"></span>
+      </div>
+
       <div id="cap-steps" class="cap-steps">
         <span class="cap-step cap-step-current" data-step-chip="1"><b>1</b>{{t "caps.form.step_basics"}}</span>
         <span class="cap-step" data-step-chip="2"><b>2</b>{{t "caps.form.step_script"}}</span>
@@ -774,10 +743,6 @@
           </div>
         </details>
 
-        <div id="cap-version-warn" class="cap-banner hidden" role="note">
-          <span id="cap-version-warn-title" class="cap-banner-title"></span>
-          <span id="cap-version-warn-text"></span>
-        </div>
       </div>
     </div>
 
@@ -2044,65 +2009,38 @@
         if (!ENV_ROWS.length) box.append(txt("p", "cap-detail-empty", t("caps.form.env_empty", "没有环境变量")));
       }
 
-      const STEP_MAX = 3;
       const STEP_OF_FIELD = {
         name: 1, displayName: 1, version: 1,
         entrypoint: 2, files: 2, params: 2,
         next: 3, env: 3, requires: 3, lifecycle: 3, concurrency: 3,
       };
-      let STEP = 1;
-      function stepBodies() {
-        return [...document.querySelectorAll("#cap-modal [data-cap-step]")];
-      }
-      function paintSteps() {
-        for (const chip of document.querySelectorAll("#cap-modal [data-step-chip]")) {
-          const n = Number(chip.getAttribute("data-step-chip"));
-          chip.classList.toggle("cap-step-current", n === STEP);
-          chip.classList.toggle("cap-step-done", n < STEP);
-          if (n === STEP) chip.setAttribute("aria-current", "step");
-          else chip.removeAttribute("aria-current");
-        }
-        for (const body of stepBodies()) {
-          body.classList.toggle("hidden", Number(body.getAttribute("data-cap-step")) !== STEP);
-        }
-        const back = $("cap-step-back");
-        if (back) back.classList.toggle("hidden", STEP <= 1);
-        const next = $("cap-step-next");
-        if (next) next.classList.toggle("hidden", STEP >= STEP_MAX);
-        refreshSaveAffordance();
+      const STEPS = A.stepper($("cap-modal"), {
+        max: 3,
+        steps: $("cap-steps"),
+        back: $("cap-step-back"),
+        next: $("cap-step-next"),
+        onPaint: () => refreshSaveAffordance(),
+      });
+      function stepOfField(field) {
+        return A.fieldStep(STEP_OF_FIELD, field);
       }
       function goStep(n) {
-        STEP = Math.min(STEP_MAX, Math.max(1, Number(n) || 1));
-        paintSteps();
-        const body = $("cap-modal") && $("cap-modal").querySelector(".modal-body");
-        if (body) body.scrollTop = 0;
-        const first = document.querySelector(
-          '#cap-modal [data-cap-step="' + STEP + '"] input:not([type="checkbox"]),' +
-            ' #cap-modal [data-cap-step="' + STEP + '"] select,' +
-            ' #cap-modal [data-cap-step="' + STEP + '"] textarea',
-        );
-        if (first && typeof first.focus === "function") first.focus();
+        STEPS.go(n);
       }
       function advanceStep() {
         if (BUSY || !EDIT) return;
         const form = readForm();
-        const at = form.error ? STEP_OF_FIELD[form.field] || 1 : 0;
-        if (at && at <= STEP) {
-          if (at < STEP) goStep(at);
+        const at = form.error ? stepOfField(form.field) || 1 : 0;
+        if (at && at <= STEPS.step) {
+          if (at < STEPS.step) goStep(at);
           showFormError(form.field, form.error);
           return;
         }
         clearFieldErrors();
-        goStep(STEP + 1);
+        goStep(STEPS.step + 1);
       }
-      function stepOfControl(control) {
-        for (const body of stepBodies()) {
-          if (body.contains(control)) return Number(body.getAttribute("data-cap-step")) || 0;
-        }
-        return 0;
-      }
-      function jumpToCause(control) {
-        const step = stepOfControl(control);
+      function jumpToCause(control, field) {
+        const step = stepOfField(field);
         if (step) goStep(step);
         A.focusCause(control);
       }
@@ -2159,8 +2097,8 @@
 
         renderFiles();
         renderEnv();
-        STEP = 1;
-        paintSteps();
+        STEPS.step = 1;
+        STEPS.paint();
         openModal($("cap-modal"));
         if (CAP_GUARD) CAP_GUARD.markClean();
       }
@@ -2168,7 +2106,7 @@
       function closeEditor() {
         closeModal($("cap-modal"));
         EDIT = null;
-        STEP = 1;
+        STEPS.step = 1;
         hideBanner();
         if (CAP_GUARD) CAP_GUARD.markClean();
       }
@@ -2491,7 +2429,7 @@
         const res = A.applyCauses(body, e, CAUSE_FIELDS);
         if (res.causes.length) {
           showBanner("error", "", A.causeReport(e, res, { jump: jumpToCause }), []);
-          if (res.fields.length) jumpToCause(res.fields[0].control);
+          if (res.fields.length) jumpToCause(res.fields[0].control, res.fields[0].cause.field);
           return;
         }
         const reason = e && e.reason ? e.reason : e && e.status ? "HTTP " + e.status : "—";
@@ -2514,13 +2452,6 @@
         const holders = m && Array.isArray(m.nodes) ? m.nodes.map((n) => n.name).filter(Boolean) : [];
         const online = m && Array.isArray(m.deployCandidates) ? m.deployCandidates.filter((n) => n.online) : [];
         const changed = editorContentChanged(readForm());
-        if (STEP < STEP_MAX) {
-          warn.className = "cap-banner is-warn hidden";
-          deployBtn.classList.add("hidden");
-          submit.className = "btn btn-ghost";
-          submit.textContent = t("caps.form.save", "保存");
-          return;
-        }
         const show = changed === true && holders.length > 0;
         warn.className = "cap-banner is-warn" + (show ? "" : " hidden");
         if (show) {
@@ -2533,6 +2464,12 @@
             text += " " + t("caps.save.warn_no_online", "当前没有在线的部署候选节点：保存后引用方的新任务也会一直等待。");
           }
           $("cap-version-warn-text").textContent = text;
+        }
+        if (STEPS.step < STEPS.max) {
+          deployBtn.classList.add("hidden");
+          submit.className = "btn btn-ghost";
+          submit.textContent = t("caps.form.save", "保存");
+          return;
         }
         if (show && online.length) {
           deployBtn.classList.remove("hidden");
@@ -2552,7 +2489,7 @@
         hideBanner();
         const form = readForm();
         if (form.error) {
-          if (STEP_OF_FIELD[form.field]) goStep(STEP_OF_FIELD[form.field]);
+          if (stepOfField(form.field)) goStep(stepOfField(form.field));
           showFormError(form.field, form.error);
           return;
         }
@@ -3274,7 +3211,7 @@
         });
         $("cap-submit").addEventListener("click", () => submitEditor("save"));
         $("cap-step-next").addEventListener("click", () => advanceStep());
-        $("cap-step-back").addEventListener("click", () => goStep(STEP - 1));
+        $("cap-step-back").addEventListener("click", () => goStep(STEPS.step - 1));
         $("cap-save-deploy").addEventListener("click", () => submitEditor("deploy"));
         for (const kind of ["input", "change", "click"]) {
           $("cap-modal").addEventListener(kind, () => refreshSaveAffordance());
