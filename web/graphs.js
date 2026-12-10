@@ -153,13 +153,6 @@
 		};
 	}
 
-	/**
-	 * 把节点和边交给 FlowGraph；顺便挂 _graph 引用方便调试与测试。
-	 *
-	 * 宿主**必须已经在文档里**：silk 舞台靠容器实测宽高决定列数与是否纵向，
-	 * 脱离文档的元素量出来是 0，布局会算成一团。这里显式检查，把"看不见的
-	 * 布局错误"变成一眼能看出的异常。
-	 */
 	function render(host, spec) {
 		if (!host || !host.isConnected) {
 			throw new Error(
@@ -173,6 +166,37 @@
 		host._graphSpec = spec;
 		graphHosts.add(host);
 		return graph;
+	}
+
+	/**
+	 * 缩放/平移/展开只活在当前这张图的 DOM 上（不在数据里），重建前必须从这里取一份
+	 * 传给 flipFrom / carryZoom，否则每次重绘都会弹回默认视图（#1104）。
+	 */
+	function captureView(host) {
+		const prev = host && host._graph;
+		if (!prev || typeof prev.snapshotPositions !== "function") return null;
+		const flipFrom = prev.snapshotPositions();
+		if (!flipFrom || !flipFrom.size) return null;
+		const expandedCaps = [];
+		for (const [cap, rec] of flipFrom) {
+			if (rec && rec.expanded) expandedCaps.push(cap);
+		}
+		return {
+			flipFrom: flipFrom,
+			carryZoom: typeof prev.carryZoomState === "function" ? prev.carryZoomState() : null,
+			expandedCaps: expandedCaps,
+		};
+	}
+
+	function rebuildWithCarry(host, opts, run) {
+		const carry = captureView(host);
+		return run(
+			Object.assign({}, opts, {
+				flipFrom: carry ? carry.flipFrom : null,
+				carryZoom: carry ? carry.carryZoom : null,
+				expandedCaps: Array.from(new Set((opts.expandedCaps || []).concat(carry ? carry.expandedCaps : []))),
+			}),
+		);
 	}
 
 	/**
@@ -204,7 +228,6 @@
 	// ==================== 拓扑推导（唯一一份） ====================
 
 	// 深度上限：防数据异常（图上画出一条几千跳的链）卡死浏览器。
-	// 20 是原来两页各自用的量级，这里保持一致。
 	const TOPO_MAX_DEPTH = 20;
 
 	/** 资源信封的 metadata.name（v4 的名字在 metadata 里，不在一级字段）。 */
@@ -762,6 +785,8 @@
 				preview: true,
 				// 全量拓扑预览：同层兄弟竖排一列，保持树状（不折列）
 				stackSiblings: true,
+				flipFrom: opts.flipFrom,
+				carryZoom: opts.carryZoom,
 				onNodeClick: (n) => {
 					if (n.kind === "unknown" || n.kind === "trigger") return;
 					if (opts.onNodeClick) opts.onNodeClick(n);
@@ -769,7 +794,7 @@
 			},
 		);
 
-		if (host) host._graphRebuild = () => capabilityFlow(host, opts);
+		if (host) host._graphRebuild = () => rebuildWithCarry(host, opts, (o) => capabilityFlow(host, o));
 		// 两种截断合并上报：节点数硬顶（limit）与推导深度上限（TOPO_MAX_DEPTH）。
 		// 调用方想提示就拿这个（现在两页都不提示，跟改动前一致）。
 		return { graph, truncated: cut.truncated || !!topo.truncated };
@@ -875,7 +900,7 @@
 		const limit = opts.limit || 120;
 		if (!rows.length) {
 			// 空 trace：不画图，返回空结果。调用方（trace 页 / 首页）自己显示空态。
-			if (host) host._graphRebuild = () => taskChain(host, opts);
+			if (host) host._graphRebuild = () => rebuildWithCarry(host, opts, (o) => taskChain(host, o));
 			return { graph: null, truncated: 0 };
 		}
 
@@ -1350,7 +1375,7 @@
 			enterAnimated = true;
 		}
 
-		if (host) host._graphRebuild = () => taskChain(host, opts);
+		if (host) host._graphRebuild = () => rebuildWithCarry(host, opts, (o) => taskChain(host, o));
 		return { graph, truncated: cut.truncated };
 	}
 
@@ -1492,5 +1517,7 @@
 		STATUS_CLASS,
 		// 主题切换后重绘所有已挂载的图（partials.js 派发 anotify:theme 时自动调用）
 		redraw: redrawAll,
+		// 重建前取视图快照（缩放/平移/展开）：trace 页手动刷新与 5s 自动刷新走它（#1104）
+		captureView,
 	};
 })();
