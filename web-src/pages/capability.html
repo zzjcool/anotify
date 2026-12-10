@@ -896,6 +896,7 @@
       let DEPLOY = null; // {res, versions, version, selected}
       let DEL = null; // {res, snapshot}
       let BUSY = false;
+      let SWITCH_BTN = null, SWITCH_BADGE = null, SWITCHING = false;
       /* #432：试跑弹窗的会话态（打开时建、关闭时丢）与「最近操作」（审计）的读面状态。
          审计与脚本正文/YAML 一样是**独立的读**：失败只坏这一块，不把整页变成错误态。 */
       let TEST = null; // {schema, form, selected}
@@ -1069,7 +1070,7 @@
           btn.addEventListener("click", () => openTest());
         } else if (action === "enable") {
           btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.act.enable", "启用") });
-          btn.addEventListener("click", () => submitSwitch(true, btn));
+          btn.addEventListener("click", () => submitSwitch(btn));
         } else if (action === "nodes") {
           btn = el("a", { class: "btn btn-ghost btn-sm", href: "nodes.html", text: t("caps.next.nodes_btn", "打开节点") });
         } else if (action === "capabilities") {
@@ -1556,13 +1557,13 @@
 
         /* 状态徽标（#432）：status.enabled 的真值直接决定徽标与动作条上那颗按钮 ——
            两处读同一个 m.enabled，不会出现「徽标说已停用、按钮还在问要不要停用」。 */
-        $("cap-badges").replaceChildren(
-          el("span", {
-            id: "cap-enabled-badge",
-            class: "badge " + (m.enabled ? "badge-success" : "badge-neutral"),
-            text: t(m.enabled ? "caps.state.enabled" : "caps.state.disabled", m.enabled ? "已启用" : "已停用"),
-          }),
-        );
+        const enabledBadge = el("span", {
+          id: "cap-enabled-badge",
+          class: "badge " + (m.enabled ? "badge-success" : "badge-neutral"),
+          text: t(m.enabled ? "caps.state.enabled" : "caps.state.disabled", m.enabled ? "已启用" : "已停用"),
+        });
+        SWITCH_BADGE = enabledBadge;
+        $("cap-badges").replaceChildren(enabledBadge);
 
         // 动作：编辑 / 人工部署 / 启用（或停用）/ 试跑留在动作条；
         // 破坏性的删除收进 ⋯ 菜单（与源列表同一套 .act-menu 组件，不靠颜色抢主次）。
@@ -1582,7 +1583,8 @@
           text: t(m.enabled ? "caps.act.disable" : "caps.act.enable", m.enabled ? "停用" : "启用"),
         });
         switchBtn.setAttribute("data-act", m.enabled ? "disable" : "enable");
-        switchBtn.addEventListener("click", () => submitSwitch(!m.enabled, switchBtn));
+        switchBtn.addEventListener("click", () => submitSwitch(switchBtn));
+        SWITCH_BTN = switchBtn;
         const testBtn = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.act.test", "试跑") });
         testBtn.setAttribute("data-act", "test");
         testBtn.addEventListener("click", () => openTest());
@@ -2685,46 +2687,65 @@
       }
 
       /* ============================ 启停（enable / disable） ============================ */
-      /* 停用是**路由期闸门**（不建新任务），不是任务暂停：二次确认里把这一点写清，
-         免得用户以为它会把在跑的任务掐掉。成功回执是**整个 Capability 信封**
-         （WIRE §1.1 / §1.2），所以直接 render(res) 一次到位 —— 省一次 GET，也让页面
-         显示的就是服务端刚给的那份状态（不拿本地状态冒充）。 */
-      async function submitSwitch(nextEnabled, btn) {
-        if (BUSY || !META) return;
-        const name = META.name;
-        if (!nextEnabled) {
-          const ok = await A.confirmDanger({
-            title: t("caps.act.disable_title", { name: name }, "停用能力 {name}"),
-            body: t("caps.act.disable_body", { name: name }, "停用「{name}」后，源事件与上游 emit 都不再为它建任务（留一条 capability_disabled 剪枝事实）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。",),
-            confirmLabel: t("caps.act.disable", "停用"),
-            danger: true,
-          });
-          if (!ok) return;
+      function paintSwitch(enabled) {
+        if (!CAP || !META) return;
+        CAP.status = isObj(CAP.status) ? CAP.status : {};
+        CAP.status.enabled = enabled;
+        META = model.capability(CAP);
+        if (SWITCH_BADGE) {
+          SWITCH_BADGE.className = "badge " + (enabled ? "badge-success" : "badge-neutral");
+          SWITCH_BADGE.textContent = t(enabled ? "caps.state.enabled" : "caps.state.disabled", enabled ? "已启用" : "已停用");
         }
-        BUSY = true;
-        const label = btn && btn.textContent != null ? btn.textContent : "";
-        if (btn) btn.disabled = true;
+        if (SWITCH_BTN) {
+          SWITCH_BTN.textContent = t(enabled ? "caps.act.disable" : "caps.act.enable", enabled ? "停用" : "启用");
+          SWITCH_BTN.setAttribute("data-act", enabled ? "disable" : "enable");
+        }
+      }
+      async function submitSwitch(btn) {
+        if (SWITCHING || BUSY || !META) return;
+        const name = META.name, before = META.enabled;
+        SWITCHING = true;
         try {
-          await ready();
-          const path = nsPath("capabilities", name) + (nextEnabled ? "/enable" : "/disable");
-          /* enable 不带请求体（契约：带了也忽略）；disable 的空对象就是「理由留空」的合法
-             形态 —— v1 不弹理由输入框（reason 可选，maxLength 200），理由留空即可。 */
-          const out = nextEnabled
-            ? await api(path, { method: "POST" })
-            : await api(path, writeOpts("POST", {}));
-          toast(
-            t(nextEnabled ? "caps.toast.enabled" : "caps.toast.disabled", { name: name }, nextEnabled ? "已启用能力 {name}" : "已停用能力 {name}",),
-          );
-          if (isObj(out) && isObj(out.metadata)) render(out);
-          else await load(); // 回执不是资源信封（代理/旧服务端）：退回一次 GET，不猜
-        } catch (e) {
-          A.errorBar(e);
-        } finally {
-          BUSY = false;
-          if (btn) {
-            btn.disabled = false;
-            btn.textContent = label;
+          if (before) {
+            const ok = await A.confirmDanger({
+              title: t("caps.act.disable_title", { name: name }, "停用能力 {name}"),
+              body: t("caps.act.disable_body", { name: name }, "停用「{name}」后，源事件与上游 emit 都不再为它建任务（留一条 capability_disabled 剪枝事实）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。",),
+              confirmLabel: t("caps.act.disable", "停用"),
+              danger: true,
+              undo: true,
+            });
+            if (!ok) return;
           }
+          BUSY = true;
+          if (btn) btn.disabled = true;
+          paintSwitch(!before);
+          try {
+            await ready();
+            const path = nsPath("capabilities", name) + (before ? "/disable" : "/enable");
+            /* enable 不带请求体（契约：带了也忽略）；disable 的空对象就是「理由留空」的合法
+               形态 —— v1 不弹理由输入框（reason 可选，maxLength 200），理由留空即可。 */
+            const out = before
+              ? await api(path, writeOpts("POST", {}))
+              : await api(path, { method: "POST" });
+            if (isObj(out) && isObj(out.metadata)) render(out);
+            else await load(); // 回执不是资源信封（代理/旧服务端）：退回一次 GET，不猜
+            if (!before) {
+              toast(t("caps.toast.enabled", { name: name }, "已启用能力 {name}"));
+              return;
+            }
+            A.undoBar({
+              message: t("caps.toast.disabled", { name: name }, "已停用能力 {name}"),
+              onUndo: () => submitSwitch(null),
+            });
+          } catch (e) {
+            paintSwitch(before);
+            A.errorBar(e);
+          } finally {
+            BUSY = false;
+            if (btn) btn.disabled = false;
+          }
+        } finally {
+          SWITCHING = false;
         }
       }
 

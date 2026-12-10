@@ -6332,6 +6332,7 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 		'nodes.v4.drain_done': '已排空 {name}：现在不再接新任务。',
 		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
 		'nodes.v4.resume_done': '已恢复接单：{name} 重新开始接新任务。',
+		'nodes.v4.drain_undo': '已排空「{name}」。撤销 = 立刻恢复接单。',
 		'nodes.v4.upgrade_up_to_date': '已是最新版本 {version}。',
 		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
 		'nodes.v4.upgrade_latest': '已是最新',
@@ -6352,20 +6353,34 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 	assert.equal(detail.get('node-upgrade').textContent, '已是最新');
 	assert.equal(detail.get('node-upgrade').disabled, true, '已是最新时按钮禁用而不是再发一次');
 
-	await detail.get('node-drain').onclick(); await detail.settle();
-	assert.equal(detail.confirmCalls[1].danger, false, '排空可恢复：确认框不是危险动作');
-	assert.equal(detail.calls.filter(c => c.url === '/v1/nodes/anode-1/drain' && c.opts.method === 'POST').length, 1);
+	const nodeGets = () => detail.calls.filter(c => c.url === '/v1/nodes/anode-1' && (!c.opts || !c.opts.method || c.opts.method === 'GET')).length;
+	const drainPosts = () => detail.calls.filter(c => c.url === '/v1/nodes/anode-1/drain' && c.opts.method === 'POST').length;
+	const undrainPosts = () => detail.calls.filter(c => c.url === '/v1/nodes/anode-1/undrain' && c.opts.method === 'POST').length;
+	const undoIn = host => b2Find(host, n => n.dataset && n.dataset.undoAction !== undefined)[0];
+	const confirmsBeforeDrain = detail.confirmCalls.length, getsBeforeDrain = nodeGets();
+	const draining = detail.get('node-drain').onclick();
+	assert.equal(detail.get('node-resume').hidden, false, '点下去立刻切到「恢复接单」（乐观翻转不等回执）');
+	assert.equal(detail.get('node-drain').hidden, true, '乐观翻转后排空入口收起');
+	await draining; await detail.settle();
+	assert.equal(detail.confirmCalls.length, confirmsBeforeDrain, '排空可逆（撤销条直调恢复），不再弹确认');
+	assert.equal(drainPosts(), 1);
 	assert.equal(stateOf(detail).dataset.state, 'drain_done_busy');
 	assert.equal(stateOf(detail).textContent, '已排空 anode-1：手上的 1 个任务跑完后不再接新任务。', '排空结果要带上手上还有几个任务');
 	assert.equal(detail.get('node-drain').hidden, true, '排空中不再给「排空」');
 	assert.equal(detail.get('node-resume').hidden, false, '排空中要给「恢复接单」');
-	assert.ok(detail.calls.some(c => c.url === '/v1/nodes/anode-1' && (!c.opts || !c.opts.method || c.opts.method === 'GET')),
-		'drain 之后必须重读节点（响应里的 status 才是排空后的事实）');
+	assert.equal(nodeGets(), getsBeforeDrain, '回执就是 Node：按回执对账，不再多跑一次 GET');
+	const drainBar = detail.get('anotify-undo-host').children[0];
+	assert.ok(drainBar && drainBar.getAttribute('data-undo-bar') != null, '排空成功后给撤销条');
+	assert.match(b2Text(drainBar), /已排空「anode-1」/, '撤销条说清刚排空了谁');
+	await undoIn(drainBar).fire('click'); await detail.settle();
+	assert.equal(undrainPosts(), 1, '撤销排空 = 直调 undrain（不是把 drain 再发一遍）');
+	assert.equal(stateOf(detail).dataset.state, 'resume_done');
+	assert.equal(detail.get('node-drain').hidden, false);
+	assert.equal(detail.get('node-resume').hidden, true);
 
+	await detail.get('node-drain').onclick(); await detail.settle();
 	await detail.get('node-resume').onclick(); await detail.settle();
-	assert.equal(detail.confirmCalls[2].danger, false, '恢复接单不是危险动作');
-	assert.equal(detail.calls.filter(c => c.url === '/v1/nodes/anode-1/undrain' && c.opts.method === 'POST').length, 1,
-		'恢复接单必须真的发 POST …/undrain');
+	assert.equal(undrainPosts(), 2, '恢复接单必须真的发 POST …/undrain');
 	assert.equal(stateOf(detail).dataset.state, 'resume_done');
 	assert.equal(detail.get('node-drain').hidden, false);
 	assert.equal(detail.get('node-resume').hidden, true);
@@ -6451,7 +6466,8 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只�
 	const fadeClock = clockOf(faded);
 	await faded.get('node-drain').onclick(); await faded.settle();
 	assert.equal(stateOf(faded).dataset.state, 'drain_done_busy');
-	assert.deepEqual(fadeClock.scheduled().sort((a, b) => a - b), [2600, 3100], '成功结果 2.6s 开始淡出、3.1s 清场');
+	assert.deepEqual(fadeClock.scheduled().sort((a, b) => a - b), [2600, 3100, 5000],
+		'成功结果 2.6s 开始淡出、3.1s 清场；撤销条自己 5s 关窗');
 	fadeClock.advance(2600);
 	assert.equal(stateOf(faded).textContent.includes('已排空'), true, '2.6s 只是开始淡出，文案还在');
 	fadeClock.advance(3100);
@@ -6536,6 +6552,143 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只�
 	assert.notEqual(menu.confirmCalls[0].danger, false, '轮换会踢掉在线节点：仍是危险动作');
 	assert.ok(menu.get('node-token').textContent, '轮换后要回显新令牌');
 	assert.equal(menu.get('node-token-result').hidden, false);
+});
+
+test('#1141 可逆动作统一：乐观翻转 + busy 守卫 + 回执对账 + 失败回滚', async () => {
+	const nodeDict = plain({
+		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
+		'nodes.v4.drain_undo': '已排空「{name}」。撤销 = 立刻恢复接单。',
+		'nodes.v4.resume_done': '已恢复接单：{name} 重新开始接新任务。',
+		'nodes.v4.resume_undo': '已恢复接单「{name}」。撤销 = 重新排空。',
+		'nodes.v4.drain_failed': '排空没有完成：{error}',
+		'nodes.v4.failed_unknown': '请重试；一直失败就把详情发给管理员。',
+		'nodes.v4.retry': '重试',
+	});
+	const stateOf = (page) => page.get('node-action-state');
+	const drained = (page) => b2Find(page.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true').length;
+	const posts = (page, verb) => page.calls.filter(c => c.url === '/v1/nodes/anode-1/' + verb && c.opts.method === 'POST').length;
+	const errorBars = (page) => b2Find(page.get('anotify-toast-host'), n => n && n.getAttribute && n.getAttribute('data-error-bar') != null).length;
+
+	const run = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = nodeDict; });
+	await Promise.all([run.get('node-drain').onclick(), run.get('node-drain').onclick()]);
+	await run.settle();
+	assert.equal(posts(run, 'drain'), 1, '同一动作进行中不重复触发（busy 守卫）');
+
+	const racing = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox, A }) => {
+		sandbox.AnotifyI18n = nodeDict;
+		const api = A.api;
+		A.api = async (url, opts) => {
+			const out = await api(url, opts);
+			if (/\/drain$/.test(String(url)) && out && out.status) out.status.draining = false;
+			return out;
+		};
+	});
+	await racing.get('node-drain').onclick(); await racing.settle();
+	assert.equal(racing.get('node-resume').hidden, true, '回执说没在排空：以回执为准，不由乐观值冒充');
+	assert.equal(racing.get('node-drain').hidden, false);
+	assert.equal(drained(racing), 0, '排空徽章同样按回执撤销');
+
+	const failing = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox, A }) => {
+		sandbox.AnotifyI18n = nodeDict;
+		const api = A.api;
+		A.api = async (url, opts) => {
+			if (/\/drain$/.test(String(url))) throw Object.assign(new Error('boom'), { status: 500 });
+			return api(url, opts);
+		};
+	});
+	await failing.get('node-drain').onclick(); await failing.settle();
+	assert.equal(stateOf(failing).dataset.state, 'drain_failed');
+	assert.equal(failing.get('node-drain').hidden, false, '失败回滚：排空入口回来');
+	assert.equal(failing.get('node-resume').hidden, true, '失败回滚：恢复入口收起');
+	assert.equal(drained(failing), 0, '失败不留乐观的排空徽章');
+	assert.equal(b2Find(failing.get('anotify-undo-host'), n => n && n.dataset && n.dataset.undoAction !== undefined).length, 0, '失败不给撤销条');
+
+	const undo = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = nodeDict; });
+	await undo.get('node-drain').onclick(); await undo.settle();
+	const bar = undo.get('anotify-undo-host').children[0];
+	assert.match(b2Text(bar), /已排空「anode-1」/);
+	await b2Find(bar, n => n && n.dataset && n.dataset.undoAction !== undefined)[0].fire('click');
+	await undo.settle();
+	assert.equal(posts(undo, 'undrain'), 1, '撤销排空 = 直调 undrain');
+	assert.equal(posts(undo, 'drain'), 1, '撤销后不再自动排空（乒乓有出口）');
+	assert.equal(stateOf(undo).dataset.state, 'resume_done');
+
+	const srcDict = plain({
+		'sources.v4.disable': '停用',
+		'sources.v4.enable': '启用',
+		'sources.v4.enabled': '已启用',
+		'sources.v4.disabled': '已停用',
+	});
+	const srcRow = (page) => b2Find(page.get('src-list'), n => n && n.dataset && n.dataset.name === 'deploy-hook')[0];
+	const srcToggle = (page) => b2Find(srcRow(page), n => n.tagName === 'BUTTON' && (n.textContent === '停用' || n.textContent === '启用'))[0];
+	const srcBadge = (page) => b2Find(srcRow(page), n => n.textContent === '已启用' || n.textContent === '已停用').map(n => n.textContent)[0];
+	const list = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = srcDict; });
+	assert.equal(srcBadge(list), '已启用');
+	const flipping = srcToggle(list).onclick();
+	assert.equal(srcBadge(list), '已停用', '点下去立刻翻转徽章（不等回执）');
+	await flipping; await list.settle();
+	assert.equal(srcBadge(list), '已停用');
+	const patch = list.calls.filter(c => /\/sources\/deploy-hook$/.test(c.url) && c.opts.method === 'PATCH');
+	assert.equal(patch.length, 1);
+	assert.equal(JSON.parse(patch[0].opts.body).spec.enabled, false, '请求里写的是翻转后的目标值');
+	assert.equal(srcToggle(list).textContent, '启用', '翻转后同一个菜单项变成反向动作');
+	assert.equal(list.Mock.state.sources.find(s => s.name === 'deploy-hook').enabled, false, '回执与本地一致');
+
+	const srcFailing = await b2Page('sources', '?namespace=default', ({ sandbox, A }) => {
+		sandbox.AnotifyI18n = srcDict;
+		const api = A.api;
+		A.api = async (url, opts) => {
+			if (/\/sources\/deploy-hook$/.test(String(url)) && opts && opts.method === 'PATCH') throw Object.assign(new Error('nope'), { status: 500, reason: 'internal' });
+			return api(url, opts);
+		};
+	});
+	await srcToggle(srcFailing).onclick(); await srcFailing.settle();
+	assert.equal(srcBadge(srcFailing), '已启用', '失败回滚：徽章回到原值');
+	assert.equal(b2Text(srcFailing.get('action-error')).trim().length > 0, true, '失败要给出原因');
+
+	const cap = await b2Page('capability', '?namespace=default&name=analyze-pr');
+	const capSwitch = () => b2Find(cap.get('cap-actions'), n => n && n.dataset && (n.dataset.act === 'disable' || n.dataset.act === 'enable'))[0];
+	const capBadge = () => cap.get('cap-enabled-badge').textContent;
+	assert.equal(capSwitch().dataset.act, 'disable');
+	await capSwitch().fire('click');
+	await cap.settle();
+	assert.equal(cap.confirmCalls.length, 1, '停用仍要确认（路由期闸门）');
+	assert.equal(cap.confirmCalls[0].undo, true, '确认框改成「可撤销」，不再说不可撤销');
+	await cap.settle();
+	assert.equal(capBadge(), '已停用');
+	assert.equal(capSwitch().dataset.act, 'enable');
+	const capBar = cap.get('anotify-undo-host').children[0];
+	assert.match(b2Text(capBar), /已停用能力 analyze-pr/);
+	await b2Find(capBar, n => n && n.dataset && n.dataset.undoAction !== undefined)[0].fire('click');
+	await cap.settle();
+	assert.equal(cap.calls.filter(c => /\/capabilities\/analyze-pr\/enable$/.test(c.url) && c.opts.method === 'POST').length, 1, '撤销 = 直调 /enable');
+	assert.equal(capBadge(), '已启用');
+
+	const capFailing = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ A }) => {
+		const api = A.api;
+		A.api = async (url, opts) => {
+			if (/\/disable$/.test(String(url))) throw Object.assign(new Error('nope'), { status: 500 });
+			return api(url, opts);
+		};
+	});
+	await b2Find(capFailing.get('cap-actions'), n => n && n.dataset && n.dataset.act === 'disable')[0].fire('click');
+	await capFailing.settle();
+	assert.equal(capFailing.get('cap-enabled-badge').textContent, '已启用', '失败回滚：徽章与按钮回到启用态');
+	assert.equal(b2Find(capFailing.get('cap-actions'), n => n && n.dataset && n.dataset.act === 'disable').length, 1);
+	assert.equal(errorBars(capFailing) >= 1, true, '失败给持久错误条');
+
+	const adminFailing = await b2Page('admin', '', ({ A }) => {
+		const api = A.api;
+		A.api = async (url, opts) => {
+			if (/\/admin\/users\/[^/]+\/disable$/.test(String(url))) throw Object.assign(new Error('nope'), { status: 500 });
+			return api(url, opts);
+		};
+	});
+	const userRow = (page) => b2Find(page.get('users-tbody'), n => n.tagName === 'TR' && n.getAttribute('data-user-id') === 'usr_mock_b')[0];
+	const victim = b2Find(adminFailing.get('users-tbody'), n => n && n.dataset && n.dataset.action === 'disable')[0];
+	await victim.fire('click'); await adminFailing.settle();
+	assert.match(b2Text(userRow(adminFailing)), /正常/, '失败回滚：状态徽章回到「正常」');
+	assert.ok(b2Find(userRow(adminFailing), n => n.dataset && n.dataset.action === 'disable')[0], '失败后「禁用」入口回来');
 });
 
 

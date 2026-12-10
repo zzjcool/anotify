@@ -291,9 +291,9 @@
     $('reg-install').textContent = 'anode install'; $('reg-serve').textContent = 'anode serve';
     $('reg-result').hidden = true; $('reg-wait-note').hidden = true; $('reg-open-node').hidden = true;
   };
-  async function openWizard() {
+  async function openWizard(prefill = '') {
     clearToken(); createdName = ''; createdNs = '';
-    $('register-panel').hidden = false; message('reg-error', ''); $('reg-name').value = '';
+    $('register-panel').hidden = false; message('reg-error', ''); $('reg-name').value = prefill;
     REG_NS = ['*']; REG_NS_LOADED = false;
     paintEnv(); paintNs(); paintName();
     $('reg-name').focus();
@@ -351,6 +351,7 @@
       renderNodes();
       restore();
       A.toast(t('deleted_toast', { name: name }));
+      openWizard(name);
     } catch (e) { A.toast(errorText(e), 'error'); }
   }
   /* 详情页「重新安装」入口：先二次确认（换令牌 = 踢掉在线节点）再进第 2 步。 */
@@ -497,7 +498,7 @@
       const qs = params.toString();
       try { history.replaceState(history.state, '', location.pathname + (qs ? '?' + qs : '') + (location.hash || '')); }
       catch (e) {}
-      if (deleted) A.toast(t('deleted_toast', { name: deleted }));
+      if (deleted) { A.toast(t('deleted_toast', { name: deleted })); await openWizard(deleted); }
     }
     if (reinstallName) await reinstall(reinstallName);
   }

@@ -867,12 +867,14 @@
     }
 
     /* ================= 用户操作（提权/降权/禁用/启用）================= */
+    const USER_BUSY = new Set();
     async function handleUserAction(btn) {
       const action = btn.dataset.action;
       const id = btn.dataset.id;
       const name = btn.dataset.name;
       const role = action === "promote" || action === "demote";
       if (!role && action !== "enable" && action !== "disable") return;
+      if (USER_BUSY.has(id)) return;
       if (role) {
         const promote = action === "promote";
         const ok = await Anotify.confirmDanger({
@@ -889,7 +891,14 @@
         });
         if (!ok) return;
       }
+      const user = USERS.find((u) => u.id === id);
+      const before = user ? { role: user.role, disabled: user.disabled } : null;
+      USER_BUSY.add(id);
       btn.disabled = true;
+      applyUserChange(
+        id,
+        role ? { role: action === "promote" ? "admin" : "member" } : { disabled: action === "disable" },
+      );
       try {
         if (role) {
           await api(`/v1/admin/users/${encodeURIComponent(id)}/role`, {
@@ -901,10 +910,6 @@
             method: "POST",
           });
         }
-        applyUserChange(
-          id,
-          role ? { role: action === "promote" ? "admin" : "member" } : { disabled: action === "disable" },
-        );
         loadStats();
         if (role) {
           Anotify.toast(t("admin.success", "操作成功"));
@@ -918,8 +923,10 @@
           onUndo: () => flipUser(id, off ? "enable" : "disable", name),
         });
       } catch (e) {
-        btn.disabled = false;
+        if (before) applyUserChange(id, before);
         Anotify.toast(e.status ? e : t("admin.error.network", "网络错误"), "error");
+      } finally {
+        USER_BUSY.delete(id);
       }
     }
 
@@ -934,11 +941,15 @@
     }
 
     async function flipUser(id, action, name) {
+      if (USER_BUSY.has(id)) return;
+      const user = USERS.find((u) => u.id === id);
+      const before = user ? user.disabled : null;
+      USER_BUSY.add(id);
+      applyUserChange(id, { disabled: action === "disable" });
       try {
         await api(`/v1/admin/users/${encodeURIComponent(id)}/${action}`, {
           method: "POST",
         });
-        applyUserChange(id, { disabled: action === "disable" });
         loadStats();
         Anotify.toast(
           t(
@@ -946,11 +957,13 @@
             action === "disable" ? "已禁用「{name}」" : "已启用「{name}」"),
         );
       } catch (e) {
+        if (before !== null) applyUserChange(id, { disabled: before });
         Anotify.toast(
           t("admin.undo.failed", { msg: Anotify.errorFacts(e).copy }, "撤销失败：{msg}"),
           "error",
         );
-        loadUsers();
+      } finally {
+        USER_BUSY.delete(id);
       }
     }
 
