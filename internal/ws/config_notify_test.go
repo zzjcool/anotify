@@ -171,6 +171,9 @@ func TestNudgeGateSkipsSameNodeWhileInFlight(t *testing.T) {
 		t.Fatalf("兜底补推的第一帧应是 config.changed，得到 %T", frame)
 	}
 
+	if !waitFor(t, time.Second, func() bool { return e.hub.cfgNudges.Len() == 0 }) {
+		t.Fatalf("补推 goroutine 没在 1s 内归还闸门：帧到客户端早于 Send 返回后的 Release（#1095）")
+	}
 	if !e.hub.cfgNudges.TryAcquire(e.node.ID, struct{}{}) {
 		t.Fatal("夹具：占住本节点的在飞闸门")
 	}
