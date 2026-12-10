@@ -867,30 +867,39 @@
     }
 
     /* ================= 用户操作（提权/降权/禁用/启用）================= */
+    const USER_BUSY = new Set();
     async function handleUserAction(btn) {
       const action = btn.dataset.action;
       const id = btn.dataset.id;
       const name = btn.dataset.name;
       const role = action === "promote" || action === "demote";
       if (!role && action !== "enable" && action !== "disable") return;
-      if (role) {
-        const promote = action === "promote";
-        const ok = await Anotify.confirmDanger({
-          title: t(
-            promote ? "admin.confirm.promote_title" : "admin.confirm.demote_title",
-            promote ? "提为管理员" : "降为成员",
-          ),
-          body: t(
-            promote ? "admin.confirm.promote_body" : "admin.confirm.demote_body", { name: name },
-            promote
-              ? "确认将 {name} 提升为超级管理员？"
-              : "确认将 {name} 降为普通成员？"),
-          note: t("admin.confirm.role_note", "改完立即生效；可以再改回来。"),
-        });
-        if (!ok) return;
-      }
-      btn.disabled = true;
+      if (USER_BUSY.has(id)) return;
+      USER_BUSY.add(id);
+      let before = null;
       try {
+        if (role) {
+          const promote = action === "promote";
+          const ok = await Anotify.confirmDanger({
+            title: t(
+              promote ? "admin.confirm.promote_title" : "admin.confirm.demote_title",
+              promote ? "提为管理员" : "降为成员",
+            ),
+            body: t(
+              promote ? "admin.confirm.promote_body" : "admin.confirm.demote_body", { name: name },
+              promote
+                ? "确认将 {name} 提升为超级管理员？"
+                : "确认将 {name} 降为普通成员？"),
+            note: t("admin.confirm.role_note", "改完立即生效；可以再改回来。"),
+          });
+          if (!ok) return;
+        }
+        const user = USERS.find((u) => u.id === id);
+        before = user ? { role: user.role, disabled: user.disabled } : null;
+        applyUserChange(
+          id,
+          role ? { role: action === "promote" ? "admin" : "member" } : { disabled: action === "disable" },
+        );
         if (role) {
           await api(`/v1/admin/users/${encodeURIComponent(id)}/role`, {
             method: "PATCH",
@@ -901,10 +910,6 @@
             method: "POST",
           });
         }
-        applyUserChange(
-          id,
-          role ? { role: action === "promote" ? "admin" : "member" } : { disabled: action === "disable" },
-        );
         loadStats();
         if (role) {
           Anotify.toast(t("admin.success", "操作成功"));
@@ -918,8 +923,10 @@
           onUndo: () => flipUser(id, off ? "enable" : "disable", name),
         });
       } catch (e) {
-        btn.disabled = false;
+        if (before) applyUserChange(id, before);
         Anotify.toast(e.status ? e : t("admin.error.network", "网络错误"), "error");
+      } finally {
+        USER_BUSY.delete(id);
       }
     }
 
@@ -934,11 +941,15 @@
     }
 
     async function flipUser(id, action, name) {
+      if (USER_BUSY.has(id)) return;
+      const user = USERS.find((u) => u.id === id);
+      const before = user ? user.disabled : null;
+      USER_BUSY.add(id);
+      applyUserChange(id, { disabled: action === "disable" });
       try {
         await api(`/v1/admin/users/${encodeURIComponent(id)}/${action}`, {
           method: "POST",
         });
-        applyUserChange(id, { disabled: action === "disable" });
         loadStats();
         Anotify.toast(
           t(
@@ -946,11 +957,13 @@
             action === "disable" ? "已禁用「{name}」" : "已启用「{name}」"),
         );
       } catch (e) {
+        if (before !== null) applyUserChange(id, { disabled: before });
         Anotify.toast(
           t("admin.undo.failed", { msg: Anotify.errorFacts(e).copy }, "撤销失败：{msg}"),
           "error",
         );
-        loadUsers();
+      } finally {
+        USER_BUSY.delete(id);
       }
     }
 
@@ -1068,25 +1081,17 @@
     }
 
     /* ================= Tab 切换 =================
-       按钮 .tab + data-tab；面板 .admin-panel 且 id = "tab-" + data-tab。
-       `#tab-users` 等 id 挂在面板上（历史约定），不要挪到按钮上。 */
-    const tabButtons = Array.from(document.querySelectorAll(".tab[data-tab]"));
-
-    function activateTab(name) {
-      tabButtons.forEach((btn) => {
-        const on = btn.dataset.tab === name;
-        btn.classList.toggle("active", on);
-        btn.setAttribute("aria-selected", on ? "true" : "false");
-      });
-      document
-        .querySelectorAll(".admin-panel")
-        .forEach((panel) => panel.classList.add("hidden"));
-      const target = document.getElementById("tab-" + name);
-      if (target) target.classList.remove("hidden");
-    }
-
-    tabButtons.forEach((btn) => {
-      btn.addEventListener("click", () => activateTab(btn.dataset.tab));
+       共享 Anotify.tabs 负责选中态本身（roving tabindex + 方向键 + `#tab=`，见 #1116/#1107）；
+       这里只管面板显隐。`#tab-users` 等 id 挂在面板上（历史约定），不要挪到按钮上。 */
+    Anotify.tabs({
+      root: document.querySelector(".ad-tabs"),
+      onSelect(name) {
+        document
+          .querySelectorAll(".admin-panel")
+          .forEach((panel) => panel.classList.add("hidden"));
+        const target = document.getElementById("tab-" + name);
+        if (target) target.classList.remove("hidden");
+      },
     });
 
     [
@@ -1224,11 +1229,6 @@
   // Cannot set properties of null，e2e 的「零 JS 错误」门禁会红）。
   const has = id => !!document.getElementById(id);
   const msg = (id, text, error = false) => { const box = $(id); if (!box) return; box.textContent = text; box.classList.toggle('is-error', error); };
-  const errorText = e => {
-    if (e.status === 409 && e.reason === 'resource_version_conflict') return nt('stale');
-    const detail = [e.reason, e.message].filter(Boolean).join(' ');
-    return detail ? nt('error') + ': ' + detail : nt('error');
-  };
   const write = (url, body) => A.api(url, { method: 'PUT', body: JSON.stringify(body) });
   const ttlFields = [['result', 'resultTtlSec'], ['event', 'eventTtlSec'], ['task', 'taskTtlSec']];
   const currentTtls = () => JSON.stringify(ttlFields.map(([id]) => $(id + '-ttl').value));
@@ -1280,7 +1280,7 @@
       systemOriginal = currentTtls(); $('system-revisions').textContent = 'resourceVersion=' + value.metadata.resourceVersion;
       $('system-fields').hidden = false; msg('system-state', nt('loaded')); $('system-save').disabled = false;
       await loadSystemYAML();
-    } catch (e) { msg('system-state', errorText(e), true); }
+    } catch (e) { msg('system-state', A.errorLine(e), true); }
   }
   /* ④ 只读 System YAML：与 retention 同一份事实的规范化文档（GET /v1/system/yaml）。
      刻意不提供编辑框：保留期的写入口只有 PUT /v1/system/config（CAS + 危险操作确认）。 */
@@ -1293,7 +1293,7 @@
       if (typeof value?.yaml !== 'string') throw new Error('Invalid ResourceYAML');
       $('system-yaml-text').textContent = value.yaml;
       msg('system-yaml-state', nt('loaded'));
-    } catch (e) { msg('system-yaml-state', errorText(e), true); }
+    } catch (e) { msg('system-yaml-state', A.errorLine(e), true); }
   }
   // 绑定本身先确认元素还在：member 的无权限页会把 #page-main 整块换掉，
   // 而这两个元素可能已经不在了（此时直接读会抛 JS 错误）。
@@ -1308,14 +1308,14 @@
         if (!/^\d+$/.test(raw)) throw new Error(nx('ttl_bad_integer'));
         return [key, Number(raw)];
       }));
-    } catch (e) { msg('system-state', errorText(e), true); return; }
+    } catch (e) { msg('system-state', A.errorLine(e), true); return; }
     if (needsSaveConfirm(retention) && !(await saveConfirmDanger(retention))) return;
     $('system-save').disabled = true;
     try {
       const value = await write('/v1/system/config', { metadata: { resourceVersion: systemConfig.metadata.resourceVersion }, retention });
       systemConfig = value;
       await loadSystem(); msg('system-state', nt('saved'));
-    } catch (e) { msg('system-state', errorText(e), true); } finally { $('system-save').disabled = false; }
+    } catch (e) { msg('system-state', A.errorLine(e), true); } finally { $('system-save').disabled = false; }
   };
   /* 只有管理员能读写系统保留期（GET/PUT /v1/system/config 与 GET /v1/system/yaml
      对其它角色一律 403 forbidden —— 服务端判据，不是前端隐藏）。
@@ -1329,7 +1329,7 @@
         $('system-forbidden').hidden = false;
         $('system-forbidden').textContent = nt('admin_only') + ' · HTTP 403';
       }
-    } catch (e) { msg('system-state', errorText(e), true); }
+    } catch (e) { msg('system-state', A.errorLine(e), true); }
   })();
 })();
 </script>

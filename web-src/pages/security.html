@@ -412,7 +412,6 @@
     background: var(--accent);
     transition: width 1s linear;
   }
-  /* 接入方式 tab：.tabs 组件 + 三等分（.enroll-tab 是 switchEnrollTab 的选择器钩子） */
   .enroll-tabs {
     display: flex;
     width: 100%;
@@ -890,31 +889,38 @@
           </div>
         </div>
 
-        <!-- 接入方式：.tabs/.tab 组件。
-             .enroll-tab 与 data-tab **必须保留** —— switchEnrollTab() 用
-             querySelector('.enroll-tab[data-tab="…"]') 命中并切 .active。 -->
-        <div class="tabs enroll-tabs">
+        <!-- 接入方式：.tabs/.tab 组件 + 共享 Anotify.tabs（键盘面与 `#tab=` 同步都在那里）。 -->
+        <div class="tabs enroll-tabs" role="tablist">
           <button
             type="button"
-            class="enroll-tab tab active"
+            id="enroll-tabbtn-qr"
+            class="tab active"
             data-tab="qr"
-            onclick="switchEnrollTab('qr')"
+            role="tab"
+            aria-selected="true"
+            aria-controls="enroll-tab-qr"
           >
             {{t "passkeyenroll.panel.tab_qr"}}
           </button>
           <button
             type="button"
-            class="enroll-tab tab"
+            id="enroll-tabbtn-url"
+            class="tab"
             data-tab="url"
-            onclick="switchEnrollTab('url')"
+            role="tab"
+            aria-selected="false"
+            aria-controls="enroll-tab-url"
           >
             {{t "passkeyenroll.panel.tab_url"}}
           </button>
           <button
             type="button"
-            class="enroll-tab tab"
+            id="enroll-tabbtn-code"
+            class="tab"
             data-tab="code"
-            onclick="switchEnrollTab('code')"
+            role="tab"
+            aria-selected="false"
+            aria-controls="enroll-tab-code"
           >
             {{t "passkeyenroll.panel.tab_code"}}
           </button>
@@ -923,13 +929,23 @@
         <!-- 接入方式内容：JS 只切 hidden↔flex，三个 pane 的排列由 .enroll-pane 定 -->
         <div class="enroll-panes">
           <!-- QR：容器必须深底（见 .qr-box 的注释，亮色不反转） -->
-          <div id="enroll-tab-qr" class="enroll-pane enroll-pane-center flex">
+          <div
+            id="enroll-tab-qr"
+            class="enroll-pane enroll-pane-center flex"
+            role="tabpanel"
+            aria-labelledby="enroll-tabbtn-qr"
+          >
             <pre id="enroll-qr-ascii" class="qr-box mono select-all"></pre>
             <p class="enroll-hint">{{t "passkeyenroll.panel.qr_hint"}}</p>
           </div>
 
           <!-- URL -->
-          <div id="enroll-tab-url" class="enroll-pane hidden">
+          <div
+            id="enroll-tab-url"
+            class="enroll-pane hidden"
+            role="tabpanel"
+            aria-labelledby="enroll-tabbtn-url"
+          >
             <div class="enroll-url">
               <span id="enroll-url-text" class="mono enroll-url-text"></span>
             </div>
@@ -957,7 +973,12 @@
           </div>
 
           <!-- Code -->
-          <div id="enroll-tab-code" class="enroll-pane enroll-pane-center hidden">
+          <div
+            id="enroll-tab-code"
+            class="enroll-pane enroll-pane-center hidden"
+            role="tabpanel"
+            aria-labelledby="enroll-tabbtn-code"
+          >
             <div id="enroll-shortcode" class="mono enroll-code">XXXXX-XXXXX</div>
             <p class="enroll-hint">{{t "passkeyenroll.panel.code_hint"}}</p>
             <p class="enroll-hint">{{t "cliauth.entry.hint"}}</p>
@@ -2610,24 +2631,21 @@
     return name ? name + " · " + dev : dev;
   }
 
+  const ENROLL_TABS = Anotify.tabs({
+    root: document.querySelector(".enroll-tabs"),
+    hashKey: false,
+    onSelect(tab) {
+      ["qr", "url", "code"].forEach((t) => {
+        const content = document.getElementById("enroll-tab-" + t);
+        if (!content) return;
+        const on = t === tab;
+        content.classList.toggle("hidden", !on);
+        content.classList.toggle("flex", on);
+      });
+    },
+  });
   function switchEnrollTab(tab) {
-    ["qr", "url", "code"].forEach((t) => {
-      const content = document.getElementById("enroll-tab-" + t);
-      const btn = document.querySelector('.enroll-tab[data-tab="' + t + '"]');
-      if (t === tab) {
-        if (content) {
-          content.classList.remove("hidden");
-          content.classList.add("flex");
-        }
-        if (btn) btn.classList.add("active");
-      } else {
-        if (content) {
-          content.classList.add("hidden");
-          content.classList.remove("flex");
-        }
-        if (btn) btn.classList.remove("active");
-      }
-    });
+    if (ENROLL_TABS) ENROLL_TABS.select(tab);
   }
 
   async function loadEnrollQR(sessionId, knockNonce) {

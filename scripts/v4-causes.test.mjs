@@ -431,3 +431,71 @@ test("applyCauses: 第一条命中的 cause 把焦点带走（focus + scrollInto
 	assert.equal(DOC.activeElement, url, "焦点必须落到第一个命中的控件上");
 	assert.equal(url.scrolled, 1, "聚焦同时把它滚进可视区");
 });
+
+test("#1125 表单本地校验：合成一条 cause 走同一条通道（子键精确命中 / 分组选择器 / 首条聚焦）", () => {
+	const A = loadAnotify();
+	const { control: attempts } = mountField(DOC, { id: "cap-max-attempts", label: "最大尝试次数" });
+	const { control: timeout } = mountField(DOC, { id: "cap-timeout", label: "执行超时" });
+	const files = DOC.createElement("div");
+	files.setAttribute("id", "cap-files");
+	const path = DOC.createElement("input");
+	path.className = "input";
+	files.append(path);
+	DOC.body.append(files);
+	const map = {
+		"lifecycle.maxAttempts": "cap-max-attempts",
+		"lifecycle.timeout": "cap-timeout",
+		files: "#cap-files .input",
+	};
+	const local = (field, message) => A.applyCauses(DOC.body, { details: { causes: [{ field, message }] } }, map);
+
+	const res = local("lifecycle.timeout", "执行超时必须是 ≥0 的整数");
+	assert.equal(res.fields.length, 1, "本地校验的 field 键必须命中控件");
+	assert.equal(res.rest.length, 0);
+	assert.equal(timeout.getAttribute("aria-invalid"), "true", "出错的控件拿到 aria-invalid");
+	assert.equal(timeout.classList.contains("is-invalid"), true, "出错的控件拿到红框");
+	assert.equal(attempts.getAttribute("aria-invalid"), null, "同组其它控件不许被顺带标红");
+	assert.equal(DOC.activeElement, timeout, "焦点落到出错的那个控件");
+	const hint = DOC.body.querySelector('[data-cause-for="cap-timeout"]');
+	assert.equal(hint.getAttribute("role"), "alert", "提示必须被读屏播报");
+	assert.equal(hint.textContent, "执行超时必须是 ≥0 的整数");
+
+	const group = local("files", "files 至少要有一个文件");
+	assert.equal(group.fields.length, 1, "分组选择器必须命中动态行里的控件");
+	assert.equal(path.getAttribute("aria-invalid"), "true");
+});
+
+test("#1125 能力两页：每个本地校验 field 键都有控件可标，showFormError 不再只写底栏", () => {
+	for (const page of ["capabilities", "capability"]) {
+		const src = readFileSync(path.join(ROOT, "web-src/pages/" + page + ".html"), "utf8");
+		const at = src.indexOf("const CAUSE_FIELDS = {");
+		assert.ok(at > 0, page + "：CAUSE_FIELDS 不见了（field → 控件表）");
+		const block = src.slice(at, src.indexOf("};", at));
+		const mapped = [...block.matchAll(/^\s*"?([\w.]+)"?:\s*"([^"]+)"/gm)].map((m) => m[1]);
+		const used = [...src.matchAll(/field:\s*"([\w.]+)"/g)].map((m) => m[1]);
+		const covered = (field) => mapped.some((key) => field === key || field.startsWith(key + "."));
+		assert.deepEqual(
+			[...new Set(used)].filter((field) => !covered(field)),
+			[],
+			page + "：这些 field 键没有控件，校验错误只能落在底栏",
+		);
+		const show = src.slice(src.indexOf("function showFormError"));
+		const body = show.slice(0, show.indexOf("\n      }\n"));
+		assert.match(body, /A\.applyCauses\(/, page + "：showFormError 必须走字段标记通道");
+		assert.match(body, /cap-form-msg"\)\.textContent = message/, page + "：底栏状态行照旧常显（向导里跨步可见）");
+	}
+});
+
+test("#1125 keys/login：字段级错误标记（角色 / aria-invalid / 焦点）", () => {
+	const keys = readFileSync(path.join(ROOT, "web-src/pages/keys.html"), "utf8");
+	assert.match(keys, /id="create-error"[^>]*role="alert"/, "#create-error 必须是 role=alert 才被播报");
+	assert.match(keys, /function markName\(bad\)[\s\S]{0,200}?setAttribute\("aria-invalid", "true"\)/, "名称错误必须落到控件上");
+	assert.equal((keys.match(/markName\(true\)/g) || []).length, 2, "空名与超长名两条路径都要置标记");
+	assert.match(keys, /input\[name="key-scope"\]'\);\n\s+if \(firstScope\) firstScope\.focus/, "没选权限范围时焦点要能落回来");
+
+	const login = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
+	assert.match(login, /function markInvalid\(input, bad\)/, "登录页要有统一的字段标记 helper");
+	assert.match(login, /markInvalid\(pwdUserInput, !username\)/, "空用户名要标在用户名控件上");
+	assert.match(login, /markInvalid\(pwdPassInput, ![^\n]+\.trim\(\)\)/, "空密码要标在密码控件上");
+	assert.match(login, /markInvalid\(pwdUserInput, false\)/, "重新输入要收掉上一轮的标记");
+});

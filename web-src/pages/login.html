@@ -1036,20 +1036,20 @@
         const { b64urlToBuf, bufToB64url, t, copyText } = window.Anotify;
 
         /* ---------- Tab 切换：注册 tab 上「欢迎回到」与「用恢复码登录」都是噪音（#592）---------- */
-        const tabLogin = document.getElementById("tab-login");
-        const tabSignup = document.getElementById("tab-signup");
         const loginPanel = document.getElementById("login-panel");
         const signupPanel = document.getElementById("signup-panel");
+        const statusBox = document.getElementById("status-box");
         const TAB_PARTS = {
           login: ["auth-title-login", "auth-sub-login", "auth-lede-login", "recovery-block"],
           signup: ["auth-title-signup", "auth-sub-signup", "auth-lede-signup"],
         };
-        function switchTab(tab) {
+        const TABS = window.Anotify.tabs({
+          root: document.querySelector(".auth-tabs"),
+          name: (btn) => btn.id.replace(/^tab-/, ""),
+          onSelect: applyTab,
+        });
+        function applyTab(tab) {
           const isLogin = tab === "login";
-          tabLogin.classList.toggle("active", isLogin);
-          tabSignup.classList.toggle("active", !isLogin);
-          tabLogin.setAttribute("aria-selected", isLogin ? "true" : "false");
-          tabSignup.setAttribute("aria-selected", isLogin ? "false" : "true");
           loginPanel.classList.toggle("hidden", !isLogin);
           signupPanel.classList.toggle("hidden", isLogin);
           for (const key of ["login", "signup"]) {
@@ -1065,11 +1065,11 @@
           // 状态条是两个 tab 共用的。切走时清掉，避免注册错误留在登录页。
           hideStatus();
         }
-        tabLogin.addEventListener("click", () => switchTab("login"));
-        tabSignup.addEventListener("click", () => switchTab("signup"));
+        function switchTab(tab) {
+          if (!TABS || !TABS.select(tab)) applyTab(tab);
+        }
 
         /* ---------- 状态提示 ---------- */
-        const statusBox = document.getElementById("status-box");
         function showStatus(msg, kind) {
           statusBox.classList.remove("hidden");
           // 只用 tokens：亮/暗两套主题下语义色都跟着变（写死 hex 会在亮色下失真）。
@@ -1113,6 +1113,12 @@
           }
           return "";
         }
+        function markInvalid(input, bad) {
+          if (!input) return;
+          input.classList.toggle("is-invalid", bad);
+          if (bad) input.setAttribute("aria-invalid", "true");
+          else input.removeAttribute("aria-invalid");
+        }
         function refreshUsername(force) {
           const input = document.getElementById("new-username");
           const errEl = document.getElementById("username-error");
@@ -1120,16 +1126,13 @@
           const value = input.value.trim();
           const problem = usernameProblem(input.value);
           const show = !!problem && (value.length > 0 || !!force);
+          markInvalid(input, show);
           if (show) {
             errEl.textContent = problem;
             errEl.classList.remove("hidden");
-            input.classList.add("is-invalid");
-            input.setAttribute("aria-invalid", "true");
           } else {
             errEl.textContent = "";
             errEl.classList.add("hidden");
-            input.classList.remove("is-invalid");
-            input.removeAttribute("aria-invalid");
           }
           // force 是提交时：即使请求锁还在，也要把非法用户名的按钮关掉。
           if (!signupBusy || force) {
@@ -1434,6 +1437,7 @@
           // **一定**带着 next —— 把它当回访依据等于让这个功能永不生效。
           // 真正能区分“这个浏览器曾经登录过”的只有本机标记。
           if (!firstVisit()) return;
+          if (TABS && TABS.fromHash()) return; // 深链已指定页签：首跑默认值不得把它覆盖成另一种读法
           switchTab("signup");
           const hint = document.getElementById("first-run-hint");
           if (hint) hint.classList.remove("hidden");
@@ -1572,6 +1576,12 @@
         const pwdPassInput = document.getElementById("password-password");
         const pwdLoginBtn = document.getElementById("password-login-btn");
         let pwdBusy = false;
+        function clearPwdMarks() {
+          markInvalid(pwdUserInput, false);
+          markInvalid(pwdPassInput, false);
+        }
+        pwdUserInput.addEventListener("input", clearPwdMarks);
+        pwdPassInput.addEventListener("input", clearPwdMarks);
 
         // 展开/收起：#password-panel 的 hidden、aria-expanded、按钮文案三者同步。
         // 展开后把焦点送进用户名；收起后交回 Passkey 按钮（键盘用户不丢焦点）。
@@ -1598,6 +1608,9 @@
           // trim 仅用于判断「有没有填」——否则带尾空白的密码永远登不上。
           const password = pwdPassInput.value;
           if (!username || !password.trim()) {
+            markInvalid(pwdUserInput, !username);
+            markInvalid(pwdPassInput, !password.trim());
+            (username ? pwdPassInput : pwdUserInput).focus();
             showStatus(
               t("login.password.err_empty", "请填写用户名和密码。"),
               "warn",

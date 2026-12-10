@@ -506,7 +506,9 @@ function error(box, err, action){
     box.replaceChildren(A.causeReport(err,res,{action}));
     return;
   }
-  box.replaceChildren(el("p","source-error",[err.reason,err.message].filter(Boolean).join(": ")));
+  const facts=A.errorFacts(err), p=el("p","source-error",A.errorLine(err));
+  if(facts.copy)p.title=facts.copy;
+  box.replaceChildren(p);
 }
 
 function preview(box,res,note){
@@ -604,7 +606,7 @@ async function openEditor(src){
   }));
   $("reload-draft").classList.add("hidden");
   $("hook-read").replaceChildren();
-  if(cfg.hookUrl)$("hook-read").append(el("code","source-wrap",cfg.hookUrl),el("p","source-status","secretSet: "+String(cfg.secretSet)));
+  if(cfg.hookUrl)$("hook-read").append(el("code","source-wrap",cfg.hookUrl),el("p","source-status",cfg.secretSet?A.t("source_detail.secret_set_yes","HMAC 签名已设置（只写不读）"):A.t("source_detail.secret_set_no","没有 HMAC 签名")));
   syncKind();
   syncKept();
   syncEditorLocks();
@@ -1207,10 +1209,10 @@ function watchPing(name,watermark){
       const causes=err.details&&Array.isArray(err.details.causes)?err.details.causes:[];
       if(err.field)flagField(err.field,err.message);
       else if(causes.length)A.toast(A.causeTitle("save",causes.length),"error");
-      else A.toast([err.reason,err.message].filter(Boolean).join(": ")||t("save_failed"),"error");
+      else A.toast(A.errorLine(err),"error");
       if(err.field==="targets")A.toast(err.message,"error");
       if(A.isConflict(err)||err.reason==="resource_version_required"){
-        $("form-result").append(el("p","field-hint",t("draft_preserved")));
+        if(!A.isConflict(err))$("form-result").append(el("p","field-hint",t("draft_preserved")));
         $("reload-draft").classList.remove("hidden");
       }
     }finally{
@@ -1250,7 +1252,7 @@ function watchPing(name,watermark){
       else error($("form-result"),err,"preview");
       const causes=err.details&&Array.isArray(err.details.causes)?err.details.causes:[];
       if(causes.length)A.toast(A.causeTitle("preview",causes.length),"error");
-      else A.toast([err.reason,err.message].filter(Boolean).join(": ")||t("save_failed"),"error");
+      else A.toast(A.errorLine(err),"error");
     }finally{
       btn.disabled=false;
       syncEditorLocks();

@@ -103,7 +103,9 @@ common:
     orphans: Blocked tasks
     events: Event Stream
     capabilities: Capabilities
+    capabilities_hint: scripts to run
     playbooks: "Playbooks"
+    playbooks_hint: bundled steps
     nodes: Nodes
     namespaces: Namespaces
     keys: API Keys
@@ -119,6 +121,7 @@ common:
     admin_section: Admin
     admin: Admin Console
     sources: Sources
+    sources_hint: where events arrive
   lang:
     label: Language
     switcher_label: Switch language
@@ -1898,16 +1901,14 @@ nodes:
     retention_hint: "Seconds; 0 means keep forever."
     admin_only: "Only administrators may read or edit system retention."
     drain: "Drain Node"
-    drain_title: "Drain {name}?"
-    drain_confirm: "It finishes the tasks it is running and stops taking new ones. You can resume any time."
     drain_done: "Drained {name}: it no longer takes new tasks."
     drain_done_busy: "Drained {name}: it stops taking new tasks after the {n} running tasks finish."
     drain_failed: "Draining did not complete: {error}"
+    drain_undo: "Drained “{name}”. Undo resumes it immediately."
     resume: "Resume"
-    resume_title: "Resume {name}?"
-    resume_confirm: "It starts taking new tasks again right away."
     resume_done: "Resumed: {name} takes new tasks again."
     resume_failed: "Could not resume: {error}"
+    resume_undo: "Resumed “{name}”. Undo drains it again."
     not_draining: "This node is no longer draining."
     drained_by: "by {actor}"
     drained_at: "drained {time}"
@@ -1945,10 +1946,10 @@ nodes:
     rotate_failed: "Rotation did not complete: {error}"
     delete: "Delete node"
     delete_title: "Delete node {name}?"
-    delete_confirm: "Its token stops working and the connection is dropped immediately. Deployments and slots are deleted with it; uninstall anode on the machine yourself: sh install-anode.sh --uninstall."
+    delete_confirm: "Its token stops working and the connection is dropped immediately. Deployments and slots are deleted with it; uninstall anode on the machine yourself: sh install-anode.sh --uninstall. To restore it you must register it again and reinstall with a new token."
     delete_type_prompt: "Type the node name {name} to confirm"
     delete_failed: "Deletion did not complete: {error}"
-    deleted_toast: "Deleted node {name}"
+    deleted_toast: "Deleted node {name}. To restore it, register it again (this issues a new token)."
     not_found: "Node not found; return to the node list."
     load_failed: 'Couldn''t load this node. Retry, or go back to the node list.'
     back: "Back to Nodes"

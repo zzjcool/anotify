@@ -124,6 +124,23 @@ body {
 	height: 18px;
 	flex: none;
 }
+/* #1118：字号与分隔间距用 em（折叠态父级 font-size:0 会一并收掉）；侧栏 264px 与抽屉同宽，放不下就折行。 */
+.side-link-hint {
+	flex: 0 1 auto;
+	min-width: 0;
+	font-size: 0.85em;
+	font-weight: 400;
+	color: var(--faint);
+	white-space: normal;
+	overflow-wrap: break-word;
+}
+.side-link-hint::before {
+	content: "·";
+	margin-inline-end: 0.36em;
+}
+.side-link:hover .side-link-hint {
+	color: var(--muted);
+}
 .side-link:hover {
 	color: var(--text);
 	background: var(--surface-2);
@@ -2116,7 +2133,7 @@ html.flograph-fullscreen-open body {
 
 /* ---------- 外壳：侧栏变量 ----------
  * 侧栏宽度只由外壳上的 --shell-sidebar-w 决定：折叠 = 改这一个变量，
- * 不重建 DOM、不删文字节点（e2e 取 a.side-link 的最后一个文本子节点）。 */
+ * 不重建 DOM、不删文字节点（导航名与折叠提示从这些节点取）。 */
 #app-shell {
 	--shell-sidebar-w: var(--sidebar-w);
 }
@@ -2395,7 +2412,6 @@ a.side-link svg {
 	width: 14px;
 	height: 14px;
 }
-/* 文字用 font-size:0 隐起来，文本节点仍在（e2e 依赖） */
 #app-shell[data-collapsed="true"] a.side-link {
 	justify-content: center;
 	gap: 0;
@@ -3702,6 +3718,41 @@ button.cause-report-item:focus-visible .cause-report-field {
 .modal-body::-webkit-scrollbar-thumb:hover {
 	background: color-mix(in srgb, var(--text) 32%, transparent);
 }
+.cap-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-bottom: 12px;
+}
+.cap-step {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-height: 26px;
+	padding: 0 9px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-full);
+	color: var(--faint);
+	font-size: 11px;
+	line-height: 1;
+	white-space: nowrap;
+}
+.cap-step b {
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+.cap-step-current {
+	border-color: var(--accent-strong);
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+}
+.cap-step-done {
+	border-color: var(--line-strong);
+	color: var(--muted);
+}
+.cap-step-body {
+	min-width: 0;
+}
 .modal-foot {
 	display: flex;
 	flex-wrap: wrap;
@@ -4440,7 +4491,7 @@ html.theme-switching *::after {
 	#app-shell[data-collapsed="true"] a.side-link {
 		justify-content: flex-start;
 		gap: 0.7rem;
-		font-size: 0.875rem;
+		font-size: 13px;
 		padding-left: 0.8rem;
 		padding-right: 0.8rem;
 	}

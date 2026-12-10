@@ -581,7 +581,7 @@
             </label>
           </div>
           <p class="field-hint">{{t "keys.create.scope_hint"}}</p>
-          <p id="create-error" class="field-error hidden"></p>
+          <p id="create-error" class="field-error hidden" role="alert"></p>
         </div>
       </div>
 
@@ -943,6 +943,7 @@
         const errEl = $("create-error");
         errEl.textContent = "";
         errEl.classList.add("hidden");
+        markName(false);
         $("new-key-name").value = "";
         $("new-key-value").textContent = "";
         document
@@ -1010,6 +1011,14 @@
         ).map((c) => c.value);
       }
 
+      function markName(bad) {
+        const nameEl = $("new-key-name");
+        if (!nameEl) return;
+        nameEl.classList.toggle("is-invalid", bad);
+        if (bad) nameEl.setAttribute("aria-invalid", "true");
+        else nameEl.removeAttribute("aria-invalid");
+      }
+
       async function generateKey() {
         const btn = $("create-submit");
         // #616：disabled 必须在第一个 await 之前置上（双击的第二下就不再派发 click）；
@@ -1025,6 +1034,7 @@
             "给这个 Key 起个名字，方便以后吊销它",
           );
           errEl.classList.remove("hidden");
+          markName(true);
           if (nameEl) nameEl.focus({ preventScroll: true });
           return;
         }
@@ -1035,14 +1045,18 @@
             "keys.error.name_too_long", { n: String(nameLen) },
             "名字最多 64 个字符（当前 {n} 个）");
           errEl.classList.remove("hidden");
+          markName(true);
           if (nameEl) nameEl.focus({ preventScroll: true });
           return;
         }
         if (scopes.length === 0) {
           errEl.textContent = t("keys.error.no_scope", "请至少选择一个权限范围");
           errEl.classList.remove("hidden");
+          const firstScope = document.querySelector('input[name="key-scope"]');
+          if (firstScope) firstScope.focus({ preventScroll: true });
           return;
         }
+        markName(false);
         errEl.classList.add("hidden");
 
         const idleLabel = btn ? btn.textContent : "";
@@ -1123,6 +1137,7 @@
       bind("new-key-name", "input", () => {
         const errEl = $("create-error");
         if (errEl) errEl.classList.add("hidden");
+        markName(false);
       });
 
       // ==================== 页面组装 ====================

@@ -104,7 +104,9 @@ common:
     orphans: 阻塞任务
     events: 事件流
     capabilities: 能力
+    capabilities_hint: 要跑的脚本
     playbooks: "预案"
+    playbooks_hint: 整套打包
     nodes: 节点
     namespaces: 命名空间
     keys: API Keys
@@ -120,6 +122,7 @@ common:
     admin_section: 管理
     admin: 管理后台
     sources: 源
+    sources_hint: 事件入口
   lang:
     label: 语言
     switcher_label: 切换语言
@@ -1899,16 +1902,14 @@ nodes:
     retention_hint: "单位为秒；0 表示永久保留。"
     admin_only: "仅管理员可读取或编辑系统保留配置。"
     drain: "排空节点"
-    drain_title: "排空 {name}？"
-    drain_confirm: "它会跑完手上的任务，之后不再接新任务。随时可以点「恢复接单」。"
     drain_done: "已排空 {name}：现在不再接新任务。"
     drain_done_busy: "已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。"
     drain_failed: "排空没有完成：{error}"
+    drain_undo: "已排空「{name}」。撤销 = 立刻恢复接单。"
     resume: "恢复接单"
-    resume_title: "恢复接单 {name}？"
-    resume_confirm: "它会立刻重新接新任务。"
     resume_done: "已恢复接单：{name} 重新开始接新任务。"
     resume_failed: "没能恢复接单：{error}"
+    resume_undo: "已恢复接单「{name}」。撤销 = 重新排空。"
     not_draining: "这台节点已经不在排空中了。"
     drained_by: "操作人 {actor}"
     drained_at: "排空于 {time}"
@@ -1946,10 +1947,10 @@ nodes:
     rotate_failed: "轮换没有完成：{error}"
     delete: "删除节点"
     delete_title: "删除节点 {name}？"
-    delete_confirm: "它的令牌会立即失效、连接会被断开。部署记录和槽位一起删除；这台节点上的 anode 需要你自己卸载：sh install-anode.sh --uninstall。"
+    delete_confirm: "它的令牌会立即失效、连接会被断开。部署记录和槽位一起删除；这台节点上的 anode 需要你自己卸载：sh install-anode.sh --uninstall。要恢复只能重新登记并换新令牌重装。"
     delete_type_prompt: "输入节点名 {name} 确认"
     delete_failed: "删除没有完成：{error}"
-    deleted_toast: "已删除节点 {name}"
+    deleted_toast: "已删除节点 {name}。要恢复就重新登记（会换新令牌）。"
     not_found: "节点不存在；返回节点列表。"
     load_failed: '没读出这台节点。可以重试，或返回节点列表。'
     back: "返回节点列表"

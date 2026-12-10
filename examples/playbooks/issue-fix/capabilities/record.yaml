@@ -123,7 +123,7 @@ spec:
           set +e
           log_cap=$((4 * 1024 * 1024))
           full_log="${TMPDIR:-/tmp}/anotify-record-agent-$$.$issue.log"
-          ( cd "$wt" && $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$full_log" > /dev/null
+          cd "$wt" && { $agent $agent_args "$prompt" > "$full_log" 2>&1; echo $? > "$exit_file"; }
           set -e
           agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
           echo "解冲突 agent exit=$agent_code（现场见 artifacts/agent.log）"
@@ -239,10 +239,16 @@ spec:
           *)        line="流程结束：$outcome" ;;
         esac
 
-        if [ "$outcome" = "approved" ] && [ -n "$pr" ]; then
+        if [ -n "$pr" ] && { [ "$outcome" = "approved" ] \
+          || { [ "$outcome" = "stuck" ] && printf '%s' "$findings" | grep -q '合并冲突'; }; }; then
           if ! sync_pr_branch; then
             record_broken=1
-            line="修复完成，review 通过：$pr；分支没能同步到 $base_branch（$(printf '%s' "$sync_fail" | tr '\n' ' ')），没有开启自动合并，需要人接手"
+            case "$outcome" in
+              approved) line="修复完成，review 通过：$pr；分支没能同步到 $base_branch（$(printf '%s' "$sync_fail" | tr '\n' ' ')），没有开启自动合并，需要人接手" ;;
+              *)        line="执行体没能完成：$findings；分支也没能同步到 $base_branch（$(printf '%s' "$sync_fail" | tr '\n' ' ')），需要人接手" ;;
+            esac
+          elif [ "$outcome" = "stuck" ]; then
+            line="执行体没能完成：$findings；分支已同步到 $base_branch（原冲突已解开），但本轮没有新提交，需要人接手"
           fi
         fi
 
