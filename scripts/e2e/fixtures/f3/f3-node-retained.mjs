@@ -1,6 +1,6 @@
 // Attributed F2c2 actual node/config/retained actions. Explicit mock alone permits fixture identity/failure knobs.
 import assert from 'node:assert/strict';
-import { acceptDialog, acceptOpenDialog, dismissDialog } from './f3-dialogs.mjs';
+import { acceptDialog, acceptOpenDialog, clickUndo, dismissDialog, waitUndoBar } from './f3-dialogs.mjs';
 import { expandDetails } from '../../lib/harness.mjs';
 import { poll } from '../../lib/v4.mjs';
 import { wsConnect } from '../../lib/wsclient.mjs';
@@ -456,15 +456,25 @@ export async function nodeRetained(d,mode){
     await acceptDialog(page, () => page.locator('#node-upgrade').click()); await actionStateIs('upgrade_failed'); await shot('actual-checksum-upgrade-failure');
     }
     const before = JSON.stringify((await req(nodePath)).body.status.instances);
-    await dismissDialog(page, () => page.locator('#node-drain').click());
-    assert.ok(!(await calls()).some(c => c.url.endsWith('/drain')));
-    await acceptDialog(page, () => page.locator('#node-drain').click()); await actionStateIs('drain_done', 'drain_done_busy');
+    const nodePosts = async (verb) => (await calls()).filter(c => c.method === 'POST' && c.url === nodePath + '/' + verb).length;
+    const drainsBefore = await nodePosts('drain'), undrainsBefore = await nodePosts('undrain');
+    await page.locator('#node-drain').click();
+    await actionStateIs('drain_done', 'drain_done_busy');
+    assert.equal(await nodePosts('drain'), drainsBefore + 1, '#1112 排空免确认：点一下就直接 POST …/drain');
+    const drainUndo = await waitUndoBar(page);
+    assert.match(drainUndo, /anode-1/, '撤销条要说清排空了谁：' + drainUndo);
+    assert.equal(await page.locator('#node-resume').isVisible(), true, '排空后切到「恢复接单」');
+    await clickUndo(page);
+    await actionStateIs('resume_done');
+    assert.equal(await nodePosts('undrain'), undrainsBefore + 1, '撤销排空 = 直调对侧 POST …/undrain');
+    assert.equal(await nodePosts('drain'), drainsBefore + 1, '撤销不重发 drain');
+    assert.equal(await page.locator('#node-drain').isVisible(), true, '撤销后回到「排空」入口');
     assert.equal(JSON.stringify((await req(nodePath)).body.status.instances), before); await noLeaks(); await shot('real-upgrade-failure-and-physical-occupancy');
     if(d.mock){
     await page.evaluate(() => { delete MockApi.state.nodes[0].facts.instances; }); await page.locator('#node-refresh').click();
     await page.waitForFunction(() => document.getElementById('node-slots').textContent.includes('Unknown') && !document.querySelector('#node-slots [data-occupancy]'));
     }
-    await shot('missing-instances-unknown'); check('A3 slot0 presence; missing busy/instances are unknown, explicit false idle, terminal Task and pending reservation still occupied; real unavailable/checksum failure, confirmed drain does not reap');
+    await shot('missing-instances-unknown'); check('A3 slot0 presence; missing busy/instances are unknown, explicit false idle, terminal Task and pending reservation still occupied; real unavailable/checksum failure, drain without confirm does not reap and undo undrains');
   }
   if (mode === 'retained') {
     if (!d.mock) {
