@@ -1005,6 +1005,7 @@ test("#1117 raw 的 read 在超时窗口内把正文交给页面：{ res, status
 	});
 	const out = await run.A.api("/v1/x", { raw: true, read: (r) => r.text() });
 	assert.equal(out.status, 409);
+	assert.equal("read" in run.calls[0].init, false, "read 是 A.api 的选项，不得漏进 fetch init");
 	assert.equal(out.body, '{"reason":"no_snapshot"}', "正文随结果一起回来，页面不再自己 await 一次无上限的 res.text()");
 	const err = await run.A.errorFrom(out.res, out.body);
 	assert.equal(err.status, 409);
