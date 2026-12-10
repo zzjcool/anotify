@@ -52,12 +52,17 @@ func lockGrant(t *testing.T, db *DB, taskID, nodeID, assignmentID string) error 
 
 func lockGrantProposed(t *testing.T, db *DB, taskID, nodeID, assignmentID string, proposed int) error {
 	t.Helper()
+	return lockGrantProposedAt(t, db, taskID, nodeID, assignmentID, proposed, Now())
+}
+
+func lockGrantProposedAt(t *testing.T, db *DB, taskID, nodeID, assignmentID string, proposed int, now int64) error {
+	t.Helper()
 	ctx := context.Background()
-	if err := db.AssignTask(ctx, taskID, nodeID, assignmentID, proposed); err != nil {
+	if err := db.AssignTaskAt(ctx, taskID, nodeID, assignmentID, proposed, now); err != nil {
 		t.Fatalf("assign task %s: %v", taskID, err)
 	}
 	_, _, _, _, _, err := db.GrantLeaseAuthorized(ctx, v4Auth(t, db, nodeID),
-		taskID, assignmentID, proposed, v4FreeSlot(t, db, nodeID), Now())
+		taskID, assignmentID, proposed, v4FreeSlot(t, db, nodeID), now)
 	return err
 }
 
@@ -81,7 +86,8 @@ func TestGrantRefusesConflictingResourceLock(t *testing.T) {
 	lockMustGrant(t, db, running.ID, node.ID, "asg_808_implement")
 
 	blocked := lockTask(t, db, nsID, review, "tr_808_review")
-	err := lockGrant(t, db, blocked.ID, node.ID, "asg_808_review")
+	grantNow := Now()
+	err := lockGrantProposedAt(t, db, blocked.ID, node.ID, "asg_808_review", 1, grantNow)
 	if !errors.Is(err, ErrSlotUnavailable) || !errors.Is(err, ErrResourceLockBusy) {
 		t.Fatalf("同名写锁必须按 ErrSlotUnavailable + ErrResourceLockBusy 拒绝授权，实际 %v", err)
 	}
@@ -89,8 +95,13 @@ func TestGrantRefusesConflictingResourceLock(t *testing.T) {
 	if got.WaitingReason != WaitingForSlot || got.Attempt != 0 {
 		t.Fatalf("被锁挡回的任务必须回 waiting_for_slot 且不消耗 attempt：%+v", got)
 	}
-	if got.NextAttemptAt == nil || *got.NextAttemptAt < Now()+LockUnavailableBackoffSec {
-		t.Fatalf("锁冲突必须走锁那一档退避（%ds），实际 nextAttemptAt=%v", LockUnavailableBackoffSec, got.NextAttemptAt)
+	if got.NextAttemptAt == nil {
+		t.Fatalf("锁冲突必须写退避时刻（grantNow+%ds），实际 nextAttemptAt=nil, grantNow=%d",
+			LockUnavailableBackoffSec, grantNow)
+	}
+	if backoff := *got.NextAttemptAt - grantNow; backoff != LockUnavailableBackoffSec {
+		t.Fatalf("锁冲突必须走锁那一档退避（%ds），实际 %ds（nextAttemptAt=%d, grantNow=%d）",
+			LockUnavailableBackoffSec, backoff, *got.NextAttemptAt, grantNow)
 	}
 }
 
