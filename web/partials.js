@@ -3248,6 +3248,16 @@
 		return raw.startsWith("spec.") ? raw.slice(5) : raw;
 	}
 
+	function fieldStep(map, field) {
+		const key = causeFieldKey(field);
+		let hit = "";
+		for (const name of Object.keys(map || {})) {
+			const nested = key === name || key.startsWith(name + ".") || key.startsWith(name + "[");
+			if (nested && name.length > hit.length) hit = name;
+		}
+		return (hit && Number(map[hit])) || 0;
+	}
+
 	function causeMapKey(map, path) {
 		let hit = "";
 		for (const key of Object.keys(map || {})) {
@@ -3424,7 +3434,7 @@
 			row.append(el("span", { text: message }));
 			if (hit) {
 				row.setAttribute("data-cause-jump", hit.control.id || "");
-				row.addEventListener("click", () => jump(hit.control));
+				row.addEventListener("click", () => jump(hit.control, hit.cause.field));
 			}
 			li.append(row);
 			list.append(li);
@@ -5506,6 +5516,53 @@
 		);
 	}
 
+	function stepper(root, opts) {
+		const o = opts && typeof opts === "object" ? opts : {};
+		const host = root && typeof root.querySelectorAll === "function" ? root : document;
+		const state = {
+			on: o.on !== false,
+			max: Math.max(1, Number(o.max) || 3),
+			step: 1,
+		};
+		const collect = (selector) => [...(host.querySelectorAll(selector) || [])];
+		const setHidden = (node, hidden) => {
+			if (node && node.classList) node.classList.toggle("hidden", !!hidden);
+		};
+		state.paint = () => {
+			setHidden(o.steps, !state.on);
+			for (const chip of collect("[data-step-chip]")) {
+				const n = Number(chip.getAttribute("data-step-chip"));
+				const current = state.on && n === state.step;
+				chip.classList.toggle("cap-step-current", current);
+				chip.classList.toggle("cap-step-done", state.on && n < state.step);
+				if (current) chip.setAttribute("aria-current", "step");
+				else chip.removeAttribute("aria-current");
+			}
+			for (const body of collect("[data-cap-step]")) {
+				const n = Number(body.getAttribute("data-cap-step"));
+				setHidden(body, state.on && n !== state.step);
+			}
+			setHidden(o.back, !state.on || state.step <= 1);
+			setHidden(o.next, !state.on || state.step >= state.max);
+			if (typeof o.onPaint === "function") o.onPaint(state);
+			return state;
+		};
+		state.go = (n) => {
+			if (!state.on) return state;
+			state.step = Math.min(state.max, Math.max(1, Number(n) || 1));
+			state.paint();
+			const body = host.querySelector ? host.querySelector(".modal-body") : null;
+			if (body) body.scrollTop = 0;
+			const at = '[data-cap-step="' + state.step + '"] ';
+			const first = host.querySelector
+				? host.querySelector(at + 'input:not([type="checkbox"]):not([readonly]), ' + at + "select, " + at + "textarea")
+				: null;
+			if (first && typeof first.focus === "function") first.focus();
+			return state;
+		};
+		return state;
+	}
+
 	/* ---------- 危险操作统一弹层（#378 / C7） ----------
 	 * 原生 confirm() 的问题不是丑，是**没有后果**：系统对话框只有一句问句和一个“确定”，
 	 * 用户看不出这个动作能不能撤、影响谁。这里集中成一种弹层：
@@ -7219,6 +7276,7 @@
 		openModal,
 		closeModal,
 		topOpenModal,
+		stepper,
 		focusAfterRender,
 		theme: themeApi,
 		api,
@@ -7227,6 +7285,7 @@
 		clearCopyFallback,
 		applyCauses,
 		clearCauses,
+		fieldStep,
 		causeReport,
 		causeTitle,
 		focusCause,

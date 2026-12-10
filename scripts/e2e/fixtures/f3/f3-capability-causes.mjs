@@ -129,6 +129,8 @@ export async function capabilitySaveCauses(d) {
 	await page.locator('#cap-actions [data-act="edit"]').waitFor({ state: 'visible', timeout: 20000 });
 	await page.click('#cap-actions [data-act="edit"]');
 	await page.locator('#cap-modal:not(.hidden)').waitFor({ state: 'visible', timeout: 20000 });
+	await page.click('#cap-step-next');
+	await stepChip(page, 2);
 	await page.fill('#cap-params', JSON.stringify(BAD_PARAMS, null, 2));
 
 	const editorRespP = page.waitForResponse(
