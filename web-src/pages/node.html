@@ -464,11 +464,6 @@
     for (const value of values) host.append(make('span', 'badge badge-neutral', String(value)));
   }
   const UPGRADE_PHASES = ['downloaded', 'verified', 'drained', 'replaced', 'restarting', 'reconnected'];
-  function upgradeTime(at) {
-    if (!at) return '';
-    const d = new Date(at);
-    return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString();
-  }
   function renderUpgrade() {
     const card = $('node-upgrade-card'), up = n.upgrade;
     card.hidden = !up;
@@ -487,7 +482,7 @@
       row.append(make('span', 'nd-upg-mark', done ? '✓' : (failed && i === currentIndex ? '!' : String(i + 1))));
       row.append(make('span', null, t('upgrade_phase_' + phase)));
       const at = reached.get(phase) || (failed && i === currentIndex ? up.updatedAt : null);
-      if (at) row.append(make('span', 'nd-upg-at', upgradeTime(at)));
+      if (at) row.append(A.fmt.time(at, { mode: 'absolute', class: 'nd-upg-at' }));
       host.append(row);
     });
     const summary = $('node-upgrade-summary');

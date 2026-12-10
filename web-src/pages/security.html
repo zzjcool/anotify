@@ -2732,15 +2732,17 @@
   }
 
   function renderEnrollRequester(data) {
-    const el = document.getElementById("enroll-requester");
-    if (!el) return;
+    const host = document.getElementById("enroll-requester");
+    if (!host) return;
     const parts = [];
     if (data.requesterIp) parts.push(data.requesterIp);
     if (data.requesterUserAgent) parts.push(data.requesterUserAgent);
-    if (data.createdAt) {
-      parts.push(new Date(data.createdAt * 1000).toLocaleTimeString());
-    }
-    el.textContent = parts.length ? parts.join(" · ") : "—";
+    parts.push(fmt.time(data.createdAt, { mode: "absolute" }));
+    host.replaceChildren();
+    parts.forEach((part, i) => {
+      if (i) host.append(" · ");
+      host.append(part);
+    });
   }
 
   function handleEnrollWatch(data) {
