@@ -747,7 +747,7 @@
     function rememberFile() { if (draft && filePath) draft[filePath] = $("pb-file-content").value; }
     function draftSnapshot() {
       const files = Object.assign({}, draft, filePath ? { [filePath]: $("pb-file-content").value } : null);
-      return JSON.stringify(Object.entries(files).sort());
+      return JSON.stringify(Object.keys(files).sort().map(key => [key, files[key]]));
     }
     const draftDirty = () => draftBaseline !== null && draftSnapshot() !== draftBaseline;
     const markDraftClean = () => { draftBaseline = draft ? draftSnapshot() : null; };

@@ -270,6 +270,12 @@ function makeSandbox(opts = {}) {
 				Object.assign(this, init || {});
 			}
 		},
+		Option: class {
+			constructor(text, value) {
+				this.text = String(text);
+				this.value = String(value);
+			}
+		},
 	};
 
 	return { sandbox, store, calls, location, hrefWrites: () => hrefWrites };
@@ -4292,6 +4298,8 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
       listeners.get(type).push(callback);
     };
     node.fire = async (type, event = {}) => {
+      const inline = node['on' + type];
+      if (typeof inline === 'function') await inline({ preventDefault() {}, ...event });
       for (const callback of listeners.get(type) || []) await callback({ preventDefault() {}, ...event });
     };
     node.value = '';
@@ -4327,6 +4335,16 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   run.sandbox.location.search = search;
   run.A.mountLayout = () => {};
   run.A.mountPullRefresh = () => {};
+  const windowListeners = new Map();
+  run.sandbox.addEventListener = (type, callback) => {
+    if (!windowListeners.has(type)) windowListeners.set(type, []);
+    windowListeners.get(type).push(callback);
+  };
+  run.sandbox.removeEventListener = (type, callback) => {
+    const list = windowListeners.get(type) || [];
+    const at = list.indexOf(callback);
+    if (at >= 0) list.splice(at, 1);
+  };
   // 真页面里有 DOMContentLoaded 才启动的控制器（playbook/playbooks/capabilities）：
   // fakeDocument 的 addEventListener 是 no-op，这里先收集再在脚本求值后真实触发一次。
   const domReady = [];
@@ -4373,7 +4391,12 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   const fireDoc = async (type, event = {}) => {
     for (const callback of docListeners.get(type) || []) await callback(event);
   };
-  return { ...run, nodes, calls, fetches, settle, fireDoc, get: id => run.sandbox.document.getElementById(id) };
+  return { ...run, nodes, calls, fetches, settle, fireDoc, windowListeners, get: id => run.sandbox.document.getElementById(id) };
+}
+function unloadWarns(run) {
+  const event = { type: 'beforeunload', preventDefault() { this.defaultPrevented = true; } };
+  for (const listener of run.windowListeners.get('beforeunload') || []) listener(event);
+  return event.defaultPrevented === true;
 }
 function b2Text(node) {
   return [node?.textContent || '', ...(node?.children || []).map(b2Text)].join(' ');
@@ -10219,4 +10242,93 @@ test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动
 		/document\.querySelector\("\.modal-backdrop:not\(\.hidden\)"\)/,
 		"#1058 的 Esc 返回只在真打开弹层时让路（隐藏的弹层不算）",
 	);
+});
+
+test("#1101 playbook detail: the template draft blocks reload exactly while it differs from the server baseline", async () => {
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    await pbCreate(run.req);
+  });
+  const content = page.get('pb-file-content');
+  const picker = page.get('pb-file-path');
+  const original = content.value;
+  assert.ok(original.length > 0, '模板原文必须真的读进来了');
+  assert.equal(unloadWarns(page), false, '刚读回的模板与基线一致：刷新不拦');
+
+  content.value = original + '\n';
+  assert.equal(unloadWarns(page), true, '逐字编辑必须算脏');
+
+  content.value = original;
+  assert.equal(unloadWarns(page), false, '改回原值就算干净（不是“碰过就脏”）');
+
+  picker.value = 'capabilities/review.yaml';
+  await picker.fire('change');
+  assert.notEqual(content.value, original, '换文件必须换成那份文件的内容');
+  picker.value = 'playbook.yaml';
+  await picker.fire('change');
+  assert.equal(content.value, original);
+  assert.equal(unloadWarns(page), false, '换到别的文件再换回来：不拦');
+
+  picker.value = 'capabilities/review.yaml';
+  await picker.fire('change');
+  content.value += '\n';
+  assert.equal(unloadWarns(page), true, '改一个被引用的文件也算脏');
+  await page.get('pb-save-template').fire('click');
+  await page.settle();
+  assert.equal(page.calls.filter(c => c.opts && c.opts.method === 'PUT').length, 1, '必须真的发一次模板 PUT');
+  assert.equal(unloadWarns(page), false, '保存成功（200）后基线重设：刷新不拦');
+
+  page.get('pb-new-path').value = 'capabilities/extra.yaml';
+  await page.get('pb-add-file').fire('click');
+  assert.equal(content.value, '', '新增空文件后 textarea 是空的');
+  assert.equal(unloadWarns(page), true, '新增一个空文件也算脏（草稿里多了一份文件）');
+
+  await page.get('pb-save-template').fire('click');
+  await page.settle();
+  assert.equal(unloadWarns(page), true, '保存被拒（未被引用的文件）时必须保留草稿并继续拦');
+
+  await page.get('pb-reload-template').fire('click');
+  await page.settle();
+  assert.equal(content.value, original, '重新载入后 textarea 回到服务端的原文');
+  assert.equal(unloadWarns(page), false, '重新载入模板后基线重设：刷新不拦');
+});
+
+test("#1101 capabilities / sources YAML create: the draft kept after the modal closes still blocks reload", async () => {
+  const capDoc = JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Capability', metadata: { name: 'dirty-guard-cap' },
+    spec: { run: { entrypoint: 'run.sh', files: { 'run.sh': '#!/bin/sh\necho hi\n' } } } }, null, 2);
+  const srcDoc = JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Source', metadata: { name: 'dirty-guard-src' },
+    spec: { kind: 'manual', config: {}, targets: [] } }, null, 2);
+
+  const caps = await b2Page('capabilities', '?namespace=default');
+  const capInput = caps.get('cap-yaml-input');
+  assert.equal(unloadWarns(caps), false, 'YAML textarea 空着：刷新不拦');
+  capInput.value = '  \n\t\n';
+  assert.equal(unloadWarns(caps), false, '只有空白：刷新不拦');
+  await caps.get('caps-yaml').fire('click');
+  capInput.value = capDoc;
+  await caps.get('cap-yaml-cancel').fire('click');
+  assert.equal(capInput.value, capDoc, '取消关闭不清空草稿（重开继续编辑）');
+  assert.equal(unloadWarns(caps), true, '弹层已关、草稿还在 textarea：刷新必须问');
+  await caps.get('caps-yaml').fire('click');
+  await caps.get('cap-yaml-submit').fire('click');
+  await caps.settle();
+  assert.ok(caps.calls.some(c => String(c.url).endsWith('/capabilities/yaml') && c.opts.method === 'POST'), '创建必须真的发一次 YAML POST');
+  assert.equal(capInput.value, '', '创建成功后清空草稿');
+  assert.equal(unloadWarns(caps), false, '创建成功后刷新不拦');
+
+  const sources = await b2Page('sources', '?namespace=default');
+  const srcInput = sources.get('src-yaml-input');
+  assert.equal(unloadWarns(sources), false, 'YAML textarea 空着：刷新不拦');
+  srcInput.value = '  \n\t\n';
+  assert.equal(unloadWarns(sources), false, '只有空白：刷新不拦');
+  await sources.get('btn-new-yaml').fire('click');
+  srcInput.value = srcDoc;
+  await sources.get('src-yaml-cancel').fire('click');
+  assert.equal(srcInput.value, srcDoc, '取消关闭不清空草稿（重开继续编辑）');
+  assert.equal(unloadWarns(sources), true, '弹层已关、草稿还在 textarea：刷新必须问');
+  await sources.get('btn-new-yaml').fire('click');
+  await sources.get('src-yaml-submit').fire('click');
+  await sources.settle();
+  assert.ok(sources.calls.some(c => String(c.url).endsWith('/sources/yaml') && c.opts.method === 'POST'), '创建必须真的发一次 YAML POST');
+  assert.equal(srcInput.value, '', '创建成功后清空草稿');
+  assert.equal(unloadWarns(sources), false, '创建成功后刷新不拦');
 });
