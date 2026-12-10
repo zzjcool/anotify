@@ -454,10 +454,8 @@
       wrap.append(head, pre);
       yamlBody(wrap);
     }
-    async function statusDetail(res) {
-      let body = null;
-      try { body = await res.json(); } catch (e) { /* 不是 JSON（网关错误页）：只留状态码 */ }
-      return statusText(res.status, body);
+    function statusBody(text) {
+      try { return JSON.parse(text); } catch (e) { return null; }
     }
     function statusText(status, body) {
       return "HTTP " + status + (body ? " · " + [body.reason, body.message].filter(Boolean).join(" · ") : "");
@@ -490,16 +488,15 @@
       const query = "?valuesDigest=" + encodeURIComponent(group.valuesDigest) +
         (as === "installed" ? "&as=installed" : "");
       try {
-        const { res } = await api(path("/releases/" + encodeURIComponent(release) + "/yaml" + query),
-          { raw: true, headers: { Accept: "application/yaml" } });
+        const { res, body: text } = await api(path("/releases/" + encodeURIComponent(release) + "/yaml" + query),
+          { raw: true, read: r => r.text(), headers: { Accept: "application/yaml" } });
         if (res.status === 401) return;
         if (res.status === 409 && as === "installed") {
-          const body = await res.json().catch(() => null);
-          if (body && body.reason === "no_snapshot") { snapshotMissing(); return; }
-          return yamlFailed(statusText(res.status, body));
+          const failure = statusBody(text);
+          if (failure && failure.reason === "no_snapshot") { snapshotMissing(); return; }
+          return yamlFailed(statusText(res.status, failure));
         }
-        if (!res.ok) return yamlFailed(await statusDetail(res));
-        const text = await res.text();
+        if (!res.ok) return yamlFailed(statusText(res.status, statusBody(text)));
         if (!text.split("\n").some(line => line.trim() === "---")) return yamlEmpty();
         yamlCode(text);
       } catch (error) { yamlFailed(String((error && error.message) || error)); }
