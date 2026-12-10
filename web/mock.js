@@ -5553,27 +5553,40 @@
 	);
 
 	// ===== CLI 设备授权（保留域）=====
+	const CLI_SESSION = {
+		id: "cas_mock_1",
+		code: "MOCK-1234",
+		deviceName: "anotify-cli on laptop",
+		requestedScopes: ["notify:send"],
+		requesterIp: "203.0.113.42",
+		requesterUserAgent: "anotify-cli/1.4.0",
+	};
+	const cliSessionView = () => ({
+		sessionId: CLI_SESSION.id,
+		deviceName: CLI_SESSION.deviceName,
+		requestedScopes: CLI_SESSION.requestedScopes.slice(),
+		status: "pending",
+		createdAt: now() - 120,
+		requesterIp: CLI_SESSION.requesterIp,
+		requesterUserAgent: CLI_SESSION.requesterUserAgent,
+		expiresAt: now() + 600,
+	});
 	on("POST", /^\/v1\/cli-auth\/sessions$/, () =>
 		json(
 			{
-				id: "cas_mock_1",
-				code: "MOCK-1234",
-				url: "/cli-auth.html?code=MOCK-1234",
+				id: CLI_SESSION.id,
+				code: CLI_SESSION.code,
+				url: "/cli-auth.html?code=" + CLI_SESSION.code,
 				expiresAt: now() + 600,
 			},
 			201,
 		),
 	);
-	on("GET", /^\/v1\/cli-auth\/sessions\/by-code$/, () =>
-		json({
-			session: {
-				id: "cas_mock_1",
-				code: "MOCK-1234",
-				deviceName: "anotify-cli on laptop",
-				status: "pending",
-				expiresAt: now() + 600,
-			},
-		}),
+	on("GET", /^\/v1\/cli-auth\/sessions\/by-code$/, () => json(cliSessionView()));
+	on("GET", /^\/v1\/cli-auth\/sessions\/([^/]+)$/, (ctx) =>
+		decodeURIComponent(ctx.m[1]) === CLI_SESSION.id
+			? json(cliSessionView())
+			: notFound("授权会话 "),
 	);
 
 	// ===== Passkey 设备注册会话（保留域）=====
