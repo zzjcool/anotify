@@ -239,10 +239,16 @@ spec:
           *)        line="流程结束：$outcome" ;;
         esac
 
-        if [ "$outcome" = "approved" ] && [ -n "$pr" ]; then
+        if [ -n "$pr" ] && { [ "$outcome" = "approved" ] \
+          || { [ "$outcome" = "stuck" ] && printf '%s' "$findings" | grep -q '合并冲突'; }; }; then
           if ! sync_pr_branch; then
             record_broken=1
-            line="修复完成，review 通过：$pr；分支没能同步到 $base_branch（$(printf '%s' "$sync_fail" | tr '\n' ' ')），没有开启自动合并，需要人接手"
+            case "$outcome" in
+              approved) line="修复完成，review 通过：$pr；分支没能同步到 $base_branch（$(printf '%s' "$sync_fail" | tr '\n' ' ')），没有开启自动合并，需要人接手" ;;
+              *)        line="执行体没能完成：$findings；分支也没能同步到 $base_branch（$(printf '%s' "$sync_fail" | tr '\n' ' ')），需要人接手" ;;
+            esac
+          elif [ "$outcome" = "stuck" ]; then
+            line="执行体没能完成：$findings；分支已同步到 $base_branch（原冲突已解开），但本轮没有新提交，需要人接手"
           fi
         fi
 

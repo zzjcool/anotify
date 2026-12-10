@@ -3248,6 +3248,16 @@
 		return raw.startsWith("spec.") ? raw.slice(5) : raw;
 	}
 
+	function fieldStep(map, field) {
+		const key = causeFieldKey(field);
+		let hit = "";
+		for (const name of Object.keys(map || {})) {
+			const nested = key === name || key.startsWith(name + ".") || key.startsWith(name + "[");
+			if (nested && name.length > hit.length) hit = name;
+		}
+		return (hit && Number(map[hit])) || 0;
+	}
+
 	function causeMapKey(map, path) {
 		let hit = "";
 		for (const key of Object.keys(map || {})) {
@@ -3424,7 +3434,7 @@
 			row.append(el("span", { text: message }));
 			if (hit) {
 				row.setAttribute("data-cause-jump", hit.control.id || "");
-				row.addEventListener("click", () => jump(hit.control));
+				row.addEventListener("click", () => jump(hit.control, hit.cause.field));
 			}
 			li.append(row);
 			list.append(li);
@@ -5282,7 +5292,7 @@
 		return true;
 	}
 
-	function focusAfterRender(selector, origin) {
+	function focusAfterRender(selector, origin, prefer) {
 		const host =
 			typeof selector === "string" ? document.querySelector(selector) : selector;
 		const active =
@@ -5314,6 +5324,12 @@
 					return node;
 			return null;
 		};
+		const preferIn = (rowEl) => {
+			if (!prefer || typeof rowEl.querySelectorAll !== "function") return null;
+			for (const node of Array.from(rowEl.querySelectorAll(prefer)))
+				if (usable(node) && visibleInTree(node, rowEl)) return node;
+			return null;
+		};
 		const settleOn = (node) => {
 			if (!node) return null;
 			if (!node.hasAttribute("tabindex")) node.setAttribute("tabindex", "-1");
@@ -5328,10 +5344,10 @@
 			const same = rows.find((el) => el.getAttribute(row.attr) === row.key) || null;
 			let target = null;
 			if (same) {
-				target = actIn(same) || firstIn(same) || settleOn(same);
+				target = actIn(same) || preferIn(same) || firstIn(same) || settleOn(same);
 			} else {
 				const next = rows[index] || rows[rows.length - 1] || null;
-				target = (next && (actIn(next) || firstIn(next))) || settleOn(next);
+				target = (next && (actIn(next) || preferIn(next) || firstIn(next))) || settleOn(next);
 			}
 			if (!target) target = settleOn(root);
 			focusQuietly(target);
@@ -5514,6 +5530,53 @@
 				backdrop.classList.remove("is-closing");
 			}, dur),
 		);
+	}
+
+	function stepper(root, opts) {
+		const o = opts && typeof opts === "object" ? opts : {};
+		const host = root && typeof root.querySelectorAll === "function" ? root : document;
+		const state = {
+			on: o.on !== false,
+			max: Math.max(1, Number(o.max) || 3),
+			step: 1,
+		};
+		const collect = (selector) => [...(host.querySelectorAll(selector) || [])];
+		const setHidden = (node, hidden) => {
+			if (node && node.classList) node.classList.toggle("hidden", !!hidden);
+		};
+		state.paint = () => {
+			setHidden(o.steps, !state.on);
+			for (const chip of collect("[data-step-chip]")) {
+				const n = Number(chip.getAttribute("data-step-chip"));
+				const current = state.on && n === state.step;
+				chip.classList.toggle("cap-step-current", current);
+				chip.classList.toggle("cap-step-done", state.on && n < state.step);
+				if (current) chip.setAttribute("aria-current", "step");
+				else chip.removeAttribute("aria-current");
+			}
+			for (const body of collect("[data-cap-step]")) {
+				const n = Number(body.getAttribute("data-cap-step"));
+				setHidden(body, state.on && n !== state.step);
+			}
+			setHidden(o.back, !state.on || state.step <= 1);
+			setHidden(o.next, !state.on || state.step >= state.max);
+			if (typeof o.onPaint === "function") o.onPaint(state);
+			return state;
+		};
+		state.go = (n) => {
+			if (!state.on) return state;
+			state.step = Math.min(state.max, Math.max(1, Number(n) || 1));
+			state.paint();
+			const body = host.querySelector ? host.querySelector(".modal-body") : null;
+			if (body) body.scrollTop = 0;
+			const at = '[data-cap-step="' + state.step + '"] ';
+			const first = host.querySelector
+				? host.querySelector(at + 'input:not([type="checkbox"]):not([readonly]), ' + at + "select, " + at + "textarea")
+				: null;
+			if (first && typeof first.focus === "function") first.focus();
+			return state;
+		};
+		return state;
 	}
 
 	/* ---------- 危险操作统一弹层（#378 / C7） ----------
@@ -7230,6 +7293,7 @@
 		openModal,
 		closeModal,
 		topOpenModal,
+		stepper,
 		focusAfterRender,
 		theme: themeApi,
 		api,
@@ -7238,6 +7302,7 @@
 		clearCopyFallback,
 		applyCauses,
 		clearCauses,
+		fieldStep,
 		causeReport,
 		causeTitle,
 		focusCause,
