@@ -5349,6 +5349,51 @@ test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空�
   assert.equal(layouts[2].scopeAll, false);
 });
 
+test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans；任务详情按 from 分发返回目标', async () => {
+  const urls = [];
+  const orphanPage = search => b2Page('orphans', search, ({ sandbox }) => {
+    sandbox.history = { replaceState: (_state, _title, url) => { urls.push(String(url)); } };
+  });
+  const deep = await orphanPage('?namespace=default&age=3600');
+  assert.equal(deep.get('orp-age').value, '3600', 'URL 里的时间窗必须回填到控件（刷新/后退可恢复）');
+  const deepCall = deep.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
+  assert.match(deepCall.url, /olderThan=3600/, '取数用 URL 里的窗口，不是控件写死的默认值');
+
+  const plain = await orphanPage('?namespace=default');
+  assert.equal(plain.get('orp-age').value, '120', '没带窗口时仍是默认 120 秒');
+  const plainRow = b2Find(plain.get('orp-list'), n => String(n.className || '').includes('orp-id'))[0];
+  assert.match(String(plainRow.href || plainRow.getAttribute('href')), /from=orphans/, '从阻塞任务页进任务必须带来源，详情页才知道回哪');
+  assert.match(String(plainRow.href || plainRow.getAttribute('href')), /[?&]id=/, '任务链接仍带 id');
+  plain.get('orp-age').value = '86400';
+  await plain.get('orp-age').fire('change');
+  await plain.settle();
+  assert.match(String(urls.at(-1)), /[?&]age=86400/, '换窗口必须写进 URL（不是只在闭包里）');
+  assert.match(plain.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1).url, /olderThan=86400/);
+
+  const fromOrphans = await b2Page('message', '?namespace=prod&id=tsk_mock_2&from=orphans');
+  const orphanBack = b2Find(fromOrphans.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
+  assert.ok(orphanBack, '任务 404 仍给返回入口');
+  assert.equal(orphanBack.getAttribute('href'), 'orphans.html', '从阻塞任务页进来就回阻塞任务页，不是一律回事件流');
+  assert.equal(orphanBack.textContent, '返回卡住的任务');
+
+  const fromEvents = await b2Page('message', '?namespace=prod&id=tsk_mock_2');
+  const eventsBack = b2Find(fromEvents.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
+  assert.equal(eventsBack.getAttribute('href'), 'events.html', '深链（没有来源）仍回事件流');
+  assert.equal(eventsBack.textContent, '返回事件流');
+
+  const remembered = await b2Page('message', '?namespace=prod&id=tsk_mock_2&from=orphans', ({ sandbox }) => {
+    sandbox.location.origin = 'https://anotify.test';
+    sandbox.location.href = 'https://anotify.test/message.html?namespace=prod&id=tsk_mock_2&from=orphans';
+    sandbox.sessionStorage = {
+      getItem: k => k === 'anotify.list.from' ? JSON.stringify({ 'orphans.html': '/orphans.html?age=600' }) : null,
+      setItem() {},
+      removeItem() {},
+    };
+  });
+  const rememberedBack = b2Find(remembered.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
+  assert.equal(rememberedBack.getAttribute('href'), '/orphans.html?age=600', '返回时带回阻塞任务页上一次的窗口');
+});
+
 test("F2b2 final Task action409: concurrent real cancel cannot paint abandon success; refresh shows terminal", async () => {
   const run = await b2Page('message', '?namespace=default&id=tsk_mock_5');
   const cancelled = await run.req('/v1/namespaces/default/tasks/tsk_mock_5/cancel', { method: 'POST', body: '{}' });
