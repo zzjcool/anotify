@@ -482,8 +482,7 @@ test("#1125 能力两页：每个本地校验 field 键都有控件可标，show
 		const show = src.slice(src.indexOf("function showFormError"));
 		const body = show.slice(0, show.indexOf("\n      }\n"));
 		assert.match(body, /A\.applyCauses\(/, page + "：showFormError 必须走字段标记通道");
-		assert.match(body, /res\.fields\.length/, page + "：没有控件可标时才写底栏状态行");
-		assert.match(src, /id="cap-form-msg"[^>]*role="alert"/, page + "：底栏状态行要被读屏播报");
+		assert.match(body, /cap-form-msg"\)\.textContent = message/, page + "：底栏状态行照旧常显（向导里跨步可见）");
 	}
 });
 
