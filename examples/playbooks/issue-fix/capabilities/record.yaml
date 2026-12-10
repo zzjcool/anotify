@@ -246,8 +246,10 @@ spec:
           fi
         fi
 
-        printf '{"repo":"%s","issue":%s,"outcome":"%s","pr":"%s","failureReason":"%s","line":"%s"}\n' \
-          "$repo" "$issue" "$outcome" "$pr" "$failure_reason" "$line" > "$art_dir/record.json"
+        jq -n --arg repo "$repo" --argjson issue "$issue" --arg outcome "$outcome" \
+              --arg pr "$pr" --arg failureReason "$failure_reason" --arg line "$line" \
+              '{repo:$repo, issue:$issue, outcome:$outcome, pr:$pr, failureReason:$failureReason, line:$line}' \
+          > "$art_dir/record.json"
 
         case "$outcome" in
           noop) echo "issue 不是 OPEN：跳过评论（重跑幂等）" ;;
