@@ -425,10 +425,12 @@
       root: $("rd-as-tabs"),
       hashKey: false, // 弹层内的 tab 不进地址栏：关掉抽屉后 `#tab=` 会与页面显示对不上
       onSelect(as, node, opts) {
-        yamlAs = as === "installed" ? "installed" : "current";
+        const next = as === "installed" ? "installed" : "current";
+        const changed = next !== yamlAs;
+        yamlAs = next;
         const body = $("rd-yaml-body");
         if (body && node && node.id) body.setAttribute("aria-labelledby", node.id);
-        if (opts && opts.user) loadYaml();
+        if (changed && opts && opts.user) loadYaml();
       },
     });
     function activateAs(as) {

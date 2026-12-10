@@ -412,18 +412,17 @@
     $('namespace-node').value = name;
     syncSelectedRow();
     if (!(await confirmTableDraft())) { $('namespace-node').value = effectiveNode; syncSelectedRow(); return; }
-    writeNodeParam(name);
-    await loadEffective({ force: true });
+    if (await loadEffective({ force: true })) writeNodeParam(name);
   }
   async function loadEffective(options) {
     const force = !!(options && options.force === true);
-    if (!force && varsTableDraft() && !(await confirmTableDraft())) return;
+    if (!force && varsTableDraft() && !(await confirmTableDraft())) return false;
     const nodeName = $('namespace-node').value;
     effectiveNode = nodeName;
     $('namespace-context-revision').replaceChildren();
     syncSelectedRow();
-    if (!selectedNamespace) return;
-    if (!nodeName) { await refreshNamespaceVars({ force: true }); return; }
+    if (!selectedNamespace) return true;
+    if (!nodeName) { await refreshNamespaceVars({ force: true }); return true; }
     try {
       const [resource, capDoc] = await Promise.all([
         A.api('/v1/nodes/' + encodeURIComponent(nodeName) + '?namespace=' + encodeURIComponent(selectedNamespace)),
@@ -438,8 +437,10 @@
       varsRows = VT.buildRows({ effectiveVars: st.effectiveVars, machineVars: st.machineVars, localVars: st.localVars, nodeVars: st.nodeVars, namespaceVars: st.namespaceVars, required: nsRequired, layer: 'namespace' });
       varsEditing = null; varsDirty = false;
       renderVarsTable();
+      return true;
     } catch (e) {
       $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadEffective()));
+      return false;
     }
   }
   /* 没有节点可选时，这张表退回「命名空间默认值」视图：仍能增删改（写的就是 ns 文档），
@@ -473,13 +474,16 @@
       const keep = $('namespace-node').value;
       $('namespace-node').replaceChildren(...nodes.map(row => { const o = make('option', null, row.metadata.name); o.value = row.metadata.name; return o; }));
       if (!nodes.length) {
+        if (urlNode()) writeNodeParam('');
         $('namespace-node').disabled = true; $('namespace-node-status').textContent = '';
         renderNodeTable();
         await refreshNamespaceVars({ force });
         return;
       }
       $('namespace-node').disabled = false;
-      const wanted = nodeOf(urlNode()) ? urlNode() : '';
+      const fromUrl = urlNode();
+      const wanted = nodeOf(fromUrl) ? fromUrl : '';
+      if (fromUrl && !wanted) writeNodeParam('');
       $('namespace-node').value = wanted || (keep && nodeOf(keep) ? keep : nodes[0].metadata.name);
       renderNodeTable();
       syncSelectedRow();

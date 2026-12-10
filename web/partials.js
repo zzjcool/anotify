@@ -4344,7 +4344,11 @@
 		};
 
 		root.addEventListener("keydown", (event) => {
-			const at = all.indexOf(event.target);
+			const hit =
+				event.target && typeof event.target.closest === "function"
+					? event.target.closest(selector)
+					: null;
+			const at = hit ? all.indexOf(hit) : -1;
 			if (at < 0) return;
 			const step =
 				event.key === "ArrowRight" || event.key === "ArrowDown"
@@ -4532,7 +4536,7 @@
 			button.className = "menu-item act-item" + (item.danger ? " act-danger" : "");
 			button.setAttribute("role", "menuitem");
 			if (item.id) button.setAttribute("id", item.id);
-			if (item.act) button.setAttribute("data-act", item.act);
+			if (item.act) button.dataset.act = item.act;
 			if (item.hint)
 				button.append(
 					el("span", { text: item.label }),

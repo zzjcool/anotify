@@ -2633,6 +2633,7 @@
 
   const ENROLL_TABS = Anotify.tabs({
     root: document.querySelector(".enroll-tabs"),
+    hashKey: false,
     onSelect(tab) {
       ["qr", "url", "code"].forEach((t) => {
         const content = document.getElementById("enroll-tab-" + t);
