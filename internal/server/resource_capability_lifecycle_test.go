@@ -586,7 +586,7 @@ func TestCapabilityLifecycleAuditList(t *testing.T) {
 		t.Fatalf("test 审计的 detail.version = %d, want 1", got)
 	}
 
-	// limit=1：只回一条（夹取交给 store）。
+	// limit=1：只回一条（窗口先归一化再交给 store）。
 	if limited := env.auditItems(t, env.nsA, "audited", "?limit=1"); len(limited) != 1 {
 		t.Fatalf("limit=1 应只回 1 条，实际 %d", len(limited))
 	}
@@ -607,6 +607,39 @@ func TestCapabilityLifecycleAuditList(t *testing.T) {
 	}
 	if got := string(raw["items"]); got != "[]" {
 		t.Fatalf("空审计的 items = %s，应为 []（不是 null）", got)
+	}
+}
+
+func TestCapabilityAuditLimitClampsToStoreCap(t *testing.T) {
+	env := newCapTestEnv(t)
+	env.createCapability(t, env.nsA, "capped", "#!/bin/sh\ntrue\n")
+	base := store.Now()
+	for i := 0; i < 205; i++ {
+		if _, err := env.db.AppendCapabilityAudit(context.Background(), store.CapabilityAuditInput{
+			NamespaceID: env.nsA, Name: "capped", Action: store.CapabilityAuditEnable,
+			ActorID: "usr_audit_cap", Detail: []byte(`{"reason":"seed"}`), Now: base + int64(i),
+		}); err != nil {
+			t.Fatalf("append audit %d: %v", i, err)
+		}
+	}
+	cases := []struct {
+		query string
+		want  int
+	}{
+		{"", store.CapabilityAuditDefaultLimit},
+		{"?limit=0", store.CapabilityAuditDefaultLimit},
+		{"?limit=-5", store.CapabilityAuditDefaultLimit},
+		{"?limit=1", 1},
+		{"?limit=200", store.CapabilityAuditMaxLimit},
+		{"?limit=201", store.CapabilityAuditMaxLimit},
+		{"?limit=500", store.CapabilityAuditMaxLimit},
+		{"?limit=100000", store.CapabilityAuditMaxLimit},
+	}
+	for _, c := range cases {
+		if got := len(env.auditItems(t, env.nsA, "capped", c.query)); got != c.want {
+			t.Fatalf("audit %q 返回 %d 条, want %d（必须与 store.ListCapabilityAudit 的 50/200 一致，不能折回 50）",
+				c.query, got, c.want)
+		}
 	}
 }
 

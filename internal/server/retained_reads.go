@@ -132,14 +132,9 @@ func (a *retainedReadAPI) orphans(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, err.Error()))
 		return
 	}
-	limit, err := taskQueryInt(r, "limit", 0)
-	if err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	if strings.TrimSpace(r.URL.Query().Get("limit")) != "" && limit <= 0 {
-		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest,
-			"limit must be a positive integer"))
+	limit, msg := pageLimitValue(r.URL.Query().Get("limit"), 0, 0, pageLimitPositive)
+	if msg != "" {
+		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, msg))
 		return
 	}
 
