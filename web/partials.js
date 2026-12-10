@@ -5282,7 +5282,7 @@
 		return true;
 	}
 
-	function focusAfterRender(selector, origin) {
+	function focusAfterRender(selector, origin, prefer) {
 		const host =
 			typeof selector === "string" ? document.querySelector(selector) : selector;
 		const active =
@@ -5314,6 +5314,12 @@
 					return node;
 			return null;
 		};
+		const preferIn = (rowEl) => {
+			if (!prefer || typeof rowEl.querySelectorAll !== "function") return null;
+			for (const node of Array.from(rowEl.querySelectorAll(prefer)))
+				if (usable(node) && visibleInTree(node, rowEl)) return node;
+			return null;
+		};
 		const settleOn = (node) => {
 			if (!node) return null;
 			if (!node.hasAttribute("tabindex")) node.setAttribute("tabindex", "-1");
@@ -5328,10 +5334,10 @@
 			const same = rows.find((el) => el.getAttribute(row.attr) === row.key) || null;
 			let target = null;
 			if (same) {
-				target = actIn(same) || firstIn(same) || settleOn(same);
+				target = actIn(same) || preferIn(same) || firstIn(same) || settleOn(same);
 			} else {
 				const next = rows[index] || rows[rows.length - 1] || null;
-				target = (next && (actIn(next) || firstIn(next))) || settleOn(next);
+				target = (next && (actIn(next) || preferIn(next) || firstIn(next))) || settleOn(next);
 			}
 			if (!target) target = settleOn(root);
 			focusQuietly(target);
