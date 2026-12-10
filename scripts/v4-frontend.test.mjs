@@ -11300,10 +11300,43 @@ test('#810 review: trace auto-refresh label disappears once every task is termin
 	assert.equal(label.hidden, true, 'all-terminal: the timer AND the label must stop (no stale "auto-refreshing")');
 });
 
+function paletteSelectorParts(selector) {
+	const parts = [];
+	for (const raw of String(selector).split(",")) {
+		const text = raw.trim();
+		if (!text) continue;
+		const tag = text.match(/^([a-z][a-z0-9]*)/i);
+		const rest = tag ? text.slice(tag[0].length) : text;
+		const attrs = [...rest.matchAll(/\[([a-zA-Z0-9_:@.-]+)(?:="([^"]*)")?\]/g)];
+		const consumed = (tag ? tag[0] : "") + attrs.map((m) => m[0]).join("");
+		parts.push({ tag: tag ? tag[0].toLowerCase() : "", attrs, exact: consumed === text });
+	}
+	return parts;
+}
+
+function paletteSelectorMatches(selector, probe) {
+	const parts = paletteSelectorParts(selector);
+	return parts.some((part) => {
+		if (!part.exact) return false;
+		if (part.tag && String(probe.tag || "").toLowerCase() !== part.tag) return false;
+		return part.attrs.every((a) => {
+			const got = probe.attr(a[1]);
+			return a[2] === undefined ? got !== null : got === a[2];
+		});
+	});
+}
+
+function paletteSelectorSupported(selector) {
+	return paletteSelectorParts(selector).every((part) => part.exact);
+}
+
 function paletteDom() {
 	const links = [];
 	const handlers = new Map();
 	const byId = new Map();
+	const registry = [];
+	const probeOf = (node) => ({ tag: node.tagName, attr: (name) => node.getAttribute(name) });
+	const findAll = (sel) => registry.filter((node) => paletteSelectorMatches(sel, probeOf(node)));
 	const doc = {
 		documentElement: fakeNode("html"),
 		head: fakeNode("head"),
@@ -11326,7 +11359,10 @@ function paletteDom() {
 		createElementNS: (_ns, tag) => fakeNode(tag),
 		createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
 		getElementById: (id) => byId.get(id) || null,
-		querySelector: () => null,
+		querySelector(sel) {
+			const first = findAll(sel)[0];
+			return first || null;
+		},
 		querySelectorAll(sel) {
 			if (sel === "#app-shell a.side-link") return links;
 			if (sel === ".modal-backdrop") {
@@ -11334,7 +11370,7 @@ function paletteDom() {
 					(n) => n && n.nodeType === 1 && String(n.className).split(/\s+/).includes("modal-backdrop"),
 				);
 			}
-			return [];
+			return findAll(sel);
 		},
 		addEventListener(type, fn) {
 			if (!handlers.has(type)) handlers.set(type, []);
@@ -11345,14 +11381,16 @@ function paletteDom() {
 	};
 	const el = (tag, id) => {
 		const node = doc.createElement(tag);
+		node.matches = (sel) => paletteSelectorMatches(sel, probeOf(node));
 		if (id) {
 			node.setAttribute("id", id);
 			node.id = id;
 			byId.set(id, node);
 		}
+		registry.push(node);
 		return node;
 	};
-	return { doc, el, links, byId, handlers };
+	return { doc, el, links, byId, handlers, registry };
 }
 
 function loadPalette(opts = {}) {
@@ -11384,6 +11422,7 @@ test("#1057 palette: ⌘K 打开面板、Esc/关闭归还焦点，输入框内�
 	const { doc } = run.dom;
 	const backdrop = () => doc.body.children.find((n) => n && n.getAttribute("id") === "anotify-palette");
 	const trigger = run.dom.el("button", "ev-refresh");
+	trigger.setAttribute("data-palette-refresh", "");
 	let clicks = 0;
 	trigger.click = () => {
 		clicks += 1;
@@ -11418,6 +11457,7 @@ test("#1057 palette: / 聚焦当前页搜索，Esc 先清空再把焦点还回�
 	const run = loadPalette({ pathname: "/sources.html" });
 	const { doc } = run.dom;
 	const field = run.dom.el("input", "src-search");
+	field.setAttribute("type", "search");
 	field.value = "";
 	const origin = run.dom.el("button", "btn-new");
 	doc.activeElement = origin;
@@ -11445,8 +11485,12 @@ test("#1057 palette: 命令集来自侧栏 NAV + 本页动作，过滤与标识�
 	};
 	links.push(navLink("events.html", "事件流"), navLink("nodes.html", "节点"));
 	const field = run.dom.el("input", "ev-source");
+	field.setAttribute("data-palette-search", "");
 	const refresh = run.dom.el("button", "ev-refresh");
+	refresh.setAttribute("data-palette-refresh", "");
 	const created = run.dom.el("button", "btn-new");
+	created.setAttribute("data-palette-create", "");
+	created.textContent = "新建源";
 	let createdClicks = 0;
 	created.click = () => {
 		createdClicks += 1;
@@ -11474,6 +11518,178 @@ test("#1057 palette: 命令集来自侧栏 NAV + 本页动作，过滤与标识�
 	assert.equal(run.location.href, "nodes.html", "执行跳页 = 侧栏链接的 href（URL 与高亮一致）");
 	all.find((cmd) => cmd.id === "page:create").run();
 	assert.equal(createdClicks, 1, "执行「新建源」点的是页面自己的新建按钮");
+});
+
+const PALETTE_EXEMPT_PAGES = new Map([
+	["admin.html", "页头只有角色徽章；system-reload 只重载系统配置面板，不当整页刷新"],
+	["docs.html", "参考文档页，无搜索/刷新/新建动作"],
+	["release.html", "卸载/恢复是破坏性操作，只留显式点击，不给单键快捷键"],
+]);
+
+function palettePageLayout(src) {
+	const hint = String(src).slice(0, 200).match(/<!--\s*layout:\s*([a-z0-9_-]+)\s*-->/);
+	return hint ? hint[1] : "base";
+}
+
+function paletteScanTags(html) {
+	const out = [];
+	for (const m of String(html).matchAll(/<(button|a|input|textarea)\b([^>]*)>/gi)) {
+		const attrs = {};
+		for (const a of m[2].matchAll(/([a-zA-Z0-9_:@.-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g)) {
+			attrs[a[1].toLowerCase()] = a[2] ?? a[3] ?? "";
+		}
+		const tag = m[1].toLowerCase();
+		out.push({ tag, attrs, probe: { tag, attr: (name) => (Object.hasOwn(attrs, name) ? attrs[name] : null) } });
+	}
+	return out;
+}
+
+function palettePageActions(html) {
+	const blocks = [];
+	for (const m of String(html).matchAll(/<div\b[^>]*class="[^"]*page-actions[^"]*"[^>]*>/gi)) {
+		const start = m.index + m[0].length;
+		const end = html.indexOf("</div>", start);
+		blocks.push(html.slice(start, end < 0 ? html.length : end));
+	}
+	return blocks;
+}
+
+function palettePageControls(html) {
+	const tags = paletteScanTags(html);
+	const search = tags.filter((t) => paletteSelectorMatches("input[type=search], [data-palette-search]", t.probe));
+	const refresh = tags.filter((t) => paletteSelectorMatches("[data-palette-refresh]", t.probe));
+	const create = tags.filter((t) => paletteSelectorMatches("[data-palette-create]", t.probe));
+	return { tags, search, refresh, create };
+}
+
+test("#1103 palette: 发现规则只看 DOM 特征，守卫能独立复算每个选择器", () => {
+	const run = loadPalette({ pathname: "/docs.html" });
+	const selectors = run.P.selectors;
+	assert.deepEqual(Object.keys(selectors).sort(), ["create", "refresh", "search"]);
+	for (const [name, selector] of Object.entries(selectors)) {
+		assert.ok(paletteSelectorSupported(selector), `守卫读不懂 ${name} 的选择器：${selector}`);
+	}
+	assert.equal(paletteSelectorMatches(selectors.search, { tag: "input", attr: (n) => (n === "type" ? "search" : null) }), true);
+	assert.equal(paletteSelectorMatches(selectors.search, { tag: "input", attr: () => null }), false, "普通输入框不是本页搜索");
+	assert.equal(paletteSelectorMatches(selectors.refresh, { tag: "button", attr: () => null }), false, "没有标注就不算刷新目标");
+});
+
+test("#1103 palette: 能力页的 / r n 打到 DOM 标注的控件，命令标签取自按钮文案", () => {
+	const run = loadPalette({ pathname: "/capabilities.html" });
+	const { doc } = run.dom;
+	const field = run.dom.el("input", "caps-search");
+	field.setAttribute("type", "search");
+	const refresh = run.dom.el("button", "caps-refresh");
+	refresh.setAttribute("data-palette-refresh", "");
+	const create = run.dom.el("button", "caps-new");
+	create.setAttribute("data-palette-create", "");
+	create.textContent = "+ 新建能力";
+	let refreshed = 0;
+	let created = 0;
+	refresh.click = () => {
+		refreshed += 1;
+	};
+	create.click = () => {
+		created += 1;
+	};
+
+	assert.equal(run.fire("keydown", { key: "/", target: doc.body }), true, "/ 必须吃掉默认动作并聚焦本页搜索");
+	assert.equal(doc.activeElement, field, "type=search 的输入框就是本页搜索目标");
+	run.fire("keydown", { key: "r", target: doc.body });
+	assert.equal(refreshed, 1, "r 点的是标注了 data-palette-refresh 的按钮");
+	run.fire("keydown", { key: "n", target: doc.body });
+	assert.equal(created, 1, "n 点的是标注了 data-palette-create 的按钮");
+
+	const page = Array.from(run.P.commands().filter((cmd) => cmd.group === "page"));
+	const refreshCmd = page.find((cmd) => cmd.id === "page:refresh");
+	assert.equal(refreshCmd.key, "r", "命令面板里的刷新与 r 是同一个目标");
+	const createCmd = page.find((cmd) => cmd.id === "page:create");
+	assert.equal(createCmd.label, "新建能力", "命令标签来自页面按钮文案（去掉前导 +）");
+	assert.equal(createCmd.key, "n");
+	createCmd.run();
+	assert.equal(created, 2, "执行命令面板里的新建与 n 同一条路径");
+});
+
+test("#1103 palette: 无目标的页面上 / r n 给出提示，不再静默无反应", () => {
+	const run = loadPalette({ pathname: "/docs.html" });
+	const { doc } = run.dom;
+	const hints = [];
+	run.A.toast = (message) => hints.push(String(message));
+
+	run.fire("keydown", { key: "r", target: doc.body });
+	run.fire("keydown", { key: "n", target: doc.body });
+	run.fire("keydown", { key: "/", target: doc.body });
+
+	assert.equal(hints.length, 3, "三个快捷键各自都给一次反馈");
+	for (const hint of hints) assert.ok(hint && !hint.startsWith("palette."), `提示必须是真文案：${hint}`);
+	assert.equal(
+		run.P.commands().some((cmd) => cmd.group === "page"),
+		false,
+		"没有目标就不该凭空造出本页动作",
+	);
+});
+
+test("#1103 palette: 枚举全部页面，每页的搜索/刷新/新建控件都必须被 DOM 标注覆盖", () => {
+	const selectors = loadPalette({ pathname: "/docs.html" }).P.selectors;
+	const pagesDir = path.join(ROOT, "web-src/pages");
+	const pages = readdirSync(pagesDir).filter((name) => name.endsWith(".html")).sort();
+	assert.ok(pages.length >= 20, `只扫到 ${pages.length} 个页面，枚举本身坏了`);
+
+	const covered = [];
+	for (const name of pages) {
+		const src = readFileSync(path.join(pagesDir, name), "utf8");
+		const controls = palettePageControls(src);
+		for (const tag of controls.search) {
+			assert.ok(
+				paletteSelectorMatches(selectors.search, tag.probe),
+				`${name}: 搜索框 ${tag.attrs.id || "(no-id)"} 不在 palette 的发现规则内`,
+			);
+		}
+		for (const tag of controls.tags) {
+			const id = String(tag.attrs.id || "");
+			if (!/(^|-)(refresh|reload|rescan)$/i.test(id)) continue;
+			assert.ok(
+				Object.hasOwn(tag.attrs, "data-palette-refresh") || String(tag.attrs["data-palette-skip"] || "").trim(),
+				`${name}: 刷新样按钮 #${id} 既没有 data-palette-refresh 也没有带理由的 data-palette-skip`,
+			);
+		}
+		for (const block of palettePageActions(src)) {
+			for (const tag of paletteScanTags(block)) {
+				if (!String(tag.attrs.class || "").split(/\s+/).includes("btn-primary")) continue;
+				assert.ok(
+					Object.hasOwn(tag.attrs, "data-palette-create") || String(tag.attrs["data-palette-skip"] || "").trim(),
+					`${name}: 页头主操作 #${tag.attrs.id || "(no-id)"} 既没有 data-palette-create 也没有带理由的 data-palette-skip`,
+				);
+			}
+		}
+		for (const tag of controls.tags) {
+			const marks = ["data-palette-search", "data-palette-refresh", "data-palette-create"].filter((k) =>
+				Object.hasOwn(tag.attrs, k),
+			);
+			if (!marks.length) continue;
+			assert.ok(tag.attrs.id, `${name}: ${marks.join("/")} 必须挂在带 id 的元素上，否则快捷键目标无法定位`);
+			const allowed = marks.includes("data-palette-search") ? ["input"] : ["button", "a"];
+			assert.ok(allowed.includes(tag.tag), `${name}: ${marks.join("/")} 挂在 <${tag.tag}> 上，语义不对`);
+		}
+
+		if (palettePageLayout(src) === "base") {
+			const any = controls.search.length + controls.refresh.length + controls.create.length;
+			if (!any) {
+				assert.ok(
+					PALETTE_EXEMPT_PAGES.has(name),
+					`${name}: 加载了命令面板却没有任何可发现的搜索/刷新/新建目标（新页面忘了标注？）`,
+				);
+			} else {
+				covered.push(name);
+			}
+		}
+	}
+
+	for (const name of PALETTE_EXEMPT_PAGES.keys()) {
+		assert.ok(pages.includes(name), `豁免清单里的 ${name} 已不存在，删掉这条`);
+		assert.ok(!covered.includes(name), `${name} 已经有目标了，删掉豁免`);
+	}
+	assert.ok(covered.length >= 15, `只有 ${covered.length} 个页面有目标，覆盖面不对`);
 });
 
 function focusRowsDom() {

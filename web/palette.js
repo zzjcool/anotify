@@ -3,24 +3,9 @@
 	if (!A || typeof A.openModal !== "function" || window.AnotifyPalette) return;
 	const t = (key, vars, fallback) => A.t(key, vars, fallback);
 
-	const SEARCH_IDS = ["ev-source", "src-search", "nodes-search"];
-	const REFRESH_IDS = [
-		"ev-refresh",
-		"btn-refresh",
-		"nodes-refresh",
-		"node-refresh",
-		"trace-refresh",
-		"ns-refresh",
-		"caps-refresh",
-		"cap-refresh",
-		"src-detail-refresh",
-		"orp-refresh",
-		"msg-refresh",
-	];
-	const CREATE_ACTIONS = [
-		{ id: "btn-new", label: t("palette.new_source", "新建源") },
-		{ id: "node-register-btn", label: t("palette.register_node", "登记节点") },
-	];
+	const SEARCH_SELECTOR = 'input[type="search"], [data-palette-search]';
+	const REFRESH_SELECTOR = "[data-palette-refresh]";
+	const CREATE_SELECTOR = "[data-palette-create]";
 	const IDENTITY_KEYS = ["id", "traceUID", "name", "namespace"];
 	const HELP_ROWS = [
 		{ keys: "⌘K / Ctrl K", text: t("palette.shortcut.palette", "打开命令面板") },
@@ -40,11 +25,23 @@
 	let activeIndex = 0;
 	let searchReturn = null;
 
-	function byId(id) {
+	function queryAll(selector) {
+		let nodes = null;
 		try {
-			return document.getElementById(id);
+			nodes = document.querySelectorAll(selector);
 		} catch (error) {
-			return null;
+			return [];
+		}
+		if (!nodes) return [];
+		return Array.prototype.slice.call(nodes);
+	}
+
+	function matchesSelector(node, selector) {
+		if (!node || typeof node.matches !== "function") return false;
+		try {
+			return node.matches(selector);
+		} catch (error) {
+			return false;
 		}
 	}
 
@@ -62,29 +59,38 @@
 		return true;
 	}
 
-	function firstVisible(ids) {
-		for (let i = 0; i < ids.length; i++) {
-			const node = byId(ids[i]);
-			if (isVisible(node)) return node;
+	function firstVisible(nodes) {
+		for (let i = 0; i < nodes.length; i++) {
+			if (isVisible(nodes[i])) return nodes[i];
 		}
 		return null;
 	}
 
 	function searchField() {
-		for (let i = 0; i < SEARCH_IDS.length; i++) {
-			const node = byId(SEARCH_IDS[i]);
-			if (node) return node;
-		}
-		return null;
+		const nodes = queryAll(SEARCH_SELECTOR);
+		return firstVisible(nodes) || nodes[0] || null;
+	}
+
+	function actionLabel(node) {
+		const raw = String((node && node.textContent) || "").replace(/\s+/g, " ").trim();
+		return raw.replace(/^[+＋]\s*/, "");
 	}
 
 	function createAction() {
-		for (let i = 0; i < CREATE_ACTIONS.length; i++) {
-			const action = CREATE_ACTIONS[i];
-			const node = byId(action.id);
-			if (isVisible(node)) return { node, label: action.label };
-		}
-		return null;
+		const node = firstVisible(queryAll(CREATE_SELECTOR));
+		if (!node) return null;
+		return { node, label: actionLabel(node) || t("palette.create", "新建") };
+	}
+
+	function refreshAction() {
+		return firstVisible(queryAll(REFRESH_SELECTOR));
+	}
+
+	function hint(key, fallback) {
+		if (typeof A.toast !== "function") return;
+		try {
+			A.toast(t(key, fallback));
+		} catch (error) {}
 	}
 
 	function isEditable(node) {
@@ -95,8 +101,7 @@
 	}
 
 	function isSearchField(node) {
-		if (!node || !node.id) return false;
-		return SEARCH_IDS.indexOf(String(node.id)) >= 0;
+		return matchesSelector(node, SEARCH_SELECTOR);
 	}
 
 	function paramsOf(search) {
@@ -187,7 +192,7 @@
 
 	function commands() {
 		const out = navCommands();
-		const refresh = firstVisible(REFRESH_IDS);
+		const refresh = refreshAction();
 		if (refresh) {
 			out.push({
 				id: "page:refresh",
@@ -589,6 +594,7 @@
 		if (modalOpen()) return;
 		if (key === "/") {
 			if (focusSearch()) event.preventDefault();
+			else hint("palette.no_search", "本页没有可搜索的内容");
 			return;
 		}
 		if (key === "?") {
@@ -598,15 +604,21 @@
 		}
 		const lower = key.toLowerCase();
 		if (lower === "r") {
-			const refresh = firstVisible(REFRESH_IDS);
-			if (!refresh) return;
+			const refresh = refreshAction();
+			if (!refresh) {
+				hint("palette.no_refresh", "本页没有可刷新的内容");
+				return;
+			}
 			event.preventDefault();
 			refresh.click();
 			return;
 		}
 		if (lower === "n") {
 			const create = createAction();
-			if (!create) return;
+			if (!create) {
+				hint("palette.no_create", "本页没有新建动作");
+				return;
+			}
 			event.preventDefault();
 			create.node.click();
 		}
@@ -625,7 +637,6 @@
 		paramsOf,
 		identityOf,
 		isEditableTarget: isEditable,
-		searchIds: SEARCH_IDS.slice(),
-		refreshIds: REFRESH_IDS.slice(),
+		selectors: { search: SEARCH_SELECTOR, refresh: REFRESH_SELECTOR, create: CREATE_SELECTOR },
 	};
 })();
