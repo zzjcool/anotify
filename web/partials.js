@@ -4479,9 +4479,10 @@
 		);
 	}
 
-	function truncatedCount(n, limit) {
+	function truncatedCount(n, limit, truncated) {
 		const shown = Number(n) || 0;
-		return String(shown) + (limit > 0 && shown >= limit ? "+" : "");
+		const cut = truncated === true || (limit > 0 && shown >= limit);
+		return String(shown) + (cut ? "+" : "");
 	}
 
 	function truncatedNode(limit, text, id) {

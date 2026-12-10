@@ -646,6 +646,7 @@
       st.empty.classList.add("hidden");
       st.body.classList.add("hidden");
       st.error.classList.remove("hidden");
+      paintCount(st, "—");
       st.error.replaceChildren(Anotify.loadErrorNode(err, onRetry));
     }
 

@@ -1055,10 +1055,10 @@
           // W2-2：搜索/筛选生效时显示「共 N · 匹配 M」，不再永远写总数。
           summary.textContent = filtering
             ? t("work.cap_count_filtered", {
-                total: A.truncatedCount(CAPS.length, LIST_LIMIT),
+                total: A.truncatedCount(CAPS.length, LIST_LIMIT, LIST_TRUNCATED),
                 shown: rows.length,
               }, "共 {total} 个 · 匹配 {shown} 个")
-            : t("caps.count", { n: A.truncatedCount(CAPS.length, LIST_LIMIT) }, "{n} 个能力");
+            : t("caps.count", { n: A.truncatedCount(CAPS.length, LIST_LIMIT, LIST_TRUNCATED) }, "{n} 个能力");
         }
 
         if (!CAPS.length) {

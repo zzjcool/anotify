@@ -341,6 +341,7 @@ ${A.t("sources.v4.suggestions")}
 </div>
 <p id="avail-src" class="field-hint">
 </p>
+<div id="events-notice" class="field-hint" hidden></div>
 <div id="avail-vars-body" class="source-hints">
 </div>
 </div>
@@ -623,15 +624,20 @@ async function openEditor(src){
   try{
     const events = await loadEvents();
     if(seq!==editorSeq)return;
+    const eventsNotice=$("events-notice");
     if(events.error){
-      $("avail-src").replaceChildren(A.auxFailNode(events.error, () => openEditor(EDITING)));
+      eventsNotice.hidden=false;
+      eventsNotice.replaceChildren(A.auxFailNode(events.error, () => openEditor(EDITING)));
       return;
     }
     EVENTS=events.items.filter(e=>e.spec.involvedObject?.name===m?.name && e.spec.reason==="Ingested").sort((a,b)=>b.metadata.creationTimestamp.localeCompare(a.metadata.creationTimestamp));
+    eventsNotice.hidden=!events.truncated;
+    eventsNotice.replaceChildren(...(events.truncated?[A.truncatedNode(LIST_LIMIT)]:[]));
     suggest();
-    if(events.truncated)$("avail-src").append(el("span", null, A.t("common.truncated", { n: String(LIST_LIMIT) }, "仅显示前 {n} 条，完整数量更大")));
   }catch(err){
-    $("avail-src").replaceChildren(A.auxFailNode(err, () => openEditor(EDITING)));
+    const eventsNotice=$("events-notice");
+    eventsNotice.hidden=false;
+    eventsNotice.replaceChildren(A.auxFailNode(err, () => openEditor(EDITING)));
   }
 }
 

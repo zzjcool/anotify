@@ -342,6 +342,7 @@
      `GET /v1/nodes/{name}?namespace=`（status.namespaceVars / status.effectiveVars），
      来源由服务端逐键解析，页面不自己拿三层变量表猜。 */
   let nodes = [];
+  const NODES_LIMIT = 500;
   const nodeOf = name => nodes.find(row => row.metadata?.name === name);
   /* 节点状态：online（派生：这一刻有无已认证会话）/ draining（落库：nodes.draining）是两个**独立**的
      boolean（api/resource.yaml·NodeStatus，#868）；缺一个就把「排空中的在线节点」错报成离线。 */
@@ -446,9 +447,9 @@
   }
   async function loadNodes(force = false) {
     try {
-      const doc = await A.api('/v1/nodes?limit=500');
+      const doc = await A.api('/v1/nodes?limit=' + NODES_LIMIT);
       nodes = Array.isArray(doc.items) ? doc.items : [];
-      A.paintTruncated('namespace-node-truncated', VT.truncatedBasis(nodes), VT.CAPABILITY_LIST_LIMIT);
+      A.paintTruncated('namespace-node-truncated', nodes.length >= NODES_LIMIT, NODES_LIMIT);
       const keep = $('namespace-node').value;
       $('namespace-node').replaceChildren(...nodes.map(row => { const o = make('option', null, row.metadata.name); o.value = row.metadata.name; return o; }));
       if (!nodes.length) {
@@ -461,7 +462,10 @@
       $('namespace-node').value = keep && nodeOf(keep) ? keep : nodes[0].metadata.name;
       renderNodeTable();
       await loadEffective({ force });
-    } catch (e) { $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadNodes())); }
+    } catch (e) {
+      A.paintTruncated('namespace-node-truncated', false, NODES_LIMIT);
+      $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadNodes()));
+    }
   }
   /* 只读 Namespace YAML：服务端重建的规范化文档（GET /v1/namespaces/{name}/yaml）。
      文本同时是本页的**文档模型来源**（`adoptNamespaceYAML`）：两个编辑器都从它出发。 */

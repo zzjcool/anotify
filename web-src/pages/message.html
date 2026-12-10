@@ -827,7 +827,7 @@
       if (terminal.has(task.phase) && task.idempotent === false) {
         body.append(el("p", { id: "task-no-retry", class: "card-sub b2-wrap", text: t("message.v4.retry_note") }));
       }
-      factsStaleMark = el("p", { id: "task-facts-stale", class: "field-error", hidden: true });
+      factsStaleMark = el("p", { id: "task-facts-stale", class: "field-error", role: "status", hidden: true });
       body.append(factsStaleMark);
       paintFactsStale();
     }
@@ -1293,6 +1293,8 @@
       content.setAttribute("aria-busy", "true");
       node("msg-error").replaceChildren();
       const current = ++revision;
+      factsFailures = 0;
+      paintFactsStale();
       try {
         await ready();
         if (!name) throw Object.assign(new Error(t("message.v4.missing", "URL 缺少任务 id。")), { msgMissingId: true });
