@@ -572,7 +572,7 @@
 		out.canvasW = sizerEl ? sizerEl.getBoundingClientRect().width : 0;
 		const nodes = container.querySelectorAll(".wf-node");
 		for (const el of nodes) {
-			const cap = el.dataset.cap;
+			const cap = el.dataset.cap || el.dataset.nodeId;
 			if (!cap) continue;
 			const r = el.getBoundingClientRect();
 			const rec = out.get(cap) || { rects: [], expanded: false };
@@ -615,14 +615,7 @@
 		 * 读**视口**不读容器宽：伪全屏下容器就是视口，且 relayout() 会在伪全屏那段
 		 * 初始化之前跑一次（挂载期）—— 读 class/媒体查询不会撞 TDZ。 */
 		const VERTICAL_MQ = "(max-width: 819.98px)";
-		/* 用户裁决（第二轮，覆盖上一轮）：
-		 *   「手机上这个应该和电脑上一样，横向的，就是大小，线粗和现在一样细一点」
-		 * 所以**纵向布局不再启用** —— 手机上仍是 depth→x 的横向排布，
-		 * 只是换成窄几何（SILK_CFG.mobile）+ 细线。computeGeoVertical 暂时保留
-		 * 但不再被调用（后续清理单独做，避免这次改动面过大）。 */
-		/**
-		 * 纵向排布：10 节点横排 2508px 在 1392px 视口只能缩到 0.52，竖排后
-		 * 每行一个节点、横向不再溢出。opts.vertical 显式指定，'auto' 按宽度判断。 */
+		/* 纵向布局不再启用（用户裁决）：手机上也是 depth→x 横向，只换窄几何与细线。 */
 		function isVertical() {
 			if (options.vertical === true) return true;
 			if (options.vertical === false) return false;
@@ -1861,10 +1854,19 @@
 		baseH = measureBaseHeight();
 		relayout();
 
-				if (carryZoom && carryZoom.zoom > 0) {
+		if (carryZoom && carryZoom.zoom > 0) {
 			minZoom = computeMinZoom();
 			zoom = Math.max(minZoom, Math.min(3, carryZoom.zoom));
 			applyZoom();
+		}
+		/* 平移也要跟着回（#1104）：sizer 的宽高刚被 applyZoom 改过，同步写会被浏览器
+		 * 按旧尺寸夹回 0；rAF 里写，且必须排在 playFlip 那一帧之前 —— 否则 FLIP 量到的
+		 * 是「还没滚回去」的位置，整张图会先横跳一下再动画。 */
+		if (carryZoom && (carryZoom.left || carryZoom.top)) {
+			requestAnimationFrame(() => {
+				scroll.scrollLeft = carryZoom.left || 0;
+				scroll.scrollTop = carryZoom.top || 0;
+			});
 		}
 
 		function playFlip() {
@@ -1876,11 +1878,11 @@
 			for (const [id, rec] of nodeEls) {
 				const el = rec && rec.el ? rec.el : rec;
 				if (!el || !el.getBoundingClientRect) continue;
-				const cap = el.dataset.cap;
+				const cap = el.dataset.cap || el.dataset.nodeId;
 				if (!cap) continue;
 				const prev = prevSnap.get(cap);
 				if (!prev || !prev.rects.length) continue;
-												const wasOpen = prev.expanded;
+				const wasOpen = prev.expanded;
 				const nowOpen = el.classList.contains("is-expanded");
 				const from = wasOpen === nowOpen
 					? prev.rects[0]
@@ -2803,7 +2805,7 @@
 
 		if (!carryZoom && !prevSnap) {
 			fit(false, false);
-					followOff = true;
+			followOff = true;
 		}
 
 		if (prevSnap) showFinal();
@@ -2815,28 +2817,32 @@
 		syncOverflow();
 		requestAnimationFrame(syncOverflow);
 
+		function viewState() {
+			return { userZoom: userZoom, zoom: zoom, left: scroll.scrollLeft, top: scroll.scrollTop };
+		}
+
 		return {
 			fit: fit,
 			zoomBy: zoomBy,
 			setFullscreen: setFullscreen,
 			isFullscreen: () => fullscreen,
 			replay: () => playEnter(true),
-				setLiveFlow(on) {
+			setLiveFlow(on) {
 				liveFlow = !!on;
 				container.classList.toggle("is-live-flow", liveFlow);
 				if (!liveFlow) stopFlowAll();
 			},
 			hasUserZoom: () => userZoom,
-			carryZoomState: () => ({ userZoom: userZoom, zoom: zoom }),
+			carryZoomState: () => viewState(),
+			snapshotPositions: () => snapshotPositions(container),
 			setPrunedHidden(on) {
 				if (!!on === hidePruned) return;
-				const prev = { scrollLeft: scroll.scrollLeft, scrollTop: scroll.scrollTop };
 				hidePruned = !!on;
 				opts.hidePruned = hidePruned;
-				const api = mountSilk(container, opts);
-				scroll.scrollLeft = prev.scrollLeft;
-				scroll.scrollTop = prev.scrollTop;
-				return api;
+				return mountSilk(
+					container,
+					Object.assign({}, opts, { flipFrom: snapshotPositions(container), carryZoom: viewState() }),
+				);
 			},
 			isPrunedHidden: () => hidePruned,
 			isLiveFlow: () => liveFlow,
