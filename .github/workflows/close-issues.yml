@@ -1,0 +1,45 @@
+name: close-issues
+
+on:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: close-issues-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  close:
+    name: 合进 develop 的 Fixes 在这里关单
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Close referenced issues
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          issues=$(printf '%s' "$COMMIT_MESSAGE" \
+            | grep -oiE '(fixes|closes|resolves)[[:space:]]+#[0-9]+' \
+            | grep -oE '[0-9]+' | sort -u || true)
+          if [ -z "$issues" ]; then
+            echo "提交信息里没有 Fixes/Closes/Resolves，跳过"
+            exit 0
+          fi
+          for n in $issues; do
+            state=$(gh issue view "$n" --json state -q .state 2>/dev/null || echo "")
+            if [ "$state" != "OPEN" ]; then
+              echo "#$n 不是 OPEN（$state），跳过"
+              continue
+            fi
+            gh issue close "$n" --reason completed \
+              --comment "修复已合入 develop（${GITHUB_SHA::7}）。发布分支合入 main 后随版本一起发出去。" \
+              && echo "已关闭 #$n"
+          done
