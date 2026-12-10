@@ -6283,6 +6283,85 @@ test('#863 node upgrade facts: 时间线、失败原因、stuck 出口与 superv
 	assert.equal(replaced[0].dataset.reached, 'true');
 });
 
+test('#1121 node 升级时间线：共享绝对时间（本地日期 + 时区），不是裸时刻、解析不了也不留空白', async () => {
+	const run = await b2Page('node', '?id=upgrade-times&namespace=default', async ({ req, Mock }) => {
+		assert.equal((await req('/v1/nodes', jsonInit('POST', c2NodeBody('upgrade-times')))).status, 201);
+		const row = Mock.state.nodes.find(n => n.name === 'upgrade-times');
+		row.connected = true;
+		row.facts.agentVersion = '1.4.0';
+		row.facts.lastSeenAt = '2026-07-04T05:06:07Z';
+		row.upgrade = {
+			status: 'sent',
+			phase: 'verified',
+			phases: [
+				{ phase: 'downloaded', at: '2026-07-04T05:06:07Z' },
+				{ phase: 'verified', at: 'not-a-timestamp' },
+			],
+			fromVersion: '1.4.0',
+			toVersion: '1.5.0',
+			startedAt: '2026-07-04T05:00:00Z',
+			updatedAt: '2026-07-04T05:06:07Z',
+		};
+	});
+	const steps = b2Find(run.get('node-upgrade-timeline'), n => n && n.dataset && n.dataset.phase);
+	const stampOf = phase => steps.find(s => s.dataset.phase === phase).children.find(c => c.className === 'nd-upg-at');
+	const downloaded = stampOf('downloaded');
+	assert.ok(downloaded, '到达的阶段必须显示时间，不能是空白');
+	assert.equal(downloaded.tagName, 'TIME', '时间要走共享 fmt.time 的 <time> 节点（带 datetime/title）');
+	assert.equal(downloaded.getAttribute('datetime'), '2026-07-04T05:06:07Z');
+	assert.match(downloaded.textContent, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/, '要给本地日期 + 时刻，只有「14:32」看不出是哪天');
+	assert.doesNotMatch(downloaded.textContent, /\b(AM|PM)\b/, '格式不跟浏览器语言走');
+	const title = downloaded.getAttribute('title') || '';
+	assert.match(title, /UTC[+-]\d{2}:\d{2}/, '悬停要给出本地时区');
+	assert.ok(title.includes('2026-07-04T05:06:07Z'), '悬停要给出 UTC 原文');
+	const unparsable = stampOf('verified');
+	assert.ok(unparsable, '解析不了的值也要占住这一行，不能把时间线留空');
+	assert.equal(unparsable.textContent, 'not-a-timestamp');
+});
+
+test('#1121 security 新设备确认屏的来源时间走共享格式化：本地日期 + 时区，不是裸「14:32」', async () => {
+	const run = await b2Page('security', '', ({ sandbox }) => { sandbox.AnotifyI18n = {}; });
+	run.sandbox.renderEnrollRequester({
+		requesterIp: '203.0.113.42',
+		requesterUserAgent: 'anotify-cli/1.4.0',
+		createdAt: 1783000000,
+	});
+	const host = run.get('enroll-requester');
+	const stamps = b2Find(host, n => n && n.tagName === 'TIME');
+	assert.equal(stamps.length, 1, '来源时刻必须由共享 fmt.time 渲染成一个 <time>');
+	const node = stamps[0];
+	assert.equal(node.getAttribute('datetime'), new Date(1783000000 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z'));
+	assert.match(node.textContent, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/, '要给本地日期 + 时刻');
+	assert.doesNotMatch(node.textContent, /\b(AM|PM)\b/, '格式不跟浏览器语言走');
+	assert.match(node.getAttribute('title') || '', /UTC[+-]\d{2}:\d{2}/, '悬停要给出本地时区');
+});
+
+test('#1121 cli-auth 审批屏的来源时间走共享格式化：本地日期 + 时区，不是裸「14:32」', async () => {
+	const run = await b2Page('cli-auth', '?s=cas_mock_1', ({ sandbox }) => { sandbox.AnotifyI18n = {}; });
+	await run.settle();
+	const host = run.get('confirm-requester');
+	const stamps = b2Find(host, n => n && n.tagName === 'TIME');
+	assert.equal(stamps.length, 1, '来源时刻必须由共享 fmt.time 渲染成一个 <time>');
+	const node = stamps[0];
+	assert.match(node.getAttribute('datetime'), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+	assert.match(node.textContent, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/, '要给本地日期 + 时刻');
+	assert.doesNotMatch(node.textContent, /\b(AM|PM)\b/, '格式不跟浏览器语言走');
+	assert.ok((node.getAttribute('title') || '').includes(node.getAttribute('datetime')), '悬停要给出 UTC 原文');
+	assert.equal(host.children.filter(c => c === ' · ').length, 3, '标签 · IP · UA · 时刻 仍在同一行');
+	assert.ok(host.children.includes('203.0.113.42') && host.children.includes('anotify-cli/1.4.0'), '来源 IP/UA 不能被时刻挤掉');
+});
+
+test('#1121 页面时间/日期格式只有一个实现：页面不得自己调 toLocaleTimeString / toLocaleDateString / Intl.DateTimeFormat', () => {
+	const dir = path.join(ROOT, 'web-src/pages');
+	const offenders = [];
+	for (const file of readdirSync(dir).filter(f => f.endsWith('.html'))) {
+		const src = readFileSync(path.join(dir, file), 'utf8');
+		for (const m of src.matchAll(/toLocaleTimeString|toLocaleDateString|Intl\.DateTimeFormat/g))
+			offenders.push(file + ': ' + m[0]);
+	}
+	assert.deepEqual(offenders, [], '本地化日期/时刻只许由 Anotify.fmt 提供（浏览器 locale 与页面 locale 会漂）');
+});
+
 test('#626 r1: A.actionMenu 夹进视口、补偿 transform 包含块，并由 reflowActionMenus 跟着滚动重排', () => {
 	const { A, sandbox } = loadAnotify({});
 	sandbox.innerWidth = 1440;
