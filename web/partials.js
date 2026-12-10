@@ -1048,6 +1048,7 @@
 			try {
 				const url = new URL(location.href);
 				mutate(url);
+				rememberResumeSpot(url);
 				location.assign(url.href);
 			} catch (e) {
 				location.assign("index.html");
@@ -2181,6 +2182,7 @@
 		 * （html:not([data-shell-ready]) #page-main 的左/上内距）。必须同步、同一任务，
 		 * 否则正常加载会先按预排版排一帧、再被真正的 .app-main 排一遍（双倍 padding）。 */
 		document.documentElement.dataset.shellReady = "1";
+		restoreResumeSpot();
 		bootMe()
 			.then((gate) => (gate && gate.me ? paintNotifyBell() : null))
 			.catch(() => {});
@@ -2197,6 +2199,16 @@
 				return; // 畸形值：不猜，本页保持现状
 			}
 			if (!next || next === scopeNamespace()) return;
+			if (hasUnsavedWork()) {
+				toast(
+					t(
+						"scope.sync_deferred",
+						"另一个标签页切换了命名空间：此页有未保存的修改，保存后再刷新即可同步",
+					),
+					"warn",
+				);
+				return;
+			}
 			try {
 				const url = new URL(location.href);
 				if (url.searchParams.has("namespace")) {
@@ -2205,7 +2217,7 @@
 				}
 			} catch (e) { /* 没有 URL/history 的环境：直接重载，scope 从存储里读新值 */
 			}
-			location.reload();
+			reloadKeepingSpot();
 		});
 
 		/* 首帧把折叠态与主题按钮画好（persist=false：这次只是回放已存的状态） */
@@ -2539,7 +2551,7 @@
 		} catch (e) {
 			/* 没有 URL/history 的环境（file://、旧浏览器）退化为仅持久化 */
 		}
-		location.reload();
+		reloadKeepingSpot();
 	}
 
 	// scope 里的命名空间 name（= Namespace.metadata.name，路径里的 {namespace}）。
@@ -4130,6 +4142,215 @@
 		return Number.isFinite(y) && y > 0 ? Math.round(y) : 0;
 	}
 
+	const RESUME_KEY = "anotify.reload.resume";
+	const RESUME_TTL_MS = 60 * 1000;
+	const RESUME_MAX_STEPS = 64;
+	const RESUME_CANCEL_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"];
+
+	function resumePath(url) {
+		if (!url) return memoryUrl();
+		let params;
+		try {
+			params = new URLSearchParams(url.search || "");
+		} catch (e) {
+			return memoryUrl();
+		}
+		for (const key of ONCE_PARAMS) params.delete(key);
+		const qs = params.toString();
+		return String(url.pathname || "") + (qs ? "?" + qs : "");
+	}
+
+	function resumeNodePath(node) {
+		const parts = [];
+		let cur = node;
+		for (let guard = 0; cur && cur.nodeType === 1 && guard < RESUME_MAX_STEPS; guard++) {
+			const parent = cur.parentElement || cur.parentNode || null;
+			if (!parent || !parent.children) break;
+			let index = -1;
+			for (let i = 0; i < parent.children.length; i++) {
+				if (parent.children[i] === cur) {
+					index = i;
+					break;
+				}
+			}
+			if (index < 0) break;
+			parts.unshift(String(cur.tagName || "").toLowerCase() + ":" + index);
+			if (parent === document.body) break;
+			cur = parent;
+		}
+		return parts.join(">");
+	}
+
+	function resumeNodeAt(path) {
+		let cur = document.body;
+		if (!cur || !path) return null;
+		for (const step of String(path).split(">")) {
+			const at = step.lastIndexOf(":");
+			if (at <= 0 || !cur.children) return null;
+			const child = cur.children[Number(step.slice(at + 1))];
+			if (!child) return null;
+			if (String(child.tagName || "").toLowerCase() !== step.slice(0, at)) return null;
+			cur = child;
+		}
+		return cur && cur !== document.body ? cur : null;
+	}
+
+	function resumeFocusKey(node) {
+		if (!node || node.nodeType !== 1) return null;
+		if (/^(body|html)$/i.test(String(node.tagName || ""))) return null;
+		const key = {};
+		const id = node.id ? String(node.id) : "";
+		const act = node.getAttribute ? String(node.getAttribute("data-act") || "") : "";
+		if (id) key.id = id;
+		else {
+			const row = rowOfFocus(node, document.body);
+			if (row) key.row = { attr: row.attr, key: String(row.key == null ? "" : row.key) };
+			else key.path = resumeNodePath(node);
+		}
+		if (act) key.act = act;
+		return key.id || key.row || key.path ? key : null;
+	}
+
+	function resumeRowNode(row) {
+		if (!row || !row.attr) return null;
+		try {
+			const host = document.body;
+			if (!host || typeof host.querySelectorAll !== "function") return null;
+			for (const node of host.querySelectorAll("[" + row.attr + "]"))
+				if (String(node.getAttribute(row.attr) || "") === String(row.key)) return node;
+		} catch (e) {
+			return null;
+		}
+		return null;
+	}
+
+	function resumeActIn(row, act) {
+		if (!act || !row || typeof row.querySelectorAll !== "function") return null;
+		try {
+			for (const node of row.querySelectorAll("[data-act]"))
+				if (String(node.getAttribute("data-act") || "") === act) return node;
+		} catch (e) {
+			return null;
+		}
+		return null;
+	}
+
+	function resumeFocusTarget(key) {
+		if (!key || typeof key !== "object") return null;
+		if (key.row) {
+			const row = resumeRowNode(key.row);
+			if (!row) return null;
+			return resumeActIn(row, key.act) || focusablesIn(row)[0] || row;
+		}
+		if (key.id) return document.getElementById(key.id) || null;
+		if (key.path) return resumeNodeAt(key.path);
+		return null;
+	}
+
+	function rememberResumeSpot(url) {
+		try {
+			const focus = resumeFocusKey(document.activeElement);
+			const scrollY = scrollTopNow();
+			if (!focus && !scrollY) return false;
+			sessionStorage.setItem(
+				RESUME_KEY,
+				JSON.stringify({
+					url: resumePath(url),
+					scrollY: scrollY,
+					focus: focus,
+					at: Date.now(),
+				}),
+			);
+			return true;
+		} catch (e) {
+			return false;
+		}
+	}
+
+	function reloadKeepingSpot(url) {
+		rememberResumeSpot(url);
+		location.reload();
+	}
+
+	function takeResumeSpot() {
+		let raw = null;
+		try {
+			raw = sessionStorage.getItem(RESUME_KEY);
+			sessionStorage.removeItem(RESUME_KEY);
+		} catch (e) {
+			return null;
+		}
+		if (!raw) return null;
+		let rec = null;
+		try {
+			rec = JSON.parse(raw);
+		} catch (e) {
+			return null;
+		}
+		if (!rec || typeof rec !== "object") return null;
+		if (String(rec.url || "") !== resumePath()) return null;
+		const at = Number(rec.at);
+		if (!Number.isFinite(at) || Date.now() - at > RESUME_TTL_MS) return null;
+		return rec;
+	}
+
+	function resumeScroll(y) {
+		if (!(y > 0) || typeof window === "undefined") return;
+		if (typeof window.scrollTo !== "function") return;
+		let stopped = false;
+		const put = () => {
+			if (stopped) return;
+			try {
+				window.scrollTo(0, y);
+			} catch (e) {
+				stopped = true;
+			}
+		};
+		const stop = () => {
+			stopped = true;
+		};
+		put();
+		if (typeof window.addEventListener !== "function") return;
+		for (const name of RESUME_CANCEL_EVENTS) {
+			try {
+				window.addEventListener(name, stop, { passive: true, once: true });
+			} catch (e) {
+				break;
+			}
+		}
+		try {
+			window.addEventListener("load", put);
+			window.addEventListener("load", stop);
+		} catch (e) {
+			return;
+		}
+		if (typeof window.requestAnimationFrame === "function")
+			window.requestAnimationFrame(put);
+	}
+
+	function restoreResumeSpot() {
+		const rec = takeResumeSpot();
+		if (!rec) return false;
+		const y = Math.round(Number(rec.scrollY) || 0);
+		const key = rec.focus && typeof rec.focus === "object" ? rec.focus : null;
+		resumeScroll(y);
+		const focusIt = () => {
+			if (!key || safeActiveElement()) return;
+			focusQuietly(resumeFocusTarget(key));
+		};
+		focusIt();
+		if (typeof window === "undefined" || typeof window.addEventListener !== "function")
+			return true;
+		try {
+			window.addEventListener("load", focusIt);
+		} catch (e) {
+			return true;
+		}
+		if (typeof window.requestAnimationFrame === "function")
+			window.requestAnimationFrame(focusIt);
+		return true;
+	}
+
 	function listState(spec) {
 		const o = spec && typeof spec === "object" ? spec : {};
 		const keys = Array.isArray(o.keys)
@@ -5708,6 +5929,19 @@
 		return out.join("\u0001");
 	}
 
+	const DIRTY_CHECKS = new Set();
+
+	function hasUnsavedWork() {
+		for (const check of DIRTY_CHECKS) {
+			try {
+				if (check()) return true;
+			} catch (e) {
+				continue;
+			}
+		}
+		return false;
+	}
+
 	function guardUnload(isDirty) {
 		const handler = (event) => {
 			let dirty = false;
@@ -5721,8 +5955,12 @@
 			event.returnValue = "";
 			return "";
 		};
+		if (typeof isDirty === "function") DIRTY_CHECKS.add(isDirty);
 		window.addEventListener("beforeunload", handler);
-		return () => window.removeEventListener("beforeunload", handler);
+		return () => {
+			if (typeof isDirty === "function") DIRTY_CHECKS.delete(isDirty);
+			window.removeEventListener("beforeunload", handler);
+		};
 	}
 
 	function guardDirty(modal, opts) {
@@ -7069,6 +7307,7 @@
 		promptInput,
 		guardDirty,
 		guardUnload,
+		hasUnsavedWork,
 		undoBar,
 		loginHref,
 		listHref,

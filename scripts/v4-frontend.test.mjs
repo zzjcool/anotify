@@ -5552,11 +5552,21 @@ async function layoutHarness(opts = {}) {
   run.sandbox.AnotifyI18n = { 'scope.all_namespaces': '全部命名空间', 'scope.all_sub': '聚合全部命名空间' };
   run.sandbox.URL = URL;
   run.sandbox.location.assign = url => assigned.push(String(url));
-  run.sandbox.addEventListener = () => {};
-  run.sandbox.removeEventListener = () => {};
+  const listeners = new Map();
+  const listenersOf = type => listeners.get(type) || [];
+  run.sandbox.addEventListener = (type, fn) => {
+    if (typeof fn !== 'function') return;
+    listeners.set(type, listenersOf(type).concat([fn]));
+  };
+  run.sandbox.removeEventListener = (type, fn) => {
+    listeners.set(type, listenersOf(type).filter(item => item !== fn));
+  };
+  const fire = (type, event) => {
+    for (const fn of listenersOf(type).slice()) fn(event);
+  };
   run.sandbox.IntersectionObserver = class { observe() {} disconnect() {} };
   run.sandbox.setInterval = fn => { const id = setInterval(fn, 100000); timers.push(id); return id; };
-  return { run, ids, doc, assigned, timers };
+  return { run, ids, doc, assigned, timers, fire, listeners };
 }
 
 async function settleBell(harness) {
@@ -5643,6 +5653,85 @@ test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空�
   const bareCall = bare.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
   assert.match(bareCall.url, /namespace=prod/, '裸 URL 仍按持久化范围取数（既有行为不变）');
   assert.equal(layouts[2].scopeAll, false);
+});
+
+function resumeMemory(harness) {
+  const mem = new Map();
+  harness.run.sandbox.sessionStorage = {
+    getItem: k => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: k => mem.delete(k),
+  };
+  return mem;
+}
+
+test('#1111 切范围整页重载：先存滚动位与焦点键，mountLayout 后原位恢复', async () => {
+  const h = await layoutHarness();
+  try {
+    const mem = resumeMemory(h);
+    h.run.sandbox.URLSearchParams = URLSearchParams;
+    const location = h.run.sandbox.location;
+    location.pathname = '/trace.html';
+    location.search = '?namespace=default&id=tsk_1';
+    location.href = 'https://anotify.test/trace.html?namespace=default&id=tsk_1';
+    h.run.sandbox.history = {
+      replaceState: (_state, _title, url) => {
+        const parsed = new URL(String(url), 'https://anotify.test');
+        location.pathname = parsed.pathname;
+        location.search = parsed.search;
+      },
+    };
+    h.run.sandbox.scrollY = 640;
+    const focused = [];
+    const retry = h.doc.createElement('button');
+    retry.setAttribute('id', 'trace-retry');
+    retry.focus = () => { focused.push('trace-retry'); };
+    h.doc.body.append(retry);
+    h.doc.activeElement = retry;
+
+    h.run.A.switchScope('prod');
+    assert.equal(location.reloaded, true, '切范围仍必须整页重载（URL 是唯一真源）');
+    const rec = JSON.parse(mem.get('anotify.reload.resume'));
+    assert.equal(rec.scrollY, 640, '重载前必须记下滚动位');
+    assert.deepEqual(rec.focus, { id: 'trace-retry' }, '重载前必须记下焦点锚点');
+    assert.equal(rec.url, '/trace.html?namespace=prod&id=tsk_1', '续位记录认的是重载后的 URL（换 ns 后仍能对上）');
+
+    const painted = [];
+    h.run.sandbox.scrollTo = (_x, y) => painted.push(y);
+    h.run.sandbox.scrollY = 0;
+    h.doc.activeElement = h.doc.body;
+    h.run.A.mountLayout({ active: 'trace' });
+    for (let i = 0; i < 20 && !painted.length; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    assert.ok(painted.length, 'mountLayout 后必须真的滚回原来的位置');
+    assert.ok(painted.every(y => y === 640), '滚回的是记录的 y，实际：' + JSON.stringify(painted));
+    assert.deepEqual(focused, ['trace-retry'], '焦点回到切换前那个控件，不是回落 body');
+    assert.equal(mem.has('anotify.reload.resume'), false, '续位记录是一次性的：恢复后即删');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1111 跨标签切范围：有未保存改动时不强制重载，保存后才跟随', async () => {
+  const h = await layoutHarness({ storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    const mem = resumeMemory(h);
+    h.run.sandbox.location.pathname = '/events.html';
+    h.run.sandbox.location.search = '?namespace=default';
+    h.run.sandbox.scrollY = 300;
+    h.run.A.mountLayout({ active: 'events' });
+    let dirty = true;
+    const release = h.run.A.guardUnload(() => dirty);
+    assert.equal(typeof h.run.A.hasUnsavedWork, 'function', 'hasUnsavedWork 是共享 helper');
+    assert.equal(h.run.A.hasUnsavedWork(), true, '有未保存改动的页面必须能被外壳查到');
+
+    h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'prod' }) });
+    assert.equal(h.run.sandbox.location.reloaded, false, '有未保存改动时不得强制重载');
+    assert.equal(mem.has('anotify.reload.resume'), false, '没重载就不该留下续位记录');
+
+    release();
+    assert.equal(h.run.A.hasUnsavedWork(), false, 'guard 释放后不再算脏');
+    h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'prod' }) });
+    assert.equal(h.run.sandbox.location.reloaded, true, '没有未保存改动时照旧整页跟随');
+    assert.equal(JSON.parse(mem.get('anotify.reload.resume')).scrollY, 300, '跟随重载同样要续位');
+  } finally { for (const id of h.timers) clearInterval(id); }
 });
 
 test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans；任务详情按 from 分发返回目标', async () => {

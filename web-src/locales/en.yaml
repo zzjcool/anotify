@@ -366,6 +366,7 @@ scope:
   no_namespace_here: "This page isn't scoped to a namespace"
   healed: "The namespace you were in was deleted; switched to {ns}"
   shared_note: "Namespaces in this deployment are shared by all members"
+  sync_deferred: "Another tab switched namespace. This page has unsaved changes — save them, then reload to sync."
   deployment_wide_hint: "This page is the same across the whole deployment — it does not change with the namespace"
 graph:
   zoom_in: Zoom in
