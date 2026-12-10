@@ -104,7 +104,9 @@ common:
     orphans: Blocked tasks
     events: Event Stream
     capabilities: Capabilities
+    capabilities_hint: scripts to run
     playbooks: "Playbooks"
+    playbooks_hint: bundled steps
     nodes: Nodes
     namespaces: Namespaces
     keys: API Keys
@@ -120,6 +122,7 @@ common:
     admin_section: Admin
     admin: Admin Console
     sources: Sources
+    sources_hint: where events arrive
   lang:
     label: Language
     switcher_label: Switch language

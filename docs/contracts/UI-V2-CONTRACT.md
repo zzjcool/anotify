@@ -44,7 +44,7 @@
 |---|---|---|
 | `#page-main` | 17 个页面 | 每页恰好一个；`mountLayout` 必需 |
 | `#sidebar` `#sidebar-overlay` `#menu-btn` | `partials.js` | 移动端开合用 `-translate-x-full`/`hidden` 状态类（可增强，不可改名） |
-| `.side-link` + `.active`、`.side-label` | `partials.js` / ui.css | 文本节点仍是链接最后一个文本子节点（e2e 取 label） |
+| `.side-link` + `.active`、`.side-label` | `partials.js` / ui.css | 图标 → 名字文本 →（可选）`.side-link-hint` 释义；名字真源是 `data-label` |
 | `#sidebar-username` `#sidebar-avatar` `#topbar-avatar` | `partials.js` | 登录态锚点 |
 | `#scope-switcher` 全套 `.scope-*` + `data-ns-id` + `aria-checked` + role | `partials.js` | 结构/属性不得删改；初始 `hidden` |
 | `#lang-switcher` `#lang-switcher-login [data-lang-list]` `#lang-switcher-data` | layout/partials | 消费后 remove；`[aria-current="true"]` 保留 |
