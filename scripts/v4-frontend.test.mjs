@@ -8133,6 +8133,100 @@ test('#934 纵向 silk 舞台能真的挂载并路由回边（EDGE_GAP 回归）
 	api.destroy();
 });
 
+test('#1104 carryZoom 把缩放与平移一起带回重建后的图，carryZoomState 给出可回传的视图状态', async () => {
+	const sandbox = loadFlowGraph();
+	const host = sandbox.document.createElement('div');
+	const view = { userZoom: true, zoom: 1.6, left: 140, top: 24 };
+	const api = sandbox.FlowGraph.mount(host, {
+		nodes: [
+			{ id: 'a', label: 'analyze', kind: 'succeeded' },
+			{ id: 'b', label: 'test', kind: 'succeeded' },
+		],
+		edges: [{ from: 'a', to: 'b' }],
+		t: stubT,
+		carryZoom: view,
+	});
+	await new Promise(resolve => setTimeout(resolve, 5));
+	assert.equal(api._debug.scale(), 1.6, '缩放按 carryZoom 恢复，不再被 fit 重置');
+	assert.deepEqual(plain(api.carryZoomState()), view, '缩放与平移一起保住（重建前取的就是这份）');
+	const snap = api.snapshotPositions();
+	assert.equal(typeof snap.get, 'function', '快照能从实例上取到，页面不必自己摸 DOM');
+	assert.equal(snap.size, 0, '空容器没有节点可描（fake DOM 里量不到 .wf-node）');
+	const rect = { left: 10, top: 20, width: 238, height: 78 };
+	const card = (dataset, expanded) => ({
+		dataset,
+		classList: { contains: c => expanded && c === 'is-expanded' },
+		getBoundingClientRect: () => rect,
+	});
+	host.querySelectorAll = sel => (sel === '.wf-node' ? [card({ nodeId: 'node-a' }, false), card({ nodeId: 'node-b', cap: 'cap-b' }, true)] : []);
+	host.querySelector = sel => (sel === '.flograph-sizer' ? { getBoundingClientRect: () => ({ width: 640 }) } : null);
+	const keyed = api.snapshotPositions();
+	assert.deepEqual([...keyed.keys()], ['node-a', 'cap-b'], '节点没有 data-cap 时用 data-node-id 当键，否则快照永远是空的');
+	assert.equal(keyed.get('cap-b').expanded, true, '展开状态进快照（重建时才能恢复）');
+	assert.equal(keyed.canvasW, 640);
+	api.destroy();
+});
+
+test('#1104 主题重绘（_graphRebuild）把旧图的缩放/平移/展开状态并回重建参数', () => {
+	const { sandbox } = loadMock({ graphs: true });
+	const specs = [];
+	sandbox.FlowGraph.mount = (host, spec) => {
+		specs.push(spec);
+		return {
+			fit() {},
+			replay() {},
+			_debug: { animated: () => false },
+			snapshotPositions: () => {
+				const snap = new Map([['cap-a', { rects: [], expanded: true }]]);
+				snap.canvasW = 900;
+				return snap;
+			},
+			carryZoomState: () => ({ userZoom: true, zoom: 1.4, left: 120, top: 8 }),
+		};
+	};
+	const task = name => ({
+		metadata: { name },
+		spec: { traceUID: 'trace_carry', parentTaskId: null, capability: { name: 'cap-a', version: 1 }, params: {} },
+		status: { phase: 'succeeded', attempt: 1, maxAttempts: 1 },
+	});
+	const host = sandbox.document.createElement('div');
+	sandbox.AnotifyGraphs.taskChain(host, { tasks: [task('tsk_carry_1')], t: stubT, animate: false });
+	assert.equal(specs.length, 1);
+	assert.equal(specs[0].flipFrom, undefined, '首挂载没有旧图可保位');
+	host._graphRebuild();
+	assert.equal(specs.length, 2, '主题重绘重挂一次');
+	assert.equal(specs[1].flipFrom.size, 1, '重建带上了旧图快照');
+	assert.deepEqual(plain(specs[1].carryZoom), { userZoom: true, zoom: 1.4, left: 120, top: 8 });
+	assert.deepEqual([...specs[1].expandedCaps], ['cap-a'], '展开状态从旧图快照派生回来');
+	host._graphRebuild();
+	assert.deepEqual([...specs[2].expandedCaps], ['cap-a'], '再次重绘不重复累积 expandedCaps');
+	assert.equal(specs[2].flipFrom.size, 1);
+	const cap = sandbox.document.createElement('div');
+	sandbox.AnotifyGraphs.capabilityFlow(cap, {
+		src: { name: 'deploy-hook', kind: 'webhook' },
+		topology: { nodes: [{ id: 'cap-a', label: 'cap-a', kind: 'pipe', entry: true }], edges: [] },
+		t: stubT,
+	});
+	cap._graphRebuild();
+	assert.deepEqual(plain(specs.at(-1).carryZoom), { userZoom: true, zoom: 1.4, left: 120, top: 8 }, '预览页（capabilityFlow）的重建也不掉状态');
+	assert.equal(specs.at(-1).flipFrom.size, 1, '预览页重建同样带上快照');
+});
+
+test('#1104 trace 页刷新前从旧图取快照：重建走 flipFrom/carryZoom 而不是从零挂载', async () => {
+	const run = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1');
+	const mounted = run.get('trace-graph');
+	assert.ok(mounted && mounted._graphSpec, '首屏已挂图');
+	const snap = new Map([['analyze', { rects: [], expanded: false }]]);
+	snap.canvasW = 820;
+	const view = { userZoom: true, zoom: 1.5, left: 96, top: 12 };
+	mounted._graph = { snapshotPositions: () => snap, carryZoomState: () => view };
+	await run.get('trace-refresh').fire('click');
+	await run.settle();
+	const spec = run.get('trace-graph')._graphSpec;
+	assert.equal(spec.flipFrom, snap, '重建参数带上了刷新前的节点位置/展开快照');
+	assert.deepEqual(plain(spec.carryZoom), view, '缩放与平移跟着进新图');
+});
+
 test('G1 Silk pan defers capture for native clicks and retains horizontal/vertical drag suppression and cleanup', () => {
   const source = readFileSync(path.join(ROOT, 'web/flograph.js'), 'utf8');
   const start = source.indexOf('\t\tfunction onPointerDown(ev) {'), end = source.indexOf('\t\tconst onStopFollow', start);
