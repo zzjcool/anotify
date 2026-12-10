@@ -68,6 +68,12 @@
   const list = $("orp-list"), summary = $("orp-summary");
   let generation = 0;
   const LIMIT = 100;
+  const state = A.listState({
+    page: "orphans.html",
+    keys: ["age"],
+    defaults: { age: "120" },
+    bind: { age: "orp-age" },
+  });
   const EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>';
 
   const reasonLabel = code => (code ? t("reason." + code, code) : "—");
@@ -102,7 +108,7 @@
     box.dataset.task = res.id || "";
     const head = make("div", "orp-head");
     const id = make(scope === "*" ? "span" : "a", "orp-id mono", res.id || "—");
-    if (scope !== "*") id.href = "message.html?namespace=" + encodeURIComponent(scope) + "&id=" + encodeURIComponent(res.id || "");
+    if (scope !== "*") id.href = "message.html?namespace=" + encodeURIComponent(scope) + "&id=" + encodeURIComponent(res.id || "") + "&from=orphans";
     head.append(id);
     if (res.id) {
       const copy = make("button", "btn btn-ghost btn-sm", t("copy_id", "复制任务 ID"));
@@ -151,7 +157,7 @@
       return;
     }
     const scope = ALL_NS ? "*" : A.readScope().namespace;
-    const age = $("orp-age").value;
+    const age = state.get("age");
     refresh.disabled = true;
     refresh.setAttribute("aria-busy", "true");
     summary.textContent = t("loading", "正在读取…");
@@ -181,12 +187,16 @@
         refresh.disabled = false;
         refresh.removeAttribute("aria-busy");
         list.removeAttribute("aria-busy");
+        state.restoreScroll();
       }
     }
   }
 
   $("orp-refresh").addEventListener("click", load);
-  $("orp-age").addEventListener("change", load);
+  $("orp-age").addEventListener("change", () => {
+    state.set("age", $("orp-age").value);
+    load();
+  });
   load();
 })();
 </script>
