@@ -1080,6 +1080,55 @@ test("loadErrorNode 把 reason 交给 errorKind：409 in_flight_tasks 是「还�
 	);
 });
 
+test("#1123 errorLine：内联状态行只给人话，reason/message/状态码不上屏；CAS 撞车用「草稿保留」那句", () => {
+	const { A } = loadAnotify();
+	assert.equal(
+		A.errorLine({ status: 409, reason: "resource_version_conflict", message: "resource version conflict: want 7 got 3" }),
+		"内容已被别处修改，草稿完整保留。请先刷新再重试，不会自动覆盖。",
+		"CAS 撞车翻成「草稿还在」这句（与 node/nodes/namespace 三页共用同一键）",
+	);
+	const forbidden = A.errorLine({ status: 403, reason: "forbidden", message: "permission denied: policy ns-read rejected" });
+	assert.match(forbidden, /你没有权限执行这个操作/, "403 说清是权限问题，并给出去找谁");
+	assert.doesNotMatch(forbidden, /forbidden|permission denied|403/, "机器原文与状态码不进给用户读的那句话");
+	const server = A.errorLine({ status: 500, reason: "internal", message: "pq: duplicate key value" });
+	assert.match(server, /服务端出错/, "5xx 走 errorKind 的 server 分级");
+	assert.doesNotMatch(server, /pq: duplicate key value|internal|500/, "库层原文只进复制详情 / data-reason");
+	assert.match(A.errorLine({ status: 0, reason: "Timeout", message: "等待 30 秒没有响应" }), /连不上服务端/, "超时仍是 offline 处境");
+	assert.match(A.errorLine(null), /请求失败/, "空错误也给一句人话，不抛错");
+});
+
+test("#1123 配置页、后台页与源编辑器不再把机器原文直接上屏", () => {
+	const scriptOf = (page) => {
+		const html = readFileSync(path.join(ROOT, "web-src/pages/" + page), "utf8");
+		return html.slice(html.indexOf('{{define "script"}}'));
+	};
+	for (const page of ["namespace.html", "node.html", "nodes.html", "admin.html"]) {
+		const script = scriptOf(page);
+		assert.doesNotMatch(script, /const errorText = /, page + " 不再留一份页内 errorText（#1123：逐字相同的直拼副本）");
+		assert.doesNotMatch(script, /\+ ': ' \+ (?:\(e\.(?:reason|message)|detail)/, page + " 不得把 reason/message 拼进状态行");
+	}
+	assert.match(scriptOf("node.html"), /varsSetState\(reasonText\(e\), true\)/, "node.html 的 vars 保存走页内 reasonText");
+	assert.match(scriptOf("node.html"), /'yaml_invalid'\) : reasonText\(e\)/, "node.html 的 YAML 保存走页内 reasonText");
+	const ns = scriptOf("namespace.html");
+	assert.match(ns, /msg\('namespace-state', n\('saved'\) \+ ' · ' \+ A\.errorLine\(refreshed\.error\), true\)/, "命名空间页刷新失败接共享 errorLine");
+	assert.match(scriptOf("nodes.html"), /message\('reg-error', A\.errorLine\(e\), true\)/, "节点页登记失败接共享 errorLine");
+	assert.match(scriptOf("admin.html"), /msg\('system-state', A\.errorLine\(e\), true\)/, "后台系统配置页接共享 errorLine");
+	const editor = readFileSync(path.join(ROOT, "web/source-editor.js"), "utf8");
+	assert.doesNotMatch(
+		editor,
+		/\[err\.reason,err\.message\]/,
+		"保存/试运行失败不再直拼 reason/message（读不到配置那句按 e2e POLL-EDIT-11 仍要带传输层原因，走 pollLoadFailed）",
+	);
+	assert.match(editor, /A\.errorLine\(err\)/, "源编辑器的错误提示走共享 errorLine");
+	assert.equal(
+		(editor.match(/A\.toast\(A\.errorLine\(err\),"error"\)/g) || []).length,
+		2,
+		"保存失败与试运行失败两条 toast 都走 errorLine",
+	);
+	assert.doesNotMatch(editor, /"secretSet: "\s*\+/, "凭据是否已设只用人话（字段名 + 布尔值是调试值，不算状态行）");
+	assert.match(editor, /source_detail\.secret_set_yes/, "与源详情页共用同一句 secret_set 文案");
+});
+
 test("login classifyFailure 认 reason=Timeout：超时落 offline，不冒充「服务端错误（HTTP 5xx）」", () => {
 	const source = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
 	const start = source.indexOf("function classifyFailure(");
@@ -7207,7 +7256,8 @@ test("R1 namespace config: 保存把 CAS 令牌绑在已加载的 RV 上、写 /
   await run.get('namespace-save').onclick(); await run.settle();
   const state = b2Text(run.get('namespace-state'));
   assert.match(state, /nodes\.v4\.saved/, 'the save itself is still reported');
-  assert.match(state, /nodes\.v4\.error/, 'the failed refresh stays visible');
+  assert.match(state, /服务端出错/, '#1123：刷新失败的说明走 errorFacts 分级（不再拼机器原文）');
+  assert.doesNotMatch(state, /501/, '状态码不上屏');
   assert.equal(run.calls.some(c => c.opts && c.opts.method === 'PUT' && c.url === '/v1/namespaces/prod/yaml'), false, 'no namespace write ever crosses scopes');
 });
 

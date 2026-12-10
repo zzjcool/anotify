@@ -191,7 +191,6 @@
   $('node-back').href = A.listBackHref('nodes.html', 'nodes.html');
   const make = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const msg = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
-  const errorText = e => e.status === 409 && e.reason === 'resource_version_conflict' ? t('stale') : t('error') + ': ' + (e.reason || '') + ' ' + e.message;
   /* #626：动作失败的句子只写人话 —— 已知原因（升级码 / 版本冲突）翻成四语言，未知给一句通用失败；
      原始 reason 落在 data-reason 上供排障，不拼进给用户读的那句话。 */
   const REASON_KEYS = ['need_root', 'bad_sha', 'download_failed', 'not_supported', 'drain_unconfirmed'];
@@ -286,7 +285,7 @@
       await saveNodeDoc();
       varsDirty = false; varsSetState(t('vars_saved'));
       await loadYAML(); await refreshVars();
-    } catch (e) { varsSetState(errorText(e), true); }
+    } catch (e) { varsSetState(reasonText(e), true); }
     finally { $('node-vars-save').disabled = !varsDirty; }
   };
 
@@ -386,7 +385,7 @@
       $('node-yaml-text').textContent = value.yaml;
       if (!yamlDirty) $('node-yaml-input').value = value.yaml;
       adoptYAML(value.yaml);
-    } catch (e) { $('node-yaml-text').textContent = ''; A.toast(errorText(e), 'error'); }
+    } catch (e) { $('node-yaml-text').textContent = ''; A.toast(reasonText(e), 'error'); }
   }
   $('node-yaml-copy').onclick = () => A.copyText($('node-yaml-copy'), () => $('node-yaml-text').textContent);
   $('node-yaml-input').addEventListener('input', () => { yamlDirty = true; msg('node-yaml-state', t('yaml_dirty')); });
@@ -413,7 +412,7 @@
       const causes = Array.isArray(e.details?.causes) ? e.details.causes : [];
       showYAMLErrors(causes);
       const stale = e.status === 409 && e.reason === 'resource_version_conflict';
-      msg('node-yaml-state', causes.length ? t('yaml_invalid') : errorText(e), true);
+      msg('node-yaml-state', causes.length ? t('yaml_invalid') : reasonText(e), true);
       // 撞上版本冲突时把服务端的最新原文重新拉一次（不覆盖用户草稿）：好让人对着改。
       if (stale) await loadYAML();
       throw e;
@@ -701,7 +700,7 @@
     } catch (e) {
       // 配置摘要只是便利视图：读不到就在原地说明，YAML 卡照旧显示主读面。
       const host = $('node-config-summary');
-      host.replaceChildren(make('p', 'c2-note is-error', errorText(e)));
+      host.replaceChildren(make('p', 'c2-note is-error', reasonText(e)));
     }
   }
   /* #626：「不可撤销」只留给删除与轮换；「已是最新」要问过一次中枢才知道。 */

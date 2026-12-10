@@ -5025,6 +5025,14 @@
 		};
 	}
 
+	function errorLine(err) {
+		const facts = errorFacts(err);
+		const reason = err && typeof err === "object" ? String(err.reason || "") : "";
+		if (facts.status === 409 && reason === "resource_version_conflict")
+			return t("nodes.v4.stale", "内容已被别处修改，草稿完整保留。请先刷新再重试，不会自动覆盖。");
+		return facts.hint ? facts.title + " · " + facts.hint : facts.title;
+	}
+
 	/* ---------- 弹层：共享开关 + 退场（D6/D7） ----------
 	 * 9 个页内 modal 各自维护 hidden↔flex（见 web-src/pages/*.html）。这里只补
 	 * 三件共享的事，不改各页的打开逻辑与 aria：
@@ -7065,6 +7073,7 @@
 		// #378：错误分级 / 持久错误条 / 统一危险弹层 / 已删除·撤销
 		errorBar,
 		errorFacts,
+		errorLine,
 		confirmDanger,
 		promptInput,
 		guardDirty,
