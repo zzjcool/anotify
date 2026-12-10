@@ -371,9 +371,10 @@ for(const lang of LANGS)add('pages-21-'+lang,async d=>{
       continue;
     }
     await d.page.locator(pageAnchors[file]).first().waitFor();
+    if(file==='namespace')await d.page.locator('#namespace-vars:not([disabled])').waitFor({state:'attached'});
     assert.equal(await d.page.evaluate(()=>document.documentElement.lang),lang);
     const title=(await d.page.title()).trim();assert.ok(title.length>0);
-    const text=await d.page.locator('body').innerText();assert.ok(!/\b(?:pb\.v4|nodes\.v4|sources\.v4|caps\.[a-z_])/.test(text),'No bare translation keys');
+    const text=await d.page.locator('body').innerText();assert.ok(!/\b(?:pb\.v4|nodes\.v4|sources\.v4|caps\.[a-z_]|namespace\.v4)/.test(text),'No bare translation keys');
     const cs=await d.calls();
     if(['source','source-detail','message','node','playbook'].includes(file))assert.ok(cs.some(c=>c.httpStatus===200&&c.result?.metadata?.name),'Actual detail controller successfully GETs named object');
     if(file==='docs'){await d.page.locator('a[href="#auth"]:visible').first().click();assert.equal(new URL(d.page.url()).hash,'#auth');}

@@ -6720,6 +6720,9 @@ test("R1 namespace config: 保存把 CAS 令牌绑在已加载的 RV 上、写 /
     sandbox.r1 = { failDefaultRead: () => { failDefaultRead = true; } };
   });
   assert.equal(typeof run.get('namespace-save').onclick, 'function', 'namespace 页必须真的接上配置编辑器（防止页面再搬走时静默变绿）');
+  const nsAdvanced = readFileSync(path.join(ROOT, 'web-src/pages/namespace.html'), 'utf8').match(/<details[^>]*id="ns-advanced"[^>]*>/);
+  assert.ok(nsAdvanced, 'namespace 页必须有「高级」折叠块 #ns-advanced');
+  assert.doesNotMatch(nsAdvanced[0], /\bopen\b/, '高级原始编辑区默认收起（#1124）');
   const vars = () => JSON.parse(run.get('namespace-vars').value);
   assert.deepEqual(vars(), plain(run.Mock.state.nsVars.default));
   assert.match(run.get('namespace-revisions').textContent, /resourceVersion=shared-config-rv/);
