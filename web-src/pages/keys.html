@@ -730,10 +730,7 @@
       function summaryLine() {
         const rows = visibleKeys();
         const active = rows.filter((k) => k.enabled).length;
-        return t("keys.summary", "{total} 个 Key · {active} 启用")
-          .replace("{total}", String(rows.length))
-          .replace("{active}", String(active))
-          .replace("{demo}", "");
+        return t("keys.summary", { total: String(rows.length), active: String(active), demo: "" }, "{total} 个 Key · {active} 启用");
       }
 
       // 四种视图互斥：loading / error / empty / ready
@@ -880,9 +877,8 @@
         if (
           !(await window.Anotify.confirmDanger({
             body: t(
-              "keys.confirm.revoke",
-              "确定停用「{name}」吗？使用它的 Agent 将无法上报。",
-            ).replace("{name}", k.name),
+              "keys.confirm.revoke", { name: k.name },
+              "确定停用「{name}」吗？使用它的 Agent 将无法上报。"),
             undo: false,
           }))
         )
@@ -895,14 +891,11 @@
           k.enabled = false;
           renderKeys();
           window.Anotify.toast(
-            t("keys.toast.revoked", "已停用「{name}」").replace("{name}", k.name),
+            t("keys.toast.revoked", { name: k.name }, "已停用「{name}」"),
           );
         } catch (e) {
           window.Anotify.toast(
-            t("keys.toast.revoke_failed", "停用失败：{msg}").replace(
-              "{msg}",
-              Anotify.errorFacts(e).copy,
-            ),
+            t("keys.toast.revoke_failed", { msg: Anotify.errorFacts(e).copy }, "停用失败：{msg}"),
             "error",
           );
         }
@@ -1036,9 +1029,8 @@
         const nameLen = [...name].length;
         if (nameLen > 64) {
           errEl.textContent = t(
-            "keys.error.name_too_long",
-            "名字最多 64 个字符（当前 {n} 个）",
-          ).replace("{n}", String(nameLen));
+            "keys.error.name_too_long", { n: String(nameLen) },
+            "名字最多 64 个字符（当前 {n} 个）");
           errEl.classList.remove("hidden");
           if (nameEl) nameEl.focus({ preventScroll: true });
           return;
@@ -1069,10 +1061,7 @@
           const done = $("create-done");
           if (done) done.focus({ preventScroll: true });
         } catch (e) {
-          errEl.textContent = t("keys.error.create_failed", "创建失败：{msg}").replace(
-            "{msg}",
-            Anotify.errorFacts(e).copy,
-          );
+          errEl.textContent = t("keys.error.create_failed", { msg: Anotify.errorFacts(e).copy }, "创建失败：{msg}");
           errEl.classList.remove("hidden");
         } finally {
           if (btn) {

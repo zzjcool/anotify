@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,55 +16,83 @@ import (
 // auth sessions / auth passkeys）共用同一套语义，与 `console/events`、
 // `tasks/{id}/emissions` 逐字一致：
 //
-//   - `limit`：缺省 50；非整数 → 400（`limit must be an integer`）；数值越界不报错：
-//     `<=0` 按 50 处理，`>500` 钳到 500（不悄悄换成更小的窗口——#236 的回归）；
+//   - `limit`：缺省 50；非整数 → 400（`limit must be an integer`）；越界由端点的
+//     pageLimitMode 定：clamp 钳到上限（#236），fold 照 store 的 `>cap→缺省`（tasks 列表）；
 //   - `continue`：不透明游标，绑定查询作用域（namespace / 用户 / 列表身份）。坏令牌、
-//     跨作用域的令牌 → 400；**不**做「尽力解释」——静默回退成第一页会让翻页莫名
-//     跳回最新，跨作用域更会变成读越权记录；
+//     跨作用域的令牌 → 400；**不**做「尽力解释」——静默回退成第一页会让翻页莫名跳回最新；
 //   - 末页不带 `continue`（资源信封的 `metadata.continue` 省略；非信封列表回 `""`）。
 //
-// 游标是 **keyset**：令牌里存上一页最后一行的排序键（排序键 + 破平局的 id），
-// 翻页只做 `<`/`>` 比较，不用 OFFSET——跨页插入/删除不会让同一行出现两次或被跳过。
+// 游标是 **keyset**：令牌里存上一页最后一行的排序键 + 破平局的 id，翻页只做 `<`/`>`
+// 比较，不用 OFFSET——跨页插入/删除不会让同一行出现两次或被跳过。
 const (
 	pageDefaultLimit = 50
 	pageLimitCap     = 500
 )
 
-// pageLimit 解析 `?limit=`（口径见上）。
-func pageLimit(r *http.Request) (int, error) {
-	n, err := taskQueryInt(r, "limit", 0)
-	if err != nil {
-		return 0, err
+// pageLimitMode 是 `?limit=` 越界时各端点的既有语义（契约差异，不要合并成一档）。
+type pageLimitMode int
+
+const (
+	pageLimitClamp    pageLimitMode = iota // `<=0` → 缺省；`> 上限` → 钳到上限（列表端点，含 capability audit 的 50/200）
+	pageLimitFold                          // `<=0` 或 `> 上限` → 缺省（tasks 列表；同 store.ListTasks）
+	pageLimitStrict                        // `< 1` 或 `> 上限` → 400（source / secret audit）
+	pageLimitPositive                      // 显式 `<=0` → 400；`cap<=0` 时上限由 store 钳（orphans）
+)
+
+// pageLimit 解析 `?limit=`（错误是 Status 信封）。
+func pageLimit(r *http.Request, mode pageLimitMode) (int, error) {
+	n, msg := pageLimitValue(r.URL.Query().Get("limit"), pageDefaultLimit, pageLimitCap, mode)
+	if msg != "" {
+		return 0, errStatus(http.StatusBadRequest, reasonBadRequest, msg)
 	}
-	return taskClampListLimit(n), nil
+	return n, nil
 }
 
-// pageLimitPlain 是 auth / admin 域（错误体是 `{error}` 而不是 Status 信封）的
-// 同一套 limit 口径；第二个返回值非空表示 400 文本。
-func pageLimitPlain(r *http.Request) (int, string) {
-	raw := strings.TrimSpace(r.URL.Query().Get("limit"))
+// pageLimitPlain 是 auth / admin 域（错误体是 `{error}`）的同一套口径；第二个返回值非空是 400 文本。
+func pageLimitPlain(r *http.Request, mode pageLimitMode) (int, string) {
+	return pageLimitValue(r.URL.Query().Get("limit"), pageDefaultLimit, pageLimitCap, mode)
+}
+
+// pageLimitValue 解析原始 limit 并按 mode 归一化；def / cap 是该端点的契约口径。
+func pageLimitValue(raw string, def, cap int, mode pageLimitMode) (int, string) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return pageDefaultLimit, ""
+		return def, ""
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil {
 		return 0, "limit must be an integer"
 	}
-	if n <= 0 {
-		return pageDefaultLimit, ""
-	}
-	if n > pageLimitCap {
-		return pageLimitCap, ""
+	switch mode {
+	case pageLimitFold:
+		if n <= 0 || n > cap {
+			return def, ""
+		}
+	case pageLimitStrict:
+		if n < 1 || n > cap {
+			return 0, fmt.Sprintf("limit must be between 1 and %d", cap)
+		}
+	case pageLimitPositive:
+		if n <= 0 {
+			return 0, "limit must be a positive integer"
+		}
+		if cap > 0 && n > cap {
+			return cap, ""
+		}
+	default:
+		if n <= 0 {
+			return def, ""
+		}
+		if n > cap {
+			return cap, ""
+		}
 	}
 	return n, ""
 }
 
-// pageCursorEnvelope 是通用 keyset 游标：binding + 排序键的字符串投影。
+// pageCursorEnvelope 是通用 keyset 游标：binding + 有序排序键的字符串投影。
 //
-// 与 `cursorEnvelope`（events / emissions 的 (created_at, id)）并存而不是替换：
-// 那些端点已经在用 `{b,i,t}`，换形状会让已经发出去的游标失效。这里只是把「位置」
-// 从两个固定字段放宽成有序键列表——各列表的排序键个数与类型本来就不同
-// （capabilities 是 (name, version)，其余是 (created_at|name, id)）。
+// 与 `cursorEnvelope`（events / emissions 的 `{b,i,t}`）并存：换形状会让已发出去的游标失效。
 // 令牌里没有秘密，因此不签名：防的是误用与越权组合，不是伪造。
 type pageCursorEnvelope struct {
 	B string   `json:"b"`
@@ -122,8 +151,7 @@ func pageCursorInt64(raw string) (int64, error) {
 	return n, nil
 }
 
-// pageCursorMessage 把游标错误翻成 auth / admin 域的错误文本
-// （同一批 400，只是错误体形状不同：那边是 `{error}`，不是 Status 信封）。
+// pageCursorMessage 把游标错误翻成 auth / admin 域（`{error}`）的 400 文本。
 func pageCursorMessage(err error) string {
 	var ae *apiError
 	if errors.As(err, &ae) {
@@ -148,7 +176,7 @@ func pageAfterTimeID(r *http.Request, binding string) (int64, string, error) {
 	return at, keys[1], nil
 }
 
-// pageAfterNameID 解析 `(name, id)` 两键游标（nodes）；没有游标时返回 ("", "", nil)。
+// pageAfterNameID 解析 `(name, id)` 两键游标（nodes / capabilities）；没有游标时返回 ("", "", nil)。
 func pageAfterNameID(r *http.Request, binding string) (string, string, error) {
 	keys, err := decodePageCursor(r.URL.Query().Get("continue"), binding, 2)
 	if err != nil || len(keys) == 0 {
@@ -157,10 +185,34 @@ func pageAfterNameID(r *http.Request, binding string) (string, string, error) {
 	return keys[0], keys[1], nil
 }
 
-// pageCut 收口「多取一行判定还有没有下一页」+ 生成末行游标。
-//
-// rows 是 `limit+1` 条候选；返回本页切片（最多 limit 条）与 continue 令牌
-// （末页为空串）。keyOf 把一行投影成它的排序键（与列表的 ORDER BY 同序）。
+// pageAfterNameVersion 解析 `(name, version)` 两键游标（capabilities）。
+func pageAfterNameVersion(r *http.Request, binding string) (string, int, error) {
+	name, rawVersion, err := pageAfterNameID(r, binding)
+	if err != nil || rawVersion == "" {
+		return "", 0, err
+	}
+	version, err := pageCursorInt64(rawVersion)
+	if err != nil {
+		return "", 0, err
+	}
+	return name, int(version), nil
+}
+
+// pageAfterTimeRowID 解析 `(created_at, rowid)` 两键游标（auth sessions）。
+func pageAfterTimeRowID(r *http.Request, binding string) (int64, int64, error) {
+	at, rawRowID, err := pageAfterTimeID(r, binding)
+	if err != nil || rawRowID == "" {
+		return 0, 0, err
+	}
+	rowID, err := pageCursorInt64(rawRowID)
+	if err != nil {
+		return 0, 0, err
+	}
+	return at, rowID, nil
+}
+
+// pageCut 收口「多取一行判定还有没有下一页」+ 生成末行游标（末页 continue 为空串）。
+// rows 是 `limit+1` 条候选；keyOf 把一行投影成它的排序键（与列表的 ORDER BY 同序）。
 func pageCut[T any](rows []T, limit int, binding string, keyOf func(T) []string) ([]T, string) {
 	if len(rows) <= limit {
 		return rows, ""

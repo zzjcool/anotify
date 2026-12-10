@@ -126,7 +126,7 @@
  */
 const A = window.Anotify;
 A.expectGraphics(); // 解析期声明本页会画图：取库只准走 A.graphLib()（它等 defer 图库执行完，直接探库全局会误判）
-const t = (k, d) => A.t(k, d);
+const t = (k, vars, fallback) => A.t(k, vars, fallback);
 const {
   el, nsApi, api, apiList, nsPath, model, itemsOf, loadErrorNode, copyText, sourceKindLabel, readScope, saveScope, ready, warningsOf,
 } = A;

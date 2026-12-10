@@ -73,7 +73,7 @@ func (a *playbookAPI) list(w http.ResponseWriter, r *http.Request) {
 		writePlaybookAPIError(w, err)
 		return
 	}
-	limit, err := pageLimit(r)
+	limit, err := pageLimit(r, pageLimitClamp)
 	if err != nil {
 		writePlaybookAPIError(w, err)
 		return
@@ -568,8 +568,8 @@ func decodePlaybookAction(r *http.Request) (playbookActionBody, error) {
 // ---------- 响应形状 ----------
 
 // playbookStatus 是 Playbook 的 status 读模型（playbook.md §6.1）：每一项都必须真实派生，
-// 派不出来就给空（宁少不编）。items / sources / lastInstallId / unapplied 来自回执历史，
-// conditions 是成员能力四条 condition 的聚合，ready 由 conditions + unapplied 派生。
+// 派不出来就给空（宁少不编）。items 的成员名来自回执，版本 / state 取能力当前版本（#1097）；conditions 是成员能力四条 condition 的聚合，
+// lastInstallId / unapplied 来自回执，ready 由 conditions + unapplied 派生。
 // 刻意**没有** `blocker`：条件拿不到时给一个 blocker 就是纯编造，故省略该键。
 type playbookStatus struct {
 	Ready       bool                      `json:"ready"`
@@ -686,6 +686,7 @@ func (a *playbookAPI) statusForWith(ctx context.Context, ns string, row *store.P
 		st.LastInstall = list.Installs[0].LastInstallID
 		st.Items = playbookItemsFromInstalls(list.Installs)
 		st.Conditions, capStates = a.memberConditions(ctx, memberFacts, memberRows)
+		playbookItemsCurrentVersions(st.Items, memberRows)
 		for i := range st.Items {
 			if st.Items[i].Kind != playbookItemKindCapability {
 				continue
@@ -748,18 +749,17 @@ func (a *playbookAPI) memberFactsDegraded(ctx context.Context, ns string, groups
 }
 
 func (a *playbookAPI) memberFacts(ctx context.Context, ns string, groups [][]store.PlaybookInstallGroup) (*playbookMemberFacts, error) {
-	latest := make([]map[string]int, len(groups))
+	receipt := make([]map[string]int, len(groups))
 	refs := make([]string, 0, len(groups))
 	seen := make(map[string]bool, len(groups))
 	for i, group := range groups {
-		latest[i] = capabilityLatestVersionByName(group)
-		for name, version := range latest[i] {
-			ref := store.FormatRef(name, version)
-			if seen[ref] {
+		receipt[i] = capabilityLatestVersionByName(group)
+		for name := range receipt[i] {
+			if seen[name] {
 				continue
 			}
-			seen[ref] = true
-			refs = append(refs, ref)
+			seen[name] = true
+			refs = append(refs, name)
 		}
 	}
 	resolved, err := a.d.DB.ResolveRefs(ctx, ns, refs)
@@ -777,14 +777,14 @@ func (a *playbookAPI) memberFacts(ctx context.Context, ns string, groups [][]sto
 		return nil, err
 	}
 	out := &playbookMemberFacts{caps: caps, rows: make([][]*store.CapabilityVersion, len(groups))}
-	for i := range latest {
-		names := make([]string, 0, len(latest[i]))
-		for name := range latest[i] {
+	for i := range receipt {
+		names := make([]string, 0, len(receipt[i]))
+		for name := range receipt[i] {
 			names = append(names, name)
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			if row := resolved[store.FormatRef(name, latest[i][name])]; row != nil {
+			if row := resolved[name]; row != nil {
 				out.rows[i] = append(out.rows[i], row)
 			}
 		}
@@ -794,7 +794,7 @@ func (a *playbookAPI) memberFacts(ctx context.Context, ns string, groups [][]sto
 
 // memberConditions 把成员能力的四条 condition 聚合成包级的四条（playbook.md §6.1）。
 //
-// 输入是反查出来的成员行（groups[].capabilities = "name@version"）；同名能力取最高版本那一行（更早的行是安装历史，不是当前成员）。逐行调用能力自己的 status 派生（与 GET capability 同源，不另写一套判定），再按 type 归并：
+// 输入是成员能力的**当前版本**行（按名字解析 latest，与 GET capability 同源，回执里钉的旧版本不参与判定，#1097）。逐行调用能力自己的 status 派生（不另写一套判定），再按 type 归并：
 // 任一成员 False ⇒ 该 type False；reason/message 取第一个失败成员；members = 失败成员名；同时给出
 // items[].state 需要的 "no_node"（该能力的 NodesAvailable 不为 True）—— 词表沿用 playbook.md §6.1（ok / no_node），不新造第三套。
 func (a *playbookAPI) memberConditions(ctx context.Context, facts *capabilityFacts,
@@ -848,6 +848,21 @@ func (a *playbookAPI) memberConditions(ctx context.Context, facts *capabilityFac
 		out = append(out, condition)
 	}
 	return out, capStates
+}
+
+func playbookItemsCurrentVersions(items []playbookItem, rows []*store.CapabilityVersion) {
+	current := make(map[string]int, len(rows))
+	for _, row := range rows {
+		current[row.Name] = row.Version
+	}
+	for i := range items {
+		if items[i].Kind != playbookItemKindCapability {
+			continue
+		}
+		if version, ok := current[items[i].Name]; ok {
+			items[i].Version = version
+		}
+	}
 }
 
 func capabilityLatestVersionByName(groups []store.PlaybookInstallGroup) map[string]int {

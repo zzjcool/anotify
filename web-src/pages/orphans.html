@@ -50,7 +50,7 @@
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id);
-  const t = (key, fallback) => A.t("orphans." + key, fallback);
+  const t = (key, vars, fallback) => A.t("orphans." + key, vars, fallback);
   const ALL_NS = (() => {
     try {
       return (new URLSearchParams(location.search).get("namespace") || "").trim() === "*";
@@ -75,8 +75,8 @@
   const idleText = sec => {
     const n = Number(sec);
     if (!Number.isFinite(n) || n < 0) return "—";
-    if (n < 3600) return t("idle_min", "{n} 分钟前").replace("{n}", String(Math.max(1, Math.round(n / 60))));
-    return t("idle_hour", "{n} 小时前").replace("{n}", String(Math.round(n / 3600)));
+    if (n < 3600) return t("idle_min", { n: String(Math.max(1, Math.round(n / 60))) }, "{n} 分钟前");
+    return t("idle_hour", { n: String(Math.round(n / 3600)) }, "{n} 小时前");
   };
 
   function fix(row, scope) {
@@ -135,7 +135,7 @@
   }
 
   function truncatedNote() {
-    return t("truncated", "仅显示前 {n} 条，缩小时间窗可看全").replace("{n}", String(LIMIT));
+    return t("truncated", { n: String(LIMIT) }, "仅显示前 {n} 条，缩小时间窗可看全");
   }
 
   async function load() {
@@ -161,7 +161,7 @@
       if (current !== generation) return;
       const rows = Array.isArray(doc.orphans) ? doc.orphans : [];
       const truncated = rows.length >= LIMIT;
-      summary.textContent = t("count", "窗口内卡住 {n} 条").replace("{n}", String(rows.length)) + (truncated ? " · " + truncatedNote() : "");
+      summary.textContent = t("count", { n: String(rows.length) }, "窗口内卡住 {n} 条") + (truncated ? " · " + truncatedNote() : "");
       list.replaceChildren();
       if (!rows.length) {
         list.append(A.emptyNode({

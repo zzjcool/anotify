@@ -1021,10 +1021,8 @@ func TestPlaybookResourceNamespaceIsolation(t *testing.T) {
 	}
 }
 
-// TestPlaybookStatusAggregatesMemberConditions 钉住「体检」的两条判据都在**真实派生**：
-//
-//   - status.conditions 是成员能力四条 condition 的聚合（playbook.md §6.1）。
-//   - items[].state 用 §6.1 的词表：没有节点能跑它时是该能力的 `no_node`，不是一律 `ok`。
+// TestPlaybookStatusAggregatesMemberConditions 钉住「体检」的两条判据都在**真实派生**：conditions 是成员能力
+// 四条 condition 的聚合（playbook.md §6.1）；items[].state 用 §6.1 的词表（没有节点能跑它时是该能力的 `no_node`，不是一律 `ok`）。
 func TestPlaybookStatusAggregatesMemberConditions(t *testing.T) {
 	env := newPlaybookTestEnv(t)
 	slug := "status-agg"
@@ -1317,9 +1315,7 @@ func TestPlaybookStatusSupersededMemberVersion(t *testing.T) {
 	}
 }
 
-// TestPlaybookStatusItemsKeepLatestVersionPerName 守 #910：items 里每个能力名只出一行最高版本。
-// 安装是加法（capability_versions 只追加），三次升级后库里的 v1..v3 都是历史；但「这个预案现在有什么」
-// 按名字只有一个答案——少了这条去重，items 会长出 3 行、total 跟着虚高。
+// TestPlaybookStatusItemsKeepLatestVersionPerName 守 #910：items 里每个能力名只出一行，版本取当前版本（安装只追加，历史行不算成员）。
 func TestPlaybookStatusItemsKeepLatestVersionPerName(t *testing.T) {
 	ctx := context.Background()
 	env := newPlaybookTestEnv(t)
@@ -1382,5 +1378,170 @@ func TestPlaybookStatusItemsKeepLatestVersionPerName(t *testing.T) {
 	if len(doc.Status.Items) != 2 || doc.Status.Total != 2 || doc.Status.Sources.Total != 1 {
 		t.Fatalf("total 应是「唯一能力名数 + 源数」= 2，got total=%d sources=%+v items=%+v",
 			doc.Status.Total, doc.Status.Sources, doc.Status.Items)
+	}
+}
+
+type pbTestStatusView struct {
+	Ready      bool `json:"ready"`
+	Conditions []struct {
+		Type    string   `json:"type"`
+		Status  string   `json:"status"`
+		Members []string `json:"members"`
+	} `json:"conditions"`
+	Items []struct {
+		Kind    string `json:"kind"`
+		Name    string `json:"name"`
+		Version int    `json:"version"`
+		State   string `json:"state"`
+	} `json:"items"`
+}
+
+func (e *playbookTestEnv) statusView(t *testing.T, slug string) pbTestStatusView {
+	t.Helper()
+	rec := e.do(t, "GET", e.path("/"+slug), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get %s 应 200, got %d: %s", slug, rec.Code, rec.Body.String())
+	}
+	var doc struct {
+		Status pbTestStatusView `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("decode: %v (%s)", err, rec.Body.String())
+	}
+	return doc.Status
+}
+
+// TestPlaybookStatusUsesCurrentCapabilityVersion 守 #1097：成员能力的版本 / state / 四条 condition
+// 都按**当前版本**派生（与 GET capability 同源），回执里钉的旧版本不参与「现在有没有节点部署」的判定。
+// 真没部署的成员仍然 no_node、ready 仍然 false（判据不放松）。
+func TestPlaybookStatusUsesCurrentCapabilityVersion(t *testing.T) {
+	ctx := context.Background()
+	base := newResourceEnv(t, resourceEnvOpts{})
+	newPlaybookAPI(base.Deps).register(base.Mux)
+	newCapabilityAPI(base.Deps).register(base.Mux)
+	env := &playbookTestEnv{mux: base.Mux, db: base.DB, nsID: base.NS.ID, nsSlug: base.NS.Slug, cookie: base.Cookie}
+
+	slug := "status-current-version"
+	env.create(t, slug, map[string]string{
+		"playbook.yaml": pbTestEntryDoc(slug, 1,
+			[]string{"capabilities/review.yaml", "capabilities/orphan.yaml"}, nil),
+		"capabilities/review.yaml": pbTestCapabilityDoc("{{values.project}}-review", nil),
+		"capabilities/orphan.yaml": pbTestCapabilityDoc("{{values.project}}-orphan", nil),
+	})
+	if rec := env.do(t, "POST", env.path("/"+slug+"/install"), map[string]any{"values": pbTestValues("demo")}); rec.Code != http.StatusOK {
+		t.Fatalf("install 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	capsPath := strings.TrimSuffix(env.path(""), "/playbooks") + "/capabilities"
+	if rec := env.do(t, "POST", capsPath, capabilityBody("demo-review", 0, "#!/usr/bin/env bash\necho v2\n")); rec.Code != http.StatusCreated {
+		t.Fatalf("单独升级 demo-review 应 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	upgraded, err := env.db.GetCapabilityLatest(ctx, env.nsID, "demo-review")
+	if err != nil {
+		t.Fatalf("get demo-review latest: %v", err)
+	}
+	if upgraded.Version != 2 || upgraded.InstalledFrom != "" {
+		t.Fatalf("单独升级应产生 v2 且不带 installed_from，got version=%d installed_from=%q",
+			upgraded.Version, upgraded.InstalledFrom)
+	}
+
+	if _, err := env.db.CreateNode(ctx, &store.Node{Name: "node-holds-v2", Status: store.NodeStatusOnline, DeclaredNamespaces: []string{"*"}}); err != nil {
+		t.Fatalf("create node: %v", err)
+	}
+	node, err := env.db.GetNodeByName(ctx, "node-holds-v2")
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	grantNodeNamespaces(t, env.db, node.ID, "*")
+	if _, err := env.db.CreateDeployments(ctx, env.nsID, upgraded.ID, upgraded.Digest, []string{node.ID}); err != nil {
+		t.Fatalf("create deployments: %v", err)
+	}
+	dp, err := env.db.GetDeploymentByNodeCapability(ctx, env.nsID, node.ID, upgraded.ID)
+	if err != nil {
+		t.Fatalf("get deployment: %v", err)
+	}
+	if err := env.db.MarkDeployResult(ctx, env.nsID, dp.ID, store.DeploymentApplied, ""); err != nil {
+		t.Fatalf("mark deployment applied: %v", err)
+	}
+
+	view := env.statusView(t, slug)
+	conds := map[string]struct {
+		Status  string
+		Members []string
+	}{}
+	for _, c := range view.Conditions {
+		conds[c.Type] = struct {
+			Status  string
+			Members []string
+		}{c.Status, c.Members}
+	}
+	if len(conds) != 4 {
+		t.Fatalf("conditions 应有四条，实际 %+v", view.Conditions)
+	}
+	for _, typ := range []string{protocol.ConditionNodesAvailable, protocol.ConditionDeployed} {
+		c := conds[typ]
+		if c.Status != protocol.ConditionStatusFalse {
+			t.Fatalf("%s 应是 False（demo-orphan 还没部署）：%+v", typ, view.Conditions)
+		}
+		if len(c.Members) != 1 || c.Members[0] != "demo-orphan" {
+			t.Fatalf("%s.members 只应指名真没部署的 demo-orphan，实际 %+v", typ, c.Members)
+		}
+	}
+	if view.Ready {
+		t.Fatalf("有成员没部署时 ready 必须是 false: %+v", view.Conditions)
+	}
+	itemStates := map[string]struct {
+		Version int
+		State   string
+	}{}
+	for _, item := range view.Items {
+		itemStates[item.Name] = struct {
+			Version int
+			State   string
+		}{item.Version, item.State}
+	}
+	if got := itemStates["demo-review"]; got.Version != 2 || got.State != playbookItemOK {
+		t.Fatalf("demo-review 已是 v2 且节点持有新 digest：items 应是 {2 ok}，实际 %+v", got)
+	}
+	if got := itemStates["demo-orphan"]; got.Version != 1 || got.State != playbookItemStateNoNode {
+		t.Fatalf("demo-orphan 没部署：items 应是 {1 no_node}，实际 %+v", got)
+	}
+
+	rec := env.do(t, "GET", capsPath+"/demo-review", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET capability 应 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	capStatus := capObject(t, decodeCapJSON(t, rec)["status"], "status")
+	if got := capNumber(t, capStatus, "version"); got != 2 {
+		t.Fatalf("GET 裸 name 应解析到 v2，实际 %d", got)
+	}
+	for _, typ := range []string{protocol.ConditionImplemented, protocol.ConditionNodesAvailable, protocol.ConditionDownstreamResolved, protocol.ConditionDeployed} {
+		if got := capString(t, capConditionOf(t, capStatus, typ), "status"); got != protocol.ConditionStatusTrue {
+			t.Fatalf("capability demo-review 的 %s 应是 True（v2 已部署），got %s", typ, got)
+		}
+	}
+
+	orphan, err := env.db.GetCapabilityLatest(ctx, env.nsID, "demo-orphan")
+	if err != nil {
+		t.Fatalf("get demo-orphan latest: %v", err)
+	}
+	if _, err := env.db.CreateDeployments(ctx, env.nsID, orphan.ID, orphan.Digest, []string{node.ID}); err != nil {
+		t.Fatalf("create orphan deployments: %v", err)
+	}
+	orphanDP, err := env.db.GetDeploymentByNodeCapability(ctx, env.nsID, node.ID, orphan.ID)
+	if err != nil {
+		t.Fatalf("get orphan deployment: %v", err)
+	}
+	if err := env.db.MarkDeployResult(ctx, env.nsID, orphanDP.ID, store.DeploymentApplied, ""); err != nil {
+		t.Fatalf("mark orphan deployment applied: %v", err)
+	}
+	view = env.statusView(t, slug)
+	if !view.Ready {
+		t.Fatalf("两个成员都部署到当前版本后 ready 应是 true: %+v", view.Conditions)
+	}
+	for _, c := range view.Conditions {
+		if c.Status != protocol.ConditionStatusTrue {
+			t.Fatalf("%s 应是 True，实际 %+v", c.Type, c)
+		}
 	}
 }

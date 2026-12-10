@@ -598,10 +598,7 @@
       if (!hint) return;
       hint.hidden = !truncated;
       hint.textContent = truncated
-        ? t("common.truncated", "仅显示前 {n} 条，完整数量更大").replace(
-            "{n}",
-            String(USERS_LIMIT),
-          )
+        ? t("common.truncated", { n: String(USERS_LIMIT) }, "仅显示前 {n} 条，完整数量更大")
         : "";
     }
 
@@ -671,14 +668,14 @@
            后端与 mock 都可能没有它 —— 缺失时退回同一份 stats 里真实存在的活跃
            口径（sessionCount），绝不把字面 `undefined` 印到屏幕上。 */
         const userSub = [];
-        if (Number.isFinite(s.adminCount)) userSub.push(t("admin.kpi.users_sub", "{n} 管理员").replace("{n}", s.adminCount));
-        if (Number.isFinite(s.activeUserCount)) userSub.push(t("admin.kpi.active", "{n} 7天活跃").replace("{n}", s.activeUserCount));
-        else if (Number.isFinite(s.sessionCount)) userSub.push(t("res.admin.active_sessions", "{n} 活跃会话").replace("{n}", s.sessionCount));
+        if (Number.isFinite(s.adminCount)) userSub.push(t("admin.kpi.users_sub", { n: s.adminCount }, "{n} 管理员"));
+        if (Number.isFinite(s.activeUserCount)) userSub.push(t("admin.kpi.active", { n: s.activeUserCount }, "{n} 7天活跃"));
+        else if (Number.isFinite(s.sessionCount)) userSub.push(t("res.admin.active_sessions", { n: s.sessionCount }, "{n} 活跃会话"));
         setText("kpi-users-sub", userSub.join(" · ") || "—");
         setText("kpi-messages", fmtNum(s.messageCount));
         setText(
           "kpi-messages-sub",
-          t("admin.kpi.today", "今日 {n}").replace("{n}", s.todayMessages),
+          t("admin.kpi.today", { n: s.todayMessages }, "今日 {n}"),
         );
         const rate =
           s.finishedTasks > 0
@@ -884,11 +881,10 @@
             promote ? "提为管理员" : "降为成员",
           ),
           body: t(
-            promote ? "admin.confirm.promote_body" : "admin.confirm.demote_body",
+            promote ? "admin.confirm.promote_body" : "admin.confirm.demote_body", { name: name },
             promote
               ? "确认将 {name} 提升为超级管理员？"
-              : "确认将 {name} 降为普通成员？",
-          ).replace("{name}", name),
+              : "确认将 {name} 降为普通成员？"),
           note: t("admin.confirm.role_note", "改完立即生效；可以再改回来。"),
         });
         if (!ok) return;
@@ -917,9 +913,8 @@
         const off = action === "disable";
         Anotify.undoBar({
           message: t(
-            off ? "admin.undo.disabled" : "admin.undo.enabled",
-            off ? "已禁用「{name}」" : "已启用「{name}」",
-          ).replace("{name}", name),
+            off ? "admin.undo.disabled" : "admin.undo.enabled", { name: name },
+            off ? "已禁用「{name}」" : "已启用「{name}」"),
           onUndo: () => flipUser(id, off ? "enable" : "disable", name),
         });
       } catch (e) {
@@ -947,16 +942,12 @@
         loadStats();
         Anotify.toast(
           t(
-            action === "disable" ? "admin.undo.disabled" : "admin.undo.enabled",
-            action === "disable" ? "已禁用「{name}」" : "已启用「{name}」",
-          ).replace("{name}", name),
+            action === "disable" ? "admin.undo.disabled" : "admin.undo.enabled", { name: name },
+            action === "disable" ? "已禁用「{name}」" : "已启用「{name}」"),
         );
       } catch (e) {
         Anotify.toast(
-          t("admin.undo.failed", "撤销失败：{msg}").replace(
-            "{msg}",
-            Anotify.errorFacts(e).copy,
-          ),
+          t("admin.undo.failed", { msg: Anotify.errorFacts(e).copy }, "撤销失败：{msg}"),
           "error",
         );
         loadUsers();
@@ -1226,8 +1217,8 @@
   // 本页主脚本用的是全局 i18n `t`（admin.*）。这里另起名字，避免遮蔽它：
   // check-i18n-keys 按「文件级 prefix wrapper」推断 key，遮蔽会把既有引用误判成
   // nodes.v4.admin.*（本文件真实踩过）。
-  const nt = key => A.t('nodes.v4.' + key);
-  const nx = key => A.t('res.nodes.' + key);
+  const nt = (key, vars, fallback) => A.t('nodes.v4.' + key, vars, fallback);
+  const nx = (key, vars, fallback) => A.t('res.nodes.' + key, vars, fallback);
   // member 打开本页时主脚本会把 #page-main 整块换成「无权限」空态，系统保留区随之消失。
   // 控制器跑在并行的异步流程里，任何 DOM 访问都必须先确认元素还在（否则控制台报
   // Cannot set properties of null，e2e 的「零 JS 错误」门禁会红）。
@@ -1247,7 +1238,7 @@
     const raw = $(id + '-ttl').value.trim(), n = Number(raw);
     if (!/^\d+$/.test(raw) || !Number.isFinite(n)) { box.textContent = ''; return; }
     const days = n % 86400 === 0 ? String(n / 86400) : (n / 86400).toFixed(1);
-    box.textContent = n === 0 ? nx('ttl_zero') : nx('ttl_hint').replace('{n}', String(n)).replace('{days}', days);
+    box.textContent = n === 0 ? nx('ttl_zero') : nx('ttl_hint', { n: String(n), days: days });
   }
   for (const [id] of ttlFields) $(id + '-ttl').addEventListener('input', () => renderTtlHint(id));
   /* #647：保留期是**不可逆的数据生命周期变更** —— 缩短窗口（含 0 → N 天：0 是永久）
@@ -1255,10 +1246,10 @@
      摘要逐字段给「旧 → 新」＋后果，并同屏列出未改动的字段（弹层盖住了输入框，要能核对全量）。 */
   const ttlSpan = n => (n === 0 ? Infinity : n);
   const ttlText = n => n === 0 ? nt('ttl_forever')
-    : n % 86400 === 0 ? nt('ttl_days').replace('{n}', String(n / 86400))
-    : n % 3600 === 0 ? nt('ttl_hours').replace('{n}', String(n / 3600))
-    : n < 3600 ? nt('ttl_seconds').replace('{n}', String(n))
-    : nt('ttl_hours').replace('{n}', (n / 3600).toFixed(1));
+    : n % 86400 === 0 ? nt('ttl_days', { n: String(n / 86400) })
+    : n % 3600 === 0 ? nt('ttl_hours', { n: String(n / 3600) })
+    : n < 3600 ? nt('ttl_seconds', { n: String(n) })
+    : nt('ttl_hours', { n: (n / 3600).toFixed(1) });
   const ttlLabels = { result: nx('ttl_result'), event: nx('ttl_event'), task: nx('ttl_task') };
   const needsSaveConfirm = retention => ttlFields.some(([, key]) => {
     const from = systemConfig.retention[key], to = retention[key];
@@ -1268,8 +1259,8 @@
     title: nt('save_confirm_title'),
     body: ttlFields.map(([id, key]) => {
       const label = ttlLabels[id], from = systemConfig.retention[key], to = retention[key];
-      if (from === to) return nt('save_confirm_line_same').replace('{label}', label);
-      const line = nt('save_confirm_line').replace('{label}', label).replace('{from}', ttlText(from)).replace('{to}', ttlText(to));
+      if (from === to) return nt('save_confirm_line_same', { label: label });
+      const line = nt('save_confirm_line', { label: label, from: ttlText(from), to: ttlText(to) });
       const impact = to === 0 ? nt('save_confirm_impact_forever')
         : ttlSpan(to) < ttlSpan(from) ? nt('save_confirm_impact_shrink') : nt('save_confirm_impact_extend');
       return line + impact;

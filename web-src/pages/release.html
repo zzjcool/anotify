@@ -109,13 +109,8 @@
 {{define "script"}}
 <script>
   (() => {
-    const { api, ready, nsPath, readScope: getScope, el: dom, loadErrorNode, copyText,
+    const { api, ready, nsPath, readScope: getScope, el: dom, loadErrorNode, t, copyText,
       confirmDanger, requestUninstall, undoBar, toast, openModal, closeModal } = Anotify;
-    const t = (key, vars = {}) => {
-      let value = window.AnotifyI18n[key] || key;
-      for (const [name, text] of Object.entries(vars)) value = value.replaceAll("{" + name + "}", text);
-      return value;
-    };
     const $ = id => document.getElementById(id);
     const el = (tag, cls, text) => dom(tag, { class: cls }, text);
     const params = new URLSearchParams(location.search);
