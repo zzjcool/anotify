@@ -70,7 +70,6 @@ spec:
         }
         fetch_origin "$rel_branch"
         fetch_origin "$main_branch"
-        branch_on_remote "$rel_branch" || { echo "分支 $rel_branch 远端不可见" >&2; exit 1; }
 
         branch_on_remote() {
           local out rc i=0
@@ -85,6 +84,7 @@ spec:
             sleep $((i * 3))
           done
         }
+        branch_on_remote "$rel_branch" || { echo "分支 $rel_branch 远端不可见" >&2; exit 1; }
 
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-release-fix-$$.$version.XXXXXX")
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }

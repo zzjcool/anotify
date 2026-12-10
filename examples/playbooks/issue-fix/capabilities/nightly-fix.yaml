@@ -66,7 +66,6 @@ spec:
           done
         }
         fetch_origin "$branch"
-        branch_on_remote "$branch" || { echo "分支 $branch 远端不可见" >&2; exit 1; }
 
         branch_on_remote() {
           local out rc i=0
@@ -81,6 +80,7 @@ spec:
             sleep $((i * 3))
           done
         }
+        branch_on_remote "$branch" || { echo "分支 $branch 远端不可见" >&2; exit 1; }
 
         notes_file="$art_dir/nightly-notes.json"
         if gh issue list --repo "$repo" --label nightly --state open --json number,title,body --limit 20 > "$notes_file" 2>/dev/null; then
