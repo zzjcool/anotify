@@ -22,9 +22,9 @@ name: ci
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   push:
-    branches: [main]
+    branches: [main, develop]
   schedule:
     # 每天 18:00 UTC（02:00 CST）跑一次全量：选择器可能漏，nightly 是那张兜底的网。
     - cron: "0 18 * * *"
@@ -382,9 +382,9 @@ jobs:
 
   # ── main push：轻量回归（不跑 e2e；全量留给 nightly）───────────────
   regression:
-    name: regression（main push：make ci）
+    name: regression（push：make ci）
     # PR 走 quick 那个 job（同一个 make ci，多了 triage 门槛）；
-    # push 到此分支即 main，跑同一条门禁但不跑 e2e —— 全量 e2e 的唯一固定出口是 nightly。
+    # push 到 main / develop 跑同一条门禁但不跑 e2e —— 全量 e2e 的唯一固定出口是 nightly。
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
