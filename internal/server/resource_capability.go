@@ -1051,9 +1051,9 @@ func (a *capabilityAPI) audit(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	limit, err := taskQueryInt(r, "limit", 0)
-	if err != nil {
-		writeAPIError(w, err)
+	limit, msg := pageLimitValue(r.URL.Query().Get("limit"), store.CapabilityAuditDefaultLimit, store.CapabilityAuditMaxLimit, pageLimitFold)
+	if msg != "" {
+		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, msg))
 		return
 	}
 	entries, err := a.d.DB.ListCapabilityAudit(r.Context(), ns, name, limit)
