@@ -334,6 +334,124 @@ func TestRecordPinsReviewMarkerOnPullRequest(t *testing.T) {
 	}
 }
 
+func TestIssueFixRecordSyncsBaseBranchBeforeAutoMerge(t *testing.T) {
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	var record *artifact.Artifact
+	for _, c := range res.Capabilities {
+		if c.Metadata.Name == "anotify-record" {
+			record = c
+		}
+	}
+	if record == nil {
+		t.Fatal("没找到 record 能力")
+	}
+	body := record.Spec.Run.Files[record.Spec.Run.Entrypoint]
+	if record.Spec.Lifecycle.TimeoutSec < 3600 {
+		t.Fatalf("record 现在会跑解冲突 agent，timeoutSec=%d 撑不住（fix 给的是 5400）：撞上限被杀时整跳只留 timeout，PR 还停在冲突里",
+			record.Spec.Lifecycle.TimeoutSec)
+	}
+	if record.Spec.Lifecycle.IdleTimeoutSec == nil {
+		t.Fatal("record 跑 agent 却没写 idleTimeoutSec：卡死的 agent 会一直占着这一跳，链上没人知道它停了")
+	}
+	declared := map[string]bool{}
+	for _, cmd := range record.Spec.Requires.Commands {
+		declared[cmd] = true
+	}
+	for _, cmd := range []string{"gh", "git", "jq"} {
+		if !declared[cmd] {
+			t.Fatalf("record 的脚本用了 %s，但 requires.commands = %v 没声明：没有这条命令的节点会被当成可跑，派过去才缺命令",
+				cmd, record.Spec.Requires.Commands)
+		}
+	}
+	needsVar := false
+	for _, v := range record.Spec.Requires.Values {
+		if v == "vars.REPO_DIR" {
+			needsVar = true
+		}
+	}
+	if !needsVar {
+		t.Fatalf("record 要在本地把基线合进 PR 分支，requires.values = %v 缺 vars.REPO_DIR", record.Spec.Requires.Values)
+	}
+	if v := record.Spec.Run.Env["REPO_DIR"]; v.FieldPath != "vars.REPO_DIR" {
+		t.Fatalf("run.env.REPO_DIR = %+v，期望引用节点变量 vars.REPO_DIR（写死路径的包一次就对所有节点生效）", v)
+	}
+
+	at := func(s string) int {
+		t.Helper()
+		i := strings.Index(body, s)
+		if i < 0 {
+			t.Fatalf("record 脚本缺 %q：开 auto-merge 之前要先把 origin/<base> 合进 PR 分支，解不出冲突就不许合闸\n%s", s, body)
+		}
+		return i
+	}
+	fn := func(name string) string {
+		t.Helper()
+		head := name + "() {\n"
+		i := strings.Index(body, head)
+		if i < 0 {
+			t.Fatalf("record 脚本里没有 %s 函数：同步基线、解冲突、推回这三步必须各有边界\n%s", name, body)
+		}
+		rest := body[i+len(head):]
+		end := strings.Index(rest, "\n}\n")
+		if end < 0 {
+			t.Fatalf("%s 函数没有闭合\n%s", name, rest)
+		}
+		return rest[:end]
+	}
+	inFn := func(name, s string) int {
+		t.Helper()
+		scope := fn(name)
+		i := strings.Index(scope, s)
+		if i < 0 {
+			t.Fatalf("%s 里缺 %q\n%s", name, s, scope)
+		}
+		return i
+	}
+	containsBase := inFn("sync_pr_branch", `merge-base --is-ancestor "origin/$base_branch" "origin/$branch"`)
+	updateBranch := inFn("sync_pr_branch", "gh pr update-branch")
+	localMerge := inFn("sync_pr_branch", "merge_local")
+	if !(containsBase < updateBranch) {
+		t.Fatalf("sync_pr_branch 先调 gh pr update-branch（%d）才判「分支已含基线」（%d）：每次重跑都会多一个合并提交",
+			updateBranch, containsBase)
+	}
+	if !(updateBranch < localMerge) {
+		t.Fatalf("sync_pr_branch 先走本地合并（%d）才试 gh pr update-branch（%d）：无冲突的白白多跑一次检出",
+			localMerge, updateBranch)
+	}
+	checkout := inFn("merge_local", `worktree add "$wt" "origin/$branch"`)
+	mergeIn := inFn("merge_local", `merge --no-edit "origin/$base_branch"`)
+	takeAgent := inFn("merge_local", "if ! resolve_with_agent; then")
+	if !(checkout < mergeIn) || !(mergeIn < takeAgent) {
+		t.Fatalf("merge_local 的顺序不对：检出(%d) → merge(%d) → 交 agent(%d)，只有 merge 失败才叫 agent",
+			checkout, mergeIn, takeAgent)
+	}
+	syncFail := at("if ! sync_pr_branch; then")
+	armAuto := at(`gh pr merge "$num" --repo "$repo" --auto --squash`)
+	if !(syncFail < armAuto) {
+		t.Fatalf("record 在同步（%d）之前就开了 auto-merge（%d）：分支落后/冲突时 auto-merge 永远等不到",
+			syncFail, armAuto)
+	}
+	for _, want := range []string{
+		`merge --no-edit "origin/$base_branch"`,
+		`$agent $agent_args "$prompt"`,
+		"if ! resolve_with_agent; then",
+		"git checkout --theirs",
+		"git checkout --ours",
+		`jq -e '.ok == true' "$verdict"`,
+		"rev-parse -q --verify MERGE_HEAD",
+		"没有开启自动合并",
+		`if [ "$outcome" = "approved" ] && [ -n "$pr" ] && [ "$record_broken" = 0 ]; then`,
+		`[ "$record_broken" = 0 ] || exit 1`,
+	} {
+		at(want)
+	}
+	for _, bad := range []string{"push --force", "push -f"} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("record 往 PR 分支推合并时不许出现 %q：会把分支上已有的提交丢掉", bad)
+		}
+	}
+}
+
 // #772 review：只改脚本兜底等于没改 —— install 先按 schema default 落成 values.agentArgs，
 // 再内插进 run.env.AGENT_ARGS，兜底走不到。这里只给必填的 project/repo 渲染，复现装包路径。
 func TestIssueFixAgentArgsDefaultStreamsJSON(t *testing.T) {

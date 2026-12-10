@@ -19,10 +19,12 @@ spec:
       resume_blocked: { type: string }
   next: []
   requires:
-    commands: [gh, awk]
+    commands: [gh, git, jq, pi, awk]
+    values: [vars.REPO_DIR]
   lifecycle:
     idempotent: true
-    timeoutSec: 120
+    timeoutSec: 5400
+    idleTimeoutSec: 1800
   run:
     entrypoint: run.sh
     files:
@@ -38,6 +40,7 @@ spec:
         failure_reason=${ANOTIFY_PARAM_FAILURE_REASON:-}
         resume_blocked=${ANOTIFY_PARAM_RESUME_BLOCKED:-}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
+        base_branch=${BASE_BRANCH:?没拿到 values.baseBranch（run.env.BASE_BRANCH）}
         mkdir -p "$art_dir"
 
         round_limit=${ROUND_LIMIT:-3}
@@ -46,6 +49,167 @@ spec:
         case "$round_limit" in
           ''|*[!0-9]*|0) round_limit_ok=0 ;;
         esac
+
+        agent=${AGENT_CMD:-pi}
+        agent_args=${AGENT_ARGS:--p --mode json}
+        prov_ext=${PI_PROVIDER_EXT:-$HOME/.pi/agent/npm/node_modules/pi-any-endpoint}
+        [ -d "$prov_ext" ] && agent_args="$agent_args -e $prov_ext"
+        verdict="$art_dir/agent-verdict.json"
+        log_file="$art_dir/agent.log"
+        exit_file="$art_dir/agent.exit"
+        merge_log="$art_dir/merge.log"
+        repo_dir=${REPO_DIR:-}
+        branch=""
+        conflict_files=""
+        sync_fail=""
+        wt=""
+
+        cleanup_wt() {
+          if [ -n "$wt" ]; then
+            git -C "${repo_dir:-.}" worktree remove --force "$wt" > /dev/null 2>&1 || rm -rf "$wt"
+            wt=""
+          fi
+        }
+        trap cleanup_wt EXIT
+
+        fetch_origin() {
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null; do
+            _n=$((_n + 1))
+            if [ "$_n" -ge 5 ]; then return 1; fi
+            sleep $((_n * 3))
+          done
+        }
+
+        push_branch() {
+          if ! git -C "$wt" merge-base --is-ancestor "origin/$base_branch" HEAD; then
+            sync_fail="合并后 HEAD 仍不含 origin/$base_branch"
+            return 1
+          fi
+          ahead=$(git -C "$wt" rev-list --count "origin/$branch..HEAD" 2>/dev/null || echo 0)
+          if [ "$ahead" = 0 ]; then
+            sync_fail="合并后 $branch 上没有新提交（origin/$branch 已含 origin/$base_branch）"
+            return 1
+          fi
+          if ! git -C "$wt" push origin "HEAD:$branch" >> "$merge_log" 2>&1; then
+            sync_fail="合并后推送 origin/$branch 失败（见 artifacts/merge.log）"
+            return 1
+          fi
+          echo "已把 origin/$base_branch 合入 $branch 并推回 PR 分支"
+        }
+
+        resolve_with_agent() {
+          rm -f "$verdict" "$exit_file"
+          prompt="PR $pr（分支 $branch）在合入 $base_branch 时冲突了，需要你在当前目录把这次合并解开。
+
+        现场：当前目录是 origin/$branch 的临时检出，已经跑过 git merge origin/$base_branch 并停在冲突状态。
+        冲突文件：${conflict_files:-见 git status}
+
+        要求：
+        1. 逐个冲突块读完双方改动再决定怎么合。不许用 git checkout --theirs / git checkout --ours 一把盖掉，
+           也不许丢掉任何一方的语义改动；两边都要保留时手写合并结果。
+        2. 解开后 git add 冲突文件，再 git commit --no-edit 完成这次 merge。
+           不许 push（脚本会推）、不许开新分支、不许 reset、不许改与冲突无关的文件。
+        3. 解完自检：当前目录没有未解决的冲突，也没有未提交的改动（未跟踪的临时文件不算）。
+        4. 不许用 git merge --abort 收工，也不许用空提交糊过去：这次合并要把 $base_branch 的改动带进 PR 分支。
+        5. 真做不到（例如冲突要产品决策）就别硬合：判 ok=false 写清原因，
+           脚本会在 PR 上留 anotify:review-rejected 交人接手。
+
+        裁决只写成 JSON 文件：$art_dir/agent-verdict.json
+        格式（严格）：
+        {\"ok\": true 或 false, \"reason\": \"一句话\"}
+
+        "
+          set +e
+          log_cap=$((4 * 1024 * 1024))
+          full_log="${TMPDIR:-/tmp}/anotify-record-agent-$$.$issue.log"
+          ( cd "$wt" && $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$full_log" > /dev/null
+          set -e
+          agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
+          echo "解冲突 agent exit=$agent_code（现场见 artifacts/agent.log）"
+          head -c "$log_cap" "$full_log" > "$log_file"
+          if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
+            printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
+          fi
+          rm -f "$full_log"
+          if [ "$agent_code" != 0 ]; then
+            sync_fail="解冲突 agent 非零退出（exit=$agent_code，见 artifacts/agent.log）"
+            return 1
+          fi
+          if [ ! -f "$verdict" ]; then
+            sync_fail="解冲突 agent 没写裁决文件 artifacts/agent-verdict.json（不猜结果）"
+            return 1
+          fi
+          if ! jq -e '.ok == true' "$verdict" > /dev/null 2>&1; then
+            sync_fail="解冲突 agent 判合不了：$(jq -r '.reason // ""' "$verdict" 2>/dev/null)"
+            return 1
+          fi
+          if [ -n "$(git -C "$wt" diff --name-only --diff-filter=U)" ]; then
+            sync_fail="agent 判 ok=true，但冲突还没解完：$(git -C "$wt" diff --name-only --diff-filter=U | tr '\n' ' ')"
+            return 1
+          fi
+          if git -C "$wt" rev-parse -q --verify MERGE_HEAD > /dev/null 2>&1; then
+            sync_fail="agent 解完了冲突却没有提交这次合并（MERGE_HEAD 还在）"
+            return 1
+          fi
+          if [ -n "$(git -C "$wt" status --porcelain --untracked-files=no)" ]; then
+            sync_fail="agent 留了未提交的改动：$(git -C "$wt" status --porcelain --untracked-files=no | tr '\n' ' ')"
+            return 1
+          fi
+          return 0
+        }
+
+        merge_local() {
+          wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-record-$issue.XXXXXX")
+          if ! git -C "$repo_dir" worktree add "$wt" "origin/$branch" > /dev/null 2>&1; then
+            sync_fail="在临时 worktree 里检出 origin/$branch 失败"
+            return 1
+          fi
+          if git -C "$wt" merge --no-edit "origin/$base_branch" >> "$merge_log" 2>&1; then
+            echo "本地把 origin/$base_branch 合入 $branch（无冲突）"
+          else
+            conflict_files=$(git -C "$wt" diff --name-only --diff-filter=U | tr '\n' ' ')
+            echo "合入 origin/$base_branch 出现冲突：${conflict_files:-git 没列出冲突文件}，交给 agent 解" >&2
+            if ! resolve_with_agent; then
+              git -C "$wt" merge --abort > /dev/null 2>&1 || true
+              return 1
+            fi
+          fi
+          push_branch
+        }
+
+        sync_pr_branch() {
+          if [ -z "$repo_dir" ]; then
+            sync_fail="该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR），没法确认并补合 $base_branch"
+            return 1
+          fi
+          meta=$(gh pr view "$pr" --repo "$repo" --json headRefName,isCrossRepository \
+            -q '[.headRefName, (.isCrossRepository | tostring)] | join(" ")' 2>/dev/null) || meta=""
+          branch=${meta%% *}
+          cross=${meta##* }
+          if [ -z "$branch" ] || [ "$branch" = "$meta" ]; then
+            sync_fail="读不到 PR $pr 的源分支（gh pr view 失败），不猜分支去合并"
+            return 1
+          fi
+          if [ "$cross" != "false" ]; then
+            sync_fail="PR $pr 的源分支在 fork 上（isCrossRepository=$cross）：不往别的仓库的分支推合并"
+            return 1
+          fi
+          if ! fetch_origin "$branch" || ! fetch_origin "$base_branch"; then
+            sync_fail="git fetch 连续重试仍失败，确认不了 $branch 与 origin/$base_branch 的关系（不猜结论）"
+            return 1
+          fi
+          if git -C "$repo_dir" merge-base --is-ancestor "origin/$base_branch" "origin/$branch" 2>/dev/null; then
+            echo "分支 $branch 已含 origin/$base_branch：跳过合入（重跑幂等，不产生多余提交）"
+            return 0
+          fi
+          if gh pr update-branch "$pr" --repo "$repo" > /dev/null 2>&1; then
+            echo "GitHub 侧已把 origin/$base_branch 合入 $branch（gh pr update-branch）"
+            return 0
+          fi
+          echo "gh pr update-branch 失败（通常是与 $base_branch 冲突），改用本地合并" >&2
+          merge_local
+        }
 
         case "$outcome" in
           closed)   line="按自动判定关闭：不成立" ;;
@@ -75,6 +239,13 @@ spec:
           *)        line="流程结束：$outcome" ;;
         esac
 
+        if [ "$outcome" = "approved" ] && [ -n "$pr" ]; then
+          if ! sync_pr_branch; then
+            record_broken=1
+            line="修复完成，review 通过：$pr；分支没能同步到 $base_branch（$(printf '%s' "$sync_fail" | tr '\n' ' ')），没有开启自动合并，需要人接手"
+          fi
+        fi
+
         printf '{"repo":"%s","issue":%s,"outcome":"%s","pr":"%s","failureReason":"%s","line":"%s"}\n' \
           "$repo" "$issue" "$outcome" "$pr" "$failure_reason" "$line" > "$art_dir/record.json"
 
@@ -86,7 +257,13 @@ spec:
         if [ -n "$pr" ]; then
           num=${pr##*/}
           case "$outcome" in
-            approved) marker='anotify:review-approved'; text='链上 review 通过' ;;
+            approved)
+              if [ "$record_broken" = 0 ]; then
+                marker='anotify:review-approved'; text='链上 review 通过'
+              else
+                marker='anotify:review-rejected'
+                text="链上 review 通过，但分支没能同步到 $base_branch，未开启自动合并：$sync_fail"
+              fi ;;
             escalate) marker='anotify:review-rejected'
                       if [ "$round_limit_ok" = 1 ]; then text="链上 review 第 $round_limit 轮未通过，需人接手"; else text='链上 review 轮数已达上限，需人接手'; fi ;;
             stuck)    marker='anotify:review-rejected'; text='执行体未完成，review 未发生' ;;
@@ -99,7 +276,7 @@ spec:
           fi
         fi
 
-        if [ "$outcome" = "approved" ] && [ -n "$pr" ]; then
+        if [ "$outcome" = "approved" ] && [ -n "$pr" ] && [ "$record_broken" = 0 ]; then
           num=${pr##*/}
           if gh pr merge "$num" --repo "$repo" --auto --squash >/dev/null 2>&1; then
             echo "已开启自动合并：$pr（等 pr-ready 门禁）"
@@ -113,3 +290,9 @@ spec:
         [ "$record_broken" = 0 ] || exit 1
     env:
       ROUND_LIMIT: '{{values.roundLimit}}'
+      REPO_DIR:
+        valueFrom:
+          fieldRef: {fieldPath: vars.REPO_DIR}
+      AGENT_CMD: '{{values.agentCmd}}'
+      AGENT_ARGS: '{{values.agentArgs}}'
+      BASE_BRANCH: '{{values.baseBranch}}'
