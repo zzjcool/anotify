@@ -959,7 +959,7 @@
 
       /* ========================= 列表状态保留 =========================
          #585：搜索词与筛选已在 URL 里（listState 构造时已按 URL 填好控件）；
-         sessionStorage 快照与 `?restore=1` 握手已下线。 */
+         旧版快照与 `?restore=1` 握手已下线，滚动位置改由 listState 的列表记忆恢复。 */
 
       /* ============================ 列表 ============================ */
       async function loadCaps() {
@@ -985,6 +985,7 @@
         }
         LOADING = false;
         renderList();
+        if (!LIST_ERR && !TARGET) listState.restoreScroll();
       }
 
       function matches(cap, needle) {

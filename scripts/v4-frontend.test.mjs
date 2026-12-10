@@ -2309,6 +2309,44 @@ test("#1058 pagedList：首屏（含 ?pages=N 重放）后回滚一次，改筛�
 	assert.deepEqual(plain(moves), [[0, 1200]], "改筛选是用户主动缩小范围：停在原处只会让人以为列表坏了");
 });
 
+test("#1109 capabilities 列表：首屏载入后回滚一次，?name= 置顶时让位给置顶定位", async () => {
+	const boot = (search, scrollY) =>
+		b2Page("capabilities", search, (run) => {
+			const moves = [];
+			run.moves = moves;
+			const entry = { url: "/capabilities.html?namespace=default&q=fixer", scrollY };
+			run.sandbox.sessionStorage = {
+				getItem: (k) =>
+					k === "anotify.list.from" ? JSON.stringify({ "capabilities.html": entry }) : null,
+				setItem() {},
+				removeItem() {},
+			};
+			run.sandbox.scrollTo = (x, y) => moves.push([x, y]);
+			run.sandbox.scrollY = 0;
+		});
+
+	const back = await boot("?namespace=default&q=fixer", 640);
+	await new Promise((r) => setTimeout(r, 10));
+	assert.ok(
+		b2Find(back.get("caps-list"), (n) => n.getAttribute && n.getAttribute("data-cap")).length,
+		"先确认列表真的渲染了行（回滚不是在一张空页上「成功」）",
+	);
+	assert.deepEqual(plain(back.moves), [[0, 640]], "#1109：从详情返回后按记忆回到原浏览位置");
+	await back.get("caps-refresh").fire("click");
+	await back.settle();
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(plain(back.moves), [[0, 640]], "一次即清：手动刷新不再把用户拽回旧位置");
+
+	const pinned = await boot("?namespace=default&name=fixer", 640);
+	await new Promise((r) => setTimeout(r, 10));
+	assert.equal(
+		b2Find(pinned.get("caps-list"), (n) => n.getAttribute && n.getAttribute("data-target") === "1").length,
+		1,
+		"置顶行仍在（跳过回滚不等于跳过置顶）",
+	);
+	assert.deepEqual(plain(pinned.moves), [], "#1109：带 ?name= 时置顶定位优先，不和恢复滚动冲突");
+});
+
 test("#1058 listBackHref：记忆条目带 scrollY 也照旧取 url（hash 由调用侧拼）", () => {
 	const { A, sandbox, location } = loadAnotify({ pathname: "/source-detail.html", search: "?name=gh" });
 	sandbox.URL = URL;
