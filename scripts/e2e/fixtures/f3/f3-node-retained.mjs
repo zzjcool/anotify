@@ -1,6 +1,7 @@
 // Attributed F2c2 actual node/config/retained actions. Explicit mock alone permits fixture identity/failure knobs.
 import assert from 'node:assert/strict';
 import { acceptDialog, acceptOpenDialog, dismissDialog } from './f3-dialogs.mjs';
+import { expandDetails } from '../../lib/harness.mjs';
 import { poll } from '../../lib/v4.mjs';
 import { wsConnect } from '../../lib/wsclient.mjs';
 /* B-1 的编辑面（方向变更 2026-11-19：YAML 是节点页的**唯一**写入口）。
@@ -332,7 +333,7 @@ export async function nodeRetained(d,mode){
        namespace.html（选节点，而不是在节点页选 ns）。这里继续断言同一份事实：
        切到 prod 之后 NS_ONLY 显示 prod 的值，来源层仍然逐键由服务端给出。 */
     await goto('namespace', 'en', '?namespace=default&name=default');
-    await page.locator('#namespace-vars:not([disabled])').waitFor();
+    await page.locator('#namespace-vars:not([disabled])').waitFor({ state: 'attached' });
     await page.selectOption('#namespace-node', 'anode-1');
     await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"]').waitFor();
     const sourceRootValue = page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"] td.vars-value');
@@ -401,7 +402,7 @@ export async function nodeRetained(d,mode){
     await wrotePut(putsAfterExtend);
     // 顺序很关键：页面**先**加载旧 rv，再做远端写入，页面的草稿才会真的过期
     // （反过来的话页面拿到的是远端写入后的新 rv，保存会成功，"stale 409" 就假绿了）。
-    await goto('namespace', 'en', '?namespace=default&name=default'); await page.locator('#namespace-save:not([disabled])').waitFor();
+    await goto('namespace', 'en', '?namespace=default&name=default'); await expandDetails(page, '#ns-advanced'); await page.locator('#namespace-save:not([disabled])').waitFor();
     const namespacePath = '/v1/namespaces/default/config'; const ns = (await req(namespacePath)).body;
     const nsRemote = await req(namespacePath, { metadata: ns.metadata, vars: { NS_ONLY: 'remote-ns' } }, 'PUT'); assert.equal(nsRemote.status, 200);
     await page.locator('#namespace-vars').fill('{"NS_ONLY":"draft-ns"}'); await page.locator('#namespace-save').click(); await waitStateKey('namespace-state', 'nodes.v4.stale'); assert.equal(await page.locator('#namespace-vars').inputValue(), '{"NS_ONLY":"draft-ns"}');
@@ -556,7 +557,8 @@ export async function nodeRetained(d,mode){
     // 列表点一行 → 详情页（URL 带 name，页头显示那一个 ns）。
     await page.locator('#ns-list [data-ns="default"]').click();
     await page.waitForURL(/namespace\.html\?name=default/);
-    await page.locator('#namespace-vars:not([disabled])').waitFor();
+    await page.locator('#namespace-vars:not([disabled])').waitFor({ state: 'attached' });
+    await expandDetails(page, '#ns-advanced');
     assert.ok((await page.locator('#ns-name').innerText()).includes('default'), '详情页标题是该命名空间');
     assert.ok((await page.locator('a[href="namespaces.html"]').count()) >= 1, '详情页有返回列表');
 

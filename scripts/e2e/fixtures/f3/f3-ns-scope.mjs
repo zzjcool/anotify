@@ -13,6 +13,7 @@
 // 变异口径：删掉 ② 的跳转（`switchScope` 里的 scopeParam 分支）本用例必红。
 import assert from 'node:assert/strict';
 import { acceptOpenDialog } from './f3-dialogs.mjs';
+import { expandDetails } from '../../lib/harness.mjs';
 
 /* 顶栏的两个显示面：面包屑 `#<ns>` 与切换器触发器 `.scope-ns`（"Display · name"）。
  * 用 innerText 取真实渲染文本 —— 只看 DOM 属性会把「文案没跟上」也判成通过。 */
@@ -27,7 +28,7 @@ const waitWired = async (page) => {
   await page.waitForFunction(
     () => !!window.Anotify && !document.querySelector('[aria-busy="true"]'),
   );
-  await page.locator('#namespace-vars:not([disabled])').waitFor();
+  await page.locator('#namespace-vars:not([disabled])').waitFor({ state: 'attached' });
 };
 const acceptReloadIfOpen = async (page) => {
   if (await page.locator('#anotify-dialog:not(.hidden)').count())
@@ -56,6 +57,7 @@ export async function nsScopeTopbar(d) {
   await page.locator('#scope-switcher [data-ns-id="prod"]').click();
   await page.waitForFunction(() => !window.__f3BeforeSwitchDoc, null, { timeout: 15000 });
   await waitWired(page);
+  await expandDetails(page, '#ns-advanced');
 
   assert.equal(await query(page, 'name'), 'prod', '顶栏切 ns 必须把页面身份 name= 一起改（#455 修复点）');
   assert.equal(await query(page, 'namespace'), 'prod', 'URL 里不许留两个矛盾的 ns：?namespace= 必须同步为 prod');
