@@ -325,6 +325,8 @@ export async function capability(d){
 			await page.waitForSelector("#cap-modal:not(.hidden)");
 			assert.equal(await page.inputValue("#cap-version"), "", "编辑默认留空 = 内容寻址");
 			assert.equal(await page.inputValue("#cap-display-name"), "F2a 演示");
+			await page.click("#cap-step-next");
+			await step(page, 2);
 			await page
 				.locator("#cap-files .cap-row-edit textarea")
 				.first()
@@ -399,6 +401,8 @@ export async function capability(d){
 			await row.locator('[data-act="edit"]').click();
 			await page.waitForSelector("#cap-modal:not(.hidden)");
 			await page.fill("#cap-version", "2");
+			await page.click("#cap-step-next");
+			await step(page, 2);
 			await page
 				.locator("#cap-files .cap-row-edit textarea")
 				.first()

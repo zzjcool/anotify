@@ -778,28 +778,49 @@
     upgrade.dataset.supervisor = n.supervisor || 'unknown';
   }
   function setBusy(busy) { actionBusy = busy; renderActions(); }
-  async function drainNode() {
-    if (!(await A.confirmDanger({ title: t('drain_title', { name: name }), body: t('drain_confirm'), danger: false, confirmLabel: t('drain') }))) return;
-    const busy = occupantCount();
-    setBusy(true); actionState(t('loading'), { key: 'loading' });
-    try {
-      await write(path + '/drain', {}, 'POST');
-      await loadFacts();
-      actionState(busy ? t('drain_done_busy', { n: String(busy), name }) : t('drain_done', { name }), { key: busy ? 'drain_done_busy' : 'drain_done' });
-    } catch (e) { actionState(t('drain_failed', { error: reasonText(e) }), { key: 'drain_failed', error: true, reason: e && e.reason, retry: drainNode }); }
-    finally { setBusy(false); }
+  async function reconcileNode(receipt) {
+    if (!receipt || receipt.kind !== 'Node' || !receipt.metadata) { await loadFacts(); return; }
+    nodeId = receipt.metadata.uid || nodeId;
+    n = A.model.node(receipt);
+    renderFacts(); renderConfigSummary();
   }
-  async function resumeNode() {
-    if (!(await A.confirmDanger({ title: t('resume_title', { name: name }), body: t('resume_confirm'), danger: false, confirmLabel: t('resume') }))) return;
-    setBusy(true); actionState(t('loading'), { key: 'loading' });
+  async function drainNode(opts) {
+    if (actionBusy || !n || n.draining === true) return;
+    const fromUndo = !!(opts && opts.fromUndo === true), busy = occupantCount();
+    n.draining = true;
+    setBusy(true); renderFacts(); actionState(t('loading'), { key: 'loading' });
     try {
-      await write(path + '/undrain', {}, 'POST');
-      await loadFacts();
-      actionState(t('resume_done', { name: name }), { key: 'resume_done' });
+      await reconcileNode(await write(path + '/drain', {}, 'POST'));
+      if (!n || n.draining !== true) {
+        actionState(t('drain_failed', { error: reasonText(null) }), { key: 'drain_failed', error: true, retry: drainNode });
+        return;
+      }
+      const done = busy ? t('drain_done_busy', { n: String(busy), name }) : t('drain_done', { name });
+      actionState(done, { key: busy ? 'drain_done_busy' : 'drain_done' });
+      if (!fromUndo) A.undoBar({ message: t('drain_undo', { name }), onUndo: () => resumeNode({ fromUndo: true }) });
+    } catch (e) {
+      n.draining = false; renderFacts();
+      actionState(t('drain_failed', { error: reasonText(e) }), { key: 'drain_failed', error: true, reason: e && e.reason, retry: drainNode });
+    } finally { setBusy(false); }
+  }
+  async function resumeNode(opts) {
+    if (actionBusy || !n || n.draining !== true) return;
+    const fromUndo = !!(opts && opts.fromUndo === true);
+    n.draining = false;
+    setBusy(true); renderFacts(); actionState(t('loading'), { key: 'loading' });
+    try {
+      await reconcileNode(await write(path + '/undrain', {}, 'POST'));
+      if (!n || n.draining === true) {
+        actionState(t('resume_failed', { error: reasonText(null) }), { key: 'resume_failed', error: true, retry: resumeNode });
+        return;
+      }
+      const done = t('resume_done', { name: name });
+      actionState(done, { key: 'resume_done' });
+      if (!fromUndo) A.undoBar({ message: t('resume_undo', { name }), onUndo: () => drainNode({ fromUndo: true }) });
     } catch (e) {
       const reason = e && e.reason;
-      if (reason === 'node_not_draining') { await loadFacts(); actionState(t('not_draining'), { key: 'node_not_draining', error: true, reason }); }
-      else actionState(t('resume_failed', { error: reasonText(e) }), { key: 'resume_failed', error: true, reason, retry: resumeNode });
+      if (reason === 'node_not_draining') { try { await loadFacts(); } catch (e2) {} actionState(t('not_draining'), { key: 'node_not_draining', error: true, reason }); }
+      else { n.draining = true; renderFacts(); actionState(t('resume_failed', { error: reasonText(e) }), { key: 'resume_failed', error: true, reason, retry: resumeNode }); }
     } finally { setBusy(false); }
   }
   async function upgradeNode() {
