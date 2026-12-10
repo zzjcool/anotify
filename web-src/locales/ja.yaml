@@ -3091,6 +3091,10 @@ orphans:
     NoMatchingNode: 一致するノードがない
     NamespaceUnauthorized: このノードに名前空間の権限がない
 palette:
+  create: 新規作成
+  no_search: このページに検索対象はありません
+  no_refresh: このページに再読み込みできるものはありません
+  no_create: このページに新規作成の操作はありません
   title: コマンドパレット
   search_ph: コマンドを検索…
   empty: 一致するコマンドがありません
@@ -3098,8 +3102,6 @@ palette:
   group_page: このページの操作
   group_help: ヘルプ
   refresh: このページを再読み込み
-  new_source: ソースを新規作成
-  register_node: ノードを登録
   copy_id: 現在の識別子をコピー
   shortcuts: キーボードショートカット
   footer: ↑↓ 選択 · Enter 実行 · Esc 閉じる

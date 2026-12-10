@@ -3091,6 +3091,10 @@ orphans:
     NoMatchingNode: No matching node
     NamespaceUnauthorized: This node is not authorized for the namespace
 palette:
+  create: Create
+  no_search: Nothing to search on this page
+  no_refresh: Nothing to refresh on this page
+  no_create: No create action on this page
   title: Command palette
   search_ph: Search commands…
   empty: No matching commands
@@ -3098,8 +3102,6 @@ palette:
   group_page: This page
   group_help: Help
   refresh: Refresh this page
-  new_source: New source
-  register_node: Register node
   copy_id: Copy current identifier
   shortcuts: Keyboard shortcuts
   footer: ↑↓ select · Enter run · Esc close

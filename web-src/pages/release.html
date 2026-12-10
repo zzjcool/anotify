@@ -62,7 +62,7 @@
              显隐与 #rd-uninstall 同一套机制（都在 load() 里按 detail 决定），
              所以生效中实例的 DOM 与交互一条都不变。老回执没有 pinned ⇒ 不出按钮，
              改在已卸载提示里说明「这次安装没有留下快照」。 */}}
-        <button id="rd-restore" type="button" class="btn btn-primary" hidden>{{t "release.restore"}}</button>
+        <button id="rd-restore" type="button" class="btn btn-primary" data-palette-skip="恢复安装是破坏性操作，不给单键快捷键" hidden>{{t "release.restore"}}</button>
         <button id="rd-uninstall" type="button" class="btn btn-danger">{{t "release.uninstall"}}</button>
       </div>
     </div>

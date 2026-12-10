@@ -123,10 +123,10 @@
       </div>
       <div class="page-actions">
         <a id="pb-back" href="playbooks.html" class="btn btn-ghost">{{t "pb.back"}}</a>
-        <button id="btn-rescan" type="button" class="btn btn-ghost">{{t "pb.rescan"}}</button>
+        <button id="btn-rescan" type="button" class="btn btn-ghost" data-palette-refresh>{{t "pb.rescan"}}</button>
         {{/* #521：一页只有一个主操作。它只负责开抽屉；真正的提交按钮在抽屉里
              （#btn-install，id 不变，e2e 仍按 id 点）。 */}}
-        <button id="pb-install-open" type="button" class="btn btn-primary">{{t "pb.v4.open_install"}}</button>
+        <button id="pb-install-open" type="button" class="btn btn-primary" data-palette-create>{{t "pb.v4.open_install"}}</button>
       </div>
     </div>
     <div id="pb-load-state" aria-live="polite"></div>

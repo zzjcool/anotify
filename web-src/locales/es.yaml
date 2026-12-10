@@ -3091,6 +3091,10 @@ orphans:
     NoMatchingNode: Ningún nodo coincide
     NamespaceUnauthorized: Este nodo no está autorizado para el espacio de nombres
 palette:
+  create: Crear
+  no_search: Esta página no tiene nada que buscar
+  no_refresh: Esta página no tiene nada que actualizar
+  no_create: Esta página no tiene acción de creación
   title: Paleta de comandos
   search_ph: Buscar comandos…
   empty: Ningún comando coincide
@@ -3098,8 +3102,6 @@ palette:
   group_page: Esta página
   group_help: Ayuda
   refresh: Actualizar esta página
-  new_source: Nueva fuente
-  register_node: Registrar nodo
   copy_id: Copiar el identificador actual
   shortcuts: Atajos de teclado
   footer: ↑↓ elegir · Enter ejecutar · Esc cerrar

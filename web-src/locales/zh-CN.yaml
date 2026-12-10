@@ -3092,6 +3092,10 @@ orphans:
     NoMatchingNode: 没有匹配的节点
     NamespaceUnauthorized: 该节点没有这个命名空间的授权
 palette:
+  create: 新建
+  no_search: 本页没有可搜索的内容
+  no_refresh: 本页没有可刷新的内容
+  no_create: 本页没有新建动作
   title: 命令面板
   search_ph: 搜索命令…
   empty: 没有匹配的命令
@@ -3099,8 +3103,6 @@ palette:
   group_page: 本页动作
   group_help: 帮助
   refresh: 刷新本页
-  new_source: 新建源
-  register_node: 登记节点
   copy_id: 复制当前标识
   shortcuts: 键盘快捷键
   footer: ↑↓ 选择 · Enter 执行 · Esc 关闭
