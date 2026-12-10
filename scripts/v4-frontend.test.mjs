@@ -10141,11 +10141,280 @@ test("#1106 security / keys 的有行操作列表都接上了行键与焦点回�
 		assert.match(pages.security, pattern, "security 的行与动作按钮必须带行键 / data-act");
 	for (const pattern of [/"data-uid": k\.id/, /"data-act": "revoke"/])
 		assert.match(pages.keys, pattern, "keys 的行与停用按钮必须带行键 / data-act");
-	assert.match(pages.security, /focusAfterRender\("passkey-list"/, "Passkey 列表删完要回收焦点");
-	assert.match(pages.security, /focusAfterRender\("session-list"/, "会话列表吊销后要回收焦点");
+	assert.match(pages.security, /focusAfterRender\("#passkey-list", trigger\)/, "Passkey 列表删完要回收焦点：host 必须是能解析的选择器");
+	assert.match(pages.security, /focusAfterRender\("#session-list", trigger\)/, "会话列表吊销后要回收焦点：host 必须是能解析的选择器");
+	assert.doesNotMatch(pages.security, /focusAfterRender\("(?:passkey|session)-list"/, "裸 id 会被当成标签选择器，解析不到 #passkey-list / #session-list");
 	assert.match(pages.keys, /focusAfterRender\(\$\("keys-body"\)/, "keys 列表停用后要回收焦点");
 	for (const [name, src] of Object.entries(pages))
 		assert.doesNotMatch(src, /onclick: \(\) => (deletePasskey|revokeSession|revokeKey)\(/, name + "：行操作必须带上触发按钮做焦点快照");
+});
+
+function securityPageDom() {
+	const byId = new Map();
+	const descendants = (root) => {
+		const out = [];
+		const walk = (node) => {
+			for (const child of node.children || []) {
+				if (child.nodeType !== 1) continue;
+				out.push(child);
+				walk(child);
+			}
+		};
+		walk(root);
+		return out;
+	};
+	const matches = (node, selector) => {
+		const one = (raw) => {
+			const sel = String(raw).trim();
+			if (!sel) return false;
+			const id = /^#([\w-]+)$/.exec(sel);
+			if (id) return node.getAttribute("id") === id[1];
+			const attr = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(sel);
+			if (attr) {
+				const value = node.getAttribute(attr[1]);
+				if (value == null) return false;
+				return attr[2] === undefined || value === attr[2];
+			}
+			const typed = /^([a-z0-9]+)(.*)$/.exec(sel);
+			if (!typed) return false;
+			if (String(node.tagName).toLowerCase() !== typed[1]) return false;
+			const rest = typed[2];
+			if (!rest) return true;
+			if (rest === ":not([disabled])") return !node.disabled && !node.hasAttribute("disabled");
+			if (rest === "[href]") return node.getAttribute("href") != null;
+			if (rest === ':not([contenteditable="false"])') return true;
+			if (rest === ':not([tabindex="-1"])') return node.getAttribute("tabindex") !== "-1";
+			return false;
+		};
+		return String(selector).split(",").some(one);
+	};
+	const node = (tag) => {
+		const attrs = new Map();
+		const children = [];
+		const handlers = new Map();
+		const nd = {
+			nodeType: 1,
+			tagName: String(tag).toUpperCase(),
+			isConnected: true,
+			parentElement: null,
+			parentNode: null,
+			children,
+			textContent: "",
+			innerHTML: "",
+			hidden: false,
+			value: "",
+			disabled: false,
+			dataset: {},
+			style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => "" },
+			classList: {
+				add(...cs) {
+					const set = new Set(String(nd.className).split(/\s+/).filter(Boolean));
+					for (const c of cs) set.add(String(c));
+					nd.className = [...set].join(" ");
+				},
+				remove(...cs) {
+					const drop = new Set(cs.map(String));
+					nd.className = String(nd.className).split(/\s+/).filter((c) => c && !drop.has(c)).join(" ");
+				},
+				toggle(c, force) {
+					const want = force === undefined ? !this.contains(c) : !!force;
+					if (want) this.add(c);
+					else this.remove(c);
+					return want;
+				},
+				contains(c) {
+					return String(nd.className).split(/\s+/).includes(String(c));
+				},
+			},
+			setAttribute(k, v) {
+				attrs.set(k, String(v));
+			},
+			getAttribute(k) {
+				return attrs.has(k) ? attrs.get(k) : null;
+			},
+			hasAttribute(k) {
+				return attrs.has(k);
+			},
+			removeAttribute(k) {
+				attrs.delete(k);
+			},
+			append(...items) {
+				for (const item of items) if (item != null) children.push(adopt(item));
+				return nd;
+			},
+			appendChild(child) {
+				children.push(adopt(child));
+				return child;
+			},
+			prepend(...items) {
+				children.unshift(...items.map(adopt));
+				return nd;
+			},
+			insertBefore(child) {
+				children.unshift(adopt(child));
+				return child;
+			},
+			removeChild(child) {
+				const i = children.indexOf(child);
+				if (i >= 0) children.splice(i, 1);
+				return child;
+			},
+			remove() {},
+			replaceChildren(...items) {
+				children.length = 0;
+				for (const item of items) if (item != null) children.push(adopt(item));
+			},
+			addEventListener(type, callback) {
+				if (!handlers.has(type)) handlers.set(type, []);
+				handlers.get(type).push(callback);
+			},
+			removeEventListener() {},
+			dispatchEvent: () => true,
+			async fire(type, event = {}) {
+				for (const callback of handlers.get(type) || [])
+					await callback({
+						target: nd,
+						currentTarget: nd,
+						preventDefault() {},
+						stopPropagation() {},
+						...event,
+					});
+			},
+			focus() {
+				doc.activeElement = nd;
+			},
+			blur() {},
+			click() {},
+			scrollIntoView() {},
+			closest: (selector) => {
+				let cur = nd;
+				while (cur) {
+					if (matches(cur, selector)) return cur;
+					cur = cur.parentElement || null;
+				}
+				return null;
+			},
+			contains: (other) => {
+				let cur = other;
+				while (cur) {
+					if (cur === nd) return true;
+					cur = cur.parentElement || null;
+				}
+				return false;
+			},
+			querySelectorAll: (selector) => descendants(nd).filter((child) => matches(child, selector)),
+			querySelector: (selector) => descendants(nd).find((child) => matches(child, selector)) || null,
+			getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+			get firstChild() {
+				return children[0] || null;
+			},
+		};
+		function adopt(child) {
+			if (child && child.nodeType === 1) {
+				child.parentElement = nd;
+				child.parentNode = nd;
+			}
+			return child;
+		}
+		Object.defineProperty(nd, "className", {
+			get: () => attrs.get("class") || "",
+			set: (value) => attrs.set("class", String(value)),
+		});
+		return nd;
+	};
+	const make = (tag, attrs = {}) => {
+		const nd = node(tag);
+		for (const [key, value] of Object.entries(attrs)) nd.setAttribute(key, value);
+		return nd;
+	};
+	const doc = {
+		documentElement: make("html"),
+		body: make("body"),
+		head: make("head"),
+		activeElement: null,
+		cookie: "",
+		visibilityState: "visible",
+		fonts: { ready: Promise.resolve() },
+		createElement: (tag) => node(tag),
+		createElementNS: (_ns, tag) => node(tag),
+		createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
+		getElementById: (id) => {
+			if (!byId.has(id)) byId.set(id, make("div", { id }));
+			return byId.get(id);
+		},
+		querySelector: (selector) => {
+			const id = /^#([\w-]+)$/.exec(String(selector));
+			return id ? byId.get(id[1]) || null : null;
+		},
+		querySelectorAll: () => [],
+		addEventListener() {},
+		removeEventListener() {},
+		dispatchEvent: () => true,
+	};
+	return { doc, byId };
+}
+
+test("#1106 security 页：删除 Passkey / 吊销会话后焦点落在相邻行的同一个动作按钮上", async () => {
+	const dom = securityPageDom();
+	const { A, ctx, sandbox } = loadAnotify({ document: dom.doc });
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.URL = URL;
+	A.mountLayout = () => {};
+	A.mountPullRefresh = () => {};
+	A.confirmDanger = async () => true;
+	A.promptInput = async () => null;
+	const writes = [];
+	const passkeys = [
+		{ id: "pk-a", name: "key A" },
+		{ id: "pk-b", name: "key B" },
+		{ id: "pk-c", name: "key C" },
+	];
+	const sessions = [
+		{ id: "ss-a", deviceName: "dev A" },
+		{ id: "ss-b", deviceName: "dev B" },
+		{ id: "ss-c", deviceName: "dev C" },
+	];
+	A.api = async (path, opts = {}) => {
+		if (path === "/v1/auth/passkeys?limit=500") return { passkeys };
+		if (path === "/v1/auth/sessions?limit=500") return { sessions };
+		if (opts.method) writes.push(opts.method + " " + path);
+		return {};
+	};
+	const source = readFileSync(path.join(ROOT, "web-src/pages/security.html"), "utf8");
+	vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1], ctx, {
+		filename: "web-src/pages/security.html",
+	});
+	for (let i = 0; i < 8; i++) await new Promise(setImmediate);
+
+	const rows = (id) => dom.byId.get(id).children;
+	const actOf = (row, act) =>
+		b2Find(row, (n) => n.getAttribute && n.getAttribute("data-act") === act)[0];
+	assert.equal(rows("passkey-list").length, 3, "三条 Passkey 真的渲染成了行");
+	assert.equal(rows("session-list").length, 3, "三条会话真的渲染成了行");
+
+	const del = actOf(rows("passkey-list")[1], "delete");
+	assert.ok(del, "第二行带删除动作");
+	dom.doc.activeElement = del;
+	await del.fire("click");
+	assert.deepEqual(writes, ["DELETE /v1/auth/passkeys/pk-b"], "点了删除就走服务端");
+	assert.equal(rows("passkey-list").length, 2, "行真的被删掉了");
+	assert.equal(
+		dom.doc.activeElement,
+		actOf(rows("passkey-list")[1], "delete"),
+		"删掉中间一行：焦点落在相邻（后一行）的同一个「删除」上，不回 <body>",
+	);
+
+	const revoke = actOf(rows("session-list")[0], "revoke");
+	assert.ok(revoke, "第一行会话带吊销动作");
+	dom.doc.activeElement = revoke;
+	await revoke.fire("click");
+	assert.deepEqual(writes.at(-1), "DELETE /v1/auth/sessions/ss-a", "点了吊销就走服务端");
+	assert.equal(rows("session-list").length, 2, "被吊销的会话行没了");
+	assert.equal(
+		dom.doc.activeElement,
+		actOf(rows("session-list")[0], "revoke"),
+		"吊销首行：焦点落在相邻（后一行）的同一个「吊销」上，不回 <body>",
+	);
 });
 
 test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动刷新、关闭恢复、刷新不留旧数据", async () => {

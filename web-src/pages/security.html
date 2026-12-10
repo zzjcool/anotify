@@ -1487,7 +1487,7 @@
 
   async function renamePasskey(p, attempted, trigger) {
     if (PASSKEY_BUSY.has(p.id)) return;
-    const restore = Anotify.focusAfterRender("passkey-list", trigger);
+    const restore = Anotify.focusAfterRender("#passkey-list", trigger);
     const raw = await Anotify.promptInput({
       title: t("security.prompt.rename_title", "重命名 Passkey"),
       label: t("security.prompt.rename_label", "新名字"),
@@ -1529,7 +1529,7 @@
 
   async function deletePasskey(p, trigger) {
     if (PASSKEY_BUSY.has(p.id)) return;
-    const restore = Anotify.focusAfterRender("passkey-list", trigger);
+    const restore = Anotify.focusAfterRender("#passkey-list", trigger);
     if (
       !(await Anotify.confirmDanger({
         body: t(
@@ -1757,7 +1757,7 @@
 
   async function revokeSession(s, trigger) {
     if (SESSION_BUSY.has(s.id)) return;
-    const restore = Anotify.focusAfterRender("session-list", trigger);
+    const restore = Anotify.focusAfterRender("#session-list", trigger);
     if (
       !(await Anotify.confirmDanger({
         body: t(

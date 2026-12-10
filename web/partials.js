@@ -5100,9 +5100,15 @@
 			return null;
 		};
 		const actIn = (rowEl) => {
-			if (!act || typeof rowEl.querySelector !== "function") return null;
-			const node = rowEl.querySelector('[data-act="' + act + '"]');
-			return node && usable(node) && visibleInTree(node, rowEl) ? node : null;
+			if (!act || typeof rowEl.querySelectorAll !== "function") return null;
+			for (const node of Array.from(rowEl.querySelectorAll("[data-act]")))
+				if (
+					node.getAttribute("data-act") === act &&
+					usable(node) &&
+					visibleInTree(node, rowEl)
+				)
+					return node;
+			return null;
 		};
 		const settleOn = (node) => {
 			if (!node) return null;
