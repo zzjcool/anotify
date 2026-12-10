@@ -103,7 +103,7 @@ common:
     capabilities: Capacidades
     capabilities_hint: script a ejecutar
     playbooks: "Playbooks"
-    playbooks_hint: pasos empaquetados
+    playbooks_hint: paquete de pasos
     nodes: Nodos
     namespaces: Espacios de nombres
     keys: API Keys

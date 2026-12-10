@@ -124,16 +124,15 @@ body {
 	height: 18px;
 	flex: none;
 }
-/* #1118：字号与分隔间距都用 em —— 折叠态父级的 font-size:0 会一并收掉，不必再写隐藏规则。 */
+/* #1118：字号与分隔间距用 em（折叠态父级 font-size:0 会一并收掉）；侧栏 264px 与抽屉同宽，放不下就折行。 */
 .side-link-hint {
 	flex: 0 1 auto;
 	min-width: 0;
 	font-size: 0.85em;
 	font-weight: 400;
 	color: var(--faint);
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	white-space: normal;
+	overflow-wrap: break-word;
 }
 .side-link-hint::before {
 	content: "·";
@@ -4457,7 +4456,7 @@ html.theme-switching *::after {
 	#app-shell[data-collapsed="true"] a.side-link {
 		justify-content: flex-start;
 		gap: 0.7rem;
-		font-size: 0.875rem;
+		font-size: 13px;
 		padding-left: 0.8rem;
 		padding-right: 0.8rem;
 	}
