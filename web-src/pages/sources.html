@@ -261,7 +261,9 @@ const request = (name, body, suffix="", method="POST") => A.api(path(name)+suffi
   method,body:JSON.stringify(body)
 });
 function error(box, err){
-  box.replaceChildren(el("p","source-error",[err.reason,err.message].filter(Boolean).join(": ")));
+  const facts=A.errorFacts(err), p=el("p","source-error",A.errorLine(err));
+  if(facts.copy)p.title=facts.copy;
+  box.replaceChildren(p);
 }
 /* SRC-2：状态一律用 .badge 表达（ok / true / disabled 不再当裸 mono 文本） */
 function badge(text,cls){
@@ -330,23 +332,42 @@ $("fire-close").onclick=()=>{
   A.closeModal($("fire-modal"));
   FIRING=null;
 };
+const TOGGLING=new Set();
 async function toggle(src,btn){
-  const restore=A.focusAfterRender($("src-list"),btn);
-  btn.disabled=true;
+  const toggled=src.metadata.name;
+  if(TOGGLING.has(toggled))return;
+  const restore=A.focusAfterRender($("src-list"),btn,".act-more");
+  const before=A.model.source(src).enabled;
+  TOGGLING.add(toggled);
+  src.spec=Object.assign({
+  },src.spec,{
+    enabled:!before
+  });
+  render();
+  restore();
   try{
-    await request(src.metadata.name,A.withResourceVersion({
+    const receipt=await request(toggled,A.withResourceVersion({
       apiVersion:"anotify/v1",kind:"Source",metadata:{
         name:src.metadata.name,namespace:src.metadata.namespace
       },spec:{
-        enabled:!src.spec.enabled
+        enabled:!before
       }
     },src.metadata.resourceVersion),"","PATCH");
-    await load();
+    const at=sources.items.findIndex(item=>item.metadata.name===toggled);
+    if(receipt&&receipt.kind==="Source"&&at>=0)sources.items[at]=receipt;
+    render();
     restore();
   }catch(err){
-    showActionError(src,err);
+    const rolled=sources.items.find(item=>item.metadata.name===toggled)||src;
+    rolled.spec=Object.assign({
+    },rolled.spec,{
+      enabled:before
+    });
+    render();
+    restore();
+    showActionError(rolled,err);
   }finally{
-    btn.disabled=false;
+    TOGGLING.delete(toggled);
   }
 }
 async function removeSource(src,btn){

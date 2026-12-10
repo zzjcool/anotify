@@ -301,46 +301,6 @@
         background: var(--panel-modal);
       }
 
-      /* ---------- #385：新建能力的分步向导 ----------
-         步骤条只是「我在第几步」的一行证据（3 枚药丸），不占位、不 sticky：
-         弹层 head 已经有标题与关闭，再 sticky 一条会吃掉手机档的 593px。 */
-      .cap-steps {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        margin-bottom: 12px;
-      }
-      .cap-step {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        min-height: 26px;
-        padding: 0 9px;
-        border: 1px solid var(--line);
-        border-radius: var(--r-full);
-        color: var(--faint);
-        font-size: 11px;
-        line-height: 1;
-        white-space: nowrap;
-      }
-      .cap-step b {
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-      }
-      /* 单独类名而不是 .cap-step.is-current：死类守卫只把规则里行首第一个类
-         记进白名单（见 scripts/check-classes.mjs 的同名说明）。 */
-      .cap-step-current {
-        border-color: var(--accent-strong);
-        background: var(--accent-soft);
-        color: var(--accent-strong);
-      }
-      .cap-step-done {
-        border-color: var(--line-strong);
-        color: var(--muted);
-      }
-      .cap-step-body {
-        min-width: 0;
-      }
       /* 高级步里的可折叠块：原生 <details> 免费拿到键盘与读屏语义。
          summary 抬到 44px 命中区（#382 的手机档下限），收起时整块只有一行。 */
       .cap-adv {
@@ -688,7 +648,6 @@
         <div class="field mt-3">
           <label class="field-label" for="cap-params">{{t "caps.form.params"}}</label>
           <textarea id="cap-params" class="textarea mono" rows="8" spellcheck="false"></textarea>
-          <p id="cap-params-err" class="field-error hidden"></p>
           <p class="field-hint">{{t "caps.form.params_hint"}}</p>
         </div>
       </div>
@@ -1512,78 +1471,34 @@
         if (!nameEl.value.trim() || nameEl.value === TEMPLATE_AUTOFILL.name) nameEl.value = suggestName;
         if (!displayEl.value.trim() || displayEl.value === TEMPLATE_AUTOFILL.displayName) displayEl.value = suggestDisplay;
         TEMPLATE_AUTOFILL = { name: suggestName, displayName: suggestDisplay };
-        const paramsErr = $("cap-params-err");
-        if (paramsErr) {
-          paramsErr.textContent = "";
-          paramsErr.classList.add("hidden");
-        }
         renderNextHints();
       }
 
-      /* ---------- #385：新建能力的分步向导（≤3 步）----------
-       * 390×844 实测：整份表单进弹层 = 2415 / 593 ≈ 4.1 屏、15 个字段，用户看不到
-       * 自己在第几步、也看不到「创建」离自己多远。现在：
-       *   1 基础  模板 / 名称* / 显示名 / 版本
-       *   2 脚本  入口 / 文件正文 / 参数契约
-       *   3 高级  下游事件（常显）+ 两个可折叠块（运行环境与并发、依赖与生命周期）
-       * 编辑既有能力不进向导（它在详情页，是「对照一份已存的 spec 逐项改」）。
-       *
-       * 状态只有一份（WIZARD.on / WIZARD.step），DOM 侧只做三件事：
-       * 给非当前步的 .cap-step-body 加 hidden、给步骤条上色、改底栏按钮文案。
-       * 输入值全在原来的控件里，换步不重建表单，所以来回切不丢内容。 */
-      const WIZARD_STEPS = 3;
-      const WIZARD = { on: false, step: 1 };
-      /* 校验失败的字段 → 该字段所在的步：提交失败时把用户送回出错的那一步，
-         而不是停在第 3 步对着一个看不见的错误发呆。 */
+      /* #385：新建能力的分步向导（≤3 步）：1 基础 / 2 脚本 / 3 高级。
+         状态机与两页共用（A.stepper）：编辑既有能力的同 id 弹层在 capability.html。 */
       const FIELD_STEP = {
         name: 1, displayName: 1, version: 1,
         entrypoint: 2, files: 2, params: 2,
         next: 3, env: 3, requires: 3, lifecycle: 3, concurrency: 3,
       };
-      function wizardBodies() {
-        return [...document.querySelectorAll("#cap-modal [data-cap-step]")];
-      }
+      const WIZARD = A.stepper($("cap-modal"), {
+        max: 3,
+        on: false,
+        steps: $("cap-steps"),
+        back: $("cap-back"),
+        onPaint: () => {
+          const tpl = $("cap-template-wrap");
+          if (tpl) tpl.classList.toggle("hidden", !WIZARD.on || WIZARD.step !== 1);
+          syncSubmitLabel();
+        },
+      });
       function syncSubmitLabel() {
         const btn = $("cap-submit");
         if (!btn) return;
         btn.textContent =
-          WIZARD.on && WIZARD.step < WIZARD_STEPS
+          WIZARD.on && WIZARD.step < WIZARD.max
             ? t("caps.form.next_step", "下一步")
             : t("caps.form.submit", "创建");
-      }
-      function wizardPaint() {
-        const steps = $("cap-steps");
-        if (steps) steps.classList.toggle("hidden", !WIZARD.on);
-        const back = $("cap-back");
-        if (back) back.classList.toggle("hidden", !WIZARD.on || WIZARD.step <= 1);
-        for (const chip of document.querySelectorAll("#cap-modal [data-step-chip]")) {
-          const n = Number(chip.getAttribute("data-step-chip"));
-          chip.classList.toggle("cap-step-current", WIZARD.on && n === WIZARD.step);
-          chip.classList.toggle("cap-step-done", WIZARD.on && n < WIZARD.step);
-        }
-        for (const body of wizardBodies()) {
-          const n = Number(body.getAttribute("data-cap-step"));
-          body.classList.toggle("hidden", WIZARD.on && n !== WIZARD.step);
-        }
-        /* 模板区只属于「新建的第 1 步」：它是这一步入场的第一件事，不是独立开关。 */
-        const tpl = $("cap-template-wrap");
-        if (tpl) tpl.classList.toggle("hidden", !WIZARD.on || WIZARD.step !== 1);
-        syncSubmitLabel();
-      }
-      function wizardGo(step) {
-        if (!WIZARD.on) return;
-        WIZARD.step = Math.min(WIZARD_STEPS, Math.max(1, Number(step) || 1));
-        wizardPaint();
-        /* 换步必须回滚到顶：否则第 3 步会停在上一步的滚动位置（看起来像空白页）。 */
-        const body = $("cap-modal") && $("cap-modal").querySelector(".modal-body");
-        if (body) body.scrollTop = 0;
-        /* 焦点落到该步第一个可输入控件：键盘用户不用重新 Tab 穿过头部的关闭按钮。 */
-        const first = document.querySelector(
-          '#cap-modal [data-cap-step="' + WIZARD.step + '"] input:not([type="checkbox"]),' +
-            ' #cap-modal [data-cap-step="' + WIZARD.step + '"] select,' +
-            ' #cap-modal [data-cap-step="' + WIZARD.step + '"] textarea',
-        );
-        if (first && typeof first.focus === "function") first.focus();
       }
       /* 只校验「这一步里填的东西」：第 1 步不因为脚本没写就拦住用户。 */
       function wizardValidate(step) {
@@ -1623,14 +1538,14 @@
       /* 底栏主按钮：向导的前两步 = 「下一步」（先校验本步），最后一步 = 真的提交。 */
       function onSubmitClick() {
         if (BUSY || !EDIT) return;
-        if (WIZARD.on && WIZARD.step < WIZARD_STEPS) {
+        if (WIZARD.on && WIZARD.step < WIZARD.max) {
           const bad = wizardValidate(WIZARD.step);
           if (bad) {
             showFormError(bad.field, bad.error);
             return;
           }
           clearFieldErrors();
-          wizardGo(WIZARD.step + 1);
+          WIZARD.go(WIZARD.step + 1);
           return;
         }
         submitCreate();
@@ -1675,8 +1590,7 @@
         applyTemplate("");
         /* #385：新建 = 3 步向导（第 1 步）。 */
         WIZARD.on = true;
-        WIZARD.step = 1;
-        wizardPaint();
+        WIZARD.go(1);
         openModal($("cap-modal"));
         nameInput.focus();
         if (WIZ_GUARD) WIZ_GUARD.markClean();
@@ -1688,6 +1602,7 @@
         /* 关掉时复位向导：下一次 openCreate 会重新回到第 1 步。 */
         WIZARD.on = false;
         WIZARD.step = 1;
+        WIZARD.paint();
         hideBanner();
         if (WIZ_GUARD) WIZ_GUARD.markClean();
       }
@@ -1757,9 +1672,9 @@
         const resultTtl = intOr($("cap-result-ttl").value, 604800, 0);
         const timeout = intOr($("cap-timeout").value, 0, 0);
         const concurrency = intOr($("cap-concurrency").value, 1, 1);
-        if (Number($("cap-max-attempts").value) !== maxAttempts) return { error: t("caps.form.err_max_attempts", "最大尝试次数必须是 ≥1 的整数"), field: "lifecycle" };
-        if (Number($("cap-result-ttl").value) !== resultTtl) return { error: t("caps.form.err_result_ttl", "结果保留必须是 ≥0 的整数"), field: "lifecycle" };
-        if (Number($("cap-timeout").value) !== timeout) return { error: t("caps.form.err_timeout", "执行超时必须是 ≥0 的整数"), field: "lifecycle" };
+        if (Number($("cap-max-attempts").value) !== maxAttempts) return { error: t("caps.form.err_max_attempts", "最大尝试次数必须是 ≥1 的整数"), field: "lifecycle.maxAttempts" };
+        if (Number($("cap-result-ttl").value) !== resultTtl) return { error: t("caps.form.err_result_ttl", "结果保留必须是 ≥0 的整数"), field: "lifecycle.resultTtl" };
+        if (Number($("cap-timeout").value) !== timeout) return { error: t("caps.form.err_timeout", "执行超时必须是 ≥0 的整数"), field: "lifecycle.timeout" };
         if (Number($("cap-concurrency").value) !== concurrency) return { error: t("caps.form.err_concurrency", "单节点并发上限必须是 ≥1 的整数"), field: "concurrency" };
 
         const versionText = String($("cap-version").value || "").trim();
@@ -1803,21 +1718,14 @@
 
       /* ---------- 写请求的错误呈现 ---------- */
       function clearFieldErrors() {
-        const p = $("cap-params-err");
-        if (p) {
-          p.textContent = "";
-          p.classList.add("hidden");
-        }
         const body = $("cap-modal") && $("cap-modal").querySelector(".modal-body");
         A.clearCauses(body);
         $("cap-form-msg").textContent = "";
       }
+      /* #1125：本地校验与服务端 details.causes 共用同一张 field → 控件表；底栏状态行照旧常显。 */
       function showFormError(field, message) {
-        if (field === "params") {
-          const p = $("cap-params-err");
-          p.textContent = message;
-          p.classList.remove("hidden");
-        }
+        const body = $("cap-modal") && $("cap-modal").querySelector(".modal-body");
+        A.applyCauses(body, { details: { causes: [{ field, message }] } }, CAUSE_FIELDS);
         $("cap-form-msg").textContent = message;
       }
       function showBanner(kind, title, text, actions) {
@@ -1842,19 +1750,23 @@
         const holder = $("cap-banner-text");
         if (holder) holder.replaceChildren();
       }
-      /* 能力写面今天只有 params 会被后端点名（artifact.go:633 是唯一非空 field 的生产点），其余落 rest[]。 */
       const CAUSE_FIELDS = {
+        name: "cap-name",
         params: "cap-params",
+        next: "cap-next",
+        files: "#cap-files .input",
+        entrypoint: "cap-entrypoint",
+        env: "#cap-env .input",
+        requires: "cap-requires-values",
+        "lifecycle.maxAttempts": "cap-max-attempts",
+        "lifecycle.resultTtl": "cap-result-ttl",
+        "lifecycle.timeout": "cap-timeout",
+        concurrency: "cap-concurrency",
+        version: "cap-version",
       };
-      function causeStep(control) {
-        for (const body of wizardBodies()) {
-          if (body.contains(control)) return Number(body.getAttribute("data-cap-step")) || 0;
-        }
-        return 0;
-      }
-      function jumpToCause(control) {
-        const step = causeStep(control);
-        if (WIZARD.on && step) wizardGo(step);
+      function jumpToCause(control, field) {
+        const step = A.fieldStep(FIELD_STEP, field);
+        if (step) WIZARD.go(step);
         A.focusCause(control);
       }
       function showWriteError(e) {
@@ -1863,7 +1775,7 @@
         const res = A.applyCauses(body, e, CAUSE_FIELDS);
         if (res.causes.length) {
           showBanner("error", "", A.causeReport(e, res, { jump: jumpToCause }), []);
-          if (res.fields.length) jumpToCause(res.fields[0].control);
+          if (res.fields.length) jumpToCause(res.fields[0].control, res.fields[0].cause.field);
           return;
         }
         const reason = e && e.reason ? e.reason : e && e.status ? "HTTP " + e.status : "—";
@@ -1965,9 +1877,8 @@
         hideBanner();
         const form = readForm();
         if (form.error) {
-          /* 向导里先把用户送回出错的那一步，再说哪里不对（消息在底部 #cap-form-msg，
-             底栏常驻可见；第 1/2 步的字段错误不会藏在第 3 步后面）。 */
-          if (WIZARD.on && FIELD_STEP[form.field]) wizardGo(FIELD_STEP[form.field]);
+          const at = A.fieldStep(FIELD_STEP, form.field);
+          if (WIZARD.on && at) WIZARD.go(at);
           showFormError(form.field, form.error);
           return;
         }
@@ -2014,11 +1925,6 @@
         });
 
         $("cap-next").addEventListener("input", renderNextHints);
-        $("cap-params").addEventListener("input", () => {
-          const p = $("cap-params-err");
-          p.textContent = "";
-          p.classList.add("hidden");
-        });
         $("cap-file-add").addEventListener("click", () => {
           FILE_ROWS.push({ path: "", body: "" });
           renderFiles();
@@ -2029,7 +1935,7 @@
           renderEnv();
         });
         $("cap-submit").addEventListener("click", onSubmitClick);
-        $("cap-back").addEventListener("click", () => wizardGo(WIZARD.step - 1));
+        $("cap-back").addEventListener("click", () => WIZARD.go(WIZARD.step - 1));
         $("cap-template").addEventListener("change", (e) => applyTemplate(e.target.value));
         $("cap-cancel").addEventListener("click", requestCloseEditor);
         $("cap-modal-close").addEventListener("click", requestCloseEditor);

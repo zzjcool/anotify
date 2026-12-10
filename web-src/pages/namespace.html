@@ -112,7 +112,6 @@
   const n = (key, vars, fallback) => A.t('nodes.v4.' + key, vars, fallback);
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
   const msg = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
-  const errorText = e => e.status === 409 && e.reason === 'resource_version_conflict' ? n('stale') : n('error') + ': ' + (e.reason || '') + ' ' + (e.message || '');
   const write = (path, body) => A.api(path, { method: 'PUT', body: JSON.stringify(body) });
   const unk = () => A.t('common.unknown');
 
@@ -219,7 +218,7 @@
     } catch (e) {
       if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
       nsConfig = null; nsLoaded = '';
-      msg('namespace-state', errorText(e), true);
+      msg('namespace-state', A.errorLine(e), true);
       return { ok: false, error: e };
     }
   }
@@ -244,9 +243,9 @@
       const refreshed = await refresh;
       if (!current()) return;
       if (refreshed.ok) { msg('namespace-state', n('saved')); await loadNamespaceYAML(saveScope); await loadEffective({ force: true }); }
-      else if (!refreshed.stale) msg('namespace-state', n('saved') + ' · ' + errorText(refreshed.error), true);
+      else if (!refreshed.stale) msg('namespace-state', n('saved') + ' · ' + A.errorLine(refreshed.error), true);
     }
-    catch (e) { if (current()) msg('namespace-state', errorText(e), true); }
+    catch (e) { if (current()) msg('namespace-state', A.errorLine(e), true); }
     finally { if (current()) $('namespace-save').disabled = false; }
   };
 
@@ -304,7 +303,7 @@
       await loadNamespaceYAML(saveScope);
       await loadEffective({ force: true });
       varsSetState(n('vars_saved'));
-    } catch (e) { varsSetState(errorText(e), true); }
+    } catch (e) { varsSetState(A.errorLine(e), true); }
     finally { $('namespace-vars-save').disabled = !varsDirty; }
   };
 
@@ -363,16 +362,38 @@
     for (const row of nodes) {
       const name = row.metadata?.name || '';
       const tr = make('tr', 'nst-row'); tr.dataset.node = name;
-      tr.setAttribute('aria-selected', String(name === $('namespace-node').value));
       tr.append(make('td', null, name), make('td', null, nodeStatusText(row)));
       tr.onclick = () => pickNode(name);
       body.appendChild(tr);
     }
     tbl.appendChild(body); $('namespace-nodes').appendChild(tbl);
   }
+  const setRowTabIndex = (rows, at) => rows.forEach((tr, i) => { tr.tabIndex = i === at ? 0 : -1; });
+  $('namespace-nodes').addEventListener('keydown', (event) => {
+    const rows = Array.from($('namespace-nodes').querySelectorAll('[data-node]'));
+    const at = rows.indexOf(event.target);
+    if (at < 0) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (rows[at].dataset.node) pickNode(rows[at].dataset.node);
+      return;
+    }
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    let next = -1;
+    if (step) next = Math.min(Math.max(at + step, 0), rows.length - 1);
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = rows.length - 1;
+    else return;
+    event.preventDefault();
+    setRowTabIndex(rows, next);
+    try { rows[next].focus({ preventScroll: true }); } catch (e) { rows[next].focus(); }
+  });
   const syncSelectedRow = () => {
     const current = $('namespace-node').value;
-    for (const tr of $('namespace-nodes').querySelectorAll('[data-node]')) tr.setAttribute('aria-selected', String(tr.dataset.node === current));
+    const rows = Array.from($('namespace-nodes').querySelectorAll('[data-node]'));
+    for (const tr of rows) tr.setAttribute('aria-selected', String(tr.dataset.node === current));
+    const at = rows.findIndex(tr => tr.dataset.node === current);
+    setRowTabIndex(rows, at < 0 ? 0 : at);
     const row = nodeOf(current), st = row?.status || {};
     if (!row) { $('namespace-node-status').textContent = t('pick_node'); $('namespace-node-status').removeAttribute('title'); return; }
     /* appliedRevision 为 "0" = 这份配置从没被应用过（服务端两个版本恒为数字串），不能折进「生效中…」（#631 review）。 */
@@ -384,22 +405,30 @@
     $('namespace-node-status').title = !cfgRev ? '' : pending ? t('revisions_pending', { config: cfgRev }) : appliedRev ? t('revisions', { config: cfgRev, effect: appliedRev }) : '';
   };
   let effectiveNode = '';
+  const urlNode = () => { try { return new URLSearchParams(location.search).get('node') || ''; } catch (e) { return ''; } };
+  const writeNodeParam = (name) => {
+    try {
+      const url = new URL(location.href);
+      if (name) url.searchParams.set('node', name); else url.searchParams.delete('node');
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch (e) { /* file:// 等改不了地址：选中态照常，只是链接不可分享 */ }
+  };
   async function pickNode(name) {
     if (name === effectiveNode) return;
     $('namespace-node').value = name;
     syncSelectedRow();
     if (!(await confirmTableDraft())) { $('namespace-node').value = effectiveNode; syncSelectedRow(); return; }
-    await loadEffective({ force: true });
+    if (await loadEffective({ force: true })) writeNodeParam(name);
   }
   async function loadEffective(options) {
     const force = !!(options && options.force === true);
-    if (!force && varsTableDraft() && !(await confirmTableDraft())) return;
+    if (!force && varsTableDraft() && !(await confirmTableDraft())) return false;
     const nodeName = $('namespace-node').value;
     effectiveNode = nodeName;
     $('namespace-context-revision').replaceChildren();
     syncSelectedRow();
-    if (!selectedNamespace) return;
-    if (!nodeName) { await refreshNamespaceVars({ force: true }); return; }
+    if (!selectedNamespace) return true;
+    if (!nodeName) { await refreshNamespaceVars({ force: true }); return true; }
     try {
       const [resource, capDoc] = await Promise.all([
         A.api('/v1/nodes/' + encodeURIComponent(nodeName) + '?namespace=' + encodeURIComponent(selectedNamespace)),
@@ -415,9 +444,11 @@
       varsEditing = null; varsDirty = false;
       renderVarsTable();
       paintVarsTruncated(capDoc);
+      return true;
     } catch (e) {
       A.paintTruncated('namespace-vars-truncated', false, VT.CAPABILITY_LIST_LIMIT);
       $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadEffective()));
+      return false;
     }
   }
   /* 没有节点可选时，这张表退回「命名空间默认值」视图：仍能增删改（写的就是 ns 文档），
@@ -453,14 +484,19 @@
       const keep = $('namespace-node').value;
       $('namespace-node').replaceChildren(...nodes.map(row => { const o = make('option', null, row.metadata.name); o.value = row.metadata.name; return o; }));
       if (!nodes.length) {
+        if (urlNode()) writeNodeParam('');
         $('namespace-node').disabled = true; $('namespace-node-status').textContent = '';
         renderNodeTable();
         await refreshNamespaceVars({ force });
         return;
       }
       $('namespace-node').disabled = false;
-      $('namespace-node').value = keep && nodeOf(keep) ? keep : nodes[0].metadata.name;
+      const fromUrl = urlNode();
+      const wanted = nodeOf(fromUrl) ? fromUrl : '';
+      if (fromUrl && !wanted) writeNodeParam('');
+      $('namespace-node').value = wanted || (keep && nodeOf(keep) ? keep : nodes[0].metadata.name);
       renderNodeTable();
+      syncSelectedRow();
       await loadEffective({ force });
     } catch (e) {
       A.paintTruncated('namespace-node-truncated', false, NODES_LIMIT);
@@ -478,7 +514,7 @@
       $('namespace-yaml-text').textContent = value.yaml;
       adoptNamespaceYAML(scope, value.yaml);
       msg('namespace-yaml-state', n('loaded'));
-    } catch (e) { if (scope === selectedNamespace) msg('namespace-yaml-state', errorText(e), true); }
+    } catch (e) { if (scope === selectedNamespace) msg('namespace-yaml-state', A.errorLine(e), true); }
   }
   $('namespace-yaml-copy').onclick = () => A.copyText($('namespace-yaml-copy'), () => $('namespace-yaml-text').textContent);
   async function loadAll(force = false) {

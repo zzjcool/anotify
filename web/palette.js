@@ -259,6 +259,7 @@
 				id: "anotify-palette-item-" + index,
 				role: "option",
 				"aria-selected": "false",
+				tabindex: "-1",
 				"data-index": String(index),
 			},
 			label,
@@ -431,6 +432,16 @@
 		if (event.key === "Enter") {
 			event.preventDefault();
 			execute(visibleCommands[activeIndex], rowOf(activeIndex));
+			return;
+		}
+		if (event.key === "Home") {
+			event.preventDefault();
+			setActive(0);
+			return;
+		}
+		if (event.key === "End") {
+			event.preventDefault();
+			setActive(visibleCommands.length - 1);
 		}
 	}
 

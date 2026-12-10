@@ -192,7 +192,6 @@
   $('node-back').href = A.listBackHref('nodes.html', 'nodes.html');
   const make = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const msg = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
-  const errorText = e => e.status === 409 && e.reason === 'resource_version_conflict' ? t('stale') : t('error') + ': ' + (e.reason || '') + ' ' + e.message;
   /* #626：动作失败的句子只写人话 —— 已知原因（升级码 / 版本冲突）翻成四语言，未知给一句通用失败；
      原始 reason 落在 data-reason 上供排障，不拼进给用户读的那句话。 */
   const REASON_KEYS = ['need_root', 'bad_sha', 'download_failed', 'not_supported', 'drain_unconfirmed'];
@@ -290,7 +289,7 @@
       await saveNodeDoc();
       varsDirty = false; varsSetState(t('vars_saved'));
       await loadYAML(); await refreshVars();
-    } catch (e) { varsSetState(errorText(e), true); }
+    } catch (e) { varsSetState(reasonText(e), true); }
     finally { $('node-vars-save').disabled = !varsDirty; }
   };
 
@@ -390,7 +389,7 @@
       $('node-yaml-text').textContent = value.yaml;
       if (!yamlDirty) $('node-yaml-input').value = value.yaml;
       adoptYAML(value.yaml);
-    } catch (e) { $('node-yaml-text').textContent = ''; A.toast(errorText(e), 'error'); }
+    } catch (e) { $('node-yaml-text').textContent = ''; A.toast(reasonText(e), 'error'); }
   }
   $('node-yaml-copy').onclick = () => A.copyText($('node-yaml-copy'), () => $('node-yaml-text').textContent);
   $('node-yaml-input').addEventListener('input', () => { yamlDirty = true; msg('node-yaml-state', t('yaml_dirty')); });
@@ -417,7 +416,7 @@
       const causes = Array.isArray(e.details?.causes) ? e.details.causes : [];
       showYAMLErrors(causes);
       const stale = e.status === 409 && e.reason === 'resource_version_conflict';
-      msg('node-yaml-state', causes.length ? t('yaml_invalid') : errorText(e), true);
+      msg('node-yaml-state', causes.length ? t('yaml_invalid') : reasonText(e), true);
       // 撞上版本冲突时把服务端的最新原文重新拉一次（不覆盖用户草稿）：好让人对着改。
       if (stale) await loadYAML();
       throw e;
@@ -705,7 +704,7 @@
     } catch (e) {
       // 配置摘要只是便利视图：读不到就在原地说明，YAML 卡照旧显示主读面。
       const host = $('node-config-summary');
-      host.replaceChildren(make('p', 'c2-note is-error', errorText(e)));
+      host.replaceChildren(make('p', 'c2-note is-error', reasonText(e)));
     }
   }
   /* #626：「不可撤销」只留给删除与轮换；「已是最新」要问过一次中枢才知道。 */
@@ -782,28 +781,49 @@
     upgrade.dataset.supervisor = n.supervisor || 'unknown';
   }
   function setBusy(busy) { actionBusy = busy; renderActions(); }
-  async function drainNode() {
-    if (!(await A.confirmDanger({ title: t('drain_title', { name: name }), body: t('drain_confirm'), danger: false, confirmLabel: t('drain') }))) return;
-    const busy = occupantCount();
-    setBusy(true); actionState(t('loading'), { key: 'loading' });
-    try {
-      await write(path + '/drain', {}, 'POST');
-      await loadFacts();
-      actionState(busy ? t('drain_done_busy', { n: String(busy), name }) : t('drain_done', { name }), { key: busy ? 'drain_done_busy' : 'drain_done' });
-    } catch (e) { actionState(t('drain_failed', { error: reasonText(e) }), { key: 'drain_failed', error: true, reason: e && e.reason, retry: drainNode }); }
-    finally { setBusy(false); }
+  async function reconcileNode(receipt) {
+    if (!receipt || receipt.kind !== 'Node' || !receipt.metadata) { await loadFacts(); return; }
+    nodeId = receipt.metadata.uid || nodeId;
+    n = A.model.node(receipt);
+    renderFacts(); renderConfigSummary();
   }
-  async function resumeNode() {
-    if (!(await A.confirmDanger({ title: t('resume_title', { name: name }), body: t('resume_confirm'), danger: false, confirmLabel: t('resume') }))) return;
-    setBusy(true); actionState(t('loading'), { key: 'loading' });
+  async function drainNode(opts) {
+    if (actionBusy || !n || n.draining === true) return;
+    const fromUndo = !!(opts && opts.fromUndo === true), busy = occupantCount();
+    n.draining = true;
+    setBusy(true); renderFacts(); actionState(t('loading'), { key: 'loading' });
     try {
-      await write(path + '/undrain', {}, 'POST');
-      await loadFacts();
-      actionState(t('resume_done', { name: name }), { key: 'resume_done' });
+      await reconcileNode(await write(path + '/drain', {}, 'POST'));
+      if (!n || n.draining !== true) {
+        actionState(t('drain_failed', { error: reasonText(null) }), { key: 'drain_failed', error: true, retry: drainNode });
+        return;
+      }
+      const done = busy ? t('drain_done_busy', { n: String(busy), name }) : t('drain_done', { name });
+      actionState(done, { key: busy ? 'drain_done_busy' : 'drain_done' });
+      if (!fromUndo) A.undoBar({ message: t('drain_undo', { name }), onUndo: () => resumeNode({ fromUndo: true }) });
+    } catch (e) {
+      n.draining = false; renderFacts();
+      actionState(t('drain_failed', { error: reasonText(e) }), { key: 'drain_failed', error: true, reason: e && e.reason, retry: drainNode });
+    } finally { setBusy(false); }
+  }
+  async function resumeNode(opts) {
+    if (actionBusy || !n || n.draining !== true) return;
+    const fromUndo = !!(opts && opts.fromUndo === true);
+    n.draining = false;
+    setBusy(true); renderFacts(); actionState(t('loading'), { key: 'loading' });
+    try {
+      await reconcileNode(await write(path + '/undrain', {}, 'POST'));
+      if (!n || n.draining === true) {
+        actionState(t('resume_failed', { error: reasonText(null) }), { key: 'resume_failed', error: true, retry: resumeNode });
+        return;
+      }
+      const done = t('resume_done', { name: name });
+      actionState(done, { key: 'resume_done' });
+      if (!fromUndo) A.undoBar({ message: t('resume_undo', { name }), onUndo: () => drainNode({ fromUndo: true }) });
     } catch (e) {
       const reason = e && e.reason;
-      if (reason === 'node_not_draining') { await loadFacts(); actionState(t('not_draining'), { key: 'node_not_draining', error: true, reason }); }
-      else actionState(t('resume_failed', { error: reasonText(e) }), { key: 'resume_failed', error: true, reason, retry: resumeNode });
+      if (reason === 'node_not_draining') { try { await loadFacts(); } catch (e2) {} actionState(t('not_draining'), { key: 'node_not_draining', error: true, reason }); }
+      else { n.draining = true; renderFacts(); actionState(t('resume_failed', { error: reasonText(e) }), { key: 'resume_failed', error: true, reason, retry: resumeNode }); }
     } finally { setBusy(false); }
   }
   async function upgradeNode() {
