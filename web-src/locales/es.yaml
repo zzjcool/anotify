@@ -1368,7 +1368,6 @@ caps:
     gone_hint: 'Usa la barra de deshacer de abajo para restaurarla, o vuelve a la lista para ver las demás.'
     hide: 'Ocultar'
     loading: 'Cargando la capacidad…'
-    more: 'Más acciones'
     namespace: 'Espacio de nombres'
     no_name: 'Falta el nombre de la capacidad (la URL necesita ?name=…)'
     no_name_hint: 'Abre una capacidad desde la lista o añade ?namespace=<ns>&name=<name> a la URL.'

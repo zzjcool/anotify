@@ -87,7 +87,7 @@ const FLOORS = {
 	placeholders: 310,
 };
 
-export const UNREFERENCED_MAX = 629;
+export const UNREFERENCED_MAX = 626;
 
 /** 扁平 key 的字面量形状：至少一个点（locale 顶层全是映射，扁平后必带点）。 */
 const KEY_LIKE = /^[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$/;

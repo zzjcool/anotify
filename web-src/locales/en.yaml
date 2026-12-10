@@ -1368,7 +1368,6 @@ caps:
     gone_hint: 'Use the undo bar at the bottom to restore it, or go back to the list to look at the others.'
     hide: 'Hide'
     loading: 'Loading the capability…'
-    more: 'More actions'
     namespace: 'Namespace'
     no_name: 'Missing capability name (the URL needs ?name=…)'
     no_name_hint: 'Open a capability from the list, or add ?namespace=<ns>&name=<name> to the URL.'
