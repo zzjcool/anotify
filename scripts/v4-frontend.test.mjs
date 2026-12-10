@@ -270,6 +270,12 @@ function makeSandbox(opts = {}) {
 				Object.assign(this, init || {});
 			}
 		},
+		Option: class {
+			constructor(text, value) {
+				this.text = String(text);
+				this.value = String(value);
+			}
+		},
 	};
 
 	return { sandbox, store, calls, location, hrefWrites: () => hrefWrites };
@@ -4330,6 +4336,8 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
       listeners.get(type).push(callback);
     };
     node.fire = async (type, event = {}) => {
+      const inline = node['on' + type];
+      if (typeof inline === 'function') await inline({ preventDefault() {}, ...event });
       for (const callback of listeners.get(type) || []) await callback({ preventDefault() {}, ...event });
     };
     node.value = '';
@@ -4365,6 +4373,16 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   run.sandbox.location.search = search;
   run.A.mountLayout = () => {};
   run.A.mountPullRefresh = () => {};
+  const windowListeners = new Map();
+  run.sandbox.addEventListener = (type, callback) => {
+    if (!windowListeners.has(type)) windowListeners.set(type, []);
+    windowListeners.get(type).push(callback);
+  };
+  run.sandbox.removeEventListener = (type, callback) => {
+    const list = windowListeners.get(type) || [];
+    const at = list.indexOf(callback);
+    if (at >= 0) list.splice(at, 1);
+  };
   // 真页面里有 DOMContentLoaded 才启动的控制器（playbook/playbooks/capabilities）：
   // fakeDocument 的 addEventListener 是 no-op，这里先收集再在脚本求值后真实触发一次。
   const domReady = [];
@@ -4411,7 +4429,12 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   const fireDoc = async (type, event = {}) => {
     for (const callback of docListeners.get(type) || []) await callback(event);
   };
-  return { ...run, nodes, calls, fetches, settle, fireDoc, get: id => run.sandbox.document.getElementById(id) };
+  return { ...run, nodes, calls, fetches, settle, fireDoc, windowListeners, get: id => run.sandbox.document.getElementById(id) };
+}
+function unloadWarns(run) {
+  const event = { type: 'beforeunload', preventDefault() { this.defaultPrevented = true; } };
+  for (const listener of run.windowListeners.get('beforeunload') || []) listener(event);
+  return event.defaultPrevented === true;
 }
 function b2Text(node) {
   return [node?.textContent || '', ...(node?.children || []).map(b2Text)].join(' ');
@@ -10199,7 +10222,7 @@ test("#1059 A.focusAfterRender：重渲染后按 行键 + 动作名 找回焦点
 	dom.clear();
 	const only = dom.addRow("src-a");
 	assert.equal(drop(), true);
-	assert.equal(dom.doc.activeElement, only.title, "同一行消失：焦点给下一行（这里是剩下的最后一行）的首个可聚焦元素");
+	assert.equal(dom.doc.activeElement, only.edit, "同一行消失：焦点给相邻行的同一个动作（data-act 对齐）");
 	assert.equal(only.title.getAttribute("data-act"), null);
 
 	dom.doc.activeElement = only.edit;
@@ -10220,6 +10243,340 @@ test("#1059 A.focusAfterRender：重渲染后按 行键 + 动作名 找回焦点
 	assert.equal(fromOrigin(), true, "显式给 origin（菜单项在收起后已经失焦）也能找回它所在的行");
 	assert.equal(dom.doc.activeElement, rebuilt.del, "按 origin 的 data-act 落回同一行的同一动作");
 	assert.ok(again);
+});
+
+test("#1106 A.focusAfterRender：同一行的动作按钮被停用后，由行自己接住焦点", () => {
+	const dom = focusRowsDom();
+	const { A } = loadAnotify({ document: dom.doc });
+	dom.addRow("src-a");
+	const b = dom.addRow("src-b");
+	dom.doc.activeElement = b.del;
+	const restore = A.focusAfterRender(dom.list);
+
+	dom.clear();
+	dom.addRow("src-a");
+	const b2 = dom.addRow("src-b");
+	b2.del.setAttribute("disabled", "");
+	b2.row.removeChild(b2.edit);
+	b2.row.removeChild(b2.title);
+	assert.equal(restore(), true);
+	assert.equal(dom.doc.activeElement, b2.row, "停用后按钮不再可聚焦：焦点落在同一行，不回 <body>");
+	assert.equal(b2.row.getAttribute("tabindex"), "-1", "行自己补上可编程聚焦的 tabindex");
+});
+
+test("#1106 A.focusAfterRender：行没了优先给相邻行的同一个动作，而不只是首个可聚焦元素", () => {
+	const dom = focusRowsDom();
+	const { A } = loadAnotify({ document: dom.doc });
+	const a = dom.addRow("src-a");
+	dom.addRow("src-b");
+	dom.doc.activeElement = a.del;
+	const restore = A.focusAfterRender(dom.list);
+
+	dom.clear();
+	const next = dom.addRow("src-b");
+	dom.addRow("src-c");
+	assert.equal(restore(), true);
+	assert.equal(dom.doc.activeElement, next.del, "相邻行的同一动作（data-act=delete）优先于行首链接");
+
+	dom.doc.activeElement = next.del;
+	const noSame = A.focusAfterRender(dom.list);
+	dom.clear();
+	const bare = dom.addRow("src-b");
+	bare.row.removeChild(bare.del);
+	bare.row.removeChild(bare.edit);
+	assert.equal(noSame(), true);
+	assert.equal(dom.doc.activeElement, bare.title, "相邻行没有同名动作：退回该行首个可聚焦元素");
+});
+
+test("#1106 security / keys 的有行操作列表都接上了行键与焦点回收", () => {
+	const pages = {
+		security: readFileSync(path.join(ROOT, "web-src/pages/security.html"), "utf8"),
+		keys: readFileSync(path.join(ROOT, "web-src/pages/keys.html"), "utf8"),
+	};
+	for (const pattern of [
+		/"data-uid": p\.id/,
+		/"data-uid": s\.id/,
+		/"data-act": "rename"/,
+		/"data-act": "delete"/,
+		/"data-act": "revoke"/,
+	])
+		assert.match(pages.security, pattern, "security 的行与动作按钮必须带行键 / data-act");
+	for (const pattern of [/"data-uid": k\.id/, /"data-act": "revoke"/])
+		assert.match(pages.keys, pattern, "keys 的行与停用按钮必须带行键 / data-act");
+	assert.match(pages.security, /focusAfterRender\("#passkey-list", trigger\)/, "Passkey 列表删完要回收焦点：host 必须是能解析的选择器");
+	assert.match(pages.security, /focusAfterRender\("#session-list", trigger\)/, "会话列表吊销后要回收焦点：host 必须是能解析的选择器");
+	assert.doesNotMatch(pages.security, /focusAfterRender\("(?:passkey|session)-list"/, "裸 id 会被当成标签选择器，解析不到 #passkey-list / #session-list");
+	assert.match(pages.keys, /focusAfterRender\(\$\("keys-body"\)/, "keys 列表停用后要回收焦点");
+	for (const [name, src] of Object.entries(pages))
+		assert.doesNotMatch(src, /onclick: \(\) => (deletePasskey|revokeSession|revokeKey)\(/, name + "：行操作必须带上触发按钮做焦点快照");
+});
+
+function securityPageDom() {
+	const byId = new Map();
+	const descendants = (root) => {
+		const out = [];
+		const walk = (node) => {
+			for (const child of node.children || []) {
+				if (child.nodeType !== 1) continue;
+				out.push(child);
+				walk(child);
+			}
+		};
+		walk(root);
+		return out;
+	};
+	const matches = (node, selector) => {
+		const one = (raw) => {
+			const sel = String(raw).trim();
+			if (!sel) return false;
+			const id = /^#([\w-]+)$/.exec(sel);
+			if (id) return node.getAttribute("id") === id[1];
+			const attr = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(sel);
+			if (attr) {
+				const value = node.getAttribute(attr[1]);
+				if (value == null) return false;
+				return attr[2] === undefined || value === attr[2];
+			}
+			const typed = /^([a-z0-9]+)(.*)$/.exec(sel);
+			if (!typed) return false;
+			if (String(node.tagName).toLowerCase() !== typed[1]) return false;
+			const rest = typed[2];
+			if (!rest) return true;
+			if (rest === ":not([disabled])") return !node.disabled && !node.hasAttribute("disabled");
+			if (rest === "[href]") return node.getAttribute("href") != null;
+			if (rest === ':not([contenteditable="false"])') return true;
+			if (rest === ':not([tabindex="-1"])') return node.getAttribute("tabindex") !== "-1";
+			return false;
+		};
+		return String(selector).split(",").some(one);
+	};
+	const node = (tag) => {
+		const attrs = new Map();
+		const children = [];
+		const handlers = new Map();
+		const nd = {
+			nodeType: 1,
+			tagName: String(tag).toUpperCase(),
+			isConnected: true,
+			parentElement: null,
+			parentNode: null,
+			children,
+			textContent: "",
+			innerHTML: "",
+			hidden: false,
+			value: "",
+			disabled: false,
+			dataset: {},
+			style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => "" },
+			classList: {
+				add(...cs) {
+					const set = new Set(String(nd.className).split(/\s+/).filter(Boolean));
+					for (const c of cs) set.add(String(c));
+					nd.className = [...set].join(" ");
+				},
+				remove(...cs) {
+					const drop = new Set(cs.map(String));
+					nd.className = String(nd.className).split(/\s+/).filter((c) => c && !drop.has(c)).join(" ");
+				},
+				toggle(c, force) {
+					const want = force === undefined ? !this.contains(c) : !!force;
+					if (want) this.add(c);
+					else this.remove(c);
+					return want;
+				},
+				contains(c) {
+					return String(nd.className).split(/\s+/).includes(String(c));
+				},
+			},
+			setAttribute(k, v) {
+				attrs.set(k, String(v));
+			},
+			getAttribute(k) {
+				return attrs.has(k) ? attrs.get(k) : null;
+			},
+			hasAttribute(k) {
+				return attrs.has(k);
+			},
+			removeAttribute(k) {
+				attrs.delete(k);
+			},
+			append(...items) {
+				for (const item of items) if (item != null) children.push(adopt(item));
+				return nd;
+			},
+			appendChild(child) {
+				children.push(adopt(child));
+				return child;
+			},
+			prepend(...items) {
+				children.unshift(...items.map(adopt));
+				return nd;
+			},
+			insertBefore(child) {
+				children.unshift(adopt(child));
+				return child;
+			},
+			removeChild(child) {
+				const i = children.indexOf(child);
+				if (i >= 0) children.splice(i, 1);
+				return child;
+			},
+			remove() {},
+			replaceChildren(...items) {
+				children.length = 0;
+				for (const item of items) if (item != null) children.push(adopt(item));
+			},
+			addEventListener(type, callback) {
+				if (!handlers.has(type)) handlers.set(type, []);
+				handlers.get(type).push(callback);
+			},
+			removeEventListener() {},
+			dispatchEvent: () => true,
+			async fire(type, event = {}) {
+				for (const callback of handlers.get(type) || [])
+					await callback({
+						target: nd,
+						currentTarget: nd,
+						preventDefault() {},
+						stopPropagation() {},
+						...event,
+					});
+			},
+			focus() {
+				doc.activeElement = nd;
+			},
+			blur() {},
+			click() {},
+			scrollIntoView() {},
+			closest: (selector) => {
+				let cur = nd;
+				while (cur) {
+					if (matches(cur, selector)) return cur;
+					cur = cur.parentElement || null;
+				}
+				return null;
+			},
+			contains: (other) => {
+				let cur = other;
+				while (cur) {
+					if (cur === nd) return true;
+					cur = cur.parentElement || null;
+				}
+				return false;
+			},
+			querySelectorAll: (selector) => descendants(nd).filter((child) => matches(child, selector)),
+			querySelector: (selector) => descendants(nd).find((child) => matches(child, selector)) || null,
+			getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+			get firstChild() {
+				return children[0] || null;
+			},
+		};
+		function adopt(child) {
+			if (child && child.nodeType === 1) {
+				child.parentElement = nd;
+				child.parentNode = nd;
+			}
+			return child;
+		}
+		Object.defineProperty(nd, "className", {
+			get: () => attrs.get("class") || "",
+			set: (value) => attrs.set("class", String(value)),
+		});
+		return nd;
+	};
+	const make = (tag, attrs = {}) => {
+		const nd = node(tag);
+		for (const [key, value] of Object.entries(attrs)) nd.setAttribute(key, value);
+		return nd;
+	};
+	const doc = {
+		documentElement: make("html"),
+		body: make("body"),
+		head: make("head"),
+		activeElement: null,
+		cookie: "",
+		visibilityState: "visible",
+		fonts: { ready: Promise.resolve() },
+		createElement: (tag) => node(tag),
+		createElementNS: (_ns, tag) => node(tag),
+		createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
+		getElementById: (id) => {
+			if (!byId.has(id)) byId.set(id, make("div", { id }));
+			return byId.get(id);
+		},
+		querySelector: (selector) => {
+			const id = /^#([\w-]+)$/.exec(String(selector));
+			return id ? byId.get(id[1]) || null : null;
+		},
+		querySelectorAll: () => [],
+		addEventListener() {},
+		removeEventListener() {},
+		dispatchEvent: () => true,
+	};
+	return { doc, byId };
+}
+
+test("#1106 security 页：删除 Passkey / 吊销会话后焦点落在相邻行的同一个动作按钮上", async () => {
+	const dom = securityPageDom();
+	const { A, ctx, sandbox } = loadAnotify({ document: dom.doc });
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.URL = URL;
+	A.mountLayout = () => {};
+	A.mountPullRefresh = () => {};
+	A.confirmDanger = async () => true;
+	A.promptInput = async () => null;
+	const writes = [];
+	const passkeys = [
+		{ id: "pk-a", name: "key A" },
+		{ id: "pk-b", name: "key B" },
+		{ id: "pk-c", name: "key C" },
+	];
+	const sessions = [
+		{ id: "ss-a", deviceName: "dev A" },
+		{ id: "ss-b", deviceName: "dev B" },
+		{ id: "ss-c", deviceName: "dev C" },
+	];
+	A.api = async (path, opts = {}) => {
+		if (path === "/v1/auth/passkeys?limit=500") return { passkeys };
+		if (path === "/v1/auth/sessions?limit=500") return { sessions };
+		if (opts.method) writes.push(opts.method + " " + path);
+		return {};
+	};
+	const source = readFileSync(path.join(ROOT, "web-src/pages/security.html"), "utf8");
+	vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1], ctx, {
+		filename: "web-src/pages/security.html",
+	});
+	for (let i = 0; i < 8; i++) await new Promise(setImmediate);
+
+	const rows = (id) => dom.byId.get(id).children;
+	const actOf = (row, act) =>
+		b2Find(row, (n) => n.getAttribute && n.getAttribute("data-act") === act)[0];
+	assert.equal(rows("passkey-list").length, 3, "三条 Passkey 真的渲染成了行");
+	assert.equal(rows("session-list").length, 3, "三条会话真的渲染成了行");
+
+	const del = actOf(rows("passkey-list")[1], "delete");
+	assert.ok(del, "第二行带删除动作");
+	dom.doc.activeElement = del;
+	await del.fire("click");
+	assert.deepEqual(writes, ["DELETE /v1/auth/passkeys/pk-b"], "点了删除就走服务端");
+	assert.equal(rows("passkey-list").length, 2, "行真的被删掉了");
+	assert.equal(
+		dom.doc.activeElement,
+		actOf(rows("passkey-list")[1], "delete"),
+		"删掉中间一行：焦点落在相邻（后一行）的同一个「删除」上，不回 <body>",
+	);
+
+	const revoke = actOf(rows("session-list")[0], "revoke");
+	assert.ok(revoke, "第一行会话带吊销动作");
+	dom.doc.activeElement = revoke;
+	await revoke.fire("click");
+	assert.deepEqual(writes.at(-1), "DELETE /v1/auth/sessions/ss-a", "点了吊销就走服务端");
+	assert.equal(rows("session-list").length, 2, "被吊销的会话行没了");
+	assert.equal(
+		dom.doc.activeElement,
+		actOf(rows("session-list")[0], "revoke"),
+		"吊销首行：焦点落在相邻（后一行）的同一个「吊销」上，不回 <body>",
+	);
 });
 
 test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动刷新、关闭恢复、刷新不留旧数据", async () => {
@@ -10279,4 +10636,93 @@ test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动
 		/document\.querySelector\("\.modal-backdrop:not\(\.hidden\)"\)/,
 		"#1058 的 Esc 返回只在真打开弹层时让路（隐藏的弹层不算）",
 	);
+});
+
+test("#1101 playbook detail: the template draft blocks reload exactly while it differs from the server baseline", async () => {
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    await pbCreate(run.req);
+  });
+  const content = page.get('pb-file-content');
+  const picker = page.get('pb-file-path');
+  const original = content.value;
+  assert.ok(original.length > 0, '模板原文必须真的读进来了');
+  assert.equal(unloadWarns(page), false, '刚读回的模板与基线一致：刷新不拦');
+
+  content.value = original + '\n';
+  assert.equal(unloadWarns(page), true, '逐字编辑必须算脏');
+
+  content.value = original;
+  assert.equal(unloadWarns(page), false, '改回原值就算干净（不是“碰过就脏”）');
+
+  picker.value = 'capabilities/review.yaml';
+  await picker.fire('change');
+  assert.notEqual(content.value, original, '换文件必须换成那份文件的内容');
+  picker.value = 'playbook.yaml';
+  await picker.fire('change');
+  assert.equal(content.value, original);
+  assert.equal(unloadWarns(page), false, '换到别的文件再换回来：不拦');
+
+  picker.value = 'capabilities/review.yaml';
+  await picker.fire('change');
+  content.value += '\n';
+  assert.equal(unloadWarns(page), true, '改一个被引用的文件也算脏');
+  await page.get('pb-save-template').fire('click');
+  await page.settle();
+  assert.equal(page.calls.filter(c => c.opts && c.opts.method === 'PUT').length, 1, '必须真的发一次模板 PUT');
+  assert.equal(unloadWarns(page), false, '保存成功（200）后基线重设：刷新不拦');
+
+  page.get('pb-new-path').value = 'capabilities/extra.yaml';
+  await page.get('pb-add-file').fire('click');
+  assert.equal(content.value, '', '新增空文件后 textarea 是空的');
+  assert.equal(unloadWarns(page), true, '新增一个空文件也算脏（草稿里多了一份文件）');
+
+  await page.get('pb-save-template').fire('click');
+  await page.settle();
+  assert.equal(unloadWarns(page), true, '保存被拒（未被引用的文件）时必须保留草稿并继续拦');
+
+  await page.get('pb-reload-template').fire('click');
+  await page.settle();
+  assert.equal(content.value, original, '重新载入后 textarea 回到服务端的原文');
+  assert.equal(unloadWarns(page), false, '重新载入模板后基线重设：刷新不拦');
+});
+
+test("#1101 capabilities / sources YAML create: the draft kept after the modal closes still blocks reload", async () => {
+  const capDoc = JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Capability', metadata: { name: 'dirty-guard-cap' },
+    spec: { run: { entrypoint: 'run.sh', files: { 'run.sh': '#!/bin/sh\necho hi\n' } } } }, null, 2);
+  const srcDoc = JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Source', metadata: { name: 'dirty-guard-src' },
+    spec: { kind: 'manual', config: {}, targets: [] } }, null, 2);
+
+  const caps = await b2Page('capabilities', '?namespace=default');
+  const capInput = caps.get('cap-yaml-input');
+  assert.equal(unloadWarns(caps), false, 'YAML textarea 空着：刷新不拦');
+  capInput.value = '  \n\t\n';
+  assert.equal(unloadWarns(caps), false, '只有空白：刷新不拦');
+  await caps.get('caps-yaml').fire('click');
+  capInput.value = capDoc;
+  await caps.get('cap-yaml-cancel').fire('click');
+  assert.equal(capInput.value, capDoc, '取消关闭不清空草稿（重开继续编辑）');
+  assert.equal(unloadWarns(caps), true, '弹层已关、草稿还在 textarea：刷新必须问');
+  await caps.get('caps-yaml').fire('click');
+  await caps.get('cap-yaml-submit').fire('click');
+  await caps.settle();
+  assert.ok(caps.calls.some(c => String(c.url).endsWith('/capabilities/yaml') && c.opts.method === 'POST'), '创建必须真的发一次 YAML POST');
+  assert.equal(capInput.value, '', '创建成功后清空草稿');
+  assert.equal(unloadWarns(caps), false, '创建成功后刷新不拦');
+
+  const sources = await b2Page('sources', '?namespace=default');
+  const srcInput = sources.get('src-yaml-input');
+  assert.equal(unloadWarns(sources), false, 'YAML textarea 空着：刷新不拦');
+  srcInput.value = '  \n\t\n';
+  assert.equal(unloadWarns(sources), false, '只有空白：刷新不拦');
+  await sources.get('btn-new-yaml').fire('click');
+  srcInput.value = srcDoc;
+  await sources.get('src-yaml-cancel').fire('click');
+  assert.equal(srcInput.value, srcDoc, '取消关闭不清空草稿（重开继续编辑）');
+  assert.equal(unloadWarns(sources), true, '弹层已关、草稿还在 textarea：刷新必须问');
+  await sources.get('btn-new-yaml').fire('click');
+  await sources.get('src-yaml-submit').fire('click');
+  await sources.settle();
+  assert.ok(sources.calls.some(c => String(c.url).endsWith('/sources/yaml') && c.opts.method === 'POST'), '创建必须真的发一次 YAML POST');
+  assert.equal(srcInput.value, '', '创建成功后清空草稿');
+  assert.equal(unloadWarns(sources), false, '创建成功后刷新不拦');
 });

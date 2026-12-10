@@ -291,7 +291,7 @@
 <script>
   (() => {
     const { api, ready, nsPath, readScope: getScope, model, el: dom, loadErrorNode, copyText,
-      confirmDanger, requestUninstall, undoBar, errorBar, openModal, closeModal, loginHref, t } = Anotify;
+      confirmDanger, requestUninstall, undoBar, errorBar, openModal, closeModal, loginHref, guardUnload, t } = Anotify;
     const $ = id => document.getElementById(id);
     const el = (tag, cls, text) => dom(tag, { class: cls }, text);
     const params = new URLSearchParams(location.search);
@@ -299,7 +299,7 @@
     const restoredRelease = params.get("restored") || "";
     const receiptParam = params.get("receipt") || "";
     Anotify.mountLayout({ active: "playbooks", title: t("pb.detail_title"), subtitle: t("pb.v4.detail_hint") });
-    let resource, schema, draft, filePath, templateRV;
+    let resource, schema, draft, filePath, templateRV, draftBaseline = null;
     let fields = [], jsonValues = null, loading = false, currentVersion = 0;
     const installedReleases = new Set();
     function paintInstallButton() {
@@ -745,6 +745,13 @@
       resource = await api(path()); checkup();
     }
     function rememberFile() { if (draft && filePath) draft[filePath] = $("pb-file-content").value; }
+    function draftSnapshot() {
+      const files = Object.assign({}, draft, filePath ? { [filePath]: $("pb-file-content").value } : null);
+      return JSON.stringify(Object.keys(files).sort().map(key => [key, files[key]]));
+    }
+    const draftDirty = () => draftBaseline !== null && draftSnapshot() !== draftBaseline;
+    const markDraftClean = () => { draftBaseline = draft ? draftSnapshot() : null; };
+    guardUnload(draftDirty);
     function filePicker(nextPath) {
       $("pb-file-path").replaceChildren();
       for (const key of Object.keys(draft).sort()) $("pb-file-path").append(new Option(key, key));
@@ -756,7 +763,7 @@
       const raw = await api(path("?includeBody=true"));
       const pb = model.playbook(raw);
       if (!pb.files || !pb.files["playbook.yaml"]) throw new Error(t("pb.v4.raw_missing"));
-      draft = pb.files; templateRV = pb.resourceVersion; filePicker("playbook.yaml");
+      draft = pb.files; templateRV = pb.resourceVersion; filePicker("playbook.yaml"); markDraftClean();
       if (resetValues) { valuesForm(pb.valuesSchema); $("pb-release").value = pb.slug || name; }
     }
     /* 抽屉：开关走共享的 openModal/closeModal（Esc / 焦点归还 / 退场动画都在那边）。 */
@@ -882,7 +889,7 @@
       try {
         const body = { apiVersion: "anotify/v1", kind: "Playbook", metadata: { name, namespace: getScope().namespace, resourceVersion: templateRV }, spec: { files: draft } };
         resource = await api(path(), { method: "PUT", body: JSON.stringify(body) });
-        templateRV = resource.metadata.resourceVersion; checkup(); filePicker(filePath);
+        templateRV = resource.metadata.resourceVersion; checkup(); filePicker(filePath); markDraftClean();
         // Form schema is from the newly stored manifest, never a duplicate spec.values.
         valuesForm(model.playbook({ ...resource, spec: { files: draft } }).valuesSchema);
         $("pb-template-state").textContent = t("pb.v4.template_saved");
