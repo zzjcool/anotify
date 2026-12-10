@@ -389,12 +389,7 @@
 {{define "script"}}
 <script>
   (() => {
-    const { api, apiList, ready, nsPath, readScope: getScope, model, el: dom, loadErrorNode } = Anotify;
-    const t = (key, vars = {}) => {
-      let value = window.AnotifyI18n[key] || key;
-      for (const [name, text] of Object.entries(vars)) value = value.replaceAll("{" + name + "}", text);
-      return value;
-    };
+    const { api, apiList, ready, nsPath, readScope: getScope, model, el: dom, loadErrorNode, t } = Anotify;
     const $ = id => document.getElementById(id);
     const el = (tag, cls, text) => dom(tag, { class: cls }, text);
     const link = name => "playbook.html?namespace=" + encodeURIComponent(getScope().namespace) + "&id=" + encodeURIComponent(name);
@@ -511,7 +506,7 @@
       if (!target) return;
       const files = input.files ? [...input.files] : [];
       target.textContent = files.length
-        ? t("work.pb_files_n", "{n} 个文件").replace("{n}", String(files.length))
+        ? t("work.pb_files_n", { n: String(files.length) }, "{n} 个文件")
         : t("work.pb_no_file", "未选择文件");
     }
 

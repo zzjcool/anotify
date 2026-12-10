@@ -1562,7 +1562,7 @@
         if (doc.kind !== "EventList" || !Array.isArray(doc.items)) throw new Error("malformed EventList");
         LATEST_EVENTS = [...new Map(itemsOf(doc).map(e => [e.metadata.uid, e])).values()];
         box.replaceChildren(...LATEST_EVENTS.map(eventRow));
-        count.textContent = t("index.events.count").replace("{n}", LATEST_EVENTS.length);
+        count.textContent = t("index.events.count", { n: LATEST_EVENTS.length });
         if (!LATEST_EVENTS.length) box.append(window.Anotify.emptyNode({
           icon: IX_EMPTY_EVENTS_ICON,
           title: t("index.events.empty_title"),
@@ -1783,10 +1783,7 @@
         if (!node) continue;
         node.hidden = !truncated;
         node.textContent = truncated
-          ? t("index.kpi.truncated_hint", "已扫描前 {n} 条任务，更多未计入").replace(
-              "{n}",
-              Number(TASK_PAGE_LIMIT).toLocaleString(),
-            )
+          ? t("index.kpi.truncated_hint", { n: Number(TASK_PAGE_LIMIT).toLocaleString() }, "已扫描前 {n} 条任务，更多未计入")
           : "";
       }
     }
@@ -1934,11 +1931,8 @@
         partFallback = "晚上好";
       }
       document.getElementById("greeting").textContent = t(
-        "index.greeting.with_name",
-        "{greeting}，{name}",
-      )
-        .replace("{greeting}", t(partKey, partFallback))
-        .replace("{name}", username);
+        "index.greeting.with_name", { greeting: t(partKey, partFallback), name: username },
+        "{greeting}，{name}");
       /* F14：接口挂了的时候，「累计 0 条事件」是谎报（0 条 ≠ 没取到）。
        * 摘要行改说「暂时取不到」，与事件列表里的 loadErrorNode 口径一致。 */
       const summaryEl = document.getElementById("summary-line");
@@ -1952,11 +1946,8 @@
       const total = STATS ? STATS.total ?? 0 : 0;
       const today = STATS ? STATS.today ?? 0 : 0;
       summaryEl.textContent = t(
-        "index.summary",
-        "累计 {total} 条事件，今天 {today} 条。",
-      )
-        .replace("{total}", total.toLocaleString())
-        .replace("{today}", today.toLocaleString());
+        "index.summary", { total: total.toLocaleString(), today: today.toLocaleString() },
+        "累计 {total} 条事件，今天 {today} 条。");
     }
 
     document.getElementById("ev-refresh").addEventListener("click", refresh);
@@ -2064,10 +2055,7 @@
         const label = document.createElement("span");
         label.className = "hm-month";
         label.style.gridColumn = w + 2;
-        label.textContent = t("index.heatmap.month", "{n}月").replace(
-          "{n}",
-          m + 1,
-        );
+        label.textContent = t("index.heatmap.month", { n: m + 1 }, "{n}月");
         frag.append(label);
       }
       return frag;
@@ -2125,10 +2113,7 @@
       const tip = el("div", { class: "hm-tip" });
       document.body.append(tip);
       function dateLabelOf(date) {
-        return t("index.heatmap.tip.date", "{m}月{d}日 周{w}")
-          .replace("{m}", date.getMonth() + 1)
-          .replace("{d}", date.getDate())
-          .replace("{w}", WEEK_LABELS[date.getDay()]);
+        return t("index.heatmap.tip.date", { m: date.getMonth() + 1, d: date.getDate(), w: WEEK_LABELS[date.getDay()] }, "{m}月{d}日 周{w}");
       }
       function showTip(cell, date, count) {
         // 两行文案不写死灰度色：.hm-tip 已按主题给底色 + 主文字色，
@@ -2137,7 +2122,7 @@
         t1.className = "font-medium";
         t1.textContent =
           count > 0
-            ? t("index.heatmap.tip.count", "{n} 条事件").replace("{n}", count)
+            ? t("index.heatmap.tip.count", { n: count }, "{n} 条事件")
             : t("index.heatmap.tip.none", "无事件");
         const t2 = document.createElement("div");
         t2.className = "card-sub";
@@ -2181,11 +2166,9 @@
             cell.setAttribute(
               "aria-label",
               (count > 0
-                ? t("index.heatmap.cell_label", "{date} · {n} 条事件")
-                : t("index.heatmap.cell_label_none", "{date} · 无事件")
-              )
-                .replace("{date}", dateLabelOf(date))
-                .replace("{n}", count),
+                ? t("index.heatmap.cell_label", { date: dateLabelOf(date), n: count }, "{date} · {n} 条事件")
+                : t("index.heatmap.cell_label_none", { date: dateLabelOf(date) }, "{date} · 无事件")
+              ),
             );
             cell.addEventListener("mouseenter", () => showTip(cell, date, count));
             cell.addEventListener("mouseleave", hideTip);
@@ -2216,11 +2199,8 @@
             sum += c;
           }
           foot.textContent = t(
-            "index.heatmap.foot",
-            "近 30 天 {n} 条事件 · 活跃 {d}/30 天",
-          )
-            .replace("{n}", sum)
-            .replace("{d}", activeDays);
+            "index.heatmap.foot", { n: sum, d: activeDays },
+            "近 30 天 {n} 条事件 · 活跃 {d}/30 天");
         }
       }
     }

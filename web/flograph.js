@@ -249,21 +249,6 @@
 		return s < 10 ? s.toFixed(1) + "s" : Math.round(s) + "s";
 	}
 
-	/**
-	 * silkFill 把 locale 文案里的 `{n}` 这类占位符换成值。
-	 *
-	 * 为什么需要它：silk 条与 HUD 的文案以前是**硬编码中文**拼接的
-	 * （`nodes.length + " 节点 · " + ...`），于是四语言页面上这几处永远说中文，
-	 * 而且用的是契约里已经废弃的词（节点/连线）。改走 i18n key 之后
-	 * 插值也得跟着走 —— 否则 key 里的 `{n}` 会原样显示给用户。
-	 * 只替换已知的键名，不认识的占位符原样保留（词序不同的语言也不会丢内容）。
-	 */
-	function silkFill(tpl, vars) {
-		return String(tpl == null ? "" : tpl).replace(/\{(\w+)\}/g, (m, k) =>
-			Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m,
-		);
-	}
-
 	/* #579：结论三态 —— 失败（红）> 未完成（黄）> 全部成功（绿）。只数失败会把「能力没部署、
 	 * 任务永远 pending」画成绿色「全部成功」。数的是**拍**（一张任务卡一拍），不是图节点：
 	 * 有底图时一个能力只有一个节点、状态取 worst()，同一能力的多张卡被折成 1 —— {done}/{n}
@@ -288,13 +273,13 @@
 		if (!tally.tasks) return { text: "", cls: "" };
 		if (tally.state === "failed") {
 			return {
-				text: silkFill(t("graph.silk_meta_failed", "{n} 个失败"), { n: tally.failed }),
+				text: t("graph.silk_meta_failed", { n: tally.failed }, "{n} 个失败"),
 				cls: "is-fail",
 			};
 		}
 		if (tally.state === "pending") {
 			return {
-				text: silkFill(t("graph.silk_meta_pending", "{n} 个未完成"), { n: tally.pending }),
+				text: t("graph.silk_meta_pending", { n: tally.pending }, "{n} 个未完成"),
 				cls: "is-warn",
 			};
 		}
@@ -304,20 +289,14 @@
 	/** HUD 底部：回放结束 ≠ 任务完成 —— 分子终态任务、分母任务总数；没拍就不写分母（「0/0」把「没有任务」读成「全结束」）。 */
 	function silkDoneText(tally, t) {
 		if (!tally.tasks) return t("graph.silk_meta_done_none", "回放结束");
-		const head = silkFill(t("graph.silk_meta_done", "回放结束 · {done}/{n} 个任务已结束"), {
-			done: tally.closed,
-			n: tally.tasks,
-		});
+		const head = t("graph.silk_meta_done", { done: tally.closed, n: tally.tasks }, "回放结束 · {done}/{n} 个任务已结束");
 		return tally.failed
-			? head + " · " + silkFill(t("graph.silk_meta_failed", "{n} 个失败"), { n: tally.failed })
+			? head + " · " + t("graph.silk_meta_failed", { n: tally.failed }, "{n} 个失败")
 			: head;
 	}
 
 	function silkRunMeta(tally, t, totalSec) {
-		return silkFill(t("graph.silk_meta_run", "{n} 个任务 · 回放 {t}"), {
-			n: tally.tasks,
-			t: silkFmtClock(totalSec),
-		});
+		return t("graph.silk_meta_run", { n: tally.tasks, t: silkFmtClock(totalSec) }, "{n} 个任务 · 回放 {t}");
 	}
 
 	/** 落定结论的全部接线值：条上文案、灯类、HUD 底部、重播要清的类。 */
@@ -615,14 +594,13 @@
 		const preview = options.preview === true;
 
 		// 文案：与 mount() 同一套回退顺序（options.t → 注入字典 → 中文默认）。
-		const tt = (k, d) => {
+		const tt = (k, vars, d) => {
 			if (typeof options.t === "function") {
-				const v = options.t(k, d);
+				const v = options.t(k, vars, d);
 				if (v && v !== k) return v;
 			}
 			const dict = window.AnotifyI18n;
-			if (dict && dict[k]) return dict[k];
-			return d || k;
+			return window.Anotify.interpolate(dict && dict[k] ? dict[k] : d || k, vars);
 		};
 
 		/* ---- 轴向开关（#369）---------------------------------------------------
@@ -745,10 +723,7 @@
 		const barMeta = document.createElement("span");
 		barMeta.className = "flograph-bar-meta";
 		const barMetaPrefix = preview
-			? silkFill(tt("graph.silk_meta_preview", "{n} 个能力 · {m} 条下游"), {
-					n: nodes.length,
-					m: edgeItems.length,
-				})
+			? tt("graph.silk_meta_preview", { n: nodes.length, m: edgeItems.length }, "{n} 个能力 · {m} 条下游")
 			: silkRunMeta(tally, tt, totalSec);
 		const outcome = silkOutcome(preview, tally, tt, barMetaPrefix);
 		const barMetaFinal = outcome.meta;
@@ -1961,7 +1936,7 @@
 			if (key === lastClockKey) return;
 			lastClockKey = key;
 			const txt =
-				silkFill(tt("graph.silk_clock", "\u56de\u653e {t}"), { t: silkFmtClock(shown) }) +
+				tt("graph.silk_clock", { t: silkFmtClock(shown) }, "\u56de\u653e {t}") +
 				" / " +
 				silkFmtClock(totalSec);
 			if (txt !== lastClockText) {

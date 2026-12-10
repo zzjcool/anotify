@@ -181,8 +181,8 @@
 <script src="/vars-view.js"></script>
 <script>
 (() => {
-  const A = Anotify, $ = id => document.getElementById(id), t = key => A.t('nodes.v4.' + key);
-  const x = key => A.t('res.node.' + key);
+  const A = Anotify, $ = id => document.getElementById(id), t = (key, vars, fallback) => A.t('nodes.v4.' + key, vars, fallback);
+  const x = (key, vars, fallback) => A.t('res.node.' + key, vars, fallback);
   const name = new URLSearchParams(location.search).get('id') || '', path = '/v1/nodes/' + encodeURIComponent(name);
   // IA（#436）：节点是**节点维度**。旧的 `?namespace=` 参数被忽略（书签继续可用），
   // 页面不再请求任何带 ns 上下文的读面。
@@ -291,7 +291,7 @@
   };
 
   /* ---------- #374：开发者信息折叠 ---------- */
-  const dev = key => A.t('dev.' + key);
+  const dev = (key, vars, fallback) => A.t('dev.' + key, vars, fallback);
   let devFacts = [], devConfig = [], devSlots = [], devDeploy = [];
   function devFields(id, rows) {
     const box = make('details', 'devf'); if (id) box.id = id;
@@ -432,11 +432,11 @@
   };
   /* ---------- ND-5：顶部事实条 chip 化 + 键值成对 ---------- */
   const unk = () => x('unknown');
-  const xc = key => A.t('res.common.' + key);
+  const xc = (key, vars, fallback) => A.t('res.common.' + key, vars, fallback);
   const revText = value => (value == null || value === '') ? unk() : String(value);
   const drainAudit = node => [
-    node.drainedBy ? t('drained_by').replace('{actor}', node.drainedBy) : '',
-    node.drainedAt ? t('drained_at').replace('{time}', A.timeAgo(node.drainedAt)) : '',
+    node.drainedBy ? t('drained_by', { actor: node.drainedBy }) : '',
+    node.drainedAt ? t('drained_at', { time: A.timeAgo(node.drainedAt) }) : '',
   ].filter(Boolean).join(' · ');
   function statusBadge() {
     const badge = make('span', 'badge ' + A.nodeConnectTone(n), A.nodeConnectLabel(n));
@@ -491,15 +491,15 @@
       host.append(row);
     });
     const summary = $('node-upgrade-summary');
-    const versions = up.fromVersion && up.toVersion ? t('upgrade_from_to').replace('{from}', up.fromVersion).replace('{to}', up.toVersion) : (up.toVersion || '');
+    const versions = up.fromVersion && up.toVersion ? t('upgrade_from_to', { from: up.fromVersion, to: up.toVersion }) : (up.toVersion || '');
     let text = t('upgrade_status_' + up.status);
     if (versions) text += ' · ' + versions;
     if (failed) {
       /* #863 review：message 只可能是中文，已知错误码必须优先本地化；原文落 data-message。 */
       const reason = A.upgradeErrorText(up.error) || up.message || t('failed_unknown');
       text += ' · ' + (up.phase
-        ? t('upgrade_failed_reason').replace('{phase}', t('upgrade_phase_' + up.phase)).replace('{reason}', reason)
-        : t('upgrade_failed_only_reason').replace('{reason}', reason));
+        ? t('upgrade_failed_reason', { phase: t('upgrade_phase_' + up.phase), reason: reason })
+        : t('upgrade_failed_only_reason', { reason: reason }));
     }
     summary.textContent = text;
     summary.dataset.upgradeStatus = up.status;
@@ -597,7 +597,7 @@
     const slotDev = [];
     for (const [i, inst] of (n.instances || []).entries()) {
       const row = make('div', 'c2-row nd-slot');
-      const head = make('span', 'nd-slot-head', dev('instance').replace('{n}', String(i + 1)));
+      const head = make('span', 'nd-slot-head', dev('instance', { n: String(i + 1) }));
       const occ = make('span', 'badge ' + (inst.occupancy === 'occupied' ? 'badge-accent' : 'badge-neutral'), t(inst.occupancy));
       occ.title = inst.occupancy || '';
       head.append(occ);
@@ -648,8 +648,8 @@
     const namespace = A.readScope().namespace || '';
     if (!namespace) return;
     const depTitle = $('node-deployments-title'), taskTitle = $('node-tasks-title'); // #573：两块都按 ns 过滤（deployments/tasks?nodeId=）⇒ 标题直接写出范围
-    if (depTitle) depTitle.textContent = t('deployments_ns').replace('{ns}', namespace);
-    if (taskTitle) taskTitle.textContent = t('tasks_ns').replace('{ns}', namespace);
+    if (depTitle) depTitle.textContent = t('deployments_ns', { ns: namespace });
+    if (taskTitle) taskTitle.textContent = t('tasks_ns', { ns: namespace });
     const base = '/v1/namespaces/' + encodeURIComponent(namespace);
     const results = await Promise.allSettled([
       A.api(base + '/deployments?nodeId=' + encodeURIComponent(nodeId)),
@@ -693,7 +693,7 @@
       row.appendChild(link); host.appendChild(row);
     }
     if (shown.length >= TASKS.length) return;
-    const all = make('button', 'btn btn-ghost btn-sm', t('tasks_all').replace('{n}', String(TASKS.length)));
+    const all = make('button', 'btn btn-ghost btn-sm', t('tasks_all', { n: String(TASKS.length) }));
     all.id = 'node-tasks-all'; all.type = 'button';
     all.addEventListener('click', () => { tasksAll = true; renderTaskRows(); });
     host.appendChild(all);
@@ -777,38 +777,38 @@
     const latest = !!latestTarget && latestTarget === n.agentVersion;
     upgrade.textContent = latest ? t('upgrade_latest') : t('upgrade');
     upgrade.disabled = actionBusy || !online || latest;
-    upgrade.title = latest ? t('latest_hint').replace('{version}', latestTarget)
-      : !online ? t('upgrade_offline_hint').replace('{name}', n.name)
+    upgrade.title = latest ? t('latest_hint', { version: latestTarget })
+      : !online ? t('upgrade_offline_hint', { name: n.name })
         : n.supervisor === 'none' ? t('upgrade_supervisor_none_hint') : '';
     upgrade.dataset.supervisor = n.supervisor || 'unknown';
   }
   function setBusy(busy) { actionBusy = busy; renderActions(); }
   async function drainNode() {
-    if (!(await A.confirmDanger({ title: t('drain_title').replace('{name}', name), body: t('drain_confirm'), danger: false, confirmLabel: t('drain') }))) return;
+    if (!(await A.confirmDanger({ title: t('drain_title', { name: name }), body: t('drain_confirm'), danger: false, confirmLabel: t('drain') }))) return;
     const busy = occupantCount();
     setBusy(true); actionState(t('loading'), { key: 'loading' });
     try {
       await write(path + '/drain', {}, 'POST');
       await loadFacts();
-      actionState((busy ? t('drain_done_busy').replace('{n}', String(busy)) : t('drain_done')).replace('{name}', name), { key: busy ? 'drain_done_busy' : 'drain_done' });
-    } catch (e) { actionState(t('drain_failed').replace('{error}', reasonText(e)), { key: 'drain_failed', error: true, reason: e && e.reason, retry: drainNode }); }
+      actionState(busy ? t('drain_done_busy', { n: String(busy), name }) : t('drain_done', { name }), { key: busy ? 'drain_done_busy' : 'drain_done' });
+    } catch (e) { actionState(t('drain_failed', { error: reasonText(e) }), { key: 'drain_failed', error: true, reason: e && e.reason, retry: drainNode }); }
     finally { setBusy(false); }
   }
   async function resumeNode() {
-    if (!(await A.confirmDanger({ title: t('resume_title').replace('{name}', name), body: t('resume_confirm'), danger: false, confirmLabel: t('resume') }))) return;
+    if (!(await A.confirmDanger({ title: t('resume_title', { name: name }), body: t('resume_confirm'), danger: false, confirmLabel: t('resume') }))) return;
     setBusy(true); actionState(t('loading'), { key: 'loading' });
     try {
       await write(path + '/undrain', {}, 'POST');
       await loadFacts();
-      actionState(t('resume_done').replace('{name}', name), { key: 'resume_done' });
+      actionState(t('resume_done', { name: name }), { key: 'resume_done' });
     } catch (e) {
       const reason = e && e.reason;
       if (reason === 'node_not_draining') { await loadFacts(); actionState(t('not_draining'), { key: 'node_not_draining', error: true, reason }); }
-      else actionState(t('resume_failed').replace('{error}', reasonText(e)), { key: 'resume_failed', error: true, reason, retry: resumeNode });
+      else actionState(t('resume_failed', { error: reasonText(e) }), { key: 'resume_failed', error: true, reason, retry: resumeNode });
     } finally { setBusy(false); }
   }
   async function upgradeNode() {
-    if (!(await A.confirmDanger({ title: t('upgrade_title').replace('{name}', name), body: t('upgrade_confirm'), danger: false, confirmLabel: t('upgrade') }))) return;
+    if (!(await A.confirmDanger({ title: t('upgrade_title', { name: name }), body: t('upgrade_confirm'), danger: false, confirmLabel: t('upgrade') }))) return;
     setBusy(true); actionState(t('loading'), { key: 'loading' });
     try {
       const value = await write(path + '/upgrade', {}, 'POST');
@@ -817,39 +817,39 @@
       latestTarget = target; upgrading = value.status === 'sent' ? target : '';
       await loadFacts();
       actionState(value.status === 'up_to_date'
-        ? t('upgrade_up_to_date').replace('{version}', target || unk())
-        : t('upgrade_sent').replace('{name}', name).replace('{version}', target || unk()),
+        ? t('upgrade_up_to_date', { version: target || unk() })
+        : t('upgrade_sent', { name: name, version: target || unk() }),
       { key: value.status === 'up_to_date' ? 'upgrade_up_to_date' : 'upgrade_sent' });
       if (upgrading) armUpgradeWait();
     } catch (e) {
       const reason = e && e.reason;
-      if (reason === 'node_offline') actionState(t('upgrade_offline_hint').replace('{name}', name), { key: 'node_offline', error: true, reason, retry: upgradeNode });
+      if (reason === 'node_offline') actionState(t('upgrade_offline_hint', { name: name }), { key: 'node_offline', error: true, reason, retry: upgradeNode });
       else if (reason === 'agent_binary_unavailable') actionState(t('upgrade_no_binary'), { key: 'upgrade_no_binary', error: true, reason, retry: upgradeNode });
-      else actionState(t('upgrade_failed').replace('{error}', reasonText(e)), { key: 'upgrade_failed', error: true, reason, retry: upgradeNode });
+      else actionState(t('upgrade_failed', { error: reasonText(e) }), { key: 'upgrade_failed', error: true, reason, retry: upgradeNode });
     } finally { setBusy(false); }
   }
   async function rotateNode() {
-    if (!(await A.confirmDanger({ title: t('rotate'), body: t('rotate_confirm').replace('{name}', name) }))) return;
+    if (!(await A.confirmDanger({ title: t('rotate'), body: t('rotate_confirm', { name: name }) }))) return;
     $('node-token').textContent = ''; $('node-token-result').hidden = true;
     try {
       const response = await write(path + '/tokens', {}, 'POST');
       if (response.kind !== 'NodeToken' || response.node?.name !== name || typeof response.token !== 'string') throw new Error('Invalid NodeToken response');
       $('node-token').textContent = response.token; $('node-token-result').hidden = false;
       await loadFacts();
-    } catch (e) { actionState(t('rotate_failed').replace('{error}', reasonText(e)), { key: 'rotate_failed', error: true, reason: e && e.reason, retry: rotateNode }); }
+    } catch (e) { actionState(t('rotate_failed', { error: reasonText(e) }), { key: 'rotate_failed', error: true, reason: e && e.reason, retry: rotateNode }); }
   }
   async function deleteNode() {
     const ok = await A.confirmDanger({
-      title: t('delete_title').replace('{name}', name),
+      title: t('delete_title', { name: name }),
       body: t('delete_confirm'),
       confirmLabel: t('delete'),
-      expect: { value: name, label: t('delete_type_prompt').replace('{name}', name) },
+      expect: { value: name, label: t('delete_type_prompt', { name: name }) },
     });
     if (!ok) return;
     try {
       await A.api(A.deletePath(path, n.resourceVersion), { method: 'DELETE' });
       location.href = 'nodes.html?deleted=' + encodeURIComponent(name);
-    } catch (e) { actionState(t('delete_failed').replace('{error}', reasonText(e)), { key: 'delete_failed', error: true, reason: e && e.reason, retry: deleteNode }); }
+    } catch (e) { actionState(t('delete_failed', { error: reasonText(e) }), { key: 'delete_failed', error: true, reason: e && e.reason, retry: deleteNode }); }
   }
   /* #626：菜单只建一次 —— 每次 loadFacts 重建会把开着的菜单连同焦点一起拆掉。 */
   renderMore();

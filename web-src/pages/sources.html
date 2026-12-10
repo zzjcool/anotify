@@ -206,8 +206,8 @@ spec:
 <script src="/source-editor.js"></script>
 <script>
 const A = window.Anotify;
-const t = (key) => A.t("sources.v4." + key);
-const xt = (key) => A.t("res.sources." + key);
+const t = (key, vars, fallback) => A.t("sources.v4." + key, vars, fallback);
+const xt = (key, vars, fallback) => A.t("res.sources." + key, vars, fallback);
 const SRC_EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h7"/><path d="M18 14v6"/><path d="M15 17h6"/></svg>';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -351,7 +351,7 @@ async function toggle(src,btn){
 async function removeSource(src,btn){
   const restore=A.focusAfterRender($("src-list"),btn);
   if(!(await A.confirmDanger({
-    body:t("delete_confirm").replace("{name}",src.metadata.name),
+    body:t("delete_confirm", { name: src.metadata.name }),
     undo:true
   })))return;
   /* 撤销条：快照在删除前拿；删除是真删，撤销 = 用快照 POST 重建（不做延迟提交） */
@@ -365,7 +365,7 @@ async function removeSource(src,btn){
     await load();
     restore();
     A.undoBar({
-      message:A.t("common.undo.deleted","已删除「{name}」").replace("{name}",snapshot.metadata.name),
+      message:A.t("common.undo.deleted", { name: snapshot.metadata.name },"已删除「{name}」"),
       onUndo:async()=>{
         try{
           await A.api("/v1/namespaces/"+ns+"/sources",{
@@ -540,7 +540,7 @@ function render(){
     wrap.append(more);
     $("src-list").append(wrap);
   }
-  $("src-count").textContent=A.t("paging.showing").replace("{n}",String(rows.length));
+  $("src-count").textContent=A.t("paging.showing", { n: String(rows.length) });
 }
 $("src-search").addEventListener("input",event=>{
   SOURCE_QUERY=event.target.value;
