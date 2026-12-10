@@ -6428,6 +6428,8 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 	assert.equal(b2Find(list.get('nodes-list'), n => n && n.dataset && n.dataset.node === 'anode-1').length, 0,
 		'删除成功后该行从列表消失');
 	assert.equal(list.Mock.state.nodes.some(n => n.name === 'anode-1'), false, '删除真的发到了服务端');
+	assert.equal(list.get('register-panel').hidden, false, '#1108：删除后直接打开登记面板（真重建路径）');
+	assert.equal(list.get('reg-name').value, 'anode-1', '#1108：登记面板预填被删的节点名');
 });
 
 test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只认「没在排空」、升级超时与「已是最新」出口、菜单只建一次', async () => {
