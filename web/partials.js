@@ -210,6 +210,7 @@
 					id: "sources",
 					labelKey: "common.nav.sources",
 					fallback: "源",
+					hint: () => t("common.nav.sources_hint", "事件入口"),
 					href: "sources.html",
 					icon: "sources",
 				},
@@ -217,6 +218,7 @@
 					id: "capabilities",
 					labelKey: "common.nav.capabilities",
 					fallback: "能力",
+					hint: () => t("common.nav.capabilities_hint", "要跑的脚本"),
 					href: "capabilities.html",
 					icon: "capabilities",
 				},
@@ -224,6 +226,7 @@
 					id: "playbooks",
 					labelKey: "common.nav.playbooks",
 					fallback: "预案",
+					hint: () => t("common.nav.playbooks_hint", "整套打包"),
 					href: "playbooks.html",
 					icon: "playbooks",
 				},
@@ -1514,8 +1517,7 @@
 		/* ----- 折叠态（桌面：图标轨 ↔ 展开） -----
 		 * 状态只写到 #app-shell 的 data-collapsed 上，宽度收敛全部交给 ui.css 的
 		 * 纯 CSS（#app-shell[data-collapsed="true"] { --shell-sidebar-w: ... }）。
-		 * 这里**不重建 DOM、也不删任何文字节点**：e2e 取 a.side-link 的最后一个
-		 * 文本子节点当 label（frontend.mjs:1813），删掉文案就取不到导航名了。 */
+		 * 这里**不重建 DOM、也不删任何文字节点**：导航名与折叠提示都从这些节点取。 */
 		let collapsedNow = readSidebarCollapsed();
 		/* 顶栏上下文里的命名空间节点（SH-4）：由 header 创建时赋值，
 		 * 命名空间列表回来后再画一次（存本地的选择可能已失效，切换器会回落到第一个）。 */
@@ -1649,19 +1651,20 @@
 			for (const item of group.items) {
 				const isActive = item.id === o.active;
 				const label = t(item.labelKey, item.fallback);
+				const hint = item.hint ? item.hint() : "";
 				const a = el("a", {
 					href: item.href,
 					class: `side-link ${isActive ? "active" : ""}`,
 					/* data-tip：折叠态 title 兜底的取名来源（折叠提示只走 title —— 导航
 					   滚动容器会裁掉绝对定位的 tooltip）。data-label 保留为历史名字
-					   （wave 1 的 CSS 与外部脚本可能引用）。 */
-					"data-tip": label,
+					   （wave 1 的 CSS 与外部脚本可能引用）。 #1118：折叠态看不到释义，
+					   title 必须带上它，否则提示只是把名字再说一遍。 */
+					"data-tip": hint ? `${label} · ${hint}` : label,
 					"data-label": label,
 				});
 				if (isActive) a.setAttribute("aria-current", "page");
-				/* 顺序不能改：图标 → 标签文本。e2e 取 a.lastChild.nodeType === 3 当 label
-				   （frontend.mjs:1813），后面再 append 任何元素都会把 label 挤掉。 */
 				a.append(icon(ICONS[item.icon]), label);
+				if (hint) a.append(el("span", { class: "side-link-hint", text: hint }));
 				if (folded) a.classList.add("hidden");
 				g.append(a);
 				links.push(a);
@@ -2818,7 +2821,6 @@
 		return err;
 	}
 
-	// responseRequestID 读响应头里的 request id（大小写两种写法都试）。
 	// 读失败一律当作“没有”：它只影响详情里的一行，不影响错误本身的语义。
 	function responseRequestID(res) {
 		try {
@@ -3042,7 +3044,6 @@
 	}
 
 	/* ---------- 当前用户 / 登出 ---------- */
-	// loadMe 获取当前登录用户（/v1/auth/me）；未登录返回 null（api 会在 401 跳登录）。
 	async function loadMe() {
 		if (isAuthedPage) {
 			const gate = await bootMe();
@@ -4588,6 +4589,133 @@
 		if (typeof window !== "undefined" && typeof window.addEventListener === "function")
 			window.addEventListener("pagehide", remember);
 		return api;
+	}
+
+	/** #1116/#1107：tablist 的选中态 = roving tabindex + 方向键 + `#tab=<name>`；`opts.user` 区分用户动作。 */
+	function tabs(spec) {
+		const o = spec && typeof spec === "object" ? spec : {};
+		const root = typeof o.root === "string" ? document.getElementById(o.root) : o.root;
+		const selector = o.selector || '[role="tab"]';
+		const all =
+			root && typeof root.querySelectorAll === "function"
+				? Array.from(root.querySelectorAll(selector))
+				: [];
+		if (!all.length) return null;
+		const nameOf =
+			typeof o.name === "function"
+				? o.name
+				: (node) => String(node.dataset.tab || node.dataset.as || (node.id || "").replace(/^tab-/, ""));
+		const hashKey = o.hashKey === false ? "" : String(o.hashKey || "tab");
+		const onSelect = typeof o.onSelect === "function" ? o.onSelect : null;
+		let current = "";
+		let fromHash = false;
+
+		const hashParams = () => {
+			const raw = String((window.location && window.location.hash) || "").replace(/^#/, "");
+			if (!raw) return null;
+			if (raw.indexOf("=") < 0) return null;
+			try {
+				return new URLSearchParams(raw);
+			} catch (error) {
+				return null;
+			}
+		};
+		const hashName = () => {
+			if (!hashKey) return "";
+			const params = hashParams();
+			return (params && params.get(hashKey)) || "";
+		};
+		const writeHash = (name) => {
+			if (!hashKey) return;
+			const rawHash = String((window.location && window.location.hash) || "").replace(/^#/, "");
+			if (rawHash && rawHash.indexOf("=") < 0) return;
+			const params = hashParams() || new URLSearchParams();
+			params.set(hashKey, name);
+			try {
+				window.history.replaceState(
+					window.history.state,
+					"",
+					(location.pathname || "") +
+						(location.search || "") +
+						"#" +
+						params.toString(),
+				);
+			} catch (error) {
+				/* 改不了地址时不抛 */
+			}
+		};
+		const select = (name, opts) => {
+			const at = all.findIndex((node) => nameOf(node) === name);
+			if (at < 0) return false;
+			const user = !!(opts && opts.user);
+			current = name;
+			all.forEach((node, i) => {
+				node.classList.toggle("active", i === at);
+				node.setAttribute("aria-selected", i === at ? "true" : "false");
+				node.setAttribute("tabindex", i === at ? "0" : "-1");
+			});
+			if (onSelect) onSelect(name, all[at], { user: user });
+			if (opts && opts.focus) focusQuietly(all[at]);
+			if (user || fromHash) writeHash(name);
+			return true;
+		};
+
+		root.addEventListener("keydown", (event) => {
+			const hit =
+				event.target && typeof event.target.closest === "function"
+					? event.target.closest(selector)
+					: null;
+			const at = hit ? all.indexOf(hit) : -1;
+			if (at < 0) return;
+			const step =
+				event.key === "ArrowRight" || event.key === "ArrowDown"
+					? 1
+					: event.key === "ArrowLeft" || event.key === "ArrowUp"
+						? -1
+						: 0;
+			let next = -1;
+			if (step) {
+				for (let i = 1; i <= all.length; i++) {
+					const cand = all[(at + step * i + all.length * i) % all.length];
+					if (cand.disabled) continue;
+					next = all.indexOf(cand);
+					break;
+				}
+			} else if (event.key === "Home" || event.key === "End") {
+				const order = event.key === "Home" ? all.slice() : all.slice().reverse();
+				const hit = order.find((node) => !node.disabled);
+				next = hit ? all.indexOf(hit) : -1;
+			} else return;
+			if (next < 0) return;
+			event.preventDefault();
+			select(nameOf(all[next]), { user: true, focus: true });
+		});
+
+		root.addEventListener("click", (event) => {
+			const target = event.target;
+			const node =
+				target && typeof target.closest === "function"
+					? target.closest(selector)
+					: null;
+			if (!node || all.indexOf(node) < 0) return;
+			select(nameOf(node), { user: true });
+		});
+
+		const wanted = hashName();
+		if (wanted) fromHash = select(wanted, {});
+		if (!fromHash) {
+			const active = all.find((node) => node.classList.contains("active")) || all[0];
+			select(nameOf(active), {});
+		}
+
+		return {
+			root: root,
+			names: all.map(nameOf),
+			current: () => current,
+			node: (name) => all.find((node) => nameOf(node) === name) || null,
+			fromHash: () => fromHash,
+			select: (name, opts) => select(name, opts),
+		};
 	}
 
 	function listBackHref(page, opts) {
@@ -7403,6 +7531,7 @@
 		loginHref,
 		listHref,
 		listState, // #585：列表状态 ⇄ URL + 详情页「返回列表」带回筛选
+		tabs, // #1116/#1107：tablist 的 roving tabindex + 方向键，选中页签写 #tab=
 		listBackHref,
 		actionMenu,
 		closeActionMenus,
