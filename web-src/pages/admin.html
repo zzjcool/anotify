@@ -402,6 +402,7 @@
           <span>{{t "admin.tab.messages"}}</span>
           <span id="messages-count" class="ad-count">—</span>
         </div>
+        <p id="messages-truncated" class="field-hint" hidden></p>
       </div>
       <div id="messages-empty" class="hidden">
         <div class="empty">
@@ -453,6 +454,7 @@
           <span>{{t "admin.tab.sessions"}}</span>
           <span id="sessions-count" class="ad-count">—</span>
         </div>
+        <p id="sessions-truncated" class="field-hint" hidden></p>
       </div>
       <div id="sessions-empty" class="hidden">
         <div class="empty">
@@ -592,14 +594,9 @@
       };
     }
 
-    function paintCount(st, n, truncated) {
+    function paintCount(st, n, truncated, limit) {
       if (st.count) st.count.textContent = String(n) + (truncated ? "+" : "");
-      const hint = document.getElementById(st.prefix + "-truncated");
-      if (!hint) return;
-      hint.hidden = !truncated;
-      hint.textContent = truncated
-        ? t("common.truncated", { n: String(USERS_LIMIT) }, "仅显示前 {n} 条，完整数量更大")
-        : "";
+      Anotify.paintTruncated(st.prefix + "-truncated", truncated, limit);
     }
 
     /* aria-busy 跟着骨架进出：showLoading 置真，数据 / 空 / 错误落地时置假。
@@ -622,14 +619,14 @@
       paintCount(st, "—");
     }
 
-    function showData(st, rows, truncated) {
+    function showData(st, rows, truncated, limit) {
       setPanelBusy(st, false);
       st.skel.classList.add("hidden");
       st.error.classList.add("hidden");
       st.empty.classList.add("hidden");
       st.body.classList.remove("hidden");
       st.tbody.replaceChildren(...rows);
-      paintCount(st, rows.length, truncated);
+      paintCount(st, rows.length, truncated, limit);
     }
 
     function showEmpty(st) {
@@ -649,6 +646,7 @@
       st.empty.classList.add("hidden");
       st.body.classList.add("hidden");
       st.error.classList.remove("hidden");
+      paintCount(st, "—");
       st.error.replaceChildren(Anotify.loadErrorNode(err, onRetry));
     }
 
@@ -731,6 +729,8 @@
     let currentUserId = "";
     let USERS = [];
     const USERS_LIMIT = 500;
+    const MESSAGES_LIMIT = 100;
+    const SESSIONS_LIMIT = 500;
 
     function mountUserRow(user) {
       const tr = buildUserRow(user);
@@ -751,7 +751,7 @@
           showEmpty(st);
           return;
         }
-        showData(st, users.map(mountUserRow), users.length >= USERS_LIMIT);
+        showData(st, users.map(mountUserRow), users.length >= USERS_LIMIT, USERS_LIMIT);
       } catch (e) {
         showError(st, e, loadUsers);
       }
@@ -979,7 +979,7 @@
       const st = panelState("messages");
       showLoading(st);
       try {
-        const data = await api("/v1/admin/messages?limit=100");
+        const data = await api("/v1/admin/messages?limit=" + MESSAGES_LIMIT);
         const events = data.messages || [];
         if (!events.length) {
           showEmpty(st);
@@ -1023,6 +1023,8 @@
               ),
             );
           }),
+          events.length >= MESSAGES_LIMIT,
+          MESSAGES_LIMIT,
         );
       } catch (e) {
         showError(st, e, loadMessages);
@@ -1074,6 +1076,8 @@
               ),
             ),
           ),
+          sessions.length >= SESSIONS_LIMIT,
+          SESSIONS_LIMIT,
         );
       } catch (e) {
         showError(st, e, loadSessions);

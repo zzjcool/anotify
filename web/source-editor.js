@@ -313,6 +313,7 @@ ${A.t("sources.v4.add_target")}
 </button>
 <datalist id="source-capabilities">
 </datalist>
+<div id="caps-notice" class="field-hint" hidden></div>
 <p class="field-hint">
 ${A.t("sources.v4.params_hint")}
 </p>
@@ -340,6 +341,7 @@ ${A.t("sources.v4.suggestions")}
 </div>
 <p id="avail-src" class="field-hint">
 </p>
+<div id="events-notice" class="field-hint" hidden></div>
 <div id="avail-vars-body" class="source-hints">
 </div>
 </div>
@@ -388,6 +390,9 @@ ${A.t("sources.v4.done_finish")}
   let EDITING = null;
   let EVENTS = [];
   let CAPS = [];
+  let CAPS_ERR = null;
+  let CAPS_TRUNCATED = false;
+  const LIST_LIMIT = 500;
   let editorSeq = 0;
   /* 读投影里没有 headers/secretRef/allowInsecure ⇒ 打开时另读原始 config 当基底；读不到就置 POLLERR。 */
   let POLLCFG = null;
@@ -455,19 +460,24 @@ ${A.t("sources.v4.done_finish")}
   };
   async function loadCaps() {
     try {
-      const doc = await A.api(nsBase("capabilities") + "?limit=500");
+      const doc = await A.api(nsBase("capabilities") + "?limit=" + LIST_LIMIT);
       CAPS = A.itemsOf(doc);
+      CAPS_ERR = null;
+      CAPS_TRUNCATED = CAPS.length >= LIST_LIMIT;
     } catch (e) {
       CAPS = [];
+      CAPS_TRUNCATED = false;
+      CAPS_ERR = e;
     }
     return CAPS;
   }
   async function loadEvents() {
     try {
-      const doc = await A.api(nsBase("events") + "?limit=500");
-      return A.itemsOf(doc);
+      const doc = await A.api(nsBase("events") + "?limit=" + LIST_LIMIT);
+      const items = A.itemsOf(doc);
+      return { items, truncated: items.length >= LIST_LIMIT, error: null };
     } catch (e) {
-      return [];
+      return { items: [], truncated: false, error: e };
     }
   }
 
@@ -601,9 +611,7 @@ async function openEditor(src){
     }
   }
   $("f-targets").replaceChildren(...(m?.targets||[]).map(targetRow));
-  $("source-capabilities").replaceChildren(...CAPS.map(cap=>{
-    const opt=el("option");opt.value=cap.metadata.name;return opt;
-  }));
+  renderCaps();
   $("reload-draft").classList.add("hidden");
   $("hook-read").replaceChildren();
   if(cfg.hookUrl)$("hook-read").append(el("code","source-wrap",cfg.hookUrl),el("p","source-status",cfg.secretSet?A.t("source_detail.secret_set_yes","HMAC 签名已设置（只写不读）"):A.t("source_detail.secret_set_no","没有 HMAC 签名")));
@@ -616,13 +624,43 @@ async function openEditor(src){
   suggest();
   if(GUARD)GUARD.markClean();
   try{
-    const events={ items: await loadEvents() };
+    const events = await loadEvents();
     if(seq!==editorSeq)return;
+    const eventsNotice=$("events-notice");
+    if(events.error){
+      eventsNotice.hidden=false;
+      eventsNotice.replaceChildren(A.auxFailNode(events.error, () => openEditor(EDITING)));
+      return;
+    }
     EVENTS=events.items.filter(e=>e.spec.involvedObject?.name===m?.name && e.spec.reason==="Ingested").sort((a,b)=>b.metadata.creationTimestamp.localeCompare(a.metadata.creationTimestamp));
+    eventsNotice.hidden=!events.truncated;
+    eventsNotice.replaceChildren(...(events.truncated?[A.truncatedNode(LIST_LIMIT)]:[]));
     suggest();
   }catch(err){
-    error($("avail-src"),err);
+    const eventsNotice=$("events-notice");
+    eventsNotice.hidden=false;
+    eventsNotice.replaceChildren(A.auxFailNode(err, () => openEditor(EDITING)));
   }
+}
+
+function renderCaps(){
+  $("source-capabilities").replaceChildren(...CAPS.map(cap=>{
+    const opt=el("option");opt.value=cap.metadata.name;return opt;
+  }));
+  const box=$("caps-notice");
+  if(!box)return;
+  if(CAPS_ERR){
+    box.hidden=false;
+    box.replaceChildren(A.auxFailNode(CAPS_ERR, () => { loadCaps().then(renderCaps); }));
+    return;
+  }
+  if(CAPS_TRUNCATED){
+    box.hidden=false;
+    box.replaceChildren(A.truncatedNode(LIST_LIMIT));
+    return;
+  }
+  box.hidden=true;
+  box.replaceChildren();
 }
 
 function syncKind(){
@@ -1376,7 +1414,7 @@ function syncScrollHint(){
     CTX.onClose = typeof o.onClose === "function" ? o.onClose : null;
     CTX.namespace = typeof o.namespace === "string" ? o.namespace : "";
     ensureDom();
-    if (Array.isArray(o.caps)) CAPS = o.caps;
+    if (Array.isArray(o.caps)) { CAPS = o.caps; CAPS_ERR = null; CAPS_TRUNCATED = o.capsTruncated === true; }
     else await loadCaps();
     await openEditor(o.resource || null);
   }

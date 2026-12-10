@@ -228,6 +228,7 @@ const openEditor = (src, origin) => {
     resource: src,
     namespace: (src && src.metadata && src.metadata.namespace) || A.readScope().namespace,
     caps: CAPS,
+    capsTruncated: CAPS_TRUNCATED,
     onSaved: () => load(),
     onClose: () => restore()
   });
@@ -417,6 +418,7 @@ function showActionError(src,err){
   }));
 }
 let CAPS=[];
+let CAPS_TRUNCATED=false;
 let editHandled=false;
 const SOURCES_PAGE=20;
 const state=A.listState({
@@ -454,6 +456,7 @@ async function load(){
     await initScope();
     const [caps]=await Promise.all([A.nsList("capabilities"),sources.load()]);
     CAPS=caps.items;
+    CAPS_TRUNCATED=caps.truncated===true;
     const edit=new URLSearchParams(location.search).get("edit");
     if(edit && !editHandled){
       editHandled=true;

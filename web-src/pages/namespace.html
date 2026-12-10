@@ -60,8 +60,10 @@
       <p class="c2-note">{{t "namespace.v4.vars_table_hint"}}</p>
       <div class="field"><label class="field-label" for="namespace-node">{{t "namespace.v4.node"}}</label><select id="namespace-node" class="select"></select></div>
       <div id="namespace-node-status" class="c2-note"></div>
+      <p id="namespace-node-truncated" class="field-hint" hidden></p>
       <div id="namespace-context-revision" class="c2-note"></div>
       <div id="namespace-nodes"></div>
+      <p id="namespace-vars-truncated" class="field-hint" hidden></p>
       <div id="namespace-effective-vars"></div>
       <p id="namespace-vars-missing" class="c2-note" role="status" hidden></p>
       <div class="c2-actions">
@@ -256,6 +258,10 @@
    * 走 `PUT /v1/namespaces/{name}/yaml`（唯一写入口）；别的层（local/node）的值不会被抄进来
    * （row.owned 判据在 web/vars-table.js 里，单测钉住）。 */
   const varsSetState = (text, error = false) => msg('namespace-vars-state', text, error);
+  const paintVarsTruncated = capDoc => {
+    const items = Array.isArray(capDoc?.items) ? capDoc.items : [];
+    A.paintTruncated('namespace-vars-truncated', VT.truncatedBasis(items), VT.CAPABILITY_LIST_LIMIT, n('vars_truncated_basis', { n: String(VT.CAPABILITY_LIST_LIMIT) }));
+  };
   const varsMarkDirty = () => { varsDirty = true; $('namespace-vars-save').disabled = false; };
   const varsView = {
     host: $('namespace-effective-vars'),
@@ -338,6 +344,7 @@
      `GET /v1/nodes/{name}?namespace=`（status.namespaceVars / status.effectiveVars），
      来源由服务端逐键解析，页面不自己拿三层变量表猜。 */
   let nodes = [];
+  const NODES_LIMIT = 500;
   const nodeOf = name => nodes.find(row => row.metadata?.name === name);
   /* 节点状态：online（派生：这一刻有无已认证会话）/ draining（落库：nodes.draining）是两个**独立**的
      boolean（api/resource.yaml·NodeStatus，#868）；缺一个就把「排空中的在线节点」错报成离线。 */
@@ -439,8 +446,10 @@
       varsRows = VT.buildRows({ effectiveVars: st.effectiveVars, machineVars: st.machineVars, localVars: st.localVars, nodeVars: st.nodeVars, namespaceVars: st.namespaceVars, required: nsRequired, layer: 'namespace' });
       varsEditing = null; varsDirty = false;
       renderVarsTable();
+      paintVarsTruncated(capDoc);
       return true;
     } catch (e) {
+      A.paintTruncated('namespace-vars-truncated', false, VT.CAPABILITY_LIST_LIMIT);
       $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadEffective()));
       return false;
     }
@@ -459,7 +468,8 @@
       varsRows.forEach(row => { row.missing = false; });
       varsEditing = null; varsDirty = false;
       renderVarsTable();
-    } catch (e) { $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => refreshNamespaceVars())); }
+      paintVarsTruncated(capDoc);
+    } catch (e) { A.paintTruncated('namespace-vars-truncated', false, VT.CAPABILITY_LIST_LIMIT); $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => refreshNamespaceVars())); }
   }
   $('namespace-node').onchange = () => pickNode($('namespace-node').value);
 
@@ -471,8 +481,9 @@
   }
   async function loadNodes(force = false) {
     try {
-      const doc = await A.api('/v1/nodes?limit=500');
+      const doc = await A.api('/v1/nodes?limit=' + NODES_LIMIT);
       nodes = Array.isArray(doc.items) ? doc.items : [];
+      A.paintTruncated('namespace-node-truncated', nodes.length >= NODES_LIMIT, NODES_LIMIT);
       const keep = $('namespace-node').value;
       $('namespace-node').replaceChildren(...nodes.map(row => { const o = make('option', null, row.metadata.name); o.value = row.metadata.name; return o; }));
       if (!nodes.length) {
@@ -490,7 +501,10 @@
       renderNodeTable();
       syncSelectedRow();
       await loadEffective({ force });
-    } catch (e) { $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadNodes())); }
+    } catch (e) {
+      A.paintTruncated('namespace-node-truncated', false, NODES_LIMIT);
+      $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadNodes()));
+    }
   }
   /* 只读 Namespace YAML：服务端重建的规范化文档（GET /v1/namespaces/{name}/yaml）。
      文本同时是本页的**文档模型来源**（`adoptNamespaceYAML`）：两个编辑器都从它出发。 */

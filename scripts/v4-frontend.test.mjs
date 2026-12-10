@@ -720,6 +720,67 @@ test("nsList 空 scope：先引导 scope 再取严格列表，返回 {items,warn
 	assert.equal(out.items.length, 1);
 	assert.equal(out.items[0].metadata.name, "hook");
 	assert.equal(out.warnings.length, 1);
+	assert.equal(out.truncated, false);
+	assert.equal(out.limit, 500);
+});
+
+test("nsList 到取数上限时标记 truncated：调用方不许把截断当全量", async () => {
+	const items = Array.from({ length: 500 }, (_, i) => ({ metadata: { name: "s" + i } }));
+	const { A } = loadAnotify({
+		fetch: async (p) => {
+			if (p === "/v1/namespaces") return jsonResponse(NS_LIST_BODY);
+			return jsonResponse({ kind: "SourceList", metadata: {}, items });
+		},
+	});
+	const out = await A.nsList("sources");
+	assert.equal(out.items.length, 500);
+	assert.equal(out.truncated, true);
+});
+
+test("truncatedCount 只在上限已到时给 +（截断的计数不能被当成全量）", () => {
+	const { A } = loadAnotify();
+	assert.equal(A.truncatedCount(12, 500), "12");
+	assert.equal(A.truncatedCount(499, 500), "499");
+	assert.equal(A.truncatedCount(500, 500), "500+");
+	assert.equal(A.truncatedCount(12, 0), "12");
+	assert.equal(A.truncatedCount(12), "12");
+	assert.equal(A.truncatedCount(250, 500, true), "250+");
+	assert.equal(A.truncatedCount(250, 500, false), "250");
+	assert.equal(A.truncatedCount(250, 500, undefined), "250");
+});
+
+test("truncatedNode / paintTruncated 共用 common.truncated 文案，不截断时不留空行", () => {
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = { "common.truncated": "仅显示前 {n} 条，完整数量更大" };
+	const node = A.truncatedNode(500, null, "list-truncated");
+	assert.equal(node.getAttribute("class"), "field-hint");
+	assert.equal(node.getAttribute("data-truncated"), "");
+	assert.equal(node.id, "list-truncated");
+	assert.equal(node.textContent, "仅显示前 500 条，完整数量更大");
+
+	A.paintTruncated(node, true, 500);
+	assert.equal(node.hidden, false);
+	assert.equal(node.textContent, "仅显示前 500 条，完整数量更大");
+	A.paintTruncated(node, false, 500);
+	assert.equal(node.hidden, true);
+	assert.equal(node.textContent, "");
+	assert.equal(A.paintTruncated("no-such-node", true, 500), null);
+});
+
+test("auxFailNode：说清「未取到（原因）」，有重试回调才给重试按钮", () => {
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = {};
+	const row = A.auxFailNode(Object.assign(new Error("boom"), { status: 500 }), () => {});
+	assert.equal(row.getAttribute("class"), "field-error");
+	assert.equal(row.getAttribute("data-aux-fail"), "");
+	assert.match(row.children[0].textContent, /未取到（服务端出错）/);
+	const retry = row.children.find((c) => c.getAttribute && c.getAttribute("data-aux-retry") === "");
+	assert.ok(retry, "有重试回调时必须给一个重试按钮");
+	assert.equal(retry.textContent, "重试");
+
+	const bare = A.auxFailNode(Object.assign(new Error("boom"), { status: 500 }));
+	assert.equal(bare.children.length, 1);
+	assert.match(bare.children[0].textContent, /未取到（服务端出错）/);
 });
 
 test("nsList 引导失败：抛引导请求自己的错误，不请求列表端点", async () => {
@@ -4504,6 +4565,15 @@ test("Source pages: frozen wire/ns/CAS/credential/read projection/static classes
  assert.ok(sets[0].length>60);for(const keys of sets.slice(1))assert.deepEqual(keys,sets[0]);
 });
 
+test("#1143 source editor: 事件截断/拉取失败有自己的容器，不被字段建议的 suggest() 抹掉", () => {
+  const src = readFileSync(path.join(ROOT, "web/source-editor.js"), "utf8");
+  assert.match(src, /<div id="events-notice" class="field-hint" hidden><\/div>/, "截断/失败要有独立容器（#caps-notice 同一形状）");
+  assert.equal((src.match(/\$\("avail-src"\)\.(append|replaceChildren)/g) || []).length, 0,
+    "#avail-src 被 suggest() 的 textContent 整体重写，提示写进去就是瞬时的");
+  assert.match(src, /eventsNotice\.replaceChildren\([^;]*A\.truncatedNode\(LIST_LIMIT\)/,
+    "截断提示要画进 events-notice");
+});
+
 /* F2b2: canonical W6 only. These behavior assertions intentionally reject
  * the obsolete console/log/emission wrappers instead of accepting both. */
 test("F2b2 W6 EventList: opaque pagination bound to namespace/source/traceId, UID refresh", async () => {
@@ -5003,6 +5073,38 @@ test("#938 admin controller: 提权走危险确认，禁用/启用直接执行 +
   assert.ok(enableCall, '撤销禁用 = 调 /enable（不是把禁用再发一遍）');
   assert.match(b2Text(userRow()), /正常/, '撤销后按钮态与表格行同步回「正常」');
   assert.equal(toasts.filter(t => /网络错误/.test(String(t))).length, 0, '不允许把「没发出去」显示成网络错误');
+});
+
+test('#1143 admin: 刷新失败时上一次的「仅显示前 N 条」与计数一起收掉', async () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    id: 'evt_' + i, namespaceId: 'ns_mock', source: 'github', type: 'pr_opened',
+    traceId: 'trace_admin_test', deliveryId: 'gh-' + i, createdAt: 1763467200 + i,
+  }));
+  const run = await b2Page('admin', '', (run) => {
+    const real = run.A.api;
+    let failing = false;
+    run.sandbox.r1 = { failing: v => { failing = v; } };
+    run.A.api = async (url, opts) => {
+      if (String(url).startsWith('/v1/admin/messages')) {
+        if (failing) throw new Error('messages down');
+        return { messages: rows };
+      }
+      return real(url, opts);
+    };
+    run.A.mountPullRefresh = (fn) => { run.sandbox.pull = fn; };
+  });
+  const hint = () => run.get('messages-truncated');
+  assert.equal(hint().hidden, false, '拉满 100 条要明示「仅显示前 N 条」');
+  assert.match(b2Text(hint()), /100/);
+  assert.match(b2Text(run.get('messages-count')), /100\+/, '计数带 +，不把截断当全量');
+
+  run.sandbox.r1.failing(true);
+  assert.equal(typeof run.sandbox.pull, 'function', '管理台接了下拉刷新（四面板重拉）');
+  await run.sandbox.pull();
+  await run.settle();
+  assert.equal(hint().hidden, true, '刷新失败后：错误卡旁边不能还挂着上一次的截断提示');
+  assert.equal(b2Text(run.get('messages-count')), '—', '计数也不留上一份行数');
+  assert.match(b2Text(run.get('messages-error')), /载入失败/, '错误本身照旧说清楚');
 });
 
 test("#1060 namespaces controller: 删除成功后只拿掉那一行，不整表回「加载中」", async () => {
@@ -5648,6 +5750,36 @@ test("F2b2 index failed KPI: zero is not a link, real count keeps the events ent
   assert.notEqual(b2Text(busy.get('kpi-failed-sub')).trim(), '没有失败任务');
 });
 
+test('#1143 index 三步：列表取不到是「暂时取不到，无法判断」，不是「已完成」也不是空白', async () => {
+  const run = await b2Page('index', '?namespace=default', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+      if (/\/(sources|capabilities)\?limit=1$/.test(u) || /^\/v1\/nodes\?limit=1$/.test(u)) throw new Error('offline');
+      return real(url, opts);
+    };
+    const steps = new Map();
+    run.sandbox.document.querySelector = (sel) => {
+      const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+      if (!m) return null;
+      if (!steps.has(m[1])) {
+        const li = run.sandbox.document.createElement('li');
+        li.setAttribute('data-step', m[1]);
+        steps.set(m[1], li);
+      }
+      return steps.get(m[1]);
+    };
+    run.sandbox.steps = steps;
+  });
+  for (const step of ['source', 'capability', 'node']) {
+    assert.equal(run.sandbox.steps.get(step).dataset.state, 'unknown', step + ' 取不到时状态是 unknown（不是 done/todo）');
+    assert.equal(b2Text(run.get('fe-state-' + step)).trim(), '暂时取不到，无法判断',
+      step + ' 这一步取不到时要说清「无法判断」，不能留空或写成已完成');
+  }
+  assert.equal(run.get('fe-done').hidden, true, '三步都没有真值时不收官');
+});
+
 test('#1063 capabilities: 页头写范围行、空态带命名空间名、?name= 置顶高亮并预填搜索', async () => {
   const caps = await b2Page('capabilities', '?namespace=default&name=fixer');
   assert.match(b2Text(caps.get('caps-scope')), /范围：default/, '页头必须有只读范围行（写真实 ns）');
@@ -5675,6 +5807,26 @@ test('#1063 capabilities: 页头写范围行、空态带命名空间名、?name=
   });
   assert.match(b2Text(missing.get('caps-list')), /no-such-cap-zz/, '链到不存在的能力要说出是哪个名字');
   assert.match(b2Text(missing.get('caps-list')), /default/, '…以及是哪个命名空间');
+});
+
+test('#1143 capabilities: 截断时计数带 +，即使同名多版本被归并成更少的行', async () => {
+  const run = await b2Page('capabilities', '?namespace=default', (run) => {
+    const real = run.A.nsList;
+    run.A.nsList = async (plural) => {
+      if (plural !== 'capabilities') return real(plural);
+      const base = (await real('capabilities')).items[0];
+      const items = [];
+      for (let i = 0; i < 250; i += 1) {
+        for (const version of [2, 1]) {
+          items.push({ ...base, metadata: { ...base.metadata, name: 'cap_' + i, version } });
+        }
+      }
+      return { items, warnings: [], truncated: true, limit: 500 };
+    };
+  });
+  assert.match(b2Text(run.get('caps-summary')), /250\+/, '原始列表触顶时，归并后的行数也要带 +（不是 250）');
+  assert.match(b2Text(run.get('caps-truncated')), /500/, '截断提示说的是请求上限');
+  assert.equal(b2Text(run.get('caps-summary')).includes('500+'), false, '500 是版本行数，不是能力个数');
 });
 
 test('#1063 events: ?namespace=* 跨 ns 读、范围行写全部命名空间；单 ns 行为不变', async () => {
@@ -8445,6 +8597,35 @@ test('#932 命名空间页切节点：表格草稿先确认，取消后草稿与
   assert.equal(b2Text(rowOf('TOOLCHAIN')).includes('draft-932'), false, '确认后按服务器当前值重建');
   assert.equal(run.get('namespace-vars-save').disabled, true, '重建后脏标记收掉');
 });
+test('#1143 namespace: 节点选择器的截断提示按 /v1/nodes 自己的上限判，重载失败即收掉', async () => {
+  const run = await b2Page('namespace', '?name=default', (run) => {
+    const real = run.A.api;
+    const bulk = Array.from({ length: 500 }, (_, i) => ({
+      metadata: { name: i === 0 ? 'anode-1' : 'nod_bulk_' + i }, spec: {}, status: { online: false },
+    }));
+    let failing = false;
+    run.sandbox.r1 = { failing: v => { failing = v; } };
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u === '/v1/nodes?limit=500') {
+        if (failing) throw new Error('nodes down');
+        return { items: bulk };
+      }
+      if (failing && /^\/v1\/nodes\/[^/?]+\?namespace=/.test(u)) throw new Error('node detail down');
+      return real(url, opts);
+    };
+  });
+  const hint = () => run.get('namespace-node-truncated');
+  assert.equal(hint().hidden, false, '拉满 500 台节点要明示截断');
+  assert.match(b2Text(hint()), /500/);
+
+  run.sandbox.r1.failing(true);
+  assert.equal(typeof run.get('ns-refresh').onclick, 'function', '页头刷新要重跑 loadAll → loadNodes');
+  await run.get('ns-refresh').onclick();
+  await run.settle();
+  assert.equal(hint().hidden, true, '重载失败后不能还挂着上一次的「仅显示前 N 条」');
+  assert.match(b2Text(run.get('namespace-effective-vars')), /载入失败/, '失败本身照旧说清楚');
+});
 test('R1b prod graph click opens message controller with exact Task GET and displayed identity; baseGraph exact mapping', async () => {
   const run = await b2Page('trace', '?namespace=prod&traceUID=trace_mock_t1', ({ Mock }) => {
     const ts = Mock.state.tasks.filter(t => t.traceUID === 'trace_mock_t1'); for (const t of ts) t.ns = 'prod';
@@ -10982,6 +11163,42 @@ test('#810 review: message facts auto-refresh while visible and never rebuild th
 	run.sandbox.document.visibilityState = 'hidden';
 	await run.fireDoc('visibilitychange');
 	assert.deepEqual(clock.scheduled(), [], '不可见时不排定时器');
+});
+
+test('#1143 message: 连接中断只在连续轮询失败时明示，取数成功（刷新/动作回写）后立刻收掉', async () => {
+  const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+    stubEventSource(run);
+    run.sandbox.AnotifyI18n = { 'message.v4.facts_stale': '连接中断，显示的是上一次取到的状态' };
+    const real = run.A.api;
+    let failing = false;
+    run.sandbox.r1 = { failing: v => { failing = v; } };
+    run.A.api = async (url, opts) => {
+      if (failing && /\/tasks\/tsk_mock_6$/.test(String(url))) throw new Error('offline');
+      return real(url, opts);
+    };
+  });
+  const clock = fakeClock(run);
+  run.sandbox.document.visibilityState = 'visible';
+  await run.fireDoc('visibilitychange');
+  const banner = () => run.get('task-facts-stale');
+  assert.equal(banner().getAttribute('role'), 'status', '状态变化要能被读屏播报');
+  assert.equal(banner().hidden, true, '首屏取数成功时不许先挂一条「中断」');
+
+  run.sandbox.r1.failing(true);
+  clock.next();
+  await run.settle();
+  assert.equal(banner().hidden, true, '一次失败还不足以断定连接中断');
+  clock.next();
+  await run.settle();
+  assert.equal(banner().hidden, false, '连续两次失败要明示「显示的是上一次取到的状态」');
+  assert.match(b2Text(banner()), /连接中断/);
+
+  run.sandbox.r1.failing(false);
+  await run.get('msg-refresh').fire('click');
+  await run.settle();
+  assert.equal(banner().hidden, true, '刷新拿到新数据（= 连接已恢复）后，旧计数不能把新数据说成旧的');
+  assert.equal(banner().textContent, '', '告警收掉时不留残文');
+  assert.equal(run.get('task-phase').getAttribute('data-phase'), 'running', '刷新真的取到了当前状态');
 });
 
 test('#810 review: a hidden tab pauses the log stream and resumes it from the last sequence', async () => {

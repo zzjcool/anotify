@@ -12,6 +12,7 @@ common:
   request_rejected: 'solicitud rechazada HTTP {code}'
   request_failed: 'la solicitud falló'
   truncated: Solo se muestran las primeras {n}; el total es mayor
+  aux_failed: 'No se pudo cargar ({reason})'
   save_failed_fields: 'No se pudo guardar: hay que corregir {n} campos'
   preview_failed_fields: 'La prueba falló: hay que corregir {n} campos'
   save_failed_raw: 'JSON original'
@@ -299,6 +300,7 @@ index:
     state_done: "Hecho"
     state_current: "Hazlo ahora"
     state_todo: "Espera al paso anterior"
+    state_unknown: "No se pudo comprobar: desconocido"
     all_done: "Los tres están listos: abre una fuente y pulsa «Ejecutar ahora» para escribir tu primer evento."
     all_done_link: "Ir a fuentes →"
   quickstart:
@@ -429,6 +431,7 @@ message:
     pending_hint: "Cuando esta versión esté desplegada, la tarea se despachará en la siguiente ronda."
     elapsed_ms: "Duró {ms} ms"
     attempt: "Intento / máximo"
+    facts_stale: "Conexión interrumpida: se muestra el último estado obtenido"
     cancel: "Cancelar tarea"
     abandon: "Abandonar tarea"
     rerun: "Ejecutar de nuevo"
@@ -1850,6 +1853,7 @@ nodes:
     machine_vars: 'vars vigentes en este nodo (sin los valores predeterminados del espacio de nombres)'
     vars_table_title: "Variables de un vistazo (valor / origen / quién lo necesita)"
     vars_table_hint: "Los valores se resuelven por clave como local > node > namespace y el origen lo entrega el servidor. Un nombre que una capacidad exige y nada aporta se marca en rojo: ese valor no se resolvería en una tarea."
+    vars_truncated_basis: "La marca de obligatorio se basa solo en las primeras {n} capacidades; el resto no se cuenta"
     vars_col_name: "Nombre"
     vars_col_value: "Valor"
     vars_col_source: "Origen"

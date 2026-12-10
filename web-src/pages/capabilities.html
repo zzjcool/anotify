@@ -506,6 +506,7 @@
         </select>
       </div>
       <p id="caps-summary" class="card-sub cap-summary"></p>
+      <p id="caps-truncated" class="field-hint" hidden></p>
     </div>
 
     <section class="card mt-3">
@@ -840,6 +841,8 @@
       })();
       let CAPS = []; // 当前命名空间的能力全集（每次刷新整体替换）
       let LIST_ERR = null; // 列表请求的错误：错误态与空态是两件不同的事
+      let LIST_TRUNCATED = false;
+      let LIST_LIMIT = 0;
       let LOADING = true;
       let SEARCH = listState.get("q");
       let FILTER = listState.get("filter");
@@ -927,6 +930,8 @@
         renderList();
         try {
           const res = await nsList("capabilities");
+          LIST_TRUNCATED = res.truncated === true;
+          LIST_LIMIT = res.limit || 0;
           /* CapabilityList 是**同名多版本各一行**（resource.yaml·listCapabilities：
            * "name 升序、版本降序"）——那是给版本对比用的清单形状，不是列表页的行。
            * 列表页一行 = 一个能力名，所以这里按 name 归并、只留最高版本；
@@ -940,6 +945,7 @@
           CAPS = [...latest.values()];
         } catch (e) {
           LIST_ERR = e;
+          LIST_TRUNCATED = false;
           CAPS = [];
         }
         LOADING = false;
@@ -974,6 +980,7 @@
         if (!list) return;
         list.replaceChildren();
         if (summary) summary.textContent = "";
+        A.paintTruncated("caps-truncated", LIST_TRUNCATED, LIST_LIMIT);
 
         if (LOADING && !CAPS.length) {
           empty.classList.add("hidden");
@@ -1007,10 +1014,10 @@
           // W2-2：搜索/筛选生效时显示「共 N · 匹配 M」，不再永远写总数。
           summary.textContent = filtering
             ? t("work.cap_count_filtered", {
-                total: CAPS.length,
+                total: A.truncatedCount(CAPS.length, LIST_LIMIT, LIST_TRUNCATED),
                 shown: rows.length,
               }, "共 {total} 个 · 匹配 {shown} 个")
-            : t("caps.count", { n: CAPS.length }, "{n} 个能力");
+            : t("caps.count", { n: A.truncatedCount(CAPS.length, LIST_LIMIT, LIST_TRUNCATED) }, "{n} 个能力");
         }
 
         if (!CAPS.length) {
