@@ -259,9 +259,9 @@
         <p class="page-sub">{{t "pb.v4.subtitle"}}</p>
       </div>
       <div class="page-actions">
-        <button id="btn-refresh" type="button" class="btn btn-ghost">{{t "pb.rescan"}}</button>
+        <button id="btn-refresh" type="button" class="btn btn-ghost" data-palette-refresh>{{t "pb.rescan"}}</button>
         {{/* #376：入口从 `#pb-import` 锚点改成就地弹层（旧行为只把页面滚下去）。 */}}
-        <button id="btn-import" type="button" class="btn btn-primary">{{t "pb.v4.import"}}</button>
+        <button id="btn-import" type="button" class="btn btn-primary" data-palette-create>{{t "pb.v4.import"}}</button>
       </div>
     </div>
     <p id="pb-scope" class="field-hint"></p>

@@ -92,7 +92,7 @@
 <div id="page-main"><div class="page c2-stack">
   <div class="page-head">
     <div class="min-w-0"><h2 class="page-title">{{t "nodes.v4.title"}}</h2><p class="page-sub">{{t "nodes.v4.subtitle"}}</p></div>
-    <div class="page-actions"><button id="nodes-refresh" class="btn btn-ghost" type="button">{{t "nodes.v4.refresh"}}</button><button id="node-register-btn" class="btn btn-primary" type="button">{{t "nodes.v4.register"}}</button></div>
+    <div class="page-actions"><button id="nodes-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "nodes.v4.refresh"}}</button><button id="node-register-btn" class="btn btn-primary" type="button" data-palette-create>{{t "nodes.v4.register"}}</button></div>
   </div>
   <section id="register-panel" class="card card-pad c2-stack" hidden>
     <div class="wg-head"><div class="card-title">{{t "nodes.v4.register"}}</div><button id="reg-cancel" class="btn btn-ghost btn-sm" type="button">{{t "nodes.v4.cancel"}}</button></div>
@@ -454,7 +454,7 @@
     for (const n of rows) {
       const row = make('div', 'c2-row nd-row'); row.dataset.node = n.name;
       const main = make('div', 'c2-main'), head = make('div', 'nd-head'), link = make('a', 'c2-name', n.name);
-      link.href = 'node.html?id=' + encodeURIComponent(n.name) + '&namespace=' + encodeURIComponent(A.readScope()?.namespace || 'default');
+      link.href = 'node.html?id=' + encodeURIComponent(n.name) + '&namespace=' + encodeURIComponent(A.scopeNamespace());
       head.append(link, statusBadge(n));
       for (const badge of [drainBadge(n), pendingBadge(n)]) if (badge) head.append(badge);
       if ((n.spec.tags || []).includes('demo')) {

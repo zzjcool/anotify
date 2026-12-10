@@ -284,7 +284,7 @@
         <p class="page-sub">{{t "events.v4.dedup"}}</p>
         <p class="ev-scope-line" id="ev-scope-line"></p><!-- #573：范围全站只剩侧栏一个控件；这一行只**只读**写出数据取自哪个 ns（与 requestPath 同一个读数） -->
       </div>
-      <button id="ev-refresh" class="btn btn-ghost" type="button">{{t "events.v4.refresh"}}</button>
+      <button id="ev-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "events.v4.refresh"}}</button>
     </div>
     <div id="ev-status-notice" class="card card-pad ev-notice" hidden>
       <div class="ev-notice-body">
@@ -343,7 +343,7 @@
       <div id="ev-filters-fields" class="ev-filters-fields">
         <div class="field">
           <label class="field-label" for="ev-source">{{t "events.v4.source"}}</label>
-          <input id="ev-source" class="input" autocomplete="off" />
+          <input id="ev-source" class="input" autocomplete="off" data-palette-search />
         </div>
         <div class="field">
           <label class="field-label" for="ev-trace">{{t "events.filter.trace"}}</label>
