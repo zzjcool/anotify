@@ -113,7 +113,9 @@
       ],
       "verify": [
         "go test ./internal/playbook/... ./internal/artifact/... -count=1",
-        "node scripts/check-examples.mjs"
+        "node scripts/check-examples.mjs",
+        "node scripts/gen-module-capabilities.mjs --check",
+        "make check-guard-selftest"
       ]
     },
     {
