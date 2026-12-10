@@ -1441,7 +1441,7 @@
       ...PASSKEYS.map((p) =>
         el(
           "div",
-          { class: "list-row" },
+          { class: "list-row", "data-uid": p.id },
           platTile(p.icon),
           el(
             "div",
@@ -1474,7 +1474,8 @@
               {
                 type: "button",
                 class: "btn btn-ghost btn-sm",
-                onclick: () => renamePasskey(p),
+                "data-act": "rename",
+                onclick: (ev) => renamePasskey(p, null, ev.currentTarget),
               },
               t("security.rename", "重命名"),
             ),
@@ -1485,9 +1486,10 @@
               {
                 type: "button",
                 class: "btn btn-danger btn-sm",
+                "data-act": "delete",
                 disabled: PASSKEY_BUSY.has(p.id) ? "" : null,
                 "aria-busy": PASSKEY_BUSY.has(p.id) ? "true" : null,
-                onclick: () => deletePasskey(p),
+                onclick: (ev) => deletePasskey(p, ev.currentTarget),
               },
               t("security.delete", "删除"),
             ),
@@ -1497,8 +1499,9 @@
     );
   }
 
-  async function renamePasskey(p, attempted) {
+  async function renamePasskey(p, attempted, trigger) {
     if (PASSKEY_BUSY.has(p.id)) return;
+    const restore = Anotify.focusAfterRender("#passkey-list", trigger);
     const raw = await Anotify.promptInput({
       title: t("security.prompt.rename_title", "重命名 Passkey"),
       label: t("security.prompt.rename_label", "新名字"),
@@ -1529,15 +1532,18 @@
       );
       PASSKEY_BUSY.delete(p.id);
       renderPasskeys();
+      restore();
       await renamePasskey(p, newName);
       return;
     }
     PASSKEY_BUSY.delete(p.id);
     renderPasskeys();
+    restore();
   }
 
-  async function deletePasskey(p) {
+  async function deletePasskey(p, trigger) {
     if (PASSKEY_BUSY.has(p.id)) return;
+    const restore = Anotify.focusAfterRender("#passkey-list", trigger);
     if (
       !(await Anotify.confirmDanger({
         body: t(
@@ -1566,6 +1572,7 @@
     } finally {
       PASSKEY_BUSY.delete(p.id);
       renderPasskeys();
+      restore();
     }
   }
 
@@ -1721,7 +1728,7 @@
 
         return el(
           "div",
-          { class: "list-row" },
+          { class: "list-row", "data-uid": s.id },
           platTile(s.icon),
           el(
             "div",
@@ -1749,9 +1756,10 @@
                   {
                     type: "button",
                     class: "btn btn-danger btn-sm",
+                    "data-act": "revoke",
                     disabled: SESSION_BUSY.has(s.id) ? "" : null,
                     "aria-busy": SESSION_BUSY.has(s.id) ? "true" : null,
-                    onclick: () => revokeSession(s),
+                    onclick: (ev) => revokeSession(s, ev.currentTarget),
                   },
                   t("security.revoke", "吊销"),
                 ),
@@ -1761,8 +1769,9 @@
     );
   }
 
-  async function revokeSession(s) {
+  async function revokeSession(s, trigger) {
     if (SESSION_BUSY.has(s.id)) return;
+    const restore = Anotify.focusAfterRender("#session-list", trigger);
     if (
       !(await Anotify.confirmDanger({
         body: t(
@@ -1791,6 +1800,7 @@
     } finally {
       SESSION_BUSY.delete(s.id);
       renderSessions();
+      restore();
     }
   }
 

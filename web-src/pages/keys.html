@@ -759,7 +759,7 @@
       function keyRow(k) {
         return el(
           "tr",
-          {},
+          { "data-uid": k.id },
           el(
             "td",
             {},
@@ -811,9 +811,10 @@
                 {
                   type: "button",
                   class: "btn btn-quiet btn-sm act-row-danger",
+                  "data-act": "revoke",
                   disabled: k.enabled ? null : "",
                   title: k.enabled ? null : t("keys.status.disabled", "已停用"),
-                  onclick: () => revokeKey(k),
+                  onclick: (ev) => revokeKey(k, ev.currentTarget),
                 },
                 icon(
                   [
@@ -870,8 +871,9 @@
         setView("ready");
       }
 
-      async function revokeKey(k) {
+      async function revokeKey(k, trigger) {
         if (!k.enabled) return;
+        const restore = window.Anotify.focusAfterRender($("keys-body"), trigger);
         // #378：原生 confirm 下线 —— 弹层由 #anotify-dialog 承载，
         // i18n 断言改读弹层正文（#anotify-dialog-body）。停用不可撤销，无撤销条。
         if (
@@ -890,6 +892,7 @@
           );
           k.enabled = false;
           renderKeys();
+          restore();
           window.Anotify.toast(
             t("keys.toast.revoked", { name: k.name }, "已停用「{name}」"),
           );
