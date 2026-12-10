@@ -1068,25 +1068,17 @@
     }
 
     /* ================= Tab 切换 =================
-       按钮 .tab + data-tab；面板 .admin-panel 且 id = "tab-" + data-tab。
-       `#tab-users` 等 id 挂在面板上（历史约定），不要挪到按钮上。 */
-    const tabButtons = Array.from(document.querySelectorAll(".tab[data-tab]"));
-
-    function activateTab(name) {
-      tabButtons.forEach((btn) => {
-        const on = btn.dataset.tab === name;
-        btn.classList.toggle("active", on);
-        btn.setAttribute("aria-selected", on ? "true" : "false");
-      });
-      document
-        .querySelectorAll(".admin-panel")
-        .forEach((panel) => panel.classList.add("hidden"));
-      const target = document.getElementById("tab-" + name);
-      if (target) target.classList.remove("hidden");
-    }
-
-    tabButtons.forEach((btn) => {
-      btn.addEventListener("click", () => activateTab(btn.dataset.tab));
+       共享 Anotify.tabs 负责选中态本身（roving tabindex + 方向键 + `#tab=`，见 #1116/#1107）；
+       这里只管面板显隐。`#tab-users` 等 id 挂在面板上（历史约定），不要挪到按钮上。 */
+    Anotify.tabs({
+      root: document.querySelector(".ad-tabs"),
+      onSelect(name) {
+        document
+          .querySelectorAll(".admin-panel")
+          .forEach((panel) => panel.classList.add("hidden"));
+        const target = document.getElementById("tab-" + name);
+        if (target) target.classList.remove("hidden");
+      },
     });
 
     [

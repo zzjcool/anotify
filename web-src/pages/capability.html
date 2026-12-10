@@ -870,6 +870,7 @@
         loadErrorNode,
         openModal,
         closeModal,
+        actionMenu,
         toast,
         ready,
         parseJSON,
@@ -1203,89 +1204,6 @@
         box.append(acts);
         return box;
       }
-
-      /* ============================ 动作菜单 ============================
-         ⋯ 菜单与源列表同一套组件（.act-menu / .menu / .menu-item，样式在 ui.css）：
-         主动作留在动作条，破坏性动作收进菜单。菜单是 fixed 浮层，left/top 由
-         placeMenu 按触发器矩形夹进视口（祖先的 overflow 不再裁剪它）。 */
-      function actionMenu(items) {
-        const wrap = el("div", { class: "act-menu" });
-        const trigger = el("button", { type: "button", class: "btn btn-ghost btn-sm act-more", text: "⋯" });
-        trigger.setAttribute("aria-haspopup", "menu");
-        trigger.setAttribute("aria-expanded", "false");
-        trigger.setAttribute("aria-label", t("caps.detail.more", "更多动作"));
-        const menu = el("div", { class: "menu hidden" });
-        menu.setAttribute("role", "menu");
-        const setOpen = (open) => {
-          menu.classList.toggle("hidden", !open);
-          trigger.setAttribute("aria-expanded", open ? "true" : "false");
-          if (open) placeMenu(wrap);
-        };
-        trigger.addEventListener("click", () => setOpen(menu.classList.contains("hidden")));
-        for (const item of items) {
-          const b = el("button", { type: "button", class: "menu-item" });
-          b.setAttribute("role", "menuitem");
-          if (item.act) b.setAttribute("data-act", item.act);
-          b.textContent = item.label;
-          b.addEventListener("click", () => {
-            setOpen(false);
-            item.run(b);
-          });
-          menu.append(b);
-        }
-        wrap.append(trigger, menu);
-        return wrap;
-      }
-      function closeMenus(except) {
-        for (const menu of document.querySelectorAll(".act-menu .menu:not(.hidden)")) {
-          const wrap = menu.parentElement;
-          if (except && wrap.contains(except)) continue;
-          menu.classList.add("hidden");
-          const trigger = wrap.querySelector(".act-more");
-          if (trigger) trigger.setAttribute("aria-expanded", "false");
-        }
-      }
-      function placeMenu(wrap) {
-        const trigger = wrap.querySelector(".act-more"), menu = wrap.querySelector(".menu");
-        if (!trigger || !menu || menu.classList.contains("hidden")) return;
-        const gap = 8, pad = 8;
-        /* 先清掉上次打开留下的 left/top 再量宽高：超出视口的旧 left 会把可用宽度
-           压到 0，量出来的宽度偏小，之后夹边就会算错。 */
-        menu.style.left = "";
-        menu.style.top = "";
-        const r = trigger.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
-        const left = Math.min(Math.max(pad, r.right - w), Math.max(pad, innerWidth - pad - w));
-        let top = r.bottom + gap;
-        if (top + h > innerHeight - pad && r.top - gap - h >= pad) top = r.top - gap - h;
-        top = Math.min(Math.max(pad, top), Math.max(pad, innerHeight - pad - h));
-        menu.style.left = left + "px";
-        menu.style.top = top + "px";
-        /* 祖先若带 transform/filter，fixed 的包含块会变成那个祖先（页头入场动画
-           就带 transform）；用实际矩形与期望矩形的差补一次，菜单不偏移。 */
-        const box = menu.getBoundingClientRect();
-        if (Math.abs(box.left - left) > 0.5 || Math.abs(box.top - top) > 0.5) {
-          menu.style.left = left + (left - box.left) + "px";
-          menu.style.top = top + (top - box.top) + "px";
-        }
-      }
-      /* 菜单是 fixed 浮层：页面滚动、视口变化、按压过渡结束时都要重新贴回触发器 */
-      function reflowMenus() {
-        if (!document.querySelector(".act-menu .menu:not(.hidden)")) return;
-        for (const menu of document.querySelectorAll(".act-menu .menu:not(.hidden)")) placeMenu(menu.parentElement);
-      }
-      document.addEventListener("click", (event) => closeMenus(event.target));
-      document.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape") return;
-        const open = document.querySelector(".act-menu .menu:not(.hidden)");
-        if (!open) return;
-        const wrap = open.parentElement;
-        closeMenus(null);
-        const trigger = wrap.querySelector(".act-more");
-        if (trigger) trigger.focus();
-      });
-      document.addEventListener("scroll", reflowMenus, { passive: true, capture: true });
-      window.addEventListener("resize", reflowMenus);
-      document.addEventListener("transitionend", reflowMenus, true);
 
       /* ======================= 脚本正文（懒加载 includeBody） ======================= */
       function paintRun() {
