@@ -5173,7 +5173,7 @@ test("#1128 namespace controller: 加载中改了 vars 走 stale 早退，保存
   assert.equal(save().disabled, false, '按钮回到可点，而不是「可点但永远在转」');
 });
 
-test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {
+test("F2b2 task controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {
   const waiting = await b2Page('task', '?namespace=default&id=tsk_mock_5', ({ Mock }) => {
     Mock.state.tasks.find(t => t.name === 'tsk_mock_5').envDiagnostics = [{ name: 'TOKEN', source: 'passthrough', value: 'never-print-value' }];
   });
@@ -5236,7 +5236,7 @@ test('#862 message rerun dialog really shows the declared resume policy (no hidd
   assert.equal(b2Text(run.get('rerun-resume')).trim(), '', '没声明 resume 时不能残留上一次的提示');
 });
 
-test('#586 message logs render real plain-text lines (stderr kept, no JSON quoting) and a never-run task asks for no logs', async () => {
+test('#586 task logs render real plain-text lines (stderr kept, no JSON quoting) and a never-run task asks for no logs', async () => {
   const run = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
     Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
       { sequence: 1, stream: 'stdout', text: 'checking PR #99 of acme/api', at: '2026-11-24T22:45:58.254702693Z' },
@@ -5280,7 +5280,7 @@ test('#586 message logs render real plain-text lines (stderr kept, no JSON quoti
   assert.equal(b2Text(never.get('logs-status')).trim(), '');
 });
 
-test('#586 message logs: 410 is not always "expired" — finished says the archive is gone, running says there is none yet', async () => {
+test('#586 task logs: 410 is not always "expired" — finished says the archive is gone, running says there is none yet', async () => {
   const expired = await b2Page('task', '?namespace=default&id=tsk_mock_3');
   assert.equal(expired.calls.filter(c => String(c.url).includes('/logs')).length, 1, 'a finished task without an archive still asks once');
   const expiredText = b2Text(expired.get('logs-output'));
@@ -5301,7 +5301,7 @@ test('#586 message logs: 410 is not always "expired" — finished says the archi
   assert.equal(/已过保留期|档案已不可用|内容已过期/.test(runningText), false, 'a running task has no archive yet, it is not expired: ' + runningText);
 });
 
-test('#586 message logs: an ended-but-never-run task is not "still waiting", and a day change stays visible', async () => {
+test('#586 task logs: an ended-but-never-run task is not "still waiting", and a day change stays visible', async () => {
   const closed = await b2Page('task', '?namespace=default&id=tsk_mock_3', ({ Mock }) => {
     const task = Mock.state.tasks.find(x => x.name === 'tsk_mock_3');
     task.attempt = 0; task.startedAt = null; task.phase = 'failed'; task.finishedAt = '2026-11-24T22:50:00Z';
@@ -8930,7 +8930,7 @@ test('#1143 namespace: 节点选择器的截断提示按 /v1/nodes 自己的上�
   assert.equal(hint().hidden, true, '重载失败后不能还挂着上一次的「仅显示前 N 条」');
   assert.match(b2Text(run.get('namespace-effective-vars')), /载入失败/, '失败本身照旧说清楚');
 });
-test('R1b prod graph click opens message controller with exact Task GET and displayed identity; baseGraph exact mapping', async () => {
+test('R1b prod graph click opens task controller with exact Task GET and displayed identity; baseGraph exact mapping', async () => {
   const run = await b2Page('trace', '?namespace=prod&traceUID=trace_mock_t1', ({ Mock }) => {
     const ts = Mock.state.tasks.filter(t => t.traceUID === 'trace_mock_t1'); for (const t of ts) t.ns = 'prod';
     for (const e of Mock.state.events.filter(e => e.traceUID === 'trace_mock_t1')) e.ns = 'prod';
@@ -10505,8 +10505,10 @@ for (const page of ['task', 'trace']) test('E1b raw leaf controller preserves se
   assert.ok(leaves.some(n => n.textContent === sentinel), 'actual raw sentinel must have its own marked leaf');
   for (const n of leaves) { assert.equal(n.tagName, 'SPAN'); assert.equal(n.children.length, 0); }
   assert.equal(b2Find(host, n => n.tagName === 'IMG').length, 0, 'HTML-like raw string never parses');
-  assert.equal(b2Text(run.get(page === 'message' ? 'msg-content' : 'trace-content')).includes('E1b-secret-never-visible'), false);
-  if (page === 'message') {
+  const masked = run.get(page === 'task' ? 'msg-content' : 'trace-content');
+  assert.ok(b2Text(masked).trim().length > 0, 'the container that must stay masked has to render content, or the assertion below is vacuous');
+  assert.equal(b2Text(masked).includes('E1b-secret-never-visible'), false);
+  if (page === 'task') {
     const pre = b2Find(run.get('task-params'), n => n.tagName === 'PRE')[0];
     assert.equal(pre.hasAttribute('data-raw-content'), false, 'never mark whole PRE');
     assert.equal(pre.children[0]?.tagName, 'SPAN');
@@ -11442,7 +11444,7 @@ test('#810 review: "previous attempt" disables live follow instead of following 
 	assert.equal(run.sources.filter(s => !s.closed).length, 0, 'no stream stays open while "previous" is selected');
 });
 
-test('#810 review: message facts auto-refresh while visible and never rebuild the log panel', async () => {
+test('#810 review: task facts auto-refresh while visible and never rebuild the log panel', async () => {
 	const run = await b2Page('task', '?namespace=default&id=tsk_mock_6', (run) => {
 		stubEventSource(run);
 	});

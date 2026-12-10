@@ -25,6 +25,11 @@
 - **自助注册**：`ANOTIFY_REGISTRATION` 默认 `first-user-only`；取值、默认值与启动日志见 README 表。
 - **节点**：`anode install` 抓一次登录 shell 的 PATH 记进 `install.json`，重跑复用；换工具链用
   `anode path add` / `--refresh-path`（子命令与 flag 见 [`docs/anode-cli.md`](docs/anode-cli.md)）。
+- **管理接口（破坏性 wire 变更）**：`GET /v1/admin/messages` 改名 `GET /v1/admin/events`
+  （operationId `listAdminMessages` → `listAdminEvents`），响应体 `AdminEventList.messages` → `events`；
+  `AdminSystemStats.messageCount` / `todayMessages` → `eventCount` / `todayEvents`。旧 JSON 键不再
+  并存，直接读旧键的脚本要跟着改（形状正本见 [`api/auth.yaml`](api/auth.yaml)）；页面侧旧深链
+  `message.html` 仍 301 到 `task.html`。
 
 ## v0.2.0 — 2026-11-03
 

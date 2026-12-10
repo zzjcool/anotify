@@ -381,6 +381,9 @@ func TestStaticPathSemantics(t *testing.T) {
 			if got := w.Header().Get("Location"); got != tc.wantLoc {
 				t.Errorf("GET %s Location=%q want %q", tc.target, got, tc.wantLoc)
 			}
+			if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=60" {
+				t.Errorf("GET %s 的 301 Cache-Control=%q want public, max-age=60", tc.target, cc)
+			}
 		}
 	})
 

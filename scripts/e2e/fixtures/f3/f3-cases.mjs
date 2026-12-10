@@ -96,7 +96,7 @@ add('observe-index-all',overviewAll);
 add('observe-errors',d=>observability(d,'errors'),{expectHttpStatus:[
   {status:409,path:'/v1/namespaces/default/tasks/',pathSuffix:'/abandon',note:'task_not_running：并发取消之后放弃必须 409，页面显示原因且不做乐观终态'},
 ]});
-// observe-message 故意走两条「预期内的 410」，两条都落在**跑过**的任务上：过期任务的日志档案被
+// observe-task 故意走两条「预期内的 410」，两条都落在**跑过**的任务上：过期任务的日志档案被
 // 保留期带走（no_local_archive），以及它的产物副本同样被清掉（artifact_expired）。
 add('observe-task',d=>observability(d,'task'),{expectHttpStatus:[LOGS_410[0],
   {status:410,path:'/v1/namespaces/default/tasks/',note:'artifact_expired：产物副本被保留期清掉后下载必须 410（元数据仍在）'},

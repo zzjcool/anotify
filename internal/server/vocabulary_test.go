@@ -227,6 +227,18 @@ var vocabPins = []vocabPin{
 	{"task.back_events", map[string]string{
 		"zh-CN": "返回事件流", "en": "Back to events", "ja": "イベント一覧に戻る", "es": "Volver a eventos",
 	}},
+	{"admin.kpi.messages", map[string]string{
+		"zh-CN": "事件总数", "en": "Total events", "ja": "イベント総数", "es": "Eventos totales",
+	}},
+	{"admin.tab.messages", map[string]string{
+		"zh-CN": "事件", "en": "Events", "ja": "イベント", "es": "Eventos",
+	}},
+	{"admin.caption.messages", map[string]string{
+		"zh-CN": "事件", "en": "Events", "ja": "イベント", "es": "Eventos",
+	}},
+	{"admin.error.load_messages", map[string]string{
+		"zh-CN": "加载事件失败", "en": "Failed to load events", "ja": "イベントの読み込みに失敗", "es": "Error al cargar eventos",
+	}},
 	// —— Task / 任务 ——
 	{"task.chain.count", map[string]string{
 		"zh-CN": "共 {n} 个任务", "en": "{n} tasks", "ja": "{n} 個のタスク", "es": "{n} tareas",

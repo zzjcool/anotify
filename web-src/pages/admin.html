@@ -95,12 +95,6 @@
       .ad-count {
         font-variant-numeric: tabular-nums;
       }
-      .ad-top-count {
-        font-size: 13px;
-        font-weight: 600;
-        color: var(--text);
-        font-variant-numeric: tabular-nums;
-      }
 
       /* ---------- 窄屏（<1280）隐藏用户表的次要列 ----------
          6 列在 1280 以下先保住「用户 / 角色 / 状态 / 操作」，
@@ -374,7 +368,7 @@
       </div>
     </section>
 
-    <!-- ===== 全局消息流 ===== -->
+    <!-- ===== 全局事件流 ===== -->
     <section id="tab-messages" class="admin-panel hidden" role="tabpanel" aria-busy="true">
       <div id="messages-skel" class="ad-skel" aria-hidden="true">
         <div class="skeleton ad-skel-line"></div>
@@ -534,7 +528,7 @@
   (() => {
     Anotify.mountLayout({
       active: "admin",
-      /* 这一页不随命名空间切换（用户/消息/会话都是部署级），
+      /* 这一页不随命名空间切换（用户/事件/会话都是部署级），
          标出 scopeLevel 让顶栏画「全部署通用」徽标 —— frontend.mjs 的
          DEPLOYMENT_WIDE_PAGES 断言就盯这枚徽标。 */
       scopeLevel: "deployment",
