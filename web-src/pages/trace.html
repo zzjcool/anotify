@@ -458,6 +458,7 @@
       A.openModal(modal.backdrop);
     }
     function render(doc, graphs, baseGraph) {
+      const carry = graphs.captureView(document.getElementById("trace-graph"));
       if (graph?.destroy) graph.destroy();
       graph = null;
       content.replaceChildren();
@@ -492,6 +493,9 @@
           baseGraph: baseGraph,
           sourceLabel: triggeredBy?.spec.involvedObject?.name || "",
           sourceSub: triggeredBy?.spec.eventType || "",
+          flipFrom: carry?.flipFrom,
+          carryZoom: carry?.carryZoom,
+          expandedCaps: carry?.expandedCaps,
           // 入场动画**要播**：不传 animate 时 graphs.js 走 `!enterAnimated`（首次渲染播一遍）。
           // 传 false 会直接落到最终态 —— 打开这页看到的永远是"已经播完"的图，
           // 而偏偏这页最该看懂的就是"先谁后谁"。
