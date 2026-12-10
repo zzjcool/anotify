@@ -221,33 +221,9 @@
     }
   }
 
-  /* ---------- 首屏骨架（AN-3 / ST-8）----------
-     加载中不再复用 .empty（那是「真的没有数据」的语义）：骨架条直接画成
-     数据行的盒子形状，高度一致，数据到达时不跳。 */
   .ev-skel-row {
-    display: grid;
-    grid-template-columns: 7rem minmax(0, 1fr) minmax(0, 1fr);
-    align-items: center;
-    gap: 8px 16px;
-    padding: 12px 16px;
-  }
-  .ev-skel-row + .ev-skel-row {
-    border-top: 1px solid var(--line);
-  }
-  .ev-skel-row > .skeleton:nth-child(1) {
-    height: 20px;
-  }
-  .ev-skel-row > .skeleton:nth-child(2),
-  .ev-skel-row > .skeleton:nth-child(3) {
-    height: 12px;
-  }
-  .ev-skel-row > .skeleton:nth-child(3) {
-    width: 62%;
-  }
-  @media (max-width: 639px) {
-    .ev-skel-row {
-      grid-template-columns: minmax(0, 1fr);
-    }
+    --skel-cols: 7rem minmax(0, 1fr) minmax(0, 1fr);
+    --skel-lead: 20px;
   }
 
   .ev-pager {
@@ -385,17 +361,16 @@
     </form>
     <div id="ev-error" role="status"></div>
     <div id="ev-list" class="card ev-list" aria-live="polite" aria-busy="true">
-      <!-- 首屏骨架：data 到达前就画出「行」的形状（ST-8：加载中不再复用 .empty） -->
-      <div class="ev-skel-row" aria-hidden="true">
+      <div class="skeleton-row ev-skel-row" aria-hidden="true">
         <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span>
       </div>
-      <div class="ev-skel-row" aria-hidden="true">
+      <div class="skeleton-row ev-skel-row" aria-hidden="true">
         <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span>
       </div>
-      <div class="ev-skel-row" aria-hidden="true">
+      <div class="skeleton-row ev-skel-row" aria-hidden="true">
         <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span>
       </div>
-      <div class="ev-skel-row" aria-hidden="true">
+      <div class="skeleton-row ev-skel-row" aria-hidden="true">
         <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span>
       </div>
     </div>
@@ -510,11 +485,10 @@
       return box;
     }
 
-    /* 首屏/刷新期的骨架行（与静态首帧同一套盒子：3 条占位，62px 内）。 */
     function skeletonRows(count) {
       const frag = document.createDocumentFragment();
       for (let i = 0; i < count; i++) {
-        const row = el("div", { class: "ev-skel-row", "aria-hidden": "true" });
+        const row = el("div", { class: "skeleton-row ev-skel-row", "aria-hidden": "true" });
         row.append(el("span", { class: "skeleton" }), el("span", { class: "skeleton" }), el("span", { class: "skeleton" }));
         frag.append(row);
       }

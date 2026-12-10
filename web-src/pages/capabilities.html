@@ -1937,6 +1937,7 @@
         const btn = $("cap-yaml-submit");
         showYAMLMessage([]);
         btn.disabled = true;
+        btn.setAttribute("aria-busy", "true");
         try {
           await ready();
           await api(nsPath("capabilities") + "/yaml", writeOpts("POST", { yaml: text }));
@@ -1949,6 +1950,7 @@
         } finally {
           YAML_BUSY = false;
           btn.disabled = false;
+          btn.removeAttribute("aria-busy");
         }
       }
 
@@ -1967,7 +1969,7 @@
         BUSY = true;
         const btn = $("cap-submit");
         btn.disabled = true;
-        btn.textContent = t("caps.form.saving", "保存中…");
+        btn.setAttribute("aria-busy", "true");
         try {
           const body = buildEnvelope(form);
           await ready();
@@ -1980,6 +1982,7 @@
         } finally {
           BUSY = false;
           btn.disabled = false;
+          btn.removeAttribute("aria-busy");
           syncSubmitLabel();
         }
       }

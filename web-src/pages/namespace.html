@@ -205,19 +205,20 @@
     // 最后一道闸：没被问过的调用（今后新加的入口）自己问，已问过的入口与保存后回读传 force。
     if (!force && scope === selectedNamespace && varsTextDraft() && !(await A.confirmDanger({ body: n('reload_confirm') }))) return { ok: false, guarded: true };
     const seq = ++nsLoadSeq, editEpoch = nsEditEpoch;
-    $('namespace-save').disabled = true; msg('namespace-state', n('loading'));
+    $('namespace-save').disabled = true; $('namespace-save').setAttribute('aria-busy', 'true'); msg('namespace-state', n('loading'));
     try {
       const value = await A.api(nsPath(scope));
       if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
       if (!value.metadata?.resourceVersion || !value.vars || value.namespaceVarsRevision == null) throw new Error('Invalid namespace config wrapper');
       nsConfig = value; nsLoaded = scope; nsOriginal = JSON.stringify(value.vars, null, 2); $('namespace-vars').value = nsOriginal; $('namespace-vars').disabled = false;
       $('namespace-revisions').textContent = 'resourceVersion=' + value.metadata.resourceVersion + ' · namespaceVarsRevision=' + value.namespaceVarsRevision;
-      msg('namespace-state', n('loaded')); $('namespace-save').disabled = false;
+      msg('namespace-state', n('loaded')); $('namespace-save').disabled = false; $('namespace-save').removeAttribute('aria-busy');
       return { ok: true };
     } catch (e) {
       if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
       nsConfig = null; nsLoaded = '';
       msg('namespace-state', errorText(e), true);
+      $('namespace-save').removeAttribute('aria-busy');
       return { ok: false, error: e };
     }
   }
@@ -230,6 +231,7 @@
     let saveSeq = nsLoadSeq;
     const current = () => saveScope === selectedNamespace && saveSeq === nsLoadSeq && saveEpoch === nsEditEpoch;
     $('namespace-save').disabled = true;
+    $('namespace-save').setAttribute('aria-busy', 'true');
     try {
       const vars = JSON.parse(saveDraft);
       const bad = Object.keys(vars).find(key => VT.checkVarName(key));
@@ -245,7 +247,7 @@
       else if (!refreshed.stale) msg('namespace-state', n('saved') + ' · ' + errorText(refreshed.error), true);
     }
     catch (e) { if (current()) msg('namespace-state', errorText(e), true); }
-    finally { if (current()) $('namespace-save').disabled = false; }
+    finally { $('namespace-save').removeAttribute('aria-busy'); if (current()) $('namespace-save').disabled = false; }
   };
 
   /* ---------- #476：命名空间 vars 表格（值 / 来源 / 谁要 / 缺） ----------
@@ -290,7 +292,7 @@
     const diff = VT.diffVars(nsConfig.vars || {}, vars);
     if (!diff.added.length && !diff.removed.length && !diff.changed.length) return varsSetState(n('vars_no_changes'));
     const saveScope = nsLoaded, saveRV = nsConfig.metadata.resourceVersion, saveEpoch = nsEditEpoch;
-    $('namespace-vars-save').disabled = true; varsSetState(n('loading'));
+    $('namespace-vars-save').disabled = true; $('namespace-vars-save').setAttribute('aria-busy', 'true'); varsSetState(n('loading'));
     try {
       await saveNamespaceVars(saveScope, vars, saveRV);
       if (saveScope !== selectedNamespace || saveEpoch !== nsEditEpoch) return;
@@ -299,7 +301,7 @@
       await loadEffective({ force: true });
       varsSetState(n('vars_saved'));
     } catch (e) { varsSetState(errorText(e), true); }
-    finally { $('namespace-vars-save').disabled = !varsDirty; }
+    finally { $('namespace-vars-save').removeAttribute('aria-busy'); $('namespace-vars-save').disabled = !varsDirty; }
   };
 
   /* ---------- 身份 / 计数（都来自真实 NamespaceList，不另开一份口径） ---------- */
