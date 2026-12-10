@@ -2649,16 +2649,15 @@
 
   async function loadEnrollQR(sessionId, knockNonce) {
     try {
-      const { res } = await Anotify.api(
+      const { res, body } = await Anotify.api(
         API +
           "/passkey-enroll/sessions/" +
           encodeURIComponent(sessionId) +
           "/qr.txt",
-        { raw: true, headers: { "X-Enroll-Nonce": knockNonce || "" } },
+        { raw: true, read: r => r.text(), headers: { "X-Enroll-Nonce": knockNonce || "" } },
       );
       if (!res.ok) return;
-      const ascii = await res.text();
-      document.getElementById("enroll-qr-ascii").textContent = ascii;
+      document.getElementById("enroll-qr-ascii").textContent = body;
     } catch (_) {}
   }
 

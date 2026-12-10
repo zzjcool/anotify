@@ -769,6 +769,7 @@
         const b64urlToBuf = A.b64urlToBuf || (() => new ArrayBuffer(0));
         const bufToB64url = A.bufToB64url || (() => "");
         const t = A.t || function (k, fb) { return fb || k; };
+        const statusOf = e => (e && Number(e.status)) || 0;
 
         /* ---------- 常量 ---------- */
         const API = "/v1/passkey-enroll/sessions";
@@ -929,7 +930,7 @@
             handlePollResult(data);
           } catch (e) {
             pollErrorCount++;
-            if (String(e).includes("HTTP 404")) {
+            if (statusOf(e) === 404) {
               stopPoll();
               stopCountdown();
               showFailedState("notfound");
@@ -1004,7 +1005,7 @@
           try {
             data = await api(API + "/" + encodeURIComponent(id));
           } catch (e) {
-            if (String(e).includes("HTTP 404")) {
+            if (statusOf(e) === 404) {
               showFailedState("notfound");
               return;
             }
@@ -1022,7 +1023,7 @@
               API + "/by-code?code=" + encodeURIComponent(code),
             );
           } catch (e) {
-            if (String(e).includes("HTTP 404")) {
+            if (statusOf(e) === 404) {
               const err = document.getElementById("entry-error");
               err.classList.remove("hidden");
               const input = document.getElementById("code-input");
@@ -1138,7 +1139,7 @@
               startCountdown(currentExpiresAt, "wait-countdown", "wait-countdown-bar");
             }
           } catch (e) {
-            if (String(e).includes("HTTP 403")) {
+            if (statusOf(e) === 403) {
               showFailedState(
                 "notfound",
                 t(
@@ -1146,7 +1147,7 @@
                   "链接不完整（缺配对码）。请用旧设备上的二维码或完整链接重新打开。",
                 ),
               );
-            } else if (String(e).includes("HTTP 409")) {
+            } else if (statusOf(e) === 409) {
               /* 终态冲突 → 重新 lookup */
               lookupById(currentSessionId);
             } else {
@@ -1259,12 +1260,12 @@
               retryBtn.classList.remove("hidden");
               return;
             }
-            if (String(e).includes("HTTP 409")) {
+            if (statusOf(e) === 409) {
               /* registrationToken 过期或会话已完成 */
               showFailedState("expired");
               return;
             }
-            if (String(e).includes("HTTP 401")) {
+            if (statusOf(e) === 401) {
               showFailedState("error", t(
                 "passkeyenroll.creating.failed_desc",
                 "本机无法完成创建（浏览器或设备不支持）。",

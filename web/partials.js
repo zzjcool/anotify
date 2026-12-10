@@ -887,7 +887,7 @@
 				giveUp();
 				return;
 			}
-			const r = await fetch("/v1/namespaces", { credentials: "include" });
+			const r = await apiFetch("/v1/namespaces", null);
 			if (!r.ok) {
 				giveUp();
 				return;
@@ -1871,7 +1871,7 @@
 		async function notifyFailedTotal() {
 			const ns = scopeAllMode ? "*" : scopeNamespace();
 			if (!ns) return null;
-			const r = await fetch("/v1/namespaces", { credentials: "include" });
+			const r = await apiFetch("/v1/namespaces", null);
 			if (!r.ok) return null;
 			const j = await r.json().catch(() => null);
 			if (!j || !Array.isArray(j.items)) return null;
@@ -1939,10 +1939,12 @@
 			location.href = scopeAllMode ? "orphans.html?namespace=*" : "orphans.html";
 		}
 
-		/* D3：从抽屉态放大到桌面后，侧栏不再是模态框 —— 只剥角色，不碰滚动锁。 */
+		/* D3 / #1113：抽屉态放大到桌面 = 关抽屉，角色与 body 滚动锁必须一并收口。 */
 		const syncDrawerRole = () => {
 			if (mobileMQ.matches) return;
-			setDrawerDialog(document.getElementById("sidebar"), false);
+			const ov = document.getElementById("sidebar-overlay");
+			if (ov && !ov.classList.contains("hidden")) closeSidebar(false);
+			else setDrawerDialog(document.getElementById("sidebar"), false);
 		};
 		syncDrawerRole();
 		if (typeof mobileMQ.addEventListener === "function")
@@ -2601,7 +2603,7 @@
 		if (scopeAllMode) return Promise.resolve(scope);
 		if (scopeNamespace()) return Promise.resolve(scope);
 		if (scopeReady) return scopeReady;
-		scopeReady = fetch("/v1/namespaces", { credentials: "include" })
+		scopeReady = apiFetch("/v1/namespaces", null)
 			.then((r) => {
 				if (r.ok) return r.json().then((j) => ({ body: j }));
 				return r
@@ -2871,11 +2873,56 @@
 	// 反复取消/重启同一个导航（net::ERR_ABORTED）。首个 401 负责跳转，其余只抛错。
 	let loginRedirecting = false;
 
+	const API_TIMEOUT_MS = 30000;
+
+	function apiTimeoutMs(asked) {
+		if (typeof asked !== "number" || !Number.isFinite(asked) || asked < 0) return API_TIMEOUT_MS;
+		return asked;
+	}
+
+	async function apiFetch(path, init, asked, consume) {
+		const timeoutMs = apiTimeoutMs(asked);
+		const o = Object.assign({ credentials: "include" }, init);
+		const caller = o.signal;
+		const controller = typeof AbortController === "function" ? new AbortController() : null;
+		const onCallerAbort = () => controller.abort();
+		let timedOut = false;
+		let timer = null;
+		if (controller && timeoutMs > 0) {
+			timer = setTimeout(() => {
+				timedOut = true;
+				controller.abort();
+			}, timeoutMs);
+		}
+		if (controller) {
+			if (caller) {
+				if (caller.aborted) controller.abort();
+				else if (caller.addEventListener) caller.addEventListener("abort", onCallerAbort);
+			}
+			o.signal = controller.signal;
+		}
+		try {
+			const res = await fetch(path, o);
+			return consume ? await consume(res) : res;
+		} catch (err) {
+			if (!timedOut) throw err;
+			const timeout = new Error(
+				t("common.err.msg.timeout", { seconds: String(Math.max(1, Math.round(timeoutMs / 1000))) }, "等待 {seconds} 秒没有响应"),
+			);
+			timeout.status = 0;
+			timeout.reason = "Timeout";
+			throw timeout;
+		} finally {
+			if (timer) clearTimeout(timer);
+			if (caller && caller.removeEventListener) caller.removeEventListener("abort", onCallerAbort);
+		}
+	}
+
 	// 会话门闩（#592）：先取一次 me，401 立即跳登录页，不让页面白打四条 401。
 	function bootMe() {
 		if (!isAuthedPage) return Promise.resolve({ status: 0, me: null });
 		if (meGate) return meGate;
-		meGate = fetch("/v1/auth/me", { credentials: "include" })
+		meGate = apiFetch("/v1/auth/me", null, API_TIMEOUT_MS)
 			.then(async (res) => {
 				if (res.status === 401) {
 					if (!loginRedirecting) {
@@ -2899,13 +2946,17 @@
 	/**
 	 * api 是页面访问后端的唯一入口：会话门闩、首个 401 跳转去抖、Status 拆解、requestId、204/空体都在这里。
 	 * `raw: true` 时不解析也不按状态码抛错，回传 `{ res, status }` —— 给要读 text()/blob()/响应头
-	 * 或要按状态码分支的调用点（#938）。这类调用点判失败时用 errorFrom(res)，别再自己拼 "HTTP "+status。
+	 * 或要按状态码分支的调用点（#938）；这类点再给 `read: (res) => res.text()` 就让正文也在超时窗口内读完，失败按 errorFrom(res) 折错。超时默认 30s（#1117），`timeoutMs: 0` 表示这一次不限时。
 	 */
 	async function api(path, opts) {
 		// 写入口按 Content-Type 判 415（#919）：带 body 的调用默认按 JSON 发，显式给了头的不动。
 		const o = Object.assign({}, opts);
 		const raw = !!o.raw;
+		const read = typeof o.read === "function" ? o.read : null;
+		const asked = o.timeoutMs;
 		delete o.raw;
+		delete o.read;
+		delete o.timeoutMs;
 		if (o.body != null && !(o.headers && (o.headers["Content-Type"] || o.headers["content-type"]))) {
 			o.headers = Object.assign({ "Content-Type": "application/json" }, o.headers || {});
 		}
@@ -2919,7 +2970,10 @@
 		// 已 catch，不会 reject）。但它**改不了已经求值过的 path** —— ns 私有资源
 		// 必须走 `nsApi`/`nsList`，先引导再拼路径。公开页没有会话，引不出 scope。
 		if (isAuthedPage) await ensureScope();
-		const res = await fetch(path, Object.assign({ credentials: "include" }, o));
+		return apiFetch(path, o, asked, (res) => settleResponse(res, raw, read));
+	}
+
+	async function settleResponse(res, raw, read) {
 		// 401 = 未登录/会话过期：**首个** 401 负责跳登录页（见 loginRedirecting），
 		// 不是“后端未连接”：如实跳转，不伪造数据。raw 模式由调用方判（登录页要读 401 的正文）。
 		if (res.status === 401) {
@@ -2937,7 +2991,11 @@
 				throw unauthorized;
 			}
 		}
-		if (raw) return { res, status: res.status };
+		if (raw) {
+			const out = { res, status: res.status };
+			if (read) out.body = await read(res);
+			return out;
+		}
 		if (!res.ok) throw await errorFrom(res);
 		// 204 No Content / 205 Reset Content 没有响应体（v4 的 DELETE 一律 204，见
 		// internal/server/resource_*.go 的 `WriteHeader(http.StatusNoContent)`）。
@@ -2960,14 +3018,22 @@
 	}
 
 	/** errorFrom 把 raw 模式拿到的 Response 折成 api() 同形状的错误（status / reason / message / details / requestId）。 */
-	async function errorFrom(res) {
-		let body = null;
-		try {
-			body = await res.json();
-		} catch (e) {
-			/* 非 JSON（网关错误页、二进制体）：不伪造 reason，只留状态码 */
+	async function errorFrom(res, body) {
+		let parsed = body;
+		if (parsed === undefined) {
+			try {
+				parsed = await res.json();
+			} catch (e) {
+				/* 非 JSON（网关错误页、二进制体）：不伪造 reason，只留状态码 */
+			}
+		} else if (typeof parsed === "string") {
+			try {
+				parsed = JSON.parse(parsed);
+			} catch (e) {
+				parsed = null;
+			}
 		}
-		return apiError(res && res.status, body, responseRequestID(res));
+		return apiError(res && res.status, parsed, responseRequestID(res));
 	}
 
 	/* ---------- 当前用户 / 登出 ---------- */
@@ -2985,10 +3051,7 @@
 
 	async function logout() {
 		try {
-			await fetch("/v1/auth/logout", {
-				method: "POST",
-				credentials: "include",
-			});
+			await apiFetch("/v1/auth/logout", { method: "POST" }, API_TIMEOUT_MS);
 		} catch {
 			/* 忽略网络错误，仍跳登录页 */
 		}
@@ -3972,13 +4035,14 @@
 		},
 	];
 
-	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有原文像网络失败才叫「连不上」，其余归「请求失败」。 */
+	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有超时/原文像网络失败才叫「连不上」，其余归「请求失败」。 */
 	function errorKind(status, message, reason) {
 		const s = Number(status) || 0;
 		for (const kind of ERROR_KINDS) if (kind.match(s, reason)) return kind;
 		if (
 			!s &&
-			/Failed to fetch|NetworkError|load failed|network error/i.test(message)
+			(reason === "Timeout" ||
+				/Failed to fetch|NetworkError|load failed|network error/i.test(message))
 		)
 			return ERROR_KINDS.find((k) => k.id === "offline");
 		return {
@@ -4928,6 +4992,8 @@
 					: "";
 		const status =
 			(err && typeof err === "object" && Number(err.status)) || 0;
+		const reason =
+			(err && typeof err === "object" && typeof err.reason === "string" && err.reason) || "";
 		const requestId =
 			(err && typeof err === "object" && err.requestId) || "";
 		/* 404 不是「载入失败」：没有可重试的东西，也没有值得报障的机器事实（#576）。
@@ -4944,7 +5010,7 @@
 				incomplete: o.incomplete,
 			});
 		}
-		const kind = errorKind(status, msg);
+		const kind = errorKind(status, msg, reason);
 
 		const box = document.createElement("div");
 		box.className = "flex flex-col items-center gap-3 px-6 py-10 text-center";

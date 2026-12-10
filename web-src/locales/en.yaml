@@ -47,6 +47,8 @@ common:
     reload: Reload
     copy: Copy details
     request_id: 'Request ID: {id}'
+    msg:
+      timeout: No response after {seconds} seconds
   uninstall_in_flight:
     title: Tasks are still running
     body: Uninstalling removes the capabilities and sources this install created, and some of those capabilities still have running tasks.
