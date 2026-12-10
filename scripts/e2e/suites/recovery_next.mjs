@@ -679,6 +679,11 @@ async function main() {
 			null,
 			{ timeout: 10000 },
 		);
+		await page.waitForFunction(
+			() => !!document.getElementById("passkey-add-empty"),
+			null,
+			{ timeout: 10000 },
+		);
 		const state = await page.evaluate(() => ({
 			hint:
 				document.getElementById("recovery-stepup-hint")?.textContent || "",
