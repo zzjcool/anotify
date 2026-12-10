@@ -44,6 +44,31 @@ const FLOGRAPH_SRC = readFileSync(path.join(ROOT, "web/flograph.js"), "utf8");
 function fakeNode(tag = "div") {
 	const attrs = new Map();
 	const children = [];
+	const dataAttr = (key) =>
+		"data-" +
+		String(key).replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+	const dataset = new Proxy({}, {
+		get: (_t, key) => (typeof key === "string" ? attrs.get(dataAttr(key)) : undefined),
+		set: (_t, key, value) => {
+			attrs.set(dataAttr(key), String(value));
+			return true;
+		},
+		has: (_t, key) => typeof key === "string" && attrs.has(dataAttr(key)),
+		deleteProperty: (_t, key) => {
+			attrs.delete(dataAttr(key));
+			return true;
+		},
+		ownKeys: () =>
+			[...attrs.keys()]
+				.filter((k) => k.startsWith("data-"))
+				.map((k) => k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())),
+		getOwnPropertyDescriptor: (_t, key) => {
+			const value = attrs.get(dataAttr(key));
+			return value === undefined
+				? undefined
+				: { value, enumerable: true, configurable: true, writable: true };
+		},
+	});
 	const node = {
 		nodeType: 1,
 		tagName: String(tag).toUpperCase(),
@@ -64,7 +89,7 @@ function fakeNode(tag = "div") {
 			attrs.set("class", String(value));
 		},
 		textContent: "",
-		dataset: {},
+		dataset,
 		style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => "" },
 		classList: {
 			add(...cs) {
@@ -6810,6 +6835,144 @@ test('#626 r1: A.actionMenu 夹进视口、补偿 transform 包含块，并由 r
 	assert.equal(trigger.getAttribute('aria-expanded'), 'false', '触发器整个滚出视口就收掉菜单，不留一条贴边压住正文的浮层');
 });
 
+function fakeTab(name) {
+	const node = fakeNode("button");
+	node.className = "tab";
+	node.setAttribute("role", "tab");
+	node.setAttribute("data-tab", name);
+	node.closest = (sel) => (sel === '[role="tab"]' ? node : null);
+	node.focusCount = 0;
+	node.focus = () => {
+		node.focusCount += 1;
+	};
+	return node;
+}
+
+function fakeTabList(tabs) {
+	const root = fakeNode("div");
+	const listeners = new Map();
+	root.addEventListener = (type, callback) => {
+		if (!listeners.has(type)) listeners.set(type, []);
+		listeners.get(type).push(callback);
+	};
+	root.querySelectorAll = (sel) => (String(sel) === '[role="tab"]' ? tabs.slice() : []);
+	const fire = (type, event) => {
+		const ev = { preventDefault() {}, ...event };
+		for (const callback of listeners.get(type) || []) callback(ev);
+	};
+	root.click = (target) => fire("click", { target });
+	root.key = (target, key) => {
+		let prevented = 0;
+		fire("keydown", {
+			target,
+			key,
+			preventDefault() {
+				prevented += 1;
+			},
+		});
+		return prevented;
+	};
+	return root;
+}
+
+test("#1116 A.tabs：用户动作写 #tab=、无 `=` 的锚点不抢位、按 hash 恢复、hashKey:false 不碰地址", () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: "/login.html" });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const writes = [];
+	sandbox.history = {
+		replaceState: (_state, _title, url) => {
+			writes.push(String(url));
+		},
+	};
+	const login = fakeTab("login");
+	const signup = fakeTab("signup");
+	login.className = "tab active";
+	const root = fakeTabList([login, signup]);
+	const seen = [];
+	const api = A.tabs({ root, onSelect: (name, node, opts) => seen.push([name, opts.user]) });
+	assert.equal(api.current(), "login", "没有 hash 时沿用页面标好的 active");
+	assert.deepEqual(plain(api.names), ["login", "signup"]);
+	assert.equal(login.getAttribute("tabindex"), "0");
+	assert.equal(signup.getAttribute("tabindex"), "-1", "roving tabindex：只有一个 tab 进 Tab 序");
+	assert.deepEqual(seen, [["login", false]], "初始化是 programmatic select，不算用户动作");
+
+	root.click(signup);
+	assert.equal(api.current(), "signup");
+	assert.equal(signup.getAttribute("aria-selected"), "true");
+	assert.equal(login.getAttribute("aria-selected"), "false");
+	assert.deepEqual(seen.at(-1), ["signup", true]);
+	assert.deepEqual(writes, ["/login.html#tab=signup"], "用户动作把选中页签写进 #tab=");
+
+	location.hash = "#quickstart";
+	root.click(login);
+	assert.equal(api.current(), "login");
+	assert.deepEqual(writes, ["/login.html#tab=signup"], "页内已有 `#quickstart` 锚点（没有 =）时不抢位");
+	location.hash = "";
+
+	location.hash = "#tab=signup";
+	const restored = [fakeTab("login"), fakeTab("signup")];
+	restored[0].className = "tab active";
+	const fromHash = A.tabs({ root: fakeTabList(restored) });
+	assert.equal(fromHash.fromHash(), true, "初始化按 hash 恢复");
+	assert.equal(fromHash.current(), "signup");
+	assert.equal(restored[1].getAttribute("aria-selected"), "true");
+	assert.equal(restored[1].getAttribute("tabindex"), "0");
+
+	location.hash = "#tab=missing";
+	const unknown = [fakeTab("login"), fakeTab("signup")];
+	unknown[1].className = "tab active";
+	assert.equal(A.tabs({ root: fakeTabList(unknown) }).current(), "signup", "hash 里的名字不认识就退回页面标好的 active");
+	location.hash = "";
+
+	const before = writes.length;
+	const qr = fakeTab("qr");
+	const url = fakeTab("url");
+	qr.className = "tab active";
+	const quietRoot = fakeTabList([qr, url]);
+	const quiet = A.tabs({ root: quietRoot, hashKey: false });
+	location.hash = "#tab=url";
+	assert.equal(quiet.current(), "qr", "hashKey:false 不读 #tab=（弹层内的 tab 不参与地址）");
+	quietRoot.click(url);
+	assert.equal(quiet.current(), "url", "hashKey:false 照样能点着切选");
+	assert.equal(writes.length, before, "hashKey:false 不写地址");
+	location.hash = "";
+
+	assert.equal(A.tabs({ root: fakeTabList([]) }), null, "没有 tab 就不给一个空壳（调用方靠它兜底）");
+});
+
+test("#1116 A.tabs：方向键/Home/End 跳过 disabled、子元素上也能认出所在 tab、焦点跟着走", () => {
+	const { A, sandbox } = loadAnotify({ pathname: "/admin.html" });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.history = { replaceState() {} };
+	const users = fakeTab("users");
+	const messages = fakeTab("messages");
+	const sessions = fakeTab("sessions");
+	users.className = "tab active";
+	messages.disabled = true;
+	const root = fakeTabList([users, messages, sessions]);
+	const api = A.tabs({ root });
+
+	assert.equal(root.key(users, "ArrowRight"), 1, "方向键要被吃掉（否则页面跟着滚动）");
+	assert.equal(api.current(), "sessions", "被禁用的 tab 跳过");
+	assert.equal(sessions.getAttribute("tabindex"), "0");
+	assert.equal(users.getAttribute("tabindex"), "-1");
+	assert.equal(sessions.focusCount, 1, "焦点跟着 roving tabindex 走");
+	assert.equal(root.key(users, "End"), 1);
+	assert.equal(api.current(), "sessions");
+	assert.equal(root.key(sessions, "Home"), 1);
+	assert.equal(api.current(), "users", "Home 到首个可用 tab");
+	assert.equal(root.key(sessions, "ArrowRight"), 1);
+	assert.equal(api.current(), "users", "末项再往右循环回首项（disabled 仍跳过）");
+
+	const label = fakeNode("span");
+	label.closest = (sel) => (sel === '[role="tab"]' ? users : null);
+	assert.equal(root.key(label, "ArrowRight"), 1, "事件目标落在 tab 里的子元素上也能认出所在 tab");
+	assert.equal(api.current(), "sessions");
+	assert.equal(root.key(users, "x"), 0, "无关按键不拦");
+});
+
 test('#626 r1: listState/listBackHref 把 ?deleted= / ?reinstall= 当作一次性参数', () => {
 	const { A, sandbox, location } = loadAnotify({ pathname: '/nodes.html', search: '?deleted=anode-9&q=build' });
 	sandbox.URL = URL;
@@ -7675,6 +7838,47 @@ test('R1b persisted default before partials: URLprod read/render/install/save/de
   assert.equal(page.sandbox.location.reloaded, true);
   assert.equal(page.A.readScope().namespace, 'default');
 });
+test("#1107 命名空间页 ?node=：深链节点优先于首台，失效的 node 从地址栏摘掉、加载失败的节点不写", async () => {
+	const rowOf = (run, name) => b2Find(run.get('namespace-nodes'), n => n && n.dataset && n.dataset.node === name)[0];
+	const writes = [];
+	const run = await b2Page('namespace', '?name=default&node=anode-2', ({ sandbox }) => {
+		sandbox.URL = URL;
+		sandbox.URLSearchParams = URLSearchParams;
+		sandbox.location.href = 'https://app.example/namespace.html?name=default&node=anode-2';
+		sandbox.history = { replaceState: (_state, _title, url) => { writes.push(String(url)); } };
+	});
+	assert.equal(run.get('namespace-node').value, 'anode-2', '深链指定的节点优先于第一台节点');
+	assert.equal(rowOf(run, 'anode-2').getAttribute('aria-selected'), 'true');
+	assert.equal(rowOf(run, 'anode-2').tabIndex, 0, 'roving tabindex 跟着选中节点');
+	assert.equal(rowOf(run, 'anode-1').getAttribute('aria-selected'), 'false');
+	assert.equal(rowOf(run, 'anode-1').tabIndex, -1);
+	assert.deepEqual(writes, [], '深链已经等于页面状态：不重写地址栏');
+
+	const stale = [];
+	const gone = await b2Page('namespace', '?name=default&node=gone-9', ({ sandbox }) => {
+		sandbox.URL = URL;
+		sandbox.URLSearchParams = URLSearchParams;
+		sandbox.location.href = 'https://app.example/namespace.html?name=default&node=gone-9';
+		sandbox.history = { replaceState: (_state, _title, url) => { stale.push(String(url)); } };
+	});
+	assert.equal(gone.get('namespace-node').value, 'anode-1', '失效的 node 退回第一台节点');
+	assert.deepEqual(stale, ['/namespace.html?name=default'], '失效的 ?node= 从地址栏摘掉');
+
+	const failed = [];
+	const flaky = await b2Page('namespace', '?name=default&node=anode-2', ({ sandbox }) => {
+		sandbox.URL = URL;
+		sandbox.URLSearchParams = URLSearchParams;
+		sandbox.location.href = 'https://app.example/namespace.html?name=default&node=anode-2';
+		sandbox.history = { replaceState: (_state, _title, url) => { failed.push(String(url)); } };
+		const original = sandbox.fetch;
+		sandbox.fetch = (url, opts = {}) => original(String(url).includes('/v1/nodes/anode-1?') ? '/v1/nodes/gone-9' : url, opts);
+	});
+	await rowOf(flaky, 'anode-1').onclick();
+	await flaky.settle();
+	assert.equal(flaky.get('namespace-node').value, 'anode-1');
+	assert.deepEqual(failed, [], '节点详情没加载成功就不把 ?node= 写成它');
+});
+
 test('#932 命名空间页切节点：表格草稿先确认，取消后草稿与选中节点都留在原处', async () => {
   const run = await b2Page('namespace', '?name=default');
   const table = () => run.get('namespace-effective-vars');
