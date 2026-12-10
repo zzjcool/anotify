@@ -149,7 +149,7 @@ spec:
         set +e
         log_cap=$((4*1024*1024))
         full_log="${TMPDIR:-/tmp}/anotify-release-fix-full-$$.$version.log"
-        ( $agent $agent_args "$prompt" 2>&1 ) | tee "$full_log" > /dev/null
+        $agent $agent_args "$prompt" > "$full_log" 2>&1
         agent_code=$?
         set -e
         head -c "$log_cap" "$full_log" > "$log_file"
