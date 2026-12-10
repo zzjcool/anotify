@@ -227,6 +227,10 @@ spec:
         4. 提交并推送，开一个 PR（base $BASE_BRANCH），PR 正文写清：改了什么、为什么、怎么验证，
            并在正文里写一行 Fixes #$issue——没有这个关键字 issue 不会自动关闭，triage 也认不出覆盖
            （**不要写反引号**：run.sh 是双引号 heredoc，反引号会被 shell 当命令替换执行）。
+           **如果 #$issue 是合并 issue**（正文有「## 为什么合并」小节、或验收写成「**来自 #NNNN**」）：
+           每个被合并的原始 issue 都要各写一行 Fixes #NNNN。GitHub 的 Fixes 不跨 issue 传递——
+           只写合并 issue 的号，原始 issue 合并后仍然开着。实测 #1141 的 PR 只写了 Fixes #1141，
+           #1108 #1110 #1112 三个原始 issue 得由人手工补关。
         5. 不许手工合并、不许 force push 到共享分支、不许改无关文件。
         6. **推完 PR 就收工**：不要在你这跳等 CI、不要轮询 gh pr checks、不要 sleep 等结果。
            实测有跳把 40 分钟预算耗在 sleep 150 + gh pr checks 上，最后撞超时被杀，
