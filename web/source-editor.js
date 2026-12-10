@@ -1212,7 +1212,7 @@ function watchPing(name,watermark){
       else A.toast(A.errorLine(err),"error");
       if(err.field==="targets")A.toast(err.message,"error");
       if(A.isConflict(err)||err.reason==="resource_version_required"){
-        $("form-result").append(el("p","field-hint",t("draft_preserved")));
+        if(!A.isConflict(err))$("form-result").append(el("p","field-hint",t("draft_preserved")));
         $("reload-draft").classList.remove("hidden");
       }
     }finally{

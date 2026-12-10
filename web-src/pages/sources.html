@@ -260,7 +260,9 @@ const request = (name, body, suffix="", method="POST") => A.api(path(name)+suffi
   method,body:JSON.stringify(body)
 });
 function error(box, err){
-  box.replaceChildren(el("p","source-error",[err.reason,err.message].filter(Boolean).join(": ")));
+  const facts=A.errorFacts(err), p=el("p","source-error",A.errorLine(err));
+  if(facts.copy)p.title=facts.copy;
+  box.replaceChildren(p);
 }
 /* SRC-2：状态一律用 .badge 表达（ok / true / disabled 不再当裸 mono 文本） */
 function badge(text,cls){

@@ -5030,6 +5030,8 @@
 		const reason = err && typeof err === "object" ? String(err.reason || "") : "";
 		if (facts.status === 409 && reason === "resource_version_conflict")
 			return t("nodes.v4.stale", "内容已被别处修改，草稿完整保留。请先刷新再重试，不会自动覆盖。");
+		if (!facts.status && !reason && facts.kind === "failed" && facts.message)
+			return facts.message;
 		return facts.hint ? facts.title + " · " + facts.hint : facts.title;
 	}
 

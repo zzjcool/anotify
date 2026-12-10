@@ -1094,7 +1094,20 @@ test("#1123 errorLine：内联状态行只给人话，reason/message/状态码�
 	assert.match(server, /服务端出错/, "5xx 走 errorKind 的 server 分级");
 	assert.doesNotMatch(server, /pq: duplicate key value|internal|500/, "库层原文只进复制详情 / data-reason");
 	assert.match(A.errorLine({ status: 0, reason: "Timeout", message: "等待 30 秒没有响应" }), /连不上服务端/, "超时仍是 offline 处境");
+	assert.match(A.errorLine({ status: 0, message: "Failed to fetch" }), /连不上服务端/, "传输层失败仍落 offline，用户看到的是网络处方");
 	assert.match(A.errorLine(null), /请求失败/, "空错误也给一句人话，不抛错");
+});
+
+test("#1123 errorLine 对客户端自己抛的错误（没有 status 形状）直接说它的 message：前置条件没满足不是「稍后再试」", () => {
+	const { A } = loadAnotify();
+	const blocked = A.errorLine(new Error("源配置没读到，现在保存会覆盖已有配置，已阻止"));
+	assert.equal(blocked, "源配置没读到，现在保存会覆盖已有配置，已阻止", "源编辑器闸门抛的 Sentence 原样上屏（e2e POLL-EDIT-12 靠「已阻止」定位）");
+	assert.doesNotMatch(blocked, /请求失败|稍后再试/, "「前置条件没满足」不能被降级成「稍后再试」——重试永远没用");
+	const yaml = A.errorLine(new Error("草稿 YAML 解析不了：第 3 行第 5 列"));
+	assert.equal(yaml, "草稿 YAML 解析不了：第 3 行第 5 列", "草稿 YAML 解析失败说的是自己的输入问题");
+	const ttl = A.errorLine(new Error("请输入不小于 0 的整数秒"));
+	assert.equal(ttl, "请输入不小于 0 的整数秒", "后台 TTL 校验失败指出是哪个输入不对");
+	assert.equal(A.errorLine("单独的字符串错误"), "单独的字符串错误", "裸字符串形态的客户端错误同样原样给");
 });
 
 test("#1123 配置页、后台页与源编辑器不再把机器原文直接上屏", () => {
@@ -1109,10 +1122,20 @@ test("#1123 配置页、后台页与源编辑器不再把机器原文直接上�
 	}
 	assert.match(scriptOf("node.html"), /varsSetState\(reasonText\(e\), true\)/, "node.html 的 vars 保存走页内 reasonText");
 	assert.match(scriptOf("node.html"), /'yaml_invalid'\) : reasonText\(e\)/, "node.html 的 YAML 保存走页内 reasonText");
+	assert.match(scriptOf("node.html"), /A\.toast\(reasonText\(e\), 'error'\)/, "node.html 的 YAML 读取失败走 reasonText（不拼机器原文）");
+	assert.match(
+		scriptOf("node.html"),
+		/replaceChildren\(make\('p', 'c2-note is-error', reasonText\(e\)\)\)/,
+		"node.html 的配置摘要读取失败走 reasonText",
+	);
 	const ns = scriptOf("namespace.html");
 	assert.match(ns, /msg\('namespace-state', n\('saved'\) \+ ' · ' \+ A\.errorLine\(refreshed\.error\), true\)/, "命名空间页刷新失败接共享 errorLine");
 	assert.match(scriptOf("nodes.html"), /message\('reg-error', A\.errorLine\(e\), true\)/, "节点页登记失败接共享 errorLine");
 	assert.match(scriptOf("admin.html"), /msg\('system-state', A\.errorLine\(e\), true\)/, "后台系统配置页接共享 errorLine");
+	const sources = scriptOf("sources.html");
+	assert.match(sources, /A\.errorLine\(err\)/, "源列表页的行内动作错误也接共享 errorLine");
+	assert.doesNotMatch(sources, /\[err\.reason,err\.message\]/, "源列表页不再把 reason: message 拼进 #action-error");
+	assert.match(sources, /if\(facts\.copy\)p\.title=facts\.copy/, "#action-error 的机器事实只进 title（排障出口）");
 	const editor = readFileSync(path.join(ROOT, "web/source-editor.js"), "utf8");
 	assert.doesNotMatch(
 		editor,
@@ -1120,6 +1143,12 @@ test("#1123 配置页、后台页与源编辑器不再把机器原文直接上�
 		"保存/试运行失败不再直拼 reason/message（读不到配置那句按 e2e POLL-EDIT-11 仍要带传输层原因，走 pollLoadFailed）",
 	);
 	assert.match(editor, /A\.errorLine\(err\)/, "源编辑器的错误提示走共享 errorLine");
+	assert.match(editor, /if\(facts\.copy\)p\.title=facts\.copy/, "#form-result 的机器事实只进 title（排障出口，上了屏就是协议串）");
+	assert.match(
+		editor,
+		/if\(!A\.isConflict\(err\)\)\$\("form-result"\)\.append\(el\("p","field-hint",t\("draft_preserved"\)\)\)/,
+		"CAS 撞车不再叠一句同义的 draft_preserved（errorLine 已写了草稿完整保留），该 hint 只留给 resource_version_required",
+	);
 	assert.equal(
 		(editor.match(/A\.toast\(A\.errorLine\(err\),"error"\)/g) || []).length,
 		2,
@@ -1127,6 +1156,30 @@ test("#1123 配置页、后台页与源编辑器不再把机器原文直接上�
 	);
 	assert.doesNotMatch(editor, /"secretSet: "\s*\+/, "凭据是否已设只用人话（字段名 + 布尔值是调试值，不算状态行）");
 	assert.match(editor, /source_detail\.secret_set_yes/, "与源详情页共用同一句 secret_set 文案");
+});
+
+test("#1123 e2e 对 CAS 上屏文本的断言绑在产品输出上：人话进 innerText，机器事实读 .source-error 的 title", () => {
+	const { A } = loadAnotify();
+	const err = { status: 409, reason: "resource_version_conflict", message: "resource version conflict: want 7 got 3" };
+	const line = A.errorLine(err);
+	const facts = A.errorFacts(err);
+	assert.ok(facts.copy.includes("reason: resource_version_conflict"), "机器事实必须留在复制详情里，e2e 的 title 断言才有东西可读");
+	assert.doesNotMatch(line, /resource_version_conflict/, "人话里没有协议串 —— 上屏文本才敢被人读");
+	const fixture = readFileSync(path.join(ROOT, "scripts/e2e/fixtures/f3/f3-source.mjs"), "utf8");
+	for (const box of ["#form-result", "#action-error"]) {
+		assert.ok(
+			fixture.includes(`document.querySelector('${box} .source-error')?.title || '').includes('resource_version_conflict')`),
+			box + " 的 CAS 断言读 .source-error 的 title（改了上屏文案不该再让 e2e 等协议串）",
+		);
+		assert.ok(fixture.includes(`await page.locator('${box}').innerText()`), box + " 另有一条人话断言");
+	}
+	const human = line.split("，")[0];
+	assert.ok(fixture.includes(human), "e2e 断言的人话取自 errorLine 的真实输出，改文案就会红：" + human);
+	assert.doesNotMatch(
+		fixture,
+		/#(?:form-result|action-error)'\)\.textContent\.includes\('resource_version_conflict'\)/,
+		"协议串不再出现在上屏文本的断言里",
+	);
 });
 
 test("login classifyFailure 认 reason=Timeout：超时落 offline，不冒充「服务端错误（HTTP 5xx）」", () => {

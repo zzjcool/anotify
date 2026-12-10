@@ -74,7 +74,8 @@ export async function source(d){
   await page.locator('#f-display').fill('CAS draft retained');
   const fresh = await req('/v1/namespaces/default/sources/ui-webhook', { method: 'PATCH', body: JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Source', metadata: { resourceVersion: saved.metadata.resourceVersion }, spec: { enabled: true } }) });
   await page.locator('#modal-save').click();
-  await page.waitForFunction(() => document.querySelector('#form-result').textContent.includes('resource_version_conflict'));
+  await page.waitForFunction(() => (document.querySelector('#form-result .source-error')?.title || '').includes('resource_version_conflict'));
+  assert.match(await page.locator('#form-result').innerText(), /内容已被别处修改/, 'CAS 撞车必须给人话（协议串只进 .source-error 的 title）');
   assert.equal(await page.locator('#f-display').inputValue(), 'CAS draft retained');
   assert.equal(await page.locator('#src-modal').isVisible(), true);
   check('Edit 409 preserves draft and empty write-only credentials; immutable name/kind');
@@ -100,7 +101,8 @@ export async function source(d){
   let confirmations = 0;
   await acceptDialog(page, () => pickMenu('ui-webhook', 'Delete source'));
   confirmations++;
-  await page.waitForFunction(() => document.querySelector('#action-error').textContent.includes('resource_version_conflict'));
+  await page.waitForFunction(() => (document.querySelector('#action-error .source-error')?.title || '').includes('resource_version_conflict'));
+  assert.match(await page.locator('#action-error').innerText(), /内容已被别处修改/, 'CAS 冲突的人话上屏，协议串只进 .source-error 的 title');
   assert.equal((await req('/v1/namespaces/default/sources/ui-webhook')).metadata.name, 'ui-webhook');
   /* 「重新载入最新」不按英文标签找（文案已本地化过一轮）：走语言中立的动作钩子。
      sources.html 的冲突态只挂一个按钮（reload），所以这里断言恰好一个再点。 */
