@@ -9990,6 +9990,35 @@ test('R2 A1 capability editor: 只改 displayName 不走新版本、也不丢 co
 		'新版本必须带着 locks（否则保存一次就撤销了互斥）');
 });
 
+test('R2 A1b capability editor: 三步步进与总可保存并存（下一步/上一步、末步收掉下一步）', async () => {
+	const run = await b2Page('capability', '?namespace=default&name=fixer');
+	const edit = b2Find(run.get('cap-actions'), (n) => n.getAttribute && n.getAttribute('data-act') === 'edit')[0];
+	assert.ok(edit, '详情页必须有编辑按钮');
+	await edit.fire('click');
+	await run.settle();
+	const step = () => plain(vm.runInContext('STEP', run.ctx));
+	assert.equal(step(), 1, '打开编辑器落在第 1 步（与新建向导一致）');
+	assert.equal(run.get('cap-step-back').classList.contains('hidden'), true, '第 1 步不显示「上一步」');
+	assert.equal(run.get('cap-submit').className, 'btn btn-ghost', '非末步的「保存」是次要按钮');
+	await run.get('cap-step-next').fire('click');
+	await run.settle();
+	assert.equal(step(), 2, '点「下一步」进第 2 步');
+	assert.equal(run.get('cap-step-back').classList.contains('hidden'), false, '第 2 步显示「上一步」');
+	run.get('cap-params').value = '{';
+	await run.get('cap-step-next').fire('click');
+	await run.settle();
+	assert.equal(step(), 2, '本步的字段错误拦住前进（params 不是合法 JSON）');
+	assert.ok(run.get('cap-form-msg').textContent, '拦住时底栏必须说明原因');
+	run.get('cap-params').value = '{}';
+	await run.get('cap-step-next').fire('click');
+	await run.settle();
+	assert.equal(step(), 3, '修好后进第 3 步');
+	assert.equal(run.get('cap-step-next').classList.contains('hidden'), true, '末步收掉「下一步」');
+	await run.get('cap-step-back').fire('click');
+	await run.settle();
+	assert.equal(step(), 2, '「上一步」回到第 2 步');
+});
+
 // fake EventSource：followSupported 在页面求值期算出，必须在 inline script 之前装（#810 review）。
 function stubEventSource(run) {
 	const sources = [];
