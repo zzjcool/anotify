@@ -399,22 +399,22 @@ graph:
   silk_meta_done_none: replay ended
   silk_clock: 'replay {t}'
 
-message:
+task:
   title: Task detail
   loading: Loading…
   body_label: Body
   open_link: Open Agent session
   fields_title: All fields
   error:
-    missing_id: Missing message ID (URL should have ?id=ntf_…)
-    not_found: Message not found or has been cleaned up
+    missing_id: Missing task id (URL should have ?id=tsk_…)
+    not_found: Task not found or has been cleaned up
     missing_title: "Missing task id"
     not_found_title: "Task not found"
   task_title: Task Detail
   chain_title: Trace
   back_events: 'Back to events'
   back_orphans: 'Back to stuck tasks'
-  missing_id_hint: Deep links must carry a task id, for example message.html?id=tsk_xxx.
+  missing_id_hint: Deep links must carry a task id, for example task.html?id=tsk_xxx.
   not_found_hint: This task does not exist — it may have been cleaned up, or it belongs to another namespace.
   node:
     central: Executed by hub
@@ -1152,22 +1152,21 @@ admin:
     users: Total users
     users_sub: '{n} admins'
     active: '{n} active (7d)'
-    messages: Total messages
+    messages: Total events
     today: Today {n}
     task_success_rate: Task success rate
   tab:
     users: Users
-    messages: Messages
+    messages: Events
     sessions: Sessions
   caption:
     users: Users
-    messages: Messages
+    messages: Events
     sessions: Active sessions
   users:
     user: User
     role: Role
     status: Status
-    messages: Msgs
     keys: Keys
     created: Created
     actions: Actions
@@ -1191,8 +1190,6 @@ admin:
     last_seen: Last seen
     expires: Expires
     empty: No active sessions
-  top:
-    messages: messages
   confirm:
     promote_title: Make admin
     promote_body: Promote {name} to admin?
@@ -1206,7 +1203,7 @@ admin:
   error:
     load_stats: Failed to load stats
     load_users: Failed to load users
-    load_messages: Failed to load messages
+    load_messages: Failed to load events
     load_sessions: Failed to load sessions
     network: Network error
   scopeChip: 'Deployment'

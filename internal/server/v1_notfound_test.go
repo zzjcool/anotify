@@ -71,7 +71,7 @@ func TestUnregisteredV1RouteIsJSONStatus(t *testing.T) {
 	// /v1/admin 是裸挂载，405 走本域 `{"error"}` 形状；「路径存在、方法未注册 → 405」同样成立（#600）。
 	cookie, _ := prodClockSession(t, app)
 	t.Run("admin 只读端点的方法守卫", func(t *testing.T) {
-		for _, path := range []string{"/v1/admin", "/v1/admin/stats", "/v1/admin/users", "/v1/admin/messages", "/v1/admin/sessions"} {
+		for _, path := range []string{"/v1/admin", "/v1/admin/stats", "/v1/admin/users", "/v1/admin/events", "/v1/admin/sessions"} {
 			rr := appDo(t, app, http.MethodPost, path, cookie)
 			if rr.Code != http.StatusMethodNotAllowed {
 				t.Fatalf("POST %s = %d want 405（body=%s）", path, rr.Code, rr.Body.String())

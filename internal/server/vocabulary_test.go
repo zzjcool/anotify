@@ -224,11 +224,11 @@ var vocabPins = []vocabPin{
 	{"common.nav.events", map[string]string{
 		"zh-CN": "事件流", "en": "Event Stream", "ja": "イベントストリーム", "es": "Flujo de eventos",
 	}},
-	{"message.back_events", map[string]string{
+	{"task.back_events", map[string]string{
 		"zh-CN": "返回事件流", "en": "Back to events", "ja": "イベント一覧に戻る", "es": "Volver a eventos",
 	}},
 	// —— Task / 任务 ——
-	{"message.chain.count", map[string]string{
+	{"task.chain.count", map[string]string{
 		"zh-CN": "共 {n} 个任务", "en": "{n} tasks", "ja": "{n} 個のタスク", "es": "{n} tareas",
 	}},
 	{"nodepage.recent", map[string]string{

@@ -226,7 +226,7 @@ check-e2e-lock: ## 机器级 e2e 锁自测（#529）：无争用 / 争用等待 
 	@# 它用私有 TMPDIR，不碰本机真实 e2e 锁：`make ci` 与正在跑的 e2e 可以同时存在。
 	bash scripts/e2e/lock_selftest.sh
 
-test-frontend: ## 前端单测（node:test）：消息流字段映射（#456）+ YAML 文档层（#473）+ vars 表格行逻辑（#476）
+test-frontend: ## 前端单测（node:test）：事件流字段映射（#456）+ YAML 文档层（#473）+ vars 表格行逻辑（#476）
 	@# 为什么必须接进 ci：这页的事故是「页面读的字段名服务端从不发」，静态检查
 	@# （check-classes / check-i18n-keys）和 e2e（只看端点 200 + 数组）当时都通过了，
 	@# 只有真的把一条事件送进渲染路径才会失败。

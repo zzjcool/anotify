@@ -155,7 +155,7 @@ func TestStatsExcludeTestOrigin(t *testing.T) {
 		}
 	}
 
-	stats, err := db.messageStats(ctx, nsID, since, now)
+	stats, err := db.eventStats(ctx, nsID, since, now)
 	if err != nil {
 		t.Fatalf("stats: %v", err)
 	}
@@ -178,9 +178,9 @@ func TestStatsExcludeTestOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("system stats: %v", err)
 	}
-	if sys.MessageCount != 3 || sys.TodayMessages != 3 {
+	if sys.EventCount != 3 || sys.TodayEvents != 3 {
 		t.Fatalf("全站统计必须排除试跑：messageCount=%d today=%d, want 3/3",
-			sys.MessageCount, sys.TodayMessages)
+			sys.EventCount, sys.TodayEvents)
 	}
 }
 

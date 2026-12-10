@@ -154,7 +154,7 @@ export const SUITE_SURFACES = {
 	// pages: ALL 的来源：矩阵/批次遍历 PAGES（f3-i18n-cases / f3-ui-helper）。
 	frontend: {
 		why: "注册 case 逐个起真 server + 真 Chrome（real authority）；web/yamldoc.js 经预览 mock 参与每个页面的文档渲染（它一坏就是页面级 pageerror）",
-		pages: ["admin", "capabilities", "capability", "sources", "source-detail", "events", "trace", "message", "index", "playbooks", "playbook", "release", "nodes", "node", "namespace", "namespaces", "orphans", "security", "docs", "cli-auth", "login"],
+		pages: ["admin", "capabilities", "capability", "sources", "source-detail", "events", "trace", "task", "index", "playbooks", "playbook", "release", "nodes", "node", "namespace", "namespaces", "orphans", "security", "docs", "cli-auth", "login"],
 		paths: ["internal/sitegen/**", "cmd/sitegen/**", "web-src/layouts/**", "web-src/locales/**", "web/yamldoc.js", "web/source-editor.js"],
 	},
 	vars_ui: {
@@ -181,9 +181,9 @@ export const SUITE_SURFACES = {
 	ux_regression_19_23: {
 		why: "#19–#23 控制台 UX 回归（member 无权限/通知拒绝/身份/空 passkey/零设备）",
 		// 除 #19–#23 自己的页面外，这里还保守地收进了 f3-ui-cases 模块图里出现的页面
-		// （capability/message/node/nodes/trace）：ux 用例与矩阵用例共用同一个 fixture 模块，
+		// （capability/task/node/nodes/trace）：ux 用例与矩阵用例共用同一个 fixture 模块，
 		// 少登记一次就是一次漏跑，多登记一次只是多跑。
-		pages: ["index", "admin", "security", "login", "capability", "message", "node", "nodes", "trace"],
+		pages: ["index", "admin", "security", "login", "capability", "task", "node", "nodes", "trace"],
 	},
 	cli_auth: {
 		why: "CLI 设备授权全链路（cli-auth 页 + login 页 + 首页横幅那条接入命令）",
@@ -199,8 +199,8 @@ export const SUITE_SURFACES = {
 		pages: ["admin", "login", "index"],
 	},
 	deeplink: {
-		why: "通知深链 → message 页任务详情；#605 起还覆盖 task 重跑 → 能力页试跑入口",
-		pages: ["message", "index", "trace", "login", "capability"],
+		why: "通知深链 → task 页任务详情；#605 起还覆盖重跑 → 能力页试跑入口；旧页名 message.html 的 301 也在本套件",
+		pages: ["task", "index", "trace", "login", "capability"],
 	},
 	auth_flow: {
 		why: "Passkey 认证全流程（CDP 虚拟认证器）",

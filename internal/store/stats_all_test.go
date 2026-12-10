@@ -1,10 +1,10 @@
 package store
 
-// 「全部命名空间」聚合读（MessageStatsAll）的验收 + 性能证据。
+// 「全部命名空间」聚合读（EventStatsAll）的验收 + 性能证据。
 //
 // 契约（.reports/overview-allns-contract.md D3/D4）：`/v1/stats?namespace=*`
 // 的 store 侧只接受**显式**的 nsID 列表（不接 AllNamespaces），口径与单 ns 共用
-// messageStatsAll 里的同一份 SQL。本文件钉住五件事：
+// eventStatsAll 里的同一份 SQL。本文件钉住五件事：
 //
 //  1. 逐字段求和 == 两个单 ns 结果之和（total/today/succeededTasks/finishedTasks）；
 //  2. Daily 跨 ns 同日**合并成一行**（不重复计同一天）且升序；
@@ -76,11 +76,11 @@ func mergeDayCountsTest(groups ...[]DayCount) []DayCount {
 	return out
 }
 
-// TestMessageStatsAllSumsPerNamespace 是主验收：逐字段求和 == 两个单 ns 之和。
+// TestEventStatsAllSumsPerNamespace 是主验收：逐字段求和 == 两个单 ns 之和。
 //
 // 为什么必须逐字段比而不是只比 total：四个计数来自三条不同 SQL（事件两条、任务
 // 一条），任何一条在「循环里忘了累加」都会让某一列静默变成 0 或只算最后一个 ns。
-func TestMessageStatsAllSumsPerNamespace(t *testing.T) {
+func TestEventStatsAllSumsPerNamespace(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	nsA, _ := newTestNS(t, db)
@@ -107,22 +107,22 @@ func TestMessageStatsAllSumsPerNamespace(t *testing.T) {
 	now := today.Add(2 * time.Hour)
 	sinceSec := yesterday.Unix() // 热力图窗口从昨天 00:00 起
 
-	singleA, err := db.messageStats(ctx, nsA, sinceSec, now)
+	singleA, err := db.eventStats(ctx, nsA, sinceSec, now)
 	if err != nil {
-		t.Fatalf("messageStats(A): %v", err)
+		t.Fatalf("eventStats(A): %v", err)
 	}
-	singleB, err := db.messageStats(ctx, nsB, sinceSec, now)
+	singleB, err := db.eventStats(ctx, nsB, sinceSec, now)
 	if err != nil {
-		t.Fatalf("messageStats(B): %v", err)
+		t.Fatalf("eventStats(B): %v", err)
 	}
 	// 前提断言：两边都非零，否则「A+B」可能只是 0+0（弱断言会掩盖漏累加）。
 	if singleA.Total == 0 || singleB.Total == 0 || singleA.Today == 0 || singleB.SucceededTasks == 0 {
 		t.Fatalf("夹具失效：单 ns 结果必须非零，得到 A=%+v B=%+v", *singleA, *singleB)
 	}
 
-	all, err := db.messageStatsAll(ctx, []string{nsA, nsB}, sinceSec, now)
+	all, err := db.eventStatsAll(ctx, []string{nsA, nsB}, sinceSec, now)
 	if err != nil {
-		t.Fatalf("messageStatsAll: %v", err)
+		t.Fatalf("eventStatsAll: %v", err)
 	}
 	for _, tc := range []struct {
 		name      string
@@ -134,20 +134,20 @@ func TestMessageStatsAllSumsPerNamespace(t *testing.T) {
 		{"FinishedTasks", all.FinishedTasks, singleA.FinishedTasks + singleB.FinishedTasks},
 	} {
 		if tc.got != tc.want {
-			t.Errorf("MessageStatsAll.%s = %d, want %d（= A+B 的单 ns 之和）", tc.name, tc.got, tc.want)
+			t.Errorf("EventStatsAll.%s = %d, want %d（= A+B 的单 ns 之和）", tc.name, tc.got, tc.want)
 		}
 	}
 
 	// daily：逐 day 合并 == 两个单 ns 结果的按 day 之和（同日不重复计）。
 	wantDaily := mergeDayCountsTest(singleA.Daily, singleB.Daily)
 	if !slices.Equal(all.Daily, wantDaily) {
-		t.Fatalf("MessageStatsAll.Daily = %v, want %v（按 day 合并）", all.Daily, wantDaily)
+		t.Fatalf("EventStatsAll.Daily = %v, want %v（按 day 合并）", all.Daily, wantDaily)
 	}
 
 	// 顺序无关：ns 列表的顺序不能改变任何一列（Daily 恒升序）。
-	rev, err := db.messageStatsAll(ctx, []string{nsB, nsA}, sinceSec, now)
+	rev, err := db.eventStatsAll(ctx, []string{nsB, nsA}, sinceSec, now)
 	if err != nil {
-		t.Fatalf("messageStatsAll(倒序): %v", err)
+		t.Fatalf("eventStatsAll(倒序): %v", err)
 	}
 	if rev.Total != all.Total || rev.Today != all.Today ||
 		rev.SucceededTasks != all.SucceededTasks || rev.FinishedTasks != all.FinishedTasks {
@@ -158,16 +158,16 @@ func TestMessageStatsAllSumsPerNamespace(t *testing.T) {
 	}
 }
 
-// TestMessageStatsAllEmptyListIsZeroNotError 钉住「没有命名空间」这个合法空集合：
+// TestEventStatsAllEmptyListIsZeroNotError 钉住「没有命名空间」这个合法空集合：
 // 全零 + `daily: []`，**不报错**（JSON 里 daily 必须是数组，不能是 null）。
-func TestMessageStatsAllEmptyListIsZeroNotError(t *testing.T) {
+func TestEventStatsAllEmptyListIsZeroNotError(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	_, _ = newTestNS(t, db)
 	now := localDay(tzFixtureLocations()[0], 12, 0, 0)
 
 	for _, ids := range [][]string{nil, {}} {
-		s, err := db.messageStatsAll(ctx, ids, 0, now)
+		s, err := db.eventStatsAll(ctx, ids, 0, now)
 		if err != nil {
 			t.Fatalf("空 nsID 列表不该报错（ids=%#v）: %v", ids, err)
 		}
@@ -183,14 +183,14 @@ func TestMessageStatsAllEmptyListIsZeroNotError(t *testing.T) {
 	}
 
 	// 公开入口（真实时钟）同样不把空集合当错误。
-	if _, err := db.MessageStatsAll(ctx, []string{}, 0); err != nil {
-		t.Fatalf("MessageStatsAll(空列表) err = %v, want nil", err)
+	if _, err := db.EventStatsAll(ctx, []string{}, 0); err != nil {
+		t.Fatalf("EventStatsAll(空列表) err = %v, want nil", err)
 	}
 }
 
-// TestMessageStatsAllDailyMergesSameDayAscending 钉住热力图口径：不同 ns 的同一天
+// TestEventStatsAllDailyMergesSameDayAscending 钉住热力图口径：不同 ns 的同一天
 // 合并成**一行**，且整体升序（371 天窗口不会因为 ns 数量被拉长）。
-func TestMessageStatsAllDailyMergesSameDayAscending(t *testing.T) {
+func TestEventStatsAllDailyMergesSameDayAscending(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	nsA, _ := newTestNS(t, db)
@@ -209,9 +209,9 @@ func TestMessageStatsAllDailyMergesSameDayAscending(t *testing.T) {
 	insertEventAt(t, db, nsB, today.Add(10*time.Hour))
 	insertEventAt(t, db, nsB, today.Add(11*time.Hour))
 
-	s, err := db.messageStatsAll(ctx, []string{nsA, nsB}, d1.Unix(), today.Add(23*time.Hour))
+	s, err := db.eventStatsAll(ctx, []string{nsA, nsB}, d1.Unix(), today.Add(23*time.Hour))
 	if err != nil {
-		t.Fatalf("messageStatsAll: %v", err)
+		t.Fatalf("eventStatsAll: %v", err)
 	}
 	want := []DayCount{
 		{Day: d1.Format("2006-01-02"), Count: 1},
@@ -233,10 +233,10 @@ func TestMessageStatsAllDailyMergesSameDayAscending(t *testing.T) {
 	}
 }
 
-// TestMessageStatsAllRejectsAllNamespacesElement 守防御口径：store 只接受确定的
+// TestEventStatsAllRejectsAllNamespacesElement 守防御口径：store 只接受确定的
 // nsID，`*` / 空串（无论出现在哪个位置）一律 ErrNamespaceRequired——`*` 必须在
 // server 侧先展开成「逐 ns 授权过的 id 列表」。
-func TestMessageStatsAllRejectsAllNamespacesElement(t *testing.T) {
+func TestEventStatsAllRejectsAllNamespacesElement(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	nsA, _ := newTestNS(t, db)
@@ -248,23 +248,23 @@ func TestMessageStatsAllRejectsAllNamespacesElement(t *testing.T) {
 		{nsA, AllNamespaces}, // 坏元素在合法元素之后也必须当场拒绝（不能半聚合）
 		{nsA, ""},
 	} {
-		if _, err := db.messageStatsAll(ctx, ids, 0, now); !errors.Is(err, ErrNamespaceRequired) {
-			t.Fatalf("messageStatsAll(%#v) err = %v, want ErrNamespaceRequired", ids, err)
+		if _, err := db.eventStatsAll(ctx, ids, 0, now); !errors.Is(err, ErrNamespaceRequired) {
+			t.Fatalf("eventStatsAll(%#v) err = %v, want ErrNamespaceRequired", ids, err)
 		}
 	}
 }
 
-// TestMessageStatsAggregateQueryPlans 断言 5 条聚合语句的索引计划（走哪个索引、
+// TestEventStatsAggregateQueryPlans 断言 5 条聚合语句的索引计划（走哪个索引、
 // 有没有全表/索引全扫）。
 //
 // 为什么必须钉住：stats 是首页每次加载都要打到的读路径，events 是最大的表；退化成
 // 全表扫没有任何功能测试能发现（结果一样，只是慢）。断言跑在**生产常量**上
-// （statsTodaySQL / statsTasksSQL / statsDailySQL 是 messageStatsAll 实际
+// （statsTodaySQL / statsTasksSQL / statsDailySQL 是 eventStatsAll 实际
 // 执行的语句），所以换谓词/换索引名当场会在这里红。
 //
 // 退化判据用「SEARCH … USING INDEX」而不是简单子串：`SCAN events`（全表扫）与
 // `SCAN events USING INDEX …`（索引全扫）都算退化。
-func TestMessageStatsAggregateQueryPlans(t *testing.T) {
+func TestEventStatsAggregateQueryPlans(t *testing.T) {
 	db := newTestDB(t)
 	nsID, _ := newTestNS(t, db)
 	nsB, _ := statsAllExtraNS(t, db, "stats-plan-b")
@@ -410,10 +410,10 @@ func seedStatsBenchTasks(tb testing.TB, db *DB, nsID string, n int) {
 	}
 }
 
-// BenchmarkMessageStatsAll 是「全部命名空间」视图的真实成本（3 ns × 40k events）。
+// BenchmarkEventStatsAll 是「全部命名空间」视图的真实成本（3 ns × 40k events）。
 //
-// 跑法：go test ./internal/store/ -run '^$' -bench 'BenchmarkMessageStats' -benchtime 1x
-func BenchmarkMessageStatsAll(b *testing.B) {
+// 跑法：go test ./internal/store/ -run '^$' -bench 'BenchmarkEventStats' -benchtime 1x
+func BenchmarkEventStatsAll(b *testing.B) {
 	db, nsIDs, _ := statsAllBenchDB(b, 40000)
 	ctx := context.Background()
 	now := time.Now()
@@ -421,15 +421,15 @@ func BenchmarkMessageStatsAll(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := db.messageStatsAll(ctx, nsIDs, sinceSec, now); err != nil {
-			b.Fatalf("messageStatsAll: %v", err)
+		if _, err := db.eventStatsAll(ctx, nsIDs, sinceSec, now); err != nil {
+			b.Fatalf("eventStatsAll: %v", err)
 		}
 	}
 }
 
-// BenchmarkMessageStatsSingle 是对照组：同一个夹具上只算一个 ns（40k events），
+// BenchmarkEventStatsSingle 是对照组：同一个夹具上只算一个 ns（40k events），
 // 用来证明「全部命名空间」的成本是 3 次逐 ns 查询，不是额外的 N² 或全表扫。
-func BenchmarkMessageStatsSingle(b *testing.B) {
+func BenchmarkEventStatsSingle(b *testing.B) {
 	db, nsIDs, _ := statsAllBenchDB(b, 40000)
 	ctx := context.Background()
 	now := time.Now()
@@ -437,8 +437,8 @@ func BenchmarkMessageStatsSingle(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := db.messageStats(ctx, nsIDs[0], sinceSec, now); err != nil {
-			b.Fatalf("messageStats: %v", err)
+		if _, err := db.eventStats(ctx, nsIDs[0], sinceSec, now); err != nil {
+			b.Fatalf("eventStats: %v", err)
 		}
 	}
 }

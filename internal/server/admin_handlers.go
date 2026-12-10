@@ -89,11 +89,11 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.listUsers(w, r)
-	case "messages":
+	case "events":
 		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
 			return
 		}
-		h.listMessages(w, r)
+		h.listEvents(w, r)
 	case "sessions":
 		if !allowOnly(w, r, http.MethodGet, http.MethodHead) {
 			return
@@ -104,7 +104,7 @@ func (h *adminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{
-			"endpoints": []string{"/v1/admin/stats", "/v1/admin/users", "/v1/admin/messages", "/v1/admin/sessions"},
+			"endpoints": []string{"/v1/admin/stats", "/v1/admin/users", "/v1/admin/events", "/v1/admin/sessions"},
 		})
 	default:
 		writeErr(w, 404, "unknown admin endpoint")
@@ -368,12 +368,8 @@ func (h *adminHandler) applyDisabledChange(r *http.Request, id string, disabled 
 	return nil
 }
 
-// GET /v1/admin/messages —— 全站事件流（跨组织，?limit=）。
-//
-// 端点形状保留（path 与响应键名都不变），但数据源换成 events：
-// 事件中心里没有"消息"这个实体，硬留着只能返回空列表。
-// 管理后台前端因此无需改动，只是看到的内容从"推过的通知"变成"进来的事件"。
-func (h *adminHandler) listMessages(w http.ResponseWriter, r *http.Request) {
+// GET /v1/admin/events —— 全站事件流（跨命名空间，?limit=）。
+func (h *adminHandler) listEvents(w http.ResponseWriter, r *http.Request) {
 	if msg := plainUnknownQuery(r, "limit"); msg != "" {
 		writeErr(w, 400, msg)
 		return
@@ -388,7 +384,7 @@ func (h *adminHandler) listMessages(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"messages": events, "count": len(events)})
+	writeJSON(w, 200, map[string]any{"events": events, "count": len(events)})
 }
 
 // GET /v1/admin/sessions —— 全站活跃会话总览（硬顶 500 条，没有分页参数）。

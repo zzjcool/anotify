@@ -122,7 +122,7 @@ func TestUserCount(t *testing.T) {
 
 // TestListUsersWithStats 验证用户列表含各用户的实体计数。
 //
-// #205：`MessageCount`（该用户所属组织的事件数）随组织层一起删除 ——「用户 → 事件」
+// #205：该用户所属组织的事件数随组织层一起删除 ——「用户 → 事件」
 // 没有任何对应关系（事件属于命名空间），所以这里改为钉住真实存在的 per-user 计数
 // （设备数 / 会话数）。
 func TestListUsersWithStats(t *testing.T) {
@@ -222,11 +222,11 @@ func TestSystemStats(t *testing.T) {
 	if s.AdminCount != 1 {
 		t.Errorf("AdminCount 应为 1, got %d", s.AdminCount)
 	}
-	if s.MessageCount != 4 {
-		t.Errorf("MessageCount 应为 4, got %d", s.MessageCount)
+	if s.EventCount != 4 {
+		t.Errorf("EventCount 应为 4, got %d", s.EventCount)
 	}
-	if s.TodayMessages != 4 {
-		t.Errorf("TodayMessages 应为 4, got %d", s.TodayMessages)
+	if s.TodayEvents != 4 {
+		t.Errorf("TodayEvents 应为 4, got %d", s.TodayEvents)
 	}
 	// TopUsers 按最近活跃降序：bob 有会话（LastSeenAt=now），alice 从未登录（0）。
 	if len(s.TopUsers) < 2 {

@@ -399,22 +399,22 @@ graph:
   silk_meta_done_none: 再生終了
   silk_clock: '再生 {t}'
 
-message:
+task:
   title: タスク詳細
   loading: 読み込み中…
   body_label: 本文
   open_link: Agent セッションを開く
   fields_title: すべてのフィールド
   error:
-    missing_id: メッセージ ID がありません（URL に ?id=ntf_… が必要）
-    not_found: メッセージが見つからないか削除されました
+    missing_id: タスク id がありません（URL に ?id=tsk_… が必要）
+    not_found: タスクが見つからないか削除されました
     missing_title: "タスク id がありません"
     not_found_title: "タスクが見つかりません"
   task_title: タスク詳細
   chain_title: トレース
   back_events: 'イベント一覧に戻る'
   back_orphans: '滞留中のタスクに戻る'
-  missing_id_hint: ディープリンクにはタスク id が必要です（例：message.html?id=tsk_xxx）。
+  missing_id_hint: ディープリンクにはタスク id が必要です（例：task.html?id=tsk_xxx）。
   not_found_hint: このタスクは存在しません。削除されたか、別のネームスペースに属している可能性があります。
   node:
     central: ハブが実行
@@ -1152,22 +1152,21 @@ admin:
     users: ユーザー総数
     users_sub: '{n} 管理者'
     active: 7日間 {n} アクティブ
-    messages: メッセージ総数
+    messages: イベント総数
     today: 今日 {n}
     task_success_rate: タスク成功率
   tab:
     users: ユーザー
-    messages: メッセージ
+    messages: イベント
     sessions: セッション
   caption:
     users: ユーザー
-    messages: メッセージ
+    messages: イベント
     sessions: アクティブセッション
   users:
     user: ユーザー
     role: ロール
     status: 状態
-    messages: メッセージ
     keys: Keys
     created: 登録日時
     actions: 操作
@@ -1191,8 +1190,6 @@ admin:
     last_seen: 最終アクティブ
     expires: 有効期限
     empty: アクティブセッションなし
-  top:
-    messages: メッセージ
   confirm:
     promote_title: 管理者に昇格
     promote_body: '{name} を管理者に昇格しますか？'
@@ -1206,7 +1203,7 @@ admin:
   error:
     load_stats: 統計の読み込みに失敗
     load_users: ユーザーの読み込みに失敗
-    load_messages: メッセージの読み込みに失敗
+    load_messages: イベントの読み込みに失敗
     load_sessions: セッションの読み込みに失敗
     network: ネットワークエラー
   scopeChip: 'デプロイ全体'

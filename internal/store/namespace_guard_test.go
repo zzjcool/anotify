@@ -41,7 +41,7 @@ type nsScopedCase struct {
 var nsScopedExtras = []nsScopedCase{
 	{"GetNamespace", 1},
 	{"GetNamespaceBySlug", 1},
-	{"MessageStatsAll", 1},
+	{"EventStatsAll", 1},
 	{"CreateTasks", 1},
 	{"ListEventsInNamespaces", 1},
 	{"ListEventsBeforeInNamespaces", 1},

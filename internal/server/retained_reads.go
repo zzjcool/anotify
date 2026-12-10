@@ -87,7 +87,7 @@ func methodNotAllowedAllowGet(w http.ResponseWriter, r *http.Request) {
 //   - 缺 `?namespace=` → 400（**绝不**隐式全量：隐式全量会让「忘记传参」在不知不觉中
 //     从一个 ns 的读数变成全集群读数，而客户端分不出两者）；
 //   - `?namespace=NAME` → 单 ns，行为与 v3 一致；
-//   - `?namespace=*` → 「全部命名空间」聚合：已授权的 id 列表交给 store.MessageStatsAll
+//   - `?namespace=*` → 「全部命名空间」聚合：已授权的 id 列表交给 store.EventStatsAll
 //     求和。求和是有意义的：Total/Today/SucceededTasks/FinishedTasks 是「事实的条数」，
 //     跨 ns 相加不造出不存在的数字。
 func (a *retainedReadAPI) stats(w http.ResponseWriter, r *http.Request) {
@@ -103,9 +103,9 @@ func (a *retainedReadAPI) stats(w http.ResponseWriter, r *http.Request) {
 	sinceSec := taskNowSeconds(a.d) - legacyStatsWindowSec
 	var stats *store.Stats
 	if allScopes {
-		stats, err = a.d.DB.MessageStatsAll(r.Context(), nsIDs, sinceSec)
+		stats, err = a.d.DB.EventStatsAll(r.Context(), nsIDs, sinceSec)
 	} else {
-		stats, err = a.d.DB.MessageStats(r.Context(), nsIDs[0], sinceSec)
+		stats, err = a.d.DB.EventStats(r.Context(), nsIDs[0], sinceSec)
 	}
 	if err != nil {
 		writeAPIError(w, err)

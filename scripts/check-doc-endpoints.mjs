@@ -63,6 +63,7 @@ export const ARCHIVE_DOCS = new Map([
 	["docs/contracts/console-declares/ISSUE.md", { reason: "v3 史诗原件（cmd/agent 已退役）：文内端点与引用按原样保留", witness: "v3 史诗原件" }],
 	["docs/reports/docs-endpoint-guard.md", { reason: "#457 交付报告原件：文中端点是当时的对照样本", witness: "历史快照" }],
 	["docs/reports/ui-audit-whitebox.md", { reason: "2026-11-19 白盒审计原件：端点是当时的现场记录", witness: "历史快照" }],
+	["docs/reports/admin-global-messages.md", { reason: "#456 交付报告原件：端点与响应键名是 #1158 改名前的现场记录", witness: "历史快照" }],
 	["docs/reports/retire-push.md", { reason: "V4-D7 退役动工原件：已删端点按原样保留", witness: "推送域整体退役（V4-D7）" }],
 	["docs/reports/capacity-and-backpressure.md", { reason: "容量体检报告原件：复算命令见文内，端点按当时形态保留", witness: "容量体检的定格数字" }],
 	["docs/reports/observe-events-race.md", { reason: "#493 取证报告原件：现场命令、端点与输出按当时形态保留", witness: "取证与交付时的定格数字" }],

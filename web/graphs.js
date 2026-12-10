@@ -502,7 +502,7 @@
 	function phaseLabel(st, t) {
 		const A = window.Anotify;
 		if (A && A.codeLabel) return A.codeLabel("phase", st);
-		return t ? t("message.v4.phase." + st, st) : String(st || "");
+		return t ? t("task.v4.phase." + st, st) : String(st || "");
 	}
 
 	// ==================== 流向图（静态配置） ====================

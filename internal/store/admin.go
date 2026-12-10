@@ -32,7 +32,7 @@ func (d *DB) AdminCount(ctx context.Context) (int64, error) {
 
 // UserWithStats 是管理后台用户列表的一行：用户基础信息 + 该用户的实体计数。
 //
-// #205：`MessageCount`（该用户所属组织的事件数）随组织层一起删除 ——
+// #205：该用户所属组织的事件数随组织层一起删除 ——
 // 现在「用户 → 事件」没有任何对应关系（事件属于命名空间），硬留只能造假数。
 type UserWithStats struct {
 	User
@@ -127,20 +127,20 @@ func (d *DB) ListUsersWithStatsPage(ctx context.Context, afterAt int64, afterID 
 type SystemStats struct {
 	UserCount      int64        `json:"userCount"`      // 用户总数
 	AdminCount     int64        `json:"adminCount"`     // 超管数
-	MessageCount   int64        `json:"messageCount"`   // 消息总数
-	TodayMessages  int64        `json:"todayMessages"`  // 今日消息数
+	EventCount     int64        `json:"eventCount"`     // 全站事件总数
+	TodayEvents    int64        `json:"todayEvents"`    // 今日事件数
 	KeyCount       int64        `json:"keyCount"`       // API Key 总数
 	SessionCount   int64        `json:"sessionCount"`   // 活跃会话数
 	SucceededTasks int64        `json:"succeededTasks"` // 终态任务里 succeeded 的数量
 	FinishedTasks  int64        `json:"finishedTasks"`  // 终态任务数（succeeded|failed|cancelled|abandoned）
-	Daily          []DayCount   `json:"daily"`          // 近 N 天每天全站消息数
+	Daily          []DayCount   `json:"daily"`          // 近 N 天每天全站事件数
 	TopUsers       []UserMetric `json:"topUsers"`       // 最近活跃 Top N 用户（见 ListTopUsers）
 	DB             DBFileStats  `json:"db"`             // 库文件与页/freelist 占用（FileStats）
 }
 
 // UserMetric 是 TopN 用户指标（仪表盘 Top 活跃用户）。
 //
-// #205：`MessageCount`（按 org_members 算的事件数）随组织层删除；活跃度改用
+// #205：按 org_members 算的用户事件数随组织层删除；活跃度改用
 // 会话的最近活跃时间（`sessions.last_seen` 的最大值）——这是现在唯一存在的
 // per-user 活动事实，且不会因为「没有组织」而失去定义。
 type UserMetric struct {
@@ -165,11 +165,9 @@ func (d *DB) SystemStats(ctx context.Context, sinceSec int64) (*SystemStats, err
 		{&s.AdminCount, `SELECT COUNT(*) FROM users WHERE role = ?`, []any{RoleAdmin}, "admin count"},
 		// #205：过去 7 天有活动的用户数曾经靠 org_members JOIN events 算，
 		// 组织层删除后「用户 → 事件」没有对应关系，这个口径不再可计算，字段一并删除。
-		// MessageCount 字段名保留（前端/接口契约不变），语义已是"事件数"。
-		// 改名会让管理后台 API 变成破坏性变更，收益不足。
-		// 事件数排除人工试跑（origin='test'）：口径与 MessageStats 一致（L-D6）。
-		{&s.MessageCount, `SELECT COUNT(*) FROM events WHERE origin <> 'test'`, nil, "event count"},
-		{&s.TodayMessages,
+		// 事件数排除人工试跑（origin='test'）：口径与 EventStats 一致（L-D6）。
+		{&s.EventCount, `SELECT COUNT(*) FROM events WHERE origin <> 'test'`, nil, "event count"},
+		{&s.TodayEvents,
 			`SELECT COUNT(*) FROM events WHERE origin <> 'test' AND created_at >= ?`,
 			[]any{startOfLocalDayUnix(time.Now())}, "today events"},
 		{&s.KeyCount, `SELECT COUNT(*) FROM api_keys`, nil, "key count"},
@@ -328,7 +326,6 @@ func (d *DB) execGuardedWrite(ctx context.Context, op, query string, args []any,
 	return ErrLastAdmin
 }
 
-// AdminGlobalMessages 是管理后台全局消息流的一行（跨用户）。
 // AdminGlobalEvent 是全站事件流的一行（跨命名空间 —— #205 之后没有组织这一层）。
 //
 // 替代旧 AdminGlobalMessage：事件中心里"发生了什么"是 events，

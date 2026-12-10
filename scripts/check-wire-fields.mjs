@@ -79,7 +79,7 @@ const KNOWN_DEAD = new Map([
 	["overrideStale", "node：服务端不发，node.html 仅 `=== true` 时渲染徽章（永不出现）"],
 	["dispatched", "event：EventStatus 只有 pruned；页面已不再展示，模型层保留透传"],
 	["deliveredAt", "event：契约里没有；模型层保留，没有展示位"],
-	["instanceId", "task：TaskStatus 没有；message.html 那一行已删"],
+	["instanceId", "task：TaskStatus 没有；task.html 那一行已删"],
 	["localLimits", "node：NodeStatus 没有；页面回退到 spec.limits（显示正确）"],
 ]);
 

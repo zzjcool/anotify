@@ -287,11 +287,8 @@ func TestAdmin_DisabledUserSessionInvalidated(t *testing.T) {
 	}
 }
 
-// TestAdmin_MessagesAndSessions 验证全站事件流与会话总览端点。
-//
-// 端点路径仍是 /v1/admin/messages（保持管理后台前端不变），
-// 但数据源已换成 events（#80：事件中心里没有"消息"这个实体）。
-func TestAdmin_MessagesAndSessions(t *testing.T) {
+// TestAdmin_EventsAndSessions 验证全站事件流与会话总览端点。
+func TestAdmin_EventsAndSessions(t *testing.T) {
 	env := newAdminTestEnv(t)
 	ctx := context.Background()
 	now := time.Now()
@@ -310,20 +307,20 @@ func TestAdmin_MessagesAndSessions(t *testing.T) {
 	}
 
 	// 全局事件流
-	rec := adminReq(t, env, "GET", "/v1/admin/messages", nil, env.adminCookie)
+	rec := adminReq(t, env, "GET", "/v1/admin/events", nil, env.adminCookie)
 	if rec.Code != 200 {
-		t.Fatalf("messages status %d", rec.Code)
+		t.Fatalf("events status %d", rec.Code)
 	}
-	var msgResp struct {
-		Messages []*store.AdminGlobalEvent `json:"messages"`
-		Count    int                       `json:"count"`
+	var evResp struct {
+		Events []*store.AdminGlobalEvent `json:"events"`
+		Count  int                       `json:"count"`
 	}
-	json.Unmarshal(rec.Body.Bytes(), &msgResp)
-	if msgResp.Count != 1 {
-		t.Errorf("messages count 应 1, got %d", msgResp.Count)
+	json.Unmarshal(rec.Body.Bytes(), &evResp)
+	if evResp.Count != 1 {
+		t.Errorf("events count 应 1, got %d", evResp.Count)
 	}
-	if len(msgResp.Messages) == 1 && msgResp.Messages[0].Source != "github" {
-		t.Errorf("事件 source 应 github, got %q", msgResp.Messages[0].Source)
+	if len(evResp.Events) == 1 && evResp.Events[0].Source != "github" {
+		t.Errorf("事件 source 应 github, got %q", evResp.Events[0].Source)
 	}
 
 	// 会话总览（admin 和 member 各 1 个活跃会话）
@@ -373,10 +370,10 @@ func TestAdmin_PatchUserCombined(t *testing.T) {
 	}
 }
 
-func TestAdminMessagesLimitBounds(t *testing.T) {
+func TestAdminEventsLimitBounds(t *testing.T) {
 	env := newAdminTestEnv(t)
 
-	rec := adminReq(t, env, "GET", "/v1/admin/messages?limit=abc", nil, env.adminCookie)
+	rec := adminReq(t, env, "GET", "/v1/admin/events?limit=abc", nil, env.adminCookie)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("limit=abc 应 400, got %d (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -385,7 +382,7 @@ func TestAdminMessagesLimitBounds(t *testing.T) {
 	}
 
 	for _, q := range []string{"limit=0", "limit=-1", "limit=501", "limit="} {
-		rec := adminReq(t, env, "GET", "/v1/admin/messages?"+q, nil, env.adminCookie)
+		rec := adminReq(t, env, "GET", "/v1/admin/events?"+q, nil, env.adminCookie)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s 应 200（数值越界按 50/500 钳位，不报错）, got %d (body=%s)", q, rec.Code, rec.Body.String())
 		}

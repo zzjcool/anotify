@@ -5085,9 +5085,9 @@ test('#1143 admin: 刷新失败时上一次的「仅显示前 N 条」与计数�
     let failing = false;
     run.sandbox.r1 = { failing: v => { failing = v; } };
     run.A.api = async (url, opts) => {
-      if (String(url).startsWith('/v1/admin/messages')) {
-        if (failing) throw new Error('messages down');
-        return { messages: rows };
+      if (String(url).startsWith('/v1/admin/events')) {
+        if (failing) throw new Error('events down');
+        return { events: rows };
       }
       return real(url, opts);
     };
@@ -5174,7 +5174,7 @@ test("#1128 namespace controller: 加载中改了 vars 走 stale 早退，保存
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {
-  const waiting = await b2Page('message', '?namespace=default&id=tsk_mock_5', ({ Mock }) => {
+  const waiting = await b2Page('task', '?namespace=default&id=tsk_mock_5', ({ Mock }) => {
     Mock.state.tasks.find(t => t.name === 'tsk_mock_5').envDiagnostics = [{ name: 'TOKEN', source: 'passthrough', value: 'never-print-value' }];
   });
   assert.match(b2Text(waiting.get('task-facts')), /retry_backoff/);
@@ -5183,14 +5183,14 @@ test("F2b2 message controller: diagnostics mask env, actual previous logs/emissi
   waiting.get('logs-previous').value = 'true';
   await waiting.get('logs-previous').fire('change'); await waiting.settle();
   assert.match(b2Text(waiting.get('logs-output')), /infra_transient/);
-  assert.match(b2Text(waiting.get('logs-status')), /message.v4.truncated/);
+  assert.match(b2Text(waiting.get('logs-status')), /task.v4.truncated/);
   await waiting.get('task-cancel').fire('click'); await waiting.settle();
   assert.equal(waiting.get('task-phase').getAttribute('data-phase'), 'cancelled');
   assert.equal(waiting.get('task-abandon').disabled, true);
-  const running = await b2Page('message', '?namespace=default&id=tsk_mock_6');
+  const running = await b2Page('task', '?namespace=default&id=tsk_mock_6');
   await running.get('task-abandon').fire('click'); await running.settle();
   assert.equal(running.get('task-phase').getAttribute('data-phase'), 'abandoned');
-  const emitted = await b2Page('message', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
+  const emitted = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
     Mock.state.tasks.find(t => t.name === 'tsk_mock_2').result.artifacts.push({ path: '../private', sha256: 'b'.repeat(64) });
   });
   assert.equal(emitted.get('emissions-list').children.length, 2);
@@ -5200,14 +5200,14 @@ test("F2b2 message controller: diagnostics mask env, actual previous logs/emissi
   const links = b2Find(emitted.get('task-result'), n => n.tagName === 'A');
   assert.equal(links.length, 1, 'invalid path is display-only and cannot produce a link');
   assert.match(links[0].getAttribute('href'), /^\/v1\/namespaces\/default\/tasks\/tsk_mock_2\/artifacts\/[a-f0-9]{64}$/);
-  const expired = await b2Page('message', '?namespace=default&id=tsk_mock_4');
+  const expired = await b2Page('task', '?namespace=default&id=tsk_mock_4');
   const expiredLink = b2Find(expired.get('task-result'), n => n.tagName === 'A')[0];
   await expiredLink.fire('click'); await expired.settle();
-  assert.match(b2Text(expired.get('task-result')), /message.v4.artifact_expired/);
+  assert.match(b2Text(expired.get('task-result')), /task.v4.artifact_expired/);
 });
 
 test('#862 message rerun dialog really shows the declared resume policy (no hidden class/attribute mixup)', async () => {
-  const run = await b2Page('message', '?namespace=default&id=tsk_mock_5', (page) => {
+  const run = await b2Page('task', '?namespace=default&id=tsk_mock_5', (page) => {
     const { Mock } = page;
     const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_5');
     task.phase = 'failed';
@@ -5237,7 +5237,7 @@ test('#862 message rerun dialog really shows the declared resume policy (no hidd
 });
 
 test('#586 message logs render real plain-text lines (stderr kept, no JSON quoting) and a never-run task asks for no logs', async () => {
-  const run = await b2Page('message', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
+  const run = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
     Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
       { sequence: 1, stream: 'stdout', text: 'checking PR #99 of acme/api', at: '2026-11-24T22:45:58.254702693Z' },
       { sequence: 2, stream: 'stderr', text: 'lint failed: 3 errors in src/main.go', at: '2026-11-24T22:45:58.256989324Z' },
@@ -5269,7 +5269,7 @@ test('#586 message logs render real plain-text lines (stderr kept, no JSON quoti
   assert.match(clips[0].split('\n')[1], /\[stderr\] lint failed: 3 errors in src\/main\.go/);
   assert.match(clips[0].split('\n')[0], /^1 2026-11-24T22:45:58\.254702693Z \[stdout\] checking PR #99 of acme\/api$/, 'copy keeps sequence + full ISO (the display may shorten, the pasted text must not): ' + clips[0]);
 
-  const never = await b2Page('message', '?namespace=default&id=tsk_mock_5', ({ Mock }) => {
+  const never = await b2Page('task', '?namespace=default&id=tsk_mock_5', ({ Mock }) => {
     const task = Mock.state.tasks.find(x => x.name === 'tsk_mock_5');
     task.attempt = 0; task.startedAt = null; task.phase = 'pending';
   });
@@ -5281,28 +5281,28 @@ test('#586 message logs render real plain-text lines (stderr kept, no JSON quoti
 });
 
 test('#586 message logs: 410 is not always "expired" — finished says the archive is gone, running says there is none yet', async () => {
-  const expired = await b2Page('message', '?namespace=default&id=tsk_mock_3');
+  const expired = await b2Page('task', '?namespace=default&id=tsk_mock_3');
   assert.equal(expired.calls.filter(c => String(c.url).includes('/logs')).length, 1, 'a finished task without an archive still asks once');
   const expiredText = b2Text(expired.get('logs-output'));
   assert.match(expiredText, /日志档案已不可用/);
   assert.match(expiredText, /7 天/, 'the pinned version keeps logs 604800s = 7 days: ' + expiredText);
   assert.equal(/内容已过期|载入失败/.test(expiredText), false, 'the bare 410 mapping must not win: ' + expiredText);
 
-  const unknownTtl = await b2Page('message', '?namespace=default&id=tsk_mock_3', ({ Mock }) => {
+  const unknownTtl = await b2Page('task', '?namespace=default&id=tsk_mock_3', ({ Mock }) => {
     Mock.state.capabilities.find(c => c.name === 'lint-fix' && c.version === 1).spec.lifecycle.resultTtlSec = 3600;
   });
   const unknownText = b2Text(unknownTtl.get('logs-output'));
   assert.match(unknownText, /日志档案已不可用/);
   assert.equal(/\d+(\.\d+)? 天/.test(unknownText), false, 'no day count when the pinned version does not carry one: ' + unknownText);
 
-  const running = await b2Page('message', '?namespace=default&id=tsk_mock_6');
+  const running = await b2Page('task', '?namespace=default&id=tsk_mock_6');
   const runningText = b2Text(running.get('logs-output'));
   assert.match(runningText, /这次执行还没有日志档案/);
   assert.equal(/已过保留期|档案已不可用|内容已过期/.test(runningText), false, 'a running task has no archive yet, it is not expired: ' + runningText);
 });
 
 test('#586 message logs: an ended-but-never-run task is not "still waiting", and a day change stays visible', async () => {
-  const closed = await b2Page('message', '?namespace=default&id=tsk_mock_3', ({ Mock }) => {
+  const closed = await b2Page('task', '?namespace=default&id=tsk_mock_3', ({ Mock }) => {
     const task = Mock.state.tasks.find(x => x.name === 'tsk_mock_3');
     task.attempt = 0; task.startedAt = null; task.phase = 'failed'; task.finishedAt = '2026-11-24T22:50:00Z';
   });
@@ -5311,7 +5311,7 @@ test('#586 message logs: an ended-but-never-run task is not "still waiting", and
   assert.match(closedText, /任务已结束，且从未执行/);
   assert.equal(/还没开始执行|正在等待/.test(closedText), false, 'an ended task is not waiting for anything: ' + closedText);
 
-  const rollover = await b2Page('message', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
+  const rollover = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
     Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
       { sequence: 1, stream: 'stdout', text: 'before midnight', at: '2026-11-24T23:59:59.500Z' },
       { sequence: 2, stream: 'stdout', text: 'after midnight', at: '2026-11-25T00:00:01.250Z' },
@@ -5463,7 +5463,7 @@ test("TRACE-STARTUP barrier: first render waits for the deferred graph library i
   assertBaseGraph(spec, 'the real graphs.js taskChain spec is mounted');
   assert.equal(b2Text(run.get('trace-error')), '', 'no error after the dependency arrived');
   spec.onNodeClick({ id: spec.nodes.map(n => n.id).find(id => id !== '__trigger__') });
-  assert.match(String(run.sandbox.location.href), /^message\.html\?namespace=default&id=tsk_mock_\d+$/, 'canonical task node link still navigates');
+  assert.match(String(run.sandbox.location.href), /^task\.html\?namespace=default&id=tsk_mock_\d+$/, 'canonical task node link still navigates');
 });
 
 test("TRACE-STARTUP failure: missing graph library is a visible real error with no fake rows, and the original retry recovers once the script is available", async () => {
@@ -5623,19 +5623,19 @@ test("F2b2 four-page/four-language keys and forbidden old UI guard complement be
     return out;
   }
   const locales = ['zh-CN', 'en', 'ja', 'es'].map(keys);
-  for (const prefix of ['events.v4.', 'trace.v4.', 'message.v4.']) {
+  for (const prefix of ['events.v4.', 'trace.v4.', 'task.v4.']) {
     const expected = [...locales[0]].filter(k => k.startsWith(prefix)).sort();
     assert.ok(expected.length);
     for (const actual of locales) assert.deepEqual([...actual].filter(k => k.startsWith(prefix)).sort(), expected);
   }
-  for (const page of ['index', 'events', 'trace', 'message']) {
+  for (const page of ['index', 'events', 'trace', 'task']) {
     const source = readFileSync(path.join(ROOT, 'web-src/pages/' + page + '.html'), 'utf8');
     assert.doesNotMatch(source, /nextCursor|sinceId|sourcePort|\/v1\/tasks[/?]|\/v1\/sources[/?]|\/v1\/notifications/);
     for (const match of source.matchAll(/(?:\bt\(|\{\{t\s+)"([\w.-]+)"/g)) {
       const dynamic = {
-        'message.v4.phase.': ['pending', 'running', 'succeeded', 'failed', 'cancelled', 'abandoned'],
-        'message.v4.confirm_': ['cancel', 'abandon'],
-        'message.v4.': ['cancel', 'abandon'],
+        'task.v4.phase.': ['pending', 'running', 'succeeded', 'failed', 'cancelled', 'abandoned'],
+        'task.v4.confirm_': ['cancel', 'abandon'],
+        'task.v4.': ['cancel', 'abandon'],
       };
       const requested = dynamic[match[1]]
         ? dynamic[match[1]].map(suffix => match[1] + suffix) : [match[1]];
@@ -5668,7 +5668,7 @@ test("F2b2 controllers: offline/error/empty are distinct, never automatic mock f
   const traceFailure = await b2Page('trace', '?namespace=prod&traceUID=trace_mock_t1');
   assert.equal(traceFailure.get('trace-content').children.length, 0);
   assert.ok(traceFailure.get('trace-error').children.length);
-  const missing = await b2Page('message', '?namespace=prod&id=tsk_mock_2');
+  const missing = await b2Page('task', '?namespace=prod&id=tsk_mock_2');
   // #576：任务 404 走统一的「找不到」组件 —— 任务说「已过保留期被清理」（推送通知里的旧链接
   // 就是这条路径），不再是本页私有的一句「不属于此命名空间」。
   assert.match(b2Text(missing.get('msg-error')), /找不到任务/);
@@ -6316,20 +6316,20 @@ test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans
   assert.match(String(urls.at(-1)), /[?&]age=86400/, '换窗口必须写进 URL（不是只在闭包里）');
   assert.match(plain.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1).url, /olderThan=86400/);
 
-  const fromOrphans = await b2Page('message', '?namespace=prod&id=tsk_mock_2&from=orphans');
+  const fromOrphans = await b2Page('task', '?namespace=prod&id=tsk_mock_2&from=orphans');
   const orphanBack = b2Find(fromOrphans.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
   assert.ok(orphanBack, '任务 404 仍给返回入口');
   assert.equal(orphanBack.getAttribute('href'), 'orphans.html', '从阻塞任务页进来就回阻塞任务页，不是一律回事件流');
   assert.equal(orphanBack.textContent, '返回卡住的任务');
 
-  const fromEvents = await b2Page('message', '?namespace=prod&id=tsk_mock_2');
+  const fromEvents = await b2Page('task', '?namespace=prod&id=tsk_mock_2');
   const eventsBack = b2Find(fromEvents.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
   assert.equal(eventsBack.getAttribute('href'), 'events.html', '深链（没有来源）仍回事件流');
   assert.equal(eventsBack.textContent, '返回事件流');
 
-  const remembered = await b2Page('message', '?namespace=prod&id=tsk_mock_2&from=orphans', ({ sandbox }) => {
+  const remembered = await b2Page('task', '?namespace=prod&id=tsk_mock_2&from=orphans', ({ sandbox }) => {
     sandbox.location.origin = 'https://anotify.test';
-    sandbox.location.href = 'https://anotify.test/message.html?namespace=prod&id=tsk_mock_2&from=orphans';
+    sandbox.location.href = 'https://anotify.test/task.html?namespace=prod&id=tsk_mock_2&from=orphans';
     sandbox.sessionStorage = {
       getItem: k => k === 'anotify.list.from' ? JSON.stringify({ 'orphans.html': '/orphans.html?age=600' }) : null,
       setItem() {},
@@ -6341,7 +6341,7 @@ test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans
 });
 
 test("F2b2 final Task action409: concurrent real cancel cannot paint abandon success; refresh shows terminal", async () => {
-  const run = await b2Page('message', '?namespace=default&id=tsk_mock_5');
+  const run = await b2Page('task', '?namespace=default&id=tsk_mock_5');
   const cancelled = await run.req('/v1/namespaces/default/tasks/tsk_mock_5/cancel', { method: 'POST', body: '{}' });
   assert.equal(cancelled.body.status.phase, 'cancelled');
   await run.get('task-abandon').fire('click'); await run.settle();
@@ -8140,13 +8140,13 @@ test("R1 graph clicks: baseGraph 页面的节点 id 是能力名，点击落到�
   const capId = traceSpec.nodes.map(n => String(n.id)).find(id => id !== '__trigger__');
   traceSpec.onNodeClick({ id: capId });
   const href = String(trace.sandbox.location.href);
-  assert.match(href, /^message\.html\?namespace=default&id=tsk_mock_\d+$/, '底图节点点击必须落到规范化任务：' + href);
+  assert.match(href, /^task\.html\?namespace=default&id=tsk_mock_\d+$/, '底图节点点击必须落到规范化任务：' + href);
   assert.ok(taskIds.includes(href.split('id=')[1]), '点到的任务必须真实存在于这条 trace：' + href);
 
   const index = await b2Page('index', '?namespace=default');
   const indexIds = assertBaseGraph(index.get('flow-host')._mountSpec, 'index flow');
   index.get('flow-host')._mountSpec.onNodeClick({ id: indexIds.find(id => id !== '__trigger__') });
-  assert.match(String(index.sandbox.location.href), /^message\.html\?namespace=default&id=tsk_mock_/, '首页底图节点同样落到任务详情');
+  assert.match(String(index.sandbox.location.href), /^task\.html\?namespace=default&id=tsk_mock_/, '首页底图节点同样落到任务详情');
 
   // 有底图：节点 id 是能力名；回调必须交出规范化 Task（name），不是不存在的 id
   const { sandbox, req } = loadMock({ graphs: true });
@@ -8423,15 +8423,15 @@ test("#611 copyText 剪贴板不可用：报失败文案并选中文本，不抛
 test("R1 A1 artifacts: valid logical path + malformed hash stays display-only (no link, no artifact request)", async () => {
   const bad = ['A'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), 'a'.repeat(62) + '/x', 'g'.repeat(64), '../../etc/passwd'];
   for (const hash of bad) {
-    const run = await b2Page('message', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
+    const run = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
       Mock.state.tasks.find(t => t.name === 'tsk_mock_2').result.artifacts = [{ path: 'reports/ok.txt', sha256: hash }];
     });
     assert.equal(b2Find(run.get('task-result'), n => n.tagName === 'A').length, 0, 'malformed hash must not produce a link: ' + hash);
-    assert.match(b2Text(run.get('task-result')), /message\.v4\.artifact_invalid/);
+    assert.match(b2Text(run.get('task-result')), /task\.v4\.artifact_invalid/);
     assert.equal(run.calls.some(c => c.url.includes('/artifacts/')), false, 'malformed hash must not issue a request: ' + hash);
     assert.equal(run.fetches.some(c => c.url.includes('/artifacts/')), false, 'direct fetch must also reject malformed hash: ' + hash);
   }
-  const ok = await b2Page('message', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
+  const ok = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
     Mock.state.tasks.find(t => t.name === 'tsk_mock_2').result.artifacts = [{ path: 'reports/ok.txt', sha256: 'b'.repeat(64) }];
   });
   const link = b2Find(ok.get('task-result'), n => n.tagName === 'A')[0];
@@ -8939,7 +8939,7 @@ test('R1b prod graph click opens message controller with exact Task GET and disp
   const chosen = spec.nodes.find(n => n.id.startsWith('tsk_mock_'));
   assert.ok(chosen); spec.onNodeClick(chosen);
   const href = run.sandbox.location.href;
-  const target = await b2Page('message', '?' + href.split('?')[1], ({ Mock }) => {
+  const target = await b2Page('task', '?' + href.split('?')[1], ({ Mock }) => {
     const row = Mock.state.tasks.find(t => t.name === chosen.id); row.ns = 'prod';
   });
   assert.ok(target.fetches.some(c => c.url === '/v1/namespaces/prod/tasks/' + chosen.id));
@@ -9911,7 +9911,7 @@ test('L1 actual login controller boots only valid canonical200 sessions through 
 test('F3b2b ui_shift registers every one of the 384 page views exactly once with an anonymous login view', async () => {
   const { casesFor, registeredViews } = await import('./e2e/fixtures/f3/f3-ui-cases.mjs');
   const { PAGES, LANGS, THEMES, VIEWPORTS, KEY_PAGES, MATRIX_VIEWS } = await import('./e2e/fixtures/f3/f3-ui-helper.mjs');
-  assert.deepEqual(PAGES.map(x => x), ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','message','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace']);
+  assert.deepEqual(PAGES.map(x => x), ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','task','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace']);
   assert.deepEqual(LANGS.map(x => x), ['zh-CN','en','ja','es']);
   assert.deepEqual(THEMES.map(x => x), ['light','dark']);
   assert.deepEqual(Object.keys(VIEWPORTS), ['desktop','mobile']);
@@ -10494,13 +10494,13 @@ test('#1061 toast is a live region and notice bars use component classes instead
 });
 
 // E1b regression: execute the real page controllers; no source-string PASS.
-for (const page of ['message', 'trace']) test('E1b raw leaf controller preserves service sentinel safely: ' + page, async () => {
+for (const page of ['task', 'trace']) test('E1b raw leaf controller preserves service sentinel safely: ' + page, async () => {
   const sentinel = 'E1b 中文 service <img src=x onerror="bad()"> & "原文"';
-  const run = await b2Page(page, page === 'message' ? '?namespace=default&id=tsk_mock_2' : '?namespace=default&traceUID=trace_mock_t1', ({ Mock }) => {
+  const run = await b2Page(page, page === 'task' ? '?namespace=default&id=tsk_mock_2' : '?namespace=default&traceUID=trace_mock_t1', ({ Mock }) => {
     Mock.state.tasks.find(t => t.name === 'tsk_mock_2').result.summary = sentinel;
     Mock.state.tasks.find(t => t.name === 'tsk_mock_2').envDiagnostics = [{name:'TOKEN', source:'passthrough', value:'E1b-secret-never-visible'}];
   });
-  const host = run.get(page === 'message' ? 'task-result' : 'trace-tasks');
+  const host = run.get(page === 'task' ? 'task-result' : 'trace-tasks');
   const leaves = b2Find(host, n => n.hasAttribute?.('data-raw-content'));
   assert.ok(leaves.some(n => n.textContent === sentinel), 'actual raw sentinel must have its own marked leaf');
   for (const n of leaves) { assert.equal(n.tagName, 'SPAN'); assert.equal(n.children.length, 0); }
@@ -10538,7 +10538,7 @@ test('E1b full closure hashes actual HTML CSS locale generated/dist mutations, e
   try {
     for(const file of base.files) {const dst=path.join(temp,file.path);await fs.mkdir(path.dirname(dst),{recursive:true});await fs.copyFile(path.join(ROOT,file.path),dst);}
     const initial=await e1bEpoch.captureEpoch(temp);assert.equal(initial.fullSourceArtifactSHA,base.fullSourceArtifactSHA);
-    for(const file of ['web-src/pages/message.html','web/ui.css','web-src/locales/en.yaml','web/en/message.html','internal/server/dist/en/message.html']) {
+    for(const file of ['web-src/pages/task.html','web/ui.css','web-src/locales/en.yaml','web/en/task.html','internal/server/dist/en/task.html']) {
       assert.ok(base.files.some(x=>x.path===file),'Actual artifact fixture must exist: '+file);
       const original=await fs.readFile(path.join(temp,file));await fs.appendFile(path.join(temp,file),'\nE1b UNIT byte mutation');
       const mutated=await e1bEpoch.captureEpoch(temp);assert.notEqual(mutated.fullSourceArtifactSHA,initial.fullSourceArtifactSHA,file);
@@ -11324,11 +11324,11 @@ function stubEventSource(run) {
 }
 
 test('#810 review: one-shot logs spell out the snapshot source and time (not "complete" as if live)', async () => {
-	const run = await b2Page('message', '?namespace=default&id=tsk_mock_4', (run) => {
+	const run = await b2Page('task', '?namespace=default&id=tsk_mock_4', (run) => {
 		run.sandbox.AnotifyI18n = {
-			'message.v4.logs_snapshot_at': 'snapshot written {at}',
-			'message.v4.attempt': 'attempt',
-			'message.v4.complete': 'complete',
+			'task.v4.logs_snapshot_at': 'snapshot written {at}',
+			'task.v4.attempt': 'attempt',
+			'task.v4.complete': 'complete',
 		};
 		const real = run.A.api;
 		run.A.api = async (url, opts) => {
@@ -11349,18 +11349,18 @@ test('#810 review: one-shot logs spell out the snapshot source and time (not "co
 });
 
 test('#810 review: the snapshot note survives the end frame, and a mid-stream failure keeps the lines', async () => {
-	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+	const run = await b2Page('task', '?namespace=default&id=tsk_mock_6', (run) => {
 		stubEventSource(run);
 		run.sandbox.AnotifyI18n = {
-			'message.v4.logs_snapshot_at': 'snapshot written {at}',
-			'message.v4.logs_stream_done': 'stream done',
-			'message.v4.logs_offline': 'node is offline',
-			'message.v4.attempt': 'attempt',
-			'message.v4.complete': 'complete',
-			'message.v4.truncated': 'truncated',
-			'message.v4.logs_empty': 'no output',
-			'message.v4.logs': 'logs',
-			'message.v4.logs_live': 'following',
+			'task.v4.logs_snapshot_at': 'snapshot written {at}',
+			'task.v4.logs_stream_done': 'stream done',
+			'task.v4.logs_offline': 'node is offline',
+			'task.v4.attempt': 'attempt',
+			'task.v4.complete': 'complete',
+			'task.v4.truncated': 'truncated',
+			'task.v4.logs_empty': 'no output',
+			'task.v4.logs': 'logs',
+			'task.v4.logs_live': 'following',
 		};
 	});
 	assert.ok(run.sources.length >= 1, 'an active task must auto-follow (a real EventSource was opened)');
@@ -11379,15 +11379,15 @@ test('#810 review: the snapshot note survives the end frame, and a mid-stream fa
 	assert.match(b2Text(run.get('logs-output')), /survives/, 'snapshot lines stay on screen');
 
 	// 中途失败：状态行给原因，已到达的行不能被清掉（issue 要留的就是这几行）。
-	const failing = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+	const failing = await b2Page('task', '?namespace=default&id=tsk_mock_6', (run) => {
 		stubEventSource(run);
 		run.sandbox.AnotifyI18n = {
-			'message.v4.logs_offline': 'node is offline',
-			'message.v4.attempt': 'attempt',
-			'message.v4.complete': 'complete',
-			'message.v4.logs_live': 'following',
-			'message.v4.logs': 'logs',
-			'message.v4.logs_empty': 'no output',
+			'task.v4.logs_offline': 'node is offline',
+			'task.v4.attempt': 'attempt',
+			'task.v4.complete': 'complete',
+			'task.v4.logs_live': 'following',
+			'task.v4.logs': 'logs',
+			'task.v4.logs_empty': 'no output',
 		};
 	});
 	const live = failing.sources.at(-1);
@@ -11427,7 +11427,7 @@ function fakeClock(run) {
 
 test('#810 review: "previous attempt" disables live follow instead of following the current attempt', async () => {
 	// 活跃任务（tsk_mock_6）：默认真开一条流，切换后它必须被关掉。用终态任务时该断言恒真。
-	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+	const run = await b2Page('task', '?namespace=default&id=tsk_mock_6', (run) => {
 		stubEventSource(run);
 	});
 	const follow = run.get('logs-follow');
@@ -11438,12 +11438,12 @@ test('#810 review: "previous attempt" disables live follow instead of following 
 	await run.get('logs-previous').fire('change');
 	await run.settle();
 	assert.equal(follow.disabled, true, 'previous attempt cannot be followed (its attempt key lives on the node side)');
-	assert.match(String(follow.getAttribute('title')), /message\.v4\.logs_follow_previous|上一次/, 'the button explains why');
+	assert.match(String(follow.getAttribute('title')), /task\.v4\.logs_follow_previous|上一次/, 'the button explains why');
 	assert.equal(run.sources.filter(s => !s.closed).length, 0, 'no stream stays open while "previous" is selected');
 });
 
 test('#810 review: message facts auto-refresh while visible and never rebuild the log panel', async () => {
-	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+	const run = await b2Page('task', '?namespace=default&id=tsk_mock_6', (run) => {
 		stubEventSource(run);
 	});
 	const clock = fakeClock(run);
@@ -11470,9 +11470,9 @@ test('#810 review: message facts auto-refresh while visible and never rebuild th
 });
 
 test('#1143 message: 连接中断只在连续轮询失败时明示，取数成功（刷新/动作回写）后立刻收掉', async () => {
-  const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+  const run = await b2Page('task', '?namespace=default&id=tsk_mock_6', (run) => {
     stubEventSource(run);
-    run.sandbox.AnotifyI18n = { 'message.v4.facts_stale': '连接中断，显示的是上一次取到的状态' };
+    run.sandbox.AnotifyI18n = { 'task.v4.facts_stale': '连接中断，显示的是上一次取到的状态' };
     const real = run.A.api;
     let failing = false;
     run.sandbox.r1 = { failing: v => { failing = v; } };
@@ -11506,7 +11506,7 @@ test('#1143 message: 连接中断只在连续轮询失败时明示，取数成�
 });
 
 test('#810 review: a hidden tab pauses the log stream and resumes it from the last sequence', async () => {
-	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+	const run = await b2Page('task', '?namespace=default&id=tsk_mock_6', (run) => {
 		stubEventSource(run);
 	});
 	fakeClock(run);
@@ -11529,9 +11529,9 @@ test('#810 review: a hidden tab pauses the log stream and resumes it from the la
 });
 
 test('#810 review: end with reason=attempt_replaced says a newer attempt took over', async () => {
-	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+	const run = await b2Page('task', '?namespace=default&id=tsk_mock_6', (run) => {
 		stubEventSource(run);
-		run.sandbox.AnotifyI18n = { 'message.v4.logs_stream_replaced': 'replaced by a newer attempt' };
+		run.sandbox.AnotifyI18n = { 'task.v4.logs_stream_replaced': 'replaced by a newer attempt' };
 	});
 	run.sources.at(-1).emit('end', { taskId: 'tsk_mock_6', attempt: 1, phase: 'running', reason: 'attempt_replaced' });
 	assert.match(b2Text(run.get('logs-status')), /replaced by a newer attempt/,
@@ -11540,17 +11540,17 @@ test('#810 review: end with reason=attempt_replaced says a newer attempt took ov
 
 test('#810 review: an HTTP refusal (EventSource CLOSED) stops following instead of waiting forever', async () => {
 	// HTTP 非 200 是 fail-the-connection（不重连）：页面必须在 CLOSED 的 error 上收尾（#810 review 4）。
-	const run = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+	const run = await b2Page('task', '?namespace=default&id=tsk_mock_6', (run) => {
 		stubEventSource(run);
 		run.sandbox.AnotifyI18n = {
-			'message.v4.logs_stream_refused': 'server refused the stream',
-			'message.v4.logs_live': 'following',
-			'message.v4.logs_follow': 'follow live',
-			'message.v4.logs_follow_stop': 'stop following',
-			'message.v4.attempt': 'attempt',
-			'message.v4.complete': 'complete',
-			'message.v4.logs_empty': 'no output',
-			'message.v4.logs': 'logs',
+			'task.v4.logs_stream_refused': 'server refused the stream',
+			'task.v4.logs_live': 'following',
+			'task.v4.logs_follow': 'follow live',
+			'task.v4.logs_follow_stop': 'stop following',
+			'task.v4.attempt': 'attempt',
+			'task.v4.complete': 'complete',
+			'task.v4.logs_empty': 'no output',
+			'task.v4.logs': 'logs',
 		};
 	});
 	const source = run.sources.at(-1);
@@ -11568,14 +11568,14 @@ test('#810 review: an HTTP refusal (EventSource CLOSED) stops following instead 
 	assert.match(b2Text(run.get('logs-output')), /kept before refusal/, 'lines already received stay on screen');
 
 	// CONNECTING 是规范要求自动重连的抖动：这时不能收尾（否则一次网络抖动就杀了跟随）。
-	const flaky = await b2Page('message', '?namespace=default&id=tsk_mock_6', (run) => {
+	const flaky = await b2Page('task', '?namespace=default&id=tsk_mock_6', (run) => {
 		stubEventSource(run);
 		run.sandbox.AnotifyI18n = {
-			'message.v4.logs_live': 'following',
-			'message.v4.attempt': 'attempt',
-			'message.v4.complete': 'complete',
-			'message.v4.logs_empty': 'no output',
-			'message.v4.logs': 'logs',
+			'task.v4.logs_live': 'following',
+			'task.v4.attempt': 'attempt',
+			'task.v4.complete': 'complete',
+			'task.v4.logs_empty': 'no output',
+			'task.v4.logs': 'logs',
 		};
 	});
 	const retrying = flaky.sources.at(-1);
