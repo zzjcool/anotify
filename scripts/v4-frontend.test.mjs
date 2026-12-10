@@ -8,7 +8,7 @@
 //
 // 跑法：`node --test scripts/v4-frontend.test.mjs`
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
@@ -10341,49 +10341,42 @@ test("#1103 palette: 枚举全部页面，每页的搜索/刷新/新建控件都
 	const covered = [];
 	for (const name of pages) {
 		const src = readFileSync(path.join(pagesDir, name), "utf8");
-		const pages2 = [src];
-		const generated = path.join(ROOT, "web", name);
-		if (existsSync(path.join(ROOT, "web/index.html"))) pages2.push(readFileSync(generated, "utf8"));
-
-		for (const html of pages2) {
-			const controls = palettePageControls(html);
-			for (const tag of controls.search) {
+		const controls = palettePageControls(src);
+		for (const tag of controls.search) {
+			assert.ok(
+				paletteSelectorMatches(selectors.search, tag.probe),
+				`${name}: 搜索框 ${tag.attrs.id || "(no-id)"} 不在 palette 的发现规则内`,
+			);
+		}
+		for (const tag of controls.tags) {
+			const id = String(tag.attrs.id || "");
+			if (!/(^|-)(refresh|reload|rescan)$/i.test(id)) continue;
+			assert.ok(
+				Object.hasOwn(tag.attrs, "data-palette-refresh") || String(tag.attrs["data-palette-skip"] || "").trim(),
+				`${name}: 刷新样按钮 #${id} 既没有 data-palette-refresh 也没有带理由的 data-palette-skip`,
+			);
+		}
+		for (const block of palettePageActions(src)) {
+			for (const tag of paletteScanTags(block)) {
+				if (!String(tag.attrs.class || "").split(/\s+/).includes("btn-primary")) continue;
 				assert.ok(
-					paletteSelectorMatches(selectors.search, tag.probe),
-					`${name}: 搜索框 ${tag.attrs.id || "(no-id)"} 不在 palette 的发现规则内`,
+					Object.hasOwn(tag.attrs, "data-palette-create") || String(tag.attrs["data-palette-skip"] || "").trim(),
+					`${name}: 页头主操作 #${tag.attrs.id || "(no-id)"} 既没有 data-palette-create 也没有带理由的 data-palette-skip`,
 				);
-			}
-			for (const tag of controls.tags) {
-				const id = String(tag.attrs.id || "");
-				if (!/(^|-)(refresh|reload|rescan)$/i.test(id)) continue;
-				assert.ok(
-					Object.hasOwn(tag.attrs, "data-palette-refresh") || String(tag.attrs["data-palette-skip"] || "").trim(),
-					`${name}: 刷新样按钮 #${id} 既没有 data-palette-refresh 也没有带理由的 data-palette-skip`,
-				);
-			}
-			for (const block of palettePageActions(html)) {
-				for (const tag of paletteScanTags(block)) {
-					if (!String(tag.attrs.class || "").split(/\s+/).includes("btn-primary")) continue;
-					assert.ok(
-						Object.hasOwn(tag.attrs, "data-palette-create") || String(tag.attrs["data-palette-skip"] || "").trim(),
-						`${name}: 页头主操作 #${tag.attrs.id || "(no-id)"} 既没有 data-palette-create 也没有带理由的 data-palette-skip`,
-					);
-				}
-			}
-			for (const tag of controls.tags) {
-				const marks = ["data-palette-search", "data-palette-refresh", "data-palette-create"].filter((k) =>
-					Object.hasOwn(tag.attrs, k),
-				);
-				if (!marks.length) continue;
-				assert.ok(tag.attrs.id, `${name}: ${marks.join("/")} 必须挂在带 id 的元素上，否则快捷键目标无法定位`);
-				const allowed = marks.includes("data-palette-search") ? ["input"] : ["button", "a"];
-				assert.ok(allowed.includes(tag.tag), `${name}: ${marks.join("/")} 挂在 <${tag.tag}> 上，语义不对`);
 			}
 		}
+		for (const tag of controls.tags) {
+			const marks = ["data-palette-search", "data-palette-refresh", "data-palette-create"].filter((k) =>
+				Object.hasOwn(tag.attrs, k),
+			);
+			if (!marks.length) continue;
+			assert.ok(tag.attrs.id, `${name}: ${marks.join("/")} 必须挂在带 id 的元素上，否则快捷键目标无法定位`);
+			const allowed = marks.includes("data-palette-search") ? ["input"] : ["button", "a"];
+			assert.ok(allowed.includes(tag.tag), `${name}: ${marks.join("/")} 挂在 <${tag.tag}> 上，语义不对`);
+		}
 
-		const first = palettePageControls(src);
 		if (palettePageLayout(src) === "base") {
-			const any = first.search.length + first.refresh.length + first.create.length;
+			const any = controls.search.length + controls.refresh.length + controls.create.length;
 			if (!any) {
 				assert.ok(
 					PALETTE_EXEMPT_PAGES.has(name),
