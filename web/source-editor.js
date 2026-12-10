@@ -391,7 +391,7 @@ ${A.t("sources.v4.done_finish")}
   let CAPS = [];
   let CAPS_ERR = null;
   let CAPS_TRUNCATED = false;
-  const CAPS_LIMIT = 500;
+  const LIST_LIMIT = 500;
   let editorSeq = 0;
   /* 读投影里没有 headers/secretRef/allowInsecure ⇒ 打开时另读原始 config 当基底；读不到就置 POLLERR。 */
   let POLLCFG = null;
@@ -459,10 +459,10 @@ ${A.t("sources.v4.done_finish")}
   };
   async function loadCaps() {
     try {
-      const doc = await A.api(nsBase("capabilities") + "?limit=" + CAPS_LIMIT);
+      const doc = await A.api(nsBase("capabilities") + "?limit=" + LIST_LIMIT);
       CAPS = A.itemsOf(doc);
       CAPS_ERR = null;
-      CAPS_TRUNCATED = CAPS.length >= CAPS_LIMIT;
+      CAPS_TRUNCATED = CAPS.length >= LIST_LIMIT;
     } catch (e) {
       CAPS = [];
       CAPS_TRUNCATED = false;
@@ -472,9 +472,9 @@ ${A.t("sources.v4.done_finish")}
   }
   async function loadEvents() {
     try {
-      const doc = await A.api(nsBase("events") + "?limit=" + CAPS_LIMIT);
+      const doc = await A.api(nsBase("events") + "?limit=" + LIST_LIMIT);
       const items = A.itemsOf(doc);
-      return { items, truncated: items.length >= CAPS_LIMIT, error: null };
+      return { items, truncated: items.length >= LIST_LIMIT, error: null };
     } catch (e) {
       return { items: [], truncated: false, error: e };
     }
@@ -629,7 +629,7 @@ async function openEditor(src){
     }
     EVENTS=events.items.filter(e=>e.spec.involvedObject?.name===m?.name && e.spec.reason==="Ingested").sort((a,b)=>b.metadata.creationTimestamp.localeCompare(a.metadata.creationTimestamp));
     suggest();
-    if(events.truncated)$("avail-src").append(el("span", null, A.t("common.truncated", { n: String(CAPS_LIMIT) }, "仅显示前 {n} 条，完整数量更大")));
+    if(events.truncated)$("avail-src").append(el("span", null, A.t("common.truncated", { n: String(LIST_LIMIT) }, "仅显示前 {n} 条，完整数量更大")));
   }catch(err){
     $("avail-src").replaceChildren(A.auxFailNode(err, () => openEditor(EDITING)));
   }
@@ -648,7 +648,7 @@ function renderCaps(){
   }
   if(CAPS_TRUNCATED){
     box.hidden=false;
-    box.replaceChildren(A.truncatedNode(CAPS_LIMIT));
+    box.replaceChildren(A.truncatedNode(LIST_LIMIT));
     return;
   }
   box.hidden=true;
