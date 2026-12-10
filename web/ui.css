@@ -2109,6 +2109,11 @@ html.flograph-fullscreen-open body {
 	outline-offset: -2px;
 }
 
+#keys-body > tr:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+
 /* ---------- 外壳：侧栏变量 ----------
  * 侧栏宽度只由外壳上的 --shell-sidebar-w 决定：折叠 = 改这一个变量，
  * 不重建 DOM、不删文字节点（e2e 取 a.side-link 的最后一个文本子节点）。 */
