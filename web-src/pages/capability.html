@@ -2440,7 +2440,7 @@
         BUSY = true;
         const btn = $("cap-submit");
         btn.disabled = true;
-        btn.textContent = t("caps.form.saving", "保存中…");
+        btn.setAttribute("aria-busy", "true");
         try {
           const body = buildEnvelope(form);
           if (contentKey(form.spec) !== contentKey(model.capability(EDIT.res).spec)) {
@@ -2492,6 +2492,7 @@
         } finally {
           BUSY = false;
           btn.disabled = false;
+          btn.removeAttribute("aria-busy");
           refreshSaveAffordance();
         }
       }

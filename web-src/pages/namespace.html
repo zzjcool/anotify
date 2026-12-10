@@ -212,14 +212,15 @@
       if (!value.metadata?.resourceVersion || !value.vars || value.namespaceVarsRevision == null) throw new Error('Invalid namespace config wrapper');
       nsConfig = value; nsLoaded = scope; nsOriginal = JSON.stringify(value.vars, null, 2); $('namespace-vars').value = nsOriginal; $('namespace-vars').disabled = false;
       $('namespace-revisions').textContent = 'resourceVersion=' + value.metadata.resourceVersion + ' · namespaceVarsRevision=' + value.namespaceVarsRevision;
-      msg('namespace-state', n('loaded')); $('namespace-save').disabled = false; $('namespace-save').removeAttribute('aria-busy');
+      msg('namespace-state', n('loaded')); $('namespace-save').disabled = false;
       return { ok: true };
     } catch (e) {
       if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
       nsConfig = null; nsLoaded = '';
       msg('namespace-state', errorText(e), true);
-      $('namespace-save').removeAttribute('aria-busy');
       return { ok: false, error: e };
+    } finally {
+      if (seq === nsLoadSeq) $('namespace-save').removeAttribute('aria-busy');
     }
   }
   $('namespace-reload').onclick = async () => { if (varsTextDraft() && !(await A.confirmDanger({ body: n('reload_confirm') }))) return; loadNamespace(selectedNamespace, { force: true }); };

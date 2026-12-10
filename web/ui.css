@@ -4817,6 +4817,9 @@ html.theme-switching *::after {
 .skeleton-row > .skeleton:first-child {
 	height: var(--skel-lead, 16px);
 }
+.skeleton-row > .skeleton:last-child {
+	width: var(--skel-last, auto);
+}
 @media (max-width: 639.98px) {
 	.skeleton-row {
 		grid-template-columns: minmax(0, 1fr);

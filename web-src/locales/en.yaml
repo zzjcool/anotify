@@ -1456,7 +1456,6 @@ caps:
     result_ttl: 'Result retention (s)'
     result_ttl_hint: '0 = never cleaned up.'
     save: 'Save'
-    saving: 'Saving…'
     step_basics: 'Basics'
     step_script: 'Script'
     step_advanced: 'Advanced (optional)'
@@ -2925,7 +2924,6 @@ namespaces:
     title: "Namespaces"
     subtitle: "The only hard isolation boundary: capabilities, sources, events and tasks are all scoped by it; default vars live here."
     refresh: "Refresh"
-    loading: "Loading…"
     empty: "No namespaces yet."
     empty_hint: Create one — capabilities, sources, events and tasks are isolated per namespace.
     col_capabilities: "Capabilities"

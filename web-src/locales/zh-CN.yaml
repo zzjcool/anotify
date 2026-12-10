@@ -1457,7 +1457,6 @@ caps:
     result_ttl: '结果保留（秒）'
     result_ttl_hint: '0 = 永不清理。'
     save: '保存'
-    saving: '保存中…'
     step_basics: '基础'
     step_script: '脚本'
     step_advanced: '高级（可选）'
@@ -2926,7 +2925,6 @@ namespaces:
     title: "命名空间"
     subtitle: "唯一的硬隔离边界：能力、源、事件、任务都按它隔离；这里管理默认 vars。"
     refresh: "刷新"
-    loading: "正在读取…"
     empty: "还没有命名空间。"
     empty_hint: 新建一个命名空间，能力、源、事件与任务都会按它隔离。
     col_capabilities: "能力"

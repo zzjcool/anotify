@@ -1456,7 +1456,6 @@ caps:
     result_ttl: 'Retención del resultado (s)'
     result_ttl_hint: '0 = no se limpia nunca.'
     save: 'Guardar'
-    saving: 'Guardando…'
     step_basics: 'Básico'
     step_script: 'Script'
     step_advanced: 'Avanzado (opcional)'
@@ -2925,7 +2924,6 @@ namespaces:
     title: "Espacios de nombres"
     subtitle: "El único límite de aislamiento fuerte: capacidades, fuentes, eventos y tareas se separan por él; las vars por defecto viven aquí."
     refresh: "Actualizar"
-    loading: "Cargando…"
     empty: "Todavía no hay espacios de nombres."
     empty_hint: Crea uno para aislar capacidades, orígenes, eventos y tareas por espacio de nombres.
     col_capabilities: "Capacidades"
