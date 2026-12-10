@@ -277,7 +277,11 @@ index:
     scroll_hint: 横にスクロールして 53 週すべてを表示
   steps:
     title: "ゼロから最初のイベントまで"
-    subtitle: "3 つが揃えば、ノードから最初のイベントを発行できます。"
+    subtitle: "ひとつの道筋：ログイン承認 → ソース作成 → 能力作成 → ノード登録 → 実行・上報。"
+    auth:
+      title: "Agent を連携（ログイン承認）"
+      desc: "このマシンでコマンド 1 本を実行するとログイン承認が完了し、上報用のキーが書き込まれます。"
+      state: "ステップ 1 · コマンドは下の「その他の連携方法」にあります"
     source:
       title: "ソースを作成"
       desc: "イベントの入口：スケジュール、Webhook、手動トリガー。"
@@ -295,6 +299,8 @@ index:
   quickstart:
     cta: 新しい Agent を連携
     title: Agent を連携
+    more_title: その他の連携方法
+    more_hint: コマンド・手動インストール・完全ガイド
     subtitle: Agent のイベント · イベントストリーム · タスク連鎖
     recommended: おすすめ
     copy: コピー
