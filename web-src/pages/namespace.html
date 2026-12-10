@@ -60,8 +60,10 @@
       <p class="c2-note">{{t "namespace.v4.vars_table_hint"}}</p>
       <div class="field"><label class="field-label" for="namespace-node">{{t "namespace.v4.node"}}</label><select id="namespace-node" class="select"></select></div>
       <div id="namespace-node-status" class="c2-note"></div>
+      <p id="namespace-node-truncated" class="field-hint" hidden></p>
       <div id="namespace-context-revision" class="c2-note"></div>
       <div id="namespace-nodes"></div>
+      <p id="namespace-vars-truncated" class="field-hint" hidden></p>
       <div id="namespace-effective-vars"></div>
       <p id="namespace-vars-missing" class="c2-note" role="status" hidden></p>
       <div class="c2-actions">
@@ -254,6 +256,10 @@
    * 走 `PUT /v1/namespaces/{name}/yaml`（唯一写入口）；别的层（local/node）的值不会被抄进来
    * （row.owned 判据在 web/vars-table.js 里，单测钉住）。 */
   const varsSetState = (text, error = false) => msg('namespace-vars-state', text, error);
+  const paintVarsTruncated = capDoc => {
+    const items = Array.isArray(capDoc?.items) ? capDoc.items : [];
+    A.paintTruncated('namespace-vars-truncated', VT.truncatedBasis(items), VT.CAPABILITY_LIST_LIMIT, n('vars_truncated_basis', { n: String(VT.CAPABILITY_LIST_LIMIT) }));
+  };
   const varsMarkDirty = () => { varsDirty = true; $('namespace-vars-save').disabled = false; };
   const varsView = {
     host: $('namespace-effective-vars'),
@@ -407,7 +413,9 @@
       varsRows = VT.buildRows({ effectiveVars: st.effectiveVars, machineVars: st.machineVars, localVars: st.localVars, nodeVars: st.nodeVars, namespaceVars: st.namespaceVars, required: nsRequired, layer: 'namespace' });
       varsEditing = null; varsDirty = false;
       renderVarsTable();
+      paintVarsTruncated(capDoc);
     } catch (e) {
+      A.paintTruncated('namespace-vars-truncated', false, VT.CAPABILITY_LIST_LIMIT);
       $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadEffective()));
     }
   }
@@ -425,7 +433,8 @@
       varsRows.forEach(row => { row.missing = false; });
       varsEditing = null; varsDirty = false;
       renderVarsTable();
-    } catch (e) { $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => refreshNamespaceVars())); }
+      paintVarsTruncated(capDoc);
+    } catch (e) { A.paintTruncated('namespace-vars-truncated', false, VT.CAPABILITY_LIST_LIMIT); $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => refreshNamespaceVars())); }
   }
   $('namespace-node').onchange = () => pickNode($('namespace-node').value);
 
@@ -439,6 +448,7 @@
     try {
       const doc = await A.api('/v1/nodes?limit=500');
       nodes = Array.isArray(doc.items) ? doc.items : [];
+      A.paintTruncated('namespace-node-truncated', VT.truncatedBasis(nodes), VT.CAPABILITY_LIST_LIMIT);
       const keep = $('namespace-node').value;
       $('namespace-node').replaceChildren(...nodes.map(row => { const o = make('option', null, row.metadata.name); o.value = row.metadata.name; return o; }));
       if (!nodes.length) {

@@ -13,6 +13,7 @@ common:
   request_rejected: '请求被拒绝 HTTP {code}'
   request_failed: '请求失败'
   truncated: 仅显示前 {n} 条，完整数量更大
+  aux_failed: '未取到（{reason}）'
   save_failed_fields: '保存失败：{n} 处需要修改'
   preview_failed_fields: '试运行失败：{n} 处需要修改'
   save_failed_raw: 'JSON 原文'
@@ -295,6 +296,7 @@ index:
     state_done: "已完成"
     state_current: "现在做这一步"
     state_todo: "等待上一步"
+    state_unknown: "暂时取不到，无法判断"
     all_done: "三步都齐了 —— 去源页面点「立即运行」，就会写出第一条事件。"
     all_done_link: "去源页面 →"
   quickstart:
@@ -425,6 +427,7 @@ message:
     pending_hint: "部署这个版本后，这条任务会在下一轮派发时被执行。"
     elapsed_ms: "耗时 {ms} ms"
     attempt: "尝试 / 上限"
+    facts_stale: "连接中断，显示的是上一次取到的状态"
     cancel: "取消任务"
     abandon: "放弃任务"
     rerun: "重跑"
@@ -1847,6 +1850,7 @@ nodes:
     machine_vars: '节点实际生效的 vars（不含命名空间默认）'
     vars_table_title: "变量总览（值 / 来源 / 谁需要）"
     vars_table_hint: "值按 local > node > namespace 逐键解析，来源由服务端给出；被能力要求但没有生效值的名字会标红 —— 那才是任务解析不到的值。"
+    vars_truncated_basis: "必填判定只基于前 {n} 个能力，超出的没有计入"
     vars_col_name: "名字"
     vars_col_value: "值"
     vars_col_source: "来源"

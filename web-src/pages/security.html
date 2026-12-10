@@ -1290,16 +1290,11 @@
   const LIST_LIMIT = 500;
 
   function paintTruncated(id, truncated) {
-    const node = document.getElementById(id);
-    if (!node) return;
-    node.hidden = !truncated;
-    node.textContent = truncated
-      ? t("common.truncated", { n: String(LIST_LIMIT) }, "仅显示前 {n} 条，完整数量更大")
-      : "";
+    Anotify.paintTruncated(id, truncated, LIST_LIMIT);
   }
 
   function countText(rows) {
-    return String(rows.length) + (rows.length >= LIST_LIMIT ? "+" : "");
+    return Anotify.truncatedCount(rows.length, LIST_LIMIT);
   }
 
   // 两张列表共用的错误卡：Anotify.loadErrorNode 自己翻译、自己带重试。

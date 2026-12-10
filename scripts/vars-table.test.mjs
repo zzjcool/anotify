@@ -403,3 +403,16 @@ test('静态守卫：两页只调用共享渲染，行构建器不许长回页�
 		}
 	}
 });
+
+test('truncatedBasis：能力列表到取数上限时判真，别处一律不谎报不全', () => {
+	const VT = load();
+	const caps = (n) => Array.from({ length: n }, (_, i) => ({ metadata: { name: 'cap-' + i }, spec: { requires: { values: ['vars.N'] } } }));
+	assert.equal(VT.CAPABILITY_LIST_LIMIT, 500);
+	assert.equal(VT.truncatedBasis([]), false);
+	assert.equal(VT.truncatedBasis(null), false);
+	assert.equal(VT.truncatedBasis(caps(499)), false);
+	assert.equal(VT.truncatedBasis(caps(500)), true);
+	assert.equal(VT.truncatedBasis(caps(10), 10), true);
+	assert.equal(VT.truncatedBasis(caps(10), 11), false);
+	assert.equal(VT.truncatedBasis(caps(10), 0), false);
+});

@@ -827,6 +827,9 @@
       if (terminal.has(task.phase) && task.idempotent === false) {
         body.append(el("p", { id: "task-no-retry", class: "card-sub b2-wrap", text: t("message.v4.retry_note") }));
       }
+      factsStaleMark = el("p", { id: "task-facts-stale", class: "field-error", hidden: true });
+      body.append(factsStaleMark);
+      paintFactsStale();
     }
     function paintResult(body) {
       body.replaceChildren();
@@ -985,7 +988,10 @@
     /* 可见性感知的事实轮询（#810）：SSE 只送日志，相位徽章不会自己走到终态。 */
     const ACTIVE_PHASES = new Set(["pending", "running"]);
     const TASK_REFRESH_MS = 5000;
+    const FACTS_STALE_FAILURES = 2;
     let factsTimer = null;
+    let factsFailures = 0;
+    let factsStaleMark = null;
     function factsKey(fact) {
       return JSON.stringify([fact.phase, fact.attempt, fact.maxAttempts, fact.waitingReason,
         fact.nextAttemptAt, fact.finishedAt, fact.nodeName, fact.cancelRequestedAt,
@@ -1001,17 +1007,27 @@
       if (!task || !ACTIVE_PHASES.has(task.phase) || document.visibilityState !== "visible") return;
       factsTimer = setTimeout(() => { factsTimer = null; refreshFacts(); }, TASK_REFRESH_MS);
     }
+    function paintFactsStale() {
+      const mark = factsStaleMark || node("task-facts-stale");
+      if (!mark) return;
+      const stale = factsFailures >= FACTS_STALE_FAILURES;
+      mark.hidden = !stale;
+      mark.textContent = stale ? t("message.v4.facts_stale", "连接中断，显示的是上一次取到的状态") : "";
+    }
     async function refreshFacts() {
       const current = revision;
       try {
         const resource = await api(nsPath("tasks", name));
         if (current !== revision || resource.kind !== "Task") return;
         const next = model.task(resource);
+        factsFailures = 0;
+        paintFactsStale();
         if (factsKey(next) === factsKey(task)) return;
         task = next;
         repaintFacts();
-      } catch {
-        // 读失败不拆页面：下一轮再试。
+      } catch (e) {
+        factsFailures += 1;
+        paintFactsStale();
       } finally {
         if (current === revision) scheduleFactsRefresh();
       }

@@ -693,6 +693,64 @@ test("nsList 空 scope：先引导 scope 再取严格列表，返回 {items,warn
 	assert.equal(out.items.length, 1);
 	assert.equal(out.items[0].metadata.name, "hook");
 	assert.equal(out.warnings.length, 1);
+	assert.equal(out.truncated, false);
+	assert.equal(out.limit, 500);
+});
+
+test("nsList 到取数上限时标记 truncated：调用方不许把截断当全量", async () => {
+	const items = Array.from({ length: 500 }, (_, i) => ({ metadata: { name: "s" + i } }));
+	const { A } = loadAnotify({
+		fetch: async (p) => {
+			if (p === "/v1/namespaces") return jsonResponse(NS_LIST_BODY);
+			return jsonResponse({ kind: "SourceList", metadata: {}, items });
+		},
+	});
+	const out = await A.nsList("sources");
+	assert.equal(out.items.length, 500);
+	assert.equal(out.truncated, true);
+});
+
+test("truncatedCount 只在上限已到时给 +（截断的计数不能被当成全量）", () => {
+	const { A } = loadAnotify();
+	assert.equal(A.truncatedCount(12, 500), "12");
+	assert.equal(A.truncatedCount(499, 500), "499");
+	assert.equal(A.truncatedCount(500, 500), "500+");
+	assert.equal(A.truncatedCount(12, 0), "12");
+	assert.equal(A.truncatedCount(12), "12");
+});
+
+test("truncatedNode / paintTruncated 共用 common.truncated 文案，不截断时不留空行", () => {
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = { "common.truncated": "仅显示前 {n} 条，完整数量更大" };
+	const node = A.truncatedNode(500, null, "list-truncated");
+	assert.equal(node.getAttribute("class"), "field-hint");
+	assert.equal(node.getAttribute("data-truncated"), "");
+	assert.equal(node.id, "list-truncated");
+	assert.equal(node.textContent, "仅显示前 500 条，完整数量更大");
+
+	A.paintTruncated(node, true, 500);
+	assert.equal(node.hidden, false);
+	assert.equal(node.textContent, "仅显示前 500 条，完整数量更大");
+	A.paintTruncated(node, false, 500);
+	assert.equal(node.hidden, true);
+	assert.equal(node.textContent, "");
+	assert.equal(A.paintTruncated("no-such-node", true, 500), null);
+});
+
+test("auxFailNode：说清「未取到（原因）」，有重试回调才给重试按钮", () => {
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = {};
+	const row = A.auxFailNode(Object.assign(new Error("boom"), { status: 500 }), () => {});
+	assert.equal(row.getAttribute("class"), "field-error");
+	assert.equal(row.getAttribute("data-aux-fail"), "");
+	assert.match(row.children[0].textContent, /未取到（服务端出错）/);
+	const retry = row.children.find((c) => c.getAttribute && c.getAttribute("data-aux-retry") === "");
+	assert.ok(retry, "有重试回调时必须给一个重试按钮");
+	assert.equal(retry.textContent, "重试");
+
+	const bare = A.auxFailNode(Object.assign(new Error("boom"), { status: 500 }));
+	assert.equal(bare.children.length, 1);
+	assert.match(bare.children[0].textContent, /未取到（服务端出错）/);
 });
 
 test("nsList 引导失败：抛引导请求自己的错误，不请求列表端点", async () => {

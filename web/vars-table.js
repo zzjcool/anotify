@@ -93,6 +93,15 @@
 	 * 「本层没有」：node 层被 local 覆盖、ns 层被 node 覆盖时，任务照样解析得到值，
 	 * 把它标红等于教用户改一个改不动的东西。
 	 */
+	var CAPABILITY_LIST_LIMIT = 500;
+
+	function truncatedBasis(capabilities, limit) {
+		var items = Array.isArray(capabilities) ? capabilities : [];
+		var max = limit == null ? CAPABILITY_LIST_LIMIT : Number(limit);
+		if (!(max > 0)) return false;
+		return items.length >= max;
+	}
+
 	function buildRows(input) {
 		var src = input || {};
 		// 参数名与 wire 字段同名（status.effectiveVars / machineVars / localVars /
@@ -248,6 +257,8 @@
 		checkVarName: checkVarName,
 		capabilityLabel: capabilityLabel,
 		requiredNames: requiredNames,
+		truncatedBasis: truncatedBasis,
+		CAPABILITY_LIST_LIMIT: CAPABILITY_LIST_LIMIT,
 		buildRows: buildRows,
 		rowsToVars: rowsToVars,
 		suggestNames: suggestNames,

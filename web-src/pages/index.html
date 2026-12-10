@@ -535,6 +535,9 @@
   .fe-step[data-state="done"] .fe-state {
     color: var(--pill-success-fg);
   }
+  .fe-step[data-state="unknown"] .fe-state {
+    color: var(--warn);
+  }
   .fe-done {
     display: flex;
     flex-wrap: wrap;
@@ -1176,6 +1179,7 @@
         <div id="flow-host" class="overflow-x-auto" aria-busy="true">
           <div class="skeleton flow-skel" aria-hidden="true"></div>
         </div>
+        <div id="flow-note" class="card-sub"></div>
       </div>
     </section>
 
@@ -1538,7 +1542,7 @@
         const li = document.querySelector('.fe-step[data-step="' + step + '"]');
         if (!li) return;
         const done = FIRST_EVENT[step] === true;
-        const state = done ? "done" : step === current ? "current" : "todo";
+        const state = done ? "done" : FIRST_EVENT[step] === null ? "unknown" : step === current ? "current" : "todo";
         li.dataset.state = state;
         // 空实例：三步全亮（都还得到，不让第 2/3 步看起来是「不可用」）。
         li.classList.toggle("is-lit", empty && state !== "done");
@@ -1548,7 +1552,7 @@
         if (stateEl) {
           stateEl.textContent = t(
             "index.steps.state_" + state,
-            state === "done" ? "已完成" : state === "current" ? "现在做这一步" : "等待上一步",
+            state === "done" ? "已完成" : state === "unknown" ? "暂时取不到，无法判断" : state === "current" ? "现在做这一步" : "等待上一步",
           );
         }
       });
@@ -1598,7 +1602,10 @@
       renderSummary();
       renderHeatmap();
       // 三步卡不阻塞主数据：它自己 catch 自己的失败，坏了也不拿走首页其余部分。
-      loadFirstEvent().catch(() => {});
+      loadFirstEvent().catch(() => {
+        FE_STEPS.forEach(step => { FIRST_EVENT[step] = null; });
+        renderFirstEvent();
+      });
       await loadEvents();
       await loadLatestFlow();
     }
@@ -1671,6 +1678,16 @@
       return row;
     }
 
+    const FLOW_LIST_LIMIT = 500;
+
+    function paintFlowNote(err, truncated) {
+      const host = document.getElementById("flow-note");
+      if (!host) return;
+      host.replaceChildren();
+      if (err) host.append(window.Anotify.auxFailNode(err, loadLatestFlow));
+      else if (truncated) host.append(window.Anotify.truncatedNode(FLOW_LIST_LIMIT));
+    }
+
     function flowEmptyNode() {
       return window.Anotify.emptyNode({
         icon: IX_EMPTY_FLOW_ICON,
@@ -1682,7 +1699,9 @@
     async function loadLatestFlow() {
       const host = document.getElementById("flow-host");
       const card = document.getElementById("latest-flow");
+      const note = document.getElementById("flow-note");
       const latest = LATEST_EVENTS.find(e => e.spec.traceUID);
+      if (note) note.replaceChildren();
       if (host._graph?.destroy) host._graph.destroy();
       host.replaceChildren();
       host.removeAttribute("aria-busy");
@@ -1738,15 +1757,23 @@
         // 那就可能把别的命名空间的源配置画到这张图上。
         let baseGraph = null;
         if (sourceName) {
-          const [sourcesDoc, capsDoc] = await Promise.all([
-            api(nsPathIn(flowNs, "sources") + "?limit=500").catch(() => null),
-            api(nsPathIn(flowNs, "capabilities") + "?limit=500").catch(() => null),
+          const [sourcesRes, capsRes] = await Promise.all([
+            api(nsPathIn(flowNs, "sources") + "?limit=" + FLOW_LIST_LIMIT).then(
+              doc => ({ doc, err: null }),
+              err => ({ doc: null, err }),
+            ),
+            api(nsPathIn(flowNs, "capabilities") + "?limit=" + FLOW_LIST_LIMIT).then(
+              doc => ({ doc, err: null }),
+              err => ({ doc: null, err }),
+            ),
           ]);
           baseGraph = await loadSourceTopology(sourceName, {
-            // 传 [] 而不是 undefined：后者会让它回退去拉「当前范围」的列表。
-            sources: sourcesDoc || [],
-            capabilities: capsDoc || [],
+            sources: sourcesRes.doc || [],
+            capabilities: capsRes.doc || [],
           });
+          paintFlowNote(sourcesRes.err || capsRes.err, [sourcesRes.doc, capsRes.doc].some(
+            doc => doc && itemsOf(doc).length >= FLOW_LIST_LIMIT,
+          ));
         }
         G.taskChain(host, {
           tasks: doc.tasks, baseGraph: baseGraph, sourceLabel: sourceName,

@@ -12,6 +12,7 @@ common:
   request_rejected: 'リクエスト拒否 HTTP {code}'
   request_failed: 'リクエスト失敗'
   truncated: 先頭 {n} 件のみ表示しています（実際の件数はもっと多い）
+  aux_failed: '取得できませんでした（{reason}）'
   save_failed_fields: '保存できませんでした：{n} か所の修正が必要です'
   preview_failed_fields: '試行に失敗しました：{n} か所の修正が必要です'
   save_failed_raw: 'JSON 原文'
@@ -294,6 +295,7 @@ index:
     state_done: "完了"
     state_current: "今この手順"
     state_todo: "前の手順待ち"
+    state_unknown: "取得できず、判定できません"
     all_done: "3 つが揃いました。ソースページを開いて「今すぐ実行」を押すと、最初のイベントが書き込まれます。"
     all_done_link: "ソースページへ →"
   quickstart:
@@ -424,6 +426,7 @@ message:
     pending_hint: "このバージョンがデプロイされると、次の配信ラウンドでこのタスクが実行されます。"
     elapsed_ms: "所要 {ms} ms"
     attempt: "試行 / 上限"
+    facts_stale: "接続が切れています。表示は最後に取得した状態です"
     cancel: "タスクを取消"
     abandon: "タスクを放棄"
     rerun: "再実行"
@@ -1846,6 +1849,7 @@ nodes:
     machine_vars: 'このノードで実際に有効な vars（名前空間の既定を除く）'
     vars_table_title: "変数の一覧（値 / 出所 / 必要とする能力）"
     vars_table_hint: "値は local > node > namespace の順にキー単位で解決され、出所はサーバーが返します。能力が要求しているのに有効値が無い名前は赤で示します — タスクが解決できない値です。"
+    vars_truncated_basis: "必須判定は先頭 {n} 件の能力のみに基づきます（それ以降は未計上）"
     vars_col_name: "名前"
     vars_col_value: "値"
     vars_col_source: "出所"

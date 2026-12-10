@@ -2727,9 +2727,14 @@
 	 * 缺省 limit=50。这里的调用方（能力/源/拓扑）要的是**整份列表**去计数与建图，
 	 * 跟着缺省走就会在第 51 项上静默截断 —— 计数变假、拓扑少节点，而且不报错。
 	 * 分页是给"列表页"用的；这里显式要上限，行为和加接口之前一致。 */
+	const NS_LIST_LIMIT = 500;
+
 	async function nsList(plural) {
 		await ensureScope();
-		return apiList(nsPath(plural) + "?limit=500");
+		const list = await apiList(nsPath(plural) + "?limit=" + NS_LIST_LIMIT);
+		list.truncated = list.items.length >= NS_LIST_LIMIT;
+		list.limit = NS_LIST_LIMIT;
+		return list;
 	}
 
 	/**
@@ -4400,6 +4405,63 @@
 	document.addEventListener("scroll", reflowActionMenus, { passive: true, capture: true });
 	window.addEventListener("resize", reflowActionMenus);
 	document.addEventListener("transitionend", reflowActionMenus, true);
+
+	function truncatedText(limit, text) {
+		if (text != null && text !== "") return String(text);
+		return t(
+			"common.truncated",
+			{ n: String(limit) },
+			"仅显示前 {n} 条，完整数量更大",
+		);
+	}
+
+	function truncatedCount(n, limit) {
+		const shown = Number(n) || 0;
+		return String(shown) + (limit > 0 && shown >= limit ? "+" : "");
+	}
+
+	function truncatedNode(limit, text, id) {
+		const node = el("p", { class: "field-hint", "data-truncated": "" });
+		if (id) node.id = id;
+		node.textContent = truncatedText(limit, text);
+		return node;
+	}
+
+	function paintTruncated(target, truncated, limit, text) {
+		const node =
+			typeof target === "string" ? document.getElementById(target) : target;
+		if (!node) return null;
+		node.hidden = !truncated;
+		node.textContent = truncated ? truncatedText(limit, text) : "";
+		return node;
+	}
+
+	function auxFailNode(err, onRetry) {
+		const facts = errorFacts(err);
+		const row = el("p", { class: "field-error", "data-aux-fail": "" });
+		row.append(
+			el("span", {
+				text: t(
+					"common.aux_failed",
+					{ reason: facts.title },
+					"未取到（{reason}）",
+				),
+			}),
+		);
+		if (typeof onRetry === "function" && facts.retry) {
+			row.append(
+				el("span", { text: " · " }),
+				el("button", {
+					type: "button",
+					class: "btn btn-ghost btn-sm",
+					"data-aux-retry": "",
+					text: facts.retryLabel,
+					onclick: onRetry,
+				}),
+			);
+		}
+		return row;
+	}
 
 	function emptyNode(spec) {
 		const o = spec && typeof spec === "object" ? spec : {};
@@ -7013,6 +7075,10 @@
 		reflowActionMenus,
 		noMatchNode,
 		emptyNode,
+		truncatedCount,
+		truncatedNode,
+		paintTruncated,
+		auxFailNode,
 		pagedList,
 		replayPages,
 		icon,

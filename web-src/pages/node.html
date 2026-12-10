@@ -144,6 +144,7 @@
       <div class="card-title">{{t "nodes.v4.vars_table_title"}}</div>
       <p class="c2-note">{{t "nodes.v4.vars_table_hint"}}</p>
       <p id="node-vars-paused" class="vars-paused" role="status" hidden>{{t "nodes.v4.vars_refresh_paused"}}</p>
+      <p id="node-vars-truncated" class="field-hint" hidden></p>
       <div id="node-vars-table"></div>
       <p id="node-vars-missing" class="c2-note" role="status" hidden></p>
       <div class="c2-actions">
@@ -248,7 +249,9 @@
         ns ? A.api('/v1/namespaces/' + encodeURIComponent(ns) + '/capabilities?limit=500') : Promise.resolve({ items: [] }),
       ]);
       if (seq !== varsSeq) return;
-      varsRequired = VT.requiredNames(Array.isArray(capDoc?.items) ? capDoc.items : []);
+      const capItems = Array.isArray(capDoc?.items) ? capDoc.items : [];
+      varsRequired = VT.requiredNames(capItems);
+      A.paintTruncated('node-vars-truncated', VT.truncatedBasis(capItems), VT.CAPABILITY_LIST_LIMIT, t('vars_truncated_basis', { n: String(VT.CAPABILITY_LIST_LIMIT) }));
       const st = resource.status || {};
       varsRows = VT.buildRows({ effectiveVars: st.effectiveVars, machineVars: st.machineVars, localVars: st.localVars, nodeVars: st.nodeVars, namespaceVars: st.namespaceVars, required: varsRequired, layer: 'node' });
       varsEditing = null; varsDirty = false;
@@ -256,6 +259,7 @@
       if (!ns) varsSetState(t('vars_no_context'));
     } catch (e) {
       if (seq !== varsSeq) return;
+      A.paintTruncated('node-vars-truncated', false, VT.CAPABILITY_LIST_LIMIT);
       $('node-vars-table').replaceChildren(A.loadErrorNode(e, () => refreshVars(true)));
     }
   }

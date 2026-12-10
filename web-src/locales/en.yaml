@@ -12,6 +12,7 @@ common:
   request_rejected: 'request rejected HTTP {code}'
   request_failed: 'request failed'
   truncated: Showing the first {n} only; the total is larger
+  aux_failed: 'Couldn''t load ({reason})'
   save_failed_fields: 'Couldn''t save: {n} fields need attention'
   preview_failed_fields: 'Dry run failed: {n} fields need attention'
   save_failed_raw: 'Raw JSON'
@@ -294,6 +295,7 @@ index:
     state_done: "Done"
     state_current: "Do this now"
     state_todo: "Waiting for the previous step"
+    state_unknown: "Couldn''t check — unknown"
     all_done: "All three are in place — open a source and hit “Run now” to write your first event."
     all_done_link: "Go to sources →"
   quickstart:
@@ -424,6 +426,7 @@ message:
     pending_hint: "Once this version is deployed, the task is dispatched on the next round."
     elapsed_ms: "Took {ms} ms"
     attempt: "Attempt / maximum"
+    facts_stale: "Connection lost — showing the last state fetched"
     cancel: "Cancel task"
     abandon: "Abandon task"
     rerun: "Run again"
@@ -1846,6 +1849,7 @@ nodes:
     machine_vars: 'vars in effect on this node (namespace defaults excluded)'
     vars_table_title: "Variables at a glance (value / source / who needs it)"
     vars_table_hint: "Values resolve per key as local > node > namespace, and the source comes from the server. A name a capability requires but nothing provides is highlighted - that is the value a task would fail to resolve."
+    vars_truncated_basis: "Required/optional is judged on the first {n} capabilities only; any beyond that are not counted"
     vars_col_name: "Name"
     vars_col_value: "Value"
     vars_col_source: "Source"
