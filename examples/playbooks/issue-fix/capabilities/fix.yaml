@@ -191,7 +191,7 @@ spec:
            （go test ./<改动的包>、make fe）。
            **不要跑** make pr-ready / make ci / run_all.sh / 任何 e2e 或 playwright 套件
            （各 20–40 分钟，CI 会做；实测有一跳把 90 分钟预算烧在 pr-ready 上被砍，见 issue 880）。
-           **收工前必须把最新 main 合进来**：git fetch origin $BASE_BRANCH &&
+           **收工前必须把最新 $BASE_BRANCH 合进来**：git fetch origin $BASE_BRANCH &&
            git merge origin/$BASE_BRANCH（冲突在本分支当场解，不许 force push）。这条也是门禁第一条。
         3.5 **不写解释性注释**：只留导出符号的 doc 注释与带锚点的「为什么」。加了 N 行实现注释就在同一目录删 N 行
            能自述的旧注释——棘轮是新注释自己付账，红了只许删，不许改基线。

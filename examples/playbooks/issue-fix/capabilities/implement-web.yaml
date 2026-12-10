@@ -199,9 +199,9 @@ spec:
         1. 先 gh issue view $issue --repo $repo 读全文，再读相关代码。
         2. 你已经在一个独立的 git worktree 里，当前分支就是 pi-subagent/issue-$issue-$area-r$round，
            基线是 origin/$BASE_BRANCH。不许 git checkout、不许 reset、不许动别的 worktree。
-           **收工前必须把最新 main 合进来**：git fetch origin $BASE_BRANCH &&
+           **收工前必须把最新 $BASE_BRANCH 合进来**：git fetch origin $BASE_BRANCH &&
            git merge origin/$BASE_BRANCH（冲突在本分支当场解，不许 force push）。
-           这条也进了门禁清单的第一条，脚本会在你退出后重跑：分支里不含最新 main 就不算完成。
+           这条也进了门禁清单的第一条，脚本会在你退出后重跑：分支里不含最新 $BASE_BRANCH 就不算完成。
            冲突要在**你这跳**解掉 —— 拖到合并我的时候再撞，就只能由别人手工收拾。
         3. 改完只跑**相关包**的门禁，把真实输出写进提交说明或日志。**不要跑 make ci / go test ./... 全量，
            也不要跑 make pr-ready**——那两步由 CI 做（pr-ready 一次 20–40 分钟），在你这跳跑会把预算烧光。
