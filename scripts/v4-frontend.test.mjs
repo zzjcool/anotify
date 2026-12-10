@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { RULE, scanPageHtml } from "./check-raw-fetch.mjs";
+import { LANGS, parseLocale } from "./check-i18n-keys.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -1158,23 +1159,34 @@ test("#1123 配置页、后台页与源编辑器不再把机器原文直接上�
 	assert.match(editor, /source_detail\.secret_set_yes/, "与源详情页共用同一句 secret_set 文案");
 });
 
-test("#1123 e2e 对 CAS 上屏文本的断言绑在产品输出上：人话进 innerText，机器事实读 .source-error 的 title", () => {
-	const { A } = loadAnotify();
+test("#1123 e2e 对 CAS 上屏文本的断言与 locale 无关：人话非空且不夹协议串，机器事实只读 .source-error 的 title", () => {
+	const { A, sandbox } = loadAnotify();
 	const err = { status: 409, reason: "resource_version_conflict", message: "resource version conflict: want 7 got 3" };
-	const line = A.errorLine(err);
 	const facts = A.errorFacts(err);
 	assert.ok(facts.copy.includes("reason: resource_version_conflict"), "机器事实必须留在复制详情里，e2e 的 title 断言才有东西可读");
-	assert.doesNotMatch(line, /resource_version_conflict/, "人话里没有协议串 —— 上屏文本才敢被人读");
 	const fixture = readFileSync(path.join(ROOT, "scripts/e2e/fixtures/f3/f3-source.mjs"), "utf8");
 	for (const box of ["#form-result", "#action-error"]) {
 		assert.ok(
 			fixture.includes(`document.querySelector('${box} .source-error')?.title || '').includes('resource_version_conflict')`),
-			box + " 的 CAS 断言读 .source-error 的 title（改了上屏文案不该再让 e2e 等协议串）",
+			box + " 的 CAS 断言读 .source-error 的 title（机器事实，locale 中立）",
 		);
-		assert.ok(fixture.includes(`await page.locator('${box}').innerText()`), box + " 另有一条人话断言");
+		assert.ok(fixture.includes(`await casHuman(page, '${box}')`), box + " 的人话断言走 casHuman（读上屏文本，不写死文案）");
 	}
-	const human = line.split("，")[0];
-	assert.ok(fixture.includes(human), "e2e 断言的人话取自 errorLine 的真实输出，改文案就会红：" + human);
+	const helper = fixture.slice(fixture.indexOf("async function casHuman("));
+	const body = helper.slice(0, helper.indexOf("\n}"));
+	assert.match(body, /locator\(box \+ ' \.source-error'\)\.evaluate/, "人话取自 .source-error 自己的 textContent");
+	assert.match(body, /assert\.ok\(seen\.human,/, "人话不能为空");
+	assert.match(body, /doesNotMatch\(seen\.human, \/resource_version_conflict\|status:\|reason:/, "人话里夹了机器事实就红");
+	for (const lang of LANGS) {
+		const entries = parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries;
+		sandbox.AnotifyI18n = Object.fromEntries([...entries].map(([k, v]) => [k, v.value]));
+		const human = A.errorLine(err);
+		assert.ok(human.length > 10, lang + " 的 CAS 人话有文案");
+		assert.doesNotMatch(human, /resource_version_conflict/, lang + " 的人话里没有协议串");
+		assert.ok(!fixture.includes(human), lang + " 的整句人话不得写进夹具（写死一句就只在那一语言下成立）");
+		const clause = human.split(/[，,;；—]/)[0].trim();
+		assert.ok(clause.length > 3 && !fixture.includes(clause), lang + " 的首句片段也不得写进夹具：" + clause);
+	}
 	assert.doesNotMatch(
 		fixture,
 		/#(?:form-result|action-error)'\)\.textContent\.includes\('resource_version_conflict'\)/,
