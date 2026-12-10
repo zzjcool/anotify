@@ -1398,7 +1398,10 @@
 
     if (PASSKEYS.length === 0) {
       // 空态落在 #passkey-list **内部**（ux_regression #22 读它的 innerText）。
-      // #1127：空态自带主按钮（与页头同一个 addPasskey），文案只说结果不说方位。
+      // #1127：空态自带主按钮（与页头同一个 addPasskey）；#890 的自举标记锁在创建时就生效。
+      const stepUpLocked = !!(PWD && PWD.bootstrapOnly);
+      const stepUpReason =
+        document.getElementById("recovery-stepup-hint")?.textContent || "";
       const box = el("div", { class: "empty sec-empty" });
       const ico = el("span", { class: "sec-empty-ico" });
       ico.innerHTML =
@@ -1413,7 +1416,7 @@
           class: "sec-empty-desc",
           text: t(
             "security.empty_passkeys",
-            "添加 Passkey 后，这台设备可用指纹或 Face ID 直接登录。",
+            "添加 Passkey 后，这台设备可用指纹或 Face ID 直接登录，不必再输密码。",
           ),
         }),
         el(
@@ -1422,8 +1425,10 @@
           el("button", {
             type: "button",
             id: "passkey-add-empty",
-            class: "btn btn-primary",
-            text: t("passkeyenroll.local_button", "本机添加"),
+            class: "btn",
+            text: "+ " + t("passkeyenroll.local_button", "本机添加"),
+            disabled: stepUpLocked ? "" : null,
+            title: stepUpLocked && stepUpReason ? stepUpReason : null,
             onclick: () => addPasskey(),
           }),
         ),
@@ -1908,7 +1913,12 @@
             "security.recovery.stepup_requirement",
             "重签要先验证一次身份（当前密码或 Passkey），且这个凭据必须是本次登录之前就有的。既没有密码也没有 Passkey 的账户无法重签 —— 现在设置密码只解决「以后还能登录」，不会恢复重签能力（这次自举会标记账号）。请立即把现有恢复码保存到安全的地方：用尽就再也进不来。",
           );
-    for (const id of ["passkey-add-btn", "enroll-entry-btn", "recovery-regen-btn"]) {
+    for (const id of [
+      "passkey-add-btn",
+      "passkey-add-empty",
+      "enroll-entry-btn",
+      "recovery-regen-btn",
+    ]) {
       const btn = document.getElementById(id);
       if (!btn) continue;
       btn.disabled = locked;

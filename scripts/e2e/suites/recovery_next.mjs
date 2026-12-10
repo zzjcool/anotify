@@ -684,6 +684,7 @@ async function main() {
 				document.getElementById("recovery-stepup-hint")?.textContent || "",
 			regen: document.getElementById("recovery-regen-btn")?.disabled,
 			add: document.getElementById("passkey-add-btn")?.disabled,
+			addEmpty: document.getElementById("passkey-add-empty")?.disabled,
 			enroll: document.getElementById("enroll-entry-btn")?.disabled,
 		}));
 		H.check(
@@ -700,9 +701,10 @@ async function main() {
 			state.hint,
 		);
 		H.check(
-			"#890 第三态锁住重签 / 补建 Passkey / 批准新设备三个入口",
+			"#890 第三态锁住重签 / 补建 Passkey（页头与空态两面）/ 批准新设备",
 			state.regen === true &&
 				state.add === true &&
+				state.addEmpty === true &&
 				state.enroll === true,
 			JSON.stringify(state),
 		);

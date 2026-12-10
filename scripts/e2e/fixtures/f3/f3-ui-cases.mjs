@@ -1159,12 +1159,12 @@ async function ux22(c) {
       buttons: Array.from(document.querySelectorAll("button")).map(b => (b.textContent || "").trim()).slice(0, 10),
       count: document.querySelectorAll("#passkey-list [data-passkey], #passkey-list li").length,
     }));
+    const addText = /本机添加|Add on this device|このデバイス|este dispositivo/i;
     assert.ok(copy.empty.length > 0, "#22 the empty passkey list renders a meaningful enrollment anchor: " + copy.empty);
-    assert.match(copy.empty, /本机添加|Add on this device|この端末|este dispositivo/i, "#22 the empty state points at this device: " + copy.empty);
+    assert.match(copy.empty, addText, "#22 the empty state points at this device: " + copy.empty);
     assert.ok(!/在新设备添加|点右上角「\+ 添加 Passkey」/.test(copy.empty), "#22 obsolete add-on-new-device copy is gone: " + copy.empty);
     /* #1127：空态自带「本机添加」CTA（与页头同一个 addPasskey），#376 的「全页唯一入口」由本单取代。
        隐藏的恢复码 nudge（文案也含「本机添加」）不在范围内。 */
-    const addText = /本机添加|Add on this device|この端末|este dispositivo/i;
     assert.doesNotMatch(copy.empty, /页头|页面顶部|page header|ページ上部|cabecera|右上角/i, "#1127 the empty state states the outcome instead of pointing at the page header: " + copy.empty);
     assert.equal(await d.page.locator('.page-head button').filter({ hasText: addText }).count(), 1, "#22 the page-header add control stays unique inside the header: " + JSON.stringify(copy.buttons));
     const add = d.page.locator('#passkey-list button').filter({ hasText: addText });
