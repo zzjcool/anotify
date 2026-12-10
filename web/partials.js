@@ -887,7 +887,7 @@
 				giveUp();
 				return;
 			}
-			const r = await fetch("/v1/namespaces", { credentials: "include" });
+			const r = await apiFetch("/v1/namespaces", null);
 			if (!r.ok) {
 				giveUp();
 				return;
@@ -1871,7 +1871,7 @@
 		async function notifyFailedTotal() {
 			const ns = scopeAllMode ? "*" : scopeNamespace();
 			if (!ns) return null;
-			const r = await fetch("/v1/namespaces", { credentials: "include" });
+			const r = await apiFetch("/v1/namespaces", null);
 			if (!r.ok) return null;
 			const j = await r.json().catch(() => null);
 			if (!j || !Array.isArray(j.items)) return null;
@@ -2601,7 +2601,7 @@
 		if (scopeAllMode) return Promise.resolve(scope);
 		if (scopeNamespace()) return Promise.resolve(scope);
 		if (scopeReady) return scopeReady;
-		scopeReady = fetch("/v1/namespaces", { credentials: "include" })
+		scopeReady = apiFetch("/v1/namespaces", null)
 			.then((r) => {
 				if (r.ok) return r.json().then((j) => ({ body: j }));
 				return r
@@ -2875,13 +2875,12 @@
 	const API_TIMEOUT_MS = 30000;
 
 	function apiTimeoutMs(asked) {
-		if (asked === undefined) return API_TIMEOUT_MS;
-		const ms = Number(asked);
-		if (ms === 0) return 0;
-		return Number.isFinite(ms) && ms > 0 ? ms : API_TIMEOUT_MS;
+		if (typeof asked !== "number" || !Number.isFinite(asked) || asked < 0) return API_TIMEOUT_MS;
+		return asked;
 	}
 
-	async function apiFetch(path, init, timeoutMs) {
+	async function apiFetch(path, init, asked, consume) {
+		const timeoutMs = apiTimeoutMs(asked);
 		const o = Object.assign({ credentials: "include" }, init);
 		const caller = o.signal;
 		const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -2902,11 +2901,12 @@
 			o.signal = controller.signal;
 		}
 		try {
-			return await fetch(path, o);
+			const res = await fetch(path, o);
+			return consume ? await consume(res) : res;
 		} catch (err) {
 			if (!timedOut) throw err;
 			const timeout = new Error(
-				t("common.err.msg.timeout", { seconds: String(Math.round(timeoutMs / 1000)) }, "等待 {seconds} 秒没有响应"),
+				t("common.err.msg.timeout", { seconds: String(Math.max(1, Math.round(timeoutMs / 1000))) }, "等待 {seconds} 秒没有响应"),
 			);
 			timeout.status = 0;
 			timeout.reason = "Timeout";
@@ -2945,14 +2945,16 @@
 	/**
 	 * api 是页面访问后端的唯一入口：会话门闩、首个 401 跳转去抖、Status 拆解、requestId、204/空体都在这里。
 	 * `raw: true` 时不解析也不按状态码抛错，回传 `{ res, status }` —— 给要读 text()/blob()/响应头
-	 * 或要按状态码分支的调用点（#938）。这类调用点判失败时用 errorFrom(res)，别再自己拼 "HTTP "+status。超时默认 30s（#1117），`timeoutMs: 0` 表示这一次不限时。
+	 * 或要按状态码分支的调用点（#938）；这类点再给 `read: (res) => res.text()` 就让正文也在超时窗口内读完，失败按 errorFrom(res) 折错。超时默认 30s（#1117），`timeoutMs: 0` 表示这一次不限时。
 	 */
 	async function api(path, opts) {
 		// 写入口按 Content-Type 判 415（#919）：带 body 的调用默认按 JSON 发，显式给了头的不动。
 		const o = Object.assign({}, opts);
 		const raw = !!o.raw;
-		const timeoutMs = apiTimeoutMs(o.timeoutMs);
+		const read = typeof o.read === "function" ? o.read : null;
+		const asked = o.timeoutMs;
 		delete o.raw;
+		delete o.read;
 		delete o.timeoutMs;
 		if (o.body != null && !(o.headers && (o.headers["Content-Type"] || o.headers["content-type"]))) {
 			o.headers = Object.assign({ "Content-Type": "application/json" }, o.headers || {});
@@ -2967,7 +2969,10 @@
 		// 已 catch，不会 reject）。但它**改不了已经求值过的 path** —— ns 私有资源
 		// 必须走 `nsApi`/`nsList`，先引导再拼路径。公开页没有会话，引不出 scope。
 		if (isAuthedPage) await ensureScope();
-		const res = await apiFetch(path, o, timeoutMs);
+		return apiFetch(path, o, asked, (res) => settleResponse(res, raw, read));
+	}
+
+	async function settleResponse(res, raw, read) {
 		// 401 = 未登录/会话过期：**首个** 401 负责跳登录页（见 loginRedirecting），
 		// 不是“后端未连接”：如实跳转，不伪造数据。raw 模式由调用方判（登录页要读 401 的正文）。
 		if (res.status === 401) {
@@ -2985,7 +2990,11 @@
 				throw unauthorized;
 			}
 		}
-		if (raw) return { res, status: res.status };
+		if (raw) {
+			const out = { res, status: res.status };
+			if (read) out.body = await read(res);
+			return out;
+		}
 		if (!res.ok) throw await errorFrom(res);
 		// 204 No Content / 205 Reset Content 没有响应体（v4 的 DELETE 一律 204，见
 		// internal/server/resource_*.go 的 `WriteHeader(http.StatusNoContent)`）。
@@ -3008,14 +3017,22 @@
 	}
 
 	/** errorFrom 把 raw 模式拿到的 Response 折成 api() 同形状的错误（status / reason / message / details / requestId）。 */
-	async function errorFrom(res) {
-		let body = null;
-		try {
-			body = await res.json();
-		} catch (e) {
-			/* 非 JSON（网关错误页、二进制体）：不伪造 reason，只留状态码 */
+	async function errorFrom(res, body) {
+		let parsed = body;
+		if (parsed === undefined) {
+			try {
+				parsed = await res.json();
+			} catch (e) {
+				/* 非 JSON（网关错误页、二进制体）：不伪造 reason，只留状态码 */
+			}
+		} else if (typeof parsed === "string") {
+			try {
+				parsed = JSON.parse(parsed);
+			} catch (e) {
+				parsed = null;
+			}
 		}
-		return apiError(res && res.status, body, responseRequestID(res));
+		return apiError(res && res.status, parsed, responseRequestID(res));
 	}
 
 	/* ---------- 当前用户 / 登出 ---------- */

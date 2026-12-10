@@ -918,6 +918,182 @@ test("#1117 超时归到 offline 处境：文案与重试都走 errorKind，不�
 	assert.equal(actions.length, 1, "超时错误必须带重试按钮，否则用户只能刷页");
 });
 
+function hangUntilAbort(init) {
+	return new Promise((_resolve, reject) => {
+		const onAbort = () => reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" }));
+		if (!init || !init.signal) return;
+		if (init.signal.aborted) onAbort();
+		else init.signal.addEventListener("abort", onAbort);
+	});
+}
+
+test("#1117 authed 页首屏：scope 引导挂起也到点落定，挂起的 promise 不被缓存", async () => {
+	let nsCalls = 0;
+	const run = loadAnotify({
+		pathname: "/keys.html",
+		fetch: (path, init) => {
+			if (path === "/v1/namespaces") {
+				nsCalls += 1;
+				return hangUntilAbort(init);
+			}
+			return jsonResponse({ id: "usr_1" });
+		},
+	});
+	const clock = fakeClock(run);
+	const pending = run.A.api("/v1/keys");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [30000], "引导请求也拿到 30s 上限");
+	clock.next();
+	assert.deepEqual(plain(await pending), { id: "usr_1" }, "引导超时不阻塞页面：cluster 路径照常返回");
+	assert.equal(nsCalls, 1);
+	throwsWith(() => run.A.nsPath("capabilities"), { status: 0, reason: "Timeout" });
+	const second = run.A.api("/v1/keys");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(nsCalls, 2, "失败不缓存：下一次请求重新引导，而不是永远 pending");
+	clock.next();
+	await second;
+});
+
+test("#1117 authed 页会话门闩挂起：bootMe 到点自愈，请求照发且不缓存失败的 me", async () => {
+	let meCalls = 0;
+	const run = loadAnotify({
+		pathname: "/keys.html",
+		fetch: (path, init) => {
+			if (path === "/v1/auth/me") {
+				meCalls += 1;
+				return meCalls === 1 ? hangUntilAbort(init) : jsonResponse({ id: "usr_1" });
+			}
+			return jsonResponse({ items: [] });
+		},
+	});
+	run.A.saveScope({ namespace: "default" });
+	const clock = fakeClock(run);
+	const pending = run.A.api("/v1/keys?limit=1");
+	await new Promise((resolve) => setImmediate(resolve));
+	clock.next();
+	assert.deepEqual(plain(await pending), { items: [] }, "门闩超时后请求照发，页面拿到数据");
+	await run.A.api("/v1/keys?limit=2");
+	assert.equal(meCalls, 2, "门闩失败不缓存：下一次请求重探 me");
+});
+
+test("#1117 超时覆盖正文读取：200 头到了、正文不来也不再永久 loading", async () => {
+	const headersThenHang = (init) => {
+		const body = () => hangUntilAbort(init);
+		return { ok: true, status: 200, headers: { get: () => null }, text: body, json: body, blob: body };
+	};
+	const plainRun = loadAnotify({ pathname: "/login.html", fetch: (_p, init) => headersThenHang(init) });
+	const clock = fakeClock(plainRun);
+	const pending = plainRun.A.api("/v1/nodes/x");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [30000], "正文读取共享同一个定时器窗口");
+	clock.next();
+	await rejectsWith(pending, { status: 0, reason: "Timeout" });
+
+	const rawRun = loadAnotify({ pathname: "/login.html", fetch: (_p, init) => headersThenHang(init) });
+	const rawClock = fakeClock(rawRun);
+	const rawPending = rawRun.A.api("/v1/nodes/y", { raw: true, read: (r) => r.text() });
+	await new Promise((resolve) => setImmediate(resolve));
+	rawClock.next();
+	await rejectsWith(rawPending, { status: 0, reason: "Timeout" });
+	assert.deepEqual(rawClock.scheduled(), [], "结算后定时器已清");
+});
+
+test("#1117 raw 的 read 在超时窗口内把正文交给页面：{ res, status, body }", async () => {
+	const run = loadAnotify({
+		pathname: "/login.html",
+		fetch: async () => ({ ok: false, status: 409, headers: { get: () => null }, text: async () => '{"reason":"no_snapshot"}' }),
+	});
+	const out = await run.A.api("/v1/x", { raw: true, read: (r) => r.text() });
+	assert.equal(out.status, 409);
+	assert.equal(out.body, '{"reason":"no_snapshot"}', "正文随结果一起回来，页面不再自己 await 一次无上限的 res.text()");
+	const err = await run.A.errorFrom(out.res, out.body);
+	assert.equal(err.status, 409);
+	assert.equal(err.reason, "no_snapshot", "已读完的正文仍能折成 api() 同形状错误");
+});
+
+test("#1117 timeoutMs 笔误不静默关掉上限：null/空串/负数/非数字都回到默认 30s", async () => {
+	for (const bad of [null, "", -1, NaN, "5000"]) {
+		const run = loadAnotify({ pathname: "/login.html", fetch: (_p, init) => hangUntilAbort(init) });
+		const clock = fakeClock(run);
+		run.A.api("/v1/nodes/x", { timeoutMs: bad }).catch(() => {});
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(clock.scheduled(), [30000], `timeoutMs=${String(bad)} 必须回到默认超时`);
+	}
+});
+
+test("#1117 不足 1 秒的超时也说「1 秒」，不说「0 秒」", async () => {
+	const run = loadAnotify({ pathname: "/login.html", fetch: (_p, init) => hangUntilAbort(init) });
+	const clock = fakeClock(run);
+	const pending = run.A.api("/v1/nodes/x", { timeoutMs: 400 });
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [400]);
+	clock.next();
+	const err = await rejectsWith(pending, { status: 0, reason: "Timeout" });
+	assert.equal(err.message, "等待 1 秒没有响应");
+});
+
+test("#1117 调用方 signal 与超时接同一个 controller：外部取消不算超时", async () => {
+	const run = loadAnotify({ pathname: "/login.html", fetch: (_p, init) => hangUntilAbort(init) });
+	const clock = fakeClock(run);
+	const ac = new AbortController();
+	const pending = run.A.api("/v1/nodes/x", { signal: ac.signal });
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [30000]);
+	ac.abort();
+	const err = await rejectsWith(pending);
+	assert.equal(err.reason, undefined, "外部取消不是超时，不得伪装成 offline");
+	assert.equal(err.name, "AbortError");
+	assert.deepEqual(clock.scheduled(), [], "结算后定时器已清");
+});
+
+test("#1117 登出挂起也到点落定：超时仍把用户送回登录页", async () => {
+	const run = loadAnotify({
+		pathname: "/keys.html",
+		fetch: (path, init) => (path === "/v1/auth/logout" ? hangUntilAbort(init) : jsonResponse({ id: "usr_1" })),
+	});
+	run.A.saveScope({ namespace: "default" });
+	const clock = fakeClock(run);
+	run.A.logout();
+	await new Promise((resolve) => setImmediate(resolve));
+	clock.next();
+	for (let i = 0; i < 3; i += 1) await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(run.location.href, "login.html");
+});
+
+test("loadErrorNode 把 reason 交给 errorKind：409 in_flight_tasks 是「还有任务在跑」，不再冒充「内容已被改过」", () => {
+	const { A } = loadAnotify();
+	const busy = A.loadErrorNode({ status: 409, reason: "in_flight_tasks", message: "还有任务在跑，不能卸载" }, () => {});
+	assert.match(errText(busy), /还有任务在跑/, "标题走 in_flight_tasks 分级");
+	assert.doesNotMatch(errText(busy), /内容已被别人改过/);
+	assert.ok(errText(busy).includes("还有任务在跑，不能卸载"), "服务端原文单独成叶子");
+	assert.equal(
+		b2Find(busy, (n) => n && typeof n.getAttribute === "function" && n.getAttribute("data-err-action") === "retry").length,
+		0,
+		"retry:false 的分级不给重试（重新加载永远不会成功）",
+	);
+	const conflict = A.loadErrorNode({ status: 409, message: "版本旧了" }, () => {});
+	assert.match(errText(conflict), /内容已被别人改过/, "不带 reason 的 409 仍是原分级");
+	assert.equal(
+		b2Find(conflict, (n) => n && typeof n.getAttribute === "function" && n.getAttribute("data-err-action") === "retry").length,
+		1,
+	);
+});
+
+test("login classifyFailure 认 reason=Timeout：超时落 offline，不冒充「服务端错误（HTTP 5xx）」", () => {
+	const source = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
+	const start = source.indexOf("function classifyFailure(");
+	const fn = source.slice(start, source.indexOf("// 后端不可用"));
+	assert.ok(start > 0 && fn.includes("classifyFailure"), "从登录页真实源码里取 classifyFailure");
+	const ctx = vm.createContext({});
+	vm.runInContext(fn, ctx);
+	const classify = (arg) => vm.runInContext(`classifyFailure(${arg})`, ctx);
+	assert.equal(classify('({status:0,reason:"Timeout",message:"等待 30 秒没有响应"})'), "offline", "超时与 errorKind 的口径一致");
+	assert.equal(classify("new TypeError('Failed to fetch')"), "offline");
+	assert.equal(classify("({status:500,message:'boom'})"), "server");
+	assert.equal(classify("({status:400,message:'用户名已存在'})"), "rejected", "4xx 仍是后端明确拒绝");
+});
+
+
 test("公开页（login）raw 401 不跳转、只回状态码", async () => {
 	const { A, hrefWrites, location } = loadAnotify({
 		fetch: async () => jsonResponse({ error: "未登录" }, 401),
@@ -5828,7 +6004,7 @@ test("F2c2: confirmed Node actions expose actual offline/unavailable/failed upgr
 test("F2c2: retained login AUTH1 identity.error rejection and admin delivery facts", async () => {
  const page = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
  const start = page.indexOf("async function postJSON");
- const fn = page.slice(start, page.indexOf("return res.json();", start) + "return res.json();".length) + "\n}";
+ const fn = page.slice(start, page.indexOf("// 登录成功后跳回", start));
  const { ctx } = loadAnotify({ pathname: "/login.html", fetch: async () => jsonResponse({ error: "Actual retained rejection sentinel" }, 400) });
  vm.runInContext(fn, ctx);
  await rejectsWith(vm.runInContext("postJSON('/v1/auth/password/login', {})", ctx), { message: "Actual retained rejection sentinel", status: 400 });
@@ -8247,7 +8423,7 @@ test('L1 retained exact password login validates known user/hash, preserves raw 
 async function l1Boot(response, search = '') {
   const base = makeSandbox({ pathname: '/login.html', search, fetch: async () => {
     if (response instanceof Error) throw response;
-    if (response === 'bad-json') return { status: 200, json: async () => { throw new SyntaxError('bad JSON'); } };
+    if (response === 'bad-json') return { status: 200, text: async () => 'not json', json: async () => { throw new SyntaxError('bad JSON'); } };
     return jsonResponse(response.body, response.status);
   } });
   const nodes = new Map();
