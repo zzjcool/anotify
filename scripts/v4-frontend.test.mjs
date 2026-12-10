@@ -5142,6 +5142,42 @@ test("F2b2 final index: event read failure is graph error, actual Source root, n
   assert.match(source, /node.dataset.sparkScope !== "events"/);
 });
 
+test('#1115 index: #quickstart 折叠在主链卡内，深链与第 1 步链接都展开它', async () => {
+  const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
+  const card = /<section id="first-event"[\s\S]*?\n {4}<\/section>/.exec(source);
+  assert.ok(card, '首页必须有 #first-event 主链卡');
+  const more = /<details[^>]*id="quickstart"[^>]*>([\s\S]*?)<\/details>/.exec(card[0]);
+  assert.ok(more, '#quickstart 必须是 #first-event 卡内的 <details>（旧深链仍落在同一锚点）');
+  assert.doesNotMatch(more[0].slice(0, more[0].indexOf('>')), /\bopen\b/, '折叠默认收起：主链在卡里，细节按需展开');
+  assert.match(more[1], /<summary[^>]*class="fe-more-sum"/, '摘要必须存在（点摘要即展开）');
+  const steps = /<ol class="fe-steps" id="fe-steps">([\s\S]*?)<\/ol>/.exec(card[0]);
+  assert.ok(steps, '三步清单仍是 <ol id="fe-steps">');
+  assert.equal(/data-step="auth"/.test(steps[1]), false, '登录授权行不得进 #fe-steps（状态机仍只算源/能力/节点）');
+  assert.match(card[0], /<div class="fe-step" data-step="auth">/, '主链第 1 步是「接入一个 Agent」');
+  assert.match(source, /#first-event\[data-complete="1"\] \.fe-step\[data-step="auth"\]/, '手机档 ≤639：三步齐了连同登录授权行一起收');
+
+  const detailsPage = setup => b2Page('index', '?namespace=default', async run => {
+    const get = run.sandbox.document.getElementById;
+    run.sandbox.document.getElementById = id => {
+      const node = get(id);
+      if (id === 'quickstart') node.tagName = 'DETAILS';
+      return node;
+    };
+    if (setup) await setup(run);
+  });
+  const deep = await detailsPage(run => { run.sandbox.location.hash = '#quickstart'; });
+  assert.equal(deep.get('quickstart').open, true, '#quickstart 深链必须展开折叠（否则落在一个空盒子上）');
+  const click = await detailsPage();
+  assert.notEqual(click.get('quickstart').open, true, '默认收起');
+  await click.get('fe-auth-link').fire('click');
+  assert.equal(click.get('quickstart').open, true, '第 1 步链接自己负责展开');
+  const hash = await detailsPage();
+  assert.notEqual(hash.get('quickstart').open, true, '默认收起');
+  hash.sandbox.location.hash = '#quickstart';
+  for (const listener of hash.windowListeners.get('hashchange') || []) listener({});
+  assert.equal(hash.get('quickstart').open, true, '重复点同一个 hash 不触发导航，hashchange 也得展开');
+});
+
 /* #601：失败 KPI 的入口只能用真实存在的视图：一条失败都没有时它是结论而不是链接；
    有失败时它链到事件流，页面自己会说明「不按任务状态筛选」（events 用例）。 */
 test("F2b2 index failed KPI: zero is not a link, real count keeps the events entry (#601)", async () => {
