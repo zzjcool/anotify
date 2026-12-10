@@ -96,12 +96,12 @@
     </div>
     <div class="rd-as-bar">
       <div id="rd-as-tabs" class="tabs rd-as-tabs" role="tablist">
-        <button id="rd-as-current" type="button" class="tab active" role="tab" aria-selected="true" data-as="current">{{t "release.as_current"}}</button>
-        <button id="rd-as-installed" type="button" class="tab" role="tab" aria-selected="false" data-as="installed">{{t "release.as_installed"}}</button>
+        <button id="rd-as-current" type="button" class="tab active" role="tab" aria-selected="true" aria-controls="rd-yaml-body" data-as="current">{{t "release.as_current"}}</button>
+        <button id="rd-as-installed" type="button" class="tab" role="tab" aria-selected="false" aria-controls="rd-yaml-body" data-as="installed">{{t "release.as_installed"}}</button>
       </div>
       <p id="rd-as-note" class="field-hint" hidden></p>
     </div>
-    <div id="rd-yaml-body" class="modal-body"></div>
+    <div id="rd-yaml-body" class="modal-body" role="tabpanel" aria-labelledby="rd-as-current"></div>
   </div>
 </div>
 {{end}}
@@ -421,14 +421,18 @@
       await load();
     }
     let yamlAs = "current";
+    const AS_TABS = Anotify.tabs({
+      root: $("rd-as-tabs"),
+      hashKey: false, // 弹层内的 tab 不进地址栏：关掉抽屉后 `#tab=` 会与页面显示对不上
+      onSelect(as, node, opts) {
+        yamlAs = as === "installed" ? "installed" : "current";
+        const body = $("rd-yaml-body");
+        if (body && node && node.id) body.setAttribute("aria-labelledby", node.id);
+        if (opts && opts.user) loadYaml();
+      },
+    });
     function activateAs(as) {
-      yamlAs = as === "installed" ? "installed" : "current";
-      for (const id of ["rd-as-current", "rd-as-installed"]) {
-        const tab = $(id);
-        const on = tab.dataset.as === yamlAs;
-        tab.classList.toggle("active", on);
-        tab.setAttribute("aria-selected", on ? "true" : "false");
-      }
+      if (AS_TABS) AS_TABS.select(as);
     }
     function resetAs() {
       const tab = $("rd-as-installed");
@@ -559,14 +563,6 @@
       } finally { $("rd-summary").removeAttribute("aria-busy"); }
     }
     $("rd-yaml").addEventListener("click", () => openYaml());
-    for (const id of ["rd-as-current", "rd-as-installed"]) {
-      $(id).addEventListener("click", event => {
-        const tab = event.currentTarget;
-        if (tab.disabled || tab.dataset.as === yamlAs) return;
-        activateAs(tab.dataset.as);
-        loadYaml();
-      });
-    }
     $("rd-yaml-close").addEventListener("click", () => closeModal($("rd-yaml-drawer")));
     $("rd-yaml-drawer").addEventListener("click", event => { if (event.target === $("rd-yaml-drawer")) closeModal($("rd-yaml-drawer")); });
     $("rd-uninstall").addEventListener("click", uninstall);

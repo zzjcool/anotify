@@ -1036,20 +1036,20 @@
         const { b64urlToBuf, bufToB64url, t, copyText } = window.Anotify;
 
         /* ---------- Tab 切换：注册 tab 上「欢迎回到」与「用恢复码登录」都是噪音（#592）---------- */
-        const tabLogin = document.getElementById("tab-login");
-        const tabSignup = document.getElementById("tab-signup");
         const loginPanel = document.getElementById("login-panel");
         const signupPanel = document.getElementById("signup-panel");
+        const statusBox = document.getElementById("status-box");
         const TAB_PARTS = {
           login: ["auth-title-login", "auth-sub-login", "auth-lede-login", "recovery-block"],
           signup: ["auth-title-signup", "auth-sub-signup", "auth-lede-signup"],
         };
-        function switchTab(tab) {
+        const TABS = window.Anotify.tabs({
+          root: document.querySelector(".auth-tabs"),
+          name: (btn) => btn.id.replace(/^tab-/, ""),
+          onSelect: applyTab,
+        });
+        function applyTab(tab) {
           const isLogin = tab === "login";
-          tabLogin.classList.toggle("active", isLogin);
-          tabSignup.classList.toggle("active", !isLogin);
-          tabLogin.setAttribute("aria-selected", isLogin ? "true" : "false");
-          tabSignup.setAttribute("aria-selected", isLogin ? "false" : "true");
           loginPanel.classList.toggle("hidden", !isLogin);
           signupPanel.classList.toggle("hidden", isLogin);
           for (const key of ["login", "signup"]) {
@@ -1065,11 +1065,11 @@
           // 状态条是两个 tab 共用的。切走时清掉，避免注册错误留在登录页。
           hideStatus();
         }
-        tabLogin.addEventListener("click", () => switchTab("login"));
-        tabSignup.addEventListener("click", () => switchTab("signup"));
+        function switchTab(tab) {
+          if (!TABS || !TABS.select(tab)) applyTab(tab);
+        }
 
         /* ---------- 状态提示 ---------- */
-        const statusBox = document.getElementById("status-box");
         function showStatus(msg, kind) {
           statusBox.classList.remove("hidden");
           // 只用 tokens：亮/暗两套主题下语义色都跟着变（写死 hex 会在亮色下失真）。
@@ -1432,6 +1432,7 @@
           // **一定**带着 next —— 把它当回访依据等于让这个功能永不生效。
           // 真正能区分“这个浏览器曾经登录过”的只有本机标记。
           if (!firstVisit()) return;
+          if (TABS && TABS.fromHash()) return; // 深链已指定页签：首跑默认值不得把它覆盖成另一种读法
           switchTab("signup");
           const hint = document.getElementById("first-run-hint");
           if (hint) hint.classList.remove("hidden");
