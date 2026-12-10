@@ -1459,7 +1459,6 @@ caps:
     result_ttl: '結果保持（秒）'
     result_ttl_hint: '0 = 削除しない。'
     save: '保存'
-    saving: '保存中…'
     step_basics: '基本'
     step_script: 'スクリプト'
     step_advanced: '詳細（任意）'
@@ -2926,7 +2925,6 @@ namespaces:
     title: "ネームスペース"
     subtitle: "唯一の強い分離境界：能力・ソース・イベント・タスクはすべてこれで分離されます。既定 vars はここで管理します。"
     refresh: "更新"
-    loading: "読み込み中…"
     empty: "ネームスペースがまだありません。"
     empty_hint: 作成すると、ケイパビリティ・ソース・イベント・タスクがそこで分離されます。
     col_capabilities: "能力"

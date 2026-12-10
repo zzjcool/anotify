@@ -141,13 +141,14 @@
     <p id="reg-wait-note" class="c2-note" role="status" hidden></p>
     <div class="c2-actions"><button id="reg-close" class="btn btn-ghost" type="button">{{t "nodes.v4.wizard_later"}}</button><a id="reg-open-node" class="btn btn-primary" href="nodes.html" hidden>{{t "nodes.v4.wizard_open"}}</a></div>
   </section>
-  <section class="card"><div id="nodes-skel" class="card-pad c2-note">{{t "nodes.v4.loading"}}</div><!-- #377：搜索只过滤已加载的页（不重新请求） --><div class="nd-toolbar"><input id="nodes-search" class="input" type="search" autocomplete="off" placeholder="{{t "paging.search_ph"}}" aria-label="{{t "paging.search_ph"}}" /><span id="nodes-count" class="nd-toolbar-count" aria-live="polite"></span></div><div id="nodes-list" aria-live="polite"></div><div id="nodes-error" role="status"></div><div id="nodes-more-wrap" class="nd-more-wrap" hidden><button id="nodes-load-more" class="btn btn-ghost" type="button">{{t "paging.load_more"}}</button></div></section>
+  <section class="card"><!-- #377：搜索只过滤已加载的页（不重新请求） --><div class="nd-toolbar"><input id="nodes-search" class="input" type="search" autocomplete="off" placeholder="{{t "paging.search_ph"}}" aria-label="{{t "paging.search_ph"}}" /><span id="nodes-count" class="nd-toolbar-count" aria-live="polite"></span></div><div id="nodes-list" aria-live="polite" aria-busy="true"><div class="skeleton-row" aria-hidden="true"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div><div class="skeleton-row" aria-hidden="true"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div><div class="skeleton-row" aria-hidden="true"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div></div><div id="nodes-error" role="status"></div><div id="nodes-more-wrap" class="nd-more-wrap" hidden><button id="nodes-load-more" class="btn btn-ghost" type="button">{{t "paging.load_more"}}</button></div></section>
 </div></div>
 {{end}}
 {{define "script"}}
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = (key, vars, fallback) => A.t('nodes.v4.' + key, vars, fallback);
+  const NODES_SKEL = Array.from($('nodes-list').children);
   const x = (key, vars, fallback) => A.t('res.nodes.' + key, vars, fallback);
   A.mountLayout({ active: 'nodes', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：节点是 cluster 级（路径无 {namespace}）⇒ 静态徽标；按 ns 过滤的两块在 node.html，标题自带范围
   const make = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
@@ -311,7 +312,7 @@
   $('reg-submit').onclick = async () => {
     const name = $('reg-name').value.trim();
     if (!NAME_RE.test(name)) { paintName(); return; }
-    REG_BUSY = true; $('reg-submit').disabled = true; clearToken(); const epoch = regEpoch;
+    REG_BUSY = true; $('reg-submit').disabled = true; $('reg-submit').setAttribute('aria-busy', 'true'); clearToken(); const epoch = regEpoch;
     message('reg-error', t('wizard_creating'));
     try {
       const namespaces = REG_NS.slice(), key = namespaces.join(',');
@@ -327,7 +328,7 @@
       clearToken();
       if (e.status === 409 && e.reason === 'AlreadyExists') message('reg-error', t('wizard_name_taken', { name: name }), true);
       else message('reg-error', A.errorLine(e), true);
-    } finally { REG_BUSY = false; paintName(); }
+    } finally { REG_BUSY = false; $('reg-submit').removeAttribute('aria-busy'); paintName(); }
   };
   async function rotate(name) {
     if (!(await A.confirmDanger({ body: t('rotate_confirm', { name: name }) }))) return;
@@ -416,10 +417,11 @@
     return dl;
   }
   async function loadNodes() {
-    $('nodes-skel').hidden = false; $('nodes-list').setAttribute('aria-busy', 'true');
+    $('nodes-list').setAttribute('aria-busy', 'true');
+    $('nodes-list').replaceChildren(...NODES_SKEL);
     try { await nodes.load(); }
     catch (e) { $('nodes-list').replaceChildren(A.loadErrorNode(e, loadNodes)); }
-    finally { $('nodes-skel').hidden = true; $('nodes-list').removeAttribute('aria-busy'); }
+    finally { $('nodes-list').removeAttribute('aria-busy'); }
   }
   const NODES_PAGE = 20;
   const state = A.listState({ page: 'nodes.html', keys: ['q', 'pages'], defaults: { pages: '1' }, bind: { q: 'nodes-search' } });

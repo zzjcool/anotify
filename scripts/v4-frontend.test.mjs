@@ -5007,8 +5007,10 @@ test("#938 admin controller: 提权走危险确认，禁用/启用直接执行 +
 
 test("#1060 namespaces controller: 删除成功后只拿掉那一行，不整表回「加载中」", async () => {
   const toasts = [];
-  const run = await b2Page('namespaces', '', ({ Mock }) => {
+  const run = await b2Page('namespaces', '', ({ Mock, sandbox }) => {
     Mock.state.namespaces.push({ name: 'zz-gone', displayName: 'zz-gone', uid: 'ns_mock_zz', rv: '99', createdAt: new Date().toISOString() });
+    const firstPaint = sandbox.document.getElementById('ns-list');
+    for (let i = 0; i < 3; i++) { const row = sandbox.document.createElement('div'); row.className = 'skeleton-row'; firstPaint.append(row); }
   });
   run.A.toast = text => toasts.push(String(text));
   const list = run.get('ns-list');
@@ -5018,6 +5020,14 @@ test("#1060 namespaces controller: 删除成功后只拿掉那一行，不整表
   assert.ok(target, '空命名空间出现在列表里（行带 data-ns-name）');
   const del = b2Find(target, n => n.tagName === 'BUTTON' && /delete/.test(n.textContent))[0];
   assert.ok(del && typeof del.onclick === 'function', '行尾菜单里有可点的删除动作（actionMenu 用 onclick 属性派发）');
+  const liveList = () => run.get('ns-list');
+  const skelRows = () => b2Find(liveList(), n => /(^|\s)skeleton-row(\s|$)/.test(String(n.className || '')));
+  const listLoads = [];
+  const apiNow = run.A.api;
+  run.A.api = async (url, opts) => {
+    if (!opts && String(url) === '/v1/namespaces') listLoads.push({ busy: liveList().hasAttribute('aria-busy'), skel: skelRows().length });
+    return apiNow(url, opts);
+  };
   del.onclick();
   await run.settle();
   await run.settle();
@@ -5029,9 +5039,36 @@ test("#1060 namespaces controller: 删除成功后只拿掉那一行，不整表
     before.map(r => r.getAttribute('data-ns-name')).filter(name => name !== 'zz-gone'),
     '其余命名空间一个不少、顺序不变（对账不会打乱列表）',
   );
-  assert.equal(b2Text(list).includes('namespaces.v4.loading'), false, '整个过程中列表没回到「加载中」');
   assert.equal(toasts.length, 1, '删除成功只给一条提示');
   assert.match(toasts[0], /namespaces\.v4\.deleted/, '提示说的是「已删除」');
+  assert.deepEqual(listLoads, [{ busy: false, skel: 0 }], '删除后只发一次列表对账，且不是在「整表加载中」态发出的');
+  assert.equal(skelRows().length, 0, '删除成功后列表没回到骨架行加载态（只拿掉那一行）');
+  assert.equal(liveList().hasAttribute('aria-busy'), false, '删除不把列表标回 aria-busy');
+  run.get('ns-refresh').onclick();
+  assert.ok(skelRows().length > 0 && liveList().hasAttribute('aria-busy'), '同一对锚点在加载态确实会亮（上面三条不是空转）');
+  await run.settle();
+});
+
+test("#1128 namespace controller: 加载中改了 vars 走 stale 早退，保存按钮不能永久转圈", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const save = () => run.get('namespace-save');
+  assert.equal(save().hasAttribute('aria-busy'), false, '首屏加载完就摘掉 aria-busy');
+  let release = () => {};
+  const held = new Promise(resolve => { release = resolve; });
+  const realApi = run.A.api;
+  run.A.api = async (url, opts) => {
+    if (!opts && /\/v1\/namespaces\/default\/config$/.test(String(url))) await held;
+    return realApi(url, opts);
+  };
+  run.get('namespace-reload').onclick();
+  assert.equal(save().hasAttribute('aria-busy'), true, '重新加载期间保存按钮在转圈');
+  const vars = run.get('namespace-vars');
+  vars.value = JSON.stringify({ ONLY_DEFAULT: 'typed-while-loading' });
+  await vars.fire('input');
+  release();
+  await run.settle(); await run.settle();
+  assert.equal(save().hasAttribute('aria-busy'), false, 'stale 早退（用户改了编辑框）也要摘掉 aria-busy');
+  assert.equal(save().disabled, false, '按钮回到可点，而不是「可点但永远在转」');
 });
 
 test("F2b2 message controller: diagnostics mask env, actual previous logs/emission paging/actions/A1 path safety", async () => {

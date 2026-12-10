@@ -53,7 +53,6 @@
 .src-yaml-sample .code-body{margin:0;max-height:16rem;white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid var(--line)}
 .src-yaml-sample .btn{margin:8px 10px 10px}
 .source-graph{min-height:320px;width:100%;min-width:0}
-.source-loading{padding:24px;color:var(--muted)}
 /* #377 列表规模化：搜索框 + 「20 条 + 加载更多」。
    分页控件样式走页面内联（契约 §3：本车道不写 ui.css）。 */
 .src-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
@@ -88,15 +87,15 @@
 </div>
 <div id="action-error" aria-live="polite">
 </div>
-<div id="src-list-skel" class="source-loading">
-{{t "sources.v4.loading"}}
-</div>
 <!-- #377：本地搜索 + 已加载计数（搜索只过滤已加载的页，不重新请求） -->
 <div class="src-toolbar">
 <input id="src-search" class="input" type="search" autocomplete="off" placeholder="{{t "paging.search_ph"}}" aria-label="{{t "paging.search_ph"}}" />
 <span id="src-count" class="src-toolbar-count" aria-live="polite"></span>
 </div>
-<div id="src-list" class="list card">
+<div id="src-list" class="list card" aria-busy="true">
+<div class="skeleton-row" aria-hidden="true"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div>
+<div class="skeleton-row" aria-hidden="true"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div>
+<div class="skeleton-row" aria-hidden="true"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div>
 </div>
 </div>
 </div>
@@ -210,6 +209,7 @@ const t = (key, vars, fallback) => A.t("sources.v4." + key, vars, fallback);
 const xt = (key, vars, fallback) => A.t("res.sources." + key, vars, fallback);
 const SRC_EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h7"/><path d="M18 14v6"/><path d="M15 17h6"/></svg>';
 const $ = id => document.getElementById(id);
+const SRC_SKEL = Array.from($("src-list").children);
 const el = (tag, cls, text) => {
   const n=document.createElement(tag);
   n.className=cls||"";
@@ -445,6 +445,11 @@ A.mountLayout({
   active:"sources",title:A.t("sources.title")
 });
 async function load(){
+  const list=$("src-list"),refresh=$("btn-refresh");
+  list.setAttribute("aria-busy","true");
+  list.replaceChildren(...SRC_SKEL);
+  refresh.setAttribute("aria-busy","true");
+  refresh.disabled=true;
   try{
     await initScope();
     const [caps]=await Promise.all([A.nsList("capabilities"),sources.load()]);
@@ -464,7 +469,9 @@ async function load(){
     $("src-list").replaceChildren(A.loadErrorNode(err,load));
     $("src-count").textContent="";
   }finally{
-    $("src-list-skel").classList.add("hidden");
+    list.removeAttribute("aria-busy");
+    refresh.removeAttribute("aria-busy");
+    refresh.disabled=false;
   }
 }
 function visibleSources(){
