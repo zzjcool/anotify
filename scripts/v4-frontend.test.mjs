@@ -226,6 +226,7 @@ function makeSandbox(opts = {}) {
 		clearInterval,
 		requestAnimationFrame: (fn) => setTimeout(fn, 0),
 		cancelAnimationFrame: (id) => clearTimeout(id),
+		AbortController,
 		fetch: (p, init) => {
 			calls.push({ path: String(p), init: init || {} });
 			return fetchImpl(String(p), init || {});
@@ -865,6 +866,50 @@ test("api raw 模式（#938）回传 { res, status }：不消费正文，成功/
 	const call = calls.find((c) => c.path.includes("/yaml"));
 	assert.equal(call.init.headers.Accept, "application/yaml", "调用方给的头照旧透传");
 	assert.equal("raw" in call.init, false, "raw 是 A.api 的选项，不得漏进 fetch init");
+});
+
+test("#1117 api() 默认 30s 超时：挂起的请求被 AbortController 真取消，并给出可重试的超时错误", async () => {
+	let seen = null;
+	const run = loadAnotify({
+		pathname: "/login.html",
+		fetch: (path, init) => {
+			seen = init;
+			return new Promise((resolve, reject) => {
+				const aborted = () => reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" }));
+				if (init.signal.aborted) aborted();
+				else init.signal.addEventListener("abort", aborted);
+			});
+		},
+	});
+	const clock = fakeClock(run);
+	const pending = run.A.api("/v1/keys");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [30000], "默认超时必须落在建议的 15–30s 区间");
+	assert.ok(seen.signal, "fetch 必须拿到 signal，否则请求只是被忽略、连接仍挂着");
+	clock.next();
+	await rejectsWith(pending, { status: 0, reason: "Timeout" });
+	assert.equal(seen.signal.aborted, true, "超时要真的 abort，不是丢掉结果就行");
+	assert.equal("timeoutMs" in seen, false, "timeoutMs 是 A.api 的选项，不得漏进 fetch init");
+});
+
+test("#1117 timeoutMs 按单次调用放宽：0 = 不限时，其它值照给", async () => {
+	const run = loadAnotify({ pathname: "/login.html", fetch: () => new Promise(() => {}) });
+	const clock = fakeClock(run);
+	run.A.api("/v1/nodes/x", { timeoutMs: 0 }).catch(() => {});
+	run.A.api("/v1/nodes/y", { timeoutMs: 5000 }).catch(() => {});
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(clock.scheduled(), [5000], "0 表示这一次不限时（业务轮询自己兜底），其余值照用");
+});
+
+test("#1117 超时归到 offline 处境：文案与重试都走 errorKind，不留裸 HTTP/请求失败", async () => {
+	const { A } = loadAnotify({ pathname: "/login.html" });
+	const timeout = { status: 0, reason: "Timeout", message: "等待 30 秒没有响应" };
+	const facts = A.errorFacts(timeout);
+	assert.equal(facts.kind, "offline", "超时是「连不上服务端」的一种，不是请求失败");
+	assert.equal(facts.retry, true);
+	const node = A.loadErrorNode(timeout, () => {});
+	const actions = b2Find(node, (n) => n && typeof n.getAttribute === "function" && n.getAttribute("data-err-action") === "retry");
+	assert.equal(actions.length, 1, "超时错误必须带重试按钮，否则用户只能刷页");
 });
 
 test("公开页（login）raw 401 不跳转、只回状态码", async () => {
