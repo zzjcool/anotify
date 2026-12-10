@@ -351,7 +351,7 @@
       renderNodes();
       restore();
       A.toast(t('deleted_toast', { name: name }));
-      openWizard(name);
+      if ($('reg-result').hidden !== false) await openWizard(name);
     } catch (e) { A.toast(errorText(e), 'error'); }
   }
   /* 详情页「重新安装」入口：先二次确认（换令牌 = 踢掉在线节点）再进第 2 步。 */

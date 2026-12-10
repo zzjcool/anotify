@@ -791,6 +791,10 @@
     setBusy(true); renderFacts(); actionState(t('loading'), { key: 'loading' });
     try {
       await reconcileNode(await write(path + '/drain', {}, 'POST'));
+      if (!n || n.draining !== true) {
+        actionState(t('drain_failed', { error: reasonText(null) }), { key: 'drain_failed', error: true, retry: drainNode });
+        return;
+      }
       const done = busy ? t('drain_done_busy', { n: String(busy), name }) : t('drain_done', { name });
       actionState(done, { key: busy ? 'drain_done_busy' : 'drain_done' });
       if (!fromUndo) A.undoBar({ message: t('drain_undo', { name }), onUndo: () => resumeNode({ fromUndo: true }) });
@@ -806,6 +810,10 @@
     setBusy(true); renderFacts(); actionState(t('loading'), { key: 'loading' });
     try {
       await reconcileNode(await write(path + '/undrain', {}, 'POST'));
+      if (!n || n.draining === true) {
+        actionState(t('resume_failed', { error: reasonText(null) }), { key: 'resume_failed', error: true, retry: resumeNode });
+        return;
+      }
       const done = t('resume_done', { name: name });
       actionState(done, { key: 'resume_done' });
       if (!fromUndo) A.undoBar({ message: t('resume_undo', { name }), onUndo: () => drainNode({ fromUndo: true }) });

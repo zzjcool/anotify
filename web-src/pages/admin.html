@@ -875,31 +875,31 @@
       const role = action === "promote" || action === "demote";
       if (!role && action !== "enable" && action !== "disable") return;
       if (USER_BUSY.has(id)) return;
-      if (role) {
-        const promote = action === "promote";
-        const ok = await Anotify.confirmDanger({
-          title: t(
-            promote ? "admin.confirm.promote_title" : "admin.confirm.demote_title",
-            promote ? "提为管理员" : "降为成员",
-          ),
-          body: t(
-            promote ? "admin.confirm.promote_body" : "admin.confirm.demote_body", { name: name },
-            promote
-              ? "确认将 {name} 提升为超级管理员？"
-              : "确认将 {name} 降为普通成员？"),
-          note: t("admin.confirm.role_note", "改完立即生效；可以再改回来。"),
-        });
-        if (!ok) return;
-      }
-      const user = USERS.find((u) => u.id === id);
-      const before = user ? { role: user.role, disabled: user.disabled } : null;
       USER_BUSY.add(id);
-      btn.disabled = true;
-      applyUserChange(
-        id,
-        role ? { role: action === "promote" ? "admin" : "member" } : { disabled: action === "disable" },
-      );
+      let before = null;
       try {
+        if (role) {
+          const promote = action === "promote";
+          const ok = await Anotify.confirmDanger({
+            title: t(
+              promote ? "admin.confirm.promote_title" : "admin.confirm.demote_title",
+              promote ? "提为管理员" : "降为成员",
+            ),
+            body: t(
+              promote ? "admin.confirm.promote_body" : "admin.confirm.demote_body", { name: name },
+              promote
+                ? "确认将 {name} 提升为超级管理员？"
+                : "确认将 {name} 降为普通成员？"),
+            note: t("admin.confirm.role_note", "改完立即生效；可以再改回来。"),
+          });
+          if (!ok) return;
+        }
+        const user = USERS.find((u) => u.id === id);
+        before = user ? { role: user.role, disabled: user.disabled } : null;
+        applyUserChange(
+          id,
+          role ? { role: action === "promote" ? "admin" : "member" } : { disabled: action === "disable" },
+        );
         if (role) {
           await api(`/v1/admin/users/${encodeURIComponent(id)}/role`, {
             method: "PATCH",

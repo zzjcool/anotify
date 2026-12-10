@@ -333,7 +333,7 @@ const TOGGLING=new Set();
 async function toggle(src,btn){
   const toggled=src.metadata.name;
   if(TOGGLING.has(toggled))return;
-  const restore=A.focusAfterRender($("src-list"),btn);
+  const restore=A.focusAfterRender($("src-list"),btn,".act-more");
   const before=A.model.source(src).enabled;
   TOGGLING.add(toggled);
   src.spec=Object.assign({
@@ -341,6 +341,7 @@ async function toggle(src,btn){
     enabled:!before
   });
   render();
+  restore();
   try{
     const receipt=await request(toggled,A.withResourceVersion({
       apiVersion:"anotify/v1",kind:"Source",metadata:{
@@ -350,17 +351,18 @@ async function toggle(src,btn){
       }
     },src.metadata.resourceVersion),"","PATCH");
     const at=sources.items.findIndex(item=>item.metadata.name===toggled);
-    if(receipt&&receipt.kind==="Source"&&at>=0)src=sources.items[at]=receipt;
+    if(receipt&&receipt.kind==="Source"&&at>=0)sources.items[at]=receipt;
     render();
     restore();
   }catch(err){
-    src.spec=Object.assign({
-    },src.spec,{
+    const rolled=sources.items.find(item=>item.metadata.name===toggled)||src;
+    rolled.spec=Object.assign({
+    },rolled.spec,{
       enabled:before
     });
     render();
     restore();
-    showActionError(src,err);
+    showActionError(rolled,err);
   }finally{
     TOGGLING.delete(toggled);
   }

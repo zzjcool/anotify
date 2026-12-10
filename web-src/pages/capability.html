@@ -2701,6 +2701,29 @@
           SWITCH_BTN.setAttribute("data-act", enabled ? "disable" : "enable");
         }
       }
+      async function applySwitch(name, enabled) {
+        await ready();
+        const path = nsPath("capabilities", name) + (enabled ? "/enable" : "/disable");
+        /* enable 不带请求体（契约：带了也忽略）；disable 的空对象就是「理由留空」的合法
+           形态 —— v1 不弹理由输入框（reason 可选，maxLength 200），理由留空即可。 */
+        const out = enabled
+          ? await api(path, { method: "POST" })
+          : await api(path, writeOpts("POST", {}));
+        if (isObj(out) && isObj(out.metadata)) { render(out); return; }
+        await load(); // 回执不是资源信封（代理/旧服务端）：退回一次 GET，不猜
+      }
+      async function undoSwitch(name) {
+        if (SWITCHING) return;
+        SWITCHING = true;
+        try {
+          await applySwitch(name, true);
+          toast(t("caps.toast.enabled", { name: name }, "已启用能力 {name}"));
+        } catch (e) {
+          A.errorBar(e);
+        } finally {
+          SWITCHING = false;
+        }
+      }
       async function submitSwitch(btn) {
         if (SWITCHING || BUSY || !META) return;
         const name = META.name, before = META.enabled;
@@ -2720,22 +2743,14 @@
           if (btn) btn.disabled = true;
           paintSwitch(!before);
           try {
-            await ready();
-            const path = nsPath("capabilities", name) + (before ? "/disable" : "/enable");
-            /* enable 不带请求体（契约：带了也忽略）；disable 的空对象就是「理由留空」的合法
-               形态 —— v1 不弹理由输入框（reason 可选，maxLength 200），理由留空即可。 */
-            const out = before
-              ? await api(path, writeOpts("POST", {}))
-              : await api(path, { method: "POST" });
-            if (isObj(out) && isObj(out.metadata)) render(out);
-            else await load(); // 回执不是资源信封（代理/旧服务端）：退回一次 GET，不猜
-            if (!before) {
+            await applySwitch(name, !before);
+            if (!before || (META && META.enabled === true)) {
               toast(t("caps.toast.enabled", { name: name }, "已启用能力 {name}"));
               return;
             }
             A.undoBar({
               message: t("caps.toast.disabled", { name: name }, "已停用能力 {name}"),
-              onUndo: () => submitSwitch(null),
+              onUndo: () => undoSwitch(name),
             });
           } catch (e) {
             paintSwitch(before);
