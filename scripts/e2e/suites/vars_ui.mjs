@@ -784,6 +784,8 @@ async function main() {
 			const ta = document.getElementById("namespace-vars");
 			return ta && ta.disabled === false && ta.value.trim() !== "";
 		}, null, { timeout: STATE_WAIT });
+		H.eq("#1124 命名空间页高级原始编辑区默认收起", await page.locator("#ns-advanced").evaluate((el) => el.open === true), false);
+		await H.expandDetails(page, "#ns-advanced");
 		const expects = await page.evaluate(() => ({ confirm: window.Anotify.t("nodes.v4.reload_confirm") }));
 		const DRAFT = '{\n  "DRAFT_639": "unsaved"\n}';
 		const textarea = page.locator("#namespace-vars");

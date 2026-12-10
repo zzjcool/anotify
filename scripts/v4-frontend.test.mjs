@@ -4982,6 +4982,25 @@ test("TRACE copy (#582): all four locales point at ?traceUID=evt_… and never a
   }
 });
 
+test("SECURITY empty-state copy (#1127): four locales state the outcome and ux22's add matcher recognises every locale", async () => {
+  const { LANGS, parseLocale } = await import(path.join(ROOT, 'scripts', 'check-i18n-keys.mjs'));
+  const fixture = readFileSync(path.join(ROOT, 'scripts/e2e/fixtures/f3/f3-ui-cases.mjs'), 'utf8');
+  const literal = /const addText = \/(.+?)\/i;/.exec(fixture);
+  assert.ok(literal, 'ux22 declares the add-control text matcher as one addText literal');
+  const addText = new RegExp(literal[1], 'i');
+  for (const lang of LANGS) {
+    const file = path.join(ROOT, 'web-src/locales', lang + '.yaml');
+    const { entries } = parseLocale(readFileSync(file, 'utf8'), file);
+    const copy = entries.get('security.empty_passkeys');
+    assert.ok(copy, lang + ': security.empty_passkeys must exist');
+    assert.doesNotMatch(copy.value, /页头|页面顶部|右上角|page header|top of the page|ページ上部|画面上部|cabecera|parte superior/i, lang + ': the empty state states the outcome instead of pointing at the page header: ' + copy.value);
+    assert.match(copy.value, /Passkey/i, lang + ': the empty state names the action it leads to: ' + copy.value);
+    const label = entries.get('passkeyenroll.local_button');
+    assert.ok(label, lang + ': passkeyenroll.local_button must exist');
+    assert.match(label.value, addText, lang + ': ux22 must recognise this locale’s add-on-this-device label (' + label.value + ')');
+  }
+});
+
 test("TRACE-STARTUP native: delayed defer graph library, missing-script retry recovery and loaded page", { timeout: 55000 }, () => {
   let rejected, output;
   try {
@@ -6799,6 +6818,9 @@ test("R1 namespace config: 保存把 CAS 令牌绑在已加载的 RV 上、写 /
     sandbox.r1 = { failDefaultRead: () => { failDefaultRead = true; } };
   });
   assert.equal(typeof run.get('namespace-save').onclick, 'function', 'namespace 页必须真的接上配置编辑器（防止页面再搬走时静默变绿）');
+  const nsAdvanced = readFileSync(path.join(ROOT, 'web-src/pages/namespace.html'), 'utf8').match(/<details[^>]*id="ns-advanced"[^>]*>/);
+  assert.ok(nsAdvanced, 'namespace 页必须有「高级」折叠块 #ns-advanced');
+  assert.doesNotMatch(nsAdvanced[0], /\bopen\b/, '高级原始编辑区默认收起（#1124）');
   const vars = () => JSON.parse(run.get('namespace-vars').value);
   assert.deepEqual(vars(), plain(run.Mock.state.nsVars.default));
   assert.match(run.get('namespace-revisions').textContent, /resourceVersion=shared-config-rv/);

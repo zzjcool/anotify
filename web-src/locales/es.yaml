@@ -789,7 +789,7 @@ security:
   unknown_device: Dispositivo desconocido
   credential: Credencial
   current_session: Sesión actual
-  empty_passkeys: Usa "+ Añadir en este dispositivo" en la cabecera para crear una en este equipo.
+  empty_passkeys: Añade un Passkey para iniciar sesión en este equipo con huella o Face ID, sin escribir contraseña.
   empty_sessions: No hay sesiones activas.
   in_use: En uso
   last_used: Último uso {time}
