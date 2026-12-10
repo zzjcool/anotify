@@ -469,11 +469,11 @@ jobs:
         run: make ci
 
       - name: 顺序耦合复查（shuffle + count=2）
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')
         run: make test-repeat
 
       - name: 竞态检测（-race）
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')
         run: make test-race
 
       # 全量 e2e：**不经过 affected 选择器**。这条是「选择器漏了」的兜底网，
