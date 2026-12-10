@@ -976,18 +976,17 @@
           /* 服务端记录的来源：IP · UA · 建会话时刻（deviceName 只是 CLI 自报） */
           const reqEl = document.getElementById("confirm-requester");
           if (reqEl) {
-            const parts = [];
+            const parts = [A.t ? A.t("cliauth.confirm.requester_label") : ""];
             if (data.requesterIp) parts.push(data.requesterIp);
             if (data.requesterUserAgent) parts.push(data.requesterUserAgent);
-            if (data.createdAt) {
-              parts.push(new Date(data.createdAt * 1000).toLocaleTimeString());
-            }
-            const label = window.Anotify?.t
-              ? Anotify.t("cliauth.confirm.requester_label")
-              : "";
-            reqEl.textContent = parts.length
-              ? [label, parts.join(" · ")].filter(Boolean).join(" · ")
-              : "";
+            parts.push(
+              A.fmt ? A.fmt.time(data.createdAt, { mode: "absolute" }) : "",
+            );
+            reqEl.replaceChildren();
+            parts.filter(Boolean).forEach((part, i) => {
+              if (i) reqEl.append(" · ");
+              reqEl.append(part.nodeType ? part : String(part));
+            });
           }
 
           /* 当前登录身份（/v1/auth/me） */
