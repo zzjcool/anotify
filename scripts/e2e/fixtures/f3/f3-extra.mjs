@@ -1,6 +1,7 @@
 // New F3 registered behavior: bootstrap, node ABA, full install matrix and historical recursive masking.
 import assert from 'node:assert/strict';
 import { acceptOpenDialog } from './f3-dialogs.mjs';
+import { expandDetails } from '../../lib/harness.mjs';
 /* #521：安装的输入、主按钮与「高级」折叠都在抽屉里 —— 点控件前先打开（id 未改，改的只是步骤）。 */
 const openDrawer = async page => {
   const state = await page.evaluate(() => {
@@ -48,6 +49,7 @@ export async function aba(d) {
   // IA（#436）：命名空间 vars 编辑器搬到了 namespace.html；ABA/CAS 判据逐字不变。
   // #476：写入口从 PUT …/config 变成 PUT …/yaml（YAML 是唯一编辑面），拦截目标同步。
   await goto('namespace','namespace=default&name=default');
+  await expandDetails(page, '#ns-advanced');
   await page.locator('#namespace-save:not([disabled])').waitFor();
   const original=await req('/v1/namespaces/prod/config');
   await page.evaluate(()=>{
