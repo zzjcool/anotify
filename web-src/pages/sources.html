@@ -554,6 +554,7 @@ $("btn-new").onclick=()=>openEditor(null);
    失败时按行展开 err.message 与 details.causes[].message（后者带「第 N 行」），
    textarea 内容一律保留、不清空、不自动重试。 */
 let YAML_BUSY=false;
+A.guardUnload(()=>!!String($("src-yaml-input").value||"").trim());
 function yamlMsg(lines){
   $("src-yaml-msg").replaceChildren(...(lines||[]).map(line=>el("p",null,line)));
 }
