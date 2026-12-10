@@ -1,13 +1,7 @@
 package server
 
-// 本文件覆盖 #377 的 HTTP 侧：八个列表端点的 `limit` / `continue`。
-//
-// 分工：
-//   - 存储层的「不漏不重 / 并列排序键 / 跨页写入」在 internal/store/page_test.go；
-//   - 这里守 handler 的三件事：
-//     1. 参数口径（缺省 50、非整数 400、<=0 按 50、>500 钳到 500）；
-//     2. 游标是**不透明且绑定作用域**的（坏令牌 / 别人的令牌 → 400，不静默回退第一页）；
-//     3. 响应形状（末页不带 continue；非信封列表末页回 ""；空列表是 `[]` 不是 `null`）。
+// 本文件覆盖 #377 的 HTTP 侧：八个列表端点的 `limit` / `continue`（参数口径见
+// TestPageLimitModes 的 mode 表；存储层的「不漏不重 / 破平局」在 internal/store/page_test.go）。
 
 import (
 	"context"
@@ -15,8 +9,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -45,7 +42,7 @@ func TestPageLimitHelpers(t *testing.T) {
 		{"limit=%2010%20", 10, false},         // 两侧空白被 TrimSpace 吃掉
 	}
 	for _, c := range cases {
-		got, err := pageLimit(req(c.query))
+		got, err := pageLimit(req(c.query), pageLimitClamp)
 		if c.wantErr {
 			if err == nil {
 				t.Fatalf("%q: 期望 400，但解析成功", c.query)
@@ -58,8 +55,7 @@ func TestPageLimitHelpers(t *testing.T) {
 		if got != c.want {
 			t.Fatalf("%q: pageLimit=%d want %d", c.query, got, c.want)
 		}
-		// auth/admin 域（错误体是 {error}）同一口径。
-		plain, msg := pageLimitPlain(req(c.query))
+		plain, msg := pageLimitPlain(req(c.query), pageLimitClamp)
 		if msg != "" {
 			t.Fatalf("%q: pageLimitPlain 不该报错: %s", c.query, msg)
 		}
@@ -67,8 +63,53 @@ func TestPageLimitHelpers(t *testing.T) {
 			t.Fatalf("%q: pageLimitPlain=%d want %d", c.query, plain, c.want)
 		}
 	}
-	if _, msg := pageLimitPlain(req("limit=nope")); msg == "" {
+	if _, msg := pageLimitPlain(req("limit=nope"), pageLimitClamp); msg == "" {
 		t.Fatal("pageLimitPlain 对非整数应返回错误文本")
+	}
+}
+
+func TestPageLimitModes(t *testing.T) {
+	raw := func(query string) string {
+		return httptest.NewRequest(http.MethodGet, "/list?"+query, nil).URL.Query().Get("limit")
+	}
+	cases := []struct {
+		name  string
+		query string
+		def   int
+		cap   int
+		mode  pageLimitMode
+		want  int
+		msg   string
+	}{
+		{"fold 缺省", "", pageDefaultLimit, pageLimitCap, pageLimitFold, pageDefaultLimit, ""},
+		{"fold >cap", "limit=501", pageDefaultLimit, pageLimitCap, pageLimitFold, pageDefaultLimit, ""},
+		{"fold 恰好 cap", "limit=500", pageDefaultLimit, pageLimitCap, pageLimitFold, 500, ""},
+		{"clamp >cap", "limit=501", pageDefaultLimit, pageLimitCap, pageLimitClamp, pageLimitCap, ""},
+		{"strict 缺省", "", 50, 200, pageLimitStrict, 50, ""},
+		{"strict 上限内", "limit=200", 50, 200, pageLimitStrict, 200, ""},
+		{"strict 0", "limit=0", 50, 200, pageLimitStrict, 0, "limit must be between 1 and 200"},
+		{"strict 越界", "limit=201", 50, 200, pageLimitStrict, 0, "limit must be between 1 and 200"},
+		{"strict 非整数", "limit=x", 50, 200, pageLimitStrict, 0, "limit must be an integer"},
+		{"positive 缺省", "", 0, 0, pageLimitPositive, 0, ""},
+		{"positive 0", "limit=0", 0, 0, pageLimitPositive, 0, "limit must be a positive integer"},
+		{"positive 负数", "limit=-1", 0, 0, pageLimitPositive, 0, "limit must be a positive integer"},
+		{"positive 大值交给 store", "limit=2000", 0, 0, pageLimitPositive, 2000, ""},
+	}
+	for _, c := range cases {
+		got, msg := pageLimitValue(raw(c.query), c.def, c.cap, c.mode)
+		name := c.name + " (" + c.query + ")"
+		if c.msg != "" {
+			if msg != c.msg {
+				t.Fatalf("%s: msg=%q want %q", name, msg, c.msg)
+			}
+			continue
+		}
+		if msg != "" {
+			t.Fatalf("%s: 不该报错: %s", name, msg)
+		}
+		if got != c.want {
+			t.Fatalf("%s: got %d want %d", name, got, c.want)
+		}
 	}
 }
 
@@ -83,7 +124,6 @@ func TestPageCursorHelpers(t *testing.T) {
 		t.Fatalf("游标往返不一致: %v", keys)
 	}
 
-	// 空串 = 第一页（不是错误）。
 	if keys, err := decodePageCursor("", "sources|ns_1", 2); err != nil || keys != nil {
 		t.Fatalf("空游标应为 (nil,nil)，got (%v,%v)", keys, err)
 	}
@@ -234,7 +274,6 @@ func TestSourcesListRejectsBadPagingParams(t *testing.T) {
 		}
 	}
 
-	// limit=999 钳到 500：请求成功（越界不报错），且返回的行数不超过钳位值。
 	rr = env.request(http.MethodGet, env.sourcesPath()+"?limit=999", nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("limit 越界不应报错，got %d %s", rr.Code, rr.Body.String())
@@ -469,7 +508,6 @@ func TestAuthSessionsAndPasskeysPagingHTTP(t *testing.T) {
 		seen[id] = true
 	}
 	// 条数对不等于条对：liveIDs 是本用例自己建的那批会话，每一条都必须真的出现
-	// （否则「漏一条 live + 多一条别的」也能凑够 5 条）。登录会话本身同样必须在。
 	for _, id := range liveIDs {
 		if !seen[id] {
 			t.Fatalf("会话翻页漏了未过期会话 %s，got %v", id, got)
@@ -528,5 +566,145 @@ func TestAuthSessionsAndPasskeysPagingHTTP(t *testing.T) {
 	sessCursor := encodePageCursor("sessions|"+uid, "1", "sess_x")
 	if rr := pkReq(t, env, http.MethodGet, "/v1/auth/passkeys?continue="+sessCursor, nil, true); rr.Code != http.StatusBadRequest {
 		t.Fatalf("跨列表游标应 400，got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+type listPageEndpoint struct {
+	name  string
+	rows  int
+	field string
+	plain bool
+	get   func(suffix string) *httptest.ResponseRecorder
+}
+
+func TestListEndpointsPagingContract(t *testing.T) {
+	// #920 的防回退面：口径只能改 api_page.go 的 mode 表，某个端点掉队必须在这一层红。
+	srcEnv := newSourceResEnv(t)
+	srcEnv.createSource(map[string]any{"kind": "manual"}, map[string]any{"name": "pg-src"})
+
+	capEnv := newCapTestEnv(t)
+	capEnv.createCapability(t, capEnv.nsA, "pg-cap", "#!/bin/sh\ntrue\n")
+
+	pbEnv := newPlaybookTestEnv(t)
+	pbEnv.create(t, "pg-pb", pbTestBundle("pg-pb"))
+
+	nodeEnv := newNodeTestEnv(t)
+	nodeEnv.createNode("pg-node", nil)
+
+	keysEnv := newWiringEnv(t)
+	if _, _, err := keysEnv.svc.Keys().CreateKey(keysEnv.userID, "pg-key", []string{auth.ScopeNotifySend}); err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+
+	adminEnv := newAdminTestEnv(t)
+
+	pkEnv := newPasskeysTestEnv(t)
+	if err := pkEnv.db.CreatePasskey(&store.Passkey{
+		ID: "pk_page_contract", UserID: pkEnv.userID, PublicKey: []byte{1}, Name: "pg-passkey",
+		Transports: []string{}, CreatedAt: store.Now(),
+	}); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+
+	endpoints := []listPageEndpoint{
+		{
+			name: "sources", rows: 1, field: "items",
+			get: func(suffix string) *httptest.ResponseRecorder {
+				return srcEnv.request(http.MethodGet, srcEnv.sourcesPath()+suffix, nil)
+			},
+		},
+		{
+			name: "capabilities", rows: 1, field: "items",
+			get: func(suffix string) *httptest.ResponseRecorder {
+				return capEnv.do(t, http.MethodGet, capEnv.capPath(capEnv.nsA, "", "")+suffix, nil)
+			},
+		},
+		{
+			name: "playbooks", rows: 1, field: "items",
+			get: func(suffix string) *httptest.ResponseRecorder {
+				return pbEnv.do(t, http.MethodGet, pbEnv.path("")+suffix, nil)
+			},
+		},
+		{
+			name: "nodes", rows: 1, field: "items",
+			get: func(suffix string) *httptest.ResponseRecorder {
+				return nodeEnv.do(http.MethodGet, "/v1/nodes"+suffix, nil)
+			},
+		},
+		{
+			name: "keys", rows: 1, field: "keys", plain: true,
+			get: func(suffix string) *httptest.ResponseRecorder {
+				return keysEnv.do(t, http.MethodGet, "/v1/keys"+suffix)
+			},
+		},
+		{
+			name: "admin users", rows: 2, field: "users", plain: true,
+			get: func(suffix string) *httptest.ResponseRecorder {
+				return adminReq(t, adminEnv, http.MethodGet, "/v1/admin/users"+suffix, nil, adminEnv.adminCookie)
+			},
+		},
+		{
+			name: "auth sessions", rows: 1, field: "sessions", plain: true,
+			get: func(suffix string) *httptest.ResponseRecorder {
+				return pkReq(t, pkEnv, http.MethodGet, "/v1/auth/sessions"+suffix, nil, true)
+			},
+		},
+		{
+			name: "auth passkeys", rows: 1, field: "passkeys", plain: true,
+			get: func(suffix string) *httptest.ResponseRecorder {
+				return pkReq(t, pkEnv, http.MethodGet, "/v1/auth/passkeys"+suffix, nil, true)
+			},
+		},
+	}
+
+	groups := []struct {
+		name   string
+		suffix string
+		status int
+	}{
+		{"limit=0", "?limit=0", http.StatusOK},
+		{"limit=-3", "?limit=-3", http.StatusOK},
+		{"limit=" + strconv.Itoa(pageLimitCap+1), "?limit=" + strconv.Itoa(pageLimitCap+1), http.StatusOK},
+		{"非法 continue", "?continue=" + encodePageCursor("other|list", "1", "x"), http.StatusBadRequest},
+	}
+
+	for _, ep := range endpoints {
+		for _, g := range groups {
+			t.Run(ep.name+"/"+g.name, func(t *testing.T) {
+				rr := ep.get(g.suffix)
+				if rr.Code != g.status {
+					t.Fatalf("%s: status=%d want %d (body=%s)", ep.name, rr.Code, g.status, rr.Body.String())
+				}
+				var doc map[string]any
+				if err := json.Unmarshal(rr.Body.Bytes(), &doc); err != nil {
+					t.Fatalf("%s: 响应不是 JSON 对象: %v (%s)", ep.name, err, rr.Body.String())
+				}
+				if g.status != http.StatusOK {
+					if ep.plain {
+						msg, _ := doc["error"].(string)
+						if !strings.Contains(msg, "continue token does not belong to this query") {
+							t.Fatalf("%s: 跨作用域游标必须 400 且文案明确，got %q", ep.name, msg)
+						}
+						return
+					}
+					if doc["reason"] != "BadRequest" {
+						t.Fatalf("%s: 400 的 reason 应为 BadRequest，got %v", ep.name, doc["reason"])
+					}
+					return
+				}
+				items, ok := doc[ep.field].([]any)
+				if !ok || items == nil {
+					t.Fatalf("%s: %s 必须是数组（空列表是 []），got %T", ep.name, ep.field, doc[ep.field])
+				}
+				if len(items) != ep.rows {
+					t.Fatalf("%s: 返回 %d 条，夹具 %d 条（limit 归一化把窗口改小了）", ep.name, len(items), ep.rows)
+				}
+				if ep.plain {
+					if got, _ := doc["count"].(float64); int(got) != ep.rows {
+						t.Fatalf("%s: count=%v 必须是本页条数 %d", ep.name, doc["count"], ep.rows)
+					}
+				}
+			})
+		}
 	}
 }

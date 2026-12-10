@@ -1,7 +1,6 @@
 package server
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -12,13 +11,9 @@ import (
 const auditBeforePreEpoch = int64(-1)
 
 func auditLimitQuery(r *http.Request) (int, error) {
-	limit, err := taskQueryInt(r, "limit", store.AuditDefaultLimit)
-	if err != nil {
-		return 0, err
-	}
-	if limit < 1 || limit > store.AuditMaxLimit {
-		return 0, errStatus(http.StatusBadRequest, reasonBadRequest,
-			fmt.Sprintf("limit must be between 1 and %d", store.AuditMaxLimit))
+	limit, msg := pageLimitValue(r.URL.Query().Get("limit"), store.AuditDefaultLimit, store.AuditMaxLimit, pageLimitStrict)
+	if msg != "" {
+		return 0, errStatus(http.StatusBadRequest, reasonBadRequest, msg)
 	}
 	return limit, nil
 }
