@@ -33,6 +33,22 @@ import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, rmSync
 import { join, dirname, resolve, relative, sep } from "node:path";
 
 const MAX_MODULE_LINES = 80;
+const DOC_BUDGET_PATH = ".anotify/doc-budget.json";
+const CONTEXT_PATH = "docs/agent-context.md";
+const CONTEXT_MAX_BYTES = 8192;
+const DOC_SURFACE_CODES = {
+	PATH_MISSING: "doc-path-missing",
+	PATH_FLOOR: "doc-path-floor",
+	BUDGET_MISSING: "doc-budget-missing",
+	BUDGET_UNLISTED: "doc-budget-unlisted",
+	BUDGET_EXCEEDED: "doc-budget-exceeded",
+	BUDGET_HARD: "doc-budget-hard",
+	BUDGET_STALE: "doc-budget-stale",
+	CONTEXT_ABSENT: "doc-context-absent",
+	CONTEXT_STALE: "doc-context-stale",
+	CONTEXT_OVERSIZE: "doc-context-oversize",
+	CONTEXT_AREA: "doc-context-area-missing",
+};
 const SKIP_DIRS = new Set([
 	".git", "node_modules", ".pi-subagents", ".e2e-bin", ".tmp", "perf-b5",
 	"web", // 生成物，可能带第三方 AGENTS.md
@@ -113,6 +129,166 @@ function walkAgents(dir, out = []) {
 		}
 	}
 	return out;
+}
+
+function docPathToken(token, tops) {
+	if (!/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\/?$/.test(token)) return null;
+	if (token.includes("*") || token.includes("<") || token.includes("{")) return null;
+	const parts = token.replace(/\/$/, "").split("/");
+	if (!tops.has(parts[0])) return null;
+	const hasExt = /\.(?:go|md|mjs|js|py|ya?ml|sh|html|css|json|sql|svg|png|txt|lock)$/.test(token);
+	if (!hasExt && parts.slice(1).some((p) => p.includes("."))) return null;
+	return token.replace(/\/$/, "");
+}
+
+function topLevelNames(root) {
+	try {
+		return new Set(readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name));
+	} catch {
+		return new Set();
+	}
+}
+
+function docSurfaceFiles(root, entryDocs, moduleFiles) {
+	const set = new Set(entryDocs);
+	for (const f of moduleFiles) set.add(f);
+	const lintGuards = join(root, "docs/lint-guards.md");
+	if (existsSync(lintGuards)) set.add(lintGuards);
+	const ctx = join(root, CONTEXT_PATH);
+	if (existsSync(ctx)) set.add(ctx);
+	return [...set].sort();
+}
+
+function checkProsePaths(root, files, { report, fail }) {
+	const tops = topLevelNames(root);
+	let tokens = 0;
+	for (const file of files) {
+		const rel = relative(root, file).split(sep).join("/");
+		readFileSync(file, "utf8")
+			.split("\n")
+			.forEach((line, i) => {
+				if (line.includes("agents-ref-ignore")) return;
+				for (const m of line.matchAll(/`([^`\n]+)`/g)) {
+					const token = docPathToken(m[1].trim(), tops);
+					if (!token) continue;
+					tokens++;
+					if (existsSync(resolve(root, token)) || existsSync(resolve(dirname(file), token))) continue;
+					fail(`${rel}:${i + 1} 路径 ${token} 不存在 —— 指路悬空，子 agent 会照做`, DOC_SURFACE_CODES.PATH_MISSING);
+				}
+			});
+	}
+	if (tokens === 0) fail("入口文档里一条仓库路径都没解析到 —— 判据空转", DOC_SURFACE_CODES.PATH_FLOOR);
+	else if (!report.some((l) => l.includes(`（${DOC_SURFACE_CODES.PATH_MISSING}）`)))
+		report.push(`✅ 入口文档散文路径：${tokens} 处全部落在真实目录/文件上`);
+}
+
+function measureBudget(root, files) {
+	const sizes = {};
+	for (const file of files) sizes[relative(root, file).split(sep).join("/")] = Buffer.byteLength(readFileSync(file, "utf8"), "utf8");
+	return sizes;
+}
+
+function evaluateDocBudget(root, files, { report, fail }) {
+	const rel = DOC_BUDGET_PATH;
+	const full = join(root, rel);
+	const sizes = measureBudget(root, files);
+	if (!existsSync(full)) {
+		fail(`缺少 ${rel} —— 入口必读面没有字节上限，文档可以无声长胖`, DOC_SURFACE_CODES.BUDGET_MISSING);
+		return sizes;
+	}
+	let cfg;
+	try {
+		cfg = JSON.parse(readFileSync(full, "utf8"));
+	} catch (err) {
+		fail(`${rel} 解析失败：${err.message}`, DOC_SURFACE_CODES.BUDGET_MISSING);
+		return sizes;
+	}
+	const budgets = cfg?.budgets ?? {};
+	const hard = cfg?.hard ?? {};
+	const targets = cfg?.targets ?? {};
+	const before = report.length;
+	for (const [file, size] of Object.entries(sizes)) {
+		const cap = file === "AGENTS.md" ? hard.root : /AGENTS\.md$/.test(file) ? hard.module : undefined;
+		if (Number.isInteger(cap) && size > cap)
+			fail(`${file}：${size} 字节，超过硬上限 ${cap} —— 必读面不能无限长`, DOC_SURFACE_CODES.BUDGET_HARD);
+		if (!Number.isInteger(budgets[file])) {
+			fail(`${file} 没有登记字节预算（跑 --update-doc-budget 记录当前 ${size}）`, DOC_SURFACE_CODES.BUDGET_MISSING);
+			continue;
+		}
+		if (size > budgets[file])
+			fail(`${file}：${size} 字节 > 预算 ${budgets[file]} —— 先在同文件删掉等量内容`, DOC_SURFACE_CODES.BUDGET_EXCEEDED);
+		else if (size < budgets[file])
+			fail(`${file}：${size} 字节 < 预算 ${budgets[file]} —— 省下来的要锁进预算：--update-doc-budget`, DOC_SURFACE_CODES.BUDGET_STALE);
+	}
+	for (const file of Object.keys(budgets)) {
+		if (file in sizes) continue;
+		fail(`预算里登记了不存在的 ${file}`, DOC_SURFACE_CODES.BUDGET_UNLISTED);
+	}
+	if (report.length === before) {
+		const total = Object.values(sizes).reduce((a, b) => a + b, 0);
+		const dist = Object.entries(targets)
+			.filter(([f, t]) => Number.isInteger(t) && Number.isInteger(sizes[f]) && sizes[f] > t)
+			.map(([f, t]) => `${f} 还差 ${sizes[f] - t}`);
+		report.push(`✅ 必读面字节预算：${Object.keys(sizes).length} 份共 ${total} 字节，全部锁定在预算内${dist.length ? `（距目标：${dist.join("、")}）` : ""}`);
+	}
+	return sizes;
+}
+
+function renderContext(root) {
+	let cfg = {};
+	try {
+		cfg = JSON.parse(readFileSync(join(root, ".anotify", "modules.json"), "utf8"));
+	} catch {
+		cfg = {};
+	}
+	const mods = Array.isArray(cfg?.modules) ? cfg.modules : [];
+	const out = [];
+	out.push("# 智能体上下文索引（生成物 · 勿手改）");
+	out.push("");
+	out.push("真源：`.anotify/modules.json` 的 area / paths / verify / redlines，加各 area 的模块约定。重新生成：`make agent-context`。");
+	out.push("");
+	out.push(`默认 area：\`${cfg?.defaultArea ?? "?"}\``);
+	out.push("");
+	out.push("## 全局门禁（`make ci` 已含）");
+	out.push((cfg?.commonGuards ?? []).map((g) => `\`${String(g).replace(/^node /, "")}\``).join(" · "));
+	out.push("");
+	out.push("## 共享热点（改前确认没有别人的 PR 在同一处）");
+	out.push((cfg?.sharedHotspots ?? []).map((s) => `\`${s}\``).join(" · "));
+	for (const m of mods) {
+		out.push("");
+		out.push(`## ${m.area}`);
+		out.push(`必读 \`${m.agents}\` · 门禁 ${(m.verify ?? []).map((v) => `\`${v}\``).join(" · ")}`);
+		for (const r of m.redlines ?? []) out.push(`- ${r}`);
+	}
+	out.push("");
+	return out.join("\n");
+}
+
+function checkContext(root, { report, fail }) {
+	const full = join(root, CONTEXT_PATH);
+	const rendered = renderContext(root);
+	if (!existsSync(full)) {
+		fail(`缺少 ${CONTEXT_PATH} —— 跑 make agent-context 生成`, DOC_SURFACE_CODES.CONTEXT_ABSENT);
+		return;
+	}
+	const text = readFileSync(full, "utf8");
+	const bytes = Buffer.byteLength(text, "utf8");
+	let bad = false;
+	if (bytes > CONTEXT_MAX_BYTES) {
+		fail(`${CONTEXT_PATH}：${bytes} 字节 > ${CONTEXT_MAX_BYTES} —— 它是索引，不是文档`, DOC_SURFACE_CODES.CONTEXT_OVERSIZE);
+		bad = true;
+	}
+	if (text !== rendered) {
+		fail(`${CONTEXT_PATH} 与生成结果不一致 —— 改 modules.json 后跑 make agent-context`, DOC_SURFACE_CODES.CONTEXT_STALE);
+		bad = true;
+	}
+	for (const line of rendered.split("\n").filter((l) => l.startsWith("## ") && !l.includes("全局门禁") && !l.includes("共享热点"))) {
+		const area = line.slice(3).trim();
+		if (text.includes(`## ${area}`)) continue;
+		fail(`${CONTEXT_PATH} 缺 area ${area}`, DOC_SURFACE_CODES.CONTEXT_AREA);
+		bad = true;
+	}
+	if (!bad) report.push(`✅ 智能体上下文索引：${bytes} 字节，${rendered.split("\n").filter((l) => l.startsWith("## ")).length} 节与 modules.json 一致`);
 }
 
 function walkMarkdown(dir, out = []) {
@@ -196,6 +372,8 @@ function check(root, { report, codes = [] }) {
 					fail(`.anotify/modules.json 的 area "${m.area}" 缺少 paths`);
 				if (!Array.isArray(m.verify) || m.verify.length === 0)
 					fail(`.anotify/modules.json 的 area "${m.area}" 缺少 verify 门禁`);
+				if (!Array.isArray(m.redlines) || m.redlines.length === 0)
+					fail(`.anotify/modules.json 的 area "${m.area}" 缺少 redlines（上下文索引不能把这个 area 缩成一句「读 AGENTS.md」）`);
 				if (m.agents && !existsSync(join(root, m.agents)))
 					fail(`.anotify/modules.json 的 area "${m.area}" 指向不存在的 ${m.agents}`);
 			}
@@ -286,8 +464,7 @@ function check(root, { report, codes = [] }) {
 		ok(`入口必读文档 ${entryDocs.length} 份：${docSymbolRefs} 处 path#Symbol 全部可解析，无行号锚点`);
 	}
 
-	const files = walkAgents(root).filter((f) => f !== rootAgents);
-	for (const file of files) {
+	const files = walkAgents(root).filter((f) => f !== rootAgents);	for (const file of files) {
 		const rel = relative(root, file).split(sep).join("/");
 		const n = lineCount(file);
 		const before = failed;
@@ -320,6 +497,15 @@ function check(root, { report, codes = [] }) {
 		if (failed === before) ok(`${rel}: ${n} 行，${refs} 处引用 + ${l.links} 条链接全部可解析，带 as_of`);
 	}
 	if (files.length === 0) ok("没有模块级 AGENTS.md（不算失败）");
+
+	const surface = docSurfaceFiles(root, entryDocs, files);
+	checkProsePaths(
+		root,
+		surface.filter((f) => !relative(root, f).split(sep).join("/").endsWith("docs/lint-guards.md")),
+		{ report, fail },
+	);
+	evaluateDocBudget(root, surface, { report, fail });
+	checkContext(root, { report, fail });
 
 	const schemaFile = join(root, "internal/store/schema.sql");
 	const migrateFile = join(root, "internal/store/migrate.go");
@@ -373,7 +559,7 @@ function selfTest() {
 	const indexRow = (status) =>
 		`| \`m\` | \`internal/m/\` | [\`internal/m/AGENTS.md\`](internal/m/AGENTS.md) | ${status} |\n`;
 	const rootDoc = (status) =>
-		`# root\n\n指路 \`internal/m/a.go#Foo\`。\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow(status)}`;
+		`# root\n\n指路 \`internal/m/a.go#Foo\`，目录 \`internal/m/\`。\n\n| area | 目录 | 模块约定 | 状态 |\n| --- | --- | --- | --- |\n${indexRow(status)}`;
 	const moduleDoc = "as_of: 2026-01-01\n\n参考 `a.go:3`。\n";
 	const goDoc = [
 		"package m",
@@ -402,11 +588,41 @@ function selfTest() {
 		w("internal/m/a.go", goDoc);
 	};
 	const modules = (cfg) => (w) => w(".anotify/modules.json", JSON.stringify(cfg));
-	const oneModule = [{ area: "m", agents: "internal/m/AGENTS.md", paths: ["internal/m/**"], verify: ["go test ./..."] }];
+	const oneModule = [
+		{
+			area: "m",
+			agents: "internal/m/AGENTS.md",
+			paths: ["internal/m/**"],
+			verify: ["go test ./..."],
+			redlines: ["别越界"],
+		},
+	];
+	const seedDocSurface = (dir) => {
+		const entry = ENTRY_DOCS.map((rel) => join(dir, rel)).filter((rel) => existsSync(rel));
+		const mods = walkAgents(dir).filter((f) => f !== join(dir, "AGENTS.md"));
+		if (entry.length === 0) return;
+		const files = () => docSurfaceFiles(dir, entry, mods);
+		const put = (p, s) => {
+			const full = join(dir, p);
+			mkdirSync(dirname(full), { recursive: true });
+			writeFileSync(full, s);
+		};
+		if (!existsSync(join(dir, CONTEXT_PATH))) put(CONTEXT_PATH, renderContext(dir));
+		if (!existsSync(join(dir, DOC_BUDGET_PATH)))
+			put(DOC_BUDGET_PATH, JSON.stringify({ schemaVersion: 1, hard: { root: 16384, module: 8192 }, budgets: measureBudget(dir, files()) }));
+	};
+	const relock = (dir) => {
+		const entry = ENTRY_DOCS.map((rel) => join(dir, rel)).filter((rel) => existsSync(rel));
+		const mods = walkAgents(dir).filter((f) => f !== join(dir, "AGENTS.md"));
+		writeFileSync(
+			join(dir, DOC_BUDGET_PATH),
+			JSON.stringify({ schemaVersion: 1, hard: { root: 16384, module: 8192 }, budgets: measureBudget(dir, docSurfaceFiles(dir, entry, mods)) }),
+		);
+	};
 	const ref = (symbol) => rootDoc("✅ 已写").replace("#Foo", `#${symbol}`);
 	const storeRepo = (w, blocks, head) => {
 		green(w);
-		w("DEVELOPMENT.md", "规则见 `internal/store/AGENTS.md`。\n");
+		w("DEVELOPMENT.md", "规则见 `internal/store/schema.sql`。\n");
 		modules({ defaultArea: "m", modules: oneModule })(w);
 		w("internal/store/schema.sql", blocks.map((n) => `-- +migration ${n} b\n`).join(""));
 		w("internal/store/migrate.go", `const headVersion = ${head}\n`);
@@ -488,7 +704,7 @@ function selfTest() {
 		["入口文档符号所在的文件不存在", (w) => green(w, rootDoc("✅ 已写").replace("internal/m/a.go#Foo", "internal/nope/a.go#Foo")), 1, [
 			DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED,
 		]],
-		["入口文档锚点空转", (w) => green(w, rootDoc("✅ 已写").replace("指路 `internal/m/a.go#Foo`。\n", "")), 1, [
+		["入口文档锚点空转", (w) => green(w, rootDoc("✅ 已写").replace("internal/m/a.go#Foo", "")), 1, [
 			DOC_ANCHOR_CODES.ANCHOR_FLOOR,
 		]],
 		["const 分组成员（显式类型）可解析", (w) => green(w, ref("PhaseFailed")), 0, []],
@@ -496,10 +712,64 @@ function selfTest() {
 		["type 分组成员可解析", (w) => green(w, ref("Bar")), 0, []],
 		["方法接收者可解析", (w) => green(w, ref("(*T).Meth")), 0, []],
 		["const 分组成员名字写错", (w) => green(w, ref("PhaseFaild")), 1, [DOC_ANCHOR_CODES.SYMBOL_UNRESOLVED]],
+		["散文路径指向不存在的目录", (w) => {
+			green(w);
+			w("DEVELOPMENT.md", "目录结构见 `internal/ghost/`。\n");
+		}, 1, [DOC_SURFACE_CODES.PATH_MISSING]],
+		["散文路径 agents-ref-ignore 豁免", (w) => {
+			green(w);
+			w("DEVELOPMENT.md", "v3 的 `internal/ghost/` 已删除（agents-ref-ignore）\n");
+		}, 0, []],
+		["符号点号不是路径", (w) => {
+			green(w);
+			w("DEVELOPMENT.md", "看 `internal/m.Table` 与 `os/exec`。\n");
+		}, 0, []],
+		["入口文档字节超预算", (w) => green(w), 1, [DOC_SURFACE_CODES.BUDGET_EXCEEDED], (dir) => {
+			const file = join(dir, DOC_BUDGET_PATH);
+			const cfg = JSON.parse(readFileSync(file, "utf8"));
+			cfg.budgets["AGENTS.md"] -= 1;
+			writeFileSync(file, JSON.stringify(cfg));
+		}],
+		["入口文档瘦了但预算没锁", (w) => green(w), 1, [DOC_SURFACE_CODES.BUDGET_STALE], (dir) => {
+			const file = join(dir, DOC_BUDGET_PATH);
+			const cfg = JSON.parse(readFileSync(file, "utf8"));
+			cfg.budgets["AGENTS.md"] += 1;
+			writeFileSync(file, JSON.stringify(cfg));
+		}],
+		["根 AGENTS.md 超硬上限", (w) => green(w), 1, [DOC_SURFACE_CODES.BUDGET_HARD], (dir) => {
+			const file = join(dir, DOC_BUDGET_PATH);
+			const cfg = JSON.parse(readFileSync(file, "utf8"));
+			cfg.hard = { root: 10, module: 8192 };
+			writeFileSync(file, JSON.stringify(cfg));
+		}],
+		["modules.json 缺 redlines", (w) => {
+			green(w);
+			modules({ defaultArea: "m", modules: [{ ...oneModule[0], redlines: undefined }] })(w);
+		}, 1, []],
+		["上下文索引与生成结果不一致", (w) => green(w), 1, [DOC_SURFACE_CODES.CONTEXT_STALE], (dir) => {
+			const file = join(dir, CONTEXT_PATH);
+			writeFileSync(file, `${readFileSync(file, "utf8")}\n手写的一行\n`);
+			relock(dir);
+		}],
+		["上下文索引超 8KB", (w) => green(w), 2, [DOC_SURFACE_CODES.CONTEXT_OVERSIZE, DOC_SURFACE_CODES.CONTEXT_STALE], (dir) => {
+			writeFileSync(join(dir, CONTEXT_PATH), `${"x".repeat(CONTEXT_MAX_BYTES)}\n## m\n`);
+			relock(dir);
+		}],
+		["上下文索引缺 area", (w) => {
+			green(w);
+			modules({ defaultArea: "m", modules: oneModule })(w);
+		}, 2, [DOC_SURFACE_CODES.CONTEXT_STALE, DOC_SURFACE_CODES.CONTEXT_AREA], (dir) => {
+			const file = join(dir, CONTEXT_PATH);
+			writeFileSync(file, readFileSync(file, "utf8").replace(`## m\n`, "## 别的\n"));
+			relock(dir);
+		}],
+		["上下文索引缺失", (w) => green(w), 2, [DOC_SURFACE_CODES.CONTEXT_ABSENT, DOC_SURFACE_CODES.BUDGET_UNLISTED], (dir) => {
+			rmSync(join(dir, CONTEXT_PATH), { force: true });
+		}],
 	];
 
 	let bad = 0;
-	cases.forEach(([name, setup, wantFail, wantCodes = []], i) => {
+	cases.forEach(([name, setup, wantFail, wantCodes = [], after], i) => {
 		const dir = join(base, `case-${i}`);
 		const w = (p, s) => {
 			const full = join(dir, p);
@@ -507,6 +777,8 @@ function selfTest() {
 			writeFileSync(full, s);
 		};
 		setup(w);
+		seedDocSurface(dir);
+		if (after) after(dir);
 		const report = [];
 		const codes = [];
 		const failed = check(dir, { report, codes });
@@ -536,6 +808,30 @@ if (args.includes("--self-test")) {
 } else {
 	const rootArg = args.find((a) => a.startsWith("--root="));
 	const root = resolve(rootArg ? rootArg.slice("--root=".length) : ".");
+	if (args.includes("--emit-context")) {
+		const target = join(root, CONTEXT_PATH);
+		mkdirSync(dirname(target), { recursive: true });
+		const text = renderContext(root);
+		writeFileSync(target, text);
+		console.log(`${CONTEXT_PATH}：${Buffer.byteLength(text, "utf8")} 字节（上限 ${CONTEXT_MAX_BYTES}）`);
+		if (Buffer.byteLength(text, "utf8") > CONTEXT_MAX_BYTES) process.exit(1);
+		process.exit(0);
+	}
+	if (args.includes("--update-doc-budget")) {
+		const file = join(root, DOC_BUDGET_PATH);
+		const old = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+		const files = docSurfaceFiles(root, ENTRY_DOCS.map((rel) => join(root, rel)).filter((p) => existsSync(p)), walkAgents(root).filter((f) => f !== join(root, "AGENTS.md")));
+		const sizes = measureBudget(root, files);
+		const raised = Object.entries(sizes).filter(([f, n]) => Number.isInteger(old?.budgets?.[f]) && n > old.budgets[f]);
+		if (raised.length > 0) {
+			console.error(`❌ 这些文件比原预算大，--update-doc-budget 只降不升：${raised.map(([f, n]) => `${f} ${old.budgets[f]}→${n}`).join("、")}`);
+			process.exit(1);
+		}
+		const next = { schemaVersion: 1, hard: old?.hard ?? { root: 16384, module: 8192 }, targets: old?.targets ?? {}, budgets: sizes };
+		writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+		console.log(`${DOC_BUDGET_PATH}：锁定 ${Object.keys(sizes).length} 份文件共 ${Object.values(sizes).reduce((a, b) => a + b, 0)} 字节`);
+		process.exit(0);
+	}
 	const report = [];
 	const failed = check(root, { report });
 	console.log(report.join("\n"));

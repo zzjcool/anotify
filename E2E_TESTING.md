@@ -267,6 +267,6 @@ GitHub runner 比开发机慢，f3 的浏览器矩阵套件会偶发**环境性*
     往返、SIGTERM 干净退出后中枢承认离线。验收读**进程退出码 / 文件权限 / 文件内容**，
     专抓「每层单独看都对、连起来才错」的一类 bug。
   > 构建事实（#336/#338）：`run_all.sh` 只构建三个真实产物 —— `anotify`（`cmd/server`，带
-  > `embeddist`）、`devseed`、`anode`（`cmd/anode`）；v3 的 `cmd/agent`（已退役）/ `AGENT_BIN`
+  > `embeddist`）、`devseed`、`anode`（`cmd/anode`）；v3 的 `cmd/agent`（已退役；agents-ref-ignore）/ `AGENT_BIN`
   > 退役，已不存在「迁移中」的构建路径。
   > `real_backend` 已具名退役并删文件（理由：v3 扁平路由的端到端用例在 v4 全部由 `api_contract` 覆盖）。

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "hard": {
+    "root": 16384,
+    "module": 8192
+  },
+  "targets": {
+    "DEVELOPMENT.md": 40960,
+    "E2E_TESTING.md": 16384,
+    "docs/README.md": 8192,
+    "docs/agent-context.md": 8192,
+    "docs/lint-guards.md": 40960
+  },
+  "budgets": {
+    "AGENTS.md": 14298,
+    "DEVELOPMENT.md": 64725,
+    "E2E_TESTING.md": 17741,
+    "README.en.md": 11880,
+    "README.md": 18122,
+    "api/AGENTS.md": 1950,
+    "cmd/anode/AGENTS.md": 2672,
+    "docs/README.md": 7421,
+    "docs/agent-context.md": 4674,
+    "docs/lint-guards.md": 70863,
+    "internal/auth/AGENTS.md": 2135,
+    "internal/pkgspec/AGENTS.md": 4924,
+    "internal/protocol/AGENTS.md": 2784,
+    "internal/route/AGENTS.md": 2572,
+    "internal/server/AGENTS.md": 6660,
+    "internal/store/AGENTS.md": 6857,
+    "scripts/e2e/AGENTS.md": 2672,
+    "web-src/AGENTS.md": 2521
+  }
+}
