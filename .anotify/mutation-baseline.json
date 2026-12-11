@@ -12,8 +12,8 @@
       "maxSurvivors": 2
     },
     "internal/store": {
-      "minScore": 0.4,
-      "maxSurvivors": 4
+      "minScore": 0.49,
+      "maxSurvivors": 3
     }
   }
 }

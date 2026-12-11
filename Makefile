@@ -388,7 +388,7 @@ check-fuzz: ## fuzz 接线检查：目标 / 语料 / Makefile / nightly 工作�
 	@node scripts/check-fuzz.mjs
 
 # #1172：变异测试回答「断言抓得住吗」，覆盖率回答不了。登记包的变异体数量是
-# lease 98 / route 504 / store 7198，全量跑一次是小时级，所以每轮只抽 MUTATION_MAX 个
+# lease 98 / route 503 / store 7180，全量跑一次是小时级，所以每轮只抽 MUTATION_MAX 个
 # @count go run ./cmd/mutate -dry-run -max $(MUTATION_MAX) $(MUTATION_PACKAGES)
 # （等距抽样，跨文件分布；抽到的集合由 -max 完全决定，因此分数可复现）。
 # 分数与存活清单落在 mutation-report.json；低于 .anotify/mutation-baseline.json 的

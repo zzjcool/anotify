@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zzjcool/anotify/internal/jsonutil"
 	"github.com/zzjcool/anotify/internal/schema"
 )
 
@@ -280,7 +281,7 @@ func SameConfig(kind string, a, b json.RawMessage) bool {
 	if err != nil {
 		return false
 	}
-	return canonicalEqual(na, nb)
+	return jsonutil.Same(na, nb)
 }
 
 // SameTargets 比较两份 targets 是否语义相同。顺序无关：每条 target 独立求值、独立剪枝

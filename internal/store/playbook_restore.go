@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/pkgspec"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // 按快照重装（#561）：把一份**已卸载**实例照安装时快照（#551 的 pinned）装回去。与首次安装的差别只有两点：
@@ -486,7 +486,7 @@ func restoreReceiptOf(row *PlaybookRow, release, digest, installID string, now i
 	}
 	receipt := pkgspec.BuildReceipt(plan, values, digest, pkgspec.InstallMeta{
 		ID:        installID,
-		At:        time.Unix(now, 0).UTC().Format(time.RFC3339),
+		At:        timefmt.Unix(now),
 		Namespace: nsSlug,
 		Release:   release,
 		Source:    row.Source,

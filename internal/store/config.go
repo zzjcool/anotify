@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/artifact"
+	"github.com/zzjcool/anotify/internal/jsonutil"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -326,16 +327,13 @@ func marshalAnyMap(m map[string]any) (string, error) {
 	return string(b), nil
 }
 
-// decodeAnyMap 解一列 JSON 对象（数字保留成 json.Number：limits 的往返不丢整数形态）。
 func decodeAnyMap(raw string) (map[string]any, error) {
 	out := map[string]any{}
 	if strings.TrimSpace(raw) == "" {
 		return out, nil
 	}
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
+	v, err := jsonutil.Value([]byte(raw))
+	if err != nil {
 		return nil, fmt.Errorf("decode json map: %w", err)
 	}
 	if v == nil {

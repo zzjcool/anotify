@@ -44,6 +44,7 @@ import (
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/atomicfile"
 	"github.com/zzjcool/anotify/internal/protocol"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 const (
@@ -414,7 +415,7 @@ func (r *LogRecorder) emitLocked(stream string, text []byte) {
 		Sequence: r.seq,
 		Stream:   stream,
 		Text:     string(text),
-		At:       r.now().UTC().Format(time.RFC3339Nano),
+		At:       timefmt.Nano(r.now().UTC()),
 	})
 	if err != nil {
 		r.latchLocked(fmt.Errorf("编码索引记录: %w", err))

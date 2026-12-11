@@ -1,7 +1,6 @@
 package pkgspec
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zzjcool/anotify/internal/jsonutil"
 	"github.com/zzjcool/anotify/internal/schema"
 )
 
@@ -485,10 +485,7 @@ func canonicalJSON(v any) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	var probe any
-	dec := json.NewDecoder(bytes.NewReader(out))
-	dec.UseNumber()
-	if err := dec.Decode(&probe); err != nil {
+	if _, err := jsonutil.Value(out); err != nil {
 		return nil, err
 	}
 	return json.RawMessage(out), nil

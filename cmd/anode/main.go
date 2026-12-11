@@ -23,6 +23,7 @@ import (
 	"github.com/zzjcool/anotify/cmd/anode/internal/install"
 	"github.com/zzjcool/anotify/cmd/anode/internal/node"
 	"github.com/zzjcool/anotify/internal/protocol"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // Set by the release builder; both hello and --version use exactly these facts.
@@ -339,7 +340,7 @@ func pathShow(args []string, out, errOut io.Writer) error {
 	fmt.Fprintf(out, "shell: %s\n", emptyAs(record.Shell, "unknown"))
 	fmt.Fprintf(out, "user: %s\n", emptyAs(record.User, "unknown"))
 	fmt.Fprintf(out, "home: %s\n", emptyAs(record.Home, "unknown"))
-	fmt.Fprintf(out, "captured: %s\n", record.CapturedAt.Format(time.RFC3339))
+	fmt.Fprintf(out, "captured: %s\n", timefmt.Time(record.CapturedAt))
 	return nil
 }
 

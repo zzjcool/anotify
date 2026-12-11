@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/zzjcool/anotify/internal/jsonutil"
 )
 
 // 校验错误域。调用方（store / server）把它们翻译成 `invalid_source_kind` /
@@ -296,10 +298,8 @@ func decodeObject(raw json.RawMessage) (map[string]any, bool) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, false
 	}
-	var probe any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&probe); err != nil {
+	probe, err := jsonutil.Value(raw)
+	if err != nil {
 		return nil, false
 	}
 	obj, ok := probe.(map[string]any)
