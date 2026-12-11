@@ -1689,8 +1689,8 @@ const (
 	// 新缺口要通过本门禁只能走进 orderByExemptions（证明顺序无害），不许抬高预算蒙混。
 	//
 	// 12 → 11（2026-11-18）ListUsersWithStats 补 `, u.rowid`；11 → 10（2026-12-04）#907 补 `deleted_at IS NULL`
-	// 删掉对应登记；10 → 8 把实测缺口之外的历史松量一并收掉。
-	orderByKnownGapBudget = 8
+	// 删掉对应登记；10 → 8 把实测缺口之外的历史松量一并收掉；8 → 0（#1171）剩余 8 条子句全部补上唯一末键。
+	orderByKnownGapBudget = 0
 )
 
 // orderByExemption 是一条「证明顺序无语义」的白名单登记。
@@ -1778,47 +1778,7 @@ var orderByExemptions = []orderByExemption{
 // 每一条都真的会坏：末键不唯一 ⇒ 并列行的先后由查询计划/插入序决定 ⇒
 // 「谁排第一」「LIMIT 边界取到谁」不是不变量。1461f7e4 修的是其中一条的分页版
 // （ListUsersWithStatsPage → ORDER BY created_at, rowid），本表是同一类问题的存量清单。
-var orderByKnownGaps = []orderByKnownGap{
-	{
-		File:   "admin.go",
-		Clause: "order by coalesce((select max(s2.last_seen) from sessions s2 where s2.user_id = u.id), 0) desc, u.created_at asc limit 10",
-		Risk:   "系统统计的 Top 10 活跃用户：末键 created_at 可重复，并列时谁进 Top10、谁排第几由计划决定（LIMIT 边界抖动）",
-		Fix:    "末键补 u.rowid：ORDER BY COALESCE(...) DESC, u.created_at ASC, u.rowid ASC",
-	},
-	{
-		File:   "admin.go",
-		Clause: "order by created_at desc limit ?",
-		Risk:   "ListGlobalEvents（admin_handlers.go:347）：同秒事件并列 → 「最近 N 条全站事件」的边界与内部顺序不确定",
-		Fix:    "ORDER BY created_at DESC, id DESC（事件 id 唯一）",
-	},
-	{
-		File:   "admin.go",
-		Clause: "order by s.last_seen desc limit 500",
-		Risk:   "ListAllSessions（admin_handlers.go:357）：last_seen 是秒级时间戳，同秒会话并列 → 500 条边界与顺序不确定",
-		Fix:    "ORDER BY s.last_seen DESC, s.id DESC",
-	},
-	{
-		File:   "auth.go",
-		Clause: "order by created_at asc",
-		Risk: "ListPasskeysByUser（auth.go:208，passkeys）与 ListUnusedRecoveryCodesByUser（auth.go:600，recovery_codes）：" +
-			"同一秒创建的多条凭证/恢复码并列，列表顺序不确定（用户看到的「第 N 个凭证」会变）",
-		Fix: "两条都补唯一列：ORDER BY created_at ASC, id ASC",
-	},
-	{
-		File:   "auth.go",
-		Clause: "order by created_at desc",
-		Risk: "ListSessionsByUser（auth.go:355，sessions）与 ListAPIKeysByUser（auth.go:531，api_keys）：同秒并列 → 列表顺序不确定" +
-			"（分页版已用 `created_at, id` / `created_at, rowid` 破平局，非分页版漏了；#587 把会话分页的破局键从 id 改成 rowid——会话 id 是 Cookie 原文，进游标就是泄露）",
-		Fix: "两条都补唯一列：ORDER BY created_at DESC, id DESC",
-	},
-	{
-		File:   "deployment.go",
-		Clause: "order by d.node_id",
-		Risk: "按能力列部署（deployment.go:279）：deployments 的唯一键是 (node_id, capability_id, digest)，" +
-			"同一节点对同一能力可以有多个 digest → node_id 并列，返回顺序不确定",
-		Fix: "ORDER BY d.node_id, d.digest（或 d.id）",
-	},
-}
+var orderByKnownGaps = []orderByKnownGap{}
 
 // orderByMatchExemption 在一张白名单表里找命中项（-1 = 没命中）。
 //

@@ -277,7 +277,7 @@ func (d *DB) CreatePasskey(p *Passkey) error {
 func (d *DB) ListPasskeysByUser(userID string) ([]*Passkey, error) {
 	rows, err := d.Query(
 		`SELECT id, user_id, public_key, sign_count, name, transports, backup_eligible, created_at, last_used_at
-		 FROM passkeys WHERE user_id = ? ORDER BY created_at ASC`, userID,
+		 FROM passkeys WHERE user_id = ? ORDER BY created_at ASC, id ASC`, userID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list passkeys: %w", err)
@@ -526,7 +526,7 @@ func deleteExpiredSessionsCandidateSQL() string {
 // ListSessionsByUser 列出某用户的所有会话。
 func (d *DB) ListSessionsByUser(ctx context.Context, userID string) ([]*Session, error) {
 	rows, err := d.cachedQueryContext(ctx,
-		`SELECT id, user_id, token_hash, device_name, created_at, expires_at, last_seen FROM sessions WHERE user_id = ? ORDER BY created_at DESC`, userID,
+		`SELECT id, user_id, token_hash, device_name, created_at, expires_at, last_seen FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC`, userID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
@@ -705,7 +705,7 @@ func (d *DB) TouchAPIKey(id string, lastUsedAt int64) error {
 func (d *DB) ListAPIKeysByUser(userID string) ([]*APIKey, error) {
 	rows, err := d.Query(
 		`SELECT id, user_id, name, key_hash, prefix, scopes, enabled, created_at, last_used_at
-		 FROM api_keys WHERE user_id = ? ORDER BY created_at DESC`, userID,
+		 FROM api_keys WHERE user_id = ? ORDER BY created_at DESC, id DESC`, userID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list api keys: %w", err)
@@ -827,7 +827,7 @@ func (d *DB) ReplaceUnusedRecoveryCodes(ctx context.Context, userID string, code
 func (d *DB) ListUnusedRecoveryCodesByUser(userID string) ([]*RecoveryCode, error) {
 	rows, err := d.Query(
 		`SELECT id, user_id, code_hash, prefix, created_at, used_at
-		 FROM recovery_codes WHERE user_id = ? AND used_at IS NULL ORDER BY created_at ASC`, userID,
+		 FROM recovery_codes WHERE user_id = ? AND used_at IS NULL ORDER BY created_at ASC, id ASC`, userID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list unused recovery codes: %w", err)
