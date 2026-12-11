@@ -360,3 +360,65 @@ func TestPlanFromFallbackSpendsClosingQuotaOnTraceBudget(t *testing.T) {
 		t.Fatalf("配额用过之后必须重新被 budget 剪，得到 %+v", spent.Pruned)
 	}
 }
+
+func TestAncestorDepthTerminatesOnCyclicAndDeepChains(t *testing.T) {
+	db := testDB(t)
+	ns := testNamespace(t, db)
+	testCapability(t, db, ns.ID, "loop", 1, capOpts{Next: []string{"loop"}, MaxPerNode: 4})
+	loop := mustCapability(t, db, ns.ID, "loop")
+	const ancestorDepthCap = 64
+
+	cyclic := func(t *testing.T) *store.Task {
+		t.Helper()
+		a := chain(t, db, ns, "trace-depth-cycle", loop, 1)
+		b := chain(t, db, ns, "trace-depth-cycle", loop, 1)
+		if _, err := db.Exec(`UPDATE tasks SET parent_task_id = ? WHERE id = ?`, b.ID, a.ID); err != nil {
+			t.Fatalf("造环 a→b: %v", err)
+		}
+		if _, err := db.Exec(`UPDATE tasks SET parent_task_id = ? WHERE id = ?`, a.ID, b.ID); err != nil {
+			t.Fatalf("造环 b→a: %v", err)
+		}
+		return a
+	}
+
+	t.Run("cycle", func(t *testing.T) {
+		head := cyclic(t)
+		depth, err := db.AncestorDepth(testCtx(), ns.ID, head.ID)
+		if err != nil {
+			t.Fatalf("环上的祖先深度: %v", err)
+		}
+		if depth <= DefaultMaxHops || depth > ancestorDepthCap {
+			t.Fatalf("环上的祖先深度 = %d，want %d < depth ≤ %d（递归真的走进环里，且必须被上限截住并返回）",
+				depth, DefaultMaxHops, ancestorDepthCap)
+		}
+	})
+
+	t.Run("deep-chain", func(t *testing.T) {
+		leaf := chain(t, db, ns, "trace-depth-deep", loop, 70)
+		if leaf.ID == "" {
+			t.Fatal("深链没有建出叶子")
+		}
+		depth, err := db.AncestorDepth(testCtx(), ns.ID, leaf.ID)
+		if err != nil {
+			t.Fatalf("深链的祖先深度: %v", err)
+		}
+		if depth <= DefaultMaxHops || depth > ancestorDepthCap {
+			t.Fatalf("70 层深链的祖先深度 = %d，want %d < depth ≤ %d", depth, DefaultMaxHops, ancestorDepthCap)
+		}
+	})
+
+	t.Run("router-prunes", func(t *testing.T) {
+		head := cyclic(t)
+		router := New(db).WithBudget(Budget{MaxHops: DefaultMaxHops, TraceTaskBudget: DefaultTraceTaskBudget})
+		plan, err := router.PlanFromEmit(testCtx(), head, "loop", json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatalf("环上的 PlanFromEmit: %v", err)
+		}
+		if len(plan.Pruned) != 1 || plan.Pruned[0].Reason != protocol.ReasonMaxHops {
+			t.Fatalf("环上的派发必须以 max_hops 剪掉，得到 %+v", plan.Pruned)
+		}
+		if len(plan.Ready()) != 0 || len(plan.Targets) != 0 {
+			t.Fatalf("剪掉的派发不许留 target: ready=%d targets=%d", len(plan.Ready()), len(plan.Targets))
+		}
+	})
+}
