@@ -386,3 +386,20 @@ func (g *backpressureGuard) nextInterval() time.Duration {
 	}
 	return g.opts.FastEvery
 }
+
+type backpressureSnapshot struct {
+	AgeSec    int64
+	Rejected  int64
+	Rejecting bool
+}
+
+func (g *backpressureGuard) snapshot() backpressureSnapshot {
+	if g == nil {
+		return backpressureSnapshot{}
+	}
+	return backpressureSnapshot{
+		AgeSec:    g.lastAgeSec.Load(),
+		Rejected:  g.rejectedTotal.Load(),
+		Rejecting: g.rejecting.Load(),
+	}
+}

@@ -522,7 +522,7 @@ v4 的能力是**中枢资源**（`POST/PUT /v1/namespaces/{ns}/capabilities`，
 > **规则：每次开发完成后，必须跑 `make e2e` 全绿才算完成。** 见 `E2E_TESTING.md`。
 
 ```bash
-make e2e              # 全量：构建三个二进制 + 28 个 E2E 套件（不含 Go 单测，单测是 make test）
+make e2e              # 全量：构建三个二进制 + 32 个 E2E 套件（不含 Go 单测，单测是 make test）
 make e2e-quick        # 合并前快检（~25s）：真机执行 + 派发 + 部署 + 契约
 make e2e-one S=auth_flow  # 只跑某个套件
 make ci               # PR 快门禁（契约、棘轮、lint、fe、单测、基准冒烟；不含 e2e / integration）
@@ -728,7 +728,7 @@ Playwright CDP 虚拟认证器（`WebAuthn.addVirtualAuthenticator`）让 WebAut
 2. `make mock-local MOCK_PORT=7799`，Playwright 同视口截 dark/light；或直接看 dev
 3. 若改到 DOM/交互契约，单跑 `./scripts/e2e/run_all.sh --serial frontend`（约 4min）；纯 CSS 可跳过
 4. 预览部署：`make dev-reset`（不要 `WIPE=1`，保留 `anotify-dev-data`）
-5. **push / merge 前**再跑一次全量 `make e2e`（28 套件 = 13 HTTP + 15 Chrome；断言数每轮都在变，以执行器汇总行为准）
+5. **push / merge 前**再跑一次全量 `make e2e`（32 套件 = real 28 + explicit-mock 4；断言数每轮都在变，以执行器汇总行为准）
 
 `make e2e` 现状（`scripts/e2e/run_all.sh`）：自己构建 `.e2e-bin/anotify` + `devseed` + `anode`
 三个真实二进制，**节点侧只有 `cmd/anode`**（`cmd/agent` / `AGENT_BIN` 已随协议 v4 退役，
