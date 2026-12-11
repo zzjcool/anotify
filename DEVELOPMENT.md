@@ -608,20 +608,21 @@ cat mutation-report.json          # 分数 + 存活清单（file:line 与算子�
   `-jobs 4` 的存活清单，`go test -race ./cmd/mutate` 守这条路径。
 - 棘轮在 `.anotify/mutation-baseline.json`（每包 `minScore` 与 `maxSurvivors`，只能往上抬）。
   低于它 `make mutate` 直接非零退出，报告仍然写出——存活清单就是下一轮补断言的待办。
-  基线是引擎修好后按 `-max 8 -jobs 4` 重测的实测值，下限就是实测值本身，不再给「抖动余量」：
-  `internal/lease` 0.67（killed 4 / survived 2 / invalid 2，连测三次一致，其中一次带 `-race`）、
-  `internal/route` 0.86（killed 6 / survived 1 / invalid 1，连测三次一致）、
-  `internal/store` 0.80（killed 4 / survived 1 / invalid 3）。
-  报告与基线的分数都先四舍五入到两位小数再比（4/6 → 0.67、6/7 → 0.86），
+  基线是引擎修好后按 `-max 8 -jobs 4` 在**当前 develop** 上重测的实测值，下限就是实测值本身，不再给「抖动余量」：
+  `internal/lease` 0.43（3 killed / 4 survived / 1 invalid，101 个变异体，重测两次一致）、
+  `internal/route` 0.86（6 / 1 / 1，503 个，重测两次一致）、
+  `internal/store` 0.67（4 / 2 / 2，7192 个）。
+  报告与基线的分数都先四舍五入到两位小数再比（4/6 → 0.67、3/7 → 0.43），
   否则「实测 0.67」会被精确分数 0.6666… 判红（`TestScoreIsRoundedToTwoDecimals`）。
   抽样集合由变异体总数与 `-max` 共同决定：登记包的产品代码一改，抽到的变异体就整批重排，分数会换一批样本
-  —— 这类变化要在同一个 PR 里重测并写进基线，不能用「调低下限」抹平。
+  （合入 develop 前 lease 98 个变异体是 0.67，develop 加了 `lease.go#metrics` 后 101 个是 0.43，
+  两组各自重测一致）—— 这类变化要在同一个 PR 里重测并写进基线，不能用「调低下限」抹平。
 - 抽样会把编译不过的变异体（删语句后「declared and not used」）记为 `invalid` 并从分母剔除，
-  否则编译错误会被当成「测试杀死了变异体」这种假分。代价是分母可能只剩一半（`-max 8` 实测：
-  lease 6 个有效、route 7 个、store 5 个）：`invalid > 0` 且有效变异体 < 3 时引擎**直接报错**，不给分数。
-  `MUTATION_MAX` 保持 8 而不是调大：一轮抽样实测 lease 25s / route 44s / store 5分07s（`-jobs 4`），
-  `-max 12` 只把分母从 5~7 抬到 7~9，invalid 比例不变，却给最慢的 store 每次多花 ~2.5 分钟 ——
-  要真正抬分母得先消灭「删语句导致变量未使用」这类必然不编译的算子产形，不是调抽样规模。
+  否则编译错误会被当成「测试杀死了变异体」这种假分。代价是分母缩水（`-max 8` 实测有效数：
+  lease 7 / route 7 / store 6）：`invalid > 0` 且有效变异体 < 3 时引擎**直接报错**，不给分数
+  （`TestSmallDenominatorIsAnError`）。`MUTATION_MAX` 保持 8 而不是调大：一轮抽样实测
+  lease 39s / route 40s / store 7分59s（`-jobs 4`），`-max 12` 只把分母抬 4 个左右，
+  却给最慢的 store 再加 ~4 分钟 —— 要真正抬分母得先消灭「删语句导致变量未使用」这类必然不编译的算子产形。
 - 引擎先确认**基线本身是绿的**：基线红时直接报错退出，否则每个变异体都像「被杀掉」，分数恒为 1。
 - 只在当前平台参与编译的文件才被变异：`build.Default.MatchFile` 先按 `_windows.go` / `//go:build` 过滤，
   否则被排除的变异体恒为 survived、白拉低分数（`TestBuildConstraintExcludedFilesAreNotMutated`）。
@@ -630,11 +631,12 @@ cat mutation-report.json          # 分数 + 存活清单（file:line 与算子�
   这个最该被 diff 模式覆盖的场景会被过滤器整个略过。
 - 「判据还在不在承重」的自证用例在 `cmd/mutate/mutate_test.go`：同一份产品代码配两套断言，
   强断言夹具一个都不留、弱断言夹具留存活变异 —— 删掉断言就会看见存活清单里出现对应行。
-- 已知（未修，记账）的套件弱点：`internal/store` 三次实测是 0.80 / 0.80 / 1.00 —— 第三次把一条**语义等价**的
-  变异报成 killed（`orphan.go#ListOrphanPendingTasks` 的 `limit > 1000` 上限被改成 1001，而调用方只传 0 或 200），
-  即某一轮是套件自己偶发失败（同一变异也编译通过，不是 invalid/timeout）。同一套件 4 路并发跑**未变异**版本
-  连跑四次全绿，所以这是低频偶发：`retention_index_test.go` 里 `DeleteExpiredTasks < 30ms` 这类墙钟断言是首要嫌疑。
-  棘轮因此取观测下界（0.80 / 1 条存活）；把那条断言换成与负载无关的判据之前，store 的分数不保证稳定在 1.00。
+- 已知（未修，记账）的套件弱点：合入 develop 前的那批 store 抽样三次是 0.80 / 0.80 / 1.00 —— 第三次把一条
+  **语义等价**的变异报成 killed（`orphan.go#ListOrphanPendingTasks` 的 `limit > 1000` 上限被改成 1001，
+  而调用方只传 0 或 200），即某一轮是套件自己偶发失败（同一变异也编译通过，不是 invalid/timeout）。
+  同一套件 4 路并发跑**未变异**版本连跑四次全绿，所以是低频偶发：`retention_index_test.go` 里
+  `DeleteExpiredTasks < 30ms` 这类墙钟断言是首要嫌疑。方向是「存活被判成 killed」（分数偏高、存活清单少报），
+  不是反向，所以棘轮下限取实测值仍然安全；但要保证存活清单完整，得把那条断言换成与负载无关的判据。
 - 接线（基线 / Makefile / nightly 工作流 / 算子清单 / artifact 文件名）由
   `node scripts/check-mutation.mjs` 五处对账，`--self-test` 让「判据坏了」与「接线坏了」不混为一种绿。
 - `mutation-report.json` 与 `.mutation-work-*` 都在 `.gitignore` 里：本地跑完 `git status` 应当干净
