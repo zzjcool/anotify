@@ -55,6 +55,8 @@ const FUNC_DEF = /^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/;
 const COMMENT_LINE = /^\s*(\/\/|\*|\/\*)/;
 const TOP_LEVEL = /^(?:\}|(?:var|const|type|import)\b)/;
 const HANDROLLED = /map\[string\]string\{\s*"error"/;
+const OUTLET_CALL = /(^|[^\w.])(writeErr|writeAPIError|writeStatus|writeStatusDoc|writeInternal|writeReadJSONErr|writeArtifactActionError)\(/;
+const stripOutletCalls = (text) => text.split("\n").filter((line) => !OUTLET_CALL.test(line)).join("\n");
 
 export function goFiles(dir) {
 	const out = [];
@@ -306,12 +308,7 @@ function selfTest() {
 	run(
 		"⑪ 扫描面归零 → 退 2 SCAN_FLOOR（不许静默变绿）",
 		CODES.SCAN_FLOOR,
-		withText("internal/server/resource_task.go", (t) =>
-			t
-				.split("\n")
-				.filter((line) => !/(^|[^\w.])(writeErr|writeAPIError|writeStatus|writeStatusDoc|writeInternal|writeReadJSONErr|writeArtifactActionError)\(/.test(line))
-				.join("\n"),
-		),
+		withText("internal/server/resource_task.go", stripOutletCalls),
 	);
 	run(
 		"⑫ 登记表多一个不存在的 family → 退 2",
@@ -326,12 +323,60 @@ function selfTest() {
 		CODES.HANDROLLED_ENVELOPE,
 		withText("internal/server/handlers.go", (t) => insertAfterFunc(t, "writeErr", 'var sneakyErrBody = map[string]string{"error": "x"}')),
 	);
+	{
+		const base = loadRepo();
+		const printed = [];
+		const code = runCheck({
+			repo: { registry: base.registry, sources: base.sources.map((s) => (s.file === "internal/server/resource_task.go" ? { file: s.file, text: stripOutletCalls(s.text) } : s)) },
+			log: () => {},
+			error: (line) => printed.push(String(line)),
+		});
+		if (code === 2 && printed.some((line) => line.includes(`[${CODES.SCAN_FLOOR}]`))) console.log("  ✅ ⑭ 判据自身坏了 → 退出码 2 且报出规则码（不是一律打 REGISTRY_INVALID）");
+		else {
+			failed++;
+			console.error(`  ❌ ⑭ 判据自坏路径 —— 期望 exit 2 + [${CODES.SCAN_FLOOR}]，实际 exit ${code}，输出 ${JSON.stringify(printed).slice(0, 160)}`);
+		}
+	}
 
 	if (failed) {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（本仓真绿 / 两族互串 / 同文件混用 / 未登记新文件 / 过期登记两条 / 手拼信封两条 / 登记表三条 / 扫描面归零；②③⑬ 是对**真文件**做的变异，不靠 fixture）");
+	console.log("\n✅ 自测通过（本仓真绿 / 两族互串 / 同文件混用 / 未登记新文件 / 过期登记两条 / 手拼信封两条 / 登记表三条 / 扫描面归零；⑪⑭ 共用同一份扫描面归零变异，⑭ 多钉一步「退出码 2 + 报出规则码」；②③⑬ 是对**真文件**做的变异，不靠 fixture）");
+	return 0;
+}
+
+export function runCheck({ repo, log = console.log, error = console.error } = {}) {
+	let loaded;
+	try {
+		loaded = repo || loadRepo();
+	} catch (err) {
+		error(`✗ 读不了扫描面或登记表（${err.message}）—— 按环境问题退出 2`);
+		return 2;
+	}
+	const res = evaluate(loaded);
+	if (res.registryProblems.length) {
+		error(`✗ [${res.fatal || CODES.REGISTRY_INVALID}] 判据自身坏了：`);
+		for (const p of res.registryProblems) error(`  ${p}`);
+		return 2;
+	}
+	if (res.problems.length) {
+		error(`✗ 错误信封归属守卫失败（${res.problems.length} 处）：\n`);
+		for (const p of res.problems) {
+			error(`  [${p.code}] ${p.file}:${p.line}  ${p.detail}`);
+			if (p.text) error(`     ${p.text.slice(0, 90)}`);
+		}
+		error(
+			`\n修法：①这个文件就该用这一族 → 改回对应写出口（auth=writeErr，资源=writeAPIError，产物上传=writeArtifactActionError）；` +
+				`\n②它确实是另一族 → 在 ${REGISTRY_PATH} 改登记（并说明为什么这个文件该跨族）；` +
+				"\n③新文件 → 先在登记表里选一族。",
+		);
+		return 1;
+	}
+	log(
+		`✅ 错误信封归属一致（${res.stats.files} 个文件、${res.stats.callSites} 个写出口调用点；` +
+			`登记 ${res.stats.registered} 个文件 / ${res.stats.outlets} 个写出口 → ${res.stats.families} 族信封）`,
+	);
 	return 0;
 }
 
@@ -352,37 +397,7 @@ function main(argv) {
 		console.error(`未知参数：${unknown[0]}\n\n用法：node scripts/check-error-envelopes.mjs [--self-test|--help]`);
 		return 2;
 	}
-	let repo;
-	try {
-		repo = loadRepo();
-	} catch (err) {
-		console.error(`✗ 读不了扫描面或登记表（${err.message}）—— 按环境问题退出 2`);
-		return 2;
-	}
-	const res = evaluate(repo);
-	if (res.registryProblems.length) {
-		console.error(`✗ [${res.fatal || CODES.REGISTRY_INVALID}] 判据自身坏了：`);
-		for (const p of res.registryProblems) console.error(`  ${p}`);
-		return 2;
-	}
-	if (res.problems.length) {
-		console.error(`✗ 错误信封归属守卫失败（${res.problems.length} 处）：\n`);
-		for (const p of res.problems) {
-			console.error(`  [${p.code}] ${p.file}:${p.line}  ${p.detail}`);
-			if (p.text) console.error(`     ${p.text.slice(0, 90)}`);
-		}
-		console.error(
-			`\n修法：①这个文件就该用这一族 → 改回对应写出口（auth=writeErr，资源=writeAPIError，产物上传=writeArtifactActionError）；` +
-				`\n②它确实是另一族 → 在 ${REGISTRY_PATH} 改登记（并说明为什么这个文件该跨族）；` +
-				"\n③新文件 → 先在登记表里选一族。",
-		);
-		return 1;
-	}
-	console.log(
-		`✅ 错误信封归属一致（${res.stats.files} 个文件、${res.stats.callSites} 个写出口调用点；` +
-			`登记 ${res.stats.registered} 个文件 / ${res.stats.outlets} 个写出口 → ${res.stats.families} 族信封）`,
-	);
-	return 0;
+	return runCheck();
 }
 
 if (runsAsMain(import.meta.url)) process.exit(main(process.argv.slice(2)));

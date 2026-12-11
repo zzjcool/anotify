@@ -30,6 +30,16 @@ test("paths.<p>.$ref（components.pathItems）里的 operation 也枚举进来",
 	assert.equal(opAt("api/agent.yaml", "/v1/node/stream", "get")?.op.responses?.["401"], undefined);
 });
 
+test("ingress 的 events 入口 401/403 是 handler 写的 Status，不是中间件 AuthError", () => {
+	const ev = opAt("api/ingress.yaml", "/v1/namespaces/{namespace}/events", "post");
+	assert.ok(ev, "api/ingress.yaml 缺 POST …/events（pathItem $ref 没解开）");
+	assert.equal(E.schemaFor(ev.op, 401, ev.file, docs)?.schemaName, "Status");
+	assert.equal(E.schemaFor(ev.op, 403, ev.file, docs)?.schemaName, "Status");
+	const real = { apiVersion: "anotify/v1", kind: "Status", status: "Failure", code: 401, reason: "Unauthorized", message: "auth: 未授权" };
+	assert.equal(E.envelopeFindings({ docs, op: ev.op, file: ev.file, status: 401, body: real }).ok, true);
+	assert.equal(E.envelopeFindings({ docs, op: ev.op, file: ev.file, status: 401, body: { error: "auth: 未授权" } }).ok, false);
+});
+
 test("跨文件 $ref 能解析到 resource.yaml 的响应与 schema", () => {
 	const me = opAt("api/auth.yaml", "/v1/auth/me", "get");
 	assert.ok(me, "api/auth.yaml 缺 /v1/auth/me");

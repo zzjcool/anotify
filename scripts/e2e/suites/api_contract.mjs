@@ -769,6 +769,7 @@ async function main() {
 		["GET keys 匿名", "get", "/v1/keys", 401, {}],
 	];
 	let envelopeRowsChecked = 0;
+	let envelopeRowsPassed = 0;
 	for (const [label, method, url, expectedStatus, opts] of envelopeRows) {
 		const res = await H.req(B, url, { ...opts, method: method.toUpperCase() });
 		const entry = E.matchOp(specOps, method, url);
@@ -778,28 +779,43 @@ async function main() {
 		}
 		const f = E.envelopeFindings({ docs: specs.docs, op: entry.op, file: entry.file, status: res.status, body: res.json });
 		const want = Array.isArray(expectedStatus) ? expectedStatus : [expectedStatus];
+		const rowOk = want.includes(res.status) && f.ok;
 		H.check(
 			`${label} → ${want.join("|")} 且正文是 spec 声明的 ${f.family || "未声明"} 信封`,
-			want.includes(res.status) && f.ok,
+			rowOk,
 			`${res.status} ${String(res.text).slice(0, 140)} ${f.detail}`,
 		);
 		envelopeRowsChecked++;
+		if (rowOk) envelopeRowsPassed++;
 	}
-	H.check("写路径错误体逐行覆盖（下限 14 行，每行钉该行的具体状态码）", envelopeRowsChecked >= 14, `rows=${envelopeRowsChecked}`);
+	H.check(
+		"写路径错误体逐行覆盖（下限 14 行；每行都执行并按该行钉的状态码通过）",
+		envelopeRows.length >= 14 && envelopeRowsChecked === envelopeRows.length && envelopeRowsPassed >= 14,
+		`rows=${envelopeRowsChecked}/${envelopeRows.length} passed=${envelopeRowsPassed}`,
+	);
 
 	const anonOps = specOps.filter((o) => E.requiresAuth(o.op) && o.op.responses?.["401"]);
+	let anonProbes = 0;
+	let anonPassed = 0;
 	for (const entry of anonOps) {
 		const url = E.probePath(entry.path, { namespace: NS });
 		const res = await H.req(B, url, { method: entry.method.toUpperCase() });
 		const matched = E.matchOp(specOps, entry.method, url) || entry;
 		const f = E.envelopeFindings({ docs: specs.docs, op: matched.op, file: matched.file, status: res.status, body: res.json });
+		const probeOk = res.status === 401 && f.ok;
 		H.check(
 			`匿名 ${entry.method.toUpperCase()} ${entry.path} → 401 且正文是 ${f.family || "未声明"} 信封`,
-			res.status === 401 && f.ok,
+			probeOk,
 			`${res.status} ${String(res.text).slice(0, 120)} ${f.detail}`,
 		);
+		anonProbes++;
+		if (probeOk) anonPassed++;
 	}
-	H.check("匿名逐端点错误体对账覆盖面（下限 134 个端点）", anonOps.length >= 134, `probes=${anonOps.length}`);
+	H.check(
+		"匿名逐端点错误体对账覆盖面（实际执行且通过 ≥134 个端点，一条不少）",
+		anonProbes === anonOps.length && anonProbes >= 134 && anonPassed >= 134,
+		`probes=${anonProbes}/${anonOps.length} passed=${anonPassed}`,
+	);
 
 	const passed = H.summary("api_contract");
 	server.stop();

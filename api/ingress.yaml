@@ -427,9 +427,9 @@ components:
           '400':
             $ref: './resource.yaml#/components/responses/Status400'
           '401':
-            $ref: './resource.yaml#/components/responses/AuthError401'
+            $ref: './resource.yaml#/components/responses/Status401'
           '403':
-            $ref: './resource.yaml#/components/responses/AuthError403'
+            $ref: './resource.yaml#/components/responses/Status403'
           '404':
             $ref: './resource.yaml#/components/responses/Status404'
           '413':
