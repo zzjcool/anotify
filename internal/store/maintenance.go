@@ -216,7 +216,7 @@ func (d *DB) KnownArtifactObjectIDs(ctx context.Context, ids []string) (map[stri
 
 func (d *DB) LiveManifestObjectIDs(ctx context.Context, now int64) ([]string, error) {
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	rows, err := d.QueryContext(ctx, `SELECT o.id FROM task_artifact_objects o
 	WHERE o.purged_at IS NULL AND EXISTS(SELECT 1 FROM task_artifact_manifests m

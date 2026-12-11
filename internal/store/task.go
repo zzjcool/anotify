@@ -337,7 +337,7 @@ func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 		t.Idempotent = lc.Idempotent
 		t.MaxAttempts = lc.EffectiveMaxAttempts()
 		if t.CreatedAt == 0 {
-			t.CreatedAt = Now()
+			t.CreatedAt = d.now()
 		}
 		if t.Params == nil {
 			t.Params = json.RawMessage("{}")
@@ -747,7 +747,7 @@ func (d *DB) SetTaskWaitingReason(ctx context.Context, taskID, reason string) (b
 // assignment 带**统一有界窗口**（AssignmentWindowSec）：它节点侧 pending reservation 同一截止
 // 时刻（task.dispatch.assignmentExpiresAt），窗口失效后 grant 不得再用；窗口内重复 assign 幂等。
 func (d *DB) AssignTask(ctx context.Context, taskID, nodeID, assignmentID string, proposedAttempt int) error {
-	return d.AssignTaskAt(ctx, taskID, nodeID, assignmentID, proposedAttempt, Now())
+	return d.AssignTaskAt(ctx, taskID, nodeID, assignmentID, proposedAttempt, d.now())
 }
 
 // AssignTaskAt 是 AssignTask 的显式时钟版（测试/帧时刻可注入）。
@@ -756,7 +756,7 @@ func (d *DB) AssignTaskAt(ctx context.Context, taskID, nodeID, assignmentID stri
 		return fmt.Errorf("assign task: taskID/nodeID/assignmentID required")
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	// 槽位已在此前抢过；节点不存在 / 非 online / 排空中 → 不该选它（EligibleNodes 的硬条件）。
 	var (
@@ -834,7 +834,7 @@ func (d *DB) RejectAssignment(ctx context.Context, taskID, assignmentID, reason 
 		return fmt.Errorf("%w: reject 必须带 taskID/assignmentID", ErrNoAssignment)
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	return d.writeTx(ctx, "reject assignment "+taskID, func(ex txExec) error {
 		var err error
@@ -974,7 +974,7 @@ func (d *DB) requestStop(ctx context.Context, taskID, reason, finalPhase, stopIn
 		reason = defaultStopReason(finalPhase)
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	return d.writeTx(ctx, "request cancel "+taskID, func(ex txExec) error {
 		var err error
@@ -1109,7 +1109,7 @@ func (d *DB) RecoverLostLeases(ctx context.Context, now int64) (int, int, error)
 
 func (d *DB) RecoverLostLeasesTracking(ctx context.Context, now int64) (int, []*Task, error) {
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	// 节点离线不单独构成失联（#849）：lease_until 就是容忍度，离线即回收会让巡检撞上重连间隙。
 	rows, err := d.QueryContext(ctx,
@@ -1287,7 +1287,7 @@ func (d *DB) VerifyAttemptToken(ctx context.Context, taskID, token string) (*Tas
 		return nil, fmt.Errorf("%w: task %s 已请求取消（%s），执行授权已收回",
 			ErrTaskNotRunning, taskID, t.CancelReason)
 	}
-	if t.LeaseUntil == nil || *t.LeaseUntil <= Now() {
+	if t.LeaseUntil == nil || *t.LeaseUntil <= d.now() {
 		return nil, fmt.Errorf("%w: task %s 的租约已过期", ErrLeaseMismatch, taskID)
 	}
 	return t, nil

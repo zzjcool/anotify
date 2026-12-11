@@ -129,7 +129,7 @@ func (d *DB) ObservedForCapability(ctx context.Context, namespaceID, capability 
 		return out, fmt.Errorf("observed %s/%s: 读最近任务: %w", namespaceID, capability, err)
 	}
 
-	windowStart := Now() - protocol.Seconds(ObservedWindow)
+	windowStart := d.now() - protocol.Seconds(ObservedWindow)
 	if err := d.queryRowContext(ctx, observedCountsSQL, namespaceID, capability, windowStart).
 		Scan(&out.Total, &out.Failed); err != nil {
 		return out, fmt.Errorf("observed %s/%s: 窗口计数: %w", namespaceID, capability, err)
@@ -200,7 +200,7 @@ func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, ca
 	}
 	taskPlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(tasks)), ",")
 
-	windowStart := Now() - protocol.Seconds(ObservedWindow)
+	windowStart := d.now() - protocol.Seconds(ObservedWindow)
 	countArgs := append(append([]any{}, args...), windowStart)
 	crows, err := d.queryContext(ctx,
 		`SELECT capability, count(*), count(CASE WHEN phase = 'failed' THEN 1 END)

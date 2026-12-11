@@ -33,6 +33,7 @@ var txGuardPoolAllow = map[string]string{
 	"restoreMissingSourcesOn": "接收 queryExec，调用方传入事务句柄",
 	"RegistrationPolicy":      "进程内原子闸门，不碰数据库",
 	"LookupEmit":              "仅出现在 ex.rollback() 之后的重读路径，事务已结束",
+	"now":                     "纯内存时钟（#1174），不碰连接池也不产生事务外快照",
 }
 
 type txGuardFile struct {

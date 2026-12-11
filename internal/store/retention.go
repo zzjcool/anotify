@@ -80,7 +80,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 	var stats RetentionStats
 	budget := DefaultRetentionBudget()
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	cfg, err := d.GetSystemConfig(ctx)
 	if err != nil {
@@ -175,7 +175,7 @@ func (d *DB) RunRetention(ctx context.Context, now int64) (RetentionStats, error
 //
 // limit <= 0 直接返回 0 而不删：调用方传错时「少删」远好于「删全表」。
 func (d *DB) DeleteExpiredTasks(ctx context.Context, cutoff int64, limit int) (int64, error) {
-	return d.deleteExpiredTasksAt(ctx, cutoff, Now(), limit)
+	return d.deleteExpiredTasksAt(ctx, cutoff, d.now(), limit)
 }
 
 // deleteExpiredTasksAt 的 now 只喂「上传票据未过期」保护：用 SQLite unixepoch() 会在注入时钟/回放下分叉（#800）。

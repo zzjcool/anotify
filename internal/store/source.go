@@ -194,7 +194,7 @@ func (d *DB) CreateSource(ctx context.Context, s *Source) error {
 		s.ID = NewSourceID()
 	}
 	if s.CreatedAt == 0 {
-		s.CreatedAt = Now()
+		s.CreatedAt = d.now()
 	}
 	if s.ResourceVersion <= 0 {
 		s.ResourceVersion = 1
@@ -598,7 +598,7 @@ func (d *DB) updateSourceOn(ctx context.Context, ex queryExec, cur, s *Source, t
 	// Cron scheduling facts change only with scheduling config/enabled, not display/targets.
 	nextFire := cur.NextFireAt
 	if !bytes.Equal(cfg, cur.Config) || s.Enabled != cur.Enabled {
-		nextFire, err = sourceNextFire(s, Now())
+		nextFire, err = sourceNextFire(s, d.now())
 		if err != nil {
 			return err
 		}
