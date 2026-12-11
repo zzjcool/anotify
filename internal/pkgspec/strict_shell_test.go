@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zzjcool/anotify/internal/artifact"
 )
 
 const unsetProbe = "__anotify_strict_probe_unset"
 
-const runShChildEnv = "PKGSPEC_RUNSH_STRICT_CHILD"
+const strictChildEnv = "PKGSPEC_STRICT_CHILD"
 
 var strictModeMarkers = []string{"unbound variable", "parameter not set"}
 
@@ -48,6 +50,28 @@ func probeShellStrictness(path string) error {
 		return fmt.Errorf("%s 撞上 set -u 未定义变量时没报出可识别的错误（exit=%v output=%q）", path, err, out)
 	}
 	return nil
+}
+
+func runStrict(t *testing.T, shell strictShell, what string, cmd *exec.Cmd) (string, error) {
+	t.Helper()
+	out, err := cmd.CombinedOutput()
+	if marker := strictModeViolation(string(out)); marker != "" {
+		t.Fatalf("%s 撞到 set -u 违规（shell=%s，命中 %q，exit=%v）：bash 只报错不退出，本地必须当场红，别等 CI 的 dash（#1196）\n%s",
+			what, shell.name, marker, err, out)
+	}
+	return string(out), err
+}
+
+func strictProbeCapability() *artifact.Artifact {
+	return &artifact.Artifact{
+		Metadata: artifact.Metadata{Name: "anotify-strict-probe"},
+		Spec: artifact.Spec{Run: artifact.Run{
+			Entrypoint: "run.sh",
+			Files: map[string]string{
+				"run.sh": "#!/bin/sh\nset -eu\nf() { : > \"$" + unsetProbe + "\"; }\nif f; then :; fi\necho done\n",
+			},
+		}},
+	}
 }
 
 func openShell(t *testing.T) strictShell {
@@ -157,18 +181,38 @@ func TestShellStrictnessProbeRejectsSilentShell(t *testing.T) {
 }
 
 func TestRunShFailsOnStrictModeViolation(t *testing.T) {
-	if os.Getenv(runShChildEnv) == "1" {
+	if os.Getenv(strictChildEnv) == "1" {
 		runSh(t, t.TempDir(), "set -eu\nf() { : > \"$"+unsetProbe+"\"; }\nif f; then :; fi\necho done\n")
 		return
 	}
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestRunShFailsOnStrictModeViolation$")
-	cmd.Env = append(os.Environ(), runShChildEnv+"=1")
+	cmd.Env = append(os.Environ(), strictChildEnv+"=1")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("runSh 放过了 set -u 违规（子进程通过）：\n%s", out)
 	}
 	if !strings.Contains(string(out), "set -u") || strictModeViolation(string(out)) == "" {
 		t.Fatalf("子进程不是被 set -u 守卫判红的：\n%s", out)
+	}
+}
+
+func TestPrTriageNotifyFailsOnStrictModeViolation(t *testing.T) {
+	if os.Getenv(strictChildEnv) == "1" {
+		runPrTriageCapability(t, strictProbeCapability(), nil)
+		return
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestPrTriageNotifyFailsOnStrictModeViolation$")
+	cmd.Env = append(os.Environ(), strictChildEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("pr-triage 入口放过了 set -u 违规（子进程通过）：\n%s", out)
+	}
+	if !strings.Contains(string(out), "set -u") || strictModeViolation(string(out)) == "" {
+		t.Fatalf("子进程不是被 pr-triage 入口的 set -u 守卫判红的：\n%s", out)
+	}
+	if !strings.Contains(string(out), strictProbeCapability().Metadata.Name) {
+		t.Fatalf("pr-triage 入口的判红信息里没有能力名 %q：\n%s", strictProbeCapability().Metadata.Name, out)
 	}
 }
