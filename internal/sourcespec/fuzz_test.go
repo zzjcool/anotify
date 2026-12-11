@@ -9,7 +9,9 @@ func FuzzParseCron(f *testing.F) {
 	for _, seed := range []string{
 		"0 3 * * *", "*/15 * * * *", "0 0 1-7/2 1,6,12 1-5", "30 2 * * 7", "0 0 29 2 *",
 		"5/15 9-17 * * 1-5", "@daily", "@every 1h", "", "0 0 * * * *", "60 * * * *", "* * 32 * *",
-		"0 0 * * 0-7", "1,3,5 0 1 1 0", "*/0 * * * *",
+		"0 0 * * 0-7", "1,3,5 0 1 1 0", "*/0 * * * *", "1/9223372036854775807 * * * *",
+		"59/9223372036854775807 * * * *", "*/61 * * * *", "0 0 */32 * *", "0 0 * * */9",
+		"0 0 1-5/6 * *", "0 0 30 2 *",
 	} {
 		f.Add(seed)
 	}
@@ -49,10 +51,16 @@ func FuzzParseCron(f *testing.F) {
 		}
 		next := s.Next(base)
 		if next.IsZero() {
+			if day, ok := firstMatchingDay(s, base); ok {
+				t.Fatalf("Next 返回零值，但 %s 的月/日字段匹配: %q", day.Format(time.DateOnly), expr)
+			}
 			return
 		}
 		if !next.After(base) {
 			t.Fatalf("Next 没有严格晚于起点: %q -> %v", expr, next)
+		}
+		if zoneOffset(base) != zoneOffset(next) {
+			return
 		}
 		if !s.Month[int(next.Month())] || !s.Hour[next.Hour()] || !s.Minute[next.Minute()] {
 			t.Fatalf("Next 返回的时刻与字段不匹配: %q -> %v", expr, next)
@@ -64,6 +72,21 @@ func FuzzParseCron(f *testing.F) {
 			t.Fatalf("Next 不单调: %q -> %v -> %v", expr, next, again)
 		}
 	})
+}
+
+func firstMatchingDay(s *CronSchedule, after time.Time) (time.Time, bool) {
+	for d := 1; d <= 366*5; d++ {
+		day := time.Date(after.Year(), after.Month(), after.Day()+d, 12, 0, 0, 0, time.UTC)
+		if s.Month[int(day.Month())] && s.matchDay(day) {
+			return day, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func zoneOffset(at time.Time) int {
+	_, offset := at.Zone()
+	return offset
 }
 
 func FuzzParsePointer(f *testing.F) {
