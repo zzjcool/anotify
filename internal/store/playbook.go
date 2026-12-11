@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/pkgspec"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // 预案（Playbook）领域（v4，playbook.md）：目录包 = 清单 + 回执，不是所有权；本文件是安装包在 store 的唯一落点。
@@ -465,7 +465,7 @@ func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, rele
 		}
 		receipt := pkgspec.BuildReceipt(plan, plan.Values, plan.ValuesDigest, pkgspec.InstallMeta{
 			ID:        installID,
-			At:        time.Unix(now, 0).UTC().Format(time.RFC3339),
+			At:        timefmt.Unix(now),
 			DryRun:    dryRun,
 			Namespace: nsSlug,
 			Release:   plan.Release,
@@ -601,8 +601,8 @@ func (d *DB) listPlaybookInstalls(ctx context.Context, namespaceID, currentPlayb
 				Release:      release,
 				ValuesDigest: digest,
 				Values:       parsed,
-				FirstAt:      time.Unix(createdAt, 0).UTC().Format(time.RFC3339),
-				LastAt:       time.Unix(createdAt, 0).UTC().Format(time.RFC3339),
+				FirstAt:      timefmt.Unix(createdAt),
+				LastAt:       timefmt.Unix(createdAt),
 				Capabilities: []string{},
 				Sources:      []string{},
 			}
@@ -621,7 +621,7 @@ func (d *DB) listPlaybookInstalls(ctx context.Context, namespaceID, currentPlayb
 		if createdAt >= accs[key].at {
 			accs[key].at = createdAt
 			accs[key].seq = seq
-			g.LastAt = time.Unix(createdAt, 0).UTC().Format(time.RFC3339)
+			g.LastAt = timefmt.Unix(createdAt)
 			g.LastInstallID = id
 		}
 		ids = append(ids, id)
@@ -636,7 +636,7 @@ func (d *DB) listPlaybookInstalls(ctx context.Context, namespaceID, currentPlayb
 		g := byGroup[key]
 		// 只有整组都已卸载时才给 uninstalledAt：卸载后又重装同一套 values 的组是「现在在跑」的。
 		if acc := accs[key]; acc.allUninsta && acc.goneAt > 0 {
-			g.UninstalledAt = time.Unix(acc.goneAt, 0).UTC().Format(time.RFC3339)
+			g.UninstalledAt = timefmt.Unix(acc.goneAt)
 		}
 		groups = append(groups, *g)
 	}
@@ -759,7 +759,7 @@ func (d *DB) ListPlaybookVersions(ctx context.Context, namespaceID, playbookID s
 		if err := rows.Scan(&e.Version, &e.FilesDigest, &createdAt, &e.CreatedBy); err != nil {
 			return nil, fmt.Errorf("scan playbook version: %w", err)
 		}
-		e.CreatedAt = time.Unix(createdAt, 0).UTC().Format(time.RFC3339)
+		e.CreatedAt = timefmt.Unix(createdAt)
 		e.Current = e.Version == currentVersion
 		out.Versions = append(out.Versions, e)
 	}

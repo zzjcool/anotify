@@ -1,7 +1,8 @@
-// Package backoff 是 anode 出站路径唯一的退避实现（#929）：Reconnect/Retry/Upload/Spawn 只是同一条曲线的参数（Delay 确定性、Wait 带抖动）。
+// Package backoff 是全仓唯一的退避曲线与可取消等待实现（#1166）：Delay/Wait 是确定性曲线与带抖动曲线，Seconds 是秒级适配，SleepCtx 是唯一等待入口（d <= 0 时返回 ctx.Err()，让已取消的调用方即使零等待也不空转）。
 package backoff
 
 import (
+	"context"
 	"math"
 	"math/rand/v2"
 	"time"
@@ -59,6 +60,54 @@ func (o Options) Wait(attempt int) time.Duration {
 	return out - width/2 + time.Duration(intN(int64(width)))
 }
 
+func (o Options) normalized() (base, max time.Duration, factor int) {
+	base, max, factor = o.Base, o.Max, o.Factor
+	if base <= 0 {
+		base = DefaultBase
+	}
+	if max <= 0 {
+		max = DefaultMax
+	}
+	if max < base {
+		max = base
+	}
+	if factor < 2 {
+		factor = DefaultFactor
+	}
+	return base, max, factor
+}
+
+func Seconds(n int, base, max float64, factor int) int64 {
+	if n < 1 {
+		n = 1
+	}
+	sec := base
+	for i := 1; i < n; i++ {
+		sec *= float64(factor)
+		if sec >= max {
+			return int64(max)
+		}
+	}
+	if sec > max {
+		return int64(max)
+	}
+	return int64(sec)
+}
+
+func SleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 type Backoff struct {
 	Opts    Options
 	attempt int
@@ -95,21 +144,4 @@ func Spawn() Options {
 		5 * time.Millisecond,
 		20 * time.Millisecond,
 	}}
-}
-
-func (o Options) normalized() (base, max time.Duration, factor int) {
-	base, max, factor = o.Base, o.Max, o.Factor
-	if base <= 0 {
-		base = DefaultBase
-	}
-	if max <= 0 {
-		max = DefaultMax
-	}
-	if max < base {
-		max = base
-	}
-	if factor < 2 {
-		factor = DefaultFactor
-	}
-	return base, max, factor
 }

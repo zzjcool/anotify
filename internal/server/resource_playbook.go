@@ -13,12 +13,12 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // kindPlaybook 是资源 kind（与包内 `kind: Playbook` 同字面，便于 e2e 断言）。
@@ -639,7 +639,7 @@ func (a *playbookAPI) envelopeWithStatus(ctx context.Context, ns string, row *st
 		Version:   metaVersion(row.Version),
 		// resourceVersion = rv1:<uid>:<rev>（store 已有实现；HTTP 只透传与比较）。
 		ResourceVersion:   store.ResourceVersion(row.ID, row.ResourceVersion),
-		CreationTimestamp: time.Unix(row.CreatedAt, 0).UTC().Format(time.RFC3339),
+		CreationTimestamp: timefmt.Unix(row.CreatedAt),
 		DisplayName:       row.DisplayName,
 	}
 	var spec any = struct{}{} // 默认空投影：不泄露包体全文（W3）

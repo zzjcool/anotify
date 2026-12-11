@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/zzjcool/anotify/internal/jsonutil"
 )
 
 type Params struct {
@@ -186,10 +188,8 @@ func parseProperty(name string, raw json.RawMessage) (ParamProperty, []Problem) 
 		}
 	}
 	if rawDefault, ok := doc["default"]; ok {
-		dec := json.NewDecoder(bytes.NewReader(rawDefault))
-		dec.UseNumber()
-		var v any
-		if err := dec.Decode(&v); err != nil {
+		v, err := jsonutil.Value(rawDefault)
+		if err != nil {
 			problems = append(problems, Problem{Path: "default", Keyword: KeywordDefault,
 				Msg: fmt.Sprintf("参数 %s 的 default 不是合法 JSON", name)})
 		} else {

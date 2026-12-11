@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/pkgspec"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 type PlaybookReleaseGroup struct {
@@ -66,7 +66,7 @@ func (d *DB) GetPlaybookReleaseGroups(ctx context.Context, namespaceID, slug, re
 			out.UninstalledAt = rc.uninstalledAt
 		}
 		out.Receipts = append(out.Receipts, rc.receipt)
-		at := time.Unix(rc.createdAt, 0).UTC().Format(time.RFC3339)
+		at := timefmt.Unix(rc.createdAt)
 		idx, ok := byDigest[rc.receipt.ValuesDigest]
 		if !ok {
 			byDigest[rc.receipt.ValuesDigest] = len(out.Groups)

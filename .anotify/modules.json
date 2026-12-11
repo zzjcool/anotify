@@ -46,9 +46,12 @@
       ],
       "importAllow": [
         "internal/artifact",
+        "internal/backoff",
+        "internal/jsonutil",
         "internal/pkgspec",
         "internal/protocol",
-        "internal/sourcespec"
+        "internal/sourcespec",
+        "internal/timefmt"
       ],
       "importDeny": [
         "internal/archtest",
@@ -94,6 +97,7 @@
         "internal/auth",
         "internal/authn",
         "internal/inflight",
+        "internal/jsonutil",
         "internal/lease",
         "internal/pkgspec",
         "internal/protocol",
@@ -101,6 +105,7 @@
         "internal/source",
         "internal/sourcespec",
         "internal/store",
+        "internal/timefmt",
         "internal/trigger",
         "internal/ws",
         "internal/yamldoc"
@@ -123,6 +128,7 @@
       "importAllow": [
         "internal/artifact",
         "internal/inflight",
+        "internal/jsonutil",
         "internal/logging",
         "internal/protocol",
         "internal/store"
@@ -145,6 +151,7 @@
         "go test ./internal/archtest/... -count=1"
       ],
       "importAllow": [
+        "internal/jsonutil",
         "internal/protocol",
         "internal/schema",
         "internal/sourcespec"
@@ -164,8 +171,10 @@
       ],
       "importAllow": [
         "internal/artifact",
+        "internal/backoff",
         "internal/inflight",
-        "internal/protocol"
+        "internal/protocol",
+        "internal/timefmt"
       ]
     },
     {

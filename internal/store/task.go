@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/internal/artifact"
+	"github.com/zzjcool/anotify/internal/backoff"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -1345,7 +1346,7 @@ func lifecycleOn(ctx context.Context, ex queryExec, capabilityID string) (artifa
 //
 // attempt 是**已授予的**尝试次数：attempt=1 表示第一次刚失败 → 退避 5s。
 func RetryBackoff(attempt int) int64 {
-	return backoffSeconds(attempt, protocol.RetryBackoffBase.Seconds(),
+	return backoff.Seconds(attempt, protocol.RetryBackoffBase.Seconds(),
 		protocol.RetryBackoffMax.Seconds(), protocol.RetryBackoffFactor)
 }
 
@@ -1356,7 +1357,7 @@ func LostLeaseRequeueBackoff(attempt int) int64 {
 
 // StaleConfigBackoff 返回 stale_config 回 pending 的退避秒数（5s 起、上限 60s）。
 func StaleConfigBackoff(attempt int) int64 {
-	return backoffSeconds(attempt, protocol.StaleConfigBackoffBase.Seconds(),
+	return backoff.Seconds(attempt, protocol.StaleConfigBackoffBase.Seconds(),
 		protocol.StaleConfigBackoffMax.Seconds(), protocol.RetryBackoffFactor)
 }
 
@@ -1364,7 +1365,7 @@ func StaleConfigBackoff(attempt int) int64 {
 //
 // 容量抖动不该热循环，但也不该把任务拖到下个租约周期：与 stale_config 同一量级。
 func SlotUnavailableBackoff(attempt int) int64 {
-	return backoffSeconds(attempt, protocol.StaleConfigBackoffBase.Seconds(),
+	return backoff.Seconds(attempt, protocol.StaleConfigBackoffBase.Seconds(),
 		protocol.StaleConfigBackoffMax.Seconds(), protocol.RetryBackoffFactor)
 }
 
@@ -1380,24 +1381,6 @@ const LockUnavailableBackoffSec int64 = 15
 // 它同时是节点侧 pending reservation 的截止时刻（task.dispatch.assignmentExpiresAt）：
 // 两侧用同一个值判「这次派发还有效吗」，不各自猜起点。T3 冻结共享常量后以它为唯一源。
 const AssignmentWindowSec int64 = 30
-
-// backoffSeconds 是两档退避的共用形状：base × factor^(n-1)，封顶 max。
-func backoffSeconds(n int, base, max float64, factor int) int64 {
-	if n < 1 {
-		n = 1
-	}
-	sec := base
-	for i := 1; i < n; i++ {
-		sec *= float64(factor)
-		if sec >= max {
-			return int64(max)
-		}
-	}
-	if sec > max {
-		return int64(max)
-	}
-	return int64(sec)
-}
 
 // ---------- 聚合读（背压 / 统计用） ----------
 

@@ -649,7 +649,7 @@ func ingestDemo(ctx context.Context, baseURL, namespaceSlug, apiKey string) ([]*
 		}
 		out = append(out, &receipt)
 		// 别把一批事件挤在同一毫秒：列表面板按时间排序，同一刻会看不出先后。
-		time.Sleep(120 * time.Millisecond)
+		time.Sleep(120 * time.Millisecond) // backoff-exempt: 演示数据的节奏控制，不可取消也无害
 	}
 	return out, nil
 }

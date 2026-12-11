@@ -1,10 +1,12 @@
 package backoff_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
-	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
+	"github.com/zzjcool/anotify/internal/backoff"
 )
 
 func TestPresetsShareOneImplementation(t *testing.T) {
@@ -84,6 +86,63 @@ func TestJitterStaysWithinDeclaredWidth(t *testing.T) {
 					if got := opts.Wait(attempt); got != want {
 						t.Fatalf("%s 边界 Wait(%d) = %v，期望 %v（±%v）", bound.name, attempt, got, want, width/2)
 					}
+				}
+			}
+		})
+	}
+}
+
+func TestSleepCtxZeroOrNegativeDelayReportsCancellation(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	cases := []struct {
+		name    string
+		ctx     context.Context
+		delay   time.Duration
+		wantErr error
+	}{
+		{"零等待 + 已取消", cancelled, 0, context.Canceled},
+		{"负等待 + 已取消", cancelled, -time.Second, context.Canceled},
+		{"零等待 + 未取消", context.Background(), 0, nil},
+		{"负等待 + 未取消", context.Background(), -time.Second, nil},
+		{"正等待 + 已取消", cancelled, time.Hour, context.Canceled},
+		{"正等待 + 未取消", context.Background(), time.Millisecond, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := backoff.SleepCtx(tc.ctx, tc.delay)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("SleepCtx(%v) = %v，期望 %v", tc.delay, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestSleepCtxWakesOnDeadlineWithoutCancellation(t *testing.T) {
+	start := time.Now()
+	if err := backoff.SleepCtx(context.Background(), 5*time.Millisecond); err != nil {
+		t.Fatalf("SleepCtx 正常到期不该报错：%v", err)
+	}
+	if elapsed := time.Since(start); elapsed < 5*time.Millisecond {
+		t.Fatalf("SleepCtx 未等到 5ms 就返回：%v", elapsed)
+	}
+}
+
+func TestSecondsRoundsUpToTheCapAndFloorsAtFirstStep(t *testing.T) {
+	cases := []struct {
+		name      string
+		attempts  []int
+		base, max float64
+		want      []int64
+	}{
+		{"retry-5s-300s-x2", []int{-3, 0, 1, 2, 3, 4, 5, 6, 7, 50}, 5, 300, []int64{5, 5, 5, 10, 20, 40, 80, 160, 300, 300}},
+		{"stale-5s-60s-x2", []int{0, 1, 2, 3, 4, 9}, 5, 60, []int64{5, 5, 10, 20, 40, 60}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for i, attempt := range tc.attempts {
+				if got := backoff.Seconds(attempt, tc.base, tc.max, 2); got != tc.want[i] {
+					t.Fatalf("Seconds(%d) = %d，期望 %d（base=%v max=%v）", attempt, got, tc.want[i], tc.base, tc.max)
 				}
 			}
 		})

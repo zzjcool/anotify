@@ -16,11 +16,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/cmd/anode/internal/execenv"
 	"github.com/zzjcool/anotify/cmd/anode/internal/resultstore"
 	"github.com/zzjcool/anotify/cmd/anode/internal/upload"
 	"github.com/zzjcool/anotify/internal/artifact"
+	"github.com/zzjcool/anotify/internal/backoff"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -478,7 +478,7 @@ func (a *Attempt) start(entry string, stdout, stderr *os.File) (*exec.Cmd, error
 		delay := schedule.Delay(retry)
 		a.r.logf("runner: task=%s attempt=%d 启动遇到 ETXTBSY（并发 fork 继承了脚本写句柄），%s 后重试：%v",
 			a.taskID, a.attempt, delay, err)
-		time.Sleep(delay)
+		time.Sleep(delay) // backoff-exempt: exec 之前的 ETXTBSY 重试是微秒级表、无 ctx 可取消，且不阻塞派发循环
 	}
 }
 

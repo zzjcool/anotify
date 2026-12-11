@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
+	"github.com/zzjcool/anotify/internal/backoff"
 )
 
 func fastRead() httpclient.Policy {
