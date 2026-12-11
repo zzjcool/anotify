@@ -93,36 +93,62 @@ spec:
         cd "$wt"
 
         checks_file="$art_dir/pr-checks.json"
-        gh pr checks "$pr" --repo "$repo" --json name,state,link,workflow 2>/dev/null > "$checks_file" || true
-        checks_text=$(jq -r 'if type=="array" then (.[] | "\(.name) \(.state)") else "（读不到 checks）" end' \
-          "$checks_file" 2>/dev/null || echo "（读不到 checks）")
-        pending=$(jq -r '[.[]? | select(.state == "PENDING" or .state == "IN_PROGRESS" or .state == "QUEUED")] | length' \
-          "$checks_file" 2>/dev/null || echo 0)
-        failed=$(jq -r '[.[]? | select(.state == "FAILURE" or .state == "ERROR" or .state == "CANCELLED")] | length' \
-          "$checks_file" 2>/dev/null || echo 0)
+        wait_budget=${RELEASE_CHECK_WAIT_SEC:-3600}
+        agent=${AGENT_CMD:-pi}
+        agent_args=${AGENT_ARGS:--p --mode json}
+        log_cap=$((4*1024*1024))
+        full_log="${TMPDIR:-/tmp}/anotify-release-fix-full-$$.$version.log"
 
-        if [ "$pending" != "0" ]; then
-          echo "release: PR $pr 还有 $pending 项检查在跑，本轮不动作（下一轮再看）"
-          jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
-            --arg source "$source_branch" --arg main "$main_branch" --arg pr "$pr" \
-            --argjson round "$round" \
-            '{repo: $repo, version: $version, branch: $branch, source: $source, main: $main, pr: $pr, round: $round}' \
-            > "$art_dir/emit.json"
-          anode emit '{{values.project}}-release-fix' --id release-wait --data-file "$art_dir/emit.json"
-          exit 0
-        fi
+        read_checks() {
+          gh pr checks "$pr" --repo "$repo" --json name,state,link,workflow 2>/dev/null > "$checks_file" || true
+          checks_text=$(jq -r 'if type=="array" then (.[] | "\(.name) \(.state)") else "（读不到 checks）" end' \
+            "$checks_file" 2>/dev/null || echo "（读不到 checks）")
+          pending=$(jq -r '[.[]? | select(.state == "PENDING" or .state == "IN_PROGRESS" or .state == "QUEUED")] | length' \
+            "$checks_file" 2>/dev/null || echo 0)
+          failed=$(jq -r '[.[]? | select(.state == "FAILURE" or .state == "ERROR" or .state == "CANCELLED")] | length' \
+            "$checks_file" 2>/dev/null || echo 0)
+        }
 
-        if [ "$failed" = "0" ]; then
-          echo "release: PR $pr 全量门禁全绿"
-          jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
-            --arg source "$source_branch" --arg main "$main_branch" --arg pr "$pr" \
-            '{repo: $repo, version: $version, branch: $branch, source: $source, main: $main, pr: $pr}' \
-            > "$art_dir/emit.json"
-          anode emit '{{values.project}}-release-review' --id release-green --data-file "$art_dir/emit.json"
-          exit 0
-        fi
+        while :; do
+          deadline=$(( $(date +%s) + wait_budget ))
+          read_checks
+          while [ "$pending" != "0" ]; do
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "release: 等了 ${wait_budget}s 仍有 $pending 项检查在跑，按未完成上报"
+              jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+                --arg outcome interrupted --arg pr "$pr" \
+                --arg findings "PR 检查在 ${wait_budget}s 内没跑完（仍有 $pending 项在跑）" \
+                '{repo: $repo, version: $version, branch: $branch, outcome: $outcome, pr: $pr, findings: $findings}' \
+                > "$art_dir/emit.json"
+              anode emit '{{values.project}}-release-record' --id release-wait-timeout --data-file "$art_dir/emit.json"
+              exit 0
+            fi
+            echo "release: PR $pr 还有 $pending 项检查在跑，60s 后再看"
+            sleep 60
+            read_checks
+          done
 
-        prompt="仓库 $repo 的发布 PR $pr（$rel_branch → $main_branch，版本 $version）全量门禁有 $failed 项红。
+          if [ "$failed" = "0" ]; then
+            echo "release: PR $pr 全量门禁全绿"
+            jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+              --arg source "$source_branch" --arg main "$main_branch" --arg pr "$pr" \
+              '{repo: $repo, version: $version, branch: $branch, source: $source, main: $main, pr: $pr}' \
+              > "$art_dir/emit.json"
+            anode emit '{{values.project}}-release-review' --id release-green --data-file "$art_dir/emit.json"
+            exit 0
+          fi
+
+          if [ "$round" -gt "$round_limit" ]; then
+            jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+              --arg outcome escalate --arg pr "$pr" \
+              --arg findings "已修 $round_limit 轮仍未全绿，需要人接手" \
+              '{repo: $repo, version: $version, branch: $branch, outcome: $outcome, pr: $pr, findings: $findings}' \
+              > "$art_dir/emit.json"
+            anode emit '{{values.project}}-release-record' --id release-escalate --data-file "$art_dir/emit.json"
+            exit 0
+          fi
+
+          prompt="仓库 $repo 的发布 PR $pr（$rel_branch → $main_branch，版本 $version）全量门禁有 $failed 项红。
         这是第 $round 轮修复（上限 $round_limit 轮）。
 
         PR 检查结果：
@@ -144,54 +170,37 @@ spec:
         {\"ok\": true 或 false, \"reason\": \"一句话\", \"fixed\": [\"修了什么（逐条）\"]}
         "
 
-        agent=${AGENT_CMD:-pi}
-        agent_args=${AGENT_ARGS:--p --mode json}
-        set +e
-        log_cap=$((4*1024*1024))
-        full_log="${TMPDIR:-/tmp}/anotify-release-fix-full-$$.$version.log"
-        $agent $agent_args "$prompt" > "$full_log" 2>&1
-        agent_code=$?
-        set -e
-        head -c "$log_cap" "$full_log" > "$log_file"
-        if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
-          printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
-        fi
-        rm -f "$full_log"
-        echo "agent exit=$agent_code"
+          set +e
+          $agent $agent_args "$prompt" > "$full_log" 2>&1
+          agent_code=$?
+          set -e
+          head -c "$log_cap" "$full_log" > "$log_file"
+          if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
+            printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
+          fi
+          rm -f "$full_log"
+          echo "agent exit=$agent_code"
 
-        if [ ! -f "$verdict" ]; then
-          echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
-          exit 1
-        fi
-        cat "$verdict"
+          if [ ! -f "$verdict" ]; then
+            echo "agent 没有写出裁决文件 $verdict —— 按未完成处理（不猜结果）" >&2
+            exit 1
+          fi
+          cat "$verdict"
 
-        if ! jq -e '.ok == true' "$verdict" > /dev/null; then
-          reason=$(jq -r '.reason // ""' "$verdict")
-          [ -n "$reason" ] || reason="agent 判 ok=false（见 agent.log）"
-          jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
-            --arg outcome stuck --arg pr "$pr" --arg findings "$reason" \
-            '{repo: $repo, version: $version, branch: $branch, outcome: $outcome, pr: $pr, findings: $findings}' \
-            > "$art_dir/emit.json"
-          anode emit '{{values.project}}-release-record' --id release-stuck --data-file "$art_dir/emit.json"
-          exit 0
-        fi
+          if ! jq -e '.ok == true' "$verdict" > /dev/null; then
+            reason=$(jq -r '.reason // ""' "$verdict")
+            [ -n "$reason" ] || reason="agent 判 ok=false（见 agent.log）"
+            jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
+              --arg outcome stuck --arg pr "$pr" --arg findings "$reason" \
+              '{repo: $repo, version: $version, branch: $branch, outcome: $outcome, pr: $pr, findings: $findings}' \
+              > "$art_dir/emit.json"
+            anode emit '{{values.project}}-release-record' --id release-stuck --data-file "$art_dir/emit.json"
+            exit 0
+          fi
 
-        if [ "$round" -ge "$round_limit" ]; then
-          jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
-            --arg outcome escalate --arg pr "$pr" \
-            --arg findings "已修 $round 轮仍未全绿，需要人接手" \
-            '{repo: $repo, version: $version, branch: $branch, outcome: $outcome, pr: $pr, findings: $findings}' \
-            > "$art_dir/emit.json"
-          anode emit '{{values.project}}-release-record' --id release-escalate --data-file "$art_dir/emit.json"
-          exit 0
-        fi
-
-        jq -n --arg repo "$repo" --arg version "$version" --arg branch "$rel_branch" \
-          --arg source "$source_branch" --arg main "$main_branch" --arg pr "$pr" \
-          --argjson round "$((round + 1))" \
-          '{repo: $repo, version: $version, branch: $branch, source: $source, main: $main, pr: $pr, round: $round}' \
-          > "$art_dir/emit.json"
-        anode emit '{{values.project}}-release-fix' --id release-fixed --data-file "$art_dir/emit.json"
+          round=$((round + 1))
+          echo "release: 第 $((round - 1)) 轮修复已推送，重新等检查"
+        done
     env:
       REPO_DIR:
         valueFrom:
