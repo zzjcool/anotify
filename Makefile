@@ -373,7 +373,13 @@ test-race: ## 竞态检测：先证明检测器是活的，再用 -race 跑 goro
 # -coverpkg 把跨包覆盖合进一份 profile，scripts/check-coverage.mjs 按包打印并按包级下限判红（只许升）。
 COVER_PROFILE ?= $${TMPDIR:-/tmp}/anotify-coverage.cover
 cover-report: ## 覆盖率（-coverpkg 合并口径 + 包级下限，nightly）：按包打印真实数字并判红
-	go test ./internal/... ./cmd/... -count=1 -covermode=count -coverpkg=./internal/... -coverprofile=$(COVER_PROFILE)
+	@# 只把「有测试文件的包」交给 go test：没有测试文件的包在 -coverpkg 下会去打一个空的覆盖
+	@# 测试二进制，go1.25 在那种形态上报 "no such tool covdata" 然后整条命令 exit 1。
+	@# 它们的覆盖由 import 它们的那些包提供，不进目标列表不影响数字。
+	@# -skip 只留给「判据是绝对耗时」的用例：覆盖率的插桩会把它拖到预算之外（实测 55ms > 25ms），
+	@# 那条用例的判据（#953 保留期删除的成本）与覆盖率无关，在 make test 里照旧跑。
+	@pkgs=$$(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./internal/... ./cmd/...); \
+	go test $$pkgs -count=1 -skip 'TestDeleteExpiredEventsSteadyStateCost' -covermode=count -coverpkg=./internal/... -coverprofile=$(COVER_PROFILE)
 	node scripts/check-coverage.mjs --files $(COVER_PROFILE)
 
 cover-update: ## 覆盖率下限落地（只许上调）：把上一次 cover-report 的 profile 写进 docs/coverage-baseline.json
