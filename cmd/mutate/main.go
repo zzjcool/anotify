@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"go/build"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,7 +143,7 @@ func run(args []string, stdout io.Writer) error {
 		totalSurvived += pr.Survived
 	}
 	if totalKilled+totalSurvived > 0 {
-		rep.Score = float64(totalKilled) / float64(totalKilled+totalSurvived)
+		rep.Score = roundScore(float64(totalKilled) / float64(totalKilled+totalSurvived))
 	}
 
 	payload, err := json.MarshalIndent(rep, "", "  ")
@@ -475,10 +476,14 @@ func runPackage(root, pkg string, opt runOptions) (packageReport, error) {
 		}
 	}
 	if rep.Killed+rep.Survived > 0 {
-		rep.Score = float64(rep.Killed) / float64(rep.Killed+rep.Survived)
+		rep.Score = roundScore(float64(rep.Killed) / float64(rep.Killed+rep.Survived))
 	}
 	rep.DurationMS = time.Since(start).Milliseconds()
 	return rep, nil
+}
+
+func roundScore(v float64) float64 {
+	return math.Round(v*100) / 100
 }
 
 func scoredFloorProblem(rep packageReport, minScored int) error {

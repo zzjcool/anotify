@@ -412,6 +412,17 @@ func TestCheckRatchet(t *testing.T) {
 	}
 }
 
+func TestScoreIsRoundedToTwoDecimals(t *testing.T) {
+	if got := roundScore(12.0 / 32.0); got != 0.38 {
+		t.Fatalf("roundScore(12/32) = %v，想 0.38（报告与基线都只写两位小数）", got)
+	}
+	base := baseline{Packages: map[string]baselinePackage{"internal/lease": {MinScore: 0.38, MaxSurvivors: 17}}}
+	rep := report{Packages: []packageReport{{Package: "internal/lease", Score: roundScore(12.0 / 32.0), Survived: 17}}}
+	if problems := checkRatchet(rep, base); len(problems) != 0 {
+		t.Fatalf("12/32 四舍五入到 0.38 被基线 0.38 判红：%v", problems)
+	}
+}
+
 func TestPackageSampleOverridesDefault(t *testing.T) {
 	base := baseline{Packages: map[string]baselinePackage{"internal/lease": {Sample: 32}}}
 	if got, from := sampleSize(base, "internal/lease", 8); got != 32 || from != sampleFromBaseline {
