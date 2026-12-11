@@ -4,8 +4,8 @@
 
 ## 0.5 v4 的形状（先读这一节，否则会拿 v3 的心智读代码）
 
-v4 把「中枢」和「节点」做成**两个独立产品**；v3 的 `cmd/agent`（已删除）、`internal/broker`、
-中央执行域（`internal/executor` / `internal/ws` 的 NodeHandler，均已删除）不保留兼容层。
+v4 把「中枢」和「节点」做成**两个独立产品**；v3 的 `cmd/agent`（已删除；agents-ref-ignore）、`internal/broker`（agents-ref-ignore）、
+v3 中央执行域（`internal/executor` / `internal/ws` 的 NodeHandler，均已删除；agents-ref-ignore）不保留兼容层。
 
 | 进程 | 入口 | 职责 |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ v3 的 `skill.md` / `--skill` / `anotify-agent <sub>` 命令全部退役。
 Anotify 是「Agent 完成即通知」平台：Agent 任务结束后通过事件 Hook 上报，中枢按你定义的链路在节点上执行后续能力（分析、留证、告警脚本……），全过程在控制台可查（事件 → 任务链 → 日志）。Passkey 无密码登录（可选密码登录作为第二套模型），单 Go 二进制 + SQLite，易自托管。
 
 > **推送域已整体退役**（决策 V4-D7，`docs/contracts/v4/CONTRACT.md`）：中枢不再向手机推送，
-> `internal/push`、`devices` 表、`/v1/devices*`、`/v1/vapid-public-key`、`ANOTIFY_VAPID_*`、
+> `internal/push`（agents-ref-ignore：已删除）、`devices` 表、`/v1/devices*`、`/v1/vapid-public-key`、`ANOTIFY_VAPID_*`、
 > `notify:receive` / `devices:read` 两个 scope 与 `receivers` 页都已删除。不要把这条产品线当成
 > 「暂时隐藏」再加回来；"设备"只剩**设备授权**（CLI 登录 / Passkey 补建）这一义。
 
@@ -64,7 +64,7 @@ Anotify 是「Agent 完成即通知」平台：Agent 任务结束后通过事件
 执行器只在 `cmd/anode/internal/runner`；节点用同一条 WS 长连接上报 hello/心跳/结果，
 中枢通过下行帧反向发起动作：`config.changed`（配置）/ `task.dispatch` + `lease.grant`（派发与授权）/
 `task.cancel`（取消）/ `upgrade`（升级）/ `logs_request`（历史日志）/ `capability.deploy`（人工部署）；
-帧方向表是 `internal/protocol/codec.go` 的 `upstreamFrames` / `downstreamFrames`。v3 的 `internal/broker`
+帧方向表是 `internal/protocol/codec.go` 的 `upstreamFrames` / `downstreamFrames`。v3 的 `internal/broker`（agents-ref-ignore）
 （SQLite 队列 + WS/Push 两个消费者）与 NodeHandler 已删除，不保留兼容层。
 
 ### 派发规则（任务 → 节点 ⟺ 六条件全满足）
@@ -138,7 +138,7 @@ Anotify 是「Agent 完成即通知」平台：Agent 任务结束后通过事件
 export GOPROXY=direct GOSUMDB=sum.golang.org GOTOOLCHAIN=auto
 
 # 依赖（前端测试用）
-npm install  # playwright-core + web-push
+npm install  # playwright-core（E2E 无头驱动）
 
 # Docker（可选，构建镜像用）
 docker info  # 确认 daemon 在跑
@@ -271,7 +271,7 @@ quick tunnel 的新域名要下发到边缘节点，实测 60~90 秒才稳定，
 
 #### 免 passkey 登录（换域名时很省事）
 
-`make dev` 会顺手播种一个开发账号，并在 `web/__dev_login.html` 生成一个
+`make dev` 会顺手播种一个开发账号，并在 `web/__dev_login.html` 生成一个（运行时生成物，仓库里没有这个文件；agents-ref-ignore）
 **自动登录页**：
 
 ```
@@ -519,10 +519,10 @@ v4 的能力是**中枢资源**（`POST/PUT /v1/namespaces/{ns}/capabilities`，
 
 ## 5. 测试体系（固化门禁）
 
-> **规则：每次开发完成后，必须跑 `make e2e` 全绿才算完成。** 见 `E2E_TESTING.md`。
+> **何时跑哪一档 e2e，唯一权威口径在 [`AGENTS.md`](AGENTS.md) §7**（全量只在 nightly / `full-ci`；PR 用 `make pr-ready`）。
 
 ```bash
-make e2e              # 全量：构建三个二进制 + 32 个 E2E 套件（不含 Go 单测，单测是 make test）
+make e2e              # 全量：构建三个二进制 + 注册表里的全部套件（数量见 E2E_TESTING.md 的 @count 锚点；不含 Go 单测）
 make e2e-quick        # 合并前快检（~25s）：真机执行 + 派发 + 部署 + 契约
 make e2e-one S=auth_flow  # 只跑某个套件
 make ci               # PR 快门禁（契约、棘轮、lint、fe、单测、基准冒烟；不含 e2e / integration）
@@ -731,17 +731,17 @@ Playwright CDP 虚拟认证器（`WebAuthn.addVirtualAuthenticator`）让 WebAut
 2. `make mock-local MOCK_PORT=7799`，Playwright 同视口截 dark/light；或直接看 dev
 3. 若改到 DOM/交互契约，单跑 `./scripts/e2e/run_all.sh --serial frontend`（约 4min）；纯 CSS 可跳过
 4. 预览部署：`make dev-reset`（不要 `WIPE=1`，保留 `anotify-dev-data`）
-5. **push / merge 前**再跑一次全量 `make e2e`（32 套件 = real 28 + explicit-mock 4；断言数每轮都在变，以执行器汇总行为准）
+5. **push / merge 前**跑一次 `make pr-ready`（含按改动选择的 e2e）；套件数与断言数以 `E2E_TESTING.md` 的 `@count` 锚点为准
 
 `make e2e` 现状（`scripts/e2e/run_all.sh`）：自己构建 `.e2e-bin/anotify` + `devseed` + `anode`
-三个真实二进制，**节点侧只有 `cmd/anode`**（`cmd/agent` / `AGENT_BIN` 已随协议 v4 退役，
+三个真实二进制，**节点侧只有 `cmd/anode`**（`cmd/agent` / `AGENT_BIN` 已随协议 v4 退役，agents-ref-ignore
 不再有第二套节点 CLI）；不跑 `go test`（单测在 `make test`），也不要求先 `make build`。
 
 同机有两份 e2e 同时跑会抢端口/DB（随机假红的来源），所以入口有**机器级 flock**：等锁上限
 `E2E_LOCK_WAIT`（默认 900s），超时 exit 75 并打印持锁者；`E2E_LOCK=0` 是显式逃生口。锁的粒度是
 **矩阵**（`--parallel` 的套件照旧并发），口径见 `E2E_TESTING.md`「机器级互斥」。
 
-红线不变：改 Go/API/schema/DOM 契约或新功能，仍按 §5 跑相关测试 + 全量。常见失败：check-classes 的死类（加到 ui.css 或换 Tailwind）；light 截图出现脏阴影（`sl-under` opacity、卡片 `backdrop-filter`、trigger 光晕）；`i18n_coverage` 偶发（单跑确认后再全量）。`real_backend` 已在 #338 删文件（既不在注册表也没有套件脚本），它「跑不起来」是预期，不是失败（退役理由见 `E2E_TESTING.md`）。
+红线不变：改 Go/API/schema/DOM 契约或新功能，仍按 `AGENTS.md` §7 跑相关测试 + `make e2e-affected`。常见失败：check-classes 的死类（加到 ui.css 或换 Tailwind）；light 截图出现脏阴影（`sl-under` opacity、卡片 `backdrop-filter`、trigger 光晕）；`i18n_coverage` 偶发（单跑确认后再全量）。`real_backend` 已在 #338 删文件（既不在注册表也没有套件脚本），它「跑不起来」是预期，不是失败（退役理由见 `E2E_TESTING.md`）。
 
 ## 6. 目录结构
 
@@ -773,8 +773,8 @@ scripts/
 ## 7. 贡献规范
 
 1. **改代码前**：读 `AGENTS.md`（子 Agent 约定）+ 相关包的 `*_test.go`
-2. **改完必须**：`make e2e` 全绿才算完成
-3. **提交信息**：`type(scope): 中文描述`，如 `feat(server): 资源面接入 lease` / `fix(push): 修双重 mailto 前缀`
+2. **改完必须**：`make pr-ready` 退出码 0（什么时候跑全量见 `AGENTS.md` §7，不在本文件复述）
+3. **提交信息**：`type(scope): 中文描述`，如 `feat(server): 资源面接入 lease` / `fix(auth): 登录失败不再区分原因`
 4. **发现 bug**：先加能复现的测试，再修产品代码（测试驱动回归防护）
 5. **新增 API**：同步更新 `api/` 下的对应 spec（五份 exact-five）+ 给响应 DTO 加 `json` tag（统一 camelCase）
 
@@ -790,7 +790,7 @@ Go nil slice 序列化成 `null`，前端 `Array.isArray(null)` 为 false → �
 
 ### store import 循环（v3 历史，文件已删除；教训保留）
 
-`store/messages.go` 引用 `broker.Message`，而 `broker/sqlite.go` 引用 `store.DB` → 循环。修复：store 定义本地 `MessageRow`，broker 做适配。**教训**：store 是底层，不应依赖上层包的类型（v4 里 `internal/broker` 已删除，但「store 不反向依赖上层」仍是硬边界）。
+`store/messages.go` 引用 `broker.Message`，而 `broker/sqlite.go` 引用 `store.DB` → 循环。修复：store 定义本地 `MessageRow`，broker 做适配。**教训**：store 是底层，不应依赖上层包的类型（v4 里 `internal/broker` 已删除，但「store 不反向依赖上层」仍是硬边界）。（agents-ref-ignore：本节是 v3 事故复盘）
 
 ### schema 变更：baseline 冻结，只追加迁移块
 
@@ -896,7 +896,7 @@ make test-race       # 夜间：-race 跑 goroutine 密集包（ws / runner / re
 make ci              # PR 快门禁：契约 + 棘轮 + lint + fe + 单测 + 基准冒烟（不含 e2e）
 make pr-ready        # 推送前放行：make ci + make e2e-affected（先合入 origin/main）
 make contract        # 契约静态断言 + 五 spec 一致性 + anode 可编译
-make e2e             # 全量端到端（固化门禁）
+make e2e             # 全量端到端
 make e2e-one S=routing  # 单套件
 make docker          # 构建中枢镜像（server + 内置 anode 升级源）
 make docker-anode    # 构建节点镜像（anode）

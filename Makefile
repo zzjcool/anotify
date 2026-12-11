@@ -46,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go check-errcheck tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents agent-context check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go check-errcheck tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -60,6 +60,9 @@ check-classes: ## 前端死类守卫：校验 web-src 里每个 class 都落在�
 check-agents: ## 模块约定检查：AGENTS.md 的 path:line 引用 / 索引表 / 行数预算 / 迁移块号 / 入口文档 path#Symbol（防文档漂移）
 	@node scripts/check-agents.mjs --self-test
 	@node scripts/check-agents.mjs
+
+agent-context: ## 重新生成 docs/agent-context.md（智能体上下文索引）
+	@node scripts/check-agents.mjs --emit-context
 
 # @guard scripts/check-makefile.mjs#PHONY_MISSING
 # @guard scripts/check-makefile.mjs#HELP_HIDDEN
