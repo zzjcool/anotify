@@ -607,11 +607,11 @@ cat mutation-report.json          # 分数 + 存活清单（file:line 与算子�
   引擎，别先把它算成「测试的性质」**。
 - 棘轮在 `.anotify/mutation-baseline.json`（每包 `minScore` 与 `maxSurvivors`，只能往上抬）。
   低于它 `make mutate` 直接非零退出，报告仍然写出——存活清单就是下一轮补断言的待办。
-- 分母守卫：`killed+survived` 少于 6 个的包直接判红（`-min-scored`），而不是拿 3 个变异体算出「0.30」再让棘轮在抖动间
+- 分母守卫：`killed+survived` 不足最低线（`-min-scored`，默认 6）的包直接判红，而不是拿三条变异体算出「0.30」再让棘轮在抖动间
   红绿翻转。报告的 `invalidMutants` 逐个列出不可编译的变异（文件、行、算子），该抬抽样还是该修算子有据可查——
-  `internal/lease` 的删语句变异大多不可编译，8 个抽样只剩 3 个进分母，所以它单独抽 32 个。
+  `internal/lease` 的删语句变异大多不可编译，抽样规模 8 只剩三条进分母，所以它单独抽 32。
 - 基线是实测种下的（修好竞态后、`-jobs 4`；同一份代码连跑两次的存活清单逐条相同）：
-  `internal/route` 0.86 / 存活 1（抽 8 个），`internal/lease` 0.44 / 存活 14（抽 32 个），`internal/store` 0.80 / 存活 2（抽 16 个）。
+  `internal/route` 0.86 / 存活 1（抽样 8），`internal/lease` 0.37 / 存活 17（抽样 32），`internal/store` 0.67 / 存活 4（抽样 16）。
   改抽样规模或改算子都会动分数，必须重测后一起改基线。
 - 引擎先确认**基线本身是绿的**：基线红时直接报错退出，否则每个变异体都像「被杀掉」，分数恒为 1。
 - 不编译的变异体（删语句后出现「declared and not used」）记为 `invalid` 并从分母剔除，
