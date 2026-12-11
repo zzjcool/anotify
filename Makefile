@@ -46,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat test-race bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat test-race bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -144,6 +144,12 @@ check-globals: ## 全局可变状态检查：internal/server 的包级 var 只�
 	node scripts/check-globals.mjs --self-test
 	node scripts/check-globals.mjs
 
+# @guard scripts/check-error-envelopes.mjs#FAMILY_MISMATCH
+# @guard scripts/check-error-envelopes.mjs#UNREGISTERED_FILE
+check-error-envelopes: ## 错误信封归属：每个 server 文件写哪族信封（auth/status/nodeUpload）必须登记且与调用点一致（#1165）
+	node scripts/check-error-envelopes.mjs --self-test
+	node scripts/check-error-envelopes.mjs
+
 check-no-raw-errors: ## 错误响应脱敏：500/401 与信封 500 不回 err.Error()、adminErr 的 500 必带 cause（#624：库层原文只进日志）
 	node scripts/check-no-raw-errors.mjs --self-test
 	node scripts/check-no-raw-errors.mjs
@@ -231,6 +237,7 @@ test-frontend: ## 前端单测（node:test）：事件流字段映射（#456）+
 	@# （check-classes / check-i18n-keys）和 e2e（只看端点 200 + 数组）当时都通过了，
 	@# 只有真的把一条事件送进渲染路径才会失败。
 	node --test scripts/admin-messages.test.mjs
+	node --test scripts/e2e/envelopes.test.mjs
 	@# #473：文档层的转义/字段顺序/空集合/省略规则 + 「读 → 表单编辑 → 写 → 再读」字段保真，
 	@# 并把「换回页面各自拼一份」写成同一份测试里的变异自证（旧实现必须让保真判据红）。
 	node --test scripts/yamldoc.test.mjs
@@ -477,6 +484,7 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	$(MAKE) check-yaml-doc
 	$(MAKE) check-test-discipline
 	$(MAKE) check-globals
+	$(MAKE) check-error-envelopes
 	$(MAKE) check-no-raw-errors
 	@# 注释密度棘轮（#495）：`check-annotations` 只管「注释不许说谎」，这里管「注释不该存在」——
 	@# 两者不打架：前者管极少数留下者的可追溯性，后者管总量只许降。
