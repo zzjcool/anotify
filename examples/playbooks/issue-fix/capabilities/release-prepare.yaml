@@ -25,7 +25,7 @@ spec:
     commands: [git, gh, jq]
     values: [vars.REPO_DIR]
   lifecycle:
-    idempotent: false
+    idempotent: true
     maxAttempts: 1
     timeoutSec: 900
     onFailure:
@@ -67,12 +67,38 @@ spec:
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-release-prep-$$.$version.XXXXXX")
         cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
         trap cleanup EXIT
-        git -C "$repo_dir" worktree add --detach "$wt" "origin/$source_branch"
-        if git -C "$wt" ls-remote --exit-code --heads origin "$rel_branch" >/dev/null 2>&1; then
-          echo "远端已有 $rel_branch：这次不重切（幂等），直接复用" >&2
+
+        branch_on_remote() {
+          _rc=0
+          _out=$(git -C "$repo_dir" ls-remote --exit-code --heads origin "$rel_branch" 2>/dev/null) || _rc=$?
+          case "$_rc" in
+            0) [ -n "$_out" ] ;;
+            2) return 1 ;;
+            *)
+              echo "git ls-remote origin $rel_branch 失败（rc=$_rc）：无法确认分支是否存在，不猜" >&2
+              exit 1
+              ;;
+          esac
+        }
+
+        if branch_on_remote; then
+          fetch_origin "$rel_branch"
+          git -C "$repo_dir" worktree add --detach "$wt" "origin/$rel_branch"
+          behind=$(git -C "$wt" rev-list --count "HEAD..origin/$source_branch")
+          echo "远端已有 $rel_branch：复用，落后 $source_branch $behind 个提交（HEAD=$(git -C "$wt" rev-parse HEAD)）" >&2
+          if [ "$behind" -gt 0 ]; then
+            if ! git -C "$wt" merge --no-edit "origin/$source_branch"; then
+              git -C "$wt" merge --abort >/dev/null 2>&1 || true
+              echo "$rel_branch 落后 $source_branch $behind 个提交，合并起冲突：不自动解（发布分支上的改动必须人看）。删掉 $rel_branch 重发，或先把 origin/$source_branch 合进它再重发" >&2
+              exit 1
+            fi
+            git -C "$wt" push origin "HEAD:refs/heads/$rel_branch"
+            echo "已把 origin/$source_branch 合入 $rel_branch：新 HEAD=$(git -C "$wt" rev-parse HEAD)"
+          fi
         else
+          git -C "$repo_dir" worktree add --detach "$wt" "origin/$source_branch"
           git -C "$wt" push origin "HEAD:refs/heads/$rel_branch"
-          echo "已从 $source_branch 切出 $rel_branch"
+          echo "已从 $source_branch 切出 $rel_branch（HEAD=$(git -C "$wt" rev-parse HEAD)）"
         fi
 
         existing=$(gh pr list --repo "$repo" --head "$rel_branch" --base "$main_branch" \
