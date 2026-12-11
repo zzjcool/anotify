@@ -51,7 +51,7 @@ TMP_GUARD := node scripts/check-tmp-leaks.mjs
 TIMINGS_DIR ?= .ci-timings
 TIMINGS_GO := $(TIMINGS_DIR)/go.json
 TIMINGS_OUT := $(TIMINGS_DIR)/summary.json
-NODE_TEST_TAP = node --test --test-reporter=spec --test-reporter-destination=/dev/stdout --test-reporter=tap --test-reporter-destination
+NODE_TEST_TAP = node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination
 
 .PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation check-timings timings
 
@@ -277,6 +277,7 @@ test-frontend: ## 前端单测（node:test）：事件流字段映射（#456）+
 # node YAML 写入口、错误分级、注册表唯一性。go 单测与静态检查都看不见这些面；
 # 未接线期间它烂过一轮，还长出三处静默假绿（自动造节点让「不存在」断言恒真）。
 test-frontend-v4: ## 前端页面控制器单测（scripts/v4-frontend.test.mjs）
+	@mkdir -p $(TIMINGS_DIR)
 	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-v4-frontend.tap scripts/v4-frontend.test.mjs
 
 # GitHub 上那条 `GitGuardian Security Checks` 是**服务端 App**：推上去之后才扫 PR diff。

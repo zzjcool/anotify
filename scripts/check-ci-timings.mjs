@@ -8,10 +8,10 @@
  * `.ci-timings/summary.json`（每包 / 每测试文件 / 最慢用例），并按 `.anotify/timings-budget.json` 判定。
  *
  * 判据（锚点指向的常量即规则码，`@guard` 由 `scripts/check-annotations.mjs` 复算存在性）：
- *   @guard scripts/check-ci-timings.mjs#TIMINGS_PACKAGE_OVER     单包超出上限 → 失败
+ *   TIMINGS_PACKAGE_OVER   单包超出上限 → 只告警（上限来自单机实测，CI 4 vCPU 未验证；拿到 artifact 数字前不挡合入）
  *   @guard scripts/check-ci-timings.mjs#TIMINGS_PACKAGE_MISSING  预算登记过的包没出现在日志里 → 失败
- *   @guard scripts/check-ci-timings.mjs#TIMINGS_NO_EVIDENCE      解析到的包为零 → 失败（解析器失明不是绿）
- *   @guard scripts/check-ci-timings.mjs#TIMINGS_TEST_FAILED      日志里有失败用例 → 失败（替 `make test` 收口退出码）
+ *   @guard scripts/check-ci-timings.mjs#TIMINGS_NO_EVIDENCE      包为零，或包只有 start 没有终止事件（截断/中断）→ 失败（没有证据不是绿）
+ *   @guard scripts/check-ci-timings.mjs#TIMINGS_TEST_FAILED      日志里有失败用例 / 包的 build-fail → 失败（替 `make test` 收口退出码；t.Skip 不算失败）
  *   TIMINGS_WALL_SOFT / TIMINGS_CASE_SLOW → 只告警（软预算，不挡合入）
  *   @guard scripts/check-ci-timings.mjs#TIMINGS_BUDGET_INVALID   预算文件不可解析或缺字段 → 退出码 2（判据缺失不是绿）
  *
@@ -85,7 +85,7 @@ export function parseGoTestJSON(text) {
 	const pkgOf = (name) => {
 		let p = pkgs.get(name);
 		if (!p) {
-			p = { package: name, name: normalizePkg(name), ok: true, action: "", elapsedSec: 0, output: [], tests: new Map(), endedAt: null };
+			p = { package: name, name: normalizePkg(name), ok: true, action: "", elapsedSec: 0, output: [], tests: new Map(), ended: false, endedAt: null };
 			pkgs.set(name, p);
 		}
 		return p;
@@ -108,13 +108,13 @@ export function parseGoTestJSON(text) {
 			malformed++;
 			continue;
 		}
-		if (!ev || typeof ev.Package !== "string") {
+		if (!ev || (typeof ev.Package !== "string" && typeof ev.ImportPath !== "string")) {
 			malformed++;
 			continue;
 		}
 		events++;
 		const at = touch(ev);
-		const p = pkgOf(ev.Package);
+		const p = pkgOf(typeof ev.Package === "string" ? ev.Package : ev.ImportPath);
 		const action = String(ev.Action ?? "");
 		if (typeof ev.Test === "string" && ev.Test) {
 			const t = testOf(p, ev.Test);
@@ -125,11 +125,11 @@ export function parseGoTestJSON(text) {
 			if (action === "pass" || action === "fail" || action === "skip") {
 				t.action = action;
 				t.elapsedSec = num(ev.Elapsed);
-				if (action !== "pass") failures.push({ package: p.name, name: ev.Test, action, elapsedSec: t.elapsedSec, output: tail(t.output) });
+				if (action === "fail") failures.push({ package: p.name, name: ev.Test, action, elapsedSec: t.elapsedSec, output: tail(t.output) });
 			}
 			continue;
 		}
-		if (action === "output") {
+		if (action === "output" || action === "build-output") {
 			p.output.push(ev.Output ?? "");
 			continue;
 		}
@@ -137,10 +137,19 @@ export function parseGoTestJSON(text) {
 			p.startedAt = at;
 			continue;
 		}
+		if (action === "build-fail") {
+			p.action = "fail";
+			p.ok = false;
+			p.ended = true;
+			p.endedAt = at;
+			if (!failures.some((f) => f.package === p.name)) failures.push({ package: p.name, name: "", action, elapsedSec: 0, output: tail(p.output) });
+			continue;
+		}
 		if (action === "pass" || action === "fail" || action === "skip") {
 			p.action = action;
-			p.ok = action === "pass";
+			p.ok = action !== "fail";
 			p.elapsedSec = num(ev.Elapsed);
+			p.ended = true;
 			p.endedAt = at;
 			if (action === "fail" && !failures.some((f) => f.package === p.name)) {
 				failures.push({ package: p.name, name: "", action, elapsedSec: p.elapsedSec, output: tail(p.output) });
@@ -159,8 +168,10 @@ export function parseGoTestJSON(text) {
 			name: p.name,
 			ok: p.ok,
 			action: p.action,
+			complete: p.ended === true,
 			elapsedSec: round(p.elapsedSec),
 			testCount: tests.filter((t) => t.action === "pass").length,
+			skippedCount: tests.filter((t) => t.action === "skip").length,
 			tests,
 			output: p.output,
 		};
@@ -205,6 +216,7 @@ export function summarize({ go, node = null, generatedAt = "", top = DEFAULT_TOP
 		elapsedSec: round(p.elapsedSec),
 		testCount: p.testCount ?? 0,
 		ok: p.ok !== false,
+		complete: p.complete !== false,
 	}));
 	packages.sort((a, b) => b.elapsedSec - a.elapsedSec || (a.name < b.name ? -1 : 1));
 	const cases = [];
@@ -225,6 +237,7 @@ export function summarize({ go, node = null, generatedAt = "", top = DEFAULT_TOP
 			totalSec: round(packages.reduce((s, p) => s + p.elapsedSec, 0)),
 			packageCount: packages.length,
 			testCount: packages.reduce((s, p) => s + p.testCount, 0),
+			skippedCount: (go?.packages ?? []).reduce((s, p) => s + (p.skippedCount ?? 0), 0),
 			packages,
 			failedTests: (go?.failures ?? []).map((f) => ({ package: f.package, test: f.name, action: f.action })),
 		},
@@ -262,6 +275,10 @@ export function judgeTimings(summary, budget) {
 	if (!packages.length) {
 		failures.push({ code: CODES.TIMINGS_NO_EVIDENCE, message: "日志里解析到零个包 —— 空日志/解析器失明与「全绿」同形，不许当绿" });
 	}
+	const truncated = packages.filter((p) => p.complete === false);
+	if (truncated.length) {
+		failures.push({ code: CODES.TIMINGS_NO_EVIDENCE, message: `${truncated.length} 个包只有 start 没有终止事件（日志被截断/进程被中断）：${truncated.map((p) => p.name).join(", ")}` });
+	}
 	const failed = [...(summary?.go?.failedTests ?? []), ...(summary?.node?.failedTests ?? [])];
 	if (failed.length) {
 		const names = failed.map((f) => (f.test ? `${f.package} ${f.test}` : f.package || f.name)).join(", ");
@@ -275,7 +292,7 @@ export function judgeTimings(summary, budget) {
 			continue;
 		}
 		if (hit.elapsedSec > cap.maxSec) {
-			failures.push({ code: CODES.TIMINGS_PACKAGE_OVER, message: `${hit.name} ${hit.elapsedSec}s > 上限 ${cap.maxSec}s（超 ${round(hit.elapsedSec - cap.maxSec)}s）` });
+			warnings.push({ code: CODES.TIMINGS_PACKAGE_OVER, message: `${hit.name} ${hit.elapsedSec}s > 上限 ${cap.maxSec}s（超 ${round(hit.elapsedSec - cap.maxSec)}s）—— 上限来自单机实测、CI 4 vCPU 尚未验证，先只告警` });
 		}
 	}
 	const wall = num(summary?.go?.wallSec);
@@ -300,13 +317,13 @@ function pad(s, n) {
 export function formatReport(summary, { budget = null, verdict = null, top = DEFAULT_TOP } = {}) {
 	const lines = [];
 	const go = summary?.go ?? {};
-	lines.push(`== go test（墙钟 ${go.wallSec ?? 0}s / 包 ${go.packageCount ?? 0} / 用例 ${go.testCount ?? 0}）==`);
+	lines.push(`== go test（墙钟 ${go.wallSec ?? 0}s / 包 ${go.packageCount ?? 0} / 用例 ${go.testCount ?? 0} / 跳过 ${go.skippedCount ?? 0}）==`);
 	lines.push(`  ${pad("包", 34)}${pad("耗时", 10)}${pad("用例", 8)}预算`);
 	const allPkgs = go.packages ?? [];
 	const shown = allPkgs.filter((p) => p.elapsedSec >= PACKAGE_FLOOR_SEC || budget?.packages?.[normalizePkg(p.name)]);
 	for (const p of shown) {
 		const cap = budget?.packages?.[normalizePkg(p.name)];
-		const mark = cap ? (p.elapsedSec > cap.maxSec ? `超出 ${cap.maxSec}s` : `≤ ${cap.maxSec}s`) : "";
+		const mark = cap ? (p.elapsedSec > cap.maxSec ? `⚠️ 超出 ${cap.maxSec}s` : `≤ ${cap.maxSec}s`) : "";
 		lines.push(`  ${pad(p.name, 34)}${pad(`${p.elapsedSec}s`, 10)}${pad(p.testCount ?? 0, 8)}${mark}`);
 	}
 	if (allPkgs.length > shown.length) lines.push(`  …… 其余 ${allPkgs.length - shown.length} 个包低于 ${PACKAGE_FLOOR_SEC}s（未列出）`);
@@ -410,7 +427,7 @@ function selfTest() {
 
 	const tight = { ...baseBudget, packages: { "internal/protocol": { maxSec: 5 }, "internal/store": { maxSec: 120 } } };
 	const tightV = judgeTimings(sum, tight);
-	verdictOf("④ 单包超出上限 → TIMINGS_PACKAGE_OVER（把上限改小这一处，判据必须红）", tightV.failures.some((f) => f.code === CODES.TIMINGS_PACKAGE_OVER && f.message.includes("internal/protocol")), JSON.stringify(codes(tightV)));
+	verdictOf("④ 单包超出上限 → TIMINGS_PACKAGE_OVER 告警（上限来自单机实测、CI 4 vCPU 未验证，先只告警不挡合入）", tightV.warnings.some((f) => f.code === CODES.TIMINGS_PACKAGE_OVER && f.message.includes("internal/protocol")) && tightV.failures.length === 0, JSON.stringify(codes(tightV)));
 
 	const missing = judgeTimings(sum, { ...baseBudget, packages: { ...baseBudget.packages, "internal/server": { maxSec: 100 } } });
 	verdictOf("⑤ 预算登记过的包不在日志里 → TIMINGS_PACKAGE_MISSING", missing.failures.some((f) => f.code === CODES.TIMINGS_PACKAGE_MISSING && f.message.includes("internal/server")), JSON.stringify(codes(missing)));
@@ -418,6 +435,11 @@ function selfTest() {
 	const empty = summarize({ go: parseGoTestJSON(""), generatedAt: "t0" });
 	const emptyV = judgeTimings(empty, { ...baseBudget, packages: {} });
 	verdictOf("⑥ 空日志 → TIMINGS_NO_EVIDENCE（空与全绿必须可区分）", emptyV.failures.some((f) => f.code === CODES.TIMINGS_NO_EVIDENCE), JSON.stringify(codes(emptyV)));
+
+	const truncLog = [ev({ Action: "start" }), JSON.stringify({ Time: "2026-12-11T00:00:00.000Z", Action: "start", Package: "github.com/zzjcool/anotify/internal/store" })].join("\n");
+	const truncGo = parseGoTestJSON(truncLog);
+	const truncV = judgeTimings(summarize({ go: truncGo, generatedAt: "t0" }), { ...baseBudget, packages: {} });
+	verdictOf("⑥b 包只有 start、没有终止事件（OOM/中断留下的半份日志）→ TIMINGS_NO_EVIDENCE", truncGo.packages.length === 2 && truncGo.packages.every((p) => p.complete === false) && truncV.failures.some((f) => f.code === CODES.TIMINGS_NO_EVIDENCE && f.message.includes("截断")), JSON.stringify(codes(truncV)));
 
 	const failLog = [
 		ev({ Action: "run", Test: "TestBroken" }),
@@ -429,6 +451,36 @@ function selfTest() {
 	const failSum = summarize({ go: failGo, generatedAt: "t0" });
 	const failV = judgeTimings(failSum, baseBudget);
 	verdictOf("⑦ 失败用例 → TIMINGS_TEST_FAILED，且点名用例并带日志尾行", failV.failures.some((f) => f.code === CODES.TIMINGS_TEST_FAILED && f.message.includes("TestBroken")) && failGo.failures.some((f) => f.output.includes("want 1, got 2")), JSON.stringify(failGo.failures));
+
+	const skipLog = [
+		ev({ Action: "start" }),
+		ev({ Action: "run", Test: "TestNeedsDist" }),
+		ev({ Action: "output", Test: "TestNeedsDist", Output: "    static_test.go:114: SKIP_DIST=1\n" }),
+		ev({ Action: "skip", Test: "TestNeedsDist", Elapsed: 0 }),
+		ev({ Action: "pass", Elapsed: 2 }),
+		JSON.stringify({ Time: "2026-12-11T00:00:02.000Z", Action: "skip", Package: "github.com/zzjcool/anotify/internal/notests" }),
+	].join("\n");
+	const skipGo = parseGoTestJSON(skipLog);
+	const skipSum = summarize({ go: skipGo, generatedAt: "t0" });
+	const skipV = judgeTimings(skipSum, { ...baseBudget, packages: { "internal/protocol": { maxSec: 10 } } });
+	verdictOf(
+		"⑦b t.Skip 与被跳过的包（[no test files]）不算失败：单独计数、包仍 ok（SKIP_DIST=1 的 make test 必须绿）",
+		skipGo.failures.length === 0 && skipSum.go.failedTests.length === 0 && skipSum.go.skippedCount === 1 && skipV.failures.length === 0 && skipSum.go.packages.every((p) => p.ok),
+		JSON.stringify({ failures: skipGo.failures, skipped: skipSum.go.skippedCount }),
+	);
+
+	const buildLog = [
+		JSON.stringify({ ImportPath: "github.com/zzjcool/anotify/internal/protocol", Action: "build-output", Output: "# github.com/zzjcool/anotify/internal/protocol\n" }),
+		JSON.stringify({ ImportPath: "github.com/zzjcool/anotify/internal/protocol", Action: "build-output", Output: "./p.go:3:23: undefined: undefinedSymbol\n" }),
+		JSON.stringify({ ImportPath: "github.com/zzjcool/anotify/internal/protocol", Action: "build-fail" }),
+	].join("\n");
+	const buildGo = parseGoTestJSON(buildLog);
+	const buildV = judgeTimings(summarize({ go: buildGo, generatedAt: "t0" }), { ...baseBudget, packages: { "internal/protocol": { maxSec: 10 } } });
+	verdictOf(
+		"⑦c 编译/vet 错误（ImportPath + build-output/build-fail）算包失败、正文进 output，不计 malformed（make test 不再只打 [build failed]）",
+		buildGo.malformed === 0 && buildGo.events === 3 && buildGo.failures.length === 1 && buildGo.failures[0].output.includes("undefined: undefinedSymbol") && buildV.failures.some((f) => f.code === CODES.TIMINGS_TEST_FAILED && f.message.includes("internal/protocol")) && !buildV.failures.some((f) => f.code === CODES.TIMINGS_NO_EVIDENCE),
+		JSON.stringify({ malformed: buildGo.malformed, failures: buildGo.failures }),
+	);
 
 	const softV = judgeTimings(sum, { ...baseBudget, wallSoftSec: 10 });
 	verdictOf("⑧ 墙钟超出软预算 → 只出 TIMINGS_WALL_SOFT 告警，不产生失败项", softV.warnings.some((w) => w.code === CODES.TIMINGS_WALL_SOFT) && softV.failures.length === 0, JSON.stringify(codes(softV)));
@@ -505,8 +557,18 @@ function selfTest() {
 
 		const tightFile = path.join(dir, "tight.json");
 		writeFileSync(tightFile, JSON.stringify(tight));
-		const red = run(["--go-log", goLog, "--budget", tightFile, "--out", path.join(dir, "red.json")]);
-		verdictOf("⑰ CLI 红：预算超限 exit 1 且打出规则码", red.status === 1 && `${red.stdout}${red.stderr}`.includes(CODES.TIMINGS_PACKAGE_OVER), `status=${red.status} out=${red.stdout.slice(-300)}`);
+		const soft = run(["--go-log", goLog, "--budget", tightFile, "--out", path.join(dir, "soft.json")]);
+		verdictOf("⑰ CLI 超上限：exit 0 + 打出 TIMINGS_PACKAGE_OVER 告警（基建方差不会把 CI 判红）", soft.status === 0 && `${soft.stdout}${soft.stderr}`.includes(CODES.TIMINGS_PACKAGE_OVER), `status=${soft.status} out=${soft.stdout.slice(-300)}`);
+
+		const failFile = path.join(dir, "fail.json");
+		writeFileSync(failFile, failLog);
+		const red = run(["--go-log", failFile, "--no-budget", "--out", path.join(dir, "red.json")]);
+		verdictOf("⑰b CLI 红：失败用例 exit 1 且打出 TIMINGS_TEST_FAILED（替 make test 收口退出码）", red.status === 1 && `${red.stdout}${red.stderr}`.includes(CODES.TIMINGS_TEST_FAILED), `status=${red.status} out=${red.stdout.slice(-300)}`);
+
+		const truncFile = path.join(dir, "trunc.json");
+		writeFileSync(truncFile, truncLog);
+		const truncatedRun = run(["--go-log", truncFile, "--no-budget"]);
+		verdictOf("⑰c CLI 红：截断日志 exit 1 且打出 TIMINGS_NO_EVIDENCE", truncatedRun.status === 1 && `${truncatedRun.stdout}${truncatedRun.stderr}`.includes(CODES.TIMINGS_NO_EVIDENCE), `status=${truncatedRun.status}`);
 
 		const noBudget = run(["--go-log", goLog, "--no-budget", "--out", path.join(dir, "nb.json")]);
 		verdictOf("⑱ --no-budget：只收口用例失败，不做预算判定", noBudget.status === 0 && !`${noBudget.stdout}${noBudget.stderr}`.includes(CODES.TIMINGS_PACKAGE_MISSING), `status=${noBudget.status} out=${noBudget.stdout.slice(-200)}`);
@@ -636,7 +698,7 @@ function main(argv) {
 		const go = parseGoTestJSON(goText);
 		const node = nodeText ? parseNodeTAP(nodeText) : null;
 		const summary = summarize({ go, node, generatedAt: new Date().toISOString(), top: opts.top });
-		const verdict = budget ? judgeTimings(summary, budget) : { failures: [], warnings: [] };
+		const verdict = judgeTimings(summary, budget ?? { packages: {}, wallSoftSec: 0, caseSoftSec: 0 });
 		console.log(formatReport(summary, { budget, verdict, top: opts.top }));
 		if (go.malformed) console.error(`⚠️  ${go.malformed} 行无法解析成 go test 事件（已跳过，若数量与输出同量级说明日志被截断）`);
 		for (const f of go.failures) console.error(`❌ ${f.package} ${f.name || "(package)"} ${f.action}\n${f.output}`);
