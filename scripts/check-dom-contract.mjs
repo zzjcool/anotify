@@ -785,16 +785,24 @@ function selfTest() {
 		})(),
 	);
 	t(
-		"⑬ allow 同一 token 登记两次 → ALLOW_UNREASONED",
-		codes({
-			allow: {
-				schemaVersion: 1,
-				entries: [
-					{ kind: "dynamic", token: "data-cap", why: CAP_WHY },
-					{ kind: "dynamic", token: "data-cap", why: "重复登记必须被点出来" },
-				],
-			},
-		}).includes(CODES.ALLOW_UNREASONED),
+		"⑬ allow 同一 token 登记两次 → ALLOW_UNREASONED，detail 点名「登记了两次」",
+		(() => {
+			const found = evaluate({
+				...base,
+				allow: {
+					schemaVersion: 1,
+					entries: [
+						{ kind: "dynamic", token: "data-cap", why: CAP_WHY },
+						{ kind: "dynamic", token: "data-cap", why: "重复登记必须被点出来这是第二条" },
+					],
+				},
+			});
+			return (
+				found.findings.some(
+					(f) => f.code === CODES.ALLOW_UNREASONED && f.detail.includes("登记了两次"),
+				) && !found.findings.some((f) => f.detail.includes("字以上的 why"))
+			);
+		})(),
 	);
 	t(
 		"⑭ allow 的 kind 既非 dynamic 也非 unresolved → ALLOW_UNREASONED",
@@ -825,16 +833,19 @@ function selfTest() {
 		})(),
 	);
 	t(
-		"⑰ dataset.camelCase / id: 对象属性算声明，getElementById、getAttribute 只算读取",
+		"⑰ dataset.camelCase / id: 对象属性 / .id = / setAttribute 写 id 算声明，getElementById、getAttribute、[data-x] 查询只算读取",
 		(() => {
 			const res = scanPageJs(
-				'el.dataset.fooBar = 1;\nconst box = el("p", { id: "helper-id" });\nconst gone = document.getElementById("gone-id");\nconst v = el.getAttribute("data-read-only");',
+				'el.dataset.fooBar = 1;\nconst box = el("p", { id: "helper-id" });\nel.id = "assigned-id";\nel.setAttribute("id", "set-attr-id");\nconst gone = document.getElementById("gone-id");\nconst v = el.getAttribute("data-read-only");\nconst q = document.querySelector("[data-query-only]");',
 			);
 			return (
 				res.attrs.has("data-foo-bar") &&
 				res.ids.has("helper-id") &&
+				res.ids.has("assigned-id") &&
+				res.ids.has("set-attr-id") &&
 				!res.ids.has("gone-id") &&
-				!res.attrs.has("data-read-only")
+				!res.attrs.has("data-read-only") &&
+				!res.attrs.has("data-query-only")
 			);
 		})(),
 	);
