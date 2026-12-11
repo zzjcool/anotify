@@ -14,6 +14,7 @@ import (
 
 // TestFrameNamesAreWireValues 钉死帧类型名：字符串本身就是协议，改一个字就是断连。
 func TestFrameNamesAreWireValues(t *testing.T) {
+	t.Parallel()
 	want := map[string]string{
 		"hello":               FrameHello,
 		"welcome":             FrameWelcome,
@@ -302,6 +303,7 @@ func frameFixtures() []frameFixture {
 // 每一帧 marshal → Decode → marshal 必须逐字节相同（字段一个都不丢），
 // 且顶层 wire 键名必须与快照一致（camelCase 不许漂）。
 func TestFrameRoundTripAndKeys(t *testing.T) {
+	t.Parallel()
 	for _, fx := range frameFixtures() {
 		t.Run(fx.name, func(t *testing.T) {
 			raw, err := Encode(fx.frame)
@@ -354,6 +356,7 @@ func TestFrameRoundTripAndKeys(t *testing.T) {
 // 严格字段帧；其余 **22 帧保持既有宽松语义**——一条老/新帧多一个键不该整帧被拒
 // （不断连）。这条和两条 emit 的严格测试成对，防止解 E1 时顺手改全包语义。
 func TestLegacyFramesKeepLenientDecode(t *testing.T) {
+	t.Parallel()
 	checked := 0
 	for _, fx := range frameFixtures() {
 		if fx.name == FrameTaskEmit || fx.name == FrameTaskEmitAck {
@@ -384,6 +387,7 @@ func TestLegacyFramesKeepLenientDecode(t *testing.T) {
 // 这些字段是「中枢回答 NodesAvailable 的唯一输入」，键名漂一个就是节点报的东西
 // 中枢读不到——而两侧都编译通过。所以单独一条快照，不复用顶层帧快照。
 func TestHelloFactsAndProbesKeys(t *testing.T) {
+	t.Parallel()
 	hello := &HelloFrame{
 		Type:         FrameHello,
 		Name:         "node-a",
@@ -480,6 +484,7 @@ func TestHelloFactsAndProbesKeys(t *testing.T) {
 // TestTaskResultPayloadKeys 单独钉 result{summary,artifacts,error} 与
 // error{reason,message} 的 wire 键（它们是任务结果的对外形状）。
 func TestTaskResultPayloadKeys(t *testing.T) {
+	t.Parallel()
 	raw, err := Encode(&TaskResult{
 		Summary:   "s",
 		Artifacts: []TaskArtifact{{Path: "p", SHA256: "h"}},
@@ -521,6 +526,7 @@ func TestTaskResultPayloadKeys(t *testing.T) {
 
 // TestDecodeUnknownType 未知 type 不是错误：返回 UnknownFrame，由调用方回错误帧。
 func TestDecodeUnknownType(t *testing.T) {
+	t.Parallel()
 	got, err := Decode([]byte(`{"type":"task.assign","task_id":"x"}`))
 	if err != nil {
 		t.Fatalf("Decode 未知 type 不该报错：%v", err)
@@ -539,6 +545,7 @@ func TestDecodeUnknownType(t *testing.T) {
 
 // TestDecodeBadJSON 坏 JSON 是错误（对应 bad_frame）。
 func TestDecodeBadJSON(t *testing.T) {
+	t.Parallel()
 	if _, err := Decode([]byte(`{"type":`)); err == nil {
 		t.Fatal("坏 JSON 必须报错")
 	}
@@ -549,6 +556,7 @@ func TestDecodeBadJSON(t *testing.T) {
 
 // TestEmitPrunedRoundTrip 剪枝回执必须写 taskId:null（不是省略、不是空串）。
 func TestEmitPrunedRoundTrip(t *testing.T) {
+	t.Parallel()
 	raw, err := Encode(&EmitResponse{TaskID: nil, EventID: "evt_1", To: "fixer", Version: 2,
 		Pruned: &EmitPruned{Reason: ReasonParamMissing, Detail: "需要 file"}})
 	if err != nil {
@@ -582,6 +590,7 @@ func TestEmitPrunedRoundTrip(t *testing.T) {
 
 // TestEmitRequestShape 请求只有 {to,id?,data}：凭据走头，不进 payload。
 func TestEmitRequestShape(t *testing.T) {
+	t.Parallel()
 	raw, err := Encode(&EmitRequest{To: "fixer", ID: "review-a.go", Data: json.RawMessage(`{"file":"a.go"}`)})
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
@@ -614,6 +623,7 @@ func TestEmitRequestShape(t *testing.T) {
 
 // TestEmitExitCodes 退出码判据（capability.md §4.1）。
 func TestEmitExitCodes(t *testing.T) {
+	t.Parallel()
 	cases := map[string]int{
 		"":                      EmitExitOK,
 		ReasonTargetNotDeclared: EmitExitBadRequest,
@@ -656,6 +666,7 @@ func TestEmitExitCodes(t *testing.T) {
 
 // TestEmitAuthWire 凭据走 Authorization: Bearer。
 func TestEmitAuthWire(t *testing.T) {
+	t.Parallel()
 	if EmitAuthHeader != "Authorization" || EmitAuthScheme != "Bearer" || EmitPath != "/emit" {
 		t.Fatalf("emit 网关 wire 常量漂了：%s / %s / %s", EmitAuthHeader, EmitAuthScheme, EmitPath)
 	}
@@ -663,6 +674,7 @@ func TestEmitAuthWire(t *testing.T) {
 
 // TestTaskPhases 相位小写、六态、终态判定。
 func TestTaskPhases(t *testing.T) {
+	t.Parallel()
 	phases := []TaskPhase{TaskPhasePending, TaskPhaseRunning, TaskPhaseSucceeded, TaskPhaseFailed, TaskPhaseCancelled, TaskPhaseAbandoned}
 	want := []string{"pending", "running", "succeeded", "failed", "cancelled", "abandoned"}
 	for i, p := range phases {
@@ -688,6 +700,7 @@ func TestTaskPhases(t *testing.T) {
 
 // TestWaitingReasons 等待态封闭集合。
 func TestWaitingReasons(t *testing.T) {
+	t.Parallel()
 	want := []string{"waiting_for_slot", "retry_backoff", "waiting_for_config",
 		"not_deployed", "no_eligible_node"}
 	got := []WaitingReason{WaitingForSlot, WaitingRetryBackoff, WaitingForConfig,
@@ -707,6 +720,7 @@ func TestWaitingReasons(t *testing.T) {
 
 // TestWaitingReasonForNodes 逐节点判据折叠成任务级等待原因（#722）：有一台缺内容就是缺内容。
 func TestWaitingReasonForNodes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		reasons map[string]string
@@ -730,6 +744,7 @@ func TestWaitingReasonForNodes(t *testing.T) {
 
 // TestCancelReasons 取消原因三类。
 func TestCancelReasons(t *testing.T) {
+	t.Parallel()
 	if string(CancelReasonUser) != ReasonCancelledByUser {
 		t.Fatalf("用户取消 reason = %q", CancelReasonUser)
 	}
@@ -759,6 +774,7 @@ func TestCancelReasons(t *testing.T) {
 
 // TestConditionReasons 四个 condition type 与各自的 reason 词表（封闭集合）。
 func TestConditionReasons(t *testing.T) {
+	t.Parallel()
 	want := map[string][]string{
 		ConditionImplemented:        {"Valid", "Invalid"},
 		ConditionNodesAvailable:     {"Valid", "NoMatchingNode", "CommandMissing", "ValueMissing", "ConfigPending", "NodeOffline", "NamespaceUnauthorized", "NotDeployed"},
@@ -796,6 +812,7 @@ func TestConditionReasons(t *testing.T) {
 
 // TestReasonSets 失败 / 剪枝 / 重试 / reject 的封闭集合关系。
 func TestReasonSets(t *testing.T) {
+	t.Parallel()
 	for _, r := range PruneReasons() {
 		if !IsPruneReason(r) {
 			t.Fatalf("%q 应当出现在剪枝集合里", r)
@@ -834,6 +851,7 @@ func TestReasonSets(t *testing.T) {
 
 // TestLeaseConstants 租约 60/20/5 全目录一致（60 是**下限**，默认值见 DefaultLeaseTTL）。
 func TestLeaseConstants(t *testing.T) {
+	t.Parallel()
 	if LeaseTTL != 60*time.Second {
 		t.Fatalf("LeaseTTL = %v，期望 60s（协议下限）", LeaseTTL)
 	}
@@ -861,6 +879,7 @@ func TestLeaseConstants(t *testing.T) {
 }
 
 func TestSecondsSubSecond(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   time.Duration
 		want int64
@@ -882,6 +901,7 @@ func TestSecondsSubSecond(t *testing.T) {
 
 // TestValidateLeaseTTL 是配置校验的两条硬线：低于协议下限、与续租间隔不成比例。
 func TestValidateLeaseTTL(t *testing.T) {
+	t.Parallel()
 	bad := []struct {
 		name  string
 		ttl   time.Duration
@@ -918,6 +938,7 @@ func TestValidateLeaseTTL(t *testing.T) {
 
 // TestFrameErrorCodes 帧级错误码是封闭集合，且与任务失败码不混用。
 func TestFrameErrorCodes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []string{ErrCodeBadFrame, ErrCodeUnknownType, ErrCodeInvalidTransition,
 		ErrCodeProtocolMismatch, ErrCodeFrameTooLarge, ErrCodeParamsTooLarge} {
 		if !IsFrameErrorCode(c) {
@@ -934,6 +955,7 @@ func TestFrameErrorCodes(t *testing.T) {
 
 // TestUpgradeErrorNormalize ack 里的未知码收敛成空（封闭集合出线）。
 func TestUpgradeErrorNormalize(t *testing.T) {
+	t.Parallel()
 	for _, c := range []string{UpgradeErrNeedRoot, UpgradeErrBadSHA, UpgradeErrDownloadFailed, UpgradeErrNotSupported,
 		UpgradeErrDrainUnconfirmed} {
 		if NormalizeUpgradeError(c) != c {
@@ -951,6 +973,7 @@ func TestUpgradeErrorNormalize(t *testing.T) {
 // TestAppliedConfigShape D-I4：{revision,hash,vars,limits}，0600，文件名固定。
 // 字段名就是 wire 名（JSON 是 YAML 1.2 子集，写出来仍是合法 YAML）。
 func TestAppliedConfigShape(t *testing.T) {
+	t.Parallel()
 	cfg := &AppliedConfig{
 		Revision: "7",
 		Hash:     "abc123",
@@ -988,6 +1011,7 @@ func TestAppliedConfigShape(t *testing.T) {
 // 用 `go list -deps` 而不是人工看 import：节点二进制不能链 sqlite，而这条约束一旦
 // 被一次「顺手 import store」破掉，症状是节点体积暴涨 + 交叉编译需要 CGO 工具链。
 func TestNoProjectDependencies(t *testing.T) {
+	t.Parallel()
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatalf("找不到 go（协议零依赖检查需要它）：%v", err)
@@ -1017,6 +1041,7 @@ func intPtrTest(v int) *int    { return &v }
 func boolPtrTest(v bool) *bool { return &v }
 
 func TestEmitErrorCodesCoverParamType(t *testing.T) {
+	t.Parallel()
 	if !IsEmitErrorCode(ReasonParamType) {
 		t.Fatalf("param_type 必须在 emitErrorCodes 封闭集合里（漏登记会被 CLI 改写成 emit_unreachable）")
 	}
@@ -1030,6 +1055,7 @@ func TestEmitErrorCodesCoverParamType(t *testing.T) {
 
 // TestAckRejectionIsExplicitOnTheWire 钉住 #791：否定回执自带 accepted=false + 原因码，省略＝接受。
 func TestAckRejectionIsExplicitOnTheWire(t *testing.T) {
+	t.Parallel()
 	if LeaseRejectAuthorization != "authorization_revoked" ||
 		LeaseRejectNotRunning != "task_not_running" ||
 		LeaseRejectInvalid != "invalid_request" {
@@ -1088,6 +1114,7 @@ func TestAckRejectionIsExplicitOnTheWire(t *testing.T) {
 // protocolFeatures，旧节点的 hello 里**不出现**这个键（omitempty）——中枢据此区分「新节点
 // 认 lease.ack 否定回执」与「旧节点会把否定读成续租成功」。
 func TestHelloProtocolFeaturesAndLegacyShape(t *testing.T) {
+	t.Parallel()
 	modern := &HelloFrame{
 		Type: FrameHello, Name: "node-a", Token: "tok",
 		ProtocolFeatures: []string{FeatureLeaseReject, FeatureResumePreCheck, "some.future.feature"},

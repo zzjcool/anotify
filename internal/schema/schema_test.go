@@ -7,6 +7,7 @@ import (
 )
 
 func TestCompilePatternCacheAndLimits(t *testing.T) {
+	t.Parallel()
 	first, err := CompilePattern("^[a-z][a-z0-9-]*$")
 	if err != nil {
 		t.Fatalf("合法 pattern 编译失败: %v", err)
@@ -29,6 +30,7 @@ func TestCompilePatternCacheAndLimits(t *testing.T) {
 }
 
 func TestValuePatternOnlyConstrainsStrings(t *testing.T) {
+	t.Parallel()
 	sch := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -144,6 +146,7 @@ func TestFromRawRejectsRootBoolean(t *testing.T) { // 布尔**子** schema 受�
 }
 
 func TestValueUnderstandsJSONNumbers(t *testing.T) {
+	t.Parallel()
 	sch := map[string]any{"type": "object", "properties": map[string]any{
 		"n":     map[string]any{"type": "integer", "minimum": 1, "maximum": 10},
 		"ratio": map[string]any{"type": "number", "minimum": 0.5},
@@ -175,6 +178,7 @@ func TestValueUnderstandsJSONNumbers(t *testing.T) {
 }
 
 func TestValueEnumComparesNumbersByValue(t *testing.T) {
+	t.Parallel()
 	sch := map[string]any{"enum": []any{float64(1), float64(2.5)}}
 	for _, v := range []any{json.Number("1"), json.Number("1.0"), json.Number("2.50"), float64(1)} {
 		if msg := Value(sch, v, "x"); msg != "" {
@@ -190,6 +194,7 @@ func TestValueEnumComparesNumbersByValue(t *testing.T) {
 // （#805 review 第 2 轮）。值里恰好含「missing required field」这句提示时，枚举/类型不符
 // 必须仍是 Missing=false，否则调用方会把 param_type 报成 param_missing。
 func TestValueViolationMissingIsStructural(t *testing.T) {
+	t.Parallel()
 	obj := map[string]any{"type": "object", "required": []any{"dir"},
 		"properties": map[string]any{"dir": map[string]any{"type": "string"}}}
 	if vio := ValueViolation(obj, map[string]any{}, "meta"); vio == nil || !vio.Missing {

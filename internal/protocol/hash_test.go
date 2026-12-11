@@ -21,6 +21,7 @@ func goldenMachineHash(canonical string) string {
 // canonical JSON 只有两个顶层键 `vars` / `limits`；两级 map 的键按字节序排序；
 // 空 map/nil 写成 `{}` 而不是 null；total 未设置归一成缺省 1。
 func TestMachineConfigHashGolden(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		vars      map[string]string
@@ -79,6 +80,7 @@ func TestMachineConfigHashGolden(t *testing.T) {
 
 // TestMachineConfigHashDefaults 显式缺省值 == 未设置（total:0 归一成 1）。
 func TestMachineConfigHashDefaults(t *testing.T) {
+	t.Parallel()
 	unset, err := MachineConfigHash(nil, Limits{})
 	if err != nil {
 		t.Fatalf("MachineConfigHash: %v", err)
@@ -98,6 +100,7 @@ func TestMachineConfigHashDefaults(t *testing.T) {
 // TestMachineConfigHashCanonicalKeys 只含 vars/limits 两个顶层键，绝不夹带
 // revision / ns 默认 / token / 凭证 / envPassthrough（那些不进机器配置内容）。
 func TestMachineConfigHashCanonicalKeys(t *testing.T) {
+	t.Parallel()
 	raw, err := machineConfigCanonicalJSON(
 		map[string]string{"SOURCE_ROOT": "/srv/src"},
 		Limits{Total: 4, PerCapability: map[string]int{"review": 2}},
@@ -138,6 +141,7 @@ func TestMachineConfigHashCanonicalKeys(t *testing.T) {
 
 // TestMachineConfigHashOrderInsensitive map 迭代顺序不得影响结果。
 func TestMachineConfigHashOrderInsensitive(t *testing.T) {
+	t.Parallel()
 	vars := map[string]string{"Z": "26", "A": "1", "M": "13", "B": "2"}
 	limits := Limits{Total: 8, PerCapability: map[string]int{"review": 2, "fix": 1, "*": 3}}
 	want, err := MachineConfigHash(vars, Limits{Total: 8, PerCapability: map[string]int{"review": 2, "fix": 1, "*": 3}})
@@ -166,6 +170,7 @@ func TestMachineConfigHashOrderInsensitive(t *testing.T) {
 
 // TestMachineConfigHashContentSensitive 内容变了 hash 必须变（否则 drift 判不出来）。
 func TestMachineConfigHashContentSensitive(t *testing.T) {
+	t.Parallel()
 	base, err := MachineConfigHash(map[string]string{"A": "1"}, Limits{Total: 4})
 	if err != nil {
 		t.Fatalf("MachineConfigHash: %v", err)
@@ -194,6 +199,7 @@ func TestMachineConfigHashContentSensitive(t *testing.T) {
 
 // TestMachineConfigHashNegativeTotal 负 total 不是「未设置」，不静默归一。
 func TestMachineConfigHashNegativeTotal(t *testing.T) {
+	t.Parallel()
 	if _, err := MachineConfigHash(nil, Limits{Total: -1}); err == nil {
 		t.Fatal("负 total 必须报错")
 	}
@@ -201,6 +207,7 @@ func TestMachineConfigHashNegativeTotal(t *testing.T) {
 
 // TestMachineConfigHashFormat 输出形如 sha256:<64 hex>（与 artifact digest 同前缀）。
 func TestMachineConfigHashFormat(t *testing.T) {
+	t.Parallel()
 	got, err := MachineConfigHash(map[string]string{"A": "1"}, Limits{Total: 2})
 	if err != nil {
 		t.Fatalf("MachineConfigHash: %v", err)

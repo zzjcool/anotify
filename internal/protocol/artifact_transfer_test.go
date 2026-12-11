@@ -10,6 +10,7 @@ import (
 //
 // 这些字符串是两侧共享契约：改一个字中枢/节点就对不上（401/404 或路径错）。
 func TestArtifactTransferConstants(t *testing.T) {
+	t.Parallel()
 	if NodeTaskArtifactsPathPrefix != "/v1/node/tasks/" ||
 		NodeTaskArtifactsPathInfix != "/artifacts/" {
 		t.Fatalf("上传路径漂了：%q + %q", NodeTaskArtifactsPathPrefix, NodeTaskArtifactsPathInfix)
@@ -48,6 +49,7 @@ func TestArtifactTransferConstants(t *testing.T) {
 
 // TestArtifactTransferErrorCodes 钉 A1 错误码与「不是任务 infra 码」的边界。
 func TestArtifactTransferErrorCodes(t *testing.T) {
+	t.Parallel()
 	codes := []string{
 		ArtifactErrPathInvalid, ArtifactErrHashMismatch,
 		ArtifactErrTooLarge, ArtifactErrConflict,
@@ -74,6 +76,7 @@ func TestArtifactTransferErrorCodes(t *testing.T) {
 
 // TestNodeArtifactUploadPath 钉路径拼法：taskId 转义、sha256 必须 64 位小写 hex。
 func TestNodeArtifactUploadPath(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("ab", 32)
 	got, err := NodeArtifactUploadPath("tsk_1", sha)
 	if err != nil {
@@ -103,6 +106,7 @@ func TestNodeArtifactUploadPath(t *testing.T) {
 
 // TestValidArtifactSHA256 钉 64 位小写 hex（大小写不混用、不接受前缀）。
 func TestValidArtifactSHA256(t *testing.T) {
+	t.Parallel()
 	good := strings.Repeat("0123456789abcdef", 4)
 	if !ValidArtifactSHA256(good) {
 		t.Fatal("合法 sha256 被拒")
@@ -116,6 +120,7 @@ func TestValidArtifactSHA256(t *testing.T) {
 
 // TestValidArtifactLogicalPath 钉托管逻辑路径：规范相对路径，不能拼宿主路径。
 func TestValidArtifactLogicalPath(t *testing.T) {
+	t.Parallel()
 	good := []string{"artifacts/report.md", "artifacts/a/b/c.txt", "x"}
 	for _, p := range good {
 		if !ValidArtifactLogicalPath(p) {
@@ -138,6 +143,7 @@ func TestValidArtifactLogicalPath(t *testing.T) {
 // TestArtifactExportInvalidReason 钉 A2 的 artifact_export_invalid：确定性失败、
 // 不是 infra 重试码、不混进帧/剪枝/reject 集合（只加这一个码，不广扩枚举）。
 func TestArtifactExportInvalidReason(t *testing.T) {
+	t.Parallel()
 	if ReasonArtifactExportInvalid != "artifact_export_invalid" {
 		t.Fatalf("ReasonArtifactExportInvalid = %q", ReasonArtifactExportInvalid)
 	}
@@ -152,6 +158,7 @@ func TestArtifactExportInvalidReason(t *testing.T) {
 
 // TestArtifactPathHeader 钉 header 编码：URL 转义 + 控制字符/注入一律拒绝。
 func TestArtifactPathHeader(t *testing.T) {
+	t.Parallel()
 	for _, p := range []string{"artifacts/report.md", "artifacts/a b/c.txt", "artifacts/中文.md"} {
 		encoded, err := EncodeArtifactPathHeader(p)
 		if err != nil {
@@ -181,6 +188,7 @@ func TestArtifactPathHeader(t *testing.T) {
 
 // TestArtifactUploadResponseWire 钉响应 DTO 的 wire 形状与严格解码。
 func TestArtifactUploadResponseWire(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("cd", 32)
 	resp := ArtifactUploadResponse{TaskID: "tsk_1", Attempt: 2, Path: "artifacts/report.md", SHA256: sha, Size: 12}
 	raw, err := json.Marshal(resp)
@@ -207,6 +215,7 @@ func TestArtifactUploadResponseWire(t *testing.T) {
 
 // TestArtifactUploadResponseRejectsBadShape 钉严格解码：未知字段/错 attempt/超限都拒绝。
 func TestArtifactUploadResponseRejectsBadShape(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("cd", 32)
 	base := map[string]any{"taskId": "tsk_1", "attempt": 1, "path": "a", "sha256": sha, "size": 1}
 	encode := func(m map[string]any) []byte {

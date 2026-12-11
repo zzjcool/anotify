@@ -14,6 +14,7 @@ import (
 )
 
 func TestEmitResponseVersionPresenceFollowsFacts(t *testing.T) {
+	t.Parallel()
 	// ① 未声明且未解析：没有版本事实 → 不写 version（不公开哨兵 0）。
 	unknown, err := json.Marshal(EmitResponse{To: "ghost"})
 	if err != nil {

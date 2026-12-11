@@ -7,6 +7,7 @@ import (
 )
 
 func TestOutcomeNamePattern(t *testing.T) {
+	t.Parallel()
 	ok := []string{"close", "triage", "a", "a1", "a-b", "a_b", "0lead", strings.Repeat("a", 32)}
 	for _, name := range ok {
 		if !IsOutcomeName(name) {
@@ -22,6 +23,7 @@ func TestOutcomeNamePattern(t *testing.T) {
 }
 
 func TestValidateOutcomesLegalShapes(t *testing.T) {
+	t.Parallel()
 	cases := map[string]map[string][]OutcomeAction{
 		"空表":       {},
 		"drop 空动作": {"drop": {}},
@@ -39,6 +41,7 @@ func TestValidateOutcomesLegalShapes(t *testing.T) {
 }
 
 func TestValidateOutcomesCauses(t *testing.T) {
+	t.Parallel()
 	tooMany := map[string][]OutcomeAction{}
 	for i := 0; i < MaxOutcomes+1; i++ {
 		tooMany[string(rune('a'+i%26))+strings.Repeat("x", i/26)] = nil
@@ -93,6 +96,7 @@ func TestValidateOutcomesCauses(t *testing.T) {
 }
 
 func TestValidateTargetsMergesOutcomeCauses(t *testing.T) {
+	t.Parallel()
 	targets := []Target{{
 		Capability: "router",
 		Match:      &Match{All: []MatchLeaf{{Field: "a", Op: "~="}}},
@@ -116,6 +120,7 @@ func TestValidateTargetsMergesOutcomeCauses(t *testing.T) {
 }
 
 func TestDeclaredRefUniqueness(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		next []string
 		to   string
@@ -141,6 +146,7 @@ func TestDeclaredRefUniqueness(t *testing.T) {
 }
 
 func TestRenderTargetTwoPhase(t *testing.T) {
+	t.Parallel()
 	target := Target{
 		Capability: "router",
 		Params:     map[string]any{"event": "$(payload)"},

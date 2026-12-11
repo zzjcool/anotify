@@ -6,6 +6,7 @@ import (
 )
 
 func TestValidateSchemaAcceptsSupportedSubset(t *testing.T) {
+	t.Parallel()
 	sch := map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
@@ -38,6 +39,7 @@ func TestValidateSchemaAcceptsSupportedSubset(t *testing.T) {
 }
 
 func TestValidateSchemaAcceptsGoTypedLists(t *testing.T) {
+	t.Parallel()
 	sch := map[string]any{"type": "object", "required": []string{"a"}, "properties": map[string]any{"a": map[string]any{"type": "string"}}}
 	if probs := ValidateSchema(sch); len(probs) != 0 {
 		t.Fatalf("[]string 形态的 required 也是字符串数组: %v", probs)
@@ -45,6 +47,7 @@ func TestValidateSchemaAcceptsGoTypedLists(t *testing.T) {
 }
 
 func TestValidateSchemaUnknownTypeNames(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		sch     map[string]any
@@ -79,6 +82,7 @@ func TestValidateSchemaUnknownTypeNames(t *testing.T) {
 }
 
 func TestValidateSchemaSelfContradictions(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		sch   map[string]any
@@ -130,6 +134,7 @@ func TestValidateSchemaSelfContradictions(t *testing.T) {
 }
 
 func TestValidateSchemaReportsEveryNestedProblem(t *testing.T) {
+	t.Parallel()
 	sch := map[string]any{
 		"type": "object",
 		"properties": map[string]any{

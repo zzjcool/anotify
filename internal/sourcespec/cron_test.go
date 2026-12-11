@@ -10,6 +10,7 @@ import (
 
 // TestCronDomDowStep 对照 cronie 的 dom/dow 判据：`*/N` 的步长必须进位图，不能当纯 `*`（#610）。
 func TestCronDomDowStep(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		expr  string
 		after string
@@ -83,6 +84,7 @@ func TestCronDomDowStep(t *testing.T) {
 
 // 春季跳格的墙钟不存在 → 顺延到跳格结束后第一个存在的时刻（当天仍触发一次，不是整天跳过）；秋季回拨里重复的墙钟只按第一次出现触发一次（#603）。
 func TestCronNextDST(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		cfg  string
@@ -147,6 +149,7 @@ func TestCronNextDST(t *testing.T) {
 }
 
 func TestCronStepWiderThanField(t *testing.T) {
+	t.Parallel()
 	for _, expr := range []string{
 		"1/9223372036854775807 * * * *",
 		"59/9223372036854775807 * * * *",
@@ -172,6 +175,7 @@ func TestCronStepWiderThanField(t *testing.T) {
 }
 
 func TestCronNextNeverFires(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2024, 3, 9, 22, 0, 0, 0, time.UTC)
 	for _, expr := range []string{"0 0 30 2 *", "0 0 31 2 *", "0 0 31 4 *"} {
 		s, err := ParseCron(expr)

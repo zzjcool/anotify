@@ -118,6 +118,7 @@ func FuzzProtocolDecode(f *testing.F) {
 }
 
 func TestDecodeWideZoneOffsetFrameReEncodesAsUTC(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		`{"type":"task.dispatch","taskId":"t1","assignmentId":"a1","proposedAttempt":1,"namespace":"ns","capability":{"name":"c","version":1,"digest":"sha256:ab"},"params":{},"namespaceVars":{},"namespaceVarsRevision":"v1","configRevision":"r1","assignmentExpiresAt":"2026-01-01T00:00:00+24:00"}`,
 		`{"type":"lease.grant","taskId":"t1","attempt":1,"leaseId":"l1","attemptToken":"k","expiresAt":"2026-01-01T00:00:00+24:00"}`,
