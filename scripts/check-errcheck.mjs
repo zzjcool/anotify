@@ -15,7 +15,7 @@
  *   node scripts/check-errcheck.mjs --self-test  判据自身的两侧自证（不碰 errcheck 二进制）
  *   node scripts/check-errcheck.mjs --help
  *
- * 退出码：0 通过 / 1 违规 / 2 用法错误或基础设施缺失。
+ * 退出码：0 通过 / 1 违规 / 2 用法错误、基础设施缺失或判据失明（排除表低于下限）。
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -31,7 +31,6 @@ export const BIN = ".bin/errcheck";
 export const MIN_EXCLUDES = 8;
 export const STALE_CONCURRENCY = 8;
 export const CHILD_TIMEOUT_MS = 600000;
-export const ENTRY_KEYS = ["why", "expires"];
 
 export const CODES = {
 	ERRCHECK_FINDINGS: "ERRCHECK_FINDINGS",
@@ -103,6 +102,18 @@ export function staleSymbols(entries, hits) {
 	return entries.filter((e) => (hits[e.symbol] ?? 0) === 0).map((e) => e.symbol);
 }
 
+export function orphanViolations(orphans) {
+	return orphans.map((o) => ({
+		code: CODES.ERRCHECK_EXCLUDE_ORPHAN,
+		message: `// ${o.key}: 后面没有跟着任何符号行——错位的 why/expires 会被静默丢弃`,
+	}));
+}
+
+export function exitCode(violations, findings, stale) {
+	if (violations.some((v) => v.code === CODES.ERRCHECK_SURFACE_EMPTY)) return 2;
+	return violations.length + findings.length + stale.length === 0 ? 0 : 1;
+}
+
 function errcheckArgs(excludeFile) {
 	const args = ["-blank", "-ignoretests"];
 	if (excludeFile) args.push("-exclude", excludeFile);
@@ -168,8 +179,8 @@ export async function main(argv = []) {
 		return 0;
 	}
 	const text = readFileSync(path.join(ROOT, EXCLUDES_FILE), "utf8");
-	const { entries } = parseExcludes(text);
-	const violations = validateExcludes(entries);
+	const { entries, orphans } = parseExcludes(text);
+	const violations = [...validateExcludes(entries), ...orphanViolations(orphans)];
 	report(violations);
 	if (!ensureBinary()) {
 		console.error(`❌ ${CODES.ERRCHECK_BINARY_MISSING} 缺少 ${BIN} 且 make tools 失败：先跑一次 make tools（需要网络）`);
@@ -192,11 +203,10 @@ export async function main(argv = []) {
 	} finally {
 		rmSync(tmpDir, { recursive: true, force: true });
 	}
-	const bad = violations.length + full.findings.length + stale.length;
 	console.log(
 		`errcheck(#1167)：排除 ${entries.length} 条（都带 why/expires）· 未排除的丢弃 ${full.findings.length} 处 · 过期/无理由 ${violations.length} 条 · stale ${stale.length} 条`,
 	);
-	return bad === 0 ? 0 : 1;
+	return exitCode(violations, full.findings, stale);
 }
 
 const cases = [
@@ -236,8 +246,12 @@ export function selfTest() {
 	check("stale 判定：零命中算 stale", JSON.stringify(staleSymbols([{ symbol: "a" }, { symbol: "b" }], { a: 1, b: 0 })) === '["b"]', "零命中的条目必须被判 stale");
 	check("stale 判定：全命中不算 stale", staleSymbols([{ symbol: "a" }], { a: 3 }).length === 0, "有命中却判 stale = 假红");
 	check("排除表里每条都带 why/expires 且未过期", validateExcludes(real.entries).length === 0, JSON.stringify(validateExcludes(real.entries)));
+	check("孤儿 why/expires 判红", JSON.stringify(orphanViolations(parseExcludes("// why: 收尾\n").orphans).map((v) => v.code)) === JSON.stringify([CODES.ERRCHECK_EXCLUDE_ORPHAN]), "错位的 why: 必须报 ORPHAN");
+	check("退出码：干净为 0", exitCode([], [], []) === 0, `got ${exitCode([], [], [])}`);
+	check("退出码：违规为 1", exitCode([{ code: CODES.ERRCHECK_EXCLUDE_NO_WHY }], [], []) === 1 && exitCode([], ["x"], []) === 1 && exitCode([], [], ["x"]) === 1, "违规/未排除丢弃/stale 都必须为 1");
+	check("退出码：判据失明为 2", exitCode([{ code: CODES.ERRCHECK_SURFACE_EMPTY }], [], []) === 2, `got ${exitCode([{ code: CODES.ERRCHECK_SURFACE_EMPTY }], [], [])}`);
 	if (failed > 0) return 1;
-	console.log(`check-errcheck 自测：${cases.length + 6} 组判据通过（解析 / why / expires / 过期 / 重复 / 下限 / stale）`);
+	console.log(`check-errcheck 自测：${cases.length + 10} 组判据通过（解析 / why / expires / 过期 / 重复 / 下限 / 孤儿 / 退出码 / stale）`);
 	return 0;
 }
 

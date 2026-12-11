@@ -51,6 +51,76 @@ func TestRecordSignCountPersistsCounter(t *testing.T) {
 	}
 }
 
+func TestFinishLoginAdvancesSignCounter(t *testing.T) {
+	svc := newTestService(t)
+	user := &store.User{ID: store.NewUserID(), Username: "pk-login-" + store.NewUserID(), CreatedAt: store.Now()}
+	if err := svc.db.CreateUser(user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(user.ID, "login-passkey", store.Now()-int64((10*time.Minute).Seconds()))
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := svc.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+	opts, err := svc.BeginLogin(user.Username)
+	if err != nil {
+		t.Fatalf("BeginLogin: %v", err)
+	}
+	authn.SignCount = 7
+	if _, err := svc.FinishLogin(user.Username, assertionRequest(t, authn, opts)); err != nil {
+		t.Fatalf("FinishLogin: %v", err)
+	}
+	got, err := svc.db.GetPasskeyByID(pk.ID)
+	if err != nil {
+		t.Fatalf("GetPasskeyByID: %v", err)
+	}
+	if got.SignCount != 7 {
+		t.Fatalf("sign_count = %d, 期望 7（登录路径上计数器不前进 = clone detection 静默降级）", got.SignCount)
+	}
+}
+
+func TestFinishDiscoverableLoginAdvancesSignCounter(t *testing.T) {
+	svc := newTestService(t)
+	user := &store.User{ID: store.NewUserID(), Username: "pk-disc-" + store.NewUserID(), CreatedAt: store.Now()}
+	if err := svc.db.CreateUser(user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(user.ID, "disc-passkey", store.Now()-int64((10*time.Minute).Seconds()))
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := svc.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+	token := "disc-" + store.NewUserID()
+	opts, err := svc.BeginDiscoverableLogin(token)
+	if err != nil {
+		t.Fatalf("BeginDiscoverableLogin: %v", err)
+	}
+	authn.UserHandle = []byte(user.ID)
+	authn.SignCount = 7
+	if _, err := svc.FinishDiscoverableLogin(token, assertionRequest(t, authn, opts)); err != nil {
+		t.Fatalf("FinishDiscoverableLogin: %v", err)
+	}
+	got, err := svc.db.GetPasskeyByID(pk.ID)
+	if err != nil {
+		t.Fatalf("GetPasskeyByID: %v", err)
+	}
+	if got.SignCount != 7 {
+		t.Fatalf("sign_count = %d, 期望 7（可发现登录路径上计数器不前进）", got.SignCount)
+	}
+}
+
 func TestRecordSignCountWarnsWhenWriteFails(t *testing.T) {
 	svc, pk, _ := passkeyCredForSignCount(t)
 	cred, err := credentialFromStore(pk)

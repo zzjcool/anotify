@@ -691,6 +691,37 @@ func TestBackpressureRunSamplesImmediatelyAndStopsOnCancel(t *testing.T) {
 	}
 }
 
+func TestBackpressureRunDoesNotDuplicateSampleFailedLog(t *testing.T) {
+	src := newFakeAgeSource(t)
+	src.set(0, errors.New("db down"))
+	g := newBackpressureGuard(src, backpressureOptions{
+		MaxAge:    time.Minute,
+		FastEvery: 5 * time.Millisecond,
+		IdleEvery: time.Hour,
+	})
+
+	buf := &syncBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.Run(ctx)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ctx 到期后 Run 没有退出")
+	}
+	if got := countEvent(buf.String(), "server.backpressure.sample_failed"); got != 1 {
+		t.Fatalf("sample_failed 日志 %d 条, want 1（sample 每 60s 至多一条 WARN，Run 不得再打同一事件）：%s", got, buf.String())
+	}
+}
+
 // Run 在未启用时立刻返回：不该起采样循环，更不该碰 DB。
 func TestBackpressureRunDisabledReturnsImmediately(t *testing.T) {
 	src := newFakeAgeSource(t)
