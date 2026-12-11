@@ -17,6 +17,8 @@ import (
 
 const (
 	readyProbeTimeout     = 2 * time.Second
+	readyProbeMaxInFlight = 2
+	readyProbeSlotWait    = time.Second
 	integrityCheckEvery   = 30 * time.Minute
 	integrityCheckTimeout = 60 * time.Second
 )
@@ -39,19 +41,43 @@ type readinessChecker struct {
 	integrity *integrityProbe
 	boot      string
 	schema    int
+	schemaErr error
+
+	rl         *fixedWindow
+	slots      chan struct{}
+	slotWait   time.Duration
+	trustProxy bool
 }
 
-func newReadinessChecker(db *store.DB, spool *resultspool.Store, integrity *integrityProbe, boot string) *readinessChecker {
-	c := &readinessChecker{db: db, spool: spool, integrity: integrity, boot: boot}
+func newReadinessChecker(db *store.DB, spool *resultspool.Store, integrity *integrityProbe, boot string, rl *rateLimiters) *readinessChecker {
+	c := &readinessChecker{
+		db: db, spool: spool, integrity: integrity, boot: boot,
+		slots:    make(chan struct{}, readyProbeMaxInFlight),
+		slotWait: readyProbeSlotWait,
+	}
+	if rl != nil {
+		c.rl = rl.readyz
+		c.trustProxy = rl.trustProxy
+	}
 	if db != nil {
-		if v, err := db.SchemaVersion(); err == nil {
-			c.schema = v
-		}
+		c.schema, c.schemaErr = db.SchemaVersion()
 	}
 	return c
 }
 
 func (c *readinessChecker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if c == nil {
+		http.Error(w, "readiness: not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if rateLimited(w, c.rl, clientIP(r, c.trustProxy)) {
+		return
+	}
+	if !c.acquireSlot(r.Context()) {
+		c.writeBusy(w)
+		return
+	}
+	defer c.releaseSlot()
 	checks := make([]readyCheck, 0, 4)
 	checks = append(checks, c.dbCheck(r.Context()), c.schemaCheck(), c.spoolCheck(), c.integrity.state())
 	ok := true
@@ -75,6 +101,48 @@ func (c *readinessChecker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
+func (c *readinessChecker) acquireSlot(ctx context.Context) bool {
+	if c.slots == nil {
+		return true
+	}
+	select {
+	case c.slots <- struct{}{}:
+		return true
+	default:
+	}
+	timer := time.NewTimer(c.slotWait)
+	defer timer.Stop()
+	select {
+	case c.slots <- struct{}{}:
+		return true
+	case <-timer.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (c *readinessChecker) releaseSlot() {
+	if c.slots == nil {
+		return
+	}
+	select {
+	case <-c.slots:
+	default:
+	}
+}
+
+func (c *readinessChecker) writeBusy(w http.ResponseWriter) {
+	body, _ := json.Marshal(readyBody{OK: false, Boot: c.boot, Checks: []readyCheck{{
+		Check:  "probe",
+		Detail: fmt.Sprintf("并发探针已达上限 %d，本次未执行检查", readyProbeMaxInFlight),
+	}}})
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", "1")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write(body)
+}
+
 func (c *readinessChecker) dbCheck(ctx context.Context) readyCheck {
 	if c == nil || c.db == nil {
 		return readyCheck{Check: "db", Detail: "database not configured"}
@@ -94,6 +162,9 @@ func (c *readinessChecker) schemaCheck() readyCheck {
 	v, err := c.db.SchemaVersion()
 	if err != nil {
 		return readyCheck{Check: "schema", Detail: err.Error()}
+	}
+	if c.schemaErr != nil {
+		return readyCheck{Check: "schema", Detail: "启动时读 schema_version 失败: " + c.schemaErr.Error()}
 	}
 	if v < c.schema {
 		return readyCheck{Check: "schema", Detail: fmt.Sprintf("schema_version=%d 低于启动时的 %d", v, c.schema)}
@@ -119,6 +190,7 @@ type integrityProbe struct {
 	ok     atomic.Bool
 	doneAt atomic.Int64
 	reason atomic.Value
+	runs   atomic.Int64
 }
 
 func newIntegrityProbe(db *store.DB, log *slog.Logger) *integrityProbe {
@@ -148,8 +220,17 @@ func (p *integrityProbe) Run(ctx context.Context) error {
 }
 
 func (p *integrityProbe) checkAndLog(ctx context.Context) {
+	start := time.Now()
 	err := p.Check(ctx)
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		p.log.Warn("integrity check timed out (verdict kept)",
+			"event", "server.ready.integrity_timeout",
+			"budget", integrityCheckTimeout.String(),
+			"elapsed_ms", time.Since(start).Milliseconds(),
+		)
 		return
 	}
 	p.log.Warn("integrity check failed",
@@ -164,7 +245,8 @@ func (p *integrityProbe) Check(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, integrityCheckTimeout)
 	defer cancel()
-	report, err := p.db.IntegrityCheck(ctx)
+	p.runs.Add(1)
+	report, err := p.db.QuickCheck(ctx)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			p.record(err.Error())
@@ -194,12 +276,14 @@ func (p *integrityProbe) state() readyCheck {
 	if p == nil || p.db == nil {
 		return readyCheck{Check: "integrity", OK: true, Detail: "not configured"}
 	}
-	if p.doneAt.Load() == 0 {
+	doneAt := p.doneAt.Load()
+	if doneAt == 0 {
 		return readyCheck{Check: "integrity", OK: true, Detail: "pending"}
 	}
+	age := time.Since(time.Unix(doneAt, 0)).Round(time.Second)
 	if !p.ok.Load() {
 		reason, _ := p.reason.Load().(string)
-		return readyCheck{Check: "integrity", Detail: reason}
+		return readyCheck{Check: "integrity", Detail: fmt.Sprintf("%s（%s 前的 quick_check）", reason, age)}
 	}
-	return readyCheck{Check: "integrity", OK: true}
+	return readyCheck{Check: "integrity", OK: true, Detail: fmt.Sprintf("quick_check ok，%s 前", age)}
 }

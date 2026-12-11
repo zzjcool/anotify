@@ -2526,11 +2526,11 @@ func bareMountSpec() []bareMountEntry {
 		},
 		{
 			Pattern: "/readyz",
-			Reason:  "显式排除（#1173）：就绪探针（DB / schema / spool / integrity）不探业务端点，不在五份 spec 内（不属于 /v1 API 面）",
+			Reason:  "显式排除（#1173）：就绪探针（DB / schema / spool / quick_check）不探业务端点，不在五份 spec 内（不属于 /v1 API 面）；匿名挂载，故按 AGENTS.md §5 带 600/min/IP 限流 + 2 并发闸（每次探针会占一条 sqlite 连接，最长 2s）",
 		},
 		{
 			Pattern: "/metrics",
-			Reason:  "显式排除（#1173）：Prometheus 文本曝露面，供运维剪取，不在五份 spec 内（不属于 /v1 API 面）",
+			Reason:  "显式排除（#1173）：Prometheus 文本曝露面，供运维剪取，不在五份 spec 内（不属于 /v1 API 面）；正文含节点标识（anotify_ws_session_total），所以默认**只放行回环来源**，跨机剪取必须设 ANOTIFY_METRICS_TOKEN 并带 Authorization: Bearer（同 #624 对 pprof 的判定：ANOTIFY_ADDR 默认全接口，运维面不能裸挂）；另有 600/min/IP 限流",
 		},
 		{
 			Pattern: "/debug/pprof/",

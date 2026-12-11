@@ -3,12 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/resultspool"
 	"github.com/zzjcool/anotify/internal/store"
@@ -53,6 +56,18 @@ func TestReadyzOnProductionAppReportsEveryCheck(t *testing.T) {
 			t.Fatalf("%s 检查必须是 ok：%+v", name, check)
 		}
 	}
+	var integrity readyCheck
+	waitUntil(t, "readiness-integrity 后台循环跑完第一轮", func() bool {
+		rr := appDo(t, app, http.MethodGet, "/readyz", nil)
+		if rr.Code != http.StatusOK {
+			return false
+		}
+		integrity = checkByName(t, readyBodyOf(t, rr), "integrity")
+		return integrity.Detail != "pending"
+	}, 10*time.Second)
+	if !strings.Contains(integrity.Detail, "quick_check") {
+		t.Fatalf("integrity 判据必须是缓存下来的 quick_check 结论（pending = 后台循环没跑）：%+v", integrity)
+	}
 	if !strings.Contains(checkByName(t, body, "schema").Detail, "schema_version=") {
 		t.Fatalf("schema 检查要报出真实版本，得到 %+v", checkByName(t, body, "schema"))
 	}
@@ -70,9 +85,23 @@ func TestReadyzOnProductionAppReportsEveryCheck(t *testing.T) {
 	}
 }
 
+func TestReadyzOnProductionAppIsRateLimited(t *testing.T) {
+	app := newProductionAppForTest(t)
+	for i := 0; i <= rlReadyzPerMin; i++ {
+		rr := appDo(t, app, http.MethodGet, "/readyz", nil)
+		if rr.Code == http.StatusTooManyRequests {
+			return
+		}
+		if rr.Code != http.StatusOK {
+			t.Fatalf("第 %d 次探针 = %d，want 200 或 429（body=%s）", i+1, rr.Code, rr.Body.String())
+		}
+	}
+	t.Fatalf("%d 次探针后仍未限流：/readyz 是匿名端点，必须带限流（AGENTS.md §5）", rlReadyzPerMin+1)
+}
+
 func TestReadyzFailsWhenDatabaseIsGone(t *testing.T) {
 	db := openReadyTestDB(t)
-	checker := newReadinessChecker(db, nil, nil, "boot-1")
+	checker := newReadinessChecker(db, nil, nil, "boot-1", nil)
 	spool := newReadyTestSpool(t)
 	checker.spool = spool
 	if err := db.Close(); err != nil {
@@ -94,12 +123,12 @@ func TestReadyzFailsWhenDatabaseIsGone(t *testing.T) {
 
 func TestReadyzFailsWhenSpoolUnavailableOrUnwritable(t *testing.T) {
 	db := openReadyTestDB(t)
-	if checker := newReadinessChecker(db, nil, nil, "boot-1"); !hasFailedCheck(t, httptestRecorder(checker), "spool") {
+	if checker := newReadinessChecker(db, nil, nil, "boot-1", nil); !hasFailedCheck(t, httptestRecorder(checker), "spool") {
 		t.Fatal("没有产物池时必须由 spool 检查判红（上传/下载本来就会 503）")
 	}
 
 	spool := newReadyTestSpool(t)
-	checker := newReadinessChecker(db, spool, nil, "boot-1")
+	checker := newReadinessChecker(db, spool, nil, "boot-1", nil)
 	if rr := httptestRecorder(checker); rr.Code != http.StatusOK {
 		t.Fatalf("健康池 = %d，want 200（body=%s）", rr.Code, rr.Body.String())
 	}
@@ -118,7 +147,7 @@ func TestReadyzFailsWhenSpoolUnavailableOrUnwritable(t *testing.T) {
 
 func TestReadyzFailsWhenSchemaVersionRegresses(t *testing.T) {
 	db := openReadyTestDB(t)
-	checker := newReadinessChecker(db, newReadyTestSpool(t), nil, "boot-1")
+	checker := newReadinessChecker(db, newReadyTestSpool(t), nil, "boot-1", nil)
 	checker.schema = checker.schema + 1
 	rr := httptestRecorder(checker)
 	if rr.Code != http.StatusServiceUnavailable {
@@ -136,7 +165,7 @@ func TestReadyzFailsWhenIntegrityCheckFails(t *testing.T) {
 	if err := probe.Check(context.Background()); err != nil {
 		t.Fatalf("干净库的完整性检查必须通过: %v", err)
 	}
-	checker := newReadinessChecker(db, newReadyTestSpool(t), probe, "boot-1")
+	checker := newReadinessChecker(db, newReadyTestSpool(t), probe, "boot-1", nil)
 	if rr := httptestRecorder(checker); rr.Code != http.StatusOK {
 		t.Fatalf("完整性 ok 时 = %d，want 200（body=%s）", rr.Code, rr.Body.String())
 	}
@@ -166,18 +195,18 @@ func TestIntegrityProbeClearsBothVerdicts(t *testing.T) {
 	if err := probe.Check(context.Background()); err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	if state := probe.state(); !state.OK || state.Detail != "" {
-		t.Fatalf("成功路径必须清掉上一次的失败原因：%+v", state)
+	if state := probe.state(); !state.OK || !strings.Contains(state.Detail, "quick_check") {
+		t.Fatalf("成功路径必须清掉上一次的失败原因并报出检查时刻：%+v", state)
 	}
 
 	probe.record("integrity_check: boom")
-	if state := probe.state(); state.OK || state.Detail != "integrity_check: boom" {
+	if state := probe.state(); state.OK || !strings.Contains(state.Detail, "integrity_check: boom") {
 		t.Fatalf("失败路径必须记住原因：%+v", state)
 	}
 	if err := probe.Check(context.Background()); err != nil {
 		t.Fatalf("第二轮 Check: %v", err)
 	}
-	if state := probe.state(); !state.OK || state.Detail != "" {
+	if state := probe.state(); !state.OK || strings.Contains(state.Detail, "boom") || !strings.Contains(state.Detail, "quick_check") {
 		t.Fatalf("恢复后必须清掉失败原因（否则永远红）：%+v", state)
 	}
 
@@ -206,6 +235,109 @@ func TestIntegrityProbeRunStopsOnCancel(t *testing.T) {
 	}
 	if state := nilProbe.state(); !state.OK {
 		t.Fatalf("nil 探针必须放行：%+v", state)
+	}
+}
+
+func TestReadyzFailsWhenBootSchemaVersionUnreadable(t *testing.T) {
+	db := openReadyTestDB(t)
+	checker := newReadinessChecker(db, newReadyTestSpool(t), nil, "boot-1", nil)
+	checker.schemaErr = errors.New("no such table: schema_migrations")
+	rr := httptestRecorder(checker)
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("启动时读不到 schema_version = %d，want 503（不是静默恒绿）", rr.Code)
+	}
+	check := checkByName(t, readyBodyOf(t, rr), "schema")
+	if check.OK || !strings.Contains(check.Detail, "schema_migrations") {
+		t.Fatalf("schema 检查必须报出启动期的错误：%+v", check)
+	}
+}
+
+func TestReadyzRefusesProbesBeyondTheRateLimit(t *testing.T) {
+	db := openReadyTestDB(t)
+	checker := newReadinessChecker(db, newReadyTestSpool(t), nil, "boot-1", nil)
+	checker.rl = newFixedWindow(2, time.Minute)
+	for i := 0; i < 2; i++ {
+		if rr := httptestRecorder(checker); rr.Code != http.StatusOK {
+			t.Fatalf("第 %d 次探针 = %d，want 200", i+1, rr.Code)
+		}
+	}
+	rr := httptestRecorder(checker)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("超出匿名探针额度 = %d，want 429（AGENTS.md §5 新增匿名端点必须限流）", rr.Code)
+	}
+	if got := rr.Header().Get("Retry-After"); got == "" {
+		t.Fatal("429 必须带 Retry-After")
+	}
+}
+
+func TestReadyzRefusesConcurrentProbesBeyondTheSlotCap(t *testing.T) {
+	db := openReadyTestDB(t)
+	checker := newReadinessChecker(db, newReadyTestSpool(t), nil, "boot-1", nil)
+	checker.slotWait = 10 * time.Millisecond
+	for i := 0; i < readyProbeMaxInFlight; i++ {
+		if !checker.acquireSlot(t.Context()) {
+			t.Fatalf("第 %d 个槽位必须拿到", i+1)
+		}
+	}
+	rr := httptestRecorder(checker)
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("并发探针满时 = %d，want 503（不许占连接池）", rr.Code)
+	}
+	if got := rr.Header().Get("Retry-After"); got == "" {
+		t.Fatal("busy 响应必须带 Retry-After")
+	}
+	check := checkByName(t, readyBodyOf(t, rr), "probe")
+	if check.OK || !strings.Contains(check.Detail, "并发探针") {
+		t.Fatalf("busy 响应必须点名原因：%+v", check)
+	}
+	checker.releaseSlot()
+	if rr := httptestRecorder(checker); rr.Code != http.StatusOK {
+		t.Fatalf("释放槽位后 = %d，want 200（body=%s）", rr.Code, rr.Body.String())
+	}
+}
+
+func TestIntegrityProbeRunRepeatsEveryRound(t *testing.T) {
+	db := openReadyTestDB(t)
+	probe := newIntegrityProbe(db, nil)
+	probe.every = 2 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- probe.Run(ctx) }()
+
+	waitUntil(t, "第一轮 quick_check 离开 pending", func() bool { return probe.state().Detail != "pending" }, 10*time.Second)
+	first := probe.runs.Load()
+	waitUntil(t, "ticker 触发下一轮 quick_check", func() bool { return probe.runs.Load() > first }, 10*time.Second)
+	if state := probe.state(); !state.OK || !strings.Contains(state.Detail, "quick_check") {
+		t.Fatalf("周期分支的成功轮必须刷新缓存判据（否则只跑启动那一轮）：%+v", state)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ctx 取消后 Run 必须正常返回，得到 %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run 在 ctx 取消后没有返回")
+	}
+}
+
+func TestIntegrityProbeWarnsOnTimeoutAndKeepsTheVerdict(t *testing.T) {
+	db := openReadyTestDB(t)
+	var buf strings.Builder
+	probe := newIntegrityProbe(db, slog.New(slog.NewTextHandler(&buf, nil)))
+	probe.record("")
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	probe.checkAndLog(expired)
+
+	if out := buf.String(); !strings.Contains(out, "server.ready.integrity_timeout") {
+		t.Fatalf("超时必须留下一条 WARN（大库永远跑不完时不能一条日志都没有）：%s", out)
+	}
+	if state := probe.state(); !state.OK || state.Detail == "pending" {
+		t.Fatalf("超时不是完整性证据，必须保留上一轮结论：%+v", state)
 	}
 }
 

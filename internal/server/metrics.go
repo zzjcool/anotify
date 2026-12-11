@@ -1,8 +1,10 @@
 package server
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -35,6 +37,7 @@ type metricsCollector struct {
 	hub     hubStatsSource
 	sweeper leaseStatsSource
 	tails   inflightStatsSource
+	poll    pollStatsSource
 }
 
 type backpressureStatsSource interface {
@@ -51,6 +54,53 @@ type leaseStatsSource interface {
 
 type inflightStatsSource interface {
 	Stats() inflight.Stats
+}
+
+type pollStatsSource interface {
+	InflightStats() inflight.Stats
+}
+
+type metricsGuard struct {
+	next       http.Handler
+	rl         *fixedWindow
+	token      string
+	trustProxy bool
+}
+
+func (g *metricsGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g == nil || g.next == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if rateLimited(w, g.rl, clientIP(r, g.trustProxy)) {
+		return
+	}
+	if !g.authorized(r) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="anotify metrics"`)
+		http.Error(w, "metrics: 非回环来源需要 ANOTIFY_METRICS_TOKEN", http.StatusUnauthorized)
+		return
+	}
+	g.next.ServeHTTP(w, r)
+}
+
+func (g *metricsGuard) authorized(r *http.Request) bool {
+	if loopbackRemote(r) {
+		return true
+	}
+	if g.token == "" {
+		return false
+	}
+	presented := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	return subtle.ConstantTimeCompare([]byte(presented), []byte(g.token)) == 1
+}
+
+func loopbackRemote(r *http.Request) bool {
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (m *metricsCollector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -97,7 +147,7 @@ func (m *metricsCollector) families() []metricsFamily {
 		families = append(families,
 			metricsFamily{
 				Name:    "anotify_dispatch_no_candidate_total",
-				Help:    "Dispatch scans that found no eligible node, by waiting reason.",
+				Help:    "Scans of a waiting task that found no eligible node, by waiting reason (counted once per waiting task per scan, so rate() grows with the blocked backlog).",
 				Type:    "counter",
 				Samples: labelledCounts("reason", hm.NoCandidate),
 			},
@@ -120,6 +170,10 @@ func (m *metricsCollector) families() []metricsFamily {
 	}
 	if m.tails != nil {
 		st := m.tails.Stats()
+		tables[st.Name] = st
+	}
+	if m.poll != nil {
+		st := m.poll.InflightStats()
 		tables[st.Name] = st
 	}
 	families = append(families, inflightFamilies(tables)...)

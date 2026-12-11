@@ -283,6 +283,13 @@ func (r *Poller) done(id string) {
 	r.inflight.Release(id)
 }
 
+func (r *Poller) InflightStats() inflight.Stats {
+	if r == nil {
+		return inflight.Stats{}
+	}
+	return r.inflight.Stats()
+}
+
 // ErrPollInFlight 表示该源已有一轮在飞（调度器或另一次手动触发）：本轮未执行，也不排队。
 var ErrPollInFlight = errors.New("source: 该源已有一轮在飞")
 

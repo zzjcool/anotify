@@ -3,6 +3,8 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -142,9 +144,62 @@ type fakeInflightStats struct{ stats inflight.Stats }
 
 func (f fakeInflightStats) Stats() inflight.Stats { return f.stats }
 
+type fakePollStats struct{ stats inflight.Stats }
+
+func (f fakePollStats) InflightStats() inflight.Stats { return f.stats }
+
+func metricsDo(t *testing.T, app *App, remoteAddr string, header map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.RemoteAddr = remoteAddr
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	rr := httptest.NewRecorder()
+	app.Handler.ServeHTTP(rr, req)
+	return rr
+}
+
+func serverInflightTableNames(t *testing.T) []string {
+	t.Helper()
+	var names []string
+	for _, dir := range []string{".", "../ws", "../source"} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("读目录 %s: %v", dir, err)
+		}
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				t.Fatalf("读 %s/%s: %v", dir, entry.Name(), err)
+			}
+			for _, line := range strings.Split(string(raw), "\n") {
+				trimmed := strings.TrimSpace(line)
+				if !strings.HasPrefix(trimmed, "inflight.WithName(") {
+					continue
+				}
+				open, closeIdx := strings.Index(trimmed, `"`), strings.LastIndex(trimmed, `"`)
+				if open < 0 || closeIdx <= open {
+					t.Fatalf("%s/%s 里的表名不是字符串字面量：%q", dir, entry.Name(), trimmed)
+				}
+				name, err := strconv.Unquote(trimmed[open : closeIdx+1])
+				if err != nil {
+					t.Fatalf("%s/%s 里的表名不是字符串字面量（%q）：%v", dir, entry.Name(), trimmed, err)
+				}
+				names = append(names, name)
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
 func TestMetricsEndpointExposesEveryCoreSignal(t *testing.T) {
 	app := newProductionAppForTest(t)
-	rr := appDo(t, app, http.MethodGet, "/metrics", nil)
+	rr := metricsDo(t, app, "127.0.0.1:50000", nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("GET /metrics = %d, want 200（body=%s）", rr.Code, rr.Body.String())
 	}
@@ -168,7 +223,11 @@ func TestMetricsEndpointExposesEveryCoreSignal(t *testing.T) {
 			t.Fatalf("真实装配必须暴露 %q（实际：%v）", name, families)
 		}
 	}
-	for _, table := range []string{"ws.logs", "ws.config_nudge", "server.log_tail"} {
+	tables := serverInflightTableNames(t)
+	if len(tables) < 4 {
+		t.Fatalf("本进程至少 4 张具名在飞表，扫到 %v —— 判据面退化了", tables)
+	}
+	for _, table := range tables {
 		for _, name := range []string{"anotify_inflight_rejected_total", "anotify_inflight_expired_total", "anotify_inflight_evicted_total"} {
 			if got := metricValue(t, families, name, "table", table); got != 0 {
 				t.Fatalf("刚启动的 %s{table=%q} = %v，want 0", name, table, got)
@@ -177,6 +236,47 @@ func TestMetricsEndpointExposesEveryCoreSignal(t *testing.T) {
 	}
 	if got := metricValue(t, families, "anotify_ws_sessions"); got != 0 {
 		t.Fatalf("没有节点连接时会话数 = %v，want 0", got)
+	}
+}
+
+func TestMetricsRefusesNonLoopbackWithoutToken(t *testing.T) {
+	app := newProductionAppWithConfig(t, func(cfg *Config) { cfg.MetricsToken = "s3cret" })
+	if rr := metricsDo(t, app, "127.0.0.1:50000", nil); rr.Code != http.StatusOK {
+		t.Fatalf("回环来源 = %d，want 200（本机 curl 不用 token）", rr.Code)
+	}
+	remote := metricsDo(t, app, "203.0.113.7:50000", nil)
+	if remote.Code != http.StatusUnauthorized {
+		t.Fatalf("跨机无 token = %d，want 401（正文含节点标识，不能匿名读）", remote.Code)
+	}
+	if got := remote.Header().Get("WWW-Authenticate"); !strings.HasPrefix(got, "Bearer ") {
+		t.Fatalf("401 必须声明 Bearer 挑战，得到 %q", got)
+	}
+	if rr := metricsDo(t, app, "203.0.113.7:50000", map[string]string{"Authorization": "Bearer wrong"}); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("错 token = %d，want 401", rr.Code)
+	}
+	if rr := metricsDo(t, app, "203.0.113.7:50000", map[string]string{"Authorization": "Bearer s3cret"}); rr.Code != http.StatusOK {
+		t.Fatalf("对 token = %d，want 200", rr.Code)
+	}
+}
+
+func TestMetricsRefusesNonLoopbackWhenNoTokenIsConfigured(t *testing.T) {
+	app := newProductionAppWithConfig(t, func(cfg *Config) { cfg.MetricsToken = "" })
+	if rr := metricsDo(t, app, "203.0.113.7:50000", nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("默认配置（无 token）下跨机读取 = %d，want 401（只能绑回环）", rr.Code)
+	}
+	if rr := metricsDo(t, app, "[::1]:50000", nil); rr.Code != http.StatusOK {
+		t.Fatalf("IPv6 回环 = %d，want 200", rr.Code)
+	}
+}
+
+func TestMetricsIsRateLimited(t *testing.T) {
+	app := newProductionAppForTest(t)
+	last := metricsDo(t, app, "127.0.0.1:50000", nil)
+	for i := 0; i < rlMetricsPerMin && last.Code == http.StatusOK; i++ {
+		last = metricsDo(t, app, "127.0.0.1:50000", nil)
+	}
+	if last.Code != http.StatusTooManyRequests {
+		t.Fatalf("超出匿名剪取额度 = %d，want 429（AGENTS.md §5：新增匿名端点必须限流）", last.Code)
 	}
 }
 
@@ -209,6 +309,7 @@ func TestMetricsCountersFollowTheUnderlyingBehaviour(t *testing.T) {
 		}},
 		sweeper: fakeLeaseStats{counters: lease.Counters{Requeued: 4, Abandoned: 2}},
 		tails:   fakeInflightStats{stats: inflight.Stats{Name: "server.log_tail", Evicted: 11}},
+		poll:    fakePollStats{stats: inflight.Stats{Name: "source.poll", Rejected: 13}},
 	}
 	rr := httptest.NewRecorder()
 	collector.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -246,6 +347,9 @@ func TestMetricsCountersFollowTheUnderlyingBehaviour(t *testing.T) {
 	}
 	if got := metricValue(t, families, "anotify_inflight_evicted_total", "table", "server.log_tail"); got != 11 {
 		t.Fatalf("在飞表挤出 = %v，want 11", got)
+	}
+	if got := metricValue(t, families, "anotify_inflight_rejected_total", "table", "source.poll"); got != 13 {
+		t.Fatalf("source.poll 的在飞拒绝 = %v，want 13（第四张表不能漏）", got)
 	}
 }
 

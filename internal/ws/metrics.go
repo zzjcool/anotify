@@ -1,8 +1,12 @@
 package ws
 
 import (
+	"math"
+
 	"github.com/zzjcool/anotify/internal/inflight"
 )
+
+const metricsLabelCardinalityMax = 1024
 
 type HubMetrics struct {
 	Sessions     int
@@ -46,7 +50,7 @@ func (h *Hub) countNoCandidate(reason string) {
 	if h.noCandidate == nil {
 		h.noCandidate = map[string]int64{}
 	}
-	h.noCandidate[reason]++
+	bumpBounded(h.noCandidate, reason)
 	h.statsMu.Unlock()
 }
 
@@ -58,6 +62,21 @@ func (h *Hub) countSession(nodeID string) {
 	if h.sessionTotals == nil {
 		h.sessionTotals = map[string]int64{}
 	}
-	h.sessionTotals[nodeID]++
+	bumpBounded(h.sessionTotals, nodeID)
 	h.statsMu.Unlock()
+}
+
+func bumpBounded(counts map[string]int64, key string) {
+	counts[key]++
+	if len(counts) <= metricsLabelCardinalityMax {
+		return
+	}
+	victim, lowest := "", int64(math.MaxInt64)
+	for k, n := range counts {
+		if k == key || n >= lowest {
+			continue
+		}
+		victim, lowest = k, n
+	}
+	delete(counts, victim)
 }

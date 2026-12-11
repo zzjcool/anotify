@@ -628,8 +628,13 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(healthBody)
 	})
-	mux.Handle("/readyz", noStore(newReadinessChecker(db, spool, integrity, bootID)))
-	mux.Handle("/metrics", noStore(&metricsCollector{bp: bp, hub: hub, sweeper: sweeper, tails: deps.LogTails}))
+	mux.Handle("/readyz", noStore(newReadinessChecker(db, spool, integrity, bootID, lims)))
+	mux.Handle("/metrics", noStore(&metricsGuard{
+		next:       &metricsCollector{bp: bp, hub: hub, sweeper: sweeper, tails: deps.LogTails, poll: poller},
+		rl:         lims.metrics,
+		token:      cfg.MetricsToken,
+		trustProxy: lims.trustProxy,
+	}))
 
 	// 性能评估（ANOTIFY_PPROF=1）：/debug/pprof/* **不在这里**（#624）。
 	//

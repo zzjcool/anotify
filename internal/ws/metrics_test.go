@@ -2,6 +2,7 @@ package ws
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -89,4 +90,23 @@ func TestHubMetricsNilHubIsSafe(t *testing.T) {
 	}
 	hub.countNoCandidate("x")
 	hub.countSession("y")
+}
+
+func TestHubMetricsLabelCardinalityIsBounded(t *testing.T) {
+	e := newEnv(t)
+	for i := 0; i < metricsLabelCardinalityMax+50; i++ {
+		e.hub.countSession(fmt.Sprintf("nd_%d", i))
+		e.hub.countNoCandidate(fmt.Sprintf("reason_%d", i))
+	}
+	got := e.hub.Metrics()
+	if len(got.SessionTotal) > metricsLabelCardinalityMax {
+		t.Fatalf("按节点累计的标签基数必须封顶 %d，得到 %d（被删节点的 node id 会永久留存）", metricsLabelCardinalityMax, len(got.SessionTotal))
+	}
+	if len(got.NoCandidate) > metricsLabelCardinalityMax {
+		t.Fatalf("no_candidate 的标签基数必须封顶 %d，得到 %d", metricsLabelCardinalityMax, len(got.NoCandidate))
+	}
+	e.hub.countSession("nd_last")
+	if last := e.hub.Metrics(); last.SessionTotal["nd_last"] != 1 {
+		t.Fatalf("最新出现的节点不能被自己挤掉：%+v", last.SessionTotal["nd_last"])
+	}
 }

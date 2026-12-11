@@ -45,6 +45,7 @@ type Config struct {
 	LogFormat               string
 	Pprof                   bool
 	PprofAddr               string
+	MetricsToken            string
 	pprofInvalid            string
 	pollAllowPrivateInvalid string
 	BootID                  string
@@ -480,15 +481,16 @@ func FromEnv() Config {
 		CDNPrefix: get("ANOTIFY_CDN_PREFIX", ""),
 		// 默认空 → 使用 embed 内嵌前端（生产单二进制）；
 		// 开发期显式设 ANOTIFY_STATIC=./web 走本地目录。
-		StaticDir:  get("ANOTIFY_STATIC", ""),
-		RPDisplay:  get("ANOTIFY_RP_DISPLAY", "Anotify"),
-		RPID:       get("ANOTIFY_RP_ID", "localhost"),
-		RPOrigin:   get("ANOTIFY_RP_ORIGIN", "http://localhost:8080"),
-		TrustProxy: get("ANOTIFY_TRUST_PROXY", "") != "",
-		LogLevel:   get("ANOTIFY_LOG_LEVEL", "info"),
-		LogFormat:  get("ANOTIFY_LOG_FORMAT", "json"),
-		BootID:     bootIDFromEnv(),
-		PprofAddr:  get("ANOTIFY_PPROF_ADDR", "127.0.0.1:6060"),
+		StaticDir:    get("ANOTIFY_STATIC", ""),
+		RPDisplay:    get("ANOTIFY_RP_DISPLAY", "Anotify"),
+		RPID:         get("ANOTIFY_RP_ID", "localhost"),
+		RPOrigin:     get("ANOTIFY_RP_ORIGIN", "http://localhost:8080"),
+		TrustProxy:   get("ANOTIFY_TRUST_PROXY", "") != "",
+		LogLevel:     get("ANOTIFY_LOG_LEVEL", "info"),
+		LogFormat:    get("ANOTIFY_LOG_FORMAT", "json"),
+		BootID:       bootIDFromEnv(),
+		PprofAddr:    get("ANOTIFY_PPROF_ADDR", "127.0.0.1:6060"),
+		MetricsToken: get("ANOTIFY_METRICS_TOKEN", ""),
 
 		// 自助注册策略（#574）：默认 first-user-only，非法值由 Validate 拦在启动那一刻。
 		Registration: registrationFromEnv("ANOTIFY_REGISTRATION", defaultRegistration),
