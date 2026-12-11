@@ -46,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -415,6 +415,33 @@ check-fuzz: ## fuzz 接线检查：目标 / 语料 / Makefile / nightly 工作�
 	@node scripts/check-fuzz.mjs --self-test
 	@node scripts/check-fuzz.mjs
 
+# #1172：变异测试回答「断言抓得住吗」，覆盖率回答不了。登记包的变异体数量是
+# lease 98 / route 503 / store 7180，全量跑一次是小时级，所以每轮只抽 MUTATION_MAX 个
+# @count go run ./cmd/mutate -dry-run -max $(MUTATION_MAX) $(MUTATION_PACKAGES)
+# （等距抽样，跨文件分布；抽到的集合由抽样规模完全决定，因此分数可复现；
+# 基线里某个包可以用 "sample" 抬高自己的抽样规模——lease 的删语句变异大多不可编译，
+# 抽样 8 只剩三条进分母，所以它抽 32）。MUTATION_JOBS 只影响墙钟：每个变异体各自 parse，
+# jobs=4 与 jobs=1 的存活清单逐条相同（cmd/mutate 的并发用例对照）。
+# 分数与存活清单落在 mutation-report.json；低于 .anotify/mutation-baseline.json 的
+# minScore / maxSurvivors 即判红 —— 棘轮只能往上抬。
+MUTATION_PACKAGES ?= ./internal/lease ./internal/route ./internal/store
+MUTATION_MAX ?= 8
+MUTATION_JOBS ?= 4
+
+# @guard scripts/check-mutation.mjs#MUTATION_MAKE_MISMATCH
+# @guard scripts/check-mutation.mjs#MUTATION_ARTIFACT_MISMATCH
+mutate: ## 变异测试（nightly）：登记包抽样注入变异并跑该包测试，低于基线分即红
+	go run ./cmd/mutate -pkgs "$(MUTATION_PACKAGES)" -max $(MUTATION_MAX) -jobs $(MUTATION_JOBS) -out mutation-report.json
+
+mutate-diff: ## 变异测试（局部）：只跑 BASE 以来改过的登记包（BASE 缺省 origin/develop）
+	go run ./cmd/mutate -pkgs "$(MUTATION_PACKAGES)" -diff $(or $(BASE),origin/develop) -max $(MUTATION_MAX) -jobs $(MUTATION_JOBS) -out mutation-report.json
+
+# @guard scripts/check-mutation.mjs#MUTATION_CI_UNWIRED
+# @guard scripts/check-mutation.mjs#MUTATION_OPERATOR_DRIFT
+check-mutation: ## 变异测试接线检查：基线 / Makefile / nightly 工作流 / 算子 / artifact 五处一致（#1172）
+	@node scripts/check-mutation.mjs --self-test
+	node scripts/check-mutation.mjs
+
 # contract: 契约 §9 的静态断言。这几条不依赖运行期，放在 CI 里最快。
 #
 # A2（I1）：schema 里不得出现可执行的命令/脚本概念
@@ -530,6 +557,7 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	$(MAKE) check-yaml-doc
 	$(MAKE) check-test-discipline
 	$(MAKE) check-fuzz
+	$(MAKE) check-mutation
 	$(MAKE) check-globals
 	$(MAKE) check-error-envelopes
 	$(MAKE) check-no-raw-errors

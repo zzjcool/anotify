@@ -13,6 +13,10 @@ subscriptions.json
 node_modules/
 
 # === 构建产物 ===
+# 变异测试的临时工作树（cmd/mutate 在模块根下建，跑完即删；崩溃残留也不该入库）
+/.mutation-work-*/
+# 变异测试报告（make mutate 的默认 -out；留着也不该入库）
+/mutation-report.json
 anotify
 /anode
 /anotify-agent
@@ -21,6 +25,9 @@ anotify
 /server
 /agent
 /fe-preview
+/mutate
+# make mutate / mutate-diff 的默认报告输出（Makefile 的 -out 指向它）：跑完不留未跟踪文件
+/mutation-report.json
 dist/
 web/dist/
 internal/server/dist/
