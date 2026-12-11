@@ -19,6 +19,7 @@ var (
 	loopHeader    = regexp.MustCompile(`\bfor\b`)
 	sleepFloor    = regexp.MustCompile(`\bd <= 0\b`)
 	sleepSelect   = regexp.MustCompile(`<-ctx\.Done\(\)`)
+	timerReceive  = regexp.MustCompile(`<-\s*[A-Za-z_]\w*\.C\b`)
 	blockingSleep = regexp.MustCompile(`\btime\.Sleep\(`)
 	exemptTag     = "backoff-exempt"
 )
@@ -69,7 +70,7 @@ func scanSleeps(files []guardtest.Source) []string {
 		}
 		for _, chunk := range funcChunks(lines) {
 			start, end := chunk[0], chunk[1]
-			timer, after, floor, cancelled, reused, looping, cases := false, false, false, false, false, false, 0
+			timer, after, floor, cancelled, reused, looping, received, cases := false, false, false, false, false, false, false, 0
 			for j := start; j < end; j++ {
 				code := guardtest.StripComment(lines[j])
 				timer = timer || timerWait.MatchString(code)
@@ -78,13 +79,14 @@ func scanSleeps(files []guardtest.Source) []string {
 				cancelled = cancelled || sleepSelect.MatchString(code)
 				reused = reused || timerReuse.MatchString(code)
 				looping = looping || loopHeader.MatchString(code)
+				received = received || timerReceive.MatchString(code)
 				if selectCase.MatchString(code) {
 					cases++
 				}
 			}
 			oneShot := !reused
 			handRolled := oneShot &&
-				(timer && (cancelled && cases == 2 || floor && cases <= 2) ||
+				(timer && (cancelled && cases == 2 || floor && cases <= 2 || !cancelled && cases <= 1 && received) ||
 					after && cancelled && cases == 2 && !looping)
 			if !handRolled {
 				continue
@@ -136,6 +138,11 @@ func TestHandRolledBackoffGuardCriteria(t *testing.T) {
 		{
 			name: "无括号的整数累乘",
 			body: "package x\n\nfunc grow(attempt int, delay time.Duration) time.Duration {\n\tfor i := 1; i < attempt && delay < 30*time.Minute; i++ {\n\t\tdelay *= 2\n\t}\n\treturn delay\n}\n",
+			want: 1,
+		},
+		{
+			name: "与时间无关的累乘（已知误报面，用豁免标记放行）",
+			body: "package x\n\nfunc widen(n int) int {\n\tn *= 2\n\treturn n\n}\n",
 			want: 1,
 		},
 		{
@@ -193,6 +200,16 @@ func TestLocalSleepGuardCriteria(t *testing.T) {
 			want: 1,
 		},
 		{
+			name: "只等 timer 通道的阻塞等待",
+			body: "package x\n\nfunc pause(d time.Duration) {\n\ttimer := time.NewTimer(d)\n\tdefer timer.Stop()\n\t<-timer.C\n}\n",
+			want: 1,
+		},
+		{
+			name: "select 里只有一个 timer case",
+			body: "package x\n\nfunc pause(d time.Duration) {\n\ttimer := time.NewTimer(d)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-timer.C:\n\t}\n}\n",
+			want: 1,
+		},
+		{
 			name: "周期循环里复用的 timer",
 			body: "package x\n\nfunc (s *Sweeper) Run(ctx context.Context, interval time.Duration) error {\n\ttimer := time.NewTimer(interval)\n\tdefer timer.Stop()\n\tfor {\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\treturn ctx.Err()\n\t\tcase <-timer.C:\n\t\t}\n\t\ttimer.Reset(interval)\n\t}\n}\n",
 			want: 0,
@@ -205,6 +222,16 @@ func TestLocalSleepGuardCriteria(t *testing.T) {
 		{
 			name: "循环里重新 After 的节奏",
 			body: "package x\n\nfunc (a *api) stream(ctx context.Context) {\n\tfor {\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\tcase <-time.After(pollInterval):\n\t\t}\n\t}\n}\n",
+			want: 0,
+		},
+		{
+			name: "没有 ctx 的两 case 请求超时",
+			body: "package x\n\nfunc (t *tracker) wait(d time.Duration) {\n\ttimer := time.NewTimer(d)\n\tdefer timer.Stop()\n\tfor {\n\t\tselect {\n\t\tcase <-t.changed:\n\t\tcase <-timer.C:\n\t\t\treturn\n\t\t}\n\t}\n}\n",
+			want: 0,
+		},
+		{
+			name: "时钟包装把 timer 交出去",
+			body: "package x\n\nfunc (Real) NewTimer(d time.Duration) Timer { return &realTimer{t: time.NewTimer(d)} }\n",
 			want: 0,
 		},
 		{

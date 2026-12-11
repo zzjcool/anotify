@@ -1,4 +1,4 @@
-// Package guardtest 是静态守卫共用的走查脚手架（#1166）：internal/ 与 cmd/ 的非测试 Go 文件、剥行注释、豁免标记各只有一份。
+// Package guardtest 是静态扫描共用的走查脚手架（#1166）：internal/ 与 cmd/ 的非测试 Go 文件、剥行注释、豁免标记各只有一份。
 package guardtest
 
 import (
