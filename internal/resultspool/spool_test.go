@@ -578,3 +578,31 @@ func TestFinalizeTwiceRejected(t *testing.T) {
 		t.Errorf("tmp 下不应有残留，得到 %v", names)
 	}
 }
+
+func TestProbeWritableFollowsSpoolDirectory(t *testing.T) {
+	root := t.TempDir()
+	store, err := New(root)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := store.ProbeWritable(); err != nil {
+		t.Fatalf("健康 root 上的写探测必须成功：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(store.tmp)); err != nil {
+		t.Fatalf("临时目录必须仍在：%v", err)
+	}
+	if entries, err := os.ReadDir(store.tmp); err != nil || len(entries) != 0 {
+		t.Fatalf("探测文件必须被自己删掉：entries=%v err=%v", entries, err)
+	}
+
+	if err := os.RemoveAll(filepath.Join(store.tmp)); err != nil {
+		t.Fatalf("删临时目录: %v", err)
+	}
+	if err := store.ProbeWritable(); err == nil {
+		t.Fatal("临时目录不可用时写探测必须报错（否则就绪探针永远绿）")
+	}
+	var nilStore *Store
+	if err := nilStore.ProbeWritable(); err == nil {
+		t.Fatal("nil 池必须报错")
+	}
+}

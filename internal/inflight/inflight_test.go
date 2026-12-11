@@ -241,3 +241,36 @@ func TestTableTakeOldestExpiresBeyondTTL(t *testing.T) {
 		t.Fatalf("TakeOldest 的过期分支必须打带计数的 WARN：%s", out)
 	}
 }
+
+func TestStatsCountsEveryDropReason(t *testing.T) {
+	var buf bytes.Buffer
+	now := time.Unix(1_700_000_000, 0)
+	tbl := newLoggedTable[struct{}](t, &buf, WithMax(2), WithEvictOldest(), WithTTL(30*time.Second))
+	tbl.cfg.now = func() time.Time { return now }
+	if got := tbl.Stats(); got.Name != "test.table" || got.Len != 0 || got.Rejected+got.Expired+got.Evicted != 0 {
+		t.Fatalf("空表的 Stats 必须是零值（Name 取自 WithName）：%+v", got)
+	}
+
+	tbl.Put("a", struct{}{})
+	tbl.Put("b", struct{}{})
+	tbl.Put("c", struct{}{})
+	if got := tbl.Stats(); got.Evicted != 1 || got.Len != 2 {
+		t.Fatalf("挤掉最旧必须计入 Evicted：%+v", got)
+	}
+	now = now.Add(time.Minute)
+	tbl.Put("d", struct{}{})
+	if got := tbl.Stats(); got.Expired == 0 {
+		t.Fatalf("超过 TTL 的条目必须计入 Expired：%+v", got)
+	}
+
+	full := newLoggedTable[struct{}](t, &buf, WithMax(1))
+	full.Put("a", struct{}{})
+	full.Put("b", struct{}{})
+	if got := full.Stats(); got.Rejected != 1 {
+		t.Fatalf("满表拒绝必须计入 Rejected：%+v", got)
+	}
+	var nilTable *Table[string, struct{}]
+	if got := nilTable.Stats(); got.Name != "" || got.Len != 0 {
+		t.Fatalf("nil 表的 Stats 必须零值而不是 panic：%+v", got)
+	}
+}

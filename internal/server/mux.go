@@ -459,6 +459,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	app.runBackgroundLoop(ctx, "join", func(loopCtx context.Context) error {
 		return runJoinSweeper(loopCtx, router, joinSweepInterval)
 	})
+	integrity := newIntegrityProbe(db, slog.Default())
+	app.runBackgroundLoop(ctx, "readiness-integrity", integrity.Run)
 	// 派发预算（CONTRACT.md A7）：route.Router 每次派发都判，这里把生效值写进启动日志。
 	slog.Info("dispatch budgets configured",
 		"event", "server.budget.configured",
@@ -626,6 +628,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(healthBody)
 	})
+	mux.Handle("/readyz", noStore(newReadinessChecker(db, spool, integrity, bootID)))
+	mux.Handle("/metrics", noStore(&metricsCollector{bp: bp, hub: hub, sweeper: sweeper, tails: deps.LogTails}))
 
 	// 性能评估（ANOTIFY_PPROF=1）：/debug/pprof/* **不在这里**（#624）。
 	//
