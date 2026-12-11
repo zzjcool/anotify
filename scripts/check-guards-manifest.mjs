@@ -15,6 +15,7 @@ const CODES = {
 	GUARD_SELFTEST_UNREACHABLE: "GUARD_SELFTEST_UNREACHABLE",
 	GUARD_COUNT_BELOW_FLOOR: "GUARD_COUNT_BELOW_FLOOR",
 	MAKEFILE_UNPARSED: "MAKEFILE_UNPARSED",
+	MAKEFILE_MAKE_NO_TARGET: "MAKEFILE_MAKE_NO_TARGET",
 };
 
 const MJS_GUARD = /^scripts\/check[^/]*\.mjs$/;
@@ -166,6 +167,50 @@ export function parseMakefile(text) {
 	return { vars, targets, declarations };
 }
 
+const TARGET_TOKEN = /^[A-Za-z0-9_.-]+$/;
+const MAKE_ASSIGN_TOKEN = /^[A-Za-z_][A-Za-z0-9_.]*[+:?]?=/;
+const MAKE_OPTION_WITH_VALUE = new Set([
+	"-C",
+	"--directory",
+	"-f",
+	"--file",
+	"-I",
+	"--include",
+	"-o",
+	"--old-file",
+	"-W",
+	"--what-if",
+	"--eval",
+]);
+const MAKE_OPTION_OPTIONAL_NUMBER = new Set(["-j", "--jobs", "-l", "--load-average"]);
+const SHELL_TAIL = /[;&|)<>`"']+$/;
+const SHELL_HEAD = /^[;&|(`"]+/;
+
+export function makeTargetsOfLine(line) {
+	const out = [];
+	for (const m of line.matchAll(/\$\(MAKE\)/g)) {
+		const tokens = line.slice(m.index + m[0].length).split(/\s+/).filter(Boolean);
+		const found = [];
+		for (let i = 0; i < tokens.length; i++) {
+			const raw = tokens[i];
+			const head = raw.replace(SHELL_TAIL, "").replace(SHELL_HEAD, "");
+			const endsCommand = SHELL_TAIL.test(raw);
+			if (!head) break;
+			const isOption = head.startsWith("-");
+			if (!isOption && !MAKE_ASSIGN_TOKEN.test(head)) {
+				if (!TARGET_TOKEN.test(head)) break;
+				found.push(head);
+			} else if (isOption) {
+				if (MAKE_OPTION_WITH_VALUE.has(head)) i++;
+				else if (MAKE_OPTION_OPTIONAL_NUMBER.has(head) && /^\d+$/.test(tokens[i + 1] ?? "")) i++;
+			}
+			if (endsCommand) break;
+		}
+		out.push(...(found.length ? found : [null]));
+	}
+	return out;
+}
+
 function builtByMake(targets, root) {
 	const built = new Set();
 	const stack = [root];
@@ -186,7 +231,7 @@ export function targetExecutions(targets, root = "ci") {
 		for (const t of builtByMake(targets, name)) {
 			counts.set(t, (counts.get(t) ?? 0) + 1);
 			for (const line of targets.get(t).lines)
-				for (const m of line.matchAll(/\$\(MAKE\)\s+([A-Za-z0-9_.-]+)/g)) walk(m[1], next);
+				for (const target of makeTargetsOfLine(line)) if (target) walk(target, next);
 		}
 	};
 	walk(root, []);
@@ -224,6 +269,14 @@ export function checkGuardManifest({
 	const findings = [];
 	const add = (code, detail) => findings.push({ code, detail });
 	const { targets, declarations } = parseMakefile(makefileText);
+	for (const [name, t] of targets)
+		for (const line of t.lines)
+			for (const target of makeTargetsOfLine(line))
+				if (!target)
+					add(
+						CODES.MAKEFILE_MAKE_NO_TARGET,
+						`${name} 的 recipe 里有一处 $(MAKE) 剥掉 make 选项后没有目标：「${line}」—— 这条边被静默丢掉，被递归的 target 不参与「恰好跑一次」计数`,
+					);
 	const runs = targetExecutions(targets, root);
 	const reachable = new Set(runs.keys());
 	if (!targets.has(root)) add(CODES.MAKEFILE_UNPARSED, `Makefile 里找不到 target ${root}：清单无法对账`);
@@ -469,13 +522,79 @@ function selfTest() {
 	run("㉔ 形如 <target>: 的声明被解析器丢掉 → 红", {
 		makefileText: `${MAKEFILE}\ncheck-zzz: A=1\n`,
 	}, CODES.MAKEFILE_UNPARSED);
+	run("㉕ $(MAKE) --no-print-directory X 只写一次 → 自测算跑过（边不被丢）→ 绿", {
+		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) --no-print-directory check-a\n"),
+	}, null);
+	run("㉖ $(MAKE) -s -- X 与普通 $(MAKE) X 指向同一 target → 两条边都要算（自测跑两遍）→ 红", {
+		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) check-a\n\t$(MAKE) -s -- check-a\n"),
+	}, CODES.GUARD_SELFTEST_DUPLICATE);
+	run("㉗ 只写选项、没有目标（$(MAKE) --no-print-directory）→ 红（不许静默丢边）", {
+		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) check-a\n\t$(MAKE) --no-print-directory\n"),
+	}, CODES.MAKEFILE_MAKE_NO_TARGET);
+	run("㉘ $(MAKE) -C <dir> X 里的 -C 值不被当成目标 → 绿", {
+		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) -C sub check-a\n"),
+	}, null);
+
+	run("㉛ $(MAKE) FOO=bar check-a（make 变量赋值不是目标）→ 绿", {
+		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) FOO=bar check-a\n"),
+	}, null);
+	run("㉜ $(MAKE) -j check-a（-j 的计数参数可选，不吞目标）→ 绿", {
+		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) -j check-a\n"),
+	}, null);
+
+	const parsed = {
+		multi: makeTargetsOfLine("\t$(MAKE) --no-print-directory build-server anode"),
+		optValue: makeTargetsOfLine("\t$(MAKE) -C sub -s check-a"),
+		noTarget: makeTargetsOfLine("\t$(MAKE) -n -s --"),
+		assign: makeTargetsOfLine("\t$(MAKE) FOO=bar check-a"),
+		jobsBare: makeTargetsOfLine("\t$(MAKE) -j check-a"),
+		jobsCount: makeTargetsOfLine("\t$(MAKE) -j 4 check-a"),
+		shellTail: makeTargetsOfLine("\t@if [ -n x ]; then $(MAKE) --no-print-directory check-a; fi"),
+	};
+	const wantParsed = {
+		multi: ["build-server", "anode"],
+		optValue: ["check-a"],
+		noTarget: [null],
+		assign: ["check-a"],
+		jobsBare: ["check-a"],
+		jobsCount: ["check-a"],
+		shellTail: ["check-a"],
+	};
+	if (JSON.stringify(parsed) === JSON.stringify(wantParsed)) {
+		console.log("  ✅ ㉙ makeTargetsOfLine：选项剥离 / -C 取值 / 多目标 / VAR=值 / -j / shell 结尾 / 只有选项 → null");
+	} else {
+		failed++;
+		console.error(`  ❌ ㉙ makeTargetsOfLine —— ${JSON.stringify({ parsed, wantParsed })}`);
+	}
+
+	const realTargets = parseMakefile(readRepoText("Makefile") ?? "").targets;
+	const realRuns = targetExecutions(realTargets, "ci");
+	const droppedEdges = [...realTargets].flatMap(([name, t]) =>
+		t.lines.flatMap((l) => makeTargetsOfLine(l).filter((x) => x === null).map(() => name)),
+	);
+	const notOnce = ["check-dist-fresh", "test", "check-guard-manifest", "check-annotations"].filter(
+		(t) => realRuns.get(t) !== 1,
+	);
+	const multiTargetEdge =
+		(realRuns.get("anode") ?? 0) > 0 &&
+		(realTargets.get("build")?.lines ?? []).flatMap((l) => makeTargetsOfLine(l)).filter((t) => t === "build-server" || t === "anode").length === 2;
+	if (notOnce.length === 0 && droppedEdges.length === 0 && multiTargetEdge) {
+		console.log(
+			"  ✅ ㉚ 真 Makefile：ci 里 check-dist-fresh / test / check-guard-manifest / check-annotations 各恰跑 1 次，$(MAKE) 多目标两条边都记"
+		);
+	} else {
+		failed++;
+		console.error(
+			`  ❌ ㉚ 真 Makefile 执行图 —— ${JSON.stringify({ notOnce, droppedEdges, buildServer: realRuns.get("build-server"), anode: realRuns.get("anode") })}`,
+		);
+	}
 
 	if (failed) {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
 	console.log(
-		"\n✅ 自测通过（缺自测/漏登记/过期登记/重复登记/跑两遍/没接线/不可达/下限/python/变量展开/空跑/代跑/注释 recipe/重复 $(MAKE)/双 sub-make 可达/注释里的 --self-test/用法字符串/注释里的 self_test()/@echo/帮助文本带等号/解析器丢 target 二十四态）",
+		"\n✅ 自测通过（缺自测/漏登记/过期登记/重复登记/跑两遍/没接线/不可达/下限/python/变量展开/空跑/代跑/注释 recipe/重复 $(MAKE)/双 sub-make 可达/注释里的 --self-test/用法字符串/注释里的 self_test()/@echo/帮助文本带等号/解析器丢 target/make 选项剥离/多目标/VAR=值/-j/只有选项/空目标/真 Makefile 执行图 三十二态）",
 	);
 	return 0;
 }

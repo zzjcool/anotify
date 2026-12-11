@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runsAsMain } from "./lib/direct-run.mjs";
+import { missingRuleTargets } from "./lib/rule-targets.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -14,25 +15,38 @@ const SKIP_DIRS = new Set(["node_modules", "vendor", ".git", "dist", "testdata"]
 export const RULES = [
 	{
 		id: "RAW_ERR_IN_RESPONSE",
+		target: "writeErr",
 		re: /writeErr\s*\(\s*w\s*,\s*(?:500|http\.StatusInternalServerError)\s*,\s*err\s*\.\s*Error\s*\(\s*\)\s*\)/,
 		hint: "500 的错误响应不许回 err.Error()：原文进日志（logInternal），响应只回 internalErrMsg",
 	},
 	{
 		id: "RAW_ERR_IN_401",
+		target: "writeErr",
 		re: /writeErr\s*\(\s*w\s*,\s*(?:401|http\.StatusUnauthorized)\s*,\s*err\s*\.\s*Error\s*\(\s*\)\s*\)/,
 		hint: "401 不许回 err.Error()：原文进日志，响应回固定文案（口径见 #618）",
 	},
 	{
 		id: "RAW_ERR_IN_STATUS500",
+		target: "writeStatus",
 		re: /writeStatus\s*\(\s*w\s*,\s*(?:500|http\.StatusInternalServerError)\s*,[^;]*err\s*\.\s*Error\s*\(\s*\)/,
 		hint: "信封 500（writeStatus）的 message 不许是 err.Error()：原文进日志，响应回 internalErrMsg",
 	},
 	{
-		id: "RAW_ERR_IN_APISTATUS500",
-		re: /writeAPIStatus\s*\(\s*w\s*,\s*(?:500|http\.StatusInternalServerError)\s*,[^;]*err\s*\.\s*Error\s*\(\s*\)/,
-		hint: "信封 500（writeAPIStatus）的 message 不许是 err.Error()：原文进日志，响应回 InternalErrorMessage",
+		id: "RAW_ERR_IN_STATUS_DOC500",
+		target: "newStatusDoc",
+		re: /newStatusDoc\s*\(\s*(?:500|http\.StatusInternalServerError)\s*,[^;]*err\s*\.\s*Error\s*\(\s*\)/,
+		hint: "信封 500 的 message 不许是 err.Error()：手拼 500 doc 一律不写，走 writeAPIError(w, err)（它会把原文压进日志、正文回固定文案）",
 	},
 ];
+
+export const ADMIN_RULES = [
+	{ id: "ADMIN_ERR_500_NO_CAUSE", target: "adminErr" },
+	{ id: "ADMIN_ERR_RAW_MSG_NO_CAUSE", target: "adminErr" },
+];
+
+export function allRules() {
+	return [...RULES, ...ADMIN_RULES];
+}
 
 const ADMIN_ERR_LITERAL = /&\s*adminErr\s*\{/g;
 
@@ -184,11 +198,13 @@ export function collectGoFiles(root) {
 export function check(root = ROOT) {
 	const files = collectGoFiles(root);
 	const findings = [];
+	const texts = [];
 	for (const rel of files) {
 		const text = stripGoComments(readFileSync(path.join(root, rel), "utf8"));
+		texts.push({ path: rel, text });
 		for (const f of scanText(text)) findings.push({ file: rel, ...f });
 	}
-	return { files, findings };
+	return { files, findings, texts };
 }
 
 export function selfTest() {
@@ -266,12 +282,12 @@ export function selfTest() {
 
 	const envelopes = [
 		'\t\twriteStatus(w, http.StatusInternalServerError, reasonInternal, err.Error(), nil)',
-		'\t\twriteAPIStatus(w, 500, reasonInternal, err.Error())',
+		"\t\tdoc := newStatusDoc(http.StatusInternalServerError, reasonInternal, err.Error(), nil)",
 	].join("\n");
 	const envelopeFindings = scanText(envelopes);
 	t("信封 500 两种写法都判红", envelopeFindings.map((f) => f.rule), [
 		"RAW_ERR_IN_STATUS500",
-		"RAW_ERR_IN_APISTATUS500",
+		"RAW_ERR_IN_STATUS_DOC500",
 	]);
 	t(
 		"信封 400/409/502 不算违规（各自有契约口径）",
@@ -280,7 +296,7 @@ export function selfTest() {
 				'writeStatus(w, http.StatusBadRequest, reasonBadRequest, err.Error(), nil)',
 				'writeStatus(w, http.StatusConflict, "already_installed", err.Error(), nil)',
 				'writeStatus(w, http.StatusBadGateway, reasonPollFailed, err.Error(), nil)',
-				'writeAPIStatus(w, http.StatusUnauthorized, reasonUnauthorized, err.Error())',
+				'writeStatus(w, http.StatusUnauthorized, reasonUnauthorized, err.Error(), nil)',
 			].join("\n"),
 		).length,
 		0,
@@ -290,8 +306,9 @@ export function selfTest() {
 		scanText(
 			[
 				'writeStatus(w, http.StatusInternalServerError, reasonInternal, internalErrMsg, nil)',
-				'writeAPIStatus(w, http.StatusInternalServerError, reasonInternal, InternalErrorMessage)',
-				'writeAPIStatus(w, http.StatusInternalServerError, reasonInternal, "event ingress is not configured")',
+				'newStatusDoc(http.StatusInternalServerError, reasonInternal, internalErrMsg, nil)',
+				'newStatusDoc(http.StatusInternalServerError, reasonInternal, "event ingress is not configured", nil)',
+				"writeAPIError(w, err)",
 			].join("\n"),
 		).length,
 		0,
@@ -314,6 +331,40 @@ export function selfTest() {
 	t("真实文件插一行坏样例 → 恰好报 1 条", mutated.length, 1);
 	t("报的是插入的那一行", mutated[0]?.line, 1);
 
+	t(
+		"每条规则都声明了它盯着的 Go 符号（缺 target = 无从验在）",
+		RULES.every((r) => r.target) && ADMIN_RULES.every((r) => r.target),
+		true,
+	);
+	t(
+		"规则缺 target → RULE_TARGET_UNDECLARED（不是静默跳过）",
+		missingRuleTargets([{ id: "X" }], live.texts).map((p) => p.code),
+		["RULE_TARGET_UNDECLARED"],
+	);
+	t(
+		"每条规则的 target 必须出现在它自己的正则里（target = 锚点符号，不是推荐替代）",
+		RULES.filter((r) => !r.re.source.includes(r.target)).map((r) => r.id),
+		[],
+	);
+	t("真仓库里每条规则的目标符号都真实存在", missingRuleTargets(allRules(), live.texts).length, 0);
+	const renamed = live.texts.map((f) =>
+		f.path === "internal/server/api_status.go" ? { ...f, text: f.text.replace("func newStatusDoc(", "func newStatusEnvelope(") } : f,
+	);
+	t(
+		"改掉正则锚点 newStatusDoc（规则目标消失）⇒ 判红并点名 RAW_ERR_IN_STATUS_DOC500（不是绿）",
+		missingRuleTargets(allRules(), renamed).map((p) => p.rule),
+		["RAW_ERR_IN_STATUS_DOC500"],
+	);
+	const renamedHint = live.texts.map((f) =>
+		f.path === "internal/server/api_status.go" ? { ...f, text: f.text.replace("func writeAPIError(", "func writeAPIErrorRenamed(") } : f,
+	);
+	t(
+		"改掉 hint 推荐的替代 writeAPIError 不会让规则失明（target 不认推荐替代）⇒ 绿",
+		missingRuleTargets(allRules(), renamedHint).length,
+		0,
+	);
+	t("已退役的死规则目标（writeAPIStatus）不再被任何规则引用", allRules().some((r) => r.target === "writeAPIStatus"), false);
+
 	let failed = 0;
 	for (const c of cases) {
 		const same = JSON.stringify(c.actual) === JSON.stringify(c.expected);
@@ -334,12 +385,23 @@ export function selfTest() {
 	return failed === 0;
 }
 
+function errorRules(blind) {
+	console.error(`✗ [RULE_TARGET_BLIND] ${blind.length} 条规则盯着的 Go 符号在扫描面里不存在 —— 规则永远不可能命中，这是假绿不是通过：`);
+	for (const p of blind) console.error(`  [${p.code}] ${p.rule} → ${p.target || "(未声明 target)"}`);
+	console.error("处置：把规则改到真实存在的符号上（或补回被删/改名的函数）—— 正则规则不许指向空气（#1168 洞 2）。");
+}
+
 function main() {
-	const { files, findings } = check(ROOT);
+	const { files, findings, texts } = check(ROOT);
 	if (files.length < MIN_GO_FILES) {
 		console.error(
 			`✗ 扫描面异常：只扫到 ${files.length} 个 Go 文件（下限 ${MIN_GO_FILES}）—— 目录读错或过滤写坏，不许当成通过`,
 		);
+		return 2;
+	}
+	const blind = missingRuleTargets(allRules(), texts);
+	if (blind.length > 0) {
+		errorRules(blind);
 		return 2;
 	}
 	if (findings.length > 0) {
