@@ -49,10 +49,10 @@ func shAssign(t *testing.T, body, key string) string {
 
 func runSh(t *testing.T, dir, script string) (string, error) {
 	t.Helper()
-	cmd := exec.Command("sh", "-c", script)
+	shell := openShell(t)
+	cmd := exec.Command(shell.path, "-c", script)
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return runStrict(t, shell, "runSh 的脚本", cmd)
 }
 
 func writeModulesJSON(t *testing.T, dir string, doc map[string]any) {

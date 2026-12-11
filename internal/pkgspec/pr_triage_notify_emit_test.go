@@ -154,12 +154,15 @@ func prTriageNotifyEmits(t *testing.T, dir string) []prTriageEmit {
 
 func runPrTriageNotify(t *testing.T, name string, params map[string]string, extraEnv ...string) prTriageRun {
 	t.Helper()
-	for _, tool := range []string{"sh", "jq"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Fatalf("没有 %s，无法实跑 pr-triage-notify 的脚本: %v", tool, err)
-		}
+	return runPrTriageCapability(t, prTriageNotifyCapability(t, name), params, extraEnv...)
+}
+
+func runPrTriageCapability(t *testing.T, target *artifact.Artifact, params map[string]string, extraEnv ...string) prTriageRun {
+	t.Helper()
+	shell := openShell(t)
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Fatalf("没有 jq，无法实跑 pr-triage-notify 的脚本: %v", err)
 	}
-	target := prTriageNotifyCapability(t, name)
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -205,13 +208,13 @@ func runPrTriageNotify(t *testing.T, name string, params map[string]string, extr
 		}
 		env[key] = value
 	}
-	cmd := exec.Command("sh", script)
+	cmd := exec.Command(shell.path, script)
 	cmd.Dir = root
 	for _, key := range sortedKeys(env) {
 		cmd.Env = append(cmd.Env, key+"="+env[key])
 	}
-	out, err := cmd.CombinedOutput()
-	run := prTriageRun{output: string(out), artifacts: artifacts}
+	out, err := runStrict(t, shell, target.Metadata.Name, cmd)
+	run := prTriageRun{output: out, artifacts: artifacts}
 	if err != nil {
 		exitErr, ok := err.(*exec.ExitError)
 		if !ok {
