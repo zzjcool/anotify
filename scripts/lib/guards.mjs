@@ -12,6 +12,7 @@ export const MIN_GUARD_SCRIPTS = 30;
 export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-agents.mjs", mode: "self-test", target: "check-agents" },
 	{ script: "scripts/check-annotations.mjs", mode: "self-test", target: "check-annotations" },
+	{ script: "scripts/check-ci-timings.mjs", mode: "self-test", target: "check-timings" },
 	{ script: "scripts/check-classes.mjs", mode: "self-test", target: AGGREGATE_TARGET },
 	{ script: "scripts/check-comment-density.mjs", mode: "self-test", target: "check-comment-density" },
 	{ script: "scripts/check-config-writes.mjs", mode: "self-test", target: "check-config-writes" },

@@ -1,0 +1,9 @@
+{
+	"schemaVersion": 1,
+	"wallSoftSec": 240,
+	"caseSoftSec": 3,
+	"packages": {
+		"internal/server": { "maxSec": 150, "baselineSec": 87 },
+		"internal/store": { "maxSec": 200, "baselineSec": 118 }
+	}
+}
