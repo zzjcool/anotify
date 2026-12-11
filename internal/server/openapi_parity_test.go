@@ -28,10 +28,10 @@ package server
 // `unpairedSchemas` / 三张 status 例外表）**过期即红**：某条例外不再需要（两边都有了 /
 // 都没有了 / spec 里那条 operation 没了 / 基线期望已经与例外同向）就失败，防止例外变成
 // 永久后门。
-// - **每个 component schema 都有归属**（F1）：230 个 schema 必须要么在 `parityPairs` 里，
+// - **每个 component schema 都有归属**（F1）：必须要么在 `parityPairs` 里，
 // 要么被某对 pair 顺着 `$ref` 递归比对到（`schemaReachability` 的真实可达集），要么在
 // `unpairedSchemas` 里（理由 + 源码证人）。Go 侧形状可以直接反射具名类型，也可以从
-// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。
+// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 285 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
 // - **宽投影不许静默退出比对**（F3）：`additionalProperties` 的 schema 必须登记在
 // `wideSchemas`（理由 + 证人），未登记 = 红；证人符号消失 = 红。
 // - **注册语句里有真实中间件**（F4）：adminSession / consoleKey / nodeToken 三种方案靠

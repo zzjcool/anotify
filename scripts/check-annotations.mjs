@@ -63,7 +63,7 @@
  *    见 `docs/README.md`），决策号只能落在契约文档里。原第三级（设计目录下的 `v4/*.md`）
  *    一并取消 —— 让锚点去解析一份已经不存在的快照，等于把外键指向空气。
  *    2026-11-21：第三级 `internal/decisions/decisions.go`（索引的代码侧落点，契约文档只是副本）。
- *    `@count <command>`：只登记、不执行（打印清单），避免守卫自己变成命令执行面。
+ *    `@count <command>`：默认只登记（打印清单）；`--counts` 只执行 `COUNT_CHECKS` 里登记的三条，并与同行/上一行的数字比对 —— 不会把任意 `@count` 变成命令执行面（#1168 洞 3）。
  *
  * C `CLAIM_UNBACKED`（棘轮，只许降）· 「声称有检查在兜底」必须有锚点
  *    **只抓「声称有检查/门禁在兜底」这一类**（父会话裁决 2026-11-16 收窄）：
@@ -107,6 +107,7 @@
  * ── 用法 ────────────────────────────────────────────────────────────────
  *   node scripts/check-annotations.mjs               # 体检（CI 用）；有 findings ⇒ exit 1
  *   node scripts/check-annotations.mjs --report      # 盘点：只列 findings，不判红，exit 0
+ *   node scripts/check-annotations.mjs --counts      # 复算登记的 @count 命令：数字不一致 exit 1 / 无法复算 exit 2
  *   node scripts/check-annotations.mjs --self-test   # 守卫自身的红/绿自证
  *   node scripts/check-annotations.mjs --help
  *   退出码：0 = 通过 / 1 = 有 findings / 2 = 用法或环境问题（含「一个文件都没扫到」）
@@ -170,7 +171,7 @@ import { readFileSync, existsSync, readdirSync, statSync, writeFileSync, mkdirSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 import { runsAsMain } from "./lib/direct-run.mjs";
 
@@ -266,7 +267,7 @@ export const ANCHOR_MIN = ANNOTATION_MIN.anchors;
 // B1（删 docs/v4 五份清单）后 D 311→248、B2（删 docs/research + docs/perf）后 210：它们整篇落在规则 D 的扫描面里，删掉即降（C 不动）。
 // V4-D7 删掉 f3 夹具里的推送页用例块（连带其注释），实测 C 296→295 —— 同批下调。
 export const CLAIM_UNBACKED_BASELINE = 283; // 本批收窄扫描面注释，按实测下调（只降不升）；#639 重写本页脏检查注释后再按实测 293；#934 删掉 flograph 的 classic 渲染路径后按实测再降 2；#920 收口分页口径后实测再降 1
-export const COUNT_UNMARKED_BASELINE = 188;
+export const COUNT_UNMARKED_BASELINE = 187;
 
 /* ---------- 判据 ---------- */
 
@@ -982,7 +983,7 @@ export function probeDecisionDocs(env) {
  * @param {object} ctx {env, decisionDocs}
  */
 export function resolveAnchor(anchor, ctx) {
-	if (anchor.kind === "count") return null; // 只登记，不执行
+	if (anchor.kind === "count") return null;
 	if (anchor.kind === "guard") {
 		if (!anchor.ruleId) {
 			return {
@@ -1409,6 +1410,114 @@ export function judge(counts, { claimBaseline, countBaseline, mins, coverage } =
 	return out;
 }
 
+/* ---------- @count 复算（--counts） ---------- */
+
+export const COUNT_CHECKS = [
+	{
+		id: "guard-script-floor",
+		file: "docs/lint-guards.md",
+		anchor: "node scripts/lib/guards.mjs --list",
+		declared: /`MIN_GUARD_SCRIPTS`（现 (\d+)）/,
+		command: ["node", "scripts/lib/guards.mjs", "--list"],
+		actual: /下限 (\d+) 个守卫脚本/,
+	},
+	{
+		id: "e2e-suite-count",
+		file: "E2E_TESTING.md",
+		anchor: "node scripts/e2e/parallel_runner.mjs --authority-plan",
+		declared: /当前注册 \*\*(\d+) 套件\*\*/,
+		command: ["node", "scripts/e2e/parallel_runner.mjs", "--authority-plan"],
+		actual: /合计: real (\d+) \/ explicit-mock (\d+)/,
+	},
+	{
+		id: "openapi-schema-total",
+		file: "internal/server/openapi_parity_test.go",
+		anchor: "go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v",
+		declared: /实测 (\d+) 个 schema/,
+		command: ["go", "test", "./internal/server", "-run", "TestOpenAPIParityDTOFields", "-count=1", "-v"],
+		actual: /schema 覆盖：total=(\d+)/,
+	},
+];
+
+const COUNTS_FATAL = new Set(["COUNT_CHECKS_EMPTY", "COUNT_UNMEASURABLE"]);
+
+export function sumCaptures(re, text) {
+	const m = re.exec(String(text ?? ""));
+	if (!m) return null;
+	const nums = m.slice(1).map((g) => Number(g));
+	if (nums.length === 0 || nums.some((n) => !Number.isFinite(n))) return null;
+	return nums.reduce((a, b) => a + b, 0);
+}
+
+export function locateCountChecks(checks, read) {
+	const plans = [];
+	const findings = [];
+	const add = (rule, file, line, message) => findings.push({ rule, file, line, message });
+	if (!checks.length)
+		add("COUNT_CHECKS_EMPTY", "（登记）", 0, "COUNT_CHECKS 是空的：执行 0 条命令与「全部一致」同形，先登记要复算的数字");
+	for (const c of checks) {
+		const text = read(c.file);
+		if (typeof text !== "string") {
+			add("COUNT_ANCHOR_STALE", c.file, 0, `登记的文件读不到：${c.file}`);
+			continue;
+		}
+		const lines = text.split("\n");
+		const idx = lines.findIndex((l) => l.includes(`@count ${c.anchor}`));
+		if (idx < 0) {
+			add(
+				"COUNT_ANCHOR_STALE",
+				c.file,
+				0,
+				`${c.file} 里找不到 \`@count ${c.anchor}\`（锚点被改/被删，登记与文档各说各话）`,
+			);
+			continue;
+		}
+		const declared = sumCaptures(c.declared, lines[idx]) ?? (idx > 0 ? sumCaptures(c.declared, lines[idx - 1]) : null);
+		if (declared === null) {
+			add("COUNT_DECLARED_MISSING", c.file, idx + 1, `${c.id}：锚点行读不出声明的数字`);
+			continue;
+		}
+		plans.push({ check: c, line: idx + 1, declared });
+	}
+	return { plans, findings };
+}
+
+export function compareCounts(plans, exec) {
+	const findings = [];
+	for (const p of plans) {
+		const res = exec(p.check.command) ?? {};
+		const status = res.status ?? 1;
+		const actual = sumCaptures(p.check.actual, `${res.stdout ?? ""}${res.stderr ?? ""}`);
+		if (status !== 0 || actual === null) {
+			findings.push({
+				rule: "COUNT_UNMEASURABLE",
+				file: p.check.file,
+				line: p.line,
+				message: `${p.check.id}：${status !== 0 ? `命令退出 ${status}` : "输出里读不出数字"}（无法复算 = 判据失明）`,
+			});
+			continue;
+		}
+		if (actual !== p.declared)
+			findings.push({
+				rule: "COUNT_MISMATCH",
+				file: p.check.file,
+				line: p.line,
+				message: `${p.check.id}：文档写 ${p.declared}，复算 ${actual}`,
+			});
+	}
+	return findings;
+}
+
+export function countsExitCode(findings) {
+	if (findings.length === 0) return 0;
+	return findings.some((f) => COUNTS_FATAL.has(f.rule)) ? 2 : 1;
+}
+
+export function runCountChecks({ checks = COUNT_CHECKS, read, exec }) {
+	const located = locateCountChecks(checks, read);
+	return { plans: located.plans, findings: [...located.findings, ...compareCounts(located.plans, exec)] };
+}
+
 /* ---------- 真实仓库扫描 ---------- */
 
 /** 路径是否在扫描范围内（排除表）。 */
@@ -1630,7 +1739,7 @@ function printFindings(findings, { verbose }) {
 }
 
 function printReportExtras(counts, info, findings) {
-	console.log("\n  ── 锚点登记（@count：只登记，不执行） ──");
+	console.log("\n  ── 锚点登记（@count：默认只登记，`--counts` 复算 COUNT_CHECKS 里的三条） ──");
 	const cmds = counts.countCommands ?? [];
 	if (cmds.length === 0) {
 		console.log("    （无 @count 锚点 —— 计数型注释目前一条都没有可重跑的命令）");
@@ -2168,6 +2277,101 @@ function selfTest() {
 		}
 	}
 
+	// ㉞～㊷ --counts：登记的 @count 命令与文档数字复算（#1168 洞 3）
+	{
+		const FIXTURE_DOC = "守卫下限 `MIN_GUARD_SCRIPTS`（现 30） @count node scripts/lib/guards.mjs --list\n";
+		const one = {
+			id: "t",
+			file: "docs/a.md",
+			anchor: "node scripts/lib/guards.mjs --list",
+			declared: /（现 (\d+)）/,
+			command: ["node", "scripts/lib/guards.mjs", "--list"],
+			actual: /下限 (\d+) 个守卫脚本/,
+		};
+		const readFx = (files) => (f) => (f in files ? files[f] : null);
+		const execFx = (status, out) => () => ({ status, stdout: out, stderr: "" });
+		const go = (checks, files, exec) => runCountChecks({ checks, read: readFx(files), exec });
+		const codesOf = (r) => r.findings.map((f) => f.rule);
+
+		const agree = go([one], { "docs/a.md": FIXTURE_DOC }, execFx(0, "清单：41 条（下限 30 个守卫脚本）\n"));
+		check(
+			"㉞ --counts：命令输出与文档数字一致 → 绿（exit 0）",
+			codesOf(agree).length === 0 && countsExitCode(agree.findings) === 0 && agree.plans.length === 1,
+			JSON.stringify(agree),
+		);
+		const off = go([one], { "docs/a.md": FIXTURE_DOC }, execFx(0, "清单：41 条（下限 31 个守卫脚本）\n"));
+		check(
+			"㉟ --counts：文档写 30、复算 31 → COUNT_MISMATCH（exit 1）",
+			codesOf(off).join() === "COUNT_MISMATCH" && countsExitCode(off.findings) === 1,
+			JSON.stringify(off),
+		);
+		const stale = go([one], { "docs/a.md": "守卫下限 30 行，锚点被删了一行\n" }, execFx(0, "下限 30 个守卫脚本"));
+		check(
+			"㊱ --counts：@count 锚点行没了/命令改了 → COUNT_ANCHOR_STALE（登记与文档各说各话）",
+			codesOf(stale).join() === "COUNT_ANCHOR_STALE" && stale.plans.length === 0,
+			JSON.stringify(stale),
+		);
+		const noDeclared = go([one], { "docs/a.md": "守卫下限（无数字） @count node scripts/lib/guards.mjs --list\n" }, execFx(0, "下限 30 个守卫脚本"));
+		check(
+			"㊲ --counts：锚点行读不出声明数字 → COUNT_DECLARED_MISSING（不把「没得比」当绿）",
+			codesOf(noDeclared).join() === "COUNT_DECLARED_MISSING",
+			JSON.stringify(noDeclared),
+		);
+		const failedCmd = go([one], { "docs/a.md": FIXTURE_DOC }, execFx(2, "下限 30 个守卫脚本"));
+		check(
+			"㊳ --counts：命令非 0 退出 → COUNT_UNMEASURABLE（exit 2，判据失明不是绿）",
+			codesOf(failedCmd).join() === "COUNT_UNMEASURABLE" && countsExitCode(failedCmd.findings) === 2,
+			JSON.stringify(failedCmd),
+		);
+		const noNumber = go([one], { "docs/a.md": FIXTURE_DOC }, execFx(0, "命令跑了，但输出里没有数字\n"));
+		check(
+			"㊴ --counts：输出里读不出数字 → COUNT_UNMEASURABLE（exit 2）",
+			codesOf(noNumber).join() === "COUNT_UNMEASURABLE" && countsExitCode(noNumber.findings) === 2,
+			JSON.stringify(noNumber),
+		);
+		const empty = go([], { "docs/a.md": FIXTURE_DOC }, execFx(0, "下限 30 个守卫脚本"));
+		check(
+			"㊵ --counts：登记表为空 → COUNT_CHECKS_EMPTY（跑 0 条与「全部一致」同形）",
+			codesOf(empty).join() === "COUNT_CHECKS_EMPTY" && countsExitCode(empty.findings) === 2,
+			JSON.stringify(empty),
+		);
+		const summed = go(
+			[
+				{
+					id: "suites",
+					file: "E2E_TESTING.md",
+					anchor: "node scripts/e2e/parallel_runner.mjs --authority-plan",
+					declared: /当前注册 \*\*(\d+) 套件\*\*/,
+					command: ["node", "x.mjs"],
+					actual: /real (\d+) \/ explicit-mock (\d+)/,
+				},
+			],
+			{ "E2E_TESTING.md": "当前注册 **32 套件**（real 28 + explicit-mock 4） @count node scripts/e2e/parallel_runner.mjs --authority-plan\n" },
+			execFx(0, "合计: real 28 / explicit-mock 4\n"),
+		);
+		check(
+			"㊶ --counts：多个捕获组求和（28 + 4 = 32）→ 绿",
+			codesOf(summed).length === 0 && summed.plans[0]?.declared === 32,
+			JSON.stringify(summed),
+		);
+		const prevLine = go(
+			[{ ...one, file: "docs/b.md" }],
+			{ "docs/b.md": "守卫下限（现 30）\n@count node scripts/lib/guards.mjs --list\n" },
+			execFx(0, "下限 30 个守卫脚本"),
+		);
+		check(
+			"㊸ --counts：数字写在锚点行的上一行也算（@count 语义：同行或上一行）",
+			codesOf(prevLine).length === 0 && prevLine.plans[0]?.declared === 30,
+			JSON.stringify(prevLine),
+		);
+		const real = locateCountChecks(COUNT_CHECKS, realEnv(ROOT).read);
+		check(
+			"㊷ 真仓库里三条登记都找得到锚点、声明数字都能解析（不跑命令的静态对账）",
+			COUNT_CHECKS.length === 3 && real.plans.length === 3 && real.findings.length === 0,
+			JSON.stringify({ plans: real.plans.map((p) => `${p.check.id}=${p.declared}`), findings: real.findings }),
+		);
+	}
+
 	console.log(failed === 0 ? `\n✅ 自测全部通过（${total} 组红/绿判据）` : `\n❌ 自测失败 ${failed} 组`);
 	return failed === 0;
 }
@@ -2175,15 +2379,41 @@ function selfTest() {
 /* ---------- 主流程 ---------- */
 
 function usage() {
-	console.log("用法：node scripts/check-annotations.mjs [--report|--self-test|--help]");
+	console.log("用法：node scripts/check-annotations.mjs [--report|--counts|--self-test|--help]");
 	console.log("  默认        体检：引用/锚点/棘轮/扫描面覆盖，任何一条不成立 exit 1");
 	console.log("  --report    盘点：只列 findings，不判红，exit 0");
+	console.log("  --counts    复算：执行 COUNT_CHECKS 登记的命令，与@count 同行/上一行声明的数字比对");
 	console.log("  --self-test 守卫自身的红/绿双侧自证（纯内存 fixture）");
+}
+
+function runCountsMode(env) {
+	console.log("注解即外键守卫 · --counts：执行登记的 @count 命令并与文档数字比对（#1168 洞 3）");
+	const { plans, findings } = runCountChecks({
+		read: (f) => env.read(f),
+		exec: (command) => {
+			const res = spawnSync(command[0], command.slice(1), {
+				cwd: ROOT,
+				encoding: "utf8",
+				timeout: 300_000,
+				maxBuffer: 32 * 1024 * 1024,
+			});
+			return { status: res.status ?? 1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+		},
+	});
+	for (const p of plans) console.log(`  · ${p.check.id}  ${p.check.file}:${p.line}  文档写 ${p.declared}`);
+	if (!findings.length) {
+		console.log(`\n✅ @count 复算通过：${plans.length} 条登记的命令输出与文档数字一致`);
+		return 0;
+	}
+	console.error(`\n✗ @count 复算有 ${findings.length} 处不一致（登记 ${plans.length} 条）：`);
+	for (const f of findings) console.error(`  [${f.rule}] ${f.file}:${f.line}  ${f.message}`);
+	console.error("处置：数字变了先把文档改成复算值，再看它是「实现变了」还是「判据失灵」；不许把基线改成追着代码跑的橡皮印。");
+	return countsExitCode(findings);
 }
 
 async function main() {
 	const argv = process.argv.slice(2);
-	const known = new Set(["--report", "--self-test", "--help", "-h"]);
+	const known = new Set(["--report", "--self-test", "--counts", "--help", "-h"]);
 	const unknown = argv.filter((a) => a.startsWith("-") && !known.has(a));
 	if (unknown.length > 0) {
 		console.error(`✗ 不认识的参数：${unknown.join(" ")}`);
@@ -2197,6 +2427,7 @@ async function main() {
 
 	const reportMode = argv.includes("--report");
 	const env = realEnv(ROOT);
+	if (argv.includes("--counts")) return runCountsMode(env);
 
 	let files;
 	try {

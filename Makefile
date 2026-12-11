@@ -174,6 +174,7 @@ check-guard-manifest: ## 元守卫：每个守卫都有自测、都登记在同�
 check-annotations: ## 注解即外键：文档/注释里的 scripts、make、npm 引用与 @guard/@decision 锚点必须解析（docs/lint-guards.md §3）
 	node scripts/check-annotations.mjs --self-test
 	node scripts/check-annotations.mjs
+	node scripts/check-annotations.mjs --counts
 
 check-release-injection: ## 发布通道（#960）：docker.yml 的 build-args 三件齐，版本注入只有一处定义
 	node scripts/check-release-injection.mjs --self-test
@@ -493,8 +494,7 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	$(MAKE) check-module-capabilities
 	$(MAKE) lint-go
 	$(MAKE) fe
-	@# dist 里出现「源已不存在」的残留就判红（#649：删掉的页面被 embed 后继续 200）
-	$(MAKE) check-dist-fresh
+	@# dist 新鲜度/残留（#649）只跑一次：在下面 `$(MAKE) test` 的前置里（#1168：同一门禁跑两次既费时又让「恰好一次」失守）
 	@# 守卫自测 + 测试纪律棘轮（docs/lint-guards.md）：毫秒级，放在最便宜的位置，
 	@# 让"检查本身坏了"和"测试纪律倒退"在 PR 里第一批就红。
 	$(MAKE) check-guard-selftest
