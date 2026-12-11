@@ -1,5 +1,7 @@
 # issue #700 · 超时/无进展的终态事实与失败兜底 —— review r3 处置报告
 
+> frozen-doc: #1164 把 `internal/playbook` 更名为 `internal/pkgspec`（安装包纯逻辑下沉），下面记的命令与输出是当时那一跳的原件
+
 - PR：#703（分支 `pi-subagent/issue-700-r1`）
 - review 原文：`/tmp/rev700.txt`（第 3 轮，1 条阻断 + 5 条）
 - 本轮 commit：`18446caf`（上一版 `d8e9794b`）

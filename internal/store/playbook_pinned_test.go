@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 // pbPinnedBundle 是「2 能力 + 1 源」的包：入口按 review、gate 的顺序声明（与名字升序相反），用来验回执里的 pinned 按 name 重排、不是照包内顺序抄的。
@@ -34,7 +34,7 @@ func TestInstallReceiptPinned(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	got := rcpt.Created.Pinned
-	want := []playbook.PinnedRef{
+	want := []pkgspec.PinnedRef{
 		{Kind: "capability", Name: "demo-gate", Version: 1},
 		{Kind: "capability", Name: "demo-review", Version: 1},
 		{Kind: "source", Name: "demo-on-push", KindOf: "webhook"},
@@ -92,8 +92,8 @@ func TestInstallReceiptPinnedLegacyEmpty(t *testing.T) {
 	if got.Created.Pinned == nil || len(got.Created.Pinned) != 0 {
 		t.Fatalf("老回执 created.pinned = %#v, want 非 nil 的空切片", got.Created.Pinned)
 	}
-	if !reflect.DeepEqual(got.Created.Pinned, []playbook.PinnedRef{}) {
-		t.Fatalf("老回执 created.pinned = %#v, want []playbook.PinnedRef{}", got.Created.Pinned)
+	if !reflect.DeepEqual(got.Created.Pinned, []pkgspec.PinnedRef{}) {
+		t.Fatalf("老回执 created.pinned = %#v, want []pkgspec.PinnedRef{}", got.Created.Pinned)
 	}
 	if got.Skipped.Pinned == nil || len(got.Skipped.Pinned) != 0 {
 		t.Fatalf("老回执 skipped.pinned = %#v, want 非 nil 的空切片", got.Skipped.Pinned)
@@ -125,11 +125,11 @@ func TestPlaybookInstallPinnedRows(t *testing.T) {
 		t.Fatalf("list pinned rows: %v", err)
 	}
 	defer rows.Close()
-	var stored []playbook.PinnedRef
+	var stored []pkgspec.PinnedRef
 	for rows.Next() {
 		var (
 			seq int
-			pin playbook.PinnedRef
+			pin pkgspec.PinnedRef
 		)
 		if err := rows.Scan(&seq, &pin.Kind, &pin.Name, &pin.KindOf, &pin.Version, &pin.Digest); err != nil {
 			t.Fatalf("scan pinned row: %v", err)

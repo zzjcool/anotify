@@ -146,7 +146,7 @@ lead 删掉这两条写路径后全扫转绿（23 页 / 32 个写调用点 / 1 �
 ## 2. Backlog（按性价比排序，未开工）
 
 1. ~~**打码 fail-open 的一致性 property 测试**（#356，9 个 fix）~~ —— **已完成（PR #412 + #413）**：
-   `internal/playbook/mask_consistency_property_test.go`（100 固定种子 / P1 两 walker 同判（含 param 粒度）/ 
+   `internal/pkgspec/mask_consistency_property_test.go`（100 固定种子 / P1 两 walker 同判（含 param 粒度）/
    P2 无明文 / P3 顺序无关 + 覆盖账本）；它一上线就抓到 **GAP-1**：`spec.values` 用 `$ref` 藏 writeOnly 时
    明文进回执 → 已按 **fail-closed 整值打码**修掉（判据反转成 allowlist 语义，契约 §1.2 同步）。
    原始构想：判据：「`MaskValues` 打成 `***`」⇔「`refHitsWriteOnly` 同判」；随机生成含 `writeOnly`/`additionalProperties`/`prefixItems`/`items`/`type:[object,array]` 的 schema 对撞。一次性覆盖 6 个历史 fix，判据无启发式，误报≈0。

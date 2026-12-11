@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 // pbBundleAt 是 pbBundle 的第 n 版：只有能力脚本正文不同，名字带 `{{release.name}}`（多 release 并存要靠它）。
@@ -51,8 +51,8 @@ func pbVersionRows(t *testing.T, db *DB, playbookID string) map[int]pbVersionRow
 		if err := json.Unmarshal([]byte(files), &decoded); err != nil {
 			t.Fatalf("decode version %d files: %v", version, err)
 		}
-		if digest != playbook.FilesDigest(decoded) {
-			t.Fatalf("版本 %d 的 digest 与 files 不同源: %s vs %s", version, digest, playbook.FilesDigest(decoded))
+		if digest != pkgspec.FilesDigest(decoded) {
+			t.Fatalf("版本 %d 的 digest 与 files 不同源: %s vs %s", version, digest, pkgspec.FilesDigest(decoded))
 		}
 		out[version] = pbVersionRow{Digest: digest, CreatedBy: createdBy}
 	}
@@ -77,7 +77,7 @@ func TestPlaybookVersionsRecordedOnlyOnContentChange(t *testing.T) {
 	if got := pbVersionRows(t, db, row.ID); len(got) != 1 {
 		t.Fatalf("建包后历史行数 = %d, want 1（建包就是历史的第 1 行）: %v", len(got), got)
 	}
-	v1Digest := playbook.FilesDigest(first)
+	v1Digest := pkgspec.FilesDigest(first)
 
 	// 换个人保存同一份内容：一行都不写，已有的那一行也不重写（作者仍是建包的人）。
 	if _, err := db.ReplacePlaybookAs(ctx, nsID, slug, pbVersionToken(t, db, nsID, slug), first, "", "usr_b"); err != nil {
@@ -92,7 +92,7 @@ func TestPlaybookVersionsRecordedOnlyOnContentChange(t *testing.T) {
 		t.Fatalf("changed PUT: %v", err)
 	}
 	rows := pbVersionRows(t, db, row.ID)
-	if len(rows) != 2 || rows[2].Digest != playbook.FilesDigest(second) {
+	if len(rows) != 2 || rows[2].Digest != pkgspec.FilesDigest(second) {
 		t.Fatalf("内容变化必须追加历史: %v", rows)
 	}
 	if rows[1].Digest != v1Digest {
@@ -107,7 +107,7 @@ func TestPlaybookVersionsRecordedOnlyOnContentChange(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("同版本号改内容不该长出新行: %v", rows)
 	}
-	if rows[2].Digest != playbook.FilesDigest(third) {
+	if rows[2].Digest != pkgspec.FilesDigest(third) {
 		t.Fatalf("同版本号改内容应覆盖该行的 digest: %v", rows)
 	}
 }
@@ -125,7 +125,7 @@ func TestInstallPlaybookVersionPinsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install v1（当前版本）: %v", err)
 	}
-	if firstInstall.Playbook.Version != 1 || firstInstall.Playbook.FilesDigest != playbook.FilesDigest(v1) {
+	if firstInstall.Playbook.Version != 1 || firstInstall.Playbook.FilesDigest != pkgspec.FilesDigest(v1) {
 		t.Fatalf("v1 回执的包身份 = %+v", firstInstall.Playbook)
 	}
 
@@ -138,17 +138,17 @@ func TestInstallPlaybookVersionPinsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install pinned v1: %v", err)
 	}
-	if pinned.Playbook.Version != 1 || pinned.Playbook.FilesDigest != playbook.FilesDigest(v1) {
+	if pinned.Playbook.Version != 1 || pinned.Playbook.FilesDigest != pkgspec.FilesDigest(v1) {
 		t.Fatalf("按 v1 装的回执包身份 = %+v（want version 1 + v1 digest）", pinned.Playbook)
 	}
-	if pinned.Playbook.FilesDigest == playbook.FilesDigest(v2) {
+	if pinned.Playbook.FilesDigest == pkgspec.FilesDigest(v2) {
 		t.Fatal("按 v1 装却拿到了 v2 的 files digest（版本没被钉住）")
 	}
 	current, err := db.InstallPlaybookVersion(ctx, nsID, slug, "c", 2, pbValues("demo"), false)
 	if err != nil {
 		t.Fatalf("install pinned v2: %v", err)
 	}
-	if current.Playbook.Version != 2 || current.Playbook.FilesDigest != playbook.FilesDigest(v2) {
+	if current.Playbook.Version != 2 || current.Playbook.FilesDigest != pkgspec.FilesDigest(v2) {
 		t.Fatalf("按 v2 装的回执包身份 = %+v", current.Playbook)
 	}
 
@@ -168,7 +168,7 @@ func TestInstallPlaybookVersionPinsFiles(t *testing.T) {
 		id      string
 		version int
 		digest  string
-	}{{pinned.Install.ID, 1, playbook.FilesDigest(v1)}, {current.Install.ID, 2, playbook.FilesDigest(v2)}} {
+	}{{pinned.Install.ID, 1, pkgspec.FilesDigest(v1)}, {current.Install.ID, 2, pkgspec.FilesDigest(v2)}} {
 		doc, err := db.GetPlaybookInstall(ctx, nsID, slug, want.id)
 		if err != nil {
 			t.Fatalf("get install %s: %v", want.id, err)

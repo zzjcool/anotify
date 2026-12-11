@@ -20,7 +20,7 @@ rev2（父会话实施编排修订）：在 T1 的纯协议/产物已稳定后�
 |---|---|---|
 | V4-D1 | 轻量资源 API：保留 spec/status 信封，`status` 只读、读时派生；不引完整 Kubernetes 框架 | `internal/store` 的 spec 结构体 + `internal/server/resource_capability.go`；`api/resource.yaml` |
 | V4-D2 | 三层 `vars` 作用域（本机 / 中枢节点 / 中枢命名空间），逐键合并 + `configRevision` / `namespaceVarsRevision` | `internal/store/config.go`；`internal/protocol/hash.go` |
-| V4-D3 | 安装只加不改：真冲突原子拒绝，整包零写 | `internal/playbook/plan.go`（动作矩阵）+ store 单事务写入 |
+| V4-D3 | 安装只加不改：真冲突原子拒绝，整包零写 | `internal/pkgspec/plan.go`（动作矩阵）+ store 单事务写入 |
 | V4-D4 | 安全执行：重试 / 租约 / 尝试 / emit 幂等 | `cmd/anode/internal/runner/runner.go`（`@decision V4-D4` 锚点）、`internal/lease/lease.go`、`internal/route`、`internal/protocol/emit.go` |
 | V4-D5 | 运行环境与凭证：中枢只下发变量名，值留本机 | `cmd/anode/internal/execenv/execenv.go`；`internal/protocol/env.go` |
 | V4-D6 | 有限保留与引用完整性：tombstone 物理回收 + 保留窗口 | `internal/server/capability_gc.go`；`internal/store` 的 prune 路径 |

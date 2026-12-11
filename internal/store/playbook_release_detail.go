@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 type PlaybookReleaseGroup struct {
@@ -20,7 +20,7 @@ type PlaybookReleaseGroup struct {
 	FirstAt       string
 	LastAt        string
 	LastInstallID string
-	Receipts      []playbook.Receipt
+	Receipts      []pkgspec.Receipt
 }
 
 type PlaybookReleaseGroups struct {
@@ -31,7 +31,7 @@ type PlaybookReleaseGroups struct {
 	Uninstalled     bool
 	// UninstalledAt / Receipts 供详情页用：最新卸载时刻（unix 秒，未卸载为 0）+ 扁平回执（安装顺序）。
 	UninstalledAt int64
-	Receipts      []playbook.Receipt
+	Receipts      []pkgspec.Receipt
 }
 
 // GetPlaybookReleaseGroups 按 (ns, slug, release) 读回执并折叠成参数组。
@@ -44,7 +44,7 @@ func (d *DB) GetPlaybookReleaseGroups(ctx context.Context, namespaceID, slug, re
 	if err != nil {
 		return nil, err
 	}
-	rel, err := playbook.NormalizeRelease(release, row.Slug)
+	rel, err := pkgspec.NormalizeRelease(release, row.Slug)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func (d *DB) GetPlaybookReleaseGroups(ctx context.Context, namespaceID, slug, re
 		return nil, fmt.Errorf("%w: release %q", ErrPlaybookReleaseNotFound, rel)
 	}
 	out := &PlaybookReleaseGroups{PlaybookName: row.Slug, PlaybookVersion: row.Version, Release: rel,
-		Groups: []PlaybookReleaseGroup{}, Uninstalled: true, Receipts: []playbook.Receipt{}}
+		Groups: []PlaybookReleaseGroup{}, Uninstalled: true, Receipts: []pkgspec.Receipt{}}
 	byDigest := map[string]int{}
 	lastKey := map[string][2]int64{}
 	for _, rc := range receipts {
@@ -77,7 +77,7 @@ func (d *DB) GetPlaybookReleaseGroups(ctx context.Context, namespaceID, slug, re
 				FirstAt:       at,
 				LastAt:        at,
 				LastInstallID: rc.receipt.Install.ID,
-				Receipts:      []playbook.Receipt{rc.receipt},
+				Receipts:      []pkgspec.Receipt{rc.receipt},
 			})
 			continue
 		}
@@ -111,7 +111,7 @@ func (d *DB) GetPlaybookReleaseGroups(ctx context.Context, namespaceID, slug, re
 }
 
 type playbookReleaseReceiptRow struct {
-	receipt       playbook.Receipt
+	receipt       pkgspec.Receipt
 	values        map[string]any
 	createdAt     int64
 	seq           int64
@@ -140,12 +140,12 @@ func (d *DB) playbookReleaseReceipts(ctx context.Context, namespaceID, playbookI
 		if err := rows.Scan(&raw, &rawValues, &createdAt, &seq, &uninstalledAt); err != nil {
 			return nil, fmt.Errorf("playbook release detail: scan receipt: %w", err)
 		}
-		var receipt playbook.Receipt
+		var receipt pkgspec.Receipt
 		if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
 			return nil, fmt.Errorf("playbook release detail: decode receipt: %w", err)
 		}
 		if receipt.Dependencies == nil {
-			receipt.Dependencies = []playbook.Dependency{}
+			receipt.Dependencies = []pkgspec.Dependency{}
 		}
 		normalizePinned(&receipt)
 		if receipt.Install.Release == "" {
