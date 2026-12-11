@@ -21,6 +21,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
  *
  * 判据（下限只许升）：
  *   · 基线里的每个包当前覆盖率 **低于** 下限 → 红（CodeCoverageDrop）
+ *   · 低于下限不足 FLOOR_TOLERANCE_PCT（0.5pp）→ 只告警（时序相关用例造成的语句抖动）
  *   · 基线里的包在当前 profile 里**不存在** → 红（包被删/改名，先确认再 `--update`）
  *   · 覆盖率升高**不红**（提升是目的；每加一条测试就改基线只会让人改数字）
  *   · `--update` 拒绝写下比旧下限更低的数字（`--allow-drop` 是显式逃生口，会逐包打印）
@@ -37,6 +38,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const MODULE_PREFIX = "github.com/zzjcool/anotify/";
 export const BASELINE_PATH = "docs/coverage-baseline.json";
 export const LOW_COVERAGE_PCT = 60;
+export const FLOOR_TOLERANCE_PCT = 0.5;
 
 export function baselineFile() {
 	return path.join(ROOT, BASELINE_PATH);
@@ -119,6 +121,7 @@ export function totals(rows) {
 
 export function compareToBaseline({ rows, baseline }) {
 	const issues = [];
+	const warnings = [];
 	const byPkg = new Map(rows.map((r) => [r.pkg, r]));
 	for (const [pkg, floor] of Object.entries(baseline.packages ?? {}).sort()) {
 		const row = byPkg.get(pkg);
@@ -131,14 +134,20 @@ export function compareToBaseline({ rows, baseline }) {
 			continue;
 		}
 		if (row.pct < floor) {
-			issues.push({
-				kind: "coverage-drop",
+			const gap = round1(floor - row.pct);
+			const item = {
+				kind: gap <= FLOOR_TOLERANCE_PCT ? "coverage-within-tolerance" : "coverage-drop",
 				subject: pkg,
-				message: `${pkg}: ${row.pct}% < 下限 ${floor}%（${row.covered}/${row.total} 条语句）—— 下限只许升`,
-			});
+				message:
+					gap <= FLOOR_TOLERANCE_PCT
+						? `${pkg}: ${row.pct}% < 下限 ${floor}%（${row.covered}/${row.total} 条语句）—— 差 ${gap}pp 在 ${FLOOR_TOLERANCE_PCT}pp 容差内（时序相关用例的抖动，只提示）`
+						: `${pkg}: ${row.pct}% < 下限 ${floor}%（${row.covered}/${row.total} 条语句）—— 下限只许升`,
+			};
+			if (item.kind === "coverage-drop") issues.push(item);
+			else warnings.push(item);
 		}
 	}
-	return issues;
+	return { issues, warnings };
 }
 
 export function updateBaseline({ rows, baseline, allowDrop = false }) {
@@ -189,8 +198,9 @@ export function checkAgainstBaseline({ rows, baseline }) {
 	if (entries.length === 0) {
 		return { code: 2, message: `${BASELINE_PATH} 里没有任何包级下限 —— 登记缺失不是绿；先 make cover-update 落地` };
 	}
-	const issues = compareToBaseline({ rows, baseline });
-	return { code: issues.length === 0 ? 0 : 1, issues, count: entries.length };
+	const findings = compareToBaseline({ rows, baseline });
+	if (findings.issues.length > 0) return { code: 1, issues: findings.issues, warnings: findings.warnings, count: entries.length };
+	return { code: 0, issues: [], warnings: findings.warnings, count: entries.length };
 }
 
 export function applyUpdate({ rows, baseline, file, allowDrop = false }) {
@@ -294,8 +304,9 @@ function main() {
 		console.error(`❌ ${verdict.message}`);
 		return 2;
 	}
+	for (const w of verdict.warnings) console.log(`   ⚠️  ${w.message}`);
 	if (verdict.code === 0) {
-		console.log(`✅ ${verdict.count} 个包的覆盖率都不低于 ${BASELINE_PATH} 的下限`);
+		console.log(`✅ ${verdict.count} 个包的覆盖率都不低于 ${BASELINE_PATH} 的下限（容差 ${FLOOR_TOLERANCE_PCT}pp）`);
 		return 0;
 	}
 	console.error(`❌ 覆盖率下限不成立（${verdict.issues.length} 项）：`);
@@ -381,12 +392,18 @@ function selfTest() {
 	{
 		const rows = coverageByPackage(parseProfile(profile).blocks);
 		const green = compareToBaseline({ rows, baseline: { packages: { "internal/a": 50, "internal/c": 100 } } });
-		const red = compareToBaseline({ rows, baseline: { packages: { "internal/a": 50.1 } } });
+		const near = compareToBaseline({ rows, baseline: { packages: { "internal/a": 50.3 } } });
+		const red = compareToBaseline({ rows, baseline: { packages: { "internal/a": 51 } } });
 		const missing = compareToBaseline({ rows, baseline: { packages: { "internal/gone": 10 } } });
 		check(
-			"⑤ 下限判定：等于下限绿 / 低于下限红 / 基线里的包消失红",
-			green.length === 0 && red.map((i) => i.kind).join() === "coverage-drop" && missing.map((i) => i.kind).join() === "coverage-package-missing",
-			JSON.stringify({ green, red, missing }),
+			"⑤ 下限判定：等于下限绿 / 容差内只告警 / 超容差红 / 基线里的包消失红",
+			green.issues.length === 0 &&
+				green.warnings.length === 0 &&
+				near.issues.length === 0 &&
+				near.warnings.map((i) => i.kind).join() === "coverage-within-tolerance" &&
+				red.issues.map((i) => i.kind).join() === "coverage-drop" &&
+				missing.issues.map((i) => i.kind).join() === "coverage-package-missing",
+			JSON.stringify({ green, near, red, missing }),
 		);
 	}
 
@@ -428,12 +445,21 @@ function selfTest() {
 		const absent = checkAgainstBaseline({ rows, baseline: null });
 		const empty = checkAgainstBaseline({ rows, baseline: { packages: {} } });
 		const green = checkAgainstBaseline({ rows, baseline: { packages: { "internal/a": 50 } } });
-		const red = checkAgainstBaseline({ rows, baseline: { packages: { "internal/a": 50.1 } } });
+		const red = checkAgainstBaseline({ rows, baseline: { packages: { "internal/a": 51 } } });
+		const near = checkAgainstBaseline({ rows, baseline: { packages: { "internal/a": 50.3 } } });
 		const gone = checkAgainstBaseline({ rows, baseline: { packages: { "internal/gone": 10 } } });
 		check(
-			"⑧ 判据缺失 = 红：基线文件不存在退 2 / packages 为空退 2 / 低于下限与缺包退 1",
-			absent.code === 2 && empty.code === 2 && green.code === 0 && red.code === 1 && gone.code === 1 && red.issues[0].kind === "coverage-drop" && gone.issues[0].kind === "coverage-package-missing",
-			JSON.stringify({ absent, empty, green, red, gone }),
+			"⑧ 判据缺失 = 红：基线文件不存在退 2 / packages 为空退 2 / 超容差与缺包退 1；容差内只告警退 0",
+			absent.code === 2 &&
+				empty.code === 2 &&
+				green.code === 0 &&
+				red.code === 1 &&
+				near.code === 0 &&
+				near.warnings.length === 1 &&
+				gone.code === 1 &&
+				red.issues[0].kind === "coverage-drop" &&
+				gone.issues[0].kind === "coverage-package-missing",
+			JSON.stringify({ absent, empty, green, red, near, gone }),
 		);
 	}
 

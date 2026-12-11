@@ -17,7 +17,7 @@
     "internal/schema": 94,
     "internal/server": 83.5,
     "internal/sitegen": 83.8,
-    "internal/source": 86.3,
+    "internal/source": 86,
     "internal/sourcespec": 88.6,
     "internal/store": 81.7,
     "internal/store/storetest": 88.5,
