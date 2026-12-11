@@ -21,6 +21,7 @@
     "node scripts/check-agents.mjs",
     "node scripts/check-comment-density.mjs",
     "node scripts/check-pr-comments.mjs",
+    "node scripts/check-dom-contract.mjs",
     "node scripts/check-annotations.mjs",
     "node scripts/check-test-discipline.mjs",
     "node scripts/check-fuzz.mjs",
@@ -252,7 +253,8 @@
       ],
       "verify": [
         "make check-affected-map",
-        "make check-e2e-lock"
+        "make check-e2e-lock",
+        "node scripts/check-dom-contract.mjs"
       ],
       "importAllow": [
         "internal/artifact",

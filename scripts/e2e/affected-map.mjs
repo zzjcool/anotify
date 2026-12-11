@@ -36,6 +36,7 @@ export const NO_E2E_IMPACT = [
 	// scripts/ 下的「不是运行期输入」的部分。注意 install-anode.sh / hash.mjs / inject-head.mjs
 	// 不在其中（那三个真的在 e2e 路径上），由 affected.test.mjs 的「优先级冲突」用例兜住。
 	{ glob: "scripts/check-*.mjs", why: "静态检查脚本本身；改它不改变任何运行期行为" },
+	{ glob: "scripts/e2e/dom-*.json", why: "DOM 契约清单与豁免（#1178）：只被静态守卫读取，e2e 运行期不读" },
 	{ glob: "scripts/check_*.py", why: "静态检查脚本本身（python 版）" },
 	{ glob: "scripts/*.test.mjs", why: "node 单测；不被任何 e2e 套件执行" },
 	{ glob: "scripts/ws_test.mjs", why: "独立的 WS 手工验证脚本，不在 e2e 注册表里" },

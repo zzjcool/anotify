@@ -1,6 +1,6 @@
 # web · 模块约定
 
-as_of: 2026-11-30 · area: web · 门禁: `make fe && make check-dist-fresh && make test-frontend && make test-frontend-v4`
+as_of: 2026-12-11 · area: web · 门禁: `make fe && make check-dist-fresh && make test-frontend && make test-frontend-v4`
 
 ## 1. 边界
 
@@ -19,12 +19,15 @@ as_of: 2026-11-30 · area: web · 门禁: `make fe && make check-dist-fresh && m
 2. **颜色只用 tokens**：禁止在页面或样式里硬编码色值，双主题对比度由 `make check-contrast` 校验。
 3. **四语言键集合一致**：修改 `web-src/locales/` 必须同步 `zh-CN` / `en` / `ja` / `es`，且用户文案不得混入开发过程旁白（`make check-i18n-keys`、`make check-ui-copy`）。
 4. **文档编辑只走 YAML**：页面不得再写 `PUT …/config` 或自建 YAML 序列化器，统一复用 `web/yamldoc.js`（`make check-config-writes`、`make check-yaml-doc`）。
-5. **改完必重跑 `make fe`**：静态页面和指纹产物需重新生成进 `internal/server/dist/`，否则 embed 仍是旧指纹且 `make check-dist-fresh` 会失败。
+5. **DOM 钩子是契约**：被 e2e 选择器引用的 `data-*` / `id` 不能无声改名或删除 ——
+   `make fe` 里的 `make check-dom-contract` 会点名依赖它的 e2e 文件与选择器（#1178）。
+6. **改完必重跑 `make fe`**：静态页面和指纹产物需重新生成进 `internal/server/dist/`，否则 embed 仍是旧指纹且 `make check-dist-fresh` 会失败。
 
 ## 4. 门禁
 
 ```bash
 make fe
+make check-dom-contract
 make check-dist-fresh
 make test-frontend
 make test-frontend-v4
