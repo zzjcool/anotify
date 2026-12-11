@@ -503,7 +503,7 @@ async function webVerify(server, seedSession) {
 		await H.mockExternalCdn(ctx);
 		const page = await ctx.newPage();
 		await page.goto(server.base + "/cli-auth.html?s=cas_test_unauth", { waitUntil: "load", timeout: 15000 });
-		await page.waitForURL("**/login.html*", { timeout: 8000 });
+		await H.waitForUrl(page, /login\.html/, 8000);
 		H.check("AC-09 未登录 cli-auth.html?s= → 跳 login", page.url().includes("login.html"), `最终 ${page.url()}`);
 		await page.close();
 		await ctx.close();
