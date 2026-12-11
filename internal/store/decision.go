@@ -79,7 +79,7 @@ func (d *DB) RecordDecision(ctx context.Context, in DecisionInput) (*DecisionRec
 		return nil, fmt.Errorf("%w: taskId / 凭据 / outcome 都不能为空", ErrDecisionInvalid)
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 	var retv0 *DecisionRecord
 	if err := d.writeTx(ctx, "record decision "+in.TaskID, func(ex txExec) error {
@@ -513,7 +513,7 @@ func (d *DB) InsertRouteObservation(ctx context.Context, namespaceID, traceID, r
 			return nil
 		}
 		if err := insertPruneFactEventOn(ctx, ex, &Event{
-			NamespaceID: namespaceID, TraceID: traceID, Type: reason, Payload: raw, CreatedAt: Now(),
+			NamespaceID: namespaceID, TraceID: traceID, Type: reason, Payload: raw, CreatedAt: d.now(),
 		}); err != nil {
 			return err
 		}
@@ -569,7 +569,7 @@ func (d *DB) RecordOutcomeCompensation(ctx context.Context, taskID, cause string
 			payload, _ := json.Marshal(map[string]any{
 				"taskId": taskID, "attempts": attempts, "gaveUp": true, "error": cause,
 			})
-			now := Now()
+			now := d.now()
 			if err := insertPruneFactEventOn(ctx, ex, &Event{
 				NamespaceID: namespaceID, TraceID: traceID, Type: protocol.ReasonOutcomeError,
 				Payload: payload, CreatedAt: now,

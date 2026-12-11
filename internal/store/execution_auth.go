@@ -461,7 +461,7 @@ func (d *DB) DispatchBudgetsMemoized(ctx context.Context, t *Task, nodeIDs []str
 		return nil, fmt.Errorf("dispatch budgets: %w", err)
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	if memo == nil {
 		memo = &DispatchBudgetMemo{}
@@ -591,7 +591,7 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		return "", "", "", 0, 0, fmt.Errorf("%w: grant 必须带节点 accept 回报的 slot", ErrSlotUnavailable)
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	// 授权事实先算好（leaseID 要写进 attempt 快照与槽位绑定；token 明文只返回一次）。
 	leaseID = newID("lse")
@@ -673,6 +673,7 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 			return fmt.Errorf("%w: node %s 不接新任务（online=%t draining=%t）",
 				ErrInvalidTransition, auth.NodeID, nodeStat == NodeStatusOnline, nodeDraining)
 		}
+		assertGrantNodeEligible(auth.NodeID, nodeStat, nodeDraining)
 
 		// ② 候选身份必须精确匹配（assignment + node + proposedAttempt）。
 		// 旧/空/错 proposed 的 grant 绝不能清掉新候选，也不能耗尽预算推进终态。
@@ -852,6 +853,7 @@ func (d *DB) GrantLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		if lerr != nil {
 			return fmt.Errorf("grant lease %s: %w", taskID, lerr)
 		}
+		assertSlotLedgerBoundOn(ctx, ex, instanceID, taskID, leaseID)
 
 		// 决策凭据（#522）：只有声明了结局表的任务才铸。
 		decisionHash := ""
@@ -932,7 +934,7 @@ func (d *DB) RenewLeaseAuthorized(ctx context.Context, auth NodeAuthorization,
 		return 0, err
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	expiresAt := d.leaseUntil(now)
 
@@ -1073,7 +1075,7 @@ func (d *DB) completeTaskAuthorized(ctx context.Context, auth NodeAuthorization,
 		return err
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 
 	return d.writeTx(ctx, "complete task "+taskID, func(ex txExec) error {
@@ -1262,7 +1264,7 @@ func (d *DB) AckCancelAuthorized(ctx context.Context, auth NodeAuthorization,
 	}
 	now := in.Now
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 
 	return d.writeTx(ctx, "ack cancel "+in.TaskID, func(ex txExec) error {

@@ -243,19 +243,19 @@ func (a *App) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
 	wg.Add(1)
-	go func() {
+	go func() { // goroutine-owner: Run(wg.Wait + errCh)
 		defer wg.Done()
 		errCh <- a.client.Run(clientCtx)
 	}()
 	wg.Add(1)
-	go func() {
+	go func() { // goroutine-owner: Run(wg.Wait + errCh)
 		defer wg.Done()
 		if err := a.httpSrv.Serve(a.listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("app: emit 网关: %w", err)
 		}
 	}()
 	wg.Add(1)
-	go func() {
+	go func() { // goroutine-owner: Run(wg.Wait + errCh)
 		defer wg.Done()
 		a.gcLoop(runCtx)
 	}()

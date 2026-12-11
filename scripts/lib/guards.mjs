@@ -19,6 +19,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-coverage.mjs", mode: "self-test", target: AGGREGATE_TARGET },
 	{ script: "scripts/check-css.mjs", mode: "self-test", target: "check-css" },
 	{ script: "scripts/check-dead-exports.mjs", mode: "self-test", target: "lint-go" },
+	{ script: "scripts/check-dom-contract.mjs", mode: "self-test", target: "check-dom-contract" },
 	{ script: "scripts/check-doc-endpoints.mjs", mode: "self-test", target: "check-doc-endpoints" },
 	{ script: "scripts/check-doc-fields.mjs", mode: "self-test", target: "check-doc-fields" },
 	{ script: "scripts/check-doc-index.mjs", mode: "self-test", target: "check-doc-index" },

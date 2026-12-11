@@ -174,7 +174,7 @@ func (r *Poller) Sweep(ctx context.Context) (int, error) {
 			continue
 		}
 		started++
-		go r.runRound(ctx, src, lease)
+		go r.runRound(ctx, src, lease) // goroutine-owner: Poller.Run(rounds WaitGroup)
 	}
 	return started, nil
 }

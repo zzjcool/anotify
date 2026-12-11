@@ -170,7 +170,7 @@ func (d *DB) CreatePlaybookAs(ctx context.Context, namespaceID, slug string, fil
 	if err != nil {
 		return nil, fmt.Errorf("create playbook: marshal files: %w", err)
 	}
-	now := Now()
+	now := d.now()
 	row := &PlaybookRow{
 		ID:              NewPlaybookID(),
 		NamespaceID:     namespaceID,
@@ -321,7 +321,7 @@ func (d *DB) ReplacePlaybookAs(ctx context.Context, namespaceID, slug string, ex
 		}
 		// 「内容变了」的判据是包体自己的 digest（与回执 / 版本列表同一个算法），不看 mtime / rv。
 		changed := pkgspec.FilesDigest(row.Files) != pkgspec.FilesDigest(pkg.Files)
-		now := Now()
+		now := d.now()
 		if _, err := ex.execContext(ctx,
 			`UPDATE playbooks
 		    SET name = ?, display_name = ?, descr = ?, version = ?, files = ?, source = ?,
@@ -435,7 +435,7 @@ func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, rele
 		if err != nil {
 			return fmt.Errorf("install playbook: %w", err)
 		}
-		now := Now()
+		now := d.now()
 		installID := newID("ins")
 
 		// ④ 只写 create 条目：能力在前、源在后（源入口边只对新源写；能力边随行重建）。

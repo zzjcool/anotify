@@ -332,7 +332,7 @@ func watchStall(ctx context.Context, cancel context.CancelFunc, last *atomic.Int
 		interval = stall
 	}
 	stop := make(chan struct{})
-	go func() {
+	go func() { // goroutine-owner: watchStall(stop / ctx.Done)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {

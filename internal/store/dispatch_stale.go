@@ -18,7 +18,7 @@ func (d *DB) RecordStaleAssignmentReject(ctx context.Context, taskID string, now
 		return 0, false, fmt.Errorf("record stale reject: taskID required")
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	var retv0 int
 	var retv1 bool

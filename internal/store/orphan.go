@@ -72,7 +72,7 @@ func (d *DB) ListOrphanPendingTasks(ctx context.Context, namespaceID string, old
 	if limit > 1000 {
 		limit = 1000
 	}
-	now := Now()
+	now := d.now()
 	cutoff := now - int64(olderThanSec)
 
 	// ① 能力行已被删的 pending 任务（与 age 无关）。
@@ -203,7 +203,7 @@ func (d *DB) AbandonPendingTask(ctx context.Context, namespaceID, taskID, reason
 	if reason == "" {
 		reason = protocol.ReasonAbandonedByUser
 	}
-	now := Now()
+	now := d.now()
 	return d.writeTx(ctx, "abandon pending task", func(ex txExec) error {
 		ok, err := finishTxGuarded(ctx, ex, FinishInput{TaskID: taskID, NamespaceID: namespaceID,
 			FromPhase: TaskPending, Phase: TaskAbandoned, Reason: reason, Now: now})

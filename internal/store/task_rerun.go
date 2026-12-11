@@ -34,7 +34,7 @@ func (d *DB) CreateRerunTask(ctx context.Context, in RerunInputs) (*Task, error)
 		return nil, fmt.Errorf("create rerun task: params 必须由调用方按目标版本归一后传入")
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 
 	var retv0 *Task

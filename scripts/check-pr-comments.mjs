@@ -25,13 +25,18 @@ function stripAnchors(text) {
 		.join("\n");
 }
 
-function stripNewFilePackageDoc(text) {
+const BUILD_CONSTRAINT_LINE = /^\s*\/\/\s*(go:build|\+build)\b/;
+
+function stripNewFilePreamble(text) {
 	const lines = text.split("\n");
-	const doc = (lines[0] ?? "").match(PACKAGE_DOC_LINE);
-	const pkg = (lines[1] ?? "").match(/^package (\w+)\s*$/);
-	const name = doc?.[1];
-	if (!name || !pkg || name !== pkg[1]) return text;
-	return lines.slice(1).join("\n");
+	let i = 0;
+	while (i < lines.length && (BUILD_CONSTRAINT_LINE.test(lines[i]) || lines[i].trim() === "")) i++;
+	const doc = (lines[i] ?? "").match(PACKAGE_DOC_LINE);
+	const pkg = (lines[i + 1] ?? "").match(/^package (\w+)\s*$/);
+	const drop = new Set();
+	for (let j = 0; j < i; j++) if (BUILD_CONSTRAINT_LINE.test(lines[j])) drop.add(j);
+	if (doc && pkg && doc[1] === pkg[1]) drop.add(i);
+	return lines.filter((_, idx) => !drop.has(idx)).join("\n");
 }
 
 function counts(text, file) {
@@ -114,7 +119,7 @@ export function runAgainst(cwd, base) {
 			}
 		})();
 		if (headText === null) continue;
-		const head = counts(status === "A" && path.extname(to) === ".go" ? stripNewFilePackageDoc(headText) : headText, to);
+		const head = counts(status === "A" && path.extname(to) === ".go" ? stripNewFilePreamble(headText) : headText, to);
 		if (!head) continue;
 		let delta = head;
 		if (status !== "A") {
@@ -196,6 +201,25 @@ export function selfTest() {
 
 		writeFileSync(path.join(repo, "b.go"), "// Package a 是自测用的包。\npackage a\n\nvar B = 2\n");
 		commit("back to single package doc line");
+
+		writeFileSync(path.join(repo, "b.go"), "//go:build linux\n\npackage a\n\nvar B = 2\n");
+		commit("build constraint only");
+		check("⑭ 新文件只有构建约束行 → 放行（//go:build 是编译器输入，不是注释）", checkRun(repo, "base").violations.length === 0);
+
+		writeFileSync(path.join(repo, "b.go"), "//go:build linux\n\n// Package a 是自测用的包。\npackage a\n\nvar B = 2\n");
+		commit("build constraint + package doc");
+		check("⑮ 构建约束 + 单行包注释 → 放行", checkRun(repo, "base").violations.length === 0);
+
+		writeFileSync(path.join(repo, "b.go"), "//go:build linux\n\n// Package a 是自测用的包。\n// 第二行描述。\npackage a\n\nvar B = 2\n");
+		commit("build constraint + two-line package doc");
+		check("⑯ 构建约束不免第二行包注释 → 判红", checkRun(repo, "base").violations.length === 1);
+
+		writeFileSync(path.join(repo, "b.go"), "//go:build linux\n\npackage a\n\n// 解释性注释\nvar B = 2\n");
+		commit("build constraint + body comment");
+		check("⑰ 构建约束不是解释性注释的免死金牌 → 判红", checkRun(repo, "base").violations.length === 1);
+
+		writeFileSync(path.join(repo, "b.go"), "// Package a 是自测用的包。\npackage a\n\nvar B = 2\n");
+		commit("back to single package doc line again");
 
 		writeFileSync(path.join(repo, "a.go"), "// Package a 是自测用的包。\npackage a\n// 旧注释\nvar A = 1\n");
 		commit("package doc in existing file");

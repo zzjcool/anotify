@@ -152,7 +152,7 @@ func (d *DB) RestorePlaybookRelease(ctx context.Context, namespaceID, slug, rele
 		if err != nil {
 			return fmt.Errorf("restore playbook: %w", err)
 		}
-		now := Now()
+		now := d.now()
 		installID := newID("ins")
 		for _, snap := range cand.createCaps {
 			a := snap.Artifact()

@@ -124,7 +124,7 @@ func (d *DB) CreateNode(ctx context.Context, n *Node) (token string, err error) 
 		n.Status = NodeStatusOffline
 	}
 	if n.CreatedAt == 0 {
-		n.CreatedAt = Now()
+		n.CreatedAt = d.now()
 	}
 	if n.ResourceVersion == 0 {
 		n.ResourceVersion = 1
@@ -307,7 +307,7 @@ func (d *DB) UpdateNodeStatus(ctx context.Context, nodeID, status string) error 
 	}
 	res, err := d.ExecContext(ctx,
 		`UPDATE nodes SET status = ?, last_seen_at = ?, resource_version = resource_version + 1
-		  WHERE id = ?`, status, Now(), nodeID)
+		  WHERE id = ?`, status, d.now(), nodeID)
 	if err != nil {
 		return fmt.Errorf("update node status: %w", err)
 	}
@@ -325,7 +325,7 @@ func (d *DB) SetNodeDraining(ctx context.Context, nodeID string, draining bool, 
 	if draining {
 		res, err = d.ExecContext(ctx,
 			`UPDATE nodes SET draining = 1, drained_at = ?, drained_by = ?, resource_version = resource_version + 1
-			  WHERE id = ? AND draining = 0`, Now(), strings.TrimSpace(actor), nodeID)
+			  WHERE id = ? AND draining = 0`, d.now(), strings.TrimSpace(actor), nodeID)
 	} else {
 		res, err = d.ExecContext(ctx,
 			`UPDATE nodes SET draining = 0, drained_at = NULL, drained_by = '', resource_version = resource_version + 1
@@ -365,7 +365,7 @@ func nodeRowsAffected(res sql.Result, op string) error {
 
 func (d *DB) TouchNode(ctx context.Context, nodeID string, at int64) error {
 	if at == 0 {
-		at = Now()
+		at = d.now()
 	}
 	res, err := d.ExecContext(ctx,
 		`UPDATE nodes SET last_seen_at = ? WHERE id = ?`, at, nodeID)

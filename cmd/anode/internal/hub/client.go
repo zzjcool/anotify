@@ -333,8 +333,8 @@ func (c *Client) runSession(ctx context.Context) error {
 	// 保活 + 硬心跳：都与本会话同生共死（连接一断，两个循环也随之结束）。
 	pingCtx, stopPing := context.WithCancel(ctx)
 	defer stopPing()
-	go c.keepalive(pingCtx, conn)
-	go c.watchHeartbeat(pingCtx, conn)
+	go c.keepalive(pingCtx, conn)      // goroutine-owner: runSession(pingCtx 取消)
+	go c.watchHeartbeat(pingCtx, conn) // goroutine-owner: runSession(pingCtx 取消)
 
 	if err := c.Send(c.Handler.Hello()); err != nil {
 		return err
@@ -521,7 +521,7 @@ func (c *Client) dispatch(ctx context.Context, conn *websocket.Conn, frame any) 
 		if h, ok := c.Handler.(interface {
 			HandleDeploy(context.Context, *protocol.CapabilityDeployFrame) *protocol.CapabilityDeployedFrame
 		}); ok {
-			go func() {
+			go func() { // goroutine-owner: dispatch(conn 关闭后 Send 失败即退出)
 				ack := h.HandleDeploy(ctx, f)
 				if ack == nil {
 					return
@@ -557,13 +557,13 @@ func (c *Client) dispatch(ctx context.Context, conn *websocket.Conn, frame any) 
 		}
 	case *protocol.UpgradeFrame:
 		if h, ok := c.Handler.(OpsHandler); ok {
-			go h.HandleUpgrade(ctx, f, c.Send)
+			go h.HandleUpgrade(ctx, f, c.Send) // goroutine-owner: dispatch(conn 关闭后 Send 失败即退出)
 		} else {
 			c.logf("hub: 未接线 upgrade 帧（忽略）")
 		}
 	case *protocol.LogsRequestFrame:
 		if h, ok := c.Handler.(OpsHandler); ok {
-			go func() {
+			go func() { // goroutine-owner: dispatch(conn 关闭后 Send 失败即退出)
 				resp := h.HandleLogsRequest(ctx, f)
 				if resp == nil {
 					return
@@ -582,7 +582,7 @@ func (c *Client) dispatch(ctx context.Context, conn *websocket.Conn, frame any) 
 
 // sendAsync 在独立 goroutine 里发一帧（读循环不因写超时停摆）。
 func (c *Client) sendAsync(frame any) {
-	go func() {
+	go func() { // goroutine-owner: sendAsync(conn 关闭后 Send 失败即退出)
 		if err := c.Send(frame); err != nil {
 			c.logf("hub: 发送 %T 失败: %v", frame, err)
 		}

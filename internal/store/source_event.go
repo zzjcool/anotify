@@ -262,7 +262,7 @@ func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.
 		return nil, false, ErrResourceVersionRequired
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 	payload := string(in.Payload)
 	if len(in.Payload) == 0 || !json.Valid(in.Payload) {
