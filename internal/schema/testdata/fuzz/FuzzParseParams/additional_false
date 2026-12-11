@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\",\"minimum\":1}},\"additionalProperties\":false}")

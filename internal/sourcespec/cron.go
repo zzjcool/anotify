@@ -99,6 +99,9 @@ func parseCronField(field string, min, max int, name string) (map[int]bool, bool
 		if lo < min || hi > max || lo > hi {
 			return nil, false, fmt.Errorf("cron %s 字段超出范围 [%d,%d]: %q", name, min, max, part)
 		}
+		if step > hi-lo+1 {
+			return nil, false, fmt.Errorf("cron %s 字段步长 %d 超过区间宽度 %d: %q", name, step, hi-lo+1, part)
+		}
 		for v := lo; v <= hi; v += step {
 			out[v] = true
 		}
