@@ -219,21 +219,44 @@ func TestCollectMutantsSkipsBuildExcludedFiles(t *testing.T) {
 			t.Fatalf("%s 在当前平台不被编译（文件名后缀或 //go:build 排除），变异只会记成存活", m.file)
 		}
 	}
+	plan9Fixture, err := parseSource(filepath.Join(root, fixtureRoot, "constraints", "probe_plan9.go"))
+	if err != nil {
+		t.Fatalf("解析 probe_plan9.go: %v", err)
+	}
+	if len(plan9Fixture.candidates()) == 0 {
+		t.Fatal("probe_plan9.go 没有变异体 —— 这条用例证明不了 _plan9 后缀被过滤")
+	}
 
-	tagged, err := parseSource(filepath.Join(root, "internal/server/embed_dist.go"))
+	tagged := t.TempDir()
+	bodies := map[string]string{
+		"plain.go":        "package probe\n\nfunc plain(n int) int {\n\tif n < 3 {\n\t\treturn 1\n\t}\n\treturn 2\n}\n",
+		"helper_plan9.go": "package probe\n\nfunc helper(n int) int {\n\tif n < 3 {\n\t\treturn 1\n\t}\n\treturn 2\n}\n",
+		"tagged.go":       "//go:build mutfix_never_enabled\n\npackage probe\n\nfunc tagged(n int) int {\n\tif n <= 4 {\n\t\treturn 1\n\t}\n\treturn 2\n}\n",
+	}
+	for name, body := range bodies {
+		if err := os.WriteFile(filepath.Join(tagged, name), []byte(body), 0o644); err != nil {
+			t.Fatalf("写 %s: %v", name, err)
+		}
+	}
+	picked, err := collectMutants(tagged, ".")
 	if err != nil {
-		t.Fatalf("解析被 //go:build 排除的文件: %v", err)
+		t.Fatalf("枚举临时夹具: %v", err)
 	}
-	if len(tagged.candidates()) == 0 {
-		t.Fatal("internal/server/embed_dist.go 没有变异体 —— 这条用例证明不了 //go:build 被过滤")
+	if len(picked) == 0 {
+		t.Fatal("临时夹具上产出了 0 个变异")
 	}
-	server, err := collectMutants(root, "internal/server")
-	if err != nil {
-		t.Fatalf("枚举 internal/server: %v", err)
+	for _, m := range picked {
+		if m.file != "plain.go" {
+			t.Fatalf("%s 在当前平台不被编译（文件名后缀或 //go:build 排除），变异只会记成存活", m.file)
+		}
 	}
-	for _, m := range server {
-		if m.file == "embed_dist.go" {
-			t.Fatal("embed_dist.go 的 //go:build embeddist 在当前平台不成立，它的变异只会记成存活")
+	for _, name := range []string{"helper_plan9.go", "tagged.go"} {
+		src, err := parseSource(filepath.Join(tagged, name))
+		if err != nil {
+			t.Fatalf("解析 %s: %v", name, err)
+		}
+		if len(src.candidates()) == 0 {
+			t.Fatalf("%s 没有变异体 —— 这条用例证明不了它的排除来自编译条件", name)
 		}
 	}
 }
@@ -296,11 +319,13 @@ func TestReportFieldsAndSummary(t *testing.T) {
 	rep := report{
 		SchemaVersion: 1,
 		GeneratedAt:   "2026-12-11T00:00:00Z",
-		MaxPerPackage: 8,
+		DefaultSample: 8,
 		Score:         0.75,
 		Packages: []packageReport{{
 			Package:        "internal/x",
 			Total:          9,
+			SampleLimit:    32,
+			SampleFrom:     sampleFromBaseline,
 			Sampled:        8,
 			Killed:         3,
 			Survived:       1,
@@ -318,7 +343,7 @@ func TestReportFieldsAndSummary(t *testing.T) {
 	if err := json.Unmarshal(payload, &top); err != nil {
 		t.Fatalf("报告不是合法 JSON: %v", err)
 	}
-	for _, key := range []string{"schemaVersion", "generatedAt", "maxPerPackage", "packages", "score"} {
+	for _, key := range []string{"schemaVersion", "generatedAt", "defaultSample", "packages", "score"} {
 		if _, ok := top[key]; !ok {
 			t.Fatalf("报告缺少字段 %q：%s", key, payload)
 		}
@@ -327,7 +352,7 @@ func TestReportFieldsAndSummary(t *testing.T) {
 	if err := json.Unmarshal(top["packages"], &pkgs); err != nil || len(pkgs) != 1 {
 		t.Fatalf("packages 不是数组: %v", err)
 	}
-	for _, key := range []string{"package", "total", "sampled", "killed", "survived", "invalid", "timedOut", "score", "survivors", "invalidMutants", "durationMs"} {
+	for _, key := range []string{"package", "total", "sampleLimit", "sampleFrom", "sampled", "killed", "survived", "invalid", "timedOut", "score", "survivors", "invalidMutants", "durationMs"} {
 		if _, ok := pkgs[0][key]; !ok {
 			t.Fatalf("包报告缺少字段 %q：%s", key, payload)
 		}
@@ -335,7 +360,7 @@ func TestReportFieldsAndSummary(t *testing.T) {
 
 	var buf bytes.Buffer
 	writeSummary(&buf, rep, "mutation-report.json")
-	for _, want := range []string{"internal/x", "x.go:7", "不可编译", "0.75", "mutation-report.json"} {
+	for _, want := range []string{"internal/x", "x.go:7", "不可编译", "0.75", "mutation-report.json", "32*", "基线登记的 sample", "-max 默认（8）"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Fatalf("摘要缺少 %q：\n%s", want, buf.String())
 		}
@@ -389,13 +414,13 @@ func TestCheckRatchet(t *testing.T) {
 
 func TestPackageSampleOverridesDefault(t *testing.T) {
 	base := baseline{Packages: map[string]baselinePackage{"internal/lease": {Sample: 32}}}
-	if got := sampleSize(base, "internal/lease", 8); got != 32 {
-		t.Fatalf("登记包自己的抽样规模 %d 没生效，想 32", got)
+	if got, from := sampleSize(base, "internal/lease", 8); got != 32 || from != sampleFromBaseline {
+		t.Fatalf("登记包自己的抽样规模 %d（来源 %q）没生效，想 32（来源 %q）", got, from, sampleFromBaseline)
 	}
-	if got := sampleSize(base, "internal/route", 8); got != 8 {
-		t.Fatalf("没登记的包要用默认抽样规模，实际 %d", got)
+	if got, from := sampleSize(base, "internal/route", 8); got != 8 || from != sampleFromFlag {
+		t.Fatalf("没登记的包要用默认抽样规模，实际 %d（来源 %q）", got, from)
 	}
-	if got := sampleSize(baseline{}, "internal/route", 8); got != 8 {
-		t.Fatalf("没有基线时要用默认抽样规模，实际 %d", got)
+	if got, from := sampleSize(baseline{}, "internal/route", 8); got != 8 || from != sampleFromFlag {
+		t.Fatalf("没有基线时要用默认抽样规模，实际 %d（来源 %q）", got, from)
 	}
 }

@@ -599,7 +599,9 @@ cat mutation-report.json          # 分数 + 存活清单（file:line 与算子�
 
 - 登记包的变异体数量在几十到几千级（`go run ./cmd/mutate -dry-run` 复算），所以必须抽样：每轮等距抽 `MUTATION_MAX` 个，
   抽到的集合只由抽样规模决定，所以分数可复现；全量跑是小时级，不是 PR 面的事。基线里某个包可以单独用 `"sample"`
-  抬高自己的抽样规模（`internal/lease` 用它，理由见下条），默认取 `MUTATION_MAX`。
+  抬高自己的抽样规模（`internal/lease` 用它，理由见下条），默认取 `MUTATION_MAX`。报告把两处抽样规模分开写清：顶层
+  `defaultSample` 只是 `-max` 的值，每包的 `sampleLimit` + `sampleFrom`（`baseline` / `flag`）才是这一包实际用的上限与来源，
+  摘要也逐行打印上限（基线登记的打 `*`）—— 读报告不用猜「8 还是 32」。
 - **并行只影响墙钟，不影响判据**：每个变异体都从原始文件重新 parse，AST 只活在跑它的那个 goroutine 里（每个 slot 另有自己的
   包副本），所以 `-jobs 4` 与 `-jobs 1` 的存活清单逐条相同（`TestConcurrentSlotsMatchSerialRun` 用弱夹具对照两轮），
   `go test -race ./cmd/mutate` 无竞态。上一版是每个文件只 parse 一次、多个 worker 共享同一份 AST：`-race` 直接报 DATA RACE，

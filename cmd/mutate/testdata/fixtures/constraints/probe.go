@@ -1,6 +1,6 @@
 package mutfix
 
-func Probe(n int) int {
+func probe(n int) int {
 	if n < 3 {
 		return 1
 	}

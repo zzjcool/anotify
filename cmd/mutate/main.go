@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,11 @@ const (
 	statusSurvived = "survived"
 	statusInvalid  = "invalid"
 	statusTimedOut = "timedOut"
+)
+
+const (
+	sampleFromBaseline = "baseline"
+	sampleFromFlag     = "flag"
 )
 
 const minScoredMutants = 6
@@ -37,6 +43,8 @@ type mutantRef struct {
 type packageReport struct {
 	Package        string      `json:"package"`
 	Total          int         `json:"total"`
+	SampleLimit    int         `json:"sampleLimit"`
+	SampleFrom     string      `json:"sampleFrom"`
 	Sampled        int         `json:"sampled"`
 	Killed         int         `json:"killed"`
 	Survived       int         `json:"survived"`
@@ -51,7 +59,7 @@ type packageReport struct {
 type report struct {
 	SchemaVersion int             `json:"schemaVersion"`
 	GeneratedAt   string          `json:"generatedAt"`
-	MaxPerPackage int             `json:"maxPerPackage"`
+	DefaultSample int             `json:"defaultSample"`
 	Packages      []packageReport `json:"packages"`
 	Score         float64         `json:"score"`
 }
@@ -79,7 +87,7 @@ func run(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("mutate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	pkgList := fs.String("pkgs", "", "空格分隔的包列表（与位置参数等价）")
-	maxMutants := fs.Int("max", 0, "每包变异上限（0 = 不限）")
+	maxMutants := fs.Int("max", 0, "每包变异上限（0 = 不限；基线里登记了 sample 的包以基线为准）")
 	dryRun := fs.Bool("dry-run", false, "只枚举变异体数量，不跑测试")
 	timeoutSeconds := fs.Int("timeout", 300, "单个变异体（及基线）的测试上界秒数")
 	jobs := fs.Int("jobs", 1, "并行槽数")
@@ -118,10 +126,11 @@ func run(args []string, stdout io.Writer) error {
 	if *dryRun {
 		return dryRunPackages(root, pkgs, *maxMutants, base, stdout)
 	}
-	rep := report{SchemaVersion: 1, GeneratedAt: time.Now().UTC().Format(time.RFC3339), MaxPerPackage: *maxMutants}
+	rep := report{SchemaVersion: 1, GeneratedAt: time.Now().UTC().Format(time.RFC3339), DefaultSample: *maxMutants}
 	totalKilled, totalSurvived := 0, 0
 	for _, pkg := range pkgs {
-		opt := runOptions{maxMutants: sampleSize(base, pkg, *maxMutants), jobs: *jobs, timeout: *timeoutSeconds}
+		limit, from := sampleSize(base, pkg, *maxMutants)
+		opt := runOptions{sampleLimit: limit, sampleFrom: from, jobs: *jobs, timeout: *timeoutSeconds}
 		pr, err := runPackage(root, pkg, opt)
 		if err != nil {
 			return fmt.Errorf("%s: %w", pkg, err)
@@ -164,28 +173,45 @@ func dryRunPackages(root string, pkgs []string, maxMutants int, base baseline, w
 		if err != nil {
 			return fmt.Errorf("%s: %w", pkg, err)
 		}
-		fmt.Fprintf(w, "%-28s 变异体 %6d（本轮跑 %d）\n", pkg, len(mutants), len(sample(mutants, sampleSize(base, pkg, maxMutants))))
+		limit, _ := sampleSize(base, pkg, maxMutants)
+		fmt.Fprintf(w, "%-28s 变异体 %6d（本轮跑 %d，上限 %s）\n", pkg, len(mutants), len(sample(mutants, limit)), sampleLimitLabel(limit))
 	}
 	return nil
 }
 
-func sampleSize(base baseline, pkg string, def int) int {
+func sampleSize(base baseline, pkg string, def int) (int, string) {
 	if floor, ok := base.Packages[pkg]; ok && floor.Sample > 0 {
-		return floor.Sample
+		return floor.Sample, sampleFromBaseline
 	}
-	return def
+	return def, sampleFromFlag
+}
+
+func sampleLimitLabel(limit int) string {
+	if limit <= 0 {
+		return "不限"
+	}
+	return strconv.Itoa(limit)
 }
 
 func writeSummary(w io.Writer, rep report, out string) {
-	fmt.Fprintf(w, "%-28s %6s %6s %6s %7s %7s %6s  %s\n", "package", "total", "sampled", "killed", "survived", "invalid", "score", "time")
+	fmt.Fprintf(w, "%-28s %6s %6s %7s %6s %8s %7s %6s  %s\n", "package", "total", "limit", "sampled", "killed", "survived", "invalid", "score", "time")
+	fromBaseline := false
 	for _, p := range rep.Packages {
-		fmt.Fprintf(w, "%-28s %6d %6d %6d %7d %7d %6.2f  %s\n", p.Package, p.Total, p.Sampled, p.Killed, p.Survived, p.Invalid, p.Score, time.Duration(p.DurationMS)*time.Millisecond)
+		limit := sampleLimitLabel(p.SampleLimit)
+		if p.SampleFrom == sampleFromBaseline {
+			limit += "*"
+			fromBaseline = true
+		}
+		fmt.Fprintf(w, "%-28s %6d %6s %7d %6d %8d %7d %6.2f  %s\n", p.Package, p.Total, limit, p.Sampled, p.Killed, p.Survived, p.Invalid, p.Score, time.Duration(p.DurationMS)*time.Millisecond)
 		for _, s := range p.Survivors {
 			fmt.Fprintf(w, "    存活 %s:%d %s（%s）\n", s.File, s.Line, s.Op, s.Desc)
 		}
 		for _, s := range p.InvalidMutants {
 			fmt.Fprintf(w, "    不可编译 %s:%d %s（%s，不计入分母）\n", s.File, s.Line, s.Op, s.Desc)
 		}
+	}
+	if fromBaseline {
+		fmt.Fprintf(w, "  * 上限来自基线登记的 sample；其余包用 -max 默认（%s）\n", sampleLimitLabel(rep.DefaultSample))
 	}
 	fmt.Fprintf(w, "总分 %.2f（报告：%s）\n", rep.Score, out)
 }
@@ -361,20 +387,21 @@ func collectMutants(root, pkg string) ([]mutant, error) {
 }
 
 type runOptions struct {
-	maxMutants int
-	jobs       int
-	timeout    int
+	sampleLimit int
+	sampleFrom  string
+	jobs        int
+	timeout     int
 }
 
 func runPackage(root, pkg string, opt runOptions) (packageReport, error) {
 	start := time.Now()
-	rep := packageReport{Package: pkg, Survivors: []mutantRef{}, InvalidMutants: []mutantRef{}}
+	rep := packageReport{Package: pkg, SampleLimit: opt.sampleLimit, SampleFrom: opt.sampleFrom, Survivors: []mutantRef{}, InvalidMutants: []mutantRef{}}
 	mutants, err := collectMutants(root, pkg)
 	if err != nil {
 		return rep, err
 	}
 	rep.Total = len(mutants)
-	mutants = sample(mutants, opt.maxMutants)
+	mutants = sample(mutants, opt.sampleLimit)
 	rep.Sampled = len(mutants)
 	jobs := opt.jobs
 	if jobs < 1 {
