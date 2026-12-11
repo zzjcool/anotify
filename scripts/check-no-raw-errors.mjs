@@ -33,7 +33,7 @@ export const RULES = [
 	},
 	{
 		id: "RAW_ERR_IN_STATUS_DOC500",
-		target: "writeAPIError",
+		target: "newStatusDoc",
 		re: /newStatusDoc\s*\(\s*(?:500|http\.StatusInternalServerError)\s*,[^;]*err\s*\.\s*Error\s*\(\s*\)/,
 		hint: "信封 500 的 message 不许是 err.Error()：手拼 500 doc 一律不写，走 writeAPIError(w, err)（它会把原文压进日志、正文回固定文案）",
 	},
@@ -341,14 +341,27 @@ export function selfTest() {
 		missingRuleTargets([{ id: "X" }], live.texts).map((p) => p.code),
 		["RULE_TARGET_UNDECLARED"],
 	);
+	t(
+		"每条规则的 target 必须出现在它自己的正则里（target = 锚点符号，不是推荐替代）",
+		RULES.filter((r) => !r.re.source.includes(r.target)).map((r) => r.id),
+		[],
+	);
 	t("真仓库里每条规则的目标符号都真实存在", missingRuleTargets(allRules(), live.texts).length, 0);
 	const renamed = live.texts.map((f) =>
+		f.path === "internal/server/api_status.go" ? { ...f, text: f.text.replace("func newStatusDoc(", "func newStatusEnvelope(") } : f,
+	);
+	t(
+		"改掉正则锚点 newStatusDoc（规则目标消失）⇒ 判红并点名 RAW_ERR_IN_STATUS_DOC500（不是绿）",
+		missingRuleTargets(allRules(), renamed).map((p) => p.rule),
+		["RAW_ERR_IN_STATUS_DOC500"],
+	);
+	const renamedHint = live.texts.map((f) =>
 		f.path === "internal/server/api_status.go" ? { ...f, text: f.text.replace("func writeAPIError(", "func writeAPIErrorRenamed(") } : f,
 	);
 	t(
-		"改掉 writeAPIError（规则目标消失）⇒ 判红并点名 RAW_ERR_IN_STATUS_DOC500（不是绿）",
-		missingRuleTargets(allRules(), renamed).map((p) => p.rule),
-		["RAW_ERR_IN_STATUS_DOC500"],
+		"改掉 hint 推荐的替代 writeAPIError 不会让规则失明（target 不认推荐替代）⇒ 绿",
+		missingRuleTargets(allRules(), renamedHint).length,
+		0,
 	);
 	t("已退役的死规则目标（writeAPIStatus）不再被任何规则引用", allRules().some((r) => r.target === "writeAPIStatus"), false);
 

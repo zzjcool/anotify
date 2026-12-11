@@ -107,10 +107,9 @@
  * ── 用法 ────────────────────────────────────────────────────────────────
  *   node scripts/check-annotations.mjs               # 体检（CI 用）；有 findings ⇒ exit 1
  *   node scripts/check-annotations.mjs --report      # 盘点：只列 findings，不判红，exit 0
- *   node scripts/check-annotations.mjs --counts      # 复算登记的 @count 命令：数字不一致 exit 1 / 无法复算 exit 2
  *   node scripts/check-annotations.mjs --self-test   # 守卫自身的红/绿自证
  *   node scripts/check-annotations.mjs --help
- *   退出码：0 = 通过 / 1 = 有 findings / 2 = 用法或环境问题（含「一个文件都没扫到」）
+ *   退出码：0 = 通过 / 1 = 有 findings / 2 = 用法或环境问题（含「一个文件都没扫到」；`--counts` 的锚点丢失/声明数字缺失也算 2）
  *
  * ── 扫描范围 ────────────────────────────────────────────────────────────
  *   代码：web/**\/*.js、web-src/**\/*.html、internal/**\/*.go、scripts/**\/*.mjs、
@@ -1410,8 +1409,6 @@ export function judge(counts, { claimBaseline, countBaseline, mins, coverage } =
 	return out;
 }
 
-/* ---------- @count 复算（--counts） ---------- */
-
 export const COUNT_CHECKS = [
 	{
 		id: "guard-script-floor",
@@ -1439,7 +1436,12 @@ export const COUNT_CHECKS = [
 	},
 ];
 
-const COUNTS_FATAL = new Set(["COUNT_CHECKS_EMPTY", "COUNT_UNMEASURABLE"]);
+const COUNTS_FATAL = new Set([
+	"COUNT_CHECKS_EMPTY",
+	"COUNT_UNMEASURABLE",
+	"COUNT_ANCHOR_STALE",
+	"COUNT_DECLARED_MISSING",
+]);
 
 export function sumCaptures(re, text) {
 	const m = re.exec(String(text ?? ""));
@@ -2277,7 +2279,6 @@ function selfTest() {
 		}
 	}
 
-	// ㉞～㊷ --counts：登记的 @count 命令与文档数字复算（#1168 洞 3）
 	{
 		const FIXTURE_DOC = "守卫下限 `MIN_GUARD_SCRIPTS`（现 30） @count node scripts/lib/guards.mjs --list\n";
 		const one = {
@@ -2307,14 +2308,14 @@ function selfTest() {
 		);
 		const stale = go([one], { "docs/a.md": "守卫下限 30 行，锚点被删了一行\n" }, execFx(0, "下限 30 个守卫脚本"));
 		check(
-			"㊱ --counts：@count 锚点行没了/命令改了 → COUNT_ANCHOR_STALE（登记与文档各说各话）",
-			codesOf(stale).join() === "COUNT_ANCHOR_STALE" && stale.plans.length === 0,
+			"㊱ --counts：@count 锚点行没了/命令改了 → COUNT_ANCHOR_STALE（exit 2：登记与文档各说各话）",
+			codesOf(stale).join() === "COUNT_ANCHOR_STALE" && stale.plans.length === 0 && countsExitCode(stale.findings) === 2,
 			JSON.stringify(stale),
 		);
 		const noDeclared = go([one], { "docs/a.md": "守卫下限（无数字） @count node scripts/lib/guards.mjs --list\n" }, execFx(0, "下限 30 个守卫脚本"));
 		check(
-			"㊲ --counts：锚点行读不出声明数字 → COUNT_DECLARED_MISSING（不把「没得比」当绿）",
-			codesOf(noDeclared).join() === "COUNT_DECLARED_MISSING",
+			"㊲ --counts：锚点行读不出声明数字 → COUNT_DECLARED_MISSING（exit 2，不把「没得比」当绿）",
+			codesOf(noDeclared).join() === "COUNT_DECLARED_MISSING" && countsExitCode(noDeclared.findings) === 2,
 			JSON.stringify(noDeclared),
 		);
 		const failedCmd = go([one], { "docs/a.md": FIXTURE_DOC }, execFx(2, "下限 30 个守卫脚本"));

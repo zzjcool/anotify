@@ -168,6 +168,7 @@ export function parseMakefile(text) {
 }
 
 const TARGET_TOKEN = /^[A-Za-z0-9_.-]+$/;
+const MAKE_ASSIGN_TOKEN = /^[A-Za-z_][A-Za-z0-9_.]*[+:?]?=/;
 const MAKE_OPTION_WITH_VALUE = new Set([
 	"-C",
 	"--directory",
@@ -180,11 +181,8 @@ const MAKE_OPTION_WITH_VALUE = new Set([
 	"-W",
 	"--what-if",
 	"--eval",
-	"-j",
-	"--jobs",
-	"-l",
-	"--load-average",
 ]);
+const MAKE_OPTION_OPTIONAL_NUMBER = new Set(["-j", "--jobs", "-l", "--load-average"]);
 const SHELL_TAIL = /[;&|)<>`"']+$/;
 const SHELL_HEAD = /^[;&|(`"]+/;
 
@@ -192,19 +190,23 @@ export function makeTargetsOfLine(line) {
 	const out = [];
 	for (const m of line.matchAll(/\$\(MAKE\)/g)) {
 		const tokens = line.slice(m.index + m[0].length).split(/\s+/).filter(Boolean);
-		let target = null;
+		const found = [];
 		for (let i = 0; i < tokens.length; i++) {
-			const head = tokens[i].replace(SHELL_TAIL, "").replace(SHELL_HEAD, "");
+			const raw = tokens[i];
+			const head = raw.replace(SHELL_TAIL, "").replace(SHELL_HEAD, "");
+			const endsCommand = SHELL_TAIL.test(raw);
 			if (!head) break;
-			if (head.startsWith("-")) {
+			const isOption = head.startsWith("-");
+			if (!isOption && !MAKE_ASSIGN_TOKEN.test(head)) {
+				if (!TARGET_TOKEN.test(head)) break;
+				found.push(head);
+			} else if (isOption) {
 				if (MAKE_OPTION_WITH_VALUE.has(head)) i++;
-				continue;
+				else if (MAKE_OPTION_OPTIONAL_NUMBER.has(head) && /^\d+$/.test(tokens[i + 1] ?? "")) i++;
 			}
-			if (!TARGET_TOKEN.test(head)) break;
-			target = head;
-			break;
+			if (endsCommand) break;
 		}
-		out.push(target);
+		out.push(...(found.length ? found : [null]));
 	}
 	return out;
 }
@@ -533,14 +535,58 @@ function selfTest() {
 		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) -C sub check-a\n"),
 	}, null);
 
-	const optsLine = makeTargetsOfLine("\t$(MAKE) --no-print-directory build-server anode");
-	const optValue = makeTargetsOfLine("\t$(MAKE) -C sub -s check-a");
-	const noTarget = makeTargetsOfLine("\t$(MAKE) -n -s --");
-	if (JSON.stringify(optsLine) === JSON.stringify(["build-server"]) && JSON.stringify(optValue) === JSON.stringify(["check-a"]) && JSON.stringify(noTarget) === JSON.stringify([null])) {
-		console.log("  ✅ ㉙ makeTargetsOfLine：选项剥离 / -C 取值 / 只有选项 → null");
+	run("㉛ $(MAKE) FOO=bar check-a（make 变量赋值不是目标）→ 绿", {
+		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) FOO=bar check-a\n"),
+	}, null);
+	run("㉜ $(MAKE) -j check-a（-j 的计数参数可选，不吞目标）→ 绿", {
+		makefileText: MAKEFILE.replace("\t$(MAKE) check-a\n", "\t$(MAKE) -j check-a\n"),
+	}, null);
+
+	const parsed = {
+		multi: makeTargetsOfLine("\t$(MAKE) --no-print-directory build-server anode"),
+		optValue: makeTargetsOfLine("\t$(MAKE) -C sub -s check-a"),
+		noTarget: makeTargetsOfLine("\t$(MAKE) -n -s --"),
+		assign: makeTargetsOfLine("\t$(MAKE) FOO=bar check-a"),
+		jobsBare: makeTargetsOfLine("\t$(MAKE) -j check-a"),
+		jobsCount: makeTargetsOfLine("\t$(MAKE) -j 4 check-a"),
+		shellTail: makeTargetsOfLine("\t@if [ -n x ]; then $(MAKE) --no-print-directory check-a; fi"),
+	};
+	const wantParsed = {
+		multi: ["build-server", "anode"],
+		optValue: ["check-a"],
+		noTarget: [null],
+		assign: ["check-a"],
+		jobsBare: ["check-a"],
+		jobsCount: ["check-a"],
+		shellTail: ["check-a"],
+	};
+	if (JSON.stringify(parsed) === JSON.stringify(wantParsed)) {
+		console.log("  ✅ ㉙ makeTargetsOfLine：选项剥离 / -C 取值 / 多目标 / VAR=值 / -j / shell 结尾 / 只有选项 → null");
 	} else {
 		failed++;
-		console.error(`  ❌ ㉙ makeTargetsOfLine —— ${JSON.stringify({ optsLine, optValue, noTarget })}`);
+		console.error(`  ❌ ㉙ makeTargetsOfLine —— ${JSON.stringify({ parsed, wantParsed })}`);
+	}
+
+	const realTargets = parseMakefile(readRepoText("Makefile") ?? "").targets;
+	const realRuns = targetExecutions(realTargets, "ci");
+	const droppedEdges = [...realTargets].flatMap(([name, t]) =>
+		t.lines.flatMap((l) => makeTargetsOfLine(l).filter((x) => x === null).map(() => name)),
+	);
+	const notOnce = ["check-dist-fresh", "test", "check-guard-manifest", "check-annotations"].filter(
+		(t) => realRuns.get(t) !== 1,
+	);
+	const multiTargetEdge =
+		(realRuns.get("anode") ?? 0) > 0 &&
+		(realTargets.get("build")?.lines ?? []).flatMap((l) => makeTargetsOfLine(l)).filter((t) => t === "build-server" || t === "anode").length === 2;
+	if (notOnce.length === 0 && droppedEdges.length === 0 && multiTargetEdge) {
+		console.log(
+			"  ✅ ㉚ 真 Makefile：ci 里 check-dist-fresh / test / check-guard-manifest / check-annotations 各恰跑 1 次，$(MAKE) 多目标两条边都记"
+		);
+	} else {
+		failed++;
+		console.error(
+			`  ❌ ㉚ 真 Makefile 执行图 —— ${JSON.stringify({ notOnce, droppedEdges, buildServer: realRuns.get("build-server"), anode: realRuns.get("anode") })}`,
+		);
 	}
 
 	if (failed) {
@@ -548,7 +594,7 @@ function selfTest() {
 		return 1;
 	}
 	console.log(
-		"\n✅ 自测通过（缺自测/漏登记/过期登记/重复登记/跑两遍/没接线/不可达/下限/python/变量展开/空跑/代跑/注释 recipe/重复 $(MAKE)/双 sub-make 可达/注释里的 --self-test/用法字符串/注释里的 self_test()/@echo/帮助文本带等号/解析器丢 target/make 选项剥离/只有选项/空目标 二十九态）",
+		"\n✅ 自测通过（缺自测/漏登记/过期登记/重复登记/跑两遍/没接线/不可达/下限/python/变量展开/空跑/代跑/注释 recipe/重复 $(MAKE)/双 sub-make 可达/注释里的 --self-test/用法字符串/注释里的 self_test()/@echo/帮助文本带等号/解析器丢 target/make 选项剥离/多目标/VAR=值/-j/只有选项/空目标/真 Makefile 执行图 三十二态）",
 	);
 	return 0;
 }
