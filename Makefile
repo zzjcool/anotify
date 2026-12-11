@@ -53,7 +53,7 @@ TIMINGS_GO := $(TIMINGS_DIR)/go.json
 TIMINGS_OUT := $(TIMINGS_DIR)/summary.json
 NODE_TEST_TAP = node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents agent-context check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go lint-go-core agent-gate check-errcheck tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation check-timings timings
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents agent-context check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard check-reap tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go lint-go-core agent-gate check-errcheck tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation check-timings timings
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -510,6 +510,12 @@ tmp-leak-guard: ## 临时目录泄漏守卫：自测 + 静态检查（毫秒级�
 	$(TMP_GUARD) --self-test
 	$(TMP_GUARD) --lint
 
+# 节点自清理（issue-fix nightly 的 reap 步骤）：/tmp 是 tmpfs，被 SIGKILL 的 nightly
+# 留下的 go-build* / Test* / anotify-* 吃的是内存，且会让下一次更容易被 kill。
+# 判据本身要有执行者：fixture 沙箱里真 git init + commit，把「该删 / 不该删」两侧都跑一遍。
+check-reap: ## 节点自清理脚本（scripts/reap-node.sh）：fixture 沙箱真跑 git，dry-run 与 --apply 两侧
+	bash scripts/reap-node.selftest.sh
+
 # Go 静态门禁（docs/lint-guards.md §1 的 L7）：把「AGENTS.md 写了但从没人查」的两条纪律
 # 变成可执行断言（gofmt / 包注释），再用 staticcheck 兜住真正确性类问题
 # （nil 解引用、无效 break、append 结果丢弃、误用 deprecated API…）。
@@ -654,6 +660,9 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	@# 本机可能同时有别的 e2e / 测试在跑（并行子 agent、另一个 worktree 的
 	@# make ci），集合差会把别人漏的算到本次头上（实测发生过）。
 	$(MAKE) tmp-leak-guard
+	@# 回收面的判据（issue-fix nightly 的 reap 步骤）：白名单 / 已合并 / 干净 / 保留期四道闸门，
+	@# 每一道都要有 fixture 证据，否则脚本会安静地删掉别人的工作树。
+	$(MAKE) check-reap
 	$(TMP_GUARD) -- $(MAKE) test
 	@# 耗时表与预算判定（#1175）：`make test` 落的 go 日志 + 上面 node 单测的 TAP 一起出表。
 	$(MAKE) timings

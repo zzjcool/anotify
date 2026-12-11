@@ -75,18 +75,21 @@ spec:
         }
 
         : > "$art_dir/steps.txt"
+        run_step reap         ./scripts/reap-node.sh --apply --repo "$repo_dir" --report "$art_dir/reap-report.json"
         run_step ci           make ci
         run_step e2e          make e2e
         run_step race         make test-race
         run_step repeat       make test-repeat
 
-        red_steps=$(awk '$2 != 0 {print $1}' "$art_dir/steps.txt" | tr '\n' ' ')
+        red_steps=$(awk '$1 != "reap" && $2 != 0 {print $1}' "$art_dir/steps.txt" | tr '\n' ' ')
 
         agent=${AGENT_CMD:-pi}
         agent_args=${AGENT_ARGS:--p --mode json}
         prompt="仓库 $repo 的分支 $branch（$short）刚跑完每晚全量测试，失败的步骤：${red_steps:-（无）}。
 
-        每一步的完整输出在 $art_dir/step-<名字>.log（ci / e2e / race / repeat）。
+        每一步的完整输出在 $art_dir/step-<名字>.log（reap / ci / e2e / race / repeat）。
+        reap 只做本机回收（默认 dry-run，这里带 --apply），它的 report 在 $art_dir/reap-report.json；
+        reap 失败不计入 red_steps：回收是腾空间，不是被测对象。
 
         你的任务**不是修**，是把失败分类清楚，让下一步知道该不该动手、动哪里。
 
