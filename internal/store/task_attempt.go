@@ -516,7 +516,7 @@ func (d *DB) ReapSupersededResultAuthorized(ctx context.Context, auth NodeAuthor
 		return false, nil
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	var retv0 bool
 	if err := d.writeTx(ctx, fmt.Sprintf("reap superseded result %s/%d", taskID, attempt), func(ex txExec) error {
@@ -583,7 +583,7 @@ func (d *DB) ReapTaskAttempt(ctx context.Context, in ReapedInputs) (bool, error)
 	}
 	now := in.Now
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	reason := in.Reason
 	if reason == "" {

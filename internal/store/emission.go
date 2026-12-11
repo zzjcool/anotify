@@ -187,7 +187,7 @@ func (d *DB) EmitAuthorized(ctx context.Context, auth EmitAuth, rec *EmitRecord,
 			ErrLeaseMismatch, auth.TaskID, rec.TaskID)
 	}
 	if auth.Now == 0 {
-		auth.Now = Now()
+		auth.Now = d.now()
 	}
 	data := rec.Data
 	if len(data) == 0 {
@@ -320,7 +320,7 @@ func (d *DB) writeEmitPlannedFactsOn(ctx context.Context, ex queryExec, rec *Emi
 		return nil, nil
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	// 计划事实挂在发起 emit 的逻辑任务上（namespace/trace/父子关系都以它为准）。
 	var (

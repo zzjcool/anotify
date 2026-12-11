@@ -67,7 +67,7 @@ func (d *DB) AppendSourceAudit(ctx context.Context, in SourceAuditInput) (*Sourc
 		return nil, fmt.Errorf("source audit: invalid detail")
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 	entry := &SourceAuditEntry{
 		ID:          NewSourceAuditID(),

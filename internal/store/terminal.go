@@ -93,6 +93,7 @@ func finishTxGuarded(ctx context.Context, ex queryExec, in FinishInput) (bool, e
 		if err := reapAttemptForSlotOn(ctx, ex, in.TaskID, in.Reap, in.Now); err != nil {
 			return false, err
 		}
+		assertTerminalConvergedOn(ctx, ex, in.TaskID, in.Reap)
 	}
 	return true, nil
 }
@@ -184,6 +185,6 @@ func reapAndReleaseSlotOn(ctx context.Context, ex queryExec, b slotBinding, now 
 }
 
 func (d *DB) ReleaseSlot(ctx context.Context, nodeID, instanceID, taskID string, attempt int) error {
-	_, err := releaseSlotBindingOn(ctx, d, slotBinding{NodeID: nodeID, InstanceID: instanceID, TaskID: taskID, Attempt: attempt}, Now())
+	_, err := releaseSlotBindingOn(ctx, d, slotBinding{NodeID: nodeID, InstanceID: instanceID, TaskID: taskID, Attempt: attempt}, d.now())
 	return err
 }

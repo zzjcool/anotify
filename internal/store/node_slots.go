@@ -9,12 +9,12 @@ import (
 )
 
 func (d *DB) UpsertInstances(ctx context.Context, nodeID string, specs []InstanceSpec) ([]*NodeInstance, error) {
-	return d.UpsertInstancesAt(ctx, nodeID, specs, Now())
+	return d.UpsertInstancesAt(ctx, nodeID, specs, d.now())
 }
 
 func (d *DB) UpsertInstancesAt(ctx context.Context, nodeID string, specs []InstanceSpec, now int64) ([]*NodeInstance, error) {
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	node, err := d.GetNode(ctx, nodeID)
 	if err != nil {
@@ -172,7 +172,7 @@ func (d *DB) FreeSlotsByNode(ctx context.Context, nodeIDs []string) (map[string]
 func (d *DB) MarkInstancesDead(ctx context.Context, nodeID string) error {
 	if _, err := d.ExecContext(ctx,
 		`UPDATE node_instances SET alive = 0, updated_at = ? WHERE node_id = ?`,
-		Now(), nodeID); err != nil {
+		d.now(), nodeID); err != nil {
 		return fmt.Errorf("mark instances dead: %w", err)
 	}
 	return nil
@@ -183,7 +183,7 @@ func (d *DB) MarkNodeOffline(ctx context.Context, nodeID string, now int64) erro
 		return fmt.Errorf("mark node offline: empty node_id")
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	return d.writeTx(ctx, "mark node offline", func(ex txExec) error {
 		res, err := ex.execContext(ctx,
@@ -249,7 +249,7 @@ func (d *DB) ReclaimStaleSlots(ctx context.Context, nodeID string, observations 
 		return 0, fmt.Errorf("reclaim stale slots: empty node_id")
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	if len(observations) == 0 {
 		return 0, nil
@@ -364,7 +364,7 @@ func (d *DB) ReclaimLostExecutions(ctx context.Context, nodeID string, reconnect
 		return out, nil
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	var retv0 LostExecutionReclaim
 	if err := d.writeTx(ctx, "reclaim lost executions", func(ex txExec) error {
@@ -523,7 +523,7 @@ func (d *DB) LeaseSlot(ctx context.Context, nodeID, taskID string, attempt int, 
 	if taskID == "" || attempt <= 0 || leaseID == "" || slot < 0 {
 		return "", fmt.Errorf("lease slot: taskID/attempt/leaseID/slot required")
 	}
-	instanceID, err := bindSlotOn(ctx, d, nodeID, slot, taskID, attempt, leaseID, "", 0, Now())
+	instanceID, err := bindSlotOn(ctx, d, nodeID, slot, taskID, attempt, leaseID, "", 0, d.now())
 	return instanceID, err
 }
 

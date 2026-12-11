@@ -136,7 +136,7 @@ func (d *DB) InsertEvent(ctx context.Context, e *Event, now int64, windowSec int
 		return false, ErrReservedEventSource
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	payload := string(e.Payload)
 	if len(e.Payload) == 0 || !json.Valid(e.Payload) {

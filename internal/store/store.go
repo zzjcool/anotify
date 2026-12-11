@@ -43,6 +43,7 @@ type DB struct {
 	stmts        stmtCache
 	leaseTTL     atomic.Int64 // 租约时长（纳秒；0 = 协议下限），见 lease_config.go
 	registration atomic.Int32 // 自助注册闸门（#574；0 = RegistrationOpen），见 registration.go
+	clock        atomic.Pointer[clockHolder]
 	path         string
 }
 
@@ -148,7 +149,9 @@ func openDB(path, driver string, modify func(*migrationSet), maxConns int) (*DB,
 	if path != ":memory:" {
 		dbPath = path
 	}
-	return &DB{DB: db, stmts: newStmtCache(), path: dbPath}, nil
+	opened := &DB{DB: db, stmts: newStmtCache(), path: dbPath}
+	opened.SetClock(realClock{})
+	return opened, nil
 }
 
 // maxConnsFromEnv 读 ANOTIFY_DB_MAX_CONNS；非法值回落到默认（不静默改成 0，
@@ -165,7 +168,7 @@ func maxConnsFromEnv() int {
 	return n
 }
 
-// Now 返回当前 unixepoch 秒（供各写入点统一使用）。
+// Now 返回当前 unixepoch 秒（包级兜底；*DB 内一律走 d.now()，见 clock.go）。
 func Now() int64 { return time.Now().Unix() }
 
 // MaintainStats 是一次「运行期」的统计维护：先按 SQLite 的建议补**缺失**统计，再对 `tasks` 做一次

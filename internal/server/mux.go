@@ -324,7 +324,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		MaxAge: cfg.PendingMaxAge(),
 	})
 	doneBP := app.trackBackground()
-	go func() {
+	go func() { // goroutine-owner: App.trackBackground(doneBP)
 		defer doneBP()
 		bp.Run(ctx)
 	}()
@@ -684,7 +684,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 // 否则每次优雅停机都会在日志里留下三条像故障的 WARN。
 func (a *App) runBackgroundLoop(ctx context.Context, name string, run func(context.Context) error) {
 	done := a.trackBackground()
-	go func() {
+	go func() { // goroutine-owner: App.trackBackground(done)
 		defer done()
 		err := run(ctx)
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

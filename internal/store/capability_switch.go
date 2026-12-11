@@ -163,7 +163,7 @@ func (d *DB) SetCapabilitySwitch(ctx context.Context, in CapabilitySwitchInput) 
 		return nil, err
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 
 	var retv0 *CapabilitySwitch
@@ -212,7 +212,7 @@ func (d *DB) AppendCapabilityAudit(ctx context.Context, in CapabilityAuditInput)
 		return nil, err
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 	return appendCapabilityAuditOn(ctx, d, in)
 }

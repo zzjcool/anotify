@@ -24,7 +24,7 @@ const terminalSlotGrace int64 = 600
 func (d *DB) ConvergeTerminalLedgers(ctx context.Context, now int64) (LedgerConvergence, error) {
 	var out LedgerConvergence
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	var retv0 LedgerConvergence
 	if err := d.writeTx(ctx, "converge terminal ledgers", func(ex txExec) error {

@@ -87,7 +87,7 @@ func (d *DB) BeginArtifactUpload(ctx context.Context, auth EmitAuth, in protocol
 		return nil, err
 	}
 	if auth.Now == 0 {
-		auth.Now = Now()
+		auth.Now = d.now()
 	}
 	var retv0 *ArtifactUpload
 	if err := d.writeTx(ctx, "artifact upload", func(ex txExec) error {
@@ -166,7 +166,7 @@ func (d *DB) registerArtifactUpload(ctx context.Context, auth EmitAuth, u *Artif
 		return empty, 0, ErrArtifactHashMismatch
 	}
 	if auth.Now == 0 {
-		auth.Now = Now()
+		auth.Now = d.now()
 	}
 	var retv0 protocol.ArtifactUploadResponse
 	var retv1 int
@@ -360,7 +360,7 @@ func (d *DB) GetTaskArtifactDownload(ctx context.Context, namespaceID, taskID, s
 		return nil, ErrNotFound
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	var attempt int
 	if err := d.QueryRowContext(ctx, `SELECT attempt FROM tasks WHERE id=? AND namespace_id=? AND reported=1`, taskID, namespaceID).Scan(&attempt); errors.Is(err, sql.ErrNoRows) {
@@ -418,7 +418,7 @@ func (d *DB) ExpireArtifactObjects(ctx context.Context, now int64, limit int) ([
 		return out, nil
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	var retv0 []ArtifactObjectID
 	if err := d.writeTx(ctx, "expire artifact objects", func(ex txExec) error {
@@ -489,7 +489,7 @@ func (d *DB) AckArtifactObjectPurged(ctx context.Context, id ArtifactObjectID, n
 		return ErrNotFound
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	res, err := d.ExecContext(ctx, `UPDATE task_artifact_objects SET purged_at=COALESCE(purged_at,?) WHERE id=? AND expired_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM task_artifact_uploads u WHERE u.object_id=task_artifact_objects.id)`, now, id.id)
 	if err != nil {

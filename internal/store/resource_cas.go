@@ -155,7 +155,7 @@ func (d *DB) DeleteCapability(ctx context.Context, namespaceID, name, expectedVe
 			return &CapabilityLockedError{Capability: name, Consumers: consumers}
 		}
 		res, err := ex.execContext(ctx, `UPDATE capability_versions SET deleted_at = ?, resource_version = resource_version + 1
-		WHERE namespace_id = ? AND name = ? AND id = ? AND resource_version = ? AND `+capabilityLivePredicate, Now(), namespaceID, name, cur.ID, cur.ResourceVersion)
+		WHERE namespace_id = ? AND name = ? AND id = ? AND resource_version = ? AND `+capabilityLivePredicate, d.now(), namespaceID, name, cur.ID, cur.ResourceVersion)
 		if err != nil {
 			return fmt.Errorf("delete capability: %w", err)
 		}
@@ -163,7 +163,7 @@ func (d *DB) DeleteCapability(ctx context.Context, namespaceID, name, expectedVe
 			return err
 		}
 		if _, err := ex.execContext(ctx, `UPDATE capability_versions SET deleted_at = ?, resource_version = resource_version + 1
-		WHERE namespace_id = ? AND name = ? AND `+capabilityLivePredicate, Now(), namespaceID, name); err != nil {
+		WHERE namespace_id = ? AND name = ? AND `+capabilityLivePredicate, d.now(), namespaceID, name); err != nil {
 			return fmt.Errorf("delete capability versions: %w", err)
 		}
 		if _, err := ex.execContext(ctx, `DELETE FROM edges WHERE namespace_id = ? AND from_is_source = 0 AND from_ref = ?`, namespaceID, name); err != nil {

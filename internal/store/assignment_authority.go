@@ -59,7 +59,7 @@ func (d *DB) ProposeTaskAssignment(ctx context.Context, in AssignmentProposalInp
 		return AssignmentProposal{}, fmt.Errorf("%w: propose 必须带 proposedAttempt", ErrNoAssignment)
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 	if p, ok, err := d.liveProposal(ctx, in); err != nil {
 		return AssignmentProposal{}, err
@@ -268,7 +268,7 @@ func (d *DB) RejectAssignmentAuthorized(ctx context.Context, auth NodeAuthorizat
 			ErrNodeIdentityMismatch, in.NodeID, auth.NodeID)
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 
 	return d.writeTx(ctx, "reject assignment "+in.TaskID, func(ex txExec) error {

@@ -455,7 +455,7 @@ func (d *DB) PutSystemConfig(ctx context.Context, cfg *SystemConfig, rv int64) e
 		   resource_version = excluded.resource_version,
 		   updated_at = excluded.updated_at`,
 			cfg.RetentionEventTTLSec, cfg.RetentionTaskTTLSec, cfg.RetentionResultTTLSec,
-			next, Now()); err != nil {
+			next, d.now()); err != nil {
 			return fmt.Errorf("put system config: %w", err)
 		}
 		if err := ex.commit(); err != nil {
@@ -505,7 +505,7 @@ func (d *DB) SeedSystemConfigIfEmpty(ctx context.Context, cfg *SystemConfig) (bo
 		   (id, retention_event_ttl_sec, retention_task_ttl_sec,
 		    retention_result_ttl_sec, resource_version, updated_at)
 		 VALUES (1,?,?,?,1,?)`,
-		cfg.RetentionEventTTLSec, cfg.RetentionTaskTTLSec, cfg.RetentionResultTTLSec, Now())
+		cfg.RetentionEventTTLSec, cfg.RetentionTaskTTLSec, cfg.RetentionResultTTLSec, d.now())
 	if err != nil {
 		return false, fmt.Errorf("seed system config: %w", err)
 	}
@@ -941,7 +941,7 @@ func (d *DB) RecordApplied(ctx context.Context, nodeID string, revision int64, h
 		if err := nodeExistsOn(ctx, ex, nodeID); err != nil {
 			return err
 		}
-		now := Now()
+		now := d.now()
 		if _, err := ex.execContext(ctx,
 			`INSERT INTO node_configs
 		   (node_id, namespaces, applied_revision, applied_hash, applied_at, updated_at)
@@ -1018,7 +1018,7 @@ func (d *DB) RecordHello(ctx context.Context, nodeID string, facts NodeFacts,
 	if err != nil {
 		return err
 	}
-	now := Now()
+	now := d.now()
 
 	return d.writeTx(ctx, "record hello", func(ex txExec) error {
 		res, err := ex.execContext(ctx,
