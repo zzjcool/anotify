@@ -12,7 +12,7 @@
  *   a. 静态下限（防假绿）：样例数 ≥ FILE_FLOOR；每个样例必须含 `workDir:`；每个样例的
  *      key 数（按 `键:` 行数近似，下界）≥ KEY_FLOOR。达不到就是 findings。
  *   b. 执行：所有样例真的过 `internal/artifact` 的 Parse —— 复用仓库已有的样例门
- *      （internal/playbook/examples_test.go 的同款思路），入口是
+ *      （internal/pkgspec/examples_test.go 的同款思路），入口是
  *      `go test ./internal/artifact -run TestExampleCapabilities`，本脚本不复制解析逻辑。
  *   c. 变异自证（--self-test）：在临时副本上做三处破坏（删 workDir / 删 requires.values /
  *      删被引用的 params.project），每一处都必须让 b 失败并出现对应短码；未破坏的副本必须

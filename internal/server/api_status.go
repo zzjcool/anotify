@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
@@ -209,7 +209,7 @@ func errorToStatusDoc(err error) *statusDoc {
 
 	var locked *store.CapabilityLockedError
 	if errors.As(err, &locked) {
-		return newStatusDoc(http.StatusConflict, playbook.CodeDependencyLocked, locked.Error(), capabilityLockDetails(locked))
+		return newStatusDoc(http.StatusConflict, pkgspec.CodeDependencyLocked, locked.Error(), capabilityLockDetails(locked))
 	}
 
 	// #554：被源引用的凭据不删；causes 逐条列引用者（源名），客户端据此改 secretRef。
@@ -350,7 +350,7 @@ func capabilityLockDetails(e *store.CapabilityLockedError) *statusDetails {
 	causes := make([]statusCause, 0, len(e.Consumers))
 	for _, c := range e.Consumers {
 		causes = append(causes, statusCause{
-			Reason:  playbook.CodeDependencyLocked,
+			Reason:  pkgspec.CodeDependencyLocked,
 			Field:   "name",
 			Message: fmt.Sprintf("预案 %q 的 release %q 依赖它（先卸载该 release）", c.Playbook, c.Release),
 		})

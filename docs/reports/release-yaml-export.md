@@ -3,6 +3,8 @@
 
 # 按 release 导出实例装出的对象 YAML + 详情页查看（#536）
 
+> frozen-doc: #1164 把 `internal/playbook` 更名为 `internal/pkgspec`（安装包纯逻辑下沉），下面记的命令与输出是当时那一跳的原件
+
 as_of: 2026-11-22 · area: `server` / `store` / `playbook` / `web` / `e2e` · 迁移块不变（仍 `7 playbook_requires`）
 起点 `main@ab0a4fc9`（含 #534 / PR #535）
 

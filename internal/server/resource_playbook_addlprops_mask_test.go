@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 // pbAddlValuesBlock 是包内 spec.values（additionalProperties + prefixItems 两种形态，
@@ -156,7 +156,7 @@ func TestPlaybookResourceAdditionalPropertiesMaskedOnRead(t *testing.T) {
 	if len(rcpt.Unapplied) != 1 || rcpt.Install.ID == "" {
 		t.Fatalf("安装回执形状不对: %s", rec.Body.String())
 	}
-	if got := rcpt.Values["secrets"].(map[string]any)["alpha"]; got != playbook.MaskedValue {
+	if got := rcpt.Values["secrets"].(map[string]any)["alpha"]; got != pkgspec.MaskedValue {
 		t.Fatalf("安装回执 values.secrets.alpha 没打码: %#v", got)
 	}
 
@@ -190,7 +190,7 @@ func TestPlaybookResourceAdditionalPropertiesMaskedOnRead(t *testing.T) {
 	}{{"declared", single.Unapplied[0].Declared}, {"actual", single.Unapplied[0].Actual}} {
 		params := pbMaskParamsOf(t, side.v)
 		for _, key := range []string{"byKey", "byKeyOther", "nestedPin", "tuplePin"} {
-			if got := params[key]; got != playbook.MaskedValue {
+			if got := params[key]; got != pkgspec.MaskedValue {
 				t.Fatalf("单回执 %s.params[%s] 没打码: %#v", side.name, key, got)
 			}
 		}
@@ -245,7 +245,7 @@ func TestPlaybookResourceAdditionalPropertiesMaskedOnRead(t *testing.T) {
 	for _, side := range []string{"declared", "actual"} {
 		params := pbMaskParamsOf(t, entry[side])
 		for _, key := range []string{"byKey", "byKeyOther", "nestedPin", "tuplePin"} {
-			if got := params[key]; got != playbook.MaskedValue {
+			if got := params[key]; got != pkgspec.MaskedValue {
 				t.Fatalf("status.unapplied %s.params[%s] 没打码: %#v", side, key, got)
 			}
 		}

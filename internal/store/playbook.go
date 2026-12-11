@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 // 预案（Playbook）领域（v4，playbook.md）：目录包 = 清单 + 回执，不是所有权；本文件是安装包在 store 的唯一落点。
 // ① 包体是「文件集合」原文（`playbooks.files`），render / install 每次从它 Parse；
 // ② 安装**只做加法**（I-P1）：想改已有东西的差异进回执 unapplied[]；
-// ③ 回执是**审计**不是锁：dryRun 不写，删包不删回执；形状由 `internal/playbook` 算。
+// ③ 回执是**审计**不是锁：dryRun 不写，删包不删回执；形状由 `internal/pkgspec` 算。
 // 事务内读一律走 txExec（见 txexec.go）；任何读错误都不允许被当成「库是空的」。
 
 // 预案写路径的哨兵错误。
@@ -52,7 +52,7 @@ type PlaybookRow struct {
 	UpdatedAt       int64 `json:"updatedAt"`
 }
 
-// PlaybookVersionEntry 是版本历史的一行（读模型：不回包体原文，只回身份 + 摘要）。 digest 与回执的 `playbook.filesDigest` 同一个算法（playbook.FilesDigest），所以 「这次装的是哪一版」能与版本列表逐字对上，不用人眼比文件。
+// PlaybookVersionEntry 是版本历史的一行（读模型：不回包体原文，只回身份 + 摘要）。 digest 与回执的 `playbook.filesDigest` 同一个算法（pkgspec.FilesDigest），所以 「这次装的是哪一版」能与版本列表逐字对上，不用人眼比文件。
 type PlaybookVersionEntry struct {
 	Version     int    `json:"version"`
 	FilesDigest string `json:"filesDigest"`
@@ -151,7 +151,7 @@ func (d *DB) CreatePlaybookAs(ctx context.Context, namespaceID, slug string, fil
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
-	pkg, err := playbook.Parse(files)
+	pkg, err := pkgspec.Parse(files)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (d *DB) CreatePlaybookAs(ctx context.Context, namespaceID, slug string, fil
 		return nil, fmt.Errorf("%w: 路径 slug %q ≠ 包内 metadata.name %q", ErrPlaybookSlugMismatch, slug, pkg.Name)
 	}
 	// #737：发布期拦「并发 >1 + 共享执行根」。安装期不重判——版本行不可变，升级后旧包得照旧装得上。
-	if err := playbook.CheckPublishConcurrencyIsolation(pkg); err != nil {
+	if err := pkgspec.CheckPublishConcurrencyIsolation(pkg); err != nil {
 		return nil, err
 	}
 	rawFiles, err := json.Marshal(pkg.Files)
@@ -291,7 +291,7 @@ func (d *DB) ReplacePlaybookAs(ctx context.Context, namespaceID, slug string, ex
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
-	pkg, err := playbook.Parse(files)
+	pkg, err := pkgspec.Parse(files)
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +303,7 @@ func (d *DB) ReplacePlaybookAs(ctx context.Context, namespaceID, slug string, ex
 		return nil, fmt.Errorf("%w: 路径 slug %q ≠ 包内 metadata.name %q", ErrPlaybookSlugMismatch, slug, pkg.Name)
 	}
 	// #737：发布期拦「并发 >1 + 共享执行根」；已发布过的版本不受影响（只在换包体时判）。
-	if err := playbook.CheckPublishConcurrencyIsolation(pkg); err != nil {
+	if err := pkgspec.CheckPublishConcurrencyIsolation(pkg); err != nil {
 		return nil, err
 	}
 	rawFiles, err := json.Marshal(pkg.Files)
@@ -320,7 +320,7 @@ func (d *DB) ReplacePlaybookAs(ctx context.Context, namespaceID, slug string, ex
 			return err
 		}
 		// 「内容变了」的判据是包体自己的 digest（与回执 / 版本列表同一个算法），不看 mtime / rv。
-		changed := playbook.FilesDigest(row.Files) != playbook.FilesDigest(pkg.Files)
+		changed := pkgspec.FilesDigest(row.Files) != pkgspec.FilesDigest(pkg.Files)
 		now := Now()
 		if _, err := ex.execContext(ctx,
 			`UPDATE playbooks
@@ -358,12 +358,12 @@ func (d *DB) ReplacePlaybookAs(ctx context.Context, namespaceID, slug string, ex
 //	RenderPlaybook 是 `render` 端点（§2.4）：只读包体 → Parse → Render。**纯只读**：不读安装冲突库、不写库、不产生回执 （D19：render 是 helm template，dryRun 才读库），所以它不可能因为库里已有同名能力而失败，也不会留下任何行；
 //
 // release 只影响模板渲染（`{{release.name}}`），不读库，所以 render 不判 release 冲突。
-func (d *DB) RenderPlaybook(ctx context.Context, namespaceID, slug, release string, values map[string]any) (*playbook.RenderResult, error) {
+func (d *DB) RenderPlaybook(ctx context.Context, namespaceID, slug, release string, values map[string]any) (*pkgspec.RenderResult, error) {
 	return d.RenderPlaybookVersion(ctx, namespaceID, slug, release, 0, values)
 }
 
 // RenderPlaybookVersion 是带**版本钉住**的 RenderPlaybook：version <= 0 = 当前版本（逐字同旧行为）。 钉住的版本与 install 走同一个 resolvePlaybookFiles，预览与真装不会用两份不同的文件。
-func (d *DB) RenderPlaybookVersion(ctx context.Context, namespaceID, slug, release string, version int, values map[string]any) (*playbook.RenderResult, error) {
+func (d *DB) RenderPlaybookVersion(ctx context.Context, namespaceID, slug, release string, version int, values map[string]any) (*pkgspec.RenderResult, error) {
 	row, err := d.GetPlaybook(ctx, namespaceID, slug)
 	if err != nil {
 		return nil, err
@@ -372,22 +372,22 @@ func (d *DB) RenderPlaybookVersion(ctx context.Context, namespaceID, slug, relea
 	if err != nil {
 		return nil, err
 	}
-	pkg, err := playbook.Parse(files)
+	pkg, err := pkgspec.Parse(files)
 	if err != nil {
 		return nil, err
 	}
-	return playbook.RenderForRelease(pkg, values, release)
+	return pkgspec.RenderForRelease(pkg, values, release)
 }
 
 // InstallPlaybook 在**一个 BEGIN IMMEDIATE 事务**里完成一次安装（§4.4 / §4.6）。release 是安装级 身份（Helm 语义）：空串 = 包名，同一个包可以有多套实例；要复用的行属于别的 release 时 Plan 给出 release_conflict，本函数在写之前返回（0 写）。顺序固定：读包体 → Render + 读快照 → Plan → 有 conflict 即返回 → INSERT create 条目 → INSERT 回执 → COMMIT（dryRun 在回执之后 Rollback）。 红线：Plan 说 reuse 的条目一行都不碰（不能走折叠更新路径）；读错误必须让整次安装失败； 不写 deployments / tasks / events dispatch（安装不部署）。
-func (d *DB) InstallPlaybook(ctx context.Context, namespaceID, slug, release string, values map[string]any, dryRun bool) (*playbook.Receipt, error) {
+func (d *DB) InstallPlaybook(ctx context.Context, namespaceID, slug, release string, values map[string]any, dryRun bool) (*pkgspec.Receipt, error) {
 	return d.InstallPlaybookVersion(ctx, namespaceID, slug, release, 0, values, dryRun)
 }
 
 // InstallPlaybookVersion 是带**版本钉住**的 InstallPlaybook：version <= 0 = 当前版本。
 // 回执里的 `playbook.version` / `playbook.filesDigest` 记的是**这次真的用的那一份**，
 // 所以 v1/v2 各装一份后，两份回执能各自指回自己的版本，不靠人眼比文件。
-func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, release string, version int, values map[string]any, dryRun bool) (*playbook.Receipt, error) {
+func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, release string, version int, values map[string]any, dryRun bool) (*pkgspec.Receipt, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
@@ -396,11 +396,11 @@ func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, rele
 		return nil, ErrNotFound
 	}
 	// release 的归一化放在事务之前：形状错是调用方输入错误（400），不必开事务。
-	rel, err := playbook.NormalizeRelease(release, slug)
+	rel, err := pkgspec.NormalizeRelease(release, slug)
 	if err != nil {
 		return nil, err
 	}
-	var retv0 *playbook.Receipt
+	var retv0 *pkgspec.Receipt
 	if err := d.writeTx(ctx, "install playbook: begin tx", func(ex txExec) error {
 		row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
 		if err != nil {
@@ -410,7 +410,7 @@ func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, rele
 		if err != nil {
 			return err
 		}
-		pkg, err := playbook.Parse(files)
+		pkg, err := pkgspec.Parse(files)
 		if err != nil {
 			return err
 		}
@@ -420,7 +420,7 @@ func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, rele
 
 		// ② 快照：每个查询的 error 都记录在 installSnapshot 里，Plan 之后统一裁决。
 		snap := newInstallSnapshot(ctx, ex, namespaceID)
-		plan, planErr := playbook.PlanForRelease(pkg, values, rel, snap)
+		plan, planErr := pkgspec.PlanForRelease(pkg, values, rel, snap)
 		if snap.err != nil {
 			// 读失败优先于「冲突」：快照不可信时任何判定都不作数（更不能写）。
 			return fmt.Errorf("install playbook %q: read snapshot: %w", slug, snap.err)
@@ -440,7 +440,7 @@ func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, rele
 
 		// ④ 只写 create 条目：能力在前、源在后（源入口边只对新源写；能力边随行重建）。
 		for _, pc := range plan.Capabilities {
-			if pc.Action != playbook.ActionCreate {
+			if pc.Action != pkgspec.ActionCreate {
 				continue
 			}
 			if err := insertInstalledCapabilityOn(ctx, ex, namespaceID, installID, pc); err != nil {
@@ -448,7 +448,7 @@ func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, rele
 			}
 		}
 		for _, ps := range plan.Sources {
-			if ps.Action != playbook.ActionCreate {
+			if ps.Action != pkgspec.ActionCreate {
 				continue
 			}
 			if err := d.createInstalledSourceOn(ctx, ex, namespaceID, installID, ps, now); err != nil {
@@ -463,7 +463,7 @@ func (d *DB) InstallPlaybookVersion(ctx context.Context, namespaceID, slug, rele
 		if plan.Skipped.Pinned, err = pinnedRefsOn(ctx, ex, namespaceID, plan.Skipped); err != nil { // 复用的对象也记
 			return fmt.Errorf("install playbook %q: %w", slug, err)
 		}
-		receipt := playbook.BuildReceipt(plan, plan.Values, plan.ValuesDigest, playbook.InstallMeta{
+		receipt := pkgspec.BuildReceipt(plan, plan.Values, plan.ValuesDigest, pkgspec.InstallMeta{
 			ID:        installID,
 			At:        time.Unix(now, 0).UTC().Format(time.RFC3339),
 			DryRun:    dryRun,
@@ -785,18 +785,18 @@ func anyArgs(ss []string) []any {
 }
 
 // normalizePinned 把回执两个 created 对象的 pinned 归一成 `[]`（#534 dependencies 的同一惯例）；**不改回执原文**。
-func normalizePinned(receipt *playbook.Receipt) {
+func normalizePinned(receipt *pkgspec.Receipt) {
 	if receipt.Created.Pinned == nil {
-		receipt.Created.Pinned = []playbook.PinnedRef{}
+		receipt.Created.Pinned = []pkgspec.PinnedRef{}
 	}
 	if receipt.Skipped.Pinned == nil {
-		receipt.Skipped.Pinned = []playbook.PinnedRef{}
+		receipt.Skipped.Pinned = []pkgspec.PinnedRef{}
 	}
 }
 
 // GetPlaybookInstall 按「历史 ns + 原 slug + installId」读取一次 install 的完整回执。
 // **不要求当前清单存在**：回执行的 playbook_id / playbook_slug 是快照，删包之后单条回执仍可按旧 slug 直达（§4.10 / D21）；未命中返回 ErrNotFound。
-func (d *DB) GetPlaybookInstall(ctx context.Context, namespaceID, slug, installID string) (*playbook.Receipt, error) {
+func (d *DB) GetPlaybookInstall(ctx context.Context, namespaceID, slug, installID string) (*pkgspec.Receipt, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
@@ -811,12 +811,12 @@ func (d *DB) GetPlaybookInstall(ctx context.Context, namespaceID, slug, installI
 	if err != nil {
 		return nil, fmt.Errorf("get playbook install: %w", err)
 	}
-	var receipt playbook.Receipt
+	var receipt pkgspec.Receipt
 	if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
 		return nil, fmt.Errorf("decode playbook install receipt: %w", err)
 	}
 	if receipt.Dependencies == nil {
-		receipt.Dependencies = []playbook.Dependency{}
+		receipt.Dependencies = []pkgspec.Dependency{}
 	}
 	normalizePinned(&receipt)
 	if receipt.Install.Release == "" {

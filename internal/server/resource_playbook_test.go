@@ -3,7 +3,7 @@ package server
 // Playbook 资源域的 HTTP 验收（W3 冻结形状 + playbook.md §6/§7）。
 //
 // 这一组用例只断言**传输面**（信封投影、CAS、冲突 0 写、删除只删清单），
-// 领域语义（12 格矩阵、回执内容）由 internal/playbook 与 internal/store 的用例覆盖：
+// 领域语义（12 格矩阵、回执内容）由 internal/pkgspec 与 internal/store 的用例覆盖：
 // 两层各测各的，避免在 handler 测试里再抄一遍矩阵。
 
 import (

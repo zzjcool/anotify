@@ -3,6 +3,8 @@
 
 # 预案安装的 release 身份（#505 · Helm 语义）
 
+> frozen-doc: #1164 把 `internal/playbook` 更名为 `internal/pkgspec`（安装包纯逻辑下沉），下面记的命令与输出是当时那一跳的原件
+
 as_of: 2026-11-21 · area: `store` / `playbook` / `server` / `web` / `e2e`
 分支 `pi-subagent/hw-nj/anotify-505-release-e9024221` · 迁移块 `2 playbook_release`
 

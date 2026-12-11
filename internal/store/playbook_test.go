@@ -3,7 +3,7 @@ package store
 // playbook（目录包）的数据层验收 —— v4 迁移。
 //
 // v4 的 playbook 是**真包**：`playbooks.files` 存 `{相对路径: 正文}` 原始包体
-// （含入口 `playbook.yaml`），render / install 每次都重新 Parse（internal/playbook）， 安装在一个 BEGIN IMMEDIATE 事务里完成「计划 → 建行 → 回执」。
+// （含入口 `playbook.yaml`），render / install 每次都重新 Parse（internal/pkgspec）， 安装在一个 BEGIN IMMEDIATE 事务里完成「计划 → 建行 → 回执」。
 //
 // v3 的那套模型（manifest 里的 items/edges/checks、端口、优先级、handler、
 // PlaybookChecks 的「装完再验」）在 v4 整体删除，因此下列 v3 用例**逐条退役**， 它们的保护点由本文件里真实存在的 v4 用例接走（映射见 TEST-MAPPING.md）：
@@ -20,7 +20,7 @@ package store
 //	…SkipsSourcePointingAtSameEntry / …LegacyManifestStillInstalls
 //	  → 退役：端口/优先级/handler/触发器映射/图边条目都属于 v3 manifest 模型。
 //	    v4 的等价事实是「引用必须可解析、无端口、next 是裸名或 name@version」，
-//	    由 internal/playbook 的 Parse/Render 校验（在 render/install 时统一生效），
+//	    由 internal/pkgspec 的 Parse/Render 校验（在 render/install 时统一生效），
 //	    以及本文件的 TestPlaybookSlugValidation / TestRenderPlaybookReadOnly 覆盖。
 //	v3 TestPlaybookManifestReservedOriginNames
 //	  → 旧能力禁名 github/cron/http/manual 退役；v4 合法名字由允许清单测试覆盖。
@@ -36,7 +36,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 )
 
@@ -264,7 +264,7 @@ func TestPlaybookEmptyManifestNormalized(t *testing.T) {
 	nsID, _ := newTestNS(t, db)
 
 	_, err := db.CreatePlaybook(ctx, nsID, "empty-one", map[string]string{}, "")
-	if !playbook.IsCode(err, playbook.CodeEntryMissing) {
+	if !pkgspec.IsCode(err, pkgspec.CodeEntryMissing) {
 		t.Fatalf("空包体应 entry_missing, got %v", err)
 	}
 	// 有入口但没有能力/源：合法（装出来什么也不建）
@@ -290,7 +290,7 @@ func TestPlaybookSlugValidation(t *testing.T) {
 	// 包内名字非法（大写/下划线/前导连字符）→ slug_invalid
 	for _, bad := range []string{"Bad", "a_b", "-lead"} {
 		_, err := db.CreatePlaybook(ctx, nsID, "", map[string]string{"playbook.yaml": pbEntry(bad, 1, nil, nil)}, "")
-		if !playbook.IsCode(err, playbook.CodeSlugInvalid) {
+		if !pkgspec.IsCode(err, pkgspec.CodeSlugInvalid) {
 			t.Fatalf("slug %q 应 slug_invalid, got %v", bad, err)
 		}
 	}
@@ -359,7 +359,7 @@ func TestRenderPlaybookReadOnly(t *testing.T) {
 	}
 
 	// 缺必填 values → values_missing（不是静默空串）
-	if _, err := db.RenderPlaybook(ctx, nsID, "pr-review", "", map[string]any{}); !playbook.IsCode(err, playbook.CodeValuesMissing) {
+	if _, err := db.RenderPlaybook(ctx, nsID, "pr-review", "", map[string]any{}); !pkgspec.IsCode(err, pkgspec.CodeValuesMissing) {
 		t.Fatalf("缺 project 应 values_missing, got %v", err)
 	}
 
@@ -826,11 +826,11 @@ func TestInstalledSourceNameFinalDefenseRollsBack(t *testing.T) {
 			db := newTestDB(t)
 			ctx := context.Background()
 			ns, _ := newTestNS(t, db)
-			pkg, err := playbook.Parse(pbBundle("defense"))
+			pkg, err := pkgspec.Parse(pbBundle("defense"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			plan, err := playbook.Plan(pkg, pbValues("a"), playbook.EmptyExisting())
+			plan, err := pkgspec.Plan(pkg, pbValues("a"), pkgspec.EmptyExisting())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -960,10 +960,10 @@ func TestPlaybookInstallCrossReleaseConflictZeroWrite(t *testing.T) {
 	installs := countRows(t, db, "playbook_installs")
 
 	_, err = db.InstallPlaybook(ctx, nsID, "fixed-name", "green", pbValues("demo"), false)
-	if !playbook.IsCode(err, playbook.CodeReleaseConflict) {
+	if !pkgspec.IsCode(err, pkgspec.CodeReleaseConflict) {
 		t.Fatalf("应 release_conflict, got %v", err)
 	}
-	pe := err.(*playbook.Error)
+	pe := err.(*pkgspec.Error)
 	if pe.Details["ownerRelease"] != "blue" || pe.Details["ownerInstallId"] != first.Install.ID {
 		t.Fatalf("details 要点名 owner: %+v", pe.Details)
 	}
@@ -992,7 +992,7 @@ func TestPlaybookInstallReleaseInvalid(t *testing.T) {
 	pbCreate(t, db, nsID, "bad-release", pbBundle("bad-release"))
 
 	_, err := db.InstallPlaybook(ctx, nsID, "bad-release", "Prod", pbValues("demo"), false)
-	if !playbook.IsCode(err, playbook.CodeInvalidPlaybook) {
+	if !pkgspec.IsCode(err, pkgspec.CodeInvalidPlaybook) {
 		t.Fatalf("应 invalid_playbook, got %v", err)
 	}
 	for _, table := range []string{"capability_versions", "sources", "playbook_installs"} {

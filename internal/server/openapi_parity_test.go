@@ -78,7 +78,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zzjcool/anotify/internal/artifact"
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/source"
@@ -523,7 +523,7 @@ func TestOpenAPIParityMutations(t *testing.T) {
 		}
 		wide["resource.yaml:RenderedCapability"] = schemaWitness{
 			Reason:  "变异用：证人指向一个不存在的符号",
-			Witness: "internal/playbook/playbook.go:NoSuchSymbolAnyMore",
+			Witness: "internal/pkgspec/playbook.go:NoSuchSymbolAnyMore",
 		}
 		problems := wideSchemaProblems(docs, wide)
 		requireProblem(t, "证人失效", problems, "证人")
@@ -3480,12 +3480,12 @@ func parityPairs() []parityPair {
 		{GoLabel: "playbookCondition", File: "resource.yaml", Schema: "PlaybookCondition", Sample: playbookCondition{}},
 		{GoLabel: "playbookItem", File: "resource.yaml", Schema: "PlaybookItem", Sample: playbookItem{}},
 		{GoLabel: "playbookSourceStatus", File: "resource.yaml", Schema: "PlaybookSourceStatus", Sample: playbookSourceStatus{}},
-		{GoLabel: "playbook.UnappliedEntry", File: "resource.yaml", Schema: "PlaybookUnappliedEntry", Sample: playbook.UnappliedEntry{}},
-		{GoLabel: "playbook.Receipt", File: "resource.yaml", Schema: "PlaybookReceipt", Sample: playbook.Receipt{}},
-		{GoLabel: "playbook.PinnedRef", File: "resource.yaml", Schema: "PlaybookPinnedRef", Sample: playbook.PinnedRef{}},
-		{GoLabel: "playbook.RenderResult", File: "resource.yaml", Schema: "PlaybookRenderResult", Sample: playbook.RenderResult{}},
-		{GoLabel: "playbook.Requirement", File: "resource.yaml", Schema: "PlaybookRequirement", Sample: playbook.Requirement{}},
-		{GoLabel: "playbook.Dependency", File: "resource.yaml", Schema: "PlaybookDependency", Sample: playbook.Dependency{}},
+		{GoLabel: "pkgspec.UnappliedEntry", File: "resource.yaml", Schema: "PlaybookUnappliedEntry", Sample: pkgspec.UnappliedEntry{}},
+		{GoLabel: "pkgspec.Receipt", File: "resource.yaml", Schema: "PlaybookReceipt", Sample: pkgspec.Receipt{}},
+		{GoLabel: "pkgspec.PinnedRef", File: "resource.yaml", Schema: "PlaybookPinnedRef", Sample: pkgspec.PinnedRef{}},
+		{GoLabel: "pkgspec.RenderResult", File: "resource.yaml", Schema: "PlaybookRenderResult", Sample: pkgspec.RenderResult{}},
+		{GoLabel: "pkgspec.Requirement", File: "resource.yaml", Schema: "PlaybookRequirement", Sample: pkgspec.Requirement{}},
+		{GoLabel: "pkgspec.Dependency", File: "resource.yaml", Schema: "PlaybookDependency", Sample: pkgspec.Dependency{}},
 		{GoLabel: "store.PlaybookInstallList", File: "resource.yaml", Schema: "PlaybookInstallList", Sample: store.PlaybookInstallList{}},
 		{GoLabel: "store.PlaybookVersionList", File: "resource.yaml", Schema: "PlaybookVersionList", Sample: store.PlaybookVersionList{}},
 		{GoLabel: "store.PlaybookVersionEntry", File: "resource.yaml", Schema: "PlaybookVersionEntry", Sample: store.PlaybookVersionEntry{}},
@@ -4739,11 +4739,11 @@ var wideSchemas = map[string]schemaWitness{
 	"resource.yaml:RenderedCapability": {
 		Reason: "渲染后的能力文档 = 用户 playbook 里的任意 YAML（字段集由用户的模板决定，不是中枢的类型）；" +
 			"中枢只做 JSON 层面的归一化，所以 schema 只能声明 additionalProperties",
-		Witness: "internal/playbook/playbook.go:RenderResult",
+		Witness: "internal/pkgspec/playbook.go:RenderResult",
 	},
 	"resource.yaml:RenderedSource": {
 		Reason:  "渲染后的源文档 = 用户 playbook 里的任意 YAML（同 RenderedCapability）；字段集由模板决定",
-		Witness: "internal/playbook/playbook.go:RenderResult",
+		Witness: "internal/pkgspec/playbook.go:RenderResult",
 	},
 	"resource.yaml:path:components.schemas.NodeStatus.properties.effectiveVars.additionalProperties": {
 		Reason: "effectiveVars 的 value 是 {value,source}，但 spec 用 additionalProperties: true 表达" +
@@ -4753,7 +4753,7 @@ var wideSchemas = map[string]schemaWitness{
 	"resource.yaml:PlaybookUpgradedEntry": {
 		Reason: "「已存在且被本次安装升级」的一条 = {name@version} 的任意投影（同 Rendered*：由用户包决定）；" +
 			"Go 侧是 []map[string]any / []string 的并集，没有固定字段",
-		Witness: "internal/playbook/playbook.go:Receipt",
+		Witness: "internal/pkgspec/playbook.go:Receipt",
 	},
 }
 

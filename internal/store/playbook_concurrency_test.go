@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 // pbSharedDirFiles 造一个「并发 2 + 脚本 cd 进节点目录」的包 —— #737 的形状。
@@ -43,8 +43,8 @@ func TestPublishRejectsSharedDirConcurrency(t *testing.T) {
 	nsID, _ := newTestNS(t, db)
 
 	_, err := db.CreatePlaybook(ctx, nsID, "shared-pkg", pbSharedDirFiles("shared-pkg"), "")
-	var pbErr *playbook.Error
-	if !errors.As(err, &pbErr) || pbErr.Code != playbook.CodeInvalidPlaybook {
+	var pbErr *pkgspec.Error
+	if !errors.As(err, &pbErr) || pbErr.Code != pkgspec.CodeInvalidPlaybook {
 		t.Fatalf("发布期应以 playbook_invalid 拒绝，实际 %v", err)
 	}
 	if !strings.Contains(err.Error(), "maxPerNode") {

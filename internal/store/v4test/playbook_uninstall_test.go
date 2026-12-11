@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -40,7 +40,7 @@ func pbuPackage(slug string) *pbPackage {
 	return p
 }
 
-func pbuInstall(t *testing.T, db *store.DB, nsID, slug, release string, values map[string]any) *playbook.Receipt {
+func pbuInstall(t *testing.T, db *store.DB, nsID, slug, release string, values map[string]any) *pkgspec.Receipt {
 	t.Helper()
 	r, err := db.InstallPlaybook(context.Background(), nsID, slug, release, values, false)
 	if err != nil {
@@ -374,7 +374,7 @@ func TestPlaybookUninstallErrors(t *testing.T) {
 	if _, err := db.UninstallPlaybookRelease(ctx, ns, "pb-one", "a", rB.Install.ID); !errors.Is(err, store.ErrPlaybookInstallMismatch) {
 		t.Fatalf("installId 不属于该 release 应 ErrPlaybookInstallMismatch，得到 %v", err)
 	}
-	if _, err := db.UninstallPlaybookRelease(ctx, ns, "pb-one", "Bad_Release", ""); playbook.Code(err) != playbook.CodeInvalidPlaybook {
+	if _, err := db.UninstallPlaybookRelease(ctx, ns, "pb-one", "Bad_Release", ""); pkgspec.Code(err) != pkgspec.CodeInvalidPlaybook {
 		t.Fatalf("release 形状非法应 invalid_playbook，得到 %v", err)
 	}
 	if _, err := db.UninstallPlaybookRelease(ctx, ns, "no-such-playbook", "a", ""); !errors.Is(err, store.ErrNotFound) {
