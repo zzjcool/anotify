@@ -390,7 +390,10 @@ check-fuzz: ## fuzz 接线检查：目标 / 语料 / Makefile / nightly 工作�
 # #1172：变异测试回答「断言抓得住吗」，覆盖率回答不了。登记包的变异体数量是
 # lease 98 / route 503 / store 7180，全量跑一次是小时级，所以每轮只抽 MUTATION_MAX 个
 # @count go run ./cmd/mutate -dry-run -max $(MUTATION_MAX) $(MUTATION_PACKAGES)
-# （等距抽样，跨文件分布；抽到的集合由 -max 完全决定，因此分数可复现）。
+# （等距抽样，跨文件分布；抽到的集合由抽样规模完全决定，因此分数可复现；
+# 基线里某个包可以用 "sample" 抬高自己的抽样规模——lease 的删语句变异大多不可编译，
+# 8 个抽样只剩 3 个进分母，所以它抽 32）。MUTATION_JOBS 只影响墙钟：每个变异体各自 parse，
+# jobs=4 与 jobs=1 的存活清单逐条相同（cmd/mutate 的并发用例对照）。
 # 分数与存活清单落在 mutation-report.json；低于 .anotify/mutation-baseline.json 的
 # minScore / maxSurvivors 即判红 —— 棘轮只能往上抬。
 MUTATION_PACKAGES ?= ./internal/lease ./internal/route ./internal/store

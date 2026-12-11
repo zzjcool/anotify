@@ -598,18 +598,35 @@ cat mutation-report.json          # 分数 + 存活清单（file:line 与算子�
 ```
 
 - 登记包的变异体数量在几十到几千级（`go run ./cmd/mutate -dry-run` 复算），所以必须抽样：每轮等距抽 `MUTATION_MAX` 个，
-  抽到的集合只由 `-max` 决定，所以分数可复现；全量跑是小时级，不是 PR 面的事。
+  抽到的集合只由抽样规模决定，所以分数可复现；全量跑是小时级，不是 PR 面的事。基线里某个包可以单独用 `"sample"`
+  抬高自己的抽样规模（`internal/lease` 用它，理由见下条），默认取 `MUTATION_MAX`。
+- **并行只影响墙钟，不影响判据**：每个变异体都从原始文件重新 parse，AST 只活在跑它的那个 goroutine 里（每个 slot 另有自己的
+  包副本），所以 `-jobs 4` 与 `-jobs 1` 的存活清单逐条相同（`TestConcurrentSlotsMatchSerialRun` 用弱夹具对照两轮），
+  `go test -race ./cmd/mutate` 无竞态。上一版是每个文件只 parse 一次、多个 worker 共享同一份 AST：`-race` 直接报 DATA RACE，
+  分数与存活清单随调度漂。`internal/lease` 曾经三次跑出 0.33/1.00/0.33，那就是这个竞态 —— **同一条命令两次跑分不同时先怀疑
+  引擎，别先把它算成「测试的性质」**。
 - 棘轮在 `.anotify/mutation-baseline.json`（每包 `minScore` 与 `maxSurvivors`，只能往上抬）。
   低于它 `make mutate` 直接非零退出，报告仍然写出——存活清单就是下一轮补断言的待办。
-- 基线是实测种下的：`internal/route` 连测三次完全一致（0.71，存活 2），`internal/lease` 三次是
-  0.33、1.00、0.33——它的租约用例本身时序相关，同一个变异体时而杀死时而存活，所以下限取实测下界再留
-  一条余量。这类抖动是**测试的性质**，不是棘轮该吞的噪声：`internal/lease` 里一条 `||→&&` 条件变异与一条删语句
-  变异只在部分运行里被杀，属于待修的真实弱点（存活清单会点名 file:line）。
+- 分母守卫：`killed+survived` 少于 6 个的包直接判红（`-min-scored`），而不是拿 3 个变异体算出「0.30」再让棘轮在抖动间
+  红绿翻转。报告的 `invalidMutants` 逐个列出不可编译的变异（文件、行、算子），该抬抽样还是该修算子有据可查——
+  `internal/lease` 的删语句变异大多不可编译，8 个抽样只剩 3 个进分母，所以它单独抽 32 个。
+- 基线是实测种下的（修好竞态后、`-jobs 4`；同一份代码连跑两次的存活清单逐条相同）：
+  `internal/route` 0.86 / 存活 1（抽 8 个），`internal/lease` 0.44 / 存活 14（抽 32 个），`internal/store` 0.80 / 存活 2（抽 16 个）。
+  改抽样规模或改算子都会动分数，必须重测后一起改基线。
 - 引擎先确认**基线本身是绿的**：基线红时直接报错退出，否则每个变异体都像「被杀掉」，分数恒为 1。
 - 不编译的变异体（删语句后出现「declared and not used」）记为 `invalid` 并从分母剔除，
-  否则编译错误会被当成「测试杀死了变异体」这种假分。
+  否则编译错误会被当成「测试杀死了变异体」这种假分。当前平台不编译的文件（`_windows.go`、`//go:build` 排除的）
+  在枚举阶段就被 `go/build` 的 `MatchFile` 滤掉，不会变成永远存活的假分数。
 - 「判据还在不在承重」的自证用例在 `cmd/mutate/mutate_test.go`：同一份产品代码配两套断言，
   强断言夹具一个都不留、弱断言夹具留存活变异 —— 删掉断言就会看见存活清单里出现对应行。
+- 真实包上的同一条验收：删掉 `internal/lease` 测试里对 `report.LedgersConverged` 的断言后重跑全量抽样，
+  存活清单里出现 `RunOnce` 中那条 `report.LedgersConverged = converged`（`stmt_delete`）—— 夹具级证据之外的实测。
+- `make mutate-diff` 的 `-diff` 选择器把 `_test.go` 改动也算命中：issue #1172 的验收场景（删断言）落在测试文件上，
+  略过它等于这类 PR 在 `make mutate-diff` 下什么都不跑。
+- 与 issue #1172 §3 的有意偏离（理由记在这里）：(a) 存活变异只登记每包条数上限 `maxSurvivors`，没有「逐条为什么可接受 +
+  到期日」——存活的每一行本来就在报告与日志里点名，逐条备注等它真要豁免时再加；(b) `mutate-diff` 没接进任何 CI：它在 PR 上
+  要跑整包测试套件，「PR 上 diff 模式 < 3 分钟」不成立（该目标一并放弃），nightly 只跑 `make mutate`。
+- 本地跑完 `git status` 干净：`mutation-report.json`（`make mutate` 的默认 `-out`）已进 `.gitignore`。
 - 接线（基线 / Makefile / nightly 工作流 / 算子清单 / artifact 文件名）由
   `node scripts/check-mutation.mjs` 五处对账，`--self-test` 让「判据坏了」与「接线坏了」不混为一种绿。
 

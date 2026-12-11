@@ -4,16 +4,18 @@
   "maxPerPackage": 8,
   "packages": {
     "internal/lease": {
-      "minScore": 0.3,
-      "maxSurvivors": 3
+      "minScore": 0.4,
+      "maxSurvivors": 14,
+      "sample": 32
     },
     "internal/route": {
-      "minScore": 0.7,
-      "maxSurvivors": 2
+      "minScore": 0.8,
+      "maxSurvivors": 1
     },
     "internal/store": {
-      "minScore": 0.49,
-      "maxSurvivors": 3
+      "minScore": 0.7,
+      "maxSurvivors": 2,
+      "sample": 16
     }
   }
 }

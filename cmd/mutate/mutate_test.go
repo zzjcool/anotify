@@ -1,8 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"go/parser"
 	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -77,7 +84,7 @@ func TestStrongFixtureKillsEveryMutant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := runPackage(root, fixtureRoot+"strong", 0, 1, 120)
+	rep, err := runPackage(root, fixtureRoot+"strong", runOptions{timeout: 120})
 	if err != nil {
 		t.Fatalf("strong 夹具跑不动: %v", err)
 	}
@@ -97,11 +104,11 @@ func TestWeakFixtureSurvivorsAreKilledByStrongFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	weak, err := runPackage(root, fixtureRoot+"weak", 0, 1, 120)
+	weak, err := runPackage(root, fixtureRoot+"weak", runOptions{timeout: 120})
 	if err != nil {
 		t.Fatalf("weak 夹具跑不动: %v", err)
 	}
-	strong, err := runPackage(root, fixtureRoot+"strong", 0, 1, 120)
+	strong, err := runPackage(root, fixtureRoot+"strong", runOptions{timeout: 120})
 	if err != nil {
 		t.Fatalf("strong 夹具跑不动: %v", err)
 	}
@@ -124,12 +131,234 @@ func TestWeakFixtureSurvivorsAreKilledByStrongFixture(t *testing.T) {
 	}
 }
 
+func TestConcurrentSlotsMatchSerialRun(t *testing.T) {
+	root, err := moduleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := runPackage(root, fixtureRoot+"weak", runOptions{timeout: 120, jobs: 1})
+	if err != nil {
+		t.Fatalf("jobs=1 跑不动: %v", err)
+	}
+	if len(serial.Survivors) == 0 {
+		t.Fatal("弱夹具在 jobs=1 下 0 存活 —— 这条用例看不出并发差异")
+	}
+	for round := 0; round < 2; round++ {
+		parallel, err := runPackage(root, fixtureRoot+"weak", runOptions{timeout: 120, jobs: 4})
+		if err != nil {
+			t.Fatalf("jobs=4 跑不动: %v", err)
+		}
+		if serial.Sampled != parallel.Sampled || serial.Killed != parallel.Killed || serial.Survived != parallel.Survived || serial.Invalid != parallel.Invalid {
+			t.Fatalf("jobs=4 与 jobs=1 的统计不同：serial %+v / parallel %+v", serial, parallel)
+		}
+		if got, want := survivorSet(parallel), survivorSet(serial); got != want {
+			t.Fatalf("jobs=4 的存活清单 %q 与 jobs=1 的 %q 不同", got, want)
+		}
+	}
+}
+
+func survivorSet(rep packageReport) string {
+	refs := append([]mutantRef(nil), rep.Survivors...)
+	sort.Slice(refs, func(i, j int) bool {
+		if refs[i].File != refs[j].File {
+			return refs[i].File < refs[j].File
+		}
+		return refs[i].Line < refs[j].Line
+	})
+	parts := make([]string, 0, len(refs))
+	for _, r := range refs {
+		parts = append(parts, fmt.Sprintf("%s:%d:%s", r.File, r.Line, r.Op))
+	}
+	return strings.Join(parts, ",")
+}
+
+func TestSampleIsDeterministicStride(t *testing.T) {
+	all := make([]mutant, 10)
+	for i := range all {
+		all[i] = mutant{file: "a.go", index: i, line: i + 1, op: "cond_negate"}
+	}
+	picked := sample(all, 3)
+	if len(picked) != 3 {
+		t.Fatalf("sample(10, 3) 取了 %d 个", len(picked))
+	}
+	if picked[0].index != 0 || picked[1].index != 3 || picked[2].index != 6 {
+		t.Fatalf("等距抽样不对：%d/%d/%d，想 0/3/6", picked[0].index, picked[1].index, picked[2].index)
+	}
+	if keys := mutantKeys(picked); keys != mutantKeys(sample(all, 3)) {
+		t.Fatalf("同一个 -max 抽出了不同的集合 %q —— 分数不可复现", keys)
+	}
+	for _, limit := range []int{0, 10, 99} {
+		if got := len(sample(all, limit)); got != len(all) {
+			t.Fatalf("sample(10, %d) 取了 %d 个，想 %d", limit, got, len(all))
+		}
+	}
+}
+
+func mutantKeys(picked []mutant) string {
+	keys := make([]string, 0, len(picked))
+	for _, p := range picked {
+		keys = append(keys, fmt.Sprintf("%s:%d", p.file, p.index))
+	}
+	return strings.Join(keys, ",")
+}
+
+func TestCollectMutantsSkipsBuildExcludedFiles(t *testing.T) {
+	root, err := moduleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := collectMutants(root, fixtureRoot+"constraints")
+	if err != nil {
+		t.Fatalf("枚举夹具: %v", err)
+	}
+	if len(all) == 0 {
+		t.Fatal("夹具上产出了 0 个变异")
+	}
+	for _, m := range all {
+		if m.file != "probe.go" {
+			t.Fatalf("%s 在当前平台不被编译（文件名后缀或 //go:build 排除），变异只会记成存活", m.file)
+		}
+	}
+
+	tagged, err := parseSource(filepath.Join(root, "internal/server/embed_dist.go"))
+	if err != nil {
+		t.Fatalf("解析被 //go:build 排除的文件: %v", err)
+	}
+	if len(tagged.candidates()) == 0 {
+		t.Fatal("internal/server/embed_dist.go 没有变异体 —— 这条用例证明不了 //go:build 被过滤")
+	}
+	server, err := collectMutants(root, "internal/server")
+	if err != nil {
+		t.Fatalf("枚举 internal/server: %v", err)
+	}
+	for _, m := range server {
+		if m.file == "embed_dist.go" {
+			t.Fatal("embed_dist.go 的 //go:build embeddist 在当前平台不成立，它的变异只会记成存活")
+		}
+	}
+}
+
+func TestChangedDirsSelectsTestOnlyEdits(t *testing.T) {
+	dir := t.TempDir()
+	gitIn := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"HOME="+dir,
+			"GIT_CONFIG_GLOBAL=/dev/null",
+			"GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, body string) {
+		t.Helper()
+		full := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("internal/lease/lease.go", "package lease\n")
+	write("internal/lease/lease_test.go", "package lease\n")
+	write("internal/route/route.go", "package route\n")
+	gitIn("-c", "commit.gpgsign=false", "init", "-q")
+	gitIn("-c", "commit.gpgsign=false", "add", "-A")
+	gitIn("-c", "commit.gpgsign=false", "commit", "-q", "-m", "seed")
+
+	write("internal/lease/lease_test.go", "package lease\n\nfunc TestWeakened() {}\n")
+	write("README.md", "docs only\n")
+
+	base := baseline{Packages: map[string]baselinePackage{"internal/lease": {MinScore: 0.5}}}
+	pkgs, err := resolvePackages(dir, nil, "HEAD", base)
+	if err != nil {
+		t.Fatalf("resolvePackages: %v", err)
+	}
+	if len(pkgs) != 1 || pkgs[0] != "internal/lease" {
+		t.Fatalf("只改 _test.go 也要选中它所在的登记包（-diff 必须跑到这条路径），实际 %v", pkgs)
+	}
+	dirs, err := changedDirs(dir, "HEAD")
+	if err != nil {
+		t.Fatalf("changedDirs: %v", err)
+	}
+	if len(dirs) != 1 || dirs[0] != "internal/lease" {
+		t.Fatalf("changedDirs = %v，想只有 internal/lease", dirs)
+	}
+}
+
+func TestReportFieldsAndSummary(t *testing.T) {
+	rep := report{
+		SchemaVersion: 1,
+		GeneratedAt:   "2026-12-11T00:00:00Z",
+		MaxPerPackage: 8,
+		Score:         0.75,
+		Packages: []packageReport{{
+			Package:        "internal/x",
+			Total:          9,
+			Sampled:        8,
+			Killed:         3,
+			Survived:       1,
+			Invalid:        4,
+			Score:          0.75,
+			Survivors:      []mutantRef{{File: "internal/x/x.go", Line: 7, Op: "cond_negate", Desc: "< → >="}},
+			InvalidMutants: []mutantRef{{File: "internal/x/x.go", Line: 9, Op: "stmt_delete"}},
+		}},
+	}
+	payload, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatalf("序列化报告: %v", err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &top); err != nil {
+		t.Fatalf("报告不是合法 JSON: %v", err)
+	}
+	for _, key := range []string{"schemaVersion", "generatedAt", "maxPerPackage", "packages", "score"} {
+		if _, ok := top[key]; !ok {
+			t.Fatalf("报告缺少字段 %q：%s", key, payload)
+		}
+	}
+	var pkgs []map[string]json.RawMessage
+	if err := json.Unmarshal(top["packages"], &pkgs); err != nil || len(pkgs) != 1 {
+		t.Fatalf("packages 不是数组: %v", err)
+	}
+	for _, key := range []string{"package", "total", "sampled", "killed", "survived", "invalid", "timedOut", "score", "survivors", "invalidMutants", "durationMs"} {
+		if _, ok := pkgs[0][key]; !ok {
+			t.Fatalf("包报告缺少字段 %q：%s", key, payload)
+		}
+	}
+
+	var buf bytes.Buffer
+	writeSummary(&buf, rep, "mutation-report.json")
+	for _, want := range []string{"internal/x", "x.go:7", "不可编译", "0.75", "mutation-report.json"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Fatalf("摘要缺少 %q：\n%s", want, buf.String())
+		}
+	}
+}
+
+func TestScoredFloorRejectsTinyDenominator(t *testing.T) {
+	tiny := packageReport{Package: "internal/lease", Sampled: 8, Killed: 0, Survived: 2, Invalid: 6}
+	if err := scoredFloorProblem(tiny, minScoredMutants); err == nil {
+		t.Fatal("分母只有 2 却没有判红 —— 一次抖动就能翻转分数的包必须先补抽样")
+	}
+	enough := packageReport{Package: "internal/lease", Sampled: 8, Killed: 5, Survived: 3, Invalid: 0}
+	if err := scoredFloorProblem(enough, minScoredMutants); err != nil {
+		t.Fatalf("分母够大却判红：%v", err)
+	}
+}
+
 func TestRedBaselineIsAnError(t *testing.T) {
 	root, err := moduleRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := runPackage(root, fixtureRoot+"broken", 0, 1, 120)
+	rep, err := runPackage(root, fixtureRoot+"broken", runOptions{timeout: 120})
 	if err == nil {
 		t.Fatalf("基线红的包必须报错，否则每个变异都像是「被杀掉」：%+v", rep)
 	}
@@ -155,5 +384,18 @@ func TestCheckRatchet(t *testing.T) {
 	unknown := report{Packages: []packageReport{{Package: "internal/y", Score: 1}}}
 	if problems := checkRatchet(unknown, base); len(problems) == 0 {
 		t.Fatal("基线里没有的包没有判红 —— 新包可以绕过棘轮")
+	}
+}
+
+func TestPackageSampleOverridesDefault(t *testing.T) {
+	base := baseline{Packages: map[string]baselinePackage{"internal/lease": {Sample: 32}}}
+	if got := sampleSize(base, "internal/lease", 8); got != 32 {
+		t.Fatalf("登记包自己的抽样规模 %d 没生效，想 32", got)
+	}
+	if got := sampleSize(base, "internal/route", 8); got != 8 {
+		t.Fatalf("没登记的包要用默认抽样规模，实际 %d", got)
+	}
+	if got := sampleSize(baseline{}, "internal/route", 8); got != 8 {
+		t.Fatalf("没有基线时要用默认抽样规模，实际 %d", got)
 	}
 }
