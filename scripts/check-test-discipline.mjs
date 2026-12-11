@@ -55,10 +55,9 @@
  *   node scripts/check-test-discipline.mjs --self-test   # 守卫自身的红/绿双侧自证（内存 fixture）
  *   node scripts/check-test-discipline.mjs --help
  *
- * 退出码：0 = 六项全部吻合基线且竞态元断言成立；1 = 有一项判据不成立（超基线/低于基线/未登记 skip/文件数过少/test-race 目标或 CI 引用缺失）；
+ * 退出码：0 = 全部判据吻合基线且竞态元断言成立；1 = 有一项判据不成立（超基线/低于基线/未登记的 skip 或 helper/文件数过少/test-race 目标或 CI 引用缺失）；
  *         2 = 用法错误（未知参数）或读不到 Makefile / 工作流。
  *
- * 接线：已挂 `make ci`（docs/lint-guards.md 的 L3 行）；两个模式都是毫秒级纯解析，适合放在 PR 门禁的最前一道。
  *
  * 边界（明确不做）：
  *   · 不做语法树分析：判据是「形态计数」，宁可少抓一种写法，也不做会误报的启发式。
@@ -66,9 +65,7 @@
  *     不是「一定错」。要放行就把计数降到基线以下并**同步下调 BASELINE**（守卫会提醒）。
  *   · 不联网、不依赖仓库外状态、不读写任何被测文件。
  *
- * 基线实测：2026-11-16，main @ `e6fcc8fe`，命令 `node scripts/check-test-discipline.mjs`
  *   （55 个 e2e mjs / 201 个 internal 测试文件）。
- *   六项实测值（现值见 BASELINE）：waitForTimeout 19 / swallowCatch 33 / testSkip 1 / timeSleep 21 / bareTagFirstNth 3 / loopEnvAssign 0
  *   复现命令（与脚本口径一致，剥注释后的值）见每项注释里的 grep 基线命令。
  */
 import fs from "node:fs";
@@ -102,9 +99,13 @@ export const BASELINE = {
 	// 裸标签 + .first()/.nth(；实测点：f3-source.mjs:145/147、f3-i18n-cases.mjs:139
 	bareTagFirstNth: 3,
 	loopEnvAssign: 0, // #1077：range 循环体里裸 t.Setenv/os.Setenv/t.Chdir（不在同循环的 t.Run 闭包内）；两处已抽子测试，故 0
+	// @count node scripts/check-test-discipline.mjs —— 判据：函数体里只有错误存在性断言（见 scanAssertionShapes）
+	errNilOnly: 120,
+	// @count node scripts/check-test-discipline.mjs —— 每条命中都要在 ASSERTION_HELPER_ALLOWLIST 登记 helper 名 + 理由
+	assertionInHelper: 53,
 };
 
-/** 六项的门面名字（打印用），顺序即判据顺序。 */
+/** 判据名（打印用），顺序即判据顺序。 */
 export const ITEMS = [
 	{ key: "waitForTimeout", name: "e2e/waitForTimeout" },
 	{ key: "swallowCatch", name: "e2e/swallow-catch" },
@@ -112,10 +113,35 @@ export const ITEMS = [
 	{ key: "timeSleep", name: "go/time.Sleep" },
 	{ key: "bareTagFirstNth", name: "e2e/bare-tag-first-nth" },
 	{ key: "loopEnvAssign", name: "go/loop-env-assign" },
+	{ key: "errNilOnly", name: "go/err-nil-only" },
+	{ key: "assertionInHelper", name: "go/assertion-in-helper" },
+];
+
+export const ASSERTION_HELPER_ALLOWLIST = [
+	{ helper: "assertCode", reason: "断言错误的领域码（pkgspec.Code），不是「有没有错」；自测 TestAssertCodeHelperSelfTest* 三态：绿侧无记录、没有错误时红、码不符时红" },
+	{ helper: "uploadAssertError", reason: "断言状态码 + 错误体 reason，并把「一次 artifact 写都没发生」作为同一判据" },
+	{ helper: "trReason", reason: "断言 Status 信封的 kind + reason 两字段；自测 TestTRReasonHelperSelfTest* 覆盖码不符/缺 reason/kind 错三种红态" },
+	{ helper: "nsrReason", reason: "断言 Status 信封的 reason + kind；自测 TestNSRReasonHelperSelfTest* 覆盖码不符/缺 reason/kind 错三种红态" },
+	{ helper: "wantStatus", reason: "断言响应状态码并解码正文（码不符即红），后续字段断言在同一 doc 上继续" },
+	{ helper: "fatalIfProblems", reason: "把 problems 非空直接判红（一致性检查必须零问题），不是只看退出码" },
+	{ helper: "assertStepUpQuotaTrips", reason: "断言复核配额被真实触发（限流态），不是「没崩」" },
+	{ helper: "cronProbeNextN", reason: "用真实 cron 迭代算出 N 次触发点再断言单调/间隔，判据在 helper 内部" },
+	{ helper: "testNodeFullChain", reason: "端到端链条（冷启动→派发→租约→结果→日志→重连）逐段断言，缺一段即红" },
+	{ helper: "testSelfCheck", reason: "断言升级自检的结论与二进制保留事实" },
+	{ helper: "requireInvariantPanic", reason: "断言 debug 构建下违反具名不变量必须 panic，且 panic 消息带该不变量名（recover + strings.Contains）；不 panic / 消息不符都 t.Fatalf，判据全在 helper 内" },
+	{ helper: "assertPayloadPrune", reason: "断言 payload 剪枝后的具体键集合" },
+	{ helper: "downloadAssertStatus", reason: "断言 artifact 下载的状态码 + 未发生字节读取" },
+	{ helper: "pageProbeCheckError", reason: "断言分页探针的错误被显式返回（不是吞掉后假绿）" },
+	{ helper: "cronProbeDailyProblem", reason: "断言每日触发的次数与时刻约束，判据在 helper 内部" },
+	{ helper: "assertReservationRejectedOnDimension", reason: "断言预约因指定维度被拒，不是「随便报了个错」" },
+	{ helper: "runInstallFailureContract", reason: "断言安装失败时服务被还原且退出码/码位符合契约" },
+	{ helper: "runHeartbeatLeaseAckReceipt", reason: "断言租约回执配对的 wire 事实" },
+	{ helper: "waitUntil", reason: "有上界的轮询并断言最终态（超时即红），用于异步组队/回收事实" },
+	{ helper: "", reason: "这些用例把断言留在生产式流程里（property/differential 的 failure 回调、t.Run 派发、外部断言库），函数体本身没有 t.Error/Fatal 调用" },
 ];
 
 /**
- * `t.Skip` 登记表：**每一处**跳过都必须在这里说明为什么跳过是可接受的。
+ * `t.Skip` 登记表：**每一处**跳过都必须在这里登记理由。
  * 匹配方式 = 同文件 + 行文本（空白折叠后）包含 `match`；所以行号漂移不会假红，
  * 但「跳过理由被改写」会红（提醒你同步登记）。
  * 未被任何命中点用到的条目 = 过期条目 = 红（`vocabulary_test.go:303` 的纪律）。
@@ -694,6 +720,165 @@ export function scanBareTagFirstNth(sources) {
 	return hits.sort((a, b) => (a.path === b.path ? a.line - b.line : a.path < b.path ? -1 : 1));
 }
 
+export const ASSERTION_METHODS = ["Fatal", "Fatalf", "Error", "Errorf", "Fail", "FailNow"];
+
+const ERR_VALUE = /^(?:err[0-9]*|e)$/;
+const ERR_TEXT = /^(?:err[0-9]*|e)(?:\.Error\(\)|\.String\(\))?$/;
+
+export function testFunctions(src) {
+	const out = [];
+	const re = /\bfunc\s+(Test[A-Za-z0-9_]*)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s+\*testing\.(?:T|TB)\s*\)\s*\{/g;
+	let m;
+	while ((m = re.exec(src.text)) !== null) {
+		if (src.mask[m.index] !== 1) continue;
+		const open = m.index + m[0].length - 1;
+		const close = matchingBrace(src, open);
+		if (close < 0) continue;
+		out.push({ name: m[1], param: m[2], open, close });
+	}
+	return out;
+}
+
+function splitCallArgs(src, from, to) {
+	const parts = [];
+	let depth = 0;
+	let start = from;
+	for (let i = from; i < to; i++) {
+		if (src.mask[i] !== 1) continue;
+		const c = src.text[i];
+		if (c === "(" || c === "[" || c === "{") depth++;
+		else if (c === ")" || c === "]" || c === "}") depth--;
+		else if (c === "," && depth === 0) {
+			parts.push(src.text.slice(start, i).trim());
+			start = i + 1;
+		}
+	}
+	const tail = src.text.slice(start, to).trim();
+	if (tail !== "" || parts.length > 0) parts.push(tail);
+	return parts;
+}
+
+function isWeakAssertion(method, args) {
+	if (method === "Fail" || method === "FailNow") return false;
+	if (args.length === 0) return true;
+	if (!method.endsWith("f")) return args.length === 1 && ERR_VALUE.test(args[0]);
+	if (unquoteLiteral(args[0]) === null) return false;
+	if (args.length === 1) return true;
+	return args.length === 2 && (ERR_VALUE.test(args[1]) || ERR_TEXT.test(args[1]));
+}
+
+export function assertionCalls(src, from, to, param) {
+	const re = new RegExp(`\\b${param}\\s*\\.\\s*(${ASSERTION_METHODS.join("|")})\\s*\\(`, "g");
+	re.lastIndex = from;
+	const out = [];
+	let m;
+	while ((m = re.exec(src.text)) !== null) {
+		if (m.index >= to) break;
+		if (src.mask[m.index] !== 1) continue;
+		const open = m.index + m[0].length - 1;
+		const close = matchParen(src.text, src.mask, open);
+		if (close < 0 || close > to) continue;
+		out.push({ index: m.index, method: m[1], weak: isWeakAssertion(m[1], splitCallArgs(src, open + 1, close)) });
+	}
+	return out;
+}
+
+export function helperCallPattern(helpers) {
+	const names = [...helpers].sort((a, b) => b.length - a.length);
+	if (names.length === 0) return null;
+	return new RegExp(`\\b(${names.join("|")})\\s*\\(`, "g");
+}
+
+export function assertionHelperNames(testSources) {
+	const candidates = [];
+	const re = /\bfunc\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s/g;
+	for (const src of testSources) {
+		let m;
+		re.lastIndex = 0;
+		while ((m = re.exec(src.text)) !== null) {
+			if (src.mask[m.index] !== 1) continue;
+			if (/^(?:Test|Benchmark|Fuzz|Example)/.test(m[1])) continue;
+			let open = -1;
+			for (let i = m.index + m[0].length; i < src.text.length; i++) {
+				if (src.mask[i] !== 1) continue;
+				if (src.text[i] === "{") {
+					open = i;
+					break;
+				}
+				if (src.text[i] === ";") break;
+			}
+			if (open < 0) continue;
+			const close = matchingBrace(src, open);
+			if (close < 0) continue;
+			const helperRe = new RegExp(`\\b${m[2]}\\s*\\.\\s*Helper\\s*\\(`);
+			if (!helperRe.test(src.text.slice(open, close))) continue;
+			candidates.push({ src, name: m[1], param: m[2], open, close });
+		}
+	}
+	const names = new Set();
+	for (const c of candidates) {
+		if (assertionCalls(c.src, c.open, c.close, c.param).length > 0) names.add(c.name);
+	}
+	for (let round = 0; round < 4; round++) {
+		let grown = false;
+		for (const c of candidates) {
+			if (names.has(c.name)) continue;
+			const body = c.src.text.slice(c.open, c.close);
+			for (const nested of names) {
+				if (new RegExp(`\\b${nested}\\s*\\(\\s*${c.param}\\s*[,)]`).test(body)) {
+					names.add(c.name);
+					grown = true;
+					break;
+				}
+			}
+		}
+		if (!grown) break;
+	}
+	return names;
+}
+
+export function scanAssertionShapes(sources, helpers = new Set()) {
+	const errNilOnly = [];
+	const assertionInHelper = [];
+	const helperRe = helperCallPattern(helpers);
+	const containsRe = /\bstrings\s*\.\s*Contains\s*\(/g;
+	let weakContains = 0;
+	let testFuncs = 0;
+	for (const src of sources) {
+		for (const fn of testFunctions(src)) {
+			testFuncs++;
+			const calls = assertionCalls(src, fn.open, fn.close, fn.param);
+			const strong = calls.filter((c) => !c.weak).length;
+			const weak = calls.length - strong;
+			const where = { path: src.path, line: position(src.starts, fn.open).line, col: 1, snippet: fn.name };
+			if (weak > 0 && strong === 0) {
+				errNilOnly.push(where);
+				continue;
+			}
+			if (calls.length === 0) {
+				const used = [];
+				if (helperRe) {
+					helperRe.lastIndex = fn.open;
+					let m;
+					while ((m = helperRe.exec(src.text)) !== null) {
+						if (m.index >= fn.close) break;
+						if (src.mask[m.index] !== 1) continue;
+						if (!used.includes(m[1])) used.push(m[1]);
+					}
+				}
+				assertionInHelper.push({ ...where, helpers: used });
+			}
+			containsRe.lastIndex = fn.open;
+			let m;
+			while ((m = containsRe.exec(src.text)) !== null) {
+				if (m.index >= fn.close) break;
+				if (src.mask[m.index] === 1) weakContains++;
+			}
+		}
+	}
+	return { errNilOnly, assertionInHelper, weakContains, testFuncs };
+}
+
 /* ============================ 纯函数：棘轮判定 ============================ */
 
 function normalizeWs(s) {
@@ -715,7 +900,7 @@ function lineTextOf(src, line) {
  *   counts   = { waitForTimeout, swallowCatch, testSkip, timeSleep, bareTagFirstNth, loopEnvAssign }
  *   skipHits = scanTestSkips 的命中点（未登记即红）
  *   baseline / allowlist / scanned / minScanned / items
- * 出参：{ rows, issues }；rows 恒为六项（打印 `name: count / baseline`）。
+ * 出参：{ rows, issues }；rows 每条判据一行（打印 `name: count / baseline`）。
  */
 export function evaluate({
 	sources = [],
@@ -723,6 +908,8 @@ export function evaluate({
 	baseline = BASELINE,
 	skipHits = [],
 	allowlist = SKIP_ALLOWLIST,
+	assertionHits = [],
+	helperAllowlist = ASSERTION_HELPER_ALLOWLIST,
 	scanned = {},
 	minScanned = MIN_SCANNED_FILES,
 	items = ITEMS,
@@ -809,6 +996,38 @@ export function evaluate({
 		}
 	});
 
+	const usedHelpers = new Set();
+	for (const hit of assertionHits) {
+		const matched = helperAllowlist
+			.map((entry, idx) => ({ entry, idx }))
+			.filter(({ entry }) => (entry.helper === "" ? hit.helpers.length === 0 : hit.helpers.includes(entry.helper)));
+		if (matched.length === 0) {
+			issues.push({
+				kind: "assertion-helper-unregistered",
+				subject: hit.path,
+				message: `${hit.path}:${hit.line} 的 ${hit.snippet} 一条直接断言都没有（helper=${hit.helpers.join("|") || "无"}）：在 ASSERTION_HELPER_ALLOWLIST 登记承接它的 helper 名与理由`,
+			});
+			continue;
+		}
+		for (const { idx } of matched) usedHelpers.add(idx);
+	}
+	helperAllowlist.forEach((entry, idx) => {
+		if (!normalizeWs(entry.reason)) {
+			issues.push({
+				kind: "assertion-helper-no-reason",
+				subject: entry.helper || "无 helper",
+				message: `ASSERTION_HELPER_ALLOWLIST 第 ${idx + 1} 条（${entry.helper || "无 helper"}）没写理由 —— 豁免必须说明「凭什么这个 helper 值得信」`,
+			});
+		}
+		if (!usedHelpers.has(idx)) {
+			issues.push({
+				kind: "assertion-helper-stale",
+				subject: entry.helper || "无 helper",
+				message: `ASSERTION_HELPER_ALLOWLIST 第 ${idx + 1} 条（${entry.helper || "无 helper"}）已无对应用例，删掉这条过期豁免`,
+			});
+		}
+	});
+
 	return {
 		rows,
 		issues,
@@ -817,6 +1036,9 @@ export function evaluate({
 			skipHits: skipHits.length,
 			skipRegistered: usedEntries.size,
 			allowlistEntries: allowlist.length,
+			helperHits: assertionHits.length,
+			helperRegistered: usedHelpers.size,
+			helperEntries: helperAllowlist.length,
 		},
 	};
 }
@@ -871,15 +1093,18 @@ function zeroBaseline(overrides = {}) {
 		timeSleep: 0,
 		bareTagFirstNth: 0,
 		loopEnvAssign: 0,
+		errNilOnly: 0,
+		assertionInHelper: 0,
 		...overrides,
 	};
 }
 
 /** 把一个内存 fixture 跑完整判据（与真实运行同一条纯函数链）。 */
-function runFixture({ e2eText = "", goText = "", baseline = zeroBaseline(), allowlist = [] }) {
+function runFixture({ e2eText = "", goText = "", baseline = zeroBaseline(), allowlist = [], helperAllowlist = [] }) {
 	const e2e = e2eText ? [buildSource(E2E, e2eText, "js")] : [];
 	const go = goText ? [buildSource(GO, goText, "go")] : [];
 	const sources = [...e2e, ...go];
+	const shapes = scanAssertionShapes(go, assertionHelperNames(go));
 	const counts = {
 		waitForTimeout: scanWaitForTimeout(e2e).length,
 		swallowCatch: scanSwallowedCatch(e2e).length,
@@ -887,6 +1112,8 @@ function runFixture({ e2eText = "", goText = "", baseline = zeroBaseline(), allo
 		timeSleep: scanTimeSleep(go).length,
 		bareTagFirstNth: scanBareTagFirstNth(e2e).length,
 		loopEnvAssign: scanLoopEnvAssigns(go).length,
+		errNilOnly: shapes.errNilOnly.length,
+		assertionInHelper: shapes.assertionInHelper.length,
 	};
 	const res = evaluate({
 		sources,
@@ -894,10 +1121,12 @@ function runFixture({ e2eText = "", goText = "", baseline = zeroBaseline(), allo
 		baseline,
 		skipHits: scanTestSkips(go),
 		allowlist,
+		assertionHits: shapes.assertionInHelper,
+		helperAllowlist,
 		scanned: { e2e: e2e.length, go: go.length },
 		minScanned: { e2e: e2e.length, go: go.length },
 	});
-	return { ...res, counts };
+	return { ...res, counts, shapes };
 }
 
 function selfTest() {
@@ -942,7 +1171,7 @@ function selfTest() {
 
 	// ④ ALLOWLIST 未登记的 t.Skip 必须红
 	{
-		const goText = 'func TestX(t *testing.T) {\n\tt.Skip("dist 不存在")\n}\n';
+		const goText = 'func TestX(t *testing.T) {\n\tif got != want {\n\t\tt.Fatalf("got %v want %v", got, want)\n\t}\n\tt.Skip("dist 不存在")\n}\n';
 		const unregistered = runFixture({ goText, baseline: zeroBaseline({ testSkip: 1 }) });
 		check("④ 未登记的 t.Skip → 红", kinds(unregistered).includes("skip-unregistered"), JSON.stringify(kinds(unregistered)));
 		const registered = runFixture({
@@ -1155,11 +1384,155 @@ function selfTest() {
 		);
 	}
 
+	{
+		const weak = [
+			'func TestWeak(t *testing.T) {',
+			"\tif err := do(); err != nil {",
+			'\t\tt.Fatal(err)',
+			"\t}",
+			"}",
+			"func TestBoom(t *testing.T) {",
+			'\tt.Fatalf("boom")',
+			"}",
+			"func TestErrText(t *testing.T) {",
+			"\terr := do()",
+			'\tif err != nil {',
+			'\t\tt.Fatalf("do: %w", err)',
+			"\t}",
+			"}",
+			"func TestStrong(t *testing.T) {",
+			"\tif got != want {",
+			'\t\tt.Fatalf("got %d, want %d", got, want)',
+			"\t}",
+			"}",
+			"func TestParentOnlyRun(t *testing.T) {",
+			'\tfor _, tc := range cases {',
+			'\t\tt.Run(tc.name, func(t *testing.T) {',
+			"\t\t\tif tc.got != tc.want {",
+			'\t\t\t\tt.Errorf("got %v want %v", tc.got, tc.want)',
+			"\t\t\t}",
+			"\t\t})",
+			"\t}",
+			"}",
+			"func TestCommented(t *testing.T) {",
+			"\t// t.Fatal(err) 在注释里不算",
+			'\tmsg := "t.Fatalf(\\"boom\\")"',
+			"\t_ = msg",
+			"}",
+		].join("\n");
+		const res = runFixture({
+			goText: weak,
+			baseline: zeroBaseline({ errNilOnly: 3, assertionInHelper: 1 }),
+			helperAllowlist: [{ helper: "", reason: "fixture：TestCommented 故意不写断言，只证明注释/字符串不计数" }],
+		});
+		check(
+			"⑯ err-nil-only 只数「弱断言且无强断言」的三个函数，compare/子测试/注释字符串不算",
+			res.counts.errNilOnly === 3 &&
+				res.counts.assertionInHelper === 1 &&
+				res.issues.length === 0 &&
+				res.shapes.errNilOnly.map((h) => h.snippet).join(",") === "TestWeak,TestBoom,TestErrText",
+			JSON.stringify({ counts: res.counts, issues: res.issues }),
+		);
+	}
+
+	{
+		const helperGo = [
+			"func mustPhase(t *testing.T, got, want string) {",
+			"\tt.Helper()",
+			"\tif got != want {",
+			'\t\tt.Fatalf("phase = %q, want %q", got, want)',
+			"\t}",
+			"}",
+			"func TestHelperOnly(t *testing.T) {",
+			'\tmustPhase(t, "running", "running")',
+			"}",
+			"func TestContains(t *testing.T) {",
+			'\tif !strings.Contains(msg, "boom") {',
+			'\t\tt.Fatalf("msg = %q", msg)',
+			"\t}",
+			"}",
+		].join("\n");
+		const base = zeroBaseline({ assertionInHelper: 1 });
+		const unregistered = runFixture({ goText: helperGo, baseline: base });
+		const registered = runFixture({
+			goText: helperGo,
+			baseline: base,
+			helperAllowlist: [{ helper: "mustPhase", reason: "fixture：helper 内部 t.Fatalf" }],
+		});
+		const stale = runFixture({
+			goText: "func TestPlain(t *testing.T) { t.Fatal(err) }\n",
+			baseline: zeroBaseline({ errNilOnly: 1 }),
+			helperAllowlist: [{ helper: "mustPhase", reason: "fixture" }],
+		});
+		const noReason = runFixture({
+			goText: helperGo,
+			baseline: base,
+			helperAllowlist: [{ helper: "mustPhase", reason: "" }],
+		});
+		const over = runFixture({ goText: helperGo, baseline: zeroBaseline({ assertionInHelper: 0 }) });
+		check(
+			"⑰ assertion-in-helper：未登记红 / 已登记绿 / 过期红 / 无理由红 / 超基线红；weak-contains 只计数",
+			kinds(unregistered).includes("assertion-helper-unregistered") &&
+				registered.issues.length === 0 &&
+				kinds(stale).includes("assertion-helper-stale") &&
+				kinds(noReason).includes("assertion-helper-no-reason") &&
+				kinds(over).includes("over") &&
+				registered.counts.assertionInHelper === 1 &&
+				registered.shapes.weakContains === 1 &&
+				registered.issues.every((i) => !String(i.message).includes("weak-contains")),
+			JSON.stringify({
+				unregistered: kinds(unregistered),
+				registered: registered.issues,
+				weakContains: registered.shapes.weakContains,
+			}),
+		);
+		check(
+			"⑰' 无任何断言且无 helper 的函数也要登记（空 helper 条目）",
+			kinds(runFixture({ goText: "func TestNothing(t *testing.T) { do() }\n", baseline: zeroBaseline({ assertionInHelper: 1 }) })).includes(
+				"assertion-helper-unregistered",
+			),
+			"空 helper 集也必须登记",
+		);
+		check(
+			"⑰'' 一条 hit 调多个已登记 helper 时每条登记都记 used（不报过期假红）",
+			(() => {
+				const multi = [
+					"func assertAlpha(t *testing.T, got string) {",
+					"\tt.Helper()",
+					'\tif got != "alpha" {',
+					'\t\tt.Fatalf("alpha = %q", got)',
+					"\t}",
+					"}",
+					"func assertBeta(t *testing.T, got string) {",
+					"\tt.Helper()",
+					'\tif got != "beta" {',
+					'\t\tt.Fatalf("beta = %q", got)',
+					"\t}",
+					"}",
+					"func TestTwoHelpers(t *testing.T) {",
+					'\tassertAlpha(t, "alpha")',
+					'\tassertBeta(t, "beta")',
+					"}",
+				].join("\n");
+				const res = runFixture({
+					goText: multi,
+					baseline: zeroBaseline({ assertionInHelper: 1 }),
+					helperAllowlist: [
+						{ helper: "assertAlpha", reason: "fixture：第一个 helper" },
+						{ helper: "assertBeta", reason: "fixture：第二个 helper" },
+					],
+				});
+				return res.issues.length === 0 && res.shapes.assertionInHelper.length === 1;
+			})(),
+			"两个已登记 helper 同处一条 hit：第二条不许被判过期",
+		);
+	}
+
 	if (failed > 0) {
 		console.error(`❌ 守卫自测失败（${failed} 项）—— 先修守卫，别让它假绿`);
 		return 1;
 	}
-	console.log("  ✅ 守卫自测通过（超/低/等/登记/过期/注释/字符串/裸标签/文件数/吞异常/两类假阳性/竞态元断言/t.Parallel allowlist/循环体 env 赋值 十五组都钉住了）");
+	console.log("  ✅ 守卫自测通过（超/低/等/登记/过期/注释/字符串/裸标签/文件数/吞异常/两类假阳性/竞态元断言/t.Parallel allowlist/循环体 env 赋值/多 helper 命中 十八组都钉住了）");
 	return 0;
 }
 
@@ -1174,6 +1547,8 @@ function runCheck() {
 	const sources = [...e2e, ...go];
 
 	const testSources = collectTestSources();
+	const helpers = assertionHelperNames(testSources);
+	const shapes = scanAssertionShapes(testSources, helpers);
 	const counts = {
 		waitForTimeout: scanWaitForTimeout(e2e).length,
 		swallowCatch: scanSwallowedCatch(e2e).length,
@@ -1181,6 +1556,8 @@ function runCheck() {
 		timeSleep: scanTimeSleep(go).length,
 		bareTagFirstNth: scanBareTagFirstNth(e2e).length,
 		loopEnvAssign: scanLoopEnvAssigns(testSources).length,
+		errNilOnly: shapes.errNilOnly.length,
+		assertionInHelper: shapes.assertionInHelper.length,
 	};
 	const skipHits = scanTestSkips(go);
 
@@ -1203,6 +1580,7 @@ function runCheck() {
 		sources,
 		counts,
 		skipHits,
+		assertionHits: shapes.assertionInHelper,
 		scanned: { e2e: e2e.length, go: go.length },
 	});
 
@@ -1222,6 +1600,9 @@ function runCheck() {
 	}
 	console.log("");
 
+	console.log(
+		`   断言形态（#1170）：err-nil-only ${shapes.errNilOnly.length} / assertion-in-helper ${shapes.assertionInHelper.length}（登记 ${ASSERTION_HELPER_ALLOWLIST.length}）/ weak-contains ${shapes.weakContains} 处（共 ${shapes.testFuncs} 个 Test 函数，仅计数不判红）`,
+	);
 	console.log(
 		`   竞态检测 ${RACE_TARGET}: ${race.length === 0 ? "✅ 目标 / 检测器 / -race / 包 / CI 引用都在" : `❌ ${race.length} 处缺失`}`,
 	);
@@ -1248,12 +1629,16 @@ function runCheck() {
 		"parallel-allowlist-no-reason": "豁免必须写清「为什么这个文件开并发是安全的」。",
 		"parallel-allowlist-stale": "登记表不许过期：清掉已经没有 t.Parallel() 的条目。",
 		"parallel-scan-too-few": "扫描面比下限还小 —— 先修扫描范围，别让「一条都没找到」冒充绿。",
+		"assertion-helper-unregistered":
+			"断言全在 helper 里：改弱一个 helper 能让一整面用例静默失效。在 ASSERTION_HELPER_ALLOWLIST 登记 helper 名与理由（并给 helper 加红/绿双侧自测）。",
+		"assertion-helper-no-reason": "豁免必须写清「凭什么这个 helper 值得信」。",
+		"assertion-helper-stale": "登记表不许过期：清掉已经没有对应用例的 helper 条目。",
 	};
 
 	issues.push(...race, ...parallel);
 	if (issues.length === 0) {
 		console.log(
-			`✅ 六项全部与基线一致（t.Skip 登记 ${stats.skipRegistered}/${stats.skipHits} 命中）—— ` +
+			`✅ 全部判据与基线一致（t.Skip 登记 ${stats.skipRegistered}/${stats.skipHits} 命中）—— ` +
 				"有改善请同步下调基线；新增必须在此刻被拦住",
 		);
 		return 0;
@@ -1277,7 +1662,7 @@ function usage() {
 	console.error(
 		[
 			"用法：",
-			"  node scripts/check-test-discipline.mjs              跑守卫（六项基线棘轮 + 竞态元断言 + t.Parallel 登记，共八项，超/低于基线都红）",
+			"  node scripts/check-test-discipline.mjs              跑守卫（八项基线棘轮 + 竞态元断言 + t.Parallel 登记，共十项，超/低于基线都红）",
 			"  node scripts/check-test-discipline.mjs --self-test  守卫自身的红/绿双侧自证（内存 fixture）",
 			"  node scripts/check-test-discipline.mjs --help",
 			"退出码：0 全绿 / 1 判据不成立 / 2 用法错误",

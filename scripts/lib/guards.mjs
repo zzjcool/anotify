@@ -16,6 +16,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-comment-density.mjs", mode: "self-test", target: "check-comment-density" },
 	{ script: "scripts/check-config-writes.mjs", mode: "self-test", target: "check-config-writes" },
 	{ script: "scripts/check-contrast.mjs", mode: "self-test", target: AGGREGATE_TARGET },
+	{ script: "scripts/check-coverage.mjs", mode: "self-test", target: AGGREGATE_TARGET },
 	{ script: "scripts/check-css.mjs", mode: "self-test", target: "check-css" },
 	{ script: "scripts/check-dead-exports.mjs", mode: "self-test", target: "lint-go" },
 	{ script: "scripts/check-dom-contract.mjs", mode: "self-test", target: "check-dom-contract" },

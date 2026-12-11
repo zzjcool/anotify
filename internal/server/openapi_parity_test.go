@@ -6114,7 +6114,7 @@ func setRef(t *testing.T, docs specDocs, file, path, ref string) {
 }
 
 // requireProblem 断言 problems 里有一条包含 wantSubstr 的消息（变异必须被打红）。
-func requireProblem(t *testing.T, mutation string, problems []string, wantSubstr string) {
+func requireProblem(t testFailer, mutation string, problems []string, wantSubstr string) {
 	t.Helper()
 	for _, p := range problems {
 		if strings.Contains(p, wantSubstr) {
