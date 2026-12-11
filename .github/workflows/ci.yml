@@ -480,10 +480,6 @@ jobs:
         if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')
         run: make test-property
 
-      - name: 覆盖率（-coverpkg 合并口径 + 包级下限，docs/coverage-baseline.json）
-        if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')
-        run: make cover-report
-
       - name: fuzz（每个登记目标 60s；语料由 go test 默认重放）
         if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')
         run: |
@@ -505,3 +501,33 @@ jobs:
       # 也是「没有全量跑的地方就不许上线」的那条纪律。
       - name: 全量 e2e
         run: make e2e
+
+  coverage:
+    name: coverage（-coverpkg 合并口径 + 包级下限）
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          filter: blob:none
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 前端产物（static_test 要 embed 的 dist）
+        run: make fe
+
+      - name: 覆盖率（-coverpkg 合并口径 + 包级下限，docs/coverage-baseline.json）
+        run: make cover-report

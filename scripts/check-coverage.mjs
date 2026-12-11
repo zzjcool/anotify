@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,14 +29,18 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
  *   make cover-report                                    # 跑合并 profile 并打印表 + 判红
  *   node scripts/check-coverage.mjs /tmp/merged.cover      # 复用已有 profile
  *   node scripts/check-coverage.mjs --files /tmp/x.cover   # 附带列出低覆盖文件
- *   node scripts/check-coverage.mjs --update /tmp/x.cover  # 只许上调包级下限
- *   node scripts/check-coverage.mjs --self-test            # 纯函数自测（红/绿双侧）
+ *   node scripts/check-coverage.mjs --update /tmp/x.cover  # 只许上调包级下限，并删掉 profile 里消失的包
+ *   node scripts/check-coverage.mjs --self-test            # 自测（纯函数 + CLI 退出码路径，红/绿双侧）
  *
- * 退出码：0 全绿 / 1 有包低于下限或基线过期 / 2 用法错误或 profile 不可解析。
+ * 退出码：0 全绿 / 1 有包低于下限或基线过期 / 2 用法错误、profile 不可解析或基线缺失。
  */
 export const MODULE_PREFIX = "github.com/zzjcool/anotify/";
 export const BASELINE_PATH = "docs/coverage-baseline.json";
 export const LOW_COVERAGE_PCT = 60;
+
+export function baselineFile() {
+	return path.join(ROOT, BASELINE_PATH);
+}
 
 const BLOCK_RE = /^(.+):(\d+)\.\d+,(\d+)\.\d+ (\d+) (\d+)$/;
 
@@ -138,6 +143,11 @@ export function compareToBaseline({ rows, baseline }) {
 
 export function updateBaseline({ rows, baseline, allowDrop = false }) {
 	const packages = { ...(baseline.packages ?? {}) };
+	const seen = new Set(rows.map((r) => r.pkg));
+	const pruned = Object.keys(packages)
+		.filter((pkg) => !seen.has(pkg))
+		.sort();
+	for (const pkg of pruned) delete packages[pkg];
 	const refused = [];
 	const dropped = [];
 	for (const row of rows) {
@@ -150,23 +160,54 @@ export function updateBaseline({ rows, baseline, allowDrop = false }) {
 		packages[row.pkg] = row.pct;
 	}
 	const out = { ...baseline, packages: Object.fromEntries(Object.entries(packages).sort()) };
-	return { baseline: out, refused, dropped };
+	return { baseline: out, refused, dropped, pruned };
 }
 
-function readBaseline(file) {
-	if (!fs.existsSync(file)) return { packages: {} };
+export function readBaseline(file, { allowMissing = false } = {}) {
+	if (!fs.existsSync(file)) {
+		if (allowMissing) return null;
+		throw new Error(`基线文件不存在：${file}（被改名/移动了？首次落地或删包/改名后用 make cover-update 同步）`);
+	}
 	const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-	if (!parsed || typeof parsed !== "object" || typeof parsed.packages !== "object") {
+	if (
+		!parsed ||
+		typeof parsed !== "object" ||
+		!parsed.packages ||
+		typeof parsed.packages !== "object" ||
+		Array.isArray(parsed.packages)
+	) {
 		throw new Error(`${file} 不是 { "packages": { "internal/x": 71.2 } } 形状`);
 	}
 	return parsed;
+}
+
+export function checkAgainstBaseline({ rows, baseline }) {
+	if (!baseline) {
+		return { code: 2, message: `基线文件不存在（${BASELINE_PATH}）—— 守卫没有判据就是假绿；先 make cover-update 落地` };
+	}
+	const entries = Object.keys(baseline.packages ?? {});
+	if (entries.length === 0) {
+		return { code: 2, message: `${BASELINE_PATH} 里没有任何包级下限 —— 登记缺失不是绿；先 make cover-update 落地` };
+	}
+	const issues = compareToBaseline({ rows, baseline });
+	return { code: issues.length === 0 ? 0 : 1, issues, count: entries.length };
+}
+
+export function applyUpdate({ rows, baseline, file, allowDrop = false }) {
+	const { baseline: next, refused, dropped, pruned } = updateBaseline({
+		rows,
+		baseline: baseline ?? { packages: {} },
+		allowDrop,
+	});
+	fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+	return { code: refused.length === 0 ? 0 : 1, next, refused, dropped, pruned };
 }
 
 function pad(s, n) {
 	return s.length >= n ? s : s + " ".repeat(n - s.length);
 }
 
-function report(profilePath, { showFiles = false } = {}) {
+export function report(profilePath, { showFiles = false } = {}) {
 	let parsed;
 	try {
 		parsed = parseProfile(fs.readFileSync(profilePath, "utf8"));
@@ -218,48 +259,47 @@ function main() {
 	}
 	const profilePath = positional[0];
 	if (!profilePath) {
-		console.error("缺少 profile 路径（先用 make cover-profile 生成）");
+		console.error("缺少 profile 路径（先用 make cover-report 生成）");
 		return usage();
 	}
 	const rows = report(profilePath, { showFiles: flags.has("--files") });
 	if (!Array.isArray(rows)) return rows;
 
+	const updating = flags.has("--update");
+	const file = baselineFile();
 	let baseline;
 	try {
-		baseline = readBaseline(BASELINE_PATH);
+		baseline = readBaseline(file, { allowMissing: updating });
 	} catch (e) {
 		console.error(`❌ 基线不可用（${e?.message ?? e}）`);
 		return 2;
 	}
 
-	if (flags.has("--update")) {
-		const { baseline: next, refused, dropped } = updateBaseline({
-			rows,
-			baseline,
-			allowDrop: flags.has("--allow-drop"),
-		});
-		for (const d of dropped) console.log(`   ⚠️  ${d.pkg} 下限下调 ${d.prev}% → ${d.next}%（--allow-drop 显式允许）`);
-		fs.writeFileSync(BASELINE_PATH, `${JSON.stringify(next, null, 2)}\n`);
-		console.log(`✅ 已写入 ${BASELINE_PATH}（${Object.keys(next.packages).length} 个包）`);
-		if (refused.length > 0) {
-			console.error(`❌ ${refused.length} 个包拒绝下调（下限只许升；确属删测试就带 --allow-drop 并说明）：`);
-			for (const r of refused) console.error(`    - ${r.pkg}: 基线 ${r.prev}% > 本次 ${r.next}%`);
-			return 1;
+	if (updating) {
+		if (baseline === null) console.log(`   （${BASELINE_PATH} 不存在：首次落地，按本次 profile 写入）`);
+		const result = applyUpdate({ rows, baseline, file, allowDrop: flags.has("--allow-drop") });
+		for (const d of result.dropped) console.log(`   ⚠️  ${d.pkg} 下限下调 ${d.prev}% → ${d.next}%（--allow-drop 显式允许）`);
+		for (const p of result.pruned) console.log(`   🗑  ${p} 已不在本次 profile 里：基线条目删除`);
+		console.log(`✅ 已写入 ${BASELINE_PATH}（${Object.keys(result.next.packages).length} 个包，删除 ${result.pruned.length} 个）`);
+		if (result.refused.length > 0) {
+			console.error(`❌ ${result.refused.length} 个包拒绝下调（下限只许升；确属删测试就带 --allow-drop 并说明）：`);
+			for (const r of result.refused) console.error(`    - ${r.pkg}: 基线 ${r.prev}% > 本次 ${r.next}%`);
+			return result.code;
 		}
-		return 0;
+		return result.code;
 	}
 
-	const issues = compareToBaseline({ rows, baseline });
-	if (Object.keys(baseline.packages ?? {}).length === 0) {
-		console.log(`   （${BASELINE_PATH} 还没有下限条目：先跑一次 --update 落地）`);
+	const verdict = checkAgainstBaseline({ rows, baseline });
+	if (verdict.code === 2) {
+		console.error(`❌ ${verdict.message}`);
+		return 2;
+	}
+	if (verdict.code === 0) {
+		console.log(`✅ ${verdict.count} 个包的覆盖率都不低于 ${BASELINE_PATH} 的下限`);
 		return 0;
 	}
-	if (issues.length === 0) {
-		console.log(`✅ ${Object.keys(baseline.packages).length} 个包的覆盖率都不低于 ${BASELINE_PATH} 的下限`);
-		return 0;
-	}
-	console.error(`❌ 覆盖率下限不成立（${issues.length} 项）：`);
-	for (const it of issues) console.error(`    - ${it.message}`);
+	console.error(`❌ 覆盖率下限不成立（${verdict.issues.length} 项）：`);
+	for (const it of verdict.issues) console.error(`    - ${it.message}`);
 	return 1;
 }
 
@@ -269,9 +309,9 @@ function usage() {
 			"用法：",
 			"  node scripts/check-coverage.mjs <profile>            打印按包覆盖率并按 docs/coverage-baseline.json 判红",
 			"  node scripts/check-coverage.mjs --files <profile>    附带列出低于 60% 的文件",
-			"  node scripts/check-coverage.mjs --update <profile>   写入包级下限（拒绝下调，--allow-drop 是显式逃生口）",
-			"  node scripts/check-coverage.mjs --self-test          纯函数自测",
-			"退出码：0 全绿 / 1 有包低于下限或基线过期 / 2 用法错误或 profile 不可解析",
+			"  node scripts/check-coverage.mjs --update <profile>   写入包级下限（拒绝下调；profile 里消失的包删除；--allow-drop 是显式逃生口）",
+			"  node scripts/check-coverage.mjs --self-test          自测（纯函数 + 基线缺失/--update 退出码路径）",
+			"退出码：0 全绿 / 1 有包低于下限或基线过期 / 2 用法错误、profile 不可解析或基线缺失",
 		].join("\n"),
 	);
 	return 2;
@@ -367,11 +407,85 @@ function selfTest() {
 		);
 	}
 
+	{
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coverage-selftest-"));
+		const ok = path.join(dir, "ok.cover");
+		const empty = path.join(dir, "empty.cover");
+		const bad = path.join(dir, "bad.cover");
+		fs.writeFileSync(ok, profile);
+		fs.writeFileSync(empty, "mode: count\n");
+		fs.writeFileSync(bad, "mode: count\nnot-a-block\n");
+		const rows = report(ok);
+		check(
+			"⑦ report()：空 profile / 坏行 / 读不到文件都退 2（口径写错不许当绿）",
+			Array.isArray(rows) && rows.length === 3 && report(empty) === 2 && report(bad) === 2 && report(path.join(dir, "nope.cover")) === 2,
+			JSON.stringify({ rows: Array.isArray(rows) ? rows.length : rows }),
+		);
+	}
+
+	{
+		const rows = coverageByPackage(parseProfile(profile).blocks);
+		const absent = checkAgainstBaseline({ rows, baseline: null });
+		const empty = checkAgainstBaseline({ rows, baseline: { packages: {} } });
+		const green = checkAgainstBaseline({ rows, baseline: { packages: { "internal/a": 50 } } });
+		const red = checkAgainstBaseline({ rows, baseline: { packages: { "internal/a": 50.1 } } });
+		const gone = checkAgainstBaseline({ rows, baseline: { packages: { "internal/gone": 10 } } });
+		check(
+			"⑧ 判据缺失 = 红：基线文件不存在退 2 / packages 为空退 2 / 低于下限与缺包退 1",
+			absent.code === 2 && empty.code === 2 && green.code === 0 && red.code === 1 && gone.code === 1 && red.issues[0].kind === "coverage-drop" && gone.issues[0].kind === "coverage-package-missing",
+			JSON.stringify({ absent, empty, green, red, gone }),
+		);
+	}
+
+	{
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coverage-selftest-"));
+		const file = path.join(dir, "baseline.json");
+		const rows = coverageByPackage(parseProfile(profile).blocks);
+		const refused = applyUpdate({ rows, baseline: { packages: { "internal/a": 80 } }, file });
+		const kept = JSON.parse(fs.readFileSync(file, "utf8"));
+		const pruned = applyUpdate({ rows, baseline: { packages: { "internal/a": 50, "internal/gone": 10 } }, file });
+		const after = JSON.parse(fs.readFileSync(file, "utf8"));
+		check(
+			"⑨ --update：拒绝下调退 1；profile 里消失的包被删掉并列出",
+			refused.code === 1 &&
+				kept.packages["internal/a"] === 80 &&
+				pruned.code === 0 &&
+				pruned.pruned.join() === "internal/gone" &&
+				after.packages["internal/gone"] === undefined &&
+				after.packages["internal/a"] === 50,
+			JSON.stringify({ refused: refused.code, kept: kept.packages, pruned: pruned.pruned, after: after.packages }),
+		);
+	}
+
+	{
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coverage-selftest-"));
+		const absent = path.join(dir, "absent.json");
+		const broken = path.join(dir, "broken.json");
+		fs.writeFileSync(broken, '{ "packages": [] }\n');
+		let absentThrew = false;
+		let brokenThrew = false;
+		try {
+			readBaseline(absent);
+		} catch {
+			absentThrew = true;
+		}
+		try {
+			readBaseline(broken);
+		} catch {
+			brokenThrew = true;
+		}
+		check(
+			"⑩ readBaseline：缺失在 check 模式抛错（main 退 2），--update 允许首次创建；数组 packages 不算合法",
+			absentThrew && brokenThrew && readBaseline(absent, { allowMissing: true }) === null,
+			JSON.stringify({ absentThrew, brokenThrew }),
+		);
+	}
+
 	if (failed > 0) {
 		console.error(`❌ 覆盖率报告自测失败（${failed} 项）`);
 		return 1;
 	}
-	console.log("  ✅ 覆盖率报告自测通过（解析/分组/合并/下限/下调拒绝 六组）");
+	console.log("  ✅ 覆盖率报告自测通过（解析/分组/合并/下限/下调拒绝/CLI 退出码/基线缺失/删除同步 十组）");
 	return 0;
 }
 

@@ -997,10 +997,10 @@ export function evaluate({
 
 	const usedHelpers = new Set();
 	for (const hit of assertionHits) {
-		const matched = helperAllowlist.findIndex((entry) =>
-			hit.helpers.includes(entry.helper) || (entry.helper === "" && hit.helpers.length === 0),
-		);
-		if (matched < 0) {
+		const matched = helperAllowlist
+			.map((entry, idx) => ({ entry, idx }))
+			.filter(({ entry }) => (entry.helper === "" ? hit.helpers.length === 0 : hit.helpers.includes(entry.helper)));
+		if (matched.length === 0) {
 			issues.push({
 				kind: "assertion-helper-unregistered",
 				subject: hit.path,
@@ -1008,7 +1008,7 @@ export function evaluate({
 			});
 			continue;
 		}
-		usedHelpers.add(matched);
+		for (const { idx } of matched) usedHelpers.add(idx);
 	}
 	helperAllowlist.forEach((entry, idx) => {
 		if (!normalizeWs(entry.reason)) {
@@ -1492,13 +1492,46 @@ function selfTest() {
 			),
 			"空 helper 集也必须登记",
 		);
+		check(
+			"⑰'' 一条 hit 调多个已登记 helper 时每条登记都记 used（不报过期假红）",
+			(() => {
+				const multi = [
+					"func assertAlpha(t *testing.T, got string) {",
+					"\tt.Helper()",
+					'\tif got != "alpha" {',
+					'\t\tt.Fatalf("alpha = %q", got)',
+					"\t}",
+					"}",
+					"func assertBeta(t *testing.T, got string) {",
+					"\tt.Helper()",
+					'\tif got != "beta" {',
+					'\t\tt.Fatalf("beta = %q", got)',
+					"\t}",
+					"}",
+					"func TestTwoHelpers(t *testing.T) {",
+					'\tassertAlpha(t, "alpha")',
+					'\tassertBeta(t, "beta")',
+					"}",
+				].join("\n");
+				const res = runFixture({
+					goText: multi,
+					baseline: zeroBaseline({ assertionInHelper: 1 }),
+					helperAllowlist: [
+						{ helper: "assertAlpha", reason: "fixture：第一个 helper" },
+						{ helper: "assertBeta", reason: "fixture：第二个 helper" },
+					],
+				});
+				return res.issues.length === 0 && res.shapes.assertionInHelper.length === 1;
+			})(),
+			"两个已登记 helper 同处一条 hit：第二条不许被判过期",
+		);
 	}
 
 	if (failed > 0) {
 		console.error(`❌ 守卫自测失败（${failed} 项）—— 先修守卫，别让它假绿`);
 		return 1;
 	}
-	console.log("  ✅ 守卫自测通过（超/低/等/登记/过期/注释/字符串/裸标签/文件数/吞异常/两类假阳性/竞态元断言/t.Parallel allowlist/循环体 env 赋值 十七组都钉住了）");
+	console.log("  ✅ 守卫自测通过（超/低/等/登记/过期/注释/字符串/裸标签/文件数/吞异常/两类假阳性/竞态元断言/t.Parallel allowlist/循环体 env 赋值/多 helper 命中 十八组都钉住了）");
 	return 0;
 }
 
