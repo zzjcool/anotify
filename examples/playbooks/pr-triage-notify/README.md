@@ -33,11 +33,11 @@ markdown 围栏块，目录下没有一个 `.yaml`），这里的文件是要被
 
 | 写法 | 依据 |
 | --- | --- |
-| 包 = 一个目录 + `playbook.yaml` 入口 + 能力/源各一个文件 | `internal/playbook/playbook.go:37` |
-| 入口只允许 `apiVersion/kind/metadata/spec`，`metadata` 白名单和 `spec` 白名单 | `internal/playbook/parse.go:101`、`internal/playbook/parse.go:115`、`internal/playbook/parse.go:169` |
-| `spec.values` 是 JSON Schema，支持 `type/required/properties/default/enum/pattern/minimum/...` | `internal/schema/schema.go:18`、`internal/playbook/values.go:165` |
-| `{{values.点路径}}` 是唯一模板形态，且只替换值不替换键 | `internal/playbook/render.go:285` |
-| 整个值恰好一个引用 → 保留原类型；掺常量 → 字符串拼接 | `internal/playbook/render.go:335` |
+| 包 = 一个目录 + `playbook.yaml` 入口 + 能力/源各一个文件 | `internal/pkgspec/playbook.go:37` |
+| 入口只允许 `apiVersion/kind/metadata/spec`，`metadata` 白名单和 `spec` 白名单 | `internal/pkgspec/parse.go:101`、`internal/pkgspec/parse.go:115`、`internal/pkgspec/parse.go:169` |
+| `spec.values` 是 JSON Schema，支持 `type/required/properties/default/enum/pattern/minimum/...` | `internal/schema/schema.go:18`、`internal/pkgspec/values.go:165` |
+| `{{values.点路径}}` 是唯一模板形态，且只替换值不替换键 | `internal/pkgspec/render.go:285` |
+| 整个值恰好一个引用 → 保留原类型；掺常量 → 字符串拼接 | `internal/pkgspec/render.go:335` |
 | `spec.params/next/requires/run/lifecycle/concurrency`（六段，多一个就拒） | `internal/artifact/artifact.go:183` |
 | `run.files` 正文以 `#!` 开头、`entrypoint` 必须在 `files` 里 | `internal/artifact/artifact.go:774` |
 | `next` 是纯名字列表（`name` 或 `name@version`），没有端口 | `api/resource.yaml:1719` |
@@ -221,7 +221,7 @@ curl -sb /tmp/anotify.jar -X POST "$B/v1/namespaces/$NS/playbooks/pr-triage-noti
 - **没有端口**：v4 的分支只能写在脚本里（本示例用一个 `if` 决定 emit 谁）。下游也拿不到
   "从哪个口来的"，只有一个 `parentTaskId`。
 - **没有 CLI**：创建 / 渲染 / 安装只有 HTTP 面，仓库里没有 `anotify playbook` 之类的子命令。
-- **改这里要连带跑测试**：`go test ./internal/playbook` 里有
+- **改这里要连带跑测试**：`go test ./internal/pkgspec` 里有
   `TestExamplePlaybooksInstallable`，它读的就是这个目录（`Parse → Render → Plan`）。
   字段拼错、`next` 悬空、`values.demo.json` 少给必填项，它都会失败 —— 不用手点一遍。
 - 示例里的 `alertUrl` 指向 `alerts.example.com`，只是个占位；真正发告警前换成你自己的端点。

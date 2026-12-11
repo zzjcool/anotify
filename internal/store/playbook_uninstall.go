@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 // 预案卸载（#510）：按 release 撤掉**它装出来的**行，回执只打标记、不删。归属判据是
@@ -87,7 +87,7 @@ func (d *DB) UninstallPlaybookReleaseWithOptions(ctx context.Context, namespaceI
 		return nil, ErrNotFound
 	}
 	// release 的归一化放在事务之前：形状错是调用方输入错误（400），不必开事务。
-	rel, err := playbook.NormalizeRelease(release, slug)
+	rel, err := pkgspec.NormalizeRelease(release, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +469,7 @@ func sharedReleaseRefsOn(ctx context.Context, ex queryExec, namespaceID string, 
 		if err := rows.Scan(&release, &raw); err != nil {
 			return nil, nil, fmt.Errorf("uninstall playbook: scan other release receipt: %w", err)
 		}
-		var receipt playbook.Receipt
+		var receipt pkgspec.Receipt
 		if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
 			return nil, nil, fmt.Errorf("uninstall playbook: decode install receipt: %w", err)
 		}

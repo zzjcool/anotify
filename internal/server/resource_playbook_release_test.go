@@ -1,7 +1,7 @@
 package server
 
 // Playbook 的 **release 身份**传输面验收（#505）：release 进得来、出得去，形状错 400、
-// 认领冲突 409 且 details 指认 owner；领域语义由 internal/playbook 的用例覆盖。
+// 认领冲突 409 且 details 指认 owner；领域语义由 internal/pkgspec 的用例覆盖。
 
 import (
 	"encoding/json"

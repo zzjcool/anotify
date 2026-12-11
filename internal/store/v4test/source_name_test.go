@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 )
@@ -107,13 +107,13 @@ func TestStoredSourceNameRenderDryRunInstallRejectCreateReuse(t *testing.T) {
 				row := pbCreate(t, db, ns, p)
 				values := map[string]any{"project": "a", "name": tc.name}
 				before := sourceNameFacts(t, db)
-				if rendered, err := db.RenderPlaybook(ctx, ns, p.slug, "", values); !errors.Is(err, tc.want) || rendered != nil || !playbook.IsCode(err, playbook.CodeRenderNameInvalid) {
+				if rendered, err := db.RenderPlaybook(ctx, ns, p.slug, "", values); !errors.Is(err, tc.want) || rendered != nil || !pkgspec.IsCode(err, pkgspec.CodeRenderNameInvalid) {
 					t.Fatalf("stored render did not reject with shared identity/domain code: %v", err)
 				}
 				requireSourceNameFacts(t, db, before)
 				for _, dryRun := range []bool{true, false} {
 					r, err := db.InstallPlaybook(ctx, ns, p.slug, "", values, dryRun)
-					if !errors.Is(err, tc.want) || r != nil || !playbook.IsCode(err, playbook.CodeRenderNameInvalid) {
+					if !errors.Is(err, tc.want) || r != nil || !pkgspec.IsCode(err, pkgspec.CodeRenderNameInvalid) {
 						t.Fatalf("dryRun=%t accepted invalid name or lost error identity: %v", dryRun, err)
 					}
 					requireSourceNameFacts(t, db, before)

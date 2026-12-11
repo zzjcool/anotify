@@ -1,5 +1,7 @@
 # #805 review 第 2 轮返工记录（PR #827）
 
+> frozen-doc: #1164 把 `internal/playbook` 更名为 `internal/pkgspec`（安装包纯逻辑下沉），下面记的命令与输出是当时那一跳的原件
+
 对象：`pi-subagent/issue-805-r1` 上的追加提交（不 force push、不重开 PR）。本文件只记「review 每条
 怎么裁决 + 为什么」，实现细节看代码与用例；第 1 轮的账在 `docs/reports/805-review-r1-fixes.md`。
 
