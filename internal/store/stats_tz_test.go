@@ -84,12 +84,12 @@ func TestStartOfLocalDayUnix(t *testing.T) {
 	}
 }
 
-// TestMessageStatsTodayUsesLocalMidnight 是 Today 的主验收：本地前一日 23:59:59
+// TestEventStatsTodayUsesLocalMidnight 是 Today 的主验收：本地前一日 23:59:59
 // 不计入、本地当日 00:00:00 起计入。
 //
 // 两个时区各跑一遍：把口径改回 UTC 0 点时两边都会数成 3（本地 day-1 23:59:59
 // 在 UTC 下仍落在「今天」），所以这个用例对回归是红的。
-func TestMessageStatsTodayUsesLocalMidnight(t *testing.T) {
+func TestEventStatsTodayUsesLocalMidnight(t *testing.T) {
 	for _, loc := range tzFixtureLocations() {
 		t.Run(loc.String(), func(t *testing.T) {
 			db := newTestDB(t)
@@ -102,9 +102,9 @@ func TestMessageStatsTodayUsesLocalMidnight(t *testing.T) {
 			insertEventAt(t, db, nsID, midnight.Add(time.Hour))    // 本地当日 01:00:00
 
 			now := localDay(loc, 0, 0, 30) // 本地 00:00:30
-			s, err := db.messageStats(ctx, nsID, 0, now)
+			s, err := db.eventStats(ctx, nsID, 0, now)
 			if err != nil {
-				t.Fatalf("messageStats: %v", err)
+				t.Fatalf("eventStats: %v", err)
 			}
 			if s.Total != 3 {
 				t.Errorf("Total = %d, want 3（总数与日界无关）", s.Total)
@@ -116,10 +116,10 @@ func TestMessageStatsTodayUsesLocalMidnight(t *testing.T) {
 	}
 }
 
-// TestMessageStatsDailyUsesLocalDay 是热力图日桶的验收：分桶用与 Today 同一个
+// TestEventStatsDailyUsesLocalDay 是热力图日桶的验收：分桶用与 Today 同一个
 // 本地时区，日期字符串是本地日期（不是 UTC 日期），顺序按日期升序；
 // 同时锁住 sinceSec 下界（窗口外的老事件不能出现在 Daily 里）。
-func TestMessageStatsDailyUsesLocalDay(t *testing.T) {
+func TestEventStatsDailyUsesLocalDay(t *testing.T) {
 	for _, loc := range tzFixtureLocations() {
 		t.Run(loc.String(), func(t *testing.T) {
 			db := newTestDB(t)
@@ -137,9 +137,9 @@ func TestMessageStatsDailyUsesLocalDay(t *testing.T) {
 			insertEventAt(t, db, nsID, today.Add(12*time.Hour))     // 本地 day 12:00:00
 
 			now := today.Add(30 * time.Second) // 本地 day 00:00:30
-			s, err := db.messageStats(ctx, nsID, yesterday.Unix(), now)
+			s, err := db.eventStats(ctx, nsID, yesterday.Unix(), now)
 			if err != nil {
-				t.Fatalf("messageStats: %v", err)
+				t.Fatalf("eventStats: %v", err)
 			}
 
 			// 期望日期从 FixedZone 时间算出来，不硬编码 UTC 日期。
@@ -154,9 +154,9 @@ func TestMessageStatsDailyUsesLocalDay(t *testing.T) {
 	}
 }
 
-// TestMessageStatsTotalsDeliveryAndDevices 守重构的「搬运无损」：把 MessageStats
-// 的实现体搬进 messageStats 后，总数 / 任务成功率 / 启用设备数三块仍然对。
-func TestMessageStatsTotalsAndDelivery(t *testing.T) {
+// TestEventStatsTotalsDeliveryAndDevices 守重构的「搬运无损」：把 EventStats
+// 的实现体搬进 eventStats 后，总数 / 任务成功率 / 启用设备数三块仍然对。
+func TestEventStatsTotalsAndDelivery(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	nsID, _ := newTestNS(t, db)
@@ -181,9 +181,9 @@ func TestMessageStatsTotalsAndDelivery(t *testing.T) {
 		mustExec(t, db, `UPDATE tasks SET phase=? WHERE id=?`, status, tasks[i].ID)
 	}
 
-	s, err := db.messageStats(ctx, nsID, 0, day)
+	s, err := db.eventStats(ctx, nsID, 0, day)
 	if err != nil {
-		t.Fatalf("messageStats: %v", err)
+		t.Fatalf("eventStats: %v", err)
 	}
 	if s.Total != 3 {
 		t.Errorf("Total = %d, want 3", s.Total)
@@ -196,11 +196,11 @@ func TestMessageStatsTotalsAndDelivery(t *testing.T) {
 	}
 }
 
-// TestMessageStatsPublicUsesRealClock 守公开入口确实把**真实时钟**交给 messageStats。
+// TestEventStatsPublicUsesRealClock 守公开入口确实把**真实时钟**交给 eventStats。
 //
-// 抓的是「MessageStats 里传了零值 time.Time」这类重构事故：零值的日界会退到
+// 抓的是「EventStats 里传了零值 time.Time」这类重构事故：零值的日界会退到
 // 公元 1 年，连 1970 年那条老事件都会被数进 Today（Today 会数成 2 而不是 1）。
-func TestMessageStatsPublicUsesRealClock(t *testing.T) {
+func TestEventStatsPublicUsesRealClock(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	nsID, _ := newTestNS(t, db)
@@ -209,9 +209,9 @@ func TestMessageStatsPublicUsesRealClock(t *testing.T) {
 	insertEventAt(t, db, nsID, time.Unix(1, 0))     // 1970 年的老事件，绝不可能算「今日」
 	insertEventAt(t, db, nsID, time.Unix(Now(), 0)) // 真实当前时刻
 
-	s, err := db.MessageStats(ctx, nsID, 0) // 公开入口：now 只可能是真实时钟
+	s, err := db.EventStats(ctx, nsID, 0) // 公开入口：now 只可能是真实时钟
 	if err != nil {
-		t.Fatalf("MessageStats: %v", err)
+		t.Fatalf("EventStats: %v", err)
 	}
 	if s.Total != 2 {
 		t.Errorf("Total = %d, want 2", s.Total)
@@ -221,20 +221,20 @@ func TestMessageStatsPublicUsesRealClock(t *testing.T) {
 	}
 }
 
-// TestMessageStatsRejectsEmptyNamespace 守命名空间守卫（契约 §6.2：缺 namespaceId
+// TestEventStatsRejectsEmptyNamespace 守命名空间守卫（契约 §6.2：缺 namespaceId
 // 一律 ErrNamespaceRequired，绝不回退默认命名空间）。重构搬实现体时最容易丢它。
-func TestMessageStatsRejectsEmptyNamespace(t *testing.T) {
+func TestEventStatsRejectsEmptyNamespace(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	_, _ = newTestNS(t, db)
 
 	for _, nsID := range []string{"", AllNamespaces} {
-		if _, err := db.messageStats(ctx, nsID, 0, localDay(tzFixtureLocations()[0], 0, 0, 30)); !errors.Is(err, ErrNamespaceRequired) {
-			t.Fatalf("messageStats(namespaceID=%q) err = %v, want ErrNamespaceRequired", nsID, err)
+		if _, err := db.eventStats(ctx, nsID, 0, localDay(tzFixtureLocations()[0], 0, 0, 30)); !errors.Is(err, ErrNamespaceRequired) {
+			t.Fatalf("eventStats(namespaceID=%q) err = %v, want ErrNamespaceRequired", nsID, err)
 		}
 	}
 	// 公开入口同样不许吞掉这个哨兵。
-	if _, err := db.MessageStats(ctx, "", 0); !errors.Is(err, ErrNamespaceRequired) {
-		t.Fatalf("MessageStats(namespaceID=\"\") err = %v, want ErrNamespaceRequired", err)
+	if _, err := db.EventStats(ctx, "", 0); !errors.Is(err, ErrNamespaceRequired) {
+		t.Fatalf("EventStats(namespaceID=\"\") err = %v, want ErrNamespaceRequired", err)
 	}
 }

@@ -113,7 +113,7 @@ export const PAGES = [
 	{ slug: "admin", path: "/admin.html", anon: false },
 	{ slug: "docs", path: "/docs.html", anon: false },
 	{ slug: "trace", path: "/trace.html?traceUID=trace_mock_t1", anon: false },
-	{ slug: "message", path: "/message.html?id=tsk_mock_1", anon: false },
+	{ slug: "task", path: "/task.html?id=tsk_mock_1", anon: false },
 	{ slug: "login", path: "/login.html", anon: true },
 	{ slug: "cli-auth", path: "/cli-auth.html", anon: true },
 	{ slug: "passkey-enroll", path: "/passkey-enroll.html", anon: true },

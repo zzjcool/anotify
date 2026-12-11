@@ -687,7 +687,7 @@
     const shown = tasksAll ? TASKS : TASKS.slice(0, TASK_ROWS);
     for (const task of shown) {
       const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + ' · ' + (A.codeLabel('phase', task.status.phase) || '—'));
-      link.href = 'message.html?namespace=' + encodeURIComponent(namespace) + '&id=' + encodeURIComponent(task.metadata.name);
+      link.href = 'task.html?namespace=' + encodeURIComponent(namespace) + '&id=' + encodeURIComponent(task.metadata.name);
       row.appendChild(link); host.appendChild(row);
     }
     if (shown.length >= TASKS.length) return;

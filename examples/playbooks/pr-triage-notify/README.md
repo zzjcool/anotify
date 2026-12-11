@@ -186,7 +186,7 @@ curl -s -X POST "$HOOK" -H 'content-type: application/json' \
 | 想看什么 | 怎么看 |
 | --- | --- |
 | 一条链的全景 | `trace.html`（或 `GET /v1/namespaces/{ns}/traces/{traceId}`） |
-| 单个任务的状态/日志/产物 | `message.html?id=<taskId>`（或 `GET …/tasks/{taskId}`） |
+| 单个任务的状态/日志/产物 | `task.html?id=<taskId>`（或 `GET …/tasks/{taskId}`） |
 | 这次到底派给了谁 | `GET …/tasks/{taskId}/emissions`（`taskId: null` = 被剪枝，带 `pruned.reason`） |
 | 能力的就绪度 | `GET …/capabilities/checkout-triage` → `status.conditions` |
 

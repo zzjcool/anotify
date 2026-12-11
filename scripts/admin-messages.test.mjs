@@ -3,7 +3,7 @@
  *
  * 拦的事故：`web-src/pages/admin.html` 的「全局消息」表按**旧通知实体**读
  * `m.title` / `m.username` / `m.agentState`，而这个端点的数据源早已是 events
- * （`GET /v1/admin/messages` → `api/auth.yaml · AdminEvent`）。三个名字服务端一个都不发，
+ * （`GET /v1/admin/events` → `api/auth.yaml · AdminEvent`）。三个名字服务端一个都不发，
  * 于是整表空白 + 第三列一枚 `undefined` 徽章 —— 而静态检查当时全绿（没人读 JSON 就知道
  * 字段对不上），e2e 也没盯过这三列。
  *
@@ -13,7 +13,7 @@
  *   ② **变异自证**：把 model 里的字段名改回旧名（type→title、source→username、
  *      namespaceId→agentState）重新加载，① 的断言必须**变红** —— 否则「绿」可能只是
  *      断言写松了，而不是代码对了；
- *   ③ **接线**：页面 `loadMessages()` 真的走 `Anotify.model.adminEvent()`，表头引用的是
+ *   ③ **接线**：页面 `loadEvents()` 真的走 `Anotify.model.adminEvent()`，表头引用的是
  *      真实字段对应的词条，空列表走 `showEmpty`（明确空态，不是一张只有表头的空白表）。
  *      只做 ① 不做 ③，页面可以继续读旧名字而单测照样绿。
  *
@@ -282,19 +282,23 @@ test("变异自证：字段名改回旧名（title/username/agentState）→ 三
 	);
 });
 
-test("接线：页面 loadMessages() 走 model.adminEvent()，不再读旧通知字段", () => {
+test("接线：页面 loadEvents() 走 model.adminEvent()，不再读旧通知字段", () => {
 	/* ③ 为什么也要查：只测 model 层的话，页面可以继续 `m.title` 而单测全绿。
-	   这里从页面源码里切出 loadMessages() 这一整段（到下一个分节注释为止），
+	   这里从页面源码里切出 loadEvents() 这一整段（到下一个分节注释为止），
 	   断言它真的调用了被测的映射函数、并且不再出现旧字段名。 */
-	const start = PAGE_SRC.indexOf("async function loadMessages()");
-	assert.notEqual(start, -1, `页面里找不到 loadMessages()：${PAGE_PATH} 结构变了，修这份断言`);
+	const start = PAGE_SRC.indexOf("async function loadEvents()");
+	assert.notEqual(start, -1, `页面里找不到 loadEvents()：${PAGE_PATH} 结构变了，修这份断言`);
 	const end = PAGE_SRC.indexOf("/* ================= 活跃会话", start);
-	assert.notEqual(end, -1, `页面里找不到 loadMessages() 的结束锚点：${PAGE_PATH} 结构变了，修这份断言`);
+	assert.notEqual(end, -1, `页面里找不到 loadEvents() 的结束锚点：${PAGE_PATH} 结构变了，修这份断言`);
 	const fn = PAGE_SRC.slice(start, end);
 
-	assert.match(fn, /Anotify\.model\.adminEvent\(/, "loadMessages() 必须用 model.adminEvent() 读字段");
+	assert.match(fn, /Anotify\.model\.adminEvent\(/, "loadEvents() 必须用 model.adminEvent() 读字段");
+	assert.match(fn, /"\/v1\/admin\/events\?limit="/, "loadEvents() 必须调改名后的 /v1/admin/events");
+	assert.ok(!fn.includes("/v1/admin/messages"), "loadEvents() 不能还在调改名前的 /v1/admin/messages");
+	assert.match(fn, /data\.events \|\| \[\]/, "响应键是 events（API 改名后不再发 messages）");
+	assert.ok(!fn.includes("data.messages"), "响应键不能还在读 messages");
 	for (const old of ["m.title", "m.username", "m.agentState", ".username", ".agentState"]) {
-		assert.ok(!fn.includes(old), `loadMessages() 仍在读旧通知字段 ${old}（服务端不发 → 空白/undefined）`);
+		assert.ok(!fn.includes(old), `loadEvents() 仍在读旧通知字段 ${old}（服务端不发 → 空白/undefined）`);
 	}
 	/* 空列表必须是**明确空态**（.empty 区块 + 重试按钮），不是一张只有表头的空白表 */
 	assert.match(fn, /showEmpty\(st\)/, "空列表必须走 showEmpty（明确空态）");
@@ -317,5 +321,36 @@ test("接线：表头三列引用的是真实字段对应的词条（admin.messa
 	}
 	for (const stale of ["admin.messages.title", "admin.messages.user", "admin.messages.agent_state"]) {
 		assert.ok(!thead.includes(stale), `表头还在用旧词条 ${stale}`);
+	}
+});
+
+function adminLocaleBlock(lang) {
+	const text = readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8");
+	const at = text.indexOf("\nadmin:\n");
+	assert.notEqual(at, -1, `locale 缺 admin 段：${lang}`);
+	const tail = text.slice(at + "\nadmin:\n".length);
+	const end = tail.search(/^[a-z]/m);
+	return end < 0 ? tail : tail.slice(0, end);
+}
+
+function adminLocaleSubBlock(lang, name) {
+	const block = adminLocaleBlock(lang);
+	const m = new RegExp("^  " + name + ":\\n((?:    .*\\n)*)", "m").exec(block);
+	return m ? m[1] : "";
+}
+
+test("用户表 / Top 用户的事件数列渲染的是不存在的字段：列与词条一起删掉", () => {
+	assert.ok(!PAGE_SRC.includes("u.messageCount"), "页面还在读 u.messageCount（AdminUser 没有这个字段，只会画 undefined）");
+	assert.ok(!PAGE_SRC.includes("admin.users.messages"), "用户表还引用 admin.users.messages");
+	assert.ok(!PAGE_SRC.includes("admin.top.messages"), "Top 用户区还引用 admin.top.messages");
+	const thead = PAGE_SRC.slice(
+		PAGE_SRC.indexOf('id="users-table"'),
+		PAGE_SRC.indexOf("</thead>", PAGE_SRC.indexOf('id="users-table"')),
+	);
+	assert.notEqual(thead.length, 0, `页面里找不到 #users-table 的表头：${PAGE_PATH} 结构变了`);
+	assert.ok(!thead.includes("admin.users.messages"), "用户表表头还留着事件数列（恒为「–」）");
+	for (const lang of ["zh-CN", "en", "ja", "es"]) {
+		assert.ok(!/^    messages:/m.test(adminLocaleSubBlock(lang, "users")), `${lang}: admin.users.messages 词条没删`);
+		assert.ok(!/^  top:$/m.test(adminLocaleBlock(lang)), `${lang}: admin.top 词条组没删`);
 	}
 });

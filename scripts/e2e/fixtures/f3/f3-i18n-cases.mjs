@@ -8,7 +8,7 @@ export const LOCALE_OUT = path.join(TEAM, 'screenshots/f3locales');
 const NS = '/v1/namespaces/default';
 // #381：登录页默认 tab 跟实例/浏览器状态走（首跑默认落在「注册」），#login-panel 可能
 // 是 hidden。锚点换成两个 tab 都在里面的容器：仍然证「这一页真的渲染了」，不赌默认态。
-const anchors = {admin:'#kpi-messages',capabilities:'[data-cap]',capability:'#cap-name','cli-auth':'#code-input',docs:'#endpoints',events:'#ev-list article',index:'#kpi-total',keys:'#keys-body tr',login:'.auth-tabs',message:'#task-facts',namespace:'#ns-name',namespaces:'#ns-list [data-ns]',node:'#node-slots',nodes:'[data-node]','passkey-enroll':'#code-input',playbook:'#pb-installs',playbooks:'#pb-grid [data-slug]',release:'#rd-gone-panel',security:'#passkey-list',source:'#src-name',
+const anchors = {admin:'#kpi-messages',capabilities:'[data-cap]',capability:'#cap-name','cli-auth':'#code-input',docs:'#endpoints',events:'#ev-list article',index:'#kpi-total',keys:'#keys-body tr',login:'.auth-tabs',task:'#task-facts',namespace:'#ns-name',namespaces:'#ns-list [data-ns]',node:'#node-slots',nodes:'[data-node]','passkey-enroll':'#code-input',playbook:'#pb-installs',playbooks:'#pb-grid [data-slug]',release:'#rd-gone-panel',security:'#passkey-list',source:'#src-name',
 '404':'.nf-page',orphans:'#orp-list','source-detail':'#src-detail[data-source]',
   // 源只读详情页：渲染成功后才带 data-source（空态/404 不带），所以它是吊吊的事实锤。
   'source-detail':'#src-detail[data-source]',
@@ -20,7 +20,7 @@ const pkgFiles = {
 export const pageBatches = Object.freeze(Array.from({length:Math.ceil(PAGES.length/4)},(_,i)=>PAGES.slice(i*4,i*4+4)));
 // 裸 i18n key 扫描：前缀必须是一个独立 token，绝不能在 `-`、`/`、`.` 之后——否则
 // 渲染文本里的真实路径（如 locales 的 `common/login.sh`）会被当成 `login.sh` 裸 key（假阳）。
-const bareKeys = /(?<![-/\w.])(?:pb\.v4|nodes\.v4|sources\.v4|events\.v4|message\.v4|caps|keys|security|login)\.[a-z_]+/;
+const bareKeys = /(?<![-/\w.])(?:pb\.v4|nodes\.v4|sources\.v4|events\.v4|task\.v4|caps|keys|security|login)\.[a-z_]+/;
 const zhOnly = ['总览','通知接收','已停用','确定停用','已删除','已吊销','暂无该状态的通知','最近收录'];
 export function residue(text, lang) {
   if(lang==='en'||lang==='es') return text.split('\n').filter(x=>/[\u4e00-\u9fff\u3400-\u4dbf]/.test(x));
@@ -76,7 +76,7 @@ async function fixture(d) {
   const namespaces=await d.req('/v1/namespaces');for(const n of namespaces.items)strings(n.metadata.displayName);
   return {tasks,sources,nodes,caps,pb:created.body.metadata.name,userValues:[...userValues].filter(Boolean)};
 }
-const query=(file,f)=>new URLSearchParams({namespace:'default',...(file==='namespace'?{name:'default'}:file==='message'?{id:f.tasks[0].metadata.name}:file==='trace'?{traceUID:f.tasks[0].spec.traceUID}:file==='source'?{name:f.sources[0].metadata.name}:file==='source-detail'?{name:f.sources[0].metadata.name}:file==='node'?{id:f.nodes[0].metadata.name}:file==='playbook'?{id:f.pb}:file==='capability'?{name:f.caps[0].metadata.name}:{})}).toString();
+const query=(file,f)=>new URLSearchParams({namespace:'default',...(file==='namespace'?{name:'default'}:file==='task'?{id:f.tasks[0].metadata.name}:file==='trace'?{traceUID:f.tasks[0].spec.traceUID}:file==='source'?{name:f.sources[0].metadata.name}:file==='source-detail'?{name:f.sources[0].metadata.name}:file==='node'?{id:f.nodes[0].metadata.name}:file==='playbook'?{id:f.pb}:file==='capability'?{name:f.caps[0].metadata.name}:{})}).toString();
 async function scan(d,lang,f) {
   if(d.mock)assert.ok((await d.page.locator('body').innerText()).includes('前端预览 · 数据均为 mock（接口未真正调用）'),'Explicit preview authority banner must remain visible');
   const finite=await d.page.evaluate(scanRawChrome);
@@ -150,7 +150,7 @@ async function pageMatrix(d,lang,batch,coverage) {
       assert.ok(Object.keys(dict.dict||{}).length>100 && dict.scripts.some(x=>x.includes('i18n.'+lang+'.')),'Actual loaded locale dictionary, source or hashed');
       if(file==='docs'){await d.page.locator('a[href="#auth"]:visible').first().click();assert.equal(new URL(d.page.url()).hash,'#auth');record.states.push('docs-anchor-click');}
       if(file==='cli-auth'||file==='passkey-enroll'){await d.page.fill('#code-input','TEST-AB');assert.equal(await d.page.inputValue('#code-input'),'TESTA-B');record.states.push('code-input-draft');}
-      if(file==='message'){const request=(await d.calls()).find(x=>x.url===NS+'/tasks/'+f.tasks[0].metadata.name&&x.result?.kind==='Task');assert.ok(request);assert.equal(await d.page.locator('#msg-sub').innerText(),'default · '+request.result.metadata.name);record.states.push('task-name-phase-attempt');}
+      if(file==='task'){const request=(await d.calls()).find(x=>x.url===NS+'/tasks/'+f.tasks[0].metadata.name&&x.result?.kind==='Task');assert.ok(request);assert.equal(await d.page.locator('#msg-sub').innerText(),'default · '+request.result.metadata.name);record.states.push('task-name-phase-attempt');}
       if(file==='trace'){assert.ok(await d.page.locator('#trace-graph svg').count());record.states.push('nonempty-trace-resource-graph');}
       if(file==='source'||file==='source-detail'||file==='node'||file==='namespace'||file==='playbook')assert.ok((await d.calls()).some(c=>c.httpStatus===200&&c.result?.metadata?.name),'Genuine canonical detail GET, not placeholder text');
       await scan(d,lang,f);
@@ -246,21 +246,21 @@ async function resourceStates(d,lang) {
 async function taskStates(d,lang) {
   const f=await fixture(d),waiting=f.tasks.find(x=>x.status.waitingReason==='retry_backoff'&&x.status.attempts?.length),expired=f.tasks.find(x=>x.status.result?.artifacts?.length&&x.status.phase==='failed');
   assert.ok(waiting,'Nonempty real waiting Task fixture required');
-  await d.goto('message','namespace=default&id='+encodeURIComponent(waiting.metadata.name),lang);
-  await hasText(d,'#task-phase','message.v4.phase.'+waiting.status.phase);
+  await d.goto('task','namespace=default&id='+encodeURIComponent(waiting.metadata.name),lang);
+  await hasText(d,'#task-phase','task.v4.phase.'+waiting.status.phase);
   assert.ok((await d.page.locator('#task-facts').innerText()).includes('waitingReason'));
   // 精确到「刷新」这个提交按钮：#378 在同一个日志区加了「复制」按钮，
   // `#task-logs button` 会匹配到两个（strict mode 直接报错），语义也从来只是「刷新」。
   await d.page.locator('#logs-previous').selectOption('true');await d.page.locator('#logs-form button[type=submit]').click();
   await d.page.waitForFunction(()=>__f3Calls.some(c=>c.url.includes('/logs?')&&c.url.includes('previous=true')&&c.result?.lines?.length));
   assert.ok((await d.calls()).some(c=>c.url.includes('/logs?')&&c.url.includes('previous=true')&&c.httpStatus===200&&c.result?.lines?.length),'Actual previous attempt logs nonempty');
-  await hasText(d,'#task-logs','message.v4.truncated');
-  await dialogClick(d,d.page.locator('#task-cancel'),'message.v4.confirm_cancel');
+  await hasText(d,'#task-logs','task.v4.truncated');
+  await dialogClick(d,d.page.locator('#task-cancel'),'task.v4.confirm_cancel');
   await scan(d,lang,f);
   assert.ok(expired,'Expired artifact task with retained manifest required');
-  await d.goto('message','namespace=default&id='+encodeURIComponent(expired.metadata.name),lang);
+  await d.goto('task','namespace=default&id='+encodeURIComponent(expired.metadata.name),lang);
   await d.page.locator('#task-result a').first().click();
-  await hasText(d,'#task-result','message.v4.artifact_expired');
+  await hasText(d,'#task-result','task.v4.artifact_expired');
   assert.ok((await d.calls()).some(c=>c.httpStatus===410&&c.reason==='artifact_expired'),'Actual authorized artifact410 wire');
   assert.ok((await d.page.locator('#task-result').innerText()).includes(expired.status.result.artifacts[0].sha256),'Manifest hash retained after expiry');
   await scan(d,lang,f);d.check('Actual waiting phase/previous logs/truncation/dialog and expired artifact410 exact locale');

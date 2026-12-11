@@ -191,11 +191,11 @@ async function main() {
 	);
 	H.eq("首位用户 role=admin", users.json?.users[0]?.role, "admin");
 
-	const msgs = await H.req(server.base, "/v1/admin/messages", {
+	const msgs = await H.req(server.base, "/v1/admin/events", {
 		session: adminSess,
 	});
-	H.eq("GET /v1/admin/messages → 200", msgs.status, 200);
-	H.check("messages 是数组", Array.isArray(msgs.json?.messages));
+	H.eq("GET /v1/admin/events → 200", msgs.status, 200);
+	H.check("events 是数组", Array.isArray(msgs.json?.events));
 
 	const sessions = await H.req(server.base, "/v1/admin/sessions", {
 		session: adminSess,

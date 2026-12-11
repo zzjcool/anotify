@@ -400,22 +400,22 @@ graph:
   silk_meta_done_none: 回放结束
   silk_clock: '回放 {t}'
 
-message:
+task:
   title: 任务详情
   loading: 正在加载…
   body_label: 正文
   open_link: 打开 Agent 会话
   fields_title: 全部字段
   error:
-    missing_id: 缺少消息 ID（URL 应有 ?id=ntf_…）
-    not_found: 消息不存在或已被清理
+    missing_id: 缺少任务 id（URL 应有 ?id=tsk_…）
+    not_found: 任务不存在或已被清理
     missing_title: "缺少任务 id"
     not_found_title: "任务不存在"
   task_title: 任务详情
   chain_title: 链路
   back_events: '返回事件流'
   back_orphans: '返回卡住的任务'
-  missing_id_hint: 深链需要带上任务 id，例如 message.html?id=tsk_xxx。
+  missing_id_hint: 深链需要带上任务 id，例如 task.html?id=tsk_xxx。
   not_found_hint: 任务不存在——可能已被清理，或不属于当前命名空间。
   node:
     central: 中枢执行
@@ -1153,22 +1153,21 @@ admin:
     users: 用户总数
     users_sub: '{n} 管理员'
     active: '{n} 7天活跃'
-    messages: 消息总数
+    messages: 事件总数
     today: 今日 {n}
     task_success_rate: 任务成功率
   tab:
     users: 用户管理
-    messages: 全局消息
+    messages: 事件
     sessions: 活跃会话
   caption:
     users: 用户
-    messages: 消息
+    messages: 事件
     sessions: 活跃会话
   users:
     user: 用户
     role: 角色
     status: 状态
-    messages: 消息
     keys: Keys
     created: 注册时间
     actions: 操作
@@ -1192,8 +1191,6 @@ admin:
     last_seen: 最近活跃
     expires: 过期时间
     empty: 暂无活跃会话
-  top:
-    messages: 消息
   confirm:
     promote_title: 提为管理员
     promote_body: 确认将 {name} 提升为管理员？
@@ -1207,7 +1204,7 @@ admin:
   error:
     load_stats: 加载统计失败
     load_users: 加载用户失败
-    load_messages: 加载消息失败
+    load_messages: 加载事件失败
     load_sessions: 加载会话失败
     network: 网络错误
   scopeChip: '全部署'

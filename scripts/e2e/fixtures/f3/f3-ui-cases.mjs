@@ -1001,7 +1001,7 @@ async function retainedGraph(c) {
         svg: main ? main.querySelectorAll("svg").length : 0,
         nodes: main ? main.querySelectorAll("[data-node-key], g.node, .graph-node, [data-task]").length : 0,
         text: (main?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120),
-        taskLinks: main ? main.querySelectorAll('a[href*="message.html"]').length : 0,
+        taskLinks: main ? main.querySelectorAll('a[href*="task.html"]').length : 0,
         canvas: main ? main.querySelectorAll("canvas, [data-graph]").length : 0,
       };
     });

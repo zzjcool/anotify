@@ -303,11 +303,11 @@
       return "trace.html?namespace=" + encodeURIComponent(readScope().namespace) + "&traceUID=" + encodeURIComponent(uid);
     }
     function taskLink(name) {
-      return "message.html?namespace=" + encodeURIComponent(readScope().namespace) + "&id=" + encodeURIComponent(name);
+      return "task.html?namespace=" + encodeURIComponent(readScope().namespace) + "&id=" + encodeURIComponent(name);
     }
 
     /* ---------- 空态 / 错误态（TR-4 / CP-4）----------
-       图标 + 标题 + 说明 + 动作，与 message.html 同一套骨架（各自页内定义）。
+       图标 + 标题 + 说明 + 动作，与 task.html 同一套骨架（各自页内定义）。
        e2e（f3-trace-startup）从 #trace-error 的纯文本里读图库错误原文，并要求
        `#trace-error button` 存在且点击重试 —— 所以标题/说明是文本叶子，
        重试必须是 <button>（不能改成链接）。 */
@@ -397,13 +397,13 @@
           ? el("span", { class: "tr-ver", "data-attempt-index": attemptIndex,
               text: t("trace.attempt_n", { n: String(attemptIndex) }, "第 {n} 次尝试") })
           : null));
-      row.append(el("p", { class: "tr-meta", text: t("message.v4.attempt", "尝试 / 上限") + " " +
+      row.append(el("p", { class: "tr-meta", text: t("task.v4.attempt", "尝试 / 上限") + " " +
         task.attempt + "/" + task.maxAttempts + (task.waitingReason ? " · " + task.waitingReason : "") }));
       if (task.rerunOf) {
         row.append(el("p", { class: "tr-meta" },
-          el("span", { text: t("message.v4.rerun_of_prefix", "这是") }),
+          el("span", { text: t("task.v4.rerun_of_prefix", "这是") }),
           el("a", { class: "tr-id", href: taskLink(task.rerunOf), text: task.rerunOf }),
-          el("span", { text: t("message.v4.rerun_of_suffix", "的重跑。") })));
+          el("span", { text: t("task.v4.rerun_of_suffix", "的重跑。") })));
       }
       /* 空值字段不占位（同 MSG-1）：只列真正有值的那几个，不留一屏 '—' */
       const extras = [];
@@ -446,7 +446,7 @@
       return el("a", { class: "tr-fact-row", href: taskLink(r.taskId), "data-attempt": r.taskId },
         el("span", { class: "tr-id", text: t("trace.attempt_n", { n: String(r.index) }, "第 {n} 次尝试") }),
         el("span", { class: "tr-meta", text: [r.dur, r.node].filter(Boolean).join(" · ") }),
-        el("span", { class: "badge " + (ok ? "badge-success" : "badge-error"), text: t("message.v4.phase." + r.phase, r.phase) }),
+        el("span", { class: "badge " + (ok ? "badge-success" : "badge-error"), text: t("task.v4.phase." + r.phase, r.phase) }),
       );
     }
     function showAttempts(cap, rows) {

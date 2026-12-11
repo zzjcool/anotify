@@ -108,7 +108,7 @@
     box.dataset.task = res.id || "";
     const head = make("div", "orp-head");
     const id = make(scope === "*" ? "span" : "a", "orp-id mono", res.id || "—");
-    if (scope !== "*") id.href = "message.html?namespace=" + encodeURIComponent(scope) + "&id=" + encodeURIComponent(res.id || "") + "&from=orphans";
+    if (scope !== "*") id.href = "task.html?namespace=" + encodeURIComponent(scope) + "&id=" + encodeURIComponent(res.id || "") + "&from=orphans";
     head.append(id);
     if (res.id) {
       const copy = make("button", "btn btn-ghost btn-sm", t("copy_id", "复制任务 ID"));

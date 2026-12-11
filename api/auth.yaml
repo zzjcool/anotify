@@ -22,7 +22,7 @@ info:
     defined for this list"}`（本域错误体形状，与 `resource.yaml` 的 `Status.unknown_field`
     同一判据、同一份实现，#600）。
     405 只在「由 handler 自己分派方法」的路径上声明（`/v1/auth/*`、`/v1/keys`、
-    `/v1/admin/*`）；其中 `/v1/admin`、`/v1/admin/stats`、`/v1/admin/users`、`/v1/admin/messages`、
+    `/v1/admin/*`）；其中 `/v1/admin`、`/v1/admin/stats`、`/v1/admin/users`、`/v1/admin/events`、
     `/v1/admin/sessions` 的 405 由 handler 自己的方法守卫发出（`Allow: GET, HEAD`，HEAD 真的放行，
     不是只写进 `Allow`）。`/v1/` 前缀的**兜底**不套本域的 `AuthError`：未注册路径回
     `Status` 404、路径存在但方法未注册回 `Status` 405 + `Allow`（`resource.yaml` 的
@@ -1546,8 +1546,7 @@ paths:
       tags: [admin]
       summary: 系统总览统计（超管）
       description: |
-        `messageCount` / `todayMessages` / `daily` 的口径都是**事件**数（事件的旧名叫 message，
-        字段名保留是为了不破坏管理后台前端）。`daily` 覆盖近 371 天（53 周热力图），
+        `eventCount` / `todayEvents` / `daily` 的口径都是**事件**数。`daily` 覆盖近 371 天（53 周热力图），
         日期是服务端本地时区的 `YYYY-MM-DD`。`topUsers` 活跃度用会话的 `lastSeenAt`
         （唯一的 per-user 活动事实）。
 
@@ -1744,18 +1743,16 @@ paths:
         "409": { $ref: "./resource.yaml#/components/responses/AuthError409" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
 
-  /v1/admin/messages:
+  /v1/admin/events:
     get:
       tags: [admin]
       summary: 全站事件流（跨命名空间，超管）
       description: |
-        端点形状保留（path 与响应键名都不变），但数据源是 **events**：事件中心里没有「消息」
-        这个实体，硬留只能返回空列表。管理后台前端因此无需改动，只是看到的内容从「推过的通知」
-        变成「进来的事件」。
+        数据源是 **events**：事件中心里没有「消息」这个实体。
 
         `limit` 缺省 50；非整数 → `400`；`<= 0` 按 50 处理，`> 500` 钳到 500（不是回落 50）。
         空列表是 `[]`。
-      operationId: listAdminMessages
+      operationId: listAdminEvents
       security: [{ adminSession: [] }]
       parameters:
         - name: limit
@@ -2444,17 +2441,17 @@ components:
         endpoints:
           type: array
           items: { type: string }
-          description: 可用子端点（`/v1/admin/stats`、`/v1/admin/users`、`/v1/admin/messages`、`/v1/admin/sessions`）
+          description: 可用子端点（`/v1/admin/stats`、`/v1/admin/users`、`/v1/admin/events`、`/v1/admin/sessions`）
 
     AdminSystemStats:
       type: object
-      description: 管理后台系统总览统计（`messageCount` / `daily` 的口径都是**事件**数）。
-      required: [userCount, adminCount, messageCount, todayMessages, keyCount, sessionCount, succeededTasks, finishedTasks, daily, topUsers, db]
+      description: 管理后台系统总览统计（`eventCount` / `daily` 的口径都是**事件**数）。
+      required: [userCount, adminCount, eventCount, todayEvents, keyCount, sessionCount, succeededTasks, finishedTasks, daily, topUsers, db]
       properties:
         userCount: { type: integer }
         adminCount: { type: integer, description: 角色为 `admin` 的用户数 }
-        messageCount: { type: integer, description: 全站事件总数（字段名保留，语义是事件） }
-        todayMessages: { type: integer, description: 今日（服务端本地时区）事件数 }
+        eventCount: { type: integer, description: 全站事件总数 }
+        todayEvents: { type: integer, description: 今日（服务端本地时区）事件数 }
         keyCount: { type: integer }
         sessionCount: { type: integer, description: 未过期会话数 }
         succeededTasks: { type: integer, description: 终态任务里 succeeded 的数量 }
@@ -2562,12 +2559,12 @@ components:
 
     AdminEventList:
       type: object
-      required: [messages, count]
+      required: [events, count]
       properties:
-        messages:
+        events:
           type: array
           items: { $ref: "#/components/schemas/AdminEvent" }
-          description: 键名沿用历史（`messages`），内容是事件；空为 `[]`
+          description: 事件列表；空为 `[]`
         count: { type: integer }
 
     AdminSessionRow:
