@@ -137,6 +137,7 @@ spec:
         rerun_gates() {
           local cmd
           stuck_reason=""
+          gate_log="${gate_log:-${log_file%/*}/gate.log}"
           if ! gate_now=$(gate_list); then
             stuck_reason="worktree 里的 $modules 没有 area=$area 的门禁清单（无从复算）"
             return 1
