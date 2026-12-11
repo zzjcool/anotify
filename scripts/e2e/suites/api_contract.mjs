@@ -764,8 +764,8 @@ async function main() {
 		["POST 源 YAML 语法错", "post", V.P.sources(NS) + "/yaml", 400, { session, body: { yaml: "a: [\n" } }],
 		["POST 能力 YAML 语法错", "post", V.P.capabilities(NS) + "/yaml", 400, { session, body: { yaml: "a: [\n" } }],
 		["PUT 不存在节点的 YAML", "put", V.P.node("no-such-node") + "/yaml", 400, { session, body: { yaml: "x: 1\n" } }],
-		["POST 密码登录 缺字段", "post", "/v1/auth/login", 400, { body: {} }],
-		["POST 注册 缺字段", "post", "/v1/auth/register", 400, { body: {} }],
+		["POST 登录（passkey）缺参数", "post", "/v1/auth/login", 401, { body: {} }],
+		["POST 注册（passkey）缺字段 / 注册关闭", "post", "/v1/auth/register", [400, 403], { body: {} }],
 		["GET keys 匿名", "get", "/v1/keys", 401, {}],
 	];
 	let envelopeRowsChecked = 0;
@@ -777,14 +777,15 @@ async function main() {
 			continue;
 		}
 		const f = E.envelopeFindings({ docs: specs.docs, op: entry.op, file: entry.file, status: res.status, body: res.json });
+		const want = Array.isArray(expectedStatus) ? expectedStatus : [expectedStatus];
 		H.check(
-			`${label} → ${expectedStatus} 且正文是 spec 声明的 ${f.family || "未声明"} 信封`,
-			res.status === expectedStatus && f.ok,
+			`${label} → ${want.join("|")} 且正文是 spec 声明的 ${f.family || "未声明"} 信封`,
+			want.includes(res.status) && f.ok,
 			`${res.status} ${String(res.text).slice(0, 140)} ${f.detail}`,
 		);
 		envelopeRowsChecked++;
 	}
-	H.check("写路径错误体逐行覆盖（下限 14 行，每行钉具体状态码）", envelopeRowsChecked >= 14, `rows=${envelopeRowsChecked}`);
+	H.check("写路径错误体逐行覆盖（下限 14 行，每行钉该行的具体状态码）", envelopeRowsChecked >= 14, `rows=${envelopeRowsChecked}`);
 
 	const anonOps = specOps.filter((o) => E.requiresAuth(o.op) && o.op.responses?.["401"]);
 	for (const entry of anonOps) {
