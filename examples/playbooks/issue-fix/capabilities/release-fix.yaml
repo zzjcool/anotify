@@ -32,7 +32,7 @@ spec:
   lifecycle:
     idempotent: false
     maxAttempts: 1
-    timeoutSec: 3600
+    timeoutSec: 7200
     idleTimeoutSec: 1800
     onFailure:
       to: '{{values.project}}-release-record'
@@ -93,7 +93,7 @@ spec:
         cd "$wt"
 
         checks_file="$art_dir/pr-checks.json"
-        wait_budget=${RELEASE_CHECK_WAIT_SEC:-3600}
+        wait_budget=${RELEASE_CHECK_WAIT_SEC:-2700}
         agent=${AGENT_CMD:-pi}
         agent_args=${AGENT_ARGS:--p --mode json}
         log_cap=$((4*1024*1024))
