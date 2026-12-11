@@ -750,26 +750,26 @@ async function main() {
 	const specs = E.loadSpecs();
 	H.eq("api/*.yaml 五份全部解析（错误体对账以 spec 为真源）", specs.problems.length, 0);
 	const specOps = E.enumerateOps(specs.docs);
-	H.check("枚举到 api/*.yaml 的 operation（下限 140）", specOps.length >= 140, `ops=${specOps.length}`);
+	H.check("枚举到 api/*.yaml 的 operation（下限 155）", specOps.length >= 155, `ops=${specOps.length}`);
 
 	const envelopeRows = [
-		["POST 建能力 body 空对象", "post", V.P.capabilities(NS), { session, body: {} }],
-		["POST 建能力 未知字段", "post", V.P.capabilities(NS), { session, body: { ...V.capabilityBody({ name: "envelope-probe", run: V.MIN_RUN }), bogusField: 1 } }],
-		["GET 不存在的能力", "get", V.P.capability(NS, "no-such-cap"), { session }],
-		["POST 建源 空对象", "post", V.P.sources(NS), { session, body: {} }],
-		["POST 建源 未知字段", "post", V.P.sources(NS), { session, body: { ...V.sourceBody({ name: "envelope-probe", kind: "manual", config: {}, targets: [] }), bogus: 1 } }],
-		["DELETE 不存在的源", "delete", V.P.source(NS, "no-such-src"), { session }],
-		["GET 不存在的节点", "get", V.P.node("no-such-node"), { session }],
-		["GET 能力列表 limit 非法", "get", V.P.capabilities(NS) + "?limit=abc", { session }],
-		["POST 源 YAML 语法错", "post", V.P.sources(NS) + "/yaml", { session, body: { yaml: "a: [\n" } }],
-		["POST 能力 YAML 语法错", "post", V.P.capabilities(NS) + "/yaml", { session, body: { yaml: "a: [\n" } }],
-		["PUT 不存在节点的 YAML", "put", V.P.node("no-such-node") + "/yaml", { session, body: { yaml: "x: 1\n" } }],
-		["POST 密码登录 缺字段", "post", "/v1/auth/login", { body: {} }],
-		["POST 注册 缺字段", "post", "/v1/auth/register", { body: {} }],
-		["GET keys 匿名", "get", "/v1/keys", {}],
+		["POST 建能力 body 空对象", "post", V.P.capabilities(NS), 400, { session, body: {} }],
+		["POST 建能力 未知字段", "post", V.P.capabilities(NS), 400, { session, body: { ...V.capabilityBody({ name: "envelope-probe", run: V.MIN_RUN }), bogusField: 1 } }],
+		["GET 不存在的能力", "get", V.P.capability(NS, "no-such-cap"), 404, { session }],
+		["POST 建源 空对象", "post", V.P.sources(NS), 400, { session, body: {} }],
+		["POST 建源 未知字段", "post", V.P.sources(NS), 400, { session, body: { ...V.sourceBody({ name: "envelope-probe", kind: "manual", config: {}, targets: [] }), bogus: 1 } }],
+		["DELETE 源 缺 resourceVersion", "delete", V.P.source(NS, "no-such-src"), 400, { session }],
+		["GET 不存在的节点", "get", V.P.node("no-such-node"), 404, { session }],
+		["GET 能力列表 limit 非法", "get", V.P.capabilities(NS) + "?limit=abc", 400, { session }],
+		["POST 源 YAML 语法错", "post", V.P.sources(NS) + "/yaml", 400, { session, body: { yaml: "a: [\n" } }],
+		["POST 能力 YAML 语法错", "post", V.P.capabilities(NS) + "/yaml", 400, { session, body: { yaml: "a: [\n" } }],
+		["PUT 不存在节点的 YAML", "put", V.P.node("no-such-node") + "/yaml", 400, { session, body: { yaml: "x: 1\n" } }],
+		["POST 密码登录 缺字段", "post", "/v1/auth/login", 400, { body: {} }],
+		["POST 注册 缺字段", "post", "/v1/auth/register", 400, { body: {} }],
+		["GET keys 匿名", "get", "/v1/keys", 401, {}],
 	];
-	let envelopeChecks = 0;
-	for (const [label, method, url, opts] of envelopeRows) {
+	let envelopeRowsChecked = 0;
+	for (const [label, method, url, expectedStatus, opts] of envelopeRows) {
 		const res = await H.req(B, url, { ...opts, method: method.toUpperCase() });
 		const entry = E.matchOp(specOps, method, url);
 		if (!entry) {
@@ -777,9 +777,14 @@ async function main() {
 			continue;
 		}
 		const f = E.envelopeFindings({ docs: specs.docs, op: entry.op, file: entry.file, status: res.status, body: res.json });
-		H.check(`${label} → ${res.status} 正文是 spec 声明的 ${f.family || "未声明"} 信封`, res.status >= 400 && f.ok, `${res.status} ${String(res.text).slice(0, 140)} ${f.detail}`);
-		envelopeChecks++;
+		H.check(
+			`${label} → ${expectedStatus} 且正文是 spec 声明的 ${f.family || "未声明"} 信封`,
+			res.status === expectedStatus && f.ok,
+			`${res.status} ${String(res.text).slice(0, 140)} ${f.detail}`,
+		);
+		envelopeRowsChecked++;
 	}
+	H.check("写路径错误体逐行覆盖（下限 14 行，每行钉具体状态码）", envelopeRowsChecked >= 14, `rows=${envelopeRowsChecked}`);
 
 	const anonOps = specOps.filter((o) => E.requiresAuth(o.op) && o.op.responses?.["401"]);
 	for (const entry of anonOps) {
@@ -792,9 +797,8 @@ async function main() {
 			res.status === 401 && f.ok,
 			`${res.status} ${String(res.text).slice(0, 120)} ${f.detail}`,
 		);
-		envelopeChecks++;
 	}
-	H.check("逐端点错误体对账覆盖面（下限 130 个端点）", envelopeChecks >= 130, `checked=${envelopeChecks}`);
+	H.check("匿名逐端点错误体对账覆盖面（下限 134 个端点）", anonOps.length >= 134, `probes=${anonOps.length}`);
 
 	const passed = H.summary("api_contract");
 	server.stop();

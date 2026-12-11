@@ -53,6 +53,7 @@ export const CODES = {
 
 const FUNC_DEF = /^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/;
 const COMMENT_LINE = /^\s*(\/\/|\*|\/\*)/;
+const TOP_LEVEL = /^(?:\}|(?:var|const|type|import)\b)/;
 const HANDROLLED = /map\[string\]string\{\s*"error"/;
 
 export function goFiles(dir) {
@@ -98,6 +99,7 @@ export function scanFile(file, text, outlets) {
 			if (outlets.has(fn)) definitions.push({ name: fn, family: outlets.get(fn), line: i + 1 });
 			return;
 		}
+		if (TOP_LEVEL.test(line)) fn = null;
 		if (HANDROLLED.test(line) && !(fn && outlets.has(fn))) {
 			handrolled.push({ file, line: i + 1, text: line.trim() });
 		}
@@ -213,6 +215,14 @@ function firstReplace(text, from, to) {
 	return text.slice(0, i) + to + text.slice(i + from.length);
 }
 
+function insertAfterFunc(text, name, insert) {
+	const start = text.indexOf(`func ${name}(`);
+	if (start < 0) return null;
+	const end = text.indexOf("\n}\n", start);
+	if (end < 0) return null;
+	return `${text.slice(0, end + 3)}\n${insert}\n${text.slice(end + 3)}`;
+}
+
 function selfTest() {
 	let failed = 0;
 	const run = (name, want, patch) => {
@@ -311,12 +321,17 @@ function selfTest() {
 			return r;
 		}),
 	);
+	run(
+		"⑬ 写出口定义之后的包级手拼信封 → 红 HANDROLLED_ENVELOPE",
+		CODES.HANDROLLED_ENVELOPE,
+		withText("internal/server/handlers.go", (t) => insertAfterFunc(t, "writeErr", 'var sneakyErrBody = map[string]string{"error": "x"}')),
+	);
 
 	if (failed) {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（本仓真绿 / 两族互串 / 同文件混用 / 未登记新文件 / 过期登记两条 / 手拼信封 / 登记表三条 / 扫描面归零；②③ 是对**真文件**做的变异，不靠 fixture）");
+	console.log("\n✅ 自测通过（本仓真绿 / 两族互串 / 同文件混用 / 未登记新文件 / 过期登记两条 / 手拼信封两条 / 登记表三条 / 扫描面归零；②③⑬ 是对**真文件**做的变异，不靠 fixture）");
 	return 0;
 }
 
@@ -346,7 +361,7 @@ function main(argv) {
 	}
 	const res = evaluate(repo);
 	if (res.registryProblems.length) {
-		console.error(`✗ [${CODES.REGISTRY_INVALID}] ${REGISTRY_PATH} 或扫描面坏了：`);
+		console.error(`✗ [${res.fatal || CODES.REGISTRY_INVALID}] 判据自身坏了：`);
 		for (const p of res.registryProblems) console.error(`  ${p}`);
 		return 2;
 	}

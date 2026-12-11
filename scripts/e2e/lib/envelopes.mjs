@@ -84,13 +84,21 @@ export function schemaFor(op, status, file, docs) {
 
 export function enumerateOps(docs) {
 	const ops = [];
-	for (const [file, doc] of docs) {
-		for (const [p, item] of Object.entries(doc?.paths || {})) {
-			if (!item || typeof item !== "object") continue;
+	for (const [listedIn, doc] of docs) {
+		for (const [p, raw] of Object.entries(doc?.paths || {})) {
+			if (!raw || typeof raw !== "object") continue;
+			let item = raw;
+			let file = listedIn;
+			if (raw.$ref) {
+				const hit = resolveRef(raw.$ref, listedIn, docs);
+				if (!hit?.node) continue;
+				item = hit.node;
+				file = hit.file;
+			}
 			for (const method of METHODS) {
 				const op = item[method];
 				if (!op || typeof op !== "object") continue;
-				ops.push({ file, path: p, method, op });
+				ops.push({ file, listedIn, path: p, method, op });
 			}
 		}
 	}

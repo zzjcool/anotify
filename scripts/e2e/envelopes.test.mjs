@@ -11,7 +11,23 @@ const STATUS_BODY = { apiVersion: "anotify/v1", kind: "Status", status: "Failure
 test("五份 spec 都能解析，operation 数量有下限", () => {
 	assert.deepEqual(problems, []);
 	assert.equal(docs.size, E.SPEC_FILES.length);
-	assert.ok(ops.length >= 140, `枚举到 ${ops.length} 个 operation`);
+	assert.ok(ops.length >= 155, `枚举到 ${ops.length} 个 operation`);
+});
+
+test("paths.<p>.$ref（components.pathItems）里的 operation 也枚举进来", () => {
+	const hidden = [
+		["api/agent.yaml", "get", "/v1/node/binary"],
+		["api/agent.yaml", "get", "/v1/node/capabilities/{digest}"],
+		["api/agent.yaml", "put", "/v1/node/tasks/{taskId}/artifacts/{sha256}"],
+		["api/events.yaml", "get", "/v1/namespaces/{namespace}/events"],
+		["api/ingress.yaml", "post", "/v1/namespaces/{namespace}/events"],
+	];
+	for (const [file, method, p] of hidden) {
+		const hit = opAt(file, p, method);
+		assert.ok(hit, `${file} 缺 ${method.toUpperCase()} ${p}（paths 的 $ref 没解开）`);
+		assert.ok(E.schemaFor(hit.op, 401, hit.file, docs)?.schemaName, `${method.toUpperCase()} ${p} 的 401 解析不到 schema`);
+	}
+	assert.equal(opAt("api/agent.yaml", "/v1/node/stream", "get")?.op.responses?.["401"], undefined);
 });
 
 test("跨文件 $ref 能解析到 resource.yaml 的响应与 schema", () => {
@@ -90,7 +106,7 @@ test("probePath 把 {param} 换成编码后的值", () => {
 
 test("匿名探针面覆盖：声明 401 且要求鉴权的 operation 有下限", () => {
 	const probes = ops.filter((o) => E.requiresAuth(o.op) && o.op.responses?.["401"]);
-	assert.ok(probes.length >= 120, `只有 ${probes.length} 个 operation 会被匿名探针扫到`);
+	assert.ok(probes.length >= 134, `只有 ${probes.length} 个 operation 会被匿名探针扫到`);
 	assert.equal(probes.every((o) => E.schemaFor(o.op, 401, o.file, docs)?.schemaName), true);
 });
 
