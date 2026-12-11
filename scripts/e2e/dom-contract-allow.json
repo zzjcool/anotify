@@ -23,6 +23,11 @@
 		},
 		{
 			"kind": "unresolved",
+			"token": "data-nonpush-tile",
+			"why": "与 data-push-tile 同组负例：卡片形态已统一成基线，f3-observability 断言 [data-nonpush-tile] 里的 svg 恒为 0，页面从不挂这个属性"
+		},
+		{
+			"kind": "unresolved",
 			"token": "demo-btn",
 			"why": "登录页旧 demo 入口已退役；f3-i18n-cases 断言 count 为 0（与 data-demo、try-demo 同一组负例）"
 		},
@@ -85,6 +90,61 @@
 			"kind": "unresolved",
 			"token": "parent-negative-chrome",
 			"why": "用例自己注入的探针节点：parent-repair-evidence 在 evaluate 里 createElement 后 append 再删掉，页面源里本来就没有"
+		},
+		{
+			"kind": "unresolved",
+			"token": "task-facts",
+			"why": "诊断区块由 task.html 的 section(title, id) 助手创建（el(\"div\", { id })），id 不作为字面量出现在声明位置"
+		},
+		{
+			"kind": "unresolved",
+			"token": "task-env",
+			"why": "环境区块由 task.html 的 section(title, id) 助手创建（el(\"div\", { id })），id 不作为字面量出现在声明位置"
+		},
+		{
+			"kind": "unresolved",
+			"token": "task-result",
+			"why": "结果区块由 task.html 的 section(title, id) 助手创建（el(\"div\", { id })），id 不作为字面量出现在声明位置"
+		},
+		{
+			"kind": "unresolved",
+			"token": "task-logs",
+			"why": "日志区块由 task.html 的 section(title, id) 助手创建（el(\"div\", { id })），id 不作为字面量出现在声明位置"
+		},
+		{
+			"kind": "unresolved",
+			"token": "trace-tasks",
+			"why": "trace.html 的 section(title, id) 助手把 id 交给 el(\"div\", { id })，同一页四处区块都不是字面量声明"
+		},
+		{
+			"kind": "unresolved",
+			"token": "trace-events",
+			"why": "trace.html 的 section(title, id) 助手把 id 交给 el(\"div\", { id })，同一页四处区块都不是字面量声明"
+		},
+		{
+			"kind": "unresolved",
+			"token": "trace-pruned",
+			"why": "trace.html 的 section(title, id) 助手把 id 交给 el(\"div\", { id })，同一页四处区块都不是字面量声明"
+		},
+		{
+			"kind": "unresolved",
+			"token": "trace-related",
+			"why": "trace.html 的 section(title, id) 助手把 id 交给 el(\"div\", { id })，同一页四处区块都不是字面量声明"
+		},
+		{
+			"kind": "unresolved",
+			"token": "node-dev",
+			"why": "节点页 devFields(id) 助手把调用方传入的 id 写进 box.id，声明位置只有变量而不是字面量"
+		},
+		{
+			"kind": "unresolved",
+			"token": "task-cancel",
+			"why": "按钮 id 由 el(\"button\", { id: \"task-\" + kind }) 拼装（kind 取 cancel / abandon），拆不开一个字面量声明"
+		},
+		{
+			"kind": "unresolved",
+			"token": "task-abandon",
+			"why": "按钮 id 由 el(\"button\", { id: \"task-\" + kind }) 拼装（kind 取 cancel / abandon），拆不开一个字面量声明"
 		}
 	]
 }

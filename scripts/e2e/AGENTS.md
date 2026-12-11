@@ -22,8 +22,10 @@ as_of: 2026-12-11 · area: e2e · 门禁: `make check-affected-map && make check
 5. **不遗留临时目录**：测试创建的临时目录必须回收，避免触发 `scripts/check-tmp-leaks.mjs`。
 6. **DOM 选择器 = 契约**：套件里新增/删除 `[data-*]` / `#id` 选择器后必须跑
    `node scripts/check-dom-contract.mjs --update` 重新生成 `scripts/e2e/dom-selectors.json`，
-   并核对该属性在 `web-src/` 或 `web/*.js` 里真的存在；按「必须不存在」或模板拼装使用的选择器
-   登记进 `scripts/e2e/dom-contract-allow.json`（每条带 `why`，过期即红）。
+   并核对该属性在 `web-src/` 或 `web/*.js` 里真的存在；按「必须不存在」、模板拼装或页内助手函数
+   生成的选择器登记进 `scripts/e2e/dom-contract-allow.json`（每条带 `why`，过期即红）。
+   页面侧的 `#id` 只认声明形态（`id=` / `id:` / `.id =` / `setAttribute("id", …)` / `"前缀-" + 变量`），
+   `getElementById` 这类读取不算声明；`dynamic` 豁免只放行动态引用，静态引用仍判红。
 
 ## 4. 门禁
 

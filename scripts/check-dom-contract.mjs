@@ -21,6 +21,7 @@ export const CODES = {
 	ALLOW_STALE: "ALLOW_STALE",
 	ALLOW_UNREASONED: "ALLOW_UNREASONED",
 	SCAN_TOO_SMALL: "SCAN_TOO_SMALL",
+	INPUT_INVALID: "INPUT_INVALID",
 	DEAD_HOOK: "DEAD_HOOK",
 };
 
@@ -249,32 +250,29 @@ function addHook(scan, name, value) {
 
 function addAttrOccurrences(scan, text) {
 	for (const m of text.matchAll(ATTR_OCCURRENCE)) {
+		if (text[m.index - 1] === "[") continue;
 		scan.attrs.add(m[1]);
 		if (m[3] !== undefined) addHook(scan, m[1], m[3]);
 	}
 	for (const m of text.matchAll(DATASET)) scan.attrs.add(`data-${camelToKebab(m[1])}`);
 }
 
-const ID_DECL = /\bid\s*[=:]\s*["'`]([^"'`${\s]+)["'`]/g;
-const TOKENISH = /^[a-zA-Z][\w.-]*$/;
+const ID_DECL = /\bid\s*=\s*["'`]([^"'`${\s]+)["'`]/g;
+const ID_DECL_BEFORE = /(?:\bid\s*:\s*|\.id\s*=\s*|setAttribute\(\s*(["'`])id\1\s*,\s*)$/;
+const CONCAT_AFTER = /^\s*\+/;
 const TOKENISH_PREFIX = /^[a-zA-Z][\w.-]*-$/;
 
-function addIdPrefix(scan, id) {
-	if (id.length < 6 || id.length > 40 || !TOKENISH.test(id)) return;
-	for (let cut = 6; cut <= id.length; cut += 1)
-		if (/[-_.]/.test(id[cut - 1])) scan.idPrefixes.add(id.slice(0, cut));
-}
-
-function addIdLiterals(scan, parts) {
-	for (const part of parts) {
+function addIdDeclarations(scan, src, strings) {
+	for (const part of strings) {
 		if (part.expression) continue;
-		addAttrOccurrences(scan, part.text);
-		if (TOKENISH.test(part.text)) scan.ids.add(part.text);
-		if (TOKENISH_PREFIX.test(part.text) && part.text.length >= 6) scan.idPrefixes.add(part.text);
-		for (const m of part.text.matchAll(ID_DECL)) {
-			scan.ids.add(m[1]);
-			addIdPrefix(scan, m[1]);
-		}
+		for (const m of part.text.matchAll(ID_DECL))
+			if (part.text[m.index - 1] !== "[") scan.ids.add(m[1]);
+		if (part.dynamic) continue;
+		const after = src.slice(part.index + part.text.length + 1);
+		if (TOKENISH_PREFIX.test(part.text) && part.text.length >= 6 && CONCAT_AFTER.test(after))
+			scan.idPrefixes.add(part.text);
+		const before = src.slice(0, Math.max(0, part.index - 1));
+		if (ID_DECL_BEFORE.test(before)) scan.ids.add(part.text);
 	}
 }
 
@@ -283,20 +281,21 @@ export function scanPage(text) {
 	let markup = text.replace(HTML_COMMENT, "");
 	markup = markup.replace(SCRIPT_BLOCK, (all, body) => {
 		const js = scanJs(body);
-		addIdLiterals(scan, js.strings);
+		addIdDeclarations(scan, body, js.strings);
 		addAttrOccurrences(scan, js.code);
+		addAttrOccurrences(scan, js.strings.map((part) => part.text).join(" "));
 		return " ";
 	});
 	addAttrOccurrences(scan, markup);
 	for (const m of markup.matchAll(ID_ATTR)) scan.ids.add(m[1]);
-	addIdLiterals(scan, []);
 	return scan;
 }
 
 export function scanPageJs(text) {
 	const scan = emptyScan();
 	const js = scanJs(text);
-	addIdLiterals(scan, js.strings);
+	addIdDeclarations(scan, text, js.strings);
+	addAttrOccurrences(scan, js.strings.map((part) => part.text).join(" "));
 	addAttrOccurrences(scan, js.code);
 	return scan;
 }
@@ -360,23 +359,99 @@ export function manifestOf(extracted) {
 	return { schemaVersion: 1, generatedBy: "node scripts/check-dom-contract.mjs --update", selectors };
 }
 
-function allowIndex(allow) {
+function allowIndex(allow, extracted, resolved) {
 	const index = new Map();
+	const problems = [];
 	for (const entry of allow.entries ?? []) {
-		if (index.has(entry.token)) index.get(entry.token).duplicate = true;
-		index.set(entry.token, entry);
+		const label = `${entry.kind}:${entry.token}`;
+		if (typeof entry.why !== "string" || entry.why.trim().length < MIN_REASON)
+			problems.push({
+				code: CODES.ALLOW_UNREASONED,
+				detail: `allow 条目 ${label} 缺少 ${MIN_REASON} 字以上的 why`,
+			});
+		if (entry.kind !== "dynamic" && entry.kind !== "unresolved") {
+			problems.push({
+				code: CODES.ALLOW_UNREASONED,
+				detail: `allow 条目 ${label} 的 kind=${JSON.stringify(entry.kind)} 只允许 dynamic / unresolved`,
+			});
+			continue;
+		}
+		const kinds = [
+			["attr", extracted.attrs],
+			["id", extracted.ids],
+		]
+			.filter(([, map]) => map.has(entry.token))
+			.map(([kind]) => kind);
+		if (kinds.length === 0) {
+			problems.push({
+				code: CODES.ALLOW_STALE,
+				detail: `allow 条目 ${label} 已无任何 e2e 引用 —— 删掉这条豁免`,
+			});
+			continue;
+		}
+		if (kinds.length > 1) {
+			problems.push({
+				code: CODES.ALLOW_UNREASONED,
+				detail: `allow 条目 ${label} 的 token 同时被 [data-*] 与 #id 引用，豁免面无法唯一确定`,
+			});
+			continue;
+		}
+		const slot = `${kinds[0]}:${entry.token}`;
+		if (index.has(slot)) {
+			problems.push({
+				code: CODES.ALLOW_UNREASONED,
+				detail: `allow 里 ${slot} 登记了两次 —— 只留一条`,
+			});
+			continue;
+		}
+		index.set(slot, entry);
+		const hits = kinds[0] === "attr" ? extracted.attrs.get(entry.token) : extracted.ids.get(entry.token);
+		if (entry.kind === "dynamic" && hits.dynamicRefs.length === 0)
+			problems.push({
+				code: CODES.ALLOW_STALE,
+				detail: `allow 条目 ${label} 标为动态，但 e2e 里只剩静态引用 —— 按静态选择器登记`,
+			});
+		if (entry.kind === "unresolved" && resolved.get(slot))
+			problems.push({
+				code: CODES.ALLOW_STALE,
+				detail: `allow 条目 ${label} 标为不可解析，但现在页面里能解析到 —— 删掉这条豁免`,
+			});
 	}
-	return index;
+	return { index, problems };
 }
 
 function fmtRefs(refs) {
 	return refs.map((r) => `${r.file}:${r.line}`).join(", ");
 }
 
-export function evaluate({ e2e, page, allow, manifest, minSeen = MIN_SEEN }) {
+function inputProblems(manifest, allow) {
+	const problems = [];
+	for (const [file, doc] of [
+		[MANIFEST_PATH, manifest],
+		[ALLOW_PATH, allow],
+	])
+		if (doc?.schemaVersion !== 1)
+			problems.push({
+				code: CODES.INPUT_INVALID,
+				detail: `${file} 的 schemaVersion=${JSON.stringify(doc?.schemaVersion)}，本守卫只认 1`,
+			});
+	if (!Array.isArray(manifest?.selectors))
+		problems.push({ code: CODES.INPUT_INVALID, detail: `${MANIFEST_PATH} 里的 selectors 不是数组` });
+	if (!Array.isArray(allow?.entries))
+		problems.push({ code: CODES.INPUT_INVALID, detail: `${ALLOW_PATH} 里的 entries 不是数组` });
+	return problems;
+}
+
+export function evaluate({ e2e, page, allow: rawAllow, manifest: rawManifest, minSeen = MIN_SEEN }) {
+	const manifest = normalizeManifest(rawManifest);
+	const allow = {
+		schemaVersion: rawAllow?.schemaVersion,
+		entries: Array.isArray(rawAllow?.entries) ? rawAllow.entries : [],
+	};
 	const findings = [];
 	const warn = [];
 	const add = (code, detail) => findings.push({ code, detail });
+	for (const problem of inputProblems(rawManifest, rawAllow)) add(problem.code, problem.detail);
 	const extracted = collect(e2e);
 	if (extracted.attrs.size < minSeen.attrs || extracted.ids.size < minSeen.ids)
 		add(
@@ -386,54 +461,39 @@ export function evaluate({ e2e, page, allow, manifest, minSeen = MIN_SEEN }) {
 	if (extracted.ids.size === 0 || extracted.attrs.size === 0) return { findings, warn, extracted, resolved: new Map() };
 
 	const corpus = mergePages(page);
-	const allowMap = allowIndex(allow);
 	const resolved = new Map();
+	for (const [kind, map] of [
+		["attr", extracted.attrs],
+		["id", extracted.ids],
+	])
+		for (const [token] of map) resolved.set(`${kind}:${token}`, resolves(corpus, kind, token));
+	const { index: allows, problems: allowProblems } = allowIndex(allow, extracted, resolved);
 
 	for (const [kind, map] of [
 		["attr", extracted.attrs],
 		["id", extracted.ids],
 	]) {
 		for (const [token, entry] of map) {
-			const ok = resolves(corpus, kind, token);
-			resolved.set(`${kind}:${token}`, ok);
-			if (ok || allowMap.has(token)) continue;
-			const refs = [...entry.staticRefs, ...entry.dynamicRefs];
+			if (resolved.get(`${kind}:${token}`)) continue;
+			const exemption = allows.get(`${kind}:${token}`)?.kind;
+			const refs =
+				exemption === "unresolved"
+					? []
+					: exemption === "dynamic"
+						? entry.staticRefs
+						: [...entry.staticRefs, ...entry.dynamicRefs];
+			if (!refs.length) continue;
 			add(
 				CODES.SELECTOR_UNRESOLVED,
 				`${fmtRefs(refs)} 依赖 ${kind === "attr" ? `[${token}]` : `#${token}`}，但 ${PAGE_GLOB_DIRS.join(" / ")} 与 ${PAGE_JS_DIR}/*.js 里都没有它`,
 			);
 		}
 	}
-
-	for (const entry of allow.entries ?? []) {
-		const key = `${entry.kind}:${entry.token}`;
-		if (entry.duplicate)
-			add(CODES.ALLOW_UNREASONED, `allow 里 ${entry.token} 登记了两次 —— 只留一条`);
-		if (typeof entry.why !== "string" || entry.why.trim().length < MIN_REASON)
-			add(CODES.ALLOW_UNREASONED, `allow 条目 ${key} 缺少 ${MIN_REASON} 字以上的 why`);
-		const hits = extracted.attrs.get(entry.token) ?? extracted.ids.get(entry.token);
-		if (!hits) {
-			add(CODES.ALLOW_STALE, `allow 条目 ${key} 已无任何 e2e 引用 —— 删掉这条豁免`);
-			continue;
-		}
-		if (entry.kind === "dynamic") {
-			if (hits.dynamicRefs.length === 0)
-				add(CODES.ALLOW_STALE, `allow 条目 ${key} 标为动态，但 e2e 里只剩静态引用 —— 按静态选择器登记`);
-			continue;
-		}
-		if (entry.kind === "unresolved") {
-			const now = resolved.get(`attr:${entry.token}`) ?? resolved.get(`id:${entry.token}`);
-			if (now)
-				add(CODES.ALLOW_STALE, `allow 条目 ${key} 标为不可解析，但现在页面里能解析到 —— 删掉这条豁免`);
-			continue;
-		}
-		add(CODES.ALLOW_UNREASONED, `allow 条目 ${key} 的 kind=${JSON.stringify(entry.kind)} 只允许 dynamic / unresolved`);
-	}
+	for (const problem of allowProblems) add(problem.code, problem.detail);
 
 	const expected = manifestOf(extracted);
-	const actual = normalizeManifest(manifest);
 	const want = new Set(expected.selectors.map((s) => `${s.kind}:${s.token}`));
-	const have = new Set((actual.selectors ?? []).map((s) => `${s.kind}:${s.token}`));
+	const have = new Set(manifest.selectors.map((s) => `${s.kind}:${s.token}`));
 	const added = [...want].filter((k) => !have.has(k)).sort();
 	const removed = [...have].filter((k) => !want.has(k)).sort();
 	if (added.length || removed.length)
@@ -456,7 +516,10 @@ export function evaluate({ e2e, page, allow, manifest, minSeen = MIN_SEEN }) {
 }
 
 function normalizeManifest(manifest) {
-	return { schemaVersion: manifest.schemaVersion, selectors: manifest.selectors ?? [] };
+	return {
+		schemaVersion: manifest?.schemaVersion,
+		selectors: Array.isArray(manifest?.selectors) ? manifest.selectors : [],
+	};
 }
 
 function manifestText(manifest) {
@@ -504,11 +567,11 @@ async function repoInputs() {
 	};
 }
 
-async function loadJson(file) {
+async function loadJson(file, fallback = { schemaVersion: 1, entries: [] }) {
 	try {
 		return JSON.parse(await fs.readFile(path.join(ROOT, file), "utf8"));
 	} catch (error) {
-		if (error.code === "ENOENT") return { schemaVersion: 1, entries: [] };
+		if (error.code === "ENOENT") return fallback;
 		throw error;
 	}
 }
@@ -521,9 +584,14 @@ async function update() {
 	return 0;
 }
 
+function exitCodeFor(findings) {
+	if (!findings.length) return 0;
+	return findings.some((f) => f.code === CODES.SCAN_TOO_SMALL || f.code === CODES.INPUT_INVALID) ? 2 : 1;
+}
+
 async function check() {
 	const { e2e, page } = await repoInputs();
-	const manifest = await loadJson(MANIFEST_PATH);
+	const manifest = await loadJson(MANIFEST_PATH, { schemaVersion: 1, selectors: [] });
 	const allow = await loadJson(ALLOW_PATH);
 	const { findings, warn } = evaluate({ e2e, page, allow, manifest });
 	for (const w of warn) console.warn(`⚠️  ${w}`);
@@ -535,7 +603,7 @@ async function check() {
 	}
 	console.error(`✗ DOM 契约守卫发现 ${findings.length} 处问题：`);
 	for (const f of findings) console.error(`  [${f.code}] ${f.detail}`);
-	return 1;
+	return exitCodeFor(findings);
 }
 
 function selfTest() {
@@ -548,16 +616,21 @@ function selfTest() {
 		}
 	};
 	const fixture = (map) => Object.entries(map).map(([file, text]) => ({ file, text }));
+	const A = [
+		'await page.locator("[data-task-id]").waitFor();',
+		'await page.locator("#task-title").click();',
+		'await page.locator("#pb-value-project").click();',
+	].join("\n");
+	const CAP_DYNAMIC = 'await page.locator(`[data-cap="${name}"]`).click();';
 	const E2E = fixture({
-		"scripts/e2e/suites/a.mjs":
-			'await page.locator("[data-task-id]").waitFor();\nawait page.locator("#task-title").click();\n',
-		"scripts/e2e/suites/b.mjs": 'await page.locator(`[data-cap="${name}"]`).click();\n',
+		"scripts/e2e/suites/a.mjs": `${A}\n`,
+		"scripts/e2e/suites/b.mjs": `${CAP_DYNAMIC}\n`,
 	});
-	const FULL_PAGE = scanPage(
-		'<p data-task-id="x" data-cap="x" id="task-title"></p><script>const id = "pb-value-" + key;</script>',
-	);
-	const NO_CAP = scanPage('<p data-task-id="x" id="task-title"></p>');
-	const NO_ATTR = scanPage('<p data-cap="x" id="task-title"></p>');
+	const PAGE_MARKUP = '<p data-task-id="x" data-cap="x" id="task-title"></p>';
+	const PAGE_SCRIPT = '<script>const id = "pb-value-" + key;</script>';
+	const FULL_PAGE = scanPage(PAGE_MARKUP + PAGE_SCRIPT);
+	const NO_CAP = scanPage(PAGE_MARKUP.replace(' data-cap="x"', "") + PAGE_SCRIPT);
+	const NO_ATTR = scanPage('<p data-cap="x" id="task-title"></p>' + PAGE_SCRIPT);
 	const manifest = (selectors) => ({ schemaVersion: 1, selectors });
 	const base = {
 		e2e: E2E,
@@ -568,6 +641,7 @@ function selfTest() {
 	};
 	const codes = (patch) => evaluate({ ...base, ...patch }).findings.map((f) => f.code);
 	const details = (patch) => evaluate({ ...base, ...patch }).findings.map((f) => f.detail);
+	const CAP_WHY = "取值来自 fixture 常量，运行期才知道";
 
 	t("① 静态命中（属性 + id 都在页面里）→ 绿", codes({}).length === 0, JSON.stringify(codes({})));
 	t(
@@ -582,7 +656,7 @@ function selfTest() {
 				page: [NO_CAP],
 				allow: {
 					schemaVersion: 1,
-					entries: [{ kind: "dynamic", token: "data-cap", why: "取值来自 fixture 常量" }],
+					entries: [{ kind: "dynamic", token: "data-cap", why: CAP_WHY }],
 				},
 			}).length === 0,
 	);
@@ -591,7 +665,7 @@ function selfTest() {
 		codes({
 			allow: {
 				schemaVersion: 1,
-				entries: [{ kind: "dynamic", token: "data-gone", why: "取值来自 fixture 常量" }],
+				entries: [{ kind: "dynamic", token: "data-gone", why: CAP_WHY }],
 			},
 		}).includes(CODES.ALLOW_STALE),
 	);
@@ -634,15 +708,21 @@ function selfTest() {
 	);
 	t(
 		"⑨ 页面动态拼 id（\"pb-value-\" + key）能解析静态选择器",
-		collect(fixture({ "x.mjs": 'page.locator("#pb-value-project");' })).ids.size === 1 &&
-			codes({}).length === 0,
+		(() => {
+			const res = evaluate(base);
+			return (
+				res.corpus.idPrefixes.has("pb-value-") &&
+				res.resolved.get("id:pb-value-project") === true &&
+				res.findings.length === 0
+			);
+		})(),
 	);
 	t(
 		"⑩ 页面 data-testid 无 e2e 引用 → DEAD_HOOK（WARN，不判红）",
 		(() => {
 			const res = evaluate({
 				...base,
-				page: [scanPage('<p data-task-id="x" data-cap="x" id="task-title" data-testid="old"></p>')],
+				page: [scanPage(PAGE_MARKUP.replace (">", ' data-testid="old">') + PAGE_SCRIPT)],
 			});
 			return (
 				res.findings.length === 0 &&
@@ -650,13 +730,118 @@ function selfTest() {
 			);
 		})(),
 	);
+	t(
+		"⑪ dynamic 豁免只放行动态引用：同一 token 的静态选择器仍红",
+		(() => {
+			const e2e = fixture({
+				"scripts/e2e/suites/a.mjs": `${A}\n`,
+				"scripts/e2e/suites/b.mjs": `await page.locator("[data-cap]").click();\n${CAP_DYNAMIC}\n`,
+			});
+			const res = evaluate({
+				...base,
+				e2e,
+				manifest: manifestOf(collect(e2e)),
+				page: [NO_CAP],
+				allow: { schemaVersion: 1, entries: [{ kind: "dynamic", token: "data-cap", why: CAP_WHY }] },
+			});
+			return (
+				res.findings.length === 1 &&
+				res.findings[0].code === CODES.SELECTOR_UNRESOLVED &&
+				res.findings[0].detail.includes("b.mjs:1") &&
+				!res.findings[0].detail.includes("b.mjs:2")
+			);
+		})(),
+	);
+	t(
+		"⑫ 同 token 同时被 [data-*] 与 #id 引用时，一条豁免不许同时压两条",
+		(() => {
+			const e2e = fixture({
+				"scripts/e2e/suites/c.mjs": 'await page.locator("[data-cap]").click();\nawait page.locator("#data-cap").click();\n',
+			});
+			const res = evaluate({
+				...base,
+				e2e,
+				manifest: manifestOf(collect(e2e)),
+				page: [scanPage("<p></p>")],
+				allow: {
+					schemaVersion: 1,
+					entries: [{ kind: "unresolved", token: "data-cap", why: "由页面脚本注入，静态页面源码里看不到" }],
+				},
+			});
+			return (
+				res.findings.filter((f) => f.code === CODES.SELECTOR_UNRESOLVED).length === 2 &&
+				res.findings.some((f) => f.code === CODES.ALLOW_UNREASONED)
+			);
+		})(),
+	);
+	t(
+		"⑬ allow 同一 token 登记两次 → ALLOW_UNREASONED",
+		codes({
+			allow: {
+				schemaVersion: 1,
+				entries: [
+					{ kind: "dynamic", token: "data-cap", why: CAP_WHY },
+					{ kind: "dynamic", token: "data-cap", why: "重复登记必须被点出来" },
+				],
+			},
+		}).includes(CODES.ALLOW_UNREASONED),
+	);
+	t(
+		"⑭ allow 的 kind 既非 dynamic 也非 unresolved → ALLOW_UNREASONED",
+		codes({
+			allow: {
+				schemaVersion: 1,
+				entries: [{ kind: "static", token: "data-cap", why: "kind 写错不许静默当豁免用" }],
+			},
+		}).includes(CODES.ALLOW_UNREASONED),
+	);
+	t(
+		"⑮ 清单/豁免写成别的 schemaVersion → INPUT_INVALID",
+		codes({ manifest: { schemaVersion: 2, selectors: manifestOf(collect(E2E)).selectors } }).includes(
+			CODES.INPUT_INVALID,
+		) &&
+			codes({ allow: { schemaVersion: 2, entries: [] } }).includes(CODES.INPUT_INVALID),
+	);
+	t(
+		"⑯ HTML 注释里的 id 与属性不算声明",
+		(() => {
+			const res = scanPage('<!-- <p id="ghost-id" data-ghost="x"></p> --><p id="real-id" data-real="1"></p>');
+			return (
+				res.ids.has("real-id") &&
+				!res.ids.has("ghost-id") &&
+				res.attrs.has("data-real") &&
+				!res.attrs.has("data-ghost")
+			);
+		})(),
+	);
+	t(
+		"⑰ dataset.camelCase / id: 对象属性算声明，getElementById 只算读取",
+		(() => {
+			const res = scanPageJs(
+				'el.dataset.fooBar = 1;\nconst box = el("p", { id: "helper-id" });\nconst gone = document.getElementById("gone-id");',
+			);
+			return res.attrs.has("data-foo-bar") && res.ids.has("helper-id") && !res.ids.has("gone-id");
+		})(),
+	);
+	t(
+		"⑱ --update 的输出回灌后不再 MANIFEST_STALE（幂等）",
+		!codes({ manifest: JSON.parse(manifestText(manifestOf(collect(E2E)))) }).includes(CODES.MANIFEST_STALE),
+	);
+
+	t(
+		"⑲ 退出码：绿 0 / 违规 1 / 判据自坏（抽取面失明、输入坏了）2",
+		exitCodeFor([]) === 0 &&
+			exitCodeFor([{ code: CODES.SELECTOR_UNRESOLVED }]) === 1 &&
+			exitCodeFor([{ code: CODES.SCAN_TOO_SMALL }]) === 2 &&
+			exitCodeFor([{ code: CODES.INPUT_INVALID }]) === 2,
+	);
 
 	if (failed) {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
 	console.log(
-		"\n✅ 自测通过（静态命中 / 缺失定位 / 动态豁免 / 过期豁免 / 反向过期豁免 / 清单双向 / 缺理由 / 抽取器失明 / 注释不算引用 / 动态拼 id / 死钩子 WARN 十一态）",
+		"\n✅ 自测通过（静态命中 / 缺失定位 / 动态豁免 / 过期豁免 / 反向过期豁免 / 清单双向 / 缺理由 / 抽取器失明 / 注释不算引用 / 动态拼 id / 死钩子 WARN / 动态豁免不洗静态 / 跨 kind 歧义 / 重复豁免 / 非法 kind / schemaVersion / HTML 注释 / 声明形态 / --update 幂等 / 退出码 二十态）",
 	);
 	return 0;
 }
@@ -673,6 +858,6 @@ if (DIRECT_RUN)
 		(code) => process.exit(code),
 		(error) => {
 			console.error(error);
-			process.exit(1);
+			process.exit(2);
 		},
 	);

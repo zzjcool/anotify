@@ -21,6 +21,10 @@ as_of: 2026-12-11 · area: web · 门禁: `make fe && make check-dist-fresh && m
 4. **文档编辑只走 YAML**：页面不得再写 `PUT …/config` 或自建 YAML 序列化器，统一复用 `web/yamldoc.js`（`make check-config-writes`、`make check-yaml-doc`）。
 5. **DOM 钩子是契约**：被 e2e 选择器引用的 `data-*` / `id` 不能无声改名或删除 ——
    `make fe` 里的 `make check-dom-contract` 会点名依赖它的 e2e 文件与选择器（#1178）。
+   `#id` 只认声明形态（`id=` / `id:` / `.id =` / `setAttribute("id", …)` / `"前缀-" + 变量`），
+   删掉元素而页面脚本还留着旧名字（`getElementById("旧名")`）同样判红；
+   页内助手函数（如 `section(title, id)`）拼出来的钩子不是字面量声明，按「静态抽取器看不到」
+   登记进 `scripts/e2e/dom-contract-allow.json`。
 6. **改完必重跑 `make fe`**：静态页面和指纹产物需重新生成进 `internal/server/dist/`，否则 embed 仍是旧指纹且 `make check-dist-fresh` 会失败。
 
 ## 4. 门禁
