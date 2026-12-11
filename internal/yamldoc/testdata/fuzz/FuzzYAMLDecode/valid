@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("apiVersion: anotify/v1\nkind: Capability\nmetadata:\n  name: yaml-made\n  version: 3\nspec:\n  count: 1700000000\n  ratio: 1.5\n  next: [alpha, beta]\n  run:\n    entrypoint: main.sh\n    files:\n      main.sh: |\n        #!/bin/sh\n        echo hi\n  targets:\n    - capability: alpha@1\n      params:\n        any: [1, 2, {x: y}]\n")

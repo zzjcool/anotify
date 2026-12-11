@@ -565,6 +565,23 @@ shuffle 失败时 `go test` 会把种子打在 `-test.shuffle <seed>` 那一行�
 4. **反假绿**：把期望帧类型临时改成永不出现的类型，用例必须红（超时 + 帧序）；还原必须
    绿。两次输出都要贴进交付报告——看不到红，就不知道检查还在不在承重。
 
+### Fuzz 目标：`make fuzz` 只在夜间随机探索，PR 重放语料
+
+外部输入解析器（协议帧 / artifact 路径头 / cron / JSON Pointer / playbook / yamldoc / params schema）
+各有 `Fuzz*` 目标，种子在 `<pkg>/testdata/fuzz/<目标名>/`。`go test ./...` 会把它们当普通测试跑一遍
+**入库语料**（毫秒级）：crasher 一旦落进语料目录，任何 `go test` 都失败 —— 不需要有人再补用例。
+
+```bash
+make fuzz                                          # 逐个登记目标跑 -fuzztime=60s（FUZZTIME=... 可改）
+go test ./internal/protocol -run Fuzz -count=1      # 只重放某个包的语料
+```
+
+- 目标登记在 `Makefile` 的 `FUZZ_TARGETS`（`<pkg>:FuzzName`）。新增目标的顺序：先写
+  `func FuzzXxx(f *testing.F)`，再放语料，最后登记；漏登记会被 `node scripts/check-fuzz.mjs` 点名。
+- 同一个脚本还核对语料目录、`make fuzz` 的覆盖、nightly 工作流里的 `make fuzz` 与 artifact：
+  四处缺一就失败，它的 `--self-test` 让「判据坏了」与「接线坏了」不混为一种绿。
+- nightly 把 `testdata/fuzz/**` 与 `fuzz.log` 上传成 `fuzz-corpus` artifact：新增语料就是下一轮的输入。
+
 ### 某个套件变慢了怎么查
 
 `frontend` 套件曾经从 299s 掉到 151s，靠的不是猜，是**给它插桩看耗时分布**：

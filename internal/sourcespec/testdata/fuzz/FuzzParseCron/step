@@ -1,0 +1,2 @@
+go test fuzz v1
+string("*/15 9-17 * * 1-5")

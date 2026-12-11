@@ -46,7 +46,7 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat test-race bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat test-race fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -361,6 +361,22 @@ test-race: ## 竞态检测：先证明检测器是活的，再用 -race 跑 goro
 	@sh scripts/test-race-detector.sh
 	go test -race -timeout 20m ./internal/ws/... ./cmd/anode/internal/runner/... ./internal/resultspool/... ./internal/source/... -count=1
 
+FUZZ_TARGETS ?= ./internal/protocol:FuzzProtocolDecode ./internal/protocol:FuzzArtifactPathHeader ./internal/sourcespec:FuzzParseCron ./internal/sourcespec:FuzzParsePointer ./internal/playbook:FuzzPlaybookParse ./internal/yamldoc:FuzzYAMLDecode ./internal/schema:FuzzParseParams
+FUZZTIME ?= 60s
+
+fuzz: ## fuzz：每个登记目标跑 FUZZTIME（默认 60s，nightly；crasher 落 testdata/fuzz/，PR 只重放语料）
+	@set -e; start=$$(date +%s); \
+	for spec in $(FUZZ_TARGETS); do \
+	  pkg=$${spec%%:*}; name=$${spec##*:}; \
+	  echo "== fuzz $$name ($$pkg) -fuzztime=$(FUZZTIME)"; \
+	  go test "$$pkg" -run "^$$name$$" -fuzz "^$$name$$" -fuzztime=$(FUZZTIME); \
+	done; \
+	echo "✅ fuzz 完成：$$(( $$(date +%s) - start ))s"
+
+check-fuzz: ## fuzz 接线检查：目标 / 语料 / Makefile / nightly 工作流四处同时成立（#1169）
+	@node scripts/check-fuzz.mjs --self-test
+	@node scripts/check-fuzz.mjs
+
 # contract: 契约 §9 的静态断言。这几条不依赖运行期，放在 CI 里最快。
 #
 # A2（I1）：schema 里不得出现可执行的命令/脚本概念
@@ -476,6 +492,7 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	@# 文档层（#473）：前端只有一份 YAML 序列化，且它的字段顺序与服务端文档结构体对齐。
 	$(MAKE) check-yaml-doc
 	$(MAKE) check-test-discipline
+	$(MAKE) check-fuzz
 	$(MAKE) check-globals
 	$(MAKE) check-no-raw-errors
 	@# 注释密度棘轮（#495）：`check-annotations` 只管「注释不许说谎」，这里管「注释不该存在」——
