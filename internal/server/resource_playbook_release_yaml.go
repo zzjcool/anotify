@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/artifact"
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -24,7 +24,7 @@ const (
 	releaseYAMLAsInstalled = "installed"
 )
 
-// pinnedRefKindCapability / pinnedRefKindSource 是回执 pinned 的 kind 取值（#551 D1 / playbook.PinnedRef）。
+// pinnedRefKindCapability / pinnedRefKindSource 是回执 pinned 的 kind 取值（#551 D1 / pkgspec.PinnedRef）。
 const (
 	pinnedRefKindCapability = "capability"
 	pinnedRefKindSource     = "source"
@@ -83,7 +83,7 @@ func (a *playbookAPI) releaseYAMLView(ctx context.Context, ns, slug string, exp 
 
 // releaseYAMLBody 把回执名单解析成一组文档并拼成多文档 YAML。
 func (a *playbookAPI) releaseYAMLBody(ctx context.Context, ns, slug string, exp *store.PlaybookReleaseExport) ([]byte, error) {
-	caps, srcs := playbook.ReleaseObjects(exp.Receipts)
+	caps, srcs := pkgspec.ReleaseObjects(exp.Receipts)
 	capRows, err := a.d.DB.ListCapabilities(ctx, ns)
 	if err != nil {
 		return nil, err
@@ -137,8 +137,8 @@ func (a *playbookAPI) releaseYAMLInstalledBody(ctx context.Context, ns, slug str
 		return nil, err
 	}
 	// 输出顺序：能力按 name 升序在前，源按 name 升序在后（与 created 的排序口径一致）。
-	caps := make([]playbook.PinnedRef, 0, len(merged))
-	srcs := make([]playbook.PinnedRef, 0, len(merged))
+	caps := make([]pkgspec.PinnedRef, 0, len(merged))
+	srcs := make([]pkgspec.PinnedRef, 0, len(merged))
 	for _, pin := range merged {
 		switch pin.Kind {
 		case pinnedRefKindCapability:
@@ -147,7 +147,7 @@ func (a *playbookAPI) releaseYAMLInstalledBody(ctx context.Context, ns, slug str
 			srcs = append(srcs, pin)
 		}
 	}
-	byName := func(refs []playbook.PinnedRef) {
+	byName := func(refs []pkgspec.PinnedRef) {
 		sort.Slice(refs, func(i, j int) bool { return refs[i].Name < refs[j].Name })
 	}
 	byName(caps)
@@ -197,7 +197,7 @@ func (a *playbookAPI) releaseYAMLInstalledBody(ctx context.Context, ns, slug str
 
 // mergedInstallPinned 按 (kind,name) 合并该 release 全部回执的快照（D5）：按安装顺序（老 → 新）遍历、
 // 后一条覆盖前一条；合并后为空（回执都早于 #551）→ ErrPlaybookSnapshotMissing（409 no_snapshot）。
-func (a *playbookAPI) mergedInstallPinned(ctx context.Context, ns string, exp *store.PlaybookReleaseExport) ([]playbook.PinnedRef, error) {
+func (a *playbookAPI) mergedInstallPinned(ctx context.Context, ns string, exp *store.PlaybookReleaseExport) ([]pkgspec.PinnedRef, error) {
 	ids := make([]string, 0, len(exp.Receipts))
 	seen := make(map[string]bool, len(exp.Receipts))
 	for _, rcpt := range exp.Receipts {
@@ -212,7 +212,7 @@ func (a *playbookAPI) mergedInstallPinned(ctx context.Context, ns string, exp *s
 	if err != nil {
 		return nil, err
 	}
-	merged := make(map[string]playbook.PinnedRef, len(ids))
+	merged := make(map[string]pkgspec.PinnedRef, len(ids))
 	for _, id := range ids {
 		for _, pin := range byInstall[id] {
 			merged[pin.Kind+"\x00"+pin.Name] = pin
@@ -221,7 +221,7 @@ func (a *playbookAPI) mergedInstallPinned(ctx context.Context, ns string, exp *s
 	if len(merged) == 0 {
 		return nil, fmt.Errorf("%w: release %q", store.ErrPlaybookSnapshotMissing, exp.Release)
 	}
-	out := make([]playbook.PinnedRef, 0, len(merged))
+	out := make([]pkgspec.PinnedRef, 0, len(merged))
 	for _, pin := range merged {
 		out = append(out, pin)
 	}
@@ -229,7 +229,7 @@ func (a *playbookAPI) mergedInstallPinned(ctx context.Context, ns string, exp *s
 }
 
 // releaseYAMLText 拼出「头注释 + 逐文档」：每段与单对象端点输出逐字节相同。
-func releaseYAMLText(slug, release string, last playbook.Receipt, docs [][]byte) []byte {
+func releaseYAMLText(slug, release string, last pkgspec.Receipt, docs [][]byte) []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "# playbook: %s@%d  release: %s  values-digest: %s\n",
 		slug, last.Playbook.Version, release, last.ValuesDigest)
@@ -242,7 +242,7 @@ func releaseYAMLText(slug, release string, last playbook.Receipt, docs [][]byte)
 
 // releaseYAMLInstalledText 拼出「安装时快照」的导出：头注释固定 4 行，有缺失时第 5 行（D8）；
 // `objects` 只数真写进导出的文档，缺失数单独一行（让「少了什么」可见，而不是静默缩水）。
-func releaseYAMLInstalledText(slug, release string, last playbook.Receipt, docs [][]byte, missing int) []byte {
+func releaseYAMLInstalledText(slug, release string, last pkgspec.Receipt, docs [][]byte, missing int) []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "# playbook: %s@%d  release: %s  values-digest: %s\n",
 		slug, last.Playbook.Version, release, last.ValuesDigest)

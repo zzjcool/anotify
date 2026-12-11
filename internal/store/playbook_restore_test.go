@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 )
 
@@ -121,7 +121,7 @@ func restoreAuditRows(t *testing.T, db *DB) int {
 }
 
 // installForRestore 装一次并返回回执（失败即 Fatal，测试只关心复原）。
-func installForRestore(t *testing.T, db *DB, nsID, slug, release string, values map[string]any) *playbook.Receipt {
+func installForRestore(t *testing.T, db *DB, nsID, slug, release string, values map[string]any) *pkgspec.Receipt {
 	t.Helper()
 	rcpt, err := db.InstallPlaybook(context.Background(), nsID, slug, release, values, false)
 	if err != nil {
@@ -503,7 +503,7 @@ func TestRestoreRecreatesOwnSourceAfterUninstall(t *testing.T) {
 	if len(restored.Skipped.Sources) != 0 {
 		t.Fatalf("skipped.sources = %v, want 空（源是重建的）", restored.Skipped.Sources)
 	}
-	var pinnedSource *playbook.PinnedRef
+	var pinnedSource *pkgspec.PinnedRef
 	for i, pin := range restored.Created.Pinned {
 		if pin.Kind == pinnedRefKindSource && pin.Name == "demo-on-push" {
 			pinnedSource = &restored.Created.Pinned[i]
@@ -627,8 +627,8 @@ func TestRestoreRefusesMaskedSourceValues(t *testing.T) {
 	pbCreate(t, db, nsID, slug, restoreMaskedBundle(slug))
 	values := map[string]any{"project": "demo", "token": "tok-real"}
 	rcpt := installForRestore(t, db, nsID, slug, "alpha", values)
-	if rcpt.Values["token"] != playbook.MaskedValue {
-		t.Fatalf("回执 values.token = %v, want 打码值 %q", rcpt.Values["token"], playbook.MaskedValue)
+	if rcpt.Values["token"] != pkgspec.MaskedValue {
+		t.Fatalf("回执 values.token = %v, want 打码值 %q", rcpt.Values["token"], pkgspec.MaskedValue)
 	}
 	if _, err := db.UninstallPlaybookRelease(ctx, nsID, slug, "alpha", ""); err != nil {
 		t.Fatalf("卸载: %v", err)

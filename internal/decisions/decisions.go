@@ -15,7 +15,7 @@ const (
 var Implementations = map[string]string{
 	LightweightResourceAPI: "internal/server/api_envelope.go",
 	NamespaceVarsScopes:    "internal/store/config.go",
-	InstallAdditiveOnly:    "internal/playbook/plan.go",
+	InstallAdditiveOnly:    "internal/pkgspec/plan.go",
 	SafeExecution:          "cmd/anode/internal/runner/runner.go",
 	RuntimeEnvAndCreds:     "cmd/anode/internal/execenv/execenv.go",
 	BoundedRetention:       "internal/server/capability_gc.go",

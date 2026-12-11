@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/artifact"
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 )
 
@@ -99,7 +99,7 @@ func listSourceTargetsOn(ctx context.Context, ex queryExec, namespaceID string) 
 	return out, rows.Err()
 }
 
-// installSnapshot 是 `playbook.Existing` 的**事务内**实现：六个只读查询 + 错误账本。 接口本身没有 error（纯包要保持纯），所以这里把每个查询的错误记下来；Plan 结束后 调用方先看 snap.err：读失败时 Plan 得到的「空库」判断不可信，整次安装必须回滚失败。
+// installSnapshot 是 `pkgspec.Existing` 的**事务内**实现：六个只读查询 + 错误账本。 接口本身没有 error（纯包要保持纯），所以这里把每个查询的错误记下来；Plan 结束后 调用方先看 snap.err：读失败时 Plan 得到的「空库」判断不可信，整次安装必须回滚失败。
 type installSnapshot struct {
 	ctx         context.Context
 	ex          queryExec
@@ -148,7 +148,7 @@ func (s *installSnapshot) ownerOn(installID string) ownerRef {
 }
 
 // withCapOwner 把认领信息贴到能力快照上（无主 = 两个字段都留空，不参与 release 判定）。
-func withCapOwner(snap *playbook.CapabilitySnapshot, installID string, ref ownerRef) *playbook.CapabilitySnapshot {
+func withCapOwner(snap *pkgspec.CapabilitySnapshot, installID string, ref ownerRef) *pkgspec.CapabilitySnapshot {
 	if snap == nil || !ref.found {
 		return snap
 	}
@@ -174,11 +174,11 @@ func getCapabilityByFoldKeyLatestOn(ctx context.Context, ex queryExec, namespace
 }
 
 // capabilitySnapshot 把库里的能力行折成纯包的快照形状。
-func capabilitySnapshot(c *CapabilityVersion) *playbook.CapabilitySnapshot {
+func capabilitySnapshot(c *CapabilityVersion) *pkgspec.CapabilitySnapshot {
 	if c == nil {
 		return nil
 	}
-	return &playbook.CapabilitySnapshot{
+	return &pkgspec.CapabilitySnapshot{
 		Name:        c.Name,
 		Version:     c.Version,
 		Digest:      c.Digest,
@@ -188,7 +188,7 @@ func capabilitySnapshot(c *CapabilityVersion) *playbook.CapabilitySnapshot {
 	}
 }
 
-func (s *installSnapshot) CapabilityByFoldKey(name, foldKey string) (*playbook.CapabilitySnapshot, bool) {
+func (s *installSnapshot) CapabilityByFoldKey(name, foldKey string) (*pkgspec.CapabilitySnapshot, bool) {
 	if s.err != nil {
 		return nil, false
 	}
@@ -203,7 +203,7 @@ func (s *installSnapshot) CapabilityByFoldKey(name, foldKey string) (*playbook.C
 	return withCapOwner(capabilitySnapshot(c), c.InstalledFrom, s.ownerOn(c.InstalledFrom)), true
 }
 
-func (s *installSnapshot) CapabilityByNameVersion(name string, version int) (*playbook.CapabilitySnapshot, bool) {
+func (s *installSnapshot) CapabilityByNameVersion(name string, version int) (*pkgspec.CapabilitySnapshot, bool) {
 	if s.err != nil {
 		return nil, false
 	}
@@ -233,7 +233,7 @@ func (s *installSnapshot) CapabilityMaxVersion(name string) (int, bool) {
 	return next - 1, true
 }
 
-func (s *installSnapshot) SourceByName(name string) (*playbook.SourceSnapshot, bool) {
+func (s *installSnapshot) SourceByName(name string) (*pkgspec.SourceSnapshot, bool) {
 	if s.err != nil {
 		return nil, false
 	}
@@ -246,7 +246,7 @@ func (s *installSnapshot) SourceByName(name string) (*playbook.SourceSnapshot, b
 		return nil, false
 	}
 	owner := s.ownerOn(src.InstalledFrom)
-	snap := &playbook.SourceSnapshot{
+	snap := &pkgspec.SourceSnapshot{
 		Name:    src.Name,
 		Kind:    src.Kind,
 		Enabled: src.Enabled,
@@ -343,7 +343,7 @@ func (s *installSnapshot) HasUpstream(name string) bool {
 }
 
 // insertInstalledCapabilityOn 落一条**本次新建**的能力行（计划已定 version / digest）。 只处理 Action=create：reuse（skipped）条目一行都不写，也不调用任何「折叠更新」入口（CreateCapability / UpdateNext / SetCapabilityDisplayName）——那些会改已存行的 next / displayName，违反只加不改（I-P1）。所以这里不复用 insertCapabilityOn （它的唯一冲突分支会回查复用），而是严格 INSERT：撞唯一约束就是错误。 边投影只属于**该名字的 latest**：显式低版本新建（已有 v3，再装 v1）不改变裸名解析到的版本，因此也**不能**重建这个名字的边。
-func insertInstalledCapabilityOn(ctx context.Context, ex queryExec, namespaceID, installID string, pc playbook.PlannedCapability) error {
+func insertInstalledCapabilityOn(ctx context.Context, ex queryExec, namespaceID, installID string, pc pkgspec.PlannedCapability) error {
 	if pc.Artifact == nil {
 		return fmt.Errorf("planned capability is nil")
 	}
@@ -406,7 +406,7 @@ func insertInstalledCapabilityOn(ctx context.Context, ex queryExec, namespaceID,
 // createInstalledSourceOn 落一条**本次新建**的源行 + 入口边投影（只对新源写）。
 // config 走与直写 CreateSource 完全相同的归一化（含「webhook token 省略则服务端生成」）：token 的生成是创建期一次性副作用，
 // 生成的值只进这一行（dryRun 随事务回滚）。**不校验 targets 可解析**：安装允许 pending（§3 第三行），那是 Plan 的判定。
-func (d *DB) createInstalledSourceOn(ctx context.Context, ex queryExec, namespaceID, installID string, ps playbook.PlannedSource, now int64) error {
+func (d *DB) createInstalledSourceOn(ctx context.Context, ex queryExec, namespaceID, installID string, ps pkgspec.PlannedSource, now int64) error {
 	if err := sourcespec.ValidateName(ps.Name); err != nil {
 		return fmt.Errorf("source %q: %w", ps.Name, err)
 	}
@@ -439,8 +439,8 @@ func (d *DB) createInstalledSourceOn(ctx context.Context, ex queryExec, namespac
 }
 
 // pinnedRefsOn 组装回执的 created.pinned（#551）：能力按 name 升序在前、源在后；读的是**本事务刚写的行**（不是新算 digest），所以「digest 与版本行一致」是构造出来的事实。
-func pinnedRefsOn(ctx context.Context, ex queryExec, namespaceID string, created playbook.Created) ([]playbook.PinnedRef, error) {
-	caps := make([]playbook.PinnedRef, 0, len(created.Capabilities))
+func pinnedRefsOn(ctx context.Context, ex queryExec, namespaceID string, created pkgspec.Created) ([]pkgspec.PinnedRef, error) {
+	caps := make([]pkgspec.PinnedRef, 0, len(created.Capabilities))
 	for _, ref := range created.Capabilities {
 		name, version, ok := SplitRef(ref)
 		if !ok {
@@ -450,17 +450,17 @@ func pinnedRefsOn(ctx context.Context, ex queryExec, namespaceID string, created
 		if err != nil {
 			return nil, fmt.Errorf("安装快照：读能力 %s: %w", ref, err)
 		}
-		caps = append(caps, playbook.PinnedRef{Kind: "capability", Name: name, Version: version, Digest: cv.Digest})
+		caps = append(caps, pkgspec.PinnedRef{Kind: "capability", Name: name, Version: version, Digest: cv.Digest})
 	}
 	sort.Slice(caps, func(i, j int) bool { return caps[i].Name < caps[j].Name })
 
-	srcs := make([]playbook.PinnedRef, 0, len(created.Sources))
+	srcs := make([]pkgspec.PinnedRef, 0, len(created.Sources))
 	for _, name := range created.Sources {
 		src, err := getSourceByNameOn(ctx, ex, namespaceID, name)
 		if err != nil {
 			return nil, fmt.Errorf("安装快照：读源 %s: %w", name, err)
 		}
-		srcs = append(srcs, playbook.PinnedRef{Kind: "source", Name: src.Name, KindOf: src.Kind})
+		srcs = append(srcs, pkgspec.PinnedRef{Kind: "source", Name: src.Name, KindOf: src.Kind})
 	}
 	sort.Slice(srcs, func(i, j int) bool { return srcs[i].Name < srcs[j].Name })
 
@@ -470,7 +470,7 @@ func pinnedRefsOn(ctx context.Context, ex queryExec, namespaceID string, created
 // insertPlaybookInstallOn 写一行安装回执（dryRun 也会走到这里，然后随事务回滚）。落库内容（§4.5 / D21）：
 // `values` 是**打码后**的有效 values（writeOnly → "***"，digest 对打码前算），`receipt` 是回执原文（响应文档，不是资源信封），
 // `namespace_slug` / `playbook_slug` / `playbook_id` 是快照：删包之后回执仍可读，同 slug 重建的新包也不会把旧回执认成自己的实例。
-func insertPlaybookInstallOn(ctx context.Context, ex queryExec, namespaceID string, row *PlaybookRow, receipt *playbook.Receipt, now int64) error {
+func insertPlaybookInstallOn(ctx context.Context, ex queryExec, namespaceID string, row *PlaybookRow, receipt *pkgspec.Receipt, now int64) error {
 	valuesJSON, err := json.Marshal(receipt.Values)
 	if err != nil {
 		return fmt.Errorf("marshal install values: %w", err)
@@ -503,7 +503,7 @@ func insertPlaybookInstallOn(ctx context.Context, ex queryExec, namespaceID stri
 	}
 	// 安装时快照的 SQL 侧索引（#551）：与回执 JSON 同一份切片、同一事务（seq = 切片下标）。
 	seq := 0
-	for _, list := range [][]playbook.PinnedRef{receipt.Created.Pinned, receipt.Skipped.Pinned} {
+	for _, list := range [][]pkgspec.PinnedRef{receipt.Created.Pinned, receipt.Skipped.Pinned} {
 		for _, pin := range list {
 			if _, err := ex.execContext(ctx,
 				`INSERT INTO playbook_install_pinned
@@ -533,7 +533,7 @@ func recordPlaybookVersionOn(ctx context.Context, ex queryExec, playbookID strin
 		 ON CONFLICT(playbook_id, version) DO UPDATE SET
 		   files = excluded.files, digest = excluded.digest,
 		   created_at = excluded.created_at, created_by = excluded.created_by`,
-		playbookID, version, string(rawFiles), playbook.FilesDigest(files), now, createdBy); err != nil {
+		playbookID, version, string(rawFiles), pkgspec.FilesDigest(files), now, createdBy); err != nil {
 		return fmt.Errorf("record playbook version: %w", err)
 	}
 	return nil

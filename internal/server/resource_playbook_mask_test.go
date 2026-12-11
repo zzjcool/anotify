@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 // pbMaskValuesBlock 是包内 spec.values（四种 writeOnly 形态：对象 / 数组 / 整数 / 布尔）。
@@ -200,7 +200,7 @@ func TestPlaybookResourceUnappliedMaskedOnRead(t *testing.T) {
 	}{{"declared", single.Unapplied[0].Declared}, {"actual", single.Unapplied[0].Actual}} {
 		params := pbMaskParamsOf(t, side.v)
 		for _, key := range []string{"blob", "list", "pin", "flag", "mixed"} {
-			if got := params[key]; got != playbook.MaskedValue {
+			if got := params[key]; got != pkgspec.MaskedValue {
 				t.Fatalf("单回执 %s.params[%s] 没打码: %#v", side.name, key, got)
 			}
 		}
@@ -260,7 +260,7 @@ func TestPlaybookResourceUnappliedMaskedOnRead(t *testing.T) {
 	for _, side := range []string{"declared", "actual"} {
 		params := pbMaskParamsOf(t, entry[side])
 		for _, key := range []string{"blob", "list", "pin", "flag", "mixed"} {
-			if got := params[key]; got != playbook.MaskedValue {
+			if got := params[key]; got != pkgspec.MaskedValue {
 				t.Fatalf("status.unapplied %s.params[%s] 没打码: %#v", side, key, got)
 			}
 		}

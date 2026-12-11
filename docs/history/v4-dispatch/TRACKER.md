@@ -1,5 +1,7 @@
 # v4 剩余 issue 执行跟踪（协调者）
 
+> frozen-doc: #1164 把 `internal/playbook` 更名为 `internal/pkgspec`（安装包纯逻辑下沉），下面记的命令与输出是当时那一跳的原件
+
 > 迁移自 .pi-orchestrator/v4/issues/dispatch/TRACKER.md（2026-11-19，协调者工作区不再入库）
 > snapshot-doc: 2026-11-19 迁移时的原件定格（文中数字是当时契约定格/实测，不是「现在是多少」的承诺）
 

@@ -8,19 +8,19 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 // PlaybookReleaseExport 是一个 release 的导出输入：回执（含 created 名单）+ 是否已全部卸载。
 type PlaybookReleaseExport struct {
 	Release  string
-	Receipts []playbook.Receipt
+	Receipts []pkgspec.Receipt
 	// Uninstalled：回执都在 uninstalled_at != 0（对象已删，导出端回与「不存在」同一个 404）。
 	Uninstalled bool
 }
 
 // GetPlaybookReleaseExport 按 (ns, slug, release) 读出全部回执（安装顺序）。
-// release 归一化与形状校验走 playbook.NormalizeRelease（与 install / uninstall 同口径）。
+// release 归一化与形状校验走 pkgspec.NormalizeRelease（与 install / uninstall 同口径）。
 func (d *DB) GetPlaybookReleaseExport(ctx context.Context, namespaceID, slug, release string) (*PlaybookReleaseExport, error) {
 	return d.playbookReleaseExport(ctx, namespaceID, slug, release, "")
 }
@@ -44,7 +44,7 @@ func (d *DB) playbookReleaseExport(ctx context.Context, namespaceID, slug, relea
 	if err != nil {
 		return nil, err
 	}
-	rel, err := playbook.NormalizeRelease(release, row.Slug)
+	rel, err := pkgspec.NormalizeRelease(release, row.Slug)
 	if err != nil {
 		return nil, err
 	}
@@ -60,19 +60,19 @@ func (d *DB) playbookReleaseExport(ctx context.Context, namespaceID, slug, relea
 		return nil, fmt.Errorf("playbook release export: list receipts: %w", err)
 	}
 	defer rows.Close()
-	exp := &PlaybookReleaseExport{Release: rel, Receipts: []playbook.Receipt{}, Uninstalled: true}
+	exp := &PlaybookReleaseExport{Release: rel, Receipts: []pkgspec.Receipt{}, Uninstalled: true}
 	for rows.Next() {
 		var raw, rowRelease string
 		var uninstalledAt int64
 		if err := rows.Scan(&raw, &rowRelease, &uninstalledAt); err != nil {
 			return nil, fmt.Errorf("playbook release export: scan receipt: %w", err)
 		}
-		var receipt playbook.Receipt
+		var receipt pkgspec.Receipt
 		if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
 			return nil, fmt.Errorf("playbook release export: decode receipt: %w", err)
 		}
 		if receipt.Dependencies == nil {
-			receipt.Dependencies = []playbook.Dependency{}
+			receipt.Dependencies = []pkgspec.Dependency{}
 		}
 		normalizePinned(&receipt)
 		if receipt.Install.Release == "" {
@@ -94,11 +94,11 @@ func (d *DB) playbookReleaseExport(ctx context.Context, namespaceID, slug, relea
 }
 
 // PlaybookInstallPinned 按 (install_id, seq) 读出安装时快照（#551），返回每个 install 的有序切片（顺序就是回执 created.pinned 的顺序，不重排）；老回执没有行 → 该 install 不在 map 里（调用方按 ErrPlaybookSnapshotMissing 处理）。
-func (d *DB) PlaybookInstallPinned(ctx context.Context, namespaceID string, installIDs []string) (map[string][]playbook.PinnedRef, error) {
+func (d *DB) PlaybookInstallPinned(ctx context.Context, namespaceID string, installIDs []string) (map[string][]pkgspec.PinnedRef, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
-	out := map[string][]playbook.PinnedRef{}
+	out := map[string][]pkgspec.PinnedRef{}
 	if len(installIDs) == 0 {
 		return out, nil // 不拼 `IN ()`
 	}
@@ -114,7 +114,7 @@ func (d *DB) PlaybookInstallPinned(ctx context.Context, namespaceID string, inst
 	defer rows.Close()
 	for rows.Next() {
 		var installID string
-		var pin playbook.PinnedRef
+		var pin pkgspec.PinnedRef
 		if err := rows.Scan(&installID, &pin.Kind, &pin.Name, &pin.KindOf, &pin.Version, &pin.Digest); err != nil {
 			return nil, fmt.Errorf("playbook install pinned: scan: %w", err)
 		}
