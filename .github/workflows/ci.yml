@@ -339,6 +339,43 @@ jobs:
           } >> "$summary"
           exit $rc
 
+
+  mutation:
+    name: mutation（变异测试：改坏产品必须被判红）
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'full-ci') ||
+      startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          filter: blob:none
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 变异测试（登记包抽样 + 棘轮）
+        run: |
+          set -euo pipefail
+          make mutate 2>&1 | tee mutation.log
+
+      - name: 上传变异测试报告（存活清单就是下一轮补断言的待办）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report
+          path: |
+            mutation-report.json
+            mutation.log
+          retention-days: 7
+          if-no-files-found: ignore
+
   pr-ready:
     name: pr-ready（合并门禁；口径见 DEVELOPMENT.md「PR CI」）
     needs: [triage, quick, e2e-affected, full-e2e]
