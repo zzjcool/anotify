@@ -91,8 +91,9 @@ gh run list --limit 8   # main 上 ci 连续 failure，docker 才是 success
 - **两处「测试退化」被 staticcheck 抓出来**（`SA4010`）：`api_page_test.go` 的 `liveIDs` 与
   `page_test.go` 的 `created` 都是「只 append、从未被读」——测试里建了 ground truth 却没有断言用它，
   于是「条数对」掩盖了「条不对」。已补回断言（不删变量），判据见 commit body。
-- **8 条 `ORDER BY` 无唯一末键**（已登记进 `orderByKnownGapBudget = 8`，只许降）@count go test ./internal/store -run TestStoreOrderByTiebreak -v
-  按文件是 `admin.go` 三条、`auth.go` 两条（各覆盖一句 `created_at` 升/降）、`deployment.go` 一条；逐条原文、风险与修法只写在 `orderByKnownGaps`（行号随源码变，文档不抄）。
+- **0 条 `ORDER BY` 无唯一末键**（已登记进 `orderByKnownGapBudget = 0`，只许降）@count go test ./internal/store -run TestStoreOrderByTiebreak -v
+  8 条历史缺口（`admin.go` 三条、`auth.go` 两条各覆盖一句 `created_at` 升/降、`deployment.go` 一条）在 #1171 全部补上唯一末键；数据层判据是 `internal/store/orderby_differential_test.go#TestOrderByLayoutDifferential`（同一份逻辑数据换插入序，结果序列必须不变）。
+  例外是 Top 10 活跃用户：它的末键 `u.rowid` 本身就是插入序，换插入序结果按定义应当跟着变，数据层只能断言「12 行里哪 10 行进 Top 10」（`wantByLayout`），「去掉 `u.rowid` 必须红」由静态判据 `TestStoreOrderByTiebreak` 守（它的变异自证就钉在这条子句上）。
   `TestStoreOrderByGapBudgetDocMatches` 复算本文的数字：只改常量不改这里 → 红（#965）。
   历史：`admin.go ListUsersWithStats`（**与 1461f7e4 完全同形**：分页版早修、非分页版漏着）于 2026-11-18 补上 `, u.rowid`；
   #907 又给 `playbook.go` 补了 `deleted_at IS NULL`（软删行可与活行撞 `(name,version)`），再把实测缺口之外的历史松量收掉。

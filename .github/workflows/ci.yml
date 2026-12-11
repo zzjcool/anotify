@@ -476,6 +476,10 @@ jobs:
         if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')
         run: make test-race
 
+      - name: 属性测试加深（rapid 1000 checks）
+        if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')
+        run: make test-property
+
       - name: fuzz（每个登记目标 60s；语料由 go test 默认重放）
         if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')
         run: |
