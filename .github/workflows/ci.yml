@@ -230,14 +230,21 @@ jobs:
       - name: Install JS deps
         run: npm ci --no-audit --no-fund
 
-      # 找不到 Chrome 就当场红：不许因为没有浏览器而静默跳过前端套件（最贵的假绿形态）。
-      - name: 预检：Chrome 与 python3（缺了就红，不静默跳过）
+      - name: 缓存 Playwright 浏览器（~/.cache/ms-playwright）
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: 安装 chrome-headless-shell（不加 --with-deps：需要 root）
+        run: npx playwright-core install chromium-headless-shell
+
+      # 找不到选中的浏览器就当场红：不许因为没有浏览器而静默跳过前端套件（最贵的假绿形态）。
+      - name: 预检：e2e 浏览器与 python3（缺了就红，不静默跳过）
         run: |
           set -euo pipefail
-          for bin in /usr/bin/google-chrome python3; do
-            command -v "$bin" >/dev/null || { echo "❌ 缺少 $bin：e2e 不能在没有浏览器的情况下跑（不做静默降级）"; exit 1; }
-          done
-          /usr/bin/google-chrome --version
+          command -v python3 >/dev/null || { echo "❌ 缺少 python3：e2e 跑不了"; exit 1; }
+          node scripts/e2e/lib/harness.mjs --print-browser
 
       - name: 跑本分片的 e2e 套件
         # 失败不直接判红：交给总判定按「已知环境性失败清单」裁决。
@@ -505,12 +512,20 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
-      - name: 预检：Chrome 与 python3
+      - name: 缓存 Playwright 浏览器（~/.cache/ms-playwright）
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: 安装 chrome-headless-shell（不加 --with-deps：需要 root）
+        run: npx playwright-core install chromium-headless-shell
+
+      - name: 预检：e2e 浏览器与 python3
         run: |
           set -euo pipefail
-          for bin in /usr/bin/google-chrome python3; do
-            command -v "$bin" >/dev/null || { echo "❌ 缺少 $bin"; exit 1; }
-          done
+          command -v python3 >/dev/null || { echo "❌ 缺少 python3"; exit 1; }
+          node scripts/e2e/lib/harness.mjs --print-browser
 
       - name: 快门禁
         run: make ci

@@ -7,9 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
 import * as H from '../../lib/harness.mjs';
 import { installTraceEvidence, traceEvidenceTools } from './f3-trace-evidence.mjs';
 import { bringUpFixtureNode, deployApplied, capRef } from './f3-node.mjs';
@@ -36,15 +34,7 @@ export const PAGES = ['404','admin','capabilities','capability','cli-auth','docs
 export const GUARDED = ['index','keys','security','task','events','sources','capabilities','capability','nodes'];
 export const isMock = () => process.env.E2E_MOCK_ONLY === '1';
 export function chromePath() {
-  if (process.env.E2E_CHROME_PATH) return process.env.E2E_CHROME_PATH;
-  const cache = path.join(homedir(), '.cache/ms-playwright');
-  if (existsSync(cache)) for (const dir of readdirSync(cache).filter(x => x.startsWith('chromium-')).sort().reverse()) {
-    for (const rel of ['chrome-linux/chrome','chrome-linux64/chrome']) {
-      const file = path.join(cache, dir, rel); if (existsSync(file)) return file;
-    }
-  }
-  for (const file of ['/usr/bin/google-chrome','/usr/bin/chromium']) if (existsSync(file)) return file;
-  throw new Error('Installed Chrome required; no VM/browser substitute');
+  return H.chromePath();
 }
 export async function rawReq(base, url, opts = {}) {
   assert.ok(url.startsWith('/v1/'), 'raw v4 URL required');
@@ -680,7 +670,7 @@ export async function withPreviewResources(fn, signal) {
   const interrupt=()=>{ if(browser) closing ||= browser.close(); };
   signal?.addEventListener('abort',interrupt,{once:true});
   try {
-    browser=await chromium.launch({executablePath:chromePath(),headless:true,args:['--no-sandbox', '--disable-dev-shm-usage']});
+    browser=await H.launchBrowser({args:['--no-sandbox', '--disable-dev-shm-usage']});
     previewResources={server,browser};
     if(signal?.aborted) throw new Error('Scoped browser deadline before launch');
     return await fn();
@@ -761,7 +751,7 @@ export async function openDriver(id, options = {}) {
       assert.ok(ns.body.items.some(n=>n.metadata.name==='prod'),'T1 seam: prod Namespace fixture required');
       server.fixtures = fixtures;
     }
-    browser = shared ? shared.browser : await chromium.launch({ executablePath:chromePath(),headless:true,args:['--no-sandbox', '--disable-dev-shm-usage'] });
+    browser = shared ? shared.browser : await H.launchBrowser({args:['--no-sandbox', '--disable-dev-shm-usage']});
     // #485：reducedMotion 可被 case 选项覆盖（默认仍是 reduce）。Chrome 153+ 的
     // 减少动效下，`.menu` 的 0.001ms 过渡 + transitionend→reflowMenus 会形成同步重排
     // 死循环（产品 bug，见 docs/reports/e2e-timeout-diagnosable.md）；不验动效偏好的

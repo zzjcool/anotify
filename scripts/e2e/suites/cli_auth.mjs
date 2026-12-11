@@ -413,15 +413,14 @@ async function main() {
 // AC-35 web_verify：cli-auth 页四语言（zh 根 + en/ja/es）桌面1280 + 移动390，
 // 无 JS pageerror、无横向溢出；未登录跳 login（路由守卫）；已登录 confirm 态可渲染。
 async function webVerify(server, seedSession) {
-	let chromium;
 	try {
-		({ chromium } = await import("playwright-core"));
+		await import("playwright-core");
 	} catch {
 		H.check("AC-35 playwright-core 可用（跳过 web_verify）", false, "playwright-core 未安装");
 		return;
 	}
 	console.log("\n  -- AC-35 web_verify（cli-auth 页）--");
-	const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+	const browser = await H.launchBrowser({ args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 	const VIEWPORTS = [
 		{ name: "桌面1280", width: 1280, height: 800 },
 		{ name: "移动390", width: 390, height: 844 },

@@ -20,7 +20,6 @@
  * + WS hello + config.applied + 部署回执 → 投递事件。派发证据用 tasks 行的
  * node_id/assignment_id/node_name（v4 的 assign 只记候选，phase 仍是 pending）。
  */
-import { chromium } from "playwright-core";
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
 
@@ -374,7 +373,7 @@ async function main() {
 	);
 	V.expectStatus("取消覆盖重跑出来的任务 → 200", cancelledOverride, 200);
 
-	browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+	browser = await H.launchBrowser({ args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 
 	// ---------- A/B/C. 详情页完整展示 ----------
 	console.log("--- 任务详情页 ---");
