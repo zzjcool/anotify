@@ -145,3 +145,41 @@ func TestCronNextDST(t *testing.T) {
 		})
 	}
 }
+
+func TestCronStepWiderThanField(t *testing.T) {
+	for _, expr := range []string{
+		"1/9223372036854775807 * * * *",
+		"59/9223372036854775807 * * * *",
+		"*/61 * * * *",
+		"0 0 */32 * *",
+		"0 0 * */13 *",
+		"0 0 * * */9",
+		"0 0 1-5/6 * *",
+	} {
+		if s, err := ParseCron(expr); err == nil {
+			t.Fatalf("ParseCron(%q) 应该拒绝：步长超过字段宽度，得到 minute=%v dom=%v dow=%v", expr, s.Minute, s.Dom, s.Dow)
+		}
+	}
+	for _, expr := range []string{"*/60 * * * *", "0 0 */31 * *", "0 0 * * */8"} {
+		s, err := ParseCron(expr)
+		if err != nil {
+			t.Fatalf("ParseCron(%q) 步长正好等于字段宽度，应当接受: %v", expr, err)
+		}
+		if len(s.Minute)+len(s.Dom)+len(s.Dow) == 0 {
+			t.Fatalf("ParseCron(%q) 没有产出任何取值", expr)
+		}
+	}
+}
+
+func TestCronNextNeverFires(t *testing.T) {
+	base := time.Date(2024, 3, 9, 22, 0, 0, 0, time.UTC)
+	for _, expr := range []string{"0 0 30 2 *", "0 0 31 2 *", "0 0 31 4 *"} {
+		s, err := ParseCron(expr)
+		if err != nil {
+			t.Fatalf("ParseCron(%q): %v", expr, err)
+		}
+		if next := s.Next(base); !next.IsZero() {
+			t.Fatalf("%q 永不成立却给出 %v", expr, next)
+		}
+	}
+}
